@@ -14,40 +14,45 @@ import { morphTextureBytes, type RegionRefineLevel } from './anatomy-detail';
 import { computeGeometryBounds } from './geometry-bounds';
 import type { SurfaceBulgeOptions } from './mesh-quality';
 
-const MM = 0.001;
+import {
+  SURFACE_REGION_MM,
+  REST_POSE_SIGNALS,
+  surfaceFrame,
+  footprintOf,
+  toSurfaceLocal,
+  fitQuadraticSurface,
+  inFootprint,
+  smoothstep,
+  rimFade,
+  type Rig3DSurfaceAnchorName,
+  type Rig3DPoseSignals,
+  type Rig3DSurfaceFrame,
+  type Rig3DSurfaceLocal,
+  type Rig3DSurfaceFootprint,
+} from './surface-region-math';
+export {
+  REST_POSE_SIGNALS,
+  surfaceFrame,
+  footprintOf,
+  toSurfaceLocal,
+  fitQuadraticSurface,
+  inFootprint,
+  rimFade,
+  type Rig3DSurfaceAnchorName,
+  type Rig3DPoseSignals,
+  type Rig3DSurfaceFrame,
+  type Rig3DSurfaceLocal,
+  type Rig3DSurfaceFootprint,
+} from './surface-region-math';
+export {
+  computePoseSignals,
+  CORE_GLUTEAL_CLEFT_REGION_ID,
+  CORE_NAVEL_REGION_ID,
+  navelRegionSpec,
+  glutealCleftRegionSpec,
+} from './surface-region-presets';
 
-export type Rig3DSurfaceAnchorName =
-  'pelvisAnterior' | 'pelvisInferior' | 'pelvisPosterior' | 'perinealBridge' | 'pelvisUpper' | 'abdomenMid' | 'chestL' | 'chestR';
-
-export interface Rig3DPoseSignals {
-  /** Thigh flexion relative to the pelvis in radians (+ = thigh forward), 0 at the rest pose. */
-  hipFlexL: number;
-  hipFlexR: number;
-  /** Knee flexion in radians. Older signal providers may omit these. */
-  kneeFlexL?: number;
-  kneeFlexR?: number;
-  /** Thigh abduction in radians (+ = outward), 0 at the rest pose. */
-  hipAbductL: number;
-  hipAbductR: number;
-  /** Anterior pelvic tilt of the hips bone in radians. */
-  pelvisTilt: number;
-  /** 0 standing, 1 fully open: from hip flexion, abduction and glute fullness. */
-  cleftSpread01: number;
-  /** 0 thighs together, 1 wide apart. */
-  thighGap01: number;
-}
-
-export const REST_POSE_SIGNALS: Readonly<Rig3DPoseSignals> = Object.freeze({
-  hipFlexL: 0,
-  hipFlexR: 0,
-  kneeFlexL: 0,
-  kneeFlexR: 0,
-  hipAbductL: 0,
-  hipAbductR: 0,
-  pelvisTilt: 0,
-  cleftSpread01: 0,
-  thighGap01: 0,
-});
+const MM = SURFACE_REGION_MM;
 
 export interface Rig3DSurfaceTintLayer {
   /** A broad cosmetic wash can use the existing sampling density. */
@@ -237,134 +242,7 @@ export interface Rig3DRefineHint {
   flattenMm?: number;
 }
 
-/**
- * Tangent frame of a region. `u` is the character's left (+X) projected onto the skin; `v` points toward the head,
- * or anterior where the normal points straight down (the perineum).
- */
-export interface Rig3DSurfaceFrame {
-  origin: THREE.Vector3;
-  normal: THREE.Vector3;
-  u: THREE.Vector3;
-  v: THREE.Vector3;
-}
-
-export function surfaceFrame(origin: THREE.Vector3, normal: THREE.Vector3): Rig3DSurfaceFrame {
-  const n = normal.clone().normalize();
-  const x = new THREE.Vector3(1, 0, 0);
-  const u = x.sub(n.clone().multiplyScalar(n.dot(x)));
-  if (u.lengthSq() < 1e-8) u.set(0, 0, 1).sub(n.clone().multiplyScalar(n.z));
-  u.normalize();
-  const v = new THREE.Vector3().crossVectors(n, u).normalize();
-  if (v.y < -1e-3) v.negate();
-  return { origin: origin.clone(), normal: n, u, v };
-}
-
-export interface Rig3DSurfaceLocal {
-  u: number;
-  v: number;
-  /** Distance along the normal (mm). */
-  w: number;
-  /** Normalised elliptical radius: 1 at the footprint rim. */
-  r: number;
-}
-
-export interface Rig3DSurfaceFootprint {
-  frame: Rig3DSurfaceFrame;
-  radiusMm: { u: number; v: number; depth: number };
-}
-
-export function footprintOf(frame: Rig3DSurfaceFrame, spec: Pick<Rig3DSurfaceRegionSpec, 'radiusMm' | 'centerOffsetMm'>): Rig3DSurfaceFootprint {
-  const off = spec.centerOffsetMm;
-  const f =
-    off && (off.u || off.v)
-      ? {
-          ...frame,
-          origin: frame.origin
-            .clone()
-            .addScaledVector(frame.u, (off.u ?? 0) * MM)
-            .addScaledVector(frame.v, (off.v ?? 0) * MM),
-        }
-      : frame;
-  const ru = Math.max(1, spec.radiusMm.u);
-  const rv = Math.max(1, spec.radiusMm.v);
-  return { frame: f, radiusMm: { u: ru, v: rv, depth: spec.radiusMm.depth ?? Math.max(ru, rv) * 0.6 } };
-}
-
-export function toSurfaceLocal(fp: Rig3DSurfaceFootprint, x: number, y: number, z: number): Rig3DSurfaceLocal {
-  const { origin, normal, u: U, v: V } = fp.frame;
-  const dx = x - origin.x;
-  const dy = y - origin.y;
-  const dz = z - origin.z;
-  const u = (dx * U.x + dy * U.y + dz * U.z) / MM;
-  const v = (dx * V.x + dy * V.y + dz * V.z) / MM;
-  const w = (dx * normal.x + dy * normal.y + dz * normal.z) / MM;
-  const r = Math.sqrt((u / fp.radiusMm.u) ** 2 + (v / fp.radiusMm.v) ** 2);
-  return { u, v, w, r };
-}
-
-/**
- * Weighted least-squares quadratic w ≈ c0 + c1·u + c2·v + c3·u² + c4·uv + c5·v² over (u, v, w) samples. Returns null
- * when the system is degenerate (too few or collinear samples).
- */
-export function fitQuadraticSurface(
-  u: ArrayLike<number>,
-  v: ArrayLike<number>,
-  w: ArrayLike<number>,
-  n: number,
-  weights?: ArrayLike<number>,
-): number[] | null {
-  if (n < 6) return null;
-  const A = Array.from({ length: 6 }, () => new Float64Array(7));
-  const row = new Float64Array(6);
-  for (let k = 0; k < n; k++) {
-    const x = u[k]!;
-    const y = v[k]!;
-    row[0] = 1;
-    row[1] = x;
-    row[2] = y;
-    row[3] = x * x;
-    row[4] = x * y;
-    row[5] = y * y;
-    const wt = weights ? weights[k]! : 1;
-    if (!(wt > 0)) continue;
-    for (let i = 0; i < 6; i++) {
-      for (let j = 0; j < 6; j++) A[i]![j]! += wt * row[i]! * row[j]!;
-      A[i]![6]! += wt * row[i]! * w[k]!;
-    }
-  }
-  // Gaussian elimination with partial pivoting.
-  for (let c = 0; c < 6; c++) {
-    let piv = c;
-    for (let r = c + 1; r < 6; r++) if (Math.abs(A[r]![c]!) > Math.abs(A[piv]![c]!)) piv = r;
-    if (Math.abs(A[piv]![c]!) < 1e-9) return null;
-    [A[c], A[piv]] = [A[piv]!, A[c]!];
-    for (let r = 0; r < 6; r++) {
-      if (r === c) continue;
-      const f = A[r]![c]! / A[c]![c]!;
-      for (let j = c; j < 7; j++) A[r]![j]! -= f * A[c]![j]!;
-    }
-  }
-  return A.map((r, i) => r[6]! / r[i]!);
-}
-
-/** True when a point (and optionally its outward normal) belongs to the footprint. */
-export function inFootprint(fp: Rig3DSurfaceFootprint, l: Rig3DSurfaceLocal, nx?: number, ny?: number, nz?: number): boolean {
-  if (l.r > 1 || Math.abs(l.w) > fp.radiusMm.depth) return false;
-  if (nx === undefined) return true;
-  const n = fp.frame.normal;
-  const len = Math.hypot(nx, ny!, nz!) || 1;
-  return (nx * n.x + ny! * n.y + nz! * n.z) / len >= -0.35;
-}
-
-function smoothstep(e0: number, e1: number, x: number): number {
-  const t = Math.min(1, Math.max(0, (x - e0) / (e1 - e0)));
-  return t * t * (3 - 2 * t);
-}
-
-/** Height and tint fade near the footprint rim so nothing ends in a crease. */
-export function rimFade(r: number): number {
-  return 1 - smoothstep(0.8, 1, r);
-}
+// Surface frame, footprint, local projection, quadratic fit, and rim fade live in ./surface-region-math.ts.
 
 // ---------------------------------------------------------------------------------------------------------------
 // Mesh data with growable attributes.
@@ -2538,116 +2416,7 @@ function fillFootprintHoles(m: MeshData, inside: Uint8Array, facingAway: number[
   }
 }
 
-// ---------------------------------------------------------------------------------------------------------------
-// Pose signals.
-
-const _q = new THREE.Quaternion();
-const _d = new THREE.Vector3();
-const _f = new THREE.Vector3();
-
-function legAngles(bone: THREE.Bone | undefined, side: 1 | -1): { flex: number; abduct: number } {
-  const child = bone?.children.find((c) => (c as THREE.Bone).isBone) as THREE.Bone | undefined;
-  if (!bone || !child || child.position.lengthSq() < 1e-10) return { flex: 0, abduct: 0 };
-  // Bones are built with identity rest rotations, so the child's local offset is the rest direction in the parent frame.
-  const rest = child.position;
-  _d.copy(rest).applyQuaternion(_q.copy(bone.quaternion));
-  const flexOf = (x: THREE.Vector3) => Math.atan2(x.z, -x.y);
-  const abdOf = (x: THREE.Vector3) => Math.atan2(x.x * side, Math.hypot(x.y, x.z));
-  return { flex: flexOf(_d) - flexOf(rest), abduct: abdOf(_d) - abdOf(rest) };
-}
-
-/** Pose signals from bone rotations relative to the rest pose. All zero at rest. */
-export function computePoseSignals(bonesByName: Record<string, THREE.Bone>, opts: { gluteFullness01?: number } = {}): Rig3DPoseSignals {
-  const l = legAngles(bonesByName.lThigh, 1);
-  const r = legAngles(bonesByName.rThigh, -1);
-  let pelvisTilt = 0;
-  const hips = bonesByName.hips;
-  if (hips) {
-    _f.set(0, 0, 1).applyQuaternion(hips.quaternion);
-    pelvisTilt = Math.atan2(-_f.y, _f.z);
-  }
-  const flexAvg = Math.max(0, (l.flex + r.flex) * 0.5);
-  const abdAvg = Math.max(0, (l.abduct + r.abduct) * 0.5);
-  const fullness = Math.min(1, Math.max(0, opts.gluteFullness01 ?? 0.5));
-  // Fuller glutes stay closed longer when standing but open further once flexed.
-  const spread = (flexAvg / 1.9) * (0.85 + fullness * 0.3) + (abdAvg / 0.8) * 0.45;
-  return {
-    hipFlexL: l.flex,
-    hipFlexR: r.flex,
-    kneeFlexL: Math.max(0, -legAngles(bonesByName.lShin, 1).flex),
-    kneeFlexR: Math.max(0, -legAngles(bonesByName.rShin, -1).flex),
-    hipAbductL: l.abduct,
-    hipAbductR: r.abduct,
-    pelvisTilt,
-    cleftSpread01: Math.min(1, Math.max(0, spread)),
-    thighGap01: Math.min(1, Math.max(0, abdAvg / 0.7 + flexAvg * 0.08)),
-  };
-}
-
-// ---------------------------------------------------------------------------------------------------------------
-// The core gluteal-cleft corrective: ordinary body shape every character needs (anatomy-neutral).
-
-export const CORE_GLUTEAL_CLEFT_REGION_ID = 'core.gluteal-cleft';
-export const CORE_NAVEL_REGION_ID = 'core.navel';
-
-/**
- * Natural umbilical dimple on the anterior abdominal midline: subtle teardrop cup with a soft superior
- * hood lip and shaded interior tint so it reads cleanly in both 3D PBR lighting and 2D flat shaders.
- */
-export function navelRegionSpec(opts: {
-  anchor: THREE.Vector3;
-  normal?: THREE.Vector3;
-  shadeHex: string;
-  scaleXZ?: number;
-  scaleY?: number;
-}): Rig3DSurfaceRegionSpec {
-  const s = opts.scaleXZ ?? 1;
-  const sy = opts.scaleY ?? 1;
-  return {
-    id: CORE_NAVEL_REGION_ID,
-    anchor: opts.anchor.clone(),
-    normal: (opts.normal ?? new THREE.Vector3(0, 0, 1)).clone().normalize(),
-    radiusMm: { u: 18 * s, v: 22 * sy, depth: 24 * s },
-    refineLevels: 0,
-    height: (u, v) => {
-      const cup = -3.4 * Math.exp(-((u / 4.8) ** 2) - ((v + 0.4) / 6.2) ** 2);
-      const hood = 0.9 * Math.exp(-((u / 5.8) ** 2) - ((v - 5.8) / 3.6) ** 2);
-      const linea = -0.35 * Math.exp(-((u / 3.2) ** 2) - ((v - 13.5) / 10.0) ** 2);
-      return cup + hood + linea;
-    },
-    tint: [
-      {
-        colorHex: opts.shadeHex,
-        weight: (u, v) => 0.88 * Math.exp(-((u / 4.2) ** 2) - ((v + 0.4) / 5.5) ** 2),
-      },
-    ],
-  };
-}
-
-export function glutealCleftRegionSpec(opts: { gluteFullness01?: number; scaleXZ?: number } = {}): Rig3DSurfaceRegionSpec {
-  const fullness = Math.min(1, Math.max(0, opts.gluteFullness01 ?? 0.5));
-  const s = opts.scaleXZ ?? 1;
-  const spreadMm = (7 + fullness * 6) * s;
-  return {
-    id: CORE_GLUTEAL_CLEFT_REGION_ID,
-    anchor: 'pelvisPosterior',
-    centerOffsetMm: { v: 28 },
-    radiusMm: { u: 95 * s, v: 105, depth: 70 * s },
-    refineLevels: 0,
-    correctives: [
-      {
-        id: 'cleft-spread',
-        delta: (_p, u, v) => {
-          // Cheeks part sideways, most at the middle of the cleft and fading toward the hips and the lower back.
-          const g = Math.exp(-((u / (48 * s)) ** 2) - ((v + 10) / 62) ** 2);
-          const side = Math.sign(u) * smoothstep(0, 16 * s, Math.abs(u));
-          return new THREE.Vector3(side * spreadMm * g, 0, 0);
-        },
-        driver: (sig) => sig.cleftSpread01,
-      },
-    ],
-  };
-}
+// Pose signals and core navel / gluteal-cleft presets live in ./surface-region-presets.ts.
 
 // ---------------------------------------------------------------------------------------------------------------
 // The region system a rig owns for its torso.

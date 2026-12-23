@@ -39,8 +39,8 @@
   import { previewAvatar } from '../lib/hosted-art';
   import { session } from '../lib/session.svelte';
   import { ui } from '../lib/ui.svelte';
+  import type { Component } from 'svelte';
   import BodyMap from './BodyMap.svelte';
-  import LookStudioModal from './LookStudioModal.svelte';
   import OwnershipHub from './OwnershipHub.svelte';
   import SkillTreeExplorer from './SkillTreeExplorer.svelte';
   import PageJumps from './PageJumps.svelte';
@@ -48,6 +48,12 @@
   import Stats from './Stats.svelte';
 
   let lookStudioOpen = $state(false);
+  let LookStudioComp = $state<Component<{ onClose: () => void }> | null>(null);
+  $effect(() => {
+    if (lookStudioOpen && !LookStudioComp) {
+      import('./LookStudioModal.svelte').then((m) => (LookStudioComp = m.default));
+    }
+  });
   let sandboxTraitsOpen = $state(false);
   let skillTreesExpanded = $state(false);
 
@@ -247,7 +253,11 @@
   </div>
 </div>
 {#if lookStudioOpen}
-  <LookStudioModal onClose={() => (lookStudioOpen = false)} />
+  {#if LookStudioComp}
+    <LookStudioComp onClose={() => (lookStudioOpen = false)} />
+  {:else}
+    <p role="status">Loading Look Studio…</p>
+  {/if}
 {/if}
 {#if v.bio}<p class="bio">{v.bio}</p>{/if}
 {#if v.quirks.length}

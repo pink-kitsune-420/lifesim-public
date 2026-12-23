@@ -378,4 +378,19 @@
     color: var(--muted);
     margin: 0;
   }
+  @media (max-width: 640px) {
+    .empty-hint {
+      grid-template-columns: 1fr;
+    }
+  }
+  @media (max-height: 460px) {
+    .cal-row {
+      padding-block: 0.3rem;
+    }
+  }
+  @media (pointer: coarse) {
+    button {
+      min-height: var(--touch-min, 44px);
+    }
+  }
 </style>

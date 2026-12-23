@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { onDestroy, tick } from 'svelte';
+  import { onDestroy, tick, type Component } from 'svelte';
   import {
     assetStore,
     buildAdaptiveLiveCutscene,
@@ -44,7 +44,14 @@
   }
   import InteriorMap, { type SpotQuickAction } from './InteriorMap.svelte';
   import ExteriorMap from './ExteriorMap.svelte';
-  import WorldStage3D from './WorldStage3D.svelte';
+  let WorldStage3DComp = $state<Component<{ mode: '3d' | '2.5d'; modalOpen?: boolean; onInspectNpc?: (id: string) => void }> | null>(null);
+  let world3dError = $state<string | null>(null);
+  $effect(() => {
+    if ((ui.worldViewMode === '3d' || ui.worldViewMode === '2.5d') && !WorldStage3DComp) {
+      world3dError = null;
+      import('./WorldStage3D.svelte').then((m) => (WorldStage3DComp = m.default)).catch(() => (world3dError = 'Could not load 3D stage.'));
+    }
+  });
   import WorldStage2DSide from './world/WorldStage2DSide.svelte';
   import WorldStageTopDown from './world/WorldStageTopDown.svelte';
   import WorldStageVN from './world/WorldStageVN.svelte';
@@ -530,7 +537,13 @@
   {#snippet scene()}
     <div class="scene" class:visual-mode={ui.worldViewMode !== 'text'}>
       {#if ui.worldViewMode === '3d' || ui.worldViewMode === '2.5d'}
-        <WorldStage3D mode={ui.worldViewMode} {modalOpen} onInspectNpc={(id) => walkAndInspectNpc(id)} />
+        {#if WorldStage3DComp}
+          <WorldStage3DComp mode={ui.worldViewMode} {modalOpen} onInspectNpc={(id) => walkAndInspectNpc(id)} />
+        {:else if world3dError}
+          <p role="alert" style="padding:1rem;color:var(--bad);">{world3dError}</p>
+        {:else}
+          <p role="status" style="padding:1rem;color:var(--muted);">Loading 3D world…</p>
+        {/if}
       {:else if ui.worldViewMode === 'side-2d'}
         <WorldStage2DSide {modalOpen} onInspectNpc={(id) => walkAndInspectNpc(id)} />
       {:else if ui.worldViewMode === 'top-down'}

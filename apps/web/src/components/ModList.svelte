@@ -162,4 +162,20 @@
   .issue.warning {
     color: var(--warn);
   }
+  @media (max-width: 640px) {
+    .missing,
+    .issue {
+      overflow-wrap: anywhere;
+    }
+  }
+  @media (max-height: 460px) {
+    li {
+      padding-block: 0.3rem;
+    }
+  }
+  @media (pointer: coarse) {
+    button {
+      min-height: var(--touch-min, 44px);
+    }
+  }
 </style>

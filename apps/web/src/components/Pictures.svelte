@@ -1025,4 +1025,28 @@
     font-size: var(--t-sm);
     color: var(--k-accent, var(--sodium));
   }
+  @media (max-width: 640px) {
+    .form-grid {
+      grid-template-columns: 1fr;
+    }
+    .grid {
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+    .grid.items-grid {
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+  }
+  @media (max-height: 460px) {
+    .form-grid,
+    .grid {
+      gap: 0.45rem;
+    }
+  }
+  @media (pointer: coarse) {
+    button,
+    input,
+    select {
+      min-height: var(--touch-min, 44px);
+    }
+  }
 </style>

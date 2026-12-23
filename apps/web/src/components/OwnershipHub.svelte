@@ -1,6 +1,6 @@
 <script lang="ts">
   import GarmentPieces from './GarmentPieces.svelte';
-  import { onDestroy } from 'svelte';
+  import { onDestroy, type Component } from 'svelte';
   import { money, type EquipmentDef, type GarmentDef, type SavedOutfit, type WardrobeSlotDef } from '@lifesim/engine';
   import {
     assetStore,
@@ -14,7 +14,12 @@
     vehicleCargoSummary,
   } from '@lifesim/bundled';
   import { session } from '../lib/session.svelte';
-  import LookStudioModal from './LookStudioModal.svelte';
+  let LookStudioComp = $state<Component<{ onClose: () => void }> | null>(null);
+  $effect(() => {
+    if (lookStudioOpen && !LookStudioComp) {
+      import('./LookStudioModal.svelte').then((m) => (LookStudioComp = m.default));
+    }
+  });
 
   interface FurnitureMeta {
     id: string;
@@ -577,7 +582,11 @@
   {/if}
 </section>
 {#if lookStudioOpen}
-  <LookStudioModal onClose={() => (lookStudioOpen = false)} />
+  {#if LookStudioComp}
+    <LookStudioComp onClose={() => (lookStudioOpen = false)} />
+  {:else}
+    <p role="status">Loading Look Studio…</p>
+  {/if}
 {/if}
 
 <style>
@@ -767,5 +776,28 @@
     margin: 0;
     font-size: var(--t-xs);
     color: var(--muted);
+  }
+  @media (max-width: 640px) {
+    .own-tabs {
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+    .list-grid,
+    .meter-grid {
+      grid-template-columns: 1fr;
+    }
+  }
+  @media (max-height: 460px) {
+    .own-tabs {
+      grid-template-columns: repeat(4, minmax(0, 1fr));
+    }
+    .list-grid,
+    .meter-grid {
+      gap: 0.4rem;
+    }
+  }
+  @media (pointer: coarse) {
+    button {
+      min-height: var(--touch-min, 44px);
+    }
   }
 </style>

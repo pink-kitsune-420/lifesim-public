@@ -14,7 +14,7 @@ import { resolveRenderStyleFromRender, type RenderStyle } from '../../lib/rig3d/
 import type { BodyAnimationId } from '../../lib/rig3d/rig3d-types';
 import { skyAt } from '../../lib/sky';
 import type { ActivityStation } from '../../lib/world/activity-stations';
-import { resolveRoomTemplateKind, resolveRoomThemePalette, type RoomTemplateKind, type RoomThemePalette } from '../../lib/world/room-architect';
+import { resolveRoomTemplateKind, resolveRoomThemePalette, type RoomTemplateKind, type RoomThemePalette } from '../../lib/world/room-themes';
 import type { InteriorZone, WorldActorState, WorldPosture } from '../../lib/world/world-controller';
 import type { WorldAABB, WorldPortal } from '../../lib/world/world-interfaces';
 

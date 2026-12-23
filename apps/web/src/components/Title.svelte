@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { onDestroy, tick } from 'svelte';
+  import { onDestroy, tick, type Component } from 'svelte';
   import { version } from '../../../../package.json';
   import { observer } from '../lib/observer.svelte';
   import PlayObserver from './PlayObserver.svelte';
@@ -23,9 +23,10 @@
   import ModList from './ModList.svelte';
   import MultiplayerModal from './MultiplayerModal.svelte';
   import PhoneAccess from './PhoneAccess.svelte';
-  import CharacterWizard from './CharacterWizard.svelte';
   import ModelSetupWizard from './ModelSetupWizard.svelte';
   import WorldContentStudio from './WorldContentStudio.svelte';
+  let CharacterWizardComp = $state<Component<Record<string, unknown>> | null>(null);
+  let wizardLoadError = $state<string | null>(null);
 
   let name = $state('Alex');
   let pronouns = $state<Pronouns>('they');
@@ -34,6 +35,14 @@
   let showCreatorTools = $state(false);
   let showWorldStudio = $state(false);
   let showWizard = $state(false);
+  $effect(() => {
+    if (showWizard && !CharacterWizardComp) {
+      wizardLoadError = null;
+      import('./CharacterWizard.svelte')
+        .then((m) => (CharacterWizardComp = m.default as unknown as Component<Record<string, unknown>>))
+        .catch(() => (wizardLoadError = 'Could not load Character Wizard.'));
+    }
+  });
   let showQuickEdit = $state(false);
   let showModelSetup = $state(false);
   let pendingDeleteSlotId = $state<string | null>(null);
@@ -546,26 +555,32 @@
     All characters in LifeSim are fictional adults aged 18 or older, in every edition. None are based on real people; any resemblance is coincidental.
   </footer>
   {#if showWizard && scenarios.length}
-    <CharacterWizard
-      content={session.preview.content}
-      {setting}
-      {scenarios}
-      initial={{
-        name,
-        pronouns,
-        age,
-        background: background?.id,
-        traits,
-        appearance,
-      }}
-      initialScenario={chosen?.id}
-      initialOptions={optionValues}
-      onClose={() => (showWizard = false)}
-      onStart={(scId, playerSpec, opts) => {
-        showWizard = false;
-        session.newGame(scId, playerSpec, undefined, opts);
-      }}
-    />
+    {#if CharacterWizardComp}
+      <CharacterWizardComp
+        content={session.preview.content}
+        {setting}
+        {scenarios}
+        initial={{
+          name,
+          pronouns,
+          age,
+          background: background?.id,
+          traits,
+          appearance,
+        }}
+        initialScenario={chosen?.id}
+        initialOptions={optionValues}
+        onClose={() => (showWizard = false)}
+        onStart={(scId: string, playerSpec: Parameters<typeof session.newGame>[1], opts: Record<string, SettingValue>) => {
+          showWizard = false;
+          session.newGame(scId, playerSpec, undefined, opts);
+        }}
+      />
+    {:else if wizardLoadError}
+      <p role="alert">{wizardLoadError}</p>
+    {:else}
+      <p role="status">Loading Character Wizard…</p>
+    {/if}
   {/if}
   {#if showModelSetup}
     <ModelSetupWizard onClose={() => (showModelSetup = false)} />

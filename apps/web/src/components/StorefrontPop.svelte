@@ -1034,4 +1034,19 @@
     color: var(--muted);
     font-size: var(--t-sm);
   }
+  @media (max-width: 640px) {
+    .catalog-grid {
+      grid-template-columns: 1fr;
+    }
+  }
+  @media (max-height: 460px) {
+    .catalog-grid {
+      gap: 0.45rem;
+    }
+  }
+  @media (pointer: coarse) {
+    button {
+      min-height: var(--touch-min, 44px);
+    }
+  }
 </style>

@@ -360,4 +360,24 @@
     color: var(--good);
     font-size: var(--t-xs);
   }
+  @media (max-width: 640px) {
+    .grid2 {
+      grid-template-columns: 1fr;
+    }
+    .status {
+      overflow-wrap: anywhere;
+    }
+  }
+  @media (max-height: 460px) {
+    .grid2 {
+      gap: 0.45rem;
+    }
+  }
+  @media (pointer: coarse) {
+    button,
+    select,
+    input {
+      min-height: var(--touch-min, 44px);
+    }
+  }
 </style>

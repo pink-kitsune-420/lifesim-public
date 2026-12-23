@@ -1012,4 +1012,23 @@
   .storage-embedded {
     width: 100%;
   }
+  @media (max-width: 640px) {
+    .carry-stats {
+      grid-template-columns: 1fr;
+    }
+    .slot-grid {
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+  }
+  @media (max-height: 460px) {
+    .carry-stats,
+    .slot-grid {
+      gap: 0.4rem;
+    }
+  }
+  @media (pointer: coarse) {
+    .storage-embedded button {
+      min-height: var(--touch-min, 44px);
+    }
+  }
 </style>

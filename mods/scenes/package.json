@@ -11,5 +11,8 @@
     "@lifesim/images": "*",
     "@lifesim/mod-core-life": "*"
   },
-  "license": "Apache-2.0"
+  "license": "Apache-2.0",
+  "scripts": {
+    "test": "vitest run test"
+  }
 }

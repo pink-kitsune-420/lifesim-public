@@ -16,5 +16,8 @@
     "@lifesim/mod-home": "*",
     "@lifesim/mod-transport": "*"
   },
-  "license": "Apache-2.0"
+  "license": "Apache-2.0",
+  "scripts": {
+    "test": "vitest run test"
+  }
 }

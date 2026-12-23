@@ -110,28 +110,13 @@
   import LabInteractionsTab from './lab/LabInteractionsTab.svelte';
   import LabScenePairTab from './lab/LabScenePairTab.svelte';
   import LabDebugTab from './lab/LabDebugTab.svelte';
+  import { createLabDrawerDefaults, downloadLabJson, LAB_PRIMARY_TABS, type LabTab } from './lab/lab-helpers';
 
-  type LabTab = 'character' | 'poses' | 'interactions' | 'scene' | 'debug';
-  const primaryTabs: { id: LabTab; label: string; devOnly?: boolean }[] = [
-    { id: 'character', label: 'Character' },
-    { id: 'poses', label: 'Poses & Motion' },
-    { id: 'interactions', label: 'Interactions' },
-    { id: 'scene', label: 'Scene & Pair' },
-    { id: 'debug', label: 'Debug', devOnly: true },
-  ];
+  const primaryTabs = LAB_PRIMARY_TABS;
   let showDevTools = $state(false);
   let resetMenuOpen = $state(false);
   // Keep each drawer open across edits and tab changes. Advanced toggles the whole set.
-  const drawerDefaults = (open: boolean) => ({
-    body: open,
-    hands: open,
-    face: open,
-    sequence: open,
-    cutaway: open,
-    tissue: open,
-    objects: open,
-    pair: open,
-  });
+  const drawerDefaults = createLabDrawerDefaults;
   let drawers = $state(drawerDefaults(false));
   const showAdvanced = $derived(Object.values(drawers).every(Boolean));
   let stageSize = $state<'normal' | 'tall' | 'compact'>('normal');
@@ -1231,14 +1216,7 @@
     debugStatus = 'Snapshot downloaded.';
   }
 
-  function downloadJson(text: string, kind: string) {
-    const url = URL.createObjectURL(new Blob([text], { type: 'application/json' }));
-    const link = document.createElement('a');
-    link.href = url;
-    link.download = `lifesim-${kind}-${new Date().toISOString().replaceAll(':', '-')}.json`;
-    link.click();
-    setTimeout(() => URL.revokeObjectURL(url), 1000);
-  }
+  const downloadJson = downloadLabJson;
 
   const hasMesh = $derived(stage?.hasReviewMesh());
   const liveReview = $derived(hasMesh ? reviewMesh(anatomyStats, detailState, meshQuality) : null);

@@ -952,4 +952,25 @@
     font-size: 0.72rem;
     cursor: pointer;
   }
+  @media (max-width: 640px) {
+    .sd-genres,
+    .sd-row,
+    .sd-bounds {
+      grid-template-columns: 1fr;
+    }
+  }
+  @media (max-height: 460px) {
+    .sd-genres,
+    .sd-row,
+    .sd-bounds {
+      gap: 0.45rem;
+    }
+  }
+  @media (pointer: coarse) {
+    button,
+    select,
+    input[type='text'] {
+      min-height: var(--touch-min, 44px);
+    }
+  }
 </style>

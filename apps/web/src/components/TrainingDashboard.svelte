@@ -701,4 +701,25 @@
   .mem-card.active {
     border-left: 3px solid var(--good);
   }
+  @media (max-width: 640px) {
+    .td-strip {
+      flex-wrap: wrap;
+      overflow-x: visible;
+    }
+    .disc-grid,
+    .mem-grid {
+      grid-template-columns: 1fr;
+    }
+  }
+  @media (max-height: 460px) {
+    .disc-grid,
+    .mem-grid {
+      gap: 0.45rem;
+    }
+  }
+  @media (pointer: coarse) {
+    button {
+      min-height: var(--touch-min, 44px);
+    }
+  }
 </style>

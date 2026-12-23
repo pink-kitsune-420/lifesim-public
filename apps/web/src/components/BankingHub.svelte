@@ -428,4 +428,26 @@
     flex-wrap: wrap;
     gap: 0.45rem;
   }
+  @media (max-width: 640px) {
+    .acct-grid,
+    .row-2 {
+      grid-template-columns: 1fr;
+    }
+    .manage-actions button {
+      flex: 1 1 auto;
+    }
+  }
+  @media (max-height: 460px) {
+    .acct-grid,
+    .row-2 {
+      gap: 0.4rem;
+    }
+  }
+  @media (pointer: coarse) {
+    button,
+    input,
+    select {
+      min-height: var(--touch-min, 44px);
+    }
+  }
 </style>

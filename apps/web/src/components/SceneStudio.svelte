@@ -345,6 +345,10 @@
       accum = 0,
       handle = 0;
     function tick(time: number) {
+      if (document.hidden) {
+        handle = 0;
+        return;
+      }
       accum += (Math.min(200, time - start) * p.fps) / 1000;
       start = time;
       if (accum >= 1) {
@@ -353,8 +357,19 @@
       }
       handle = requestAnimationFrame(tick);
     }
+    const onVisibility = () => {
+      if (!document.hidden && !handle) {
+        start = performance.now();
+        handle = requestAnimationFrame(tick);
+      }
+    };
+    document.addEventListener('visibilitychange', onVisibility);
     handle = requestAnimationFrame(tick);
-    return () => cancelAnimationFrame(handle);
+    return () => {
+      document.removeEventListener('visibilitychange', onVisibility);
+      cancelAnimationFrame(handle);
+      handle = 0;
+    };
   });
   function keyboard(e: KeyboardEvent) {
     if (

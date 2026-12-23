@@ -516,6 +516,10 @@
     setupRound(0);
     let last = performance.now();
     const tick = (now: number) => {
+      if (document.hidden) {
+        rafId = 0;
+        return;
+      }
       const dt = Math.min(0.05, (now - last) / 1000);
       last = now;
       animPhase += dt;
@@ -552,7 +556,19 @@
       }
       rafId = requestAnimationFrame(tick);
     };
+    const onVisibility = () => {
+      if (!document.hidden && !rafId) {
+        last = performance.now();
+        rafId = requestAnimationFrame(tick);
+      }
+    };
+    document.addEventListener('visibilitychange', onVisibility);
     rafId = requestAnimationFrame(tick);
+    return () => {
+      document.removeEventListener('visibilitychange', onVisibility);
+      cancelAnimationFrame(rafId);
+      rafId = 0;
+    };
   });
 
   onDestroy(() => cancelAnimationFrame(rafId));

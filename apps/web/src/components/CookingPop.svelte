@@ -1601,4 +1601,26 @@
   .nutr-chip.gi-high {
     color: var(--warn);
   }
+  @media (max-width: 640px) {
+    .ideas-grid,
+    .pantry-grid,
+    .recipe-grid {
+      grid-template-columns: 1fr;
+    }
+    button {
+      max-width: 100%;
+    }
+  }
+  @media (max-height: 460px) {
+    .ideas-grid,
+    .pantry-grid,
+    .recipe-grid {
+      gap: 0.45rem;
+    }
+  }
+  @media (pointer: coarse) {
+    button {
+      min-height: var(--touch-min, 44px);
+    }
+  }
 </style>

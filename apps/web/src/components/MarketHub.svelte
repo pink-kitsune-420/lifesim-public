@@ -509,4 +509,28 @@
   .wire-day {
     color: var(--muted);
   }
+  @media (max-width: 640px) {
+    .pf-bar,
+    .row-2 {
+      grid-template-columns: 1fr;
+    }
+    .ticker-card,
+    .wire li {
+      grid-template-columns: 1fr;
+      gap: 0.25rem;
+    }
+  }
+  @media (max-height: 460px) {
+    .pf-bar,
+    .split {
+      gap: 0.45rem;
+    }
+  }
+  @media (pointer: coarse) {
+    button,
+    input,
+    select {
+      min-height: var(--touch-min, 44px);
+    }
+  }
 </style>

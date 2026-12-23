@@ -90,6 +90,9 @@
   import AnatomyExtensionsPanel from './AnatomyExtensionsPanel.svelte';
   import MedicalRulesPanel from './MedicalRulesPanel.svelte';
   import HealthNutritionTab from './HealthNutritionTab.svelte';
+  import HealthClinicLabsSection from './health/HealthClinicLabsSection.svelte';
+  import HealthCycleSection from './health/HealthCycleSection.svelte';
+  import HealthDiabetesSection from './health/HealthDiabetesSection.svelte';
 
   type HealthPage = 'home' | 'feel' | 'conditions' | 'mindBody' | 'nutrition' | 'clinic' | 'settings';
   const HEALTH_PAGE_META: Record<Exclude<HealthPage, 'home'>, { title: string; sub: string }> = {
@@ -894,144 +897,36 @@
       </div>
     </section>
   {:else if page === 'clinic' && clinicSubTab === 'labs'}
-    <!-- 2. GP Clinic Care & Home Monitoring Devices -->
-    <section class="clinic-box">
-      <div class="clinic-head">
-        <div>
-          <strong>Doctor Visits &amp; Home Monitors</strong>
-          {#if data.atClinic}
-            <p class="clinic-sub">You're at {data.clinicName} right now — book a free checkup, bloodwork panel, or specialist consult.</p>
-          {:else}
-            <p class="clinic-sub">
-              Visit <strong>{data.clinicName}</strong> for free physical checkups &amp; bloodwork to reveal exact hormone, vitamin, A1C, and BP
-              numbers — or pick up home monitors at <strong>{data.pharmacyName}</strong>.
-            </p>
-          {/if}
-        </div>
-      </div>
-
-      <div class="nutr-actions">
-        {#if data.atClinic}
-          <button type="button" class="hd-btn primary" onclick={runCheckup}>GP Physical &amp; Vitals Checkup (30m)</button>
-          <button type="button" class="hd-btn primary" onclick={runBloodwork}>Bloodwork &amp; Hormone Panel (35m)</button>
-        {/if}
-        {#if data.atSpecialist}
-          <button type="button" class="hd-btn" onclick={runSpecialist}>Endocrinology / Specialist Consult (45m)</button>
-        {/if}
-        {#if data.vis.ownedDevices.glucometer}
-          <button type="button" class="hd-btn" onclick={() => runMonitor('glucometer')}>{HOME_MONITOR_ITEMS.glucometer.short}</button>
-        {/if}
-        {#if data.vis.ownedDevices.bpCuff}
-          <button type="button" class="hd-btn" onclick={() => runMonitor('bp-cuff')}>{HOME_MONITOR_ITEMS['bp-cuff'].short}</button>
-        {/if}
-        {#if data.vis.ownedDevices.peakFlow}
-          <button type="button" class="hd-btn" onclick={() => runMonitor('peak-flow')}>{HOME_MONITOR_ITEMS['peak-flow'].short}</button>
-        {/if}
-        {#if data.vis.ownedDevices.thermometer}
-          <button type="button" class="hd-btn" onclick={() => runMonitor('thermometer')}>{HOME_MONITOR_ITEMS.thermometer.short}</button>
-        {/if}
-      </div>
-    </section>
-
-    <!-- 3. Physical Vitals (BP, Pulse, Temp, Peak Flow) — collapsible in Simple Overview -->
-    <details class="sub-details" open={session.detailView === 'detailed'}>
-      <summary class="sub-h-summary">
-        Clinical Vitals {#if data.vis.realisticLabs}· {data.vis.vitalsKnown
-            ? `Checked ${fmtAge(data.vis.vitalsAgeHours)}`
-            : 'GP checkup or home cuff needed'}{/if}
-      </summary>
-      <div class="vitals-grid">
-        <div class="lab-card" class:locked={!data.shownBp}>
-          <div class="mc-top">
-            <strong>Blood Pressure</strong>
-            <span class="mc-word">{data.shownBp ?? 'Not measured'}</span>
-          </div>
-          <small>{data.shownBp ? 'Optimal resting < 120/80 mmHg' : 'Check at GP clinic or with Home BP Cuff'}</small>
-        </div>
-        <div class="lab-card" class:locked={!data.shownHr}>
-          <div class="mc-top">
-            <strong>Resting Heart Rate</strong>
-            <span class="mc-word">{data.shownHr ?? 'Not measured'}</span>
-          </div>
-          <small>{data.shownHr ? 'Normal adult range 55–90 bpm' : 'Measured during GP checkup or BP cuff'}</small>
-        </div>
-        <div class="lab-card" class:locked={!data.shownTemp}>
-          <div class="mc-top">
-            <strong>Body Temperature</strong>
-            <span class="mc-word">{data.shownTemp ?? 'Not measured'}</span>
-          </div>
-          <small>{data.shownTemp ? 'Normal ~36.5–37.2°C' : 'Use a Digital Thermometer or see GP'}</small>
-        </div>
-        <div class="lab-card" class:locked={!data.shownPeakFlow}>
-          <div class="mc-top">
-            <strong>Lung Peak Flow</strong>
-            <span class="mc-word">{data.shownPeakFlow ?? 'Not measured'}</span>
-          </div>
-          <small>{data.shownPeakFlow ? 'Clear airways > 420 L/min' : 'Check at GP or with Asthma Peak Flow Meter'}</small>
-        </div>
-      </div>
-    </details>
-
-    <!-- 4. Hormone & Physiology Panel (Everyday summary folded; expanded in Full Clinical) -->
-    <details class="sub-details" open={session.detailView === 'detailed'}>
-      <summary class="sub-h-summary">
-        Hormone &amp; Physiology Panel {#if data.vis.realisticLabs}· {data.vis.labsKnown
-            ? `Lab panel ${fmtAge(data.vis.labsAgeHours)}`
-            : 'Requires GP bloodwork for exact values'}{/if}
-      </summary>
-
-      {#if data.report.cycle.mode !== 'off'}
-        <div class="lab-strip" aria-label="Sex hormone lab levels">
-          <div class="lab-card" class:good={data.shownE2 !== null && data.report.cycle.inTargetRange !== false} class:locked={data.shownE2 === null}>
-            <div class="mc-top">
-              <strong>Estradiol (E2)</strong>
-              <span class="mc-word">{data.shownE2 !== null ? `${data.shownE2} pg/mL` : 'Lab test needed'}</span>
-            </div>
-            <small>Target: {data.report.cycle.e2Target}</small>
-          </div>
-          <div class="lab-card" class:good={data.shownT !== null && data.report.cycle.inTargetRange !== false} class:locked={data.shownT === null}>
-            <div class="mc-top">
-              <strong>Testosterone (T)</strong>
-              <span class="mc-word">{data.shownT !== null ? `${data.shownT} ng/dL` : 'Lab test needed'}</span>
-            </div>
-            <small>Target: {data.report.cycle.tTarget}</small>
-          </div>
-        </div>
-      {/if}
-
-      <ul class="meter-grid" aria-label="Hormone levels">
-        {#each data.report.hormones as h (h.id)}
-          {@const unlocked = data.vis.labsKnown || (h.id === 'bloodSugar' && data.vis.glucoseLive)}
-          <li class="meter-card {unlocked ? h.tone : 'locked'}">
-            <div class="mc-top">
-              <strong>{h.label}</strong>
-              <span class="mc-word">{unlocked ? `${h.word} · ${h.value}%` : `${h.word} · Lab needed`}</span>
-            </div>
-            {#if unlocked}
-              <meter min="0" max="100" value={h.value} aria-label={h.label}></meter>
-            {/if}
-            <small>{unlocked ? h.hint : `Felt state: ${h.word.toLowerCase()}. Get GP bloodwork to see exact lab metrics.`}</small>
-          </li>
-        {/each}
-      </ul>
-    </details>
-
-    <!-- 5. Lab & Visit History -->
-    {#if data.history.length > 0}
-      <details class="sub-details" open={session.detailView === 'detailed'}>
-        <summary class="sub-h-summary">Recent Doctor Visits &amp; Lab History ({data.history.length})</summary>
-        <ul class="ail-list">
-          {#each data.history.slice(0, 5) as snap, idx (`${snap.at}-${idx}`)}
-            <li class="ail-row good">
-              <div>
-                <strong>{snap.sourceLabel}</strong> · <span>{fmtAge(Math.floor((session.game!.world.time - snap.at) / 60))}</span>
-                <small>{snap.doctorNote}</small>
-              </div>
-            </li>
-          {/each}
-        </ul>
-      </details>
-    {/if}
+    <HealthClinicLabsSection
+      atClinic={data.atClinic}
+      atSpecialist={data.atSpecialist}
+      clinicName={data.clinicName}
+      pharmacyName={data.pharmacyName}
+      realisticLabs={data.vis.realisticLabs}
+      vitalsKnown={data.vis.vitalsKnown}
+      vitalsAgeHours={data.vis.vitalsAgeHours}
+      labsKnown={data.vis.labsKnown}
+      labsAgeHours={data.vis.labsAgeHours}
+      glucoseLive={data.vis.glucoseLive}
+      ownedDevices={data.vis.ownedDevices}
+      shownBp={data.shownBp}
+      shownHr={data.shownHr}
+      shownTemp={data.shownTemp}
+      shownPeakFlow={data.shownPeakFlow}
+      shownE2={data.shownE2}
+      shownT={data.shownT}
+      cycleMode={data.report.cycle.mode}
+      e2Target={data.report.cycle.e2Target}
+      tTarget={data.report.cycle.tTarget}
+      inTargetRange={data.report.cycle.inTargetRange}
+      hormones={data.report.hormones}
+      history={data.history}
+      {fmtAge}
+      onRunCheckup={runCheckup}
+      onRunBloodwork={runBloodwork}
+      onRunSpecialist={runSpecialist}
+      onRunMonitor={runMonitor}
+    />
   {:else if page === 'settings'}
     <section class="sub-section">
       <div class="rules-fold-body">
@@ -1039,230 +934,43 @@
       </div>
     </section>
   {:else if page === 'mindBody' && bodySubTab === 'cycle'}
-    <section class="cycle-box">
-      <div class="cycle-head">
-        <div>
-          <strong>{data.report.cycle.label}</strong>
-          <p class="cycle-phase">
-            Status: <strong>{data.report.cycle.phase}</strong>{#if data.report.cycle.day}
-              · Day {data.report.cycle.day} of 28{/if}{#if data.report.cycle.dosesLeft !== undefined}
-              · {data.report.cycle.dosesLeft} doses on hand{/if}
-          </p>
-          <small>{data.report.cycle.summary}</small>
-        </div>
-        {#if data.report.cycle.mode === 'estrogen-hrt' || data.report.cycle.mode === 'testosterone-hrt'}
-          <div class="row-actions">
-            <button type="button" class="hd-btn primary" onclick={logDose}>
-              {data.report.cycle.doseDue ? 'Take scheduled dose' : 'Log dose'}
-            </button>
-            {#if data.hrtBagRefills > 0}
-              <button type="button" class="hd-btn" onclick={unpackHrtRefill}>Unpack pharmacy refill ({data.hrtBagRefills})</button>
-            {/if}
-          </div>
-        {/if}
-      </div>
-
-      <div class="cycle-picker" role="group" aria-label="Cycle and HRT mode">
-        {#each CYCLE_OPTIONS as opt (opt.mode)}
-          <button
-            type="button"
-            class="cycle-btn"
-            class:active={data.report.cycle.mode === opt.mode}
-            aria-pressed={data.report.cycle.mode === opt.mode}
-            onclick={() => chooseCycle(opt.mode)}
-          >
-            <strong>{opt.label}</strong>
-            <small>{opt.desc}</small>
-          </button>
-        {/each}
-      </div>
-
-      {#if data.report.cycle.mode === 'estrogen-hrt' || data.report.cycle.mode === 'testosterone-hrt'}
-        {@const isE = data.report.cycle.mode === 'estrogen-hrt'}
-        <div class="lab-strip">
-          <div class="lab-card" class:good={data.shownE2 !== null && data.report.cycle.inTargetRange} class:locked={data.shownE2 === null}>
-            <div class="mc-top">
-              <strong>Estradiol (E2)</strong>
-              <span class="mc-word">{data.shownE2 !== null ? `${data.shownE2} pg/mL` : 'Lab test needed'}</span>
-            </div>
-            <small>
-              Target range: {data.report.cycle.e2Target}{#if data.shownE2 === null}
-                · Visit {data.clinicName} for bloodwork{/if}
-            </small>
-          </div>
-          <div class="lab-card" class:good={data.shownT !== null && data.report.cycle.inTargetRange} class:locked={data.shownT === null}>
-            <div class="mc-top">
-              <strong>Testosterone (T)</strong>
-              <span class="mc-word">{data.shownT !== null ? `${data.shownT} ng/dL` : 'Lab test needed'}</span>
-            </div>
-            <small>
-              Target range: {data.report.cycle.tTarget}{#if data.shownT === null}
-                · Visit {data.clinicName} for bloodwork{/if}
-            </small>
-          </div>
-        </div>
-
-        <div class="sub-section">
-          <h3 class="sub-h">Delivery Route</h3>
-          <div class="pill-row" role="group" aria-label="HRT delivery route">
-            {#each HRT_ROUTES.filter((r) => (isE ? r.forEstrogen : r.forTestosterone)) as r (r.id)}
-              <button
-                type="button"
-                class="pill-btn"
-                class:active={data.report.cycle.route === r.id}
-                aria-pressed={data.report.cycle.route === r.id}
-                onclick={() => updateHrt({ route: r.id })}
-              >
-                <strong>{r.label}</strong>
-                <small>{r.note}</small>
-              </button>
-            {/each}
-          </div>
-        </div>
-
-        {#if isE}
-          <div class="sub-section">
-            <h3 class="sub-h">Anti-Androgen &amp; Progesterone</h3>
-            <div class="pill-row" role="group" aria-label="Anti-androgen blocker">
-              {#each ANTI_ANDROGEN_OPTIONS as aa (aa.id)}
-                <button
-                  type="button"
-                  class="pill-btn"
-                  class:active={data.report.cycle.antiAndrogen === aa.id}
-                  aria-pressed={data.report.cycle.antiAndrogen === aa.id}
-                  onclick={() => updateHrt({ antiAndrogen: aa.id })}
-                >
-                  <strong>{aa.label}</strong>
-                  <small>{aa.desc}</small>
-                </button>
-              {/each}
-            </div>
-            <label class="toggle-row">
-              <input
-                type="checkbox"
-                checked={!!data.report.cycle.progesterone}
-                onchange={(e) => updateHrt({ progesterone: (e.currentTarget as HTMLInputElement).checked })}
-              />
-              <span><strong>Evening Bioidentical Progesterone</strong> — gently supports nighttime melatonin &amp; calm sleep.</span>
-            </label>
-          </div>
-        {/if}
-
-        {#if data.report.cycle.lastLabSummary}
-          <p class="lab-note"><strong>Latest GP Bloodwork:</strong> {data.report.cycle.lastLabSummary}</p>
-        {:else}
-          <p class="empty">
-            Tip: Visit {data.clinicName} for free hormone bloodwork &amp; endocrinology consults, or refill scripts at {data.pharmacyName}.
-          </p>
-        {/if}
-
-        {#if data.report.cycle.milestones?.length}
-          <div class="sub-section">
-            <h3 class="sub-h">HRT Milestones</h3>
-            <ul class="mile-list">
-              {#each data.report.cycle.milestones as m (m.id)}
-                <li><strong>{m.label}</strong> — <span>{m.note}</span></li>
-              {/each}
-            </ul>
-          </div>
-        {/if}
-      {/if}
-    </section>
+    <HealthCycleSection
+      cycle={data.report.cycle}
+      cycleOptions={CYCLE_OPTIONS}
+      hrtBagRefills={data.hrtBagRefills}
+      shownE2={data.shownE2}
+      shownT={data.shownT}
+      clinicName={data.clinicName}
+      pharmacyName={data.pharmacyName}
+      onLogDose={logDose}
+      onUnpackHrtRefill={unpackHrtRefill}
+      onChooseCycle={chooseCycle}
+      onUpdateHrt={updateHrt}
+    />
   {:else if page === 'clinic' && clinicSubTab === 'diabetes'}
-    <section class="cycle-box">
-      <div class="cycle-picker" role="group" aria-label="Diabetes profile">
-        {#each DIABETES_OPTIONS as opt (opt.mode)}
-          <button
-            type="button"
-            class="cycle-btn"
-            class:active={data.report.diabetes.mode === opt.mode}
-            aria-pressed={data.report.diabetes.mode === opt.mode}
-            onclick={() => chooseDiabetes(opt.mode)}
-          >
-            <strong>{opt.label}</strong>
-            <small>{opt.desc}</small>
-          </button>
-        {/each}
-      </div>
-
-      <div class="glucose-hero {data.vis.glucoseKnown ? data.report.diabetes.tone : 'ok'}">
-        <div>
-          <span class="gh-eyebrow">
-            {data.vis.glucoseLive ? 'Live CGM Blood Glucose' : 'Blood Glucose'} · {data.report.diabetes.modeLabel}
-          </span>
-          <div class="gh-reading">
-            {#if data.vis.glucoseLive}
-              <strong>{data.report.diabetes.formatted}</strong>
-              <span class="gh-arrow" title={data.report.diabetes.trend.label}>{data.report.diabetes.trend.arrow}</span>
-              <span class="gh-band">{data.report.diabetes.bandWord}</span>
-            {:else if data.vis.glucoseKnown && data.clinical.lastFingerstick}
-              <strong>{formatGlucose(data.clinical.lastFingerstick.glucoseMgDl, data.report.diabetes.unit)}</strong>
-              <span class="gh-band">Fingerstick · {fmtAge(data.vis.fingerstickAgeHours)}</span>
-            {:else if data.vis.labsKnown && data.clinical.lastBloodwork?.glucoseMgDl}
-              <strong>{formatGlucose(data.clinical.lastBloodwork.glucoseMgDl, data.report.diabetes.unit)}</strong>
-              <span class="gh-band">GP Lab · {fmtAge(data.vis.labsAgeHours)}</span>
-            {:else}
-              <strong>Unmeasured</strong>
-              <span class="gh-band">Wear CGM or use Glucometer</span>
-            {/if}
-          </div>
-          <small>{data.report.diabetes.hint}</small>
-        </div>
-        <div class="gh-metrics">
-          <div class="unit-switch" role="group" aria-label="Glucose display units">
-            <button type="button" class:active={data.report.diabetes.unit === 'mgdl'} onclick={() => chooseUnit('mgdl')}>mg/dL</button>
-            <button type="button" class:active={data.report.diabetes.unit === 'mmol'} onclick={() => chooseUnit('mmol')}>mmol/L</button>
-          </div>
-          {#if data.report.diabetes.mode !== 'none'}
-            <div class="gh-mini">
-              {#if data.vis.glucoseLive}
-                <span>Time in Range: <strong>{data.report.diabetes.timeInRangePct}%</strong></span>
-              {/if}
-              <span>
-                Est. A1C: <strong>{data.shownA1c !== null ? `${data.shownA1c}%` : 'GP lab needed'}</strong>
-              </span>
-              {#if data.report.diabetes.insulinOnBoard > 0}
-                <span>Active Insulin: <strong>{data.report.diabetes.insulinOnBoard}u</strong></span>
-              {/if}
-            </div>
-          {/if}
-        </div>
-      </div>
-
-      {#if data.report.diabetes.mode !== 'none'}
-        <div class="nutr-actions">
-          {#if data.vis.ownedDevices.glucometer}
-            <button type="button" class="hd-btn" onclick={() => runMonitor('glucometer')}>Check Fingerstick Glucose</button>
-          {/if}
-          <button type="button" class="hd-btn primary" onclick={() => doseRapid(3)}>
-            Take Rapid Insulin (3u) · {data.report.diabetes.insulinDoses} left
-          </button>
-          <button type="button" class="hd-btn" class:primary={data.report.diabetes.dailyMedDue} onclick={doseDailyDiab}>
-            Take {data.report.diabetes.dailyMedLabel}
-            {#if data.report.diabetes.mode === 'type2'}
-              ({data.report.diabetes.metforminTabs} left){/if}
-            {#if data.report.diabetes.dailyMedDue}
-              · Due{/if}
-          </button>
-          <button type="button" class="hd-btn" class:primary={data.report.diabetes.band === 'low'} onclick={chewGlucoseTab}>
-            Eat Glucose Tab (+38 mg/dL) · {data.report.diabetes.glucoseTabs} left
-          </button>
-          {#if data.diabBagSupplies > 0}
-            <button type="button" class="hd-btn" onclick={unpackDiabSupplies}>Unpack Pharmacy Supplies ({data.diabBagSupplies})</button>
-          {/if}
-        </div>
-
-        <label class="toggle-row">
-          <input type="checkbox" checked={data.report.diabetes.cgmWorn} onchange={(e) => setCgm((e.currentTarget as HTMLInputElement).checked)} />
-          <span><strong>Wear CGM Sensor</strong> — displays live glucose &amp; trend arrow in the HUD bar and glycemic load on kitchen meals.</span>
-        </label>
-      {:else}
-        <p class="empty">
-          Enable Type 1 or Type 2 Diabetes above to track meal carbs &amp; glycemic load, insulin/Metformin dosing, glucose tablets, CGM alerts, and
-          GP A1C checkups.
-        </p>
-      {/if}
-    </section>
+    <HealthDiabetesSection
+      diabetes={data.report.diabetes}
+      diabetesOptions={DIABETES_OPTIONS}
+      glucoseLive={data.vis.glucoseLive}
+      glucoseKnown={data.vis.glucoseKnown}
+      labsKnown={data.vis.labsKnown}
+      glucometerOwned={data.vis.ownedDevices.glucometer}
+      lastFingerstickMgDl={data.clinical.lastFingerstick?.glucoseMgDl}
+      fingerstickAgeHours={data.vis.fingerstickAgeHours}
+      lastBloodworkMgDl={data.clinical.lastBloodwork?.glucoseMgDl}
+      labsAgeHours={data.vis.labsAgeHours}
+      shownA1c={data.shownA1c}
+      diabBagSupplies={data.diabBagSupplies}
+      {fmtAge}
+      onChooseDiabetes={chooseDiabetes}
+      onChooseUnit={chooseUnit}
+      onRunMonitor={runMonitor}
+      onDoseRapid={doseRapid}
+      onDoseDaily={doseDailyDiab}
+      onChewGlucoseTab={chewGlucoseTab}
+      onUnpackSupplies={unpackDiabSupplies}
+      onSetCgm={setCgm}
+    />
   {:else if page === 'conditions'}
     <section class="cycle-box">
       <div class="cond-toolbar">
@@ -2176,10 +1884,6 @@
     font-weight: 700;
     cursor: pointer;
   }
-  .unit-switch button.active {
-    background: var(--sodium);
-    color: var(--ink-on-accent);
-  }
   .gh-mini {
     display: flex;
     flex-wrap: wrap;
@@ -2465,10 +2169,6 @@
     color: var(--muted);
     list-style: none;
   }
-  .sub-details[open] .sub-h-summary {
-    margin-bottom: 0.45rem;
-    color: var(--paper);
-  }
   .health-home-grid {
     display: grid;
     grid-template-columns: repeat(auto-fit, minmax(min(14rem, 100%), 1fr));
@@ -2584,5 +2284,34 @@
   }
   .live-fx .fx.good {
     border-color: color-mix(in srgb, var(--good, #7a7) 60%, var(--line));
+  }
+  @media (max-width: 640px) {
+    .health-dash {
+      gap: 0.55rem;
+    }
+    .meter-grid,
+    .hd-summary {
+      max-width: 100%;
+    }
+    .mc-top {
+      flex-wrap: wrap;
+    }
+    .page-nav-head {
+      flex-wrap: wrap;
+    }
+  }
+  @media (max-height: 460px) {
+    .health-dash {
+      gap: 0.45rem;
+    }
+    .page-nav-head {
+      padding: 0.35rem 0.5rem;
+    }
+  }
+  @media (pointer: coarse) {
+    .hd-btn,
+    .hd-back-btn {
+      min-height: var(--touch-min, 44px);
+    }
   }
 </style>

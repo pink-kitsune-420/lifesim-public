@@ -363,6 +363,10 @@
       modHookVersion += 1;
     });
     const step = (ts: number) => {
+      if (document.hidden) {
+        lastTs = 0;
+        return;
+      }
       if (!lastTs) lastTs = ts;
       const rawDt = Math.min(0.05, Math.max(0, (ts - lastTs) / 1000));
       lastTs = ts;
@@ -474,9 +478,18 @@
       }
       rafId = requestAnimationFrame(step);
     };
+    const onVisibility = () => {
+      if (!document.hidden && !rafId) {
+        lastTs = 0;
+        rafId = requestAnimationFrame(step);
+      }
+    };
+    document.addEventListener('visibilitychange', onVisibility);
     rafId = requestAnimationFrame(step);
     return () => {
+      document.removeEventListener('visibilitychange', onVisibility);
       cancelAnimationFrame(rafId);
+      rafId = 0;
       unsub2D();
       unsub3D();
     };

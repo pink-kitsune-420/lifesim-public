@@ -1377,4 +1377,28 @@
     align-items: center;
     margin-top: 0.15rem;
   }
+  @media (max-width: 640px) {
+    .article-grid,
+    .mini-list.cols,
+    .shop-grid,
+    .recipe-web-grid {
+      grid-template-columns: 1fr;
+    }
+    .wire-list li {
+      grid-template-columns: 1fr;
+      gap: 0.25rem;
+    }
+  }
+  @media (max-height: 460px) {
+    .article-grid,
+    .shop-grid,
+    .recipe-web-grid {
+      gap: 0.45rem;
+    }
+  }
+  @media (pointer: coarse) {
+    .recipe-web-btns button {
+      min-height: var(--touch-min, 44px);
+    }
+  }
 </style>

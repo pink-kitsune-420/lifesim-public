@@ -59,16 +59,15 @@
     type WorldDressState,
   } from './world/world-stage-state';
   import { angleSet, angleSetsFor, snapYawToSet } from '../lib/presentation/modes';
+  import { freeWorldHydratedPolish, hydrateWorldPolishRecords } from './world/world-ai-sprite';
+  import WorldStageOverlays from './world/WorldStageOverlays.svelte';
   import {
     SpritePolishStore,
     characterPolishSignature,
-    inferPolishRecordMeta,
-    loadImageFromDataUrl,
     matchPolishedViewSlot,
     onSpritePolishChange,
     polishedFrameIndex,
     type HydratedPolishRecord,
-    type SpriteDirection,
   } from '../lib/rig2d';
 
   let {
@@ -215,17 +214,6 @@
   let aiSpriteCanvas: HTMLCanvasElement | null = null;
   let aiSpriteDrawnKey = '';
 
-  function freeWorldHydratedPolish(records: readonly HydratedPolishRecord[]) {
-    for (const rec of records) {
-      for (const list of rec.frames.values()) {
-        for (const c of list) {
-          c.width = 0;
-          c.height = 0;
-        }
-      }
-    }
-  }
-
   $effect(() => {
     const off = onSpritePolishChange(() => {
       worldPolishRevision++;
@@ -245,77 +233,16 @@
     if (!pal || !name) return;
     const sig = characterPolishSignature({ name, palette: pal, style: styleNow });
     let cancelled = false;
-    void (async () => {
-      const found = await worldPolishStore.findByCharacter(sig);
-      if (cancelled) return;
-      const hydrated: HydratedPolishRecord[] = [];
-      for (const record of found) {
-        const meta = inferPolishRecordMeta(record);
-        if (!meta) continue;
-        const frames = new Map<SpriteDirection, HTMLCanvasElement[]>();
-        for (const [dir, urls] of Object.entries(record.directionCleanUrls) as [SpriteDirection, string[]][]) {
-          if (!Array.isArray(urls) || urls.length === 0) continue;
-          const canvases: HTMLCanvasElement[] = [];
-          for (const url of urls) {
-            try {
-              const img = await loadImageFromDataUrl(url);
-              if (cancelled) {
-                freeWorldHydratedPolish(hydrated);
-                for (const c of canvases) {
-                  c.width = 0;
-                  c.height = 0;
-                }
-                return;
-              }
-              const c = document.createElement('canvas');
-              c.width = img.naturalWidth || img.width;
-              c.height = img.naturalHeight || img.height;
-              c.getContext('2d')!.drawImage(img, 0, 0);
-              canvases.push(c);
-            } catch {
-              /* skip undecodable cached frame */
-            }
-          }
-          if (canvases.length > 0) frames.set(dir, canvases);
-        }
-        if (frames.size > 0) {
-          hydrated.push({
-            record,
-            angleSet: meta.angleSet,
-            clip: meta.clip,
-            manifest: {
-              version: 1,
-              image: 'sprites.png',
-              character: name,
-              artStyle: styleNow.id,
-              renderStyleId: styleNow.id,
-              cadence: { id: '24fps', fps: 24, holdFrames: 1, poseHoldFrames: 0, stepCameraTurn: false, source: 'style' },
-              angleSet: meta.angleSet,
-              treatment: 'standard',
-              renderer: 'puppet',
-              clip: meta.clip,
-              loop: true,
-              frameCount: 8,
-              frameMs: meta.clip === 'walk' ? 100 : 500,
-              durationMs: meta.clip === 'walk' ? 800 : 4000,
-              anchor: { x: 64, y: 133 },
-              coordinates: '',
-              directionOrder: [],
-              pixelsPerMetre: 148 / 2.4,
-              strideMetres: 0,
-              frameWidth: 128,
-              frameHeight: 148,
-              sheetWidth: 1024,
-              sheetHeight: 148,
-              frames: [],
-            },
-            frames,
-          });
-        }
-      }
+    void hydrateWorldPolishRecords({
+      store: worldPolishStore,
+      signature: sig,
+      name,
+      styleId: styleNow.id,
+      isCancelled: () => cancelled,
+    }).then((hydrated) => {
       if (!cancelled) worldHydratedPolish = hydrated;
       else freeWorldHydratedPolish(hydrated);
-    })();
+    });
     return () => {
       cancelled = true;
     };
@@ -1590,156 +1517,15 @@
       <div class="joy-knob" style:transform={`translate(${joystickVec.x * 24}px, ${joystickVec.y * 24}px)`}></div>
     </div>
 
-    {#if hairStationModal && session.game}
-      {@const gHair = bodyHairOf(session.game, session.game.player.id)}
-      <div
-        class="consent-modal"
-        role="dialog"
-        aria-modal="true"
-        aria-label="Grooming &amp; Clinic Care"
-        data-testid="world-hair-modal"
-        tabindex="-1"
-        use:cycleDialogTab
-        style="max-width:440px;"
-      >
-        <div class="side-head">
-          <strong>{hairStationModal === 'clinic-hair' ? 'Clinic Laser & Electrolysis' : 'Bathroom Grooming'}</strong>
-          <button type="button" onclick={() => (hairStationModal = null)}>Close</button>
-        </div>
-        {#if hairStationModal === 'grooming'}
-          <button
-            type="button"
-            onclick={() => {
-              session.mutate((g) => {
-                shaveHairZones(g, g.player.id);
-                g.advance(15);
-              });
-              statusNotice = 'Shaved all body zones smoothly.';
-            }}
-          >
-            Quick Shave All Zones
-          </button>
-        {/if}
-        <div style="display:flex;flex-direction:column;gap:0.35rem;max-height:240px;overflow-y:auto;">
-          {#each Object.entries(gHair.zones) as [zId, zState] (zId)}
-            <div style="display:flex;justify-content:space-between;align-items:center;gap:0.4rem;font-size:0.78rem;">
-              <span>
-                <strong>{hairZoneLabel(zId)}</strong>: {hairVisualStage(zState)} ({zState.lengthMm.toFixed(1)}mm)
-                {#if zState.permanentReduction > 0}
-                  · {Math.round(zState.permanentReduction * 100)}% perm{/if}
-              </span>
-              <span style="display:flex;gap:0.25rem;">
-                {#if hairStationModal === 'grooming'}
-                  <button
-                    type="button"
-                    onclick={() =>
-                      session.mutate((g) => {
-                        shaveHairZones(g, g.player.id, [zId]);
-                        g.advance(8);
-                      })}
-                  >
-                    Shave
-                  </button>
-                  <button
-                    type="button"
-                    onclick={() =>
-                      session.mutate((g) => {
-                        trimHairZones(g, g.player.id, [zId], 3);
-                        g.advance(8);
-                      })}
-                  >
-                    Trim
-                  </button>
-                  <button
-                    type="button"
-                    onclick={() =>
-                      session.mutate((g) => {
-                        waxHairZones(g, g.player.id, [zId], 11);
-                        g.advance(20);
-                      })}
-                  >
-                    Wax
-                  </button>
-                {:else}
-                  <button
-                    type="button"
-                    onclick={() =>
-                      session.mutate((g) => {
-                        if (g.stat(g.player.id, 'stat.money') < LASER_COST_PER_ZONE) return;
-                        g.addStats(g.player.id, { 'stat.money': -LASER_COST_PER_ZONE });
-                        applyLaserHairReduction(g, g.player.id, zId);
-                        g.advance(40);
-                      })}
-                  >
-                    Laser (${LASER_COST_PER_ZONE})
-                  </button>
-                  <button
-                    type="button"
-                    onclick={() =>
-                      session.mutate((g) => {
-                        if (g.stat(g.player.id, 'stat.money') < ELECTROLYSIS_COST_PER_ZONE) return;
-                        g.addStats(g.player.id, { 'stat.money': -ELECTROLYSIS_COST_PER_ZONE });
-                        applyElectrolysisSession(g, g.player.id, zId);
-                        g.advance(45);
-                      })}
-                  >
-                    Electrolysis (${ELECTROLYSIS_COST_PER_ZONE})
-                  </button>
-                {/if}
-              </span>
-            </div>
-          {/each}
-        </div>
-      </div>
-    {/if}
-
-    {#if mp.pendingPrompt}
-      {@const promptReq = mp.pendingPrompt}
-      <div
-        class="consent-modal"
-        role="dialog"
-        aria-modal="true"
-        aria-label="Interaction Consent Prompt"
-        data-testid="mp-consent-prompt"
-        tabindex="-1"
-        use:cycleDialogTab
-      >
-        <strong>{promptReq.fromName} requests: {promptReq.actionLabel}</strong>
-        <div class="consent-actions">
-          <button type="button" class="primary" onclick={() => worldMultiplayer.respondInteraction(promptReq.id, true)}> Accept </button>
-          <button type="button" onclick={() => worldMultiplayer.respondInteraction(promptReq.id, false)}>Decline</button>
-        </div>
-      </div>
-    {/if}
-    {#if mp.connected}
-      <div class="mp-peers-float side-block" data-testid="world-mp-peers">
-        <div class="side-head">
-          <strong>Peers in Room ({peersInRoom.length})</strong>
-          <span class="mp-pill">{mp.clothedFallbackActive ? 'Clothed Fallback' : '18+ Opt-In'}</span>
-        </div>
-        {#each peersInRoom as peer (peer.id)}
-          <div class="peer-row">
-            <span>{peer.name} ({peer.wearMode})</span>
-            <div class="peer-btns">
-              <button type="button" onclick={() => worldMultiplayer.clothePeer(peer.id, !peer.clothedOverride)}>
-                {peer.clothedOverride ? 'Uncover' : 'Clothe'}
-              </button>
-              <button type="button" onclick={() => worldMultiplayer.hidePeer(peer.id, !peer.hidden)}>
-                {peer.hidden ? 'Show' : 'Hide'}
-              </button>
-              <button type="button" onclick={() => worldMultiplayer.mutePeer(peer.id, !peer.muted)}>
-                {peer.muted ? 'Unmute' : 'Mute'}
-              </button>
-              <button type="button" onclick={() => worldMultiplayer.blockPeer(peer.id, !peer.blocked)}>
-                {peer.blocked ? 'Unblock' : 'Block'}
-              </button>
-              <button type="button" onclick={() => worldMultiplayer.requestInteraction(peer.id, 'Wave / Chat', 'social')}> Interact </button>
-            </div>
-          </div>
-        {/each}
-        <button type="button" class="leave-btn" onclick={() => worldMultiplayer.disconnect()}>Leave World</button>
-      </div>
-    {/if}
+    <WorldStageOverlays
+      {hairStationModal}
+      pendingPrompt={mp.pendingPrompt}
+      mpConnected={mp.connected}
+      clothedFallbackActive={mp.clothedFallbackActive}
+      {peersInRoom}
+      onCloseHair={() => (hairStationModal = null)}
+      onNotice={(msg) => (statusNotice = msg)}
+    />
   </div>
 </section>
 
@@ -1942,8 +1728,7 @@
       white-space: nowrap;
     }
   }
-  .interact-banner button,
-  .consent-actions button {
+  .interact-banner button {
     padding: 0.3rem 0.65rem;
     border-radius: 6px;
     border: 1px solid rgba(255, 255, 255, 0.2);
@@ -1995,78 +1780,11 @@
       display: none;
     }
   }
-  .consent-modal {
-    position: absolute;
-    top: 4rem;
-    left: 50%;
-    transform: translateX(-50%);
-    background: rgba(15, 23, 42, 0.96);
-    color: #f8fafc;
-    border: 1px solid #fbbf24;
-    border-radius: 10px;
-    padding: 0.65rem 0.9rem;
-    z-index: 10;
-    display: flex;
-    flex-direction: column;
-    gap: 0.5rem;
-  }
-  .consent-actions {
-    display: flex;
-    gap: 0.5rem;
-  }
-  .mp-peers-float {
-    position: absolute;
-    top: 3.2rem;
-    right: 0.65rem;
-    width: min(260px, calc(100% - 1.3rem));
-    max-height: 55%;
-    overflow-y: auto;
-    z-index: var(--z-float);
-  }
-  .side-block {
-    background: color-mix(in srgb, var(--sunken) 92%, transparent);
-    color: var(--paper);
-    border: 1px solid var(--line);
-    border-radius: 10px;
-    padding: 0.6rem;
-    display: flex;
-    flex-direction: column;
-    gap: 0.45rem;
-    font-size: 0.8rem;
-  }
   .side-head {
     display: flex;
     justify-content: space-between;
     align-items: center;
     gap: 0.4rem;
-  }
-  .leave-btn,
-  .peer-btns button {
-    padding: 0.28rem 0.52rem;
-    border-radius: 6px;
-    border: 1px solid rgba(255, 255, 255, 0.2);
-    background: rgba(255, 255, 255, 0.08);
-    color: inherit;
-    cursor: pointer;
-    font-size: 0.73rem;
-  }
-  .peer-row {
-    display: flex;
-    flex-direction: column;
-    gap: 0.25rem;
-    padding-top: 0.3rem;
-    border-top: 1px solid rgba(255, 255, 255, 0.1);
-  }
-  .peer-btns {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 0.25rem;
-  }
-  .mp-pill {
-    font-size: 0.7rem;
-    padding: 0.12rem 0.4rem;
-    border-radius: 999px;
-    background: color-mix(in srgb, var(--sodium) 24%, transparent);
   }
   .director-drawer {
     position: absolute;

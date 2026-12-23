@@ -1,11 +1,15 @@
 <script lang="ts">
-  import { onMount } from 'svelte';
+  import { onMount, type Component } from 'svelte';
   import { session } from './lib/session.svelte';
   import { observer } from './lib/observer.svelte';
   import { ui } from './lib/ui.svelte';
-  import SceneStudio from './components/SceneStudio.svelte';
+  import Play from './components/Play.svelte';
+  import Title from './components/Title.svelte';
   let sceneStudio = $state(window.location.hash === '#scene-studio');
   let animationLab = $state(window.location.hash === '#animation-lab');
+  let SceneStudioComp = $state<Component | null>(null);
+  let AnimationLabComp = $state<Component | null>(null);
+  let studioLoadError = $state<string | null>(null);
   onMount(() => {
     const syncPage = () => {
       sceneStudio = window.location.hash === '#scene-studio';
@@ -13,6 +17,20 @@
     };
     window.addEventListener('hashchange', syncPage);
     return () => window.removeEventListener('hashchange', syncPage);
+  });
+  $effect(() => {
+    if (sceneStudio && !SceneStudioComp) {
+      studioLoadError = null;
+      import('./components/SceneStudio.svelte')
+        .then((m) => (SceneStudioComp = m.default))
+        .catch(() => (studioLoadError = 'Could not load Scene Studio.'));
+    }
+    if (animationLab && !AnimationLabComp) {
+      studioLoadError = null;
+      import('./components/AnimationLab.svelte')
+        .then((m) => (AnimationLabComp = m.default))
+        .catch(() => (studioLoadError = 'Could not load Animation Lab.'));
+    }
   });
   $effect(() => {
     if (!observer.enabled || animationLab || sceneStudio) return;
@@ -25,15 +43,24 @@
       narrow: ui.narrow,
     });
   });
-  import Play from './components/Play.svelte';
-  import Title from './components/Title.svelte';
-  import AnimationLab from './components/AnimationLab.svelte';
 </script>
 
 {#if sceneStudio}
-  <SceneStudio />
+  {#if SceneStudioComp}
+    <SceneStudioComp />
+  {:else if studioLoadError}
+    <main><p role="alert">{studioLoadError}</p></main>
+  {:else}
+    <main><p role="status" aria-label="Loading Scene Studio">Loading Scene Studio…</p></main>
+  {/if}
 {:else if animationLab}
-  <AnimationLab />
+  {#if AnimationLabComp}
+    <AnimationLabComp />
+  {:else if studioLoadError}
+    <main><p role="alert">{studioLoadError}</p></main>
+  {:else}
+    <main><p role="status" aria-label="Loading Animation Lab">Loading Animation Lab…</p></main>
+  {/if}
 {:else if session.importingSave}
   <main><p role="status" aria-label="Save import">Opening saved life…</p></main>
 {:else if session.game}

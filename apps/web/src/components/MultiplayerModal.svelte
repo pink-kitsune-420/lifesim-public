@@ -1,6 +1,7 @@
 <script lang="ts">
   import { isAdultHooksAllowed } from '@lifesim/bundled';
   import { ADULT_AGE } from '@lifesim/engine';
+  import { cycleDialogTab } from '../lib/dialog-tab';
   import { session } from '../lib/session.svelte';
   import {
     fetchWorldInfo,
@@ -144,8 +145,24 @@
   }
 </script>
 
+<svelte:window
+  onkeydown={(e) => {
+    if (e.key === 'Escape' && !e.defaultPrevented && !document.querySelector('dialog[open]')) {
+      e.preventDefault();
+      onclose();
+    }
+  }}
+/>
+
 <div class="mp-backdrop" role="presentation" onclick={(e) => e.target === e.currentTarget && onclose()}>
-  <div class="mp-dialog" role="dialog" aria-modal="true" aria-label="Multiplayer World & Safety Gate" data-testid="multiplayer-modal">
+  <div
+    class="mp-dialog"
+    use:cycleDialogTab
+    role="dialog"
+    aria-modal="true"
+    aria-label="Multiplayer World & Safety Gate"
+    data-testid="multiplayer-modal"
+  >
     <header class="mp-head">
       <div>
         <h2>Multiplayer World</h2>
@@ -558,5 +575,57 @@
     overflow-x: auto;
     white-space: pre-wrap;
     word-break: break-word;
+  }
+  @media (max-width: 640px) {
+    .mp-backdrop {
+      padding: 0.45rem;
+    }
+    .mp-dialog {
+      width: 100%;
+      max-height: 94dvh;
+      padding: 0.85rem;
+      border-radius: var(--r-md);
+    }
+    .mp-grid,
+    .mp-card-row {
+      grid-template-columns: 1fr;
+    }
+    .mp-tabs {
+      flex-wrap: wrap;
+    }
+    .mp-tabs button {
+      flex: 1 1 auto;
+    }
+    .mp-dialog :is(input, select, code) {
+      min-width: 0;
+      max-width: 100%;
+    }
+  }
+  @media (max-height: 460px) {
+    .mp-backdrop {
+      padding: 0.35rem;
+    }
+    .mp-dialog {
+      max-height: 94dvh;
+      padding: 0.65rem 0.85rem;
+    }
+    .mp-sub {
+      display: none;
+    }
+    .mp-tabs {
+      margin: 0.5rem 0;
+    }
+  }
+  @media (pointer: coarse) {
+    .mp-close,
+    .mp-tabs button,
+    .mp-actions button,
+    .mp-code-head button {
+      min-height: var(--touch-min, 44px);
+    }
+    .mp-check {
+      min-height: var(--touch-min, 44px);
+      align-items: center;
+    }
   }
 </style>

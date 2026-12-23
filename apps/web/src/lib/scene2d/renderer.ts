@@ -19,7 +19,6 @@ import type { Rig3DInstance } from '../rig3d/rig3d-types';
 import { evaluateRig2DFrame, paintRigActor, type Rig2DActorFrame } from '../rig2d';
 import { actorStyle, at, pins, pixelFinish, spriteIndex, type Layer, type Project } from './project';
 import { lowerInk } from './paint';
-import harbor from './harbor.webp?inline';
 
 export const width = 1280,
   height = 720;
@@ -32,7 +31,12 @@ export function canvas(w: number, h: number) {
 }
 export async function decode(src: string) {
   const img = new Image();
-  img.src = src === 'harbor' ? harbor : src;
+  if (src === 'harbor') {
+    const mod = await import('./harbor.webp');
+    img.src = mod.default;
+  } else {
+    img.src = src;
+  }
   await img.decode();
   if (!img.width || !img.height || img.width * img.height > 16777216) throw Error('Use a raster image up to 16 megapixels.');
   return img;

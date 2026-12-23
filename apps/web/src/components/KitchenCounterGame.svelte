@@ -182,6 +182,11 @@
     let prev = performance.now();
 
     const tick = (now: number) => {
+      if (document.hidden) {
+        prev = now;
+        rafId = requestAnimationFrame(tick);
+        return;
+      }
       const dt = Math.min(0.08, (now - prev) / 1000);
       prev = now;
       phaseTime += dt;

@@ -1,6 +1,6 @@
-import { applyPixelArtPass, pixelArtTargetHeight } from '../../lib/rig2d';
+import { applyPixelArtPass, pixelArtTargetHeight } from '../../lib/rig2d/pixel-art-pass';
 import type { RenderStyleOverlayPass } from '../../lib/rig3d/render-styles';
-import type { RoomTemplateKind, RoomThemePalette } from '../../lib/world/room-architect';
+import type { RoomTemplateKind, RoomThemePalette } from '../../lib/world/room-themes';
 import type { WorldFurnitureLandmark } from './world-stage-state';
 import { roomMeterToSideScreen } from './world-stage-state';
 import type { WorldAABB, WorldPortal } from '../../lib/world/world-interfaces';

@@ -9,9 +9,11 @@
     resolveEffectiveCadencePolicy,
     type CadenceOverride,
   } from '../../lib/presentation/motion-cadence';
-  import { evaluateRig2DFrame, illustrationForFlatStyle, paintRigActor } from '../../lib/rig2d';
+  import { evaluateRig2DFrame } from '../../lib/rig2d/rig2d-skeleton';
+  import { paintRigActor } from '../../lib/rig2d/rig2d-puppet';
+  import { illustrationForFlatStyle } from '../../lib/rig2d/illustration';
   import { resolveRenderStyleFromRender } from '../../lib/rig3d/render-styles';
-  import { computeWalkMoveVector } from '../../lib/rig3d/world-camera';
+  import { computeWalkMoveVector } from '../../lib/world/walk-input';
   import { typingIn } from '../../lib/keys';
   import { session } from '../../lib/session.svelte';
   import { ui } from '../../lib/ui.svelte';

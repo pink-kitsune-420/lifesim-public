@@ -1,5 +1,6 @@
 <script lang="ts">
   import StudioWorkspace from './StudioWorkspace.svelte';
+  import WizardIdentityStep from './character/WizardIdentityStep.svelte';
   import { cycleDialogTab } from '../lib/dialog-tab';
   import { onDestroy, onMount, untrack } from 'svelte';
   import {
@@ -759,139 +760,28 @@
 
         <div class="wiz-body scroll" data-studio-scroll>
           {#if step === 0}
-            {#if presets.length}
-              <section class="block">
-                <h3>Starter archetypes</h3>
-                <div class="preset-grid">
-                  {#each presets as p (p.id)}
-                    <button type="button" class="preset-card" onclick={() => applyPreset(p)}>
-                      <strong>{p.label}</strong>
-                      <small>{p.tagline}</small>
-                    </button>
-                  {/each}
-                </div>
-              </section>
-            {/if}
-
-            <section class="block">
-              <h3>Identity</h3>
-              <div class="row-identity">
-                <label>
-                  <span>Name</span>
-                  <input type="text" bind:value={name} maxlength="40" required autocomplete="off" />
-                </label>
-                <label>
-                  <span>Pronouns</span>
-                  <select value={pronouns} onchange={(e) => changePronouns(e.currentTarget.value as Pronouns)}>
-                    <option value="she">she / her</option>
-                    <option value="he">he / him</option>
-                    <option value="they">they / them</option>
-                  </select>
-                </label>
-                <label>
-                  <span>Age</span>
-                  <input type="number" bind:value={age} min="18" max="90" />
-                </label>
-              </div>
-              <div class="row-identity">
-                <label>
-                  <span>Gender identity</span>
-                  <select bind:value={genderIdentity}>
-                    {#each GENDER_IDENTITY_OPTIONS as opt (opt.id)}
-                      <option value={opt.id}>{opt.label}</option>
-                    {/each}
-                  </select>
-                </label>
-                <label>
-                  <span>Pronoun display</span>
-                  <input
-                    type="text"
-                    bind:value={pronounDisplay}
-                    oninput={(e) => (explicitDisplay = !!e.currentTarget.value.trim())}
-                    maxlength="28"
-                    list="wiz-pronoun-presets"
-                    placeholder="e.g. she/they, xe/xem"
-                  />
-                  <datalist id="wiz-pronoun-presets">
-                    {#each PRONOUN_DISPLAY_PRESETS as p (p)}
-                      <option value={p}></option>
-                    {/each}
-                  </datalist>
-                </label>
-                {#if genderIdentity === 'custom'}
-                  <label>
-                    <span>Custom identity</span>
-                    <input type="text" bind:value={customGenderLabel} maxlength="36" placeholder="Self-described…" />
-                  </label>
-                {/if}
-              </div>
-              <div class="row-identity">
-                <label>
-                  <span>Speaking voice <small>(shapes reply suggestions &amp; AI rewrite)</small></span>
-                  <select bind:value={voiceStyle}>
-                    {#each PLAYER_VOICE_STYLES as opt (opt.id)}
-                      <option value={opt.id}>{opt.label}</option>
-                    {/each}
-                  </select>
-                </label>
-                <label>
-                  <span>Voice pitch</span>
-                  <select bind:value={voicePitch}>
-                    {#each VOICE_PITCH_OPTIONS as opt (opt.id)}
-                      <option value={opt.id}>{opt.label}</option>
-                    {/each}
-                  </select>
-                </label>
-                <label>
-                  <span>Voice nuance <small>(optional)</small></span>
-                  <input type="text" bind:value={voiceNote} maxlength="160" placeholder="e.g. dry humor, coffee puns, polite when nervous" />
-                </label>
-              </div>
-              <label class="full">
-                <span>Short bio <small>(shown in Me and shared with AI dialogue)</small></span>
-                <textarea rows="3" bind:value={bio} maxlength="360" placeholder="Where did you come from, and what are you hoping to build here?"
-                ></textarea>
-              </label>
-              <div class="quirk-editor">
-                <span>Personal quirks <small>(up to 6)</small></span>
-                <div class="quirk-row">
-                  <input
-                    type="text"
-                    bind:value={quirkInput}
-                    maxlength="28"
-                    placeholder="Add a quirk (e.g. night owl, tea snob)…"
-                    onkeydown={(e) => {
-                      if (e.key === 'Enter') {
-                        e.preventDefault();
-                        addQuirk();
-                      }
-                    }}
-                  />
-                  <button type="button" class="ghost" disabled={!quirkInput.trim() || quirks.length >= 6} onclick={addQuirk}>Add</button>
-                </div>
-                {#if quirks.length}
-                  <div class="chips">
-                    {#each quirks as q (q)}
-                      <button type="button" class="chip on" onclick={() => (quirks = quirks.filter((x) => x !== q))}>{q} ×</button>
-                    {/each}
-                  </div>
-                {/if}
-              </div>
-            </section>
-
-            {#if scenarios.length > 1}
-              <section class="block">
-                <h3>Starting moment</h3>
-                <div class="card-grid">
-                  {#each scenarios as sc (sc.id)}
-                    <button type="button" class="choice-card" class:selected={selectedScenario?.id === sc.id} onclick={() => (scenarioId = sc.id)}>
-                      <strong>{sc.label}</strong>
-                      <small>{sc.description}</small>
-                    </button>
-                  {/each}
-                </div>
-              </section>
-            {/if}
+            <WizardIdentityStep
+              {presets}
+              {scenarios}
+              {selectedScenario}
+              bind:name
+              {pronouns}
+              bind:age
+              bind:genderIdentity
+              bind:pronounDisplay
+              bind:explicitDisplay
+              bind:customGenderLabel
+              bind:voiceStyle
+              bind:voicePitch
+              bind:voiceNote
+              bind:bio
+              bind:quirks
+              bind:quirkInput
+              bind:scenarioId
+              onApplyPreset={applyPreset}
+              onChangePronouns={changePronouns}
+              onAddQuirk={addQuirk}
+            />
           {:else if step === 1}
             <CharacterEditorTabs
               look={visualLook}
@@ -1523,12 +1413,10 @@
     border-color: var(--sodium);
     background: var(--sodium-dim);
   }
-  .preset-card strong,
   .choice-card strong {
     display: block;
     font-size: var(--t-sm);
   }
-  .preset-card small,
   .choice-card small {
     display: block;
     margin-top: 0.2rem;
@@ -1563,9 +1451,7 @@
   }
   label input[type='text'],
   label input[type='number'],
-  label select,
-  label textarea,
-  .quirk-row input {
+  label select {
     min-width: 0;
     width: 100%;
     max-width: 100%;
@@ -1611,9 +1497,6 @@
   .quirk-row {
     display: flex;
     gap: 0.45rem;
-  }
-  .quirk-row input {
-    flex: 1;
   }
   .chips {
     display: flex;

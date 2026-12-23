@@ -718,9 +718,26 @@
   }
 
   function renderFrame(nowMs: number) {
-    if (disposed) return;
+    if (disposed || document.hidden) {
+      rafId = 0;
+      return;
+    }
     rafId = requestAnimationFrame(renderFrame);
     drawFrame(nowMs);
+  }
+
+  function onStageVisibility() {
+    if (disposed || document.hidden) {
+      if (rafId) {
+        cancelAnimationFrame(rafId);
+        rafId = 0;
+      }
+      return;
+    }
+    if (!rafId && renderer) {
+      prevMs = performance.now();
+      rafId = requestAnimationFrame(renderFrame);
+    }
   }
 
   export function startPair(session: PairSession, palettes: [RigPalette, RigPalette, ...RigPalette[]]) {
@@ -873,6 +890,7 @@
     window.addEventListener('pointerdown', onSliderStart, true);
     window.addEventListener('pointerup', onSliderEnd, true);
     window.addEventListener('pointercancel', onSliderEnd, true);
+    document.addEventListener('visibilitychange', onStageVisibility);
     window.addEventListener('blur', camInput.abandon, true);
     window.addEventListener('blur', onSliderEnd);
     return () => {
@@ -923,6 +941,7 @@
     window.removeEventListener('pointerdown', onSliderStart, true);
     window.removeEventListener('pointerup', onSliderEnd, true);
     window.removeEventListener('pointercancel', onSliderEnd, true);
+    document.removeEventListener('visibilitychange', onStageVisibility);
     window.removeEventListener('blur', camInput.abandon, true);
     window.removeEventListener('blur', onSliderEnd);
     rigCtrl.dispose();

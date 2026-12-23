@@ -199,6 +199,8 @@ import {
   type EvaluatedUniversalHuman,
   GARMENT_BITS,
 } from './universal-human-data';
+import { buildRigEyePack } from './procedural-rig-helpers';
+export { buildRigEyePack } from './procedural-rig-helpers';
 import {
   createClothingMaterial,
   createMouthCavityMaterial,
@@ -530,22 +532,37 @@ export function buildProceduralAnimeRig(pal: RigPalette, styleRender?: ArtStyleR
 
   const eyePattern = typeof pal.customAnatomy?.geneticEyePattern === 'string' ? pal.customAnatomy.geneticEyePattern : undefined;
   const pupilScale = 0.92 + clamp(pal.arousalDilate ?? 0.25, 0, 1) * 0.24;
-  function makeEye(design?: string, tint?: string, shape?: string) {
-    const pattern = design && design !== 'inherit' ? design : eyePattern;
-    const colors =
-      tint && /^#[a-f0-9]{6}$/i.test(tint)
-        ? buildCharacterRamps({ ...pal, eyeColor: tint }, (pal.skinUndertone as SkinUndertoneId | undefined) ?? 'neutral', render, phys.pumpFlush)
-        : ramps;
-    const pack = createPbrEyeMaterial(colors, render, profile, pupilScale, pal.faceArchetype, pattern, shape);
-    trackMat(pack.material);
-    trackTex(pack.map);
-    return { ...pack, colors, pattern, shape };
-  }
-  const eyePack = makeEye(pal.leftOptic, pal.leftIrisTint, pal.leftIrisShape);
+  const eyePack = buildRigEyePack({
+    pal,
+    render,
+    profile,
+    ramps,
+    pumpFlush: phys.pumpFlush,
+    pupilScale,
+    defaultPattern: eyePattern,
+    design: pal.leftOptic,
+    tint: pal.leftIrisTint,
+    shape: pal.leftIrisShape,
+    trackMat,
+    trackTex,
+  });
   const rightPack =
     pal.leftOptic === pal.rightOptic && pal.leftIrisTint === pal.rightIrisTint && pal.leftIrisShape === pal.rightIrisShape
       ? eyePack
-      : makeEye(pal.rightOptic, pal.rightIrisTint, pal.rightIrisShape);
+      : buildRigEyePack({
+          pal,
+          render,
+          profile,
+          ramps,
+          pumpFlush: phys.pumpFlush,
+          pupilScale,
+          defaultPattern: eyePattern,
+          design: pal.rightOptic,
+          tint: pal.rightIrisTint,
+          shape: pal.rightIrisShape,
+          trackMat,
+          trackTex,
+        });
   const eyePacks = rightPack === eyePack ? [eyePack] : [eyePack, rightPack];
 
   const lashPack = createEyelashMaterial(ramps.hair.deepShade, render);

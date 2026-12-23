@@ -1557,4 +1557,22 @@
     font-size: 0.76rem;
     color: var(--muted);
   }
+  @media (max-width: 640px) {
+    .ex-grid,
+    .gear-grid {
+      grid-template-columns: 1fr;
+    }
+  }
+  @media (max-height: 460px) {
+    .ex-grid,
+    .gear-grid {
+      gap: 0.45rem;
+    }
+  }
+  @media (pointer: coarse) {
+    button,
+    input {
+      min-height: var(--touch-min, 44px);
+    }
+  }
 </style>

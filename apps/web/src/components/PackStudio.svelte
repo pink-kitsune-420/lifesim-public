@@ -894,4 +894,89 @@
     opacity: 0.45;
     cursor: not-allowed;
   }
+  @media (max-width: 560px) {
+    .studio-backdrop {
+      padding: 0.4rem;
+    }
+    .studio-modal {
+      width: 100%;
+      max-height: 94dvh;
+      border-radius: var(--r-md);
+    }
+    .head,
+    .world-arch,
+    .meta-bar,
+    .ai-bar,
+    .tabs,
+    .body,
+    .foot {
+      padding-left: 0.75rem;
+      padding-right: 0.75rem;
+    }
+    .meta-bar {
+      grid-template-columns: 1fr;
+    }
+    .meta-bar label,
+    .meta-bar input,
+    .world-arch input,
+    .ai-bar input,
+    .ai-bar select,
+    .add-form input,
+    .add-form select {
+      min-width: 0;
+      width: 100%;
+      max-width: 100%;
+    }
+    .ai-bar input {
+      flex: 1 1 100%;
+      min-width: 0;
+    }
+    .add-form {
+      grid-template-columns: 1fr;
+    }
+    .tabs {
+      flex-wrap: nowrap;
+      overflow-x: auto;
+      -webkit-overflow-scrolling: touch;
+    }
+    .tabs button {
+      flex: 0 0 auto;
+      white-space: nowrap;
+    }
+    .entries li {
+      flex-direction: column;
+      align-items: stretch;
+      gap: 0.5rem;
+    }
+    .foot {
+      flex-wrap: wrap;
+    }
+    .foot button {
+      flex: 1 1 auto;
+    }
+  }
+  @media (max-height: 460px) {
+    .studio-backdrop {
+      padding: 0.3rem;
+    }
+    .studio-modal {
+      max-height: 94dvh;
+    }
+    .head {
+      padding: 0.55rem 0.85rem;
+    }
+    .sub {
+      display: none;
+    }
+    .foot {
+      padding: 0.45rem 0.85rem;
+    }
+  }
+  @media (pointer: coarse) {
+    .tabs button,
+    .ghost,
+    .primary {
+      min-height: var(--touch-min, 44px);
+    }
+  }
 </style>

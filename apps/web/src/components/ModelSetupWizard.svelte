@@ -876,4 +876,27 @@
     border: 1px solid var(--line);
     color: var(--paper);
   }
+  @media (max-width: 640px) {
+    .form-grid {
+      grid-template-columns: 1fr;
+    }
+    .status.err {
+      grid-template-columns: 1fr;
+    }
+    .cors-tip code {
+      overflow-wrap: anywhere;
+    }
+  }
+  @media (max-height: 460px) {
+    .form-grid {
+      gap: 0.45rem;
+    }
+  }
+  @media (pointer: coarse) {
+    button,
+    input,
+    select {
+      min-height: var(--touch-min, 44px);
+    }
+  }
 </style>

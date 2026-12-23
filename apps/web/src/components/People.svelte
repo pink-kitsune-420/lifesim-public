@@ -210,5 +210,18 @@
     .axes {
       grid-template-columns: 1fr;
     }
+    .axes div {
+      grid-template-columns: 4.5rem 1fr;
+    }
+  }
+  @media (max-height: 460px) {
+    .axes {
+      gap: 0.35rem;
+    }
+  }
+  @media (pointer: coarse) {
+    .axes div {
+      min-height: var(--touch-min, 32px);
+    }
   }
 </style>

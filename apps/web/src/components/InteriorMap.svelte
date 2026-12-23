@@ -325,8 +325,19 @@
 
       const duration = Math.min(680, Math.max(320, totalDist * 2.1));
       walkTrail = pts;
+      if (document.hidden) {
+        playerPos = end;
+        walkTrail = [];
+        return;
+      }
       const startTime = performance.now();
       const step = (now: number) => {
+        if (document.hidden) {
+          playerPos = end;
+          playerRaf = 0;
+          walkTrail = [];
+          return;
+        }
         const raw = Math.min(1, (now - startTime) / duration);
         const eased = raw < 0.5 ? 2 * raw * raw : 1 - Math.pow(-2 * raw + 2, 2) / 2;
         playerPos = samplePolyline(pts, eased);
@@ -379,9 +390,18 @@
 
         const existing = npcRafs.get(npc.id);
         if (existing) cancelAnimationFrame(existing);
+        if (document.hidden) {
+          nextPos[npc.id] = end;
+          continue;
+        }
         const startTime = performance.now();
         const duration = 620;
         const step = (now: number) => {
+          if (document.hidden) {
+            npcPos = { ...npcPos, [npc.id]: end };
+            npcRafs.delete(npc.id);
+            return;
+          }
           const raw = Math.min(1, (now - startTime) / duration);
           const eased = raw < 0.5 ? 2 * raw * raw : 1 - Math.pow(-2 * raw + 2, 2) / 2;
           npcPos = { ...npcPos, [npc.id]: samplePolyline(pts, eased) };

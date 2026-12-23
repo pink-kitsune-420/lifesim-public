@@ -266,6 +266,11 @@
     let prev = performance.now();
     let elapsed = 0;
     const tick = (now: number) => {
+      if (document.hidden) {
+        prev = now;
+        rafId = requestAnimationFrame(tick);
+        return;
+      }
       const dt = Math.min(0.06, (now - prev) / 1000);
       prev = now;
       elapsed += dt;
