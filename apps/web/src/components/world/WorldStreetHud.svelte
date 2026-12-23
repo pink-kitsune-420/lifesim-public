@@ -58,12 +58,14 @@
   .prompt {
     pointer-events: auto;
   }
+  /* Side by side, so they don't cover the character's feet. */
   .prompts {
     display: flex;
-    flex-direction: column;
+    flex-wrap: wrap;
+    justify-content: center;
     align-items: center;
     gap: 0.4rem;
-    max-width: 100%;
+    max-width: min(100%, 44rem);
   }
   .prompt {
     display: flex;
@@ -82,6 +84,7 @@
     color: var(--muted);
   }
   .notice {
+    order: -1;
     padding: 0.3rem 0.65rem;
     border: 1px solid var(--line);
     border-radius: 7px;
@@ -144,6 +147,8 @@
       bottom: 3.6rem;
     }
     .prompts {
+      flex-direction: column;
+      flex-wrap: nowrap;
       align-items: flex-end;
     }
     .prompt {

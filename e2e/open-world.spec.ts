@@ -78,3 +78,54 @@ test('a park opens in every view, and 3D offers Top, Side and Chibi', async ({ p
   await expect(page.getByText('WebGL unavailable')).toHaveCount(0);
   expect(errors).toEqual([]);
 });
+
+test('the street, your bike and what you put down are still there after reloading, in every view', async ({ page }) => {
+  test.slow();
+  const errors = watchErrors(page);
+  await newLife(page);
+  await page.evaluate(() => {
+    const { session } = (globalThis as any).lifesim;
+    session.mutate((g: any) => {
+      g.setFlag(g.player.id, 'vehicles', [{ uid: 'v1', kind: 'bike', at: g.player.location }]);
+      if (!Object.keys(g.player.inventory).includes('core-life.groceries'))
+        g.emit('item.add', {
+          who: g.player.id,
+          item: g.content.items.all().find((i: any) => !i.tags?.includes('garment') && !i.tags?.includes('outfit')).id,
+          qty: 1,
+        });
+    });
+  });
+  await switchMode(page, 'Top-Down');
+  await page.getByRole('button', { name: 'Go outside', exact: true }).click();
+  await page
+    .getByRole('group', { name: 'Getting around' })
+    .getByRole('button', { name: /^Bike$/ })
+    .click();
+  await page.keyboard.down('d');
+  await expect(page.getByText(/Bike · [1-9]\d* km\/h/)).toBeVisible();
+  await page.waitForTimeout(800);
+  await page.keyboard.up('d');
+  await page.getByRole('button', { name: 'Get off' }).click();
+  await page.evaluate(async () => {
+    const { session } = (globalThis as any).lifesim;
+    await session.perform(session.game.options(session.game.player.id, { action: 'core-life.put-down' })[0].key);
+    await session.save();
+  });
+  await page.reload();
+  const go = page.getByRole('button', { name: /continue|resume/i }).first();
+  await expect(go.or(page.getByRole('button', { name: 'Go', exact: true })).first()).toBeVisible();
+  if (await go.isVisible()) await go.click();
+  for (const label of ['Top-Down', '2D Side']) {
+    await switchMode(page, label);
+    await expect(page.getByTestId('world-prompt').filter({ hasText: 'Your bike' })).toBeVisible();
+    await expect(page.getByTestId('world-prompt').filter({ hasText: 'Pick up' })).toBeVisible();
+  }
+  // Here you choose instead of walking up to things, from the same list.
+  await switchMode(page, 'VN');
+  const around = page.getByRole('group', { name: 'Around you' });
+  await around.getByRole('button', { name: /^Pick up/ }).click();
+  await expect(around.getByRole('button', { name: /^Pick up/ })).toHaveCount(0);
+  await around.getByRole('button', { name: 'Enter: Riverside Park' }).click();
+  await expect(page.getByRole('button', { name: 'Riverside Park' }).first()).toBeVisible();
+  expect(errors).toEqual([]);
+});
