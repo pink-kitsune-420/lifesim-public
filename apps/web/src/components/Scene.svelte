@@ -52,6 +52,7 @@
       import('./WorldStage3D.svelte').then((m) => (WorldStage3DComp = m.default)).catch(() => (world3dError = 'Could not load 3D stage.'));
     }
   });
+  import { streetPosition } from '../lib/world/world-controller';
   import WorldStage2D from './world/WorldStage2D.svelte';
   import WorldStageVN from './world/WorldStageVN.svelte';
 
@@ -305,7 +306,13 @@
   });
 
   const canShowFloorplan = $derived(!!v.floorplan && !!v.activeRoom);
-  const preferInterior = $derived(canShowFloorplan && v.place.viewpoint !== 'exterior');
+  // Out on the street the town map is the useful one. The drawer opening is what makes this look again.
+  const onStreet = $derived.by(() => {
+    void ui.worldViewMode;
+    void ui.stageDrawer;
+    return !!session.game && !!streetPosition(session.game);
+  });
+  const preferInterior = $derived(canShowFloorplan && v.place.viewpoint !== 'exterior' && !onStreet);
   const activeMapView = $derived<'interior' | 'town'>(
     mapMode === 'auto' ? (preferInterior ? 'interior' : 'town') : mapMode === 'interior' && canShowFloorplan ? 'interior' : 'town',
   );

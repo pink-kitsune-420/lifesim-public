@@ -108,7 +108,7 @@ export class StreetState {
   async enter(): Promise<void> {
     const door = this.door;
     const ctrl = this.ctrl;
-    if (!door || !ctrl || this.busy) return;
+    if (!door || !ctrl || this.busy || session.timedActivity) return;
     if (!door.enabled) {
       this.notice = door.detail;
       return;

@@ -649,8 +649,21 @@ export class OpenWorld implements ChunkStreamer {
   slide(fromX: number, fromZ: number, toX: number, toZ: number, radius: number): { x: number; z: number } {
     if (!this.blocked(toX, toZ, radius)) return { x: toX, z: toZ };
     if (this.blocked(fromX, fromZ, radius)) return this.nearestFree(fromX, fromZ, radius);
-    if (!this.blocked(toX, fromZ, radius)) return { x: toX, z: fromZ };
-    if (!this.blocked(fromX, toZ, radius)) return { x: fromX, z: toZ };
+    if (Math.abs(toX - fromX) > Math.abs(toZ - fromZ) * 0.2 && !this.blocked(toX, fromZ, radius)) return { x: toX, z: fromZ };
+    if (Math.abs(toZ - fromZ) > Math.abs(toX - fromX) * 0.2 && !this.blocked(fromX, toZ, radius)) return { x: fromX, z: toZ };
+    // Head-on into something narrow, like a tree or lamp post: sidestep toward the nearer gap, if there is one.
+    const step = Math.hypot(toX - fromX, toZ - fromZ);
+    if (step < 1e-6) return { x: fromX, z: fromZ };
+    const ux = (toX - fromX) / step;
+    const uz = (toZ - fromZ) / step;
+    for (let gap = 0.1; gap <= 1; gap += 0.1)
+      for (const side of [1, -1]) {
+        const ox = -uz * side;
+        const oz = ux * side;
+        if (this.blocked(fromX + ox * gap + ux * (step + 0.05), fromZ + oz * gap + uz * (step + 0.05), radius)) continue;
+        const next = { x: fromX + ox * Math.min(step, gap), z: fromZ + oz * Math.min(step, gap) };
+        if (!this.blocked(next.x, next.z, radius)) return next;
+      }
     return { x: fromX, z: fromZ };
   }
 

@@ -6,7 +6,18 @@ Each mod also carries its own semver in its definition; breaking data changes sh
 
 ## [Unreleased]
 
+### Added
+
+- **An open world in every walkable view:** the front door now leads onto a real street. The city streams in around you from the same districts the town map draws, so venues, parks, roads, bridges and water are where the map shows them. Walk it, or ride a car, bike, e-bike, skateboard or rental scooter you could already travel with. Going in at a venue's door uses the ordinary travel action, with its usual time, fare, opening hours and licence rules. Your spot on the street carries over when you switch views and shows live on the town map.
+- **Top and Side cameras in the 3D world,** with a Chibi switch for small, big-headed characters (on by default for Top).
+- **Zoom in the 2D views:** mouse wheel, pinch, `+`/`−` keys or the on-screen buttons, remembered separately for Side and Top-Down.
+
 ### Changed
+
+- **Rooms look the same in 3D, 2.5D, Side, Top-Down and VN.** One plan furnishes each room to scale, with doors set in walls, clear walkways and furniture that matches its purpose, and every view draws from it. The 3D views gain soft shadows.
+- **Top-Down characters are much larger** and the camera follows you.
+- **The town map puts venues on street fronts** instead of on top of roads, with ordinary buildings between them. AI-painted map tiles need repainting to match.
+- For game makers: each view mode now lists its capabilities (`openWorld`, `ride`, `zoom`) in `world-view-mode.ts`.
 - **Character, Species, Anatomy, Style, Clothing & Animation Lab Audit Remediation (Phases 1–5):**
   - **Phase 1 — Runtime Stability & CI Gates (`F-01`, `F-13`):** deduplicated reactive `each` keys across anatomy/orifice/landmark panels (`AnatomyExtensionsPanel.svelte`, `MultiOrificeControls.svelte`, `StageLandmarkOverlay.svelte`, `LabInteractionsTab.svelte`) and reconciled `scripts/body-sweep.mjs` `fitLegBends` weight validation.
   - **Phase 2 — 3D/2D Species, Skeleton & Non-Biped Parity (`F-03`, `F-04`, `F-05`, `F-09`, `F-12`, `F-14`, `F-18`):** guarded `attachHull` against `InstancedMesh` to remove the oversized maroon disc on `skeleton`; allowed bare-bones `skeleton` in `uncensored` mode; merged the `Human × Lamia-Naga` waist seam; unblocked native 2D adult puppet rendering and cleared the 2D overlay canvas synchronously on `FB:feature` switches; honored registered species `surface.pigment` when `keepsSkinByDefault` is `false`; auto-hid biped shorts on non-biped lowers and restored 2D `mushroom` cap, `ghost` translucency, and avian wing alignment.
@@ -88,6 +99,12 @@ Each mod also carries its own semver in its definition; breaking data changes sh
   - Added held-frame WebGL redraw skipping (`StageRenderCache`, `computeStageRenderKey`, `shouldSkipStageRedraw`) and hoisted per-frame scratch allocations in `stage-render-loop.ts`, paired with `forceRedraw` on `pinView()` / `Compare modes` captures.
   - Added viewport- and GPU-adaptive `effectiveStagePixelRatio` in `studio-review.ts` (preserving desktop `studioPixelRatio` parity while capping mobile `< 640px` DPR at `<= 1.25` and stepping down slow GPUs with hysteresis).
   - Added unit coverage in `apps/web/test/rig-phaseA-modular.test.ts`.
+
+### Fixed
+
+- Opening a park or any other place without rooms no longer crashes the 3D, 2.5D, Side and Top-Down views.
+- Rooms in a place with "bed" in its name, such as a two-bed flat, are no longer all styled as bedrooms.
+- The 3D world's sky follows the time of day; its colours were being ignored.
 
 ## [0.10.0-alpha.7] - 2026-12-22
 

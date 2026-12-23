@@ -129,6 +129,20 @@ describe('going outside', () => {
     expect(other.getZone().kind).toBe('interior');
     expect(streetPosition(game)).toBeNull();
     expect(JSON.stringify(game.world)).toBe(before);
+    other.stepOutside();
+    const room = roomsOfPlace(game.world.places[game.player.location]).at(-1)!;
+    other.enterRoomById(room.id);
+    expect(other.isOutside).toBe(false);
+    expect(other.getZone().room.id).toBe(room.id);
+  });
+
+  it('walks around a tree in the way instead of stopping at it', () => {
+    const game = newGame();
+    const open = new OpenWorld(game.world);
+    const tree = open.chunk(0, 0).objects.find((o) => o.kind === 'tree' && !open.blocked(o.x - 2, o.z, 0.34) && !open.blocked(o.x + 2, o.z, 0.34))!;
+    let p = { x: tree.x - 2, z: tree.z };
+    for (let i = 0; i < 80 && p.x < tree.x + 1; i++) p = open.slide(p.x, p.z, p.x + 0.12, p.z, 0.34);
+    expect(p.x).toBeGreaterThan(tree.x + 0.9);
   });
 
   it('enters venues through the travel the game itself offers', () => {

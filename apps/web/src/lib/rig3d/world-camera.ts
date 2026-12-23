@@ -249,7 +249,7 @@ export function createWorldCameraController(initial?: Partial<WorldCameraOptions
 
       const pitch = isIso ? 0.59 : clamp(options.pitchRad, 0.04, 1.35);
       // Streets need more surroundings in frame than a room does.
-      const distance = options.distanceM * (framing && outdoors ? 1.4 : 1);
+      const distance = options.distanceM * (framing && outdoors ? 1.15 : 1);
       const cosP = Math.cos(pitch);
       const desired = new THREE.Vector3(
         target.x + Math.sin(options.yawRad) * cosP * distance,

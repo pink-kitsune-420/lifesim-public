@@ -573,6 +573,9 @@ export class WorldController {
 
   /** Switch to a connected room and sync `Game` state via `enterRoom`. */
   enterRoomById(roomId: string, spotId?: string): boolean {
+    // Picking a room from the street means going back in.
+    this.outside.active = false;
+    this.outside.ride = null;
     const placeId = this.game.player.location;
     const ok = spotId ? enterSpot(this.game, placeId, roomId, spotId) : enterRoom(this.game, placeId, roomId);
     if (ok) {

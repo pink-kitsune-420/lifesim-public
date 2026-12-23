@@ -520,7 +520,8 @@ export function paintOutdoorObject(
     const x = px(proj, cover.x);
     const feet = py(proj, 0, cover.z);
     const head = py(proj, 1.5, cover.z);
-    const box = propScreenBox(o, proj);
+    // Trees spread wider than the trunk that blocks the way.
+    const box = propScreenBox({ ...o, w: o.kind === 'tree' ? 2.6 : o.w }, proj);
     covers = x > box.x - 6 && x < box.x + box.w + 6 && feet > box.y && head < box.y + box.h;
   }
   ctx.save();

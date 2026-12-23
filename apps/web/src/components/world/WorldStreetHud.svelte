@@ -1,15 +1,19 @@
 <script lang="ts">
+  import { session } from '../../lib/session.svelte';
   import type { StreetState } from '../../lib/world/street.svelte';
 
   // Doors, travel and vehicles: the same controls in every walkable view.
   let { street }: { street: StreetState } = $props();
+  // Trips take game time; the banner at the top shows how long is left.
+  const going = $derived(street.busy || !!session.timedActivity);
 </script>
 
 {#if street.door}
   <div class="door" data-testid="world-door-prompt">
     <span><strong>{street.door.label}</strong><small>{street.door.detail}</small></span>
-    <button type="button" class="primary" disabled={!street.door.enabled || street.busy} onclick={() => street.enter()}>
-      <span class="kbd" aria-hidden="true">[E] </span>{street.busy ? 'Going…' : 'Enter'}
+    <button type="button" class="primary" disabled={!street.door.enabled || going} onclick={() => street.enter()}>
+      <span class="kbd" aria-hidden="true">[E]</span>
+      {going ? 'Going…' : 'Enter'}
     </button>
   </div>
 {/if}
