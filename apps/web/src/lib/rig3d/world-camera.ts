@@ -301,7 +301,7 @@ export function createWorldCameraController(initial?: Partial<WorldCameraOptions
       if (isIso && orthoCamera) {
         // A phone is narrow, so it gets a taller view rather than a sliver of the street.
         const zoomed = options.distanceM / 3.35;
-        const tall = Math.max(options.distanceM * (outdoors ? 3.9 : 1.42), ((outdoors ? 8 : 4.6) * zoomed) / safeAspect);
+        const tall = Math.max(options.distanceM * (outdoors ? 2.9 : 1.42), ((outdoors ? 6 : 4.2) * zoomed) / safeAspect);
         const wider = 1 + Math.min(1, Math.abs(speedMps) / 15) * 0.5;
         syncOrthoCameraDirect({
           orthoCam: orthoCamera,
