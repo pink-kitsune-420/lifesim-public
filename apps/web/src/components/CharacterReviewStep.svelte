@@ -6,6 +6,7 @@
     name,
     age,
     pronouns,
+    pronounDisplay = '',
     bio,
     sandbox,
     livePortraitUrl,
@@ -26,6 +27,7 @@
     name: string;
     age: number;
     pronouns: Pronouns;
+    pronounDisplay?: string;
     bio: string;
     sandbox: boolean;
     livePortraitUrl: string;
@@ -63,7 +65,7 @@
     <div>
       <h3>{name.trim() || 'Alex'}</h3>
       <p class="meta">
-        {age} · {pronouns} · {selectedBgLabel} · {selectedScenarioLabel}
+        {age} · {pronounDisplay || pronouns} · {selectedBgLabel} · {selectedScenarioLabel}
         {#if sandbox}<span class="sandbox-tag">Sandbox</span>{/if}
       </p>
       {#if bodySummary}<p class="bio-preview">{bodySummary}</p>{/if}

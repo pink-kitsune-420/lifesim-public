@@ -11,7 +11,7 @@ test('Split-Screen Character Studio, minigame rig sync, LookStudioModal, and 3-t
 
   // Base Edition has zero SFW/Uncensored strings; step 2 surfaces full sizing & endocrine controls directly
   await expect(wiz).not.toContainText(/\bSFW\b|Uncensored/i);
-  await wiz.getByRole('button', { name: '2. Body & Anatomy' }).click();
+  await wiz.getByRole('button', { name: '2. Body, Face & Outfit' }).click();
   await wiz.getByRole('button', { name: 'Browse Anatomy & Add-ons', exact: true }).click();
   await expect(wiz.getByText('Endocrine & cycle baseline')).toBeVisible();
   const wizBox = await wiz.boundingBox();
@@ -65,15 +65,16 @@ test('Split-Screen Character Studio, minigame rig sync, LookStudioModal, and 3-t
   await wiz.getByRole('group', { name: 'Body build presets' }).getByRole('button', { name: 'Athletic', exact: true }).click();
   await wiz.getByRole('button', { name: 'Subtle chest', exact: true }).click();
 
-  // Step 4: Background & Searchable Universal Health Catalog (40+ mental/physical disorders)
-  await wiz.getByRole('button', { name: '4. Background & Health' }).click();
+  // Step 3: Background & Searchable Universal Health Catalog (40+ mental/physical disorders)
+  await wiz.getByRole('button', { name: '3. Background & Health' }).click();
   await wiz.getByPlaceholder(/Search ADHD/i).fill('adhd');
   await wiz.getByRole('button', { name: 'ADHD' }).click();
   await expect(wiz.getByRole('button', { name: /Selected \(1\)/ })).toBeVisible();
 
-  // Step 3: Face, Hair & Outfit studio updates persistent PoseRigCanvas live
-  await wiz.getByRole('button', { name: '3. Face, Hair & Outfit' }).click();
+  // Step 2: Face, Hair & Outfit studio updates persistent PoseRigCanvas live
+  await wiz.getByRole('button', { name: '2. Body, Face & Outfit' }).click();
   await wiz.getByRole('group', { name: 'Camera framing' }).getByRole('button', { name: 'Full', exact: true }).click();
+  await wiz.getByRole('button', { name: 'Browse Face', exact: true }).click();
   const face = wiz.getByRole('region', { name: 'Head and face' });
   await face.getByRole('button', { name: 'Square Jaw' }).click();
   await face.getByRole('slider', { name: 'Jaw width' }).fill('112');
@@ -105,7 +106,7 @@ test('Split-Screen Character Studio, minigame rig sync, LookStudioModal, and 3-t
   await page.screenshot({ path: `test-results/screens/character-studio-${test.info().project.name}.png` });
 
   // Review & Start life
-  await wiz.getByRole('button', { name: /5\. Review & Start/ }).click();
+  await wiz.getByRole('button', { name: /4\. Review & Start/ }).click();
   await wiz.getByRole('button', { name: 'Start life' }).click();
   await expect(wiz).toHaveCount(0);
 
@@ -171,7 +172,7 @@ test('Split-Screen Character Studio, minigame rig sync, LookStudioModal, and 3-t
     .click();
 
   // Trigger Live Cutscene Player from Scene header and step through beats
-  await page.getByRole('button', { name: /Cutscene/ }).click();
+  await page.getByRole('button', { name: /Animated CG|Cutscene/ }).click();
   const cs = page.getByRole('dialog', { name: 'Cutscene Player' });
   await expect(cs).toBeVisible();
   // The player moves to the next beat on its own every few seconds, so on a busy machine it can be past beat 1 by now.
@@ -193,7 +194,7 @@ test('3D hairstyle presets change the exported silhouette and keep the face and 
   await page.goto('/');
   await page.getByRole('button', { name: 'Character Wizard' }).click();
   const wizard = page.getByRole('dialog', { name: 'Character Wizard' });
-  await wizard.getByRole('button', { name: '3. Face, Hair & Outfit' }).click();
+  await wizard.getByRole('button', { name: '2. Body, Face & Outfit' }).click();
   await wizard.getByRole('button', { name: 'Browse Outfit & Accessories', exact: true }).click();
   await wizard.getByLabel('Top style').selectOption('jacket');
   await wizard.getByRole('button', { name: 'Browse Hair', exact: true }).click();
@@ -230,9 +231,9 @@ for (const studio of ['Character Wizard', 'Body & Outfit Studio']) {
     await page.goto('/');
     if (studio === 'Character Wizard') {
       await page.getByRole('button', { name: studio }).click();
-      await page.getByRole('button', { name: '3. Face, Hair & Outfit' }).click();
+      await page.getByRole('button', { name: '2. Body, Face & Outfit' }).click();
     } else {
-      await page.getByRole('button', { name: 'Start with defaults' }).click();
+      await page.getByTestId('title-play-now').click();
       const hub = await openView(page, 'me');
       await hub.getByRole('button', { name: 'Edit Body & Outfit' }).click();
     }

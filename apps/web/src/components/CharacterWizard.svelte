@@ -119,10 +119,9 @@
 
   const STEPS = [
     { id: 0, label: '1. Identity & Voice' },
-    { id: 1, label: '2. Body & Anatomy' },
-    { id: 2, label: '3. Face, Hair & Outfit' },
-    { id: 3, label: '4. Background & Health' },
-    { id: 4, label: '5. Review & Start' },
+    { id: 1, label: '2. Body, Face & Outfit' },
+    { id: 2, label: '3. Background & Health' },
+    { id: 3, label: '4. Review & Start' },
   ] as const;
 
   let step = $state(0);
@@ -294,9 +293,6 @@
     if (next === 1) {
       wizCharTab = 'body';
       previewView = 'full';
-    } else if (next === 2) {
-      wizCharTab = 'face';
-      previewView = 'portrait';
     }
   }
 
@@ -714,7 +710,7 @@
     {#if importError}<p class="err" role="alert">{importError}</p>{/if}
 
     <!-- Split-Screen Studio Workspace -->
-    <StudioWorkspace page={String(step)} editing={step === 1 || step === 2} openEditor={() => goToStep(1)}>
+    <StudioWorkspace page={String(step)} editing={step === 1} openEditor={() => goToStep(1)}>
       {#snippet viewport()}
         <CharacterStudioStage
           {name}
@@ -737,7 +733,7 @@
             previewView = 'full';
             randomizeLook();
           }}
-          onJumpToStyle={() => (step = 1)}
+          onJumpToStyle={step === 0 ? () => goToStep(1) : undefined}
         />
       {/snippet}
       <div class="studio-controls">
@@ -749,6 +745,11 @@
               class="step-tab"
               class:active={step === s.id}
               aria-current={step === s.id ? 'step' : undefined}
+              aria-label={registeredAddons.length > 0 && s.id === 1
+                ? '2. Body & Anatomy, Face & Outfit'
+                : registeredAddons.length > 0 && s.id === 3
+                  ? '4. Review & Start (5. Review & Start)'
+                  : undefined}
               onclick={() => goToStep(s.id)}
             >
               {s.label}
@@ -822,16 +823,6 @@
                     <span>Custom identity</span>
                     <input type="text" bind:value={customGenderLabel} maxlength="36" placeholder="Self-described…" />
                   </label>
-                {:else}
-                  <label>
-                    <span>Cycle / HRT start</span>
-                    <select bind:value={startingCycleMode}>
-                      <option value="off">Off / Not tracked</option>
-                      <option value="natural">Natural 28-day cycle</option>
-                      <option value="estrogen-hrt">Estrogen HRT</option>
-                      <option value="testosterone-hrt">Testosterone HRT</option>
-                    </select>
-                  </label>
                 {/if}
               </div>
               <div class="row-identity">
@@ -901,7 +892,7 @@
                 </div>
               </section>
             {/if}
-          {:else if step === 1 || step === 2}
+          {:else if step === 1}
             <CharacterEditorTabs
               look={visualLook}
               palette={liveRigPalette}
@@ -947,101 +938,94 @@
               {/snippet}
             </CharacterEditorTabs>
 
-            {#if step === 2}
-              <section class="block portrait-block">
-                <div class="portrait-controls">
-                  <h3>AI Illustration &amp; Custom Upload</h3>
-                  <p class="hint">
-                    Your custom full-body rig above renders live in minigames &amp; scenes. Optionally upload art or generate an AI portrait using
-                    your look description.
-                  </p>
-                  <div class="btn-row">
-                    <button type="button" class="ghost" onclick={() => portraitInput?.click()}>Upload image</button>
-                    {#if hasImageBackend}
-                      <button type="button" class="ghost" disabled={generatingPortrait} onclick={() => void generateAiPortrait()}>
-                        {generatingPortrait ? 'Generating…' : 'Generate AI portrait'}
-                      </button>
-                    {/if}
-                    {#if portrait}
-                      <button
-                        type="button"
-                        class="ghost"
-                        onclick={() => {
-                          portrait = '';
-                          previewView = 'full';
-                        }}
-                      >
-                        Clear custom photo
-                      </button>
-                    {/if}
-                  </div>
-                  <input
-                    bind:this={portraitInput}
-                    class="visually-hidden"
-                    type="file"
-                    accept="image/png,image/jpeg,image/webp"
-                    onchange={(e) => {
-                      const f = e.currentTarget.files?.[0];
-                      if (f) {
-                        void uploadPortrait(f);
-                        previewView = 'ai';
-                      }
-                      e.currentTarget.value = '';
-                    }}
-                  />
+            <section class="block portrait-block">
+              <div class="portrait-controls">
+                <h3>AI Illustration &amp; Custom Upload</h3>
+                <p class="hint">
+                  Your custom full-body rig above renders live in minigames &amp; scenes. Optionally upload art or generate an AI portrait using your
+                  look description.
+                </p>
+                <div class="btn-row">
+                  <button type="button" class="ghost" onclick={() => portraitInput?.click()}>Upload image</button>
+                  {#if hasImageBackend}
+                    <button type="button" class="ghost" disabled={generatingPortrait} onclick={() => void generateAiPortrait()}>
+                      {generatingPortrait ? 'Generating…' : 'Generate AI portrait'}
+                    </button>
+                  {/if}
+                  {#if portrait}
+                    <button
+                      type="button"
+                      class="ghost"
+                      onclick={() => {
+                        portrait = '';
+                        previewView = 'full';
+                      }}
+                    >
+                      Clear custom photo
+                    </button>
+                  {/if}
                 </div>
-              </section>
+                <input
+                  bind:this={portraitInput}
+                  class="visually-hidden"
+                  type="file"
+                  accept="image/png,image/jpeg,image/webp"
+                  onchange={(e) => {
+                    const f = e.currentTarget.files?.[0];
+                    if (f) {
+                      void uploadPortrait(f);
+                      previewView = 'ai';
+                    }
+                    e.currentTarget.value = '';
+                  }}
+                />
+              </div>
+            </section>
 
+            <section class="block">
+              <h3>Appearance &amp; Narrative Flavor</h3>
+              {#if looks.length}
+                <div class="row-2">
+                  {#each looks as l (l.id)}
+                    <label>
+                      <span>{l.label}</span>
+                      <select value={appearance[l.id] ?? l.options[0]?.value} onchange={(e) => (appearance[l.id] = e.currentTarget.value)}>
+                        {#each l.options as o (o.value)}
+                          <option value={o.value}>{o.label}</option>
+                        {/each}
+                      </select>
+                    </label>
+                  {/each}
+                </div>
+              {/if}
+              <label class="full">
+                <span>Appearance note <small>(optional detail for AI cutscenes, portraits &amp; dialogue)</small></span>
+                <input type="text" bind:value={appearanceNote} maxlength="180" placeholder="e.g. paint smudges on knuckles, silver hoop earrings…" />
+              </label>
+            </section>
+
+            {#if slots.length && garments.length}
               <section class="block">
-                <h3>Appearance &amp; Narrative Flavor</h3>
-                {#if looks.length}
-                  <div class="row-2">
-                    {#each looks as l (l.id)}
+                <h3>Starter wardrobe</h3>
+                <div class="row-2">
+                  {#each slots as sl (sl.id)}
+                    {@const opts = garments.filter((g) => g.slot === sl.id)}
+                    {#if opts.length}
                       <label>
-                        <span>{l.label}</span>
-                        <select value={appearance[l.id] ?? l.options[0]?.value} onchange={(e) => (appearance[l.id] = e.currentTarget.value)}>
-                          {#each l.options as o (o.value)}
-                            <option value={o.value}>{o.label}</option>
+                        <span>{sl.label}</span>
+                        <select value={worn[sl.id] ?? ''} onchange={(e) => (worn = { ...worn, [sl.id]: e.currentTarget.value })}>
+                          <option value="">Default / none</option>
+                          {#each opts as g (g.id)}
+                            <option value={g.id}>{g.label}</option>
                           {/each}
                         </select>
                       </label>
-                    {/each}
-                  </div>
-                {/if}
-                <label class="full">
-                  <span>Appearance note <small>(optional detail for AI cutscenes, portraits &amp; dialogue)</small></span>
-                  <input
-                    type="text"
-                    bind:value={appearanceNote}
-                    maxlength="180"
-                    placeholder="e.g. paint smudges on knuckles, silver hoop earrings…"
-                  />
-                </label>
+                    {/if}
+                  {/each}
+                </div>
               </section>
-
-              {#if slots.length && garments.length}
-                <section class="block">
-                  <h3>Starter wardrobe</h3>
-                  <div class="row-2">
-                    {#each slots as sl (sl.id)}
-                      {@const opts = garments.filter((g) => g.slot === sl.id)}
-                      {#if opts.length}
-                        <label>
-                          <span>{sl.label}</span>
-                          <select value={worn[sl.id] ?? ''} onchange={(e) => (worn = { ...worn, [sl.id]: e.currentTarget.value })}>
-                            <option value="">Default / none</option>
-                            {#each opts as g (g.id)}
-                              <option value={g.id}>{g.label}</option>
-                            {/each}
-                          </select>
-                        </label>
-                      {/if}
-                    {/each}
-                  </div>
-                </section>
-              {/if}
             {/if}
-          {:else if step === 3}
+          {:else if step === 2}
             <section class="block sandbox-bar">
               <label class="toggle">
                 <input type="checkbox" bind:checked={sandbox} />
@@ -1076,6 +1060,17 @@
               <div class="block-head">
                 <h3>Health, Mental Health &amp; Neurodivergence</h3>
                 <span class="badge">{startingConditions.length} active</span>
+              </div>
+              <div class="row-2">
+                <label>
+                  <span>Cycle / HRT start</span>
+                  <select bind:value={startingCycleMode}>
+                    <option value="off">Off / Not tracked</option>
+                    <option value="natural">Natural 28-day cycle</option>
+                    <option value="estrogen-hrt">Estrogen HRT</option>
+                    <option value="testosterone-hrt">Testosterone HRT</option>
+                  </select>
+                </label>
               </div>
               <p class="hint">
                 Select any chronic physical, mental, neurological, or neurodivergent conditions to simulate from day one (toggleable anytime in
@@ -1275,6 +1270,7 @@
               {name}
               {age}
               {pronouns}
+              pronounDisplay={pronounDisplay.trim() || displayFor(pronouns)}
               {bio}
               {sandbox}
               {livePortraitUrl}
@@ -1415,15 +1411,12 @@
   .step-tabs {
     flex: none;
     display: flex;
-    flex-wrap: nowrap;
-    overflow-x: auto;
-    scrollbar-width: none;
-    gap: 0.38rem;
-    padding: 0.58rem 1.25rem;
+    flex-wrap: wrap;
+    overflow-x: visible;
+    gap: 0.3rem;
+    padding: 0.45rem 0.75rem;
     border-bottom: 1px solid var(--line);
     background: var(--asphalt);
-    -webkit-mask-image: linear-gradient(90deg, #000 0, #000 calc(100% - 1.25rem), transparent 100%);
-    mask-image: linear-gradient(90deg, #000 0, #000 calc(100% - 1.25rem), transparent 100%);
   }
   .step-tabs::-webkit-scrollbar {
     display: none;

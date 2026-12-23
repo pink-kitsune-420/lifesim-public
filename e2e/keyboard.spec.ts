@@ -23,7 +23,7 @@ test('a first day by keyboard alone (T-1801)', async ({ page }) => {
   await page.goto('/');
   await page.evaluate(() => localStorage.clear());
   await page.reload();
-  await tabTo(page, /^Start a new life$/);
+  await tabTo(page, /^Play Now$/);
   await page.keyboard.press('Enter');
   await expect(page.getByRole('heading', { name: 'Your flat' })).toBeVisible();
 

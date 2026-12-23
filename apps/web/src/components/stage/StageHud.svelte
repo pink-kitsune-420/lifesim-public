@@ -397,4 +397,27 @@
     opacity: 0.75;
     line-height: 1.35;
   }
+  @media (max-width: 560px) {
+    .rig3d-hud-top {
+      top: 0.2rem;
+      left: 0.25rem;
+      right: 0.25rem;
+      flex-wrap: wrap;
+      row-gap: 0.16rem;
+    }
+    .hud-badge {
+      max-width: 100%;
+      font-size: 0.6rem;
+      padding: 0.1rem 0.36rem;
+    }
+    .hud-btn {
+      font-size: 0.6rem;
+      padding: 0.1rem 0.34rem;
+    }
+    .hud-actions {
+      flex-wrap: wrap;
+      margin-left: auto;
+      gap: 0.2rem;
+    }
+  }
 </style>

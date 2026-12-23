@@ -3,16 +3,14 @@ import { closeView, expect, openView, person, test } from './fixtures';
 
 test('a local playtest records roleplay inputs, world events and model replies only while enabled', async ({ page, fake }) => {
   await page.goto('/');
-  const recorder = page
-    .locator('details')
-    .filter({ has: page.locator('summary').filter({ hasText: /^Playtest recorder/ }) })
-    .first();
+  await page.getByTestId('title-creator-tools').locator('> summary').click();
+  const recorder = page.locator('details[data-observer-private]').first();
   await recorder.locator('summary').first().click();
   const enable = page.getByLabel('Record this playtest');
   await expect(enable).not.toBeChecked();
   await expect(page.getByRole('button', { name: 'Download playtest log' })).toBeDisabled();
   await enable.check();
-  await page.getByRole('button', { name: 'Start with defaults' }).click();
+  await page.getByTestId('title-play-now').click();
   const game = () =>
     page.evaluate(() => {
       const g = (window as any).lifesim.session.game;
@@ -63,11 +61,13 @@ test('a local playtest records roleplay inputs, world events and model replies o
   expect(rows.find((r) => r.id === reply.data.request)).toMatchObject({ kind: 'ai.request', data: { purpose: 'reply', target: 'mara' } });
   expect(fake.requests.length).toBeGreaterThan(0);
   await page.reload();
+  await page.getByTestId('title-creator-tools').locator('> summary').click();
   await recorder.locator('summary').first().click();
   await expect(enable).not.toBeChecked();
   await expect(recorder.getByText(rows.length + ' records')).toBeVisible();
   await page.getByRole('button', { name: 'Clear log and stop' }).click();
   await page.reload();
+  await page.getByTestId('title-creator-tools').locator('> summary').click();
   await recorder.locator('summary').first().click();
   await expect(recorder.getByText('0 records')).toBeVisible();
 });

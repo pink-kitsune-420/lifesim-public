@@ -4,7 +4,7 @@ test('Cook opens Kitchen with skill-based Fridge Ideas, Hearth & Pan (recipes.lo
   page,
 }) => {
   await page.goto('/');
-  await page.locator('button.primary').first().click();
+  await page.getByRole('button', { name: 'Start at Bean & Bloom' }).click();
 
   // 1. Go to Your flat (Riverside) and click "Cook a meal" directly -> opens Kitchen & auto-unpacks starter fridge!
   await page.getByRole('button', { name: 'Go', exact: true }).click();

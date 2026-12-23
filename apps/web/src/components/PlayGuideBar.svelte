@@ -96,11 +96,11 @@
   });
 </script>
 
-{#if info && !ui.guideDismissed}
-  <section class="guide-bar" aria-label="Quick guide and suggested next steps">
+{#if info && info.dayNum <= 2 && !ui.guideDismissed}
+  <section class="guide-bar" data-testid="play-guide-bar" aria-label="Quick guide and suggested next steps">
     <div class="gb-top">
       <div class="gb-chips">
-        <span class="gb-kicker">Next</span>
+        <span class="gb-kicker">Day {info.dayNum} Guide</span>
         {#each info.suggestions as s (s.id)}
           <button type="button" class="gb-chip" onclick={(e) => s.run(e.currentTarget)}>
             <strong>{s.label}</strong>
@@ -108,18 +108,19 @@
           </button>
         {/each}
       </div>
-      <button type="button" class="gb-dismiss" onclick={() => (ui.guideDismissed = true)} aria-label="Hide quick guide"> Hide </button>
+      <button type="button" class="gb-dismiss" data-testid="play-guide-dismiss" onclick={() => ui.dismissGuide()} aria-label="Hide quick guide">
+        Hide
+      </button>
     </div>
   </section>
 {/if}
 
 <style>
   .guide-bar {
-    margin: 0 0 0.5rem;
-    padding: 0.34rem 0.55rem;
-    border-radius: 9px;
-    border: 1px solid color-mix(in srgb, var(--sodium) 24%, var(--line));
-    background: color-mix(in srgb, var(--raised) 82%, var(--sunken));
+    margin: 0;
+    padding: 0.26rem 0.75rem;
+    border-bottom: 1px solid color-mix(in srgb, var(--sodium) 24%, var(--line));
+    background: color-mix(in srgb, var(--raised) 88%, var(--sunken));
   }
   .gb-top {
     display: flex;
@@ -181,8 +182,8 @@
   }
   @media (max-width: 860px) {
     .guide-bar {
-      padding: 0.25rem 0.45rem;
-      margin-bottom: 0.38rem;
+      padding: 0.22rem 0.5rem;
+      margin: 0;
     }
     .gb-top {
       flex-wrap: nowrap;
@@ -202,6 +203,17 @@
       flex: none;
       white-space: nowrap;
       min-height: 36px;
+    }
+  }
+  @media (max-height: 440px) {
+    .guide-bar {
+      padding: 0.14rem 0.5rem;
+    }
+    .gb-chip,
+    .gb-dismiss {
+      min-height: 28px;
+      padding: 0.12rem 0.5rem;
+      font-size: 0.7rem;
     }
   }
 </style>

@@ -10,7 +10,7 @@ const snapshot = (page: Page) =>
   });
 test('layout choices persist independently of the life and screen size', async ({ page }) => {
   await page.goto('/');
-  await button(page, 'Start with defaults').click();
+  await page.getByTestId('title-play-now').click();
   const before = await snapshot(page),
     small = page.viewportSize()!.width <= 860;
   await page.locator('[data-hub-btn="settings"]').click();
@@ -59,6 +59,7 @@ test('layout choices persist independently of the life and screen size', async (
 test('a layout pack contributes a panel only on selection and stale panels are recoverable', async ({ page }) => {
   const pack = JSON.parse(readFileSync('examples/packs/reading-desk.json', 'utf8'));
   await page.goto('/');
+  await page.getByTestId('title-creator-tools').locator('> summary').click();
   await page.getByRole('button', { name: /^Mods \(/ }).click();
   const install = (data: unknown) =>
     page.getByLabel('Mod pack file').setInputFiles({ name: 'desk.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify(data)) });
@@ -68,7 +69,7 @@ test('a layout pack contributes a panel only on selection and stale panels are r
   await expect(page.getByRole('alert')).toContainText('invalid width');
   await install(pack);
   await expect(page.getByRole('status')).toContainText('Imported desk.json');
-  await button(page, 'Start with defaults').click();
+  await page.getByTestId('title-play-now').click();
   const panel = page.locator('[data-window="reading-desk.notebook"]');
   await expect(panel).toHaveCount(0);
   await page.locator('[data-hub-btn="settings"]').click();
@@ -82,15 +83,17 @@ test('a layout pack contributes a panel only on selection and stale panels are r
   await expect(panel).toContainText('Who did you meet');
   await expect(page.locator('[data-window="life.people"]')).toHaveCount(0);
   await page.reload();
+  await page.getByTestId('title-creator-tools').locator('> summary').click();
   await page.getByRole('button', { name: /^Mods \(/ }).click();
   await page.getByLabel(/Reading desk/).uncheck();
-  await button(page, 'Start with defaults').click();
+  await page.getByTestId('title-play-now').click();
   await expect(panel).toHaveCount(0);
   await expect(page.locator('[data-window="life.scene"]')).toBeVisible();
   await page.reload();
+  await page.getByTestId('title-creator-tools').locator('> summary').click();
   await page.getByRole('button', { name: /^Mods \(/ }).click();
   await page.getByRole('button', { name: 'Remove', exact: true }).click();
-  await button(page, 'Start with defaults').click();
+  await page.getByTestId('title-play-now').click();
   await expect(panel).toHaveCount(0);
   await page.locator('[data-hub-btn="settings"]').click();
   await page.locator('[data-layout-opener]').click();
@@ -103,7 +106,7 @@ test('a layout pack contributes a panel only on selection and stale panels are r
 test('visible need text and meters update after a meal with large text and reduced motion', async ({ page }) => {
   await page.emulateMedia({ reducedMotion: 'reduce', forcedColors: 'active' });
   await page.goto('/');
-  await button(page, 'Start with defaults').click();
+  await page.getByTestId('title-play-now').click();
   await page.evaluate(() => {
     const s = (window as any).lifesim.session;
     s.game.content.stats.add({ id: 'test.hidden', kind: 'need', label: 'Hidden need', hidden: true }, 'test');

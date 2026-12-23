@@ -17,10 +17,7 @@
   import { pauseNotes } from '../lib/pause';
   import { session } from '../lib/session.svelte';
   import { hubForSection, ui } from '../lib/ui.svelte';
-  import BankingHub from './BankingHub.svelte';
   import BrowserHub from './BrowserHub.svelte';
-  import Journal from './Journal.svelte';
-  import MarketHub from './MarketHub.svelte';
   import SlotPanel from './SlotPanel.svelte';
 
   let modal: HTMLDialogElement;
@@ -42,14 +39,11 @@
 
   const APP_ICONS: Record<string, string> = {
     messages: 'M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z',
+    calls:
+      'M22 16.92v3a2 2 0 0 1-2.18 2 19.79 19.79 0 0 1-8.63-3.07 19.5 19.5 0 0 1-6-6 19.79 19.79 0 0 1-3.07-8.67A2 2 0 0 1 4.11 2h3a2 2 0 0 1 2 1.72 12.84 12.84 0 0 0 .7 2.81 2 2 0 0 1-.45 2.11L8.09 9.91a16 16 0 0 0 6 6l1.27-1.27a2 2 0 0 1 2.11-.45 12.84 12.84 0 0 0 2.81.7A2 2 0 0 1 22 16.92z',
     feed: 'M4 6h16M4 12h10M4 18h14',
-    contacts: 'M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2M9 7a4 4 0 1 0 0 8 4 4 0 0 0 0-8zM23 21v-2a4 4 0 0 0-3-3.87M16 3.13a4 4 0 0 1 0 7.75',
-    bank: 'M3 7h18v12H3zM3 11h18M16 15h2',
-    markets: 'M3 17l6-6 4 4 8-8M14 7h7v7',
-    jobs: 'M4 8h16v11H4zM9 8V5h6v3M4 13h16',
     web: 'M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20zM2 12h20M12 2a15 15 0 0 1 0 20',
     camera: 'M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2zM12 17a4 4 0 1 0 0-8 4 4 0 0 0 0 8z',
-    notes: 'M5 4h11a3 3 0 0 1 3 3v13H8a3 3 0 0 1-3-3zM9 8h6M9 12h6',
     custom: 'M12 2l2.4 7.4H22l-6.2 4.5 2.4 7.4L12 16.8 5.8 21.3l2.4-7.4L2 9.4h7.6z',
   };
 
@@ -112,10 +106,6 @@
     const contacts = [...contactMap.values()].sort((a, b) => b.msgCount - a.msgCount || a.name.localeCompare(b.name));
     const notes = pauseNotes(g).filter((n) => n.opens !== 'goals');
     const phonePanels = g.panels(SLOTS.phone, { viewer: me.id });
-    const moneyPanels = g.panels(SLOTS.money, { viewer: me.id });
-    const jobsPanels = g.panels(SLOTS.jobs, { viewer: me.id });
-    const hasAccounts = (g.content.customRegistry('accounts')?.all().length ?? 0) > 0;
-    const hasMarkets = (g.content.customRegistry('securities')?.all().length ?? 0) > 0;
 
     const activeThreads = contacts.reduce((s, c) => s + (c.msgCount > 0 ? 1 : 0), 0);
     const diaryCount = playerDiaryNotesOf(g).length;
@@ -135,14 +125,10 @@
         cap: 'messages',
         badge: contacts.reduce((s, c) => s + (c.msgCount > 0 ? 1 : 0), 0) || undefined,
       },
-      { id: 'feed', label: frame === 'grimoire' ? 'Chronicle' : 'Feed', icon: 'feed', cap: 'messages' },
-      { id: 'contacts', label: 'Contacts', icon: 'contacts', cap: 'contacts', badge: contacts.length || undefined },
-      { id: 'bank', label: frame === 'ledger' ? 'Accounts' : 'Bank', icon: 'bank', cap: 'banking' },
-      ...(hasMarkets ? [{ id: 'markets', label: 'Markets', icon: 'markets', cap: 'markets' as DeviceCapability }] : []),
-      { id: 'jobs', label: frame === 'grimoire' ? 'Bounties' : 'Jobs', icon: 'jobs', cap: 'jobs' },
-      { id: 'web', label: frame === 'grimoire' ? 'Lore Net' : 'Browser', icon: 'web', cap: 'web' },
+      { id: 'calls', label: 'Calls', icon: 'calls', cap: 'messages', badge: vBadgeCalls(phoneState.calls.length) },
+      { id: 'feed', label: frame === 'grimoire' ? 'Chronicle' : 'Social Feed', icon: 'feed', cap: 'messages' },
       { id: 'camera', label: 'Camera', icon: 'camera', cap: 'camera' },
-      { id: 'notes', label: 'Journal', icon: 'notes', cap: 'journal' },
+      { id: 'web', label: frame === 'grimoire' ? 'Lore Net' : 'Browser', icon: 'web', cap: 'web' },
       ...(active?.customApps ?? []).map((ca) => ({
         id: `custom:${ca.id}`,
         label: ca.label,
@@ -165,10 +151,6 @@
       contacts,
       notes,
       phonePanels,
-      moneyPanels,
-      jobsPanels,
-      hasAccounts,
-      hasMarkets,
       apps,
       placeName: place.name,
       weather: weather?.label ?? '',
@@ -181,6 +163,17 @@
       slot: (s: string) => g.panels(s, { viewer: me.id }),
     };
   });
+
+  const vBadgeCalls = (count: number) => (count > 0 ? count : undefined);
+
+  const ME_DEEP_LINKS = [
+    { id: 'money', label: 'Finances' },
+    { id: 'jobs', label: 'Work' },
+    { id: 'people', label: 'People' },
+    { id: 'journal', label: 'Journal' },
+    { id: 'bag', label: 'Bag & Wardrobe' },
+    { id: 'health', label: 'Health' },
+  ] as const;
 
   const app = $derived(ui.deviceApp || 'home');
   const activeTile = $derived(v.apps.find((a) => a.id === app));
@@ -246,11 +239,11 @@
   }
 
   function openNotification(opens?: string) {
-    if (opens === 'people') return ui.setDeviceApp('messages');
-    if (opens === 'money') return ui.setDeviceApp('bank');
-    if (opens === 'jobs') return ui.setDeviceApp('jobs');
     if (opens === 'web') return ui.setDeviceApp('web');
-    if (opens === 'journal') return ui.setDeviceApp('notes');
+    if (opens === 'people' || opens === 'money' || opens === 'jobs' || opens === 'journal' || opens === 'bag' || opens === 'health') {
+      ui.openHub('character', opens);
+      return;
+    }
     if (opens) {
       ui.openHub(hubForSection(opens), opens);
       return;
@@ -327,9 +320,9 @@
               💬 {v.activeThreads}
               {v.activeThreads === 1 ? 'thread' : 'threads'}
             </button>
-            <button type="button" class="glance-pill" onclick={() => ui.setDeviceApp('notes')}>
+            <button type="button" class="glance-pill" onclick={(e) => ui.openHub('character', 'journal', e.currentTarget)}>
               📓 {v.diaryCount}
-              {v.diaryCount === 1 ? 'note' : 'notes'}
+              {v.diaryCount === 1 ? 'note' : 'notes'} in Me
             </button>
             {#if v.urgentHint}
               <span class="glance-cue">{v.urgentHint}</span>
@@ -407,6 +400,22 @@
             </button>
           {/each}
         </nav>
+
+        <section class="dev-deeplinks" aria-label="Open in Me">
+          <h3 class="sec-kicker">Open in Me</h3>
+          <div class="deeplink-grid">
+            {#each ME_DEEP_LINKS as link (link.id)}
+              <button
+                type="button"
+                class="deeplink-btn"
+                data-device-deeplink={link.id}
+                onclick={(e) => ui.openHub('character', link.id, e.currentTarget)}
+              >
+                {link.label} →
+              </button>
+            {/each}
+          </div>
+        </section>
       {:else if app === 'messages'}
         {#if !v.canTextOrCall}
           <div class="device-lock-card">
@@ -492,6 +501,59 @@
             </div>
           {/if}
         {/if}
+      {:else if app === 'calls'}
+        {#if !v.canTextOrCall}
+          <div class="device-lock-card">
+            <h3>Calling Unavailable</h3>
+            <p>{v.device.unlockHint('messages')}</p>
+          </div>
+        {:else if v.contacts.length === 0}
+          <div class="device-lock-card">
+            <h3>No Saved Numbers</h3>
+            <p>Swap numbers when chatting with someone to call them from your {v.shortLabel}.</p>
+            <button type="button" class="dev-primary-btn" onclick={() => ui.openHub('character', 'people')}>Open Me → People</button>
+          </div>
+        {:else}
+          <ul class="contact-list" aria-label="Contacts to call">
+            {#each v.contacts as c (c.id)}
+              <li class="contact-row">
+                <div>
+                  <strong>{c.name}</strong>
+                  <small>{c.here ? 'Right nearby' : `${c.msgCount} messages`}</small>
+                </div>
+                <div class="contact-acts">
+                  <button type="button" class="dev-primary-btn" onclick={() => callContact(c.id)}>Call</button>
+                  {#if !c.here}
+                    <button type="button" class="dev-secondary-btn" onclick={() => inviteHere(c.id)}>Invite</button>
+                  {/if}
+                  <button
+                    type="button"
+                    class="dev-secondary-btn"
+                    onclick={() => {
+                      selectedContact = c.id;
+                      ui.setDeviceApp('messages');
+                    }}
+                  >
+                    Text
+                  </button>
+                </div>
+              </li>
+            {/each}
+          </ul>
+          {#if v.phoneState.calls.length}
+            <section class="dev-notes" aria-label="Recent calls">
+              <h3 class="sec-kicker">Recent Calls</h3>
+              <ul class="call-list">
+                {#each v.phoneState.calls.slice(-10).reverse() as c, i (c.t + ':' + i)}
+                  <li>
+                    <strong>{c.dir === 'in' ? '↙' : '↗'} {c.name}</strong>
+                    <small>{c.note}</small>
+                  </li>
+                {/each}
+              </ul>
+            </section>
+          {/if}
+        {/if}
       {:else if app === 'feed'}
         {#if v.phoneState.posts.length === 0 && v.phonePanels.length === 0}
           <p class="dev-empty">Your local feed is quiet right now.</p>
@@ -511,69 +573,6 @@
             <div class="dev-panel"><SlotPanel panel={p} heading="h3" /></div>
           {/if}
         {/each}
-      {:else if app === 'contacts'}
-        {#if v.contacts.length === 0}
-          <div class="device-lock-card">
-            <h3>No Saved Numbers</h3>
-            <p>Swap numbers when chatting with someone to text or call them from your {v.shortLabel}.</p>
-            <button type="button" class="dev-primary-btn" onclick={() => ui.openHub('character', 'people')}>Open Me → People</button>
-          </div>
-        {:else}
-          <ul class="contact-list">
-            {#each v.contacts as c (c.id)}
-              <li class="contact-row">
-                <div>
-                  <strong>{c.name}</strong>
-                  <small>{c.here ? 'Here right now' : `${c.msgCount} messages`}</small>
-                </div>
-                <div class="contact-acts">
-                  {#if v.canTextOrCall}
-                    <button
-                      type="button"
-                      class="dev-secondary-btn"
-                      onclick={() => {
-                        selectedContact = c.id;
-                        ui.setDeviceApp('messages');
-                      }}
-                    >
-                      Text
-                    </button>
-                    <button type="button" class="dev-secondary-btn" onclick={() => callContact(c.id)}>Call</button>
-                  {/if}
-                </div>
-              </li>
-            {/each}
-          </ul>
-        {/if}
-      {:else if app === 'bank'}
-        {#if v.hasAccounts}
-          <div class="dev-panel"><BankingHub /></div>
-        {/if}
-        <div class="dev-card dev-card-row">
-          <span>Available Checking</span>
-          <strong>{v.money}</strong>
-        </div>
-        {#each v.moneyPanels as p (p.id)}<div class="dev-panel"><SlotPanel panel={p} heading="h3" /></div>{/each}
-      {:else if app === 'markets'}
-        {#if v.device.hasCapability('markets')}
-          <MarketHub />
-        {:else}
-          <div class="device-lock-card">
-            <h3>Stock Exchange Locked</h3>
-            <p>{v.device.unlockHint('markets')}</p>
-            <small>Currently using: <strong>{v.deviceLabel}</strong> (Tier {v.active?.tier ?? 1})</small>
-          </div>
-        {/if}
-      {:else if app === 'jobs'}
-        {#if !v.device.hasCapability('jobs')}
-          <div class="device-lock-card">
-            <h3>Job Board Unavailable</h3>
-            <p>{v.device.unlockHint('jobs')}</p>
-          </div>
-        {:else}
-          {#each v.jobsPanels as p (p.id)}<div class="dev-panel"><SlotPanel panel={p} heading="h3" /></div>{/each}
-          {#if !v.jobsPanels.length}<p class="dev-empty">No job listings right now.</p>{/if}
-        {/if}
       {:else if app === 'web'}
         {#if v.device.hasCapability('web')}
           <BrowserHub />
@@ -600,19 +599,14 @@
             </small>
           </div>
         {/if}
-      {:else if app === 'notes'}
-        {#if v.device.hasCapability('journal')}
-          <Journal mode="journal" />
-        {:else}
-          <div class="device-lock-card">
-            <h3>Journal Unavailable</h3>
-            <p>{v.device.unlockHint('journal')}</p>
-          </div>
-        {/if}
       {:else if app.startsWith('custom:') && activeTile?.slot}
         {#each v.slot(activeTile.slot) as p (p.id)}<div class="dev-panel"><SlotPanel panel={p} heading="h3" /></div>{/each}
       {:else}
-        <p class="dev-empty">Nothing open in this app yet.</p>
+        <div class="device-lock-card">
+          <h3>Opened in Me</h3>
+          <p>Finances, Work, People, Journal &amp; Memories, Bag &amp; Wardrobe, and Health live in your Me hub.</p>
+          <button type="button" class="dev-primary-btn" onclick={() => ui.openHub('character', 'me')}>Open Me Hub →</button>
+        </div>
       {/if}
     </div>
 
@@ -923,6 +917,33 @@
   .app-name {
     font-size: 0.76rem;
     font-weight: 700;
+  }
+  .dev-deeplinks {
+    display: grid;
+    gap: 0.4rem;
+    padding-top: 0.45rem;
+    border-top: 1px solid var(--d-line);
+  }
+  .deeplink-grid {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 0.4rem;
+  }
+  .deeplink-btn {
+    min-height: 2.35rem;
+    padding: 0.35rem 0.65rem;
+    border-radius: 10px;
+    border: 1px solid var(--d-line);
+    background: var(--d-card);
+    color: var(--d-ink);
+    font: inherit;
+    font-size: var(--t-xs);
+    font-weight: 650;
+    text-align: left;
+    cursor: pointer;
+  }
+  .deeplink-btn:hover {
+    border-color: var(--d-accent);
   }
   .contact-strip {
     display: flex;

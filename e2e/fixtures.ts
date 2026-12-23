@@ -109,12 +109,12 @@ const hubForSection = (section: string): 'character' | 'settings' => {
 };
 
 const SECTION_TAB_LABELS: Record<string, string> = {
-  me: 'Profile & Stats',
-  health: 'Health & Identity',
-  train: 'Fitness & Skills',
-  bag: 'Bag & Gear',
+  me: 'Profile',
+  health: 'Health',
+  train: 'Skills & Fitness',
+  bag: 'Bag & Wardrobe',
   people: 'People',
-  journal: 'Memories',
+  journal: 'Journal & Memories',
   money: 'Finances',
   jobs: 'Work',
   goals: 'Goals',
@@ -128,14 +128,9 @@ const SECTION_TAB_LABELS: Record<string, string> = {
 const DEVICE_APP_FOR_SECTION: Record<string, string> = {
   home: 'home',
   web: 'web',
-  notes: 'notes',
-  journal: 'notes',
-  diary: 'notes',
-  markets: 'markets',
   messages: 'messages',
+  calls: 'calls',
   feed: 'feed',
-  contacts: 'contacts',
-  bank: 'bank',
   camera: 'camera',
 };
 
@@ -173,7 +168,7 @@ export async function openView(page: Page, section: string) {
       await hubTab.click();
     }
   }
-  if (['goals', 'jobs', 'money', 'people'].includes(section)) {
+  if (['goals', 'jobs', 'money', 'people', 'journal'].includes(section)) {
     await pause.locator('[data-rail-section="life"]:visible, [data-section="life"]:visible').first().click();
     await pause.locator(`[data-life-tab="${section}"]:visible`).click();
     return pause;

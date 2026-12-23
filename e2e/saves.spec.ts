@@ -19,9 +19,9 @@ test('slots, copies, download and import', async ({ page }) => {
   page.on('pageerror', (e) => errors.push(e.message));
   page.on('console', (m) => m.type() === 'error' && errors.push(m.text()));
 
-  await page.getByRole('button', { name: 'Quick edit' }).click();
+  await page.locator('details.quick-edit-wrap > summary').click();
   await page.getByLabel('Name').fill('Kim');
-  await page.getByRole('button', { name: 'Start a new life' }).click();
+  await page.getByRole('button', { name: 'Start with custom settings' }).click();
   await openView(page, 'settings');
   await page.getByRole('button', { name: 'Save a copy' }).click();
   await expect(page.getByRole('status')).toContainText('Saved a copy');
@@ -62,8 +62,13 @@ test('slots, copies, download and import', async ({ page }) => {
   await test.info().attach('slots', { body: await page.screenshot(), contentType: 'image/png' });
   await page.screenshot({ path: `test-results/screens/07-slots-${test.info().project.name}.png`, fullPage: true });
 
-  page.once('dialog', (d) => d.accept());
   await page.getByRole('button', { name: /Delete Kim \(imported\)/ }).click();
+  const confirmBox = page.getByTestId('confirm-delete-slot');
+  await expect(confirmBox).toBeVisible();
+  await confirmBox.getByRole('button', { name: 'Cancel' }).click();
+  await expect(slots).toHaveCount(3);
+  await page.getByRole('button', { name: /Delete Kim \(imported\)/ }).click();
+  await page.getByTestId('confirm-delete-slot').getByRole('button', { name: 'Confirm delete' }).click();
   await expect(slots).toHaveCount(2);
   expect(errors).toEqual([]);
 });

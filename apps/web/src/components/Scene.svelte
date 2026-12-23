@@ -30,7 +30,6 @@
   import { workspace } from '../lib/workspace.svelte';
   import { SLOTS, type SharedActivity, type BackdropMenuItem } from '@lifesim/engine';
   import type { ActionView } from '../lib/shortcuts';
-  import ActionsRail from './ActionsRail.svelte';
   import CutscenePlayerModal from './CutscenePlayerModal.svelte';
   import ResidentRow from './ResidentRow.svelte';
   import ActivityChoices from './ActivityChoices.svelte';
@@ -68,7 +67,6 @@
   let showMap = $state(false);
   let mapMode = $state<'auto' | 'interior' | 'town'>('auto');
   let activeCutscene = $state<ReturnType<typeof buildAdaptiveLiveCutscene> | null>(null);
-  const railOpenOnDesktop = $derived(!ui.narrow && !!workspace.data.panels.find((p) => p.id === 'life.actions')?.open);
   const mapOpenOnDesktop = $derived(!ui.narrow && !!workspace.data.panels.find((p) => p.id === 'life.map')?.open);
   let assetTick = $state(0);
   const offAssets = assetStore.onChange(() => assetTick++);
@@ -250,11 +248,11 @@
       if (dockOptionLabels.has(act.label.toLowerCase())) return false;
       return true;
     });
-    // Hide duplicate spot actions on InteriorMap if already visible in Dock or an open ActionsRail
+    // Hide duplicate spot actions on InteriorMap if already visible in Dock
     const mapSpotActions = spotActions.filter((act) => {
       if (act.id.startsWith('opt:')) {
         const key = act.id.slice(4);
-        if (activeDockOptionKeys.has(key) || railOpenOnDesktop) return false;
+        if (activeDockOptionKeys.has(key)) return false;
       }
       if (activeDockLauncherIds.has(act.id)) return false;
       return true;
@@ -389,9 +387,6 @@
 />
 
 <Workspace {modalOpen}>
-  {#snippet actions()}
-    <ActionsRail {view} />
-  {/snippet}
   {#snippet map()}
     <div class="side-map-bar">
       {#if canShowFloorplan}
@@ -759,7 +754,7 @@
               </button>
             {/if}
           </nav>
-          {#if !showMap && v.activeRoom && v.quickStripActions.length > 0 && !railOpenOnDesktop}
+          {#if !showMap && v.activeRoom && v.quickStripActions.length > 0}
             <div class="room-quick-strip" role="group" aria-label="Quick actions in {v.activeRoom.name}">
               {#each v.quickStripActions.slice(0, 3) as act (act.id)}
                 <button type="button" class="rq-btn" class:primary={act.primary} onclick={(e) => act.onClick(e.currentTarget)}>
@@ -832,7 +827,7 @@
         {#if activities.length}
           <div class="activity-strip"><ActivityChoices choices={activities} place={v.place.name} /></div>
         {/if}
-        {#if v.quickStripActions.length > 0 && (v.rooms.length <= 1 || showMap || railOpenOnDesktop)}
+        {#if v.quickStripActions.length > 0 && (v.rooms.length <= 1 || showMap)}
           <div class="room-quick-strip text-inline-choices" role="group" aria-label="Scene choices" data-testid="text-inline-choices">
             {#each v.quickStripActions.slice(0, 4) as act (act.id)}
               <button type="button" class="rq-btn" class:primary={act.primary} onclick={(e) => act.onClick(e.currentTarget)}>
@@ -1237,6 +1232,7 @@
   }
   .hero-cast-chip img,
   .hero-cast-init {
+    flex: none;
     width: 22px;
     height: 22px;
     border-radius: 999px;
@@ -1256,6 +1252,9 @@
       display: none;
     }
     .hero-cast-chip {
+      min-width: 28px;
+      min-height: 28px;
+      justify-content: center;
       padding: 0.14rem;
     }
   }

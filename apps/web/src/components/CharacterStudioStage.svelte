@@ -25,7 +25,7 @@
     onPoseChange,
     onWearChange,
     onRandomizeLook,
-    onJumpToStyle,
+    onJumpToStyle = undefined,
   }: {
     name: string;
     liveRigPalette: RigPalette;
@@ -43,7 +43,7 @@
     onPoseChange: (p: StudioPoseId) => void;
     onWearChange: (w: string) => void;
     onRandomizeLook: () => void;
-    onJumpToStyle: () => void;
+    onJumpToStyle?: () => void;
   } = $props();
 
   let paused = $state(false);
@@ -110,7 +110,9 @@
     </div>
     <div class="studio-foot-bar">
       <button type="button" class="ghost mini-btn" onclick={onRandomizeLook}>Randomize Look</button>
-      <button type="button" class="ghost mini-btn" onclick={onJumpToStyle}>Body &amp; Anatomy →</button>
+      {#if onJumpToStyle}
+        <button type="button" class="ghost mini-btn" onclick={onJumpToStyle}>Body &amp; Anatomy →</button>
+      {/if}
     </div>
   </div>
   <p class="studio-caption">
@@ -133,7 +135,7 @@
     display: none;
   }
   .studio-canvas-frame :global(.rig3d-viewport) {
-    height: clamp(15rem, 35dvh, 27rem);
+    height: clamp(14rem, 32dvh, 24.5rem);
   }
   .studio-canvas-frame {
     flex: none;
@@ -257,7 +259,7 @@
       height: 4.5rem;
     }
     .studio-stage.mobile-expanded {
-      max-height: 41dvh;
+      max-height: 45dvh;
       overflow-y: auto;
       overscroll-behavior: contain;
       padding: 0.5rem 0.7rem;
@@ -267,7 +269,7 @@
       height: 4.5rem;
     }
     .studio-stage.mobile-expanded :global(.rig3d-viewport) {
-      height: 11.25rem;
+      height: 13.5rem;
     }
     .studio-stage.mobile-expanded .studio-canvas-frame {
       flex: none;

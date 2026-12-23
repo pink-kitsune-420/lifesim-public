@@ -1,6 +1,6 @@
 <script lang="ts">
   import { onDestroy } from 'svelte';
-  import { dayOf, fmtClock, money, SLOTS, type WebSiteDef } from '@lifesim/engine';
+  import { dayOf, fmtClock, money, type WebSiteDef } from '@lifesim/engine';
   import {
     DELIVERY_FEE,
     addRecipeMissingToGroceryList,
@@ -36,9 +36,6 @@
   import { coverFor, previewBackdrop } from '../lib/hosted-art';
   import { session } from '../lib/session.svelte';
   import { ui } from '../lib/ui.svelte';
-  import BankingHub from './BankingHub.svelte';
-  import MarketHub from './MarketHub.svelte';
-  import SlotPanel from './SlotPanel.svelte';
 
   let currentDomain = $state('news.local');
   let addressInput = $state('news.local');
@@ -107,7 +104,6 @@
       thumb: resolveItemAsset({ id: item.id, label: item.label, category: item.category }).url,
     }));
     const lore = loreCodexOf(g);
-    const jobPanels = g.panels(SLOTS.jobs, { viewer: g.player.id });
     const places = Object.values(g.world.places)
       .filter((p) => p.public)
       .sort((a, b) => a.name.localeCompare(b.name))
@@ -191,7 +187,6 @@
       fridgeReadyCount: allRecs.filter((r) => r.missingCount === 0).length,
       almostReadyCount: allRecs.filter((r) => r.missingCount >= 1 && r.missingCount <= 2).length,
       groceryListCount,
-      jobPanels,
       places,
       attrs,
       states,
@@ -557,7 +552,11 @@
             <small>{v.activeSite.tagline}</small>
           </div>
         </header>
-        <BankingHub />
+        <div class="card">
+          <h4>Checking Balance: {money(v.checking)}</h4>
+          <p>Transfers, high-yield savings, term deposits, and bills are managed in one place inside your Me hub.</p>
+          <button type="button" class="go-btn" onclick={(e) => ui.openHub('character', 'money', e.currentTarget)}> Manage Finances in Me → </button>
+        </div>
       {:else if v.activeSite.builtin === 'exchange'}
         <header class="page-head">
           <div>
@@ -566,7 +565,13 @@
             <small>{v.activeSite.tagline}</small>
           </div>
         </header>
-        <MarketHub />
+        <div class="card">
+          <h4>Portfolio Value: {money(v.pf.marketValue)}</h4>
+          <p>Buy, sell, and track market positions inside your Me hub’s Finances section.</p>
+          <button type="button" class="go-btn" onclick={(e) => ui.openHub('character', 'money', e.currentTarget)}>
+            Open Stock Exchange in Me →
+          </button>
+        </div>
       {:else if v.activeSite.builtin === 'jobs'}
         <header class="hero compact">
           {#if v.heroUrl}<img class="hero-img" src={v.heroUrl} alt="" />{/if}
@@ -576,12 +581,12 @@
             <p class="hero-sub">{v.activeSite.tagline}</p>
           </div>
         </header>
-        <div class="stack">
-          {#each v.jobPanels as p (p.id)}
-            <SlotPanel panel={p} />
-          {:else}
-            <p class="empty">Check back at local venues or open the Jobs tab for current postings.</p>
-          {/each}
+        <div class="card">
+          <h4>Local Job Board</h4>
+          <p>Browse active shifts, applications, and current work status in your Me hub.</p>
+          <button type="button" class="go-btn" onclick={(e) => ui.openHub('character', 'jobs', e.currentTarget)}>
+            Open Work &amp; Jobs in Me →
+          </button>
         </div>
       {:else if v.activeSite.builtin === 'shop'}
         <header class="hero compact">

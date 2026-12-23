@@ -737,16 +737,12 @@
   }
   .sp-tabs {
     display: flex;
-    flex-wrap: nowrap;
-    overflow-x: auto;
-    scrollbar-width: none;
+    flex-wrap: wrap;
+    overflow-x: visible;
     align-items: center;
     gap: 0.32rem;
     padding-bottom: 0.5rem;
     border-bottom: 1px solid var(--line);
-  }
-  .sp-tabs::-webkit-scrollbar {
-    display: none;
   }
   .sp-tab-sep {
     flex: none;
@@ -762,10 +758,18 @@
     background: var(--sunken);
     color: var(--paper);
     border-radius: 999px;
-    padding: 0.32rem 0.72rem;
+    padding: 0.28rem 0.62rem;
     font-size: var(--t-xs);
     font-weight: 700;
     cursor: pointer;
+  }
+  @media (max-width: 640px) {
+    .sp-tab-sep {
+      display: none;
+    }
+    .sp-tabs button {
+      min-height: 2.25rem;
+    }
   }
   .sp-tabs button[aria-selected='true'] {
     background: var(--sodium);

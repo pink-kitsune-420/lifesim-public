@@ -9,6 +9,7 @@
   import BankingHub from './BankingHub.svelte';
   import GameMenu from './GameMenu.svelte';
   import HealthDashboard from './HealthDashboard.svelte';
+  import MarketHub from './MarketHub.svelte';
   import PageJumps from './PageJumps.svelte';
   import Pictures from './Pictures.svelte';
   import StoragePop from './StoragePop.svelte';
@@ -52,6 +53,7 @@
     const sections = g.hubSections();
     const slot = (s: string) => g.panels(s, { viewer: me.id });
     const hasAccounts = (g.content.customRegistry('accounts')?.all().length ?? 0) > 0;
+    const hasMarkets = (g.content.customRegistry('securities')?.all().length ?? 0) > 0;
     const device = pocketDeviceReport(g, me.id);
     return {
       look,
@@ -62,6 +64,7 @@
       moneyPanels: slot(SLOTS.money),
       jobs: slot(SLOTS.jobs),
       hasAccounts,
+      hasMarkets,
       device,
       slot,
     };
@@ -76,7 +79,7 @@
     const byId = new Map(v.sections.map((s) => [s.id, s]));
     const items: HubSectionItem[] = [];
     if (byId.get('people')) items.push({ id: 'people', label: 'People', icon: 'people' });
-    if (byId.get('journal')) items.push({ id: 'journal', label: 'Memories', icon: 'journal' });
+    if (byId.get('journal')) items.push({ id: 'journal', label: 'Journal & Memories', icon: 'journal' });
     if (byId.get('money')) items.push({ id: 'money', label: 'Finances', icon: 'money' });
     if (byId.get('jobs')) items.push({ id: 'jobs', label: 'Work', icon: 'jobs' });
     const goalsDef = byId.get('goals');
@@ -93,10 +96,10 @@
       { id: 'me', label: 'Profile', summary: meDef?.summary || 'Needs, attributes, voice & look', icon: 'me' },
       { id: 'health', label: 'Health', summary: 'Vitals, mind, body & conditions', icon: 'health' },
       { id: 'train', label: 'Skills & Fitness', summary: 'Workouts, physique & mastery', icon: 'train' },
-      { id: 'bag', label: 'Bag & Gear', summary: 'Pockets, wardrobe & stash', icon: 'bag' },
+      { id: 'bag', label: 'Bag & Wardrobe', summary: 'Pockets, wardrobe & stash', icon: 'bag' },
     ];
     if (lifeSubItems.length) {
-      character.push({ id: 'life', label: 'Life', summary: 'People, memories, money, work & goals', icon: 'people' });
+      character.push({ id: 'life', label: 'Life', summary: 'People, journal, money, work & goals', icon: 'people' });
     }
 
     const custom = v.sections
@@ -382,11 +385,6 @@
 
         {#if at === 'me'}
           <section class="you" aria-label="You">
-            <nav class="life-sub-tabs" aria-label="Your life">
-              {#each lifeSubItems as sub (sub.id)}
-                <button type="button" data-profile-section={sub.id} onclick={(e) => goSection(sub.id, e.currentTarget)}>{sub.label}</button>
-              {/each}
-            </nav>
             <You />
           </section>
         {:else if at === 'health'}
@@ -401,11 +399,30 @@
         {:else if activeLifeSub === 'people' || at === 'people'}
           <People />
         {:else if activeLifeSub === 'journal' || at === 'journal'}
-          <Journal mode="memories" />
+          <Journal mode="unified" />
         {:else if activeLifeSub === 'money' || at === 'money'}
-          <PageJumps label="Money sections" items={v.moneyPanels.filter((p) => p.title).map((p) => ({ id: 'money-' + p.id, label: p.title! }))} />
+          <PageJumps
+            label="Money sections"
+            items={[
+              ...(v.hasMarkets ? [{ id: 'money-markets', label: 'Stock Exchange' }] : []),
+              ...v.moneyPanels.filter((p) => p.title).map((p) => ({ id: 'money-' + p.id, label: p.title! })),
+            ]}
+          />
           {#if v.hasAccounts}
-            <div class="block"><BankingHub readonly /></div>
+            <div class="block"><BankingHub /></div>
+          {/if}
+          {#if v.hasMarkets}
+            <div class="block" id="money-markets" tabindex="-1">
+              {#if v.device.hasCapability('markets')}
+                <MarketHub />
+              {:else}
+                <div class="device-lock-card">
+                  <h3>Stock Exchange Locked</h3>
+                  <p>{v.device.unlockHint('markets')}</p>
+                  <small>Currently using: <strong>{v.device.activeDevice?.label ?? 'None'}</strong> (Tier {v.device.activeDevice?.tier ?? 0})</small>
+                </div>
+              {/if}
+            </div>
           {/if}
           <div class="block total"><span>Balance</span><strong>{v.money}</strong></div>
           {#each v.moneyPanels as p (p.id)}<div class="block" id={'money-' + p.id} tabindex="-1"><SlotPanel panel={p} heading="h3" /></div>{/each}
@@ -713,6 +730,24 @@
   }
   .empty {
     color: var(--k-muted);
+  }
+  .device-lock-card {
+    padding: 0.85rem 1rem;
+    border-radius: 12px;
+    background: var(--k-tile);
+    border: 1px solid var(--k-line);
+    display: grid;
+    gap: 0.35rem;
+  }
+  .device-lock-card h3 {
+    margin: 0;
+    font-size: var(--t-md);
+  }
+  .device-lock-card p,
+  .device-lock-card small {
+    margin: 0;
+    color: var(--k-muted);
+    font-size: var(--t-xs);
   }
   .screen :global(.people),
   .screen :global(.journal) {

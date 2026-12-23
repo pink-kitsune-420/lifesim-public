@@ -348,9 +348,8 @@
     padding: 0 0.2rem 0.25rem;
   }
   :global(.creator) .rig3d-bar {
-    flex-wrap: nowrap;
-    overflow-x: auto;
-    scrollbar-width: thin;
+    flex-wrap: wrap;
+    overflow-x: visible;
   }
   :global(.creator) .mini-pill {
     padding-inline: 0.28rem;

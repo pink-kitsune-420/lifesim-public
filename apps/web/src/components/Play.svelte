@@ -18,12 +18,16 @@
   import Dialog from './Dialog.svelte';
   import Dock from './Dock.svelte';
   import GameLauncherPop from './GameLauncherPop.svelte';
+  import LayoutPop from './LayoutPop.svelte';
   import NeedPop from './NeedPop.svelte';
   import Pause from './Pause.svelte';
   import PersonPop from './PersonPop.svelte';
   import PlacePop from './PlacePop.svelte';
+  import PlayGuideBar from './PlayGuideBar.svelte';
+  import Pop from './Pop.svelte';
   import Scene from './Scene.svelte';
   import StatePop from './StatePop.svelte';
+  import Stats from './Stats.svelte';
   import StorefrontPop from './StorefrontPop.svelte';
   import CookingPop from './CookingPop.svelte';
   import StoragePop from './StoragePop.svelte';
@@ -168,6 +172,9 @@
       {/if}
     </div>
   {/if}
+  <div class="chrome-wrap" inert={modalOpen} aria-hidden={modalOpen ? 'true' : undefined}>
+    <PlayGuideBar />
+  </div>
   <main class="stage">
     <Scene {view} activities={sceneActivities} {dockOptionKeys} {modalOpen} />
   </main>
@@ -219,6 +226,10 @@
     {#key ui.pop.id}<StatePop id={ui.pop.id} />{/key}
   {:else if ui.pop?.kind === 'keys'}
     <KeysPop />
+  {:else if ui.pop?.kind === 'stats'}
+    <Pop title="Needs & Vitals"><Stats showStates showVitals /></Pop>
+  {:else if ui.pop?.kind === 'layout'}
+    <LayoutPop />
   {/if}
   {#if ui.pause}<Pause />{/if}
   {#if ui.deviceOpen}<PocketDeviceOverlay />{/if}

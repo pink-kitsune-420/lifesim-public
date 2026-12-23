@@ -51,6 +51,7 @@
     type CookOutcome,
     type FridgeIdea,
   } from '@lifesim/bundled';
+  import { cookingLevelInfo } from '../lib/cooking-level';
   import { session } from '../lib/session.svelte';
   import { ui } from '../lib/ui.svelte';
   import DishwashSinkGame from './DishwashSinkGame.svelte';
@@ -153,7 +154,9 @@
     const dishes = dirtyDishesAt(g, placeId);
     const appliances = ownedAppliances(g, me.id, placeId);
     const stock = kitchenStockOf(g, me.id);
-    const skill = Math.round(g.stat(me.id, 'skill.cooking'));
+    const rawSkill = g.stat(me.id, 'skill.cooking');
+    const cookingLevel = cookingLevelInfo(g.content.stats.get('skill.cooking'), rawSkill);
+    const skill = cookingLevel.points;
     const knownSet = knownRecipeIds(g, me.id);
     const smartPlan = planSmartAutoCook(g, me.id);
     const fridgeIdeas = brainstormFridgeIdeas(g, me.id, 3);
@@ -280,13 +283,14 @@
       dishes,
       hasDishwasher: appliances.has('appliance:dishwasher'),
       skill,
+      cookingLevel,
       foodNeed: Math.round(g.stat(me.id, 'need.food')),
       smartPlan,
       fridgeIdeas,
       expiringSoon,
       canBrowseWeb: isInternetAvailable(g),
       hasAI: !!providerFor(g.content),
-      skillTierLabel: skill >= 40 ? 'Skilled Chef' : skill >= 15 ? 'Home Cook' : 'Beginner',
+      skillTierLabel: cookingLevel.tierLabel,
       pantryRows,
       quickReadyRows,
       knownRecipes,
@@ -503,7 +507,7 @@
   }
 </script>
 
-<Pop title="Kitchen" sub={`Food ${v.foodNeed}% · Cooking Lv.${v.skill} · ${v.knownRecipes.length} known recipes`} wide>
+<Pop title="Kitchen" sub={`Food ${v.foodNeed}% · Cooking Lv.${v.cookingLevel.level} · ${v.knownRecipes.length} known recipes`} wide>
   <div class="kitchen-shell" bind:this={shellEl}>
     {#if lastOutcome?.ok && !activeRecipe}
       {@const canRepeat = lastCookedRecipe && session.game ? checkRecipe(session.game, session.game.player.id, lastCookedRecipe).ok : false}
@@ -591,28 +595,32 @@
         onQuickWash={() => doWashDishes(false)}
       />
     {:else}
-      <!-- Single-row 3-Tab Kitchen Navigation + Water & Fridge shortcuts -->
-      <nav class="tabs" aria-label="Kitchen views">
-        <button type="button" class:active={tab === 'now'} onclick={() => (tab = 'now')}>
-          Cook Now ({v.fridgeIdeas.length + v.quickReadyRows.length})
-        </button>
-        <button type="button" class:active={tab === 'pantry'} onclick={() => (tab = 'pantry')}>
-          Pantry &amp; Mix ({v.pantryRows.length})
-        </button>
-        <button type="button" class:active={tab === 'cookbook'} onclick={() => (tab = 'cookbook')}>
-          Cookbook &amp; Gear ({v.knownRecipes.length})
-        </button>
-        <button type="button" class="ghost sm tab-util" onclick={doDrinkWater}>Drink water</button>
-        <button type="button" class="ghost sm" onclick={() => ui.open('storage', null, { id: 'fridge' })}>Fridge &amp; Freezer…</button>
-        <button
-          type="button"
-          class="ghost sm"
-          onclick={() => session.setActivityMode(session.activityMode === 'auto' ? 'interactive' : 'auto')}
-          title="Switch default between hands-on counter minigame (+bonus) and auto-cook (normal skill)"
-        >
-          {session.activityMode === 'auto' ? 'Mode: Auto' : 'Mode: Hands-on'}
-        </button>
-      </nav>
+      <!-- Wrapped 2-group Kitchen Navigation: tabs + utilities (zero desktop/mobile clipping) -->
+      <div class="kitchen-nav-bar">
+        <nav class="tabs" aria-label="Kitchen views">
+          <button type="button" class:active={tab === 'now'} onclick={() => (tab = 'now')}>
+            Cook Now ({v.fridgeIdeas.length + v.quickReadyRows.length})
+          </button>
+          <button type="button" class:active={tab === 'pantry'} onclick={() => (tab = 'pantry')}>
+            Pantry &amp; Mix ({v.pantryRows.length})
+          </button>
+          <button type="button" class:active={tab === 'cookbook'} onclick={() => (tab = 'cookbook')}>
+            Cookbook &amp; Gear ({v.knownRecipes.length})
+          </button>
+        </nav>
+        <div class="tab-utils" role="group" aria-label="Kitchen shortcuts">
+          <button type="button" class="ghost sm" onclick={doDrinkWater}>Drink water</button>
+          <button type="button" class="ghost sm" onclick={() => ui.open('storage', null, { id: 'fridge' })}>Fridge &amp; Freezer…</button>
+          <button
+            type="button"
+            class="ghost sm"
+            onclick={() => session.setActivityMode(session.activityMode === 'auto' ? 'interactive' : 'auto')}
+            title="Switch default between hands-on counter minigame (+bonus) and auto-cook (normal skill)"
+          >
+            {session.activityMode === 'auto' ? 'Mode: Auto' : 'Mode: Hands-on'}
+          </button>
+        </div>
+      </div>
 
       {#if v.expiringSoon.length > 0 && tab === 'now'}
         <div class="expiry-strip" role="status">
@@ -632,7 +640,7 @@
         <section class="smart-meal" aria-label="Meal ideas from your fridge">
           <div class="smart-head">
             <div>
-              <span class="meal-tag">{v.skillTierLabel} · Lv.{v.skill} · Ideas From Your Fridge</span>
+              <span class="meal-tag">{v.skillTierLabel} · Lv.{v.cookingLevel.level} · Ideas From Your Fridge</span>
               <h3>What sounds good right now?</h3>
             </div>
             <div class="row-btns">
@@ -1230,16 +1238,26 @@
     color: var(--warn);
     margin-right: 0.25rem;
   }
+  .kitchen-nav-bar {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.45rem 0.6rem;
+    padding-bottom: 0.45rem;
+    border-bottom: 1px solid var(--line);
+  }
   .tabs {
     display: flex;
     gap: 0.35rem;
-    flex-wrap: nowrap;
-    overflow-x: auto;
-    scrollbar-width: none;
+    flex-wrap: wrap;
     align-items: center;
   }
-  .tabs::-webkit-scrollbar {
-    display: none;
+  .tab-utils {
+    display: flex;
+    gap: 0.35rem;
+    flex-wrap: wrap;
+    align-items: center;
   }
   .tabs button {
     flex: none;
@@ -1248,7 +1266,7 @@
     background: var(--sunken);
     color: var(--paper);
     border-radius: 9px;
-    padding: 0.4rem 0.72rem;
+    padding: 0.36rem 0.68rem;
     font-size: var(--t-xs);
     font-weight: 700;
     cursor: pointer;
@@ -1560,9 +1578,6 @@
   }
   button.ghost:hover:not(:disabled) {
     border-color: var(--sodium);
-  }
-  .tab-util {
-    margin-left: auto;
   }
   .nutr-chips {
     display: flex;

@@ -9,27 +9,26 @@ test('Currency switcher, multi-account Banking Hub, Stock Exchange trading, and 
   const pause = await openView(page, 'settings');
   await pause.getByLabel('Currency').selectOption('usd');
 
-  // Open Phone Bank -> transfer custom amount to Brokerage, then switch to Stock Exchange and buy LNDX.
-  const dev = await openView(page, 'bank');
-  await expect(dev).toContainText('$640.00');
-  await expect(dev).toContainText('High-Yield Savings');
-  await dev.locator('.bank-hub').getByRole('combobox', { name: /^To\b/ }).selectOption('bank.brokerage');
-  await dev.locator('.bank-hub').getByLabel('Amount', { exact: true }).fill('250');
-  await dev.getByRole('button', { name: 'Transfer', exact: true }).click();
-  await expect(dev).toContainText('Moved $250.00');
+  // Open Me -> Life -> Finances -> transfer custom amount to Brokerage, then upgrade and buy LNDX in Stock Exchange.
+  const finances = await openView(page, 'money');
+  await expect(finances).toContainText('$640.00');
+  await expect(finances).toContainText('High-Yield Savings');
+  await finances.locator('.bank-hub').getByRole('combobox', { name: /^To\b/ }).selectOption('bank.brokerage');
+  await finances.locator('.bank-hub').getByLabel('Amount', { exact: true }).fill('250');
+  await finances.getByRole('button', { name: 'Transfer', exact: true }).click();
+  await expect(finances).toContainText('Moved $250.00');
 
-  // Upgrade to a Midrange Smartphone and open Markets app to buy LNDX.
+  // Upgrade to a Midrange Smartphone and trade LNDX directly inside Me -> Life -> Finances.
   await page.evaluate(() => {
     const s = (globalThis as any).lifesim.session;
     s.mutate((g: any) => g.give(g.player.id, 'midrange-smartphone', 1));
   });
-  await openView(page, 'markets');
-  await expect(dev).toContainText('LNDX');
-  await dev.getByRole('button', { name: /Buy LNDX/ }).click();
-  await expect(dev).toContainText('Bought');
+  await expect(finances).toContainText('LNDX');
+  await finances.getByRole('button', { name: /Buy LNDX/ }).click();
+  await expect(finances).toContainText('Bought');
 
-  // Open Browser tab -> verify News, Exchange, and Online Store delivery.
-  await openView(page, 'web');
+  // Open Phone Browser -> verify News and Online Store delivery (plus deep link portal for Exchange).
+  const dev = await openView(page, 'web');
   await expect(dev).toContainText('Local Wire & Forecast');
   await dev.getByRole('button', { name: 'Local Direct Store' }).click();
   await expect(dev).toContainText('Sturdy Umbrella');

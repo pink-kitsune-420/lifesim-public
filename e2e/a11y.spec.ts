@@ -14,9 +14,9 @@ test('no serious accessibility problems on the main screens (T-1802)', async ({ 
   await page.goto('/');
   await page.evaluate(() => localStorage.clear());
   await page.reload();
-  await expect(page.getByRole('button', { name: 'Start a new life' })).toBeVisible();
+  await expect(page.getByTestId('title-play-now')).toBeVisible();
   await check(page, 'title', all);
-  await page.getByRole('button', { name: 'Start a new life' }).click();
+  await page.getByTestId('title-play-now').click();
   await expect(page.getByRole('heading', { name: 'Your flat' })).toBeVisible();
   await check(page, 'play', all);
   await openAct(page);
@@ -69,7 +69,7 @@ test('text size, contrast and reduced motion: set in Settings, applied at once, 
   await page.goto('/');
   await page.evaluate(() => localStorage.clear());
   await page.reload();
-  await page.getByRole('button', { name: 'Start a new life' }).click();
+  await page.getByTestId('title-play-now').click();
   await expect(page.getByRole('heading', { name: 'Your flat' })).toBeVisible();
   const rootSize = () => page.evaluate(() => parseFloat(getComputedStyle(document.documentElement).fontSize));
   expect(await rootSize()).toBe(16);

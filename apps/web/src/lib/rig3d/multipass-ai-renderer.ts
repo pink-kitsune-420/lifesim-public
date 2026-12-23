@@ -273,15 +273,29 @@ export function positionCameraForRig(
     }
   } else if (preset === 'bust') {
     const headSpan = rig.kind === 'procedural' && typeof rig.root.userData.headH === 'number' ? rig.root.userData.headH : m.height * 0.138;
+    const headPos = joints?.head;
     const chestPos = sockets?.chestCenter?.position;
-    if (chestPos) {
+    if (headPos && chestPos) {
+      targetX = headPos.x * 0.5 + chestPos.x * 0.5;
+      targetY = headPos.y * 0.62 + chestPos.y * 0.38;
+      targetZ = headPos.z * 0.5 + chestPos.z * 0.5;
+    } else if (headPos) {
+      targetX = headPos.x;
+      targetY = headPos.y - headSpan * 0.32;
+      targetZ = headPos.z;
+    } else if (chestPos) {
       targetX = chestPos.x;
-      targetY = chestPos.y;
+      targetY = chestPos.y + headSpan * 0.95;
       targetZ = chestPos.z;
     } else {
-      targetY = m.maxY - (rig.kind === 'procedural' ? headSpan * 0.78 : m.height * 0.15);
+      targetY = m.maxY - (rig.kind === 'procedural' ? headSpan * 0.85 : m.height * 0.14);
     }
-    dist = (rig.kind === 'procedural' ? headSpan * 3.1 : m.height * 0.62) / zoomFactor;
+    const baseDist = rig.kind === 'procedural' ? headSpan * 4.35 : m.height * 0.68;
+    const headTopY = headPos ? Math.max(m.maxY, headPos.y + headSpan * 0.72) : m.maxY;
+    const chestBotY = chestPos ? chestPos.y - headSpan * 0.38 : targetY - headSpan * 1.15;
+    const center = new THREE.Vector3(targetX, targetY, targetZ);
+    const points = [new THREE.Vector3(targetX, headTopY, targetZ), new THREE.Vector3(targetX, chestBotY, targetZ)];
+    dist = fitDistance(points, center, headSpan * 0.18, baseDist) / zoomFactor;
   } else if (preset === 'upper') {
     targetY = m.minY + m.height * 0.68;
     dist = (m.height * 1.18) / zoomFactor;

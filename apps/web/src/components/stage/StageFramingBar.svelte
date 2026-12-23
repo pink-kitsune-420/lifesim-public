@@ -25,9 +25,8 @@
 <style>
   /* Moved with the framing row from StudioStage3D in the same order. */
   :global(.creator) .rig3d-bar {
-    flex-wrap: nowrap;
-    overflow-x: auto;
-    scrollbar-width: thin;
+    flex-wrap: wrap;
+    overflow-x: visible;
   }
   :global(.creator) .mini-pill {
     padding-inline: 0.28rem;

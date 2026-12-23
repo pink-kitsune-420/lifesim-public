@@ -13,7 +13,7 @@
   import { ui } from '../lib/ui.svelte';
   import SlotPanel from './SlotPanel.svelte';
 
-  let { mode = 'memories' }: { mode?: 'memories' | 'journal' } = $props();
+  let { mode = 'unified' }: { mode?: 'unified' | 'memories' | 'journal' } = $props();
 
   let calNote = $state('');
   let query = $state('');
@@ -80,27 +80,63 @@
 </script>
 
 <div class="journal scroll">
-  {#if mode === 'memories'}
-    <div class="access-banner">
+  {#if mode === 'unified' || mode === 'memories'}
+    {#if mode === 'unified'}
       {#if info.device.hasCapability('journal')}
-        {@const dev = info.device.activeDevice}
-        <div>
-          <strong>Written Diary &amp; Notes</strong>
-          <small>Active in your {dev?.label ?? 'device'}. Mental memories and AI story tracking stay recorded here automatically.</small>
-        </div>
-        <button type="button" class="dir-btn" onclick={(e) => ui.openDevice('notes', e.currentTarget)}>
-          Open Journal in {dev?.shortLabel ?? 'Device'} →
-        </button>
+        <form class="note-composer" onsubmit={saveNote}>
+          <label class="note-field">
+            <span>Write a personal note or reminder</span>
+            <div class="note-input-row">
+              <input type="text" maxlength="400" placeholder="Jot down a thought, lead, or plan…" bind:value={noteDraft} />
+              <button type="submit" class="dir-btn">Save note</button>
+            </div>
+          </label>
+          {#if noteStatus}<p class="cal-note" role="status">{noteStatus}</p>{/if}
+        </form>
+        {#if info.filteredNotes.length}
+          <section aria-label="Personal notes">
+            <h2>Your Notes</h2>
+            <ul>
+              {#each info.filteredNotes as n (n.t + n.text)}
+                <li><time>{WEEKDAYS[n.day % 7]} {fmtClock(n.t)}</time>{n.text}</li>
+              {/each}
+            </ul>
+          </section>
+        {/if}
+        {#each info.diary as p (p.id)}
+          <div class="diary"><SlotPanel panel={p} heading="h2" /></div>
+        {/each}
       {:else}
-        <div>
-          <strong>No Physical Journal or Device Carried</strong>
-          <small>
-            Mental memories and AI story tracking always work here automatically. Buy a <strong>Pocket Diary (€8)</strong> or carry a Smartphone/Ledger
-            to read and write structured journal entries.
-          </small>
+        <div class="access-banner">
+          <div>
+            <strong>No Physical Journal or Device Carried</strong>
+            <small>
+              Mental memories and AI story tracking always work here automatically. Buy a <strong>Pocket Diary (€8)</strong> or carry a Smartphone/Ledger
+              to read and write structured journal entries.
+            </small>
+          </div>
         </div>
       {/if}
-    </div>
+    {:else}
+      <div class="access-banner">
+        {#if info.device.hasCapability('journal')}
+          {@const dev = info.device.activeDevice}
+          <div>
+            <strong>Written Diary &amp; Notes</strong>
+            <small>Active in your {dev?.label ?? 'device'}. Mental memories and AI story tracking stay recorded here automatically.</small>
+          </div>
+          <button type="button" class="dir-btn" onclick={() => ui.openHub('character', 'journal')}> Open Journal &amp; Memories </button>
+        {:else}
+          <div>
+            <strong>No Physical Journal or Device Carried</strong>
+            <small>
+              Mental memories and AI story tracking always work here automatically. Buy a <strong>Pocket Diary (€8)</strong> or carry a Smartphone/Ledger
+              to read and write structured journal entries.
+            </small>
+          </div>
+        {/if}
+      </div>
+    {/if}
 
     {#if calNote}<p class="cal-note" role="status">{calNote}</p>{/if}
 

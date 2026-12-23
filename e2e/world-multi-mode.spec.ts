@@ -36,7 +36,7 @@ test('Phase 2A: live mode-native world switching across all 6 modes (zero Hybrid
     });
   });
   await page.reload();
-  await page.getByRole('button', { name: 'Start with defaults' }).click();
+  await page.getByTestId('title-play-now').click();
   await expect(page.getByRole('heading', { name: 'Your flat' })).toBeVisible();
 
   // Travel to Bean & Bloom so NPCs and multi-room landmarks are present
@@ -70,7 +70,8 @@ test('Phase 2A: live mode-native world switching across all 6 modes (zero Hybrid
     await switchWorldMode(page, m.label);
     const mpBtn = page.getByTestId('topbar-multiplayer-btn');
     if (m.mpVisible) {
-      await expect(mpBtn).toBeVisible();
+      if ((page.viewportSize()?.width ?? 1280) > 860) await expect(mpBtn).toBeVisible();
+      else await expect(mpBtn).toHaveCount(1);
     } else {
       await expect(mpBtn).toHaveCount(0);
     }
@@ -168,12 +169,11 @@ test('Phase E: Harrow Bay renders cleanly in 2D Side and VN modes', async ({ pag
     });
   });
   await page.reload();
-  await page.getByRole('button', { name: 'Quick edit' }).click();
   await page
     .getByRole('radiogroup', { name: 'World' })
     .getByRole('radio', { name: /Harrow Bay/ })
     .check();
-  await page.getByRole('button', { name: 'Start a new life' }).click();
+  await page.getByTestId('title-play-now').click();
   await expect(page.getByRole('heading', { name: 'Your cottage' })).toBeVisible();
 
   await switchWorldMode(page, '2D Side');

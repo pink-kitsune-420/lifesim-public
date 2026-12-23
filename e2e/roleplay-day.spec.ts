@@ -47,6 +47,7 @@ test('a café shortcut opens a picker from the dock and shared choices are searc
 test('a picnic pack uses shared controls, layout presets, per-life pins and exact companions', async ({ page, fake }, info) => {
   fake.down = true;
   await page.goto('/');
+  await page.getByTestId('title-creator-tools').locator('> summary').click();
   await page.getByRole('button', { name: /^Mods \(/ }).click();
   await page.getByLabel('Mod pack file').setInputFiles('examples/packs/picnic.json');
   await expect(page.getByRole('status')).toContainText('Imported picnic.json');
@@ -125,6 +126,7 @@ test('a picnic pack uses shared controls, layout presets, per-life pins and exac
     }),
   ).toEqual([true, true]);
   await page.reload();
+  await page.getByTestId('title-creator-tools').locator('> summary').click();
   await page.getByRole('button', { name: /^Mods \(/ }).click();
   await page.getByRole('checkbox', { name: /Picnic basket/ }).uncheck();
   await page.getByRole('button', { name: 'Start at Bean & Bloom' }).click();

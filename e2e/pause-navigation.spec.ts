@@ -5,7 +5,8 @@ test('the setting menu stays named and all destinations fit on a landscape phone
   await page.goto('/');
   await page.getByRole('button', { name: 'Start at Bean & Bloom' }).click();
   const opener = page.locator('[data-hub-btn="settings"]');
-  expect((await opener.locator('.pause-label').boundingBox())!.width).toBeGreaterThan(20);
+  await expect(opener).toHaveAccessibleName(/Settings/i);
+  expect((await opener.boundingBox())!.width).toBeGreaterThan(20);
   await opener.click();
   const hub = page.getByRole('dialog', { name: 'Settings, paused' });
   await expect(hub.getByRole('heading', { name: 'General & Display', exact: true })).toBeVisible();
@@ -19,7 +20,7 @@ test('the setting menu stays named and all destinations fit on a landscape phone
 
 test('pause keeps keyboard focus and returns to the selected destination', async ({ page }) => {
   await page.goto('/');
-  await page.getByRole('button', { name: 'Start with defaults' }).click();
+  await page.getByTestId('title-play-now').click();
   const opener = page.locator('[data-hub-btn="settings"]');
   await opener.focus();
   await page.keyboard.press('Enter');
@@ -39,7 +40,7 @@ test('pause keeps keyboard focus and returns to the selected destination', async
 
 test('Tab and Shift+Tab stay in All actions until it is dismissed', async ({ page }) => {
   await page.goto('/');
-  await page.getByRole('button', { name: 'Start with defaults' }).click();
+  await page.getByTestId('title-play-now').click();
   const opener = page.getByRole('button', { name: 'All actions…' });
   await opener.click();
   const menu = page.getByRole('dialog', { name: 'What do you do?' });

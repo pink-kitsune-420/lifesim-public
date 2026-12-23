@@ -2,11 +2,13 @@ import { doOption, expect, openAct, openView, test } from './fixtures';
 
 test('title utilities and settings destinations work without hunting through long forms', async ({ page }) => {
   await page.goto('/');
-  const tools = page.getByRole('group', { name: 'Saves and mods' });
+  const tools = page.getByRole('group', { name: 'Saves and setup' });
   await expect(tools.getByRole('button', { name: 'Load a save file' })).toBeInViewport({ ratio: 1 });
-  await tools.getByRole('button', { name: /^Mods/ }).click();
+  await page.getByTestId('title-creator-tools').locator('> summary').click();
+  const creator = page.getByTestId('title-creator-tools');
+  await creator.getByRole('button', { name: /^Mods/ }).click();
   await expect(page.getByLabel('Mod pack file')).toBeAttached();
-  await tools.getByRole('button', { name: 'Hide mods' }).click();
+  await creator.getByRole('button', { name: 'Hide mods' }).click();
   await page.getByRole('button', { name: 'Start at Bean & Bloom' }).click();
   await openView(page, 'settings');
   const pause = await openView(page, 'ai');
@@ -44,7 +46,7 @@ test('browse every search result and restore focus when returning to the board',
 
 test('the actions menu offers help for the most pressing need in this life', async ({ page }) => {
   await page.goto('/');
-  await page.getByRole('button', { name: 'Start with defaults' }).click();
+  await page.getByTestId('title-play-now').click();
   await page.evaluate(() => {
     const session = (window as any).lifesim.session;
     session.game.setStats('player', { 'need.energy': 1 });

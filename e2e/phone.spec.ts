@@ -61,13 +61,13 @@ test('a phone pairs, plays a life saved on the PC with the AI through it, and ha
   await page.reload();
   await expect(page.getByRole('heading', { name: 'Connect to your PC' })).toBeVisible();
   await expect(page.getByText(/isn't paired with your PC yet/)).toBeVisible();
-  await expect(page.getByRole('button', { name: 'Start a new life' })).toBeDisabled();
+  await expect(page.getByTestId('title-play-now')).toBeDisabled();
 
   // The link from the desktop app pairs it, and the code leaves the address bar.
   await page.goto(`/#pair=${CODE}`);
   await expect(page.getByRole('heading', { name: 'Connect to your PC' })).toHaveCount(0);
   expect(page.url()).not.toContain('pair=');
-  await page.getByRole('button', { name: 'Start a new life' }).click();
+  await page.getByTestId('title-play-now').click();
   await page.evaluate(() =>
     (globalThis as unknown as { lifesim: { session: { perform(k: string): Promise<unknown> } } }).lifesim.session.perform(
       'core-life.travel||walk:oldtown.cafe',

@@ -654,8 +654,8 @@ function applyCameraTransform(
   if (!hasCompanion && effectiveCam && effectiveCam !== 'full' && effectiveCam !== 'profile') {
     if (effectiveCam === 'bust') {
       cx = frame.joints.neck.x;
-      cy = lerp(frame.joints.head.y, frame.joints.chest.y, representationMode === 'vn-portrait' ? 0.58 : 0.45);
-      zoom = representationMode === 'vn-portrait' ? 1.85 : 1.95;
+      cy = lerp(frame.joints.head.y, frame.joints.chest.y, representationMode === 'vn-portrait' ? 0.58 : 0.36);
+      zoom = representationMode === 'vn-portrait' ? 1.85 : 1.75;
     } else if (effectiveCam === 'face' || effectiveCam === 'mouth') {
       cx = effectiveCam === 'mouth' ? frame.anchors.mouth.x : frame.joints.head.x;
       cy = effectiveCam === 'mouth' ? frame.anchors.mouth.y : frame.joints.head.y;

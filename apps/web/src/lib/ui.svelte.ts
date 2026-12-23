@@ -152,7 +152,7 @@ class Ui {
   /** Multiplayer join/host modal open state. */
   multiplayerOpen = $state(false);
   /** Whether the user dismissed the first-play orientation guide strip. */
-  guideDismissed = $state(false);
+  guideDismissed = $state(typeof localStorage !== 'undefined' && localStorage.getItem('lifesim.guideDismissed') === '1');
   narrow = $state(typeof matchMedia !== 'undefined' && matchMedia(NARROW).matches);
   viewportWidth = $state(typeof window !== 'undefined' ? window.innerWidth : 1280);
   /** The element that opened the panel, to give focus back when it closes. */
@@ -380,6 +380,15 @@ class Ui {
 
   closePause() {
     this.back(this.depth);
+  }
+
+  dismissGuide() {
+    this.guideDismissed = true;
+    try {
+      localStorage.setItem('lifesim.guideDismissed', '1');
+    } catch {
+      /* session only */
+    }
   }
 }
 

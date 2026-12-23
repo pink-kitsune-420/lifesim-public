@@ -611,7 +611,10 @@
 {/each}
 
 <section>
-  <h3 class="col-heading" id="me-inventory" tabindex="-1">You have</h3>
+  <div class="section-head">
+    <h3 class="col-heading" id="me-inventory" tabindex="-1">You have</h3>
+    <button type="button" class="hub-ghost-btn" onclick={(e) => ui.openHub('character', 'bag', e.currentTarget)}>Open Bag &amp; Wardrobe →</button>
+  </div>
   <ul class="plain">
     {#each v.items as it (it.label)}<li>{it.label} <span class="muted">×{it.n}</span></li>{:else}<li>Your inventory is empty.</li>{/each}
   </ul>

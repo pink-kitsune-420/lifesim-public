@@ -30,9 +30,11 @@
   let pronouns = $state<Pronouns>('they');
   let age = $state(24);
   let showMods = $state(false);
+  let showCreatorTools = $state(false);
   let showWizard = $state(false);
   let showQuickEdit = $state(false);
   let showModelSetup = $state(false);
+  let pendingDeleteSlotId = $state<string | null>(null);
   let fileInput: HTMLInputElement | undefined = $state();
   let editionTick = $state(0);
   let pendingAddonId = $state<string | null>(null);
@@ -75,15 +77,15 @@
   let traits = $state<string[]>([]);
   const traitBlock = (id: string): string | undefined => {
     if (traits.includes(id)) return undefined;
-    if (traits.length >= 2) return 'Two traits at most.';
+    if (traits.length >= 3) return 'Three traits at most.';
     const def = traitDefs.find((t) => t.id === id);
     const clash = traits.find((t) => def?.opposes?.includes(t) || traitDefs.find((d) => d.id === t)?.opposes?.includes(id));
     return clash ? `Doesn't go with ${traitDefs.find((d) => d.id === clash)?.label ?? clash}.` : undefined;
   };
   /** Why some chips are greyed out, in words (disabled options show a reason). */
   const traitHint = $derived(
-    traits.length >= 2
-      ? 'Two traits at most. Tap one to drop it.'
+    traits.length >= 3
+      ? 'Three traits at most. Tap one to drop it.'
       : traitDefs
           .filter((t) => traitBlock(t.id))
           .map((t) => `${t.label}: ${traitBlock(t.id)!.toLowerCase().replace(/\.$/, '')}`)
@@ -94,7 +96,8 @@
   let appearance = $state<Record<string, string>>({});
 
   const scenarios = $derived(setting ? settingScenarios(session.preview.content, setting) : session.preview.content.scenarios.all());
-  const quickStarts = $derived(scenarios.filter((s) => s.quickStart));
+  const altQuickStarts = $derived(scenarios.slice(1).filter((s) => !!s.quickStart));
+  const totalModCount = $derived(session.allMods.length);
   let scenarioId = $state('');
   const chosen = $derived(scenarios.find((s) => s.id === scenarioId) ?? scenarios[0]);
   const blocking = $derived(session.preview.content.problems.filter((p) => p.severity === 'error'));
@@ -132,7 +135,15 @@
       options,
     );
   }
+  function onTitleKey(e: KeyboardEvent) {
+    if (e.key === 'Escape' && pendingDeleteSlotId) {
+      e.preventDefault();
+      pendingDeleteSlotId = null;
+    }
+  }
 </script>
+
+<svelte:window onkeydown={onTitleKey} />
 
 <main class="title" style:--sky-top={sky.top} style:--sky-horizon={sky.horizon}>
   <header class="dawn" class:illustrated={!!cover}>
@@ -245,46 +256,38 @@
         </div>
       {/if}
       <div class="actions">
-        {#each quickStarts as scenario, index}
-          <button type="button" class={index === 0 ? 'primary' : 'secondary'} disabled={cannotStart} onclick={() => startDefaults(scenario)}>
-            {scenario.quickStart}
-          </button>
-        {/each}
         <button
           type="button"
-          class={quickStarts.length ? 'secondary' : 'primary'}
+          class="primary"
+          data-testid="title-play-now"
+          disabled={!scenarios[0] || cannotStart}
+          onclick={() => startDefaults(scenarios[0])}
+        >
+          Play Now
+        </button>
+        <button
+          type="button"
+          class="secondary"
+          data-testid="title-customize-character"
+          aria-label="Customize Character (Character Wizard)"
           disabled={!scenarios[0] || cannotStart}
           onclick={() => (showWizard = true)}
         >
-          Character Wizard
+          Customize Character
         </button>
       </div>
-      <div class="quick-links">
-        <button type="button" class="link" disabled={!chosen || cannotStart} onclick={() => start()}>Start a new life</button>
-        <button type="button" class="link" disabled={!scenarios[0] || cannotStart} title={scenarios[0]?.label} onclick={() => startDefaults()}>
-          Start with defaults
-        </button>
-        <button
-          type="button"
-          class="link"
-          onclick={() => {
-            showQuickEdit = true;
-            void tick().then(() => nameInput?.focus());
-          }}
-        >
-          Quick edit
-        </button>
-        <button type="button" class="link" onclick={() => (window.location.hash = 'animation-lab')}>Animation Lab</button>
-        <button type="button" class="link" onclick={() => (window.location.hash = 'scene-studio')}>Scene Studio</button>
-      </div>
-      {#if scenarios[0] && quickStarts.length}
-        <p class="quick-note">“Start with defaults” begins at {scenarios[0].label}.</p>
+      {#if scenarios[0]}
+        <p class="quick-note">
+          Play Now begins at {scenarios[0].label}.{#if altQuickStarts.length}
+            {#each altQuickStarts as alt (alt.id)}
+              {' '}Or
+              <button type="button" class="link inline-alt" disabled={cannotStart} onclick={() => startDefaults(alt)}>{alt.quickStart}</button>.
+            {/each}
+          {/if}
+        </p>
       {/if}
     </div>
-    <div class="utilities" role="group" aria-label="Saves and mods">
-      <button type="button" class="link" onclick={() => (showMods = !showMods)} aria-expanded={showMods} aria-controls="title-mods">
-        {showMods ? 'Hide mods' : `Mods (${session.preview.content.mods.length} loaded)`}
-      </button>
+    <div class="utilities" role="group" aria-label="Saves and setup">
       <button type="button" class="link" onclick={() => (showModelSetup = true)}>AI &amp; Art Setup</button>
       <button type="button" class="link" onclick={() => ui.openMultiplayer()} data-testid="title-multiplayer-btn">Multiplayer</button>
       <button type="button" class="link" onclick={() => fileInput?.click()}>Load a save file</button>
@@ -310,30 +313,38 @@
     {#if session.loadError && session.saveLocation !== 'remote'}
       <p class="problem" role="alert">{session.loadError}</p>
     {/if}
-    {#if showMods}
-      <section class="mods" id="title-mods">
-        <ModList />
-      </section>
-    {/if}
     {#if session.hasSave()}
       <section class="slots" aria-label="Saved games">
         <h2>Saved games</h2>
         <ul>
           {#each session.slots as slot (slot.id)}
-            <li>
+            <li class:confirming={pendingDeleteSlotId === slot.id}>
               <button class="slot" onclick={() => session.open(slot.id)}>
                 <strong>{slot.name}</strong>
                 <span>Day {slot.day}, {fmtClock(slot.time)} · saved {new Date(slot.savedAt).toLocaleString()}</span>
               </button>
-              <button
-                class="link danger"
-                aria-label="Delete {slot.name}"
-                onclick={() => {
-                  if (confirm(`Delete "${slot.name}"? This can't be undone.`)) session.deleteSlot(slot.id);
-                }}
-              >
-                Delete
-              </button>
+              {#if pendingDeleteSlotId === slot.id}
+                <div class="delete-confirm" role="group" aria-label="Confirm delete {slot.name}" data-testid="confirm-delete-slot">
+                  <span>Delete “{slot.name}”? This can't be undone.</span>
+                  <div class="delete-confirm-btns">
+                    <button
+                      type="button"
+                      class="confirm-danger"
+                      onclick={() => {
+                        session.deleteSlot(slot.id);
+                        pendingDeleteSlotId = null;
+                      }}
+                    >
+                      Confirm delete
+                    </button>
+                    <button type="button" class="secondary" onclick={() => (pendingDeleteSlotId = null)}>Cancel</button>
+                  </div>
+                </div>
+              {:else}
+                <button type="button" class="link danger" aria-label="Delete {slot.name}" onclick={() => (pendingDeleteSlotId = slot.id)}>
+                  Delete
+                </button>
+              {/if}
             </li>
           {/each}
         </ul>
@@ -395,7 +406,7 @@
           {/if}
 
           {#if traitDefs.length}
-            <h3 id="traits-label">Personality <small>(up to two)</small></h3>
+            <h3 id="traits-label">Personality <small>(up to three)</small></h3>
             <div class="tags" role="group" aria-labelledby="traits-label">
               {#each traitDefs as t (t.id)}
                 {@const why = traitBlock(t.id)}
@@ -493,7 +504,38 @@
         </form>
       </section>
     </details>
-    <PlayObserver />
+    <details class="creator-tools" data-testid="title-creator-tools" bind:open={showCreatorTools}>
+      <summary>Creator Tools</summary>
+      <div class="creator-tools-body">
+        <div class="creator-tools-links" role="group" aria-label="Creator tools">
+          <button type="button" class="secondary" onclick={() => (window.location.hash = 'animation-lab')}>Animation Lab</button>
+          <button type="button" class="secondary" onclick={() => (window.location.hash = 'scene-studio')}>Scene Studio</button>
+          <button
+            type="button"
+            class="secondary"
+            onclick={() => (showMods = !showMods)}
+            aria-expanded={showMods}
+            aria-controls="title-mods"
+            title={totalModCount > session.preview.content.mods.length
+              ? `${session.preview.content.mods.length} of ${totalModCount} installed mods are active for this world (mutually exclusive setting/optional mods stay unloaded).`
+              : `${session.preview.content.mods.length} mods loaded`}
+          >
+            {showMods ? 'Hide mods' : `Mods (${session.preview.content.mods.length} of ${totalModCount} loaded)`}
+          </button>
+        </div>
+        {#if totalModCount > session.preview.content.mods.length}
+          <p class="creator-tools-note">
+            {session.preview.content.mods.length} of {totalModCount} installed mods are active for {settingName} (one setting loads at a time).
+          </p>
+        {/if}
+        {#if showMods}
+          <section class="mods" id="title-mods">
+            <ModList />
+          </section>
+        {/if}
+        <PlayObserver />
+      </div>
+    </details>
   </div>
   <footer class="content-notice" aria-label="Content notice">
     All characters in LifeSim are fictional adults aged 18 or older, in every edition. None are based on real people; any resemblance is coincidental.
@@ -549,16 +591,6 @@
   .quick .actions {
     margin-top: 0.75rem;
     gap: 0.65rem 1rem;
-  }
-  .quick-links {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 0.25rem 1rem;
-    margin-top: 0.45rem;
-  }
-  .quick-links button {
-    min-height: 2.2rem;
-    font-size: var(--t-sm);
   }
   .quick-edit-wrap {
     margin-top: 1.4rem;
@@ -646,9 +678,94 @@
     color: var(--muted);
   }
   .quick-note {
-    margin: 0.45rem 0 0;
+    margin: 0.55rem 0 0;
     font-size: var(--t-xs);
     color: var(--muted);
+  }
+  .inline-alt {
+    font-size: var(--t-xs);
+    min-height: 1.75rem;
+    color: var(--sodium);
+  }
+  .creator-tools {
+    margin-top: 1.15rem;
+    border: 1px solid var(--line);
+    border-radius: var(--r-md);
+    background: var(--sunken);
+    padding: 0.65rem 0.9rem;
+  }
+  .creator-tools summary {
+    cursor: pointer;
+    font-weight: 700;
+    font-size: var(--t-sm);
+    color: var(--muted);
+    list-style: none;
+  }
+  .creator-tools summary::-webkit-details-marker {
+    display: none;
+  }
+  .creator-tools summary::before {
+    content: '▸ ';
+  }
+  .creator-tools[open] summary {
+    color: var(--paper);
+    margin-bottom: 0.75rem;
+    padding-bottom: 0.55rem;
+    border-bottom: 1px solid var(--line);
+  }
+  .creator-tools[open] summary::before {
+    content: '▾ ';
+    color: var(--sodium);
+  }
+  .creator-tools-body {
+    display: grid;
+    gap: 0.65rem;
+  }
+  .creator-tools-links {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.5rem;
+  }
+  .creator-tools-links button {
+    min-height: 2.5rem;
+  }
+  .creator-tools-note {
+    margin: 0;
+    font-size: var(--t-xs);
+    color: var(--muted);
+  }
+  .slots li.confirming {
+    flex-wrap: wrap;
+    align-items: stretch;
+  }
+  .delete-confirm {
+    flex: 1 1 100%;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.5rem 0.8rem;
+    padding: 0.55rem 0.75rem;
+    border-radius: var(--r-sm);
+    border: 1px solid var(--bad);
+    background: color-mix(in srgb, var(--bad) 12%, var(--sunken));
+    font-size: var(--t-xs);
+    color: var(--paper);
+  }
+  .delete-confirm-btns {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.45rem;
+  }
+  .confirm-danger {
+    min-height: 2.25rem;
+    padding: 0.35rem 0.8rem;
+    border-radius: var(--r-sm);
+    border: 1px solid var(--bad);
+    background: var(--bad);
+    color: #fff;
+    font-weight: 700;
+    cursor: pointer;
   }
   .customize-box {
     border: 1px solid var(--line);

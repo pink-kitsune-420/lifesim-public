@@ -60,7 +60,7 @@
     };
   });
 
-  const canManageHere = $derived(!readonly || v.atAtm || v.sandbox);
+  const canManageHere = $derived(!readonly || v.atAtm || v.sandbox || v.device.hasCapability('banking'));
 
   function fillFraction(frac: number) {
     const val = Math.floor(v.fromBal * frac * 100) / 100;

@@ -10,7 +10,7 @@ test('title and play screens fit the viewport width', async ({ page }) => {
   await page.goto('/');
   await expect(page.getByRole('heading', { name: 'Linden City' })).toBeVisible();
   expect(await overflow(page)).toBeLessThanOrEqual(0);
-  await page.getByRole('button', { name: 'Start a new life' }).click();
+  await page.getByTestId('title-play-now').click();
   await expect(page.getByRole('heading', { name: 'Your flat' })).toBeVisible();
   expect(await overflow(page), 'scene').toBeLessThanOrEqual(0);
   await openAct(page);
@@ -27,7 +27,7 @@ test('title and play screens fit the viewport width', async ({ page }) => {
 test('one scene and an action bar, the same at both widths (T-1403)', async ({ page }) => {
   const screen = page.viewportSize()!;
   await page.goto('/');
-  await page.getByRole('button', { name: 'Start a new life' }).click();
+  await page.getByTestId('title-play-now').click();
   await expect(page.getByRole('heading', { name: 'Your flat' })).toBeVisible();
 
   // Desktop shows the compact Context Rail (Needs, People, Actions); mobile stays a single column.
@@ -133,12 +133,12 @@ test('controls on the title, wizard and workspace fit their clipping containers'
       expect(await overflow(page), name).toBe(0);
       expect(await page.evaluate(clippedControls), name).toEqual([]);
     };
-    await page.getByRole('button', { name: 'Character Wizard', exact: true }).waitFor();
+    await page.getByTestId('title-customize-character').waitFor();
     await verify('title');
-    await page.getByRole('button', { name: 'Character Wizard', exact: true }).click();
-    await page.getByRole('button', { name: '4. Background & Health' }).click();
+    await page.getByTestId('title-customize-character').click();
+    await page.getByRole('button', { name: '3. Background & Health' }).click();
     await verify('wizard');
-    await page.getByRole('button', { name: '5. Review & Start' }).click();
+    await page.getByRole('button', { name: '4. Review & Start' }).click();
     await page.getByRole('button', { name: 'Start life', exact: true }).click();
     await page.locator('[data-hub-btn="settings"]').waitFor();
     await verify('play');

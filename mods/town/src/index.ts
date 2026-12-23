@@ -277,6 +277,7 @@ export const town: ModDefinition = {
     api.scenario({
       id: 'town.cottage',
       label: 'A cottage by the harbour',
+      quickStart: 'Start at the Harbour',
       description: `You've taken a cottage on the harbour at Harrow Bay. ${money(RENT)} a week to Ffion Pryce, who runs the shop. No job yet.`,
       tags: ['modern', 'small-town', 'coastal'],
       setup({ game, player }) {

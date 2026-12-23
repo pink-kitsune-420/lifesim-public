@@ -22,7 +22,7 @@ describe('apps/web universal modularity contract', () => {
   });
 
   it('never hardcodes mod action IDs in navigation/menu components', () => {
-    const navFiles = files.filter((f) => /\/(ActPop|Dock|PersonActions|PersonPop|PlacePop|Scene|ActionsRail|Pause|TopBar)\.svelte$/.test(f));
+    const navFiles = files.filter((f) => /\/(ActPop|Dock|PersonActions|PersonPop|PlacePop|Scene|Pause|TopBar)\.svelte$/.test(f));
     const hardcoded = /['"](?:core-life|social|talk)\.[a-z-]+['"]/;
     const offenders = navFiles.filter((f) => hardcoded.test(readFileSync(f, 'utf8')));
     expect(offenders).toEqual([]);

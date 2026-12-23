@@ -9,13 +9,13 @@ const activityPlacement = (v: unknown): Placement | undefined => (v === 'scene' 
 const readRailMode = (v: unknown): RailMode => (v === 'tabbed' || v === 'stacked' || v === 'wide' ? v : 'adaptive');
 const readCount = (v: unknown): number | undefined => (typeof v === 'number' && Number.isInteger(v) && v >= 0 && v <= 6 ? v : undefined);
 
-const ids = ['life.scene', 'life.stats', 'life.people', 'life.map', 'life.actions'];
+const ids = ['life.scene', 'life.stats', 'life.people', 'life.map'];
 const validId = (id: unknown): id is string => typeof id === 'string' && /^[a-z0-9-]+(?:\.[a-z0-9-]+)+$/.test(id);
 
 const defaults = (mode: Mode = 'phone') =>
   ids.map((id) =>
     placement(id, {
-      open: mode === 'desktop' ? id !== 'life.actions' : id === 'life.scene' || id === 'life.people',
+      open: mode === 'desktop' ? true : id === 'life.scene' || id === 'life.people',
     }),
   );
 
@@ -23,7 +23,7 @@ function normalize(raw: unknown, mode: Mode = 'phone') {
   if (!Array.isArray(raw)) return defaults(mode);
   const result: PanelPlacement[] = [];
   for (const item of raw.slice(0, 128)) {
-    if (item && validId(item.id) && !result.some((p) => p.id === item.id)) result.push(placement(item.id, item));
+    if (item && validId(item.id) && item.id !== 'life.actions' && !result.some((p) => p.id === item.id)) result.push(placement(item.id, item));
   }
   return [...result, ...defaults(mode).filter((p) => !result.some((r) => r.id === p.id))];
 }
@@ -168,7 +168,7 @@ class Workspace {
     this.apply(ids.map((id) => placement(id, { open: id === 'life.scene' || id === 'life.people' })));
   }
   statsFirst() {
-    this.apply(['life.stats', 'life.scene', 'life.people', 'life.map', 'life.actions'].map((id) => placement(id, { open: true })));
+    this.apply(['life.stats', 'life.scene', 'life.people', 'life.map'].map((id) => placement(id, { open: true })));
   }
   save(name: string) {
     name = name.trim().slice(0, 60);
