@@ -78,7 +78,20 @@ export interface Rig3DBuildOptions {
 
 export type RenderPassMode = 'color' | 'depth' | 'normal' | 'openpose' | 'lineart';
 export type Rig3DCameraPreset =
-  'full' | 'upper' | 'lower' | 'bust' | 'hands' | 'face' | 'mouth' | 'profile' | 'side-body' | 'feet' | 'perineal' | 'rear' | Rig3DPortCameraPreset | 'interior';
+  | 'full'
+  | 'upper'
+  | 'lower'
+  | 'bust'
+  | 'hands'
+  | 'face'
+  | 'mouth'
+  | 'profile'
+  | 'side-body'
+  | 'feet'
+  | 'perineal'
+  | 'rear'
+  | Rig3DPortCameraPreset
+  | 'interior';
 
 export type LickStyleId = 'upward-sweep' | 'tip-flicks' | 'side-swirl' | 'lip-lick';
 export type OralMotionDriver = 'both' | 'head' | 'hand';

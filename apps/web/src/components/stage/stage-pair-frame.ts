@@ -68,6 +68,8 @@ export function drawPairedStageFrame(params: {
   overlay2DCanvasEl: HTMLCanvasElement | null;
   canvasEl: HTMLCanvasElement | null;
   section?: PortSection;
+  sectionOpen?: boolean;
+  lowCost?: boolean;
   sizeViewport: (desiredNear: number) => { cw: number; ch: number };
   liveYaw: number;
   livePitch: number;
@@ -98,7 +100,7 @@ export function drawPairedStageFrame(params: {
   session.advance(stepDt);
   const previousRoster = preview.rosterVersion();
   const { center, braced, reading, incomplete, seconds, frame, extraMm, unresolved, swept, reachMm, gestureIssue, status, support, reachGapMm } =
-    preview.step(session, stepDt);
+    preview.step(session, stepDt, { lowCost: params.lowCost });
   if (previousRoster !== preview.rosterVersion()) session.rosterVersion++;
   if (params.floorGroup) params.floorGroup.visible = !braced && !params.isFlat2D;
   if (!session.showPerformance || session.paused || !frameMs || frameMs >= 1000) {
@@ -173,7 +175,7 @@ export function drawPairedStageFrame(params: {
         nextPairInspSig,
       ].join('/')
     : undefined;
-  if (params.section) params.section.paintCast(visibleCast(preview.group, paired.cast));
+  if (params.section && params.sectionOpen) params.section.paintCast(visibleCast(preview.group, paired.cast));
   if (signature && paired.drawn === signature) return;
   paired.drawn = signature;
   const lift = Number(session.values['pair.y'] ?? 0) / 1000;
@@ -359,15 +361,17 @@ export function drawPairedStageFrame(params: {
     try {
       if (params.passMode === 'color') {
         params.ghosts.draw(renderer, scene, camera, preview.group.children);
-        renderLineArtOverlay3D({
-          renderer,
-          scene,
-          camera,
-          render: styleToUse,
-          lineartPass: params.getLineartPass(),
-          inkColorScratch: params.lineArtInk,
-          inkColor: FLAT_ANIME_UNIFORMS.uFlatInkColor.value,
-        });
+        if (!params.lowCost) {
+          renderLineArtOverlay3D({
+            renderer,
+            scene,
+            camera,
+            render: styleToUse,
+            lineartPass: params.getLineartPass(),
+            inkColorScratch: params.lineArtInk,
+            inkColor: FLAT_ANIME_UNIFORMS.uFlatInkColor.value,
+          });
+        }
       } else renderer.render(scene, camera);
     } finally {
       restoreFlat();
@@ -383,14 +387,16 @@ export function drawPairedStageFrame(params: {
   } else {
     if (params.passMode === 'color') {
       params.ghosts.draw(renderer, scene, camera, preview.group.children);
-      renderLineArtOverlay3D({
-        renderer,
-        scene,
-        camera,
-        render: styleToUse,
-        lineartPass: params.getLineartPass(),
-        inkColorScratch: params.lineArtInk,
-      });
+      if (!params.lowCost) {
+        renderLineArtOverlay3D({
+          renderer,
+          scene,
+          camera,
+          render: styleToUse,
+          lineartPass: params.getLineartPass(),
+          inkColorScratch: params.lineArtInk,
+        });
+      }
     } else renderer.render(scene, camera);
     clearOverlay2DSurface(params.overlay2DCanvasEl);
   }

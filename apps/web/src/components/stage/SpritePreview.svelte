@@ -3,6 +3,7 @@
   import type { ImageSource } from '@lifesim/images';
   import { onDestroy, untrack } from 'svelte';
   import { angleSetsFor } from '../../lib/presentation/modes';
+  import { resolveRenderStyleFromRender } from '../../lib/rig3d/render-styles';
   import { session } from '../../lib/session.svelte';
   import {
     MAX_SPRITE_LOOP_CACHE_BYTES,
@@ -135,7 +136,10 @@
   });
   const showingPolished = $derived(!!displayedSheet?.meta.aiPolish && displayedSheet.meta.aiPolish.polishedDirections.length > 0);
   const meta = $derived(displayedSheet?.meta);
-  const pixelArt = $derived(treatment !== 'standard');
+  const activeRenderStyle = $derived(resolveRenderStyleFromRender(style.render));
+  const pixelArt = $derived(
+    treatment !== 'standard' || activeRenderStyle.surface.overlayPass === 'pixel-retro' || activeRenderStyle.surface.overlayPass === 'pixel-modern',
+  );
   const zoom = $derived(treatment === 'standard' ? 2 : 3);
   const row = $derived.by(() => {
     if (!meta) return 0;

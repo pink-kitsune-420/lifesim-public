@@ -49,7 +49,7 @@ export function quantizePixelArtData(data: Uint8ClampedArray, w: number, h: numb
   const isModern = opts.preset === 'modern';
   const levels = Math.max(4, Math.min(36, Math.round(opts.levels ?? (isModern ? 28 : 14))));
   const step = 255 / (levels - 1);
-  const ditherAmp = (opts.ditherStrength ?? 0) * step;
+  const ditherAmp = (opts.ditherStrength ?? (opts.transparent ? 0 : isModern ? 0.55 : 0.78)) * step;
   const gradThreshold = opts.gradThreshold ?? (isModern ? 14 : 6);
   const hueShift = opts.hueShift ?? (isModern ? 1 : 0);
   const selectiveOutline = opts.selectiveOutline ?? isModern;
@@ -125,7 +125,10 @@ export function quantizePixelArtData(data: Uint8ClampedArray, w: number, h: numb
         for (let c = 0; c < 3; c++) {
           gradient += Math.abs(source[idx + c]! - source[right + c]!) + Math.abs(source[idx + c]! - source[down + c]!);
         }
-        if (gradient > gradThreshold) bayer = BAYER_4X4[rowShift + (x & 3)]! * ditherAmp;
+        const ditherOpaqueRamp = !opts.transparent && gradient >= 1 && gradient <= (isModern ? 24 : 28);
+        if (ditherOpaqueRamp || (opts.transparent && gradient > gradThreshold)) {
+          bayer = BAYER_4X4[rowShift + (x & 3)]! * ditherAmp;
+        }
       }
       const qr = clamp(Math.round((r0 + bayer) / step) * step, 0, 255);
       const qg = clamp(Math.round((g0 + bayer) / step) * step, 0, 255);

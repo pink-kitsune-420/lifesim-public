@@ -9,6 +9,7 @@ import type { ModelShape } from '@lifesim/images';
 // Rig2DAttachmentHook slots at 60 FPS for solo and two-actor pair scenes.
 
 import { gradeHex, type ArtStylePreset, type RigPalette, type SkeletonPose } from '@lifesim/bundled';
+import { resolveRenderStyleFromRender } from '../rig3d/render-styles';
 import type { FullAnimationInput, JointWorldMap, Rig3DCameraPreset } from '../rig3d/rig3d-types';
 import type { OralAnimationInput } from '../rig3d/oral-anatomy';
 import type { Rig3DAnimationHook } from '../rig3d/mod-hooks';
@@ -192,205 +193,288 @@ function renderSingleActor(
   const species = speciesLayers(ctx, frame, source, style, actor.illustration, actor.legLoad, zoom);
   const isWingArm = species.wingMount === 'wing-arm';
   try {
-  const dressed = !bareBones && (palette.dressState === undefined || palette.dressState === 'clothed');
-  // Trunk proportions from the 3D body (model sheet) for bipeds built on the universal human.
-  const model = !species.hideBipedalLegs && !species.mounts ? modelSheetFor(palette, style) : null;
-  const sheet = model?.torso ?? null;
-  const drawing = actor.illustration
-    ? illustrator(ctx, frame, palette, style, actor.illustration, species.hideBipedalLegs, actor.shape, actor.parts, zoom, sheet)
-    : undefined;
-  const atlas = useHybridTex ? getOrBakeRig2DAtlas(ctx, palette, style) : null;
-  const skinBase = gradeHex(palette.skin, style.render);
-  const hairBase = gradeHex(palette.hair, style.render);
-  const topBase = gradeHex(palette.top, style.render);
-  const botBase = gradeHex(palette.bottom, style.render);
+    const dressed = !bareBones && (palette.dressState === undefined || palette.dressState === 'clothed');
+    // Trunk proportions from the 3D body (model sheet) for bipeds built on the universal human.
+    const model = !species.hideBipedalLegs && !species.mounts ? modelSheetFor(palette, style) : null;
+    const sheet = model?.torso ?? null;
+    const drawing = actor.illustration
+      ? illustrator(ctx, frame, palette, style, actor.illustration, species.hideBipedalLegs, actor.shape, actor.parts, zoom, sheet)
+      : undefined;
+    const atlas = useHybridTex ? getOrBakeRig2DAtlas(ctx, palette, style) : null;
+    const skinBase = gradeHex(palette.skin, style.render);
+    const hairBase = gradeHex(palette.hair, style.render);
+    const topBase = gradeHex(palette.top, style.render);
+    const botBase = gradeHex(palette.bottom, style.render);
 
-  const skinFill: string | CanvasPattern = useHybridTex && atlas?.skinPattern ? atlas.skinPattern : skinBase;
-  // Bark heritage covers the limbs and body while the face keeps a lighter cast (species-surface-2d).
-  const limbBase = gradeHex(drawnLimbSkin(source), style.render);
-  const limbFill: string | CanvasPattern = limbBase === skinBase ? skinFill : limbBase;
-  const hairFill: string | CanvasPattern = useHybridTex && atlas?.hairPattern ? atlas.hairPattern : hairBase;
-  const topFill: string | CanvasPattern = useHybridTex && atlas?.topPattern ? atlas.topPattern : topBase;
-  const botFill: string | CanvasPattern = useHybridTex && atlas?.bottomPattern ? atlas.bottomPattern : botBase;
+    const skinFill: string | CanvasPattern = useHybridTex && atlas?.skinPattern ? atlas.skinPattern : skinBase;
+    // Bark heritage covers the limbs and body while the face keeps a lighter cast (species-surface-2d).
+    const limbBase = gradeHex(drawnLimbSkin(source), style.render);
+    const limbFill: string | CanvasPattern = limbBase === skinBase ? skinFill : limbBase;
+    const hairFill: string | CanvasPattern = useHybridTex && atlas?.hairPattern ? atlas.hairPattern : hairBase;
+    const topFill: string | CanvasPattern = useHybridTex && atlas?.topPattern ? atlas.topPattern : topBase;
+    const botFill: string | CanvasPattern = useHybridTex && atlas?.bottomPattern ? atlas.bottomPattern : botBase;
 
-  const hookCtx: Rig2DAttachmentContext = {
-    ctx,
-    frame,
-    mounts: actor.drawLower ? undefined : species.mounts,
-    surface: species.surface,
-    readRim: actor.readRim,
-    partnerFrame,
-    // Hooks paint over the body: hand them the same style-graded skin tone the torso and limbs
-    // use, so attached parts never read as a lighter or pinker sticker on top of the body.
-    palette: { ...palette, skin: skinBase },
-    partnerPalette: partner?.palette ?? null,
-    style,
-    customAnatomy: palette.customAnatomy,
-    partnerCustomAnatomy: partner?.palette.customAnatomy,
-    dressState: palette.dressState ?? 'clothed',
-    partnerDressState: partner?.palette.dressState,
-    actorAge: actor.actorAge ?? palette.age,
-    partnerAge: partner?.actorAge ?? partner?.palette.age,
-    elapsedSeconds,
-    viewAngle: frame.viewAngle,
-    viewYawRad: frame.viewYawRad,
-    scalePx: frame.scalePx,
-    animationState: actor.animationState,
-    oralState: actor.oralState,
-    pairActionId,
-    pairPhase,
-  };
-
-  let hookCalls = 0;
-  const isLeftFront = frame.joints.lShoulder.z >= frame.joints.rShoulder.z;
-  const backSide = isLeftFront ? 'r' : 'l';
-  const frontSide = isLeftFront ? 'l' : 'r';
-
-  // Measured flesh edges (px) along each leg bone at this yaw, from the model sheet. Arms keep
-  // their drawn taper: they swing far from the bind pose the table was baked in, and a raised arm
-  // would take a hanging arm's profile.
-  const limbEdges = (upperSeg: LimbSegment, lowerSeg: LimbSegment) => {
-    if (!model) return undefined;
-    const k = frame.pxPerMetre;
-    const camPitchRad = drawnPitchRad(frame.viewPitchRad ?? 0);
-    const pitchMix = clamp(Math.abs(Math.sin(camPitchRad)), 0, 1);
-    const perspAt = (z: number) => lerp(1, clamp(3.8 / Math.max(1.4, 3.8 - z), 0.78, 1.2), pitchMix);
-    const at =
-      (seg: LimbSegment) =>
-      (t: number): [number, number] => {
-        const [n, pEdge] = limbEdgesAt(model.limbs[seg], t, frame.viewYawRad, frame.flipX);
-        const b = frame.bones[seg];
-        const p = b ? perspAt(lerp(b.start.z, b.end.z, t)) : 1;
-        return [n * k * p, pEdge * k * p];
-      };
-    return { upper: at(upperSeg), lower: at(lowerSeg) };
-  };
-
-  const unionInk = !skull && !(drawing && dressed) && !species.hideBipedalLegs && !!frame.bones.lThigh && !!frame.bones.rThigh;
-  const bareBiped = unionInk && (!drawing || !dressed) && palette.dressState !== 'clothed';
-  const bareArm =
-    bareBiped &&
-    !!species.armPairs &&
-    !!frame.bones.lUpperArm &&
-    !!frame.bones.lForeArm &&
-    !!frame.bones.rUpperArm &&
-    !!frame.bones.rForeArm &&
-    (!palette.topStyle || palette.topStyle === 'none' || palette.topStyle === 'tank' || palette.topStyle === 'strapless');
-  const underPitch = clamp(-Math.sin(frame.viewPitchRad ?? 0) / 0.86, 0, 1);
-  const cosYaw = Math.cos(frame.viewYawRad);
-  const absSinYaw = Math.abs(Math.sin(frame.viewYawRad));
-  const smooth01 = (t: number) => {
-    const c = clamp(t, 0, 1);
-    return c * c * (3 - 2 * c);
-  };
-  const armInnerAlpha = smooth01((absSinYaw - 0.14) / 0.28) * 0.78;
-  const armAxillaStr = smooth01((absSinYaw - 0.18) / 0.34) * 0.72;
-  const legInnerAlpha =
-    Math.max(smooth01((absSinYaw - 0.1) / 0.22), clamp(Math.abs((frame.joints.lKnee?.z ?? 0) - (frame.joints.rKnee?.z ?? 0)) * 4, 0, 1)) * 0.78;
-
-  const drawArm = (side: 'l' | 'r', overTorso = false) => {
-    if (!species.armPairs) return;
-    if (isWingArm) species.wingArm(side);
-    if (skull) {
-      drawSkeletonArm2D(ctx, frame, side, palette, style);
-      if (!bareBones) drawAnimeArmSleeve(ctx, frame, side, palette, topFill, style, species.surface);
-      return;
-    }
-    if (drawing && dressed) return drawing.arm(side);
-    const upper = frame.bones[`${side}UpperArm`]!;
-    const fore = frame.bones[`${side}ForeArm`]!;
-    const sinYaw = Math.sin(frame.viewYawRad) * (frame.flipX ? -1 : 1);
-    drawAnimeJointedLimb(
+    const hookCtx: Rig2DAttachmentContext = {
       ctx,
-      upper,
-      fore,
-      limbFill,
-      limbBase,
+      frame,
+      mounts: actor.drawLower ? undefined : species.mounts,
+      surface: species.surface,
+      readRim: actor.readRim,
+      partnerFrame,
+      // Hooks paint over the body: hand them the same style-graded skin tone the torso and limbs
+      // use, so attached parts never read as a lighter or pinker sticker on top of the body.
+      palette: { ...palette, skin: skinBase },
+      partnerPalette: partner?.palette ?? null,
       style,
-      frame.scalePx,
-      0.12 + frame.vitals.deltScale * 0.05,
-      0.09,
-      true,
-      true,
-      species.surface,
-      {
-        kind: 'arm',
-        side,
-        sinYaw,
-        isBackView: frame.isBackView,
-        flipX: frame.flipX,
-        unionInk: bareArm,
-        innerContourOutside: bareArm && overTorso ? torsoSilhouette : undefined,
-        innerContourAlpha: armInnerAlpha,
-        proximalFeather: bareArm && overTorso ? torsoSilhouette : undefined,
-        armAxillaCrease:
-          bareArm && overTorso && torsoSilhouette && armAxillaStr > 0.05
-            ? { torso: torsoSilhouette, strength: armAxillaStr, trunkX: frame.joints.chest.x }
-            : undefined,
-        coatMarking,
-      },
-    );
-    if (palette.dressState !== 'clothed' || palette.topStyle === 'tank' || palette.topStyle === 'tee') {
-      drawLimbBodyHair2D(ctx, fore, palette, 'arms', 0.09);
-    }
-    if (!bareBones) drawAnimeArmSleeve(ctx, frame, side, palette, topFill, style, species.surface);
-    drawAnimeHand(ctx, fore.end, fore.start, fore.radiusEnd * 1.05, limbFill, palette, style, frame.scalePx, side === 'l' ? 1 : -1, species.surface);
-  };
+      customAnatomy: palette.customAnatomy,
+      partnerCustomAnatomy: partner?.palette.customAnatomy,
+      dressState: palette.dressState ?? 'clothed',
+      partnerDressState: partner?.palette.dressState,
+      actorAge: actor.actorAge ?? palette.age,
+      partnerAge: partner?.actorAge ?? partner?.palette.age,
+      elapsedSeconds,
+      viewAngle: frame.viewAngle,
+      viewYawRad: frame.viewYawRad,
+      scalePx: frame.scalePx,
+      animationState: actor.animationState,
+      oralState: actor.oralState,
+      pairActionId,
+      pairPhase,
+    };
 
-  // Union outline: torso + bipedal legs (and bare arms when un-sleeved) share one silhouette line.
-  // Their double-weight strokes go under every fill first; each part then paints without its own outer
-  // outline, so no seam is inked where thighs meet pelvis or bare shoulders meet torso.
-  if (model) {
-    const mid = model.pelvis;
-    frame.pelvisMidline = {
-      sLow: mid.sLow,
-      length: mid.s[mid.s.length - 1]!,
-      at: (s) => pelvisMidlineAt(mid, s),
+    let hookCalls = 0;
+    const isLeftFront = frame.joints.lShoulder.z >= frame.joints.rShoulder.z;
+    const backSide = isLeftFront ? 'r' : 'l';
+    const frontSide = isLeftFront ? 'l' : 'r';
+
+    // Measured flesh edges (px) along each leg bone at this yaw, from the model sheet. Arms keep
+    // their drawn taper: they swing far from the bind pose the table was baked in, and a raised arm
+    // would take a hanging arm's profile.
+    const limbEdges = (upperSeg: LimbSegment, lowerSeg: LimbSegment) => {
+      if (!model) return undefined;
+      const k = frame.pxPerMetre;
+      const camPitchRad = drawnPitchRad(frame.viewPitchRad ?? 0);
+      const pitchMix = clamp(Math.abs(Math.sin(camPitchRad)), 0, 1);
+      const perspAt = (z: number) => lerp(1, clamp(3.8 / Math.max(1.4, 3.8 - z), 0.78, 1.2), pitchMix);
+      const at =
+        (seg: LimbSegment) =>
+        (t: number): [number, number] => {
+          const [n, pEdge] = limbEdgesAt(model.limbs[seg], t, frame.viewYawRad, frame.flipX);
+          const b = frame.bones[seg];
+          const p = b ? perspAt(lerp(b.start.z, b.end.z, t)) : 1;
+          return [n * k * p, pEdge * k * p];
+        };
+      return { upper: at(upperSeg), lower: at(lowerSeg) };
     };
-  }
-  const pelvisShell = model?.pelvisShell ?? null;
-  let torsoSilhouette: Path2D | undefined;
-  let lLegSilhouette: Path2D | undefined;
-  let rLegSilhouette: Path2D | undefined;
-  const legArgs = (side: 'l' | 'r') => {
-    const thigh = frame.bones[`${side}Thigh`]!;
-    const shin = frame.bones[`${side}Shin`]!;
-    const sinYaw = Math.sin(frame.viewYawRad) * (frame.flipX ? -1 : 1);
-    return {
-      thigh,
-      shin,
-      opts: { kind: 'leg' as const, side, sinYaw, isBackView: frame.isBackView, flipX: frame.flipX, edges: limbEdges(`${side}Thigh`, `${side}Shin`) },
+
+    const unionInk = !skull && !(drawing && dressed) && !species.hideBipedalLegs && !!frame.bones.lThigh && !!frame.bones.rThigh;
+    const bareBiped = unionInk && (!drawing || !dressed) && palette.dressState !== 'clothed';
+    const bareArm =
+      bareBiped &&
+      !!species.armPairs &&
+      !!frame.bones.lUpperArm &&
+      !!frame.bones.lForeArm &&
+      !!frame.bones.rUpperArm &&
+      !!frame.bones.rForeArm &&
+      (!palette.topStyle || palette.topStyle === 'none' || palette.topStyle === 'tank' || palette.topStyle === 'strapless');
+    const underPitch = clamp(-Math.sin(frame.viewPitchRad ?? 0) / 0.86, 0, 1);
+    const cosYaw = Math.cos(frame.viewYawRad);
+    const absSinYaw = Math.abs(Math.sin(frame.viewYawRad));
+    const smooth01 = (t: number) => {
+      const c = clamp(t, 0, 1);
+      return c * c * (3 - 2 * c);
     };
-  };
-  const inkBodyUnion = () => {
-    if (!unionInk) return;
-    torsoSilhouette = drawAnimeTorsoAndPelvis(ctx, frame, palette, limbFill, style, species.surface, { pass: 'ink', sheet, pelvisShell });
-    hookCtx.bodySilhouette = torsoSilhouette;
-    if (bareArm) {
+    const armInnerAlpha = smooth01((absSinYaw - 0.14) / 0.28) * 0.78;
+    const armAxillaStr = smooth01((absSinYaw - 0.18) / 0.34) * 0.72;
+    const legInnerAlpha =
+      Math.max(smooth01((absSinYaw - 0.1) / 0.22), clamp(Math.abs((frame.joints.lKnee?.z ?? 0) - (frame.joints.rKnee?.z ?? 0)) * 4, 0, 1)) * 0.78;
+
+    const drawArm = (side: 'l' | 'r', overTorso = false) => {
+      if (!species.armPairs) return;
+      if (isWingArm) species.wingArm(side);
+      if (skull) {
+        drawSkeletonArm2D(ctx, frame, side, palette, style);
+        if (!bareBones) drawAnimeArmSleeve(ctx, frame, side, palette, topFill, style, species.surface);
+        return;
+      }
+      if (drawing && dressed) return drawing.arm(side);
+      const upper = frame.bones[`${side}UpperArm`]!;
+      const fore = frame.bones[`${side}ForeArm`]!;
       const sinYaw = Math.sin(frame.viewYawRad) * (frame.flipX ? -1 : 1);
+      drawAnimeJointedLimb(
+        ctx,
+        upper,
+        fore,
+        limbFill,
+        limbBase,
+        style,
+        frame.scalePx,
+        0.12 + frame.vitals.deltScale * 0.05,
+        0.09,
+        true,
+        true,
+        species.surface,
+        {
+          kind: 'arm',
+          side,
+          sinYaw,
+          isBackView: frame.isBackView,
+          flipX: frame.flipX,
+          unionInk: bareArm,
+          innerContourOutside: bareArm && overTorso ? torsoSilhouette : undefined,
+          innerContourAlpha: armInnerAlpha,
+          proximalFeather: bareArm && overTorso ? torsoSilhouette : undefined,
+          armAxillaCrease:
+            bareArm && overTorso && torsoSilhouette && armAxillaStr > 0.05
+              ? { torso: torsoSilhouette, strength: armAxillaStr, trunkX: frame.joints.chest.x }
+              : undefined,
+          coatMarking,
+        },
+      );
+      if (palette.dressState !== 'clothed' || palette.topStyle === 'tank' || palette.topStyle === 'tee') {
+        drawLimbBodyHair2D(ctx, fore, palette, 'arms', 0.09);
+      }
+      if (!bareBones) drawAnimeArmSleeve(ctx, frame, side, palette, topFill, style, species.surface);
+      drawAnimeHand(
+        ctx,
+        fore.end,
+        fore.start,
+        fore.radiusEnd * 1.05,
+        limbFill,
+        palette,
+        style,
+        frame.scalePx,
+        side === 'l' ? 1 : -1,
+        species.surface,
+      );
+    };
+
+    // Union outline: torso + bipedal legs (and bare arms when un-sleeved) share one silhouette line.
+    // Their double-weight strokes go under every fill first; each part then paints without its own outer
+    // outline, so no seam is inked where thighs meet pelvis or bare shoulders meet torso.
+    if (model) {
+      const mid = model.pelvis;
+      frame.pelvisMidline = {
+        sLow: mid.sLow,
+        length: mid.s[mid.s.length - 1]!,
+        at: (s) => pelvisMidlineAt(mid, s),
+      };
+    }
+    const pelvisShell = model?.pelvisShell ?? null;
+    let torsoSilhouette: Path2D | undefined;
+    let lLegSilhouette: Path2D | undefined;
+    let rLegSilhouette: Path2D | undefined;
+    const legArgs = (side: 'l' | 'r') => {
+      const thigh = frame.bones[`${side}Thigh`]!;
+      const shin = frame.bones[`${side}Shin`]!;
+      const sinYaw = Math.sin(frame.viewYawRad) * (frame.flipX ? -1 : 1);
+      return {
+        thigh,
+        shin,
+        opts: {
+          kind: 'leg' as const,
+          side,
+          sinYaw,
+          isBackView: frame.isBackView,
+          flipX: frame.flipX,
+          edges: limbEdges(`${side}Thigh`, `${side}Shin`),
+        },
+      };
+    };
+    const inkBodyUnion = () => {
+      if (!unionInk) return;
+      torsoSilhouette = drawAnimeTorsoAndPelvis(ctx, frame, palette, limbFill, style, species.surface, { pass: 'ink', sheet, pelvisShell });
+      hookCtx.bodySilhouette = torsoSilhouette;
+      if (bareArm) {
+        const sinYaw = Math.sin(frame.viewYawRad) * (frame.flipX ? -1 : 1);
+        for (const side of ['l', 'r'] as const) {
+          const upper = frame.bones[`${side}UpperArm`]!;
+          const fore = frame.bones[`${side}ForeArm`]!;
+          drawAnimeJointedLimb(
+            ctx,
+            upper,
+            fore,
+            limbFill,
+            limbBase,
+            style,
+            frame.scalePx,
+            0.12 + frame.vitals.deltScale * 0.05,
+            0.09,
+            true,
+            true,
+            species.surface,
+            { kind: 'arm', side, sinYaw, isBackView: frame.isBackView, flipX: frame.flipX, pass: 'ink' },
+          );
+        }
+      }
       for (const side of ['l', 'r'] as const) {
-        const upper = frame.bones[`${side}UpperArm`]!;
-        const fore = frame.bones[`${side}ForeArm`]!;
-        drawAnimeJointedLimb(
+        const { thigh, shin, opts } = legArgs(side);
+        const legPath = drawAnimeJointedLimb(
           ctx,
-          upper,
-          fore,
+          thigh,
+          shin,
           limbFill,
           limbBase,
           style,
           frame.scalePx,
-          0.12 + frame.vitals.deltScale * 0.05,
-          0.09,
+          0.15 + frame.vitals.quadScale * 0.05,
+          0.12,
           true,
           true,
           species.surface,
-          { kind: 'arm', side, sinYaw, isBackView: frame.isBackView, flipX: frame.flipX, pass: 'ink' },
+          { ...opts, pass: 'ink' },
         );
+        if (side === 'l') lLegSilhouette = legPath;
+        else rLegSilhouette = legPath;
       }
-    }
-    for (const side of ['l', 'r'] as const) {
+    };
+
+    const legHipDiff = (frame.joints.lHip?.z ?? 0) - (frame.joints.rHip?.z ?? 0);
+    const frontLegSide: 'l' | 'r' = Math.abs(legHipDiff) > 1e-4 ? (legHipDiff >= 0 ? 'l' : 'r') : frontSide;
+    const backLegSide: 'l' | 'r' = frontLegSide === 'l' ? 'r' : 'l';
+    const backKneeZ = frame.bones[`${backLegSide}Thigh`]?.end.z ?? 0;
+    const frontKneeZ = frame.bones[`${frontLegSide}Thigh`]?.end.z ?? 0;
+    const hipsZ = frame.joints.hips.z;
+    const bothLegsOverTorso = bareBiped && backKneeZ > hipsZ + 0.04;
+    const frontLegOverTorso = bareBiped && frontKneeZ >= hipsZ - 0.08;
+    const frontOrUnder = clamp(Math.max((cosYaw + 0.25) / 0.65, underPitch * 1.2), 0, 1);
+    const sideOverlap = clamp((absSinYaw - 0.18) / 0.45, 0, 1) * clamp((Math.abs(cosYaw) - 0.12) / 0.35, 0, 1);
+    const medialStr = clamp(Math.max(frontOrUnder * 0.72, sideOverlap * 0.78), 0, 0.85);
+
+    const drawLeg = (side: 'l' | 'r', overTorso = false) => {
+      if (species.hideBipedalLegs) return;
+      if (skull) {
+        const bareFoot =
+          bareBones ||
+          palette.dressState === 'uncensored' ||
+          palette.dressState === 'basewear' ||
+          palette.shoeStyle === 'barefoot' ||
+          palette.shoeLayer === 'removed';
+        drawSkeletonLeg2D(ctx, frame, side, palette, style, bareFoot);
+        if (!bareBones) {
+          drawAnimeLegGarment(ctx, frame, side, palette, botFill, style, species.surface, legArgs(side).opts.edges);
+          if (!bareFoot)
+            drawAnimeFoot(
+              ctx,
+              frame.bones[`${side}Shin`]!.end,
+              frame.facingSign,
+              frame.bones[`${side}Shin`]!.radiusEnd,
+              palette,
+              style,
+              frame.scalePx,
+              species.surface,
+              frame,
+              side,
+            );
+        }
+        return;
+      }
+      if (drawing && dressed) return drawing.leg(side);
       const { thigh, shin, opts } = legArgs(side);
-      const legPath = drawAnimeJointedLimb(
+      const isFrontLeg = side === frontLegSide;
+      const useMedialContour =
+        overTorso && unionInk && !!torsoSilhouette && medialStr > 0.06 && (isFrontLeg || (bothLegsOverTorso && underPitch > 0.15));
+      drawAnimeJointedLimb(
         ctx,
         thigh,
         shin,
@@ -403,240 +487,191 @@ function renderSingleActor(
         true,
         true,
         species.surface,
-        { ...opts, pass: 'ink' },
+        {
+          ...opts,
+          unionInk,
+          innerContourOutside: unionInk && isFrontLeg ? torsoSilhouette : undefined,
+          innerContourAlpha: legInnerAlpha,
+          proximalFeather: overTorso && unionInk ? torsoSilhouette : undefined,
+          medialContourInTorso: useMedialContour && torsoSilhouette ? { torso: torsoSilhouette, strength: medialStr } : undefined,
+          coatMarking,
+        },
       );
-      if (side === 'l') lLegSilhouette = legPath;
-      else rLegSilhouette = legPath;
-    }
-  };
-
-  const legHipDiff = (frame.joints.lHip?.z ?? 0) - (frame.joints.rHip?.z ?? 0);
-  const frontLegSide: 'l' | 'r' = Math.abs(legHipDiff) > 1e-4 ? (legHipDiff >= 0 ? 'l' : 'r') : frontSide;
-  const backLegSide: 'l' | 'r' = frontLegSide === 'l' ? 'r' : 'l';
-  const backKneeZ = frame.bones[`${backLegSide}Thigh`]?.end.z ?? 0;
-  const frontKneeZ = frame.bones[`${frontLegSide}Thigh`]?.end.z ?? 0;
-  const hipsZ = frame.joints.hips.z;
-  const bothLegsOverTorso = bareBiped && backKneeZ > hipsZ + 0.04;
-  const frontLegOverTorso = bareBiped && frontKneeZ >= hipsZ - 0.08;
-  const frontOrUnder = clamp(Math.max((cosYaw + 0.25) / 0.65, underPitch * 1.2), 0, 1);
-  const sideOverlap = clamp((absSinYaw - 0.18) / 0.45, 0, 1) * clamp((Math.abs(cosYaw) - 0.12) / 0.35, 0, 1);
-  const medialStr = clamp(Math.max(frontOrUnder * 0.72, sideOverlap * 0.78), 0, 0.85);
-
-  const drawLeg = (side: 'l' | 'r', overTorso = false) => {
-    if (species.hideBipedalLegs) return;
-    if (skull) {
-      const bareFoot =
-        bareBones || palette.dressState === 'uncensored' || palette.dressState === 'basewear' || palette.shoeStyle === 'barefoot' || palette.shoeLayer === 'removed';
-      drawSkeletonLeg2D(ctx, frame, side, palette, style, bareFoot);
-      if (!bareBones) {
-        drawAnimeLegGarment(ctx, frame, side, palette, botFill, style, species.surface, legArgs(side).opts.edges);
-        if (!bareFoot) drawAnimeFoot(ctx, frame.bones[`${side}Shin`]!.end, frame.facingSign, frame.bones[`${side}Shin`]!.radiusEnd, palette, style, frame.scalePx, species.surface, frame, side);
+      if (palette.dressState !== 'clothed' || palette.bottomStyle === 'shorts' || palette.bottomStyle === 'skirt') {
+        drawLimbBodyHair2D(ctx, shin, palette, 'legs', 0.12);
       }
-      return;
-    }
-    if (drawing && dressed) return drawing.leg(side);
-    const { thigh, shin, opts } = legArgs(side);
-    const isFrontLeg = side === frontLegSide;
-    const useMedialContour =
-      overTorso && unionInk && !!torsoSilhouette && medialStr > 0.06 && (isFrontLeg || (bothLegsOverTorso && underPitch > 0.15));
-    drawAnimeJointedLimb(
-      ctx,
-      thigh,
-      shin,
-      limbFill,
-      limbBase,
-      style,
-      frame.scalePx,
-      0.15 + frame.vitals.quadScale * 0.05,
-      0.12,
-      true,
-      true,
-      species.surface,
-      {
-        ...opts,
-        unionInk,
-        innerContourOutside: unionInk && isFrontLeg ? torsoSilhouette : undefined,
-        innerContourAlpha: legInnerAlpha,
-        proximalFeather: overTorso && unionInk ? torsoSilhouette : undefined,
-        medialContourInTorso: useMedialContour && torsoSilhouette ? { torso: torsoSilhouette, strength: medialStr } : undefined,
-        coatMarking,
-      },
-    );
-    if (palette.dressState !== 'clothed' || palette.bottomStyle === 'shorts' || palette.bottomStyle === 'skirt') {
-      drawLimbBodyHair2D(ctx, shin, palette, 'legs', 0.12);
-    }
-    if (!bareBones) drawAnimeLegGarment(ctx, frame, side, palette, botFill, style, species.surface, opts.edges);
-    drawAnimeFoot(ctx, shin.end, frame.facingSign, shin.radiusEnd * 1.0, palette, style, frame.scalePx, species.surface, frame, side);
-  };
+      if (!bareBones) drawAnimeLegGarment(ctx, frame, side, palette, botFill, style, species.surface, opts.edges);
+      drawAnimeFoot(ctx, shin.end, frame.facingSign, shin.radiusEnd * 1.0, palette, style, frame.scalePx, species.surface, frame, side);
+    };
 
-  const rearInFront = !!hookCtx.mounts && Math.cos(frame.viewYawRad) < 0;
-  // The scene compositor supplies its own ground shadow.
-  if (!actor.drawLower && !actor.hideShadow) species.groundShadow();
-  drawFlowAuraFx(ctx, frame, accent);
-  if (rearInFront) drawArm(backSide);
-  species.behind(actor.drawLower, actor.tailAside);
-  hookCalls += invokeAttachmentHooks(hooks, 'behind-body', hookCtx);
-  // Ink after the far arm (so the torso line still reads over it) but before the far leg.
-  let inked = false;
-  const inkOnce = () => {
-    if (inked) return;
-    inked = true;
-    inkBodyUnion();
-  };
+    const rearInFront = !!hookCtx.mounts && Math.cos(frame.viewYawRad) < 0;
+    // The scene compositor supplies its own ground shadow.
+    if (!actor.drawLower && !actor.hideShadow) species.groundShadow();
+    drawFlowAuraFx(ctx, frame, accent);
+    if (rearInFront) drawArm(backSide);
+    species.behind(actor.drawLower, actor.tailAside);
+    hookCalls += invokeAttachmentHooks(hooks, 'behind-body', hookCtx);
+    // Ink after the far arm (so the torso line still reads over it) but before the far leg.
+    let inked = false;
+    const inkOnce = () => {
+      if (inked) return;
+      inked = true;
+      inkBodyUnion();
+    };
 
-  function paintPelvis() {
-    if (!actor.drawLower) species.rearForeground();
-    hookCalls += invokeAttachmentHooks(hooks, 'over-pelvis', hookCtx);
-    if (hookCtx.mounts) species.nearContour();
-  }
-  let didUnionWrap = false;
-  let backLegDrawn = false;
-  let frontLegDrawn = false;
-  let torsoDrawn = false;
-  let frontArmDrawn = false;
-  const finishBareLegsOverTorso = () => {
-    if (!backLegDrawn) {
-      drawLeg(backLegSide, bothLegsOverTorso);
-      backLegDrawn = true;
+    function paintPelvis() {
+      if (!actor.drawLower) species.rearForeground();
+      hookCalls += invokeAttachmentHooks(hooks, 'over-pelvis', hookCtx);
+      if (hookCtx.mounts) species.nearContour();
     }
-    if (!frontLegDrawn && frontLegOverTorso) {
-      drawLeg(frontLegSide, true);
-      frontLegDrawn = true;
-    }
-  };
-  for (const part of frame.drawOrder) {
-    switch (part) {
-      case 'back-hair':
-        if (skull) {
-        } else if (drawing) drawing.backHair();
-        else drawAnimeBackHair(ctx, frame, palette, hairFill, style, species.surface);
-        break;
-      case 'back-arm':
-        if (!rearInFront) {
-          if (bareArm) inkOnce();
-          drawArm(backSide, false);
-        }
-        break;
-      case 'back-leg':
-        inkOnce();
-        if (!bothLegsOverTorso && !backLegDrawn) {
-          drawLeg(backLegSide, false);
-          backLegDrawn = true;
-        }
-        break;
-      case 'torso': {
-        inkOnce();
-        hookCalls += invokeAttachmentHooks(hooks, 'under-clothes', hookCtx);
-        const canUnionWrap =
-          unionInk &&
-          (!drawing || !dressed) &&
-          palette.dressState !== 'clothed' &&
-          !!pelvisShell &&
-          !!torsoSilhouette &&
-          !!lLegSilhouette &&
-          !!rLegSilhouette;
-        didUnionWrap = canUnionWrap;
-        if (skull) {
-          drawSkeletonTorso2D(ctx, frame, palette, style, species.surface);
-        } else if (!drawing || !dressed)
-          drawAnimeTorsoAndPelvis(ctx, frame, palette, limbFill, style, species.surface, {
-            unionInk,
-            bareArmUnion: bareArm,
-            sheet,
-            pelvisShell,
-            skipPelvisWrap: canUnionWrap,
-          });
-        torsoDrawn = true;
-        hookCalls += invokeAttachmentHooks(hooks, 'over-torso', hookCtx);
-        if (bareBiped) finishBareLegsOverTorso();
-        break;
+    let didUnionWrap = false;
+    let backLegDrawn = false;
+    let frontLegDrawn = false;
+    let torsoDrawn = false;
+    let frontArmDrawn = false;
+    const finishBareLegsOverTorso = () => {
+      if (!backLegDrawn) {
+        drawLeg(backLegSide, bothLegsOverTorso);
+        backLegDrawn = true;
       }
-      case 'pelvis': {
-        if (!backLegDrawn) {
+      if (!frontLegDrawn && frontLegOverTorso) {
+        drawLeg(frontLegSide, true);
+        frontLegDrawn = true;
+      }
+    };
+    for (const part of frame.drawOrder) {
+      switch (part) {
+        case 'back-hair':
+          if (skull) {
+          } else if (drawing) drawing.backHair();
+          else drawAnimeBackHair(ctx, frame, palette, hairFill, style, species.surface);
+          break;
+        case 'back-arm':
+          if (!rearInFront) {
+            if (bareArm) inkOnce();
+            drawArm(backSide, false);
+          }
+          break;
+        case 'back-leg':
           inkOnce();
-          drawLeg(backLegSide, bothLegsOverTorso);
-          backLegDrawn = true;
-        }
-        if (!frontLegDrawn) {
+          if (!bothLegsOverTorso && !backLegDrawn) {
+            drawLeg(backLegSide, false);
+            backLegDrawn = true;
+          }
+          break;
+        case 'torso': {
           inkOnce();
-          drawLeg(frontLegSide, frontLegOverTorso);
-          frontLegDrawn = true;
+          hookCalls += invokeAttachmentHooks(hooks, 'under-clothes', hookCtx);
+          const canUnionWrap =
+            unionInk &&
+            (!drawing || !dressed) &&
+            palette.dressState !== 'clothed' &&
+            !!pelvisShell &&
+            !!torsoSilhouette &&
+            !!lLegSilhouette &&
+            !!rLegSilhouette;
+          didUnionWrap = canUnionWrap;
+          if (skull) {
+            drawSkeletonTorso2D(ctx, frame, palette, style, species.surface);
+          } else if (!drawing || !dressed)
+            drawAnimeTorsoAndPelvis(ctx, frame, palette, limbFill, style, species.surface, {
+              unionInk,
+              bareArmUnion: bareArm,
+              sheet,
+              pelvisShell,
+              skipPelvisWrap: canUnionWrap,
+            });
+          torsoDrawn = true;
+          hookCalls += invokeAttachmentHooks(hooks, 'over-torso', hookCtx);
+          if (bareBiped) finishBareLegsOverTorso();
+          break;
         }
-        const canOcc = didUnionWrap && !!pelvisShell && typeof ctx.getTransform === 'function' && !!ctx.canvas;
-        const occBuf = canOcc
-          ? buildPelvisOcclusionBuffer(frame, pelvisShell, ctx.canvas.width, ctx.canvas.height, ctx.getTransform(), {
-              l: limbEdges('lThigh', 'lShin'),
-              r: limbEdges('rThigh', 'rShin'),
-            })
-          : null;
-        frame.maskPelvisOcclusion = occBuf?.maskPelvisOcclusion;
-        frame.isPelvisPointOccluded = occBuf?.isPelvisPointOccluded;
-        if (didUnionWrap && pelvisShell && torsoSilhouette && lLegSilhouette && rLegSilhouette) {
-          const wrapClip = new Path2D();
-          wrapClip.addPath(torsoSilhouette);
-          wrapClip.addPath(lLegSilhouette);
-          wrapClip.addPath(rLegSilhouette);
-          ctx.save();
-          ctx.clip(wrapClip);
-          drawPelvisWrap2D(ctx, frame, pelvisShell, palette, style, { occBuf });
-          ctx.restore();
+        case 'pelvis': {
+          if (!backLegDrawn) {
+            inkOnce();
+            drawLeg(backLegSide, bothLegsOverTorso);
+            backLegDrawn = true;
+          }
+          if (!frontLegDrawn) {
+            inkOnce();
+            drawLeg(frontLegSide, frontLegOverTorso);
+            frontLegDrawn = true;
+          }
+          const canOcc = didUnionWrap && !!pelvisShell && typeof ctx.getTransform === 'function' && !!ctx.canvas;
+          const occBuf = canOcc
+            ? buildPelvisOcclusionBuffer(frame, pelvisShell, ctx.canvas.width, ctx.canvas.height, ctx.getTransform(), {
+                l: limbEdges('lThigh', 'lShin'),
+                r: limbEdges('rThigh', 'rShin'),
+              })
+            : null;
+          frame.maskPelvisOcclusion = occBuf?.maskPelvisOcclusion;
+          frame.isPelvisPointOccluded = occBuf?.isPelvisPointOccluded;
+          if (didUnionWrap && pelvisShell && torsoSilhouette && lLegSilhouette && rLegSilhouette) {
+            const wrapClip = new Path2D();
+            wrapClip.addPath(torsoSilhouette);
+            wrapClip.addPath(lLegSilhouette);
+            wrapClip.addPath(rLegSilhouette);
+            ctx.save();
+            ctx.clip(wrapClip);
+            drawPelvisWrap2D(ctx, frame, pelvisShell, palette, style, { occBuf });
+            ctx.restore();
+          }
+          if (!actor.drawLower) species.waistCollar();
+          if (!rearInFront) paintPelvis();
+          if (bareBones) {
+            // Bare-bones skeleton omits clothing and basewear shorts in 2D too.
+          } else if (drawing && dressed) drawing.body();
+          else
+            drawAnimeClothing(
+              ctx,
+              frame,
+              palette,
+              topFill,
+              botFill,
+              style,
+              species.hideBipedalLegs,
+              source.upperSkin ? source.skin : undefined,
+              species.surface,
+              torsoSilhouette,
+            );
+          hookCalls += invokeAttachmentHooks(hooks, 'over-clothes', hookCtx);
+          species.backForeground();
+          break;
         }
-        if (!actor.drawLower) species.waistCollar();
-        if (!rearInFront) paintPelvis();
-        if (bareBones) {
-          // Bare-bones skeleton omits clothing and basewear shorts in 2D too.
-        } else if (drawing && dressed) drawing.body();
-        else
-          drawAnimeClothing(
-            ctx,
-            frame,
-            palette,
-            topFill,
-            botFill,
-            style,
-            species.hideBipedalLegs,
-            source.upperSkin ? source.skin : undefined,
-            species.surface,
-            torsoSilhouette,
-          );
-        hookCalls += invokeAttachmentHooks(hooks, 'over-clothes', hookCtx);
-        species.backForeground();
-        break;
+        case 'front-leg':
+          inkOnce();
+          if (!frontLegOverTorso && !frontLegDrawn) {
+            drawLeg(frontLegSide, false);
+            frontLegDrawn = true;
+          }
+          break;
+        case 'head':
+          if (skull) drawSkeletonSkull2D(ctx, frame, palette, style);
+          else if (drawing) drawing.head();
+          else {
+            drawAnimeHeadAndFace(ctx, frame, palette, skinFill, style, species.surface);
+            drawAnimeFrontHair(ctx, frame, palette, hairFill, style, species.surface);
+          }
+          hookCalls += invokeAttachmentHooks(hooks, 'over-head', hookCtx);
+          break;
+        case 'front-arm':
+          if (bareArm && !torsoDrawn) break;
+          drawArm(frontSide, bareArm);
+          frontArmDrawn = true;
+          break;
       }
-      case 'front-leg':
-        inkOnce();
-        if (!frontLegOverTorso && !frontLegDrawn) {
-          drawLeg(frontLegSide, false);
-          frontLegDrawn = true;
-        }
-        break;
-      case 'head':
-        if (skull) drawSkeletonSkull2D(ctx, frame, palette, style);
-        else if (drawing) drawing.head();
-        else {
-          drawAnimeHeadAndFace(ctx, frame, palette, skinFill, style, species.surface);
-          drawAnimeFrontHair(ctx, frame, palette, hairFill, style, species.surface);
-        }
-        hookCalls += invokeAttachmentHooks(hooks, 'over-head', hookCtx);
-        break;
-      case 'front-arm':
-        if (bareArm && !torsoDrawn) break;
-        drawArm(frontSide, bareArm);
-        frontArmDrawn = true;
-        break;
     }
-  }
-  if (bareArm && !frontArmDrawn) {
-    drawArm(frontSide, true);
-    frontArmDrawn = true;
-  }
+    if (bareArm && !frontArmDrawn) {
+      drawArm(frontSide, true);
+      frontArmDrawn = true;
+    }
 
-  // At the back the hindquarters occlude the upright torso and arms.
-  // The tail is closest, including when it covers an attachment.
-  if (rearInFront) paintPelvis();
-  if (!actor.drawLower) species.tailForeground(actor.tailAside ?? false);
-  species.crown();
-  return hookCalls;
+    // At the back the hindquarters occlude the upright torso and arms.
+    // The tail is closest, including when it covers an attachment.
+    if (rearInFront) paintPelvis();
+    if (!actor.drawLower) species.tailForeground(actor.tailAside ?? false);
+    species.crown();
+    return hookCalls;
   } finally {
     if (spectralCanvas) {
       targetCtx.save();
@@ -756,14 +791,7 @@ export function paintRig2DStudioBackdrop(
   backdropColor?: string | null,
 ): void {
   // Style-harmonized studio gradient backdrop
-  const topTint =
-    style.render.backdrop === 'painterly'
-      ? '#2f221b'
-      : style.render.backdrop === 'editorial'
-        ? '#141720'
-        : style.render.backdrop === 'sunlit'
-          ? '#1c2438'
-          : '#231d36';
+  const topTint = resolveRenderStyleFromRender(style.render).surface.flatBackdrop;
   const bgGrad = ctx.createRadialGradient(width * 0.5, height * 0.16, 8, width * 0.5, height * 0.58, Math.max(width, height) * 0.78);
   bgGrad.addColorStop(0, backdropColor ?? gradeHex(topTint, style.render));
   bgGrad.addColorStop(1, gradeHex('#0d0f17', style.render));

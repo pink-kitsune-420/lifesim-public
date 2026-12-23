@@ -1074,12 +1074,12 @@ function attachUniversalSkinShader(
           flatSkin = mix(flatSkin, max(flatSkin, warmTerm), termEdge * clamp(uFlatWarmth * 1.5, 0.0, 0.42) * mix(1.0, 0.35, isDrawnMode) * (1.0 - comicAmt * 0.65) * modDamp * (1.0 - fDesign));
 
           if (comicAmt > 0.05) {
-            vec2 hCell = fract(mat2(0.7071, -0.7071, 0.7071, 0.7071) * (gl_FragCoord.xy / mix(6.2, 5.2, comicAmt))) - 0.5;
-            float hDot = 1.0 - smoothstep(0.24, 0.34, length(hCell));
-            float shBand = (1.0 - fLitMask) * smoothstep(-0.44, fThresh, fNdl);
-            flatSkin = mix(flatSkin, mix(flatSkin * 0.62, uFlatInkColor, 0.46), hDot * shBand * comicAmt * 0.78);
+            vec2 hCell = fract(mat2(0.7071, -0.7071, 0.7071, 0.7071) * (gl_FragCoord.xy / mix(7.4, 6.2, comicAmt))) - 0.5;
+            float hDot = 1.0 - smoothstep(0.29, 0.39, length(hCell));
+            float shBand = (1.0 - fLitMask * 0.82) * smoothstep(-0.56, fThresh + 0.16, fNdl);
+            flatSkin = mix(flatSkin, mix(flatSkin * 0.52, uFlatInkColor, 0.56), hDot * shBand * comicAmt * 0.92);
             float coreInk = 1.0 - smoothstep(-0.50, -0.34, fNdl);
-            flatSkin = mix(flatSkin, mix(animeShadow * 0.72, uFlatInkColor, 0.34), coreInk * comicAmt * 0.55);
+            flatSkin = mix(flatSkin, mix(animeShadow * 0.68, uFlatInkColor, 0.42), coreInk * comicAmt * 0.64);
           }
 
           if (waterAmt > 0.05) {
@@ -1148,7 +1148,9 @@ function attachUniversalSkinShader(
           float stTaut = clamp(vSkinStretch.x, 0.0, 1.0);
           float stPress = clamp(vSkinStretch.y, 0.0, 1.0);
           // Warm hemoglobin/melanin subsurface wrap lighting (linear pre-tonemap so ACESFilmic avoids white-out clipping).
-          float melaninSss = mix(0.65, 1.05, smoothstep(0.18, 0.72, uSkinBaseLum));
+          float darkSkin = 1.0 - smoothstep(0.08, 0.34, uSkinBaseLum);
+          float fairSkin = smoothstep(0.58, 0.85, uSkinBaseLum);
+          float melaninSss = mix(1.08, 0.95, smoothstep(0.18, 0.72, uSkinBaseLum));
           // Artificial surfaces use the material's own reflected colour in
           // shadow. A skin-coloured cel ramp otherwise overwhelms cool finishes.
           bool syntheticSurface = (uModMaterialStyle > 0.5 && uModMaterialStyle < 2.5) || uModMaterialStyle > 6.5;
@@ -1186,6 +1188,15 @@ function attachUniversalSkinShader(
           #ifndef STUDIO_CAVITY
           if (!syntheticSurface) gl_FragColor.rgb += uSubsurfaceColor * (wrapRim * uSssStrength * 0.24 * perfBoost * melaninSss * rimMask);
           if (!syntheticSurface) gl_FragColor.rgb += uSubsurfaceColor * (stTaut * uSssStrength * 0.12 * melaninSss * rimMask);
+          if (!syntheticSurface && darkSkin > 0.01) {
+            // Preserve sculpted dynamic range on deep-melanin skin with warm key-facing sheen and rim lift.
+            vec3 darkKeyDir = normalize(vec3(-0.36, 0.52, 0.77));
+            float darkKey = clamp(dot(nView, darkKeyDir), 0.0, 1.0);
+            vec3 darkHalf = normalize(darkKeyDir + vDir);
+            float darkSpec = pow(max(dot(nView, darkHalf), 0.0), 14.0);
+            vec3 darkLift = vec3(0.46, 0.34, 0.24) * (darkKey * 0.24 + darkSpec * 0.42 + wrapRim * 0.26) * darkSkin * rimMask;
+            gl_FragColor.rgb += darkLift;
+          }
           #endif
           // Flush concentrates where tension and contact are high (blood pushed to the edges of a press or a stretch).
           float flushFocus = 1.0 + 1.6 * stPress + 0.6 * stTaut;
@@ -1234,8 +1245,10 @@ function attachUniversalSkinShader(
             // Roll off luminance together. Capping each channel separately
             // erased the bridge of the nose and bleached warm highlights.
             float highLum = dot(highlight, vec3(0.299, 0.587, 0.114));
-            float excess = max(highLum - 0.42, 0.0);
-            float shoulder = 0.42 + excess / (1.0 + excess / 0.82);
+            float knee = mix(0.42, 0.34, fairSkin);
+            float capSpan = mix(0.82, 0.56, fairSkin);
+            float excess = max(highLum - knee, 0.0);
+            float shoulder = knee + excess / (1.0 + excess / capSpan);
             vec3 hiCap = syntheticSurface ? min(highlight, vec3(0.86))
                                           : highlight * min(1.0, shoulder / max(highLum, 0.001));
             vec3 celHi = mix(celLit, hiCap, hiStep * smoothstep(0.65, 0.96, uCelMix));

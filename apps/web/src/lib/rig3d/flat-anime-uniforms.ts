@@ -111,7 +111,7 @@ const THEME_FLAT_DEFAULTS: Record<StyleThemeId, Omit<FlatAnimeStyleParams, 'inkC
     grazingInk: 0.24,
     faceFlatten: 0.78,
     shadowTint: '#bda0c8',
-    backdrop: '#30274a',
+    backdrop: '#261e3e',
   },
   'semi-realistic-anime': {
     celMix: 0.82,
@@ -120,7 +120,7 @@ const THEME_FLAT_DEFAULTS: Record<StyleThemeId, Omit<FlatAnimeStyleParams, 'inkC
     grazingInk: 0.2,
     faceFlatten: 0.58,
     shadowTint: '#c29cae',
-    backdrop: '#2b334f',
+    backdrop: '#1b2640',
   },
   'semi-realistic-illustrated': {
     celMix: 0.8,
@@ -129,7 +129,7 @@ const THEME_FLAT_DEFAULTS: Record<StyleThemeId, Omit<FlatAnimeStyleParams, 'inkC
     grazingInk: 0.28,
     faceFlatten: 0.36,
     shadowTint: '#8e92c6',
-    backdrop: '#2a2c44',
+    backdrop: '#1b1d30',
   },
   'painterly-cozy': {
     celMix: 0.42,
@@ -138,7 +138,7 @@ const THEME_FLAT_DEFAULTS: Record<StyleThemeId, Omit<FlatAnimeStyleParams, 'inkC
     grazingInk: 0.12,
     faceFlatten: 0.44,
     shadowTint: '#c49482',
-    backdrop: '#3b2b22',
+    backdrop: '#31221a',
   },
   'editorial-realism': {
     celMix: 0.22,
@@ -147,7 +147,7 @@ const THEME_FLAT_DEFAULTS: Record<StyleThemeId, Omit<FlatAnimeStyleParams, 'inkC
     grazingInk: 0.08,
     faceFlatten: 0.1,
     shadowTint: '#a8a8b4',
-    backdrop: '#272f42',
+    backdrop: '#131720',
   },
 };
 
@@ -193,7 +193,7 @@ export function resolveFlatAnimeStyleParams(
       grazingInk = 0.04;
       faceFlatten = 0.95;
       shadowTint = '#d4aec2';
-      backdrop = '#2e3552';
+      backdrop = '#1b2640';
     } else if (effectiveStyle === 'comic-halftone') {
       celMix = 0.95;
       inkGain = clamp(Math.max(1.26, inkGain * 1.18), 1.15, 1.52);
@@ -202,7 +202,7 @@ export function resolveFlatAnimeStyleParams(
       grazingInk = 0.3;
       faceFlatten = 0.48;
       shadowTint = '#7c7fb4';
-      backdrop = '#26283e';
+      backdrop = '#1b1d30';
     } else if (effectiveStyle === 'watercolor') {
       celMix = 0.36;
       inkGain = clamp(Math.min(0.62, inkGain * 0.65), 0.28, 0.68);
@@ -211,7 +211,7 @@ export function resolveFlatAnimeStyleParams(
       grazingInk = 0.1;
       faceFlatten = 0.52;
       shadowTint = '#c69382';
-      backdrop = '#3f3127';
+      backdrop = '#34261e';
     } else if (effectiveStyle === 'pixel-art') {
       celMix = 0.98;
       inkGain = 1.22;
@@ -220,7 +220,7 @@ export function resolveFlatAnimeStyleParams(
       grazingInk = 0.22;
       faceFlatten = 0.82;
       shadowTint = '#a48eb8';
-      backdrop = '#2b334f';
+      backdrop = '#231c3a';
     } else if (effectiveStyle === 'pixel-modern') {
       celMix = 0.86;
       inkGain = 0.9;
@@ -229,7 +229,7 @@ export function resolveFlatAnimeStyleParams(
       grazingInk = 0.14;
       faceFlatten = 0.68;
       shadowTint = '#b498c0';
-      backdrop = '#282f4a';
+      backdrop = '#1b2640';
     }
   }
 
@@ -527,7 +527,7 @@ export function beginFlatAnimeScenePass(
     } else if (opts.hideStageHelpers !== false && obj.userData.isStageHelper) {
       savedVis.push({ obj, vis: obj.visible });
       obj.visible = false;
-    } else if ((obj as THREE.Mesh).isMesh && !obj.userData.isStageHelper) {
+    } else if ((obj as THREE.Mesh).isMesh && !obj.userData.isStageHelper && !obj.userData.skipFlat2D) {
       const m = (obj as THREE.Mesh).material;
       const proxy = !!(obj as THREE.Mesh).geometry?.getAttribute(SHADE_PROXY_ATTR);
       if (Array.isArray(m)) {

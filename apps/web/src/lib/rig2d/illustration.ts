@@ -97,9 +97,8 @@ export function illustrator(
   const isHoodieTop = explicitParts ? resolvedParts.outfit === 'Hoodie' : rawTop.includes('hoodie');
   const isCloakTop = explicitParts && resolvedParts.outfit === 'Travel cloak';
   const isSailorTop = explicitParts && resolvedParts.outfit === 'Sailor';
-  const isBlazerTop = explicitParts
-    ? resolvedParts.outfit === 'Blazer'
-    : rawTop.includes('jacket') || rawTop.includes('blazer') || rawTop.includes('coat');
+  const isZipJacket = !explicitParts && rawTop.includes('jacket') && !rawTop.includes('blazer') && !rawTop.includes('coat');
+  const isBlazerTop = explicitParts ? resolvedParts.outfit === 'Blazer' : rawTop.includes('blazer') || rawTop.includes('coat');
   const isButtonUpTop = !explicitParts && !isBlazerTop && rawTop.includes('button');
   const isSweaterTop =
     !explicitParts && !isBlazerTop && !isHoodieTop && !isButtonUpTop && (rawTop.includes('sweater') || rawTop.includes('long-sleeve'));
@@ -604,7 +603,15 @@ export function illustrator(
       path('M-16 37 Q0 41 16 37 L16 42 Q0 46 -16 42Z', shade('#71402f', 0.25));
       path('M-3 39 H3 V43 H-3Z', accent, bodyOutline * 0.72);
     } else if (!back) {
-      if (isBlazerTop) {
+      if (isZipJacket) {
+        // Closed zipper jacket matching the 3D rig silhouette (no open blazer lapels or tie).
+        path('M-11 -4 L-6 4 0 5 6 4 11 -4 L7 -5 0 -1 -7 -5Z', shade(top, 0.3), bodyOutline * 0.58);
+        line('M0 5 V50', shade(top, 0.72), 1.05 * zScale);
+        line('M0.8 5 V49', alpha('#cbd5e1', 0.72), 0.45 * zScale);
+        path('M-1 6.5 H1 V10 H-1Z', '#d4d8e2', bodyOutline * 0.3);
+        line('M-10.5 34 L-4.5 37 M10.5 34 L4.5 37', shade(top, 0.65), 0.9 * zScale);
+        line('M-10.5 33.4 L-4.5 36.4 M10.5 33.4 L4.5 36.4', alpha(rim, 0.36 * r.rimLight), 0.42 * zScale);
+      } else if (isBlazerTop) {
         if (vector) {
           path('M-9 -1 L0 18 8 -1 L2 -4 -2 -4Z', lit('#fff0dc', 0.1), bodyOutline * 0.55);
           path('M-8 -2 L-11 6 -7 7 -9 10 0 22 -4 5Z M8 -2 L11 6 7 7 9 10 0 22 4 5Z', lit(top, 0.25), bodyOutline * 0.62);

@@ -27,7 +27,9 @@ if (!isWorker && names.length >= 4) {
   const chunks = Array.from({ length: workerCount }, () => []);
   names.forEach((n, i) => chunks[i % workerCount].push(n));
   const extraFlags = [...modes, ...(verify ? ['--verify'] : [])];
-  let totalSamples = 0, totalFailed = 0, exitCode = 0;
+  let totalSamples = 0,
+    totalFailed = 0,
+    exitCode = 0;
   await Promise.all(
     chunks.map(
       (chunk) =>

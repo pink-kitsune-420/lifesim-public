@@ -35,6 +35,7 @@ import {
 import {
   applyChibiProportionsTemporary,
   applyPixelArtPass,
+  drawComicHalftoneOverlay2D,
   drawPolishedSpriteOn2DStage,
   illustrationForFlatStyle,
   pixelArtTargetHeight,
@@ -237,9 +238,7 @@ export function applyPixelPostPassIfNeeded(params: {
         ctx.fillStyle = grad;
         ctx.fillRect(0, 0, cw, ch);
       } else {
-        ctx.strokeStyle = 'rgba(16, 14, 24, 0.88)';
-        ctx.lineWidth = 3;
-        ctx.strokeRect(1.5, 1.5, cw - 3, ch - 3);
+        drawComicHalftoneOverlay2D(ctx, cw, ch);
       }
     }
   } else {
@@ -627,8 +626,7 @@ export function drawSingleActorStageFrame(p: SingleActorFrameParams): void {
 
   if (rigCtrl.scaleRuler) {
     const hs = Number.isFinite(p.palette.heightScale) ? p.palette.heightScale! : 1;
-    const extremeStature =
-      hs < 0.9 || hs > 1.08 || ['giant', 'pixie', 'dwarf', 'gnome', 'halfling', 'goblin'].includes(p.palette.speciesModel ?? '');
+    const extremeStature = hs < 0.9 || hs > 1.08 || ['giant', 'pixie', 'dwarf', 'gnome', 'halfling', 'goblin'].includes(p.palette.speciesModel ?? '');
     rigCtrl.scaleRuler.visible =
       !p.isFlat2D && !interiorActive && p.passMode === 'color' && (p.cameraMode === 'full' || p.cameraMode === 'side-body') && extremeStature;
   }

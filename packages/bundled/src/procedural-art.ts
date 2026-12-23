@@ -1757,8 +1757,7 @@ export interface ResolvedVisualPalette {
 
 export function resolveVisualPalette(spec: Partial<CharacterVisualSpec>): ResolvedVisualPalette {
   const coat = effectiveCoatColor(spec);
-  const coatSwatch =
-    coat && coat !== 'match-skin' ? CHARACTER_SPECIES_OPTIONS.coatColor.find((o) => o.id === coat)?.swatch : undefined;
+  const coatSwatch = coat && coat !== 'match-skin' ? CHARACTER_SPECIES_OPTIONS.coatColor.find((o) => o.id === coat)?.swatch : undefined;
   const speciesSkin = coat === 'species-palette' ? speciesPigmentFor(spec)?.base : undefined;
   const skin = speciesSkin ?? coatSwatch ?? swatchOf('skin', spec.skin, '#efc0a1');
   const hair = swatchOf('hairColor', spec.hairColor, '#3d2820');

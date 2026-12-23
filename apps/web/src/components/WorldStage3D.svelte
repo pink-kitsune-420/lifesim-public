@@ -467,6 +467,9 @@
       roomGroup.add(stMesh, beacon, floorRing);
     }
 
+    roomGroup.traverse((o) => {
+      o.userData.skipFlat2D = true;
+    });
     scene.add(roomGroup);
   }
 
@@ -1096,7 +1099,7 @@
       for (const frame of frontPortalFrames) frame.visible = camRes.isFirstPerson;
 
       const useFlat2D = mode === '2.5d' || camRes.isOrtho25D;
-      applyCharacterToneMapping(renderer, studioLights.exposure, useFlat2D ? 'flat' : 'shaded');
+      applyCharacterToneMapping(renderer, useFlat2D ? studioLights.exposure * 0.92 : studioLights.exposure, useFlat2D ? 'flat' : 'shaded');
       updateWorldAiSpriteBillboard({ useFlat2D, activeCam: camRes.activeCamera, player, elapsed: animElapsed });
       if (useFlat2D && hemiLight && keyLight && rimLight && fillLight) {
         const flatProfile = resolveStyleProfile(art.render);
@@ -1105,7 +1108,7 @@
           { renderer, hemiLight, keyLight, rimLight, fillLight, floorGroup: null, shadowMesh: null },
           art.render,
           flatProfile,
-          { renderStyle: 'auto', hideStageHelpers: false },
+          { renderStyle: 'auto', hideStageHelpers: false, keepBackdrop: true },
         );
         try {
           renderer.render(scene, camRes.activeCamera);

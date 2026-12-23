@@ -1381,7 +1381,10 @@ export function rigPaletteFromVisualSpec(
     ...(spec.speciesModel ? { speciesModel: spec.speciesModel } : {}),
     speciesCapabilities: speciesCaps,
     ...(speciesCaps.skeletal
-      ? { spectralArm: spec.spectralArm ?? 'attached', boneWardrobe: spec.boneWardrobe ?? (dressState === 'uncensored' && allowAdult ? 'bones' : 'outfit') }
+      ? {
+          spectralArm: spec.spectralArm ?? 'attached',
+          boneWardrobe: spec.boneWardrobe ?? (dressState === 'uncensored' && allowAdult ? 'bones' : 'outfit'),
+        }
       : {}),
     ...(speciesCaps.spectral ? { ghostTouch: spec.ghostTouch ?? 'phase' } : {}),
     ...(spec.motionStyle ? { motionStyle: spec.motionStyle } : {}),

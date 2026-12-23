@@ -2250,10 +2250,7 @@ export function createSpeciesModelController(opts: {
       const tmp = new Float32Array(waistBins);
       for (let pass = 0; pass < 2; pass++) {
         for (let i = 0; i < waistBins; i++) {
-          tmp[i] =
-            waistR[(i - 1 + waistBins) % waistBins]! * 0.25 +
-            waistR[i]! * 0.5 +
-            waistR[(i + 1) % waistBins]! * 0.25;
+          tmp[i] = waistR[(i - 1 + waistBins) % waistBins]! * 0.25 + waistR[i]! * 0.5 + waistR[(i + 1) % waistBins]! * 0.25;
         }
         waistR.set(tmp);
       }

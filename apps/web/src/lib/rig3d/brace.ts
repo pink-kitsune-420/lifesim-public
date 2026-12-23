@@ -37,9 +37,9 @@ export function createBench() {
   }
   const { top, center } = bench;
   // Keep the cushion/bar narrow front-to-back and shifted forward so the rear edge clears curved/aligned knees and thighs.
-  const cushion = block(pad, 0, top - 0.027, center, 0.78, 0.054, 0.20);
+  const cushion = block(pad, 0, top - 0.027, center, 0.78, 0.054, 0.2);
   const edge = block(trim, 0, top - 0.057, center, 0.77, 0.006, 0.19);
-  const bar = block(frame, 0, top - 0.076, center, 0.70, 0.032, 0.14);
+  const bar = block(frame, 0, top - 0.076, center, 0.7, 0.032, 0.14);
   const step = block(pad, 0, 0, 0.114, 0.52, 1, 0.26);
   const legs = [-1, 1].map((sign) => ({
     stem: block(frame, sign * 0.305, 0, center, 0.042, 1, 0.048),

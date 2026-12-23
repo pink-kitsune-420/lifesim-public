@@ -475,8 +475,11 @@ export function createPairPreview(palettes: readonly RigPalette[], factory: (p: 
       capsule.end.addScaledVector(axis, distance);
     }
   }
-  function step(input: PairInput, dt: number) {
+  let lowCostTick = 0;
+  function step(input: PairInput, dt: number, opts?: { lowCost?: boolean }) {
     if (disposed) throw Error('Pair preview is closed.');
+    const lowCost = !!opts?.lowCost;
+    const throttleChecks = lowCost && lowCostTick++ % 2 === 1;
     const { values: v, paused, speed, overlay, allowA, allowB, gesture } = input;
     current = input;
     if (!eligible()) {
@@ -765,11 +768,31 @@ export function createPairPreview(palettes: readonly RigPalette[], factory: (p: 
         for (let i = 0; i < activeActorCount; i++) {
           const actor = actors[i]!;
           const slot = slotNames[i]!;
+          if (lowCost) actor.fabric?.enable(false);
           actor.setPlayback?.({ paused });
           if (receivesHandContact(actor.root) || linkTargets.has(slot)) actor.update(delta, seconds, (complete) => deferred.push(complete));
           else actor.update(delta, seconds);
         }
         finish();
+      }
+      if (throttleChecks && !changed && !switched && last !== null && deferred.length === 0) {
+        return {
+          center,
+          braced: !!raised,
+          seconds,
+          reading,
+          incomplete,
+          contact,
+          frame,
+          extraMm: extra * 1000,
+          unresolved,
+          swept,
+          reachMm,
+          gestureIssue,
+          status,
+          support,
+          reachGapMm,
+        };
       }
       const finish = measure('pair clearance and colliders');
       const a = sample(first),

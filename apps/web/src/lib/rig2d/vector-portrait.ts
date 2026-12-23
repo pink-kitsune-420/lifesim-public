@@ -54,7 +54,21 @@ export function portrait(
   const q =
       parts.jaw === 'Classic' ? shape.roundness : shape.roundness * 0.35 + (parts.jaw === 'Soft oval' ? 0.65 : parts.jaw === 'Heart' ? 0.29 : 0.02),
     hs = p.hairStyle;
-  const short = hs === 'short' || hs === 'buzz',
+  const rawHs = String(hs ?? 'short');
+  const short =
+      rawHs === 'short' ||
+      rawHs === 'buzz' ||
+      rawHs === 'cropped' ||
+      rawHs === 'messy' ||
+      rawHs === 'spiky' ||
+      rawHs === 'pixie' ||
+      rawHs === 'undercut' ||
+      rawHs === 'fade' ||
+      rawHs === 'pompadour' ||
+      rawHs === 'quiff' ||
+      rawHs === 'crew' ||
+      rawHs === 'slick' ||
+      rawHs === 'afro-short',
     bob = hs === 'bob',
     bun = hs === 'bun',
     braid = hs === 'braids',
@@ -368,6 +382,50 @@ export function portrait(
     }
     eye(far, 1, visible);
     eye(near, -1, 1 - t * 0.12);
+    if ((p.glasses || (p.glassesStyle && p.glassesStyle !== 'none')) && !back && t < 0.78) {
+      const gStyle = p.glassesStyle ?? 'round';
+      const isSun = gStyle === 'sunglasses';
+      const isRect = gStyle === 'rectangular' || gStyle === 'square';
+      const frameCol = gStyle === 'wire' ? '#cbd5e1' : '#252936';
+      const gStroke = Math.max(1.8 * zScale, weight * (gStyle === 'wire' ? 0.52 : 0.92));
+      const lensFill = isSun ? 'rgba(18, 22, 34, 0.86)' : 'rgba(220, 238, 255, 0.16)';
+      const drawLens = (lx: number, vis: number) => {
+        if (vis < 0.08) return;
+        const lw = 22 * vis;
+        const lh = isRect ? 15 : 19;
+        c.save();
+        c.translate(lx, 6 - 3 * q);
+        c.fillStyle = lensFill;
+        c.strokeStyle = frameCol;
+        c.lineWidth = gStroke;
+        c.beginPath();
+        if (isRect) c.roundRect(-lw, -lh, lw * 2, lh * 2, 5);
+        else c.ellipse(0, 0, lw, lh, 0, 0, Math.PI * 2);
+        c.fill();
+        c.stroke();
+        c.restore();
+      };
+      drawLens(far, visible);
+      drawLens(near, 1 - t * 0.12);
+      if (visible > 0.2) {
+        const bx1 = near + 21 * (1 - t * 0.12);
+        const bx2 = far - 21 * visible;
+        const by = 4 - 3 * q;
+        c.strokeStyle = frameCol;
+        c.lineWidth = gStroke * 0.9;
+        c.beginPath();
+        c.moveTo(Math.min(bx1, bx2), by);
+        c.quadraticCurveTo((bx1 + bx2) * 0.5, by - 4, Math.max(bx1, bx2), by);
+        c.stroke();
+      }
+      // Near temple arm toward the ear
+      c.strokeStyle = frameCol;
+      c.lineWidth = gStroke * 0.82;
+      c.beginPath();
+      c.moveTo(near - 21 * (1 - t * 0.12), 2 - 3 * q);
+      c.lineTo(-78 + 60 * t, (10 - 14 * front) / (1 + 0.19 * front));
+      c.stroke();
+    }
     const noseScale = clamp(1 - nose, 0, 1);
     if (noseScale > 0.12 && !muzzle && !beaked) {
       c.save();

@@ -3,6 +3,7 @@ import { MathUtils, OrthographicCamera } from 'three';
 import { beginFlatAnimeScenePass } from '../rig3d/flat-anime-uniforms';
 import { buildProceduralAnimeRig } from '../rig3d/procedural-anime-rig';
 import { resolveStyleProfile } from '../rig3d/style-profile';
+import { resolveRenderStyleFromRender, type RenderStyle } from '../rig3d/render-styles';
 import { createZipBlob } from '../rig3d/zip-store';
 import { illustrationForFlatStyle } from './illustration';
 import { renderPixelGrid } from './pixel-art-pass';
@@ -183,20 +184,121 @@ async function renderLoopFrames(
   return meta.renderer === 'puppet' ? runBake(null) : withSpriteBaker(runBake);
 }
 
+/**
+ * Apply active RenderStyle surface filters (comic halftone dots, watercolor wash/tooth,
+ * hard-cel contrast punch) clipped cleanly to non-transparent sprite pixels so Sprite
+ * Preview stays visually distinct across styles (F-16).
+ */
+export function applySpriteStyleFilter(canvas: HTMLCanvasElement, rs: RenderStyle): void {
+  const ctx = canvas.getContext('2d', { willReadFrequently: true });
+  if (!ctx) return;
+  const w = canvas.width;
+  const h = canvas.height;
+  if (w < 8 || h < 8) return;
+
+  if (rs.id === 'comic-halftone' || rs.surface.overlayPass === 'comic-frame') {
+    const img = ctx.getImageData(0, 0, w, h);
+    const d = img.data;
+    for (let i = 0; i < d.length; i += 4) {
+      if (d[i + 3]! < 64) continue;
+      const lum = (0.299 * d[i]! + 0.587 * d[i + 1]! + 0.114 * d[i + 2]!) / 255;
+      const boost = lum < 0.48 ? 0.84 : lum > 0.72 ? 1.07 : 1.0;
+      d[i] = Math.min(255, Math.round(d[i]! * boost));
+      d[i + 1] = Math.min(255, Math.round(d[i + 1]! * boost));
+      d[i + 2] = Math.min(255, Math.round(d[i + 2]! * boost));
+    }
+    ctx.putImageData(img, 0, 0);
+    ctx.save();
+    ctx.globalCompositeOperation = 'source-atop';
+    ctx.fillStyle = 'rgba(18, 15, 30, 0.28)';
+    const step = Math.max(4, Math.round(h / 48));
+    ctx.beginPath();
+    for (let row = 0, y = 0; y < h; row++, y += step) {
+      const off = (row & 1) * (step * 0.5);
+      for (let x = off; x < w; x += step) {
+        ctx.moveTo(x + step * 0.24, y);
+        ctx.arc(x, y, step * 0.24, 0, Math.PI * 2);
+      }
+    }
+    ctx.fill();
+    ctx.restore();
+  } else if (rs.id === 'watercolor' || rs.surface.overlayPass === 'watercolor-paper') {
+    const img = ctx.getImageData(0, 0, w, h);
+    const d = img.data;
+    for (let y = 0; y < h; y++) {
+      for (let x = 0; x < w; x++) {
+        const i = (y * w + x) * 4;
+        if (d[i + 3]! < 48) continue;
+        const grain = ((Math.sin(x * 0.43 + y * 0.29) * 0.5 + Math.cos(x * 0.19 - y * 0.51) * 0.5) * 9) | 0;
+        d[i] = Math.max(0, Math.min(255, Math.round(d[i]! * 1.03 + 6 + grain)));
+        d[i + 1] = Math.max(0, Math.min(255, Math.round(d[i + 1]! * 0.99 + 2 + grain)));
+        d[i + 2] = Math.max(0, Math.min(255, Math.round(d[i + 2]! * 0.9 + grain * 0.7)));
+      }
+    }
+    ctx.putImageData(img, 0, 0);
+  } else if (rs.id === 'hard-cel') {
+    const img = ctx.getImageData(0, 0, w, h);
+    const d = img.data;
+    for (let i = 0; i < d.length; i += 4) {
+      if (d[i + 3]! < 128) continue;
+      for (let c = 0; c < 3; c++) {
+        const v = d[i + c]!;
+        d[i + c] = Math.max(0, Math.min(255, Math.round(Math.round(v / 42) * 42 * 0.42 + v * 0.58 + (v > 140 ? 8 : -8))));
+      }
+    }
+    ctx.putImageData(img, 0, 0);
+  }
+}
+
 /** One disposable actor, one atlas. Never seek the live actor or move a Studio camera. */
 export async function bakeSpriteLoop(request: SpriteRequest, signal: AbortSignal, progress: (n: number) => void): Promise<SpriteSheet> {
   const meta = spriteLayout(request);
+  const rs = resolveRenderStyleFromRender(request.style.render);
+  const effectiveTreatment =
+    request.treatment !== 'standard'
+      ? request.treatment
+      : rs.surface.overlayPass === 'pixel-retro'
+        ? 'retro'
+        : rs.surface.overlayPass === 'pixel-modern'
+          ? 'modern'
+          : 'standard';
   const sheet = surface(meta.sheetWidth, meta.sheetHeight);
-  sheet.imageSmoothingEnabled = true;
+  sheet.imageSmoothingEnabled = effectiveTreatment === 'standard';
   sheet.imageSmoothingQuality = 'high';
+  const filterWork =
+    effectiveTreatment === 'standard' &&
+    (rs.id === 'comic-halftone' ||
+      rs.id === 'watercolor' ||
+      rs.id === 'hard-cel' ||
+      rs.surface.overlayPass === 'comic-frame' ||
+      rs.surface.overlayPass === 'watercolor-paper')
+      ? surface(meta.frameWidth, meta.frameHeight)
+      : null;
   await renderLoopFrames(request, meta, 4, signal, progress, (source, _i, { x, y, width, height }) => {
-    const tile =
-      request.treatment === 'standard' ? source : renderPixelGrid(source, { preset: request.treatment, targetHeight: height, transparent: true });
-    if (!tile) throw new Error('Cannot draw sprite pixels.');
-    sheet.imageSmoothingEnabled = request.treatment === 'standard';
+    if (effectiveTreatment !== 'standard') {
+      const tile = renderPixelGrid(source, { preset: effectiveTreatment, targetHeight: height, transparent: true });
+      if (!tile) throw new Error('Cannot draw sprite pixels.');
+      sheet.imageSmoothingEnabled = false;
+      sheet.drawImage(tile, x, y, width, height);
+      return;
+    }
+    if (filterWork) {
+      filterWork.clearRect(0, 0, width, height);
+      filterWork.imageSmoothingEnabled = true;
+      filterWork.imageSmoothingQuality = 'high';
+      filterWork.drawImage(source, 0, 0, width, height);
+      applySpriteStyleFilter(filterWork.canvas, rs);
+      sheet.drawImage(filterWork.canvas, x, y, width, height);
+      return;
+    }
+    sheet.imageSmoothingEnabled = true;
     sheet.imageSmoothingQuality = 'high';
-    sheet.drawImage(tile, x, y, width, height);
+    sheet.drawImage(source, x, y, width, height);
   });
+  if (filterWork) {
+    filterWork.canvas.width = 0;
+    filterWork.canvas.height = 0;
+  }
   return { canvas: sheet.canvas, meta };
 }
 

@@ -178,8 +178,11 @@ describe('Phase 7: outfit & illustration parity', () => {
       const hoodieData = runBody(makePalette({ topStyle: 'hoodie', bottomStyle: 'shorts' }));
       const dressData = runBody(makePalette({ topStyle: 'dress', bottomStyle: 'jeans' }));
 
+      const zipJacketCollar = 'M-11 -4 L-6 4 0 5 6 4 11 -4 L7 -5 0 -1 -7 -5Z';
       expect(teeData).not.toContain(blazerLapels);
-      expect(jacketData).toContain(blazerLapels);
+      expect(jacketData).toContain(zipJacketCollar);
+      expect(jacketData).toContain('M0 5 V50');
+      expect(jacketData).not.toContain(blazerLapels);
       expect(explicitBlazerData).toContain(blazerLapels);
       expect(skirtData).not.toContain(blazerLapels);
       expect(hoodieData).toContain('M-11 41 L-6 31 H6 L11 41'); // hoodie pocket

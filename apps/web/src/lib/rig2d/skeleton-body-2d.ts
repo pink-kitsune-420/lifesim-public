@@ -57,14 +57,7 @@ function drawBoneShaft(
   ctx.stroke();
 }
 
-function drawJointKnob(
-  ctx: CanvasRenderingContext2D,
-  x: number,
-  y: number,
-  rx: number,
-  ry: number,
-  colors: ReturnType<typeof boneColors>,
-): void {
+function drawJointKnob(ctx: CanvasRenderingContext2D, x: number, y: number, rx: number, ry: number, colors: ReturnType<typeof boneColors>): void {
   ctx.beginPath();
   ctx.ellipse(x, y, Math.max(0.8, rx), Math.max(0.8, ry), 0, 0, Math.PI * 2);
   ctx.fillStyle = colors.base;
@@ -137,14 +130,7 @@ export function drawSkeletonTorso2D(
     const drop = (3.4 + 2.1 * f) * unit;
     ctx.beginPath();
     ctx.moveTo(p.x + backRibOffset * 0.7, ry - 0.8 * unit);
-    ctx.bezierCurveTo(
-      p.x - w * 0.92 + backRibOffset,
-      ry - 0.2 * unit,
-      p.x - w * 1.04,
-      ry + drop * 0.65,
-      p.x - w * 0.18 + frontRibOffset,
-      ry + drop,
-    );
+    ctx.bezierCurveTo(p.x - w * 0.92 + backRibOffset, ry - 0.2 * unit, p.x - w * 1.04, ry + drop * 0.65, p.x - w * 0.18 + frontRibOffset, ry + drop);
     ctx.lineWidth = (2.6 - 0.25 * f) * unit + c.lw * 0.6;
     ctx.strokeStyle = c.ink;
     ctx.stroke();
@@ -154,14 +140,7 @@ export function drawSkeletonTorso2D(
 
     ctx.beginPath();
     ctx.moveTo(p.x + backRibOffset * 0.7, ry - 0.8 * unit);
-    ctx.bezierCurveTo(
-      p.x + w * 0.92 + backRibOffset,
-      ry - 0.2 * unit,
-      p.x + w * 1.04,
-      ry + drop * 0.65,
-      p.x + w * 0.18 + frontRibOffset,
-      ry + drop,
-    );
+    ctx.bezierCurveTo(p.x + w * 0.92 + backRibOffset, ry - 0.2 * unit, p.x + w * 1.04, ry + drop * 0.65, p.x + w * 0.18 + frontRibOffset, ry + drop);
     ctx.lineWidth = (2.6 - 0.25 * f) * unit + c.lw * 0.6;
     ctx.strokeStyle = c.ink;
     ctx.stroke();
@@ -274,14 +253,7 @@ export function drawSkeletonTorso2D(
   );
   ctx.quadraticCurveTo(pMidX + hipHalfW * 0.45, pubisY + 2 * unit, pMidX, pubisY);
   ctx.quadraticCurveTo(pMidX - hipHalfW * 0.45, pubisY + 2 * unit, pMidX - hipHalfW * 0.92, pMidY + 5 * unit);
-  ctx.bezierCurveTo(
-    pMidX - hipHalfW * 1.24,
-    pMidY - 2 * unit,
-    pMidX - hipHalfW * 0.88,
-    iliacTopY - 4 * unit,
-    pMidX,
-    iliacTopY + 3 * unit,
-  );
+  ctx.bezierCurveTo(pMidX - hipHalfW * 1.24, pMidY - 2 * unit, pMidX - hipHalfW * 0.88, iliacTopY - 4 * unit, pMidX, iliacTopY + 3 * unit);
   ctx.closePath();
   ctx.fillStyle = c.base;
   ctx.fill();
@@ -501,12 +473,7 @@ export function drawSkeletonLeg2D(
 }
 
 /** Draw an anatomical, yaw-aware 2D skull in the proper `head` draw-order pass. */
-export function drawSkeletonSkull2D(
-  ctx: CanvasRenderingContext2D,
-  frame: Rig2DActorFrame,
-  palette: RigPalette,
-  style: ArtStylePreset,
-): void {
+export function drawSkeletonSkull2D(ctx: CanvasRenderingContext2D, frame: Rig2DActorFrame, palette: RigPalette, style: ArtStylePreset): void {
   const c = boneColors(palette, style, frame.scalePx);
   const r = frame.headRadiusPx;
   const yaw = Math.sin(frame.viewYawRad) * (frame.flipX ? -1 : 1);

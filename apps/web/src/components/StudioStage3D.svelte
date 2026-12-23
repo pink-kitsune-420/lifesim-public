@@ -386,6 +386,7 @@
   let steadyFrameMs = 16;
   let steadyDrawnSamples = 0;
   let slowGpuMode = false;
+  let isSoftwareRenderer = false;
   const qualityState = { rig: null as unknown, rebuilds: -1, contacts: false, last: null as MeshQualityReport | null };
   let disposed = false,
     sliderPointer: number | null = null,
@@ -490,7 +491,12 @@
     const { cw, ch } = camInput.getCanvasBounds();
     const adaptiveMs = slowGpuMode ? steadyFrameMs : undefined;
     const full = dragRatio ?? effectiveStagePixelRatio(window.devicePixelRatio, cw, undefined, adaptiveMs);
-    const pixelRatio = paired?.session.nativePlayback && !paired.session.paused ? Math.min(full, Math.max(1, window.devicePixelRatio)) : full;
+    let pixelRatio = paired?.session.nativePlayback && !paired.session.paused ? Math.min(full, Math.max(1, window.devicePixelRatio)) : full;
+    if (paired && (isSoftwareRenderer || slowGpuMode || steadyFrameMs > 36)) {
+      const activeCount = paired.session.actorCount === 4 ? 4 : paired.session.actorCount === 3 ? 3 : 2;
+      const cap = isSoftwareRenderer ? (activeCount >= 3 ? 0.42 : 0.5) : activeCount >= 3 ? 0.55 : 0.68;
+      pixelRatio = Math.min(pixelRatio, cap);
+    }
     let resized = false;
     if (
       canvasEl &&
@@ -544,6 +550,9 @@
 
     if (paired) {
       renderCache.lastKey = '';
+      const pairStartMs = performance.now();
+      const pairActorCount = paired.session.actorCount === 4 ? 4 : paired.session.actorCount === 3 ? 3 : 2;
+      const pairLowCost = isSoftwareRenderer || slowGpuMode || (pairActorCount >= 3 && steadyFrameMs > 34);
       drawPairedStageFrame({
         paired,
         stepDt,
@@ -565,6 +574,8 @@
         overlay2DCanvasEl,
         canvasEl,
         section,
+        sectionOpen,
+        lowCost: pairLowCost,
         sizeViewport,
         liveYaw: camInput.yaw,
         livePitch: camInput.pitch,
@@ -592,6 +603,13 @@
         },
         disposeRetiredRigs: rigCtrl.disposeRetiredRigs,
       });
+      const pairWorkMs = performance.now() - pairStartMs;
+      if (!paired.session.paused && pairWorkMs > 0 && pairWorkMs < 500) {
+        steadyFrameMs = steadyDrawnSamples === 0 ? pairWorkMs : steadyFrameMs + 0.25 * (pairWorkMs - steadyFrameMs);
+        steadyDrawnSamples++;
+        if (!slowGpuMode && steadyDrawnSamples >= 6 && steadyFrameMs > 40) slowGpuMode = true;
+        else if (slowGpuMode && steadyFrameMs < 24) slowGpuMode = false;
+      }
       return;
     }
     if (!playback?.paused) drawingSeconds += stepDt * (playback?.speed ?? 1);
@@ -884,6 +902,14 @@
       try {
         const gl = initStageWebGL(canvasEl, art.render);
         ({ renderer, scene, camera, orthoCamera, envRT, hemiLight, keyLight, rimLight, fillLight } = gl);
+        try {
+          const ctx = renderer.getContext();
+          const dbg = ctx.getExtension('WEBGL_debug_renderer_info');
+          const ren = dbg ? String(ctx.getParameter(dbg.UNMASKED_RENDERER_WEBGL) ?? '') : String(ctx.getParameter(ctx.RENDERER) ?? '');
+          isSoftwareRenderer = /swiftshader|llvmpipe|software/i.test(ren);
+        } catch {
+          isSoftwareRenderer = false;
+        }
         startMs = performance.now();
         prevMs = startMs;
         requestRebuild();

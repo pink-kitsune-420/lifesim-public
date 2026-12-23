@@ -339,8 +339,9 @@ export function buildUniversalHairSlots(opts: {
         } else {
           const front = THREE.MathUtils.smoothstep(-refY, -0.19, 0.49);
           const edge = THREE.MathUtils.smoothstep(t, 0, 0.39);
-          const nx = 1.019 + s * 0.045 + (0.176 + 0.063 * waveAmp) * Math.sin(t * Math.PI) + 0.19 * front;
-          const nz = 0.281 + 0.205 * Math.sin(t * 3.1) + 0.694 * front - s * 0.157;
+          const clearFront = back === 'shoulder' || back === 'mid-back' || back === 'waist-long' || back === 'half-up' ? 1 : 0;
+          const nx = 1.019 + s * 0.045 + (0.176 + 0.063 * waveAmp) * Math.sin(t * Math.PI) + (0.19 + 0.12 * clearFront) * front;
+          const nz = 0.281 + 0.205 * Math.sin(t * 3.1) + (0.694 + 0.26 * clearFront) * front - s * 0.157;
           pts.push(p(side * nx + wOff * 0.76, refY, nz + wOff * 0.88 + 0.071 * edge));
         }
       }

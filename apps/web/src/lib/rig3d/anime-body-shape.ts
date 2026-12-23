@@ -52,24 +52,24 @@ export const ANIME_PROPORTION_TARGETS: Readonly<StyledProportionTargets> = {
   definition: 0.5,
 };
 
-/** Chibi targets (amount 1): petite super-deformed proportions (~0.78× stature), slimmer build, softer jaw/chin, larger eyes & head. */
+/** Chibi targets (amount 1): petite super-deformed proportions (~3.5–4 heads tall, ~0.68× stature), softer jaw/chin, larger eyes & head. */
 export const CHIBI_PROPORTION_TARGETS: Readonly<StyledProportionTargets> = {
-  head: 1.3,
-  leg: 0.74,
-  torso: 0.78,
-  upperArmLen: 0.78,
-  forearmLen: 0.78,
-  neckGirth: 0.78,
-  neckLength: 1.04,
-  hand: 0.84,
-  foot: 0.86,
-  armGirth: 0.88,
-  calf: 0.88,
-  definition: 0.15,
-  buildScale: 0.82,
-  jawWidth: 0.8,
-  chinLength: 0.8,
-  eyeSize: 1.15,
+  head: 1.56,
+  leg: 0.56,
+  torso: 0.64,
+  upperArmLen: 0.62,
+  forearmLen: 0.6,
+  neckGirth: 0.72,
+  neckLength: 0.74,
+  hand: 0.9,
+  foot: 0.96,
+  armGirth: 0.9,
+  calf: 0.92,
+  definition: 0.1,
+  buildScale: 0.8,
+  jawWidth: 0.84,
+  chinLength: 0.72,
+  eyeSize: 1.24,
 };
 
 function smoothstep(a: number, b: number, x: number) {

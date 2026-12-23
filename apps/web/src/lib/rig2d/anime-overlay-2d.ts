@@ -284,16 +284,50 @@ export function renderFlatAnimeOverlay2D(ctx: CanvasRenderingContext2D, opts: Fl
     ctx.fillRect(0, 0, width, height);
     ctx.restore();
   } else if (overlayPass === 'comic-frame' && !opts.transparentBackdrop) {
-    ctx.save();
-    ctx.strokeStyle = 'rgba(16, 14, 24, 0.88)';
-    ctx.lineWidth = 3;
-    ctx.strokeRect(1.5, 1.5, width - 3, height - 3);
-    ctx.restore();
+    drawComicHalftoneOverlay2D(ctx, width, height);
   }
 
   if (!opts.skipHudOverlays) {
     renderFlatAnimeHudOverlay2D(ctx, opts);
   }
+}
+
+/**
+ * Draw crisp graphic-novel panel borders plus corner/edge Ben-Day halftone dot screening
+ * so Comic Halftone reads unmistakably at stage scale across 3D, 2.5D, and 2D renderers.
+ */
+export function drawComicHalftoneOverlay2D(ctx: CanvasRenderingContext2D, width: number, height: number): void {
+  if (width < 16 || height < 16) return;
+  ctx.save();
+  const spacing = 8;
+  const maxReach = Math.min(width, height) * 0.28;
+  ctx.fillStyle = 'rgba(14, 12, 24, 0.30)';
+  ctx.beginPath();
+  for (let row = 0, y = 4; y < height - 4; row++, y += spacing) {
+    const xOff = (row & 1) * (spacing * 0.5);
+    const dyEdge = Math.min(y, height - y);
+    for (let x = 4 + xOff; x < width - 4; x += spacing) {
+      const dxEdge = Math.min(x, width - x);
+      const dEdge = Math.min(dxEdge, dyEdge);
+      const dCorner = Math.min(Math.hypot(x, y), Math.hypot(width - x, y), Math.hypot(x, height - y), Math.hypot(width - x, height - y));
+      const edgeT = Math.max(0, 1 - dEdge / (maxReach * 0.62));
+      const cornerT = Math.max(0, 1 - dCorner / (maxReach * 1.45));
+      const strength = Math.max(edgeT * 0.72, cornerT);
+      if (strength <= 0.14) continue;
+      const r = strength * 2.45;
+      ctx.moveTo(x + r, y);
+      ctx.arc(x, y, r, 0, Math.PI * 2);
+    }
+  }
+  ctx.fill();
+
+  ctx.strokeStyle = 'rgba(16, 14, 24, 0.92)';
+  ctx.lineWidth = 4;
+  ctx.strokeRect(2, 2, width - 4, height - 4);
+  ctx.strokeStyle = 'rgba(245, 240, 228, 0.28)';
+  ctx.lineWidth = 1;
+  ctx.strokeRect(6.5, 6.5, width - 13, height - 13);
+  ctx.restore();
 }
 
 /**

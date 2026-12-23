@@ -448,26 +448,7 @@ function trianglesCross(
 export function createTriangleCrossingTest() {
   type Face = Pick<THREE.Triangle, 'a' | 'b' | 'c'>;
   return (f: Face, g: Face) =>
-    trianglesCross(
-      f.a.x,
-      f.a.y,
-      f.a.z,
-      f.b.x,
-      f.b.y,
-      f.b.z,
-      f.c.x,
-      f.c.y,
-      f.c.z,
-      g.a.x,
-      g.a.y,
-      g.a.z,
-      g.b.x,
-      g.b.y,
-      g.b.z,
-      g.c.x,
-      g.c.y,
-      g.c.z,
-    );
+    trianglesCross(f.a.x, f.a.y, f.a.z, f.b.x, f.b.y, f.b.z, f.c.x, f.c.y, f.c.z, g.a.x, g.a.y, g.a.z, g.b.x, g.b.y, g.b.z, g.c.x, g.c.y, g.c.z);
 }
 
 /** Offline / manual diagnostic. Sweep posed triangle bounds vertically then
@@ -479,7 +460,12 @@ export function inspectCrossings(mesh: THREE.Mesh, maxExamples = 8) {
   const posAttr = geometry.getAttribute('position');
   const vCount = posAttr.count;
   let coords: ArrayLike<number>;
-  if (!(mesh instanceof THREE.SkinnedMesh) && !mesh.morphTargetInfluences?.length && posAttr.itemSize === 3 && !(posAttr as THREE.InterleavedBufferAttribute).isInterleavedBufferAttribute) {
+  if (
+    !(mesh instanceof THREE.SkinnedMesh) &&
+    !mesh.morphTargetInfluences?.length &&
+    posAttr.itemSize === 3 &&
+    !(posAttr as THREE.InterleavedBufferAttribute).isInterleavedBufferAttribute
+  ) {
     coords = posAttr.array;
   } else if (mesh instanceof THREE.SkinnedMesh && !mesh.morphTargetInfluences?.length && posAttr.itemSize === 3 && mesh.skeleton) {
     const { bones, boneInverses } = mesh.skeleton;
@@ -491,18 +477,30 @@ export function inspectCrossings(mesh: THREE.Mesh, maxExamples = 8) {
       mats.set(m.elements, b * 16);
     }
     const bi = mesh.bindMatrixInverse.elements;
-    const bi0 = bi[0]!, bi1 = bi[1]!, bi2 = bi[2]!;
-    const bi4 = bi[4]!, bi5 = bi[5]!, bi6 = bi[6]!;
-    const bi8 = bi[8]!, bi9 = bi[9]!, bi10 = bi[10]!;
-    const bi12 = bi[12]!, bi13 = bi[13]!, bi14 = bi[14]!;
+    const bi0 = bi[0]!,
+      bi1 = bi[1]!,
+      bi2 = bi[2]!;
+    const bi4 = bi[4]!,
+      bi5 = bi[5]!,
+      bi6 = bi[6]!;
+    const bi8 = bi[8]!,
+      bi9 = bi[9]!,
+      bi10 = bi[10]!;
+    const bi12 = bi[12]!,
+      bi13 = bi[13]!,
+      bi14 = bi[14]!;
     const sIdx = geometry.getAttribute('skinIndex');
     const sW = geometry.getAttribute('skinWeight');
     const pArr = posAttr.array;
     const flat = new Float64Array(vCount * 3);
     for (let k = 0; k < vCount; k++) {
       const po = k * 3;
-      const vx = pArr[po]!, vy = pArr[po + 1]!, vz = pArr[po + 2]!;
-      let sx = 0, sy = 0, sz = 0;
+      const vx = pArr[po]!,
+        vy = pArr[po + 1]!,
+        vz = pArr[po + 2]!;
+      let sx = 0,
+        sy = 0,
+        sz = 0;
       for (let c = 0; c < 4; c++) {
         const w = sW.getComponent(k, c);
         if (!w) continue;
@@ -551,7 +549,9 @@ export function inspectCrossings(mesh: THREE.Mesh, maxExamples = 8) {
     rawV0[t] = v0;
     rawV1[t] = v1;
     rawV2[t] = v2;
-    const i0 = v0 * 3, i1 = v1 * 3, i2 = v2 * 3;
+    const i0 = v0 * 3,
+      i1 = v1 * 3,
+      i2 = v2 * 3;
     const ax = coords[i0]!,
       ay = coords[i0 + 1]!,
       az = coords[i0 + 2]!;
@@ -592,7 +592,9 @@ export function inspectCrossings(mesh: THREE.Mesh, maxExamples = 8) {
   const triVerts = new Float64Array(triCount * 9);
   for (let i = 0; i < triCount; i++) {
     const t = order[i]!;
-    const v0 = rawV0[t]!, v1 = rawV1[t]!, v2 = rawV2[t]!;
+    const v0 = rawV0[t]!,
+      v1 = rawV1[t]!,
+      v2 = rawV2[t]!;
     sv0[i] = v0;
     sv1[i] = v1;
     sv2[i] = v2;
@@ -602,7 +604,9 @@ export function inspectCrossings(mesh: THREE.Mesh, maxExamples = 8) {
     maxX[i] = rawMaxX[t]!;
     minZ[i] = rawMinZ[t]!;
     maxZ[i] = rawMaxZ[t]!;
-    const i0 = v0 * 3, i1 = v1 * 3, i2 = v2 * 3;
+    const i0 = v0 * 3,
+      i1 = v1 * 3,
+      i2 = v2 * 3;
     const o = i * 9;
     triVerts[o] = coords[i0]!;
     triVerts[o + 1] = coords[i0 + 1]!;
@@ -621,8 +625,28 @@ export function inspectCrossings(mesh: THREE.Mesh, maxExamples = 8) {
   const columns =
     span > 0 && Number.isFinite(span) ? Math.max(1, Math.min(96, Math.floor(triCount / 120), Math.ceil((2 * span * triCount) / total))) : 1;
 
-  const checkPair = (a0: number, a1: number, a2: number, j: number, f0x: number, f0y: number, f0z: number, f1x: number, f1y: number, f1z: number, f2x: number, f2y: number, f2z: number, fnx: number, fny: number, fnz: number, fnEps: number): boolean => {
-    const b0 = sv0[j]!, b1 = sv1[j]!, b2 = sv2[j]!;
+  const checkPair = (
+    a0: number,
+    a1: number,
+    a2: number,
+    j: number,
+    f0x: number,
+    f0y: number,
+    f0z: number,
+    f1x: number,
+    f1y: number,
+    f1z: number,
+    f2x: number,
+    f2y: number,
+    f2z: number,
+    fnx: number,
+    fny: number,
+    fnz: number,
+    fnEps: number,
+  ): boolean => {
+    const b0 = sv0[j]!,
+      b1 = sv1[j]!,
+      b2 = sv2[j]!;
     if (a0 === b0 || a0 === b1 || a0 === b2 || a1 === b0 || a1 === b1 || a1 === b2 || a2 === b0 || a2 === b1 || a2 === b2) return false;
     const go = j * 9;
     const g0x = triVerts[go]!,
@@ -650,7 +674,9 @@ export function inspectCrossings(mesh: THREE.Mesh, maxExamples = 8) {
         fMaxX = maxX[i]!,
         fMinZ = minZ[i]!,
         fMaxZ = maxZ[i]!;
-      const a0 = sv0[i]!, a1 = sv1[i]!, a2 = sv2[i]!;
+      const a0 = sv0[i]!,
+        a1 = sv1[i]!,
+        a2 = sv2[i]!;
       const fo = i * 9;
       const f0x = triVerts[fo]!,
         f0y = triVerts[fo + 1]!,
@@ -707,7 +733,9 @@ export function inspectCrossings(mesh: THREE.Mesh, maxExamples = 8) {
       fMaxX = maxX[i]!,
       fMinZ = minZ[i]!,
       fMaxZ = maxZ[i]!;
-    const a0 = sv0[i]!, a1 = sv1[i]!, a2 = sv2[i]!;
+    const a0 = sv0[i]!,
+      a1 = sv1[i]!,
+      a2 = sv2[i]!;
     const fFirst = firstCol[i]!,
       fLast = lastCol[i]!;
     const fo = i * 9;

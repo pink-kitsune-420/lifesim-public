@@ -134,7 +134,10 @@ describe('Phase 2 species parity & stability', () => {
     expect(framing.zoom).toBeLessThanOrEqual(1);
     const allIds = listSpeciesEntries().map((e) => e.id);
     const direct = allIds.filter((id) => {
-      const p = rigPaletteFromVisualSpec({ speciesModel: id as SpeciesModelId, glasses: 'none', earrings: 'none' }, { age: 24, dressState: 'clothed' });
+      const p = rigPaletteFromVisualSpec(
+        { speciesModel: id as SpeciesModelId, glasses: 'none', earrings: 'none' },
+        { age: 24, dressState: 'clothed' },
+      );
       return puppetUnsupportedFeatures(p, { surface: 'studio' }).length === 0;
     });
     expect(direct.length).toBeGreaterThanOrEqual(56);
