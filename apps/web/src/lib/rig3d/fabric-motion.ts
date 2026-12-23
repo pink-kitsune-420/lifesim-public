@@ -1,6 +1,7 @@
 import { createSkirtFit } from './skirt-fit';
 import * as T from 'three';
 import { measure } from '../studio/profile';
+import { effectiveVertexDqsWeight, evalPackedDqsMatrix4, getMeshDqsLegOnly, getMeshDqsWeight, prepareSkeletonDualQuats } from './dqs-skinning';
 
 /** A single panel, with its seam at the highest local Y and its hem at the lowest.
  * A tube wraps in azimuth. A sheet spans local X and hangs behind the wearer. */
@@ -159,6 +160,8 @@ function makePanel(mesh: T.Mesh, kind: FabricPanel, body?: T.SkinnedMesh) {
   const surface: T.Vector3[] = [];
   for (const i of used) surface[i] = new V();
   const matrices = skin?.skeleton.bones.map(() => new T.Matrix4());
+  let dqsPacked: Float64Array<ArrayBufferLike> = new Float64Array(0);
+  const dqsMat = new T.Matrix4();
   const world = new T.Matrix4(),
     weighted = new T.Matrix4();
   const points = used.map((i) => {
@@ -252,9 +255,14 @@ function makePanel(mesh: T.Mesh, kind: FabricPanel, body?: T.SkinnedMesh) {
   function pose() {
     const done = measure('fabric guides');
     mesh.updateWorldMatrix(true, false);
+    const dqsBaseW = skin && matrices ? getMeshDqsWeight(skin) : 0;
+    const dqsLegOnly = skin && matrices ? getMeshDqsLegOnly(skin) : false;
     if (skin && matrices) {
       for (let i = 0; i < matrices.length; i++) {
         matrices[i]!.multiplyMatrices(skin.skeleton.bones[i]!.matrixWorld, skin.skeleton.boneInverses[i]!).multiply(skin.bindMatrix);
+      }
+      if (dqsBaseW > 1e-6) {
+        dqsPacked = prepareSkeletonDualQuats(skin.skeleton, dqsPacked);
       }
       world.multiplyMatrices(mesh.matrixWorld, skin.bindMatrixInverse);
     }
@@ -274,6 +282,23 @@ function makePanel(mesh: T.Mesh, kind: FabricPanel, body?: T.SkinnedMesh) {
           if (!weight) continue;
           const m = matrices[indices.getComponent(i, k)]!.elements;
           for (let j = 0; j < 16; j++) out[j] = out[j]! + weight * m[j]!;
+        }
+        if (dqsBaseW > 1e-6 && skin) {
+          const i0 = indices.getComponent(i, 0),
+            i1 = indices.getComponent(i, 1),
+            i2 = indices.getComponent(i, 2),
+            i3 = indices.getComponent(i, 3);
+          const w0 = weights.getComponent(i, 0),
+            w1 = weights.getComponent(i, 1),
+            w2 = weights.getComponent(i, 2),
+            w3 = weights.getComponent(i, 3);
+          const effW = effectiveVertexDqsWeight(dqsBaseW, dqsLegOnly, i0, i1, i2, i3, w0, w1, w2, w3);
+          if (effW > 1e-6) {
+            evalPackedDqsMatrix4(dqsPacked, i0, i1, i2, i3, w0, w1, w2, w3, dqsMat);
+            dqsMat.multiply(skin.bindMatrix);
+            const de = dqsMat.elements;
+            for (let j = 0; j < 16; j++) out[j] = out[j]! * (1 - effW) + de[j]! * effW;
+          }
         }
         transform = weighted.premultiply(world);
       }

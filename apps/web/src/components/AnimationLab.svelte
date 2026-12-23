@@ -3,7 +3,7 @@
   import { readSequence, writeSequence, readSceneTrack, validDuration, maxSteps } from '../lib/rig3d/scene-file';
   import { alignRigToFurniture } from '../lib/rig3d';
   import StudioWorkspace from './StudioWorkspace.svelte';
-  import { onDestroy, tick } from 'svelte';
+  import { onDestroy, onMount, tick } from 'svelte';
   import {
     BUILTIN_POSES,
     CHARACTER_BODY_OPTIONS,
@@ -39,7 +39,10 @@
     subscribeRig3DModHooks,
     type AnatomyTelemetry,
     type AnimationCatalogEntry,
+    type BodyAnimationId,
     type BodyPartRotationOffsets,
+    setDqsWeight,
+    setLegIkEnabled,
     type FullAnimationInput,
     type FurnitureId,
     type GazeMode,
@@ -931,7 +934,57 @@
     testNote = '';
     debugJsonDraft = '';
   });
+  onMount(() => {
+    const host = window as unknown as {
+      __lifesimLabProbe?: {
+        setDqsWeight: (w: number) => void;
+        setLegIkEnabled: (v: boolean) => void;
+        setState: (opts: {
+          bodyLoop?: BodyAnimationId;
+          poseId?: PoseId;
+          speciesModel?: string;
+          bottomStyle?: string;
+          topStyle?: string;
+          shoeStyle?: string;
+          yawDeg?: number;
+          pitchDeg?: number;
+          zoom?: number;
+          paused?: boolean;
+        }) => Promise<void>;
+      };
+    };
+    host.__lifesimLabProbe = {
+      setDqsWeight,
+      setLegIkEnabled,
+      setState: async (opts) => {
+        const specPatch: Partial<CharacterVisualSpec> = {};
+        if (opts.speciesModel !== undefined) specPatch.speciesModel = opts.speciesModel as CharacterVisualSpec['speciesModel'];
+        if (opts.bottomStyle !== undefined) specPatch.bottomStyle = opts.bottomStyle as CharacterVisualSpec['bottomStyle'];
+        if (opts.topStyle !== undefined) specPatch.topStyle = opts.topStyle as CharacterVisualSpec['topStyle'];
+        if (opts.shoeStyle !== undefined) specPatch.shoeStyle = opts.shoeStyle as CharacterVisualSpec['shoeStyle'];
+        if (Object.keys(specPatch).length > 0) visualSpec = { ...visualSpec, ...specPatch };
+        if (opts.poseId !== undefined) {
+          poseId = opts.poseId;
+          animState = { ...animState, bodyLoop: opts.bodyLoop ?? 'pose-static', activeModAnimationId: null };
+        } else if (opts.bodyLoop !== undefined) {
+          animState = { ...animState, bodyLoop: opts.bodyLoop, activeModAnimationId: null };
+        }
+        if (opts.paused !== undefined) playback = { ...playback, paused: opts.paused };
+        await tick();
+        if (stage && (opts.yawDeg !== undefined || opts.pitchDeg !== undefined || opts.zoom !== undefined)) {
+          const view = stage.readView();
+          await stage.restoreView({
+            ...view,
+            ...(opts.yawDeg !== undefined ? { yaw: opts.yawDeg } : {}),
+            ...(opts.pitchDeg !== undefined ? { pitch: opts.pitchDeg } : {}),
+            ...(opts.zoom !== undefined ? { zoom: opts.zoom } : {}),
+          });
+        }
+      },
+    };
+  });
   onDestroy(() => {
+    delete (window as unknown as { __lifesimLabProbe?: unknown }).__lifesimLabProbe;
     stopPair();
     unsubModHooks();
     unsubEdition();

@@ -1,4 +1,5 @@
 import { readQuadrupedLoad } from './centaur-muscles';
+import { attachDqsCpuSkinning } from './dqs-skinning';
 import { AnimationTargets, GestureTransition } from './animation-targets';
 import { buildEyewear } from './eyewear';
 import { finishCentaurWaist, surfaceCode } from './surface-finish';
@@ -777,6 +778,7 @@ export function buildProceduralAnimeRig(pal: RigPalette, styleRender?: ArtStyleR
   torsoMesh.frustumCulled = false;
   if (gelSurface) torsoMesh.renderOrder = 2;
   torsoMesh.bind(skeleton);
+  attachDqsCpuSkinning(torsoMesh);
   pad?.bind(torsoMesh);
   root.add(torsoMesh);
   // Drawn-in marks (Phase 3): short ink strokes on the skin for the anime styles; mods add theirs (registerInkMark).

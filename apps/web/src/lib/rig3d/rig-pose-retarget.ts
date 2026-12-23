@@ -1,6 +1,9 @@
 import * as THREE from 'three';
 import { BUILTIN_POSES, type RigPalette, type SkeletonPose } from '@lifesim/bundled';
 import { fittedHipDepth, guideSeatedWrist, projectBentArm } from './arm-projection';
+import { resolveLowerBodyPlan } from './body-plan';
+import { isLegIkEnabled, solveLegIK2Bone, solveLegIK3Bone } from './limb-ik';
+import { getSpeciesPostureAdapter } from './species-posture-adapter';
 import type { createBodyAnimationController } from './body-animation';
 import type { createArmClearance } from './arm-clearance';
 import { clamp } from './rig-surface-math';
@@ -113,6 +116,118 @@ export function createRigPoseRetargeter(deps: RigPoseRetargetDeps): AimBoneHelpe
     aimBoneToward(14, lower(pose.lKnee, pose.lAnkle, -bendZ * 0.72, 0.01), 0.95);
     aimBoneToward(16, lower(pose.rHip, pose.rKnee, bendZ, -0.04), 0.95);
     aimBoneToward(17, lower(pose.rKnee, pose.rAnkle, -bendZ * 0.72, -0.01), 0.95);
+    const useDeepLegIk = isLegIkEnabled() && !hideBipedalLegs && (hipDrop > 0.06 || seat > 0.2);
+    if (useDeepLegIk) {
+      const hipsQ = bones[0]!.quaternion;
+      const hipsPos = bones[0]!.position;
+      const isDig = resolveLowerBodyPlan(pal) === 'digitigrade';
+      const digParams = getSpeciesPostureAdapter('digitigrade').digitigradeParams!;
+      const actorFwd = new THREE.Vector3(0, 0, 1);
+      const actorUp = new THREE.Vector3(0, 1, 0);
+      const isSeated = seat > 0.2;
+      const spreadRad = isSeated ? 0.14 : Math.min(0.32, 0.16 + hipDrop * 0.42);
+
+      const computeHingeTargetQ = (restDir: THREE.Vector3, segDir: THREE.Vector3, hingeAxis: THREE.Vector3) => {
+        const yAxis = segDir.clone().normalize().negate();
+        const xAxis = hingeAxis.clone().addScaledVector(yAxis, -hingeAxis.dot(yAxis));
+        if (xAxis.lengthSq() < 1e-6) xAxis.set(1, 0, 0).addScaledVector(yAxis, -yAxis.x);
+        xAxis.normalize();
+        const zAxis = new THREE.Vector3().crossVectors(xAxis, yAxis).normalize();
+        const targetQ = new THREE.Quaternion().setFromRotationMatrix(new THREE.Matrix4().makeBasis(xAxis, yAxis, zAxis));
+        const restAlign = new THREE.Quaternion().setFromUnitVectors(restDir, new THREE.Vector3(0, -1, 0));
+        return targetQ.multiply(restAlign);
+      };
+
+      const legHingeAxis = (side: 'l' | 'r', firstDir: THREE.Vector3, secondDir: THREE.Vector3, spread: number) => {
+        const sgn = side === 'l' ? 1 : -1;
+        const expected = new THREE.Vector3(Math.cos(spread), 0, -sgn * Math.sin(spread)).normalize();
+        const bendSide = new THREE.Vector3().crossVectors(firstDir, secondDir);
+        if (bendSide.lengthSq() > 1e-5) {
+          bendSide.normalize();
+          if (bendSide.dot(expected) < 0) bendSide.negate();
+          return bendSide;
+        }
+        return expected;
+      };
+
+      for (const side of ['l', 'r'] as const) {
+        const sgn = side === 'l' ? 1 : -1;
+        const thIdx = side === 'l' ? 13 : 16;
+        const shIdx = thIdx + 1;
+        const ftIdx = thIdx + 2;
+        const toeBone = bones.find((b) => b.name === side + 'Toe');
+        const thigh = bones[thIdx]!;
+        const shin = bones[shIdx]!;
+        const foot = bones[ftIdx]!;
+        const hipLocal = thigh.position.clone().applyQuaternion(hipsQ).add(hipsPos);
+        const curThighQ = hipsQ.clone().multiply(thigh.quaternion);
+        const curKneePos = shin.position.clone().applyQuaternion(curThighQ).add(hipLocal);
+        const curShinQ = curThighQ.clone().multiply(shin.quaternion);
+        const curAnklePos = foot.position.clone().applyQuaternion(curShinQ).add(curKneePos);
+        const curFootQ = curShinQ.clone().multiply(foot.quaternion);
+        const curToePos = toeBone ? toeBone.position.clone().applyQuaternion(curFootQ).add(curAnklePos) : curAnklePos.clone();
+        const upperLen = Math.max(0.12, shin.position.length());
+        const lowerLen = Math.max(0.12, foot.position.length());
+        const metaLen = toeBone ? Math.max(0.06, toeBone.position.length()) : 0.1;
+
+        const fkPole = curKneePos.clone().sub(hipLocal);
+        fkPole.z = Math.max(0.15, fkPole.z);
+        if (fkPole.x * sgn < 0.04) fkPole.x = sgn * 0.04;
+        fkPole.normalize();
+
+        if (isDig) {
+          const res = solveLegIK3Bone({
+            side,
+            hipPos: hipLocal,
+            toeTarget: curToePos,
+            femurLen: upperLen,
+            tibiaLen: lowerLen,
+            metatarsalLen: metaLen,
+            poleDir: fkPole,
+            actorForward: actorFwd,
+            actorUp,
+            hockRatio: digParams.hockRatio,
+            springBias: digParams.springBias,
+          });
+          const hingeAxis = legHingeAxis(side, res.femurDir, res.tibiaDir, spreadRad);
+          const restThigh = shin.position.clone().normalize();
+          const thQ = new THREE.Quaternion().setFromUnitVectors(restThigh, res.femurDir);
+          thigh.quaternion.copy(hipsQ.clone().invert().multiply(thQ));
+          thigh.updateMatrixWorld(true);
+          const shTargetQ = computeHingeTargetQ(foot.position.clone().normalize(), res.tibiaDir, hingeAxis);
+          shin.quaternion.copy(thQ.clone().invert().multiply(shTargetQ));
+          shin.updateMatrixWorld(true);
+          if (toeBone) {
+            const ftTargetQ = computeHingeTargetQ(toeBone.position.clone().normalize(), res.metatarsalDir, hingeAxis);
+            foot.quaternion.copy(shTargetQ.clone().invert().multiply(ftTargetQ));
+            foot.updateMatrixWorld(true);
+            const toeCounterQ = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(1, 0, 0), res.toeCounterPitchRad);
+            toeBone.quaternion.copy(ftTargetQ.clone().invert().multiply(toeCounterQ));
+          }
+        } else {
+          const res = solveLegIK2Bone({
+            side,
+            hipPos: hipLocal,
+            ankleTarget: curAnklePos,
+            upperLen,
+            lowerLen,
+            poleDir: fkPole,
+            actorForward: actorFwd,
+            actorUp,
+          });
+          const restThigh = shin.position.clone().normalize();
+          const thQ = new THREE.Quaternion().setFromUnitVectors(restThigh, res.thighDir);
+          thigh.quaternion.copy(hipsQ.clone().invert().multiply(thQ));
+          thigh.updateMatrixWorld(true);
+          const shinLocalDir = res.shinDir.clone().applyQuaternion(thQ.clone().invert()).normalize();
+          shin.quaternion.setFromUnitVectors(foot.position.clone().normalize(), shinLocalDir);
+          shin.updateMatrixWorld(true);
+          // Keep the sole level in actor space by cancelling shin pitch/roll directly.
+          foot.quaternion.copy(thQ.clone().multiply(shin.quaternion).invert());
+        }
+      }
+      root.updateMatrixWorld(true);
+    }
 
     const guide = (left: boolean, goal: THREE.Vector3) => guideSeatedWrist(goal, pose, left, seat, facing, hipDepth, restWorldPositions, root, bones);
     const left = projectBentArm(pose, true, lateral, restWorldPositions, pal.armScale ?? 1, hipDepth);

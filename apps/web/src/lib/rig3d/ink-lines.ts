@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import type { RigStyleProfile } from './style-profile';
 import { designedShadingAmount } from './shade-proxy';
+import { DQS_SKINNING_UNIFORMS, attachDqsToMaterial, injectDqsSkinningGlsl } from './dqs-skinning';
 
 /**
  * Line art (Phase 3): anime ink on the 3D rig.
@@ -411,8 +412,10 @@ export function createInkIdMaterial(): THREE.ShaderMaterial {
       uInkFaceRadii: { value: new THREE.Vector2(1, 1) },
       uInkFaceMouth: { value: new THREE.Vector4(0, 0, 1, 1) },
       uInkFaceNose: { value: new THREE.Vector4(0, 0, 1, 1) },
+      uDqsWeight: DQS_SKINNING_UNIFORMS.uDqsWeight,
+      uDqsLegOnly: DQS_SKINNING_UNIFORMS.uDqsLegOnly,
     },
-    vertexShader: /* glsl */ `
+    vertexShader: injectDqsSkinningGlsl(/* glsl */ `
       attribute vec2 aInk;
       uniform float uInkObject;
       uniform float uInkCavity;
@@ -439,7 +442,7 @@ export function createInkIdMaterial(): THREE.ShaderMaterial {
         vInkFace = (uInkFace * vec4(position, 1.0)).xyz;
         vInkN = transformedNormal;
         vInkDepth = -mvPosition.z;
-      }`,
+      }`),
     fragmentShader: /* glsl */ `
       uniform float uInkDepthRef;
       uniform float uInkFaceOn;
@@ -503,6 +506,7 @@ export function createInkIdMaterial(): THREE.ShaderMaterial {
       mat.uniformsNeedUpdate = true;
     }
   };
+  attachDqsToMaterial(mat);
   return mat;
 }
 
