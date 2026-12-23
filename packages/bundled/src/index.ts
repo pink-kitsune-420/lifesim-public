@@ -88,6 +88,7 @@ export {
   type ModelCheck,
   type ModelListResult,
 } from '@lifesim/mod-ai';
+export { parkVehicle, rideCheck, takeVehicle, vehicleDefs, vehiclesOf, type OwnedVehicle, type VehicleDef } from '@lifesim/mod-transport';
 export { activeStory, storylets } from '@lifesim/mod-story';
 export {
   voiceTableBeat,
@@ -116,6 +117,10 @@ export {
   chessRules,
   checkersRules,
   startPoker,
+  atHome,
+  needsEquipment,
+  boardItem,
+  deckItem,
   pokerNames,
   type BoardRules,
 } from '@lifesim/mod-activities';
@@ -792,6 +797,17 @@ export {
   type PerceptionChannelId,
   type TactileFeelCurveId,
   type SensoryProfile,
+  worldPositionOf,
+  setWorldPosition,
+  settleStreet,
+  rideFare,
+  doorClosed,
+  groundPiles,
+  pilesHere,
+  savedTownPlan,
+  type GroundPile,
+  type StreetLeg,
+  type WorldPosition,
 } from '@lifesim/mod-core-life';
 export {
   defaultRoomForFurniture,

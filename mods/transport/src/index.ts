@@ -1,4 +1,4 @@
-import { MONEY, round5, travelEnergyRate, type TravelMode, pay } from '@lifesim/mod-core-life';
+import { MONEY, round5, travelEnergyRate, worldPositionOf, type TravelMode, pay } from '@lifesim/mod-core-life';
 import { hm, minuteOfDay, money, SLOTS, type Game, type Id, type ModDefinition, type Panel, type Place } from '@lifesim/engine';
 
 /** A kind of vehicle you can own. */
@@ -30,6 +30,10 @@ export interface OwnedVehicle {
   kind: string;
   /** Where it's parked; null = with its owner. */
   at: Id | null;
+  /** The exact spot on the street. Without one it stands by the entrance. */
+  spot?: { x: number; z: number; yaw: number };
+  /** Being ridden right now. */
+  riding?: boolean;
   /** Taken while parked; the owner finds out on arrival. */
   stolen?: boolean;
 }
@@ -59,24 +63,55 @@ export function vehicleFor(
   const defs = vehicleDefs(game);
   const mine = vehiclesOf(game, who).filter((v) => defs.get(v.kind)?.mode === mode);
   if (mine.length === 0) return null;
-  const usable = mine.find((v) => v.at === null || v.at === here);
+  const usable = mine.find((v) => v.riding) ?? mine.find((v) => v.at === null || v.at === here);
   if (usable) return { vehicle: usable, def: defs.get(usable.kind)! };
   const elsewhere = mine[0]!;
   return `Your ${defs.get(elsewhere.kind)!.label.toLowerCase()} is at ${game.world.places[elsewhere.at!]?.name ?? 'somewhere else'}.`;
 }
 
-function moveVehicle(game: Game, who: Id, uid: string, to: Id | null): void {
+function updateVehicle(game: Game, who: Id, uid: string, change: (v: OwnedVehicle) => OwnedVehicle): void {
   setVehicles(
     game,
     who,
-    vehiclesOf(game, who).map((v) => (v.uid === uid ? { ...v, at: to } : v)),
+    vehiclesOf(game, who).map((v) => (v.uid === uid ? change(v) : v)),
   );
+}
+
+/** Get on a vehicle that is within reach. */
+export function takeVehicle(game: Game, who: Id, uid: string): void {
+  updateVehicle(game, who, uid, ({ spot: _left, ...v }) => ({ ...v, riding: true, at: v.at === null ? null : game.char(who).location }));
+}
+
+/** Get off and leave it exactly here, outside `at` (carried ones stay with you). */
+export function parkVehicle(game: Game, who: Id, spot: { x: number; z: number; yaw: number }, at: Id = game.char(who).location): void {
+  const v = vehiclesOf(game, who).find((x) => x.riding);
+  if (!v) return;
+  updateVehicle(game, who, v.uid, ({ riding: _done, ...rest }) => (rest.at === null ? rest : { ...rest, at, spot }));
+}
+
+/** What stops `who` from riding, wherever the vehicle is: true when nothing does. */
+export function rideCheck(game: Game, who: Id, mode: string): true | string {
+  if (mode === 'car') {
+    if (!game.char(who).flags[LICENCE_FLAG]) return "You don't have a driving licence.";
+    if (game.hasCondition(who, TIPSY)) return "You've been drinking. Leave the car.";
+    return true;
+  }
+  if (game.hasCondition(who, TIPSY)) return 'Not after drinks.';
+  const energy = game.stat(who, 'need.energy');
+  if (mode === 'bike' && energy < 15) return "You're too exhausted to pedal right now.";
+  if (mode === 'ebike' && energy < 8) return "You're too exhausted to ride right now.";
+  if (mode === 'skate' && energy < 15) return "You're too tired to balance on the board.";
+  return true;
 }
 
 /** After a trip: the vehicle used from `from` is now parked at `to` (carried ones stay with you). */
 function ride(game: Game, who: Id, mode: string, from: Place, to: Place): void {
   const found = vehicleFor(game, who, mode, from.id);
-  if (found && typeof found !== 'string' && found.def.parks) moveVehicle(game, who, found.vehicle.uid, to.id);
+  if (!found || typeof found === 'string' || !found.def.parks) return;
+  // Ridden to the door in person: it stands right there. After a trip from the menu it's simply by the entrance.
+  const pos = who === game.world.playerId ? worldPositionOf(game.world) : null;
+  const spot = pos?.room === null ? { x: pos.x, z: pos.z, yaw: pos.yaw } : undefined;
+  updateVehicle(game, who, found.vehicle.uid, ({ spot: _left, riding: _done, ...v }) => ({ ...v, at: to.id, ...(spot ? { spot } : {}) }));
 }
 
 function ownedMode(mode: string, extra?: (game: Game, who: Id, km: number) => boolean | string) {
@@ -229,9 +264,7 @@ export const transport: ModDefinition = {
       order: 10,
       exposed: true,
       minutes: (km) => round5(km * 4 + 3),
-      available: ownedMode('bike', (game, who) =>
-        game.hasCondition(who, TIPSY) ? false : game.stat(who, 'need.energy') < 15 ? "You're too exhausted to pedal right now." : true,
-      ),
+      available: ownedMode('bike', (game, who) => (game.hasCondition(who, TIPSY) ? false : rideCheck(game, who, 'bike'))),
       energyCost: (game, who, m) => Math.round((travelEnergyRate(game, who, 12, true) * m) / 60),
       tick: (game, who, m) =>
         game.addStats(who, {
@@ -249,9 +282,7 @@ export const transport: ModDefinition = {
       order: 12,
       exposed: true,
       minutes: (km) => round5(km * 2.8 + 2),
-      available: ownedMode('ebike', (game, who) =>
-        game.hasCondition(who, TIPSY) ? false : game.stat(who, 'need.energy') < 8 ? "You're too exhausted to ride right now." : true,
-      ),
+      available: ownedMode('ebike', (game, who) => (game.hasCondition(who, TIPSY) ? false : rideCheck(game, who, 'ebike'))),
       energyCost: (game, who, m) => Math.round((travelEnergyRate(game, who, 3.5, true) * m) / 60),
       tick: (game, who, m) =>
         game.addStats(who, {
@@ -268,15 +299,7 @@ export const transport: ModDefinition = {
       order: 20,
       exposed: true,
       minutes: (km) => round5(km * 5.5 + 2),
-      available: ownedMode('skate', (game, who, km) =>
-        km > 4
-          ? false
-          : game.hasCondition(who, TIPSY)
-            ? 'Not after drinks.'
-            : game.stat(who, 'need.energy') < 15
-              ? "You're too tired to balance on the board."
-              : true,
-      ),
+      available: ownedMode('skate', (game, who, km) => (km > 4 ? false : rideCheck(game, who, 'skate'))),
       energyCost: (game, who, m) => Math.round((travelEnergyRate(game, who, 10, true) * m) / 60),
       tick: (game, who, m) =>
         game.addStats(who, {
@@ -326,11 +349,7 @@ export const transport: ModDefinition = {
       order: 50,
       minutes: (km) => round5(km * 2.2 + 6),
       cost: (_g, _w, km) => 0.14 * km,
-      available: ownedMode('car', (game, who) => {
-        if (!game.char(who).flags[LICENCE_FLAG]) return "You don't have a driving licence.";
-        if (game.hasCondition(who, TIPSY)) return "You've been drinking. Leave the car.";
-        return true;
-      }),
+      available: ownedMode('car', (game, who) => rideCheck(game, who, 'car')),
       energyCost: (_game, _who, m) => Math.round((1 * m) / 60),
       tick: (game, who, m) => game.addStats(who, { 'skill.driving': (0.8 * m) / 60, 'need.energy': (-1 * m) / 60 }),
       arrive(game, who, from, to) {
@@ -458,6 +477,16 @@ export const transport: ModDefinition = {
 
     api.on('move', (ev, game) => {
       const { who, to } = ev.data as { who: Id; to: Id };
+      // Whatever they rode to the door is left standing there. A ride's own `arrive` then brings it along.
+      const pos = game.world.flags.worldPosition as unknown as { x: number; z: number; yaw: number; ride?: string } | undefined;
+      if (vehiclesOf(game, who).some((v) => v.riding)) {
+        const spot = who === game.world.playerId && pos?.ride ? { x: pos.x, z: pos.z, yaw: pos.yaw } : undefined;
+        setVehicles(
+          game,
+          who,
+          vehiclesOf(game, who).map(({ riding, ...v }) => (riding && v.at !== null && spot ? { ...v, spot } : v)),
+        );
+      }
       const gone = vehiclesOf(game, who).filter((v) => v.stolen && v.at === to);
       if (!gone.length) return;
       setVehicles(

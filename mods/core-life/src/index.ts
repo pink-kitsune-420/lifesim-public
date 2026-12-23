@@ -12,7 +12,9 @@ export { ATTRIBUTES, attributeWord, hasWeatherProtection, recordHabitStep } from
 import { dirtyDishesAt, executeCookRecipe, MAX_SINK_DISHES, planSmartAutoCook, registerCookingSystem } from './cooking';
 export * from './cooking';
 import { enterSpot, preferredSpotForAction, registerRoomSystem } from './rooms';
+import { registerStreet } from './street';
 export * from './rooms';
+export * from './street';
 import {
   absorbNutrients,
   freshnessOf,
@@ -746,6 +748,7 @@ export const coreLife: ModDefinition = {
     registerCharacterStates(api);
     registerCookingSystem(api);
     registerRoomSystem(api);
+    registerStreet(api);
     registerFoodHealthSystem(api);
     registerChronicHealthSystem(api);
     registerMicroNeeds(api);

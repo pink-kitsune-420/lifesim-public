@@ -1,88 +1,170 @@
-import { roomsOfPlace } from '@lifesim/bundled';
-import { formatMoney } from '@lifesim/engine';
+import { takeVehicle, vehiclesOf } from '@lifesim/bundled';
 import { session } from '../session.svelte';
 import { ui } from '../ui.svelte';
-import type { OutdoorDoor } from './open-world';
+import { describeDoor, interactablesNear, type Interactable } from './interactables';
+import { rideBlocked, rideSpecOf, type LooseThing } from './street-things';
+import { availableRides, tripOptions, type RideSpec } from './vehicles';
+import { gameMinutesPerRealSecond } from './world-clock';
+import { recordWorldPosition, type WorldController } from './world-controller';
 import type { WorldPortal } from './world-interfaces';
-import type { WorldController } from './world-controller';
-import { availableRides, tripOptions, type RideSpec, type TripOption } from './vehicles';
 
-export interface DoorPrompt {
-  placeId: string;
-  label: string;
-  /** What going in costs, or why it isn't possible. */
-  detail: string;
-  enabled: boolean;
+export interface RideChoice {
+  spec: RideSpec;
+  reason: string | null;
+  /** Where your own one stands; without it, it's a rental or one you carry. */
+  thing?: LooseThing;
+  /** Your own one's id. */
+  uid?: string;
 }
 
+/** How far away your own vehicle can be and still be offered. */
+const FETCH_M = 6;
+/** Standing on open-air ground this long means you're visiting, not passing. */
+const SETTLE_MS = 1500;
+
 /**
- * Doors, streets and vehicles for whichever stage is on screen. Every walkable view shares this, so leaving a
- * building or entering a venue means the same thing in each of them.
+ * What the player can do from here, for whichever stage is on screen. Every view shares this, so leaving a
+ * building, entering a venue or picking something up means the same thing in each of them.
  */
 export class StreetState {
   outside = $state(false);
-  door = $state<DoorPrompt | null>(null);
-  rides = $state.raw<{ spec: RideSpec; reason: string | null }[]>([]);
+  /** Everything in reach, most relevant first. */
+  reach = $state.raw<Interactable[]>([]);
+  rides = $state.raw<RideChoice[]>([]);
   riding = $state<string | null>(null);
   speedKmh = $state(0);
   busy = $state(false);
   notice = $state<string | null>(null);
 
+  readonly door = $derived(this.reach.find((i) => i.kind === 'door') ?? null);
+  readonly station = $derived(this.reach.find((i) => i.kind === 'station')?.station ?? null);
+
   private ctrl: WorldController | null = null;
-  private trips: TripOption[] = [];
-  private tripsKey = '';
-  private doorKey = '';
+  private reachKey = '';
+  private checkedAt = 0;
+  private checkedFor = '';
+  private ridesFor = '';
+  private wanted: { id: string; use: (i: Interactable) => void } | null = null;
+  private ground: { placeId: string; since: number; done: boolean } | null = null;
+
+  /** `everything`: offer all that's in the room, for views where you choose instead of walking. */
+  constructor(private readonly everything = false) {}
 
   /** Call once per frame after the controller has stepped. */
   update(ctrl: WorldController): void {
     this.ctrl = ctrl;
     const game = session.game;
     if (!game) return;
+    const { dayLengthMinutes, paused, rateMultiplier } = session.clockConfig;
+    const running = session.isLiveClockActive() && !paused && rateMultiplier > 0;
+    ctrl.setClock(gameMinutesPerRealSecond(dayLengthMinutes, running ? rateMultiplier : 1), running);
+
     if (this.outside !== ctrl.isOutside) this.outside = ctrl.isOutside;
     const ride = ctrl.getRide();
     const riding = ride?.spec.label ?? null;
     if (this.riding !== riding) this.riding = riding;
     const kmh = ride ? Math.round(Math.abs(ride.state.speed) * 3.6) : 0;
     if (this.speedKmh !== kmh) this.speedKmh = kmh;
+
+    // Looking around costs little, but not every frame is needed. People move about, so look again now and then.
+    const now = performance.now();
+    const me = ctrl.getPlayer();
+    const at = `${ctrl.getZone().zoneId}|${me.x.toFixed(1)}|${me.z.toFixed(1)}|${me.posture}|${riding}|${session.version}`;
+    if (at !== this.checkedFor || now - this.checkedAt > 300) {
+      this.checkedFor = at;
+      this.checkedAt = now;
+      const reach = interactablesNear(game, ctrl, this.everything);
+      const key = reach.map((i) => `${i.id}|${i.label}|${i.detail}|${i.blocked}`).join('\n');
+      if (key !== this.reachKey) {
+        this.reachKey = key;
+        this.reach = reach;
+      }
+      const there = this.wanted && reach.find((i) => i.id === this.wanted!.id);
+      if (there) {
+        const { use } = this.wanted!;
+        this.wanted = null;
+        use(there);
+      }
+    }
     if (!ctrl.isOutside) {
-      this.doorKey = '';
-      if (this.door) this.door = null;
+      this.ground = null;
       return;
     }
-    const tripsKey = `${game.player.location}:${session.version}`;
-    if (tripsKey !== this.tripsKey) {
-      this.tripsKey = tripsKey;
-      this.trips = tripOptions(game);
-      this.rides = availableRides(this.trips);
-      this.doorKey = '';
+    const ridesFor = `${Math.round(me.x)}|${Math.round(me.z)}|${session.version}`;
+    if (ridesFor !== this.ridesFor) {
+      this.ridesFor = ridesFor;
+      this.rides = this.ridesFrom(ctrl);
     }
-    const door = ctrl.getDoorInReach();
-    const doorKey = `${door?.placeId ?? ''}:${ride?.spec.mode ?? 'walk'}`;
-    if (doorKey !== this.doorKey) {
-      this.doorKey = doorKey;
-      this.door = door ? this.describe(door, ride?.spec.mode ?? 'walk') : null;
-    }
+    if (!this.everything) this.visitOpenGround(ctrl, now);
   }
 
-  private describe(door: OutdoorDoor, mode: string): DoorPrompt | null {
+  private ridesFrom(ctrl: WorldController): RideChoice[] {
     const game = session.game!;
-    const base = { placeId: door.placeId, label: door.label };
-    if (door.placeId === game.player.location) {
-      return roomsOfPlace(game.world.places[door.placeId]).length ? { ...base, detail: 'Go back inside', enabled: true } : null;
+    const me = ctrl.getPlayer();
+    const mine = vehiclesOf(game, game.player.id);
+    const parked = new Map(
+      ctrl
+        .getLooseThings()
+        .filter((t) => t.kind === 'vehicle')
+        .map((t) => [t.id, t]),
+    );
+    const out: RideChoice[] = [];
+    const owned = new Set<string>();
+    for (const v of mine) {
+      const spec = rideSpecOf(game, v);
+      if (!spec) continue;
+      owned.add(spec.mode);
+      const thing = parked.get(v.uid);
+      if (v.at === null) out.push({ spec, uid: v.uid, reason: rideBlocked(game, spec) });
+      else if (thing) {
+        const metres = Math.hypot(thing.x - me.x, thing.z - me.z);
+        if (metres > 150) continue;
+        const far = metres > FETCH_M + spec.d / 2 ? `Your ${spec.label.toLowerCase()} is ${Math.round(metres)} m away.` : null;
+        out.push({ spec, thing, uid: v.uid, reason: far ?? rideBlocked(game, spec) });
+      }
     }
-    const trip = this.tripTo(door.placeId, mode);
-    if (!trip) return { ...base, detail: "You can't go in here.", enabled: false };
-    const cost = trip.cost > 0 ? ` · ${formatMoney(trip.cost)}` : '';
-    return {
-      ...base,
-      detail: trip.enabled ? `${trip.minutes} min from where you set off${cost}` : (trip.reason ?? 'Not right now.'),
-      enabled: trip.enabled,
-    };
+    // Rentals: whatever else the game offers from here.
+    for (const r of availableRides(tripOptions(game))) if (!owned.has(r.spec.mode)) out.push(r);
+    return out;
   }
 
-  private tripTo(placeId: string, mode: string): TripOption | undefined {
-    const all = this.trips.filter((t) => t.to === placeId);
-    return all.find((t) => t.mode === mode) ?? all.find((t) => t.mode === 'walk');
+  /** Parks and quays have no door: being there for a moment is going in. */
+  private visitOpenGround(ctrl: WorldController, now: number): void {
+    const game = session.game!;
+    const here = ctrl.getRide() ? null : ctrl.getOpenAirHere();
+    if (!here || here.placeId === game.player.location) {
+      this.ground = null;
+      return;
+    }
+    if (this.ground?.placeId !== here.placeId) this.ground = { placeId: here.placeId, since: now, done: false };
+    if (this.ground.done || now - this.ground.since < SETTLE_MS || this.busy || session.timedActivity) return;
+    this.ground.done = true;
+    const door = describeDoor(game, here, ctrl);
+    if (door?.blocked) this.notice = `${here.label}: ${door.blocked}`;
+    else if (door) void this.enter(here.placeId);
+  }
+
+  /** Walk up to something first, then use it. */
+  whenReached(id: string, use: (i: Interactable) => void): void {
+    this.wanted = { id, use };
+  }
+
+  forget(): void {
+    this.wanted = null;
+  }
+
+  /** Use something in reach. False for what the stage has to do itself (stations and people). */
+  use(i: Interactable): boolean {
+    if (i.kind === 'station' || i.kind === 'person') return false;
+    if (i.blocked) this.notice = i.blocked;
+    else if (i.kind === 'door') void this.enter(i.target);
+    else if (i.kind === 'way') this.usePortal(i.portal!);
+    else if (i.kind === 'vehicle') {
+      const thing = this.ctrl?.getLooseThings().find((t) => t.kind === 'vehicle' && t.id === i.target);
+      if (thing && i.spec) this.ride({ spec: i.spec, thing, uid: thing.id, reason: null });
+    } else if (i.kind === 'item') void this.pickUp(i.target!);
+    else if (i.kind === 'seat') this.ctrl?.sitAt(i.x, i.z);
+    return true;
   }
 
   /** A doorway inside a building: another room, or the way out. */
@@ -95,8 +177,13 @@ export class StreetState {
   }
 
   goOutside(): void {
+    let out = false;
+    session.mutate((game) => {
+      out = !!this.ctrl?.stepOutside();
+      recordWorldPosition(game);
+    });
     // Somewhere that isn't on the map still has its travel menu.
-    if (this.ctrl?.stepOutside()) this.notice = 'You step outside.';
+    if (out) this.notice = 'You step outside.';
     else this.openTravel();
   }
 
@@ -104,35 +191,72 @@ export class StreetState {
     ui.open('act', null, { path: ['Go'] });
   }
 
-  /** Go in at the door in reach. The game's own travel action moves the player, so its time, fare and rules all apply. */
-  async enter(): Promise<void> {
-    const door = this.door;
+  /** Go in at a door. Getting here was the trip, so there is no travel time; the game still decides who gets in. */
+  async enter(placeId: string | undefined = this.door?.target): Promise<void> {
     const ctrl = this.ctrl;
-    if (!door || !ctrl || this.busy || session.timedActivity) return;
-    if (!door.enabled) {
-      this.notice = door.detail;
+    const game = session.game;
+    if (!placeId || !ctrl || !game || this.busy || session.timedActivity) return;
+    if (placeId === game.player.location) {
+      session.mutate((g) => {
+        ctrl.goInside();
+        recordWorldPosition(g);
+      });
       return;
     }
-    if (door.placeId === session.game?.player.location) {
-      ctrl.goInside();
-      return;
-    }
-    const trip = this.tripTo(door.placeId, ctrl.getRide()?.spec.mode ?? 'walk');
-    if (!trip?.enabled) return;
     this.busy = true;
     try {
-      const res = await session.perform(trip.key);
+      const res = await session.perform(`core-life.arrive||${placeId}`);
       if (!res.ok) this.notice = res.reason ?? 'That did not work.';
     } finally {
       this.busy = false;
     }
   }
 
-  ride(spec: RideSpec): void {
-    if (this.ctrl?.mount(spec)) this.notice = `${spec.label}: steer with the movement keys.`;
+  async pickUp(pileId: string): Promise<void> {
+    const game = session.game;
+    if (!game || this.busy) return;
+    this.busy = true;
+    try {
+      this.record();
+      const keys = game
+        .options(game.player.id, { action: 'core-life.pick-up' })
+        .map((o) => o.key)
+        .filter((k) => k.startsWith(`core-life.pick-up||${pileId}:`));
+      if (!keys.length) this.notice = "You can't reach that from here.";
+      for (const key of keys) {
+        const res = await session.perform(key);
+        if (!res.ok) {
+          this.notice = res.reason ?? 'That did not work.';
+          break;
+        }
+      }
+    } finally {
+      this.busy = false;
+    }
+  }
+
+  ride(choice: RideChoice): void {
+    if (choice.reason) {
+      this.notice = choice.reason;
+      return;
+    }
+    session.mutate((game) => {
+      if (!this.ctrl?.mount(choice.spec, choice.thing)) return;
+      if (choice.uid) takeVehicle(game, game.player.id, choice.uid);
+      recordWorldPosition(game);
+      this.notice = `${choice.spec.label}: steer with the movement keys.`;
+    });
   }
 
   getOff(): void {
-    this.ctrl?.dismount();
+    session.mutate((game) => {
+      this.ctrl?.dismount();
+      recordWorldPosition(game);
+    });
+  }
+
+  /** Save where we are: before a menu opens, and when the view goes away. */
+  record(): void {
+    if (session.game) recordWorldPosition(session.game);
   }
 }

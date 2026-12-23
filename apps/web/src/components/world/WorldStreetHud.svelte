@@ -1,16 +1,10 @@
 <script lang="ts">
   import { session } from '../../lib/session.svelte';
-  import type { ActivityStation } from '../../lib/world/activity-stations';
+  import type { Interactable } from '../../lib/world/interactables';
   import type { StreetState } from '../../lib/world/street.svelte';
 
   // What you can do right here: use what's in reach, go through a door, get about. The same in every walkable view.
-  let {
-    street,
-    station = null,
-    notice = null,
-    onUse,
-  }: { street: StreetState; station?: ActivityStation | null; notice?: string | null; onUse?: (station: ActivityStation) => void } = $props();
-  // Trips take game time; the banner at the top shows how long is left.
+  let { street, notice = null, onUse }: { street: StreetState; notice?: string | null; onUse: (thing: Interactable) => void } = $props();
   const going = $derived(street.busy || !!session.timedActivity);
 </script>
 
@@ -22,8 +16,8 @@
       <span class="speed">{street.riding} · {street.speedKmh} km/h</span>
       <button type="button" onclick={() => street.getOff()}>Get off</button>
     {:else}
-      {#each street.rides as r (r.spec.mode)}
-        <button type="button" disabled={!!r.reason} title={r.reason ?? `Ride your ${r.spec.label.toLowerCase()}`} onclick={() => street.ride(r.spec)}>
+      {#each street.rides as r (r.uid ?? r.spec.mode)}
+        <button type="button" disabled={!!r.reason} title={r.reason ?? `Ride the ${r.spec.label.toLowerCase()}`} onclick={() => street.ride(r)}>
           {r.spec.label}
         </button>
       {/each}
@@ -31,24 +25,18 @@
   </div>
   <div class="prompts">
     {#if notice}<div class="notice" role="status">{notice}</div>{/if}
-    {#if street.door}
-      <div class="prompt" data-testid="world-door-prompt">
-        <span><strong>{street.door.label}</strong><small>{street.door.detail}</small></span>
-        <button type="button" class="primary" disabled={!street.door.enabled || going} onclick={() => street.enter()}>
-          <span class="kbd" aria-hidden="true">[E]</span>
-          {going ? 'Going…' : 'Enter'}
+    {#each street.reach.slice(0, 3) as thing, i (thing.id)}
+      <div class="prompt" data-testid={thing.kind === 'door' || thing.kind === 'station' ? `world-${thing.kind}-prompt` : 'world-prompt'}>
+        <span>
+          <strong>{thing.label}</strong>
+          {#if thing.blocked ?? thing.detail}<small>{thing.blocked ?? thing.detail}</small>{/if}
+        </span>
+        <button type="button" class="primary" disabled={!!thing.blocked || (going && thing.kind === 'door')} onclick={() => onUse(thing)}>
+          {#if i === 0}<span class="kbd" aria-hidden="true">[E]</span>{/if}
+          {thing.verb}
         </button>
       </div>
-    {/if}
-    {#if station}
-      <div class="prompt" data-testid="world-station-prompt">
-        <span>Near <strong>{station.label}</strong></span>
-        <button type="button" class="primary" onclick={() => station && onUse?.(station)}>
-          {#if !street.door}<span class="kbd" aria-hidden="true">[E]</span>{/if}
-          Use
-        </button>
-      </div>
-    {/if}
+    {/each}
   </div>
 </div>
 

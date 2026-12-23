@@ -1,4 +1,4 @@
-import { WORLD_CHUNK_SIZE, worldMapChunkDb, type WorldMapChunk } from '@lifesim/bundled';
+import { WORLD_CHUNK_SIZE, worldMapChunkDb, type TownLayout, type WorldMapChunk } from '@lifesim/bundled';
 import type { World } from '@lifesim/engine';
 import { DEFAULT_PROP_COLORS, buildProp, seededRandom, shade, turnParts, type PropKind, type PropPart } from './prop-parts';
 import type { ChunkCoord, ChunkStreamer, WorldAABB, WorldVec3 } from './world-interfaces';
@@ -33,6 +33,8 @@ export interface OutdoorDoor {
   z: number;
   /** Open-air venues are entered by walking into them. */
   openAir: boolean;
+  /** The ground an open-air venue covers. */
+  area?: { minX: number; maxX: number; minZ: number; maxZ: number };
 }
 
 export interface OutdoorChunk {
@@ -470,7 +472,14 @@ export function buildOutdoorChunk(chunk: WorldMapChunk): OutdoorChunk {
     const d = pl.h * U;
     const sign = pl.front === 'south' ? 1 : -1;
     const openAir = pl.kind === 'park' || pl.kind === 'quay' || pl.kind === 'yard';
-    doors.push({ placeId: pl.placeId, label: pl.name, x, z: openAir ? z + d * 0.1 : z + sign * (d / 2 + 0.95), openAir });
+    doors.push({
+      placeId: pl.placeId,
+      label: pl.name,
+      x,
+      z: openAir ? z + d * 0.1 : z + sign * (d / 2 + 0.95),
+      openAir,
+      ...(openAir ? { area: { minX: x - w / 2, maxX: x + w / 2, minZ: z - d / 2, maxZ: z + d / 2 } } : {}),
+    });
     if (pl.kind === 'quay') {
       ground.push(slab(x, z + 1, w, d + 4, 0.03, '#a07a52'));
       put('crates', x - w * 0.34, z, 1.6, 1);
@@ -589,8 +598,22 @@ function inWater(water: OutdoorChunk['water'], x: number, z: number, radius: num
 export class OpenWorld implements ChunkStreamer {
   readonly chunkSizeM = CHUNK_METRES;
   private readonly chunks = new Map<string, OutdoorChunk>();
+  private layout: TownLayout | null = null;
+  version = 0;
+  /** Parked cars and the like, kept up to date by whoever moves them. */
+  parked: readonly WorldAABB[] = [];
 
   constructor(private readonly world: World) {}
+
+  /** Rebuild the streets if the town has changed since they were built. Returns whether it had. */
+  refresh(): boolean {
+    const layout = worldMapChunkDb.layout(this.world);
+    if (layout === this.layout) return false;
+    this.layout = layout;
+    this.chunks.clear();
+    this.version++;
+    return true;
+  }
 
   private key(cx: number, cy: number) {
     return `${cx}:${cy}`;
@@ -632,8 +655,10 @@ export class OpenWorld implements ChunkStreamer {
   }
 
   blocked(x: number, z: number, radius: number): boolean {
+    const inside = (b: WorldAABB) => x > b.minX - radius && x < b.maxX + radius && z > b.minZ - radius && z < b.maxZ + radius;
+    if (this.parked.some(inside)) return true;
     for (const c of this.near(x, z, radius + 0.1)) {
-      if (c.solids.some((b) => x > b.minX - radius && x < b.maxX + radius && z > b.minZ - radius && z < b.maxZ + radius)) return true;
+      if (c.solids.some(inside)) return true;
       const onBridge = Math.abs(x - (c.cx + 0.5) * CHUNK_METRES) < BRIDGE_HALF_WIDTH - radius * 0.5;
       const pier = c.ground.some((g) => g.c === '#a07a52' && Math.abs(x - g.x) < g.w / 2 && Math.abs(z - g.z) < g.d / 2);
       if (!pier && !(onBridge && c.water.river) && inWater(c.water, x, z, radius * 0.5)) return true;

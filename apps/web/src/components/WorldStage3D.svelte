@@ -41,13 +41,15 @@
   import { typingIn } from '../lib/keys';
   import { session } from '../lib/session.svelte';
   import { ui } from '../lib/ui.svelte';
-  import { findNearestActivityStation, type ActivityStation } from '../lib/world/activity-stations';
+  import type { ActivityStation } from '../lib/world/activity-stations';
   import { worldMultiplayer } from '../lib/world/multiplayer-client';
   import { WorldController, type WorldActorState, type WorldPosture } from '../lib/world/world-controller';
   import { buildArchitecturalRoom, type BuiltArchitecturalRoom } from '../lib/world/room-architect';
   import { applyWorldChibi } from '../lib/world/chibi';
   import { createWorldMaterials, type WorldLook, type WorldMaterials } from '../lib/world/prop-mesh';
   import { PinchTracker } from '../lib/world/pinch';
+  import { stationBlocked, type Interactable } from '../lib/world/interactables';
+  import { LooseThings3D } from '../lib/world/loose-things-3d';
   import { StreetScene } from '../lib/world/street-scene';
   import { StreetState } from '../lib/world/street.svelte';
   import WorldStreetHud from './world/WorldStreetHud.svelte';
@@ -119,7 +121,6 @@
   }
   let activePosture = $state<WorldPosture>('stand');
   let activeRoomId = $state('');
-  let nearestStation = $state<ActivityStation | null>(null);
   let hairStationModal = $state<'grooming' | 'clinic-hair' | null>(null);
   let statusNotice = $state<string | null>(null);
   let mpRevision = $state(0);
@@ -231,6 +232,7 @@
   let builtRoom: BuiltArchitecturalRoom | null = null;
   let ceilingLamp: THREE.PointLight | null = null;
   let streetScene: StreetScene | null = null;
+  const looseThings = new LooseThings3D();
   const MOONLIGHT = new THREE.Color('#7f97e6');
   let builtLook = '';
   let worldMats: WorldMaterials | null = null;
@@ -610,7 +612,25 @@
     });
   }
 
+  /** The same for the prompts, the E key and clicking. */
+  function use(thing: Interactable) {
+    if (street.use(thing)) return;
+    if (thing.blocked) statusNotice = thing.blocked;
+    else if (thing.station) interactWithStation(thing.station);
+    else if (thing.target) {
+      if (onInspectNpc) onInspectNpc(thing.target);
+      else ui.open('person', null, { id: thing.target });
+    }
+  }
+
+  function tryStation(st: ActivityStation) {
+    const blocked = session.game ? stationBlocked(session.game, st) : null;
+    if (blocked) statusNotice = blocked;
+    else interactWithStation(st);
+  }
+
   type PickedTarget =
+    | { kind: 'thing'; id: string; label: string; x: number; z: number; dist: number }
     | { kind: 'npc'; id: string; label: string; x: number; z: number; dist: number }
     | { kind: 'station'; id: string; label: string; x: number; z: number; dist: number; station: ActivityStation }
     | {
@@ -622,6 +642,7 @@
         dist: number;
         portalKind: 'travel' | 'door' | 'exit';
         targetRoomId?: string;
+        targetPlaceId?: string;
       };
 
   function pickWorldTarget(px: number, py: number, rect: DOMRect, activeCam: THREE.Camera): PickedTarget | null {
@@ -665,9 +686,17 @@
           dist: Math.hypot(px - sx, py - sy),
           portalKind: p.kind,
           targetRoomId: p.targetRoomId,
+          targetPlaceId: p.targetPlaceId,
         },
         34,
       );
+    }
+    for (const t of worldCtrl.getLooseThings()) {
+      proj.set(t.x, t.h / 2, t.z).project(activeCam);
+      if (proj.z < -1 || proj.z > 1) continue;
+      const sx = (proj.x * 0.5 + 0.5) * rect.width;
+      const sy = (-proj.y * 0.5 + 0.5) * rect.height;
+      consider({ kind: 'thing', id: `${t.kind}:${t.id}`, label: t.label, x: t.x, z: t.z, dist: Math.hypot(px - sx, py - sy) }, 40);
     }
     return best;
   }
@@ -680,7 +709,19 @@
     const activeCam = cameraMode === 'isometric-25d' ? orthoCam : perspCam;
     const picked = pickWorldTarget(clickX, clickY, rect, activeCam);
     const player = worldCtrl.getPlayer();
+    street.forget();
 
+    if (picked?.kind === 'thing') {
+      pendingStationId = null;
+      pendingPortalId = null;
+      const near = street.reach.find((i) => i.id === picked.id);
+      if (near) use(near);
+      else {
+        street.whenReached(picked.id, use);
+        worldCtrl.setWalkTarget(picked.x, picked.z);
+      }
+      return;
+    }
     if (picked?.kind === 'npc') {
       pendingStationId = null;
       pendingPortalId = null;
@@ -693,7 +734,7 @@
       pendingPortalId = null;
       if (Math.hypot(player.x - picked.x, player.z - picked.z) <= picked.station.radiusM + 0.35) {
         pendingStationId = null;
-        interactWithStation(picked.station);
+        tryStation(picked.station);
       } else {
         pendingStationId = picked.id;
         worldCtrl.setWalkTarget(picked.x, picked.z);
@@ -704,7 +745,7 @@
       pendingStationId = null;
       if (Math.hypot(player.x - picked.x, player.z - picked.z) <= 1.25) {
         pendingPortalId = null;
-        if (picked.portalKind === 'travel') void street.enter();
+        if (picked.portalKind === 'travel') void street.enter(picked.targetPlaceId);
         else street.usePortal({ kind: picked.portalKind, label: picked.label, targetRoomId: picked.targetRoomId });
       } else {
         pendingPortalId = picked.id;
@@ -741,6 +782,8 @@
 
   $effect(() => {
     if (modalOpen || hairStationModal || mp.pendingPrompt) clearHeldKeys();
+    // Menus offer what can be done from this spot.
+    if (modalOpen) street.record();
   });
 
   $effect(() => {
@@ -803,10 +846,9 @@
       statusNotice = 'Camera reset.';
     } else if (e.key === '+' || e.key === '=') zoomBy(1 / 1.15);
     else if (e.key === '-') zoomBy(1.15);
-    else if (k === 'e' && (nearestStation || street.door)) {
+    else if (k === 'e' && street.reach.length) {
       e.preventDefault();
-      if (street.door) void street.enter();
-      else if (nearestStation) interactWithStation(nearestStation);
+      use(street.reach[0]!);
     }
   }
 
@@ -994,14 +1036,13 @@
 
       const player = worldCtrl.getPlayer();
       activePosture = player.posture;
-      nearestStation = findNearestActivityStation(stations, player.x, player.z, 1.55);
 
       if (pendingStationId) {
         const st = stations.find((s) => s.id === pendingStationId);
         if (!st) pendingStationId = null;
         else if (Math.hypot(player.x - st.x, player.z - st.z) <= st.radiusM + 0.25) {
           pendingStationId = null;
-          interactWithStation(st);
+          tryStation(st);
         }
       }
       if (pendingPortalId && !portal) {
@@ -1009,7 +1050,7 @@
         if (!p) pendingPortalId = null;
         else if (Math.hypot(player.x - p.x, player.z - p.z) <= p.radiusM + 0.3) {
           pendingPortalId = null;
-          if (p.kind === 'travel') void street.enter();
+          if (p.kind === 'travel') void street.enter(p.targetPlaceId);
           else street.usePortal(p);
         }
       }
@@ -1128,6 +1169,8 @@
         : [];
       const secondary = [...worldCtrl.getNpcsInRoom(), ...hostCompanions, ...remotePeers];
       syncSecondaryActors(secondary, animDt, animElapsed);
+      if (worldMats && looseThings.update(worldCtrl.getLooseThings(), worldMats)) styleDirty = true;
+      if (looseThings.group.parent !== scene) scene.add(looseThings.group);
       if (streetScene) {
         if (streetScene.update(worldCtrl.getOpenWorld(), player.x, player.z)) styleDirty = true;
         streetScene.setRide(ride);
@@ -1225,6 +1268,8 @@
 
   onDestroy(() => {
     cancelAnimationFrame(rafId);
+    street.record();
+    looseThings.clear();
     freeWorldHydratedPolish(worldHydratedPolish);
     worldHydratedPolish = [];
     clearOverlay2DSurface(overlayCanvasEl);
@@ -1588,7 +1633,7 @@
       </div>
     {/if}
 
-    <WorldStreetHud {street} notice={statusNotice} station={nearestStation} onUse={interactWithStation} />
+    <WorldStreetHud {street} notice={statusNotice} onUse={use} />
 
     <ModHudOverlay surface="world" actorId={session.game?.player.id} age={session.game?.player.age ?? ADULT_AGE} />
 

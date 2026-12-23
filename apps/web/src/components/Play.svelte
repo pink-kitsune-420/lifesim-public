@@ -81,7 +81,13 @@
       if (modalOpen) return;
       session.stepWorldClock(dt);
     }, 200);
+    // Walking about isn't an action, so save where you got to when the page goes away.
+    const onHide = () => {
+      if (document.hidden) void session.save();
+    };
+    document.addEventListener('visibilitychange', onHide);
     return () => {
+      document.removeEventListener('visibilitychange', onHide);
       clearInterval(clockTimer);
       offHistory();
     };

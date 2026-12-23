@@ -17,7 +17,8 @@
   import { typingIn } from '../../lib/keys';
   import { session } from '../../lib/session.svelte';
   import { ui } from '../../lib/ui.svelte';
-  import { findNearestActivityStation, type ActivityStation } from '../../lib/world/activity-stations';
+  import type { ActivityStation } from '../../lib/world/activity-stations';
+  import { stationBlocked, type Interactable } from '../../lib/world/interactables';
   import { PinchTracker } from '../../lib/world/pinch';
   import { WorldController } from '../../lib/world/world-controller';
   import ModHudOverlay from '../ModHudOverlay.svelte';
@@ -25,6 +26,7 @@
   import { buildProp, DEFAULT_PROP_COLORS, turnParts } from '../../lib/world/prop-parts';
   import { WALL_HEIGHT, type PlacedProp } from '../../lib/world/scene-plan';
   import { StreetState } from '../../lib/world/street.svelte';
+  import { turnedParts, type LooseThing } from '../../lib/world/street-things';
   import type { WorldPortal } from '../../lib/world/world-interfaces';
   import WorldStreetHud from './WorldStreetHud.svelte';
   import {
@@ -95,7 +97,6 @@
     const g = session.game;
     return (g && g.world.places[g.player.location]?.name) || 'World';
   });
-  let nearestStation = $state<ActivityStation | null>(null);
   let selectedNpcId = $state<string | null>(null);
   let statusNotice = $state<string | null>(null);
   let lastTarget = $state<{ x: number; z: number } | null>(null);
@@ -109,6 +110,7 @@
   let builtZoneId = '';
   let stations: readonly ActivityStation[] = [];
   const street = new StreetState();
+  const nearestStation = $derived(street.station);
   interface BoxHit<T> {
     x: number;
     y: number;
@@ -119,6 +121,7 @@
   let actorHits: WorldActorHit2D[] = [];
   let stationHits: BoxHit<ActivityStation>[] = [];
   let portalHits: BoxHit<WorldPortal>[] = [];
+  let thingHits: BoxHit<LooseThing>[] = [];
   const boxAt = <T,>(hits: BoxHit<T>[], px: number, py: number) =>
     [...hits].reverse().find((h) => px >= h.x - 5 && px <= h.x + h.w + 5 && py >= h.y - 5 && py <= h.y + h.h + 5)?.target ?? null;
 
@@ -187,12 +190,33 @@
     return place ? roomsOfPlace(place) : [];
   });
 
+  function tryStation(st: ActivityStation) {
+    const blocked = session.game ? stationBlocked(session.game, st) : null;
+    if (blocked) statusNotice = blocked;
+    else useStation(st);
+  }
+
   function useStation(st: ActivityStation) {
     dispatchWorldStation(worldCtrl, st, {
       onNotice: (msg) => {
         statusNotice = msg;
       },
     });
+  }
+
+  /** The same for the prompts, the E key and clicking. */
+  function use(thing: Interactable) {
+    if (street.use(thing)) dirty = true;
+    else if (thing.blocked) statusNotice = thing.blocked;
+    else if (thing.station) useStation(thing.station);
+    else if (thing.target) inspect(thing.target);
+  }
+
+  function inspect(npcId: string) {
+    selectedNpcId = npcId;
+    if (onInspectNpc) onInspectNpc(npcId);
+    else ui.open('person', null, { id: npcId });
+    dirty = true;
   }
 
   $effect(() => {
@@ -209,10 +233,11 @@
     const overNpc = hitTestWorldActor2D(px, py, actorHits)?.kind === 'npc';
     const st = overNpc ? null : boxAt(stationHits, px, py);
     const portal = overNpc || st ? null : boxAt(portalHits, px, py);
+    const thing = overNpc || st || portal ? null : boxAt(thingHits, px, py);
     if (hoveredStationId !== (st?.id ?? null) || hoveredPortalId !== (portal?.id ?? null)) dirty = true;
     hoveredStationId = st?.id ?? null;
     hoveredPortalId = portal?.id ?? null;
-    hoveredAny = overNpc || !!st || !!portal;
+    hoveredAny = overNpc || !!st || !!portal || !!thing;
   }
 
   function walkTo(x: number, z: number) {
@@ -229,20 +254,18 @@
     const player = worldCtrl.getPlayer();
     pendingStationId = null;
     pendingPortalId = null;
+    street.forget();
 
     const hit = hitTestWorldActor2D(px, py, actorHits);
     if (hit && hit.kind === 'npc') {
-      selectedNpcId = hit.id;
       const npc = worldCtrl.getNpcsInRoom().find((n) => n.id === hit.id);
       if (npc) worldCtrl.setWalkTarget(npc.x, npc.z);
-      if (onInspectNpc) onInspectNpc(hit.id);
-      else ui.open('person', null, { id: hit.id });
-      dirty = true;
+      inspect(hit.id);
       return;
     }
     const st = boxAt(stationHits, px, py);
     if (st) {
-      if (Math.hypot(player.x - st.x, player.z - st.z) <= st.radiusM + 0.3) useStation(st);
+      if (Math.hypot(player.x - st.x, player.z - st.z) <= st.radiusM + 0.3) tryStation(st);
       else {
         pendingStationId = st.id;
         walkTo(st.x, st.z);
@@ -258,13 +281,24 @@
       }
       return;
     }
+    const thing = boxAt(thingHits, px, py);
+    if (thing) {
+      const id = `${thing.kind}:${thing.id}`;
+      const near = street.reach.find((i) => i.id === id);
+      if (near) use(near);
+      else {
+        street.whenReached(id, use);
+        walkTo(thing.x, thing.z);
+      }
+      return;
+    }
     const m = unproject(proj, px, py);
     const { bounds } = worldCtrl.getZone();
     walkTo(Math.max(bounds.minX, Math.min(bounds.maxX, m.x)), Math.max(bounds.minZ, Math.min(bounds.maxZ, m.z)));
   }
 
   function usePortal(portal: WorldPortal) {
-    if (portal.kind === 'travel') void street.enter();
+    if (portal.kind === 'travel') void street.enter(portal.targetPlaceId);
     else street.usePortal(portal);
     dirty = true;
   }
@@ -280,7 +314,10 @@
   }
 
   $effect(() => {
-    if (modalOpen) clearHeldKeys();
+    if (!modalOpen) return;
+    clearHeldKeys();
+    // Menus offer what can be done from this spot.
+    street.record();
   });
 
   $effect(() => {
@@ -299,10 +336,9 @@
     else if (k === 'a' || e.key === 'ArrowLeft') keysHeld.left = true;
     else if (k === 'd' || e.key === 'ArrowRight') keysHeld.right = true;
     else if (e.key === 'Shift') keysHeld.sprint = true;
-    else if (k === 'e' && (nearestStation || street.door)) {
+    else if (k === 'e' && street.reach.length) {
       e.preventDefault();
-      if (street.door) void street.enter();
-      else if (nearestStation) useStation(nearestStation);
+      use(street.reach[0]!);
     } else if (e.key === '+' || e.key === '=') setZoom(zoom * 1.15);
     else if (e.key === '-') setZoom(zoom / 1.15);
   }
@@ -401,13 +437,12 @@
       if (lastTarget && Math.hypot(player.x - lastTarget.x, player.z - lastTarget.z) < 0.25) {
         lastTarget = null;
       }
-      nearestStation = findNearestActivityStation(stations, player.x, player.z, 1.55);
       if (pendingStationId) {
         const st = stations.find((s) => s.id === pendingStationId);
         if (!st) pendingStationId = null;
         else if (Math.hypot(player.x - st.x, player.z - st.z) <= st.radiusM + 0.25) {
           pendingStationId = null;
-          useStation(st);
+          tryStation(st);
         }
       }
       if (pendingPortalId && !stepRes.portalTriggered) {
@@ -566,6 +601,16 @@
       }
       stationHits = nextStationHits;
 
+      // What was left lying or standing around.
+      thingHits = worldCtrl.getLooseThings().flatMap((t) => {
+        const parts = turnedParts(t);
+        const across = Math.round(t.yawRad / (Math.PI / 2)) % 2 !== 0;
+        const box = propScreenBox({ x: t.x, y: 0, z: t.z, w: across ? t.d : t.w, d: across ? t.w : t.d, h: t.h }, proj);
+        if (box.x > cw || box.x + box.w < 0 || box.y > ch || box.y + box.h < 0) return [];
+        layers.push({ z: t.z + 0.01, draw: () => paintParts(ctx, parts, t.x, 0, t.z, proj, look) });
+        return [{ ...box, target: t }];
+      });
+
       // Ways out
       const labels: { text: string; x: number; y: number; accent: boolean }[] = [];
       for (const portal of zone.portals) {
@@ -587,7 +632,7 @@
           target: portal,
         });
         const named = portal.kind === 'exit' ? 'Go outside' : portal.label.replace(/^To /, '');
-        if (street.door?.placeId !== portal.targetPlaceId || portal.kind !== 'travel')
+        if (street.door?.target !== portal.targetPlaceId || portal.kind !== 'travel')
           labels.push({ text: named, x, y: portal.kind === 'travel' ? y + deep + 10 : y, accent: hot });
       }
       portalHits = nextPortalHits;
@@ -720,6 +765,7 @@
 
   onDestroy(() => {
     cancelAnimationFrame(rafId);
+    street.record();
   });
 </script>
 
@@ -803,7 +849,7 @@
     </div>
   </div>
 
-  <WorldStreetHud {street} notice={statusNotice} station={nearestStation} onUse={useStation} />
+  <WorldStreetHud {street} notice={statusNotice} onUse={use} />
 
   <div
     class="joystick"

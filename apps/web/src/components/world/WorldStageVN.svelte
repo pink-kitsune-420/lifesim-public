@@ -15,9 +15,12 @@
   import { resolveRenderStyleFromRender } from '../../lib/rig3d/render-styles';
   import { session } from '../../lib/session.svelte';
   import { ui } from '../../lib/ui.svelte';
+  import type { Interactable } from '../../lib/world/interactables';
+  import { StreetState } from '../../lib/world/street.svelte';
   import { WorldController } from '../../lib/world/world-controller';
   import ModHudOverlay from '../ModHudOverlay.svelte';
   import { applyWorldStyleFinish2D, paintVnBackdrop } from './world-backdrop-2d';
+  import { dispatchWorldStation } from './world-station-dispatch';
   import {
     projectWorldStageSnapshot,
     readSavedDressState,
@@ -88,6 +91,29 @@
   let rafId = 0;
   let dirty = true;
   let lastSig = '';
+  /** What's around, offered as choices: here you pick instead of walking up to things. */
+  const street = new StreetState(true);
+  const around = $derived(street.reach.filter((i) => i.kind !== 'person' && i.kind !== 'seat').slice(0, 10));
+  let notice = $state<string | null>(null);
+  $effect(() => {
+    if (!street.notice) return;
+    notice = street.notice;
+    street.notice = null;
+  });
+  $effect(() => {
+    if (!notice) return;
+    const t = setTimeout(() => (notice = null), 4000);
+    return () => clearTimeout(t);
+  });
+  $effect(() => {
+    if (modalOpen) street.record();
+  });
+  function use(thing: Interactable) {
+    // Rooms are chosen, but on the street you walk over first, and that takes effort.
+    if (thing.kind !== 'way') worldCtrl?.goTo(thing.x, thing.z);
+    if (!street.use(thing) && thing.station) dispatchWorldStation(worldCtrl, thing.station, { onNotice: (msg) => (notice = msg) });
+    dirty = true;
+  }
   let bgImg: HTMLImageElement | null = null;
   let loadedBgUrl = '';
 
@@ -177,6 +203,7 @@
       if (!worldCtrl) return;
       worldCtrl.setWearMode(activeWear);
       worldCtrl.syncFromGame(false);
+      street.update(worldCtrl);
       const zone = worldCtrl.getZone();
       if (zone.zoneId !== builtZoneId) {
         builtZoneId = zone.zoneId;
@@ -240,7 +267,7 @@
       } else {
         const { lineArtAmount, inkColor } = activeRenderStyle.lineArt;
         const look = { ink: lineArtAmount > 0.1 ? inkColor : null, daylight: snap.daylight01 };
-        paintVnBackdrop(ctx, zone, worldCtrl.getOpenWorld(), worldCtrl.getPlayer(), look, snap.sky, cw, ch);
+        paintVnBackdrop(ctx, zone, worldCtrl.getOpenWorld(), worldCtrl.getPlayer(), look, snap.sky, cw, ch, worldCtrl.getLooseThings());
       }
 
       // Draw crisp bust / upper-body live 2D rigged portraits: player on left, focused NPC on right
@@ -299,6 +326,7 @@
 
   onDestroy(() => {
     cancelAnimationFrame(rafId);
+    street.record();
   });
 </script>
 
@@ -377,6 +405,22 @@
         {/each}
       </div>
     {/if}
+    {#if around.length > 0 && !showHistory}
+      <div class="vn-around" role="group" aria-label="Around you">
+        {#each around as thing (thing.id)}
+          <button
+            type="button"
+            class="cast-chip"
+            disabled={!!thing.blocked || street.busy}
+            title={thing.blocked ?? thing.detail}
+            onclick={() => use(thing)}
+          >
+            {thing.kind === 'way' ? thing.label : `${thing.verb}: ${thing.label}`}
+          </button>
+        {/each}
+      </div>
+    {/if}
+    {#if notice}<p class="vn-notice" role="status">{notice}</p>{/if}
     <div class="vn-dialogue-head">
       <span class="vn-speaker" data-testid="vn-speaker">{activeSpeakerName}</span>
       <div class="vn-actions">
@@ -505,6 +549,20 @@
     color: var(--ink-on-accent);
     border-color: transparent;
     font-weight: 700;
+  }
+  .vn-around {
+    display: flex;
+    gap: 0.25rem;
+    overflow-x: auto;
+    scrollbar-width: none;
+  }
+  .vn-around button {
+    flex: none;
+  }
+  .vn-notice {
+    margin: 0;
+    color: var(--sodium);
+    font-size: 0.8rem;
   }
   .vn-cast-bar {
     display: flex;

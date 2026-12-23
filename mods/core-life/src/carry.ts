@@ -1,6 +1,7 @@
 // Physical item sizes, garment pockets, carry bags, modular Home Storage (Closet/Pantry/Stash),
 // Vehicle Trunks/Baskets, and carry-load fatigue calculations. Setting-free and 100% event-sourced.
 
+import { pilesHere } from './street';
 import type { Content, Character, EquipmentDef, Game, GarmentDef, Id, ItemDef, ItemSize } from '@lifesim/engine';
 import { bodyConditioningPerks } from './body-conditioning';
 import { isPerishableItem } from './food-health';
@@ -483,6 +484,9 @@ export function transferStorageItem(game: Game, who: Id, rawFrom: string, rawTo:
       if (!veh) return 'Vehicle not found.';
       if (!veh.here) return `Your ${veh.label.toLowerCase()} is parked somewhere else.`;
       return undefined;
+    }
+    if (cid.startsWith('ground:')) {
+      return pilesHere(game).some((p) => `ground:${p.id}` === cid) ? undefined : 'That is somewhere else.';
     }
     return 'Unknown storage container.';
   };

@@ -1,6 +1,7 @@
 import { actionView } from './shortcuts';
 import { observer } from './observer.svelte';
 import { extensionMod, readExtension, type Extension } from '@lifesim/bundled';
+import { recordWorldPosition } from './world/world-controller';
 import {
   BUNDLED_MODS,
   DEFAULT_MODS,
@@ -782,6 +783,8 @@ class Session extends SessionSaves {
       await b;
       if (b === this.background) break;
     }
+    // What you can do depends on where you're standing.
+    if (this.game) recordWorldPosition(this.game);
     return this.run(key, input, invited);
   }
 

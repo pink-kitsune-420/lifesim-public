@@ -43,6 +43,7 @@ export class StreetScene {
   private readonly chunks = new Map<string, BuiltChunk>();
   private rideMesh: THREE.Group | null = null;
   private rideMode = '';
+  private version = 0;
   private hidden: THREE.Object3D[] = [];
 
   /** The materials are shared with the rooms; whoever made them disposes them. */
@@ -53,6 +54,12 @@ export class StreetScene {
   /** Bring the streets around a point up to date. Returns true when something was added or removed. */
   update(world: OpenWorld, x: number, z: number): boolean {
     let changed = false;
+    if (world.version !== this.version) {
+      // The town itself changed: a venue opened, or a different life.
+      this.version = world.version;
+      for (const b of this.chunks.values()) this.drop(b);
+      this.chunks.clear();
+    }
     const near = world.near(x, z, DRAW_RANGE_M);
     for (const c of near) {
       if (this.chunks.has(c.key)) continue;

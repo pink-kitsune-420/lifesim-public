@@ -2,10 +2,12 @@ import { applyPixelArtPass, pixelArtTargetHeight } from '../../lib/rig2d/pixel-a
 import type { RenderStyleOverlayPass } from '../../lib/rig3d/render-styles';
 import type { OpenWorld } from '../../lib/world/open-world';
 import { WALL_HEIGHT } from '../../lib/world/scene-plan';
+import { turnedParts, type LooseThing } from '../../lib/world/street-things';
 import type { InteriorZone } from '../../lib/world/world-controller';
 import {
   paintNight,
   paintOutdoorObject,
+  paintParts,
   paintProp,
   px,
   py,
@@ -25,6 +27,7 @@ export function paintVnBackdrop(
   sky: { top: string; horizon: string },
   width: number,
   height: number,
+  things: readonly LooseThing[] = [],
 ): void {
   const lamps: { x: number; y: number; r: number }[] = [];
   if (zone.plan) {
@@ -37,15 +40,23 @@ export function paintVnBackdrop(
       paintProp(ctx, p, proj, look);
       if (p.kind === 'floor-lamp' || p.kind === 'pendant') lamps.push({ x: px(proj, p.x), y: py(proj, p.y + p.h * 0.85, p.z), r: 2.4 * s });
     }
+    // The front of the room is behind the speakers, so what lies there is shown along the back.
+    for (const t of things) paintParts(ctx, turnedParts(t), t.x, 0, Math.min(t.z, minZ + 1.6), proj, look);
   } else {
     const s = height / 6.4;
     const proj: Projection2D = { s, kz: 0.3, ky: 1, ox: width / 2 - at.x * s, oy: height * 0.8 - at.z * s * 0.3 };
     const objects = paintStreetGround(ctx, open.near(at.x, at.z, width / s / 2 + 14), at, proj, look, sky, width, height);
-    for (const o of objects) {
-      if (o.z >= at.z) continue;
-      paintOutdoorObject(ctx, o, proj, look, null);
-      if (o.kind === 'street-lamp') lamps.push({ x: px(proj, o.x), y: py(proj, o.h * 0.9, o.z), r: 3.2 * s });
-    }
+    const standing = [
+      ...objects.map((o) => ({
+        z: o.z,
+        draw: () => {
+          paintOutdoorObject(ctx, o, proj, look, null);
+          if (o.kind === 'street-lamp') lamps.push({ x: px(proj, o.x), y: py(proj, o.h * 0.9, o.z), r: 3.2 * s });
+        },
+      })),
+      ...things.map((t) => ({ z: t.z, draw: () => paintParts(ctx, turnedParts(t), t.x, 0, t.z, proj, look) })),
+    ];
+    for (const o of standing.filter((q) => q.z < at.z).sort((a, b) => a.z - b.z)) o.draw();
   }
   paintNight(ctx, width, height, look.daylight, zone.plan ? 0.2 : 0.55, lamps);
 }

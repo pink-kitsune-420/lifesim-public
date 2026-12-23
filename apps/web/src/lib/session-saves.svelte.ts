@@ -2,6 +2,7 @@ import { observer } from './observer.svelte';
 import { dayOf, type Game, type SaveFile } from '@lifesim/engine';
 import { MAX_PINS, readPins, readSeen, writePins, writeSeen } from './pins';
 import { NotPairedError } from './remote';
+import { recordWorldPosition } from './world/world-controller';
 import { newSlotId, SaveStore, TakenOverError, type KV, type SlotMeta } from './saves';
 
 const HOLDER_CHECK_MS = 4000;
@@ -130,6 +131,7 @@ export abstract class SessionSaves {
     const name = this.slotName;
     const record = observer.timing(g);
     const started = record ? performance.now() : 0;
+    recordWorldPosition(g);
     // Fold old bookkeeping events into a checkpoint now and then (a no-op most of the time).
     g.compact();
     const job = this.writing.then(async () => {
@@ -213,6 +215,7 @@ export abstract class SessionSaves {
 
   exportSave() {
     if (!this.game) return;
+    recordWorldPosition(this.game);
     const blob = new Blob([JSON.stringify(this.game.save())], { type: 'application/json' });
     const a = document.createElement('a');
     a.href = URL.createObjectURL(blob);

@@ -5,10 +5,18 @@ import {
   enterSpot,
   floorplanOfPlace,
   npcLocationOf,
+  parkVehicle,
+  pinTownPlan,
   roomFurniture,
   roomsOfPlace,
+  setWorldPosition,
+  settleStreet,
   spotsOfRoom,
+  vehiclesOf,
+  worldPositionOf,
   type FloorplanRoom,
+  type StreetLeg,
+  type WorldPosition,
 } from '@lifesim/bundled';
 import type { Game, Place, RoomDef, RoomSpotDef } from '@lifesim/engine';
 import { garmentSpace, roomDimensions, type GarmentSpace } from '../garment-space';
@@ -17,7 +25,8 @@ import { buildRoomActivityStations, type ActivityStation } from './activity-stat
 import { OpenWorld, type OutdoorDoor } from './open-world';
 import { hashText } from './prop-parts';
 import { buildScenePlan, type ScenePlan } from './scene-plan';
-import { stepRide, type RideSpec, type RideState } from './vehicles';
+import { parkedVehicles, rideSpecOf, thingsOnGround, type LooseThing } from './street-things';
+import { RIDES, stepRide, type RideSpec, type RideState } from './vehicles';
 import type { WorldAABB, WorldPortal, ZoneProvider } from './world-interfaces';
 
 export type WorldPosture = 'stand' | 'sit' | 'lie' | 'kneel';
@@ -69,13 +78,116 @@ interface OutsideState {
   z: number;
   yawRad: number;
   ride: { spec: RideSpec; state: RideState } | null;
+  /** Where a vehicle was just left, until that is saved. */
+  left: { x: number; z: number; yaw: number } | null;
+  /** The last spot indoors, so changing the view doesn't move you. */
+  inside: { zoneId: string; spotId?: string; x: number; z: number; yawRad: number } | null;
+  /** Movement since it was last saved. */
+  legs: Record<string, StreetLeg>;
+  owed: number;
 }
 const outsideOf = new WeakMap<Game, OutsideState>();
 
 /** Street position for the map and other read-only observers. */
 export function streetPosition(game: Game): { x: number; z: number; yawRad: number; riding: string | null } | null {
-  const o = outsideOf.get(game);
-  return o?.active && o.placeId === game.player.location ? { x: o.x, z: o.z, yawRad: o.yawRad, riding: o.ride?.spec.label ?? null } : null;
+  const o = openOutside(game);
+  return o.active && o.placeId === game.player.location ? { x: o.x, z: o.z, yawRad: o.yawRad, riding: o.ride?.spec.label ?? null } : null;
+}
+
+/** Pick up the saved spot, the first time anything asks where this life is standing. */
+function openOutside(game: Game): OutsideState {
+  const known = outsideOf.get(game);
+  if (known) return known;
+  const out: OutsideState = {
+    open: new OpenWorld(game.world),
+    active: false,
+    placeId: '',
+    x: 0,
+    z: 0,
+    yawRad: 0,
+    ride: null,
+    left: null,
+    inside: null,
+    legs: {},
+    owed: 0,
+  };
+  outsideOf.set(game, out);
+  const saved = worldPositionOf(game.world);
+  if (!saved) return out;
+  out.placeId = saved.place;
+  if (saved.room !== null) {
+    out.inside = { zoneId: `${saved.place}:${saved.room}`, x: saved.x, z: saved.z, yawRad: saved.yaw };
+    return out;
+  }
+  const mine = vehiclesOf(game, game.player.id).find((v) => v.riding);
+  const spec = saved.ride ? ((mine && rideSpecOf(game, mine)) ?? RIDES[saved.ride] ?? null) : null;
+  // If something stands there now, step aside.
+  const at = out.open.nearestFree(saved.x, saved.z, spec ? spec.radius : 0.34);
+  Object.assign(out, { active: true, ...at, yawRad: saved.yaw });
+  if (spec) out.ride = { spec, state: { ...at, yawRad: saved.yaw, speed: 0 } };
+  return out;
+}
+
+const round = (n: number) => Math.round(n * 100) / 100;
+
+/**
+ * Write where the player is into the game, so saves, other views and the game's own rules see it. Also parks a
+ * vehicle that was got off, and charges a finished journey. Does nothing when nothing changed.
+ */
+export function recordWorldPosition(game: Game): void {
+  const out = outsideOf.get(game);
+  pinTownPlan(game);
+  // Never seen in a view, or the game moved the player and no view has caught up: nothing known to write.
+  if (!out || out.placeId !== game.player.location) return;
+  const was = worldPositionOf(game.world);
+  let next: WorldPosition;
+  if (out.active) {
+    const legs = { ...was?.legs };
+    for (const [mode, leg] of Object.entries(out.legs)) {
+      const sum = { min: (legs[mode]?.min ?? 0) + leg.min, m: (legs[mode]?.m ?? 0) + leg.m };
+      legs[mode] = { min: round(sum.min), m: round(sum.m) };
+    }
+    const owed = round((was?.owed ?? 0) + out.owed);
+    next = {
+      place: out.placeId,
+      room: null,
+      x: round(out.x),
+      z: round(out.z),
+      yaw: round(out.yawRad),
+      ...(out.ride ? { ride: out.ride.spec.mode } : {}),
+      ...(Object.keys(legs).length ? { legs } : {}),
+      ...(owed ? { owed } : {}),
+    };
+  } else {
+    if (!out.inside) return;
+    const room = out.inside.zoneId.slice(out.placeId.length + 1);
+    const legs = { ...was?.legs };
+    for (const [mode, leg] of Object.entries(out.legs))
+      legs[mode] = { min: round((legs[mode]?.min ?? 0) + leg.min), m: round((legs[mode]?.m ?? 0) + leg.m) };
+    const owed = round((was?.owed ?? 0) + out.owed);
+    next = {
+      place: out.placeId,
+      room,
+      x: round(out.inside.x),
+      z: round(out.inside.z),
+      yaw: round(out.inside.yawRad),
+      ...(Object.keys(legs).length ? { legs } : {}),
+      ...(owed ? { owed } : {}),
+    };
+  }
+  out.legs = {};
+  out.owed = 0;
+  const same = was && was.room === next.room && was.ride === next.ride && Math.hypot(was.x - next.x, was.z - next.z) < 0.5;
+  if (!same || JSON.stringify(was.legs) !== JSON.stringify(next.legs)) setWorldPosition(game, next);
+  if (next.ride) return;
+  if (vehiclesOf(game, game.player.id).some((v) => v.riding)) {
+    const spot = out.left ?? { x: round(out.x), z: round(out.z), yaw: round(out.yawRad) };
+    // It counts as parked at whatever it stands in front of.
+    parkVehicle(game, game.player.id, spot, out.open.doorsNear(spot.x, spot.z, 60)[0]?.placeId);
+  }
+  out.left = null;
+  // Back indoors, or off the ride: that journey is over.
+  if (next.room !== null || Object.keys(next.legs ?? {}).some((m) => m !== 'walk')) settleStreet(game);
 }
 
 export function stepShortestAngleYaw(currentYaw: number, targetYaw: number, maxDeltaRad: number): { yawRad: number; deltaRad: number } {
@@ -258,6 +370,9 @@ export class WorldController {
   private portalCooldownSec = 0;
   private zoneKey = '';
   private readonly outside: OutsideState;
+  /** Game minutes per second of movement, and whether the game's own clock is counting them. */
+  private clock = { minutesPerSecond: 0.2, running: true };
+  private loose: { key: unknown[]; list: LooseThing[] } | null = null;
 
   constructor(game: Game, initialWearMode = 'clothed') {
     this.game = game;
@@ -275,9 +390,63 @@ export class WorldController {
       wearMode: initialWearMode,
       pronouns: game.player.pronouns,
     };
-    this.outside = outsideOf.get(game) ?? { open: new OpenWorld(game.world), active: false, placeId: '', x: 0, z: 0, yawRad: 0, ride: null };
-    outsideOf.set(game, this.outside);
+    this.outside = openOutside(game);
+    const { inside } = this.outside;
     this.syncFromGame(true);
+    // Carry on from the same spot, unless something in the game has put the player elsewhere since.
+    if (inside && !this.outside.active && inside.zoneId === this.zone.zoneId && (inside.spotId ?? this.player.spotId) === this.player.spotId) {
+      const at = this.zone.clampPosition(inside.x, inside.z);
+      if (Math.hypot(at.x - this.player.x, at.z - this.player.z) > 0.6) this.player.posture = 'stand';
+      Object.assign(this.player, at, { yawRad: inside.yawRad });
+      this.noteInside();
+    }
+  }
+
+  private noteInside(): void {
+    const { x, z, yawRad, spotId } = this.player;
+    this.outside.inside = { zoneId: this.zone.zoneId, spotId, x, z, yawRad };
+  }
+
+  setClock(minutesPerSecond: number, running: boolean): void {
+    this.clock = { minutesPerSecond: minutesPerSecond > 0 ? minutesPerSecond : 0.2, running: running && minutesPerSecond > 0 };
+  }
+
+  /** Remember effort and distance for the game to charge. */
+  private travelled(mode: string, seconds: number, metres: number): void {
+    const min = seconds * this.clock.minutesPerSecond;
+    const leg = (this.outside.legs[mode] ??= { min: 0, m: 0 });
+    leg.min += min;
+    leg.m += metres;
+    if (!this.clock.running) this.outside.owed += min;
+  }
+
+  /** The journey so far by one mode, saved and unsaved. */
+  legSoFar(mode: string): StreetLeg {
+    const saved = worldPositionOf(this.game.world)?.legs?.[mode];
+    const now = this.outside.legs[mode];
+    return { min: (saved?.min ?? 0) + (now?.min ?? 0), m: (saved?.m ?? 0) + (now?.m ?? 0) };
+  }
+
+  /** Parked vehicles and dropped things around the player. */
+  getLooseThings(): readonly LooseThing[] {
+    const { flags } = this.game.world;
+    const mine = this.outside.active ? vehiclesOf(this.game, this.game.player.id) : null;
+    const key = [this.zone.zoneId, flags.groundItems, flags.containers, mine, this.outside.open.version];
+    if (!this.loose || key.some((k, i) => k !== this.loose!.key[i])) {
+      const { open } = this.outside;
+      open.parked = [];
+      const vehicles = mine ? parkedVehicles(this.game, open) : [];
+      this.loose = { key, list: [...vehicles, ...thingsOnGround(this.game, open, this.zone)] };
+      // Cars are in the way; bikes lean against something.
+      open.parked = vehicles
+        .filter((v) => v.w > 1)
+        .map((v) => {
+          const along = Math.abs(Math.sin(v.yawRad)) > 0.7;
+          const [w, d] = along ? [v.d, v.w] : [v.w, v.d];
+          return { minX: v.x - w / 2, maxX: v.x + w / 2, minZ: v.z - d / 2, maxZ: v.z + d / 2, heightM: v.h };
+        });
+    }
+    return this.loose.list;
   }
 
   get isOutside(): boolean {
@@ -299,8 +468,35 @@ export class WorldController {
     return (
       this.outside.open
         .doorsNear(this.player.x, this.player.z, 12)
-        .find((d) => Math.hypot(d.x - this.player.x, d.z - this.player.z) <= (d.openAir ? 7 : reach)) ?? null
+        .find((d) => !d.openAir && Math.hypot(d.x - this.player.x, d.z - this.player.z) <= reach) ?? null
     );
+  }
+
+  /** The open-air venue whose ground the player is standing on. */
+  getOpenAirHere(): OutdoorDoor | null {
+    if (!this.outside.active) return null;
+    const { x, z } = this.player;
+    const on = (a: OutdoorDoor['area']) => !!a && x > a.minX && x < a.maxX && z > a.minZ && z < a.maxZ;
+    return this.outside.open.doorsNear(x, z, 30).find((d) => on(d.area)) ?? null;
+  }
+
+  /** Go straight to a spot, for views where you choose instead of walking. The way there still counts. */
+  goTo(x: number, z: number): void {
+    const at = this.outside.active ? this.outside.open.nearestFree(x, z, 0.34) : this.zone.clampPosition(x, z);
+    if (this.outside.active) {
+      const m = Math.hypot(at.x - this.player.x, at.z - this.player.z);
+      this.travelled('walk', m / 2.4, m);
+      Object.assign(this.outside, at);
+    }
+    this.walkWaypoints = [];
+    Object.assign(this.player, at);
+    if (!this.outside.active) this.noteInside();
+  }
+
+  /** Sit on a bench or anything else out here. */
+  sitAt(x: number, z: number): void {
+    this.walkWaypoints = [];
+    Object.assign(this.player, { x, z, yawRad: 0, vx: 0, vz: 0, posture: 'sit' as const, locomotion: 'idle' as const });
   }
 
   /** Go out of the front door onto the street. False when the place isn't on the map. */
@@ -322,13 +518,24 @@ export class WorldController {
     this.outside.ride = null;
     this.portalCooldownSec = 1;
     this.syncFromGame(true);
+    // Just inside the door you came through.
+    const door = this.zone.portals.find((p) => p.kind === 'exit');
+    if (door) {
+      const pull = 1.15 / Math.max(1.15, Math.hypot(door.x, door.z));
+      Object.assign(this.player, this.zone.clampPosition(door.x * (1 - pull), door.z * (1 - pull)), { posture: 'stand' as const });
+      this.noteInside();
+    }
     return true;
   }
 
-  mount(spec: RideSpec): boolean {
+  /** Get on. `from` is where the vehicle stands; without it, it's one you had with you. */
+  mount(spec: RideSpec, from?: { x: number; z: number; yawRad: number }): boolean {
     if (!this.outside.active) return false;
-    const at = this.outside.open.nearestFree(this.player.x, this.player.z, spec.radius + 0.1);
-    this.outside.ride = { spec, state: { x: at.x, z: at.z, yawRad: this.player.yawRad, speed: 0 } };
+    // It isn't in its own way.
+    if (from) this.outside.open.parked = [];
+    const start = from ?? this.player;
+    const at = this.outside.open.nearestFree(start.x, start.z, spec.radius + 0.1);
+    this.outside.ride = { spec, state: { x: at.x, z: at.z, yawRad: start.yawRad, speed: 0 } };
     this.walkWaypoints = [];
     this.player.posture = 'stand';
     Object.assign(this.player, at);
@@ -339,6 +546,7 @@ export class WorldController {
     const ride = this.outside.ride;
     if (!ride) return;
     this.outside.ride = null;
+    this.outside.left = { x: round(ride.state.x), z: round(ride.state.z), yaw: round(ride.state.yawRad) };
     // Step off to the side
     const at = this.outside.open.nearestFree(
       this.player.x + Math.cos(ride.state.yawRad) * 1.3,
@@ -402,8 +610,10 @@ export class WorldController {
       const door = room ? null : out.open.doorOf(place.id);
       const nearDoor = door && out.active && Math.hypot(door.x - out.x, door.z - out.z) < 20;
       const at = door ? (nearDoor ? { x: out.x, z: out.z } : out.open.nearestFree(door.x, door.z, 0.4)) : { x: 0, z: 0 };
-      Object.assign(out, { placeId: place.id, active: !room, x: at.x, z: at.z });
-      if (!nearDoor) out.ride = null;
+      // Walked into a park: carry on from the same step.
+      const walkedIn = !room && worldPositionOf(this.game.world)?.room === null && out.active;
+      Object.assign(out, { placeId: place.id, active: !room, inside: null }, walkedIn ? {} : { x: at.x, z: at.z, legs: {}, owed: 0 });
+      out.ride = null;
       snapPlayerToSpot = true;
     }
     if (!room || out.active) {
@@ -435,6 +645,7 @@ export class WorldController {
       this.player.spotId = spotEntry?.spot.id;
       this.player.posture = postureFromSpot(spotEntry?.spot);
       this.player.locomotion = 'idle';
+      this.noteInside();
     }
 
     this.npcs.clear();
@@ -466,6 +677,10 @@ export class WorldController {
   /** The street around the player, shaped like a room so every stage can use it the same way. */
   private syncOutside(place: Place, snap: boolean): void {
     const out = this.outside;
+    if (out.open.refresh()) {
+      this.loose = null;
+      if (out.open.blocked(this.player.x, this.player.z, 0.3)) snap = true;
+    }
     this.zoneKey = '';
     if (snap || this.zone?.kind !== 'exterior') {
       this.walkWaypoints = [];
@@ -695,7 +910,10 @@ export class WorldController {
       this.player.locomotion = desiredSprint || actualSpeed > 2.25 ? 'run' : 'walk';
     }
 
-    if (street) Object.assign(this.outside, { x: this.player.x, z: this.player.z, yawRad: this.player.yawRad });
+    if (street) {
+      Object.assign(this.outside, { x: this.player.x, z: this.player.z, yawRad: this.player.yawRad });
+      if (moved) this.travelled('walk', dt, distMoved);
+    } else if (moved) this.noteInside();
 
     // Street doors wait for the player to choose to go in; indoors, walking into a doorway uses it.
     let portalTriggered: WorldPortal | null = null;
@@ -742,6 +960,8 @@ export class WorldController {
       angularVelRadPerSec: 0,
     });
     Object.assign(this.outside, { x: next.x, z: next.z, yawRad: next.yawRad });
+    // Rentals charge for standing still as well.
+    this.travelled(ride.spec.mode, dt, dist);
     return { moved: dist > 1e-4 || next.yawRad !== from.yawRad, portalTriggered: null };
   }
 }

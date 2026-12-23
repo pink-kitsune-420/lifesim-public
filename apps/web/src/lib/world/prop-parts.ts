@@ -59,6 +59,7 @@ export type PropKind =
   | 'cabinet'
   | 'washer'
   | 'crates'
+  | 'parcel'
   | 'floor-lamp'
   | 'nightstand'
   | 'wardrobe'
@@ -519,6 +520,12 @@ export function buildProp(kind: PropKind, w: number, d: number, colors: PropColo
       }
       return parts;
     }
+    case 'parcel':
+      return [
+        box(0, 0, 0, w * 0.8, 0.3, d * 0.8, '#c8a06b'),
+        box(0, 0.3, 0, w * 0.86, 0.05, d * 0.86, '#b98a55'),
+        box(0, 0.12, d * 0.4 + 0.005, w * 0.2, 0.14, 0.01, '#f2e6cc'),
+      ];
     case 'crates':
       return [
         box(-w * 0.22, 0, 0, w * 0.48, 0.5, d * 0.9, '#b98a55'),

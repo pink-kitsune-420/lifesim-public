@@ -2,8 +2,9 @@
 // Curated cities & towns occupy contiguous chunks around `(0, 0)`, while panning outward
 // seamlessly generates & caches deterministic highway, countryside, river, and coastal frontier chunks.
 
-import type { Place, World } from '@lifesim/engine';
+import type { Game, Place, World } from '@lifesim/engine';
 import { hash32 } from '@lifesim/images';
+import { savedTownPlan, type SavedPlot, type SavedTownPlan } from '@lifesim/mod-core-life';
 
 export const WORLD_CHUNK_SIZE = 512;
 const CHUNK_STORAGE_PREFIX = 'lifesim.mapchunks.v1.';
@@ -131,8 +132,16 @@ function mapDistrictChunks(world: World): Map<string, { districtId: string; cx: 
   const used = new Set<string>();
   const raw = Object.values(world.districts);
 
-  // First honor canonical city/town coordinates
+  // Where this life already has them comes first, then the canonical city/town coordinates
+  const saved = savedTownPlan(world).districts;
   for (const d of raw) {
+    const at = saved[d.id];
+    if (!at || used.has(`${at.cx}:${at.cy}`)) continue;
+    used.add(`${at.cx}:${at.cy}`);
+    out.set(d.id, { districtId: d.id, ...at });
+  }
+  for (const d of raw) {
+    if (out.has(d.id)) continue;
     const known = KNOWN_CITY_CHUNKS[d.id];
     if (known) {
       const coord = `${known.cx}:${known.cy}`;
@@ -199,7 +208,12 @@ const overlaps = (a: { x: number; y: number; w: number; h: number }, b: { x: num
   Math.abs(a.x - b.x) < (a.w + b.w) / 2 + gap && Math.abs(a.y - b.y) < (a.h + b.h) / 2 + gap;
 
 /** Put every venue in a city block with its front door on a street, then fill the gaps with ordinary buildings. */
-function layOutDistrict(places: readonly Place[], districtId: string, seed: number): { plots: ChunkBuildingPlot[]; infill: ChunkInfillBuilding[] } {
+function layOutDistrict(
+  places: readonly Place[],
+  districtId: string,
+  seed: number,
+  saved: Readonly<Record<string, SavedPlot>> = {},
+): { plots: ChunkBuildingPlot[]; infill: ChunkInfillBuilding[] } {
   const rnd = prng(seed);
   const maxLen = places.length > 6 ? 18 : 22;
   const plots: ChunkBuildingPlot[] = [];
@@ -220,19 +234,46 @@ function layOutDistrict(places: readonly Place[], districtId: string, seed: numb
       }
     }
 
+  /** The usual size and spot for the i-th best building slot. */
+  const bigSlot = (i: number, p: Place) => {
+    const [r, b] = SLOT_ORDER[i]!;
+    const [road, halfW] = FRONTAGES[r]!;
+    const [x, blockW] = BLOCKS[b]!;
+    const open = p.viewpoint === 'exterior' || p.kind === 'park';
+    const h = open ? 80 : 40;
+    return { x, y: road - halfW - SIDEWALK - h / 2, w: open ? blockW - 12 : 62, h, front: 'south' as const };
+  };
+
+  // Everything already standing in this life stays exactly where it is; newcomers get free ground.
+  const standing = Object.entries(saved).filter(([, s]) => s.district === districtId);
+  if (standing.length) {
+    const taken: { x: number; y: number; w: number; h: number }[] = standing.map(([, s]) => s);
+    for (const p of places) {
+      const at = saved[p.id];
+      if (at?.district === districtId) put(p, at.x, at.y, at.w, at.h, at.front);
+    }
+    for (const p of places) {
+      if (saved[p.id]?.district === districtId) continue;
+      const options =
+        p.kind === 'quay'
+          ? [210, 300, 390, 120].map((x) => ({ x, y: 402, w: 70, h: 14, front: 'north' as const }))
+          : [...SLOT_ORDER.map((_, i) => bigSlot(i, p)), ...half];
+      const spare = half[plots.length % half.length]!;
+      const slot = options.find((o) => !taken.some((t) => overlaps(o, t, 4))) ?? { ...spare, x: spare.x + 7 };
+      taken.push(slot);
+      put(p, slot.x, slot.y, slot.w, slot.h, slot.front);
+    }
+    return { plots, infill: fillGaps(half, taken, rnd) };
+  }
+
   const quays = places.filter((p) => p.kind === 'quay');
   const land = places.filter((p) => p.kind !== 'quay');
   quays.forEach((p, i) => put(p, 210 + i * 90, 402, 70, 14, 'north'));
 
   if (land.length <= SLOT_ORDER.length) {
     land.forEach((p, i) => {
-      const [r, b] = SLOT_ORDER[i]!;
-      const [road, halfW] = FRONTAGES[r]!;
-      const [x, blockW] = BLOCKS[b]!;
-      const open = p.viewpoint === 'exterior' || p.kind === 'park';
-      const w = open ? blockW - 12 : 62;
-      const h = open ? 80 : 40;
-      put(p, x, road - halfW - SIDEWALK - h / 2, w, h, 'south');
+      const s = bigSlot(i, p);
+      put(p, s.x, s.y, s.w, s.h, s.front);
     });
   } else {
     land.forEach((p, i) => {
@@ -242,8 +283,17 @@ function layOutDistrict(places: readonly Place[], districtId: string, seed: numb
     });
   }
 
+  return { plots, infill: fillGaps(half, plots, rnd) };
+}
+
+/** Ordinary buildings wherever a street front is still empty. */
+function fillGaps(
+  slots: readonly { x: number; y: number; w: number; h: number; front: 'south' | 'north' }[],
+  taken: readonly { x: number; y: number; w: number; h: number }[],
+  rnd: () => number,
+): ChunkInfillBuilding[] {
   const infill: ChunkInfillBuilding[] = [];
-  for (const slot of half) {
+  for (const slot of slots) {
     const w = 36 + Math.round(rnd() * 16);
     const h = 26 + Math.round(rnd() * 8);
     const building = {
@@ -255,10 +305,10 @@ function layOutDistrict(places: readonly Place[], districtId: string, seed: numb
       floors: 2 + Math.floor(rnd() * 3),
       front: slot.front,
     };
-    if (rnd() < 0.1 || [...plots, ...infill].some((b) => overlaps(building, b, 5))) continue;
+    if (rnd() < 0.1 || [...taken, ...infill].some((b) => overlaps(building, b, 5))) continue;
     infill.push(building);
   }
-  return { plots, infill };
+  return infill;
 }
 
 function buildCityDistrictChunk(
@@ -324,7 +374,7 @@ function buildCityDistrictChunk(
   }
 
   const seed = hash32(`${worldId}|chunk|${cx}|${cy}|${world.seed}`);
-  const { plots, infill } = layOutDistrict(sortedPlaces, districtId, seed);
+  const { plots, infill } = layOutDistrict(sortedPlaces, districtId, seed, savedTownPlan(world).places);
   for (const plot of plots)
     if (plot.kind === 'park') landmarks.push({ id: `park-${plot.placeId}`, kind: 'park', x: plot.x, y: plot.y, w: plot.w, h: plot.h });
 
@@ -479,11 +529,19 @@ function buildOuterFrontierChunk(world: World, worldId: string, biome: TownMapBi
   };
 }
 
+/** One life's town as currently laid out. A new object whenever anything in it changes. */
+export interface TownLayout {
+  readonly worldId: string;
+  readonly biome: TownMapBiome;
+  readonly chunks: Map<string, WorldMapChunk>;
+  readonly cities: Map<string, { cx: number; cy: number }>;
+  readonly places: Map<string, { x: number; y: number; cx: number; cy: number }>;
+}
+
 /** In-memory + optional localStorage-backed spatial chunk database for an infinite pannable world map. */
 export class WorldMapChunkDb {
-  private readonly chunks = new Map<string, WorldMapChunk>();
-  private readonly cityCoordsByWorld = new Map<string, Map<string, { cx: number; cy: number }>>();
-  private readonly placeCoordsByWorld = new Map<string, Map<string, { x: number; y: number; cx: number; cy: number }>>();
+  // Kept per life, not per seed: two lives from the same seed can have different places in them.
+  private readonly layouts = new WeakMap<World, { signature: string; plan: unknown; layout: TownLayout }>();
 
   private worldIdOf(world: World): string {
     return `${world.scenario || 'world'}:${world.seed || 0}`;
@@ -506,23 +564,24 @@ export class WorldMapChunkDb {
     }
   }
 
-  /** Synchronize curated city/town districts & visible places into their `(cx, cy)` world chunks. */
-  syncWorld(world: World): { worldId: string; biome: TownMapBiome } {
+  /** The town as it stands, laid out again only when its places changed. */
+  layout(world: World): TownLayout {
+    const places = visibleMapPlaces(world);
+    const signature = `${this.worldIdOf(world)}|${world.characters[world.playerId]?.homeId}|${Object.keys(world.districts)}|${places.map((p) => `${p.id}:${p.name}:${p.kind}:${p.district}`)}`;
+    const plan = world.flags.townPlan;
+    const known = this.layouts.get(world);
+    if (known?.signature === signature && known.plan === plan) return known.layout;
+
     const worldId = this.worldIdOf(world);
     const biome = detectWorldBiome(world);
-    const districtMap = mapDistrictChunks(world);
-    const places = visibleMapPlaces(world);
-
-    const cityCoords = new Map<string, { cx: number; cy: number }>();
-    const placeCoords = new Map<string, { x: number; y: number; cx: number; cy: number }>();
-
-    for (const [distId, coord] of districtMap) {
-      cityCoords.set(distId, { cx: coord.cx, cy: coord.cy });
-      const distPlaces = places.filter((p) => p.district === distId);
-      const chunk = buildCityDistrictChunk(world, worldId, biome, distId, coord.cx, coord.cy, distPlaces);
-      this.chunks.set(chunk.key, chunk);
+    const layout: TownLayout = { worldId, biome, chunks: new Map(), cities: new Map(), places: new Map() };
+    for (const [distId, coord] of mapDistrictChunks(world)) {
+      layout.cities.set(distId, { cx: coord.cx, cy: coord.cy });
+      const inDistrict = places.filter((p) => p.district === distId);
+      const chunk = buildCityDistrictChunk(world, worldId, biome, distId, coord.cx, coord.cy, inDistrict);
+      layout.chunks.set(chunk.key, chunk);
       for (const plot of chunk.plots) {
-        placeCoords.set(plot.placeId, {
+        layout.places.set(plot.placeId, {
           cx: chunk.cx,
           cy: chunk.cy,
           x: chunk.cx * WORLD_CHUNK_SIZE + plot.x,
@@ -530,41 +589,35 @@ export class WorldMapChunkDb {
         });
       }
     }
+    this.layouts.set(world, { signature, plan, layout });
+    return layout;
+  }
 
-    this.cityCoordsByWorld.set(worldId, cityCoords);
-    this.placeCoordsByWorld.set(worldId, placeCoords);
+  /** Synchronize curated city/town districts & visible places into their `(cx, cy)` world chunks. */
+  syncWorld(world: World): { worldId: string; biome: TownMapBiome } {
+    const { worldId, biome } = this.layout(world);
     return { worldId, biome };
   }
 
   /** Return a curated or deterministic outer frontier chunk at `(cx, cy)`. */
   getChunk(world: World, cx: number, cy: number): WorldMapChunk {
-    const { worldId, biome } = this.syncWorldIfNeeded(world);
+    const { worldId, biome, chunks } = this.layout(world);
     const key = chunkKey(worldId, cx, cy);
-    const hit = this.chunks.get(key);
+    const hit = chunks.get(key);
     if (hit) return hit;
 
     const generated = buildOuterFrontierChunk(world, worldId, biome, cx, cy);
-    this.chunks.set(key, generated);
+    chunks.set(key, generated);
     this.persistOuterChunk(generated);
     return generated;
   }
 
-  private syncWorldIfNeeded(world: World): { worldId: string; biome: TownMapBiome } {
-    const worldId = this.worldIdOf(world);
-    if (!this.cityCoordsByWorld.has(worldId)) {
-      return this.syncWorld(world);
-    }
-    return { worldId, biome: detectWorldBiome(world) };
-  }
-
   /** Return all curated city/town chunks for `world` cleanly sorted. */
   curatedChunks(world: World): WorldMapChunk[] {
-    const { worldId } = this.syncWorld(world);
-    const coords = this.cityCoordsByWorld.get(worldId);
-    if (!coords) return [];
+    const { worldId, cities, chunks } = this.layout(world);
     const list: WorldMapChunk[] = [];
-    for (const { cx, cy } of coords.values()) {
-      const ch = this.chunks.get(chunkKey(worldId, cx, cy));
+    for (const { cx, cy } of cities.values()) {
+      const ch = chunks.get(chunkKey(worldId, cx, cy));
       if (ch) list.push(ch);
     }
     return list.sort((a, b) => (a.cy !== b.cy ? a.cy - b.cy : a.cx - b.cx));
@@ -572,7 +625,6 @@ export class WorldMapChunkDb {
 
   /** Query all chunks overlapping `[minX, minY, maxX, maxY]` in world space (always capped cleanly). */
   queryViewport(world: World, minX: number, minY: number, maxX: number, maxY: number): WorldMapChunk[] {
-    this.syncWorld(world);
     const minCx = Math.floor(minX / WORLD_CHUNK_SIZE);
     const maxCx = Math.floor(maxX / WORLD_CHUNK_SIZE);
     const minCy = Math.floor(minY / WORLD_CHUNK_SIZE);
@@ -590,14 +642,12 @@ export class WorldMapChunkDb {
 
   /** Lookup world `(x, y)` center of any visible place. */
   placeWorldCoords(world: World, placeId: string): { x: number; y: number; cx: number; cy: number } | undefined {
-    const { worldId } = this.syncWorld(world);
-    return this.placeCoordsByWorld.get(worldId)?.get(placeId);
+    return this.layout(world).places.get(placeId);
   }
 
   /** Lookup world `(x, y)` center of a curated district chunk. */
   districtWorldCoords(world: World, districtId: string): { x: number; y: number; cx: number; cy: number } | undefined {
-    const { worldId } = this.syncWorld(world);
-    const c = this.cityCoordsByWorld.get(worldId)?.get(districtId);
+    const c = this.layout(world).cities.get(districtId);
     if (!c) return undefined;
     return {
       cx: c.cx,
@@ -609,3 +659,15 @@ export class WorldMapChunkDb {
 }
 
 export const worldMapChunkDb = new WorldMapChunkDb();
+
+/** Fix the town plan into the save, so adding a venue later never moves the ones already there. */
+export function pinTownPlan(game: Game): void {
+  const now = savedTownPlan(game.world);
+  const layout = worldMapChunkDb.layout(game.world);
+  const add: SavedTownPlan = { districts: {}, places: {} };
+  for (const [id, at] of layout.cities) if (!now.districts[id]) add.districts[id] = at;
+  for (const chunk of layout.chunks.values())
+    for (const p of chunk.plots)
+      if (!now.places[p.placeId]) add.places[p.placeId] = { district: p.districtId, x: p.x, y: p.y, w: p.w, h: p.h, front: p.front };
+  if (Object.keys(add.districts).length || Object.keys(add.places).length) game.emit('world.town-plan', add);
+}

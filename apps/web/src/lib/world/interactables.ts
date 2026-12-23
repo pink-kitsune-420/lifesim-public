@@ -1,0 +1,134 @@
+import { atHome, boardItem, deckItem, doorClosed, needsEquipment, rideFare, roomsOfPlace } from '@lifesim/bundled';
+import { formatMoney, type Game } from '@lifesim/engine';
+import type { ActivityStation } from './activity-stations';
+import type { OutdoorDoor } from './open-world';
+import { rideBlocked } from './street-things';
+import type { RideSpec } from './vehicles';
+import type { WorldController } from './world-controller';
+import type { WorldPortal } from './world-interfaces';
+
+/** Something the player can do right here. Every view offers this same list, whatever it draws. */
+export interface Interactable {
+  id: string;
+  kind: 'door' | 'way' | 'station' | 'person' | 'vehicle' | 'item' | 'seat';
+  label: string;
+  detail?: string;
+  /** What the button says. */
+  verb: string;
+  x: number;
+  z: number;
+  /** Why it can't be used, or null. */
+  blocked: string | null;
+  /** The person, vehicle, pile or place it is about. */
+  target?: string;
+  station?: ActivityStation;
+  portal?: WorldPortal;
+  spec?: RideSpec;
+}
+
+/** What a game table still needs, matching the rules of the Actions menu. */
+export function stationBlocked(game: Game, st: ActivityStation): string | null {
+  const gear = st.kind === 'chess' || st.kind === 'checkers' ? boardItem : st.kind === 'poker' || st.kind === 'solitaire' ? deckItem : null;
+  if (gear && atHome(game)) {
+    const ok = needsEquipment(game, gear);
+    return ok === true ? null : ok;
+  }
+  const place = game.world.places[game.player.location];
+  return place?.hours && !game.isOpen(place) ? 'Closed right now.' : null;
+}
+
+export function describeDoor(game: Game, door: OutdoorDoor, ctrl: WorldController): Interactable | null {
+  const place = game.world.places[door.placeId];
+  if (!place) return null;
+  const base = { id: `door:${door.placeId}`, kind: 'door' as const, label: door.label, verb: 'Enter', x: door.x, z: door.z, target: door.placeId };
+  if (door.placeId === game.player.location) return roomsOfPlace(place).length ? { ...base, detail: 'Go back inside', blocked: null } : null;
+  if (!place.public && place.owner !== game.player.id) return { ...base, detail: "You can't go in here.", blocked: "You can't go in here." };
+  const closed = doorClosed(game, game.player.id, place);
+  const ride = ctrl.getRide();
+  const fare = ride ? rideFare(game, game.player.id, ride.spec.mode, ctrl.legSoFar(ride.spec.mode)) : 0;
+  return { ...base, detail: closed ?? (fare > 0 ? `${ride!.spec.label} so far: ${formatMoney(fare)}` : 'Open'), blocked: closed };
+}
+
+const REACH = { person: 1.9, station: 1.55, item: 1.5, seat: 1.5 } as const;
+
+/**
+ * What can be used from where the player stands, nearest first. With `everything`, the whole room counts as in
+ * reach: for views where you choose instead of walking.
+ */
+export function interactablesNear(game: Game, ctrl: WorldController, everything = false): Interactable[] {
+  const me = ctrl.getPlayer();
+  const zone = ctrl.getZone();
+  const outdoors = zone.kind === 'exterior';
+  const far = (p: { x: number; z: number }) => Math.hypot(p.x - me.x, p.z - me.z);
+  const reach = (metres: number) => (everything ? (outdoors ? 30 : Infinity) : metres);
+  const out: Interactable[] = [];
+
+  if (outdoors) {
+    const ride = ctrl.getRide();
+    for (const d of everything ? ctrl.getOpenWorld().doorsNear(me.x, me.z, 60) : [ctrl.getDoorInReach()]) {
+      const door = d && describeDoor(game, d, ctrl);
+      if (door) out.push(door);
+    }
+    // Everything else needs both hands free.
+    if (ride) return out;
+  } else {
+    for (const p of zone.portals) {
+      // Walking through a doorway is enough in the views where you walk.
+      if (!everything) continue;
+      out.push({
+        id: `way:${p.id}`,
+        kind: 'way',
+        label: p.kind === 'exit' ? 'Go outside' : p.label.replace(/^To /, ''),
+        verb: 'Go',
+        x: p.x,
+        z: p.z,
+        blocked: null,
+        portal: p,
+      });
+    }
+  }
+  for (const st of zone.stations)
+    if (far(st) <= reach(REACH.station))
+      out.push({
+        id: `station:${st.id}`,
+        kind: 'station',
+        label: st.label,
+        verb: 'Use',
+        x: st.x,
+        z: st.z,
+        blocked: stationBlocked(game, st),
+        station: st,
+      });
+  for (const n of ctrl.getNpcsInRoom())
+    if (far(n) <= reach(REACH.person))
+      out.push({ id: `person:${n.id}`, kind: 'person', label: n.name, verb: 'Talk', x: n.x, z: n.z, blocked: null, target: n.id });
+  for (const t of ctrl.getLooseThings()) {
+    if (t.kind === 'item' && far(t) <= reach(REACH.item))
+      out.push({ id: `item:${t.id}`, kind: 'item', label: t.label, verb: 'Pick up', x: t.x, z: t.z, blocked: null, target: t.id });
+    // Riding needs a view that moves.
+    if (t.kind === 'vehicle' && t.spec && !everything && far(t) <= t.d / 2 + 1.4)
+      out.push({
+        id: `vehicle:${t.id}`,
+        kind: 'vehicle',
+        label: `Your ${t.label.toLowerCase()}`,
+        verb: t.spec.mode === 'car' ? 'Drive' : 'Ride',
+        x: t.x,
+        z: t.z,
+        blocked: rideBlocked(game, t.spec),
+        target: t.id,
+        spec: t.spec,
+      });
+  }
+  if (outdoors && !everything && me.posture === 'stand')
+    for (const o of ctrl
+      .getOpenWorld()
+      .near(me.x, me.z, 3)
+      .flatMap((c) => c.objects))
+      // A bench with something to do at it already has its own entry.
+      if (o.kind === 'bench' && far(o) <= REACH.seat && !zone.stations.some((s) => Math.hypot(s.x - o.x, s.z - o.z) < 1.2))
+        out.push({ id: `seat:${o.id}`, kind: 'seat', label: 'Bench', verb: 'Sit', x: o.x, z: o.z, blocked: null });
+
+  // Doors first: it's what you walked up for. Then whatever is closest.
+  const rank = (i: Interactable) => (i.kind === 'door' && !everything ? -100 : 0) + far(i);
+  return out.sort((a, b) => rank(a) - rank(b));
+}
