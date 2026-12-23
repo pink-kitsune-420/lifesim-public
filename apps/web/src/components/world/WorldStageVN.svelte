@@ -552,6 +552,7 @@
   }
   .vn-around {
     display: flex;
+    flex: none;
     gap: 0.25rem;
     overflow-x: auto;
     scrollbar-width: none;

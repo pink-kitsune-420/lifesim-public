@@ -163,6 +163,16 @@ export const myMod: ModDefinition = {
 | `api.patch` | Change another mod's definition (list it in `requires` or `loadAfter`) |
 | `api.setting` | Read one of your settings |
 
+### The walkable world
+
+Every view draws one world that the engine keeps. A mod changes it through events and actions, never through a view.
+
+- **Venues** added with `place.add` get a free plot on the next look at the map, and keep it for the rest of that life. A place without rooms is open-air: walking onto its ground is going in.
+- **Travel modes** (`travel-modes` registry) also decide what going there in person costs. `core-life.arrive` runs the mode's `tick` for the minutes spent moving, charges its `cost` for the distance and minutes covered, and runs its `arrive`. Keep those three independent of a planned route.
+- **Vehicles** (`vehicles` registry) can be ridden on the street when their `mode` is one the app can steer: `car`, `bike`, `ebike`, `scooter` or `skate`. `takeVehicle` and `parkVehicle` from the transport mod record where one is.
+- **Things on the ground** are ordinary storage containers called `ground:<id>`; `groundPiles(game)` lists them with their place. Clothes keep their own places in a room and can't be put down this way.
+- `worldPositionOf(world)` gives the player's saved spot, or null when the game has moved them since.
+
 ### Rules that keep saves and replays working
 
 1. **Change the world only through events** (`game.emit`, or helpers like `addStats`, `setFlag`, `relate`,

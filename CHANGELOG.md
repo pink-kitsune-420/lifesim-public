@@ -10,6 +10,10 @@ Each mod also carries its own semver in its definition; breaking data changes sh
 
 - **An open world in every walkable view:** the front door now leads onto a real street. The city streams in around you from the same districts the town map draws, so venues, parks, roads, bridges and water are where the map shows them. Walk it, or ride a car, bike, e-bike, skateboard or rental scooter you could already travel with. Going in at a venue's door uses the ordinary travel action, with its usual time, fare, opening hours and licence rules. Your spot on the street carries over when you switch views and shows live on the town map.
 - **Top and Side cameras in the 3D world,** with a Chibi switch for small, big-headed characters (on by default for Top).
+- **The world remembers.** Your exact spot, the vehicle you're riding, where you parked and what you put down are saved, and are the same in every view and after loading. Older saves start indoors as before.
+- **Put things down and pick them up again,** indoors or on the street.
+- **The same things to do in every view.** Stations, people, doors, your vehicles, dropped things and benches come from one list, with the same reasons when something isn't possible. VN offers them as choices.
+- **Meet on the street in multiplayer.** People playing the same scenario share the same streets, and the 2D views now show other players and companions.
 - **Zoom in the 2D views:** mouse wheel, pinch, `+`/`−` keys or the on-screen buttons, remembered separately for Side and Top-Down.
 
 ### Changed
@@ -18,6 +22,9 @@ Each mod also carries its own semver in its definition; breaking data changes sh
 - **Top-Down characters are much larger** and the camera follows you.
 - **The town map puts venues on street fronts** instead of on top of roads, with ordinary buildings between them. AI-painted map tiles need repainting to match.
 - **Every world view reads better.** Characters face the way they walk, including their backs in the 2D views. Fast rides stay on screen, and the 2D and 2.5D cameras pull back as you speed up. Shop signs and windows are no longer painted over.
+- **Getting there is the trip.** Reach a door on foot or by vehicle and you go straight in, without the timed journey on top. Tiredness, fares, opening hours, licences and access still count, staff can get in before opening, and with a stopped clock the walk takes the time it took. Parks and quays are entered by walking into them. The Go menu still makes timed trips.
+- **Your own vehicles are taken from where they stand,** and stay where you leave them. Rentals are charged for the ride when you get off.
+- **New venues no longer move the rest of the town.** Each life keeps its street plan, and two lives with the same seed no longer share one.
 - **2.5D starts on the diagonal and shows more of the street,** with sun shadows, a real night and the correct walls hidden at every angle.
 - **Pinch, `+`/`−` and on-screen zoom work in 3D and 2.5D.** World controls no longer overlap on phones and are at least 44 px tall on touch screens.
 - **VN shows where you really are:** the street when you're outside, darker after dark, with the main actions back on desktop.

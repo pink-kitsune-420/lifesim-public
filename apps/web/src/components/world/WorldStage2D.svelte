@@ -982,11 +982,22 @@
     }
   }
   @media (max-width: 640px) {
+    .hud-left {
+      flex: 1;
+    }
+    .hud-right {
+      flex: none;
+      flex-direction: column;
+      align-items: flex-end;
+    }
     .pill-row {
       flex-wrap: nowrap;
       overflow-x: auto;
-      max-width: calc(100vw - 8rem);
+      max-width: 100%;
       scrollbar-width: none;
+    }
+    .pill-row button {
+      flex: none;
     }
   }
 </style>
