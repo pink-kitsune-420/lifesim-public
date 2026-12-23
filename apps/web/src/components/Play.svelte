@@ -171,9 +171,11 @@
   <main class="stage">
     <Scene {view} activities={sceneActivities} {dockOptionKeys} {modalOpen} />
   </main>
-  <div class="chrome-wrap" inert={modalOpen} aria-hidden={modalOpen ? 'true' : undefined}>
-    <Dock shortcuts={dock} {view} bind:visibleCount={visibleDockCount} />
-  </div>
+  {#if ui.worldViewMode === 'text'}
+    <div class="chrome-wrap" inert={modalOpen} aria-hidden={modalOpen ? 'true' : undefined}>
+      <Dock shortcuts={dock} {view} bind:visibleCount={visibleDockCount} />
+    </div>
+  {/if}
 
   {#if ui.pop?.kind === 'act' || ui.pop?.fromAct || ui.planningFromAct}
     <div hidden={ui.pop?.kind !== 'act'}>

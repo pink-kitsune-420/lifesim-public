@@ -13,9 +13,9 @@ import type { Game, Place, RoomDef } from '@lifesim/engine';
 import type { InteriorZone, WorldController, WorldPosture } from './world-controller';
 
 export type ActivityStationKind =
-  'cooking' | 'dishwash' | 'workout' | 'chess' | 'checkers' | 'poker' | 'solitaire' | 'minigame' | 'grooming' | 'clinic-hair';
+  'cooking' | 'dishwash' | 'workout' | 'chess' | 'checkers' | 'poker' | 'solitaire' | 'minigame' | 'grooming' | 'clinic-hair' | 'shop';
 
-export type StationFurnitureType = 'stove' | 'sink' | 'mat' | 'game-table' | 'card-table' | 'desk' | 'couch' | 'bed';
+export type StationFurnitureType = 'stove' | 'sink' | 'mat' | 'game-table' | 'card-table' | 'desk' | 'couch' | 'bed' | 'counter';
 
 export interface ActivityStation {
   id: string;
@@ -34,21 +34,35 @@ export interface ActivityStation {
   seats: number;
 }
 
-const MECHANICS: readonly MinigameMechanic[] = ['precision', 'breath', 'focus', 'sequence', 'memory', 'sort', 'rhythm', 'observe'];
-
 function minigameForMechanic(mechanic: MinigameMechanic): MinigameSpec {
   return BUILTIN_MINIGAMES.find((m) => m.mechanic === mechanic) ?? BUILTIN_MINIGAMES[0]!;
 }
 
 /**
- * Bind LifeSim's reusable minigames, board/card games, and station activities
- * to walkable 3D/2.5D furniture stations inside an instanced room.
+ * Bind LifeSim's reusable minigames, board/card games, shop counters, and room activities
+ * to walkable furniture stations using place tags and room kinds (setting-free).
  */
 export function buildRoomActivityStations(place: Place, room: RoomDef, zone: InteriorZone): ActivityStation[] {
   const stations: ActivityStation[] = [];
   const w = zone.space.width;
   const d = zone.space.depth;
   const kind = room.kind;
+  const tags = place.tags ?? [];
+
+  const isOutdoor =
+    tags.includes('outdoors') || place.kind === 'park' || kind === 'outdoors' || kind === 'yard' || kind === 'patio' || kind === 'garden';
+  const isCafe = place.kind === 'cafe' || tags.includes('cafe') || tags.includes('shop:cafe');
+  const isBar = place.kind === 'pub' || tags.includes('bar') || tags.includes('shop:bar');
+  const isShop =
+    !isCafe &&
+    !isBar &&
+    (place.kind === 'shop' ||
+      place.kind === 'clothes-shop' ||
+      place.kind === 'furniture-shop' ||
+      place.kind === 'pharmacy' ||
+      tags.some((t) => t.startsWith('shop:')));
+  const isLibraryOrStudy = place.kind === 'library' || kind === 'study' || tags.includes('library');
+  const isHome = place.kind === 'home' || tags.includes('home');
 
   const add = (partial: Omit<ActivityStation, 'roomId'>) => {
     const safe = zone.clampPosition(partial.x, partial.z, 0.25);
@@ -167,30 +181,145 @@ export function buildRoomActivityStations(place: Place, room: RoomDef, zone: Int
       posture: 'sit',
       seats: 1,
     });
-  } else {
-    // Living room / lounge / cafe / study / patio: board, card, & focus stations
+  } else if (isOutdoor) {
+    // Keep outdoor spaces free of indoor game tables.
+    add({
+      id: `${room.id}:bench-observe`,
+      label: 'Park Bench & Observation',
+      kind: 'minigame',
+      furnitureType: 'couch',
+      x: 0,
+      z: -d * 0.12,
+      radiusM: 1.45,
+      posture: 'sit',
+      mechanic: 'observe',
+      minigameSpec: minigameForMechanic('observe'),
+      seats: 2,
+    });
+  } else if (isCafe) {
+    add({
+      id: `${room.id}:cafe-counter`,
+      label: 'Café Counter',
+      kind: 'shop',
+      furnitureType: 'counter',
+      x: 0,
+      z: -d * 0.28,
+      radiusM: 1.5,
+      posture: 'stand',
+      seats: 1,
+    });
+    add({
+      id: `${room.id}:cafe-lounge`,
+      label: 'Window Lounge Seat',
+      kind: 'minigame',
+      furnitureType: 'couch',
+      x: -w * 0.24,
+      z: d * 0.04,
+      radiusM: 1.35,
+      posture: 'sit',
+      mechanic: 'focus',
+      minigameSpec: minigameForMechanic('focus'),
+      seats: 2,
+    });
+  } else if (isShop) {
+    add({
+      id: `${room.id}:shop-counter`,
+      label: 'Shop Counter',
+      kind: 'shop',
+      furnitureType: 'counter',
+      x: 0,
+      z: -d * 0.24,
+      radiusM: 1.5,
+      posture: 'stand',
+      seats: 1,
+    });
+  } else if (isBar) {
+    add({
+      id: `${room.id}:bar-counter`,
+      label: 'Bar Counter',
+      kind: 'shop',
+      furnitureType: 'counter',
+      x: 0,
+      z: -d * 0.28,
+      radiusM: 1.5,
+      posture: 'stand',
+      seats: 1,
+    });
+    add({
+      id: `${room.id}:card-table`,
+      label: 'Poker & Solitaire Card Table',
+      kind: 'poker',
+      furnitureType: 'card-table',
+      x: w * 0.26,
+      z: -d * 0.02,
+      radiusM: 1.4,
+      posture: 'sit',
+      tableId: `${place.id}:${room.id}:cards`,
+      seats: 4,
+    });
     add({
       id: `${room.id}:chess-table`,
       label: 'Chess & Checkers Table',
       kind: 'chess',
       furnitureType: 'game-table',
-      x: -w * 0.2,
-      z: d * 0.08,
+      x: -w * 0.26,
+      z: -d * 0.02,
       radiusM: 1.4,
       posture: 'sit',
       tableId: `${place.id}:${room.id}:board`,
       seats: 2,
     });
+  } else if (isLibraryOrStudy) {
     add({
-      id: `${room.id}:checkers-table`,
-      label: 'Checkers Seat',
-      kind: 'checkers',
-      furnitureType: 'game-table',
-      x: -w * 0.2,
-      z: d * 0.24,
-      radiusM: 1.3,
+      id: `${room.id}:study-desk`,
+      label: 'Reading & Focus Desk',
+      kind: 'minigame',
+      furnitureType: 'desk',
+      x: -w * 0.22,
+      z: -d * 0.16,
+      radiusM: 1.35,
       posture: 'sit',
-      tableId: `${place.id}:${room.id}:checkers`,
+      mechanic: 'focus',
+      minigameSpec: minigameForMechanic('focus'),
+      seats: 1,
+    });
+    add({
+      id: `${room.id}:chess-table`,
+      label: 'Chess Table',
+      kind: 'chess',
+      furnitureType: 'game-table',
+      x: w * 0.22,
+      z: -d * 0.12,
+      radiusM: 1.35,
+      posture: 'sit',
+      tableId: `${place.id}:${room.id}:board`,
+      seats: 2,
+    });
+  } else if (isHome) {
+    // Cozy home living space: tuck tables to the side walls, never blocking doorways.
+    add({
+      id: `${room.id}:couch-lounge`,
+      label: 'Couch Focus & Observation',
+      kind: 'minigame',
+      furnitureType: 'couch',
+      x: 0,
+      z: -d * 0.24,
+      radiusM: 1.45,
+      posture: 'sit',
+      mechanic: 'focus',
+      minigameSpec: minigameForMechanic('focus'),
+      seats: 2,
+    });
+    add({
+      id: `${room.id}:chess-table`,
+      label: 'Chess Table',
+      kind: 'chess',
+      furnitureType: 'game-table',
+      x: -w * 0.28,
+      z: -d * 0.06,
+      radiusM: 1.35,
+      posture: 'sit',
+      tableId: `${place.id}:${room.id}:board`,
       seats: 2,
     });
     add({
@@ -198,55 +327,12 @@ export function buildRoomActivityStations(place: Place, room: RoomDef, zone: Int
       label: 'Poker & Solitaire Card Table',
       kind: 'poker',
       furnitureType: 'card-table',
-      x: w * 0.24,
-      z: d * 0.1,
-      radiusM: 1.4,
+      x: w * 0.28,
+      z: -d * 0.06,
+      radiusM: 1.35,
       posture: 'sit',
       tableId: `${place.id}:${room.id}:cards`,
       seats: 4,
-    });
-    add({
-      id: `${room.id}:solitaire-seat`,
-      label: 'Solo Solitaire Deck',
-      kind: 'solitaire',
-      furnitureType: 'card-table',
-      x: w * 0.24,
-      z: d * 0.26,
-      radiusM: 1.25,
-      posture: 'sit',
-      seats: 1,
-    });
-    add({
-      id: `${room.id}:couch-lounge`,
-      label: 'Couch Focus & Observation',
-      kind: 'minigame',
-      furnitureType: 'couch',
-      x: 0,
-      z: -d * 0.22,
-      radiusM: 1.45,
-      posture: 'sit',
-      mechanic: 'focus',
-      minigameSpec: minigameForMechanic('focus'),
-      seats: 2,
-    });
-  }
-
-  // Ensure every room has at least one accessible minigame station bound to a real spot
-  if (!stations.some((s) => s.kind === 'minigame')) {
-    const idx = Math.abs(room.id.length + place.id.length) % MECHANICS.length;
-    const mech = MECHANICS[idx]!;
-    add({
-      id: `${room.id}:universal-${mech}`,
-      label: `${minigameForMechanic(mech).title}`,
-      kind: 'minigame',
-      furnitureType: 'desk',
-      x: 0,
-      z: d * 0.16,
-      radiusM: 1.35,
-      posture: 'sit',
-      mechanic: mech,
-      minigameSpec: minigameForMechanic(mech),
-      seats: 1,
     });
   }
 

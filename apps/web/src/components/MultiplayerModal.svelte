@@ -149,7 +149,10 @@
     <header class="mp-head">
       <div>
         <h2>Multiplayer World</h2>
-        <p class="mp-sub">Singleplayer is 100% local. Joining a server uses your local character card with strict host isolation.</p>
+        <p class="mp-sub">
+          Singleplayer is 100% local. Joining a server uses your local character card with strict host isolation. Live multiplayer runs in walkable
+          real-time modes (3D, 2.5D, 2D Side, Top-Down) — joining from Text or VN switches automatically to a walkable mode.
+        </p>
       </div>
       <button type="button" class="mp-close" aria-label="Close multiplayer dialog" onclick={onclose}>✕</button>
     </header>

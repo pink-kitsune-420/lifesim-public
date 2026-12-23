@@ -520,4 +520,17 @@ export function registerStoryDirectorSystem(api: ModApi): void {
     },
     describe: () => null,
   });
+
+  // Per-character saved wardrobe/presentation dress state (enforced via ADULT_AGE + opt-in at read time).
+  api.event<{ who: Id; dressState: 'clothed' | 'basewear' | 'uncensored' }>({
+    id: 'world.dress-state',
+    reduce(world, d) {
+      const existing =
+        world.flags.dressStates && typeof world.flags.dressStates === 'object' && !Array.isArray(world.flags.dressStates)
+          ? (world.flags.dressStates as Record<string, string>)
+          : {};
+      world.flags.dressStates = { ...existing, [d.who]: d.dressState };
+    },
+    describe: () => null,
+  });
 }

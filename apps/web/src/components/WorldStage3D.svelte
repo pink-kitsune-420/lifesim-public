@@ -14,7 +14,6 @@
     roomsOfPlace,
     shaveHairZones,
     trimHairZones,
-    washKitchenDishes,
     waxHairZones,
     type RigPalette,
   } from '@lifesim/bundled';
@@ -42,21 +41,23 @@
   import { typingIn } from '../lib/keys';
   import { session } from '../lib/session.svelte';
   import { ui } from '../lib/ui.svelte';
-  import {
-    buildRoomActivityStations,
-    completeActivityStation,
-    findNearestActivityStation,
-    launchActivityStation,
-    seatActorAtStation,
-    type ActivityStation,
-  } from '../lib/world/activity-stations';
-  import { AICompanionManager, generateCompanionReply } from '../lib/world/ai-companions';
+  import { buildRoomActivityStations, findNearestActivityStation, type ActivityStation } from '../lib/world/activity-stations';
   import { worldMultiplayer } from '../lib/world/multiplayer-client';
   import { WorldController, type WorldActorState, type WorldPosture } from '../lib/world/world-controller';
   import { buildArchitecturalRoom, type BuiltArchitecturalRoom } from '../lib/world/room-architect';
   import ModHudOverlay from './ModHudOverlay.svelte';
   import { applyPixelPostPassIfNeeded, clearOverlay2DSurface } from './stage/stage-render-loop';
-  import { actorRigCacheKey, actorVitalityFromGame, postureToBodyLoop, resolveActorPaletteForWorld } from './world/world-stage-state';
+  import { dispatchWorldStation } from './world/world-station-dispatch';
+  import {
+    actorRigCacheKey,
+    actorVitalityFromGame,
+    postureToBodyLoop,
+    readSavedDressState,
+    resolveActorPaletteForWorld,
+    safeWorldDressState,
+    setSavedDressState,
+    type WorldDressState,
+  } from './world/world-stage-state';
   import { angleSet, angleSetsFor, snapYawToSet } from '../lib/presentation/modes';
   import {
     SpritePolishStore,
@@ -75,7 +76,7 @@
     modalOpen = false,
     onInspectNpc,
   }: {
-    mode?: '3d' | '2.5d' | 'hybrid';
+    mode?: '3d' | '2.5d';
     modalOpen?: boolean;
     onInspectNpc?: (npcId: string) => void;
   } = $props();
@@ -101,10 +102,16 @@
   let fovDeg = $state(68);
   let headBob = $state(false);
   let pointerLockActive = $state(false);
-  let companionCount = $state(1);
-  let chatInput = $state('');
-  let chatLog = $state<{ who: string; text: string }[]>([]);
-  let activeWear = $state<'clothed' | 'basewear' | 'uncensored'>('clothed');
+  const activeWear = $derived.by<WorldDressState>(() => {
+    session.version;
+    return safeWorldDressState(readSavedDressState(session.game), session.game?.player.age, adultAllowed);
+  });
+  function changeWear(next: WorldDressState) {
+    const safe = safeWorldDressState(next, session.game?.player.age, adultAllowed);
+    session.mutate((game) => setSavedDressState(game, safe));
+    worldCtrl?.setWearMode(safe);
+    styleDirty = true;
+  }
   let activePosture = $state<WorldPosture>('stand');
   let activeRoomId = $state('');
   let nearestStation = $state<ActivityStation | null>(null);
@@ -116,17 +123,16 @@
   let directorModAnim = $state<string>('');
   let directorIntensity = $state(1.0);
   let directorRhythm = $state(1.0);
-  let directorCompanionSync = $state(false);
   let enabledRoomPropIds = $state<string[]>([]);
   const directorModClips = $derived.by(() => {
     void activeWear;
-    const age = session.game?.player.age ?? ADULT_AGE;
+    const age = session.game?.player.age ?? 0;
     return rig3DAnimationHooksOf({ actorAge: age, includeAdult: adultAllowed && activeWear === 'uncensored' });
   });
   const directorRoomProps = $derived.by(() => {
     void activeRoomId;
     void activeWear;
-    const age = session.game?.player.age ?? ADULT_AGE;
+    const age = session.game?.player.age ?? 0;
     const kind = worldCtrl?.getZone().room.kind || 'living';
     return roomPropHooksOf({ roomKind: kind, actorAge: age, includeAdult: adultAllowed && activeWear === 'uncensored' });
   });
@@ -175,7 +181,6 @@
 
   let worldCtrl = $state.raw<WorldController | null>(null);
   let boundGame: typeof session.game = null;
-  const companionMgr = new AICompanionManager();
   let stations: ActivityStation[] = [];
 
   // Three.js runtime
@@ -420,7 +425,7 @@
 
   const adultAllowed = $derived.by(() => {
     session.version;
-    return isAdultHooksAllowed(ADULT_AGE);
+    return isAdultHooksAllowed(session.game?.player.age ?? 0);
   });
 
   $effect(() => {
@@ -495,13 +500,14 @@
     // Activity stations (tables, stove, sink, mat, couch/bed beacons)
     stations = buildRoomActivityStations(place, zone.room, zone);
     const stationColors: Record<string, string> = {
-      chess: '#38bdf8',
-      checkers: '#60a5fa',
+      chess: '#f59e0b',
+      checkers: '#fbbf24',
       poker: '#34d399',
       solitaire: '#4ade80',
       cooking: '#fb923c',
       dishwash: '#22d3ee',
       workout: '#f472b6',
+      shop: '#fbbf24',
       minigame: '#a78bfa',
     };
     for (const st of stations) {
@@ -636,84 +642,17 @@
   }
 
   function interactWithStation(station: ActivityStation) {
-    const g = session.game;
-    if (!g || !worldCtrl) return;
-    seatActorAtStation(worldCtrl, station);
-    activePosture = station.posture;
-
-    if (station.kind === 'cooking') {
-      ui.open('kitchen', null);
-      return;
-    }
-    if (station.kind === 'dishwash') {
-      ui.openStage({
-        kind: 'dishwash',
-        dirtyCount: 4,
-        onScrubComplete: () => {
-          session.mutate((game) => {
-            washKitchenDishes(game, game.player.id, game.player.location, { scrubbed: true });
-          });
-          ui.closeStage();
-        },
-        onQuickWash: () => {
-          session.mutate((game) => {
-            washKitchenDishes(game, game.player.id, game.player.location, { scrubbed: false });
-          });
-          ui.closeStage();
-        },
-      });
-      return;
-    }
-    if (station.kind === 'workout') {
-      ui.open('train', null);
-      return;
-    }
-    if (station.kind === 'grooming' || station.kind === 'clinic-hair') {
-      hairStationModal = station.kind;
-      return;
-    }
-    if (station.kind === 'minigame' && station.minigameSpec) {
-      ui.openStage({
-        kind: 'minigame',
-        spec: station.minigameSpec,
-        optionLabel: station.label,
-        onComplete: (score, autoCompleted) => {
-          session.mutate((game) => {
-            completeActivityStation(game, station, score, autoCompleted);
-          });
-          statusNotice = `Completed ${station.label} (${Math.round(score)}%)`;
-        },
-      });
-      return;
-    }
-    // Board & card tables (Chess, Checkers, Poker, Solitaire)
-    const companionId = worldCtrl.getCompanionsInRoom()[0]?.id ?? null;
-    session.mutate((game) => {
-      launchActivityStation(game, station, {
-        companionId,
-        multiplayerRoomId: worldMultiplayer.connected ? station.tableId : null,
-      });
+    dispatchWorldStation(worldCtrl, station, {
+      onPosture: (p) => {
+        activePosture = p;
+      },
+      onNotice: (msg) => {
+        statusNotice = msg;
+      },
+      onHairStation: (kind) => {
+        hairStationModal = kind;
+      },
     });
-    if (worldMultiplayer.connected && station.tableId && (station.kind === 'chess' || station.kind === 'checkers' || station.kind === 'poker')) {
-      worldMultiplayer.joinTable(station.tableId, station.kind);
-    }
-  }
-
-  async function sendRoomOrCompanionChat(e?: Event) {
-    e?.preventDefault();
-    const text = chatInput.trim();
-    if (!text) return;
-    chatInput = '';
-    const g = session.game;
-    chatLog = [...chatLog.slice(-19), { who: g?.player.name || 'You', text }];
-    if (worldMultiplayer.connected) {
-      worldMultiplayer.sendChat(text, 'room');
-    }
-    const firstCompanion = companionMgr.getCompanions()[0];
-    if (g && firstCompanion) {
-      const reply = await generateCompanionReply(g, firstCompanion, text, { allowHostLlm: !worldMultiplayer.connected });
-      chatLog = [...chatLog.slice(-19), { who: firstCompanion.name, text: reply.text }];
-    }
   }
 
   function handleCanvasClick(e: MouseEvent) {
@@ -864,7 +803,6 @@
     if (!canvasEl || !session.game) return;
     boundGame = session.game;
     worldCtrl = new WorldController(session.game, activeWear);
-    companionMgr.setCount(companionCount, worldCtrl.getZone());
 
     try {
       renderer = new THREE.WebGLRenderer({ canvas: canvasEl, antialias: false, alpha: true, preserveDrawingBuffer: true });
@@ -929,6 +867,7 @@
         builtZoneId = '';
         styleDirty = true;
       }
+      worldCtrl.setWearMode(activeWear);
       worldCtrl.syncFromGame(false);
       const rs = activeRenderStyle;
       const studioLights = resolveStudioLighting(art.render);
@@ -960,44 +899,32 @@
         rebuildRoomGeometry();
         styleDirty = true;
       }
-      if (companionMgr.getCount() !== companionCount) {
-        companionMgr.setCount(companionCount, zone);
-        styleDirty = true;
-      }
 
       const camYaw = camCtrl.getOptions().yawRad;
       const walk = computeWalkMoveVector(keysHeld, joystickVec, camYaw);
       const isFpv = cameraMode === 'first-person';
-      const stepRes = worldCtrl.step(
-        rawDt,
-        {
-          moveX: walk.moveX,
-          moveZ: walk.moveZ,
-          sprint: walk.sprint,
-          facingYawRad: camYaw + Math.PI,
-          strafeMode: isFpv,
-        },
-        (portal) => {
-          if (portal.kind === 'door' && portal.targetRoomId) {
-            session.version++;
-            statusNotice = `Entered ${portal.label.replace(/^To /, '')}`;
-          } else if (portal.kind === 'exit') {
-            statusNotice = 'Near front door — use Act → Go to travel outdoors.';
-          }
-        },
-      );
-      if (stepRes.portalTriggered?.kind === 'door') {
+      const stepRes = worldCtrl.step(rawDt, {
+        moveX: walk.moveX,
+        moveZ: walk.moveZ,
+        sprint: walk.sprint,
+        facingYawRad: camYaw + Math.PI,
+        strafeMode: isFpv,
+      });
+      const portal = stepRes.portalTriggered;
+      if (portal?.kind === 'door' && portal.targetRoomId) {
+        const targetId = portal.targetRoomId;
+        session.mutate(() => worldCtrl?.enterRoomById(targetId));
+        statusNotice = `Entered ${portal.label.replace(/^To /, '')}`;
         rebuildRoomGeometry();
         styleDirty = true;
+      } else if (portal?.kind === 'exit') {
+        ui.open('act', null, { path: ['Go'] });
       }
 
       const cadenceRes = motionStepper.step(rawDt, elapsed, effectiveMotionPolicy);
       const dt = cadenceRes.stepDt;
       animElapsed = cadenceRes.animElapsed;
 
-      if (cadenceRes.advanced || stepRes.moved) {
-        companionMgr.tick(Math.max(rawDt, dt), worldCtrl.getZone(), stations);
-      }
       const player = worldCtrl.getPlayer();
       activePosture = player.posture;
       nearestStation = findNearestActivityStation(stations, player.x, player.z, 1.55);
@@ -1036,7 +963,6 @@
         fovDeg,
         directorBodyLoop,
         directorModAnim,
-        companionCount,
       ].join('|');
 
       const shouldRender = styleDirty || resized || cadenceRes.advanced || stepRes.moved || dragging || renderSig !== lastRenderSig;
@@ -1106,8 +1032,7 @@
               wearMode: 'clothed',
             }))
         : [];
-      const localCompanions = worldMultiplayer.connected ? [] : companionMgr.toWorldActors();
-      const secondary = [...worldCtrl.getNpcsInRoom(), ...localCompanions, ...hostCompanions, ...remotePeers];
+      const secondary = [...worldCtrl.getNpcsInRoom(), ...hostCompanions, ...remotePeers];
       syncSecondaryActors(secondary, animDt, animElapsed);
       if (builtRoom) {
         builtRoom.updateProps(animDt, animElapsed);
@@ -1261,7 +1186,6 @@
 
 <section
   class="world-stage"
-  class:hybrid={mode === 'hybrid'}
   aria-label="Interactive 3D/2.5D World"
   data-testid="world-stage-3d"
   data-world-mode={mode}
@@ -1317,12 +1241,27 @@
 
     <div class="hud-top-bar">
       <div class="hud-top-left">
-        {#if mode !== 'hybrid'}
-          <h1 class="stage-place-heading">
-            <button type="button" class="stage-place-btn" onclick={(e) => ui.open('place', e.currentTarget)}>
-              {placeName}
-            </button>
-          </h1>
+        <h1 class="stage-place-heading">
+          <button type="button" class="stage-place-btn" onclick={(e) => ui.open('place', e.currentTarget)}>
+            {placeName}
+          </button>
+        </h1>
+        {#if roomsInPlace.length > 1}
+          <div class="pill-group" role="group" aria-label="Rooms">
+            {#each roomsInPlace as r (r.id)}
+              <button
+                type="button"
+                class:active={activeRoomId === r.id}
+                onclick={() => {
+                  session.mutate(() => {
+                    worldCtrl?.enterRoomById(r.id);
+                  });
+                }}
+              >
+                {r.name}
+              </button>
+            {/each}
+          </div>
         {/if}
         <div class="pill-group" role="group" aria-label="Camera perspective">
           {#each [['third-person', '3rd Person'], ['first-person', '1st Person (POV)'], ['isometric-25d', '2.5D Iso'], ['free-orbit', 'Free Orbit']] as [id, label] (id)}
@@ -1371,37 +1310,10 @@
           {/each}
         </div>
         <div class="pill-group" role="group" aria-label="Presentation">
-          <button
-            type="button"
-            class:active={activeWear === 'clothed'}
-            onclick={() => {
-              activeWear = 'clothed';
-              worldCtrl?.setWearMode('clothed');
-            }}
-          >
-            Clothed
-          </button>
-          <button
-            type="button"
-            class:active={activeWear === 'basewear'}
-            onclick={() => {
-              activeWear = 'basewear';
-              worldCtrl?.setWearMode('basewear');
-            }}
-          >
-            Loungewear
-          </button>
+          <button type="button" class:active={activeWear === 'clothed'} onclick={() => changeWear('clothed')}>Clothed</button>
+          <button type="button" class:active={activeWear === 'basewear'} onclick={() => changeWear('basewear')}>Loungewear</button>
           {#if adultAllowed}
-            <button
-              type="button"
-              class:active={activeWear === 'uncensored'}
-              onclick={() => {
-                activeWear = 'uncensored';
-                worldCtrl?.setWearMode('uncensored');
-              }}
-            >
-              Uncensored (18+)
-            </button>
+            <button type="button" class:active={activeWear === 'uncensored'} onclick={() => changeWear('uncensored')}>Uncensored (18+)</button>
           {/if}
         </div>
       </div>
@@ -1491,20 +1403,6 @@
           <span>Intensity {Math.round(directorIntensity * 100)}%</span>
           <input type="range" min={0.3} max={1.8} step={0.1} bind:value={directorIntensity} />
         </label>
-        {#if companionCount > 0}
-          <button
-            type="button"
-            class="hud-btn"
-            onclick={() => {
-              directorCompanionSync = !directorCompanionSync;
-              statusNotice = directorCompanionSync
-                ? 'Synced nearby consenting companion into scene staging.'
-                : 'Companion returned to autonomous routine.';
-            }}
-          >
-            {directorCompanionSync ? 'Release Synced Partner' : 'Invite Companion Into Scene'}
-          </button>
-        {/if}
         {#if directorRoomProps.length > 0}
           <div style="display:flex;flex-direction:column;gap:0.25rem;margin-top:0.2rem;">
             <span style="font-size:0.72rem;opacity:0.85;">Room Props ({worldCtrl?.getZone().room.kind || 'room'})</span>
@@ -1676,56 +1574,8 @@
         </div>
       </div>
     {/if}
-  </div>
-
-  <aside class="world-sidebar">
-    <div class="side-block">
-      <div class="side-head">
-        <strong>Rooms &amp; Quick Actions</strong>
-      </div>
-      <div class="pill-wrap">
-        {#each roomsInPlace as r (r.id)}
-          <button
-            type="button"
-            class:active={activeRoomId === r.id}
-            onclick={() => {
-              session.mutate((game) => {
-                worldCtrl?.enterRoomById(r.id);
-              });
-            }}
-          >
-            {r.name}
-          </button>
-        {/each}
-      </div>
-      <div class="pill-wrap">
-        <button type="button" onclick={(e) => ui.open('act', e.currentTarget)}>Act Menu</button>
-        <button type="button" onclick={(e) => ui.open('stats', e.currentTarget)}>Stats</button>
-        <button type="button" onclick={(e) => ui.openHub('character', 'me', e.currentTarget)}>You</button>
-      </div>
-    </div>
-
-    <div class="side-block">
-      <div class="side-head">
-        <strong>AI Companions ({companionCount})</strong>
-        <input type="range" min="0" max="4" bind:value={companionCount} aria-label="AI companion count" />
-      </div>
-      <div class="chat-feed" data-testid="world-chat-feed">
-        {#each chatLog as item, i (i)}
-          <div class="chat-line"><strong>{item.who}:</strong> {item.text}</div>
-        {/each}
-        {#each mp.chat as item, i (i)}
-          <div class="chat-line"><strong>{item.fromName}:</strong> {item.text}</div>
-        {/each}
-      </div>
-      <form class="chat-form" onsubmit={sendRoomOrCompanionChat}>
-        <input type="text" bind:value={chatInput} placeholder="Say something to room / companion…" data-testid="world-chat-input" />
-        <button type="submit">Send</button>
-      </form>
-    </div>
-
     {#if mp.connected}
-      <div class="side-block" data-testid="world-mp-peers">
+      <div class="mp-peers-float side-block" data-testid="world-mp-peers">
         <div class="side-head">
           <strong>Peers in Room ({peersInRoom.length})</strong>
           <span class="mp-pill">{mp.clothedFallbackActive ? 'Clothed Fallback' : '18+ Opt-In'}</span>
@@ -1753,35 +1603,29 @@
         <button type="button" class="leave-btn" onclick={() => worldMultiplayer.disconnect()}>Leave World</button>
       </div>
     {/if}
-  </aside>
+  </div>
 </section>
 
 <style>
   .world-stage {
-    display: grid;
-    grid-template-columns: 1fr 290px;
-    gap: 0.65rem;
-    min-height: 460px;
+    display: flex;
+    flex-direction: column;
+    flex: 1;
+    width: 100%;
     height: 100%;
-    padding: 0.4rem;
+    min-height: 0;
+    padding: 0;
     box-sizing: border-box;
-  }
-  .world-stage.hybrid {
-    min-height: 360px;
-    height: 44vh;
-  }
-  @media (max-width: 900px) {
-    .world-stage {
-      grid-template-columns: 1fr;
-    }
+    background: var(--asphalt);
   }
   .world-viewport {
     position: relative;
-    border-radius: 12px;
+    flex: 1 1 auto;
+    width: 100%;
+    height: 100%;
+    min-height: 0;
     overflow: hidden;
-    background: #151926;
-    min-height: 340px;
-    border: 1px solid rgba(255, 255, 255, 0.14);
+    background: var(--asphalt);
   }
   .world-canvas {
     width: 100%;
@@ -1852,16 +1696,14 @@
     text-overflow: ellipsis;
     white-space: nowrap;
   }
-  .pill-group,
-  .pill-wrap {
+  .pill-group {
     display: flex;
     flex-wrap: wrap;
     gap: 0.24rem;
   }
   .pill-group button,
   .pill-group .iso-snap,
-  .hud-btn,
-  .pill-wrap button {
+  .hud-btn {
     font-size: 0.7rem;
     padding: 0.2rem 0.46rem;
     border-radius: 7px;
@@ -1872,11 +1714,10 @@
     white-space: nowrap;
   }
   .pill-group button.active,
-  .pill-wrap button.active,
   button.primary {
-    background: #38bdf8;
-    color: #0f172a;
-    border-color: #38bdf8;
+    background: var(--sodium);
+    color: var(--ink-on-accent);
+    border-color: transparent;
     font-weight: 600;
   }
   .dir-field {
@@ -1918,24 +1759,15 @@
     .world-viewport {
       min-height: 300px;
     }
-    .interact-banner {
-      bottom: 0.5rem;
-      left: 5.5rem;
-      right: 0.5rem;
-      transform: none;
-      justify-content: space-between;
-      font-size: 0.74rem;
-      padding: 0.35rem 0.55rem;
-    }
   }
   .interact-banner {
     position: absolute;
     bottom: 0.75rem;
     left: 50%;
     transform: translateX(-50%);
-    background: rgba(15, 23, 42, 0.9);
-    color: #f8fafc;
-    border: 1px solid #38bdf8;
+    background: color-mix(in srgb, var(--sunken) 92%, transparent);
+    color: var(--paper);
+    border: 1px solid var(--sodium);
     border-radius: 10px;
     padding: 0.45rem 0.75rem;
     display: flex;
@@ -1943,6 +1775,18 @@
     gap: 0.65rem;
     z-index: 5;
     font-size: 0.82rem;
+  }
+  @media (max-width: 640px) {
+    .interact-banner {
+      bottom: 3.3rem;
+      left: 5.75rem;
+      right: 0.5rem;
+      transform: none;
+      justify-content: space-between;
+      font-size: 0.74rem;
+      padding: 0.32rem 0.55rem;
+      white-space: nowrap;
+    }
   }
   .interact-banner button,
   .consent-actions button {
@@ -1956,8 +1800,9 @@
     bottom: 3.4rem;
     left: 50%;
     transform: translateX(-50%);
-    background: rgba(15, 23, 42, 0.85);
-    color: #bae6fd;
+    background: color-mix(in srgb, var(--sunken) 92%, transparent);
+    color: var(--paper);
+    border: 1px solid var(--line);
     padding: 0.3rem 0.65rem;
     border-radius: 7px;
     font-size: 0.76rem;
@@ -1981,7 +1826,7 @@
     width: 36px;
     height: 36px;
     border-radius: 999px;
-    background: rgba(56, 189, 248, 0.8);
+    background: color-mix(in srgb, var(--sodium) 85%, transparent);
   }
   @media (hover: hover) and (pointer: fine) {
     .joystick {
@@ -2015,16 +1860,19 @@
     display: flex;
     gap: 0.5rem;
   }
-  .world-sidebar {
-    display: flex;
-    flex-direction: column;
-    gap: 0.65rem;
+  .mp-peers-float {
+    position: absolute;
+    top: 3.2rem;
+    right: 0.65rem;
+    width: min(260px, calc(100% - 1.3rem));
+    max-height: 55%;
     overflow-y: auto;
+    z-index: var(--z-float);
   }
   .side-block {
-    background: var(--surface, #1e2436);
-    color: var(--ink, #f1f5f9);
-    border: 1px solid rgba(255, 255, 255, 0.14);
+    background: color-mix(in srgb, var(--sunken) 92%, transparent);
+    color: var(--paper);
+    border: 1px solid var(--line);
     border-radius: 10px;
     padding: 0.6rem;
     display: flex;
@@ -2038,28 +1886,6 @@
     align-items: center;
     gap: 0.4rem;
   }
-  .chat-feed {
-    max-height: 150px;
-    overflow-y: auto;
-    display: flex;
-    flex-direction: column;
-    gap: 0.25rem;
-    font-size: 0.78rem;
-  }
-  .chat-form {
-    display: flex;
-    gap: 0.35rem;
-  }
-  .chat-form input {
-    flex: 1;
-    min-width: 0;
-    padding: 0.34rem 0.5rem;
-    border-radius: 6px;
-    border: 1px solid rgba(255, 255, 255, 0.2);
-    background: rgba(15, 23, 42, 0.65);
-    color: inherit;
-  }
-  .chat-form button,
   .leave-btn,
   .peer-btns button {
     padding: 0.28rem 0.52rem;
@@ -2086,7 +1912,7 @@
     font-size: 0.7rem;
     padding: 0.12rem 0.4rem;
     border-radius: 999px;
-    background: rgba(56, 189, 248, 0.2);
+    background: color-mix(in srgb, var(--sodium) 24%, transparent);
   }
   .director-drawer {
     position: absolute;

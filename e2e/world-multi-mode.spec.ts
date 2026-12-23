@@ -23,7 +23,7 @@ async function switchWorldMode(page: import('@playwright/test').Page, label: str
   await switcher.getByRole('button', { name: label, exact: true }).click();
 }
 
-test('Phase E: live multi-mode world switching in Linden City (all 7 modes, zero errors, mobile overflow-free)', async ({ page }) => {
+test('Phase 2A: live mode-native world switching across all 6 modes (zero Hybrid, MP gated, full-bleed 3D)', async ({ page }) => {
   test.slow();
   const errors = watchErrors(page);
 
@@ -51,19 +51,29 @@ test('Phase E: live multi-mode world switching in Linden City (all 7 modes, zero
   const topH = await page.locator('header.top').evaluate((el) => el.getBoundingClientRect().height);
   expect(topH, 'desktop TopBar height').toBeLessThanOrEqual(56);
 
-  // Verify zero horizontal overflow and live canvas in every mode
-  const modes: Array<{ label: string; testId: string | null; worldMode: string | null }> = [
-    { label: 'Text', testId: null, worldMode: null },
-    { label: 'Hybrid', testId: 'world-stage-3d', worldMode: 'hybrid' },
-    { label: '3D World', testId: 'world-stage-3d', worldMode: '3d' },
-    { label: '2.5D World', testId: 'world-stage-3d', worldMode: '2.5d' },
-    { label: '2D Side', testId: 'world-stage-side-2d', worldMode: 'side-2d' },
-    { label: 'Top-Down', testId: 'world-stage-top-down', worldMode: 'top-down' },
-    { label: 'VN', testId: 'world-stage-vn', worldMode: 'vn' },
+  // Verify zero horizontal overflow, MP gate, and live canvas in every mode
+  const modes: Array<{ label: string; testId: string | null; worldMode: string | null; mpVisible: boolean }> = [
+    { label: 'Text', testId: null, worldMode: null, mpVisible: false },
+    { label: '3D World', testId: 'world-stage-3d', worldMode: '3d', mpVisible: true },
+    { label: '2.5D World', testId: 'world-stage-3d', worldMode: '2.5d', mpVisible: true },
+    { label: '2D Side', testId: 'world-stage-side-2d', worldMode: 'side-2d', mpVisible: true },
+    { label: 'Top-Down', testId: 'world-stage-top-down', worldMode: 'top-down', mpVisible: true },
+    { label: 'VN', testId: 'world-stage-vn', worldMode: 'vn', mpVisible: false },
   ];
+
+  // Confirm Hybrid is no longer in the mode switcher
+  await page.getByTestId('view-mode-trigger').click();
+  await expect(page.getByRole('group', { name: 'World view mode' }).getByRole('button', { name: 'Hybrid', exact: true })).toHaveCount(0);
+  await page.keyboard.press('Escape');
 
   for (const m of modes) {
     await switchWorldMode(page, m.label);
+    const mpBtn = page.getByTestId('topbar-multiplayer-btn');
+    if (m.mpVisible) {
+      await expect(mpBtn).toBeVisible();
+    } else {
+      await expect(mpBtn).toHaveCount(0);
+    }
     if (m.testId) {
       const stage = page.getByTestId(m.testId);
       await expect(stage).toBeVisible();
@@ -72,6 +82,13 @@ test('Phase E: live multi-mode world switching in Linden City (all 7 modes, zero
       await expect(stage).toHaveAttribute('data-rig-cadence', /smooth|24fps|12fps/);
       const canvas = stage.locator('canvas').first();
       await expect.poll(() => isCanvasNonBlank(canvas), { timeout: 15_000 }).toBe(true);
+      await expect(page.getByTestId('visual-mode-utilities')).toBeVisible();
+      if (m.worldMode === '3d') {
+        const box = await canvas.boundingBox();
+        const vw = page.viewportSize()?.width ?? 1280;
+        expect(box?.width ?? 0, '3D canvas width >= 85% viewport').toBeGreaterThanOrEqual(vw * 0.85);
+        await expect(page.getByLabel('AI companion count')).toHaveCount(0);
+      }
     }
     const overflow = await page.evaluate(() => document.documentElement.scrollWidth > window.innerWidth + 1);
     expect(overflow, `overflow in mode ${m.label}`).toBe(false);
@@ -80,8 +97,16 @@ test('Phase E: live multi-mode world switching in Linden City (all 7 modes, zero
     await expect(page.getByRole('button', { name: 'Bean & Bloom' }).first()).toBeVisible();
   }
 
-  // Test F hotkey opens ActPop in walkable mode (3D World) & clock pauses while Settings open
+  // Test slide-over Log / Map drawer + Escape close, F hotkey, and dress-state persistence in 3D
   await switchWorldMode(page, '3D World');
+  await page.getByTestId('visual-mode-utilities').getByRole('button', { name: 'Log', exact: true }).click();
+  await expect(page.getByTestId('stage-drawer')).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(page.getByTestId('stage-drawer')).toHaveCount(0);
+
+  await page.getByRole('group', { name: 'Presentation' }).getByRole('button', { name: 'Loungewear', exact: true }).click();
+  await expect(page.getByRole('group', { name: 'Presentation' }).getByRole('button', { name: 'Loungewear', exact: true })).toHaveClass(/active/);
+
   await page.keyboard.press('f');
   await expect(page.getByRole('dialog', { name: 'What do you do?' })).toBeVisible();
   await page.keyboard.press('Escape');
@@ -114,17 +139,19 @@ test('Phase E: live multi-mode world switching in Linden City (all 7 modes, zero
   await expect(tdStage).toHaveAttribute('data-rig-style', 'hard-cel');
   await expect(tdStage).toHaveAttribute('data-rig-cadence', '12fps');
 
-  // Verify persistence across reload
+  // Verify persistence of mode + saved dress state across reload
   await page.reload();
   await page
     .getByRole('button', { name: /Continue/ })
     .first()
     .click();
   await expect(page.getByTestId('world-stage-top-down')).toBeVisible();
+  await switchWorldMode(page, '3D World');
+  await expect(page.getByRole('group', { name: 'Presentation' }).getByRole('button', { name: 'Loungewear', exact: true })).toHaveClass(/active/);
 
   // Switch back cleanly to Text
   await switchWorldMode(page, 'Text');
-  await expect(page.getByTestId('world-stage-top-down')).toHaveCount(0);
+  await expect(page.getByTestId('world-stage-3d')).toHaveCount(0);
 
   expect(errors).toEqual([]);
 });

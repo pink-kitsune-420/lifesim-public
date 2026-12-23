@@ -445,9 +445,6 @@ export class WorldController {
         if (Math.hypot(this.player.x - portal.x, this.player.z - portal.z) <= portal.radiusM) {
           portalTriggered = portal;
           this.portalCooldownSec = 1.25;
-          if (portal.kind === 'door' && portal.targetRoomId) {
-            this.enterRoomById(portal.targetRoomId);
-          }
           onPortal?.(portal);
           break;
         }

@@ -374,11 +374,16 @@
 </script>
 
 <svelte:window
-  onkeydown={(e) => {
+  onkeydowncapture={(e) => {
     if (e.key === 'Escape' && (menuOpen || mobileToolsOpen)) {
       e.preventDefault();
+      e.stopPropagation();
       menuOpen = false;
       mobileToolsOpen = false;
+    } else if (e.key === 'Escape' && !modalOpen && ui.stageDrawer && !document.querySelector('dialog:modal')) {
+      e.preventDefault();
+      e.stopPropagation();
+      ui.closeStageDrawer();
     }
   }}
 />
@@ -528,7 +533,7 @@
     </section>
   {/snippet}
   {#snippet scene()}
-    <div class="scene">
+    <div class="scene" class:visual-mode={ui.worldViewMode !== 'text'}>
       {#if ui.worldViewMode === '3d' || ui.worldViewMode === '2.5d'}
         <WorldStage3D mode={ui.worldViewMode} {modalOpen} onInspectNpc={(id) => walkAndInspectNpc(id)} />
       {:else if ui.worldViewMode === 'side-2d'}
@@ -544,9 +549,6 @@
           onInspectNpc={(id) => walkAndInspectNpc(id)}
         />
       {:else}
-        {#if ui.worldViewMode === 'hybrid'}
-          <WorldStage3D mode="hybrid" {modalOpen} onInspectNpc={(id) => walkAndInspectNpc(id)} />
-        {/if}
         <div class="backdrop-shell">
           <figure
             class="backdrop"
@@ -833,8 +835,154 @@
             {/each}
           </ol>
         </div>
-        {#if activeCutscene}
-          <CutscenePlayerModal initialPlan={activeCutscene} onClose={() => (activeCutscene = null)} />
+      {/if}
+
+      {#if ui.worldViewMode !== 'text'}
+        <div
+          class="visual-mode-utilities"
+          class:vn-pos={ui.worldViewMode === 'vn'}
+          role="toolbar"
+          aria-label="World utilities"
+          data-testid="visual-mode-utilities"
+        >
+          <button type="button" class="vm-btn" onclick={(e) => ui.open('act', e.currentTarget)} title="All actions (F)">Actions</button>
+          <button type="button" class="vm-btn" onclick={(e) => ui.open('act', e.currentTarget, { path: ['Go'] })} title="Travel elsewhere">Go</button>
+          <button
+            type="button"
+            class="vm-btn"
+            class:active={ui.stageDrawer === 'map'}
+            aria-pressed={ui.stageDrawer === 'map'}
+            onclick={() => ui.toggleStageDrawer('map')}
+          >
+            Map
+          </button>
+          <button
+            type="button"
+            class="vm-btn"
+            class:active={ui.stageDrawer === 'story'}
+            aria-pressed={ui.stageDrawer === 'story'}
+            onclick={() => ui.toggleStageDrawer('story')}
+          >
+            Log
+          </button>
+          {#if v.arrange && v.pickups.length > 0}
+            <button type="button" class="vm-btn badge-btn" bind:this={garmentButton} aria-haspopup="dialog" onclick={() => (arranging = true)}>
+              Room garments · {v.pickups.length}
+            </button>
+          {/if}
+        </div>
+
+        {#if ui.stageDrawer}
+          <aside class="stage-drawer" aria-label={ui.stageDrawer === 'map' ? 'World map drawer' : 'Story log drawer'} data-testid="stage-drawer">
+            <header class="stage-drawer-head">
+              <div class="stage-drawer-tabs" role="tablist" aria-label="Drawer view">
+                <button
+                  type="button"
+                  role="tab"
+                  class:active={ui.stageDrawer === 'story'}
+                  aria-selected={ui.stageDrawer === 'story'}
+                  onclick={() => (ui.stageDrawer = 'story')}
+                >
+                  Log
+                </button>
+                <button
+                  type="button"
+                  role="tab"
+                  class:active={ui.stageDrawer === 'map'}
+                  aria-selected={ui.stageDrawer === 'map'}
+                  onclick={() => (ui.stageDrawer = 'map')}
+                >
+                  Map
+                </button>
+              </div>
+              <button type="button" class="stage-drawer-close" aria-label="Close drawer" onclick={() => ui.closeStageDrawer()}>×</button>
+            </header>
+            <div class="stage-drawer-body">
+              {#if ui.stageDrawer === 'map'}
+                {#if canShowFloorplan}
+                  <div class="map-mode-switch" role="group" aria-label="Map view mode">
+                    <button
+                      type="button"
+                      class="map-mode-btn"
+                      class:active={activeMapView === 'interior'}
+                      aria-pressed={activeMapView === 'interior'}
+                      onclick={() => (mapMode = 'interior')}
+                    >
+                      Floorplan
+                    </button>
+                    <button
+                      type="button"
+                      class="map-mode-btn"
+                      class:active={activeMapView === 'town'}
+                      aria-pressed={activeMapView === 'town'}
+                      onclick={() => (mapMode = 'town')}
+                    >
+                      Town Map
+                    </button>
+                  </div>
+                {/if}
+                {#if activeMapView === 'interior' && v.floorplan && v.activeRoom}
+                  <InteriorMap
+                    place={v.place}
+                    layout={v.floorplan}
+                    activeRoomId={v.activeRoom.id}
+                    activeSpot={v.activeSpot}
+                    npcs={v.mapNpcs}
+                    placedFurniture={v.placedFurniture}
+                    spotActions={v.mapSpotActions}
+                    dirtyDishes={v.dirtyDishes}
+                    onSelectSpot={switchSpot}
+                    onSelectNpc={walkAndInspectNpc}
+                    onFrontDoor={stepOutside}
+                  />
+                {:else}
+                  <ExteriorMap {view} compact onOpenGo={(el) => ui.open('act', el, { path: ['Go'] })} />
+                {/if}
+              {:else}
+                <div class="drawer-actions">
+                  <button
+                    type="button"
+                    class="vm-btn"
+                    onclick={() =>
+                      session.game &&
+                      (activeCutscene = { ...buildAdaptiveLiveCutscene(session.game), ...(v.backdrop?.url ? { backdropUrl: v.backdrop.url } : {}) })}
+                  >
+                    🎬 Cutscene
+                  </button>
+                  <button type="button" class="vm-btn" onclick={() => ui.openHub('settings', 'pictures')}>🎨 Art</button>
+                </div>
+                {#if v.ambience}<p class="ambience">{v.ambience}</p>{/if}
+                {#if previously.length}
+                  <section class="previously" aria-label="Previously">
+                    {#each previously as p (p.id)}
+                      <SlotPanel panel={p} heading="h2" />
+                    {/each}
+                    <button class="carry-on" onclick={() => (session.welcomeBack = false)}>Carry on</button>
+                  </section>
+                {/if}
+                {#each v.sceneActions as panel (panel.id)}
+                  <details class="local-games"><summary>{panel.title}</summary><SlotPanel {panel} showTitle={false} /></details>
+                {/each}
+                {#if activities.length}
+                  <div class="activity-strip"><ActivityChoices choices={activities} place={v.place.name} /></div>
+                {/if}
+                <ol class="feed drawer-feed" aria-live="polite" aria-label="What happened">
+                  {#each v.entries as e, i (e.seq)}
+                    {#if i === 0 || v.entries[i - 1]!.day !== e.day}
+                      <li class="daybreak" aria-hidden={i === 0 ? 'true' : undefined}>{dayName(e.day)}</li>
+                    {/if}
+                    <li class="entry {e.kind}">
+                      {#if e.kind === 'choice'}
+                        <time>{fmtClock(e.t)}</time> <span>{e.text}</span>
+                      {:else}
+                        {e.text}
+                      {/if}
+                    </li>
+                  {/each}
+                </ol>
+              {/if}
+            </div>
+          </aside>
         {/if}
       {/if}
     </div>
@@ -843,6 +991,9 @@
 
 <!-- Workspace remounts the scene at layout breakpoints. Keep open previews,
      WebGL canvases and keyboard focus alive across that change. -->
+{#if activeCutscene}
+  <CutscenePlayerModal initialPlan={activeCutscene} onClose={() => (activeCutscene = null)} />
+{/if}
 {#if arranging && v.arrange}
   {#key v.place.id}
     <GarmentRoom place={v.place} layout={v.floorplan} room={v.activeRoom} furniture={v.placedFurniture} onclose={closeGarments} />
@@ -856,8 +1007,134 @@
     display: flex;
     flex-direction: column;
   }
+  .scene.visual-mode {
+    position: relative;
+    overflow: hidden;
+  }
+  .visual-mode-utilities {
+    position: absolute;
+    bottom: 0.65rem;
+    right: 0.65rem;
+    z-index: var(--z-float);
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: flex-end;
+    gap: 0.28rem;
+    pointer-events: auto;
+    max-width: calc(100% - 6rem);
+  }
+  .visual-mode-utilities.vn-pos {
+    bottom: auto;
+    top: 2.6rem;
+    right: 0.5rem;
+  }
+  @media (max-width: 640px) {
+    .visual-mode-utilities {
+      bottom: 0.5rem;
+      right: 0.5rem;
+      max-width: calc(100% - 6rem);
+    }
+    .visual-mode-utilities.vn-pos {
+      bottom: auto;
+      top: 5.2rem;
+      right: 0.45rem;
+      max-width: none;
+    }
+  }
+  .vm-btn {
+    min-height: 32px;
+    padding: 0.22rem 0.58rem;
+    border-radius: var(--r-md);
+    border: 1px solid var(--line);
+    background: color-mix(in srgb, var(--sunken) 88%, transparent);
+    color: var(--paper);
+    font-size: var(--t-xs);
+    font-weight: 650;
+    cursor: pointer;
+    backdrop-filter: blur(6px);
+  }
+  .vm-btn:hover {
+    border-color: var(--sodium);
+  }
+  .vm-btn.active {
+    background: var(--sodium);
+    color: var(--ink-on-accent);
+    border-color: transparent;
+  }
+  .vm-btn.badge-btn {
+    border-color: var(--sodium);
+  }
+  .stage-drawer {
+    position: absolute;
+    top: 0;
+    right: 0;
+    bottom: 0;
+    width: min(23rem, 92vw);
+    z-index: var(--z-pop);
+    display: flex;
+    flex-direction: column;
+    background: var(--asphalt);
+    border-left: 1px solid var(--line);
+    box-shadow: -8px 0 24px rgba(0, 0, 0, 0.35);
+  }
+  .stage-drawer-head {
+    flex: none;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 0.45rem 0.6rem;
+    background: var(--sunken);
+    border-bottom: 1px solid var(--line);
+  }
+  .stage-drawer-tabs {
+    display: flex;
+    gap: 0.3rem;
+  }
+  .stage-drawer-tabs button {
+    min-height: 32px;
+    padding: 0.18rem 0.65rem;
+    border-radius: var(--r-pill);
+    border: 1px solid var(--line);
+    background: var(--raised);
+    color: var(--muted);
+    font-size: var(--t-xs);
+    font-weight: 700;
+    cursor: pointer;
+  }
+  .stage-drawer-tabs button.active {
+    background: var(--sodium);
+    color: var(--ink-on-accent);
+    border-color: transparent;
+  }
+  .stage-drawer-close {
+    width: 32px;
+    height: 32px;
+    border-radius: var(--r-md);
+    border: 1px solid var(--line);
+    background: var(--raised);
+    color: var(--paper);
+    font-size: 1.05rem;
+    cursor: pointer;
+  }
+  .stage-drawer-body {
+    flex: 1;
+    min-height: 0;
+    overflow-y: auto;
+    padding: 0.6rem 0.7rem 3.5rem;
+    display: flex;
+    flex-direction: column;
+    gap: 0.5rem;
+  }
+  .drawer-actions {
+    display: flex;
+    gap: 0.35rem;
+    flex-wrap: wrap;
+  }
+  .drawer-feed {
+    padding: 0;
+  }
   @media (min-width: 861px) {
-    .scene {
+    .scene:not(.visual-mode) {
       overflow-y: auto;
     }
     .scene .backdrop {

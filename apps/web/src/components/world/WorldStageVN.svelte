@@ -17,7 +17,14 @@
   import { WorldController } from '../../lib/world/world-controller';
   import ModHudOverlay from '../ModHudOverlay.svelte';
   import { applyWorldStyleFinish2D, drawSideBackdrop2D } from './world-backdrop-2d';
-  import { projectWorldStageSnapshot, type WorldStageActor } from './world-stage-state';
+  import {
+    projectWorldStageSnapshot,
+    readSavedDressState,
+    safeWorldDressState,
+    setSavedDressState,
+    type WorldDressState,
+    type WorldStageActor,
+  } from './world-stage-state';
 
   let {
     modalOpen = false,
@@ -42,11 +49,21 @@
 
   const adultAllowed = $derived.by(() => {
     session.version;
-    return isAdultHooksAllowed(ADULT_AGE);
+    return isAdultHooksAllowed(session.game?.player.age ?? 0);
   });
 
   let canvasEl = $state<HTMLCanvasElement | null>(null);
-  let activeWear = $state<'clothed' | 'basewear' | 'uncensored'>('clothed');
+  const activeWear = $derived.by<WorldDressState>(() => {
+    session.version;
+    return safeWorldDressState(readSavedDressState(session.game), session.game?.player.age, adultAllowed);
+  });
+  function changeWear(next: WorldDressState) {
+    const safe = safeWorldDressState(next, session.game?.player.age, adultAllowed);
+    session.mutate((game) => setSavedDressState(game, safe));
+    worldCtrl?.setWearMode(safe);
+    dirty = true;
+    lastSig = '';
+  }
   let activeRoomId = $state('');
   const placeName = $derived.by(() => {
     session.version;
@@ -310,7 +327,12 @@
           {/each}
         </select>
         {#if adultAllowed}
-          <select class="hud-select" aria-label="Presentation" bind:value={activeWear}>
+          <select
+            class="hud-select"
+            aria-label="Presentation"
+            value={activeWear}
+            onchange={(e) => changeWear(e.currentTarget.value as WorldDressState)}
+          >
             <option value="clothed">Clothed</option>
             <option value="basewear">Loungewear</option>
             <option value="uncensored">Uncensored (18+)</option>
@@ -377,7 +399,7 @@
     min-height: 0;
     height: 100%;
     overflow: hidden;
-    background: #0f172a;
+    background: var(--asphalt);
   }
   .vn-viewport {
     position: relative;
@@ -446,9 +468,9 @@
   }
   .pill-row button.active,
   .cast-chip.active {
-    background: #38bdf8;
-    color: #0f172a;
-    border-color: #38bdf8;
+    background: var(--sodium);
+    color: var(--ink-on-accent);
+    border-color: transparent;
     font-weight: 700;
   }
   .vn-cast-bar {
@@ -487,7 +509,7 @@
     padding: 0.16rem 0.58rem;
     border-radius: 999px;
     background: var(--sodium, #f59e0b);
-    color: #0f172a;
+    color: var(--ink-on-accent, #14161d);
   }
   .vn-actions button {
     font-size: 0.74rem;

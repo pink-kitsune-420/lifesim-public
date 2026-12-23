@@ -8,7 +8,7 @@
   import { LOOK_ICONS, pauseNotes } from '../lib/pause';
   import { session } from '../lib/session.svelte';
   import { skyAt } from '../lib/sky';
-  import { WORLD_VIEW_MODES, isTurnFriendlyWorldMode, ui } from '../lib/ui.svelte';
+  import { WORLD_VIEW_MODES, isMultiplayerSupportedMode, isTurnFriendlyWorldMode, ui } from '../lib/ui.svelte';
   import { worldMultiplayer } from '../lib/world/multiplayer-client';
   import { DAY_LENGTH_PRESETS, TIME_RATE_PRESETS, formatDayLengthLabel } from '../lib/world/world-clock';
   import type { ActionView } from '../lib/shortcuts';
@@ -101,7 +101,8 @@
     return `${session.clockConfig.rateMultiplier}x`;
   });
 
-  const statsOpenOnDesktop = $derived(!ui.narrow && !!workspace.data.panels.find((p) => p.id === 'life.stats')?.open);
+  const mpModeAllowed = $derived(isMultiplayerSupportedMode(ui.worldViewMode) || session.multiplayerMirror);
+  const statsOpenOnDesktop = $derived(!ui.narrow && ui.worldViewMode === 'text' && !!workspace.data.panels.find((p) => p.id === 'life.stats')?.open);
   const cap = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
 </script>
 
@@ -308,39 +309,47 @@
       {#if viewMenuOpen}
         <div class="top-popover view-mode-menu" role="group" aria-label="World view mode" data-testid="view-mode-switcher">
           {#each WORLD_VIEW_MODES as m (m.id)}
+            {@const mpBlocked = session.multiplayerMirror && !isMultiplayerSupportedMode(m.id)}
             <button
               type="button"
               class="view-mode-item"
               class:active={ui.worldViewMode === m.id}
               data-view-mode={m.id}
               aria-pressed={ui.worldViewMode === m.id}
+              disabled={mpBlocked}
+              title={mpBlocked ? 'Leave Multiplayer to switch to turn-based mode' : undefined}
               onclick={() => {
+                if (mpBlocked) return;
                 ui.setWorldViewMode(m.id);
                 viewMenuOpen = false;
               }}
             >
-              <span>{m.label}</span>
+              <span>{m.label}{mpBlocked ? ' (MP off)' : ''}</span>
               {#if ui.worldViewMode === m.id}<span aria-hidden="true">✓</span>{/if}
             </button>
           {/each}
-          <div class="menu-sep"></div>
-          <button
-            type="button"
-            class="view-mode-item mp-item"
-            onclick={() => {
-              viewMenuOpen = false;
-              ui.openMultiplayer();
-            }}
-          >
-            <span>Multiplayer…</span>
-          </button>
+          {#if mpModeAllowed}
+            <div class="menu-sep"></div>
+            <button
+              type="button"
+              class="view-mode-item mp-item"
+              onclick={() => {
+                viewMenuOpen = false;
+                ui.openMultiplayer();
+              }}
+            >
+              <span>Multiplayer…</span>
+            </button>
+          {/if}
         </div>
       {/if}
     </div>
 
-    <button type="button" class="status-control mp-top-btn" onclick={() => ui.openMultiplayer()} data-testid="topbar-multiplayer-btn">
-      Multiplayer
-    </button>
+    {#if mpModeAllowed}
+      <button type="button" class="status-control mp-top-btn" onclick={() => ui.openMultiplayer()} data-testid="topbar-multiplayer-btn">
+        Multiplayer
+      </button>
+    {/if}
   </div>
 
   <div class="end">

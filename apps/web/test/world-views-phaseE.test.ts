@@ -4,6 +4,7 @@ import { ADULT_AGE, Game, loadMods } from '@lifesim/engine';
 import {
   WORLD_VIEW_MODE_STORAGE_KEY,
   WORLD_VIEW_MODES,
+  isMultiplayerSupportedMode,
   isTurnFriendlyWorldMode,
   isWalkableWorldMode,
   isWorldViewMode,
@@ -19,10 +20,12 @@ import {
   postureToBodyLoop,
   postureToPoseId,
   projectWorldStageSnapshot,
+  readSavedDressState,
   resolveActorPaletteForWorld,
   roomMeterToSideScreen,
   roomMeterToTopDown,
   safeWorldDressState,
+  setSavedDressState,
   topDownToRoomMeter,
   yawToCardinal,
   yawToSideFacing,
@@ -41,44 +44,52 @@ function createLindenGame(seed = 42) {
 }
 
 describe('Phase E — WorldViewMode catalog & persistence', () => {
-  it('supports all 7 unified world presentation modes with expected labels', () => {
+  it('supports all 6 mode-native world presentation modes with expected labels (Hybrid retired)', () => {
     const ids = WORLD_VIEW_MODES.map((m) => m.id);
-    expect(ids).toEqual(['text', 'hybrid', '3d', '2.5d', 'side-2d', 'top-down', 'vn']);
+    expect(ids).toEqual(['text', '3d', '2.5d', 'side-2d', 'top-down', 'vn']);
     // Preserve exact labels used by existing e2e/world-iso-snap.spec.ts
     expect(WORLD_VIEW_MODES.find((m) => m.id === '3d')?.label).toBe('3D World');
     expect(WORLD_VIEW_MODES.find((m) => m.id === '2.5d')?.label).toBe('2.5D World');
 
     for (const id of ids) expect(isWorldViewMode(id)).toBe(true);
+    expect(isWorldViewMode('hybrid')).toBe(false);
     expect(isWorldViewMode('invalid-mode')).toBe(false);
     expect(isWorldViewMode(null)).toBe(false);
   });
 
-  it('classifies turn-friendly vs walkable modes coherently', () => {
+  it('classifies turn-friendly, walkable, and multiplayer-supported modes coherently', () => {
     expect(isTurnFriendlyWorldMode('text')).toBe(true);
     expect(isTurnFriendlyWorldMode('vn')).toBe(true);
-    expect(isTurnFriendlyWorldMode('hybrid')).toBe(false);
     expect(isTurnFriendlyWorldMode('3d')).toBe(false);
     expect(isTurnFriendlyWorldMode('2.5d')).toBe(false);
     expect(isTurnFriendlyWorldMode('side-2d')).toBe(false);
     expect(isTurnFriendlyWorldMode('top-down')).toBe(false);
 
-    expect(isWalkableWorldMode('hybrid')).toBe(true);
     expect(isWalkableWorldMode('3d')).toBe(true);
     expect(isWalkableWorldMode('2.5d')).toBe(true);
     expect(isWalkableWorldMode('side-2d')).toBe(true);
     expect(isWalkableWorldMode('top-down')).toBe(true);
     expect(isWalkableWorldMode('text')).toBe(false);
     expect(isWalkableWorldMode('vn')).toBe(false);
+
+    expect(isMultiplayerSupportedMode('3d')).toBe(true);
+    expect(isMultiplayerSupportedMode('2.5d')).toBe(true);
+    expect(isMultiplayerSupportedMode('side-2d')).toBe(true);
+    expect(isMultiplayerSupportedMode('top-down')).toBe(true);
+    expect(isMultiplayerSupportedMode('text')).toBe(false);
+    expect(isMultiplayerSupportedMode('vn')).toBe(false);
   });
 
-  it('persists and reads WorldViewMode safely from storage', () => {
+  it('persists, reads, and migrates legacy hybrid WorldViewMode safely from storage', () => {
     const bag = new Map<string, string>();
     const store = {
       getItem: (k: string) => bag.get(k) ?? null,
       setItem: (k: string, v: string) => void bag.set(k, v),
     };
     expect(readStoredWorldViewMode(store)).toBe('text');
-    for (const mode of ['hybrid', '3d', '2.5d', 'side-2d', 'top-down', 'vn', 'text'] as WorldViewMode[]) {
+    bag.set(WORLD_VIEW_MODE_STORAGE_KEY, 'hybrid');
+    expect(readStoredWorldViewMode(store)).toBe('3d');
+    for (const mode of ['3d', '2.5d', 'side-2d', 'top-down', 'vn', 'text'] as WorldViewMode[]) {
       persistWorldViewMode(mode, store);
       expect(bag.get(WORLD_VIEW_MODE_STORAGE_KEY)).toBe(mode);
       expect(readStoredWorldViewMode(store)).toBe(mode);
@@ -183,5 +194,43 @@ describe('Phase E — world-stage-state projection, safety & determinism', () =>
     ]);
     expect(hit?.id).toBe('front');
     expect(hitTestWorldActor2D(400, 400, [{ id: 'a', kind: 'npc', x: 100, y: 100, radiusX: 20, radiusY: 20 }])).toBeNull();
+  });
+
+  it('persists dress state via event-sourced world.dress-state and preserves replay determinism', () => {
+    const { content, game } = createLindenGame(123);
+    expect(readSavedDressState(game)).toBe('clothed');
+    setSavedDressState(game, 'basewear');
+    expect(readSavedDressState(game)).toBe('basewear');
+    const replayed = Game.replay(content, game.log);
+    expect(replayed.world).toEqual(game.world);
+    expect((replayed.world.flags.dressStates as Record<string, string>)[game.player.id]).toBe('basewear');
+  });
+
+  it('spawns place-tag & room-kind archetype stations without Checkers Seat or outdoor table spam', () => {
+    const { game } = createLindenGame(55);
+    const ctrl = new WorldController(game, 'clothed');
+    const zone = ctrl.getZone();
+    const home = game.world.places[game.player.location]!;
+    const homeStations = buildRoomActivityStations(home, zone.room, zone);
+    expect(homeStations.some((s) => s.kind === 'checkers')).toBe(false);
+
+    const cafe = Object.values(game.world.places).find((p) => p.kind === 'cafe' || p.tags.includes('cafe'));
+    if (cafe) {
+      const cafeStations = buildRoomActivityStations(cafe, { id: 'main', name: 'Main', kind: 'cafe' } as typeof zone.room, zone);
+      expect(cafeStations.some((s) => s.kind === 'shop')).toBe(true);
+      expect(cafeStations.some((s) => s.kind === 'checkers' || s.kind === 'chess')).toBe(false);
+    }
+
+    const shop = Object.values(game.world.places).find((p) => p.kind === 'shop' && !p.tags.includes('cafe') && !p.tags.includes('bar'));
+    if (shop) {
+      const shopStations = buildRoomActivityStations(shop, { id: 'main', name: 'Shop', kind: 'shop' } as typeof zone.room, zone);
+      expect(shopStations.map((s) => s.kind)).toEqual(['shop']);
+    }
+
+    const park = Object.values(game.world.places).find((p) => p.kind === 'park' || p.tags.includes('outdoors'));
+    if (park) {
+      const parkStations = buildRoomActivityStations(park, { id: 'main', name: 'Park', kind: 'outdoors' } as typeof zone.room, zone);
+      expect(parkStations.some((s) => s.kind === 'chess' || s.kind === 'checkers' || s.kind === 'poker')).toBe(false);
+    }
   });
 });

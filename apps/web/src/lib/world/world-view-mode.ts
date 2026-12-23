@@ -1,7 +1,7 @@
 // Pure, display-layer WorldViewMode definitions and persistence helpers.
 // Kept rune-free so both Svelte components and Node/Vitest tests share one source of truth.
 
-export type WorldViewMode = 'text' | 'hybrid' | '3d' | '2.5d' | 'side-2d' | 'top-down' | 'vn';
+export type WorldViewMode = 'text' | '3d' | '2.5d' | 'side-2d' | 'top-down' | 'vn';
 
 export interface WorldViewModeOption {
   id: WorldViewMode;
@@ -15,7 +15,6 @@ export const WORLD_VIEW_MODE_STORAGE_KEY = 'lifesim.worldViewMode.v1';
 
 export const WORLD_VIEW_MODES: readonly WorldViewModeOption[] = [
   { id: 'text', label: 'Text', shortLabel: 'Text', turnFriendly: true, walkable: false },
-  { id: 'hybrid', label: 'Hybrid', shortLabel: 'Hybrid', turnFriendly: false, walkable: true },
   { id: '3d', label: '3D World', shortLabel: '3D', turnFriendly: false, walkable: true },
   { id: '2.5d', label: '2.5D World', shortLabel: '2.5D', turnFriendly: false, walkable: true },
   { id: 'side-2d', label: '2D Side', shortLabel: 'Side', turnFriendly: false, walkable: true },
@@ -32,7 +31,12 @@ export function isTurnFriendlyWorldMode(mode: WorldViewMode): boolean {
 }
 
 export function isWalkableWorldMode(mode: WorldViewMode): boolean {
-  return mode === 'hybrid' || mode === '3d' || mode === '2.5d' || mode === 'side-2d' || mode === 'top-down';
+  return mode === '3d' || mode === '2.5d' || mode === 'side-2d' || mode === 'top-down';
+}
+
+/** Shared live multiplayer is only supported in real-time walkable modes. */
+export function isMultiplayerSupportedMode(mode: WorldViewMode): boolean {
+  return isWalkableWorldMode(mode);
 }
 
 export function readStoredWorldViewMode(storage?: Pick<Storage, 'getItem'> | null): WorldViewMode {
@@ -40,6 +44,7 @@ export function readStoredWorldViewMode(storage?: Pick<Storage, 'getItem'> | nul
   if (!store) return 'text';
   try {
     const raw = store.getItem(WORLD_VIEW_MODE_STORAGE_KEY);
+    if (raw === 'hybrid') return '3d';
     return isWorldViewMode(raw) ? raw : 'text';
   } catch {
     return 'text';

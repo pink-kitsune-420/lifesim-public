@@ -54,6 +54,7 @@ export interface Anchor {
 import {
   WORLD_VIEW_MODE_STORAGE_KEY,
   WORLD_VIEW_MODES,
+  isMultiplayerSupportedMode,
   isTurnFriendlyWorldMode,
   isWalkableWorldMode,
   isWorldViewMode,
@@ -66,6 +67,7 @@ import {
 export {
   WORLD_VIEW_MODE_STORAGE_KEY,
   WORLD_VIEW_MODES,
+  isMultiplayerSupportedMode,
   isTurnFriendlyWorldMode,
   isWalkableWorldMode,
   isWorldViewMode,
@@ -143,8 +145,10 @@ class Ui {
   picturesTab = $state<PicturesTabKind | null>(null);
   /** Full-focus interactive Activity Stage brought directly onto the main screen when clicking Start. */
   stage = $state<ActivityStage | null>(null);
-  /** Playable world mode ('text' classic default, 'hybrid' split, '3d', '2.5d', 'side-2d', 'top-down', or 'vn'). */
+  /** Playable world mode ('text' classic default, '3d', '2.5d', 'side-2d', 'top-down', or 'vn'). */
   worldViewMode = $state<WorldViewMode>(readStoredWorldViewMode());
+  /** Dismissible slide-over drawer used in non-Text full-bleed modes for story log or floorplan/town map. */
+  stageDrawer = $state<'story' | 'map' | null>(null);
   /** Multiplayer join/host modal open state. */
   multiplayerOpen = $state(false);
   /** Whether the user dismissed the first-play orientation guide strip. */
@@ -354,7 +358,16 @@ class Ui {
   setWorldViewMode(mode: WorldViewMode) {
     if (!isWorldViewMode(mode)) return;
     this.worldViewMode = mode;
+    if (mode === 'text') this.stageDrawer = null;
     persistWorldViewMode(mode);
+  }
+
+  toggleStageDrawer(tab: 'story' | 'map') {
+    this.stageDrawer = this.stageDrawer === tab ? null : tab;
+  }
+
+  closeStageDrawer() {
+    this.stageDrawer = null;
   }
 
   openMultiplayer() {

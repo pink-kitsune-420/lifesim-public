@@ -39,7 +39,7 @@ import { DesktopKV, isDesktop } from './desktop';
 import { keepPicturesIn } from '@lifesim/images';
 import { picturesIn, smaller } from './pictures';
 import { isRemote, pairingCode, RemoteKV, remoteAiSettings, remotePictures, watchPairing } from './remote';
-import { isTurnFriendlyWorldMode, ui } from './ui.svelte';
+import { isMultiplayerSupportedMode, isTurnFriendlyWorldMode, ui } from './ui.svelte';
 import { worldMultiplayer, type WorldClockSyncEvent } from './world/multiplayer-client';
 import {
   classifyTimedActionKind,
@@ -502,6 +502,9 @@ class Session extends SessionSaves {
       this.multiplayerMirror = true;
       this.slotId = null;
       this.game = mirror;
+      if (!isMultiplayerSupportedMode(ui.worldViewMode)) {
+        ui.setWorldViewMode('3d');
+      }
       this.needSamples = {};
       this.watchAi(mirror);
       this.version++;

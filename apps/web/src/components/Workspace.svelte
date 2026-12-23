@@ -45,9 +45,12 @@
   });
 
   let preview = $state<PanelPlacement | null>(null);
-  const opened = $derived(panels.filter((p) => p.open).map((p) => (preview?.id === p.id ? preview : p)));
-  const compact = $derived(ui.narrow && opened.map((p) => p.id).join(',') === 'life.scene,life.people');
-  const splitRail = $derived(!ui.narrow && opened.length >= 2 && opened[0]?.id === 'life.scene' && opened.every((p) => !p.floating));
+  const fullBleed = $derived(ui.worldViewMode !== 'text');
+  const opened = $derived(
+    fullBleed ? panels.filter((p) => p.id === 'life.scene') : panels.filter((p) => p.open).map((p) => (preview?.id === p.id ? preview : p)),
+  );
+  const compact = $derived(!fullBleed && ui.narrow && opened.map((p) => p.id).join(',') === 'life.scene,life.people');
+  const splitRail = $derived(!fullBleed && !ui.narrow && opened.length >= 2 && opened[0]?.id === 'life.scene' && opened.every((p) => !p.floating));
   const railPanels = $derived(splitRail ? opened.slice(1) : []);
 
   const wideThreeCol = $derived(
@@ -159,6 +162,7 @@
 <div
   class="workspace"
   class:compact
+  class:full-bleed={fullBleed}
   class:split={splitRail && !wideThreeCol}
   class:wide3={wideThreeCol}
   class:narrow={ui.narrow}
@@ -594,6 +598,17 @@
   .workspace[inert] {
     opacity: 0.35;
   }
+  .workspace.full-bleed {
+    overflow: hidden;
+  }
+  .workspace.full-bleed > .window.room {
+    flex: 1 1 100%;
+    min-width: 0;
+    min-height: 0;
+    max-height: none;
+    width: 100%;
+    height: 100%;
+  }
   .workspace.split {
     display: grid;
     width: 100%;
@@ -837,12 +852,12 @@
     flex-direction: column;
     overflow-y: auto;
   }
-  .narrow:not(.compact) .window {
+  .narrow:not(.compact):not(.full-bleed) .window {
     flex: none;
     max-height: 68%;
     min-height: 4rem;
   }
-  .narrow:not(.compact) .room {
+  .narrow:not(.compact):not(.full-bleed) .room {
     min-height: min(22rem, 66%);
   }
   .compact {

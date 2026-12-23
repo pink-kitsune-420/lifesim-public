@@ -115,19 +115,34 @@ function clamp01(v: number): number {
   return Number.isFinite(v) ? Math.max(0, Math.min(1, v)) : 0;
 }
 
+export type WorldDressState = 'clothed' | 'basewear' | 'uncensored';
+
 /**
  * Enforce the `ADULT_AGE = 18` + `adultAllowed` + `dressState === 'uncensored'` boundary
  * uniformly across every live gameplay view mode.
  */
-export function safeWorldDressState(
-  wearMode: string | undefined,
-  actorAge: number | undefined,
-  adultAllowed: boolean,
-): 'clothed' | 'basewear' | 'uncensored' {
+export function safeWorldDressState(wearMode: string | undefined, actorAge: number | undefined, adultAllowed: boolean): WorldDressState {
   const safeAge = typeof actorAge === 'number' && Number.isFinite(actorAge) ? actorAge : 0;
   if (wearMode === 'uncensored' && adultAllowed && safeAge >= ADULT_AGE) return 'uncensored';
   if (wearMode === 'basewear') return 'basewear';
   return 'clothed';
+}
+
+/** Read a character's saved wardrobe-backed dress state from `world.flags.dressStates`. */
+export function readSavedDressState(game: Game | null | undefined, actorId?: string): WorldDressState {
+  if (!game) return 'clothed';
+  const id = actorId ?? game.player.id;
+  const rawMap = game.world.flags.dressStates;
+  if (!rawMap || typeof rawMap !== 'object' || Array.isArray(rawMap)) return 'clothed';
+  const value = (rawMap as Record<string, unknown>)[id];
+  if (value === 'basewear' || value === 'uncensored') return value;
+  return 'clothed';
+}
+
+/** Persist a character's dress state through event-sourced `game.emit('world.dress-state', ...)`. */
+export function setSavedDressState(game: Game, dressState: WorldDressState, actorId?: string): void {
+  const who = actorId ?? game.player.id;
+  game.emit('world.dress-state', { who, dressState });
 }
 
 export function postureToBodyLoop(posture: WorldPosture, locomotion: WorldActorState['locomotion']): BodyAnimationId {

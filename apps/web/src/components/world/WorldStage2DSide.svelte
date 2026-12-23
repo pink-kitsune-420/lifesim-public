@@ -15,22 +15,20 @@
   import { typingIn } from '../../lib/keys';
   import { session } from '../../lib/session.svelte';
   import { ui } from '../../lib/ui.svelte';
-  import {
-    buildRoomActivityStations,
-    findNearestActivityStation,
-    launchActivityStation,
-    seatActorAtStation,
-    type ActivityStation,
-  } from '../../lib/world/activity-stations';
-  import { AICompanionManager } from '../../lib/world/ai-companions';
+  import { buildRoomActivityStations, findNearestActivityStation, type ActivityStation } from '../../lib/world/activity-stations';
   import { WorldController } from '../../lib/world/world-controller';
   import ModHudOverlay from '../ModHudOverlay.svelte';
   import { applyWorldStyleFinish2D, drawSideBackdrop2D } from './world-backdrop-2d';
+  import { dispatchWorldStation } from './world-station-dispatch';
   import {
     hitTestWorldActor2D,
     projectWorldStageSnapshot,
+    readSavedDressState,
     roomMeterToSideScreen,
+    safeWorldDressState,
+    setSavedDressState,
     type WorldActorHit2D,
+    type WorldDressState,
     type WorldStageActor,
   } from './world-stage-state';
 
@@ -51,11 +49,21 @@
 
   const adultAllowed = $derived.by(() => {
     session.version;
-    return isAdultHooksAllowed(ADULT_AGE);
+    return isAdultHooksAllowed(session.game?.player.age ?? 0);
   });
 
   let canvasEl = $state<HTMLCanvasElement | null>(null);
-  let activeWear = $state<'clothed' | 'basewear' | 'uncensored'>('clothed');
+  const activeWear = $derived.by<WorldDressState>(() => {
+    session.version;
+    return safeWorldDressState(readSavedDressState(session.game), session.game?.player.age, adultAllowed);
+  });
+  function changeWear(next: WorldDressState) {
+    const safe = safeWorldDressState(next, session.game?.player.age, adultAllowed);
+    session.mutate((game) => setSavedDressState(game, safe));
+    worldCtrl?.setWearMode(safe);
+    dirty = true;
+    lastSig = '';
+  }
   let activeRoomId = $state('');
   const placeName = $derived.by(() => {
     session.version;
@@ -70,7 +78,6 @@
   let joyOrigin = { x: 0, y: 0 };
 
   const keysHeld = { forward: false, backward: false, left: false, right: false, sprint: false };
-  const companionMgr = new AICompanionManager();
   let worldCtrl: WorldController | null = null;
   let boundGame: typeof session.game = null;
   let builtZoneId = '';
@@ -98,18 +105,10 @@
   });
 
   function useStation(st: ActivityStation) {
-    if (!session.game || !worldCtrl) return;
-    seatActorAtStation(worldCtrl, st);
-    if (st.kind === 'cooking') {
-      ui.open('kitchen', null);
-      return;
-    }
-    if (st.kind === 'workout') {
-      ui.open('train', null);
-      return;
-    }
-    session.mutate((game) => {
-      launchActivityStation(game, st, { companionId: null, multiplayerRoomId: null });
+    dispatchWorldStation(worldCtrl, st, {
+      onNotice: (msg) => {
+        statusNotice = msg;
+      },
     });
   }
 
@@ -211,11 +210,11 @@
     ctx.save();
     ctx.font = '700 11px system-ui, -apple-system, sans-serif';
     const tw = Math.max(36, ctx.measureText(label).width + 12);
-    ctx.fillStyle = actor.isPlayer ? 'rgba(56, 189, 248, 0.92)' : selected ? 'rgba(251, 191, 36, 0.94)' : 'rgba(15, 23, 42, 0.8)';
+    ctx.fillStyle = actor.isPlayer ? 'rgba(245, 158, 11, 0.94)' : selected ? 'rgba(251, 191, 36, 0.96)' : 'rgba(20, 22, 29, 0.86)';
     ctx.beginPath();
     ctx.roundRect?.(x - tw / 2, y - 9, tw, 18, 9);
     ctx.fill();
-    ctx.fillStyle = actor.isPlayer || selected ? '#0f172a' : '#f8fafc';
+    ctx.fillStyle = actor.isPlayer || selected ? '#14161d' : '#f8fafc';
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
     ctx.fillText(label, x, y + 0.5);
@@ -226,7 +225,6 @@
     if (!canvasEl || !session.game) return;
     boundGame = session.game;
     worldCtrl = new WorldController(session.game, activeWear);
-    companionMgr.setCount(0, worldCtrl.getZone());
 
     let lastMs = performance.now();
     let elapsed = 0;
@@ -263,13 +261,16 @@
       }
 
       const walk = computeWalkMoveVector(keysHeld, joystickVec, 0);
-      const stepRes = worldCtrl.step(rawDt, { moveX: walk.moveX, moveZ: walk.moveZ, sprint: walk.sprint }, (portal) => {
-        if (portal.kind === 'door' && portal.targetRoomId) {
-          session.version++;
-          statusNotice = `Entered ${portal.label.replace(/^To /, '')}`;
-          dirty = true;
-        }
-      });
+      const stepRes = worldCtrl.step(rawDt, { moveX: walk.moveX, moveZ: walk.moveZ, sprint: walk.sprint });
+      const portal = stepRes.portalTriggered;
+      if (portal?.kind === 'door' && portal.targetRoomId) {
+        const targetId = portal.targetRoomId;
+        session.mutate(() => worldCtrl?.enterRoomById(targetId));
+        statusNotice = `Entered ${portal.label.replace(/^To /, '')}`;
+        dirty = true;
+      } else if (portal?.kind === 'exit') {
+        ui.open('act', null, { path: ['Go'] });
+      }
       const player = worldCtrl.getPlayer();
       nearestStation = findNearestActivityStation(stations, player.x, player.z, 1.55);
 
@@ -317,7 +318,7 @@
         game: session.game,
         zone,
         playerActor: player,
-        secondaryActors: [...worldCtrl.getNpcsInRoom(), ...companionMgr.toWorldActors()],
+        secondaryActors: worldCtrl.getNpcsInRoom(),
         stations,
         artStyle: art,
         wearMode: activeWear,
@@ -348,7 +349,7 @@
       for (const st of snap.stations) {
         const p = roomMeterToSideScreen(st.x, st.z, snap.bounds, cw, ch, cameraX);
         ctx.save();
-        ctx.strokeStyle = nearestStation?.id === st.id ? '#38bdf8' : 'rgba(255,255,255,0.45)';
+        ctx.strokeStyle = nearestStation?.id === st.id ? '#f59e0b' : 'rgba(255,255,255,0.45)';
         ctx.lineWidth = nearestStation?.id === st.id ? 2.5 : 1.5;
         ctx.beginPath();
         ctx.ellipse(p.sx, p.sy, 22 * p.depthScale, 7 * p.depthScale, 0, 0, Math.PI * 2);
@@ -467,7 +468,12 @@
         {/each}
       </select>
       {#if adultAllowed}
-        <select class="hud-select" aria-label="Presentation" bind:value={activeWear}>
+        <select
+          class="hud-select"
+          aria-label="Presentation"
+          value={activeWear}
+          onchange={(e) => changeWear(e.currentTarget.value as WorldDressState)}
+        >
           <option value="clothed">Clothed</option>
           <option value="basewear">Loungewear</option>
           <option value="uncensored">Uncensored (18+)</option>
@@ -570,9 +576,9 @@
   }
   .pill-row button.active,
   button.primary {
-    background: #38bdf8;
-    color: #0f172a;
-    border-color: #38bdf8;
+    background: var(--sodium);
+    color: var(--ink-on-accent);
+    border-color: transparent;
     font-weight: 700;
   }
   .interact-banner {
@@ -583,9 +589,9 @@
     display: flex;
     align-items: center;
     gap: 0.5rem;
-    background: rgba(15, 23, 42, 0.9);
-    color: #f8fafc;
-    border: 1px solid #38bdf8;
+    background: color-mix(in srgb, var(--sunken) 92%, transparent);
+    color: var(--paper);
+    border: 1px solid var(--sodium);
     border-radius: 9px;
     padding: 0.36rem 0.65rem;
     font-size: 0.78rem;
@@ -601,8 +607,9 @@
     bottom: 3.1rem;
     left: 50%;
     transform: translateX(-50%);
-    background: rgba(15, 23, 42, 0.86);
-    color: #bae6fd;
+    background: color-mix(in srgb, var(--sunken) 92%, transparent);
+    color: var(--paper);
+    border: 1px solid var(--line);
     padding: 0.26rem 0.6rem;
     border-radius: 7px;
     font-size: 0.74rem;
@@ -625,7 +632,7 @@
     width: 36px;
     height: 36px;
     border-radius: 999px;
-    background: rgba(56, 189, 248, 0.85);
+    background: color-mix(in srgb, var(--sodium) 85%, transparent);
   }
   @media (hover: hover) and (pointer: fine) {
     .joystick {
@@ -640,7 +647,8 @@
       scrollbar-width: none;
     }
     .interact-banner {
-      left: 5.2rem;
+      bottom: 3.3rem;
+      left: 5.75rem;
       right: 0.5rem;
       transform: none;
       justify-content: space-between;
