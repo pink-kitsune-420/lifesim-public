@@ -231,6 +231,7 @@
   let builtRoom: BuiltArchitecturalRoom | null = null;
   let ceilingLamp: THREE.PointLight | null = null;
   let streetScene: StreetScene | null = null;
+  const MOONLIGHT = new THREE.Color('#7f97e6');
   let builtLook = '';
   let worldMats: WorldMaterials | null = null;
   let playerRig: Rig3DInstance | null = null;
@@ -1184,9 +1185,12 @@
         );
         // The drawn look sets up its lights for one figure at the origin. Out in the world they follow the player and the time of day.
         keyLight.position.set(player.x - 6.6, 7.7, player.z + 6.5);
-        const lit = outdoors ? daylightNow : 0.6 + daylightNow * 0.4;
-        keyLight.intensity *= 0.25 + lit * 0.75;
-        hemiLight.intensity *= 0.5 + lit * 0.5;
+        const day = Math.max(0, (daylightNow - 0.18) / 0.82);
+        const lit = outdoors ? day : 0.65 + day * 0.35;
+        keyLight.intensity *= 0.2 + lit * 0.8;
+        hemiLight.intensity *= 0.32 + lit * 0.68;
+        // Moonlight outdoors; rooms keep their warm lamps.
+        if (outdoors) for (const light of [keyLight, hemiLight]) light.color.lerp(MOONLIGHT, (1 - day) * 0.6);
         try {
           renderer.render(scene, camRes.activeCamera);
         } finally {

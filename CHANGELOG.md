@@ -17,6 +17,10 @@ Each mod also carries its own semver in its definition; breaking data changes sh
 - **Rooms look the same in 3D, 2.5D, Side, Top-Down and VN.** One plan furnishes each room to scale, with doors set in walls, clear walkways and furniture that matches its purpose, and every view draws from it. The 3D views gain soft shadows.
 - **Top-Down characters are much larger** and the camera follows you.
 - **The town map puts venues on street fronts** instead of on top of roads, with ordinary buildings between them. AI-painted map tiles need repainting to match.
+- **Every world view reads better.** Characters face the way they walk, including their backs in the 2D views. Fast rides stay on screen, and the 2D and 2.5D cameras pull back as you speed up. Shop signs and windows are no longer painted over.
+- **2.5D starts on the diagonal and shows more of the street,** with sun shadows, a real night and the correct walls hidden at every angle.
+- **Pinch, `+`/`−` and on-screen zoom work in 3D and 2.5D.** World controls no longer overlap on phones and are at least 44 px tall on touch screens.
+- **VN shows where you really are:** the street when you're outside, darker after dark, with the main actions back on desktop.
 - For game makers: each view mode now lists its capabilities (`openWorld`, `ride`, `zoom`) in `world-view-mode.ts`.
 - **Character, Species, Anatomy, Style, Clothing & Animation Lab Audit Remediation (Phases 1–5):**
   - **Phase 1 — Runtime Stability & CI Gates (`F-01`, `F-13`):** deduplicated reactive `each` keys across anatomy/orifice/landmark panels (`AnatomyExtensionsPanel.svelte`, `MultiOrificeControls.svelte`, `StageLandmarkOverlay.svelte`, `LabInteractionsTab.svelte`) and reconciled `scripts/body-sweep.mjs` `fitLegBends` weight validation.

@@ -124,8 +124,8 @@
 
   /** How much height (ky) and depth (kz) each view shows, how tall and at least how wide it is in metres, and character proportions. */
   const VIEWS = {
-    'side-2d': { ky: 1, kz: 0.3, roomM: 4.5, streetM: 6.4, roomWideM: 4.4, streetWideM: 6, figureM: 1.72, chibi: false },
-    'top-down': { ky: 0.55, kz: 1, roomM: 5.5, streetM: 8, roomWideM: 5, streetWideM: 8, figureM: 1.4, chibi: true },
+    'side-2d': { ky: 1, kz: 0.3, roomM: 4.5, streetM: 6.4, roomWideM: 3.6, streetWideM: 5, figureM: 1.72, chibi: false },
+    'top-down': { ky: 0.55, kz: 1, roomM: 5.5, streetM: 8, roomWideM: 3.7, streetWideM: 5.4, figureM: 1.4, chibi: true },
   } as const;
   const cfg = $derived(VIEWS[view]);
   const ZOOM_MIN = 0.45;
