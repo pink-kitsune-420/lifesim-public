@@ -21,7 +21,7 @@ export interface ActionCategoryDef {
  * Canonical action categories ordered into four predictable life pillars:
  * 1. Purpose & Place (`Work`, `Learning`, `Order`, `Shop`)
  * 2. Body & Care (`Needs`, `Health`, `Fitness`, `Clothes`, `Grooming`, `Clinic & Salon`)
- * 3. Living & Fun (`Leisure`, `Games`, `Skills`, `Home`, `Bank`, `Goals`)
+ * 3. Living & Fun (`Leisure`, `Games`, `Skills`, `Home`, `Items`, `Bank`, `Goals`)
  * 4. Utility (`Phone`, `Time`) — always separated cleanly at the end
  */
 export const CANONICAL_ACTION_CATEGORIES: readonly ActionCategoryDef[] = [
@@ -42,6 +42,7 @@ export const CANONICAL_ACTION_CATEGORIES: readonly ActionCategoryDef[] = [
   { id: 'Games', group: 'living', order: 100, description: 'Board games, card tables, and solo games' },
   { id: 'Skills', group: 'living', order: 110, description: 'Independent study, practice, and focused desk work' },
   { id: 'Home', group: 'living', order: 120, chore: true, description: 'Dishes, home setup, and household upkeep' },
+  { id: 'Items', group: 'living', order: 125, chore: true, description: 'Putting things down and picking them up' },
   { id: 'Bank', group: 'living', order: 130, description: 'Deposits, withdrawals, and loans' },
   { id: 'Goals', group: 'living', order: 140, description: 'Life aspirations and personal goals' },
 
