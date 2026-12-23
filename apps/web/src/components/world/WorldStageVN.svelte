@@ -15,10 +15,9 @@
   import { resolveRenderStyleFromRender } from '../../lib/rig3d/render-styles';
   import { session } from '../../lib/session.svelte';
   import { ui } from '../../lib/ui.svelte';
-  import { buildRoomActivityStations } from '../../lib/world/activity-stations';
   import { WorldController } from '../../lib/world/world-controller';
   import ModHudOverlay from '../ModHudOverlay.svelte';
-  import { applyWorldStyleFinish2D, drawSideBackdrop2D } from './world-backdrop-2d';
+  import { applyWorldStyleFinish2D, paintVnBackdrop } from './world-backdrop-2d';
   import {
     projectWorldStageSnapshot,
     readSavedDressState,
@@ -204,14 +203,12 @@
       dirty = false;
       lastSig = sig;
 
-      const place = session.game.world.places[session.game.player.location];
-      const stations = place ? buildRoomActivityStations(place, zone.room, zone) : [];
       const snap = projectWorldStageSnapshot({
         game: session.game,
         zone,
         playerActor: worldCtrl.getPlayer(),
         secondaryActors: worldCtrl.getNpcsInRoom(),
-        stations,
+        stations: zone.stations,
         artStyle: art,
         wearMode: activeWear,
         adultAllowed,
@@ -237,18 +234,9 @@
         ctx.fillStyle = 'rgba(15, 23, 42, 0.28)';
         ctx.fillRect(0, 0, cw, ch);
       } else {
-        drawSideBackdrop2D({
-          ctx,
-          width: cw,
-          height: ch,
-          theme: snap.roomTheme,
-          templateKind: snap.templateKind,
-          sky: snap.sky,
-          daylight01: snap.daylight01,
-          bounds: snap.bounds,
-          landmarks: [],
-          vnMode: true,
-        });
+        const { lineArtAmount, inkColor } = activeRenderStyle.lineArt;
+        const look = { ink: lineArtAmount > 0.1 ? inkColor : null, daylight: snap.daylight01 };
+        paintVnBackdrop(ctx, zone, worldCtrl.getOpenWorld(), worldCtrl.getPlayer(), look, snap.sky, cw, ch);
       }
 
       // Draw crisp bust / upper-body live 2D rigged portraits: player on left, focused NPC on right

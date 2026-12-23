@@ -1,4 +1,6 @@
 <script lang="ts">
+  import { METRES_PER_UNIT } from '../lib/world/open-world';
+  import { streetPosition } from '../lib/world/world-controller';
   import { onDestroy, untrack } from 'svelte';
   import { fmtDuration, fmtHours, type ActionOption } from '@lifesim/engine';
   import {
@@ -98,6 +100,19 @@
       }
     }
     return byPlaceKey;
+  });
+
+  // Where the player is standing, when they're out on the street rather than inside a venue.
+  let street = $state.raw<ReturnType<typeof streetPosition>>(null);
+  $effect(() => {
+    const read = () => {
+      const g = session.game;
+      const at = g ? streetPosition(g) : null;
+      if (at?.x !== street?.x || at?.z !== street?.z || at?.yawRad !== street?.yawRad) street = at;
+    };
+    untrack(read);
+    const timer = setInterval(read, 250);
+    return () => clearInterval(timer);
   });
 
   const worldMeta = $derived.by(() => {
@@ -202,7 +217,10 @@
   function recenter() {
     const { g, currentPlace } = worldMeta;
     const coords = worldMapChunkDb.placeWorldCoords(g.world, currentPlace.id) ?? worldMapChunkDb.districtWorldCoords(g.world, currentPlace.district);
-    if (coords) {
+    if (street) {
+      camX = street.x / METRES_PER_UNIT;
+      camY = street.z / METRES_PER_UNIT;
+    } else if (coords) {
       camX = coords.x;
       camY = coords.y;
     }
@@ -507,6 +525,23 @@
             {/if}
           {/each}
         {/each}
+        {#if street}
+          <g
+            transform="translate({street.x / METRES_PER_UNIT}, {street.z / METRES_PER_UNIT}) scale({invScale})"
+            pointer-events="none"
+            data-testid="map-street-marker"
+          >
+            <title>{street.riding ? `You, on the ${street.riding.toLowerCase()}` : 'You, on foot'}</title>
+            <circle r="13" fill="rgba(240, 196, 106, 0.25)" />
+            <path
+              d="M0 9 L6 -6 L0 -3 L-6 -6 Z"
+              transform="rotate({(-street.yawRad * 180) / Math.PI})"
+              fill="#f0c46a"
+              stroke="#14161d"
+              stroke-width="1.5"
+            />
+          </g>
+        {/if}
       </svg>
 
       <!-- Chunk Coordinate HUD & Camera Controls -->

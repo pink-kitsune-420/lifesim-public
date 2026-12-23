@@ -51,23 +51,6 @@ export interface WorldStageActor {
   speedMps: number;
 }
 
-export interface WorldFurnitureLandmark {
-  id: string;
-  label: string;
-  kind: string;
-  x: number;
-  z: number;
-  w: number;
-  d: number;
-  height: number;
-  normalizedX: number;
-  normalizedZ: number;
-  colorHex: string;
-  spotId?: string;
-  stationId?: string;
-  portalId?: string;
-}
-
 export interface WorldRoomTab {
   id: string;
   name: string;
@@ -94,7 +77,6 @@ export interface WorldStageSnapshot {
   depthM: number;
   rooms: WorldRoomTab[];
   portals: WorldPortal[];
-  landmarks: WorldFurnitureLandmark[];
   stations: ActivityStation[];
   actors: WorldStageActor[];
   activeSpeakerId: string | null;
@@ -287,19 +269,9 @@ export function actorRigCacheKey(actor: Pick<WorldActorState, 'id' | 'name'>, pa
   ].join('|');
 }
 
-function landmarkColorFor(kind: string, theme: RoomThemePalette): string {
-  const k = kind.toLowerCase();
-  if (k.includes('bed') || k.includes('sofa') || k.includes('couch') || k.includes('booth')) return theme.rugHex ?? '#5f7a96';
-  if (k.includes('plant')) return '#4d8a59';
-  if (k.includes('stove') || k.includes('oven')) return '#ea580c';
-  if (k.includes('sink') || k.includes('tub') || k.includes('shower')) return '#0ea5e9';
-  if (k.includes('counter') || k.includes('bar')) return '#7c5338';
-  return theme.floorAccentHex;
-}
-
 /**
- * Pure, deterministic snapshot projection shared by `WorldStage3D`, `WorldStage2DSide`,
- * `WorldStageTopDown`, and `WorldStageVN`. Never mutates `game` state.
+ * Pure, deterministic snapshot projection shared by `WorldStage3D`, `WorldStage2D`,
+ * and `WorldStageVN`. Never mutates `game` state.
  */
 export function projectWorldStageSnapshot(params: {
   game: Game;
@@ -339,62 +311,6 @@ export function projectWorldStageSnapshot(params: {
 
   const w = Math.max(1, zone.space.width);
   const d = Math.max(1, zone.space.depth);
-  const normX = (x: number) => clamp01((x - zone.bounds.minX) / w);
-  const normZ = (z: number) => clamp01((z - zone.bounds.minZ) / d);
-
-  const landmarks: WorldFurnitureLandmark[] = [];
-  zone.space.furniture.forEach((f, idx) => {
-    landmarks.push({
-      id: `furn:${zone.room.id}:${idx}:${f.type}`,
-      label: f.type,
-      kind: f.type,
-      x: f.x,
-      z: f.z,
-      w: f.w,
-      d: f.d,
-      height: f.type === 'plant' ? 0.9 : f.type === 'cabinet' ? 1.4 : 0.72,
-      normalizedX: normX(f.x),
-      normalizedZ: normZ(f.z),
-      colorHex: landmarkColorFor(f.type, roomTheme),
-    });
-  });
-
-  if (templateKind === 'cafe' || templateKind === 'bar') {
-    const cx = 0;
-    const cz = -d / 2 + 0.75;
-    landmarks.push({
-      id: `sig:${zone.room.id}:counter`,
-      label: templateKind === 'cafe' ? 'Espresso Counter' : 'Bar Counter',
-      kind: 'counter',
-      x: cx,
-      z: cz,
-      w: Math.min(2.4, w * 0.52),
-      d: 0.62,
-      height: 1.0,
-      normalizedX: normX(cx),
-      normalizedZ: normZ(cz),
-      colorHex: landmarkColorFor('counter', roomTheme),
-    });
-  }
-
-  for (const st of stations) {
-    landmarks.push({
-      id: `station:${st.id}`,
-      label: st.label,
-      kind: st.furnitureType,
-      x: st.x,
-      z: st.z,
-      w: 0.76,
-      d: 0.56,
-      height: st.furnitureType === 'mat' ? 0.08 : 0.78,
-      normalizedX: normX(st.x),
-      normalizedZ: normZ(st.z),
-      colorHex: landmarkColorFor(st.furnitureType, roomTheme),
-      spotId: st.spotId,
-      stationId: st.id,
-    });
-  }
-
   const allRaw: WorldActorState[] = [playerActor, ...secondaryActors];
   const baseActors: WorldStageActor[] = allRaw.map((a) => {
     const isPlayer = a.kind === 'player';
@@ -477,80 +393,11 @@ export function projectWorldStageSnapshot(params: {
     depthM: d,
     rooms: roomsList.map((r) => ({ id: r.id, name: r.name, kind: r.kind, active: r.id === zone.room.id })),
     portals: [...zone.portals],
-    landmarks,
     stations: [...stations],
     actors,
     activeSpeakerId: npcPresent?.id ?? null,
     renderStyle,
     cadencePolicy,
-  };
-}
-
-/** Project a room-meter `(x, z)` coordinate onto a 2D side-scroller stage canvas with subtle depth parallax. */
-export function roomMeterToSideScreen(
-  x: number,
-  z: number,
-  bounds: WorldAABB,
-  width: number,
-  height: number,
-  cameraOffsetX = 0,
-): { sx: number; sy: number; depthScale: number; depth01: number } {
-  const spanX = Math.max(0.5, bounds.maxX - bounds.minX);
-  const spanZ = Math.max(0.5, bounds.maxZ - bounds.minZ);
-  const nx = clamp01((x - bounds.minX) / spanX);
-  const depth01 = clamp01((z - bounds.minZ) / spanZ); // 0 = back wall, 1 = foreground
-  const usableW = Math.max(120, width * 0.86);
-  const leftPad = (width - usableW) * 0.5;
-  const parallaxX = (depth01 - 0.5) * cameraOffsetX * 0.16;
-  const floorTop = height * 0.64;
-  const floorBot = height * 0.91;
-  return {
-    sx: leftPad + nx * usableW - cameraOffsetX * 0.35 + parallaxX,
-    sy: floorTop + depth01 * (floorBot - floorTop),
-    depthScale: 0.78 + depth01 * 0.28,
-    depth01,
-  };
-}
-
-/** Invertible room-meter → Top-Down floorplan canvas projection. */
-export function roomMeterToTopDown(
-  x: number,
-  z: number,
-  bounds: WorldAABB,
-  pad: number,
-  width: number,
-  height: number,
-): { px: number; py: number; scale: number } {
-  const spanX = Math.max(0.5, bounds.maxX - bounds.minX);
-  const spanZ = Math.max(0.5, bounds.maxZ - bounds.minZ);
-  const availW = Math.max(40, width - pad * 2);
-  const availH = Math.max(40, height - pad * 2);
-  const scale = Math.min(availW / spanX, availH / spanZ);
-  const drawnW = spanX * scale;
-  const drawnH = spanZ * scale;
-  const ox = (width - drawnW) * 0.5;
-  const oy = (height - drawnH) * 0.5;
-  return {
-    px: ox + (x - bounds.minX) * scale,
-    py: oy + (z - bounds.minZ) * scale,
-    scale,
-  };
-}
-
-/** Inverse Top-Down canvas pixel → room-meter `(x, z)` projection. */
-export function topDownToRoomMeter(px: number, py: number, bounds: WorldAABB, pad: number, width: number, height: number): { x: number; z: number } {
-  const spanX = Math.max(0.5, bounds.maxX - bounds.minX);
-  const spanZ = Math.max(0.5, bounds.maxZ - bounds.minZ);
-  const availW = Math.max(40, width - pad * 2);
-  const availH = Math.max(40, height - pad * 2);
-  const scale = Math.min(availW / spanX, availH / spanZ);
-  const drawnW = spanX * scale;
-  const drawnH = spanZ * scale;
-  const ox = (width - drawnW) * 0.5;
-  const oy = (height - drawnH) * 0.5;
-  return {
-    x: Math.max(bounds.minX, Math.min(bounds.maxX, bounds.minX + (px - ox) / scale)),
-    z: Math.max(bounds.minZ, Math.min(bounds.maxZ, bounds.minZ + (py - oy) / scale)),
   };
 }
 

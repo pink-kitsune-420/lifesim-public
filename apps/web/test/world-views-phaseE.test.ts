@@ -22,14 +22,12 @@ import {
   projectWorldStageSnapshot,
   readSavedDressState,
   resolveActorPaletteForWorld,
-  roomMeterToSideScreen,
-  roomMeterToTopDown,
   safeWorldDressState,
   setSavedDressState,
-  topDownToRoomMeter,
   yawToCardinal,
   yawToSideFacing,
 } from '../src/components/world/world-stage-state';
+import { px as projX, py as projY, unproject } from '../src/components/world/prop-paint-2d';
 
 function createLindenGame(seed = 42) {
   const { content } = loadMods(BUNDLED_MODS, DEFAULT_MODS);
@@ -177,16 +175,17 @@ describe('Phase E — world-stage-state projection, safety & determinism', () =>
     expect(yawToCardinal(Math.PI / 2)).toBe('e');
     expect(yawToCardinal((3 * Math.PI) / 2)).toBe('w');
 
-    const bounds = { minX: -3, maxX: 3, minZ: -2.5, maxZ: 2.5, heightM: 2.9 };
-    const td = roomMeterToTopDown(1.2, -0.8, bounds, 30, 800, 500);
-    const back = topDownToRoomMeter(td.px, td.py, bounds, 30, 800, 500);
-    expect(back.x).toBeCloseTo(1.2, 4);
-    expect(back.z).toBeCloseTo(-0.8, 4);
-
-    const near = roomMeterToSideScreen(0, -2, bounds, 800, 500, 0);
-    const fore = roomMeterToSideScreen(0, 2, bounds, 800, 500, 0);
-    expect(fore.sy).toBeGreaterThan(near.sy);
-    expect(fore.depthScale).toBeGreaterThan(near.depthScale);
+    // Both 2D views share one projection: a click maps back to the floor, and nearer things sit lower on screen.
+    for (const view of [
+      { s: 90, ox: 400, oy: 300, kz: 1, ky: 0.55 },
+      { s: 150, ox: 400, oy: 380, kz: 0.3, ky: 1 },
+    ]) {
+      const back = unproject(view, projX(view, 1.2), projY(view, 0, -0.8));
+      expect(back.x).toBeCloseTo(1.2, 4);
+      expect(back.z).toBeCloseTo(-0.8, 4);
+      expect(projY(view, 0, 2)).toBeGreaterThan(projY(view, 0, -2));
+      expect(projY(view, 1, 0)).toBeLessThan(projY(view, 0, 0));
+    }
 
     const hit = hitTestWorldActor2D(105, 110, [
       { id: 'back', kind: 'npc', x: 100, y: 100, radiusX: 25, radiusY: 40 },

@@ -920,7 +920,7 @@
         fillLight.intensity = studioLights.fillIntensity;
         if (worldCtrl.isOutside) keyLight.intensity *= 0.25 + daylight * 0.75;
         if (scene.background instanceof THREE.Color) {
-          scene.background.set(sky.horizon).lerp(new THREE.Color(studioLights.backdrop), worldCtrl.isOutside ? 0.08 : 0.72);
+          scene.background.set(sky.horizon.replace(/ /g, ',')).lerp(new THREE.Color(studioLights.backdrop), worldCtrl.isOutside ? 0.08 : 0.72);
         }
       }
       const zone = worldCtrl.getZone();
