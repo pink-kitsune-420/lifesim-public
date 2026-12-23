@@ -37,6 +37,8 @@ export interface WorldCameraUpdateInput {
   allowFrontCutaway?: boolean;
   /** On the street: longer sight lines, and `solidAt` keeps the follow camera out of buildings. */
   outdoors?: boolean;
+  /** Riding speed; the 2.5D view widens with it. */
+  speedMps?: number;
   solidAt?: (x: number, y: number, z: number) => boolean;
 }
 
@@ -56,6 +58,7 @@ const FRAMING: Partial<Record<WorldCameraMode, { pitch: number; distance: number
   'top-down': { pitch: 0.82, distance: 7.6, fov: 30, lookY: 0.6 },
   side: { pitch: 0.13, distance: 7.6, fov: 30, lookY: 1.1 },
 };
+export const ISO_YAW = Math.PI / 4;
 const ZOOM_MIN = 1.2;
 const ZOOM_MAX = 22;
 
@@ -132,6 +135,9 @@ export function createWorldCameraController(initial?: Partial<WorldCameraOptions
         if (to) options.yawRad = 0;
         hasSmooth = false;
       }
+      // Isometric reads best on the diagonal, where two sides of everything show.
+      if (mode === 'isometric-25d' && options.mode !== mode)
+        options.yawRad = Math.round((options.yawRad - ISO_YAW) / (Math.PI / 2)) * (Math.PI / 2) + ISO_YAW;
       options.mode = mode;
       if (mode === 'first-person') {
         options.pitchRad = clamp(options.pitchRad, -1.25, 1.25);
@@ -173,6 +179,7 @@ export function createWorldCameraController(initial?: Partial<WorldCameraOptions
       options.yawRad = initial?.yawRad ?? 0;
       const framing = FRAMING[options.mode];
       if (framing) options.yawRad = 0;
+      else if (options.mode === 'isometric-25d') options.yawRad = ISO_YAW;
       options.pitchRad = framing?.pitch ?? (options.mode === 'isometric-25d' ? 0.59 : (initial?.pitchRad ?? 0.34));
       options.distanceM = framing?.distance ?? initial?.distanceM ?? 3.35;
       options.panX = 0;
@@ -192,6 +199,7 @@ export function createWorldCameraController(initial?: Partial<WorldCameraOptions
         roomBounds,
         allowFrontCutaway = false,
         outdoors = false,
+        speedMps = 0,
         solidAt,
       } = input;
       const framing = FRAMING[options.mode];
@@ -291,10 +299,14 @@ export function createWorldCameraController(initial?: Partial<WorldCameraOptions
       camera.updateMatrixWorld();
 
       if (isIso && orthoCamera) {
+        // A phone is narrow, so it gets a taller view rather than a sliver of the street.
+        const zoomed = options.distanceM / 3.35;
+        const tall = Math.max(options.distanceM * (outdoors ? 3.9 : 1.42), ((outdoors ? 8 : 4.6) * zoomed) / safeAspect);
+        const wider = 1 + Math.min(1, Math.abs(speedMps) / 15) * 0.5;
         syncOrthoCameraDirect({
           orthoCam: orthoCamera,
           target,
-          worldHeight: clamp(options.distanceM * 1.42 * (outdoors ? 1.25 : 1), 2.4, outdoors ? 26 : 12),
+          worldHeight: clamp(tall * wider, 2.4, outdoors ? 40 : 12),
           aspect: safeAspect,
           yawRad: options.yawRad,
           pitchRad: pitch,

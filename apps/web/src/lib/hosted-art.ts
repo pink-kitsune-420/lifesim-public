@@ -63,6 +63,28 @@ export function previewBackdrop(game: Game, id: string): (Backdrop & { dim?: boo
   if (['quay', 'yard', 'park'].includes(place.kind)) return { url: painting(id, band, sky, place.kind, artStyleOf(game)) };
   return undefined;
 }
+/** A real picture of where the player is, for views that can draw the place themselves. Undefined means: draw it. */
+export function placePicture(game: Game, id: string, onStreet: boolean): { url: string; dim?: boolean } | undefined {
+  // Pictures are of rooms and venues; none of them shows the street outside.
+  if (session.hidePictures || onStreet) return;
+  const { band, sky } = sceneMoment(game, id, true);
+  const dark = band === 'night' || band === 'evening';
+  const own = game.backdropOf(id);
+  const real = own && !own.url.startsWith('data:image/svg+xml') ? own : undefined;
+  if (real && real.by !== 'scenes.picture') return { url: real.url };
+  const gallery = imagesFor(worldOf(game));
+  const rooms = roomsOfPlace(game.place(id));
+  const room = rooms.length ? currentRoomOf(game, id) : undefined;
+  const generated = room && assetStore.get(roomSubjectKey(id, room.id));
+  if (generated) return { url: generated, dim: dark };
+  // Everything left shows the place as a whole, so it only suits the room you come in by.
+  if (room && rooms[0]?.id !== room.id) return;
+  if (real) return { url: real.url };
+  const indoors = image(gallery?.rooms?.[id]);
+  if (indoors) return { url: indoors, dim: dark };
+  const outdoors = rooms.length ? undefined : image(gallery?.places[id]?.[band + '|' + sky]);
+  return outdoors ? { url: outdoors } : undefined;
+}
 export function previewAvatar(game: Game, id: string) {
   const person = game.world.characters[id];
   if (session.hidePictures || !person || person.age < 18) return;

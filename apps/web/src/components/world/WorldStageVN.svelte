@@ -32,7 +32,7 @@
 
   let {
     modalOpen = false,
-    backdropUrl = undefined,
+    picture = undefined,
     ambience = undefined,
     entries = [],
     onInspectNpc,
@@ -40,7 +40,8 @@
     quickActions = [],
   }: {
     modalOpen?: boolean;
-    backdropUrl?: string;
+    /** A picture of this exact spot. Without one, the room or street is drawn from the shared plan. */
+    picture?: { url: string; dim?: boolean };
     ambience?: string;
     entries?: readonly { seq: number; kind: string; text: string; t: number }[];
     onInspectNpc?: (npcId: string) => void;
@@ -91,7 +92,7 @@
   let loadedBgUrl = '';
 
   $effect(() => {
-    const url = backdropUrl ?? '';
+    const url = picture?.url ?? '';
     if (url === loadedBgUrl) return;
     loadedBgUrl = url;
     if (!url || typeof Image === 'undefined') {
@@ -99,6 +100,9 @@
       dirty = true;
       return;
     }
+    // Never leave the last place on screen while the next one loads, or if it can't.
+    bgImg = null;
+    dirty = true;
     const img = new Image();
     img.onload = () => {
       if (loadedBgUrl === url) {
@@ -231,7 +235,7 @@
         const dw = bgImg.naturalWidth * scale;
         const dh = bgImg.naturalHeight * scale;
         ctx.drawImage(bgImg, (cw - dw) / 2, (ch - dh) / 2, dw, dh);
-        ctx.fillStyle = 'rgba(15, 23, 42, 0.28)';
+        ctx.fillStyle = `rgba(15, 23, 42, ${picture?.dim ? 0.46 : 0.18})`;
         ctx.fillRect(0, 0, cw, ch);
       } else {
         const { lineArtAmount, inkColor } = activeRenderStyle.lineArt;
@@ -352,6 +356,10 @@
       </div>
     </div>
 
+    <ModHudOverlay surface="world" actorId={session.game?.player.id} age={session.game?.player.age ?? ADULT_AGE} />
+  </div>
+
+  <div class="vn-dialogue-box" class:expanded={showHistory}>
     {#if roomNpcs.length > 0}
       <div class="vn-cast-bar" role="group" aria-label="Characters in room">
         {#each roomNpcs as npc (npc.id)}
@@ -369,11 +377,6 @@
         {/each}
       </div>
     {/if}
-
-    <ModHudOverlay surface="world" actorId={session.game?.player.id} age={session.game?.player.age ?? ADULT_AGE} />
-  </div>
-
-  <div class="vn-dialogue-box" class:expanded={showHistory}>
     <div class="vn-dialogue-head">
       <span class="vn-speaker" data-testid="vn-speaker">{activeSpeakerName}</span>
       <div class="vn-actions">
@@ -397,13 +400,15 @@
       </div>
     </div>
     <div class="vn-lines">
-      {#if ambience && !showHistory}<p class="vn-ambience">{ambience}</p>{/if}
-      {#each recentLines as line (line.seq)}
-        <p class="vn-line {line.kind}">
-          {#if line.kind === 'choice'}<time>{fmtClock(line.t)}</time>
-          {/if}{line.text}
-        </p>
-      {/each}
+      <div class="vn-lines-inner">
+        {#if ambience && !showHistory}<p class="vn-ambience">{ambience}</p>{/if}
+        {#each recentLines as line (line.seq)}
+          <p class="vn-line {line.kind}">
+            {#if line.kind === 'choice'}<time>{fmtClock(line.t)}</time>
+            {/if}{line.text}
+          </p>
+        {/each}
+      </div>
     </div>
     {#if quickActions.length > 0 && !showHistory}
       <div class="vn-choices" role="group" aria-label="Quick choices">
@@ -502,14 +507,9 @@
     font-weight: 700;
   }
   .vn-cast-bar {
-    position: absolute;
-    bottom: calc(min(34%, 13.5rem) + 0.85rem);
-    left: 0.75rem;
     display: flex;
     flex-wrap: wrap;
     gap: 0.25rem;
-    max-width: calc(100% - 1.5rem);
-    z-index: 3;
   }
   .vn-dialogue-box {
     position: absolute;
@@ -529,7 +529,6 @@
     display: flex;
     flex-direction: column;
     gap: 0.36rem;
-    overflow-y: auto;
     box-shadow: 0 10px 28px rgba(0, 0, 0, 0.45);
     z-index: 4;
   }
@@ -574,13 +573,20 @@
     border-color: color-mix(in srgb, var(--sodium) 65%, transparent);
     color: #fde68a;
   }
+  /* Reversed so it opens scrolled to the newest line, whatever the text size. */
   .vn-lines {
     display: flex;
-    flex-direction: column;
-    gap: 0.24rem;
+    flex-direction: column-reverse;
+    min-height: 2.8em;
+    overflow-y: auto;
     font-family: var(--story);
     font-size: 0.91rem;
     line-height: 1.4;
+  }
+  .vn-lines-inner {
+    display: flex;
+    flex-direction: column;
+    gap: 0.24rem;
   }
   .vn-ambience,
   .vn-line {
@@ -621,10 +627,33 @@
     color: var(--ink-on-accent);
     border-color: transparent;
   }
-  @media (max-width: 520px) {
-    .vn-cast-bar {
-      bottom: calc(min(44%, 15.5rem) + 0.8rem);
+  @media (pointer: coarse) {
+    .pill-row button,
+    .hud-select,
+    .cast-chip,
+    .vn-actions button,
+    .vn-choice-btn {
+      min-height: 44px;
     }
+  }
+  /* One row of rooms that scrolls, so the toolbar below it stays clear. */
+  @media (max-width: 640px) {
+    .vn-hud-left {
+      flex: 1;
+      flex-wrap: nowrap;
+      min-width: 0;
+    }
+    .pill-row {
+      flex-wrap: nowrap;
+      max-width: 100%;
+      overflow-x: auto;
+      scrollbar-width: none;
+    }
+    .pill-row button {
+      flex: none;
+    }
+  }
+  @media (max-width: 520px) {
     .vn-dialogue-box {
       width: calc(100% - 0.7rem);
       bottom: 0.4rem;
@@ -633,9 +662,6 @@
     }
   }
   @media (max-height: 450px) and (orientation: landscape) {
-    .vn-cast-bar {
-      bottom: calc(46% + 0.7rem);
-    }
     .vn-dialogue-box {
       bottom: 0.32rem;
       max-height: 46%;
@@ -645,7 +671,6 @@
     .vn-lines {
       font-size: 0.81rem;
       line-height: 1.28;
-      gap: 0.14rem;
     }
   }
 </style>

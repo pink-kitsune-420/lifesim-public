@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { createWorldMaterials } from '../src/lib/world/prop-mesh';
 import * as THREE from 'three';
 import { BUNDLED_MODS, DEFAULT_MODS, roomsOfPlace } from '@lifesim/bundled';
 import { Game, loadMods } from '@lifesim/engine';
@@ -27,6 +28,7 @@ describe('Phase 6 Room Architect & Engine-Synced Room Templates', () => {
       expect(kind).toBe(tc.expected);
       const zone = buildInteriorZone(place, tc.room);
       const built = buildArchitecturalRoom({
+        mats: createWorldMaterials({ cel: false, ink: null }),
         game,
         place,
         zone,
@@ -47,5 +49,28 @@ describe('Phase 6 Room Architect & Engine-Synced Room Templates', () => {
       const rooms = roomsOfPlace(homePlace);
       expect(rooms.length).toBeGreaterThan(0);
     }
+  });
+
+  it('hides exactly the walls that would block a camera without perspective, at every turn', () => {
+    const { content } = loadMods(BUNDLED_MODS, [...DEFAULT_MODS]);
+    const game = Game.create(content, content.scenarios.all()[0]!.id, { seed: 1, player: { name: 'T', pronouns: 'they', age: 24 } });
+    const place = game.world.places[game.player.location]!;
+    const built = buildArchitecturalRoom({
+      mats: createWorldMaterials({ cel: false, ink: null }),
+      game,
+      place,
+      zone: buildInteriorZone(place, roomsOfPlace(place)[0]!),
+      cameraMode: 'isometric-25d',
+      actorAge: 24,
+      allowAdultProps: false,
+    });
+    const wall = built.frontWallMesh.parent!;
+    for (let deg = 0; deg < 360; deg += 15) {
+      const toward = { x: Math.sin((deg * Math.PI) / 180), z: Math.cos((deg * Math.PI) / 180) };
+      built.updateCutaway({ x: 0, z: 0 }, false, toward);
+      // The front wall faces +z, so it is in the way whenever the camera is clearly on that side.
+      if (Math.abs(toward.z) > 0.1) expect(wall.visible, `${deg} degrees`).toBe(toward.z < 0);
+    }
+    built.dispose();
   });
 });

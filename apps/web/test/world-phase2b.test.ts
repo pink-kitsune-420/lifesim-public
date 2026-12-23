@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { createWorldMaterials } from '../src/lib/world/prop-mesh';
 import * as THREE from 'three';
 import { BUNDLED_MODS, DEFAULT_MODS } from '@lifesim/bundled';
 import { Game, loadMods } from '@lifesim/engine';
@@ -56,6 +57,7 @@ describe('Phase 2B — Per-mode visual & interactive craft', () => {
     const zone = buildInteriorZone(place, room);
 
     const third = buildArchitecturalRoom({
+      mats: createWorldMaterials({ cel: false, ink: null }),
       game,
       place,
       zone,
@@ -68,6 +70,7 @@ describe('Phase 2B — Per-mode visual & interactive craft', () => {
     third.dispose();
 
     const first = buildArchitecturalRoom({
+      mats: createWorldMaterials({ cel: false, ink: null }),
       game,
       place,
       zone,

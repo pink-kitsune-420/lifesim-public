@@ -197,6 +197,8 @@ export interface WorldMaterials {
   ink: THREE.LineBasicMaterial | null;
   /** Let any other world material (floors, walls) share the same ambient lift. */
   lift<T extends THREE.Material>(material: T): T;
+  /** Floors, walls and trim, made once and kept: rebuilding them at every doorway makes the browser recompile shaders. */
+  surface(key: string, make: () => THREE.MeshStandardMaterial): THREE.MeshStandardMaterial;
   /** 0 = deep night, 1 = midday. Indoors the lamps keep things readable. */
   setLight(daylight01: number, indoors: boolean): void;
   dispose(): void;
@@ -226,11 +228,17 @@ export function createWorldMaterials(look: WorldLook): WorldMaterials {
   } else solid = lift(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.82, metalness: 0 }));
   const glow = new THREE.MeshBasicMaterial({ vertexColors: true });
   const ink = look.ink ? new THREE.LineBasicMaterial({ color: look.ink, transparent: true, opacity: 0.55 }) : null;
+  const surfaces = new Map<string, THREE.MeshStandardMaterial>();
   return {
     solid,
     glow,
     ink,
     lift,
+    surface(key, make) {
+      let m = surfaces.get(key);
+      if (!m) surfaces.set(key, (m = lift(make())));
+      return m;
+    },
     setLight(daylight01, indoors) {
       const k = indoors ? 0.3 + daylight01 * 0.16 : 0.2 + daylight01 * 0.4;
       const cool = indoors ? 0.02 : (1 - daylight01) * 0.12;
@@ -243,6 +251,11 @@ export function createWorldMaterials(look: WorldLook): WorldMaterials {
       glow.dispose();
       ink?.dispose();
       ramp?.dispose();
+      for (const m of surfaces.values()) {
+        m.map?.dispose();
+        m.dispose();
+      }
+      surfaces.clear();
     },
   };
 }

@@ -1,49 +1,87 @@
 <script lang="ts">
   import { session } from '../../lib/session.svelte';
+  import type { ActivityStation } from '../../lib/world/activity-stations';
   import type { StreetState } from '../../lib/world/street.svelte';
 
-  // Doors, travel and vehicles: the same controls in every walkable view.
-  let { street }: { street: StreetState } = $props();
+  // What you can do right here: use what's in reach, go through a door, get about. The same in every walkable view.
+  let {
+    street,
+    station = null,
+    notice = null,
+    onUse,
+  }: { street: StreetState; station?: ActivityStation | null; notice?: string | null; onUse?: (station: ActivityStation) => void } = $props();
   // Trips take game time; the banner at the top shows how long is left.
   const going = $derived(street.busy || !!session.timedActivity);
 </script>
 
-{#if street.door}
-  <div class="door" data-testid="world-door-prompt">
-    <span><strong>{street.door.label}</strong><small>{street.door.detail}</small></span>
-    <button type="button" class="primary" disabled={!street.door.enabled || going} onclick={() => street.enter()}>
-      <span class="kbd" aria-hidden="true">[E]</span>
-      {going ? 'Going…' : 'Enter'}
-    </button>
+<div class="reach">
+  <div class="street-bar" role="group" aria-label="Getting around">
+    {#if !street.outside}
+      <button type="button" onclick={() => street.goOutside()}>Go outside</button>
+    {:else if street.riding}
+      <span class="speed">{street.riding} · {street.speedKmh} km/h</span>
+      <button type="button" onclick={() => street.getOff()}>Get off</button>
+    {:else}
+      {#each street.rides as r (r.spec.mode)}
+        <button type="button" disabled={!!r.reason} title={r.reason ?? `Ride your ${r.spec.label.toLowerCase()}`} onclick={() => street.ride(r.spec)}>
+          {r.spec.label}
+        </button>
+      {/each}
+    {/if}
   </div>
-{/if}
-
-<div class="street-bar" role="group" aria-label="Getting around">
-  {#if !street.outside}
-    <button type="button" onclick={() => street.goOutside()}>Go outside</button>
-  {:else if street.riding}
-    <span class="speed">{street.riding} · {street.speedKmh} km/h</span>
-    <button type="button" onclick={() => street.getOff()}>Get off</button>
-  {:else}
-    {#each street.rides as r (r.spec.mode)}
-      <button type="button" disabled={!!r.reason} title={r.reason ?? `Ride your ${r.spec.label.toLowerCase()}`} onclick={() => street.ride(r.spec)}>
-        {r.spec.label}
-      </button>
-    {/each}
-  {/if}
+  <div class="prompts">
+    {#if notice}<div class="notice" role="status">{notice}</div>{/if}
+    {#if street.door}
+      <div class="prompt" data-testid="world-door-prompt">
+        <span><strong>{street.door.label}</strong><small>{street.door.detail}</small></span>
+        <button type="button" class="primary" disabled={!street.door.enabled || going} onclick={() => street.enter()}>
+          <span class="kbd" aria-hidden="true">[E]</span>
+          {going ? 'Going…' : 'Enter'}
+        </button>
+      </div>
+    {/if}
+    {#if station}
+      <div class="prompt" data-testid="world-station-prompt">
+        <span>Near <strong>{station.label}</strong></span>
+        <button type="button" class="primary" onclick={() => station && onUse?.(station)}>
+          {#if !street.door}<span class="kbd" aria-hidden="true">[E]</span>{/if}
+          Use
+        </button>
+      </div>
+    {/if}
+  </div>
 </div>
 
 <style>
-  .door {
+  /* Sits above the Actions / Go / Map / Log toolbar. */
+  .reach {
     position: absolute;
-    bottom: 3.6rem;
-    left: 50%;
-    transform: translateX(-50%);
+    left: 0.65rem;
+    right: 0.65rem;
+    bottom: 3rem;
     z-index: 5;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 0.4rem;
+    pointer-events: none;
+  }
+  .reach button,
+  .prompt {
+    pointer-events: auto;
+  }
+  .prompts {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 0.4rem;
+    max-width: 100%;
+  }
+  .prompt {
     display: flex;
     align-items: center;
     gap: 0.7rem;
-    max-width: calc(100% - 1rem);
+    max-width: 100%;
     padding: 0.45rem 0.75rem;
     border: 1px solid var(--sodium);
     border-radius: 10px;
@@ -51,22 +89,28 @@
     color: var(--paper);
     font-size: 0.82rem;
   }
-  .door small {
+  .prompt small {
     display: block;
     color: var(--muted);
   }
+  .notice {
+    padding: 0.3rem 0.65rem;
+    border: 1px solid var(--line);
+    border-radius: 7px;
+    background: color-mix(in srgb, var(--sunken) 92%, transparent);
+    color: var(--paper);
+    font-size: 0.76rem;
+  }
   .street-bar {
     position: absolute;
-    right: 0.65rem;
-    /* Above the Actions / Go / Map / Log toolbar */
-    bottom: 3rem;
-    z-index: 5;
+    right: 0;
+    bottom: 0;
     display: flex;
     flex-wrap: wrap;
     justify-content: flex-end;
     align-items: center;
     gap: 0.28rem;
-    max-width: 60%;
+    max-width: 30%;
   }
   button,
   .speed {
@@ -94,6 +138,33 @@
   @media (pointer: coarse) {
     .kbd {
       display: none;
+    }
+    button {
+      min-height: 44px;
+      min-width: 44px;
+    }
+    .reach {
+      bottom: 3.9rem;
+    }
+  }
+  /* On a narrow screen the prompts stack above the ways to get about, clear of the joystick. */
+  @media (max-width: 640px) {
+    .reach {
+      flex-direction: column-reverse;
+      align-items: flex-end;
+      left: 6.25rem;
+      bottom: 3.6rem;
+    }
+    .prompts {
+      align-items: flex-end;
+    }
+    .prompt {
+      padding: 0.32rem 0.55rem;
+      font-size: 0.76rem;
+    }
+    .street-bar {
+      position: static;
+      max-width: 100%;
     }
   }
 </style>

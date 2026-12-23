@@ -50,7 +50,10 @@ export function paintOrder(parts: readonly PropPart[]): PropPart[] {
     const inFront = b.z + b.d / 2 <= a.z - a.d / 2 + E;
     const under = a.y + a.h <= b.y + E;
     const over = b.y + b.h <= a.y + E;
-    return (behind || under) && !(inFront || over);
+    if (behind || under || inFront || over) return (behind || under) && !(inFront || over);
+    // Layers on the same wall: a pane sits on its frame, so whichever sticks out less goes first.
+    const flush = Math.abs(a.z - a.d / 2 - (b.z - b.d / 2)) < E;
+    return flush && a.d < b.d - 0.001 && b.d < 1;
   };
   const out: PropPart[] = [];
   while (left.length) {

@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import type { Game, Place } from '@lifesim/engine';
 import type { InteriorZone } from './world-controller';
 import { roomPropHooksOf, type RoomPropInstance } from '../rig3d/mod-hooks';
-import { buildPartsMesh, createWorldMaterials, disposeParts, type PlacedParts, type WorldLook } from './prop-mesh';
+import { buildPartsMesh, disposeParts, type PlacedParts, type WorldMaterials } from './prop-mesh';
 import { hashText, seededRandom, shade, turnParts, type PropPart } from './prop-parts';
 import { ROOM_THEME_PRESETS, resolveRoomTemplateKind, type RoomThemePalette } from './room-themes';
 import { WALL_HEIGHT } from './scene-plan';
@@ -19,7 +19,8 @@ export interface BuiltArchitecturalRoom {
   frontPortalFrames: THREE.Object3D[];
   mountedProps: RoomPropInstance[];
   /** Show only the walls that don't block this camera. */
-  updateCutaway: (camera: { x: number; z: number }, isFirstPerson: boolean) => void;
+  /** `toward` is the direction back to the camera; pass it for a camera without perspective, whose position says nothing about what it sees. */
+  updateCutaway: (camera: { x: number; z: number }, isFirstPerson: boolean, toward?: { x: number; z: number } | null) => void;
   updateTimeOfDay: (minute: number) => void;
   updateProps: (dt: number, elapsed: number) => void;
   dispose: () => void;
@@ -117,40 +118,42 @@ export function buildArchitecturalRoom(opts: {
   allowAdultProps: boolean;
   enabledPropIds?: readonly string[];
   minute?: number;
-  look?: WorldLook;
+  /** Shared by every room and street the stage shows; the stage disposes them. */
+  mats: WorldMaterials;
 }): BuiltArchitecturalRoom {
-  const { place, zone, cameraMode, actorAge, allowAdultProps, enabledPropIds = [], minute = 720, look = { cel: false, ink: null } } = opts;
+  const { place, zone, cameraMode, actorAge, allowAdultProps, enabledPropIds = [], minute = 720, mats } = opts;
   const templateKind = zone.plan?.templateKind ?? resolveRoomTemplateKind(place, zone.room);
   const theme = ROOM_THEME_PRESETS[templateKind];
   const props = zone.plan?.props ?? [];
-  const mats = createWorldMaterials(look);
   const group = new THREE.Group();
   group.name = `world_room_${templateKind}`;
   const w = zone.space.width;
   const d = zone.space.depth;
   const wallH = theme.isOutdoor ? 0.9 : WALL_HEIGHT;
-  const textures: THREE.Texture[] = [];
-  const surfaces: THREE.Material[] = [];
   const firstPerson = cameraMode === 'first-person' && !theme.isOutdoor;
 
-  const surface = (kind: 'floor' | 'wall', spanX: number, spanY: number): THREE.Material => {
-    const made = createSurfaceTexture(theme, kind);
-    if (made) {
-      made.tex.repeat.set(spanX / made.metres, spanY / made.metres);
-      textures.push(made.tex);
-    }
-    const m = mats.lift(
-      new THREE.MeshStandardMaterial({
+  const surface = (kind: 'floor' | 'wall') =>
+    mats.surface(`${kind}:${theme.templateKind}:${theme.floorHex}:${theme.wallHex}`, () => {
+      const made = createSurfaceTexture(theme, kind);
+      const m = new THREE.MeshStandardMaterial({
         color: made ? '#ffffff' : kind === 'floor' ? theme.floorHex : theme.wallHex,
         map: made?.tex ?? null,
         roughness: kind === 'floor' ? 0.7 : 0.95,
-      }),
-    );
-    surfaces.push(m);
-    return m;
+      });
+      m.userData.metres = made?.metres ?? 1;
+      return m;
+    });
+  const plain = (hex: string, roughness: number) =>
+    mats.surface(`plain:${hex}:${roughness}`, () => new THREE.MeshStandardMaterial({ color: hex, roughness }));
+  /** Repeat the pattern at its real size, so one material suits rooms of any size. */
+  const tiled = (geometry: THREE.BoxGeometry, material: THREE.MeshStandardMaterial, spanX: number, spanY: number) => {
+    const uv = geometry.attributes.uv!;
+    const m = material.userData.metres as number;
+    for (let i = 0; i < uv.count; i++) uv.setXY(i, uv.getX(i) * (spanX / m), uv.getY(i) * (spanY / m));
+    return new THREE.Mesh(geometry, material);
   };
 
-  const floor = new THREE.Mesh(new THREE.BoxGeometry(w, 0.06, d), surface('floor', w, d));
+  const floor = tiled(new THREE.BoxGeometry(w, 0.06, d), surface('floor'), w, d);
   floor.position.y = -0.03;
   floor.name = 'world_floor';
   floor.receiveShadow = true;
@@ -165,7 +168,7 @@ export function buildArchitecturalRoom(opts: {
   for (const id of Object.keys(walls) as WallId[]) {
     const alongX = id === 'back' || id === 'front';
     const len = alongX ? w + 0.24 : d;
-    const mesh = new THREE.Mesh(new THREE.BoxGeometry(alongX ? len : 0.12, wallH, alongX ? 0.12 : len), surface('wall', len, wallH));
+    const mesh = tiled(new THREE.BoxGeometry(alongX ? len : 0.12, wallH, alongX ? 0.12 : len), surface('wall'), len, wallH);
     const px = id === 'left' ? -w / 2 - 0.06 : id === 'right' ? w / 2 + 0.06 : 0;
     const pz = id === 'back' ? -d / 2 - 0.06 : id === 'front' ? d / 2 + 0.06 : 0;
     mesh.position.set(px, wallH / 2, pz);
@@ -198,18 +201,11 @@ export function buildArchitecturalRoom(opts: {
     });
   walls.front.visible = firstPerson;
 
-  const frontCurbMesh = new THREE.Mesh(
-    new THREE.BoxGeometry(w + 0.24, 0.1, 0.1),
-    mats.lift(new THREE.MeshStandardMaterial({ color: theme.trimHex, roughness: 0.6 })),
-  );
+  const frontCurbMesh = new THREE.Mesh(new THREE.BoxGeometry(w + 0.24, 0.1, 0.1), plain(theme.trimHex, 0.6));
   frontCurbMesh.position.set(0, 0.05, d / 2 + 0.05);
-  const ceilingMesh = new THREE.Mesh(
-    new THREE.BoxGeometry(w + 0.24, 0.08, d + 0.24),
-    mats.lift(new THREE.MeshStandardMaterial({ color: theme.ceilingHex, roughness: 0.92 })),
-  );
+  const ceilingMesh = new THREE.Mesh(new THREE.BoxGeometry(w + 0.24, 0.08, d + 0.24), plain(theme.ceilingHex, 0.92));
   ceilingMesh.position.set(0, wallH + 0.04, 0);
   ceilingMesh.visible = firstPerson;
-  surfaces.push(frontCurbMesh.material as THREE.Material, ceilingMesh.material as THREE.Material);
   group.add(frontCurbMesh, ceilingMesh);
 
   const soft: PlacedParts[] = props.filter((p) => !p.wall);
@@ -271,12 +267,13 @@ export function buildArchitecturalRoom(opts: {
     ceilingMesh,
     frontPortalFrames,
     mountedProps,
-    updateCutaway: (cam, isFirstPerson) => {
-      // Hide whichever walls stand between the camera and the room.
-      walls.back.visible = isFirstPerson || cam.z > -d / 2;
-      walls.left.visible = isFirstPerson || cam.x > -w / 2;
-      walls.right.visible = isFirstPerson || cam.x < w / 2;
-      walls.front.visible = isFirstPerson || cam.z < -d / 2;
+    updateCutaway: (cam, isFirstPerson, toward) => {
+      // Hide whichever walls stand between the camera and the room. Walls seen edge-on stay: they hide nothing.
+      const EDGE = 0.08;
+      walls.back.visible = isFirstPerson || (toward ? toward.z > -EDGE : cam.z > -d / 2);
+      walls.left.visible = isFirstPerson || (toward ? toward.x > -EDGE : cam.x > -w / 2);
+      walls.right.visible = isFirstPerson || (toward ? toward.x < EDGE : cam.x < w / 2);
+      walls.front.visible = isFirstPerson || (toward ? toward.z < EDGE : cam.z < -d / 2);
       for (const f of frontPortalFrames) f.visible = walls.front.visible;
       ceilingMesh.visible = isFirstPerson;
       frontCurbMesh.visible = !walls.front.visible;
@@ -287,10 +284,7 @@ export function buildArchitecturalRoom(opts: {
     },
     dispose: () => {
       for (const mp of mountedProps) mp.dispose();
-      for (const tex of textures) tex.dispose();
       disposeParts(group);
-      for (const m of surfaces) m.dispose();
-      mats.dispose();
     },
   };
 }

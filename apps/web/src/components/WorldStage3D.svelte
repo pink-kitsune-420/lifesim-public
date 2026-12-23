@@ -34,7 +34,7 @@
   import { effectiveStagePixelRatio } from '../lib/rig3d/studio-review';
   import { resolveStyleProfile, resolveStudioLighting } from '../lib/rig3d/style-profile';
   import { applyCharacterToneMapping } from '../lib/rig3d/tone-mapping';
-  import { computeWalkMoveVector, createWorldCameraController, raycastFloorTarget, type WorldCameraMode } from '../lib/rig3d/world-camera';
+  import { computeWalkMoveVector, createWorldCameraController, ISO_YAW, raycastFloorTarget, type WorldCameraMode } from '../lib/rig3d/world-camera';
   import { BODY_ANIMATION_CATALOG } from '../lib/rig3d/animation-catalog';
   import { rig3DAnimationHooksOf, roomPropHooksOf } from '../lib/rig3d/mod-hooks';
   import { cycleDialogTab } from '../lib/dialog-tab';
@@ -46,7 +46,8 @@
   import { WorldController, type WorldActorState, type WorldPosture } from '../lib/world/world-controller';
   import { buildArchitecturalRoom, type BuiltArchitecturalRoom } from '../lib/world/room-architect';
   import { applyWorldChibi } from '../lib/world/chibi';
-  import type { WorldLook } from '../lib/world/prop-mesh';
+  import { createWorldMaterials, type WorldLook, type WorldMaterials } from '../lib/world/prop-mesh';
+  import { PinchTracker } from '../lib/world/pinch';
   import { StreetScene } from '../lib/world/street-scene';
   import { StreetState } from '../lib/world/street.svelte';
   import WorldStreetHud from './world/WorldStreetHud.svelte';
@@ -149,7 +150,7 @@
   const keysHeld = { forward: false, backward: false, left: false, right: false, sprint: false };
   const camCtrl = createWorldCameraController({
     mode: untrack(() => (mode === '2.5d' ? 'isometric-25d' : 'third-person')),
-    yawRad: 0,
+    yawRad: untrack(() => (mode === '2.5d' ? ISO_YAW : 0)),
     fovDeg: 68,
     headBob: false,
   });
@@ -231,6 +232,7 @@
   let ceilingLamp: THREE.PointLight | null = null;
   let streetScene: StreetScene | null = null;
   let builtLook = '';
+  let worldMats: WorldMaterials | null = null;
   let playerRig: Rig3DInstance | null = null;
   let playerRigKey = '';
   let playerPalette = $state.raw<RigPalette | null>(null);
@@ -442,11 +444,15 @@
       streetScene.dispose();
       streetScene = null;
     }
+    if (!worldMats || lookKey !== builtLook) {
+      worldMats?.dispose();
+      worldMats = createWorldMaterials(look);
+    }
     builtLook = lookKey;
     if (ceilingLamp) ceilingLamp.intensity = zone.kind === 'exterior' ? 0 : 1.1;
     if (zone.kind === 'exterior') {
       if (!streetScene) {
-        streetScene = new StreetScene(look);
+        streetScene = new StreetScene(worldMats);
         scene.add(streetScene.group);
       }
       return;
@@ -460,7 +466,7 @@
       allowAdultProps: adultAllowed && activeWear === 'uncensored',
       enabledPropIds: enabledRoomPropIds,
       minute: minuteOfDay(session.game.world.time),
-      look,
+      mats: worldMats,
     });
     builtRoom.group.traverse((o) => {
       o.userData.skipFlat2D = true;
@@ -469,6 +475,15 @@
   }
 
   /** Characters throw shadows onto the world but keep their own drawn shading. */
+  function setSlowMode(on: boolean) {
+    slowGpuMode = on;
+    if (!keyLight || !renderer) return;
+    // Cheaper shadows, not none: turning them off changes every shader and freezes the game while they rebuild.
+    keyLight.shadow.mapSize.setScalar(on ? 1024 : 2048);
+    keyLight.shadow.map?.dispose();
+    keyLight.shadow.map = null;
+  }
+
   function castShadows(rig: Rig3DInstance) {
     rig.root.traverse((o) => {
       if (o instanceof THREE.Mesh) o.castShadow = true;
@@ -705,6 +720,13 @@
     if (hit) worldCtrl.setWalkTarget(hit.x, hit.z);
   }
 
+  const fingers = new PinchTracker();
+  /** Move the camera nearer (below 1) or further away. */
+  function zoomBy(factor: number) {
+    camCtrl.setOptions({ distanceM: camCtrl.getOptions().distanceM * factor });
+    styleDirty = true;
+  }
+
   function clearHeldKeys() {
     keysHeld.forward = false;
     keysHeld.backward = false;
@@ -778,7 +800,9 @@
       e.preventDefault();
       camCtrl.reset();
       statusNotice = 'Camera reset.';
-    } else if (k === 'e' && (nearestStation || street.door)) {
+    } else if (e.key === '+' || e.key === '=') zoomBy(1 / 1.15);
+    else if (e.key === '-') zoomBy(1.15);
+    else if (k === 'e' && (nearestStation || street.door)) {
       e.preventDefault();
       if (street.door) void street.enter();
       else if (nearestStation) interactWithStation(nearestStation);
@@ -1126,16 +1150,21 @@
         roomBounds: zone.bounds,
         allowFrontCutaway: !outdoors,
         outdoors,
+        speedMps: ride?.state.speed ?? 0,
         solidAt: outdoors ? (x, y, z) => worldCtrl!.getOpenWorld().solidAt(x, y, z) : undefined,
       });
-      builtRoom?.updateCutaway(camRes.activeCamera.position, camRes.isFirstPerson);
+      const viewYaw = camCtrl.getOptions().yawRad;
+      builtRoom?.updateCutaway(
+        camRes.activeCamera.position,
+        camRes.isFirstPerson,
+        camRes.isOrtho25D ? { x: Math.sin(viewYaw), z: Math.cos(viewYaw) } : null,
+      );
       if (streetScene && !camRes.isFirstPerson && cameraMode !== 'third-person')
         streetScene.revealPlayer(camRes.activeCamera.position, new THREE.Vector3(player.x, 1, player.z));
       if (keyLight) {
         // The sun follows the player so shadows stay sharp; its direction never changes.
         keyLight.target.position.set(player.x, 0, player.z);
         keyLight.position.set(player.x + 4.2, 7, player.z + 5.6);
-        keyLight.castShadow = !slowGpuMode;
       }
 
       const useFlat2D = mode === '2.5d' || camRes.isOrtho25D;
@@ -1153,6 +1182,11 @@
           flatProfile,
           { renderStyle: 'auto', hideStageHelpers: false, keepBackdrop: true },
         );
+        // The drawn look sets up its lights for one figure at the origin. Out in the world they follow the player and the time of day.
+        keyLight.position.set(player.x - 6.6, 7.7, player.z + 6.5);
+        const lit = outdoors ? daylightNow : 0.6 + daylightNow * 0.4;
+        keyLight.intensity *= 0.25 + lit * 0.75;
+        hemiLight.intensity *= 0.5 + lit * 0.5;
         try {
           renderer.render(scene, camRes.activeCamera);
         } finally {
@@ -1177,8 +1211,8 @@
         if (workMs > 0 && workMs < 250) {
           steadyFrameMs = steadyDrawnSamples === 0 ? workMs : steadyFrameMs + 0.15 * (workMs - steadyFrameMs);
           steadyDrawnSamples++;
-          if (!slowGpuMode && steadyDrawnSamples >= 20 && steadyFrameMs > 44) slowGpuMode = true;
-          else if (slowGpuMode && steadyFrameMs < 28) slowGpuMode = false;
+          if (!slowGpuMode && steadyDrawnSamples >= 20 && steadyFrameMs > 44) setSlowMode(true);
+          else if (slowGpuMode && steadyFrameMs < 28) setSlowMode(false);
         }
       }
     };
@@ -1194,6 +1228,8 @@
     builtRoom = null;
     streetScene?.dispose();
     streetScene = null;
+    worldMats?.dispose();
+    worldMats = null;
     if (aiSpriteMesh) {
       scene?.remove(aiSpriteMesh);
       aiSpriteMesh.geometry.dispose();
@@ -1279,6 +1315,7 @@
         class:pointer={!!hoveredTarget}
         onclick={handleCanvasClick}
         onpointerdown={(e) => {
+          fingers.down(e);
           dragging = true;
           dragMoved = false;
           hoveredTarget = null;
@@ -1290,6 +1327,13 @@
             camCtrl.applyLookDelta(e.movementX, e.movementY);
             return;
           }
+          const pinch = fingers.move(e);
+          if (pinch !== null) {
+            dragMoved = true;
+            zoomBy(1 / pinch);
+            return;
+          }
+          if (dragging && fingers.pinched) return;
           if (dragging) {
             const dx = e.clientX - lastPointer.x;
             const dy = e.clientY - lastPointer.y;
@@ -1311,11 +1355,13 @@
           hoveredTarget = null;
         }}
         onpointerup={(e) => {
+          fingers.up(e);
           dragging = false;
           if (e.currentTarget.hasPointerCapture?.(e.pointerId)) e.currentTarget.releasePointerCapture(e.pointerId);
           snapIsoYaw();
         }}
-        onpointercancel={() => {
+        onpointercancel={(e) => {
+          fingers.up(e);
           dragging = false;
           snapIsoYaw();
         }}
@@ -1426,6 +1472,12 @@
       </div>
 
       <div class="hud-top-right">
+        {#if cameraMode !== 'first-person'}
+          <div class="pill-group" role="group" aria-label="Zoom">
+            <button type="button" aria-label="Zoom out" onclick={() => zoomBy(1.2)}>−</button>
+            <button type="button" aria-label="Zoom in" onclick={() => zoomBy(1 / 1.2)}>+</button>
+          </div>
+        {/if}
         <button type="button" class="hud-btn" onclick={() => (directorOpen = !directorOpen)} data-testid="world-director-toggle">
           {directorOpen ? 'Close Director' : 'Director'}
         </button>
@@ -1532,20 +1584,7 @@
       </div>
     {/if}
 
-    {#if nearestStation}
-      <div class="interact-banner" data-testid="world-station-prompt">
-        <span>Near <strong>{nearestStation.label}</strong></span>
-        <button type="button" class="primary" onclick={() => nearestStation && interactWithStation(nearestStation)}>
-          <span class="kbd-hint" aria-hidden="true">[E] </span>Use Station
-        </button>
-      </div>
-    {/if}
-
-    <WorldStreetHud {street} />
-
-    {#if statusNotice}
-      <div class="status-toast">{statusNotice}</div>
-    {/if}
+    <WorldStreetHud {street} notice={statusNotice} station={nearestStation} onUse={interactWithStation} />
 
     <ModHudOverlay surface="world" actorId={session.game?.player.id} age={session.game?.player.age ?? ADULT_AGE} />
 
@@ -1600,6 +1639,7 @@
     height: 100%;
     display: block;
     cursor: grab;
+    touch-action: none;
   }
   .world-canvas.pointer {
     cursor: pointer;
@@ -1725,6 +1765,14 @@
     min-height: 15px;
     margin: 0;
   }
+  @media (pointer: coarse) {
+    .pill-group button,
+    .pill-group .iso-snap,
+    .hud-btn {
+      min-height: 44px;
+      min-width: 44px;
+    }
+  }
   @media (max-width: 640px) {
     .desktop-only-hud {
       display: none;
@@ -1744,53 +1792,6 @@
     .world-viewport {
       min-height: 300px;
     }
-  }
-  .interact-banner {
-    position: absolute;
-    bottom: 0.75rem;
-    left: 50%;
-    transform: translateX(-50%);
-    background: color-mix(in srgb, var(--sunken) 92%, transparent);
-    color: var(--paper);
-    border: 1px solid var(--sodium);
-    border-radius: 10px;
-    padding: 0.45rem 0.75rem;
-    display: flex;
-    align-items: center;
-    gap: 0.65rem;
-    z-index: 5;
-    font-size: 0.82rem;
-  }
-  @media (max-width: 640px) {
-    .interact-banner {
-      bottom: 3.3rem;
-      left: 5.75rem;
-      right: 0.5rem;
-      transform: none;
-      justify-content: space-between;
-      font-size: 0.74rem;
-      padding: 0.32rem 0.55rem;
-      white-space: nowrap;
-    }
-  }
-  .interact-banner button {
-    padding: 0.3rem 0.65rem;
-    border-radius: 6px;
-    border: 1px solid rgba(255, 255, 255, 0.2);
-    cursor: pointer;
-  }
-  .status-toast {
-    position: absolute;
-    bottom: 3.4rem;
-    left: 50%;
-    transform: translateX(-50%);
-    background: color-mix(in srgb, var(--sunken) 92%, transparent);
-    color: var(--paper);
-    border: 1px solid var(--line);
-    padding: 0.3rem 0.65rem;
-    border-radius: 7px;
-    font-size: 0.76rem;
-    pointer-events: none;
   }
   .joystick {
     position: absolute;
@@ -1814,14 +1815,6 @@
   }
   @media (hover: hover) and (pointer: fine) {
     .joystick {
-      display: none;
-    }
-  }
-  .kbd-hint {
-    margin-right: 0.25rem;
-  }
-  @media (pointer: coarse) {
-    .kbd-hint {
       display: none;
     }
   }

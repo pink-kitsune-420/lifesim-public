@@ -18,6 +18,7 @@
   import { session } from '../../lib/session.svelte';
   import { ui } from '../../lib/ui.svelte';
   import { findNearestActivityStation, type ActivityStation } from '../../lib/world/activity-stations';
+  import { PinchTracker } from '../../lib/world/pinch';
   import { WorldController } from '../../lib/world/world-controller';
   import ModHudOverlay from '../ModHudOverlay.svelte';
   import { applyWorldStyleFinish2D } from './world-backdrop-2d';
@@ -40,6 +41,7 @@
     type PaintLook,
     type Projection2D,
   } from './prop-paint-2d';
+  import { figureYawDeg, frameScale, rideLead } from './view-2d';
   import { dispatchWorldStation } from './world-station-dispatch';
   import {
     hitTestWorldActor2D,
@@ -120,10 +122,10 @@
   const boxAt = <T,>(hits: BoxHit<T>[], px: number, py: number) =>
     [...hits].reverse().find((h) => px >= h.x - 5 && px <= h.x + h.w + 5 && py >= h.y - 5 && py <= h.y + h.h + 5)?.target ?? null;
 
-  /** How much height (ky) and depth (kz) each view shows, how tall the view is in metres, and character proportions. */
+  /** How much height (ky) and depth (kz) each view shows, how tall and at least how wide it is in metres, and character proportions. */
   const VIEWS = {
-    'side-2d': { ky: 1, kz: 0.3, roomM: 4.5, streetM: 6.4, figureM: 1.72, chibi: false },
-    'top-down': { ky: 0.55, kz: 1, roomM: 5.5, streetM: 8, figureM: 1.4, chibi: true },
+    'side-2d': { ky: 1, kz: 0.3, roomM: 4.5, streetM: 6.4, roomWideM: 4.4, streetWideM: 6, figureM: 1.72, chibi: false },
+    'top-down': { ky: 0.55, kz: 1, roomM: 5.5, streetM: 8, roomWideM: 5, streetWideM: 8, figureM: 1.4, chibi: true },
   } as const;
   const cfg = $derived(VIEWS[view]);
   const ZOOM_MIN = 0.45;
@@ -148,26 +150,11 @@
     }
   }
   // Two fingers zoom on touch screens.
-  const touches = new Map<number, { x: number; y: number }>();
-  let pinchFrom = 0;
-  let pinched = false;
-  function onPointerDown(e: PointerEvent) {
-    if (touches.size === 0) pinched = false;
-    touches.set(e.pointerId, { x: e.clientX, y: e.clientY });
-    pinchFrom = 0;
-  }
-  function onPointerEnd(e: PointerEvent) {
-    touches.delete(e.pointerId);
-  }
+  const fingers = new PinchTracker();
   function pinch(e: PointerEvent): boolean {
-    if (!touches.has(e.pointerId)) return false;
-    touches.set(e.pointerId, { x: e.clientX, y: e.clientY });
-    if (touches.size !== 2) return false;
-    const [a, b] = [...touches.values()] as [{ x: number; y: number }, { x: number; y: number }];
-    const gap = Math.hypot(a.x - b.x, a.y - b.y);
-    if (pinchFrom > 0) setZoom((zoom * gap) / pinchFrom);
-    pinchFrom = gap;
-    pinched = true;
+    const ratio = fingers.move(e);
+    if (ratio === null) return false;
+    setZoom(zoom * ratio);
     return true;
   }
 
@@ -235,7 +222,7 @@
   }
 
   function handleCanvasClick(e: MouseEvent) {
-    if (!canvasEl || !worldCtrl || pinched) return;
+    if (!canvasEl || !worldCtrl || fingers.pinched) return;
     const rect = canvasEl.getBoundingClientRect();
     const px = e.clientX - rect.left;
     const py = e.clientY - rect.top;
@@ -498,12 +485,10 @@
       // Camera: follow the player, but don't show more emptiness beyond a room than needed.
       const outside = zone.kind === 'exterior';
       const { ky, kz } = cfg;
-      const s = (ch / (outside ? cfg.streetM : cfg.roomM)) * zoom;
-      const ahead = worldCtrl.getRide()?.state;
-      const want = {
-        x: player.x + (ahead ? Math.sin(ahead.yawRad) * ahead.speed * 0.35 : 0),
-        z: player.z + (ahead ? Math.cos(ahead.yawRad) * ahead.speed * 0.35 : 0),
-      };
+      const riding = worldCtrl.getRide()?.state;
+      const s = outside ? frameScale(cw, ch, cfg.streetM, cfg.streetWideM, zoom, riding?.speed) : frameScale(cw, ch, cfg.roomM, cfg.roomWideM, zoom);
+      const lead = riding ? rideLead(riding, cw / s, ch / (s * kz)) : { x: 0, z: 0 };
+      const want = { x: player.x + lead.x, z: player.z + lead.z };
       if (!camera) camera = want;
       const ease = 1 - Math.exp(-rawDt * 9);
       const before = camera;
@@ -641,9 +626,7 @@
         const feet = projY(proj, actor.isPlayer ? actor.y : 0, actor.z);
         if (ax < -figureH || ax > cw + figureH || feet < -20 || feet > ch + figureH) continue;
         const selected = actor.id === selectedNpcId;
-        const sideways = Math.abs(Math.sin(actor.yawRad)) >= 0.2;
-        const yawDeg =
-          view === 'top-down' ? Math.sin(actor.yawRad) * 72 : actor.locomotion === 'idle' && !sideways ? 12 : actor.facing > 0 ? 74 : -74;
+        const yawDeg = figureYawDeg(view, actor.yawRad);
         const bodyLoop = actor.isPlayer && ride?.spec.prop === 'bike' ? ('seated' as const) : actor.bodyLoop;
         const frame = evaluateRig2DFrame({
           actorId: actor.id,
@@ -756,15 +739,15 @@
     class:pointer={hoveredAny}
     onclick={handleCanvasClick}
     onpointermove={handlePointerMove}
-    onpointerdown={onPointerDown}
-    onpointerup={onPointerEnd}
-    onpointercancel={onPointerEnd}
+    onpointerdown={(e) => fingers.down(e)}
+    onpointerup={(e) => fingers.up(e)}
+    onpointercancel={(e) => fingers.up(e)}
     onwheel={(e) => {
       e.preventDefault();
       setZoom(zoom * (e.deltaY < 0 ? 1.1 : 1 / 1.1));
     }}
     onpointerleave={(e) => {
-      onPointerEnd(e);
+      fingers.up(e);
       hoveredStationId = null;
       hoveredPortalId = null;
       hoveredAny = false;
@@ -820,14 +803,7 @@
     </div>
   </div>
 
-  {#if nearestStation}
-    <div class="interact-banner" data-testid="world-station-prompt">
-      <span>Near <strong>{nearestStation.label}</strong></span>
-      <button type="button" class="primary" onclick={() => nearestStation && useStation(nearestStation)}>Use</button>
-    </div>
-  {/if}
-  <WorldStreetHud {street} />
-  {#if statusNotice}<div class="toast">{statusNotice}</div>{/if}
+  <WorldStreetHud {street} notice={statusNotice} station={nearestStation} onUse={useStation} />
 
   <div
     class="joystick"
@@ -924,40 +900,6 @@
     border-color: transparent;
     font-weight: 700;
   }
-  .interact-banner {
-    position: absolute;
-    bottom: 0.65rem;
-    left: 50%;
-    transform: translateX(-50%);
-    display: flex;
-    align-items: center;
-    gap: 0.5rem;
-    background: color-mix(in srgb, var(--sunken) 92%, transparent);
-    color: var(--paper);
-    border: 1px solid var(--sodium);
-    border-radius: 9px;
-    padding: 0.36rem 0.65rem;
-    font-size: 0.78rem;
-  }
-  .interact-banner button {
-    padding: 0.22rem 0.55rem;
-    border-radius: 6px;
-    border: 0;
-    cursor: pointer;
-  }
-  .toast {
-    position: absolute;
-    bottom: 3.1rem;
-    left: 50%;
-    transform: translateX(-50%);
-    background: color-mix(in srgb, var(--sunken) 92%, transparent);
-    color: var(--paper);
-    border: 1px solid var(--line);
-    padding: 0.26rem 0.6rem;
-    border-radius: 7px;
-    font-size: 0.74rem;
-    pointer-events: none;
-  }
   .joystick {
     position: absolute;
     bottom: 0.65rem;
@@ -982,19 +924,19 @@
       display: none;
     }
   }
+  @media (pointer: coarse) {
+    .pill-row button,
+    .hud-select {
+      min-height: 44px;
+      min-width: 44px;
+    }
+  }
   @media (max-width: 640px) {
     .pill-row {
       flex-wrap: nowrap;
       overflow-x: auto;
       max-width: calc(100vw - 8rem);
       scrollbar-width: none;
-    }
-    .interact-banner {
-      bottom: 3.3rem;
-      left: 5.75rem;
-      right: 0.5rem;
-      transform: none;
-      justify-content: space-between;
     }
   }
 </style>

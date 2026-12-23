@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import type { OpenWorld, OutdoorChunk, OutdoorObject } from './open-world';
-import { buildPartsMesh, createWorldMaterials, disposeParts, type WorldLook, type WorldMaterials } from './prop-mesh';
+import { buildPartsMesh, disposeParts, type WorldMaterials } from './prop-mesh';
 import { DEFAULT_PROP_COLORS, buildProp } from './prop-parts';
 import type { RideSpec, RideState } from './vehicles';
 
@@ -41,13 +41,12 @@ function signMesh(o: OutdoorObject, chunk: OutdoorChunk): THREE.Mesh | null {
 export class StreetScene {
   readonly group = new THREE.Group();
   private readonly chunks = new Map<string, BuiltChunk>();
-  private readonly mats: WorldMaterials;
   private rideMesh: THREE.Group | null = null;
   private rideMode = '';
   private hidden: THREE.Object3D[] = [];
 
-  constructor(look: WorldLook) {
-    this.mats = createWorldMaterials(look);
+  /** The materials are shared with the rooms; whoever made them disposes them. */
+  constructor(private readonly mats: WorldMaterials) {
     this.group.name = 'world_street';
   }
 
@@ -164,6 +163,5 @@ export class StreetScene {
     for (const b of this.chunks.values()) this.drop(b);
     this.chunks.clear();
     if (this.rideMesh) disposeParts(this.rideMesh);
-    this.mats.dispose();
   }
 }

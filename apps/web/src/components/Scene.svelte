@@ -19,7 +19,7 @@
     vehicleCargoSummary,
     walkToNpc,
   } from '@lifesim/bundled';
-  import { eventPicture, previewAvatar, previewBackdrop } from '../lib/hosted-art';
+  import { eventPicture, placePicture, previewAvatar, previewBackdrop } from '../lib/hosted-art';
   import { fmtClock, fmtDuration, fmtHours, inWindow, minuteOfDay, WEEKDAYS } from '@lifesim/engine';
   import { launchersForView, openLauncher } from '../lib/navigation';
   import { session } from '../lib/session.svelte';
@@ -250,6 +250,8 @@
     const activeDockLauncherIds = new Set(dockShown.flatMap((s) => ('launcher' in s ? [s.launcher.id] : [])));
     const dockOptionLabels = new Set(dockShown.flatMap((s) => ('option' in s ? [s.option.label.toLowerCase()] : [])));
     const quickStripActions = spotActions.filter((act) => {
+      // Only Text mode shows the Dock; elsewhere this is the one place these actions appear.
+      if (ui.worldViewMode !== 'text') return true;
       if (act.id.startsWith('opt:') && activeDockOptionKeys.has(act.id.slice(4))) return false;
       if (activeDockLauncherIds.has(act.id)) return false;
       if (dockOptionLabels.has(act.label.toLowerCase())) return false;
@@ -555,8 +557,8 @@
       {:else if ui.worldViewMode === 'vn'}
         <WorldStageVN
           {modalOpen}
-          backdropUrl={v.backdrop?.url}
-          ambience={v.ambience}
+          picture={session.game ? placePicture(session.game, v.place.id, onStreet) : undefined}
+          ambience={onStreet ? `Out on the street by ${v.place.name}.` : v.ambience}
           entries={v.entries}
           onInspectNpc={(id) => walkAndInspectNpc(id)}
           onPlayCutscene={() =>
@@ -1079,7 +1081,7 @@
     }
     .visual-mode-utilities.vn-pos {
       bottom: auto;
-      top: 5.2rem;
+      top: 5.7rem;
       right: 0.45rem;
       max-width: none;
     }
@@ -1095,6 +1097,12 @@
     font-weight: 650;
     cursor: pointer;
     backdrop-filter: blur(6px);
+  }
+  @media (pointer: coarse) {
+    .vm-btn {
+      min-height: 44px;
+      min-width: 44px;
+    }
   }
   .vm-btn:hover {
     border-color: var(--sodium);

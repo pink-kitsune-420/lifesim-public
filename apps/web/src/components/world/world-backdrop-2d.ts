@@ -3,7 +3,17 @@ import type { RenderStyleOverlayPass } from '../../lib/rig3d/render-styles';
 import type { OpenWorld } from '../../lib/world/open-world';
 import { WALL_HEIGHT } from '../../lib/world/scene-plan';
 import type { InteriorZone } from '../../lib/world/world-controller';
-import { paintOutdoorObject, paintProp, paintRoomShell, paintStreetGround, type PaintLook, type Projection2D } from './prop-paint-2d';
+import {
+  paintNight,
+  paintOutdoorObject,
+  paintProp,
+  px,
+  py,
+  paintRoomShell,
+  paintStreetGround,
+  type PaintLook,
+  type Projection2D,
+} from './prop-paint-2d';
 
 /** The place behind a visual-novel conversation: the same room or street the walkable views show. */
 export function paintVnBackdrop(
@@ -16,19 +26,28 @@ export function paintVnBackdrop(
   width: number,
   height: number,
 ): void {
+  const lamps: { x: number; y: number; r: number }[] = [];
   if (zone.plan) {
     const { minX, maxX, minZ } = zone.bounds;
     // Fill the frame with the back wall, floor line low behind the speakers.
     const s = Math.max(width / (maxX - minX), (height * 0.8) / WALL_HEIGHT);
     const proj: Projection2D = { s, kz: 0.3, ky: 1, ox: width / 2 - ((minX + maxX) / 2) * s, oy: height * 0.78 - minZ * s * 0.3 };
     paintRoomShell(ctx, zone.plan, zone.bounds, proj, look, sky);
-    for (const p of zone.plan.props.filter((q) => !q.wall && q.z < minZ + 1.6).sort((a, b) => a.z - b.z)) paintProp(ctx, p, proj, look);
+    for (const p of zone.plan.props.filter((q) => !q.wall && q.z < minZ + 1.6).sort((a, b) => a.z - b.z)) {
+      paintProp(ctx, p, proj, look);
+      if (p.kind === 'floor-lamp' || p.kind === 'pendant') lamps.push({ x: px(proj, p.x), y: py(proj, p.y + p.h * 0.85, p.z), r: 2.4 * s });
+    }
   } else {
     const s = height / 6.4;
     const proj: Projection2D = { s, kz: 0.3, ky: 1, ox: width / 2 - at.x * s, oy: height * 0.8 - at.z * s * 0.3 };
     const objects = paintStreetGround(ctx, open.near(at.x, at.z, width / s / 2 + 14), at, proj, look, sky, width, height);
-    for (const o of objects) if (o.z < at.z) paintOutdoorObject(ctx, o, proj, look, null);
+    for (const o of objects) {
+      if (o.z >= at.z) continue;
+      paintOutdoorObject(ctx, o, proj, look, null);
+      if (o.kind === 'street-lamp') lamps.push({ x: px(proj, o.x), y: py(proj, o.h * 0.9, o.z), r: 3.2 * s });
+    }
   }
+  paintNight(ctx, width, height, look.daylight, zone.plan ? 0.2 : 0.55, lamps);
 }
 
 /** Apply active RenderStyle post-finish (`pixel-retro`, `pixel-modern`, `watercolor-paper`, `comic-frame`) to a 2D stage canvas. */

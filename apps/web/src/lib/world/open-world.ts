@@ -143,10 +143,13 @@ export function buildFacade(w: number, d: number, style: FacadeStyle, seed: numb
   const rnd = seededRandom(seed);
   const floorH = 3.1;
   const h = style.floors * floorH;
-  const parts: PropPart[] = [
-    { s: 'box', x: 0, y: 0, z: 0, w, h, d, c: style.wall },
-    { s: 'box', x: 0, y: 0, z: 0, w: w + 0.12, h: 0.45, d: d + 0.12, c: shade(style.wall, -0.28) },
-  ];
+  const parts: PropPart[] = [{ s: 'box', x: 0, y: 0, z: 0, w, h, d, c: style.wall }];
+  /** A band round the walls. Thin strips, because a full slab would lie across the storey above when drawn in 2D. */
+  const band = (y: number, bh: number, out: number, c: string) => {
+    for (const side of [1, -1]) parts.push({ s: 'box', x: 0, y, z: side * (d / 2 + out / 2), w: w + out * 2, h: bh, d: out, c });
+    for (const side of [1, -1]) parts.push({ s: 'box', x: side * (w / 2 + out / 2), y, z: 0, w: out, h: bh, d, c });
+  };
+  band(0, 0.45, 0.06, shade(style.wall, -0.28));
   const face = (x: number, y: number, ww: number, hh: number, out: number, c: string, glow = false): PropPart => ({
     s: 'box',
     x,
@@ -171,7 +174,7 @@ export function buildFacade(w: number, d: number, style: FacadeStyle, seed: numb
       parts.push(face(x, y - 0.08, 1.34, 1.62, 0.07, style.trim), face(x, y, 1.14, 1.42, 0.09, lit, lit === '#ffd98f'));
       parts.push(face(x, y, 0.05, 1.42, 0.11, style.trim), face(x, y - 0.16, 1.5, 0.09, 0.2, shade(style.trim, -0.1)));
     }
-    if (f > 0) parts.push({ s: 'box', x: 0, y: f * floorH - 0.08, z: 0, w: w + 0.08, h: 0.14, d: d + 0.08, c: shade(style.wall, 0.16) });
+    if (f > 0) band(f * floorH - 0.08, 0.14, 0.04, shade(style.wall, 0.16));
     // Side and rear windows, so buildings still look finished when the camera turns.
     for (const side of [-1, 1])
       for (let i = 0; i < Math.max(1, Math.floor(d / 3.6)); i++) {

@@ -453,7 +453,8 @@ export class WorldController {
         x: safe.x,
         y: 0,
         z: safe.z,
-        yawRad: Math.PI,
+        // Toward the room, a little off square so a group doesn't look lined up.
+        yawRad: Math.sin(hashText(char.id)) * 0.7,
         posture: postureFromSpot(loc.spot),
         locomotion: 'idle',
         wearMode: 'clothed',
