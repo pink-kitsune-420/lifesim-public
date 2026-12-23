@@ -30,6 +30,7 @@ import {
   type Rig2DViewAngle,
 } from './rig2d-skeleton';
 import { computeTopologyMetrics, resolveBodyPlanDescriptor } from '../rig3d/body-plan';
+import { resolveSpeciesCapabilities } from '../rig3d/species-registry';
 import { drawnLimbSkin, drawsSkullHead, resolveCoatMarkings2D, withDrawnSkin } from './species-surface-2d';
 import { speciesLayers } from './species-layers';
 import { clamp, lerp } from './anime-style-helpers';
@@ -37,6 +38,7 @@ import { drawAnimeHeadAndFace } from './anime-face-2d';
 import { drawAnimeBackHair, drawAnimeFrontHair } from './anime-hair-2d';
 import { drawAnimeFoot, drawAnimeHand, drawAnimeJointedLimb, drawAnimeTorsoAndPelvis, drawFlowAuraFx, drawLimbBodyHair2D } from './anime-anatomy-2d';
 import { drawAnimeArmSleeve, drawAnimeClothing, drawAnimeLegGarment } from './anime-clothing-2d';
+import { drawSkeletonArm2D, drawSkeletonLeg2D, drawSkeletonSkull2D, drawSkeletonTorso2D } from './skeleton-body-2d';
 
 export interface Rig2DPuppetActorInput {
   actorId?: string;
@@ -160,8 +162,37 @@ function renderSingleActor(
       : source;
   const coatMarking = resolveCoatMarkings2D(palette, style);
   const skull = drawsSkullHead(source);
+  const bareBones = skull && source.boneWardrobe === 'bones';
+  const targetCtx = ctx;
+  const planForGhost = resolveBodyPlanDescriptor(source);
+  const isSpectral = resolveSpeciesCapabilities(source, planForGhost).spectral;
+  let spectralCanvas: HTMLCanvasElement | null = null;
+  let spectralRestoreDirect = false;
+  if (isSpectral) {
+    if (typeof document !== 'undefined' && targetCtx.canvas?.width > 0 && targetCtx.canvas?.height > 0) {
+      const off = document.createElement('canvas');
+      off.width = targetCtx.canvas.width;
+      off.height = targetCtx.canvas.height;
+      const offCtx = off.getContext('2d');
+      if (offCtx && typeof targetCtx.getTransform === 'function') {
+        offCtx.setTransform(targetCtx.getTransform());
+        spectralCanvas = off;
+        ctx = offCtx;
+      } else {
+        targetCtx.save();
+        targetCtx.globalAlpha *= 0.62;
+        spectralRestoreDirect = true;
+      }
+    } else {
+      targetCtx.save();
+      targetCtx.globalAlpha *= 0.62;
+      spectralRestoreDirect = true;
+    }
+  }
   const species = speciesLayers(ctx, frame, source, style, actor.illustration, actor.legLoad, zoom);
-  const dressed = palette.dressState === undefined || palette.dressState === 'clothed';
+  const isWingArm = species.wingMount === 'wing-arm';
+  try {
+  const dressed = !bareBones && (palette.dressState === undefined || palette.dressState === 'clothed');
   // Trunk proportions from the 3D body (model sheet) for bipeds built on the universal human.
   const model = !species.hideBipedalLegs && !species.mounts ? modelSheetFor(palette, style) : null;
   const sheet = model?.torso ?? null;
@@ -235,7 +266,7 @@ function renderSingleActor(
     return { upper: at(upperSeg), lower: at(lowerSeg) };
   };
 
-  const unionInk = !(drawing && dressed) && !species.hideBipedalLegs && !!frame.bones.lThigh && !!frame.bones.rThigh;
+  const unionInk = !skull && !(drawing && dressed) && !species.hideBipedalLegs && !!frame.bones.lThigh && !!frame.bones.rThigh;
   const bareBiped = unionInk && (!drawing || !dressed) && palette.dressState !== 'clothed';
   const bareArm =
     bareBiped &&
@@ -259,6 +290,12 @@ function renderSingleActor(
 
   const drawArm = (side: 'l' | 'r', overTorso = false) => {
     if (!species.armPairs) return;
+    if (isWingArm) species.wingArm(side);
+    if (skull) {
+      drawSkeletonArm2D(ctx, frame, side, palette, style);
+      if (!bareBones) drawAnimeArmSleeve(ctx, frame, side, palette, topFill, style, species.surface);
+      return;
+    }
     if (drawing && dressed) return drawing.arm(side);
     const upper = frame.bones[`${side}UpperArm`]!;
     const fore = frame.bones[`${side}ForeArm`]!;
@@ -296,7 +333,7 @@ function renderSingleActor(
     if (palette.dressState !== 'clothed' || palette.topStyle === 'tank' || palette.topStyle === 'tee') {
       drawLimbBodyHair2D(ctx, fore, palette, 'arms', 0.09);
     }
-    drawAnimeArmSleeve(ctx, frame, side, palette, topFill, style, species.surface);
+    if (!bareBones) drawAnimeArmSleeve(ctx, frame, side, palette, topFill, style, species.surface);
     drawAnimeHand(ctx, fore.end, fore.start, fore.radiusEnd * 1.05, limbFill, palette, style, frame.scalePx, side === 'l' ? 1 : -1, species.surface);
   };
 
@@ -387,6 +424,16 @@ function renderSingleActor(
 
   const drawLeg = (side: 'l' | 'r', overTorso = false) => {
     if (species.hideBipedalLegs) return;
+    if (skull) {
+      const bareFoot =
+        bareBones || palette.dressState === 'uncensored' || palette.dressState === 'basewear' || palette.shoeStyle === 'barefoot' || palette.shoeLayer === 'removed';
+      drawSkeletonLeg2D(ctx, frame, side, palette, style, bareFoot);
+      if (!bareBones) {
+        drawAnimeLegGarment(ctx, frame, side, palette, botFill, style, species.surface, legArgs(side).opts.edges);
+        if (!bareFoot) drawAnimeFoot(ctx, frame.bones[`${side}Shin`]!.end, frame.facingSign, frame.bones[`${side}Shin`]!.radiusEnd, palette, style, frame.scalePx, species.surface, frame, side);
+      }
+      return;
+    }
     if (drawing && dressed) return drawing.leg(side);
     const { thigh, shin, opts } = legArgs(side);
     const isFrontLeg = side === frontLegSide;
@@ -418,7 +465,7 @@ function renderSingleActor(
     if (palette.dressState !== 'clothed' || palette.bottomStyle === 'shorts' || palette.bottomStyle === 'skirt') {
       drawLimbBodyHair2D(ctx, shin, palette, 'legs', 0.12);
     }
-    drawAnimeLegGarment(ctx, frame, side, palette, botFill, style, species.surface, opts.edges);
+    if (!bareBones) drawAnimeLegGarment(ctx, frame, side, palette, botFill, style, species.surface, opts.edges);
     drawAnimeFoot(ctx, shin.end, frame.facingSign, shin.radiusEnd * 1.0, palette, style, frame.scalePx, species.surface, frame, side);
   };
 
@@ -489,7 +536,9 @@ function renderSingleActor(
           !!lLegSilhouette &&
           !!rLegSilhouette;
         didUnionWrap = canUnionWrap;
-        if (!drawing || !dressed)
+        if (skull) {
+          drawSkeletonTorso2D(ctx, frame, palette, style, species.surface);
+        } else if (!drawing || !dressed)
           drawAnimeTorsoAndPelvis(ctx, frame, palette, limbFill, style, species.surface, {
             unionInk,
             bareArmUnion: bareArm,
@@ -534,7 +583,9 @@ function renderSingleActor(
         }
         if (!actor.drawLower) species.waistCollar();
         if (!rearInFront) paintPelvis();
-        if (drawing && dressed) drawing.body();
+        if (bareBones) {
+          // Bare-bones skeleton omits clothing and basewear shorts in 2D too.
+        } else if (drawing && dressed) drawing.body();
         else
           drawAnimeClothing(
             ctx,
@@ -560,8 +611,8 @@ function renderSingleActor(
         }
         break;
       case 'head':
-        if (skull) {
-        } else if (drawing) drawing.head();
+        if (skull) drawSkeletonSkull2D(ctx, frame, palette, style);
+        else if (drawing) drawing.head();
         else {
           drawAnimeHeadAndFace(ctx, frame, palette, skinFill, style, species.surface);
           drawAnimeFrontHair(ctx, frame, palette, hairFill, style, species.surface);
@@ -586,6 +637,19 @@ function renderSingleActor(
   if (!actor.drawLower) species.tailForeground(actor.tailAside ?? false);
   species.crown();
   return hookCalls;
+  } finally {
+    if (spectralCanvas) {
+      targetCtx.save();
+      targetCtx.setTransform(1, 0, 0, 1, 0, 0);
+      targetCtx.globalAlpha = 0.64;
+      targetCtx.shadowColor = 'rgba(130, 225, 255, 0.48)';
+      targetCtx.shadowBlur = 14;
+      targetCtx.drawImage(spectralCanvas, 0, 0);
+      targetCtx.restore();
+    } else if (spectralRestoreDirect) {
+      targetCtx.restore();
+    }
+  }
 }
 
 /**
@@ -600,7 +664,7 @@ export function computeRig2DFullFraming(
   const cx = width * 0.5;
   let cy = height * 0.5;
   let zoom = 1;
-  const headTop = frame.joints.head.y - frame.headRadiusPx * 1.65;
+  const headTop = frame.joints.head.y - frame.headRadiusPx * 2.15;
   const footBottom = Math.max(frame.joints.lAnkle.y, frame.joints.rAnkle.y) + frame.scalePx * 0.05;
   const topMargin = height * 0.055;
   const botLimit = height * 0.92;

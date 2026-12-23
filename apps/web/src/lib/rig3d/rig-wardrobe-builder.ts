@@ -385,10 +385,14 @@ export function buildRigWardrobe(deps: BuildRigWardrobeDeps): RigWardrobeResult 
       }
     }
     if (bottomOff) {
-      const base = createClothingMaterial(hideBipedalLegs ? ramps.bottom.base : '#334155', 'knit', render, profile);
+      // On non-biped lowers (centaur, lamia, arachne, merfolk, cecaelia), blend the waist transition
+      // with the upper tunic/shirt hem instead of wrapping bright denim shorts over horse/tentacle bases.
+      const waistFabric: ClothingFabricKind = hideBipedalLegs && !topOff ? (isHoodieOrBlazer ? 'fleece' : 'cotton') : 'knit';
+      const waistHex = hideBipedalLegs ? (topOff && !stowed ? pal.skin || '#efc0a1' : ramps.top.base) : '#334155';
+      const base = createClothingMaterial(waistHex, waistFabric, render, profile);
       trackMat(base.material);
       trackTex(base.map);
-      if (hideBipedalLegs) trackColorSlot(base, 'knit', 'bottom');
+      if (hideBipedalLegs && !(topOff && !stowed)) trackColorSlot(base, waistFabric, 'top');
       bindGarment('underwear_bottom', baseBottom(), base.material);
     } else {
       const botFabric: ClothingFabricKind = bottomStyle === 'denim' || bottomStyle === 'jeans' || bottomStyle === 'chinos' ? 'denim' : 'knit';

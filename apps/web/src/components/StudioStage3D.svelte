@@ -89,6 +89,7 @@
   import { applyStudioLightingPreset, createStageRigController } from './stage/stage-rig-builder';
   import { createStageCameraInput } from './stage/stage-camera-input';
   import {
+    clearOverlay2DSurface,
     createCurvatureMaterial,
     createIsophoteMaterial,
     createStageRenderCache,
@@ -585,7 +586,10 @@
         pose,
         setLastCamDist: (d) => (camInput.lastCamDist = d),
         setLastOrthoWorldHeight: (h) => (camInput.lastOrthoWorldHeight = h),
-        setDrawingFallback: (f) => (drawingFallback = f),
+        setDrawingFallback: (f) => {
+          if (drawingFallback !== f && f) clearOverlay2DSurface(overlay2DCanvasEl);
+          drawingFallback = f;
+        },
         disposeRetiredRigs: rigCtrl.disposeRetiredRigs,
       });
       return;
@@ -672,7 +676,10 @@
       setLastCamDist: (d) => (camInput.lastCamDist = d),
       setLastOrthoWorldHeight: (h) => (camInput.lastOrthoWorldHeight = h),
       setInteriorActiveState: () => {},
-      setDrawingFallback: (f) => (drawingFallback = f),
+      setDrawingFallback: (f) => {
+        if (drawingFallback !== f && f) clearOverlay2DSurface(overlay2DCanvasEl);
+        drawingFallback = f;
+      },
       setAiPolish2DStatus: (s) => {
         if (aiPolish2DStatus !== s) aiPolish2DStatus = s;
       },

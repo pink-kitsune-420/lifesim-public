@@ -837,8 +837,15 @@ export const SPECIES_PIGMENTS: Record<SpeciesModelId, SpeciesPigment> = Object.f
 ) as Record<SpeciesModelId, SpeciesPigment>;
 
 const HEX = /^#[0-9a-f]{6}$/i;
+/** Effective coat color mode: applies `'species-palette'` automatically for non-human-toned species when unset. */
+export function effectiveCoatColor(spec: Partial<CharacterVisualSpec>): CoatColorId | undefined {
+  if (spec.coatColor) return spec.coatColor;
+  return speciesColorsByDefault(spec.speciesModel) ? 'species-palette' : undefined;
+}
+
 export function speciesPigmentFor(spec: Partial<CharacterVisualSpec>): SpeciesPigment | undefined {
-  if (spec.coatColor !== 'species-palette' && spec.coatColor !== 'species-markings') return;
+  const coat = effectiveCoatColor(spec);
+  if (coat !== 'species-palette' && coat !== 'species-markings') return;
   const id = spec.speciesModel ?? 'human';
   const entry = getSpeciesEntry(id);
   if (!entry) return;
@@ -1749,9 +1756,10 @@ export interface ResolvedVisualPalette {
 }
 
 export function resolveVisualPalette(spec: Partial<CharacterVisualSpec>): ResolvedVisualPalette {
+  const coat = effectiveCoatColor(spec);
   const coatSwatch =
-    spec.coatColor && spec.coatColor !== 'match-skin' ? CHARACTER_SPECIES_OPTIONS.coatColor.find((o) => o.id === spec.coatColor)?.swatch : undefined;
-  const speciesSkin = spec.coatColor === 'species-palette' ? speciesPigmentFor(spec)?.base : undefined;
+    coat && coat !== 'match-skin' ? CHARACTER_SPECIES_OPTIONS.coatColor.find((o) => o.id === coat)?.swatch : undefined;
+  const speciesSkin = coat === 'species-palette' ? speciesPigmentFor(spec)?.base : undefined;
   const skin = speciesSkin ?? coatSwatch ?? swatchOf('skin', spec.skin, '#efc0a1');
   const hair = swatchOf('hairColor', spec.hairColor, '#3d2820');
   const top = swatchOf('outfitColor', spec.outfitColor, '#375a87');

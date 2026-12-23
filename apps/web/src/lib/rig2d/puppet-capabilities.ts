@@ -1,6 +1,7 @@
 import type { MakeupConfig, RigPalette } from '@lifesim/bundled';
 import { resolveBodyPlanDescriptor } from '../rig3d/body-plan';
 import type { FullAnimationInput } from '../rig3d/rig3d-types';
+import { rig2DAttachmentHooksOf } from './mod-hooks';
 
 const isNone = (v: string | undefined | null) => !v || v === 'none';
 
@@ -65,7 +66,11 @@ export function puppetUnsupportedFeatures(palette: RigPalette, opts: PuppetCapab
   if (palette.headphones) reasons.push('headphones');
   if (palette.glasses || !isNone(palette.glassesStyle)) reasons.push('glasses');
   if (!isNone(palette.earrings)) reasons.push('earrings');
-  if (palette.customBodyLayers?.length) reasons.push('customBodyLayers');
+  if (palette.customBodyLayers?.length) {
+    const hasStudio2DHooks = surface === 'studio' && rig2DAttachmentHooksOf({ actorAge: palette.age }).length > 0;
+    const unhandledLayers = palette.customBodyLayers.filter((layer) => !(hasStudio2DHooks && layer?.handledByRig2D));
+    if (unhandledLayers.length) reasons.push('customBodyLayers');
+  }
   if (palette.skinMarks?.length) reasons.push('skinMarks');
 
   const activeMakeup = opts.makeup !== undefined ? opts.makeup : palette.makeupConfig;

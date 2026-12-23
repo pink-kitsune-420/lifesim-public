@@ -967,6 +967,7 @@ export function drawSingleActorStageFrame(p: SingleActorFrameParams): void {
     }
   } else if (p.isFlat2D && orthoCamera && p.passMode === 'color' && !interiorActive) {
     last2DPaintKey = '';
+    clearOverlay2DSurface(p.overlay2DCanvasEl);
     const restoreFlat = beginFlatAnimeScenePass(
       scene,
       {
@@ -1016,6 +1017,7 @@ export function drawSingleActorStageFrame(p: SingleActorFrameParams): void {
     });
   } else if (useStylized3DPass) {
     last2DPaintKey = '';
+    clearOverlay2DSurface(p.overlay2DCanvasEl);
     const restoreFlat = beginFlatAnimeScenePass(
       scene,
       {

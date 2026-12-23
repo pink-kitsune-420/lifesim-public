@@ -157,32 +157,40 @@ export function applySpeciesMarkings(geometry: THREE.BufferGeometry, ev: Evaluat
       c.copy(shade).lerp(blushColor, 0.42);
       coverage = (head === 'gnome' ? 0.58 : 0.32) * (1 - smoothstep(blush, 0.3, 1.35));
     } else if (head === 'raccoon') {
-      const mask = (1 - smoothstep(0.82 * orbit, 0.78, 1.02)) * smoothstep(x, 4, 15);
-      const brow = (1 - smoothstep(Math.abs(y - 22), 3, 16)) * smoothstep(x, 10, 29);
-      c.copy(shade)
-        .lerp(pale, Math.max(brow, 1 - smoothstep(nose, 0.5, 1.6)))
-        .lerp(accent, mask);
-      coverage = Math.max(0.5, mask * 0.98, brow);
+      const coatBase = pal.speciesPigment?.base ? new THREE.Color(pal.speciesPigment.base) : shade;
+      const maskColor = pal.speciesPigment?.accent ? new THREE.Color(pal.speciesPigment.accent) : accent;
+      const mask = (1 - smoothstep(0.82 * orbit, 0.72, 1.15)) * smoothstep(x, 4, 16);
+      const brow = (1 - smoothstep(Math.abs(y - 22), 3, 18)) * smoothstep(x, 10, 30);
+      c.copy(coatBase)
+        .lerp(pale, Math.max(brow * 0.65, (1 - smoothstep(nose, 0.5, 1.6)) * 0.55))
+        .lerp(maskColor, mask * 0.78);
+      coverage = Math.max(0.32, mask * 0.72, brow * 0.48);
     } else if (head === 'frog') {
-      const edge = smoothstep(y + 0.22 * x, -56, -30);
+      const frogBase = pal.speciesPigment?.base ? new THREE.Color(pal.speciesPigment.base) : leaf;
+      const frogAccent = pal.speciesPigment?.accent ? new THREE.Color(pal.speciesPigment.accent) : pale;
+      const edge = smoothstep(y + 0.22 * x, -62, -16);
       const spot = smoothstep(Math.sin(x * 0.35) + Math.cos(y * 0.41), 1.1, 1.7) * smoothstep(x, 22, 58);
-      c.copy(pale)
-        .lerp(leaf, edge)
-        .lerp(accent, spot * 0.4);
-      coverage = 0.82;
+      c.copy(frogAccent)
+        .lerp(frogBase, edge)
+        .lerp(accent, spot * 0.28);
+      coverage = 0.55;
     } else if (head === 'shark' || head === 'kobold') {
-      const band = smoothstep(y + x * 0.44, -42, -5);
-      c.set(head === 'shark' ? '#567b94' : '#ae6151').lerp(pale, 1 - band);
-      coverage = 0.68;
+      const dorsalCol = new THREE.Color(pal.speciesPigment?.base ?? (head === 'shark' ? '#567b94' : '#ae6151'));
+      const ventralCol = new THREE.Color(pal.speciesPigment?.accent ?? '#e8eef2');
+      const band = smoothstep(y + x * 0.44, -48, 4);
+      c.copy(ventralCol).lerp(dorsalCol, band);
+      coverage = 0.52;
     } else if (head === 'bovine') {
       const patch = Math.hypot((x - 45) / 28, (y - 9) / 37) + 0.1 * Math.sin(x / 8 + y / 11);
       c.copy(fur);
       coverage = 0.78 * (1 - smoothstep(patch, 0.85, 1.18));
     } else {
-      const muzzle = 1 - smoothstep(nose, 0.62, 1.38);
+      const muzzle = 1 - smoothstep(nose, 0.55, 1.48);
       const wolf = head === 'werewolf' || head === 'bat';
-      c.copy(wolf ? accent : shade).lerp(pale, muzzle * 0.65);
-      coverage = wolf ? 0.68 : 0.3;
+      const coatBase = pal.speciesPigment?.base ? new THREE.Color(pal.speciesPigment.base) : wolf ? accent : shade;
+      const muzzleTint = pal.speciesPigment?.accent ? new THREE.Color(pal.speciesPigment.accent) : pale;
+      c.copy(coatBase).lerp(muzzleTint, muzzle * 0.58);
+      coverage = wolf ? 0.48 : 0.28;
     }
     tint.setXYZW(i, c.r, c.g, c.b, 1 - front * coverage);
   }
@@ -207,6 +215,10 @@ export function createSpeciesModelController(opts: {
   bodyPlan?: BodyPlanDescriptor;
   /** Bind-pose torso mesh; its nail map places claws on clawed hands. */
   torsoGeometry?: THREE.BufferGeometry;
+  /** External actor colliders (used to steer serpentine coils clear of partners). */
+  getSceneColliders?: () => readonly import('./soft-tissue').Rig3DSceneCollider[];
+  /** Optional anime-cel skin-matching material factory so uncensored serpentine coils shade identically to torso_skin. */
+  createSkinCoilMaterial?: () => THREE.MeshStandardMaterial;
 }): SpeciesModelController {
   const { pal, ev, bonesByName, restWorldPositions, pelvisPosteriorLocal, shoesOn } = opts;
   const bodyPlan = opts.bodyPlan ?? resolveBodyPlanDescriptor(pal);
@@ -764,33 +776,7 @@ export function createSpeciesModelController(opts: {
         }
         face.add(ring);
       } else if (headMorph === 'ghost') {
-        const glow = trackMat(new THREE.MeshBasicMaterial({ vertexColors: true }));
-        const aqua = new THREE.Color('#26ffe6');
-        const indigo = new THREE.Color('#695ed9');
-        for (const side of [-1, 1]) {
-          const wisp = new THREE.Group();
-          wisp.name = 'species_ghost_wisp_' + side;
-          const flame = trackGeo(
-            buildLoft(
-              18,
-              12,
-              (t, u) => {
-                const a = 2 * Math.PI * u;
-                const radius = 15 * Math.sin(Math.PI * t) ** 0.65 * (1.35 - 1.18 * t);
-                return [side * (6 * Math.sin(6 * t) + 15 * t * t) + radius * Math.cos(a), 59 * t, radius * Math.sin(a)];
-              },
-              (t, u, out) =>
-                out
-                  .set('#feffff')
-                  .lerp(aqua, Math.max(0, 1 - Math.abs(t - 0.48) * 2.4))
-                  .lerp(indigo, Math.min(1, t ** 2 + 0.48 * Math.abs(Math.cos(2 * Math.PI * u)) ** 3)),
-            ),
-          );
-          wisp.add(new THREE.Mesh(flame, glow));
-          wisp.position.set(side * 144, 0, -50);
-          face.add(wisp);
-          wisps.push(wisp);
-        }
+        // Floating head flame wisps intentionally omitted; ghost identity uses translucent spectral shading.
       } else if (
         ['orc', 'elf', 'pixie', 'dryad', 'moth-fae', 'sylph', 'satyr', 'giant', 'dwarf', 'gnome', 'goblin', 'vampire', 'ghoul'].includes(headMorph)
       ) {
@@ -1727,6 +1713,7 @@ export function createSpeciesModelController(opts: {
     tint: (t: number, u: number, out: THREE.Color) => THREE.Color,
     host: number,
     subdivisions = 12,
+    radialSegments = 16,
   ) {
     const first = chain[0]!;
     const points = [new THREE.Vector3()];
@@ -1737,7 +1724,7 @@ export function createSpeciesModelController(opts: {
     const geometry = trackGeo(
       buildLoft(
         segments * subdivisions,
-        16,
+        radialSegments,
         (t, u) => {
           const center = curve.getPoint(t);
           center.add(section(t, u * Math.PI * 2, curve.getTangent(t)));
@@ -2195,6 +2182,90 @@ export function createSpeciesModelController(opts: {
   } else if (bodyPlan.lowerBody === 'serpentine' && hipsBone) {
     const chain = Array.from({ length: 8 }, (_, i) => bonesByName[`coil${i}`]!);
     chain.forEach((bone, index) => animatedLimbBones.push({ bone, role: 'serpentineCoil', index }));
+    const isUncensoredSerp = pal.dressState === 'uncensored' && !speciesCaps.skeletal;
+    // Sample ONLY hips-bone torso vertices around exact serpCutY (excludes hanging arms/wrists!).
+    const waistBins = 32;
+    const waistSum = new Float32Array(waistBins);
+    const waistR = new Float32Array(waistBins);
+    const waistHits = new Uint16Array(waistBins);
+    let waistCx = 0;
+    let waistCz = 0;
+    if (isUncensoredSerp) {
+      const hx = restWorldPositions[0]?.x ?? 0;
+      const hy = restWorldPositions[0]?.y ?? 0.92;
+      const hz = restWorldPositions[0]?.z ?? 0;
+      const serpCutY = hy - 0.045 * ev.scaleY;
+      const loY = serpCutY - 0.008 * ev.scaleY;
+      const hiY = serpCutY + 0.025 * ev.scaleY;
+      const hipsIdx = opts.skeleton.bones.indexOf(hipsBone);
+      const tPos = opts.torsoGeometry?.getAttribute('position');
+      const tIdx = opts.torsoGeometry?.getAttribute('skinIndex');
+      const sliceVerts: Array<[number, number]> = [];
+      if (tPos && tIdx && hipsIdx >= 0) {
+        const seen = new Set<number>();
+        const idxArr = opts.torsoGeometry?.getIndex()?.array;
+        const count = idxArr ? idxArr.length : tPos.count;
+        for (let j = 0; j < count; j++) {
+          const vi = idxArr ? idxArr[j]! : j;
+          if (seen.has(vi)) continue;
+          seen.add(vi);
+          const domBone = tIdx.getX(vi);
+          if (domBone !== 0 && domBone !== hipsIdx) continue;
+          const vy = tPos.getY(vi);
+          if (vy < loY || vy > hiY) continue;
+          const dx = tPos.getX(vi) - hx;
+          const dz = tPos.getZ(vi) - hz;
+          if (!Number.isFinite(dx + dz)) continue;
+          sliceVerts.push([dx, dz]);
+        }
+      }
+      if (sliceVerts.length >= 6) {
+        for (const [dx, dz] of sliceVerts) {
+          waistCx += dx;
+          waistCz += dz;
+        }
+        waistCx /= sliceVerts.length;
+        waistCz /= sliceVerts.length;
+      }
+      for (const [dx, dz] of sliceVerts) {
+        const cx = dx - waistCx;
+        const cz = dz - waistCz;
+        const r = Math.hypot(cx, cz);
+        if (r < 0.04 * ev.scaleXZ || r > 0.24 * ev.scaleXZ) continue;
+        let ang = Math.atan2(cz, cx);
+        if (ang < 0) ang += Math.PI * 2;
+        const bin = Math.min(waistBins - 1, Math.floor((ang / (Math.PI * 2)) * waistBins));
+        waistSum[bin] = waistSum[bin]! + r;
+        waistHits[bin]!++;
+      }
+      for (let i = 0; i < waistBins; i++) {
+        if (waistHits[i]!) {
+          waistR[i] = waistSum[i]! / waistHits[i]!;
+        } else {
+          const a = ((i + 0.5) / waistBins) * Math.PI * 2;
+          waistR[i] = Math.hypot(0.142 * ev.scaleXZ * Math.cos(a), 0.1 * ev.scaleXZ * Math.sin(a));
+        }
+      }
+      // Two passes of circular smoothing for a silky, spike-free hip collar.
+      const tmp = new Float32Array(waistBins);
+      for (let pass = 0; pass < 2; pass++) {
+        for (let i = 0; i < waistBins; i++) {
+          tmp[i] =
+            waistR[(i - 1 + waistBins) % waistBins]! * 0.25 +
+            waistR[i]! * 0.5 +
+            waistR[(i + 1) % waistBins]! * 0.25;
+        }
+        waistR.set(tmp);
+      }
+    }
+    const sampleWaistR = (ang: number) => {
+      let a = ang % (Math.PI * 2);
+      if (a < 0) a += Math.PI * 2;
+      const f = (a / (Math.PI * 2)) * waistBins;
+      const i0 = Math.floor(f) % waistBins;
+      const i1 = (i0 + 1) % waistBins;
+      return THREE.MathUtils.lerp(waistR[i0]!, waistR[i1]!, f - Math.floor(f));
+    };
     const coilTip = new THREE.Vector3(0, -0.01 * ev.scaleY, -0.26);
     const coilRadius = (t: number) => 0.17 * (1 - 0.98 * Math.pow(t, 1.45));
     chainCores('coil', chain, coilTip, coilRadius);
@@ -2204,18 +2275,63 @@ export function createSpeciesModelController(opts: {
       coilTip,
       (t, ang, tangent) => {
         const r = coilRadius(t);
-        const [rx, rz] = hipSection(-chain[0]!.position.y - chain[1]!.position.y * 8 * t, r, r);
-        return new THREE.Vector3(Math.cos(ang) * rx, -tangent.z * Math.sin(ang) * rz, tangent.y * Math.sin(ang) * rz);
+        const drop = -chain[0]!.position.y - chain[1]!.position.y * 8 * t;
+        const [rx, rz] = hipSection(drop, r, r);
+        const baseX = Math.cos(ang) * rx;
+        const baseY = -tangent.z * Math.sin(ang) * rz;
+        const baseZ = tangent.y * Math.sin(ang) * rz;
+        if (isUncensoredSerp && t < 0.16) {
+          // Match mountChain winding (dirZ = -sin(ang)). No liftY: coil0 already sits at hips.y + 0.02 inside torso,
+          // and t ≈ 0.028 lands right at serpCutY = hips.y - 0.045 for a dead-flush seam!
+          const dirX = Math.cos(ang);
+          const dirZ = -Math.sin(ang);
+          const wr = sampleWaistR(Math.atan2(dirZ, dirX));
+          if (t < 0.028) {
+            const k = THREE.MathUtils.smoothstep(t, 0, 0.028);
+            const rScale = THREE.MathUtils.lerp(0.86, 1.002, k);
+            return new THREE.Vector3(waistCx + dirX * wr * rScale, 0, waistCz + dirZ * wr * rScale);
+          }
+          const blend = THREE.MathUtils.smoothstep(t, 0.028, 0.16);
+          return new THREE.Vector3(
+            THREE.MathUtils.lerp(waistCx + dirX * wr * 1.002, baseX, blend),
+            THREE.MathUtils.lerp(0, baseY, blend),
+            THREE.MathUtils.lerp(waistCz + dirZ * wr * 1.002, baseZ, blend),
+          );
+        }
+        return new THREE.Vector3(baseX, baseY, baseZ);
       },
       (t, u, out) => {
-        const ventral = Math.max(0, -Math.sin(u * Math.PI * 2));
-        return out
+        const ventralFade = isUncensoredSerp ? THREE.MathUtils.smoothstep(t, 0.07, 0.28) : 1;
+        const ventral = Math.max(0, -Math.sin(u * Math.PI * 2)) * ventralFade;
+        out
           .copy(shadeCol)
           .lerp(darkCol, 0.35 + 0.15 * Math.cos(t * Math.PI * 36))
           .lerp(bellyCol, ventral ** 3);
+        if (isUncensoredSerp && t < 0.24) {
+          const blend = THREE.MathUtils.smoothstep(t, 0.04, 0.24);
+          out.setRGB(
+            THREE.MathUtils.lerp(skinCol.r, out.r, blend),
+            THREE.MathUtils.lerp(skinCol.g, out.g, blend),
+            THREE.MathUtils.lerp(skinCol.b, out.b, blend),
+          );
+        }
+        return out;
       },
       200,
+      12,
+      28,
     );
+    if (isUncensoredSerp) {
+      if (opts.createSkinCoilMaterial) {
+        coil.material = trackMat(opts.createSkinCoilMaterial());
+      } else {
+        const coilMat = trackMat(coatMat.clone());
+        coilMat.roughness = 0.66;
+        coilMat.metalness = 0.0;
+        coilMat.customProgramCacheKey = () => 'species_coat_lamia_matte_v1';
+        coil.material = coilMat;
+      }
+    }
     const uv = coil.geometry.getAttribute('uv');
     for (let i = 0; i < 8; i++) supports.push(stageSupport([coil], (j) => Math.min(7, Math.floor(uv.getY(j) * 8)) === i));
   } else if (bodyPlan.lowerBody === 'arachnid' && hipsBone) {
@@ -2558,12 +2674,49 @@ export function createSpeciesModelController(opts: {
         bone.quaternion.setFromAxisAngle(axis, sway + lift + settle * (j === 0 ? 0.64 : j === 1 ? 0.38 : -0.4) + fan * (j === 2 ? 0.52 : 0.34));
       });
     }
+    // Steer serpentine coils away from nearby external actors (prevents tail-to-ankle clipping in pairs,
+    // both when physical contact colliders are active AND when staging pairs with contact off).
+    let coilCurlSign = 1;
+    if (bodyPlan.lowerBody === 'serpentine' && hipsBone) {
+      hipsBone.updateMatrixWorld(true);
+      const hipsInv = hipsBone.matrixWorld.clone().invert();
+      const hipsWorld = new THREE.Vector3().setFromMatrixPosition(hipsBone.matrixWorld);
+      const probe = new THREE.Vector3();
+      let leftWeight = 0;
+      let rightWeight = 0;
+      const colliders = opts.getSceneColliders?.();
+      if (colliders?.length) {
+        for (const c of colliders) {
+          if (!c?.matrixWorld) continue;
+          probe.setFromMatrixPosition(c.matrixWorld);
+          if (probe.distanceToSquared(hipsWorld) > 1.4 * 1.4) continue;
+          probe.applyMatrix4(hipsInv);
+          if (probe.x < -0.05) leftWeight += 1;
+          else if (probe.x > 0.05) rightWeight += 1;
+        }
+      } else {
+        let rigRoot: THREE.Object3D | null = hipsBone;
+        while (rigRoot && rigRoot.name !== 'lifesim_universal_human_rig') rigRoot = rigRoot.parent;
+        const siblings = rigRoot?.parent?.children;
+        if (rigRoot && siblings && siblings.length > 1) {
+          for (const sib of siblings) {
+            if (sib === rigRoot || sib.name !== 'lifesim_universal_human_rig') continue;
+            sib.getWorldPosition(probe);
+            if (probe.distanceToSquared(hipsWorld) > 2.0 * 2.0) continue;
+            probe.applyMatrix4(hipsInv);
+            if (probe.x < -0.05) leftWeight += 1;
+            else if (probe.x > 0.05) rightWeight += 1;
+          }
+        }
+      }
+      if (leftWeight > rightWeight) coilCurlSign = -1;
+    }
     for (const entry of animatedLimbBones) {
       if (entry.role === 'serpentineCoil') {
         const coilAmp = THREE.MathUtils.lerp(0.12, 0.28, mix['serpentine-slither']);
-        const curl = entry.index < 3 ? 0 : THREE.MathUtils.lerp(0.68, 0.96, mix['serpentine-coil'] + settle);
+        const curl = entry.index < 3 ? 0 : coilCurlSign * THREE.MathUtils.lerp(0.68, 0.96, mix['serpentine-coil'] + settle);
         entry.bone.rotation.x = (seatedCoil[entry.index] ?? 0) * settle;
-        entry.bone.rotation.y = curl + Math.sin(elapsed * 2.4 - entry.index * 0.8) * coilAmp;
+        entry.bone.rotation.y = curl + coilCurlSign * Math.sin(elapsed * 2.4 - entry.index * 0.8) * coilAmp;
       } else if (entry.role === 'aquaticFin') {
         // The hips lead the swimming beat. Keep idle buoyancy shallow
         // and let a travelling bend grow toward the flexible distal fin.

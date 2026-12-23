@@ -40,6 +40,7 @@ import {
   type NailFinishId,
   clampPct,
   resolveVisualPalette,
+  effectiveCoatColor,
   speciesPigmentFor,
   type SpeciesPigment,
   visualSpecFromCharacter,
@@ -104,6 +105,8 @@ export interface RigBodyLayer {
   /** Optional simple shape descriptors for safe declarative rendering. */
   shape?: 'path' | 'circle' | 'ellipse' | 'rect';
   attrs?: Record<string, string | number>;
+  /** True when the registering add-on already paints an equivalent 2D skeletal puppet attachment hook. */
+  handledByRig2D?: boolean;
 }
 
 export type RigLayerHook = {
@@ -1377,7 +1380,9 @@ export function rigPaletteFromVisualSpec(
     faceArchetype: spec.faceArchetype,
     ...(spec.speciesModel ? { speciesModel: spec.speciesModel } : {}),
     speciesCapabilities: speciesCaps,
-    ...(speciesCaps.skeletal ? { spectralArm: spec.spectralArm ?? 'attached', boneWardrobe: spec.boneWardrobe ?? 'outfit' } : {}),
+    ...(speciesCaps.skeletal
+      ? { spectralArm: spec.spectralArm ?? 'attached', boneWardrobe: spec.boneWardrobe ?? (dressState === 'uncensored' && allowAdult ? 'bones' : 'outfit') }
+      : {}),
     ...(speciesCaps.spectral ? { ghostTouch: spec.ghostTouch ?? 'phase' } : {}),
     ...(spec.motionStyle ? { motionStyle: spec.motionStyle } : {}),
     ...(spec.gumColor && /^#[0-9a-f]{6}$/i.test(spec.gumColor) ? { gumColor: spec.gumColor } : {}),
@@ -1385,7 +1390,10 @@ export function rigPaletteFromVisualSpec(
     ...(spec.bubbleGum ? { bubbleGum: spec.bubbleGum } : {}),
     ...(skinMarks.length ? { skinMarks } : {}),
     ...(spec.tattooStyle ? { tattooStyle: spec.tattooStyle } : {}),
-    ...(spec.coatColor ? { coatColor: spec.coatColor, speciesPigment: speciesPigmentFor(spec) } : {}),
+    ...(() => {
+      const effectiveCoat = effectiveCoatColor(spec);
+      return effectiveCoat ? { coatColor: effectiveCoat, speciesPigment: speciesPigmentFor(spec) } : {};
+    })(),
     ...(spec.tailStyle ? { tailStyle: spec.tailStyle } : {}),
     ...(spec.legStance && spec.legStance !== 'auto' ? { legStance: spec.legStance } : {}),
     ...(spec.lowerBody ? { lowerBody: spec.lowerBody } : {}),

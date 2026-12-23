@@ -131,13 +131,13 @@ export function speciesLayers(
     if (r > 1.2) surface.tube(x, y, u, v, (r + end) * 0.5, 0.91);
   }
   function wings() {
-    if (!wingPairs) return;
+    if (!wingPairs || plan.wingMount === 'wing-arm') return;
     const flutter = Math.sin(time * (f.bodyLoop === 'avian-wing-flap' ? 5 : 1.8)) * (f.bodyLoop === 'avian-wing-flap' ? 0.36 : 0.055);
     const membrane = /bat|dragon|demon|cubus|draconic/.test(headMorph);
     for (let row = wingPairs - 1; row >= 0; row--)
       for (const s of sides) {
         ctx.save();
-        const joint = plan.wingMount === 'wing-arm' ? (s === 1 ? f.joints.rShoulder : f.joints.lShoulder) : chest;
+        const joint = chest;
         ctx.translate((joint.x - h.x) / unit - 5 * yaw, (joint.y - h.y) / unit + row * 5);
         ctx.scale(s * (0.5 + 0.5 * front) * (row ? 0.72 : 1), row ? 0.72 : 1);
         ctx.rotate(flutter + (row ? 1.05 : 0));
@@ -170,6 +170,57 @@ export function speciesLayers(
         }
         ctx.restore();
       }
+  }
+  function wingArm(side: 'l' | 'r') {
+    const upper = f.bones[`${side}UpperArm`];
+    const fore = f.bones[`${side}ForeArm`];
+    if (!upper || !fore) return;
+    const s = side === 'l' ? -1 : 1;
+    const flutter = Math.sin(time * (f.bodyLoop === 'avian-wing-flap' ? 5 : 1.8)) * (f.bodyLoop === 'avian-wing-flap' ? 0.16 : 0.03);
+    const dx = fore.end.x - upper.start.x;
+    const dy = fore.end.y - upper.start.y;
+    const span = Math.max(38 * unit, Math.hypot(dx, dy) * 1.46);
+    // Fan feathered flight blades outward and behind the articulated arm (which draws cleanly on top).
+    const armSide = Math.sign(upper.start.x - f.joints.chest.x) || s;
+    const restAngle = Math.atan2(dy, dx);
+    const spreadOut = -armSide * 0.42;
+    const angle = restAngle + spreadOut + armSide * flutter;
+    ctx.save();
+    ctx.translate(upper.start.x, upper.start.y);
+    ctx.rotate(angle);
+    const fanDir = -armSide;
+    for (let j = 6; j >= 0; j--) {
+      const t = j / 6;
+      const rootX = span * (0.04 + t * 0.56);
+      const tipX = span * (0.28 + t * 0.88);
+      const featherLen = (24 + t * 24 - Math.abs(t - 0.55) * 9) * unit * fanDir;
+      ctx.beginPath();
+      ctx.moveTo(rootX, 0);
+      ctx.quadraticCurveTo(rootX + (tipX - rootX) * 0.34, featherLen * 0.88, tipX, featherLen);
+      ctx.quadraticCurveTo(rootX + (tipX - rootX) * 0.68, featherLen * 0.34, rootX + 12 * unit, 0);
+      ctx.closePath();
+      ctx.fillStyle = j % 2 ? coat : light;
+      ctx.fill();
+      if (line) {
+        ctx.lineWidth = line * 0.78 * unit;
+        ctx.strokeStyle = ink;
+        ctx.stroke();
+      }
+    }
+    // Soft covert feather band hugging the trailing shoulder edge (leaves arm silhouette clear)
+    ctx.beginPath();
+    ctx.moveTo(2 * unit, 0);
+    ctx.quadraticCurveTo(span * 0.38, 12 * unit * fanDir, span * 0.78, 8 * unit * fanDir);
+    ctx.quadraticCurveTo(span * 0.36, 4 * unit * fanDir, 2 * unit, 0);
+    ctx.closePath();
+    ctx.fillStyle = accent;
+    ctx.fill();
+    if (line) {
+      ctx.lineWidth = line * 0.65 * unit;
+      ctx.strokeStyle = ink;
+      ctx.stroke();
+    }
+    ctx.restore();
   }
   function tail(x: number, y: number) {
     if (tailChain === 'none' || tailChain === 'serpentine-trunk') return;
@@ -546,6 +597,81 @@ export function speciesLayers(
     }
     ctx.restore();
   }
+  // 3D-projected, yaw-rotating arachnid body split cleanly into behind-torso & in-front-of-torso passes.
+  function drawArachnidLayer(pass: 'back' | 'front') {
+    const bottom = height;
+    const cosY = Math.cos(f.viewYawRad);
+    const sinY = yaw; // sin(viewYawRad) * (flipX ? -1 : 1)
+    // Exact right-handed Y-rotation matching quadruped-croup.ts (-55 * yaw for posterior points).
+    const proj = (lx: number, ly: number, lz: number) => ({
+      x: lx * cosY + lz * sinY,
+      y: ly,
+      z: -lx * sinY + lz * cosY,
+    });
+    const parts: Array<{ z: number; draw: () => void }> = [];
+
+    // 8 articulated 3-segment spider legs fanning bilaterally along Z (+8 front to -25 rear)
+    for (const s of sides) {
+      for (let i = 0; i < 4; i++) {
+        const phase = Math.sin(time * 5 + (i * Math.PI) / 2) * s;
+        const lift = gait ? Math.max(0, phase * 5) : 0;
+        const hipZ = 8 - i * 11;
+        const midZ = 18 - i * 14;
+        const footZ = 24 - i * 17;
+        const reach = 25 + (i === 1 || i === 2 ? 9 : 3);
+        const coxa = proj(s * 9, bottom * 0.21, hipZ);
+        const knee = proj(s * reach, bottom * (0.09 + 0.045 * i) + (gait ? phase * 3.5 : 0), midZ);
+        const ankle = proj(s * (reach + 10), bottom * 0.56 + (gait ? phase * 2 : 0), footZ * 1.06);
+        const foot = proj(s * (reach + 15), bottom - lift, footZ * 1.12);
+        const avgZ = (coxa.z + knee.z + ankle.z + foot.z) * 0.25;
+        const legShade = avgZ >= 0 ? coat : shade;
+        parts.push({
+          z: avgZ,
+          draw: () => {
+            limb(coxa.x, coxa.y, 4.1, knee.x, knee.y, 2.7, legShade);
+            limb(knee.x, knee.y, 2.8, ankle.x, ankle.y, 2.0, shade);
+            limb(ankle.x, ankle.y, 2.1, foot.x, foot.y, 0.55, ink);
+            oval(knee.x, knee.y, 2.6, 2.6, accent);
+          },
+        });
+      }
+    }
+
+    // Posterior bulbous abdomen (rotates behind in front view, swings laterally in 3/4 & side, dominates in back view)
+    const abCenter = proj(0, bottom * 0.21, -34);
+    const abRx = 20 + Math.abs(sinY) * 8;
+    const abRy = bottom * 0.2;
+    parts.push({
+      z: abCenter.z,
+      draw: () => {
+        oval(abCenter.x, abCenter.y, abRx, abRy, shade);
+        const bandShift = sinY * 5;
+        for (const t of [-0.32, 0.0, 0.34]) {
+          oval(abCenter.x + bandShift * (1 - Math.abs(t)), abCenter.y + abRy * t, abRx * (0.72 - Math.abs(t) * 0.35), 2.8, accent, 0, '');
+        }
+        surface.volume(abCenter.x, abCenter.y, abRx, abRy, 0.45);
+      },
+    });
+
+    // Cephalothorax carapace bridge seated directly under the human hips
+    const cara = proj(0, bottom * 0.16, -6);
+    const caraRx = width + 2 + Math.abs(sinY) * 6;
+    parts.push({
+      z: cara.z + 1,
+      draw: () => {
+        oval(cara.x, cara.y, caraRx, bottom * 0.16, coat);
+        surface.volume(cara.x, cara.y, caraRx, bottom * 0.16, 0.32);
+      },
+    });
+
+    parts.sort((a, b) => a.z - b.z);
+    for (const part of parts) {
+      const inFront = part.z > 2;
+      if ((pass === 'front' && inFront) || (pass === 'back' && !inFront)) {
+        part.draw();
+      }
+    }
+  }
   function lower(aside: boolean) {
     if (!hideBipedalLegs) {
       if (!f.isBackView) tail(0, -2);
@@ -639,20 +765,7 @@ export function speciesLayers(
       ctx.restore();
       shadeBarrelPass(1);
     } else if (lowerBody === 'arachnid') {
-      const offset = -yaw * 18;
-      oval(offset, bottom * 0.22, 22, bottom * 0.2, shade);
-      for (const s of sides)
-        for (let i = 3; i >= 0; i--) {
-          const phase = Math.sin(time * 5 + (i * Math.PI) / 2) * s;
-          const x = s * (22 + i * 8) + offset * 0.5;
-          const y = bottom * (0.1 + 0.06 * i) + (gait ? phase * 4 : 0);
-          const footY = bottom - (gait ? Math.max(0, phase * 5) : 0);
-          limb(5 * s, bottom * 0.25, 4, x, y, 2.7, coat);
-          limb(x, y, 2.9, x + s * 6, bottom * 0.56, 2, shade);
-          limb(x + s * 6, bottom * 0.56, 2.2, x + s * (11 + i), footY, 0.4, ink);
-          oval(x, y, 2.7, 2.7, accent);
-        }
-      oval(0, bottom * 0.17, width + 1, bottom * 0.22, coat);
+      drawArachnidLayer('back');
     } else if (lowerBody === 'cecaelia-tentacles') {
       for (const s of sides)
         for (let i = 2; i >= 0; i--) {
@@ -760,6 +873,14 @@ export function speciesLayers(
     ctx.restore();
   }
   function rearForeground() {
+    if (lowerBody === 'arachnid') {
+      ctx.save();
+      ctx.translate(h.x, h.y);
+      ctx.scale(unit, unit);
+      drawArachnidLayer('front');
+      ctx.restore();
+      return;
+    }
     if (!mounts) return;
     ctx.save();
     ctx.translate(h.x, h.y);
@@ -796,25 +917,32 @@ export function speciesLayers(
     const pointed = /elf|goblin|gnome|sylph|pixie|orc/.test(type);
     if (type === 'angel') oval(0, -1.48 * r, r * 0.82, 2, '#ffef8d', 0, '#eebc50');
     if (type === 'mushroom') {
+      // Prominent domed toadstool cap with pale pleated gills and cream spots.
       ctx.beginPath();
-      ctx.moveTo(-r * 1.45, -r * 0.62);
-      ctx.bezierCurveTo(-r, -r * 2.15, r, -r * 2.15, r * 1.45, -r * 0.62);
-      ctx.quadraticCurveTo(0, -r * 0.25, -r * 1.45, -r * 0.62);
+      ctx.moveTo(-r * 1.68, -r * 0.56);
+      ctx.bezierCurveTo(-r * 1.48, -r * 2.18, r * 1.48, -r * 2.18, r * 1.68, -r * 0.56);
+      ctx.quadraticCurveTo(0, -r * 0.22, -r * 1.68, -r * 0.56);
       paint('#bf5545');
-      for (const s of sides) oval(s * r * 0.65, -r * 1.06, 2, 2, '#fff1cd', 0, '');
+      // Pale gill underside crescent
+      ctx.beginPath();
+      ctx.moveTo(-r * 1.56, -r * 0.58);
+      ctx.quadraticCurveTo(0, -r * 0.28, r * 1.56, -r * 0.58);
+      ctx.quadraticCurveTo(0, -r * 0.72, -r * 1.56, -r * 0.58);
+      paint('#f4e2c2', ink, 0.45);
+      for (const [sx, sy, sr] of [
+        [-0.86, -1.04, 0.2],
+        [-0.3, -1.52, 0.24],
+        [0.44, -1.46, 0.19],
+        [0.92, -0.98, 0.22],
+        [0.05, -0.94, 0.17],
+      ] as const) {
+        oval(r * sx, r * sy, r * sr, r * sr * 0.84, '#fff1cd', 0, '');
+      }
     }
     for (const s of sides) {
       ctx.save();
       ctx.scale(s, 1);
       const x = r * (0.66 * front + 0.28) + yaw * s * r * 0.23;
-      if (type === 'ghost') {
-        const pos = s * wave * 1.6;
-        ctx.beginPath();
-        ctx.moveTo(r * 1.48, pos + 2);
-        ctx.bezierCurveTo(r * 1.21, pos + 1, r * 1.63, pos - 5, r * 1.53, pos - 9);
-        ctx.bezierCurveTo(r * 1.88, pos - 6, r * 1.83, pos + 2, r * 1.48, pos + 2);
-        paint('#81edef', '#706bdb');
-      }
       if (type === 'bubblegum' || type === 'jelly') {
         if (type === 'jelly') {
           limb(x, -r * 0.64, 1.5, x + 2, r * 0.35, 1, coat);
@@ -899,16 +1027,6 @@ export function speciesLayers(
       oval(x, y, span * (horse ? 0.64 : 0.43), span * 0.34, feline ? '#af6566' : dark, 0, '');
       limb(lip - span * 0.37, y + span * 0.6, 0.18, lip + span * 0.37, y + span * 0.59, 0.17, dark);
     }
-    if (speciesCaps.skeletal) {
-      oval(0, -1, r * 0.92, r * 1.03, coat);
-      if (!f.isBackView) {
-        const offset = yaw * r * 0.52;
-        for (const side of sides) if (!f.isSideView || side === dir) oval(offset + side * r * 0.36 * front, -0.55, 2.9, 3.1, '#302535');
-        poly('#392938', offset, 1.5, offset - 1.4, 4, offset + 1.4, 4);
-        limb(offset - 3.7, 6, 0.18, offset + 3.7, 6, 0.18, ink);
-        for (const k of [-2, 0, 2]) limb(offset + k, 5.6, 0.09, offset + k, 7, 0.09, ink);
-      }
-    }
     if (type === 'beak-avian' && !f.isBackView && (!drawing || drawing === 'paper')) {
       const x = yaw * r * 0.85;
       poly('#f4b65e', x - 3, 2, x + 3, 2, x + yaw * 6, 6);
@@ -936,6 +1054,10 @@ export function speciesLayers(
     crown,
     hideBipedalLegs,
     armPairs,
+    wingMount: plan.wingMount,
+    wingArm,
+    spectral: speciesCaps.spectral,
+    skeletal: speciesCaps.skeletal,
     mounts,
     waistCollar,
     rearForeground,

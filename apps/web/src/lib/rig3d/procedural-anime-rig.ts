@@ -364,6 +364,7 @@ export function buildProceduralAnimeRig(pal: RigPalette, styleRender?: ArtStyleR
   const inkLines = createInkLineManager(root, profile, {
     headCenter: () => (bonesByName.head ? bonesByName.head.getWorldPosition(new THREE.Vector3()).add(new THREE.Vector3(0, 0.06, 0)) : null),
     attachHull: (mesh) => {
+      if ((mesh as THREE.InstancedMesh).isInstancedMesh) return null;
       const skinned = mesh as THREE.SkinnedMesh;
       const sol = skinned.isSkinnedMesh ? new THREE.SkinnedMesh(mesh.geometry, skinnedOutlineMat) : null;
       const ol: THREE.Mesh = sol ?? new THREE.Mesh(mesh.geometry, rigidHullMat);
@@ -513,6 +514,9 @@ export function buildProceduralAnimeRig(pal: RigPalette, styleRender?: ArtStyleR
     skinMat.opacity = speciesCaps.gelOpacity;
     skinMat.depthWrite = false;
     skinMat.userData.isGelatinous = true;
+  } else if (bodyPlan.headMorph === 'bubblegum') {
+    // Subtle candy-gloss sheen so bubblegum reads distinctly from standard matte skin in 3D.
+    skinMat.roughness = 0.32;
   }
   // Animated detail/tint channels (T-2527), shared by the torso material and every material made from it.
   if (pal.tattooStyle && pal.tattooStyle !== 'none') {
@@ -707,7 +711,10 @@ export function buildProceduralAnimeRig(pal: RigPalette, styleRender?: ArtStyleR
       // waist is replaced. Its proximal faces can carry mostly hip weight
       // and otherwise survive the weighted leg cut as isolated triangles.
       const trunk = !isUncensoredAdult;
+      const serpBareTrim = isUncensoredAdult && bodyPlan.lowerBody === 'serpentine';
+      const serpCutY = (joints[1] ?? 0.92) - 0.045 * (ev.scaleY ?? 1);
       const belowWaist = (i: number) => posAttr.getY(i) < joints[1]! && (sIdx.getX(i) === 0 || legIndices.has(sIdx.getX(i)));
+      const belowSerpRim = (i: number) => posAttr.getY(i) < serpCutY;
       const oldArr = idx.array;
       const kept: number[] = [];
       for (let tIdx = 0; tIdx + 2 < oldArr.length; tIdx += 3) {
@@ -715,6 +722,7 @@ export function buildProceduralAnimeRig(pal: RigPalette, styleRender?: ArtStyleR
         const b = oldArr[tIdx + 1]!;
         const c = oldArr[tIdx + 2]!;
         if (trunk && belowWaist(a) && belowWaist(b) && belowWaist(c)) continue;
+        if (serpBareTrim && belowSerpRim(a) && belowSerpRim(b) && belowSerpRim(c)) continue;
         if (!shouldCullBipedalLegTriangle(sIdx.array, sWt.array, [a, b, c], legIndices, posAttr.array, pelvisCutoffY)) {
           kept.push(a, b, c);
         }
@@ -729,6 +737,23 @@ export function buildProceduralAnimeRig(pal: RigPalette, styleRender?: ArtStyleR
         }
       }
       torsoGeo.setIndex(kept);
+      if (serpBareTrim) {
+        // Snap retained hip-weighted bottom hem vertices to a clean horizontal ring at serpCutY (zero sawtooth teeth).
+        const keptSet = new Set(kept);
+        let snapped = false;
+        for (const vi of keptSet) {
+          const domBone = sIdx.getX(vi);
+          if (domBone !== 0 && domBone !== hip) continue;
+          if (posAttr.getY(vi) < serpCutY) {
+            posAttr.setY(vi, serpCutY);
+            snapped = true;
+          }
+        }
+        if (snapped) {
+          posAttr.needsUpdate = true;
+          torsoGeo.computeVertexNormals();
+        }
+      }
     }
   }
   // Chest-size morph per unit weight on each torso vertex, for the live slider preview (T-2554). Refinement
@@ -1275,6 +1300,18 @@ export function buildProceduralAnimeRig(pal: RigPalette, styleRender?: ArtStyleR
     shoesOn,
     bodyPlan,
     torsoGeometry: torsoGeo,
+    getSceneColliders: () => colliderContacts.getSceneColliders(),
+    createSkinCoilMaterial: () =>
+      createMatchingSkinMaterial({
+        ramps,
+        render,
+        profile,
+        perfusionUniforms: skinMat.userData.perfusionUniforms,
+        vertexColors: true,
+        baseColorOverride: '#ffffff',
+        roughness: 0.66,
+        side: THREE.DoubleSide,
+      }),
   });
   // Residual endpoints are collision-only. Keep them out of the grip and
   // sole maps used by interaction eligibility and pose retargeting.

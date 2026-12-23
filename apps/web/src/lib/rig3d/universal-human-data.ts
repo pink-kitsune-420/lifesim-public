@@ -1249,14 +1249,16 @@ export function evaluateUniversalHuman(pal: RigPalette, render: ArtStyleRender, 
       const xAbs = Math.abs(xRaw);
       const y = (bodyPos[k + 1]! - mid.y) / (scale * scaleY);
       const z = (bodyPos[k + 2]! - mid.z) / scale;
-      if (z < 10 || y < -96 || y > -18 || xAbs > 56) continue;
-      const mask = smoothstep(z, 10, 38) * smoothstep(y, -96, -70) * (1 - smoothstep(y, -38, -18)) * (1 - smoothstep(xAbs, 22, 56));
+      if (z < 4 || y < -96 || y > -16 || xAbs > 58) continue;
+      const mask = smoothstep(z, 4, 40) * smoothstep(y, -96, -70) * (1 - smoothstep(y, -36, -16)) * (1 - smoothstep(xAbs, 16, 58));
       if (isBovine) {
         // Broad, gentle bovine muzzle flare.
         bodyPos[k] = mid.x + scale * xRaw * (1 + 0.14 * mask);
       } else {
-        // Narrow tapered reptilian kobold snout bridge.
-        bodyPos[k] = mid.x + scale * xRaw * (1 - 0.18 * mask);
+        // Narrow tapered reptilian kobold snout with a gently sloped upper bridge.
+        bodyPos[k] = mid.x + scale * xRaw * (1 - 0.25 * mask);
+        const upperSlope = smoothstep(y, -58, -28) * smoothstep(z, 18, 48);
+        bodyPos[k + 1] = bodyPos[k + 1]! - scale * scaleY * 4.5 * upperSlope * mask;
       }
     }
   }
