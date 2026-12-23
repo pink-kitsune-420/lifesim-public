@@ -1,10 +1,14 @@
 import * as THREE from 'three';
-import { roomFurniture } from '@lifesim/bundled';
-import type { Game, Place, RoomDef } from '@lifesim/engine';
+import type { Game, Place } from '@lifesim/engine';
 import type { InteriorZone } from './world-controller';
 import { roomPropHooksOf, type RoomPropInstance } from '../rig3d/mod-hooks';
-import { ROOM_THEME_PRESETS, resolveRoomTemplateKind, resolveRoomThemePalette, type RoomTemplateKind, type RoomThemePalette } from './room-themes';
+import { buildPartsMesh, createWorldMaterials, disposeParts, type PlacedParts, type WorldLook } from './prop-mesh';
+import { hashText, seededRandom, shade, turnParts, type PropPart } from './prop-parts';
+import { ROOM_THEME_PRESETS, resolveRoomTemplateKind, type RoomThemePalette } from './room-themes';
+import { WALL_HEIGHT } from './scene-plan';
 export { resolveRoomTemplateKind, resolveRoomThemePalette, type RoomTemplateKind, type RoomThemePalette } from './room-themes';
+
+type WallId = 'back' | 'left' | 'right' | 'front';
 
 export interface BuiltArchitecturalRoom {
   group: THREE.Group;
@@ -14,138 +18,94 @@ export interface BuiltArchitecturalRoom {
   ceilingMesh: THREE.Mesh;
   frontPortalFrames: THREE.Object3D[];
   mountedProps: RoomPropInstance[];
+  /** Show only the walls that don't block this camera. */
+  updateCutaway: (camera: { x: number; z: number }, isFirstPerson: boolean) => void;
   updateTimeOfDay: (minute: number) => void;
   updateProps: (dt: number, elapsed: number) => void;
   dispose: () => void;
 }
 
-function createProceduralSurfaceTexture(theme: RoomThemePalette, kind: 'floor' | 'wall'): THREE.CanvasTexture | null {
+/** Paint a floor or wall surface at real scale: `metres` is how much of the room one tile of the texture covers. */
+function createSurfaceTexture(theme: RoomThemePalette, kind: 'floor' | 'wall'): { tex: THREE.CanvasTexture; metres: number } | null {
   if (typeof document === 'undefined') return null;
+  const S = 512;
   const canvas = document.createElement('canvas');
-  canvas.width = 256;
-  canvas.height = 256;
+  canvas.width = canvas.height = S;
   const ctx = canvas.getContext('2d');
   if (!ctx) return null;
-
+  const k = theme.templateKind;
+  const rnd = seededRandom(hashText(`${k}:${kind}`));
+  let metres = 2;
   ctx.fillStyle = kind === 'floor' ? theme.floorHex : theme.wallHex;
-  ctx.fillRect(0, 0, 256, 256);
-
-  if (kind === 'floor') {
-    const k = theme.templateKind;
-    ctx.strokeStyle = theme.floorAccentHex;
-    if (k === 'kitchen' || k === 'bathroom' || k === 'clinic' || k === 'store') {
-      const step = k === 'bathroom' ? 32 : 64;
+  ctx.fillRect(0, 0, S, S);
+  if (kind === 'wall') {
+    metres = WALL_HEIGHT;
+    const y = S * (1 - 0.95 / WALL_HEIGHT);
+    const panelled = k !== 'gym' && k !== 'store' && k !== 'office';
+    if (k === 'bathroom' || k === 'kitchen') {
+      ctx.strokeStyle = shade(theme.wallHex, -0.1);
       ctx.lineWidth = 2;
-      ctx.globalAlpha = 0.45;
-      for (let i = 0; i <= 256; i += step) {
-        ctx.beginPath();
-        ctx.moveTo(i, 0);
-        ctx.lineTo(i, 256);
-        ctx.moveTo(0, i);
-        ctx.lineTo(256, i);
-        ctx.stroke();
-      }
-    } else if (k === 'dojo') {
+      const t = S / 14;
+      for (let r = 0; r * t < S; r++)
+        for (let c = -1; c < 8; c++) if (r * t > S * (k === 'bathroom' ? 0.24 : 0.42)) ctx.strokeRect(c * t * 2 + (r % 2) * t, r * t, t * 2, t);
+    } else if (panelled) {
+      ctx.fillStyle = shade(theme.wallHex, k === 'bar' ? -0.22 : -0.07);
+      ctx.fillRect(0, y, S, S - y);
+      ctx.fillStyle = theme.trimHex;
+      ctx.fillRect(0, y - 6, S, 9);
+      ctx.strokeStyle = shade(theme.wallHex, k === 'bar' ? -0.4 : -0.17);
       ctx.lineWidth = 3;
-      ctx.globalAlpha = 0.65;
-      ctx.strokeRect(4, 4, 120, 248);
-      ctx.strokeRect(132, 4, 120, 248);
-      ctx.fillStyle = '#3a4a35';
-      ctx.fillRect(0, 0, 256, 6);
-      ctx.fillRect(126, 0, 4, 256);
-    } else if (k === 'outdoors') {
-      ctx.fillStyle = theme.floorAccentHex;
-      ctx.globalAlpha = 0.36;
-      for (let i = 0; i < 48; i++) {
-        const px = ((i * 73) % 240) + 8;
-        const py = ((i * 137) % 240) + 8;
-        ctx.fillRect(px, py, 10, 6);
-      }
-    } else {
-      // Hardwood planks
-      ctx.lineWidth = 1.6;
-      ctx.globalAlpha = 0.38;
-      for (let y = 0; y <= 256; y += 32) {
-        ctx.beginPath();
-        ctx.moveTo(0, y);
-        ctx.lineTo(256, y);
-        ctx.stroke();
-        const xOff = (y / 32) % 2 === 0 ? 64 : 160;
-        ctx.beginPath();
-        ctx.moveTo(xOff, y);
-        ctx.lineTo(xOff, y + 32);
-        ctx.stroke();
-      }
+      for (let i = 0; i < 4; i++) ctx.strokeRect((i * S) / 4 + 14, y + 20, S / 4 - 28, S - y - 58);
     }
-  } else {
-    // Subtle wainscoting or brick wall texture
-    if (theme.templateKind === 'cafe' || theme.templateKind === 'bar') {
-      ctx.strokeStyle = 'rgba(60,30,20,0.22)';
-      ctx.lineWidth = 2;
-      for (let y = 0; y < 256; y += 24) {
-        ctx.beginPath();
-        ctx.moveTo(0, y);
-        ctx.lineTo(256, y);
-        ctx.stroke();
+  } else if (k === 'kitchen' || k === 'bathroom' || k === 'clinic' || k === 'store') {
+    metres = k === 'store' ? 3 : 1.6;
+    const t = S / 4;
+    for (let r = 0; r < 4; r++)
+      for (let c = 0; c < 4; c++) {
+        ctx.fillStyle = shade((r + c) % 2 ? theme.floorHex : theme.floorAccentHex, 0.12 + rnd() * 0.06 + ((r + c) % 2 ? 0 : 0.3));
+        ctx.fillRect(c * t, r * t, t, t);
+        ctx.strokeStyle = shade(theme.floorAccentHex, -0.05);
+        ctx.lineWidth = 3;
+        ctx.strokeRect(c * t, r * t, t, t);
       }
+  } else if (k === 'dojo') {
+    metres = 1.8;
+    for (const x of [0, S / 2]) {
+      ctx.fillStyle = shade(theme.floorHex, x ? 0.08 : 0);
+      ctx.fillRect(x, 0, S / 2, S);
+      ctx.fillStyle = '#4b5b42';
+      ctx.fillRect(x, 0, 12, S);
+      ctx.fillRect(x, 0, S / 2, 6);
+    }
+  } else if (k === 'gym') {
+    ctx.fillStyle = shade(theme.floorHex, 0.1);
+    for (let i = 0; i < 900; i++) ctx.fillRect(rnd() * S, rnd() * S, 3, 3);
+    ctx.strokeStyle = shade(theme.floorHex, -0.3);
+    ctx.lineWidth = 3;
+    ctx.strokeRect(0, 0, S, S);
+  } else {
+    // Boards along the room, each a slightly different tone
+    const rows = 12;
+    const h = S / rows;
+    for (let r = 0; r < rows; r++) {
+      let x = -rnd() * S * 0.5;
+      while (x < S) {
+        const w = S * (0.4 + rnd() * 0.35);
+        ctx.fillStyle = shade(theme.floorHex, rnd() * 0.16 - 0.08);
+        ctx.fillRect(x, r * h, w, h);
+        ctx.fillStyle = shade(theme.floorHex, -0.26);
+        ctx.fillRect(x, r * h, 2, h);
+        x += w;
+      }
+      ctx.fillStyle = shade(theme.floorHex, -0.24);
+      ctx.fillRect(0, r * h, S, 2);
     }
   }
-
   const tex = new THREE.CanvasTexture(canvas);
-  tex.wrapS = THREE.RepeatWrapping;
-  tex.wrapT = THREE.RepeatWrapping;
-  tex.repeat.set(kind === 'floor' ? 3 : 2, kind === 'floor' ? 3 : 1);
-  return tex;
-}
-
-function addFurnitureAsset(
-  group: THREE.Group,
-  kind: string,
-  x: number,
-  z: number,
-  w: number,
-  d: number,
-  mats: { wood: THREE.Material; fabric: THREE.Material; accent: THREE.Material; metal: THREE.Material; glow: THREE.Material },
-) {
-  const k = kind.toLowerCase();
-  const root = new THREE.Group();
-  root.position.set(x, 0, z);
-  if (k.includes('bed')) {
-    const frame = new THREE.Mesh(new THREE.BoxGeometry(w, 0.24, d), mats.wood);
-    frame.position.y = 0.12;
-    const headboard = new THREE.Mesh(new THREE.BoxGeometry(w, 0.72, 0.08), mats.wood);
-    headboard.position.set(0, 0.36, -d * 0.46);
-    const mattress = new THREE.Mesh(new THREE.BoxGeometry(w * 0.94, 0.2, d * 0.92), mats.fabric);
-    mattress.position.y = 0.33;
-    const pillow = new THREE.Mesh(new THREE.BoxGeometry(w * 0.65, 0.1, 0.28), mats.accent);
-    pillow.position.set(0, 0.46, -d * 0.28);
-    root.add(frame, headboard, mattress, pillow);
-  } else if (k.includes('sofa') || k.includes('couch') || k.includes('booth')) {
-    const base = new THREE.Mesh(new THREE.BoxGeometry(w, 0.34, d), mats.fabric);
-    base.position.y = 0.17;
-    const back = new THREE.Mesh(new THREE.BoxGeometry(w, 0.44, 0.14), mats.fabric);
-    back.position.set(0, 0.52, -d * 0.4);
-    for (const s of [-1, 1]) {
-      const arm = new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.28, d * 0.94), mats.accent);
-      arm.position.set(s * (w * 0.44), 0.38, 0);
-      root.add(arm);
-    }
-    root.add(base, back);
-  } else if (k.includes('plant')) {
-    const pot = new THREE.Mesh(new THREE.CylinderGeometry(0.18, 0.13, 0.32, 12), mats.wood);
-    pot.position.y = 0.16;
-    const foliage = new THREE.Mesh(new THREE.DodecahedronGeometry(0.24, 0), mats.accent);
-    foliage.position.y = 0.52;
-    root.add(pot, foliage);
-  } else {
-    const h = k.includes('fridge') ? 1.55 : k.includes('shelf') || k.includes('rack') || k.includes('stacks') ? 1.45 : 0.78;
-    const body = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), k.includes('gym') || k.includes('clinic') ? mats.metal : mats.wood);
-    body.position.y = h * 0.5;
-    const top = new THREE.Mesh(new THREE.BoxGeometry(w * 1.03, 0.05, d * 1.03), mats.accent);
-    top.position.y = h + 0.02;
-    root.add(body, top);
-  }
-  group.add(root);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.anisotropy = 4;
+  tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
+  return { tex, metres };
 }
 
 export function buildArchitecturalRoom(opts: {
@@ -157,151 +117,123 @@ export function buildArchitecturalRoom(opts: {
   allowAdultProps: boolean;
   enabledPropIds?: readonly string[];
   minute?: number;
+  look?: WorldLook;
 }): BuiltArchitecturalRoom {
-  const { game, place, zone, cameraMode, actorAge, allowAdultProps, enabledPropIds = [], minute = 720 } = opts;
-  const templateKind = resolveRoomTemplateKind(place, zone.room);
+  const { place, zone, cameraMode, actorAge, allowAdultProps, enabledPropIds = [], minute = 720, look = { cel: false, ink: null } } = opts;
+  const templateKind = zone.plan?.templateKind ?? resolveRoomTemplateKind(place, zone.room);
   const theme = ROOM_THEME_PRESETS[templateKind];
+  const props = zone.plan?.props ?? [];
+  const mats = createWorldMaterials(look);
   const group = new THREE.Group();
   group.name = `world_room_${templateKind}`;
-
   const w = zone.space.width;
   const d = zone.space.depth;
+  const wallH = theme.isOutdoor ? 0.9 : WALL_HEIGHT;
   const textures: THREE.Texture[] = [];
+  const surfaces: THREE.Material[] = [];
+  const firstPerson = cameraMode === 'first-person' && !theme.isOutdoor;
 
-  const floorTex = createProceduralSurfaceTexture(theme, 'floor');
-  if (floorTex) textures.push(floorTex);
-  const wallTex = createProceduralSurfaceTexture(theme, 'wall');
-  if (wallTex) textures.push(wallTex);
-
-  const floorMat = new THREE.MeshStandardMaterial({
-    color: floorTex ? '#ffffff' : theme.floorHex,
-    map: floorTex ?? undefined,
-    roughness: templateKind === 'clinic' || templateKind === 'bathroom' ? 0.55 : 0.85,
-    metalness: 0.04,
-  });
-  const floor = new THREE.Mesh(new THREE.BoxGeometry(w, 0.06, d), floorMat);
-  floor.position.set(0, -0.03, 0);
-  floor.name = 'world_floor';
-  group.add(floor);
-
-  const wallMat = new THREE.MeshStandardMaterial({
-    color: wallTex ? '#ffffff' : theme.wallHex,
-    map: wallTex ?? undefined,
-    roughness: 0.9,
-  });
-  const trimMat = new THREE.MeshStandardMaterial({ color: theme.trimHex, roughness: 0.6 });
-  const backWall = new THREE.Mesh(new THREE.BoxGeometry(w + 0.16, theme.isOutdoor ? 0.9 : 2.75, 0.12), wallMat);
-  backWall.position.set(0, theme.isOutdoor ? 0.45 : 1.375, -d / 2 - 0.06);
-  const leftWall = new THREE.Mesh(new THREE.BoxGeometry(0.12, theme.isOutdoor ? 0.9 : 2.75, d), wallMat);
-  leftWall.position.set(-w / 2 - 0.06, theme.isOutdoor ? 0.45 : 1.375, 0);
-  const rightWall = new THREE.Mesh(new THREE.BoxGeometry(0.12, theme.isOutdoor ? 0.9 : 2.75, d), wallMat);
-  rightWall.position.set(w / 2 + 0.06, theme.isOutdoor ? 0.45 : 1.375, 0);
-
-  const frontCurbMesh = new THREE.Mesh(new THREE.BoxGeometry(w + 0.16, 0.16, 0.08), trimMat);
-  frontCurbMesh.position.set(0, 0.08, d / 2 + 0.04);
-  const frontWallMesh = new THREE.Mesh(new THREE.BoxGeometry(w + 0.16, 2.75, 0.12), wallMat);
-  frontWallMesh.position.set(0, 1.375, d / 2 + 0.06);
-  frontWallMesh.visible = cameraMode === 'first-person' && !theme.isOutdoor;
-  const ceilingMesh = new THREE.Mesh(
-    new THREE.BoxGeometry(w + 0.24, 0.08, d + 0.24),
-    new THREE.MeshStandardMaterial({ color: theme.ceilingHex, roughness: 0.92 }),
-  );
-  ceilingMesh.position.set(0, 2.78, 0);
-  ceilingMesh.visible = cameraMode === 'first-person' && !theme.isOutdoor;
-  group.add(backWall, leftWall, rightWall, frontCurbMesh, frontWallMesh, ceilingMesh);
-
-  if (!theme.isOutdoor) {
-    // Baseboard trim
-    const backTrim = new THREE.Mesh(new THREE.BoxGeometry(w + 0.04, 0.1, 0.04), trimMat);
-    backTrim.position.set(0, 0.05, -d / 2 + 0.01);
-    group.add(backTrim);
-  }
-
-  if (theme.rugHex) {
-    const rug = new THREE.Mesh(
-      new THREE.BoxGeometry(Math.min(2.6, w * 0.56), 0.015, Math.min(2.0, d * 0.5)),
-      new THREE.MeshStandardMaterial({ color: theme.rugHex, roughness: 0.96 }),
+  const surface = (kind: 'floor' | 'wall', spanX: number, spanY: number): THREE.Material => {
+    const made = createSurfaceTexture(theme, kind);
+    if (made) {
+      made.tex.repeat.set(spanX / made.metres, spanY / made.metres);
+      textures.push(made.tex);
+    }
+    const m = mats.lift(
+      new THREE.MeshStandardMaterial({
+        color: made ? '#ffffff' : kind === 'floor' ? theme.floorHex : theme.wallHex,
+        map: made?.tex ?? null,
+        roughness: kind === 'floor' ? 0.7 : 0.95,
+      }),
     );
-    rug.position.set(0, 0.008, 0.1);
-    rug.name = `room_rug_${templateKind}`;
-    group.add(rug);
-  }
-
-  // Time-of-day window & practical room lamp
-  const windowGlassMat = new THREE.MeshBasicMaterial({ color: '#bae6fd' });
-  const lampGlowMat = new THREE.MeshStandardMaterial({ color: '#fef3c7', emissive: new THREE.Color('#fde68a'), emissiveIntensity: 0.4 });
-  if (theme.hasWindow && !theme.isOutdoor) {
-    const winFrame = new THREE.Mesh(new THREE.BoxGeometry(1.5, 1.15, 0.08), trimMat);
-    winFrame.position.set(0, 1.55, -d / 2 + 0.01);
-    const winPane = new THREE.Mesh(new THREE.PlaneGeometry(1.32, 0.98), windowGlassMat);
-    winPane.position.set(0, 1.55, -d / 2 + 0.055);
-    const crossV = new THREE.Mesh(new THREE.BoxGeometry(0.04, 1.0, 0.04), trimMat);
-    crossV.position.set(0, 1.55, -d / 2 + 0.055);
-    group.add(winFrame, winPane, crossV);
-  }
-  const lampStand = new THREE.Mesh(new THREE.CylinderGeometry(0.03, 0.08, 1.45, 10), trimMat);
-  lampStand.position.set(-w / 2 + 0.35, 0.72, -d / 2 + 0.35);
-  const lampShade = new THREE.Mesh(new THREE.CylinderGeometry(0.14, 0.22, 0.24, 12), lampGlowMat);
-  lampShade.position.set(-w / 2 + 0.35, 1.5, -d / 2 + 0.35);
-  group.add(lampStand, lampShade);
-
-  const furnMats = {
-    wood: new THREE.MeshStandardMaterial({ color: theme.trimHex === '#ffffff' ? '#cbd5e1' : '#8d6a4a', roughness: 0.72 }),
-    fabric: new THREE.MeshStandardMaterial({ color: theme.rugHex || '#5f7a96', roughness: 0.88 }),
-    accent: new THREE.MeshStandardMaterial({ color: templateKind === 'gym' || templateKind === 'outdoors' ? '#4d8a59' : '#d6d3d1', roughness: 0.78 }),
-    metal: new THREE.MeshStandardMaterial({ color: '#64748b', roughness: 0.35, metalness: 0.65 }),
-    glow: lampGlowMat,
+    surfaces.push(m);
+    return m;
   };
 
-  for (const f of zone.space.furniture) {
-    addFurnitureAsset(group, f.type, f.x, f.z, f.w, f.d, furnMats);
-  }
+  const floor = new THREE.Mesh(new THREE.BoxGeometry(w, 0.06, d), surface('floor', w, d));
+  floor.position.y = -0.03;
+  floor.name = 'world_floor';
+  floor.receiveShadow = true;
+  group.add(floor);
 
-  // Sync optional engine-owned roomFurniture items into visible 3D furniture in that room
-  const placedRoomFurn = game ? roomFurniture(game, place.id).filter((f) => f.roomId === zone.room.id) : [];
-  placedRoomFurn.forEach((item, idx) => {
-    const slotX = Math.max(-w / 2 + 0.65, Math.min(w / 2 - 0.65, -w * 0.3 + idx * 1.15));
-    const slotZ = -d / 2 + 0.58;
-    addFurnitureAsset(group, `${item.slot} ${item.name}`, slotX, slotZ, 0.75, 0.55, furnMats);
-  });
-
-  // Template-specific signature fixture when not already covered
-  if (templateKind === 'bathroom' && !zone.space.furniture.some((f) => f.type.includes('tub'))) {
-    addFurnitureAsset(group, 'counter vanity', w * 0.32, -d / 2 + 0.45, 0.95, 0.52, furnMats);
-  } else if (templateKind === 'kitchen' && !zone.space.furniture.some((f) => f.type.includes('cabinet'))) {
-    addFurnitureAsset(group, 'fridge cabinet', w * 0.35, -d / 2 + 0.45, 0.8, 0.65, furnMats);
-  } else if (templateKind === 'cafe' || templateKind === 'bar') {
-    addFurnitureAsset(group, 'counter bar', 0, -d / 2 + 0.75, Math.min(2.4, w * 0.52), 0.62, furnMats);
-  } else if (templateKind === 'gym' || templateKind === 'dojo') {
-    addFurnitureAsset(group, 'gym rack', -w * 0.28, -d / 2 + 0.55, 1.1, 0.55, furnMats);
-  } else if (templateKind === 'clinic') {
-    addFurnitureAsset(group, 'clinic bed', 0.45, -d / 2 + 0.85, 0.9, 1.6, furnMats);
-  }
-
-  // Framed 3D doorways at zone portals (hide front-wall frames in 3rd-person / 2.5D cutaway)
-  const frontPortalFrames: THREE.Object3D[] = [];
-  for (const portal of zone.portals) {
-    const pCol = portal.kind === 'exit' ? '#f59e0b' : '#fbbf24';
-    const doorGroup = new THREE.Group();
-    doorGroup.position.set(portal.x, 0, portal.z);
-    const frameMat = new THREE.MeshStandardMaterial({ color: pCol, emissive: new THREE.Color(pCol), emissiveIntensity: 0.35, roughness: 0.4 });
-    const frameGroup = new THREE.Group();
-    const leftPost = new THREE.Mesh(new THREE.BoxGeometry(0.08, 2.05, 0.12), trimMat);
-    leftPost.position.set(-0.46, 1.025, 0);
-    const rightPost = new THREE.Mesh(new THREE.BoxGeometry(0.08, 2.05, 0.12), trimMat);
-    rightPost.position.set(0.46, 1.025, 0);
-    const header = new THREE.Mesh(new THREE.BoxGeometry(1.0, 0.1, 0.12), trimMat);
-    header.position.set(0, 2.08, 0);
-    frameGroup.add(leftPost, rightPost, header);
-    if (portal.z > d * 0.32) {
-      frameGroup.visible = cameraMode === 'first-person' && !theme.isOutdoor;
-      frontPortalFrames.push(frameGroup);
+  const trimParts = (len: number): PropPart[] => [
+    { s: 'box', x: 0, y: 0, z: 0, w: len, h: 0.13, d: 0.05, c: theme.trimHex },
+    { s: 'box', x: 0, y: wallH - 0.09, z: 0, w: len, h: 0.09, d: 0.07, c: theme.trimHex },
+  ];
+  const walls: Record<WallId, THREE.Group> = { back: new THREE.Group(), left: new THREE.Group(), right: new THREE.Group(), front: new THREE.Group() };
+  const wallMeshes = {} as Record<WallId, THREE.Mesh>;
+  for (const id of Object.keys(walls) as WallId[]) {
+    const alongX = id === 'back' || id === 'front';
+    const len = alongX ? w + 0.24 : d;
+    const mesh = new THREE.Mesh(new THREE.BoxGeometry(alongX ? len : 0.12, wallH, alongX ? 0.12 : len), surface('wall', len, wallH));
+    const px = id === 'left' ? -w / 2 - 0.06 : id === 'right' ? w / 2 + 0.06 : 0;
+    const pz = id === 'back' ? -d / 2 - 0.06 : id === 'front' ? d / 2 + 0.06 : 0;
+    mesh.position.set(px, wallH / 2, pz);
+    mesh.receiveShadow = true;
+    wallMeshes[id] = mesh;
+    walls[id].add(mesh);
+    if (!theme.isOutdoor) {
+      const inset = 0.06;
+      const turned = turnParts(trimParts(alongX ? w : d), alongX ? 0 : 1);
+      walls[id].add(
+        buildPartsMesh([{ parts: turned, x: px + Math.sign(-px) * inset, y: 0, z: pz + Math.sign(-pz) * inset }], mats, {
+          shadows: false,
+          ink: false,
+        }),
+      );
     }
-    const pad = new THREE.Mesh(new THREE.CylinderGeometry(0.36, 0.36, 0.035, 20), frameMat);
-    pad.position.set(0, 0.02, 0);
-    doorGroup.add(frameGroup, pad);
-    group.add(doorGroup);
+    const hung = props.filter((p) => p.wall === id);
+    if (id !== 'front' && hung.length) walls[id].add(buildPartsMesh(hung, mats, { shadows: false }));
+    group.add(walls[id]);
   }
+
+  // The front wall is cut away except in first person, together with its doors.
+  const frontPortalFrames: THREE.Object3D[] = props
+    .filter((p) => p.wall === 'front')
+    .map((p) => {
+      const frame = buildPartsMesh([p], mats, { shadows: false });
+      frame.visible = firstPerson;
+      group.add(frame);
+      return frame;
+    });
+  walls.front.visible = firstPerson;
+
+  const frontCurbMesh = new THREE.Mesh(
+    new THREE.BoxGeometry(w + 0.24, 0.1, 0.1),
+    mats.lift(new THREE.MeshStandardMaterial({ color: theme.trimHex, roughness: 0.6 })),
+  );
+  frontCurbMesh.position.set(0, 0.05, d / 2 + 0.05);
+  const ceilingMesh = new THREE.Mesh(
+    new THREE.BoxGeometry(w + 0.24, 0.08, d + 0.24),
+    mats.lift(new THREE.MeshStandardMaterial({ color: theme.ceilingHex, roughness: 0.92 })),
+  );
+  ceilingMesh.position.set(0, wallH + 0.04, 0);
+  ceilingMesh.visible = firstPerson;
+  surfaces.push(frontCurbMesh.material as THREE.Material, ceilingMesh.material as THREE.Material);
+  group.add(frontCurbMesh, ceilingMesh);
+
+  const soft: PlacedParts[] = props.filter((p) => !p.wall);
+  const rug = zone.plan?.rug;
+  if (rug)
+    soft.push({
+      x: rug.x,
+      y: 0,
+      z: rug.z,
+      parts: [
+        { s: 'box', x: 0, y: 0, z: 0, w: rug.w, h: 0.014, d: rug.d, c: shade(rug.color, 0.45) },
+        { s: 'box', x: 0, y: 0.006, z: 0, w: rug.w - 0.16, h: 0.014, d: rug.d - 0.16, c: rug.color },
+        { s: 'box', x: 0, y: 0.012, z: 0, w: rug.w - 0.5, h: 0.012, d: rug.d - 0.5, c: shade(rug.color, 0.18) },
+      ],
+    });
+  // A soft mat of light marks each way out
+  for (const p of zone.portals)
+    soft.push({
+      x: p.x,
+      y: 0,
+      z: p.z,
+      parts: [{ s: 'box', x: 0, y: 0, z: 0, w: 0.8, h: 0.016, d: 0.5, c: p.kind === 'exit' ? '#c9824a' : shade(theme.floorHex, -0.3) }],
+    });
+  group.add(buildPartsMesh(soft, mats, { bevel: 0.025 }));
 
   // Neutral mod room prop hooks (gated cleanly by adult/room rules inside hook registry)
   const mountedProps: RoomPropInstance[] = [];
@@ -327,22 +259,28 @@ export function buildArchitecturalRoom(opts: {
   }
 
   const updateTimeOfDay = (min: number) => {
-    const h = (((min % 1440) + 1440) % 1440) / 60;
-    const night = h < 6 || h >= 20;
-    const dusk = (h >= 17.5 && h < 20) || (h >= 6 && h < 7.5);
-    windowGlassMat.color.set(night ? '#1e293b' : dusk ? '#fb923c' : '#bae6fd');
-    lampGlowMat.emissiveIntensity = night ? 1.25 : dusk ? 0.85 : 0.25;
+    mats.setLight(Math.max(0, Math.sin(Math.max(0, Math.min(Math.PI, ((min - 330) / 840) * Math.PI)))), true);
   };
   updateTimeOfDay(minute);
 
   return {
     group,
     theme,
-    frontWallMesh,
+    frontWallMesh: wallMeshes.front,
     frontCurbMesh,
     ceilingMesh,
     frontPortalFrames,
     mountedProps,
+    updateCutaway: (cam, isFirstPerson) => {
+      // Hide whichever walls stand between the camera and the room.
+      walls.back.visible = isFirstPerson || cam.z > -d / 2;
+      walls.left.visible = isFirstPerson || cam.x > -w / 2;
+      walls.right.visible = isFirstPerson || cam.x < w / 2;
+      walls.front.visible = isFirstPerson || cam.z < -d / 2;
+      for (const f of frontPortalFrames) f.visible = walls.front.visible;
+      ceilingMesh.visible = isFirstPerson;
+      frontCurbMesh.visible = !walls.front.visible;
+    },
     updateTimeOfDay,
     updateProps: (dt, elapsed) => {
       for (const mp of mountedProps) mp.update?.(dt, elapsed);
@@ -350,13 +288,9 @@ export function buildArchitecturalRoom(opts: {
     dispose: () => {
       for (const mp of mountedProps) mp.dispose();
       for (const tex of textures) tex.dispose();
-      group.traverse((o) => {
-        if (o instanceof THREE.Mesh) {
-          o.geometry?.dispose?.();
-          if (Array.isArray(o.material)) o.material.forEach((m) => m?.dispose?.());
-          else o.material?.dispose?.();
-        }
-      });
+      disposeParts(group);
+      for (const m of surfaces) m.dispose();
+      mats.dispose();
     },
   };
 }

@@ -1,0 +1,677 @@
+import { WORLD_CHUNK_SIZE, worldMapChunkDb, type WorldMapChunk } from '@lifesim/bundled';
+import type { World } from '@lifesim/engine';
+import { DEFAULT_PROP_COLORS, buildProp, seededRandom, shade, turnParts, type PropKind, type PropPart } from './prop-parts';
+import type { ChunkCoord, ChunkStreamer, WorldAABB, WorldVec3 } from './world-interfaces';
+
+/**
+ * The walkable city, generated from the same chunks the map draws. One map unit is a quarter of a metre, so a chunk
+ * is 128 m across. East is +X and south is +Z, matching the map.
+ */
+export const METRES_PER_UNIT = 0.25;
+export const CHUNK_METRES = WORLD_CHUNK_SIZE * METRES_PER_UNIT;
+
+export interface OutdoorObject {
+  id: string;
+  kind: PropKind | 'building' | 'boat' | 'lighthouse' | 'awning';
+  x: number;
+  y: number;
+  z: number;
+  w: number;
+  d: number;
+  h: number;
+  parts: PropPart[];
+  solid: boolean;
+  /** Shown on the sign of a venue. */
+  label?: string;
+  placeId?: string;
+}
+
+export interface OutdoorDoor {
+  placeId: string;
+  label: string;
+  x: number;
+  z: number;
+  /** Open-air venues are entered by walking into them. */
+  openAir: boolean;
+}
+
+export interface OutdoorChunk {
+  key: string;
+  cx: number;
+  cy: number;
+  title: string;
+  /** Flat ground pieces in paint order. */
+  ground: PropPart[];
+  objects: OutdoorObject[];
+  doors: OutdoorDoor[];
+  solids: WorldAABB[];
+  /** Water in chunk-independent world metres; null when dry. */
+  water: { river: [number, number][] | null; sea: [number, number][] | null; all: boolean };
+}
+
+export const RIVER_HALF_WIDTH = 3.4;
+const BRIDGE_HALF_WIDTH = 3;
+
+const GRASS = '#86ae70';
+const GRASS_CITY = '#a9b89a';
+const PAVEMENT = '#cfc8bc';
+const ASPHALT = '#5d6470';
+const PAINT = '#f0e3bb';
+const WATER = '#5fa3c4';
+
+/** Sample the simple curves map landmarks use (M, C, Q, T, L, Z) into points. */
+export function samplePath(path: string, steps = 10): [number, number][] {
+  const out: [number, number][] = [];
+  let cur: [number, number] = [0, 0];
+  let ctrl: [number, number] = [0, 0];
+  for (const m of path.matchAll(/([MCQTLZ])([^MCQTLZ]*)/g)) {
+    const n = (m[2]!.match(/-?\d+(?:\.\d+)?/g) ?? []).map(Number);
+    if (m[1] === 'M' || m[1] === 'L') {
+      cur = [n[0]!, n[1]!];
+      out.push(cur);
+    } else if (m[1] === 'C') {
+      const [a, b, c, d, e, f] = n as [number, number, number, number, number, number];
+      const from = cur;
+      for (let i = 1; i <= steps; i++) {
+        const t = i / steps;
+        const u = 1 - t;
+        const at = (p0: number, p1: number, p2: number, p3: number) => u * u * u * p0 + 3 * u * u * t * p1 + 3 * u * t * t * p2 + t * t * t * p3;
+        out.push([at(from[0], a, c, e), at(from[1], b, d, f)]);
+      }
+      cur = [e, f];
+    } else if (m[1] === 'Q' || m[1] === 'T') {
+      const c: [number, number] = m[1] === 'Q' ? [n[0]!, n[1]!] : [2 * cur[0] - ctrl[0], 2 * cur[1] - ctrl[1]];
+      const e: [number, number] = m[1] === 'Q' ? [n[2]!, n[3]!] : [n[0]!, n[1]!];
+      const from = cur;
+      for (let i = 1; i <= steps; i++) {
+        const t = i / steps;
+        const u = 1 - t;
+        out.push([u * u * from[0] + 2 * u * t * c[0] + t * t * e[0], u * u * from[1] + 2 * u * t * c[1] + t * t * e[1]]);
+      }
+      ctrl = c;
+      cur = e;
+    }
+  }
+  return out;
+}
+
+/** Height of a left-to-right polyline at x. */
+function lineAt(pts: readonly [number, number][], x: number): number | null {
+  for (let i = 1; i < pts.length; i++) {
+    const [x0, z0] = pts[i - 1]!;
+    const [x1, z1] = pts[i]!;
+    if (x1 > x0 && x >= x0 && x <= x1) return z0 + ((z1 - z0) * (x - x0)) / (x1 - x0);
+  }
+  return null;
+}
+
+const slab = (x: number, z: number, w: number, d: number, y: number, c: string): PropPart => ({ s: 'box', x, y, z, w, h: 0.01, d, c });
+
+interface FacadeStyle {
+  wall: string;
+  roof: string;
+  trim: string;
+  awning?: string;
+  floors: number;
+  pitched?: boolean;
+  shopfront?: boolean;
+}
+
+const FACADES: Record<string, FacadeStyle> = {
+  home: { wall: '#d8a684', roof: '#8f5646', trim: '#fbf3e6', floors: 3, pitched: true },
+  homes: { wall: '#cbb39a', roof: '#7c5a4c', trim: '#fbf3e6', floors: 4, pitched: true },
+  hostel: { wall: '#8fb0bd', roof: '#4d6b78', trim: '#f5f1e6', floors: 3, pitched: true },
+  cafe: { wall: '#e9d3b2', roof: '#7b523b', trim: '#6b4730', awning: '#c96f4a', floors: 2, shopfront: true },
+  takeaway: { wall: '#ecc7a2', roof: '#8d4339', trim: '#7b3a31', awning: '#d9a13b', floors: 2, shopfront: true },
+  pub: { wall: '#6f4c3b', roof: '#40291e', trim: '#d8b05f', awning: '#3f6147', floors: 2, pitched: true, shopfront: true },
+  library: { wall: '#d9d1bf', roof: '#55677a', trim: '#f7f2e6', floors: 2 },
+  college: { wall: '#b98a72', roof: '#5a4a48', trim: '#f2e8d6', floors: 3 },
+  bank: { wall: '#cfd3d4', roof: '#59646f', trim: '#ffffff', floors: 3 },
+  office: { wall: '#a9bccb', roof: '#4c5b6b', trim: '#e8f0f5', floors: 5 },
+  clinic: { wall: '#edf3f3', roof: '#5f8f98', trim: '#7bbfc4', floors: 2 },
+  hospital: { wall: '#eef2f2', roof: '#5f8f98', trim: '#d9605a', floors: 4 },
+  gym: { wall: '#7f93a6', roof: '#3a4a5a', trim: '#e2704a', floors: 2, shopfront: true },
+  dojo: { wall: '#ece0c8', roof: '#4f3b30', trim: '#8a4a3a', floors: 1, pitched: true },
+  warehouse: { wall: '#93a0a8', roof: '#505d68', trim: '#d7dde0', floors: 2 },
+  market: { wall: '#dcc6a0', roof: '#a0563f', trim: '#fff6e4', awning: '#4f8d74', floors: 1, shopfront: true },
+};
+const SHOP: FacadeStyle = { wall: '#dccfc0', roof: '#6a5c56', trim: '#f8f2e8', awning: '#4f8d8a', floors: 2, shopfront: true };
+const INFILL_WALLS = ['#d9b797', '#c9a08a', '#b9c2b0', '#d8cdb8', '#a8b4bd', '#c7927c', '#e0cba4', '#b7a6a0'];
+
+/** A building facing +Z, origin at the middle of its footprint. */
+export function buildFacade(w: number, d: number, style: FacadeStyle, seed: number, named: boolean): PropPart[] {
+  const rnd = seededRandom(seed);
+  const floorH = 3.1;
+  const h = style.floors * floorH;
+  const parts: PropPart[] = [
+    { s: 'box', x: 0, y: 0, z: 0, w, h, d, c: style.wall },
+    { s: 'box', x: 0, y: 0, z: 0, w: w + 0.12, h: 0.45, d: d + 0.12, c: shade(style.wall, -0.28) },
+  ];
+  const face = (x: number, y: number, ww: number, hh: number, out: number, c: string, glow = false): PropPart => ({
+    s: 'box',
+    x,
+    y,
+    z: d / 2 + out / 2,
+    w: ww,
+    h: hh,
+    d: out,
+    c,
+    ...(glow ? { glow } : {}),
+  });
+  const glass = () => (rnd() > 0.45 ? '#ffd98f' : '#8fb6cc');
+  const bays = Math.max(2, Math.floor(w / 2.7));
+  const bay = (i: number) => -w / 2 + (i + 0.5) * (w / bays);
+  const doorX = 0;
+  for (let f = 0; f < style.floors; f++) {
+    const y = f * floorH + 1;
+    for (let i = 0; i < bays; i++) {
+      const x = bay(i);
+      if (f === 0 && (style.shopfront || Math.abs(x - doorX) < 1.5)) continue;
+      const lit = glass();
+      parts.push(face(x, y - 0.08, 1.34, 1.62, 0.07, style.trim), face(x, y, 1.14, 1.42, 0.09, lit, lit === '#ffd98f'));
+      parts.push(face(x, y, 0.05, 1.42, 0.11, style.trim), face(x, y - 0.16, 1.5, 0.09, 0.2, shade(style.trim, -0.1)));
+    }
+    if (f > 0) parts.push({ s: 'box', x: 0, y: f * floorH - 0.08, z: 0, w: w + 0.08, h: 0.14, d: d + 0.08, c: shade(style.wall, 0.16) });
+    // Side and rear windows, so buildings still look finished when the camera turns.
+    for (const side of [-1, 1])
+      for (let i = 0; i < Math.max(1, Math.floor(d / 3.6)); i++) {
+        const lit = glass();
+        parts.push({
+          s: 'box',
+          x: side * (w / 2 + 0.02),
+          y,
+          z: -d / 2 + (i + 0.5) * (d / Math.max(1, Math.floor(d / 3.6))),
+          w: 0.06,
+          h: 1.4,
+          d: 1.1,
+          c: lit,
+          ...(lit === '#ffd98f' ? { glow: true } : {}),
+        });
+      }
+    for (let i = 0; i < bays; i += 2) {
+      const lit = glass();
+      parts.push({ s: 'box', x: bay(i), y, z: -d / 2 - 0.02, w: 1.1, h: 1.4, d: 0.06, c: lit, ...(lit === '#ffd98f' ? { glow: true } : {}) });
+    }
+  }
+  if (style.shopfront) {
+    for (const side of [-1, 1]) {
+      const sw = w / 2 - 1.2;
+      parts.push(
+        face(side * (0.85 + sw / 2), 0.5, sw, 1.95, 0.08, style.trim),
+        face(side * (0.85 + sw / 2), 0.62, sw - 0.24, 1.7, 0.11, '#ffe2a6', true),
+      );
+      parts.push(face(side * (0.85 + sw / 2), 0.62, 0.07, 1.7, 0.13, style.trim));
+    }
+  }
+  if (style.awning) {
+    const n = Math.max(4, Math.round(w / 0.9));
+    for (let i = 0; i < n; i++)
+      parts.push({
+        s: 'box',
+        x: -w / 2 + (i + 0.5) * (w / n),
+        y: 2.55,
+        z: d / 2 + 0.55,
+        w: w / n,
+        h: 0.14,
+        d: 1.1,
+        c: i % 2 ? '#fbf3e2' : style.awning,
+      });
+  }
+  // Front door and step
+  parts.push(face(doorX, 0, 1.34, 2.36, 0.09, style.trim), face(doorX, 0.05, 1.08, 2.16, 0.13, named ? '#8a4b34' : shade(style.wall, -0.45)));
+  parts.push(face(doorX, 1.2, 0.72, 0.8, 0.15, '#ffe2a6', true));
+  parts.push({ s: 'box', x: doorX, y: 0, z: d / 2 + 0.45, w: 1.8, h: 0.08, d: 0.9, c: '#b9b2a6' });
+  if (named) parts.push(face(0, 2.78, Math.min(w - 0.6, 6), 0.62, 0.16, shade(style.trim, -0.62)));
+  if (style.pitched) {
+    parts.push({ s: 'gable', x: 0, y: h, z: 0, w: w + 0.7, h: Math.min(2.8, d * 0.32), d: d + 0.9, c: style.roof });
+    parts.push({ s: 'box', x: w * 0.3, y: h + 0.5, z: -d * 0.14, w: 0.7, h: 2.5, d: 0.7, c: shade(style.wall, -0.3) });
+  } else {
+    parts.push(
+      { s: 'box', x: 0, y: h, z: 0, w: w + 0.3, h: 0.35, d: d + 0.3, c: style.trim },
+      { s: 'box', x: 0, y: h + 0.35, z: 0, w: w - 0.1, h: 0.05, d: d - 0.1, c: style.roof },
+    );
+    parts.push({ s: 'box', x: -w * 0.24, y: h + 0.4, z: -d * 0.16, w: 1.5, h: 0.9, d: 1.2, c: '#9aa5ad' });
+  }
+  return parts;
+}
+
+/** Turn one map chunk into streets, buildings and planting. */
+export function buildOutdoorChunk(chunk: WorldMapChunk): OutdoorChunk {
+  const U = METRES_PER_UNIT;
+  const ox = chunk.cx * CHUNK_METRES;
+  const oz = chunk.cy * CHUNK_METRES;
+  const at = (x: number, y: number): [number, number] => [ox + x * U, oz + y * U];
+  const rnd = seededRandom(chunk.seed);
+  const ground: PropPart[] = [];
+  const objects: OutdoorObject[] = [];
+  const doors: OutdoorDoor[] = [];
+  const allWater = chunk.kind === 'water';
+
+  const [mx, mz] = at(256, 256);
+  ground.push(slab(mx, mz, CHUNK_METRES, CHUNK_METRES, -0.02, allWater ? WATER : chunk.curated ? GRASS_CITY : GRASS));
+
+  const put = (
+    kind: PropKind,
+    x: number,
+    z: number,
+    w: number,
+    d: number,
+    o: { turns?: number; solid?: boolean; accent?: string; label?: string } = {},
+  ) => {
+    const parts = turnParts(
+      buildProp(kind, w, d, { ...DEFAULT_PROP_COLORS, ...(o.accent ? { accent: o.accent } : {}) }, chunk.seed + objects.length * 97),
+      o.turns ?? 0,
+    );
+    const swap = (o.turns ?? 0) % 2 !== 0;
+    objects.push({
+      id: `${chunk.key}:${kind}:${objects.length}`,
+      kind,
+      x,
+      y: 0,
+      z,
+      w: swap ? d : w,
+      d: swap ? w : d,
+      h: parts.reduce((m, p) => Math.max(m, p.y + p.h), 0),
+      parts,
+      solid: o.solid ?? true,
+      ...(o.label ? { label: o.label } : {}),
+    });
+  };
+
+  // City blocks are paved up to the pavements; the middle of a block stays green.
+  const water: OutdoorChunk['water'] = { river: null, sea: null, all: allWater };
+  for (const lm of chunk.landmarks) {
+    const [x, z] = at(lm.x, lm.y);
+    if (lm.kind === 'water-body' && lm.path) {
+      const pts = samplePath(lm.path).map(([a, b]) => at(a, b));
+      if (chunk.biome === 'river-city') {
+        water.river = pts;
+        const bank = (k: number): [number, number][] => [
+          ...pts.map(([a, b]): [number, number] => [a, b - k]),
+          ...[...pts].reverse().map(([a, b]): [number, number] => [a, b + k]),
+        ];
+        ground.push({ s: 'poly', x: 0, y: -0.008, z: 0, w: 0, h: 0, d: 0, c: '#c9bf9d', pts: bank(RIVER_HALF_WIDTH + 1.4) });
+        ground.push({ s: 'poly', x: 0, y: -0.004, z: 0, w: 0, h: 0, d: 0, c: WATER, pts: bank(RIVER_HALF_WIDTH) });
+      } else {
+        const shore = pts.filter(([, b]) => b < oz + 440 * U);
+        water.sea = shore;
+        const sea = (k: number): [number, number][] => [
+          ...shore.map(([a, b]): [number, number] => [a, b - k]),
+          [ox + CHUNK_METRES + 1, oz + CHUNK_METRES],
+          [ox - 1, oz + CHUNK_METRES],
+        ];
+        ground.push({ s: 'poly', x: 0, y: -0.008, z: 0, w: 0, h: 0, d: 0, c: '#e3d3a4', pts: sea(2.6) });
+        ground.push({ s: 'poly', x: 0, y: -0.004, z: 0, w: 0, h: 0, d: 0, c: WATER, pts: sea(0) });
+      }
+    } else if (lm.kind === 'field' || lm.kind === 'hill') {
+      ground.push(slab(x, z, (lm.w ?? 120) * U, (lm.h ?? 80) * U, -0.008, lm.kind === 'field' ? '#c9b968' : '#76a062'));
+      if (lm.kind === 'field')
+        for (let i = 0; i < 6; i++) ground.push(slab(x, z + ((i - 2.5) * (lm.h ?? 80) * U) / 6, (lm.w ?? 120) * U, 0.5, -0.004, '#b3a254'));
+    } else if (lm.kind === 'park') {
+      const w = (lm.w ?? 90) * U;
+      const d = (lm.h ?? 60) * U;
+      ground.push(
+        slab(x, z, w, d, 0.012, '#86b46e'),
+        slab(x, z, 2, d, 0.022, '#d9c9a3'),
+        slab(x, z - d * 0.05, w, 1.8, 0.022, '#d9c9a3'),
+        slab(x, z - d * 0.05, 5.4, 5.4, 0.024, '#d9c9a3'),
+      );
+      for (const [fx, fz] of [
+        [-0.4, -0.38],
+        [-0.2, -0.4],
+        [0.22, -0.4],
+        [0.41, -0.34],
+        [-0.42, 0.3],
+        [0.42, 0.28],
+        [-0.28, 0.36],
+        [0.27, 0.38],
+      ] as const)
+        put('tree', x + w * fx, z + d * fz, 0.7, 0.7);
+      for (const side of [-1, 1]) put('bench', x + side * 3.6, z - d * 0.05 - 1.5, 1.7, 0.55);
+      for (const side of [-1, 1]) put('street-lamp', x + side * 1.6, z + d * 0.22, 0.3, 0.3);
+      for (let i = 0; i < 7; i++) put('bush', x + (rnd() - 0.5) * w * 0.86, z - d * 0.46 + rnd() * 1.2, 1.2, 0.8, { solid: false });
+      put('bin', x + 5.2, z - d * 0.05 - 1.5, 0.5, 0.5);
+    } else if (lm.kind === 'pier') {
+      ground.push(slab(x, z, (lm.w ?? 40) * U, Math.max(3, (lm.h ?? 12) * U), 0.03, '#a07a52'));
+    } else if (lm.kind === 'lighthouse') {
+      const parts: PropPart[] = [
+        ...[0, 1, 2, 3].map((i): PropPart => ({
+          s: 'cyl',
+          x: 0,
+          y: i * 2.4,
+          z: 0,
+          w: 3.6 - i * 0.45,
+          h: 2.4,
+          d: 3.6 - i * 0.45,
+          c: i % 2 ? '#f7f1e6' : '#c9553f',
+          taper: (3.6 - (i + 1) * 0.45) / (3.6 - i * 0.45),
+        })),
+        { s: 'cyl', x: 0, y: 9.6, z: 0, w: 1.7, h: 1.2, d: 1.7, c: '#ffe7ae', glow: true },
+        { s: 'cyl', x: 0, y: 10.8, z: 0, w: 2, h: 0.8, d: 2, c: '#8d4339', taper: 0.1 },
+      ];
+      objects.push({ id: `${chunk.key}:lighthouse`, kind: 'lighthouse', x, y: 0, z, w: 3.6, d: 3.6, h: 11.6, parts, solid: true });
+    } else if (lm.kind === 'grove') {
+      const r = (lm.r ?? 24) * U;
+      for (let i = 0; i < 9; i++) {
+        const a = rnd() * Math.PI * 2;
+        const q = Math.sqrt(rnd()) * r * 2.2;
+        put('tree', x + Math.cos(a) * q, z + Math.sin(a) * q, 0.7, 0.7);
+      }
+    } else if (lm.kind === 'signpost' && !chunk.curated) {
+      put('signpost', x + 5, z - 2, 1.8, 0.3, { label: lm.label });
+    }
+  }
+
+  // Roads: pavement below, then asphalt, then paint.
+  const flat = (rd: WorldMapChunk['roads'][number]) => rd.x1 === rd.x2 || rd.y1 === rd.y2;
+  for (const pass of [0, 1, 2] as const)
+    for (const rd of chunk.roads) {
+      const [x1, z1] = at(rd.x1, rd.y1);
+      const [x2, z2] = at(rd.x2, rd.y2);
+      const half = (rd.width * U) / 2;
+      if (!flat(rd)) {
+        if (pass === 1) {
+          const len = Math.hypot(x2 - x1, z2 - z1) || 1;
+          const nx = (-(z2 - z1) / len) * half;
+          const nz = ((x2 - x1) / len) * half;
+          ground.push({
+            s: 'poly',
+            x: 0,
+            y: 0.004,
+            z: 0,
+            w: 0,
+            h: 0,
+            d: 0,
+            c: '#bda37a',
+            pts: [
+              [x1 + nx, z1 + nz],
+              [x2 + nx, z2 + nz],
+              [x2 - nx, z2 - nz],
+              [x1 - nx, z1 - nz],
+            ],
+          });
+        }
+        continue;
+      }
+      const alongX = z1 === z2;
+      const len = Math.abs(alongX ? x2 - x1 : z2 - z1);
+      const cxm = (x1 + x2) / 2;
+      const czm = (z1 + z2) / 2;
+      const strip = (width: number, y: number, c: string, extra = 0) =>
+        slab(cxm, czm, alongX ? len + extra : width, alongX ? width : len + extra, y, c);
+      if (pass === 0 && chunk.curated) ground.push(strip(half * 2 + 5, 0.006, PAVEMENT, rd.kind === 'street' ? 2 : 0));
+      if (pass === 1) ground.push(strip(half * 2, 0.018, ASPHALT, 0));
+      if (pass === 2 && rd.kind === 'arterial')
+        for (let q = 2; q < len; q += 5) {
+          const px = alongX ? x1 + q : x1;
+          const pz = alongX ? z1 : z1 + q;
+          ground.push(slab(px, pz, alongX ? 2 : 0.14, alongX ? 0.14 : 2, 0.03, PAINT));
+        }
+    }
+  for (const lm of chunk.landmarks)
+    if (lm.kind === 'bridge') {
+      const [x, z] = at(lm.x, lm.y);
+      const len = RIVER_HALF_WIDTH * 2 + 5;
+      ground.push(slab(x, z, BRIDGE_HALF_WIDTH * 2 + 1.2, len, 0.02, '#b7a88f'), slab(x, z, 4.4, len, 0.03, ASPHALT));
+      for (const side of [-1, 1])
+        objects.push({
+          id: `${chunk.key}:rail:${lm.id}:${side}`,
+          kind: 'awning',
+          x: x + side * (BRIDGE_HALF_WIDTH + 0.4),
+          y: 0,
+          z,
+          w: 0.3,
+          d: len,
+          h: 1.05,
+          parts: [{ s: 'box', x: 0, y: 0, z: 0, w: 0.3, h: 1.05, d: len, c: '#c8b99c' }],
+          solid: true,
+        });
+    }
+  // Zebra crossings at the main junction
+  if (chunk.curated)
+    for (let i = -3; i <= 3; i++)
+      for (const side of [-1, 1])
+        ground.push(
+          slab(mx + i * 0.62, mz + side * 3.4, 0.36, 1.7, 0.032, '#f3efe4'),
+          slab(mx + side * 3.4, mz + i * 0.62, 1.7, 0.36, 0.032, '#f3efe4'),
+        );
+
+  const raise = (
+    id: string,
+    x: number,
+    z: number,
+    w: number,
+    d: number,
+    style: FacadeStyle,
+    front: 'south' | 'north',
+    named?: { placeId: string; label: string },
+  ) => {
+    const parts = turnParts(buildFacade(w, d, style, chunk.seed + objects.length * 53, !!named), front === 'north' ? 2 : 0);
+    objects.push({
+      id,
+      kind: 'building',
+      x,
+      y: 0,
+      z,
+      w,
+      d,
+      h: parts.reduce((m, p) => Math.max(m, p.y + p.h), 0),
+      parts,
+      solid: true,
+      ...(named ? { label: named.label, placeId: named.placeId } : {}),
+    });
+  };
+  for (const pl of chunk.plots) {
+    const [x, z] = at(pl.x, pl.y);
+    const w = pl.w * U;
+    const d = pl.h * U;
+    const sign = pl.front === 'south' ? 1 : -1;
+    const openAir = pl.kind === 'park' || pl.kind === 'quay' || pl.kind === 'yard';
+    doors.push({ placeId: pl.placeId, label: pl.name, x, z: openAir ? z + d * 0.1 : z + sign * (d / 2 + 0.95), openAir });
+    if (pl.kind === 'quay') {
+      ground.push(slab(x, z + 1, w, d + 4, 0.03, '#a07a52'));
+      put('crates', x - w * 0.34, z, 1.6, 1);
+      put('bench', x + w * 0.22, z - 0.6, 1.7, 0.55);
+    } else if (pl.kind === 'yard') {
+      ground.push(slab(x, z, w, d, 0.014, '#b3a991'));
+      for (const f of [-0.36, -0.12, 0.3]) put('crates', x + w * f, z - d * 0.34, 1.6, 1);
+    } else if (pl.kind === 'car-lot') {
+      ground.push(slab(x, z, w, d, 0.014, '#8d949c'));
+      raise(`${chunk.key}:plot:${pl.placeId}`, x, z - d * 0.25, w * 0.6, d * 0.42, { ...SHOP, floors: 1 }, pl.front, {
+        placeId: pl.placeId,
+        label: pl.name,
+      });
+      for (const [i, f] of [-0.38, -0.2, 0.2, 0.38].entries())
+        put('car', x + w * f, z + d * 0.24, 1.8, 4, { accent: ['#c65f5f', '#4f7ea8', '#e0c15c', '#7fa39a'][i] });
+      doors[doors.length - 1]!.z = z - d * 0.25 + d * 0.21 + 0.95;
+    } else if (pl.kind !== 'park') {
+      raise(`${chunk.key}:plot:${pl.placeId}`, x, z, w, d, FACADES[pl.kind] ?? SHOP, pl.front, { placeId: pl.placeId, label: pl.name });
+      if (pl.kind === 'cafe') for (const f of [-0.32, 0.32]) put('table', x + w * f, z + sign * (d / 2 + 1.4), 0.7, 0.7);
+      put('bush', x - w * 0.5 - 0.7, z + sign * d * 0.36, 1.1, 0.8, { solid: false });
+    }
+  }
+  chunk.infill.forEach((b, i) => {
+    const [x, z] = at(b.x, b.y);
+    const wall = INFILL_WALLS[Math.floor(rnd() * INFILL_WALLS.length)]!;
+    raise(
+      `${chunk.key}:infill:${i}`,
+      x,
+      z,
+      b.w * U,
+      b.h * U,
+      { wall, roof: shade(wall, -0.5), trim: '#f3ead9', floors: b.floors, pitched: rnd() > 0.5 },
+      b.front,
+    );
+  });
+
+  // Street furniture along the avenues, kept off the crossings and doorways
+  if (chunk.curated) {
+    const free = (x: number, z: number) =>
+      !objects.some((o) => o.solid && Math.abs(o.x - x) < o.w / 2 + 0.9 && Math.abs(o.z - z) < o.d / 2 + 0.9) &&
+      !doors.some((q) => !q.openAir && Math.abs(q.x - x) < 1.6 && Math.abs(q.z - z) < 1.8);
+    const roadX = chunk.roads.filter((r) => r.x1 === r.x2).map((r) => at(r.x1, 0)[0]);
+    for (const rd of chunk.roads.filter((r) => r.y1 === r.y2)) {
+      const [x0, z] = at(rd.x1, rd.y1);
+      const x1 = at(rd.x2, rd.y2)[0];
+      const edge = (rd.width * U) / 2 + 0.75;
+      let i = 0;
+      for (let x = x0 + 4; x < x1 - 3; x += 7.5, i++) {
+        if (roadX.some((r) => Math.abs(r - x) < 5)) continue;
+        const side = i % 2 ? -1 : 1;
+        const pz = z + side * edge;
+        if (!free(x, pz)) continue;
+        if (i % 3 === 0) put('street-lamp', x, pz, 0.3, 0.3);
+        else if (i % 3 === 1) put('tree', x, pz, 0.7, 0.7);
+        else if (rnd() > 0.5) put('bin', x, pz, 0.5, 0.5);
+        else put('bench', x, pz, 1.6, 0.5);
+      }
+    }
+    for (const f of [0.14, 0.3, 0.68, 0.86]) {
+      const [x, z] = at(512 * f, 120);
+      if (rnd() > 0.35 && !roadX.some((r) => Math.abs(r - x) < 5))
+        put('car', x, z + 0.55, 1.75, 3.9, {
+          turns: rnd() > 0.5 ? 1 : 3,
+          accent: ['#c65f5f', '#4f7ea8', '#e8e2d6', '#5d8a66', '#39424f'][Math.floor(rnd() * 5)],
+        });
+    }
+  } else if (!allWater) {
+    for (let i = 0; i < 10; i++) put('bush', ox + rnd() * CHUNK_METRES, oz + rnd() * CHUNK_METRES * 0.75, 1.2, 0.9, { solid: false });
+  }
+  // Nothing grows in the road or the water.
+  const onRoad = (o: OutdoorObject) =>
+    (o.kind === 'tree' || o.kind === 'bush') &&
+    (chunk.roads.some((r) => {
+      const [x1, z1] = at(Math.min(r.x1, r.x2), Math.min(r.y1, r.y2));
+      const [x2, z2] = at(Math.max(r.x1, r.x2), Math.max(r.y1, r.y2));
+      const m = (r.width * U) / 2 + 0.4;
+      return o.x > x1 - m && o.x < x2 + m && o.z > z1 - m && o.z < z2 + m;
+    }) ||
+      inWater(water, o.x, o.z, -1));
+  const kept = objects.filter((o) => !onRoad(o));
+
+  return {
+    key: chunk.key,
+    cx: chunk.cx,
+    cy: chunk.cy,
+    title: chunk.title,
+    ground,
+    objects: kept,
+    doors,
+    water,
+    solids: kept
+      .filter((o) => o.solid)
+      .map((o) => {
+        // A tree or lamp blocks at its trunk, not its crown.
+        const w = o.kind === 'tree' ? 0.4 : o.kind === 'street-lamp' || o.kind === 'signpost' ? 0.25 : o.w;
+        const d = o.kind === 'tree' ? 0.4 : o.kind === 'street-lamp' || o.kind === 'signpost' ? 0.25 : o.d;
+        return { minX: o.x - w / 2, maxX: o.x + w / 2, minZ: o.z - d / 2, maxZ: o.z + d / 2, heightM: o.h };
+      }),
+  };
+}
+
+function inWater(water: OutdoorChunk['water'], x: number, z: number, radius: number): boolean {
+  if (water.all) return true;
+  if (water.river) {
+    const line = lineAt(water.river, x);
+    if (line !== null && Math.abs(z - line) < RIVER_HALF_WIDTH + radius) return true;
+  }
+  if (water.sea) {
+    const line = lineAt(water.sea, x);
+    if (line !== null && z > line - radius) return true;
+  }
+  return false;
+}
+
+/** Keeps the chunks near the player built, and answers what is solid there. */
+export class OpenWorld implements ChunkStreamer {
+  readonly chunkSizeM = CHUNK_METRES;
+  private readonly chunks = new Map<string, OutdoorChunk>();
+
+  constructor(private readonly world: World) {}
+
+  private key(cx: number, cy: number) {
+    return `${cx}:${cy}`;
+  }
+
+  chunk(cx: number, cy: number): OutdoorChunk {
+    const key = this.key(cx, cy);
+    let c = this.chunks.get(key);
+    if (!c) {
+      c = buildOutdoorChunk(worldMapChunkDb.getChunk(this.world, cx, cy));
+      this.chunks.set(key, c);
+    }
+    return c;
+  }
+
+  chunkAt(x: number, z: number): OutdoorChunk {
+    return this.chunk(Math.floor(x / CHUNK_METRES), Math.floor(z / CHUNK_METRES));
+  }
+
+  /** Chunks overlapping a square around a point, nearest first. */
+  near(x: number, z: number, rangeM: number): OutdoorChunk[] {
+    const out: OutdoorChunk[] = [];
+    for (let cy = Math.floor((z - rangeM) / CHUNK_METRES); cy <= Math.floor((z + rangeM) / CHUNK_METRES); cy++)
+      for (let cx = Math.floor((x - rangeM) / CHUNK_METRES); cx <= Math.floor((x + rangeM) / CHUNK_METRES); cx++) out.push(this.chunk(cx, cy));
+    const dist = (c: OutdoorChunk) => Math.hypot((c.cx + 0.5) * CHUNK_METRES - x, (c.cy + 0.5) * CHUNK_METRES - z);
+    return out.sort((a, b) => dist(a) - dist(b));
+  }
+
+  doorsNear(x: number, z: number, rangeM: number): OutdoorDoor[] {
+    return this.near(x, z, rangeM)
+      .flatMap((c) => c.doors)
+      .filter((d) => Math.hypot(d.x - x, d.z - z) <= rangeM)
+      .sort((a, b) => Math.hypot(a.x - x, a.z - z) - Math.hypot(b.x - x, b.z - z));
+  }
+
+  doorOf(placeId: string): OutdoorDoor | null {
+    const pos = worldMapChunkDb.placeWorldCoords(this.world, placeId);
+    return pos ? (this.chunk(pos.cx, pos.cy).doors.find((d) => d.placeId === placeId) ?? null) : null;
+  }
+
+  blocked(x: number, z: number, radius: number): boolean {
+    for (const c of this.near(x, z, radius + 0.1)) {
+      if (c.solids.some((b) => x > b.minX - radius && x < b.maxX + radius && z > b.minZ - radius && z < b.maxZ + radius)) return true;
+      const onBridge = Math.abs(x - (c.cx + 0.5) * CHUNK_METRES) < BRIDGE_HALF_WIDTH - radius * 0.5;
+      const pier = c.ground.some((g) => g.c === '#a07a52' && Math.abs(x - g.x) < g.w / 2 && Math.abs(z - g.z) < g.d / 2);
+      if (!pier && !(onBridge && c.water.river) && inWater(c.water, x, z, radius * 0.5)) return true;
+    }
+    return false;
+  }
+
+  /** Move as far as possible toward a point, sliding along whatever is in the way. */
+  slide(fromX: number, fromZ: number, toX: number, toZ: number, radius: number): { x: number; z: number } {
+    if (!this.blocked(toX, toZ, radius)) return { x: toX, z: toZ };
+    if (this.blocked(fromX, fromZ, radius)) return this.nearestFree(fromX, fromZ, radius);
+    if (!this.blocked(toX, fromZ, radius)) return { x: toX, z: fromZ };
+    if (!this.blocked(fromX, toZ, radius)) return { x: fromX, z: toZ };
+    return { x: fromX, z: fromZ };
+  }
+
+  nearestFree(x: number, z: number, radius: number): { x: number; z: number } {
+    for (let r = 0; r < 24; r += 0.5)
+      for (let i = 0; i < 16; i++) {
+        const a = (i / 16) * Math.PI * 2;
+        const p = { x: x + Math.sin(a) * r, z: z + Math.cos(a) * r };
+        if (!this.blocked(p.x, p.z, radius)) return p;
+      }
+    return { x, z };
+  }
+
+  loadedChunks(): readonly ChunkCoord[] {
+    return [...this.chunks.values()].map(({ cx, cy }) => ({ cx, cz: cy }));
+  }
+
+  async ensureAround(pos: WorldVec3, radiusChunks: number): Promise<void> {
+    this.near(pos.x, pos.z, radiusChunks * CHUNK_METRES);
+  }
+
+  unloadFar(pos: WorldVec3, keepRadiusChunks: number): void {
+    const cx = Math.floor(pos.x / CHUNK_METRES);
+    const cy = Math.floor(pos.z / CHUNK_METRES);
+    for (const [key, c] of this.chunks) if (Math.max(Math.abs(c.cx - cx), Math.abs(c.cy - cy)) > keepRadiusChunks) this.chunks.delete(key);
+  }
+
+  dispose(): void {
+    this.chunks.clear();
+  }
+}

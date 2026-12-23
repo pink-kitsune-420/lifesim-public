@@ -1,0 +1,294 @@
+import * as THREE from 'three';
+import type { PropPart } from './prop-parts';
+
+/** How the world is shaded, taken from the active art style. */
+export interface WorldLook {
+  /** Flat stepped tones, matching cel-shaded characters. */
+  cel: boolean;
+  /** Ink outline colour, or null for none. */
+  ink: string | null;
+}
+
+export interface PlacedParts {
+  parts: readonly PropPart[];
+  x: number;
+  y: number;
+  z: number;
+}
+
+type V3 = [number, number, number];
+
+/** Writes solid parts straight into one buffer, so a whole room or city block is a single draw call. */
+class PartWriter {
+  readonly pos: number[] = [];
+  readonly nor: number[] = [];
+  readonly col: number[] = [];
+  readonly lines: number[] = [];
+  private r = 1;
+  private g = 1;
+  private b = 1;
+
+  color(hex: string, cache: Map<string, THREE.Color>) {
+    let c = cache.get(hex);
+    if (!c) cache.set(hex, (c = new THREE.Color(hex)));
+    this.r = c.r;
+    this.g = c.g;
+    this.b = c.b;
+  }
+
+  /** A triangle facing away from `inside`; normals default to flat. */
+  tri(a: V3, b: V3, c: V3, inside: V3, normals?: [V3, V3, V3]) {
+    const ux = b[0] - a[0];
+    const uy = b[1] - a[1];
+    const uz = b[2] - a[2];
+    const vx = c[0] - a[0];
+    const vy = c[1] - a[1];
+    const vz = c[2] - a[2];
+    let nx = uy * vz - uz * vy;
+    let ny = uz * vx - ux * vz;
+    let nz = ux * vy - uy * vx;
+    const len = Math.hypot(nx, ny, nz);
+    if (len < 1e-12) return;
+    const flip = nx * (a[0] - inside[0]) + ny * (a[1] - inside[1]) + nz * (a[2] - inside[2]) < 0;
+    const s = (flip ? -1 : 1) / len;
+    nx *= s;
+    ny *= s;
+    nz *= s;
+    const order: [V3, V3 | undefined][] = flip
+      ? [
+          [a, normals?.[0]],
+          [c, normals?.[2]],
+          [b, normals?.[1]],
+        ]
+      : [
+          [a, normals?.[0]],
+          [b, normals?.[1]],
+          [c, normals?.[2]],
+        ];
+    for (const [p, n] of order) {
+      this.pos.push(p[0], p[1], p[2]);
+      if (n) this.nor.push(n[0], n[1], n[2]);
+      else this.nor.push(nx, ny, nz);
+      this.col.push(this.r, this.g, this.b);
+    }
+  }
+
+  quad(a: V3, b: V3, c: V3, d: V3, inside: V3) {
+    this.tri(a, b, c, inside);
+    this.tri(a, c, d, inside);
+  }
+
+  box(x: number, y: number, z: number, w: number, h: number, d: number, bevel: number, ink: boolean) {
+    const mid: V3 = [x, y + h / 2, z];
+    const e = Math.min(bevel, Math.min(w, h, d) * 0.3);
+    const at = (sx: number, sy: number, sz: number, ix: number, iy: number, iz: number): V3 => [
+      x + sx * (w / 2 - ix * e),
+      y + h / 2 + sy * (h / 2 - iy * e),
+      z + sz * (d / 2 - iz * e),
+    ];
+    const S = [-1, 1];
+    for (const s of S) {
+      this.quad(at(s, -1, -1, 0, 1, 1), at(s, 1, -1, 0, 1, 1), at(s, 1, 1, 0, 1, 1), at(s, -1, 1, 0, 1, 1), mid);
+      this.quad(at(-1, s, -1, 1, 0, 1), at(1, s, -1, 1, 0, 1), at(1, s, 1, 1, 0, 1), at(-1, s, 1, 1, 0, 1), mid);
+      this.quad(at(-1, -1, s, 1, 1, 0), at(1, -1, s, 1, 1, 0), at(1, 1, s, 1, 1, 0), at(-1, 1, s, 1, 1, 0), mid);
+    }
+    if (e > 0.004)
+      for (const a of S)
+        for (const b of S) {
+          this.quad(at(-1, a, b, 1, 0, 1), at(1, a, b, 1, 0, 1), at(1, a, b, 1, 1, 0), at(-1, a, b, 1, 1, 0), mid);
+          this.quad(at(a, -1, b, 0, 1, 1), at(a, 1, b, 0, 1, 1), at(a, 1, b, 1, 1, 0), at(a, -1, b, 1, 1, 0), mid);
+          this.quad(at(a, b, -1, 0, 1, 1), at(a, b, 1, 0, 1, 1), at(a, b, 1, 1, 0, 1), at(a, b, -1, 1, 0, 1), mid);
+          for (const c of S) this.tri(at(a, b, c, 0, 1, 1), at(a, b, c, 1, 0, 1), at(a, b, c, 1, 1, 0), mid);
+        }
+    if (ink && Math.max(w, h, d) > 0.16 && Math.min(w, h, d) > 0.018) {
+      const p = (sx: number, sy: number, sz: number): V3 => at(sx, sy, sz, 0.3, 0.3, 0.3);
+      for (const a of S)
+        for (const b of S) {
+          this.lines.push(...p(-1, a, b), ...p(1, a, b), ...p(a, -1, b), ...p(a, 1, b), ...p(a, b, -1), ...p(a, b, 1));
+        }
+    }
+  }
+
+  cylinder(x: number, y: number, z: number, w: number, h: number, d: number, taper: number, ink: boolean) {
+    const n = Math.max(w, d) > 0.5 ? 18 : 10;
+    const mid: V3 = [x, y + h / 2, z];
+    const slope = ((1 - taper) * w) / 2 / Math.max(0.01, h);
+    const ring = (i: number, top: boolean): V3 => {
+      const a = (i / n) * Math.PI * 2;
+      const k = top ? taper : 1;
+      return [x + (Math.cos(a) * w * k) / 2, y + (top ? h : 0), z + (Math.sin(a) * d * k) / 2];
+    };
+    const normal = (i: number): V3 => {
+      const a = (i / n) * Math.PI * 2;
+      const l = Math.hypot(1, slope);
+      return [Math.cos(a) / l, slope / l, Math.sin(a) / l];
+    };
+    for (let i = 0; i < n; i++) {
+      const [a, b, c, e] = [ring(i, false), ring(i + 1, false), ring(i + 1, true), ring(i, true)];
+      this.tri(a, b, c, mid, [normal(i), normal(i + 1), normal(i + 1)]);
+      this.tri(a, c, e, mid, [normal(i), normal(i + 1), normal(i)]);
+      this.tri([x, y + h, z], e, c, mid);
+      if (ink && w > 0.09) this.lines.push(...e, ...c);
+    }
+  }
+
+  ball(x: number, y: number, z: number, w: number, h: number, d: number) {
+    const mid: V3 = [x, y + h / 2, z];
+    const rows = w > 0.8 ? 8 : 6;
+    const cols = w > 0.8 ? 12 : 9;
+    const n = (r: number, c: number): V3 => {
+      const v = (r / rows) * Math.PI;
+      const u = (c / cols) * Math.PI * 2;
+      return [Math.sin(v) * Math.cos(u), Math.cos(v), Math.sin(v) * Math.sin(u)];
+    };
+    const p = (q: V3): V3 => [mid[0] + (q[0] * w) / 2, mid[1] + (q[1] * h) / 2, mid[2] + (q[2] * d) / 2];
+    for (let r = 0; r < rows; r++)
+      for (let c = 0; c < cols; c++) {
+        const [a, b, e, f] = [n(r, c), n(r, c + 1), n(r + 1, c + 1), n(r + 1, c)];
+        this.tri(p(a), p(b), p(e), mid, [a, b, e]);
+        this.tri(p(a), p(e), p(f), mid, [a, e, f]);
+      }
+  }
+
+  gable(x: number, y: number, z: number, w: number, h: number, d: number, ink: boolean) {
+    const mid: V3 = [x, y + h * 0.3, z];
+    const L = x - w / 2;
+    const R = x + w / 2;
+    const [a, b, c, e]: [V3, V3, V3, V3] = [
+      [L, y, z + d / 2],
+      [R, y, z + d / 2],
+      [R, y, z - d / 2],
+      [L, y, z - d / 2],
+    ];
+    const [t0, t1]: [V3, V3] = [
+      [L, y + h, z],
+      [R, y + h, z],
+    ];
+    this.quad(a, b, t1, t0, mid);
+    this.quad(e, c, t1, t0, mid);
+    this.quad(a, b, c, e, mid);
+    this.tri(a, e, t0, mid);
+    this.tri(b, c, t1, mid);
+    if (ink) this.lines.push(...a, ...b, ...t0, ...t1, ...a, ...t0, ...b, ...t1, ...e, ...t0, ...c, ...t1);
+  }
+
+  patch(points: readonly [number, number][], ox: number, y: number, oz: number) {
+    const contour = points.map(([a, b]) => new THREE.Vector2(a, b));
+    const below: V3 = [ox + (points[0]?.[0] ?? 0), y - 1, oz + (points[0]?.[1] ?? 0)];
+    for (const [i, j, k] of THREE.ShapeUtils.triangulateShape(contour, [])) {
+      const v = (q: number): V3 => [ox + points[q]![0], y, oz + points[q]![1]];
+      this.tri(v(i!), v(j!), v(k!), below);
+    }
+  }
+
+  geometry(): THREE.BufferGeometry {
+    const g = new THREE.BufferGeometry();
+    g.setAttribute('position', new THREE.Float32BufferAttribute(this.pos, 3));
+    g.setAttribute('normal', new THREE.Float32BufferAttribute(this.nor, 3));
+    g.setAttribute('color', new THREE.Float32BufferAttribute(this.col, 3));
+    return g;
+  }
+}
+
+/** Materials shared by everything in the world scene. */
+export interface WorldMaterials {
+  solid: THREE.Material;
+  glow: THREE.MeshBasicMaterial;
+  ink: THREE.LineBasicMaterial | null;
+  /** Let any other world material (floors, walls) share the same ambient lift. */
+  lift<T extends THREE.Material>(material: T): T;
+  /** 0 = deep night, 1 = midday. Indoors the lamps keep things readable. */
+  setLight(daylight01: number, indoors: boolean): void;
+  dispose(): void;
+}
+
+export function createWorldMaterials(look: WorldLook): WorldMaterials {
+  const ambient = { value: new THREE.Color(0.4, 0.4, 0.4) };
+  let ramp: THREE.DataTexture | null = null;
+  const lift = <T extends THREE.Material>(material: T): T => {
+    // Rooms need more bounce light than the character rig's studio lighting gives them.
+    material.onBeforeCompile = (shader) => {
+      shader.uniforms.uWorldAmbient = ambient;
+      shader.fragmentShader = `uniform vec3 uWorldAmbient;\n${shader.fragmentShader}`.replace(
+        '#include <opaque_fragment>',
+        'outgoingLight += diffuseColor.rgb * uWorldAmbient;\n#include <opaque_fragment>',
+      );
+    };
+    material.customProgramCacheKey = () => 'world-ambient';
+    return material;
+  };
+  let solid: THREE.Material;
+  if (look.cel) {
+    ramp = new THREE.DataTexture(new Uint8Array([118, 190, 255]), 3, 1, THREE.RedFormat);
+    ramp.minFilter = ramp.magFilter = THREE.NearestFilter;
+    ramp.needsUpdate = true;
+    solid = lift(new THREE.MeshToonMaterial({ vertexColors: true, gradientMap: ramp }));
+  } else solid = lift(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.82, metalness: 0 }));
+  const glow = new THREE.MeshBasicMaterial({ vertexColors: true });
+  const ink = look.ink ? new THREE.LineBasicMaterial({ color: look.ink, transparent: true, opacity: 0.55 }) : null;
+  return {
+    solid,
+    glow,
+    ink,
+    lift,
+    setLight(daylight01, indoors) {
+      const k = indoors ? 0.3 + daylight01 * 0.16 : 0.1 + daylight01 * 0.36;
+      const cool = indoors ? 0.02 : (1 - daylight01) * 0.12;
+      ambient.value.setRGB(k * (indoors ? 1.06 : 1 - cool), k, k * (indoors ? 0.92 : 1 + cool * 2.4));
+      glow.color.setScalar(0.82 + (1 - daylight01) * 0.5);
+      if (ink) ink.opacity = 0.34 + daylight01 * 0.24;
+    },
+    dispose() {
+      solid.dispose();
+      glow.dispose();
+      ink?.dispose();
+      ramp?.dispose();
+    },
+  };
+}
+
+/** Merge placed parts into at most three meshes: lit solids, glowing surfaces and ink lines. */
+export function buildPartsMesh(
+  items: readonly PlacedParts[],
+  mats: WorldMaterials,
+  opts: { bevel?: number; shadows?: boolean; ink?: boolean } = {},
+): THREE.Group {
+  const { bevel = 0, shadows = true, ink = true } = opts;
+  const solid = new PartWriter();
+  const glow = new PartWriter();
+  const colors = new Map<string, THREE.Color>();
+  const lines = ink && !!mats.ink;
+  for (const item of items)
+    for (const p of item.parts) {
+      const out = p.glow ? glow : solid;
+      out.color(p.c, colors);
+      const x = item.x + p.x;
+      const y = item.y + p.y;
+      const z = item.z + p.z;
+      if (p.s === 'box') out.box(x, y, z, p.w, p.h, p.d, bevel, lines);
+      else if (p.s === 'cyl') out.cylinder(x, y, z, p.w, p.h, p.d, p.taper ?? 1, lines);
+      else if (p.s === 'ball') out.ball(x, y, z, p.w, p.h, p.d);
+      else if (p.s === 'gable') out.gable(x, y, z, p.w, p.h, p.d, lines);
+      else if (p.pts) out.patch(p.pts, x, y, z);
+    }
+  const group = new THREE.Group();
+  if (solid.pos.length) {
+    const mesh = new THREE.Mesh(solid.geometry(), mats.solid);
+    mesh.castShadow = shadows;
+    mesh.receiveShadow = true;
+    group.add(mesh);
+  }
+  if (glow.pos.length) group.add(new THREE.Mesh(glow.geometry(), mats.glow));
+  const strokes = [...solid.lines, ...glow.lines];
+  if (lines && strokes.length) {
+    const g = new THREE.BufferGeometry();
+    g.setAttribute('position', new THREE.Float32BufferAttribute(strokes, 3));
+    group.add(new THREE.LineSegments(g, mats.ink!));
+  }
+  return group;
+}
+
+/** Free a group's geometry. Materials belong to `WorldMaterials`. */
+export function disposeParts(group: THREE.Object3D): void {
+  group.traverse((o) => (o as THREE.Mesh).geometry?.dispose?.());
+}

@@ -171,6 +171,12 @@ export function resolveRoomThemePalette(place: Place | undefined, room: RoomDef)
 export function resolveRoomTemplateKind(place: Place | undefined, room: RoomDef): RoomTemplateKind {
   const token = `${room.id} ${room.kind} ${(room.tags ?? []).join(' ')} ${place?.kind ?? ''} ${place?.name ?? ''}`.toLowerCase();
   if (place?.viewpoint === 'exterior' || /\b(park|plaza|outdoor|street|garden)\b/.test(token)) return 'outdoors';
+  // The room's own kind wins over the place name: the kitchen of a "Two-bed flat" is still a kitchen.
+  const own = `${room.id} ${room.kind}`.toLowerCase();
+  if (/\bkitchen\b/.test(own)) return 'kitchen';
+  if (/\b(bathroom|locker)\b/.test(own)) return 'bathroom';
+  if (/\bstudy\b/.test(own)) return 'study';
+  if (/\b(living|cottage)\b/.test(own)) return 'living';
   if (/\b(bed|bedroom)\b/.test(token)) return 'bedroom';
   if (/\b(kitchen|cook|pantry)\b/.test(token)) return 'kitchen';
   if (/\b(bath|bathroom|shower|locker)\b/.test(token)) return 'bathroom';

@@ -879,7 +879,14 @@ export function renderWorldChunkSvg(chunk: WorldMapChunk, opts: { structureOnly?
     })
     .join('');
 
+  // Ordinary neighbours stay quiet so venues stand out
+  const infillSvg = chunk.infill
+    .map(
+      (b) =>
+        `<rect x="${b.x - b.w / 2}" y="${b.y - b.h / 2}" width="${b.w}" height="${b.h}" rx="2.5" fill="#2a3747" stroke="rgba(176,198,224,0.22)" stroke-width="1"/>`,
+    )
+    .join('');
   const plotsSvg = chunk.plots.map((pl) => drawPlotFootprint(pl.x, pl.y, pl.w, pl.h, pl.kind)).join('');
 
-  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${S} ${S}">${defs}${bg}${cityBlocks}${landmarksSvg}${roadsSvg}${plotsSvg}</svg>`;
+  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${S} ${S}">${defs}${bg}${cityBlocks}${landmarksSvg}${roadsSvg}${infillSvg}${plotsSvg}</svg>`;
 }

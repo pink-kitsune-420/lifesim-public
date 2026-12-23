@@ -1,0 +1,684 @@
+/**
+ * World props described once, in metres, as simple solid parts. The 3D, 2.5D, side and top-down views all draw
+ * these same parts, so a sofa has one shape and one size everywhere. Fronts face +Z; Y is up; (0,0,0) is the
+ * middle of the footprint on the floor.
+ */
+
+export interface PropPart {
+  /** gable is a pitched roof with its ridge along x; poly is a flat patch of ground. */
+  s: 'box' | 'cyl' | 'ball' | 'poly' | 'gable';
+  /** Centre x/z and base y. */
+  x: number;
+  y: number;
+  z: number;
+  w: number;
+  h: number;
+  d: number;
+  /** Hex colour. */
+  c: string;
+  /** cyl: top radius relative to the base. */
+  taper?: number;
+  /** Lit from inside after dark (lamps, windows, signs). */
+  glow?: boolean;
+  /** poly: flat ground outline as [x, z] pairs. */
+  pts?: [number, number][];
+}
+
+export type PropKind =
+  | 'sofa'
+  | 'armchair'
+  | 'bed'
+  | 'plant'
+  | 'coffee-table'
+  | 'tv'
+  | 'bookcase'
+  | 'desk'
+  | 'chair'
+  | 'stool'
+  | 'table'
+  | 'game-table'
+  | 'card-table'
+  | 'kitchen-unit'
+  | 'stove'
+  | 'sink'
+  | 'fridge'
+  | 'cafe-counter'
+  | 'bar-counter'
+  | 'shop-counter'
+  | 'goods-shelf'
+  | 'clothes-rack'
+  | 'toilet'
+  | 'bath'
+  | 'shower'
+  | 'vanity'
+  | 'weights'
+  | 'treadmill'
+  | 'mat'
+  | 'locker'
+  | 'exam-bed'
+  | 'cabinet'
+  | 'washer'
+  | 'crates'
+  | 'floor-lamp'
+  | 'nightstand'
+  | 'wardrobe'
+  | 'tree'
+  | 'bush'
+  | 'street-lamp'
+  | 'bench'
+  | 'bin'
+  | 'car'
+  | 'bike'
+  | 'scooter'
+  | 'signpost'
+  | 'picture'
+  | 'mirror'
+  | 'menu-board'
+  | 'clock'
+  | 'pendant'
+  | 'window'
+  | 'door';
+
+export interface PropColors {
+  wood: string;
+  woodDark: string;
+  fabric: string;
+  accent: string;
+  trim: string;
+}
+
+export const DEFAULT_PROP_COLORS: PropColors = {
+  wood: '#a9794f',
+  woodDark: '#6b4730',
+  fabric: '#5c7c89',
+  accent: '#d9925b',
+  trim: '#f4f0e8',
+};
+
+const METAL = '#a7b2bf';
+const DARK = '#2c333f';
+const STONE = '#e6dfd4';
+const LINEN = '#f3ece0';
+const LEAF = '#4f8d57';
+const LEAF_LIGHT = '#74b06c';
+
+export function hexToRgb(hex: string): [number, number, number] {
+  const n = parseInt(hex.slice(1, 7), 16);
+  return [(n >> 16) & 255, (n >> 8) & 255, n & 255];
+}
+
+/** Mix a hex colour toward white (amount > 0) or black (amount < 0). */
+export function shade(hex: string, amount: number): string {
+  const target = amount > 0 ? 255 : 0;
+  const k = Math.min(1, Math.abs(amount));
+  return `#${hexToRgb(hex)
+    .map((v) =>
+      Math.round(v + (target - v) * k)
+        .toString(16)
+        .padStart(2, '0'),
+    )
+    .join('')}`;
+}
+
+/** Small seeded generator: the same place always looks the same. */
+export function seededRandom(seed: number): () => number {
+  let s = seed >>> 0 || 1;
+  return () => {
+    s = (s + 0x6d2b79f5) >>> 0;
+    let t = s;
+    t = Math.imul(t ^ (t >>> 15), t | 1);
+    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+export function hashText(text: string): number {
+  let h = 2166136261;
+  for (let i = 0; i < text.length; i++) h = Math.imul(h ^ text.charCodeAt(i), 16777619);
+  return h >>> 0;
+}
+
+const box = (x: number, y: number, z: number, w: number, h: number, d: number, c: string, glow?: boolean): PropPart => ({
+  s: 'box',
+  x,
+  y,
+  z,
+  w,
+  h,
+  d,
+  c,
+  ...(glow ? { glow } : {}),
+});
+const cyl = (x: number, y: number, z: number, dia: number, h: number, c: string, taper = 1, glow?: boolean): PropPart => ({
+  s: 'cyl',
+  x,
+  y,
+  z,
+  w: dia,
+  h,
+  d: dia,
+  c,
+  taper,
+  ...(glow ? { glow } : {}),
+});
+const ball = (x: number, y: number, z: number, dia: number, c: string, squash = 1): PropPart => ({
+  s: 'ball',
+  x,
+  y,
+  z,
+  w: dia,
+  h: dia * squash,
+  d: dia,
+  c,
+});
+
+function legs(w: number, d: number, h: number, c: string, t = 0.06): PropPart[] {
+  const x = w / 2 - t;
+  const z = d / 2 - t;
+  return [box(-x, 0, -z, t, h, t, c), box(x, 0, -z, t, h, t, c), box(-x, 0, z, t, h, t, c), box(x, 0, z, t, h, t, c)];
+}
+
+const BOOKS = ['#b5524a', '#4f7ea8', '#d6a84d', '#5d8a66', '#7a5c94', '#c9bda8'];
+
+function shelfRow(w: number, y: number, z: number, maxH: number, rnd: () => number, colors = BOOKS): PropPart[] {
+  const out: PropPart[] = [];
+  let x = -w / 2;
+  while (x < w / 2 - 0.08) {
+    const bw = 0.07 + rnd() * 0.1;
+    if (x + bw > w / 2) break;
+    if (rnd() > 0.12) out.push(box(x + bw / 2, y, z, bw * 0.92, maxH * (0.62 + rnd() * 0.34), 0.2, colors[Math.floor(rnd() * colors.length)]!));
+    x += bw;
+  }
+  return out;
+}
+
+/** Build one prop to a footprint of `w` by `d` metres. */
+export function buildProp(kind: PropKind, w: number, d: number, colors: PropColors = DEFAULT_PROP_COLORS, seed = 1): PropPart[] {
+  const { wood, woodDark, fabric, accent, trim } = colors;
+  const rnd = seededRandom(seed);
+  switch (kind) {
+    case 'sofa':
+    case 'armchair': {
+      const seats = kind === 'sofa' ? Math.max(2, Math.round(w / 0.85)) : 1;
+      const inner = w - 0.36;
+      const parts = [
+        ...legs(w, d, 0.1, woodDark),
+        box(0, 0.1, 0, w, 0.24, d, shade(fabric, -0.14)),
+        box(0, 0.34, -d / 2 + 0.12, w - 0.1, 0.5, 0.22, shade(fabric, -0.06)),
+        box(-w / 2 + 0.09, 0.1, 0.02, 0.18, 0.52, d - 0.04, shade(fabric, -0.03)),
+        box(w / 2 - 0.09, 0.1, 0.02, 0.18, 0.52, d - 0.04, shade(fabric, -0.03)),
+      ];
+      for (let i = 0; i < seats; i++) {
+        const x = -inner / 2 + (i + 0.5) * (inner / seats);
+        parts.push(box(x, 0.34, 0.1, inner / seats - 0.02, 0.13, d - 0.3, shade(fabric, 0.1)));
+        parts.push(box(x, 0.47, -d / 2 + 0.29, inner / seats - 0.06, 0.34, 0.13, shade(fabric, 0.05)));
+      }
+      parts.push(box(-inner / 2 + 0.2, 0.47, 0.02, 0.32, 0.28, 0.12, accent));
+      return parts;
+    }
+    case 'bed':
+      return [
+        box(0, 0, 0, w, 0.26, d, wood),
+        box(0, 0, -d / 2 + 0.05, w + 0.06, 1.02, 0.09, woodDark),
+        box(0, 0.26, 0.04, w - 0.08, 0.22, d - 0.14, LINEN),
+        box(0, 0.47, d * 0.14, w - 0.03, 0.09, d * 0.68, fabric),
+        box(0, 0.5, -d * 0.18, w - 0.03, 0.075, 0.22, shade(fabric, 0.35)),
+        box(-w * 0.23, 0.48, -d / 2 + 0.36, w * 0.4, 0.13, 0.38, '#ffffff'),
+        box(w * 0.23, 0.48, -d / 2 + 0.36, w * 0.4, 0.13, 0.38, '#ffffff'),
+        box(0, 0.5, -d / 2 + 0.55, 0.4, 0.16, 0.16, accent),
+      ];
+    case 'plant':
+      return [
+        cyl(0, 0, 0, Math.min(w, d) * 0.52, 0.34, '#c07a55', 1.3),
+        cyl(0, 0.3, 0, Math.min(w, d) * 0.6, 0.03, '#4a3527'),
+        ball(0, 0.42, 0, 0.46, LEAF),
+        ball(-0.15, 0.62, 0.05, 0.36, LEAF_LIGHT),
+        ball(0.16, 0.66, -0.04, 0.34, LEAF),
+        ball(0.02, 0.84, 0.02, 0.32, LEAF_LIGHT),
+      ];
+    case 'coffee-table':
+      return [
+        ...legs(w, d, 0.36, woodDark),
+        box(0, 0.36, 0, w, 0.06, d, wood),
+        box(-w * 0.2, 0.42, 0, 0.26, 0.04, 0.19, '#4f7ea8'),
+        cyl(w * 0.22, 0.42, 0.02, 0.09, 0.1, trim),
+      ];
+    case 'tv':
+      return [
+        box(0, 0, 0, w, 0.46, d, wood),
+        box(-w * 0.25, 0.08, d / 2, w * 0.44, 0.3, 0.02, shade(wood, 0.12)),
+        box(w * 0.25, 0.08, d / 2, w * 0.44, 0.3, 0.02, shade(wood, 0.12)),
+        box(0, 0.46, 0, 0.3, 0.05, 0.18, DARK),
+        box(0, 0.51, 0, Math.min(w * 0.86, 1.15), 0.64, 0.05, '#171b23'),
+        box(0, 0.54, 0.03, Math.min(w * 0.86, 1.15) - 0.06, 0.58, 0.01, '#3d5672', true),
+      ];
+    case 'bookcase': {
+      const parts = [
+        box(0, 0, -d / 2 + 0.02, w, 2, 0.04, woodDark),
+        box(-w / 2 + 0.03, 0, 0, 0.06, 2, d, wood),
+        box(w / 2 - 0.03, 0, 0, 0.06, 2, d, wood),
+      ];
+      for (let i = 0; i < 5; i++) {
+        const y = 0.06 + i * 0.48;
+        parts.push(box(0, y - 0.04, 0, w, 0.04, d, wood));
+        if (i < 4) parts.push(...shelfRow(w - 0.16, y, 0, 0.4, rnd));
+      }
+      return parts;
+    }
+    case 'goods-shelf': {
+      const parts = [box(0, 0, 0, w, 0.12, d, shade(METAL, -0.2)), box(0, 0.12, 0, w, 1.42, 0.05, '#dfe5ea')];
+      for (let i = 0; i < 3; i++) {
+        const y = 0.16 + i * 0.47;
+        parts.push(box(0, y - 0.03, 0, w, 0.03, d, METAL));
+        parts.push(...shelfRow(w - 0.08, y, d * 0.24, 0.36, rnd, ['#e2725b', '#f2c14e', '#5fa8a0', '#8fb8de', '#f4efe6', '#9a6fb0']));
+      }
+      parts.push(box(0, 1.54, 0, w, 0.12, 0.08, accent));
+      return parts;
+    }
+    case 'desk':
+      return [
+        ...legs(w, d, 0.7, woodDark),
+        box(0, 0.7, 0, w, 0.05, d, wood),
+        box(w / 2 - 0.24, 0.12, 0, 0.4, 0.58, d - 0.08, shade(wood, -0.08)),
+        box(w / 2 - 0.24, 0.42, d / 2 - 0.03, 0.14, 0.03, 0.03, METAL),
+        box(-0.12, 0.75, -d * 0.2, 0.18, 0.08, 0.14, DARK),
+        box(-0.12, 0.8, -d * 0.22, 0.54, 0.34, 0.035, '#1c222c'),
+        box(-0.12, 0.825, -d * 0.2, 0.49, 0.29, 0.01, '#86c5da', true),
+        box(-0.12, 0.75, d * 0.18, 0.42, 0.02, 0.15, '#d5dbe2'),
+        cyl(w / 2 - 0.16, 0.75, -d * 0.2, 0.1, 0.12, accent),
+      ];
+    case 'chair':
+      return [...legs(w, d, 0.44, woodDark, 0.045), box(0, 0.42, 0, w, 0.06, d, fabric), box(0, 0.48, -d / 2 + 0.03, w, 0.46, 0.05, wood)];
+    case 'stool':
+      return [cyl(0, 0, 0, w * 0.7, 0.03, DARK), cyl(0, 0.03, 0, 0.06, 0.6, METAL), cyl(0, 0.62, 0, w, 0.08, fabric)];
+    case 'table':
+      return [
+        cyl(0, 0, 0, w * 0.5, 0.04, DARK),
+        cyl(0, 0.04, 0, 0.08, 0.68, DARK),
+        cyl(0, 0.71, 0, Math.min(w, d), 0.045, wood),
+        cyl(-0.12, 0.755, 0.06, 0.08, 0.09, trim),
+        cyl(0.14, 0.755, -0.04, 0.17, 0.02, trim),
+      ];
+    case 'game-table': {
+      const parts = [cyl(0, 0, 0, w * 0.5, 0.05, woodDark), cyl(0, 0.05, 0, 0.1, 0.63, woodDark), box(0, 0.68, 0, w, 0.06, d, wood)];
+      const cell = (Math.min(w, d) * 0.78) / 8;
+      for (let r = 0; r < 8; r++)
+        for (let c = 0; c < 8; c++)
+          if ((r + c) % 2) parts.push(box((c - 3.5) * cell, 0.74, (r - 3.5) * cell, cell, 0.008, cell, '#3b2a20'));
+          else parts.push(box((c - 3.5) * cell, 0.74, (r - 3.5) * cell, cell, 0.008, cell, '#f1e6d0'));
+      for (const [c, r, dark] of [
+        [1, 0, 1],
+        [3, 0, 1],
+        [4, 1, 1],
+        [6, 1, 1],
+        [2, 6, 0],
+        [4, 5, 0],
+        [5, 7, 0],
+        [3, 7, 0],
+      ] as const)
+        parts.push(cyl((c - 3.5) * cell, 0.748, (r - 3.5) * cell, cell * 0.6, 0.1, dark ? '#4a3528' : '#fbf6ea', 0.55));
+      return parts;
+    }
+    case 'card-table':
+      return [
+        ...legs(w, d, 0.68, woodDark),
+        box(0, 0.68, 0, w, 0.07, d, woodDark),
+        box(0, 0.75, 0, w - 0.12, 0.012, d - 0.12, '#2f7a52'),
+        box(-0.12, 0.762, 0.05, 0.08, 0.008, 0.12, '#ffffff'),
+        box(-0.02, 0.762, 0.05, 0.08, 0.008, 0.12, '#ffffff'),
+        box(0.14, 0.762, -0.06, 0.08, 0.03, 0.12, '#b5413f'),
+        cyl(0.28, 0.762, 0.12, 0.06, 0.05, '#e0b34c'),
+        cyl(-0.28, 0.762, -0.12, 0.06, 0.07, '#4f7ea8'),
+      ];
+    case 'kitchen-unit': {
+      const n = Math.max(1, Math.round(w / 0.55));
+      const parts = [box(0, 0, -0.03, w, 0.08, d - 0.08, DARK), box(0, 0.08, 0, w, 0.78, d, accent), box(0, 0.86, 0.01, w, 0.05, d + 0.03, STONE)];
+      for (let i = 0; i < n; i++) {
+        const x = -w / 2 + (i + 0.5) * (w / n);
+        parts.push(box(x, 0.13, d / 2, w / n - 0.05, 0.68, 0.02, shade(accent, 0.12)));
+        parts.push(box(x, 0.7, d / 2 + 0.02, 0.16, 0.025, 0.02, METAL));
+      }
+      parts.push(cyl(-w * 0.3, 0.91, -d * 0.1, 0.14, 0.2, '#c9694f'), cyl(-w * 0.3 + 0.2, 0.91, -d * 0.14, 0.12, 0.16, trim));
+      parts.push(box(w * 0.2, 0.91, 0.02, 0.36, 0.025, 0.24, wood));
+      return parts;
+    }
+    case 'stove':
+      return [
+        box(0, 0, 0, w, 0.9, d, '#d8dee5'),
+        box(0, 0.2, d / 2, w - 0.12, 0.42, 0.02, '#20262f'),
+        box(0, 0.66, d / 2 + 0.02, w - 0.16, 0.03, 0.03, METAL),
+        ...[-0.3, -0.1, 0.1, 0.3].map((k) => cyl(k * w, 0.76, d / 2 + 0.01, 0.05, 0.05, DARK)),
+        box(0, 0.9, 0, w, 0.02, d, '#2b313b'),
+        ...(
+          [
+            [-1, -1],
+            [1, -1],
+            [-1, 1],
+            [1, 1],
+          ] as const
+        ).map(([a, b]) => cyl(a * w * 0.23, 0.92, b * d * 0.22, 0.17, 0.02, '#515b68')),
+        cyl(-w * 0.23, 0.94, d * 0.2, 0.2, 0.13, '#c9553f'),
+        box(0, 1.62, -d * 0.18, w, 0.12, d * 0.6, METAL),
+        box(0, 1.74, -d * 0.3, w * 0.4, 0.7, d * 0.32, shade(METAL, 0.15)),
+      ];
+    case 'sink':
+      return [
+        box(0, 0, -0.02, w, 0.08, d - 0.06, DARK),
+        box(0, 0.08, 0, w, 0.78, d, accent),
+        box(0, 0.13, d / 2, w - 0.06, 0.68, 0.02, shade(accent, 0.12)),
+        box(0, 0.86, 0.01, w, 0.05, d + 0.03, STONE),
+        box(0, 0.9, 0.02, w * 0.68, 0.015, d * 0.6, '#8fa5b5'),
+        box(0, 0.905, 0.02, w * 0.56, 0.014, d * 0.48, '#5f7688'),
+        cyl(0, 0.91, -d * 0.36, 0.04, 0.26, METAL),
+        box(0, 1.14, -d * 0.24, 0.035, 0.035, 0.18, METAL),
+      ];
+    case 'fridge':
+      return [
+        box(0, 0, 0, w, 1.82, d, '#dfe6ec'),
+        box(0, 0.06, d / 2, w - 0.03, 1.08, 0.025, '#eff3f6'),
+        box(0, 1.18, d / 2, w - 0.03, 0.6, 0.025, '#eff3f6'),
+        box(-w * 0.36, 0.74, d / 2 + 0.03, 0.03, 0.34, 0.03, METAL),
+        box(-w * 0.36, 1.24, d / 2 + 0.03, 0.03, 0.26, 0.03, METAL),
+        box(w * 0.14, 1.42, d / 2 + 0.025, 0.13, 0.16, 0.006, '#f2c14e'),
+      ];
+    case 'cafe-counter':
+    case 'shop-counter':
+    case 'bar-counter': {
+      const bar = kind === 'bar-counter';
+      const base = bar ? woodDark : wood;
+      const n = Math.max(2, Math.round(w / 0.5));
+      const parts = [box(0, 0, 0, w, 0.1, d - 0.08, DARK), box(0, 0.1, 0, w, 0.86, d - 0.04, base)];
+      for (let i = 0; i < n; i++) parts.push(box(-w / 2 + (i + 0.5) * (w / n), 0.18, d / 2 - 0.02, w / n - 0.08, 0.68, 0.025, shade(base, 0.14)));
+      parts.push(box(0, 0.96, 0.02, w + 0.06, 0.06, d + 0.06, bar ? shade(wood, -0.1) : STONE));
+      if (bar) {
+        for (let i = 0; i < 4; i++)
+          parts.push(cyl(-w * 0.32 + i * 0.13, 1.02, -d * 0.16, 0.075, 0.26, ['#3f7a4c', '#a8642f', '#c9a94d', '#7a3b3b'][i]!, 0.6));
+        parts.push(box(w * 0.18, 1.02, 0, 0.34, 0.06, 0.16, DARK));
+        for (const k of [-0.1, 0, 0.1]) parts.push(cyl(w * 0.18 + k, 1.08, 0, 0.035, 0.24, '#d8b45c'));
+      } else if (kind === 'cafe-counter') {
+        parts.push(box(-w * 0.3, 1.02, -0.04, 0.5, 0.36, 0.34, '#b9c3cd'), box(-w * 0.3, 1.38, -0.04, 0.54, 0.04, 0.38, DARK));
+        parts.push(box(-w * 0.3, 1.08, 0.14, 0.4, 0.14, 0.02, DARK), cyl(-w * 0.3, 1.02, 0.18, 0.08, 0.08, '#ffffff'));
+        parts.push(box(w * 0.22, 1.02, 0, 0.66, 0.02, 0.34, wood));
+        for (const k of [-0.2, 0, 0.2])
+          parts.push(ball(w * 0.22 + k, 1.04, 0.02, 0.15, ['#c98a4b', '#e2b36f', '#8a4e35'][Math.round(k * 5 + 1)]!, 0.7));
+      } else {
+        parts.push(box(w * 0.24, 1.02, 0, 0.34, 0.14, 0.3, DARK), box(w * 0.24, 1.16, -0.05, 0.32, 0.22, 0.04, '#86c5da', true));
+      }
+      return parts;
+    }
+    case 'clothes-rack': {
+      const parts = [
+        box(-w / 2 + 0.03, 0, 0, 0.04, 1.5, 0.04, METAL),
+        box(w / 2 - 0.03, 0, 0, 0.04, 1.5, 0.04, METAL),
+        box(0, 1.48, 0, w, 0.035, 0.035, METAL),
+      ];
+      parts.push(box(-w / 2 + 0.03, 0, 0, 0.06, 0.05, d, DARK), box(w / 2 - 0.03, 0, 0, 0.06, 0.05, d, DARK));
+      const n = Math.floor((w - 0.2) / 0.13);
+      const cloth = ['#c65f5f', '#4f7ea8', '#e8dcc6', '#5d8a66', '#2f3a4d', '#d8a24a'];
+      for (let i = 0; i < n; i++) {
+        const h = 0.62 + rnd() * 0.32;
+        parts.push(box(-w / 2 + 0.16 + i * 0.13, 1.44 - h, 0, 0.09, h, d * 0.72, cloth[Math.floor(rnd() * cloth.length)]!));
+      }
+      return parts;
+    }
+    case 'toilet':
+      return [
+        box(0, 0.36, -d / 2 + 0.1, w * 0.92, 0.42, 0.18, '#ffffff'),
+        cyl(0, 0, 0.04, w * 0.6, 0.36, '#f4f7f9', 1.4),
+        cyl(0, 0.36, 0.05, w * 0.92, 0.05, '#ffffff'),
+      ];
+    case 'bath':
+      return [
+        box(0, 0, 0, w, 0.56, d, '#ffffff'),
+        box(0, 0.555, 0, w - 0.16, 0.012, d - 0.16, '#a9d6e2'),
+        cyl(-w / 2 + 0.14, 0.56, 0, 0.04, 0.2, METAL),
+        box(-w / 2 + 0.2, 0.74, 0, 0.16, 0.035, 0.035, METAL),
+      ];
+    case 'shower':
+      return [
+        box(0, 0, 0, w, 0.1, d, '#ffffff'),
+        box(0, 0.1, -d / 2 + 0.02, w, 2, 0.03, '#a8cdd6'),
+        box(-w / 2 + 0.015, 0.1, 0, 0.03, 2, d, '#c8e4ea'),
+        box(0, 0.9, -d / 2 + 0.06, 0.035, 1.12, 0.035, METAL),
+        box(0, 2, -d / 2 + 0.17, 0.18, 0.04, 0.2, METAL),
+      ];
+    case 'vanity':
+      return [
+        box(0, 0.08, 0, w, 0.7, d, wood),
+        box(-w * 0.24, 0.14, d / 2, w * 0.44, 0.58, 0.02, shade(wood, 0.14)),
+        box(w * 0.24, 0.14, d / 2, w * 0.44, 0.58, 0.02, shade(wood, 0.14)),
+        box(0, 0.78, 0, w + 0.04, 0.05, d + 0.03, '#ffffff'),
+        cyl(0, 0.83, 0.02, Math.min(0.42, d * 0.8), 0.08, '#f4f7f9', 1.2),
+        cyl(0, 0.83, -d * 0.36, 0.035, 0.22, METAL),
+        cyl(w * 0.36, 0.83, 0, 0.07, 0.15, accent),
+      ];
+    case 'weights': {
+      const parts = [box(-w / 2 + 0.05, 0, 0, 0.08, 1, d, DARK), box(w / 2 - 0.05, 0, 0, 0.08, 1, d, DARK)];
+      for (let r = 0; r < 3; r++) {
+        const y = 0.16 + r * 0.34;
+        parts.push(box(0, y, 0, w - 0.1, 0.04, d * 0.8, METAL));
+        for (let i = 0; i < 4; i++) {
+          const x = -w / 2 + (i + 0.75) * (w / 4.5);
+          parts.push(
+            box(x, y + 0.05, 0.03, 0.05, 0.15 - r * 0.02, 0.18, '#1f242c'),
+            box(x + 0.13, y + 0.05, 0.03, 0.05, 0.15 - r * 0.02, 0.18, '#1f242c'),
+          );
+          parts.push(box(x + 0.065, y + 0.1, 0.03, 0.09, 0.03, 0.03, METAL));
+        }
+      }
+      return parts;
+    }
+    case 'treadmill':
+      return [
+        box(0, 0, 0, w, 0.16, d, DARK),
+        box(0, 0.16, 0.06, w - 0.16, 0.015, d - 0.2, '#4a525e'),
+        box(-w / 2 + 0.05, 0.16, -d / 2 + 0.16, 0.06, 1.05, 0.06, METAL),
+        box(w / 2 - 0.05, 0.16, -d / 2 + 0.16, 0.06, 1.05, 0.06, METAL),
+        box(0, 1.12, -d / 2 + 0.16, w, 0.26, 0.08, DARK),
+        box(0, 1.17, -d / 2 + 0.21, w * 0.6, 0.16, 0.01, '#6fd3b0', true),
+      ];
+    case 'mat':
+      return [box(0, 0, 0, w, 0.03, d, accent), box(0, 0.03, 0, w - 0.14, 0.004, d - 0.14, shade(accent, 0.18))];
+    case 'locker': {
+      const n = Math.max(1, Math.round(w / 0.38));
+      const parts = [box(0, 0, 0, w, 1.85, d, '#5b7c93')];
+      for (let i = 0; i < n; i++) {
+        const x = -w / 2 + (i + 0.5) * (w / n);
+        parts.push(box(x, 0.08, d / 2, w / n - 0.04, 1.7, 0.02, '#7397ae'), box(x + 0.09, 0.9, d / 2 + 0.02, 0.03, 0.12, 0.02, DARK));
+        parts.push(box(x, 1.56, d / 2 + 0.02, w / n - 0.16, 0.02, 0.006, '#4b6a7f'), box(x, 1.5, d / 2 + 0.02, w / n - 0.16, 0.02, 0.006, '#4b6a7f'));
+      }
+      return parts;
+    }
+    case 'exam-bed':
+      return [
+        ...legs(w, d, 0.55, METAL),
+        box(0, 0.3, 0, w - 0.12, 0.25, d - 0.2, '#e8eef2'),
+        box(0, 0.55, 0, w, 0.14, d, '#6fb0b8'),
+        box(0, 0.69, d * 0.05, w * 0.7, 0.012, d * 0.84, '#ffffff'),
+        box(0, 0.69, -d / 2 + 0.2, w * 0.7, 0.1, 0.3, '#ffffff'),
+      ];
+    case 'cabinet':
+      return [
+        box(0, 0, 0, w, 1.3, d, shade(wood, 0.05)),
+        box(-w * 0.245, 0.06, d / 2, w * 0.46, 1.18, 0.02, shade(wood, 0.18)),
+        box(w * 0.245, 0.06, d / 2, w * 0.46, 1.18, 0.02, shade(wood, 0.18)),
+        box(-0.05, 0.64, d / 2 + 0.02, 0.03, 0.16, 0.02, METAL),
+        box(0.05, 0.64, d / 2 + 0.02, 0.03, 0.16, 0.02, METAL),
+      ];
+    case 'washer': {
+      const n = Math.max(1, Math.round(w / 0.66));
+      const parts: PropPart[] = [];
+      for (let i = 0; i < n; i++) {
+        const x = -w / 2 + (i + 0.5) * (w / n);
+        parts.push(
+          box(x, 0, 0, w / n - 0.03, 0.92, d, '#eef2f5'),
+          box(x, 0.2, d / 2, 0.42, 0.42, 0.02, METAL),
+          box(x, 0.25, d / 2 + 0.02, 0.32, 0.32, 0.015, '#3f5f78'),
+        );
+        parts.push(box(x, 0.78, d / 2, w / n - 0.1, 0.09, 0.015, '#c5d0da'));
+      }
+      return parts;
+    }
+    case 'crates':
+      return [
+        box(-w * 0.22, 0, 0, w * 0.48, 0.5, d * 0.9, '#b98a55'),
+        box(w * 0.26, 0, 0.04, w * 0.42, 0.42, d * 0.8, '#a97b48'),
+        box(-w * 0.12, 0.5, -0.02, w * 0.42, 0.4, d * 0.72, '#c59a66'),
+        box(-w * 0.22, 0.22, d * 0.45, w * 0.48, 0.05, 0.012, '#8f673b'),
+        box(w * 0.26, 0.18, d * 0.44, w * 0.42, 0.05, 0.012, '#8f673b'),
+      ];
+    case 'floor-lamp':
+      return [cyl(0, 0, 0, 0.28, 0.035, DARK), cyl(0, 0.035, 0, 0.03, 1.4, DARK), cyl(0, 1.38, 0, 0.36, 0.26, '#fbe3ae', 0.65, true)];
+    case 'nightstand':
+      return [
+        box(0, 0, 0, w, 0.5, d, wood),
+        box(0, 0.27, d / 2, w - 0.07, 0.18, 0.02, shade(wood, 0.15)),
+        box(0, 0.05, d / 2, w - 0.07, 0.18, 0.02, shade(wood, 0.15)),
+        cyl(0, 0.5, 0, 0.1, 0.16, accent),
+        cyl(0, 0.64, 0, 0.24, 0.17, '#fbe3ae', 0.65, true),
+      ];
+    case 'wardrobe':
+      return [
+        box(0, 0, 0, w, 2, d, wood),
+        box(-w * 0.245, 0.1, d / 2, w * 0.46, 1.8, 0.02, shade(wood, 0.13)),
+        box(w * 0.245, 0.1, d / 2, w * 0.46, 1.8, 0.02, shade(wood, 0.13)),
+        box(-0.05, 0.92, d / 2 + 0.02, 0.03, 0.2, 0.02, METAL),
+        box(0.05, 0.92, d / 2 + 0.02, 0.03, 0.2, 0.02, METAL),
+        box(0, 2, 0, w + 0.06, 0.06, d + 0.04, woodDark),
+      ];
+    case 'tree': {
+      const h = 2 + rnd() * 1.3;
+      const r = 1.7 + rnd() * 0.9;
+      const tone = shade(LEAF, rnd() * 0.16 - 0.08);
+      return [
+        cyl(0, 0, 0, 0.34, h, '#6e4c34', 0.65),
+        ball(0, h - 0.5, 0, r * 1.15, tone, 0.9),
+        ball(-r * 0.36, h - 0.1, 0.2, r * 0.8, shade(tone, 0.12)),
+        ball(r * 0.38, h + 0.05, -0.1, r * 0.78, shade(tone, -0.06)),
+        ball(0.05, h + r * 0.34, 0, r * 0.82, shade(tone, 0.2)),
+      ];
+    }
+    case 'bush':
+      return [
+        ball(-w * 0.22, 0, 0, w * 0.62, LEAF, 0.85),
+        ball(w * 0.24, 0, 0.03, w * 0.56, LEAF_LIGHT, 0.85),
+        ball(0, 0.12, -0.03, w * 0.6, shade(LEAF, 0.1), 0.9),
+      ];
+    case 'street-lamp':
+      return [
+        cyl(0, 0, 0, 0.26, 0.3, DARK),
+        cyl(0, 0.3, 0, 0.1, 3.4, DARK, 0.7),
+        box(0, 3.66, 0.3, 0.07, 0.07, 0.7, DARK),
+        box(0, 3.56, 0.58, 0.26, 0.11, 0.36, '#ffe7ae', true),
+      ];
+    case 'bench':
+      return [
+        box(-w / 2 + 0.14, 0, 0, 0.07, 0.42, d * 0.8, DARK),
+        box(w / 2 - 0.14, 0, 0, 0.07, 0.42, d * 0.8, DARK),
+        ...[-0.14, 0.02, 0.18].map((z) => box(0, 0.42, z, w, 0.045, 0.13, wood)),
+        box(0, 0.62, -d / 2 + 0.05, w, 0.12, 0.04, wood),
+        box(0, 0.8, -d / 2 + 0.04, w, 0.12, 0.04, wood),
+        box(-w / 2 + 0.14, 0.42, -d / 2 + 0.03, 0.06, 0.52, 0.04, DARK),
+        box(w / 2 - 0.14, 0.42, -d / 2 + 0.03, 0.06, 0.52, 0.04, DARK),
+      ];
+    case 'bin':
+      return [cyl(0, 0, 0, 0.42, 0.76, '#3f5a4b', 1.12), cyl(0, 0.76, 0, 0.5, 0.07, '#2b3f35')];
+    case 'car': {
+      const paint = accent;
+      const y = 0.32;
+      const wheel = (x: number, z: number) => box(x, 0.02, z, 0.2, 0.58, 0.58, '#22262d');
+      return [
+        wheel(-w / 2 + 0.09, -d * 0.3),
+        wheel(w / 2 - 0.09, -d * 0.3),
+        wheel(-w / 2 + 0.09, d * 0.3),
+        wheel(w / 2 - 0.09, d * 0.3),
+        box(0, y, 0, w - 0.06, 0.5, d, paint),
+        box(0, y + 0.5, -d * 0.06, w - 0.26, 0.5, d * 0.5, '#3e5266'),
+        box(0, y + 1, -d * 0.06, w - 0.3, 0.05, d * 0.46, shade(paint, 0.1)),
+        box(0, y + 0.03, d / 2 + 0.01, w - 0.1, 0.13, 0.05, DARK),
+        box(-w * 0.34, y + 0.24, d / 2 + 0.01, 0.3, 0.14, 0.04, '#fff3cf', true),
+        box(w * 0.34, y + 0.24, d / 2 + 0.01, 0.3, 0.14, 0.04, '#fff3cf', true),
+        box(-w * 0.34, y + 0.24, -d / 2 - 0.01, 0.26, 0.12, 0.04, '#d6433c', true),
+        box(w * 0.34, y + 0.24, -d / 2 - 0.01, 0.26, 0.12, 0.04, '#d6433c', true),
+      ];
+    }
+    case 'bike':
+    case 'scooter': {
+      const bike = kind === 'bike';
+      const r = bike ? 0.62 : 0.22;
+      const deck = bike ? 0.48 : 0.13;
+      return [
+        box(0, 0, -d / 2 + r / 2, 0.06, r, r, '#22262d'),
+        box(0, 0, d / 2 - r / 2, 0.06, r, r, '#22262d'),
+        box(0, deck, 0, bike ? 0.06 : 0.17, 0.06, d * (bike ? 0.56 : 0.7), accent),
+        box(0, deck, d / 2 - r / 2 - 0.02, 0.05, bike ? 0.56 : 0.95, 0.05, METAL),
+        box(0, deck + (bike ? 0.54 : 0.93), d / 2 - r / 2 - 0.02, 0.54, 0.04, 0.04, DARK),
+        ...(bike ? [box(0, deck, -d * 0.16, 0.04, 0.42, 0.04, METAL), box(0, deck + 0.4, -d * 0.16, 0.16, 0.06, 0.26, DARK)] : []),
+      ];
+    }
+    case 'signpost':
+      return [cyl(0, 0, 0, 0.12, 2.1, woodDark), box(0, 1.5, 0.06, w, 0.4, 0.05, wood), box(0, 1.66, 0.09, w * 0.7, 0.05, 0.01, trim)];
+    case 'picture':
+      return [
+        box(0, 0, 0, w, w * 0.72, 0.04, woodDark),
+        box(0, 0.05, 0.022, w - 0.1, w * 0.72 - 0.1, 0.01, '#cfe0e4'),
+        box(0, 0.05, 0.028, w - 0.1, w * 0.24, 0.006, fabric),
+        box(w * 0.14, w * 0.3, 0.028, w * 0.16, w * 0.16, 0.006, accent),
+      ];
+    case 'mirror':
+      return [
+        box(0, 0, 0, w, w * 1.1, 0.04, METAL),
+        box(0, 0.04, 0.022, w - 0.08, w * 1.1 - 0.08, 0.008, '#d5ebf0'),
+        box(-w * 0.18, w * 0.2, 0.03, 0.05, w * 0.7, 0.004, '#f3fbfc'),
+      ];
+    case 'menu-board':
+      return [
+        box(0, 0, 0, w, 0.72, 0.04, woodDark),
+        box(0, 0.05, 0.022, w - 0.1, 0.62, 0.01, '#26302f'),
+        ...[0.5, 0.38, 0.28, 0.18].map((y, i) => box(-w * 0.1, y, 0.03, w * (i ? 0.52 - i * 0.06 : 0.4), 0.03, 0.005, i ? '#d9d6c8' : '#f2c14e')),
+        ...[0.38, 0.28, 0.18].map((y) => box(w * 0.32, y, 0.03, w * 0.1, 0.03, 0.005, '#f2c14e')),
+      ];
+    case 'clock':
+      return [
+        box(0, 0, 0, 0.34, 0.34, 0.05, DARK),
+        box(0, 0.03, 0.027, 0.28, 0.28, 0.006, '#fbf8ef'),
+        box(0, 0.165, 0.034, 0.018, 0.1, 0.004, DARK),
+        box(0.04, 0.16, 0.034, 0.08, 0.018, 0.004, DARK),
+      ];
+    case 'pendant':
+      return [cyl(0, 0.24, 0, 0.02, 0.62, DARK), cyl(0, 0.06, 0, 0.36, 0.2, woodDark, 0.35), cyl(0, 0, 0, 0.26, 0.07, '#ffe7ae', 1, true)];
+    case 'window':
+      return [
+        box(0, 0, 0, w, 1.2, 0.06, trim),
+        box(0, 0.07, 0.035, w - 0.14, 1.06, 0.01, '#bfe0f2', true),
+        box(0, 0.07, 0.045, 0.045, 1.06, 0.02, trim),
+        box(0, 0.62, 0.045, w - 0.14, 0.04, 0.02, trim),
+        box(0, -0.05, 0.05, w + 0.12, 0.05, 0.16, trim),
+        box(-w / 2 - 0.1, -0.12, 0.07, 0.24, 1.42, 0.07, shade(fabric, 0.3)),
+        box(w / 2 + 0.1, -0.12, 0.07, 0.24, 1.42, 0.07, shade(fabric, 0.3)),
+        box(0, 1.3, 0.09, w + 0.56, 0.035, 0.035, woodDark),
+      ];
+    case 'door':
+      return [
+        box(-w / 2 - 0.05, 0, 0, 0.1, 2.12, 0.12, trim),
+        box(w / 2 + 0.05, 0, 0, 0.1, 2.12, 0.12, trim),
+        box(0, 2.06, 0, w + 0.2, 0.1, 0.12, trim),
+        box(0, 0, 0, w, 2.06, 0.05, accent),
+        box(0, 1.14, 0.027, w - 0.24, 0.72, 0.01, shade(accent, 0.14)),
+        box(0, 0.2, 0.027, w - 0.24, 0.72, 0.01, shade(accent, 0.14)),
+        ball(w / 2 - 0.1, 0.98, 0.06, 0.08, '#e3bd5b'),
+      ];
+  }
+}
+
+/** Rotate parts by quarter turns: 0 faces +Z, 1 faces +X, 2 faces -Z, 3 faces -X. */
+export function turnParts(parts: readonly PropPart[], turns: number): PropPart[] {
+  const t = ((turns % 4) + 4) % 4;
+  if (t === 0) return [...parts];
+  const spin = (x: number, z: number): [number, number] => (t === 1 ? [z, -x] : t === 2 ? [-x, -z] : [-z, x]);
+  return parts.map((p) => {
+    const [x, z] = spin(p.x, p.z);
+    const swap = t % 2 === 1;
+    return { ...p, x, z, w: swap ? p.d : p.w, d: swap ? p.w : p.d, ...(p.pts ? { pts: p.pts.map(([a, b]) => spin(a, b)) } : {}) };
+  });
+}

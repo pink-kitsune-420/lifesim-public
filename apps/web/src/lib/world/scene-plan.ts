@@ -1,0 +1,421 @@
+import type { Place, RoomDef } from '@lifesim/engine';
+import type { ActivityStation } from './activity-stations';
+import { DEFAULT_PROP_COLORS, buildProp, hashText, seededRandom, turnParts, type PropColors, type PropKind, type PropPart } from './prop-parts';
+import { ROOM_THEME_PRESETS, resolveRoomTemplateKind, type RoomTemplateKind, type RoomThemePalette } from './room-themes';
+import type { WorldAABB, WorldPortal } from './world-interfaces';
+
+/** Interior wall height in metres, shared by every view. */
+export const WALL_HEIGHT = 2.75;
+
+export interface PlacedProp {
+  id: string;
+  kind: PropKind;
+  x: number;
+  /** Height of the prop's base; above zero for things on walls or ceilings. */
+  y: number;
+  z: number;
+  /** Footprint after turning. */
+  w: number;
+  d: number;
+  h: number;
+  turns: number;
+  parts: PropPart[];
+  /** Blocks walking. */
+  solid: boolean;
+  /** Which wall it hangs on. The front wall is cut away in most views. */
+  wall?: 'back' | 'left' | 'right' | 'front';
+  stationId?: string;
+  portalId?: string;
+}
+
+export interface ScenePlan {
+  templateKind: RoomTemplateKind;
+  theme: RoomThemePalette;
+  props: PlacedProp[];
+  rug: { x: number; z: number; w: number; d: number; color: string } | null;
+  colliders: WorldAABB[];
+}
+
+export interface ScenePlanInput {
+  place: Place;
+  room: RoomDef;
+  bounds: WorldAABB;
+  portals: readonly WorldPortal[];
+  stations: readonly ActivityStation[];
+  /** Furniture the room layout already reserves floor for. */
+  fixtures: readonly { type: string; x: number; z: number; w: number; d: number }[];
+  /** Furniture the player owns and placed in this room. */
+  owned?: readonly { id: string; slot: string; name: string }[];
+}
+
+const THEME_COLORS: Partial<Record<RoomTemplateKind, Partial<PropColors>>> = {
+  bedroom: { fabric: '#8d6e82', accent: '#d8a48f' },
+  living: { fabric: '#5c7c89', accent: '#d9925b' },
+  kitchen: { fabric: '#7d9a8c', accent: '#7fa39a', wood: '#c19a6b' },
+  bathroom: { fabric: '#6fa4b2', accent: '#6fa4b2', wood: '#b88d63' },
+  study: { fabric: '#7b4650', accent: '#b88a4a', wood: '#8a5f3f', woodDark: '#54382a' },
+  cafe: { fabric: '#7f9a78', accent: '#c96f4a', wood: '#9a6844' },
+  bar: { fabric: '#8c3f3f', accent: '#c78f45', wood: '#7a4f34', woodDark: '#40291e' },
+  gym: { fabric: '#3f6f8f', accent: '#e2704a' },
+  dojo: { fabric: '#7c5a3c', accent: '#a8503f' },
+  clinic: { fabric: '#6fb0b8', accent: '#7bbfc4', wood: '#c9d6dc', woodDark: '#8ca3ae' },
+  office: { fabric: '#4c6785', accent: '#5f8fb8', wood: '#b0895f' },
+  library: { fabric: '#426b69', accent: '#b88a4a', wood: '#8a5f3f', woodDark: '#54382a' },
+  store: { fabric: '#5f8f8a', accent: '#e08a4f', wood: '#c09a6d' },
+};
+
+export function propColorsFor(kind: RoomTemplateKind): PropColors {
+  return { ...DEFAULT_PROP_COLORS, trim: ROOM_THEME_PRESETS[kind].trimHex, ...THEME_COLORS[kind] };
+}
+
+const overlap = (ax: number, az: number, aw: number, ad: number, bx: number, bz: number, bw: number, bd: number, gap = 0) =>
+  Math.abs(ax - bx) < (aw + bw) / 2 + gap && Math.abs(az - bz) < (ad + bd) / 2 + gap;
+
+const partsHeight = (parts: readonly PropPart[]) => parts.reduce((m, p) => Math.max(m, p.y + p.h), 0);
+
+/** Furnish one room. Pure and deterministic: every view asks for the same plan and gets the same room. */
+export function buildScenePlan(input: ScenePlanInput): ScenePlan {
+  const { place, room, bounds, portals, stations, fixtures, owned = [] } = input;
+  const templateKind = resolveRoomTemplateKind(place, room);
+  const theme = ROOM_THEME_PRESETS[templateKind];
+  const colors = propColorsFor(templateKind);
+  const seed = hashText(`${place.id}:${room.id}`);
+  const rnd = seededRandom(seed);
+  const { minX, maxX, minZ, maxZ } = bounds;
+  const W = maxX - minX;
+  const D = maxZ - minZ;
+  const props: PlacedProp[] = [];
+
+  const make = (
+    kind: PropKind,
+    x: number,
+    z: number,
+    w: number,
+    d: number,
+    o: Partial<Pick<PlacedProp, 'y' | 'turns' | 'solid' | 'wall' | 'stationId' | 'portalId'>> = {},
+  ): PlacedProp => {
+    const turns = o.turns ?? 0;
+    const parts = turnParts(buildProp(kind, w, d, colors, seed + props.length * 131), turns);
+    const swap = turns % 2 !== 0;
+    return {
+      id: `${kind}:${props.length}`,
+      kind,
+      x,
+      y: o.y ?? 0,
+      z,
+      w: swap ? d : w,
+      d: swap ? w : d,
+      h: partsHeight(parts),
+      turns,
+      parts,
+      solid: o.solid ?? true,
+      ...(o.wall ? { wall: o.wall } : {}),
+      ...(o.stationId ? { stationId: o.stationId } : {}),
+      ...(o.portalId ? { portalId: o.portalId } : {}),
+    };
+  };
+  const add = (...args: Parameters<typeof make>) => {
+    const p = make(...args);
+    props.push(p);
+    return p;
+  };
+
+  // Doors sit on the wall nearest their trigger.
+  const doors: { x: number; z: number; wall: NonNullable<PlacedProp['wall']> }[] = [];
+  for (const p of portals) {
+    const gaps = [
+      { wall: 'back' as const, d: p.z - minZ },
+      { wall: 'left' as const, d: p.x - minX },
+      { wall: 'right' as const, d: maxX - p.x },
+      { wall: 'front' as const, d: maxZ - p.z },
+    ].sort((a, b) => a.d - b.d);
+    const wall = gaps[0]!.wall;
+    const x = wall === 'left' ? minX : wall === 'right' ? maxX : Math.max(minX + 0.6, Math.min(maxX - 0.6, p.x));
+    const z = wall === 'back' ? minZ : wall === 'front' ? maxZ : Math.max(minZ + 0.6, Math.min(maxZ - 0.6, p.z));
+    doors.push({ x, z, wall });
+    add('door', x, z, 0.92, 0.1, { turns: { back: 0, left: 1, front: 2, right: 3 }[wall], solid: false, wall, portalId: p.id });
+  }
+
+  // Keep a walkway from the middle of the room to every door.
+  const inWalkway = (p: PlacedProp) =>
+    portals.some((t) => {
+      for (let i = 0; i <= 10; i++) {
+        const k = i / 10;
+        if (overlap(p.x, p.z, p.w, p.d, t.x * k, (minZ + D * 0.56) * (1 - k) + t.z * k, 0.76, 0.76)) return true;
+      }
+      return false;
+    });
+  const clear = (p: PlacedProp, ownStation?: string, walkways = true) => {
+    if (p.x - p.w / 2 < minX - 0.01 || p.x + p.w / 2 > maxX + 0.01 || p.z - p.d / 2 < minZ - 0.01 || p.z + p.d / 2 > maxZ + 0.01) return false;
+    if (portals.some((t) => overlap(p.x, p.z, p.w, p.d, t.x, t.z, 0.9, 0.9))) return false;
+    if (doors.some((t) => overlap(p.x, p.z, p.w, p.d, t.x, t.z, 1.1, 1.1))) return false;
+    if (walkways && p.solid && inWalkway(p)) return false;
+    if (stations.some((s) => s.id !== ownStation && overlap(p.x, p.z, p.w, p.d, s.x, s.z, 0.7, 0.7))) return false;
+    return !props.some((q) => !q.wall && q.y === 0 && overlap(p.x, p.z, p.w, p.d, q.x, q.z, q.w, q.d, 0.02));
+  };
+  /** Place only where it fits. */
+  const fit = (...args: Parameters<typeof make>) => {
+    const p = make(...args);
+    if (!clear(p)) return null;
+    props.push(p);
+    return p;
+  };
+
+  const kitchen = templateKind === 'kitchen';
+  const seat = stations.find((s) => s.furnitureType === 'couch');
+  const rest = stations.find((s) => s.furnitureType === 'bed');
+  for (const f of fixtures) {
+    if (kitchen && f.type === 'cabinet') continue; // part of the counter run below
+    if (f.type === 'sofa') add('sofa', f.x, f.z, f.w, f.d, { stationId: seat?.id });
+    else if (f.type === 'bed') add('bed', f.x, f.z, f.w, f.d, { stationId: rest?.id });
+    else if (f.type === 'plant') {
+      if (!kitchen && templateKind !== 'bathroom') add('plant', f.x, f.z, f.w, f.d);
+    } else add('cabinet', f.x, f.z, f.w, f.d);
+  }
+
+  const backZ = (d: number) => minZ + d / 2 + 0.03;
+
+  // Interactive furniture. The station marks where you stand or sit; the furniture goes beside that spot.
+  const tablesLast = [...stations].sort((a, b) => Number(a.furnitureType.endsWith('-table')) - Number(b.furnitureType.endsWith('-table')));
+  for (const s of tablesLast) {
+    if (props.some((p) => p.stationId === s.id)) continue;
+    const o = { stationId: s.id };
+    switch (s.furnitureType) {
+      case 'stove':
+        add('stove', s.x, backZ(0.64), 0.66, 0.64, o);
+        break;
+      case 'sink':
+        if (templateKind === 'bathroom') {
+          add('vanity', s.x, backZ(0.5), 1.1, 0.5, o);
+          add('mirror', s.x, minZ, 0.8, 0.05, { y: 1.15, solid: false, wall: 'back' });
+        } else add('sink', s.x, backZ(0.64), 0.86, 0.64, o);
+        break;
+      case 'counter': {
+        const kind = templateKind === 'bar' ? 'bar-counter' : templateKind === 'cafe' ? 'cafe-counter' : 'shop-counter';
+        add(kind, s.x, Math.max(minZ + 1.05, s.z - 0.72), Math.min(2.9, W * 0.5), 0.62, o);
+        break;
+      }
+      case 'desk':
+        if (templateKind === 'clinic') add('exam-bed', s.x + 1.1, Math.max(minZ + 1.05, s.z - 0.3), 0.75, 1.9, o);
+        else {
+          add('desk', s.x, Math.max(minZ + 0.36, s.z - 0.66), 1.3, 0.62, o);
+          if (s.posture === 'sit') add('chair', s.x, s.z, 0.44, 0.44, { turns: 2, solid: false });
+        }
+        break;
+      case 'game-table':
+      case 'card-table': {
+        const size = s.furnitureType === 'card-table' ? 1.05 : 0.8;
+        // Beside the seat, on whichever side has room: toward the nearer side wall first.
+        const out = Math.sign(s.x) || 1;
+        const reach = 0.36 + 0.3;
+        const options = [
+          { dx: out * (reach + size / 2 - 0.36), dz: 0, turns: out > 0 ? 1 : 3 },
+          { dx: 0, dz: -reach, turns: 2 },
+          { dx: 0, dz: reach, turns: 0 },
+          { dx: -out * (reach + size / 2 - 0.36), dz: 0, turns: out > 0 ? 3 : 1 },
+        ];
+        const fits = (walkways: boolean) =>
+          options.find((q) => clear(make(s.furnitureType as PropKind, s.x + q.dx, s.z + q.dz, size, 0.72, o), s.id, walkways));
+        const pick = fits(true) ?? fits(false) ?? options[1]!;
+        const table = add(s.furnitureType, s.x + pick.dx, s.z + pick.dz, size, 0.72, o);
+        add('chair', s.x, s.z, 0.42, 0.42, { turns: pick.turns, solid: false });
+        fit('chair', table.x + pick.dx * 0.98, table.z + pick.dz * 0.98, 0.42, 0.42, { turns: (pick.turns + 2) % 4, solid: false });
+        break;
+      }
+      case 'mat':
+        add('mat', s.x, s.z, 1.8, 0.8, { ...o, solid: false });
+        break;
+      case 'couch':
+        add(theme.isOutdoor ? 'bench' : 'armchair', s.x, s.z - 0.1, theme.isOutdoor ? 1.6 : 0.95, theme.isOutdoor ? 0.5 : 0.85, {
+          ...o,
+          solid: false,
+        });
+        break;
+      case 'bed':
+        add('bed', s.x, minZ + 1.05, 1.5, 2, { ...o, solid: false });
+        break;
+    }
+  }
+
+  // Signature furniture for each kind of room.
+  const back = (kind: PropKind, frac: number, w: number, d: number) => fit(kind, minX + W * frac, backZ(d), w, d);
+  const side = (kind: PropKind, which: 'left' | 'right', frac: number, w: number, d: number) =>
+    fit(kind, which === 'left' ? minX + d / 2 + 0.03 : maxX - d / 2 - 0.03, minZ + D * frac, w, d, { turns: which === 'left' ? 1 : 3 });
+  const seating = (n: number) => {
+    const spots: [number, number][] = [
+      [0.8, 0.5],
+      [0.22, 0.72],
+      [0.8, 0.8],
+      [0.5, 0.74],
+      [0.2, 0.45],
+    ];
+    for (const [fx, fz] of spots.slice(0, n)) {
+      const x = minX + W * fx;
+      const z = minZ + D * fz;
+      if (fit('table', x, z, 0.72, 0.72)) {
+        fit('chair', x - 0.62, z, 0.42, 0.42, { turns: 1, solid: false });
+        fit('chair', x + 0.62, z, 0.42, 0.42, { turns: 3, solid: false });
+      }
+    }
+  };
+  const k = room.kind;
+  if (kitchen) {
+    fit('fridge', maxX - 0.42, backZ(0.7), 0.76, 0.7);
+    // Fill every free stretch of the back wall with cupboards.
+    const taken = props.filter((p) => p.y === 0 && !p.wall && p.z - p.d / 2 < minZ + 0.2).map((p) => [p.x - p.w / 2, p.x + p.w / 2] as const);
+    let x = minX + 0.02;
+    for (const [a, b] of [...taken.sort((p, q) => p[0] - q[0]), [maxX - 0.02, maxX] as const]) {
+      if (a - x > 0.35) fit('kitchen-unit', (x + a) / 2, backZ(0.62), a - x - 0.02, 0.62);
+      x = Math.max(x, b);
+    }
+  } else if (templateKind === 'living') {
+    side('tv', 'left', 0.42, 1.4, 0.4);
+    back('bookcase', 0.72, 1.1, 0.32) ?? back('bookcase', 0.8, 0.8, 0.32);
+    back('floor-lamp', 0.17, 0.3, 0.3);
+    fit('coffee-table', minX + W * 0.5, minZ + D * 0.62, 1, 0.55);
+  } else if (templateKind === 'bedroom') {
+    const bed = props.find((p) => p.kind === 'bed');
+    if (bed) fit('nightstand', bed.x - bed.w / 2 - 0.3, backZ(0.4), 0.44, 0.4);
+    back('wardrobe', 0.34, 1.2, 0.56) ?? side('wardrobe', 'left', 0.62, 1.2, 0.56);
+    back('bookcase', 0.5, 0.8, 0.32);
+  } else if (templateKind === 'bathroom') {
+    if (k === 'locker') {
+      back('locker', 0.72, 1.9, 0.45);
+      side('locker', 'right', 0.6, 1.5, 0.45);
+      fit('bench', minX + W * 0.5, minZ + D * 0.6, 1.5, 0.45);
+    } else {
+      back('toilet', 0.52, 0.42, 0.62);
+      back('shower', 0.84, 0.95, 0.95);
+      side('bath', 'left', 0.66, 1.65, 0.75);
+    }
+  } else if (templateKind === 'cafe' || templateKind === 'bar') {
+    back(templateKind === 'bar' ? 'bookcase' : 'goods-shelf', 0.5, 1.6, 0.34);
+    if (templateKind === 'bar') {
+      const c = props.find((p) => p.kind === 'bar-counter');
+      if (c) for (const dx of [-1, 1]) fit('stool', c.x + dx, c.z + 0.62, 0.36, 0.36, { solid: false });
+    }
+    seating(5);
+  } else if (templateKind === 'gym') {
+    back('weights', 0.26, 1.7, 0.5);
+    for (const f of [0.6, 0.78]) fit('treadmill', minX + W * f, minZ + 1.05, 0.74, 1.6);
+    side('bench', 'left', 0.72, 1.3, 0.45);
+  } else if (templateKind === 'dojo') {
+    back('weights', 0.2, 1.3, 0.45);
+    back('cabinet', 0.8, 1.2, 0.4);
+    fit('mat', 0, minZ + D * 0.55, W * 0.62, D * 0.45, { solid: false });
+  } else if (templateKind === 'clinic') {
+    back('cabinet', 0.28, 1.2, 0.42);
+    side('chair', 'left', 0.55, 0.48, 0.48);
+    side('chair', 'left', 0.72, 0.48, 0.48);
+  } else if (templateKind === 'office') {
+    for (const [fx, fz] of [
+      [0.27, 0.36],
+      [0.7, 0.36],
+      [0.27, 0.72],
+      [0.7, 0.72],
+    ] as const) {
+      const desk = fit('desk', minX + W * fx, minZ + D * fz, 1.3, 0.62);
+      if (desk) fit('chair', desk.x, desk.z + 0.55, 0.44, 0.44, { turns: 2, solid: false });
+    }
+    back('cabinet', 0.5, 1.1, 0.42);
+    back('bookcase', 0.8, 1, 0.32);
+  } else if (templateKind === 'library' || templateKind === 'study') {
+    for (const f of [0.14, 0.34, 0.54, 0.74, 0.88]) back('bookcase', f, W * 0.18, 0.34);
+    side('bookcase', 'right', 0.66, 1.3, 0.34);
+    side('bookcase', 'left', 0.66, 1.3, 0.34);
+    fit('armchair', minX + W * 0.76, minZ + D * 0.74, 0.9, 0.85, { turns: 3 });
+  } else if (templateKind === 'store') {
+    const kind: PropKind =
+      place.kind === 'clothes-shop' || k === 'fitting' ? 'clothes-rack' : k === 'laundry' ? 'washer' : k === 'warehouse' ? 'crates' : 'goods-shelf';
+    back(kind, 0.18, 1.5, 0.42);
+    back(kind, 0.82, 1.5, 0.42);
+    for (const [fx, fz] of [
+      [0.24, 0.56],
+      [0.76, 0.56],
+      [0.24, 0.8],
+      [0.76, 0.8],
+    ] as const)
+      fit(kind, minX + W * fx, minZ + D * fz, 1.5, 0.5);
+  }
+  if (place.kind === 'laundrette') for (const f of [0.2, 0.55, 0.85]) back('washer', f, 1.4, 0.6);
+  if (place.kind === 'warehouse' || k === 'warehouse' || k === 'workshop') {
+    back('crates', 0.2, 1.4, 0.8);
+    back('crates', 0.8, 1.4, 0.8);
+    side('crates', 'left', 0.6, 1.2, 0.8);
+  }
+
+  // Things the player bought: always shown, in the first free stretch of wall.
+  for (const item of owned) {
+    const t = `${item.slot} ${item.name}`.toLowerCase();
+    const kind: PropKind = /bed|mattress/.test(t)
+      ? 'bed'
+      : /sofa|couch/.test(t)
+        ? 'sofa'
+        : /chair/.test(t)
+          ? 'armchair'
+          : /plant/.test(t)
+            ? 'plant'
+            : /desk/.test(t)
+              ? 'desk'
+              : /tv|screen/.test(t)
+                ? 'tv'
+                : /shelf|book/.test(t)
+                  ? 'bookcase'
+                  : /lamp|light/.test(t)
+                    ? 'floor-lamp'
+                    : /rug|mat\b/.test(t)
+                      ? 'mat'
+                      : /fridge/.test(t)
+                        ? 'fridge'
+                        : /table/.test(t)
+                          ? 'coffee-table'
+                          : 'cabinet';
+    const existing = props.find((p) => p.kind === kind && !p.wall);
+    if (existing) continue; // the room already shows one
+    const size: [number, number] =
+      kind === 'bed' ? [1.5, 2] : kind === 'sofa' ? [1.9, 0.9] : kind === 'plant' || kind === 'floor-lamp' ? [0.5, 0.5] : [1, 0.5];
+    for (const f of [0.5, 0.3, 0.7, 0.16, 0.84]) if (back(kind, f, size[0], size[1])) break;
+  }
+
+  // On the walls: windows and pictures go where nothing tall stands in front.
+  if (!theme.isOutdoor) {
+    const wallFree = (x: number, w: number, y: number, h: number) =>
+      !props.some((p) => Math.abs(p.x - x) < (p.w + w) / 2 + 0.06 && p.z - p.d / 2 < minZ + 0.5 && p.y < y + h && p.y + p.h > y) &&
+      x - w / 2 > minX + 0.15 &&
+      x + w / 2 < maxX - 0.15;
+    if (theme.hasWindow)
+      for (const f of [0.3, 0.7, 0.5]) {
+        const x = minX + W * f;
+        if (props.filter((p) => p.kind === 'window').length < 2 && wallFree(x, 1.95, 1.08, 1.35))
+          add('window', x, minZ, 1.35, 0.06, { y: 1.08, solid: false, wall: 'back' });
+      }
+    const hang = (kind: PropKind, w: number, y: number, h: number, fracs: number[]) => {
+      for (const f of fracs)
+        if (wallFree(minX + W * f, w, y, h)) {
+          add(kind, minX + W * f, minZ, w, 0.05, { y, solid: false, wall: 'back' });
+          return;
+        }
+    };
+    if (templateKind === 'cafe' || templateKind === 'bar') hang('menu-board', 1.3, 1.8, 0.72, [0.5, 0.3, 0.7]);
+    else if (templateKind === 'gym' || templateKind === 'clinic' || templateKind === 'office' || templateKind === 'store')
+      hang('clock', 0.34, 2.1, 0.34, [0.5, 0.42, 0.6]);
+    else if (templateKind !== 'bathroom') hang('picture', 0.72, 1.55, 0.52, [0.5, 0.45, 0.58, 0.14]);
+    if (['cafe', 'bar', 'kitchen', 'store', 'library'].includes(templateKind))
+      for (const f of [0.28, 0.72]) add('pendant', minX + W * f, minZ + D * 0.45, 0.36, 0.36, { y: WALL_HEIGHT - 0.86, solid: false });
+  }
+
+  const rug =
+    theme.rugHex && !theme.isOutdoor
+      ? { x: 0, z: minZ + D * (0.55 + rnd() * 0.02), w: Math.min(2.8, W * 0.52), d: Math.min(1.9, D * 0.42), color: theme.rugHex }
+      : null;
+
+  return {
+    templateKind,
+    theme,
+    props,
+    rug,
+    colliders: props
+      .filter((p) => p.solid)
+      .map((p) => ({ minX: p.x - p.w / 2, maxX: p.x + p.w / 2, minZ: p.z - p.d / 2, maxZ: p.z + p.d / 2, heightM: p.h })),
+  };
+}

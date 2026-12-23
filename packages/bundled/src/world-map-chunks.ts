@@ -45,6 +45,19 @@ export interface ChunkBuildingPlot {
   y: number;
   w: number;
   h: number;
+  /** Which side its front door (and street) is on. */
+  front: 'south' | 'north';
+}
+
+/** An unnamed neighbour that fills out a street: part of the scenery, not a venue. */
+export interface ChunkInfillBuilding {
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+  floors: number;
+  /** Which side its front door is on. */
+  front: 'south' | 'north';
 }
 
 export interface WorldMapChunk {
@@ -60,6 +73,7 @@ export interface WorldMapChunk {
   roads: ChunkRoadSegment[];
   landmarks: ChunkLandmark[];
   plots: ChunkBuildingPlot[];
+  infill: ChunkInfillBuilding[];
   /** Curated city/town chunks vs. procedurally generated outer frontier chunks. */
   curated: boolean;
 }
@@ -151,6 +165,102 @@ function mapDistrictChunks(world: World): Map<string, { districtId: string; cx: 
   return out;
 }
 
+const SIDEWALK = 10;
+/** East-west streets that buildings front, as [y, half width]; the avenue first so the main venues sit on it. */
+const FRONTAGES: readonly (readonly [number, number])[] = [
+  [256, 9],
+  [120, 5],
+  [382, 5],
+];
+/** Buildable ground between the north-south streets, as [centre x, width]. */
+const BLOCKS: readonly (readonly [number, number])[] = [
+  [60, 84],
+  [184, 124],
+  [328, 124],
+  [452, 84],
+];
+/** Block order per street: a checkerboard first, so neighbouring map labels don't collide. */
+const SLOT_ORDER: readonly (readonly [number, number])[] = [
+  [0, 1],
+  [0, 3],
+  [1, 0],
+  [1, 2],
+  [2, 1],
+  [2, 3],
+  [0, 2],
+  [0, 0],
+  [1, 1],
+  [1, 3],
+  [2, 2],
+  [2, 0],
+];
+
+const overlaps = (a: { x: number; y: number; w: number; h: number }, b: { x: number; y: number; w: number; h: number }, gap: number) =>
+  Math.abs(a.x - b.x) < (a.w + b.w) / 2 + gap && Math.abs(a.y - b.y) < (a.h + b.h) / 2 + gap;
+
+/** Put every venue in a city block with its front door on a street, then fill the gaps with ordinary buildings. */
+function layOutDistrict(places: readonly Place[], districtId: string, seed: number): { plots: ChunkBuildingPlot[]; infill: ChunkInfillBuilding[] } {
+  const rnd = prng(seed);
+  const maxLen = places.length > 6 ? 18 : 22;
+  const plots: ChunkBuildingPlot[] = [];
+  const put = (pl: Place, x: number, y: number, w: number, h: number, front: 'south' | 'north') => {
+    const shortName = pl.name.length > maxLen ? pl.name.slice(0, maxLen - 2).trimEnd() + '…' : pl.name;
+    plots.push({ placeId: pl.id, name: pl.name, shortName, kind: pl.kind, districtId, x, y, w, h, front });
+  };
+
+  // Crowded districts use half blocks, then the far side of each street.
+  const half: { x: number; y: number; w: number; h: number; front: 'south' | 'north' }[] = [];
+  for (const front of ['south', 'north'] as const)
+    for (const [road, halfW] of FRONTAGES) {
+      if (front === 'north' && road === 382) continue; // the river or coast runs just below
+      for (const [bx, bw] of BLOCKS) {
+        const h = 34;
+        const y = front === 'south' ? road - halfW - SIDEWALK - h / 2 : road + halfW + SIDEWALK + h / 2;
+        for (const x of bw > 100 ? [bx - 31, bx + 31] : [bx]) half.push({ x, y, w: 52, h, front });
+      }
+    }
+
+  const quays = places.filter((p) => p.kind === 'quay');
+  const land = places.filter((p) => p.kind !== 'quay');
+  quays.forEach((p, i) => put(p, 210 + i * 90, 402, 70, 14, 'north'));
+
+  if (land.length <= SLOT_ORDER.length) {
+    land.forEach((p, i) => {
+      const [r, b] = SLOT_ORDER[i]!;
+      const [road, halfW] = FRONTAGES[r]!;
+      const [x, blockW] = BLOCKS[b]!;
+      const open = p.viewpoint === 'exterior' || p.kind === 'park';
+      const w = open ? blockW - 12 : 62;
+      const h = open ? 80 : 40;
+      put(p, x, road - halfW - SIDEWALK - h / 2, w, h, 'south');
+    });
+  } else {
+    land.forEach((p, i) => {
+      const slot = half[i % half.length]!;
+      const lap = Math.floor(i / half.length);
+      put(p, slot.x + lap * 7, slot.y, slot.w, slot.h, slot.front);
+    });
+  }
+
+  const infill: ChunkInfillBuilding[] = [];
+  for (const slot of half) {
+    const w = 36 + Math.round(rnd() * 16);
+    const h = 26 + Math.round(rnd() * 8);
+    const building = {
+      x: slot.x + Math.round((rnd() - 0.5) * (52 - w)),
+      // Keep the front on the pavement line whatever the depth.
+      y: slot.front === 'south' ? slot.y + (slot.h - h) / 2 : slot.y - (slot.h - h) / 2,
+      w,
+      h,
+      floors: 2 + Math.floor(rnd() * 3),
+      front: slot.front,
+    };
+    if (rnd() < 0.1 || [...plots, ...infill].some((b) => overlaps(building, b, 5))) continue;
+    infill.push(building);
+  }
+  return { plots, infill };
+}
+
 function buildCityDistrictChunk(
   world: World,
   worldId: string,
@@ -170,14 +280,17 @@ function buildCityDistrictChunk(
     return a.name.localeCompare(b.name);
   });
 
-  // Clean street grid connecting across all 4 edges at x=256 and y=256 so adjacent chunks stitch seamlessly
+  // Clean street grid connecting across all 4 edges at x=256 and y=256 so adjacent chunks stitch seamlessly.
+  // Where water runs along the south, side streets stop at the last road; only the bridged avenue crosses the river.
+  const hasSouthWater = (biome === 'river-city' || biome === 'harbour-town') && cy === 0;
+  const sideEnd = hasSouthWater ? 382 : 464;
   const roads: ChunkRoadSegment[] = [
     { x1: 0, y1: 256, x2: 512, y2: 256, width: 18, kind: 'arterial', name: dist?.name ? `${dist.name} Ave` : 'Main Avenue' },
-    { x1: 256, y1: 0, x2: 256, y2: 512, width: 18, kind: 'arterial' },
+    { x1: 256, y1: 0, x2: 256, y2: hasSouthWater && biome === 'harbour-town' ? 382 : 512, width: 18, kind: 'arterial' },
     { x1: 48, y1: 120, x2: 464, y2: 120, width: 10, kind: 'street' },
     { x1: 48, y1: 382, x2: 464, y2: 382, width: 10, kind: 'street' },
-    { x1: 112, y1: 48, x2: 112, y2: 464, width: 9, kind: 'street' },
-    { x1: 400, y1: 48, x2: 400, y2: 464, width: 9, kind: 'street' },
+    { x1: 112, y1: 48, x2: 112, y2: sideEnd, width: 9, kind: 'street' },
+    { x1: 400, y1: 48, x2: 400, y2: sideEnd, width: 9, kind: 'street' },
   ];
 
   const landmarks: ChunkLandmark[] = [];
@@ -210,44 +323,10 @@ function buildCityDistrictChunk(
     }
   }
 
-  // Spacious non-overlapping plots framed within city blocks (kept clear of river/coast south strip when present)
-  const hasSouthWater = (biome === 'river-city' && cy === 0) || (biome === 'harbour-town' && cy === 0);
-  const n = sortedPlaces.length;
-  const cols = n <= 1 ? 1 : n <= 4 ? 2 : 3;
-  const rows = Math.max(1, Math.ceil(n / cols));
-  const minX = 46;
-  const maxX = 466;
-  const minY = 64;
-  const maxY = hasSouthWater ? 378 : 458;
-  const cellW = (maxX - minX) / cols;
-  const cellH = (maxY - minY) / rows;
-
-  const plots: ChunkBuildingPlot[] = sortedPlaces.map((pl, idx) => {
-    const col = idx % cols;
-    const row = Math.floor(idx / cols);
-    const px = Math.round(minX + (col + 0.5) * cellW);
-    const py = Math.round(minY + (row + 0.5) * cellH);
-    const pw = cols >= 3 ? 52 : 62;
-    const ph = rows >= 3 ? 34 : 40;
-    const maxLen = cols >= 3 ? 18 : 22;
-    const shortName = pl.name.length > maxLen ? pl.name.slice(0, maxLen - 2).trimEnd() + '…' : pl.name;
-
-    if (pl.kind === 'park') {
-      landmarks.push({ id: `park-${pl.id}`, kind: 'park', x: px, y: py, w: pw + 24, h: ph + 16 });
-    }
-
-    return {
-      placeId: pl.id,
-      name: pl.name,
-      shortName,
-      kind: pl.kind,
-      districtId,
-      x: px,
-      y: py,
-      w: pw,
-      h: ph,
-    };
-  });
+  const seed = hash32(`${worldId}|chunk|${cx}|${cy}|${world.seed}`);
+  const { plots, infill } = layOutDistrict(sortedPlaces, districtId, seed);
+  for (const plot of plots)
+    if (plot.kind === 'park') landmarks.push({ id: `park-${plot.placeId}`, kind: 'park', x: plot.x, y: plot.y, w: plot.w, h: plot.h });
 
   return {
     key: chunkKey(worldId, cx, cy),
@@ -258,10 +337,11 @@ function buildCityDistrictChunk(
     biome,
     districtId,
     title: dist?.name ?? districtId,
-    seed: hash32(`${worldId}|chunk|${cx}|${cy}|${world.seed}`),
+    seed,
     roads,
     landmarks,
     plots,
+    infill,
     curated: true,
   };
 }
@@ -289,6 +369,7 @@ function buildOuterFrontierChunk(world: World, worldId: string, biome: TownMapBi
         ...(rnd() > 0.45 ? [{ id: `sail-${cx}-${cy}`, kind: 'pier' as const, x: boatX, y: boatY, w: 28, h: 10, label: 'Fishing boat' }] : []),
       ],
       plots: [],
+      infill: [],
       curated: false,
     };
   }
@@ -307,7 +388,7 @@ function buildOuterFrontierChunk(world: World, worldId: string, biome: TownMapBi
       x2: 256,
       y2: 512,
       width: 16,
-      kind: 'highway' === 'highway' ? 'arterial' : 'street',
+      kind: 'arterial',
       name: cy < 0 ? `North Hwy · ${distKm}km` : `South Rd · ${distKm}km`,
     });
   }
@@ -393,6 +474,7 @@ function buildOuterFrontierChunk(world: World, worldId: string, biome: TownMapBi
     roads,
     landmarks,
     plots: [],
+    infill: [],
     curated: false,
   };
 }

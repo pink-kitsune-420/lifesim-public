@@ -60,7 +60,8 @@ export const skillSubjectKey = (skillTreeId: string) => `asset:skill:${skillTree
 export const poseSubjectKey = (poseId: string) => `asset:pose:${poseId}`;
 export const interiorMapSubjectKey = (placeId: string) => `asset:map:interior:${placeId}`;
 export const townMapSubjectKey = (worldId: string) => `asset:map:town:${worldId}`;
-export const chunkMapSubjectKey = (worldId: string, cx: number, cy: number) => `asset:map:chunk:${worldId}:${cx}:${cy}`;
+// v2: venues moved onto street frontages, so tiles painted over the first layout no longer line up.
+export const chunkMapSubjectKey = (worldId: string, cx: number, cy: number) => `asset:map:chunk:v2:${worldId}:${cx}:${cy}`;
 const NEGATIVE_MAP = 'text, labels, words, letters, watermark, signature, blurry, 3d perspective, isometric, characters, people';
 
 export const MINIGAME_STATIONS: readonly { id: string; label: string; promptDesc: string }[] = [
