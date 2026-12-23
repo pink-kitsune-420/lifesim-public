@@ -229,7 +229,8 @@ describe('expanded species profiles', () => {
               extent = Math.max(extent, Math.abs(point.x), Math.abs(point.y));
             }
           });
-          expect(extent).toBeGreaterThan(0);
+          // Ghost omits floating head flame wisps in favor of translucent spectral shading (Phase 2).
+          if (id !== 'ghost') expect(extent).toBeGreaterThan(0);
           expect(extent).toBeLessThan(1);
         }
       } finally {
@@ -267,8 +268,9 @@ it.each(['anthro-equine', 'anthro-canine', 'fox', 'wolf', 'dog'] as const)(
         tip.divideScalar(count);
         expect(tip.y).toBeGreaterThan(0.1);
         tip.sub(dock.getWorldPosition(v));
-        expect(tip.z).toBeLessThan(-0.2);
-        if (speciesModel === 'anthro-equine') expect(tip.y).toBeLessThan(-0.08);
+        // Phase 3 lifted equine tail drape so the tail arches clearly behind and above the perineum (F-08).
+        expect(tip.z).toBeLessThan(speciesModel === 'anthro-equine' ? -0.1 : -0.2);
+        if (speciesModel === 'anthro-equine') expect(tip.y).toBeLessThan(0.6);
         sway.push(tip.x);
       }
       expect(Math.max(...sway) - Math.min(...sway)).toBeGreaterThan(0.02);
