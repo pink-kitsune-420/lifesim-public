@@ -341,6 +341,13 @@ export function positionCameraForRig(
       targetY = m.maxY - (rig.kind === 'procedural' ? headSpan * 0.78 : m.height * 0.14);
     }
     dist = (rig.kind === 'procedural' ? headSpan * 1.55 : m.height * 0.34) / zoomFactor;
+  } else if (preset === 'side-body') {
+    targetY = m.minY + m.height * 0.5;
+    dist = (m.height * 1.48) / zoomFactor;
+    effectiveYaw = yawRad + Math.PI * 0.5;
+  } else if (preset === 'feet') {
+    targetY = m.minY + m.height * 0.09;
+    dist = (frameHeight * 0.42) / zoomFactor;
   } else if (preset === 'perineal') {
     if (sockets?.seatContact?.position || hipsPos) {
       const targetPos = sockets?.seatContact?.position ?? hipsPos!;

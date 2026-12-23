@@ -397,29 +397,61 @@
     opacity: 0.75;
     line-height: 1.35;
   }
-  @media (max-width: 560px) {
+  @media (max-width: 640px), (max-height: 450px) {
+    :global(.rig3d-stage:not(.compact)) .rig3d-hud-top {
+      position: relative;
+      top: auto;
+      left: auto;
+      right: auto;
+      order: -1;
+      flex: 0 0 auto;
+      z-index: 20;
+      padding: 0.18rem 0.24rem;
+      background: rgba(11, 13, 20, 0.96);
+      border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+      pointer-events: auto;
+    }
     .rig3d-hud-top {
       top: 0.16rem;
       left: 0.2rem;
       right: 0.2rem;
-      flex-wrap: wrap;
-      row-gap: 0.12rem;
+      flex-direction: column;
+      align-items: stretch;
+      row-gap: 0.16rem;
+    }
+    .rig3d-pan {
+      top: 62%;
     }
     .hud-badge {
+      align-self: flex-start;
       max-width: 100%;
-      font-size: 0.58rem;
+      font-size: 0.6rem;
       line-height: 1.15;
-      padding: 0.08rem 0.34rem;
+      padding: 0.1rem 0.36rem;
     }
     .hud-btn {
-      font-size: 0.58rem;
+      font-size: 0.64rem;
       line-height: 1.15;
-      padding: 0.08rem 0.3rem;
+      min-height: 36px;
+      padding: 0.18rem 0.44rem;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      flex: 0 0 auto;
+      white-space: nowrap;
     }
     .hud-actions {
-      flex-wrap: wrap;
-      margin-left: auto;
-      gap: 0.16rem;
+      pointer-events: auto;
+      flex-wrap: nowrap;
+      overflow-x: auto;
+      scrollbar-width: none;
+      margin-left: 0;
+      max-width: 100%;
+      gap: 0.18rem;
+      padding-bottom: 1px;
+    }
+    .hud-actions::-webkit-scrollbar {
+      display: none;
     }
   }
 </style>

@@ -33,9 +33,30 @@
   } = $props();
 
   let pendingAddon = $state<string | null>(null);
+
+  const hasHiddenWearablesWhileClothed = $derived.by(() => {
+    if (palette.dressState !== 'clothed') return false;
+    const isSet = (v: unknown) => v !== undefined && v !== null && v !== false && v !== '' && v !== 'none';
+    for (const [k, v] of Object.entries(customAnatomy)) {
+      const bare = k.includes(':') ? k.slice(k.indexOf(':') + 1) : k;
+      if (
+        (bare === 'collarStyle' || bare === 'shibariHarness' || bare === 'blindfoldStyle' || bare === 'gagStyle' || bare === 'chastityStyle') &&
+        isSet(v)
+      ) {
+        return true;
+      }
+      if ((bare === 'leashAttached' || bare === 'collarBell') && v === true) return true;
+    }
+    return false;
+  });
 </script>
 
 <div class="char-tab-stack">
+  {#if hasHiddenWearablesWhileClothed}
+    <p class="empty-hint" role="note" data-testid="clothed-wearables-hint">
+      Some fitted accessory wearables are hidden in Clothed mode. Switch Wear mode in Outfit to Figure (18+) to preview them.
+    </p>
+  {/if}
   {#if installedAddons.length > 0}
     <div class="panel-box">
       <strong>Installed Edition Add-ons</strong>

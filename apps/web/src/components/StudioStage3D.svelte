@@ -750,7 +750,7 @@
   export function startPair(session: PairSession, palettes: [RigPalette, RigPalette, ...RigPalette[]]) {
     if (paired || disposed || !scene || !renderer || !rigCtrl.rig || is2DFallback || importedBuffer || exportBusy)
       throw Error('Choose the built-in 3D rig and wait for the preview to load.');
-    const style = session.figures ? resolveArtStyle('soft-anime-cel').render : art.render;
+    const style = art.render;
     const cast = new WeakMap<THREE.Object3D, CastMember>();
     const preview = createPairPreview(
       palettes,
@@ -786,6 +786,8 @@
     };
     scene.add(preview.group);
     rigCtrl.rig.root.visible = false;
+    if (rigCtrl.scaleRuler) rigCtrl.scaleRuler.visible = false;
+    if (rigCtrl.furnitureGhosts) rigCtrl.furnitureGhosts.visible = false;
     passMode = 'color';
     camInput.resetOrbit();
     prevMs = 0;
@@ -1244,9 +1246,17 @@
         : flat2DStyle === 'auto'
           ? ''
           : `3D ${activeShaderOption.shortLabel} · `) +
-      (importedName ? `VRM: ${importedName}` : paired?.session.figures ? resolveArtStyle('soft-anime-cel').label : activeRenderStyle.label) +
+      (importedName ? `VRM: ${importedName}` : activeRenderStyle.label) +
       (aiPolish2DStatus === 'active' ? ' + AI' : '') +
-      ` · ${Math.round((yawDeg + 360) % 360)}°`,
+      ` · ${Math.round((yawDeg + 360) % 360)}°` +
+      (!paired &&
+      !importedBuffer &&
+      (cameraMode === 'full' || cameraMode === 'side-body') &&
+      ((palette.heightScale ?? 1) < 0.9 ||
+        (palette.heightScale ?? 1) > 1.08 ||
+        ['giant', 'pixie', 'dwarf', 'gnome', 'halfling', 'goblin'].includes(palette.speciesModel ?? ''))
+        ? ` · ${Math.round(170 * (palette.heightScale ?? 1))} cm`
+        : ''),
   );
   const hudHint = $derived(
     flight
@@ -1395,32 +1405,34 @@
       oncontextmenu={(e) => e.preventDefault()}
       onwheel={camInput.onWheel}
     >
-      <canvas bind:this={canvasEl} class="rig3d-canvas" class:hidden={passMode === 'openpose'}></canvas>
-      <canvas
-        bind:this={overlay2DCanvasEl}
-        class="rig3d-overlay-2d"
-        class:hidden={(!isFlat2D && !isPixelShaderActive && effectiveOverlayPass === 'none') || passMode !== 'color'}
-        aria-label="2D anime vitals and shader overlay"
-      ></canvas>
-      <canvas bind:this={openPoseCanvasEl} class="rig3d-canvas" class:hidden={passMode !== 'openpose'}></canvas>
-      {#if reference && !compact && !paired}<div class="reference" style:width={split + '%'}>
-          <img alt="Pinned preview" src={reference.image} />
-        </div>{/if}
-      {#if sculpting}<div class="sculpt-marker" hidden aria-hidden="true" bind:this={marker}></div>{/if}
-      {#if anatomyLabelMode !== 'off' && hasAnatomyLandmarks && !compact && !paired && !importedBuffer && passMode === 'color'}
-        <StageLandmarkOverlay {anatomyLabelMode} {viewportW} {viewportH} {projectedLandmarks} {hoveredLandmark} {pointerHover} />
-      {/if}
-      {#if sectionOpen && reviewMode && !importedBuffer}
-        {#key reviewScope + (paired ? 'cast' : 'solo')}
-          <PortSection
-            bind:this={section}
-            id={inspectionPortId}
-            pair={!!paired}
-            creator={reviewMode === 'creator'}
-            allowed={palette.dressState === 'uncensored' && isAdultHooksAllowed(palette.age ?? -1)}
-          />
-        {/key}
-      {/if}
+      <div class="rig3d-canvas-slot">
+        <canvas bind:this={canvasEl} class="rig3d-canvas" class:hidden={passMode === 'openpose'}></canvas>
+        <canvas
+          bind:this={overlay2DCanvasEl}
+          class="rig3d-overlay-2d"
+          class:hidden={(!isFlat2D && !isPixelShaderActive && effectiveOverlayPass === 'none') || passMode !== 'color'}
+          aria-label="2D anime vitals and shader overlay"
+        ></canvas>
+        <canvas bind:this={openPoseCanvasEl} class="rig3d-canvas" class:hidden={passMode !== 'openpose'}></canvas>
+        {#if reference && !compact && !paired}<div class="reference" style:width={split + '%'}>
+            <img alt="Pinned preview" src={reference.image} />
+          </div>{/if}
+        {#if sculpting}<div class="sculpt-marker" hidden aria-hidden="true" bind:this={marker}></div>{/if}
+        {#if anatomyLabelMode !== 'off' && hasAnatomyLandmarks && !compact && !paired && !importedBuffer && passMode === 'color'}
+          <StageLandmarkOverlay {anatomyLabelMode} {viewportW} {viewportH} {projectedLandmarks} {hoveredLandmark} {pointerHover} />
+        {/if}
+        {#if sectionOpen && reviewMode && !importedBuffer}
+          {#key reviewScope + (paired ? 'cast' : 'solo')}
+            <PortSection
+              bind:this={section}
+              id={inspectionPortId}
+              pair={!!paired}
+              creator={reviewMode === 'creator'}
+              allowed={palette.dressState === 'uncensored' && isAdultHooksAllowed(palette.age ?? -1)}
+            />
+          {/key}
+        {/if}
+      </div>
       <StageHud
         badge={hudBadge}
         hint={hudHint}
@@ -1676,6 +1688,13 @@
     transform: translate(-50%, -50%);
     background: #ffba3036;
   }
+  .rig3d-canvas-slot {
+    position: relative;
+    width: 100%;
+    height: 100%;
+    flex: 1 1 auto;
+    min-height: 0;
+  }
   .rig3d-canvas,
   .rig3d-overlay-2d {
     width: 100%;
@@ -1701,6 +1720,15 @@
     }
     .rig3d-stage.compact .rig3d-viewport {
       height: 5rem;
+    }
+  }
+  @media (max-width: 640px), (max-height: 450px) {
+    .rig3d-stage:not(.compact) .rig3d-viewport {
+      display: flex;
+      flex-direction: column;
+    }
+    .rig3d-stage:not(.compact) .rig3d-canvas-slot {
+      height: auto;
     }
   }
 </style>

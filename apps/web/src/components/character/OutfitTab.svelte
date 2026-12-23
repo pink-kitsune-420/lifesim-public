@@ -10,6 +10,7 @@
     dressState = undefined,
     onDressStateChange = undefined,
     adultAddonEnabled = false,
+    customAnatomy = undefined,
     extraSlot = undefined,
     onAfterLookChange = undefined,
   }: {
@@ -18,11 +19,28 @@
     dressState?: 'clothed' | 'basewear' | 'uncensored';
     onDressStateChange?: (next: 'clothed' | 'basewear' | 'uncensored') => void;
     adultAddonEnabled?: boolean;
+    customAnatomy?: Record<string, string | number | boolean>;
     extraSlot?: import('svelte').Snippet;
     onAfterLookChange?: () => void;
   } = $props();
 
   const studio = useStudio();
+
+  const hasHiddenWearablesWhileClothed = $derived.by(() => {
+    if (dressState !== 'clothed' || !adultAddonEnabled || !customAnatomy) return false;
+    const isSet = (v: unknown) => v !== undefined && v !== null && v !== false && v !== '' && v !== 'none';
+    for (const [k, v] of Object.entries(customAnatomy)) {
+      const bare = k.includes(':') ? k.slice(k.indexOf(':') + 1) : k;
+      if (
+        (bare === 'collarStyle' || bare === 'shibariHarness' || bare === 'blindfoldStyle' || bare === 'gagStyle' || bare === 'chastityStyle') &&
+        isSet(v)
+      ) {
+        return true;
+      }
+      if ((bare === 'leashAttached' || bare === 'collarBell') && v === true) return true;
+    }
+    return false;
+  });
 
   function applyLook(label: string, patch: Partial<CharacterVisualSpec>) {
     onAfterLookChange?.();
@@ -102,6 +120,11 @@
         </select>
       </label>
     </div>
+    {#if hasHiddenWearablesWhileClothed}
+      <p class="empty-hint" role="note" data-testid="outfit-clothed-wearables-hint">
+        Some fitted accessory wearables are hidden in Clothed mode. Switch Wear mode to Figure (18+ Add-on) to preview them.
+      </p>
+    {/if}
   {/if}
 
   <DeclarativeControlPanel

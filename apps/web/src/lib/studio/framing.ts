@@ -16,7 +16,9 @@ export const FRAMINGS: readonly Framing[] = [
   { id: 'hands', label: 'Hands' },
   { id: 'face', label: 'Face' },
   { id: 'mouth', label: 'Mouth' },
-  { id: 'profile', label: 'Profile' },
+  { id: 'profile', label: 'Face Profile' },
+  { id: 'side-body', label: 'Side Body' },
+  { id: 'feet', label: 'Feet / Shoes' },
   { id: 'perineal', label: 'Perineal', extended: true },
   { id: 'rear', label: 'Rear' },
 ];

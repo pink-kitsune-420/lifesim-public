@@ -410,7 +410,7 @@
   .mobile-tools-btn {
     display: none;
   }
-  @media (max-width: 820px) {
+  @media (max-width: 860px), (max-height: 450px) {
     .rig3d-bar {
       flex-wrap: nowrap;
       overflow-x: auto;
@@ -423,9 +423,9 @@
     }
     .mini-pill {
       flex: 1 0 auto;
-      min-height: 1.85rem;
-      padding: 0.16rem 0.48rem;
-      font-size: 0.7rem;
+      min-height: 36px;
+      padding: 0.24rem 0.52rem;
+      font-size: 0.72rem;
     }
     .mobile-tools-btn {
       display: inline-flex;

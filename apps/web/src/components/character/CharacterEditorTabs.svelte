@@ -196,7 +196,7 @@
       {:else if activeTab === 'mouth'}
         <MouthSection {look} {oralState} {onOralStateChange} {onAfterLookChange} onOpenMotion={onOpenLibrary} />
       {:else if activeTab === 'outfit'}
-        <OutfitTab {look} {topChoices} {dressState} {onDressStateChange} {adultAddonEnabled} extraSlot={outfitExtraSlot} {onAfterLookChange} />
+        <OutfitTab {look} {topChoices} {dressState} {onDressStateChange} {adultAddonEnabled} {customAnatomy} extraSlot={outfitExtraSlot} {onAfterLookChange} />
       {:else if activeTab === 'health'}
         <HealthSection {look} {onAfterLookChange} />
       {:else if activeTab === 'identity'}

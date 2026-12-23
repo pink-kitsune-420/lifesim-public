@@ -48,7 +48,7 @@
           opacity={hoveredLandmark && !isHot ? 0.35 : 0.98}
         />
       {/if}
-      {#if isHot || anatomyLabelMode === 'all' || pointerHover}
+      {#if isHot || anatomyLabelMode === 'all'}
         <circle
           cx={lm.sx}
           cy={lm.sy}

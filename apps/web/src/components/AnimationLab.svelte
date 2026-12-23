@@ -1036,7 +1036,8 @@
     interiorScopeActive = false;
     cameraMode = preset;
     if (preset === 'profile') initialYawDeg = 72;
-    else if (preset === 'mouth' || preset === 'face' || preset === 'lower') initialYawDeg = 0;
+    else if (preset === 'side-body') initialYawDeg = 0;
+    else if (preset === 'mouth' || preset === 'face' || preset === 'lower' || preset === 'feet') initialYawDeg = 0;
     else initialYawDeg = -22;
   }
 
@@ -1261,7 +1262,10 @@
       if (parsed.version !== 1 || !next?.animState || !next.oralState) throw new Error('Invalid snapshot');
       const view = parseStudioView(parsed.view);
       if (parsed.view !== undefined && !view) throw Error('Invalid camera');
-      if (next.age !== undefined && (!Number.isFinite(next.age) || next.age < 18 || next.age > 85)) throw Error('Invalid adult age');
+      if (next.age !== undefined && (!Number.isFinite(next.age) || next.age < 18 || next.age > 85)) {
+        debugStatus = 'Could not load this JSON: 18+ adult age required (must be between 18 and 85).';
+        return;
+      }
       if (next.dressState !== undefined && !['clothed', 'basewear', 'uncensored'].includes(next.dressState)) throw Error('Invalid wear mode');
       if (next.dressState === 'uncensored' && (next.age === undefined || !isAdultHooksAllowed(next.age))) {
         debugStatus = 'Enable the required adult edition before loading this snapshot.';
@@ -3167,7 +3171,8 @@
       width: 4rem;
     }
     .transport .pill-btn {
-      padding: 0.18rem 0.38rem;
+      padding: 0.24rem 0.48rem;
+      min-height: 36px;
       min-width: 0;
     }
     .tabs-bar {
@@ -3184,9 +3189,9 @@
     .tabs-bar button {
       flex: 0 0 auto;
       white-space: nowrap;
-      padding-inline: 0.62rem;
+      padding-inline: 0.65rem;
       font-size: 0.78rem;
-      min-height: 2.15rem;
+      min-height: 36px;
     }
     .controls,
     .preview {
@@ -3250,7 +3255,18 @@
     }
     .preview :global(.rig3d-viewport),
     .preview :global(.pr-puppet-wrap.studio) {
-      height: 9rem;
+      height: 14.5rem;
+    }
+    .tabs-bar {
+      display: flex;
+      flex-wrap: wrap;
+      overflow-x: visible;
+      gap: 0.25rem;
+    }
+    .tabs-bar button {
+      flex: 1 1 auto;
+      min-height: 36px;
+      padding: 0.28rem 0.5rem;
     }
   }
   @media (min-width: 961px) and (max-height: 700px) {
@@ -3385,8 +3401,8 @@
       white-space: nowrap;
     }
     .preview :global(.rig3d-viewport) {
-      height: clamp(8rem, 22dvh, 13rem);
-      min-height: 8rem;
+      height: clamp(14.5rem, 33dvh, 17.5rem);
+      min-height: 14.5rem;
     }
     .tab-panel {
       scroll-padding-top: 3.6rem;

@@ -625,6 +625,21 @@ export function drawSingleActorStageFrame(p: SingleActorFrameParams): void {
   const interiorActive = wantsInterior && (rigCtrl.interiorController?.update(p.dt) ?? false);
   p.setInteriorActiveState(interiorActive);
 
+  if (rigCtrl.scaleRuler) {
+    const hs = Number.isFinite(p.palette.heightScale) ? p.palette.heightScale! : 1;
+    const extremeStature =
+      hs < 0.9 || hs > 1.08 || ['giant', 'pixie', 'dwarf', 'gnome', 'halfling', 'goblin'].includes(p.palette.speciesModel ?? '');
+    rigCtrl.scaleRuler.visible =
+      !p.isFlat2D && !interiorActive && p.passMode === 'color' && (p.cameraMode === 'full' || p.cameraMode === 'side-body') && extremeStature;
+  }
+  if (rigCtrl.furnitureGhosts) {
+    const activeFurn = !p.isFlat2D && !interiorActive && p.passMode === 'color' && p.furnitureId && p.furnitureId !== 'floor' ? p.furnitureId : '';
+    rigCtrl.furnitureGhosts.visible = !!activeFurn;
+    for (const child of rigCtrl.furnitureGhosts.children) {
+      child.visible = !!activeFurn && child.name === `ghost_${activeFurn}`;
+    }
+  }
+
   const effPitchDeg = p.isFlat2D && !p.flat2DTiltUnlocked && !p.cameraMode.startsWith('port-') && p.cameraMode !== 'perineal' ? 0 : p.livePitch;
   const yawRad = (p.liveYaw * Math.PI) / 180;
   const pitchRad = (effPitchDeg * Math.PI) / 180;

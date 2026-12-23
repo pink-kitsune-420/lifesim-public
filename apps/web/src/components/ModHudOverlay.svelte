@@ -15,7 +15,22 @@
   let widgets = $state<HudOverlayWidget[]>([]);
   let manualExpand = $state<boolean | null>(null);
 
-  const studioCollapsed = $derived(surface === 'studio' && manualExpand === null && widgets.every((w) => !w.valuePct || w.valuePct <= 0));
+  let isCompactViewport = $state(false);
+
+  $effect(() => {
+    if (typeof window === 'undefined' || !window.matchMedia) return;
+    const mq = window.matchMedia('(max-width: 640px), (max-height: 450px)');
+    const sync = () => {
+      isCompactViewport = mq.matches;
+    };
+    sync();
+    mq.addEventListener?.('change', sync);
+    return () => mq.removeEventListener?.('change', sync);
+  });
+
+  const studioCollapsed = $derived(
+    surface === 'studio' && manualExpand === null && (isCompactViewport || widgets.every((w) => !w.valuePct || w.valuePct <= 0)),
+  );
   const isCollapsed = $derived(surface === 'studio' && (manualExpand === false || studioCollapsed));
 
   function toggleCollapse() {
@@ -253,5 +268,25 @@
   }
   .mod-hud-btn:hover {
     background: rgba(255, 255, 255, 0.18);
+  }
+  @media (max-width: 640px), (max-height: 450px) {
+    .mod-hud-stack[data-surface='studio'] {
+      top: auto;
+      bottom: 0.45rem;
+      left: 0.45rem;
+      width: min(210px, calc(100% - 0.9rem));
+    }
+    .mod-hud-stack[data-surface='studio'].collapsed {
+      width: auto;
+    }
+    .mod-hud-pill {
+      min-height: 36px;
+      padding: 0.35rem 0.72rem;
+    }
+    .mod-hud-toggle,
+    .mod-hud-btn {
+      min-height: 36px;
+      padding: 0.3rem 0.6rem;
+    }
   }
 </style>

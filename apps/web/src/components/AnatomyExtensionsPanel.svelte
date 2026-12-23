@@ -30,8 +30,15 @@
       true,
     );
   let query = $state('');
-  let mode = $state<'All' | 'Guided' | 'Favorites' | 'Recent' | 'Changed'>('All');
-  const modes = ['All', 'Guided', 'Favorites', 'Recent', 'Changed'] as const;
+  let mode = $state<'All' | 'Guided' | 'Favorites' | 'Recent' | 'Changed'>('Guided');
+  const modes = ['Guided', 'All', 'Favorites', 'Recent', 'Changed'] as const;
+  const modeHints: Record<(typeof modes)[number], string> = {
+    Guided: 'Essential controls only — switch to All for fine-tuning.',
+    All: 'Show every control and advanced physics drawer.',
+    Favorites: 'Show starred controls.',
+    Recent: 'Show recently edited controls.',
+    Changed: 'Show controls modified from default.',
+  };
   const filtering = $derived(!!query.trim() || mode !== 'All');
   let openSections = $state<Record<string, boolean>>({});
   let openAdv = $state<Record<string, boolean>>({});
@@ -196,7 +203,14 @@
     {#if !quickPortOnly && (count > 0 || query)}
       <div class="ext-presets" role="group" aria-label="Control filters">
         {#each modes as choice}
-          <button type="button" class="ext-chip" class:active={mode === choice} aria-pressed={mode === choice} onclick={() => (mode = choice)}>
+          <button
+            type="button"
+            class="ext-chip"
+            class:active={mode === choice}
+            aria-pressed={mode === choice}
+            title={modeHints[choice]}
+            onclick={() => (mode = choice)}
+          >
             {choice}
           </button>
         {/each}
@@ -343,7 +357,9 @@
                     }
                   }
                 >
-                  <summary>Advanced physics &amp; fine-tuning ({grp.advanced.length})</summary>
+                  <summary title="Secondary physics, stiffness, and fine-tuning controls (switch to All or expand to adjust)">
+                    Advanced physics &amp; fine-tuning ({grp.advanced.length})
+                  </summary>
                   <div class="ext-grid">
                     {#each grp.advanced as fld (fld.key)}
                       {@const fullKey = `${ext.id}:${fld.key}`}

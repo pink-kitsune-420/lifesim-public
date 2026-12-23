@@ -57,6 +57,112 @@ export function buildFloorStage(accentHex: string): THREE.Group {
   return g;
 }
 
+/** Subtle vertical height ruler (0.5 m / 1.0 m / 1.5 m / 1.7 m ref / 2.0 m ticks) shown for extreme statures. */
+export function buildScaleRuler(): THREE.Group {
+  const g = new THREE.Group();
+  g.name = 'stage_scale_ruler';
+  g.userData.isStageHelper = true;
+  g.position.set(-0.56, 0, -0.18);
+  const lineMat = new THREE.MeshBasicMaterial({ color: '#94a3b8', transparent: true, opacity: 0.56 });
+  const tickMat = new THREE.MeshBasicMaterial({ color: '#cbd5e1', transparent: true, opacity: 0.85 });
+  const refMat = new THREE.MeshBasicMaterial({ color: '#f5b942', transparent: true, opacity: 0.92 });
+  const post = new THREE.Mesh(new THREE.BoxGeometry(0.008, 2.05, 0.008), lineMat);
+  post.position.set(0, 1.025, 0);
+  post.userData.isStageHelper = true;
+  const foot = new THREE.Mesh(new THREE.BoxGeometry(0.11, 0.008, 0.04), tickMat);
+  foot.position.set(0.045, 0.004, 0);
+  foot.userData.isStageHelper = true;
+  g.add(post, foot);
+  for (const h of [0.25, 0.5, 0.75, 1.0, 1.25, 1.5, 1.7, 2.0]) {
+    const isRef = h === 1.7;
+    const isMajor = h === 0.5 || h === 1.0 || h === 1.5 || h === 2.0;
+    const w = isRef ? 0.11 : isMajor ? 0.075 : 0.036;
+    const tick = new THREE.Mesh(new THREE.BoxGeometry(w, isRef ? 0.008 : 0.005, 0.006), isRef ? refMat : isMajor ? tickMat : lineMat);
+    tick.position.set(w * 0.5, h, 0);
+    tick.userData.isStageHelper = true;
+    g.add(tick);
+  }
+  g.visible = false;
+  return g;
+}
+
+/** Translucent ghost prop meshes for solo Animation Lab furniture previews so poses never float in empty space. */
+export function buildFurnitureGhostGroup(): THREE.Group {
+  const root = new THREE.Group();
+  root.name = 'stage_furniture_ghosts';
+  root.userData.isStageHelper = true;
+  const ghostMat = new THREE.MeshStandardMaterial({
+    color: '#64748b',
+    roughness: 0.75,
+    metalness: 0.05,
+    transparent: true,
+    opacity: 0.28,
+    depthWrite: false,
+  });
+  const addBox = (parent: THREE.Group, w: number, h: number, d: number, x: number, y: number, z: number) => {
+    const m = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), ghostMat);
+    m.position.set(x, y, z);
+    m.userData.isStageHelper = true;
+    parent.add(m);
+  };
+  const makePreset = (name: string) => {
+    const grp = new THREE.Group();
+    grp.name = `ghost_${name}`;
+    grp.userData.isStageHelper = true;
+    grp.visible = false;
+    root.add(grp);
+    return grp;
+  };
+  const chair = makePreset('chair');
+  addBox(chair, 0.46, 0.05, 0.44, 0, 0.425, -0.04);
+  addBox(chair, 0.46, 0.44, 0.05, 0, 0.67, -0.24);
+  addBox(chair, 0.04, 0.41, 0.04, -0.2, 0.205, 0.14);
+  addBox(chair, 0.04, 0.41, 0.04, 0.2, 0.205, 0.14);
+  addBox(chair, 0.04, 0.41, 0.04, -0.2, 0.205, -0.22);
+  addBox(chair, 0.04, 0.41, 0.04, 0.2, 0.205, -0.22);
+
+  const couch = makePreset('couch');
+  addBox(couch, 1.4, 0.16, 0.68, 0, 0.34, -0.1);
+  addBox(couch, 1.4, 0.48, 0.16, 0, 0.66, -0.36);
+  addBox(couch, 0.14, 0.34, 0.68, -0.63, 0.5, -0.1);
+  addBox(couch, 0.14, 0.34, 0.68, 0.63, 0.5, -0.1);
+  addBox(couch, 1.32, 0.26, 0.6, 0, 0.13, -0.1);
+
+  const deskChair = makePreset('desk-chair');
+  addBox(deskChair, 0.46, 0.05, 0.44, 0, 0.435, -0.02);
+  addBox(deskChair, 0.46, 0.42, 0.05, 0, 0.67, -0.22);
+  addBox(deskChair, 0.9, 0.04, 0.48, 0, 0.72, 0.52);
+  addBox(deskChair, 0.04, 0.7, 0.04, -0.4, 0.35, 0.72);
+  addBox(deskChair, 0.04, 0.7, 0.04, 0.4, 0.35, 0.72);
+
+  const bed = makePreset('bed');
+  addBox(bed, 1.1, 0.22, 1.95, 0, 0.41, 0);
+  addBox(bed, 1.16, 0.3, 2.02, 0, 0.15, 0);
+  addBox(bed, 1.16, 0.62, 0.08, 0, 0.61, -0.97);
+
+  const counter = makePreset('counter');
+  addBox(counter, 1.0, 0.96, 0.48, 0, 0.48, 0.42);
+
+  const wallLean = makePreset('wall-lean');
+  addBox(wallLean, 1.3, 2.0, 0.08, 0, 1.0, -0.24);
+
+  return root;
+}
+
+function disposeHelperGroup(scene: THREE.Scene | null, grp: THREE.Group | null): void {
+  if (!grp) return;
+  scene?.remove(grp);
+  const mats = new Set<THREE.Material>();
+  grp.traverse((o) => {
+    if (o instanceof THREE.Mesh) {
+      o.geometry.dispose();
+      if (Array.isArray(o.material)) o.material.forEach((m) => mats.add(m));
+      else mats.add(o.material);
+    }
+  });
+  mats.forEach((m) => m.dispose());
+}
+
 export function disposeFloorStage(
   scene: THREE.Scene | null,
   floorGroup: THREE.Group | null,
@@ -243,6 +349,8 @@ export function createStageRigController(deps: StageRigControllerDeps) {
   let inspectionSignature = '';
   let interiorSignature = '';
   let floorGroup: THREE.Group | null = null;
+  let scaleRuler: THREE.Group | null = null;
+  let furnitureGhosts: THREE.Group | null = null;
   let shadow: ReturnType<typeof createStageShadow> | undefined;
   const retiredRigs: Rig3DInstance[] = [];
   const fitScope = {};
@@ -466,6 +574,10 @@ export function createStageRigController(deps: StageRigControllerDeps) {
     if (!floorGroup) {
       floorGroup = buildFloorStage('#f5b942');
       activeScene.add(floorGroup);
+      scaleRuler = buildScaleRuler();
+      activeScene.add(scaleRuler);
+      furnitureGhosts = buildFurnitureGhostGroup();
+      activeScene.add(furnitureGhosts);
       if (deps.getReviewMode() === 'lab') {
         shadow = createStageShadow();
         activeScene.add(shadow.mesh);
@@ -507,6 +619,12 @@ export function createStageRigController(deps: StageRigControllerDeps) {
     get floorGroup() {
       return floorGroup;
     },
+    get scaleRuler() {
+      return scaleRuler;
+    },
+    get furnitureGhosts() {
+      return furnitureGhosts;
+    },
     get shadow() {
       return shadow;
     },
@@ -518,6 +636,10 @@ export function createStageRigController(deps: StageRigControllerDeps) {
       disposeRetiredRigs();
       disposeFloorStage(deps.getScene(), floorGroup, shadow);
       floorGroup = null;
+      disposeHelperGroup(deps.getScene(), scaleRuler);
+      scaleRuler = null;
+      disposeHelperGroup(deps.getScene(), furnitureGhosts);
+      furnitureGhosts = null;
       shadow = undefined;
       interiorController?.dispose();
       interiorController = null;
