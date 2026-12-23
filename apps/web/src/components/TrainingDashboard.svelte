@@ -13,6 +13,7 @@
     trainingReport,
     type MembershipTier,
   } from '@lifesim/bundled';
+  import { money } from '@lifesim/engine';
   import { session } from '../lib/session.svelte';
   import { ui } from '../lib/ui.svelte';
   import RoutineBuilder from './RoutineBuilder.svelte';
@@ -210,7 +211,7 @@
                   <span class="live-tag">Live</span>
                 {/if}
               </div>
-              <small>{fmtTime(cl.startMin)}–{fmtTime(cl.endMin)} · {cl.minutes}m · {cl.fee === 0 ? 'Free' : `€${cl.fee}`}</small>
+              <small>{fmtTime(cl.startMin)}–{fmtTime(cl.endMin)} · {cl.minutes}m · {cl.fee === 0 ? 'Free' : money(cl.fee, { compact: true })}</small>
             </div>
             <div class="cr-btns">
               {#if cl.canJoinNow}
@@ -358,7 +359,9 @@
               <p class="dc-desc">{plan.desc}</p>
             </div>
             <button type="button" class="td-btn" class:primary={!status?.active} onclick={() => doMembership(plan.id)}>
-              {status?.active ? `Active (${status.daysLeft}d left) · Extend €${plan.price}` : `Join · €${plan.price}`}
+              {status?.active
+                ? `Active (${status.daysLeft}d left) · Extend ${money(plan.price, { compact: true })}`
+                : `Join · ${money(plan.price, { compact: true })}`}
             </button>
           </div>
         {/each}

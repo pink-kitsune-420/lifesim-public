@@ -251,7 +251,7 @@ export function registerCoreEquipment(api: ModApi): void {
       const soldPrint = ctx.rng.chance(0.3 + Math.max(0, creativity - 50) * 0.003);
       if (soldPrint) {
         pay(ctx.game, ctx.actor.id, 14, { with: 'Print buyer', category: 'income', note: 'Sold street print' });
-        ctx.game.narrate('Great light today—one of your shots catches a local collector’s eye online for €14.00.', 'good');
+        ctx.game.narrate(`Great light today—one of your shots catches a local collector’s eye online for ${money(14)}.`, 'good');
       } else {
         ctx.game.narrate('You shoot half a roll catching shadows, shopfronts, and passers-by. Your head feels clearer.', 'good');
       }

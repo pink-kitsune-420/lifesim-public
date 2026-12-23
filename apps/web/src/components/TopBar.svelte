@@ -109,7 +109,14 @@
 <svelte:document onpointerdown={onDocPointerDown} />
 <svelte:window onkeydowncapture={onWindowKey} />
 
-<header class="top" bind:this={headerEl} style:--sky-top={v.sky.top} style:--sky-horizon={v.sky.horizon} style:--sky-ink={v.sky.ink}>
+<header
+  class="top"
+  class:recording={observer.enabled}
+  bind:this={headerEl}
+  style:--sky-top={v.sky.top}
+  style:--sky-horizon={v.sky.horizon}
+  style:--sky-ink={v.sky.ink}
+>
   <div class="when">
     <div class="popover-anchor">
       <button
@@ -866,6 +873,31 @@
     .view-mode-item,
     .pop-select {
       min-height: var(--touch-min);
+    }
+  }
+
+  @media (max-width: 480px) {
+    .top.recording {
+      gap: 0.16rem;
+      padding-inline: 0.25rem;
+    }
+    .top.recording .clock-badge,
+    .top.recording .caret {
+      display: none;
+    }
+    .top.recording .clock-trigger {
+      padding-inline: 0.36rem;
+    }
+    .top.recording .clock {
+      font-size: 0.9rem;
+    }
+    .top.recording .status-control,
+    .top.recording .view-trigger {
+      padding-inline: 0.36rem;
+      font-size: 0.72rem;
+    }
+    .top.recording .end {
+      gap: 0.14rem;
     }
   }
 

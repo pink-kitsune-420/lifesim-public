@@ -3,7 +3,7 @@
 // 100% deterministic, event-sourced, replay-safe, and setting-free.
 // Any mod can register new exercises via `registerExercise(api, def)`.
 
-import { weekdayOf, type Game, type Id, type Json, type ModApi } from '@lifesim/engine';
+import { money, weekdayOf, type Game, type Id, type Json, type ModApi } from '@lifesim/engine';
 import {
   applyBodyZoneTraining,
   bodyConditioningOf,
@@ -2516,7 +2516,7 @@ export function registerExerciseSystem(api: ModApi): void {
         .map((c) => ({
           key: c.id,
           label: `Join ${c.label}`,
-          note: `${c.minutes}m · ${c.fee === 0 ? 'Free (Member)' : `€${c.fee}`} · +35% XP`,
+          note: `${c.minutes}m · ${c.fee === 0 ? 'Free (Member)' : money(c.fee, { compact: true })} · +35% XP`,
         })),
     available: (ctx) => (ctx.game.stat(ctx.actor.id, 'need.energy') >= 14 ? true : 'Too tired for a group class right now.'),
     minutes: 1,

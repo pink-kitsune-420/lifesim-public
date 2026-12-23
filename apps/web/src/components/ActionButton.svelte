@@ -27,6 +27,7 @@
   // Some ordinary action labels already include their exact price. Display it beside the duration.
   const price = $derived(/ \(((?:€|\$|£|¥|₡)[\d,.]+|[\d,.]+\s*gp)\)$/.exec(label));
   const metadata = $derived([price?.[1], detail].filter(Boolean).join(' · '));
+  const disabledReason = $derived(disabled ? note || title || '' : '');
 </script>
 
 <button
@@ -48,7 +49,7 @@
     </span>{/if}
   <span class="words">
     <strong>{price ? label.slice(0, price.index) : label}</strong>
-    {#if note}<small>{note}</small>{/if}
+    {#if disabledReason}<small class="disabled-reason">{disabledReason}</small>{:else if note}<small>{note}</small>{/if}
     {#if metadata}<small>{metadata}</small>{/if}
   </span>
 </button>
@@ -131,7 +132,11 @@
     overflow: hidden;
     text-overflow: ellipsis;
   }
-  :global(.dock) .words small:not(:last-child) {
+  .disabled-reason {
+    color: var(--muted);
+    white-space: normal;
+  }
+  :global(.dock) .words small:not(:last-child):not(.disabled-reason) {
     display: none;
   }
   @media (max-width: 440px) {

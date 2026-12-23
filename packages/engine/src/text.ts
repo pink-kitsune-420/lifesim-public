@@ -55,20 +55,36 @@ export function resolveCurrency(content?: Pick<Content, 'customRegistry'>, overr
   return registered[0] ?? DEFAULT_CURRENCY;
 }
 
+export interface MoneyFormatOptions {
+  /** Omit decimals when the scaled amount is a whole integer (e.g. `€20`, `$3`). */
+  compact?: boolean;
+  /** Add comma thousands separators to the integer part (e.g. `€1,000.00`, `¥160,000`). */
+  grouped?: boolean;
+}
+
 /** Format a canonical monetary amount according to a CurrencyDef (or the active runtime currency). */
-export function formatMoney(amount: number, currency: CurrencyDef = activeCurrencyDef): string {
+export function formatMoney(amount: number, currency: CurrencyDef = activeCurrencyDef, opts?: MoneyFormatOptions): string {
   const scale = currency.exchangeScale ?? 1;
-  const decimals = currency.decimals ?? 2;
+  const baseDecimals = currency.decimals ?? 2;
   const scaled = amount * scale;
   const sign = scaled < 0 ? '−' : '';
   const abs = Math.abs(scaled);
-  const fixed = decimals > 0 ? abs.toFixed(decimals) : Math.round(abs).toString();
+  const decimals = opts?.compact && baseDecimals > 0 && Math.abs(abs - Math.round(abs)) < 1e-6 ? 0 : baseDecimals;
+  const rawFixed = decimals > 0 ? abs.toFixed(decimals) : Math.round(abs).toString();
+  const fixed = opts?.grouped ? rawFixed.replace(/\B(?=(\d{3})+(?!\d))/g, ',') : rawFixed;
   const sep = currency.space ? ' ' : '';
   return currency.position === 'suffix' ? `${sign}${fixed}${sep}${currency.symbol}` : `${sign}${currency.symbol}${sep}${fixed}`;
 }
 
-export function money(amount: number): string {
-  return formatMoney(amount, activeCurrencyDef);
+export function money(amount: number, opts?: MoneyFormatOptions): string {
+  return formatMoney(amount, activeCurrencyDef, opts);
+}
+
+/** Strip a trailing parenthetical price like ` (€3)`, ` ($2.90)`, ` (¥500)`, or ` (12 gp)`. */
+export function stripCurrencySuffix(label: string): string {
+  const activeSym = activeCurrencyDef.symbol.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const re = new RegExp(` \\((?:(?:€|\\$|£|¥|₡|${activeSym})\\s?[\\d,.]+|[\\d,.]+\\s*(?:gp|cr|${activeSym}))\\)$`, 'i');
+  return label.replace(re, '');
 }
 
 /** How long a shown line counts as recent (minutes): written-line pickers avoid repeating it (T-1002). */

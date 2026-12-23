@@ -786,8 +786,8 @@
     transition: all 0.2s ease;
   }
   .step-dot.done {
-    background: #4ade80;
-    border-color: #4ade80;
+    background: var(--good);
+    border-color: var(--good);
   }
   .step-dot.active {
     width: 24px;
@@ -797,7 +797,7 @@
   .step-label {
     font-size: 0.78rem;
     font-weight: 700;
-    color: #cbd5e1;
+    color: var(--muted);
     margin-left: 0.25rem;
   }
   .ums-meta-pills {
@@ -810,18 +810,18 @@
     font-weight: 700;
     padding: 0.15rem 0.55rem;
     border-radius: 999px;
-    border: 1px solid rgba(255, 255, 255, 0.16);
-    background: rgba(255, 255, 255, 0.06);
-    color: #e2e8f0;
+    border: 1px solid var(--line);
+    background: var(--raised);
+    color: var(--paper);
   }
   .pill.streak {
-    border-color: #fbbf24;
-    color: #fde68a;
-    background: rgba(245, 158, 11, 0.18);
+    border-color: var(--warn);
+    color: var(--warn);
+    background: color-mix(in srgb, var(--warn) 16%, transparent);
   }
   .pill.npc {
     border-color: var(--ums-accent);
-    color: #fff;
+    color: var(--paper);
   }
   .ums-arena {
     position: relative;
@@ -906,19 +906,19 @@
     animation: popRise 0.55s ease forwards;
   }
   .ums-popup.great {
-    background: rgba(74, 222, 128, 0.25);
-    border: 1.5px solid #4ade80;
-    color: #dcfce7;
+    background: color-mix(in srgb, var(--good) 24%, var(--sunken));
+    border: 1.5px solid var(--good);
+    color: var(--good);
   }
   .ums-popup.good {
-    background: rgba(56, 189, 248, 0.25);
-    border: 1.5px solid #38bdf8;
-    color: #e0f2fe;
+    background: color-mix(in srgb, var(--info) 24%, var(--sunken));
+    border: 1.5px solid var(--info);
+    color: var(--info);
   }
   .ums-popup.miss {
-    background: rgba(248, 113, 113, 0.25);
-    border: 1.5px solid #f87171;
-    color: #fee2e2;
+    background: color-mix(in srgb, var(--bad) 24%, var(--sunken));
+    border: 1.5px solid var(--bad);
+    color: var(--bad);
   }
   @keyframes popRise {
     from {
@@ -997,8 +997,8 @@
     padding: 0.5rem 1.35rem;
     border-radius: 12px;
     border: 1.5px solid var(--ums-accent);
-    background: color-mix(in srgb, var(--ums-accent) 24%, #111827);
-    color: #fff;
+    background: color-mix(in srgb, var(--ums-accent) 24%, var(--sunken));
+    color: var(--paper);
     font-size: 0.96rem;
     font-weight: 800;
     cursor: pointer;
@@ -1007,7 +1007,7 @@
   }
   .ums-primary-btn.holding,
   .ums-primary-btn:hover {
-    background: color-mix(in srgb, var(--ums-accent) 36%, #111827);
+    background: color-mix(in srgb, var(--ums-accent) 36%, var(--sunken));
   }
   .ums-primary-btn small {
     opacity: 0.75;
@@ -1025,18 +1025,18 @@
     font-weight: 700;
     padding: 0.25rem 0.65rem;
     border-radius: 999px;
-    border: 1px solid rgba(255, 255, 255, 0.14);
-    background: rgba(255, 255, 255, 0.05);
-    color: #94a3b8;
+    border: 1px solid var(--line);
+    background: var(--sunken);
+    color: var(--muted);
   }
   .seq-step.next {
     border-color: var(--ums-accent);
-    color: #fff;
+    color: var(--paper);
     background: color-mix(in srgb, var(--ums-accent) 22%, transparent);
   }
   .seq-step.done {
-    border-color: #4ade80;
-    color: #86efac;
+    border-color: var(--good);
+    color: var(--good);
     text-decoration: line-through;
   }
   .seq-buttons,
@@ -1166,9 +1166,9 @@
     min-height: 2rem;
     padding: 0.24rem 0.72rem;
     border-radius: 999px;
-    border: 1px solid rgba(255, 255, 255, 0.18);
-    background: rgba(255, 255, 255, 0.06);
-    color: #cbd5e1;
+    border: 1px solid var(--line);
+    background: var(--raised);
+    color: var(--muted);
     font-size: 0.74rem;
     font-weight: 700;
     cursor: pointer;
@@ -1176,6 +1176,6 @@
   .ums-skip-btn:hover,
   .ums-always-btn:hover {
     border-color: var(--ums-accent);
-    color: #fff;
+    color: var(--paper);
   }
 </style>

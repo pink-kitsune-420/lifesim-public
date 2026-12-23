@@ -1133,6 +1133,9 @@
       }
     };
   });
+  export function setRendererKind(kind: '3d' | '2d' | 'drawing') {
+    rendererKind = kind;
+  }
   function selectCompareMode(id: CompareModeId) {
     if (id === 'sprite') {
       spritesInit = { angleSet: 'top-down-8', clip: 'walk', polishOpen: false };

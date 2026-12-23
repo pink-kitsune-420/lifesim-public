@@ -1528,7 +1528,7 @@ export const coreLife: ModDefinition = {
       id: 'core-life.workout',
       label: 'Work out',
       category: 'Fitness',
-      note: (ctx) => (hasActiveMembership(ctx.game, ctx.actor.id, 'gym') ? 'Free (Member)' : '€6 day pass'),
+      note: (ctx) => (hasActiveMembership(ctx.game, ctx.actor.id, 'gym') ? 'Free (Member)' : `${money(6, { compact: true })} day pass`),
       description: 'Builds fitness & strength discipline XP; free with a Gym or All-Access membership.',
       visible: (ctx) => ctx.place.tags.includes('gym'),
       available(ctx) {

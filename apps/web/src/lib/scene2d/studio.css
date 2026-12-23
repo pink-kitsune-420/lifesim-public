@@ -1,14 +1,14 @@
 main.scene {
-  --panel: #19212b;
-  --rim: #303a46;
-  --mint: #92e5ce;
-  --quiet: #a1b1c2;
-  --bed: #0f161f;
+  --panel: var(--raised);
+  --rim: var(--line);
+  --mint: var(--sodium);
+  --quiet: var(--muted);
+  --bed: var(--stage-bg);
   position: fixed;
   inset: 0;
   isolation: isolate;
   background: var(--bed);
-  color: #f2f2f5;
+  color: var(--paper);
   display: grid;
   grid-template:
     'header header header' 64px 'layers stage props' minmax(320px, 1fr) 'layers timeline props' clamp(163px, 24vh, 235px) / clamp(184px, 16vw, 245px)
@@ -34,9 +34,9 @@ main.scene {
   }
   & :is(select, input:not([type='range'], [type='checkbox'], [type='color'])) {
     background: var(--bed);
-    border: 1px solid #364451;
+    border: 1px solid var(--line);
     width: 100%;
-    color: #f2f5fa;
+    color: var(--paper);
   }
   & :is(button, summary) {
     display: inline-flex;
@@ -49,8 +49,8 @@ main.scene {
     white-space: nowrap;
   }
   & button:not(:disabled):hover {
-    border-color: #607281;
-    background: #293642;
+    border-color: var(--sodium);
+    background: var(--panel-elevated);
   }
   & button:disabled {
     opacity: 0.44;
@@ -72,7 +72,7 @@ main.scene {
     align-items: center;
     padding: 0 20px;
     gap: 18px;
-    background: #151d26;
+    background: var(--sunken);
     border-bottom: 1px solid var(--rim);
     z-index: 3;
   }
@@ -112,8 +112,8 @@ main.scene {
     width: min(280px, 32vw);
     border: 1px solid transparent;
     background: transparent;
-    color: #b9c5d1;
-    border-left-color: #364451;
+    color: var(--paper);
+    border-left-color: var(--line);
     border-radius: 0;
   }
   & .tools {
@@ -121,7 +121,7 @@ main.scene {
     gap: 3px;
   }
   & .tools button {
-    color: #c6d1de;
+    color: var(--paper);
   }
   & details {
     position: relative;
@@ -129,12 +129,12 @@ main.scene {
   }
   & summary,
   & .play {
-    background: var(--mint);
-    color: #102e2c;
+    background: var(--sodium);
+    color: var(--ink-on-accent);
     font-weight: 700;
   }
   & .play:not(:disabled):hover {
-    background: #cbfff1;
+    background: color-mix(in srgb, var(--sodium) 86%, var(--paper));
   }
   & summary::-webkit-details-marker {
     display: none;
@@ -146,10 +146,10 @@ main.scene {
     display: grid;
     gap: 4px;
     background: var(--panel);
-    border: 1px solid #435664;
+    border: 1px solid var(--line);
     padding: 10px;
     border-radius: 12px;
-    box-shadow: 0 9px 22px #0006;
+    box-shadow: var(--modal-shadow);
     min-width: 240px;
   }
   & .popup button {
@@ -176,14 +176,14 @@ main.scene {
       sans-serif;
     margin: 0 0 17px;
     letter-spacing: 0;
-    color: #f3f6f8;
+    color: var(--paper);
   }
   & h2 svg {
     color: var(--quiet);
   }
   & h2 span {
     margin-left: auto;
-    color: #95aaba;
+    color: var(--muted);
     font-size: 12px;
   }
   & .add,
@@ -195,22 +195,22 @@ main.scene {
   }
   & .add button,
   & .order button {
-    background: #242f3b;
+    background: var(--sunken);
     padding: 8px 4px;
-    border-color: #344150;
+    border-color: var(--line);
     font-size: 13px;
   }
   & .add .generate {
-    background: #30304a;
-    color: #d0c4ff;
-    border-color: #494367;
+    background: color-mix(in srgb, var(--violet) 18%, var(--sunken));
+    color: var(--violet);
+    border-color: color-mix(in srgb, var(--violet) 45%, var(--line));
   }
   & .motion {
     width: 100%;
     margin-top: 7px;
-    background: #30304a;
-    color: #d0c4ff;
-    border-color: #494367;
+    background: color-mix(in srgb, var(--violet) 18%, var(--sunken));
+    color: var(--violet);
+    border-color: color-mix(in srgb, var(--violet) 45%, var(--line));
     font-size: 13px;
   }
   & .stack {
@@ -226,8 +226,8 @@ main.scene {
     margin-bottom: 4px;
   }
   & .layer.chosen {
-    background: #233f40;
-    border-color: #35615c;
+    background: color-mix(in srgb, var(--sodium) 18%, var(--raised));
+    border-color: color-mix(in srgb, var(--sodium) 55%, var(--line));
   }
   & .layer button {
     color: var(--quiet);
@@ -390,8 +390,8 @@ main.scene {
     letter-spacing: 0.04em;
   }
   & .modes .active {
-    background: #2c4948;
-    color: var(--mint);
+    background: color-mix(in srgb, var(--sodium) 22%, var(--raised));
+    color: var(--sodium);
   }
   & .colors label {
     flex: 1;
@@ -444,7 +444,7 @@ main.scene {
     grid-area: timeline;
     overflow: auto;
     min-width: 0;
-    background: #161f29;
+    background: var(--sunken);
     border-top: 1px solid var(--rim);
     padding: 10px 18px 15px;
   }
@@ -464,34 +464,34 @@ main.scene {
     color: var(--quiet);
   }
   & .line.active > button {
-    color: var(--mint);
+    color: var(--sodium);
   }
   & .line.active .clip {
-    background: #2b5957;
-    border-color: #42716a;
+    background: color-mix(in srgb, var(--sodium) 26%, var(--sunken));
+    border-color: color-mix(in srgb, var(--sodium) 65%, var(--line));
   }
   & .ruler {
     position: sticky;
     top: -11px;
     z-index: 1;
-    background: #161f29;
+    background: var(--sunken);
     padding-bottom: 8px;
   }
   & .ruler span {
     font: 11px monospace;
     text-align: right;
-    color: #bbcbd9;
+    color: var(--muted);
   }
   & .clip {
     position: relative;
     height: 24px;
-    background: #273c50;
-    border: 1px solid #375167;
+    background: var(--raised);
+    border: 1px solid var(--line);
     border-radius: 5px;
   }
   & .clip.cam {
-    background: #393551;
-    border-color: #4a4961;
+    background: color-mix(in srgb, var(--violet) 22%, var(--raised));
+    border-color: color-mix(in srgb, var(--violet) 48%, var(--line));
   }
   & .clip .seek {
     width: 100%;
@@ -685,9 +685,9 @@ main.scene {
     line-height: 1.35;
   }
   & .editstyle {
-    border: 1px solid #406762;
-    color: var(--mint);
-    background: #203638;
+    border: 1px solid color-mix(in srgb, var(--sodium) 55%, var(--line));
+    color: var(--sodium);
+    background: var(--sodium-dim);
     width: 100%;
     margin-bottom: 13px;
   }
@@ -712,7 +712,7 @@ main.scene {
     top: 0;
     bottom: 0;
     width: 2px;
-    background: #92e5ce;
+    background: var(--sodium);
   }
   @media (max-width: 950px) {
     & .style-scope {
@@ -745,10 +745,10 @@ main.scene {
 
 main.scene .topline .zoom {
   font: 600 12px system-ui;
-  color: #a2ead7;
+  color: var(--sodium);
   padding: 4px 14px;
-  background: #203638;
-  border: 1px solid #3c6263;
+  background: var(--sodium-dim);
+  border: 1px solid color-mix(in srgb, var(--sodium) 55%, var(--line));
   border-radius: 6px;
 }
 main.scene .canvaswrap canvas.portrait {
@@ -776,7 +776,7 @@ main.scene .facing button {
   font-size: 12px;
 }
 main.scene .facing button[aria-pressed='true'] {
-  background: #244745;
-  color: #a9efdc;
-  border-color: #50877f;
+  background: var(--sodium-dim);
+  color: var(--sodium);
+  border-color: var(--sodium);
 }

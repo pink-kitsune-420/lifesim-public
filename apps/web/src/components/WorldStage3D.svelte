@@ -1799,7 +1799,7 @@
     display: grid;
     place-items: center;
     height: 100%;
-    color: #cbd5e1;
+    color: var(--muted);
     padding: 1rem;
   }
   .hud-top-bar {
@@ -1838,7 +1838,7 @@
     font-family: var(--story);
     font-size: 0.95rem;
     font-weight: 700;
-    color: #f8fafc;
+    color: var(--paper);
     background: rgba(15, 23, 42, 0.72);
     border: 1px solid rgba(255, 255, 255, 0.2);
     border-radius: 7px;

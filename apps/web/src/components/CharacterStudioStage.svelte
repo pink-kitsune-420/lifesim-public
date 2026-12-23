@@ -259,17 +259,17 @@
       height: 4.5rem;
     }
     .studio-stage.mobile-expanded {
-      max-height: 45dvh;
+      max-height: 49dvh;
       overflow-y: auto;
       overscroll-behavior: contain;
-      padding: 0.5rem 0.7rem;
+      padding: 0.45rem 0.65rem;
       gap: 0.35rem;
     }
     .studio-stage:not(.mobile-expanded) :global(.rig3d-viewport) {
       height: 4.5rem;
     }
     .studio-stage.mobile-expanded :global(.rig3d-viewport) {
-      height: 13.5rem;
+      height: 16.5rem;
     }
     .studio-stage.mobile-expanded .studio-canvas-frame {
       flex: none;

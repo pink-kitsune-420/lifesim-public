@@ -5,7 +5,7 @@
 //
 // Setting-free: it reads bonds and agenda changes, never place or person ids.
 
-import { MINUTES_PER_DAY, type Game, type Id, type Json, type ModApi } from '@lifesim/engine';
+import { MINUTES_PER_DAY, money, type Game, type Id, type Json, type ModApi } from '@lifesim/engine';
 import { MONEY, addStatsPaying } from '@lifesim/mod-core-life';
 import { startStory, storyQueue, type StoryChoice, type StoryCtx, type StoryletDef } from '@lifesim/mod-story';
 import { defsOf, type WantDef } from './agendas';
@@ -102,7 +102,7 @@ const only = (how: 'here' | 'news', ch: StoryChoice): StoryChoice => ({
   id: `${ch.id}.${how}`,
   available: (c) => c.vars.how === how && (ch.available?.(c) ?? true),
 });
-const canPay = (n: number) => (c: StoryCtx) => c.game.stat(c.actor.id, MONEY) >= n || `You can't spare €${n}.`;
+const canPay = (n: number) => (c: StoryCtx) => c.game.stat(c.actor.id, MONEY) >= n || `You can't spare ${money(n, { compact: true })}.`;
 
 /** What a picture of each shows (T-1605): things and a setting, no people. */
 const PICTURES: Record<LifeKind, string> = {
@@ -253,7 +253,7 @@ export const LIFE_STORIES: StoryletDef[] = [
     [
       {
         id: 'drink',
-        label: (c) => `Buy ${c.vars.first} a drink to celebrate (€8)`,
+        label: (c) => `Buy ${c.vars.first} a drink to celebrate (${money(8, { compact: true })})`,
         minutes: 60,
         available: canPay(8),
         choose(c) {
@@ -318,7 +318,7 @@ export const LIFE_STORIES: StoryletDef[] = [
     [
       {
         id: 'coffee',
-        label: 'Commiserate over a coffee (€3)',
+        label: () => `Commiserate over a coffee (${money(3, { compact: true })})`,
         minutes: 60,
         available: canPay(3),
         choose(c) {

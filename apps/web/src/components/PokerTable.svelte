@@ -852,8 +852,8 @@
     bottom: -0.45rem;
     left: 50%;
     transform: translateX(-50%);
-    background: #f4bf65;
-    color: #1c2029;
+    background: var(--sodium);
+    color: var(--ink-on-accent);
     font-size: 0.62rem;
     font-weight: 800;
     padding: 0.08rem 0.35rem;
@@ -898,16 +898,16 @@
   }
   button.primary {
     background: var(--sodium);
-    color: #1c2029;
+    color: var(--ink-on-accent);
     border-color: var(--sodium);
     font-weight: 700;
   }
   button.fold {
     margin-inline-start: auto;
-    color: #f3b5b0;
+    color: var(--bad);
   }
   button.fold:hover:enabled {
-    border-color: #e07c74;
+    border-color: var(--bad);
   }
   .disabled-reason,
   .cash-note {
@@ -1136,7 +1136,7 @@
   }
   .send-btn {
     background: var(--sodium) !important;
-    color: #1c2029 !important;
+    color: var(--ink-on-accent) !important;
     border-color: var(--sodium) !important;
     font-weight: 700;
   }
@@ -1148,7 +1148,7 @@
   .chat-error {
     margin: 0;
     font-size: var(--t-xs);
-    color: #f3a4a0;
+    color: var(--bad);
   }
   .log-copy {
     margin: 0.45rem 0 0;

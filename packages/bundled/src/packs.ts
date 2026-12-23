@@ -9,6 +9,7 @@ import {
   type LoreEntry,
   fill,
   hm,
+  money,
   type Character,
   type Game,
   type Hours,
@@ -543,7 +544,7 @@ function modOf(pack: Pack): ModDefinition {
       for (const action of pack.actions) {
         const shared = action.shared;
         if (shared) {
-          const price = shared.price ? '€' + shared.price : 'Free';
+          const price = shared.price ? money(shared.price, { compact: true }) : 'Free';
           registerSharedActivity(api, action.id, () => ({ label: action.label, menuCategory: action.category, price, icon: shared.icon }), {
             label: action.label,
             minutes: action.minutes,

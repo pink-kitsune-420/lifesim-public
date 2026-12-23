@@ -5,7 +5,7 @@
 // - Toggleable via `StoryDirectorConfig.calendarEventsEnabled`
 // 100% deterministic, event-sourced, replay-safe, and setting-free.
 
-import { dayOf, type Game, type Id, type Json, type ModApi } from '@lifesim/engine';
+import { dayOf, money, type Game, type Id, type Json, type ModApi } from '@lifesim/engine';
 import { pay } from './ledger';
 import { mindStateOf } from './mind-body-identity';
 
@@ -210,7 +210,7 @@ export function attendCalendarEvent(game: Game, eventId: Id): { ok: boolean; mes
   }
   const cost = ev.entryCost ?? 0;
   if (cost > 0 && game.stat(game.player.id, 'money') < cost) {
-    return { ok: false, message: `Need €${cost} for ${ev.title}.` };
+    return { ok: false, message: `Need ${money(cost, { compact: true })} for ${ev.title}.` };
   }
   if (cost > 0) {
     pay(game, game.player.id, -cost, { with: ev.title, category: 'fun', note: 'Local event' });

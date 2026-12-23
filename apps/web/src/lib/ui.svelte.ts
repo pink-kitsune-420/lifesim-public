@@ -31,6 +31,7 @@ export function hubForSection(section: string): HubKind {
     section === 'display' ||
     section === 'ai' ||
     section === 'director' ||
+    section === 'studio' ||
     section === 'pictures' ||
     section === 'debug' ||
     section === 'menu'

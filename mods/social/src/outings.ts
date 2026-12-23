@@ -4,7 +4,7 @@
 // they're low; teasing makes a good evening great and a so-so one bad; advice lands only with someone who trusts you).
 
 import { boardTiming, startCheckers } from '@lifesim/mod-activities';
-import { romanceAllowed, type Game, type Id } from '@lifesim/engine';
+import { money, romanceAllowed, type Game, type Id } from '@lifesim/engine';
 import { learnResidentName, rematchGreeting, rememberEncounter, impression, MONEY, voiceOf, addStatsPaying } from '@lifesim/mod-core-life';
 import type { StoryChoice, StoryCtx, StoryletDef } from '@lifesim/mod-story';
 import { attachedTo } from './drift';
@@ -198,7 +198,12 @@ export const DATE_STORY: StoryletDef = {
 // A short café visit can happen before a friendship grows into a longer outing.
 const coffeeBreak = { key: 'coffee', title: 'Share a coffee', minutes: 5, cost: 3, icon: '☕' };
 const checkerBreak = { key: 'game', title: 'Play checkers', minutes: 5, cost: 0, icon: '▦' };
-export const cafeActivities = [coffeeBreak, checkerBreak].map((a) => ({ ...a, label: a.cost ? a.title + ' · €' + a.cost : a.title }));
+export const cafeActivities = [coffeeBreak, checkerBreak].map((a) => ({
+  ...a,
+  get label() {
+    return a.cost ? `${a.title} · ${money(a.cost, { compact: true })}` : a.title;
+  },
+}));
 
 function bookBreak(c: StoryCtx) {
   if (c.game.rel(me(c), npc(c)).flags.checkersRematch) c.game.setRelFlag(me(c), npc(c), 'checkersRematch', null);
@@ -229,7 +234,7 @@ export const cafeBoardChoice = {
   label: 'Play the board · free',
   minutes: boardTiming.checkers.setupMinutes,
   timeNote: boardTiming.checkers.timeNote,
-  available: (c) => c.game.content.actions.has('activities.checkers') && together(c),
+  available: (c) => (c.game.content.actions.has('activities.checkers') ? together(c) : 'Checkers board is not available in this world.'),
   start: bookBreak,
   choose: (c) => {
     startCheckers(c.game, npc(c));
@@ -261,10 +266,11 @@ export const CAFE_BREAK: StoryletDef = {
       choices: [
         {
           id: coffeeBreak.key,
-          label: coffeeBreak.title + ' · €' + coffeeBreak.cost,
+          label: () => `${coffeeBreak.title} · ${money(coffeeBreak.cost, { compact: true })}`,
           minutes: coffeeBreak.minutes,
           start: bookBreak,
-          available: (c) => (c.game.stat(me(c), MONEY) < coffeeBreak.cost ? `You can't spare €${coffeeBreak.cost}.` : together(c)),
+          available: (c) =>
+            c.game.stat(me(c), MONEY) < coffeeBreak.cost ? `You can't spare ${money(coffeeBreak.cost, { compact: true })}.` : together(c),
           choose: (c) => {
             addStatsPaying(
               c.game,
@@ -305,9 +311,9 @@ export const HANG_OUT_STORY: StoryletDef = {
       choices: [
         {
           id: 'coffee',
-          label: 'Get a coffee together (€3)',
+          label: () => `Get a coffee together (${money(3, { compact: true })})`,
           minutes: OUTING_MINUTES['hang-out'],
-          available: (c) => (c.game.stat(me(c), MONEY) < 3 ? "You can't spare €3." : together(c)),
+          available: (c) => (c.game.stat(me(c), MONEY) < 3 ? `You can't spare ${money(3, { compact: true })}.` : together(c)),
           choose: (c) => {
             addStatsPaying(
               c.game,

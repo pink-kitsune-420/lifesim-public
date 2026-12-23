@@ -11,7 +11,6 @@
   } from '@lifesim/bundled';
   import { session } from '../lib/session.svelte';
   import { ui } from '../lib/ui.svelte';
-  import WorldForgePanel from './WorldForgePanel.svelte';
 
   let customCash = $state(1000);
   let cheatNotice = $state('');
@@ -174,8 +173,15 @@
   </section>
 
   <section class="panel" aria-label="Live World Forge">
-    <h3>Live World Forge</h3>
-    <WorldForgePanel />
+    <div class="panel-head">
+      <h3>World &amp; Content Studio</h3>
+      <small>Expand your live save or author portable JSON packs in one unified studio.</small>
+    </div>
+    <div class="btn-row">
+      <button type="button" class="primary" onclick={(e) => ui.openPause('studio', e.currentTarget)}>
+        Open World &amp; Content Studio (Live Save) ›
+      </button>
+    </div>
   </section>
 
   <section class="panel" aria-label="Manual Website Builder">

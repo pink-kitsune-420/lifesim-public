@@ -2,7 +2,7 @@
 // Any modern, historical, fantasy, or sci-fi setting can register devices (phones, ledgers, commlinks,
 // laptops) with capability tags; the Phone / Device hub adapts automatically to what the character owns.
 
-import type { EquipmentDef, Game, Id, ModApi, WorldRulesDef } from '@lifesim/engine';
+import { money, type EquipmentDef, type Game, type Id, type ModApi, type WorldRulesDef } from '@lifesim/engine';
 import { containerItemCount, homeContainerId } from './carry';
 import { registerEquipment } from './index';
 
@@ -317,9 +317,9 @@ export function pocketDeviceReport(game: Game, who: Id): PocketDeviceReport {
       .filter(([, caps]) => caps.includes(cap))
       .map(([id]) => {
         const def = game.content.items.get(id);
-        return def ? `${def.label} (€${def.price})` : id;
+        return def ? (def.price !== undefined ? `${def.label} (${money(def.price, { compact: true })})` : def.label) : id;
       });
-    const deviceNames = providers.slice(0, 1).map((d) => `${d.label} (€${d.price})`);
+    const deviceNames = providers.slice(0, 1).map((d) => `${d.label} (${money(d.price, { compact: true })})`);
     const options = [...deviceNames, ...auxProviders];
     if (!options.length) return `${DEVICE_CAPABILITY_LABELS[cap]} is not supported by your current gear in this setting.`;
     const shopLabel = eraBucket === 'sci-fi' ? 'a tech or cyber shop' : eraBucket === 'low-tech' ? 'a stationer or outfitter' : 'a gear or tech shop';

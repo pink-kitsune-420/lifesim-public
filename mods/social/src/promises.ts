@@ -10,6 +10,7 @@ import {
   fmtClock,
   minuteOfDay,
   MINUTES_PER_DAY,
+  money,
   WEEKDAYS,
   type ActionCtx,
   type Character,
@@ -106,7 +107,7 @@ export function describePledge(game: Game, p: Pledge, they = 'they', you = 'you'
     case 'meet':
       return `meet ${you} at ${placeName(game, p.place)} ${onDay(p.at!)}`;
     case 'repay':
-      return `pay ${you} back the €${p.amount} ${they} borrowed, by ${WEEKDAYS[dayOf(p.due) % 7]}`;
+      return `pay ${you} back the ${money(p.amount ?? LOAN, { compact: true })} ${they} borrowed, by ${WEEKDAYS[dayOf(p.due) % 7]}`;
     case 'help':
       return `help ${you} out with something, by ${WEEKDAYS[dayOf(p.due) % 7]}`;
   }
@@ -139,7 +140,10 @@ export function makePledge(game: Game, p: Omit<Pledge, 'id' | 'made' | 'status'>
 
 const KEPT: Record<PledgeKind, (who: string, v: Record<string, string>, place: string) => [mine: string, theirs: string]> = {
   meet: (who, v, place) => [`${who} came to meet me at ${place}, as ${v.they} promised.`, `Met NPC at ${place}, as I promised.`],
-  repay: (who, v) => [`${who} paid back the €${LOAN} I lent ${v.them}.`, `Paid NPC back the €${LOAN} I borrowed.`],
+  repay: (who, v) => [
+    `${who} paid back the ${money(LOAN, { compact: true })} I lent ${v.them}.`,
+    `Paid NPC back the ${money(LOAN, { compact: true })} I borrowed.`,
+  ],
   help: (who) => [`${who} helped me out, as promised.`, `Helped NPC out, as I promised.`],
 };
 const BROKEN: Record<PledgeKind, (who: string, v: Record<string, string>, place: string, p: Pledge) => [mine: string, theirs: string]> = {
@@ -148,8 +152,8 @@ const BROKEN: Record<PledgeKind, (who: string, v: Record<string, string>, place:
     `I promised to meet NPC at ${place} ${onDay(p.at!)} and didn't go.`,
   ],
   repay: (who, _v, _place, p) => [
-    `${who} borrowed €${p.amount} from me and didn't pay it back by ${WEEKDAYS[dayOf(p.due) % 7]}.`,
-    `I borrowed €${p.amount} from NPC and didn't pay it back in time.`,
+    `${who} borrowed ${money(p.amount ?? LOAN, { compact: true })} from me and didn't pay it back by ${WEEKDAYS[dayOf(p.due) % 7]}.`,
+    `I borrowed ${money(p.amount ?? LOAN, { compact: true })} from NPC and didn't pay it back in time.`,
   ],
   help: (who) => [`${who} offered to help me out and never did.`, `I offered to help NPC out and never did.`],
 };
@@ -348,7 +352,7 @@ export function registerPromises(api: ModApi): void {
 
   api.action({
     id: 'social.borrow',
-    label: (ctx) => `Ask ${name(ctx)} to lend you €${LOAN}`,
+    label: (ctx) => `Ask ${name(ctx)} to lend you ${money(LOAN, { compact: true })}`,
     category: 'Social',
     target: 'character',
     visible: (ctx) => familiar(ctx) && !openBetween(ctx.game, ctx.actor.id, ctx.target!.id, 'repay'),
@@ -367,7 +371,7 @@ export function registerPromises(api: ModApi): void {
       const g = ctx.game;
       const a = ctx.actor.id;
       const t = ctx.target!;
-      const v = { ...g.vars(t.id), name: name(ctx), amount: String(LOAN) };
+      const v = { ...g.vars(t.id), name: name(ctx), amount: money(LOAN, { compact: true }) };
       g.setRelFlag(t.id, a, 'loanAsked', g.world.time);
       if (!agrees(ctx, (g.axis(t.id, a, AXES.trust) - 20) / 200)) {
         g.relate(t.id, a, { [AXES.tension]: 2 });
@@ -378,23 +382,31 @@ export function registerPromises(api: ModApi): void {
       const due = g.world.time + 7 * MINUTES_PER_DAY;
       makePledge(g, { kind: 'repay', by: a, to: t.id, amount: LOAN, due });
       g.narrate(g.text('social.borrow.yes', v), 'good');
-      g.remember(t.id, [a], `Lent ${ctx.actor.name} €${LOAN}; ${g.vars(a).they} promised to pay it back by ${WEEKDAYS[dayOf(due) % 7]}.`, {
+      g.remember(
+        t.id,
+        [a],
+        `Lent ${ctx.actor.name} ${money(LOAN, { compact: true })}; ${g.vars(a).they} promised to pay it back by ${WEEKDAYS[dayOf(due) % 7]}.`,
+        {
+          kind: 'plan',
+          salience: 4,
+        },
+      );
+      g.remember(a, [t.id], `Borrowed ${money(LOAN, { compact: true })} from ${t.name}; promised to pay it back within a week.`, {
         kind: 'plan',
         salience: 4,
       });
-      g.remember(a, [t.id], `Borrowed €${LOAN} from ${t.name}; promised to pay it back within a week.`, { kind: 'plan', salience: 4 });
     },
   });
 
   api.action({
     id: 'social.repay',
-    label: (ctx) => `Pay ${name(ctx)} back €${openBetween(ctx.game, ctx.actor.id, ctx.target!.id, 'repay')?.amount ?? LOAN}`,
+    label: (ctx) => `Pay ${name(ctx)} back ${money(openBetween(ctx.game, ctx.actor.id, ctx.target!.id, 'repay')?.amount ?? LOAN, { compact: true })}`,
     category: 'Social',
     target: 'character',
     visible: (ctx) => npcTarget(ctx) && !!openBetween(ctx.game, ctx.actor.id, ctx.target!.id, 'repay'),
     available(ctx) {
       const p = openBetween(ctx.game, ctx.actor.id, ctx.target!.id, 'repay')!;
-      return ctx.game.stat(ctx.actor.id, MONEY) >= p.amount! ? true : `You need €${p.amount}.`;
+      return ctx.game.stat(ctx.actor.id, MONEY) >= p.amount! ? true : `You need ${money(p.amount!, { compact: true })}.`;
     },
     minutes: 2,
     perform(ctx) {
@@ -404,7 +416,7 @@ export function registerPromises(api: ModApi): void {
       const p = openBetween(g, ctx.actor.id, ctx.target!.id, 'repay')!;
       pay(g, ctx.actor.id, -p.amount!, { with: ctx.target!.name, category: 'gifts and favours', note: 'Paid back' });
       settle(g, p, 'kept');
-      g.narrate(g.text('social.repay', { ...g.vars(ctx.target!.id), name: name(ctx), amount: String(p.amount) }), 'good');
+      g.narrate(g.text('social.repay', { ...g.vars(ctx.target!.id), name: name(ctx), amount: money(p.amount!, { compact: true }) }), 'good');
     },
   });
 
@@ -504,11 +516,11 @@ export function registerPromises(api: ModApi): void {
     "You let {name} down: no help, as you'd offered.",
   ]);
   api.text('social.borrow.yes', [
-    '{Name} hands you €{amount}. "Pay me back next week, okay?"',
-    '"Fine. €{amount}. Next week."',
-    '{Name} counts out €{amount}. "Don\'t make me ask for it."',
-    '"Okay, €{amount}. Just this once."',
-    '{Name} hands it over: €{amount}. "Next week?"',
+    '{Name} hands you {amount}. "Pay me back next week, okay?"',
+    '"Fine. {amount}. Next week."',
+    '{Name} counts out {amount}. "Don\'t make me ask for it."',
+    '"Okay, {amount}. Just this once."',
+    '{Name} hands it over: {amount}. "Next week?"',
   ]);
   api.text('social.borrow.no', [
     '"Sorry, I\'m a bit short myself."',
@@ -518,11 +530,11 @@ export function registerPromises(api: ModApi): void {
     '"I don\'t lend. Nothing personal."',
   ]);
   api.text('social.repay', [
-    'You hand {name} €{amount}. "Thanks. I appreciate it."',
-    '{Name} pockets the €{amount}. "We\'re square."',
-    '"Oh, thank you. I\'d nearly forgotten." {Name} takes the €{amount}.',
-    'You pay {name} the €{amount}. {Name} looks relieved.',
-    '€{amount}, back where it belongs. "Thanks," {name} says.',
+    'You hand {name} {amount}. "Thanks. I appreciate it."',
+    '{Name} pockets the {amount}. "We\'re square."',
+    '"Oh, thank you. I\'d nearly forgotten." {Name} takes the {amount}.',
+    'You pay {name} the {amount}. {Name} looks relieved.',
+    '{amount}, back where it belongs. "Thanks," {name} says.',
   ]);
   api.text('social.offer-help.yes', [
     '"Really? That would be great, actually."',

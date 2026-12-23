@@ -1,7 +1,7 @@
 <script lang="ts">
   import ExtensionInstall from './ExtensionInstall.svelte';
   import PackEditor from './PackEditor.svelte';
-  import PackStudio from './PackStudio.svelte';
+  import WorldContentStudio from './WorldContentStudio.svelte';
   import { session } from '../lib/session.svelte';
 
   const loaded = $derived(new Set(session.preview.content.mods.map((m) => m.id)));
@@ -26,7 +26,7 @@
   </p>
   <div class="import">
     <button type="button" class="link" onclick={() => packInput?.click()}>Import a mod pack (.json or .zip)</button>
-    <button type="button" class="link studio-btn" onclick={() => (showStudio = true)}>Open Pack &amp; Item Studio</button>
+    <button type="button" class="link studio-btn" onclick={() => (showStudio = true)}>Open World &amp; Content Studio</button>
     <input
       bind:this={packInput}
       class="visually-hidden"
@@ -85,7 +85,7 @@
   </ul>
 </div>
 {#if showStudio}
-  <PackStudio onClose={() => (showStudio = false)} />
+  <WorldContentStudio initialTab="packs" onClose={() => (showStudio = false)} />
 {/if}
 
 <style>

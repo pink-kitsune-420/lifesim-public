@@ -310,7 +310,7 @@
   }
   .ta-fill {
     height: 100%;
-    background: #38bdf8;
+    background: var(--sodium);
     transition: width 0.2s linear;
   }
   .ta-cancel {

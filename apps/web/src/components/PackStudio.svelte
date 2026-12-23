@@ -10,9 +10,11 @@
     websiteBannerSvg,
     type StudioKind,
   } from '@lifesim/bundled';
+  import { cycleDialogTab } from '../lib/dialog-tab';
+  import { money } from '@lifesim/engine';
   import { session } from '../lib/session.svelte';
 
-  let { onClose }: { onClose: () => void } = $props();
+  let { onClose, embedded = false }: { onClose: () => void; embedded?: boolean } = $props();
 
   type PackSection =
     'garments' | 'equipment' | 'furniture' | 'vehicles' | 'attributes' | 'traits' | 'conditions' | 'currencies' | 'securities' | 'websites';
@@ -324,294 +326,322 @@
   }
 </script>
 
-<div class="studio-backdrop" role="presentation" onclick={(e) => e.target === e.currentTarget && onClose()}>
-  <div class="studio-modal" role="dialog" aria-modal="true" aria-label="Pack & Item Studio">
-    <header class="head">
-      <div>
-        <h2>Pack &amp; Item Studio</h2>
-        <p class="sub">
-          Build modular clothes, gear, furniture, vehicles, attributes, traits &amp; character states as portable JSON packs—manually or with AI.
-        </p>
-      </div>
-      <button type="button" class="ghost" onclick={onClose}>Close</button>
-    </header>
+{#snippet packStudioBody()}
+  <form class="world-arch" onsubmit={architectWorld}>
+    <span class="arch-tag">World Architect</span>
+    <input
+      type="text"
+      aria-label="World concept prompt"
+      bind:value={worldPrompt}
+      placeholder="Generate a complete playable world (e.g. Rainy cyberpunk port with credits, or Sunlit Mediterranean harbor)…"
+      maxlength="220"
+    />
+    <button type="submit" class="primary" disabled={worldDrafting || !worldPrompt.trim()}>
+      {worldDrafting ? 'Architecting…' : hasAI ? 'Generate World with AI' : 'Generate World'}
+    </button>
+  </form>
 
-    <form class="world-arch" onsubmit={architectWorld}>
-      <span class="arch-tag">World Architect</span>
-      <input
-        type="text"
-        aria-label="World concept prompt"
-        bind:value={worldPrompt}
-        placeholder="Generate a complete playable world (e.g. Rainy cyberpunk port with credits, or Sunlit Mediterranean harbor)…"
-        maxlength="220"
-      />
-      <button type="submit" class="primary" disabled={worldDrafting || !worldPrompt.trim()}>
-        {worldDrafting ? 'Architecting…' : hasAI ? 'Generate World with AI' : 'Generate World'}
-      </button>
-    </form>
-
-    <div class="meta-bar">
-      <label>
-        <span>Pack ID</span>
-        <input type="text" bind:value={pack.id} oninput={() => (jsonDirty = false)} />
-      </label>
-      <label>
-        <span>Pack Name</span>
-        <input type="text" bind:value={pack.name} oninput={() => (jsonDirty = false)} />
-      </label>
-    </div>
-
-    <form class="ai-bar" onsubmit={draftWithAI}>
-      <select aria-label="Draft item type" bind:value={aiKind}>
-        <option value="garment">Garment</option>
-        <option value="equipment">Equipment</option>
-        <option value="furniture">Furniture</option>
-        <option value="vehicle">Vehicle</option>
-        <option value="attribute">Core Attribute</option>
-        <option value="trait">Trait / Habit</option>
-        <option value="condition">Character State</option>
-        <option value="currency">Currency</option>
-        <option value="security">Stock / ETF</option>
-        <option value="website">Website</option>
-      </select>
-      <input
-        type="text"
-        bind:value={aiPrompt}
-        placeholder="Describe an item (e.g. Waterproof olive parka for €80, or Retro espresso grinder for €65)…"
-        maxlength="200"
-      />
-      <button type="submit" class="primary" disabled={drafting || !aiPrompt.trim()}>
-        {drafting ? 'Drafting…' : hasAI ? 'Draft with AI' : 'Draft item'}
-      </button>
-    </form>
-
-    {#if notice}<p class="notice" role="status">{notice}</p>{/if}
-
-    <nav class="tabs" aria-label="Pack sections">
-      <button type="button" class:on={tab === 'garments'} onclick={() => syncSlotDefault('garments')}>Clothes ({pack.garments.length})</button>
-      <button type="button" class:on={tab === 'equipment'} onclick={() => syncSlotDefault('equipment')}>Gear ({pack.equipment.length})</button>
-      <button type="button" class:on={tab === 'furniture'} onclick={() => syncSlotDefault('furniture')}>Furniture ({pack.furniture.length})</button>
-      <button type="button" class:on={tab === 'vehicles'} onclick={() => syncSlotDefault('vehicles')}>Vehicles ({pack.vehicles.length})</button>
-      <button type="button" class:on={tab === 'attributes'} onclick={() => syncSlotDefault('attributes')}>
-        Attributes ({pack.attributes.length})
-      </button>
-      <button type="button" class:on={tab === 'traits'} onclick={() => syncSlotDefault('traits')}>Traits ({pack.traits.length})</button>
-      <button type="button" class:on={tab === 'conditions'} onclick={() => syncSlotDefault('conditions')}>States ({pack.conditions.length})</button>
-      <button type="button" class:on={tab === 'currencies'} onclick={() => syncSlotDefault('currencies')}>
-        Currencies ({pack.currencies.length})
-      </button>
-      <button type="button" class:on={tab === 'securities'} onclick={() => syncSlotDefault('securities')}>Stocks ({pack.securities.length})</button>
-      <button type="button" class:on={tab === 'websites'} onclick={() => syncSlotDefault('websites')}>Websites ({pack.websites.length})</button>
-      <button type="button" class:on={tab === 'json'} onclick={() => syncSlotDefault('json')}>Raw JSON</button>
-    </nav>
-
-    <div class="body scroll">
-      {#if tab === 'json'}
-        <textarea
-          rows="14"
-          spellcheck="false"
-          value={jsonText}
-          oninput={(e) => {
-            rawJson = e.currentTarget.value;
-            jsonDirty = true;
-          }}></textarea>
-      {:else}
-        <form class="add-form" onsubmit={addManualEntry}>
-          <label>
-            <span>Label</span>
-            <input
-              type="text"
-              bind:value={itemLabel}
-              placeholder={tab === 'attributes'
-                ? 'e.g. Arcana or Street Cred'
-                : tab === 'traits'
-                  ? 'e.g. Night Owl or Sharp-Eyed'
-                  : tab === 'conditions'
-                    ? 'e.g. Starstruck or Overworked'
-                    : 'e.g. Waxed Canvas Jacket'}
-              required
-            />
-          </label>
-          {#if tab === 'garments' || tab === 'equipment' || tab === 'furniture' || tab === 'vehicles'}
-            <label>
-              <span>{tab === 'vehicles' ? 'Dealer type' : 'Slot'}</span>
-              {#if tab === 'garments'}
-                <select bind:value={itemSlot}>
-                  <option value="top">Top</option>
-                  <option value="bottom">Bottom</option>
-                  <option value="outerwear">Outerwear</option>
-                  <option value="footwear">Footwear</option>
-                  <option value="accessory">Accessory</option>
-                </select>
-              {:else if tab === 'equipment'}
-                <select bind:value={itemSlot}>
-                  <option value="tech">Tech</option>
-                  <option value="hobby">Hobby</option>
-                  <option value="appliance">Appliance</option>
-                  <option value="carry">Carry</option>
-                  <option value="bag">Bag</option>
-                </select>
-              {:else if tab === 'furniture'}
-                <select bind:value={itemSlot}>
-                  <option value="bed">Bed</option>
-                  <option value="seat">Seating</option>
-                  <option value="desk">Desk</option>
-                  <option value="kitchen">Kitchen</option>
-                  <option value="lighting">Lighting</option>
-                  <option value="storage">Storage</option>
-                  <option value="decor">Decor</option>
-                </select>
-              {:else}
-                <select bind:value={itemSlot}>
-                  <option value="bikes">Bike / Scooter shop</option>
-                  <option value="cars">Car dealer</option>
-                </select>
-              {/if}
-            </label>
-            <label>
-              <span>Price</span>
-              <input type="number" min="0" max="100000" bind:value={itemPrice} />
-            </label>
-          {:else if tab === 'traits'}
-            <label>
-              <span>Kind</span>
-              <select bind:value={traitKind}>
-                <option value="personality">Personality trait</option>
-                <option value="habit">Lifestyle habit</option>
-              </select>
-            </label>
-          {:else if tab === 'conditions'}
-            <label>
-              <span>Tone</span>
-              <select bind:value={stateTone}>
-                <option value="good">Positive</option>
-                <option value="bad">Negative</option>
-                <option value="neutral">Neutral</option>
-              </select>
-            </label>
-            <label>
-              <span>Mood delta</span>
-              <input type="number" min="-50" max="50" bind:value={stateMood} />
-            </label>
-          {:else if tab === 'currencies'}
-            <label>
-              <span>Symbol</span>
-              <input type="text" maxlength="6" bind:value={curSymbol} placeholder="$ or gp" />
-            </label>
-            <label>
-              <span>Position</span>
-              <select bind:value={curPosition}>
-                <option value="prefix">Before amount ($10.00)</option>
-                <option value="suffix">After amount (10 gp)</option>
-              </select>
-            </label>
-          {:else if tab === 'securities'}
-            <label>
-              <span>Ticker</span>
-              <input type="text" maxlength="8" bind:value={secTicker} placeholder="ACME" />
-            </label>
-            <label>
-              <span>Sector</span>
-              <select bind:value={secSector}>
-                <option value="index">Index</option>
-                <option value="tech">Tech</option>
-                <option value="consumer">Consumer</option>
-                <option value="energy">Energy</option>
-                <option value="health">Health</option>
-                <option value="bonds">Bonds</option>
-              </select>
-            </label>
-            <label>
-              <span>Base price</span>
-              <input type="number" min="1" max="100000" bind:value={itemPrice} />
-            </label>
-          {:else if tab === 'websites'}
-            <label>
-              <span>Domain</span>
-              <input type="text" bind:value={webDomain} placeholder="forum.local" />
-            </label>
-          {/if}
-          <label class="wide">
-            <span>Description</span>
-            <input type="text" bind:value={itemDesc} placeholder="Short flavor text & gameplay benefit" />
-          </label>
-          {#if tab === 'garments' || tab === 'equipment' || tab === 'vehicles'}
-            <label class="check">
-              <input type="checkbox" bind:checked={itemRain} />
-              <span>Rain protection</span>
-            </label>
-          {/if}
-          <button type="submit" class="ghost">Add to pack</button>
-        </form>
-
-        {@const list = pack[tab]}
-        {#if list.length}
-          <ul class="entries">
-            {#each list as entry, idx (String(entry.id ?? idx))}
-              <li>
-                <div class="entry-main">
-                  {#if tab === 'garments' || tab === 'equipment' || tab === 'furniture' || tab === 'vehicles'}
-                    <img
-                      class="entry-thumb"
-                      src={itemArtSvg({
-                        id: String(entry.id ?? idx),
-                        label: String(entry.label ?? entry.name ?? 'Item'),
-                        category: tab,
-                        slot: typeof entry.slot === 'string' ? entry.slot : undefined,
-                      })}
-                      alt=""
-                    />
-                  {:else if tab === 'websites'}
-                    <img
-                      class="entry-banner"
-                      src={websiteBannerSvg({
-                        domain: String(entry.domain ?? 'site.local'),
-                        title: String(entry.title ?? 'Site'),
-                        category: typeof entry.category === 'string' ? entry.category : undefined,
-                      })}
-                      alt=""
-                    />
-                  {/if}
-                  <div>
-                    <strong>{entry.label ?? entry.name ?? entry.title}</strong>
-                    <small>
-                      {entry.id}{#if typeof entry.ticker === 'string'}
-                        · {entry.ticker}{/if}{#if typeof entry.symbol === 'string'}
-                        · {entry.symbol}{/if}{#if typeof entry.domain === 'string'}
-                        · {entry.domain}{/if}{#if typeof entry.price === 'number'}
-                        · {entry.price}{/if}{#if typeof entry.basePrice === 'number'}
-                        · {entry.basePrice}{/if}{#if typeof entry.mood === 'number'}
-                        · Mood {entry.mood > 0 ? `+${entry.mood}` : entry.mood}{/if}{#if entry.description || entry.tagline}
-                        · {entry.description ?? entry.tagline}{/if}
-                    </small>
-                  </div>
-                </div>
-                <button type="button" class="ghost" onclick={() => removeAt(tab as PackSection, idx)}>Remove</button>
-              </li>
-            {/each}
-          </ul>
-        {:else}
-          <p class="empty">No entries in this section yet. Add one above or use the AI draft bar.</p>
-        {/if}
-      {/if}
-
-      {#if !validation.ok}
-        <p class="err" role="alert">{validation.errors.join(' · ')}</p>
-      {/if}
-    </div>
-
-    <footer class="foot">
-      <button type="button" class="ghost" disabled={!validation.ok} onclick={exportPack}>Export .json</button>
-      <button type="button" class="primary" disabled={!validation.ok} onclick={installPack}>Install pack into LifeSim</button>
-    </footer>
+  <div class="meta-bar">
+    <label>
+      <span>Pack ID</span>
+      <input type="text" bind:value={pack.id} oninput={() => (jsonDirty = false)} />
+    </label>
+    <label>
+      <span>Pack Name</span>
+      <input type="text" bind:value={pack.name} oninput={() => (jsonDirty = false)} />
+    </label>
   </div>
-</div>
+
+  <form class="ai-bar" onsubmit={draftWithAI}>
+    <select aria-label="Draft item type" bind:value={aiKind}>
+      <option value="garment">Garment</option>
+      <option value="equipment">Equipment</option>
+      <option value="furniture">Furniture</option>
+      <option value="vehicle">Vehicle</option>
+      <option value="attribute">Core Attribute</option>
+      <option value="trait">Trait / Habit</option>
+      <option value="condition">Character State</option>
+      <option value="currency">Currency</option>
+      <option value="security">Stock / ETF</option>
+      <option value="website">Website</option>
+    </select>
+    <input
+      type="text"
+      bind:value={aiPrompt}
+      placeholder={`Describe an item (e.g. Waterproof olive parka for ${money(80, { compact: true })}, or Retro espresso grinder for ${money(65, { compact: true })})…`}
+      maxlength="200"
+    />
+    <button type="submit" class="primary" disabled={drafting || !aiPrompt.trim()}>
+      {drafting ? 'Drafting…' : hasAI ? 'Draft with AI' : 'Draft item'}
+    </button>
+  </form>
+
+  {#if notice}<p class="notice" role="status">{notice}</p>{/if}
+
+  <nav class="tabs" aria-label="Pack sections">
+    <button type="button" class:on={tab === 'garments'} onclick={() => syncSlotDefault('garments')}>Clothes ({pack.garments.length})</button>
+    <button type="button" class:on={tab === 'equipment'} onclick={() => syncSlotDefault('equipment')}>Gear ({pack.equipment.length})</button>
+    <button type="button" class:on={tab === 'furniture'} onclick={() => syncSlotDefault('furniture')}>Furniture ({pack.furniture.length})</button>
+    <button type="button" class:on={tab === 'vehicles'} onclick={() => syncSlotDefault('vehicles')}>Vehicles ({pack.vehicles.length})</button>
+    <button type="button" class:on={tab === 'attributes'} onclick={() => syncSlotDefault('attributes')}>
+      Attributes ({pack.attributes.length})
+    </button>
+    <button type="button" class:on={tab === 'traits'} onclick={() => syncSlotDefault('traits')}>Traits ({pack.traits.length})</button>
+    <button type="button" class:on={tab === 'conditions'} onclick={() => syncSlotDefault('conditions')}>States ({pack.conditions.length})</button>
+    <button type="button" class:on={tab === 'currencies'} onclick={() => syncSlotDefault('currencies')}>
+      Currencies ({pack.currencies.length})
+    </button>
+    <button type="button" class:on={tab === 'securities'} onclick={() => syncSlotDefault('securities')}>Stocks ({pack.securities.length})</button>
+    <button type="button" class:on={tab === 'websites'} onclick={() => syncSlotDefault('websites')}>Websites ({pack.websites.length})</button>
+    <button type="button" class:on={tab === 'json'} onclick={() => syncSlotDefault('json')}>Raw JSON</button>
+  </nav>
+
+  <div class="body scroll">
+    {#if tab === 'json'}
+      <textarea
+        rows="14"
+        spellcheck="false"
+        value={jsonText}
+        oninput={(e) => {
+          rawJson = e.currentTarget.value;
+          jsonDirty = true;
+        }}></textarea>
+    {:else}
+      <form class="add-form" onsubmit={addManualEntry}>
+        <label>
+          <span>Label</span>
+          <input
+            type="text"
+            bind:value={itemLabel}
+            placeholder={tab === 'attributes'
+              ? 'e.g. Arcana or Street Cred'
+              : tab === 'traits'
+                ? 'e.g. Night Owl or Sharp-Eyed'
+                : tab === 'conditions'
+                  ? 'e.g. Starstruck or Overworked'
+                  : 'e.g. Waxed Canvas Jacket'}
+            required
+          />
+        </label>
+        {#if tab === 'garments' || tab === 'equipment' || tab === 'furniture' || tab === 'vehicles'}
+          <label>
+            <span>{tab === 'vehicles' ? 'Dealer type' : 'Slot'}</span>
+            {#if tab === 'garments'}
+              <select bind:value={itemSlot}>
+                <option value="top">Top</option>
+                <option value="bottom">Bottom</option>
+                <option value="outerwear">Outerwear</option>
+                <option value="footwear">Footwear</option>
+                <option value="accessory">Accessory</option>
+              </select>
+            {:else if tab === 'equipment'}
+              <select bind:value={itemSlot}>
+                <option value="tech">Tech</option>
+                <option value="hobby">Hobby</option>
+                <option value="appliance">Appliance</option>
+                <option value="carry">Carry</option>
+                <option value="bag">Bag</option>
+              </select>
+            {:else if tab === 'furniture'}
+              <select bind:value={itemSlot}>
+                <option value="bed">Bed</option>
+                <option value="seat">Seating</option>
+                <option value="desk">Desk</option>
+                <option value="kitchen">Kitchen</option>
+                <option value="lighting">Lighting</option>
+                <option value="storage">Storage</option>
+                <option value="decor">Decor</option>
+              </select>
+            {:else}
+              <select bind:value={itemSlot}>
+                <option value="bikes">Bike / Scooter shop</option>
+                <option value="cars">Car dealer</option>
+              </select>
+            {/if}
+          </label>
+          <label>
+            <span>Price</span>
+            <input type="number" min="0" max="100000" bind:value={itemPrice} />
+          </label>
+        {:else if tab === 'traits'}
+          <label>
+            <span>Kind</span>
+            <select bind:value={traitKind}>
+              <option value="personality">Personality trait</option>
+              <option value="habit">Lifestyle habit</option>
+            </select>
+          </label>
+        {:else if tab === 'conditions'}
+          <label>
+            <span>Tone</span>
+            <select bind:value={stateTone}>
+              <option value="good">Positive</option>
+              <option value="bad">Negative</option>
+              <option value="neutral">Neutral</option>
+            </select>
+          </label>
+          <label>
+            <span>Mood delta</span>
+            <input type="number" min="-50" max="50" bind:value={stateMood} />
+          </label>
+        {:else if tab === 'currencies'}
+          <label>
+            <span>Symbol</span>
+            <input type="text" maxlength="6" bind:value={curSymbol} placeholder="$ or gp" />
+          </label>
+          <label>
+            <span>Position</span>
+            <select bind:value={curPosition}>
+              <option value="prefix">Before amount ($10.00)</option>
+              <option value="suffix">After amount (10 gp)</option>
+            </select>
+          </label>
+        {:else if tab === 'securities'}
+          <label>
+            <span>Ticker</span>
+            <input type="text" maxlength="8" bind:value={secTicker} placeholder="ACME" />
+          </label>
+          <label>
+            <span>Sector</span>
+            <select bind:value={secSector}>
+              <option value="index">Index</option>
+              <option value="tech">Tech</option>
+              <option value="consumer">Consumer</option>
+              <option value="energy">Energy</option>
+              <option value="health">Health</option>
+              <option value="bonds">Bonds</option>
+            </select>
+          </label>
+          <label>
+            <span>Base price</span>
+            <input type="number" min="1" max="100000" bind:value={itemPrice} />
+          </label>
+        {:else if tab === 'websites'}
+          <label>
+            <span>Domain</span>
+            <input type="text" bind:value={webDomain} placeholder="forum.local" />
+          </label>
+        {/if}
+        <label class="wide">
+          <span>Description</span>
+          <input type="text" bind:value={itemDesc} placeholder="Short flavor text & gameplay benefit" />
+        </label>
+        {#if tab === 'garments' || tab === 'equipment' || tab === 'vehicles'}
+          <label class="check">
+            <input type="checkbox" bind:checked={itemRain} />
+            <span>Rain protection</span>
+          </label>
+        {/if}
+        <button type="submit" class="ghost">Add to pack</button>
+      </form>
+
+      {@const list = pack[tab]}
+      {#if list.length}
+        <ul class="entries">
+          {#each list as entry, idx (String(entry.id ?? idx))}
+            <li>
+              <div class="entry-main">
+                {#if tab === 'garments' || tab === 'equipment' || tab === 'furniture' || tab === 'vehicles'}
+                  <img
+                    class="entry-thumb"
+                    src={itemArtSvg({
+                      id: String(entry.id ?? idx),
+                      label: String(entry.label ?? entry.name ?? 'Item'),
+                      category: tab,
+                      slot: typeof entry.slot === 'string' ? entry.slot : undefined,
+                    })}
+                    alt=""
+                  />
+                {:else if tab === 'websites'}
+                  <img
+                    class="entry-banner"
+                    src={websiteBannerSvg({
+                      domain: String(entry.domain ?? 'site.local'),
+                      title: String(entry.title ?? 'Site'),
+                      category: typeof entry.category === 'string' ? entry.category : undefined,
+                    })}
+                    alt=""
+                  />
+                {/if}
+                <div>
+                  <strong>{entry.label ?? entry.name ?? entry.title}</strong>
+                  <small>
+                    {entry.id}{#if typeof entry.ticker === 'string'}
+                      · {entry.ticker}{/if}{#if typeof entry.symbol === 'string'}
+                      · {entry.symbol}{/if}{#if typeof entry.domain === 'string'}
+                      · {entry.domain}{/if}{#if typeof entry.price === 'number'}
+                      · {entry.price}{/if}{#if typeof entry.basePrice === 'number'}
+                      · {entry.basePrice}{/if}{#if typeof entry.mood === 'number'}
+                      · Mood {entry.mood > 0 ? `+${entry.mood}` : entry.mood}{/if}{#if entry.description || entry.tagline}
+                      · {entry.description ?? entry.tagline}{/if}
+                  </small>
+                </div>
+              </div>
+              <button type="button" class="ghost" onclick={() => removeAt(tab as PackSection, idx)}>Remove</button>
+            </li>
+          {/each}
+        </ul>
+      {:else}
+        <p class="empty">No entries in this section yet. Add one above or use the AI draft bar.</p>
+      {/if}
+    {/if}
+
+    {#if !validation.ok}
+      <p class="err" role="alert">{validation.errors.join(' · ')}</p>
+    {/if}
+  </div>
+
+  <footer class="foot">
+    <button type="button" class="ghost" disabled={!validation.ok} onclick={exportPack}>Export .json</button>
+    <button type="button" class="primary" disabled={!validation.ok} onclick={installPack}>Install pack into LifeSim</button>
+  </footer>
+{/snippet}
+
+<svelte:window
+  onkeydown={(e) => {
+    if (embedded) return;
+    if (e.key === 'Escape' && !e.defaultPrevented && !document.querySelector('dialog[open]')) {
+      e.preventDefault();
+      onClose();
+    }
+  }}
+/>
+
+{#if embedded}
+  <div class="studio-embedded">
+    {@render packStudioBody()}
+  </div>
+{:else}
+  <div class="studio-backdrop" role="presentation" onclick={(e) => e.target === e.currentTarget && onClose()}>
+    <div class="studio-modal" use:cycleDialogTab role="dialog" aria-modal="true" aria-label="Pack & Item Studio">
+      <header class="head">
+        <div>
+          <h2>Pack &amp; Item Studio</h2>
+          <p class="sub">
+            Build modular clothes, gear, furniture, vehicles, attributes, traits &amp; character states as portable JSON packs—manually or with AI.
+          </p>
+        </div>
+        <button type="button" class="ghost" onclick={onClose}>Close</button>
+      </header>
+      {@render packStudioBody()}
+    </div>
+  </div>
+{/if}
 
 <style>
+  .studio-embedded {
+    display: flex;
+    flex-direction: column;
+    min-height: 0;
+    border: 1px solid var(--line);
+    border-radius: var(--r-md);
+    background: var(--asphalt);
+    overflow: hidden;
+  }
   .studio-backdrop {
     position: fixed;
     inset: 0;
-    background: #10131ad9;
+    background: var(--modal-backdrop);
     display: grid;
     place-items: center;
     padding: 1rem;
@@ -720,7 +750,7 @@
   .tabs button.on {
     background: var(--sodium);
     border-color: var(--sodium);
-    color: #1c2029;
+    color: var(--ink-on-accent);
   }
   .body {
     flex: 1;
@@ -829,7 +859,7 @@
   .err {
     margin: 0;
     font-size: var(--t-xs);
-    color: #f3a4a0;
+    color: var(--bad);
   }
   .foot {
     display: flex;
@@ -855,7 +885,7 @@
   }
   .primary {
     background: var(--sodium);
-    color: #1c2029;
+    color: var(--ink-on-accent);
     border: 1px solid var(--sodium);
     font-weight: 750;
   }

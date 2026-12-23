@@ -7,7 +7,7 @@
 //   Special-Interest / Hyperfocus Flow strengths, Stimming/Decompression, Therapy/CBT & Low-Spoon Care.
 // 100% deterministic, event-sourced, replay-safe, and modular.
 
-import { ADULT_AGE, type Game, type Id, type Json, type ModApi, type PlayerSpec } from '@lifesim/engine';
+import { ADULT_AGE, money, type Game, type Id, type Json, type ModApi, type PlayerSpec } from '@lifesim/engine';
 import { setCycleMode, setDiabetesMode, vitalsOf, type CycleMode, type DiabetesMode } from './food-health';
 import { chronicHealthOf, mentalAndNeuroConditionIds, toggleChronicCondition } from './health-conditions';
 import { pay } from './ledger';
@@ -658,7 +658,7 @@ export function attendTherapySession(
   const style = opts.style ?? 'cbt';
   const fee = opts.fee ?? (style === 'community' ? 0 : 35);
   if (fee > 0 && game.stat(who, 'money') < fee) {
-    return { ok: false, message: `Need €${fee} for a therapy session (Community Peer Support is free).` };
+    return { ok: false, message: `Need ${money(fee, { compact: true })} for a therapy session (Community Peer Support is free).` };
   }
   if (fee > 0) {
     pay(game, who, -fee, {
@@ -700,8 +700,8 @@ export function attendTherapySession(
     style === 'community'
       ? 'You spend 45 minutes in a welcoming peer support group — feeling understood restores your spoons and eases mental pressure.'
       : style === 'affirming'
-        ? `Your affirming counseling session (€${fee}) leaves you feeling grounded, seen, and steadier.`
-        : `Your CBT & counseling session (€${fee}) untangles the week's stress and leaves you with fresh coping tools.`;
+        ? `Your affirming counseling session (${money(fee, { compact: true })}) leaves you feeling grounded, seen, and steadier.`
+        : `Your CBT & counseling session (${money(fee, { compact: true })}) untangles the week's stress and leaves you with fresh coping tools.`;
   if (game.char(who).isPlayer) game.narrate(msg, 'good');
   return { ok: true, message: msg };
 }

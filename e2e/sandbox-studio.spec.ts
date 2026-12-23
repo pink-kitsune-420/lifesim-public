@@ -8,16 +8,17 @@ test('Character Wizard creates a customized sandbox character, Storefront buys e
 
   await wiz.getByRole('button', { name: /Café Regular/ }).click();
   await wiz.getByLabel('Name').fill('Rowan');
-  await wiz.getByRole('button', { name: '4. Background & Health', exact: true }).click();
+  await wiz.getByRole('button', { name: '3. Background & Health', exact: true }).click();
 
   await wiz.getByLabel(/Sandbox mode/).check();
   await wiz.getByLabel(/Starting cash/).fill('1500');
   await expect(wiz).toContainText('Core attributes');
   await wiz.getByRole('button', { name: 'Raise Creativity' }).click();
-  await wiz.getByRole('button', { name: '3. Face, Hair & Outfit', exact: true }).click();
+  await wiz.getByRole('button', { name: '2. Body, Face & Outfit', exact: true }).click();
 
+  await wiz.getByRole('button', { name: 'Browse Outfit & Accessories', exact: true }).click();
   await wiz.getByLabel(/Appearance note/).fill('Wears a faded olive canvas jacket');
-  await wiz.getByRole('button', { name: '5. Review & Start', exact: true }).click();
+  await wiz.getByRole('button', { name: '4. Review & Start', exact: true }).click();
 
   await expect(wiz).toContainText('Rowan');
   await expect(wiz).toContainText('Sandbox');
@@ -84,10 +85,11 @@ test('Character Wizard creates a customized sandbox character, Storefront buys e
 
 test('Visual Pack & Item Studio drafts garments, attributes, traits, and states and validates JSON live', async ({ page }) => {
   await page.goto('/');
-  await page.getByRole('button', { name: /Mods \(\d+ loaded\)/ }).click();
-  await page.getByRole('button', { name: /Open Pack & Item Studio/ }).click();
-  const studio = page.getByRole('dialog', { name: /Pack & Item Studio/ });
+  await page.locator('[data-testid="title-creator-tools"] > summary').click();
+  await page.getByTestId('title-world-studio').click();
+  const studio = page.getByRole('dialog', { name: /World & Content Studio/ });
   await expect(studio).toBeVisible();
+  await expect(studio.getByTestId('wcs-tab-packs')).toHaveAttribute('aria-selected', 'true');
   await studio.getByLabel('Label').fill('Waxed Canvas Trench');
   await studio.getByRole('button', { name: 'Add to pack' }).click();
   await expect(studio).toContainText('Waxed Canvas Trench');

@@ -2,7 +2,7 @@
 // produced: feelings, the trend against a week ago, shared history, open promises, what's unsettled, a lie that came
 // out, and what they've heard about you second-hand. No model involved; it's the same in every save and replay.
 
-import { dayOf, MINUTES_PER_DAY, WEEKDAYS, type Game, type Id, type Json, type ModApi, type World } from '@lifesim/engine';
+import { dayOf, MINUTES_PER_DAY, money, WEEKDAYS, type Game, type Id, type Json, type ModApi, type World } from '@lifesim/engine';
 import { wantsOf, wantText } from './agendas';
 import { allFacts } from './gossip';
 import { threadOf } from './history';
@@ -92,7 +92,7 @@ export function digest(game: Game, viewer: Id, other: Id, audience: 'player' | '
   }
   for (const p of allPromises(game).filter((x) => x.status === 'open' && x.by === viewer && x.to === other)) {
     if (p.kind === 'meet') out.push(`You're meeting ${v.them} at ${placeName(game, p.place)} on ${weekday(p.at!)}.`);
-    if (p.kind === 'repay') out.push(`You owe ${v.them} €${p.amount} (by ${weekday(p.due)}).`);
+    if (p.kind === 'repay') out.push(`You owe ${v.them} ${money(p.amount ?? 0, { compact: true })} (by ${weekday(p.due)}).`);
     if (p.kind === 'help') out.push(`You offered to help ${v.them} out (by ${weekday(p.due)}).`);
   }
   for (const p of unsettled(game, other, viewer)) {

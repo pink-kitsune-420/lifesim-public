@@ -14,17 +14,20 @@
     activeEditionAddon,
     anatomyExtensionsOf,
     editionAddonsOf,
+    identityAnatomyOf,
     isAdultHooksAllowed,
     isEditionAddonEnabled,
     onEditionChange,
     resolveModularHair,
     rigPaletteFromVisualSpec,
     setEditionAddonEnabled,
+    visualSpecFromCharacter,
     type CharacterVisualSpec,
     type MakeupConfig,
     type MeasurementUnit,
     type PoseId,
   } from '@lifesim/bundled';
+  import { session } from '../lib/session.svelte';
   import { currentArtStyle } from '../lib/art-style.svelte';
   import {
     BODY_ANIMATION_CATALOG,
@@ -140,6 +143,23 @@
   let pair = $state.raw<PairSession | null>(null);
   let partner = $state<Partner>('Rowan');
   let pairError = $state('');
+  let saveBridgeNotice = $state('');
+  function loadFromActiveSave() {
+    const g = session.game;
+    if (!g) {
+      saveBridgeNotice = 'Start or load a life first to import your active character.';
+      return;
+    }
+    const spec = visualSpecFromCharacter(g.player);
+    const idProf = identityAnatomyOf(g, g.player.id);
+    visualSpec = { ...visualSpec, ...spec };
+    bodyFrame = idProf.bodyFrame === 'feminine' || idProf.bodyFrame === 'masculine' ? idProf.bodyFrame : 'neutral';
+    age = g.player.age;
+    customAnatomy = { ...(idProf.customAnatomy ?? {}) };
+    makeupConfig = spec.makeupStyle ? { style: spec.makeupStyle } : { style: 'none' };
+    saveBridgeNotice = `Loaded ${g.player.name} from active save.`;
+    debugStatus = saveBridgeNotice;
+  }
   let savedFigure = $state.raw<import('@lifesim/bundled').RigPalette | null>(null);
   let pairPreferredActionId = $state('');
   function startPair(figures = false) {
@@ -2113,7 +2133,20 @@
       <div class="title-row">
         <h1>Animation Lab</h1>
         <a href="#scene-studio">2D Scene Studio ↗</a>
+        <button
+          type="button"
+          class="pill-btn"
+          data-testid="lab-load-active-save"
+          disabled={!session.game}
+          title={session.game
+            ? `Import ${session.game.player.name} from the active save`
+            : 'Start or load a life first to import your active character'}
+          onclick={loadFromActiveSave}
+        >
+          Load from Active Save
+        </button>
       </div>
+      {#if saveBridgeNotice}<p class="save-bridge-note" role="status">{saveBridgeNotice}</p>{/if}
     </div>
     <div class="header-actions transport" role="group" aria-label="Animation playback">
       <button
@@ -2588,6 +2621,10 @@
             {captureDebugSnapshot}
             {copyDebugSnapshot}
             {downloadDebugSnapshot}
+            onSwitch2D={() => {
+              stage?.setRendererKind('drawing');
+              saveBridgeNotice = 'Switched to 2D Puppet & Sprite Parity mode.';
+            }}
           />
         {/if}
       </div>
@@ -2596,6 +2633,11 @@
 </main>
 
 <style>
+  .save-bridge-note {
+    margin: 0.2rem 0 0;
+    font-size: 0.72rem;
+    color: var(--good);
+  }
   .animation-lab {
     width: min(1560px, 100%);
     height: 100dvh;
@@ -2975,7 +3017,7 @@
     line-height: 1.45;
   }
   label,
-  .tab-panel :global(label) {
+  .tab-panel :global(:where(label:not(.active-filter):not(.inline-check):not(.inline-num))) {
     display: grid;
     gap: 0.22rem;
     font-size: 0.78rem;
@@ -2990,7 +3032,7 @@
     color: var(--muted);
     font-variant-numeric: tabular-nums;
   }
-  .tab-panel :global(input),
+  .tab-panel :global(:where(input:not([type='checkbox']):not([type='radio']))),
   select,
   .tab-panel :global(select),
   .tab-panel :global(textarea) {

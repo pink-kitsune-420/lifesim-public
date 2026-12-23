@@ -399,25 +399,27 @@
   }
   @media (max-width: 560px) {
     .rig3d-hud-top {
-      top: 0.2rem;
-      left: 0.25rem;
-      right: 0.25rem;
+      top: 0.16rem;
+      left: 0.2rem;
+      right: 0.2rem;
       flex-wrap: wrap;
-      row-gap: 0.16rem;
+      row-gap: 0.12rem;
     }
     .hud-badge {
       max-width: 100%;
-      font-size: 0.6rem;
-      padding: 0.1rem 0.36rem;
+      font-size: 0.58rem;
+      line-height: 1.15;
+      padding: 0.08rem 0.34rem;
     }
     .hud-btn {
-      font-size: 0.6rem;
-      padding: 0.1rem 0.34rem;
+      font-size: 0.58rem;
+      line-height: 1.15;
+      padding: 0.08rem 0.3rem;
     }
     .hud-actions {
       flex-wrap: wrap;
       margin-left: auto;
-      gap: 0.2rem;
+      gap: 0.16rem;
     }
   }
 </style>

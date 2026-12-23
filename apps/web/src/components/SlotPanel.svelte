@@ -862,9 +862,9 @@
     gap: 0.25rem;
     padding: 0.12rem 0.45rem;
     border-radius: 999px;
-    background: rgba(56, 189, 248, 0.12);
-    border: 1px solid rgba(56, 189, 248, 0.35);
-    color: #bae6fd;
+    background: color-mix(in srgb, var(--info) 14%, transparent);
+    border: 1px solid color-mix(in srgb, var(--info) 40%, transparent);
+    color: var(--info);
     font-size: var(--t-xs);
     font-weight: 700;
   }
@@ -892,16 +892,16 @@
     cursor: pointer;
   }
   .topic-chip:hover:not(:disabled) {
-    border-color: rgba(56, 189, 248, 0.65);
-    background: rgba(56, 189, 248, 0.14);
+    border-color: var(--info);
+    background: color-mix(in srgb, var(--info) 16%, transparent);
   }
   .topic-action-btn {
     min-height: 24px;
     padding: 0.15rem 0.55rem;
     border-radius: 999px;
-    border: 1px solid rgba(251, 191, 36, 0.55);
-    background: rgba(245, 158, 11, 0.14);
-    color: #fde68a;
+    border: 1px solid color-mix(in srgb, var(--sodium) 55%, transparent);
+    background: var(--sodium-dim);
+    color: var(--sodium);
     font-size: var(--t-xs);
     font-weight: 600;
     cursor: pointer;
@@ -937,9 +937,9 @@
     display: inline-flex;
     align-items: center;
     gap: 0.25rem;
-    background: rgba(56, 189, 248, 0.14);
-    color: #bae6fd;
-    border: 1px solid rgba(56, 189, 248, 0.35);
+    background: color-mix(in srgb, var(--info) 14%, transparent);
+    color: var(--info);
+    border: 1px solid color-mix(in srgb, var(--info) 40%, transparent);
     border-radius: var(--r-sm);
     padding: 0.4rem 0.65rem;
     font-size: var(--t-xs);
@@ -947,8 +947,8 @@
     white-space: nowrap;
   }
   .say button.voice-btn:hover:not(:disabled) {
-    border-color: rgba(56, 189, 248, 0.7);
-    background: rgba(56, 189, 248, 0.22);
+    border-color: var(--info);
+    background: color-mix(in srgb, var(--info) 22%, transparent);
   }
   .say button .time {
     font-size: var(--t-xs);
@@ -983,9 +983,9 @@
     border: 1px solid var(--line);
   }
   .ai-status-pill.live {
-    color: #86efac;
-    border-color: rgba(74, 222, 128, 0.45);
-    background: rgba(22, 163, 74, 0.14);
+    color: var(--good);
+    border-color: color-mix(in srgb, var(--good) 48%, transparent);
+    background: color-mix(in srgb, var(--good) 14%, transparent);
   }
   .auto-voice-toggle {
     display: inline-flex;
@@ -1001,16 +1001,16 @@
     cursor: pointer;
   }
   .auto-voice-toggle.on {
-    border-color: rgba(56, 189, 248, 0.6);
-    background: rgba(56, 189, 248, 0.16);
-    color: #e0f2fe;
+    border-color: var(--info);
+    background: color-mix(in srgb, var(--info) 16%, transparent);
+    color: var(--paper);
   }
   .voice-meta {
     font-size: var(--t-xs);
     color: var(--muted);
   }
   .voice-meta strong {
-    color: #7dd3fc;
+    color: var(--info);
   }
   @media (max-height: 360px) {
     .intent-strip,

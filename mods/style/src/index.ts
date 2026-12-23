@@ -498,7 +498,9 @@ export const style: ModDefinition = {
       id: 'style.laundry',
       label: 'Do your laundry',
       category: 'Clothes',
-      description: `Wash and dry everything. ${'€'}${LAUNDRY_PRICE.toFixed(2)}.`,
+      get description() {
+        return `Wash and dry everything. ${money(LAUNDRY_PRICE)}.`;
+      },
       visible: (ctx) => ctx.place.tags.includes('laundry'),
       available(ctx) {
         const g = ctx.game;

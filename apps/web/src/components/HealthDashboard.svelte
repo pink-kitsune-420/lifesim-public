@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { fmtDuration } from '@lifesim/engine';
+  import { fmtDuration, money } from '@lifesim/engine';
   import { onDestroy } from 'svelte';
   import {
     ANTI_ANDROGEN_OPTIONS,
@@ -1453,7 +1453,7 @@
         <div class="hd-actions">
           {#each data.medOverview.pendingPrescriptions as rx (rx.id)}
             <button type="button" class="hd-btn primary" disabled={!data.atPharmacy} onclick={() => doFillRx(rx.id)}>
-              {data.atPharmacy ? `Pick up ${rx.label} (€${rx.cost})` : `Rx ready: ${rx.label} (visit ${data.pharmacyName})`}
+              {data.atPharmacy ? `Pick up ${rx.label} (${money(rx.cost, { compact: true })})` : `Rx ready: ${rx.label} (visit ${data.pharmacyName})`}
             </button>
           {/each}
         </div>
@@ -1461,11 +1461,13 @@
 
       <div class="hd-actions">
         <button type="button" class="hd-btn primary" disabled={!data.atClinic} onclick={doTriage}>
-          {data.atClinic ? 'Clinic Triage, Diagnosis & Rx (€25)' : `Visit ${data.clinicName} for Triage & Rx`}
+          {data.atClinic ? `Clinic Triage, Diagnosis & Rx (${money(25, { compact: true })})` : `Visit ${data.clinicName} for Triage & Rx`}
         </button>
         {#if !data.medOverview.fluVaccinated}
           <button type="button" class="hd-btn" disabled={!data.atClinic && !data.atPharmacy} onclick={doFluShot}>
-            {data.atClinic || data.atPharmacy ? 'Get Seasonal Flu Vaccine (€15)' : `Flu Vaccine at ${data.clinicName} / ${data.pharmacyName}`}
+            {data.atClinic || data.atPharmacy
+              ? `Get Seasonal Flu Vaccine (${money(15, { compact: true })})`
+              : `Flu Vaccine at ${data.clinicName} / ${data.pharmacyName}`}
           </button>
         {/if}
       </div>
@@ -1540,8 +1542,12 @@
           <button type="button" class="hd-btn" onclick={doLowSpoon}>Gentle Low-Spoon Care (15m)</button>
         </div>
         <div class="hd-actions">
-          <button type="button" class="hd-btn primary" onclick={() => doTherapy('cbt')}>CBT / Counseling Session (€35 · 45m)</button>
-          <button type="button" class="hd-btn" onclick={() => doTherapy('affirming')}>Affirming Therapy (€35 · 45m)</button>
+          <button type="button" class="hd-btn primary" onclick={() => doTherapy('cbt')}>
+            CBT / Counseling Session ({money(35, { compact: true })} · 45m)
+          </button>
+          <button type="button" class="hd-btn" onclick={() => doTherapy('affirming')}>
+            Affirming Therapy ({money(35, { compact: true })} · 45m)
+          </button>
           <button type="button" class="hd-btn" onclick={() => doTherapy('community')}>Community Peer Support (Free · 45m)</button>
         </div>
       </section>

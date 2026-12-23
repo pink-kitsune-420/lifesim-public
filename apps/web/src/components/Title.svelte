@@ -25,12 +25,14 @@
   import PhoneAccess from './PhoneAccess.svelte';
   import CharacterWizard from './CharacterWizard.svelte';
   import ModelSetupWizard from './ModelSetupWizard.svelte';
+  import WorldContentStudio from './WorldContentStudio.svelte';
 
   let name = $state('Alex');
   let pronouns = $state<Pronouns>('they');
   let age = $state(24);
   let showMods = $state(false);
   let showCreatorTools = $state(false);
+  let showWorldStudio = $state(false);
   let showWizard = $state(false);
   let showQuickEdit = $state(false);
   let showModelSetup = $state(false);
@@ -510,6 +512,9 @@
         <div class="creator-tools-links" role="group" aria-label="Creator tools">
           <button type="button" class="secondary" onclick={() => (window.location.hash = 'animation-lab')}>Animation Lab</button>
           <button type="button" class="secondary" onclick={() => (window.location.hash = 'scene-studio')}>Scene Studio</button>
+          <button type="button" class="secondary" data-testid="title-world-studio" onclick={() => (showWorldStudio = true)}>
+            World &amp; Content Studio
+          </button>
           <button
             type="button"
             class="secondary"
@@ -569,6 +574,10 @@
     <MultiplayerModal onclose={() => ui.closeMultiplayer()} />
   {/if}
 </main>
+
+{#if showWorldStudio}
+  <WorldContentStudio initialTab="packs" onClose={() => (showWorldStudio = false)} />
+{/if}
 
 <style>
   .title {

@@ -180,6 +180,25 @@
   $effect(() => {
     if (linked && linked !== proposal) linked = undefined;
   });
+  let confirmDiscard = $state(false);
+  const isDirty = $derived.by(() => {
+    if (pending || linked) return true;
+    if (bodyFrame !== snapshot.bodyFrame || chestTrait !== snapshot.chestTrait || facialHair !== snapshot.facialHair) return true;
+    if (bodyHairPreset !== snapshot.bodyHair.preset || bodyHairEnabled !== snapshot.bodyHair.enabled) return true;
+    if (appearanceNote.trim() !== snapshot.note.trim()) return true;
+    if ((makeupConfig?.style ?? '') !== (snapshot.spec.makeupStyle ?? '')) return true;
+    if (JSON.stringify(visualLook) !== JSON.stringify(snapshot.spec)) return true;
+    if (JSON.stringify(customAnatomy) !== JSON.stringify(snapshot.customAnatomy ?? {})) return true;
+    return false;
+  });
+  function requestClose() {
+    if (isDirty) confirmDiscard = true;
+    else onClose();
+  }
+  $effect(() => {
+    if (!isDirty && confirmDiscard) confirmDiscard = false;
+  });
+
   function save() {
     linkError = '';
     let saved = false;
@@ -208,7 +227,7 @@
         }
       }
       const cleanNote = appearanceNote.trim().slice(0, 180);
-      setPlayerVisualLook(g, { ...visualLook, ...(makeupConfig?.style ? { makeupStyle: makeupConfig.style } : {}) }, { appearanceNote: cleanNote });
+      setPlayerVisualLook(g, { ...visualLook, makeupStyle: makeupConfig?.style || undefined }, { appearanceNote: cleanNote });
       setIdentityAnatomy(g, g.player.id, { bodyFrame, chestTrait, facialHair, customAnatomy: { ...customAnatomy } });
       if (bodyHairPreset !== snapshot.bodyHair.preset) setBodyHairPreset(g, g.player.id, bodyHairPreset);
       if (bodyHairEnabled !== snapshot.bodyHair.enabled) setBodyHairEnabled(g, g.player.id, bodyHairEnabled);
@@ -247,18 +266,22 @@
 
 <svelte:window
   onkeydown={(e) => {
-    if (e.key === 'Escape' && !e.defaultPrevented && !document.querySelector('dialog[open]')) onClose();
+    if (e.key === 'Escape' && !e.defaultPrevented && !document.querySelector('dialog[open]:not(.pause)')) {
+      e.preventDefault();
+      if (confirmDiscard) confirmDiscard = false;
+      else requestClose();
+    }
   }}
 />
 
-<div class="look-backdrop" role="presentation" onclick={(e) => e.target === e.currentTarget && onClose()}>
+<div class="look-backdrop" role="presentation" onclick={(e) => e.target === e.currentTarget && requestClose()}>
   <div class="look-modal" role="dialog" aria-modal="true" aria-label="Body & Outfit Studio">
     <header class="look-head">
       <div>
         <h2>Body &amp; Outfit Studio</h2>
         <p class="sub">Changes update your 2D rig across minigames, portraits, and AI cutscenes.</p>
       </div>
-      <button type="button" class="close-btn" onclick={onClose}>Close</button>
+      <button type="button" class="close-btn" onclick={requestClose}>Close</button>
     </header>
 
     <StudioWorkspace page="look" editing openEditor={() => {}}>
@@ -365,8 +388,16 @@
         </label>
       {/if}
       {#if linkError}<span role="alert">{linkError}</span>{/if}
-      <button type="button" class="close-btn" onclick={onClose}>Cancel</button>
-      <button type="button" class="primary" onclick={save}>Save Look</button>
+      {#if confirmDiscard}
+        <div class="discard-confirm" role="alertdialog" aria-label="Discard unsaved look changes" data-testid="look-discard-confirm">
+          <span>Discard unsaved changes?</span>
+          <button type="button" class="close-btn" onclick={() => (confirmDiscard = false)}>Keep editing</button>
+          <button type="button" class="danger-btn" onclick={onClose}>Discard changes</button>
+        </div>
+      {:else}
+        <button type="button" class="close-btn" onclick={requestClose}>Cancel</button>
+        <button type="button" class="primary" onclick={save}>Save Look</button>
+      {/if}
     </footer>
   </div>
 </div>
@@ -411,12 +442,12 @@
     color: var(--muted);
   }
   .look-stage {
-    padding: 0.85rem;
+    padding: 0.65rem 0.8rem;
     background: var(--sunken);
     border-right: 1px solid var(--line);
     display: flex;
     flex-direction: column;
-    gap: 0.45rem;
+    gap: 0.35rem;
     min-width: 0;
     overflow-y: auto;
   }
@@ -461,8 +492,27 @@
   }
   .primary {
     background: var(--sodium);
-    color: #1c2029;
+    color: var(--ink-on-accent);
     border: 1px solid var(--sodium);
+  }
+  .danger-btn {
+    min-height: 2.4rem;
+    padding: 0.4rem 0.95rem;
+    border-radius: var(--r-sm);
+    font: inherit;
+    font-weight: 700;
+    cursor: pointer;
+    background: var(--bad);
+    color: var(--ink-on-accent);
+    border: 1px solid var(--bad);
+  }
+  .discard-confirm {
+    display: inline-flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 0.5rem;
+    font-size: var(--t-sm);
+    color: var(--warn);
   }
   @media (max-width: 960px) {
     .look-backdrop {
@@ -562,7 +612,7 @@
   }
   @media (min-width: 961px) {
     .look-stage :global(.rig3d-viewport) {
-      height: clamp(16rem, 46dvh, 36rem);
+      height: clamp(13.5rem, 35dvh, 25rem);
     }
   }
   @media (max-width: 960px) {

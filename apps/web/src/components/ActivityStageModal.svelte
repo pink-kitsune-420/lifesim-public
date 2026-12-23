@@ -502,8 +502,8 @@
     z-index: var(--z-stage);
     display: flex;
     flex-direction: column;
-    background: #0a0f1c;
-    color: #f8fafc;
+    background: var(--stage-bg);
+    color: var(--paper);
     overflow: hidden;
   }
   .theater-bg {
@@ -544,12 +544,12 @@
     font-weight: 800;
     text-transform: uppercase;
     letter-spacing: 0.08em;
-    color: var(--sodium, #f5b942);
+    color: var(--sodium);
   }
   .theater-hud h2 {
     margin: 0;
     font-size: 1.06rem;
-    color: #f8fafc;
+    color: var(--paper);
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
@@ -565,17 +565,17 @@
     font-weight: 700;
     padding: 0.2rem 0.6rem;
     border-radius: 999px;
-    background: rgba(255, 255, 255, 0.08);
-    border: 1px solid rgba(255, 255, 255, 0.14);
-    color: #e2e8f0;
+    background: var(--raised);
+    border: 1px solid var(--line);
+    color: var(--paper);
     font-variant-numeric: tabular-nums;
   }
   .hud-pill.clock {
-    color: #fde68a;
+    color: var(--sodium);
   }
   .hud-pill.warn {
-    border-color: rgba(245, 185, 66, 0.55);
-    color: #fde68a;
+    border-color: color-mix(in srgb, var(--warn) 60%, transparent);
+    color: var(--warn);
   }
   .hud-actions {
     display: flex;
@@ -587,9 +587,9 @@
     min-height: 2.2rem;
     padding: 0.25rem 0.78rem;
     border-radius: 9px;
-    border: 1px solid rgba(255, 255, 255, 0.18);
-    background: rgba(255, 255, 255, 0.07);
-    color: #f1f5f9;
+    border: 1px solid var(--line);
+    background: var(--raised);
+    color: var(--paper);
     font-size: 0.8rem;
     font-weight: 700;
     cursor: pointer;
@@ -599,15 +599,15 @@
     padding: 0.25rem 0.55rem;
   }
   .hud-btn.auto-btn {
-    border-color: rgba(240, 164, 58, 0.5);
-    background: rgba(240, 164, 58, 0.16);
-    color: #fde68a;
+    border-color: color-mix(in srgb, var(--sodium) 55%, transparent);
+    background: var(--sodium-dim);
+    color: var(--sodium);
   }
   .hud-btn.auto-btn:hover {
-    background: rgba(240, 164, 58, 0.26);
+    background: color-mix(in srgb, var(--sodium) 26%, transparent);
   }
   .hud-btn:hover {
-    background: rgba(255, 255, 255, 0.15);
+    background: var(--panel-elevated);
   }
   .stage-notice {
     position: relative;
@@ -615,11 +615,11 @@
     margin: 0.55rem auto 0;
     width: min(920px, calc(100% - 2rem));
     font-size: 0.82rem;
-    color: #86efac;
+    color: var(--good);
     padding: 0.35rem 0.7rem;
     border-radius: 8px;
-    background: rgba(74, 222, 128, 0.12);
-    border: 1px solid rgba(74, 222, 128, 0.3);
+    background: color-mix(in srgb, var(--good) 12%, transparent);
+    border: 1px solid color-mix(in srgb, var(--good) 36%, transparent);
   }
   .theater-body {
     position: relative;
@@ -664,19 +664,19 @@
     align-items: center;
     gap: 0.3rem;
     font-size: 0.76rem;
-    color: #cbd5e1;
+    color: var(--muted);
     padding: 0.2rem 0.45rem;
     border-radius: 8px;
-    border: 1px solid rgba(255, 255, 255, 0.12);
-    background: rgba(255, 255, 255, 0.04);
+    border: 1px solid var(--line);
+    background: var(--sunken);
   }
   .st-pill button {
     min-width: 26px;
     min-height: 26px;
     border-radius: 6px;
-    border: 1px solid rgba(255, 255, 255, 0.16);
-    background: rgba(255, 255, 255, 0.08);
-    color: #fff;
+    border: 1px solid var(--line);
+    background: var(--raised);
+    color: var(--paper);
     font-weight: 800;
     cursor: pointer;
   }
@@ -684,17 +684,17 @@
     min-height: 36px;
     padding: 0.35rem 0.85rem;
     border-radius: 9px;
-    border: 1px solid rgba(255, 255, 255, 0.16);
-    background: rgba(255, 255, 255, 0.07);
-    color: #f1f5f9;
+    border: 1px solid var(--line);
+    background: var(--raised);
+    color: var(--paper);
     font-size: 0.82rem;
     font-weight: 700;
     cursor: pointer;
   }
   .stage-btn.primary {
-    border-color: #4ade80;
-    background: rgba(74, 222, 128, 0.22);
-    color: #fff;
+    border-color: var(--good);
+    background: color-mix(in srgb, var(--good) 22%, var(--raised));
+    color: var(--paper);
   }
   .stage-done {
     text-align: center;
@@ -707,21 +707,21 @@
   .done-badge {
     font-size: 0.84rem;
     font-weight: 800;
-    color: #86efac;
+    color: var(--good);
     padding: 0.26rem 0.8rem;
     border-radius: 999px;
-    border: 1px solid rgba(74, 222, 128, 0.45);
-    background: rgba(74, 222, 128, 0.14);
+    border: 1px solid color-mix(in srgb, var(--good) 50%, transparent);
+    background: color-mix(in srgb, var(--good) 14%, transparent);
   }
   .stage-done h3 {
     margin: 0;
     font-size: 1.35rem;
-    color: #fff;
+    color: var(--paper);
   }
   .done-stats {
     margin: 0;
     font-size: 0.95rem;
-    color: #cbd5e1;
+    color: var(--muted);
   }
   .done-actions {
     margin-top: 0.45rem;

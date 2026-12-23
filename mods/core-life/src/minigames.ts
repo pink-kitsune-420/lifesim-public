@@ -4,7 +4,7 @@
 // using the unified Player & NPC Character Actor model.
 // Always allows effortless 1-click Auto-Complete (or mid-game partial-progress skip).
 
-import type { ActionOption, Game, Id, Json } from '@lifesim/engine';
+import { money, type ActionOption, type Game, type Id, type Json } from '@lifesim/engine';
 import { mindStateOf } from './mind-body-identity';
 
 export type MinigameCategory = 'fitness' | 'cooking' | 'chores' | 'work' | 'study' | 'selfcare' | 'social' | 'games';
@@ -671,7 +671,7 @@ export function applyMinigameOutcome(
   const parts: string[] = [
     autoCompleted ? `${spec.title} — Skipped rest (${Math.round(clampedPartial * 100)}% played)` : `${spec.title} — ${grade} (${score}/100)`,
   ];
-  if (bonusMoney > 0) parts.push(`+€${bonusMoney} bonus`);
+  if (bonusMoney > 0) parts.push(`+${money(bonusMoney, { compact: true })} bonus`);
   if (bonusFun > 0) parts.push(`+${bonusFun} mood`);
   if (sensoryRelief > 0) parts.push(`-${sensoryRelief} sensory load`);
   if (earnedFlow) parts.push('Flow State!');

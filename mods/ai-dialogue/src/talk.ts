@@ -1008,7 +1008,7 @@ export function registerTalk(api: ModApi): void {
               boardShortcut: { action: 'social.checkers-board', label: 'Checkers' },
             }
           : {}),
-        price: a.cost ? '€' + a.cost : 'Free',
+        price: a.cost ? money(a.cost, { compact: true }) : 'Free',
         ...(a.key === 'game' ? { soloAction: 'activities.practice-checkers' } : {}),
       };
     },

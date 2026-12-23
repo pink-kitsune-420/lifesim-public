@@ -419,7 +419,18 @@
 {/snippet}
 <main class="scene" class:editing>
   <header>
-    <a class="home" href="#title" title="Return to LifeSim" aria-label="Return to LifeSim">‹</a>
+    <a
+      class="home"
+      href="./"
+      title="Return to LifeSim"
+      aria-label="Return to LifeSim"
+      onclick={(e) => {
+        e.preventDefault();
+        window.location.hash = '';
+      }}
+    >
+      ‹
+    </a>
     <div class="brand"><i>{@render icon('layers', 22)}</i>Scene Studio</div>
     <input class="title" aria-label="Scene name" maxlength="64" bind:value={p.name} />
     <div class="tools">

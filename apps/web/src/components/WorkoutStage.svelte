@@ -842,12 +842,12 @@
       box-shadow 0.18s ease;
   }
   .ws-stage.flash-great {
-    border-color: #4ade80;
-    box-shadow: 0 0 0 2px rgba(74, 222, 128, 0.28);
+    border-color: var(--good);
+    box-shadow: 0 0 0 2px color-mix(in srgb, var(--good) 28%, transparent);
   }
   .ws-stage.flash-good {
-    border-color: #f5b942;
-    box-shadow: 0 0 0 2px rgba(245, 185, 66, 0.22);
+    border-color: var(--sodium);
+    box-shadow: 0 0 0 2px color-mix(in srgb, var(--sodium) 24%, transparent);
   }
   .ws-rail {
     list-style: none;
@@ -869,14 +869,14 @@
     color: var(--ink-dim);
   }
   .ws-pill.active {
-    border-color: var(--ws-accent, #5ec2a6);
-    background: color-mix(in oklab, var(--ws-accent, #5ec2a6) 20%, transparent);
-    color: #fff;
+    border-color: var(--ws-accent, var(--good));
+    background: color-mix(in oklab, var(--ws-accent, var(--good)) 20%, transparent);
+    color: var(--paper);
     font-weight: 700;
   }
   .ws-pill.done {
-    border-color: rgba(74, 222, 128, 0.45);
-    color: #86efac;
+    border-color: color-mix(in srgb, var(--good) 48%, transparent);
+    color: var(--good);
   }
   .ws-dot {
     font-weight: 800;
@@ -920,29 +920,29 @@
   .ws-streak {
     font-size: 0.74rem;
     font-weight: 800;
-    color: #fbbf24;
+    color: var(--warn);
   }
   .ws-bpm {
     font-size: 0.74rem;
     font-weight: 700;
-    color: #fda4af;
+    color: var(--bad);
   }
   .ws-util {
     min-width: 28px;
     min-height: 28px;
     padding: 0 0.45rem;
     border-radius: 7px;
-    border: 1px solid rgba(255, 255, 255, 0.16);
-    background: rgba(255, 255, 255, 0.06);
-    color: #e2e8f0;
+    border: 1px solid var(--line);
+    background: var(--raised);
+    color: var(--paper);
     cursor: pointer;
     font-size: 0.74rem;
     font-weight: 700;
   }
   .ws-util.on {
-    border-color: #38bdf8;
-    background: rgba(56, 189, 248, 0.22);
-    color: #fff;
+    border-color: var(--sodium);
+    background: var(--sodium-dim);
+    color: var(--paper);
   }
   .ws-canvas-wrap {
     position: relative;
@@ -1000,16 +1000,16 @@
     animation: ws-pop-rise 0.65s ease-out forwards;
   }
   .ws-popup.great {
-    color: #86efac;
-    border-color: #4ade80;
+    color: var(--good);
+    border-color: var(--good);
   }
   .ws-popup.good {
-    color: #fde047;
-    border-color: #f5b942;
+    color: var(--warn);
+    border-color: var(--sodium);
   }
   .ws-popup.miss {
-    color: #fca5a5;
-    border-color: #f87171;
+    color: var(--bad);
+    border-color: var(--bad);
   }
   @keyframes ws-pop-rise {
     0% {
@@ -1046,7 +1046,7 @@
   .ws-prog-lbl {
     font-size: 0.74rem;
     font-weight: 700;
-    color: #cbd5e1;
+    color: var(--muted);
     min-width: 66px;
     text-align: right;
   }
@@ -1065,9 +1065,9 @@
     min-height: 44px;
     padding: 0.58rem 0.9rem;
     border-radius: 10px;
-    border: 1px solid rgba(255, 255, 255, 0.22);
-    background: rgba(255, 255, 255, 0.09);
-    color: #f8fafc;
+    border: 1px solid var(--line);
+    background: var(--raised);
+    color: var(--paper);
     font-size: 0.88rem;
     font-weight: 800;
     cursor: pointer;
@@ -1082,14 +1082,14 @@
     transform: scale(0.985);
   }
   .ws-main-btn.start {
-    border-color: var(--ws-accent, #5ec2a6);
-    background: color-mix(in oklab, var(--ws-accent, #5ec2a6) 24%, rgba(15, 23, 42, 0.9));
+    border-color: var(--ws-accent, var(--good));
+    background: color-mix(in oklab, var(--ws-accent, var(--good)) 24%, var(--sunken));
   }
   .ws-main-btn.lit {
-    border-color: #4ade80;
-    background: rgba(74, 222, 128, 0.26);
-    color: #ffffff;
-    box-shadow: 0 0 14px rgba(74, 222, 128, 0.24);
+    border-color: var(--good);
+    background: color-mix(in srgb, var(--good) 26%, var(--sunken));
+    color: var(--paper);
+    box-shadow: 0 0 14px color-mix(in srgb, var(--good) 24%, transparent);
   }
   .ws-foot-row {
     display: flex;
@@ -1101,21 +1101,21 @@
   .ws-cue {
     margin: 0;
     font-size: 0.76rem;
-    color: #cbd5e1;
+    color: var(--muted);
   }
   .ws-skip-btn {
     min-height: 28px;
     padding: 0.2rem 0.55rem;
     border-radius: 8px;
-    border: 1px solid rgba(255, 255, 255, 0.16);
-    background: rgba(255, 255, 255, 0.05);
-    color: #cbd5e1;
+    border: 1px solid var(--line);
+    background: var(--sunken);
+    color: var(--muted);
     font-size: 0.73rem;
     font-weight: 600;
     cursor: pointer;
   }
   .ws-skip-btn:hover {
-    background: rgba(255, 255, 255, 0.12);
-    color: #fff;
+    background: var(--raised);
+    color: var(--paper);
   }
 </style>

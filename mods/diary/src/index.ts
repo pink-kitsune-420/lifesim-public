@@ -7,7 +7,9 @@ import {
   dayOf,
   fmtClock,
   MINUTES_PER_DAY,
+  money,
   SLOTS,
+  stripCurrencySuffix,
   WEEKDAYS,
   type Game,
   type Json,
@@ -62,7 +64,7 @@ function lowerFor(game: Game): (s: string) => string {
     return names.has(first) || first === 'I' ? s : s.charAt(0).toLowerCase() + s.slice(1);
   };
 }
-const euros = (n: number) => `€${Math.abs(n).toFixed(n % 1 === 0 ? 0 : 2)}`;
+const fmtDelta = (n: number) => money(Math.abs(n), { compact: true });
 
 interface DayFacts {
   places: string[];
@@ -91,7 +93,7 @@ export function factsOf(game: Game, from: number, to: number): DayFacts {
       open = null;
       return;
     }
-    const chose = open.chose.filter(Boolean).map((c) => lower(c.replace(/ \(€[\d.]+\)$/, '')));
+    const chose = open.chose.filter(Boolean).map((c) => lower(stripCurrencySuffix(c)));
     scenes.push({ t, text: chose.length ? `${open.title} (${chose.join(', then ')})` : open.title, short: open.title });
     open = null;
   };
@@ -157,7 +159,7 @@ export function writeDay(game: Game, day: number, moneyAtStart: number | null): 
   if (!placed) parts.splice(f.places.length ? parts.length : 1, 0, went);
   if (!top.length) parts.push(say(game, 'diary.quiet', { weekday }, { who: player }, String(day)));
   const delta = moneyAtStart === null ? 0 : Math.round((game.stat(player, MONEY) - moneyAtStart) * 100) / 100;
-  if (Math.abs(delta) >= 1) parts.push(delta > 0 ? `Ended the day ${euros(delta)} up.` : `Ended the day ${euros(delta)} down.`);
+  if (Math.abs(delta) >= 1) parts.push(delta > 0 ? `Ended the day ${fmtDelta(delta)} up.` : `Ended the day ${fmtDelta(delta)} down.`);
   const highlights = top
     .slice()
     .sort((a, b) => b.weight - a.weight || a.t - b.t)
@@ -166,7 +168,7 @@ export function writeDay(game: Game, day: number, moneyAtStart: number | null): 
     .map((it) => lower(it.short.replace(/\.$/, '')));
   const recap =
     `${weekday}, in short: ${highlights.length ? highlights.join('; ') : f.places.length ? `out to ${andList(f.places.slice(0, 3))}` : 'a quiet day in'}.` +
-    (Math.abs(delta) >= 1 ? ` ${euros(delta)} ${delta > 0 ? 'up' : 'down'}.` : '');
+    (Math.abs(delta) >= 1 ? ` ${fmtDelta(delta)} ${delta > 0 ? 'up' : 'down'}.` : '');
   return { day, text: parts.join(' '), recap };
 }
 

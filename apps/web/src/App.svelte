@@ -42,7 +42,7 @@
   <Title />
 {/if}
 
-{#if !animationLab && session.takenOver}
+{#if !animationLab && !sceneStudio && session.takenOver}
   <div class="taken" role="alertdialog" aria-modal="true" aria-labelledby="taken-title" aria-describedby="taken-text">
     <div class="box">
       <h2 id="taken-title">Playing on another device</h2>

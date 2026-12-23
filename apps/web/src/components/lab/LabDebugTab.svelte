@@ -22,6 +22,7 @@
     captureDebugSnapshot,
     copyDebugSnapshot,
     downloadDebugSnapshot,
+    onSwitch2D,
   }: {
     checkFile: HTMLInputElement | undefined;
     openCheck: (input: HTMLInputElement) => void;
@@ -39,6 +40,7 @@
     captureDebugSnapshot: () => void;
     copyDebugSnapshot: () => void;
     downloadDebugSnapshot: () => void;
+    onSwitch2D?: () => void;
   } = $props();
 </script>
 
@@ -46,6 +48,11 @@
   <div class="workspace-intro">
     <h3>Debug &amp; reproduce</h3>
     <p>Check the current skin and compare the numbers as you edit. Use Pin view for a visual comparison.</p>
+    {#if onSwitch2D}
+      <div class="btn-strip" style="margin-top: 0.45rem;">
+        <button type="button" class="pill-btn" data-testid="lab-dev-2d-parity" onclick={onSwitch2D}>2D Puppet &amp; Sprite Parity</button>
+      </div>
+    {/if}
   </div>
   <section class="review-panel" aria-label="Mesh checks">
     <div class="snapshot-heading">

@@ -747,7 +747,7 @@ export function registerPoker(api: ModApi) {
           : 'Use any five of your two private cards and the five community cards.') +
         (h && h.minRaise === undefined
           ? ' This saved hand uses fixed-limit bets.'
-          : ' Each hand starts with equal 50-chip stacks. Blinds are 1 and 2. Choose a raise total or go all in. An unmatched wager returns to its owner. In cash play, 10 chips equal €1. Finishing early checks or folds your local seats and pays out the hand.') +
+          : ` Each hand starts with equal 50-chip stacks. Blinds are 1 and 2. Choose a raise total or go all in. An unmatched wager returns to its owner. In cash play, 10 chips equal ${money(1, { compact: true })}. Finishing early checks or folds your local seats and pays out the hand.`) +
         ' Play proceeds clockwise. With two seats the dealer posts the small blind. With three or more the two seats after the dealer post blinds. Tied winners split the pot; extra chips go clockwise from the dealer’s left.';
       return {
         title: pokerNames[t.variant] + (t.seats.length === 2 ? ' with ' + seatName(g, t.seats[1]!) : ' table'),

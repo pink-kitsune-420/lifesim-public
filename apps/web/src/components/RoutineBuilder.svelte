@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { WEEKDAYS_SHORT, weekdayOf } from '@lifesim/engine';
+  import { money, WEEKDAYS_SHORT, weekdayOf } from '@lifesim/engine';
   import {
     ALL_FITNESS_GEAR_LABELS,
     HOME_FITNESS_EQUIPMENT_IDS,
@@ -961,7 +961,7 @@
           {@const owned = view.eq.ownedIds.has(g.id)}
           <div class="gear-pill" class:owned>
             <strong>{g.label}</strong>
-            <span>{owned ? 'Owned & ready' : `€${g.price} at ${view.gearShop}`}</span>
+            <span>{owned ? 'Owned & ready' : `${money(g.price, { compact: true })} at ${view.gearShop}`}</span>
           </div>
         {/each}
       </div>

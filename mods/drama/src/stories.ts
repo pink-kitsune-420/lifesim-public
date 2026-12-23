@@ -2,7 +2,7 @@
 // it, and the choices lead to different places. The passive choice is the fallback: a player who walks away from the
 // screen gets that one after a while.
 
-import { hm, MINUTES_PER_DAY, type Game, type Json } from '@lifesim/engine';
+import { hm, MINUTES_PER_DAY, money, type Game, type Json } from '@lifesim/engine';
 import { MONEY, type OutOfOrder, pay, addStatsPaying } from '@lifesim/mod-core-life';
 import { phoneCall } from '@lifesim/mod-phone';
 import type { StoryCtx, StoryletDef } from '@lifesim/mod-story';
@@ -10,7 +10,7 @@ import type { StoryCtx, StoryletDef } from '@lifesim/mod-story';
 const me = (c: StoryCtx) => c.actor.id;
 const atHome = (c: StoryCtx) => c.actor.location === c.actor.homeId;
 const cash = (c: StoryCtx) => c.game.stat(me(c), MONEY);
-const canPay = (n: number) => (c: StoryCtx) => cash(c) >= n || `You can't spare €${n}.`;
+const canPay = (n: number) => (c: StoryCtx) => cash(c) >= n || `You can't spare ${money(n, { compact: true })}.`;
 const remember = (c: StoryCtx, text: string, salience = 4) => c.game.remember(me(c), [], text, { kind: 'life', salience });
 
 /** Fix things at the player's home now (an emergency plumber). */
@@ -35,7 +35,7 @@ export const DRAMA_STORIES: StoryletDef[] = [
         choices: [
           {
             id: 'treat',
-            label: 'Treat yourself (€25)',
+            label: () => `Treat yourself (${money(25, { compact: true })})`,
             choose: (c) => {
               addStatsPaying(c.game, me(c), { [MONEY]: -25, 'need.fun': 15 }, { with: 'Shops', category: 'shopping', note: 'A treat' });
               remember(c, 'Got some money back and spent a little of it on myself.');
@@ -44,7 +44,7 @@ export const DRAMA_STORIES: StoryletDef[] = [
           },
           {
             id: 'share',
-            label: 'Send some to family (€30)',
+            label: () => `Send some to family (${money(30, { compact: true })})`,
             choose: (c) => {
               addStatsPaying(
                 c.game,
@@ -72,7 +72,7 @@ export const DRAMA_STORIES: StoryletDef[] = [
     picture: 'a crumpled banknote poking out of a coat pocket',
     steps: {
       start: {
-        text: (c) => c.game.text('drama.found-money', c.vars),
+        text: (c) => c.game.text('drama.found-money', { ...c.vars, amount: money(20, { compact: true }) }),
         tone: 'good',
         choices: [
           {
@@ -141,7 +141,7 @@ export const DRAMA_STORIES: StoryletDef[] = [
         choices: [
           {
             id: 'go',
-            label: 'Go and join in (€10)',
+            label: () => `Go and join in (${money(10, { compact: true })})`,
             minutes: 90,
             available: canPay(10),
             choose: (c) => {
@@ -215,7 +215,7 @@ export const DRAMA_STORIES: StoryletDef[] = [
         choices: [
           {
             id: 'emergency',
-            label: 'Call an emergency plumber (€80)',
+            label: () => `Call an emergency plumber (${money(80, { compact: true })})`,
             minutes: 90,
             available: canPay(80),
             choose: (c) => {
@@ -262,7 +262,7 @@ export const DRAMA_STORIES: StoryletDef[] = [
           },
           {
             id: 'pint',
-            label: 'Drown your sorrows (€10)',
+            label: () => `Drown your sorrows (${money(10, { compact: true })})`,
             minutes: 90,
             available: canPay(10),
             choose: (c) => {
@@ -312,7 +312,7 @@ export const DRAMA_STORIES: StoryletDef[] = [
           },
           {
             id: 'out',
-            label: 'Go out until it’s back (€8)',
+            label: () => `Go out until it’s back (${money(8, { compact: true })})`,
             minutes: 120,
             available: canPay(8),
             choose: (c) => {
@@ -377,7 +377,7 @@ export const DRAMA_STORIES: StoryletDef[] = [
     picture: 'an empty jacket pocket and a bank card on a counter',
     steps: {
       start: {
-        text: (c) => c.game.text('drama.lost-wallet'),
+        text: (c) => c.game.text('drama.lost-wallet', { amount: money(40, { compact: true }) }),
         tone: 'bad',
         choices: [
           {
@@ -391,7 +391,7 @@ export const DRAMA_STORIES: StoryletDef[] = [
                 remember(c, 'Lost my wallet; someone handed it in, money and all.', 5);
                 return { text: 'At the third place you ask, someone has handed it in. Money and all. You could hug them.', tone: 'good' };
               }
-              remember(c, 'Lost my wallet, and €40 with it. Reported it; nothing yet.', 5);
+              remember(c, `Lost my wallet, and ${money(40, { compact: true })} with it. Reported it; nothing yet.`, 5);
               return { text: 'An hour of asking around. Nothing. At least the cards are cancelled.' };
             },
           },
@@ -401,8 +401,8 @@ export const DRAMA_STORIES: StoryletDef[] = [
             fallback: true,
             choose: (c) => {
               c.game.addStats(me(c), { 'need.fun': -5 });
-              remember(c, 'Lost my wallet, and €40 with it.', 5);
-              return { text: 'Ten minutes on hold, three passwords, done. The €40 is gone.' };
+              remember(c, `Lost my wallet, and ${money(40, { compact: true })} with it.`, 5);
+              return { text: `Ten minutes on hold, three passwords, done. The ${money(40, { compact: true })} is gone.` };
             },
           },
         ],

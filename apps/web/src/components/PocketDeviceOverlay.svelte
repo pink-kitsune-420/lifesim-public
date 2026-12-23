@@ -343,7 +343,9 @@
           {/if}
           {#if v.device.recommendedUpgrade}
             <p class="dev-meta">
-              Upgrade at gear/tech shops: <strong>{v.device.recommendedUpgrade.label}</strong> (€{v.device.recommendedUpgrade.price})
+              Upgrade at gear/tech shops: <strong>{v.device.recommendedUpgrade.label}</strong> ({money(v.device.recommendedUpgrade.price, {
+                compact: true,
+              })})
             </p>
           {/if}
         </section>

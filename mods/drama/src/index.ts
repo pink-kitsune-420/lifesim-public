@@ -2,7 +2,7 @@
 // What happens follows a tension curve: a player who is struggling mostly gets relief, one who is thriving mostly
 // gets trouble. Events have their own cooldowns and live in a registry, so other mods can add more.
 
-import { hm, minuteOfDay, MINUTES_PER_DAY, Rng, type Game, type GameEvent, type Json, type ModDefinition, type World } from '@lifesim/engine';
+import { hm, minuteOfDay, MINUTES_PER_DAY, money, Rng, type Game, type GameEvent, type Json, type ModDefinition, type World } from '@lifesim/engine';
 import { computeMood, customStoryletsOf, MONEY, pay, storyDirectorConfigOf, type OutOfOrder } from '@lifesim/mod-core-life';
 import { getJob, layOff } from '@lifesim/mod-work';
 import { phonePost } from '@lifesim/mod-phone';
@@ -265,7 +265,7 @@ export const EVENTS: DramaDef[] = [
     fire(game, d) {
       const amount = d.int(50, 150);
       pay(game, game.world.playerId, amount, { with: 'Tax office', category: 'windfall', note: 'Refund' });
-      startStory(game, 'drama.windfall', { vars: { amount: `€${amount}` } });
+      startStory(game, 'drama.windfall', { vars: { amount: money(amount, { compact: true }) } });
     },
   },
   {
@@ -519,9 +519,9 @@ export const drama: ModDefinition = {
       'An old deposit you had given up on comes back: {amount}.',
     ]);
     api.text('drama.found-money', [
-      "You find a €20 note in the pocket of a jacket you haven't worn in months.",
-      'A crumpled note in your coat pocket: €20 you forgot you had.',
-      "There's €20 tucked in a book you haven't opened in ages.",
+      "You find a {amount} note in the pocket of a jacket you haven't worn in months.",
+      'A crumpled note in your coat pocket: {amount} you forgot you had.',
+      "There's {amount} tucked in a book you haven't opened in ages.",
     ]);
     api.text('drama.old-friend', [
       'You talk for an hour and laugh more than you have in weeks.',
@@ -552,6 +552,6 @@ export const drama: ModDefinition = {
       'A car alarm, on and off, until dawn. You barely slept.',
       'You lay awake for hours, mind racing. Barely any sleep.',
     ]);
-    api.text('drama.lost-wallet', ['Your wallet is gone: dropped or lifted, you will never know. €40 and an afternoon of cancelling cards.']);
+    api.text('drama.lost-wallet', ['Your wallet is gone: dropped or lifted, you will never know. {amount} and an afternoon of cancelling cards.']);
   },
 };

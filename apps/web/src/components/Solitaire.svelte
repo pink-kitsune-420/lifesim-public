@@ -584,7 +584,7 @@
   }
   .table button:focus-visible,
   .tools button:focus-visible {
-    outline: 3px solid #60cfff;
+    outline: 3px solid var(--sodium);
     outline-offset: -3px;
     z-index: 1;
   }
@@ -629,7 +629,7 @@
     margin-inline-start: auto;
   }
   .tools .finish {
-    border-color: #93bf9d;
+    border-color: var(--good);
   }
   .options,
   .confirmation .tools {

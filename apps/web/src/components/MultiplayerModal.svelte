@@ -361,7 +361,7 @@
     position: fixed;
     inset: 0;
     z-index: var(--z-cutscene);
-    background: rgba(10, 12, 20, 0.72);
+    background: var(--modal-backdrop);
     display: grid;
     place-items: center;
     padding: 1rem;
@@ -370,12 +370,12 @@
     width: min(680px, 100%);
     max-height: 90vh;
     overflow-y: auto;
-    background: var(--surface, #1b1f2e);
-    color: var(--ink, #f1f5f9);
-    border: 1px solid rgba(255, 255, 255, 0.14);
-    border-radius: 14px;
+    background: var(--raised);
+    color: var(--paper);
+    border: 1px solid var(--line);
+    border-radius: var(--r-lg);
     padding: 1.1rem 1.25rem;
-    box-shadow: 0 22px 60px rgba(0, 0, 0, 0.45);
+    box-shadow: var(--modal-shadow);
   }
   .mp-head {
     display: flex;
@@ -414,9 +414,9 @@
     cursor: pointer;
   }
   .mp-tabs button.active {
-    background: #38bdf8;
-    color: #0f172a;
-    border-color: #38bdf8;
+    background: var(--sodium);
+    color: var(--ink-on-accent);
+    border-color: var(--sodium);
     font-weight: 600;
   }
   .mp-body {
@@ -441,9 +441,9 @@
   select {
     padding: 0.45rem 0.6rem;
     border-radius: 8px;
-    border: 1px solid rgba(255, 255, 255, 0.2);
-    background: rgba(15, 23, 42, 0.65);
-    color: inherit;
+    border: 1px solid var(--line);
+    background: var(--sunken);
+    color: var(--paper);
   }
   .mp-manifest,
   .mp-status-card {
@@ -466,8 +466,9 @@
     font-size: 0.76rem;
     padding: 0.2rem 0.55rem;
     border-radius: 999px;
-    background: rgba(56, 189, 248, 0.18);
-    border: 1px solid rgba(56, 189, 248, 0.45);
+    background: var(--sodium-dim);
+    border: 1px solid color-mix(in srgb, var(--sodium) 55%, transparent);
+    color: var(--paper);
   }
   .mp-meta,
   .mp-notice {
@@ -487,7 +488,7 @@
   .mp-warning-gate h3 {
     margin: 0;
     font-size: 0.92rem;
-    color: #fcd34d;
+    color: var(--warn);
   }
   .mp-warning-copy {
     margin: 0;
@@ -516,33 +517,33 @@
     font-weight: 600;
   }
   button.primary {
-    background: #38bdf8;
-    color: #0f172a;
-    border-color: #38bdf8;
+    background: var(--sodium);
+    color: var(--ink-on-accent);
+    border-color: var(--sodium);
   }
   button.primary:disabled {
     opacity: 0.45;
     cursor: not-allowed;
   }
   button.secondary {
-    background: rgba(255, 255, 255, 0.08);
-    color: inherit;
+    background: var(--panel-elevated);
+    color: var(--paper);
   }
   button.danger {
-    background: #ef4444;
-    color: #fff;
-    border-color: #ef4444;
+    background: var(--bad);
+    color: var(--ink-on-accent);
+    border-color: var(--bad);
   }
   .mp-error {
     margin: 0;
-    color: #fca5a5;
+    color: var(--bad);
     font-size: 0.84rem;
   }
   .mp-code-block {
-    border: 1px solid rgba(255, 255, 255, 0.14);
+    border: 1px solid var(--line);
     border-radius: 8px;
     padding: 0.6rem 0.75rem;
-    background: rgba(15, 23, 42, 0.65);
+    background: var(--sunken);
   }
   .mp-code-head {
     display: flex;

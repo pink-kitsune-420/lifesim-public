@@ -214,13 +214,16 @@
   .active-filter {
     display: inline-flex;
     align-items: center;
-    gap: 0.35rem;
+    gap: 0.4rem;
     grid-column: 1 / -1;
+    justify-self: start;
     width: auto;
     cursor: pointer;
   }
-  .active-filter input {
+  .active-filter input[type='checkbox'] {
     width: auto;
+    flex: none;
+    margin: 0;
   }
   .results-meta {
     display: flex;

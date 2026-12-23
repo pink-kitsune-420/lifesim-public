@@ -5,7 +5,7 @@
 //
 // Setting-free: casts come from relationships, memories and goals, never from place or person ids.
 
-import { freshPick, MINUTES_PER_DAY, Rng, type Game, type Id, type Json } from '@lifesim/engine';
+import { freshPick, MINUTES_PER_DAY, money, Rng, type Game, type Id, type Json } from '@lifesim/engine';
 import { MONEY, pay, addStatsPaying } from '@lifesim/mod-core-life';
 import type { StoryChoice, StoryCtx, StoryletDef } from '@lifesim/mod-story';
 import type { Valence } from './index';
@@ -227,7 +227,9 @@ const FAVOUR_ASK: Record<string, { ask: string; yes: string; minutes: number; co
   },
   lend: {
     ask: 'drama.favour.lend',
-    yes: 'Lend the €20',
+    get yes() {
+      return `Lend the ${money(20, { compact: true })}`;
+    },
     minutes: 0,
     cost: 20,
     done: 'You send it. {first} replies with a row of hearts and "Friday, promise."',
@@ -242,7 +244,7 @@ const fill = (s: string, vars: Record<string, string>) => s.replace(/\{(\w+)\}/g
  */
 function byKind(
   base: string,
-  spec: Record<string, { label: string; minutes: number }>,
+  spec: Record<string, { label: string | ((c: StoryCtx) => string); minutes: number }>,
   choose: StoryChoice['choose'],
   can?: (c: StoryCtx) => boolean | string,
 ): StoryChoice[] {
@@ -258,7 +260,12 @@ function byKind(
 const favourChoices: StoryChoice[] = [
   ...byKind(
     'help',
-    Object.fromEntries(Object.entries(FAVOUR_ASK).map(([k, a]) => [k, { label: a.yes, minutes: a.minutes }])),
+    Object.fromEntries(
+      Object.entries(FAVOUR_ASK).map(([k, a]) => [
+        k,
+        { label: k === 'lend' ? () => `Lend the ${money(20, { compact: true })}` : a.yes, minutes: a.minutes },
+      ]),
+    ),
     (c) => {
       const a = FAVOUR_ASK[c.vars.kind ?? 'wardrobe']!;
       const v = { ...c.vars, me: me(c) };
@@ -273,7 +280,7 @@ const favourChoices: StoryChoice[] = [
     },
     (c) => {
       const a = FAVOUR_ASK[c.vars.kind ?? 'wardrobe']!;
-      return !a.cost || c.game.stat(P(c.game), MONEY) >= a.cost || `You don't have €${a.cost} to spare.`;
+      return !a.cost || c.game.stat(P(c.game), MONEY) >= a.cost || `You don't have ${money(a.cost, { compact: true })} to spare.`;
     },
   ),
   {
@@ -300,7 +307,13 @@ export const SITUATION_STORIES: StoryletDef[] = [
         plants: 'a crowded windowsill of house plants beside a small watering can',
         lend: 'a phone lying on a kitchen table, a message on its screen',
       })[c.vars.kind ?? ''] ?? 'a phone lying on a kitchen table',
-    steps: { start: { text: (c) => opening(c.game, FAVOUR_ASK[c.vars.kind ?? 'wardrobe']!.ask, c.vars), tone: 'warn', choices: favourChoices } },
+    steps: {
+      start: {
+        text: (c) => opening(c.game, FAVOUR_ASK[c.vars.kind ?? 'wardrobe']!.ask, { ...c.vars, amount: money(20, { compact: true }) }),
+        tone: 'warn',
+        choices: favourChoices,
+      },
+    },
   },
   {
     id: 'drama.invite',
@@ -349,13 +362,13 @@ export const SITUATION_STORIES: StoryletDef[] = [
       })[c.vars.kind ?? ''] ?? 'an open door onto a bright street',
     steps: {
       start: {
-        text: (c) => opening(c.game, `drama.goal.${c.vars.kind}`, c.vars),
+        text: (c) => opening(c.game, `drama.goal.${c.vars.kind}`, { ...c.vars, amount: money(60, { compact: true }) }),
         tone: 'good',
         choices: [
           ...byKind(
             'take',
             {
-              savings: { label: 'Take the job (€60)', minutes: 180 },
+              savings: { label: () => `Take the job (${money(60, { compact: true })})`, minutes: 180 },
               fit: { label: 'Go for the run', minutes: 60 },
               friends: { label: 'Go to the quiz', minutes: 120 },
               promotion: { label: 'Stay on', minutes: 60 },
@@ -371,7 +384,7 @@ export const SITUATION_STORIES: StoryletDef[] = [
                 const job = c.game.player.flags.job as { performance?: number } | undefined;
                 if (job) c.game.setFlag(P(c.game), 'job', { ...job, performance: Math.min(100, (job.performance ?? 50) + 6) } as unknown as Json);
               }
-              const done = c.game.text(`drama.goal.${k}.done`, c.vars);
+              const done = c.game.text(`drama.goal.${k}.done`, { ...c.vars, amount: money(60, { compact: true }) });
               c.game.remember(P(c.game), [], done, { kind: 'life', salience: 5 });
               openThread(c.game, 'drama.goal-again', undefined, dice(c, 'goal'), 3, 6, { kind: k ?? '' });
               return { text: done, tone: 'good' };
@@ -490,12 +503,12 @@ export const SITUATION_STORIES: StoryletDef[] = [
     picture: 'a folded banknote beside a takeaway coffee cup on a table',
     steps: {
       start: {
-        text: (c) => opening(c.game, 'drama.loan-back', c.vars),
+        text: (c) => opening(c.game, 'drama.loan-back', { ...c.vars, amount: money(20, { compact: true }) }),
         tone: 'good',
         choices: [
           {
             id: 'take',
-            label: 'Take the €20',
+            label: () => `Take the ${money(20, { compact: true })}`,
             fallback: true,
             choose(c) {
               pay(c.game, P(c.game), 20, { with: c.vars.first ?? 'A friend', category: 'gifts and favours', note: 'Paid back' });
@@ -588,13 +601,13 @@ export const SITUATION_STORIES: StoryletDef[] = [
       })[c.vars.kind ?? ''] ?? 'an open door onto a bright street',
     steps: {
       start: {
-        text: (c) => opening(c.game, `drama.goal-again.${c.vars.kind}`, c.vars),
+        text: (c) => opening(c.game, `drama.goal-again.${c.vars.kind}`, { ...c.vars, amount: money(40, { compact: true }) }),
         tone: 'good',
         choices: [
           ...byKind(
             'yes',
             {
-              savings: { label: 'Say yes (€40)', minutes: 120 },
+              savings: { label: () => `Say yes (${money(40, { compact: true })})`, minutes: 120 },
               fit: { label: 'Join them', minutes: 60 },
               friends: { label: 'Go', minutes: 120 },
               promotion: { label: 'Take it on', minutes: 0 },
@@ -607,7 +620,7 @@ export const SITUATION_STORIES: StoryletDef[] = [
               else if (k === 'friends') c.game.addStats(P(c.game), { 'need.social': 25, 'need.fun': 15 });
               else c.game.addStats(P(c.game), { 'need.energy': -5, 'skill.charisma': 1 });
               c.game.remember(P(c.game), [], 'Said yes when it came round again.', { kind: 'life', salience: 4 });
-              return { text: c.game.text(`drama.goal-again.${k}.done`, c.vars), tone: 'good' };
+              return { text: c.game.text(`drama.goal-again.${k}.done`, { ...c.vars, amount: money(40, { compact: true }) }), tone: 'good' };
             },
           ),
           {
@@ -733,9 +746,9 @@ export const SITUATION_TEXTS: Record<string, string[]> = {
     '"Tiny favour," {first} writes. "I\'m away a few days. Could you water my plants? Key\'s with the neighbour."',
   ],
   'drama.favour.lend': [
-    '{first} messages, clearly embarrassed: payday is late and rent is due. Could you lend €20 until Friday?',
-    'A quiet word from {first}: "I hate asking. Twenty euros till Friday? I\'m short this week."',
-    '{first} calls, awkward: "Could you tide me over with €20 till Friday? The bank is being slow."',
+    '{first} messages, clearly embarrassed: payday is late and rent is due. Could you lend {amount} until Friday?',
+    'A quiet word from {first}: "I hate asking. {amount} till Friday? I\'m short this week."',
+    '{first} calls, awkward: "Could you tide me over with {amount} till Friday? The bank is being slow."',
   ],
   'drama.invite': [
     '{first} has two tickets for a band at {venue} tonight and the friend who was coming dropped out. "Want the other one?"',
@@ -747,10 +760,10 @@ export const SITUATION_TEXTS: Record<string, string[]> = {
     'The band is better than either of you expected. You walk home with ringing ears and a grin.',
   ],
   'drama.goal.savings': [
-    'Someone down the street needs a hand clearing out a shed on short notice. Three hours, €60 cash.',
-    'A neighbour of a neighbour is paying €60 for help with a move this afternoon. Three hours, cash.',
+    'Someone down the street needs a hand clearing out a shed on short notice. Three hours, {amount} cash.',
+    'A neighbour of a neighbour is paying {amount} for help with a move this afternoon. Three hours, cash.',
   ],
-  'drama.goal.savings.done': ['Three dusty hours and €60 in your pocket. The savings pot gets a little fatter.'],
+  'drama.goal.savings.done': ['Three dusty hours and {amount} in your pocket. The savings pot gets a little fatter.'],
   'drama.goal.fit': [
     'The sun is out and your running shoes are by the door. A good day for a proper run.',
     'A running group is meeting at the corner in ten minutes. Anyone welcome, they said.',
@@ -782,9 +795,9 @@ export const SITUATION_TEXTS: Record<string, string[]> = {
     'You wave to {first} across the street. A small wave comes back, a beat too late.',
   ],
   'drama.loan-back': [
-    '{first} sends the €20 back, with "plus a coffee for the interest, whenever you like."',
-    'A transfer from {first}: €20, "thanks for saving my week."',
-    '{first} hands you a folded €20 note and a coffee. "Interest," says {first}, nodding at the cup.',
+    '{first} sends the {amount} back, with "plus a coffee for the interest, whenever you like."',
+    'A transfer from {first}: {amount}, "thanks for saving my week."',
+    '{first} hands you a folded {amount} note and a coffee. "Interest," says {first}, nodding at the cup.',
   ],
   'drama.invite-after': [
     '{first} sends a blurry photo from {venue}: the two of you, mid-chorus.',
@@ -797,10 +810,10 @@ export const SITUATION_TEXTS: Record<string, string[]> = {
     '{first} sends a voice note from {venue}, the band roaring behind: "You\'d have loved this!"',
   ],
   'drama.goal-again.savings': [
-    'The shed people again: they were pleased last time and have more to shift. Two hours, €40.',
-    'Word got round that you work hard. Someone else wants a hand for an afternoon: €40.',
+    'The shed people again: they were pleased last time and have more to shift. Two hours, {amount}.',
+    'Word got round that you work hard. Someone else wants a hand for an afternoon: {amount}.',
   ],
-  'drama.goal-again.savings.done': ['Two more hours, €40 more in the pot. It is adding up.'],
+  'drama.goal-again.savings.done': ['Two more hours, {amount} more in the pot. It is adding up.'],
   'drama.goal-again.fit': [
     'The runners from the corner wave you over again. "Same time, same route?"',
     'Your legs have recovered, mostly. The running group is heading out again.',

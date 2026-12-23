@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { dayOf, fmtClock, SLOTS, WEEKDAYS } from '@lifesim/engine';
+  import { dayOf, fmtClock, money, SLOTS, WEEKDAYS } from '@lifesim/engine';
   import {
     addPlayerDiaryNote,
     attendCalendarEvent,
@@ -111,8 +111,9 @@
           <div>
             <strong>No Physical Journal or Device Carried</strong>
             <small>
-              Mental memories and AI story tracking always work here automatically. Buy a <strong>Pocket Diary (€8)</strong> or carry a Smartphone/Ledger
-              to read and write structured journal entries.
+              Mental memories and AI story tracking always work here automatically. Buy a <strong>
+                Pocket Diary ({money(8, { compact: true })})
+              </strong> or carry a Smartphone/Ledger to read and write structured journal entries.
             </small>
           </div>
         </div>
@@ -130,8 +131,9 @@
           <div>
             <strong>No Physical Journal or Device Carried</strong>
             <small>
-              Mental memories and AI story tracking always work here automatically. Buy a <strong>Pocket Diary (€8)</strong> or carry a Smartphone/Ledger
-              to read and write structured journal entries.
+              Mental memories and AI story tracking always work here automatically. Buy a <strong>
+                Pocket Diary ({money(8, { compact: true })})
+              </strong> or carry a Smartphone/Ledger to read and write structured journal entries.
             </small>
           </div>
         {/if}

@@ -2,7 +2,7 @@
 // reached through what actually happens in the world. Each goal reads the state another mod keeps, so a goal is only
 // offered when that mod is on. Mods add goals to the `aspirations` registry.
 
-import { MINUTES_PER_DAY, SLOTS, skillLevel, type Game, type Id, type Json, type ModDefinition, type PanelBlock } from '@lifesim/engine';
+import { MINUTES_PER_DAY, SLOTS, money, skillLevel, type Game, type Id, type Json, type ModDefinition, type PanelBlock } from '@lifesim/engine';
 import { SAVINGS } from '@lifesim/mod-bank';
 import { canEnter } from '@lifesim/mod-core-life';
 import type { JobDef } from '@lifesim/mod-work';
@@ -43,8 +43,7 @@ export const aspirationsOf = (game: Game, who: Id): AspirationState => {
   return { active: s?.active ?? {}, done: s?.done ?? {} };
 };
 const setState = (game: Game, who: Id, s: AspirationState) => game.setFlag(who, 'aspirations', s as unknown as Json);
-/** €1,000.00: grouped, for goals that talk in round sums. */
-const euros = (n: number) => `€${n.toFixed(2).replace(/\B(?=(\d{3})+(?!\d))/g, ',')}`;
+const fmtGoalMoney = (n: number) => money(n, { grouped: true });
 const of = (value: number, total: number, text: string): Progress => ({ value: Math.min(value, total), of: total, text });
 
 const venues = (g: Game, who: Id) => Object.values(g.world.places).filter((p) => !p.hidden && canEnter(g, who, p));
@@ -92,10 +91,12 @@ const BUILTIN: AspirationDef[] = [
   {
     id: 'savings',
     next: () => 'Open Money and move spare funds into savings.',
-    label: `Put ${euros(1000)} aside`,
+    get label() {
+      return `Put ${fmtGoalMoney(1000)} aside`;
+    },
     description: 'A cushion in a savings account, for when things go wrong.',
     needs: 'bank',
-    progress: (game, who) => of(game.stat(who, SAVINGS), 1000, `${euros(game.stat(who, SAVINGS))} of ${euros(1000)} saved`),
+    progress: (game, who) => of(game.stat(who, SAVINGS), 1000, `${fmtGoalMoney(game.stat(who, SAVINGS))} of ${fmtGoalMoney(1000)} saved`),
   },
   {
     id: 'friends',

@@ -15,6 +15,7 @@
   import StoragePop from './StoragePop.svelte';
   import StoryDirectorPanel from './StoryDirectorPanel.svelte';
   import TrainingDashboard from './TrainingDashboard.svelte';
+  import WorldContentStudio from './WorldContentStudio.svelte';
   import Journal from './Journal.svelte';
   import People from './People.svelte';
   import SlotPanel from './SlotPanel.svelte';
@@ -125,6 +126,7 @@
       label: 'Studio & Advanced',
       items: [
         { id: 'director', label: 'Story Director', summary: 'Tone, scenes, calendar & world', icon: 'director' },
+        { id: 'studio', label: 'World & Content Studio', summary: 'Live Save expander, portable packs & creator tools', icon: 'studio' },
         { id: 'pictures', label: 'Pictures & Art', summary: 'AI art generator, backdrops & packs', icon: 'pictures' },
         { id: 'debug', label: 'Debug & Info', summary: 'World seed, playtest rec & cheats', icon: 'debug' },
       ],
@@ -158,6 +160,7 @@
     if (icon === 'train') return FITNESS_PATH;
     if (icon === 'director') return DIRECTOR_PATH;
     if (icon === 'ai') return SPARK_PATH;
+    if (icon === 'studio') return 'M4 7l8-4 8 4-8 4-8-4zM4 12l8 4 8-4M4 17l8 4 8-4';
     if (icon === 'pictures') return LOOK_ICONS.web;
     if (icon === 'debug') return ICONS.goals;
     return ICONS[icon as PauseSection] ?? LOOK_ICONS[icon] ?? LOOK_ICONS.menu;
@@ -206,7 +209,7 @@
 
 <svelte:window
   onkeydown={(e) => {
-    if (e.key !== 'Escape' || !ui.pause || ui.pop || ui.deviceOpen) return;
+    if (e.key !== 'Escape' || !ui.pause || ui.pop || ui.deviceOpen || document.querySelector('.look-modal')) return;
     e.preventDefault();
     ui.back();
   }}
@@ -218,6 +221,7 @@
   class="pause plain"
   oncancel={(e) => {
     e.preventDefault();
+    if (document.querySelector('.look-modal')) return;
     ui.back();
   }}
   aria-modal="true"
@@ -439,6 +443,13 @@
           <Pictures />
         {:else if at === 'director'}
           <StoryDirectorPanel />
+        {:else if at === 'studio'}
+          <div class="creator-launch" role="group" aria-label="Creator tools" data-testid="pause-creator-tools">
+            <span class="creator-launch-lbl">Creator Tools</span>
+            <button type="button" class="creator-launch-btn" onclick={() => (window.location.hash = 'animation-lab')}>Animation Lab ↗</button>
+            <button type="button" class="creator-launch-btn" onclick={() => (window.location.hash = 'scene-studio')}>Scene Studio ↗</button>
+          </div>
+          <WorldContentStudio embedded initialTab="live" />
         {:else if customEngineSection?.slot}
           {@const customPanels = v.slot(customEngineSection.slot)}
           {#each customPanels as p (p.id)}<div class="block"><SlotPanel panel={p} heading="h3" /></div>{/each}
@@ -452,6 +463,39 @@
 </dialog>
 
 <style>
+  .creator-launch {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.45rem;
+    margin-bottom: 0.75rem;
+    padding: 0.55rem 0.75rem;
+    border: 1px solid var(--line);
+    border-radius: var(--r-md);
+    background: var(--sunken);
+  }
+  .creator-launch-lbl {
+    font-size: var(--t-xs);
+    font-weight: 750;
+    text-transform: uppercase;
+    letter-spacing: 0.05em;
+    color: var(--sodium);
+    margin-right: 0.25rem;
+  }
+  .creator-launch-btn {
+    min-height: 2.15rem;
+    padding: 0.25rem 0.7rem;
+    border-radius: var(--r-sm);
+    border: 1px solid var(--line);
+    background: var(--raised);
+    color: var(--paper);
+    font-size: var(--t-xs);
+    font-weight: 650;
+    cursor: pointer;
+  }
+  .creator-launch-btn:hover {
+    border-color: var(--sodium);
+  }
   .screen :global([tabindex='-1']) {
     scroll-margin-block-start: 4.5rem;
   }

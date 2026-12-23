@@ -9,7 +9,7 @@ import { digestionOf, portionMass } from './digestion';
 // - Portable JSON Rules Pack export/import for players, modders & AI (World Forge)
 // 100% deterministic, event-sourced, replay-safe, and setting-free.
 
-import { dayOf, minuteOfDay, MINUTES_PER_DAY, type Game, type Id, type Json, type ModApi } from '@lifesim/engine';
+import { dayOf, minuteOfDay, MINUTES_PER_DAY, money, type Game, type Id, type Json, type ModApi } from '@lifesim/engine';
 import { BODY_ZONE_BY_ID, type BodyZoneId } from './body-zones-data';
 import { absorbNutrients, vitalsOf } from './food-health';
 import { hasWeatherProtection } from './character-state';
@@ -1172,7 +1172,7 @@ export function contractAcuteAilment(
 }
 
 export function administerVaccine(game: Game, who: Id, vaccineId = 'vac.seasonal-flu', cost = 15): { ok: boolean; message: string } {
-  if (cost > 0 && game.stat(who, 'money') < cost) return { ok: false, message: `Need €${cost} for vaccination.` };
+  if (cost > 0 && game.stat(who, 'money') < cost) return { ok: false, message: `Need ${money(cost, { compact: true })} for vaccination.` };
   if (cost > 0) pay(game, who, -cost, { with: 'Clinic Vaccination', category: 'health', note: 'Seasonal flu & viral vaccine' });
   const st = medicalStateOf(game, who);
   const until = game.world.time + 60 * MINUTES_PER_DAY;
@@ -1194,7 +1194,7 @@ export function runClinicalTriageAndDiagnose(
   fee = 25,
 ): { ok: boolean; diagnosed: string[]; prescriptionsIssued: PrescriptionOrder[]; message: string } {
   if (fee > 0 && game.stat(who, 'money') < fee)
-    return { ok: false, diagnosed: [], prescriptionsIssued: [], message: `Need €${fee} for clinic triage.` };
+    return { ok: false, diagnosed: [], prescriptionsIssued: [], message: `Need ${money(fee, { compact: true })} for clinic triage.` };
   if (fee > 0) pay(game, who, -fee, { with: 'Clinic Triage & Exam', category: 'health', note: 'Medical diagnosis & care plan' });
 
   const st = medicalStateOf(game, who);
@@ -1263,13 +1263,13 @@ export function fillPrescription(game: Game, who: Id, rxId: Id): { ok: boolean; 
   const idx = st.prescriptions.findIndex((r) => r.id === rxId && !r.filled);
   if (idx < 0) return { ok: false, message: 'Prescription not found or already filled.' };
   const rx = st.prescriptions[idx]!;
-  if (game.stat(who, 'money') < rx.cost) return { ok: false, message: `Need €${rx.cost} to pick up ${rx.label}.` };
+  if (game.stat(who, 'money') < rx.cost) return { ok: false, message: `Need ${money(rx.cost, { compact: true })} to pick up ${rx.label}.` };
   pay(game, who, -rx.cost, { with: 'Pharmacy Prescription', category: 'health', note: rx.label });
   const nextRx = st.prescriptions.map((r, i) => (i === idx ? { ...r, filled: true } : r));
   saveMedicalState(game, who, { ...st, prescriptions: nextRx });
   takeSubstance(game, who, rx.substanceId, { silent: true });
   game.advance(10);
-  const msg = `Picked up and started ${rx.label} from the pharmacy (€${rx.cost}).`;
+  const msg = `Picked up and started ${rx.label} from the pharmacy (${money(rx.cost, { compact: true })}).`;
   if (game.char(who).isPlayer) game.narrate(msg, 'good');
   return { ok: true, message: msg };
 }

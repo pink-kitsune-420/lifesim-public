@@ -2,7 +2,7 @@
 // 100% deterministic, event-sourced, replay-safe, and setting-free.
 // Any mod can register new fitness tracks or martial arts styles via `registerTrainingDiscipline(api, def)`.
 
-import { hm, minuteOfDay, MINUTES_PER_DAY, type Game, type Id, type Json, type ModApi, type Place } from '@lifesim/engine';
+import { hm, minuteOfDay, MINUTES_PER_DAY, money, type Game, type Id, type Json, type ModApi, type Place } from '@lifesim/engine';
 import { applyBodyZoneTraining } from './body-conditioning';
 import { ATTRIBUTES } from './character-state';
 import { absorbNutrients, vitalsOf, vitalsReport } from './food-health';
@@ -631,7 +631,7 @@ function saveTraining(game: Game, who: Id, next: TrainingState): void {
 export function buyTrainingMembership(game: Game, who: Id, tier: MembershipTier): { ok: boolean; message: string } {
   const plan = MEMBERSHIP_PLANS.find((m) => m.id === tier);
   if (!plan) return { ok: false, message: 'Unknown membership plan.' };
-  if (game.stat(who, MONEY) < plan.price) return { ok: false, message: `Need €${plan.price.toFixed(2)} for ${plan.label}.` };
+  if (game.stat(who, MONEY) < plan.price) return { ok: false, message: `Need ${money(plan.price)} for ${plan.label}.` };
   const st = trainingStateOf(game, who);
   const base = Math.max(game.world.time, st.memberships[tier] ?? 0);
   const until = base + plan.days * MINUTES_PER_DAY;
@@ -848,7 +848,8 @@ export function trainDiscipline(game: Game, who: Id, disciplineId: Id): { ok: bo
   if (venue === 'gym' || venue === 'dojo') {
     if (!hasActiveMembership(game, who, venue)) {
       fee = venue === 'dojo' ? 8 : 6;
-      if (game.stat(who, MONEY) < fee) return { ok: false, xpGained: 0, message: `Drop-in costs €${fee} (or get a monthly membership).` };
+      if (game.stat(who, MONEY) < fee)
+        return { ok: false, xpGained: 0, message: `Drop-in costs ${money(fee, { compact: true })} (or get a monthly membership).` };
       pay(game, who, -fee, { with: place!.name, category: 'going out', note: `${def.label} drop-in` });
     }
   }
@@ -927,7 +928,8 @@ export function attendTrainingClass(game: Game, who: Id, classId: Id): { ok: boo
 
   const fee = hasActiveMembership(game, who, cl.venue) ? 0 : cl.dropInFee;
   if (fee > 0) {
-    if (game.stat(who, MONEY) < fee) return { ok: false, xpGained: 0, message: `Class drop-in is €${fee} (free with membership).` };
+    if (game.stat(who, MONEY) < fee)
+      return { ok: false, xpGained: 0, message: `Class drop-in is ${money(fee, { compact: true })} (free with membership).` };
     pay(game, who, -fee, { with: place.name, category: 'going out', note: cl.label });
   }
 
@@ -971,7 +973,8 @@ export function runSparringSession(game: Game, who: Id, disciplineId: Id): { ok:
   }
   if (game.stat(who, 'need.energy') < 20) return { ok: false, xpGained: 0, message: 'Too fatigued to spar cleanly — rest first.' };
   if (!hasActiveMembership(game, who, 'dojo')) {
-    if (game.stat(who, MONEY) < 8) return { ok: false, xpGained: 0, message: 'Open mat drop-in is €8 (free with Dojo membership).' };
+    if (game.stat(who, MONEY) < 8)
+      return { ok: false, xpGained: 0, message: `Open mat drop-in is ${money(8, { compact: true })} (free with Dojo membership).` };
     pay(game, who, -8, { with: place.name, category: 'going out', note: `${def.label} sparring` });
   }
 

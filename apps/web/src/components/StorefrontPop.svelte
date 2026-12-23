@@ -1,6 +1,14 @@
 <script lang="ts">
   import { onDestroy } from 'svelte';
-  import { money, type ActionOption, type EquipmentDef, type GarmentDef, type ShopDef, type ShoppingPresetDef } from '@lifesim/engine';
+  import {
+    getActiveCurrency,
+    money,
+    type ActionOption,
+    type EquipmentDef,
+    type GarmentDef,
+    type ShopDef,
+    type ShoppingPresetDef,
+  } from '@lifesim/engine';
   import {
     addToGroceryList,
     assetStore,
@@ -523,11 +531,19 @@
               aria-label="Shopping assistant goal"
               bind:value={aiGoal}
               placeholder={data.isGrocery
-                ? 'Ask Shopping Assistant (e.g. "3 high-protein dinners under €22" or "breakfast basics")…'
+                ? `Ask Shopping Assistant (e.g. "3 high-protein dinners under ${money(22, { compact: true })}" or "breakfast basics")…`
                 : 'Ask Shopping Assistant (e.g. "rainy commute kit" or "home storage upgrade")…'}
               maxlength="140"
             />
-            <input type="number" class="budget-in" aria-label="Optional max budget" bind:value={aiBudget} placeholder="Max €" min="1" step="5" />
+            <input
+              type="number"
+              class="budget-in"
+              aria-label="Optional max budget"
+              bind:value={aiBudget}
+              placeholder={`Max ${getActiveCurrency().symbol}`}
+              min="1"
+              step="5"
+            />
             <button type="submit" class="buy-btn" disabled={aiBusy || !aiGoal.trim()}>
               {aiBusy ? 'Planning…' : data.hasAI ? 'AI Suggest' : 'Suggest Cart'}
             </button>

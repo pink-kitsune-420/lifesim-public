@@ -5,7 +5,7 @@
 // director's own written pick plays instead. The model never sets a stat: effects are small deltas from the menu,
 // checked here when the event is written and clamped again when it plays. With no writer ready, nothing changes.
 
-import type { Game } from '@lifesim/engine';
+import { money, type Game } from '@lifesim/engine';
 import { MONEY, addStatsPaying } from '@lifesim/mod-core-life';
 import type { StoryChoice, StoryCtx, StoryletDef } from '@lifesim/mod-story';
 import type { Cast } from './situations';
@@ -109,7 +109,7 @@ const choice = (id: 'a' | 'b'): StoryChoice => ({
   label: (c) => c.vars[`label_${id}`] ?? (id === 'a' ? 'Go along with it' : 'Let it pass'),
   available: (c) => {
     const cost = spend(parse(c.vars[`effects_${id}`]));
-    return !cost || c.game.stat(c.actor.id, MONEY) >= cost || `You can't spare €${cost}.`;
+    return !cost || c.game.stat(c.actor.id, MONEY) >= cost || `You can't spare ${money(cost, { compact: true })}.`;
   },
   ...(id === 'b' ? { fallback: true } : {}),
   choose(c) {
