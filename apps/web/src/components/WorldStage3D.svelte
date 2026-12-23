@@ -1775,6 +1775,7 @@
     .hud-btn {
       min-height: 44px;
       min-width: 44px;
+      flex: none;
     }
   }
   @media (max-width: 640px) {
