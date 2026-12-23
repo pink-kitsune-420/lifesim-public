@@ -119,6 +119,9 @@ function chunkKey(worldId: string, cx: number, cy: number): string {
   return `${worldId}:${cx}:${cy}`;
 }
 
+/** What the streets grow from. Shared worlds set their own, so everyone gets the same town. */
+const townSeed = (world: World): number => (world.flags.townSeed as number | undefined) ?? (world.seed || 0);
+
 function prng(seed: number): () => number {
   let s = seed >>> 0 || 1;
   return () => {
@@ -373,7 +376,7 @@ function buildCityDistrictChunk(
     }
   }
 
-  const seed = hash32(`${worldId}|chunk|${cx}|${cy}|${world.seed}`);
+  const seed = hash32(`${worldId}|chunk|${cx}|${cy}|${townSeed(world)}`);
   const { plots, infill } = layOutDistrict(sortedPlaces, districtId, seed, savedTownPlan(world).places);
   for (const plot of plots)
     if (plot.kind === 'park') landmarks.push({ id: `park-${plot.placeId}`, kind: 'park', x: plot.x, y: plot.y, w: plot.w, h: plot.h });
@@ -397,7 +400,7 @@ function buildCityDistrictChunk(
 }
 
 function buildOuterFrontierChunk(world: World, worldId: string, biome: TownMapBiome, cx: number, cy: number): WorldMapChunk {
-  const seed = hash32(`${worldId}|outer|${cx}|${cy}|${world.seed}`);
+  const seed = hash32(`${worldId}|outer|${cx}|${cy}|${townSeed(world)}`);
   const rnd = prng(seed);
 
   // Harbour Town: chunks south of coast row (`cy >= 1`) are open sea chunks
@@ -544,7 +547,7 @@ export class WorldMapChunkDb {
   private readonly layouts = new WeakMap<World, { signature: string; plan: unknown; layout: TownLayout }>();
 
   private worldIdOf(world: World): string {
-    return `${world.scenario || 'world'}:${world.seed || 0}`;
+    return `${world.scenario || 'world'}:${townSeed(world)}`;
   }
 
   private persistOuterChunk(chunk: WorldMapChunk): void {

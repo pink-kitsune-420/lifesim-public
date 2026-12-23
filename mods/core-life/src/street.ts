@@ -130,7 +130,9 @@ function footing(game: Game): Omit<GroundItem, 'id'> {
   const pos = worldPositionOf(game.world);
   const room = currentRoomOf(game, place)?.id ?? null;
   // A saved spot in another room is out of date: only the room is certain.
-  if (pos && (pos.room === null || pos.room === room)) return { place, room: pos.room, x: pos.x, z: pos.z };
+  if (pos && (pos.room === null || pos.room === room)) {
+    return { place, room: pos.room, x: pos.x, z: pos.z };
+  }
   return { place, room };
 }
 
@@ -144,6 +146,7 @@ export function pilesHere(game: Game): GroundPile[] {
   });
 }
 
+const round2 = (n: number) => Math.round(n * 100) / 100;
 const droppable = (game: Game, item: Id) => {
   const tags = game.content.items.get(item)?.tags ?? [];
   // Clothes have their own places in a room (Room garments).
@@ -234,6 +237,9 @@ export function registerStreet(api: ModApi): void {
       const g = ctx.game;
       const item = ctx.variant!.key;
       const at = footing(g);
+      const yaw = worldPositionOf(g.world)?.yaw ?? 0;
+      // In front of your feet, not on them.
+      if (at.x !== undefined) Object.assign(at, { x: round2(at.x + Math.sin(yaw) * 0.6), z: round2(at.z! + Math.cos(yaw) * 0.6) });
       const near = pilesHere(g).find((p) => (p.x === undefined ? at.x === undefined : Math.hypot(p.x - (at.x ?? 1e9), p.z! - (at.z ?? 1e9)) < 0.8));
       const id = near?.id ?? String(1 + Math.max(0, ...Object.keys(groundOf(g.world)).map(Number)));
       if (!near) g.emit('world.ground.add', { id, ...at });

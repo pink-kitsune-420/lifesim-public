@@ -457,6 +457,8 @@ export class WorldMultiplayerClient {
     posture: WorldPosture;
     locomotion: WorldLocomotion;
     wearMode: string;
+    /** On the street, where positions run for kilometres. */
+    outdoors?: boolean;
     force?: boolean;
   }): void {
     const now = typeof performance !== 'undefined' ? performance.now() : Date.now();
@@ -465,6 +467,7 @@ export class WorldMultiplayerClient {
     this.send({
       type: 'transform',
       roomId: input.roomId,
+      outdoors: !!input.outdoors,
       x: input.x,
       z: input.z,
       yawRad: input.yawRad,

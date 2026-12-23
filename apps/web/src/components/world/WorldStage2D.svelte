@@ -18,6 +18,7 @@
   import { session } from '../../lib/session.svelte';
   import { ui } from '../../lib/ui.svelte';
   import type { ActivityStation } from '../../lib/world/activity-stations';
+  import { companyHere, shareWhereabouts } from '../../lib/world/company';
   import { stationBlocked, type Interactable } from '../../lib/world/interactables';
   import { PinchTracker } from '../../lib/world/pinch';
   import { WorldController } from '../../lib/world/world-controller';
@@ -433,6 +434,8 @@
       const stepRes = worldCtrl.step(rawDt, { moveX: walk.moveX, moveZ: walk.moveZ, sprint: walk.sprint });
       if (stepRes.portalTriggered) usePortal(stepRes.portalTriggered);
       street.update(worldCtrl);
+      shareWhereabouts(worldCtrl);
+      const others = [...worldCtrl.getNpcsInRoom(), ...companyHere(worldCtrl)];
       const player = worldCtrl.getPlayer();
       if (lastTarget && Math.hypot(player.x - lastTarget.x, player.z - lastTarget.z) < 0.25) {
         lastTarget = null;
@@ -483,6 +486,7 @@
         hoveredPortalId ?? '',
         nearestStation?.id ?? '',
         selectedNpcId ?? '',
+        others.map((o) => `${o.id}${o.x.toFixed(2)}${o.z.toFixed(2)}${o.yawRad.toFixed(1)}`).join(),
         session.version,
       ].join('|');
       // Standing still only needs a breath now and then; give slow computers a rest between those.
@@ -504,7 +508,7 @@
         game: session.game,
         zone,
         playerActor: player,
-        secondaryActors: worldCtrl.getNpcsInRoom(),
+        secondaryActors: others,
         stations,
         artStyle: art,
         wearMode: activeWear,

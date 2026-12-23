@@ -89,6 +89,8 @@ export function thingsOnGround(game: Game, open: OpenWorld, zone: InteriorZone):
         ? open.nearestFree(door.x + spread.x, door.z + 1 + spread.z, 0.3)
         : zone.clampPosition(zone.bounds.minX * 0.4 + spread.x, zone.bounds.maxZ * 0.3 + spread.z, 0.2);
     }
+    // Against a wall it ends up in front of it.
+    at = outdoors ? open.nearestFree(at.x, at.z, 0.15) : zone.clampPosition(at.x, at.z, 0.2);
     return [
       {
         key: `${p.id}:${at.x.toFixed(1)}:${at.z.toFixed(1)}`,

@@ -319,8 +319,13 @@ export function createWorldRoomManager(config, sendFn) {
         const prevX = peer.transform.xMm;
         const prevZ = peer.transform.zMm;
         const next = quantizeTransform(msg);
-        if (config.enabledRooms.length && !config.enabledRooms.includes(next.roomId)) {
-          next.roomId = prevRoom;
+        // The host picks which rooms are open. The street always is, but only under its own name.
+        const allowed = next.outdoors
+          ? /^street:[a-z0-9]{1,16}$/.test(next.roomId)
+          : !config.enabledRooms.length || config.enabledRooms.includes(next.roomId);
+        if (!allowed) {
+          // Stay put: a position only means something in the room it was sent for.
+          Object.assign(next, { roomId: prevRoom, outdoors: peer.transform.outdoors, xMm: prevX, zMm: prevZ });
         }
         if (!peer.adultOptIn || !config.adultEnabled) next.wearMode = 'clothed';
         const movedDistMm = Math.hypot(next.xMm - prevX, next.zMm - prevZ);

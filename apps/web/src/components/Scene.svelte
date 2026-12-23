@@ -310,6 +310,7 @@
   const canShowFloorplan = $derived(!!v.floorplan && !!v.activeRoom);
   // Out on the street the town map is the useful one. The drawer opening is what makes this look again.
   const onStreet = $derived.by(() => {
+    void session.version;
     void ui.worldViewMode;
     void ui.stageDrawer;
     return !!session.game && !!streetPosition(session.game);

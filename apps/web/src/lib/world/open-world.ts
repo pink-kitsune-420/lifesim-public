@@ -1,6 +1,6 @@
 import { WORLD_CHUNK_SIZE, worldMapChunkDb, type TownLayout, type WorldMapChunk } from '@lifesim/bundled';
 import type { World } from '@lifesim/engine';
-import { DEFAULT_PROP_COLORS, buildProp, seededRandom, shade, turnParts, type PropKind, type PropPart } from './prop-parts';
+import { hashText, DEFAULT_PROP_COLORS, buildProp, seededRandom, shade, turnParts, type PropKind, type PropPart } from './prop-parts';
 import type { ChunkCoord, ChunkStreamer, WorldAABB, WorldVec3 } from './world-interfaces';
 
 /**
@@ -600,16 +600,29 @@ export class OpenWorld implements ChunkStreamer {
   private readonly chunks = new Map<string, OutdoorChunk>();
   private layout: TownLayout | null = null;
   version = 0;
+  private id: string | null = null;
   /** Parked cars and the like, kept up to date by whoever moves them. */
   parked: readonly WorldAABB[] = [];
 
   constructor(private readonly world: World) {}
+
+  /** The same for everyone who has exactly this town, so people only meet where their streets agree. */
+  get townId(): string {
+    this.refresh();
+    this.id ??= hashText(
+      JSON.stringify(
+        worldMapChunkDb.curatedChunks(this.world).map((c) => [c.cx, c.cy, c.plots.map((p) => [p.placeId, p.x, p.y, p.w, p.h]), c.infill]),
+      ),
+    ).toString(36);
+    return this.id;
+  }
 
   /** Rebuild the streets if the town has changed since they were built. Returns whether it had. */
   refresh(): boolean {
     const layout = worldMapChunkDb.layout(this.world);
     if (layout === this.layout) return false;
     this.layout = layout;
+    this.id = null;
     this.chunks.clear();
     this.version++;
     return true;

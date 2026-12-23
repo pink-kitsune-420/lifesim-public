@@ -614,9 +614,20 @@ export function buildProp(kind: PropKind, w: number, d: number, colors: PropColo
       const bike = kind === 'bike';
       const r = bike ? 0.62 : 0.22;
       const deck = bike ? 0.48 : 0.13;
+      /** Tyre, rim and hub: thin discs, each a little wider than the one around it. */
+      const wheel = (z: number, dia: number): PropPart[] =>
+        ([[1, '#22262d', 0.07], ...(bike ? ([[0.8, '#b9c0c9', 0.08]] as const) : []), [bike ? 0.16 : 0.4, METAL, 0.1]] as const).map(([f, c, w]) => ({
+          s: 'ball',
+          x: 0,
+          y: (dia * (1 - f)) / 2,
+          z,
+          w,
+          h: dia * f,
+          d: dia * f,
+          c,
+        }));
       return [
-        box(0, 0, -d / 2 + r / 2, 0.06, r, r, '#22262d'),
-        box(0, 0, d / 2 - r / 2, 0.06, r, r, '#22262d'),
+        ...[-d / 2 + r / 2, d / 2 - r / 2].flatMap((z) => wheel(z, r)),
         box(0, deck, 0, bike ? 0.06 : 0.17, 0.06, d * (bike ? 0.56 : 0.7), accent),
         box(0, deck, d / 2 - r / 2 - 0.02, 0.05, bike ? 0.56 : 0.95, 0.05, METAL),
         box(0, deck + (bike ? 0.54 : 0.93), d / 2 - r / 2 - 0.02, 0.54, 0.04, 0.04, DARK),

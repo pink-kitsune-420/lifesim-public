@@ -103,10 +103,14 @@ export function quantizeTransform(input = {}) {
   const posture = ['stand', 'sit', 'lie', 'kneel'].includes(input.posture) ? input.posture : 'stand';
   const locomotion = ['idle', 'walk', 'run'].includes(input.locomotion) ? input.locomotion : 'idle';
   const wearMode = ['clothed', 'basewear', 'uncensored'].includes(input.wearMode) ? input.wearMode : 'clothed';
+  // Rooms are small; the street runs for kilometres and counts from the middle of the map.
+  const outdoors = input.outdoors === true;
+  const limit = outdoors ? 20_000_000 : 50_000;
   return {
     roomId: String(input.roomId || 'living').slice(0, 48),
-    xMm: clampInt(input.x !== undefined ? Number(input.x) * 1000 : input.xMm, -50000, 50000),
-    zMm: clampInt(input.z !== undefined ? Number(input.z) * 1000 : input.zMm, -50000, 50000),
+    outdoors,
+    xMm: clampInt(input.x !== undefined ? Number(input.x) * 1000 : input.xMm, -limit, limit),
+    zMm: clampInt(input.z !== undefined ? Number(input.z) * 1000 : input.zMm, -limit, limit),
     yawMrad: clampInt(input.yawRad !== undefined ? Number(input.yawRad) * 1000 : input.yawMrad, -6284, 6284),
     posture,
     locomotion,

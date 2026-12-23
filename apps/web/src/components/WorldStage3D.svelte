@@ -49,6 +49,7 @@
   import { createWorldMaterials, type WorldLook, type WorldMaterials } from '../lib/world/prop-mesh';
   import { PinchTracker } from '../lib/world/pinch';
   import { stationBlocked, type Interactable } from '../lib/world/interactables';
+  import { companyHere, sharedRoomId, shareWhereabouts } from '../lib/world/company';
   import { LooseThings3D } from '../lib/world/loose-things-3d';
   import { StreetScene } from '../lib/world/street-scene';
   import { StreetState } from '../lib/world/street.svelte';
@@ -121,6 +122,8 @@
   }
   let activePosture = $state<WorldPosture>('stand');
   let activeRoomId = $state('');
+  /** What other players know this room or street by. */
+  let sharedRoom = $state('');
   let hairStationModal = $state<'grooming' | 'clinic-hair' | null>(null);
   let statusNotice = $state<string | null>(null);
   let mpRevision = $state(0);
@@ -1055,17 +1058,8 @@
         }
       }
 
-      if (worldMultiplayer.connected) {
-        worldMultiplayer.sendTransform({
-          roomId: player.roomId,
-          x: player.x,
-          z: player.z,
-          yawRad: player.yawRad,
-          posture: player.posture,
-          locomotion: player.locomotion,
-          wearMode: player.wearMode,
-        });
-      }
+      shareWhereabouts(worldCtrl);
+      if (worldMultiplayer.connected) sharedRoom = sharedRoomId(worldCtrl);
 
       const camOpts = camCtrl.getOptions();
       const renderSig = [
@@ -1134,40 +1128,7 @@
         playerRig.root.updateMatrixWorld(true);
       }
 
-      const remotePeers: WorldActorState[] = [...worldMultiplayer.peers.values()]
-        .filter((p) => !p.hidden && p.roomId === player.roomId)
-        .map((p) => ({
-          id: p.id,
-          name: p.name,
-          kind: 'peer',
-          roomId: p.roomId,
-          x: p.x,
-          y: 0,
-          z: p.z,
-          yawRad: p.yawRad,
-          posture: p.posture,
-          locomotion: p.locomotion,
-          wearMode: p.wearMode,
-        }));
-
-      const hostCompanions: WorldActorState[] = worldMultiplayer.connected
-        ? worldMultiplayer.companions
-            .filter((c) => c.roomId === player.roomId)
-            .map((c) => ({
-              id: c.id,
-              name: c.name,
-              kind: 'companion',
-              roomId: c.roomId,
-              x: c.x,
-              y: 0,
-              z: c.z,
-              yawRad: c.yawRad,
-              posture: c.posture,
-              locomotion: 'walk',
-              wearMode: 'clothed',
-            }))
-        : [];
-      const secondary = [...worldCtrl.getNpcsInRoom(), ...hostCompanions, ...remotePeers];
+      const secondary = [...worldCtrl.getNpcsInRoom(), ...companyHere(worldCtrl)];
       syncSecondaryActors(secondary, animDt, animElapsed);
       if (worldMats && looseThings.update(worldCtrl.getLooseThings(), worldMats)) styleDirty = true;
       if (looseThings.group.parent !== scene) scene.add(looseThings.group);
@@ -1337,7 +1298,7 @@
       clothedFallbackActive: worldMultiplayer.clothedFallbackActive,
       pendingPrompt: worldMultiplayer.pendingPrompt,
       chat: worldMultiplayer.chat,
-      peers: [...worldMultiplayer.peers.values()].filter((p) => p.roomId === activeRoomId),
+      peers: [...worldMultiplayer.peers.values()].filter((p) => p.roomId === sharedRoom),
     };
   });
 

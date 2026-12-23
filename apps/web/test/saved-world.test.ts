@@ -16,6 +16,7 @@ import { Game, loadMods, type SaveFile } from '@lifesim/engine';
 import { interactablesNear } from '../src/lib/world/interactables';
 import { rideSpecOf } from '../src/lib/world/street-things';
 import { RIDES } from '../src/lib/world/vehicles';
+import { createEphemeralGameMirror } from '../src/lib/world/world-clock';
 import { WorldController, recordWorldPosition, streetPosition } from '../src/lib/world/world-controller';
 
 const { content } = loadMods(BUNDLED_MODS, DEFAULT_MODS);
@@ -378,5 +379,22 @@ describe('the same things to do in every view', () => {
       const near = interactablesNear(g, ctrl).find((i) => i.id === `station:${st.id}`);
       if (near) expect(all.find((i) => i.id === near.id)?.blocked).toBe(near.blocked);
     }
+  });
+});
+
+describe('playing together', () => {
+  it('gives everyone on the same scenario the same streets, and leaves their own town alone', () => {
+    const [a, b] = [newGame(1), newGame(2)];
+    const own = new WorldController(a);
+    own.stepOutside();
+    recordWorldPosition(a);
+    const before = JSON.stringify(a.world);
+    const id = (g: Game) => new WorldController(g).getOpenWorld().townId;
+    expect(id(a)).not.toBe(id(b));
+    const [ma, mb] = [a, b].map((g) => createEphemeralGameMirror(g, 600));
+    expect(id(ma!)).toBe(id(mb!));
+    // A position from your own streets could be inside a wall here.
+    expect(worldPositionOf(ma!.world)).toBeNull();
+    expect(JSON.stringify(a.world)).toBe(before);
   });
 });

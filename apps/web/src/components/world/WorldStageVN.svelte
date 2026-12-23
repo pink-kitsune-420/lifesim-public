@@ -559,6 +559,10 @@
   .vn-around button {
     flex: none;
   }
+  .vn-around button:disabled {
+    opacity: 0.5;
+    cursor: not-allowed;
+  }
   .vn-notice {
     margin: 0;
     color: var(--sodium);

@@ -137,6 +137,22 @@ test('world-server enforces manifest, host isolation, 18+/host-trust gate, room-
     const leftMsg = await host.nextMsg((m) => m.type === 'peer_leave' && m.peerId === guestWelcome.selfId);
     assert.equal(leftMsg.peerId, guestWelcome.selfId);
 
+    // Out on the street: far beyond the size of a room, and shared only with people in the same town
+    const street = (roomId, x) => JSON.stringify({ type: 'transform', roomId, outdoors: true, x, z: -900 });
+    host.ws.send(street('street:abc', 1200));
+    guest.ws.send(street('street:abc', 1210.5));
+    const met = await host.nextMsg((m) => m.type === 'peer_join' && m.peer.id === guestWelcome.selfId);
+    assert.equal(met.peer.transform.xMm, 1210500);
+    assert.equal(met.peer.transform.zMm, -900000);
+    // Calling a closed room the street doesn't open it: the guest stays where they were
+    guest.ws.send(JSON.stringify({ type: 'transform', roomId: 'cellar', outdoors: true, x: 5, z: 5 }));
+    const stayed = await host.nextMsg((m) => m.type === 'peer_transform' && m.peerId === guestWelcome.selfId);
+    assert.equal(stayed.transform.roomId, 'street:abc');
+    assert.equal(stayed.transform.xMm, 1210500);
+    guest.ws.send(street('street:other', 1200));
+    await host.nextMsg((m) => m.type === 'peer_leave' && m.peerId === guestWelcome.selfId);
+    host.ws.send(JSON.stringify({ type: 'transform', roomId: 'living', x: 0, z: 0 }));
+
     // Move back to living and test synced board table + mutual consent
     guest.ws.send(JSON.stringify({ type: 'transform', roomId: 'living', x: 0, z: 0 }));
     await host.nextMsg((m) => m.type === 'peer_join' && m.peer.id === guestWelcome.selfId);

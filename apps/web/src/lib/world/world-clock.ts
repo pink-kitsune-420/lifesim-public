@@ -1,4 +1,4 @@
-import { Game, Rng, type RngState } from '@lifesim/engine';
+import { Game, Rng, type Json, type RngState } from '@lifesim/engine';
 
 /** Real minutes per 24 in-game hours (default 120 = 1 in-game min per 5 real sec; 1440 = 1:1 real-time). */
 export const DAY_LENGTH_PRESETS = [24, 60, 120, 240, 1440] as const;
@@ -108,6 +108,15 @@ export function createEphemeralGameMirror(source: Game, serverWorldTime: number,
   // Clear transient SP activity when entering an isolated MP mirror.
   const player = worldClone.characters[worldClone.playerId];
   if (player) delete player.activity;
+  // Everyone playing the same scenario walks the same streets, so spots from the player's own town don't apply.
+  const { worldPosition: _spot, townPlan: _plan, ...flags } = worldClone.flags;
+  worldClone.flags = { ...flags, townSeed: 0 };
+  const vehicles = player?.flags.vehicles;
+  if (player && Array.isArray(vehicles))
+    player.flags.vehicles = vehicles.map((v) => {
+      const { spot: _parked, riding: _riding, ...rest } = v as Record<string, Json>;
+      return rest;
+    });
   if (serverWeather) {
     const label = serverWeather.charAt(0).toUpperCase() + serverWeather.slice(1);
     worldClone.flags = {
