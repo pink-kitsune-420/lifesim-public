@@ -65,7 +65,8 @@ test('a park opens in every view, and 3D offers Top, Side and Chibi', async ({ p
     ['3D World', 'world-stage-3d'],
   ] as const) {
     await switchMode(page, label);
-    await expect(page.getByTestId(id)).toBeVisible();
+    // The first 3D load also downloads the renderer and compiles its shaders.
+    await expect(page.getByTestId(id)).toBeVisible({ timeout: 20_000 });
   }
   const camera = page.getByRole('group', { name: 'Camera perspective' });
   const chibi = camera.getByRole('button', { name: 'Chibi' });

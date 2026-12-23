@@ -77,7 +77,8 @@ test('Phase 2A: live mode-native world switching across all 6 modes (zero Hybrid
     }
     if (m.testId) {
       const stage = page.getByTestId(m.testId);
-      await expect(stage).toBeVisible();
+      // The first 3D load also downloads the renderer and compiles its shaders.
+      await expect(stage).toBeVisible({ timeout: 20_000 });
       await expect(stage).toHaveAttribute('data-world-mode', m.worldMode!);
       await expect(stage).toHaveAttribute('data-rig-style', /.+/);
       await expect(stage).toHaveAttribute('data-rig-cadence', /smooth|24fps|12fps/);
@@ -148,6 +149,7 @@ test('Phase 2A: live mode-native world switching across all 6 modes (zero Hybrid
     .click();
   await expect(page.getByTestId('world-stage-top-down')).toBeVisible();
   await switchWorldMode(page, '3D World');
+  await expect(page.getByTestId('world-stage-3d')).toBeVisible({ timeout: 20_000 });
   await expect(page.getByRole('group', { name: 'Presentation' }).getByRole('button', { name: 'Loungewear', exact: true })).toHaveClass(/active/);
 
   // Switch back cleanly to Text

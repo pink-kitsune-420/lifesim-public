@@ -8,12 +8,13 @@ async function switchWorldMode(page: import('@playwright/test').Page, label: str
 test('the 2.5D world turns freely by default and remembers a snap choice', async ({ page }) => {
   test.slow();
   await page.goto('/');
-  await page.getByRole('button', { name: 'Start with defaults' }).click();
+  await page.getByTestId('title-play-now').click();
   await expect(page.getByRole('heading', { name: 'Your flat' })).toBeVisible();
   await switchWorldMode(page, '2.5D World');
   const camera = page.getByRole('group', { name: 'Camera perspective' });
   const turning = camera.getByLabel('2.5D turning', { exact: true });
-  await expect(turning).toHaveValue('free');
+  // The first 3D load also downloads the renderer and compiles its shaders.
+  await expect(turning).toHaveValue('free', { timeout: 20_000 });
   await turning.selectOption('top-down-8');
 
   // Only the isometric camera offers it.
@@ -28,7 +29,7 @@ test('the 2.5D world turns freely by default and remembers a snap choice', async
     .getByRole('button', { name: /Continue/ })
     .first()
     .click();
-  await expect(page.getByRole('heading', { name: 'Your flat' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Your flat' })).toBeVisible({ timeout: 20_000 });
   await switchWorldMode(page, '2.5D World');
   await expect(camera.getByLabel('2.5D turning', { exact: true })).toHaveValue('top-down-8');
 });
