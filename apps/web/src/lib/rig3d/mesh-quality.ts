@@ -362,24 +362,112 @@ export function bulgeVerdict(b: SurfaceBulgeReport): { low: boolean; flat: boole
   };
 }
 
+function segmentCrossesTriangle(
+  px: number,
+  py: number,
+  pz: number,
+  qx: number,
+  qy: number,
+  qz: number,
+  ax: number,
+  ay: number,
+  az: number,
+  bx: number,
+  by: number,
+  bz: number,
+  cx: number,
+  cy: number,
+  cz: number,
+): boolean {
+  const dx = qx - px;
+  const dy = qy - py;
+  const dz = qz - pz;
+  const lenSq = dx * dx + dy * dy + dz * dz;
+  if (lenSq < 1e-16) return false;
+  const e1x = bx - ax;
+  const e1y = by - ay;
+  const e1z = bz - az;
+  const e2x = cx - ax;
+  const e2y = cy - ay;
+  const e2z = cz - az;
+  const hx = dy * e2z - dz * e2y;
+  const hy = dz * e2x - dx * e2z;
+  const hz = dx * e2y - dy * e2x;
+  const det = e1x * hx + e1y * hy + e1z * hz;
+  if (det > -1e-18 && det < 1e-18) return false;
+  const invDet = 1 / det;
+  const tx = px - ax;
+  const ty = py - ay;
+  const tz = pz - az;
+  const u = (tx * hx + ty * hy + tz * hz) * invDet;
+  if (u <= 1e-5 || u >= 1 - 1e-5) return false;
+  const rx = ty * e1z - tz * e1y;
+  const ry = tz * e1x - tx * e1z;
+  const rz = tx * e1y - ty * e1x;
+  const v = (dx * rx + dy * ry + dz * rz) * invDet;
+  if (v <= 1e-5 || u + v >= 1 - 1e-5) return false;
+  const s = (e2x * rx + e2y * ry + e2z * rz) * invDet;
+  if (s <= 0 || s >= 1) return false;
+  const len = Math.sqrt(lenSq);
+  const dist = s * len;
+  return dist >= 1e-7 && dist < len - 1e-7;
+}
+
+function trianglesCross(
+  a0x: number,
+  a0y: number,
+  a0z: number,
+  a1x: number,
+  a1y: number,
+  a1z: number,
+  a2x: number,
+  a2y: number,
+  a2z: number,
+  b0x: number,
+  b0y: number,
+  b0z: number,
+  b1x: number,
+  b1y: number,
+  b1z: number,
+  b2x: number,
+  b2y: number,
+  b2z: number,
+): boolean {
+  return (
+    segmentCrossesTriangle(a0x, a0y, a0z, a1x, a1y, a1z, b0x, b0y, b0z, b1x, b1y, b1z, b2x, b2y, b2z) ||
+    segmentCrossesTriangle(a1x, a1y, a1z, a2x, a2y, a2z, b0x, b0y, b0z, b1x, b1y, b1z, b2x, b2y, b2z) ||
+    segmentCrossesTriangle(a2x, a2y, a2z, a0x, a0y, a0z, b0x, b0y, b0z, b1x, b1y, b1z, b2x, b2y, b2z) ||
+    segmentCrossesTriangle(b0x, b0y, b0z, b1x, b1y, b1z, a0x, a0y, a0z, a1x, a1y, a1z, a2x, a2y, a2z) ||
+    segmentCrossesTriangle(b1x, b1y, b1z, b2x, b2y, b2z, a0x, a0y, a0z, a1x, a1y, a1z, a2x, a2y, a2z) ||
+    segmentCrossesTriangle(b2x, b2y, b2z, b0x, b0y, b0z, a0x, a0y, a0z, a1x, a1y, a1z, a2x, a2y, a2z)
+  );
+}
+
 /** Strict interior crossings for posed triangles in the same frame.
  * Each probe owns its own temporary vectors. Broad phase is caller supplied. */
 export function createTriangleCrossingTest() {
   type Face = Pick<THREE.Triangle, 'a' | 'b' | 'c'>;
-  const delta = new THREE.Vector3(),
-    hit = new THREE.Vector3(),
-    ray = new THREE.Ray(),
-    bary = new THREE.Vector3();
-  function passes(p: THREE.Vector3, q: THREE.Vector3, f: Face) {
-    delta.subVectors(q, p);
-    const length = delta.length();
-    if (length < 1e-8) return false;
-    ray.set(p, delta.normalize());
-    if (!ray.intersectTriangle(f.a, f.b, f.c, false, hit) || hit.distanceTo(p) >= length - 1e-7 || hit.distanceTo(p) < 1e-7) return false;
-    return !!THREE.Triangle.getBarycoord(hit, f.a, f.b, f.c, bary) && Math.min(bary.x, bary.y, bary.z) > 1e-5;
-  }
-  const cuts = (g: Face, h: Face) => passes(g.a, g.b, h) || passes(g.b, g.c, h) || passes(g.c, g.a, h);
-  return (f: Face, g: Face) => cuts(f, g) || cuts(g, f);
+  return (f: Face, g: Face) =>
+    trianglesCross(
+      f.a.x,
+      f.a.y,
+      f.a.z,
+      f.b.x,
+      f.b.y,
+      f.b.z,
+      f.c.x,
+      f.c.y,
+      f.c.z,
+      g.a.x,
+      g.a.y,
+      g.a.z,
+      g.b.x,
+      g.b.y,
+      g.b.z,
+      g.c.x,
+      g.c.y,
+      g.c.z,
+    );
 }
 
 /** Offline / manual diagnostic. Sweep posed triangle bounds vertically then
@@ -388,94 +476,279 @@ export function createTriangleCrossingTest() {
 export function inspectCrossings(mesh: THREE.Mesh, maxExamples = 8) {
   const geometry = mesh.geometry,
     index = geometry.index;
-  const vertices = Array.from({ length: geometry.getAttribute('position').count }, (_, k) => mesh.getVertexPosition(k, new THREE.Vector3()));
-  const faces = [];
+  const posAttr = geometry.getAttribute('position');
+  const vCount = posAttr.count;
+  let coords: ArrayLike<number>;
+  if (!(mesh instanceof THREE.SkinnedMesh) && !mesh.morphTargetInfluences?.length && posAttr.itemSize === 3 && !(posAttr as THREE.InterleavedBufferAttribute).isInterleavedBufferAttribute) {
+    coords = posAttr.array;
+  } else if (mesh instanceof THREE.SkinnedMesh && !mesh.morphTargetInfluences?.length && posAttr.itemSize === 3 && mesh.skeleton) {
+    const { bones, boneInverses } = mesh.skeleton;
+    const bCount = bones.length;
+    const mats = new Float64Array(bCount * 16);
+    const m = new THREE.Matrix4();
+    for (let b = 0; b < bCount; b++) {
+      m.multiplyMatrices(bones[b]!.matrixWorld, boneInverses[b]!).multiply(mesh.bindMatrix);
+      mats.set(m.elements, b * 16);
+    }
+    const bi = mesh.bindMatrixInverse.elements;
+    const bi0 = bi[0]!, bi1 = bi[1]!, bi2 = bi[2]!;
+    const bi4 = bi[4]!, bi5 = bi[5]!, bi6 = bi[6]!;
+    const bi8 = bi[8]!, bi9 = bi[9]!, bi10 = bi[10]!;
+    const bi12 = bi[12]!, bi13 = bi[13]!, bi14 = bi[14]!;
+    const sIdx = geometry.getAttribute('skinIndex');
+    const sW = geometry.getAttribute('skinWeight');
+    const pArr = posAttr.array;
+    const flat = new Float64Array(vCount * 3);
+    for (let k = 0; k < vCount; k++) {
+      const po = k * 3;
+      const vx = pArr[po]!, vy = pArr[po + 1]!, vz = pArr[po + 2]!;
+      let sx = 0, sy = 0, sz = 0;
+      for (let c = 0; c < 4; c++) {
+        const w = sW.getComponent(k, c);
+        if (!w) continue;
+        const mo = sIdx.getComponent(k, c) * 16;
+        sx += w * (mats[mo]! * vx + mats[mo + 4]! * vy + mats[mo + 8]! * vz + mats[mo + 12]!);
+        sy += w * (mats[mo + 1]! * vx + mats[mo + 5]! * vy + mats[mo + 9]! * vz + mats[mo + 13]!);
+        sz += w * (mats[mo + 2]! * vx + mats[mo + 6]! * vy + mats[mo + 10]! * vz + mats[mo + 14]!);
+      }
+      flat[po] = bi0 * sx + bi4 * sy + bi8 * sz + bi12;
+      flat[po + 1] = bi1 * sx + bi5 * sy + bi9 * sz + bi13;
+      flat[po + 2] = bi2 * sx + bi6 * sy + bi10 * sz + bi14;
+    }
+    coords = flat;
+  } else {
+    const flat = new Float64Array(vCount * 3);
+    const tmp = new THREE.Vector3();
+    for (let k = 0; k < vCount; k++) {
+      mesh.getVertexPosition(k, tmp);
+      flat[k * 3] = tmp.x;
+      flat[k * 3 + 1] = tmp.y;
+      flat[k * 3 + 2] = tmp.z;
+    }
+    coords = flat;
+  }
+
+  const idxArray = index?.array;
+  const triCount = ((index?.count ?? vCount) / 3) | 0;
+  const rawV0 = new Int32Array(triCount);
+  const rawV1 = new Int32Array(triCount);
+  const rawV2 = new Int32Array(triCount);
+  const rawMinY = new Float64Array(triCount);
+  const rawMaxY = new Float64Array(triCount);
+  const rawMinX = new Float64Array(triCount);
+  const rawMaxX = new Float64Array(triCount);
+  const rawMinZ = new Float64Array(triCount);
+  const rawMaxZ = new Float64Array(triCount);
+  const order = new Int32Array(triCount);
   let lo = Infinity,
     hi = -Infinity,
     total = 0;
-  for (let i = 0; i < (index?.count ?? vertices.length); i += 3) {
-    const a = vertices[index ? index.getX(i) : i]!,
-      b = vertices[index ? index.getX(i + 1) : i + 1]!,
-      c = vertices[index ? index.getX(i + 2) : i + 2]!;
-    const minX = Math.min(a.x, b.x, c.x),
-      maxX = Math.max(a.x, b.x, c.x);
-    lo = Math.min(lo, minX);
-    hi = Math.max(hi, maxX);
+  for (let t = 0; t < triCount; t++) {
+    order[t] = t;
+    const v0 = idxArray ? idxArray[t * 3]! : t * 3;
+    const v1 = idxArray ? idxArray[t * 3 + 1]! : t * 3 + 1;
+    const v2 = idxArray ? idxArray[t * 3 + 2]! : t * 3 + 2;
+    rawV0[t] = v0;
+    rawV1[t] = v1;
+    rawV2[t] = v2;
+    const i0 = v0 * 3, i1 = v1 * 3, i2 = v2 * 3;
+    const ax = coords[i0]!,
+      ay = coords[i0 + 1]!,
+      az = coords[i0 + 2]!;
+    const bx = coords[i1]!,
+      by = coords[i1 + 1]!,
+      bz = coords[i1 + 2]!;
+    const cx = coords[i2]!,
+      cy = coords[i2 + 1]!,
+      cz = coords[i2 + 2]!;
+    const minX = ax < bx ? (ax < cx ? ax : cx) : bx < cx ? bx : cx;
+    const maxX = ax > bx ? (ax > cx ? ax : cx) : bx > cx ? bx : cx;
+    const minY = ay < by ? (ay < cy ? ay : cy) : by < cy ? by : cy;
+    const maxY = ay > by ? (ay > cy ? ay : cy) : by > cy ? by : cy;
+    const minZ = az < bz ? (az < cz ? az : cz) : bz < cz ? bz : cz;
+    const maxZ = az > bz ? (az > cz ? az : cz) : bz > cz ? bz : cz;
+    rawMinX[t] = minX;
+    rawMaxX[t] = maxX;
+    rawMinY[t] = minY;
+    rawMaxY[t] = maxY;
+    rawMinZ[t] = minZ;
+    rawMaxZ[t] = maxZ;
+    if (minX < lo) lo = minX;
+    if (maxX > hi) hi = maxX;
     total += maxX - minX;
-    faces.push({
-      id: i / 3,
-      a,
-      b,
-      c,
-      minY: Math.min(a.y, b.y, c.y),
-      maxY: Math.max(a.y, b.y, c.y),
-      minX,
-      maxX,
-      first: 0,
-      last: 0,
-      minZ: Math.min(a.z, b.z, c.z),
-      maxZ: Math.max(a.z, b.z, c.z),
-    });
   }
-  faces.sort((a, b) => a.minY - b.minY);
-  const crosses = createTriangleCrossingTest();
+  order.sort((a, b) => rawMinY[a]! - rawMinY[b]!);
+
+  // Pack sorted face bounds & coordinates contiguously for cache-friendly inner sweeps.
+  const sv0 = new Int32Array(triCount);
+  const sv1 = new Int32Array(triCount);
+  const sv2 = new Int32Array(triCount);
+  const minY = new Float64Array(triCount);
+  const maxY = new Float64Array(triCount);
+  const minX = new Float64Array(triCount);
+  const maxX = new Float64Array(triCount);
+  const minZ = new Float64Array(triCount);
+  const maxZ = new Float64Array(triCount);
+  const triVerts = new Float64Array(triCount * 9);
+  for (let i = 0; i < triCount; i++) {
+    const t = order[i]!;
+    const v0 = rawV0[t]!, v1 = rawV1[t]!, v2 = rawV2[t]!;
+    sv0[i] = v0;
+    sv1[i] = v1;
+    sv2[i] = v2;
+    minY[i] = rawMinY[t]!;
+    maxY[i] = rawMaxY[t]!;
+    minX[i] = rawMinX[t]!;
+    maxX[i] = rawMaxX[t]!;
+    minZ[i] = rawMinZ[t]!;
+    maxZ[i] = rawMaxZ[t]!;
+    const i0 = v0 * 3, i1 = v1 * 3, i2 = v2 * 3;
+    const o = i * 9;
+    triVerts[o] = coords[i0]!;
+    triVerts[o + 1] = coords[i0 + 1]!;
+    triVerts[o + 2] = coords[i0 + 2]!;
+    triVerts[o + 3] = coords[i1]!;
+    triVerts[o + 4] = coords[i1 + 1]!;
+    triVerts[o + 5] = coords[i1 + 2]!;
+    triVerts[o + 6] = coords[i2]!;
+    triVerts[o + 7] = coords[i2 + 1]!;
+    triVerts[o + 8] = coords[i2 + 2]!;
+  }
+
   const pairs: number[][] = [];
   let count = 0;
-  // Keep the stable vertical sweep within narrow columns. Limit
-  // replication on wide triangles using the mean projected width.
   const span = hi - lo;
   const columns =
-    span > 0 && Number.isFinite(span) ? Math.max(1, Math.min(96, Math.floor(faces.length / 120), Math.ceil((2 * span * faces.length) / total))) : 1;
-  // For small pieces, narrow strips or unusually wide faces, a single
-  // sweep costs less than constructing and scanning duplicate lists.
+    span > 0 && Number.isFinite(span) ? Math.max(1, Math.min(96, Math.floor(triCount / 120), Math.ceil((2 * span * triCount) / total))) : 1;
+
+  const checkPair = (a0: number, a1: number, a2: number, j: number, f0x: number, f0y: number, f0z: number, f1x: number, f1y: number, f1z: number, f2x: number, f2y: number, f2z: number, fnx: number, fny: number, fnz: number, fnEps: number): boolean => {
+    const b0 = sv0[j]!, b1 = sv1[j]!, b2 = sv2[j]!;
+    if (a0 === b0 || a0 === b1 || a0 === b2 || a1 === b0 || a1 === b1 || a1 === b2 || a2 === b0 || a2 === b1 || a2 === b2) return false;
+    const go = j * 9;
+    const g0x = triVerts[go]!,
+      g0y = triVerts[go + 1]!,
+      g0z = triVerts[go + 2]!;
+    const g1x = triVerts[go + 3]!,
+      g1y = triVerts[go + 4]!,
+      g1z = triVerts[go + 5]!;
+    const g2x = triVerts[go + 6]!,
+      g2y = triVerts[go + 7]!,
+      g2z = triVerts[go + 8]!;
+    if (fnEps > 0) {
+      const d0 = (g0x - f0x) * fnx + (g0y - f0y) * fny + (g0z - f0z) * fnz;
+      const d1 = (g1x - f0x) * fnx + (g1y - f0y) * fny + (g1z - f0z) * fnz;
+      const d2 = (g2x - f0x) * fnx + (g2y - f0y) * fny + (g2z - f0z) * fnz;
+      if ((d0 > fnEps && d1 > fnEps && d2 > fnEps) || (d0 < -fnEps && d1 < -fnEps && d2 < -fnEps)) return false;
+    }
+    return trianglesCross(f0x, f0y, f0z, f1x, f1y, f1z, f2x, f2y, f2z, g0x, g0y, g0z, g1x, g1y, g1z, g2x, g2y, g2z);
+  };
+
   if (columns < 8) {
-    for (let i = 0; i < faces.length; i++) {
-      const f = faces[i]!;
-      for (let j = i + 1; j < faces.length; j++) {
-        const g = faces[j]!;
-        if (g.minY > f.maxY) break;
-        if (g.minX > f.maxX || f.minX > g.maxX || g.minZ > f.maxZ || f.minZ > g.maxZ) continue;
-        if (crosses(f, g)) {
+    for (let i = 0; i < triCount; i++) {
+      const fMaxY = maxY[i]!,
+        fMinX = minX[i]!,
+        fMaxX = maxX[i]!,
+        fMinZ = minZ[i]!,
+        fMaxZ = maxZ[i]!;
+      const a0 = sv0[i]!, a1 = sv1[i]!, a2 = sv2[i]!;
+      const fo = i * 9;
+      const f0x = triVerts[fo]!,
+        f0y = triVerts[fo + 1]!,
+        f0z = triVerts[fo + 2]!;
+      const f1x = triVerts[fo + 3]!,
+        f1y = triVerts[fo + 4]!,
+        f1z = triVerts[fo + 5]!;
+      const f2x = triVerts[fo + 6]!,
+        f2y = triVerts[fo + 7]!,
+        f2z = triVerts[fo + 8]!;
+      const e1x = f1x - f0x,
+        e1y = f1y - f0y,
+        e1z = f1z - f0z;
+      const e2x = f2x - f0x,
+        e2y = f2y - f0y,
+        e2z = f2z - f0z;
+      const fnx = e1y * e2z - e1z * e2y;
+      const fny = e1z * e2x - e1x * e2z;
+      const fnz = e1x * e2y - e1y * e2x;
+      const fnEps = Math.hypot(fnx, fny, fnz) * 1e-9;
+      const fId = order[i]!;
+      for (let j = i + 1; j < triCount; j++) {
+        if (minY[j]! > fMaxY) break;
+        if (minX[j]! > fMaxX || fMinX > maxX[j]! || minZ[j]! > fMaxZ || fMinZ > maxZ[j]!) continue;
+        if (checkPair(a0, a1, a2, j, f0x, f0y, f0z, f1x, f1y, f1z, f2x, f2y, f2z, fnx, fny, fnz, fnEps)) {
           count++;
-          if (pairs.length < maxExamples) pairs.push([f.id, g.id]);
+          if (pairs.length < maxExamples) pairs.push([fId, order[j]!]);
         }
       }
     }
     return { count, pairs };
   }
+
+  const firstCol = new Int32Array(triCount);
+  const lastCol = new Int32Array(triCount);
   const bins: number[][] = Array.from({ length: columns }, () => []);
   const cursor = new Uint32Array(columns);
-  const cell = (x: number) => (columns === 1 ? 0 : Math.min(columns - 1, Math.floor(((x - lo) / span) * columns)));
-  for (let i = 0; i < faces.length; i++) {
-    const f = faces[i]!;
-    f.first = cell(f.minX);
-    f.last = cell(f.maxX);
-    for (let k = f.first; k <= f.last; k++) bins[k]!.push(i);
+  const invSpan = columns / span;
+  for (let i = 0; i < triCount; i++) {
+    let c0 = Math.floor((minX[i]! - lo) * invSpan);
+    let c1 = Math.floor((maxX[i]! - lo) * invSpan);
+    if (c0 < 0) c0 = 0;
+    else if (c0 >= columns) c0 = columns - 1;
+    if (c1 < 0) c1 = 0;
+    else if (c1 >= columns) c1 = columns - 1;
+    firstCol[i] = c0;
+    lastCol[i] = c1;
+    for (let k = c0; k <= c1; k++) bins[k]!.push(i);
   }
   const hits: number[] = [];
-  for (let i = 0; i < faces.length; i++) {
-    const f = faces[i]!;
-    for (let k = f.first; k <= f.last; k++) {
+  for (let i = 0; i < triCount; i++) {
+    const fMaxY = maxY[i]!,
+      fMinX = minX[i]!,
+      fMaxX = maxX[i]!,
+      fMinZ = minZ[i]!,
+      fMaxZ = maxZ[i]!;
+    const a0 = sv0[i]!, a1 = sv1[i]!, a2 = sv2[i]!;
+    const fFirst = firstCol[i]!,
+      fLast = lastCol[i]!;
+    const fo = i * 9;
+    const f0x = triVerts[fo]!,
+      f0y = triVerts[fo + 1]!,
+      f0z = triVerts[fo + 2]!;
+    const f1x = triVerts[fo + 3]!,
+      f1y = triVerts[fo + 4]!,
+      f1z = triVerts[fo + 5]!;
+    const f2x = triVerts[fo + 6]!,
+      f2y = triVerts[fo + 7]!,
+      f2z = triVerts[fo + 8]!;
+    const e1x = f1x - f0x,
+      e1y = f1y - f0y,
+      e1z = f1z - f0z;
+    const e2x = f2x - f0x,
+      e2y = f2y - f0y,
+      e2z = f2z - f0z;
+    const fnx = e1y * e2z - e1z * e2y;
+    const fny = e1z * e2x - e1x * e2z;
+    const fnz = e1x * e2y - e1y * e2x;
+    const fnEps = Math.hypot(fnx, fny, fnz) * 1e-9;
+    for (let k = fFirst; k <= fLast; k++) {
       const list = bins[k]!;
       const start = cursor[k]! + 1;
       cursor[k] = start;
       for (let p = start; p < list.length; p++) {
-        const j = list[p]!,
-          g = faces[j]!;
-        if (g.minY > f.maxY) break;
-        // Test only the first column common to both bounds.
-        if (k > f.first && k > g.first) continue;
-        if (g.minX > f.maxX || f.minX > g.maxX || g.minZ > f.maxZ || f.minZ > g.maxZ) continue;
-        if (crosses(f, g)) {
+        const j = list[p]!;
+        if (minY[j]! > fMaxY) break;
+        if (k > fFirst && k > firstCol[j]!) continue;
+        if (minX[j]! > fMaxX || fMinX > maxX[j]! || minZ[j]! > fMaxZ || fMinZ > maxZ[j]!) continue;
+        if (checkPair(a0, a1, a2, j, f0x, f0y, f0z, f1x, f1y, f1z, f2x, f2y, f2z, fnx, fny, fnz, fnEps)) {
           count++;
           if (pairs.length < maxExamples) hits.push(j);
         }
       }
     }
     if (hits.length) {
-      // Preserve the original order even when examples are capped.
       if (hits.length > 1) hits.sort((a, b) => a - b);
-      for (const j of hits) if (pairs.length < maxExamples) pairs.push([f.id, faces[j]!.id]);
+      const fId = order[i]!;
+      for (const j of hits) if (pairs.length < maxExamples) pairs.push([fId, order[j]!]);
       hits.length = 0;
     }
   }

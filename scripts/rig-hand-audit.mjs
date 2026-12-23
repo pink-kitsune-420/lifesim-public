@@ -4,6 +4,9 @@
 // Fixed synthetic adults only. Joint positions are measured in the wrist frame.
 import { createStrapProbe } from './rig-strap-probe.mjs';
 import assert from 'node:assert/strict';
+import { fork } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
+import os from 'node:os';
 import { resolveArtStyle, rigPaletteFromVisualSpec, BUILTIN_POSES, handlingProfile, sampleShoulderBag } from '../packages/bundled/src/index.ts';
 import { buildProceduralAnimeRig } from '../apps/web/src/lib/rig3d/index.ts';
 import { inspectMeshQuality, inspectCrossings } from '../apps/web/src/lib/rig3d/mesh-quality.ts';
@@ -111,6 +114,39 @@ if (supportArg)
   assert.ok(supportArg !== '--support=' && (support === 0 || (support >= 0.7 && support <= 1)), 'Expected a floor (0) or height from 0.7 to 1 m.');
 const counts = { static: 80, flow: 3600, sweep: 1440, loop: 376, return: 376, tote: 376, messenger: 376 };
 const modes = requested.length ? requested : Object.keys(counts);
+if (process.env.RIG_HAND_WORKER !== '1' && modes.length >= 2) {
+  const self = fileURLToPath(import.meta.url);
+  const sharedFlags = [
+    ...(verify ? ['--verify'] : []),
+    ...(supportArg ? [supportArg] : []),
+    ...(deep ? ['--dense'] : []),
+    ...(reach ? ['--reach'] : []),
+    ...(gridArg ? [gridArg] : []),
+  ];
+  const workerCount = Math.min(modes.length, Math.max(2, Math.min(6, Math.floor(os.availableParallelism() / 2))));
+  const chunks = Array.from({ length: workerCount }, () => []);
+  modes.forEach((m, i) => chunks[i % workerCount].push(m));
+  let exitCode = 0;
+  await Promise.all(
+    chunks.map(
+      (chunk) =>
+        new Promise((resolve) => {
+          const child = fork(self, [...sharedFlags, ...chunk], {
+            env: { ...process.env, RIG_HAND_WORKER: '1' },
+            execArgv: process.execArgv,
+            stdio: ['ignore', 'pipe', 'pipe', 'ipc'],
+          });
+          child.stdout.on('data', (d) => process.stdout.write(d));
+          child.stderr.on('data', (d) => process.stderr.write(d));
+          child.on('close', (code) => {
+            if (code !== 0) exitCode = code || 1;
+            resolve();
+          });
+        }),
+    ),
+  );
+  process.exit(exitCode);
+}
 const point = new Vector3(),
   normal = new Vector4();
 

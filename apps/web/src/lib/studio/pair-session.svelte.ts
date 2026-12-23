@@ -33,7 +33,7 @@ export class PairSession implements PairInput {
   gesture = $state<PairInput['gesture']>('custom');
   paused = $state(false);
   speed = $state(1);
-  overlay = $state(true);
+  overlay = $state(false);
   keepApart = $state(false);
   nativePlayback = $state(false);
   private cycle = $state.raw<PairCycle | null>(null);

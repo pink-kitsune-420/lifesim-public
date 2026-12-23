@@ -2,6 +2,9 @@
 // Compare complete fitted panels, including the shirt below a split front.
 // Fixed named adult fixtures only. No saved character or game is loaded.
 import assert from 'node:assert/strict';
+import { fork } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
+import os from 'node:os';
 import { handlingProfile, resolveArtStyle, rigPaletteFromVisualSpec } from '../packages/bundled/src/index.ts';
 import { buildProceduralAnimeRig } from '../apps/web/src/lib/rig3d/index.ts';
 import { coatProfiles as looks, runFixture } from './rig-audit-fixture.mjs';
@@ -17,6 +20,52 @@ const cycles = modes.includes('--cycles'),
   cuffs = modes.includes('--cuffs');
 const selected = args.filter((x) => x !== '--verify' && !modes.includes(x));
 const names = selected.length ? selected : Object.keys(looks);
+const isWorker = process.env.RIG_COAT_WORKER === '1';
+if (!isWorker && names.length >= 4) {
+  const self = fileURLToPath(import.meta.url);
+  const workerCount = Math.min(names.length, Math.max(2, Math.min(6, Math.floor(os.availableParallelism() / 2))));
+  const chunks = Array.from({ length: workerCount }, () => []);
+  names.forEach((n, i) => chunks[i % workerCount].push(n));
+  const extraFlags = [...modes, ...(verify ? ['--verify'] : [])];
+  let totalSamples = 0, totalFailed = 0, exitCode = 0;
+  await Promise.all(
+    chunks.map(
+      (chunk) =>
+        new Promise((resolve) => {
+          const child = fork(self, [...extraFlags, ...chunk], {
+            env: { ...process.env, RIG_COAT_WORKER: '1' },
+            execArgv: process.execArgv,
+            stdio: ['ignore', 'pipe', 'pipe', 'ipc'],
+          });
+          child.stdout.on('data', (d) => process.stdout.write(d));
+          let errBuf = '';
+          child.stderr.on('data', (d) => {
+            errBuf += d.toString();
+          });
+          child.on('close', (code) => {
+            if (code !== 0) exitCode = code || 1;
+            const lines = errBuf.trim().split('\n').filter(Boolean);
+            for (const line of lines) {
+              try {
+                const s = JSON.parse(line);
+                if (typeof s.samples === 'number' && typeof s.failed === 'number') {
+                  totalSamples += s.samples;
+                  totalFailed += s.failed;
+                  continue;
+                }
+              } catch {}
+              process.stderr.write(line + '\n');
+            }
+            resolve();
+          });
+        }),
+    ),
+  );
+  console.error(JSON.stringify({ samples: totalSamples, failed: totalFailed }));
+  if (exitCode !== 0) process.exit(exitCode);
+  if (verify) assert.equal(totalFailed, 0, 'Coat observations with crossings, inward, thin or degenerate faces');
+  process.exit(0);
+}
 const render = resolveArtStyle('soft-anime-cel').render;
 let samples = 0,
   failed = 0;

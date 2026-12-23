@@ -11,7 +11,7 @@ export function raisedSupport(v: Readonly<Values>) {
   return { index: lift > 0 ? 1 : 0, lift: Math.abs(lift) };
 }
 
-export const bench = { top: 0.46, center: 0.54, wrist: 0.47, halfSpan: 0.244, palm: 0.036 };
+export const bench = { top: 0.46, center: 0.57, wrist: 0.47, halfSpan: 0.244, palm: 0.036 };
 // Intersect each shoulder's reach sphere with its vertical wrist line.
 // Leave a small bend in the elbow, including at the top of a breath.
 export function handRestHeight(shoulder: THREE.Vector3, reach: number, side: 1 | -1) {
@@ -36,13 +36,14 @@ export function createBench() {
     return mesh;
   }
   const { top, center } = bench;
-  const cushion = block(pad, 0, top - 0.027, center, 0.86, 0.054, 0.33);
-  const edge = block(trim, 0, top - 0.057, center, 0.85, 0.006, 0.32);
-  const bar = block(frame, 0, top - 0.076, center, 0.78, 0.032, 0.24);
-  const step = block(pad, 0, 0, 0.114, 0.56, 1, 0.285);
+  // Keep the cushion/bar narrow front-to-back and shifted forward so the rear edge clears curved/aligned knees and thighs.
+  const cushion = block(pad, 0, top - 0.027, center, 0.78, 0.054, 0.20);
+  const edge = block(trim, 0, top - 0.057, center, 0.77, 0.006, 0.19);
+  const bar = block(frame, 0, top - 0.076, center, 0.70, 0.032, 0.14);
+  const step = block(pad, 0, 0, 0.114, 0.52, 1, 0.26);
   const legs = [-1, 1].map((sign) => ({
-    stem: block(frame, sign * 0.335, 0, center, 0.045, 1, 0.052),
-    base: block(frame, sign * 0.335, 0, center, 0.07, 0.025, 0.38),
+    stem: block(frame, sign * 0.305, 0, center, 0.042, 1, 0.048),
+    base: block(frame, sign * 0.305, 0, center, 0.064, 0.025, 0.28),
   }));
   return {
     group,

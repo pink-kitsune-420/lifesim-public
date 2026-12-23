@@ -3315,6 +3315,7 @@ export function buildProceduralAnimeRig(pal: RigPalette, styleRender?: ArtStyleR
       palette: pal,
       exertionPct: stateBreathExertion,
       breathWave: bodyFrame.breathWave,
+      deferredSurfaces: Boolean(deferSurfaces),
       flushStrength: flushLevel,
       hipsVelocity,
       poseSignals,

@@ -1069,6 +1069,7 @@ export function evaluateUniversalHuman(pal: RigPalette, render: ArtStyleRender, 
       return sternZ[i0]! + (sternZ[i1]! - sternZ[i0]!) * (f - i0);
     };
 
+    const flatMask = new Float32Array(bodyCount);
     for (let i = 0; i < bodyPos.length; i += 3) {
       const ax = Math.abs(bodyPos[i]!);
       const y = bodyPos[i + 1]!;
@@ -1078,6 +1079,7 @@ export function evaluateUniversalHuman(pal: RigPalette, render: ArtStyleRender, 
       const wx = smoothstep(0.012, 0.036, ax) * (1 - smoothstep(0.095, 0.134, ax));
       const mask = flatWeight * wy * wx;
       if (mask <= 0.001) continue;
+      flatMask[(i / 3) | 0] = mask;
 
       const sz = sampleSternZ(y);
       const pecGaussian = Math.exp(-Math.pow((ax - 0.055) / 0.04, 2) - Math.pow((y - 1.225) / 0.045, 2));
@@ -1091,6 +1093,65 @@ export function evaluateUniversalHuman(pal: RigPalette, render: ArtStyleRender, 
         // Lift pinched inframammary crease vertices so no underbust shadow shelf remains.
         const creaseMask = mask * (1 - smoothstep(1.175, 1.21, y));
         bodyPos[i + 2] = z + dz * creaseMask * 0.9;
+      }
+    }
+
+    // Gentle local Laplacian relaxation over the flattened chest patch prevents Z-only crushing
+    // from inverting steep medial/upper overhangs on flat feminine frames (f1-flat / s1-flat).
+    const activeVerts: number[] = [];
+    const nbrs = new Map<number, Set<number>>();
+    for (let i = 0; i < asset.torsoTris.length; i += 3) {
+      const a = asset.torsoSrc[asset.torsoTris[i]!]!;
+      const b = asset.torsoSrc[asset.torsoTris[i + 1]!]!;
+      const c = asset.torsoSrc[asset.torsoTris[i + 2]!]!;
+      if (flatMask[a]! <= 0.01 && flatMask[b]! <= 0.01 && flatMask[c]! <= 0.01) continue;
+      for (const [u, v] of [
+        [a, b],
+        [b, c],
+        [c, a],
+      ] as const) {
+        if (flatMask[u]! > 0.01) {
+          let set = nbrs.get(u);
+          if (!set) {
+            set = new Set();
+            nbrs.set(u, set);
+            activeVerts.push(u);
+          }
+          set.add(v);
+        }
+        if (flatMask[v]! > 0.01) {
+          let set = nbrs.get(v);
+          if (!set) {
+            set = new Set();
+            nbrs.set(v, set);
+            activeVerts.push(v);
+          }
+          set.add(u);
+        }
+      }
+    }
+    if (activeVerts.length > 0) {
+      const prev = new Float32Array(bodyPos.length);
+      for (let pass = 0; pass < 8; pass++) {
+        prev.set(bodyPos);
+        for (const vi of activeVerts) {
+          const adj = nbrs.get(vi)!;
+          if (adj.size === 0) continue;
+          let sx = 0,
+            sy = 0,
+            sz = 0;
+          for (const ni of adj) {
+            sx += prev[ni * 3]!;
+            sy += prev[ni * 3 + 1]!;
+            sz += prev[ni * 3 + 2]!;
+          }
+          const inv = 1 / adj.size;
+          const w = flatMask[vi]! * 0.48;
+          const base = vi * 3;
+          bodyPos[base] = prev[base]! + (sx * inv - prev[base]!) * w;
+          bodyPos[base + 1] = prev[base + 1]! + (sy * inv - prev[base + 1]!) * w;
+          bodyPos[base + 2] = prev[base + 2]! + (sz * inv - prev[base + 2]!) * w;
+        }
       }
     }
   }

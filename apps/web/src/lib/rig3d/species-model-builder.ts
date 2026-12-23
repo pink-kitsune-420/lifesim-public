@@ -1561,8 +1561,8 @@ export function createSpeciesModelController(opts: {
   const uprightTail = bodyPlan.lowerBody === 'biped' || digitigrade;
   const hanging = uprightTail && activeTail === 'equine-flowing';
   const plume = activeTail === 'canine-bushy' || activeTail === 'fox-brush' || activeTail === 'wolf-plume' || activeTail === 'dog-feather';
-  const restDrape = [-0.52, -0.57, -0.32, -0.11];
-  const loweredDrape = [-0.83, -0.82, -0.65, -0.45];
+  const restDrape = [0.18, -0.48, -0.38, -0.22];
+  const loweredDrape = [0.28, -0.42, -0.36, -0.22];
   if (hipsBone && activeTail !== 'none' && bodyPlan.lowerBody !== 'serpentine') {
     const hasTailBones = !!bonesByName.tail0;
     if (activeTail === 'lagomorph-fluffy') {
@@ -2881,8 +2881,13 @@ export function createSpeciesModelController(opts: {
       const wagSpeed = (1.6 + Math.min(3.5, speed * 1.4)) * THREE.MathUtils.lerp(0.8, 1.25, Math.min(1, energyGain));
       const supine = hipsBone && (bodyPlan.lowerBody === 'biped' || digitigrade) ? THREE.MathUtils.smoothstep(-hipsBone.rotation.x, 0.25, 0.95) : 0;
       const tilted = hipsBone && uprightTail ? THREE.MathUtils.smoothstep(hipsBone.rotation.x, 0.28, Math.PI / 2) : 0;
+      const thickReptileTail = activeTail === 'reptilian-thick' || activeTail === 'draconic-ridged';
       const dockPitch =
-        hipsBone && bodyPlan.lowerBody === 'quadruped' ? -1.05 + 0.64 * THREE.MathUtils.smoothstep(0.83 - hipsBone.position.y, 0, 0.41) : -0.25;
+        hipsBone && bodyPlan.lowerBody === 'quadruped'
+          ? -1.05 + 0.64 * THREE.MathUtils.smoothstep(0.83 - hipsBone.position.y, 0, 0.41)
+          : thickReptileTail
+            ? 0.14 + 0.55 * tilted
+            : -0.25;
       for (let i = 0; i < tailSegments.length; i++) {
         const phase = elapsed * wagSpeed - i * 0.65;
         tailTargetY[i] = Math.sin(phase) * (0.14 + 0.05 * i) * THREE.MathUtils.lerp(0.45, 1.15, Math.min(1, energyGain));
@@ -2894,7 +2899,7 @@ export function createSpeciesModelController(opts: {
         if (seg === hipsBone) continue;
         seg.rotation.y = springY[i]!;
         if (tailSegments.length > 1) {
-          seg.rotation.x = THREE.MathUtils.clamp((i === 0 ? dockPitch : 0.08) + Math.cos(phase * 0.5) * 0.06, -1.2, 0.65);
+          seg.rotation.x = THREE.MathUtils.clamp((i === 0 ? dockPitch : thickReptileTail ? 0.05 : 0.08) + Math.cos(phase * 0.5) * 0.06, -1.2, 0.88);
           if (hanging) {
             seg.rotation.x = THREE.MathUtils.lerp(restDrape[i]!, loweredDrape[i]!, tilted) + 0.035 * Math.cos(phase * 0.5);
             seg.rotation.y *= 0.52;

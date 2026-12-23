@@ -905,7 +905,7 @@ function buildPort(
   // retry on the unchanged mesh, preserving the actual rim dimensions.
   const attempt = (radius: number, uRadius = spec.skirtRadiusUMm ?? radius, clearance = 0, compactSeed = false) =>
     cutOpening(edit, region, origin, U, V, N, Math.max(ra, uRadius), Math.max(rb, radius), clearance, compactSeed);
-  let reserve = clamp(spec.skirtRadiusMm ?? 3, 3, 25);
+  let reserve = clamp(spec.skirtRadiusMm ?? 3, 1.8, 25);
   // Grow from the original seed to avoid cutting through a nearby boundary
   // on coarse meshes. Keep the original unmodified cut as a last resort.
   let clearance = spec.projectedClearanceMm ?? 0;
@@ -915,12 +915,12 @@ function buildPort(
     cut = attempt(reserve);
   }
   const fallback = spec.fallbackSkirtRadiusMm;
-  if (!cut && fallback !== undefined && fallback >= 3 && fallback < reserve) {
+  if (!cut && fallback !== undefined && fallback >= 1.8 && fallback <= reserve) {
     reserve = fallback;
     const fallbackU = spec.skirtRadiusUMm !== undefined ? Math.min(spec.skirtRadiusUMm, fallback * 1.25) : fallback;
     cut = attempt(reserve, fallbackU);
-    // Dense rows on a neighboring skirt can reach the expanded seed.
-    // Retry from the requested footprint, retaining all loop checks.
+    // Dense rows on a neighboring skirt (or coarse low-detail meshes adjacent to a primary opening)
+    // can reach the expanded seed. Retry from the requested footprint, retaining all loop checks.
     if (!cut && Nr >= 32) cut = attempt(reserve, fallbackU, 0, true);
     // Only widen the candidate search after both local seeds fail.
     // The extra rows let a dense neighboring join supply a closed boundary.
@@ -937,6 +937,9 @@ function buildPort(
     if (!cut) {
       clearance = 0;
       cut = attempt(reserve, spec.skirtRadiusUMm, 0, true);
+    }
+    if (!cut) {
+      cut = cutOpening(edit, region, origin, U, V, N, Math.max(ra, spec.skirtRadiusUMm ?? reserve), Math.max(rb, reserve), 0, true, true);
     }
   }
   if (!cut) return { build: null, status: 'cut-failed' };

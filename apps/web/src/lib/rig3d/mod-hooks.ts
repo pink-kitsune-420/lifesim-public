@@ -27,6 +27,8 @@ import type { BodyPlanDescriptor, TopologyMetrics } from './body-plan';
 import type { InkMarkSpec } from './ink-marks';
 
 export interface Rig3DModFrameContext {
+  /** True when the host defers surface/port solving until after peer link steps (e.g. pair preview). */
+  deferredSurfaces?: boolean;
   /** Convert a rig-local point for a frame-scoped animation target. */
   rigLocalToWorld?: (point: { x: number; y: number; z: number }) => THREE.Vector3;
   dtSeconds: number;

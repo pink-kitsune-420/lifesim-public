@@ -25,7 +25,7 @@ export function createSkirtFit(skin: T.SkinnedMesh, cut: T.BufferAttribute, rest
       const k = idx!.getX(i);
       if (k !== upper && k !== lower) return false;
       v.fromBufferAttribute(pos!, i).applyMatrix4(skin.bindMatrix).applyMatrix4(boneInverses[upper]!);
-      return lateral ? v.y < -0.08 * length && v.y > -0.82 * length : v.y < -0.25 * length && v.y > -1.28 * length;
+      return lateral ? v.y < -0.08 * length && v.y > -0.82 * length : v.y < -0.15 * length && v.y > -1.32 * length;
     });
     if (!vertices.length) return;
     const front = new T.Vector3(),
@@ -40,7 +40,10 @@ export function createSkirtFit(skin: T.SkinnedMesh, cut: T.BufferAttribute, rest
     const outer = new T.Matrix4().makeRotationY((-sign * Math.PI) / 2);
     let amount = 0;
     function prepare(read: ReturnType<typeof sample>) {
-      amount = T.MathUtils.smoothstep(1 - Math.abs(shin.quaternion.w), 0.004, 0.065);
+      const shinBend = T.MathUtils.smoothstep(1 - Math.abs(shin.quaternion.w), 0.004, 0.065);
+      // Forward thigh swing during walk/run extends straight ahead with little knee bend; drive skirt fit from both.
+      const thighBend = T.MathUtils.smoothstep(1 - Math.abs(thigh.quaternion.w), 0.002, 0.035);
+      amount = Math.max(shinBend, thighBend);
       if (!amount) return false;
       local.copy(thigh.matrixWorld).invert();
       if (lateral) local.premultiply(outer);
@@ -108,7 +111,7 @@ export function createSkirtFit(skin: T.SkinnedMesh, cut: T.BufferAttribute, rest
         }
         for (const n of face) {
           const q = n.p;
-          n.lift = Math.max(n.lift, (h - u * q.x - w * q.y) / sum + 0.003 - q.z);
+          n.lift = Math.max(n.lift, (h - u * q.x - w * q.y) / sum + 0.0055 - q.z);
         }
       }
       // Carry tension into adjacent rows while preserving the support
@@ -129,7 +132,7 @@ export function createSkirtFit(skin: T.SkinnedMesh, cut: T.BufferAttribute, rest
               amount *
               (lateral
                 ? T.MathUtils.smoothstep(-n.p.y / length, 0.15, 0.28) * (1 - T.MathUtils.smoothstep(-n.p.y / length, 0.6, 0.8))
-                : T.MathUtils.smoothstep(-n.p.y / length, 0.25, 0.5)),
+                : T.MathUtils.smoothstep(-n.p.y / length, 0.16, 0.38)),
           );
       }
     }
