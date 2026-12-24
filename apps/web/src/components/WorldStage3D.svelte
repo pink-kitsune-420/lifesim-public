@@ -65,6 +65,7 @@
   import { ActProps3D } from '../lib/world/act-props-3d';
   import { FightFx3D, FightGear3D, type Armed } from '../lib/world/fight-gear';
   import { leanOf, type Lean } from '../lib/world/gait-body';
+  import { fallenJoints, fallsForward } from '../lib/world/fallen-pose';
   import { fightBody, outOf, type FightBody } from '../lib/world/fight-body';
   import { Tackle3D } from '../lib/world/tackle-3d';
   import { Fields3D } from '../lib/world/fields-3d';
@@ -621,6 +622,7 @@
   function handsOn(rig: Rig3DInstance, who: WorldActorState | null, t: number) {
     if (!who && !handled) return;
     handled = !!who;
+    if (!who) return letGo(rig);
     const touch = worldCtrl?.touching;
     const stroking = !!who && !!touch && who.motion?.startsWith('petting');
     const holding = who?.motion === 'riding' || who?.motion === 'driving';
@@ -653,7 +655,21 @@
   let armed: Armed[] = [];
   /** Take up a fighting stance: the body from the pose, and both hands to where sword and shield are. */
   function takeStance(rig: Rig3DInstance, who: WorldActorState): FightBody {
-    const body = fightBody(who.stance!);
+    const stance = who.stance!;
+    const body = fightBody(stance);
+    const limp = stance.phase === 'down' || stance.phase === 'fall';
+    const grip = limp ? 'relaxed' : 'fist';
+    rig.setAnimationState?.({ leftHandPose: grip, rightHandPose: grip });
+    if (rig.applyJoints?.(body.joints, { toes: body.toes, quick: true })) {
+      // The arms are already where they go. A second hand on a hilt or a staff goes to where this body really holds it.
+      const wrist = rig.getJointWorldPositions().rWrist;
+      const along =
+        limp || stance.phase === 'reel' || stance.phase === 'cast' ? 0 : stance.hold === 'two' ? -0.15 : stance.hold === 'staff' ? 0.42 : 0;
+      const p = outOf(body.blade, { x: 0, y: 0, z: 0, yawRad: who.yawRad });
+      rig.setHandIkTarget?.('right', null);
+      rig.setHandIkTarget?.('left', along && wrist ? leftHand.set(p.x, p.y, p.z).multiplyScalar(along).add(wrist) : null, 'fist');
+      return body;
+    }
     rig.applyPose(body.pose);
     for (const [side, v, at] of [
       ['left', leftHand, body.strap],
@@ -665,7 +681,13 @@
     }
     return body;
   }
-  /** Hips on the saddle, however long the legs are. */
+  function letGo(rig: Rig3DInstance) {
+    for (const side of ['left', 'right'] as const) rig.setHandIkTarget?.(side, null);
+    rig.setAnimationState?.({ leftHandPose: 'relaxed', rightHandPose: 'relaxed' });
+  }
+  /** Someone out cold, exactly as they fell. */
+  const layDown = (rig: Rig3DInstance, who: WorldActorState) =>
+    who.motion === 'fallen' && who.posture === 'lie' && !!rig.applyJoints?.(fallenJoints(fallsForward(who.id)), { quick: true });
   /** Lie a swimmer in the water, chin just clear of it; or upright and shoulder-deep when keeping their head up. */
   const lying = new WeakMap<Rig3DInstance, { flat: number; throat: number }>();
   function floatAt(rig: Rig3DInstance, who: Pick<WorldActorState, 'motion' | 'yawRad' | 'water' | 'pitchRad' | 'y'>, dt: number) {
@@ -795,9 +817,10 @@
       const sway = leanOf(entry, actor.stance || actor.posture !== 'stand' ? 0 : speedMps, angVel, dt);
       entry.rig.root.rotation.set(sway.pitch, entry.yawRad, sway.roll, 'YXZ');
       const fighting = actor.stance ? takeStance(entry.rig, actor) : null;
-      if (!fighting && entry.fighting) for (const side of ['left', 'right'] as const) entry.rig.setHandIkTarget?.(side, null);
+      if (!fighting && entry.fighting) letGo(entry.rig);
       entry.fighting = !!fighting;
-      const act = fighting ? { bodyLoop: 'pose-static' as const, pose: fighting.pose } : actingOf(actor, elapsed);
+      const flat = !fighting && layDown(entry.rig, actor);
+      const act = fighting || flat ? { bodyLoop: 'pose-static' as const, pose: fighting?.pose } : actingOf(actor, elapsed);
       if (act?.pose && !fighting) entry.rig.applyPose(act.pose);
       const bodyLoop = act?.bodyLoop ?? postureToBodyLoop(actor.posture, actor.locomotion);
       entry.rig.setAnimationState?.({
@@ -818,7 +841,9 @@
         floatAt(entry.rig, { ...actor, yawRad: entry.yawRad }, dt);
         continue;
       }
-      if (act?.pose && !(chibiOn && actor.posture === 'sit'))
+      if (flat || (fighting && entry.rig.applyJoints)) {
+        // Already resting on the ground.
+      } else if (act?.pose && !(chibiOn && actor.posture === 'sit'))
         setDown(entry.rig, act.pose, { x: entry.x, y: actor.y, z: entry.z, yawRad: entry.yawRad });
       else liftOntoSeat(entry.rig, act?.pose ? 'seated' : bodyLoop, actor.y);
       if (fighting) armed.push({ id: actor.id, at: actor, stance: actor.stance!, body: fighting, joints: entry.rig.getJointWorldPositions() });
@@ -1521,13 +1546,14 @@
         const air = act ? null : (swim ?? aloftLook(player, animElapsed));
         // Up on a horse, or with a hand on one.
         const fighting = !act && !air && player.stance ? takeStance(playerRig, player) : null;
+        const flat = !act && !air && !fighting && layDown(playerRig, player);
         const hands = act || air || fighting || !isHandling(player) ? null : actingOf(player, animElapsed);
         if (act) playerRig.applyPose(act.pose);
         else if (air?.pose ?? hands?.pose) playerRig.applyPose((air?.pose ?? hands?.pose)!);
-        else if (wasActing && !fighting) playerRig.applyPose(BUILTIN_POSES['studio-stand'] ?? Object.values(BUILTIN_POSES)[0]!);
-        wasActing = !!(act ?? air?.pose ?? hands?.pose ?? fighting);
+        else if (wasActing && !fighting && !flat) playerRig.applyPose(BUILTIN_POSES['studio-stand'] ?? Object.values(BUILTIN_POSES)[0]!);
+        wasActing = !!(act ?? air?.pose ?? hands?.pose ?? fighting) || flat;
         const bodyLoop: BodyAnimationId =
-          act || fighting
+          act || fighting || flat
             ? 'pose-static'
             : directorBodyLoop !== 'auto'
               ? (directorBodyLoop as BodyAnimationId)
@@ -1558,7 +1584,8 @@
         if (act && act.prop !== 'pullup-bar' && perch?.posture !== 'sit') setDown(playerRig, act.pose, player);
         else if (ride && hands) sitAtHeight(playerRig, player.y + HIP_HEIGHT);
         else if (hands?.pose && (player.motion === 'petting-low' || player.motion === 'gardening')) setDown(playerRig, hands.pose, player);
-        else if (fighting) setDown(playerRig, fighting.pose, player);
+        else if (fighting && !playerRig.applyJoints) setDown(playerRig, fighting.pose, player);
+        else if (fighting || flat) handled = true;
         else if (swim) floatAt(playerRig, player, animDt);
         else if (!air) liftOntoSeat(playerRig, act && perch?.posture === 'sit' ? 'seated' : bodyLoop, player.y);
         if (fighting) armed.push({ id: player.id, at: player, stance: player.stance!, body: fighting, joints: playerRig.getJointWorldPositions() });

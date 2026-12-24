@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { BUILTIN_POSES, type RigPalette, type SkeletonPose } from '@lifesim/bundled';
 import { fittedHipDepth, guideSeatedWrist, projectBentArm } from './arm-projection';
 import { resolveLowerBodyPlan } from './body-plan';
+import { createJointPoser, type BodyJoints, type JointPoseOptions } from './joint-pose';
 import { isLegIkEnabled, solveLegIK2Bone, solveLegIK3Bone } from './limb-ik';
 import { getSpeciesPostureAdapter } from './species-posture-adapter';
 import type { createBodyAnimationController } from './body-animation';
@@ -14,6 +15,8 @@ import type { EvaluatedUniversalHuman } from './universal-human-data';
 export interface AimBoneHelper {
   aimBoneToward: (boneIdx: number, worldDir: THREE.Vector3, slerpAlpha?: number) => void;
   applyPose: (pose: SkeletonPose) => void;
+  /** False when these legs can't be posed that way. */
+  applyJoints: (joints: BodyJoints, options?: JointPoseOptions) => boolean;
 }
 
 export interface RigPoseRetargetDeps {
@@ -250,7 +253,18 @@ export function createRigPoseRetargeter(deps: RigPoseRetargetDeps): AimBoneHelpe
     ensureMatrixWorld(true);
   };
 
-  return { aimBoneToward, applyPose };
+  const poseJoints = createJointPoser(deps, aimBoneToward);
+  const applyJoints = (joints: BodyJoints, options?: JointPoseOptions) => {
+    if (hideBipedalLegs || resolveLowerBodyPlan(pal) === 'digitigrade') return false;
+    markMatrixWorldDirty();
+    onPoseApplied(BUILTIN_POSES['studio-stand']!);
+    if (!isExplicitBodyLoopSet()) bodyController.setAnimationState({ bodyLoop: 'pose-static' });
+    const done = poseJoints(joints, options);
+    ensureMatrixWorld(true);
+    return done;
+  };
+
+  return { aimBoneToward, applyPose, applyJoints };
 }
 
 export function createJointWorldReader(deps: {

@@ -9,6 +9,8 @@ const YOURS = { windup: 0.24, swing: 0.13, recover: 0.32 };
 const theirs = (skill: number) => ({ windup: 0.72 - skill * 0.0028, swing: 0.15, recover: 0.46 });
 const REEL = 0.62;
 const FLINCH = 0.38;
+/** From the blow that did it to flat on the ground. */
+export const FALL = 1;
 /** After a touch they step apart before going on. */
 const APART = 0.95;
 const HOP = 0.36;
@@ -113,7 +115,7 @@ export class SwordPlay {
   /** It is over for one of them, and they go down. Whoever yields stays on their knees. */
   fall(side: BoutSide, yields = false): void {
     if (!yields) this.lies = side;
-    this.go(this[side], 'down', 0.8);
+    this.go(this[side], yields ? 'down' : 'fall', yields ? 0.8 : FALL);
     this[side].guard = 'none';
     this.done = true;
   }
@@ -207,7 +209,7 @@ export class SwordPlay {
 
   private advance(side: BoutSide, times: typeof YOURS, gap: number): void {
     const s = this[side];
-    if (s.phase === 'ready' || s.phase === 'down' || s.t < s.lasts) return;
+    if (s.phase === 'ready' || s.phase === 'down' || s.phase === 'fall' || s.t < s.lasts) return;
     if (s.phase === 'windup') {
       this.go(s, 'swing', times.swing);
       if (side === 'you' && !this.set.straw && (this.them.phase === 'ready' || this.them.phase === 'recover')) {
@@ -300,7 +302,7 @@ export class SwordPlay {
       stride: s.stride,
       pace: s.pace,
       weapon,
-      shield: shield && s.phase !== 'down',
+      shield: shield && s.phase !== 'down' && s.phase !== 'fall',
       hold,
     };
   }

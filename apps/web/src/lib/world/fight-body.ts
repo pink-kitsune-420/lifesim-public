@@ -1,12 +1,12 @@
 import type { FightingStyle, Guard, SkeletonPose, Stroke } from '@lifesim/bundled';
 import type { JointWorldMap } from '../rig3d/rig3d-types';
 import { posed } from './acting';
-import { jointsFromPose } from './pose-joints';
+import { fallenJoints, tween, type Joints } from './fallen-pose';
 
 export type V3 = { x: number; y: number; z: number };
 
-/** `cast`: busy with a spell or the like. `down`: knees gone, and not getting up. */
-export type FightPhase = 'ready' | 'windup' | 'swing' | 'recover' | 'reel' | 'step' | 'cast' | 'down';
+/** `cast`: busy with a spell or the like. `down`: on their knees, and not getting up. `fall`: out of it, and all the way down. */
+export type FightPhase = 'ready' | 'windup' | 'swing' | 'recover' | 'reel' | 'step' | 'cast' | 'down' | 'fall';
 export type Hold = FightingStyle['hold'];
 
 /** How someone with a sword and shield is standing at this moment. */
@@ -26,6 +26,8 @@ export interface Stance {
   shield: boolean;
   /** What is held, and how; a sword and shield if left out. */
   hold?: Hold;
+  /** Someone going down goes forward, onto their face. */
+  prone?: boolean;
 }
 
 /** In the body's own terms: +Z ahead, +X toward its own left, the origin between its feet. */
@@ -37,6 +39,8 @@ export interface FightBody {
   blade: V3;
   strap: V3;
   face: V3;
+  /** The way each foot points, heel to toes. */
+  toes: { l?: V3; r?: V3 };
 }
 
 const v = (x: number, y: number, z: number): V3 => ({ x, y, z });
@@ -147,7 +151,7 @@ function swordAt(s: Stance): Key {
       // The weapon drops back out of the way while the other hand does the work.
       return between(READY_NOW, [v(-0.34, -0.4, 0.02), v(-0.3, 0.2, 0.93), -0.05, 0.04], ease(Math.min(1, k * 3)));
     case 'down':
-      return between(READY_NOW, [v(-0.3, -0.5, 0.12), v(-0.5, -0.7, 0.5), 0.3, 0.52], ease(Math.min(1, k)));
+      return between(READY_NOW, [v(-0.17, -0.42, 0.22), v(-0.5, -0.7, 0.5), 0.24, 0.4], ease(Math.min(1, k)));
     default:
       return READY_NOW;
   }
@@ -165,83 +169,262 @@ export function bend(a: V3, b: V3, upper: number, lower: number, pole: V3): { mi
 }
 
 /** Metres to a drawn pose seen from the side, looking to the right. */
-const page = (y: number, z: number) => ({ x: 0.49 + z / 1.9, y: 0.95 - y / 1.9 });
+const page = (a: V3) => ({ x: 0.49 + a.z / 1.9, y: 0.95 - a.y / 1.9 });
 const HIP = 0.88;
+const THIGH = 0.43;
+const SHIN = 0.42;
+/** From the ankle to the ball of the foot. */
+const BALL = { ahead: 0.12, below: 0.05 };
+
+/** Turned to the left by `a`. */
+const turned = (p: V3, a: number): V3 => ({ x: p.x * Math.cos(a) + p.z * Math.sin(a), y: p.y, z: p.z * Math.cos(a) - p.x * Math.sin(a) });
+const cross = (a: V3, b: V3): V3 => ({ x: a.y * b.z - a.z * b.y, y: a.z * b.x - a.x * b.z, z: a.x * b.y - a.y * b.x });
+
+/** Side on, the shield shoulder ahead. */
+const BLADED = -0.34;
+/** How far the chest turns either way from there, and how long a step goes with it. */
+const DRIVE: Record<Stroke, { turn: number; step: number }> = {
+  high: { turn: 0.5, step: 0.16 },
+  side: { turn: 0.72, step: 0.14 },
+  low: { turn: 0.55, step: 0.2 },
+  thrust: { turn: 0.6, step: 0.3 },
+};
+const BARE: Record<Stroke, { turn: number; step: number }> = {
+  high: { turn: 0.75, step: 0.12 },
+  side: { turn: 0.85, step: 0.08 },
+  low: { turn: 0.5, step: 0 },
+  // A jab leads with the other shoulder.
+  thrust: { turn: -0.3, step: 0.14 },
+};
+
+/** The neck, and a face looking along `look`. */
+function headAt(neck: V3, up: V3, look: V3): Partial<Joints> {
+  const left = unit(cross(up, look));
+  const f = cross(left, up);
+  const head = plus(neck, up, 0.15);
+  const at = (side: number, ahead: number, high: number) => plus(plus(plus(head, left, side), f, ahead), up, high);
+  return {
+    neck,
+    head,
+    nose: at(0, 0.095, -0.015),
+    lEye: at(0.036, 0.08, 0.018),
+    rEye: at(-0.036, 0.08, 0.018),
+    lEar: at(0.075, 0, 0.004),
+    rEar: at(-0.075, 0, 0.004),
+  };
+}
 
 /** The whole body for a stance: what the 3D rig poses to, what the 2D one is drawn from, and where sword and shield go. */
 export function fightBody(s: Stance): FightBody {
+  if (s.phase === 'fall') return falling(s);
+  const k = Math.max(0, Math.min(1, s.k));
   const [hand, blade, lean, sink] = swordAt(s);
-  const low = s.guard === 'shield-low' ? 0.09 * s.up : 0;
-  const hip = v(0, HIP - sink - low, 0);
-  const tilt = lean + (s.guard === 'shield-low' ? 0.05 * s.up : 0);
+  const bare = s.hold === 'fists';
+  const { turn, step } = (bare ? BARE : DRIVE)[s.stroke];
+  const low = s.guard === 'shield-low' ? s.up : 0;
+  const gone = s.phase === 'down' ? ease(k) : 0;
+  const hurt = s.phase === 'reel' ? (k < 0.25 ? ease(k * 4) : 1 - ease((k - 0.25) / 0.75)) : 0;
+
+  // Wound up, let go, and back: -1 with everything drawn back, 1 with all of it behind the blow.
+  const drive = { windup: -ease(Math.min(1, k * 1.25)), swing: 2 * k - 1, recover: 1 - ease(k) }[s.phase as 'swing'] ?? 0;
+  const chestTurn = BLADED * (1 - gone) + drive * turn + hurt * 0.4 - (s.phase === 'cast' ? 0.25 * ease(Math.min(1, k * 3)) : 0);
+  const hipTurn = BLADED * (1 - gone) + drive * turn * 0.5 + hurt * 0.15;
+  // The front foot steps in with the blow, and is drawn back after it.
+  const [out, back] = [Math.min(1, k / 0.8), Math.max(0, (k - 0.35) / 0.65)];
+  const stepped = { swing: step * ease(out), recover: step * (1 - ease(back)) }[s.phase as 'swing'] ?? 0;
+  const hop = step > 0 ? ({ swing: Math.sin(out * Math.PI), recover: Math.sin(back * Math.PI) }[s.phase as 'swing'] ?? 0) * 0.045 : 0;
+  const kick = bare && s.stroke === 'low' ? { windup: 0, swing: k, recover: 1 - ease(Math.min(1, k * 1.6)) }[s.phase as 'swing'] || 0 : 0;
+
+  const tilt = lean + 0.05 * low;
+  const weight = (stepped * 0.55 + (drive < 0 ? 0.05 * drive : 0.03 * drive)) * (1 - gone) - hurt * 0.1 - gone * 0.03;
+  const hip = v(0.01 - 0.03 * hurt, HIP - 0.03 * (1 - gone) - sink - 0.09 * low - 0.05 * hurt, weight);
+  const up = unit(v(-0.05 * drive * turn + 0.08 * hurt, Math.sqrt(1 - Math.min(0.9, (tilt / 0.48) ** 2)), tilt / 0.48));
+  const neck = plus(hip, up, 0.48);
+
   // Left foot forward. Moving, they shuffle: the feet never cross.
   const t = s.stride * 9;
-  const lunge = Math.max(0, lean) * 0.7;
-  const gone = s.phase === 'down' ? ease(Math.min(1, s.k)) : 0;
-  // A low kick: the back foot comes round and through.
-  const kick =
-    s.hold === 'fists' && s.stroke === 'low' ? { windup: 0, swing: s.k, recover: 1 - ease(Math.min(1, s.k * 1.6)) }[s.phase as 'swing'] || 0 : 0;
-  const foot = (z: number, phase: number) => ({
-    y: 0.07 + Math.max(0, Math.cos(t + phase)) * 0.06 * s.pace,
-    z: z + Math.sin(t + phase) * 0.1 * s.pace,
-  });
-  const [front, rear] = [foot(0.2 + lunge, 0), foot(-0.24, Math.PI)];
-  rear.z += kick * 0.86;
-  rear.y += Math.sin(Math.min(1, kick) * Math.PI * 0.62) * 0.36;
-  // Down on the knees, the feet are left behind.
-  front.z += (-0.34 - front.z) * gone;
-  rear.z += (-0.42 - rear.z) * gone;
-  const leg = (f: { y: number; z: number }) => bend(hip, v(0, f.y, f.z), 0.43, 0.42, v(0, 0, 1));
-  const [l, r] = [leg(front), leg(rear)];
-  const neckY = hip.y + Math.sqrt(0.48 * 0.48 - tilt * tilt);
-  const chest = page(neckY - 0.04, tilt);
-  const flat = (a: V3) => page(a.y, a.z);
+  const foot = (x: number, z: number, phase: number): V3 =>
+    v(x, 0.07 + Math.max(0, Math.cos(t + phase)) * 0.06 * s.pace, z + Math.sin(t + phase) * 0.1 * s.pace);
+  let front = foot(0.12, 0.22 + stepped, 0);
+  let rear = foot(-0.14, -0.27 - hurt * 0.12, Math.PI);
+  front.y += hop + hurt * 0.03;
+  // Up on the ball of the back foot, which turns with the hips.
+  const heel = Math.max(0, drive) * (kick ? 0 : 0.6) + hurt * 0.25;
+  rear.y += BALL.below * (Math.cos(heel) - 1) + BALL.ahead * Math.sin(heel) + Math.sin(Math.min(1, kick) * Math.PI * 0.62) * 0.36;
+  rear.z += BALL.ahead * (1 - Math.cos(heel)) + BALL.below * Math.sin(heel);
+  rear.z += kick * 0.88;
+  // One knee, then the other. The feet are left behind.
+  const [first, second] = [ease(Math.min(1, gone * 1.5)), ease(Math.max(0, gone * 1.7 - 0.7))];
+  rear = mix(rear, v(-0.12, 0.09, -0.37), first);
+  front = mix(front, v(0.12, 0.09, -0.35), second);
+  front.y += Math.sin(second * Math.PI) * 0.06;
+  const yaws = [0.02 + hipTurn * 0.3, -0.85 + 0.45 * Math.max(0, drive) + kick * 0.6] as const;
+  const toe = (yaw: number, down: number, kneeling: number): V3 => {
+    const flat = turned(v(0, -Math.sin(down), Math.cos(down)), yaw * (1 - kneeling));
+    return unit(mix(flat, v(0, -0.75, -0.65), kneeling));
+  };
+  const socket = (side: 1 | -1) => plus(hip, turned(v(0.094 * side, 0, 0), hipTurn));
+  const leg = (side: 1 | -1, f: V3, yaw: number) => bend(socket(side), f, THIGH, SHIN, turned(v(0.12 * side, 0, 1), yaw * 0.7 * (1 - gone)));
+  const [l, r] = [leg(1, front, yaws[0]), leg(-1, rear, yaws[1])];
 
-  const neckFlat = v(0, neckY, tilt);
-  const roughHand = plus(neckFlat, hand);
   const guard = SHIELD[s.guard];
   const raised: Held = s.phase === 'reel' ? SHIELD_THROWN : guard;
   const amount = s.phase === 'reel' ? Math.sin(Math.min(1, s.k * 1.4) * Math.PI) : s.up;
   const strap = offHand(s, mix(SHIELD.none[0], raised[0], amount), hand, blade, gone);
-  const roughStrap = plus(neckFlat, strap);
-  const elbow = (z: number, y: number) => page((neckY - 0.04 + y) / 2 - 0.09, (tilt + z) / 2);
-  const pose = posed('sit-cafe-idle', {
-    nose: page(neckY + 0.16, tilt + 0.09),
-    neck: page(neckY, tilt),
-    rShoulder: chest,
-    lShoulder: chest,
-    rElbow: elbow(roughHand.z, roughHand.y),
-    rWrist: page(roughHand.y, roughHand.z),
-    lElbow: elbow(roughStrap.z, roughStrap.y),
-    lWrist: page(roughStrap.y, roughStrap.z),
-    lHip: flat(hip),
-    rHip: flat(hip),
-    lKnee: flat(l.mid),
-    lAnkle: flat(l.end),
-    rKnee: flat(r.mid),
-    rAnkle: flat(r.end),
-  });
+  const shoulder = (side: 1 | -1) => plus(plus(neck, up, -0.036), turned(v(0.148 * side, 0, 0), chestTurn));
+  const [ls, rs] = [shoulder(1), shoulder(-1)];
+  // Elbows hang, until the hand goes up over the shoulder.
+  const pole = (side: 1 | -1, to: V3) => mix(v(0.7 * side, -0.8, -0.25), v(0.9 * side, 0.1, 0.3), ease(Math.max(0, Math.min(1, to.y / 0.25))));
+  const right = bend(rs, plus(neck, hand), 0.275, 0.245, pole(-1, hand));
+  const left = bend(ls, plus(neck, strap), 0.275, 0.245, pole(1, strap));
 
-  // The drawing only knows two dimensions, so the arms are set again where they really go.
-  const joints = { ...jointsFromPose(pose) } as Record<string, V3>;
-  const neck = joints.neck!;
-  // The shoulders turn into the stroke.
-  const turn = (hand.z - 0.2) * 0.9;
-  const shoulder = (side: 1 | -1) => plus(neck, v(0.148 * side * Math.cos(turn), -0.036, -0.148 * side * Math.sin(turn)));
-  const rs = shoulder(-1);
-  const ls = shoulder(1);
-  const right = bend(rs, plus(neck, hand), 0.275, 0.245, v(-0.7, -0.8, -0.3));
-  const left = bend(ls, plus(neck, strap), 0.275, 0.245, v(0.7, -0.8, -0.1));
-  Object.assign(joints, { rShoulder: rs, rElbow: right.mid, rWrist: right.end, lShoulder: ls, lElbow: left.mid, lWrist: left.end });
+  // Eyes on whoever is in front of them, however the shoulders turn; until it hurts, or it is over.
+  const look = unit(turned(v(0, -0.1 + 0.4 * hurt - 0.75 * gone, 1), chestTurn * 0.2 + hurt * 0.35));
+  const joints = {
+    ...headAt(neck, unit(mix(v(0, 1, 0), plus(up, v(0, 0, -0.5 * hurt + 0.45 * gone)), 0.6)), look),
+    lShoulder: ls,
+    lElbow: left.mid,
+    lWrist: left.end,
+    rShoulder: rs,
+    rElbow: right.mid,
+    rWrist: right.end,
+    lHip: socket(1),
+    lKnee: l.mid,
+    lAnkle: l.end,
+    rHip: socket(-1),
+    rKnee: r.mid,
+    rAnkle: r.end,
+  } as Joints;
   return {
-    pose,
+    pose: drawn(joints),
     joints: joints as unknown as JointWorldMap,
     grip: right.end,
     blade: unit(blade),
     strap: left.end,
     face: unit(mix(SHIELD.none[1], raised[1], amount)),
+    toes: { l: toe(yaws[0], hop * 2 - hurt * 0.2, second), r: toe(yaws[1], heel + kick * 0.5, first) },
   };
 }
+
+const drawn = (joints: Joints): SkeletonPose =>
+  posed(
+    'sit-cafe-idle',
+    Object.fromEntries(Object.entries(joints).flatMap(([key, p]) => (key === 'head' ? [] : [[key, page(p)]]))) as Partial<SkeletonPose>,
+  );
+
+/** Everything lets go at once: the knees first, then whichever way they were tipping. */
+function falling(s: Stance): FightBody {
+  const k = Math.max(0, Math.min(1, s.k));
+  const from = fightBody({ ...s, phase: 'reel', k: 0.25, guard: 'none', up: 0 });
+  const end = fallenJoints(!!s.prone);
+  const [buckled, tipping] = s.prone ? FORWARD : BACKWARD;
+  const steps: [number, Joints][] = [
+    [0, from.joints as unknown as Joints],
+    [0.36, buckled],
+    [0.68, tipping],
+    [1, end],
+  ];
+  const i = Math.max(
+    1,
+    steps.findIndex(([at]) => k <= at),
+  );
+  const [[a, was], [b, will]] = [steps[i - 1]!, steps[i]!];
+  // Slow to go, and then quicker all the way to the ground.
+  const through = (k - a) / (b - a);
+  const joints = tween(was, will, i === 1 ? through * through : i === 3 ? 1 - (1 - through) ** 1.6 : through);
+  return {
+    ...from,
+    pose: drawn(joints),
+    joints: joints as unknown as JointWorldMap,
+    grip: joints.rWrist,
+    strap: joints.lWrist,
+    toes: {},
+  };
+}
+const limp = (joints: Omit<Joints, 'neck' | 'head' | 'nose' | 'lEye' | 'rEye' | 'lEar' | 'rEar'>, neck: V3, up: V3, look: V3) =>
+  ({ ...headAt(neck, unit(up), unit(look)), ...joints }) as Joints;
+/** Knees gone and sitting down into it, then over backward. */
+const BACKWARD = [
+  limp(
+    {
+      lShoulder: v(0.14, 0.93, -0.12),
+      rShoulder: v(-0.14, 0.92, -0.18),
+      lElbow: v(0.27, 0.71, -0.03),
+      lWrist: v(0.27, 0.62, 0.19),
+      rElbow: v(-0.29, 0.71, -0.1),
+      rWrist: v(-0.32, 0.55, 0.08),
+      lHip: v(0.09, 0.5, -0.16),
+      rHip: v(-0.09, 0.5, -0.18),
+      lKnee: v(0.17, 0.47, 0.25),
+      lAnkle: v(0.14, 0.08, 0.17),
+      rKnee: v(-0.2, 0.45, 0.22),
+      rAnkle: v(-0.16, 0.08, 0.02),
+    },
+    v(0, 0.96, -0.15),
+    v(0.05, 0.8, 0.5),
+    v(0.1, -0.6, 1),
+  ),
+  limp(
+    {
+      lShoulder: v(0.15, 0.4, -0.42),
+      rShoulder: v(-0.15, 0.38, -0.44),
+      lElbow: v(0.35, 0.35, -0.24),
+      lWrist: v(0.4, 0.42, -0.01),
+      rElbow: v(-0.38, 0.28, -0.4),
+      rWrist: v(-0.5, 0.34, -0.2),
+      lHip: v(0.09, 0.13, -0.05),
+      rHip: v(-0.09, 0.13, -0.05),
+      lKnee: v(0.18, 0.42, 0.27),
+      lAnkle: v(0.17, 0.08, 0.52),
+      rKnee: v(-0.21, 0.44, 0.24),
+      rAnkle: v(-0.2, 0.08, 0.46),
+    },
+    v(0, 0.42, -0.44),
+    v(0, 0.75, -0.35),
+    v(0.05, 0.25, 1),
+  ),
+] as const;
+/** Onto the knees, then over forward. */
+const FORWARD = [
+  limp(
+    {
+      lShoulder: v(0.14, 0.93, 0.16),
+      rShoulder: v(-0.14, 0.92, 0.12),
+      lElbow: v(0.22, 0.67, 0.17),
+      lWrist: v(0.21, 0.5, 0.34),
+      rElbow: v(-0.24, 0.66, 0.1),
+      rWrist: v(-0.25, 0.45, 0.2),
+      lHip: v(0.09, 0.5, 0.05),
+      rHip: v(-0.09, 0.5, 0.03),
+      lKnee: v(0.15, 0.18, 0.33),
+      lAnkle: v(0.13, 0.12, -0.08),
+      rKnee: v(-0.17, 0.12, 0.23),
+      rAnkle: v(-0.14, 0.09, -0.19),
+    },
+    v(0, 0.96, 0.14),
+    v(0, 0.75, 0.6),
+    v(0, -0.9, 1),
+  ),
+  limp(
+    {
+      lShoulder: v(0.15, 0.5, 0.62),
+      rShoulder: v(-0.15, 0.47, 0.62),
+      lElbow: v(0.3, 0.3, 0.76),
+      lWrist: v(0.33, 0.16, 0.95),
+      rElbow: v(-0.29, 0.27, 0.52),
+      rWrist: v(-0.3, 0.08, 0.38),
+      lHip: v(0.09, 0.38, 0.17),
+      rHip: v(-0.09, 0.37, 0.17),
+      lKnee: v(0.17, 0.07, -0.12),
+      lAnkle: v(0.15, 0.1, -0.53),
+      rKnee: v(-0.21, 0.07, -0.08),
+      rAnkle: v(-0.18, 0.1, -0.49),
+    },
+    v(0, 0.5, 0.64),
+    v(0.1, 0.1, 1),
+    v(0.4, -1, 0.1),
+  ),
+] as const;
 
 /** Where the left hand goes: behind a shield, on the hilt, along the staff, up by the chin, or busy with a spell. */
 function offHand(s: Stance, shield: V3, hand: V3, blade: V3, gone: number): V3 {
@@ -261,7 +444,7 @@ function offHand(s: Stance, shield: V3, hand: V3, blade: V3, gone: number): V3 {
       at = mix(at, v(0.03, 0.04, 0.53), Math.max(-0.12, out));
     }
   }
-  return gone ? mix(at, v(0.26, -0.5, 0.12), gone) : at;
+  return gone ? mix(at, v(0.17, -0.42, 0.22), gone) : at;
 }
 
 /** From the body's own terms to the world's. */

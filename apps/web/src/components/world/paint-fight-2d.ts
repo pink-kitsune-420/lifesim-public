@@ -127,7 +127,7 @@ export function fightGear2D(
     { draw: shield, z: mid(body.strap, body.face, 0.05) },
   ].sort((a, b) => a.z - b.z);
   // Empty hands, or everything dropped.
-  const armed = stance.weapon.look !== 'none' && stance.phase !== 'down';
+  const armed = stance.weapon.look !== 'none' && stance.phase !== 'down' && stance.phase !== 'fall';
   const chosen = items.filter((i) => (i.draw === shield ? stance.shield : armed));
   return {
     behind: () => chosen.forEach((i) => i.z < -0.02 && i.draw()),

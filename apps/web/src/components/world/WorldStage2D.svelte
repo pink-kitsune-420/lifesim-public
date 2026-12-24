@@ -50,7 +50,8 @@
   import type { Blob } from '../../lib/world/fight-fx';
   import { freshGait, gaitBody, stepGait, type Gait } from '../../lib/world/gait-body';
   import { fightFx2D, fightGear2D } from './paint-fight-2d';
-  import { FALLEN_JOINTS, lyingYawDeg } from '../../lib/world/fallen-pose';
+  import type { JointWorldMap } from '../../lib/rig3d/rig3d-types';
+  import { fallenJoints, fallsForward, lyingYawDeg } from '../../lib/world/fallen-pose';
   import WorldStreetHud from './WorldStreetHud.svelte';
   import { paintAnimal } from './paint-animal-2d';
   import { splitAtNeck, type AnimalShape } from '../../lib/world/animal-body';
@@ -1690,7 +1691,7 @@
             showVitalsFx: true,
             elapsedSeconds: animElapsed,
             animationState: { bodyLoop },
-            ...(actor.fallen ? { liveJoints3D: FALLEN_JOINTS, stageMetres: true } : {}),
+            ...(actor.fallen ? { liveJoints3D: fallenJoints(fallsForward(actor.id)) as unknown as JointWorldMap, stageMetres: true } : {}),
             ...(gait ? { liveJoints3D: gait, stageMetres: true } : {}),
             ...(actor.held ? { liveJoints3D: actor.fight?.body.joints ?? jointsFromPose(actor.pose), stageMetres: true } : {}),
             ...(under ? { liveJoints3D: swimBody(jointsFromPose(actor.pose), actor, above2D), stageMetres: true } : {}),

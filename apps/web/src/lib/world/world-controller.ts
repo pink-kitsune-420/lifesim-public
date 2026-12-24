@@ -1330,7 +1330,7 @@ export class WorldController {
       const how = duel.lying('them')
         ? { posture: 'lie' as const, motion: 'fallen', doing: 'down' }
         : duel.on && !duel.leaving
-          ? { stance: duel.stance('them') }
+          ? { stance: duel.stance('them', duel.set.foe) }
           : { locomotion: 'walk' as const, speedMps: 1.5 };
       list = list.map((n) => (n.id === duel.set.foe ? { ...n, ...fighting, y: this.groundAt(foe.x, foe.z), ...how } : n));
     }
@@ -1475,7 +1475,7 @@ export class WorldController {
     if (duel.step(dt, me, me.distanceDeltaM ?? 0, move)) this.duel = null;
     if (!this.duel || duel.leaving) return input;
     const down = duel.lying('you');
-    me.stance = duel.on && !down ? duel.stance('you') : undefined;
+    me.stance = duel.on && !down ? duel.stance('you', me.id) : undefined;
     if (down) Object.assign(me, { posture: 'lie' as const, motion: 'fallen' });
     if (!duel.on) return input;
     this.walkWaypoints = [];

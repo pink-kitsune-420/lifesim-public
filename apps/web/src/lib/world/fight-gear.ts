@@ -73,7 +73,7 @@ export class FightGear3D {
       this.put(g.sword, fist(rElbow, rWrist), a.body.blade, a.at.yawRad);
       this.put(g.shield, fist(lElbow, lWrist, 0.05), a.body.face, a.at.yawRad);
       g.shield.visible = a.stance.shield;
-      g.sword.visible = a.stance.phase !== 'down';
+      g.sword.visible = a.stance.phase !== 'down' && a.stance.phase !== 'fall';
     }
   }
 

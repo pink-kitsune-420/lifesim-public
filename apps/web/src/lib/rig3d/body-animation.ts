@@ -602,6 +602,8 @@ export function createBodyAnimationController(opts: {
       root: THREE.Group;
       restWorldDirs: (THREE.Vector3 | null)[];
       hasStaticPose: boolean;
+      /** The held pose moves smoothly by itself, so it is followed without easing. */
+      quickPose?: boolean;
       lowPushup?: boolean;
       fitChest?: (wave: number) => void;
       expression: string;
@@ -1826,8 +1828,8 @@ export function createBodyAnimationController(opts: {
     } else if (!canCrossFade) {
       crossFader.cancel();
     }
-    // A stride is smooth already. Filtered again, the feet would lag behind the ground they stand on.
-    const striding = ownStride && dt > 0 && !transferring ? 1 - loopTransitionRemain / 0.22 : 0;
+    // A stride is smooth already, and so is a blow. Filtered again, the feet would lag behind the ground they stand on.
+    const striding = (ownStride || (ctx.quickPose && loop === 'pose-static')) && dt > 0 && !transferring ? 1 - loopTransitionRemain / 0.22 : 0;
     if (striding > 0) blendAlpha = Math.max(blendAlpha, striding ** 2);
     if (swimStep !== undefined) blendAlpha = swimStep;
     else if (stanceStep !== undefined) blendAlpha = Math.min(stanceStep, blendAlpha);

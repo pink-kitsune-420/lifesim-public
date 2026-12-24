@@ -13,6 +13,7 @@ import {
 } from '@lifesim/bundled';
 import { Game, loadMods } from '@lifesim/engine';
 import { Duel } from '../src/lib/world/duel';
+import { fallenJoints } from '../src/lib/world/fallen-pose';
 import { fightBody, outOf, type FightPhase, type Stance } from '../src/lib/world/fight-body';
 import { interactablesNear } from '../src/lib/world/interactables';
 import { WorldController } from '../src/lib/world/world-controller';
@@ -190,6 +191,39 @@ describe('the body in a fight', () => {
           if (last) expect(far(last.grip, b.grip)).toBeLessThan(0.16);
           last = b;
         }
+    }
+  });
+
+  it('turns the shoulders into the blow and pushes off the back foot', () => {
+    const facing = (k: number, phase: FightPhase, stroke: 'high' | 'side') => {
+      const { lShoulder: l, rShoulder: r } = fightBody(stance({ phase, k, stroke })).joints as Record<string, { x: number; z: number }>;
+      return Math.atan2(r!.z - l!.z, l!.x - r!.x);
+    };
+    for (const stroke of ['high', 'side'] as const) expect(facing(1, 'swing', stroke) - facing(1, 'windup', stroke)).toBeGreaterThan(0.8);
+    const ready = fightBody(stance({}));
+    const home = fightBody(stance({ phase: 'swing', k: 1 }));
+    expect(home.joints.lAnkle!.z).toBeGreaterThan(ready.joints.lAnkle!.z + 0.1);
+    expect(home.toes.r!.y).toBeLessThan(-0.4);
+  });
+
+  it('goes down in one piece, and ends up lying exactly as they are found', () => {
+    for (const prone of [false, true]) {
+      let last: ReturnType<typeof fightBody> | null = null;
+      for (let k = 0; k <= 1.0001; k += 1 / 60) {
+        const b = fightBody(stance({ phase: 'fall', k, prone }));
+        const j = b.joints as unknown as Record<string, { x: number; y: number; z: number }>;
+        for (const [a, c, long] of [
+          ['lHip', 'lKnee', 0.43],
+          ['rKnee', 'rAnkle', 0.42],
+          ['lShoulder', 'lElbow', 0.275],
+        ] as const)
+          expect(Math.abs(far(j[a]!, j[c]!) - long)).toBeLessThan(0.05);
+        expect(Math.min(...Object.values(j).map((p) => p.y))).toBeGreaterThan(0);
+        if (last) for (const key of Object.keys(j)) expect(far(j[key]!, (last.joints as unknown as typeof j)[key]!)).toBeLessThan(0.14);
+        last = b;
+      }
+      const lies = fallenJoints(prone);
+      for (const [key, p] of Object.entries(lies)) expect(far(p, (last!.joints as unknown as typeof lies)[key as 'neck'])).toBeLessThan(0.03);
     }
   });
 

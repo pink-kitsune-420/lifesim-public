@@ -2916,7 +2916,8 @@ export function buildProceduralAnimeRig(pal: RigPalette, styleRender?: ArtStyleR
     }
   };
   let prevSkinTouched = 0;
-  const { aimBoneToward, applyPose } = createRigPoseRetargeter({
+  let quickPose = false;
+  const { aimBoneToward, applyPose, applyJoints } = createRigPoseRetargeter({
     root,
     bones,
     parents,
@@ -2932,6 +2933,7 @@ export function buildProceduralAnimeRig(pal: RigPalette, styleRender?: ArtStyleR
     hasHandIkRight: () => !!(rightHandIkTargetWorld || animationTargets.right),
     onPoseApplied: (p) => {
       lastPose = p;
+      quickPose = false;
     },
     ensureMatrixWorld,
     markMatrixWorldDirty: () => {
@@ -3080,6 +3082,7 @@ export function buildProceduralAnimeRig(pal: RigPalette, styleRender?: ArtStyleR
       root,
       restWorldDirs,
       hasStaticPose: lastPose !== null,
+      quickPose,
       fitChest: (wave) => fitChest(wave + (lastOrificeCoupling.breathExertionBoost ?? 0)),
       lowPushup: lastPose === BUILTIN_POSES['pushup-low'],
       expression: frameExpr,
@@ -4057,6 +4060,11 @@ export function buildProceduralAnimeRig(pal: RigPalette, styleRender?: ArtStyleR
     },
     root,
     applyPose,
+    applyJoints: (joints, options) => {
+      const done = applyJoints(joints, options);
+      quickPose = done && !!options?.quick;
+      return done;
+    },
     setExpression,
     setOralState,
     setAnimationState,

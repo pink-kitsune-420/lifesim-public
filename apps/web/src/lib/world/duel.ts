@@ -1,5 +1,6 @@
+import { fallsForward } from './fallen-pose';
 import type { Hold, Stance } from './fight-body';
-import type { SwordPlay } from './sword-play';
+import { FALL, type SwordPlay } from './sword-play';
 
 type Spot = { x: number; z: number };
 type Move = (from: Spot, to: Spot) => Spot;
@@ -93,11 +94,11 @@ export class Duel {
   /** Down for good, and past the fall itself. */
   lying(side: 'you' | 'them'): boolean {
     const { play } = this.set;
-    return play.lies === side && play[side].phase === 'down' && play[side].t > 0.7;
+    return play.lies === side && play[side].phase === 'fall' && play[side].t >= FALL;
   }
 
-  stance(side: 'you' | 'them'): Stance {
+  stance(side: 'you' | 'them', who: string): Stance {
     const { weapons, holds, shields } = this.set;
-    return this.set.play.stance(side, weapons[side], holds?.[side], shields?.[side]);
+    return { ...this.set.play.stance(side, weapons[side], holds?.[side], shields?.[side]), prone: fallsForward(who) };
   }
 }

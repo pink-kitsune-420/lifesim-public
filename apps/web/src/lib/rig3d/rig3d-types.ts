@@ -358,6 +358,11 @@ export interface Rig3DInstance {
   kind: 'procedural' | 'vrm';
   root: THREE.Group;
   applyPose: (pose: SkeletonPose) => void;
+  /**
+   * Pose the body from joints in space: ahead is +Z, its own left +X, in metres. `quick` follows at once, for joints that
+   * already move smoothly. False if this body can't be posed that way, and nothing was changed.
+   */
+  applyJoints?: (joints: import('./joint-pose').BodyJoints, options?: import('./joint-pose').JointPoseOptions & { quick?: boolean }) => boolean;
   setExpression?: (expr: string) => void;
   setOralState?: (state: Partial<OralAnimationInput>) => void;
   setAnimationState?: (state: Partial<FullAnimationInput>) => void;
