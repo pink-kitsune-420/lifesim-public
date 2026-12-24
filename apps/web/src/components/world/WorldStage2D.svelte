@@ -19,6 +19,7 @@
   import { illustrationForFlatStyle } from '../../lib/rig2d/illustration';
   import { resolveRenderStyleFromRender } from '../../lib/rig3d/render-styles';
   import { computeWalkMoveVector } from '../../lib/world/walk-input';
+  import { CAMERA_HELP, CameraSense, CornerSense, saveCameraHelp, savedCameraHelp, type CameraHelp } from '../../lib/world/camera-sense';
   import { typingIn } from '../../lib/keys';
   import { session } from '../../lib/session.svelte';
   import { ui } from '../../lib/ui.svelte';
@@ -61,7 +62,8 @@
     framingAt,
     glide,
     nextEighth,
-    rideLead,
+    capLead,
+    horizonDepth,
     settleHeading,
     splitHeading,
     swingLeft,
@@ -192,7 +194,29 @@
     lean = to.lean;
     dirty = true;
   }
-  const turnBy = (way: 1 | -1) => lookFrom(nextEighth(heading(), way));
+  const turnBy = (way: 1 | -1) => {
+    takeOver();
+    lookFrom(nextEighth(heading(), way));
+  };
+
+  /** How much the camera does by itself. */
+  let help = $state<CameraHelp>(savedCameraHelp());
+  function setHelp(next: CameraHelp) {
+    help = next;
+    saveCameraHelp(next);
+    dirty = true;
+  }
+  const sense = new CameraSense();
+  const corner = new CornerSense();
+  /** When the player last turned the view themselves: it is left alone for a while after. */
+  let turnedAt = -Infinity;
+  /** The view swung round under a held key: that key keeps meaning the same way until let go. */
+  let held: { keys: string; heading: number } | null = null;
+  function takeOver() {
+    turnedAt = performance.now();
+    held = null;
+  }
+  const keysNow = () => `${keysHeld.forward}${keysHeld.backward}${keysHeld.left}${keysHeld.right}${joystickActive}`;
   /** Q or R held down: keeps turning until let go. */
   let turning: 1 | -1 | 0 = 0;
   /** How the view stood to the world in the last picture, while turning. */
@@ -228,6 +252,7 @@
     drag = { ...drag, x: e.clientX, y: e.clientY, far: true };
     dragged = true;
     if (drag.orbit) {
+      takeOver();
       lookFrom(heading() + dx * 0.006, false);
       setTilt(tilt + dy / 280);
       return true;
@@ -250,7 +275,7 @@
     setZoom(1);
     pan = null;
   }
-  const ZOOM_MIN = 0.45;
+  const ZOOM_MIN = 0.3;
   const ZOOM_MAX = 2.6;
   const zoomKey = $derived(`lifesim.world.zoom.${view}`);
   let zoom = $state(1);
@@ -277,7 +302,10 @@
     const ratio = fingers.move(e);
     if (ratio === null) return false;
     setZoom(zoom * ratio);
-    if (fingers.twist) lookFrom(heading() - fingers.twist, false);
+    if (fingers.twist) {
+      takeOver();
+      lookFrom(heading() - fingers.twist, false);
+    }
     return true;
   }
 
@@ -599,8 +627,6 @@
     let settling = false;
     /** 0 to 1: how far the view has moved in on something hands-on. */
     let closeUp = 0;
-    /** How far they have walked into or out of the picture, until told they can turn it. */
-    let into = 0;
     let toldAboutTurning = false;
     let wasAt = { x: 0, z: 0 };
 
@@ -642,9 +668,31 @@
       worldCtrl.setAct(playerAct.now ? actPlaceFor(playerAct.now.prop) : null);
       worldCtrl.setTalk(talkingWith);
 
-      const walk = computeWalkMoveVector(keysHeld, joystickVec, (-turn * Math.PI) / 2 - offSquare());
-      if (turning && !swing) lookFrom(heading() + turning * rawDt * 1.9, false);
-      const stepRes = worldCtrl.step(rawDt, { moveX: walk.moveX, moveZ: walk.moveZ, sprint: walk.sprint });
+      if (held && held.keys !== keysNow()) held = null;
+      const walk = computeWalkMoveVector(keysHeld, joystickVec, held ? -held.heading : (-turn * Math.PI) / 2 - offSquare());
+      if (turning && !swing) {
+        takeOver();
+        lookFrom(heading() + turning * rawDt * 1.9, false);
+      }
+      const rides = worldCtrl.getRide();
+      // Following a ride from above, up is always ahead: so the keys drive instead of pointing.
+      const chase = !!rides && help === 'follow' && tilted >= 0.3;
+      const stepRes = worldCtrl.step(rawDt, {
+        moveX: walk.moveX,
+        moveZ: walk.moveZ,
+        sprint: walk.sprint,
+        ...(chase
+          ? {
+              throttle: (keysHeld.forward ? 1 : 0) - (keysHeld.backward ? 1 : 0) - joystickVec.y,
+              steer: (keysHeld.right ? 1 : 0) - (keysHeld.left ? 1 : 0) + joystickVec.x,
+            }
+          : {}),
+      });
+      if (chase && !swing && !drag && nowMs - turnedAt > 1500) {
+        const off = Math.PI - rides.state.yawRad - heading();
+        const by = Math.atan2(Math.sin(off), Math.cos(off));
+        if (Math.abs(by) > 0.004) lookFrom(heading() + by * (1 - Math.exp(-rawDt * 2.6)), false);
+      }
       if (stepRes.portalTriggered) usePortal(stepRes.portalTriggered);
       street.update(worldCtrl);
       shareWhereabouts(worldCtrl);
@@ -687,15 +735,31 @@
       if (swing || settling) dirty = true;
       if (stepRes.moved || partner || act) pan = null;
       // Seen side-on, a street that runs into the picture is better turned round.
-      if (!toldAboutTurning && zone.kind === 'exterior' && tilted < 0.3 && !worldCtrl.getRide()) {
+      if (zone.kind === 'exterior' && tilted < 0.3 && stepRes.moved && !swing && !partner && !act) {
         const flat = turnPoint(player.x - wasAt.x, player.z - wasAt.z, turn);
         const step = spun(spinAbout(offSquare(), 0, 0), flat.x, flat.z);
-        if (stepRes.moved) into = Math.abs(step.z) > Math.abs(step.x) * 2 ? into + Math.abs(step.z) : 0;
-        if (into > 7) {
+        const way = Math.hypot(step.x, step.z) < 3 ? corner.step(step.x, step.z, rides ? 7 : 5) : 0;
+        if (way && help === 'steady') {
+          if (!toldAboutTurning)
+            statusNotice = ui.narrow ? 'Turn the view with ⟲ ⟳ to follow this street.' : 'Q and R turn the view, to follow this street.';
           toldAboutTurning = true;
-          statusNotice = ui.narrow ? 'Turn the view with ⟲ ⟳ to follow this street.' : 'Q and R turn the view, to follow this street.';
+        } else if (way && !turning && nowMs - turnedAt > 4000) {
+          held = { keys: keysNow(), heading: held?.heading ?? heading() };
+          lookFrom(heading() + (way * Math.PI) / 2);
         }
       }
+      const senseMoves = sense.step(
+        {
+          x: player.x,
+          z: player.z,
+          rideM: rides ? rides.spec.d : 0,
+          room: zone.kind === 'exterior' ? null : { w: zone.bounds.maxX - zone.bounds.minX, d: zone.bounds.maxZ - zone.bounds.minZ },
+          people: worldCtrl.getNpcsInRoom(),
+        },
+        rawDt,
+        partner || act ? 'steady' : help,
+      );
+      if (senseMoves) dirty = true;
       wasAt = { x: player.x, z: player.z };
       // The player and their surroundings, as the view sees them.
       const me = turnBody(player, turn);
@@ -781,7 +845,8 @@
       const { ky, kz } = cfg;
       const rode = worldCtrl.getRide()?.state;
       const riding = rode && turnBody(rode, turn);
-      let s = outside ? frameScale(cw, ch, cfg.streetM, cfg.streetWideM, zoom, riding?.speed) : frameScale(cw, ch, cfg.roomM, cfg.roomWideM, zoom);
+      const wide = sense.wide;
+      let s = outside ? frameScale(cw, ch, cfg.streetM, cfg.streetWideM, zoom, wide) : frameScale(cw, ch, cfg.roomM, cfg.roomWideM, zoom, wide);
       // Step back a little if that brings the far wall, and whoever works there, into view.
       if (!outside) s = Math.max(s * 0.88, Math.min(s, (ch - 60) / (lies.d * kz + WALL_HEIGHT * ky)));
       // Keep clear of the controls.
@@ -792,8 +857,10 @@
       if (other) nearer = Math.min(nearer, Math.max(0.5, (vh * 0.86 - 92) / ((1.8 * ky + Math.abs(spun(spin, other.x, other.z).z - me.z) * kz) * s)));
       s *= 1 + closeUp * (nearer - 1);
       const vw = cw - closeUp * covered.right;
-      const ahead = riding ? rideLead({ ...riding, yawRad: riding.yawRad + off }, cw / s, ch / (s * kz)) : { x: 0, z: 0 };
-      const lead = unspun(ahead.x, ahead.z);
+      const going = turnPoint(sense.lead.x, sense.lead.z, turn);
+      const ahead = spun(spinAbout(off, 0, 0), going.x, going.z);
+      const capped = capLead(ahead, cw / s, ch / (s * kz));
+      const lead = unspun(capped.x, capped.z);
       const aside = pan ? turnPoint(pan.x, pan.z, turn) : { x: 0, z: 0 };
       // Between the two of you while you talk.
       const want = other ? { x: (me.x + other.x) / 2, z: (me.z + other.z) / 2 } : { x: me.x + lead.x + aside.x, z: me.z + lead.z + aside.z };
@@ -859,7 +926,9 @@
       const lit = snap.daylight01;
       const look: PaintLook = { ink: activeRenderStyle.lineArt.lineArtAmount > 0.1 ? activeRenderStyle.lineArt.inkColor : null, daylight: lit };
       const open = worldCtrl.getOpenWorld();
-      const reach = Math.max(cw, ch / Math.min(1, kz)) / s / 2 + 14;
+      const depth = horizonDepth(tilted, ch, vh * cfg.streetAt, s, kz);
+      // Far enough for the corners of the picture whichever way it is turned, and for what stands just below it.
+      const reach = Math.max(Math.hypot(cw / s / 2, Math.min(depth, ch / (s * kz))), (ch * (1 - cfg.streetAt)) / (s * kz) + 14);
       const lamps: { x: number; y: number; r: number }[] = [];
       /** Everything standing on the floor, far to near, with characters in between. */
       const layers: Layer[] = [];
@@ -880,24 +949,27 @@
 
       if (outside) {
         const focus = unturnPoint(camera.x, camera.z, turn);
+        open.warm(focus.x, focus.z, reach + 60);
         const chunks = open.near(focus.x, focus.z, reach).map((c) => turnChunk(c, turn));
         // Turning sweeps the skyline past.
         const round = turn * (Math.PI / 2) + off;
         const scroll = focus.x * Math.cos(round) + focus.z * Math.sin(round) - Math.sin(round) * 40;
-        const objects = paintStreetGround(ctx, chunks, eye, proj, look, snap.sky, cw, ch, spin, scroll, turn);
+        const objects = paintStreetGround(ctx, chunks, eye, proj, look, snap.sky, cw, ch, spin, scroll, turn, depth);
         for (const o of objects) {
           const b = spunBox(spin, o);
           if (o.kind === 'building') walls.push(o);
           // Seen side-on, buildings across the road would stand between us and the player.
           const across = makeWay(`${o.id}|across`, kz < 0.5 && o.kind === 'building' && b.z > eye.z);
           const gone = makeWay(o.id, across < 1 && coversSomeone(o, cover, proj, spin));
+          // Comes out of the haze instead of popping up.
+          const clear = Math.min(1, Math.max(0, (b.z + b.d / 2 - eye.z + depth) / 9));
           if (across < 1)
             layers.push({
               ...solid(o, 0, o.h),
               z: o.z + o.d / 2,
               draw: () => {
                 ctx.save();
-                ctx.globalAlpha = 1 - across;
+                ctx.globalAlpha = (1 - across) * clear;
                 paintOutdoorObject(ctx, o, proj, look, gone, spin);
                 ctx.restore();
               },
@@ -1332,6 +1404,17 @@
           oninput={(e) => setTilt(e.currentTarget.valueAsNumber)}
         />
       </div>
+      <select
+        class="hud-select"
+        aria-label="Camera help"
+        title={CAMERA_HELP.find((h) => h.id === help)?.about}
+        value={help}
+        onchange={(e) => setHelp(e.currentTarget.value as CameraHelp)}
+      >
+        {#each CAMERA_HELP as h (h.id)}
+          <option value={h.id}>{h.label}</option>
+        {/each}
+      </select>
       <select class="hud-select" aria-label="Motion cadence" bind:value={cadenceOverride}>
         {#each MOTION_CADENCE_OPTIONS as opt (opt.id)}
           <option value={opt.id}>{opt.shortLabel}</option>

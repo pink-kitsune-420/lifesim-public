@@ -74,20 +74,25 @@ export function splitHeading(heading: number): { turn: 0 | 1 | 2 | 3; lean: numb
 /** A turn of the camera: 1 when it starts, 0 when it has come to rest. */
 export const swingLeft = (elapsedMs: number, lastsMs: number): number => 1 - smooth(0, 1, elapsedMs / lastsMs);
 
-/** Pixels per metre: tall enough to show `tallM`, but never narrower than `wideM` on a phone. */
-export function frameScale(width: number, height: number, tallM: number, wideM: number, zoom: number, speedMps = 0): number {
-  // Seeing further ahead matters more the faster you go.
-  const back = 1 + Math.min(1, Math.abs(speedMps) / 15) * 0.6;
-  return (Math.min(height / tallM, width / wideM) * zoom) / back;
+/** Pixels per metre: tall enough to show `tallM`, but never narrower than `wideM` on a phone. `wide` steps back. */
+export function frameScale(width: number, height: number, tallM: number, wideM: number, zoom: number, wide = 1): number {
+  return (Math.min(height / tallM, width / wideM) * zoom) / wide;
 }
 
-/** How far ahead of a ride the camera looks, in metres. Never more than a quarter of the screen, so the rider stays in view. */
-export function rideLead(ride: { yawRad: number; speed: number }, widthM: number, depthM: number): { x: number; z: number } {
+/**
+ * How far off the ground goes on in an outdoor view. From the side the land runs up to a horizon near the top of the
+ * picture; tilted further, it fills the whole of it.
+ */
+export function horizonDepth(tilt: number, height: number, eyeY: number, s: number, kz: number): number {
+  const horizonY = height * (0.2 - 0.9 * Math.max(0, tilt - 0.02));
+  // Beyond this, houses would be specks and the streets around them would take too long to draw.
+  return Math.max(12, Math.min(150, (eyeY - horizonY) / (s * kz)));
+}
+
+/** Keep a look-ahead short enough that whoever it is for stays well inside the picture. */
+export function capLead(lead: { x: number; z: number }, widthM: number, depthM: number): { x: number; z: number } {
   const cap = (v: number, limit: number) => Math.max(-limit, Math.min(limit, v));
-  return {
-    x: cap(Math.sin(ride.yawRad) * ride.speed * 0.35, widthM * 0.25),
-    z: cap(Math.cos(ride.yawRad) * ride.speed * 0.35, depthM * 0.25),
-  };
+  return { x: cap(lead.x, widthM * 0.25), z: cap(lead.z, depthM * 0.22) };
 }
 
 /**

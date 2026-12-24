@@ -37,8 +37,9 @@ export interface WorldCameraUpdateInput {
   allowFrontCutaway?: boolean;
   /** On the street: longer sight lines, and `solidAt` keeps the follow camera out of buildings. */
   outdoors?: boolean;
-  /** Riding speed; the 2.5D view widens with it. */
-  speedMps?: number;
+  /** How far to step back (1 = the view's own distance) and look ahead in metres, from `CameraSense`. */
+  wide?: number;
+  lead?: { x: number; z: number };
   solidAt?: (x: number, y: number, z: number) => boolean;
 }
 
@@ -199,7 +200,8 @@ export function createWorldCameraController(initial?: Partial<WorldCameraOptions
         roomBounds,
         allowFrontCutaway = false,
         outdoors = false,
-        speedMps = 0,
+        wide = 1,
+        lead = { x: 0, z: 0 },
         solidAt,
       } = input;
       const framing = FRAMING[options.mode];
@@ -255,9 +257,14 @@ export function createWorldCameraController(initial?: Partial<WorldCameraOptions
         if (options.mode === 'top-down') target.z += ((roomBounds.minZ + roomBounds.maxZ) / 2 - target.z) * 0.3;
       }
 
+      // The follow camera already looks the way you go, so it needs less.
+      const ahead = options.mode === 'third-person' ? 0.3 : options.mode === 'free-orbit' ? 0 : 1;
+      target.x += lead.x * ahead;
+      target.z += lead.z * ahead;
+
       const pitch = isIso ? 0.59 : clamp(options.pitchRad, 0.04, 1.35);
       // Streets need more surroundings in frame than a room does.
-      const distance = options.distanceM * (framing && outdoors ? 1.15 : 1);
+      const distance = options.distanceM * (framing && outdoors ? 1.15 : 1) * (options.mode === 'free-orbit' ? 1 : wide);
       const cosP = Math.cos(pitch);
       const desired = new THREE.Vector3(
         target.x + Math.sin(options.yawRad) * cosP * distance,
@@ -302,11 +309,10 @@ export function createWorldCameraController(initial?: Partial<WorldCameraOptions
         // A phone is narrow, so it gets a taller view rather than a sliver of the street.
         const zoomed = options.distanceM / 3.35;
         const tall = Math.max(options.distanceM * (outdoors ? 2.9 : 1.42), ((outdoors ? 6 : 4.2) * zoomed) / safeAspect);
-        const wider = 1 + Math.min(1, Math.abs(speedMps) / 15) * 0.5;
         syncOrthoCameraDirect({
           orthoCam: orthoCamera,
           target,
-          worldHeight: clamp(tall * wider, 2.4, outdoors ? 40 : 12),
+          worldHeight: clamp(tall * wide, 2.4, outdoors ? 40 : 12),
           aspect: safeAspect,
           yawRad: options.yawRad,
           pitchRad: pitch,

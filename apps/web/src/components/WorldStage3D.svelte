@@ -62,6 +62,8 @@
   import { StreetState } from '../lib/world/street.svelte';
   import SpeechBubbles from './world/SpeechBubbles.svelte';
   import WorldStreetHud from './world/WorldStreetHud.svelte';
+  import { reducedMotionNow } from '../lib/display';
+  import { CAMERA_HELP, CameraSense, saveCameraHelp, savedCameraHelp, type CameraHelp } from '../lib/world/camera-sense';
   import ModHudOverlay from './ModHudOverlay.svelte';
   import { applyPixelPostPassIfNeeded, clearOverlay2DSurface } from './stage/stage-render-loop';
   import { dispatchWorldStation } from './world/world-station-dispatch';
@@ -844,6 +846,16 @@
   }
 
   const sight = new THREE.Raycaster();
+  /** How much the camera does by itself. */
+  let help = $state<CameraHelp>(savedCameraHelp());
+  function setHelp(next: CameraHelp) {
+    help = next;
+    saveCameraHelp(next);
+    styleDirty = true;
+  }
+  const sense = new CameraSense();
+  /** When the player last looked round themselves. */
+  let lookedAt = -Infinity;
   const fingers = new PinchTracker();
   /** Move the camera nearer (below 1) or further away. */
   function zoomBy(factor: number) {
@@ -1096,7 +1108,12 @@
       }
 
       const ride = worldCtrl.getRide();
-      const chase = !!ride && (cameraMode === 'third-person' || cameraMode === 'first-person');
+      const chase =
+        !!ride &&
+        (cameraMode === 'third-person' ||
+          cameraMode === 'first-person' ||
+          (help === 'follow' && (cameraMode === 'isometric-25d' || cameraMode === 'top-down')));
+      if (dragging) lookedAt = nowMs;
       if (chase && !dragging) {
         // Swing round behind the vehicle
         const cur = camCtrl.getOptions().yawRad;
@@ -1129,6 +1146,35 @@
 
       const player = worldCtrl.getPlayer();
       activePosture = player.posture;
+      // On foot the follow camera drifts round behind you, unless you have just looked round yourself.
+      if (
+        help !== 'steady' &&
+        cameraMode === 'third-person' &&
+        !ride &&
+        stepRes.moved &&
+        !viewBefore &&
+        nowMs - lookedAt > 2000 &&
+        !reducedMotionNow()
+      ) {
+        const cur = camCtrl.getOptions().yawRad;
+        const diff = Math.atan2(Math.sin(player.yawRad + Math.PI - cur), Math.cos(player.yawRad + Math.PI - cur));
+        // Walking toward the camera is a way to see your own face: leave that be.
+        if (Math.abs(diff) < 2.4) camCtrl.setOptions({ yawRad: cur + diff * (1 - Math.exp(-rawDt * 0.9)) });
+      }
+      if (
+        sense.step(
+          {
+            x: player.x,
+            z: player.z,
+            rideM: ride ? ride.spec.d : 0,
+            room: outdoors ? null : { w: zone.bounds.maxX - zone.bounds.minX, d: zone.bounds.maxZ - zone.bounds.minZ },
+            people: worldCtrl.getNpcsInRoom(),
+          },
+          rawDt,
+          viewBefore ? 'steady' : help,
+        )
+      )
+        styleDirty = true;
       const perch = worldCtrl.getActPerch();
       const act = perch ? playerAct.now : null;
       const partner = act ? null : worldCtrl.getTalkPartner();
@@ -1257,7 +1303,8 @@
         roomBounds: act && cameraMode !== 'third-person' ? null : zone.bounds,
         allowFrontCutaway: !outdoors,
         outdoors,
-        speedMps: ride?.state.speed ?? 0,
+        wide: sense.wide,
+        lead: sense.lead,
         solidAt: outdoors ? (x, y, z) => worldCtrl!.getOpenWorld().solidAt(x, y, z) : undefined,
       });
       const near = act || partner ? 1 : 0;
@@ -1550,6 +1597,17 @@
               {label}
             </button>
           {/each}
+          <select
+            class="iso-snap"
+            aria-label="Camera help"
+            title={CAMERA_HELP.find((h) => h.id === help)?.about}
+            value={help}
+            onchange={(e) => setHelp(e.currentTarget.value as CameraHelp)}
+          >
+            {#each CAMERA_HELP as h (h.id)}
+              <option value={h.id}>{h.label}</option>
+            {/each}
+          </select>
           {#if !activeRenderStyle.bodyShape.chibiMode && cameraMode !== 'first-person'}
             <button type="button" class:active={chibiOn} aria-pressed={chibiOn} title="Little big-headed characters" onclick={toggleChibi}>
               Chibi

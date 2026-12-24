@@ -584,11 +584,6 @@ export function paintNight(
   ctx.restore();
 }
 
-/** How far up the street the side view looks before the skyline takes over. */
-export const SIDE_VIEW_DEPTH_M = 17;
-
-export const streetDepth = (kz: number) => SIDE_VIEW_DEPTH_M + Math.max(0, kz - 0.5) * 60;
-
 /** Sky, skyline and ground. Buildings and street furniture are returned far-to-near, ready to mix with characters. */
 export function paintStreetGround(
   ctx: CanvasRenderingContext2D,
@@ -603,10 +598,12 @@ export function paintStreetGround(
   /** How far the skyline has slid by, in metres. */
   scroll = focus.x,
   turn: QuarterTurn = 0,
+  /** How far off the land goes on, in metres. */
+  depth = 40,
 ): OutdoorObject[] {
   const { x: x0, z: zTop } = unproject(proj, 0, 0);
   const { x: x1, z: zBottom } = unproject(proj, width, height);
-  const zFar = focus.z - streetDepth(proj.kz);
+  const zFar = focus.z - depth;
   const view = landView(proj, turn, spin);
   const hilly = chunks.filter((c) => c.land);
   /** The part of the map at a spot in the picture's own metres, and where that is in the world. */
@@ -691,11 +688,23 @@ export function paintStreetGround(
           ctx.fillRect(px(proj, p.x - p.w / 2), py(proj, 0, p.z - p.d / 2), p.w * proj.s + 0.6, p.d * proj.s * proj.kz + 0.6);
         });
   for (const layer of [1, 2] as const) for (const c of hilly) paintLand(ctx, c.land!, layer, view, proj.s, width, height);
+  if (horizon > -height * 0.2) {
+    // Distance takes the colour of the sky, so the land has no hard end.
+    const [r, g, b] = sky.horizon.match(/\d+/g) ?? [190, 210, 220];
+    const low = horizon + (py(proj, 0, focus.z) - horizon) * 0.5;
+    const haze = ctx.createLinearGradient(0, horizon, 0, low);
+    haze.addColorStop(0, `rgba(${r}, ${g}, ${b}, 0.62)`);
+    haze.addColorStop(1, `rgba(${r}, ${g}, ${b}, 0)`);
+    ctx.fillStyle = haze;
+    ctx.fillRect(0, horizon - 40 * proj.s * proj.ky, width, low - horizon + 40 * proj.s * proj.ky);
+  }
   ctx.restore();
 
   return chunks
     .flatMap((c) => c.objects)
     .filter((real) => {
+      // Too small to make out.
+      if (real.h * proj.s < 5) return false;
       const o = spunBox(spin, real);
       const zf = o.z + o.d / 2;
       return !(o.x + o.w / 2 + 1 < x0 || o.x - o.w / 2 - 1 > x1 || zf < zFar || o.z - o.d / 2 > zBottom + ((o.y + o.h) * proj.ky) / proj.kz);

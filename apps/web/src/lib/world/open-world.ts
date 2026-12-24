@@ -737,6 +737,17 @@ export class OpenWorld implements ChunkStreamer {
     return null;
   }
 
+  /** Get one more chunk ready around a point, so walking or zooming out never has to make several at once. */
+  warm(x: number, z: number, rangeM: number): void {
+    let [best, gap] = [null as [number, number] | null, Infinity];
+    for (let cy = Math.floor((z - rangeM) / CHUNK_METRES); cy <= Math.floor((z + rangeM) / CHUNK_METRES); cy++)
+      for (let cx = Math.floor((x - rangeM) / CHUNK_METRES); cx <= Math.floor((x + rangeM) / CHUNK_METRES); cx++) {
+        const d = Math.hypot((cx + 0.5) * CHUNK_METRES - x, (cy + 0.5) * CHUNK_METRES - z);
+        if (d < gap && !this.chunks.has(this.key(cx, cy))) [best, gap] = [[cx, cy], d];
+      }
+    if (best) this.chunk(...best);
+  }
+
   /** Chunks overlapping a square around a point, nearest first. */
   near(x: number, z: number, rangeM: number): OutdoorChunk[] {
     const out: OutdoorChunk[] = [];

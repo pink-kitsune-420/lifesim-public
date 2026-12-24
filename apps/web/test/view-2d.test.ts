@@ -6,9 +6,11 @@ import {
   EIGHTH,
   figureYawDeg,
   frameScale,
+  framingAt,
   glide,
   nextEighth,
-  rideLead,
+  capLead,
+  horizonDepth,
   settleHeading,
   splitHeading,
   swingLeft,
@@ -16,9 +18,22 @@ import {
 import { buildFacade } from '../src/lib/world/open-world';
 import { PinchTracker } from '../src/lib/world/pinch';
 import { turnPoint } from '../src/lib/world/view-turn';
+import { framingFor, leadFor } from '../src/lib/world/camera-sense';
 import { RIDES } from '../src/lib/world/vehicles';
 
 describe('2D framing', () => {
+  it('lets the land fill the picture up to the sky, zoomed right out and tilted any way', () => {
+    for (const tilt of [0, 0.15, 0.25, 0.5, 1])
+      for (const zoom of [0.3, 1, 2]) {
+        const f = framingAt(tilt);
+        const s = frameScale(1920, 1000, f.streetM, f.streetWideM, zoom);
+        const eye = 1000 * f.streetAt;
+        const top = eye - horizonDepth(tilt, 1000, eye, s, f.kz) * s * f.kz;
+        // Sky only when looking along the street, and never a gap below it.
+        expect(top).toBeLessThan(tilt < 0.25 ? 330 : 1);
+      }
+  });
+
   it('keeps every ride on screen at top speed, on a desktop and a phone, in every direction', () => {
     for (const [w, h] of [
       [1280, 740],
@@ -28,8 +43,17 @@ describe('2D framing', () => {
         for (let a = 0; a < 8; a++)
           for (const kz of [0.3, 1]) {
             const ride = { yawRad: (a * Math.PI) / 4, speed: spec.topSpeed };
-            const s = frameScale(w, h, 8, 8, 1, ride.speed);
-            const lead = rideLead(ride, w / s, h / (s * kz));
+            const going = {
+              x: 0,
+              z: 0,
+              vx: Math.sin(ride.yawRad) * ride.speed,
+              vz: Math.cos(ride.yawRad) * ride.speed,
+              rideM: spec.d,
+              room: null,
+              people: [],
+            };
+            const s = frameScale(w, h, 8, 8, 1, framingFor(going));
+            const lead = capLead(leadFor(going), w / s, h / (s * kz));
             expect(Math.abs(lead.x) * s).toBeLessThanOrEqual(w * 0.25 + 0.01);
             expect(Math.abs(lead.z) * s * kz).toBeLessThanOrEqual(h * 0.25 + 0.01);
           }
@@ -37,7 +61,7 @@ describe('2D framing', () => {
 
   it('shows at least the promised width on a phone, and more of the street at speed', () => {
     expect(390 / frameScale(390, 746, 6.4, 8, 1)).toBeCloseTo(8);
-    expect(frameScale(1280, 740, 8, 8, 1, 15)).toBeLessThan(frameScale(1280, 740, 8, 8, 1, 0));
+    expect(frameScale(1280, 740, 8, 8, 1, 1.6)).toBeLessThan(frameScale(1280, 740, 8, 8, 1));
   });
 
   it.each([0, 0.5, 1])('tilt %s: walking away shows a back and walking closer shows a face', (view) => {
