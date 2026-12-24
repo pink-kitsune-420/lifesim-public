@@ -31,8 +31,8 @@
     const scene = createHandoffScene(
       canvas,
       [
-        characterRigPaletteOf(game, game.player.id, 'casual', { dressState: 'clothed' }),
-        characterRigPaletteOf(game, recipient, 'casual', { dressState: 'clothed' }),
+        characterRigPaletteOf(game, game.player.id, 'casual', { dressState: 'clothed', garb: false }),
+        characterRigPaletteOf(game, recipient, 'casual', { dressState: 'clothed', garb: false }),
       ],
       piece,
       currentArtStyle().render,

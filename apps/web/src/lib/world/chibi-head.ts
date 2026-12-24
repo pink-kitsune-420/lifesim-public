@@ -319,25 +319,39 @@ export function buildChibiHead(pal: RigPalette): THREE.BufferGeometry {
     hairBack: pal.hairBack,
     hairTexture: pal.hairTexture,
   } as Parameters<typeof resolveModularHair>[0]);
-  const hat = pal.wornHeadwear;
+  const garbed = pal.garb?.head && pal.garb.head.kind !== 'hood' ? pal.garb.head : undefined;
+  const hat = pal.wornHeadwear ?? (garbed && { color: garbed.color, trim: garbed.trim ?? garbed.color });
   clay.hair = true;
   buildHair(
     clay,
     { bangs: look.hairBangs, back: hat && look.hairBack === 'top-bun' ? 'cropped' : look.hairBack, texture: look.hairTexture },
     pal.hair,
     mix(pal.hair, pal.hairHighlight ?? '#ffffff', 0.3),
-    !!hat,
+    !!hat && garbed?.kind !== 'iron-cap' && garbed?.kind !== 'straw-hat',
     /muzzle|snout|beak/.test(pal.headMorph ?? ''),
   );
   clay.hair = false;
-  if (hat) {
+  if (garbed?.kind === 'straw-hat') {
     const n = 36;
+    const ring = (theta: number, k: number, up = 0) =>
+      Array.from({ length: n }, (_, i): V3 => {
+        const [x, y, z] = onHead(-(i / n) * 360, theta, k);
+        return [x, y + up, z];
+      });
+    clay.skin(
+      [ring(0, 1.18), ring(22, 1.2), ring(40, 1.17), ring(40, 1.18), ring(52, 1.16), ring(61, 1.64, -0.035), ring(62, 1.62, -0.05), ring(56, 1.05)],
+      (r) => (r === 3 ? (garbed.trim ?? garbed.color) : garbed.color),
+    );
+  } else if (hat) {
+    const n = 36;
+    // An iron cap sits over the hair, whose fringe shows below the rim. A soft hat presses it flat.
+    const big = garbed?.kind === 'iron-cap' ? 1.075 : 1;
     clay.skin(
       Array.from({ length: 13 }, (_, r) =>
         Array.from({ length: n }, (_, i): V3 => {
           const phi = -(i / n) * 360;
           const edge = 60 + 22 * ease(40, 110, Math.abs(wrap(phi)));
-          return r > 10 ? onHead(phi, edge - 2, r === 11 ? 1.02 : 0.95) : onHead(phi, (edge * r) / 10, r >= 8 ? 1.17 : 1.15 + 0.02 * (1 - r / 8));
+          return r > 10 ? onHead(phi, edge - 2, r === 11 ? 1.02 : 0.95) : onHead(phi, (edge * r) / 10, (r >= 8 ? 1.17 : 1.15 + 0.02 * (1 - r / 8)) * big);
         }),
       ),
       (r) => (r >= 8 ? hat.trim : hat.color),

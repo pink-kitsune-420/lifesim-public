@@ -2,6 +2,7 @@ import { isSwimming } from '../../lib/world/in-water';
 import {
   BUILTIN_POSES,
   characterRigPaletteOf,
+  garbKey,
   rigPaletteFromVisualSpec,
   roomsOfPlace,
   visualSpecFromCharacter,
@@ -304,6 +305,7 @@ export function actorRigCacheKey(actor: Pick<WorldActorState, 'id' | 'name'>, pa
     pal.bottom,
     pal.coatColor ?? '',
     pal.surfaceMedium ?? '',
+    garbKey(pal.garb),
   ].join('|');
 }
 

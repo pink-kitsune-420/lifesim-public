@@ -29,7 +29,7 @@ export function placementPath(piece: Piece, style?: string) {
  * changing a gameplay equipment slot mutates the player's cosmetic outfit. */
 export function placementPalette(game: Game, piece: Piece) {
   const spec = visualSpecFromCharacter(game.player);
-  const base = characterRigPaletteOf(game, game.player.id, 'casual', { dressState: 'clothed' });
+  const base = characterRigPaletteOf(game, game.player.id, 'casual', { dressState: 'clothed', garb: false });
   const profile = handlingProfile(piece.item);
   if (profile?.family === 'shoulder-bag') return { ...base, handlingBag: { profile, stowed: !piece.equipped } };
   if (profile) return { ...base, handlingHeadwear: { profile, stowed: !piece.equipped } };

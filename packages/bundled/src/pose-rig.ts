@@ -1613,7 +1613,10 @@ export function characterRigPaletteOf(
   game: Game | null | undefined,
   who?: Id,
   context?: RigContext,
-  opts?: { dressState?: 'clothed' | 'basewear' | 'uncensored' | string },
+  opts?: {
+    dressState?: 'clothed' | 'basewear' | 'uncensored' | string;
+    /** False leaves out what the world's wardrobe and armour add. */ garb?: boolean;
+  },
 ): RigPalette {
   const targetId = who ?? game?.player.id;
   const c = game && targetId ? game.world.characters[targetId] : game?.player;
@@ -1735,7 +1738,7 @@ export function characterRigPaletteOf(
     const profile = bag && handlingProfile(bag.id);
     if (profile?.family === 'shoulder-bag') palette.wornBag = profile;
   }
-  if (game && c && palette.dressState === 'clothed' && palette.topLayer !== 'removed') wearGarb(game, c, palette);
+  if (game && c && opts?.garb !== false && palette.dressState === 'clothed' && palette.topLayer !== 'removed') wearGarb(game, c, palette);
   return palette;
 }
 

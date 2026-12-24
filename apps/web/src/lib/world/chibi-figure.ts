@@ -5,6 +5,8 @@ import { buildProceduralAnimeRig } from '../rig3d/procedural-anime-rig';
 import { ANATOMY_DETAIL_PRESETS } from '../rig3d/anatomy-detail';
 import type { Rig3DInstance } from '../rig3d/rig3d-types';
 import { hashText } from './prop-parts';
+import { mainLayer } from '@lifesim/bundled';
+import { buildChibiGarb, sleeveAt, sleeveCuts } from './chibi-garb';
 import { Clay, type Hold, type V3 } from './chibi-clay';
 import { buildChibiWings } from './chibi-wings';
 import { buildFacePatch, buildChibiHead, HEAD_DOWN, mix, chibiFaceTexture, type ChibiMood } from './chibi-head';
@@ -47,11 +49,13 @@ function buildChibiBody(pal: RigPalette, joint: (name: string) => THREE.Vector3,
   const clay = new Clay();
   const dressed = pal.dressState !== 'basewear' && pal.dressState !== 'underwear';
   const topOff = pal.topLayer === 'removed';
-  const top = topOff ? mix(pal.top, '#ffffff', 0.55) : pal.top;
-  const style = topOff || !dressed ? 'tank' : (pal.topStyle ?? 'tee');
+  const garb = dressed && !topOff ? pal.garb : undefined;
+  const top = garb ? mainLayer(garb).color : topOff ? mix(pal.top, '#ffffff', 0.55) : pal.top;
+  const style = garb ? 'garb' : topOff || !dressed ? 'tank' : (pal.topStyle ?? 'tee');
   const dress = style === 'dress';
-  const lower = !dressed || pal.bottomLayer === 'removed' ? 'shorts' : (pal.bottomStyle ?? 'jeans');
-  const { skin, bottom, topAccent } = pal;
+  const lower = garb ? 'hose' : !dressed || pal.bottomLayer === 'removed' ? 'shorts' : (pal.bottomStyle ?? 'jeans');
+  const { skin, topAccent } = pal;
+  const bottom = garb?.legs.color ?? pal.bottom;
   const trim = mix(top, '#1a1420', 0.22);
   const J = (n: string): V3 => joint(n).toArray() as V3;
   const B = bone;
@@ -78,7 +82,7 @@ function buildChibiBody(pal: RigPalette, joint: (name: string) => THREE.Vector3,
   const bust = pal.chestStyle === 'developed' ? 0.012 : 0;
   const slim = fem ? 0.9 : 1;
   const bulky = style === 'hoodie' || style === 'parka' || style === 'sweater' ? 0.008 : 0;
-  const shape: [t: number, w: number, d: number, z: number, part: 'low' | 'top' | 'skin'][] = [
+  const shape: [t: number, w: number, d: number, z: number, part: 'low' | 'top' | 'cape' | 'skin'][] = [
     [0, 0.002, 0.002, 0, 'low'],
     [0.01, 0.06, 0.05, 0, 'low'],
     [0.1, 0.105, 0.088, 0, 'low'],
@@ -95,11 +99,25 @@ function buildChibiBody(pal: RigPalette, joint: (name: string) => THREE.Vector3,
     [1.02, 0.043, 0.041, 0, 'skin'],
     [1.2, 0.042, 0.04, 0, 'skin'],
   ];
+  // What lies over the shoulders and stops above the waist.
+  const cape = garb?.layers.filter((l) => l.hem < 0.9).at(-1);
+  if (cape) {
+    const at = shape.findIndex(([t, , , , part]) => part === 'top' && t > 0.8);
+    const [, w, d, z] = shape[at]!;
+    shape.splice(at, 0, [0.83, w, d, z, 'top'], [0.83, w + 0.004, d + 0.004, z, 'cape']);
+    for (const row of shape.slice(at + 2)) if (row[4] === 'top') row[4] = 'cape';
+  }
   const lowColor = dress ? top : bottom;
   clay.tube(
     shape.map(([t, w, d, z, part]) => {
       const y = crotch + H * t;
-      return { at: [0, y, hips[2] * 0.4 + 0.004 + z] as V3, w, d, hold: spineAt(y), color: part === 'low' ? lowColor : part === 'top' ? top : skin };
+      return {
+        at: [0, y, hips[2] * 0.4 + 0.004 + z] as V3,
+        w,
+        d,
+        hold: spineAt(y),
+        color: part === 'low' ? lowColor : part === 'top' ? top : part === 'cape' ? cape!.color : skin,
+      };
     }),
     { color: top, round: 32 },
   );
@@ -116,7 +134,7 @@ function buildChibiBody(pal: RigPalette, joint: (name: string) => THREE.Vector3,
       { color, round: 32 },
     );
   };
-  if (!dress) band(0.36, 0.108 + bulky, 0.093 + bulky, 0.009, trim);
+  if (!dress && !garb) band(0.36, 0.108 + bulky, 0.093 + bulky, 0.009, trim);
   const collar = (w: number, h: number, color: string) => {
     const hold: Hold = [[B('chest'), 1]];
     clay.tube(
@@ -145,7 +163,7 @@ function buildChibiBody(pal: RigPalette, joint: (name: string) => THREE.Vector3,
         { color: '#f4efe6', round: 6 },
       );
   } else if (style === 'button-up' || style === 'blazer') collar(0.056, 0.015, style === 'blazer' ? trim : mix(top, '#ffffff', 0.25));
-  else if (style !== 'tank' && !dress) collar(0.052, 0.009, trim);
+  else if (style !== 'tank' && !dress) collar(0.052, 0.009, garb ? (garb.layers.at(-1)!.trim ?? mix(cape?.color ?? top, '#1a1420', 0.22)) : trim);
   if (OPEN_FRONT.has(style) || style === 'button-up') {
     const wide = style === 'button-up' ? 0.004 : 0.024;
     clay.tube(
@@ -189,6 +207,7 @@ function buildChibiBody(pal: RigPalette, joint: (name: string) => THREE.Vector3,
     const row = (t: number, w: number, color: string) => ({ ...leg(t), w, color });
     const cloth = bottom;
     const legSkin = skin;
+    const boot = garb?.legs.boots ?? garb?.legs.wraps;
     const cover = long ? 1 : cut;
     clay.tube(
       [
@@ -196,9 +215,10 @@ function buildChibiBody(pal: RigPalette, joint: (name: string) => THREE.Vector3,
         row(0.08, 0.057 + loose, cover ? cloth : legSkin),
         row(0.3, 0.052 + loose, cover ? cloth : legSkin),
         row(0.5, 0.044 + loose, long ? cloth : legSkin),
-        row(0.75, 0.043 + loose, long ? cloth : legSkin),
-        row(0.96, 0.036, long ? cloth : legSkin),
-        row(1.04, 0.03, long ? cloth : legSkin),
+        ...(boot ? [row(0.68, 0.043, cloth), row(0.68, 0.047, boot)] : []),
+        row(0.75, 0.043 + loose, boot ?? (long ? cloth : legSkin)),
+        row(0.96, 0.036, boot ?? (long ? cloth : legSkin)),
+        row(1.04, 0.03, boot ?? (long ? cloth : legSkin)),
       ],
       { color: cloth, round: 20 },
     );
@@ -207,7 +227,7 @@ function buildChibiBody(pal: RigPalette, joint: (name: string) => THREE.Vector3,
         color: cloth,
         round: 16,
       });
-    if (long)
+    if (long && !garb)
       clay.tube(
         [
           row(0.87, 0.046, trimOf(cloth)),
@@ -232,7 +252,7 @@ function buildChibiBody(pal: RigPalette, joint: (name: string) => THREE.Vector3,
           [0.013, 1.02],
           [0.017, 0.96],
         ].map(([y, g]) => ({ at: [mid[0], y!, mid[2]] as V3, w: 0.046 * g!, d: 0.079 * g!, hold })),
-        { color: mix(pal.shoes, '#ffffff', 0.72), round: 20 },
+        { color: garb ? mix(pal.shoes, '#1a1420', 0.35) : mix(pal.shoes, '#ffffff', 0.72), round: 20 },
       );
   }
   if (dress || lower === 'skirt') {
@@ -267,6 +287,17 @@ function buildChibiBody(pal: RigPalette, joint: (name: string) => THREE.Vector3,
     );
   }
 
+  if (garb)
+    buildChibiGarb(clay, garb, {
+      waistY: waist,
+      chestY: chest[1],
+      neckY: neck[1],
+      legs: [J('lThigh')[1], J('lShin')[1], J('lFoot')[1]],
+      z: hips[2] * 0.4 + 0.004,
+      hold: { hips: B('hips'), spine: B('spine'), chest: B('chest'), l: B('lThigh'), r: B('rThigh') },
+      mix,
+    });
+
   // Arms with mitten hands.
   for (const s of ['l', 'r'] as const) {
     const [up, fore, hand, mid] = [J(`${s}UpperArm`), J(`${s}Forearm`), J(`${s}Hand`), J(`${s}Middle1`)];
@@ -281,19 +312,29 @@ function buildChibiBody(pal: RigPalette, joint: (name: string) => THREE.Vector3,
         ? { at: along(t), hold: t < 0.14 ? between(C, U, 0.4 + t * 4.2) : between(U, F, Math.max(0, (t - 0.38) / 0.26)) }
         : { at: along(t), hold: t < 0.64 ? between(U, F, (t - 0.38) / 0.26) : [[F, 1]] };
     const row = (t: number, w: number, color: string) => ({ ...arm(t), w, color });
-    const sleeve = LONG_SLEEVES.has(style) ? 1 : style === 'tank' ? 0 : 0.42;
-    const c = (t: number) => (t < sleeve ? top : skin);
+    const sleeve = garb ? 0 : LONG_SLEEVES.has(style) ? 1 : style === 'tank' ? 0 : 0.42;
+    const c = (t: number) => (garb ? (sleeveAt(garb, t) ?? skin) : t < sleeve ? top : skin);
     const puff = bulky ? 0.006 : 0;
+    const girths: [t: number, w: number][] = [
+      [0, 0.026],
+      [0.1, 0.038 + puff],
+      [0.3, 0.034 + puff],
+      [0.5, 0.03 + puff],
+      [0.75, 0.027 + puff],
+      [0.97, 0.024],
+      [1.03, 0.016],
+    ];
+    const rows = girths.map(([t, w]) => ({ t, w: w + (garb && t < 0.98 ? 0.004 : 0), color: c(Math.min(t, 0.99)) }));
+    // Where one sleeve ends over another there is a step.
+    for (const cut of garb ? sleeveCuts(garb) : []) {
+      const i = girths.findIndex(([t]) => t > cut);
+      const [[t0, w0], [t1, w1]] = [girths[i - 1]!, girths[i]!];
+      const w = w0 + ((w1 - w0) * (cut - t0)) / (t1 - t0) + 0.004;
+      rows.push({ t: cut - 1e-4, w: w + 0.004, color: c(cut + 1e-3) }, { t: cut + 1e-4, w, color: c(cut + 1e-3) });
+    }
+    rows.sort((a, b) => a.t - b.t);
     clay.tube(
-      [
-        row(0, 0.026, c(0)),
-        row(0.1, 0.038 + puff, c(0.1)),
-        row(0.3, 0.034 + puff, c(0.3)),
-        row(0.5, 0.03 + puff, c(0.5)),
-        row(0.75, 0.027 + puff, c(0.75)),
-        row(0.97, 0.024, c(0.97)),
-        row(1.03, 0.016, c(0.99)),
-      ],
+      rows.map((q) => row(q.t, q.w, q.color)),
       { color: top, round: 18 },
     );
     if (sleeve) {

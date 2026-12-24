@@ -238,7 +238,7 @@ const seedOf = (text: string) => {
 
 export function wardrobeOf(game: Game): WardrobeDef | undefined {
   const { wardrobe, worldKit } = game.world.flags as { wardrobe?: Id; worldKit?: Id };
-  const all = [...(game.content.customRegistry<WardrobeDef>('wardrobes')?.all() ?? []), MEDIEVAL_WARDROBE];
+  const all = game.content.customRegistry<WardrobeDef>('wardrobes')?.all() ?? [];
   return (wardrobe ? all.find((w) => w.id === wardrobe) : undefined) ?? (worldKit ? all.find((w) => w.kits?.includes(worldKit)) : undefined);
 }
 
@@ -305,23 +305,8 @@ export function layerAt(garb: Garb, { arm, down }: GarbPoint): GarbLayer | null 
   return null;
 }
 
+/** Where a belt sits, on the `down` scale. */
 export const BELT = { from: 0.7, to: 0.79 } as const;
-const BORDER = { hem: 0.05, cuff: 0.05, neck: 0.04 };
-
-/** Whether a point is under the apron. It widens from the bib to the hips. */
-export const underApron = (garb: Garb, { arm, down, round }: GarbPoint): boolean =>
-  !!garb.apron && arm < 0.001 && down > (garb.apron.bib ? 0.3 : BELT.from) && down < 2.1 && round < (down < BELT.from ? 0.19 : 0.27);
-
-/** The colour at a point. Null where the body shows. */
-export function garbColorAt(garb: Garb, at: GarbPoint): string | null {
-  const l = layerAt(garb, at);
-  if (!l) return null;
-  if (garb.belt && at.arm < 0.001 && at.down > BELT.from && at.down < BELT.to) return garb.belt;
-  if (garb.apron && underApron(garb, at)) return garb.apron.color;
-  if (l.trim && (at.arm > 0.001 ? at.arm > l.sleeve - BORDER.cuff : at.down > l.hem - BORDER.hem || at.down < BORDER.neck)) return l.trim;
-  return l.color;
-}
-
 /** The layer that makes up most of what is seen: the outermost that covers the body, not a cape. */
 export const mainLayer = (garb: Garb): GarbLayer => garb.layers.filter((l) => l.hem > 0.9).at(-1) ?? garb.layers.at(-1)!;
 

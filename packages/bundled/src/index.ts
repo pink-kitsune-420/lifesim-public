@@ -33,6 +33,8 @@ import { fishing } from '@lifesim/mod-fishing';
 import { combat } from '@lifesim/mod-combat';
 import { magic } from '@lifesim/mod-magic';
 
+import { MEDIEVAL_WARDROBE, type WardrobeDef } from './garb';
+
 export const BUNDLED_MODS: ModDefinition[] = [
   activities,
   {
@@ -40,6 +42,7 @@ export const BUNDLED_MODS: ModDefinition[] = [
     setup(api) {
       coreLife.setup(api);
       api.defineRegistry<typeof visualRequestDirector>('visual-requests').add(visualRequestDirector);
+      api.defineRegistry<WardrobeDef>('wardrobes').add(MEDIEVAL_WARDROBE);
     },
   },
   story,

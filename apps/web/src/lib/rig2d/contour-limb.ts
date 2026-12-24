@@ -78,7 +78,7 @@ export function contourLimb(
   c.fillStyle = g;
   c.fill(union);
   c.clip(union);
-  if (bare && paintMarkings) paintMarkings(c);
+  paintMarkings?.(c);
   c.fillStyle = alpha(ink, r.shading * (paint ? 0.16 : bare ? 0.24 : 0.56));
   c.fill(shadow);
   c.fillStyle = alpha(rim, r.rimLight * (bare ? 0.28 : 0.5));

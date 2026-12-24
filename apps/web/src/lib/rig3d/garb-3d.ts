@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { BELT, type Garb, type GarbCloth, type GarbHead, type GarbLayer, type GarbPoint } from '@lifesim/bundled';
+import { BELT, type Garb, type GarbCloth, type GarbHead, type GarbLayer } from '@lifesim/bundled';
 
 /**
  * Layered clothes on one shell. Every point of the shell knows where on the body it is, and is painted as whatever lies
@@ -90,11 +90,6 @@ export function placeGarb(geo: THREE.BufferGeometry, frame: GarbFrame): void {
   }
   geo.setAttribute('aGarb', new THREE.BufferAttribute(out, 4));
 }
-
-export const garbPointAt = (geo: THREE.BufferGeometry, i: number): GarbPoint => {
-  const g = geo.getAttribute('aGarb');
-  return { arm: g.getX(i), down: g.getY(i), round: g.getZ(i) };
-};
 
 const VERTEX = /* glsl */ `
 attribute vec4 aGarb;
@@ -409,7 +404,12 @@ export function hoodGeometry(frame: GarbFrame, bones: readonly THREE.Bone[]): TH
   for (let i = 0; i < pos.count; i++) {
     const [x, y, z] = [pos.getX(i), pos.getY(i), pos.getZ(i)];
     const back = Math.max(0, y);
-    pos.setXYZ(i, x * 0.1, y0 + 0.012 + z * 0.07 - 0.042 * (1 - y) - back * 0.03 * (1.6 - z), 0.012 - y * 0.098 - back * back * 0.045);
+    pos.setXYZ(
+      i,
+      x * (0.094 + 0.012 * back),
+      y0 + 0.004 + z * 0.06 - 0.03 * (1 - y) - back * 0.085,
+      0.006 - y * 0.088 - back * 0.022 - back * z * 0.03,
+    );
     garb.set([0, 0.1, 0.5, x * 0.1], i * 4);
   }
   const skin = new Uint8Array(pos.count * 4);

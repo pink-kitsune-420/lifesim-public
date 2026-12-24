@@ -34,10 +34,11 @@ import { computeTopologyMetrics, resolveBodyPlanDescriptor } from '../rig3d/body
 import { resolveSpeciesCapabilities } from '../rig3d/species-registry';
 import { drawnLimbSkin, drawsSkullHead, resolveCoatMarkings2D, withDrawnSkin } from './species-surface-2d';
 import { speciesLayers } from './species-layers';
-import { clamp, lerp } from './anime-style-helpers';
+import { dampedZoomScale, clamp, lerp } from './anime-style-helpers';
 import { drawAnimeHeadAndFace } from './anime-face-2d';
 import { drawAnimeBackHair, drawAnimeFrontHair } from './anime-hair-2d';
 import { drawAnimeFoot, drawAnimeHand, drawAnimeJointedLimb, drawAnimeTorsoAndPelvis, drawFlowAuraFx, drawLimbBodyHair2D } from './anime-anatomy-2d';
+import { garbDrawing } from './garb-2d';
 import { drawAnimeArmSleeve, drawAnimeClothing, drawAnimeLegGarment } from './anime-clothing-2d';
 import { drawSkeletonArm2D, drawSkeletonLeg2D, drawSkeletonSkull2D, drawSkeletonTorso2D } from './skeleton-body-2d';
 
@@ -197,8 +198,10 @@ function renderSingleActor(
     // Trunk proportions from the 3D body (model sheet) for bipeds built on the universal human.
     const model = !species.hideBipedalLegs && !species.mounts ? modelSheetFor(palette, style) : null;
     const sheet = model?.torso ?? null;
-    const drawing = actor.illustration
-      ? illustrator(ctx, frame, palette, style, actor.illustration, species.hideBipedalLegs, actor.shape, actor.parts, zoom, sheet)
+    const garb = dressed && !skull && !actor.parts && palette.garb ? garbDrawing(ctx, frame, palette.garb, style, dampedZoomScale(zoom)) : null;
+    const illustration = actor.illustration ?? (garb ? 'cel' : undefined);
+    const drawing = illustration
+      ? illustrator(ctx, frame, palette, style, illustration, species.hideBipedalLegs, actor.shape, actor.parts, zoom, sheet, garb)
       : undefined;
     const atlas = useHybridTex ? getOrBakeRig2DAtlas(ctx, palette, style) : null;
     const skinBase = gradeHex(palette.skin, style.render);
@@ -510,6 +513,7 @@ function renderSingleActor(
     drawFlowAuraFx(ctx, frame, accent);
     if (rearInFront) drawArm(backSide);
     species.behind(actor.drawLower, actor.tailAside);
+    garb?.behind();
     hookCalls += invokeAttachmentHooks(hooks, 'behind-body', hookCtx);
     // Ink after the far arm (so the torso line still reads over it) but before the far leg.
     let inked = false;
@@ -543,8 +547,11 @@ function renderSingleActor(
       switch (part) {
         case 'back-hair':
           if (skull) {
-          } else if (drawing) drawing.backHair();
-          else drawAnimeBackHair(ctx, frame, palette, hairFill, style, species.surface);
+          } else if (drawing) {
+            drawing.backHair();
+            // From behind the hair is drawn last, and a hat goes on over it.
+            if (frame.isBackView) garb?.hat(actor.shape?.head);
+          } else drawAnimeBackHair(ctx, frame, palette, hairFill, style, species.surface);
           break;
         case 'back-arm':
           if (!rearInFront) {
@@ -620,8 +627,10 @@ function renderSingleActor(
           if (!rearInFront) paintPelvis();
           if (bareBones) {
             // Bare-bones skeleton omits clothing and basewear shorts in 2D too.
-          } else if (drawing && dressed) drawing.body();
-          else
+          } else if (drawing && dressed) {
+            drawing.body();
+            garb?.over();
+          } else
             drawAnimeClothing(
               ctx,
               frame,
@@ -647,8 +656,11 @@ function renderSingleActor(
           break;
         case 'head':
           if (skull) drawSkeletonSkull2D(ctx, frame, palette, style);
-          else if (drawing) drawing.head();
-          else {
+          else if (drawing) {
+            drawing.head();
+            garb?.hood();
+            if (!frame.isBackView) garb?.hat(actor.shape?.head);
+          } else {
             drawAnimeHeadAndFace(ctx, frame, palette, skinFill, style, species.surface);
             drawAnimeFrontHair(ctx, frame, palette, hairFill, style, species.surface);
           }
