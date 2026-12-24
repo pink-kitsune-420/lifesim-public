@@ -3,6 +3,7 @@
 import type { Content } from './content';
 import { assertAdultCharacter, assertAdultWorld, romanceAllowed } from './safety';
 import type { ModDefinition } from './mods';
+import { takeSeat, type Newcomer } from './seats';
 import type { Activity, Character, District, Id, Json, Memory, Place, RoutineBlock, World } from './types';
 
 const round2 = (v: number) => Math.round(v * 100) / 100;
@@ -42,6 +43,8 @@ export interface NarrateData {
   tag?: string;
   /** Who the line is about, besides the player. */
   who?: Id[];
+  /** With several players: whose line it is. Nobody else is shown it. */
+  to?: Id;
 }
 
 export interface NarrateReviseData {
@@ -70,6 +73,35 @@ export const builtinMod: ModDefinition = {
       noise: true,
       reduce(world, d) {
         world.playerId = d.id;
+      },
+    });
+    // With several players, whose turn it is to be "the player". What they do and what happens to them follows.
+    api.event<{ who: Id }>({
+      id: 'seat.take',
+      noise: true,
+      reduce: (world, d, content) => takeSeat(world, d.who, content.personal),
+    });
+    // Someone new to play, with what is theirs from the start.
+    api.event<Newcomer>({
+      id: 'seat.join',
+      noise: true,
+      reduce(world, d) {
+        assertAdultCharacter(d.character);
+        const { id } = d.character;
+        world.characters[id] = structuredClone(d.character);
+        (world.seats ??= {})[id] = structuredClone(d.flags);
+        for (const [from, row] of Object.entries(d.relations)) world.relations[from] = { ...world.relations[from], ...structuredClone(row) };
+        world.memories.push(...structuredClone(d.memories));
+      },
+    });
+    api.event<{ who: Id; away: boolean }>({
+      id: 'seat.away',
+      noise: true,
+      reduce(world, d) {
+        const away = (world.away ?? []).filter((id) => id !== d.who);
+        if (d.away) away.push(d.who);
+        if (away.length) world.away = away;
+        else delete world.away;
       },
     });
     api.event<{ district: District }>({

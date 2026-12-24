@@ -1,6 +1,7 @@
 import { relationOf, type NarrateData } from './builtins';
 import type { Content } from './content';
-import type { ActionCtx, ActionDef, ActionInput, ActionVariant, ActiveSimModifier, Backdrop, BackdropMenuItem, PlayerSpec } from './defs';
+import type { ActionCtx, ActionDef, ActionInput, ActionVariant, ActiveSimModifier, Backdrop, BackdropMenuItem, PlayerSpec, SystemDef } from './defs';
+import { isAway, playerIds, type Newcomer } from './seats';
 import { Rng, type RngState } from './rng';
 import { checkSetting, type SettingValue } from './settings';
 import { compareVersions } from './semver';
@@ -59,6 +60,10 @@ export interface PerformOptions {
   input?: string;
   /** Accepting someone's offer (`ctx.invited`). */
   invited?: boolean;
+  /** What the action's `prepare` step came to, when it was run elsewhere (in the player's own browser). */
+  prepared?: Json;
+  /** The clock is everyone's: this doesn't move it, however long it is said to take. */
+  still?: boolean;
 }
 
 export interface PerformResult {
@@ -112,6 +117,75 @@ export class Game {
   readonly runtimeProblems: RuntimeProblem[] = [];
   private eventListeners = new Set<(event: GameEvent) => void>();
 
+  // ---- several players ------------------------------------------------------------------------
+
+  /** Everyone playing who is here now. Alone: the player. */
+  players(): Id[] {
+    return playerIds(this.world).filter((id) => !isAway(this.world, id));
+  }
+
+  /** From here on `who` is the player. */
+  sit(who: Id): void {
+    if (who !== this.world.playerId) this.emit('seat.take', { who });
+  }
+
+  /** Do something as `who`, where that is someone who is played, and then be who we were. */
+  as<T>(who: Id, fn: () => T): T {
+    const was = this.world.playerId;
+    if (who === was || !this.world.seats?.[who]) return fn();
+    this.sit(who);
+    try {
+      return fn();
+    } finally {
+      this.sit(was);
+    }
+  }
+
+  /** Do something once as each player who is here. */
+  each(fn: (who: Id) => void): void {
+    for (const who of this.players()) this.as(who, () => fn(who));
+  }
+
+  /**
+   * Let someone new join a world that is already going: they get the start this scenario gives a new life, with the
+   * same home, and everyone else's lives stay as they are. Returns their id.
+   */
+  welcome(spec: PlayerSpec): Id {
+    const { world } = this;
+    let n = 2;
+    while (world.characters[`player-${n}`]) n++;
+    const id = `player-${n}`;
+    // The start of a life is the scenario's to say, so begin one on the side and take only the person from it.
+    const seed = (world.seed + n * 7919) >>> 0;
+    const own = Game.create(this.content, world.scenario, { seed, player: spec, options: world.options }).world;
+    const old = own.playerId;
+    const later = world.time - own.time;
+    const renamed = <T>(value: T): T =>
+      (value === old
+        ? id
+        : Array.isArray(value)
+          ? value.map(renamed)
+          : value && typeof value === 'object'
+            ? Object.fromEntries(Object.entries(value).map(([k, v]) => [k === old ? id : k, renamed(v)]))
+            : value) as T;
+    const character = renamed(own.characters[old]!);
+    for (const [cond, until] of Object.entries(character.conditions)) character.conditions[cond] = until + later;
+    if (!world.places[character.location]) character.location = this.player.homeId ?? this.player.location;
+    const relations = Object.fromEntries(
+      Object.entries(own.relations).flatMap(([from, row]) => {
+        const kept = from === old ? row : row[old] && { [old]: row[old] };
+        return kept ? [[from === old ? id : from, renamed(kept)]] : [];
+      }),
+    );
+    this.emit<Newcomer>('seat.join', {
+      character,
+      flags: renamed(Object.fromEntries(Object.entries(own.flags).filter(([key]) => this.content.personal.has(key)))),
+      relations,
+      memories: own.memories.filter((m) => m.who === old).map((m) => ({ ...renamed(m), t: world.time })),
+    });
+    return id;
+  }
+
   /** Observe newly reduced events in sequence, including events emitted by hooks. */
   onEvent(listener: (event: GameEvent) => void): () => void {
     this.eventListeners.add(listener);
@@ -121,6 +195,30 @@ export class Game {
   }
 
   private hookDepth = 0;
+  /** Whether an event being observed was caused by another one, by a hook. */
+  get inHook(): boolean {
+    return this.hookDepth > 0;
+  }
+
+  /**
+   * Take in what happened in the same world elsewhere: the events are only written down and applied, since whatever
+   * they set off is among them already.
+   */
+  apply(events: readonly GameEvent[]): void {
+    for (const event of events) {
+      this.world.time = event.t;
+      this.content.events.get(event.type)?.reduce(this.world, event.data, this.content);
+      this.log.push(event);
+      for (const listener of this.eventListeners) {
+        try {
+          listener(event);
+        } catch {
+          /* As in emit. */
+        }
+      }
+    }
+  }
+
   /** Lines shown recently, read from the log (see recentLines). */
   private recent: { count: number; lastSeq: number; lines: { t: number; text: string }[]; last: Map<string, number> } | null = null;
 
@@ -480,7 +578,9 @@ export class Game {
 
   /** Characters at a place who can take part in things: not off elsewhere, and not lying there out of it (`fallen`). */
   presentAt(placeId: Id, exclude?: Id): Character[] {
-    return Object.values(this.world.characters).filter((c) => c.location === placeId && c.id !== exclude && !c.flags.fallen);
+    return Object.values(this.world.characters).filter(
+      (c) => c.location === placeId && c.id !== exclude && !c.flags.fallen && !this.world.away?.includes(c.id),
+    );
   }
 
   isOpen(place: Place | Id, t = this.world.time): boolean {
@@ -584,7 +684,13 @@ export class Game {
   // ---- changing the world (thin wrappers over emit) -------------------------------------------
 
   narrate(text: string, kind: NarrateData['kind'] = 'scene', at?: Id, extra: Pick<NarrateData, 'tag' | 'who'> = {}): void {
-    this.emit<NarrateData>('narrate', { text, kind, at: at ?? this.player.location, ...extra });
+    this.emit<NarrateData>('narrate', {
+      text,
+      kind,
+      at: at ?? this.player.location,
+      ...extra,
+      ...(this.world.seats ? { to: this.world.playerId } : {}),
+    });
   }
 
   private multiplier(table: Record<string, number> | undefined, key: string): number {
@@ -784,12 +890,16 @@ export class Game {
    */
   interrupt(reason: string): void {
     if (this.stopping && !this.stopping.reason) this.stopping.reason = reason;
+    this.onInterrupt?.(this.world.playerId, reason);
   }
+  /** Told whenever a player would want to stop, for whoever runs their activities beside the clock. */
+  onInterrupt: ((who: Id, reason: string) => void) | null = null;
 
   private build(actorId: Id, only?: string): { def: ActionDef; ctx: ActionCtx; option: ActionOption }[] {
     const actor = this.char(actorId);
     const place = this.place(actor.location);
     const others = this.presentAt(place.id, actorId);
+    const residents = this.world.seats ? others.filter((c) => !c.isPlayer) : others;
     const out: { def: ActionDef; ctx: ActionCtx; option: ActionOption }[] = [];
 
     const actorMinor = isMinor(this.world, actorId);
@@ -802,7 +912,7 @@ export class Game {
     for (const def of only ? [this.content.actions.get(only)].filter((d): d is ActionDef => !!d) : this.content.actions.all()) {
       const romantic = isRomanticAction(def);
       if (romantic && actorMinor) continue;
-      const targets: (Character | undefined)[] = def.target === 'character' ? others : [undefined];
+      const targets: (Character | undefined)[] = def.target === 'character' ? (def.players ? others : residents) : [undefined];
       for (const target of targets) {
         // Age guard: never offered with someone under 18. Hidden, not disabled: there is nothing to explain.
         if (romantic && target && isMinor(this.world, target.id)) continue;
@@ -895,7 +1005,7 @@ export class Game {
     if (this.pending) return { ok: false, reason: 'Busy.', minutes: 0, events: [] };
     const found = this.find(key, actorId, opts);
     if ('ok' in found) return found;
-    return this.run(found.def, { ...found.ctx, input: found.input, invited: opts.invited }, found.option);
+    return this.run(found.def, { ...found.ctx, input: found.input, invited: opts.invited, prepared: opts.prepared }, found.option, opts.still);
   }
 
   /**
@@ -951,6 +1061,13 @@ export class Game {
       return this.startTimedHandle(again.def, { ...again.ctx, input: again.input, invited: opts.invited, prepared }, again.option);
     }
     return this.startTimedHandle(first.def, { ...first.ctx, input: first.input, invited: opts.invited }, first.option);
+  }
+
+  /** `beginTimedActivity` for someone whose `prepare` step, if there is one, was run elsewhere. */
+  begin(key: string, actorId: Id = this.world.playerId, opts: PerformOptions = {}): TimedActivityHandle | PerformResult {
+    const found = this.find(key, actorId, opts);
+    if ('ok' in found) return found;
+    return this.startTimedHandle(found.def, { ...found.ctx, input: found.input, invited: opts.invited, prepared: opts.prepared }, found.option);
   }
 
   private startTimedHandle(def: ActionDef, ctx: ActionCtx, option: ActionOption): TimedActivityHandle {
@@ -1026,7 +1143,7 @@ export class Game {
     return { ...found, input };
   }
 
-  private run(def: ActionDef, ctx: ActionCtx, option: ActionOption): PerformResult {
+  private run(def: ActionDef, ctx: ActionCtx, option: ActionOption, still = false): PerformResult {
     const from = this.log.length;
     const actorId = ctx.actor.id;
     const guard = (stage: string, fn: () => void) => {
@@ -1041,7 +1158,8 @@ export class Game {
     guard('start', () => def.start?.(ctx));
     let interrupted: string | undefined;
     const start = this.world.time;
-    if (option.minutes > 0) {
+    if (still && option.minutes > 0) guard('tick', () => def.tick?.(ctx, option.minutes));
+    else if (option.minutes > 0) {
       const now = this.world.time;
       const stoppable = actorId === this.world.playerId && (typeof def.interruptible === 'function' ? def.interruptible(ctx) : !!def.interruptible);
       this.emit('activity.set', { who: actorId, activity: { action: def.id, label: option.label, from: now, until: now + option.minutes } });
@@ -1082,7 +1200,17 @@ export class Game {
 
   private runSystems(): void {
     const t = this.world.time;
+    const players = this.world.seats ? this.players() : [];
+    // Several players: first what happens to the world, then what happens to each of them.
+    if (this.world.seats) {
+      this.runDue(t, (sys) => sys.each !== 'player');
+      for (const who of players) this.as(who, () => this.runDue(t, (sys) => sys.each === 'player'));
+    } else this.runDue(t);
+  }
+
+  private runDue(t: number, which?: (sys: SystemDef) => boolean): void {
     for (const sys of this.content.systems.all()) {
+      if (which && !which(sys)) continue;
       const every = sys.every ?? TICK;
       const offset = sys.offset ?? 0;
       if ((((t - offset) % every) + every) % every !== 0) continue;

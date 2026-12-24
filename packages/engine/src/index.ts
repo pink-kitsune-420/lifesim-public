@@ -7,6 +7,8 @@ export * from './mods';
 export * from './defs';
 export * from './content';
 export * from './game';
+export * from './seats';
+export * from './replica';
 export * from './text';
 export * from './settings';
 export * from './skills';

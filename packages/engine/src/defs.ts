@@ -180,6 +180,8 @@ export interface SystemDef {
   every?: number;
   /** Minutes past the period: every 1440 with offset 540 = daily at 09:00. */
   offset?: number;
+  /** Looks after the one who is playing: with several players it runs for each of them who is here. */
+  each?: 'player';
   run(game: Game): void;
 }
 
@@ -375,6 +377,8 @@ export interface ActionDef {
   description?: string;
   /** 'character': offered once per other character present. */
   target?: 'character';
+  /** Also offered towards other players. Without this, only towards people nobody is playing. */
+  players?: true;
   /**
    * Marks a relationship action as adults-only. The engine never offers it to or by anyone under 18 (also implied by category 'Romance').
    * The mark can't be removed by an override or patch.

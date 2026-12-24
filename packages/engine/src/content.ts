@@ -70,6 +70,8 @@ export class Content {
   /** Custom or augmented Life Hub destinations registered by mods. */
   readonly hubSections = new Registry<HubSectionDef>('hub section');
   readonly hooks = new Map<string, Hook[]>();
+  /** World flags that belong to whoever is playing, rather than to the world (see seats.ts). */
+  readonly personal = new Set<string>();
   private readonly custom = new Map<string, { registry: Registry<any>; owner: string }>();
   readonly mods: LoadedMod[] = [];
   readonly problems: ModProblem[] = [];
@@ -139,6 +141,11 @@ export interface ModApi {
   modifier(def: SimModifierDef, options?: RegisterOptions): void;
   /** A choice made when a world is created (T-701); read it with `game.option(id)`. */
   worldOption(def: WorldOptionDef, options?: RegisterOptions): void;
+  /**
+   * Name the world flags that are the player's own: their phone, the talk they are in. With several players each has
+   * their own; every other flag is shared by all.
+   */
+  personal(...flags: string[]): void;
   /** A picture source for characters (T-703); the UI falls back to initials. */
   avatar(def: AvatarDef, options?: RegisterOptions): void;
   /** A picture for each place (T-806). */
@@ -218,6 +225,7 @@ function makeApi(content: Content, modId: string): ModApi {
     gate: (def, o) => void content.gates.add(def, modId, o),
     modifier: (def, o) => void content.modifiers.add(def, modId, o),
     worldOption: (def, o) => void content.worldOptions.add(def, modId, o),
+    personal: (...flags) => flags.forEach((f) => content.personal.add(f)),
     avatar: (def, o) => void content.avatars.add(def, modId, o),
     backdrop: (def, o) => void content.backdrops.add(def, modId, o),
     art: (def, o) => void content.art.add(def, modId, o),

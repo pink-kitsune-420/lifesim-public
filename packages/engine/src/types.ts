@@ -159,6 +159,10 @@ export interface World {
   relations: Record<Id, Record<Id, Relation>>;
   memories: Memory[];
   flags: Record<string, Json>;
+  /** With several players: the own flags of everyone but `playerId`, whose are in `flags` (see seats.ts). */
+  seats?: Record<Id, Record<string, Json>>;
+  /** Players who aren't playing at the moment. Nothing happens to them, and nobody meets them. */
+  away?: Id[];
   /** World options chosen at creation (T-701); absent means every option at its default. */
   options?: Record<string, string | number | boolean>;
 }
