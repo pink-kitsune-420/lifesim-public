@@ -11,7 +11,7 @@ test('first launch identifies the release and leads into a café game', async ({
   const caféStart = page.getByRole('button', { name: 'Start at Bean & Bloom' });
   await expect(caféStart).toBeInViewport({ ratio: 1 });
   await caféStart.click();
-  await expect(page.getByRole('button', { name: /^Inspect .*barista/i })).toBeVisible();
+  await expect(page.getByRole('button', { name: /^Inspect (?!or talk).*barista/i })).toBeVisible();
 });
 
 test('standalone lifesim.html boots cleanly, runs studio + save round-trip, with 0 overflow and 0 errors', async ({ page }) => {
@@ -44,7 +44,7 @@ test('standalone lifesim.html boots cleanly, runs studio + save round-trip, with
   const expand = wiz.getByRole('button', { name: /Expand Preview/ });
   if (await expand.isVisible()) await expand.click();
   await wiz.getByRole('button', { name: 'Upper' }).click();
-  await wiz.getByRole('button', { name: '5. Review & Start' }).click();
+  await wiz.getByRole('button', { name: '4. Review & Start' }).click();
   await wiz.getByRole('button', { name: 'Start life' }).click();
 
   await expect(page.locator('.place-name')).toBeVisible();

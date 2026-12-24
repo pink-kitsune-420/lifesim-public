@@ -16,7 +16,7 @@ test('World Architect generates packs, Browser is diegetic with world-rule 404s,
   await studio.getByRole('button', { name: 'Close' }).click();
 
   // 2. Start a normal (non-Sandbox) game -> open Browser & verify clean diegetic web.
-  await page.locator('button.primary').first().click();
+  await page.getByRole('button', { name: 'Start at Bean & Bloom' }).click();
   const browserDlg = await openView(page, 'web');
   // Normal gameplay hides raw dev/generation chrome completely.
   await expect(browserDlg.getByRole('button', { name: '+ Generate site' })).toHaveCount(0);

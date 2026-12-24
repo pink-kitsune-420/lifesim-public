@@ -6,7 +6,7 @@ test('a first café board and chat stay usable with a short viewport', async ({ 
   if (touch) await page.setViewportSize({ width: 360, height: 640 });
   await page.goto('/');
   await page.getByRole('button', { name: 'Start at Bean & Bloom' }).click();
-  await page.getByRole('button', { name: /^Inspect .*barista/i }).click();
+  await page.getByRole('button', { name: /^Inspect (?!or talk).*barista/i }).click();
   const menu = page.locator('.pop');
   await menu.getByText('Shared activities', { exact: true }).press('Enter');
   await menu.getByRole('button', { name: /^Play chess/ }).press('Enter');
@@ -32,7 +32,7 @@ test('a saved next-day café conversation can become a rematch', async ({ page, 
   fake.down = true;
   await page.goto('/');
   await page.getByRole('button', { name: 'Start at Bean & Bloom' }).click();
-  await page.getByRole('button', { name: /^Inspect .*barista/i }).click();
+  await page.getByRole('button', { name: /^Inspect (?!or talk).*barista/i }).click();
   await page.locator('.pop').getByText('Shared activities', { exact: true }).click();
   await page.getByRole('button', { name: /^Play chess/ }).click();
   const board = page.getByRole('dialog', { name: /Chess with/i });
@@ -66,7 +66,7 @@ test('a suspended computer turn resumes exactly once', async ({ page, context, f
   fake.down = true;
   await page.goto('/');
   await page.getByRole('button', { name: 'Start at Bean & Bloom' }).click();
-  await page.getByRole('button', { name: /^Inspect .*barista/i }).click();
+  await page.getByRole('button', { name: /^Inspect (?!or talk).*barista/i }).click();
   await page.locator('.pop').getByText('Shared activities', { exact: true }).click();
   await page.getByRole('button', { name: /^Play chess/ }).click();
   const board = page.getByRole('dialog', { name: /Chess with/i });

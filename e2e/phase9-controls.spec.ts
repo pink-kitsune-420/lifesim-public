@@ -64,7 +64,7 @@ test('Phase 9: unified declarative control panel, disabled reasons, and StudioSt
   await page.goto('/');
   await page.getByTestId('title-customize-character').click();
   const wiz = page.getByRole('dialog', { name: 'Character Wizard' });
-  await wiz.getByRole('button', { name: '2. Body & Anatomy' }).click();
+  await wiz.getByRole('button', { name: '2. Body, Face & Outfit' }).click();
   await wiz.getByRole('button', { name: 'Browse Outfit & Accessories', exact: true }).click();
   await expect(wiz.locator('[data-declarative-panel]').first()).toBeVisible();
   await expect(wiz.getByLabel('Top style', { exact: true })).toBeVisible();

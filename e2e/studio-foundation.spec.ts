@@ -86,7 +86,7 @@ test('Wizard history follows navigation and Look Studio discards edits on cancel
   test.slow();
   await page.goto('/');
   const button = (name: string) => page.getByRole('button', { name, exact: true });
-  await button('Character Wizard').click();
+  await page.getByTestId('title-customize-character').click();
   await button('2. Body & Anatomy').click();
   const slider = page.locator('details.adv-inspector').getByLabel('Chest contour', { exact: true });
   // Open the full settings list unless it already is.
@@ -107,7 +107,7 @@ test('Wizard history follows navigation and Look Studio discards edits on cancel
   await expect(slider).toHaveValue(before);
   await button('Redo').click();
   await expect(slider).toHaveValue('71');
-  await button('5. Review & Start').click();
+  await button('4. Review & Start').click();
   await button('Start life').click();
   const hub = await openView(page, 'me');
   const edit = hub.getByRole('button', { name: 'Edit Body & Outfit' });

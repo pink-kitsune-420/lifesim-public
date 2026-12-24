@@ -17,7 +17,7 @@ test('AI & Art Setup Wizard, visual websites with hero banners/thumbnails, and P
   await expect(wizard).toHaveCount(0);
 
   // 2. Start a life -> inspect visual BrowserHub (masthead, local venue photo-hero, illustrated shop cards).
-  await page.locator('button.primary').first().click();
+  await page.getByRole('button', { name: 'Start at Bean & Bloom' }).click();
   const browserDlg = await openView(page, 'web');
   await expect(browserDlg).toContainText('The Linden City Wire');
   await expect(browserDlg.locator('.hero-img')).toBeVisible();

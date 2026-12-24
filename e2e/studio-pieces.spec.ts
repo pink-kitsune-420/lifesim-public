@@ -5,8 +5,8 @@ test('home floor pickup belongs to one room and moves exactly one copy', async (
   test.slow();
   await page.goto('/');
   const button = (name: string) => page.getByRole('button', { name, exact: true });
-  await button('Character Wizard').click();
-  await button('5. Review & Start').click();
+  await page.getByTestId('title-customize-character').click();
+  await button('4. Review & Start').click();
   await button('Start life').click();
   const hub = await openView(page, 'me');
   await page.evaluate(() => {

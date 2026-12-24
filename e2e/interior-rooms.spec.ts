@@ -2,7 +2,7 @@ import { expect, test } from './fixtures';
 
 test('Interior Room Switcher updates room backdrops live and Pictures & Assets lists Interior Rooms for generation', async ({ page }) => {
   await page.goto('/');
-  await page.locator('button.primary').first().click();
+  await page.getByRole('button', { name: 'Start at Bean & Bloom' }).click();
 
   // 0. Keyboard shortcut 'b' opens Bag & Pockets directly in-world, showing pockets & Budget Smartphone
   await page.keyboard.press('b');

@@ -54,7 +54,7 @@ test('Talk opens the chosen resident directly from the scene and the People menu
   const here = page.getByRole('region', { name: 'People here' });
   const talk = here.getByRole('button', { name: /^Talk to .*barista/i });
   await expect(talk).toBeVisible();
-  const inspect = here.getByRole('button', { name: /^Inspect .*barista/i });
+  const inspect = here.getByRole('button', { name: /^Inspect (?!or talk).*barista/i });
   const state = () =>
     page.evaluate(() => {
       const g = (window as any).lifesim.session.game;
@@ -77,7 +77,7 @@ test('Talk opens the chosen resident directly from the scene and the People menu
   await page.getByRole('button', { name: 'All actions…', exact: true }).click();
   const menu = page.locator('.pop');
   await menu.locator('button[data-branch-label=People]').click();
-  const inspectOther = menu.getByRole('button', { name: /^Inspect .*flour-dusted apron/i });
+  const inspectOther = menu.getByRole('button', { name: /^Inspect (?!or talk).*flour-dusted apron/i });
   const beforeMenu = await state();
   await inspectOther.click();
   await expect(menu.getByRole('button', { name: /^Introduce yourself/ })).toBeVisible();

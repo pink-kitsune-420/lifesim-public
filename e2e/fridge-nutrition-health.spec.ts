@@ -2,7 +2,7 @@ import { expect, test } from './fixtures';
 
 test('Fridge/Freezer 2D spot, Kitchen nutrient chips, and page-based Health menu work end-to-end', async ({ page }) => {
   await page.goto('/');
-  await page.locator('button.primary').first().click();
+  await page.getByRole('button', { name: 'Start at Bean & Bloom' }).click();
 
   // 1. Go to Your flat (Riverside)
   await page.getByRole('button', { name: 'Go', exact: true }).click();

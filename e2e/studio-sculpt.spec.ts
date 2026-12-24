@@ -69,7 +69,7 @@ test('Wizard and Look Studio share direct editing and isolate the comparison', a
   await page.goto('/');
   const button = (name: string) => page.getByRole('button', { name, exact: true });
   const property = page.getByLabel('Sculpt property');
-  await button('Character Wizard').click();
+  await page.getByTestId('title-customize-character').click();
   await button('2. Body & Anatomy').click();
   const expand = page.getByRole('button', { name: /Expand Preview/ });
   if (await expand.isVisible()) await expand.click();
@@ -83,7 +83,7 @@ test('Wizard and Look Studio share direct editing and isolate the comparison', a
     await expect(page.locator('.sculpt-bar output')).toHaveText(original);
   };
   await change();
-  await button('5. Review & Start').click();
+  await button('4. Review & Start').click();
   await expect(button('Sculpt')).toHaveCount(0);
   await button('Start life').click();
   const hub = await openView(page, 'me');

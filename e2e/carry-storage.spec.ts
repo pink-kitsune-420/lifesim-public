@@ -5,7 +5,7 @@ test('Carry & Storage shows garment pockets, bag capacity, and home stash transf
 }) => {
   await page.goto('/');
   // Start a default life in Linden City (begins at Bean & Bloom in Old Town)
-  await page.locator('button.primary').first().click();
+  await page.getByRole('button', { name: 'Start at Bean & Bloom' }).click();
 
   // 1. Open Go -> Old Town shows walking destinations with realistic energy drain (−N energy)
   await page.getByRole('button', { name: 'Go', exact: true }).click();

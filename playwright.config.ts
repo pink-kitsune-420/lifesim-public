@@ -9,6 +9,8 @@ export default defineConfig({
   retries: process.env.CI ? 1 : 0,
   reporter: [['list']],
   timeout: process.env.CI ? 120_000 : 60_000,
+  // The studios and the wizard load when first opened; without a graphics card that can pass the 5 s default.
+  expect: { timeout: 15_000 },
   use: { baseURL: process.env.LIFESIM_TEST_URL ?? 'http://127.0.0.1:4178', trace: 'retain-on-failure' },
   projects: [
     { name: 'desktop', use: { ...devices['Desktop Chrome'], viewport: { width: 1280, height: 800 } } },

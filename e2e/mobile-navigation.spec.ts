@@ -51,7 +51,7 @@ test('a resident can be selected above the landscape dock without advancing time
   await page.locator('.rows .opt:enabled').first().click();
   await expect(page.locator('.place-name')).toHaveText('Bean & Bloom');
   const time = await page.locator('.clock').innerText();
-  await page.getByRole('button', { name: /^Inspect .*barista with paint/i }).click();
+  await page.getByRole('button', { name: /^Inspect (?!or talk).*barista with paint/i }).click();
   await expect(page.locator('.pop h2')).toContainText(/barista/i);
   await expect(page.locator('.clock')).toHaveText(time);
 });

@@ -1,17 +1,15 @@
 import { readFile } from 'node:fs/promises';
-import { expect, test, openView } from './fixtures';
+import { expect, openCreatorTools, openView, test } from './fixtures';
 
 test('a recorded board round separates rendering, the opponent pause and saving', async ({ page, fake }) => {
   fake.down = true;
   await page.goto('/');
-  const recorder = page
-    .locator('details')
-    .filter({ has: page.locator('summary').filter({ hasText: /^Playtest recorder/ }) })
-    .first();
+  await openCreatorTools(page);
+  const recorder = page.locator('details[data-observer-private]').first();
   await recorder.locator('summary').first().click();
   await page.getByLabel('Record this playtest').check();
   await page.getByRole('button', { name: 'Start at Bean & Bloom' }).click();
-  await page.getByRole('button', { name: /^Inspect .*barista/i }).click();
+  await page.getByRole('button', { name: /^Inspect (?!or talk).*barista/i }).click();
   await page.locator('.pop').getByText('Shared activities', { exact: true }).click();
   await page.getByRole('button', { name: /^Play chess/ }).click();
   const board = page.locator('.dialog');

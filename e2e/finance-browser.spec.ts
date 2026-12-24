@@ -2,7 +2,7 @@ import { expect, openView, test } from './fixtures';
 
 test('Currency switcher, multi-account Banking Hub, Stock Exchange trading, and In-Game Browser work end-to-end', async ({ page }) => {
   await page.goto('/');
-  await page.locator('button.primary').first().click();
+  await page.getByRole('button', { name: 'Start at Bean & Bloom' }).click();
   await expect(page.locator('header.top')).toContainText('€640.00');
 
   // Switch currency to US Dollar ($) in Settings and verify immediate formatting across HUD.

@@ -12,7 +12,7 @@ for (const [variant, name] of [
     });
     await page.goto('/');
     await page.getByRole('button', { name: 'Start at Bean & Bloom' }).click();
-    await page.getByRole('button', { name: /^Inspect .*barista/i }).click();
+    await page.getByRole('button', { name: /^Inspect (?!or talk).*barista/i }).click();
     await page
       .getByRole('region', { name: 'Play a table game' })
       .getByRole('button', { name: new RegExp('^' + name) })
@@ -72,7 +72,7 @@ test('a four-seat table hands off private cards and lets a friend talk to a chos
   fake.down = true;
   await page.goto('/');
   await page.getByRole('button', { name: 'Start at Bean & Bloom' }).click();
-  await page.getByRole('button', { name: /^Inspect .*barista/i }).click();
+  await page.getByRole('button', { name: /^Inspect (?!or talk).*barista/i }).click();
   await page.getByRole('button', { name: /^Texas Hold’em/ }).click();
   const dialog = page.locator('.dialog');
   const name = await page.evaluate(() => (window as any).lifesim.session.game.displayName('player', 'jonas'));
@@ -115,7 +115,7 @@ test('a cash table shows each wager, lets a player answer a resident, and recall
   fake.down = true;
   await page.goto('/');
   await page.getByRole('button', { name: 'Start at Bean & Bloom' }).click();
-  await page.getByRole('button', { name: /^Inspect .*barista/i }).click();
+  await page.getByRole('button', { name: /^Inspect (?!or talk).*barista/i }).click();
   await page.getByRole('button', { name: /^Texas Hold’em/ }).click();
   const d = page.locator('.dialog');
   const state = () =>

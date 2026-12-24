@@ -36,8 +36,8 @@ test('Look Studio requires explicit consent before changing an owned jacket', as
   test.slow();
   await page.goto('/');
   const button = (name: string) => page.getByRole('button', { name, exact: true });
-  await button('Character Wizard').click();
-  await button('5. Review & Start').click();
+  await page.getByTestId('title-customize-character').click();
+  await button('4. Review & Start').click();
   await button('Start life').click();
   const hub = await openView(page, 'me');
   const edit = hub.getByRole('button', { name: 'Edit Body & Outfit' });

@@ -2,7 +2,7 @@ import { expect, test } from './fixtures';
 
 test('Iron & Lotus Dojo, Fitness Actions menu, Routines & Guided Set-by-Set work on desktop and mobile', async ({ page }) => {
   await page.goto('/');
-  await page.locator('button.primary').first().click();
+  await page.getByRole('button', { name: 'Start at Bean & Bloom' }).click();
 
   // Helper: open a Training launcher via desktop Actions rail OR mobile "All actions…" menu
   async function openTrainingFromActions(labelPattern: RegExp) {

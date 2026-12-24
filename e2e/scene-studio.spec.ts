@@ -88,7 +88,7 @@ test('draw, generate through isolated image services and reopen the complete sce
   await button('Camera & scene').click();
   await label('Duration in frames').fill('3');
   await label('Duration in frames').press('Tab');
-  await page.locator('summary').click();
+  await page.locator('summary', { hasText: 'Export' }).click();
   const zip = page.waitForEvent('download');
   await button('Scene sheets · ZIP').click();
   const bytes = await readFile(await (await zip).path());
@@ -256,7 +256,7 @@ test('each 2D drawing mode renders without WebGL and respects per-actor selectio
   await expect(button('Pixel art')).toHaveAttribute('aria-pressed', 'true');
   await expect(label('Pixel size')).toHaveValue('4');
   await expect(label('2D parts').locator('option:checked')).toHaveText('Mariner');
-  await page.locator('summary').click();
+  await page.locator('summary', { hasText: 'Export' }).click();
   const zip = page.waitForEvent('download');
   await button('Layer sheets · ZIP').click();
   const bytes = await readFile(await (await zip).path());

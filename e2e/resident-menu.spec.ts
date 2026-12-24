@@ -12,7 +12,7 @@ for (const route of ['scene', 'People'])
     }
     await page
       .locator(route === 'scene' ? '[aria-label="People here"]' : '.pop')
-      .getByRole('button', { name: /^Inspect .*barista/i })
+      .getByRole('button', { name: /^Inspect (?!or talk).*barista/i })
       .click();
     const menu = page.locator('.pop');
     // Expand any collapsed category disclosures so every resident action is rendered.
@@ -66,7 +66,7 @@ for (const game of ['Chess', 'Checkers']) {
     fake.down = true;
     await page.goto('/');
     await page.getByRole('button', { name: 'Start at Bean & Bloom' }).click();
-    await page.getByRole('button', { name: /^Inspect .*barista/i }).click();
+    await page.getByRole('button', { name: /^Inspect (?!or talk).*barista/i }).click();
     const games = page.getByRole('region', { name: 'Play a table game' });
     await games.getByRole('button', { name: new RegExp('^' + game) }).click();
     const board = page.locator('.dialog');

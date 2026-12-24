@@ -111,12 +111,12 @@ test('Wizard and Look Studio submit only the committed draft during playback', a
     await expect(slider).toHaveValue('100', { timeout: 12000 });
     await expect(contour).toHaveValue('80');
   }
-  await button('Character Wizard').click();
+  await page.getByTestId('title-customize-character').click();
   await button('2. Body & Anatomy').click();
   await page.locator('details.adv-inspector > summary').click();
   await contour.fill('48');
   await preview();
-  await button('5. Review & Start').click();
+  await button('4. Review & Start').click();
   await button('Start life').click();
   const hub = await openView(page, 'me');
   const edit = hub.getByRole('button', { name: 'Edit Body & Outfit' });

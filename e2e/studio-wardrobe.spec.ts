@@ -44,11 +44,11 @@ test('Wizard and Look Studio persist layer changes through creation, cancellatio
     await page.getByLabel('Clothing piece').selectOption('lifesim.look.shoeLayer');
     await expect(button('Tug')).toBeDisabled();
   }
-  await button('Character Wizard').click();
+  await page.getByTestId('title-customize-character').click();
   await button('2. Body & Anatomy').click();
   await selectShoes();
   await button('Take off').click();
-  await button('5. Review & Start').click();
+  await button('4. Review & Start').click();
   await button('Start life').click();
   const hub = await openView(page, 'me');
   const edit = hub.getByRole('button', { name: 'Edit Body & Outfit' });

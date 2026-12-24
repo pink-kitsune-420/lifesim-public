@@ -84,7 +84,7 @@ test('Guided choices undo together and the shared layout works in both creation 
   test.slow();
   await page.goto('/');
   const button = (name: string) => page.getByRole('button', { name, exact: true });
-  await button('Character Wizard').click();
+  await page.getByTestId('title-customize-character').click();
   await page.keyboard.press('Control+k');
   const search = page.getByLabel('Find a proportion');
   await expect(search).toBeFocused();
@@ -105,7 +105,7 @@ test('Guided choices undo together and the shared layout works in both creation 
   await button('3. Face, Hair & Outfit').click();
   await button('2. Body & Anatomy').click();
   await expect(button('Browse Body')).toHaveAttribute('aria-pressed', 'true');
-  await button('5. Review & Start').click();
+  await button('4. Review & Start').click();
   await button('Start life').click();
   const hub = await openView(page, 'me');
   await hub.getByRole('button', { name: 'Edit Body & Outfit' }).click();
