@@ -34,32 +34,8 @@
   } from '../lib/rig2d';
   import { rig3DAnimationHooksOf, subscribeRig3DModHooks } from '../lib/rig3d/mod-hooks';
   import type { FullAnimationInput, JointWorldMap, Rig3DCameraPreset, RigPlaybackOptions } from '../lib/rig3d/rig3d-types';
+  import type { RigPropKind } from '../lib/world/player-act';
   import type { OralAnimationInput } from '../lib/rig3d/oral-anatomy';
-
-  export type RigPropKind =
-    | 'none'
-    | 'barbell'
-    | 'pullup-bar'
-    | 'mat'
-    | 'heavy-bag'
-    | 'track'
-    | 'yoga-aura'
-    | 'skillet'
-    | 'oven'
-    | 'board'
-    | 'simmer'
-    | 'sink'
-    | 'cafe-bar'
-    | 'cafe-table'
-    | 'shower-booth'
-    | 'desk'
-    | 'desk-study'
-    | 'couch-lounge'
-    | 'laundry-station'
-    | 'broom'
-    | 'selfcare-aura'
-    | 'creative-stage'
-    | 'creative-easel';
 
   let {
     pose,

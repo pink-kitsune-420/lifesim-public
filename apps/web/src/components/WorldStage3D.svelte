@@ -50,7 +50,11 @@
   import { PinchTracker } from '../lib/world/pinch';
   import { stationBlocked, type Interactable } from '../lib/world/interactables';
   import { companyHere, sharedRoomId, shareWhereabouts } from '../lib/world/company';
+  import { actPanelInsets } from '../lib/world/act-panel';
+  import { ActProps3D } from '../lib/world/act-props-3d';
   import { LooseThings3D } from '../lib/world/loose-things-3d';
+  import type { Perch } from '../lib/world/perches';
+  import { actPlaceFor, playerAct } from '../lib/world/player-act';
   import { StreetScene } from '../lib/world/street-scene';
   import { StreetState } from '../lib/world/street.svelte';
   import WorldStreetHud from './world/WorldStreetHud.svelte';
@@ -237,6 +241,12 @@
   let ceilingLamp: THREE.PointLight | null = null;
   let streetScene: StreetScene | null = null;
   const looseThings = new LooseThings3D();
+  const actProps3D = new ActProps3D();
+  let wasActing = false;
+  /** 0 to 1: how far the view has moved in on something hands-on. */
+  let closeUp = 0;
+  /** The view as it was before something hands-on took the camera closer. */
+  let viewBefore: { yawRad: number; pitchRad: number; distanceM: number } | null = null;
   const MOONLIGHT = new THREE.Color('#7f97e6');
   let builtLook = '';
   let worldMats: WorldMaterials | null = null;
@@ -608,6 +618,32 @@
     }
   }
 
+  /** Move in on the player while they do something hands-on, to where it can be seen, and back afterwards. */
+  function frameAct(perch: Perch | null, dt: number) {
+    const cur = camCtrl.getOptions();
+    if (perch && !viewBefore) viewBefore = { yawRad: cur.yawRad, pitchRad: cur.pitchRad, distanceM: cur.distanceM };
+    if (!viewBefore) return;
+    let want = viewBefore;
+    if (perch) {
+      const near = cameraMode === 'isometric-25d' ? 0.68 : cameraMode === 'third-person' ? 0.9 : 0.72;
+      want = { ...viewBefore, distanceM: viewBefore.distanceM * near };
+      // From the open side of whatever they're at; the fixed views keep their own angle.
+      const into = perch.on ? (perch.on.turns * Math.PI) / 2 : null;
+      if (cameraMode === 'third-person')
+        want = { ...want, pitchRad: 0.3, yawRad: into === null ? 0.35 : into + Math.PI - 0.45 * Math.sign(perch.on!.reach.x || 1) };
+      else if (cameraMode === 'first-person' && into !== null) want = { ...want, pitchRad: -0.55, yawRad: into + Math.PI };
+    }
+    const k = 1 - Math.exp(-dt * 5);
+    const turn = Math.atan2(Math.sin(want.yawRad - cur.yawRad), Math.cos(want.yawRad - cur.yawRad));
+    const left = Math.abs(turn) + Math.abs(want.pitchRad - cur.pitchRad) + Math.abs(want.distanceM - cur.distanceM);
+    camCtrl.setOptions({
+      yawRad: cur.yawRad + turn * k,
+      pitchRad: cur.pitchRad + (want.pitchRad - cur.pitchRad) * k,
+      distanceM: cur.distanceM + (want.distanceM - cur.distanceM) * k,
+    });
+    if (!perch && left < 0.02) viewBefore = null;
+  }
+
   function interactWithStation(station: ActivityStation) {
     dispatchWorldStation(worldCtrl, station, {
       onPosture: (p) => {
@@ -942,7 +978,7 @@
     let daylightNow = 1;
     const loop = (nowMs: number) => {
       rafId = requestAnimationFrame(loop);
-      if (document.hidden || modalOpen) {
+      if (document.hidden || (modalOpen && !ui.stageInWorld)) {
         lastMs = nowMs;
         return;
       }
@@ -1004,6 +1040,7 @@
       }
       const zone = worldCtrl.getZone();
       const outdoors = zone.kind === 'exterior';
+      worldCtrl.setAct(playerAct.now ? actPlaceFor(playerAct.now.prop) : null);
       if (scene.fog instanceof THREE.Fog) {
         scene.fog.far = outdoors ? 105 : 400;
         scene.fog.near = outdoors ? 45 : 399;
@@ -1048,6 +1085,9 @@
 
       const player = worldCtrl.getPlayer();
       activePosture = player.posture;
+      const perch = worldCtrl.getActPerch();
+      const act = perch ? playerAct.now : null;
+      if (!dragging) frameAct(act ? perch : null, rawDt);
 
       if (pendingStationId) {
         const st = stations.find((s) => s.id === pendingStationId);
@@ -1111,9 +1151,13 @@
         playerRig.root.visible = !ride || ride.spec.seatY !== null;
         playerRig.root.position.set(player.x, player.y, player.z);
         playerRig.root.rotation.y = player.yawRad;
+        if (act) playerRig.applyPose(act.pose);
+        else if (wasActing) playerRig.applyPose(BUILTIN_POSES['studio-stand'] ?? Object.values(BUILTIN_POSES)[0]!);
+        wasActing = !!act;
         playerRig.setAnimationState?.({
-          bodyLoop:
-            directorBodyLoop !== 'auto'
+          bodyLoop: act
+            ? 'pose-static'
+            : directorBodyLoop !== 'auto'
               ? (directorBodyLoop as BodyAnimationId)
               : ride?.spec.prop === 'bike'
                 ? 'seated'
@@ -1136,6 +1180,9 @@
         playerRig.update?.(animDt, animElapsed);
         playerRig.root.updateMatrixWorld(true);
       }
+
+      if (worldMats) actProps3D.update(act, perch, player, playerRig?.getJointWorldPositions() ?? null, worldMats, animElapsed);
+      if (actProps3D.group.parent !== scene) scene.add(actProps3D.group);
 
       const secondary = [...worldCtrl.getNpcsInRoom(), ...companyHere(worldCtrl)];
       syncSecondaryActors(secondary, animDt, animElapsed);
@@ -1161,12 +1208,21 @@
         playerPos: { x: player.x, y: player.y, z: player.z },
         playerYawRad: player.yawRad,
         locomotion: player.locomotion,
-        roomBounds: zone.bounds,
+        roomBounds: act && cameraMode !== 'third-person' ? null : zone.bounds,
         allowFrontCutaway: !outdoors,
         outdoors,
         speedMps: ride?.state.speed ?? 0,
         solidAt: outdoors ? (x, y, z) => worldCtrl!.getOpenWorld().solidAt(x, y, z) : undefined,
       });
+      closeUp += ((act ? 1 : 0) - closeUp) * (1 - Math.exp(-rawDt * 5));
+      if (Math.abs(closeUp - (act ? 1 : 0)) < 0.004) closeUp = act ? 1 : 0;
+      for (const cam of [perspCam, orthoCam]) {
+        if (closeUp > 0) {
+          // Centre on the part of the view the controls leave free.
+          const covered = actPanelInsets(cw, ch, ui.narrow);
+          cam.setViewOffset(cw, ch, (closeUp * covered.right) / 2, (closeUp * covered.bottom) / 2, cw, ch);
+        } else if (cam.view?.enabled) cam.clearViewOffset();
+      }
       const viewYaw = camCtrl.getOptions().yawRad;
       builtRoom?.updateCutaway(
         camRes.activeCamera.position,
@@ -1240,6 +1296,7 @@
     cancelAnimationFrame(rafId);
     street.record();
     looseThings.clear();
+    actProps3D.clear();
     freeWorldHydratedPolish(worldHydratedPolish);
     worldHydratedPolish = [];
     clearOverlay2DSurface(overlayCanvasEl);
@@ -1406,7 +1463,7 @@
       {/if}
     {/if}
 
-    <div class="hud-top-bar">
+    <div class="hud-top-bar" hidden={ui.stageInWorld}>
       <div class="hud-top-left">
         <h1 class="stage-place-heading">
           <button type="button" class="stage-place-btn" onclick={(e) => ui.open('place', e.currentTarget)}>
@@ -1603,7 +1660,7 @@
       </div>
     {/if}
 
-    <WorldStreetHud {street} notice={statusNotice} onUse={use} />
+    {#if !ui.stageInWorld}<WorldStreetHud {street} notice={statusNotice} onUse={use} />{/if}
 
     <ModHudOverlay surface="world" actorId={session.game?.player.id} age={session.game?.player.age ?? ADULT_AGE} />
 
@@ -1633,6 +1690,9 @@
 </section>
 
 <style>
+  [hidden] {
+    display: none !important;
+  }
   .world-stage {
     display: flex;
     flex-direction: column;

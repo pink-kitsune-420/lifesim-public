@@ -272,7 +272,14 @@
       : undefined}
   />
 {:else if stage}
-  <div class="theater-stage" role="dialog" aria-modal="true" aria-label="Interactive activity stage">
+  <div
+    class="theater-stage"
+    class:in-world={ui.stageInWorld}
+    class:docked={ui.stageInWorld && !ui.narrow}
+    role="dialog"
+    aria-modal={ui.stageInWorld ? undefined : 'true'}
+    aria-label="Interactive activity stage"
+  >
     {#if hud?.backdropUrl}
       <div class="theater-bg" style:background-image={`url("${hud.backdropUrl}")`} aria-hidden="true"></div>
     {/if}
@@ -505,6 +512,56 @@
     background: var(--stage-bg);
     color: var(--paper);
     overflow: hidden;
+  }
+  /* Playing in the world: a panel along the bottom, with the world and the player's own body above it. */
+  .theater-stage.in-world {
+    inset: auto auto calc(0.75rem + env(safe-area-inset-bottom, 0px)) 50%;
+    transform: translateX(-50%);
+    width: min(36rem, calc(100vw - 1rem));
+    max-height: 48dvh;
+    border: 1px solid var(--line);
+    border-radius: var(--r-lg);
+    background: color-mix(in srgb, var(--stage-bg) 93%, transparent);
+    box-shadow: var(--shadow-modal);
+  }
+  .theater-stage.in-world.docked {
+    inset: auto 0.75rem 0.75rem auto;
+    transform: none;
+    width: min(22rem, 44vw);
+    max-height: min(34rem, calc(100dvh - 8rem));
+  }
+  .in-world .theater-bg,
+  .in-world .theater-vignette,
+  .in-world .stage-eyebrow,
+  .in-world .hud-vitals {
+    display: none;
+  }
+  .in-world .theater-hud {
+    padding: 0.4rem 0.7rem;
+    background: none;
+    backdrop-filter: none;
+  }
+  .in-world .theater-hud h2 {
+    font-size: 0.95rem;
+  }
+  .in-world .theater-body {
+    padding: 0.55rem 0.7rem 0.7rem;
+  }
+  .in-world .theater-inner {
+    padding: 0;
+    border: 0;
+    background: none;
+    box-shadow: none;
+    backdrop-filter: none;
+  }
+  .in-world .stage-sub-controls {
+    font-size: var(--t-xs);
+    gap: 0.35rem;
+  }
+  .in-world .stage-notice {
+    margin: 0;
+    padding: 0.25rem 0.7rem;
+    font-size: var(--t-xs);
   }
   .theater-bg {
     position: absolute;

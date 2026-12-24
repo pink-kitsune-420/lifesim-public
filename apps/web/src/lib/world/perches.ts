@@ -1,6 +1,7 @@
 import type { RoomSpotDef } from '@lifesim/engine';
 import type { PropKind } from './prop-parts';
 import type { PlacedProp } from './scene-plan';
+import type { ActPlace } from './player-act';
 import type { WorldPosture } from './world-controller';
 
 /** Exactly where someone using a spot stands or sits, and which way they face. */
@@ -9,9 +10,11 @@ export interface Perch {
   z: number;
   yaw: number;
   posture: WorldPosture;
+  /** The furniture they're using: how high its top is, and where to put things on it, square to it from where they stand. */
+  on?: { surface: number; reach: { x: number; z: number }; frontZ: number; turns: number };
 }
 
-type Side = 'on' | 'front' | 'behind';
+export type Side = 'on' | 'front' | 'behind';
 
 /** Which furniture goes with what a spot is for. Earlier entries win. */
 const STANDING: readonly [tags: string[], kinds: PropKind[], side: Side][] = [
@@ -29,16 +32,91 @@ const STANDING: readonly [tags: string[], kinds: PropKind[], side: Side][] = [
 const SEATS: readonly PropKind[] = ['chair', 'stool', 'armchair', 'sofa', 'bench'];
 const BEDS: readonly PropKind[] = ['bed', 'sofa'];
 
+/** Heights of worktops that have something standing over them. */
+const WORKTOP: Partial<Record<PropKind, number>> = { stove: 0.94, sink: 0.91, 'kitchen-unit': 0.91, 'cafe-counter': 1, 'bar-counter': 1.05 };
+
 /** How far from the furniture people stand. */
 const GAP = 0.34;
 
 function beside(p: PlacedProp, side: Side): { x: number; z: number; yaw: number } {
   const facing = (p.turns * Math.PI) / 2;
-  if (side === 'on') return { x: p.x, z: p.z, yaw: facing };
+  // The screen of a treadmill is at its far end.
+  if (side === 'on') return { x: p.x, z: p.z, yaw: p.kind === 'treadmill' ? facing + Math.PI : facing };
   const deep = (p.turns % 2 ? p.w : p.d) / 2 + GAP;
   const out = side === 'front' ? 1 : -1;
   // In front you face the furniture; behind a counter you face the customers.
   return { x: p.x + Math.sin(facing) * deep * out, z: p.z + Math.cos(facing) * deep * out, yaw: side === 'front' ? facing + Math.PI : facing };
+}
+
+type Point = { x: number; z: number };
+
+/** The free place at any of this furniture that is closest to `at`. */
+function nearest(kinds: readonly PropKind[], side: Side, at: Point, props: readonly PlacedProp[], taken: readonly Point[]) {
+  return props
+    .filter((p) => kinds.includes(p.kind) && !p.wall)
+    .flatMap((prop) => {
+      const base = beside(prop, side);
+      // Room for more than one along a counter, a sofa or a bed.
+      const along = prop.turns % 2 ? prop.d : prop.w;
+      const n = side === 'on' && prop.kind !== 'sofa' && prop.kind !== 'bench' && prop.kind !== 'bed' ? 1 : Math.max(1, Math.floor(along / 0.75));
+      return Array.from({ length: n }, (_, i) => {
+        const k = ((i + 0.5) / n - 0.5) * along;
+        const across = (prop.turns * Math.PI) / 2 + Math.PI / 2;
+        return { x: base.x + Math.sin(across) * k, z: base.z + Math.cos(across) * k, yaw: base.yaw, prop };
+      });
+    })
+    .filter((p) => !taken.some((q) => Math.hypot(p.x - q.x, p.z - q.z) < 0.45))
+    .sort((a, b) => Math.hypot(a.x - at.x, a.z - at.z) - Math.hypot(b.x - at.x, b.z - at.z))[0];
+}
+
+/** Where the player does something hands-on: at its furniture, or in the clearest bit of floor. */
+export function actPerch(
+  place: ActPlace,
+  at: Point,
+  props: readonly PlacedProp[],
+  taken: readonly Point[],
+  clamp: (x: number, z: number) => Point,
+  outdoors = false,
+): Perch {
+  const { posture, side } = place;
+  for (const kind of place.kinds) {
+    const spot = nearest([kind], side, at, props, taken);
+    if (!spot) continue;
+    const { prop, yaw } = spot;
+    const pos = side === 'on' ? spot : clamp(spot.x, spot.z);
+    const turns = ((Math.round(yaw / (Math.PI / 2)) % 4) + 4) % 4;
+    const on = {
+      surface: WORKTOP[prop.kind] ?? prop.y + prop.h,
+      reach: { x: 0, z: 0 },
+      frontZ: prop.z + (prop.turns % 2 ? prop.w : prop.d) / 2,
+      turns,
+    };
+    if (side === 'on') return { x: pos.x, z: pos.z, yaw, posture, on };
+    // Stand a little side-on, toward the viewer, so the work in front of them can be seen.
+    const lean = [0.8, -0.8].sort((a, b) => Math.cos(yaw + b) + Math.sin(yaw + b) * 0.1 - Math.cos(yaw + a) - Math.sin(yaw + a) * 0.1)[0]!;
+    on.reach = { x: Math.sign(lean) * 0.3, z: GAP + Math.min(0.26, prop.d / 2) };
+    return { x: pos.x, z: pos.z, yaw: yaw + lean, posture, on };
+  }
+  const yaw = place.sideways ? Math.PI / 2 : 0;
+  if (outdoors) return { x: at.x, z: at.z, yaw, posture: 'stand' };
+  // The point with the most room around it, not too far away.
+  let best = { ...clamp(at.x, at.z), room: -Infinity };
+  for (let dx = -3; dx <= 3; dx += 0.5)
+    for (let dz = -3; dz <= 3; dz += 0.5) {
+      const p = clamp(at.x + dx, at.z + dz);
+      const gap = Math.min(
+        1.3,
+        ...props
+          .filter((q) => !q.wall && q.h > 0.1 && q.y < 1.8)
+          .map((q) => Math.hypot(Math.max(0, Math.abs(p.x - q.x) - q.w / 2), Math.max(0, Math.abs(p.z - q.z) - q.d / 2))),
+        ...taken.map((q) => Math.hypot(p.x - q.x, p.z - q.z) - 0.2),
+        // Walls count too: they push the point back in.
+        ...([[1, 0], [-1, 0], [0, 1], [0, -1]] as const).map(([wx, wz]) => { const c = clamp(p.x + wx * 1.1, p.z + wz * 1.1); return Math.hypot(c.x - p.x, c.z - p.z) + 0.2; }), // prettier-ignore
+      );
+      const room = gap - Math.hypot(dx, dz) * 0.12;
+      if (room > best.room) best = { ...p, room };
+    }
+  return { x: best.x, z: best.z, yaw, posture: 'stand' };
 }
 
 /**
@@ -54,39 +132,21 @@ export function perchFor(
 ): Perch {
   const posture: WorldPosture = spot?.posture === 'sit' ? 'sit' : spot?.posture === 'lie' ? 'lie' : 'stand';
   const free = (p: { x: number; z: number }) => !taken.some((q) => Math.hypot(p.x - q.x, p.z - q.z) < 0.45);
-  const nearest = (kinds: readonly PropKind[], side: Side) => {
-    const options = props
-      .filter((p) => kinds.includes(p.kind) && !p.wall)
-      .flatMap((p) => {
-        const base = beside(p, side);
-        // Room for more than one along a counter, a sofa or a bed.
-        const along = p.turns % 2 ? p.d : p.w;
-        const n = side === 'on' && p.kind !== 'sofa' && p.kind !== 'bench' && p.kind !== 'bed' ? 1 : Math.max(1, Math.floor(along / 0.75));
-        return Array.from({ length: n }, (_, i) => {
-          const k = ((i + 0.5) / n - 0.5) * along;
-          const across = (p.turns * Math.PI) / 2 + Math.PI / 2;
-          return { x: base.x + Math.sin(across) * k, z: base.z + Math.cos(across) * k, yaw: base.yaw };
-        });
-      })
-      .filter(free)
-      .sort((a, b) => Math.hypot(a.x - at.x, a.z - at.z) - Math.hypot(b.x - at.x, b.z - at.z));
-    return options[0];
-  };
   if (posture === 'sit') {
-    const seat = nearest(SEATS, 'on');
-    if (seat) return { ...seat, posture };
+    const seat = nearest(SEATS, 'on', at, props, taken);
+    if (seat) return { x: seat.x, z: seat.z, yaw: seat.yaw, posture };
     return { ...clamp(at.x, at.z), yaw: 0, posture: spot?.tags?.includes('workout') ? 'sit' : 'stand' };
   }
   if (posture === 'lie') {
-    const bed = nearest(BEDS, 'on');
-    if (bed) return { ...bed, posture };
+    const bed = nearest(BEDS, 'on', at, props, taken);
+    if (bed) return { x: bed.x, z: bed.z, yaw: bed.yaw, posture };
   }
   for (const [tags, kinds, side] of STANDING) {
     if (!tags.some((t) => spot?.tags?.includes(t))) continue;
-    const place = nearest(kinds, side);
+    const place = nearest(kinds, side, at, props, taken);
     if (!place) continue;
     const safe = side === 'on' ? place : clamp(place.x, place.z);
-    return { ...safe, yaw: place.yaw, posture: 'stand' };
+    return { x: safe.x, z: safe.z, yaw: place.yaw, posture: 'stand' };
   }
   for (let i = 0; i < 6; i++) {
     const p = clamp(at.x + 0.42 + (i % 2 ? -1 : 1) * Math.ceil(i / 2) * 0.7, at.z);

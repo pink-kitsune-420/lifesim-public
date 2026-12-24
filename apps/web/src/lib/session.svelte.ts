@@ -938,7 +938,7 @@ class Session extends SessionSaves {
 export const session = new Session();
 // For the end-to-end test and for poking at a game from the browser console.
 // `tree()`: every leaf of the Act tree with the branch labels above it, so specs can walk to it (T-1404).
-(globalThis as unknown as { lifesim?: unknown }).lifesim = {
+Object.assign(((globalThis as { lifesim?: object }).lifesim ??= {}), {
   session,
   Game,
   tree: () => {
@@ -951,4 +951,4 @@ export const session = new Session();
       trail: f.trail,
     }));
   },
-};
+});

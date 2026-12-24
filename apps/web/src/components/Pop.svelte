@@ -98,6 +98,7 @@
 <div
   class:above={ui.pop?.kind === 'layout' || ui.pop?.kind === 'keys'}
   class="shade"
+  class:aside={ui.stageInWorld}
   class:sheet={ui.narrow}
   onclick={() => ui.dismiss()}
   aria-hidden="true"
@@ -105,6 +106,7 @@
 <div
   class:above={ui.pop?.kind === 'layout' || ui.pop?.kind === 'keys'}
   class="pop"
+  class:aside={ui.stageInWorld}
   class:sheet={ui.narrow}
   class:wide
   class:free={!ui.narrow && !place}
@@ -130,6 +132,10 @@
 </div>
 
 <style>
+  /* What was opened to start an activity waits out of sight while it's played in the world. */
+  .aside {
+    display: none !important;
+  }
   .shade.above {
     z-index: calc(var(--z-pop-above) - 1);
   }

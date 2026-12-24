@@ -25,7 +25,8 @@
     type CutsceneVisualMode,
   } from '../lib/cutscene-pregen';
   import { session } from '../lib/session.svelte';
-  import PoseRigCanvas, { type RigPropKind } from './PoseRigCanvas.svelte';
+  import type { RigPropKind } from '../lib/world/player-act';
+  import PoseRigCanvas from './PoseRigCanvas.svelte';
 
   let { initialPlan, onClose, onSwitchInstant }: { initialPlan: CutscenePlan; onClose: () => void; onSwitchInstant?: () => void } = $props();
 

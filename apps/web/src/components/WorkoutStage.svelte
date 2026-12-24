@@ -13,7 +13,8 @@
   } from '@lifesim/bundled';
   import { foley } from '../lib/foley';
   import { session } from '../lib/session.svelte';
-  import PoseRigCanvas from './PoseRigCanvas.svelte';
+  import { ui } from '../lib/ui.svelte';
+  import ActivityFigure from './ActivityFigure.svelte';
 
   export interface SessionStepPill {
     label: string;
@@ -527,6 +528,17 @@
     return interpolatePose(BUILTIN_POSES['flow-exhale'], BUILTIN_POSES['flow-inhale'], b);
   });
 
+  /** In the world the body shows the movement; this shows how close it is to the good part. */
+  const meter = $derived(
+    mechanic === 'lift'
+      ? { value: liftHeight, from: 72, to: 95 }
+      : mechanic === 'bodyweight'
+        ? { value: bwDepth, from: 70, to: 95 }
+        : mechanic === 'cadence'
+          ? { value: cadenceSpeed, from: 62, to: 100 }
+          : null,
+  );
+
   const poseAssetId = $derived.by(() => {
     if (mechanic === 'lift') return 'pose.lift-lockout';
     if (mechanic === 'bodyweight') return isPullingBodyweight ? 'pose.pullup-top' : isLowerBodyweight ? 'pose.squat-deep' : 'pose.pushup-drive';
@@ -576,6 +588,8 @@
 
 <div
   class="ws-stage"
+  class:in-world={ui.stageInWorld}
+  class:metered={!!meter}
   class:flash-great={flash === 'great'}
   class:flash-good={flash === 'good'}
   style={`--ws-accent: ${meta.accent};`}
@@ -619,7 +633,7 @@
 
   <!-- 2D Rigged Character + Interactive Mechanic HUD Overlay -->
   <div class="ws-canvas-wrap">
-    <PoseRigCanvas
+    <ActivityFigure
       pose={livePose}
       {poseAssetId}
       palette={rigPalette}
@@ -633,6 +647,13 @@
       {recoilY}
       theater
     />
+
+    {#if ui.stageInWorld && meter}
+      <div class="ws-meter" aria-hidden="true">
+        <span class="ws-meter-zone" style:left="{meter.from}%" style:right="{100 - meter.to}%"></span>
+        <span class="ws-meter-fill" class:hot={rigPropActive} style:width="{Math.max(2, meter.value)}%"></span>
+      </div>
+    {/if}
 
     <!-- Mechanic-specific interactive HUD overlay aligned over the 380×200 rig canvas -->
     <svg
@@ -853,6 +874,51 @@
   .ws-stage.flash-good {
     border-color: var(--sodium);
     box-shadow: 0 0 0 2px color-mix(in srgb, var(--sodium) 24%, transparent);
+  }
+  /* In the world: the character does the moving, so only the controls remain. */
+  .in-world {
+    border: 0;
+    padding: 0;
+    background: none;
+  }
+  .in-world .ws-rail,
+  .in-world .ws-top,
+  .in-world.metered .ws-hud-svg {
+    display: none;
+  }
+  .in-world .ws-canvas-wrap {
+    height: 9.5rem;
+    border: 0;
+    background: none;
+    overflow: visible;
+  }
+  .in-world.metered .ws-canvas-wrap {
+    height: 1.1rem;
+  }
+  .ws-meter {
+    position: relative;
+    height: 100%;
+    border-radius: 999px;
+    background: rgba(8, 12, 21, 0.75);
+    border: 1px solid rgba(255, 255, 255, 0.2);
+    overflow: hidden;
+  }
+  .ws-meter-zone,
+  .ws-meter-fill {
+    position: absolute;
+    top: 0;
+    bottom: 0;
+  }
+  .ws-meter-zone {
+    background: color-mix(in srgb, var(--good) 45%, transparent);
+  }
+  .ws-meter-fill {
+    left: 0;
+    background: var(--ws-accent);
+    opacity: 0.85;
+  }
+  .ws-meter-fill.hot {
+    background: var(--good);
   }
   .ws-rail {
     list-style: none;

@@ -296,6 +296,8 @@ export function projectWorldStageSnapshot(params: {
   adultAllowed: boolean;
   selectedNpcId?: string | null;
   cadenceOverride?: CadenceOverride;
+  /** How the player is holding themselves in something hands-on. */
+  playerPose?: SkeletonPose | null;
   /** Drives what people are doing with their hands. */
   elapsedSeconds?: number;
 }): WorldStageSnapshot {
@@ -310,6 +312,7 @@ export function projectWorldStageSnapshot(params: {
     adultAllowed,
     selectedNpcId = null,
     cadenceOverride = 'auto',
+    playerPose = null,
     elapsedSeconds = 0,
   } = params;
 
@@ -333,7 +336,7 @@ export function projectWorldStageSnapshot(params: {
     const known = isPlayer || a.kind === 'companion' || a.kind === 'peer' || !!game.rel(game.player.id, a.id).flags.knowsName;
     const palette = resolveActorPaletteForWorld(game, a, isPlayer ? wearMode : undefined, adultAllowed);
     const vit = actorVitalityFromGame(game, realChar?.id);
-    const act = actingOf(a, elapsedSeconds);
+    const act: Acting | null = isPlayer && playerPose ? { bodyLoop: 'pose-static', pose: playerPose } : actingOf(a, elapsedSeconds);
     const spotMatch = a.spotId ? zone.spots.find((s) => s.spot.id === a.spotId)?.spot : undefined;
     return {
       id: a.id,

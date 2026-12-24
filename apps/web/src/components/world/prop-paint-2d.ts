@@ -414,6 +414,60 @@ export function paintRoomShell(
   }
 }
 
+/** Keeps the painted floor and walls of a room, which only change with the zoom and the light, instead of repainting them every frame. */
+export class RoomShellCache {
+  private canvas: HTMLCanvasElement | null = null;
+  private plan: ScenePlan | null = null;
+  private key = '';
+  /** The scale it was painted at, and the one asked for last. */
+  private painted = 0;
+  private asked = 0;
+
+  paint(
+    ctx: CanvasRenderingContext2D,
+    plan: ScenePlan,
+    b: WorldAABB,
+    proj: Projection2D,
+    look: PaintLook,
+    sky: { top: string; horizon: string },
+    dpr: number,
+  ): void {
+    const flare = 0.34 * (b.maxZ - b.minZ) * Math.min(1, proj.ky);
+    const pad = 0.02;
+    const x = px(proj, b.minX - flare - pad);
+    const y = py(proj, WALL_HEIGHT + 0.2, b.minZ);
+    const w = px(proj, b.maxX + flare + pad) - x;
+    const h = py(proj, 0, b.maxZ + pad) - y;
+    const key = [proj.ky, proj.kz, dpr, look.ink, look.daylight.toFixed(2), sky.top, sky.horizon].join();
+    const settled = proj.s === this.asked;
+    this.asked = proj.s;
+    if (plan !== this.plan || key !== this.key || (settled && proj.s !== this.painted)) {
+      const W = Math.ceil(w * dpr);
+      const H = Math.ceil(h * dpr);
+      this.canvas ??= document.createElement('canvas');
+      const own = W * H > 9e6 ? null : this.canvas.getContext('2d');
+      if (!own) {
+        this.key = '';
+        paintRoomShell(ctx, plan, b, proj, look, sky);
+        return;
+      }
+      this.canvas.width = W;
+      this.canvas.height = H;
+      own.setTransform(W / w, 0, 0, H / h, 0, 0);
+      paintRoomShell(own, plan, b, { ...proj, ox: proj.ox - x, oy: proj.oy - y }, look, sky);
+      Object.assign(this, { plan, key, painted: proj.s });
+    }
+    // While the zoom is moving the last painting is stretched to fit.
+    ctx.drawImage(this.canvas!, x, y, w, h);
+  }
+
+  free(): void {
+    if (this.canvas) this.canvas.width = this.canvas.height = 0;
+    this.canvas = null;
+    this.key = '';
+  }
+}
+
 /** Fade the scene toward night, leaving lamplight pools. */
 export function paintNight(
   ctx: CanvasRenderingContext2D,

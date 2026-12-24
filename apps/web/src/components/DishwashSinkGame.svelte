@@ -3,7 +3,8 @@
   import { BUILTIN_POSES, MAX_SINK_DISHES, characterRigPaletteOf, interpolatePose, resolveStationAsset } from '@lifesim/bundled';
   import { foley } from '../lib/foley';
   import { session } from '../lib/session.svelte';
-  import PoseRigCanvas from './PoseRigCanvas.svelte';
+  import { ui } from '../lib/ui.svelte';
+  import ActivityFigure from './ActivityFigure.svelte';
 
   let {
     dirtyCount,
@@ -184,7 +185,7 @@
 
 <svelte:window onkeydown={onKey} />
 
-<div class="sink-card" role="region" aria-label="Interactive Kitchen Sink">
+<div class="sink-card" class:in-world={ui.stageInWorld} role="region" aria-label="Interactive Kitchen Sink">
   <div class="sink-top">
     <div>
       <span class="sink-kicker">Mindful Wash · 5m · −12 Stress · +4 Hygiene · Sparkling Kitchen (+10% next meal)</span>
@@ -213,7 +214,7 @@
   </div>
 
   <div class="sink-rig-banner">
-    <PoseRigCanvas
+    <ActivityFigure
       pose={sinkPose}
       poseAssetId="pose.sink-scrub"
       palette={sinkPalette}
@@ -230,7 +231,7 @@
   <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
   <svg
     bind:this={svgEl}
-    viewBox="0 0 520 204"
+    viewBox={ui.stageInWorld ? '28 68 322 122' : '0 0 520 204'}
     class="sink-svg"
     role="img"
     aria-label={`Kitchen sink with ${remaining} dirty dishes remaining`}
@@ -356,6 +357,20 @@
 </div>
 
 <style>
+  /* In the world: the character does the washing, so only the plate and the controls remain. */
+  .in-world.sink-card {
+    padding: 0;
+    border: 0;
+    background: none;
+  }
+  .in-world .sink-kicker,
+  .in-world .icon-btn,
+  .in-world .sink-rig-banner {
+    display: none;
+  }
+  .in-world .sink-svg {
+    max-height: 9rem;
+  }
   .sink-card {
     border: 1px solid color-mix(in srgb, var(--sodium) 45%, var(--line));
     background: var(--raised);

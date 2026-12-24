@@ -9,6 +9,9 @@
     resolveEffectiveCadencePolicy,
     type CadenceOverride,
   } from '../../lib/presentation/motion-cadence';
+  import { actPanelInsets } from '../../lib/world/act-panel';
+  import { actProps } from '../../lib/world/act-props';
+  import { actPlaceFor, playerAct } from '../../lib/world/player-act';
   import { jointsFromPose } from '../../lib/world/pose-joints';
   import { evaluateRig2DFrame } from '../../lib/rig2d/rig2d-skeleton';
   import { paintRigActor } from '../../lib/rig2d/rig2d-puppet';
@@ -36,7 +39,7 @@
     paintOutdoorObject,
     paintParts,
     paintProp,
-    paintRoomShell,
+    RoomShellCache,
     paintStreetGround,
     propScreenBox,
     px as projX,
@@ -390,6 +393,8 @@
     ctx.restore();
   }
 
+  const shell = new RoomShellCache();
+
   onMount(() => {
     if (!canvasEl || !session.game) return;
     boundGame = session.game;
@@ -401,10 +406,12 @@
     let lastDrawMs = 0;
     let lastCostMs = 0;
     let cameraMoving = false;
+    /** 0 to 1: how far the view has moved in on something hands-on. */
+    let closeUp = 0;
 
     const loop = (nowMs: number) => {
       rafId = requestAnimationFrame(loop);
-      if (document.hidden || modalOpen || !canvasEl || !session.game) {
+      if (document.hidden || (modalOpen && !ui.stageInWorld) || !canvasEl || !session.game) {
         lastMs = nowMs;
         return;
       }
@@ -431,6 +438,7 @@
       }
 
       stations = zone.stations;
+      worldCtrl.setAct(playerAct.now ? actPlaceFor(playerAct.now.prop) : null);
 
       const walk = computeWalkMoveVector(keysHeld, joystickVec, 0);
       const stepRes = worldCtrl.step(rawDt, { moveX: walk.moveX, moveZ: walk.moveZ, sprint: walk.sprint });
@@ -458,6 +466,12 @@
           usePortal(p);
         }
       }
+
+      const perch = worldCtrl.getActPerch();
+      const act = perch ? playerAct.now : null;
+      closeUp += ((act ? 1 : 0) - closeUp) * (1 - Math.exp(-rawDt * 5));
+      if (Math.abs(closeUp - (act ? 1 : 0)) > 0.004) dirty = true;
+      else closeUp = act ? 1 : 0;
 
       const cw = Math.max(240, canvasEl.clientWidth);
       const ch = Math.max(220, canvasEl.clientHeight);
@@ -517,6 +531,7 @@
         adultAllowed,
         selectedNpcId,
         cadenceOverride,
+        playerPose: act?.pose,
         elapsedSeconds: animElapsed,
       });
 
@@ -531,6 +546,11 @@
       let s = outside ? frameScale(cw, ch, cfg.streetM, cfg.streetWideM, zoom, riding?.speed) : frameScale(cw, ch, cfg.roomM, cfg.roomWideM, zoom);
       // Step back a little if that brings the far wall, and whoever works there, into view.
       if (!outside) s = Math.max(s * 0.88, Math.min(s, (ch - 60) / (zone.space.depth * kz + WALL_HEIGHT * ky)));
+      s *= 1 + closeUp * 0.45;
+      // Keep clear of the controls.
+      const covered = actPanelInsets(cw, ch, ui.narrow);
+      const vh = ch - closeUp * covered.bottom;
+      const vw = cw - closeUp * covered.right;
       const lead = riding ? rideLead(riding, cw / s, ch / (s * kz)) : { x: 0, z: 0 };
       const want = { x: player.x + lead.x, z: player.z + lead.z };
       if (!camera) camera = want;
@@ -547,15 +567,17 @@
       const flare = 0.34 * (b.maxZ - b.minZ) * ky;
       const margin = 26;
       proj = outside
-        ? { s, kz, ky, ox: cw / 2 - camera.x * s, oy: ch * (view === 'side-2d' ? 0.8 : 0.58) - camera.z * s * kz }
+        ? { s, kz, ky, ox: vw / 2 - camera.x * s, oy: vh * (view === 'side-2d' ? 0.8 : 0.58) - camera.z * s * kz }
         : {
             s,
             kz,
             ky,
-            ox: frame1((b.minX - flare) * s - margin, (b.maxX + flare) * s + margin, camera.x * s, cw, 0.5),
-            oy: frame1(b.minZ * s * kz - WALL_HEIGHT * s * ky - margin, b.maxZ * s * kz + margin, camera.z * s * kz, ch, 0.8),
+            ox: frame1((b.minX - flare) * s - margin, (b.maxX + flare) * s + margin, camera.x * s, vw, 0.5),
+            oy: frame1(b.minZ * s * kz - WALL_HEIGHT * s * ky - margin, b.maxZ * s * kz + margin, camera.z * s * kz, vh, 0.8 + closeUp * 0.08),
           };
 
+      const chibi = cfg.chibi || !!activeRenderStyle.bodyShape.chibiMode;
+      const figureH = (chibi ? 1.4 : cfg.figureM) * s;
       const lit = snap.daylight01;
       const look: PaintLook = { ink: activeRenderStyle.lineArt.lineArtAmount > 0.1 ? activeRenderStyle.lineArt.inkColor : null, daylight: lit };
       const open = worldCtrl.getOpenWorld();
@@ -579,7 +601,7 @@
         const plan = zone.plan;
         ctx.fillStyle = '#1b1a24';
         ctx.fillRect(0, 0, cw, ch);
-        paintRoomShell(ctx, plan, b, proj, look, snap.sky);
+        shell.paint(ctx, plan, b, proj, look, snap.sky, dpr);
         const drawProp = (p: PlacedProp) => {
           const lead = p.stationId && (p.stationId === hoveredStationId || p.stationId === nearestStation?.id);
           if (lead) {
@@ -590,9 +612,13 @@
             ctx.stroke();
           }
           const box = propScreenBox(p, proj);
-          const over = p.y === 0 && p.z > player.z && p.h > 0.9 && Math.abs(p.x - player.x) < p.w / 2 + 0.2 && box.y < projY(proj, 0.5, player.z);
+          const near = Math.abs(p.x - player.x) < p.w / 2 + 0.2;
+          const over =
+            p.y === 0
+              ? p.z > player.z && p.h > 0.9 && near && box.y < projY(proj, 0.5, player.z)
+              : near && box.y < projY(proj, 0, player.z) && box.y + box.h > projY(proj, 0, player.z) - figureH;
           ctx.save();
-          if (over) ctx.globalAlpha = 0.45;
+          if (over) ctx.globalAlpha = p.y === 0 ? 0.45 : 0.18;
           paintProp(ctx, p, proj, look);
           ctx.restore();
         };
@@ -670,8 +696,6 @@
       }
 
       const illustration = illustrationForFlatStyle('auto', art.render);
-      const chibi = cfg.chibi || !!activeRenderStyle.bodyShape.chibiMode;
-      const figureH = (chibi ? 1.4 : cfg.figureM) * s;
       const nextHits: WorldActorHit2D[] = [];
       const actorLabels: { actor: WorldStageActor; px: number; y: number; selected: boolean }[] = [];
       for (const actor of snap.actors) {
@@ -730,6 +754,31 @@
             );
           },
         });
+        if (actor.isPlayer && act && perch) {
+          const joints = jointsFromPose(act.pose);
+          const k = figureH / (1.68 * s);
+          const facing = ((Math.round(actor.yawRad / (Math.PI / 2)) % 4) + 4) % 4;
+          // Things are drawn square to the view, so turn the hands by whatever the body is off by.
+          const off = (yawDeg * Math.PI) / 180 - (facing * Math.PI) / 2;
+          const hand = (v: { x: number; y: number; z: number }) => ({
+            x: (v.x * Math.cos(off) + v.z * Math.sin(off)) * k,
+            y: v.y * k,
+            z: (v.z * Math.cos(off) - v.x * Math.sin(off)) * k,
+          });
+          const props = actProps(act, { l: hand(joints.lWrist!), r: hand(joints.rWrist!) }, perch, animElapsed);
+          // Figures stand upright whatever the view, and so does what they hold.
+          const upright = { ...proj, ky: 1, kz: 0.15, oy: feet - actor.z * s * 0.15 };
+          // Held in front of the body, unless its back is to us.
+          layers.push({
+            z: actor.z + (facing === 2 ? -0.005 : 0.005),
+            draw: () => paintParts(ctx, turnParts(props.held, facing), actor.x, 0, actor.z, upright, look),
+          });
+          if (perch.on && props.worktop.length)
+            layers.push({
+              z: perch.on.frontZ + 0.002,
+              draw: () => paintParts(ctx, turnParts(props.worktop, perch.on!.turns), actor.x, 0, actor.z, proj, look),
+            });
+        }
         const headY = frame.joints.head?.y ?? feet - figureH * 0.8;
         actorLabels.push({ actor, px: ax, y: Math.max(46, headY - (frame.headRadiusPx || 14) - 13), selected });
         nextHits.push({
@@ -775,6 +824,7 @@
 
   onDestroy(() => {
     cancelAnimationFrame(rafId);
+    shell.free();
     street.record();
   });
 </script>
@@ -811,7 +861,7 @@
     }}
   ></canvas>
 
-  <div class="hud-bar">
+  <div class="hud-bar" hidden={ui.stageInWorld}>
     <div class="hud-left">
       <h1 class="stage-title">
         <button type="button" class="title-btn" onclick={(e) => ui.open('place', e.currentTarget)}>{placeName}</button>
@@ -859,7 +909,7 @@
     </div>
   </div>
 
-  <WorldStreetHud {street} notice={statusNotice} onUse={use} />
+  {#if !ui.stageInWorld}<WorldStreetHud {street} notice={statusNotice} onUse={use} />{/if}
 
   <div
     class="joystick"
@@ -877,6 +927,9 @@
 </section>
 
 <style>
+  [hidden] {
+    display: none !important;
+  }
   .topdown-stage {
     position: relative;
     flex: 1;

@@ -4,7 +4,8 @@
   import { BUILTIN_POSES, HOUSE_SPICES, characterRigPaletteOf, interpolatePose, resolveRecipeAsset, resolveStationAsset } from '@lifesim/bundled';
   import { foley } from '../lib/foley';
   import { session } from '../lib/session.svelte';
-  import PoseRigCanvas from './PoseRigCanvas.svelte';
+  import { ui } from '../lib/ui.svelte';
+  import ActivityFigure from './ActivityFigure.svelte';
 
   export interface CounterIngredient {
     id: string;
@@ -361,7 +362,7 @@
 
 <svelte:window onkeydown={onKey} />
 
-<div class="counter-stage" role="region" aria-label="Interactive Kitchen Counter">
+<div class="counter-stage" class:in-world={ui.stageInWorld} role="region" aria-label="Interactive Kitchen Counter">
   <div class="counter-head">
     <div class="head-title-row">
       <img src={dishThumb} alt="" class="head-dish-thumb" />
@@ -398,17 +399,18 @@
 
   <!-- Compact Live 2D Rigged Chef Scene (matched prop: oven / simmering pot / cutting board / skillet) -->
   <div class="chef-rig-box">
-    <PoseRigCanvas
+    <ActivityFigure
       pose={chefPose}
       poseAssetId="pose.cook-sear"
       palette={rigPalette}
       prop={rigProp}
-      propValue={doneness / 100}
+      propValue={ui.stageInWorld ? (rigProp === 'skillet' ? tossAnim : cookBrowning) : doneness / 100}
       propActive={step === 2 && inSweetZone}
       accent="#f5b942"
       showSkeleton={showRig}
       stationBackdrop={stationArt}
       theater={inStage}
+      items={displayIngredients.map((ing, i) => ({ color: ing.color, accent: ing.accent, done: !!prepped[i] }))}
     />
   </div>
 
@@ -440,163 +442,180 @@
       onpointerup={() => (slicingPointerDown = false)}
       onpointerleave={() => (slicingPointerDown = false)}
     >
-      <svg viewBox="0 0 520 226" class="kitchen-svg" role="img" aria-label={step1Title}>
-        <defs>
-          <linearGradient id="kc-wall" x1="0" y1="0" x2="0" y2="1">
-            <stop offset="0%" stop-color="#1e2433" />
-            <stop offset="100%" stop-color="#141822" />
-          </linearGradient>
-          <linearGradient id="kc-wood" x1="0" y1="0" x2="1" y2="1">
-            <stop offset="0%" stop-color="#9e6d3d" />
-            <stop offset="50%" stop-color="#87582e" />
-            <stop offset="100%" stop-color="#6e4421" />
-          </linearGradient>
-        </defs>
-
-        <rect width="520" height="226" rx="14" fill="url(#kc-wall)" />
-        {#if stationArt}
-          <image href={stationArt} x="0" y="0" width="520" height="226" preserveAspectRatio="xMidYMid slice" opacity="0.34" />
-        {/if}
-        <rect x="0" y="92" width="520" height="134" fill="#232938" opacity={stationArt ? 0.72 : 1} />
-        <line x1="0" y1="92" x2="520" y2="92" stroke="#3c465c" stroke-width="2" />
-
-        {#if method === 'simmer'}
-          <!-- Simmering saucepan in the center -->
-          <rect x="330" y="138" width="106" height="14" rx="7" fill="#334155" stroke="#64748b" stroke-width="2" />
-          <path d="M168,128 L342,128 L330,192 C324,202 186,202 180,192 Z" fill="#2c3548" stroke="#94a3b8" stroke-width="2.5" />
-          <ellipse cx="255" cy="128" rx="87" ry="18" fill="#1e293b" stroke="#cbd5e1" stroke-width="2" />
-          <ellipse cx="255" cy="130" rx="76" ry="13" fill="#38bdf8" opacity={0.22 + prepCount * 0.14} />
+      {#if ui.stageInWorld}
+        <div class="world-items">
           {#each displayIngredients as ing, idx (ing.id)}
-            {#if prepped[idx]}
-              <circle cx={216 + idx * 26} cy={130 + (idx % 2) * 4} r="9" fill={ing.color} stroke={ing.accent} stroke-width="2" />
-            {/if}
-          {/each}
-          <!-- Clickable ingredient bowls along the top shelf -->
-          {#each displayIngredients as ing, idx (ing.id)}
-            {@const spacing = 420 / Math.max(1, displayIngredients.length)}
-            {@const cx = 50 + spacing * (idx + 0.5)}
-            {@const done = !!prepped[idx]}
-            <g
-              class="ing-target"
-              class:done
-              role="button"
-              tabindex="0"
-              aria-label={`Add ${ing.label} to pot`}
-              transform={`translate(${cx}, ${done ? 82 : 66})`}
+            <button
+              type="button"
+              class="world-item"
+              class:done={prepped[idx]}
+              disabled={!!prepped[idx]}
+              style:--c={ing.color}
               onclick={() => prepIndex(idx)}
-              onpointerenter={() => {
-                if (slicingPointerDown) prepIndex(idx);
-              }}
-              onkeydown={(e) => {
-                if (e.key === 'Enter' || e.key === ' ') {
-                  e.preventDefault();
-                  prepIndex(idx);
-                }
-              }}
             >
-              {#if !done}
-                <ellipse cx="0" cy="12" rx="30" ry="10" fill="#141822" stroke="#475569" stroke-width="1.5" />
-                <circle cx="0" cy="0" r="17" fill={ing.color} stroke={ing.accent} stroke-width="2.5" />
-                <circle cx="-5" cy="-5" r="5" fill="#fff" opacity="0.28" />
-                <text x="0" y="34" text-anchor="middle" fill="#f8fafc" font-size="11.5" font-weight="700">{cleanIngLabel(ing.label)}</text>
-              {:else}
-                <text x="0" y="10" text-anchor="middle" fill="#86efac" font-size="11" font-weight="700">✓ In pot</text>
-              {/if}
-            </g>
+              {ing.label}{prepped[idx] ? ' ✓' : ''}
+            </button>
           {/each}
-        {:else}
-          <!-- Oak chopping board (Skillet) or Baking sheet (Bake) -->
-          {#if method === 'bake'}
-            <rect x="52" y="102" width="416" height="104" rx="12" fill="#334155" stroke="#94a3b8" stroke-width="2.5" />
-            <rect x="66" y="114" width="388" height="80" rx="8" fill="#f1eadc" opacity="0.12" stroke="#cbd5e1" stroke-dasharray="5 5" />
+        </div>
+      {:else}
+        <svg viewBox="0 0 520 226" class="kitchen-svg" role="img" aria-label={step1Title}>
+          <defs>
+            <linearGradient id="kc-wall" x1="0" y1="0" x2="0" y2="1">
+              <stop offset="0%" stop-color="#1e2433" />
+              <stop offset="100%" stop-color="#141822" />
+            </linearGradient>
+            <linearGradient id="kc-wood" x1="0" y1="0" x2="1" y2="1">
+              <stop offset="0%" stop-color="#9e6d3d" />
+              <stop offset="50%" stop-color="#87582e" />
+              <stop offset="100%" stop-color="#6e4421" />
+            </linearGradient>
+          </defs>
+
+          <rect width="520" height="226" rx="14" fill="url(#kc-wall)" />
+          {#if stationArt}
+            <image href={stationArt} x="0" y="0" width="520" height="226" preserveAspectRatio="xMidYMid slice" opacity="0.34" />
+          {/if}
+          <rect x="0" y="92" width="520" height="134" fill="#232938" opacity={stationArt ? 0.72 : 1} />
+          <line x1="0" y1="92" x2="520" y2="92" stroke="#3c465c" stroke-width="2" />
+
+          {#if method === 'simmer'}
+            <!-- Simmering saucepan in the center -->
+            <rect x="330" y="138" width="106" height="14" rx="7" fill="#334155" stroke="#64748b" stroke-width="2" />
+            <path d="M168,128 L342,128 L330,192 C324,202 186,202 180,192 Z" fill="#2c3548" stroke="#94a3b8" stroke-width="2.5" />
+            <ellipse cx="255" cy="128" rx="87" ry="18" fill="#1e293b" stroke="#cbd5e1" stroke-width="2" />
+            <ellipse cx="255" cy="130" rx="76" ry="13" fill="#38bdf8" opacity={0.22 + prepCount * 0.14} />
+            {#each displayIngredients as ing, idx (ing.id)}
+              {#if prepped[idx]}
+                <circle cx={216 + idx * 26} cy={130 + (idx % 2) * 4} r="9" fill={ing.color} stroke={ing.accent} stroke-width="2" />
+              {/if}
+            {/each}
+            <!-- Clickable ingredient bowls along the top shelf -->
+            {#each displayIngredients as ing, idx (ing.id)}
+              {@const spacing = 420 / Math.max(1, displayIngredients.length)}
+              {@const cx = 50 + spacing * (idx + 0.5)}
+              {@const done = !!prepped[idx]}
+              <g
+                class="ing-target"
+                class:done
+                role="button"
+                tabindex="0"
+                aria-label={`Add ${ing.label} to pot`}
+                transform={`translate(${cx}, ${done ? 82 : 66})`}
+                onclick={() => prepIndex(idx)}
+                onpointerenter={() => {
+                  if (slicingPointerDown) prepIndex(idx);
+                }}
+                onkeydown={(e) => {
+                  if (e.key === 'Enter' || e.key === ' ') {
+                    e.preventDefault();
+                    prepIndex(idx);
+                  }
+                }}
+              >
+                {#if !done}
+                  <ellipse cx="0" cy="12" rx="30" ry="10" fill="#141822" stroke="#475569" stroke-width="1.5" />
+                  <circle cx="0" cy="0" r="17" fill={ing.color} stroke={ing.accent} stroke-width="2.5" />
+                  <circle cx="-5" cy="-5" r="5" fill="#fff" opacity="0.28" />
+                  <text x="0" y="34" text-anchor="middle" fill="#f8fafc" font-size="11.5" font-weight="700">{cleanIngLabel(ing.label)}</text>
+                {:else}
+                  <text x="0" y="10" text-anchor="middle" fill="#86efac" font-size="11" font-weight="700">✓ In pot</text>
+                {/if}
+              </g>
+            {/each}
           {:else}
-            <rect x="52" y="106" width="416" height="100" rx="14" fill="#4f2f15" />
-            <rect x="56" y="100" width="408" height="94" rx="12" fill="url(#kc-wood)" stroke="#c28e59" stroke-width="2" />
+            <!-- Oak chopping board (Skillet) or Baking sheet (Bake) -->
+            {#if method === 'bake'}
+              <rect x="52" y="102" width="416" height="104" rx="12" fill="#334155" stroke="#94a3b8" stroke-width="2.5" />
+              <rect x="66" y="114" width="388" height="80" rx="8" fill="#f1eadc" opacity="0.12" stroke="#cbd5e1" stroke-dasharray="5 5" />
+            {:else}
+              <rect x="52" y="106" width="416" height="100" rx="14" fill="#4f2f15" />
+              <rect x="56" y="100" width="408" height="94" rx="12" fill="url(#kc-wood)" stroke="#c28e59" stroke-width="2" />
+            {/if}
+
+            <!-- Interactive ingredients with cut-lines / season rings -->
+            {#each displayIngredients as ing, idx (ing.id)}
+              {@const spacing = 360 / Math.max(1, displayIngredients.length)}
+              {@const cx = 80 + spacing * (idx + 0.5)}
+              {@const done = !!prepped[idx]}
+              <g
+                class="ing-target"
+                class:done
+                role="button"
+                tabindex="0"
+                aria-label={`${method === 'bake' ? 'Season' : 'Slice'} ${ing.label}`}
+                transform={`translate(${cx}, 148)`}
+                onclick={() => prepIndex(idx)}
+                onpointerenter={() => {
+                  if (slicingPointerDown) prepIndex(idx);
+                }}
+                onkeydown={(e) => {
+                  if (e.key === 'Enter' || e.key === ' ') {
+                    e.preventDefault();
+                    prepIndex(idx);
+                  }
+                }}
+              >
+                <ellipse cx="0" cy="18" rx="30" ry="8" fill="#000" opacity="0.24" />
+                {#if done}
+                  <circle cx="-13" cy="-2" r="12" fill={ing.color} stroke={ing.accent} stroke-width="2.5" />
+                  <circle cx="13" cy="4" r="11" fill={ing.color} stroke={ing.accent} stroke-width="2.5" />
+                  <circle cx="1" cy="-12" r="9" fill={ing.accent} opacity="0.9" />
+                  <text x="0" y="36" text-anchor="middle" fill="#86efac" font-size="11.5" font-weight="800">✓ Ready</text>
+                {:else}
+                  {@const shape = ingShapeKind(ing.id)}
+                  <!-- Pulsing target ring on the active next item -->
+                  {#if idx === nextUnpreppedIdx}
+                    <circle cx="0" cy="0" r="32" fill="rgba(245,185,66,0.12)" stroke="#f5b942" stroke-width="2" stroke-dasharray="5 3" />
+                    <rect x="-20" y="-44" width="40" height="16" rx="8" fill="#f5b942" />
+                    <text x="0" y="-33" text-anchor="middle" fill="#171b24" font-size="9.5" font-weight="900">TAP!</text>
+                  {/if}
+                  <!-- Distinct recognizable food illustration -->
+                  {#if shape === 'bread'}
+                    <path d="M-24,14 L-24,-6 Q-24,-22 0,-22 Q24,-22 24,-6 L24,14 Z" fill="#d9a05b" stroke="#925824" stroke-width="3" />
+                    <path d="M-18,10 L-18,-4 Q-18,-15 0,-15 Q18,-15 18,-4 L18,10 Z" fill="#f5deb3" />
+                  {:else if shape === 'butter'}
+                    <rect x="-24" y="-13" width="48" height="26" rx="5" fill="#facc15" stroke="#fef08a" stroke-width="2.5" />
+                    <rect x="-18" y="-8" width="16" height="5" rx="2.5" fill="#fff" opacity="0.45" />
+                  {:else if shape === 'produce'}
+                    <circle cx="0" cy="1" r="20" fill={ing.color} stroke={ing.accent} stroke-width="2.8" />
+                    <path d="M0,-18 Q6,-25 10,-19 Q4,-15 0,-18 Z" fill="#4ade80" />
+                    <ellipse cx="-6" cy="-5" rx="6" ry="3" fill="#fff" opacity="0.3" />
+                  {:else if shape === 'greens'}
+                    <ellipse cx="-10" cy="2" rx="14" ry="11" fill="#22c55e" stroke="#86efac" stroke-width="2" />
+                    <ellipse cx="10" cy="0" rx="14" ry="11" fill="#16a34a" stroke="#86efac" stroke-width="2" />
+                    <ellipse cx="0" cy="-8" rx="12" ry="9" fill="#4ade80" stroke="#bbf7d0" stroke-width="1.8" />
+                  {:else if shape === 'egg'}
+                    <ellipse cx="0" cy="0" rx="22" ry="16" fill="#f8fafc" stroke="#cbd5e1" stroke-width="2" />
+                    <circle cx="2" cy="-1" r="8" fill="#f59e0b" />
+                  {:else}
+                    <ellipse cx="0" cy="0" rx="24" ry="17" fill={ing.color} stroke={ing.accent} stroke-width="3" />
+                    <ellipse cx="-6" cy="-5" rx="7" ry="3.5" fill="#fff" opacity="0.3" />
+                  {/if}
+                  <!-- Dotted slice / season guide -->
+                  <line x1="0" y1="-22" x2="0" y2="20" stroke="#f5b942" stroke-width="2.2" stroke-dasharray="4 3" />
+                  <text x="0" y="36" text-anchor="middle" fill="#f8fafc" font-size="11.5" font-weight="700">{cleanIngLabel(ing.label)}</text>
+                {/if}
+              </g>
+            {/each}
           {/if}
 
-          <!-- Interactive ingredients with cut-lines / season rings -->
-          {#each displayIngredients as ing, idx (ing.id)}
-            {@const spacing = 360 / Math.max(1, displayIngredients.length)}
-            {@const cx = 80 + spacing * (idx + 0.5)}
-            {@const done = !!prepped[idx]}
-            <g
-              class="ing-target"
-              class:done
-              role="button"
-              tabindex="0"
-              aria-label={`${method === 'bake' ? 'Season' : 'Slice'} ${ing.label}`}
-              transform={`translate(${cx}, 148)`}
-              onclick={() => prepIndex(idx)}
-              onpointerenter={() => {
-                if (slicingPointerDown) prepIndex(idx);
-              }}
-              onkeydown={(e) => {
-                if (e.key === 'Enter' || e.key === ' ') {
-                  e.preventDefault();
-                  prepIndex(idx);
-                }
-              }}
-            >
-              <ellipse cx="0" cy="18" rx="30" ry="8" fill="#000" opacity="0.24" />
-              {#if done}
-                <circle cx="-13" cy="-2" r="12" fill={ing.color} stroke={ing.accent} stroke-width="2.5" />
-                <circle cx="13" cy="4" r="11" fill={ing.color} stroke={ing.accent} stroke-width="2.5" />
-                <circle cx="1" cy="-12" r="9" fill={ing.accent} opacity="0.9" />
-                <text x="0" y="36" text-anchor="middle" fill="#86efac" font-size="11.5" font-weight="800">✓ Ready</text>
+          <!-- Banner prompt inside scene -->
+          {#if prepFeedback}
+            <rect x="145" y="10" width="230" height="28" rx="14" fill="#131924" stroke="#4ade80" stroke-width="2" />
+            <text x="260" y="28" text-anchor="middle" fill="#dcfce7" font-size="12.5" font-weight="700">{prepFeedback}</text>
+          {:else}
+            <text x="260" y="24" text-anchor="middle" fill="#cbd5e1" font-size="12.5" font-weight="600">
+              {#if method === 'simmer'}
+                Tap each ingredient (or press Space) to add it to the pot ({prepCount}/{displayIngredients.length})
+              {:else if method === 'bake'}
+                Tap or swipe each item on the tray to season &amp; prep ({prepCount}/{displayIngredients.length})
               {:else}
-                {@const shape = ingShapeKind(ing.id)}
-                <!-- Pulsing target ring on the active next item -->
-                {#if idx === nextUnpreppedIdx}
-                  <circle cx="0" cy="0" r="32" fill="rgba(245,185,66,0.12)" stroke="#f5b942" stroke-width="2" stroke-dasharray="5 3" />
-                  <rect x="-20" y="-44" width="40" height="16" rx="8" fill="#f5b942" />
-                  <text x="0" y="-33" text-anchor="middle" fill="#171b24" font-size="9.5" font-weight="900">TAP!</text>
-                {/if}
-                <!-- Distinct recognizable food illustration -->
-                {#if shape === 'bread'}
-                  <path d="M-24,14 L-24,-6 Q-24,-22 0,-22 Q24,-22 24,-6 L24,14 Z" fill="#d9a05b" stroke="#925824" stroke-width="3" />
-                  <path d="M-18,10 L-18,-4 Q-18,-15 0,-15 Q18,-15 18,-4 L18,10 Z" fill="#f5deb3" />
-                {:else if shape === 'butter'}
-                  <rect x="-24" y="-13" width="48" height="26" rx="5" fill="#facc15" stroke="#fef08a" stroke-width="2.5" />
-                  <rect x="-18" y="-8" width="16" height="5" rx="2.5" fill="#fff" opacity="0.45" />
-                {:else if shape === 'produce'}
-                  <circle cx="0" cy="1" r="20" fill={ing.color} stroke={ing.accent} stroke-width="2.8" />
-                  <path d="M0,-18 Q6,-25 10,-19 Q4,-15 0,-18 Z" fill="#4ade80" />
-                  <ellipse cx="-6" cy="-5" rx="6" ry="3" fill="#fff" opacity="0.3" />
-                {:else if shape === 'greens'}
-                  <ellipse cx="-10" cy="2" rx="14" ry="11" fill="#22c55e" stroke="#86efac" stroke-width="2" />
-                  <ellipse cx="10" cy="0" rx="14" ry="11" fill="#16a34a" stroke="#86efac" stroke-width="2" />
-                  <ellipse cx="0" cy="-8" rx="12" ry="9" fill="#4ade80" stroke="#bbf7d0" stroke-width="1.8" />
-                {:else if shape === 'egg'}
-                  <ellipse cx="0" cy="0" rx="22" ry="16" fill="#f8fafc" stroke="#cbd5e1" stroke-width="2" />
-                  <circle cx="2" cy="-1" r="8" fill="#f59e0b" />
-                {:else}
-                  <ellipse cx="0" cy="0" rx="24" ry="17" fill={ing.color} stroke={ing.accent} stroke-width="3" />
-                  <ellipse cx="-6" cy="-5" rx="7" ry="3.5" fill="#fff" opacity="0.3" />
-                {/if}
-                <!-- Dotted slice / season guide -->
-                <line x1="0" y1="-22" x2="0" y2="20" stroke="#f5b942" stroke-width="2.2" stroke-dasharray="4 3" />
-                <text x="0" y="36" text-anchor="middle" fill="#f8fafc" font-size="11.5" font-weight="700">{cleanIngLabel(ing.label)}</text>
+                Swipe or tap across each dotted cut-line to slice ({prepCount}/{displayIngredients.length})
               {/if}
-            </g>
-          {/each}
-        {/if}
-
-        <!-- Banner prompt inside scene -->
-        {#if prepFeedback}
-          <rect x="145" y="10" width="230" height="28" rx="14" fill="#131924" stroke="#4ade80" stroke-width="2" />
-          <text x="260" y="28" text-anchor="middle" fill="#dcfce7" font-size="12.5" font-weight="700">{prepFeedback}</text>
-        {:else}
-          <text x="260" y="24" text-anchor="middle" fill="#cbd5e1" font-size="12.5" font-weight="600">
-            {#if method === 'simmer'}
-              Tap each ingredient (or press Space) to add it to the pot ({prepCount}/{displayIngredients.length})
-            {:else if method === 'bake'}
-              Tap or swipe each item on the tray to season &amp; prep ({prepCount}/{displayIngredients.length})
-            {:else}
-              Swipe or tap across each dotted cut-line to slice ({prepCount}/{displayIngredients.length})
-            {/if}
-          </text>
-        {/if}
-      </svg>
+            </text>
+          {/if}
+        </svg>
+      {/if}
     </div>
     <div class="action-bar">
       <button type="button" class="primary big-btn" onclick={prepNext} disabled={prepCount >= displayIngredients.length}>
@@ -610,7 +629,8 @@
   {:else if step === 2}
     <!-- STAGE 2: LIVE HEAT & STIR / GOLDEN-CRUST CONTROL -->
     <div class="interactive-board">
-      <svg viewBox="0 0 520 226" class="kitchen-svg" role="img" aria-label={step2Title}>
+      <!-- In the world the pan is on the stove, so only the gauge is needed here. -->
+      <svg viewBox={ui.stageInWorld ? '76 166 368 44' : '0 0 520 226'} class="kitchen-svg" role="img" aria-label={step2Title}>
         <defs>
           <radialGradient id="kc-glow" cx="50%" cy="62%" r="52%">
             <stop offset="0%" stop-color={tooHot ? '#ef4444' : inSweetZone ? '#fbbf24' : '#f97316'} stop-opacity="0.48" />
@@ -754,6 +774,20 @@
       </svg>
     </div>
 
+    {#if ui.stageInWorld}
+      <p class="world-cue">
+        {heatFeedback ||
+          (method === 'bake'
+            ? doneness >= 72 && doneness <= 94
+              ? 'Golden crust: take it out now!'
+              : 'Browning. Wait for the green zone.'
+            : tooHot
+              ? 'Too hot: stir and turn it down!'
+              : inSweetZone
+                ? 'Just right. Keep it there and stir.'
+                : 'Warming up. Raise the flame to reach the golden zone.')}
+      </p>
+    {/if}
     <div class="heat-controls">
       <div class="flame-group" role="group" aria-label="Burner heat">
         <span class="fc-lbl">Flame:</span>
@@ -819,6 +853,47 @@
 </div>
 
 <style>
+  /* In the world: the character does the cooking, so only the controls remain. */
+  .in-world.counter-stage {
+    padding: 0;
+    border: 0;
+    background: none;
+    gap: 0.5rem;
+  }
+  .in-world .head-dish-thumb,
+  .in-world .step-pill,
+  .in-world .icon-btn,
+  .in-world .step-track,
+  .in-world .plate-stage svg {
+    display: none;
+  }
+  .world-cue {
+    margin: 0;
+    text-align: center;
+    font-weight: 700;
+    font-size: var(--t-xs);
+  }
+  .world-items {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.4rem;
+    justify-content: center;
+    padding: 0.35rem;
+  }
+  .world-item {
+    min-height: 40px;
+    padding: 0.3rem 0.8rem;
+    border-radius: 999px;
+    border: 2px solid var(--c);
+    background: color-mix(in srgb, var(--c) 28%, transparent);
+    color: var(--paper);
+    font-weight: 700;
+    font-size: var(--t-xs);
+    cursor: pointer;
+  }
+  .world-item.done {
+    opacity: 0.55;
+  }
   .counter-stage {
     display: grid;
     gap: 0.7rem;

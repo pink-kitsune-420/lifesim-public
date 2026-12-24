@@ -348,6 +348,11 @@ class Ui {
     this.openPause('pictures', from);
   }
 
+  /** Hands-on activities play out in the world where there is one to walk around in; Text and VN get their own screen. */
+  get stageInWorld(): boolean {
+    return !!this.stage && this.stage.kind !== 'cutscene' && isWalkableWorldMode(this.worldViewMode);
+  }
+
   openStage(next: ActivityStage) {
     this.stage = next;
   }
@@ -394,3 +399,5 @@ class Ui {
 }
 
 export const ui = new Ui();
+// For the end-to-end tests, like `lifesim.session`.
+Object.assign(((globalThis as { lifesim?: object }).lifesim ??= {}), { ui });

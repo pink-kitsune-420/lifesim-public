@@ -116,6 +116,7 @@
   class:split={splitRail && !wideThreeCol}
   class:wide3={wideThreeCol}
   class:narrow={ui.narrow}
+  class:playing={ui.stageInWorld}
   inert={modalOpen}
   aria-hidden={modalOpen ? 'true' : undefined}
   bind:this={area}
@@ -375,7 +376,7 @@
     overflow: hidden;
     transition: opacity 0.14s ease;
   }
-  .workspace[inert] {
+  .workspace[inert]:not(.playing) {
     opacity: 0.35;
   }
   .workspace.full-bleed {

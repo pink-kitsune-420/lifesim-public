@@ -11,7 +11,8 @@
   } from '@lifesim/bundled';
   import { foley } from '../lib/foley';
   import { session } from '../lib/session.svelte';
-  import PoseRigCanvas from './PoseRigCanvas.svelte';
+  import { ui } from '../lib/ui.svelte';
+  import ActivityFigure from './ActivityFigure.svelte';
 
   let {
     spec,
@@ -576,7 +577,12 @@
 
 <svelte:window onkeydown={onKey} onkeyup={onKeyUp} />
 
-<div class="ums" style:--ums-accent={spec.accent}>
+<div
+  class="ums"
+  class:in-world={ui.stageInWorld}
+  class:pins={spec.mechanic === 'focus' || spec.mechanic === 'observe'}
+  style:--ums-accent={spec.accent}
+>
   <div class="ums-top-strip">
     <div class="ums-steps" aria-label="Activity progress">
       {#if spec.mechanic === 'memory'}
@@ -602,7 +608,7 @@
   </div>
 
   <div class="ums-arena">
-    <PoseRigCanvas
+    <ActivityFigure
       pose={playerPose}
       palette={playerPalette}
       prop={spec.sceneProp}
@@ -854,6 +860,21 @@
     width: 100%;
     height: 100%;
     max-height: none;
+  }
+  /* In the world: the character is the scene, so only the controls remain. */
+  .in-world .ums-arena {
+    aspect-ratio: auto;
+    height: 0;
+    border: 0;
+    background: none;
+    box-shadow: none;
+    overflow: visible;
+  }
+  .in-world.pins .ums-arena {
+    height: 9rem;
+  }
+  .in-world .ums-always-btn {
+    display: none;
   }
   .focus-layer {
     position: absolute;

@@ -22,6 +22,8 @@ import { garmentSpace, roomDimensions, type GarmentSpace } from '../garment-spac
 import { planCarryPath, roomObstacles } from '../garment-route';
 import { buildRoomActivityStations, type ActivityStation } from './activity-stations';
 import { OpenWorld, type OutdoorDoor } from './open-world';
+import { actPerch, type Perch } from './perches';
+import { roomForAct, type ActPlace } from './player-act';
 import { Residents } from './residents';
 import { buildScenePlan, type ScenePlan } from './scene-plan';
 import { parkedVehicles, rideSpecOf, thingsOnGround, type LooseThing } from './street-things';
@@ -367,6 +369,9 @@ export class WorldController {
   private zone!: InteriorZone;
   private player: WorldActorState;
   private readonly residents: Residents;
+  /** Something hands-on: where it's done, and how much longer to wait for the player to walk there. */
+  private acting: { perch: Perch; motion: string; wait: number } | null = null;
+  private actPlace: ActPlace | null = null;
   private companions = new Map<string, WorldActorState>();
   private peers = new Map<string, WorldActorState>();
   private walkWaypoints: { x: number; z: number }[] = [];
@@ -486,6 +491,7 @@ export class WorldController {
 
   /** Go straight to a spot, for views where you choose instead of walking. The way there still counts. */
   goTo(x: number, z: number): void {
+    this.acting = null;
     const at = this.outside.active ? this.outside.open.nearestFree(x, z, 0.34) : this.zone.clampPosition(x, z);
     if (this.outside.active) {
       const m = Math.hypot(at.x - this.player.x, at.z - this.player.z);
@@ -495,6 +501,65 @@ export class WorldController {
     this.walkWaypoints = [];
     Object.assign(this.player, at);
     if (!this.outside.active) this.noteInside();
+  }
+
+  /** Keep up with what the player is busy with; null when they're free. */
+  setAct(place: ActPlace | null): void {
+    if (place === this.actPlace) return;
+    this.actPlace = place;
+    if (place) this.startAct(place);
+    else this.endAct();
+  }
+
+  /** Walk over to where something hands-on is done, going to the room that has what it needs. */
+  private startAct(place: ActPlace): void {
+    if (this.outside.active && this.outside.ride) this.dismount();
+    if (!this.outside.active) {
+      const here = this.game.world.places[this.game.player.location];
+      const has = (z: InteriorZone) => place.kinds.some((k) => z.plan?.props.some((p) => p.kind === k));
+      const room = here && !has(this.zone) ? roomForAct(place, roomsOfPlace(here), this.zone.room.id) : null;
+      if (room && room.id !== this.zone.room.id) this.enterRoomById(room.id);
+    }
+    const others = this.residents.list().filter((o) => o.locomotion === 'idle');
+    const perch = actPerch(place, this.player, this.zone.plan?.props ?? [], others, (x, z) => this.zone.clampPosition(x, z), this.outside.active);
+    this.setWalkTarget(perch.x, perch.z);
+    this.acting = { perch, motion: place.motion, wait: 2.5 };
+    this.player.motion = undefined;
+  }
+
+  /** Where the player is doing something hands-on, once they've got there. */
+  getActPerch(): Perch | null {
+    return this.acting && this.acting.wait <= 0 ? this.acting.perch : null;
+  }
+
+  private endAct(): void {
+    if (!this.acting) return;
+    const { perch } = this.acting;
+    this.acting = null;
+    this.player.motion = undefined;
+    // Up off the seat or the treadmill, but not away from it.
+    Object.assign(this.player, this.zone.clampPosition(perch.x, perch.z), { posture: 'stand' as const });
+    if (this.outside.active) Object.assign(this.outside, { x: this.player.x, z: this.player.z });
+    else this.noteInside();
+  }
+
+  /** On the way there, then settled. True once settled, when nothing else moves the player. */
+  private stepAct(dt: number): boolean {
+    const act = this.acting;
+    if (!act) return false;
+    if (act.wait > 0) {
+      act.wait -= dt;
+      if (this.walkWaypoints.length && act.wait > 0) return false;
+      act.wait = 0;
+      this.walkWaypoints = [];
+      Object.assign(this.player, { motion: act.motion, posture: act.perch.posture, locomotion: 'idle', vx: 0, vz: 0 });
+    }
+    const k = Math.min(1, dt * 10);
+    this.player.x += (act.perch.x - this.player.x) * k;
+    this.player.z += (act.perch.z - this.player.z) * k;
+    this.player.yawRad = stepShortestAngleYaw(this.player.yawRad, act.perch.yaw, dt * 9).yawRad;
+    Object.assign(this.player, { speedMps: 0, forwardSpeedMps: 0, strafeSpeedMps: 0, angularVelRadPerSec: 0, distanceDeltaM: 0 });
+    return true;
   }
 
   /** Sit on a bench or anything else out here. */
@@ -641,6 +706,7 @@ export class WorldController {
       this.zoneKey = key;
     }
     this.player.roomId = room.id;
+    if (roomChanged) this.acting = null;
 
     const curSpot = currentSpotOf(this.game, place.id);
     if (roomChanged || snapPlayerToSpot) {
@@ -770,6 +836,7 @@ export class WorldController {
     if (this.portalCooldownSec > 0) this.portalCooldownSec = Math.max(0, this.portalCooldownSec - dt);
     this.residents.tick(dt, this.clock.minutesPerSecond, this.clock.running);
     this.residents.step(dt, this.outside.active);
+    if (this.stepAct(dt)) return { moved: true, portalTriggered: null };
 
     if (this.outside.active && this.outside.ride) return this.stepVehicle(this.outside.ride, input, dt);
     const street = this.outside.active;
