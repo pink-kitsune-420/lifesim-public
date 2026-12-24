@@ -5,6 +5,7 @@
   import { SLOTS } from '@lifesim/engine';
   import { actionView } from '../lib/shortcuts';
   import { workspace } from '../lib/workspace.svelte';
+  import { boutOf } from '@lifesim/bundled';
   import { commandFor } from '../lib/keys';
   import { isWalkableWorldMode, ui } from '../lib/ui.svelte';
   import KeysPop from './KeysPop.svelte';
@@ -120,7 +121,7 @@
       !e.ctrlKey &&
       !e.metaKey &&
       !e.altKey &&
-      ['KeyW', 'KeyA', 'KeyS', 'KeyD', 'KeyE'].includes(e.code)
+      (['KeyW', 'KeyA', 'KeyS', 'KeyD', 'KeyE'].includes(e.code) || (e.code === 'KeyF' && boutOf(session.game.world)))
     ) {
       return;
     }

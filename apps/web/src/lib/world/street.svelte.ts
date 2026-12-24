@@ -8,6 +8,7 @@ import {
   discoverPlace,
   flightOf,
   jumpOf,
+  legsLeft,
   putOnSurface,
   STREET,
   stopResident,
@@ -23,6 +24,7 @@ import { ui } from '../ui.svelte';
 import { caveBehind, describeDoor, interactablesNear, type Interactable } from './interactables';
 import { mountSpec, rideBlocked, rideSpecOf, type LooseThing } from './street-things';
 import { AirKeys } from './air-keys';
+import { FightState } from './fight.svelte';
 import { reachTo } from './surfaces';
 import { availableRides, tripOptions, type RideSpec } from './vehicles';
 import { gameMinutesPerRealSecond } from './world-clock';
@@ -86,6 +88,7 @@ export class StreetState {
   /** Metres above the ground, in the air. */
   heightM = $state(0);
   readonly airKeys = new AirKeys();
+  readonly fight: FightState;
 
   readonly door = $derived(this.reach.find((i) => i.kind === 'door') ?? null);
   readonly station = $derived(this.reach.find((i) => i.kind === 'station')?.station ?? null);
@@ -100,7 +103,9 @@ export class StreetState {
   private ground: { placeId: string; since: number; done: boolean } | null = null;
 
   /** `everything`: offer all that's in the room, for views where you choose instead of walking. */
-  constructor(private readonly everything = false) {}
+  constructor(private readonly everything = false) {
+    this.fight = new FightState(!everything);
+  }
 
   /** Call once per frame after the controller has stepped. */
   update(ctrl: WorldController): void {
@@ -129,6 +134,8 @@ export class StreetState {
     if (this.speedKmh !== kmh) this.speedKmh = kmh;
 
     if (!this.everything) this.updateAir(ctrl);
+    this.fight.update(ctrl);
+    if (this.fight.view && this.caring) this.caring = null;
 
     // Looking around costs little, but not every frame is needed. People move about, so look again now and then.
     const now = performance.now();
@@ -177,6 +184,7 @@ export class StreetState {
     }
     if (this.airFor === session.version) return;
     this.airFor = session.version;
+    ctrl.pace = legsLeft(game, game.player.id);
     const flight = flightOf(game, game.player.id);
     this.air = { jump: jumpOf(game, game.player.id).reason, fly: flight && { label: flight.source.label, reason: flight.reason } };
   }
@@ -253,6 +261,7 @@ export class StreetState {
       if (thing && i.spec) this.ride({ spec: i.spec, thing, uid: thing.id, reason: null });
     } else if (i.kind === 'item') void this.pickUp(i.target!);
     else if (i.kind === 'animal') void this.tendAnimal(`animals.pet||${i.target}`, i.target!);
+    else if (i.kind === 'spar') void this.spar(i.target!);
     else if (i.kind === 'surface') this.choosePut(i.surface!);
     else if (i.kind === 'seat') this.ctrl?.sitAt(i.x, i.z);
     return true;
@@ -310,6 +319,19 @@ export class StreetState {
       if (!game.world.places[placeId]) session.mutate((g) => discoverPlace(g, caveBehind(g, { placeId })));
       const res = await session.perform(`core-life.arrive||${placeId}`);
       if (!res.ok) this.notice = res.reason ?? 'That did not work.';
+    } finally {
+      this.busy = false;
+    }
+  }
+
+  /** Take up a wooden sword against someone here. */
+  private async spar(foe: string): Promise<void> {
+    if (this.busy || session.timedActivity) return;
+    this.busy = true;
+    try {
+      this.record();
+      const res = await session.perform(`combat.spar||${foe}`);
+      if (!res.ok) this.notice = res.reason ?? 'Not now.';
     } finally {
       this.busy = false;
     }

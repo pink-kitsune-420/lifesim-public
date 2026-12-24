@@ -12,6 +12,8 @@ export interface BlowIn {
   power: number;
   /** 0 to 100. */
   skill: number;
+  /** 0 fresh to 1 spent: strokes go wide. */
+  spent?: number;
   guard: Guard;
   /** 0 to 1: how well the guard was timed. A shield that has been up a while still works; a step back has to be on time. */
   timing: number;
@@ -90,7 +92,9 @@ export function resolveBlow(b: BlowIn): BlowOut {
     if (b.rolls[2] < away) return { ...none, outcome: 'missed' };
   }
   // Nobody hits every time, even with nothing in the way.
-  if (b.rolls[1] < 0.12 - b.skill * 0.001) return { ...none, outcome: 'missed' };
+  if (b.rolls[1] < 0.12 - b.skill * 0.001 + (b.spent ?? 0) * 0.3) return { ...none, outcome: 'missed' };
+  // With training, they are often not quite where the blow goes, shield or no shield.
+  if (b.rolls[2] > 1 - Math.max(0, b.guardSkill - b.skill * 0.5) * 0.0042 * (0.4 + 0.6 * b.legs)) return { ...none, outcome: 'missed' };
   const base = b.stroke === 'thrust' ? b.weapon.thrust : b.weapon.swing;
   const force = b.power * (0.7 + 0.45 * b.rolls[1]) * (0.85 + b.skill * 0.003);
   let harm: Harm = { cut: base.cut * force, pierce: base.pierce * force, blunt: base.blunt * force };

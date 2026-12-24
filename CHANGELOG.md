@@ -8,6 +8,14 @@ Each mod also carries its own semver in its definition; breaking data changes sh
 
 ### Added
 
+- **Sword and shield in the training yard.** Take up a wooden sword in Aldermere against Captain Edda, Tibalt or a straw man.
+  In views you walk about in, the bout is live: strike high, to the side, low or with a thrust, hold your shield up or low,
+  or step back, and watch the other's sword to see what is coming. In Visual Novel and Text you choose a move at a time.
+  Bodies, swords and shields move with every stroke, in 2D and 3D. Strokes and blocks cost breath, and a new skill, Sword and
+  shield, grows with practice, faster against someone better than you.
+- **Armour and wounds.** A padded coat, a mail shirt and an iron cap protect the parts they cover: mail stops an edge far better
+  than a heavy knock. Practice swords leave a bruise at worst. A hurt arm strikes more weakly, a hurt leg walks and jumps
+  worse, and an open wound bleeds until it is bound. Everything heals with time, and is saved.
 - **Animals to live alongside.** Dogs, horses, cows and sheep have a name, a coat and needs of their own: food, a clean coat,
   rest and company. Pet, feed and brush them, throw a stick, milk the cows and shear the sheep. Each remembers who has been kind
   to it, and trust grows a little each day. Take in a stray or buy an animal, call it along or tell it to stay. Herds graze by

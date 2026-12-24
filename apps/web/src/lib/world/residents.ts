@@ -46,12 +46,17 @@ export class Residents {
   constructor(private readonly game: Game) {}
 
   list(): WorldActorState[] {
-    return [...this.people.values()].map((p) => ({ ...p.actor }));
+    return [...this.people.values()].map((p) => this.seen(p.actor));
   }
 
   /** Those still here to talk to. */
   present(): WorldActorState[] {
-    return [...this.people.values()].filter((p) => !p.leaving).map((p) => ({ ...p.actor }));
+    return [...this.people.values()].filter((p) => !p.leaving).map((p) => this.seen(p.actor));
+  }
+
+  /** Called what the player knows them by, which can change while they stand there. */
+  private seen(actor: WorldActorState): WorldActorState {
+    return { ...actor, name: this.game.displayName(this.game.player.id, actor.id) };
   }
 
   /** The time to the fraction of a minute. */

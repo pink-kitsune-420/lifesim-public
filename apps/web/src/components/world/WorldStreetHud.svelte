@@ -1,5 +1,6 @@
 <script lang="ts">
   import AnimalCare from './AnimalCare.svelte';
+  import FightHud from './FightHud.svelte';
   import PutPicker from './PutPicker.svelte';
   import { session } from '../../lib/session.svelte';
   import type { Interactable } from '../../lib/world/interactables';
@@ -27,47 +28,51 @@
 </script>
 
 <div class="reach">
-  <div class="street-bar" role="group" aria-label="Getting around">
-    {#if !street.riding && !street.flying}
-      <button type="button" disabled={!!street.air.jump} title={street.air.jump ?? 'Jump (Space)'} onclick={() => keys.tapJump()}>Jump</button>
-    {/if}
-    {#if street.flying}
-      <span class="speed">Flying · {street.heightM} m up</span>
-      <button type="button" title="Hold to climb (Space)" {...held(1)}>Up</button>
-      <button type="button" title="Hold to sink (C)" {...held(-1)}>Down</button>
-      <button type="button" title="Come down (Space twice)" onclick={() => keys.tapFly()}>Land</button>
-    {:else if !street.outside}
-      <button type="button" onclick={() => street.goOutside()}>Go outside</button>
-    {:else if street.riding}
-      <span class="speed">{street.riding} · {street.speedKmh} km/h</span>
-      <button type="button" onclick={() => street.getOff()}>Get off</button>
-    {:else}
-      {#if street.air.fly}
-        <button
-          type="button"
-          disabled={!!street.air.fly.reason}
-          title={street.air.fly.reason ?? `${street.air.fly.label}: take off (Space twice)`}
-          onclick={() => keys.tapFly()}
-        >
-          Fly
-        </button>
+  {#if !street.fight.view}
+    <div class="street-bar" role="group" aria-label="Getting around">
+      {#if !street.riding && !street.flying}
+        <button type="button" disabled={!!street.air.jump} title={street.air.jump ?? 'Jump (Space)'} onclick={() => keys.tapJump()}>Jump</button>
       {/if}
-      {#each street.rides as r (r.uid ?? r.spec.animal ?? r.spec.mode)}
-        <button
-          type="button"
-          disabled={!!r.reason}
-          title={r.reason ?? (r.spec.animal ? `Ride ${r.spec.label}` : `Ride the ${r.spec.label.toLowerCase()}`)}
-          onclick={() => street.ride(r)}
-        >
-          {r.spec.animal ? `Ride ${r.spec.label}` : r.spec.label}
-        </button>
-      {/each}
-    {/if}
-  </div>
-  {#if street.putting}<PutPicker {street} />{:else if street.caring}<AnimalCare {street} />{/if}
+      {#if street.flying}
+        <span class="speed">Flying · {street.heightM} m up</span>
+        <button type="button" title="Hold to climb (Space)" {...held(1)}>Up</button>
+        <button type="button" title="Hold to sink (C)" {...held(-1)}>Down</button>
+        <button type="button" title="Come down (Space twice)" onclick={() => keys.tapFly()}>Land</button>
+      {:else if !street.outside}
+        <button type="button" onclick={() => street.goOutside()}>Go outside</button>
+      {:else if street.riding}
+        <span class="speed">{street.riding} · {street.speedKmh} km/h</span>
+        <button type="button" onclick={() => street.getOff()}>Get off</button>
+      {:else}
+        {#if street.air.fly}
+          <button
+            type="button"
+            disabled={!!street.air.fly.reason}
+            title={street.air.fly.reason ?? `${street.air.fly.label}: take off (Space twice)`}
+            onclick={() => keys.tapFly()}
+          >
+            Fly
+          </button>
+        {/if}
+        {#each street.rides as r (r.uid ?? r.spec.animal ?? r.spec.mode)}
+          <button
+            type="button"
+            disabled={!!r.reason}
+            title={r.reason ?? (r.spec.animal ? `Ride ${r.spec.label}` : `Ride the ${r.spec.label.toLowerCase()}`)}
+            onclick={() => street.ride(r)}
+          >
+            {r.spec.animal ? `Ride ${r.spec.label}` : r.spec.label}
+          </button>
+        {/each}
+      {/if}
+    </div>
+  {/if}
+  {#if street.fight.view}<FightHud fight={street.fight} />{:else if street.putting}<PutPicker {street} />{:else if street.caring}<AnimalCare
+      {street}
+    />{/if}
   <div class="prompts">
     {#if notice}<div class="notice" role="status">{notice}</div>{/if}
-    {#each street.putting || street.caring ? [] : prompts as thing, i (thing.id)}
+    {#each street.putting || street.caring || street.fight.view ? [] : prompts as thing, i (thing.id)}
       <div class="prompt" data-testid={thing.kind === 'door' || thing.kind === 'station' ? `world-${thing.kind}-prompt` : 'world-prompt'}>
         <span>
           <strong>{thing.label}</strong>

@@ -9,7 +9,7 @@ export interface Acting {
 }
 
 /** A drawn pose with some joints moved; the face goes along with the nose. */
-function posed(base: PoseId, joints: Partial<SkeletonPose>): SkeletonPose {
+export function posed(base: PoseId, joints: Partial<SkeletonPose>): SkeletonPose {
   const from = BUILTIN_POSES[base];
   const pose = { ...from, ...joints };
   const [dx, dy] = [pose.nose.x - from.nose.x, pose.nose.y - from.nose.y];

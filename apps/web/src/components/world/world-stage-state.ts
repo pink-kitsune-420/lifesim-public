@@ -14,6 +14,7 @@ import { resolveRenderStyleFromRender, type RenderStyle } from '../../lib/rig3d/
 import type { BodyAnimationId } from '../../lib/rig3d/rig3d-types';
 import { skyAt } from '../../lib/sky';
 import { actingFor, type Acting } from '../../lib/world/acting';
+import { fightBody, type FightBody, type Stance } from '../../lib/world/fight-body';
 import type { ActivityStation } from '../../lib/world/activity-stations';
 import { hashText } from '../../lib/world/prop-parts';
 import { resolveRoomTemplateKind, resolveRoomThemePalette, type RoomTemplateKind, type RoomThemePalette } from '../../lib/world/room-themes';
@@ -44,6 +45,8 @@ export interface WorldStageActor {
   pose: SkeletonPose;
   /** They hold `pose` exactly, rather than playing a loop over it. */
   held: boolean;
+  /** Sword and shield in hand. */
+  fight?: { body: FightBody; stance: Stance };
   palette: RigPalette;
   age: number;
   speciesModel: string;
@@ -347,7 +350,12 @@ export function projectWorldStageSnapshot(params: {
     const known = isPlayer || a.kind === 'companion' || a.kind === 'peer' || !!game.rel(game.player.id, a.id).flags.knowsName;
     const palette = resolveActorPaletteForWorld(game, a, isPlayer ? wearMode : undefined, adultAllowed);
     const vit = actorVitalityFromGame(game, realChar?.id);
-    const act: Acting | null = isPlayer && playerPose ? { bodyLoop: 'pose-static', pose: playerPose } : actingOf(a, elapsedSeconds);
+    const fight = a.stance && { body: fightBody(a.stance), stance: a.stance };
+    const act: Acting | null = fight
+      ? { bodyLoop: 'pose-static', pose: fight.body.pose }
+      : isPlayer && playerPose
+        ? { bodyLoop: 'pose-static', pose: playerPose }
+        : actingOf(a, elapsedSeconds);
     const spotMatch = a.spotId ? zone.spots.find((s) => s.spot.id === a.spotId)?.spot : undefined;
     return {
       id: a.id,
@@ -380,6 +388,7 @@ export function projectWorldStageSnapshot(params: {
       mood01: vit.mood01,
       speedMps: a.speedMps ?? 0,
       ...(a.doing ? { doing: a.doing } : {}),
+      ...(fight ? { fight } : {}),
     };
   });
 

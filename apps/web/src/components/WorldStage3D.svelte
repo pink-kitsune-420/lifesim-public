@@ -57,6 +57,8 @@
   import { companyHere, sharedRoomId, shareWhereabouts } from '../lib/world/company';
   import { actPanelInsets } from '../lib/world/act-panel';
   import { ActProps3D } from '../lib/world/act-props-3d';
+  import { FightGear3D, type Armed } from '../lib/world/fight-gear';
+  import { fightBody, outOf, type FightBody } from '../lib/world/fight-body';
   import { LooseThings3D } from '../lib/world/loose-things-3d';
   import { ShadowsBelow } from '../lib/world/shadows-below';
   import { StreetMovers3D } from '../lib/world/street-movers-3d';
@@ -430,7 +432,7 @@
       playerRig.root.visible = false;
     }
   }
-  const actorRigs = new Map<string, { rig: Rig3DInstance; key: string; x: number; z: number; yawRad: number }>();
+  const actorRigs = new Map<string, { rig: Rig3DInstance; key: string; x: number; z: number; yawRad: number; fighting?: boolean }>();
   let builtZoneId = '';
   let rafId = 0;
   let dragging = false;
@@ -463,6 +465,11 @@
 
   $effect(() => {
     camCtrl.setOptions({ mode: cameraMode, fovDeg, headBob });
+  });
+  // Another camera starts from its own view, not from the one before it.
+  $effect(() => {
+    cameraMode;
+    viewBefore = null;
   });
 
   $effect(() => {
@@ -585,6 +592,22 @@
     rig.setHandIkTarget?.('left', stroking || holding ? leftHand : null);
     rig.setHandIkTarget?.('right', holding ? rightHand : null);
   }
+  const fightGear = new FightGear3D();
+  let armed: Armed[] = [];
+  /** Take up a fighting stance: the body from the pose, and both hands to where sword and shield are. */
+  function takeStance(rig: Rig3DInstance, who: WorldActorState): FightBody {
+    const body = fightBody(who.stance!);
+    rig.applyPose(body.pose);
+    for (const [side, v, at] of [
+      ['left', leftHand, body.strap],
+      ['right', rightHand, body.grip],
+    ] as const) {
+      // prettier-ignore
+      const p = outOf(at, who);
+      rig.setHandIkTarget?.(side, v.set(p.x, p.y, p.z), 'fist');
+    }
+    return body;
+  }
   /** Hips on the saddle, however long the legs are. */
   function sitAtHeight(rig: Rig3DInstance, y: number) {
     const { lHip, rHip } = rig.getJointWorldPositions();
@@ -692,8 +715,11 @@
 
       entry.rig.root.position.set(entry.x, actor.y, entry.z);
       entry.rig.root.rotation.set(0, entry.yawRad, 0, 'YXZ');
-      const act = actingOf(actor, elapsed);
-      if (act?.pose) entry.rig.applyPose(act.pose);
+      const fighting = actor.stance ? takeStance(entry.rig, actor) : null;
+      if (!fighting && entry.fighting) for (const side of ['left', 'right'] as const) entry.rig.setHandIkTarget?.(side, null);
+      entry.fighting = !!fighting;
+      const act = fighting ? { bodyLoop: 'pose-static' as const, pose: fighting.pose } : actingOf(actor, elapsed);
+      if (act?.pose && !fighting) entry.rig.applyPose(act.pose);
       const bodyLoop = act?.bodyLoop ?? postureToBodyLoop(actor.posture, actor.locomotion);
       entry.rig.setAnimationState?.({
         bodyLoop,
@@ -712,6 +738,7 @@
       if (act?.pose && !(chibiOn && actor.posture === 'sit'))
         setDown(entry.rig, act.pose, { x: entry.x, y: actor.y, z: entry.z, yawRad: entry.yawRad });
       else liftOntoSeat(entry.rig, act?.pose ? 'seated' : bodyLoop, actor.y);
+      if (fighting) armed.push({ id: actor.id, at: actor, stance: actor.stance!, body: fighting, joints: entry.rig.getJointWorldPositions() });
     }
   }
 
@@ -725,7 +752,7 @@
   }
 
   /** Move in on the player while they do something hands-on, to where it can be seen, and back afterwards. */
-  function frameAct(perch: Perch | null, dt: number, toward: number | null) {
+  function frameAct(perch: Perch | null, dt: number, toward: number | null, fighting = false) {
     const cur = camCtrl.getOptions();
     if ((perch || toward !== null) && !viewBefore) viewBefore = { yawRad: cur.yawRad, pitchRad: cur.pitchRad, distanceM: cur.distanceM };
     if (!viewBefore) return;
@@ -744,6 +771,9 @@
       // Further back on a phone, where the view above the words is small.
       want = { ...viewBefore, distanceM: viewBefore.distanceM * (ui.narrow ? 1.5 : 0.85) };
       if (cameraMode === 'third-person') want = { ...want, pitchRad: 0.22, yawRad: side };
+      // Over the shoulder on your shield side, to see what is coming.
+      if (fighting && cameraMode === 'third-person')
+        want = { ...want, pitchRad: 0.3, yawRad: toward + Math.PI + 0.85, distanceM: viewBefore.distanceM };
       else if (cameraMode === 'first-person') want = { ...want, pitchRad: 0, yawRad: toward + Math.PI };
     }
     const k = 1 - Math.exp(-dt * 5);
@@ -964,6 +994,7 @@
     keysHeld.right = false;
     keysHeld.sprint = false;
     street.airKeys.letGo();
+    street.fight.letGo();
     joystickActive = false;
     joystickVec = { x: 0, y: 0 };
     dragging = false;
@@ -1031,6 +1062,7 @@
     ) {
       return;
     }
+    if (street.fight.press(e)) return;
     const k = e.key.toLowerCase();
     if (k === 'w' || e.key === 'ArrowUp') keysHeld.forward = true;
     else if (k === 's' || e.key === 'ArrowDown') keysHeld.backward = true;
@@ -1052,6 +1084,7 @@
 
   function onKeyUp(e: KeyboardEvent) {
     street.airKeys.release(e);
+    street.fight.release(e);
     const k = e.key.toLowerCase();
     if (k === 'w' || e.key === 'ArrowUp') keysHeld.forward = false;
     else if (k === 's' || e.key === 'ArrowDown') keysHeld.backward = false;
@@ -1308,7 +1341,9 @@
       const perch = worldCtrl.getActPerch();
       const act = perch ? playerAct.now : null;
       const partner = act ? null : worldCtrl.getTalkPartner();
-      if (!dragging) frameAct(act ? perch : null, rawDt, partner ? Math.atan2(partner.x - player.x, partner.z - player.z) : null);
+      const rival = worldCtrl.getRival();
+      const facing = rival ?? partner;
+      if (!dragging) frameAct(act ? perch : null, rawDt, facing ? Math.atan2(facing.x - player.x, facing.z - player.z) : null, !!rival);
 
       if (pendingStationId) {
         const st = stations.find((s) => s.id === pendingStationId);
@@ -1368,6 +1403,7 @@
       const animDt = dt > 0 ? dt : rawDt;
 
       syncPlayerRig();
+      armed = [];
       if (playerRig) {
         const vit = actorVitalityOf();
         playerRig.root.visible = !ride || ride.spec.seatY !== null;
@@ -1375,18 +1411,20 @@
         playerRig.root.rotation.set(0, player.yawRad, 0, 'YXZ');
         const air = act ? null : aloftLook(player, animElapsed);
         // Up on a horse, or with a hand on one.
-        const hands = act || air || !isHandling(player) ? null : actingOf(player, animElapsed);
+        const fighting = !act && !air && player.stance ? takeStance(playerRig, player) : null;
+        const hands = act || air || fighting || !isHandling(player) ? null : actingOf(player, animElapsed);
         if (act) playerRig.applyPose(act.pose);
         else if (air?.pose ?? hands?.pose) playerRig.applyPose((air?.pose ?? hands?.pose)!);
-        else if (wasActing) playerRig.applyPose(BUILTIN_POSES['studio-stand'] ?? Object.values(BUILTIN_POSES)[0]!);
-        wasActing = !!(act ?? air?.pose ?? hands?.pose);
-        const bodyLoop: BodyAnimationId = act
-          ? 'pose-static'
-          : directorBodyLoop !== 'auto'
-            ? (directorBodyLoop as BodyAnimationId)
-            : ride?.spec.prop === 'bike'
-              ? 'seated'
-              : (air?.bodyLoop ?? hands?.bodyLoop ?? postureToBodyLoop(...standingUp(player)));
+        else if (wasActing && !fighting) playerRig.applyPose(BUILTIN_POSES['studio-stand'] ?? Object.values(BUILTIN_POSES)[0]!);
+        wasActing = !!(act ?? air?.pose ?? hands?.pose ?? fighting);
+        const bodyLoop: BodyAnimationId =
+          act || fighting
+            ? 'pose-static'
+            : directorBodyLoop !== 'auto'
+              ? (directorBodyLoop as BodyAnimationId)
+              : ride?.spec.prop === 'bike'
+                ? 'seated'
+                : (air?.bodyLoop ?? hands?.bodyLoop ?? postureToBodyLoop(...standingUp(player)));
         playerRig.setAnimationState?.({
           bodyLoop,
           activeModAnimationId: directorModAnim || null,
@@ -1404,13 +1442,16 @@
             grounded: !air,
           },
         });
-        handsOn(playerRig, hands ? player : null, animElapsed);
+        if (fighting) handled = true;
+        else handsOn(playerRig, hands ? player : null, animElapsed);
         playerRig.update?.(animDt, animElapsed);
         playerRig.root.updateMatrixWorld(true);
         if (act && act.prop !== 'pullup-bar' && perch?.posture !== 'sit') setDown(playerRig, act.pose, player);
         else if (ride && hands) sitAtHeight(playerRig, player.y + HIP_HEIGHT);
         else if (hands?.pose && player.motion === 'petting-low') setDown(playerRig, hands.pose, player);
+        else if (fighting) setDown(playerRig, fighting.pose, player);
         else if (!air) liftOntoSeat(playerRig, act && perch?.posture === 'sit' ? 'seated' : bodyLoop, player.y);
+        if (fighting) armed.push({ id: player.id, at: player, stance: player.stance!, body: fighting, joints: playerRig.getJointWorldPositions() });
       }
 
       if (worldMats) actProps3D.update(act, perch, player, playerRig?.getJointWorldPositions() ?? null, worldMats, animElapsed);
@@ -1418,6 +1459,8 @@
 
       const secondary = readyForWorldActivity([...worldCtrl.getNpcsInRoom(), ...companyHere(worldCtrl)], player.roomId);
       syncSecondaryActors(secondary, animDt, animElapsed);
+      if (worldMats) fightGear.update(armed, worldMats);
+      if (fightGear.group.parent !== scene) scene.add(fightGear.group);
       if (session.game) {
         syncWorldStage3DChoreography(session.game.player.id, playerRig, actorRigs, animDt, player.roomId);
       }
@@ -1457,13 +1500,13 @@
         lead: sense.lead,
         solidAt: outdoors ? (x, y, z) => worldCtrl!.getOpenWorld().solidAt(x, y, z) : undefined,
       });
-      const near = act || partner ? 1 : 0;
+      const near = act || facing ? 1 : 0;
       closeUp += (near - closeUp) * (1 - Math.exp(-rawDt * 5));
       if (Math.abs(closeUp - near) < 0.004) closeUp = near;
       for (const cam of [perspCam, orthoCam]) {
         if (closeUp > 0) {
           // Centre on the part of the view the controls leave free.
-          const covered = actPanelInsets(cw, ch, ui.narrow, !!partner);
+          const covered = actPanelInsets(cw, ch, ui.narrow, !!partner, !!worldCtrl.duel);
           cam.setViewOffset(cw, ch, (closeUp * covered.right) / 2, (closeUp * covered.bottom) / 2, cw, ch);
         } else if (cam.view?.enabled) cam.clearViewOffset();
       }
@@ -1549,6 +1592,7 @@
     movers3D.clear();
     animals3D.clear();
     actProps3D.clear();
+    fightGear.clear();
     freeWorldHydratedPolish(worldHydratedPolish);
     worldHydratedPolish = [];
     clearOverlay2DSurface(overlayCanvasEl);

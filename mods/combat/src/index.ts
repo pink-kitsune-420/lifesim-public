@@ -1,7 +1,7 @@
 // Arms and armour: sword and shield, what armour is worth, and what wounds do to you. Setting-free: a place tagged
 // `training` has straw men and wooden swords, and a setting lists who spars in the `sparring-partners` registry.
 import { SLOTS, type ActionCtx, type ActionVariant, type Game, type Id, type ModDefinition, type Panel } from '@lifesim/engine';
-import { registerActionCategory } from '@lifesim/mod-core-life';
+import { registerActionCategory, type AirLimit } from '@lifesim/mod-core-life';
 import { ARMOUR, ARMS_ITEMS, WEAPONS, type Armour, type Stroke, type Weapon } from './arms';
 import {
   armourOf,
@@ -68,8 +68,8 @@ export function partnersHere(game: Game, who: Id): { id: Id; label: string; reas
   return [
     ...people.map((c) => ({
       id: c.id,
-      label: `Spar with ${c.name}`,
-      reason: armsLeft(game, c.id) < 0.6 || legsLeft(game, c.id) < 0.6 ? `${c.name} is nursing a bruise too many.` : null,
+      label: `Spar with ${game.displayName(who, c.id)}`,
+      reason: armsLeft(game, c.id) < 0.6 || legsLeft(game, c.id) < 0.6 ? 'Nursing a bruise too many.' : null,
     })),
     { id: STRAW, label: 'Practise on the straw man', reason: null },
   ];
@@ -89,6 +89,8 @@ export function unfit(game: Game, who: Id): string | null {
 export function startBout(game: Game, who: Id, foe: Id): Bout {
   const bout = beginBout(game, who, foe);
   const says = partnerOf(game, foe)?.says?.start;
+  // Nobody crosses swords with a stranger: names come first.
+  if (foe !== STRAW && !game.rel(who, foe).flags.knowsName) game.setRelFlag(who, foe, 'knowsName', true);
   game.narrate(
     foe === STRAW
       ? 'You take a wooden sword from the rack. The straw man waits with great patience.'
@@ -205,6 +207,11 @@ export const combat: ModDefinition = {
       run(game) {
         for (const c of Object.values(game.world.characters)) if (c.flags.medicalState || c.flags.blood) stepBlood(game, c.id);
       },
+    });
+
+    api.registry<AirLimit>('air-limits')?.add({
+      id: 'leg-wound',
+      stops: (game, who, what) => (what === 'jump' && legsLeft(game, who) < 0.75 ? 'Not on that leg.' : null),
     });
 
     const fighting = (ctx: ActionCtx) => boutOf(ctx.game.world)?.who === ctx.actor.id;

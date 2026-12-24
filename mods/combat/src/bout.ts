@@ -76,7 +76,7 @@ export function beginBout(game: Game, who: Id, foe: Id, to = foe === STRAW ? 0 :
   return bout;
 }
 
-const COST = 9;
+const COST = 12;
 /** Breath that comes back in a second of not swinging. */
 export const BREATH_A_SECOND = 5;
 /** Under this there is no strength left for a stroke. */
@@ -108,6 +108,7 @@ export function strike(game: Game, by: Side, stroke: Stroke, guard: Guard, timin
     weapon,
     power: arm * (0.6 + 0.4 * (breath[by] / 100)),
     skill: skillOf(game, id(by)),
+    spent: Math.max(0, 1 - breath[by] / 50),
     guard: alive(to) ? guard : 'none',
     timing: Math.max(0, Math.min(1, timing || 0)),
     guardSkill: skillOf(game, id(to)),

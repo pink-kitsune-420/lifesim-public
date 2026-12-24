@@ -1,3 +1,5 @@
+import type { Duel } from './duel';
+import type { Stance } from './fight-body';
 import {
   currentRoomOf,
   currentSpotOf,
@@ -68,6 +70,8 @@ export interface WorldActorState {
   distanceDeltaM?: number;
   /** What their body is doing while they stand, sit or lie there. */
   motion?: string;
+  /** Sword and shield in hand: how they stand right now. */
+  stance?: Stance;
   /** The height of what is under them, when they are above it. */
   floorY?: number;
   /** The same in words: "cooking". */
@@ -859,11 +863,98 @@ export class WorldController {
   getNpcsInRoom(): WorldActorState[] {
     let list = this.residents.list();
     if (this.outside.active) list = list.map((n) => ({ ...n, y: this.groundAt(n.x, n.z) }));
+    const { duel } = this;
+    if (duel && !duel.set.straw) {
+      const { foe } = duel;
+      const fighting = {
+        x: foe.x,
+        z: foe.z,
+        yawRad: foe.yawRad,
+        posture: 'stand' as const,
+        locomotion: 'idle' as const,
+        motion: undefined,
+        doing: 'sparring',
+      };
+      const how = duel.on && !duel.leaving ? { stance: duel.stance('them') } : { locomotion: 'walk' as const, speedMps: 1.5 };
+      list = list.map((n) => (n.id === duel.set.foe ? { ...n, ...fighting, y: this.groundAt(foe.x, foe.z), ...how } : n));
+    }
     const other = this.talkingTo && list.find((n) => n.id === this.talkingTo);
     if (!other || other.posture === 'lie') return list;
     // In conversation they turn to you, and stay seated if they were.
     const yawRad = other.posture === 'stand' ? Math.atan2(this.player.x - other.x, this.player.z - other.z) : other.yawRad;
     return list.map((n) => (n === other ? { ...n, yawRad, motion: 'talking', locomotion: 'idle' as const } : n));
+  }
+
+  /** The bout that is being fought here, if there is one. */
+  duel: Duel | null = null;
+  /** 0 to 1: how well their legs carry them. */
+  pace = 1;
+
+  /** Where someone to fight is standing; null asks for the nearest straw man. */
+  foeSpot(id: string | null): { x: number; z: number; yawRad: number } | null {
+    if (id) {
+      const n = this.residents.list().find((r) => r.id === id);
+      return n ? { x: n.x, z: n.z, yawRad: n.yawRad } : null;
+    }
+    const s = this.strawMan(40);
+    return s && { x: s.x, z: s.z, yawRad: 0 };
+  }
+
+  /** The nearest straw man within so many metres. */
+  strawMan(within: number): { x: number; z: number } | null {
+    if (!this.outside.active) return null;
+    const { x, z } = this.player;
+    const far = (o: { x: number; z: number }) => Math.hypot(o.x - x, o.z - z);
+    const all = this.outside.open.near(x, z, within).flatMap((c) => c.objects.filter((o) => o.kind === 'straw-man'));
+    const near = all.sort((a, b) => far(a) - far(b))[0];
+    return near && far(near) <= within ? { x: near.x, z: near.z } : null;
+  }
+
+  /** Who they are fighting right now, and where. */
+  getRival(): { x: number; z: number; yawRad: number } | null {
+    return this.duel?.on && !this.duel.leaving ? this.duel.foe : null;
+  }
+
+  beginDuel(duel: Duel): void {
+    if (this.outside.active && this.outside.ride) this.dismount();
+    this.duel = duel;
+    this.tending = null;
+    Object.assign(this.player, { posture: 'stand' as const, motion: undefined });
+    const { x, z } = duel.foe;
+    const gap = duel.gap(this.player) || 1;
+    const close = duel.set.straw ? 1.25 : 1.7;
+    if (gap > close) this.setWalkTarget(x + ((this.player.x - x) / gap) * close, z + ((this.player.z - z) / gap) * close);
+  }
+
+  endDuel(): void {
+    if (this.duel) this.duel.leaving = true;
+    this.player.stance = undefined;
+  }
+
+  /** Each keeps facing the other, and the fight moves them both. */
+  private stepDuel(dt: number, input: WorldMoveInput): WorldMoveInput {
+    const { duel, player: me } = this;
+    if (!duel) return input;
+    const street = this.outside.active;
+    const move = (from: { x: number; z: number }, to: { x: number; z: number }) =>
+      street ? this.outside.open.slide(from.x, from.z, to.x, to.z, 0.3) : this.zone.clampPosition(to.x, to.z);
+    if (duel.step(dt, me, me.distanceDeltaM ?? 0, move)) this.duel = null;
+    if (!this.duel || duel.leaving) return input;
+    me.stance = duel.on ? duel.stance('you') : undefined;
+    if (!duel.on) return input;
+    this.walkWaypoints = [];
+    const { shove } = duel;
+    if (shove.x || shove.z) {
+      const to = move(me, { x: me.x + shove.x, z: me.z + shove.z });
+      Object.assign(me, { x: to.x, z: to.z });
+    }
+    const still = duel.set.play.you.phase === 'step';
+    return {
+      moveX: still ? 0 : input.moveX,
+      moveZ: still ? 0 : input.moveZ,
+      strafeMode: true,
+      facingYawRad: Math.atan2(duel.foe.x - me.x, duel.foe.z - me.z),
+    };
   }
 
   /** In conversation with a resident: walk up to them, then face them. Null when it's over. */
@@ -1103,8 +1194,9 @@ export class WorldController {
   }
 
   /** Advance player physics, click-to-walk pathing, smooth turning, wall collisions, and doorway portal triggers. */
-  step(dtSeconds: number, input: WorldMoveInput, onPortal?: (portal: WorldPortal) => void): { moved: boolean; portalTriggered: WorldPortal | null } {
+  step(dtSeconds: number, given: WorldMoveInput, onPortal?: (portal: WorldPortal) => void): { moved: boolean; portalTriggered: WorldPortal | null } {
     const dt = clamp(dtSeconds, 0, 0.1);
+    const input = this.stepDuel(dt, given);
     if (this.portalCooldownSec > 0) this.portalCooldownSec = Math.max(0, this.portalCooldownSec - dt);
     this.residents.tick(dt, this.clock.minutesPerSecond, this.clock.running);
     this.residents.step(dt, this.outside.active);
@@ -1137,7 +1229,13 @@ export class WorldController {
       this.walkWaypoints = [];
       this.player.posture = 'stand';
       desiredSprint = !!input.sprint;
-      const targetSpeed = flying ? (desiredSprint ? 13 : 7.5) : street ? (desiredSprint ? 5.2 : 2.4) : desiredSprint ? 3.4 : 1.75;
+      const targetSpeed = this.duel?.on
+        ? 1.7 * this.pace
+        : flying
+          ? desiredSprint
+            ? 13
+            : 7.5
+          : (street ? (desiredSprint ? 5.2 : 2.4) : desiredSprint ? 3.4 : 1.75) * this.pace;
       const nx = mx / manualMag;
       const nz = mz / manualMag;
       desiredVx = nx * targetSpeed;
@@ -1153,7 +1251,7 @@ export class WorldController {
       } else {
         this.player.posture = 'stand';
         desiredSprint = !!input.sprint;
-        const maxSpeed = flying ? (desiredSprint ? 13 : 7.5) : street ? (desiredSprint ? 5.2 : 2.4) : desiredSprint ? 3.2 : 1.75;
+        const maxSpeed = flying ? (desiredSprint ? 13 : 7.5) : (street ? (desiredSprint ? 5.2 : 2.4) : desiredSprint ? 3.2 : 1.75) * this.pace;
         const speed = Math.min(maxSpeed, dist / Math.max(0.016, dt));
         const nx = dx / dist;
         const nz = dz / dist;
@@ -1266,7 +1364,7 @@ export class WorldController {
       }
     }
 
-    return { moved: moved || turning || lifted, portalTriggered };
+    return { moved: moved || turning || lifted || !!this.duel, portalTriggered };
   }
 
   /** Turn toward whoever you're talking with, once you've walked up. True while turning. */

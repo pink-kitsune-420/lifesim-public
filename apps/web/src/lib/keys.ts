@@ -74,6 +74,8 @@ export function keysForMode(walkable: boolean): [string, string][] {
     ['Page Up / Page Down', 'Tilt the view (2D)'],
     ['0', 'Reset the camera'],
     ['F', 'Act: everything you can do (type to search, ↓ to the list)'],
+    ['J K L I', 'In a bout: strike high, to the side, low, or thrust'],
+    ['F, C, Space', 'In a bout: shield up, shield low, step back'],
     ['1 – 6', 'Do one of the visible things in Now'],
     ['B', 'Open Bag & Pockets'],
     ['P or Esc', 'Menu: settings, save/load, Story Director…'],

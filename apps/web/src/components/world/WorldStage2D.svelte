@@ -41,6 +41,7 @@
   import { readyForWorldActivity, registerWorldChoreographyProbe, resolveWorldStage2DSideActors } from './world-choreography-bridge';
   import type { WorldPortal } from '../../lib/world/world-interfaces';
   import SpeechBubbles from './SpeechBubbles.svelte';
+  import { fightGear2D } from './paint-fight-2d';
   import WorldStreetHud from './WorldStreetHud.svelte';
   import { paintAnimal } from './paint-animal-2d';
   import { splitAtNeck, type AnimalShape } from '../../lib/world/animal-body';
@@ -490,6 +491,7 @@
     keysHeld.right = false;
     keysHeld.sprint = false;
     street.airKeys.letGo();
+    street.fight.letGo();
     if (turning) stopTurning();
     joystickActive = false;
     joystickVec = { x: 0, y: 0 };
@@ -529,6 +531,7 @@
       document.querySelector('dialog:modal')
     )
       return;
+    if (street.fight.press(e)) return;
     const k = e.key.toLowerCase();
     if (k === 'w' || e.key === 'ArrowUp') keysHeld.forward = true;
     else if (k === 's' || e.key === 'ArrowDown') keysHeld.backward = true;
@@ -553,6 +556,7 @@
 
   function onKeyUp(e: KeyboardEvent) {
     street.airKeys.release(e);
+    street.fight.release(e);
     const k = e.key.toLowerCase();
     if (k === 'w' || e.key === 'ArrowUp') keysHeld.forward = false;
     else if (k === 's' || e.key === 'ArrowDown') keysHeld.backward = false;
@@ -751,7 +755,9 @@
 
       const perch = worldCtrl.getActPerch();
       const act = perch ? playerAct.now : null;
-      const partner = act ? null : worldCtrl.getTalkPartner();
+      const rival = act ? null : worldCtrl.getRival();
+      const partner = act ? null : (worldCtrl.getTalkPartner() ?? rival);
+      if (worldCtrl.duel) dirty = true;
       const near = act || partner ? 1 : 0;
       closeUp += (near - closeUp) * (1 - Math.exp(-rawDt * 5));
       if (Math.abs(closeUp - near) > 0.004) dirty = true;
@@ -887,7 +893,7 @@
       // Step back a little if that brings the far wall, and whoever works there, into view.
       if (!outside) s = Math.max(s * 0.88, Math.min(s, (ch - 60) / (lies.d * kz + WALL_HEIGHT * ky)));
       // Keep clear of the controls.
-      const covered = actPanelInsets(cw, ch, ui.narrow, !!partner);
+      const covered = actPanelInsets(cw, ch, ui.narrow, !!partner, !!worldCtrl.duel);
       const vh = ch - closeUp * covered.bottom;
       let nearer = 1.45;
       // Room for both heads, and what they say above them.
@@ -1411,7 +1417,7 @@
             showVitalsFx: true,
             elapsedSeconds: animElapsed,
             animationState: { bodyLoop },
-            ...(actor.held ? { liveJoints3D: jointsFromPose(actor.pose), stageMetres: true } : {}),
+            ...(actor.held ? { liveJoints3D: actor.fight?.body.joints ?? jointsFromPose(actor.pose), stageMetres: true } : {}),
           });
         const placed = (mode: 'chibi' | 'anime') => {
           const f = figure(mode);
@@ -1443,6 +1449,18 @@
               ctx.stroke();
             }
             ctx.restore();
+            const { rWrist, lWrist } = frame.joints;
+            const gear =
+              actor.fight && rWrist && lWrist
+                ? fightGear2D(
+                    ctx,
+                    actor.fight.body,
+                    actor.fight.stance,
+                    { grip: rWrist, strap: lWrist },
+                    { yawDeg, ppm: figureH / (chibi > 0.5 ? 2 : 1.68), above: Math.min(1, kz) },
+                  )
+                : null;
+            gear?.behind();
             paintRigActor(
               ctx,
               frame,
@@ -1459,6 +1477,7 @@
               art,
               1,
             );
+            gear?.front();
           },
         });
         if (actor.isPlayer && act && perch) {

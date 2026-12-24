@@ -283,7 +283,7 @@ export const SPARRING: SparringPartner[] = [
   },
   {
     id: 'tibalt',
-    skill: 14,
+    skill: 24,
     likes: 'high',
     says: {
       start: '“Not the face. Or the hands. I need those.”',

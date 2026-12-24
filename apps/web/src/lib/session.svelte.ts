@@ -798,6 +798,18 @@ class Session extends SessionSaves {
     void this.save();
   }
 
+  private saveSoon: ReturnType<typeof setTimeout> | undefined;
+  /** The same for things that come thick and fast, like blows in a fight: saved once they let up, and every few seconds. */
+  mutateLive(fn: (game: Game) => void) {
+    if (!this.game || this.takenOver) return;
+    fn(this.game);
+    this.version++;
+    this.saveSoon ??= setTimeout(() => {
+      this.saveSoon = undefined;
+      void this.save();
+    }, 3000);
+  }
+
   /** A follow-up step (`auto` options) running by itself, or a resolved promise. */
   private background: Promise<unknown> = Promise.resolve();
 

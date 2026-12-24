@@ -5,14 +5,18 @@ import {
   animalsOf,
   atHome,
   boardItem,
+  boutOf,
   deckItem,
   doorClosed,
   needsEquipment,
+  partnersHere,
   rideFare,
   thingsToPutOn,
   roomsOfPlace,
+  STRAW,
   STREET,
   type Surface,
+  unfitToFight,
   wildTileOf,
   worldMapChunkDb,
 } from '@lifesim/bundled';
@@ -28,7 +32,7 @@ import type { WorldPortal } from './world-interfaces';
 /** Something the player can do right here. Every view offers this same list, whatever it draws. */
 export interface Interactable {
   id: string;
-  kind: 'door' | 'way' | 'station' | 'person' | 'vehicle' | 'item' | 'seat' | 'surface' | 'animal';
+  kind: 'door' | 'way' | 'station' | 'person' | 'vehicle' | 'item' | 'seat' | 'surface' | 'animal' | 'spar';
   label: string;
   detail?: string;
   /** What the button says. */
@@ -138,6 +142,24 @@ export function interactablesNear(game: Game, ctrl: WorldController, everything 
     const verb = passing ? 'Say hello' : 'Talk';
     out.push({ id: `person:${n.id}`, kind: 'person', label: n.name, detail: n.doing, verb, x: n.x, z: n.z, blocked: null, target: n.id });
   }
+  // Someone to cross wooden swords with, or the straw man.
+  if (!boutOf(game.world))
+    for (const p of partnersHere(game, game.player.id)) {
+      const straw = p.id === STRAW;
+      const them = straw ? ctrl.strawMan(everything ? 60 : 1.9) : ctrl.getNpcsPresent().find((n) => n.id === p.id);
+      if (!them || (!straw && far(them) > reach(REACH.person))) continue;
+      out.push({
+        id: `spar:${p.id}`,
+        kind: 'spar',
+        label: straw ? 'Straw man' : game.displayName(game.player.id, p.id),
+        detail: 'Wooden swords',
+        verb: straw ? 'Practise' : 'Spar',
+        x: them.x,
+        z: them.z,
+        blocked: p.reason ?? unfitToFight(game, game.player.id),
+        target: p.id,
+      });
+    }
   for (const t of ctrl.getLooseThings()) {
     if (t.kind === 'item' && far(t) <= reach(REACH.item))
       out.push({ id: `item:${t.id}`, kind: 'item', label: t.label, verb: 'Pick up', x: t.x, z: t.z, blocked: null, target: t.id });
@@ -202,7 +224,7 @@ export function interactablesNear(game: Game, ctrl: WorldController, everything 
 
   // Doors first: it's what you walked up for. Then whatever is closest. Where you choose from a list, things to
   // do come before things to pick up.
-  const order = { station: 0, person: 0, way: 0, seat: 0, vehicle: 0, door: 0, animal: 0, surface: 100, item: 200 } as const;
+  const order = { station: 0, person: 0, spar: 0.2, way: 0, seat: 0, vehicle: 0, door: 0, animal: 0, surface: 100, item: 200 } as const;
   const rank = (i: Interactable) => (everything ? order[i.kind] : i.kind === 'door' ? -100 : i.kind === 'surface' ? 50 : 0) + far(i);
   return out.sort((a, b) => rank(a) - rank(b));
 }
