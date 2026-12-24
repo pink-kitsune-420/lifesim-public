@@ -21,6 +21,7 @@ export * from './anatomy-physiology';
 export * from './dqs-skinning';
 export * from './limb-ik';
 export * from './species-posture-adapter';
+export * from './choreography';
 export * from './species-registry';
 export * from './body-plan';
 export * from './species-model-builder';

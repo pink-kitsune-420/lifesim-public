@@ -9,7 +9,9 @@
     pairMotions,
     extraPairMotions,
     groupLayouts,
+    indexForSlot,
     placementControls,
+    slotForIndex,
     loadPair,
     writePair,
     type ActorSlot,
@@ -28,13 +30,17 @@
   let newLinkFrom = $state<ActorSlot>('A');
   let newLinkTo = $state<ActorSlot>('B');
   let newLinkAction = $state('');
+  const slotOptions = $derived(Array.from({ length: Math.max(2, s.actorCount) }, (_, i) => slotForIndex(i)));
   const linkOptions = $derived.by(() => {
     // Discovery depends on the live roots, including those created on the next stage frame.
     void s.rosterVersion;
     return s.actionsForPair(newLinkFrom, newLinkTo);
   });
   $effect(() => {
-    const active = (slot: ActorSlot) => 'ABCD'.indexOf(slot) < s.actorCount;
+    const active = (slot: ActorSlot) => {
+      const idx = indexForSlot(slot);
+      return idx >= 0 && idx < s.actorCount;
+    };
     if (!active(newLinkFrom)) newLinkFrom = 'A';
     if (!active(newLinkTo)) newLinkTo = 'B';
     const opts = linkOptions;
@@ -603,20 +609,46 @@
   {/if}
   <section class="group-staging" data-testid="pair-group-staging">
     <div class="row">
-      <strong>Group Staging (2–4 Actors)</strong>
+      <strong>Group Staging (Dynamic {s.actorCount}-Actor)</strong>
       <div class="row" role="group" aria-label="Actor count">
-        {#each [2, 3, 4] as count (count)}
+        {#each [2, 3, 4, 6] as count (count)}
           <button
             type="button"
             class:active-cat={s.actorCount === count}
             aria-pressed={s.actorCount === count}
-            onclick={() => s.setActorCount(count as 2 | 3 | 4)}
+            onclick={() => s.setActorCount(count)}
           >
-            {count} Actors
+            {count}
           </button>
         {/each}
+        <button type="button" onclick={() => s.addActor()}>+ Actor</button>
+        <button type="button" disabled={s.actorCount <= 2} onclick={() => s.removeActor()}>− Actor</button>
       </div>
     </div>
+    <div class="row">
+      <label>
+        Furniture anchor
+        <select aria-label="Furniture anchor" bind:value={s.furniture}>
+          <option value="none">None (floor)</option>
+          <option value="bed">Bed</option>
+          <option value="couch">Couch</option>
+          <option value="chair">Chair</option>
+          <option value="bench">Bench</option>
+          <option value="table">Table</option>
+          <option value="wall">Wall</option>
+        </select>
+      </label>
+      <label>
+        <input type="checkbox" bind:checked={s.autoSolveChoreography} /> Auto-solve IK &amp; LOD
+      </label>
+    </div>
+    {#if s.lodAssignments.length > 0}
+      <div class="row" aria-label="Actor LOD tiers">
+        {#each s.lodAssignments as lod (lod.slotId)}
+          <small><b>{lod.slotId}</b>: {lod.tier}</small>
+        {/each}
+      </div>
+    {/if}
     <div class="row">
       {#each groupLayouts as preset (preset.id)}
         <button type="button" disabled={s.playingCues} onclick={() => s.applyGroupLayout(preset)}>{preset.label}</button>
@@ -636,7 +668,7 @@
       {#each s.extraActors.slice(0, s.actorCount - 2) as ext (ext.id)}
         <div style="border-top:1px solid var(--line);padding-top:0.4rem;">
           <div class="row">
-            <strong>Actor {ext.id} ({s.suppliedActors >= (ext.id === 'C' ? 3 : 4) ? 'Preset' : ext.partner})</strong>
+            <strong>Actor {ext.id} ({s.suppliedActors > indexForSlot(ext.id) ? 'Preset' : ext.partner})</strong>
             <label>
               <input type="checkbox" checked={ext.allow} onchange={(e) => s.setExtraActor(ext.id, { allow: e.currentTarget.checked })} /> Allow {ext.id}
             </label>
@@ -723,8 +755,6 @@
       {/each}
     {/if}
     {#if s.actions.length}
-      {@const slotOptions =
-        s.actorCount === 4 ? (['A', 'B', 'C', 'D'] as const) : s.actorCount === 3 ? (['A', 'B', 'C'] as const) : (['A', 'B'] as const)}
       <div style="border-top:1px solid var(--line);padding-top:0.4rem;">
         <div class="row">
           <strong>Shared / Multi-Actor Slot Links</strong>
