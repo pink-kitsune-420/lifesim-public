@@ -26,7 +26,7 @@
   import { StreetState } from '../../lib/world/street.svelte';
   import { WorldController } from '../../lib/world/world-controller';
   import ModHudOverlay from '../ModHudOverlay.svelte';
-  import { applyWorldStyleFinish2D, paintVnBackdrop } from './world-backdrop-2d';
+  import { applyWorldStyleFinish2D, paintVnBackdrop, paintVnWater } from './world-backdrop-2d';
   import { dispatchWorldStation } from './world-station-dispatch';
   import { applyProjectedHandTargetsToRig2DFrame, worldChoreographySession } from '../../lib/rig3d/choreography';
   import { readyForWorldActivity, registerWorldChoreographyProbe, resolveWorldStageVNCast } from './world-choreography-bridge';
@@ -291,7 +291,7 @@
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
       ctx.clearRect(0, 0, cw, ch);
 
-      if (bgImg && bgImg.complete && bgImg.naturalWidth > 0) {
+      if (!worldCtrl.diving && bgImg && bgImg.complete && bgImg.naturalWidth > 0) {
         // Cover-fit room backdrop
         const scale = Math.max(cw / bgImg.naturalWidth, ch / bgImg.naturalHeight);
         const dw = bgImg.naturalWidth * scale;
@@ -302,19 +302,21 @@
       } else {
         const { lineArtAmount, inkColor } = activeRenderStyle.lineArt;
         const look = { ink: lineArtAmount > 0.1 ? inkColor : null, daylight: snap.daylight01 };
-        paintVnBackdrop(
-          ctx,
-          zone,
-          worldCtrl.getOpenWorld(),
-          worldCtrl.getPlayer(),
-          look,
-          snap.sky,
-          cw,
-          ch,
-          worldCtrl.getLooseThings(),
-          skylineAt(session.game!.world, worldCtrl.getPlayer().x, worldCtrl.getPlayer().z),
-          worldCtrl.getAnimals(),
-        );
+        if (worldCtrl.diving) paintVnWater(ctx, worldCtrl.getOpenWorld(), worldCtrl.getPlayer(), look, snap.sky, cw, ch, animElapsed);
+        else
+          paintVnBackdrop(
+            ctx,
+            zone,
+            worldCtrl.getOpenWorld(),
+            worldCtrl.getPlayer(),
+            look,
+            snap.sky,
+            cw,
+            ch,
+            worldCtrl.getLooseThings(),
+            skylineAt(session.game!.world, worldCtrl.getPlayer().x, worldCtrl.getPlayer().z),
+            worldCtrl.getAnimals(),
+          );
       }
 
       // Draw crisp bust / upper-body live 2D rigged portraits, projected from shared choreography when active.
@@ -511,7 +513,9 @@
       </div>
       <div class="vn-lines">
         <div class="vn-lines-inner">
-          {#if ambience && !showHistory}<p class="vn-ambience">{street.area ? `Out in the ${street.area}.` : ambience}</p>{/if}
+          {#if ambience && !showHistory}<p class="vn-ambience">
+              {street.diving ? 'Under the water.' : street.area ? `Out in the ${street.area}.` : ambience}
+            </p>{/if}
           {#each recentLines as line (line.seq)}
             <p class="vn-line {line.kind}">
               {#if line.kind === 'choice'}<time>{fmtClock(line.t)}</time>

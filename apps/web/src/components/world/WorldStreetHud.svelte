@@ -35,10 +35,16 @@
 <div class="reach">
   {#if !street.fight.view}
     <div class="street-bar" role="group" aria-label="Getting around">
+      {#if street.under && street.under.breath !== null}
+        {@const left = Math.round(street.under.breath * 100)}
+        <span class="breath" class:low={left < 30} role="meter" aria-label="Breath" aria-valuemin="0" aria-valuemax="100" aria-valuenow={left}>
+          Breath <i style:--left="{left}%"></i>
+        </span>
+      {/if}
       {#if street.caster && !street.riding && !street.flying}
         <button type="button" onclick={() => (street.magic ? (street.magic = null) : street.openSpells())}>Spells</button>
       {/if}
-      {#if !street.riding && !street.flying}
+      {#if !street.riding && !street.flying && !street.swimming}
         <button type="button" disabled={!!street.air.jump} title={street.air.jump ?? 'Jump (Space)'} onclick={() => keys.tapJump()}>Jump</button>
       {/if}
       {#if street.flying}
@@ -46,6 +52,12 @@
         <button type="button" title="Hold to climb (Space)" {...held(1)}>Up</button>
         <button type="button" title="Hold to sink (C)" {...held(-1)}>Down</button>
         <button type="button" title="Come down (Space twice)" onclick={() => keys.tapFly()}>Land</button>
+      {:else if street.diving}
+        <span class="speed">{street.under?.metres ? `${street.under.metres} m down` : 'Just under'}</span>
+        <button type="button" title="Hold to swim up (Space)" {...held(1)}>Up</button>
+        <button type="button" title="Hold to go deeper (C)" {...held(-1)}>Down</button>
+      {:else if street.swimming}
+        <button type="button" title="Hold to dive (C)" {...held(-1)}>Dive</button>
       {:else if !street.outside}
         <button type="button" onclick={() => street.goOutside()}>Go outside</button>
       {:else if street.riding}
@@ -151,6 +163,25 @@
     background: color-mix(in srgb, var(--sunken) 92%, transparent);
     color: var(--paper);
     font-size: 0.76rem;
+  }
+  .breath {
+    display: flex;
+    align-items: center;
+    gap: 0.35rem;
+    padding: 0.3rem 0.55rem;
+    border-radius: 7px;
+    background: color-mix(in srgb, var(--sunken) 92%, transparent);
+    color: var(--paper);
+    font-size: 0.74rem;
+  }
+  .breath i {
+    width: 5.5rem;
+    height: 0.45rem;
+    border-radius: 1rem;
+    background: linear-gradient(90deg, #7fd4ec var(--left), color-mix(in srgb, var(--paper) 18%, transparent) var(--left));
+  }
+  .breath.low i {
+    background: linear-gradient(90deg, #ef7d6a var(--left), color-mix(in srgb, var(--paper) 18%, transparent) var(--left));
   }
   .street-bar {
     position: absolute;

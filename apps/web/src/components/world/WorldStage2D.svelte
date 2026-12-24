@@ -51,7 +51,9 @@
   import WorldStreetHud from './WorldStreetHud.svelte';
   import { paintAnimal } from './paint-animal-2d';
   import { splitAtNeck, type AnimalShape } from '../../lib/world/animal-body';
-  import { AFLOAT } from '../../lib/world/in-water';
+  import { AFLOAT, isUnder } from '../../lib/world/in-water';
+  import { backShows, swimBody } from '../../lib/world/swim-body';
+  import { clipToWater, isCutOpen, paintSeaBed, paintWaterline, seaThings, waterlineOf, type WaterView } from './paint-water-2d';
   import { oars, rowingPull } from '../../lib/world/boat-parts';
   import { onFloor, orderFrom, paintPartsAt, paintRoomSpun, shadowAt, spinAbout, spun, spunBox, type Spin } from './paint-spin-2d';
   import {
@@ -997,7 +999,11 @@
       const underfoot = lift(me.x, me.z);
       // Up in the air the picture follows, but keeps the ground in sight for the first few metres.
       // Then they rise to the upper part of it, so what lies below stays in view.
-      const wantUp = outside ? Math.max(0, me.y - underfoot - Math.max(2.2, (vh * (cfg.streetAt - 0.4)) / (s * ky))) : 0;
+      const wantUp = worldCtrl.diving
+        ? me.y - underfoot + 0.65 - ((cfg.streetAt - 0.5) * vh) / (s * ky)
+        : outside
+          ? Math.max(0, me.y - underfoot - Math.max(2.2, (vh * (cfg.streetAt - 0.4)) / (s * ky)))
+          : 0;
       if (Math.abs(wantUp - cameraUp) > 0.01) {
         cameraUp += (wantUp - cameraUp) * (1 - Math.exp(-rawDt * 6));
         settling = true;
@@ -1170,6 +1176,7 @@
           const p = unturnPoint(x, z, turn);
           return open.chunkAt(p.x, p.z)?.ground[0]?.c ?? '#86ae70';
         };
+        const near = open.near(focus.x, focus.z, reach);
         const objects = paintStreetGround(
           ctx,
           chunks,
@@ -1187,8 +1194,35 @@
           landEnds,
           yonder.length > 0 && yonder.every((y) => y.water),
         );
+        const water: WaterView | null = worldCtrl.diving
+          ? { open, proj, spin, turn, width: cw, height: ch, me, surface: underfoot, daylight: lit, seconds: animElapsed }
+          : null;
+        const cutAt = water && isCutOpen(proj) ? { y: waterlineOf(water), z: spun(spin, me.x, me.z).z } : null;
+        if (water) {
+          settling = true;
+          paintSeaBed(ctx, water, chunks);
+          for (const { o, sway } of seaThings(water, near)) {
+            const at = spun(spin, o.x, o.z);
+            // Taller than they are and in front of them: they stay in sight behind it.
+            const gone = makeWay(o.id, inTheWay(o, cover, proj, spin));
+            layers.push({
+              ...solid(o, o.y - underfoot, o.h),
+              z: o.z + o.d / 2,
+              draw: () => {
+                ctx.save();
+                clipToWater(ctx, water, chunks);
+                if (sway) ctx.transform(1, 0, sway, 1, -sway * projY(proj, o.y, at.z), 0);
+                paintOutdoorObject(ctx, o, proj, look, gone, spin);
+                ctx.restore();
+              },
+            });
+          }
+          if (cutAt) layers.push({ ...solid({ x: me.x, z: me.z, w: 1, d: 1 }, 0, 0), z: 1e6, draw: () => paintWaterline(ctx, water) });
+        }
         for (const o of objects) {
           const b = spunBox(spin, o);
+          // Where the water is cut open, whatever stands nearer is not in the picture.
+          if (cutAt && b.z + b.d / 2 > cutAt.z + 0.7) continue;
           if (o.kind === 'building') walls.push(o);
           tops.push({ x: o.x, z: o.z, w: o.w, d: o.d, top: o.y + o.h });
           // Only what hides you makes way. The rest stays as it is, wherever it stands in the picture.
@@ -1201,6 +1235,12 @@
             ...solid(o, 0, o.h),
             z: o.z + o.d / 2,
             draw: () => {
+              if (cutAt) {
+                ctx.save();
+                ctx.beginPath();
+                ctx.rect(0, 0, cw, Math.max(0, cutAt.y));
+                ctx.clip();
+              }
               overRidge({ x: b.x, y: o.y, front }, o.h, () => {
                 if (rise) {
                   ctx.save();
@@ -1213,6 +1253,7 @@
                 }
                 paintOutdoorObject(ctx, seenAs, proj, look, gone, spin, facing ? 0.12 : undefined);
               });
+              if (cutAt) ctx.restore();
             },
           });
           if (o.kind === 'street-lamp' && front > zEnd) {
@@ -1559,7 +1600,8 @@
         const at = spun(spin, actor.x, actor.z);
         const ax = projX(proj, at.x);
         // In the water, only what is above it shows. Figures aren't foreshortened, so they sink by their own height.
-        const waterline = actor.water === undefined ? null : projY(proj, actor.water, at.z);
+        const under = isUnder(actor);
+        const waterline = actor.water === undefined || under ? null : projY(proj, actor.water, at.z);
         const feet =
           waterline === null
             ? projY(proj, actor.y, at.z)
@@ -1593,6 +1635,8 @@
           yawDeg = (((yawDeg % 360) + 540) % 360) - 180;
         }
         facings.set(actor.id, yawDeg);
+        const above2D = { yawDeg, kz: Math.min(1, kz) };
+        if (under && backShows(above2D)) yawDeg += 180;
         const gait = onFoot(actor, stance, above) ? walked(actor, drawDt) : null;
         if (!gait) gaits.delete(actor.id);
         if ((gaits.get(actor.id)?.gait.move ?? 0) > 0.01) settling = true;
@@ -1617,6 +1661,7 @@
             ...(actor.fallen ? { liveJoints3D: FALLEN_JOINTS, stageMetres: true } : {}),
             ...(gait ? { liveJoints3D: gait, stageMetres: true } : {}),
             ...(actor.held ? { liveJoints3D: actor.fight?.body.joints ?? jointsFromPose(actor.pose), stageMetres: true } : {}),
+            ...(under ? { liveJoints3D: swimBody(jointsFromPose(actor.pose), actor, above2D), stageMetres: true } : {}),
           });
         const placed = (mode: 'chibi' | 'anime') => {
           const f = figure(mode);

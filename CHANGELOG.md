@@ -12,6 +12,13 @@ Each mod also carries its own semver in its definition; breaking data changes sh
   depth, in every view. Swimming is a skill that gets faster and less tiring with practice. Sprains, heavy loads and mail keep
   you where you can stand, and say so. Swim until you have nothing left and you are washed ashore, half-drowned. You come out
   soaking wet. Merfolk are at home in the water. A game saved out in the water loads there.
+- **Diving, and a world under the water.** Hold C (or the Dive button) to go down and swim anywhere between the surface and the
+  bottom, in every view: from above you see the sea floor, and from the side the water is cut open like an aquarium. There are
+  kelp forests, reefs, shoals of fish and turtles, a wreck and drowned ruins to search, and lakes have weed, perch and sunken
+  boats. The sea falls away the farther out you go. A held breath lasts under a minute to begin with and longer with practice;
+  run out and you are washed ashore. Merfolk and other water-breathers can stay down and go as deep as they like, and so can
+  anyone under the new Breathe water spell, or down to 30 metres in diving gear. A game saved on the bottom of the sea loads
+  there. In Visual Novel and Text, diving is a choice by the water.
 - **Boats.** Jetties stand by lakes, rivers and coasts, each with a rowing boat to take out: borrowed in the country, hired by
   the minute in modern towns. A boat stays on the water, lies wherever you leave it, and is rowed home before dawn. The quay in Harrow
   Bay sells rowing boats and sailing dinghies. In Visual Novel and Text, swimming and taking a boat out are choices by the water.

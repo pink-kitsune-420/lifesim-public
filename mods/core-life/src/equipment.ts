@@ -115,6 +115,19 @@ export function registerCoreEquipment(api: ModApi): void {
   });
 
   registerEquipment(api, {
+    id: 'diving-gear',
+    label: 'Diving Gear',
+    slot: 'carry',
+    price: 240,
+    soldAt: 'gear',
+    size: 'large',
+    weightKg: 9,
+    description: 'Mask, tank and regulator. Breathe under water, down to thirty metres.',
+    resaleRatio: 0.5,
+    effects: {},
+  });
+
+  registerEquipment(api, {
     id: 'umbrella',
     label: 'Sturdy Umbrella',
     slot: 'carry',

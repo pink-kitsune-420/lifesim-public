@@ -90,6 +90,15 @@ export const EFFECTS: readonly SpellEffect[] = [
     },
   },
   {
+    id: 'breathe-water',
+    useful: (game, on) => person(game, on) && !game.hasCondition(on, 'water-breathing'),
+    apply(ctx, part) {
+      if (!person(ctx.game, ctx.on)) return null;
+      ctx.game.addCondition(ctx.on, 'water-breathing', Math.max(1, Math.round(of(ctx, part))));
+      return 'the next breath tastes of the sea';
+    },
+  },
+  {
     id: 'ward',
     useful: (game) => !!boutOf(game.world),
     apply(ctx, part) {

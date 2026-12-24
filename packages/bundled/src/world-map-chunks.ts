@@ -7,7 +7,7 @@ import { hash32 } from '@lifesim/images';
 import { caveId, cavePlace, wildTileOf } from './caves';
 import { countryside, inMountains, type Countryside } from './countryside';
 import { METRES_PER_UNIT, WORLD_CHUNK_SIZE } from './land';
-import { addMoorings } from './waterside';
+import { addMoorings, addSunken } from './waterside';
 import { ROAD_KINDS, roadWidth, type RoadKindId } from './roads';
 import { settleDistrict, worldKitOf, type PlotSpace, type WorldKit, type WorldKitId } from './world-kits';
 import { savedTownPlan, WILD_PLACE, type SavedPlot, type SavedTownPlan } from '@lifesim/mod-core-life';
@@ -39,6 +39,8 @@ export interface ChunkLandmark {
     | 'pier'
     /** Where a boat anyone may take out is tied up; `what` it is. */
     | 'mooring'
+    /** Something lying on the bottom; `what` it is: `wreck`, `ruin` or `boat`. */
+    | 'sunken'
     /** A boat at anchor, only to look at. */
     | 'ship'
     | 'lighthouse'
@@ -717,7 +719,7 @@ export class WorldMapChunkDb {
       const chunk = kit
         ? buildKitDistrictChunk(world, worldId, kit, distId, coord.cx, coord.cy, inDistrict)
         : buildCityDistrictChunk(world, worldId, biome, distId, coord.cx, coord.cy, inDistrict, (x, y) => towns.has(`${x}:${y}`));
-      layout.chunks.set(chunk.key, addMoorings(chunk));
+      layout.chunks.set(chunk.key, addSunken(addMoorings(chunk)));
       for (const plot of chunk.plots) {
         layout.places.set(plot.placeId, {
           cx: chunk.cx,
@@ -754,8 +756,8 @@ export class WorldMapChunkDb {
     const hit = chunks.get(key);
     if (hit) return hit;
 
-    const generated = addMoorings(
-      buildOuterFrontierChunk(world, worldId, biome, cx, cy, (x, y) => !!chunks.get(chunkKey(worldId, x, y))?.curated, cities),
+    const generated = addSunken(
+      addMoorings(buildOuterFrontierChunk(world, worldId, biome, cx, cy, (x, y) => !!chunks.get(chunkKey(worldId, x, y))?.curated, cities)),
     );
     chunks.set(key, generated);
     return generated;

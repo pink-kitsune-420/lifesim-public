@@ -20,6 +20,51 @@ import {
   type Projection2D,
 } from './prop-paint-2d';
 import { paintOpenings, paintStair } from './paint-stairs-2d';
+import { clipToWater, paintSeaBed, paintWaterline, seaThings, type WaterView } from './paint-water-2d';
+
+/** Behind someone under water: the bottom, what grows and lies on it, and the surface when it is near. */
+export function paintVnWater(
+  ctx: CanvasRenderingContext2D,
+  open: OpenWorld,
+  at: { x: number; y: number; z: number },
+  look: PaintLook,
+  sky: { top: string; horizon: string },
+  width: number,
+  height: number,
+  seconds: number,
+): void {
+  const s = height / 6.4;
+  const proj: Projection2D = { s, kz: 0.3, ky: 1, ox: width / 2 - at.x * s, oy: height * 0.6 - at.z * s * 0.3 + at.y * s };
+  const water: WaterView = {
+    open,
+    proj,
+    spin: null,
+    turn: 0,
+    width,
+    height,
+    me: at,
+    surface: open.groundAt(at.x, at.z),
+    daylight: look.daylight,
+    seconds,
+  };
+  const chunks = open.near(at.x, at.z, width / s / 2 + 14);
+  const g = ctx.createLinearGradient(0, 0, 0, height * 0.5);
+  g.addColorStop(0, sky.top);
+  g.addColorStop(1, sky.horizon);
+  ctx.fillStyle = g;
+  ctx.fillRect(0, 0, width, height);
+  paintSeaBed(ctx, water, chunks);
+  ctx.save();
+  clipToWater(ctx, water, chunks);
+  // Nothing taller than the speakers stands in front of them.
+  for (const { o } of seaThings(water, chunks)
+    .filter(({ o }) => o.z < at.z)
+    .sort((p, q) => p.o.z - q.o.z))
+    paintOutdoorObject(ctx, o, proj, look);
+  ctx.restore();
+  paintWaterline(ctx, water);
+  paintNight(ctx, width, height, look.daylight, 0.4, []);
+}
 
 /** The place behind a visual-novel conversation: the same room or street the walkable views show. */
 export function paintVnBackdrop(

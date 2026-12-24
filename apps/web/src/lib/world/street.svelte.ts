@@ -117,6 +117,9 @@ export class StreetState {
   air = $state.raw<{ jump: string | null; fly: { label: string; reason: string | null } | null }>({ jump: null, fly: null });
   flying = $state(false);
   swimming = $state(false);
+  /** Under the water: how deep, and how much of a breath is left (null: they need none). */
+  under = $state.raw<{ metres: number; breath: number | null } | null>(null);
+  diving = $state(false);
   /** Metres above the ground, in the air. */
   heightM = $state(0);
   readonly airKeys = new AirKeys();
@@ -178,6 +181,7 @@ export class StreetState {
     if (this.speedKmh !== kmh) this.speedKmh = kmh;
 
     if (!this.everything) this.updateAir(ctrl);
+    else if (this.diving !== ctrl.diving) this.diving = ctrl.diving;
     const caster = spellsOf(game, game.player.id).length > 0;
     if (this.caster !== caster) this.caster = caster;
     this.fight.update(ctrl);
@@ -237,6 +241,14 @@ export class StreetState {
       // Out of the water again: what the swim took is charged now.
       if (!ctrl.swimming && !ctrl.washedUp) session.mutate((g) => recordWorldPosition(g));
     }
+    if (this.diving !== ctrl.diving) {
+      this.diving = ctrl.diving;
+      // Where they are down there, or that they came up, is saved.
+      session.mutate((g) => recordWorldPosition(g));
+    }
+    const under = ctrl.under;
+    const now = under && { metres: Math.round(under.metres), breath: under.breath === null ? null : Math.ceil(under.breath * 50) / 50 };
+    if (now?.metres !== this.under?.metres || now?.breath !== this.under?.breath) this.under = now;
     if (ctrl.washedUp) {
       ctrl.washedUp = false;
       session.mutate((g) => recordWorldPosition(g));
@@ -319,6 +331,7 @@ export class StreetState {
     else if (i.kind === 'door') void this.enter(i.target);
     else if (i.kind === 'hatch') this.useHatch();
     else if (i.kind === 'water') void this.atWater(i);
+    else if (i.kind === 'sunken') void this.searchSunken();
     else if (i.kind === 'way') this.usePortal(i.portal!, true);
     else if (i.kind === 'vehicle') {
       const thing = this.ctrl?.getLooseThings().find((t) => t.kind === 'vehicle' && t.id === i.target);
@@ -365,9 +378,27 @@ export class StreetState {
     });
   }
 
+  /** Go through a wreck or a ruin on the bottom. */
+  private async searchSunken(): Promise<void> {
+    if (this.busy) return;
+    this.busy = true;
+    try {
+      session.mutate((g) => recordWorldPosition(g));
+      const res = await session.perform('core-life.search-sunken||');
+      if (!res.ok) this.notice = res.reason ?? 'There is nothing here.';
+    } finally {
+      this.busy = false;
+    }
+  }
+
   /** For the views where you choose: down to the water, and in or out on it. */
   private async atWater(i: Interactable): Promise<void> {
     if (this.busy || session.timedActivity) return;
+    if (i.target === 'up') {
+      this.ctrl?.comeAshore();
+      session.mutate((g) => recordWorldPosition(g));
+      return;
+    }
     this.busy = true;
     try {
       session.mutate((g) => {

@@ -15,7 +15,7 @@ export interface Blob extends V3 {
   flat?: boolean;
 }
 
-export type FxKind = 'clash' | 'blood' | 'dust' | 'glow' | 'bolt' | 'shell' | 'gust' | 'smoke' | 'gather' | 'splash' | 'ripple';
+export type FxKind = 'clash' | 'blood' | 'dust' | 'glow' | 'bolt' | 'shell' | 'gust' | 'smoke' | 'gather' | 'splash' | 'ripple' | 'bubbles';
 interface Fx {
   kind: FxKind;
   from: V3;
@@ -39,6 +39,7 @@ const LASTS: Record<FxKind, number> = {
   gather: 0.3,
   splash: 0.7,
   ripple: 1.5,
+  bubbles: 2.2,
 };
 /** Seconds a bolt is on its way before it lands. */
 const FLIES = 0.45;
@@ -138,6 +139,16 @@ export class FightFx {
         }
         break;
       }
+      case 'bubbles':
+        // `to` is where the surface is: that is as far as they go.
+        for (let i = 0; i < Math.round(5 * k); i++) {
+          const s = t * f.lasts - i * 0.09;
+          const y = from.y + s * (1.1 + noise(seed, i) * 0.5);
+          if (s < 0 || y > to.y) continue;
+          const sway = Math.sin(s * 7 + i * 2) * 0.05;
+          out.push({ x: from.x + (noise(seed, i + 9) - 0.5) * 0.16 + sway, y, z: from.z + (noise(seed, i + 4) - 0.5) * 0.16, r: 0.02 + noise(seed, i + 30) * 0.03, c: '#dff6ff', a: 0.75 * (1 - t) }); // prettier-ignore
+        }
+        break;
       case 'gather':
         // Motes drawn in to the hand while a spell is being said.
         for (let i = 0; i < 4; i++) {

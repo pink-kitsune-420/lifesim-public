@@ -143,8 +143,17 @@ export function registerWater(api: ModApi): void {
     perform({ game, actor }) {
       game.addCondition(actor.id, 'half-drowned', 6);
       drip(game, actor.id);
-      game.narrate('Your arms give out and the water closes over you. The next thing you know you are lying on the shore, coughing.', 'bad');
-      game.remember(actor.id, [], 'Swam out too far, and nearly drowned.', { kind: 'danger', salience: 6 });
+      const airless = worldPositionOf(game.world)?.breath === 0;
+      game.narrate(
+        airless
+          ? 'There is no air left. You breathe in, and it is water. The next thing you know you are lying on the shore, coughing.'
+          : 'Your arms give out and the water closes over you. The next thing you know you are lying on the shore, coughing.',
+        'bad',
+      );
+      game.remember(actor.id, [], airless ? 'Stayed under too long, and nearly drowned.' : 'Swam out too far, and nearly drowned.', {
+        kind: 'danger',
+        salience: 6,
+      });
     },
   });
 }

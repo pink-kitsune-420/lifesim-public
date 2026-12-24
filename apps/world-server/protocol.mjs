@@ -113,8 +113,8 @@ export function quantizeTransform(input = {}) {
     outdoors,
     xMm: clampInt(input.x !== undefined ? Number(input.x) * 1000 : input.xMm, -limit, limit),
     zMm: clampInt(input.z !== undefined ? Number(input.z) * 1000 : input.zMm, -limit, limit),
-    // Above the ground: jumping, flying or standing on a roof.
-    upMm: clampInt(input.up !== undefined ? Number(input.up) * 1000 : input.upMm, 0, 200_000),
+    // Above the ground: jumping, flying or standing on a roof. Below it: in the water.
+    upMm: clampInt(input.up !== undefined ? Number(input.up) * 1000 : input.upMm, outdoors ? -60_000 : 0, 200_000),
     yawMrad: clampInt(input.yawRad !== undefined ? Number(input.yawRad) * 1000 : input.yawMrad, -6284, 6284),
     posture,
     locomotion,

@@ -24,6 +24,8 @@ import {
   spotsOfRoom,
   swimEffort,
   swimOf,
+  diveOf,
+  type Dive,
   vehiclesOf,
   worldKitOf,
   worldPositionOf,
@@ -49,6 +51,7 @@ import { Height, type AirInput } from './leaving-ground';
 import { carBoxes, streetMovers, trafficOf, type StreetMover } from './street-traffic';
 import { coatNear } from './animal-body';
 import { AnimalsAround, type AnimalSeen } from './animals-around';
+import { SeaLife } from './sea-life';
 import { Wildlife, type Creature } from './wildlife';
 import { RIDES, stepRide, type RideSpec, type RideState } from './vehicles';
 import { along, approachOf, flightIn, floorIn, guardsOf, mouthOf, progress, runBetween, shiftBetween, STRIP, type Flight } from './stairs';
@@ -70,6 +73,8 @@ export interface WorldActorState {
   x: number;
   y: number;
   z: number;
+  /** Swimming under water: how far they point down, in radians. */
+  pitchRad?: number;
   /** How high the surface is of the water they are standing or swimming in. */
   water?: number;
   yawRad: number;
@@ -108,6 +113,9 @@ export interface WorldMoveInput extends AirInput {
 }
 
 /** Where the player is on the street. Kept per game, so every view mode carries on from the same spot. */
+/** How near something on the bottom has to be to look through it. */
+export const SEARCH_M = 8;
+
 interface OutsideState {
   open: OpenWorld;
   active: boolean;
@@ -119,6 +127,9 @@ interface OutsideState {
   /** Above the ground: on a roof, or in the air when `flying`. */
   up: number;
   flying: boolean;
+  /** Under the water, how far below floating; and how much of a breath is left, 0 to 1. */
+  deep: number;
+  breath: number;
   ride: { spec: RideSpec; state: RideState } | null;
   /** Where a vehicle was just left, until that is saved. */
   left: { x: number; z: number; yaw: number } | null;
@@ -151,6 +162,8 @@ function openOutside(game: Game): OutsideState {
     yawRad: 0,
     up: 0,
     flying: false,
+    deep: 0,
+    breath: 1,
     ride: null,
     left: null,
     beside: [],
@@ -172,6 +185,21 @@ function openOutside(game: Game): OutsideState {
   // If something stands there now, step aside.
   const up = spec ? 0 : (saved.up ?? 0);
   const free = up > 0 && !out.open.blocked(saved.x, saved.z, 0.3, out.open.groundAt(saved.x, saved.z) + up, saved.flying ? 'air' : 'foot');
+  if (saved.deep && !spec) {
+    const y = out.open.groundAt(saved.x, saved.z) - AFLOAT - saved.deep;
+    if (!out.open.blocked(saved.x, saved.z, 0.3, y, 'dive') && y > out.open.bedAt(saved.x, saved.z, y) - 0.3) {
+      Object.assign(out, {
+        active: true,
+        x: saved.x,
+        z: saved.z,
+        yawRad: saved.yaw,
+        deep: saved.deep,
+        breath: saved.breath ?? 1,
+        up: -AFLOAT - saved.deep,
+      });
+      return out;
+    }
+  }
   const by = spec ? spec.by : out.open.depthAt(saved.x, saved.z) > 0 ? 'swim' : 'foot';
   const at = free ? { x: saved.x, z: saved.z } : out.open.nearestFree(saved.x, saved.z, spec ? spec.radius : 0.34, by);
   Object.assign(out, { active: true, ...at, yawRad: saved.yaw, up: free ? up : 0, flying: free && !!saved.flying });
@@ -199,6 +227,7 @@ export function recordWorldPosition(game: Game): void {
       legs[mode] = { min: round(sum.min), m: round(sum.m) };
     }
     const owed = round((was?.owed ?? 0) + out.owed);
+    const sunken = out.deep > 0.05 ? out.open.sunkenNear(out.x, out.z, SEARCH_M) : null;
     const boat = out.ride
       ? undefined
       : publicBoats(game, out.open, out.x, out.z)
@@ -215,6 +244,9 @@ export function recordWorldPosition(game: Game): void {
       ...(out.beside.length ? { beside: out.beside } : {}),
       ...(!out.ride && out.up < 1 && out.open.waterNear(out.x, out.z, 'swim', 3) ? { shore: true as const } : {}),
       ...(boat ? { boat } : {}),
+      ...(out.deep > 0.05 ? { deep: round(out.deep) } : {}),
+      ...(out.breath < 1 ? { breath: round(out.breath) } : {}),
+      ...(sunken ? { sunken: { id: sunken.id, what: sunken.what } } : {}),
       ...(Object.keys(legs).length ? { legs } : {}),
       ...(owed ? { owed } : {}),
     };
@@ -510,6 +542,7 @@ export class WorldController {
   private readonly residents: Residents;
   private readonly herd: AnimalsAround;
   private readonly wild = new Wildlife();
+  private readonly fish = new SeaLife();
   /** Kneeling or reaching to an animal, for this many more seconds. */
   private tending: { id: string; left: number } | null = null;
   /** Something hands-on: where it's done, and how much longer to wait for the player to walk there. */
@@ -529,8 +562,10 @@ export class WorldController {
   private loose: { key: unknown[]; list: LooseThing[] } | null = null;
   private readonly height: Height;
   /** Whether they can go out of their depth, looked up now and then, and what was last said about it. */
-  private swim: { can: Swim; age: number; hushed: number; warned: boolean } = {
+  private swim: { can: Swim; dive: Dive; age: number; hushed: number; warned: boolean; gasping: boolean } = {
     can: { speed: 1, reason: null },
+    dive: { seconds: 35, metres: 6, breath: null, reason: null },
+    gasping: false,
     age: Infinity,
     hushed: 0,
     warned: false,
@@ -563,7 +598,8 @@ export class WorldController {
     const { inside } = this.outside;
     this.syncFromGame(true);
     if (this.outside.active) {
-      if (this.outside.up || this.outside.flying)
+      if (this.outside.deep) this.height.dive(this.groundAt(this.player.x, this.player.z) + this.outside.up);
+      else if (this.outside.up || this.outside.flying)
         this.height.place(this.groundAt(this.player.x, this.player.z), this.outside.up, this.outside.flying);
       else this.height.place(this.restAt(this.player.x, this.player.z));
       this.showHeight();
@@ -594,11 +630,22 @@ export class WorldController {
   }
 
   /** How high the feet are after moving to where the player is now. */
-  private stepHeight(dt: number, input: AirInput, distance: number): boolean {
+  private stepHeight(dt: number, input: AirInput & { sprint?: boolean }, distance: number): boolean {
     const { height, player, outside } = this;
     const open = outside.active ? outside.open : null;
     const was = height.y;
     if (height.flying) this.travelled('fly', dt, distance);
+    if (height.diving) {
+      const { can, dive } = this.swim;
+      const pace = Math.max(1.1, can.speed || 0) * (input.sprint ? 1.3 : 1);
+      const now = height.stepUnder(dt, outside.open, player.x, player.z, input.rise ?? 0, pace, dive.metres);
+      if (now === 'deepest' && !this.swim.hushed) {
+        height.notice = dive.breath ? 'This is as deep as your gear is any good.' : 'Any deeper and your ears would burst.';
+        this.swim.hushed = 6;
+      } else if (now === 'up') this.fx.add('ripple', { x: player.x, y: 0.04, z: player.z }, undefined, undefined, 1.4);
+      this.showHeight();
+      return Math.abs(height.y - was) > 1e-3;
+    }
     if (height.step(dt, open, player.x, player.z, input.rise ?? 0, this.legSoFar('fly').min, open ? 0 : this.groundAt(player.x, player.z))) {
       const { x, z } = player;
       this.fx.add('splash', { x, y: 0.05, z }, undefined, undefined, Math.min(1.6, 0.5 + open!.sinkAt(x, z)));
@@ -616,13 +663,18 @@ export class WorldController {
     const { height, player, outside } = this;
     const ground = this.groundAt(player.x, player.z);
     player.y = height.y;
-    const floor = outside.active ? outside.open.floorAt(player.x, player.z, height.y) : ground;
+    const floor = height.diving
+      ? outside.open.bedAt(player.x, player.z, height.y)
+      : outside.active
+        ? outside.open.floorAt(player.x, player.z, height.y)
+        : ground;
     player.floorY = height.y - floor > 0.02 || floor > ground ? floor : undefined;
     const motion = height.motion();
     if (motion) player.motion = motion;
     else if (player.motion === 'flying' || player.motion === 'gliding' || player.motion === 'jumping') player.motion = undefined;
     outside.up = outside.active ? height.y - ground : 0;
     outside.flying = height.flying;
+    outside.deep = height.diving ? Math.max(0, ground - AFLOAT - height.y) : 0;
     // Still in it while climbing out, or on the way under.
     player.water = outside.active && height.y < ground - 0.04 ? ground : undefined;
     this.stepped = { zone: this.zone.zoneId, x: player.x, z: player.z };
@@ -673,12 +725,34 @@ export class WorldController {
   private afloatAt(x: number, z: number): boolean {
     return this.outside.open.sinkAt(x, z) >= AFLOAT - 0.06 && this.height.y < this.groundAt(x, z) - 0.9;
   }
+  /** Under the water. */
+  get diving(): boolean {
+    return this.outside.active && this.height.diving;
+  }
+  /** How far under, in metres, and how much of a breath is left; null for whoever needs none. */
+  get under(): { metres: number; breath: number | null } | null {
+    const { deep, breath } = this.outside;
+    if (!this.diving && !(this.outside.active && breath < 1 && this.swimming)) return null;
+    return { metres: deep, breath: this.swim.dive.breath ? null : breath };
+  }
   /** What the player gets about by out here. */
   private byNow(): GoingBy {
+    if (this.height.diving) return 'dive';
     if (this.height.flying) return 'air';
     const { can } = this.swim;
     // Whoever is in deep already has to get out of it somehow.
     return can.reason && this.outside.open.depthAt(this.player.x, this.player.z) <= WADE ? 'wade' : 'swim';
+  }
+  /** Down, if they can. */
+  private goUnder(): void {
+    const { swim, height, player } = this;
+    if (swim.dive.reason) {
+      if (!swim.hushed) height.notice = swim.dive.reason;
+      swim.hushed = 4;
+    } else if (this.outside.open.depthAt(player.x, player.z) > AFLOAT + 0.35) {
+      height.dive();
+      this.fx.add('ripple', { x: player.x, y: 0.04, z: player.z }, undefined, undefined, 1.4);
+    }
   }
   /** Getting tired in the water, and what happens when nothing is left. */
   private stepSwim(dt: number, distance: number, toward: { x: number; z: number }): void {
@@ -688,7 +762,10 @@ export class WorldController {
       swim.age = 0;
       swim.can = swimOf(this.game, player.id);
       this.height.swims = !swim.can.reason;
+      swim.dive = diveOf(this.game, player.id);
     }
+    this.breathe(dt);
+    if (this.washedUp) return;
     swim.hushed = Math.max(0, swim.hushed - dt);
     const go = Math.hypot(toward.x, toward.z);
     if (swim.can.reason && go > 0.1 && !swim.hushed && !this.height.aloft && open.depthAt(player.x, player.z) > WADE * 0.7) {
@@ -702,20 +779,46 @@ export class WorldController {
       swim.warned &&= this.legSoFar('swim').min > 0;
       return;
     }
-    this.travelled('swim', dt, distance);
+    this.travelled(this.height.diving ? 'dive' : 'swim', dt, distance);
     if (swim.age) return;
-    const left = this.game.stat(player.id, 'need.energy') - (swimEffort(this.game, player.id) * this.legSoFar('swim').min) / 60;
+    const left =
+      this.game.stat(player.id, 'need.energy') - (swimEffort(this.game, player.id) * (this.legSoFar('swim').min + this.legSoFar('dive').min)) / 60;
     if (left < 9 && !swim.warned) {
       swim.warned = true;
       this.height.notice = 'Your arms are getting heavy. Make for the shore.';
     }
-    if (left >= 0.5) return;
-    Object.assign(player, open.nearestFree(player.x, player.z, 0.34), { vx: 0, vz: 0, motion: undefined });
+    if (left < 0.5) this.washAshore();
+  }
+
+  /** Using up a breath under the water, and getting it back above. */
+  private breathe(dt: number): void {
+    const { swim, outside, height } = this;
+    if (!height.diving || swim.dive.breath) {
+      outside.breath = Math.min(1, outside.breath + dt / 3.5);
+      if (outside.breath > 0.5) swim.gasping = false;
+      return;
+    }
+    outside.breath = Math.max(0, outside.breath - (dt * ((this.player.speedMps ?? 0) > 1.6 ? 1.35 : 1)) / swim.dive.seconds);
+    if (outside.breath < 0.3 && !swim.gasping) {
+      swim.gasping = true;
+      height.notice = 'Your chest is tight. You need air.';
+    }
+    if (outside.breath <= 0) this.washAshore();
+  }
+
+  private washAshore(): void {
+    this.comeAshore();
+    this.washedUp = true;
+  }
+  /** Out of the water, on the nearest dry land. */
+  comeAshore(): void {
+    const { player } = this;
+    const { open } = this.outside;
+    Object.assign(player, open.shoreFrom(player.x, player.z), { vx: 0, vz: 0, motion: undefined, pitchRad: undefined });
     this.walkWaypoints = [];
     this.height.place(this.groundAt(player.x, player.z));
     this.showHeight();
     Object.assign(this.outside, { x: player.x, z: player.z });
-    this.washedUp = true;
   }
 
   /** Parked vehicles and dropped things around the player. */
@@ -773,7 +876,7 @@ export class WorldController {
 
   /** Birds and squirrels; nobody's, and only out of doors. */
   getCreatures(): Creature[] {
-    return this.outside.active ? this.wild.list() : [];
+    return !this.outside.active ? [] : this.height.diving ? this.fish.list() : this.wild.list();
   }
 
   private stepAnimals(dt: number): void {
@@ -790,7 +893,8 @@ export class WorldController {
         ...open.traffic.map((b) => ({ x: (b.minX + b.maxX) / 2, z: (b.minZ + b.maxZ) / 2, r: 2.2 })),
       ];
       this.wild.step(dt, open, { x: this.player.x, z: this.player.z, speed }, scary, (this.residents.now / 60) % 24);
-      if (this.wild.list().length) this.animalsStir = true;
+      this.fish.step(dt, open, this.height.diving ? this.player : null);
+      if (this.wild.list().length || this.height.diving) this.animalsStir = true;
     }
     const patient = this.tending && this.herdNow.find((a) => a.id === this.tending!.id);
     if (patient && !ride) {
@@ -1443,7 +1547,7 @@ export class WorldController {
           this.player.x,
           this.player.z,
           0.3,
-          this.height.aloft || out.up > 0.3 ? this.height.y : undefined,
+          this.height.aloft || this.height.diving || out.up > 0.3 ? this.height.y : undefined,
           out.ride?.spec.by ?? this.byNow(),
         )
       )
@@ -1577,6 +1681,7 @@ export class WorldController {
     if (this.tending && (Math.hypot(input.moveX ?? 0, input.moveZ ?? 0) > 0.05 || this.walkWaypoints.length)) this.tending.left = 0;
     if (this.outside.active && this.outside.ride) return this.stepVehicle(this.outside.ride, input, dt);
     const street = this.outside.active;
+    if (this.swimming && !this.height.diving && (input.rise ?? 0) < 0) this.goUnder();
     if (input.jump || input.fly) {
       if (this.player.posture !== 'stand') this.player.posture = 'stand';
       else this.height.command(this.swimming ? { ...input, jump: false } : input, street);
@@ -1670,7 +1775,7 @@ export class WorldController {
             prevX + nextVx * dt,
             prevZ + nextVz * dt,
             0.34,
-            this.height.aloft || this.outside.up > 0.05 ? this.height.y : undefined,
+            this.height.aloft || this.height.diving || this.outside.up > 0.05 ? this.height.y : undefined,
             by,
           )
         : this.zone.clampPosition(prevX + nextVx * dt, prevZ + nextVz * dt);
@@ -1691,7 +1796,7 @@ export class WorldController {
     }
 
     // Round a cow, not through it.
-    const aside = this.height.aloft ? null : this.herd.besides(this.player.x, this.player.z);
+    const aside = this.height.aloft || this.height.diving ? null : this.herd.besides(this.player.x, this.player.z);
     if (aside) {
       Object.assign(
         this.player,
@@ -1747,7 +1852,13 @@ export class WorldController {
       Object.assign(this.outside, { x: this.player.x, z: this.player.z, yawRad: this.player.yawRad });
       if (moved && !flying && !this.swimming) this.travelled('walk', dt, distMoved);
       this.stepSwim(dt, distMoved, { x: desiredVx, z: desiredVz });
-      if (this.swimming) this.player.motion = distMoved > 0.2 * dt ? 'swimming' : 'treading';
+      this.player.pitchRad = undefined;
+      if (this.height.diving) {
+        const [along, up] = [distMoved / Math.max(dt, 1e-4), this.height.rising];
+        const going = Math.hypot(along, up) > 0.25;
+        this.player.motion = going ? 'diving' : 'hovering';
+        if (going) this.player.pitchRad = Math.atan2(-up, Math.max(along, 0.35));
+      } else if (this.swimming) this.player.motion = distMoved > 0.2 * dt ? 'swimming' : 'treading';
       else if (isSwimming(this.player)) this.player.motion = undefined;
       this.stepRipples(dt, distMoved);
     } else if (moved) this.noteInside();
@@ -1783,9 +1894,16 @@ export class WorldController {
     const { player } = this;
     const wet = player.water !== undefined || !!this.outside.ride?.spec.by;
     if (!wet) return void (this.rippled = 0);
-    this.rippled += dt * 0.35 + distance;
+    this.rippled += dt * 0.35 + (this.height.diving ? 0 : distance);
     if (this.rippled < 0.75) return;
     this.rippled = 0;
+    if (this.height.diving) {
+      const [sin, cos] = [Math.sin(player.yawRad), Math.cos(player.yawRad)];
+      const ahead = player.motion === 'diving' ? 0.75 : 0.12;
+      const mouth = { x: player.x + sin * ahead, y: player.y - this.groundAt(player.x, player.z) + 1.15, z: player.z + cos * ahead };
+      this.fx.add('bubbles', mouth, { ...mouth, y: 0 }, undefined, this.swim.dive.breath?.id === 'gills' ? 0.5 : 1.2);
+      return;
+    }
     this.fx.add('ripple', { x: player.x, y: 0.02, z: player.z }, undefined, '#eaf6fb', this.outside.ride ? 1.7 : 1);
   }
 

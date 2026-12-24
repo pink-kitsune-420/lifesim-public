@@ -38,6 +38,9 @@ export interface WorldStageActor {
   floorY: number;
   /** The surface of the water they are in. */
   water?: number;
+  /** Swimming, treading water, diving: how, and how far they point down. */
+  motion?: string;
+  pitchRad?: number;
   yawRad: number;
   facing: -1 | 1;
   facingDir: WorldCardinalDir;
@@ -377,7 +380,7 @@ export function projectWorldStageSnapshot(params: {
       y: a.y,
       z: a.z,
       floorY: a.floorY ?? a.y,
-      ...(a.water !== undefined ? { water: a.water } : {}),
+      ...(a.water !== undefined ? { water: a.water, motion: a.motion, pitchRad: a.pitchRad } : {}),
       yawRad: a.yawRad,
       facing: yawToSideFacing(a.yawRad),
       facingDir: yawToCardinal(a.yawRad),

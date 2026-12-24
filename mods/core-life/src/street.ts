@@ -2,6 +2,7 @@
 // actually going there, and things left on the ground. Views only draw this; every change is an event.
 
 import { fmtDateTime, nextOpening, type ActionCtx, type Game, type Id, type ModApi, type Place, type World } from '@lifesim/engine';
+import type { Sunken } from './diving';
 import type { TravelMode } from './index';
 import { transferStorageItem } from './carry';
 import { MONEY, pay } from './ledger';
@@ -35,6 +36,10 @@ export interface WorldPosition {
   /** Water to get into within a few steps, and a boat to take out, likewise. */
   shore?: true;
   boat?: Id;
+  /** Under the water: how far below floating, how much breath is left (0 to 1), and something on the bottom to search. */
+  deep?: number;
+  breath?: number;
+  sunken?: Sunken;
   legs?: Record<string, StreetLeg>;
   /** Minutes of travel done while the clock stood still, still to be charged. */
   owed?: number;

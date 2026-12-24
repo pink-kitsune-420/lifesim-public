@@ -1,5 +1,6 @@
 import { flightEffort, flightOf, FLIGHT_ENERGY, jumpOf } from '@lifesim/bundled';
 import type { Game } from '@lifesim/engine';
+import { AFLOAT, UNDER } from './in-water';
 import type { OpenWorld } from './open-world';
 
 // Jumping, flying and standing on things. The controller moves the player along the ground; this looks after height.
@@ -17,7 +18,7 @@ export interface AirInput {
   jump?: boolean;
   /** Take off or come down. */
   fly?: boolean;
-  /** While flying: 1 to climb, -1 to sink. */
+  /** While flying or in the water: 1 to climb, -1 to sink. */
   rise?: number;
 }
 
@@ -25,8 +26,8 @@ export class Height {
   /** Height of the feet. */
   y = 0;
   private vy = 0;
-  /** 'ground' is also the top of a rock or a roof. */
-  state: 'ground' | 'leap' | 'fly' = 'ground';
+  /** 'ground' is also the top of a rock or a roof, and floating on the water; 'dive' is under it. */
+  state: 'ground' | 'leap' | 'fly' | 'dive' = 'ground';
   /** Something to tell the player, until it is read. */
   notice: string | null = null;
   private checked = 0;
@@ -36,7 +37,14 @@ export class Height {
   constructor(private readonly game: Game) {}
 
   get aloft(): boolean {
-    return this.state !== 'ground';
+    return this.state === 'leap' || this.state === 'fly';
+  }
+  get diving(): boolean {
+    return this.state === 'dive';
+  }
+  /** Metres a second, up or down. */
+  get rising(): number {
+    return this.vy;
   }
   get flying(): boolean {
     return this.state === 'fly';
@@ -51,7 +59,7 @@ export class Height {
 
   /** What the body looks like doing it, for the views and for other players. */
   motion(): 'flying' | 'gliding' | 'jumping' | null {
-    if (this.state === 'ground') return null;
+    if (!this.aloft) return null;
     if (this.state === 'leap') return 'jumping';
     return flightOf(this.game, this.game.player.id)?.source.motion ?? 'gliding';
   }
@@ -80,6 +88,35 @@ export class Height {
       this.state = 'fly';
       this.vy = Math.max(this.vy, 3);
     }
+  }
+
+  /** Under the water, to `y` when that is where they already were. */
+  dive(y?: number): void {
+    this.state = 'dive';
+    this.vy = 0;
+    if (y !== undefined) this.y = y;
+  }
+
+  /**
+   * One step under the water, at up to `speed` metres a second and no deeper than `metres`. Returns 'up' on coming back
+   * to the surface, and 'deepest' when they try to go further down than they can.
+   */
+  stepUnder(dt: number, open: OpenWorld, x: number, z: number, rise: number, speed: number, metres: number): 'up' | 'deepest' | null {
+    const afloat = open.groundAt(x, z) - AFLOAT;
+    const bed = open.bedAt(x, z, this.y) + 0.12;
+    const least = Math.max(bed, afloat - metres);
+    this.vy += (rise * speed - this.vy) * Math.min(1, dt * 3.5);
+    const to = this.y + this.vy * dt;
+    // Where the bottom comes up toward the shore, so do they.
+    this.y = to < least ? Math.min(least, this.y + dt * 3) : to;
+    if (to < least) this.vy = Math.max(0, this.vy);
+    if (this.y >= afloat - UNDER && (rise >= 0 || bed > afloat - UNDER * 2)) {
+      this.state = 'ground';
+      this.vy = 0;
+      this.y = Math.max(bed - 0.12, afloat);
+      return 'up';
+    }
+    return rise < 0 && to < least && least > bed ? 'deepest' : null;
   }
 
   /** Glide to whatever is below. */

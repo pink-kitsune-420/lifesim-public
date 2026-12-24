@@ -318,6 +318,7 @@ export function createWorldRoomManager(config, sendFn) {
         const prevRoom = peer.transform.roomId;
         const prevX = peer.transform.xMm;
         const prevZ = peer.transform.zMm;
+        const prevUp = peer.transform.upMm;
         const next = quantizeTransform(msg);
         // The host picks which rooms are open. The street always is, but only under its own name.
         const allowed = next.outdoors
@@ -325,10 +326,10 @@ export function createWorldRoomManager(config, sendFn) {
           : !config.enabledRooms.length || config.enabledRooms.includes(next.roomId);
         if (!allowed) {
           // Stay put: a position only means something in the room it was sent for.
-          Object.assign(next, { roomId: prevRoom, outdoors: peer.transform.outdoors, xMm: prevX, zMm: prevZ, upMm: peer.transform.upMm });
+          Object.assign(next, { roomId: prevRoom, outdoors: peer.transform.outdoors, xMm: prevX, zMm: prevZ, upMm: prevUp });
         }
         if (!peer.adultOptIn || !config.adultEnabled) next.wearMode = 'clothed';
-        const movedDistMm = Math.hypot(next.xMm - prevX, next.zMm - prevZ);
+        const movedDistMm = Math.hypot(next.xMm - prevX, next.zMm - prevZ, next.upMm - prevUp);
         if (movedDistMm > 50 || next.roomId !== prevRoom || next.locomotion === 'walk' || next.locomotion === 'run') {
           peer.lastInputAt = nowMs;
           if (peer.readyToSkip || peer.activityState !== 'idle') {

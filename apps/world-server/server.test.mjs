@@ -151,6 +151,14 @@ test('world-server enforces manifest, host isolation, 18+/host-trust gate, room-
     assert.equal(met.peer.transform.xMm, 1210500);
     assert.equal(met.peer.transform.zMm, -900000);
     assert.equal(met.peer.transform.upMm, 12500);
+    // Under the water, as deep as it goes and no deeper
+    guest.ws.send(JSON.stringify({ type: 'transform', roomId: 'street:abc', outdoors: true, x: 1210.5, z: -900, up: -14.5, motion: 'diving' }));
+    const dived = await host.nextMsg((m) => m.type === 'peer_transform' && m.peerId === guestWelcome.selfId);
+    assert.equal(dived.transform.upMm, -14500);
+    assert.equal(dived.transform.motion, 'diving');
+    guest.ws.send(JSON.stringify({ type: 'transform', roomId: 'street:abc', outdoors: true, x: 1210.5, z: -900, up: -900 }));
+    const sunk = await host.nextMsg((m) => m.type === 'peer_transform' && m.peerId === guestWelcome.selfId);
+    assert.equal(sunk.transform.upMm, -60000);
     // Calling a closed room the street doesn't open it: the guest stays where they were
     guest.ws.send(JSON.stringify({ type: 'transform', roomId: 'cellar', outdoors: true, x: 5, z: 5 }));
     const stayed = await host.nextMsg((m) => m.type === 'peer_transform' && m.peerId === guestWelcome.selfId);

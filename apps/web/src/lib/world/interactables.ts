@@ -1,4 +1,6 @@
 import {
+  diveOf,
+  searchedSunken,
   animalCondition,
   animalFeeling,
   animalNeeds,
@@ -33,13 +35,28 @@ import type { ActivityStation } from './activity-stations';
 import type { OutdoorDoor } from './open-world';
 import { PUBLIC_BOAT, rideBlocked } from './street-things';
 import type { RideSpec } from './vehicles';
-import type { WorldController } from './world-controller';
+import { SEARCH_M, type WorldController } from './world-controller';
 import type { WorldPortal } from './world-interfaces';
 
 /** Something the player can do right here. Every view offers this same list, whatever it draws. */
 export interface Interactable {
   id: string;
-  kind: 'door' | 'way' | 'hatch' | 'station' | 'person' | 'vehicle' | 'item' | 'seat' | 'surface' | 'animal' | 'spar' | 'foe' | 'teach' | 'water';
+  kind:
+    | 'door'
+    | 'way'
+    | 'hatch'
+    | 'station'
+    | 'person'
+    | 'vehicle'
+    | 'item'
+    | 'seat'
+    | 'surface'
+    | 'animal'
+    | 'spar'
+    | 'foe'
+    | 'teach'
+    | 'water'
+    | 'sunken';
   label: string;
   detail?: string;
   /** What the button says. */
@@ -123,6 +140,22 @@ function nearby(game: Game, ctrl: WorldController, everything: boolean): Interac
     }
     // Everything else needs both hands free.
     if (ride) return out;
+    // Under the water, only what is down there.
+    if (ctrl.diving) {
+      const lies = ctrl.getOpenWorld().sunkenNear(me.x, me.z, SEARCH_M);
+      if (lies)
+        out.push({
+          id: `sunken:${lies.id}`,
+          kind: 'sunken',
+          label: { wreck: 'A wreck', ruin: 'Drowned ruins', boat: 'A sunken boat' }[lies.what],
+          verb: 'Search',
+          x: lies.x,
+          z: lies.z,
+          blocked: searchedSunken(game).includes(lies.id) ? 'Already searched.' : null,
+        });
+      if (everything) out.push({ id: 'water:up', kind: 'water', label: 'The shore', verb: 'Swim up', x: me.x, z: me.z, blocked: null, target: 'up' });
+      return out;
+    }
     // From the air or a rooftop, what is on the ground is out of reach.
     if (!everything && me.y - ctrl.groundAt(me.x, me.z) > 1.2) return out;
   } else {
@@ -298,6 +331,18 @@ function nearby(game: Game, ctrl: WorldController, everything: boolean): Interac
         blocked: swimOf(game, game.player.id).reason,
         target: 'core-life.swim',
       });
+    const dive = diveOf(game, game.player.id);
+    if (shore)
+      out.push({
+        id: 'water:dive',
+        kind: 'water',
+        label: 'Under the water',
+        ...(dive.breath ? { detail: dive.breath.label } : {}),
+        verb: 'Go diving',
+        ...shore,
+        blocked: dive.reason,
+        target: 'core-life.dive',
+      });
     if (boat)
       out.push({
         id: 'water:boat',
@@ -324,6 +369,7 @@ function nearby(game: Game, ctrl: WorldController, everything: boolean): Interac
   const order = {
     station: 0,
     water: 4,
+    sunken: 0,
     person: 0,
     spar: 0.2,
     foe: 8,

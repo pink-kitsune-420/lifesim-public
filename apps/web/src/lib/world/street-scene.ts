@@ -2,6 +2,7 @@ import { oars, rowingPull } from './boat-parts';
 import type { World } from '@lifesim/engine';
 import * as THREE from 'three';
 import { FarMountains } from './skyline';
+import { UnderWater } from './under-water-3d';
 import { buildLandMesh } from './land-mesh';
 import type { OpenWorld, OutdoorChunk, OutdoorObject } from './open-world';
 import { buildPartsMesh, disposeParts, type WorldMaterials } from './prop-mesh';
@@ -12,6 +13,7 @@ const DRAW_RANGE_M = 78;
 
 interface BuiltChunk {
   group: THREE.Group;
+  ground: THREE.Object3D;
   buildings: { o: OutdoorObject; mesh: THREE.Group }[];
   signs: THREE.Mesh[];
 }
@@ -49,11 +51,13 @@ export class StreetScene {
   private version = 0;
   private hidden: THREE.Object3D[] = [];
   private readonly far = new FarMountains();
+  private readonly below: UnderWater;
 
   /** The materials are shared with the rooms; whoever made them disposes them. */
   constructor(private readonly mats: WorldMaterials) {
     this.group.name = 'world_street';
-    this.group.add(this.far.group);
+    this.below = new UnderWater(mats);
+    this.group.add(this.far.group, this.below.group);
   }
 
   /** Bring the streets around a point up to date. Returns true when something was added or removed. */
@@ -89,6 +93,13 @@ export class StreetScene {
     this.far.update(world, at.x, at.y, at.z, sky);
   }
 
+  /** Someone is under the water: what is down there takes the place of the painted surface. */
+  setWater(open: OpenWorld, at: { x: number; z: number }, diving: boolean, submerged: boolean, dt: number, seconds: number, daylight: number): void {
+    const wet = this.below.update(open, at, diving, submerged, dt, seconds, daylight);
+    for (const [key, c] of this.chunks) c.ground.visible = !wet?.has(key);
+    this.far.group.visible = !submerged;
+  }
+
   private build(c: OutdoorChunk): void {
     const group = new THREE.Group();
     const ground = c.land
@@ -118,7 +129,7 @@ export class StreetScene {
       n.updateMatrix();
     });
     this.group.add(group);
-    this.chunks.set(c.key, { group, buildings, signs });
+    this.chunks.set(c.key, { group, ground, buildings, signs });
   }
 
   /** Hide buildings standing between the camera and the player. */
@@ -204,6 +215,7 @@ export class StreetScene {
 
   dispose(): void {
     this.far.dispose();
+    this.below.dispose();
     for (const b of this.chunks.values()) this.drop(b);
     this.chunks.clear();
     if (this.rideMesh) disposeParts(this.rideMesh);

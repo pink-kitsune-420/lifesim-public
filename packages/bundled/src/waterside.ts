@@ -1,4 +1,4 @@
-// Jetties and the boats tied up at them, worked out from where the water is. Part of the map data, so the town map
+// Jetties, the boats tied up at them, and what lies on the bottom, worked out from where the water is. Part of the map data, so the town map
 // and the streets always agree.
 
 import { distanceTo, lineAt, METRES_PER_UNIT, RIVER_HALF_WIDTH, samplePath } from './land';
@@ -60,5 +60,23 @@ export function addMoorings(chunk: WorldMapChunk): WorldMapChunk {
       }
     }
   }
+  return out.length ? { ...chunk, landmarks: [...chunk.landmarks, ...out] } : chunk;
+}
+
+/** Put wrecks and ruins on the bottom of the sea and of larger lakes. Which tile has what never changes. */
+export function addSunken(chunk: WorldMapChunk): WorldMapChunk {
+  const out: ChunkLandmark[] = [];
+  const old = chunk.kit === 'medieval';
+  if (chunk.kind === 'water') {
+    // A wreck lies within a good swim of the town; elsewhere they are few and far between.
+    const home = chunk.cx === 0 && chunk.cy === 1;
+    const n = ((chunk.seed % 7) + 7) % 7;
+    if (home || n === 1)
+      out.push({ id: 'wreck', kind: 'sunken', what: 'wreck', x: home ? 250 : 90 + n * 48, y: home ? 118 : 260, turns: chunk.seed % 2 ? 1 : 0 });
+    if (home || n === 4) out.push({ id: 'ruin', kind: 'sunken', what: 'ruin', x: home ? 400 : 200, y: home ? 330 : 190 });
+  }
+  for (const lm of chunk.landmarks)
+    if (lm.kind === 'lake' && (lm.r ?? 0) * METRES_PER_UNIT > 13)
+      out.push({ id: `${lm.id}-below`, kind: 'sunken', what: old && (lm.r ?? 0) * METRES_PER_UNIT > 20 ? 'ruin' : 'boat', x: lm.x, y: lm.y });
   return out.length ? { ...chunk, landmarks: [...chunk.landmarks, ...out] } : chunk;
 }

@@ -1,4 +1,4 @@
-import { AFLOAT, isSwimming } from './in-water';
+import { AFLOAT, isSwimming, isUnder } from './in-water';
 import { worldMultiplayer } from './multiplayer-client';
 import type { WorldActorState, WorldController } from './world-controller';
 
@@ -32,7 +32,7 @@ export function companyHere(ctrl: WorldController): WorldActorState[] {
       kind,
       roomId,
       x,
-      y: ctrl.groundAt(x, z) + (wet ? -AFLOAT : up),
+      y: ctrl.groundAt(x, z) + (isUnder(rest) ? Math.min(-AFLOAT, up) : wet ? -AFLOAT : up),
       ...(wet ? { water: ctrl.groundAt(x, z) } : {}),
       z,
       yawRad,

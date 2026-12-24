@@ -1,6 +1,8 @@
 <script lang="ts">
   import { talkPartnerOf } from '../lib/world/world-talk';
-  import { isSwimming } from '../lib/world/in-water';
+  import { AFLOAT, isSwimming } from '../lib/world/in-water';
+  import { lieOf, MIDDLE } from '../lib/world/swim-body';
+  import { waterTint } from '../lib/world/sea-floor';
   import * as THREE from 'three';
   import { onDestroy, onMount, untrack } from 'svelte';
   import {
@@ -651,14 +653,24 @@
   }
   /** Hips on the saddle, however long the legs are. */
   /** Lie a swimmer in the water, chin just clear of it; or upright and shoulder-deep when keeping their head up. */
-  function floatAt(rig: Rig3DInstance, who: Pick<WorldActorState, 'motion' | 'yawRad' | 'water'>) {
-    const flat = who.motion === 'swimming' ? 1.46 : 0.12;
-    rig.root.rotation.set(flat, who.yawRad, 0, 'YXZ');
+  const lying = new WeakMap<Rig3DInstance, { flat: number; throat: number }>();
+  function floatAt(rig: Rig3DInstance, who: Pick<WorldActorState, 'motion' | 'yawRad' | 'water' | 'pitchRad' | 'y'>, dt: number) {
+    // Eased, so going under or setting off is one movement.
+    const want = lieOf(who);
+    const lay = lying.get(rig) ?? { ...want };
+    lying.set(rig, lay);
+    lay.flat += (want.flat - lay.flat) * Math.min(1, dt * 5);
+    lay.throat += (want.throat - lay.throat) * Math.min(1, dt * 9);
+    rig.root.rotation.set(lay.flat, who.yawRad, 0, 'YXZ');
+    // They turn about their middle, not their feet.
+    const back = MIDDLE * Math.sin(lay.flat);
+    rig.root.position.x -= Math.sin(who.yawRad) * back;
+    rig.root.position.z -= Math.cos(who.yawRad) * back;
     rig.root.updateMatrixWorld(true);
     const { neck, lShoulder, rShoulder } = rig.getJointWorldPositions();
     const throat = neck?.y ?? ((lShoulder?.y ?? 0) + (rShoulder?.y ?? 0)) / 2;
     if (!Number.isFinite(throat)) return;
-    rig.root.position.y += (who.water ?? 0) + (who.motion === 'swimming' ? -0.02 : 0.05) - throat;
+    rig.root.position.y += who.y + lay.throat - throat;
     rig.root.updateMatrixWorld(true);
   }
   function sitAtHeight(rig: Rig3DInstance, y: number) {
@@ -789,7 +801,7 @@
       entry.rig.update?.(dt, elapsed);
       if (actor.floorY !== undefined && isAloft(actor)) continue;
       if (isSwimming(actor)) {
-        floatAt(entry.rig, { ...actor, yawRad: entry.yawRad });
+        floatAt(entry.rig, { ...actor, yawRad: entry.yawRad }, dt);
         continue;
       }
       if (act?.pose && !(chibiOn && actor.posture === 'sit'))
@@ -1228,6 +1240,8 @@
     let elapsed = 0;
     let animElapsed = 0;
     let daylightNow = 1;
+    /** 1 with the camera itself under the water. */
+    let submerged = 0;
     const loop = (nowMs: number) => {
       rafId = requestAnimationFrame(loop);
       if (document.hidden || (modalOpen && !ui.stageInWorld)) {
@@ -1307,7 +1321,19 @@
       if (scene.fog instanceof THREE.Fog) {
         scene.fog.far = outdoors ? 105 : 400;
         scene.fog.near = outdoors ? 45 : 399;
-        if (scene.background instanceof THREE.Color) scene.fog.color.copy(scene.background);
+        if (scene.background instanceof THREE.Color) {
+          if (submerged > 0 && hemiLight && keyLight) {
+            // Under the water it is what you look through that you see: blue, and darker the deeper you go.
+            const { y } = worldCtrl.getPlayer();
+            const [r, g, b] = waterTint(daylightNow * Math.max(0.25, 1 + (y + 2) * 0.035));
+            scene.background.lerp(new THREE.Color().setRGB(r / 255, g / 255, b / 255, THREE.SRGBColorSpace), submerged);
+            scene.fog.near = 45 + (1 - 45) * submerged;
+            scene.fog.far = 105 + (Math.max(20, 40 + y * 0.6) - 105) * submerged;
+            hemiLight.color.lerp(scene.background, 0.5 * submerged);
+            keyLight.intensity *= 1 - 0.45 * submerged * Math.min(1, -y / 14);
+          }
+          scene.fog.color.copy(scene.background);
+        }
       }
       stations = zone.stations;
       if (worldCtrl.climbed.count !== climbs) {
@@ -1517,7 +1543,7 @@
         else if (ride && hands) sitAtHeight(playerRig, player.y + HIP_HEIGHT);
         else if (hands?.pose && player.motion === 'petting-low') setDown(playerRig, hands.pose, player);
         else if (fighting) setDown(playerRig, fighting.pose, player);
-        else if (swim) floatAt(playerRig, player);
+        else if (swim) floatAt(playerRig, player, animDt);
         else if (!air) liftOntoSeat(playerRig, act && perch?.posture === 'sit' ? 'seated' : bodyLoop, player.y);
         if (fighting) armed.push({ id: player.id, at: player, stance: player.stance!, body: fighting, joints: playerRig.getJointWorldPositions() });
       }
@@ -1550,6 +1576,10 @@
         streetScene.setRide(ride, (x, z) => worldCtrl!.groundAt(x, z));
         streetScene.setOars(ride, animElapsed);
         streetScene.setDaylight(daylightNow);
+        const eyeY = perspCam?.position.y ?? 0;
+        const eyeIn = worldCtrl.diving && camCtrl.getMode() !== 'isometric-25d' && eyeY < worldCtrl.groundAt(player.x, player.z);
+        submerged = eyeIn ? Math.min(1, submerged + rawDt * 5) : Math.max(0, submerged - rawDt * 6);
+        streetScene.setWater(worldCtrl.getOpenWorld(), player, worldCtrl.diving, submerged > 0.5, rawDt, animElapsed, daylightNow);
         if (scene.background instanceof THREE.Color) streetScene.setHorizon(session.game!.world, player, scene.background);
       }
       if (builtRoom) {
@@ -1576,7 +1606,11 @@
         elapsedSeconds: animElapsed,
         playerRig,
         // A swimmer is followed from above the water.
-        playerPos: { x: player.x, y: player.water === undefined ? player.y : Math.max(player.y, player.water - 0.55), z: player.z },
+        playerPos: {
+          x: player.x,
+          y: worldCtrl.diving ? player.y - 0.25 : player.water === undefined ? player.y : Math.max(player.y, player.water - 0.55),
+          z: player.z,
+        },
         playerYawRad: player.yawRad,
         locomotion: player.locomotion,
         roomBounds: act && cameraMode !== 'third-person' ? null : span,
@@ -1584,8 +1618,19 @@
         outdoors,
         wide: sense.wide,
         lead: sense.lead,
-        solidAt: outdoors ? (x, y, z) => worldCtrl!.getOpenWorld().solidAt(x, y, z) : undefined,
+        solidAt: outdoors ? (x, y, z) => worldCtrl!.getOpenWorld().solidAt(x, y, z, worldCtrl!.diving) : undefined,
       });
+      if (worldCtrl.diving && !camRes.isOrtho25D && !camRes.isFirstPerson) {
+        // Down there with them, not looking in from above the surface.
+        const top = worldCtrl.groundAt(player.x, player.z);
+        const deep = Math.max(0, Math.min(1, top - AFLOAT - 0.2 - player.y));
+        const cam = camRes.activeCamera;
+        const lower = Math.max(player.y + 1.1, Math.min(cam.position.y, top - 0.45, player.y + 2.6));
+        cam.position.y += (lower - cam.position.y) * deep;
+        const look = new THREE.Vector3(player.x, player.y + 0.85, player.z);
+        cam.quaternion.slerp(new THREE.Quaternion().setFromRotationMatrix(new THREE.Matrix4().lookAt(cam.position, look, cam.up)), deep);
+        cam.updateMatrixWorld(true);
+      }
       const near = act || facing ? 1 : 0;
       closeUp += (near - closeUp) * (1 - Math.exp(-rawDt * 5));
       if (Math.abs(closeUp - near) < 0.004) closeUp = near;

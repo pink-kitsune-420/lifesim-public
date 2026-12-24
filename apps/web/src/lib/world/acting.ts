@@ -75,6 +75,30 @@ const swimStroke = (k: number) =>
     lKnee: at(0.55 + k * 0.05, 0.71),
     lAnkle: at(0.54 + k * 0.07, 0.92 - k * 0.05),
   });
+/** Under the water: reaching out ahead, then a long pull back to the sides, legs together. */
+const glide = (k: number) =>
+  posed('studio-stand', {
+    rElbow: at(0.42 - k * 0.07, 0.12 + k * 0.22),
+    rWrist: at(0.47 - k * 0.1, 0.0 + k * 0.46),
+    lElbow: at(0.58 + k * 0.07, 0.12 + k * 0.22),
+    lWrist: at(0.53 + k * 0.1, 0.0 + k * 0.46),
+    rKnee: at(0.47 - k * 0.03, 0.71),
+    rAnkle: at(0.48 - k * 0.06, 0.93 - k * 0.04),
+    lKnee: at(0.53 + k * 0.03, 0.71),
+    lAnkle: at(0.52 + k * 0.06, 0.93 - k * 0.04),
+  });
+/** Hanging still under the water. */
+const hang = (k: number) =>
+  posed('studio-stand', {
+    rElbow: at(0.38 - k * 0.02, 0.37),
+    rWrist: at(0.3 - k * 0.04, 0.4 - k * 0.05),
+    lElbow: at(0.62 + k * 0.02, 0.37),
+    lWrist: at(0.7 + k * 0.04, 0.4 - k * 0.05),
+    rKnee: at(0.46, 0.7),
+    rAnkle: at(0.44 - k * 0.02, 0.89 + k * 0.02),
+    lKnee: at(0.54, 0.7),
+    lAnkle: at(0.55 + k * 0.02, 0.91 - k * 0.02),
+  });
 /** Upright, hands sculling at the surface. */
 const tread = (k: number) =>
   posed('studio-stand', {
@@ -126,6 +150,8 @@ const HELD: Record<string, readonly [from: SkeletonPose, to: SkeletonPose, secon
   rowing: [rowing(0), rowing(1), 2.03],
   swimming: [swimStroke(0), swimStroke(1), 1.7],
   treading: [tread(0), tread(1), 1.5],
+  diving: [glide(0), glide(1), 1.9],
+  hovering: [hang(0), hang(1), 2.8],
   petting: [stroke(0), stroke(1), 1.5],
   'petting-low': [crouch(0), crouch(1), 1.3],
 };

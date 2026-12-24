@@ -137,6 +137,17 @@ describe('healing', () => {
     expect(missing(g, me)).toEqual([]);
   });
 
+  it('lets someone breathe water for a few hours', () => {
+    const g = start();
+    const me = g.player.id;
+    master(g);
+    expect(g.hasCondition(me, 'water-breathing')).toBe(false);
+    surely(g, 'gills', me);
+    expect(g.hasCondition(me, 'water-breathing')).toBe(true);
+    g.advance(60 * 5);
+    expect(g.hasCondition(me, 'water-breathing')).toBe(false);
+  });
+
   it('draws on something that runs out and comes back', () => {
     const g = start();
     const me = g.player.id;
