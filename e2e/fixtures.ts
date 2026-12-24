@@ -95,6 +95,35 @@ export function watchErrors(page: Page, allow: RegExp[] = []): string[] {
   return errors;
 }
 
+// ---- the title screen -----------------------------------------------------------------------------------------------
+
+/** Open one of the title screen's folds, if it is closed. */
+async function unfold(page: Page, fold: string) {
+  const details = page.locator(fold);
+  await expect(details).toBeVisible();
+  if (!(await details.evaluate((e) => (e as HTMLDetailsElement).open))) await details.locator('> summary').click();
+}
+
+/** The form for a name, looks, traits, story and world options without the wizard. */
+export const customize = (page: Page) => unfold(page, 'details.quick-edit-wrap');
+
+/** Begin the life set up in that form (its defaults when nothing was filled in). */
+export async function startLife(page: Page) {
+  await customize(page);
+  await page.getByRole('button', { name: 'Start with custom settings' }).click();
+}
+
+/** The one-press start. */
+export const playNow = (page: Page) => page.getByTestId('title-play-now').click();
+
+export const openCreatorTools = (page: Page) => unfold(page, '[data-testid="title-creator-tools"]');
+
+/** The mod list, under Creator Tools. */
+export async function openMods(page: Page) {
+  await openCreatorTools(page);
+  await page.getByRole('button', { name: /^Mods \(/ }).click();
+}
+
 // ---- the play screen (M14) ----------------------------------------------------------------------------------------
 // Specs reach things through these helpers, so a change of layout changes them here only.
 

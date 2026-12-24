@@ -1,10 +1,10 @@
-import { expect, test, doOption } from './fixtures';
+import { expect, test, doOption, startLife, openMods } from './fixtures';
 test('pause the harbour arrival, play its bell, skip to shore and replay with pictures off', async ({ page }) => {
   await page.goto('/');
-  await page.getByRole('button', { name: /^Mods \(/ }).click();
+  await openMods(page);
   await page.getByLabel('Mod pack file').setInputFiles('examples/packs/harbour-arrival.json');
   await expect(page.getByText(/Imported harbour-arrival/)).toBeVisible();
-  await page.getByRole('button', { name: 'Start a new life' }).click();
+  await startLife(page);
   await doOption(page, /^Harbour Arrival$/);
   const dlg = page.locator('.dialog');
   await dlg.getByRole('button', { name: 'Pause presentation' }).click();
@@ -32,7 +32,7 @@ test('the postcard stops at its choice and the puzzle controls its ending after 
   if (info.project.name === 'mobile') await page.setViewportSize({ width: 360, height: 640 });
   await page.emulateMedia({ reducedMotion: 'reduce' });
   await page.goto('/');
-  await page.getByRole('button', { name: /^Mods \(/ }).click();
+  await openMods(page);
   await page.getByLabel('Mod pack file').setInputFiles('examples/packs/postcard.json');
   await expect(page.getByText(/Imported postcard/)).toBeVisible();
   await page.getByRole('button', { name: 'Start at Bean & Bloom' }).click();

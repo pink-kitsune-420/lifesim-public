@@ -1,11 +1,11 @@
-import { expect, openView, test } from './fixtures';
+import { expect, openView, test, openMods } from './fixtures';
 
 test('World Architect generates packs, Browser is diegetic with world-rule 404s, and Debug & Cheats gates World Forge & manual builder', async ({
   page,
 }) => {
   await page.goto('/');
   // 1. Open Pack & Item Studio -> generate a standalone World Pack with World Architect.
-  await page.getByRole('button', { name: /Mods \(\d+ loaded\)/ }).click();
+  await openMods(page);
   await page.getByRole('button', { name: /Open Pack & Item Studio/ }).click();
   const studio = page.getByRole('dialog', { name: /Pack & Item Studio/ });
   await expect(studio).toBeVisible();

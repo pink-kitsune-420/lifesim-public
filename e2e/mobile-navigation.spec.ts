@@ -1,9 +1,9 @@
-import { expect, test } from './fixtures';
+import { expect, test, startLife } from './fixtures';
 
 test('compact scene and quick start on a small phone', async ({ page }) => {
   await page.setViewportSize({ width: 360, height: 640 });
   await page.goto('/');
-  const start = page.getByRole('button', { name: 'Start with defaults' });
+  const start = page.getByTestId('title-play-now');
   await expect(start).toBeInViewport({ ratio: 1 });
   await start.click();
   await expect(page.locator('.dock .now button')).toHaveCount(1);
@@ -15,7 +15,7 @@ test('compact scene and quick start on a small phone', async ({ page }) => {
 test('travel restores its parent row and settings follows browser history', async ({ page }) => {
   await page.setViewportSize({ width: 360, height: 640 });
   await page.goto('/');
-  await page.getByRole('button', { name: 'Start a new life' }).click();
+  await startLife(page);
   await page.locator('button.act').click();
   const sheet = page.locator('.pop');
   for (const name of [/^Go/, /^Old Town/]) await sheet.locator('.branch').filter({ hasText: name }).click();
@@ -45,7 +45,7 @@ test('travel restores its parent row and settings follows browser history', asyn
 test('a resident can be selected above the landscape dock without advancing time', async ({ page }) => {
   await page.setViewportSize({ width: 844, height: 390 });
   await page.goto('/');
-  await page.getByRole('button', { name: 'Start a new life' }).click();
+  await startLife(page);
   await page.locator('button.act').click();
   await page.getByRole('searchbox').fill('Bean & Bloom');
   await page.locator('.rows .opt:enabled').first().click();

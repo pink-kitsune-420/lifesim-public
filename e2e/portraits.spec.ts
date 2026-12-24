@@ -1,4 +1,4 @@
-import { expect, goTo, test } from './fixtures';
+import { expect, goTo, test, startLife } from './fixtures';
 import type { Page } from '@playwright/test';
 
 // T-703: with the Portraits mod on (placeholders, no server), people get pictures; off, they keep their initials.
@@ -17,7 +17,7 @@ async function fresh(page: Page, mods?: string[]) {
       });
   }, mods);
   await page.reload();
-  await page.getByRole('button', { name: 'Start a new life' }).click();
+  await startLife(page);
   await goTo(page, 'Bean & Bloom');
   await expect(page.getByRole('heading', { name: 'Bean & Bloom' })).toBeVisible();
 }

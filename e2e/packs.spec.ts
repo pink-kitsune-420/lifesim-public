@@ -1,5 +1,5 @@
 import { readFileSync } from 'node:fs';
-import { expect, openAct, test } from './fixtures';
+import { expect, openAct, test, startLife, openMods } from './fixtures';
 
 // T-801: import a data-only JSON pack in the browser; a new game has its café and people. No build step.
 test('importing a mod pack adds a tea room to the next new game', async ({ page }) => {
@@ -12,7 +12,7 @@ test('importing a mod pack adds a tea room to the next new game', async ({ page 
     });
   });
   await page.reload();
-  await page.getByRole('button', { name: /^Mods \(/ }).click();
+  await openMods(page);
   // A broken pack first: the problems are listed, nothing is added.
   await page.getByLabel('Mod pack file').setInputFiles({
     name: 'broken.json',
@@ -30,7 +30,7 @@ test('importing a mod pack adds a tea room to the next new game', async ({ page 
   await expect(page.getByRole('status')).toContainText('Imported tea-room.json');
   await expect(page.getByText('The Copper Kettle Tea Room')).toBeVisible();
   await page.screenshot({ path: `test-results/screens/packs-${test.info().project.name}.png`, fullPage: true });
-  await page.getByRole('button', { name: 'Start a new life' }).click();
+  await startLife(page);
   await expect(page.getByRole('heading', { name: 'Your flat' })).toBeVisible();
   const act = await openAct(page);
   await act.getByRole('searchbox', { name: 'What do you do?' }).fill('Copper Kettle');
@@ -53,6 +53,6 @@ test('importing a mod pack adds a tea room to the next new game', async ({ page 
   await expect(page.locator('.story')).toContainText('share a slow dance.');
   // It survives a reload (the pack is kept in the browser).
   await page.reload();
-  await page.getByRole('button', { name: /^Mods \(/ }).click();
+  await openMods(page);
   await expect(page.getByText('Imported pack.')).toBeVisible();
 });

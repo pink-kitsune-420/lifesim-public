@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs';
 import type { Page } from '@playwright/test';
 import { fakeComfy, fresh, SMALL_PNG } from './comfy';
-import { closeView, doOption, expect, openView, test } from './fixtures';
+import { closeView, doOption, expect, openView, test, startLife } from './fixtures';
 
 // T-1504: Settings › Pictures: how many of the world's pictures are made, a grid to look them over, one redone, and
 // the queue paused and carried on. A fake ComfyUI draws.
@@ -14,7 +14,7 @@ test('the Pictures page: progress, a review grid, redo one, pause and go on (T-1
   page.on('pageerror', (e) => errors.push(e.message));
   const comfy = await fakeComfy(page, { body: SMALL_PNG });
   await fresh(page, ['scenes', 'portraits']);
-  await page.getByRole('button', { name: 'Start a new life' }).click();
+  await startLife(page);
   await expect(page.getByRole('heading', { name: 'Your flat' })).toBeVisible();
   // The place you're in is drawn first, without asking.
   await expect.poll(() => comfy.jobs.length).toBeGreaterThan(0);
@@ -70,7 +70,7 @@ test('the Pictures page: progress, a review grid, redo one, pause and go on (T-1
 test('pictures made in the background during play, this place first (T-1506)', async ({ page }) => {
   const comfy = await fakeComfy(page, { body: SMALL_PNG });
   await fresh(page, ['scenes', 'portraits'], { background: true });
-  await page.getByRole('button', { name: 'Start a new life' }).click();
+  await startLife(page);
   await expect(page.getByRole('heading', { name: 'Your flat' })).toBeVisible();
   // Nobody asked: more than the flat's 12 are made, the flat's first.
   await expect.poll(() => comfy.jobs.length, { timeout: 15000 }).toBeGreaterThan(14);
@@ -100,7 +100,7 @@ test('a moment has its own picture: drawn live over the place picture, or from a
     });
   const comfy = await fakeComfy(page, { body: SMALL_PNG });
   await fresh(page, ['scenes']);
-  await page.getByRole('button', { name: 'Start a new life' }).click();
+  await startLife(page);
   await expect(scene(page)).toHaveAttribute('alt', 'Picture of Your flat');
   await expect(scene(page)).toHaveAttribute('src', /^data:image\/(png|jpeg)/);
   // The server is slow with the next one: the scene opens over the place's picture.
@@ -136,7 +136,7 @@ test('a moment has its own picture: drawn live over the place picture, or from a
   const page2 = await other.newPage();
   await page2.route('http://127.0.0.1:8188/**', (r) => r.abort('connectionrefused'));
   await fresh(page2, ['scenes']);
-  await page2.getByRole('button', { name: 'Start a new life' }).click();
+  await startLife(page2);
   pause = await openView(page2, 'pictures');
   await pause.locator('input[type=file]').setInputFiles(file);
   await expect(pause.getByRole('status').last()).toContainText(/Imported 1 scenes\/portraits, 1 future moments/);

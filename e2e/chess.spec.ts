@@ -1,4 +1,4 @@
-import { expect, test, actPath } from './fixtures';
+import { expect, test, actPath, openMods } from './fixtures';
 import { chessPosition, chessRules } from '../mods/activities/src/chess';
 test('save a double pawn move, install a piece set and resume the en passant capture', async ({ page }, info) => {
   await page.emulateMedia({ reducedMotion: 'reduce' });
@@ -35,7 +35,7 @@ test('save a double pawn move, install a piece set and resume the en passant cap
   await move('d7', 'd5');
   await expect(dlg).toContainText('Match saved');
   await page.reload();
-  await page.getByRole('button', { name: /^Mods \(/ }).click();
+  await openMods(page);
   await page.getByLabel('Mod pack file').setInputFiles('examples/packs/harbour-set.json');
   await expect(page.getByText(/Imported harbour-set/)).toBeVisible();
   await page.getByRole('button', { name: 'Resume same-device chess' }).click();

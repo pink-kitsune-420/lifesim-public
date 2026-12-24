@@ -1,4 +1,4 @@
-import { actPath, expect, test } from './fixtures';
+import { actPath, expect, test, playNow, openCreatorTools } from './fixtures';
 
 test('the cafe offers practice and resident checkers together with the actual duration', async ({ page }) => {
   await page.goto('/');
@@ -90,8 +90,11 @@ test('a notebook pack can be arranged, disabled and restored using the standard 
   });
   await page.emulateMedia({ reducedMotion: 'reduce' });
   await page.goto('/');
-  const mods = () => page.getByRole('button', { name: /^Mods \(/ }).press('Enter');
-  const start = () => page.getByRole('button', { name: 'Start with defaults', exact: true }).press('Enter');
+  const mods = async () => {
+    await openCreatorTools(page);
+    await page.getByRole('button', { name: /^Mods \(/ }).press('Enter');
+  };
+  const start = () => page.getByTestId('title-play-now').press('Enter');
   const panel = page.locator('[data-window="travel-notes.notebook"]');
   await mods();
   await page.getByLabel('Mod pack file').setInputFiles('examples/packs/travel-notes.json');
@@ -158,7 +161,7 @@ test('the resident talks across the board and answers a question without moving'
 test('an interrupted desktop drag keeps the last applied position', async ({ page }) => {
   await page.setViewportSize({ width: 1280, height: 800 });
   await page.goto('/');
-  await page.getByRole('button', { name: 'Start with defaults' }).click();
+  await playNow(page);
   await page.locator('[data-hub-btn="settings"]').click();
   await page.locator('[data-layout-opener]').click();
   const ed = page.getByRole('dialog', { name: 'Layout' });

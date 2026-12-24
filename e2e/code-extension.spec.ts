@@ -1,10 +1,10 @@
-import { expect, test, doOption } from './fixtures';
+import { expect, test, doOption, openMods } from './fixtures';
 import { readFileSync } from 'node:fs';
 const source = JSON.parse(readFileSync('examples/extensions/harbour-repair.json', 'utf8'));
 test('a locally approved repair program resumes with the next operator and survives a removed program', async ({ page }, info) => {
   await page.emulateMedia({ reducedMotion: 'reduce' });
   await page.goto('/');
-  await page.getByRole('button', { name: /^Mods \(/ }).click();
+  await openMods(page);
   await page.getByLabel('Mod pack file').setInputFiles('examples/extensions/harbour-repair.json');
   await expect(page.getByRole('alert')).toContainText('format');
   await page.getByText('Install a code extension', { exact: true }).click();
@@ -27,7 +27,7 @@ test('a locally approved repair program resumes with the next operator and survi
   await dlg.getByRole('button', { name: 'Return to your day' }).click();
   await doOption(page, /^Repair the harbour radio$/);
   await page.reload();
-  await page.getByRole('button', { name: /^Mods \(/ }).click();
+  await openMods(page);
   await page.getByRole('button', { name: 'Remove extension' }).click();
   await page.getByRole('button', { name: 'Continue your life' }).click();
   await expect(dlg).toContainText('Extension unavailable');
@@ -36,7 +36,7 @@ test('a locally approved repair program resumes with the next operator and survi
 });
 test('broken and looping programs return safely to the café', async ({ page }) => {
   await page.goto('/');
-  await page.getByRole('button', { name: /^Mods \(/ }).click();
+  await openMods(page);
   await page.getByText('Install a code extension', { exact: true }).click();
   for (const [name, program] of [
     ['Faulty set', [['add']]],

@@ -1,4 +1,4 @@
-import { actPath, expect, test } from './fixtures';
+import { actPath, expect, test, playNow } from './fixtures';
 
 type Leaf = { label: string; enabled: boolean; trail: string[] };
 
@@ -11,7 +11,7 @@ for (const world of ['Linden City', 'Harrow Bay']) {
     await page.goto('/');
     if (world === 'Harrow Bay') {
       await page.getByRole('radio', { name: /Harrow Bay/ }).check();
-      await page.getByRole('button', { name: 'Start with defaults' }).click();
+      await playNow(page);
     } else await page.getByRole('button', { name: 'Start at Bean & Bloom' }).click();
 
     const tree = await page.evaluate(() => (window as unknown as { lifesim: { tree(): Leaf[] } }).lifesim.tree());

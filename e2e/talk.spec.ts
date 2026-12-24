@@ -1,4 +1,4 @@
-import { expect, person, test, watchErrors } from './fixtures';
+import { expect, person, test, watchErrors, startLife } from './fixtures';
 
 // T-203: a conversation in the browser. With LIVE_AI=1 the fixture leaves the real local model server alone and this
 // same test runs against it (one request at a time).
@@ -25,7 +25,7 @@ test('a 10-turn conversation: suggestions, typed lines, buttons; saved and still
   await page.goto('/');
   await page.evaluate(() => localStorage.clear());
   await page.reload();
-  await page.getByRole('button', { name: 'Start a new life' }).click();
+  await startLife(page);
   // Walk to the café, where Mara works.
   await page.evaluate(() => {
     const s = (globalThis as unknown as { lifesim: { session: { perform(k: string): Promise<unknown> } } }).lifesim.session;
@@ -81,7 +81,7 @@ test('with the AI server down, the conversation still works with written lines a
   await page.goto('/');
   await page.evaluate(() => localStorage.clear());
   await page.reload();
-  await page.getByRole('button', { name: 'Start a new life' }).click();
+  await startLife(page);
   await page.evaluate(() => {
     const s = (globalThis as unknown as { lifesim: { session: { perform(k: string): Promise<unknown> } } }).lifesim.session;
     return s.perform('core-life.travel||walk:oldtown.cafe');
@@ -116,7 +116,7 @@ test('an offer from the model shows as a button; accepting runs the action (T-20
   await page.goto('/');
   await page.evaluate(() => localStorage.clear());
   await page.reload();
-  await page.getByRole('button', { name: 'Start a new life' }).click();
+  await startLife(page);
   await page.evaluate(() => {
     const ls = (globalThis as unknown as { lifesim: { session: { game: any; perform(k: string): Promise<unknown> } } }).lifesim.session;
     const g = ls.game;
@@ -163,7 +163,7 @@ test('no silent waits: with a 10 s model, a line within 4 s, never swapped after
     localStorage.setItem('lifesim.settings.v1', JSON.stringify({ ai: { timeout: 3 } }));
   });
   await page.reload();
-  await page.getByRole('button', { name: 'Start a new life' }).click();
+  await startLife(page);
   await page.evaluate(() => {
     const s = (globalThis as unknown as { lifesim: { session: { perform(k: string): Promise<unknown> } } }).lifesim.session;
     return s.perform('core-life.travel||walk:oldtown.cafe');

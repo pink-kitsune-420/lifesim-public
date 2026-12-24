@@ -1,4 +1,4 @@
-import { expect, test } from './fixtures';
+import { expect, test, openMods } from './fixtures';
 
 test('the visible end of a conversation survives reload during slow storage', async ({ page, fake }) => {
   fake.down = true;
@@ -48,7 +48,7 @@ test('a picnic pack uses shared controls, layout presets, per-life pins and exac
   fake.down = true;
   await page.goto('/');
   await page.getByTestId('title-creator-tools').locator('> summary').click();
-  await page.getByRole('button', { name: /^Mods \(/ }).click();
+  await openMods(page);
   await page.getByLabel('Mod pack file').setInputFiles('examples/packs/picnic.json');
   await expect(page.getByRole('status')).toContainText('Imported picnic.json');
   await page.getByRole('button', { name: 'Start at Bean & Bloom' }).click();
@@ -127,7 +127,7 @@ test('a picnic pack uses shared controls, layout presets, per-life pins and exac
   ).toEqual([true, true]);
   await page.reload();
   await page.getByTestId('title-creator-tools').locator('> summary').click();
-  await page.getByRole('button', { name: /^Mods \(/ }).click();
+  await openMods(page);
   await page.getByRole('checkbox', { name: /Picnic basket/ }).uncheck();
   await page.getByRole('button', { name: 'Start at Bean & Bloom' }).click();
   await page.keyboard.press('a');

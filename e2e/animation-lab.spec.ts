@@ -1,4 +1,5 @@
 import { expect, test, type Locator, type Page } from '@playwright/test';
+import { openCreatorTools } from './fixtures';
 
 async function openLabTab(page: Page, controls: Locator, name: string) {
   if (name === 'Debug') {
@@ -45,6 +46,7 @@ async function openLabTab(page: Page, controls: Locator, name: string) {
 test('Animation Lab runs live oral, parametric cylinder, body, and eye controls', async ({ page }) => {
   test.slow();
   await page.goto('/');
+  await openCreatorTools(page);
   await page.getByRole('button', { name: 'Animation Lab' }).click();
   await expect(page.getByRole('heading', { name: 'Animation Lab' })).toBeVisible();
   await expect(page).toHaveURL(/#animation-lab$/);

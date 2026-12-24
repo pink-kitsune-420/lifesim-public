@@ -1,5 +1,5 @@
 import { readFileSync } from 'node:fs';
-import { expect, test, goTo } from './fixtures';
+import { expect, test, goTo, openMods } from './fixtures';
 
 async function openLibrary(page: import('@playwright/test').Page) {
   await page.getByRole('button', { name: 'Start at Bean & Bloom' }).click();
@@ -28,7 +28,7 @@ async function chooseGame(page: import('@playwright/test').Page) {
 test('an author installs Library Lines, previews and exports two in a row, and recovers a disabled match', async ({ page, browser, fake }) => {
   fake.down = true;
   await page.goto('/');
-  await page.getByRole('button', { name: /^Mods \(/ }).click();
+  await openMods(page);
   await page.getByLabel('Mod pack file').setInputFiles('examples/packs/library-lines.json');
   await expect(page.getByRole('status')).toContainText('Imported library-lines.json');
   await page.getByRole('button', { name: 'Edit, preview or export pack' }).click();
@@ -58,7 +58,7 @@ test('an author installs Library Lines, previews and exports two in a row, and r
   try {
     const guest = await second.newPage();
     await guest.goto('/');
-    await guest.getByRole('button', { name: /^Mods \(/ }).click();
+    await openMods(guest);
     await guest
       .getByLabel('Mod pack file')
       .setInputFiles({ name: 'short-lines.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify(changed)) });
@@ -75,7 +75,7 @@ test('an author installs Library Lines, previews and exports two in a row, and r
     const save = await guest.evaluate(() => (window as any).lifesim.session.game.save());
     await test.info().attach('library-lines.fixture.json', { body: Buffer.from(JSON.stringify(save)), contentType: 'application/json' });
     await guest.reload();
-    await guest.getByRole('button', { name: /^Mods \(/ }).click();
+    await openMods(guest);
     await guest.getByRole('checkbox', { name: /Library Lines/ }).uncheck();
     await guest.getByRole('button', { name: /^Resume Library Lines/i }).click();
     await expect(guest.locator('.dialog')).toContainText('Game unavailable');

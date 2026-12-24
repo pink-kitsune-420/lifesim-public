@@ -1,4 +1,4 @@
-import { expect, test } from './fixtures';
+import { expect, test, openMods } from './fixtures';
 import type { Page } from '@playwright/test';
 import { readFileSync } from 'node:fs';
 
@@ -60,7 +60,7 @@ test('a layout pack contributes a panel only on selection and stale panels are r
   const pack = JSON.parse(readFileSync('examples/packs/reading-desk.json', 'utf8'));
   await page.goto('/');
   await page.getByTestId('title-creator-tools').locator('> summary').click();
-  await page.getByRole('button', { name: /^Mods \(/ }).click();
+  await openMods(page);
   const install = (data: unknown) =>
     page.getByLabel('Mod pack file').setInputFiles({ name: 'desk.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify(data)) });
   const bad = structuredClone(pack);
@@ -84,14 +84,14 @@ test('a layout pack contributes a panel only on selection and stale panels are r
   await expect(page.locator('[data-window="life.people"]')).toHaveCount(0);
   await page.reload();
   await page.getByTestId('title-creator-tools').locator('> summary').click();
-  await page.getByRole('button', { name: /^Mods \(/ }).click();
+  await openMods(page);
   await page.getByLabel(/Reading desk/).uncheck();
   await page.getByTestId('title-play-now').click();
   await expect(panel).toHaveCount(0);
   await expect(page.locator('[data-window="life.scene"]')).toBeVisible();
   await page.reload();
   await page.getByTestId('title-creator-tools').locator('> summary').click();
-  await page.getByRole('button', { name: /^Mods \(/ }).click();
+  await openMods(page);
   await page.getByRole('button', { name: 'Remove', exact: true }).click();
   await page.getByTestId('title-play-now').click();
   await expect(panel).toHaveCount(0);

@@ -1,6 +1,6 @@
 import type { Page } from '@playwright/test';
 import { fakeComfy, fresh, PNG } from './comfy';
-import { expect, goTo, openView, test } from './fixtures';
+import { expect, goTo, openView, test, startLife } from './fixtures';
 
 // T-806: scene pictures from a (fake) ComfyUI in the world's art style, kept with the saves, and the picture menu.
 const picture = (page: Page) => page.getByRole('img', { name: /^Picture of / });
@@ -12,7 +12,7 @@ const menu = async (page: Page, item: string | RegExp) => {
 test('a picture of each place in the art bible style, kept with the saves; draw another, or use your own', async ({ page }) => {
   const comfy = await fakeComfy(page);
   await fresh(page);
-  await page.getByRole('button', { name: 'Start a new life' }).click();
+  await startLife(page);
 
   // Drawn in the background: a painted stand-in first, then the picture (made smaller, as a JPEG).
   await expect(picture(page)).toHaveAttribute('src', /^data:image\/jpeg/);
@@ -60,7 +60,7 @@ test('a picture of each place in the art bible style, kept with the saves; draw 
 test("copying a picture's style, and preparing every place in the background", async ({ page }) => {
   const comfy = await fakeComfy(page);
   await fresh(page);
-  await page.getByRole('button', { name: 'Start a new life' }).click();
+  await startLife(page);
   await expect(picture(page)).toHaveAttribute('src', /^data:image\/jpeg/);
 
   await menu(page, 'Draw every place in this picture’s style');

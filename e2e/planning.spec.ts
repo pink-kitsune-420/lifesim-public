@@ -1,6 +1,6 @@
 import { Game, loadMods } from '@lifesim/engine';
 import { BUNDLED_MODS, DEFAULT_MODS, makeBot } from '@lifesim/bundled';
-import { expect, openAct, openView, pauseScreen, test } from './fixtures';
+import { expect, openAct, openView, pauseScreen, test, playNow } from './fixtures';
 import type { Page } from '@playwright/test';
 
 const state = (page: Page) =>
@@ -12,7 +12,7 @@ const state = (page: Page) =>
 test('job and rent searches reach planning and Back restores the search and route position', async ({ page }) => {
   await page.goto('/');
   await page.getByRole('radio', { name: /Harrow Bay/ }).check();
-  await page.getByRole('button', { name: 'Start with defaults' }).click();
+  await playNow(page);
   const before = await state(page);
   const act = await openAct(page);
   const menu = pauseScreen(page);

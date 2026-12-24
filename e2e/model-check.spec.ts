@@ -1,5 +1,5 @@
 import type { Page } from '@playwright/test';
-import { closeView, expect, openView, test, watchErrors } from './fixtures';
+import { closeView, expect, openView, test, watchErrors, startLife } from './fixtures';
 
 // T-1703: Settings › Check the model: which model answers, how fast two short replies come, whether that is quick
 // enough to talk with; and why not, with the server down.
@@ -13,7 +13,7 @@ test('the model check in Settings: quick, slow, and the server down (T-1703)', a
   await page.goto('/');
   await page.evaluate(() => localStorage.clear());
   await page.reload();
-  await page.getByRole('button', { name: 'Start a new life' }).click();
+  await startLife(page);
   let view = await openView(page, 'ai');
   const check = view.getByRole('button', { name: 'Check the model' });
   const status = view.getByRole('status').filter({ hasText: /answered|reach|turned off/ });

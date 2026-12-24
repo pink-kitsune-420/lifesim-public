@@ -1,4 +1,4 @@
-import { expect, test } from './fixtures';
+import { expect, test, startLife, customize } from './fixtures';
 
 // T-702: a background, traits and looks on the title screen, and a first morning that reflects them.
 test('the character creator: a bookkeeper with red hair', async ({ page }) => {
@@ -11,7 +11,7 @@ test('the character creator: a bookkeeper with red hair', async ({ page }) => {
     });
   });
   await page.reload();
-  await page.getByRole('button', { name: 'Quick edit' }).click();
+  await customize(page);
   await page.getByLabel('Name').fill('Robin');
   await page.getByLabel('Hair').selectOption('long-red');
   const traits = page.getByRole('group', { name: /Personality/ });
@@ -25,7 +25,7 @@ test('the character creator: a bookkeeper with red hair', async ({ page }) => {
     .getByRole('radio', { name: /Bookkeeper between jobs/ })
     .check();
   await page.screenshot({ path: `test-results/screens/creator-${test.info().project.name}.png`, fullPage: true });
-  await page.getByRole('button', { name: 'Start a new life' }).click();
+  await startLife(page);
   await expect(page.getByRole('heading', { name: 'Your flat' })).toBeVisible();
   await expect(page.getByText('€1100.00').first()).toBeVisible();
   await expect(page.getByText(/Your certificate is in the folder/)).toBeVisible();

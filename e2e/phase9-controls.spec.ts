@@ -62,7 +62,7 @@ test('Phase 9: unified declarative control panel, disabled reasons, and StudioSt
 
   // 7. Character Wizard uses the unified declarative controls without overflow or errors
   await page.goto('/');
-  await page.getByRole('button', { name: 'Character Wizard', exact: true }).click();
+  await page.getByTestId('title-customize-character').click();
   const wiz = page.getByRole('dialog', { name: 'Character Wizard' });
   await wiz.getByRole('button', { name: '2. Body & Anatomy' }).click();
   await wiz.getByRole('button', { name: 'Browse Outfit & Accessories', exact: true }).click();

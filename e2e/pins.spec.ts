@@ -1,4 +1,4 @@
-import { actPath, expect, goTo, openAct, test } from './fixtures';
+import { actPath, expect, goTo, openAct, test, startLife } from './fixtures';
 import type { Page } from '@playwright/test';
 
 // T-1405: a star pins up to three things to the top bar. Pins belong to the save (they survive a reload), show only
@@ -14,7 +14,7 @@ test('pinned shortcuts: up to three, kept with the save, shown when they can be 
   await page.goto('/');
   await page.evaluate(() => localStorage.clear());
   await page.reload();
-  await page.getByRole('button', { name: 'Start a new life' }).click();
+  await startLife(page);
   await expect(page.getByRole('heading', { name: 'Your flat' })).toBeVisible();
   const bar = page.getByRole('banner');
   const dock = page.getByRole('navigation', { name: 'What you do' });

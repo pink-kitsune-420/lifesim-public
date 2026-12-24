@@ -1,4 +1,4 @@
-import { expect, openView, test, watchErrors } from './fixtures';
+import { expect, openView, test, watchErrors, startLife } from './fixtures';
 
 // T-201: the Game tab shows whether the AI server answers; a dead endpoint gets a clear message.
 test('AI status: connected, then a dead endpoint explains itself', async ({ page }) => {
@@ -6,7 +6,7 @@ test('AI status: connected, then a dead endpoint explains itself', async ({ page
   await page.goto('/');
   await page.evaluate(() => localStorage.clear());
   await page.reload();
-  await page.getByRole('button', { name: 'Start a new life' }).click();
+  await startLife(page);
   await openView(page, 'ai');
   await page.locator('details.mods-fold > summary').click();
   const panel = page.locator('[data-panel="ai.status"]');

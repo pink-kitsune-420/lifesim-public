@@ -1,4 +1,4 @@
-import { closeView, doOption, expect, goTo, openAct, openView, person, test } from './fixtures';
+import { closeView, doOption, expect, goTo, openAct, openView, person, test, startLife, customize } from './fixtures';
 import type { Page } from '@playwright/test';
 
 // M14's walkthrough: a whole first day played only through the new screen, from the title to the next morning. Now,
@@ -59,9 +59,9 @@ test('a first day, title to the next morning, through the new screen only (M14)'
   await page.goto('/');
   await page.evaluate(() => localStorage.clear());
   await page.reload();
-  await page.getByRole('button', { name: 'Quick edit' }).click();
+  await customize(page);
   await page.getByLabel('Name').fill('Robin');
-  await page.getByRole('button', { name: 'Start a new life' }).click();
+  await startLife(page);
   await expect(page.getByRole('heading', { name: 'Your flat' })).toBeVisible();
   await shot(page, '1-morning');
 

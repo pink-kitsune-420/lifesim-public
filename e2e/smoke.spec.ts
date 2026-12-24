@@ -1,4 +1,4 @@
-import { closeView, doOption, expect, openView, person, test } from './fixtures';
+import { closeView, doOption, expect, openView, person, test, startLife, customize } from './fixtures';
 import type { Page } from '@playwright/test';
 
 // Start a game, travel, order, talk, save, reload, continue. Fails on any console error.
@@ -28,9 +28,9 @@ for (const pinned of [false, true])
     await expect(page.getByRole('heading', { name: 'Linden City' })).toBeVisible();
     await shot(page, '01-title');
 
-    await page.getByRole('button', { name: 'Quick edit' }).click();
+    await customize(page);
     await page.getByLabel('Name').fill('Robin');
-    await page.getByRole('button', { name: 'Start a new life' }).click();
+    await startLife(page);
     await expect(page.getByRole('heading', { name: 'Your flat' })).toBeVisible();
     await shot(page, '02-home');
     // Your stats are on the pause screen (M14).

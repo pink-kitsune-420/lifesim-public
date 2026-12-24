@@ -1,4 +1,4 @@
-import { actPath, doOption, expect, openView, test } from './fixtures';
+import { actPath, doOption, expect, openView, test, playNow } from './fixtures';
 
 for (const game of ['checkers', 'chess']) {
   test('practice ' + game + ' offline, reopen and find the earned skill', async ({ page, fake }, testInfo) => {
@@ -6,7 +6,8 @@ for (const game of ['checkers', 'chess']) {
     // Keep random resident visits from changing the navigation between practice and Skills.
     await page.addInitScript(() => (Math.random = () => 5.5 / 2 ** 32));
     await page.goto('/');
-    await page.getByRole('button', { name: game === 'chess' ? 'Start at Bean & Bloom' : 'Start with defaults' }).click();
+    if (game === 'chess') await page.getByRole('button', { name: 'Start at Bean & Bloom' }).click();
+    else await playNow(page);
     if (game === 'checkers') {
       await doOption(page, /Walk to Corner Market/);
       await doOption(page, /Buy chess and checkers set/);

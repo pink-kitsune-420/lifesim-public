@@ -1,4 +1,4 @@
-import { actPath, expect, openAct, test } from './fixtures';
+import { actPath, expect, openAct, test, startLife } from './fixtures';
 import type { Page } from '@playwright/test';
 
 // M14 (T-1404): one Act tree. Go / Do / People, a path back, Not yet with reasons, and typing searches it all.
@@ -82,7 +82,7 @@ test('typing searches the whole tree in everyday words (T-1404)', async ({ page 
 // T-1402: just up at 07:30, nothing suggests going back to bed.
 test('no nap or sleep suggested on waking (T-1402)', async ({ page }) => {
   await page.goto('/');
-  await page.getByRole('button', { name: 'Start a new life' }).click();
+  await startLife(page);
   await expect(page.getByRole('heading', { name: 'Your flat' })).toBeVisible();
   const now = page.getByRole('list', { name: 'Now' });
   await expect(now.getByRole('button').first()).toBeVisible();
