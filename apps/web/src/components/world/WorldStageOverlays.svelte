@@ -39,6 +39,9 @@
     onCloseHair: () => void;
     onNotice: (msg: string) => void;
   } = $props();
+
+  /** Living in the same world, people are around all day: their list waits until it is wanted. */
+  let peersOpen = $state(!session.shared);
 </script>
 
 {#if hairStationModal && session.game}
@@ -163,33 +166,36 @@
   </div>
 {/if}
 
-{#if mpConnected}
-  <div class="mp-peers-float side-block" data-testid="world-mp-peers">
+{#if mpConnected && !(session.shared && !peersInRoom.length)}
+  <div class="mp-peers-float side-block" class:folded={!peersOpen} data-testid="world-mp-peers">
     <div class="side-head">
-      <strong>Peers in Room ({peersInRoom.length})</strong>
-      <span class="mp-pill">{clothedFallbackActive ? 'Clothed Fallback' : '18+ Opt-In'}</span>
+      <strong>{session.shared ? 'Players here' : 'Peers in Room'} ({peersInRoom.length})</strong>
+      {#if peersOpen}<span class="mp-pill">{clothedFallbackActive ? 'Clothed Fallback' : '18+ Opt-In'}</span>{/if}
+      <button type="button" aria-expanded={peersOpen} onclick={() => (peersOpen = !peersOpen)}>{peersOpen ? 'Fold' : 'Show'}</button>
     </div>
-    {#each peersInRoom as peer (peer.id)}
-      <div class="peer-row">
-        <span>{peer.name} ({peer.wearMode})</span>
-        <div class="peer-btns">
-          <button type="button" onclick={() => worldMultiplayer.clothePeer(peer.id, !peer.clothedOverride)}>
-            {peer.clothedOverride ? 'Uncover' : 'Clothe'}
-          </button>
-          <button type="button" onclick={() => worldMultiplayer.hidePeer(peer.id, !peer.hidden)}>
-            {peer.hidden ? 'Show' : 'Hide'}
-          </button>
-          <button type="button" onclick={() => worldMultiplayer.mutePeer(peer.id, !peer.muted)}>
-            {peer.muted ? 'Unmute' : 'Mute'}
-          </button>
-          <button type="button" onclick={() => worldMultiplayer.blockPeer(peer.id, !peer.blocked)}>
-            {peer.blocked ? 'Unblock' : 'Block'}
-          </button>
-          <button type="button" onclick={() => worldMultiplayer.requestInteraction(peer.id, 'Wave / Chat', 'social')}> Interact </button>
+    {#if peersOpen}
+      {#each peersInRoom as peer (peer.id)}
+        <div class="peer-row">
+          <span>{peer.name} ({peer.wearMode})</span>
+          <div class="peer-btns">
+            <button type="button" onclick={() => worldMultiplayer.clothePeer(peer.id, !peer.clothedOverride)}>
+              {peer.clothedOverride ? 'Uncover' : 'Clothe'}
+            </button>
+            <button type="button" onclick={() => worldMultiplayer.hidePeer(peer.id, !peer.hidden)}>
+              {peer.hidden ? 'Show' : 'Hide'}
+            </button>
+            <button type="button" onclick={() => worldMultiplayer.mutePeer(peer.id, !peer.muted)}>
+              {peer.muted ? 'Unmute' : 'Mute'}
+            </button>
+            <button type="button" onclick={() => worldMultiplayer.blockPeer(peer.id, !peer.blocked)}>
+              {peer.blocked ? 'Unblock' : 'Block'}
+            </button>
+            <button type="button" onclick={() => worldMultiplayer.requestInteraction(peer.id, 'Wave / Chat', 'social')}> Interact </button>
+          </div>
         </div>
-      </div>
-    {/each}
-    <button type="button" class="leave-btn" onclick={() => worldMultiplayer.disconnect()}>Leave World</button>
+      {/each}
+      <button type="button" class="leave-btn" onclick={() => worldMultiplayer.disconnect()}>Leave World</button>
+    {/if}
   </div>
 {/if}
 
@@ -240,6 +246,10 @@
     display: flex;
     gap: 0.5rem;
     justify-content: flex-end;
+  }
+  .mp-peers-float.folded {
+    width: auto;
+    padding: 0.35rem 0.6rem;
   }
   .mp-peers-float {
     position: absolute;

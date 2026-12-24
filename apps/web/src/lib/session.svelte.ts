@@ -450,6 +450,8 @@ class Session extends SessionSaves {
   /** The world we are in when it is run on a server: our copy of it. */
   shared = $state.raw<Replica | null>(null);
   private asked = 0;
+  /** When our copy had to be fetched anew. */
+  private astray: number[] = [];
   /** What we asked the server to do, and are waiting to hear about. */
   private deeds = new Map<number, (result: DeedResult) => void>();
   private spBackup: { game: Game; slotId: string | null; slotName: string } | null = null;
@@ -492,8 +494,13 @@ class Session extends SessionSaves {
       try {
         for (const batch of news.batches) this.shared.receive(batch);
       } catch (err) {
-        console.error('[lifesim] The copy of the world went astray; fetching it again.', err);
-        worldMultiplayer.ask({ type: 'life_again' });
+        console.warn('[lifesim] Fetching the world again.', err);
+        // Once is bad luck. Again and again means that this version and the server's don't agree on something.
+        const now = Date.now();
+        this.astray = [...this.astray.filter((t) => now - t < 60_000), now];
+        if (this.astray.length > 5)
+          worldMultiplayer.disconnect('This page and the world keep disagreeing. Reload it, or use the same version as the host.');
+        else worldMultiplayer.ask({ type: 'life_again' });
         return;
       }
       this.noteNeeds();
@@ -523,6 +530,7 @@ class Session extends SessionSaves {
     }
     const shared = new Replica(content, save, who);
     shared.onChange = (change) => worldMultiplayer.ask({ type: 'life_change', change });
+    shared.onRefused = (types) => console.warn(`[lifesim] The world would not have it: ${types.join(', ')}`);
     this.multiplayerMirror = true;
     this.slotId = null;
     this.shared = shared;

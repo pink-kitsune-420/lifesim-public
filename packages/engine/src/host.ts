@@ -3,7 +3,7 @@
 import type { Content } from './content';
 import type { PlayerSpec } from './defs';
 import { Game, type SaveFile, type TimedActivityHandle } from './game';
-import type { Batch, Change } from './replica';
+import { fingerprint, type Batch, type Change } from './replica';
 import { isAway, playerIds } from './seats';
 import { TICK } from './time';
 import type { GameEvent, Id, Json } from './types';
@@ -23,8 +23,8 @@ export interface DeedResult {
   until?: number;
 }
 
-/** What only the world itself may do. */
-const RESERVED = /^(seat|world|game|player|time|mods?)\./;
+/** What only the world itself may do: who plays whom, the clock, who there is, and its rules. */
+const RESERVED = /^(seat\..*|world\.(start|checkpoint)|player\.set|time\.advance|option\.set)$/;
 /** Where events name the people they are about. */
 const PEOPLE = ['who', 'from', 'to', 'by', 'a', 'b', 'id', 'foe', 'target'];
 /** Shorter than this is done on the spot. */
@@ -105,13 +105,17 @@ export class WorldHost {
     this.flush();
     const ok =
       this.isHere(who) && Array.isArray(change.events) && change.events.every((e) => this.allowed(who, e.type, e.data)) && this.fits(who, change);
-    this.close({ who, n: change.n });
+    this.close({ who, n: change.n, ...(ok ? {} : { refused: true }) });
     return ok;
   }
 
   private allowed(who: Id, type: unknown, data: unknown): boolean {
     if (typeof type !== 'string' || RESERVED.test(type) || !this.game.content.events.has(type)) return false;
-    if (data === null || typeof data !== 'object' || Array.isArray(data)) return false;
+    if (data === null) return true;
+    if (typeof data !== 'object' || Array.isArray(data)) return false;
+    // Someone new may turn up in the world, but not take the place of anyone who is there, or be played.
+    const { character } = data as { character?: { id?: unknown; isPlayer?: unknown } };
+    if (type === 'character.add' && (!character || character.isPlayer || this.game.world.characters[String(character.id)])) return false;
     // Nobody decides what another player does or feels.
     return PEOPLE.every((key) => {
       const about = (data as Record<string, unknown>)[key];
@@ -192,6 +196,7 @@ export class WorldHost {
     this.flush();
     const all = this.batches;
     this.batches = [];
+    if (all.length) all.at(-1)!.mark = fingerprint(this.game.world);
     return all;
   }
 }

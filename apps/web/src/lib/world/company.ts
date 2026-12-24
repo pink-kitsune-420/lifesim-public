@@ -1,4 +1,5 @@
 import { AFLOAT, isSwimming, isUnder } from './in-water';
+import { spread } from './crowding';
 import { worldMultiplayer } from './multiplayer-client';
 import { worldPositionOf } from '@lifesim/bundled';
 import { session } from '../session.svelte';
@@ -23,6 +24,16 @@ export function shareWhereabouts(ctrl: WorldController): void {
   const { x, y, z, yawRad, posture, locomotion, wearMode, motion } = ctrl.getPlayer();
   const up = Math.max(0, y - ctrl.groundAt(x, z));
   worldMultiplayer.sendTransform({ roomId: sharedRoomId(ctrl), outdoors: ctrl.isOutside, x, z, up, yawRad, posture, locomotion, wearMode, motion });
+}
+
+function apart(ctrl: WorldController, others: WorldActorState[]): WorldActorState[] {
+  const { id, x, z, y } = ctrl.getPlayer();
+  // Someone on the roof above is in nobody's way.
+  spread(
+    { id, x, z },
+    others.filter((o) => Math.abs(o.y - y) < 1),
+  );
+  return others;
 }
 
 /** Other players and the host's companions in the same room or on the same street. */
@@ -68,11 +79,11 @@ export function companyHere(ctrl: WorldController): WorldActorState[] {
         ];
       })
     : [];
-  return [
+  return apart(ctrl, [
     ...still,
     ...worldMultiplayer.companions.filter((c) => c.roomId === here).map((c) => actor('companion', c, { locomotion: 'walk', wearMode: 'clothed' })),
     ...[...worldMultiplayer.peers.values()]
       .filter((p) => !p.hidden && p.roomId === here && isStillHere(ctrl, p.who))
       .map((p) => actor('peer', { ...p, id: p.who ?? p.id }, { locomotion: p.locomotion, wearMode: p.wearMode, motion: p.motion, up: p.up })),
-  ];
+  ]);
 }

@@ -9,7 +9,9 @@ import type { GameEvent, Id, World } from './types';
 export interface Batch {
   events: GameEvent[];
   /** It includes, or refuses, this player's change with this number and all before it. */
-  done?: { who: Id; n: number };
+  done?: { who: Id; n: number; refused?: true };
+  /** What the world comes to after it (see `fingerprint`), so that a copy which went astray knows. */
+  mark?: number;
 }
 /** Something a player did in their own copy, to be done in the real world. */
 export interface Change {
@@ -18,6 +20,21 @@ export interface Change {
   events: { type: string; data: unknown }[];
   /** How long it would have taken. */
   minutes?: number;
+}
+
+const mix = (hash: number, text: string): number => {
+  let h = hash;
+  for (let i = 0; i < text.length; i++) h = Math.imul(h ^ text.charCodeAt(i), 16777619);
+  return h >>> 0;
+};
+const START = 2166136261;
+/** A number for everything in the world: the same for worlds that are the same once saved, whatever order it is kept in. */
+export function fingerprint(value: unknown, hash = START): number {
+  if (value === null || typeof value !== 'object') return mix(hash, JSON.stringify(value) ?? '');
+  if (Array.isArray(value)) return value.reduce<number>((h, v) => fingerprint(v, h), mix(hash, '['));
+  let sum = 0;
+  for (const [key, v] of Object.entries(value)) if (v !== undefined) sum = (sum + fingerprint(v, mix(START, key))) >>> 0;
+  return mix(hash, `{${sum}`);
 }
 
 export class Replica {
@@ -31,6 +48,8 @@ export class Replica {
   private changing = false;
   /** Told of everything done here, to pass it on. */
   onChange: ((change: Change) => void) | null = null;
+  /** Told when the real world would not have something: what we did, which is taken back. */
+  onRefused: ((types: string[]) => void) | null = null;
 
   constructor(
     readonly content: Content,
@@ -88,12 +107,13 @@ export class Replica {
   }
 
   /** Take in what happened. Throws when it can't be made sense of: then the world has to be fetched anew. */
-  receive({ events, done }: Batch): void {
+  receive({ events, done, mark }: Batch): void {
     const { game, content, me } = this;
     if (!this.real) {
       takeSeat(game.world, this.active, content.personal);
       game.apply(events);
       this.active = game.world.playerId;
+      if (mark !== undefined && fingerprint(game.world) !== mark) throw new Error('This copy is not the same as the world any more.');
       takeSeat(game.world, me, content.personal);
       return;
     }
@@ -104,8 +124,13 @@ export class Replica {
       content.events.get(event.type)?.reduce(real.world, event.data, content);
     }
     this.active = real.world.playerId;
+    if (mark !== undefined && fingerprint(real.world) !== mark) throw new Error('This copy is not the same as the world any more.');
     real.later.push(...events);
-    if (done?.who === me) this.waiting = this.waiting.filter((w) => w.n > done.n);
+    if (done?.who === me) {
+      const refused = done.refused && this.waiting.find((w) => w.n === done.n);
+      if (refused) this.onRefused?.(refused.events.map((e) => e.type));
+      this.waiting = this.waiting.filter((w) => w.n > done.n);
+    }
 
     const world = this.waiting.length ? structuredClone(real.world) : real.world;
     takeSeat(world, me, content.personal);

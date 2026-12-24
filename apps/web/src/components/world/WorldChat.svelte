@@ -165,7 +165,7 @@
               </button>
             {/each}
           </div>
-        {:else}<p class="none">Nobody is close enough to talk with.</p>{/if}
+        {:else}<p class="none">{mp.on ? 'Players nearby hear what you say.' : 'Nobody is close enough to talk with.'}</p>{/if}
       {/if}
       {#if mp.on}
         <ol class="log" aria-live="polite" use:follow>

@@ -107,6 +107,10 @@ test('two people share a world, and find it again after the server was away', as
     await expect.poll(() => look(other).then((s) => s.doing)).toBe('Take a quiet breather');
     expect((await look(page)).doing).toBeUndefined();
 
+    // A copy that is wrong puts itself right.
+    await page.evaluate(() => ((globalThis as any).lifesim.session.game.world.flags.nonsense = 1));
+    await expect.poll(() => page.evaluate(() => 'nonsense' in (globalThis as any).lifesim.session.game.world.flags), { timeout: 15_000 }).toBe(false);
+
     // The server goes away and comes back; nobody has to do anything.
     await stop();
     await expect(page.getByTestId('world-lost')).toBeVisible();

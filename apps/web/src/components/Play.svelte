@@ -181,12 +181,22 @@
         <div class="skip-row" data-testid="mp-consensus-banner">
           <span class="skip-badge" class:ff={mpSkip.fastForwardActive}>
             {mpSkip.fastForwardActive
-              ? 'Consensus Auto-Skip Active (~1 hr/sec)'
-              : `Skip Consensus ${mpSkip.skipStatus.skippableCount}/${mpSkip.skipStatus.required}`}
+              ? session.shared
+                ? 'Everyone is busy: time speeds up'
+                : 'Consensus Auto-Skip Active (~1 hr/sec)'
+              : session.shared
+                ? `Time speeds up when everyone is busy: ${mpSkip.skipStatus.skippableCount} of ${mpSkip.skipStatus.required}`
+                : `Skip Consensus ${mpSkip.skipStatus.skippableCount}/${mpSkip.skipStatus.required}`}
           </span>
           {#each mpSkip.skipStatus.peers as peer (peer.id)}
             <span class="skip-peer" class:ready={peer.state === 'sleeping' || peer.state === 'auto-working' || peer.readyToSkip}>
-              {peer.name}: {peer.state !== 'idle' ? peer.state : peer.readyToSkip ? 'ready' : peer.afk ? 'afk' : 'active'}
+              {peer.name}: {peer.state !== 'idle'
+                ? (session.shared && peer.label) || peer.state
+                : peer.readyToSkip
+                  ? 'ready'
+                  : peer.afk
+                    ? 'afk'
+                    : 'active'}
             </span>
           {/each}
         </div>

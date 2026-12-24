@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { Game, isAway, loadMods, playerIds, Replica, WorldHost, type Batch, type GameEvent, type ModDefinition } from '../src';
+import { fingerprint, Game, isAway, loadMods, playerIds, Replica, WorldHost, type Batch, type GameEvent, type ModDefinition } from '../src';
 
 const mod: ModDefinition = {
   id: 'toy',
@@ -237,6 +237,27 @@ describe('a copy of a world run elsewhere', () => {
   });
 });
 
+describe('noticing that a copy is wrong', () => {
+  it('goes by what is in the world, not by the order it is kept in', () => {
+    expect(fingerprint({ a: 1, b: [1, { c: 'x' }], gone: undefined })).toBe(fingerprint({ b: [1, { c: 'x' }], a: 1 }));
+    expect(fingerprint({ a: 1, b: 2 })).not.toBe(fingerprint({ a: 2, b: 1 }));
+    expect(fingerprint([1, 2])).not.toBe(fingerprint([2, 1]));
+    expect(fingerprint({ a: {} })).not.toBe(fingerprint({ a: [] }));
+  });
+
+  it('says so with the first thing it hears', () => {
+    const host = WorldHost.begin(content, 'toy.start', { name: 'Wren', pronouns: 'she', age: 27 }, { seed: 3 });
+    host.enter('player');
+    host.take();
+    const [good, bad] = [new Replica(content, host.game.save(), 'player'), new Replica(content, host.game.save(), 'player')];
+    bad.game.world.characters.player!.stats.coins = 999;
+    host.advance(5);
+    const batches = host.take();
+    for (const b of batches) good.receive(structuredClone(b));
+    expect(() => batches.forEach((b) => bad.receive(b))).toThrow(/not the same/);
+  });
+});
+
 describe('a world run for several players', () => {
   const wren = { name: 'Wren', pronouns: 'she', age: 27 } as const;
   const ada = { name: 'Ada', pronouns: 'they', age: 31 } as const;
@@ -295,16 +316,21 @@ describe('a world run for several players', () => {
       ['seat.take', { who: a }],
       ['time.advance', { to: 99999 }],
       ['world.checkpoint', { world: {}, reason: '' }],
+      ['character.add', { character: structuredClone(host.game.char(a)) }],
+      ['option.set', { id: 'x', value: 1 }],
       ['no.such.thing', {}],
     ] as const) {
       const before = structuredClone(host.game.world);
       expect(host.change(b, { n: 1, events: [{ type, data }] }), type).toBe(false);
       expect(host.game.world).toEqual(before);
     }
+    const refused: string[] = [];
+    mine.onRefused = (types) => refused.push(...types);
     const { change } = mine.change((g) => g.addStats(a, { coins: 50 }));
     expect(host.change(b, change!)).toBe(false);
     tell();
     expect(mine.game.stat(a, 'coins')).toBe(10);
+    expect(refused).toEqual(['stats.add']);
   });
 
   it('stands still with nobody there, and picks up where it was', () => {

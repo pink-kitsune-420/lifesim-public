@@ -118,9 +118,13 @@ test('two people live in one world, which is still there after the server has be
     // Something done in one's own copy goes through as well, but nobody can touch another's life.
     const { change } = wren.copy!.change((g) => g.setFlag(wren.who, 'mark', 'hers'));
     wren.send({ type: 'life_change', change });
+    const at = { place: life.state().world.characters[wren.who]!.location, room: null, x: 3, z: 4, yaw: 0 };
+    wren.send({ type: 'life_change', change: wren.copy!.change((g) => g.emit('world.position', at)).change });
     const theft = wren.copy!.change((g) => g.setFlag(ada.who, 'mark', 'stolen')).change;
     wren.send({ type: 'life_change', change: theft });
     await soon(() => wren.copy!.unanswered === 0 && ada.copy!.game.char(wren.who).flags.mark === 'hers', 'the mark');
+    assert.deepEqual(wren.copy!.game.world.flags.worldPosition, at);
+    assert.deepEqual(ada.copy!.game.world.seats![wren.who]!.worldPosition, at);
     assert.equal(ada.copy!.game.char(ada.who).flags.mark, undefined);
     assert.equal(wren.copy!.game.char(ada.who).flags.mark, undefined);
 
