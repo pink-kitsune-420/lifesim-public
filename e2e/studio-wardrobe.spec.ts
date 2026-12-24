@@ -45,7 +45,7 @@ test('Wizard and Look Studio persist layer changes through creation, cancellatio
     await expect(button('Tug')).toBeDisabled();
   }
   await page.getByTestId('title-customize-character').click();
-  await button('2. Body & Anatomy').click();
+  await button('2. Body, Face & Outfit').click();
   await selectShoes();
   await button('Take off').click();
   await button('4. Review & Start').click();

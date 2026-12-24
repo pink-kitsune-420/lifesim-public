@@ -177,6 +177,11 @@ class Ui {
     }
   }
 
+  /** The top bar has no room for pinned shortcuts (TopBar.svelte hides them at this width), so they stay in the dock. */
+  get slimBar(): boolean {
+    return this.viewportWidth <= 1120;
+  }
+
   get autoShortcutCount(): number {
     if (this.narrow) return 1;
     if (this.viewportWidth >= 1760) return 6;

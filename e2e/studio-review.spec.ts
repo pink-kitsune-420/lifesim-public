@@ -9,7 +9,7 @@ test('creator compares one pinned frame across edits, matches the camera and cle
   const click = async (name: string) => wizard.getByRole('button', { name, exact: true }).click();
   const expand = wizard.getByRole('button', { name: /Expand Preview/ });
   if (await expand.isVisible()) await expand.click();
-  await click('2. Body & Anatomy');
+  await click('2. Body, Face & Outfit');
   await click('Pause motion');
   const shape = wizard.locator('.char-editor-root');
   await shape.locator('details.adv-inspector > summary').click();

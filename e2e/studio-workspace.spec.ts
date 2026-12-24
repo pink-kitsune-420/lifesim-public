@@ -85,10 +85,11 @@ test('Guided choices undo together and the shared layout works in both creation 
   await page.goto('/');
   const button = (name: string) => page.getByRole('button', { name, exact: true });
   await page.getByTestId('title-customize-character').click();
+  const wizard = page.getByRole('dialog', { name: 'Character Wizard' });
+  await expect(wizard).toBeVisible();
   await page.keyboard.press('Control+k');
   const search = page.getByLabel('Find a proportion');
   await expect(search).toBeFocused();
-  const wizard = page.getByRole('dialog', { name: 'Character Wizard' });
   await wizard.getByRole('button', { name: 'Browse Body', exact: true }).click();
   const group = wizard.getByRole('group', { name: 'Body build presets' });
   const original = await group.getByRole('button', { pressed: true }).innerText();
@@ -102,8 +103,8 @@ test('Guided choices undo together and the shared layout works in both creation 
   await button('Redo').click();
   await expect(group.getByRole('button', { pressed: true })).toHaveText(chosen);
   await button('Browse Body').click();
-  await button('3. Face, Hair & Outfit').click();
-  await button('2. Body & Anatomy').click();
+  await button('3. Background & Health').click();
+  await button('2. Body, Face & Outfit').click();
   await expect(button('Browse Body')).toHaveAttribute('aria-pressed', 'true');
   await button('4. Review & Start').click();
   await button('Start life').click();

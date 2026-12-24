@@ -44,21 +44,26 @@ test('pinned shortcuts: up to three, kept with the save, shown when they can be 
   await page.getByRole('button', { name: 'Continue your life' }).click();
   await expect(dock.getByRole('button', { name: /Take a shower/ })).toBeVisible();
 
-  // Configurable pin placement: switch to Top bar in Settings and verify pins move cleanly to TopBar only
+  // Configurable pin placement: switch to Top bar in Settings and they move there, and only there. A phone's bar has no
+  // room for them, so there they stay in the dock, which shows the first.
   await page.locator('[data-hub-btn="settings"]').click();
   await page.getByLabel('Pinned shortcuts').selectOption('topbar');
   await page.getByRole('button', { name: 'Back to the world' }).click();
-  await expect(bar.getByRole('button', { name: /Take a shower/ })).toBeVisible();
-  await expect(bar.getByRole('button', { name: /Bean & Bloom/ })).toBeVisible();
+  const phone = test.info().project.name === 'mobile';
+  const [shown, other] = phone ? [dock, bar] : [bar, dock];
+  await expect(shown.getByRole('button', { name: /Take a shower/ })).toBeVisible();
+  if (!phone) await expect(shown.getByRole('button', { name: /Bean & Bloom/ })).toBeVisible();
+  await expect(other.getByRole('button', { name: /Bean & Bloom/ })).toHaveCount(0);
 
   // A pin does what it says; one that can't be done here is hidden.
-  await bar.getByRole('button', { name: /Bean & Bloom/ }).click();
+  if (phone) await goTo(page, 'Bean & Bloom');
+  else await shown.getByRole('button', { name: /Bean & Bloom/ }).click();
   await expect(page.getByRole('heading', { name: 'Bean & Bloom' })).toBeVisible();
-  await expect(bar.getByRole('button', { name: /Take a shower/ })).toHaveCount(0);
-  await expect(bar.getByRole('button', { name: /Bean & Bloom/ })).toHaveCount(0);
+  await expect(shown.getByRole('button', { name: /Take a shower/ })).toHaveCount(0);
+  await expect(shown.getByRole('button', { name: /Bean & Bloom/ })).toHaveCount(0);
   await goTo(page, 'Your flat');
   await expect(page.getByRole('heading', { name: 'Your flat' })).toBeVisible();
-  await expect(bar.getByRole('button', { name: /Take a shower/ })).toBeVisible();
+  await expect(shown.getByRole('button', { name: /Take a shower/ })).toBeVisible();
 
   // A new life starts with none.
   await page.evaluate(() =>

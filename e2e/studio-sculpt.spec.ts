@@ -70,7 +70,7 @@ test('Wizard and Look Studio share direct editing and isolate the comparison', a
   const button = (name: string) => page.getByRole('button', { name, exact: true });
   const property = page.getByLabel('Sculpt property');
   await page.getByTestId('title-customize-character').click();
-  await button('2. Body & Anatomy').click();
+  await button('2. Body, Face & Outfit').click();
   const expand = page.getByRole('button', { name: /Expand Preview/ });
   if (await expand.isVisible()) await expand.click();
   const change = async () => {

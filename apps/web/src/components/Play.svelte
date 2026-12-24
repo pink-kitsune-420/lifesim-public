@@ -46,7 +46,7 @@
   const view = $derived.by(() => {
     session.version;
     return actionView(session.game!, session.pins, workspace.activities, {
-      includePins: session.pinPlacement === 'dock',
+      includePins: session.pinPlacement === 'dock' || ui.slimBar,
       needSamples: session.needSamples,
     });
   });

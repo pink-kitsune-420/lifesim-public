@@ -87,7 +87,7 @@ test('Wizard history follows navigation and Look Studio discards edits on cancel
   await page.goto('/');
   const button = (name: string) => page.getByRole('button', { name, exact: true });
   await page.getByTestId('title-customize-character').click();
-  await button('2. Body & Anatomy').click();
+  await button('2. Body, Face & Outfit').click();
   const slider = page.locator('details.adv-inspector').getByLabel('Chest contour', { exact: true });
   // Open the full settings list unless it already is.
   const openList = async () => {
@@ -97,12 +97,12 @@ test('Wizard history follows navigation and Look Studio discards edits on cancel
   await openList();
   const before = await slider.inputValue();
   await slider.fill('71');
-  await button('3. Face, Hair & Outfit').click();
   await page.getByRole('button', { name: 'Browse Outfit & Accessories', exact: true }).click();
   await page.getByRole('combobox', { name: 'Top style', exact: true }).selectOption('hoodie');
   await button('Undo').click();
   await button('Undo').click();
-  await button('2. Body & Anatomy').click();
+  await button('3. Background & Health').click();
+  await button('2. Body, Face & Outfit').click();
   await openList();
   await expect(slider).toHaveValue(before);
   await button('Redo').click();

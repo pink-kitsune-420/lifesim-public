@@ -89,7 +89,7 @@
       look: g.look().look,
       device,
       unseen: pauseNotes(g).filter((n) => n.opens !== 'goals' && !session.seen.includes(n.key)).length,
-      pins: session.pinPlacement === 'topbar' && session.pins.length ? resolvePins(view.catalog, session.pins) : [],
+      pins: session.pinPlacement === 'topbar' && !ui.slimBar && session.pins.length ? resolvePins(view.catalog, session.pins) : [],
     };
   });
 

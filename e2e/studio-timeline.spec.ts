@@ -112,7 +112,7 @@ test('Wizard and Look Studio submit only the committed draft during playback', a
     await expect(contour).toHaveValue('80');
   }
   await page.getByTestId('title-customize-character').click();
-  await button('2. Body & Anatomy').click();
+  await button('2. Body, Face & Outfit').click();
   await page.locator('details.adv-inspector > summary').click();
   await contour.fill('48');
   await preview();

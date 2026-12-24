@@ -221,6 +221,7 @@ Each mod also carries its own semver in its definition; breaking data changes sh
 
 - The key **1** (and the first button under Now) no longer gets stuck picking up and putting down the same thing when a place
   has nothing better to offer.
+- Pinned shortcuts set to the top bar stay in the dock on phones and narrow windows, where they used to disappear.
 - On a phone, a district button on the town map now shows every place in that district.
 - Standing or landing on a flat roof puts your feet on it, not in the air at the height of its highest turret or chimney.
 - Number keys cast spells in a fight again after switching views, instead of pressing a button in the action bar.

@@ -187,7 +187,7 @@
     <span>Pinned shortcuts</span>
     <select value={session.pinPlacement} onchange={(e) => session.setPinPlacement(e.currentTarget.value as 'dock' | 'topbar')}>
       <option value="dock">Action dock (default)</option>
-      <option value="topbar">Top status bar</option>
+      <option value="topbar">Top status bar (on wide screens)</option>
     </select>
   </label>
   <label>
