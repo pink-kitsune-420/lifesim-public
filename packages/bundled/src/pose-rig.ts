@@ -7,7 +7,9 @@ import { visibleMarks, type SkinMark } from './skin-marks';
 // smooth keyframe interpolation, character palette syncing, and exact OpenPose PNG/SVG
 // pose-template export for ComfyUI ControlNet OpenPose / DWpose & external AI pipelines.
 
-import { ADULT_AGE, type Game, type Id } from '@lifesim/engine';
+import { ADULT_AGE, type Character, type Game, type Id } from '@lifesim/engine';
+import { armourOn } from '@lifesim/mod-combat';
+import { dressIn, isGown, mainLayer, outfitOf, plainLayer, wardrobeOf, wearOver, type Garb, type WornLookDef } from './garb';
 import {
   handlingProfile,
   type HeadwearProfile,
@@ -200,6 +202,8 @@ export interface RigPalette extends CharacterOptions, BoneMaterials, Partial<Rec
   handlingBag?: { profile: ShoulderBagProfile; stowed: boolean };
   wornBag?: ShoulderBagProfile;
   wornHeadwear?: HeadwearProfile;
+  /** Clothes of another age and armour, layer by layer. The style fields stay the nearest plain clothes. */
+  garb?: Garb;
   handlingHeadwear?: { profile: HeadwearProfile; stowed: boolean };
   garmentAdjustments?: HandleValues;
   stowedJacket?: { style: string; color: string; accent: string; handles: HandleValues };
@@ -1731,7 +1735,34 @@ export function characterRigPaletteOf(
     const profile = bag && handlingProfile(bag.id);
     if (profile?.family === 'shoulder-bag') palette.wornBag = profile;
   }
+  if (game && c && palette.dressState === 'clothed' && palette.topLayer !== 'removed') wearGarb(game, c, palette);
   return palette;
+}
+
+/** Puts on what the world's wardrobe has for them and whatever armour they have on. */
+function wearGarb(game: Game, c: Character, palette: RigPalette): void {
+  const wardrobe = wardrobeOf(game);
+  const looks = armourOn(game, c.id).flatMap((id) => game.content.customRegistry<WornLookDef>('worn-looks')?.get(id) ?? []);
+  const outfit = wardrobe && outfitOf(wardrobe, c);
+  if (!outfit && !looks.length) return;
+  // A colour somebody picked stays theirs.
+  const picked = (c.flags.visualLook as { outfitColor?: string } | undefined)?.outfitColor ? palette.top : undefined;
+  const clothes: Garb =
+    wardrobe && outfit
+      ? dressIn(wardrobe, outfit, c.id, picked)
+      : { layers: [plainLayer(palette.top, palette.topStyle)], legs: { color: palette.bottom } };
+  const garb = wearOver(clothes, looks);
+  palette.garb = garb;
+  if (!outfit) return;
+  const main = mainLayer(garb);
+  palette.top = main.color;
+  palette.topAccent = main.trim ?? garb.belt ?? palette.topAccent;
+  palette.bottom = garb.legs.color;
+  palette.topStyle = isGown(garb) ? 'dress' : 'sweater';
+  palette.bottomStyle = 'joggers';
+  palette.outfitKind = 'casual';
+  palette.shoeStyle = outfit.shoes?.style ?? 'loafers';
+  palette.shoes = outfit.shoes?.color ?? garb.legs.boots ?? '#5a4230';
 }
 
 export interface RigFeatureFlags {

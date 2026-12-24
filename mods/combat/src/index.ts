@@ -2,7 +2,7 @@
 // `training` has straw men and wooden swords, and a setting lists who spars in the `sparring-partners` registry.
 import { money, SLOTS, type ActionCtx, type ActionVariant, type Game, type Id, type ModDefinition, type Panel } from '@lifesim/engine';
 import { MONEY, registerActionCategory, type AirLimit } from '@lifesim/mod-core-life';
-import { ARMOUR, ARMS_ITEMS, WEAPONS, type Armour, type Stroke, type Weapon } from './arms';
+import { ARMOUR, ARMOUR_LOOKS, ARMS_ITEMS, WEAPONS, type Armour, type ArmourLook, type Stroke, type Weapon } from './arms';
 import {
   armourOf,
   armsOf,
@@ -324,6 +324,8 @@ export const combat: ModDefinition = {
     api.defineRegistry<SparringPartner>('sparring-partners');
     for (const w of WEAPONS) weapons.add(w);
     for (const a of [...ARMOUR, ...PARRIES]) armour.add(a);
+    const looks = api.defineRegistry<ArmourLook>('worn-looks');
+    for (const l of ARMOUR_LOOKS) looks.add(l);
     const ways = api.defineRegistry<FightingStyle>('fighting-styles');
     for (const s of STYLES) ways.add(s);
     api.defineRegistry<Foe>('foes');

@@ -137,6 +137,13 @@ export const armsOf = (game: Game, who: Id): Id[] => {
 const worn = (game: Game, who: Id) =>
   (foeOf(game, who)?.worn ?? armsOf(game, who)).filter((id) => ['padding', 'mail', 'head'].includes(armourOf(game, id)?.layer ?? ''));
 
+/** The armour somebody can be seen in: in a bout what they were lent too, otherwise what they have on. Not the shield. */
+export function armourOn(game: Game, who: Id): Id[] {
+  const bout = boutOf(game.world);
+  const fighter = bout && (bout.who === who ? bout.you : bout.foe === who ? bout.them : null);
+  return fighter ? fighter.worn : worn(game, who);
+}
+
 /** What each brings. In a yard the weapon, the shield and a coat are lent; in earnest it is their own or nothing. */
 function kit(game: Game, who: Id, real: boolean, asked?: Id): Fighter {
   const fresh = { breath: 100, touches: 0, dazed: 0 };

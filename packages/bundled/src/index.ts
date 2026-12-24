@@ -1034,6 +1034,7 @@ export * from './art-style';
 export * from './world-map-chunks';
 export * from './caves';
 export * from './world-kits';
+export * from './garb';
 export * from './land';
 export * from './waterside';
 export * from './roads';

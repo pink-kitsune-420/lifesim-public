@@ -86,7 +86,7 @@ function resident(r: Resident, t: number): Character {
     conditions: {},
     traits: r.traits,
     routine: r.routine,
-    flags: { facts: r.facts, ...(r.secrets ? { secrets: r.secrets } : {}), ...lifeFlags(r) },
+    flags: { facts: r.facts, ...(r.secrets ? { secrets: r.secrets } : {}), ...(r.wears ? { outfit: r.wears } : {}), ...lifeFlags(r) },
     bio: r.bio,
   };
   c.location = routineSpot(c, t)?.at ?? r.home;

@@ -551,6 +551,8 @@ export interface Resident {
   secrets?: string[];
   money: { income: number; rent: number; savings: number };
   sleep?: { from: number; to: number };
+  /** What they wear, out of the world's wardrobe. */
+  wears?: string;
 }
 
 const block = (days: number[], from: number, to: number, at: string, doing: string, busy = false): RoutineBlock => ({
@@ -567,6 +569,7 @@ export const RESIDENTS: Resident[] = [
   {
     id: 'wenna',
     name: 'Wenna Goss',
+    wears: 'apron-gown',
     descriptor: 'a broad-shouldered woman with her sleeves rolled up',
     pronouns: 'she',
     age: 44,
@@ -584,6 +587,7 @@ export const RESIDENTS: Resident[] = [
   {
     id: 'osric',
     name: 'Osric Hale',
+    wears: 'smith',
     descriptor: 'a soft-spoken man with burn-scarred forearms',
     pronouns: 'he',
     age: 38,
@@ -603,6 +607,7 @@ export const RESIDENTS: Resident[] = [
   {
     id: 'tibalt',
     name: 'Tibalt Rusk',
+    wears: 'baker',
     descriptor: 'a round man dusted white to the eyebrows',
     pronouns: 'he',
     age: 51,
@@ -621,6 +626,7 @@ export const RESIDENTS: Resident[] = [
   {
     id: 'hazel',
     name: 'Hazel Thornley',
+    wears: 'gown',
     descriptor: 'an old woman with green-stained fingers and very bright eyes',
     pronouns: 'she',
     age: 67,
@@ -639,6 +645,7 @@ export const RESIDENTS: Resident[] = [
   {
     id: 'maud',
     name: 'Maud Ackerley',
+    wears: 'shepherd',
     descriptor: 'a weathered woman with a crook over her shoulder',
     pronouns: 'she',
     age: 47,
@@ -657,6 +664,7 @@ export const RESIDENTS: Resident[] = [
   {
     id: 'edda',
     name: 'Edda Voss',
+    wears: 'guard',
     descriptor: 'a tall woman in a worn guard’s coat',
     pronouns: 'she',
     age: 35,
@@ -675,6 +683,7 @@ export const RESIDENTS: Resident[] = [
   {
     id: 'anselm',
     name: 'Brother Anselm',
+    wears: 'habit',
     descriptor: 'a stooped man in a patched grey habit',
     pronouns: 'he',
     age: 58,
@@ -693,6 +702,7 @@ export const RESIDENTS: Resident[] = [
   {
     id: 'piers',
     name: 'Piers Lorimer',
+    wears: 'surcoat',
     descriptor: 'a slight person with ink on their chin',
     pronouns: 'they',
     age: 26,
@@ -710,6 +720,7 @@ export const RESIDENTS: Resident[] = [
   {
     id: 'rowan',
     name: 'Rowan Tuck',
+    wears: 'farmhand',
     descriptor: 'a young groom with straw in their hair',
     pronouns: 'they',
     age: 23,
@@ -732,6 +743,7 @@ export const STRANGERS: (Resident & { spells?: string[]; magic?: number })[] = [
   {
     id: 'corbin',
     name: 'Corbin Ashby',
+    wears: 'wayfarer',
     descriptor: 'a lean man with a scar through one eyebrow and a sword too good for his boots',
     pronouns: 'he',
     age: 36,
@@ -745,6 +757,7 @@ export const STRANGERS: (Resident & { spells?: string[]; magic?: number })[] = [
   {
     id: 'nettie',
     name: 'Nettie Crake',
+    wears: 'shepherd',
     descriptor: 'a broad woman in a patched cloak, stirring something that isn’t soup',
     pronouns: 'she',
     age: 44,

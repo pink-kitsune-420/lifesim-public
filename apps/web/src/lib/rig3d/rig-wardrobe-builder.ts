@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { mixHex, type CharacterRamps, type RigPalette } from '@lifesim/bundled';
+import { hemOf, mixHex, type CharacterRamps, type Garb, type RigPalette } from '@lifesim/bundled';
 import type { ArtStyleRender } from '@lifesim/images';
 import type { BendPanel } from './bend-panels';
 import { trunkWaist } from './centaur-waist';
@@ -8,6 +8,7 @@ import { createFabricMotion } from './fabric-motion';
 import { buildFootwear } from './fitted-footwear';
 import { createFittedPressure, fittedPaintPoint } from './fitted-pressure';
 import { createGarmentAdjustments, type GarmentAdjustments } from './garment-adjustments';
+import { cloakGeometry, cutSkirt, garbFrame, heightOf, hoodGeometry, paintGarb, placeGarb } from './garb-3d';
 import { createGarmentMotion } from './garment-motion';
 import { createJacketDressing, type JacketDressing } from './jacket-dressing';
 import { trimResidual } from './mobility';
@@ -53,6 +54,8 @@ export interface BuildRigWardrobeDeps {
   isShorts: boolean;
   isSkirt: boolean;
   isDress: boolean;
+  /** Layered clothes in place of a top and bottom. */
+  garb?: Garb;
   isHoodieOrBlazer: boolean;
   topStyle: string;
   bottomStyle: string;
@@ -134,6 +137,7 @@ export function buildRigWardrobe(deps: BuildRigWardrobeDeps): RigWardrobeResult 
     isShorts,
     isSkirt,
     isDress,
+    garb,
     isHoodieOrBlazer,
     topStyle,
     bottomStyle,
@@ -265,6 +269,16 @@ export function buildRigWardrobe(deps: BuildRigWardrobeDeps): RigWardrobeResult 
   const garmentMeshes = new Set<THREE.Object3D>();
   let skirtPanel: THREE.SkinnedMesh | undefined;
 
+  const frame = garb && garbFrame(bones, restWorldPositions);
+  /** Cloth painted with the garb's layers. The dye comes from the garb, so the material itself is white. */
+  const garbCloth = (fabricKind: ClothingFabricKind, paint: Parameters<typeof paintGarb>[1]) => {
+    const pack = createClothingMaterial('#ffffff', fabricKind, render, profile);
+    paintGarb(pack.material, paint);
+    trackMat(pack.material);
+    trackTex(pack.map);
+    return pack.material;
+  };
+
   const colorSlots: ClothingColorSlot[] = [];
   const trackColorSlot = (
     pack: { material: THREE.MeshStandardMaterial; map: THREE.Texture },
@@ -280,6 +294,7 @@ export function buildRigWardrobe(deps: BuildRigWardrobeDeps): RigWardrobeResult 
 
   const bindGarment = (name: string, geo: THREE.BufferGeometry, mat: THREE.Material, addOutline = false) => {
     geo.computeBoundingBox();
+    if (frame && !geo.getAttribute('aGarb')) placeGarb(geo, frame);
     trackGeo(geo);
     if (hasResidual) trimResidual(geo, pal, bones, restWorldPositions, equipmentLegs);
     garmentGeometries.push(geo);
@@ -306,6 +321,7 @@ export function buildRigWardrobe(deps: BuildRigWardrobeDeps): RigWardrobeResult 
           travel: name === 'skirt' ? 0.07 : 0.035,
           secondary: name === 'skirt' ? 'tube' : undefined,
         });
+      if (name === 'cloak') garments.register(mesh, 'lifesim.look.topLayer', { travel: 0.07, secondary: 'back' });
     }
     const outline = attachSkinnedOutline(name, geo, false, (addOutline && outlineWeight >= 0.45) || inkFull, mesh);
     if (outline) garmentMeshes.add(outline);
@@ -342,7 +358,9 @@ export function buildRigWardrobe(deps: BuildRigWardrobeDeps): RigWardrobeResult 
       const topPack = createClothingMaterial(ramps.top.base, topFabric, render, profile);
       trackMat(topPack.material);
       trackTex(topPack.map);
-      trackColorSlot(topPack, topFabric, 'top');
+      if (!garb) trackColorSlot(topPack, topFabric, 'top');
+      const garbTop = garb && garbCloth('cotton', garb);
+      const padded = !!garb?.layers.some((l) => l.cloth === 'quilted');
 
       if (path) {
         const tee = createClothingMaterial('#e2e8f0', 'cotton', render, profile);
@@ -359,11 +377,11 @@ export function buildRigWardrobe(deps: BuildRigWardrobeDeps): RigWardrobeResult 
         fitted({
           bitMask: topBit,
           splitFront: !!path,
-          join: isSkirt && !bottomOff ? undefined : join,
-          offsetM: isHoodieOrBlazer ? 0.0072 : 0.0056,
-          drapeStrength: isHoodieOrBlazer ? 0.88 : 0.68,
+          join: garb || (isSkirt && !bottomOff) ? undefined : join,
+          offsetM: garb ? (padded ? 0.0125 : 0.0085) : isHoodieOrBlazer ? 0.0072 : 0.0056,
+          drapeStrength: isHoodieOrBlazer || garb ? 0.88 : 0.68,
         }),
-        topPack.material,
+        garbTop || topPack.material,
         true,
       );
       if (adjustable) {
@@ -398,12 +416,51 @@ export function buildRigWardrobe(deps: BuildRigWardrobeDeps): RigWardrobeResult 
       bindGarment('underwear_bottom', baseBottom(), base.material);
     } else {
       const botFabric: ClothingFabricKind = bottomStyle === 'denim' || bottomStyle === 'jeans' || bottomStyle === 'chinos' ? 'denim' : 'knit';
-      const botPack = createClothingMaterial(isDress ? ramps.top.base : ramps.bottom.base, isDress ? 'cotton' : botFabric, render, profile);
+      const botPack = createClothingMaterial(
+        isDress || (garb && isSkirt) ? ramps.top.base : ramps.bottom.base,
+        isDress ? 'cotton' : botFabric,
+        render,
+        profile,
+      );
       trackMat(botPack.material);
       trackTex(botPack.map);
       trackColorSlot(botPack, isDress ? 'cotton' : botFabric, isDress ? 'top' : 'bottom');
 
-      if (isSkirt) {
+      const hose =
+        garb && garbCloth('knit', { layers: [{ id: 'hose', cloth: 'linen', color: garb.legs.color, sleeve: 1, hem: 9 }], legs: garb.legs });
+      const hem = garb ? hemOf(garb) : 0;
+      if (garb && frame && (isSkirt || hem > 1.12)) {
+        const skirt = new THREE.BufferGeometry();
+        const pos = Float32Array.from(ev.skirtPos);
+        const kept = cutSkirt(pos, asset.skirt.tris, frame, hem);
+        skirt.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+        skirt.setAttribute('uv', new THREE.BufferAttribute(new Float32Array(asset.skirt.uv), 2));
+        skirt.setAttribute('skinIndex', new THREE.Uint8BufferAttribute(new Uint8Array(asset.skirt.skinIdx), 4));
+        skirt.setAttribute(
+          'skinWeight',
+          new THREE.BufferAttribute(
+            Float32Array.from(asset.skirt.skinW, (w) => w / 255),
+            4,
+          ),
+        );
+        skirt.setIndex(kept);
+        skirt.computeVertexNormals();
+        skirtPanel = bindGarment('skirt', skirt, garbCloth('cotton', { ...garb, legs: undefined, loose: true }), true);
+      }
+      // Under a gown there is nothing to see but the ankles, and nothing drawn that could come through it.
+      if (garb && frame && isSkirt)
+        cuffs = bindGarment(
+          'shin',
+          fitted({
+            digitigrade: lowerBody === 'digitigrade',
+            bitMask: GARMENT_BITS.TROUSERS,
+            offsetM: 0.0064,
+            maxY: heightOf(frame, hem - 0.2),
+            freezeMaxYEdge: true,
+          }),
+          hose!,
+        );
+      else if (isSkirt) {
         const skGeo = trackGeo(new THREE.BufferGeometry());
         const skPos = new Float32Array(ev.skirtPos.length);
         skPos.set(ev.skirtPos);
@@ -440,7 +497,7 @@ export function buildRigWardrobe(deps: BuildRigWardrobeDeps): RigWardrobeResult 
             minY: splitPelvisY,
             freezeMinYEdge: true,
           }),
-          botPack.material,
+          hose || botPack.material,
         );
         thighs = bindGarment(
           'thigh',
@@ -452,7 +509,7 @@ export function buildRigWardrobe(deps: BuildRigWardrobeDeps): RigWardrobeResult 
             freezeMinYEdge: true,
             freezeMaxYEdge: true,
           }),
-          botPack.material,
+          hose || botPack.material,
         );
         cuffs = bindGarment(
           'shin',
@@ -463,9 +520,17 @@ export function buildRigWardrobe(deps: BuildRigWardrobeDeps): RigWardrobeResult 
             maxY: splitKneeY,
             freezeMaxYEdge: true,
           }),
-          botPack.material,
+          hose || botPack.material,
         );
       }
+    }
+    if (garb?.cloak && frame) {
+      const cloak = { id: 'cloak', cloth: 'wool' as const, sleeve: 1, ...garb.cloak };
+      bindGarment('cloak', cloakGeometry(frame, bones, garb.cloak.hem), garbCloth('fleece', { layers: [cloak], loose: true }), true);
+    }
+    if (garb?.head?.kind === 'hood' && frame) {
+      const roll = { id: 'hood', cloth: 'wool' as const, color: garb.head.color, sleeve: 1, hem: 9 };
+      bindGarment('hood', hoodGeometry(frame, bones), garbCloth('fleece', { layers: [roll] }), true);
     }
     if (shoesOn) {
       const shoeColor = mixHex(ramps.shoes.base, ramps.shoes.deepShade, 0.35);
@@ -479,7 +544,7 @@ export function buildRigWardrobe(deps: BuildRigWardrobeDeps): RigWardrobeResult 
   }
 
   const updateColors = (nextPal: RigPalette, nextRamps: CharacterRamps): boolean => {
-    if (isUncensoredAdult) return false;
+    if (isUncensoredAdult || garb || nextPal.garb) return false;
     if (nextPal.shoes !== pal.shoes) return false;
     for (const slot of colorSlots) {
       const hex =

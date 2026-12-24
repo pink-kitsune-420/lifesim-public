@@ -30,11 +30,12 @@ import { buildFootwear } from './fitted-footwear';
 import { fitStance } from './stance';
 import { createFloorContacts } from './floor-contacts';
 import { updateDynamicNormals } from './dynamic-normals';
-import { BUILTIN_POSES, outerwearPath } from '@lifesim/bundled';
+import { BUILTIN_POSES, isGown, outerwearPath } from '@lifesim/bundled';
 import { timed as timeStudioStage } from '../studio/profile';
 import { createBagArmGuide } from './bag-arm-guide';
 import { createBagDressing, fittedBag } from './shoulder-bag';
 import { createHeadwearDressing, fittedHeadwear } from './headwear';
+import { garbHat } from './garb-3d';
 import { createJacketDressing, type JacketDressing } from './jacket-dressing';
 import { createGarmentAdjustments, type GarmentAdjustments } from './garment-adjustments';
 import { wardrobeFor } from '../studio/wardrobe';
@@ -664,21 +665,23 @@ export function buildProceduralAnimeRig(pal: RigPalette, styleRender?: ArtStyleR
   const isUncensoredAdult = !skeletal && dressState === 'uncensored' && allowAdultContent;
   const isBasewear = !isUncensoredAdult && (dressState === 'basewear' || dressState === 'uncensored' || pal.topStyle === 'none');
   const topOff = !isBasewear && pal.topLayer === 'removed';
-  const isDress = !isBasewear && !topOff && pal.topStyle === 'dress';
+  const garb = !skeletal && !isBasewear && !isUncensoredAdult && !topOff ? pal.garb : undefined;
+  const isDress = !garb && !isBasewear && !topOff && pal.topStyle === 'dress';
   const bottomOff = !isBasewear && (!topologyMetrics.clothingBottomSupported || (!isDress && pal.bottomLayer === 'removed'));
   const shoesOn = topologyMetrics.clothingFootwearSupported && pal.shoeLayer !== 'removed' && pal.shoeStyle !== 'barefoot';
   const stowed = topOff && !!pal.stowedJacket && !isUncensoredAdult && pal.outfitKind === 'casual';
   const topStyle = stowed ? pal.stowedJacket!.style : (pal.topStyle ?? 'tee');
-  const isHoodieOrBlazer = topStyle === 'hoodie' || !!outerwearPath(topStyle);
-  const isTank = topStyle === 'tank' || topStyle === 'sleeveless';
-  const isLongSleeve = topStyle === 'longsleeve' || topStyle === 'sweater' || isHoodieOrBlazer;
-  const adjustable = isLongSleeve && (!topOff || stowed) && !isBasewear && !isUncensoredAdult && pal.outfitKind === 'casual';
+  const isHoodieOrBlazer = !garb && (topStyle === 'hoodie' || !!outerwearPath(topStyle));
+  const longest = garb ? Math.max(...garb.layers.map((l) => l.sleeve)) : 0;
+  const isTank = garb ? longest < 0.1 : topStyle === 'tank' || topStyle === 'sleeveless';
+  const isLongSleeve = garb ? longest > 0.45 : topStyle === 'longsleeve' || topStyle === 'sweater' || isHoodieOrBlazer;
+  const adjustable = !garb && isLongSleeve && (!topOff || stowed) && !isBasewear && !isUncensoredAdult && pal.outfitKind === 'casual';
   const path = adjustable ? outerwearPath(topStyle) : undefined;
   const zipper = path?.closure === 'zip';
   const topBit = isTank ? GARMENT_BITS.TANK : isLongSleeve ? GARMENT_BITS.LONGSLEEVE : GARMENT_BITS.TEE;
   const bottomStyle = pal.bottomStyle ?? 'trousers';
-  const isSkirt = isDress || bottomStyle === 'skirt' || bottomStyle === 'pleated-skirt';
-  const isShorts = bottomStyle === 'shorts';
+  const isSkirt = garb ? isGown(garb) : isDress || bottomStyle === 'skirt' || bottomStyle === 'pleated-skirt';
+  const isShorts = !isSkirt && bottomStyle === 'shorts';
   const needsTop = (p: RigPalette) => p.chestStyle === 'developed' || p.chestStyle === 'bound' || (p.chestContourPct ?? 0) > 0;
   const wearTop = needsTop(pal);
   const occludedGarmentMask = isUncensoredAdult
@@ -686,7 +689,13 @@ export function buildProceduralAnimeRig(pal: RigPalette, styleRender?: ArtStyleR
     : isBasewear
       ? (wearTop ? GARMENT_BITS.UNDERWEAR_TOP : 0) | GARMENT_BITS.UNDERWEAR_BOTTOM
       : (topOff && !stowed ? GARMENT_BITS.UNDERWEAR_TOP : adjustable ? GARMENT_BITS.TEE : topBit) |
-        (bottomOff || isSkirt ? GARMENT_BITS.UNDERWEAR_BOTTOM : isShorts ? GARMENT_BITS.SHORTS : GARMENT_BITS.TROUSERS) |
+        (garb && !bottomOff
+          ? GARMENT_BITS.TROUSERS
+          : bottomOff || isSkirt
+            ? GARMENT_BITS.UNDERWEAR_BOTTOM
+            : isShorts
+              ? GARMENT_BITS.SHORTS
+              : GARMENT_BITS.TROUSERS) |
         (shoesOn && pal.shoeStyle !== 'sandals' ? GARMENT_BITS.SHOES : 0);
 
   const torsoGeo = trackGeo(buildTorsoSkinGeometry(ev, occludedGarmentMask, topologyMetrics.hideBipedalLegs));
@@ -1111,6 +1120,7 @@ export function buildProceduralAnimeRig(pal: RigPalette, styleRender?: ArtStyleR
     isShorts,
     isSkirt,
     isDress,
+    garb,
     isHoodieOrBlazer,
     topStyle,
     bottomStyle,
@@ -1202,6 +1212,15 @@ export function buildProceduralAnimeRig(pal: RigPalette, styleRender?: ArtStyleR
     const hat = fittedHeadwear(headBone, hairAnchors, pal.wornHeadwear);
     trackGeo(hat.geometry);
     trackMat(hat.material);
+  } else if (garb?.head) {
+    const cloth = createClothingMaterial('#ffffff', garb.head.kind === 'iron-cap' ? 'leather' : 'cotton', render, profile);
+    const hat = garbHat(headBone, hairAnchors, garb.head, cloth.material);
+    trackTex(cloth.map);
+    trackMat(cloth.material);
+    if (hat) {
+      trackGeo(hat.geometry);
+      addTrackedMesh(hat, true);
+    }
   }
   const bagProfile = pal.handlingBag?.profile ?? pal.wornBag;
   let wornBagMesh: THREE.Mesh | undefined;

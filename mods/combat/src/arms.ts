@@ -110,6 +110,21 @@ export const ARMOUR: readonly Armour[] = [
   { id: LENT_SHIELD, label: 'Round shield', layer: 'shield', covers: [], stops: { cut: 0.95, pierce: 0.9, blunt: 0.85 } },
 ];
 
+/**
+ * How armour looks on whoever has it on, for the `worn-looks` registry the views draw from. `sleeve` runs from the
+ * shoulder (0) to the wrist (1), `hem` from the neck (0) past the hips (1) to the knees (2).
+ */
+export interface ArmourLook {
+  id: Id;
+  layer?: { cloth: 'quilted' | 'mail' | 'leather'; color: string; trim?: string; sleeve: number; hem: number };
+  head?: { kind: 'iron-cap' | 'coif'; color: string; trim?: string };
+}
+export const ARMOUR_LOOKS: readonly ArmourLook[] = [
+  { id: LENT_COAT, layer: { cloth: 'quilted', color: '#b8a67e', trim: '#6b4a30', sleeve: 1, hem: 1.66 } },
+  { id: 'mail-shirt', layer: { cloth: 'mail', color: '#a9afb8', sleeve: 0.56, hem: 1.42 } },
+  { id: 'iron-cap', head: { kind: 'iron-cap', color: '#9aa1ab', trim: '#767d87' } },
+];
+
 export const ARMS_ITEMS: readonly ItemDef[] = [
   {
     id: WASTER,
