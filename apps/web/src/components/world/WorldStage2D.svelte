@@ -603,7 +603,7 @@
         ctx.fillRect(0, 0, cw, ch);
         shell.paint(ctx, plan, b, proj, look, snap.sky, dpr);
         const drawProp = (p: PlacedProp) => {
-          const lead = p.stationId && (p.stationId === hoveredStationId || p.stationId === nearestStation?.id);
+          const lead = !act && p.stationId && (p.stationId === hoveredStationId || p.stationId === nearestStation?.id);
           if (lead) {
             ctx.strokeStyle = '#f7b955';
             ctx.lineWidth = 3;
@@ -799,7 +799,8 @@
 
       // Render crisp text labels AFTER pixel/style finish so labels stay readable in pixel-art modes.
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-      const active = stationHits.find((h) => h.target.id === (hoveredStationId ?? nearestStation?.id));
+      if (act) labels.length = 0;
+      const active = !act && stationHits.find((h) => h.target.id === (hoveredStationId ?? nearestStation?.id));
       if (active) labels.push({ text: active.target.label, x: active.x + active.w / 2, y: Math.max(56, active.y - 12), accent: true });
       ctx.save();
       ctx.font = '700 11px system-ui, sans-serif';

@@ -82,6 +82,8 @@ export interface RemotePeerState {
   yawRad: number;
   posture: WorldPosture;
   locomotion: WorldLocomotion;
+  /** What they are busy with, if anything. */
+  motion?: string;
   wearMode: string;
   clothedOverride: boolean;
   hidden: boolean;
@@ -320,7 +322,16 @@ export class WorldMultiplayerClient {
     isHost: boolean;
     adultOptIn: boolean;
     card: PortableCharacterCard;
-    transform: { roomId: string; xMm: number; zMm: number; yawMrad: number; posture: WorldPosture; locomotion: WorldLocomotion; wearMode: string };
+    transform: {
+      roomId: string;
+      xMm: number;
+      zMm: number;
+      yawMrad: number;
+      posture: WorldPosture;
+      locomotion: WorldLocomotion;
+      wearMode: string;
+      motion?: string;
+    };
   }): void {
     const existing = this.peers.get(raw.id);
     const clothedOverride = existing?.clothedOverride ?? false;
@@ -337,6 +348,7 @@ export class WorldMultiplayerClient {
       yawRad: raw.transform.yawMrad / 1000,
       posture: raw.transform.posture,
       locomotion: raw.transform.locomotion,
+      motion: raw.transform.motion || undefined,
       wearMode: this.resolveWearMode(raw.transform.wearMode, clothedOverride),
       clothedOverride,
       hidden: existing?.hidden ?? false,
@@ -388,6 +400,7 @@ export class WorldMultiplayerClient {
         posture: WorldPosture;
         locomotion: WorldLocomotion;
         wearMode: string;
+        motion?: string;
       };
       if (peer && t) {
         peer.roomId = t.roomId;
@@ -396,6 +409,7 @@ export class WorldMultiplayerClient {
         peer.yawRad = t.yawMrad / 1000;
         peer.posture = t.posture;
         peer.locomotion = t.locomotion;
+        peer.motion = t.motion || undefined;
         peer.wearMode = this.resolveWearMode(t.wearMode, peer.clothedOverride);
       }
     } else if (type === 'chat') {
@@ -457,6 +471,7 @@ export class WorldMultiplayerClient {
     posture: WorldPosture;
     locomotion: WorldLocomotion;
     wearMode: string;
+    motion?: string;
     /** On the street, where positions run for kilometres. */
     outdoors?: boolean;
     force?: boolean;
@@ -473,6 +488,7 @@ export class WorldMultiplayerClient {
       yawRad: input.yawRad,
       posture: input.posture,
       locomotion: input.locomotion,
+      motion: input.motion,
       wearMode: this.clothedFallbackActive ? 'clothed' : input.wearMode,
     });
   }

@@ -542,7 +542,9 @@
     backdrop-filter: none;
   }
   .in-world .theater-hud h2 {
-    font-size: 0.95rem;
+    font-size: 0.9rem;
+    white-space: normal;
+    line-height: 1.2;
   }
   .in-world .theater-body {
     padding: 0.55rem 0.7rem 0.7rem;
@@ -553,6 +555,11 @@
     background: none;
     box-shadow: none;
     backdrop-filter: none;
+  }
+  .in-world .hud-btn,
+  .in-world .stage-btn {
+    padding: 0.3rem 0.6rem;
+    font-size: 0.75rem;
   }
   .in-world .stage-sub-controls {
     font-size: var(--t-xs);

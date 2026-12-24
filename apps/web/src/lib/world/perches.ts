@@ -91,10 +91,13 @@ export function actPerch(
       frontZ: prop.z + (prop.turns % 2 ? prop.w : prop.d) / 2,
       turns,
     };
-    if (side === 'on') return { x: pos.x, z: pos.z, yaw, posture, on };
+    if (side === 'on') return { x: pos.x, z: pos.z, yaw: place.sideways && kind === 'mat' ? Math.PI / 2 : yaw, posture, on };
     // Stand a little side-on, toward the viewer, so the work in front of them can be seen.
     const lean = [0.8, -0.8].sort((a, b) => Math.cos(yaw + b) + Math.sin(yaw + b) * 0.1 - Math.cos(yaw + a) - Math.sin(yaw + a) * 0.1)[0]!;
-    on.reach = { x: Math.sign(lean) * 0.3, z: GAP + Math.min(0.26, prop.d / 2) };
+    on.reach = {
+      x: Math.sign(lean) * Math.min(0.3, Math.max(0.08, (prop.turns % 2 ? prop.d : prop.w) / 2 - 0.19)),
+      z: GAP + Math.min(0.26, prop.d / 2),
+    };
     return { x: pos.x, z: pos.z, yaw: yaw + lean, posture, on };
   }
   const yaw = place.sideways ? Math.PI / 2 : 0;

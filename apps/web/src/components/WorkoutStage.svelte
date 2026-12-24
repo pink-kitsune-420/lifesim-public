@@ -459,6 +459,11 @@
   }
 
   function onKeyDown(e: KeyboardEvent) {
+    if ((phaseState === 'ready' || phaseState === 'interlude') && e.code === 'Space' && !e.repeat) {
+      e.preventDefault();
+      startStation();
+      return;
+    }
     if (phaseState !== 'playing') return;
     if (mechanic === 'lift' && e.code === 'Space') {
       e.preventDefault();

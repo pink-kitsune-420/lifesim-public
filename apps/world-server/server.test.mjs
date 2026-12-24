@@ -126,11 +126,17 @@ test('world-server enforces manifest, host isolation, 18+/host-trust gate, room-
         posture: 'sit',
         locomotion: 'walk',
         wearMode: 'uncensored',
+        motion: 'cooking',
       }),
     );
     const moved = await host.nextMsg((m) => m.type === 'peer_transform' && m.peerId === guestWelcome.selfId);
     assert.equal(moved.transform.xMm, 1500);
+    assert.equal(moved.transform.motion, 'cooking');
     assert.equal(moved.transform.wearMode, 'clothed'); // server forces non-opt-in peer to clothed
+
+    guest.ws.send(JSON.stringify({ type: 'transform', roomId: 'living', x: 1.5, z: -0.5, motion: '<b>Hi</b>' }));
+    const cleaned = await host.nextMsg((m) => m.type === 'peer_transform' && m.peerId === guestWelcome.selfId);
+    assert.equal(cleaned.transform.motion, '');
 
     // Move guest to kitchen -> leaves living room
     guest.ws.send(JSON.stringify({ type: 'transform', roomId: 'kitchen', x: 0.5, z: 0.5 }));

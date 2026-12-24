@@ -99,7 +99,9 @@ export function actProps(act: PlayerAct, hands: { l: V; r: V }, perch: Perch | n
       // Steam, or smoke when it's going wrong.
       for (let i = 0; i < 3; i++) {
         const k = (seconds * 0.45 + i / 3) % 1;
-        worktop.push(ball(wx + Math.sin(seconds * 1.7 + i * 2) * 0.05, rim + 0.08 + k * 0.42, wz, 0.05 + (1 - k) * 0.04, '#f3f1ec'));
+        worktop.push(
+          cyl(wx - 0.08 + i * 0.08 + Math.sin(seconds * 1.7 + i * 2) * 0.02, rim + 0.05 + k * 0.26, wz, 0.014, 0.05 + k * 0.07, '#dfe3e8'),
+        );
       }
       held.push(box(r.x, r.y - 0.14, r.z + 0.03, 0.02, 0.2, 0.02, '#c08a52'));
       break;
@@ -112,7 +114,7 @@ export function actProps(act: PlayerAct, hands: { l: V; r: V }, perch: Perch | n
       break;
     case 'sink': {
       const clean = Math.round(act.value * 5);
-      for (let i = 0; i < clean; i++) worktop.push(cyl(wx + 0.52, top + i * 0.022, wz, 0.24, 0.018, '#f2f4f6'));
+      for (let i = 0; i < clean; i++) worktop.push(cyl(wx + 0.2, top + i * 0.022, wz - 0.1, 0.24, 0.018, '#f2f4f6'));
       for (let i = 0; i < 6; i++)
         worktop.push(ball(wx - 0.14 + i * 0.055, top - 0.01 + Math.sin(seconds * 3 + i) * 0.008, wz + ((i * 7) % 5) * 0.03 - 0.06, 0.06, FOAM));
       if (act.active) worktop.push(cyl(wx, top, wz - 0.06, 0.02, 0.2, '#9fd8f5'));

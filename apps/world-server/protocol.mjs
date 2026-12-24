@@ -103,6 +103,8 @@ export function quantizeTransform(input = {}) {
   const posture = ['stand', 'sit', 'lie', 'kneel'].includes(input.posture) ? input.posture : 'stand';
   const locomotion = ['idle', 'walk', 'run'].includes(input.locomotion) ? input.locomotion : 'idle';
   const wearMode = ['clothed', 'basewear', 'uncensored'].includes(input.wearMode) ? input.wearMode : 'clothed';
+  // What they are busy with, as a plain name each player's own game knows how to act out.
+  const motion = typeof input.motion === 'string' && /^[a-z][a-z0-9-]{0,31}$/.test(input.motion) ? input.motion : '';
   // Rooms are small; the street runs for kilometres and counts from the middle of the map.
   const outdoors = input.outdoors === true;
   const limit = outdoors ? 20_000_000 : 50_000;
@@ -115,6 +117,7 @@ export function quantizeTransform(input = {}) {
     posture,
     locomotion,
     wearMode,
+    motion,
   };
 }
 
