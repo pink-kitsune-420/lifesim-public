@@ -26,6 +26,7 @@
   import { feed, initials } from '../lib/view';
   import { pictureFile } from '../lib/pictures';
   import { skyAt } from '../lib/sky';
+  import { shortActorLabel } from './world/world-stage-state';
   import { ui } from '../lib/ui.svelte';
   import { workspace } from '../lib/workspace.svelte';
   import { SLOTS, type SharedActivity, type BackdropMenuItem } from '@lifesim/engine';
@@ -140,7 +141,7 @@
         name,
         known,
         talk: primaryByWho.get(c.id),
-        short: known ? name.split(' ')[0]! : shortStranger(name),
+        short: known ? name.split(' ')[0]! : shortActorLabel(name, false),
         roomId: loc?.roomId,
         roomName: loc?.room.name,
         spotId: loc?.spotId,
@@ -340,12 +341,6 @@
 
   function stepOutside(fromEl?: HTMLElement | null) {
     ui.open('act', fromEl ?? null, { path: ['Go'] });
-  }
-
-  /** "a barista with paint on her fingers" -> "barista": the noun, for a face's short tag. */
-  function shortStranger(desc: string): string {
-    const words = desc.replace(/^(a|an|the|someone)\s+/i, '').split(/\s+(?:with|in|who|from|carrying|holding|reading|wearing)\s+/i)[0]!;
-    return words.split(/\s+/).slice(-2).join(' ');
   }
 
   // Newest line in view.

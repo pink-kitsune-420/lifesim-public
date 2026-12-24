@@ -4,7 +4,6 @@ import {
   enterRoom,
   enterSpot,
   floorplanOfPlace,
-  npcLocationOf,
   parkVehicle,
   pinTownPlan,
   roomFurniture,
@@ -23,7 +22,7 @@ import { garmentSpace, roomDimensions, type GarmentSpace } from '../garment-spac
 import { planCarryPath, roomObstacles } from '../garment-route';
 import { buildRoomActivityStations, type ActivityStation } from './activity-stations';
 import { OpenWorld, type OutdoorDoor } from './open-world';
-import { hashText } from './prop-parts';
+import { Residents } from './residents';
 import { buildScenePlan, type ScenePlan } from './scene-plan';
 import { parkedVehicles, rideSpecOf, thingsOnGround, type LooseThing } from './street-things';
 import { RIDES, stepRide, type RideSpec, type RideState } from './vehicles';
@@ -53,6 +52,10 @@ export interface WorldActorState {
   strafeSpeedMps?: number;
   angularVelRadPerSec?: number;
   distanceDeltaM?: number;
+  /** What their body is doing while they stand, sit or lie there. */
+  motion?: string;
+  /** The same in words: "cooking". */
+  doing?: string;
 }
 
 export interface WorldMoveInput {
@@ -363,7 +366,7 @@ export class WorldController {
   readonly game: Game;
   private zone!: InteriorZone;
   private player: WorldActorState;
-  private npcs = new Map<string, WorldActorState>();
+  private readonly residents: Residents;
   private companions = new Map<string, WorldActorState>();
   private peers = new Map<string, WorldActorState>();
   private walkWaypoints: { x: number; z: number }[] = [];
@@ -376,6 +379,7 @@ export class WorldController {
 
   constructor(game: Game, initialWearMode = 'clothed') {
     this.game = game;
+    this.residents = new Residents(game);
     this.player = {
       id: game.player.id,
       name: game.player.name,
@@ -566,7 +570,12 @@ export class WorldController {
   }
 
   getNpcsInRoom(): WorldActorState[] {
-    return [...this.npcs.values()].map((a) => ({ ...a }));
+    return this.residents.list();
+  }
+
+  /** Those who are here to be spoken to, not just leaving. */
+  getNpcsPresent(): WorldActorState[] {
+    return this.residents.present();
   }
 
   getCompanionsInRoom(): WorldActorState[] {
@@ -648,30 +657,7 @@ export class WorldController {
       this.noteInside();
     }
 
-    this.npcs.clear();
-    for (const char of Object.values(this.game.world.characters)) {
-      if (char.isPlayer || char.location !== place.id) continue;
-      const loc = npcLocationOf(this.game, place, char.id);
-      if (!loc || loc.roomId !== room.id) continue;
-      const spotEntry = this.zone.spots.find((s) => s.spot.id === loc.spotId) ?? this.zone.spots[0];
-      const safe = this.zone.clampPosition((spotEntry?.x ?? 0) + 0.42, spotEntry?.z ?? 0);
-      this.npcs.set(char.id, {
-        id: char.id,
-        name: this.game.displayName(this.game.player.id, char.id),
-        kind: 'npc',
-        roomId: room.id,
-        spotId: loc.spotId,
-        x: safe.x,
-        y: 0,
-        z: safe.z,
-        // Toward the room, a little off square so a group doesn't look lined up.
-        yawRad: Math.sin(hashText(char.id)) * 0.7,
-        posture: postureFromSpot(loc.spot),
-        locomotion: 'idle',
-        wearMode: 'clothed',
-        pronouns: char.pronouns,
-      });
-    }
+    this.residents.syncRoom(place.id, this.zone, (from, to) => this.pathBetween(from, to));
   }
 
   /** The street around the player, shaped like a room so every stage can use it the same way. */
@@ -703,6 +689,7 @@ export class WorldController {
     this.player.roomId = room.id;
     const prev = this.zone?.zoneId === room.id ? this.zone : null;
     const openAir = roomsOfPlace(place).length === 0;
+    this.residents.syncStreet(place.id, room.id, { x, z }, out.open, openAir ? out.open.doorOf(place.id) : null);
     const base: InteriorZone = {
       kind: 'exterior',
       zoneId: room.id,
@@ -729,8 +716,7 @@ export class WorldController {
       this.zone = base;
       return;
     }
-    // Arriving: put the people who are here, and somewhere to sit, around the entrance.
-    this.npcs.clear();
+    // Arriving: there may be somewhere to sit.
     let stations: ActivityStation[] = [];
     const door = openAir ? out.open.doorOf(place.id) : null;
     if (door) {
@@ -740,27 +726,6 @@ export class WorldController {
         .filter((o) => o.kind === 'bench')
         .sort((a, b) => Math.hypot(a.x - door.x, a.z - door.z) - Math.hypot(b.x - door.x, b.z - door.z))[0];
       if (bench) stations = buildRoomActivityStations(place, room, base).map((s) => ({ ...s, x: bench.x, z: bench.z + 0.75 }));
-      for (const char of Object.values(this.game.world.characters)) {
-        if (char.isPlayer || char.location !== place.id) continue;
-        const h = hashText(char.id);
-        const a = ((h % 360) * Math.PI) / 180;
-        const r = 2.4 + ((h >>> 9) % 30) / 10;
-        const at = out.open.nearestFree(door.x + Math.sin(a) * r, door.z + Math.cos(a) * r, 0.4);
-        this.npcs.set(char.id, {
-          id: char.id,
-          name: this.game.displayName(this.game.player.id, char.id),
-          kind: 'npc',
-          roomId: room.id,
-          x: at.x,
-          y: 0,
-          z: at.z,
-          yawRad: Math.sin(h) * 0.8,
-          posture: 'stand',
-          locomotion: 'idle',
-          wearMode: 'clothed',
-          pronouns: char.pronouns,
-        });
-      }
     }
     this.zone = { ...base, stations };
   }
@@ -773,18 +738,16 @@ export class WorldController {
       this.walkWaypoints = [{ x: targetX, z: targetZ }];
       return;
     }
-    const end = this.zone.clampPosition(targetX, targetZ);
-    const plan = planCarryPath(
-      walkSpace(this.zone),
-      { x: this.player.x, z: this.player.z, yaw: this.player.yawRad },
-      { x: end.x, z: end.z, yaw: this.player.yawRad },
-    );
     this.player.posture = 'stand';
-    if (plan && plan.points.length > 1) {
-      this.walkWaypoints = plan.points.slice(1);
-    } else {
-      this.walkWaypoints = [end];
-    }
+    this.walkWaypoints = this.pathBetween(this.player, this.zone.clampPosition(targetX, targetZ));
+  }
+
+  /** A way through this room around the furniture. */
+  private pathBetween(from: { x: number; z: number }, to: { x: number; z: number }): { x: number; z: number }[] {
+    const start = this.zone.clampPosition(from.x, from.z);
+    const end = this.zone.clampPosition(to.x, to.z);
+    const plan = planCarryPath(walkSpace(this.zone), { ...start, yaw: 0 }, { ...end, yaw: 0 });
+    return [...(plan && plan.points.length > 1 ? plan.points.slice(1) : [end]), { x: to.x, z: to.z }];
   }
 
   /** Switch to a connected room and sync `Game` state via `enterRoom`. */
@@ -805,6 +768,8 @@ export class WorldController {
   step(dtSeconds: number, input: WorldMoveInput, onPortal?: (portal: WorldPortal) => void): { moved: boolean; portalTriggered: WorldPortal | null } {
     const dt = clamp(dtSeconds, 0, 0.1);
     if (this.portalCooldownSec > 0) this.portalCooldownSec = Math.max(0, this.portalCooldownSec - dt);
+    this.residents.tick(dt, this.clock.minutesPerSecond, this.clock.running);
+    this.residents.step(dt, this.outside.active);
 
     if (this.outside.active && this.outside.ride) return this.stepVehicle(this.outside.ride, input, dt);
     const street = this.outside.active;

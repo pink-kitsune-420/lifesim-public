@@ -13,7 +13,9 @@ import { resolveEffectiveCadencePolicy, type CadenceOverride, type MotionCadence
 import { resolveRenderStyleFromRender, type RenderStyle } from '../../lib/rig3d/render-styles';
 import type { BodyAnimationId } from '../../lib/rig3d/rig3d-types';
 import { skyAt } from '../../lib/sky';
+import { actingFor, type Acting } from '../../lib/world/acting';
 import type { ActivityStation } from '../../lib/world/activity-stations';
+import { hashText } from '../../lib/world/prop-parts';
 import { resolveRoomTemplateKind, resolveRoomThemePalette, type RoomTemplateKind, type RoomThemePalette } from '../../lib/world/room-themes';
 import type { InteriorZone, WorldActorState, WorldPosture } from '../../lib/world/world-controller';
 import type { WorldAABB, WorldPortal } from '../../lib/world/world-interfaces';
@@ -38,6 +40,8 @@ export interface WorldStageActor {
   bodyLoop: BodyAnimationId;
   poseId: keyof typeof BUILTIN_POSES;
   pose: SkeletonPose;
+  /** They hold `pose` exactly, rather than playing a loop over it. */
+  held: boolean;
   palette: RigPalette;
   age: number;
   speciesModel: string;
@@ -46,6 +50,8 @@ export interface WorldStageActor {
   spotId?: string;
   spotName?: string;
   busy?: boolean;
+  /** What they're up to, in words. */
+  doing?: string;
   energy01: number;
   mood01: number;
   speedMps: number;
@@ -136,6 +142,11 @@ export function postureToBodyLoop(posture: WorldPosture, locomotion: WorldActorS
   return 'idle';
 }
 
+/** What someone is doing with their body where they are, or null while they're on the move or just standing. */
+export function actingOf(a: WorldActorState, seconds: number): Acting | null {
+  return a.motion && a.locomotion === 'idle' ? actingFor(a.motion, a.posture, seconds, (hashText(a.id) % 97) / 7) : null;
+}
+
 export function postureToPoseId(posture: WorldPosture, locomotion: WorldActorState['locomotion']): keyof typeof BUILTIN_POSES {
   if (locomotion === 'run') return 'sprint-right';
   if (locomotion === 'walk') return 'studio-stand';
@@ -170,7 +181,8 @@ export function yawToCardinal(yawRad: number): WorldCardinalDir {
 export function shortActorLabel(name: string, known: boolean): string {
   const trimmed = (name || 'Someone').trim();
   if (known) return trimmed.split(/\s+/)[0] || trimmed;
-  const stripped = trimmed.replace(/^(a|an|the|someone)\s+/i, '').split(/\s+(?:with|in|who|from|carrying|holding|reading|wearing)\s+/i)[0] ?? trimmed;
+  // "a big bearded man polishing glasses" is a "bearded man".
+  const stripped = trimmed.replace(/^(a|an|the)\s+/i, '').split(/\s+(?:with|in|on|who|from|buried|\w+ing)\s+/i)[0] ?? trimmed;
   const words = stripped.split(/\s+/).filter(Boolean);
   return words.slice(-2).join(' ') || trimmed;
 }
@@ -284,6 +296,8 @@ export function projectWorldStageSnapshot(params: {
   adultAllowed: boolean;
   selectedNpcId?: string | null;
   cadenceOverride?: CadenceOverride;
+  /** Drives what people are doing with their hands. */
+  elapsedSeconds?: number;
 }): WorldStageSnapshot {
   const {
     game,
@@ -296,6 +310,7 @@ export function projectWorldStageSnapshot(params: {
     adultAllowed,
     selectedNpcId = null,
     cadenceOverride = 'auto',
+    elapsedSeconds = 0,
   } = params;
 
   const place = game.world.places[game.player.location];
@@ -318,6 +333,7 @@ export function projectWorldStageSnapshot(params: {
     const known = isPlayer || a.kind === 'companion' || a.kind === 'peer' || !!game.rel(game.player.id, a.id).flags.knowsName;
     const palette = resolveActorPaletteForWorld(game, a, isPlayer ? wearMode : undefined, adultAllowed);
     const vit = actorVitalityFromGame(game, realChar?.id);
+    const act = actingOf(a, elapsedSeconds);
     const spotMatch = a.spotId ? zone.spots.find((s) => s.spot.id === a.spotId)?.spot : undefined;
     return {
       id: a.id,
@@ -334,9 +350,10 @@ export function projectWorldStageSnapshot(params: {
       facingDir: yawToCardinal(a.yawRad),
       posture: a.posture,
       locomotion: a.locomotion,
-      bodyLoop: postureToBodyLoop(a.posture, a.locomotion),
+      bodyLoop: act?.bodyLoop ?? postureToBodyLoop(a.posture, a.locomotion),
       poseId: postureToPoseId(a.posture, a.locomotion),
-      pose: postureToSkeletonPose(a.posture, a.locomotion),
+      held: !!act?.pose,
+      pose: act?.pose ?? postureToSkeletonPose(a.posture, a.locomotion),
       palette,
       age: realChar?.age ?? palette.age ?? ADULT_AGE,
       speciesModel: palette.speciesModel ?? 'human',
@@ -347,6 +364,7 @@ export function projectWorldStageSnapshot(params: {
       energy01: vit.energy01,
       mood01: vit.mood01,
       speedMps: a.speedMps ?? 0,
+      ...(a.doing ? { doing: a.doing } : {}),
     };
   });
 

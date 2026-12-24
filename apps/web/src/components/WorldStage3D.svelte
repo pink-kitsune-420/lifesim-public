@@ -60,6 +60,7 @@
   import {
     actorRigCacheKey,
     actorVitalityFromGame,
+    actingOf,
     postureToBodyLoop,
     readSavedDressState,
     resolveActorPaletteForWorld,
@@ -531,7 +532,10 @@
         actorRigs.delete(id);
       }
     }
-    for (const actor of actors.slice(0, 8)) {
+    const me = worldCtrl?.getPlayer();
+    const gap = (a: WorldActorState) => (me ? Math.hypot(a.x - me.x, a.z - me.z) : 0);
+    const drawn = actors.length > 8 ? [...actors].sort((a, b) => gap(a) - gap(b)).slice(0, 8) : actors;
+    for (const actor of drawn) {
       const pal = resolveActorPaletteForWorld(session.game, actor, undefined, adultAllowed);
       const key = actorRigCacheKey(actor, pal, activeRenderStyle.id);
       let entry = actorRigs.get(actor.id);
@@ -550,7 +554,8 @@
       }
       let rx = actor.x;
       let rz = actor.z;
-      for (const st of stations) {
+      // Residents already stand where the furniture wants them.
+      for (const st of actor.motion ? [] : stations) {
         const dx = rx - st.x;
         const dz = rz - st.z;
         const dist = Math.hypot(dx, dz);
@@ -585,8 +590,10 @@
 
       entry.rig.root.position.set(entry.x, actor.y, entry.z);
       entry.rig.root.rotation.y = entry.yawRad;
+      const act = actingOf(actor, elapsed);
+      if (act?.pose) entry.rig.applyPose(act.pose);
       entry.rig.setAnimationState?.({
-        bodyLoop: postureToBodyLoop(actor.posture, actor.locomotion),
+        bodyLoop: act?.bodyLoop ?? postureToBodyLoop(actor.posture, actor.locomotion),
         locomotion: {
           speedMps,
           forwardSpeedMps: actor.forwardSpeedMps ?? speedMps,
@@ -621,6 +628,7 @@
     if (thing.blocked) statusNotice = thing.blocked;
     else if (thing.station) interactWithStation(thing.station);
     else if (thing.target) {
+      street.greet(thing.target);
       if (onInspectNpc) onInspectNpc(thing.target);
       else ui.open('person', null, { id: thing.target });
     }
@@ -729,6 +737,7 @@
       pendingStationId = null;
       pendingPortalId = null;
       worldCtrl.setWalkTarget(picked.x, picked.z);
+      street.greet(picked.id);
       if (onInspectNpc) onInspectNpc(picked.id);
       else ui.open('person', null, { id: picked.id });
       return;

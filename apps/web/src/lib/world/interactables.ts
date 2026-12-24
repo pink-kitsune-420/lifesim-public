@@ -1,4 +1,4 @@
-import { atHome, boardItem, deckItem, doorClosed, needsEquipment, rideFare, roomsOfPlace } from '@lifesim/bundled';
+import { atHome, boardItem, deckItem, doorClosed, needsEquipment, rideFare, roomsOfPlace, STREET } from '@lifesim/bundled';
 import { formatMoney, type Game } from '@lifesim/engine';
 import type { ActivityStation } from './activity-stations';
 import type { OutdoorDoor } from './open-world';
@@ -99,9 +99,13 @@ export function interactablesNear(game: Game, ctrl: WorldController, everything 
         blocked: stationBlocked(game, st),
         station: st,
       });
-  for (const n of ctrl.getNpcsInRoom())
-    if (far(n) <= reach(REACH.person))
-      out.push({ id: `person:${n.id}`, kind: 'person', label: n.name, verb: 'Talk', x: n.x, z: n.z, blocked: null, target: n.id });
+  for (const n of ctrl.getNpcsPresent()) {
+    if (far(n) > reach(REACH.person)) continue;
+    // Someone on their way somewhere stops first.
+    const passing = game.world.characters[n.id]?.location === STREET;
+    const verb = passing ? 'Say hello' : 'Talk';
+    out.push({ id: `person:${n.id}`, kind: 'person', label: n.name, detail: n.doing, verb, x: n.x, z: n.z, blocked: null, target: n.id });
+  }
   for (const t of ctrl.getLooseThings()) {
     if (t.kind === 'item' && far(t) <= reach(REACH.item))
       out.push({ id: `item:${t.id}`, kind: 'item', label: t.label, verb: 'Pick up', x: t.x, z: t.z, blocked: null, target: t.id });

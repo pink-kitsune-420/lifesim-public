@@ -1,0 +1,268 @@
+import { pausedTripOf, residentDoing, residentOnStreet, STREET } from '@lifesim/bundled';
+import type { Character, Game } from '@lifesim/engine';
+import type { OpenWorld } from './open-world';
+import { perchFor } from './perches';
+import { hashText } from './prop-parts';
+import type { InteriorZone, WorldActorState } from './world-controller';
+
+type Point = { x: number; z: number };
+
+interface Resident {
+  actor: WorldActorState;
+  /** Where they're heading, and how to stand once there. */
+  goal: Point & { yaw: number; posture: WorldActorState['posture'] };
+  goalKey: string;
+  way: Point[];
+  /** On their way out: gone once they reach the door. */
+  leaving: boolean;
+}
+
+/** Indoor walking pace, in metres a second. */
+const STROLL = 1.25;
+/** How far along the street people are drawn. */
+const SIGHT = 75;
+
+const turnTo = (from: number, to: number, most: number) => {
+  let d = (to - from) % (Math.PI * 2);
+  if (d > Math.PI) d -= Math.PI * 2;
+  else if (d < -Math.PI) d += Math.PI * 2;
+  return from + Math.max(-most, Math.min(most, d));
+};
+
+/**
+ * The residents around the player, moving. The game decides where each is and what they do; this only walks them
+ * there and keeps them from popping in and out of rooms.
+ */
+export class Residents {
+  private readonly people = new Map<string, Resident>();
+  private zoneId = '';
+  /** The room each person at this place was in last, so they come through the right door. */
+  private rooms = new Map<string, string>();
+  /** The game's clock runs in whole minutes; this fills in between them. */
+  private minute = -1;
+  private fraction = 0;
+  private checked = '';
+
+  constructor(private readonly game: Game) {}
+
+  list(): WorldActorState[] {
+    return [...this.people.values()].map((p) => ({ ...p.actor }));
+  }
+
+  /** Those still here to talk to. */
+  present(): WorldActorState[] {
+    return [...this.people.values()].filter((p) => !p.leaving).map((p) => ({ ...p.actor }));
+  }
+
+  /** The time to the fraction of a minute. */
+  get now(): number {
+    return this.game.world.time + this.fraction;
+  }
+
+  tick(dt: number, minutesPerSecond: number, running: boolean): void {
+    const t = this.game.world.time;
+    if (t !== this.minute) {
+      // Carry over what the last minute overran by, so walking stays even.
+      this.fraction = t === this.minute + 1 ? Math.max(0, Math.min(0.5, this.fraction - 1)) : 0;
+      this.minute = t;
+    } else if (running) this.fraction = Math.min(1.5, this.fraction + dt * minutesPerSecond);
+  }
+
+  private actorFor(c: Character, roomId: string, at: Point & { yaw: number }): WorldActorState {
+    return {
+      id: c.id,
+      name: this.game.displayName(this.game.player.id, c.id),
+      kind: 'npc',
+      roomId,
+      x: at.x,
+      y: 0,
+      z: at.z,
+      yawRad: at.yaw,
+      posture: 'stand',
+      locomotion: 'idle',
+      wearMode: 'clothed',
+      pronouns: c.pronouns,
+    };
+  }
+
+  private others(): Character[] {
+    return Object.values(this.game.world.characters).filter((c) => !c.isPlayer);
+  }
+
+  private enterZone(zoneId: string): boolean {
+    if (this.zoneId === zoneId) return false;
+    if (this.zoneId.split(':')[0] !== zoneId.split(':')[0]) this.rooms.clear();
+    this.zoneId = zoneId;
+    this.people.clear();
+    this.checked = '';
+    return true;
+  }
+
+  /** Everyone at this place who is in the player's room, at the furniture they're using. */
+  syncRoom(placeId: string, zone: InteriorZone, path: (from: Point, to: Point) => Point[]): void {
+    const fresh = this.enterZone(zone.zoneId);
+    const { log, world } = this.game;
+    const key = `${world.time}|${log.length}|${log.at(-1)?.seq ?? 0}`;
+    if (key === this.checked) return;
+    this.checked = key;
+    const here = new Set<string>();
+    const taken: Point[] = [];
+    const doorTo = (roomId: string | undefined) =>
+      zone.portals.find((p) => p.kind === 'door' && p.targetRoomId === roomId) ?? zone.portals.find((p) => p.kind === 'exit') ?? zone.portals[0];
+    for (const c of this.others()) {
+      if (c.location !== placeId) continue;
+      const doing = residentDoing(this.game, c.id);
+      const was = this.rooms.get(c.id);
+      if (doing) this.rooms.set(c.id, doing.room.id);
+      if (doing?.room.id !== zone.room.id) continue;
+      here.add(c.id);
+      const known = this.people.get(c.id);
+      const goalKey = `${doing.act}:${doing.spot.id}`;
+      let r = known;
+      if (r?.goalKey === goalKey && !r.leaving) {
+        taken.push(r.goal);
+        r.actor.doing = doing.label;
+        continue;
+      }
+      const spot = zone.spots.find((s) => s.spot.id === doing.spot.id) ?? zone.spots[0];
+      const goal = perchFor(doing.spot, spot ?? { x: 0, z: 0 }, zone.plan?.props ?? [], taken, (x, z) => zone.clampPosition(x, z));
+      taken.push(goal);
+      if (!r) {
+        // Already here when the player came in, or coming through a door now.
+        const door = fresh ? undefined : doorTo(was);
+        r = { actor: this.actorFor(c, zone.room.id, door ? { x: door.x, z: door.z, yaw: 0 } : goal), goal, goalKey, way: [], leaving: false };
+        this.people.set(c.id, r);
+        if (door) r.way = path(door, goal);
+        else this.settle(r);
+      } else r.way = path(r.actor, goal);
+      Object.assign(r, { goal, goalKey, leaving: false });
+      Object.assign(r.actor, { motion: doing.motion, doing: doing.label, spotId: doing.spot.id });
+    }
+    for (const [id, r] of this.people) {
+      if (here.has(id) || r.leaving) continue;
+      const c = world.characters[id];
+      const next = c?.location === placeId ? residentDoing(this.game, id)?.room.id : undefined;
+      const door = doorTo(next);
+      if (!door) {
+        this.people.delete(id);
+        continue;
+      }
+      r.leaving = true;
+      r.goal = { x: door.x, z: door.z, yaw: 0, posture: 'stand' };
+      r.way = path(r.actor, door);
+    }
+    for (const id of this.rooms.keys()) if (world.characters[id]?.location !== placeId) this.rooms.delete(id);
+  }
+
+  /** People on the pavements around the player, and those spending time at this open-air place. */
+  syncStreet(placeId: string, zoneId: string, me: Point, open: OpenWorld, openAir: Point | null): void {
+    this.enterZone(zoneId);
+    const { world } = this.game;
+    const seen = new Set<string>();
+    const benches: Point[] = [];
+    if (openAir)
+      for (const o of open.near(openAir.x, openAir.z, 20).flatMap((c) => c.objects))
+        if (o.kind === 'bench' && Math.hypot(o.x - openAir.x, o.z - openAir.z) < 14) benches.push({ x: o.x, z: o.z });
+    for (const c of this.others()) {
+      const paused = pausedTripOf(c, world.time)?.paused;
+      const walking = c.location === STREET ? residentOnStreet(world, c.id, this.now) : null;
+      let at: (Point & { yaw: number }) | null = null;
+      let motion = 'idle';
+      let doing = 'on the way somewhere';
+      let posture: WorldActorState['posture'] = 'stand';
+      if (paused && paused.x !== undefined && paused.z !== undefined) {
+        at = { x: paused.x, z: paused.z, yaw: Math.atan2(me.x - paused.x, me.z - paused.z) };
+        motion = 'talking';
+        doing = 'stopping for a word';
+      } else if (walking) at = walking;
+      else if (openAir && c.location === placeId) {
+        const h = hashText(c.id);
+        // The first few find a bench; the rest stand about.
+        const bench = h % 3 !== 0 ? benches.shift() : undefined;
+        if (bench) {
+          at = { x: bench.x, z: bench.z, yaw: 0 };
+          posture = 'sit';
+          motion = h % 2 ? 'reading' : 'lounging';
+        } else {
+          const a = ((h % 360) * Math.PI) / 180;
+          const r = 2.4 + ((h >>> 9) % 30) / 10;
+          const known = this.people.get(c.id);
+          at =
+            known?.goalKey === 'about' ? known.goal : { ...open.nearestFree(openAir.x + Math.sin(a) * r, openAir.z + Math.cos(a) * r, 0.4), yaw: a };
+          motion = (['stretching', 'talking', 'idle'] as const)[h % 3]!;
+        }
+        doing = 'here for a while';
+      }
+      if (!at || Math.hypot(at.x - me.x, at.z - me.z) > SIGHT) continue;
+      seen.add(c.id);
+      const goalKey = walking ? 'walking' : paused ? 'paused' : posture === 'sit' ? 'bench' : 'about';
+      let r = this.people.get(c.id);
+      if (!r) this.people.set(c.id, (r = { actor: this.actorFor(c, zoneId, at), goal: { ...at, posture }, goalKey, way: [], leaving: false }));
+      Object.assign(r, { goal: { x: at.x, z: at.z, yaw: at.yaw, posture }, goalKey });
+      Object.assign(r.actor, { motion, doing });
+    }
+    for (const id of this.people.keys()) if (!seen.has(id)) this.people.delete(id);
+  }
+
+  private settle(r: Resident): void {
+    Object.assign(r.actor, {
+      x: r.goal.x,
+      z: r.goal.z,
+      yawRad: r.goal.yaw,
+      posture: r.goal.posture,
+      locomotion: 'idle',
+      speedMps: 0,
+      forwardSpeedMps: 0,
+      distanceDeltaM: 0,
+    });
+  }
+
+  /** Move everyone a little closer to where the game says they are. */
+  step(dt: number, outdoors: boolean): void {
+    for (const [id, r] of this.people) {
+      const { actor, goal } = r;
+      const from = { x: actor.x, z: actor.z };
+      if (outdoors) {
+        const gap = Math.hypot(goal.x - actor.x, goal.z - actor.z);
+        // Far off means the clock jumped: be there, don't race.
+        const k = gap > 6 ? 1 : Math.min(1, dt * 7);
+        actor.x += (goal.x - actor.x) * k;
+        actor.z += (goal.z - actor.z) * k;
+        const walked = gap > 6 ? 0 : Math.hypot(actor.x - from.x, actor.z - from.z);
+        const speed = dt > 0 ? walked / dt : 0;
+        const walking = r.goalKey === 'walking' && speed > 0.12;
+        actor.yawRad = turnTo(actor.yawRad, goal.yaw, dt * 6);
+        this.moving(actor, walking ? walked : 0, walking ? speed : 0);
+        actor.posture = goal.posture;
+        continue;
+      }
+      while (r.way.length && Math.hypot(r.way[0]!.x - actor.x, r.way[0]!.z - actor.z) < 0.06) r.way.shift();
+      const next = r.way[0];
+      if (next) {
+        const dist = Math.hypot(next.x - actor.x, next.z - actor.z);
+        const move = Math.min(dist, STROLL * dt);
+        const yaw = Math.atan2(next.x - actor.x, next.z - actor.z);
+        actor.x += ((next.x - actor.x) / dist) * move;
+        actor.z += ((next.z - actor.z) / dist) * move;
+        actor.yawRad = turnTo(actor.yawRad, yaw, dt * 8);
+        actor.posture = 'stand';
+        this.moving(actor, move, dt > 0 ? move / dt : 0);
+      } else if (r.leaving) this.people.delete(id);
+      else {
+        actor.x = goal.x;
+        actor.z = goal.z;
+        actor.yawRad = turnTo(actor.yawRad, goal.yaw, dt * 6);
+        actor.posture = goal.posture;
+        this.moving(actor, 0, 0);
+      }
+    }
+  }
+
+  private moving(actor: WorldActorState, metres: number, speed: number): void {
+    actor.locomotion = metres > 0 ? (speed > 2.6 ? 'run' : 'walk') : 'idle';
+    actor.speedMps = speed;
+    actor.forwardSpeedMps = speed;
+    actor.strafeSpeedMps = 0;
+    actor.distanceDeltaM = metres;
+  }
+}

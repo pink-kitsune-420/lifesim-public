@@ -9,6 +9,7 @@
     resolveEffectiveCadencePolicy,
     type CadenceOverride,
   } from '../../lib/presentation/motion-cadence';
+  import { jointsFromPose } from '../../lib/world/pose-joints';
   import { evaluateRig2DFrame } from '../../lib/rig2d/rig2d-skeleton';
   import { paintRigActor } from '../../lib/rig2d/rig2d-puppet';
   import { illustrationForFlatStyle } from '../../lib/rig2d/illustration';
@@ -215,6 +216,7 @@
 
   function inspect(npcId: string) {
     selectedNpcId = npcId;
+    street.greet(npcId);
     if (onInspectNpc) onInspectNpc(npcId);
     else ui.open('person', null, { id: npcId });
     dirty = true;
@@ -515,6 +517,7 @@
         adultAllowed,
         selectedNpcId,
         cadenceOverride,
+        elapsedSeconds: animElapsed,
       });
 
       const ctx = canvasEl.getContext('2d');
@@ -525,7 +528,9 @@
       const outside = zone.kind === 'exterior';
       const { ky, kz } = cfg;
       const riding = worldCtrl.getRide()?.state;
-      const s = outside ? frameScale(cw, ch, cfg.streetM, cfg.streetWideM, zoom, riding?.speed) : frameScale(cw, ch, cfg.roomM, cfg.roomWideM, zoom);
+      let s = outside ? frameScale(cw, ch, cfg.streetM, cfg.streetWideM, zoom, riding?.speed) : frameScale(cw, ch, cfg.roomM, cfg.roomWideM, zoom);
+      // Step back a little if that brings the far wall, and whoever works there, into view.
+      if (!outside) s = Math.max(s * 0.88, Math.min(s, (ch - 60) / (zone.space.depth * kz + WALL_HEIGHT * ky)));
       const lead = riding ? rideLead(riding, cw / s, ch / (s * kz)) : { x: 0, z: 0 };
       const want = { x: player.x + lead.x, z: player.z + lead.z };
       if (!camera) camera = want;
@@ -548,7 +553,7 @@
             kz,
             ky,
             ox: frame1((b.minX - flare) * s - margin, (b.maxX + flare) * s + margin, camera.x * s, cw, 0.5),
-            oy: frame1(b.minZ * s * kz - WALL_HEIGHT * s * ky - margin, b.maxZ * s * kz + margin, camera.z * s * kz, ch, 0.72),
+            oy: frame1(b.minZ * s * kz - WALL_HEIGHT * s * ky - margin, b.maxZ * s * kz + margin, camera.z * s * kz, ch, 0.8),
           };
 
       const lit = snap.daylight01;
@@ -691,6 +696,7 @@
           showVitalsFx: true,
           elapsedSeconds: animElapsed,
           animationState: { bodyLoop },
+          ...(actor.held ? { liveJoints3D: jointsFromPose(actor.pose), stageMetres: true } : {}),
         });
         layers.push({
           z: actor.z,

@@ -238,7 +238,7 @@ function planPlace(game: Game, place: Place): Map<Id, ResidentDoing> {
 
     const fits = (s: Seat, tag: string) => s.spot.tags?.includes(tag) && !s.spot.tags.includes('entry');
     const open = (s: Seat) => (used.get(s.spot) ?? 0) < (s.spot.capacity ?? 1);
-    const allowed = (s: Seat) => atWork || home || !PRIVATE_ROOMS.has(s.room.id);
+    const allowed = (s: Seat) => home || !PRIVATE_ROOMS.has(s.room.id);
     // The place's own work spots are for staff.
     const forGuests = (s: Seat) => atWork || !s.spot.tags?.includes('work') || (s.spot.tags?.includes('study') ?? false);
     const seatFor = (tags: readonly string[]): Seat | undefined => {
@@ -259,8 +259,9 @@ function planPlace(game: Game, place: Place): Map<Id, ResidentDoing> {
     };
 
     if (atWork) {
-      const act = block?.act ? acts.find((a) => a.id === block.act) : undefined;
       const spots = seats.filter((s) => fits(s, 'work'));
+      // Nowhere set aside for staff: they do what the place is for, like an instructor joining the class.
+      const act = acts.find((a) => a.id === block?.act) ?? (spots.length ? undefined : acts.find((a) => a.id !== 'relax' && seatFor(a.tags)));
       settle(act ?? WORK, (act && seatFor(act.tags)) ?? spots.find(open) ?? spots[0] ?? anySeat(), block?.doing || WORK.label);
       continue;
     }

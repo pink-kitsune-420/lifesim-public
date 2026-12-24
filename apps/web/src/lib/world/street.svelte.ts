@@ -1,4 +1,4 @@
-import { takeVehicle, vehiclesOf } from '@lifesim/bundled';
+import { STREET, stopResident, takeVehicle, vehiclesOf } from '@lifesim/bundled';
 import { session } from '../session.svelte';
 import { ui } from '../ui.svelte';
 import { describeDoor, interactablesNear, type Interactable } from './interactables';
@@ -165,6 +165,17 @@ export class StreetState {
     } else if (i.kind === 'item') void this.pickUp(i.target!);
     else if (i.kind === 'seat') this.ctrl?.sitAt(i.x, i.z);
     return true;
+  }
+
+  /** Go up to someone. A passer-by stops for a word; everyone else is already where they mean to be. */
+  greet(id: string): void {
+    const game = session.game;
+    const walker = this.ctrl?.getNpcsInRoom().find((n) => n.id === id);
+    if (!game || !walker || game.world.characters[id]?.location !== STREET) return;
+    session.mutate((g) => {
+      if (stopResident(g, id, { x: Math.round(walker.x * 100) / 100, z: Math.round(walker.z * 100) / 100 }))
+        this.notice = `${walker.name} stops for a moment.`;
+    });
   }
 
   /** A doorway inside a building: another room, or the way out. */

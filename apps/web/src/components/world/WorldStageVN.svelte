@@ -203,6 +203,8 @@
       if (!worldCtrl) return;
       worldCtrl.setWearMode(activeWear);
       worldCtrl.syncFromGame(false);
+      // Nobody walks here, but people still come and go.
+      worldCtrl.step(rawDt, {});
       street.update(worldCtrl);
       const zone = worldCtrl.getZone();
       if (zone.zoneId !== builtZoneId) {
@@ -234,17 +236,20 @@
       dirty = false;
       lastSig = sig;
 
+      const me = worldCtrl.getPlayer();
+      const companions = worldCtrl.getNpcsPresent().filter((n) => !worldCtrl!.isOutside || Math.hypot(n.x - me.x, n.z - me.z) < 14);
       const snap = projectWorldStageSnapshot({
         game: session.game,
         zone,
         playerActor: worldCtrl.getPlayer(),
-        secondaryActors: worldCtrl.getNpcsInRoom(),
+        secondaryActors: companions,
         stations: zone.stations,
         artStyle: art,
         wearMode: activeWear,
         adultAllowed,
         selectedNpcId: focusedNpcId,
         cadenceOverride,
+        elapsedSeconds: animElapsed,
       });
 
       const npcs = snap.actors.filter((a) => !a.isPlayer);
@@ -434,6 +439,7 @@
           <button
             type="button"
             onclick={(e) => {
+              street.greet(focusedNpc.id);
               if (onInspectNpc) onInspectNpc(focusedNpc.id);
               else ui.open('person', e.currentTarget, { id: focusedNpc.id });
             }}
