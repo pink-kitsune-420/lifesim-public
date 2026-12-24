@@ -23,6 +23,8 @@ export const RIVER_HALF_WIDTH = 3.4;
 export const STEEPEST = 0.29;
 /** How fast ground may rise away from water, streets and buildings. */
 const RISE = 0.2;
+/** Any point of a tile is further than this from the tiles beyond its neighbours. */
+const KNOWN = 186;
 
 type Pt = readonly [number, number];
 
@@ -87,12 +89,15 @@ export function distanceTo(pts: readonly Pt[], x: number, z: number, closed = fa
   return inside ? -best : best;
 }
 
-interface Hill {
+/** A hill in world metres. */
+export interface Hill {
   x: number;
   z: number;
   rx: number;
   rz: number;
   rise: number;
+  /** Bare rock toward the top. */
+  rocky?: boolean;
 }
 /** What keeps the ground level. */
 interface Level {
@@ -131,7 +136,7 @@ function featuresOf(chunk: WorldMapChunk): Features {
   for (const lm of chunk.landmarks) {
     const [x, z] = at(lm.x, lm.y);
     if (lm.kind === 'hill' && lm.rise)
-      hills.push({ x, z, rx: ((lm.w ?? 120) / 2) * METRES_PER_UNIT, rz: ((lm.h ?? 120) / 2) * METRES_PER_UNIT, rise: lm.rise });
+      hills.push({ x, z, rx: ((lm.w ?? 120) / 2) * METRES_PER_UNIT, rz: ((lm.h ?? 120) / 2) * METRES_PER_UNIT, rise: lm.rise, rocky: !!lm.rocky });
     else if (lm.path && (lm.kind === 'water-body' || lm.kind === 'lake')) {
       const pts = samplePath(lm.path).map(([a, b]) => at(a, b));
       if (lm.kind === 'lake') level.push(near(pts, SHORE, true));
@@ -153,6 +158,8 @@ export class LandPatch {
     readonly ox: number,
     readonly oz: number,
     readonly heights: Float32Array,
+    /** Mountains that reach into this tile. */
+    readonly peaks: readonly Hill[] = [],
   ) {}
 
   corner(i: number, j: number): number {
@@ -207,16 +214,23 @@ export function landPatch(cx: number, cy: number, around: (cx: number, cy: numbe
         let far = Infinity;
         for (const l of level) {
           const least = toBox(l.box, x, z);
-          if (least < Math.min(far, 100)) far = Math.min(far, l.far?.(x, z) ?? least);
+          if (least < Math.min(far, KNOWN)) far = Math.min(far, l.far?.(x, z) ?? least);
         }
         // Rise gently from anything level. Beyond the neighbours nothing is known, so by then it must no longer matter.
-        if (far < 100) {
-          const cap = (RISE * far) / (1 - (far / 100) ** 3);
+        if (far < KNOWN) {
+          const cap = (RISE * far) / (1 - (far / KNOWN) ** 8);
           up = cap <= 0 ? 0 : (up * cap) / (up ** 4 + cap ** 4) ** 0.25;
         }
       } else up = 0;
       heights[(j + 1) * (STEPS + 3) + i + 1] = up;
       if (up > highest && i >= 0 && j >= 0 && i <= STEPS && j <= STEPS) highest = up;
     }
-  return highest > 0.05 ? new LandPatch(ox, oz, heights) : null;
+  return highest > 0.05
+    ? new LandPatch(
+        ox,
+        oz,
+        heights,
+        hills.filter((h) => h.rocky),
+      )
+    : null;
 }

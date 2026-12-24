@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { skylineAt } from '../../lib/world/skyline';
   import { onDestroy, onMount } from 'svelte';
   import { isAdultHooksAllowed, roomsOfPlace } from '@lifesim/bundled';
   import { ADULT_AGE, SLOTS, fmtClock } from '@lifesim/engine';
@@ -288,7 +289,18 @@
       } else {
         const { lineArtAmount, inkColor } = activeRenderStyle.lineArt;
         const look = { ink: lineArtAmount > 0.1 ? inkColor : null, daylight: snap.daylight01 };
-        paintVnBackdrop(ctx, zone, worldCtrl.getOpenWorld(), worldCtrl.getPlayer(), look, snap.sky, cw, ch, worldCtrl.getLooseThings());
+        paintVnBackdrop(
+          ctx,
+          zone,
+          worldCtrl.getOpenWorld(),
+          worldCtrl.getPlayer(),
+          look,
+          snap.sky,
+          cw,
+          ch,
+          worldCtrl.getLooseThings(),
+          skylineAt(session.game!.world, worldCtrl.getPlayer().x, worldCtrl.getPlayer().z),
+        );
       }
 
       // Draw crisp bust / upper-body live 2D rigged portraits, projected from shared choreography when active.

@@ -844,6 +844,16 @@ export function renderWorldChunkSvg(chunk: WorldMapChunk, opts: { structureOnly?
       if (lm.kind === 'hill') {
         // Two rings, like contour lines.
         const [rx, ry] = [(lm.w ?? 120) / 2, (lm.h ?? 80) / 2];
+        if (lm.rocky)
+          return (
+            [
+              [0.5, 'rgba(132, 132, 122, 0.3)'],
+              [0.34, 'rgba(158, 160, 160, 0.42)'],
+              [0.2, 'rgba(226, 232, 240, 0.6)'],
+            ] as const
+          )
+            .map(([k, c]) => `<ellipse cx="${lm.x}" cy="${lm.y}" rx="${rx * k}" ry="${ry * k}" fill="${c}"/>`)
+            .join('');
         return [0.8, 0.45]
           .map(
             (k) =>
@@ -859,6 +869,19 @@ export function renderWorldChunkSvg(chunk: WorldMapChunk, opts: { structureOnly?
           return `<circle cx="${(lm.x + Math.cos(a) * q * rx).toFixed(1)}" cy="${(lm.y + Math.sin(a) * q * ry).toFixed(1)}" r="7"/>`;
         });
         return `<ellipse cx="${lm.x}" cy="${lm.y}" rx="${rx}" ry="${ry}" fill="rgba(34, 66, 42, 0.55)"/><g fill="#2c5a38" stroke="#3f7a4c" stroke-width="0.8">${trees.join('')}</g>`;
+      }
+      if (lm.kind === 'crag') {
+        const [w, h] = [lm.w ?? 24, lm.h ?? 18];
+        return `<path d="M ${lm.x - w / 2} ${lm.y + h / 2} L ${lm.x - w * 0.1} ${lm.y - h * 0.7} L ${lm.x + w / 2} ${lm.y + h / 2} Z" fill="#6f7276" stroke="#a7abb0" stroke-width="1"/>`;
+      }
+      if (lm.kind === 'cave') {
+        return `<path d="M ${lm.x - 9} ${lm.y + 7} v -7 a 9 9 0 0 1 18 0 v 7 Z" fill="#15171c" stroke="#c9b68f" stroke-width="2"/>`;
+      }
+      if (lm.kind === 'stones' || lm.kind === 'ruin') {
+        return Array.from({ length: 7 }, (_, i) => {
+          const a = (i / 7) * Math.PI * 2;
+          return `<rect x="${(lm.x + Math.cos(a) * 15 - 2.5).toFixed(1)}" y="${(lm.y + Math.sin(a) * 11 - 3).toFixed(1)}" width="5" height="6" fill="#a7a69c"/>`;
+        }).join('');
       }
       if (lm.kind === 'lake' && lm.path) {
         return `<path d="${lm.path}" fill="url(#w_${uid})" stroke="#9ac2d6" stroke-opacity="0.4" stroke-width="1.6"/>`;

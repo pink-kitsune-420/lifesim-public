@@ -28,6 +28,7 @@ export function paintVnBackdrop(
   width: number,
   height: number,
   things: readonly LooseThing[] = [],
+  far?: (way: number) => number,
 ): void {
   const lamps: { x: number; y: number; r: number }[] = [];
   if (zone.plan) {
@@ -47,7 +48,7 @@ export function paintVnBackdrop(
   } else {
     const s = height / 6.4;
     const proj: Projection2D = { s, kz: 0.3, ky: 1, ox: width / 2 - at.x * s, oy: height * 0.8 - at.z * s * 0.3 + open.groundAt(at.x, at.z) * s };
-    const objects = paintStreetGround(ctx, open.near(at.x, at.z, width / s / 2 + 14), at, proj, look, sky, width, height);
+    const objects = paintStreetGround(ctx, open.near(at.x, at.z, width / s / 2 + 14), at, proj, look, sky, width, height, null, at.x, 0, 40, far);
     const standing = [
       ...objects.map((o) => ({
         z: o.z,

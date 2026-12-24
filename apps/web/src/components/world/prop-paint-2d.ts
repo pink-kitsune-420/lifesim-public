@@ -1,4 +1,5 @@
-import { shade, type PropPart } from '../../lib/world/prop-parts';
+import { SNOW_FROM } from '../../lib/world/skyline';
+import { rockFaces, shade, type PropPart } from '../../lib/world/prop-parts';
 import { CHUNK_METRES, isTree, type OutdoorChunk, type OutdoorObject } from '../../lib/world/open-world';
 import { WALL_HEIGHT, type PlacedProp, type ScenePlan } from '../../lib/world/scene-plan';
 import { onFloor, paintGroundSpun, paintObjectSpun, paintPartsAt, spun, spunBox, type Spin } from './paint-spin-2d';
@@ -117,6 +118,10 @@ export function paintPart(
       ctx.fill();
       return;
     }
+    if (p.s === 'rock') {
+      paintRock(ctx, p, (a, b, up) => [px(proj, x + a), py(proj, base + up, z + b)], look);
+      return;
+    }
     if (p.s === 'box') {
       if (rise > 0.4) ctx.fillRect(cx - w / 2, bottom - rise, w, rise + 0.3);
       if (deep > 0.4) {
@@ -227,6 +232,54 @@ export function paintPart(
       ctx.ellipse(cx - w * 0.07, mid - ry * 0.14, w * 0.4, ry * 0.78, 0, 0, Math.PI * 2);
       ctx.fill();
     }
+  }
+}
+
+/** A rock from any side: `at` puts a point, counted from its own centre and foot, on the canvas. */
+export function paintRock(
+  ctx: CanvasRenderingContext2D,
+  p: PropPart,
+  at: (x: number, z: number, up: number) => readonly [number, number],
+  look: PaintLook,
+  yaw = 0,
+): void {
+  const [cos, sin] = [Math.cos(yaw), Math.sin(yaw)];
+  const seen: { pts: (readonly [number, number])[]; c: string; far: number }[] = [];
+  for (const f of rockFaces(p)) {
+    const [a, b, c] = f.pts.map((q) => at(q[0], q[2], q[1])) as [readonly [number, number], readonly [number, number], readonly [number, number]];
+    // Toward the viewer and up is visible; the light comes from the left.
+    const [right, near] = [f.nx * cos + f.nz * sin, f.nz * cos - f.nx * sin];
+    if (!f.up && near < -0.05) continue;
+    const lit = f.up ? 0.16 : -0.05 - 0.17 * right;
+    const mid = f.pts.reduce((m, q) => m + q[2] * cos - q[0] * sin + q[1] * 0.02, 0);
+    seen.push({
+      pts: [a, b, c],
+      c: f.up && p.cap ? tone(p.cap, right > 0.2 ? -0.06 : 0) : tone(p.c, Math.round((lit + f.tone) * 25) / 25),
+      far: mid,
+    });
+  }
+  ctx.lineWidth = 1;
+  const trace = (pts: readonly (readonly [number, number])[]) => {
+    ctx.beginPath();
+    pts.forEach(([a, b], i) => (i ? ctx.lineTo(a, b) : ctx.moveTo(a, b)));
+    ctx.closePath();
+  };
+  if (look.ink) {
+    // Drawn wider and first, so only the outside of it is left showing.
+    ctx.strokeStyle = tone(p.c, -0.5);
+    ctx.lineWidth = 3;
+    for (const f of seen) {
+      trace(f.pts);
+      ctx.stroke();
+    }
+    ctx.lineWidth = 1;
+  }
+  for (const f of seen.sort((a, b) => a.far - b.far)) {
+    trace(f.pts);
+    ctx.fillStyle = ctx.strokeStyle = f.c;
+    ctx.fill();
+    // Its own colour round the edge hides the hairline between faces.
+    ctx.stroke();
   }
 }
 
@@ -585,6 +638,64 @@ export function paintNight(
 }
 
 /** Sky, skyline and ground. Buildings and street furniture are returned far-to-near, ready to mix with characters. */
+/** Mountains on the horizon, in the colour of the sky behind them. `ahead` is a step away from the viewer from `here`. */
+function paintFarMountains(
+  ctx: CanvasRenderingContext2D,
+  far: (way: number) => number,
+  horizon: number,
+  s: number,
+  width: number,
+  here: { x: number; z: number },
+  ahead: { x: number; z: number },
+  skyColour: string,
+): void {
+  const middle = Math.atan2(ahead.x - here.x, ahead.z - here.z);
+  // How many metres of picture stand for the distance: enough for a wide view of them.
+  const reach = 26 * s;
+  const tops: [number, number, number][] = [];
+  let any = false;
+  for (let x = -6; x <= width + 6; x += 5) {
+    // Going right in the picture is turning clockwise, seen from above.
+    const way = middle - Math.atan((x - width / 2) / reach);
+    const up = far(way);
+    any ||= up > 0;
+    tops.push([x, up, way]);
+  }
+  if (!any) return;
+  const [r, g, b] = (skyColour.match(/\d+/g) ?? ['190', '210', '220']).map(Number) as [number, number, number];
+  const light = Math.max(r, g, b) / 255;
+  const mix = (q: [number, number, number], k: number) =>
+    `rgb(${[r, g, b].map((v, i) => Math.round(v + (q[i]! * (0.3 + 0.7 * light) - v) * k)).join(', ')})`;
+  const shape = (c: string, low: (t: [number, number, number]) => number) => {
+    ctx.fillStyle = c;
+    ctx.beginPath();
+    tops.forEach((t, i) => (i ? ctx.lineTo(t[0], horizon - t[1] * reach) : ctx.moveTo(t[0], horizon - t[1] * reach)));
+    for (const t of [...tops].reverse()) ctx.lineTo(t[0], horizon - low(t) * reach);
+    ctx.fill();
+  };
+  shape(mix([96, 120, 142], 0.52), () => -0.05);
+  shape(mix([255, 255, 255], 0.5 * light), (t) => Math.min(t[1], SNOW_FROM + 0.018 * Math.sin(t[2] * 163) + 0.012 * Math.sin(t[2] * 370)));
+}
+
+/** One canvas to draw something whole on before letting it fade: parts that overlap would show through each other. */
+let sheet: HTMLCanvasElement | null = null;
+function fadedWhole(ctx: CanvasRenderingContext2D, draw: (on: CanvasRenderingContext2D) => void): void {
+  const { width, height } = ctx.canvas;
+  sheet ??= document.createElement('canvas');
+  if (sheet.width !== width || sheet.height !== height) [sheet.width, sheet.height] = [width, height];
+  const on = sheet.getContext('2d');
+  if (!on) return;
+  on.setTransform(1, 0, 0, 1, 0, 0);
+  on.clearRect(0, 0, width, height);
+  on.setTransform(ctx.getTransform());
+  draw(on);
+  ctx.save();
+  ctx.setTransform(1, 0, 0, 1, 0, 0);
+  ctx.drawImage(sheet, 0, 0);
+  ctx.restore();
+}
+const BIG_STONE = new Set<string>(['crag', 'cave', 'old-stone', 'rock']);
+
 export function paintStreetGround(
   ctx: CanvasRenderingContext2D,
   chunks: readonly OutdoorChunk[],
@@ -600,6 +711,8 @@ export function paintStreetGround(
   turn: QuarterTurn = 0,
   /** How far off the land goes on, in metres. */
   depth = 40,
+  /** How high mountains stand in a direction, from `skylineAt`. */
+  far?: (way: number) => number,
 ): OutdoorObject[] {
   const { x: x0, z: zTop } = unproject(proj, 0, 0);
   const { x: x1, z: zBottom } = unproject(proj, width, height);
@@ -626,6 +739,7 @@ export function paintStreetGround(
     g.addColorStop(1, sky.horizon);
     ctx.fillStyle = g;
     ctx.fillRect(0, 0, width, horizon + 1);
+    if (far) paintFarMountains(ctx, far, horizon, proj.s, width, under(focus.x, focus.z), under(focus.x, focus.z - 1), sky.horizon);
     if (under(focus.x, focus.z).chunk?.town) {
       // Distant rooftops slide by more slowly than the street
       for (const [rate, tall, alpha] of [
@@ -760,8 +874,9 @@ export function paintOutdoorObject(
   }
   ctx.globalAlpha *= o.kind === 'building' ? 1 - gone : 1 - 0.58 * gone;
   if (ctx.globalAlpha > 0.01) {
-    if (spin) paintObjectSpun(ctx, o, proj, look, spin);
-    else paintSquareOn(ctx, o, proj, look);
+    const draw = (on: CanvasRenderingContext2D) => (spin ? paintObjectSpun(on, o, proj, look, spin) : paintSquareOn(on, o, proj, look));
+    if (BIG_STONE.has(o.kind) && ctx.globalAlpha < 0.99) fadedWhole(ctx, draw);
+    else draw(ctx);
   }
   ctx.restore();
 }

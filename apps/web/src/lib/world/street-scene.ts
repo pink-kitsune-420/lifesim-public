@@ -1,4 +1,6 @@
+import type { World } from '@lifesim/engine';
 import * as THREE from 'three';
+import { FarMountains } from './skyline';
 import { buildLandMesh } from './land-mesh';
 import type { OpenWorld, OutdoorChunk, OutdoorObject } from './open-world';
 import { buildPartsMesh, disposeParts, type WorldMaterials } from './prop-mesh';
@@ -46,10 +48,12 @@ export class StreetScene {
   private rideMode = '';
   private version = 0;
   private hidden: THREE.Object3D[] = [];
+  private readonly far = new FarMountains();
 
   /** The materials are shared with the rooms; whoever made them disposes them. */
   constructor(private readonly mats: WorldMaterials) {
     this.group.name = 'world_street';
+    this.group.add(this.far.group);
   }
 
   /** Bring the streets around a point up to date. Returns true when something was added or removed. */
@@ -78,6 +82,11 @@ export class StreetScene {
     }
     if (changed) world.unloadFar({ x, y: 0, z }, 3);
     return changed;
+  }
+
+  /** The mountains on the horizon, in the colour of the sky behind them. */
+  setHorizon(world: World, at: { x: number; y: number; z: number }, sky: THREE.Color): void {
+    this.far.update(world, at.x, at.y, at.z, sky);
   }
 
   private build(c: OutdoorChunk): void {
@@ -174,6 +183,7 @@ export class StreetScene {
   }
 
   dispose(): void {
+    this.far.dispose();
     for (const b of this.chunks.values()) this.drop(b);
     this.chunks.clear();
     if (this.rideMesh) disposeParts(this.rideMesh);

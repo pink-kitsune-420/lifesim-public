@@ -2,7 +2,7 @@ import { isTree, type OutdoorChunk, type OutdoorObject } from '../../lib/world/o
 import type { PropPart } from '../../lib/world/prop-parts';
 import { WALL_HEIGHT, type ScenePlan } from '../../lib/world/scene-plan';
 import type { WorldAABB } from '../../lib/world/world-interfaces';
-import { paintFloor, paintPart, px, py, tone, type PaintLook, type Projection2D } from './prop-paint-2d';
+import { paintFloor, paintPart, paintRock, px, py, tone, type PaintLook, type Projection2D } from './prop-paint-2d';
 
 // Drawing at any angle. Standing still, the 2D views look at everything square on and the simpler painter does that.
 // While the camera swings round, and for vehicles, which point anywhere, this one draws the same parts turned.
@@ -145,6 +145,10 @@ export function paintPartsAt(
       ctx.beginPath();
       p.pts?.forEach(([a, b], i) => (i ? ctx.lineTo(X(a, b), Z(a, b) - up) : ctx.moveTo(X(a, b), Z(a, b) - up)));
       ctx.fill();
+      continue;
+    }
+    if (p.s === 'rock') {
+      paintRock(ctx, p, (a, b, h) => [X(p.x + a, p.z + b), Z(p.x + a, p.z + b) - up - h * s * ky], look, yaw);
       continue;
     }
     const [hw, hd] = [p.w / 2, p.d / 2];

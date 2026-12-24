@@ -22,6 +22,7 @@ import {
 import type { World } from '@lifesim/engine';
 import { CAR_COLORS } from './street-traffic';
 import { hashText, DEFAULT_PROP_COLORS, buildProp, seededRandom, shade, turnParts, type PropKind, type PropPart } from './prop-parts';
+import { buildCaveMouth, buildCrag, buildRuinWall, buildStandingStone, CAVE, mountainGround, TREE_LINE, upMountain } from './wild-things';
 import type { ChunkCoord, ChunkStreamer, WorldAABB, WorldVec3 } from './world-interfaces';
 
 /**
@@ -30,12 +31,12 @@ import type { ChunkCoord, ChunkStreamer, WorldAABB, WorldVec3 } from './world-in
  */
 export { CHUNK_METRES, METRES_PER_UNIT, RIVER_HALF_WIDTH, samplePath };
 
-const TREES = new Set<string>(['tree', 'pine', 'oak', 'birch']);
+const TREES = new Set<string>(['tree', 'pine', 'oak', 'birch', 'dead-tree']);
 export const isTree = (o: { kind: string }): boolean => TREES.has(o.kind);
 
 export interface OutdoorObject {
   id: string;
-  kind: PropKind | 'building' | 'boat' | 'lighthouse' | 'awning';
+  kind: PropKind | 'building' | 'boat' | 'lighthouse' | 'awning' | 'crag' | 'cave' | 'old-stone';
   x: number;
   y: number;
   z: number;
@@ -234,7 +235,7 @@ export function buildOutdoorChunk(chunk: WorldMapChunk, patch: LandPatch | null 
 
   // Layers lie about a centimetre apart, or they would flicker through each other in 3D.
   const [mx, mz] = at(256, 256);
-  ground.push(slab(mx, mz, CHUNK_METRES, CHUNK_METRES, -0.02, allWater ? WATER : chunk.curated ? GRASS_CITY : GRASS));
+  ground.push(slab(mx, mz, CHUNK_METRES, CHUNK_METRES, -0.03, allWater ? WATER : chunk.curated ? GRASS_CITY : GRASS));
 
   const put = (
     kind: PropKind,
@@ -269,9 +270,40 @@ export function buildOutdoorChunk(chunk: WorldMapChunk, patch: LandPatch | null 
   const bridges: OutdoorChunk['bridges'] = [];
   const paths: { pts: [number, number][]; half: number }[] = [];
   const poly = (y: number, c: string, pts: [number, number][]) => ground.push({ s: 'poly', x: 0, y, z: 0, w: 0, h: 0, d: 0, c, pts });
-  // Meadows are a patchwork: longer grass here, drier there.
-  if (!chunk.curated && !allWater)
-    for (let i = 0; i < 13; i++) {
+  const peaks = patch?.peaks ?? [];
+  if (!chunk.curated && !allWater) ground.push(...mountainGround(peaks, ox, oz, CHUNK_METRES));
+  /** How far the ground falls away under something, so its foot can reach down to it. */
+  const drop = (x: number, z: number, w: number, d: number) =>
+    patch ? Math.max(0, ...[-1, 1].flatMap((a) => [-1, 1].map((b) => patch.at(x, z) - patch.at(x + (a * w) / 2, z + (b * d) / 2)))) + 0.05 : 0;
+  const stand = (kind: 'crag' | 'cave' | 'old-stone', x: number, z: number, w: number, d: number, parts: PropPart[], solid = true) =>
+    objects.push({ id: `${chunk.key}:${kind}:${objects.length}`, kind, x, y: 0, z, w, d, h: Math.max(...parts.map((p) => p.y + p.h)), parts, solid });
+  // Drifts in the snow and slabs showing through the scree.
+  for (let i = 0; peaks.length && chunk.nature === 'mountains' && i < 90; i++) {
+    const [px, pz, r] = [ox + 6 + rnd() * (CHUNK_METRES - 12), oz + 6 + rnd() * (CHUNK_METRES - 12), 1.6 + rnd() * 4];
+    const up = upMountain(peaks, px, pz);
+    if (up > 0.6) continue;
+    const turn = rnd() * 6;
+    const tints = ['#dde7ee', '#f7fafc', '#98978f', '#b1b0a8', '#99997d', '#8f9c6c'];
+    const k = (up < 0.19 ? 0 : up < 0.36 ? 2 : 4) + (i % 2);
+    if (up >= 0.19 && up < 0.25) continue;
+    poly(
+      -0.0092 + k * 0.0005,
+      tints[k]!,
+      Array.from({ length: 11 }, (_, e): [number, number] => {
+        const a = (e / 11) * Math.PI * 2;
+        const q = r * (0.85 + 0.14 * Math.sin(a * 2 + turn));
+        return [px + Math.cos(a) * q, pz + Math.sin(a) * q * 0.55];
+      }),
+    );
+  }
+  // Meadows are a patchwork: longer grass here, drier there. Moor and marsh have colours of their own.
+  const patches = { moor: ['#9a8494', '#8b9268', '#a48c92'], marsh: ['#6f8f5e', '#7b8b57', '#5f8562'], mountains: [] }[chunk.nature as string] ?? [
+    '#92b777',
+    '#7ea868',
+    '#9dbb74',
+  ];
+  if (!chunk.curated && !allWater && patches.length)
+    for (let i = 0; i < (chunk.nature === 'moor' ? 24 : 13); i++) {
       const r = 7 + rnd() * 11;
       const span = CHUNK_METRES - 2 * r;
       const [px, pz] = [ox + r + rnd() * span, oz + r + rnd() * span];
@@ -281,7 +313,7 @@ export function buildOutdoorChunk(chunk: WorldMapChunk, patch: LandPatch | null 
         const q = r * (0.86 + 0.13 * Math.sin(a * 2 + turn));
         return [px + Math.cos(a) * q, pz + Math.sin(a) * q * 0.7];
       });
-      poly(-0.0095 + i * 0.0004, ['#92b777', '#7ea868', '#9dbb74'][i % 3]!, rim);
+      poly(-0.0095 + i * 0.0004, patches[i % 3]!, rim);
     }
 
   for (const lm of chunk.landmarks) {
@@ -366,6 +398,48 @@ export function buildOutdoorChunk(chunk: WorldMapChunk, patch: LandPatch | null 
           else if (small < 0.97) put('log', tx, tz, 1.8, 0.4, { turns: small > 0.955 ? 1 : 0 });
           else put('stump', tx, tz, 0.6, 0.6);
         }
+    } else if (lm.kind === 'crag') {
+      const [w, d, h] = [(lm.w ?? 24) * U, (lm.h ?? 18) * U, lm.rise ?? 4];
+      const snowy = upMountain(peaks, x, z) < 0.24;
+      stand('crag', x, z, w, d, buildCrag(w, d, h, rnd, snowy, drop(x, z, w, d)));
+      // Broken stone at its foot.
+      for (let i = 0; i < 3; i++) put('rock', x + (rnd() - 0.5) * w * 1.3, z + d * 0.55 + rnd() * 1.6, 0.5 + rnd() * 0.9, 0.7);
+    } else if (lm.kind === 'cave') {
+      stand('cave', x, z, CAVE.w, CAVE.d, buildCaveMouth(rnd, drop(x, z, CAVE.w, CAVE.d)));
+    } else if (lm.kind === 'stones') {
+      const r = ((lm.w ?? 60) * U) / 2 - 1;
+      for (let i = 0; i < 9; i++) {
+        const a = (i / 9) * Math.PI * 2 + 0.2;
+        const [w, d] = [0.9 + rnd() * 0.5, 0.6 + rnd() * 0.2];
+        // One or two have come down over the years.
+        const fallen = i === chunk.seed % 9 || i === (chunk.seed >>> 4) % 9;
+        stand(
+          'old-stone',
+          x + Math.cos(a) * r,
+          z + Math.sin(a) * r * 0.85,
+          fallen ? 2.2 : w,
+          d,
+          buildStandingStone(fallen ? 2.2 : w, d, fallen ? 0.45 : 1.9 + rnd() * 1.1, rnd),
+        );
+      }
+      stand('old-stone', x, z, 2.4, 1.4, buildStandingStone(2.4, 1.4, 0.6, rnd));
+    } else if (lm.kind === 'ruin') {
+      const [w, d] = [(lm.w ?? 52) * U * 0.6, (lm.h ?? 40) * U * 0.62];
+      poly(0.004, '#a59f8c', [
+        [x - w / 2, z - d / 2],
+        [x + w / 2, z - d / 2],
+        [x + w / 2, z + d / 2],
+        [x - w / 2, z + d / 2],
+      ]);
+      const wall = (cx: number, cz: number, long: number, along: 'x' | 'z') => {
+        const [ww, wd] = along === 'x' ? [long, 0.6] : [0.6, long];
+        stand('old-stone', cx, cz, ww, wd, turnParts(buildRuinWall(long, rnd, drop(cx, cz, ww, wd)), along === 'x' ? 0 : 1));
+      };
+      wall(x, z - d / 2, w, 'x');
+      wall(x - w / 2, z, d - 0.7, 'z');
+      wall(x + w / 2, z - d * 0.2, d * 0.5, 'z');
+      wall(x - w * 0.32, z + d / 2, w * 0.36, 'x');
+      for (let i = 0; i < 5; i++) put('rock', x + (rnd() - 0.4) * w, z + (rnd() - 0.4) * d, 0.5 + rnd() * 0.6, 0.6);
     } else if (lm.kind === 'field') {
       ground.push(slab(x, z, (lm.w ?? 120) * U, (lm.h ?? 80) * U, -0.008, '#c9b968'));
       for (let i = 0; i < 6; i++) ground.push(slab(x, z + ((i - 2.5) * (lm.h ?? 80) * U) / 6, (lm.w ?? 120) * U, 0.5, -0.004, '#b3a254'));
@@ -635,8 +709,49 @@ export function buildOutdoorChunk(chunk: WorldMapChunk, patch: LandPatch | null 
         }
       }
   } else if (!allWater) {
-    for (let i = 0; i < 150; i++) put('grass', ox + rnd() * CHUNK_METRES, oz + rnd() * CHUNK_METRES, 0.9, 0.5, { solid: false });
-    for (let i = 0; i < 80; i++) {
+    const n = chunk.nature;
+    const anywhere = (): [number, number] => [ox + rnd() * CHUNK_METRES, oz + rnd() * CHUNK_METRES];
+    for (let i = 0; i < 150; i++) put('grass', ...anywhere(), 0.9, 0.5, { solid: false });
+    if (n === 'mountains')
+      for (let i = 0; i < 190; i++) {
+        // Pines up to the tree line, sparser the higher they stand; loose stone above it.
+        const [x, z] = anywhere();
+        const up = upMountain(peaks, x, z);
+        if (up > TREE_LINE + rnd() * 0.25) put('pine', x, z, 0.7, 0.7);
+        else if (rnd() < 0.3) put('rock', x, z, 0.5 + rnd() * 1.4, 0.8);
+      }
+    else if (n === 'moor')
+      for (let i = 0; i < 230; i++) {
+        const [x, z] = anywhere();
+        if (i % 9 === 0) put('rock', x, z, 0.5 + rnd(), 0.7);
+        else put('flowers', x, z, 0.8, 0.7, { solid: false, accent: i % 3 ? '#a56fa8' : '#c48bb4' });
+      }
+    else if (n === 'marsh')
+      for (let i = 0; i < 26; i++) {
+        const [px, pz] = anywhere();
+        const r = 1.6 + rnd() * 3;
+        const turn = rnd() * 6;
+        poly(
+          0.0125,
+          '#7fa9a0',
+          Array.from({ length: 14 }, (_, k): [number, number] => {
+            const a = (k / 14) * Math.PI * 2;
+            const q = r * (1 + 0.12 * Math.sin(a * 2 + turn));
+            return [
+              Math.min(ox + CHUNK_METRES, Math.max(ox, px + Math.cos(a) * q)),
+              Math.min(oz + CHUNK_METRES, Math.max(oz, pz + Math.sin(a) * q * 0.7)),
+            ];
+          }),
+        );
+        for (let k = 0; k < 5; k++) {
+          const a = rnd() * Math.PI * 2;
+          put('reeds', px + Math.cos(a) * r * 1.05, pz + Math.sin(a) * r * 0.75, 1.4, 0.6, { solid: false });
+        }
+        if (i % 3 === 0) put('dead-tree', px + r + 1.5, pz - 1, 0.7, 0.7);
+        else if (i % 7 === 0) put('log', px - r - 1.4, pz + 1, 1.8, 0.4);
+      }
+    else if (n === 'meadow') for (let i = 0; i < 260; i++) put('flowers', ...anywhere(), 0.8, 0.7, { solid: false });
+    for (let i = 0; i < (n === 'mountains' ? 0 : n === 'moor' ? 14 : 80); i++) {
       const [x, z, k] = [ox + rnd() * CHUNK_METRES, oz + rnd() * CHUNK_METRES, rnd()];
       if (k < 0.5) put('flowers', x, z, 0.8, 0.7, { solid: false });
       else if (k < 0.74) put('bush', x, z, 1.2, 0.9, { solid: false });
@@ -646,10 +761,14 @@ export function buildOutdoorChunk(chunk: WorldMapChunk, patch: LandPatch | null 
   }
   // Nothing grows in the road or the water, or over the edge.
   const wild = new Set<string>(['bush', 'rock', 'log', 'stump', 'fern', 'flowers', 'grass', 'reeds']);
+  const big = objects.filter((o) => o.kind === 'crag' || o.kind === 'cave' || o.kind === 'old-stone');
+  const bare = new Set<string>(['grass', 'flowers', 'fern', 'bush']);
   const inTheWay = (o: OutdoorObject) =>
     (isTree(o) || wild.has(o.kind)) &&
-    // Each tile grows its own.
-    (o.x < ox ||
+    ((peaks.length > 0 && (isTree(o) || bare.has(o.kind)) && upMountain(peaks, o.x, o.z) < (isTree(o) ? TREE_LINE : 0.5)) ||
+      big.some((b) => Math.abs(b.x - o.x) < b.w / 2 + (isTree(o) ? 1.2 : 0) && Math.abs(b.z - o.z) < b.d / 2 + (isTree(o) ? 1.2 : 0)) ||
+      // Each tile grows its own.
+      o.x < ox ||
       o.x > ox + CHUNK_METRES ||
       o.z < oz ||
       o.z > oz + CHUNK_METRES ||
@@ -683,8 +802,10 @@ export function buildOutdoorChunk(chunk: WorldMapChunk, patch: LandPatch | null 
       .filter((o) => o.solid)
       .map((o) => {
         // A tree or lamp blocks at its trunk, not its crown.
-        const w = isTree(o) ? 0.4 : o.kind === 'street-lamp' || o.kind === 'signpost' ? 0.25 : o.w;
-        const d = isTree(o) ? 0.4 : o.kind === 'street-lamp' || o.kind === 'signpost' ? 0.25 : o.d;
+        // A crag's corners are cut off, so its box is a little smaller than it is wide.
+        const cut = o.kind === 'crag' ? 0.86 : 1;
+        const w = isTree(o) ? 0.4 : o.kind === 'street-lamp' || o.kind === 'signpost' ? 0.25 : o.w * cut;
+        const d = isTree(o) ? 0.4 : o.kind === 'street-lamp' || o.kind === 'signpost' ? 0.25 : o.d * cut;
         return { minX: o.x - w / 2, maxX: o.x + w / 2, minZ: o.z - d / 2, maxZ: o.z + d / 2, heightM: o.h };
       }),
   };

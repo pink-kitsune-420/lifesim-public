@@ -1347,6 +1347,7 @@
         if (streetScene.update(worldCtrl.getOpenWorld(), player.x, player.z)) styleDirty = true;
         streetScene.setRide(ride, (x, z) => worldCtrl!.groundAt(x, z));
         streetScene.setDaylight(daylightNow);
+        if (scene.background instanceof THREE.Color) streetScene.setHorizon(session.game!.world, player, scene.background);
       }
       if (builtRoom) {
         builtRoom.updateProps(animDt, animElapsed);

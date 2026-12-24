@@ -1,10 +1,10 @@
-// What lies between towns: hills, lakes, woods, fields and footpaths. Each tile is worked out on its own, yet paths
+// What lies between towns: mountains, hills, lakes, woods, moor, marsh, fields and footpaths. Each tile is worked out on its own, yet paths
 // meet at the borders because both sides ask the same question about the edge they share.
 
 import { distanceTo, METRES_PER_UNIT, samplePath, WORLD_CHUNK_SIZE } from './land';
 import type { ChunkLandmark } from './world-map-chunks';
 
-export type Countryside = 'forest' | 'lake' | 'farm' | 'hills';
+export type Countryside = 'forest' | 'lake' | 'farm' | 'hills' | 'mountains' | 'moor' | 'marsh' | 'meadow';
 
 export interface CountrysideInput {
   cx: number;
@@ -22,6 +22,14 @@ export interface CountrysideInput {
 
 const S = WORLD_CHUNK_SIZE;
 type Pt = [number, number];
+
+/** Mountains come in ranges a few tiles across, never right beside a town or the water. */
+export function inMountains(o: Pick<CountrysideInput, 'hash' | 'closed' | 'waterSouth'>, cx: number, cy: number): boolean {
+  if (o.hash(`range|${Math.floor(cx / 3)}|${Math.floor(cy / 3)}`) % 100 >= 42 || o.waterSouth(cx, cy)) return false;
+  for (let y = cy - 1; y <= cy + 1; y++) for (let x = cx - 1; x <= cx + 1; x++) if (o.closed(x, y)) return false;
+  return true;
+}
+const NATURES = ['forest', 'lake', 'farm', 'hills', 'meadow', 'forest', 'moor', 'marsh', 'hills', 'farm', 'forest'] as const;
 
 /** Where a path crosses the east or south edge of a tile, or null when none does. */
 function crossing(o: CountrysideInput, side: 'E' | 'S', cx: number, cy: number): number | null {
@@ -51,7 +59,8 @@ export function countryside(o: CountrysideInput, rnd: () => number): { nature: C
   const { cx, cy } = o;
   const id = (what: string, i = 0) => `${what}-${cx}-${cy}-${i}`;
   const between = (a: number, b: number) => a + rnd() * (b - a);
-  const nature = (['forest', 'lake', 'farm', 'hills', 'forest', 'hills'] as const)[o.hash(`nature|${cx}|${cy}`) % 6]!;
+  const nature: Countryside = inMountains(o, cx, cy) ? 'mountains' : NATURES[o.hash(`nature|${cx}|${cy}`) % NATURES.length]!;
+  const mountains = nature === 'mountains';
   const wet = o.waterSouth(cx, cy);
   const floor = wet ? 330 : S - 70;
   const landmarks: ChunkLandmark[] = [];
@@ -85,8 +94,41 @@ export function countryside(o: CountrysideInput, rnd: () => number): { nature: C
       floor + 60 - y,
     );
 
+  // A cave opens to the south, a little above the middle of the tile, with a path up to it.
+  const caves = mountains ? 75 : nature === 'hills' ? 40 : nature === 'forest' || nature === 'moor' ? 15 : 0;
+  let cave: Pt | null = null;
+  for (let k = 0; k < 12 && !cave && o.hash(`cave|${cx}|${cy}`) % 100 < caves; k++) {
+    const side = k % 2 ? 1 : -1;
+    const at: Pt = [Math.round(hub[0] + side * between(60, 120)), Math.round(hub[1] + between(-90, 60))];
+    if (clear(...at) < 20) continue;
+    cave = at;
+    const front: Pt = [at[0], at[1] + 14];
+    const f = (p: Pt) => `${p[0].toFixed(1)} ${p[1].toFixed(1)}`;
+    paths.push({
+      id: id('path', 9),
+      path: `M ${f(hub)} C ${f([hub[0] + side * 34, Math.max(hub[1], front[1]) + 10])}, ${f([front[0], front[1] + 40])}, ${f(front)}`,
+    });
+    lines.push(samplePath(paths.at(-1)!.path, 14));
+  }
+
+  // One great shoulder of rock to a tile, which runs into its neighbours'. The crags on top make it a mountain.
+  const peak: Pt = [between(196, 316), between(190, 300)];
+  if (mountains) {
+    const r = between(530, 620);
+    landmarks.push({
+      id: id('mountain'),
+      kind: 'hill',
+      x: Math.round(peak[0]),
+      y: Math.round(peak[1]),
+      w: Math.round(r * 2),
+      h: Math.round(r * 2 * between(0.93, 1)),
+      rise: Math.round(r * METRES_PER_UNIT * between(0.108, 0.122) * 10) / 10,
+      rocky: true,
+    });
+  }
+
   // Broad, gentle hills. How high follows from how wide, so none is too steep to walk or see over.
-  const hills = nature === 'hills' ? 3 : nature === 'farm' ? 1 : 2;
+  const hills = mountains || nature === 'marsh' ? 0 : nature === 'hills' ? 3 : nature === 'farm' || nature === 'meadow' ? 1 : 2;
   for (let i = 0; i < hills; i++) {
     const [wide, deep] = [between(260, nature === 'hills' ? 640 : 460), between(260, nature === 'hills' ? 560 : 420)];
     landmarks.push({
@@ -101,12 +143,12 @@ export function countryside(o: CountrysideInput, rnd: () => number): { nature: C
   }
 
   let lake: { x: number; y: number; r: number } | null = null;
-  for (let r = nature === 'lake' ? 150 : 52; nature !== 'farm' && !lake && r > 40; r *= 0.93)
+  for (let r = nature === 'lake' ? 150 : 52; nature !== 'farm' && !mountains && !lake && r > 40; r *= 0.93)
     for (let k = 0; k < 6 && !lake; k++) {
       const [x, y] = [between(40, S - 40), between(40, floor)];
       if (clear(x, y) > r * 1.12 + 12) lake = { x, y, r };
     }
-  if (lake && nature !== 'lake' && rnd() > 0.4) lake = null;
+  if (lake && nature !== 'lake' && nature !== 'marsh' && rnd() > 0.4) lake = null;
 
   if (nature === 'farm')
     for (let i = 0; i < 4; i++) {
@@ -114,7 +156,62 @@ export function countryside(o: CountrysideInput, rnd: () => number): { nature: C
       if (clear(x, y) > Math.max(fw, fh) / 2) landmarks.push({ id: id('field', i), kind: 'field', x: ~~x, y: ~~y, w: ~~fw, h: ~~fh });
     }
 
-  const woods = nature === 'forest' ? 1 : nature === 'farm' ? 0 : 1;
+  /** What already stands here, as circles. */
+  const taken: [number, number, number][] = [
+    ...(lake ? [[lake.x, lake.y, lake.r * 1.15] as [number, number, number]] : []),
+    ...(cave ? [[...cave, 34] as [number, number, number]] : []),
+  ];
+  const room = (x: number, y: number, r: number) =>
+    x > r && y > r && x < S - r && y < floor + 60 - r && clear(x, y) > r + 5 && taken.every(([a, b, q]) => Math.hypot(a - x, b - y) > q + r);
+  if (cave) landmarks.push({ id: id('cave'), kind: 'cave', x: cave[0], y: cave[1] });
+  const crag = (i: number, x: number, y: number, size: number, tall: number) => {
+    if (!room(x, y, size / 2)) return;
+    taken.push([x, y, size * 0.32]);
+    landmarks.push({
+      id: id('crag', i),
+      kind: 'crag',
+      x: Math.round(x),
+      y: Math.round(y),
+      w: Math.round(size),
+      h: Math.round(size * between(0.62, 0.85)),
+      rise: Math.round(tall * 10) / 10,
+    });
+  };
+  if (mountains) {
+    // Tallest round the summit, then broken bands of cliff further down.
+    for (let i = 0; i < 9; i++) {
+      const [a, q] = [between(0, Math.PI * 2), between(0, 46)];
+      crag(i, peak[0] + Math.cos(a) * q, peak[1] + Math.sin(a) * q * 0.7, between(26, 40), between(10, 17));
+    }
+    for (let band = 0; band < 5; band++) {
+      const [from, r, run] = [between(0, Math.PI * 2), between(85, 215), 4 + Math.floor(rnd() * 5)];
+      for (let k = 0; k < run; k++) {
+        const a = from + (k * 17) / r;
+        crag(
+          10 + band * 10 + k,
+          peak[0] + Math.cos(a) * r,
+          peak[1] + Math.sin(a) * r * 0.86,
+          between(19, 30),
+          between(4, 9) * (1 - Math.abs(k / run - 0.5) * 0.7),
+        );
+      }
+    }
+  } else if (nature === 'hills' || nature === 'moor')
+    for (let i = 0; i < 9; i++) crag(i, between(40, S - 40), between(40, floor), between(9, 18), between(1.4, 3.6));
+
+  // Something people left behind long ago.
+  const relic =
+    nature === 'moor' ? 'stones' : nature === 'farm' || nature === 'marsh' ? null : o.hash(`relic|${cx}|${cy}`) % 100 < 28 ? 'ruin' : null;
+  if (relic)
+    for (let k = 0; k < 24; k++) {
+      const [x, y, r] = [between(70, S - 70), between(70, floor - 20), relic === 'stones' ? 30 : 26];
+      if (!room(x, y, r)) continue;
+      taken.push([x, y, r]);
+      landmarks.push({ id: id(relic), kind: relic, x: Math.round(x), y: Math.round(y), w: r * 2, h: Math.round(r * 1.5) });
+      break;
+    }
+
+  const woods = nature === 'farm' || mountains || nature === 'moor' || nature === 'marsh' ? 0 : 1;
   for (let i = 0; i < woods; i++) {
     const big = nature === 'forest';
     landmarks.push({

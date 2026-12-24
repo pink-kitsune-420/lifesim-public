@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import type { PropPart } from './prop-parts';
+import { rockFaces, shade, type PropPart } from './prop-parts';
 
 /** How the world is shaded, taken from the active art style. */
 export interface WorldLook {
@@ -150,6 +150,17 @@ class PartWriter {
       }
   }
 
+  rock(p: PropPart, x: number, y: number, z: number, ink: boolean, colour: (hex: string) => void) {
+    const mid: V3 = [x + (p.lean?.[0] ?? 0) * 0.4, y + p.h * 0.4, z + (p.lean?.[1] ?? 0) * 0.4];
+    for (const f of rockFaces(p)) {
+      colour(f.up && p.cap ? p.cap : shade(p.c, Math.round((f.tone + (f.up ? 0.08 : 0)) * 25) / 25));
+      const [a, b, c] = f.pts.map((q): V3 => [x + q[0], y + q[1], z + q[2]]) as [V3, V3, V3];
+      this.tri(a, b, c, mid);
+      // The outline follows the edges between one face and the next going up, not every crack.
+      if (ink && f.up) this.lines.push(...a, ...b);
+    }
+  }
+
   gable(x: number, y: number, z: number, w: number, h: number, d: number, ink: boolean, across = false) {
     const mid: V3 = [x, y + h * 0.3, z];
     // Along the ridge, up, and across it.
@@ -275,6 +286,7 @@ export function buildPartsMesh(
       else if (p.s === 'cyl') out.cylinder(x, y, z, p.w, p.h, p.d, p.taper ?? 1, lines);
       else if (p.s === 'ball') out.ball(x, y, z, p.w, p.h, p.d);
       else if (p.s === 'gable') out.gable(x, y, z, p.w, p.h, p.d, lines, p.across);
+      else if (p.s === 'rock') out.rock(p, x, y, z, lines, (hex) => out.color(hex, colors));
       else if (p.pts) out.patch(p.pts, x, y, z);
     }
   const group = new THREE.Group();

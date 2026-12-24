@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { skylineAt } from '../../lib/world/skyline';
   import { talkPartnerOf } from '../../lib/world/world-talk';
   import { onDestroy, onMount, untrack } from 'svelte';
   import { isAdultHooksAllowed, roomsOfPlace } from '@lifesim/bundled';
@@ -974,7 +975,21 @@
         // Turning sweeps the skyline past.
         const round = turn * (Math.PI / 2) + off;
         const scroll = focus.x * Math.cos(round) + focus.z * Math.sin(round) - Math.sin(round) * 40;
-        const objects = paintStreetGround(ctx, chunks, eye, proj, look, snap.sky, cw, ch, spin, scroll, turn, depth);
+        const objects = paintStreetGround(
+          ctx,
+          chunks,
+          eye,
+          proj,
+          look,
+          snap.sky,
+          cw,
+          ch,
+          spin,
+          scroll,
+          turn,
+          depth,
+          skylineAt(session.game!.world, focus.x, focus.z),
+        );
         for (const o of objects) {
           const b = spunBox(spin, o);
           if (o.kind === 'building') walls.push(o);
@@ -982,7 +997,7 @@
           const across = makeWay(`${o.id}|across`, kz < 0.5 && o.kind === 'building' && b.z > eye.z);
           const gone = makeWay(o.id, across < 1 && coversSomeone(o, cover, proj, spin));
           // Comes out of the haze instead of popping up.
-          const clear = Math.min(1, Math.max(0, (b.z + b.d / 2 - eye.z + depth) / 9));
+          const clear = Math.min(1, Math.max(0, (b.z + b.d / 2 - eye.z + depth) / (o.kind === 'crag' || o.kind === 'cave' ? 2.5 : 9)));
           if (across < 1)
             layers.push({
               ...solid(o, 0, o.h),

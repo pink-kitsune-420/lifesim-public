@@ -4,7 +4,7 @@
 
 import type { Game, Place, World } from '@lifesim/engine';
 import { hash32 } from '@lifesim/images';
-import { countryside } from './countryside';
+import { countryside, inMountains, type Countryside } from './countryside';
 import { METRES_PER_UNIT, WORLD_CHUNK_SIZE } from './land';
 import { ROAD_KINDS, roadWidth, type RoadKindId } from './roads';
 import { savedTownPlan, type SavedPlot, type SavedTownPlan } from '@lifesim/mod-core-life';
@@ -28,7 +28,23 @@ export interface ChunkRoadSegment {
 
 export interface ChunkLandmark {
   id: string;
-  kind: 'park' | 'water-body' | 'bridge' | 'grove' | 'pier' | 'lighthouse' | 'field' | 'hill' | 'signpost' | 'lake' | 'forest' | 'path';
+  kind:
+    | 'park'
+    | 'water-body'
+    | 'bridge'
+    | 'grove'
+    | 'pier'
+    | 'lighthouse'
+    | 'field'
+    | 'hill'
+    | 'signpost'
+    | 'lake'
+    | 'forest'
+    | 'path'
+    | 'crag'
+    | 'cave'
+    | 'stones'
+    | 'ruin';
   x: number;
   y: number;
   w?: number;
@@ -38,8 +54,10 @@ export interface ChunkLandmark {
   path?: string;
   /** What a path is made as, from `ROAD_KINDS`. */
   road?: RoadKindId;
-  /** How high a hill is, in metres. */
+  /** How high a hill or crag is, in metres. */
   rise?: number;
+  /** A hill that is a mountain: bare rock and snow toward the top. */
+  rocky?: boolean;
 }
 
 export interface ChunkBuildingPlot {
@@ -75,6 +93,8 @@ export interface WorldMapChunk {
   cx: number;
   cy: number;
   kind: MapChunkKind;
+  /** What grows and lies here, outside the towns. */
+  nature?: Countryside;
   biome: TownMapBiome;
   districtId?: string;
   title: string;
@@ -424,6 +444,13 @@ function buildCityDistrictChunk(
   };
 }
 
+/** What decides the lie of the land outside town, the same whichever tile asks. */
+const wilds = (world: World, worldId: string, biome: TownMapBiome, isTown: (cx: number, cy: number) => boolean) => ({
+  hash: (name: string) => hash32(`${worldId}|${townSeed(world)}|${name}`),
+  closed: (x: number, y: number) => isTown(x, y) || (biome === 'harbour-town' && y >= 1),
+  waterSouth: (_x: number, y: number) => y === 0 && (biome === 'river-city' || biome === 'harbour-town'),
+});
+
 function buildOuterFrontierChunk(
   world: World,
   worldId: string,
@@ -512,9 +539,7 @@ function buildOuterFrontierChunk(
     {
       cx,
       cy,
-      hash: (name) => hash32(`${worldId}|${townSeed(world)}|${name}`),
-      closed: (x, y) => isTown(x, y) || (biome === 'harbour-town' && y >= 1),
-      waterSouth: (_x, y) => y === 0 && (biome === 'river-city' || biome === 'harbour-town'),
+      ...wilds(world, worldId, biome, isTown),
       roadNS: onNsAxis,
       roadEW: onEwAxis,
     },
@@ -524,7 +549,7 @@ function buildOuterFrontierChunk(
   const isHighway = roads.length > 0;
   const kind: MapChunkKind =
     biome === 'harbour-town' && cy === 0 ? 'coast' : isHighway ? 'highway' : Math.abs(cx) + Math.abs(cy) <= 2 ? 'suburb' : 'countryside';
-  const treeCount = 2 + Math.floor(rnd() * 3);
+  const treeCount = wild.nature === 'mountains' || wild.nature === 'moor' ? 0 : 2 + Math.floor(rnd() * 3);
   for (let i = 0; i < treeCount; i++) {
     landmarks.push({
       id: `grove-${cx}-${cy}-${i}`,
@@ -535,7 +560,7 @@ function buildOuterFrontierChunk(
     });
   }
 
-  const labelDir = `${cy < -1 ? 'Northern' : cx < 0 ? 'Western' : cx > 1 ? 'Eastern' : 'Outer'} ${{ forest: 'Woods', lake: 'Lakes', farm: 'Fields', hills: 'Hills' }[wild.nature]}`;
+  const labelDir = `${cy < -1 ? 'Northern' : cx < 0 ? 'Western' : cx > 1 ? 'Eastern' : 'Outer'} ${{ forest: 'Woods', lake: 'Lakes', farm: 'Fields', hills: 'Hills', mountains: 'Mountains', moor: 'Moor', marsh: 'Marsh', meadow: 'Meadows' }[wild.nature]}`;
   const title = isHighway ? `${labelDir} · Hwy (${cx}, ${cy})` : `${labelDir} (${cx}, ${cy})`;
   landmarks.push({ id: `sign-${cx}-${cy}`, kind: 'signpost', x: 256, y: 242, label: `${labelDir} · ${distKm} km` });
 
@@ -545,6 +570,7 @@ function buildOuterFrontierChunk(
     cx,
     cy,
     kind,
+    nature: wild.nature,
     biome,
     title,
     seed,
@@ -609,6 +635,16 @@ export class WorldMapChunkDb {
   syncWorld(world: World): { worldId: string; biome: TownMapBiome } {
     const { worldId, biome } = this.layout(world);
     return { worldId, biome };
+  }
+
+  /** Whether a tile lies in a mountain range, without working out the rest of it. */
+  mountainsAt(world: World, cx: number, cy: number): boolean {
+    const { worldId, biome, chunks } = this.layout(world);
+    return inMountains(
+      wilds(world, worldId, biome, (x, y) => !!chunks.get(chunkKey(worldId, x, y))?.curated),
+      cx,
+      cy,
+    );
   }
 
   /** Return a curated or deterministic outer frontier chunk at `(cx, cy)`. */

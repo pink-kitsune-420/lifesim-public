@@ -5,8 +5,8 @@
  */
 
 export interface PropPart {
-  /** gable is a pitched roof with its ridge along x; poly is a flat patch of ground. */
-  s: 'box' | 'cyl' | 'ball' | 'poly' | 'gable';
+  /** gable is a pitched roof with its ridge along x; poly is a flat patch of ground; rock is an outline drawn up into a block. */
+  s: 'box' | 'cyl' | 'ball' | 'poly' | 'gable' | 'rock';
   /** Centre x/z and base y. */
   x: number;
   y: number;
@@ -16,14 +16,18 @@ export interface PropPart {
   d: number;
   /** Hex colour. */
   c: string;
-  /** cyl: top radius relative to the base. */
+  /** cyl and rock: top size relative to the base. */
   taper?: number;
   /** Lit from inside after dark (lamps, windows, signs). */
   glow?: boolean;
   /** gable: the ridge runs along z instead. */
   across?: boolean;
-  /** poly: flat ground outline as [x, z] pairs. */
+  /** poly: flat ground outline as [x, z] pairs. rock: its foot, rounded outward all the way, from its own centre. */
   pts?: [number, number][];
+  /** rock: colour of the top, for snow or grass. */
+  cap?: string;
+  /** rock: how far the top is set over from the foot. */
+  lean?: [number, number];
 }
 
 export type PropKind =
@@ -74,6 +78,7 @@ export type PropKind =
   | 'oak'
   | 'birch'
   | 'rock'
+  | 'dead-tree'
   | 'log'
   | 'stump'
   | 'reeds'
@@ -636,7 +641,22 @@ export function buildProp(kind: PropKind, w: number, d: number, colors: PropColo
       ];
     }
     case 'rock':
-      return [ball(0, -h0(w) * 0.25, 0, w, STONE_GREY, 0.72), ball(w * 0.3, -h0(w) * 0.2, w * 0.16, w * 0.55, shade(STONE_GREY, 0.14), 0.7)];
+      return [
+        rock(0, 0, 0, w, h0(w) * (0.5 + rnd() * 0.3), d, shade(STONE_GREY, rnd() * 0.16 - 0.08), rnd, { taper: 0.62 }),
+        rock(w * 0.42, 0, d * 0.3, w * 0.5, h0(w) * 0.32, d * 0.55, shade(STONE_GREY, 0.1), rnd, { taper: 0.6 }),
+      ];
+    case 'dead-tree': {
+      const h = 2.6 + rnd() * 1.6;
+      const c = shade('#7d7468', rnd() * 0.14 - 0.07);
+      const limb = (y: number, long: number, tall: number, way: number) =>
+        rock(way * 0.1, y, 0, 0.16, tall, 0.14, c, rnd, { taper: 0.25, sides: 5, lean: [way * long, rnd() * 0.3 - 0.15] });
+      return [
+        cyl(0, 0, 0, 0.34, h * 0.62, c, 0.7),
+        rock(0, h * 0.6, 0, 0.25, h * 0.4, 0.25, c, rnd, { taper: 0.15, sides: 5, lean: [0.25, 0] }),
+        limb(h * 0.45, 0.8, 0.9, 1),
+        limb(h * 0.55, 0.7, 0.8, -1),
+      ];
+    }
     case 'log':
       return [
         box(0, 0.02, 0, w, 0.36, 0.36, '#6e4f37'),
@@ -664,7 +684,7 @@ export function buildProp(kind: PropKind, w: number, d: number, colors: PropColo
         cyl(x, 0, ((i * 5) % 3) * 0.12 - 0.12, 0.1, 0.22 + rnd() * 0.2, i % 2 ? '#6f9a58' : '#a3c07c', 0.1),
       );
     case 'flowers': {
-      const c = ['#e6c84f', '#e08aa4', '#f2efe6', '#8f8ad6'][Math.floor(rnd() * 4)]!;
+      const c = accent !== DEFAULT_PROP_COLORS.accent ? accent : ['#e6c84f', '#e08aa4', '#f2efe6', '#8f8ad6'][Math.floor(rnd() * 4)]!;
       return [
         [-0.3, 0.1],
         [0.02, -0.14],
@@ -836,6 +856,104 @@ export function buildProp(kind: PropKind, w: number, d: number, colors: PropColo
   }
 }
 
+/** A block of stone with flat faces: `w` × `d` at the foot, never quite regular. */
+export function rock(
+  x: number,
+  y: number,
+  z: number,
+  w: number,
+  h: number,
+  d: number,
+  c: string,
+  rnd: () => number,
+  o: { taper?: number; cap?: string; lean?: [number, number]; sides?: number } = {},
+): PropPart {
+  const n = o.sides ?? 6 + Math.floor(rnd() * 2);
+  const turn = rnd() * Math.PI;
+  const pts = Array.from({ length: n }, (_, i): [number, number] => {
+    const a = turn + ((i + (rnd() - 0.5) * 0.55) / n) * Math.PI * 2;
+    return [Math.cos(a), Math.sin(a)];
+  });
+  // Points on a circle always bulge outward, and stay so when stretched to fill the box.
+  const [xs, zs] = [pts.map((p) => p[0]), pts.map((p) => p[1])];
+  const [x0, x1, z0, z1] = [Math.min(...xs), Math.max(...xs), Math.min(...zs), Math.max(...zs)];
+  return {
+    s: 'rock',
+    x,
+    y,
+    z,
+    w,
+    h,
+    d,
+    c,
+    taper: o.taper ?? 0.7,
+    pts: pts.map(([a, b]) => [((a - x0) / (x1 - x0) - 0.5) * w, ((b - z0) / (z1 - z0) - 0.5) * d]),
+    ...(o.cap ? { cap: o.cap } : {}),
+    ...(o.lean ? { lean: o.lean } : {}),
+  };
+}
+
+export interface RockFace {
+  pts: [number, number, number][];
+  /** How much lighter or darker than the rock itself. */
+  tone: number;
+  /** Lies flat enough to carry snow or grass. */
+  up: boolean;
+  /** Which way it faces, along the ground. */
+  nx: number;
+  nz: number;
+}
+const faces = new WeakMap<PropPart, RockFace[]>();
+/** The surface of a rock, from its own centre and foot: uneven flat faces that narrow to a rough top. */
+export function rockFaces(p: PropPart): RockFace[] {
+  const had = faces.get(p);
+  if (had) return had;
+  const foot = p.pts!;
+  const n = foot.length;
+  const [lx, lz] = p.lean ?? [0, 0];
+  const top = p.taper ?? 1;
+  // Its own shape decides how it is broken, so it is the same every time.
+  const rnd = seededRandom(Math.round((p.w * 131 + p.h * 977 + foot[0]![0] * 7919 + foot[1]![1] * 104729) * 100) >>> 0);
+  const steps = p.h > 5 ? [0, 0.3, 0.62, 0.92] : p.h > 1.1 ? [0, 0.45, 0.9] : [0, 0.86];
+  const rings = steps.map((t, r) =>
+    foot.map(([a, b]): [number, number, number] => {
+      // Bulging a little below, drawing in above.
+      const k = (1 + (top - 1) * t ** 1.5) * (r ? 1 + (rnd() - 0.5) * 0.17 : 1);
+      return [a * k + lx * t, p.h * (r ? t + (rnd() - 0.5) * 0.13 : 0), b * k + lz * t];
+    }),
+  );
+  const list: RockFace[] = [];
+  const add = (pts: [number, number, number][], jitter: number) => {
+    const [a, b, c] = pts as [[number, number, number], [number, number, number], [number, number, number]];
+    const [ux, uy, uz, vx, vy, vz] = [b[0] - a[0], b[1] - a[1], b[2] - a[2], c[0] - a[0], c[1] - a[1], c[2] - a[2]];
+    let [nx, ny, nz] = [uy * vz - uz * vy, uz * vx - ux * vz, ux * vy - uy * vx];
+    const len = Math.hypot(nx, ny, nz) || 1;
+    const out = nx * (a[0] + b[0] + c[0]) + nz * (a[2] + b[2] + c[2]) + ny * p.h * 0.4 < 0 ? -1 : 1;
+    [nx, ny, nz] = [(nx / len) * out, (ny / len) * out, (nz / len) * out];
+    list.push({ pts, tone: (rnd() - 0.5) * jitter, up: ny > 0.62, nx, nz });
+  };
+  for (let r = 1; r < rings.length; r++)
+    for (let i = 0; i < n; i++) {
+      const j = (i + 1) % n;
+      const [a, b, c, d] = [rings[r - 1]![i]!, rings[r - 1]![j]!, rings[r]![j]!, rings[r]![i]!];
+      if (rnd() < 0.5) {
+        add([a, b, c], 0.12);
+        add([a, c, d], 0.12);
+      } else {
+        add([a, b, d], 0.12);
+        add([b, c, d], 0.12);
+      }
+    }
+  const rim = rings.at(-1)!;
+  const tip: [number, number, number] = [lx + (rnd() - 0.5) * p.w * top * 0.3, p.h, lz + (rnd() - 0.5) * p.d * top * 0.3];
+  rim.forEach((a, i) => {
+    add([a, rim[(i + 1) % n]!, tip], 0.08);
+    list.at(-1)!.up = true;
+  });
+  faces.set(p, list);
+  return list;
+}
+
 /** Rotate parts by quarter turns: 0 faces +Z, 1 faces +X, 2 faces -Z, 3 faces -X. */
 export function turnParts(parts: readonly PropPart[], turns: number): PropPart[] {
   const t = ((turns % 4) + 4) % 4;
@@ -852,6 +970,7 @@ export function turnParts(parts: readonly PropPart[], turns: number): PropPart[]
       d: swap ? p.w : p.d,
       ...(p.pts ? { pts: p.pts.map(([a, b]) => spin(a, b)) } : {}),
       ...(swap && p.s === 'gable' ? { across: !p.across } : {}),
+      ...(p.lean ? { lean: spin(...p.lean) } : {}),
     };
   });
 }
