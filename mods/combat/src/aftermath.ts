@@ -1,7 +1,7 @@
 // What a fight with someone who doesn't live by it leaves behind: who saw it, who will not forget it, and who comes
 // to have a word about it. Setting-free: a setting lists who keeps the peace in the `keepers` registry.
 import { money, type Game, type Id } from '@lifesim/engine';
-import { MONEY } from '@lifesim/mod-core-life';
+import { enterRoom, MONEY } from '@lifesim/mod-core-life';
 import { weaponOf, type Bout, type Ending, type Side } from './bout';
 import { isDead } from './fallen';
 import { sendOff, type Grudge } from './quarrels';
@@ -14,6 +14,8 @@ export interface Keeper {
   called: string;
   /** Where people are held, if there is such a place. */
   cell?: Id;
+  /** The room in there, if it has one for that. */
+  cellRoom?: string;
   /** How a cell is spoken of: "a cell under the gatehouse". */
   holds?: string;
   /** How much dearer or cheaper it is to settle things here; 1 if left out. */
@@ -158,6 +160,7 @@ export function serveTime(game: Game, who: Id): void {
   const keeper = keeperOf(game);
   setCharge(game, who, null);
   if (keeper.cell && game.world.places[keeper.cell] && game.char(who).location !== keeper.cell) game.emit('move', { who, to: keeper.cell });
+  if (keeper.cell && keeper.cellRoom && who === game.player.id && game.player.location === keeper.cell) enterRoom(game, keeper.cell, keeper.cellRoom);
   for (let left = c.hours; left > 0; left -= 6) {
     game.advance(Math.min(6, left) * 60);
     for (const [need, least] of [

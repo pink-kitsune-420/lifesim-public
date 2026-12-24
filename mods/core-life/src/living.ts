@@ -18,7 +18,7 @@ import {
 } from '@lifesim/engine';
 import { busMinutes, distanceKm, walkMinutes } from './index';
 import { isAsleep, isResident } from './lives';
-import { roomsOfPlace, spotsOfRoom } from './rooms';
+import { levelOf, roomsOfPlace, spotsOfRoom } from './rooms';
 
 /** Where anyone travelling between places is. Hidden, so nobody can go "to" it or counts as company there. */
 export const STREET: Id = 'street';
@@ -238,7 +238,8 @@ function planPlace(game: Game, place: Place): Map<Id, ResidentDoing> {
 
     const fits = (s: Seat, tag: string) => s.spot.tags?.includes(tag) && !s.spot.tags.includes('entry');
     const open = (s: Seat) => (used.get(s.spot) ?? 0) < (s.spot.capacity ?? 1);
-    const allowed = (s: Seat) => home || !PRIVATE_ROOMS.has(s.room.id);
+    // Nor do visitors wander into bedrooms, or down to the cellar.
+    const allowed = (s: Seat) => home || (!PRIVATE_ROOMS.has(s.room.id) && !s.room.tags?.includes('private') && levelOf(s.room) >= 0);
     // The place's own work spots are for staff.
     const forGuests = (s: Seat) => atWork || !s.spot.tags?.includes('work') || (s.spot.tags?.includes('study') ?? false);
     const seatFor = (tags: readonly string[]): Seat | undefined => {

@@ -57,6 +57,10 @@ export interface RoomDef {
   tags?: string[];
   /** Optional interactive seats and standing positions inside this room; synthesized by kind if omitted. */
   spots?: RoomSpotDef[];
+  /** Which storey it is on: 0 or nothing for the ground floor, 1 and up above it, -1 and down below ground. */
+  level?: number;
+  /** The room, one storey nearer the ground, that a flight of stairs leads here from. One room on each storey has stairs without asking. */
+  stairs?: string;
 }
 
 export interface Place {

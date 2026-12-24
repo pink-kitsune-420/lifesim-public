@@ -44,7 +44,15 @@ export const DISTRICTS: District[] = [
   },
 ];
 
-const room = (id: string, kind: string, name: string, description: string, tags: string[]): RoomDef => ({ id, kind, name, description, tags });
+const room = (id: string, kind: string, name: string, description: string, tags: string[], level = 0, stairs?: string): RoomDef => ({
+  id,
+  kind,
+  name,
+  description,
+  tags,
+  ...(level ? { level } : {}),
+  ...(stairs ? { stairs } : {}),
+});
 
 export const PLACES: Place[] = [
   {
@@ -64,7 +72,7 @@ export const PLACES: Place[] = [
     rooms: [
       room('living', 'living', 'Hearth room', 'A low beamed room with a fire at one end and everything you own near it.', ['relax', 'social']),
       room('kitchen', 'kitchen', 'Cooking corner', 'An iron pot on its hook, a scrubbed board and strings of onions.', ['kitchen', 'cook', 'food']),
-      room('bedroom', 'bedroom', 'Loft', 'A straw mattress under the slope of the roof, warm from the fire below.', ['bed', 'sleep', 'clothes']),
+      room('bedroom', 'bedroom', 'Loft', 'A straw mattress under the slope of the roof, warm from the fire below.', ['bed', 'sleep', 'clothes'], 1),
       room('bathroom', 'bathroom', 'Wash-house', 'A wooden tub, a bucket and a very good drain.', ['bathroom', 'shower', 'hygiene']),
     ],
   },
@@ -81,7 +89,7 @@ export const PLACES: Place[] = [
     ambience: [{ from: hm(6), to: hm(10), text: 'The great wheel turns over with a groan, and the whole floor hums.' }],
     rooms: [
       room('shop', 'aisles', 'Bread room', 'Loaves on the board, sacks along the wall, a cat on the sacks.', ['shop', 'groceries']),
-      room('floor', 'warehouse', 'Milling floor', 'The stones turn slowly and the flour comes down like snow.', ['work']),
+      room('floor', 'warehouse', 'Milling floor', 'Up the steps, the stones turn slowly and the flour comes down like snow.', ['work'], 1),
     ],
   },
   {
@@ -163,6 +171,22 @@ export const PLACES: Place[] = [
         'social',
       ]),
       room('snug', 'lounge', 'Fireside', 'Two settles pulled close to the hearth, where the long stories are told.', ['relax', 'social']),
+      room(
+        'guests',
+        'bedroom',
+        'Guest room',
+        'Two beds, clean straw and a view over the square. The floor carries every word from below.',
+        ['private'],
+        1,
+      ),
+      room(
+        'cellar',
+        'cellar',
+        'Ale cellar',
+        'Barrels in rows, cool as a well. Somebody has chalked a tally and then argued with it.',
+        ['cellar'],
+        -1,
+      ),
     ],
   },
   {
@@ -191,6 +215,8 @@ export const PLACES: Place[] = [
     description: 'Cool stone, coloured light on the flags, and a bell that is a little flat.',
     rooms: [
       room('nave', 'chapel', 'Nave', 'Rows of plain benches facing a plain altar, and one window nobody could call plain.', ['quiet', 'relax']),
+      room('ringing', 'loft', 'Ringing chamber', 'Three ropes through three holes in the ceiling, and a list of who rang for whom.', ['private'], 1),
+      room('crypt', 'crypt', 'Crypt', 'Low arches and old names. Somebody still leaves a candle here, and nobody says who.', ['crypt', 'quiet'], -1),
     ],
   },
   {
@@ -205,7 +231,7 @@ export const PLACES: Place[] = [
     description: 'Forty-one books, six of them chained. Letters written and read aloud for a small fee.',
     rooms: [
       room('stacks', 'stacks', 'Book room', 'The shelves smell of leather and dust, and the ladder squeaks.', ['library', 'relax']),
-      room('desks', 'study', 'Writing desks', 'Tall windows, sloping desks and ink on everything.', ['study', 'work']),
+      room('desks', 'study', 'Writing desks', 'Up under the roof: tall windows, sloping desks and ink on everything.', ['study', 'work'], 1),
     ],
   },
   {
@@ -233,6 +259,18 @@ export const PLACES: Place[] = [
     rooms: [
       room('hall', 'hall', 'Great Hall', 'Banners stir under the roof beams. The high table is set for someone important.', ['social', 'relax']),
       room('buttery', 'kitchen', 'Castle kitchen', 'Three fires, one cook and no patience.', ['kitchen', 'work']),
+      room(
+        'solar',
+        'study',
+        'The solar',
+        'The one warm room in the castle: rugs, a good chair and letters nobody has answered.',
+        ['private'],
+        1,
+        'hall',
+      ),
+      room('tower', 'loft', 'Tower room', 'Arrow slits on every side and a wind that knows them all.', ['tower'], 2),
+      room('stores', 'cellar', 'Undercroft', 'Salt, candles and a hundred years of things that might be useful.', ['cellar'], -1, 'buttery'),
+      room('cells', 'dungeon', 'The cells', 'Iron bars, a stone bench and one high window. Someone has counted days on the wall.', ['dungeon'], -2),
     ],
   },
   {
@@ -311,6 +349,7 @@ export const CASTLE_GUARD: Keeper = {
   id: 'aldermere.guard',
   called: 'two of the castle guard',
   cell: 'castle.hall',
+  cellRoom: 'cells',
   holds: 'a cell under the gatehouse with one high window',
   fines: 0.5,
 };

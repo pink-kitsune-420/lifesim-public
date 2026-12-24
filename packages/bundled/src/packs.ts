@@ -278,6 +278,8 @@ export function packToMod(json: unknown): PackResult {
           name: rname || `Room ${j + 1}`,
           kind: rkind,
           description: rdesc || `${rname} inside ${p.name}.`,
+          ...(num(r.level, -9, 9) ? { level: Math.round(num(r.level, -9, 9)!) } : {}),
+          ...(str(r.stairs) ? { stairs: str(r.stairs) } : {}),
           ...(Array.isArray(r.tags) ? { tags: r.tags.filter((t): t is string => typeof t === 'string') } : {}),
           ...(spots?.length ? { spots } : {}),
         };

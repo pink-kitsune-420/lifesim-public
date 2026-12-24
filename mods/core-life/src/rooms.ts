@@ -134,6 +134,8 @@ export function roomsOfPlace(place: Place | undefined): RoomDef[] {
         tags: ['desk', 'study', 'work'],
       });
     }
+    // A flat is all on one floor; a house has its bedrooms upstairs.
+    if (isCottage || /house|loft/i.test(place.name)) for (const r of rooms) if (r.id !== 'living' && r.id !== 'kitchen') r.level = 1;
     return rooms;
   }
 
@@ -186,6 +188,14 @@ export function roomsOfPlace(place: Place | undefined): RoomDef[] {
         description: 'Wood-paneled nook with a brass-lit dartboard oche, board-game tables, and worn corner benches.',
         tags: ['games', 'social'],
       },
+      {
+        id: 'cellar',
+        name: 'Beer Cellar',
+        kind: 'cellar',
+        level: -1,
+        description: 'Cool brick, rows of kegs and the drip of a pipe nobody has ever found.',
+        tags: ['cellar'],
+      },
     ];
   }
 
@@ -201,6 +211,7 @@ export function roomsOfPlace(place: Place | undefined): RoomDef[] {
       {
         id: 'study',
         name: 'Quiet Study Alcoves',
+        level: 1,
         kind: 'study',
         description: 'Hushed wooden carrels and reference desks for uninterrupted reading and writing.',
         tags: ['study', 'desk', 'work'],
@@ -260,6 +271,7 @@ export function roomsOfPlace(place: Place | undefined): RoomDef[] {
       {
         id: 'studio',
         name: 'Group Studio',
+        level: 1,
         kind: 'studio',
         description: 'Sunlit hardwood studio with yoga mats, kettlebells, and space for HIIT & mobility classes.',
         tags: ['studio', 'workout', 'fitness'],
@@ -494,6 +506,7 @@ export function roomsOfPlace(place: Place | undefined): RoomDef[] {
       },
       {
         id: 'bunks',
+        level: 1,
         name: 'Sleeping Room',
         kind: 'bedroom',
         description: 'Simple hostel bunks with reading lights and lockable storage underneath.',
@@ -501,6 +514,7 @@ export function roomsOfPlace(place: Place | undefined): RoomDef[] {
       },
       {
         id: 'washroom',
+        level: 1,
         name: 'Shared Washroom',
         kind: 'bathroom',
         description: 'Clean tiled sinks and hot shower cubicles down the hall.',
@@ -543,6 +557,7 @@ export function roomsOfPlace(place: Place | undefined): RoomDef[] {
       kind: 'office',
       description: `Quiet interior workspace inside ${place.name}.`,
       tags: ['work', 'study'],
+      ...(place.kind === 'office' ? { level: 1 } : {}),
     },
   ];
 }
@@ -723,6 +738,22 @@ export function spotsOfRoom(room: RoomDef | undefined): RoomSpotDef[] {
         { id: 'stand', name: 'Repair Stand', posture: 'stand', rx: 0.44, ry: 0.42, capacity: 2, tags: ['work', 'shop'] },
         { id: 'racks', name: 'Frame Racks', posture: 'stand', rx: 0.74, ry: 0.52, capacity: 2, tags: ['shop'] },
       ];
+    case 'cellar':
+    case 'crypt':
+    case 'dungeon':
+    case 'loft':
+      return [
+        { id: 'middle', name: 'Open floor', posture: 'stand', rx: 0.52, ry: 0.62, capacity: 3, tags: ['entry'] },
+        {
+          id: 'corner',
+          name: room.kind === 'dungeon' ? 'Stone bench' : 'Upturned crate',
+          posture: 'sit',
+          rx: 0.76,
+          ry: 0.36,
+          capacity: 1,
+          tags: ['rest'],
+        },
+      ];
     case 'classroom':
       return [
         { id: 'desk', name: 'Student Desk', posture: 'sit', rx: 0.34, ry: 0.54, capacity: 4, tags: ['study', 'desk'] },
@@ -867,7 +898,13 @@ export interface FloorplanDoor {
   x: number;
   y: number;
   horizontal: boolean;
+  /**
+   * A flight of stairs instead of a doorway: `a` is the lower room and `b` the upper one, `x` and `y` are its foot,
+   * and this is where it comes out. The sides say which wall it runs along in each room.
+   */
+  stairs?: { x: number; y: number; lower: StairSide; upper: StairSide };
 }
+export type StairSide = 'left' | 'right';
 
 export interface FloorplanSpot {
   spot: RoomSpotDef;
@@ -883,6 +920,16 @@ export interface FloorplanRoom {
   h: number;
   doors: FloorplanDoor[];
   spots: FloorplanSpot[];
+  /** How wide it is for its depth. The plan is squashed when there are several storeys; the room is not. */
+  aspect?: number;
+}
+
+/** One storey of a building, as a band of its floor plan. */
+export interface FloorplanLevel {
+  level: number;
+  name: string;
+  y: number;
+  h: number;
 }
 
 export interface FloorplanEntrance {
@@ -897,6 +944,8 @@ export interface FloorplanLayout {
   height: number;
   rooms: FloorplanRoom[];
   entrance: FloorplanEntrance;
+  /** Highest first. Only when there is more than one. */
+  levels?: FloorplanLevel[];
 }
 
 export interface FloorplanPoint {
@@ -917,16 +966,13 @@ function buildFloorplanSpots(room: RoomDef, x: number, y: number, w: number, h: 
   }));
 }
 
-/** Generate a clean, proportional 2D top-down architectural floorplan for any interior place's rooms and spots. */
-export function floorplanOfPlace(place: Place | undefined): FloorplanLayout | null {
-  const rooms = roomsOfPlace(place);
-  if (rooms.length < 2) return null;
+const W = 520;
+const H = 184;
+const pad = 10;
+const gap = 5;
 
-  const W = 520;
-  const H = 184;
-  const pad = 10;
-  const gap = 5;
-
+/** The rooms of one storey side by side, with the doorways between them. */
+function layOutStorey(rooms: readonly RoomDef[]): FloorplanRoom[] {
   const makeRoom = (room: RoomDef, x: number, y: number, w: number, h: number, doors: FloorplanDoor[]): FloorplanRoom => ({
     room,
     x,
@@ -935,40 +981,19 @@ export function floorplanOfPlace(place: Place | undefined): FloorplanLayout | nu
     h,
     doors,
     spots: buildFloorplanSpots(room, x, y, w, h),
+    aspect: w / Math.max(40, h),
   });
 
-  const makeLayout = (builtRooms: FloorplanRoom[]): FloorplanLayout => {
-    const r0 = builtRooms[0]!;
-    const entrySpot = entrySpotOfRoom(r0.room);
-    const entryPt = r0.spots.find((s) => s.spot.id === entrySpot?.id) ?? {
-      x: r0.x + Math.min(38, r0.w * 0.28),
-      y: r0.y + r0.h - 14,
-    };
-    const atBottom = r0.y + r0.h >= H - pad - 4;
-    const entrance: FloorplanEntrance = atBottom
-      ? {
-          roomId: r0.room.id,
-          x: Math.round(Math.max(r0.x + 24, Math.min(r0.x + r0.w - 24, entryPt.x)) * 10) / 10,
-          y: H - pad,
-          side: 'bottom',
-        }
-      : {
-          roomId: r0.room.id,
-          x: pad,
-          y: Math.round(Math.max(r0.y + 18, Math.min(r0.y + r0.h - 18, entryPt.y)) * 10) / 10,
-          side: 'left',
-        };
-    return { width: W, height: H, rooms: builtRooms, entrance };
-  };
+  if (rooms.length === 1) return [makeRoom(rooms[0]!, pad, pad, W - pad * 2, H - pad * 2, [])];
 
   if (rooms.length === 2) {
     const w1 = 296;
     const w2 = W - pad * 2 - gap - w1;
     const h = H - pad * 2;
-    return makeLayout([
+    return [
       makeRoom(rooms[0]!, pad, pad, w1, h, [{ a: rooms[0]!.id, b: rooms[1]!.id, x: pad + w1 + gap / 2, y: H / 2, horizontal: false }]),
       makeRoom(rooms[1]!, pad + w1 + gap, pad, w2, h, []),
-    ]);
+    ];
   }
 
   if (rooms.length === 3) {
@@ -976,13 +1001,13 @@ export function floorplanOfPlace(place: Place | undefined): FloorplanLayout | nu
     const w2 = 174;
     const w3 = W - pad * 2 - gap * 2 - w1 - w2;
     const h = H - pad * 2;
-    return makeLayout([
+    return [
       makeRoom(rooms[0]!, pad, pad, w1, h, [{ a: rooms[0]!.id, b: rooms[1]!.id, x: pad + w1 + gap / 2, y: H / 2, horizontal: false }]),
       makeRoom(rooms[1]!, pad + w1 + gap, pad, w2, h, [
         { a: rooms[1]!.id, b: rooms[2]!.id, x: pad + w1 + gap + w2 + gap / 2, y: H / 2, horizontal: false },
       ]),
       makeRoom(rooms[2]!, pad + w1 + w2 + gap * 2, pad, w3, h, []),
-    ]);
+    ];
   }
 
   if (rooms.length === 4) {
@@ -995,7 +1020,7 @@ export function floorplanOfPlace(place: Place | undefined): FloorplanLayout | nu
     const kW = 172;
     const bX = rightX + kW + gap;
     const bW = W - pad - bX;
-    return makeLayout([
+    return [
       makeRoom(rooms[0]!, pad, pad, leftW, H - pad * 2, [
         { a: rooms[0]!.id, b: rooms[1]!.id, x: pad + leftW + gap / 2, y: pad + topH / 2, horizontal: false },
         { a: rooms[0]!.id, b: rooms[2]!.id, x: pad + leftW + gap / 2, y: botY + botH / 2, horizontal: false },
@@ -1005,7 +1030,7 @@ export function floorplanOfPlace(place: Place | undefined): FloorplanLayout | nu
         { a: rooms[2]!.id, b: rooms[3]!.id, x: bX + bW / 2, y: pad + topH + gap / 2, horizontal: true },
       ]),
       makeRoom(rooms[3]!, bX, pad, bW, topH, []),
-    ]);
+    ];
   }
 
   // 5+ rooms (e.g. Two-bed flat / Cottage with Study): balanced 2-row architectural floorplan
@@ -1042,7 +1067,90 @@ export function floorplanOfPlace(place: Place | undefined): FloorplanLayout | nu
     }
     out.push(makeRoom(rooms[roomIdx]!, x, botY, w, botH, doors));
   }
-  return makeLayout(out);
+  return out;
+}
+
+/** Which storey a room is on: 0 is the ground floor. */
+export const levelOf = (room: Pick<RoomDef, 'level'> | undefined): number => Math.round(room?.level ?? 0);
+
+export const levelName = (level: number): string =>
+  level === 0 ? 'Ground floor' : level === 1 ? 'Upstairs' : level > 1 ? `Floor ${level}` : level === -1 ? 'Below ground' : `${-level} floors down`;
+
+/** The walls of a room with nothing in the way of a flight of stairs. */
+function freeSides(r: FloorplanRoom, all: readonly FloorplanRoom[], entrance: FloorplanEntrance): StairSide[] {
+  const taken = new Set<StairSide>();
+  const mid = r.x + r.w / 2;
+  for (const d of all.flatMap((q) => q.doors))
+    if ((d.a === r.room.id || d.b === r.room.id) && !d.stairs && !d.horizontal) taken.add(d.x < mid ? 'left' : 'right');
+    else if (d.stairs && d.a === r.room.id) taken.add(d.stairs.lower);
+    else if (d.stairs && d.b === r.room.id) taken.add(d.stairs.upper);
+  if (entrance.roomId === r.room.id && (entrance.side === 'left' || entrance.side === 'right')) taken.add(entrance.side);
+  return (['left', 'right'] as const).filter((s) => !taken.has(s));
+}
+
+/** Generate a clean, proportional 2D top-down architectural floorplan for any interior place's rooms and spots. */
+export function floorplanOfPlace(place: Place | undefined): FloorplanLayout | null {
+  const rooms = roomsOfPlace(place);
+  if (rooms.length < 2) return null;
+
+  const storeys = [...new Set(rooms.map(levelOf))].sort((a, b) => b - a);
+  // A tall building is drawn as bands, one above the other, each a little flatter.
+  const squash = storeys.length === 1 ? 1 : storeys.length === 2 ? 0.8 : 0.66;
+  const ground = levelOf(rooms[0]);
+  const built = new Map(storeys.map((level) => [level, layOutStorey(rooms.filter((r) => levelOf(r) === level))]));
+
+  const r0 = built.get(ground)![0]!;
+  const entrySpot = entrySpotOfRoom(r0.room);
+  const entryPt = r0.spots.find((s) => s.spot.id === entrySpot?.id) ?? { x: r0.x + Math.min(38, r0.w * 0.28), y: r0.y + r0.h - 14 };
+  const entrance: FloorplanEntrance =
+    r0.y + r0.h >= H - pad - 4
+      ? { roomId: r0.room.id, x: Math.round(Math.max(r0.x + 24, Math.min(r0.x + r0.w - 24, entryPt.x)) * 10) / 10, y: H - pad, side: 'bottom' }
+      : { roomId: r0.room.id, x: pad, y: Math.round(Math.max(r0.y + 18, Math.min(r0.y + r0.h - 18, entryPt.y)) * 10) / 10, side: 'left' };
+  if (storeys.length === 1) return { width: W, height: H, rooms: built.get(ground)!, entrance };
+
+  const levels = storeys.map((level, i) => ({ level, name: levelName(level), y: Math.round(i * H * squash), h: Math.round(H * squash) }));
+  const down = (level: number) => (y: number) => Math.round((levels.find((l) => l.level === level)!.y + y * squash) * 10) / 10;
+  for (const [level, list] of built) {
+    const at = down(level);
+    for (const r of list) {
+      Object.assign(r, { y: at(r.y), h: Math.round(r.h * squash * 10) / 10 });
+      for (const d of r.doors) d.y = at(d.y);
+      for (const s of r.spots) s.y = at(s.y);
+    }
+  }
+  entrance.y = down(ground)(entrance.y);
+
+  // Stairs, from the ground floor outward.
+  const all = [...built.values()].flat();
+  const byId = new Map(all.map((r) => [r.room.id, r]));
+  const join = (near: FloorplanRoom, far: FloorplanRoom): boolean => {
+    const up = levelOf(far.room) > levelOf(near.room);
+    const [lower, upper] = up ? [near, far] : [far, near];
+    const [below, above] = [freeSides(lower, all, entrance), freeSides(upper, all, entrance)];
+    if (!below.length || !above.length) return false;
+    // The same wall on both storeys if it can be, as in a real house.
+    const same = below.find((s) => above.includes(s));
+    const [ls, us] = [same ?? below[0]!, same ?? above[0]!];
+    const x = (r: FloorplanRoom, side: StairSide) => (side === 'left' ? r.x + 9 : r.x + r.w - 9);
+    near.doors.push({
+      a: lower.room.id,
+      b: upper.room.id,
+      x: x(lower, ls),
+      y: Math.round((lower.y + lower.h * 0.66) * 10) / 10,
+      horizontal: true,
+      stairs: { x: x(upper, us), y: Math.round((upper.y + upper.h * 0.34) * 10) / 10, lower: ls, upper: us },
+    });
+    return true;
+  };
+  for (const level of [...storeys].sort((a, b) => Math.abs(a - ground) - Math.abs(b - ground))) {
+    if (level === ground) continue;
+    const toward = storeys.filter((l) => (level > ground ? l < level : l > level)).sort((a, b) => Math.abs(a - level) - Math.abs(b - level))[0]!;
+    const here = built.get(level)!;
+    const asked = here.filter((r) => r.room.stairs && byId.has(r.room.stairs) && levelOf(byId.get(r.room.stairs)!.room) !== level);
+    let joined = asked.filter((r) => join(byId.get(r.room.stairs!)!, r)).length;
+    for (const near of built.get(toward)!) for (const far of here) if (!joined && join(near, far)) joined++;
+  }
+  return { width: W, height: Math.round(storeys.length * H * squash), rooms: all, entrance, levels };
 }
 
 /** Resolve the exact SVG coordinates of a room/spot on `layout` (falls back to room center). */
@@ -1068,8 +1176,16 @@ export function floorplanPath(
   const end = floorplanCoords(layout, toRoomId, toSpotId);
   if (fromRoomId === toRoomId) return [start, end];
 
-  const doors = floorplanDoorPath(layout, fromRoomId, toRoomId) ?? [];
-  return [start, ...doors.map(({ x, y }) => ({ x, y })), end];
+  let at = fromRoomId;
+  const points = (floorplanDoorPath(layout, fromRoomId, toRoomId) ?? []).flatMap((d) => {
+    const up = d.a === at;
+    at = up ? d.b : d.a;
+    const foot = { x: d.x, y: d.y };
+    if (!d.stairs) return [foot];
+    const top = { x: d.stairs.x, y: d.stairs.y };
+    return up ? [foot, top] : [top, foot];
+  });
+  return [start, ...points, end];
 }
 
 /** Preserve doorway identity for actions that must distinguish a missing
@@ -1279,7 +1395,7 @@ export function npcRoomId(place: Place | undefined, npcId: string, busy = false)
     const workRoom = rooms.find((r) => r.id === 'counter' || r.id === 'bar' || r.tags?.includes('work'));
     if (workRoom) return workRoom.id;
   }
-  const socialRooms = rooms.filter((r) => r.id !== 'bathroom' && r.id !== 'bedroom' && r.id !== 'locker');
+  const socialRooms = rooms.filter((r) => r.id !== 'bathroom' && r.id !== 'bedroom' && r.id !== 'locker' && levelOf(r) >= 0);
   const pool = socialRooms.length ? socialRooms : rooms;
   let h = 0;
   for (let i = 0; i < npcId.length; i++) h = (h * 31 + npcId.charCodeAt(i)) >>> 0;
