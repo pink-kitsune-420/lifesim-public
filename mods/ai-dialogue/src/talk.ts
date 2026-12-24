@@ -56,7 +56,9 @@ import { visitAt, visitReply, visitMemory, dayQuestion } from './visits';
 import { canRecallSketch, isSketchCallback, sketchExchange, sketchOpening } from './sketch';
 import { registerTalkLines } from './talk-lines';
 import { renderTalkPanel } from './talk-panel';
+import { topicsFor, type TalkTopic } from './talk-topics';
 export { speakerLabel } from './talk-panel';
+export { openingTopics, topicsFor, type TalkTopic } from './talk-topics';
 import { budgetFor, buildSceneCard, continuityFor, directorPrefixFor } from './card';
 import { introSuggestionsForVoice, playerVoiceProfileOf, reactiveSuggestionsFor, voicedQuickReplyFor } from './player-voice';
 
@@ -605,12 +607,13 @@ export function writtenSuggestions(game: Game, npc: Id, player: Id): Suggestion[
   return reactiveSuggestionsFor(game, npc, player);
 }
 
-function writtenReply(game: Game, npc: Id, intent: Intent, outcome: Outcome): string {
+function writtenReply(game: Game, npc: Id, intent: Intent, outcome: Outcome, about?: TalkTopic): string {
   if (intent === 'leave') return say(game, 'talk.bye.plain', vars(game, npc), { who: npc });
   const bucket = outcome === 'great' || outcome === 'good' ? 'good' : outcome;
   // Their own words if their voice sheet has them, else lines that fit their mood, the stage and the place (T-1002),
   // about something real (T-1003): news they know, what they want, the weather.
   const salt = String(activeTalk(game)?.lines.length ?? 0);
+  if (about && intent !== 'joke') return say(game, `talk.reply.topic.${bucket}`, { ...vars(game, npc), topic: about.heard }, { who: npc }, salt);
   const topics = chatTopics(game, npc, game.world.playerId).filter((t) => !t.aboutListener);
   const topic = pickTopic(topics, diceFor(game, `topic|${npc}|${salt}`).next());
   const line = say(game, `talk.reply.${intent}.${bucket}`, { ...vars(game, npc), topic: topic?.text ?? 'this and that' }, { who: npc }, salt);
@@ -650,7 +653,7 @@ function pastryReply(ctx: ActionCtx, words: string) {
 }
 
 /** The player says `text` (doing `intent`); the other person answers (model reply or written line). */
-function exchange(ctx: ActionCtx, text: string, intent: Intent): void {
+function exchange(ctx: ActionCtx, text: string, intent: Intent, about?: TalkTopic): void {
   const g = ctx.game;
   const a = ctx.actor.id;
   const npc = ctx.target!.id;
@@ -669,6 +672,7 @@ function exchange(ctx: ActionCtx, text: string, intent: Intent): void {
     ? { line: remembered.answer, next: [dayQuestion, 'See you later.'] }
     : (sketch ?? pastryReply(ctx, text) ?? visitReply(g, npc, a, text));
   sayLine(g, { by: a, text, intent: effective, source: 'player' });
+  about?.used?.(g);
   // The engine owns the outcome: from the model's tone (capped by receptiveness) when it answered, else a roll.
   const p = receptiveness(g, g.char(npc), ctx.actor) + intentBonus(g, npc, a, effective);
   const outcome = reply ? outcomeOf(reply.tone, p, effective) : effective === 'rude' ? 'bad' : rollOutcome(g, p);
@@ -699,7 +703,7 @@ function exchange(ctx: ActionCtx, text: string, intent: Intent): void {
   sayLine(
     g,
     {
-      ...npcLine(npc, voiced, () => authored?.line ?? writtenReply(g, npc, effective, outcome)),
+      ...npcLine(npc, voiced, () => authored?.line ?? writtenReply(g, npc, effective, outcome, about)),
       ...settleOffer(g, npc, a, voiced),
       ...(remembered && opening?.offer ? { offer: opening.offer } : {}),
     },
@@ -1168,6 +1172,30 @@ export function registerTalk(api: ModApi): void {
       },
       prepare: (ctx) => voicePlayerLine(ctx, lineFor(ctx, intentFor(ctx))),
       perform: (ctx) => exchange(ctx, lineFor(ctx, intentFor(ctx)), intentFor(ctx)),
+    }),
+  );
+
+  // Bringing something up: a topic, and how to put it.
+  api.action(
+    replyAction({
+      id: 'talk.topic',
+      label: 'Bring up',
+      visible: inTalkWith,
+      variants: (ctx) =>
+        topicsFor(ctx.game, ctx.actor.id, ctx.target!.id).flatMap((topic) =>
+          topic.lines.map((l) => ({
+            key: `${topic.id}:${l.key}`,
+            label: l.text,
+            category: topic.label,
+            data: { text: l.text, intent: l.intent, topic: topic.id },
+          })),
+        ),
+      prepare: (ctx) => voicePlayerLine(ctx, lineFor(ctx, intentFor(ctx))),
+      perform(ctx) {
+        const id = (ctx.variant!.data as { topic: string }).topic;
+        const topic = topicsFor(ctx.game, ctx.actor.id, ctx.target!.id).find((t) => t.id === id);
+        exchange(ctx, lineFor(ctx, intentFor(ctx)), intentFor(ctx), topic);
+      },
     }),
   );
 

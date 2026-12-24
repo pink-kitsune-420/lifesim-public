@@ -152,6 +152,69 @@ export function registerTalkLines(api: ModApi): void {
     'Time I was going. Take it easy.',
   ]);
 
+  // The player bringing something up (see talk-topics.ts).
+  api.text('talk.topic.ask', [
+    "What's your view on {topic}?",
+    'Do you ever think about {topic}?',
+    'What do you make of {topic}?',
+    'Can I ask what you think about {topic}?',
+    "Where do you stand on {topic}? I'm curious.",
+    'I wanted to ask you about {topic}.',
+  ]);
+  api.text('talk.topic.theirs', [
+    "What's the latest with {topic}?",
+    "You haven't told me much about {topic}.",
+    'Tell me about {topic}.',
+    'I wanted to ask about {topic}.',
+    "I'd love to hear about {topic}.",
+  ]);
+  api.text('talk.topic.news', [
+    'So, {topic}. Had you heard?',
+    'Someone told me {topic}. Did you know?',
+    'Have you heard {topic}?',
+    'Did anyone tell you {topic}?',
+    "I'm guessing you've heard {topic}?",
+  ]);
+  api.text('talk.topic.share', [
+    'Funny how everything comes back to {topic} lately.',
+    'I was just thinking about {topic} on the way here.',
+    'I keep thinking about {topic}.',
+    "I've had {topic} on my mind today.",
+    'I could talk about {topic} for an hour, honestly.',
+    "Don't get me started on {topic}. Actually, do.",
+  ]);
+  api.text('talk.topic.joke', [
+    "I've decided to blame everything on {topic}.",
+    "One day they'll make a film about {topic}. A slow one.",
+    'If one more person mentions {topic}, I get a free coffee.',
+    "I'm starting a support group for {topic}. You in?",
+    "I'd tell you my joke about {topic}, but it needs work.",
+  ]);
+  api.text('talk.reply.topic.good', [
+    '{Name} brightens. "I could go on about {topic} all day." {They} nearly do{es}.',
+    '"I\'m glad you asked." {They} {has} a story about {topic}, and it\'s a good one.',
+    '"Oh, {topic}? Right, so..." {They} {is} off, and you listen.',
+    '{Name} has plenty to say about {topic}.',
+    '"Funny, I was just thinking about that." {They} tell{s} you about {topic}.',
+    '"Now you\'re talking." You spend a while on {topic}.',
+  ]);
+  api.text('talk.reply.topic.meh', [
+    '"I suppose so."',
+    '{Name} thinks for a second. "Not really my thing."',
+    '"Could be. Hard to say."',
+    '"Oh, that. I haven\'t given it much thought."',
+    '"Mm. It is what it is."',
+    '{Name} shrugs. "I don\'t really have a view."',
+  ]);
+  api.text('talk.reply.topic.bad', [
+    '"Not now."',
+    '{Name} looks past you. "Is that all you wanted?"',
+    '"I don\'t have time for this."',
+    '"Can we talk about something else?"',
+    '"I\'d rather not get into that."',
+    '{Name} lets the subject drop.',
+  ]);
+
   api.text('talk.reply.chat.good', [
     '"Yeah, it\'s not bad at all."',
     '"Ha, I know what you mean."',

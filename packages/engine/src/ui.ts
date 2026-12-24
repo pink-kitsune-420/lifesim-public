@@ -307,6 +307,12 @@ export type PanelBlock =
       actions: { label: string; key: string; enabled: boolean; reason?: string; invited?: boolean; minutes?: number; timeNote?: string }[];
       label?: string;
     }
+  /** Subjects to choose from, each opening onto a few choices of its own (ways to bring it up in a conversation). */
+  | {
+      type: 'topics';
+      label: string;
+      topics: { label: string; actions: { label: string; key: string; enabled: boolean; reason?: string }[] }[];
+    }
   /**
    * Who you're with (T-1204): their picture (`pic`, else `initials`, which a mod leaves out for someone whose name
    * the viewer doesn't know), a few words on how they seem, and the time (`clock`, already formatted), which UIs show

@@ -14,6 +14,11 @@ Each mod also carries its own semver in its definition; breaking data changes sh
 - **Put things down and pick them up again,** indoors or on the street.
 - **The same things to do in every view.** Stations, people, doors, your vehicles, dropped things and benches come from one list, with the same reasons when something isn't possible. VN offers them as choices.
 - **Meet on the street in multiplayer.** People playing the same scenario share the same streets, and the 2D views now show other players and companions.
+- **Residents live their day where you can see it.** They walk or take the bus between places, and you can stop them on the way for a word. At each place they cook, eat, work, read, exercise and rest at the furniture meant for it. The new Residents' days option (Full or Simple) turns this off.
+- **Hands-on activities happen in the world.** In 3D, 2.5D, Side and Top-Down, cooking, washing up, workouts and the other hands-on activities use your own character at the real stove, sink or mat, with the controls beside the view. Space starts a set. Text and VN keep the full-screen version.
+- **One chat for everyone.** Press T or Chat in any walkable view. Talking to a resident happens where you stand: you walk over, face each other, and lines appear in bubbles over your heads. In multiplayer the same box talks to people nearby or everyone, and `*waves*` shows as something you do.
+- **Bring up a topic.** Conversations offer subjects your character knows about, each with a few ways to put it, with or without an AI model. A Roleplay switch offers them when chatting with other players too.
+- **Other players see what you're doing,** such as cooking or training, instead of a figure standing still.
 - **Zoom in the 2D views:** mouse wheel, pinch, `+`/`−` keys or the on-screen buttons, remembered separately for Side and Top-Down.
 
 ### Changed

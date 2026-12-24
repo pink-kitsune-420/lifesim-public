@@ -4,14 +4,19 @@
   import { SLOTS } from '@lifesim/engine';
   import { eventPicture } from '../lib/hosted-art';
   import { session } from '../lib/session.svelte';
+  import { isWalkableWorldMode } from '../lib/world/world-view-mode';
+  import { worldTalk } from '../lib/world/world-talk';
   import SlotPanel from './SlotPanel.svelte';
 
   // Mods put modal exchanges (a conversation) in the dialog slot. While one is open it covers the game.
-  const panels = $derived.by(() => {
+  const all = $derived.by(() => {
     session.version;
     const g = session.game!;
     return g.panels(SLOTS.dialog, { viewer: g.world.playerId });
   });
+  // Out in the world a conversation goes on where you stand: see WorldChat.
+  const panels = $derived(worldTalk(all, ui.worldViewMode) ? [] : all);
+  const saving = $derived(!!session.dialogWrites && !isWalkableWorldMode(ui.worldViewMode));
 
   /** A scene or life event (T-1407): a card over the feed, the place still in view above it. */
   const card = $derived(panels.length > 0 && panels.every((p) => p.card));
@@ -67,7 +72,7 @@
   }
 </script>
 
-{#if panels.length || session.dialogWrites || session.dialogSaveFailed}
+{#if panels.length || saving || session.dialogSaveFailed}
   <div class="backdrop" class:card>
     <div
       class="dialog scroll"

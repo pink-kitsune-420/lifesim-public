@@ -1,4 +1,7 @@
 <script lang="ts">
+  import { isWalkableWorldMode } from '../lib/world/world-view-mode';
+  import WorldChat from './world/WorldChat.svelte';
+  import { worldTalk } from '../lib/world/world-talk';
   import { onDestroy, tick, type Component } from 'svelte';
   import {
     assetStore,
@@ -111,6 +114,13 @@
       .sort((a, b) => a.dueAt! - b.dueAt!)[0];
     const reminders = g.panels(SLOTS.notes, who).filter((p) => p.opens !== 'goals');
     return [...cards, ...(next ? [next] : []), ...reminders];
+  });
+
+  /** The conversation going on where you stand. */
+  const talkPanel = $derived.by(() => {
+    session.version;
+    const g = session.game!;
+    return worldTalk(g.panels(SLOTS.dialog, { viewer: g.world.playerId }), ui.worldViewMode);
   });
 
   const v = $derived.by(() => {
@@ -906,12 +916,28 @@
           >
             Log
           </button>
+          {#if isWalkableWorldMode(ui.worldViewMode)}
+            <button
+              type="button"
+              class="vm-btn"
+              class:active={ui.chatOpen || !!talkPanel}
+              aria-pressed={ui.chatOpen || !!talkPanel}
+              title="Talk with people here (T)"
+              onclick={() => (ui.chatOpen = !ui.chatOpen)}
+            >
+              Chat
+            </button>
+          {/if}
           {#if v.arrange && v.pickups.length > 0}
             <button type="button" class="vm-btn badge-btn" bind:this={garmentButton} aria-haspopup="dialog" onclick={() => (arranging = true)}>
               Room garments · {v.pickups.length}
             </button>
           {/if}
         </div>
+
+        {#if isWalkableWorldMode(ui.worldViewMode) && !ui.stageInWorld}
+          <WorldChat people={v.peopleInRoom} talk={talkPanel} {modalOpen} onApproach={stepToNpc} />
+        {/if}
 
         {#if ui.stageDrawer}
           <aside class="stage-drawer" aria-label={ui.stageDrawer === 'map' ? 'World map drawer' : 'Story log drawer'} data-testid="stage-drawer">

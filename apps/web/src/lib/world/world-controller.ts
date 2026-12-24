@@ -364,6 +364,9 @@ function walkSpace(zone: InteriorZone): GarmentSpace {
   };
 }
 
+/** How far apart people stand to talk. */
+const TALK_GAP = 1.15;
+
 export class WorldController {
   readonly game: Game;
   private zone!: InteriorZone;
@@ -371,6 +374,7 @@ export class WorldController {
   private readonly residents: Residents;
   /** Something hands-on: where it's done, and how much longer to wait for the player to walk there. */
   private acting: { perch: Perch; motion: string; wait: number } | null = null;
+  private talkingTo: string | null = null;
   private actPlace: ActPlace | null = null;
   private companions = new Map<string, WorldActorState>();
   private peers = new Map<string, WorldActorState>();
@@ -635,7 +639,31 @@ export class WorldController {
   }
 
   getNpcsInRoom(): WorldActorState[] {
-    return this.residents.list();
+    const list = this.residents.list();
+    const other = this.talkingTo && list.find((n) => n.id === this.talkingTo);
+    if (!other || other.posture === 'lie') return list;
+    // In conversation they turn to you, and stay seated if they were.
+    const yawRad = other.posture === 'stand' ? Math.atan2(this.player.x - other.x, this.player.z - other.z) : other.yawRad;
+    return list.map((n) => (n === other ? { ...n, yawRad, motion: 'talking', locomotion: 'idle' as const } : n));
+  }
+
+  /** In conversation with a resident: walk up to them, then face them. Null when it's over. */
+  setTalk(id: string | null): void {
+    if (id === this.talkingTo) return;
+    this.talkingTo = id;
+    if (!id) return;
+    if (this.outside.active && this.outside.ride) this.dismount();
+    const other = this.residents.list().find((n) => n.id === id);
+    if (!other || this.player.posture !== 'stand') return;
+    const dx = this.player.x - other.x;
+    const dz = this.player.z - other.z;
+    const dist = Math.hypot(dx, dz);
+    if (dist > 1.7) this.setWalkTarget(other.x + (dx / dist) * TALK_GAP, other.z + (dz / dist) * TALK_GAP);
+  }
+
+  /** Where the person you're talking with is, if they are here. */
+  getTalkPartner(): WorldActorState | null {
+    return (this.talkingTo && this.residents.list().find((n) => n.id === this.talkingTo)) || null;
   }
 
   /** Those who are here to be spoken to, not just leaving. */
@@ -837,6 +865,7 @@ export class WorldController {
     this.residents.tick(dt, this.clock.minutesPerSecond, this.clock.running);
     this.residents.step(dt, this.outside.active);
     if (this.stepAct(dt)) return { moved: true, portalTriggered: null };
+    const turning = this.faceTalk(dt);
 
     if (this.outside.active && this.outside.ride) return this.stepVehicle(this.outside.ride, input, dt);
     const street = this.outside.active;
@@ -960,7 +989,16 @@ export class WorldController {
       }
     }
 
-    return { moved, portalTriggered };
+    return { moved: moved || turning, portalTriggered };
+  }
+
+  /** Turn toward whoever you're talking with, once you've walked up. True while turning. */
+  private faceTalk(dt: number): boolean {
+    const other = this.walkWaypoints.length || this.player.posture !== 'stand' ? null : this.getTalkPartner();
+    if (!other) return false;
+    const turned = stepShortestAngleYaw(this.player.yawRad, Math.atan2(other.x - this.player.x, other.z - this.player.z), dt * 7);
+    this.player.yawRad = turned.yawRad;
+    return Math.abs(turned.deltaRad) > 1e-3;
   }
 
   private stepVehicle(ride: { spec: RideSpec; state: RideState }, input: WorldMoveInput, dt: number): { moved: boolean; portalTriggered: null } {

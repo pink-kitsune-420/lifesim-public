@@ -65,6 +65,8 @@
   let drafts = $state<Record<string, string>>({});
   let activePresetId = $state<Record<string, string | null>>({});
   let voicingKey = $state<string | null>(null);
+  /** The subject whose ways to bring it up are showing. */
+  let openTopic = $state<string | null>(null);
   let voiceSeeds = $state<Record<string, string>>({});
   let voiceVariants = $state<Record<string, number>>({});
   let lastVoicedText = $state<Record<string, string>>({});
@@ -285,6 +287,28 @@
         </div>
       {/snippet}
       {#if b.disclosure}<details class="tool"><summary>{b.disclosure}</summary>{@render choices()}</details>{:else}{@render choices()}{/if}
+    {:else if b.type === 'topics'}
+      <div class="topics" role="group" aria-label={b.label}>
+        <span class="alabel">{b.label}</span>
+        {#each b.topics as t (t.label)}
+          <button
+            type="button"
+            class="topic-chip"
+            aria-expanded={openTopic === t.label}
+            onclick={() => (openTopic = openTopic === t.label ? null : t.label)}
+          >
+            {t.label}
+          </button>
+        {/each}
+      </div>
+      {@const ways = b.topics.find((t) => t.label === openTopic)}
+      {#if ways}
+        <div class="actions panel-controls" role="group" aria-label="Ways to bring up {ways.label}">
+          {#each ways.actions as a (a.key)}
+            <button disabled={!a.enabled || busy} title={a.reason} onclick={() => session.perform(a.key)}>{a.label}</button>
+          {/each}
+        </div>
+      {/if}
     {:else if b.type === 'person'}
       {@const face =
         session.hidePictures || (session.game?.world.characters[b.who]?.age ?? 18) < 18
@@ -813,6 +837,16 @@
     background: none;
     border-style: dashed;
     color: var(--muted);
+  }
+  .topics {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.35rem;
+    margin: 0.4rem 0;
+  }
+  .topic-chip[aria-expanded='true'] {
+    border-color: var(--sodium);
+    color: var(--sodium);
   }
   .say-wrap {
     flex: none;

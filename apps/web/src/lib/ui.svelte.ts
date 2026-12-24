@@ -150,6 +150,8 @@ class Ui {
   worldViewMode = $state<WorldViewMode>(readStoredWorldViewMode());
   /** Dismissible slide-over drawer used in non-Text full-bleed modes for story log or floorplan/town map. */
   stageDrawer = $state<'story' | 'map' | null>(null);
+  /** The chat box in the world. */
+  chatOpen = $state(false);
   /** Multiplayer join/host modal open state. */
   multiplayerOpen = $state(false);
   /** Whether the user dismissed the first-play orientation guide strip. */

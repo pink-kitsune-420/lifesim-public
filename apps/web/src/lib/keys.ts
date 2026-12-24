@@ -69,6 +69,7 @@ export function keysForMode(walkable: boolean): [string, string][] {
     ['WASD / Arrows', 'Move around the room'],
     ['Shift', 'Sprint while moving'],
     ['E', 'Use the nearest station'],
+    ['T', 'Talk: chat with people here'],
     ['0', 'Reset the 3D / 2.5D camera'],
     ['F', 'Act: everything you can do (type to search, ↓ to the list)'],
     ['1 – 6', 'Do one of the visible things in Now'],

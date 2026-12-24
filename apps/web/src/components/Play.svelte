@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { worldTalk } from '../lib/world/world-talk';
   import { observer } from '../lib/observer.svelte';
   import { onMount } from 'svelte';
   import { SLOTS } from '@lifesim/engine';
@@ -60,7 +61,12 @@
   });
   const dialogOpen = $derived(dialogPanels.length > 0 || !!session.dialogWrites || !!session.dialogSaveFailed);
   const dialogCardOnly = $derived(dialogPanels.length > 0 && dialogPanels.every((p) => p.card) && !session.dialogWrites && !session.dialogSaveFailed);
-  const modalOpen = $derived(!!ui.pop || !!ui.pause || ui.deviceOpen || !!ui.stage || ui.multiplayerOpen || (dialogOpen && !dialogCardOnly));
+  /** Talking where you stand, with the world around you: nothing is covered, but time waits as in any conversation. */
+  const talkingHere = $derived(!!worldTalk(dialogPanels, ui.worldViewMode));
+  const savingHere = $derived(isWalkableWorldMode(ui.worldViewMode) && !dialogPanels.length && !session.dialogSaveFailed);
+  const modalOpen = $derived(
+    !!ui.pop || !!ui.pause || ui.deviceOpen || !!ui.stage || ui.multiplayerOpen || (dialogOpen && !dialogCardOnly && !talkingHere && !savingHere),
+  );
   let mpTick = $state(0);
   $effect(() => worldMultiplayer.onChange(() => mpTick++));
   const mpSkip = $derived.by(() => {
@@ -78,7 +84,7 @@
       const now = performance.now();
       const dt = Math.min(1, Math.max(0.05, (now - lastTick) / 1000));
       lastTick = now;
-      if (modalOpen) return;
+      if (modalOpen || talkingHere) return;
       session.stepWorldClock(dt);
     }, 200);
     // Walking about isn't an action, so save where you got to when the page goes away.

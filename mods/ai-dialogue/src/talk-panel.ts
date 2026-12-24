@@ -94,6 +94,11 @@ export function renderTalkPanel(game: Game, ctx: { viewer: Id }, talk: Talk | un
       actions: suggested.slice(0, 3).map(spokenBtn),
     });
   else if (talk.suggesting) blocks.push({ type: 'text', text: 'Thinking of what you might say…', tone: 'muted' });
+  // Topics to bring up, each with a few ways to put it.
+  const raised = new Map<string, typeof opts>();
+  for (const o of opts) if (o.actionId === 'talk.topic') raised.set(o.category, [...(raised.get(o.category) ?? []), o]);
+  if (raised.size)
+    blocks.push({ type: 'topics', label: 'Bring up', topics: [...raised].map(([label, list]) => ({ label, actions: list.map(spokenBtn) })) });
   const buttons = [
     ...suggested.slice(3),
     ...opts.filter((o) => o.actionId === 'talk.say' && !o.variant?.startsWith('s')),

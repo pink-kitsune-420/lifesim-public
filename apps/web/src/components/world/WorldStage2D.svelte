@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { talkPartnerOf } from '../../lib/world/world-talk';
   import { onDestroy, onMount } from 'svelte';
   import { isAdultHooksAllowed, roomsOfPlace } from '@lifesim/bundled';
   import { ADULT_AGE } from '@lifesim/engine';
@@ -33,6 +34,7 @@
   import { StreetState } from '../../lib/world/street.svelte';
   import { turnedParts, type LooseThing } from '../../lib/world/street-things';
   import type { WorldPortal } from '../../lib/world/world-interfaces';
+  import SpeechBubbles from './SpeechBubbles.svelte';
   import WorldStreetHud from './WorldStreetHud.svelte';
   import {
     paintNight,
@@ -320,7 +322,7 @@
   }
 
   $effect(() => {
-    if (!modalOpen) return;
+    if (!modalOpen && !talkingWith) return;
     clearHeldKeys();
     // Menus offer what can be done from this spot.
     street.record();
@@ -334,8 +336,25 @@
     return () => clearTimeout(t);
   });
 
+  let bubbles = $state<ReturnType<typeof SpeechBubbles> | null>(null);
+  let heads = new Map<string, { x: number; y: number }>();
+  const talkingWith = $derived.by(() => {
+    session.version;
+    return talkPartnerOf(session.game);
+  });
+
   function onKeyDown(e: KeyboardEvent) {
-    if (modalOpen || e.defaultPrevented || e.ctrlKey || e.metaKey || e.altKey || typingIn(e.target) || document.querySelector('dialog:modal')) return;
+    if (
+      modalOpen ||
+      talkingWith ||
+      e.defaultPrevented ||
+      e.ctrlKey ||
+      e.metaKey ||
+      e.altKey ||
+      typingIn(e.target) ||
+      document.querySelector('dialog:modal')
+    )
+      return;
     const k = e.key.toLowerCase();
     if (k === 'w' || e.key === 'ArrowUp') keysHeld.forward = true;
     else if (k === 's' || e.key === 'ArrowDown') keysHeld.backward = true;
@@ -439,6 +458,7 @@
 
       stations = zone.stations;
       worldCtrl.setAct(playerAct.now ? actPlaceFor(playerAct.now.prop) : null);
+      worldCtrl.setTalk(talkingWith);
 
       const walk = computeWalkMoveVector(keysHeld, joystickVec, 0);
       const stepRes = worldCtrl.step(rawDt, { moveX: walk.moveX, moveZ: walk.moveZ, sprint: walk.sprint });
@@ -469,9 +489,11 @@
 
       const perch = worldCtrl.getActPerch();
       const act = perch ? playerAct.now : null;
-      closeUp += ((act ? 1 : 0) - closeUp) * (1 - Math.exp(-rawDt * 5));
-      if (Math.abs(closeUp - (act ? 1 : 0)) > 0.004) dirty = true;
-      else closeUp = act ? 1 : 0;
+      const partner = act ? null : worldCtrl.getTalkPartner();
+      const near = act || partner ? 1 : 0;
+      closeUp += (near - closeUp) * (1 - Math.exp(-rawDt * 5));
+      if (Math.abs(closeUp - near) > 0.004) dirty = true;
+      else closeUp = near;
 
       const cw = Math.max(240, canvasEl.clientWidth);
       const ch = Math.max(220, canvasEl.clientHeight);
@@ -548,11 +570,12 @@
       if (!outside) s = Math.max(s * 0.88, Math.min(s, (ch - 60) / (zone.space.depth * kz + WALL_HEIGHT * ky)));
       s *= 1 + closeUp * 0.45;
       // Keep clear of the controls.
-      const covered = actPanelInsets(cw, ch, ui.narrow);
+      const covered = actPanelInsets(cw, ch, ui.narrow, !!partner);
       const vh = ch - closeUp * covered.bottom;
       const vw = cw - closeUp * covered.right;
       const lead = riding ? rideLead(riding, cw / s, ch / (s * kz)) : { x: 0, z: 0 };
-      const want = { x: player.x + lead.x, z: player.z + lead.z };
+      // Between the two of you while you talk.
+      const want = partner ? { x: (player.x + partner.x) / 2, z: (player.z + partner.z) / 2 } : { x: player.x + lead.x, z: player.z + lead.z };
       if (!camera) camera = want;
       const ease = 1 - Math.exp(-rawDt * 9);
       const before = camera;
@@ -799,8 +822,8 @@
 
       // Render crisp text labels AFTER pixel/style finish so labels stay readable in pixel-art modes.
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-      if (act) labels.length = 0;
-      const active = !act && stationHits.find((h) => h.target.id === (hoveredStationId ?? nearestStation?.id));
+      if (act || partner) labels.length = 0;
+      const active = !act && !partner && stationHits.find((h) => h.target.id === (hoveredStationId ?? nearestStation?.id));
       if (active) labels.push({ text: active.target.label, x: active.x + active.w / 2, y: Math.max(56, active.y - 12), accent: true });
       ctx.save();
       ctx.font = '700 11px system-ui, sans-serif';
@@ -817,6 +840,8 @@
       }
       ctx.restore();
       for (const al of actorLabels) drawActorLabel(ctx, al.actor, al.px, al.y, al.selected);
+      heads = new Map(actorLabels.map((al) => [al.actor.isPlayer ? session.game!.player.id : al.actor.id, { x: al.px, y: al.y - 12 }]));
+      bubbles?.place((who) => heads.get(who) ?? null, cw, ch);
       lastDrawMs = nowMs;
       lastCostMs = performance.now() - drawT0;
     };
@@ -910,12 +935,13 @@
     </div>
   </div>
 
-  {#if !ui.stageInWorld}<WorldStreetHud {street} notice={statusNotice} onUse={use} />{/if}
+  {#if !ui.stageInWorld && !talkingWith && !ui.chatOpen}<WorldStreetHud {street} notice={statusNotice} onUse={use} />{/if}
 
   <div
     class="joystick"
     role="application"
     aria-label="Movement joystick"
+    hidden={!!talkingWith}
     onpointerdown={onJoyPointerDown}
     onpointermove={onJoyPointerMove}
     onpointerup={onJoyPointerUp}
@@ -923,6 +949,8 @@
   >
     <div class="joy-knob" style:transform={`translate(${joystickVec.x * 20}px, ${joystickVec.y * 20}px)`}></div>
   </div>
+
+  <SpeechBubbles bind:this={bubbles} />
 
   <ModHudOverlay surface="world" actorId={session.game?.player.id} age={session.game?.player.age ?? ADULT_AGE} />
 </section>

@@ -171,6 +171,9 @@ Every view draws one world that the engine keeps. A mod changes it through event
 - **Travel modes** (`travel-modes` registry) also decide what going there in person costs. `core-life.arrive` runs the mode's `tick` for the minutes spent moving, charges its `cost` for the distance and minutes covered, and runs its `arrive`. Keep those three independent of a planned route.
 - **Vehicles** (`vehicles` registry) can be ridden on the street when their `mode` is one the app can steer: `car`, `bike`, `ebike`, `scooter` or `skate`. `takeVehicle` and `parkVehicle` from the transport mod record where one is.
 - **Things on the ground** are ordinary storage containers called `ground:<id>`; `groundPiles(game)` lists them with their place. Clothes keep their own places in a room and can't be put down this way.
+- **What residents do** at a place comes from core-life's `living-acts` registry: `{ id, label, tags, motion, weight(ctx) }`. `tags` are the spot or room tags it can be done at, `label` completes "Mara is ...", and `weight` is how likely it is now (0 for never). `residentDoing(game, id)` says what someone is up to.
+- **Motions** are plain names every view knows how to act out: `working`, `cooking`, `eating-drinking`, `reading`, `lounging`, `talking`, `reaching`, `folding`, `exercise`, `running`, `stretching`, `sleeping`. Others fall back to standing or sitting.
+- **Journeys.** A travelling resident's `location` is the hidden `street` place; `tripOf(character)` gives where from, where to and when. Don't move people there yourself: change their routine and they set off in time.
 - `worldPositionOf(world)` gives the player's saved spot, or null when the game has moved them since.
 
 ### Rules that keep saves and replays working
@@ -320,6 +323,11 @@ work offers the listener's job. Add a source with `api.registry<ChatTopicDef>('c
 speaker, listener) })` returning `{ text, weight?, aboutListener?, used? }`: `text` fits "You chat with Mara about
 {topic}", `aboutListener` marks "your job" so a speaker never tells you about it, and `used(game)` runs when the
 topic comes up (change the world only through events there).
+
+The player gets them too: `topicsFor(game, player, npc)` turns what the player could mention into choices in the Talk
+panel, worded by the texts `talk.topic.ask`, `.theirs` (about the other person), `.news`, `.share` and `.joke`, and
+answered without a model by `talk.reply.topic.good`, `.meh` and `.bad`. Add variants with `api.text`; `{topic}` is the
+topic. Someone's voice-sheet topics are offered only after they have mentioned them to the player.
 
 ### Voice sheets
 

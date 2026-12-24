@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { talkPartnerOf } from '../lib/world/world-talk';
   import * as THREE from 'three';
   import { onDestroy, onMount, untrack } from 'svelte';
   import {
@@ -57,6 +58,7 @@
   import { actPlaceFor, playerAct } from '../lib/world/player-act';
   import { StreetScene } from '../lib/world/street-scene';
   import { StreetState } from '../lib/world/street.svelte';
+  import SpeechBubbles from './world/SpeechBubbles.svelte';
   import WorldStreetHud from './world/WorldStreetHud.svelte';
   import ModHudOverlay from './ModHudOverlay.svelte';
   import { applyPixelPostPassIfNeeded, clearOverlay2DSurface } from './stage/stage-render-loop';
@@ -619,9 +621,9 @@
   }
 
   /** Move in on the player while they do something hands-on, to where it can be seen, and back afterwards. */
-  function frameAct(perch: Perch | null, dt: number) {
+  function frameAct(perch: Perch | null, dt: number, toward: number | null) {
     const cur = camCtrl.getOptions();
-    if (perch && !viewBefore) viewBefore = { yawRad: cur.yawRad, pitchRad: cur.pitchRad, distanceM: cur.distanceM };
+    if ((perch || toward !== null) && !viewBefore) viewBefore = { yawRad: cur.yawRad, pitchRad: cur.pitchRad, distanceM: cur.distanceM };
     if (!viewBefore) return;
     let want = viewBefore;
     if (perch) {
@@ -632,6 +634,12 @@
       if (cameraMode === 'third-person')
         want = { ...want, pitchRad: 0.3, yawRad: into === null ? 0.35 : into + Math.PI - 0.45 * Math.sign(perch.on!.reach.x || 1) };
       else if (cameraMode === 'first-person' && into !== null) want = { ...want, pitchRad: -0.55, yawRad: into + Math.PI };
+    } else if (toward !== null) {
+      // From the side, so both of you are in view: whichever side is nearer.
+      const side = [toward + Math.PI / 2 + 0.3, toward - Math.PI / 2 - 0.3].sort((a, b) => Math.cos(b - cur.yawRad) - Math.cos(a - cur.yawRad))[0]!;
+      want = { ...viewBefore, distanceM: viewBefore.distanceM * 0.85 };
+      if (cameraMode === 'third-person') want = { ...want, pitchRad: 0.22, yawRad: side };
+      else if (cameraMode === 'first-person') want = { ...want, pitchRad: 0, yawRad: toward + Math.PI };
     }
     const k = 1 - Math.exp(-dt * 5);
     const turn = Math.atan2(Math.sin(want.yawRad - cur.yawRad), Math.cos(want.yawRad - cur.yawRad));
@@ -641,7 +649,7 @@
       pitchRad: cur.pitchRad + (want.pitchRad - cur.pitchRad) * k,
       distanceM: cur.distanceM + (want.distanceM - cur.distanceM) * k,
     });
-    if (!perch && left < 0.02) viewBefore = null;
+    if (!perch && toward === null && left < 0.02) viewBefore = null;
   }
 
   function interactWithStation(station: ActivityStation) {
@@ -829,7 +837,7 @@
   }
 
   $effect(() => {
-    if (modalOpen || hairStationModal || mp.pendingPrompt) clearHeldKeys();
+    if (modalOpen || talkingWith || hairStationModal || mp.pendingPrompt) clearHeldKeys();
     // Menus offer what can be done from this spot.
     if (modalOpen) street.record();
   });
@@ -855,6 +863,13 @@
     clearHeldKeys();
   }
 
+  let bubbles = $state<ReturnType<typeof SpeechBubbles> | null>(null);
+  const headAt = new THREE.Vector3();
+  const talkingWith = $derived.by(() => {
+    session.version;
+    return talkPartnerOf(session.game);
+  });
+
   function onKeyDown(e: KeyboardEvent) {
     if (e.key === 'Escape') {
       if (hairStationModal) {
@@ -871,6 +886,7 @@
     }
     if (
       modalOpen ||
+      talkingWith ||
       hairStationModal ||
       mp.pendingPrompt ||
       e.defaultPrevented ||
@@ -1041,6 +1057,7 @@
       const zone = worldCtrl.getZone();
       const outdoors = zone.kind === 'exterior';
       worldCtrl.setAct(playerAct.now ? actPlaceFor(playerAct.now.prop) : null);
+      worldCtrl.setTalk(talkingWith);
       if (scene.fog instanceof THREE.Fog) {
         scene.fog.far = outdoors ? 105 : 400;
         scene.fog.near = outdoors ? 45 : 399;
@@ -1087,7 +1104,8 @@
       activePosture = player.posture;
       const perch = worldCtrl.getActPerch();
       const act = perch ? playerAct.now : null;
-      if (!dragging) frameAct(act ? perch : null, rawDt);
+      const partner = act ? null : worldCtrl.getTalkPartner();
+      if (!dragging) frameAct(act ? perch : null, rawDt, partner ? Math.atan2(partner.x - player.x, partner.z - player.z) : null);
 
       if (pendingStationId) {
         const st = stations.find((s) => s.id === pendingStationId);
@@ -1214,12 +1232,13 @@
         speedMps: ride?.state.speed ?? 0,
         solidAt: outdoors ? (x, y, z) => worldCtrl!.getOpenWorld().solidAt(x, y, z) : undefined,
       });
-      closeUp += ((act ? 1 : 0) - closeUp) * (1 - Math.exp(-rawDt * 5));
-      if (Math.abs(closeUp - (act ? 1 : 0)) < 0.004) closeUp = act ? 1 : 0;
+      const near = act || partner ? 1 : 0;
+      closeUp += (near - closeUp) * (1 - Math.exp(-rawDt * 5));
+      if (Math.abs(closeUp - near) < 0.004) closeUp = near;
       for (const cam of [perspCam, orthoCam]) {
         if (closeUp > 0) {
           // Centre on the part of the view the controls leave free.
-          const covered = actPanelInsets(cw, ch, ui.narrow);
+          const covered = actPanelInsets(cw, ch, ui.narrow, !!partner);
           cam.setViewOffset(cw, ch, (closeUp * covered.right) / 2, (closeUp * covered.bottom) / 2, cw, ch);
         } else if (cam.view?.enabled) cam.clearViewOffset();
       }
@@ -1268,6 +1287,14 @@
       } else {
         renderer.render(scene, camRes.activeCamera);
       }
+      const heads = (who: string) => {
+        const rig = who === session.game?.player.id ? playerRig : actorRigs.get(who)?.rig;
+        const head = rig?.root.visible ? rig.getJointWorldPositions().head : null;
+        if (!head || (rig === playerRig && camRes.isFirstPerson)) return null;
+        headAt.set(head.x, head.y + (chibiOn ? 0.55 : 0.3), head.z).project(camRes.activeCamera);
+        return Math.abs(headAt.z) > 1 ? null : { x: ((headAt.x + 1) / 2) * cw, y: ((1 - headAt.y) / 2) * ch };
+      };
+      bubbles?.place(heads, cw, ch);
       for (const restore of restoreChibi) restore();
 
       applyPixelPostPassIfNeeded({
@@ -1660,7 +1687,8 @@
       </div>
     {/if}
 
-    {#if !ui.stageInWorld}<WorldStreetHud {street} notice={statusNotice} onUse={use} />{/if}
+    <SpeechBubbles bind:this={bubbles} />
+    {#if !ui.stageInWorld && !talkingWith && !ui.chatOpen}<WorldStreetHud {street} notice={statusNotice} onUse={use} />{/if}
 
     <ModHudOverlay surface="world" actorId={session.game?.player.id} age={session.game?.player.age ?? ADULT_AGE} />
 
@@ -1669,6 +1697,7 @@
       class="joystick"
       role="application"
       aria-label="Movement joystick"
+      hidden={!!talkingWith}
       onpointerdown={onJoyPointerDown}
       onpointermove={onJoyPointerMove}
       onpointerup={onJoyPointerUp}

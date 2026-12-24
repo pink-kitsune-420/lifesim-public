@@ -91,6 +91,9 @@ export {
 export { parkVehicle, rideCheck, takeVehicle, vehicleDefs, vehiclesOf, type OwnedVehicle, type VehicleDef } from '@lifesim/mod-transport';
 export { activeStory, storylets } from '@lifesim/mod-story';
 export {
+  activeTalk,
+  pastTalks,
+  openingTopics,
   voiceTableBeat,
   PLAYER_VOICE_STYLES,
   playerVoiceProfileOf,
