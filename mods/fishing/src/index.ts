@@ -220,7 +220,7 @@ export const fishing: ModDefinition = {
     api.action({
       id: 'fishing.clean',
       label: 'Clean a fish',
-      category: 'Food',
+      category: 'Needs',
       visible: (ctx) => !!ctx.actor.isPlayer && kinds.all().some((f) => ctx.game.has(ctx.actor.id, fishItem(f.id))),
       variants: (ctx) =>
         kinds

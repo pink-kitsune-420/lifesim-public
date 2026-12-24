@@ -32,6 +32,8 @@ describe('bundled mods', () => {
       'core-life',
       'diary',
       'drama',
+      'farming',
+      'fishing',
       'health',
       'home',
       'internet',
