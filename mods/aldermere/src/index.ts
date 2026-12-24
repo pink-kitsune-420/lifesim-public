@@ -30,10 +30,27 @@ import {
   type VoiceSheet,
 } from '@lifesim/mod-core-life';
 import type { AnimalSeed } from '@lifesim/mod-animals';
+import type { SparringPartner } from '@lifesim/mod-combat';
 import type { ArtBible } from '@lifesim/mod-scenes';
 import { AXES, initialAgendas, type WantDef } from '@lifesim/mod-social';
 import type { JobDef, PayrollRule } from '@lifesim/mod-work';
-import { ANIMALS, COUPLES, DISTRICTS, HOME, ITEMS, JOBS, PLACES, RESIDENTS, SERVED_TEXT, SKILLS, TIES, VOICES, WANTS, type Resident } from './data';
+import {
+  ANIMALS,
+  COUPLES,
+  DISTRICTS,
+  HOME,
+  ITEMS,
+  JOBS,
+  PLACES,
+  RESIDENTS,
+  SERVED_TEXT,
+  SKILLS,
+  SPARRING,
+  TIES,
+  VOICES,
+  WANTS,
+  type Resident,
+} from './data';
 import { registerAldermereLines } from './lines';
 
 export { HOME, PLACES, RESIDENTS } from './data';
@@ -218,12 +235,13 @@ export const aldermere: ModDefinition = {
   version: '0.1.0',
   description: 'A walled medieval market town, its castle and the village beside it: nine residents, four jobs and a thatched cottage. Little magic.',
   requires: { 'core-life': '^0.3.2', social: '^0.2.0', work: '^0.1.0' },
-  optional: { animals: '^0.1.0', weather: '^0.2.0', health: '^0.1.0', scenes: '^0.1.0' },
+  optional: { animals: '^0.1.0', combat: '^0.1.0', weather: '^0.2.0', health: '^0.1.0', scenes: '^0.1.0' },
   // One world at a time, and nothing that needs a telephone, a bank or an engine.
   conflicts: ['city', 'town', 'phone', 'internet', 'bank', 'transport', 'drama', 'learning'],
   tags: ['setting', 'medieval', 'small-town', 'countryside'],
   setup(api) {
     if (api.isLoaded('scenes')) api.registry<ArtBible>('art-bibles').add(ART_BIBLE);
+    if (api.isLoaded('combat')) for (const p of SPARRING) api.registry<SparringPartner>('sparring-partners').add(p);
     if (api.isLoaded('animals')) {
       const seeds = api.registry<AnimalSeed>('animal-seeds');
       for (const a of ANIMALS) seeds.add(a);

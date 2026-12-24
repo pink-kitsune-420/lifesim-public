@@ -2,6 +2,7 @@
 // mods read through place tags. The land and its people are ordinary; what little magic there is stays half believed.
 import { hm, type District, type ItemDef, type Place, type Pronouns, type RoomDef, type RoutineBlock } from '@lifesim/engine';
 import type { AnimalSeed } from '@lifesim/mod-animals';
+import type { SparringPartner } from '@lifesim/mod-combat';
 import type { VoiceSheet } from '@lifesim/mod-core-life';
 import type { WantDef } from '@lifesim/mod-social';
 import type { JobDef } from '@lifesim/mod-work';
@@ -266,6 +267,30 @@ export const SKILLS = [
   { id: 'skill.husbandry', label: 'Husbandry' },
   { id: 'skill.letters', label: 'Letters' },
   { id: 'skill.computing', label: 'Reckoning' },
+];
+
+/** Who will cross wooden swords with you in the training yard. */
+export const SPARRING: SparringPartner[] = [
+  {
+    id: 'edda',
+    skill: 68,
+    likes: 'low',
+    says: {
+      start: '“Shield up. No, up.”',
+      won: '“Better. Your feet still talk before you do.”',
+      lost: 'Edda looks at the sword, then at you, and laughs out loud. “Again tomorrow.”',
+    },
+  },
+  {
+    id: 'tibalt',
+    skill: 14,
+    likes: 'high',
+    says: {
+      start: '“Not the face. Or the hands. I need those.”',
+      won: '“Wait. Did I win? Did anyone see?”',
+      lost: '“The straw man hits harder,” says Tibalt, generously.',
+    },
+  },
 ];
 
 export const JOBS: JobDef[] = [

@@ -28,6 +28,7 @@ import { scenes } from '@lifesim/mod-scenes';
 import { town } from '@lifesim/mod-town';
 import { aldermere } from '@lifesim/mod-aldermere';
 import { animals } from '@lifesim/mod-animals';
+import { combat } from '@lifesim/mod-combat';
 
 export const BUNDLED_MODS: ModDefinition[] = [
   activities,
@@ -51,6 +52,7 @@ export const BUNDLED_MODS: ModDefinition[] = [
   weather,
   transport,
   animals,
+  combat,
   city,
   town,
   aldermere,
@@ -69,6 +71,7 @@ export const DEFAULT_MODS = [
   'weather',
   'transport',
   'animals',
+  'combat',
   'story',
   'diary',
   'drama',
@@ -113,6 +116,37 @@ export {
   type AnimalKind,
   type AnimalSeed,
 } from '@lifesim/mod-animals';
+export {
+  armourOf,
+  armsLeft,
+  armsOf,
+  beginBout,
+  bloodOf,
+  boutOf,
+  BREATH_A_SECOND,
+  endBout,
+  finishBout,
+  foeName,
+  legsLeft,
+  partnerOf,
+  partnersHere,
+  skillOf as swordSkillOf,
+  startBout,
+  STRAW,
+  strike,
+  tell as tellBlow,
+  theirGuard,
+  theirStroke,
+  unfit as unfitToFight,
+  weaponOf,
+  WINDED,
+  type Blow,
+  type Bout,
+  type Guard,
+  type Side as BoutSide,
+  type SparringPartner,
+  type Stroke,
+} from '@lifesim/mod-combat';
 export { activeStory, storylets } from '@lifesim/mod-story';
 export {
   activeTalk,

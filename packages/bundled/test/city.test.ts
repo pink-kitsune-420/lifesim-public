@@ -28,6 +28,7 @@ describe('bundled mods', () => {
       'aspirations',
       'bank',
       'city',
+      'combat',
       'core-life',
       'diary',
       'drama',
