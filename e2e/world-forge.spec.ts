@@ -1,13 +1,13 @@
-import { expect, openView, test, openMods } from './fixtures';
+import { expect, openView, test, openMods, pauseScreen } from './fixtures';
 
 test('World Architect generates packs, Browser is diegetic with world-rule 404s, and Debug & Cheats gates World Forge & manual builder', async ({
   page,
 }) => {
   await page.goto('/');
-  // 1. Open Pack & Item Studio -> generate a standalone World Pack with World Architect.
+  // 1. Open World & Content Studio -> generate a standalone World Pack with World Architect.
   await openMods(page);
-  await page.getByRole('button', { name: /Open Pack & Item Studio/ }).click();
-  const studio = page.getByRole('dialog', { name: /Pack & Item Studio/ });
+  await page.getByRole('button', { name: /Open World & Content Studio/ }).click();
+  const studio = page.getByRole('dialog', { name: /World & Content Studio/ });
   await expect(studio).toBeVisible();
   await studio.getByLabel('World concept prompt').fill('Rainy cyberpunk port with credits');
   await studio.getByRole('button', { name: /Generate World/ }).click();
@@ -50,18 +50,20 @@ test('World Architect generates packs, Browser is diegetic with world-rule 404s,
   await pause.getByRole('button', { name: /Restore all needs/ }).click();
   await expect(pause).toContainText('Restored all needs to 100%');
 
-  // Spawn a live location via World Forge inside Debug & Cheats.
-  const forgeRegion = pause.getByRole('region', { name: 'Live World Forge' });
-  await forgeRegion.getByLabel('Describe what to add').fill('Basement Jazz Bar');
-  await forgeRegion.getByRole('button', { name: /^Draft/ }).click();
-  await expect(forgeRegion).toContainText('Preview & edit before spawning', { timeout: 15000 });
-  await forgeRegion.getByRole('button', { name: 'Spawn into World' }).click();
-  await expect(forgeRegion).toContainText(/Spawned/i);
+  // Spawn a live location in the World & Content Studio, which Debug & Cheats leads to.
+  await pause.getByRole('button', { name: /Open World & Content Studio/ }).click();
+  const forge = pauseScreen(page).getByRole('region', { name: 'World Forge', exact: true });
+  await forge.getByLabel('Describe what to add').fill('Basement Jazz Bar');
+  await forge.getByRole('button', { name: /^Draft/ }).click();
+  await expect(forge).toContainText('Preview & edit before spawning', { timeout: 15000 });
+  await forge.getByRole('button', { name: 'Spawn into World' }).click();
+  await expect(forge).toContainText(/Spawned/i);
 
   // Manual Website Builder bypasses rules for dev testing.
-  await pause.getByLabel('Manual website domain or topic').fill('secret-club.local');
-  await pause.getByRole('button', { name: /Draft site/ }).click();
-  await expect(pause.getByRole('button', { name: /Publish & Bookmark/ })).toBeVisible({ timeout: 15000 });
-  await pause.getByRole('button', { name: /Publish & Bookmark/ }).click();
-  await expect(pause).toContainText('Published secret-club.local');
+  const debug = await openView(page, 'debug');
+  await debug.getByLabel('Manual website domain or topic').fill('secret-club.local');
+  await debug.getByRole('button', { name: /Draft site/ }).click();
+  await expect(debug.getByRole('button', { name: /Publish & Bookmark/ })).toBeVisible({ timeout: 15000 });
+  await debug.getByRole('button', { name: /Publish & Bookmark/ }).click();
+  await expect(debug).toContainText('Published secret-club.local');
 });
