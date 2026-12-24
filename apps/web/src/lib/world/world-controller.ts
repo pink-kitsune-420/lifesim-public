@@ -1,4 +1,5 @@
 import type { Duel } from './duel';
+import { scuffleStance, squaredUp } from './scuffle';
 import { FightFx } from './fight-fx';
 import type { Stance } from './fight-body';
 import {
@@ -887,11 +888,74 @@ export class WorldController {
           : { locomotion: 'walk' as const, speedMps: 1.5 };
       list = list.map((n) => (n.id === duel.set.foe ? { ...n, ...fighting, y: this.groundAt(foe.x, foe.z), ...how } : n));
     }
+    if (this.tension && !duel) list = this.atOdds(list);
     const other = this.talkingTo && list.find((n) => n.id === this.talkingTo);
     if (!other || other.posture === 'lie') return list;
     // In conversation they turn to you, and stay seated if they were.
     const yawRad = other.posture === 'stand' ? Math.atan2(this.player.x - other.x, this.player.z - other.z) : other.yawRad;
     return list.map((n) => (n === other ? { ...n, yawRad, motion: 'talking', locomotion: 'idle' as const } : n));
+  }
+
+  /** Two squared up to each other, or two residents fighting; `t` counts the seconds. */
+  private tension: { kind: 'faced' | 'brawl'; with: string[]; mood?: string; look?: boolean; t: number } | null = null;
+
+  /**
+   * Someone is face to face with the player (`faced`), two people are at each other (`brawl`), or it is over (null).
+   * `look`: it is worth the camera's attention.
+   */
+  setTension(to: { kind: 'faced' | 'brawl'; with: string[]; mood?: string; look?: boolean } | null): void {
+    const now = this.tension;
+    if (now && to && now.kind === to.kind && now.with.join() === to.with.join()) return void Object.assign(now, to);
+    if (now?.kind === 'brawl') {
+      // They stay where the fight has brought them, and go on from there.
+      const list = this.atOdds(this.residents.list());
+      for (const n of list) if (now.with.includes(n.id)) this.residents.put(n.id, n);
+    }
+    this.tension = to && { ...to, t: 0 };
+    if (!to) this.player.stance = undefined;
+    else if (to.kind === 'faced') this.player.posture = 'stand';
+  }
+
+  private atOdds(list: WorldActorState[]): WorldActorState[] {
+    const { kind, with: who, mood, t } = this.tension!;
+    const upright = { posture: 'stand' as const, locomotion: 'idle' as const, motion: undefined };
+    if (kind === 'faced')
+      return list.map((n) => {
+        if (n.id !== who[0]) return n;
+        const yawRad = Math.atan2(this.player.x - n.x, this.player.z - n.z);
+        const ready = mood === 'scared' ? { motion: 'idle' } : { stance: squaredUp(t, mood === 'angry') };
+        return { ...n, ...upright, yawRad, doing: 'face to face with you', ...ready };
+      });
+    const [a, b] = who.map((id) => list.find((n) => n.id === id));
+    if (!a || !b) return list;
+    // They close on each other from wherever they were, round a point between them.
+    const mid = { x: (a.x + b.x) / 2, z: (a.z + b.z) / 2 };
+    const far = Math.hypot(b.x - a.x, b.z - a.z);
+    const dir = far > 0.05 ? { x: (b.x - a.x) / far, z: (b.z - a.z) / far } : { x: 1, z: 0 };
+    const close = Math.min(1, t / Math.max(0.4, far / 5));
+    const half = far / 2 + (0.5 - far / 2) * close;
+    return list.map((n) => {
+      if (n !== a && n !== b) return n;
+      const side = n === a ? 0 : 1;
+      const out = side ? half : -half;
+      const [x, z] = [mid.x + dir.x * out, mid.z + dir.z * out];
+      const yawRad = Math.atan2(side ? -dir.x : dir.x, side ? -dir.z : dir.z);
+      const how = close < 1 ? { locomotion: 'walk' as const, speedMps: 2.5 } : { stance: scuffleStance(side, t) };
+      return { ...n, ...upright, x, z, y: this.groundAt(x, z), yawRad, doing: 'fighting', ...how };
+    });
+  }
+
+  /** Eye to eye for as long as nobody walks. */
+  private stepTension(dt: number, walking: boolean): boolean {
+    if (!this.tension) return false;
+    this.tension.t += dt;
+    if (this.tension.kind !== 'faced' || this.duel) return true;
+    const foe = this.residents.list().find((n) => n.id === this.tension!.with[0]);
+    const still = !walking && !this.walkWaypoints.length;
+    this.player.stance = foe && still ? squaredUp(this.tension.t + 0.7, false) : undefined;
+    if (foe && still)
+      this.player.yawRad = stepShortestAngleYaw(this.player.yawRad, Math.atan2(foe.x - this.player.x, foe.z - this.player.z), 7 * dt).yawRad;
+    return true;
   }
 
   /** The bout that is being fought here, if there is one. */
@@ -924,7 +988,13 @@ export class WorldController {
 
   /** Who they are fighting right now, and where. */
   getRival(): { x: number; z: number; yawRad: number } | null {
-    return this.duel?.on && !this.duel.leaving ? this.duel.foe : null;
+    if (this.duel) return this.duel.on && !this.duel.leaving ? this.duel.foe : null;
+    // The moment before one is seen the same way.
+    if (!this.tension?.look) return null;
+    const them = this.residents.list().filter((n) => this.tension!.with.includes(n.id));
+    if (them.length !== this.tension.with.length) return null;
+    const mid = (k: 'x' | 'z') => them.reduce((sum, n) => sum + n[k], 0) / them.length;
+    return { x: mid('x'), z: mid('z'), yawRad: them[0]!.yawRad };
   }
 
   beginDuel(duel: Duel): void {
@@ -1229,7 +1299,7 @@ export class WorldController {
     this.stepTraffic(dt);
     this.settleHeight();
     if (this.stepAct(dt)) return { moved: true, portalTriggered: null };
-    const turning = this.faceTalk(dt);
+    const turning = this.stepTension(dt, Math.hypot(input.moveX ?? 0, input.moveZ ?? 0) > 0.05) || this.faceTalk(dt);
 
     if (this.tending && (Math.hypot(input.moveX ?? 0, input.moveZ ?? 0) > 0.05 || this.walkWaypoints.length)) this.tending.left = 0;
     if (this.outside.active && this.outside.ride) return this.stepVehicle(this.outside.ride, input, dt);

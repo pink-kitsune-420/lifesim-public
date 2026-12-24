@@ -1,3 +1,4 @@
+import type { Game } from '@lifesim/engine';
 import {
   ANIMAL_ACTIONS,
   animalCondition,
@@ -5,6 +6,7 @@ import {
   animalNeeds,
   animalsOf,
   bondOf,
+  brawlOf,
   discoverPlace,
   flightOf,
   jumpOf,
@@ -22,6 +24,10 @@ import {
   magicThemeOf,
   spellHere,
   spellsOf,
+  deadly,
+  standoffOf,
+  tenseHere,
+  type Tense,
 } from '@lifesim/bundled';
 import { shortActorLabel } from '../../components/world/world-stage-state';
 import { session } from '../session.svelte';
@@ -65,6 +71,10 @@ export interface Care {
 const FETCH_M = 6;
 /** Standing on open-air ground this long means you're visiting, not passing. */
 const SETTLE_MS = 1500;
+/** How long it takes to square up to someone. */
+export const HOLD_MS = 900;
+/** Metres away from someone you squared up to that count as leaving it. */
+const WALKED_OFF = 4.5;
 
 export interface SpellChoices {
   /** Who or what teaches them; null for casting. */
@@ -107,6 +117,15 @@ export class StreetState {
   heightM = $state(0);
   readonly airKeys = new AirKeys();
   readonly fight: FightState;
+
+  /** Something to decide right now: squared up to someone, a fight in front of you, the law. */
+  tense = $state.raw<Tense | null>(null);
+  /** How tall its panel is on the screen, in pixels. */
+  tenseHeight = $state(90);
+  private tenseFor = -1;
+  /** Who is being squared up to, and how far along it is, 0 to 1. */
+  squaring = $state.raw<{ id: string; k: number } | null>(null);
+  private squaringFrom = 0;
 
   readonly door = $derived(this.reach.find((i) => i.kind === 'door') ?? null);
   readonly station = $derived(this.reach.find((i) => i.kind === 'station')?.station ?? null);
@@ -156,7 +175,9 @@ export class StreetState {
     const caster = spellsOf(game, game.player.id).length > 0;
     if (this.caster !== caster) this.caster = caster;
     this.fight.update(ctrl);
-    if (this.fight.view && this.caring) this.caring = null;
+    this.updateTense(ctrl);
+    if ((this.fight.view || this.tense) && this.caring) this.caring = null;
+    if (this.tense && this.magic) this.magic = null;
     if (this.fight.view && this.magic) this.magic = null;
     if (this.magic && this.magicFor !== session.version) this.openSpells(this.magic.teacher);
 
@@ -167,7 +188,7 @@ export class StreetState {
       this.checkedFor = at;
       this.checkedAt = now;
       const reach = interactablesNear(game, ctrl, this.everything);
-      const key = reach.map((i) => `${i.id}|${i.label}|${i.detail}|${i.blocked}`).join('\n');
+      const key = reach.map((i) => `${i.id}|${i.label}|${i.detail}|${i.blocked}|${i.hold}`).join('\n');
       if (key !== this.reachKey) {
         this.reachKey = key;
         this.reach = reach;
@@ -347,6 +368,103 @@ export class StreetState {
     } finally {
       this.busy = false;
     }
+  }
+
+  private updateTense(ctrl: WorldController): void {
+    const game = session.game!;
+    if (this.squaring) {
+      const k = Math.min(1, (performance.now() - this.squaringFrom) / HOLD_MS);
+      const there = this.reach.some((i) => i.kind === 'person' && i.target === this.squaring!.id && i.hold);
+      if (!there || this.busy || session.timedActivity) this.squaring = null;
+      else if (k >= 1) {
+        const { id } = this.squaring;
+        this.squaring = null;
+        // Someone on their way past has to be stopped first.
+        this.greet(id);
+        this.notice = null;
+        void this.decide(`combat.face|${id}|`);
+      } else this.squaring = { ...this.squaring, k };
+    }
+    const s = standoffOf(game.world);
+    if (this.tenseFor !== session.version) {
+      this.tenseFor = session.version;
+      const was = this.tense;
+      const now = tenseHere(game);
+      if (JSON.stringify(was) !== JSON.stringify(now)) this.tense = now;
+      // They came looking for you, and it could end badly.
+      if (s?.by === 'them' && was?.kind !== 'standoff' && deadly(game)) void session.keepBefore().catch(() => undefined);
+      ctrl.setTension(
+        now && now.kind !== 'law'
+          ? { kind: now.kind === 'brawl' ? 'brawl' : 'faced', with: now.with, mood: s?.mood, look: true }
+          : this.sideShow(game),
+      );
+    }
+    if (!s || this.everything || this.busy) return;
+    // Walking off is an answer too.
+    const them = ctrl.getNpcsInRoom().find((n) => n.id === s.foe);
+    const me = ctrl.getPlayer();
+    if (them && Math.hypot(them.x - me.x, them.z - me.z) > WALKED_OFF) void this.decide('combat.back||');
+  }
+  /** A fight you have decided to stay out of still goes on. */
+  private sideShow(game: Game): { kind: 'brawl'; with: string[]; look: boolean } | null {
+    const w = brawlOf(game.world);
+    return w && w.place === game.player.location ? { kind: 'brawl', with: [w.a, w.b], look: false } : null;
+  }
+
+  /** How much of the bottom of the screen is taken up by a fight, or by the moment before one. */
+  get covers(): number {
+    return this.fight.view ? this.fight.height : this.tense ? this.tenseHeight : 0;
+  }
+
+  /** Begin to square up to someone: it only counts if it is held. */
+  square(id: string | null): void {
+    if (!id) {
+      if (this.squaring) this.notice = 'Hold it to square up to them.';
+      this.squaring = null;
+    } else if (!this.squaring) {
+      this.squaringFrom = performance.now();
+      this.squaring = { id, k: 0 };
+    }
+  }
+
+  /** One of the choices of a tense moment. */
+  async decide(key: string): Promise<void> {
+    if (this.busy || session.timedActivity) return;
+    this.busy = true;
+    try {
+      this.record();
+      const res = await session.perform(key);
+      if (!res.ok) this.notice = res.reason ?? 'Not now.';
+    } finally {
+      this.busy = false;
+    }
+  }
+
+  /** X held near someone, and the numbers when there is something to decide. True when the key was one of these. */
+  press(e: KeyboardEvent): boolean {
+    if (this.fight.view) return false;
+    const k = e.key.toLowerCase();
+    if (this.tense && /^[1-9]$/.test(k)) {
+      const c = this.tense.choices[Number(k) - 1];
+      if (!c) return false;
+      e.preventDefault();
+      if (!e.repeat && !c.reason) void this.decide(c.key);
+      return true;
+    }
+    if (k !== 'x' || this.tense || this.keyed('x')) return false;
+    const who = this.reach.find((i) => i.hold);
+    if (!who) return false;
+    e.preventDefault();
+    if (!e.repeat) this.square(who.target!);
+    return true;
+  }
+  release(e: KeyboardEvent): void {
+    if (e.key.toLowerCase() === 'x') this.square(null);
+  }
+  /** The window has lost the keyboard: nothing is held any more. */
+  letGo(): void {
+    this.square(null);
+    this.fight.letGo();
   }
 
   /** Take up a wooden sword against someone here. */

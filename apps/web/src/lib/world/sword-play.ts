@@ -266,7 +266,8 @@ export class SwordPlay {
       this.riposte = true;
       this.wait = 0.05;
     }
-    if (blow.winner) this.done = true;
+    // Won, or pulled apart by whoever was standing nearest.
+    if (blow.winner || blow.ending) this.done = true;
     if (blow.winner && this.set.real) this.fall(blow.winner === 'you' ? 'them' : 'you', blow.ending === 'yields');
   }
 

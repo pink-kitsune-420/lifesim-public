@@ -998,7 +998,7 @@
     keysHeld.right = false;
     keysHeld.sprint = false;
     street.airKeys.letGo();
-    street.fight.letGo();
+    street.letGo();
     joystickActive = false;
     joystickVec = { x: 0, y: 0 };
     dragging = false;
@@ -1066,7 +1066,7 @@
     ) {
       return;
     }
-    if (street.fight.press(e)) return;
+    if (street.fight.press(e) || street.press(e)) return;
     const k = e.key.toLowerCase();
     if (k === 'w' || e.key === 'ArrowUp') keysHeld.forward = true;
     else if (k === 's' || e.key === 'ArrowDown') keysHeld.backward = true;
@@ -1089,6 +1089,7 @@
   function onKeyUp(e: KeyboardEvent) {
     street.airKeys.release(e);
     street.fight.release(e);
+    street.release(e);
     const k = e.key.toLowerCase();
     if (k === 'w' || e.key === 'ArrowUp') keysHeld.forward = false;
     else if (k === 's' || e.key === 'ArrowDown') keysHeld.backward = false;
@@ -1514,7 +1515,7 @@
       for (const cam of [perspCam, orthoCam]) {
         if (closeUp > 0) {
           // Centre on the part of the view the controls leave free.
-          const covered = actPanelInsets(cw, ch, ui.narrow, !!partner, worldCtrl.duel ? street.fight.height : 0);
+          const covered = actPanelInsets(cw, ch, ui.narrow, !!partner, street.covers);
           cam.setViewOffset(cw, ch, (closeUp * covered.right) / 2, (closeUp * covered.bottom) / 2, cw, ch);
         } else if (cam.view?.enabled) cam.clearViewOffset();
       }

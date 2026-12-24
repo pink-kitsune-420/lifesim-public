@@ -174,7 +174,8 @@
       .filter((s) => s.kind === 'skill' && !s.skill?.parent)
       .slice(0, 8),
   );
-  const worldOptions = $derived(content.worldOptions.all());
+  /** With what this story starts with in place of the defaults. */
+  const worldOptions = $derived.by(() => content.worldOptions.all().map((o) => ({ ...o, default: selectedScenario?.options?.[o.id] ?? o.default })));
   const hasAI = $derived(!!providerFor(content));
 
   // Editable wizard state (captured once on mount from initial props).

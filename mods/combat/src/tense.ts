@@ -43,18 +43,18 @@ export function tenseHere(game: Game): Tense | null {
   if (kind === 'standoff') {
     const v = game.vars(s!.foe);
     const text = {
-      scared: `${v.Name} doesn’t want this.`,
-      steady: `${v.Name} is waiting to see what you do.`,
-      angry: s!.by === 'them' ? `${v.Name} came looking for you.` : `${v.Name} is ready for you.`,
+      scared: `${v.They} want${v.s} none of this.`,
+      steady: `${v.They} ${v.is} waiting to see what you do.`,
+      angry: s!.by === 'them' ? `${v.They} came looking for you.` : `${v.They} ${v.is} ready for you.`,
     }[s!.mood];
-    return { kind, title: `Face to face with ${v.name}`, text, with: [s!.foe], choices };
+    return { kind, title: `Face to face with ${v.name}.`, text, with: [s!.foe], choices };
   }
   if (kind === 'law') {
     const called = keeperOf(game).called;
-    return { kind, title: called[0]!.toUpperCase() + called.slice(1), text: `They want an answer for ${c!.what}.`, with: [], choices };
+    return { kind, title: `${called[0]!.toUpperCase()}${called.slice(1)}.`, text: `They want an answer for ${c!.what}.`, with: [], choices };
   }
   const [a, b] = [game.vars(w!.a).name, game.vars(w!.b).name];
-  return { kind, title: 'A fight', text: `${a![0]!.toUpperCase()}${a!.slice(1)} and ${b} are at each other.`, with: [w!.a, w!.b], choices };
+  return { kind, title: 'A fight.', text: `${a![0]!.toUpperCase()}${a!.slice(1)} and ${b} are at each other.`, with: [w!.a, w!.b], choices };
 }
 
 export function registerTense(api: ModApi, unfit: (game: Game, who: Id) => string | null): void {
@@ -75,7 +75,10 @@ export function registerTense(api: ModApi, unfit: (game: Game, who: Id) => strin
     explicitTarget: true,
     priority: 99,
     visible: (ctx) => !!ctx.actor.isPlayer && anyoneCanFight(ctx.game) && !boutOf(ctx.game.world) && !standoffOf(ctx.game.world),
-    available: (ctx) => couldFace(ctx.game, ctx.actor.id, ctx.target!) && (unfit(ctx.game, ctx.actor.id) ?? true),
+    available: (ctx) =>
+      couldFace(ctx.game, ctx.actor.id, ctx.target!) &&
+      ![brawlOf(ctx.game.world)?.a, brawlOf(ctx.game.world)?.b].includes(ctx.target!.id) &&
+      (unfit(ctx.game, ctx.actor.id) ?? true),
     perform: (ctx) => void mayBolt(ctx.game, squareUp(ctx.game, ctx.actor.id, ctx.target!.id)),
   });
   api.action({
@@ -100,16 +103,16 @@ export function registerTense(api: ModApi, unfit: (game: Game, who: Id) => strin
     visible: (ctx) => !!facing(ctx),
     variants(ctx) {
       const { game, actor } = ctx;
-      const name = game.displayName(actor.id, facing(ctx)!.foe);
+      const { them } = game.vars(facing(ctx)!.foe) as { them: string };
       const drawn = styles(game).filter((s) => s.weapons.length && !styleTrouble(game, actor.id, s, true));
       return [
-        { key: BARE_HANDS, label: `Hit ${name}` },
+        { key: BARE_HANDS, label: `Hit ${them}` },
         ...drawn.map((s) => {
           const w = weaponOf(
             game,
             s.weapons.find((id) => game.has(actor.id, id) > 0)!,
           );
-          return { key: s.id, label: `Use your ${w?.label.toLowerCase() ?? s.label.toLowerCase()} on ${name}` };
+          return { key: s.id, label: `Use your ${w?.label.toLowerCase() ?? s.label.toLowerCase()} on ${them}` };
         }),
       ];
     },

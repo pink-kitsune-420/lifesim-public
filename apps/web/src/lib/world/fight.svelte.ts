@@ -221,13 +221,15 @@ export class FightState {
     this.since = performance.now();
     const b = blow as Blow | null;
     if (b) this.sparks(b);
-    if (b?.winner) this.call(b.winner, b.ending);
+    if (b?.winner || b?.ending) this.call(b.winner, b.ending);
     return b;
   }
 
   /** It is decided. Anyone going down gets the time to do it. */
-  private call(winner: 'you' | 'them', ending?: BoutEnding): void {
-    this.over = { at: performance.now() + (ending === 'touches' || !ending ? 1100 : FALL_MS), winner, ending };
+  private call(winner: 'you' | 'them' | undefined, ending?: BoutEnding): void {
+    const quick = !ending || ending === 'touches' || ending === 'parted';
+    if (ending === 'parted') this.said = 'Someone has hold of you. It is over.';
+    this.over = { at: performance.now() + (quick ? 1100 : FALL_MS), winner, ending };
   }
 
   private trickDone(by: 'you' | 'them', trick: Trick): { push?: number; over?: BoutEnding } | null {
@@ -241,7 +243,8 @@ export class FightState {
     const r = res as ReturnType<typeof useTrick> | null;
     if (!r) return null;
     if (r.worked) this.show(by, trick);
-    if (r.winner) this.call(r.winner, r.ending);
+    if (r.winner || r.ending) this.call(r.winner, r.ending);
+    if (r.ending === 'parted' && this.play) this.play.done = true;
     return { push: r.push, over: r.winner ? (r.ending ?? 'out') : undefined };
   }
 

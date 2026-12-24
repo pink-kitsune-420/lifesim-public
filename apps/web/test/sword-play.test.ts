@@ -101,6 +101,19 @@ describe('a live stroke', () => {
   });
 });
 
+describe('being pulled apart', () => {
+  it('stops both, with nobody going down', () => {
+    let blows = 0;
+    const { p, run } = play({ real: true, land: () => (blows++, touch({ ending: 'parted' })) });
+    p.strike('side');
+    run(0.6);
+    expect(p.done).toBe(true);
+    run(6, 1.3, () => p.strike('high'));
+    expect(blows).toBe(1);
+    expect(p.lies).toBeNull();
+  });
+});
+
 describe('guards', () => {
   it('are best raised just before the blow', () => {
     expect(guardTiming('shield-high', 0.02)).toBeLessThan(0.2);
@@ -252,6 +265,40 @@ describe('a bout in the open world', () => {
     expect(ctrl.getPlayer().stance).toBeUndefined();
   });
 
+  it('puts people face to face before a fight, and residents at each other, and lets go of both', () => {
+    const { game, ctrl } = yard();
+    ctrl.syncFromGame();
+    const them = ctrl.getNpcsInRoom().find((n) => n.id === 'edda')!;
+    const step = (n: number) => {
+      for (let i = 0; i < n; i++) ctrl.step(1 / 30, { moveX: 0, moveZ: 0 });
+    };
+    ctrl.setTension({ kind: 'faced', with: ['edda'], mood: 'angry', look: true });
+    step(40);
+    const me = ctrl.getPlayer();
+    const turnedTo = (a: { x: number; z: number; yawRad: number }, b: { x: number; z: number }) =>
+      Math.cos(a.yawRad - Math.atan2(b.x - a.x, b.z - a.z));
+    expect(me.stance?.hold).toBe('fists');
+    expect(turnedTo(me, them)).toBeGreaterThan(0.99);
+    expect(ctrl.getNpcsInRoom().find((n) => n.id === 'edda')!.stance).toBeDefined();
+    expect(ctrl.getRival()).toMatchObject({ x: them.x, z: them.z });
+    // Someone who wants none of it doesn't put their fists up.
+    ctrl.setTension({ kind: 'faced', with: ['edda'], mood: 'scared', look: true });
+    expect(ctrl.getNpcsInRoom().find((n) => n.id === 'edda')!.stance).toBeUndefined();
+    ctrl.setTension(null);
+    expect(ctrl.getPlayer().stance).toBeUndefined();
+
+    game.emit('move', { who: 'tibalt', to: 'castle.yard' });
+    ctrl.syncFromGame();
+    ctrl.setTension({ kind: 'brawl', with: ['edda', 'tibalt'], look: false });
+    step(120);
+    const [a, b] = ['edda', 'tibalt'].map((id) => ctrl.getNpcsInRoom().find((n) => n.id === id)!);
+    expect(Math.hypot(a!.x - b!.x, a!.z - b!.z)).toBeCloseTo(1, 1);
+    expect(turnedTo(a!, b!)).toBeGreaterThan(0.99);
+    expect([a!.stance, b!.stance].every(Boolean)).toBe(true);
+    expect(ctrl.getRival()).toBeNull();
+    ctrl.setTension(null);
+    expect(ctrl.getNpcsInRoom().some((n) => n.stance)).toBe(false);
+  });
   it('walks more slowly on a hurt leg', () => {
     const walked = (pace: number) => {
       const { ctrl, go } = yard();

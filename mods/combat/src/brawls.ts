@@ -109,7 +109,7 @@ export function settleBrawl(game: Game, a: Id, b: Id, place: Id, watched = false
   if (watched) {
     const [w, l] = [game.vars(won), game.vars(lost)];
     game.narrate(
-      `It ends with ${l.name} on one knee and ${w.name} standing over ${l.them}, not looking pleased about it. ${l.Name} leave${l.s}.`,
+      `It ends with ${l.name} on one knee and ${w.name} standing over ${l.them}, not looking pleased about it. ${l.They} leave${l.s} without a word.`,
       'warn',
       place,
     );

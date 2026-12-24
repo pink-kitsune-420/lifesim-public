@@ -75,7 +75,10 @@
   const settingName = $derived(settings.find((m) => m.id === setting)?.name ?? 'lifesim');
   const pickSetting = (id: string) => session.setEnabled(modsForSetting(session.allMods, id, session.enabled, DEFAULT_MODS));
   const toggleTag = (t: string) => (tagFilter = tagFilter.includes(t) ? tagFilter.filter((x) => x !== t) : [...tagFilter, t]);
-  const worldOptions = $derived(session.preview.content.worldOptions.all());
+  /** With what this story starts with in place of the defaults. */
+  const worldOptions = $derived.by(() =>
+    session.preview.content.worldOptions.all().map((o) => ({ ...o, default: chosen?.options?.[o.id] ?? o.default })),
+  );
   let optionValues = $state<Record<string, SettingValue>>({});
   const optionValue = (id: string, fallback: SettingValue) => optionValues[id] ?? fallback;
 

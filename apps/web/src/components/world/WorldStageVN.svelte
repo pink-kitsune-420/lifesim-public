@@ -1,7 +1,7 @@
 <script lang="ts">
   import { skylineAt } from '../../lib/world/skyline';
   import { onDestroy, onMount } from 'svelte';
-  import { boutOf, isAdultHooksAllowed, roomsOfPlace } from '@lifesim/bundled';
+  import { boutOf, isAdultHooksAllowed, roomsOfPlace, standoffOf } from '@lifesim/bundled';
   import { ADULT_AGE, SLOTS, fmtClock } from '@lifesim/engine';
   import { currentArtStyle } from '../../lib/art-style.svelte';
   import {
@@ -18,6 +18,8 @@
   import { ui } from '../../lib/ui.svelte';
   import type { Interactable } from '../../lib/world/interactables';
   import AnimalCare from './AnimalCare.svelte';
+  import HoldButton from './HoldButton.svelte';
+  import TensePanel from './TensePanel.svelte';
   import FightHud from './FightHud.svelte';
   import SpellBook from './SpellBook.svelte';
   import PutPicker from './PutPicker.svelte';
@@ -170,11 +172,12 @@
   /** Whoever you are fighting has all your attention. */
   const foeId = $derived.by(() => {
     session.version;
-    return session.game ? (boutOf(session.game.world)?.foe ?? null) : null;
+    return session.game ? (boutOf(session.game.world)?.foe ?? standoffOf(session.game.world)?.foe ?? null) : null;
   });
   const focusedNpc = $derived(roomNpcs.find((n) => n.id === (foeId ?? focusedNpcId)) ?? roomNpcs[0] ?? null);
+  const holdable = $derived(street.reach.find((i) => i.kind === 'person' && i.target === focusedNpc?.id)?.hold);
   /** Fights and spells take the story's place for as long as they last. */
-  const aside = $derived((!!street.fight.view || !!street.magic) && !showHistory);
+  const aside = $derived((!!street.fight.view || !!street.magic || !!street.tense) && !showHistory);
   const activeDialogSpeaker = $derived.by(() => {
     session.version;
     const g = session.game;
@@ -457,11 +460,11 @@
           .slice(-2)
           .map((l) => l.text)
           .join(' ')}
-      />{:else if street.magic}<SpellBook {street} compact />{:else if street.putting}<PutPicker
+      />{:else if street.tense}<TensePanel {street} compact />{:else if street.magic}<SpellBook {street} compact />{:else if street.putting}<PutPicker
         {street}
         compact
       />{:else if street.caring}<AnimalCare {street} compact />{/if}
-    {#if (around.length > 0 || street.caster) && !showHistory && !street.putting && !street.caring && !street.magic && !street.fight.view}
+    {#if (around.length > 0 || street.caster) && !showHistory && !street.putting && !street.caring && !street.magic && !street.fight.view && !street.tense}
       <div class="vn-around" role="group" aria-label="Around you">
         {#each around as thing (thing.id)}
           <button
@@ -502,6 +505,7 @@
             >
               Interact with {focusedNpc.shortName}
             </button>
+            {#if holdable}<HoldButton {street} who={focusedNpc.id} label={holdable} name={focusedNpc.shortName} />{/if}
           {/if}
         </div>
       </div>

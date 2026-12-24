@@ -517,7 +517,7 @@
     keysHeld.right = false;
     keysHeld.sprint = false;
     street.airKeys.letGo();
-    street.fight.letGo();
+    street.letGo();
     if (turning) stopTurning();
     joystickActive = false;
     joystickVec = { x: 0, y: 0 };
@@ -557,7 +557,7 @@
       document.querySelector('dialog:modal')
     )
       return;
-    if (street.fight.press(e)) return;
+    if (street.fight.press(e) || street.press(e)) return;
     const k = e.key.toLowerCase();
     if (k === 'w' || e.key === 'ArrowUp') keysHeld.forward = true;
     else if (k === 's' || e.key === 'ArrowDown') keysHeld.backward = true;
@@ -583,6 +583,7 @@
   function onKeyUp(e: KeyboardEvent) {
     street.airKeys.release(e);
     street.fight.release(e);
+    street.release(e);
     const k = e.key.toLowerCase();
     if (k === 'w' || e.key === 'ArrowUp') keysHeld.forward = false;
     else if (k === 's' || e.key === 'ArrowDown') keysHeld.backward = false;
@@ -925,7 +926,7 @@
       // Step back a little if that brings the far wall, and whoever works there, into view.
       if (!outside) s = Math.max(s * 0.88, Math.min(s, (ch - 60) / (lies.d * kz + WALL_HEIGHT * ky)));
       // Keep clear of the controls.
-      const covered = actPanelInsets(cw, ch, ui.narrow, !!partner, worldCtrl.duel ? street.fight.height : 0);
+      const covered = actPanelInsets(cw, ch, ui.narrow, !!partner, street.covers);
       const vh = ch - closeUp * covered.bottom;
       let nearer = 1.45;
       // Room for both heads, and what they say above them.

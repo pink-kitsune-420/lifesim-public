@@ -87,7 +87,7 @@ describe('picking a fight', () => {
     expect(t.kind).toBe('standoff');
     // Letting it go comes first, and hitting someone is marked for what it is.
     expect(t.choices[0]).toMatchObject({ label: 'Step back', grave: false });
-    expect(t.choices.filter((c) => c.grave).map((c) => c.label)).toEqual(['Hit a tall woman in a worn guard’s coat']);
+    expect(t.choices.filter((c) => c.grave).map((c) => c.label)).toEqual(['Hit her']);
     expect(g.perform(t.choices[0]!.key).ok).toBe(true);
     expect(tenseHere(g)).toBeNull();
     expect(chargeOf(g, g.player.id)).toBeNull();
@@ -158,7 +158,7 @@ describe('what it leaves behind', () => {
     expect(g.axis('hazel', g.player.id, 'rel.trust')).toBeLessThan(before.hazel);
     expect(grudgeOf(g, 'tibalt', g.player.id)).toMatchObject({ weight: 2 });
     expect(chargeOf(g, g.player.id)).toMatchObject({ what: 'a beating', caught: true });
-    expect(tenseHere(g)).toMatchObject({ kind: 'law', title: 'Two of the castle guard' });
+    expect(tenseHere(g)).toMatchObject({ kind: 'law', title: 'Two of the castle guard.' });
     // It is news.
     const facts = g.world.flags.facts as unknown as { text: string; known: { who: Id }[] }[];
     const news = facts.find((f) => /in a fight/.test(f.text))!;

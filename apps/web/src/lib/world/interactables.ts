@@ -6,6 +6,7 @@ import {
   atHome,
   boardItem,
   boutOf,
+  brawlOf,
   deckItem,
   doorClosed,
   needsEquipment,
@@ -16,6 +17,7 @@ import {
   STRAW,
   STREET,
   chosenStyle,
+  couldFace,
   fallenOf,
   foesHere,
   lessonsHere,
@@ -53,6 +55,8 @@ export interface Interactable {
   surface?: Surface;
   /** Something else to do about it than what the button says. */
   more?: string;
+  /** Something that has to be held down, so that nobody does it by mistake. */
+  hold?: string;
 }
 
 /** What a game table still needs, matching the rules of the Actions menu. */
@@ -139,12 +143,17 @@ export function interactablesNear(game: Game, ctrl: WorldController, everything 
         blocked: stationBlocked(game, st),
         station: st,
       });
+  const brawl = brawlOf(game.world);
   for (const n of ctrl.getNpcsPresent()) {
+    // Two people with their hands full of each other are past talking to.
+    if (brawl && (n.id === brawl.a || n.id === brawl.b)) continue;
     if (far(n) > reach(REACH.person) || fallenOf(game.world.characters[n.id])) continue;
     // Someone on their way somewhere stops first.
     const passing = game.world.characters[n.id]?.location === STREET;
     const verb = passing ? 'Say hello' : 'Talk';
-    out.push({ id: `person:${n.id}`, kind: 'person', label: n.name, detail: n.doing, verb, x: n.x, z: n.z, blocked: null, target: n.id });
+    const who = game.world.characters[n.id];
+    const hold = who && couldFace(game, game.player.id, who) && !unfitToFight(game, game.player.id) ? 'Square up' : undefined;
+    out.push({ id: `person:${n.id}`, kind: 'person', label: n.name, detail: n.doing, verb, x: n.x, z: n.z, blocked: null, target: n.id, hold });
   }
   // Someone to cross wooden swords with, or the straw man.
   if (!boutOf(game.world))

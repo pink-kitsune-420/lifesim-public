@@ -76,6 +76,8 @@ export function keysForMode(walkable: boolean): [string, string][] {
     ['F', 'Act: everything you can do (type to search, ↓ to the list)'],
     ['J K L I', 'In a bout: strike high, to the side, low, or thrust'],
     ['F, C, Space', 'In a bout: shield up, shield low, step back'],
+    ['X (hold)', 'Square up to someone. Nobody is hit until you choose to'],
+    ['1 – 9', 'In a fight: spells. Face to face: what to do about it'],
     ['1 – 6', 'Do one of the visible things in Now'],
     ['B', 'Open Bag & Pockets'],
     ['P or Esc', 'Menu: settings, save/load, Story Director…'],

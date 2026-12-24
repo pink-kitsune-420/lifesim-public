@@ -26,7 +26,10 @@ export function setStandoff(game: Game, standoff: Standoff | null): void {
 }
 
 const say = (game: Game, who: Id, lines: readonly string[]): string =>
-  fill(lines[Math.min(lines.length - 1, Math.floor(game.rng.next() * lines.length))]!, game.vars(who));
+  fill(lines[Math.min(lines.length - 1, Math.floor(game.rng.next() * lines.length))]!, {
+    ...game.vars(who),
+    doesnt: game.vars(who).s ? 'doesn’t' : 'don’t',
+  });
 
 /** Something they wrote down about you, or you about them, that has not been settled. */
 export interface Grudge {
@@ -65,16 +68,16 @@ function boldness(game: Game, who: Id, foe: Id): number {
 
 const REACTS: Record<Mood, readonly string[]> = {
   scared: [
-    '{Name} takes a step back, both hands where you can see them. “Whatever this is, I don’t want it.”',
-    'The colour goes out of {name}. {They} look{s} past you for someone, anyone.',
+    '{They} take{s} a step back, both hands where you can see them. “Whatever this is, I don’t want it.”',
+    'The colour goes out of {their} face. {They} look{s} past you for someone, anyone.',
   ],
   steady: [
-    '{Name} doesn’t move. “Think about this,” {they} say{s}, quite calmly. “Go on. Take your time.”',
-    '{Name} looks at your hands, and then at your face, and waits.',
+    '{They} {doesnt} move. “Think about this,” {they} say{s}, quite calmly. “Go on. Take your time.”',
+    '{They} look{s} at your hands, and then at your face, and wait{s}.',
   ],
   angry: [
-    '{Name} comes up to meet you. “Go on, then. Go on.”',
-    '{Name} lets out a breath and puts {their} fists up as if {they} had been waiting all week for it.',
+    '{They} come{s} up to meet you. “Go on, then. Go on.”',
+    '{They} let{s} out a breath and put{s} {their} fists up as if {they} had been waiting all week for it.',
   ],
 };
 
@@ -105,9 +108,9 @@ export function backDown(game: Game): void {
   if (s.by === 'you') {
     game.relate(s.foe, s.who, { 'rel.tension': -4 });
     const after = {
-      scared: `${v.Name} breathes out, and goes on watching you.`,
-      steady: `“Good,” says ${v.name}, and means it.`,
-      angry: `“Thought so,” says ${v.name}.`,
+      scared: `${v.They} breathe${v.s} out, and keep${v.s} watching you.`,
+      steady: `“Good,” ${v.they} say${v.s}, and mean${v.s} it.`,
+      angry: `“Thought so,” ${v.they} say${v.s}.`,
     };
     return game.narrate(`You step back and let your hands drop. ${after[s.mood]}`, 'info');
   }
@@ -133,7 +136,7 @@ export function talkDown(game: Game): void {
     setStandoff(game, null);
     game.relate(s.foe, s.who, { 'rel.tension': -18, 'rel.trust': 4 });
     game.setRelFlag(s.foe, s.who, 'grudge', null);
-    game.narrate(`It takes a while, and some of it is hard to say. ${v.Name} let${v.s} go of it a little at a time. “All right. All right.”`, 'good');
+    game.narrate(`It takes a while, and some of it is hard to say. ${v.Name} lets go of it a little at a time. “All right. All right.”`, 'good');
     game.remember(s.foe, [s.who], `${game.char(s.who).name} talked me out of a fight, and was right to.`, { kind: 'life', salience: 5 });
     return;
   }
@@ -151,7 +154,7 @@ export function comeToBlows(game: Game, by: Side, style: Id = BARE_HANDS): Bout 
   const [mine, theirs] = [weaponOf(game, bout.you.weapon), weaponOf(game, bout.them.weapon)];
   const v = game.vars(foe);
   const drawn = mine && mine.look !== 'none' ? `You have the ${mine.label.toLowerCase()} in your hand.` : 'It is fists.';
-  const starts = by === 'you' ? 'You go for it.' : `${v.Name} swing${v.s} first.`;
+  const starts = by === 'you' ? 'You go for it.' : `${v.Name} swings first.`;
   const back = theirs && theirs.look !== 'none' ? ` ${v.They} ${v.has} a ${theirs.label.toLowerCase()}.` : '';
   game.narrate(`${starts} ${drawn}${back}`, 'warn');
   return bout;
@@ -199,7 +202,7 @@ export function stepStandoff(game: Game): void {
   if (!v || c.flags.fallen || c.location !== s.place || game.char(s.who).location !== s.place) return;
   if (s.by === 'you') return game.narrate(`The moment passes. ${v.Name} moves off without turning ${v.their} back on you.`, 'info');
   restUntil(game, s.foe, s.who, 2);
-  game.narrate(`${v.Name} jab${v.s} a finger at your chest. “Next time.” Then ${v.they} ${v.is} gone.`, 'warn');
+  game.narrate(`${v.Name} jabs a finger at your chest. “Next time.” Then ${v.they} ${v.is} gone.`, 'warn');
   sendOff(game, s.foe, 60);
 }
 

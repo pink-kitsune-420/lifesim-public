@@ -1,6 +1,8 @@
 <script lang="ts">
   import AnimalCare from './AnimalCare.svelte';
   import FightHud from './FightHud.svelte';
+  import HoldButton from './HoldButton.svelte';
+  import TensePanel from './TensePanel.svelte';
   import PutPicker from './PutPicker.svelte';
   import SpellBook from './SpellBook.svelte';
   import { session } from '../../lib/session.svelte';
@@ -12,6 +14,8 @@
   // Room for three; putting something down stays on offer beside a table full of things.
   const top = $derived(street.reach.find((i) => i.kind === 'surface'));
   const prompts = $derived(top ? [...street.reach.filter((i) => i !== top).slice(0, 2), top] : street.reach.slice(0, 3));
+  /** The one X is for. */
+  const holds = $derived(street.keyed('x') ? null : street.reach.find((i) => i.hold));
   const going = $derived(street.busy || !!session.timedActivity);
   const keys = $derived(street.airKeys);
   /** Goes on for as long as it is held. */
@@ -71,12 +75,12 @@
       {/if}
     </div>
   {/if}
-  {#if street.fight.view}<FightHud fight={street.fight} />{:else if street.magic}<SpellBook {street} />{:else if street.putting}<PutPicker
+  {#if street.fight.view}<FightHud fight={street.fight} />{:else if street.tense}<TensePanel {street} />{:else if street.magic}<SpellBook
       {street}
-    />{:else if street.caring}<AnimalCare {street} />{/if}
+    />{:else if street.putting}<PutPicker {street} />{:else if street.caring}<AnimalCare {street} />{/if}
   <div class="prompts">
     {#if notice}<div class="notice" role="status">{notice}</div>{/if}
-    {#each street.putting || street.caring || street.magic || street.fight.view ? [] : prompts as thing (thing.id)}
+    {#each street.putting || street.caring || street.magic || street.fight.view || street.tense ? [] : prompts as thing (thing.id)}
       <div class="prompt" data-testid={thing.kind === 'door' || thing.kind === 'station' ? `world-${thing.kind}-prompt` : 'world-prompt'}>
         <span>
           <strong>{thing.label}</strong>
@@ -87,6 +91,9 @@
           {:else if thing === street.keyed('x')}<span class="kbd" aria-hidden="true">[X]</span>{/if}
           {thing.verb}
         </button>
+        {#if thing.hold && thing.target}
+          <HoldButton {street} who={thing.target} label={thing.hold} name={thing.label} hint={thing === holds ? 'X' : null} />
+        {/if}
         {#if thing.more}<button type="button" onclick={() => street.more(thing)}>{thing.more}</button>{/if}
       </div>
     {/each}

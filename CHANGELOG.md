@@ -17,6 +17,12 @@ Each mod also carries its own semver in its definition; breaking data changes sh
   dazed, bleed, are knocked out, yield and, where the world allows it, die or lose a hand or a foot. Someone knocked out lies
   where they fell until they come round. Three settings decide how far it goes: training only, real or deadly fights, losing
   limbs (off to begin with) and showing blood. If a deadly fight kills you, you can go back to just before it.
+- **Fights with anyone, never by accident.** Hold X, or the Square up button, beside someone to face them. Nobody is hit yet: they
+  may back off, stand their ground, get angry or leave, and you can step back. Hitting them is a separate choice, and so is
+  using a weapon. Onlookers pull people apart, and an attack is remembered by whoever saw it, becomes gossip, and brings
+  someone to ask about it: pay the fine, go with them, or run. People with a grudge may come looking for you, and can be talked down
+  or walked away from. Residents who have badly fallen out sometimes fight each other, and you can get between them. One setting,
+  "Fights with anyone", turns all of this off, and a story can start with it off.
 - **Ways of fighting.** Sword and shield, longsword, staff or bare hands, each with its own strokes, guard, reach and stance.
   Change between them before or during a fight.
 - **Spells, healing and curses.** Learn them from a healer or an old book, then cast them in a fight (keys 1 to 9) or from the
@@ -173,6 +179,8 @@ Each mod also carries its own semver in its definition; breaking data changes sh
 
 ### Fixed
 
+- Number keys cast spells in a fight again after switching views, instead of pressing a button in the action bar.
+- Someone you are fighting no longer walks off because it is time for work.
 - Medieval houses have plaster and timber gable ends in place of solid thatch, and in 2D a house only lowers its walls once it
   hides you to the waist.
 - Castle and town walls, and houses with a stone base, draw whole in the 2D views: no missing battlements or false ledges.
@@ -184,7 +192,6 @@ Each mod also carries its own semver in its definition; breaking data changes sh
 - Opening a park or any other place without rooms no longer crashes the 3D, 2.5D, Side and Top-Down views.
 - Rooms in a place with "bed" in its name, such as a two-bed flat, are no longer all styled as bedrooms.
 - The 3D world's sky follows the time of day; its colours were being ignored.
-
 ## [0.10.0-alpha.7] - 2026-12-22
 
 ### Changed
