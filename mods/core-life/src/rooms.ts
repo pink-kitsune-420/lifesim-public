@@ -2,17 +2,8 @@
 // Bedroom, Bathroom, Espresso Counter, Study Alcoves, etc.) with instant switching, automatic room-stepping
 // on contextual actions, and full Pack v2 extensibility — without inflating travel maps or breaking schedules.
 
-import {
-  routineAt,
-  type Game,
-  type World,
-  type Id,
-  type ModApi,
-  type Place,
-  type RoomDef,
-  type RoomSpotDef,
-  type RoomSpotPosture,
-} from '@lifesim/engine';
+import { type Game, type World, type Id, type ModApi, type Place, type RoomDef, type RoomSpotDef, type RoomSpotPosture } from '@lifesim/engine';
+import { residentDoing } from './living';
 
 /** Resolve the natural default room inside `place` for a furniture/appliance slot. */
 export function defaultRoomForFurniture(place: Place | undefined, def: { slot: string }): string {
@@ -1294,66 +1285,15 @@ export function npcRoomId(place: Place | undefined, npcId: string, busy = false)
   return pool[h % pool.length]!.id;
 }
 
-function hashStr(s: string): number {
-  let h = 0;
-  for (let i = 0; i < s.length; i++) h = (h * 31 + s.charCodeAt(i)) >>> 0;
-  return h;
-}
-
-function defaultNpcSpot(place: Place, npcId: string, busy: boolean): { roomId: string; spotId: string } | undefined {
-  const rooms = roomsOfPlace(place);
-  if (!rooms.length) return undefined;
-  if (busy) {
-    for (const r of rooms) {
-      const workSpot = spotsOfRoom(r).find((s) => s.tags?.includes('work'));
-      if (workSpot) return { roomId: r.id, spotId: workSpot.id };
-    }
-  }
-  const candidates: { roomId: string; spotId: string }[] = [];
-  for (const r of rooms) {
-    if (r.id === 'bathroom' || r.id === 'bedroom' || r.id === 'locker') continue;
-    for (const s of spotsOfRoom(r)) {
-      if (s.tags?.includes('work')) continue;
-      candidates.push({ roomId: r.id, spotId: s.id });
-    }
-  }
-  if (!candidates.length) {
-    const fallbackRoom = rooms[0]!;
-    const fallbackSpot = defaultSpotOfRoom(fallbackRoom);
-    return fallbackSpot ? { roomId: fallbackRoom.id, spotId: fallbackSpot.id } : undefined;
-  }
-  return candidates[hashStr(npcId) % candidates.length]!;
-}
-
-/** Resolve an NPC's live `{ roomId, spotId }` inside `place` (using dynamic `npcSpots` state or role-aware default). */
+/** The room and spot a resident is at inside `place`, if they're there. */
 export function npcLocationOf(
   game: Game,
   place: Place | undefined,
   npcId: string,
 ): { roomId: string; spotId: string; spot: RoomSpotDef; room: RoomDef; busy: boolean } | undefined {
-  if (!place) return undefined;
-  const rooms = roomsOfPlace(place);
-  if (!rooms.length) return undefined;
-  const npc = game.world.characters[npcId];
-  const busy = !!npc && (!!routineAt(npc, game.world.time)?.busy || !!npc.activity);
-
-  const stored = (game.world.flags.npcSpots as Record<string, Record<string, { room: string; spot: string }>> | undefined)?.[place.id]?.[npcId];
-  let roomId = stored?.room;
-  let spotId = stored?.spot;
-
-  // Busy/working staff stay at their work station rather than wandering into guest seats
-  if (busy || !roomId || !spotId) {
-    const def = defaultNpcSpot(place, npcId, busy);
-    if (!def) return undefined;
-    roomId = def.roomId;
-    spotId = def.spotId;
-  }
-
-  const room = rooms.find((r) => r.id === roomId) ?? rooms[0]!;
-  const spots = spotsOfRoom(room);
-  const spot = spots.find((s) => s.id === spotId) ?? defaultSpotOfRoom(room);
-  if (!spot) return undefined;
-  return { roomId: room.id, spotId: spot.id, spot, room, busy };
+  if (!place || game.world.characters[npcId]?.location !== place.id) return undefined;
+  const at = residentDoing(game, npcId);
+  return at ? { roomId: at.room.id, spotId: at.spot.id, spot: at.spot, room: at.room, busy: at.busy } : undefined;
 }
 
 /** Walk the player over to `npcId`'s room and right next to them (sharing their booth/sofa, or standing across the counter). */
@@ -1372,6 +1312,8 @@ export function walkToNpc(game: Game, npcId: Id): boolean {
     const openSpot = spots.find((s) => s.id !== loc.spotId && !s.tags?.includes('work'));
     if (openSpot) targetSpotId = openSpot.id;
   }
+  // They stay put for the company rather than wandering off mid-sentence.
+  if (!loc.busy) game.emit('room.npcSpot', { place: place.id, who: npcId, room: loc.roomId, spot: loc.spotId, until: game.world.time + 60 });
   return enterSpot(game, place.id, loc.roomId, targetSpotId);
 }
 
@@ -1393,12 +1335,12 @@ export function registerRoomSystem(api: ModApi): void {
     describe: () => null,
   });
 
-  api.event<{ place: Id; who: Id; room: string; spot: string }>({
+  api.event<{ place: Id; who: Id; room: string; spot: string; until?: number }>({
     id: 'room.npcSpot',
     reduce(world, d) {
-      const all = { ...((world.flags.npcSpots as Record<string, Record<string, { room: string; spot: string }>> | undefined) ?? {}) };
+      const all = { ...((world.flags.npcSpots as Record<string, Record<string, { room: string; spot: string; until?: number }>> | undefined) ?? {}) };
       const byPlace = { ...(all[d.place] ?? {}) };
-      byPlace[d.who] = { room: d.room, spot: d.spot };
+      byPlace[d.who] = { room: d.room, spot: d.spot, ...(d.until ? { until: d.until } : {}) };
       all[d.place] = byPlace;
       world.flags.npcSpots = all;
     },
@@ -1419,38 +1361,6 @@ export function registerRoomSystem(api: ModApi): void {
     if (map[to] !== rooms[0]!.id || (firstSpot && smap[to] !== firstSpot.id)) {
       game.emit('room.enter', { place: to, room: rooms[0]!.id, ...(firstSpot ? { spot: firstSpot.id } : {}) });
     }
-  });
-
-  // Living NPC spot wandering: every 15 minutes, unbusy NPCs in the player's current multi-room venue occasionally stroll to a new seat/room
-  api.system({
-    id: 'core-life.room-npcs',
-    every: 15,
-    run(game) {
-      const place = game.world.places[game.player.location];
-      const rooms = roomsOfPlace(place);
-      if (!place || rooms.length < 2) return;
-
-      const socialSpots: { roomId: string; spotId: string }[] = [];
-      for (const r of rooms) {
-        if (r.id === 'bathroom' || r.id === 'bedroom' || r.id === 'locker') continue;
-        for (const s of spotsOfRoom(r)) {
-          if (s.tags?.includes('work')) continue;
-          socialSpots.push({ roomId: r.id, spotId: s.id });
-        }
-      }
-      if (socialSpots.length < 2) return;
-
-      const present = game.presentAt(place.id, game.player.id);
-      for (const npc of present) {
-        if (npc.activity || routineAt(npc, game.world.time)?.busy) continue;
-        if (game.rng.next() >= 0.35) continue;
-        const cur = npcLocationOf(game, place, npc.id);
-        const choices = socialSpots.filter((c) => !cur || c.roomId !== cur.roomId || c.spotId !== cur.spotId);
-        if (!choices.length) continue;
-        const pick = choices[Math.floor(game.rng.next() * choices.length)]!;
-        game.emit('room.npcSpot', { place: place.id, who: npc.id, room: pick.roomId, spot: pick.spotId });
-      }
-    },
   });
 
   // ---- Spot-native everyday life actions (with home furniture synergy) ----

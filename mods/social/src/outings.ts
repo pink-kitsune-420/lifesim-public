@@ -27,7 +27,7 @@ export function outingTopic(game: Game, who: Id, r: number): string {
 export function holdFor(game: Game, who: Id, place: Id, minutes: number): void {
   const appt = game.char(who).flags.appointment as { until: number } | undefined;
   if (appt && appt.until > game.world.time) return;
-  game.setFlag(who, 'appointment', { place, from: game.world.time, until: game.world.time + minutes });
+  game.setFlag(who, 'appointment', { place, from: game.world.time, until: game.world.time + minutes, together: true });
 }
 
 const num = (c: StoryCtx, k: string) => Number(c.vars[k] ?? 0);

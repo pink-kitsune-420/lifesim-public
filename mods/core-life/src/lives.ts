@@ -3,6 +3,7 @@
 // same rates, so detail changes how finely time is sliced, not what happens.
 
 import { inWindow, minuteOfDay, routineAt, weekdayOf, type Character, type Game, type Id, type ModApi } from '@lifesim/engine';
+import { tripOf } from './living';
 import { DIFFICULTY, difficultyOf, MONEY, NEEDS } from './index';
 
 /** Weekly money for a resident, in the setting's currency (set by a setting mod in `flags.budget`). */
@@ -27,7 +28,7 @@ export type Sleep = {
   to: number;
 };
 
-export type Doing = 'asleep' | 'home' | 'working' | 'out';
+export type Doing = 'asleep' | 'home' | 'working' | 'out' | 'travelling';
 
 const DEFAULT_SLEEP: Sleep = { from: 23, to: 7 };
 const HUNGRY = 45;
@@ -41,12 +42,17 @@ export const isResident = (c: Character) => !c.isPlayer && !!c.routine;
 const sleepOf = (c: Character) => (c.flags.sleep as unknown as Sleep | undefined) ?? DEFAULT_SLEEP;
 const budgetOf = (c: Character) => c.flags.budget as unknown as Budget | undefined;
 
+/** At home in bed in their sleep window, or having a nap because they're worn out. */
+export function isAsleep(game: Game, c: Character, t = game.world.time): boolean {
+  const s = sleepOf(c);
+  return c.location === c.homeId && (inWindow(minuteOfDay(t), s.from * 60, s.to * 60) || game.stat(c.id, 'need.energy') < 20);
+}
+
 /** What a resident is doing at time t, as far as their needs are concerned. */
 export function doing(game: Game, c: Character, t = game.world.time): Doing {
   const home = c.location === c.homeId;
-  const s = sleepOf(c);
-  // In bed in their sleep window, or a nap when they're worn out.
-  if (home && (inWindow(minuteOfDay(t), s.from * 60, s.to * 60) || game.stat(c.id, 'need.energy') < 20)) return 'asleep';
+  if (isAsleep(game, c, t)) return 'asleep';
+  if (tripOf(c)) return 'travelling';
   const block = routineAt(c, t);
   if (block?.busy && block.at === c.location) return 'working';
   return home ? 'home' : 'out';
@@ -101,7 +107,7 @@ export function lifeRow(game: Game, c: Character, hours: number): LifeRow | null
   };
   let meal = false;
   const last = (c.flags.lastMeal as number | undefined) ?? -Infinity;
-  if (what !== 'asleep' && game.stat(c.id, 'need.food') + (d['need.food'] ?? 0) < HUNGRY && t - last >= MEAL_GAP) {
+  if (what !== 'asleep' && what !== 'travelling' && game.stat(c.id, 'need.food') + (d['need.food'] ?? 0) < HUNGRY && t - last >= MEAL_GAP) {
     meal = true;
     d['need.food'] = (d['need.food'] ?? 0) + MEAL;
     if (b) spend(c.location !== c.homeId && money >= OUT_IF * b.mealOut ? b.mealOut : b.mealHome);

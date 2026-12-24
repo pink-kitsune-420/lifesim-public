@@ -307,6 +307,7 @@ export function packToMod(json: unknown): PackResult {
           at: str(b.at) ?? '',
           doing: str(b.doing) ?? '',
           busy: b.busy === true,
+          ...(str(b.act) ? { act: str(b.act) } : {}),
         };
       }),
     };

@@ -85,6 +85,8 @@ export interface RoutineBlock {
   doing?: string;
   /** On the clock: friendly but brief, less open to long talks. */
   busy?: boolean;
+  /** What they mostly do there, as an activity id a mod understands ("exercise", "read"). */
+  act?: Id;
 }
 
 export interface Activity {

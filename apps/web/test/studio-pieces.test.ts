@@ -136,15 +136,13 @@ describe('Individual garments', () => {
   it('requires a known, available, receptive person, rejects a departed recipient and transfers exactly once', () => {
     const g = create(2),
       who = g.player.id;
-    const person = Object.values(g.world.characters).find(
-      (c) => !c.isPlayer && !c.activity && !npcLocationOf(g, g.place(g.player.location), c.id)?.busy,
-    )!;
+    const person = Object.values(g.world.characters).find((c) => !c.isPlayer && !c.activity)!;
     const id = person.id;
+    g.emit('move', { who: id, to: g.player.location });
     const loc = npcLocationOf(g, g.place(g.player.location), id)!;
     enterRoom(g, g.player.location, loc.roomId);
     const serial = copies(g)[1]!.serial;
     const gift = () => garmentMoves(g).find((o) => o.move.serial === serial && o.move.recipient === id);
-    g.emit('move', { who: id, to: g.player.location });
     expect(gift()).toBeUndefined();
     g.setRelFlag(who, id, 'knowsName', true);
     g.setRelFlag(id, who, 'knowsName', false);

@@ -523,6 +523,12 @@ export {
   needRemedies,
   npcLocationOf,
   npcRoomId,
+  pausedTripOf,
+  residentDoing,
+  stopResident,
+  STREET,
+  tripOf,
+  type ResidentDoing,
   ownedAppliances,
   ownedSeasoningsOf,
   parkedBulkyVehicle,
@@ -848,6 +854,7 @@ export * from './piece-look';
 export * from './dental-state';
 export * from './art-style';
 export * from './world-map-chunks';
+export * from './street-walk';
 export * from './map-svg';
 export * from './assets';
 export * from './pose-rig';

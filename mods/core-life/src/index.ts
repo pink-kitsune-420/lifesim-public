@@ -12,9 +12,11 @@ export { ATTRIBUTES, attributeWord, hasWeatherProtection, recordHabitStep } from
 import { dirtyDishesAt, executeCookRecipe, MAX_SINK_DISHES, planSmartAutoCook, registerCookingSystem } from './cooking';
 export * from './cooking';
 import { enterSpot, preferredSpotForAction, registerRoomSystem } from './rooms';
+import { moveResidents, registerLiving } from './living';
 import { registerStreet } from './street';
 export * from './rooms';
 export * from './street';
+export * from './living';
 import {
   absorbNutrients,
   freshnessOf,
@@ -749,6 +751,7 @@ export const coreLife: ModDefinition = {
     registerCookingSystem(api);
     registerRoomSystem(api);
     registerStreet(api);
+    registerLiving(api);
     registerFoodHealthSystem(api);
     registerChronicHealthSystem(api);
     registerMicroNeeds(api);
@@ -870,28 +873,20 @@ export const coreLife: ModDefinition = {
     api.system({
       id: 'core-life.routines',
       run(game) {
-        const t = game.world.time;
         const player = game.player;
-        for (const c of Object.values(game.world.characters)) {
-          if (c.isPlayer || c.activity || !c.routine) continue;
-          // An appointment (a promised meeting) overrides the routine while it lasts.
-          const appt = c.flags.appointment as { place: string; from: number; until: number } | undefined;
-          const spot = appt && t >= appt.from && t < appt.until ? { at: appt.place } : routineSpot(c, t);
-          const to = spot?.at ?? c.homeId;
-          if (!to || to === c.location || !game.world.places[to]) continue;
-          const from = c.location;
-          game.emit('move', { who: c.id, to });
+        moveResidents(game, (c, from, to, how) => {
           // Comings and goings where the player is (T-903): in the weather, the hour and the place.
-          const v = game.vars(c.id);
-          const watching = !player.activity || !['core-life.sleep', 'core-life.travel'].includes(player.activity.action);
-          if (from === player.location && watching)
-            game.narrate(say(game, 'core-life.leaves', v, { who: c.id, at: from }), 'info', from, { tag: 'departure', who: [c.id] });
-          else if (to === player.location && watching) {
-            game.narrate(say(game, 'core-life.arrives', v, { who: c.id, at: to }), 'info', to, { tag: 'arrival', who: [c.id] });
-            // Someone you know walks in: a "wait until something happens" ends (T-1203). Strangers come and go.
-            if (game.world.relations[player.id]?.[c.id]?.flags.knowsName) game.interrupt(`${game.displayName(player.id, c.id)} arrives.`);
-          }
-        }
+          const at = how === 'leaves' ? from : to;
+          if (at !== player.location) return;
+          if (player.activity && ['core-life.sleep', 'core-life.travel'].includes(player.activity.action)) return;
+          game.narrate(say(game, `core-life.${how}`, game.vars(c.id), { who: c.id, at }), 'info', at, {
+            tag: how === 'leaves' ? 'departure' : 'arrival',
+            who: [c.id],
+          });
+          // Someone you know walks in: a "wait until something happens" ends (T-1203). Strangers come and go.
+          if (how === 'arrives' && game.world.relations[player.id]?.[c.id]?.flags.knowsName)
+            game.interrupt(`${game.displayName(player.id, c.id)} arrives.`);
+        });
       },
     });
 
