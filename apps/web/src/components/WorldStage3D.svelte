@@ -35,6 +35,8 @@
   import type { BodyAnimationId, Rig3DInstance } from '../lib/rig3d/rig3d-types';
   import { effectiveStagePixelRatio } from '../lib/rig3d/studio-review';
   import { resolveStyleProfile, resolveStudioLighting } from '../lib/rig3d/style-profile';
+  import { worldChoreographySession } from '../lib/rig3d/choreography';
+  import { readyForWorldActivity, registerWorldChoreographyProbe, syncWorldStage3DChoreography } from './world/world-choreography-bridge';
   import { applyCharacterToneMapping } from '../lib/rig3d/tone-mapping';
   import { computeWalkMoveVector, createWorldCameraController, ISO_YAW, raycastFloorTarget, type WorldCameraMode } from '../lib/rig3d/world-camera';
   import { BODY_ANIMATION_CATALOG } from '../lib/rig3d/animation-catalog';
@@ -136,6 +138,9 @@
   let activeRoomId = $state('');
   /** What other players know this room or street by. */
   let sharedRoom = $state('');
+  let choreoActiveLabel = $state<string | null>(null);
+  let unsubChoreo: (() => void) | null = null;
+  let unregChoreoProbe: (() => void) | null = null;
   let hairStationModal = $state<'grooming' | 'clinic-hair' | null>(null);
   let statusNotice = $state<string | null>(null);
   let mpRevision = $state(0);
@@ -542,6 +547,10 @@
     return actorVitalityFromGame(session.game, charId ?? session.game?.player.id);
   }
 
+  const standingUp = (me: WorldActorState): Parameters<typeof postureToBodyLoop> => {
+    const [ready] = readyForWorldActivity([me], me.roomId);
+    return [ready!.posture, ready!.locomotion];
+  };
   function syncSecondaryActors(actors: readonly WorldActorState[], dt: number, elapsed: number) {
     if (!scene) return;
     const activeIds = new Set(actors.map((a) => a.id));
@@ -988,6 +997,16 @@
     if (!canvasEl || !session.game) return;
     boundGame = session.game;
     worldCtrl = new WorldController(session.game, activeWear);
+    choreoActiveLabel = worldChoreographySession.active ? (worldChoreographySession.graph?.label ?? 'Activity') : null;
+    unsubChoreo = worldChoreographySession.subscribe(() => {
+      choreoActiveLabel = worldChoreographySession.active ? (worldChoreographySession.graph?.label ?? 'Activity') : null;
+      styleDirty = true;
+      lastRenderSig = '';
+    });
+    unregChoreoProbe = registerWorldChoreographyProbe(
+      () => session.game,
+      () => worldCtrl,
+    );
 
     try {
       renderer = new THREE.WebGLRenderer({ canvas: canvasEl, antialias: false, alpha: true, preserveDrawingBuffer: true });
@@ -1254,7 +1273,7 @@
               ? (directorBodyLoop as BodyAnimationId)
               : ride?.spec.prop === 'bike'
                 ? 'seated'
-                : postureToBodyLoop(player.posture, player.locomotion),
+                : postureToBodyLoop(...standingUp(player)),
           activeModAnimationId: directorModAnim || null,
           motionIntensity: directorIntensity,
           motionRhythm: directorRhythm,
@@ -1278,8 +1297,11 @@
       if (worldMats) actProps3D.update(act, perch, player, playerRig?.getJointWorldPositions() ?? null, worldMats, animElapsed);
       if (actProps3D.group.parent !== scene) scene.add(actProps3D.group);
 
-      const secondary = [...worldCtrl.getNpcsInRoom(), ...companyHere(worldCtrl)];
+      const secondary = readyForWorldActivity([...worldCtrl.getNpcsInRoom(), ...companyHere(worldCtrl)], player.roomId);
       syncSecondaryActors(secondary, animDt, animElapsed);
+      if (session.game) {
+        syncWorldStage3DChoreography(session.game.player.id, playerRig, actorRigs, animDt, player.roomId);
+      }
       if (worldMats && looseThings.update(worldCtrl.getLooseThings(), worldMats)) styleDirty = true;
       if (looseThings.group.parent !== scene) scene.add(looseThings.group);
       if (worldMats && movers3D.update(worldCtrl.getStreetMovers(), worldMats)) styleDirty = true;
@@ -1400,6 +1422,8 @@
   });
 
   onDestroy(() => {
+    unsubChoreo?.();
+    unregChoreoProbe?.();
     cancelAnimationFrame(rafId);
     street.record();
     looseThings.clear();
@@ -1673,6 +1697,11 @@
             <button type="button" aria-label="Zoom out" onclick={() => zoomBy(1.2)}>−</button>
             <button type="button" aria-label="Zoom in" onclick={() => zoomBy(1 / 1.2)}>+</button>
           </div>
+        {/if}
+        {#if choreoActiveLabel}
+          <button type="button" class="hud-btn" data-world-choreo-stop onclick={() => worldChoreographySession.stop()}>
+            End: {choreoActiveLabel}
+          </button>
         {/if}
         <button type="button" class="hud-btn" onclick={() => (directorOpen = !directorOpen)} data-testid="world-director-toggle">
           {directorOpen ? 'Close Director' : 'Director'}

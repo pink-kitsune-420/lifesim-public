@@ -36,6 +36,8 @@
   import type { LooseThing } from '../../lib/world/street-things';
   import type { RideSpec } from '../../lib/world/vehicles';
   import { trafficOf } from '../../lib/world/street-traffic';
+  import { applyProjectedHandTargetsToRig2DFrame, worldChoreographySession } from '../../lib/rig3d/choreography';
+  import { readyForWorldActivity, registerWorldChoreographyProbe, resolveWorldStage2DSideActors } from './world-choreography-bridge';
   import type { WorldPortal } from '../../lib/world/world-interfaces';
   import SpeechBubbles from './SpeechBubbles.svelte';
   import WorldStreetHud from './WorldStreetHud.svelte';
@@ -612,11 +614,24 @@
     ).parts;
 
   const shell = new RoomShellCache();
+  let choreoActiveLabel = $state<string | null>(null);
+  let unsubChoreo: (() => void) | null = null;
+  let unregChoreoProbe: (() => void) | null = null;
 
   onMount(() => {
     if (!canvasEl || !session.game) return;
     boundGame = session.game;
     worldCtrl = new WorldController(session.game, activeWear);
+    choreoActiveLabel = worldChoreographySession.active ? (worldChoreographySession.graph?.label ?? 'Activity') : null;
+    unsubChoreo = worldChoreographySession.subscribe(() => {
+      choreoActiveLabel = worldChoreographySession.active ? (worldChoreographySession.graph?.label ?? 'Activity') : null;
+      dirty = true;
+      lastSig = '';
+    });
+    unregChoreoProbe = registerWorldChoreographyProbe(
+      () => session.game,
+      () => worldCtrl,
+    );
 
     let lastMs = performance.now();
     let elapsed = 0;
@@ -829,8 +844,8 @@
       const snap = projectWorldStageSnapshot({
         game: session.game,
         zone: seen,
-        playerActor: me,
-        secondaryActors: others,
+        playerActor: readyForWorldActivity([me], zone.room.id)[0]!,
+        secondaryActors: readyForWorldActivity(others, zone.room.id),
         stations,
         artStyle: art,
         wearMode: activeWear,
@@ -1169,7 +1184,25 @@
       const illustration = illustrationForFlatStyle('auto', art.render);
       const nextHits: WorldActorHit2D[] = [];
       const actorLabels: { actor: WorldStageActor; px: number; y: number; selected: boolean }[] = [];
-      for (const actor of snap.actors) {
+      const cast = resolveWorldStage2DSideActors(
+        snap.actors,
+        {
+          stageWidth: cw,
+          stageHeight: ch,
+          figureH,
+          figureM: 1.72,
+          turned: (x, z) => turnPoint(x, z, turn),
+          turnRad: (turn * Math.PI) / 2,
+          toScreen: (x, y, z) => {
+            const p = spun(spin, x, z);
+            return { x: projX(proj, p.x), y: projY(proj, y, p.z) };
+          },
+        },
+        drawDt,
+        zone.room.id,
+      );
+      if (cast.some((c) => c.projected)) settling = true;
+      for (const { actor, bodyLoop: stance, projected } of cast) {
         if (actor.isPlayer && ride?.spec.seatY === null) continue;
         const at = spun(spin, actor.x, actor.z);
         const ax = projX(proj, at.x);
@@ -1188,7 +1221,7 @@
           yawDeg = (((yawDeg % 360) + 540) % 360) - 180;
         }
         facings.set(actor.id, yawDeg);
-        const bodyLoop = actor.isPlayer && ride?.spec.prop === 'bike' ? ('seated' as const) : actor.bodyLoop;
+        const bodyLoop = actor.isPlayer && ride?.spec.prop === 'bike' ? ('seated' as const) : stance;
         const figure = (representationMode: 'chibi' | 'anime') =>
           evaluateRig2DFrame({
             actorId: actor.id,
@@ -1206,8 +1239,9 @@
             animationState: { bodyLoop },
             ...(actor.held ? { liveJoints3D: jointsFromPose(actor.pose), stageMetres: true } : {}),
           });
-        const frame = chibi > 0.99 ? figure('chibi') : figure('anime');
-        if (chibi > 0.01 && chibi <= 0.99) blendHead(frame, figure('chibi'), chibi);
+        const standing = chibi > 0.99 ? figure('chibi') : figure('anime');
+        if (chibi > 0.01 && chibi <= 0.99) blendHead(standing, figure('chibi'), chibi);
+        const frame = projected ? applyProjectedHandTargetsToRig2DFrame(standing, projected) : standing;
         layers.push({
           ...solid({ x: actor.x, z: actor.z, w: 0.3, d: 0.3 }, 0, 1.7),
           z: actor.z,
@@ -1336,6 +1370,8 @@
   });
 
   onDestroy(() => {
+    unsubChoreo?.();
+    unregChoreoProbe?.();
     cancelAnimationFrame(rafId);
     shell.free();
     street.record();
@@ -1410,6 +1446,11 @@
       {/if}
     </div>
     <div class="hud-right">
+      {#if choreoActiveLabel}
+        <button type="button" class="hud-btn" data-world-choreo-stop onclick={() => worldChoreographySession.stop()}>
+          End: {choreoActiveLabel}
+        </button>
+      {/if}
       <div class="pill-row" role="group" aria-label="Zoom">
         <button type="button" aria-label="Zoom out" disabled={zoom <= ZOOM_MIN} onclick={() => setZoom(zoom / 1.2)}>−</button>
         <button type="button" title="Reset zoom" onclick={() => setZoom(1)}>{Math.round(zoom * 100)}%</button>
@@ -1559,6 +1600,7 @@
     gap: 0.24rem;
   }
   .pill-row button,
+  .hud-btn,
   .hud-select {
     font-size: 0.7rem;
     padding: 0.2rem 0.46rem;
@@ -1608,6 +1650,7 @@
   }
   @media (pointer: coarse) {
     .pill-row button,
+    .hud-btn,
     .hud-select {
       min-height: 44px;
       min-width: 44px;

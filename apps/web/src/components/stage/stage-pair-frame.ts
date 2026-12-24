@@ -99,8 +99,24 @@ export function drawPairedStageFrame(params: {
   if (params.shadowMesh) params.shadowMesh.visible = false;
   session.advance(stepDt);
   const previousRoster = preview.rosterVersion();
-  const { center, braced, reading, incomplete, seconds, frame, extraMm, unresolved, swept, reachMm, gestureIssue, status, support, reachGapMm } =
-    preview.step(session, stepDt, { lowCost: params.lowCost });
+  const {
+    center,
+    braced,
+    reading,
+    incomplete,
+    seconds,
+    frame,
+    extraMm,
+    unresolved,
+    swept,
+    reachMm,
+    gestureIssue,
+    status,
+    support,
+    reachGapMm,
+    lodAssignments,
+  } = preview.step(session, stepDt, { lowCost: params.lowCost, frameMs });
+  if (lodAssignments) session.lodAssignments = lodAssignments;
   if (previousRoster !== preview.rosterVersion()) session.rosterVersion++;
   if (params.floorGroup) params.floorGroup.visible = !braced && !params.isFlat2D;
   if (!session.showPerformance || session.paused || !frameMs || frameMs >= 1000) {
@@ -179,7 +195,7 @@ export function drawPairedStageFrame(params: {
   if (signature && paired.drawn === signature) return;
   paired.drawn = signature;
   const lift = Number(session.values['pair.y'] ?? 0) / 1000;
-  const activeCount = session.actorCount === 4 ? 4 : session.actorCount === 3 ? 3 : 2;
+  const activeCount = Math.max(2, Math.floor(session.actorCount));
   const scaleA = Math.max(0.08, Math.min(6, session.scaleA ?? 1));
   const scaleB = Math.max(0.08, Math.min(6, session.scaleB ?? 1));
   const pairX = Number(session.values['pair.x'] ?? 0) / 1000;

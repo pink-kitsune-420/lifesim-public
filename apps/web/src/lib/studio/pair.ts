@@ -33,10 +33,28 @@ export const extraPairMotions = [
   ['hugging', 'Hugging'],
 ] as const;
 
-export type ActorSlot = 'A' | 'B' | 'C' | 'D';
+export type ActorSlot = string;
+
+/** Canonical slot ID for a zero-based actor index (`0..25 -> 'A'..'Z'`, `26+ -> 'actor-27'`). */
+export function slotForIndex(index: number): ActorSlot {
+  const safe = Math.max(0, Math.floor(index));
+  if (safe < 26) return String.fromCharCode(65 + safe);
+  return `actor-${safe + 1}`;
+}
+
+/** Zero-based actor index for a canonical slot ID (or `-1` if unknown). */
+export function indexForSlot(slot: ActorSlot): number {
+  if (/^[A-Z]$/.test(slot)) return slot.charCodeAt(0) - 65;
+  const match = /^actor-(\d+)$/.exec(slot);
+  if (match) {
+    const n = Number(match[1]);
+    if (Number.isSafeInteger(n) && n >= 1) return n - 1;
+  }
+  return -1;
+}
 
 export interface ExtraActorSpec {
-  id: 'C' | 'D';
+  id: ActorSlot;
   partner: 'Rowan' | 'Alex' | 'Match';
   x: number;
   y: number;
@@ -58,7 +76,7 @@ export interface PairTargetLink {
 export interface GroupLayoutPreset {
   id: string;
   label: string;
-  actorCount: 2 | 3 | 4;
+  actorCount: number;
   values: Readonly<Values>;
   scaleA?: number;
   scaleB?: number;
@@ -69,6 +87,22 @@ export const DEFAULT_EXTRA_ACTORS: readonly ExtraActorSpec[] = [
   { id: 'C', partner: 'Alex', x: 0, y: 0, z: 760, turn: 180, scale: 1.0, motion: 'idle', allow: false },
   { id: 'D', partner: 'Rowan', x: -760, y: 0, z: 0, turn: 90, scale: 1.0, motion: 'idle', allow: false },
 ];
+
+/** Generate a deterministic, uncluttered default extra actor on a staging arc around origin. */
+export function createDefaultExtraActor(index: number): ExtraActorSpec {
+  const safe = Math.max(2, Math.floor(index));
+  const id = slotForIndex(safe);
+  const existing = DEFAULT_EXTRA_ACTORS.find((a) => a.id === id);
+  if (existing) return { ...existing };
+  const partner: ExtraActorSpec['partner'] = safe % 2 === 0 ? 'Alex' : 'Rowan';
+  const ring = Math.floor((safe - 2) / 6);
+  const angle = Math.PI * 0.25 + ((safe - 2) * Math.PI * 2) / 6 + ring * 0.35;
+  const radiusMm = 920 + ring * 520;
+  const x = Math.round(Math.cos(angle) * radiusMm);
+  const z = Math.round(Math.sin(angle) * radiusMm);
+  const turn = Math.round((Math.atan2(-x, -z) * 180) / Math.PI);
+  return { id, partner, x, y: 0, z, turn, scale: 1.0, motion: 'idle', allow: false };
+}
 
 export const groupLayouts: readonly GroupLayoutPreset[] = [
   {
@@ -132,6 +166,26 @@ export const groupLayouts: readonly GroupLayoutPreset[] = [
     extras: [
       { id: 'C', partner: 'Alex', x: 410, y: 0, z: -760, turn: 0, scale: 1.0, motion: 'kneeling', allow: false },
       { id: 'D', partner: 'Match', x: 410, y: 0, z: 760, turn: 180, scale: 1.0, motion: 'flirting', allow: false },
+    ],
+  },
+  {
+    id: 'sextet-circle',
+    label: 'Sextet · 6-actor circle',
+    actorCount: 6,
+    values: {
+      'pair.y': 0,
+      'pair.x': 1800,
+      'pair.z': 0,
+      'pair.turnA': 90,
+      'pair.turnB': -90,
+      'pair.motionA': 'idle',
+      'pair.motionB': 'talking',
+    },
+    extras: [
+      { id: 'C', partner: 'Alex', x: 520, y: 0, z: -920, turn: -25, scale: 1.0, motion: 'idle', allow: false },
+      { id: 'D', partner: 'Rowan', x: -520, y: 0, z: -920, turn: 25, scale: 1.0, motion: 'talking', allow: false },
+      { id: 'E', partner: 'Alex', x: -520, y: 0, z: 920, turn: 155, scale: 1.0, motion: 'idle', allow: false },
+      { id: 'F', partner: 'Rowan', x: 520, y: 0, z: 920, turn: -155, scale: 1.0, motion: 'talking', allow: false },
     ],
   },
 ];

@@ -1,9 +1,12 @@
 import {
+  createDefaultExtraActor,
   createPairDocument,
   DEFAULT_EXTRA_ACTORS,
+  indexForSlot,
   sampleCues,
   sampleSeparation,
   separationSeconds,
+  slotForIndex,
   type ActorSlot,
   type ExtraActorSpec,
   type GroupLayoutPreset,
@@ -13,6 +16,7 @@ import {
 import { PairCycle } from './pair-cycle';
 import type { PairInput, Partner } from '../rig3d/pair-preview';
 import type { BodyClearance } from '../rig3d/body-clearance';
+import type { ActivityGraph, FurnitureKind, LodTierAssignment } from '../rig3d/choreography';
 
 export class PairSession implements PairInput {
   readonly doc = createPairDocument();
@@ -23,13 +27,17 @@ export class PairSession implements PairInput {
   phaseB = $state(false);
   allowA = $state(false);
   allowB = $state(false);
-  actorCount = $state<2 | 3 | 4>(2);
+  actorCount = $state<number>(2);
   scaleA = $state(1.0);
   scaleB = $state(1.0);
   modAnimA = $state('');
   modAnimB = $state('');
   extraActors = $state<ExtraActorSpec[]>(DEFAULT_EXTRA_ACTORS.map((a) => ({ ...a })));
   targetLinks = $state<PairTargetLink[]>([]);
+  furniture = $state<FurnitureKind>('none');
+  autoSolveChoreography = $state(true);
+  choreographyGraph = $state.raw<ActivityGraph | null>(null);
+  lodAssignments = $state.raw<readonly LodTierAssignment[]>([]);
   gesture = $state<PairInput['gesture']>('custom');
   paused = $state(false);
   speed = $state(1);
@@ -86,18 +94,55 @@ export class PairSession implements PairInput {
   get canRelease() {
     return this.allowA || this.allowB || this.extraActors.some((a) => a.allow) || this.targetLinks.length > 0;
   }
-  setActorCount(n: 2 | 3 | 4) {
-    const removed = (slot: ActorSlot) => (slot === 'C' && n < 3) || (slot === 'D' && n < 4);
-    if (n < this.actorCount) {
+  setActorCount(n: number) {
+    const next = Math.max(2, Math.floor(Number.isFinite(n) ? n : 2));
+    const removed = (slot: ActorSlot) => {
+      const idx = indexForSlot(slot);
+      return idx >= next;
+    };
+    if (next > 2) {
+      const extras = [...this.extraActors];
+      for (let i = 2; i < next; i++) {
+        const slot = slotForIndex(i);
+        if (!extras.some((e) => e.id === slot)) extras.push(createDefaultExtraActor(i));
+      }
+      this.extraActors = extras;
+    }
+    if (next < this.actorCount) {
       this.extraActors = this.extraActors.map((a) => (removed(a.id) ? { ...a, allow: false } : a));
       this.targetLinks = this.targetLinks.filter((l) => !removed(l.from) && !removed(l.to));
     }
-    this.actorCount = n;
+    this.actorCount = next;
   }
-  setExtraActor(id: 'C' | 'D', patch: Partial<ExtraActorSpec>) {
-    const previous = this.extraActors.find((a) => a.id === id);
-    if (!previous) return;
-    const replacing = patch.partner !== undefined && patch.partner !== previous.partner;
+  addActor(patch?: Partial<ExtraActorSpec>): ActorSlot {
+    const nextIndex = this.actorCount;
+    const slot = slotForIndex(nextIndex);
+    this.setActorCount(nextIndex + 1);
+    if (patch) this.setExtraActor(slot, patch);
+    return slot;
+  }
+  removeActor(id?: ActorSlot) {
+    if (this.actorCount <= 2) return;
+    if (!id) {
+      this.setActorCount(this.actorCount - 1);
+      return;
+    }
+    const idx = indexForSlot(id);
+    if (idx < 2 || idx >= this.actorCount) return;
+    this.extraActors = this.extraActors.map((a) => (a.id === id ? { ...a, allow: false } : a));
+    this.targetLinks = this.targetLinks.filter((l) => l.from !== id && l.to !== id);
+    this.setActorCount(this.actorCount - 1);
+  }
+  setExtraActor(id: ActorSlot, patch: Partial<ExtraActorSpec>) {
+    const idx = indexForSlot(id);
+    const existing = this.extraActors.find((a) => a.id === id);
+    if (!existing) {
+      if (idx < 2) return;
+      const base = createDefaultExtraActor(idx);
+      this.extraActors = [...this.extraActors, { ...base, ...patch, id, allow: (patch.allow ?? false) === true }];
+      return;
+    }
+    const replacing = patch.partner !== undefined && patch.partner !== existing.partner;
     if (replacing) this.targetLinks = this.targetLinks.filter((l) => l.from !== id && l.to !== id);
     this.extraActors = this.extraActors.map((a) =>
       a.id === id ? { ...a, ...patch, id, allow: !replacing && (patch.allow ?? a.allow) === true } : a,

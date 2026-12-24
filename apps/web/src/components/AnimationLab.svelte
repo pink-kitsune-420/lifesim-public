@@ -3,7 +3,7 @@
   import { readSequence, writeSequence, readSceneTrack, validDuration, maxSteps } from '../lib/rig3d/scene-file';
   import { alignRigToFurniture } from '../lib/rig3d';
   import StudioWorkspace from './StudioWorkspace.svelte';
-  import { onDestroy, tick } from 'svelte';
+  import { onDestroy, onMount, tick } from 'svelte';
   import {
     BUILTIN_POSES,
     CHARACTER_BODY_OPTIONS,
@@ -39,7 +39,10 @@
     subscribeRig3DModHooks,
     type AnatomyTelemetry,
     type AnimationCatalogEntry,
+    type BodyAnimationId,
     type BodyPartRotationOffsets,
+    setDqsWeight,
+    setLegIkEnabled,
     type FullAnimationInput,
     type FurnitureId,
     type GazeMode,
@@ -196,42 +199,30 @@
           customAnatomy: (spec.customAnatomy as Record<string, string | boolean | number> | undefined) ?? {},
         },
       );
-    const supplied = preset.actorCount === 4 && preset.extraActors?.D ? 4 : (preset.actorCount ?? 2) >= 3 && preset.extraActors?.C ? 3 : 2;
+    const extraEntries = Object.entries(preset.extraActors ?? {}).filter(([, spec]) => !!spec);
+    const targetCount = Math.max(2, Math.floor(preset.actorCount ?? 2 + extraEntries.length));
+    const supplied = Math.max(2, Math.min(targetCount, 2 + extraEntries.length));
     const session = new PairSession(partner, true, supplied);
     try {
       const palA = buildActor(preset.actorA, 'A');
       const palB = buildActor(preset.actorB, 'B');
       const extraPals: ReturnType<typeof rigPaletteFromVisualSpec>[] = [];
-      if (preset.actorCount && preset.actorCount >= 3 && preset.extraActors?.C) {
-        const specC = preset.extraActors.C;
-        extraPals.push(buildActor(specC, 'C'));
-        session.setExtraActor('C', {
-          x: specC.x ?? -420,
-          y: specC.y ?? 0,
-          z: specC.z ?? 520,
-          turn: specC.turn ?? 0,
-          scale: specC.scale ?? 1,
-          motion: specC.motion ?? 'squat-stand',
-          allow: false,
-        });
-      }
-      if (preset.actorCount && preset.actorCount >= 4 && preset.extraActors?.D) {
-        if (!preset.extraActors.C) throw Error('Add actor C before actor D.');
-        const specD = preset.extraActors.D;
-        extraPals.push(buildActor(specD, 'D'));
-        session.setExtraActor('D', {
-          x: specD.x ?? 420,
-          y: specD.y ?? 0,
-          z: specD.z ?? 520,
-          turn: specD.turn ?? 0,
-          scale: specD.scale ?? 1,
-          motion: specD.motion ?? 'squat-stand',
+      for (const [slotId, spec] of extraEntries) {
+        if (!spec) continue;
+        extraPals.push(buildActor(spec, slotId));
+        session.setExtraActor(slotId, {
+          x: spec.x ?? 0,
+          y: spec.y ?? 0,
+          z: spec.z ?? 640,
+          turn: spec.turn ?? 0,
+          scale: spec.scale ?? 1,
+          motion: spec.motion ?? 'squat-stand',
           allow: false,
         });
       }
       const allPals: [typeof palA, typeof palB, ...(typeof palA)[]] = [palA, palB, ...extraPals];
       if (!allPals.every((p) => canPairFigure(p))) throw Error('Preset actors are not eligible for figure pair preview.');
-      if (preset.actorCount && preset.actorCount >= 3) session.setActorCount(preset.actorCount);
+      if (targetCount >= 3) session.setActorCount(targetCount);
       pairPreferredActionId = preset.actionId ?? '';
       stage.startPair(session, allPals);
       if (preset.targetLinks?.length) {
@@ -931,7 +922,231 @@
     testNote = '';
     debugJsonDraft = '';
   });
+  onMount(() => {
+    const host = window as unknown as {
+      __lifesimLabProbe?: {
+        setDqsWeight: (w: number) => void;
+        setLegIkEnabled: (v: boolean) => void;
+        stopPair: () => void;
+        setCameraView: (opts: { yawDeg?: number; pitchDeg?: number; zoom?: number }) => Promise<void>;
+        applyActivityGraph: (
+          graphId: string,
+          opts?: {
+            actorCount?: number;
+            paused?: boolean;
+            allowA?: boolean;
+            allowB?: boolean;
+            scaleA?: number;
+            scaleB?: number;
+            heightPctA?: number;
+            heightPctB?: number;
+            yawDeg?: number;
+            pitchDeg?: number;
+            zoom?: number;
+          },
+        ) => Promise<boolean>;
+        startGroupPreview: (opts: {
+          actorCount?: number;
+          scaleA?: number;
+          scaleB?: number;
+          speciesA?: string;
+          speciesB?: string;
+          furniture?: import('../lib/rig3d/choreography').FurnitureKind;
+          values?: Record<string, number | string>;
+          extras?: Array<{
+            id: string;
+            partner?: 'Rowan' | 'Alex' | 'Match';
+            x?: number;
+            y?: number;
+            z?: number;
+            turn?: number;
+            scale?: number;
+            motion?: string;
+            allow?: boolean;
+          }>;
+          allowA?: boolean;
+          allowB?: boolean;
+          yawDeg?: number;
+          pitchDeg?: number;
+          zoom?: number;
+          paused?: boolean;
+        }) => Promise<void>;
+        setState: (opts: {
+          bodyLoop?: BodyAnimationId;
+          poseId?: PoseId;
+          furnitureId?: FurnitureId;
+          speciesModel?: string;
+          bottomStyle?: string;
+          topStyle?: string;
+          shoeStyle?: string;
+          yawDeg?: number;
+          pitchDeg?: number;
+          zoom?: number;
+          paused?: boolean;
+        }) => Promise<void>;
+      };
+    };
+    host.__lifesimLabProbe = {
+      setDqsWeight,
+      setLegIkEnabled,
+      stopPair: () => stopPair(),
+      setCameraView: async (opts) => {
+        if (!stage) return;
+        const view = stage.readView();
+        await stage.restoreView(
+          {
+            ...view,
+            ...(opts.yawDeg !== undefined ? { yaw: opts.yawDeg } : {}),
+            ...(opts.pitchDeg !== undefined ? { pitch: opts.pitchDeg } : {}),
+            ...(opts.zoom !== undefined ? { zoom: opts.zoom } : {}),
+          },
+          true,
+        );
+      },
+      applyActivityGraph: async (graphId, opts) => {
+        if (!stage) return false;
+        const { choreographyDirector } = await import('../lib/rig3d/choreography');
+        const plan = choreographyDirector.instantiate(graphId, {
+          actorCount: opts?.actorCount,
+          actorAge: Math.max(18, age),
+          includeAdult: !!adultAddon && age >= 18,
+        });
+        if (!plan) return false;
+        stopPair();
+        const baseSpec = $state.snapshot(visualSpec);
+        const [palA, palB] = pairPalettes(baseSpec, Math.max(18, age), bodyFrame, partner);
+        const specA =
+          opts?.heightPctA !== undefined
+            ? rigPaletteFromVisualSpec(
+                { ...baseSpec, heightPct: String(opts.heightPctA), topStyle: 'tee', bottomStyle: 'jeans', shoeStyle: 'sneakers' },
+                { actorId: 'pair-A', age: Math.max(18, age), bodyFrame, dressState: 'clothed' },
+              )
+            : palA;
+        const specB =
+          opts?.heightPctB !== undefined
+            ? rigPaletteFromVisualSpec(
+                { ...baseSpec, heightPct: String(opts.heightPctB), topStyle: 'tee', bottomStyle: 'jeans', shoeStyle: 'sneakers' },
+                { actorId: 'pair-B', age: Math.max(18, age), bodyFrame: 'neutral', dressState: 'clothed' },
+              )
+            : palB;
+        const session = new PairSession(partner, false);
+        const ok = choreographyDirector.applyToSession(session, graphId, {
+          actorCount: opts?.actorCount,
+          actorAge: Math.max(18, age),
+          includeAdult: !!adultAddon && age >= 18,
+        });
+        if (!ok) return false;
+        if (opts?.scaleA !== undefined) session.scaleA = opts.scaleA;
+        if (opts?.scaleB !== undefined) session.scaleB = opts.scaleB;
+        if (opts?.allowA !== undefined) session.allowA = opts.allowA;
+        if (opts?.allowB !== undefined) session.allowB = opts.allowB;
+        if (opts?.paused !== undefined) session.paused = opts.paused;
+        stage.startPair(session, [
+          { ...specA, top: '#147d87', topAccent: '#185664' },
+          { ...specB, top: '#ce613f', topAccent: '#88352c' },
+        ]);
+        pair = session;
+        await tick();
+        if (stage && (opts?.yawDeg !== undefined || opts?.pitchDeg !== undefined || opts?.zoom !== undefined)) {
+          const view = stage.readView();
+          await stage.restoreView(
+            {
+              ...view,
+              ...(opts.yawDeg !== undefined ? { yaw: opts.yawDeg } : {}),
+              ...(opts.pitchDeg !== undefined ? { pitch: opts.pitchDeg } : {}),
+              ...(opts.zoom !== undefined ? { zoom: opts.zoom } : {}),
+            },
+            true,
+          );
+        }
+        return true;
+      },
+      startGroupPreview: async (opts) => {
+        if (!stage) return;
+        stopPair();
+        const baseSpec = $state.snapshot(visualSpec);
+        const [palA, palB] = pairPalettes(baseSpec, Math.max(18, age), bodyFrame, partner);
+        const specA = opts.speciesA
+          ? rigPaletteFromVisualSpec(
+              {
+                ...baseSpec,
+                speciesModel: opts.speciesA as CharacterVisualSpec['speciesModel'],
+                topStyle: 'tee',
+                bottomStyle: 'shorts',
+                shoeStyle: 'sneakers',
+              },
+              { actorId: 'pair-A', age: Math.max(18, age), bodyFrame, dressState: 'clothed' },
+            )
+          : palA;
+        const specB = opts.speciesB
+          ? rigPaletteFromVisualSpec(
+              {
+                ...baseSpec,
+                speciesModel: opts.speciesB as CharacterVisualSpec['speciesModel'],
+                topStyle: 'tee',
+                bottomStyle: 'shorts',
+                shoeStyle: 'sneakers',
+              },
+              { actorId: 'pair-B', age: Math.max(18, age), bodyFrame: 'neutral', dressState: 'clothed' },
+            )
+          : palB;
+        const session = new PairSession(partner, false);
+        const n = Math.max(2, Math.floor(opts.actorCount ?? 2));
+        session.setActorCount(n);
+        if (opts.scaleA !== undefined) session.scaleA = opts.scaleA;
+        if (opts.scaleB !== undefined) session.scaleB = opts.scaleB;
+        if (opts.furniture) session.furniture = opts.furniture;
+        if (opts.allowA !== undefined) session.allowA = opts.allowA;
+        if (opts.allowB !== undefined) session.allowB = opts.allowB;
+        if (opts.values) session.doc.setMany(opts.values, 'Probe group layout');
+        for (const ext of opts.extras ?? []) session.setExtraActor(ext.id, ext);
+        if (opts.paused !== undefined) session.paused = opts.paused;
+        stage.startPair(session, [
+          { ...specA, top: '#147d87', topAccent: '#185664' },
+          { ...specB, top: '#ce613f', topAccent: '#88352c' },
+        ]);
+        pair = session;
+        await tick();
+        if (stage && (opts.yawDeg !== undefined || opts.pitchDeg !== undefined || opts.zoom !== undefined)) {
+          const view = stage.readView();
+          await stage.restoreView({
+            ...view,
+            ...(opts.yawDeg !== undefined ? { yaw: opts.yawDeg } : {}),
+            ...(opts.pitchDeg !== undefined ? { pitch: opts.pitchDeg } : {}),
+            ...(opts.zoom !== undefined ? { zoom: opts.zoom } : {}),
+          });
+        }
+      },
+      setState: async (opts) => {
+        const specPatch: Partial<CharacterVisualSpec> = {};
+        if (opts.speciesModel !== undefined) specPatch.speciesModel = opts.speciesModel as CharacterVisualSpec['speciesModel'];
+        if (opts.bottomStyle !== undefined) specPatch.bottomStyle = opts.bottomStyle as CharacterVisualSpec['bottomStyle'];
+        if (opts.topStyle !== undefined) specPatch.topStyle = opts.topStyle as CharacterVisualSpec['topStyle'];
+        if (opts.shoeStyle !== undefined) specPatch.shoeStyle = opts.shoeStyle as CharacterVisualSpec['shoeStyle'];
+        if (Object.keys(specPatch).length > 0) visualSpec = { ...visualSpec, ...specPatch };
+        if (opts.furnitureId !== undefined) furnitureId = opts.furnitureId;
+        if (opts.poseId !== undefined) {
+          poseId = opts.poseId;
+          animState = { ...animState, bodyLoop: opts.bodyLoop ?? 'pose-static', activeModAnimationId: null };
+        } else if (opts.bodyLoop !== undefined) {
+          animState = { ...animState, bodyLoop: opts.bodyLoop, activeModAnimationId: null };
+        }
+        if (opts.paused !== undefined) playback = { ...playback, paused: opts.paused };
+        await tick();
+        if (stage && (opts.yawDeg !== undefined || opts.pitchDeg !== undefined || opts.zoom !== undefined)) {
+          const view = stage.readView();
+          await stage.restoreView({
+            ...view,
+            ...(opts.yawDeg !== undefined ? { yaw: opts.yawDeg } : {}),
+            ...(opts.pitchDeg !== undefined ? { pitch: opts.pitchDeg } : {}),
+            ...(opts.zoom !== undefined ? { zoom: opts.zoom } : {}),
+          });
+        }
+      },
+    };
+  });
   onDestroy(() => {
+    delete (window as unknown as { __lifesimLabProbe?: unknown }).__lifesimLabProbe;
     stopPair();
     unsubModHooks();
     unsubEdition();

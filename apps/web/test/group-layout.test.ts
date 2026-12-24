@@ -3,7 +3,7 @@ import * as THREE from 'three';
 import { buildProceduralAnimeRig, type Rig3DInstance } from '../src/lib/rig3d';
 import { createPairPreview, pairPalettes } from '../src/lib/rig3d/pair-preview';
 import { bodyCapsules, capsuleClearance } from '../src/lib/rig3d/body-clearance';
-import { createPairDocument, groupLayouts } from '../src/lib/studio/pair';
+import { createPairDocument, groupLayouts, slotForIndex } from '../src/lib/studio/pair';
 
 function height(actor: Rig3DInstance, names: string[]) {
   let low = Infinity;
@@ -50,7 +50,7 @@ for (const preset of groupLayouts.filter((l) => l.actorCount >= 3))
             expect(c.overlaps).toEqual(0);
             if (c.gapMm < gap) {
               gap = c.gapMm;
-              slots = ['ABCD'[j]!, 'ABCD'[i]!];
+              slots = [slotForIndex(j), slotForIndex(i)];
             }
           }
           const motion = i < 2 ? preset.values[i === 0 ? 'pair.motionA' : 'pair.motionB'] : preset.extras?.[i - 2]?.motion;

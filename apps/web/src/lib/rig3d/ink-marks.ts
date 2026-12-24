@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { FLAT_ANIME_UNIFORMS } from './flat-anime-uniforms';
 import { INK_UNIFORMS } from './ink-lines';
+import { DQS_SKINNING_UNIFORMS, attachDqsToMaterial, injectDqsSkinningGlsl } from './dqs-skinning';
 
 /**
  * Drawn-in line marks (Phase 3): a few short strokes an artist adds inside the body (collarbones, under the chest,
@@ -28,7 +29,7 @@ export interface InkMarkSpec {
 const SAMPLES = 9;
 const LIFT = 0.0012;
 
-const VERTEX = /* glsl */ `
+const VERTEX = injectDqsSkinningGlsl(/* glsl */ `
 attribute vec3 aMarkTangent;
 attribute float aMarkSide;
 attribute float aMarkT;
@@ -47,7 +48,12 @@ void main() {
   #include <skinning_vertex>
   vec3 tangent = aMarkTangent;
   #ifdef USE_SKINNING
-  tangent = (skinMatrix * vec4(tangent, 0.0)).xyz;
+  if (dqsEffW > 0.0001) {
+    vec3 dqsTan = mat3(bindMatrixInverse) * dqsTransformNormal(dqsQr, dqsScale, mat3(bindMatrix) * tangent);
+    tangent = mix((skinMatrix * vec4(tangent, 0.0)).xyz, dqsTan, dqsEffW);
+  } else {
+    tangent = (skinMatrix * vec4(tangent, 0.0)).xyz;
+  }
   #endif
   vec4 mv = modelViewMatrix * vec4(transformed, 1.0);
   bool isOrtho = projectionMatrix[3][3] > 0.5;
@@ -64,7 +70,7 @@ void main() {
   clip.xy += perp * aMarkSide * halfPx * 2.0 / max(uInkViewport, vec2(1.0)) * clip.w;
   gl_Position = clip;
 }
-`;
+`);
 
 const FRAGMENT = /* glsl */ `
 uniform vec3 uMarkColor;
@@ -120,8 +126,11 @@ export function createInkMarks(ctx: InkMarksContext) {
       uMarkAmount: { value: ctx.amount },
       uInkViewport: INK_UNIFORMS.uInkViewport,
       uInkPixelRatio: INK_UNIFORMS.uInkPixelRatio,
+      uDqsWeight: DQS_SKINNING_UNIFORMS.uDqsWeight,
+      uDqsLegOnly: DQS_SKINNING_UNIFORMS.uDqsLegOnly,
     },
   });
+  attachDqsToMaterial(material);
   material.onBeforeRender = (renderer) => {
     renderer.getCurrentViewport(_vp);
     INK_UNIFORMS.uInkViewport.value.set(_vp.z, _vp.w);

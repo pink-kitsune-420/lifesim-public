@@ -23,6 +23,7 @@ import {
   type GarmentSliceOptions,
 } from './universal-human-data';
 import { createClothingMaterial, type ClothingFabricKind } from './universal-human-material';
+import { attachDqsCpuSkinning } from './dqs-skinning';
 
 export interface ClothingColorSlot {
   pack: { material: THREE.MeshStandardMaterial; map: THREE.Texture };
@@ -286,6 +287,7 @@ export function buildRigWardrobe(deps: BuildRigWardrobeDeps): RigWardrobeResult 
     mesh.name = name;
     mesh.frustumCulled = false;
     mesh.bind(skeleton);
+    attachDqsCpuSkinning(mesh);
     root.add(mesh);
     garmentMeshes.add(mesh);
     mesh.updateMatrixWorld(true);

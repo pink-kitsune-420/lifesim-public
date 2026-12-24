@@ -1,4 +1,5 @@
 import { readQuadrupedLoad } from './centaur-muscles';
+import { attachDqsCpuSkinning } from './dqs-skinning';
 import { AnimationTargets, GestureTransition } from './animation-targets';
 import { buildEyewear } from './eyewear';
 import { finishCentaurWaist, surfaceCode } from './surface-finish';
@@ -777,6 +778,7 @@ export function buildProceduralAnimeRig(pal: RigPalette, styleRender?: ArtStyleR
   torsoMesh.frustumCulled = false;
   if (gelSurface) torsoMesh.renderOrder = 2;
   torsoMesh.bind(skeleton);
+  attachDqsCpuSkinning(torsoMesh);
   pad?.bind(torsoMesh);
   root.add(torsoMesh);
   // Drawn-in marks (Phase 3): short ink strokes on the skin for the anime styles; mods add theirs (registerInkMark).
@@ -1251,6 +1253,10 @@ export function buildProceduralAnimeRig(pal: RigPalette, styleRender?: ArtStyleR
   let rightHandIkTargetWorld: THREE.Vector3 | null = null;
   let leftHandIkPose: HandPoseId | undefined;
   let rightHandIkPose: HandPoseId | undefined;
+  let leftHandIkWrapPole = false;
+  let rightHandIkWrapPole = false;
+  let leftHandIkPoleWorld: THREE.Vector3 | null = null;
+  let rightHandIkPoleWorld: THREE.Vector3 | null = null;
 
   const sampledAnchors = sampleAnatomicalAnchors(ev, restWorldPositions, builtWeights);
   const { hipBase, chestLSurf, chestRSurf, pelvisInfSurf, pelvisPostSurf, anatomicalAnchors, surfaceAnchorFrames, pelvisPosteriorLocal } =
@@ -3105,6 +3111,10 @@ export function buildProceduralAnimeRig(pal: RigPalette, styleRender?: ArtStyleR
         lastOrificeCoupling.rightHandIkTargetWorld ?? rightHandIkTargetWorld ?? hands?.right ?? clothRight ?? aidR ?? animationTargets.right,
       leftHandIkPose: hands?.left || clothLeft ? grasp : aidL ? 'cylinder-grip' : leftHandIkPose,
       rightHandIkPose: hands?.right || clothRight ? grasp : aidR ? 'cylinder-grip' : rightHandIkPose,
+      leftHandIkWrapPole: !hands?.left && !clothLeft && !aidL && leftHandIkWrapPole,
+      rightHandIkWrapPole: !hands?.right && !clothRight && !aidR && rightHandIkWrapPole,
+      leftHandIkPoleWorld: !hands?.left && !clothLeft && !aidL ? leftHandIkPoleWorld : null,
+      rightHandIkPoleWorld: !hands?.right && !clothRight && !aidR ? rightHandIkPoleWorld : null,
       lookAtTargetWorld: lookAtTargetWorld ?? animationTargets.gaze,
       digitigrade: bodyPlan.lowerBody === 'digitigrade',
     });
@@ -3616,14 +3626,23 @@ export function buildProceduralAnimeRig(pal: RigPalette, styleRender?: ArtStyleR
   const setLookAtTarget = (worldPos: THREE.Vector3 | null) => {
     lookAtTargetWorld = worldPos ? worldPos.clone() : null;
   };
-  const setHandIkTarget = (side: 'left' | 'right', worldPos: THREE.Vector3 | null, handPose?: HandPoseId) => {
+  const setHandIkTarget = (
+    side: 'left' | 'right',
+    worldPos: THREE.Vector3 | null,
+    handPose?: HandPoseId,
+    opts?: { wrapPole?: boolean; elbowPoleWorld?: THREE.Vector3 | null },
+  ) => {
     if (worldPos && !hasHand(pal, side)) return;
     if (side === 'left') {
       leftHandIkTargetWorld = worldPos ? worldPos.clone() : null;
       leftHandIkPose = handPose;
+      leftHandIkWrapPole = !!worldPos && opts?.wrapPole === true;
+      leftHandIkPoleWorld = worldPos && opts?.elbowPoleWorld ? opts.elbowPoleWorld.clone().normalize() : null;
     } else {
       rightHandIkTargetWorld = worldPos ? worldPos.clone() : null;
       rightHandIkPose = handPose;
+      rightHandIkWrapPole = !!worldPos && opts?.wrapPole === true;
+      rightHandIkPoleWorld = worldPos && opts?.elbowPoleWorld ? opts.elbowPoleWorld.clone().normalize() : null;
     }
   };
   const attachPropToSocket = (socket: InteractionSocketId, object: THREE.Object3D) => {

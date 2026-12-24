@@ -7,6 +7,7 @@ import type { ArtStyleRender } from '@lifesim/images';
 import { FLAT_ANIME_UNIFORMS } from './flat-anime-uniforms';
 import { DESIGNED_SHADE_GLSL, SHADE_PROXY_VERTEX_GLSL, designedShadingStyle } from './shade-proxy';
 import { INK_HULL_PARS_GLSL, INK_HULL_WIDTH_GLSL } from './ink-lines';
+import { DQS_SKINNING_UNIFORMS, attachDqsToMaterial, injectDqsSkinningGlsl } from './dqs-skinning';
 import { createSurfaceChannelUniforms, SURFACE_CHANNEL_COUNT, type SurfaceChannelUniforms } from './surface-channels';
 import { resolveEffectiveFaceArchetype, resolveStudioLighting, rigStyleInfo, type RigStyleProfile } from './style-profile';
 
@@ -293,8 +294,11 @@ function attachUniversalSkinShader(
   mat.userData.setModStyle = (opts: Parameters<typeof setSkinMaterialModStyle>[1]) => setSkinMaterialModStyle(mat, opts);
   mat.userData.flat2DPatched = true;
   mat.userData.shadeProxy = true;
+  attachDqsToMaterial(mat);
   const designUniforms = createDesignUniforms(profile);
   mat.onBeforeCompile = (shader) => {
+    shader.uniforms.uDqsWeight = mat.userData.dqsWeightUniform ?? DQS_SKINNING_UNIFORMS.uDqsWeight;
+    shader.uniforms.uDqsLegOnly = mat.userData.dqsLegOnlyUniform ?? DQS_SKINNING_UNIFORMS.uDqsLegOnly;
     shader.uniforms.uCheekFrame = { value: mat.userData.cheekFrame ?? new THREE.Vector4() };
     shader.uniforms.uBodyPattern = { value: mat.userData.bodyPattern ?? new THREE.Vector4() };
     shader.uniforms.uHeritage = { value: mat.userData.heritage ?? new THREE.Vector4() };
@@ -442,6 +446,7 @@ function attachUniversalSkinShader(
         vRegionDetail2 = regionDetail2;
         vRegionTintDyn = regionTintDyn;`,
       );
+    shader.vertexShader = injectDqsSkinningGlsl(shader.vertexShader);
 
     shader.fragmentShader = shader.fragmentShader
       .replace(
@@ -1390,7 +1395,7 @@ function attachUniversalSkinShader(
       );
   };
   mat.customProgramCacheKey = () =>
-    `universal-skin-v25-${mat.defines?.STUDIO_CAVITY ? 'cav' : mat.defines?.STUDIO_APPENDAGE ? 'app' : 'body'}-${profile.renderStyleId ?? profile.theme}-${celMix.toFixed(2)}-${painterly.toFixed(2)}`;
+    `universal-skin-v26-${mat.defines?.STUDIO_CAVITY ? 'cav' : mat.defines?.STUDIO_APPENDAGE ? 'app' : 'body'}-${profile.renderStyleId ?? profile.theme}-${celMix.toFixed(2)}-${painterly.toFixed(2)}`;
 }
 
 function makeProceduralTexture(
@@ -2232,8 +2237,11 @@ export function createClothingMaterial(
   const isIll = profile?.theme === 'semi-realistic-illustrated' ? 1.0 : 0.0;
   material.userData.flat2DPatched = true;
   material.userData.shadeProxy = true;
+  attachDqsToMaterial(material);
   const clothDesign = profile ? createDesignUniforms(profile) : null;
   material.onBeforeCompile = (shader) => {
+    shader.uniforms.uDqsWeight = material.userData.dqsWeightUniform ?? DQS_SKINNING_UNIFORMS.uDqsWeight;
+    shader.uniforms.uDqsLegOnly = material.userData.dqsLegOnlyUniform ?? DQS_SKINNING_UNIFORMS.uDqsLegOnly;
     shader.uniforms.uClothCel = { value: celMix };
     Object.assign(shader.uniforms, clothDesign ?? createDesignUniforms({ ...NEUTRAL_DESIGN_PROFILE }));
     shader.vertexShader = shader.vertexShader
@@ -2248,6 +2256,7 @@ export function createClothingMaterial(
         `#include <skinnormal_vertex>
         ${SHADE_PROXY_VERTEX_GLSL}`,
       );
+    shader.vertexShader = injectDqsSkinningGlsl(shader.vertexShader);
     shader.uniforms.uClothPainterly = { value: painterly };
     shader.uniforms.uClothIll = { value: isIll };
     shader.uniforms.uFlat2D = FLAT_ANIME_UNIFORMS.uFlat2D;
@@ -2391,7 +2400,7 @@ export function createClothingMaterial(
         #include <dithering_fragment>`,
       );
   };
-  material.customProgramCacheKey = () => `universal-cloth-v6-${profile?.theme ?? 'std'}-${celMix.toFixed(2)}-${painterly.toFixed(2)}`;
+  material.customProgramCacheKey = () => `universal-cloth-v7-${profile?.theme ?? 'std'}-${celMix.toFixed(2)}-${painterly.toFixed(2)}`;
 
   return { material, map };
 }
@@ -2539,7 +2548,7 @@ export function createTeethMaterial(): THREE.MeshStandardMaterial {
 
 /** Skinned inverted-hull ink outline shader for SkinnedMesh anime cel, illustrated & 2D modes. */
 export function createSkinnedOutlineMaterial(lineColor: string, thickness = 0.0022, useOutlineMask = false): THREE.ShaderMaterial {
-  return new THREE.ShaderMaterial({
+  const mat = new THREE.ShaderMaterial({
     uniforms: {
       uThickness: { value: thickness },
       uOutlineOpacity: { value: 1 },
@@ -2547,8 +2556,10 @@ export function createSkinnedOutlineMaterial(lineColor: string, thickness = 0.00
       uFlat2D: FLAT_ANIME_UNIFORMS.uFlat2D,
       uFlatInkGain: FLAT_ANIME_UNIFORMS.uFlatInkGain,
       uFlatInkColor: FLAT_ANIME_UNIFORMS.uFlatInkColor,
+      uDqsWeight: DQS_SKINNING_UNIFORMS.uDqsWeight,
+      uDqsLegOnly: DQS_SKINNING_UNIFORMS.uDqsLegOnly,
     },
-    vertexShader: `
+    vertexShader: injectDqsSkinningGlsl(`
       uniform float uThickness;
       uniform float uFlat2D;
       uniform float uFlatInkGain;
@@ -2592,7 +2603,7 @@ export function createSkinnedOutlineMaterial(lineColor: string, thickness = 0.00
         view.xyz += normalize(normalMatrix * objectNormal) * (width * mask);
         gl_Position = projectionMatrix * view;
       }
-    `,
+    `),
     fragmentShader: `
       uniform vec3 uOutlineColor;
       uniform float uOutlineOpacity;
@@ -2608,4 +2619,6 @@ export function createSkinnedOutlineMaterial(lineColor: string, thickness = 0.00
     side: THREE.BackSide,
     depthWrite: true,
   });
+  attachDqsToMaterial(mat);
+  return mat;
 }

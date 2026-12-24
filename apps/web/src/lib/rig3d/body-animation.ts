@@ -5,7 +5,17 @@ import { resolveBodyMotion } from './body-motion';
 import type { LowerBodyPlanId } from './body-plan';
 import { seatDuration, createStanceTransfer, createSwimTransfer, extensionStance } from './extension-motion';
 import { gestureProgress, motionProfile, type MotionStyle } from './motion-style';
-import { armPole, solveTwoBone as solveTwoBoneArmIK } from './limb-ik';
+import {
+  armPole,
+  DEFAULT_PLANTIGRADE_LIMITS,
+  isLegIkEnabled,
+  legPole,
+  solveLegIK2Bone,
+  solveLegIK3Bone,
+  solveTwoBone as solveTwoBoneArmIK,
+  wrapArmPole,
+} from './limb-ik';
+import { getSpeciesPostureAdapter } from './species-posture-adapter';
 import { forelegRest, restLean } from './centaur-contact';
 import { fitKneeSupport, fitKneelingPose, type createFloorContacts } from './floor-contacts';
 import { fingerMotion, handFrame, type fitHands } from './hand-articulation';
@@ -605,6 +615,10 @@ export function createBodyAnimationController(opts: {
       rightHandIkTargetWorld?: THREE.Vector3 | null;
       leftHandIkPose?: HandPoseId;
       rightHandIkPose?: HandPoseId;
+      leftHandIkWrapPole?: boolean;
+      rightHandIkWrapPole?: boolean;
+      leftHandIkPoleWorld?: THREE.Vector3 | null;
+      rightHandIkPoleWorld?: THREE.Vector3 | null;
       lookAtTargetWorld?: THREE.Vector3 | null;
       digitigrade?: boolean;
     },
@@ -864,14 +878,16 @@ export function createBodyAnimationController(opts: {
         addLocalEuler('lForearm', cast ? -0.34 : -0.97 - 0.42 * recoil, -0.23, -0.12);
       } else if (loop === 'seated') {
         const settle = Math.sin(t * 0.65) * 0.025 * expressionGain;
-        bones[0]!.position.y = restWorldPositions[0]!.y - 0.36;
+        const femurLen = Math.max(0.2, bones[14]!.position.length());
+        const seatedDrop = opts.furnitureFit?.anchor ? 0.36 : clamp(femurLen * 0.86, 0.24, 0.48);
+        bones[0]!.position.y = restWorldPositions[0]!.y - seatedDrop;
         addLocalEuler('hips', -0.08, 0, settle * 0.4);
         const driveLean = pushing ? 0.095 - 0.045 * Math.cos(elapsedSeconds * Math.PI * 2) : 0;
         addLocalEuler('spine', 0.06 + driveLean + breathWave * 0.016, 0, -settle * 0.4);
         addLocalEuler('chest', -0.04 - breathWave * 0.022, Math.sin(t * 0.45) * 0.025, 0);
         addLocalEuler('head', -breathWave * 0.01, Math.sin(t * 0.5) * 0.05, settle);
-        addLocalEuler('lThigh', -1.42, 0.08, 0.08);
-        addLocalEuler('rThigh', -1.42, -0.08, -0.08);
+        addLocalEuler('lThigh', -1.42, 0.12, 0.12);
+        addLocalEuler('rThigh', -1.42, -0.12, -0.12);
         addLocalEuler('lShin', 1.46, 0, 0);
         addLocalEuler('rShin', 1.46, 0, 0);
         addLocalEuler('lUpperArm', -0.18, 0.06, -0.44);
@@ -1227,7 +1243,265 @@ export function createBodyAnimationController(opts: {
     addLocalEuler('lToe', (bp.lToeCurl ?? 0) * d, 0, 0);
     addLocalEuler('rToe', (bp.rToeCurl ?? 0) * d, 0, 0);
 
+    const hasManualLeg = !!(
+      bp.lHipPitch ||
+      bp.rHipPitch ||
+      bp.lHipSpread ||
+      bp.rHipSpread ||
+      bp.lKneeBend ||
+      bp.rKneeBend ||
+      bp.lAnklePitch ||
+      bp.rAnklePitch
+    );
+
+    const alignLegSegmentHinge = (
+      bone: THREE.Bone,
+      parentActorQ: THREE.Quaternion,
+      restDir: THREE.Vector3,
+      segDirActor: THREE.Vector3,
+      hingeAxisActor: THREE.Vector3,
+    ): THREE.Quaternion => {
+      // Swing restDir -> segDirActor, then remove axial twist so the bone's rest frontal X-axis (1,0,0)
+      // aligns directly with hingeAxisActor (< 0.5 deg twist across all heights and rest femur cants).
+      const dir = segDirActor.clone().normalize();
+      const qSwing = new THREE.Quaternion().setFromUnitVectors(restDir, dir);
+      const xAfter = new THREE.Vector3(1, 0, 0).applyQuaternion(qSwing);
+      const curProj = xAfter.clone().addScaledVector(dir, -xAfter.dot(dir));
+      const tgtProj = hingeAxisActor.clone().addScaledVector(dir, -hingeAxisActor.dot(dir));
+      let targetActorQ = qSwing;
+      if (curProj.lengthSq() > 1e-6 && tgtProj.lengthSq() > 1e-6) {
+        curProj.normalize();
+        tgtProj.normalize();
+        const twistCos = clamp(curProj.dot(tgtProj), -1, 1);
+        const twistSign = new THREE.Vector3().crossVectors(curProj, tgtProj).dot(dir) >= 0 ? 1 : -1;
+        targetActorQ = new THREE.Quaternion().setFromAxisAngle(dir, twistSign * Math.acos(twistCos)).multiply(qSwing);
+      }
+      bone.quaternion.copy(parentActorQ.clone().invert().multiply(targetActorQ));
+      return targetActorQ;
+    };
+
+    const computeLegHingeAxis = (side: 'l' | 'r', firstDir: THREE.Vector3, secondDir: THREE.Vector3, spreadRad: number): THREE.Vector3 => {
+      const sgn = side === 'l' ? 1 : -1;
+      const expected = new THREE.Vector3(Math.cos(spreadRad), 0, -sgn * Math.sin(spreadRad)).normalize();
+      const bendSide = new THREE.Vector3().crossVectors(firstDir, secondDir);
+      // Keep the hinge axis horizontal in the actor XZ plane to prevent axial thigh/shin twist.
+      bendSide.y = 0;
+      if (bendSide.lengthSq() > 1e-4) {
+        bendSide.normalize();
+        if (bendSide.dot(expected) < 0) bendSide.negate();
+        const dot = clamp(bendSide.dot(expected), -1, 1);
+        const angle = Math.acos(dot);
+        if (angle > 0.05) {
+          return expected
+            .clone()
+            .lerp(bendSide, 0.05 / angle)
+            .normalize();
+        }
+        return bendSide;
+      }
+      return expected;
+    };
+
     if (
+      isLegIkEnabled() &&
+      motion.bipedalLegs &&
+      !hasManualLeg &&
+      !isSupine(loop) &&
+      !ctx.garmentBend &&
+      !ctx.roomStride &&
+      (!ctx.hasStaticPose || loop !== 'pose-static')
+    ) {
+      const hipsBone = bones[0]!;
+      const hipsPos = hipsBone.position;
+      const hipsQ = hipsBone.quaternion;
+      const actorUp = new THREE.Vector3(0, 1, 0);
+      const actorFwd = new THREE.Vector3(0, 0, 1);
+      const digAdapter = getSpeciesPostureAdapter('digitigrade');
+
+      const solveActorLeg = (
+        side: 'l' | 'r',
+        ankleOrToeTarget: THREE.Vector3,
+        spreadRad: number,
+        isDigitigrade: boolean,
+        footPitchRad: number,
+        levelSole = false,
+      ) => {
+        const sgn = side === 'l' ? 1 : -1;
+        const thIdx = side === 'l' ? 13 : 16;
+        const shIdx = thIdx + 1;
+        const ftIdx = thIdx + 2;
+        const toeIdx = boneByName.get(side + 'Toe');
+        const thigh = bones[thIdx]!;
+        const shin = bones[shIdx]!;
+        const foot = bones[ftIdx]!;
+        const toe = toeIdx !== undefined ? bones[toeIdx] : undefined;
+
+        const hipPos = thigh.position.clone().applyQuaternion(hipsQ).add(hipsPos);
+        const upperLen = Math.max(0.12, shin.position.length());
+        const lowerLen = Math.max(0.12, foot.position.length());
+        const metaLen = toe ? Math.max(0.06, toe.position.length()) : 0.1;
+        const restThighDir = shin.position.clone().normalize();
+        const restShinDir = foot.position.clone().normalize();
+        const pole = legPole(side, spreadRad, 1.0);
+
+        if (isDigitigrade) {
+          const dp = digAdapter.digitigradeParams!;
+          const res = solveLegIK3Bone({
+            side,
+            hipPos,
+            toeTarget: ankleOrToeTarget,
+            femurLen: upperLen,
+            tibiaLen: lowerLen,
+            metatarsalLen: metaLen,
+            poleDir: pole,
+            actorForward: actorFwd,
+            actorUp,
+            hockRatio: dp.hockRatio,
+            springBias: dp.springBias,
+          });
+          const hingeAxis = computeLegHingeAxis(side, res.femurDir, res.tibiaDir, spreadRad);
+          const thighQ = alignLegSegmentHinge(thigh, hipsQ, restThighDir, res.femurDir, hingeAxis);
+          const shinQ = alignLegSegmentHinge(shin, thighQ, restShinDir, res.tibiaDir, hingeAxis);
+          if (toe) {
+            const restFootDir = toe.position.clone().normalize();
+            const footQ = alignLegSegmentHinge(foot, shinQ, restFootDir, res.metatarsalDir, hingeAxis);
+            const toeCounterQ = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(1, 0, 0), res.toeCounterPitchRad);
+            toe.quaternion.copy(footQ.clone().invert().multiply(toeCounterQ));
+          } else {
+            foot.rotation.set(res.hockAngleRad * 0.4, 0, 0);
+          }
+          thigh.position.copy(restWorldPositions[thIdx]!.clone().sub(restWorldPositions[0]!));
+          return;
+        }
+
+        const res = solveLegIK2Bone({
+          side,
+          hipPos,
+          ankleTarget: ankleOrToeTarget,
+          upperLen,
+          lowerLen,
+          poleDir: pole,
+          actorForward: actorFwd,
+          actorUp,
+        });
+        const hingeAxis = computeLegHingeAxis(side, res.thighDir, res.shinDir, spreadRad);
+        const thighQ = alignLegSegmentHinge(thigh, hipsQ, restThighDir, res.thighDir, hingeAxis);
+        alignLegSegmentHinge(shin, thighQ, restShinDir, res.shinDir, hingeAxis);
+        if (levelSole) {
+          // World-level sole pitch compensation clamped to anatomical ankle ROM using the actual shin bone frame.
+          const shinActualQ = hipsQ.clone().multiply(thigh.quaternion).multiply(shin.quaternion);
+          const levelFootQ = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), sgn * spreadRad);
+          const localFootQ = shinActualQ.invert().multiply(levelFootQ);
+          tmpEuler.setFromQuaternion(localFootQ, 'XYZ');
+          tmpEuler.x = clamp(tmpEuler.x, DEFAULT_PLANTIGRADE_LIMITS.anklePitchMinRad, DEFAULT_PLANTIGRADE_LIMITS.anklePitchMaxRad);
+          clampBoneRotation(`${side}Foot`, tmpEuler);
+          foot.quaternion.setFromEuler(tmpEuler);
+        } else {
+          foot.quaternion.identity();
+          foot.rotation.set(footPitchRad, 0, 0);
+        }
+        if (toe) toe.quaternion.identity();
+      };
+
+      if (loop === 'kneeling' || loop === 'kneeling-spread') {
+        const isSpread = loop === 'kneeling-spread';
+        const spread = isSpread ? 0.42 : 0.1;
+        for (const side of ['l', 'r'] as const) {
+          const sgn = side === 'l' ? 1 : -1;
+          const thIdx = side === 'l' ? 13 : 16;
+          const lowerLen = Math.max(0.12, bones[thIdx + 2]!.position.length());
+          const hipPos = bones[thIdx]!.position.clone().applyQuaternion(hipsQ).add(hipsPos);
+          const restAnkleY = Math.max(0.08, restWorldPositions[thIdx + 2]!.y + 0.02);
+          const target = new THREE.Vector3(hipPos.x + sgn * (isSpread ? 0.18 : 0.025), restAnkleY, hipPos.z - lowerLen * (isSpread ? 0.86 : 0.92));
+          solveActorLeg(side, target, spread, !!ctx.digitigrade, isSpread ? 0.42 : 0.45);
+        }
+      } else if (loop === 'all-fours' || onKnees) {
+        for (const side of ['l', 'r'] as const) {
+          const sgn = side === 'l' ? 1 : -1;
+          const thIdx = side === 'l' ? 13 : 16;
+          const lowerLen = Math.max(0.12, bones[thIdx + 2]!.position.length());
+          const hipPos = bones[thIdx]!.position.clone().applyQuaternion(hipsQ).add(hipsPos);
+          const restAnkleY = Math.max(0.08, restWorldPositions[thIdx + 2]!.y + 0.015);
+          const target = new THREE.Vector3(hipPos.x + sgn * 0.045, restAnkleY, hipPos.z - lowerLen * 0.94);
+          solveActorLeg(side, target, 0.14, !!ctx.digitigrade, 0.84);
+        }
+      } else if (loop === 'seated') {
+        for (const side of ['l', 'r'] as const) {
+          const thIdx = side === 'l' ? 13 : 16;
+          const thigh = bones[thIdx]!;
+          const shin = bones[thIdx + 1]!;
+          const foot = bones[thIdx + 2]!;
+          const hipPos = thigh.position.clone().applyQuaternion(hipsQ).add(hipsPos);
+          const curThighQ = hipsQ.clone().multiply(thigh.quaternion);
+          const curKneePos = shin.position.clone().applyQuaternion(curThighQ).add(hipPos);
+          const curShinQ = curThighQ.clone().multiply(shin.quaternion);
+          const curAnklePos = foot.position.clone().applyQuaternion(curShinQ).add(curKneePos);
+          solveActorLeg(side, curAnklePos, 0.12, !!ctx.digitigrade, 0, true);
+        }
+      } else if (loop === 'exercise') {
+        const sq = gestureProgress(0.5 - 0.5 * Math.cos(t * 2.5), opts.motionStyle);
+        if (sq > 0.15) {
+          for (const side of ['l', 'r'] as const) {
+            const sgn = side === 'l' ? 1 : -1;
+            const thIdx = side === 'l' ? 13 : 16;
+            const hipPos = bones[thIdx]!.position.clone().applyQuaternion(hipsQ).add(hipsPos);
+            const target = new THREE.Vector3(
+              restWorldPositions[thIdx + 2]!.x + sgn * 0.05 * sq,
+              restWorldPositions[thIdx + 2]!.y,
+              restWorldPositions[thIdx + 2]!.z + 0.03 * sq,
+            );
+            const exSpread = 0.14 + 0.24 * sq;
+            const res = solveLegIK2Bone({
+              side,
+              hipPos,
+              ankleTarget: target,
+              upperLen: Math.max(0.12, bones[thIdx + 1]!.position.length()),
+              lowerLen: Math.max(0.12, bones[thIdx + 2]!.position.length()),
+              poleDir: legPole(side, exSpread, 1.0),
+              actorForward: actorFwd,
+              actorUp,
+            });
+            const hingeAxis = computeLegHingeAxis(side, res.thighDir, res.shinDir, exSpread);
+            const thighQ = alignLegSegmentHinge(bones[thIdx]!, hipsQ, bones[thIdx + 1]!.position.clone().normalize(), res.thighDir, hingeAxis);
+            alignLegSegmentHinge(bones[thIdx + 1]!, thighQ, bones[thIdx + 2]!.position.clone().normalize(), res.shinDir, hingeAxis);
+            bones[thIdx + 2]!.quaternion.identity();
+            bones[thIdx + 2]!.rotation.set(res.anklePitchRad, 0, 0);
+          }
+        }
+      } else if (ctx.digitigrade) {
+        // Compute each leg's current posed toe position (preserves gait swing in walk/run/jog)
+        // and re-solve with 3-bone digitigrade IK so hocks stay raised posteriorly.
+        for (const side of ['l', 'r'] as const) {
+          const thIdx = side === 'l' ? 13 : 16;
+          const shIdx = thIdx + 1;
+          const ftIdx = thIdx + 2;
+          const toeIdx = boneByName.get(side + 'Toe');
+          const thigh = bones[thIdx]!;
+          const shin = bones[shIdx]!;
+          const foot = bones[ftIdx]!;
+          const toe = toeIdx !== undefined ? bones[toeIdx] : undefined;
+          const hipPos = thigh.position.clone().applyQuaternion(hipsQ).add(hipsPos);
+          const curThighQ = hipsQ.clone().multiply(thigh.quaternion);
+          const curKneePos = shin.position.clone().applyQuaternion(curThighQ).add(hipPos);
+          const curShinQ = curThighQ.clone().multiply(shin.quaternion);
+          const curAnklePos = foot.position.clone().applyQuaternion(curShinQ).add(curKneePos);
+          const curFootQ = curShinQ.clone().multiply(foot.quaternion);
+          const toeTarget = toe ? toe.position.clone().applyQuaternion(curFootQ).add(curAnklePos) : curAnklePos.clone();
+          // Bring toe pad toward a natural standing/stride distance underneath the hip
+          const upperLen = Math.max(0.12, shin.position.length());
+          const lowerLen = Math.max(0.12, foot.position.length());
+          const metaLen = toe ? Math.max(0.06, toe.position.length()) : 0.1;
+          const maxReach = (upperLen + lowerLen + metaLen) * 0.9;
+          const standToeY = Math.max(restWorldPositions[toeIdx ?? ftIdx]!.y, hipPos.y - maxReach);
+          if (loop === 'idle' || loop === 'talking' || loop === 'standing-wide' || loop === 'flirting') {
+            toeTarget.set(hipPos.x + (side === 'l' ? 0.015 : -0.015), standToeY, hipPos.z + 0.03);
+          } else {
+            toeTarget.y = Math.max(standToeY, toeTarget.y);
+          }
+          solveActorLeg(side, toeTarget, digAdapter.kneePoleSpreadRad, true, 0);
+        }
+      }
+    } else if (
       ctx.digitigrade &&
       !isLying &&
       loop !== 'seated' &&
@@ -1318,23 +1592,71 @@ export function createBodyAnimationController(opts: {
       const hdWorld = bones[hdIdx]!.getWorldPosition(new THREE.Vector3());
       const upperLen = Math.max(0.15, elWorld.distanceTo(shWorld));
       const lowerLen = Math.max(0.14, hdWorld.distanceTo(elWorld));
-      const poleDir = ctx.lowPushup && loop === 'pose-static' ? new THREE.Vector3(side === 'l' ? 0.54 : -0.54, 0, -1).normalize() : armPole(side);
-      // Wrist targets arrive in world space. Elbow bend is anatomical,
-      // so rotate its pole with the actor even for a stationary reach.
-      if (lapFrame) poleDir.applyQuaternion(lapFrame);
-      else if (
-        targetWorld === (side === 'l' ? ctx.leftHandIkTargetWorld : ctx.rightHandIkTargetWorld) ||
-        loop === 'grimoire' ||
-        loop === 'mimic-surprise' ||
-        fitHandReach ||
-        (loop === 'all-fours' && supportLift > 0) ||
-        (ctx.lowPushup && loop === 'pose-static') ||
-        ctx.roomStride ||
-        ctx.groundShoes ||
-        ctx.garmentBend
-      )
+      const isExplicitHandTarget = targetWorld === (side === 'l' ? ctx.leftHandIkTargetWorld : ctx.rightHandIkTargetWorld);
+      const customPoleRaw =
+        isExplicitHandTarget && !lapFrame && !ctx.roomStride && !ctx.groundShoes && !ctx.propActive && !(ctx.lowPushup && loop === 'pose-static')
+          ? side === 'l'
+            ? ctx.leftHandIkPoleWorld
+            : ctx.rightHandIkPoleWorld
+          : null;
+      const customPoleWorld = customPoleRaw && customPoleRaw.lengthSq() > 1e-6 ? customPoleRaw : null;
+      const isPairWrapReach =
+        !customPoleWorld &&
+        isExplicitHandTarget &&
+        (side === 'l' ? ctx.leftHandIkWrapPole === true : ctx.rightHandIkWrapPole === true) &&
+        !lapFrame &&
+        !ctx.roomStride &&
+        !ctx.groundShoes &&
+        !ctx.propActive &&
+        !opts.furnitureFit?.anchor &&
+        !(ctx.lowPushup && loop === 'pose-static');
+      let poleDir: THREE.Vector3;
+      let shLocal: THREE.Vector3 | null = null;
+      let tgtLocal: THREE.Vector3 | null = null;
+      if (customPoleWorld) {
+        poleDir = customPoleWorld.clone().normalize();
+      } else if (isPairWrapReach) {
+        shLocal = ctx.root.worldToLocal(shWorld.clone());
+        tgtLocal = ctx.root.worldToLocal(targetWorld.clone());
+        poleDir = wrapArmPole(side, shLocal, tgtLocal);
         poleDir.transformDirection(ctx.root.matrixWorld);
+      } else {
+        poleDir = ctx.lowPushup && loop === 'pose-static' ? new THREE.Vector3(side === 'l' ? 0.54 : -0.54, 0, -1).normalize() : armPole(side);
+        // Wrist targets arrive in world space. Elbow bend is anatomical,
+        // so rotate its pole with the actor even for a stationary reach.
+        if (lapFrame) poleDir.applyQuaternion(lapFrame);
+        else if (
+          isExplicitHandTarget ||
+          loop === 'grimoire' ||
+          loop === 'mimic-surprise' ||
+          fitHandReach ||
+          (loop === 'all-fours' && supportLift > 0) ||
+          (ctx.lowPushup && loop === 'pose-static') ||
+          ctx.roomStride ||
+          ctx.groundShoes ||
+          ctx.garmentBend
+        )
+          poleDir.transformDirection(ctx.root.matrixWorld);
+      }
       solveTwoBoneArmIK(shWorld, targetWorld, upperLen, lowerLen, poleDir, tmpElbow);
+      // Flare deep wrap-around elbows cleanly outside the torso envelope while preserving exact upper-arm length.
+      if (isPairWrapReach && shLocal && tgtLocal && tgtLocal.z > 0.22) {
+        const sgn = side === 'l' ? 1 : -1;
+        const elbowLocal = ctx.root.worldToLocal(tmpElbow.clone());
+        const minOutX = 0.24;
+        if (sgn * elbowLocal.x < minOutX) {
+          const upperLocalLen = Math.hypot(elbowLocal.x - shLocal.x, elbowLocal.y - shLocal.y, elbowLocal.z - shLocal.z);
+          const dx = sgn * minOutX - shLocal.x;
+          const dy = elbowLocal.y - shLocal.y;
+          const dz = elbowLocal.z - shLocal.z;
+          const curLen = Math.hypot(dx, dy, dz);
+          if (curLen > 1e-4 && upperLocalLen > 1e-4) {
+            const lenScale = upperLocalLen / curLen;
+            elbowLocal.set(shLocal.x + dx * lenScale, shLocal.y + dy * lenScale, shLocal.z + dz * lenScale);
+            ctx.root.localToWorld(tmpElbow.copy(elbowLocal));
+          }
+        }
+      }
       // The elbow pivot can move relative to its parent (a linked
       // forearm, for example). Aim the current segment, preserving length.
       const elbowAxis = bones[elIdx]!.position;
@@ -1707,7 +2029,20 @@ export function createBodyAnimationController(opts: {
       for (const { thigh, shin, ankle, target, upper, lower, hip, foot } of targets) {
         if (!braced) hip.y += shift;
         const direction = new THREE.Vector3(0, 0, 1).applyAxisAngle(turnAxis, foot.yaw * 0.5).applyQuaternion(rootYaw);
-        const knee = solveTwoBoneArmIK(hip, target, upper, lower, direction);
+        const legSide: 'l' | 'r' = thigh === 13 ? 'l' : 'r';
+        const knee = isLegIkEnabled()
+          ? solveLegIK2Bone({
+              side: legSide,
+              hipPos: hip,
+              ankleTarget: target,
+              upperLen: upper,
+              lowerLen: lower,
+              poleDir: direction,
+              actorForward: new THREE.Vector3(0, 0, 1).applyQuaternion(rootYaw),
+              actorUp: new THREE.Vector3(0, 1, 0).applyQuaternion(rootYaw),
+              desiredFootYaw: foot.yaw,
+            }).kneePos
+          : solveTwoBoneArmIK(hip, target, upper, lower, direction);
         aimBoneWorld(thigh, ctx.restWorldDirs[thigh]!, knee.clone().sub(hip));
         aimBoneWorld(shin, ctx.restWorldDirs[shin]!, target.sub(knee));
         const sole = bones[ankle]!;
@@ -1880,8 +2215,8 @@ export function createBodyAnimationController(opts: {
     // Keep using the final trunk transform throughout a recline. A heel
     // briefly clearing the ground must not switch the hand to an earlier pose.
     const finalReach = extensionsPlanted || fitHandReach || pitched || braced || reclining;
-    if (finalReach && rightTarget && worktop === undefined) solveArmSide('r', rightTarget, ctx.propAxisWorld);
-    if (finalReach && ctx.leftHandIkTargetWorld) solveArmSide('l', ctx.leftHandIkTargetWorld);
+    if ((finalReach || ctx.rightHandIkPoleWorld) && rightTarget && worktop === undefined) solveArmSide('r', rightTarget, ctx.propAxisWorld);
+    if ((finalReach || ctx.leftHandIkPoleWorld) && ctx.leftHandIkTargetWorld) solveArmSide('l', ctx.leftHandIkTargetWorld);
     // Hover over the covers, then pull away from a snapping mimic. An
     // externally controlled hand retains its authored interaction target.
     if (loop === 'grimoire' || loop === 'mimic-surprise') {
@@ -1971,7 +2306,15 @@ export function createBodyAnimationController(opts: {
             const pole = (contact ? new THREE.Vector3(sign * 0.35, 0, -1) : new THREE.Vector3(sign * 0.48, -0.78, -0.35))
               .applyQuaternion(yaw)
               .transformDirection(new THREE.Matrix4().copy(upper.parent.matrixWorld).invert());
-            const elbow = solveTwoBoneArmIK(upper.position, end, lower.position.length(), bones[wrist]!.position.length(), pole, tmpElbow);
+            const elbow = solveTwoBoneArmIK(
+              upper.position,
+              end,
+              lower.position.length(),
+              bones[wrist]!.position.length(),
+              pole,
+              tmpElbow,
+              handLoad ? 0.004 : 0.012,
+            );
             upper.quaternion.setFromUnitVectors(ctx.restWorldDirs[shoulder]!, tmpLocalDir.subVectors(elbow, upper.position).normalize());
             const forearmDir = tmpLocalDir.subVectors(end, elbow).normalize().applyQuaternion(tmpParentQ.copy(upper.quaternion).invert());
             lower.quaternion.setFromUnitVectors(ctx.restWorldDirs[boneByName.get(side + 'Forearm')!]!, forearmDir);

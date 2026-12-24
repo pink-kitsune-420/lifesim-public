@@ -293,13 +293,13 @@ export interface Rig3DPairTestPreset {
   label: string;
   description?: string;
   actionId?: string;
-  actorCount?: 2 | 3 | 4;
+  actorCount?: number;
   actorA: Rig3DPairPresetActorSpec;
   actorB: Rig3DPairPresetActorSpec;
   extraActors?: Partial<
-    Record<'C' | 'D', Rig3DPairPresetActorSpec & { x?: number; y?: number; z?: number; turn?: number; scale?: number; motion?: string }>
+    Record<string, Rig3DPairPresetActorSpec & { x?: number; y?: number; z?: number; turn?: number; scale?: number; motion?: string }>
   >;
-  targetLinks?: readonly { from: 'A' | 'B' | 'C' | 'D'; to: 'A' | 'B' | 'C' | 'D'; actionId: string }[];
+  targetLinks?: readonly { from: string; to: string; actionId: string }[];
 }
 
 export interface Rig3DAttachmentHook {

@@ -9,6 +9,7 @@
  * - creases: edges (welded across UV seams) whose two faces meet at more than `creaseDeg`; maxDihedralDeg is the worst.
  */
 import * as THREE from 'three';
+import { effectiveVertexDqsWeight, evalPackedDqsVertex, getMeshDqsLegOnly, getMeshDqsWeight, prepareSkeletonDualQuats } from './dqs-skinning';
 
 export interface MeshQualityReport {
   triangles: number;
@@ -468,14 +469,33 @@ export function inspectCrossings(mesh: THREE.Mesh, maxExamples = 8) {
   ) {
     coords = posAttr.array;
   } else if (mesh instanceof THREE.SkinnedMesh && !mesh.morphTargetInfluences?.length && posAttr.itemSize === 3 && mesh.skeleton) {
+    const dqsWeight = getMeshDqsWeight(mesh);
+    const dqsLegOnly = getMeshDqsLegOnly(mesh);
     const { bones, boneInverses } = mesh.skeleton;
     const bCount = bones.length;
-    const mats = new Float64Array(bCount * 16);
+    const needLbs = dqsLegOnly || dqsWeight < 1 - 1e-6;
+    const mats = needLbs ? new Float64Array(bCount * 16) : null;
+    const dqBuf = dqsWeight > 1e-6 ? prepareSkeletonDualQuats(mesh.skeleton) : null;
     const m = new THREE.Matrix4();
-    for (let b = 0; b < bCount; b++) {
-      m.multiplyMatrices(bones[b]!.matrixWorld, boneInverses[b]!).multiply(mesh.bindMatrix);
-      mats.set(m.elements, b * 16);
+    if (mats) {
+      for (let b = 0; b < bCount; b++) {
+        m.multiplyMatrices(bones[b]!.matrixWorld, boneInverses[b]!).multiply(mesh.bindMatrix);
+        mats.set(m.elements, b * 16);
+      }
     }
+    const bm = mesh.bindMatrix.elements;
+    const bm0 = bm[0]!,
+      bm1 = bm[1]!,
+      bm2 = bm[2]!;
+    const bm4 = bm[4]!,
+      bm5 = bm[5]!,
+      bm6 = bm[6]!;
+    const bm8 = bm[8]!,
+      bm9 = bm[9]!,
+      bm10 = bm[10]!;
+    const bm12 = bm[12]!,
+      bm13 = bm[13]!,
+      bm14 = bm[14]!;
     const bi = mesh.bindMatrixInverse.elements;
     const bi0 = bi[0]!,
       bi1 = bi[1]!,
@@ -493,6 +513,7 @@ export function inspectCrossings(mesh: THREE.Mesh, maxExamples = 8) {
     const sW = geometry.getAttribute('skinWeight');
     const pArr = posAttr.array;
     const flat = new Float64Array(vCount * 3);
+    const dqsOut = new Float64Array(3);
     for (let k = 0; k < vCount; k++) {
       const po = k * 3;
       const vx = pArr[po]!,
@@ -501,13 +522,45 @@ export function inspectCrossings(mesh: THREE.Mesh, maxExamples = 8) {
       let sx = 0,
         sy = 0,
         sz = 0;
-      for (let c = 0; c < 4; c++) {
-        const w = sW.getComponent(k, c);
-        if (!w) continue;
-        const mo = sIdx.getComponent(k, c) * 16;
-        sx += w * (mats[mo]! * vx + mats[mo + 4]! * vy + mats[mo + 8]! * vz + mats[mo + 12]!);
-        sy += w * (mats[mo + 1]! * vx + mats[mo + 5]! * vy + mats[mo + 9]! * vz + mats[mo + 13]!);
-        sz += w * (mats[mo + 2]! * vx + mats[mo + 6]! * vy + mats[mo + 10]! * vz + mats[mo + 14]!);
+      const i0 = sIdx.getComponent(k, 0) | 0,
+        i1 = sIdx.getComponent(k, 1) | 0,
+        i2 = sIdx.getComponent(k, 2) | 0,
+        i3 = sIdx.getComponent(k, 3) | 0;
+      const w0 = sW.getComponent(k, 0),
+        w1 = sW.getComponent(k, 1),
+        w2 = sW.getComponent(k, 2),
+        w3 = sW.getComponent(k, 3);
+      const effW = dqBuf ? effectiveVertexDqsWeight(dqsWeight, dqsLegOnly, i0, i1, i2, i3, w0, w1, w2, w3) : 0;
+      if (dqBuf && effW > 1e-6) {
+        const bx = bm0 * vx + bm4 * vy + bm8 * vz + bm12;
+        const by = bm1 * vx + bm5 * vy + bm9 * vz + bm13;
+        const bz = bm2 * vx + bm6 * vy + bm10 * vz + bm14;
+        evalPackedDqsVertex(dqBuf, i0, i1, i2, i3, w0, w1, w2, w3, bx, by, bz, false, dqsOut);
+        sx = dqsOut[0]!;
+        sy = dqsOut[1]!;
+        sz = dqsOut[2]!;
+      }
+      if (mats && effW < 1 - 1e-6) {
+        let lx = 0,
+          ly = 0,
+          lz = 0;
+        for (let c = 0; c < 4; c++) {
+          const w = sW.getComponent(k, c);
+          if (!w) continue;
+          const mo = sIdx.getComponent(k, c) * 16;
+          lx += w * (mats[mo]! * vx + mats[mo + 4]! * vy + mats[mo + 8]! * vz + mats[mo + 12]!);
+          ly += w * (mats[mo + 1]! * vx + mats[mo + 5]! * vy + mats[mo + 9]! * vz + mats[mo + 13]!);
+          lz += w * (mats[mo + 2]! * vx + mats[mo + 6]! * vy + mats[mo + 10]! * vz + mats[mo + 14]!);
+        }
+        if (dqBuf && effW > 1e-6) {
+          sx = lx + (sx - lx) * effW;
+          sy = ly + (sy - ly) * effW;
+          sz = lz + (sz - lz) * effW;
+        } else {
+          sx = lx;
+          sy = ly;
+          sz = lz;
+        }
       }
       flat[po] = bi0 * sx + bi4 * sy + bi8 * sz + bi12;
       flat[po + 1] = bi1 * sx + bi5 * sy + bi9 * sz + bi13;
