@@ -47,6 +47,7 @@
   import { ui } from '../lib/ui.svelte';
   import type { ActivityStation } from '../lib/world/activity-stations';
   import { worldMultiplayer } from '../lib/world/multiplayer-client';
+  import type { WorldPortal } from '../lib/world/world-interfaces';
   import { WorldController, type WorldActorState, type WorldPosture } from '../lib/world/world-controller';
   import { buildArchitecturalRoom, type BuiltArchitecturalRoom } from '../lib/world/room-architect';
   import { SD_SCALE, sdLift, sdPalette, sdRender } from '../lib/world/super-deformed';
@@ -834,7 +835,7 @@
         x: number;
         z: number;
         dist: number;
-        portalKind: 'travel' | 'door' | 'exit';
+        portalKind: WorldPortal['kind'];
         targetRoomId?: string;
         targetPlaceId?: string;
       };

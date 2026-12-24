@@ -13,7 +13,7 @@ import {
   isOwnableShape,
 } from './prop-parts';
 import { roomTheme, resolveRoomTemplateKind, type RoomTemplateKind, type RoomThemePalette } from './room-themes';
-import { approachOf, guardsOf, type Flight } from './stairs';
+import { approachOf, guardsOf, openingOf, stairPieces, type Flight } from './stairs';
 import type { WorldAABB, WorldPortal } from './world-interfaces';
 
 /** Interior wall height in metres, shared by every view. */
@@ -40,12 +40,17 @@ export interface PlacedProp {
   portalId?: string;
 }
 
+/** A step or a railing. `tread`: how high whoever stands on it is. `sunk`: below the floor, so only seen through the opening. */
+export type StairProp = PlacedProp & { tread?: number; sunk?: boolean };
+
 export interface ScenePlan {
   templateKind: RoomTemplateKind;
   theme: RoomThemePalette;
   /** What the world it is in is built from. */
   kit?: WorldKitId;
   props: PlacedProp[];
+  /** Flights of stairs along the sides, and for those going down, the opening in the floor they are seen through. */
+  stairs: { pieces: StairProp[]; hole: { x: number; z: number; w: number; d: number } | null }[];
   rug: { x: number; z: number; w: number; d: number; color: string } | null;
   colliders: WorldAABB[];
   /** Quarter turns it is seen at, when it isn't seen from the front. */
@@ -693,6 +698,13 @@ export function buildScenePlan(input: ScenePlanInput): ScenePlan {
     theme,
     ...(kit ? { kit } : {}),
     props,
+    stairs: flights.map((f) => {
+      const o = openingOf(f);
+      return {
+        pieces: stairPieces(f, colors, theme.finish === 'stone').map((p) => ({ ...p, kind: 'stairs' as const, y: 0, turns: 0, solid: false })),
+        hole: f.up ? null : { x: (o.minX + o.maxX) / 2, z: (o.minZ + o.maxZ) / 2, w: o.maxX - o.minX, d: o.maxZ - o.minZ },
+      };
+    }),
     rug,
     colliders: [
       ...props

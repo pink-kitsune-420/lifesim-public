@@ -707,6 +707,8 @@ export function paintDark(
   w: number,
   h: number,
   lamps: readonly { x: number; y: number; r: number; c?: string }[],
+  /** Less than 1 on the way out of the dark. */
+  amount = 1,
 ): void {
   const K = 8;
   shade2d ??= document.createElement('canvas');
@@ -732,6 +734,7 @@ export function paintDark(
     ]);
   ctx.save();
   ctx.imageSmoothingEnabled = true;
+  ctx.globalAlpha = amount;
   ctx.drawImage(shade2d, 0, 0, w, h);
   // A breath of the light's own colour.
   ctx.globalCompositeOperation = 'lighter';

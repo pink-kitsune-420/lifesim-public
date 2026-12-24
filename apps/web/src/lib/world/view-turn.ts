@@ -64,6 +64,7 @@ export const turnPlan = remembered<ScenePlan>((plan, t) => ({
   ...plan,
   turned: t,
   props: plan.props.map((p) => turnProp(p, t)),
+  stairs: plan.stairs.map((f) => ({ pieces: f.pieces.map((p) => ({ ...p, ...turnProp(p, t) })), hole: f.hole && turnBox(f.hole, t) })),
   rug: plan.rug && turnBox(plan.rug, t),
   colliders: plan.colliders.map((c) => turnBounds(c, t)),
 }));

@@ -32,7 +32,9 @@
   import ModHudOverlay from '../ModHudOverlay.svelte';
   import { applyWorldStyleFinish2D } from './world-backdrop-2d';
   import { buildProp, DEFAULT_PROP_COLORS, turnParts, type PropPart } from '../../lib/world/prop-parts';
-  import { glowOf, WALL_HEIGHT, type PlacedProp } from '../../lib/world/scene-plan';
+  import { glowOf, WALL_HEIGHT, type PlacedProp, type StairProp } from '../../lib/world/scene-plan';
+  import { mouthOf } from '../../lib/world/stairs';
+  import { cutBetween, nearEdge, otherStorey, paintOpenings, paintStair, paintStorey } from './paint-stairs-2d';
   import { StreetState } from '../../lib/world/street.svelte';
   import type { LooseThing } from '../../lib/world/street-things';
   import { HIP_HEIGHT, rideLook, type RideSpec } from '../../lib/world/vehicles';
@@ -465,7 +467,7 @@
     }
     const portal = boxAt(portalHits, px, py);
     if (portal) {
-      if (Math.hypot(player.x - portal.x, player.z - portal.z) <= portal.radiusM + 0.5) usePortal(portal);
+      if (portal.kind === 'stairs' || Math.hypot(player.x - portal.x, player.z - portal.z) <= portal.radiusM + 0.5) usePortal(portal);
       else {
         pendingPortalId = portal.id;
         walkTo(portal.x, portal.z);
@@ -658,7 +660,9 @@
   let rideBuilt: { spec: RideSpec; parts: PropPart[] } | null = null;
   const rideParts = (spec: RideSpec) => (rideBuilt?.spec === spec ? rideBuilt : (rideBuilt = { spec, parts: rideLook(spec) })).parts;
 
-  const shell = new RoomShellCache();
+  let shell = new RoomShellCache();
+  /** The same for the storey the stairs lead to. */
+  let shellBeyond = new RoomShellCache();
   let choreoActiveLabel = $state<string | null>(null);
   let unsubChoreo: (() => void) | null = null;
   let unregChoreoProbe: (() => void) | null = null;
@@ -690,6 +694,7 @@
     let closeUp = 0;
     let toldAboutTurning = false;
     let wasAt = { x: 0, z: 0 };
+    let climbs = 0;
 
     const loop = (nowMs: number) => {
       rafId = requestAnimationFrame(loop);
@@ -711,6 +716,18 @@
       worldCtrl.setWearMode(activeWear);
       worldCtrl.syncFromGame(false);
       const zone = worldCtrl.getZone();
+      if (zone.zoneId !== builtZoneId && worldCtrl.climbed.count !== climbs) {
+        // Up or down the stairs: the same step seen the same way, with the other room round it.
+        const by = turnPoint(worldCtrl.climbed.shift.x, worldCtrl.climbed.shift.z, turn);
+        if (camera) camera = { x: camera.x - by.x, z: camera.z - by.z };
+        [shell, shellBeyond] = [shellBeyond, shell];
+        builtZoneId = zone.zoneId;
+        activeRoomId = zone.room.id;
+        lastTarget = null;
+        cleared.clear();
+        dirty = true;
+      }
+      climbs = worldCtrl.climbed.count;
       if (zone.zoneId !== builtZoneId) {
         builtZoneId = zone.zoneId;
         activeRoomId = zone.room.id;
@@ -923,8 +940,27 @@
       const riding = rode && turnBody(rode, turn);
       const wide = sense.wide;
       let s = outside ? frameScale(cw, ch, cfg.streetM, cfg.streetWideM, zoom, wide) : frameScale(cw, ch, cfg.roomM, cfg.roomWideM, zoom, wide);
+      // The room up or down the nearest stairs, and how much of it shows.
+      const beyond = worldCtrl
+        .getBeyond()
+        .map((o) => ({ ...o, ...otherStorey(o.flight, mouthOf(o.flight), player) }))
+        .sort((p, q) => q.lit - p.lit)
+        .find((o) => o.lit > 0.01 && o.zone.plan);
+      const past = beyond && turnPoint(beyond.at.x, beyond.at.z, turn);
+      const pastBounds = beyond && turnBounds(beyond.zone.bounds, turn);
+      /** That room as it lies on screen. */
+      const lies2 =
+        past &&
+        spunBox(spin, {
+          x: (pastBounds!.minX + pastBounds!.maxX) / 2 + past.x,
+          z: (pastBounds!.minZ + pastBounds!.maxZ) / 2 + past.z,
+          w: pastBounds!.maxX - pastBounds!.minX,
+          d: pastBounds!.maxZ - pastBounds!.minZ,
+        });
+      const over = beyond?.over ?? 0;
       // Step back a little if that brings the far wall, and whoever works there, into view.
-      if (!outside) s = Math.max(s * 0.88, Math.min(s, (ch - 60) / (lies.d * kz + WALL_HEIGHT * ky)));
+      const whole = (d: number) => Math.max(s * 0.88, Math.min(s, (ch - 60) / (d * kz + WALL_HEIGHT * ky)));
+      if (!outside) s = lies2 ? whole(lies.d) + (whole(lies2.d) - whole(lies.d)) * over : whole(lies.d);
       // Keep clear of the controls.
       const covered = actPanelInsets(cw, ch, ui.narrow, !!partner, street.covers);
       const vh = ch - closeUp * covered.bottom;
@@ -948,7 +984,6 @@
       const eye = spun(spin, camera.x, camera.z);
       /** How high the ground is at a spot as the view has it. */
       const lift = (x: number, z: number) => {
-        if (!outside) return 0;
         const p = unturnPoint(x, z, turn);
         return worldCtrl!.groundAt(p.x, p.z);
       };
@@ -965,22 +1000,31 @@
         if (hi - lo <= size) return (size - (hi + lo)) / 2;
         return Math.max(size - hi, Math.min(-lo, size * at - focus));
       };
-      const flare = 0.34 * lies.d * ky;
       const margin = 26;
+      /** Where the picture goes for a room, `y` metres up. */
+      const framed = (room: typeof lies, y: number) => {
+        const flare = 0.34 * room.d * ky;
+        return {
+          ox: frame1((room.x - room.w / 2 - flare) * s - margin, (room.x + room.w / 2 + flare) * s + margin, eye.x * s, vw, 0.5),
+          oy: frame1(
+            (room.z - room.d / 2) * s * kz - (WALL_HEIGHT + y) * s * ky - margin,
+            (room.z + room.d / 2) * s * kz - y * s * ky + margin,
+            eye.z * s * kz - underfoot * s * ky,
+            vh,
+            0.8 + closeUp * 0.08,
+          ),
+        };
+      };
+      const ours = framed(lies, 0);
+      const theirs = lies2 ? framed(lies2, beyond!.at.y) : ours;
       proj = outside
         ? { s, kz, ky, ox: vw / 2 - eye.x * s, oy: vh * cfg.streetAt - eye.z * s * kz + (lift(camera.x, camera.z) + cameraUp) * s * ky }
         : {
             s,
             kz,
             ky,
-            ox: frame1((lies.x - lies.w / 2 - flare) * s - margin, (lies.x + lies.w / 2 + flare) * s + margin, eye.x * s, vw, 0.5),
-            oy: frame1(
-              (lies.z - lies.d / 2) * s * kz - WALL_HEIGHT * s * ky - margin,
-              (lies.z + lies.d / 2) * s * kz + margin,
-              eye.z * s * kz,
-              vh,
-              0.8 + closeUp * 0.08,
-            ),
+            ox: ours.ox + (theirs.ox - ours.ox) * over,
+            oy: ours.oy + (theirs.oy - ours.oy) * over,
           };
 
       // While turning, the picture goes on from where it was: same size, same place under your feet.
@@ -1074,6 +1118,8 @@
       const lamps: { x: number; y: number; r: number; c?: string; lies?: number }[] = [];
       /** Everything standing on the floor, far to near, with characters in between. */
       const layers: Layer[] = [];
+      /** Draws what belongs to this storey, where it isn't cut away for the other one. */
+      let within = (draw: () => void) => draw();
       const nextStationHits: typeof stationHits = [];
       const nextPortalHits: typeof portalHits = [];
       const cover = { x: me.x, y: me.y, z: me.z };
@@ -1171,8 +1217,49 @@
         ctx.fillStyle = '#1b1a24';
         ctx.fillRect(0, 0, cw, ch);
         walls.push({ x: (b.minX + b.maxX) / 2, z: (b.minZ + b.maxZ) / 2, w: b.maxX - b.minX, d: b.maxZ - b.minZ });
-        if (spin) paintRoomSpun(ctx, plan, b, proj, look, snap.sky, spin);
-        else shell.paint(ctx, plan, b, proj, look, snap.sky, dpr);
+        if (beyond && past && lies2) {
+          const up = beyond.flight.up;
+          const here = { ...lies, y: 0 };
+          const there = { ...lies2, y: beyond.at.y };
+          const line = cutBetween(up ? here : there, up ? there : here, beyond.t, proj);
+          const above = (top: boolean) => {
+            ctx.beginPath();
+            if (top) ctx.rect(0, 0, cw, line);
+            else ctx.rect(0, line, cw, ch - line);
+            ctx.clip();
+          };
+          ctx.save();
+          above(up);
+          const from = { ...proj, ox: proj.ox + past.x * s, oy: proj.oy + past.z * s * kz - beyond.at.y * s * ky };
+          const about = spin && { ...spin, x: spin.x - past.x, z: spin.z - past.z };
+          const other = turnPlan(beyond.zone.plan!, turn);
+          paintStorey(ctx, other, pastBounds!, from, look, snap.sky, about, shellBeyond, dpr);
+          for (const p of over > 0 ? other.props : []) {
+            const glow = glowOf(p, other);
+            const at = spun(about, p.x, p.z);
+            if (glow) lamps.push({ x: projX(from, at.x), y: projY(from, p.y + p.h * (glow.up ?? 0.85), at.z), r: glow.r * s * over, c: glow.c });
+          }
+          ctx.globalAlpha = 1 - beyond.lit;
+          ctx.fillStyle = '#1b1a24';
+          ctx.fillRect(0, 0, cw, ch);
+          ctx.restore();
+          within = (draw) => {
+            ctx.save();
+            above(!up);
+            draw();
+            ctx.restore();
+          };
+        }
+        within(() => {
+          if (spin) paintRoomSpun(ctx, plan, b, proj, look, snap.sky, spin);
+          else shell.paint(ctx, plan, b, proj, look, snap.sky, dpr);
+          paintOpenings(ctx, plan, proj, look, spin);
+        });
+        for (const p of plan.stairs.flatMap((f) => f.pieces)) {
+          if (p.sunk) continue;
+          if (p.tread !== undefined) tops.push({ x: p.x, z: p.z, w: p.w, d: p.d, top: p.tread });
+          layers.push({ ...solid(p, 0, p.h), z: p.z + p.d / 2, draw: () => within(() => paintStair(ctx, p, proj, look, spin)) });
+        }
         const drawProp = (p: PlacedProp) => {
           const seen = spunBox(spin, p);
           const lead = !act && p.stationId && (p.stationId === hoveredStationId || p.stationId === nearestStation?.id);
@@ -1202,7 +1289,7 @@
           const glow = glowOf(p, plan);
           if (glow) {
             const at = spun(spin, p.x, p.z);
-            lamps.push({ x: projX(proj, at.x), y: projY(proj, p.y + p.h * (glow.up ?? (p.y > 0 ? 0.2 : 0.85)), at.z), r: glow.r * s, c: glow.c });
+            lamps.push({ x: projX(proj, at.x), y: projY(proj, p.y + p.h * (glow.up ?? (p.y > 0 ? 0.2 : 0.85)), at.z), r: glow.r * s * (1 - over), c: glow.c });
           }
           if (p.stationId) {
             const st = stations.find((q) => q.id === p.stationId);
@@ -1213,7 +1300,7 @@
           layers.push({
             ...solid(p, p.y, p.h),
             z: p.h < 0.1 ? -1e6 : p.y > 0 ? 1e6 : p.z + p.d / 2 - (p.solid ? 0 : p.d / 2 + 0.01),
-            draw: () => drawProp(p),
+            draw: () => within(() => drawProp(p)),
           });
         }
       }
@@ -1352,7 +1439,8 @@
         if (against) ctx.roundRect(flat.x - md, flat.z - mw, md * 2, mw * 2, 0.05);
         else ctx.roundRect(flat.x - mw, flat.z - md, mw * 2, md * 2, 0.05);
         ctx.restore();
-        ctx.fill();
+        // Stairs show for themselves.
+        if (portal.kind !== 'stairs' || hot) ctx.fill();
         nextPortalHits.push({
           x: x - wide,
           y: y - deep - (portal.kind === 'exit' ? 0 : 1.6 * s * ky),
@@ -1440,7 +1528,11 @@
         const ax = projX(proj, at.x);
         const feet = projY(proj, actor.y, at.z);
         const above = Math.max(0, actor.y - actor.floorY);
-        const rise = Math.max(0, actor.y - lift(actor.x, actor.z));
+        const rise = Math.max(0, actor.y - (outside ? lift(actor.x, actor.z) : 0));
+        // Someone else on the stairs goes out of sight behind the floor, or the ceiling.
+        const stepped = !outside && !actor.isPlayer && !over ? lift(actor.x, actor.z) : 0;
+        const floorLine = stepped < -0.02 && seen.plan ? nearEdge(turnPlan(seen.plan, turn), actor.x, actor.z, proj, spin) : null;
+        const ceiling = stepped > 0.9 ? projY(proj, WALL_HEIGHT, lies.z - lies.d / 2) : null;
         const land = projY(proj, actor.floorY, at.z);
         if (ax < -figureH || ax > cw + figureH || feet < -20 || feet > ch + figureH || (outside && landEnds && at.z < zEnd)) continue;
         const selected = actor.id === selectedNpcId;
@@ -1494,9 +1586,15 @@
         layers.push({
           ...solid({ x: actor.x, z: actor.z, w: 0.3, d: 0.3 }, rise, 1.7),
           // Over a roof, they are in front of the whole house and not just the part behind them.
-          z: rise > 0.3 ? overTops(actor.x, actor.z, actor.y) : actor.z,
+          z: rise > (outside ? 0.3 : 0.02) ? overTops(actor.x, actor.z, actor.y) : actor.z,
           draw: () => {
             ctx.save();
+            if (floorLine !== null || ceiling !== null) {
+              ctx.beginPath();
+              ctx.rect(0, ceiling ?? 0, cw, (floorLine ?? ch) - (ceiling ?? 0));
+              ctx.clip();
+              ctx.save();
+            }
             ctx.fillStyle = 'rgba(20, 14, 18, 0.28)';
             ctx.beginPath();
             const small = 1 / (1 + above * 0.12);
@@ -1544,6 +1642,7 @@
             );
             lost?.front(ctx);
             gear?.front();
+            if (floorLine !== null || ceiling !== null) ctx.restore();
           },
         });
         if (actor.isPlayer && act && perch) {
@@ -1607,10 +1706,11 @@
       }
       if (cleared.size > 1500) cleared.clear();
       const dark = !!seen.plan?.theme.dark;
+      const darkness = (dark ? 1 - over : 0) + (beyond?.zone.plan?.theme.dark ? over : 0);
       // In a cave you see by the light you carry.
-      if (dark) lamps.push({ x: projX(proj, me.x), y: projY(proj, me.y + 0.9, me.z), r: 4.4 * s });
-      if (dark) paintDark(ctx, cw, ch, lamps);
-      else paintNight(ctx, cw, ch, lit, outside ? 0.55 : 0.2, lamps);
+      if (darkness > 0) lamps.push({ x: projX(proj, me.x), y: projY(proj, me.y + 0.9, me.z), r: 4.4 * s });
+      if (darkness < 1) paintNight(ctx, cw, ch, lit, (outside ? 0.55 : 0.2) * (1 - darkness), lamps);
+      if (darkness > 0) paintDark(ctx, cw, ch, lamps, darkness);
 
       applyWorldStyleFinish2D(canvasEl, snap.renderStyle.surface.overlayPass, cw, ch, chibi > 0.5 ? 'chibi' : 'auto');
 
@@ -1647,6 +1747,7 @@
     unregChoreoProbe?.();
     cancelAnimationFrame(rafId);
     shell.free();
+    shellBeyond.free();
     street.record();
   });
 </script>

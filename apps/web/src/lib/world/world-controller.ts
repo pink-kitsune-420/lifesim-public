@@ -1448,7 +1448,7 @@ export class WorldController {
     let distMoved = 0;
 
     if (Math.hypot(nextVx, nextVz) > 0.02) {
-      const next = street
+      let next = street
         ? this.outside.open.slide(
             prevX,
             prevZ,
@@ -1459,6 +1459,14 @@ export class WorldController {
             flying,
           )
         : this.zone.clampPosition(prevX + nextVx * dt, prevZ + nextVz * dt);
+      // Walking at the end of a banister leads round it, onto the stairs.
+      if (!street && Math.abs(desiredVz) > Math.abs(desiredVx) && Math.abs(next.z - prevZ) < Math.abs(nextVz) * dt * 0.3)
+        for (const f of this.zone.flights) {
+          const aim = mouthOf(f);
+          const on = (f.up ? -1 : 1) * desiredVz > 0;
+          if (on && Math.abs(prevX - f.x) < STRIP / 2 + 0.5 && Math.abs(prevZ - aim.z) < 0.7)
+            next = this.zone.clampPosition(prevX + Math.sign(f.x - prevX) * Math.min(Math.abs(f.x - prevX), ROOM_WALK * dt), prevZ);
+        }
       distMoved = Math.hypot(next.x - prevX, next.z - prevZ);
       moved = distMoved > 1e-4;
       this.player.x = next.x;
@@ -1601,12 +1609,12 @@ export class WorldController {
       this.walkWaypoints = [off, this.zone.clampPosition(out.x, out.z)];
     }
     this.noteInside();
-    this.climbed++;
+    this.climbed = { count: this.climbed.count + 1, shift: shiftBetween(flight, there) };
     return true;
   }
   private toStairs = false;
-  /** Counts the times a storey was changed on foot, so that a view can carry on instead of starting afresh. */
-  climbed = 0;
+  /** Counts the times a storey was changed on foot, and where the last one lies from the one before, so that a view can carry on instead of starting afresh. */
+  climbed = { count: 0, shift: { x: 0, y: 0, z: 0 } };
 
   private others: { key: string; list: Beyond[] } = { key: '', list: [] };
   /** The rooms at the other end of the stairs in this one, and where they lie from here. */
