@@ -338,6 +338,10 @@ export const aldermere: ModDefinition = {
         for (const [x, y] of [
           ['corbin', 'nettie'],
           ['nettie', 'corbin'],
+          ['corbin', 'sib'],
+          ['sib', 'corbin'],
+          ['nettie', 'sib'],
+          ['sib', 'nettie'],
         ] as const)
           game.setRelFlag(x, y, 'knowsName', true);
         for (const [a, b, fam, aff, ten] of TIES)

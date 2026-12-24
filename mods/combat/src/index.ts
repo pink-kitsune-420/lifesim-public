@@ -35,8 +35,10 @@ import { registerTense } from './tense';
 import { registerTricks, theirTrick, tricksFor, useTrick } from './tricks';
 import type { Guard } from './blows';
 import { fallenOf, isDead, stepFallen } from './fallen';
+import { AMMUNITION, ammunitionOf, LAUNCHERS, RANGED_ITEMS, type Ammunition } from './ranged';
+import { FIELD_MOVES, fieldTurn, moveTrouble } from './shots';
 import { LIMB_NAMES, missing } from './limbs';
-import { chosenStyle, FISTS, PARRIES, styles, STYLES, styleTrouble, type FightingStyle } from './styles';
+import { ARCHERY, chosenStyle, FISTS, PARRIES, styles, STYLES, styleTrouble, type FightingStyle } from './styles';
 import { registerViolence, violenceOf } from './violence';
 import { armsLeft, bind, bindAll, bleeding, bloodOf, legsLeft, registerWounds, stepBlood } from './wounds';
 
@@ -48,6 +50,8 @@ export * from './brawls';
 export * from './fallen';
 export * from './limbs';
 export * from './quarrels';
+export * from './ranged';
+export * from './shots';
 export * from './styles';
 export * from './tense';
 export * from './tricks';
@@ -81,6 +85,7 @@ export function tell(game: Game, b: Blow, foe: Id): string {
     return b.by === 'you'
       ? `It goes right through. ${Name} has lost a ${LIMB_NAMES[b.limb].split(' ')[1]}.`
       : `It goes right through. You have lost your ${LIMB_NAMES[b.limb]}.`;
+  if (b.shot) return tellShot(game, b, name, Name, zone, real);
   if (b.by === 'you') {
     if (foe === STRAW) return b.outcome === 'missed' ? 'You miss. It is not moving.' : `Straw flies from its ${zone}.`;
     if (b.outcome === 'missed') return `${Name} is not there any more.`;
@@ -103,6 +108,26 @@ export function tell(game: Game, b: Blow, foe: Id): string {
       ? `${Name} ${VERBS[b.kind]}s you ${b.severity > 1 ? 'badly ' : ''}in the ${zone}.`
       : `It hits your ${zone}, and your armour holds.`;
   return b.severity ? `${Name} gets you on the ${zone}. That will bruise.` : `${Name} touches your ${zone}.`;
+}
+
+/** The same for one that was shot. */
+function tellShot(game: Game, b: Blow, name: string, Name: string, zone: string, real: boolean): string {
+  const it = ammunitionOf(game, b.shot!)?.label ?? 'shot';
+  const The = `The ${it}`;
+  const straw = name === foeName(game, STRAW);
+  if (b.by === 'you') {
+    if (straw) return b.outcome === 'missed' ? `${The} goes wide of the straw man.` : `Into its ${zone}, and straw flies.`;
+    if (b.outcome === 'missed') return b.guard === 'step' ? `${Name} is out of the way before it gets there.` : `${The} goes past ${name}.`;
+    if (b.outcome === 'blocked') return `${The} stands quivering in ${name}’s shield.`;
+    if (!real) return `${The} thumps into ${name}’s ${zone}.`;
+    return b.severity
+      ? `${The} takes ${name} ${b.severity > 1 ? 'deep ' : ''}in the ${zone}.`
+      : `${The} hits ${name} in the ${zone}, and armour turns it.`;
+  }
+  if (b.outcome === 'missed') return b.guard === 'step' ? `You throw yourself aside and the ${it} hisses past.` : `${The} goes past you.`;
+  if (b.outcome === 'blocked') return `${The} thuds into your shield.`;
+  if (!real) return `${The} gets you in the ${zone}. That will bruise.`;
+  return b.severity ? `${The} hits you ${b.severity > 1 ? 'deep ' : ''}in the ${zone}.` : `${The} hits your ${zone}, and your armour holds.`;
 }
 
 /** Everyone here who would cross swords, and the straw man, who always will. */
@@ -140,7 +165,7 @@ export function startBout(game: Game, who: Id, foe: Id): Bout {
   if (foe !== STRAW && !game.rel(who, foe).flags.knowsName) game.setRelFlag(who, foe, 'knowsName', true);
   game.narrate(
     foe === STRAW
-      ? 'You take a wooden sword from the rack. The straw man waits with great patience.'
+      ? `You take a ${weaponOf(game, bout.you.weapon)?.label.toLowerCase() ?? 'wooden sword'} from the rack. The straw man waits with great patience.`
       : `${weaponOf(game, bout.you.weapon)?.label ?? 'Weapons'} from the rack, first to ${bout.to}. ${says ?? `${foeName(game, foe)} nods.`}`,
     'info',
   );
@@ -158,7 +183,13 @@ export function finishBout(game: Game, winner: Side | null, ending?: Ending): vo
   endBout(game, winner === 'you' ? 'won' : winner === 'them' ? 'lost' : 'stopped');
   if (winner === 'you') game.narrate(`${score}. You beat ${name}.${says?.lost ? ` ${says.lost}` : ''}`, 'good');
   else if (winner === 'them') game.narrate(`${score}. ${name} wins this one.${says?.won ? ` ${says.won}` : ''}`, 'info');
-  else game.narrate(bout.foe === STRAW ? 'You put the wooden sword back. The straw man has learned nothing.' : `You leave it at ${score}.`, 'info');
+  else
+    game.narrate(
+      bout.foe === STRAW
+        ? `You put the ${weaponOf(game, bout.you.weapon)?.label.toLowerCase() ?? 'sword'} back. The straw man has learned nothing.`
+        : `You leave it at ${score}.`,
+      'info',
+    );
 }
 
 // ---- In earnest
@@ -266,6 +297,15 @@ const MOVES: Record<string, { label: string; stroke?: Stroke }> = {
 export function exchange(game: Game, move: string): void {
   const bout = boutOf(game.world);
   if (!bout) return;
+  if (bout.gap !== undefined && !move.startsWith('trick:')) {
+    const Name = cap(foeName(game, bout.foe));
+    const t = fieldTurn(game, move, (b) => tell(game, b, bout.foe), Name);
+    const now = boutOf(game.world);
+    const away = now?.gap !== undefined && bout.foe !== STRAW && !t.winner ? ` (${Math.round(now.gap)} m)` : '';
+    game.narrate(`${t.said.join(' ')}${now?.to ? ` (${now.you.touches}–${now.them.touches})` : ''}${away}`, 'scene');
+    if (t.winner || t.ending === 'parted') finishBout(game, t.winner ?? null, t.ending);
+    return;
+  }
   const mine = MOVES[move]?.stroke;
   const said: string[] = [];
   const foeSkill = skillOf(game, bout.foe);
@@ -322,7 +362,9 @@ export const combat: ModDefinition = {
     const weapons = api.defineRegistry<Weapon>('weapons');
     const armour = api.defineRegistry<Armour>('armour');
     api.defineRegistry<SparringPartner>('sparring-partners');
-    for (const w of WEAPONS) weapons.add(w);
+    for (const w of [...WEAPONS, ...LAUNCHERS]) weapons.add(w);
+    const ammunition = api.defineRegistry<Ammunition>('ammunition');
+    for (const a of AMMUNITION) ammunition.add(a);
     for (const a of [...ARMOUR, ...PARRIES]) armour.add(a);
     const looks = api.defineRegistry<ArmourLook>('worn-looks');
     for (const l of ARMOUR_LOOKS) looks.add(l);
@@ -333,9 +375,10 @@ export const combat: ModDefinition = {
     api.defineRegistry<Keeper>('keepers');
     registerTricks(api);
     registerViolence(api);
-    for (const i of ARMS_ITEMS) if (!api.content.items.has(i.id)) api.item(i);
+    for (const i of [...ARMS_ITEMS, ...RANGED_ITEMS]) if (!api.content.items.has(i.id)) api.item(i);
     registerActionCategory(api, { id: 'Arms', group: 'living', order: 124, description: 'Sparring, armour and looking after wounds' });
     api.stat({ id: SKILL, label: 'Fighting', kind: 'skill', skill: { category: 'Physical' }, min: 0, max: 100, initial: 0, format: 'level' });
+    api.stat({ id: ARCHERY, label: 'Archery', kind: 'skill', skill: { category: 'Physical' }, min: 0, max: 100, initial: 0, format: 'level' });
     registerWounds(api);
 
     api.event<{ bout: Bout | null }>({
@@ -346,12 +389,31 @@ export const combat: ModDefinition = {
         else delete world.flags.bout;
       },
     });
-    api.event<{ side: Side; breath: number; dazed: number; ward: number }>({
+    api.event<{ side: Side; breath: number; dazed: number; ward: number; loaded?: boolean; cover?: number }>({
       id: 'combat.fighter',
       noise: true,
       reduce(world, { side, ...d }) {
         const b = boutOf(world);
         if (b) world.flags.bout = { ...b, [side]: { ...b[side], ...d } } as never;
+      },
+    });
+    api.event<{ by: Side; breath: Record<Side, number>; dazed: Record<Side, number>; loaded: boolean; ammo?: number }>({
+      id: 'combat.loose',
+      noise: true,
+      reduce(world, d) {
+        const b = boutOf(world);
+        if (!b) return;
+        const now = (s: Side) => ({ ...b[s], breath: d.breath[s], dazed: d.dazed[s] });
+        const shooter = { ...now(d.by), loaded: d.loaded, ...(d.ammo === undefined ? {} : { ammo: d.ammo }) };
+        world.flags.bout = { ...b, you: now('you'), them: now('them'), [d.by]: shooter, shots: (b.shots ?? 0) + (d.by === 'you' ? 1 : 0) } as never;
+      },
+    });
+    api.event<{ gap: number | null }>({
+      id: 'combat.gap',
+      noise: true,
+      reduce(world, d) {
+        const { gap: _was, ...b } = boutOf(world) ?? ({} as Bout);
+        if (boutOf(world)) world.flags.bout = (d.gap === null ? b : { ...b, gap: d.gap }) as never;
       },
     });
     api.event<{
@@ -361,6 +423,8 @@ export const combat: ModDefinition = {
       breath: Record<Side, number>;
       dazed?: Record<Side, number>;
       ward?: { side: Side; left: number };
+      /** How far it was shot, and whether it can be picked up again. */
+      shot?: { gap: number; spent?: Id; at?: { x: number; z: number; room: Id | null } };
     }>({
       id: 'combat.blow',
       noise: true,
@@ -380,6 +444,10 @@ export const combat: ModDefinition = {
           them: scored('them'),
           strokes: b.strokes + (d.by === 'you' ? 1 : 0),
           stopped: b.stopped + (d.stopped ? 1 : 0),
+          ...(d.shot ? { gap: d.shot.gap } : {}),
+          ...(d.shot?.spent
+            ? { spent: { at: d.shot.at ?? b.spent?.at, of: { ...b.spent?.of, [d.shot.spent]: (b.spent?.of[d.shot.spent] ?? 0) + 1 } } }
+            : {}),
         } as never;
       },
     });
@@ -461,10 +529,10 @@ export const combat: ModDefinition = {
     const fighting = (ctx: ActionCtx) => boutOf(ctx.game.world)?.who === ctx.actor.id;
     api.action({
       id: 'combat.spar',
-      label: 'Train with a sword',
+      label: 'Train',
       category: 'Arms',
       primary: true,
-      description: 'Wooden swords and round shields, lent from the rack.',
+      description: 'Wooden swords, blunt arrows and whatever else you fight with, lent from the rack.',
       visible: (ctx) => !!ctx.actor.isPlayer && !fighting(ctx) && partnersHere(ctx.game, ctx.actor.id).length > 0,
       variants: (ctx) => partnersHere(ctx.game, ctx.actor.id).map((p) => ({ key: p.id, label: p.label })),
       available(ctx) {
@@ -538,10 +606,20 @@ export const combat: ModDefinition = {
       variants(ctx) {
         const b = boutOf(ctx.game.world);
         const names = b && boutStyle(ctx.game, b, 'you').strokes;
+        const field =
+          b?.gap === undefined
+            ? []
+            : Object.entries(FIELD_MOVES).filter(([key]) => key !== 'load' || moveTrouble(ctx.game, key) !== 'Nothing to make ready.');
         return [
+          ...field.map(([key, label]): ActionVariant => ({ key, label })),
           ...Object.entries(MOVES).map(([key, m]): ActionVariant => ({ key, label: (m.stroke && names?.[m.stroke]) ?? m.label })),
           ...tricksFor(ctx.game, 'you').map((t): ActionVariant => ({ key: `trick:${t.key}`, label: t.label })),
         ];
+      },
+      available(ctx) {
+        const { key } = ctx.variant!;
+        const near = key.startsWith('trick:') || key === 'guard' || key === 'breathe' || boutOf(ctx.game.world)?.gap === undefined;
+        return (near ? null : moveTrouble(ctx.game, key)) ?? true;
       },
       minutes: 0,
       perform: (ctx) => exchange(ctx.game, ctx.variant!.key),

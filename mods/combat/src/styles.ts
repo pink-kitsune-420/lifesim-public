@@ -1,8 +1,9 @@
 // Ways of fighting. A style says what is held, how it guards and what its strokes are called; the blows themselves
 // follow the same rules for everyone. Other mods add their own through the `fighting-styles` registry.
 import type { Game, Id } from '@lifesim/engine';
-import { LENT_SHIELD, WASTER, type Armour, type Stroke } from './arms';
+import { LENT_SHIELD, WASTER, type Armour, type Stroke, type Weapon } from './arms';
 import { handsOf } from './limbs';
+import { AIM_NAMES, ammoLeft, PRACTICE_BOW, PRACTICE_CROSSBOW } from './ranged';
 
 export interface FightingStyle {
   id: Id;
@@ -18,18 +19,21 @@ export interface FightingStyle {
   shield?: boolean;
   guard: Id;
   /** How a view shows it held. */
-  hold: 'shield' | 'two' | 'staff' | 'fists';
+  hold: 'shield' | 'two' | 'staff' | 'fists' | 'bow' | 'crossbow';
   /** What the four strokes are called. */
   strokes: Record<Stroke, string>;
   /** What the guards are called: high and low. */
   guards: readonly [high: string, low: string];
   /** How quick its strokes are: 1 for a sword and shield, less is quicker. */
   pace: number;
+  /** The skill it takes, if not the usual one for fighting. */
+  skill?: Id;
 }
 
 export const SWORD_AND_SHIELD = 'sword-and-shield';
 export const BARE_HANDS = 'bare-hands';
 export const FISTS = 'fists';
+export const ARCHERY = 'skill.archery';
 
 export const STYLES: readonly FightingStyle[] = [
   {
@@ -73,6 +77,34 @@ export const STYLES: readonly FightingStyle[] = [
     pace: 1,
   },
   {
+    id: 'bow',
+    label: 'Bow',
+    description: 'Hurts them before they reach you. Quick to loose, tiring to draw, and no use at arm’s length.',
+    weapons: ['longbow', 'hunting-bow', PRACTICE_BOW],
+    practice: PRACTICE_BOW,
+    hands: 2,
+    guard: 'parry-arms',
+    hold: 'bow',
+    strokes: AIM_NAMES,
+    guards: ['Cover up', 'Cover low'],
+    pace: 1,
+    skill: ARCHERY,
+  },
+  {
+    id: 'crossbow',
+    label: 'Crossbow',
+    description: 'Easy to aim and hits like a hammer. Each shot takes a while to make ready.',
+    weapons: ['crossbow', PRACTICE_CROSSBOW],
+    practice: PRACTICE_CROSSBOW,
+    hands: 2,
+    guard: 'parry-arms',
+    hold: 'crossbow',
+    strokes: AIM_NAMES,
+    guards: ['Cover up', 'Cover low'],
+    pace: 1,
+    skill: ARCHERY,
+  },
+  {
     id: BARE_HANDS,
     label: 'Bare hands',
     description: 'Fists, elbows and good footwork. Quick, close and always with you.',
@@ -100,20 +132,27 @@ export const styleById = (game: Game, id: Id | undefined): FightingStyle =>
   (id ? registry(game)?.get(id) : undefined) ?? registry(game)?.get(SWORD_AND_SHIELD) ?? STYLES[0]!;
 
 const has = (game: Game, who: Id, item: Id) => (game.world.characters[who]?.inventory[item] ?? 0) > 0;
+const weapons = (game: Game) => game.content.customRegistry<Weapon>('weapons');
+/** Has it, and something to shoot with it if it shoots. */
+const ready = (game: Game, who: Id, weapon: Id) => {
+  const shoots = weapons(game)?.get(weapon)?.shoots;
+  return has(game, who, weapon) && (!shoots || ammoLeft(game, who, shoots.ammo) > 0);
+};
 /** The style someone has chosen to fight in. */
 export const chosenStyle = (game: Game, who: Id): FightingStyle => styleById(game, game.world.characters[who]?.flags.fightingStyle as Id | undefined);
 
 /** Why someone can't fight that way, or null. In a yard the gear is lent; in earnest you need your own. */
 export function styleTrouble(game: Game, who: Id, s: FightingStyle, real: boolean): string | null {
   if (handsOf(game, who) < s.hands) return 'That takes both hands.';
-  if (real && s.weapons.length && !s.weapons.some((w) => has(game, who, w))) return 'You have nothing to fight that way with.';
-  return null;
+  if (!real || !s.weapons.length || s.weapons.some((w) => ready(game, who, w))) return null;
+  if (!s.weapons.some((w) => has(game, who, w))) return 'You have nothing to fight that way with.';
+  return 'You have nothing left to shoot.';
 }
 
 /** The style they will really fight in, and what they hold for it. */
 export function readyStyle(game: Game, who: Id, real: boolean, wanted = chosenStyle(game, who)): { style: FightingStyle; weapon: Id } {
   const fallback = styleById(game, BARE_HANDS);
   const style = styleTrouble(game, who, wanted, real) ? fallback : wanted;
-  const weapon = real ? (style.weapons.find((w) => has(game, who, w)) ?? style.practice) : style.practice;
+  const weapon = real ? (style.weapons.find((w) => ready(game, who, w)) ?? style.practice) : style.practice;
   return { style, weapon: style.weapons.length ? weapon : FISTS };
 }

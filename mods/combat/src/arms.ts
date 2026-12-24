@@ -1,5 +1,6 @@
 // Weapons, shields and armour as data. Other mods add their own through the `weapons` and `armour` registries.
 import type { Id, ItemDef } from '@lifesim/engine';
+import type { Launcher } from './ranged';
 
 /** What a blow does to a body: slices it, goes into it, knocks it about, or burns it. */
 export type HarmKind = 'cut' | 'pierce' | 'blunt' | 'burn';
@@ -23,6 +24,8 @@ export interface Weapon {
   heft: number;
   /** Made for practice: nobody comes away with more than bruises. */
   practice?: boolean;
+  /** It shoots; `swing` and `thrust` are what it does when they are too close for that. */
+  shoots?: Launcher;
   /** How a view draws it. */
   look: 'wood' | 'steel' | 'none';
 }

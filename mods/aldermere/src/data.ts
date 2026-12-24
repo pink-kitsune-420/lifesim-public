@@ -342,6 +342,17 @@ export const SPARRING: SparringPartner[] = [
       lost: '“The straw man hits harder,” says Tibalt, generously.',
     },
   },
+  {
+    id: 'rowan',
+    skill: 40,
+    likes: 'thrust',
+    style: 'bow',
+    says: {
+      start: 'Rowan paces off the yard, turns round and strings a practice bow in one go. “Blunts only. Mind the horses.”',
+      won: '“You keep watching the arrow. Watch my hand.”',
+      lost: '“Ow. Fair,” says Rowan, rubbing it.',
+    },
+  },
 ];
 
 /** Who comes when there has been a fight. */
@@ -354,7 +365,7 @@ export const CASTLE_GUARD: Keeper = {
   fines: 0.5,
 };
 
-/** Two who live off the road. With fights set to training only they are just bad company. */
+/** Those who live off the road. With fights set to training only they are just bad company. */
 export const OUTLAWS: Foe[] = [
   {
     id: 'corbin',
@@ -381,6 +392,21 @@ export const OUTLAWS: Foe[] = [
     says: {
       start: 'Nettie spits on her palms and picks up her staff. She is muttering something, and it isn’t a prayer.',
       lost: '“All right! All right. No harm done. Well. Some.”',
+    },
+  },
+  {
+    id: 'sib',
+    skill: 42,
+    likes: 'thrust',
+    style: 'bow',
+    weapon: 'hunting-bow',
+    sidearm: 'staff',
+    nerve: 34,
+    purse: 16,
+    demand: 'Something moves up by the big oak. There is an arrow on the string, and it is pointing at the path in front of your feet.',
+    says: {
+      start: 'Sib draws without standing up straight.',
+      lost: '“Not worth it,” says Sib, and lets the bow drop. “Not worth it.”',
     },
   },
 ];
@@ -769,6 +795,20 @@ export const STRANGERS: (Resident & { spells?: string[]; magic?: number })[] = [
     facts: ['she and Hazel learned from the same old woman, and do not speak', 'she is owed for a cow'],
     spells: ['gust', 'weaken', 'second-wind'],
     magic: 34,
+  },
+  {
+    id: 'sib',
+    name: 'Sib Marrow',
+    wears: 'hooded-tunic',
+    descriptor: 'someone thin in a green hood, who is always further away than you thought',
+    pronouns: 'they',
+    age: 28,
+    traits: ['shy'],
+    home: 'withybrook.homes',
+    bio: 'Took one deer too many from the wrong lord’s wood. Keeps watch for the other two, from a distance.',
+    money: { income: 0, rent: 0, savings: 20 },
+    routine: [block(WEEK, hm(8), hm(21), 'withybrook.spinney', 'keeping an eye on the path')],
+    facts: ['they have never missed a hare', 'they would rather be a fletcher'],
   },
 ];
 
