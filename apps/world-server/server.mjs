@@ -27,6 +27,18 @@ const MIME = {
   '.woff2': 'font/woff2',
 };
 
+/** Safe inside a double-quoted attribute. */
+const attribute = (s) => String(s).replace(/[&"<>]/g, (c) => `&#${c.charCodeAt(0)};`);
+
+/** One thing going wrong must not take the world down for everyone. */
+const guarded = (fn) => {
+  try {
+    fn();
+  } catch (err) {
+    console.error('[world]', err);
+  }
+};
+
 export function createWorldServer(userConfig = {}) {
   const config = { ...loadWorldConfig([]), ...userConfig };
   const hostSecretToken = randomUUID();
@@ -43,8 +55,13 @@ export function createWorldServer(userConfig = {}) {
   const sockets = new Set();
 
   const server = createServer((req, res) => {
-    const url = new URL(req.url || '/', `http://${req.headers.host || '127.0.0.1'}`);
-    const pathname = decodeURIComponent(url.pathname);
+    let pathname;
+    try {
+      pathname = decodeURIComponent(new URL(req.url || '/', 'http://world.invalid').pathname);
+    } catch {
+      res.writeHead(400).end();
+      return;
+    }
 
     // Strict host isolation: never serve or expose personal saves, FileKv, journal, or LLM keys.
     if (BLOCKED_PRIVATE_PREFIXES.some((prefix) => pathname === prefix || pathname.startsWith(`${prefix}/`))) {
@@ -101,7 +118,12 @@ export function createWorldServer(userConfig = {}) {
         if (existsSync(full) && statSync(full).isFile()) {
           const ext = path.extname(full);
           res.writeHead(200, { 'Content-Type': MIME[ext] || 'application/octet-stream' });
-          res.end(readFileSync(full));
+          // The page says which world it came from, so it can lead there.
+          res.end(
+            life && rel === 'index.html'
+              ? readFileSync(full, 'utf8').replace('</head>', `<meta name="lifesim-world" content="${attribute(config.worldName)}" /></head>`)
+              : readFileSync(full),
+          );
           return;
         }
       }
@@ -112,8 +134,7 @@ export function createWorldServer(userConfig = {}) {
   });
 
   server.on('upgrade', (req, socket) => {
-    const url = new URL(req.url || '/', `http://${req.headers.host || '127.0.0.1'}`);
-    if (url.pathname !== '/ws' || (req.headers.upgrade || '').toLowerCase() !== 'websocket') {
+    if (!/^\/ws(\?|$)/.test(req.url || '') || (req.headers.upgrade || '').toLowerCase() !== 'websocket') {
       socket.destroy();
       return;
     }
@@ -214,7 +235,7 @@ export function createWorldServer(userConfig = {}) {
           continue;
         }
 
-        rooms.handleMessage(peerId, msg);
+        guarded(() => rooms.handleMessage(peerId, msg));
       }
     });
 
@@ -229,11 +250,11 @@ export function createWorldServer(userConfig = {}) {
     socket.on('error', cleanup);
   });
 
-  const timer = setInterval(() => rooms.tickWorld(), 2000);
+  const timer = setInterval(() => guarded(() => rooms.tickWorld()), 2000);
   timer.unref();
-  const clockTimer = setInterval(() => rooms.tickClock(0.25), 250);
+  const clockTimer = setInterval(() => guarded(() => rooms.tickClock(0.25)), 250);
   clockTimer.unref();
-  const lifeTimer = life && setInterval(() => life.keep(), 60_000);
+  const lifeTimer = life && setInterval(() => guarded(() => life.keep()), 60_000);
   lifeTimer?.unref();
 
   return {

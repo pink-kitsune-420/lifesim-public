@@ -58,7 +58,7 @@
         const key = `mp:${m.fromId}:${m.at}`;
         if (seen.has(key)) continue;
         const me = m.fromId === worldMultiplayer.selfId;
-        show(key, me ? (session.game?.world.playerId ?? m.fromId) : m.fromId, m.text, false);
+        show(key, me ? (session.game?.world.playerId ?? m.fromId) : worldMultiplayer.personOf(m.fromId), m.text, false);
       }
     };
     // Only what is said from now on.

@@ -161,6 +161,8 @@ export interface World {
   relations: Record<Id, Record<Id, Relation>>;
   memories: Memory[];
   flags: Record<string, Json>;
+  /** With several players: who was here first, alone. What happened before the others came is theirs. */
+  founder?: Id;
   /** With several players: the own flags of everyone but `playerId`, whose are in `flags` (see seats.ts). */
   seats?: Record<Id, Record<string, Json>>;
   /** Players who aren't playing at the moment. Nothing happens to them, and nobody meets them. */
@@ -174,6 +176,8 @@ export interface GameEvent<T = any> {
   t: number;
   type: string;
   data: T;
+  /** With several players: who was in the player's seat (see `Game.mine`). */
+  seat?: Id;
 }
 
 export function emptyWorld(scenario = ''): World {

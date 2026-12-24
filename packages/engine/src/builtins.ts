@@ -43,8 +43,6 @@ export interface NarrateData {
   tag?: string;
   /** Who the line is about, besides the player. */
   who?: Id[];
-  /** With several players: whose line it is. Nobody else is shown it. */
-  to?: Id;
 }
 
 export interface NarrateReviseData {
@@ -89,6 +87,7 @@ export const builtinMod: ModDefinition = {
         assertAdultCharacter(d.character);
         const { id } = d.character;
         world.characters[id] = structuredClone(d.character);
+        world.founder ??= world.playerId;
         (world.seats ??= {})[id] = structuredClone(d.flags);
         for (const [from, row] of Object.entries(d.relations)) world.relations[from] = { ...world.relations[from], ...structuredClone(row) };
         world.memories.push(...structuredClone(d.memories));

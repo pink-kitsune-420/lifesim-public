@@ -98,7 +98,7 @@ export function factsOf(game: Game, from: number, to: number): DayFacts {
     open = null;
   };
   for (const e of game.log) {
-    if (e.t < from) continue;
+    if (e.t < from || !game.mine(e)) continue;
     if (e.t >= to) break;
     const d = e.data as Record<string, unknown>;
     if (e.type === 'move' && d.who === player && d.to !== home) {

@@ -22,10 +22,13 @@ import {
   checkSetting,
   leavesOf,
   Game,
+  Replica,
   loadMods,
   resolveCurrency,
   setActiveCurrency,
+  type Content,
   type CurrencyDef,
+  type DeedResult,
   type Json,
   type Sample,
   type PerformResult,
@@ -42,7 +45,7 @@ import { keepPicturesIn } from '@lifesim/images';
 import { picturesIn, smaller } from './pictures';
 import { isRemote, pairingCode, RemoteKV, remoteAiSettings, remotePictures, watchPairing } from './remote';
 import { isMultiplayerSupportedMode, isTurnFriendlyWorldMode, ui } from './ui.svelte';
-import { worldMultiplayer, type WorldClockSyncEvent } from './world/multiplayer-client';
+import { worldMultiplayer, type LifeNews, type WorldClockSyncEvent } from './world/multiplayer-client';
 import {
   classifyTimedActionKind,
   createEphemeralGameMirror,
@@ -444,6 +447,11 @@ class Session extends SessionSaves {
   clockConfig = $state<WorldClockConfig>(defaultWorldClockConfig());
   timedActivity = $state<TimedActivityState | null>(null);
   readyToSkip = $state(false);
+  /** The world we are in when it is run on a server: our copy of it. */
+  shared = $state.raw<Replica | null>(null);
+  private asked = 0;
+  /** What we asked the server to do, and are waiting to hear about. */
+  private deeds = new Map<number, (result: DeedResult) => void>();
   private spBackup: { game: Game; slotId: string | null; slotName: string } | null = null;
   private mirrorEntering = false;
   private clockAcc = new WorldClockAccumulator();
@@ -462,12 +470,135 @@ class Session extends SessionSaves {
       if (this.multiplayerMirror) this.syncMirrorToServerClock(clock);
     });
     worldMultiplayer.onChange(() => {
-      if (worldMultiplayer.connected && !this.multiplayerMirror && !this.mirrorEntering && this.game) {
+      if (worldMultiplayer.connected && !worldMultiplayer.life && !this.multiplayerMirror && !this.mirrorEntering && this.game) {
         void this.enterMultiplayerMirror(worldMultiplayer.worldTime, worldMultiplayer.weather);
       } else if (!worldMultiplayer.connected && !worldMultiplayer.connecting && this.multiplayerMirror) {
         this.exitMultiplayerMirror();
       }
+      if (!worldMultiplayer.connected) this.forgetDeeds();
     });
+    worldMultiplayer.onLife((news) => this.hearLife(news));
+  }
+
+  // ---- a world run on a server ----------------------------------------------------------------
+
+  private hearLife(news: LifeNews): void {
+    if (news.type === 'life_done') {
+      this.deeds.get(news.n)?.(news.result);
+      this.deeds.delete(news.n);
+    } else if (news.type === 'life_state') this.enterShared(news.who, news.save);
+    else if (this.shared) {
+      this.noteNeeds();
+      try {
+        for (const batch of news.batches) this.shared.receive(batch);
+      } catch (err) {
+        console.error('[lifesim] The copy of the world went astray; fetching it again.', err);
+        worldMultiplayer.ask({ type: 'life_again' });
+        return;
+      }
+      this.noteNeeds();
+      this.watchShared();
+    }
+  }
+
+  /** Come into the world as it is now, or start over from it when our copy can't be trusted. */
+  private enterShared(who: string, save: SaveFile): void {
+    const mods = worldMultiplayer.life!.mods;
+    const { content } = loadMods(
+      BUNDLED_MODS,
+      mods.map((m) => m.id),
+      { settings: this.modSettings },
+    );
+    const differs = mods.filter((m) => content.mods.find((o) => o.id === m.id)?.version !== m.version);
+    if (differs.length) {
+      worldMultiplayer.disconnect(
+        `This world runs another version of LifeSim (${differs.map((m) => m.id).join(', ')}). Use the same one as its host.`,
+      );
+      return;
+    }
+    if (!this.shared) {
+      this.cancelTimedActivity();
+      void this.save();
+      this.spBackup = this.game && { game: this.game, slotId: this.slotId, slotName: this.slotName };
+    }
+    const shared = new Replica(content, save, who);
+    shared.onChange = (change) => worldMultiplayer.ask({ type: 'life_change', change });
+    this.multiplayerMirror = true;
+    this.slotId = null;
+    this.shared = shared;
+    this.settleIn(shared.game, content);
+    this.watchShared();
+    this.followUp();
+  }
+
+  /** Show another game. */
+  private settleIn(game: Game, content: Content): void {
+    setActiveCurrency(resolveCurrency(content, this.currencyOverride));
+    this.game = game;
+    ui.offerViews(content.scenarios.get(game.world.scenario)?.views);
+    this.needSamples = {};
+    this.target = null;
+    this.warnings = content.problems.map((p) => p.message);
+    this.notes = [];
+    this.welcomeBack = false;
+    this.watchAi(game);
+    this.version++;
+  }
+
+  /** What we are in the middle of, as the world has it. */
+  private watchShared(): void {
+    const g = this.shared!.game;
+    const now = g.world.time;
+    const a = g.player.activity;
+    const kind = a && classifyTimedActionKind(a.action);
+    this.timedActivity =
+      a && kind && a.until > now
+        ? {
+            key: a.action,
+            actionId: a.action,
+            label: a.label,
+            kind,
+            totalMinutes: a.until - a.from,
+            elapsedMinutes: now - a.from,
+            remainingMinutes: a.until - now,
+            startedAtWorldTime: a.from,
+            endsAtWorldTime: a.until,
+            skippable: isSkippableActionKind(kind),
+          }
+        : null;
+    if (!this.timedActivity) this.readyToSkip = false;
+    if (this.target && g.world.characters[this.target]?.location !== g.player.location) this.target = null;
+    this.version++;
+  }
+
+  /** The same as `run`, where the server does it. What a model has to say to it is still thought up here. */
+  private async runShared(key: string, input?: string, invited?: boolean, autos = 0): Promise<PerformResult> {
+    const g = this.game!;
+    const before = g.log.at(-1)?.seq ?? 0;
+    const from = g.world.time;
+    const thinking = g.prepare(key, undefined, { input, invited });
+    this.version++;
+    const prepared = await thinking;
+    const n = ++this.asked;
+    const { ok, reason, until } = await new Promise<DeedResult>((done) => {
+      this.deeds.set(n, done);
+      if (!worldMultiplayer.ask({ type: 'life_do', n, deed: { key, input, invited, prepared } })) this.forgetDeeds();
+    });
+    const result: PerformResult = {
+      ok,
+      reason,
+      minutes: until ? until - from : 0,
+      events: g.log.filter((e) => e.seq > before && g.mine(e)),
+    };
+    if (this.game !== g) return result;
+    if (!autos) this.lastResult = result;
+    this.version++;
+    if (ok) this.followUp(autos);
+    return result;
+  }
+  private forgetDeeds(): void {
+    for (const done of this.deeds.values()) done({ ok: false, reason: 'The world is out of reach.' });
+    this.deeds.clear();
   }
 
   isLiveClockActive(): boolean {
@@ -523,19 +654,23 @@ class Session extends SessionSaves {
     const backup = this.spBackup;
     this.spBackup = null;
     this.multiplayerMirror = false;
+    this.shared = null;
     if (backup) {
-      this.game = backup.game;
+      this.settleIn(backup.game, backup.game.content);
       this.slotId = backup.slotId;
       this.slotName = backup.slotName;
-      this.needSamples = {};
-      this.watchAi(backup.game);
+    } else {
+      // Straight from the title screen into a shared world, and back.
+      observer.bind(null);
+      this.game = null;
+      ui.offerViews();
     }
     this.version++;
   }
 
   syncMirrorToServerClock(clock: WorldClockSyncEvent): void {
     const g = this.game;
-    if (!g || !this.multiplayerMirror) return;
+    if (!g || !this.multiplayerMirror || this.shared) return;
     const label = clock.weather.charAt(0).toUpperCase() + clock.weather.slice(1);
     const curWeather = g.world.flags.weather as { id?: string } | undefined;
     let changed = false;
@@ -610,6 +745,10 @@ class Session extends SessionSaves {
   }
 
   cancelTimedActivity(): void {
+    if (this.shared) {
+      if (this.timedActivity) worldMultiplayer.ask({ type: 'life_stop' });
+      return;
+    }
     const handle = this.activeTimedHandle;
     this.activeTimedHandle = null;
     this.timedActivity = null;
@@ -747,6 +886,10 @@ class Session extends SessionSaves {
 
   /** Set the running game up again with the current settings (same slot). */
   private reload() {
+    if (this.shared) {
+      worldMultiplayer.ask({ type: 'life_again' });
+      return;
+    }
     this.tryLoad(() => this.game!.save());
   }
 
@@ -790,13 +933,19 @@ class Session extends SessionSaves {
     if (this.game) recordWorldPosition(this.game);
     // A fight you may not come back from.
     if (this.game && /^combat\.(fight|attack|calm)\b/.test(key) && deadly(this.game)) await this.keepBefore().catch(() => undefined);
-    return this.run(key, input, invited);
+    return this.shared ? this.runShared(key, input, invited) : this.run(key, input, invited);
+  }
+
+  /** Do something to the game: in a shared world, to our copy, which passes it on. */
+  private alter(fn: (game: Game) => void): void {
+    if (this.shared) this.shared.change(fn);
+    else fn(this.game!);
   }
 
   /** Apply an immediate event-sourced mutation (e.g. Sandbox attribute/trait/state edits) and save. */
   mutate(fn: (game: Game) => void) {
     if (!this.game || this.takenOver) return;
-    fn(this.game);
+    this.alter(fn);
     this.version++;
     void this.save();
   }
@@ -805,7 +954,7 @@ class Session extends SessionSaves {
   /** The same for things that come thick and fast, like blows in a fight: saved once they let up, and every few seconds. */
   mutateLive(fn: (game: Game) => void) {
     if (!this.game || this.takenOver) return;
-    fn(this.game);
+    this.alter(fn);
     this.version++;
     this.saveSoon ??= setTimeout(() => {
       this.saveSoon = undefined;
@@ -899,7 +1048,9 @@ class Session extends SessionSaves {
     const g = this.game;
     if (!g || g.pending || autos >= 3) return;
     const next = g.options().find((o) => o.auto && o.enabled);
-    if (next) this.background = this.run(next.key, undefined, undefined, autos + 1).catch(() => undefined);
+    if (!next) return;
+    const going = this.shared ? this.runShared(next.key, undefined, undefined, autos + 1) : this.run(next.key, undefined, undefined, autos + 1);
+    this.background = going.catch(() => undefined);
   }
 
   load(save: SaveFile) {

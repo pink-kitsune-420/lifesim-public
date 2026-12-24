@@ -23,6 +23,8 @@
   import { skyAt } from '../lib/sky';
   import ModList from './ModList.svelte';
   import MultiplayerModal from './MultiplayerModal.svelte';
+  import { hostedHere } from '../lib/world/multiplayer-client';
+  const hosted = hostedHere();
   import PhoneAccess from './PhoneAccess.svelte';
   import ModelSetupWizard from './ModelSetupWizard.svelte';
   import WorldContentStudio from './WorldContentStudio.svelte';
@@ -180,6 +182,12 @@
       <section class="pairing" data-observer-private role="alert">
         <h2>Connect to your PC</h2>
         <p>{session.loadError}</p>
+      </section>
+    {/if}
+    {#if hosted}
+      <section class="continue">
+        <button class="primary" onclick={() => ui.openMultiplayer()} data-testid="title-hosted-world">Enter {hosted.name}</button>
+        <span class="or">the world this page comes from, or play on your own below</span>
       </section>
     {/if}
     {#if session.hasSave()}

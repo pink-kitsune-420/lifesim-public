@@ -378,7 +378,7 @@ export function buildAdaptiveLiveCutscene(game: Game, promptHint?: string): Cuts
           ? 'sit-couch-relax'
           : 'flow-inhale';
 
-  const recentEvent = [...game.log].reverse().find((e) => typeof e.data?.summary === 'string' || typeof e.data?.note === 'string');
+  const recentEvent = [...game.log].reverse().find((e) => (game.mine(e) && typeof e.data?.summary === 'string') || typeof e.data?.note === 'string');
   const recentText =
     typeof recentEvent?.data?.summary === 'string'
       ? recentEvent.data.summary

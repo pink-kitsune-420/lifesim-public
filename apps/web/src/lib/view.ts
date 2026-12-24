@@ -17,6 +17,7 @@ export function feed(game: Game, limit = 90): FeedEntry[] {
   const retold = new Map<number, string>();
   for (let i = game.log.length - 1; i >= 0 && out.length < limit; i--) {
     const ev = game.log[i]!;
+    if (!game.mine(ev)) continue;
     if (ev.type === 'narrate.revise') {
       if (!retold.has(ev.data.seq)) retold.set(ev.data.seq, ev.data.text);
     } else if (ev.type === 'narrate')

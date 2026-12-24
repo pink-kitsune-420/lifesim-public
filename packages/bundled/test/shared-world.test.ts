@@ -82,7 +82,7 @@ describe.each([
     for (const f of own) expect(f.weather).toEqual(own[0]!.weather);
     // Every line is somebody's, and all of them have some.
     const lines = game.log.filter((e: GameEvent) => e.type === 'narrate');
-    for (const id of ids) expect(lines.some((e) => (e.data as { to?: Id }).to === id)).toBe(true);
+    for (const id of ids) expect(lines.some((e) => e.seat === id)).toBe(true);
     // They live together, and it is all of theirs.
     const homes = new Set(ids.map((id) => game.char(id).homeId));
     for (const home of homes) {

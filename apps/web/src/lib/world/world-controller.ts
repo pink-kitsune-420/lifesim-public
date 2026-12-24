@@ -602,6 +602,11 @@ export class WorldController {
     this.outside = openOutside(game);
     const { inside } = this.outside;
     this.syncFromGame(true);
+    if (!inside && !this.outside.active) {
+      // Others may have begun at this very spot.
+      const nth = game.players().indexOf(game.player.id);
+      if (nth > 0) Object.assign(this.player, this.zone.clampPosition(this.player.x + (nth % 2 ? 0.9 : -0.9) * Math.ceil(nth / 2), this.player.z));
+    }
     if (this.outside.active) {
       if (this.outside.deep) this.height.dive(this.groundAt(this.player.x, this.player.z) + this.outside.up);
       else if (this.outside.up || this.outside.flying)

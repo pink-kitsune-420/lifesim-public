@@ -28,6 +28,9 @@ export class Replica {
   /** The world and log as they really were, while there are changes of ours on top. */
   private real: { world: World; log: number; later: GameEvent[] } | null = null;
   private waiting: { n: number; events: GameEvent[] }[] = [];
+  private changing = false;
+  /** Told of everything done here, to pass it on. */
+  onChange: ((change: Change) => void) | null = null;
 
   constructor(
     readonly content: Content,
@@ -37,6 +40,10 @@ export class Replica {
     this.game = Game.load(content, save).game;
     this.active = this.game.world.playerId;
     takeSeat(this.game.world, me, content.personal);
+    // Whatever is done to the copy goes the same way, however it came about.
+    const { game } = this;
+    const emit = game.emit.bind(game);
+    game.emit = (type, data) => (this.changing ? emit(type, data) : this.change(() => emit(type, data)).result);
   }
 
   /** Changes of ours that the real world hasn't answered yet. */
@@ -47,6 +54,7 @@ export class Replica {
   /** Do something here at once. Returns what to send, or null when it changed nothing. */
   change<T>(fn: (game: Game) => T): { result: T; change: Change | null } {
     const { game } = this;
+    if (this.changing) return { result: fn(game), change: null };
     const all: GameEvent[] = [];
     const own: GameEvent[] = [];
     const before = this.real ? null : structuredClone(game.world);
@@ -57,10 +65,13 @@ export class Replica {
     });
     let result: T;
     let minutes = 0;
+    let change: Change | null = null;
+    this.changing = true;
     try {
       // The clock is the real world's to move.
       ({ result, minutes } = game.hold(() => fn(game)));
     } finally {
+      this.changing = false;
       stop();
       // Even if it failed halfway: what it did do has to go through or be taken back.
       if (all.length) {
@@ -69,12 +80,11 @@ export class Replica {
           this.real = { world: before, log: mark, later: [] };
         }
         this.waiting.push({ n: ++this.sent, events: all });
+        change = { n: this.sent, events: own.map(({ type, data }) => ({ type, data })), ...(minutes ? { minutes } : {}) };
+        this.onChange?.(change);
       }
     }
-    return {
-      result,
-      change: all.length ? { n: this.sent, events: own.map(({ type, data }) => ({ type, data })), ...(minutes ? { minutes } : {}) } : null,
-    };
+    return { result, change };
   }
 
   /** Take in what happened. Throws when it can't be made sense of: then the world has to be fetched anew. */

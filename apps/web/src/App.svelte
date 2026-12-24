@@ -5,6 +5,7 @@
   import { ui } from './lib/ui.svelte';
   import Play from './components/Play.svelte';
   import Title from './components/Title.svelte';
+  import SharedLifeDoor from './components/SharedLifeDoor.svelte';
   let sceneStudio = $state(window.location.hash === '#scene-studio');
   let animationLab = $state(window.location.hash === '#animation-lab');
   let SceneStudioComp = $state<Component | null>(null);
@@ -68,6 +69,8 @@
 {:else}
   <Title />
 {/if}
+
+{#if !animationLab && !sceneStudio}<SharedLifeDoor />{/if}
 
 {#if !animationLab && !sceneStudio && session.takenOver}
   <div class="taken" role="alertdialog" aria-modal="true" aria-labelledby="taken-title" aria-describedby="taken-text">

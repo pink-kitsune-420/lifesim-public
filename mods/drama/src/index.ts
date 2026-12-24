@@ -488,7 +488,7 @@ export const drama: ModDefinition = {
         for (let i = log.length - 1; i >= 0; i--) {
           const e = log[i]!;
           if (e.t <= now - DRAMA_FLAT * paceMult - DRAMA_PATIENCE) break;
-          if (isNotable(e, game.world)) {
+          if (game.mine(e) && isNotable(e, game.world)) {
             lastNotable = e.t;
             break;
           }

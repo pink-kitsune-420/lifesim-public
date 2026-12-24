@@ -130,6 +130,11 @@ export class Game {
     return this.world.away ? all.filter((c) => !isAway(this.world, c.id)) : all;
   }
 
+  /** Whether something in the log is the player's: they did it, or it happened to them. Alone, everything is. */
+  mine(event: GameEvent): boolean {
+    return !this.world.seats || (event.seat ?? this.world.founder) === this.world.playerId;
+  }
+
   /** From here on `who` is the player. */
   sit(who: Id): void {
     if (who !== this.world.playerId) this.emit('seat.take', { who });
@@ -429,6 +434,7 @@ export class Game {
     if (!def) throw new Error(`Unknown event type "${type}" (register it with api.event)`);
     const last = this.log[this.log.length - 1];
     const event: GameEvent<T> = { seq: last ? last.seq + 1 : 1, t: this.world.time, type, data: structuredClone(data) };
+    if (this.world.seats) event.seat = this.world.playerId;
     def.reduce(this.world, event.data, this.content);
     this.log.push(event);
     for (const listener of this.eventListeners) {
@@ -711,7 +717,6 @@ export class Game {
       kind,
       at: at ?? this.player.location,
       ...extra,
-      ...(this.world.seats ? { to: this.world.playerId } : {}),
     });
   }
 
@@ -1039,22 +1044,32 @@ export class Game {
     const first = this.find(key, actorId, opts);
     if ('ok' in first) return first;
     if (!first.def.prepare) return this.run(first.def, { ...first.ctx, input: first.input, invited: opts.invited }, first.option);
-    this.pending = { actionId: first.def.id, key, label: first.option.label, actor: actorId, target: first.option.target };
-    let prepared: Json | undefined;
+    const prepared = await this.prepare(key, actorId, opts);
+    const again = this.find(key, actorId, opts);
+    if ('ok' in again) return again;
+    return this.run(again.def, { ...again.ctx, input: again.input, invited: opts.invited, prepared }, again.option);
+  }
+
+  /**
+   * Only the `prepare` step of an action, if it has one: what it came to, to be done here or handed to whoever runs
+   * the world. Nothing changes but `pending`.
+   */
+  async prepare(key: string, actorId: Id = this.world.playerId, opts: PerformOptions = {}): Promise<Json | undefined> {
+    if (this.pending) return undefined;
+    const it = this.find(key, actorId, opts);
+    if ('ok' in it || !it.def.prepare) return undefined;
+    this.pending = { actionId: it.def.id, key, label: it.option.label, actor: actorId, target: it.option.target };
     // prepare may not change the game: the RNG it draws from (if any) is put back afterwards.
     const rngBefore = this.rng.snapshot();
     try {
-      prepared = await first.def.prepare({ ...first.ctx, input: first.input, invited: opts.invited });
+      return await it.def.prepare({ ...it.ctx, input: it.input, invited: opts.invited });
     } catch (err) {
-      this.problem(`action ${first.def.id}.prepare`, (err as Error).message);
-      prepared = undefined;
+      this.problem(`action ${it.def.id}.prepare`, (err as Error).message);
+      return undefined;
     } finally {
       this.pending = null;
       this.rng.state = rngBefore;
     }
-    const again = this.find(key, actorId, opts);
-    if ('ok' in again) return again;
-    return this.run(again.def, { ...again.ctx, input: again.input, invited: opts.invited, prepared }, again.option);
   }
 
   /**
@@ -1065,19 +1080,8 @@ export class Game {
     if (this.pending) return { ok: false, reason: 'Busy.', minutes: 0, events: [] };
     const first = this.find(key, actorId, opts);
     if ('ok' in first) return first;
-    let prepared: Json | undefined;
     if (first.def.prepare) {
-      this.pending = { actionId: first.def.id, key, label: first.option.label, actor: actorId, target: first.option.target };
-      const rngBefore = this.rng.snapshot();
-      try {
-        prepared = await first.def.prepare({ ...first.ctx, input: first.input, invited: opts.invited });
-      } catch (err) {
-        this.problem(`action ${first.def.id}.prepare`, (err as Error).message);
-        prepared = undefined;
-      } finally {
-        this.pending = null;
-        this.rng.state = rngBefore;
-      }
+      const prepared = await this.prepare(key, actorId, opts);
       const again = this.find(key, actorId, opts);
       if ('ok' in again) return again;
       return this.startTimedHandle(again.def, { ...again.ctx, input: again.input, invited: opts.invited, prepared }, again.option);

@@ -1,8 +1,44 @@
 import { isAdultHooksAllowed } from '@lifesim/bundled';
-import { ADULT_AGE } from '@lifesim/engine';
+import { ADULT_AGE, type Batch, type Change, type Deed, type DeedResult, type PlayerSpec, type SaveFile } from '@lifesim/engine';
 import type { WorldLocomotion, WorldPosture } from './world-controller';
 
+/** A world whose life is run on the server, for everyone in it. */
+export interface HostedLife {
+  id: string;
+  setting: string;
+  scenario: string;
+  label: string;
+  mods: { id: string; version: string }[];
+  /** How many people have a life there. */
+  players: number;
+}
+/** What the server tells of the life lived there. */
+export type LifeNews =
+  | { type: 'life_state'; who: string; save: SaveFile; token?: string }
+  | { type: 'life_batch'; batches: Batch[] }
+  | { type: 'life_done'; n: number; result: DeedResult };
+/** What a player asks of it. */
+export type LifeWish =
+  | { type: 'life_begin'; player: PlayerSpec }
+  | { type: 'life_do'; n: number; deed: Deed }
+  | { type: 'life_change'; change: Change }
+  | { type: 'life_stop' }
+  | { type: 'life_again' };
+
+/** The secret this browser is known by in a hosted world. */
+const lifeKey = (id: string) => `lifesim.life.${id}`;
+export function hasLifeIn(id: string): boolean {
+  return !!localStorage.getItem(lifeKey(id));
+}
+
+/** The world this page was served by, if it was (see `lifesim-world` in the world server). */
+export function hostedHere(): { name: string; url: string } | null {
+  const name = document.querySelector<HTMLMetaElement>('meta[name="lifesim-world"]')?.content;
+  return name ? { name, url: location.origin } : null;
+}
+
 export interface WorldInfoManifest {
+  life?: HostedLife;
   protocolVersion: number;
   worldName: string;
   editionPolicy: 'base-only' | 'adult-opt-in-clothed-fallback';
@@ -71,6 +107,8 @@ export interface PortableCharacterCard {
 
 export interface RemotePeerState {
   id: string;
+  /** Who they are in the life lived on the server. */
+  who?: string;
   name: string;
   pronouns: string;
   isHost: boolean;
@@ -139,6 +177,8 @@ export interface ConnectWorldOptions {
   card: PortableCharacterCard;
   hostToken?: string;
   claimHost?: boolean;
+  /** The life hosted there, if there is one (`WorldInfoManifest.life`). */
+  life?: HostedLife;
 }
 
 export function normalizeServerHttpUrl(raw: string): string {
@@ -164,7 +204,11 @@ export class WorldMultiplayerClient {
   private ws: WebSocket | null = null;
   private listeners = new Set<() => void>();
   private clockListeners = new Set<(clock: WorldClockSyncEvent) => void>();
+  private lifeListeners = new Set<(news: LifeNews) => void>();
   private lastTransformMs = 0;
+  /** Tries left to get back into a hosted life after the connection dropped. */
+  private triesLeft = 0;
+  private retry: ReturnType<typeof setTimeout> | undefined;
 
   connected = false;
   connecting = false;
@@ -173,6 +217,12 @@ export class WorldMultiplayerClient {
   worldName = '';
   clothedFallbackActive = true;
   adultOptIn = false;
+  /** The life being lived on this server. */
+  life: HostedLife | null = null;
+  /** They have no life there yet: it is theirs to begin. */
+  lifeNeeded = false;
+  /** The connection dropped and is being tried again. */
+  reconnecting = false;
   errorMessage: string | null = null;
   worldTime = 9 * 60;
   worldDay = 1;
@@ -201,6 +251,16 @@ export class WorldMultiplayerClient {
   onClock(fn: (clock: WorldClockSyncEvent) => void): () => void {
     this.clockListeners.add(fn);
     return () => this.clockListeners.delete(fn);
+  }
+
+  onLife(fn: (news: LifeNews) => void): () => void {
+    this.lifeListeners.add(fn);
+    return () => this.lifeListeners.delete(fn);
+  }
+
+  /** The character someone connected is played as, where they have one. */
+  personOf(peerId: string): string {
+    return this.peers.get(peerId)?.who ?? peerId;
   }
 
   private notify(): void {
@@ -253,6 +313,10 @@ export class WorldMultiplayerClient {
       throw new Error('Explicit 18+ confirmation and Host-Trust warning acknowledgement are required before connecting.');
     }
     this.disconnect();
+    this.open(opts);
+  }
+
+  private open(opts: ConnectWorldOptions): void {
     this.connecting = true;
     this.errorMessage = null;
     // Never silently bypass local 18+ opt-in gates: Base-only or 18+-off clients enforce clothed fallback.
@@ -274,6 +338,7 @@ export class WorldMultiplayerClient {
           adultOptIn: this.adultOptIn,
           hostToken: opts.hostToken,
           claimHost: opts.claimHost,
+          ...(opts.life ? { lifeToken: localStorage.getItem(lifeKey(opts.life.id)) ?? undefined } : {}),
           card: {
             ...opts.card,
             wearMode: this.adultOptIn ? opts.card.wearMode : 'clothed',
@@ -296,16 +361,27 @@ export class WorldMultiplayerClient {
       if (this.ws !== ws) return;
       this.connected = false;
       this.connecting = false;
+      // A dropped line is no reason to leave a life: try to get back in for a while.
+      if (this.life && !this.errorMessage && ev.code < 4000 && this.triesLeft > 0) {
+        this.triesLeft--;
+        this.ws = null;
+        this.connecting = this.reconnecting = true;
+        this.retry = setTimeout(() => this.open(opts), 1500);
+        this.notify();
+        return;
+      }
       if (ev.code === 4001) this.errorMessage = 'Invalid invite code.';
       else if (ev.code === 4003) this.errorMessage = '18+ and Host-Trust confirmation required.';
       else if (ev.code === 4008) this.errorMessage = ev.reason || 'Disconnected by host moderation.';
       else if (ev.code === 4009) this.errorMessage = 'World server is full.';
+      else if (this.reconnecting) this.errorMessage = 'The connection to the world was lost.';
+      this.reconnecting = false;
       this.ws = null;
       this.notify();
     });
 
     ws.addEventListener('error', () => {
-      if (this.ws !== ws) return;
+      if (this.ws !== ws || this.reconnecting) return;
       this.errorMessage = 'Unable to connect to world server.';
       this.connecting = false;
       this.notify();
@@ -319,6 +395,7 @@ export class WorldMultiplayerClient {
 
   private upsertPeer(raw: {
     id: string;
+    who?: string;
     name: string;
     pronouns: string;
     isHost: boolean;
@@ -340,6 +417,7 @@ export class WorldMultiplayerClient {
     const clothedOverride = existing?.clothedOverride ?? false;
     this.peers.set(raw.id, {
       id: raw.id,
+      who: raw.who,
       name: raw.name,
       pronouns: raw.pronouns,
       isHost: raw.isHost,
@@ -369,6 +447,10 @@ export class WorldMultiplayerClient {
       this.connected = true;
       this.connecting = false;
       this.selfId = String(msg.selfId || '');
+      this.reconnecting = false;
+      this.triesLeft = 20;
+      this.life = (msg.life as HostedLife | undefined) ?? null;
+      this.lifeNeeded = false;
       this.isHost = msg.isHost === true;
       this.worldName = String(msg.worldName || '');
       if (!msg.adultEnabled) this.clothedFallbackActive = true;
@@ -382,6 +464,26 @@ export class WorldMultiplayerClient {
         for (const t of msg.tables as SyncedTableState[]) this.tables.set(t.id, t);
       }
       this.notifyClock();
+    } else if (type === 'life_needed') {
+      this.lifeNeeded = true;
+    } else if (type === 'life_refused') {
+      this.errorMessage = String(msg.message || 'That did not work.');
+    } else if (type === 'life_state' || type === 'life_batch' || type === 'life_done') {
+      const news = msg as unknown as LifeNews;
+      if (news.type === 'life_state') {
+        this.lifeNeeded = false;
+        this.errorMessage = null;
+        if (news.token && this.life) localStorage.setItem(lifeKey(this.life.id), news.token);
+      }
+      for (const fn of this.lifeListeners) fn(news);
+      // The world itself tells everyone who listens to it.
+      if (news.type !== 'life_state') return;
+    } else if (type === 'peer_who') {
+      const peer = this.peers.get(String(msg.peerId || ''));
+      if (peer) {
+        peer.who = String(msg.who);
+        peer.name = String(msg.name || peer.name);
+      }
     } else if (type === 'world_clock') {
       this.applyClockFields(msg);
       this.notifyClock();
@@ -459,7 +561,7 @@ export class WorldMultiplayerClient {
     } else if (type === 'consent_cancelled') {
       this.pendingPrompt = null;
     } else if (type === 'kicked') {
-      this.errorMessage = msg.banned ? 'You were banned from this server.' : 'You were removed from this server.';
+      this.errorMessage = msg.banned ? 'You were banned from this server.' : String(msg.message || 'You were removed from this server.');
     }
     this.notify();
   }
@@ -467,6 +569,14 @@ export class WorldMultiplayerClient {
   private send(payload: Record<string, unknown>): void {
     if (!this.ws || this.ws.readyState !== WebSocket.OPEN) return;
     this.ws.send(JSON.stringify(payload));
+  }
+
+  /** Ask something of the life lived on the server. False when nobody is there to ask. */
+  ask(wish: LifeWish): boolean {
+    if (!this.connected || this.ws?.readyState !== WebSocket.OPEN) return false;
+    this.errorMessage = null;
+    this.send(wish);
+    return true;
   }
 
   sendTransform(input: {
@@ -595,8 +705,13 @@ export class WorldMultiplayerClient {
     });
   }
 
-  disconnect(): void {
+  /** Leave. `because`: why, when it wasn't the player's wish. */
+  disconnect(because?: string): void {
     const ws = this.ws;
+    clearTimeout(this.retry);
+    this.life = null;
+    this.lifeNeeded = this.reconnecting = false;
+    if (because) this.errorMessage = because;
     this.ws = null;
     this.connected = false;
     this.connecting = false;

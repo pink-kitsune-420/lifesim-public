@@ -81,7 +81,7 @@ describe('several players in one world', () => {
     g.sit('player');
     expect(g.world.seats).toBeUndefined();
     expect(g.log.some((e) => e.type.startsWith('seat.'))).toBe(false);
-    expect(g.log.some((e) => e.type === 'narrate' && 'to' in e.data)).toBe(false);
+    expect(g.log.every((e) => !e.seat && g.mine(e))).toBe(true);
   });
 
   it('gives someone new the start a life has here, and leaves the others alone', () => {
@@ -150,7 +150,7 @@ describe('several players in one world', () => {
     expect(g.as('player', () => g.hold(() => g.perform('toy.write||', 'player')).result).ok).toBe(true);
     g.advance(30, (m) => nap.tick(m));
     nap.finish();
-    expect(g.log.filter((e) => e.type === 'narrate').map((e) => e.data.to)).toEqual(['player', ada]);
+    expect(g.log.filter((e) => e.type === 'narrate').map((e) => e.seat)).toEqual(['player', ada]);
   });
 
   it('replays, saves, loads and folds like any other world', () => {
@@ -266,7 +266,7 @@ describe('a world run for several players', () => {
     host.advance(10);
     expect([host.game.char(a).activity, host.game.char(b).activity?.label]).toEqual([undefined, 'Nap']);
     host.stop(b);
-    expect(host.game.log.flatMap((e) => (e.type === 'narrate' ? [e.data.to] : []))).toEqual([a, b]);
+    expect(host.game.log.flatMap((e) => (e.type === 'narrate' ? [e.seat] : []))).toEqual([a, b]);
     expect(host.act(b, { key: 'nothing' }).ok).toBe(false);
   });
 

@@ -82,7 +82,7 @@ function recentLines(game: Game, n: number): string[] {
   const out: string[] = [];
   for (let i = game.log.length - 1; i >= 0 && out.length < n; i--) {
     const e = game.log[i]!;
-    if (e.type !== 'narrate') continue;
+    if (e.type !== 'narrate' || !game.mine(e)) continue;
     const d = e.data as { text?: unknown; kind?: unknown; at?: unknown };
     if (typeof d.text !== 'string' || !d.text.trim() || d.at !== game.player.location) continue;
     out.push(d.text.trim().replace(/\s+/g, ' ').slice(0, 160));

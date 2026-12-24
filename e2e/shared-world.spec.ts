@@ -1,0 +1,128 @@
+import { spawn, type ChildProcess } from 'node:child_process';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { createServer, type AddressInfo } from 'node:net';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+import type { Page } from '@playwright/test';
+import { expect, fakeModel, test, watchErrors } from './fixtures';
+
+// One world on a server, as `npm run world:play` starts it, with the page coming from there too.
+let port = 0;
+let home = '';
+const dir = mkdtempSync(path.join(tmpdir(), 'lifesim-shared-'));
+let server: ChildProcess | null = null;
+
+/** The same one again after a restart, as people have it in their address bar. */
+async function freePort(): Promise<number> {
+  const probe = createServer();
+  await new Promise<void>((done) => probe.listen(0, '127.0.0.1', done));
+  const { port } = probe.address() as AddressInfo;
+  await new Promise((done) => probe.close(done));
+  return port;
+}
+async function serve() {
+  port ||= await freePort();
+  home = `http://127.0.0.1:${port}`;
+  const args = ['apps/world-server/play.ts', '--world', 'aldermere', '--port', String(port), '--save', path.join(dir, 'world.json')];
+  server = spawn('node_modules/.bin/tsx', [...args, '--serve-web', 'apps/web/dist', '--name', 'The Vale'], {
+    stdio: ['ignore', 'ignore', 'inherit'],
+  });
+  await expect
+    .poll(
+      () =>
+        fetch(`${home}/api/world/info`).then(
+          (r) => r.ok,
+          () => false,
+        ),
+      { timeout: 10_000 },
+    )
+    .toBe(true);
+}
+async function stop() {
+  const was = server;
+  server = null;
+  if (!was || was.exitCode !== null) return;
+  const gone = new Promise((done) => was.on('exit', done));
+  was.kill('SIGTERM');
+  await gone;
+}
+test.afterEach(stop);
+test.afterAll(() => rmSync(dir, { recursive: true, force: true }));
+
+/** Through the door; `name` for someone new. */
+async function enter(page: Page, name?: string) {
+  await page.addInitScript(() => localStorage.setItem('lifesim.worldViewMode.v1', 'top-down'));
+  await page.goto(home);
+  await page.getByTestId('title-hosted-world').click();
+  await expect(page.getByTestId('mp-life')).toContainText(name ? 'make a new character' : 'Yours is waiting');
+  await page.getByTestId('mp-confirm-18').check();
+  await page.getByTestId('mp-confirm-trust').check();
+  await page.getByTestId('mp-connect-btn').click();
+  if (name) {
+    const wizard = page.getByRole('dialog');
+    await wizard.getByRole('textbox', { name: /name/i }).first().fill(name);
+    await wizard.getByRole('button', { name: /Review/ }).click();
+    await wizard.getByRole('button', { name: 'Start life' }).click();
+  }
+  await expect.poll(() => look(page).then((s) => s.shared)).toBe(true);
+}
+const look = (page: Page) =>
+  page.evaluate(() => {
+    const s = (globalThis as any).lifesim.session;
+    const g = s.game;
+    const me = g?.player;
+    return {
+      shared: !!s.shared,
+      waiting: s.shared?.unanswered as number | undefined,
+      me: me?.name as string | undefined,
+      id: me?.id as string | undefined,
+      money: me?.stats.money as number | undefined,
+      here: (g?.players() ?? []) as string[],
+      doing: s.timedActivity?.label as string | undefined,
+    };
+  });
+
+test('two people share a world, and find it again after the server was away', async ({ page, browser }) => {
+  test.slow();
+  await serve();
+  const errors = watchErrors(page);
+  const context = await browser.newContext();
+  const other = await context.newPage();
+  await fakeModel(other);
+  try {
+    await enter(page, 'Wren');
+    await enter(other, 'Ada');
+    await expect.poll(() => look(page).then((s) => s.here.length)).toBe(2);
+    const [wren, ada] = [await look(page), await look(other)];
+    expect([wren.me, ada.me]).toEqual(['Wren', 'Ada']);
+
+    // What one gives, the other has.
+    const gave = await page.evaluate((to) => (globalThis as any).lifesim.session.perform(`core-life.hand-money|${to}|5`), ada.id!);
+    expect(gave.ok).toBe(true);
+    await expect.poll(() => look(other).then((s) => s.money)).toBe(ada.money! + 5);
+    expect((await look(page)).money).toBe(wren.money! - 5);
+
+    // Something that takes a while keeps only the one who does it busy.
+    await other.evaluate(() => void (globalThis as any).lifesim.session.perform('core-life.breathe||'));
+    await expect.poll(() => look(other).then((s) => s.doing)).toBe('Take a quiet breather');
+    expect((await look(page)).doing).toBeUndefined();
+
+    // The server goes away and comes back; nobody has to do anything.
+    await stop();
+    await expect(page.getByTestId('world-lost')).toBeVisible();
+    await serve();
+    await expect(page.getByTestId('world-lost')).toHaveCount(0, { timeout: 15_000 });
+    await expect.poll(() => look(page).then((s) => s.here.length), { timeout: 15_000 }).toBe(2);
+    expect(await look(page)).toMatchObject({ me: 'Wren', money: wren.money! - 5, waiting: 0 });
+
+    // Leaving and coming back later.
+    await page.evaluate(() => (globalThis as any).lifesim.session.quit());
+    await expect(page.getByTestId('title-hosted-world')).toBeVisible();
+    await expect.poll(() => look(other).then((s) => s.here)).toEqual([ada.id]);
+    await enter(page);
+    expect((await look(page)).id).toBe(wren.id);
+    expect(errors.filter((e) => !/WebSocket|ERR_CONNECTION/.test(e))).toEqual([]);
+  } finally {
+    await context.close();
+  }
+});

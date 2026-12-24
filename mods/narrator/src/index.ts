@@ -322,7 +322,7 @@ export function freshProposal(game: Game): Proposal | null {
   for (let i = game.log.length - 1; i >= 0; i--) {
     const ev = game.log[i]!;
     if (ev.seq <= p.seq) return ev.seq === p.seq ? p : null;
-    if (!QUIET(ev.type)) return null;
+    if (!QUIET(ev.type) && game.mine(ev)) return null;
   }
   return null;
 }

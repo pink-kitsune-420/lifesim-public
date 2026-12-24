@@ -1,10 +1,12 @@
 <script lang="ts">
-  import { isAdultHooksAllowed } from '@lifesim/bundled';
+  import { BUNDLED_MODS, isAdultHooksAllowed, settingsIn } from '@lifesim/bundled';
   import { ADULT_AGE } from '@lifesim/engine';
   import { cycleDialogTab } from '../lib/dialog-tab';
   import { session } from '../lib/session.svelte';
   import {
     fetchWorldInfo,
+    hasLifeIn,
+    hostedHere,
     normalizeServerHttpUrl,
     worldMultiplayer,
     type PortableCharacterCard,
@@ -14,7 +16,7 @@
   let { onclose }: { onclose: () => void } = $props();
 
   let tab = $state<'join' | 'host'>('join');
-  let serverUrl = $state('http://127.0.0.1:4182');
+  let serverUrl = $state(hostedHere()?.url ?? 'http://127.0.0.1:4182');
   let inviteCode = $state('');
   let inspecting = $state(false);
   let inspectError = $state<string | null>(null);
@@ -31,6 +33,9 @@
 
   // Host configuration builder state
   let hostWorldName = $state('Shared Neighborhood');
+  /** Which world to run, or none for a shared room. */
+  let hostWorld = $state('city');
+  const worlds = settingsIn(BUNDLED_MODS);
   let hostInviteCode = $state('');
   let hostMaxPlayers = $state(12);
   let hostBindMode = $state<'local' | 'lan' | 'dedicated'>('lan');
@@ -49,6 +54,12 @@
     return worldMultiplayer.onChange(() => {
       mpTick++;
     });
+  });
+
+  // The page came from the world itself: no need to ask where it is.
+  if (hostedHere()) void inspectServer();
+  $effect(() => {
+    if (session.shared) onclose();
   });
 
   const mp = $derived.by(() => {
@@ -102,6 +113,7 @@
       confirmedAdult18,
       confirmedHostTrust,
       card,
+      life: manifest?.life,
     });
   }
 
@@ -130,8 +142,12 @@
     ),
   );
 
+  const quoted = (s: string) => `"${s.replace(/["$`\\]/g, '')}"`;
+  const hostArgs = $derived(
+    `--bind ${hostBindMode} --port 4182 --name ${quoted(hostWorldName.trim() || 'Shared Neighborhood')}${hostInviteCode.trim() ? ` --invite ${quoted(hostInviteCode.trim())}` : ''}`,
+  );
   const hostCliCommand = $derived(
-    `npm run world:server -- --bind ${hostBindMode} --port 4182 --name "${(hostWorldName.trim() || 'Shared Neighborhood').replace(/"/g, '')}"${hostInviteCode.trim() ? ` --invite "${hostInviteCode.trim().replace(/"/g, '')}"` : ''}`,
+    hostWorld ? `npm run world:play -- --world ${hostWorld} --serve-web apps/web/dist ${hostArgs}` : `npm run world:server -- ${hostArgs}`,
   );
 
   async function copyText(text: string, label: string) {
@@ -167,8 +183,8 @@
       <div>
         <h2>Multiplayer World</h2>
         <p class="mp-sub">
-          Singleplayer is 100% local. Joining a server uses your local character card with strict host isolation. Live multiplayer runs in walkable
-          real-time modes (3D, 2.5D, 2D Side, Top-Down) — joining from Text or VN switches automatically to a walkable mode.
+          Singleplayer is 100% local. Join a world that runs on a server, with everyone's lives in it, or meet others in a shared room as the
+          character you play here. Your own saves never leave this device.
         </p>
       </div>
       <button type="button" class="mp-close" aria-label="Close multiplayer dialog" onclick={onclose}>✕</button>
@@ -237,30 +253,45 @@
               </p>
               <p class="mp-notice">{manifest.serverNotice}</p>
 
-              <div class="mp-card-row">
-                <label>
-                  <span>Character Name</span>
-                  <input type="text" bind:value={cardName} maxlength="32" />
-                </label>
-                <label>
-                  <span>Pronouns</span>
-                  <select bind:value={cardPronouns}>
-                    <option value="they">they/them</option>
-                    <option value="she">she/her</option>
-                    <option value="he">he/him</option>
-                  </select>
-                </label>
-                <label>
-                  <span>Presentation</span>
-                  <select bind:value={cardWearMode} disabled={!localAdultAllowed || !manifest.adultEnabled}>
-                    <option value="clothed">Clothed</option>
-                    <option value="basewear">Loungewear</option>
-                    {#if localAdultAllowed && manifest.adultEnabled}
-                      <option value="uncensored">Uncensored (18+)</option>
-                    {/if}
-                  </select>
-                </label>
-              </div>
+              {#if manifest.life}
+                <p class="mp-notice" data-testid="mp-life">
+                  <strong>{manifest.life.label}.</strong>
+                  A whole world, run and saved by this server. {manifest.life.players === 0
+                    ? 'Nobody lives there yet.'
+                    : manifest.life.players === 1
+                      ? 'One person has a life there.'
+                      : `${manifest.life.players} people have a life there.`}
+                  {hasLifeIn(manifest.life.id)
+                    ? 'Yours is waiting where you left it.'
+                    : 'You make a new character for it. Your own saved lives stay on this device, untouched.'}
+                  Whoever runs it, and anyone in it who looks for it, can know everything your character does there, private messages included.
+                </p>
+              {:else}
+                <div class="mp-card-row">
+                  <label>
+                    <span>Character Name</span>
+                    <input type="text" bind:value={cardName} maxlength="32" />
+                  </label>
+                  <label>
+                    <span>Pronouns</span>
+                    <select bind:value={cardPronouns}>
+                      <option value="they">they/them</option>
+                      <option value="she">she/her</option>
+                      <option value="he">he/him</option>
+                    </select>
+                  </label>
+                  <label>
+                    <span>Presentation</span>
+                    <select bind:value={cardWearMode} disabled={!localAdultAllowed || !manifest.adultEnabled}>
+                      <option value="clothed">Clothed</option>
+                      <option value="basewear">Loungewear</option>
+                      {#if localAdultAllowed && manifest.adultEnabled}
+                        <option value="uncensored">Uncensored (18+)</option>
+                      {/if}
+                    </select>
+                  </label>
+                </div>
+              {/if}
 
               <div class="mp-warning-gate" data-testid="mp-safety-gate">
                 <h3>Mandatory Pre-Connect Safety &amp; Host-Trust Gate</h3>
@@ -281,7 +312,7 @@
 
               <div class="mp-actions">
                 <button type="button" class="primary" disabled={!canConnect} onclick={connectNow} data-testid="mp-connect-btn">
-                  {mp.connecting ? 'Connecting…' : 'Connect to World'}
+                  {mp.connecting ? 'Connecting…' : manifest.life ? 'Enter the World' : 'Connect to World'}
                 </button>
               </div>
             </div>
@@ -291,6 +322,13 @@
     {:else}
       <div class="mp-body">
         <div class="mp-grid">
+          <label>
+            <span>What to Run</span>
+            <select bind:value={hostWorld} data-testid="mp-host-world">
+              {#each worlds as w (w.id)}<option value={w.id}>A whole world: {w.name}</option>{/each}
+              <option value="">Only a shared room</option>
+            </select>
+          </label>
           <label>
             <span>World Name</span>
             <input type="text" bind:value={hostWorldName} />

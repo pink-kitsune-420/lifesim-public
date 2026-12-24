@@ -113,6 +113,13 @@ export class Life {
       who = this.host.game.world.playerId;
     }
     const { game } = this.host;
+    // They come here together, so they know who is who.
+    for (const { id } of this.players)
+      for (const [from, to] of [
+        [who, id],
+        [id, who],
+      ])
+        game.setRelFlag(from!, to!, 'knowsName', true);
     game.as(who, () => {
       if (spec.identityAnatomy || spec.startingConditions?.length) applyStartingIdentityAndHealth(game, who, spec);
       applyCharacterBodyHairSpec(game, who, spec);
