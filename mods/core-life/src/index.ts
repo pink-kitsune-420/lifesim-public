@@ -13,6 +13,7 @@ import { dirtyDishesAt, executeCookRecipe, MAX_SINK_DISHES, planSmartAutoCook, r
 export * from './cooking';
 import { enterSpot, preferredSpotForAction, registerRoomSystem } from './rooms';
 import { moveResidents, registerLiving } from './living';
+import { registerTownsfolk } from './townsfolk';
 import { registerStreet } from './street';
 export * from './rooms';
 export * from './street';
@@ -752,6 +753,7 @@ export const coreLife: ModDefinition = {
     registerRoomSystem(api);
     registerStreet(api);
     registerLiving(api);
+    registerTownsfolk(api);
     registerFoodHealthSystem(api);
     registerChronicHealthSystem(api);
     registerMicroNeeds(api);
