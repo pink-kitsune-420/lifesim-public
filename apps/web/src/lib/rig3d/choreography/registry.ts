@@ -1,5 +1,5 @@
 import { activeEditionAddon, isAdultHooksAllowed } from '@lifesim/bundled';
-import type { ActivityGraph, ActorRoleSpec } from './types';
+import type { ActivityGraph, ActorRoleSpec, ActorSlotId, AnchorConstraint, GazeSpec, HandGripSpec, RhythmDriver } from './types';
 
 export interface ChoreographyAccessContext {
   actorAge?: number;
@@ -76,6 +76,58 @@ export function expandActivityGraphRoles(graph: ActivityGraph, targetActorCount:
   return out;
 }
 
+/**
+ * Remap a declarative `ActivityGraph`'s semantic `roleId`s (`'lead'`, `'partner'`, `'guest-3'`, ...)
+ * onto live actor slot IDs (`'A'`, `'B'`, `'C'`, ...) so `solveChoreographyTick` resolves every
+ * constraint, hand grip, gaze target, and rhythm driver against the active stage roster.
+ */
+export function resolveGraphForSlots(
+  graph: ActivityGraph,
+  slotIds: readonly ActorSlotId[],
+): {
+  roles: ActorRoleSpec[];
+  constraints: AnchorConstraint[];
+  handGrips: HandGripSpec[];
+  gaze: GazeSpec[];
+  rhythm?: RhythmDriver;
+} {
+  const roles = expandActivityGraphRoles(graph, slotIds.length);
+  const roleToSlot = new Map<string, ActorSlotId>();
+  for (let i = 0; i < Math.min(roles.length, slotIds.length); i++) {
+    roleToSlot.set(roles[i]!.roleId, slotIds[i]!);
+    roleToSlot.set(slotIds[i]!, slotIds[i]!);
+  }
+  const mapRole = (id: string) => {
+    if (id === 'scene' || id === 'camera' || id === 'forward') return id;
+    return roleToSlot.get(id) ?? id;
+  };
+  const constraints: AnchorConstraint[] = graph.constraints.map((c) => ({
+    ...c,
+    fromRole: mapRole(c.fromRole),
+    toRole: mapRole(c.toRole),
+  }));
+  const handGrips: HandGripSpec[] = graph.handGrips.map((g) => ({
+    ...g,
+    roleId: mapRole(g.roleId),
+    targetRole: mapRole(g.targetRole),
+  }));
+  const gaze: GazeSpec[] = graph.gaze.map((g) => ({
+    ...g,
+    roleId: mapRole(g.roleId),
+    targetRole: mapRole(g.targetRole),
+  }));
+  const rhythm: RhythmDriver | undefined = graph.rhythm
+    ? {
+        ...graph.rhythm,
+        targets: graph.rhythm.targets.map((t) => ({
+          ...t,
+          roleId: mapRole(t.roleId),
+        })),
+      }
+    : undefined;
+  return { roles, constraints, handGrips, gaze, ...(rhythm ? { rhythm } : {}) };
+}
+
 interface RegistryEntry {
   graph: ActivityGraph;
   ownerId: string;
@@ -88,15 +140,36 @@ interface RegistryEntry {
  */
 export class ChoreographyRegistry {
   private readonly entries = new Map<string, RegistryEntry>();
+  private readonly listeners = new Set<() => void>();
+
+  private notify(): void {
+    for (const fn of this.listeners) {
+      try {
+        fn();
+      } catch {
+        /* ignore subscriber failures so registry mutations remain atomic */
+      }
+    }
+  }
+
+  subscribe(fn: () => void): () => void {
+    this.listeners.add(fn);
+    return () => {
+      this.listeners.delete(fn);
+    };
+  }
 
   register(graph: ActivityGraph, ownerId = 'base'): void {
     const err = validateActivityGraph(graph);
     if (err) throw new Error(err);
     this.entries.set(graph.id, { graph, ownerId });
+    this.notify();
   }
 
   unregister(id: string): boolean {
-    return this.entries.delete(id);
+    const removed = this.entries.delete(id);
+    if (removed) this.notify();
+    return removed;
   }
 
   unregisterOwner(ownerId: string): number {
@@ -107,6 +180,7 @@ export class ChoreographyRegistry {
         removed++;
       }
     }
+    if (removed > 0) this.notify();
     return removed;
   }
 
@@ -132,11 +206,17 @@ export class ChoreographyRegistry {
   }
 
   clear(): void {
+    if (this.entries.size === 0) return;
     this.entries.clear();
+    this.notify();
   }
 }
 
 export const defaultChoreographyRegistry = new ChoreographyRegistry();
+
+export function subscribeChoreographyRegistry(fn: () => void): () => void {
+  return defaultChoreographyRegistry.subscribe(fn);
+}
 
 export function registerActivityGraph(graph: ActivityGraph, ownerId = 'base'): void {
   defaultChoreographyRegistry.register(graph, ownerId);

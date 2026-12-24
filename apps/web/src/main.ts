@@ -77,6 +77,15 @@ import { registerRig3DObjectProfile, rig3DObjectProfilesOf, unregisterRig3DObjec
 import { fingerContactsFor, twoHandStretch } from './lib/rig3d/finger-effectors';
 import { normalizePortScene } from './lib/rig3d/port-scenes';
 import { FURNITURE_PRESETS, alignRigToFurniture, createSceneTimelinePlayer, solveCharacterPairInteraction } from './lib/rig3d/scene-interaction';
+import {
+  getActivityGraph,
+  listActivityGraphs,
+  registerActivityGraph,
+  subscribeChoreographyRegistry,
+  unregisterActivityGraph,
+  unregisterActivityGraphsByOwner,
+  validateActivityGraph,
+} from './lib/rig3d/choreography';
 import { observeControls } from './lib/observer.svelte';
 
 const modApi = {
@@ -193,6 +202,14 @@ const modApi = {
   alignRigToFurniture,
   solveCharacterPairInteraction,
   createSceneTimelinePlayer,
+  // Additive (Phase 6C): declarative ActivityGraph registry hooks for optional packs.
+  registerActivityGraph,
+  unregisterActivityGraph,
+  unregisterActivityGraphsByOwner,
+  listActivityGraphs,
+  getActivityGraph,
+  validateActivityGraph,
+  subscribeChoreographyRegistry,
   getActorBiologyProfile(actorId?: string) {
     const g = session.game;
     if (!g) return null;

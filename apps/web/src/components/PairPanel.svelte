@@ -1,6 +1,7 @@
 <script lang="ts">
   import { onDestroy } from 'svelte';
   import type { PairSession } from '../lib/studio/pair-session.svelte';
+  import ChoreographyComposer from './ChoreographyComposer.svelte';
   import {
     cueLimit,
     readCues,
@@ -21,11 +22,15 @@
     stop,
     preferredActionId = '',
     modClips = [],
+    actorAge = 18,
+    includeAdult = false,
   }: {
     session: PairSession;
     stop: () => void;
     preferredActionId?: string;
     modClips?: readonly { id: string; label: string }[];
+    actorAge?: number;
+    includeAdult?: boolean;
   } = $props();
   let newLinkFrom = $state<ActorSlot>('A');
   let newLinkTo = $state<ActorSlot>('B');
@@ -784,6 +789,12 @@
         {/each}
       </div>
     {/if}
+  </section>
+  <section aria-label="Choreography composer">
+    <details open data-choreography-composer>
+      <summary>Choreography Composer</summary>
+      <ChoreographyComposer session={s} {actorAge} {includeAdult} />
+    </details>
   </section>
   <p>
     Mint marks separated body shapes and amber marks overlap. The highlight follows the closest pair. Keep bodies apart temporarily moves A and B to

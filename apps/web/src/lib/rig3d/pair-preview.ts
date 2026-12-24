@@ -23,7 +23,9 @@ import { indexForSlot, slotForIndex, type ActorSlot, type ExtraActorSpec, type P
 import {
   applyChoreographyToRigs,
   assignChoreographyLod,
+  createStageFurnitureProp,
   LodHysteresisController,
+  resolveGraphForSlots,
   solveChoreographyTick,
   type ActivityGraph,
   type AnchorConstraint,
@@ -31,6 +33,7 @@ import {
   type ChoreographySolveResult,
   type FurnitureKind,
   type LodTierAssignment,
+  type StageFurnitureProp,
 } from './choreography';
 
 export type Partner = 'Rowan' | 'Alex' | 'Match';
@@ -196,6 +199,7 @@ export function createPairPreview(palettes: readonly RigPalette[], factory: (p: 
     reachGapMm: number | null = null;
   let shade: ReturnType<typeof createStageShadow> | undefined;
   let bench: ReturnType<typeof createBench> | undefined;
+  let stageFurniture: StageFurnitureProp | undefined;
   const guides = [supportGuide(0x74e8c5), supportGuide(0xffa577)];
   let lastGuides = false;
   const markers = [highlight(), highlight()];
@@ -401,6 +405,8 @@ export function createPairPreview(palettes: readonly RigPalette[], factory: (p: 
     group.removeFromParent();
     group.clear();
     bench?.dispose();
+    stageFurniture?.dispose();
+    stageFurniture = undefined;
     shade?.dispose();
     for (const guide of guides) guide.dispose();
     for (const marker of markers) marker.dispose();
@@ -632,8 +638,19 @@ export function createPairPreview(palettes: readonly RigPalette[], factory: (p: 
       input.autoSolveChoreography !== false,
       input.choreographyGraph?.id ?? '',
     ]);
+    const activeFurniture: FurnitureKind = input.furniture && input.furniture !== 'none' ? input.furniture : 'none';
     const config =
-      (raised ? 'supported-' : '') + mode + (adapt ? '-reach' : '') + (fit ? '-fit' : '') + (input.plantFeet ? '-plant' : '') + '|' + extrasSig;
+      (raised ? 'supported-' : '') +
+      mode +
+      (adapt ? '-reach' : '') +
+      (fit ? '-fit' : '') +
+      (input.plantFeet ? '-plant' : '') +
+      '|f=' +
+      activeFurniture +
+      '|g=' +
+      (input.choreographyGraph?.id ?? '') +
+      '|' +
+      extrasSig;
     const changed = last !== v || lastMode !== config || switched;
     const continuing = (input.playingCues || input.continuousMotion) && lastMode === config && !switched;
     if (changed) {
@@ -645,7 +662,17 @@ export function createPairPreview(palettes: readonly RigPalette[], factory: (p: 
       axis.set(x, 0, z);
       if (axis.lengthSq() === 0) axis.set(1, 0, 0);
       else axis.normalize();
-      if (raised) {
+      if (activeFurniture !== 'none') {
+        if (!stageFurniture || stageFurniture.kind !== activeFurniture) {
+          stageFurniture?.dispose();
+          stageFurniture = createStageFurnitureProp(activeFurniture);
+        }
+        stageFurniture.place({ kind: activeFurniture, position: [0, 0, 0], yawRad: 0 });
+        if (!stageFurniture.group.parent) group.add(stageFurniture.group);
+      } else if (stageFurniture) {
+        stageFurniture.group.removeFromParent();
+      }
+      if (raised && activeFurniture === 'none') {
         bench ??= createBench();
         shade ??= createStageShadow();
         if (!shade.mesh.parent) group.add(shade.mesh);
@@ -833,7 +860,9 @@ export function createPairPreview(palettes: readonly RigPalette[], factory: (p: 
           input.autoSolveChoreography !== false &&
           (extraLinks.size > 0 || !!input.choreographyGraph || (!!input.furniture && input.furniture !== 'none'));
         if (useChoreoSolver) {
-          const constraints: AnchorConstraint[] = [...(input.choreographyGraph?.constraints ?? [])];
+          const activeSlots = solverActors.map((a) => a.slotId);
+          const resolvedGraph = input.choreographyGraph ? resolveGraphForSlots(input.choreographyGraph, activeSlots) : null;
+          const constraints: AnchorConstraint[] = [...(resolvedGraph?.constraints ?? [])];
           for (const [id, entry] of extraLinks) {
             constraints.push({
               id: `link:${id}`,
@@ -850,9 +879,9 @@ export function createPairPreview(palettes: readonly RigPalette[], factory: (p: 
           lastChoreography = solveChoreographyTick({
             actors: solverActors,
             constraints,
-            handGrips: input.choreographyGraph?.handGrips,
-            gaze: input.choreographyGraph?.gaze,
-            rhythm: input.choreographyGraph?.rhythm,
+            handGrips: resolvedGraph?.handGrips,
+            gaze: resolvedGraph?.gaze,
+            rhythm: resolvedGraph?.rhythm,
             furniture: input.furniture && input.furniture !== 'none' ? { kind: input.furniture, position: [0, 0, 0] } : undefined,
             timeSeconds: seconds,
             lodStepDown,

@@ -928,6 +928,7 @@
         setDqsWeight: (w: number) => void;
         setLegIkEnabled: (v: boolean) => void;
         stopPair: () => void;
+        applyActivityGraph: (graphId: string, opts?: { actorCount?: number; paused?: boolean }) => Promise<boolean>;
         startGroupPreview: (opts: {
           actorCount?: number;
           scaleA?: number;
@@ -972,6 +973,34 @@
       setDqsWeight,
       setLegIkEnabled,
       stopPair: () => stopPair(),
+      applyActivityGraph: async (graphId, opts) => {
+        if (!stage) return false;
+        const { choreographyDirector } = await import('../lib/rig3d/choreography');
+        const plan = choreographyDirector.instantiate(graphId, {
+          actorCount: opts?.actorCount,
+          actorAge: Math.max(18, age),
+          includeAdult: !!adultAddon && age >= 18,
+        });
+        if (!plan) return false;
+        stopPair();
+        const baseSpec = $state.snapshot(visualSpec);
+        const [palA, palB] = pairPalettes(baseSpec, Math.max(18, age), bodyFrame, partner);
+        const session = new PairSession(partner, false);
+        const ok = choreographyDirector.applyToSession(session, graphId, {
+          actorCount: opts?.actorCount,
+          actorAge: Math.max(18, age),
+          includeAdult: !!adultAddon && age >= 18,
+        });
+        if (!ok) return false;
+        if (opts?.paused !== undefined) session.paused = opts.paused;
+        stage.startPair(session, [
+          { ...palA, top: '#147d87', topAccent: '#185664' },
+          { ...palB, top: '#ce613f', topAccent: '#88352c' },
+        ]);
+        pair = session;
+        await tick();
+        return true;
+      },
       startGroupPreview: async (opts) => {
         if (!stage) return;
         stopPair();

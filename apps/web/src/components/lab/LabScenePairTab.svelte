@@ -101,6 +101,8 @@
       session={pair}
       stop={stopPair}
       preferredActionId={pairPreferredActionId}
+      actorAge={age}
+      includeAdult={!!adultAddon && age >= 18}
       modClips={[...addonBodyEntries, ...addonOralEntries].filter((e) => e.modAnimationId).map((e) => ({ id: e.modAnimationId!, label: e.label }))}
     />
   </div>
