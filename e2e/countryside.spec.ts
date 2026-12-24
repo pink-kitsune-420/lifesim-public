@@ -39,6 +39,7 @@ test('the countryside can be walked, and is the same place in every flat view', 
     await page.getByRole('group', { name: 'World view mode' }).getByRole('button', { name, exact: true }).click();
     await expect(heading(page)).toHaveText(title);
   }
+  await expect(page.locator('.vn-ambience')).toHaveText(`Out in the ${title}.`);
   expect(errors).toEqual([]);
 });
 

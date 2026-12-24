@@ -457,7 +457,7 @@
     </div>
     <div class="vn-lines">
       <div class="vn-lines-inner">
-        {#if ambience && !showHistory}<p class="vn-ambience">{ambience}</p>{/if}
+        {#if ambience && !showHistory}<p class="vn-ambience">{street.area ? `Out in the ${street.area}.` : ambience}</p>{/if}
         {#each recentLines as line (line.seq)}
           <p class="vn-line {line.kind}">
             {#if line.kind === 'choice'}<time>{fmtClock(line.t)}</time>
