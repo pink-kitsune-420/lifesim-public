@@ -390,6 +390,8 @@ export const drama: ModDefinition = {
     api.defineRegistry<DramaDef>('drama');
     const registry = api.registry<DramaDef>('drama');
     for (const e of EVENTS) registry.add(e);
+    // Each player has their own (see seats.ts).
+    api.personal('drama', 'dramaCast', 'dramaThreads', 'dramaWrite');
     // What you do about it (T-1102).
     const stories = api.registry<StoryletDef>('storylets');
     for (const s of [...DRAMA_STORIES, ...SITUATION_STORIES, WRITTEN_STORY]) stories.add(s);
@@ -456,6 +458,7 @@ export const drama: ModDefinition = {
     });
     api.system({
       id: 'drama.manager',
+      each: 'player',
       every: 60,
       run(game) {
         if (!game.option<boolean>('drama.life-events')) return;

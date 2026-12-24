@@ -188,7 +188,7 @@ export function registerAgendas(api: ModApi): void {
         if (w.how.kind === 'friend') {
           const rels = game.world.relations[w.who] ?? {};
           const friend = Object.values(rels).some((r) => r.flags.friends === true);
-          if (friend || game.axis(w.who, game.world.playerId, AXES.affection) >= 50) resolveWant(game, w);
+          if (friend || game.players().some((id) => game.axis(w.who, id, AXES.affection) >= 50)) resolveWant(game, w);
         }
       }
     },

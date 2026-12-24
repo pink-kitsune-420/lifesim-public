@@ -2407,6 +2407,7 @@ export function registerChronicHealthSystem(api: ModApi): void {
   // Hourly deterministic evaluation across ALL registered chronic conditions (built-in + modded!)
   api.system({
     id: 'core-life.chronic-health',
+    each: 'player',
     every: 60,
     run(game) {
       const me = game.player;

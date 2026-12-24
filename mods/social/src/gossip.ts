@@ -239,8 +239,8 @@ export function registerGossip(api: ModApi): void {
       const t = w.time;
       const hour = minuteOfDay(t) / 60;
       const awake = !isAsleepHours(t);
-      const watching = watchingFrom(game);
-      let overheard = false;
+      // Where each player is with their eyes open; one who has overheard something this hour is off the list.
+      const watching = new Map(game.players().map((id) => [id, watchingFrom(game, id)]));
       for (const f of allFacts(game)) {
         if (t - f.t > FRESH) continue;
         const knowers = new Set(f.known.map((k) => k.who));
@@ -263,11 +263,13 @@ export function registerGossip(api: ModApi): void {
             learnFact(game, f, other, teller.id, together ? 'told' : 'heard');
             knowers.add(other);
             // The player is right there (T-903): they overhear it, once an hour at most.
-            if (together && !overheard && teller.location === watching && !knowers.has(w.playerId)) {
-              overhear(game, f, teller.id, other);
-              knowers.add(w.playerId);
-              overheard = true;
-            }
+            if (together)
+              for (const [me, at] of watching) {
+                if (teller.location !== at || knowers.has(me)) continue;
+                game.as(me, () => overhear(game, f, teller.id, other));
+                knowers.add(me);
+                watching.delete(me);
+              }
           }
         }
       }

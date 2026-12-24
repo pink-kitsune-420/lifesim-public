@@ -531,43 +531,43 @@ export const work: ModDefinition = {
     api.system({
       id: 'work.attendance',
       run(game) {
-        for (const c of Object.values(game.world.characters)) {
+        for (const c of game.people()) {
           const st = getJob(game, c.id);
-          if (!st) continue;
-          const j = jobs.get(st.id);
-          if (!j) continue;
-          const s = currentShift(j, game.world.time);
-          if (!s || game.world.time !== s.start + 60) continue;
-          if (st.done.includes(s.key) || c.activity?.action === 'work.shift') continue;
-          // Excused (called in sick, signed off): neither worked nor missed, and not paid.
-          if (((c.flags.excusedUntil as number | undefined) ?? -1) > s.start) {
-            setJob(game, c.id, { ...st, done: [...st.done.slice(-20), s.key] });
-            continue;
-          }
-          const missed = st.missed + 1;
-          const performance = Math.max(0, st.performance - 15);
-          if (missed >= 3 || performance < 20) {
-            const net = settlePay(game, c.id, st, 'Final pay');
-            setJob(game, c.id, null);
-            if (c.isPlayer) {
-              game.narrate(
-                `Your phone buzzes. ${game.place(j.placeId).name} is letting you go.${st.owed > 0 ? ` Your last ${money(net)} will be paid out.` : ''}`,
-                'bad',
-              );
-              phoneText(game, workContact(game, j), false, "That's three. Don't come in tomorrow.");
-              game.remember(c.id, [], `Got fired from ${game.place(j.placeId).name} for missing shifts.`, { kind: 'career', salience: 7 });
+          const j = st && jobs.get(st.id);
+          const s = j && currentShift(j, game.world.time);
+          if (!st || !j || !s || game.world.time !== s.start + 60) continue;
+          game.as(c.id, () => {
+            if (st.done.includes(s.key) || c.activity?.action === 'work.shift') return;
+            // Excused (called in sick, signed off): neither worked nor missed, and not paid.
+            if (((c.flags.excusedUntil as number | undefined) ?? -1) > s.start) {
+              setJob(game, c.id, { ...st, done: [...st.done.slice(-20), s.key] });
+              return;
             }
-          } else {
-            setJob(game, c.id, { ...st, missed, performance, done: [...st.done.slice(-20), s.key] });
-            if (c.isPlayer) {
-              const line = missed === 2 ? "One more and we're done." : 'Where are you?';
-              game.narrate(
-                `You missed your shift at ${game.place(j.placeId).name}. ${missed === 2 ? 'Your manager texts' : 'A text from your manager'}: "${line}"`,
-                'bad',
-              );
-              phoneText(game, workContact(game, j), false, line);
+            const missed = st.missed + 1;
+            const performance = Math.max(0, st.performance - 15);
+            if (missed >= 3 || performance < 20) {
+              const net = settlePay(game, c.id, st, 'Final pay');
+              setJob(game, c.id, null);
+              if (c.isPlayer) {
+                game.narrate(
+                  `Your phone buzzes. ${game.place(j.placeId).name} is letting you go.${st.owed > 0 ? ` Your last ${money(net)} will be paid out.` : ''}`,
+                  'bad',
+                );
+                phoneText(game, workContact(game, j), false, "That's three. Don't come in tomorrow.");
+                game.remember(c.id, [], `Got fired from ${game.place(j.placeId).name} for missing shifts.`, { kind: 'career', salience: 7 });
+              }
+            } else {
+              setJob(game, c.id, { ...st, missed, performance, done: [...st.done.slice(-20), s.key] });
+              if (c.isPlayer) {
+                const line = missed === 2 ? "One more and we're done." : 'Where are you?';
+                game.narrate(
+                  `You missed your shift at ${game.place(j.placeId).name}. ${missed === 2 ? 'Your manager texts' : 'A text from your manager'}: "${line}"`,
+                  'bad',
+                );
+                phoneText(game, workContact(game, j), false, line);
+              }
             }
-          }
+          });
         }
       },
     });
@@ -579,13 +579,14 @@ export const work: ModDefinition = {
       run(game) {
         const rule = payrollRule(game);
         if (weekdayOf(game.world.time) !== rule.weekday || game.world.time % 1440 !== hm(rule.hour)) return;
-        for (const c of Object.values(game.world.characters)) {
-          const st = getJob(game, c.id);
-          if (!st || st.owed <= 0) continue;
-          const net = settlePay(game, c.id, st, 'Weekly pay');
-          setJob(game, c.id, { ...st, owed: 0, minutesWorked: 0, unrecordedHours: false });
-          if (c.isPlayer) game.narrate(`Payday: ${money(net)} lands in your account.`, 'good');
-        }
+        for (const c of game.people())
+          game.as(c.id, () => {
+            const st = getJob(game, c.id);
+            if (!st || st.owed <= 0) return;
+            const net = settlePay(game, c.id, st, 'Weekly pay');
+            setJob(game, c.id, { ...st, owed: 0, minutesWorked: 0, unrecordedHours: false });
+            if (c.isPlayer) game.narrate(`Payday: ${money(net)} lands in your account.`, 'good');
+          });
       },
     });
 
@@ -598,39 +599,40 @@ export const work: ModDefinition = {
       run(game) {
         if (weekdayOf(game.world.time) !== 4) return;
         const now = game.world.time;
-        for (const c of Object.values(game.world.characters)) {
-          const st = getJob(game, c.id);
-          const def = st && jobs.get(st.id);
-          // Mid-shift (an evening shift over the review): next week.
-          if (!st || !def || c.flags.shiftStart != null) continue;
-          const next = def.promotion && jobs.get(def.promotion.to);
-          if (next && canPromote(game, c.id, def, st)) {
-            setJob(game, c.id, { ...st, id: next.id, since: now, performance: 60, missed: 0, raise: 0, done: [], reviewed: now });
-            if (c.isPlayer) {
-              const place = game.world.places[next.placeId]?.name ?? '';
-              game.narrate(
-                `An email from your manager: you're promoted to ${next.title.toLowerCase()} at ${place}: ${money(next.wagePerHour)} an hour, ${shiftText(next)}.`,
-                'good',
-              );
+        for (const c of game.people())
+          game.as(c.id, () => {
+            const st = getJob(game, c.id);
+            const def = st && jobs.get(st.id);
+            // Mid-shift (an evening shift over the review): next week.
+            if (!st || !def || c.flags.shiftStart != null) return;
+            const next = def.promotion && jobs.get(def.promotion.to);
+            if (next && canPromote(game, c.id, def, st)) {
+              setJob(game, c.id, { ...st, id: next.id, since: now, performance: 60, missed: 0, raise: 0, done: [], reviewed: now });
+              if (c.isPlayer) {
+                const place = game.world.places[next.placeId]?.name ?? '';
+                game.narrate(
+                  `An email from your manager: you're promoted to ${next.title.toLowerCase()} at ${place}: ${money(next.wagePerHour)} an hour, ${shiftText(next)}.`,
+                  'good',
+                );
+              }
+              game.remember(c.id, [], `Got promoted to ${next.title.toLowerCase()} at ${game.world.places[next.placeId]?.name ?? ''}.`, {
+                kind: 'career',
+                salience: 7,
+              });
+              return;
             }
-            game.remember(c.id, [], `Got promoted to ${next.title.toLowerCase()} at ${game.world.places[next.placeId]?.name ?? ''}.`, {
-              kind: 'career',
-              salience: 7,
-            });
-            continue;
-          }
-          const raise = st.raise ?? 0;
-          if (st.performance >= RAISE_STANDING && raise < MAX_RAISE && now - (st.reviewed ?? st.since) >= RAISE_AFTER) {
-            const r = Math.round(Math.min(MAX_RAISE, raise + RAISE) * 100) / 100;
-            setJob(game, c.id, { ...st, raise: r, reviewed: now });
-            if (c.isPlayer)
-              game.narrate(
-                `An email from your manager: a good review, and a ${Math.round(RAISE * 100)}% raise, to ${money(wageOf(def, { ...st, raise: r }))} an hour.`,
-                'good',
-              );
-            game.remember(c.id, [], `Got a raise as ${def.title.toLowerCase()}.`, { kind: 'career', salience: 5 });
-          }
-        }
+            const raise = st.raise ?? 0;
+            if (st.performance >= RAISE_STANDING && raise < MAX_RAISE && now - (st.reviewed ?? st.since) >= RAISE_AFTER) {
+              const r = Math.round(Math.min(MAX_RAISE, raise + RAISE) * 100) / 100;
+              setJob(game, c.id, { ...st, raise: r, reviewed: now });
+              if (c.isPlayer)
+                game.narrate(
+                  `An email from your manager: a good review, and a ${Math.round(RAISE * 100)}% raise, to ${money(wageOf(def, { ...st, raise: r }))} an hour.`,
+                  'good',
+                );
+              game.remember(c.id, [], `Got a raise as ${def.title.toLowerCase()}.`, { kind: 'career', salience: 5 });
+            }
+          });
       },
     });
   },

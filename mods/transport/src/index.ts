@@ -1,5 +1,5 @@
 import { boatCheck, isBoat, MONEY, TOWN_GROWTH, round5, travelEnergyRate, worldPositionOf, type TravelMode, pay } from '@lifesim/mod-core-life';
-import { hm, minuteOfDay, money, SLOTS, type Game, type Id, type ModDefinition, type Panel, type Place } from '@lifesim/engine';
+import { hm, minuteOfDay, money, SLOTS, type Game, type Id, type ModDefinition, type Panel, type Place, owns } from '@lifesim/engine';
 
 /** A kind of vehicle you can own. */
 export interface VehicleDef {
@@ -506,7 +506,7 @@ export const transport: ModDefinition = {
           let changed = false;
           const next = list.map((v) => {
             const place = v.at ? game.world.places[v.at] : null;
-            if (v.stolen || v.kind !== 'bike' || !place || place.owner === c.id || !place.public) return v;
+            if (v.stolen || v.kind !== 'bike' || !place || owns(place, c.id) || !place.public) return v;
             if (!game.rng.chance(place.tags.includes('secure-parking') ? 0.01 : 0.07)) return v;
             changed = true;
             return { ...v, stolen: true };

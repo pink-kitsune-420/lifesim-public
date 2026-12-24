@@ -16,6 +16,7 @@ import {
   type Id,
   type Json,
   type ModApi,
+  flagsOf,
 } from '@lifesim/engine';
 import { checkSchema, providerFor, type ChatMessage, type CompleteResult, type JsonSchema } from '@lifesim/mod-ai';
 import { checkLine, lineContext, type LineIssue } from './check';
@@ -1273,9 +1274,23 @@ export function registerTalk(api: ModApi): void {
     },
   });
 
+  // Someone who is talking with another player can't be talked to until they are done.
+  api.gate({
+    id: 'talk.taken',
+    check(ctx, o) {
+      if (!ctx.world.seats || !ctx.target || !['talk.start', 'talk.approached'].includes(o.actionId)) return true;
+      const other = ctx.game.players().find((id) => {
+        const talk = id !== ctx.world.playerId && (flagsOf(ctx.world, id).talk as unknown as Talk | undefined);
+        return talk && talk.with === ctx.target!.id;
+      });
+      return other ? `${ctx.game.vars(ctx.target.id).Name} is talking with ${ctx.game.char(other).name}.` : true;
+    },
+  });
+
   // Conversations end when someone walks off, or nobody says anything for a while.
   api.system({
     id: 'talk.timeout',
+    each: 'player',
     every: 15,
     run(game) {
       const talk = activeTalk(game);

@@ -34,6 +34,7 @@ import {
   type ModDefinition,
   type SavedOutfit,
   type WardrobeSlotDef,
+  owns,
 } from '@lifesim/engine';
 import {
   APPEARANCE,
@@ -178,7 +179,7 @@ const clothesImpression: ImpressionDef = {
 
 /** Where you can change: your own place, or a changing room (a public shower). */
 const canChange = (ctx: { place: { owner?: Id; tags: string[] }; actor: { id: Id } }) =>
-  ctx.place.owner === ctx.actor.id || ctx.place.tags.includes('public-shower');
+  owns(ctx.place, ctx.actor.id) || ctx.place.tags.includes('public-shower');
 
 export const style: ModDefinition = {
   id: 'style',
@@ -464,6 +465,7 @@ export const style: ModDefinition = {
     // Clothes wear with use while you're up and about (three times as fast working out at the gym).
     api.system({
       id: 'style.wear',
+      each: 'player',
       every: 60,
       run(game) {
         const h = Math.floor(minuteOfDay(game.world.time) / 60);
@@ -529,7 +531,7 @@ export const style: ModDefinition = {
       label: 'Get ready',
       category: 'Clothes',
       description: 'Hair, face, the works. Lasts the day.',
-      visible: (ctx) => ctx.place.tags.includes('shower') && (ctx.place.owner === ctx.actor.id || ctx.place.tags.includes('public-shower')),
+      visible: (ctx) => ctx.place.tags.includes('shower') && (owns(ctx.place, ctx.actor.id) || ctx.place.tags.includes('public-shower')),
       available: (ctx) => (ctx.game.hasCondition(ctx.actor.id, 'groomed') ? "You're already looking sharp." : true),
       minutes: 15,
       perform(ctx) {
@@ -556,7 +558,7 @@ export const style: ModDefinition = {
           .filter((h) => h.value !== ((ctx.actor.flags.appearance as Record<string, string> | undefined)?.hair ?? APPEARANCE.hair[0].value))
           .map((h) => ({ key: h.value, label: `${h.label} (${money(HAIR_PRICE)})`, data: h.value })),
       available(ctx) {
-        if (!ctx.place.tags.includes('shower') || ctx.place.owner !== ctx.actor.id) return 'Only at home, in front of the bathroom mirror.';
+        if (!ctx.place.tags.includes('shower') || !owns(ctx.place, ctx.actor.id)) return 'Only at home, in front of the bathroom mirror.';
         if (ctx.game.stat(ctx.actor.id, MONEY) < HAIR_PRICE) return "You can't afford the dye.";
         return true;
       },

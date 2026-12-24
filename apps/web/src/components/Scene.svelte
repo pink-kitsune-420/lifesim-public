@@ -24,7 +24,7 @@
     worldKitOf,
   } from '@lifesim/bundled';
   import { eventPicture, placePicture, previewAvatar, previewBackdrop } from '../lib/hosted-art';
-  import { fmtClock, fmtDuration, fmtHours, inWindow, minuteOfDay, WEEKDAYS } from '@lifesim/engine';
+  import { fmtClock, fmtDuration, fmtHours, inWindow, minuteOfDay, WEEKDAYS, owns } from '@lifesim/engine';
   import { launchersForView, openLauncher } from '../lib/navigation';
   import { session } from '../lib/session.svelte';
   import { feed, initials } from '../lib/view';
@@ -174,8 +174,8 @@
             busy: p.busy,
           }))
       : [];
-    const dirtyDishes = place.owner === me.id && place.tags.includes('kitchen') ? dirtyDishesAt(g, place.id) : 0;
-    const atHome = place.owner === me.id && place.tags.includes('home');
+    const dirtyDishes = owns(place, me.id) && place.tags.includes('kitchen') ? dirtyDishesAt(g, place.id) : 0;
+    const atHome = owns(place, me.id) && place.tags.includes('home');
     const canFurnish = atHome && !place.tags.includes('dorm');
     const placedFurniture = canFurnish ? furnitureInPlace(g, place.id) : [];
     const parkedHere = vehicleCargoSummary(g, me.id).filter((vc) => vc.here);
@@ -284,7 +284,7 @@
       rooms,
       activeRoom,
       pickups,
-      arrange: me.homeId === place.id && place.owner === me.id && garments.some((p) => p.here || p.kind === 'person'),
+      arrange: me.homeId === place.id && owns(place, me.id) && garments.some((p) => p.here || p.kind === 'person'),
       activeSpot,
       floorplan,
       mapNpcs,

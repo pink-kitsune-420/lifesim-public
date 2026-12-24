@@ -32,7 +32,7 @@ import {
   ROD,
   waterId,
 } from '@lifesim/bundled';
-import { formatMoney, type Game, type Place } from '@lifesim/engine';
+import { formatMoney, type Game, type Place, owns } from '@lifesim/engine';
 import { reachTo } from './surfaces';
 import { castSpot, type CastSpot } from './angling';
 import type { ActivityStation } from './activity-stations';
@@ -113,7 +113,7 @@ export function describeDoor(game: Game, door: OutdoorDoor, ctrl: WorldControlle
   const base = { id: `door:${door.placeId}`, kind: 'door' as const, label, verb: 'Enter', x: door.x, z: door.z, target: door.placeId };
   if (high && !door.openAir) return { ...base, detail: 'Come down first.', blocked: 'Come down first.' };
   if (door.placeId === game.player.location) return roomsOfPlace(place).length ? { ...base, detail: 'Go back inside', blocked: null } : null;
-  if (!place.public && place.owner !== game.player.id) return { ...base, detail: "You can't go in here.", blocked: "You can't go in here." };
+  if (!place.public && !owns(place, game.player.id)) return { ...base, detail: "You can't go in here.", blocked: "You can't go in here." };
   const closed = doorClosed(game, game.player.id, place);
   const ride = ctrl.getRide();
   const fare = ride ? rideFare(game, game.player.id, ride.spec.mode, ctrl.legSoFar(ride.spec.mode)) : 0;

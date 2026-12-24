@@ -103,7 +103,6 @@ export const farming: ModDefinition = {
       run(game) {
         const weather = (game.world.flags.weather as { id?: string } | undefined)?.id;
         const pace = paceOf(game);
-        const me = game.world.playerId;
         const next = Object.values(savedBeds(game.world)).flatMap((b) => {
           const crop = cropOf(game, b);
           return crop && !b.dead ? [{ was: b, now: dayOn(b, crop, weather, pace), crop }] : [];
@@ -112,14 +111,16 @@ export const farming: ModDefinition = {
           game,
           next.map((n) => n.now),
         );
-        const mine = next.filter((n) => n.was.by === me);
-        const names = (l: typeof mine) => list([...new Set(l.map((n) => n.crop.label.toLowerCase()))]);
-        const ready = mine.filter((n) => n.now.growth >= 1 && n.was.growth < 1);
-        const lost = mine.filter((n) => n.now.dead);
-        const dry = mine.filter((n) => !n.now.dead && n.now.growth < 1 && n.now.water < 12 && n.was.water >= 12 && weather !== 'rain');
-        if (ready.length) game.narrate(`Ready to pick: ${names(ready)}.`, 'good');
-        if (lost.length) game.narrate(`Lost to neglect: ${names(lost)}.`, 'warn');
-        if (dry.length) game.narrate(`The soil is bone dry: ${names(dry)}.`, 'warn');
+        const names = (l: typeof next) => list([...new Set(l.map((n) => n.crop.label.toLowerCase()))]);
+        game.each((me) => {
+          const mine = next.filter((n) => n.was.by === me);
+          const ready = mine.filter((n) => n.now.growth >= 1 && n.was.growth < 1);
+          const lost = mine.filter((n) => n.now.dead);
+          const dry = mine.filter((n) => !n.now.dead && n.now.growth < 1 && n.now.water < 12 && n.was.water >= 12 && weather !== 'rain');
+          if (ready.length) game.narrate(`Ready to pick: ${names(ready)}.`, 'good');
+          if (lost.length) game.narrate(`Lost to neglect: ${names(lost)}.`, 'warn');
+          if (dry.length) game.narrate(`The soil is bone dry: ${names(dry)}.`, 'warn');
+        });
       },
     });
 

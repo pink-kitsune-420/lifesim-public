@@ -636,6 +636,7 @@ export function registerBodyConditioningSystem(api: ModApi): void {
   // Gentle hourly localized soreness recovery, Cardio endurance buffer & daily body-fat drift
   api.system({
     id: 'core-life.body-conditioning-tick',
+    each: 'player',
     every: 60,
     run(game) {
       const who = game.player.id;

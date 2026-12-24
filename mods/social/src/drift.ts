@@ -284,18 +284,18 @@ export function registerDrift(api: ModApi): void {
           }
       }
       if (rows.length) game.emit('social.together', { rows });
-      // The player sees what happened in the room they're in (T-901).
-      const watching = watchingFrom(game);
-      if (watching)
-        witness(
-          game,
-          rows
-            .filter((r) => r.place === watching)
-            .map((r) => {
-              const [a, b] = r.pair.split('|') as [Id, Id];
-              return { a, b, how: r.how };
-            }),
-        );
+      // Each player sees what happened in the room they're in (T-901).
+      for (const me of game.players()) {
+        const watching = watchingFrom(game, me);
+        if (!watching) continue;
+        const there = rows
+          .filter((r) => r.place === watching)
+          .map((r) => {
+            const [a, b] = r.pair.split('|') as [Id, Id];
+            return { a, b, how: r.how };
+          });
+        game.as(me, () => witness(game, there));
+      }
       for (const [a, b] of touched) {
         if (!game.rel(a, b).flags.knowsName) bond(game, a, b, 'met');
         else checkBonds(game, a, b);

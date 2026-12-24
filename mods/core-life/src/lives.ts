@@ -198,18 +198,22 @@ export function registerLives(api: ModApi): void {
   api.system({
     id: 'core-life.lives',
     run(game) {
-      const here = game.player.location;
-      const hidden = !!game.world.places[here]?.hidden;
+      const watched = new Set(
+        game
+          .players()
+          .map((id) => game.char(id).location)
+          .filter((at) => !game.world.places[at]?.hidden),
+      );
       const onTheHour = minuteOfDay(game.world.time) % 60 === 0;
       const lod: Record<Id, Character['lod']> = {};
       const rows: Packed[] = [];
-      for (const c of Object.values(game.world.characters)) {
+      for (const c of game.people()) {
         if (!isResident(c)) {
           // The player (and anyone else in full detail without a routine): needs wear down every tick.
           if (c.lod === 'full') rows.push(pack({ who: c.id, d: playerNeedTick(game, c) }));
           continue;
         }
-        const want = !hidden && c.location === here ? 'full' : 'abstract';
+        const want = watched.has(c.location) ? 'full' : 'abstract';
         if (c.lod !== want) lod[c.id] = want;
         // The 04:00 bills land on the hour whatever the level of detail.
         if (want === 'full') {

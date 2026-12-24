@@ -185,7 +185,7 @@ export function marketStateOf(game: Game): MarketState {
   return {
     prices,
     history,
-    holdings: { ...(raw?.holdings ?? {}) },
+    holdings: { ...((game.world.flags.holdings as unknown as MarketState['holdings'] | undefined) ?? {}) },
     headlines: [...(raw?.headlines ?? [])],
     lastTickDay: raw?.lastTickDay,
   };
@@ -416,9 +416,7 @@ export function registerMarkets(api: ModApi): void {
     id: 'market.tick',
     noise: true,
     reduce(world, d) {
-      const prev = (world.flags.market as unknown as Partial<MarketState> | undefined) ?? {};
       world.flags.market = {
-        holdings: prev.holdings ?? {},
         prices: d.prices,
         history: d.history,
         headlines: d.headlines,
@@ -430,17 +428,10 @@ export function registerMarkets(api: ModApi): void {
   api.event<{ id: string; holding: MarketHolding | null }>({
     id: 'market.trade',
     reduce(world, d) {
-      const prev = (world.flags.market as unknown as Partial<MarketState> | undefined) ?? {};
-      const holdings = { ...(prev.holdings ?? {}) };
+      const holdings = { ...((world.flags.holdings as unknown as MarketState['holdings'] | undefined) ?? {}) };
       if (d.holding && d.holding.shares > 0) holdings[d.id] = d.holding;
       else delete holdings[d.id];
-      world.flags.market = {
-        prices: prev.prices ?? {},
-        history: prev.history ?? {},
-        headlines: prev.headlines ?? [],
-        ...(prev.lastTickDay !== undefined ? { lastTickDay: prev.lastTickDay } : {}),
-        holdings,
-      } as unknown as Json;
+      world.flags.holdings = holdings as unknown as Json;
     },
     describe: (d) => (d.holding ? `Updated position in ${d.id}` : `Closed position in ${d.id}`),
   });

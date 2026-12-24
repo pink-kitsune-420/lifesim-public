@@ -15,6 +15,8 @@ import {
   type Json,
   type ModDefinition,
   type PanelBlock,
+  flagsOf,
+  playerIds,
 } from '@lifesim/engine';
 export { allWebsitesOf, DEFAULT_WEBSITES, internet, isInternetAvailable } from './internet';
 
@@ -233,9 +235,18 @@ export const phone: ModDefinition = {
   version: '0.1.0',
   description: 'Your phone: message threads, a call log, and (with the social mod) a feed of what people you know post.',
   setup(api) {
+    // Each player has their own (see seats.ts).
+    api.personal('phone');
     api.event<Add>({
       id: 'phone.add',
       reduce(world, d) {
+        if (d.post)
+          for (const id of playerIds(world)) {
+            if (id === world.playerId) continue;
+            const theirs = flagsOf(world, id);
+            const had = theirs.phone as unknown as Partial<PhoneState> | undefined;
+            theirs.phone = { ...had, posts: [...(had?.posts ?? []), d.post].slice(-POSTS) } as unknown as Json;
+          }
         const p = structuredClone((world.flags.phone as unknown as Partial<PhoneState> | undefined) ?? {});
         const s: PhoneState = { threads: p.threads ?? {}, calls: p.calls ?? [], posts: p.posts ?? [] };
         if (d.thread) {

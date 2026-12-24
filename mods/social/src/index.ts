@@ -180,6 +180,8 @@ export const social: ModDefinition = {
   requires: { 'core-life': '^0.3.0', story: '^0.1.0' },
   optional: { phone: '^0.1.0' },
   setup(api) {
+    // Each player has their own (see seats.ts).
+    api.personal('invites', 'trends', 'lifeScenes');
     registerHistory(api);
     registerDigest(api);
     // One line under a known person's name in the scene, and their card in the People tab.

@@ -1,7 +1,7 @@
 // Being somewhere exact: the player's saved spot, the town plan that must not shift under a save, travelling by
 // actually going there, and things left on the ground. Views only draw this; every change is an event.
 
-import { fmtDateTime, nextOpening, type ActionCtx, type Game, type Id, type ModApi, type Place, type World } from '@lifesim/engine';
+import { fmtDateTime, nextOpening, type ActionCtx, type Game, type Id, type ModApi, type Place, type World, owns, flagsOf } from '@lifesim/engine';
 import type { Sunken } from './diving';
 import type { TravelMode } from './index';
 import { transferStorageItem } from './carry';
@@ -52,9 +52,9 @@ export const KM_PER_STREET_METRE = 0.008;
 export const TOWN_GROWTH = 1.5;
 
 /** Where the player was last seen, if they're still at that place. */
-export function worldPositionOf(world: World): WorldPosition | null {
-  const p = world.flags.worldPosition as unknown as WorldPosition | undefined;
-  return p && p.place === world.characters[world.playerId]?.location ? p : null;
+export function worldPositionOf(world: World, who = world.playerId): WorldPosition | null {
+  const p = flagsOf(world, who).worldPosition as unknown as WorldPosition | undefined;
+  return p && p.place === world.characters[who]?.location ? p : null;
 }
 
 /** Save where the player is; null = the spot no longer applies. */
@@ -111,7 +111,7 @@ export function settleStreet(game: Game, timeToo = true): void {
 
 /** Why the door of `p` won't open right now, or null. */
 export function doorClosed(game: Game, who: Id, p: Place): string | null {
-  if (!p.hours || p.owner === who || game.isOpen(p)) return null;
+  if (!p.hours || owns(p, who) || game.isOpen(p)) return null;
   const job = game.char(who).flags.job as { id?: string } | undefined;
   // Staff can get in before opening.
   if (job?.id && game.content.customRegistry<{ id: string; placeId?: Id }>('jobs')?.get(job.id)?.placeId === p.id) return null;
@@ -227,7 +227,7 @@ export function registerStreet(api: ModApi): void {
     visible: (ctx) => !!ctx.actor.isPlayer && worldPositionOf(ctx.game.world)?.room === null,
     variants: (ctx) =>
       Object.values(ctx.game.world.places)
-        .filter((p) => p.id !== ctx.place.id && (!p.hidden || p.tags.includes(WILD_PLACE)) && (p.public || p.owner === ctx.actor.id))
+        .filter((p) => p.id !== ctx.place.id && (!p.hidden || p.tags.includes(WILD_PLACE)) && (p.public || owns(p, ctx.actor.id)))
         .map((p) => ({ key: p.id, label: `Go in: ${p.name}` })),
     available: (ctx) => doorClosed(ctx.game, ctx.actor.id, target(ctx)) ?? true,
     minutes: 0,

@@ -249,7 +249,7 @@ const where = (ctx: ActionCtx) => (ctx.place.tags.includes('bank') ? 'Bank' : 'P
 export const bank: ModDefinition = {
   id: 'bank',
   name: 'Money & Bills',
-  version: '0.1.1',
+  version: '0.1.2',
   migrations: [
     {
       to: '0.1.1',
@@ -262,12 +262,24 @@ export const bank: ModDefinition = {
         }
       },
     },
+    {
+      to: '0.1.2',
+      describe: 'Keep the shares you hold apart from the market itself.',
+      run(world) {
+        const market = world.flags.market as { holdings?: Json } | undefined;
+        if (!market?.holdings) return;
+        world.flags.holdings = market.holdings;
+        delete market.holdings;
+      },
+    },
   ],
   description: 'A bank account with an overdraft, savings and small loans; bills that arrive on schedule and escalate when unpaid.',
   requires: { 'core-life': '^0.3.0' },
   setup(api) {
     api.defineRegistry<BillDef>('bills');
     api.defineRegistry<PaymentSource>('payment-schedules');
+    // Each player has their own (see seats.ts).
+    api.personal('bills', 'bankTerm', 'creditHistory', 'collections', 'holdings');
     const accounts = api.defineRegistry<AccountDef>('accounts');
     accounts.add({
       id: MONEY,
@@ -397,6 +409,7 @@ export const bank: ModDefinition = {
     // Every morning at 09:00: new bills, notices, due dates, escalation.
     api.system({
       id: 'bank.bills',
+      each: 'player',
       every: DAY,
       offset: DUE_AT,
       run(game) {
@@ -438,6 +451,7 @@ export const bank: ModDefinition = {
     // Every night: money that came in pays off the overdraft. Sundays: the overdraft fee. Mondays: savings interest.
     api.system({
       id: 'bank.nightly',
+      each: 'player',
       every: DAY,
       offset: hm(23),
       run(game) {

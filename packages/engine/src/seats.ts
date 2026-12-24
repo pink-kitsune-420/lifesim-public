@@ -2,7 +2,7 @@
 // phone, diary, bills, the talk they are in) in the world's flags. A seat keeps that true for everyone: whoever is
 // being played sits in it, with their own flags out on the table, and everyone else's are put away until their turn.
 // A life played alone has one seat and never needs any of this.
-import type { Character, Id, Json, Memory, Relation, World } from './types';
+import type { Character, Id, Json, Memory, Place, Relation, World } from './types';
 
 /** What someone new brings into a world that is already going. */
 export interface Newcomer {
@@ -21,6 +21,9 @@ export function flagsOf(world: World, who: Id): Record<string, Json> {
 /** Everyone who is played by somebody, here or away. */
 export const playerIds = (world: World): Id[] =>
   world.seats ? [world.playerId, ...Object.keys(world.seats)].filter((id) => world.characters[id]).sort() : world.playerId ? [world.playerId] : [];
+/** Whether `who` lives at a place that is theirs, alone or with others. */
+export const owns = (place: Pick<Place, 'owner' | 'sharers'> | null | undefined, who: Id): boolean =>
+  !!place && (place.owner === who || !!place.sharers?.includes(who));
 export const isAway = (world: World, who: Id): boolean => !!world.away?.includes(who);
 
 /** Put `who` in the player's seat. `personal` says which flags go with the person. The same way back undoes it. */

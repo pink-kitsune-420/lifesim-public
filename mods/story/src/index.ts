@@ -442,6 +442,7 @@ export function registerStory(api: ModApi): void {
   // Waiting stories start when the way is clear (a conversation ended); one left unanswered ends by itself.
   api.system({
     id: 'story.next',
+    each: 'player',
     run(game) {
       const s = activeStory(game);
       if (s && game.world.time - s.since >= STORY_TIMEOUT) {
@@ -456,6 +457,8 @@ export function registerStory(api: ModApi): void {
     },
   });
   api.on('talk.end', (_e, game) => next(game));
+  // Each player has their own (see seats.ts).
+  api.personal('story', 'storyQueue');
 
   api.panel({ id: 'story.dialog', slot: SLOTS.dialog, order: 5, render: renderStory });
 }

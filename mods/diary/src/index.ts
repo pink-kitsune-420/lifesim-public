@@ -191,9 +191,13 @@ export function registerDiary(api: ModApi): void {
     },
   });
 
+  // Each player has their own (see seats.ts).
+  api.personal('diary', 'diaryNotes');
+
   // Midnight: write up the day just gone (the first night, from the morning the game began).
   api.system({
     id: 'diary.day',
+    each: 'player',
     every: 60,
     run(game) {
       const st = stateOf(game);

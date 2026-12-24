@@ -131,6 +131,7 @@ export function registerDigest(api: ModApi): void {
   // Daily at 04:00: how everyone the player knows feels about them, for "warmer/cooler than a week ago".
   api.system({
     id: 'social.snapshot',
+    each: 'player',
     every: MINUTES_PER_DAY,
     offset: 240,
     run(game) {

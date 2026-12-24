@@ -317,6 +317,8 @@ export const combat: ModDefinition = {
   requires: { 'core-life': '^0.3.2' },
   tags: ['combat', 'health'],
   setup(api) {
+    // Each player has their own (see seats.ts).
+    api.personal('bout', 'standoff');
     const weapons = api.defineRegistry<Weapon>('weapons');
     const armour = api.defineRegistry<Armour>('armour');
     api.defineRegistry<SparringPartner>('sparring-partners');
@@ -413,7 +415,7 @@ export const combat: ModDefinition = {
       id: 'combat.blood',
       every: 60,
       run(game) {
-        for (const c of Object.values(game.world.characters)) if (c.flags.medicalState || c.flags.blood) stepBlood(game, c.id);
+        for (const c of game.people()) if (c.flags.medicalState || c.flags.blood) game.as(c.id, () => stepBlood(game, c.id));
       },
     });
 
@@ -422,11 +424,17 @@ export const combat: ModDefinition = {
       id: 'combat.tempers',
       every: 15,
       run(game) {
-        stepStandoff(game);
         stepBrawl(game);
-        if (game.world.time % 60 || boutOf(game.world) || standoffOf(game.world)) return;
-        stepBrawls(game);
-        if (!brawlOf(game.world)) stepGrudges(game);
+        if (game.world.time % 60 === 0) stepBrawls(game);
+      },
+    });
+    api.system({
+      id: 'combat.quarrels',
+      each: 'player',
+      every: 15,
+      run(game) {
+        stepStandoff(game);
+        if (game.world.time % 60 === 0 && !boutOf(game.world) && !standoffOf(game.world) && !brawlOf(game.world)) stepGrudges(game);
       },
     });
     // Walk up to people like these and they let you know what they want.

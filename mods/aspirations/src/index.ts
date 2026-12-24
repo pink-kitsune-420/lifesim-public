@@ -211,6 +211,7 @@ export const aspirations: ModDefinition = {
 
     api.system({
       id: 'aspirations.check',
+      each: 'player',
       every: 60,
       run(game) {
         const who = game.world.playerId;

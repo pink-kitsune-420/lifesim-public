@@ -19,6 +19,7 @@ import {
   type Json,
   type ModApi,
   type World,
+  isAway,
 } from '@lifesim/engine';
 import { addFact } from './gossip';
 import { noteBeat } from './history';
@@ -272,13 +273,39 @@ export function registerPromises(api: ModApi): void {
     },
   });
 
+  // A promise can't be kept, or broken, by someone who isn't playing: it waits for as long as they were gone.
+  api.event<{ who: Id; by: number }>({
+    id: 'promise.wait',
+    noise: true,
+    reduce(world, d) {
+      store(
+        world,
+        listOf(world).map((p) =>
+          p.status === 'open' && (p.by === d.who || p.to === d.who)
+            ? { ...p, due: p.due + d.by, ...(p.at === undefined ? {} : { at: p.at + d.by }) }
+            : p,
+        ),
+      );
+    },
+  });
+  api.on('seat.away', (ev, game) => {
+    const { who, away } = ev.data as { who: Id; away: boolean };
+    const since = game.char(who).flags.awaySince as number | undefined;
+    if (away) return game.setFlag(who, 'awaySince', game.world.time);
+    if (since === undefined) return;
+    game.setFlag(who, 'awaySince', null);
+    // Whole days, so that a meeting stays at its hour.
+    const by = Math.ceil((game.world.time - since) / MINUTES_PER_DAY) * MINUTES_PER_DAY;
+    if (by && promisesOf(game, who).length) game.emit('promise.wait', { who, by });
+  });
+
   // Deadlines and meetings, checked every quarter hour.
   api.system({
     id: 'social.promises',
     every: 15,
     run(game) {
       const t = game.world.time;
-      for (const p of allPromises(game).filter((x) => x.status === 'open')) {
+      const step = (p: Pledge) => {
         if (p.kind === 'meet') {
           const by = game.char(p.by);
           const to = game.char(p.to);
@@ -295,7 +322,9 @@ export function registerPromises(api: ModApi): void {
             if (by.isPlayer) game.narrate(game.text('social.promise.met', { ...game.vars(to.id), place: placeName(game, p.place) }), 'good');
           } else if (t > p.at! + GRACE) settle(game, p, 'broken');
         } else if (t > p.due) settle(game, p, 'broken');
-      }
+      };
+      for (const p of allPromises(game))
+        if (p.status === 'open' && !isAway(game.world, p.by) && !isAway(game.world, p.to)) game.as(p.by, () => step(p));
       // Appointments end on their own.
       for (const c of Object.values(game.world.characters)) {
         const a = c.flags.appointment as { until: number } | undefined;

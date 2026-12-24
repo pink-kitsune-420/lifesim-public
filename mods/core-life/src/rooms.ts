@@ -2,7 +2,7 @@
 // Bedroom, Bathroom, Espresso Counter, Study Alcoves, etc.) with instant switching, automatic room-stepping
 // on contextual actions, and full Pack v2 extensibility — without inflating travel maps or breaking schedules.
 
-import { type Game, type World, type Id, type ModApi, type Place, type RoomDef, type RoomSpotDef, type RoomSpotPosture } from '@lifesim/engine';
+import { type Game, type World, type Id, type ModApi, type Place, type RoomDef, type RoomSpotDef, type RoomSpotPosture, owns } from '@lifesim/engine';
 import { residentDoing } from './living';
 
 /** Resolve the natural default room inside `place` for a furniture/appliance slot. */
@@ -1546,7 +1546,7 @@ export function registerRoomSystem(api: ModApi): void {
       if (seatBoost > 1 || decor >= 2) return `Boosted by your furniture (+${Math.round(8 * seatBoost + Math.min(4, decor))} fun)`;
       return 'Put your feet up and breathe';
     },
-    visible: (ctx) => ctx.place.owner === ctx.actor.id && ctx.place.tags.includes('home') && !ctx.place.tags.includes('dorm'),
+    visible: (ctx) => owns(ctx.place, ctx.actor.id) && ctx.place.tags.includes('home') && !ctx.place.tags.includes('dorm'),
     minutes: 20,
     benefits: (ctx) => {
       const furn = placedFurnitureDefs(ctx.game, ctx.place.id);
@@ -1571,7 +1571,7 @@ export function registerRoomSystem(api: ModApi): void {
     label: 'Freshen up at the sink',
     category: 'Needs',
     note: 'Quick splash of water',
-    visible: (ctx) => ctx.place.tags.includes('shower') && (ctx.place.owner === ctx.actor.id || ctx.place.tags.includes('public-shower')),
+    visible: (ctx) => ctx.place.tags.includes('shower') && (owns(ctx.place, ctx.actor.id) || ctx.place.tags.includes('public-shower')),
     available: (ctx) => (ctx.game.stat(ctx.actor.id, 'need.hygiene') > 95 ? "You're already fresh." : true),
     minutes: 5,
     benefits: () => ({ 'need.hygiene': 18 }),
@@ -1616,7 +1616,7 @@ export function registerRoomSystem(api: ModApi): void {
       return mult > 1 ? `Desk bonus +${Math.round((mult - 1) * 100)}% computing` : 'Focused home practice';
     },
     visible: (ctx) =>
-      ctx.place.owner === ctx.actor.id &&
+      owns(ctx.place, ctx.actor.id) &&
       placedFurnitureDefs(ctx.game, ctx.place.id).some((d) => d.slot === 'desk') &&
       ctx.game.content.stats.has('skill.computing'),
     available: (ctx) => (ctx.game.stat(ctx.actor.id, 'need.energy') < 18 ? 'Too tired to focus.' : true),

@@ -1,6 +1,6 @@
 // Modular Core Attributes, Dynamic Character States (Moodlets), Lifestyle Habits, and Trait Actions.
 
-import { minuteOfDay, type ConditionDef, type Game, type GarmentDef, type Id, type ModApi, type TraitDef } from '@lifesim/engine';
+import { minuteOfDay, type ConditionDef, type Game, type GarmentDef, type Id, type ModApi, type TraitDef, owns } from '@lifesim/engine';
 import { NEEDS, ownedEquipment, say, type ImpressionDef } from './index';
 
 export const ATTRIBUTES = {
@@ -390,7 +390,7 @@ export function registerCharacterStates(api: ModApi): void {
     visible: (ctx) =>
       !!ctx.actor.isPlayer &&
       ctx.actor.traits.includes('creative') &&
-      (ctx.place.owner === ctx.actor.id || ctx.place.tags.some((t) => t === 'cafe' || t === 'park' || t === 'outdoors' || t === 'quay')),
+      (owns(ctx.place, ctx.actor.id) || ctx.place.tags.some((t) => t === 'cafe' || t === 'park' || t === 'outdoors' || t === 'quay')),
     available: (ctx) => (ctx.game.stat(ctx.actor.id, 'need.energy') < 12 ? "You're too tired to focus on sketching." : true),
     minutes: 30,
     perform(ctx) {
@@ -411,9 +411,9 @@ export function registerCharacterStates(api: ModApi): void {
     visible: (ctx) =>
       !!ctx.actor.isPlayer &&
       (ctx.actor.traits.includes('bookish') || ctx.actor.traits.includes('ambitious')) &&
-      (ctx.place.owner === ctx.actor.id || ctx.place.tags.some((t) => t === 'library' || t === 'cafe')),
+      (owns(ctx.place, ctx.actor.id) || ctx.place.tags.some((t) => t === 'library' || t === 'cafe')),
     available(ctx) {
-      if (ctx.place.owner !== ctx.actor.id && !ctx.game.isOpen(ctx.place)) return 'Closed.';
+      if (!owns(ctx.place, ctx.actor.id) && !ctx.game.isOpen(ctx.place)) return 'Closed.';
       if (ctx.game.stat(ctx.actor.id, 'need.energy') < 18) return "You're too tired for deep study.";
       return true;
     },
@@ -504,7 +504,7 @@ export function registerCharacterStates(api: ModApi): void {
       if (ctx.game.hasCondition(ctx.actor.id, 'stressed') || ctx.game.hasCondition(ctx.actor.id, 'social-battery-low')) return true;
       const last = ctx.actor.flags.breathedAt as number | undefined;
       if (last !== undefined && ctx.game.world.time - last < 240) return false;
-      return ctx.place.owner === ctx.actor.id || ctx.place.tags.some((t) => t === 'park' || t === 'library');
+      return owns(ctx.place, ctx.actor.id) || ctx.place.tags.some((t) => t === 'park' || t === 'library');
     },
     minutes: 15,
     perform(ctx) {
@@ -542,7 +542,7 @@ export function registerCharacterStates(api: ModApi): void {
     perform(ctx) {
       ctx.game.removeCondition(ctx.actor.id, 'rain-soaked');
       ctx.game.addStats(ctx.actor.id, { 'need.hygiene': 8, 'need.fun': 5 });
-      if (ctx.place.owner === ctx.actor.id || ctx.place.tags.includes('cafe')) ctx.game.addCondition(ctx.actor.id, 'cozy', 2);
+      if (owns(ctx.place, ctx.actor.id) || ctx.place.tags.includes('cafe')) ctx.game.addCondition(ctx.actor.id, 'cozy', 2);
       ctx.game.narrate(say(ctx.game, 'core-life.state.dry-off', {}, { who: ctx.actor.id }), 'good');
     },
   });
@@ -599,6 +599,7 @@ export function registerCharacterStates(api: ModApi): void {
   // ---- Periodic Automatic States & Night-Owl Habit Check ----
   api.system({
     id: 'core-life.character-states',
+    each: 'player',
     every: 30,
     run(game) {
       const p = game.player;
@@ -625,7 +626,7 @@ export function registerCharacterStates(api: ModApi): void {
       // Automatic Cozy when indoors at home or a warm café during rain/cold (unless soaked or stressed).
       const w = game.world.flags.weather as { id?: string } | undefined;
       const badWeather = w?.id === 'rain' || w?.id === 'cold';
-      const warmSpot = !!place && !place.tags.includes('outdoors') && (place.owner === p.id || place.tags.includes('cafe'));
+      const warmSpot = !!place && !place.tags.includes('outdoors') && (owns(place, p.id) || place.tags.includes('cafe'));
       if (badWeather && warmSpot && !game.hasCondition(p.id, 'rain-soaked') && !game.hasCondition(p.id, 'stressed')) {
         if (!game.hasCondition(p.id, 'cozy')) game.addCondition(p.id, 'cozy', 2);
       }

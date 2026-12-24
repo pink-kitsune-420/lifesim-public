@@ -587,7 +587,7 @@ export function registerNpcPhysiologySystem(api: ModApi): void {
       if (!cfg.npcPhysiology) return;
 
       const curHour = Math.floor(game.world.time / 60);
-      const me = game.player;
+      const players = game.players().map((id) => game.char(id));
       const ailDefs = new Map(acuteAilmentDefsRegistry(game).map((a) => [a.id, a]));
 
       for (const c of Object.values(game.world.characters)) {
@@ -597,19 +597,20 @@ export function registerNpcPhysiologySystem(api: ModApi): void {
         const hasActiveState = st.doses.length > 0 || Object.keys(st.injuries).length > 0 || Object.keys(st.ailments).length > 0;
         if (!prof && !hasActiveState) continue;
 
-        const samePlace = c.location === me.location;
-        const fam = game.axis(me.id, c.id, 'familiarity');
-        if (samePlace || fam >= 25 || hasActiveState) {
+        const near = players.filter((p) => p.location === c.location);
+        if (near.length || hasActiveState || players.some((p) => game.axis(p.id, c.id, 'familiarity') >= 25)) {
           catchUpNpcPhysiology(game, c.id);
-          if (samePlace && cfg.acuteIllnesses) {
+          if (near.length && cfg.acuteIllnesses) {
             const npcSt = medicalStateOf(game, c.id);
             for (const act of Object.values(npcSt.ailments)) {
               const def = ailDefs.get(act.defId);
               if (!def?.contagious) continue;
-              const vit = vitalsOf(game, me.id);
-              const immuneResist = vit.nutrients.vitC >= 60 ? 0.6 : 1.0;
-              if (roll(game, `spread|${c.id}|${me.id}|${curHour}|${def.id}`) < 0.04 * cfg.illnessRiskMult * immuneResist) {
-                contractAcuteAilment(game, me.id, def.id, { severity: 1, from: c.id });
+              for (const me of near) {
+                const vit = vitalsOf(game, me.id);
+                const immuneResist = vit.nutrients.vitC >= 60 ? 0.6 : 1.0;
+                if (roll(game, `spread|${c.id}|${me.id}|${curHour}|${def.id}`) < 0.04 * cfg.illnessRiskMult * immuneResist) {
+                  game.as(me.id, () => contractAcuteAilment(game, me.id, def.id, { severity: 1, from: c.id }));
+                }
               }
             }
           }

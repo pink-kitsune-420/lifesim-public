@@ -141,9 +141,13 @@ export function registerApproach(api: ModApi): void {
     },
   });
 
+  // Each player has their own (see seats.ts).
+  api.personal('talk', 'talk.past', 'approach', 'approach.last');
+
   // Every quarter hour: maybe someone in the room comes over.
   api.system({
     id: 'talk.approach',
+    each: 'player',
     run(game) {
       const pending = approachOf(game);
       const player = game.player;

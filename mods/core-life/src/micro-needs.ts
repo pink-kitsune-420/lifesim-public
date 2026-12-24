@@ -278,7 +278,7 @@ export function registerMicroNeeds(api: ModApi): void {
     every: 60,
     run(game) {
       if (!microNeedsEnabled(game)) return;
-      for (const person of Object.values(game.world.characters)) {
+      for (const person of game.people()) {
         if (!Object.keys(chronicHealthOf(game, person.id)).length && !person.traits.length) continue;
         const current = microNeedsOf(game, person.id);
         if (Object.keys(current).length) tendMicroNeeds(game, person.id, microNeedsHour(game, person.id, current), 'set');

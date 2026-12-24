@@ -1,3 +1,4 @@
+import { owns } from '@lifesim/engine';
 import type { Character, Content, EquipmentDef, Game, GarmentDef, Id, ModApi, World } from '@lifesim/engine';
 import {
   carriedBagsOf,
@@ -177,7 +178,7 @@ function supports(game: Game, room: ReturnType<typeof currentRoomOf>) {
 }
 export function garmentSurfaces(game: Game, roomId?: string) {
   const me = game.player;
-  if (me.homeId !== me.location || game.place(me.location).owner !== me.id) return [];
+  if (me.homeId !== me.location || !owns(game.place(me.location), me.id)) return [];
   const room = roomId === undefined ? currentRoomOf(game) : roomsOfPlace(game.place(me.location)).find((r) => r.id === roomId);
   return supports(game, room).map((s) => ({
     ...s,
@@ -189,7 +190,7 @@ export function garmentSurfaces(game: Game, roomId?: string) {
 // Room packs can close a passage to a bulky load on either side.
 function garmentPlan(game: Game) {
   const me = game.player;
-  if (me.homeId !== me.location || game.place(me.location).owner !== me.id) return;
+  if (me.homeId !== me.location || !owns(game.place(me.location), me.id)) return;
   const layout = floorplanOfPlace(game.place(me.location)),
     source = currentRoomOf(game);
   if (!layout || !source) return;
@@ -264,7 +265,7 @@ function blocked(
   const me = game.player,
     room = game.place(me.location);
   if (!piece) return 'This garment is no longer available.';
-  const home = room.owner === me.id && me.homeId === room.id;
+  const home = owns(room, me.id) && me.homeId === room.id;
   if (m.mode === 'wear' || m.mode === 'collect') {
     if (piece.kind !== 'floor' || piece.owner !== me.id) return 'That garment is no longer on the floor.';
     // A move to another home must not strand the owner's belongings.
@@ -415,7 +416,7 @@ export function registerGarmentPieces(api: ModApi) {
       if (!me || !p || !def || me.location !== m.room || me.id !== world.playerId) return;
       const bag = 'carry' in def;
       const slots = worn(me);
-      const home = me.homeId === m.room && world.places[m.room]?.owner === me.id;
+      const home = me.homeId === m.room && owns(world.places[m.room], me.id);
       if (m.mode === 'collect' || m.mode === 'wear') {
         if (!home || p.kind !== 'floor' || p.owner !== me.id || (m.mode === 'wear' && !bag && slots[def.slot])) return;
         p.kind = 'person';

@@ -2,7 +2,20 @@ import { recordMeal } from './digestion';
 // Fridge & Freezer Spoilage, Balanced Food Vitamins/Nutrients, Rich HRT (E2/T) & Diabetes/Blood Glucose Physiology.
 // 100% deterministic, event-sourced, replay-safe, and setting-free.
 
-import { dayOf, minuteOfDay, type Game, type Id, type ItemDef, type Json, type ModApi, type RecipeDef } from '@lifesim/engine';
+import {
+  dayOf,
+  minuteOfDay,
+  type Game,
+  type Id,
+  type ItemDef,
+  type Json,
+  type ModApi,
+  type RecipeDef,
+  owns,
+  playerIds,
+  isAway,
+  type World,
+} from '@lifesim/engine';
 import { containerContents } from './carry';
 
 export type NutrientKey = 'protein' | 'fiber' | 'vitC' | 'vitD' | 'ironB12' | 'hydration';
@@ -81,6 +94,10 @@ export function freshnessMap(game: Game): Record<string, Record<string, number>>
   return (game.world.flags.foodFreshness as Record<string, Record<string, number>> | undefined) ?? {};
 }
 
+/** Under which name what `container` holds is kept. "person" is whoever is playing: the first player's pockets, or another's. */
+const boxOf = (world: World, container: string, who = world.playerId): string =>
+  container !== 'person' && container !== 'inventory' ? container : playerIds(world)[0] === who ? 'person' : `person:${who}`;
+
 function shelfHoursForContainer(spec: ShelfLifeSpec, containerKey: string): number {
   if (containerKey.startsWith('home:freezer:')) return spec.freezerHours;
   if (containerKey.startsWith('home:fridge:')) return spec.fridgeHours;
@@ -92,7 +109,7 @@ export function freshnessOf(game: Game, containerKey: string, itemId: Id): Fresh
   const spec = foodShelfLife(itemId);
   if (!spec) return { freshness: 100, state: 'fresh', perishable: false, hoursLeft: null };
   const key = containerKey === 'inventory' ? 'person' : containerKey;
-  const raw = freshnessMap(game)[key]?.[itemId];
+  const raw = freshnessMap(game)[boxOf(game.world, key)]?.[itemId];
   const freshness = raw === undefined ? 100 : Math.max(0, Math.min(100, Math.round(raw)));
   const state: FreshnessState = freshness < 15 ? 'spoiled' : freshness < 50 ? 'soon' : 'fresh';
   const totalHours = shelfHoursForContainer(spec, key);
@@ -1578,11 +1595,12 @@ export function registerFoodHealthSystem(api: ModApi): void {
     id: 'food.freshness.set',
     reduce(world, d) {
       const all = { ...((world.flags.foodFreshness as Record<string, Record<string, number>> | undefined) ?? {}) };
-      const byC = { ...(all[d.container] ?? {}) };
+      const box = boxOf(world, d.container);
+      const byC = { ...(all[box] ?? {}) };
       if (d.freshness === null) delete byC[d.item];
       else byC[d.item] = Math.max(0, Math.min(100, Math.round(d.freshness * 10) / 10));
-      if (Object.keys(byC).length) all[d.container] = byC;
-      else delete all[d.container];
+      if (Object.keys(byC).length) all[box] = byC;
+      else delete all[box];
       world.flags.foodFreshness = all;
     },
     describe: () => null,
@@ -1603,7 +1621,7 @@ export function registerFoodHealthSystem(api: ModApi): void {
     const item = ev.data.item as Id | undefined;
     if (!from || !to || !item || !isPerishableItem(item)) return;
     const srcFresh = freshnessOf(game, from, item).freshness;
-    const dstMap = freshnessMap(game)[to];
+    const dstMap = freshnessMap(game)[boxOf(game.world, to)];
     const nextFresh = dstMap?.[item] !== undefined ? Math.round((dstMap[item]! + srcFresh) / 2) : srcFresh;
     game.emit('food.freshness.set', { container: to, item, freshness: nextFresh });
   });
@@ -1614,11 +1632,14 @@ export function registerFoodHealthSystem(api: ModApi): void {
     every: 60,
     run(game) {
       if (game.option<boolean>('health.spoilage') === false) return;
-      const me = game.player;
       const prev = freshnessMap(game);
       const next: Record<string, Record<string, number>> = {};
-
-      const containerSources: [string, Record<string, number>][] = [['person', me.inventory]];
+      const containerSources: [string, Record<string, number>][] = [];
+      for (const who of playerIds(game.world)) {
+        const box = boxOf(game.world, 'person', who);
+        if (!isAway(game.world, who)) containerSources.push([box, game.char(who).inventory]);
+        else if (prev[box]) next[box] = prev[box];
+      }
       const allC = (game.world.flags.containers as Record<string, Record<string, number>> | undefined) ?? {};
       for (const [cid, contents] of Object.entries(allC)) {
         containerSources.push([cid, contents]);
@@ -1649,6 +1670,7 @@ export function registerFoodHealthSystem(api: ModApi): void {
   // Hourly physiology, vitamin decay, sunlight synthesis, hormone dynamics, HRT curves, and Diabetes glucose dynamics
   api.system({
     id: 'core-life.vitals',
+    each: 'player',
     every: 60,
     run(game) {
       const me = game.player;
@@ -1787,7 +1809,7 @@ export function registerFoodHealthSystem(api: ModApi): void {
     category: 'Needs',
     priority: 62,
     note: '+24 Hydration',
-    visible: (ctx) => ctx.place.owner === ctx.actor.id && (ctx.place.tags.includes('kitchen') || ctx.place.tags.includes('shower')),
+    visible: (ctx) => owns(ctx.place, ctx.actor.id) && (ctx.place.tags.includes('kitchen') || ctx.place.tags.includes('shower')),
     minutes: 2,
     perform(ctx) {
       recordMeal(ctx.game, ctx.actor.id, {}, 'drink');

@@ -106,8 +106,11 @@ export function registerBoats(api: ModApi): void {
     every: 1440,
     offset: hm(4),
     run(game) {
-      const pos = worldPositionOf(game.world);
-      const near = (s: BoatSpot) => pos?.room === null && Math.hypot(s.x - pos.x, s.z - pos.z) < 60;
+      const out = game.players().flatMap((id) => {
+        const pos = worldPositionOf(game.world, id);
+        return pos?.room === null ? [pos] : [];
+      });
+      const near = (s: BoatSpot) => out.some((pos) => Math.hypot(s.x - pos.x, s.z - pos.z) < 60);
       const ids = Object.entries(boatsAway(game.world))
         .filter(([id, s]) => !boatTakenBy(game, id) && !near(s))
         .map(([id]) => id);

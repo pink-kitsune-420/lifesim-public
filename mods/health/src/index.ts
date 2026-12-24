@@ -2,7 +2,7 @@
 // Setting-free: treatment is found by place tags (`shop:pharmacy`, `clinic`, `hospital`), work by the work mod's
 // `excusedUntil` flag, and the skateboard fall by transport's `scraped` condition.
 
-import { hm, minuteOfDay, MINUTES_PER_DAY, Rng, type Game, type Id, type Json, type ModDefinition } from '@lifesim/engine';
+import { hm, minuteOfDay, MINUTES_PER_DAY, Rng, type Game, type Id, type Json, type ModDefinition, type Character } from '@lifesim/engine';
 import {
   zoneRepair,
   inflictLocalizedInjury,
@@ -258,11 +258,11 @@ export const health: ModDefinition = {
       every: 60,
       run(game) {
         const now = game.world.time;
-        const chars = Object.values(game.world.characters);
+        const chars = game.people();
         // Progression and recovery.
-        for (const c of chars) {
+        const step = (c: Character) => {
           const h = c.flags.health as unknown as Health | undefined;
-          if (!h) continue;
+          if (!h) return;
           for (const [id, a] of Object.entries(h) as [AilmentId, Ailment][]) {
             if (id === 'flu' && a.stage === 'incubating' && now >= a.until) {
               const until = now + FLU_SICK_DAYS[a.sev]! * DAY;
@@ -285,7 +285,8 @@ export const health: ModDefinition = {
                 game.setFlag(c.id, 'appointment', { place: c.homeId, from: now, until: a.until });
             }
           }
-        }
+        };
+        for (const c of chars) if (c.flags.health) game.as(c.id, () => step(c));
         // World option: with illness off, nobody catches the flu (an ailment already there runs its course).
         if (!game.option<boolean>('health.illness')) return;
         // Contagion: an hour at the same place as someone with the flu (most hours, nobody has it).
@@ -304,7 +305,7 @@ export const health: ModDefinition = {
               if (other === src || ailmentOf(game, other, 'flu')) continue;
               const adjP = p * (game.char(other).isPlayer ? immuneRiskMultiplier(game, other) : 1);
               if (roll(game, `spread:${src}:${other}`) < adjP)
-                infect(game, other, 'flu', { sev: roll(game, `sev:${other}`) < 0.25 ? 2 : 1, from: src, at: place });
+                game.as(other, () => infect(game, other, 'flu', { sev: roll(game, `sev:${other}`) < 0.25 ? 2 : 1, from: src, at: place }));
             }
           }
         }
@@ -312,7 +313,7 @@ export const health: ModDefinition = {
         if (minuteOfDay(now) === hm(4)) {
           for (const c of chars) {
             const base = c.isPlayer ? OUTSIDE_PLAYER * immuneRiskMultiplier(game, c.id) : OUTSIDE_NPC;
-            if (roll(game, `outside:${c.id}`) < base) infect(game, c.id, 'flu', { sev: 1 });
+            if (roll(game, `outside:${c.id}`) < base) game.as(c.id, () => infect(game, c.id, 'flu', { sev: 1 }));
           }
         }
       },

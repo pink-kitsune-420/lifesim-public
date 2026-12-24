@@ -193,20 +193,20 @@ export const animals: ModDefinition = {
       offset: hm(6),
       run(game) {
         settle(game);
-        const me = game.world.playerId;
+        const here = new Set(game.players());
         for (const a of Object.values(animalsOf(game.world))) {
           const needs = needsOf(game, a);
-          if (a.owner !== me) {
+          if (!a.owner || !here.has(a.owner)) {
             // Somebody sees to those that aren't yours; the strays manage.
             if (needs.food < 65 || needs.coat < 50)
-              tend(game, a, a.owner ?? me, { needs: { food: 90 - needs.food, coat: Math.max(0, 80 - needs.coat), company: 20 } });
+              tend(game, a, a.owner ?? game.world.playerId, { needs: { food: 90 - needs.food, coat: Math.max(0, 80 - needs.coat), company: 20 } });
             continue;
           }
           const wants =
             needs.food < 30 ? 'is hungry' : needs.company < 20 ? 'has been alone a long while' : needs.coat < 20 ? 'badly needs brushing' : null;
           if (!wants) continue;
-          if (needs.food < 8) tend(game, a, me, { bond: -6 });
-          game.narrate(`${a.name} ${wants}.`, 'warn');
+          if (needs.food < 8) tend(game, a, a.owner, { bond: -6 });
+          game.as(a.owner, () => game.narrate(`${a.name} ${wants}.`, 'warn'));
         }
       },
     });

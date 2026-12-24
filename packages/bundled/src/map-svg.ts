@@ -2,6 +2,7 @@
 // Renders crisp vector architecture & terrain immediately offline AND generates clean structure-only PNGs
 // for img2img / ControlNet AI map painting while keeping clickable rooms, spots, and pins pixel-aligned.
 
+import { owns } from '@lifesim/engine';
 import type { Place, World } from '@lifesim/engine';
 import { WILD_PLACE, type FloorplanLayout, type FloorplanRoom, type StairSide } from '@lifesim/mod-core-life';
 import type { PlacedFurnitureView } from '@lifesim/mod-home';
@@ -101,7 +102,7 @@ export function buildTownMapLayout(world: World, currentPlaceId?: string): TownM
 
   // Exclude hidden off-screen places (e.g. "Homes in riverside", unowned NPC residences) unless owned/occupied by player
   const visiblePlaces = Object.values(world.places).filter((p) => {
-    const isPlayerOwned = p.id === me?.homeId || p.owner === world.playerId || p.id === curId;
+    const isPlayerOwned = p.id === me?.homeId || owns(p, world.playerId) || p.id === curId;
     if (p.tags.includes(WILD_PLACE)) return false;
     if (p.hidden && !isPlayerOwned) return false;
     if (p.tags.includes('private-npc') && !isPlayerOwned) return false;

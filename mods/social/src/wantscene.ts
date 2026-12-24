@@ -96,6 +96,7 @@ export function registerWantScenes(api: ModApi): void {
   api.registry<StoryletDef>('storylets').add(WANT_STORY);
   api.system({
     id: 'social.want-scene',
+    each: 'player',
     every: 60,
     run(game) {
       if (activeStory(game) || storyQueue(game).length) return;

@@ -2,7 +2,7 @@
 // 100% deterministic, event-sourced, replay-safe, and setting-free.
 // Any mod can register new fitness tracks or martial arts styles via `registerTrainingDiscipline(api, def)`.
 
-import { hm, minuteOfDay, MINUTES_PER_DAY, money, type Game, type Id, type Json, type ModApi, type Place } from '@lifesim/engine';
+import { hm, minuteOfDay, MINUTES_PER_DAY, money, type Game, type Id, type Json, type ModApi, type Place, owns } from '@lifesim/engine';
 import { applyBodyZoneTraining } from './body-conditioning';
 import { ATTRIBUTES } from './character-state';
 import { absorbNutrients, vitalsOf, vitalsReport } from './food-health';
@@ -522,7 +522,7 @@ export function placeVenueKind(place: Place | undefined, who: Id): TrainingVenue
   if (!place) return null;
   if (place.kind === 'dojo' || place.tags.includes('dojo') || place.tags.includes('martial-arts')) return 'dojo';
   if (place.kind === 'gym' || place.tags.includes('gym')) return 'gym';
-  if (place.owner === who && (place.kind === 'home' || place.tags.includes('home'))) return 'home';
+  if (owns(place, who) && (place.kind === 'home' || place.tags.includes('home'))) return 'home';
   if (place.kind === 'park' || place.tags.includes('park')) return 'park';
   return null;
 }

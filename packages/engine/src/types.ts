@@ -78,6 +78,8 @@ export interface Place {
   /** Never listed as a destination (NPC homes, off-screen spots). */
   hidden?: boolean;
   owner?: Id;
+  /** Players who live here too, with everything the owner may do. */
+  sharers?: Id[];
   ambience?: AmbienceLine[];
   /** Optional explicit interior rooms; interior places without explicit rooms receive sensible defaults by kind/tags. */
   rooms?: RoomDef[];

@@ -33,6 +33,8 @@ import {
   type ShopDef,
   type Panel,
   type ScenarioDef,
+  flagsOf,
+  playerIds,
 } from '@lifesim/engine';
 import { moveHome } from '@lifesim/mod-home';
 import type { BillDef, PaymentSource } from '@lifesim/mod-bank';
@@ -105,10 +107,15 @@ const nextRent = (now: number) => {
   return first + Math.max(0, Math.floor((now - first) / (7 * 1440)) + 1) * 7 * 1440;
 };
 
-/** What the player pays each week: half the rent with a flatmate. */
+/** The other players who live where this one does. */
+const housemates = (game: Game) =>
+  playerIds(game.world).filter((id) => id !== game.world.playerId && game.char(id).homeId === game.player.homeId && !rentOf(game).hostel);
+/** What the player pays each week: an equal share with whoever else lives there and pays. */
 const weeklyRent = (game: Game) => {
   const r = rentOf(game);
-  return flatmateOf(game) ? r.amount / 2 : r.amount;
+  const others = housemates(game);
+  const lodger = flatmateOf(game) ?? others.some((id) => flagsOf(game.world, id).flatmate);
+  return Math.round((r.amount / (1 + others.length + (lodger ? 1 : 0))) * 100) / 100;
 };
 
 /** A resident's budget and sleep, as core-life reads them (T-401). Fridays are payday and Mondays rent day. */
@@ -276,6 +283,8 @@ export const city: ModDefinition = {
   },
   tags: ['setting', 'modern', 'realistic'],
   setup(api) {
+    // Each player has their own (see seats.ts).
+    api.personal('rent', 'evictionNotice', 'flatmate', 'flatmateAd');
     if (api.isLoaded('animals')) {
       const seeds = api.registry<AnimalSeed>('animal-seeds');
       seeds.add({ id: 'city.pepper', kind: 'dog', name: 'Pepper', coat: 'brown', home: 'riverside.homes', owner: 'greta', withOwner: true });
@@ -381,8 +390,9 @@ export const city: ModDefinition = {
         every: 28,
         first: 20,
         cuts: 'power',
-        // The hostel's price includes the lights.
-        applies: (game) => game.player.homeId !== HOSTEL,
+        // The hostel's price includes the lights. Where several players live it comes to one of them.
+        applies: (game) =>
+          game.player.homeId !== HOSTEL && game.players().find((id) => game.char(id).homeId === game.player.homeId) === game.world.playerId,
       });
     }
     for (const w of WANTS) wants.add(w);
@@ -426,7 +436,9 @@ export const city: ModDefinition = {
         const nextMonday = nextRent(game.world.time);
         const due = weeklyRent(game);
         const what = rent.hostel ? 'Hostel bed: ' : '';
-        const share = flatmateOf(game) ? ` (your half; ${flatmateOf(game)!.name.split(' ')[0]} pays the rest)` : '';
+        const mates = [flatmateOf(game)?.name, ...housemates(game).map((id) => game.char(id).name)].flatMap((n) => (n ? [n.split(' ')[0]!] : []));
+        const share =
+          mates.length === 1 ? ` (your half; ${mates[0]} pays the rest)` : mates.length ? ` (your share, with ${mates.join(' and ')})` : '';
         const blocks: Panel['blocks'] = [
           { type: 'text', text: `${what}${money(due)} due Monday 09:00, in ${fmtUntil(nextMonday - game.world.time)}${share}.` },
         ];
@@ -460,6 +472,7 @@ export const city: ModDefinition = {
     // Weekly rent, Mondays at 09:00. The first week was paid with the deposit.
     api.system({
       id: 'city.rent',
+      each: 'player',
       every: 1440,
       offset: hm(9),
       run(game) {
@@ -603,6 +616,7 @@ export const city: ModDefinition = {
     });
     api.system({
       id: 'city.flatmate',
+      each: 'player',
       every: 1440,
       offset: hm(10),
       run(game) {

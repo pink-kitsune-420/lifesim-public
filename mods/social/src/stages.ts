@@ -215,6 +215,7 @@ export function registerStages(api: ModApi): void {
   // Friendships, each hour: they grow from how someone feels about you, and fade the same way.
   api.system({
     id: 'social.stages',
+    each: 'player',
     every: 60,
     run(game) {
       const p = game.world.playerId;
@@ -251,6 +252,7 @@ export function registerStages(api: ModApi): void {
   // Expectations, each morning: partners expect to hear from you and to see you; close friends to hear now and then.
   api.system({
     id: 'social.expectations',
+    each: 'player',
     every: DAY,
     offset: 300,
     run(game) {

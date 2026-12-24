@@ -2,6 +2,7 @@
 // Tracks per-zone follicle density, permanent reduction, regrowth length (mm), stubble delay (wax/laser),
 // and temporary irritation, advancing continuously with the unified world clock.
 
+import { owns } from '@lifesim/engine';
 import type { Character, Game, Id, Json, ModApi, PlayerSpec } from '@lifesim/engine';
 import { vitalsOf, type CycleMode } from './food-health';
 import { pay } from './ledger';
@@ -525,7 +526,7 @@ function zoneVariants(actor: Character, zoneIds: readonly string[], action: 'sha
 }
 
 function hasBathroomOrShower(game: Game, place: { id: Id; owner?: Id; tags: readonly string[] }): boolean {
-  if (place.tags.includes('shower') && (place.owner === game.player.id || place.tags.includes('public-shower'))) return true;
+  if (place.tags.includes('shower') && (owns(place, game.player.id) || place.tags.includes('public-shower'))) return true;
   return roomsOfPlace(place as never).some((r) => r.kind === 'bathroom' || r.kind === 'locker');
 }
 

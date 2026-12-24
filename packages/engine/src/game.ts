@@ -124,6 +124,12 @@ export class Game {
     return playerIds(this.world).filter((id) => !isAway(this.world, id));
   }
 
+  /** Everyone there is, except players who aren't playing at the moment. */
+  people(): Character[] {
+    const all = Object.values(this.world.characters);
+    return this.world.away ? all.filter((c) => !isAway(this.world, c.id)) : all;
+  }
+
   /** From here on `who` is the player. */
   sit(who: Id): void {
     if (who !== this.world.playerId) this.emit('seat.take', { who });
@@ -1200,11 +1206,10 @@ export class Game {
 
   private runSystems(): void {
     const t = this.world.time;
-    const players = this.world.seats ? this.players() : [];
     // Several players: first what happens to the world, then what happens to each of them.
-    if (this.world.seats) {
+    if (this.world.seats || this.world.away) {
       this.runDue(t, (sys) => sys.each !== 'player');
-      for (const who of players) this.as(who, () => this.runDue(t, (sys) => sys.each === 'player'));
+      for (const who of this.players()) this.as(who, () => this.runDue(t, (sys) => sys.each === 'player'));
     } else this.runDue(t);
   }
 

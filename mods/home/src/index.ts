@@ -2,7 +2,7 @@
 // decorations make a place cosy), and moving house as one event, so a setting can offer flats, hostels or evictions.
 // Setting-free: homes are places tagged `home`; `dorm` marks a shared room (a hostel).
 
-import { money, SLOTS, type Game, type Id, type ItemSize, type ModApi, type ModDefinition } from '@lifesim/engine';
+import { money, SLOTS, type Game, type Id, type ItemSize, type ModApi, type ModDefinition, owns } from '@lifesim/engine';
 import {
   defaultRoomForFurniture,
   roomFurniture,
@@ -108,7 +108,7 @@ export function moveFurnitureToRoom(game: Game, placeId: Id, itemId: string, roo
 /** Place an owned furniture piece (from bag, home stash, or parked vehicle) straight into `roomId` (event-sourced). */
 export function placeFurnitureInRoom(game: Game, who: Id, placeId: Id, itemId: string, roomId?: string): { ok: boolean; message: string } {
   const place = game.world.places[placeId];
-  if (!place || place.owner !== who || place.tags.includes('dorm')) {
+  if (!place || !owns(place, who) || place.tags.includes('dorm')) {
     return { ok: false, message: "You can't place furniture here." };
   }
   const reg = game.content.customRegistry<FurnitureDef>('furniture');
@@ -163,7 +163,7 @@ export function registerFurniture(api: ModApi, def: FurnitureDef, label: string,
   api.item({ id: def.id, label, price, size, tags: ['furniture', `slot:${def.slot}`, 'sold:furniture'], description });
 }
 const isHome = (game: Game, who: Id, place: { id: Id; owner?: Id; tags: string[] }) =>
-  place.owner === who && game.char(who).homeId === place.id && place.tags.includes('home');
+  owns(place, who) && game.char(who).homeId === place.id && place.tags.includes('home');
 
 /**
  * Move someone's home (a new flat, a hostel after an eviction): the old home is given up (hidden, no owner), the new
@@ -426,8 +426,16 @@ export const home: ModDefinition = {
         const old = d.from ? world.places[d.from] : undefined;
         const next = world.places[d.to]!;
         const all = { ...((world.flags.furniture as Record<string, string[]> | undefined) ?? {}) };
-        if (old) {
+        // Someone else lives there: it stays theirs, with everything in it.
+        const stays = old?.sharers?.filter((id) => id !== d.who) ?? [];
+        if (old?.owner && old.owner !== d.who) stays.unshift(old.owner);
+        if (old && stays.length) {
+          old.owner = stays[0]!;
+          if (stays.length > 1) old.sharers = stays.slice(1);
+          else delete old.sharers;
+        } else if (old) {
           delete old.owner;
+          delete old.sharers;
           old.hidden = true;
           old.public = false;
           // Furniture comes along (or stays behind: an eviction); either way the old place is empty to us now.
@@ -435,7 +443,8 @@ export const home: ModDefinition = {
           delete all[old.id];
         }
         world.flags.furniture = all;
-        next.owner = d.who;
+        if (next.owner && next.owner !== d.who && world.characters[next.owner]?.isPlayer) next.sharers = [...(next.sharers ?? []), d.who];
+        else next.owner = d.who;
         next.hidden = false;
         c.homeId = d.to;
         if (c.location === d.from) c.location = d.to;
@@ -447,7 +456,7 @@ export const home: ModDefinition = {
       id: 'home.set-up',
       label: 'Set up',
       category: 'Home',
-      visible: (ctx) => ctx.place.owner === ctx.actor.id && ctx.place.tags.some((t) => t === 'home' || t === 'dorm'),
+      visible: (ctx) => owns(ctx.place, ctx.actor.id) && ctx.place.tags.some((t) => t === 'home' || t === 'dorm'),
       variants(ctx) {
         const homeStashId = homeContainerId(ctx.place.id, 'general');
         const parkedContainers = vehicleCargoSummary(ctx.game, ctx.actor.id)
@@ -505,7 +514,7 @@ export const home: ModDefinition = {
       label: 'Sell furniture',
       category: 'Home',
       listed: false,
-      visible: (ctx) => ctx.place.owner === ctx.actor.id && pieces(ctx.game, ctx.place.id).length > 0,
+      visible: (ctx) => owns(ctx.place, ctx.actor.id) && pieces(ctx.game, ctx.place.id).length > 0,
       variants(ctx) {
         const seen = new Set<string>();
         const out: { key: string; label: string }[] = [];
@@ -556,6 +565,7 @@ export const home: ModDefinition = {
     // A decorated home is cosy while you're in it.
     api.system({
       id: 'home.cosy',
+      each: 'player',
       every: 60,
       run(game) {
         const p = game.char(game.world.playerId);

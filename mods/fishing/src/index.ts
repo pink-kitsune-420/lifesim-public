@@ -69,6 +69,8 @@ export const fishing: ModDefinition = {
   optional: { weather: '^0.2.0' },
   tags: ['countryside'],
   setup(api) {
+    // Each player has their own (see seats.ts).
+    api.personal('fishing');
     const kinds = api.defineRegistry<FishKind>('fish');
     api.defineRegistry<FishingWater>('fishing-waters');
     for (const f of FISH) kinds.add(f);

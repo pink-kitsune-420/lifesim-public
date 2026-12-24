@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { dayOf } from '@lifesim/engine';
+  import { dayOf, owns } from '@lifesim/engine';
   import { dirtyDishesAt, placeVenueKind, todaysScheduledRoutines } from '@lifesim/bundled';
   import { session } from '../lib/session.svelte';
   import { ui } from '../lib/ui.svelte';
@@ -17,7 +17,7 @@
     if (!g) return null;
     const me = g.player;
     const place = g.place(me.location);
-    const atHome = place.owner === me.id && place.tags.includes('home');
+    const atHome = owns(place, me.id) && place.tags.includes('home');
     const venue = placeVenueKind(place, me.id);
     const food = Math.round(g.stat(me.id, 'need.food'));
     const energy = Math.round(g.stat(me.id, 'need.energy'));

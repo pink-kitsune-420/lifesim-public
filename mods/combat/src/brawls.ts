@@ -1,5 +1,6 @@
 // Residents who come to blows with each other. It takes a real falling-out and a chance meeting, nobody dies of it, and
 // when it happens in front of you there is time to get in between.
+import { flagsOf } from '@lifesim/engine';
 import type { Character, Game, Id, World } from '@lifesim/engine';
 import { STREET } from '@lifesim/mod-core-life';
 import { boutOf, foeOf, keepHere, nerveOf, onlookers, skillOf } from './bout';
@@ -60,15 +61,26 @@ export function stepBrawls(game: Game): void {
 
 /** They go for each other. In front of you it takes a moment, and elsewhere it is over before anyone hears of it. */
 export function begin(game: Game, a: Id, b: Id, place: Id): void {
-  const me = game.player;
-  const watched = me.location === place && !me.flags.fallen && me.activity?.action !== 'core-life.sleep';
-  if (!watched || boutOf(game.world) || standoffOf(game.world)) return settleBrawl(game, a, b, place, watched);
+  const there = watching(game, place);
+  const free = there.filter((id) => !flagsOf(game.world, id).bout && !flagsOf(game.world, id).standoff);
+  if (!free.length) return settleBrawl(game, a, b, place, there);
   setBrawl(game, { a, b, place, since: game.world.time });
   for (const id of [a, b]) keepHere(game, id, place);
-  const [va, vb] = [game.vars(a), game.vars(b)];
-  game.narrate(`Voices go up, a chair goes over, and ${va.name} and ${vb.name} are at each other with their fists.`, 'warn', place, { who: [a, b] });
-  game.interrupt('A fight has broken out.');
+  for (const id of there)
+    game.as(id, () => {
+      const [va, vb] = [game.vars(a), game.vars(b)];
+      game.narrate(`Voices go up, a chair goes over, and ${va.name} and ${vb.name} are at each other with their fists.`, 'warn', place, {
+        who: [a, b],
+      });
+      game.interrupt('A fight has broken out.');
+    });
 }
+/** The players who are there and awake. */
+const watching = (game: Game, place: Id): Id[] =>
+  game.players().filter((id) => {
+    const me = game.char(id);
+    return me.location === place && !me.flags.fallen && me.activity?.action !== 'core-life.sleep';
+  });
 
 export function stepBrawl(game: Game): void {
   const w = brawlOf(game.world);
@@ -79,11 +91,11 @@ export function endBrawl(game: Game): void {
   const w = brawlOf(game.world);
   if (!w) return;
   setBrawl(game, null);
-  settleBrawl(game, w.a, w.b, w.place, game.player.location === w.place);
+  settleBrawl(game, w.a, w.b, w.place, watching(game, w.place));
 }
 
 /** Who comes off best, and what it does to them both. */
-export function settleBrawl(game: Game, a: Id, b: Id, place: Id, watched = false): void {
+export function settleBrawl(game: Game, a: Id, b: Id, place: Id, watchers: Id[] = []): void {
   const might = (id: Id) => (skillOf(game, id) + nerveOf(game, id) * 0.4) * armsLeft(game, id) * legsLeft(game, id) + game.rng.next() * 34;
   const [won, lost] = might(a) >= might(b) ? [a, b] : [b, a];
   const zones = ['head', 'chest', 'abs', 'shoulders'];
@@ -103,17 +115,18 @@ export function settleBrawl(game: Game, a: Id, b: Id, place: Id, watched = false
     winner: 'you',
     how: 'beaten',
     armed: false,
-    seenBy: [...onlookers(game, place, a, b).map((c) => c.id), ...(watched ? [game.player.id] : [])],
+    seenBy: [...onlookers(game, place, a, b).map((c) => c.id), ...watchers],
     place,
   });
-  if (watched) {
-    const [w, l] = [game.vars(won), game.vars(lost)];
-    game.narrate(
-      `It ends with ${l.name} on one knee and ${w.name} standing over ${l.them}, not looking pleased about it. ${l.They} leave${l.s} without a word.`,
-      'warn',
-      place,
-    );
-  }
+  for (const id of watchers)
+    game.as(id, () => {
+      const [w, l] = [game.vars(won), game.vars(lost)];
+      game.narrate(
+        `It ends with ${l.name} on one knee and ${w.name} standing over ${l.them}, not looking pleased about it. ${l.They} leave${l.s} without a word.`,
+        'warn',
+        place,
+      );
+    });
   sendOff(game, lost, 240);
 }
 
@@ -143,7 +156,7 @@ export function partThem(game: Game, who: Id): void {
   }
   wound(game, who, 'blunt', game.rng.next() < 0.5 ? 'shoulders' : 'head', 1, 'getting between two people');
   game.narrate('You step in at exactly the wrong moment, and an elbow meant for someone else finds you.', 'bad');
-  settleBrawl(game, w.a, w.b, w.place, true);
+  settleBrawl(game, w.a, w.b, w.place, watching(game, w.place));
 }
 
 export function stayOut(game: Game): void {

@@ -92,6 +92,13 @@ export const builtinMod: ModDefinition = {
         (world.seats ??= {})[id] = structuredClone(d.flags);
         for (const [from, row] of Object.entries(d.relations)) world.relations[from] = { ...world.relations[from], ...structuredClone(row) };
         world.memories.push(...structuredClone(d.memories));
+        // They live where lives here start: with whoever has it now, or on their own.
+        const home = world.places[d.character.homeId ?? ''];
+        if (home?.owner) home.sharers = [...(home.sharers ?? []), id];
+        else if (home) {
+          home.owner = id;
+          home.hidden = false;
+        }
       },
     });
     api.event<{ who: Id; away: boolean }>({

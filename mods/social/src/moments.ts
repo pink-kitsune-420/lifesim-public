@@ -14,8 +14,8 @@ export const MOMENT = 'moment';
 const NOT_WATCHING = new Set(['core-life.sleep', 'core-life.travel']);
 
 /** Where the player is watching from, if anywhere: not a hidden place, not asleep, not travelling. */
-export function watchingFrom(game: Game): Id | null {
-  const p = game.player;
+export function watchingFrom(game: Game, who = game.world.playerId): Id | null {
+  const p = game.char(who);
   if (p.activity && NOT_WATCHING.has(p.activity.action)) return null;
   const place = game.world.places[p.location];
   return place && !place.hidden ? place.id : null;
@@ -95,11 +95,13 @@ export function witness(game: Game, here: Witnessed[]): void {
 
 /** A bond made or broken in front of the player. */
 export function witnessBond(game: Game, a: Id, b: Id, kind: string): void {
-  const place = watchingFrom(game);
-  if (!place || game.char(a).location !== place || game.char(b).location !== place) return;
-  const key = `moment.bond.${kind}`;
-  if (!firstKey(game, [key])) return;
-  say(game, key, pairVars(game, a, b), [a, b], kind === 'fell-out' || kind === 'breakup' ? 'warn' : 'scene');
+  for (const me of game.players()) {
+    const place = watchingFrom(game, me);
+    if (!place || game.char(a).location !== place || game.char(b).location !== place) continue;
+    const key = `moment.bond.${kind}`;
+    if (!firstKey(game, [key])) return;
+    game.as(me, () => say(game, key, pairVars(game, a, b), [a, b], kind === 'fell-out' || kind === 'breakup' ? 'warn' : 'scene'));
+  }
 }
 
 export function registerMoments(api: ModApi): void {

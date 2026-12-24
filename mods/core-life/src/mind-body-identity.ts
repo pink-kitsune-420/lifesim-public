@@ -818,6 +818,7 @@ export function registerMindBodyIdentitySystem(api: ModApi): void {
   // (zero-event fast path when none are enabled so 60-day saves stay ultra-fast!).
   api.system({
     id: 'core-life.mind-sensory-tick',
+    each: 'player',
     every: 180,
     run(game) {
       const cfg = medicalConfigOf(game);

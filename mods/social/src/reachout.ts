@@ -93,6 +93,7 @@ export function registerReachOut(api: ModApi): void {
 
   api.system({
     id: 'social.reach-out',
+    each: 'player',
     every: 60,
     run(game) {
       const now = game.world.time;

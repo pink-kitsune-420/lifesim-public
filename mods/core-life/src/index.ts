@@ -103,6 +103,7 @@ import {
   type PlayerSpec,
   type ShopDef,
   type ShoppingPresetDef,
+  owns,
 } from '@lifesim/engine';
 
 // ---- shared vocabulary other mods build on ----------------------------------------------------
@@ -492,7 +493,7 @@ export function consume(game: Game, who: Id, item: ItemDef): void {
 }
 
 export function canEnter(game: Game, who: Id, place: Place): boolean {
-  return place.public || place.owner === who;
+  return place.public || owns(place, who);
 }
 
 /** Straight-line distance between two places, in km; 0.4 km within a district. */
@@ -885,6 +886,7 @@ export const coreLife: ModDefinition = {
 
     api.system({
       id: 'core-life.need-warnings',
+      each: 'player',
       every: 60,
       run(game) {
         const p = game.player;
@@ -905,11 +907,9 @@ export const coreLife: ModDefinition = {
     api.system({
       id: 'core-life.routines',
       run(game) {
-        const player = game.player;
-        moveResidents(game, (c, from, to, how) => {
-          // Comings and goings where the player is (T-903): in the weather, the hour and the place.
-          const at = how === 'leaves' ? from : to;
-          if (at !== player.location) return;
+        const players = game.players().map((id) => game.char(id));
+        // Comings and goings where a player is (T-903): in the weather, the hour and the place.
+        const notice = (player: Character, c: Character, at: Id, how: 'leaves' | 'arrives') => {
           if (player.activity && ['core-life.sleep', 'core-life.travel'].includes(player.activity.action)) return;
           game.narrate(say(game, `core-life.${how}`, game.vars(c.id), { who: c.id, at }), 'info', at, {
             tag: how === 'leaves' ? 'departure' : 'arrival',
@@ -918,11 +918,27 @@ export const coreLife: ModDefinition = {
           // Someone you know walks in: a "wait until something happens" ends (T-1203). Strangers come and go.
           if (how === 'arrives' && game.world.relations[player.id]?.[c.id]?.flags.knowsName)
             game.interrupt(`${game.displayName(player.id, c.id)} arrives.`);
+        };
+        moveResidents(game, (c, from, to, how) => {
+          const at = how === 'leaves' ? from : to;
+          for (const p of players) if (p.location === at) game.as(p.id, () => notice(p, c, at, how));
         });
       },
     });
 
     registerLives(api);
+    // Each player has their own (see seats.ts).
+    api.personal(
+      'worldPosition',
+      'currentSpot',
+      'currentRoom',
+      'ledger',
+      'calendarAttended',
+      'defaultPocketDevice',
+      'dialogue.customPresets',
+      'artStyle',
+      'styleOverride',
+    );
     registerLedger(api);
 
     // Context for written lines (T-903): time of day and the place's tags; other mods add more.
@@ -1148,7 +1164,7 @@ export const coreLife: ModDefinition = {
       benefits: (ctx) => ({ 'need.energy': (Number(ctx.variant?.data ?? 60) * 16.2) / 60 }),
       label: 'Sleep',
       category: 'Needs',
-      visible: (ctx) => ctx.place.tags.includes('bed') && ctx.place.owner === ctx.actor.id,
+      visible: (ctx) => ctx.place.tags.includes('bed') && owns(ctx.place, ctx.actor.id),
       variants: (ctx) => {
         const e = ctx.game.stat(ctx.actor.id, 'need.energy');
         const toFull = Math.min(10 * 60, Math.max(60, Math.ceil((((100 - e) / 12) * 60) / 15) * 15));
@@ -1282,7 +1298,7 @@ export const coreLife: ModDefinition = {
       benefits: () => ({ 'need.hygiene': 100 }),
       label: 'Take a shower',
       category: 'Needs',
-      visible: (ctx) => ctx.place.tags.includes('shower') && (ctx.place.owner === ctx.actor.id || ctx.place.tags.includes('public-shower')),
+      visible: (ctx) => ctx.place.tags.includes('shower') && (owns(ctx.place, ctx.actor.id) || ctx.place.tags.includes('public-shower')),
       available: (ctx) => broken(ctx, 'shower') ?? (ctx.game.stat(ctx.actor.id, 'need.hygiene') > 92 ? "You're already clean." : true),
       urgency: (ctx) => pressing(ctx.game, ctx.actor.id, 'need.hygiene', 40),
       minutes: 20,
@@ -1343,7 +1359,7 @@ export const coreLife: ModDefinition = {
       priority: 20,
       note: (ctx) => planSmartAutoCook(ctx.game, ctx.actor.id)?.note ?? 'Uses ingredients or groceries',
       description: 'Automatically picks and cooks the best meal from your ingredients or groceries, based on time of day and Cooking skill.',
-      visible: (ctx) => ctx.place.tags.includes('kitchen') && ctx.place.owner === ctx.actor.id,
+      visible: (ctx) => ctx.place.tags.includes('kitchen') && owns(ctx.place, ctx.actor.id),
       available(ctx) {
         const brk = broken(ctx, 'kitchen');
         if (brk) return brk;
@@ -1397,7 +1413,7 @@ export const coreLife: ModDefinition = {
       label: 'Your usual evening (until 22:30)',
       category: 'Time',
       description: 'Dinner if there is food to cook, a shower if you need one, then some time to yourself.',
-      visible: (ctx) => ctx.place.owner === ctx.actor.id && ctx.place.tags.includes('bed'),
+      visible: (ctx) => owns(ctx.place, ctx.actor.id) && ctx.place.tags.includes('bed'),
       available(ctx) {
         const h = minuteOfDay(ctx.world.time) / 60;
         if (h < 17) return 'Only in the evening (from 17:00).';
@@ -1472,7 +1488,7 @@ export const coreLife: ModDefinition = {
       benefits: () => ({ 'need.fun': 9 }),
       label: 'Watch TV',
       category: 'Leisure',
-      visible: (ctx) => ctx.place.tags.includes('tv') && ctx.place.owner === ctx.actor.id,
+      visible: (ctx) => ctx.place.tags.includes('tv') && owns(ctx.place, ctx.actor.id),
       available: (ctx) => broken(ctx, 'tv') ?? true,
       minutes: 60,
       tick: (ctx, m) => ctx.game.addStats(ctx.actor.id, { 'need.fun': (9 * m) / 60 }),

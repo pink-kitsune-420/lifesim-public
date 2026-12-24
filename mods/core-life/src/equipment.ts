@@ -1,6 +1,6 @@
 // Universal declarative equipment items & unlocked activities (setting-free, place-tag driven).
 
-import { money, type ModApi } from '@lifesim/engine';
+import { money, type ModApi, owns } from '@lifesim/engine';
 import { hasEquipmentTag, pay, registerEquipment } from './index';
 
 export function registerCoreEquipment(api: ModApi): void {
@@ -226,9 +226,9 @@ export function registerCoreEquipment(api: ModApi): void {
     visible: (ctx) =>
       !!ctx.actor.isPlayer &&
       hasEquipmentTag(ctx.game, ctx.actor.id, 'can:freelance') &&
-      (ctx.place.owner === ctx.actor.id || ctx.place.tags.some((t) => t === 'cafe' || t === 'library')),
+      (owns(ctx.place, ctx.actor.id) || ctx.place.tags.some((t) => t === 'cafe' || t === 'library')),
     available(ctx) {
-      if (ctx.place.owner !== ctx.actor.id && !ctx.game.isOpen(ctx.place)) return 'Closed.';
+      if (!owns(ctx.place, ctx.actor.id) && !ctx.game.isOpen(ctx.place)) return 'Closed.';
       if (ctx.game.stat(ctx.actor.id, 'need.energy') < 18) return "You're too tired to focus.";
       return true;
     },
@@ -281,11 +281,11 @@ export function registerCoreEquipment(api: ModApi): void {
     visible: (ctx) =>
       !!ctx.actor.isPlayer &&
       hasEquipmentTag(ctx.game, ctx.actor.id, 'can:busk') &&
-      (ctx.place.owner === ctx.actor.id || ctx.place.tags.some((t) => t === 'park' || t === 'outdoors')),
+      (owns(ctx.place, ctx.actor.id) || ctx.place.tags.some((t) => t === 'park' || t === 'outdoors')),
     available: (ctx) => (ctx.game.stat(ctx.actor.id, 'need.energy') < 12 ? "You're too tired to play." : true),
     minutes: 40,
     perform(ctx) {
-      const outside = ctx.place.owner !== ctx.actor.id;
+      const outside = !owns(ctx.place, ctx.actor.id);
       const charisma = ctx.game.stat(ctx.actor.id, 'skill.charisma');
       const presence = ctx.game.stat(ctx.actor.id, 'attribute.presence');
       ctx.game.addStats(ctx.actor.id, {
@@ -315,7 +315,7 @@ export function registerCoreEquipment(api: ModApi): void {
     description: 'Pull a rich shot on the stove without leaving home.',
     visible: (ctx) =>
       !!ctx.actor.isPlayer &&
-      ctx.place.owner === ctx.actor.id &&
+      owns(ctx.place, ctx.actor.id) &&
       ctx.place.tags.includes('kitchen') &&
       hasEquipmentTag(ctx.game, ctx.actor.id, 'can:brew-coffee'),
     minutes: 5,

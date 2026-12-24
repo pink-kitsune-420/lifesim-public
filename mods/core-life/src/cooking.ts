@@ -2,7 +2,7 @@ import { recordMeal } from './digestion';
 // Modular Cooking System: 32 specific supermarket ingredients, 7 kitchen appliances, 20 curated recipes,
 // Freestyle improvised cooking, skill-based Auto-Cook, meal quality tiers, leftovers, and sink dishwashing.
 
-import { minuteOfDay, type EquipmentDef, type Game, type Id, type ItemDef, type Json, type ModApi, type RecipeDef } from '@lifesim/engine';
+import { minuteOfDay, type EquipmentDef, type Game, type Id, type ItemDef, type Json, type ModApi, type RecipeDef, owns } from '@lifesim/engine';
 import { containerContents, containerItemCount, homeContainerId, syncEncumbrance } from './carry';
 import { ATTRIBUTES } from './character-state';
 import {
@@ -2141,7 +2141,7 @@ export function registerCookingSystem(api: ModApi): void {
     label: 'Wash dishes',
     category: 'Home',
     priority: 28,
-    visible: (ctx) => ctx.place.tags.includes('kitchen') && ctx.place.owner === ctx.actor.id && dirtyDishesAt(ctx.game, ctx.place.id) > 0,
+    visible: (ctx) => ctx.place.tags.includes('kitchen') && owns(ctx.place, ctx.actor.id) && dirtyDishesAt(ctx.game, ctx.place.id) > 0,
     available: () => true,
     minutes: (ctx) => (ownedAppliances(ctx.game, ctx.actor.id, ctx.place.id).has('appliance:dishwasher') ? 2 : 10),
     description: 'Clear dirty dishes from your kitchen sink.',
@@ -2157,7 +2157,7 @@ export function registerCookingSystem(api: ModApi): void {
     priority: 18,
     note: 'Uses 1 leftover portion',
     visible(ctx) {
-      if (!ctx.place.tags.includes('kitchen') || ctx.place.owner !== ctx.actor.id) return false;
+      if (!ctx.place.tags.includes('kitchen') || !owns(ctx.place, ctx.actor.id)) return false;
       const pantryId = ctx.actor.homeId ? homeContainerId(ctx.actor.homeId, 'pantry') : undefined;
       return (pantryId ? containerItemCount(ctx.game, pantryId, 'leftover-meal') : 0) + ctx.game.has(ctx.actor.id, 'leftover-meal') > 0;
     },

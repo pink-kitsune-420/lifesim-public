@@ -1547,6 +1547,7 @@ export function registerMedicalSimSystem(api: ModApi): void {
   // 3-hourly player medical simulation tick (zero-event fast path when healthy & steady)
   api.system({
     id: 'core-life.medical-sim-tick',
+    each: 'player',
     every: 180,
     run(game) {
       stepCharacterMedicalHour(game, game.player.id, 3);

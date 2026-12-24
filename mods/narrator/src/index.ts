@@ -111,6 +111,8 @@ export const narrator: ModDefinition = {
   requires: { ai: '^0.1.0', 'ai-dialogue': '^0.1.0' },
   optional: { story: '^0.1.0', diary: '^0.1.0', drama: '^0.2.0' },
   setup(api) {
+    // Each player has their own (see seats.ts).
+    api.personal('narratorQueue');
     api.event<{ job: NarrationJob }>({
       id: 'narrator.queue',
       reduce(world, d) {

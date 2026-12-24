@@ -655,6 +655,8 @@ export const activities: ModDefinition = {
   version: '1.0.0',
   description: 'Practise a board game solo or share a table with another player.',
   setup(api) {
+    // Each player has their own (see seats.ts).
+    api.personal('activities.match', 'activities.lastResult', 'activities.extension', 'activities.solitaire', 'activities.poker');
     api.defineRegistry<BoardRules>('board-rules');
     api.registry<BoardRules>('board-rules').add(checkersRules);
     api.registry<BoardRules>('board-rules').add(chessRules);
