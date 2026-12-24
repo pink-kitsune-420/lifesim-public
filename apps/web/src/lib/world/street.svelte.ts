@@ -29,7 +29,9 @@ import {
   standoffOf,
   tenseHere,
   type Tense,
+  waterId,
 } from '@lifesim/bundled';
+import { AnglingState } from './angling.svelte';
 import { bedCare, bedWants, savedBed } from './growing';
 import { shortActorLabel } from '../../components/world/world-stage-state';
 import { session } from '../session.svelte';
@@ -190,6 +192,7 @@ export class StreetState {
     if (this.atWork && !this.busy && !session.timedActivity) this.atWork = false;
     if (this.atWork) ctrl.keepAtIt();
     this.fight.update(ctrl);
+    this.angling.update(ctrl);
     this.updateTense(ctrl);
     if ((this.fight.view || this.tense) && this.caring) this.caring = null;
     if (this.tense && this.magic) this.magic = null;
@@ -208,7 +211,8 @@ export class StreetState {
         this.reachKey = key;
         this.reach = reach;
       }
-      ctrl.noteBeside([...new Set(reach.flatMap((i) => i.beside ?? (i.kind === 'animal' ? [i.target!] : [])))]);
+      const water = ctrl.angling ? [waterId(ctrl.angling.spot)] : [];
+      ctrl.noteBeside([...water, ...new Set(reach.flatMap((i) => i.beside ?? (i.kind === 'animal' ? [i.target!] : [])))]);
       if (this.caring && !reach.some((i) => i.target === this.caring!.id)) this.caring = null;
       const there = this.wanted && reach.find((i) => i.id === this.wanted!.id);
       if (there) {
@@ -344,6 +348,7 @@ export class StreetState {
     } else if (i.kind === 'item') void this.pickUp(i.target!);
     else if (i.kind === 'animal') void this.tendAnimal(`animals.pet||${i.target}`, i.target!);
     else if (i.kind === 'bed') this.atBed(i.target!);
+    else if (i.kind === 'fish') void this.fish(i);
     else if (i.kind === 'spar') void this.spar(i.target!);
     else if (i.kind === 'foe') void this.spar(i.target!, 'combat.fight');
     else if (i.kind === 'teach') this.openSpells(i.target!);
@@ -702,6 +707,21 @@ export class StreetState {
       ],
       choices,
     };
+  }
+
+  readonly angling = new AnglingState();
+  /** Cast a line; or, where that is chosen and not played, do the next thing about it. */
+  private async fish(i: Interactable): Promise<void> {
+    if (this.busy || !this.ctrl) return;
+    if (!this.everything && i.cast) return this.angling.cast(this.ctrl, i.cast, (text) => (this.notice = text));
+    this.busy = true;
+    try {
+      this.record();
+      const res = await session.perform(i.target!);
+      if (!res.ok) this.notice = res.reason ?? 'That did not work.';
+    } finally {
+      this.busy = false;
+    }
   }
 
   /** Do the thing a bed most wants, or show what can be done. */

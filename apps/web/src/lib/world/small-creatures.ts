@@ -32,8 +32,28 @@ const FISH: Record<Fish, { long: number; tall: number; wide: number; body: strin
   turtle: { long: 0.42, tall: 0.12, wide: 0.3, body: '#5d7a4c', belly: '#cdbd86', fin: '#7d9562' },
 };
 
-function fishShape(kind: Fish, t: number): AnimalShape {
-  const f = FISH[kind];
+/** A caught fish by its look and weight, hanging head up from a line, or lying on its belly when it is too big for that. */
+export function caughtFish(
+  look: { body: string; belly: string; fin: string; shape: 'slim' | 'deep' | 'flat' | 'eel' },
+  kg: number,
+): { shape: AnimalShape; long: number } {
+  const [stretch, tall, wide] = { slim: [0.23, 0.22, 0.13], deep: [0.19, 0.33, 0.16], flat: [0.2, 0.42, 0.07], eel: [0.42, 0.075, 0.07] }[look.shape];
+  const long = Math.max(0.09, Math.min(1.25, stretch! * Math.cbrt(kg)));
+  const lying = fishForm('perch', { ...look, long, tall: long * tall!, wide: long * wide! }, 0);
+  if (long > 0.62) return { shape: lying, long };
+  const up = ([x, y, z]: readonly [number, number, number]) => [x, z, -y] as const;
+  return {
+    long,
+    shape: {
+      ...lying,
+      tubes: lying.tubes.map((q) => ({ ...q, pts: q.pts.map(([x, y, z, r]) => [...up([x, y, z]), r] as const) })),
+      marks: lying.marks.map((m) => ({ ...m, at: up(m.at), n: up(m.n) })),
+    },
+  };
+}
+
+const fishShape = (kind: Fish, t: number): AnimalShape => fishForm(kind, FISH[kind], t);
+function fishForm(kind: Fish, f: (typeof FISH)[Fish], t: number): AnimalShape {
   const { long: l, tall: h } = f;
   const eyes = (z: number, y: number, x: number, r: number) =>
     [1, -1].map((s) => ({ at: [s * x, y, z] as const, n: [s, 0, 0] as const, r, c: '#14131a', eye: true }));

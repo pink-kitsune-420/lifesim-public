@@ -29,6 +29,7 @@ import { town } from '@lifesim/mod-town';
 import { aldermere } from '@lifesim/mod-aldermere';
 import { animals } from '@lifesim/mod-animals';
 import { farming } from '@lifesim/mod-farming';
+import { fishing } from '@lifesim/mod-fishing';
 import { combat } from '@lifesim/mod-combat';
 import { magic } from '@lifesim/mod-magic';
 
@@ -55,6 +56,7 @@ export const BUNDLED_MODS: ModDefinition[] = [
   transport,
   animals,
   farming,
+  fishing,
   combat,
   magic,
   city,
@@ -76,6 +78,7 @@ export const DEFAULT_MODS = [
   'transport',
   'animals',
   'farming',
+  'fishing',
   'combat',
   'magic',
   'story',
@@ -141,6 +144,25 @@ export {
   type CropKind,
   type FieldNow,
 } from '@lifesim/mod-farming';
+export {
+  biteChance,
+  bookOf,
+  FISH,
+  fishHere,
+  fishItem,
+  hookFish,
+  landFish,
+  lineOf,
+  loseFish,
+  ROD,
+  waterHere,
+  waterId,
+  type FishingWater,
+  type FishKind,
+  type Line,
+  type Water,
+  type WaterKind,
+} from '@lifesim/mod-fishing';
 export {
   armourOf,
   armsLeft,

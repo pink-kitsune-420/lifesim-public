@@ -65,6 +65,7 @@
   import { FightFx3D, FightGear3D, type Armed } from '../lib/world/fight-gear';
   import { leanOf, type Lean } from '../lib/world/gait-body';
   import { fightBody, outOf, type FightBody } from '../lib/world/fight-body';
+  import { Tackle3D } from '../lib/world/tackle-3d';
   import { Fields3D } from '../lib/world/fields-3d';
   import { LooseThings3D } from '../lib/world/loose-things-3d';
   import { ShadowsBelow } from '../lib/world/shadows-below';
@@ -286,6 +287,7 @@
   let streetScene: StreetScene | null = null;
   const looseThings = new LooseThings3D();
   const fields = new Fields3D();
+  const tackle = new Tackle3D();
   const movers3D = new StreetMovers3D();
   const animals3D = new Animals3D();
   const actProps3D = new ActProps3D();
@@ -620,6 +622,14 @@
     const touch = worldCtrl?.touching;
     const stroking = !!who && !!touch && who.motion?.startsWith('petting');
     const holding = who?.motion === 'riding' || who?.motion === 'driving';
+    // Both hands on the rod, one ahead of the other.
+    const rod = who?.motion === 'fishing' ? worldCtrl?.getTackle() : null;
+    if (rod) {
+      const [a, b] = [rod.tackle.rod[0]!, rod.tackle.rod[1]!];
+      const along = (v: THREE.Vector3, k: number) => v.set(a[0] + (b[0] - a[0]) * k, rod.ground + a[1] + (b[1] - a[1]) * k, a[2] + (b[2] - a[2]) * k);
+      along(rightHand, 0.02);
+      along(leftHand, 0.24);
+    }
     if (who && (stroking || holding)) {
       const [sin, cos] = [Math.sin(who.yawRad), Math.cos(who.yawRad)];
       const put = (v: THREE.Vector3, side: number, ahead: number, y: number) =>
@@ -633,8 +643,8 @@
         leftHand.set(touch!.x + cos * stroke, touch!.y + 0.02, touch!.z - sin * stroke);
       }
     }
-    rig.setHandIkTarget?.('left', stroking || holding ? leftHand : null);
-    rig.setHandIkTarget?.('right', holding ? rightHand : null);
+    rig.setHandIkTarget?.('left', stroking || holding || rod ? leftHand : null);
+    rig.setHandIkTarget?.('right', holding || rod ? rightHand : null);
   }
   const fightGear = new FightGear3D();
   const fightFx = new FightFx3D();
@@ -1543,7 +1553,7 @@
         playerRig.root.updateMatrixWorld(true);
         if (act && act.prop !== 'pullup-bar' && perch?.posture !== 'sit') setDown(playerRig, act.pose, player);
         else if (ride && hands) sitAtHeight(playerRig, player.y + HIP_HEIGHT);
-        else if (hands?.pose && player.motion === 'petting-low') setDown(playerRig, hands.pose, player);
+        else if (hands?.pose && (player.motion === 'petting-low' || player.motion === 'gardening')) setDown(playerRig, hands.pose, player);
         else if (fighting) setDown(playerRig, fighting.pose, player);
         else if (swim) floatAt(playerRig, player, animDt);
         else if (!air) liftOntoSeat(playerRig, act && perch?.posture === 'sit' ? 'seated' : bodyLoop, player.y);
@@ -1572,6 +1582,9 @@
       if (worldMats && fields.update(session.game!, worldCtrl.isOutside ? worldCtrl.getOpenWorld() : null, player.x, player.z, worldMats))
         styleDirty = true;
       if (fields.group.parent !== scene) scene.add(fields.group);
+      const fishing = worldCtrl.getTackle();
+      tackle.update(fishing?.tackle ?? null, fishing?.ground ?? 0);
+      if (tackle.group.parent !== scene) scene.add(tackle.group);
       if (worldMats && movers3D.update(worldCtrl.getStreetMovers(), worldMats)) styleDirty = true;
       if (movers3D.group.parent !== scene) scene.add(movers3D.group);
       if (worldMats && animals3D.update([...worldCtrl.getAnimals(), ...lifted(worldCtrl)], worldMats)) styleDirty = true;
@@ -1779,6 +1792,7 @@
     street.record();
     looseThings.clear();
     fields.clear();
+    tackle.dispose();
     movers3D.clear();
     animals3D.clear();
     actProps3D.clear();

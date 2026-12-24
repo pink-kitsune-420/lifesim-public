@@ -63,6 +63,7 @@ import {
 } from './data';
 import type { AnimalSeed } from '@lifesim/mod-animals';
 import type { GrowingPlace } from '@lifesim/mod-farming';
+import type { FishingWater } from '@lifesim/mod-fishing';
 import type { ArtBible } from '@lifesim/mod-scenes';
 
 export * from './data';
@@ -263,7 +264,16 @@ export const city: ModDefinition = {
   description:
     'A realistic small city: four districts, twenty-two places to go, ten residents with routines, five direct-entry jobs and weekly rent.',
   requires: { 'core-life': '^0.3.0', social: '^0.2.0', work: '^0.1.0', home: '^0.1.0' },
-  optional: { animals: '^0.1.0', farming: '^0.1.0', weather: '^0.2.0', transport: '^0.1.0', bank: '^0.1.0', learning: '^0.1.0', scenes: '^0.1.0' },
+  optional: {
+    animals: '^0.1.0',
+    farming: '^0.1.0',
+    fishing: '^0.1.0',
+    weather: '^0.2.0',
+    transport: '^0.1.0',
+    bank: '^0.1.0',
+    learning: '^0.1.0',
+    scenes: '^0.1.0',
+  },
   tags: ['setting', 'modern', 'realistic'],
   setup(api) {
     if (api.isLoaded('animals')) {
@@ -273,6 +283,7 @@ export const city: ModDefinition = {
       // Somebody's once. The park has been home since the summer.
       seeds.add({ id: 'city.biscuit', kind: 'dog', name: 'Biscuit', coat: 'golden', home: 'riverside.park' });
     }
+    if (api.isLoaded('fishing')) api.registry<FishingWater>('fishing-waters').add({ id: 'riverside.park', kind: 'river', depth: 2.5 });
     // Allotments by the river, for people who live up four flights of stairs.
     if (api.isLoaded('farming')) api.registry<GrowingPlace>('growing-places').add({ id: 'riverside.park', beds: 6 });
     if (api.isLoaded('scenes')) api.registry<ArtBible>('art-bibles').add(ART_BIBLE);

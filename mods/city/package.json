@@ -10,6 +10,7 @@
     "@lifesim/engine": "*",
     "@lifesim/mod-animals": "*",
     "@lifesim/mod-farming": "*",
+    "@lifesim/mod-fishing": "*",
     "@lifesim/mod-bank": "*",
     "@lifesim/mod-core-life": "*",
     "@lifesim/mod-home": "*",

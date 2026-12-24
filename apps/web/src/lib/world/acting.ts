@@ -125,6 +125,24 @@ const stroke = (hand: number) =>
     lKnee: at(0.52, 0.712),
     lAnkle: at(0.51, 0.92),
   });
+/** Both hands on a rod held out in front, seen from the side. */
+const angling = (k: number) =>
+  posed('sit-cafe-idle', {
+    nose: at(0.535, 0.17),
+    neck: at(0.505, 0.255),
+    rShoulder: at(0.478, 0.28),
+    lShoulder: at(0.53, 0.28),
+    rElbow: at(0.515, 0.405),
+    rWrist: at(0.615, 0.43 - k * 0.008),
+    lElbow: at(0.585, 0.39),
+    lWrist: at(0.68, 0.4 - k * 0.012),
+    rHip: at(0.47, 0.51),
+    rKnee: at(0.478, 0.715),
+    rAnkle: at(0.45, 0.92),
+    lHip: at(0.49, 0.51),
+    lKnee: at(0.525, 0.712),
+    lAnkle: at(0.53, 0.92),
+  });
 const crouch = (hand: number) =>
   posed('sit-cafe-idle', {
     nose: at(0.575, 0.375),
@@ -155,6 +173,7 @@ const HELD: Record<string, readonly [from: SkeletonPose, to: SkeletonPose, secon
   petting: [stroke(0), stroke(1), 1.5],
   'petting-low': [crouch(0), crouch(1), 1.3],
   gardening: [crouch(0.3), crouch(2.4), 1.1],
+  fishing: [angling(0), angling(1), 3.4],
   watering: [stroke(0.8), stroke(1.6), 1.8],
 };
 

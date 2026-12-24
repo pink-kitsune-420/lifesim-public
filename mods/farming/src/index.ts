@@ -140,6 +140,9 @@ export const farming: ModDefinition = {
         'need.fun': (3 * m) / 60,
         'skill.growing': (Math.max(0.4, learn - game.stat(who, 'skill.growing') / 40) * m) / 60,
       });
+    /** Digging turns up worms, in worlds where somebody wants them. */
+    const worms = (game: Game, who: Id) =>
+      void (game.content.items.has('worms') && game.rng.next() < 0.6 && game.give(who, 'worms', 1 + Math.floor(game.rng.next() * 3)));
     const tired = (ctx: ActionCtx) => (ctx.game.stat(ctx.actor.id, 'need.energy') < 8 ? 'You are too tired to dig.' : true);
     const base = { category: 'Farming' } as const;
 
@@ -164,6 +167,7 @@ export const farming: ModDefinition = {
         if (!bed || !crop) return;
         game.give(actor.id, seedOf(crop.id), -1);
         saveBeds(game, [{ ...emptied(bed), crop: crop.id, water: Math.max(55, bed.water), by: actor.id }]);
+        worms(game, actor.id);
         game.narrate(say(game, 'farming.sow', { crop: crop.label.toLowerCase() }, { who: actor.id }), 'good');
       },
     });
@@ -256,6 +260,7 @@ export const farming: ModDefinition = {
       tick: (ctx, m) => work(ctx.game, ctx.actor.id, m, 14, 2),
       perform(ctx) {
         saveBeds(ctx.game, chosen(ctx, (b) => !!b.crop).map(emptied));
+        worms(ctx.game, ctx.actor.id);
         ctx.game.narrate('You turn it all under. It will do the soil good.', 'info');
       },
     });

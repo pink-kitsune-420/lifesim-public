@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { tackleLayers } from './paint-tackle-2d';
   import { fieldRows, type FieldRow } from './paint-fields-2d';
   import { skylineAt } from '../../lib/world/skyline';
   import { talkPartnerOf } from '../../lib/world/world-talk';
@@ -1459,6 +1460,20 @@
         const { body, neck } = splitAtNeck(a.shape);
         layer(toward ? body : neck, t.z - 0.02, true);
         layer(toward ? neck : body, toward ? t.z + 0.03 : t.z - 0.01, false);
+      }
+
+      // Rod, line and float.
+      const fishing = worldCtrl.getTackle();
+      if (fishing) {
+        settling = true;
+        const seen = (x: number, z: number) => {
+          const p = turnPoint(x, z, turn);
+          return spun(spin, p.x, p.z);
+        };
+        for (const l of tackleLayers(ctx, fishing.tackle, fishing.ground, seen, proj)) {
+          const at = turnPoint(l.x, l.z, turn);
+          layers.push({ ...solid({ ...at, w: 0.1, d: 0.1 }, 0.9, 0.4), z: at.z + 0.02, draw: l.draw });
+        }
       }
 
       for (const mover of worldCtrl.getStreetMovers()) {

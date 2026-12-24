@@ -28,9 +28,13 @@ import {
   unfitToFight,
   wildTileOf,
   worldMapChunkDb,
+  lineOf,
+  ROD,
+  waterId,
 } from '@lifesim/bundled';
 import { formatMoney, type Game, type Place } from '@lifesim/engine';
 import { reachTo } from './surfaces';
+import { castSpot, type CastSpot } from './angling';
 import type { ActivityStation } from './activity-stations';
 import type { OutdoorDoor } from './open-world';
 import { bedSays, bedWants, savedBed } from './growing';
@@ -58,6 +62,7 @@ export interface Interactable {
     | 'teach'
     | 'water'
     | 'bed'
+    | 'fish'
     | 'sunken';
   label: string;
   detail?: string;
@@ -73,6 +78,8 @@ export interface Interactable {
   portal?: WorldPortal;
   spec?: RideSpec;
   surface?: Surface;
+  /** Where a line would land. */
+  cast?: CastSpot;
   /** What the game is told is within arm's reach. */
   beside?: string[];
   /** Something else to do about it than what the button says. */
@@ -111,6 +118,52 @@ export function describeDoor(game: Game, door: OutdoorDoor, ctrl: WorldControlle
   const ride = ctrl.getRide();
   const fare = ride ? rideFare(game, game.player.id, ride.spec.mode, ctrl.legSoFar(ride.spec.mode)) : 0;
   return { ...base, detail: closed ?? (fare > 0 ? `${ride!.spec.label} so far: ${formatMoney(fare)}` : 'Open'), blocked: closed };
+}
+
+/** A line to cast from here; and, where you choose instead of playing it, what to do about the fish on it. */
+function fishingHere(game: Game, ctrl: WorldController, everything: boolean): Interactable[] {
+  const me = ctrl.getPlayer();
+  const who = game.player.id;
+  if (!game.content.customRegistry('fish') || !game.has(who, ROD) || ctrl.swimming || ctrl.angling) return [];
+  const line = lineOf(game, who);
+  if (line && everything) {
+    const label = game.options(who).filter((o) => /^fishing\.(strike|pull|let-go)$/.test(o.actionId));
+    return label.map((o, i) => ({
+      id: `fish:${o.key}`,
+      kind: 'fish' as const,
+      label: 'The line',
+      detail: o.description,
+      verb: o.label,
+      // In the order the game gives them.
+      x: me.x + i * 0.01,
+      z: me.z,
+      blocked: o.enabled ? null : (o.reason ?? 'Not now.'),
+      target: o.key,
+    }));
+  }
+  if (line || (!everything && (ctrl.aloft || me.posture !== 'stand'))) return [];
+  const open = ctrl.getOpenWorld();
+  const shore = everything ? open.waterNear(me.x, me.z, 'swim', 30) : null;
+  const cast = castSpot(open, shore ? { ...me, ...shore } : me);
+  if (!cast) return [];
+  const water = { sea: 'The sea', lake: 'The lake', river: 'The river' }[cast.kind];
+  const detail = `About ${cast.depth < 1.5 ? 'a metre' : `${Math.round(cast.depth)} metres`} deep`;
+  const [x, z] = everything ? [cast.x, cast.z] : [me.x + Math.sin(me.yawRad) * 1.2, me.z + Math.cos(me.yawRad) * 1.2];
+  return [
+    {
+      id: 'fish:cast',
+      kind: 'fish',
+      label: water,
+      detail,
+      verb: 'Fish',
+      x,
+      z,
+      blocked: null,
+      target: 'fishing.cast||',
+      cast,
+      beside: [waterId(cast)],
+    },
+  ];
 }
 
 /** Every bed here at once. */
@@ -272,6 +325,7 @@ function nearby(game: Game, ctrl: WorldController, everything: boolean): Interac
       });
     }
   }
+  if (outdoors) out.push(...fishingHere(game, ctrl, everything));
   const beds = ctrl.getLooseThings().filter((t) => t.kind === 'bed' && offBed(t, me) <= reach(REACH.bed));
   beds.sort((a, b) => offBed(a, me) - offBed(b, me));
   // Where you choose instead of walking, a garden is one thing.
@@ -414,6 +468,7 @@ function nearby(game: Game, ctrl: WorldController, everything: boolean): Interac
     hatch: 0,
     seat: 0,
     bed: 0,
+    fish: 2,
     vehicle: 0,
     door: 0,
     animal: 0,

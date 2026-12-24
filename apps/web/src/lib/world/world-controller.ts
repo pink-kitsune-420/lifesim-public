@@ -1,4 +1,5 @@
 import type { Duel } from './duel';
+import { Angler, HAND, type CastSpot, type Tackle } from './angling';
 import { bedsAround } from './growing';
 import { scuffleStance, squaredUp } from './scuffle';
 import { FightFx } from './fight-fx';
@@ -883,7 +884,16 @@ export class WorldController {
 
   /** Birds and squirrels; nobody's, and only out of doors. */
   getCreatures(): Creature[] {
-    return !this.outside.active ? [] : this.height.diving ? this.fish.list() : this.wild.list();
+    if (!this.outside.active) return [];
+    const caught = this.angling?.caught;
+    const list = this.height.diving ? this.fish.list() : this.wild.list();
+    if (!caught) return list;
+    const { x, z, yawRad, y } = this.player;
+    const hangs = caught.long <= 0.62;
+    const [ahead, side] = [0.62, HAND];
+    const at = { x: x + Math.sin(yawRad) * ahead - Math.cos(yawRad) * side, z: z + Math.cos(yawRad) * ahead + Math.sin(yawRad) * side };
+    const up = hangs ? 1.42 - caught.long : 0.12 + caught.long * 0.14;
+    return [...list, { id: 'caught', ...at, up: up + y - this.groundAt(at.x, at.z), yawRad: yawRad + Math.PI / 2, shape: caught.shape }];
   }
 
   private stepAnimals(dt: number): void {
@@ -901,7 +911,7 @@ export class WorldController {
       ];
       this.wild.step(dt, open, { x: this.player.x, z: this.player.z, speed }, scary, (this.residents.now / 60) % 24);
       this.fish.step(dt, open, this.height.diving ? this.player : null);
-      if (this.wild.list().length || this.height.diving) this.animalsStir = true;
+      if (this.wild.list().length || this.height.diving || this.angling) this.animalsStir = true;
     }
     const patient = this.tending && this.herdNow.find((a) => a.id === this.tending!.id);
     if (patient && !ride) {
@@ -960,6 +970,33 @@ export class WorldController {
       vz: 0,
       motion,
     });
+  }
+
+  /** Someone fishing, from the cast until what they caught has been looked at. */
+  angling: Angler | null = null;
+  castLine(spot: CastSpot): void {
+    const { x, z } = this.player;
+    this.walkWaypoints = [];
+    this.angling = new Angler(spot, { x, z });
+    Object.assign(this.player, { yawRad: Math.atan2(spot.x - x, spot.z - z), posture: 'stand' as const, locomotion: 'idle' as const, vx: 0, vz: 0 });
+  }
+  /** Rod, line and float, with the height they are measured from; null when nobody is fishing. */
+  getTackle(): { tackle: Tackle; ground: number } | null {
+    const a = this.angling;
+    if (!a || !this.outside.active) return null;
+    const ground = this.player.y;
+    return { tackle: a.tackle(this.player, this.groundAt(a.spot.x, a.spot.z) - ground), ground };
+  }
+  private stepAngling(dt: number, moving: boolean): void {
+    const a = this.angling;
+    if (!a) return;
+    a.step(dt);
+    const { player: me } = this;
+    if (!this.outside.active || this.swimming || moving || Math.hypot(me.x - a.from.x, me.z - a.from.z) > 0.8) a.left = true;
+    else if (!this.outside.ride) me.motion = 'fishing';
+    // Side-on to the water, so that what they hold up isn't hidden behind them.
+    if (a.phase === 'shown' && !this.outside.ride) me.yawRad += Math.max(0, Math.min(dt, 0.5 - a.t + dt)) * 3.4;
+    if (a.left && me.motion === 'fishing') me.motion = undefined;
   }
 
   /** Go on with what their hands are doing, for as long as it is asked. */
@@ -1703,6 +1740,8 @@ export class WorldController {
     this.stepTraffic(dt);
     this.settleHeight();
     if (this.stepAct(dt)) return { moved: true, portalTriggered: null };
+    this.stepAngling(dt, Math.hypot(input.moveX ?? 0, input.moveZ ?? 0) > 0.05);
+    if (!this.angling && this.player.motion === 'fishing') this.player.motion = undefined;
     const turning = this.stepTension(dt, Math.hypot(input.moveX ?? 0, input.moveZ ?? 0) > 0.05) || this.faceTalk(dt);
 
     if (this.tending && (Math.hypot(input.moveX ?? 0, input.moveZ ?? 0) > 0.05 || this.walkWaypoints.length)) this.tending.left = 0;
