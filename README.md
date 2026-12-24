@@ -51,6 +51,14 @@ Open **[Animation Lab](https://pink-kitsune-420.github.io/lifesim-public/#animat
 - **11 canonical `RenderStyle` profiles**: Switch between **Modern Anime Cel** (default), **Anime Hard Cel**, **Soft Anime**, **Semi-Realistic Illustrated**, **Painterly Cozy**, **Editorial Realism**, **Watercolor**, **Comic Halftone**, **Pixel Art**, **Pixel Modern**, and **Chibi**, each with presentation-only stepped cadence (`smooth`, `24fps`, or `12fps`).
 - **Capability-driven Species & Body Plans**: Explore biped, digitigrade, taur, serpentine, winged, aquatic, and multi-limbed body plans with matching 2D/3D coat markings, declarative Studio controls, and optional **AI Sprite Polish** kit export.
 - **Experimental 3D world**: Room activities, companions, and a shared clock work offline in single-player; run `npm run world:server` from a source checkout for a local loopback multiplayer session.
+- **A world of your own, with friends in it**: one server runs, saves and serves the whole game, and everyone who opens its page lives in the same world.
+
+  ```sh
+  npm run build
+  npm run world:play -- --world city --save world-saves/our-world.json --serve-web apps/web/dist --bind lan --invite <code>
+  ```
+
+  `--world` is `city`, `town` or `aldermere`; without `--bind lan` only this computer can join. The file is written every minute and when the server stops, with the one before it kept beside it as `.before`. Only let in people you trust: the server checks that nobody acts for another player, but takes their word for what they do themselves, and every copy of the game holds the whole world, other players' private messages included. AI replies are thought up on each player's own computer, and their keys stay there.
 
 ### 3. Centered Interactive Pocket Device (`Phone` · `Grimoire` · `Commlink`)
 

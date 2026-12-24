@@ -189,6 +189,19 @@ Every view draws one world that the engine keeps. A mod changes it through event
 - **Journeys.** A travelling resident's `location` is the hidden `street` place; `tripOf(character)` gives where from, where to and when. Don't move people there yourself: change their routine and they set off in time.
 - `worldPositionOf(world)` gives the player's saved spot, or null when the game has moved them since.
 
+### Several people in one world
+
+A world can be run for several players at once (`npm run world:play`). Most code never notices: whoever is being played *is* `game.player`, with their own flags in `world.flags`, and the engine changes seats between them. Six things to know:
+
+- **Whose flag is it?** A flag in `world.flags` belongs to the world unless you say it is a person's: `api.personal('diary', 'phone')`. Do that for anything about the player's own life, and leave out what everyone shares (weather, prices, things on the ground).
+- **Systems** run once for the world. One about the player's life takes `each: 'player'` and then runs once as each player who is here. For part of a system, use `game.each(fn)` or `game.as(who, fn)`.
+- **`game.people()`** is everyone except players who are away; use it rather than `world.characters` when something happens to people. `game.players()` lists who is playing now, and `isAway(world, who)` tells.
+- **Homes** can be shared: ask `owns(place, who)` instead of comparing `place.owner`.
+- **Reading the log**: skip what isn't the player's with `game.mine(event)`.
+- **Actions** towards a character are offered for people nobody plays. `players: true` offers one towards other players too. Never decide there what the other player feels; tell them with `game.as(target.id, () => game.narrate(…))`.
+
+`packages/bundled/test/shared-world.test.ts` plays three people through every setting and compares the world with its replay, its save and each player's copy, so a mod that breaks one of these rules usually fails there.
+
 ### Rules that keep saves and replays working
 
 1. **Change the world only through events** (`game.emit`, or helpers like `addStats`, `setFlag`, `relate`,

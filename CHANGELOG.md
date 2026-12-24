@@ -8,6 +8,13 @@ Each mod also carries its own semver in its definition; breaking data changes sh
 
 ### Added
 
+- **One world on a server, for everyone in it.** `npm run world:play` runs the whole game in one place: its people, days,
+  vehicles, animals, pockets and things on the ground, saved as it goes to one file. Friends open the page it serves, make a
+  character and live there together, each in whichever view they like, Visual Novel and Text included. Everyone has their own
+  phone, diary, bills and storylines, housemates share a home and split its rent, and players can hand each other things and
+  money. Time runs for all of them, speeds up when everyone is busy, and stops when nobody is there. Someone who leaves finds
+  their life as they left it. If the connection drops, the game gets back in by itself. The Multiplayer dialog writes the
+  command to start one. Meeting in a shared room, each in your own game, still works as before.
 - **Farms and gardens.** Dig, sow, water, weed and harvest beds at your cottage, on the farm at Withybrook and in the
   allotments at Riverside Park. Rain waters them and neglect shows; how well you kept a bed decides how much it gives. Wide
   fields of corn turn from ploughed earth to green, gold and stubble through the year, and you can help bring in the harvest.
