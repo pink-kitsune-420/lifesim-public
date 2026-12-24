@@ -53,8 +53,21 @@
     type PaintLook,
     type Projection2D,
   } from './prop-paint-2d';
-  import { chibiAt, figureYawDeg, frameScale, framingAt, glide, rideLead, swingLeft, VIEWS_2D, type View2D } from './view-2d';
-  import { quarter, turnBody, turnBounds, turnBox, turnChunk, turnPlan, turnPoint, unturnPoint, type QuarterTurn } from '../../lib/world/view-turn';
+  import {
+    chibiAt,
+    figureYawDeg,
+    frameScale,
+    framingAt,
+    glide,
+    nextEighth,
+    rideLead,
+    settleHeading,
+    splitHeading,
+    swingLeft,
+    VIEWS_2D,
+    type View2D,
+  } from './view-2d';
+  import { turnBody, turnBounds, turnBox, turnChunk, turnPlan, turnPoint, unturnPoint, type QuarterTurn } from '../../lib/world/view-turn';
   import { reducedMotionNow } from '../../lib/display';
   import { dispatchWorldStation } from './world-station-dispatch';
   import {
@@ -153,23 +166,34 @@
     dirty = true;
   }
 
+  /** The camera may look from anywhere: the nearest quarter turn, and what is left over. */
   let turn = $state<QuarterTurn>(0);
+  let lean = $state(0);
   /** A turn under way: how far round it still has to go, and where the picture was when it began. */
   let swing: { by: number; since: number; from: { s: number; x: number; y: number } } | null = null;
   const SWING_MS = 520;
-  const swingBy = () => (swing ? swing.by * swingLeft(performance.now() - swing.since, SWING_MS) : 0);
-  function setTurn(next: number) {
-    const to = quarter(next);
-    if (to === turn) return;
-    const way = quarter(to - turn);
-    // Whichever way is shorter, going on from wherever the last turn has got to.
-    const by = swingBy() - (way === 3 ? -1 : way) * (Math.PI / 2);
-    swing = reducedMotionNow() ? null : { by, since: performance.now(), from: { ...stood } };
-    turn = to;
-    camera = null;
-    pan = null;
+  /** How far the picture is off the quarter turn right now. */
+  const offSquare = () => lean + (swing ? swing.by * swingLeft(performance.now() - swing.since, SWING_MS) : 0);
+  const heading = () => turn * (Math.PI / 2) + lean;
+  const headingDeg = $derived(Math.round(((turn * 90 + (lean * 180) / Math.PI) % 360) + 360) % 360);
+  /** Look from `next` radians round, the shorter way, going on from wherever the last turn has got to. */
+  function lookFrom(next: number, glideThere = true) {
+    const to = splitHeading(next);
+    const off = turn * (Math.PI / 2) + offSquare() - (to.turn * (Math.PI / 2) + to.lean);
+    const by = Math.atan2(Math.sin(off), Math.cos(off));
+    if (Math.abs(by) < 1e-4) return;
+    swing = glideThere && !reducedMotionNow() ? { by, since: performance.now(), from: { ...stood } } : null;
+    if (camera && to.turn !== turn) {
+      const at = unturnPoint(camera.x, camera.z, turn);
+      camera = turnPoint(at.x, at.z, to.turn);
+    }
+    turn = to.turn;
+    lean = to.lean;
     dirty = true;
   }
+  const turnBy = (way: 1 | -1) => lookFrom(nextEighth(heading(), way));
+  /** Q or R held down: keeps turning until let go. */
+  let turning: 1 | -1 | 0 = 0;
   /** How the view stood to the world in the last picture, while turning. */
   let spinNow: Spin | null = null;
   /** The scale, and where on screen the player's feet were drawn last. */
@@ -179,14 +203,21 @@
   /** How far things in the way have made room, by id. */
   const cleared = new Map<string, number>();
 
-  /** Looking around: how far the view was dragged from the player, in the view's own metres. */
+  /** Looking around: how far the view was dragged from the player, in world metres. */
   let pan: { x: number; z: number } | null = null;
-  let drag: { id: number; x: number; y: number; far: boolean } | null = null;
+  let drag: { id: number; x: number; y: number; far: boolean; orbit: boolean } | null = null;
   /** The click that ends a drag isn't a step. */
   let dragged = false;
   function startDrag(e: PointerEvent) {
     dragged = false;
-    drag = e.button === 0 ? { id: e.pointerId, x: e.clientX, y: e.clientY, far: false } : null;
+    // The left button drags the world along; the others, or Shift, walk the camera round it.
+    const orbit = e.button !== 0 || e.shiftKey;
+    drag = { id: e.pointerId, x: e.clientX, y: e.clientY, far: false, orbit };
+    if (orbit) canvasEl?.setPointerCapture(e.pointerId);
+  }
+  function endDrag() {
+    if (drag?.orbit && drag.far) lookFrom(settleHeading(heading()));
+    drag = null;
   }
   function moveDrag(e: PointerEvent): boolean {
     if (!drag || drag.id !== e.pointerId || fingers.pinched) return false;
@@ -195,13 +226,25 @@
     if (!drag.far && Math.hypot(dx, dy) < 8) return false;
     drag = { ...drag, x: e.clientX, y: e.clientY, far: true };
     dragged = true;
+    if (drag.orbit) {
+      lookFrom(heading() + dx * 0.006, false);
+      setTilt(tilt + dy / 280);
+      return true;
+    }
     const cap = (v: number) => Math.max(-14, Math.min(14, v));
-    pan = { x: cap((pan?.x ?? 0) - dx / proj.s), z: cap((pan?.z ?? 0) - dy / (proj.s * proj.kz)) };
+    const flat = unspun(-dx / proj.s, -dy / (proj.s * proj.kz));
+    const by = unturnPoint(flat.x, flat.z, turn);
+    pan = { x: cap((pan?.x ?? 0) + by.x), z: cap((pan?.z ?? 0) + by.z) };
     dirty = true;
     return true;
   }
+  /** A step as seen on screen, before the view was turned off the square. */
+  function unspun(x: number, z: number): { x: number; z: number } {
+    const a = offSquare();
+    return { x: x * Math.cos(a) - z * Math.sin(a), z: z * Math.cos(a) + x * Math.sin(a) };
+  }
   function resetCamera() {
-    setTurn(0);
+    lookFrom(0);
     setTilt(preset.tilt);
     setZoom(1);
     pan = null;
@@ -227,12 +270,13 @@
       // Private browsing: the zoom lasts for this visit.
     }
   }
-  // Two fingers zoom on touch screens.
+  // Two fingers zoom on touch screens, and turn the view as they turn.
   const fingers = new PinchTracker();
   function pinch(e: PointerEvent): boolean {
     const ratio = fingers.move(e);
     if (ratio === null) return false;
     setZoom(zoom * ratio);
+    if (fingers.twist) lookFrom(heading() - fingers.twist, false);
     return true;
   }
 
@@ -387,6 +431,7 @@
     keysHeld.left = false;
     keysHeld.right = false;
     keysHeld.sprint = false;
+    if (turning) stopTurning();
     joystickActive = false;
     joystickVec = { x: 0, y: 0 };
   }
@@ -434,9 +479,11 @@
     else if (k === 'e' && street.reach.length) {
       e.preventDefault();
       use(street.reach[0]!);
-    } else if (k === 'q') setTurn(turn - 1);
-    else if (k === 'r') setTurn(turn + 1);
-    else if (e.key === 'PageUp' || e.key === 'PageDown') {
+    } else if ((k === 'q' || k === 'r') && !e.ctrlKey && !e.metaKey) {
+      const way = k === 'q' ? -1 : 1;
+      if (e.repeat) turning = reducedMotionNow() ? 0 : way;
+      else turnBy(way);
+    } else if (e.key === 'PageUp' || e.key === 'PageDown') {
       e.preventDefault();
       setTilt(tilt + (e.key === 'PageUp' ? 0.25 : -0.25));
     } else if (e.key === '0') resetCamera();
@@ -451,6 +498,11 @@
     else if (k === 'a' || e.key === 'ArrowLeft') keysHeld.left = false;
     else if (k === 'd' || e.key === 'ArrowRight') keysHeld.right = false;
     else if (e.key === 'Shift') keysHeld.sprint = false;
+    else if ((k === 'q' || k === 'r') && turning) stopTurning();
+  }
+  function stopTurning() {
+    turning = 0;
+    lookFrom(settleHeading(heading()));
   }
 
   function onJoyPointerDown(e: PointerEvent) {
@@ -567,7 +619,7 @@
         camera = null;
         pan = null;
         // Rooms are laid out to be seen from the front.
-        if (zone.kind !== 'exterior') turn = 0;
+        if (zone.kind !== 'exterior') [turn, lean] = [0, 0];
         swing = null;
         facings.clear();
         cleared.clear();
@@ -578,7 +630,8 @@
       worldCtrl.setAct(playerAct.now ? actPlaceFor(playerAct.now.prop) : null);
       worldCtrl.setTalk(talkingWith);
 
-      const walk = computeWalkMoveVector(keysHeld, joystickVec, (-turn * Math.PI) / 2 - swingBy());
+      const walk = computeWalkMoveVector(keysHeld, joystickVec, (-turn * Math.PI) / 2 - offSquare());
+      if (turning && !swing) lookFrom(heading() + turning * rawDt * 1.9, false);
       const stepRes = worldCtrl.step(rawDt, { moveX: walk.moveX, moveZ: walk.moveZ, sprint: walk.sprint });
       if (stepRes.portalTriggered) usePortal(stepRes.portalTriggered);
       street.update(worldCtrl);
@@ -623,7 +676,8 @@
       if (stepRes.moved || partner || act) pan = null;
       // Seen side-on, a street that runs into the picture is better turned round.
       if (!toldAboutTurning && zone.kind === 'exterior' && tilted < 0.3 && !worldCtrl.getRide()) {
-        const step = turnPoint(player.x - wasAt.x, player.z - wasAt.z, turn);
+        const flat = turnPoint(player.x - wasAt.x, player.z - wasAt.z, turn);
+        const step = spun(spinAbout(offSquare(), 0, 0), flat.x, flat.z);
         if (stepRes.moved) into = Math.abs(step.z) > Math.abs(step.x) * 2 ? into + Math.abs(step.z) : 0;
         if (into > 7) {
           toldAboutTurning = true;
@@ -635,6 +689,12 @@
       const me = turnBody(player, turn);
       const other = partner && turnBody(partner, turn);
       const b = turnBounds(zone.bounds, turn);
+      const left = swing ? swingLeft(nowMs - swing.since, SWING_MS) : 0;
+      const off = lean + (swing ? swing.by * left : 0);
+      const spin = Math.abs(off) > 1e-4 ? spinAbout(off, me.x, me.z) : null;
+      spinNow = spin;
+      /** The room as it lies on screen. */
+      const lies = spunBox(spin, { x: (b.minX + b.maxX) / 2, z: (b.minZ + b.maxZ) / 2, w: b.maxX - b.minX, d: b.maxZ - b.minZ });
       const seen = turn === 0 ? zone : { ...zone, bounds: b, space: { ...zone.space, width: b.maxX - b.minX, depth: b.maxZ - b.minZ } };
       const cfg = framingAt(tilted);
 
@@ -711,44 +771,50 @@
       const riding = rode && turnBody(rode, turn);
       let s = outside ? frameScale(cw, ch, cfg.streetM, cfg.streetWideM, zoom, riding?.speed) : frameScale(cw, ch, cfg.roomM, cfg.roomWideM, zoom);
       // Step back a little if that brings the far wall, and whoever works there, into view.
-      if (!outside) s = Math.max(s * 0.88, Math.min(s, (ch - 60) / (seen.space.depth * kz + WALL_HEIGHT * ky)));
+      if (!outside) s = Math.max(s * 0.88, Math.min(s, (ch - 60) / (lies.d * kz + WALL_HEIGHT * ky)));
       // Keep clear of the controls.
       const covered = actPanelInsets(cw, ch, ui.narrow, !!partner);
       const vh = ch - closeUp * covered.bottom;
       let nearer = 1.45;
       // Room for both heads, and what they say above them.
-      if (other) nearer = Math.min(nearer, Math.max(0.5, (vh * 0.86 - 92) / ((1.8 * ky + Math.abs(other.z - me.z) * kz) * s)));
+      if (other) nearer = Math.min(nearer, Math.max(0.5, (vh * 0.86 - 92) / ((1.8 * ky + Math.abs(spun(spin, other.x, other.z).z - me.z) * kz) * s)));
       s *= 1 + closeUp * (nearer - 1);
       const vw = cw - closeUp * covered.right;
-      const lead = riding ? rideLead(riding, cw / s, ch / (s * kz)) : { x: 0, z: 0 };
+      const ahead = riding ? rideLead({ ...riding, yawRad: riding.yawRad + off }, cw / s, ch / (s * kz)) : { x: 0, z: 0 };
+      const lead = unspun(ahead.x, ahead.z);
+      const aside = pan ? turnPoint(pan.x, pan.z, turn) : { x: 0, z: 0 };
       // Between the two of you while you talk.
-      const want = other
-        ? { x: (me.x + other.x) / 2, z: (me.z + other.z) / 2 }
-        : { x: me.x + lead.x + (pan?.x ?? 0), z: me.z + lead.z + (pan?.z ?? 0) };
+      const want = other ? { x: (me.x + other.x) / 2, z: (me.z + other.z) / 2 } : { x: me.x + lead.x + aside.x, z: me.z + lead.z + aside.z };
       if (!camera) camera = want;
       const ease = drag?.far ? 1 : 1 - Math.exp(-rawDt * 9);
       const before = camera;
       camera = { x: camera.x + (want.x - camera.x) * ease, z: camera.z + (want.z - camera.z) * ease };
       cameraMoving = Math.hypot(camera.x - before.x, camera.z - before.z) * s > 0.2;
+      const eye = spun(spin, camera.x, camera.z);
       /** Offset that keeps `lo..hi` on screen: centred when it fits, following `focus` when it doesn't. */
       const frame1 = (lo: number, hi: number, focus: number, size: number, at: number) => {
         if (hi - lo <= size) return (size - (hi + lo)) / 2;
         return Math.max(size - hi, Math.min(-lo, size * at - focus));
       };
-      const flare = 0.34 * (b.maxZ - b.minZ) * ky;
+      const flare = 0.34 * lies.d * ky;
       const margin = 26;
       proj = outside
-        ? { s, kz, ky, ox: vw / 2 - camera.x * s, oy: vh * cfg.streetAt - camera.z * s * kz }
+        ? { s, kz, ky, ox: vw / 2 - eye.x * s, oy: vh * cfg.streetAt - eye.z * s * kz }
         : {
             s,
             kz,
             ky,
-            ox: frame1((b.minX - flare) * s - margin, (b.maxX + flare) * s + margin, camera.x * s, vw, 0.5),
-            oy: frame1(b.minZ * s * kz - WALL_HEIGHT * s * ky - margin, b.maxZ * s * kz + margin, camera.z * s * kz, vh, 0.8 + closeUp * 0.08),
+            ox: frame1((lies.x - lies.w / 2 - flare) * s - margin, (lies.x + lies.w / 2 + flare) * s + margin, eye.x * s, vw, 0.5),
+            oy: frame1(
+              (lies.z - lies.d / 2) * s * kz - WALL_HEIGHT * s * ky - margin,
+              (lies.z + lies.d / 2) * s * kz + margin,
+              eye.z * s * kz,
+              vh,
+              0.8 + closeUp * 0.08,
+            ),
           };
 
       // While turning, the picture goes on from where it was: same size, same place under your feet.
-      const left = swing ? swingLeft(nowMs - swing.since, SWING_MS) : 0;
       if (swing && left > 0) {
         s += (swing.from.s - s) * left;
         const [fx, fy] = [proj.ox + me.x * proj.s, proj.oy + me.z * proj.s * kz];
@@ -756,8 +822,6 @@
         proj = { s, kz, ky, ox: x - me.x * s, oy: y - me.z * s * kz };
       }
       stood = { s, x: projX(proj, me.x), y: projY(proj, 0, me.z) };
-      const spin = swing && Math.abs(swing.by * left) > 1e-4 ? spinAbout(swing.by * left, me.x, me.z) : null;
-      spinNow = spin;
       settling = false;
       // Fades and turning round keep the same pace however often the picture is drawn.
       const drawDt = Math.min(0.1, Math.max(rawDt, (nowMs - lastDrawMs) / 1000));
@@ -798,12 +862,15 @@
       if (outside) {
         const focus = unturnPoint(camera.x, camera.z, turn);
         const chunks = open.near(focus.x, focus.z, reach).map((c) => turnChunk(c, turn));
-        const objects = paintStreetGround(ctx, chunks, camera, proj, look, snap.sky, cw, ch, spin);
+        // Turning sweeps the skyline past.
+        const round = turn * (Math.PI / 2) + off;
+        const scroll = focus.x * Math.cos(round) + focus.z * Math.sin(round) - Math.sin(round) * 40;
+        const objects = paintStreetGround(ctx, chunks, eye, proj, look, snap.sky, cw, ch, spin, scroll);
         for (const o of objects) {
           const b = spunBox(spin, o);
           if (o.kind === 'building') walls.push(o);
           // Seen side-on, buildings across the road would stand between us and the player.
-          const across = makeWay(`${o.id}|across`, kz < 0.5 && o.kind === 'building' && b.z > camera.z);
+          const across = makeWay(`${o.id}|across`, kz < 0.5 && o.kind === 'building' && b.z > eye.z);
           const gone = makeWay(o.id, across < 1 && coversSomeone(o, cover, proj, spin));
           if (across < 1)
             layers.push({
@@ -979,7 +1046,7 @@
         const feet = projY(proj, actor.isPlayer ? actor.y : 0, at.z);
         if (ax < -figureH || ax > cw + figureH || feet < -20 || feet > ch + figureH) continue;
         const selected = actor.id === selectedNpcId;
-        const wantDeg = figureYawDeg(tilted, actor.yawRad + (spin?.a ?? 0));
+        const wantDeg = figureYawDeg(tilted, actor.yawRad + (spin?.a ?? 0), !lean);
         const hadDeg = facings.get(actor.id);
         let yawDeg = wantDeg;
         if (hadDeg !== undefined && !reducedMotionNow()) {
@@ -1074,7 +1141,7 @@
             layers.push({
               ...solid(turnBox(perch.on.foot, turn), perch.on.surface, 0.3),
               z: worktop(perch.on.foot) + 0.002,
-              draw: () => paintParts(ctx, turnParts(props.worktop, perch.on!.turns + turn), at.x, 0, at.z, proj, look),
+              draw: () => paintPartsAt(ctx, props.worktop, at.x, 0, at.z, (perch.on!.turns + turn) * (Math.PI / 2) + off, proj, look),
             });
         }
         const headY = frame.joints.head?.y ?? feet - figureH * 0.8;
@@ -1153,6 +1220,7 @@
   data-testid={`world-stage-${view}`}
   data-world-mode={view}
   data-turn={turn}
+  data-heading={headingDeg}
   data-rig-style={activeRenderStyle.id}
   data-rig-cadence={effectiveCadence}
 >
@@ -1168,19 +1236,20 @@
     }}
     onpointerup={(e) => {
       fingers.up(e);
-      drag = null;
+      endDrag();
     }}
     onpointercancel={(e) => {
       fingers.up(e);
-      drag = null;
+      endDrag();
     }}
+    oncontextmenu={(e) => e.preventDefault()}
     onwheel={(e) => {
       e.preventDefault();
       setZoom(zoom * (e.deltaY < 0 ? 1.1 : 1 / 1.1));
     }}
     onpointerleave={(e) => {
       fingers.up(e);
-      drag = null;
+      endDrag();
       hoveredStationId = null;
       hoveredPortalId = null;
       hoveredAny = false;
@@ -1217,8 +1286,19 @@
         <button type="button" aria-label="Zoom in" disabled={zoom >= ZOOM_MAX} onclick={() => setZoom(zoom * 1.2)}>+</button>
       </div>
       <div class="pill-row" role="group" aria-label="Camera">
-        <button type="button" aria-label="Turn left" title="Turn left (Q)" onclick={() => setTurn(turn - 1)}>⟲</button>
-        <button type="button" aria-label="Turn right" title="Turn right (R)" onclick={() => setTurn(turn + 1)}>⟳</button>
+        <button type="button" aria-label="Turn left" title="Turn left (Q, or hold it)" onclick={() => turnBy(-1)}>⟲</button>
+        <button
+          type="button"
+          class="compass"
+          aria-label="Face north, {headingDeg}° round"
+          title="Face north. Drag with the right button, or two fingers, to look from any side."
+          onclick={() => lookFrom(0)}
+        >
+          <svg viewBox="-10 -10 20 20" width="18" height="18" aria-hidden="true" style:rotate="{-headingDeg}deg">
+            <path d="M0-9 4 0H-4Z" fill="#f59e0b" /><path d="M0 9 4 0H-4Z" fill="currentColor" opacity="0.55" />
+          </svg>
+        </button>
+        <button type="button" aria-label="Turn right" title="Turn right (R, or hold it)" onclick={() => turnBy(1)}>⟳</button>
         <input
           class="tilt"
           type="range"
@@ -1353,6 +1433,9 @@
     color: var(--ink-on-accent);
     border-color: transparent;
     font-weight: 700;
+  }
+  .compass svg {
+    display: block;
   }
   .tilt {
     width: 4.6rem;

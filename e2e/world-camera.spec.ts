@@ -11,7 +11,11 @@ test('the 2D camera turns, tilts and looks around without moving you', async ({ 
 
   const camera = stage.getByRole('group', { name: 'Camera' });
   await camera.getByRole('button', { name: 'Turn right' }).click();
-  await expect(stage).toHaveAttribute('data-turn', '1');
+  await expect(stage).toHaveAttribute('data-heading', '45');
+  await camera.getByRole('button', { name: 'Turn right' }).click();
+  await expect(stage).toHaveAttribute('data-heading', '90');
+  await camera.getByRole('button', { name: /Face north/ }).click();
+  await expect(stage).toHaveAttribute('data-heading', '0');
   await camera.getByRole('slider', { name: 'Tilt' }).fill('0.3');
 
   // Dragging looks around; you stay at the door.
@@ -24,8 +28,17 @@ test('the 2D camera turns, tilts and looks around without moving you', async ({ 
   await page.waitForTimeout(600);
   await expect(page.getByTestId('world-door-prompt')).toContainText('Go back inside');
 
+  // The right button looks round to any angle.
+  await page.mouse.down({ button: 'right' });
+  await page.mouse.move(x + 100, y, { steps: 8 });
+  await page.mouse.up({ button: 'right' });
+  const heading = Number(await stage.getAttribute('data-heading'));
+  expect(heading).toBeGreaterThan(15);
+  expect(heading).toBeLessThan(100);
+  await expect(page.getByTestId('world-door-prompt')).toContainText('Go back inside');
+
   // Indoors, rooms are seen from the front again.
   await page.getByTestId('world-door-prompt').getByRole('button').click();
-  await expect(stage).toHaveAttribute('data-turn', '0');
+  await expect(stage).toHaveAttribute('data-heading', '0');
   expect(errors).toEqual([]);
 });

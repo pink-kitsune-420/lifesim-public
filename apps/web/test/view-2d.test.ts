@@ -1,8 +1,20 @@
 import { describe, expect, it } from 'vitest';
 import { coversSomeone, paintOrder } from '../src/components/world/prop-paint-2d';
 import { orderFrom, spinAbout, spun, spunBox } from '../src/components/world/paint-spin-2d';
-import { chibiAt, figureYawDeg, frameScale, glide, rideLead, swingLeft } from '../src/components/world/view-2d';
+import {
+  chibiAt,
+  EIGHTH,
+  figureYawDeg,
+  frameScale,
+  glide,
+  nextEighth,
+  rideLead,
+  settleHeading,
+  splitHeading,
+  swingLeft,
+} from '../src/components/world/view-2d';
 import { buildFacade } from '../src/lib/world/open-world';
+import { PinchTracker } from '../src/lib/world/pinch';
 import { turnPoint } from '../src/lib/world/view-turn';
 import { RIDES } from '../src/lib/world/vehicles';
 
@@ -137,5 +149,53 @@ describe('moving the camera', () => {
         }
       expect(layered).toBeGreaterThan(10);
     }
+  });
+});
+
+describe('looking from any side', () => {
+  it('steps by eighths from wherever it is, all the way round', () => {
+    let at = 0;
+    for (let i = 1; i <= 8; i++) expect((at = nextEighth(at, 1))).toBeCloseTo(i * EIGHTH);
+    for (let i = 7; i >= -3; i--) expect((at = nextEighth(at, -1))).toBeCloseTo(i * EIGHTH);
+    expect(nextEighth(0.3, 1)).toBeCloseTo(EIGHTH);
+    expect(nextEighth(0.3, -1)).toBeCloseTo(0);
+    expect(settleHeading(EIGHTH + 0.05)).toBeCloseTo(EIGHTH);
+    expect(settleHeading(0.4)).toBe(0.4);
+  });
+
+  it('shows a spot in the same place whichever quarter it is reckoned from', () => {
+    const spot = { x: 5, z: 7 };
+    const from = (heading: number) => {
+      const { turn, lean } = splitHeading(heading);
+      expect(Math.abs(lean)).toBeLessThanOrEqual(EIGHTH + 1e-9);
+      const p = turnPoint(spot.x, spot.z, turn);
+      return spun(spinAbout(lean, 0, 0), p.x, p.z);
+    };
+    for (let a = -8; a <= 8; a += 0.05) {
+      const p = from(a);
+      expect(p.x).toBeCloseTo(spot.x * Math.cos(a) + spot.z * Math.sin(a), 1);
+      expect(p.z).toBeCloseTo(spot.z * Math.cos(a) - spot.x * Math.sin(a), 1);
+    }
+  });
+
+  it('turns with two fingers only when they mean to', () => {
+    const at = (pointerId: number, a: number, r = 100) => ({ pointerId, clientX: Math.cos(a) * r, clientY: Math.sin(a) * r }) as PointerEvent;
+    const fingers = new PinchTracker();
+    fingers.down(at(1, Math.PI));
+    fingers.down(at(2, 0));
+    let turned = 0;
+    for (let i = 0; i < 20; i++) {
+      fingers.move(at(2, i % 2 ? 0.03 : -0.03, 100 + i * 4));
+      turned += fingers.twist;
+    }
+    expect(turned).toBe(0);
+    for (let a = 0; a <= 1; a += 0.05) {
+      fingers.move(at(1, Math.PI + a));
+      turned += fingers.twist;
+      fingers.move(at(2, a));
+      turned += fingers.twist;
+    }
+    expect(turned).toBeGreaterThan(0.6);
+    expect(turned).toBeLessThanOrEqual(1.05);
   });
 });

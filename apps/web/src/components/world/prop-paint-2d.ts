@@ -596,6 +596,8 @@ export function paintStreetGround(
   width: number,
   height: number,
   spin: Spin | null = null,
+  /** How far the skyline has slid by, in metres. */
+  scroll = focus.x,
 ): OutdoorObject[] {
   const { x: x0, z: zTop } = unproject(proj, 0, 0);
   const { x: x1, z: zBottom } = unproject(proj, width, height);
@@ -616,8 +618,8 @@ export function paintStreetGround(
     ] as const) {
       ctx.fillStyle = `rgba(58, 72, 104, ${alpha})`;
       const step = 5.2 * proj.s;
-      const shift = (focus.x * rate * proj.s) % step;
-      const first = Math.floor((focus.x * rate * proj.s) / step);
+      const shift = (scroll * rate * proj.s) % step;
+      const first = Math.floor((scroll * rate * proj.s) / step);
       for (let i = -1; i * step < width + step; i++) {
         const h = (0.55 + (((((first + i) * 7919) % 11) + 11) % 11) / 20) * tall * proj.s;
         ctx.fillRect(i * step - shift, horizon - h, step * 0.8, h + 1);

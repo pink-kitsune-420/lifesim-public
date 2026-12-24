@@ -51,7 +51,27 @@ export function glide(at: number, to: number, speed: number, dt: number, quick =
   return { at: to + (off + pull) * e, speed: (speed - quick * pull) * e };
 }
 
-/** A quarter turn of the camera: 1 when it starts, 0 when it has come to rest. */
+/** An eighth of the way round. */
+export const EIGHTH = Math.PI / 4;
+
+/** The next of the eight main directions, one way or the other. */
+export const nextEighth = (heading: number, way: 1 | -1): number =>
+  (way > 0 ? Math.floor(heading / EIGHTH + 0.02) + 1 : Math.ceil(heading / EIGHTH - 0.02) - 1) * EIGHTH;
+
+/** Let go close to one of the eight main directions and the view clicks into it. */
+export function settleHeading(heading: number): number {
+  const near = Math.round(heading / EIGHTH) * EIGHTH;
+  return Math.abs(near - heading) < 0.1 ? near : heading;
+}
+
+/** Any heading as the quarter turn nearest to it and what is left over. */
+export function splitHeading(heading: number): { turn: 0 | 1 | 2 | 3; lean: number } {
+  const quarters = Math.round(heading / (Math.PI / 2));
+  const lean = heading - quarters * (Math.PI / 2);
+  return { turn: (((quarters % 4) + 4) % 4) as 0 | 1 | 2 | 3, lean: Math.abs(lean) < 0.004 ? 0 : lean };
+}
+
+/** A turn of the camera: 1 when it starts, 0 when it has come to rest. */
 export const swingLeft = (elapsedMs: number, lastsMs: number): number => 1 - smooth(0, 1, elapsedMs / lastsMs);
 
 /** Pixels per metre: tall enough to show `tallM`, but never narrower than `wideM` on a phone. */
@@ -70,12 +90,15 @@ export function rideLead(ride: { yawRad: number; speed: number }, widthM: number
   };
 }
 
-/** The angle to draw a figure at: 0 faces the viewer, 90 faces right, 180 shows the back. `tilt` as in `framingAt`. */
-export function figureYawDeg(tilt: number, yawRad: number): number {
+/**
+ * The angle to draw a figure at: 0 faces the viewer, 90 faces right, 180 shows the back. `tilt` as in `framingAt`;
+ * `square` when the view looks straight along a street or at a wall.
+ */
+export function figureYawDeg(tilt: number, yawRad: number, square = true): number {
   const right = Math.sin(yawRad);
   const near = Math.cos(yawRad);
   const side = right < 0 ? -1 : 1;
-  if (tilt < 0.3) {
+  if (tilt < 0.3 && square) {
     // Walking along the street is a profile; walking into or out of the picture shows a back or a face.
     if (Math.abs(right) >= 0.5) return side * 74;
     return side * (near < 0 ? 168 : 12);
