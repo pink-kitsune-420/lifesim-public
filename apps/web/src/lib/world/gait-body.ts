@@ -1,5 +1,8 @@
 import type { JointWorldMap } from '../rig3d/rig3d-types';
+import { footAt, stepLength } from '../rig3d/foot-path';
 import { bend, type V3 } from './fight-body';
+
+export { stepLength };
 
 // Walking and running for figures drawn from their joints. The stride follows the ground that is really covered, so a
 // planted foot stays where it is, whatever the speed; starting, stopping and turning come from the same few numbers.
@@ -41,13 +44,6 @@ const smooth = (a: number, b: number, x: number) => {
 };
 const ease = (dt: number, rate: number) => 1 - Math.exp(-dt * rate);
 
-/** Metres from one foot to the next. People lengthen their step and quicken it together as they walk faster. */
-export function stepLength(speed: number, run: number): number {
-  const walk = clamp(Math.sqrt(0.39 * speed), 0.3, 0.95);
-  const running = clamp(speed / 2.85, 0.75, 2.1);
-  return walk + (running - walk) * run;
-}
-
 /** `ahead` and `aside`: metres covered since the last time, in the body's own terms. `turned`: radians turned, left is more. */
 export function stepGait(g: Gait, dt: number, ahead: number, aside: number, turned: number): void {
   if (dt <= 0) return;
@@ -74,28 +70,6 @@ const [THIGH, SHIN] = [0.43, 0.42];
 const HIP = 0.932;
 const ANKLE = 0.07;
 const REACH = THIGH + SHIN - 0.006;
-
-/** Where one foot is along the way they go, and how high its ankle is. */
-function footAt(phase: number, run: number, stride: number): { along: number; up: number; down: boolean } {
-  const p = ((phase % 1) + 1) % 1;
-  const stance = 0.61 - 0.32 * run;
-  // The heel lands ahead and the toe leaves last, so the ankle covers less ground than the body does.
-  const roll = clamp(stride * 0.15, 0.1, 0.28) + 0.06 * run;
-  const travel = Math.max(0.1, stance * stride - roll);
-  const [ahead, behind] = [travel * 0.46, travel * -0.54];
-  if (p < stance) {
-    const u = p / stance;
-    // Flat on the ground and still, until the heel comes up and the foot rolls over its toes.
-    const heel = smooth(0.52, 1, u);
-    return { along: ahead - u * stance * stride + roll * heel, up: heel * (0.115 + 0.03 * run), down: true };
-  }
-  const s = (p - stance) / (1 - stance);
-  const along = behind + travel * (s * s * (3 - 2 * s) * 0.75 + s * 0.25);
-  // Behind, the shin folds up; coming forward, the foot skims the ground.
-  const up =
-    (0.115 + 0.03 * run) * (1 - smooth(0, 0.5, s)) + Math.sin(Math.min(1, s * 1.25) * Math.PI) * (0.055 + 0.3 * run) + 0.02 * Math.sin(s * Math.PI);
-  return { along, up, down: false };
-}
 
 /** The body at this moment of the stride, in metres: feet on the ground, facing +Z, +X toward its own left. */
 export function gaitBody(g: Gait): JointWorldMap {

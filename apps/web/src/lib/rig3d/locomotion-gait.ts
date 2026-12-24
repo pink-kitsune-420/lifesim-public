@@ -1,3 +1,4 @@
+import { stepLength, strideLegs, strideTurn, type LegBuild } from './foot-path';
 import type { BodyAnimationId, LocomotionAnimState } from './rig3d-types';
 
 const TAU = Math.PI * 2;
@@ -139,6 +140,8 @@ export function stepGaitAndEvaluate(
   breathWave: number,
   rollL: number,
   rollR: number,
+  /** Someone's own legs, to put their feet where the ground is. Without them the legs swing by a fixed amount. */
+  build?: LegBuild,
 ): GaitPoseOutput {
   const dt = clamp(dtSeconds, 0, 0.1);
   const energy01 = clamp(loco?.energy01 ?? 0.72, 0, 1);
@@ -162,7 +165,12 @@ export function stepGaitAndEvaluate(
   tracker.smoothStrafe = lerp(tracker.smoothStrafe, strafeVel, blendRate);
   tracker.smoothTurnRate = lerp(tracker.smoothTurnRate, turnRate, blendRate);
 
-  const strideLen = lerp(1.26, 2.08, tracker.runMix) * lerp(0.86, 1.06, vitality);
+  // People lengthen their step as they go faster. Short legs take shorter steps and more of them.
+  const legs = build && (build.thigh + build.shin) / 0.85;
+  const pace = Math.max(0.3, Math.hypot(tracker.smoothForward, tracker.smoothStrafe));
+  const strideLen = legs
+    ? 2 * legs * stepLength(pace / Math.sqrt(legs), tracker.runMix) * lerp(0.88, 0.97, vitality)
+    : lerp(1.26, 2.08, tracker.runMix) * lerp(0.86, 1.06, vitality);
   const distDelta = loco?.distanceDeltaM !== undefined ? loco.distanceDeltaM : (targetMove ? Math.max(0.25, rawSpeed) : 0) * dt;
   const dirSign = tracker.smoothForward < -0.18 && Math.abs(tracker.smoothForward) > Math.abs(tracker.smoothStrafe) * 0.5 ? -1 : 1;
 
@@ -205,7 +213,15 @@ export function stepGaitAndEvaluate(
 
   // Pelvic axial yaw (pelvis turns right (-ry) when left leg swings forward, left (+ry) when right leg swings forward)
   const phaseSin = Math.sin(tracker.phaseRad);
-  const pelvicYaw = (legL.thighPitch - legR.thighPitch) * lerp(0.14, 0.19, r) * m;
+  const way = Math.hypot(tracker.smoothForward, tracker.smoothStrafe);
+  const stride = {
+    phase: leftPhase01,
+    run: r,
+    length: strideLen,
+    ahead: way > 0.05 ? Math.abs(tracker.smoothForward) / way : 1,
+    aside: way > 0.05 ? (-tracker.smoothStrafe * dirSign) / way : 0,
+  };
+  const pelvicYaw = (build ? strideTurn(stride) : (legL.thighPitch - legR.thighPitch) * lerp(0.14, 0.19, r)) * m;
   const cornerBank = clamp(tracker.smoothTurnRate * lerp(0.028, 0.055, r) * clamp(rawSpeed / 2.2, 0, 1.3), -0.14, 0.14);
   const turnLead = clamp(tracker.smoothTurnRate * 0.08, -0.22, 0.22);
 
@@ -217,11 +233,11 @@ export function stepGaitAndEvaluate(
   const turnStepL = Math.max(0, Math.sin(tracker.turnPhase)) * turnStepAmp;
   const turnStepR = Math.max(0, -Math.sin(tracker.turnPhase)) * turnStepAmp;
 
-  const hipPitch = lerp(0.04, 0.15, r) * m + postureSlouch * 0.35;
-  const spinePitch = lerp(0.04, 0.15, r) * m + breathWave * 0.014 + postureSlouch * 0.7;
+  const hipPitch = lerp(0.04, build ? 0.07 : 0.15, r) * m + postureSlouch * 0.35;
+  const spinePitch = lerp(0.04, build ? 0.06 : 0.15, r) * m + breathWave * 0.014 + postureSlouch * 0.7;
   const chestPitch = lerp(-0.02, 0.05, r) * m - breathWave * 0.02 + postureSlouch * 0.4;
   const neckPitch = lerp(0.02, -0.07, r) * m - postureSlouch * 0.35;
-  const headPitch = lerp(-0.03, -0.11, r) * m - postureSlouch * 0.45;
+  const headPitch = lerp(-0.03, build ? -0.06 : -0.11, r) * m - postureSlouch * 0.45;
 
   // Arm swing opposes legs (L arm swings forward -rx when L leg extends back +rx)
   const lArmDrive = (legR.thighPitch - legL.thighPitch) * 0.5;
@@ -263,6 +279,20 @@ export function stepGaitAndEvaluate(
     lToe: [legL.toePitch * m, 0, 0],
     rToe: [legR.toePitch * m, 0, 0],
   };
+
+  if (build && m > 0.01) {
+    const set = strideLegs(build, { ...stride, tip: hipPitch / Math.max(m, 0.01), turn: pelvicYaw });
+    for (const [side, leg, step] of [
+      ['l', set.left, turnStepL],
+      ['r', set.right, turnStepR],
+    ] as const) {
+      bones[`${side}Thigh`] = [leg.thigh * m - step * 0.22, 0, leg.spread * m];
+      bones[`${side}Shin`] = [leg.knee * m + step * 0.45, 0, 0];
+      bones[`${side}Foot`] = [leg.ankle * m - step * 0.12, 0, 0];
+      bones[`${side}Toe`] = [leg.toe * m, 0, 0];
+    }
+    return { hipOffset: [latShiftX, set.hipY * m - (turnStepL + turnStepR) * 0.012, 0], bones };
+  }
 
   return {
     hipOffset: [latShiftX + strafeNorm * 0.02 * m, hipY - (turnStepL + turnStepR) * 0.012, 0],

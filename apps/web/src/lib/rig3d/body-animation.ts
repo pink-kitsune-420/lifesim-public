@@ -23,6 +23,7 @@ import { bench, palmDown, handRestHeight } from './brace';
 import * as THREE from 'three';
 import { bookOffset, spellPhase } from './fantasy-effects';
 import { clampBoneRotation } from './anatomy-physiology';
+import type { LegBuild } from './foot-path';
 import { createGaitTracker, stepGaitAndEvaluate } from './locomotion-gait';
 import type { OralFrameResult } from './oral-anatomy';
 import type { BodyAnimationId, BodyPartRotationOffsets, FullAnimationInput, GazeMode, HandPoseId } from './rig3d-types';
@@ -567,6 +568,21 @@ export function createBodyAnimationController(opts: {
   let leftDeskWeight = 0;
   let initialized = false;
   const gaitTracker = createGaitTracker();
+  // Their own legs as they stand at rest, for putting feet on the ground.
+  const legBuild = ((): LegBuild | undefined => {
+    const [hip, knee, ankle, ball] = ['lThigh', 'lShin', 'lFoot', 'lToe'].map((n) => restWorldPositions[boneByName.get(n) ?? -1]);
+    if (!hip || !knee || !ankle || !ball) return undefined;
+    const swing = (a: THREE.Vector3, b: THREE.Vector3) => Math.atan2(b.z - a.z, a.y - b.y);
+    return {
+      thigh: hip.distanceTo(knee),
+      shin: knee.distanceTo(ankle),
+      thighRest: swing(hip, knee),
+      shinRest: swing(knee, ankle),
+      drop: hip.y - ankle.y,
+      ball: { ahead: Math.max(0.05, ball.z - ankle.z), below: Math.max(0, ankle.y - ball.y) },
+      hip: Math.abs(hip.x),
+    };
+  })();
   const crossFader = createSkeletonCrossFader(bones.length);
   const swimTransfer = createSwimTransfer();
   const stanceTransfer = createStanceTransfer();
@@ -646,6 +662,7 @@ export function createBodyAnimationController(opts: {
       else if (dt <= 0) unfoldTime = 0;
       else unfoldTime = Math.max(0, unfoldTime - dt);
     }
+    const ownLegs = motion.bipedalLegs && !ctx.roomStride && !ctx.digitigrade;
     const lower = unfoldTime > 0 && motion.lower === 'arachnid-skitter' ? 'idle' : motion.lower;
     const quadruped = ctx.lowerBody === 'quadruped';
     const pushing = riding && (requested === 'walk' || requested === 'run' || requested === 'jog');
@@ -771,7 +788,7 @@ export function createBodyAnimationController(opts: {
         const turnInPlace = loop === 'idle' && Math.abs(loco?.angularVelRadPerSec ?? 0) > 0.28;
         const settling = loop === 'idle' && gaitTracker.moveBlend > 0.04;
         if (turnInPlace || settling) {
-          const gait = stepGaitAndEvaluate(gaitTracker, dt, 'idle', loco, breathWave, rollL, rollR);
+          const gait = stepGaitAndEvaluate(gaitTracker, dt, 'idle', loco, breathWave, rollL, rollR, ownLegs ? legBuild : undefined);
           bones[0]!.position.x += gait.hipOffset[0];
           bones[0]!.position.y += gait.hipOffset[1];
           applyGait(gait);
@@ -813,7 +830,7 @@ export function createBodyAnimationController(opts: {
         }
       } else if (loop === 'walk' || loop === 'run') {
         if (ctx.roomStride) gaitTracker.phaseRad = ctx.roomStride.phase;
-        const gait = stepGaitAndEvaluate(gaitTracker, dt, loop, state.locomotion, breathWave, rollL, rollR);
+        const gait = stepGaitAndEvaluate(gaitTracker, dt, loop, state.locomotion, breathWave, rollL, rollR, ownLegs ? legBuild : undefined);
         bones[0]!.position.x += gait.hipOffset[0];
         bones[0]!.position.y += gait.hipOffset[1];
         applyGait(gait);
@@ -822,8 +839,10 @@ export function createBodyAnimationController(opts: {
         swingForearm(6, 1, armSwingL, breathWave);
         swingForearm(10, -1, armSwingR, breathWave);
         if (gaitTracker.runMix > 0.05) {
-          addLocalEuler('lForearm', -0.44 * gaitTracker.runMix, 0, 0);
-          addLocalEuler('rForearm', -0.44 * gaitTracker.runMix, 0, 0);
+          // Runners carry their elbows bent.
+          const bent = (ownLegs ? -1.05 : -0.44) * gaitTracker.runMix;
+          addLocalEuler('lForearm', bent, 0, 0);
+          addLocalEuler('rForearm', bent, 0, 0);
         }
       } else if (loop === 'jog') {
         const gait = stepGaitAndEvaluate(gaitTracker, dt * 0.82, 'run', state.locomotion, breathWave, rollL, rollR);
@@ -1805,6 +1824,9 @@ export function createBodyAnimationController(opts: {
     } else if (!canCrossFade) {
       crossFader.cancel();
     }
+    // A stride is smooth already. Filtered again, the feet would lag behind the ground they stand on.
+    const striding = ownLegs && dt > 0 && (loop === 'walk' || loop === 'run') && !transferring ? 1 - loopTransitionRemain / 0.22 : 0;
+    if (striding > 0) blendAlpha = Math.max(blendAlpha, striding ** 2);
     if (swimStep !== undefined) blendAlpha = swimStep;
     else if (stanceStep !== undefined) blendAlpha = Math.min(stanceStep, blendAlpha);
     const faded = canCrossFade && crossFader.step(dt, bones, bones[0]!.position, smoothBoneQuats, smoothHipPos);
@@ -1816,7 +1838,7 @@ export function createBodyAnimationController(opts: {
           bones[0]!.position,
           transferring || finStep !== undefined || (freeTransition < 1 && !ctx.restFootHeight)
             ? blendAlpha
-            : clamp(1 - Math.exp(-dt * (loopTransitionRemain > 0 ? 8 : 12)), 0.12, 1),
+            : Math.max(striding ** 2, clamp(1 - Math.exp(-dt * (loopTransitionRemain > 0 ? 8 : 12)), 0.12, 1)),
         );
         bones[0]!.position.copy(smoothHipPos);
       }

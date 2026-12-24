@@ -60,11 +60,32 @@ export function quantizePixelArtData(data: Uint8ClampedArray, w: number, h: numb
   // boundary don't turn into speckles. Exclude ink, glints and silhouettes.
   const source = data.slice();
   const stride = 4 * w;
+  // Most of a picture is areas of one colour, where every pixel comes out the same: work each out once.
+  const [from, to] = data.byteOffset % 4 ? [] : [new Uint32Array(source.buffer), new Uint32Array(data.buffer, data.byteOffset, w * h)];
+  let [flat, flatOut] = [-1, 0];
   const light = (j: number) => (source[j + 3]! < 240 ? 0 : (source[j]! + 2 * source[j + 1]! + source[j + 2]!) / 4);
   for (let y = 0; y < h; y++) {
     const rowShift = (y & 3) * 4;
     for (let x = 0; x < w; x++) {
-      const idx = (y * w + x) * 4;
+      const p = y * w + x;
+      const idx = p * 4;
+      let plain = false;
+      if (from && x > 0 && y > 0 && x + 1 < w && y + 1 < h) {
+        const c = from[p]!;
+        plain =
+          from[p - 1] === c &&
+          from[p + 1] === c &&
+          from[p - w] === c &&
+          from[p + w] === c &&
+          from[p - w - 1] === c &&
+          from[p - w + 1] === c &&
+          from[p + w - 1] === c &&
+          from[p + w + 1] === c;
+        if (plain && c === flat) {
+          to![p] = flatOut;
+          continue;
+        }
+      }
       const a = data[idx + 3]!;
       if (a < 84) {
         if (opts.transparent) {
@@ -136,6 +157,7 @@ export function quantizePixelArtData(data: Uint8ClampedArray, w: number, h: numb
       data[idx] = qr;
       data[idx + 1] = qg;
       data[idx + 2] = qb;
+      if (plain) [flat, flatOut] = [from![p]!, to![p]!];
     }
   }
 
