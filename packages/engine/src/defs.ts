@@ -342,8 +342,9 @@ export interface ArtDef {
 /**
  * A choice made when a world is created (difficulty, starting money, content toggles), stored in that world and read
  * with `game.option(id)`. Same shape as a mod setting; ids are global, so prefix them with the mod id.
+ * With `anytime`, it can be changed later too (`game.setOption`), and the settings screen offers it.
  */
-export type WorldOptionDef = SettingDef;
+export type WorldOptionDef = SettingDef & { anytime?: boolean };
 
 /** What a typed word may mean, for searching what you can do (T-1404). */
 export interface WordsDef {

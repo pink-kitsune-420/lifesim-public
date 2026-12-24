@@ -429,6 +429,16 @@ export class Game {
     return (v !== undefined ? v : def.default) as T;
   }
 
+  /** Change a world option later on, where it says that it can be (`anytime`). Returns why not, or null. */
+  setOption(id: string, value: SettingValue): string | null {
+    const def = this.content.worldOptions.get(id);
+    if (!def?.anytime) return 'That is settled when a world is made.';
+    const check = checkSetting(def, value);
+    if (!check.ok) return check.reason;
+    if (this.option(id) !== check.value) this.emit('option.set', { id, value: check.value });
+    return null;
+  }
+
   stat(who: Id, id: string): number {
     return this.char(who).stats[id] ?? this.content.stats.get(id)?.initial ?? 0;
   }

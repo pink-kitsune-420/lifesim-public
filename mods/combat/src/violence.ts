@@ -7,6 +7,7 @@ export type Violence = 'training' | 'real' | 'deadly';
 export function registerViolence(api: ModApi): void {
   api.worldOption({
     id: 'combat.violence',
+    anytime: true,
     label: 'How far fights go',
     type: 'select',
     default: 'real',
@@ -19,6 +20,7 @@ export function registerViolence(api: ModApi): void {
   });
   api.worldOption({
     id: 'combat.limbs',
+    anytime: true,
     label: 'Losing limbs',
     type: 'boolean',
     default: false,
@@ -26,6 +28,7 @@ export function registerViolence(api: ModApi): void {
   });
   api.worldOption({
     id: 'combat.blood',
+    anytime: true,
     label: 'Show blood',
     type: 'boolean',
     default: true,

@@ -1880,8 +1880,7 @@
     color: #f1f5f9;
     cursor: pointer;
   }
-  .pill-row button.active,
-  button.primary {
+  .pill-row button.active {
     background: var(--sodium);
     color: var(--ink-on-accent);
     border-color: transparent;

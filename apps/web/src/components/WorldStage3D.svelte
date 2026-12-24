@@ -2149,8 +2149,7 @@
     cursor: pointer;
     white-space: nowrap;
   }
-  .pill-group button.active,
-  button.primary {
+  .pill-group button.active {
     background: var(--sodium);
     color: var(--ink-on-accent);
     border-color: transparent;

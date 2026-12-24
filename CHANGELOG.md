@@ -13,6 +13,17 @@ Each mod also carries its own semver in its definition; breaking data changes sh
   or step back, and watch the other's sword to see what is coming. In Visual Novel and Text you choose a move at a time.
   Bodies, swords and shields move with every stroke, in 2D and 3D. Strokes and blocks cost breath, and a new skill, Sword and
   shield, grows with practice, faster against someone better than you.
+- **Fights in earnest.** Outlaws camp in the woods near Withybrook, and you can fight them, pay them off or run. People get
+  dazed, bleed, are knocked out, yield and, where the world allows it, die or lose a hand or a foot. Someone knocked out lies
+  where they fell until they come round. Three settings decide how far it goes: training only, real or deadly fights, losing
+  limbs (off to begin with) and showing blood. If a deadly fight kills you, you can go back to just before it.
+- **Ways of fighting.** Sword and shield, longsword, staff or bare hands, each with its own strokes, guard, reach and stance.
+  Change between them before or during a fight.
+- **Spells, healing and curses.** Learn them from a healer or an old book, then cast them in a fight (keys 1 to 9) or from the
+  Spells button: close a wound, give back strength, ward, push, burn, weaken, or lay and lift a curse. Healing works on you or
+  someone beside you. Every spell is put together from the same small parts, and each world gives them its own names, colours and
+  rarity: old charms in Aldermere, field technology in a science-fiction world. How much magic there is can be set.
+- **Change a world's rules later.** Settings has a "This world" section for how far fights go, blood, limbs and magic.
 - **Armour and wounds.** A padded coat, a mail shirt and an iron cap protect the parts they cover: mail stops an edge far better
   than a heavy knock. Practice swords leave a bruise at worst. A hurt arm strikes more weakly, a hurt leg walks and jumps
   worse, and an open wound bleeds until it is bound. Everything heals with time, and is saved.
@@ -62,6 +73,9 @@ Each mod also carries its own semver in its definition; breaking data changes sh
 
 ### Changed
 
+- **Walking looks and feels more real.** In the 2D views each foot stays where it lands, strides lengthen with speed, and running
+  is a stride of its own. In every view people pick up speed, slow down before they stop, and in 3D lean into starts and turns.
+  An ordinary walk no longer looks like a run.
 - Picking another world on the title screen now also turns off the mods it can't be used with, and turns them back on when you leave it. Mods you turned off yourself stay off.
 - **Leaving a doorway no longer takes you through it.** Setting off from a door you're standing in goes where you meant to go.
 - **Rooms look the same in 3D, 2.5D, Side, Top-Down and VN.** One plan furnishes each room to scale, with doors set in walls, clear walkways and furniture that matches its purpose, and every view draws from it. The 3D views gain soft shadows.

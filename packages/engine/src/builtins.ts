@@ -199,6 +199,12 @@ export const builtinMod: ModDefinition = {
         else flags[d.key] = structuredClone(d.value);
       },
     });
+    api.event<{ id: Id; value: string | number | boolean }>({
+      id: 'option.set',
+      reduce(world, d) {
+        world.options = { ...world.options, [d.id]: d.value };
+      },
+    });
     api.event<{ memory: Memory }>({
       id: 'memory.add',
       reduce(world, d) {

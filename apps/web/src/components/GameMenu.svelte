@@ -9,6 +9,7 @@
   import ModSettings from './ModSettings.svelte';
   import ModelCheck from './ModelCheck.svelte';
   import DisplaySettings from './DisplaySettings.svelte';
+  import WorldRules from './WorldRules.svelte';
   import PhoneAccess from './PhoneAccess.svelte';
   import DebugMenu from './DebugMenu.svelte';
   import ModelSetupWizard from './ModelSetupWizard.svelte';
@@ -115,6 +116,7 @@
     {/if}
 
     <section class="settings-card" aria-label="Display and gameplay options">
+      <WorldRules />
       <h3 id="settings-display" tabindex="-1">Display &amp; Gameplay</h3>
       <DisplaySettings />
       <label class="check">

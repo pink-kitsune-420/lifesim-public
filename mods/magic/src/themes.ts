@@ -86,6 +86,7 @@ export function registerThemes(api: ModApi): void {
   for (const t of THEMES) themes.add(t);
   api.worldOption({
     id: 'magic.level',
+    anytime: true,
     label: 'Magic',
     type: 'select',
     default: 'world',

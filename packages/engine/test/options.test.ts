@@ -18,7 +18,7 @@ const base: ModDefinition = {
         { value: 'normal', label: 'Normal' },
       ],
     });
-    api.worldOption({ id: 'base.storms', label: 'Storms', type: 'boolean', default: true });
+    api.worldOption({ id: 'base.storms', label: 'Storms', type: 'boolean', default: true, anytime: true });
     api.worldOption({ id: 'base.coins', label: 'Starting coins', type: 'number', default: 5, min: 0, max: 100, integer: true });
     api.action({
       id: 'base.call',
@@ -71,6 +71,18 @@ describe('world options', () => {
     expect(Game.replay(g.content, g.log).world).toEqual(g.world);
     const { game } = Game.load(content, JSON.parse(JSON.stringify(g.save())) as SaveFile);
     expect(game.option('base.pace')).toBe('slow');
+  });
+
+  it('can change later only where the option says so, and the change is replayed and saved', () => {
+    const g = Game.create(content, 'base.start', { seed: 1, player });
+    expect(g.setOption('base.storms', false)).toBeNull();
+    expect(g.option('base.storms')).toBe(false);
+    expect(g.setOption('base.pace', 'slow')).toMatch(/when a world is made/);
+    expect(g.setOption('base.storms', 'maybe')).toMatch(/on or off/);
+    expect(g.option('base.pace')).toBe('normal');
+    expect(Game.replay(g.content, g.log).world).toEqual(g.world);
+    const { game } = Game.load(content, JSON.parse(JSON.stringify(g.save())) as SaveFile);
+    expect(game.option('base.storms')).toBe(false);
   });
 
   it('missing values take the default; unknown or invalid ones are dropped', () => {
