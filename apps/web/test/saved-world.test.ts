@@ -12,7 +12,7 @@ import {
   worldMapChunkDb,
   worldPositionOf,
 } from '@lifesim/bundled';
-import { Game, loadMods, type SaveFile } from '@lifesim/engine';
+import { Game, buildActionIndex, loadMods, type SaveFile } from '@lifesim/engine';
 import { interactablesNear } from '../src/lib/world/interactables';
 import { PUBLIC_BOAT, rideSpecOf } from '../src/lib/world/street-things';
 import { RIDES } from '../src/lib/world/vehicles';
@@ -370,6 +370,16 @@ describe('what you leave behind', () => {
     expect(have()).toBe(start);
     expect(groundPiles(g)).toHaveLength(0);
     replays(g);
+  });
+
+  it('picking up and putting down are never what the Now list suggests', () => {
+    const g = newGame();
+    const suggested = () => buildActionIndex(g).directNow.map((o) => o.actionId);
+    const down = g.options(g.player.id, { action: 'core-life.put-down' })[0]!;
+    expect(suggested()).not.toContain('core-life.put-down');
+    expect(g.perform(down.key).ok).toBe(true);
+    expect(g.options(g.player.id, { action: 'core-life.pick-up' })).not.toHaveLength(0);
+    expect(suggested()).not.toContain('core-life.pick-up');
   });
 
   it('clothes go in their own places, not on the ground', () => {

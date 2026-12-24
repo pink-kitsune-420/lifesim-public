@@ -219,6 +219,9 @@ Each mod also carries its own semver in its definition; breaking data changes sh
 
 ### Fixed
 
+- The key **1** (and the first button under Now) no longer gets stuck picking up and putting down the same thing when a place
+  has nothing better to offer.
+- On a phone, a district button on the town map now shows every place in that district.
 - Standing or landing on a flat roof puts your feet on it, not in the air at the height of its highest turret or chimney.
 - Number keys cast spells in a fight again after switching views, instead of pressing a button in the action bar.
 - Someone you are fighting no longer walks off because it is time for work.

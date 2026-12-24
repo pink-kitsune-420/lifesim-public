@@ -252,6 +252,8 @@ export function registerStreet(api: ModApi): void {
     id: 'core-life.put-down',
     label: 'Put something down',
     category: 'Items',
+    // Never what the Now list puts first: with nothing better to do, key 1 would pick up and put down forever.
+    urgency: () => -1,
     visible: (ctx) => !!ctx.actor.isPlayer && Object.keys(ctx.actor.inventory).some((id) => droppable(ctx.game, id)),
     variants: (ctx) =>
       Object.entries(ctx.actor.inventory)
@@ -278,6 +280,7 @@ export function registerStreet(api: ModApi): void {
     id: 'core-life.pick-up',
     label: 'Pick something up',
     category: 'Items',
+    urgency: () => -1,
     visible: (ctx) => !!ctx.actor.isPlayer && pilesHere(ctx.game).length > 0,
     variants: (ctx) =>
       pilesHere(ctx.game).flatMap((p) =>

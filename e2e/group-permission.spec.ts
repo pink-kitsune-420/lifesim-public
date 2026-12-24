@@ -19,8 +19,7 @@ test('group placements and returning actors need fresh permission, including whi
   await button('Release contact').click();
   for (const slot of 'CD') await expect(allow(slot)).not.toBeChecked();
   await allow('D').check();
-  await button('2 Actors').click();
-  await button('4 Actors').click();
+  for (const change of ['− Actor', '− Actor', '+ Actor', '+ Actor']) await button(change).click();
   await expect(allow('D')).not.toBeChecked();
   await allow('C').check();
   await button('Trio · Shared centerpiece').click();

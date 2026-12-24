@@ -219,6 +219,16 @@ export async function openView(page: Page, section: string) {
   return pause;
 }
 
+/** What is in your wallet: in the top bar, or on the Money page where a phone's bar has no room for it. */
+export async function expectMoney(page: Page, amount: string) {
+  const bar = page.locator('.wallet');
+  await expect(bar.or(page.locator('[data-hub-btn="character"]')).first()).toBeAttached();
+  if (await bar.isVisible()) return expect(bar).toContainText(amount);
+  const pause = await openView(page, 'money');
+  await expect(pause.getByText(amount).filter({ visible: true }).first()).toBeVisible();
+  await closeView(page);
+}
+
 /** Back from the pause screen or handheld device to the scene. */
 export async function closeView(page: Page) {
   const back = page.getByRole('button', { name: 'Back to the world' });

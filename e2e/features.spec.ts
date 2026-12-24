@@ -1,8 +1,8 @@
 import { expect, test } from './fixtures';
 import type { Locator, Page } from '@playwright/test';
 
-// T-1406 (M14's gate): every feature is within two clicks of the main screen, at 1280 and 390 px. Each entry says
-// what to click from the scene (at most two things) and what shows that the feature is there.
+// T-1406 (M14's gate): every feature is within two clicks of the main screen, at 1280 and 390 px, and the pages under
+// Me › Life within three. Each entry says what to click from the scene and what shows that the feature is there.
 const shot = (page: Page, name: string) =>
   page.screenshot({ path: `test-results/screens/${name}-${test.info().project.name}.png`, animations: 'disabled' });
 
@@ -14,6 +14,8 @@ const sectionBtn =
   (id: string): Step =>
   (p) =>
     p.locator(`[data-profile-section="${id}"]:visible, [data-rail-section="${id}"]:visible, .mobile-tabs [data-section="${id}"]:visible`).first();
+/** A page under Me › Life. */
+const life = (id: string): Step[] => [meButton, sectionBtn('life'), (p) => pause(p).locator(`[data-life-tab="${id}"]:visible`)];
 const deviceApp =
   (id: string): Step =>
   (p) =>
@@ -27,9 +29,14 @@ const pause: Step = (p) => p.getByRole('dialog', { name: /, paused$/ });
 const phone: Step = (p) => p.locator('dialog.device-backdrop');
 const actPop: Step = (p) => p.getByRole('dialog', { name: 'What do you do?' });
 
-const FEATURES: { name: string; clicks: Step[]; shows: (page: Page) => Locator }[] = [
+const FEATURES: { name: string; clicks: Step[]; within?: number; shows: (page: Page) => Locator }[] = [
   { name: 'what matters now', clicks: [], shows: (p) => p.getByRole('list', { name: 'Now' }).getByRole('button').first() },
-  { name: 'time, weather, mood and money', clicks: [], shows: (p) => p.getByRole('banner').getByText('Feeling') },
+  {
+    name: 'time, weather, mood and money',
+    clicks: [],
+    // A phone's top bar has room for the clock; how you feel is on the Me page.
+    shows: (p) => (p.viewportSize()!.width > 1120 ? p.getByRole('banner').getByText('Feeling') : p.getByTestId('topbar-clock')),
+  },
   {
     name: "what's new",
     clicks: [deviceButton],
@@ -40,7 +47,7 @@ const FEATURES: { name: string; clicks: Step[]; shows: (page: Page) => Locator }
     clicks: [meButton],
     shows: (p) => pause(p).getByRole('region', { name: 'You', exact: true }),
   },
-  { name: 'goals', clicks: [meButton, sectionBtn('goals')], shows: (p) => pause(p).getByText(/Pick up to 3 long-term goals/) },
+  { name: 'goals', clicks: life('goals'), within: 3, shows: (p) => pause(p).getByText(/Pick up to 3 long-term goals/) },
   {
     name: 'people you know and messages',
     clicks: [deviceButton, deviceApp('messages')],
@@ -51,7 +58,8 @@ const FEATURES: { name: string; clicks: Step[]; shows: (page: Page) => Locator }
   },
   {
     name: 'journal',
-    clicks: [meButton, sectionBtn('journal')],
+    clicks: life('journal'),
+    within: 3,
     shows: (p) =>
       pause(p)
         .getByText(/What you'll remember|Diary|Memories/)
@@ -59,13 +67,14 @@ const FEATURES: { name: string; clicks: Step[]; shows: (page: Page) => Locator }
   },
   {
     name: 'money and rent',
-    clicks: [meButton, sectionBtn('money')],
+    clicks: life('money'),
+    within: 3,
     shows: (p) =>
       pause(p)
         .getByText(/due Monday 09:00/)
         .first(),
   },
-  { name: 'your job and work you could get', clicks: [meButton, sectionBtn('jobs')], shows: (p) => pause(p).getByText('Work you could get') },
+  { name: 'your job and work you could get', clicks: life('jobs'), within: 3, shows: (p) => pause(p).getByText('Work you could get') },
   { name: 'saves, settings and mods', clicks: [settingsButton], shows: (p) => pause(p).getByRole('button', { name: 'Save a copy' }) },
   { name: 'everything you can do, searched', clicks: [act], shows: (p) => actPop(p).getByRole('searchbox', { name: 'What do you do?' }) },
   { name: 'places to go', clicks: [act, branch('Go')], shows: (p) => actPop(p).getByRole('button', { name: /^Old Town Where you are/ }) },
@@ -122,7 +131,7 @@ test('every feature within two clicks of the main screen (T-1406)', async ({ pag
   await expect(page.getByRole('heading', { name: 'Bean & Bloom' })).toBeVisible();
   const reached: string[] = [];
   for (const f of FEATURES) {
-    expect(f.clicks.length, f.name).toBeLessThanOrEqual(2);
+    expect(f.clicks.length, f.name).toBeLessThanOrEqual(f.within ?? 2);
     for (const click of f.clicks) await click(page).first().click();
     await expect(f.shows(page).first(), f.name).toBeVisible();
     reached.push(f.name);

@@ -10,7 +10,7 @@ test('transfer savings and search the statement by day', async ({ page }) => {
       1,
     );
   });
-  await openView(page, 'bank');
+  await openView(page, 'money');
   await expect(page.getByText('Current account', { exact: true }).first()).toBeVisible();
   await page.locator('.bank-hub').getByLabel('Amount', { exact: true }).fill('50');
   await page.getByRole('button', { name: 'Transfer', exact: true }).click();
@@ -43,7 +43,7 @@ test('the monthly budget, payslip, statement and credit record are readable on t
     g.advance(10 * 1440 + 10 * 60 - g.world.time);
     session.version++;
   });
-  await openView(page, 'bank');
+  await openView(page, 'money');
   const panel = (id: string) => page.locator(`[data-panel="${id}"]`);
   for (const [id, match, name] of [
     ['bank.budget', /Upcoming payments/, 'budget'],

@@ -1,4 +1,4 @@
-import { expect, test, startLife, customize } from './fixtures';
+import { expect, test, startLife, customize, expectMoney } from './fixtures';
 
 // T-702: a background, traits and looks on the title screen, and a first morning that reflects them.
 test('the character creator: a bookkeeper with red hair', async ({ page }) => {
@@ -19,7 +19,8 @@ test('the character creator: a bookkeeper with red hair', async ({ page }) => {
   await expect(traits.getByRole('button', { name: 'Sporty' })).toBeDisabled();
   await expect(page.getByText(/Sporty: doesn't go with bookish/i)).toBeVisible();
   await traits.getByRole('button', { name: 'Ambitious' }).click();
-  await expect(page.getByText('Two traits at most. Tap one to drop it.')).toBeVisible();
+  await traits.getByRole('button', { name: 'Friendly' }).click();
+  await expect(page.getByText('Three traits at most. Tap one to drop it.')).toBeVisible();
   await page
     .getByRole('radiogroup', { name: 'Background' })
     .getByRole('radio', { name: /Bookkeeper between jobs/ })
@@ -27,6 +28,6 @@ test('the character creator: a bookkeeper with red hair', async ({ page }) => {
   await page.screenshot({ path: `test-results/screens/creator-${test.info().project.name}.png`, fullPage: true });
   await startLife(page);
   await expect(page.getByRole('heading', { name: 'Your flat' })).toBeVisible();
-  await expect(page.getByText('€1100.00').first()).toBeVisible();
+  await expectMoney(page, '€1100.00');
   await expect(page.getByText(/Your certificate is in the folder/)).toBeVisible();
 });

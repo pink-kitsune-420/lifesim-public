@@ -233,6 +233,14 @@
     camX = pt.x;
     camY = pt.y;
     if (zoom < 0.72) zoom = 0.88;
+    // On a small map, step back until every place in the district is in view with its name.
+    const plots = worldMeta.curated.find((ch) => ch.districtId === districtId)?.plots ?? [];
+    if (!plots.length) return;
+    const [xs, ys] = [plots.map((p) => p.x), plots.map((p) => p.y)];
+    const [left, right, top, bottom] = [Math.min(...xs), Math.max(...xs), Math.min(...ys), Math.max(...ys)];
+    camX = pt.cx * WORLD_CHUNK_SIZE + (left + right) / 2;
+    camY = pt.cy * WORLD_CHUNK_SIZE + (top + bottom) / 2;
+    zoom = clampZoom(Math.min(zoom, (vpW - 120) / Math.max(1, right - left), (vpH - 110) / Math.max(1, bottom - top)));
   }
 
   function selectPlot(placeId: string) {

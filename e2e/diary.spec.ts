@@ -39,7 +39,7 @@ test('previously on load, and a diary in the Journal (M11)', async ({ page }) =>
 
   const journal = await openView(page, 'journal');
   await expect(journal.getByRole('heading', { name: 'Diary' })).toBeVisible();
-  await expect(journal.getByText('Monday, day 1', { exact: true })).toBeVisible();
+  await expect(journal.getByText('Monday, day 1', { exact: true }).first()).toBeVisible();
   await shot(page, 'm11-journal');
   expect(errors).toEqual([]);
 });

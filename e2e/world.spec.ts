@@ -1,4 +1,4 @@
-import { expect, goTo, test, startLife, customize } from './fixtures';
+import { expect, goTo, test, startLife, customize, expectMoney } from './fixtures';
 
 // T-701: pick a world, its scenario and world options on the title screen; the options shape the new game.
 test('the world picker: Linden City on hard starts with half the money', async ({ page }) => {
@@ -24,7 +24,7 @@ test('the world picker: Linden City on hard starts with half the money', async (
   await page.getByLabel('Name').fill('Robin');
   await startLife(page);
   await expect(page.getByRole('heading', { name: 'Your flat' })).toBeVisible();
-  await expect(page.getByText('€320.00').first()).toBeVisible();
+  await expectMoney(page, '€320.00');
 });
 
 test('the world picker: a life in Harrow Bay instead', async ({ page }) => {
