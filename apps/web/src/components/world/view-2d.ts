@@ -80,13 +80,15 @@ export function frameScale(width: number, height: number, tallM: number, wideM: 
 }
 
 /**
- * How far off the ground goes on in an outdoor view. From the side the land runs up to a horizon near the top of the
- * picture; tilted further, it fills the whole of it.
+ * How far off the ground goes on in an outdoor view. These views have no perspective, so a horizon would cut streets and
+ * houses off short: the ground fills the picture. `open` (0 to 1, see `skyOpens`) lets the sky in at the top of it, but
+ * not when looking down more steeply.
  */
-export function horizonDepth(tilt: number, height: number, eyeY: number, s: number, kz: number): number {
-  const horizonY = height * (0.2 - 0.9 * Math.max(0, tilt - 0.02));
+export function horizonDepth(tilt: number, height: number, eyeY: number, s: number, kz: number, open = 0): number {
+  const square = height * (0.2 - 0.9 * Math.max(0, tilt - 0.02));
+  const horizonY = square + (Math.min(square, -0.1 * height) - square) * (1 - open);
   // Beyond this, houses would be specks and the streets around them would take too long to draw.
-  return Math.max(12, Math.min(150, (eyeY - horizonY) / (s * kz)));
+  return Math.max(12, Math.min(220 - 70 * open, (eyeY - horizonY) / (s * kz)));
 }
 
 /** Keep a look-ahead short enough that whoever it is for stays well inside the picture. */
@@ -112,4 +114,30 @@ export function figureYawDeg(tilt: number, yawRad: number, square = true): numbe
   const turn = Math.abs(deg);
   // An exact profile hides half the face, so lean it slightly toward or away from the viewer.
   return turn > 74 && turn < 106 ? side * (turn > 95 ? 106 : 74) : deg;
+}
+
+/** How much of its colour a thing loses to the air between: more the further the view reaches, none in the near half. */
+export function hazeAt(away: number, depth: number): number {
+  const full = 0.24 + 0.38 * Math.min(1, depth / 70);
+  return full * Math.max(0, Math.min(1, (away / depth) * 2 - 1));
+}
+
+/** Metres past the edge of the land at which something `tall` has sunk out of sight behind it. */
+export const sunkAt = (tall: number) => Math.max(2.5, Math.min(24, tall / 0.35));
+
+/** Metres up in the air at which the sky starts to show, and at which it shows in full. */
+const SKY_FROM = 7;
+const SKY_FULL = 16;
+/** How far the ground has to fall away for there to be nothing in front of you but air. */
+const DROP = 9;
+
+/**
+ * How much of the sky an outdoor view shows, 0 to 1: only when the ground really ends. That is high up in the air, or
+ * where all that lies ahead is open water or land far below. `ahead` is what lies at the far side of the picture;
+ * `was` keeps it from coming and going at the water's edge.
+ */
+export function skyOpens(up: number, ahead: readonly { water: boolean; below: number }[], was = 0): number {
+  const high = Math.max(0, Math.min(1, (up - SKY_FROM) / (SKY_FULL - SKY_FROM)));
+  const clear = ahead.filter((a) => a.water || a.below > DROP).length;
+  return ahead.length && clear >= ahead.length * (was > 0.5 ? 0.85 : 1) ? 1 : high;
 }

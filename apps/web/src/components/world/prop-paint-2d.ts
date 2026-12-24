@@ -4,6 +4,7 @@ import { CHUNK_METRES, isTree, type OutdoorChunk, type OutdoorObject } from '../
 import { flagstones, floorKind, isPanelled, wallMarks } from '../../lib/world/room-themes';
 import { WALL_HEIGHT, type PlacedProp, type ScenePlan } from '../../lib/world/scene-plan';
 import { onFloor, paintGroundSpun, paintObjectSpun, paintPartsAt, spun, spunBox, type Spin } from './paint-spin-2d';
+import { hazeAt, sunkAt } from './view-2d';
 import { landView, paintLand } from './paint-land-2d';
 import { quarter, turnBounds, turnPoint, type QuarterTurn } from '../../lib/world/view-turn';
 import type { WorldAABB } from '../../lib/world/world-interfaces';
@@ -817,6 +818,10 @@ export function paintStreetGround(
   depth = 40,
   /** How high mountains stand in a direction, from `skylineAt`. */
   far?: (way: number) => number,
+  /** Also list what lies just past the edge of the land and still shows above it. */
+  past = false,
+  /** Nothing but water that way: no hills or rooftops stand behind it. */
+  sea = false,
 ): OutdoorObject[] {
   const { x: x0, z: zTop } = unproject(proj, 0, 0);
   const { x: x1, z: zBottom } = unproject(proj, width, height);
@@ -843,9 +848,9 @@ export function paintStreetGround(
     g.addColorStop(1, sky.horizon);
     ctx.fillStyle = g;
     ctx.fillRect(0, 0, width, horizon + 1);
-    if (far) paintFarMountains(ctx, far, horizon, proj.s, width, under(focus.x, focus.z), under(focus.x, focus.z - 1), sky.horizon);
+    if (far && !sea) paintFarMountains(ctx, far, horizon, proj.s, width, under(focus.x, focus.z), under(focus.x, focus.z - 1), sky.horizon);
     const here = under(focus.x, focus.z).chunk;
-    if (here?.town && !here.old) {
+    if (here?.town && !here.old && !sea) {
       // Distant rooftops slide by more slowly than the street
       for (const [rate, tall, alpha] of [
         [0.25, 7, 0.16],
@@ -860,7 +865,7 @@ export function paintStreetGround(
           ctx.fillRect(i * step - shift, horizon - h, step * 0.8, h + 1);
         }
       }
-    } else {
+    } else if (!sea) {
       // Out in the country: far hills, the nearer ones wooded.
       for (const [rate, tall, long, c] of [
         [0.12, 2.9, 34, '#93a9b4'],
@@ -938,7 +943,7 @@ export function paintStreetGround(
     const [r, g, b] = sky.horizon.match(/\d+/g) ?? [190, 210, 220];
     const low = horizon + (py(proj, 0, focus.z) - horizon) * 0.5;
     const haze = ctx.createLinearGradient(0, horizon, 0, low);
-    haze.addColorStop(0, `rgba(${r}, ${g}, ${b}, 0.62)`);
+    haze.addColorStop(0, `rgba(${r}, ${g}, ${b}, ${hazeAt(depth, depth)})`);
     haze.addColorStop(1, `rgba(${r}, ${g}, ${b}, 0)`);
     ctx.fillStyle = haze;
     ctx.fillRect(0, horizon - 40 * proj.s * proj.ky, width, low - horizon + 40 * proj.s * proj.ky);
@@ -952,19 +957,26 @@ export function paintStreetGround(
       if (real.h * proj.s < 5) return false;
       const o = spunBox(spin, real);
       const zf = o.z + o.d / 2;
-      return !(o.x + o.w / 2 + 1 < x0 || o.x - o.w / 2 - 1 > x1 || zf < zFar || o.z - o.d / 2 > zBottom + ((o.y + o.h) * proj.ky) / proj.kz);
+      return !(
+        o.x + o.w / 2 + 1 < x0 ||
+        o.x - o.w / 2 - 1 > x1 ||
+        zf < zFar - (past ? sunkAt(real.h) : 0) ||
+        o.z - o.d / 2 > zBottom + ((o.y + o.h) * proj.ky) / proj.kz
+      );
     })
     .sort((a, b) => a.z + a.d / 2 - (b.z + b.d / 2));
 }
 
 /** Whether something stands between the viewer and someone at `who`, both as the view has them before the spin. */
+/** Something that only hides your feet can stay as it is. */
+const KNEE = 0.5;
 export function coversSomeone(o: OutdoorObject, who: { x: number; y?: number; z: number }, proj: Projection2D, spin: Spin | null): boolean {
   // From their feet straight toward the viewer: does that line meet the ground this stands on, and how soon?
   // Trees are round, and spread wider than the trunk that blocks the way.
   const round = isTree(o);
   const [me, it] = round ? [spun(spin, who.x, who.z), spun(spin, o.x, o.z)] : [who, o];
   const [dx, dz] = spin && !round ? [-spin.sin, spin.cos] : [0, 1];
-  const w = (round ? 2.6 : o.w) / 2 + 0.15;
+  const w = (round ? o.parts.reduce((m, p) => Math.max(m, Math.abs(p.x) * 2 + p.w), 2.6) : o.w) / 2 + 0.15;
   let [from, to] = [0.05, Infinity];
   for (const [at, along, half] of [
     [me.x - it.x, dx, w],
@@ -979,10 +991,19 @@ export function coversSomeone(o: OutdoorObject, who: { x: number; y?: number; z:
     to = Math.min(to, Math.max(a, b));
   }
   // What is in front stands lower on screen, so it has to be tall enough to reach back up over them.
-  return from < to && from * proj.kz < (o.y + o.h - (who.y ?? 0)) * proj.ky;
+  return from < to && from * proj.kz < (o.y + o.h - (who.y ?? 0) - KNEE) * proj.ky;
 }
 
-/** One building, tree or bench. `gone` from 0 to 1 makes way for whoever it covers: buildings are cut down, the rest turns see-through. */
+/** Seen side-on, the steps to either side of you that a house may not wall in. */
+const ELBOW_ROOM = 2.5;
+/** Whether something has to make way: it hides you or, for a house seen square from the side, the next few steps. */
+export function inTheWay(o: OutdoorObject, who: { x: number; y?: number; z: number }, proj: Projection2D, spin: Spin | null): boolean {
+  if (coversSomeone(o, who, proj, spin)) return true;
+  if (spin || o.kind !== 'building' || proj.kz >= 0.5) return false;
+  return [-ELBOW_ROOM, ELBOW_ROOM].some((dx) => coversSomeone(o, { ...who, x: who.x + dx }, proj, null));
+}
+
+/** One building, tree or bench. `gone` from 0 to 1 makes way for whoever it covers: buildings are lowered to an outline, the rest turns see-through. */
 export function paintOutdoorObject(
   ctx: CanvasRenderingContext2D,
   o: OutdoorObject,
@@ -998,13 +1019,19 @@ export function paintOutdoorObject(
     const wall = o.parts.find((q) => q.s === 'box' && Math.max(q.w / o.w, q.d / o.d) > 0.8 && q.h > 2)?.c ?? '#c9b8a4';
     ctx.save();
     onFloor(ctx, proj, spin);
-    ctx.fillStyle = tone(wall, 0.35);
+    // Boards, so that it reads as a house with its top off.
+    ctx.fillStyle = '#a5845f';
     ctx.fillRect(o.x - o.w / 2, o.z - o.d / 2, o.w, o.d);
+    ctx.fillStyle = 'rgba(70, 46, 28, 0.32)';
+    for (let z = o.z - o.d / 2 + 0.55; z < o.z + o.d / 2; z += 0.55) ctx.fillRect(o.x - o.w / 2, z, o.w, 0.035);
     ctx.restore();
     paintPartsAt(ctx, lowWalls(o, wall), spun(spin, o.x, o.z).x, 0, spun(spin, o.x, o.z).z, spin?.a ?? 0, proj, look);
   }
-  ctx.globalAlpha *= o.kind === 'building' ? 1 - gone : 1 - 0.58 * gone;
-  if (ctx.globalAlpha > 0.01) {
+  // A building goes down, solid all the way; a tree or a car stays up and lets you show through.
+  const sinks = o.kind === 'building';
+  if (sinks) proj = { ...proj, ky: proj.ky * (1 - gone) };
+  else ctx.globalAlpha *= 1 - 0.58 * gone;
+  if (!sinks || gone < 1) {
     const draw = (on: CanvasRenderingContext2D) => (spin ? paintObjectSpun(on, o, proj, look, spin) : paintSquareOn(on, o, proj, look));
     if (BIG_STONE.has(o.kind) && ctx.globalAlpha < 0.99) fadedWhole(ctx, draw);
     else draw(ctx);
@@ -1012,9 +1039,58 @@ export function paintOutdoorObject(
   ctx.restore();
 }
 
-const cutDown = new WeakMap<OutdoorObject, PropPart[]>();
+/** How strong the air's tint is, in steps, so that a whole street shares a few colours. */
+const HAZE_STEPS = 16;
+/** Kept per strength, since lamps and cars at different distances share one set of parts. */
+const hazy = new WeakMap<object, Map<string, unknown>>();
+const mixed = new Map<string, string>();
+function mixIn(hex: string, sky: readonly number[], k: number): string {
+  if (!/^#[0-9a-f]{6}$/i.test(hex)) return hex;
+  const key = `${hex}|${sky.join()}|${k}`;
+  let c = mixed.get(key);
+  if (!c) {
+    if (mixed.size > 6000) mixed.clear();
+    const part = (i: number) => {
+      const v = parseInt(hex.slice(1 + i * 2, 3 + i * 2), 16);
+      return Math.round(v + (sky[i]! - v) * k)
+        .toString(16)
+        .padStart(2, '0');
+    };
+    mixed.set(key, (c = `#${part(0)}${part(1)}${part(2)}`));
+  }
+  return c;
+}
+/** The colour of the air at the far edge of the land. */
+export const airOf = (sky: { horizon: string }): readonly number[] =>
+  (sky.horizon.match(/\d+/g) ?? [190, 210, 220]).slice(0, 3).map((n) => Math.round(+n / 6) * 6);
+
+/**
+ * A thing as it looks through `k` (0 to 1) of haze: still solid, but nearer the colour of the sky. Things in the
+ * distance are never drawn see-through, or the horizon would show in the middle of a house.
+ */
+export function inHaze<T extends object>(thing: T, air: readonly number[], k: number): T {
+  const step = Math.round(k * HAZE_STEPS) / HAZE_STEPS;
+  if (step <= 0) return thing;
+  const key = `${air.join()}|${step}`;
+  let kept = hazy.get(thing);
+  if (!kept) hazy.set(thing, (kept = new Map()));
+  const was = kept.get(key);
+  if (was) return was as T;
+  const tint = (v: unknown): unknown => {
+    if (typeof v === 'string') return mixIn(v, air, step);
+    if (Array.isArray(v)) return typeof v[0] === 'object' ? v.map(tint) : v;
+    if (!v || typeof v !== 'object') return v;
+    return Object.fromEntries(Object.entries(v).map(([name, x]) => [name, name === 'pts' || name === 'at' || name === 'n' ? x : tint(x)]));
+  };
+  const it = tint(thing) as T;
+  if (kept.size >= HAZE_STEPS * 2) kept.clear();
+  kept.set(key, it);
+  return it;
+}
+
+const cutDown = new WeakMap<readonly PropPart[], PropPart[]>();
 function lowWalls(o: OutdoorObject, c: string): PropPart[] {
-  let parts = cutDown.get(o);
+  let parts = cutDown.get(o.parts);
   if (!parts) {
     const t = 0.28;
     const low = (x: number, z: number, w: number, d: number): PropPart => ({ s: 'box', x, y: 0, z, w, h: 0.35, d, c });
@@ -1024,7 +1100,7 @@ function lowWalls(o: OutdoorObject, c: string): PropPart[] {
       low((o.w - t) / 2, 0, t, o.d - t * 2),
       low(0, (o.d - t) / 2, o.w, t),
     ];
-    cutDown.set(o, parts);
+    cutDown.set(o.parts, parts);
   }
   return parts;
 }

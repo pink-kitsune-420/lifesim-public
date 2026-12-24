@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { coversSomeone, paintOrder } from '../src/components/world/prop-paint-2d';
+import { airOf, coversSomeone, inHaze, inTheWay, paintOrder } from '../src/components/world/prop-paint-2d';
 import { orderFrom, spinAbout, spun, spunBox } from '../src/components/world/paint-spin-2d';
 import {
   chibiAt,
@@ -10,12 +10,14 @@ import {
   glide,
   nextEighth,
   capLead,
+  hazeAt,
   horizonDepth,
+  skyOpens,
   settleHeading,
   splitHeading,
   swingLeft,
 } from '../src/components/world/view-2d';
-import { buildFacade } from '../src/lib/world/open-world';
+import { buildFacade, type OutdoorObject } from '../src/lib/world/open-world';
 import { PinchTracker } from '../src/lib/world/pinch';
 import { turnPoint } from '../src/lib/world/view-turn';
 import { framingFor, leadFor } from '../src/lib/world/camera-sense';
@@ -32,6 +34,47 @@ describe('2D framing', () => {
         // Sky only when looking along the street, and never a gap below it.
         expect(top).toBeLessThan(tilt < 0.25 ? 330 : 1);
       }
+  });
+
+  it('fills the picture with ground at every zoom, and lets the sky in only where the ground ends', () => {
+    const f = framingAt(0);
+    const top = (zoom: number, open: number, w = 1920, h = 860) => {
+      const s = frameScale(w, h, f.streetM, f.streetWideM, zoom);
+      return h * f.streetAt - horizonDepth(0, h, h * f.streetAt, s, f.kz, open) * s * f.kz;
+    };
+    for (const zoom of [0.3, 0.71, 1, 2.6]) {
+      expect(top(zoom, 0)).toBeLessThan(0);
+      expect(top(zoom, 0, 390, 746)).toBeLessThan(0);
+    }
+    expect(top(1, 1)).toBeGreaterThan(100);
+
+    const [land, sea, chasm] = [
+      { water: false, below: 0 },
+      { water: true, below: 0 },
+      { water: false, below: 20 },
+    ];
+    expect(skyOpens(0, [land, land])).toBe(0);
+    expect(skyOpens(1.2, [land, land])).toBe(0);
+    expect(skyOpens(30, [land, land])).toBe(1);
+    expect(skyOpens(0, [sea, sea, chasm])).toBe(1);
+    // One bank or street in the way is enough to keep the ground going.
+    expect(skyOpens(0, [sea, sea, land])).toBe(0);
+    expect(skyOpens(0, [])).toBe(0);
+  });
+
+  it('tints what is far off with the air and leaves it solid', () => {
+    const house = { kind: 'building', parts: [{ s: 'box', x: 0, y: 0, z: 0, w: 1, h: 1, d: 1, c: '#804020', pts: [[0, 1]] }] };
+    const air = airOf({ horizon: 'rgb(200, 220, 230)' });
+    expect(inHaze(house, air, 0)).toBe(house);
+    const far = inHaze(house, air, hazeAt(100, 100));
+    expect(far.parts[0]!.c).toMatch(/^#[0-9a-f]{6}$/);
+    expect(far.parts[0]!.c).not.toBe('#804020');
+    expect({ ...far.parts[0]!, c: '#804020' }).toEqual(house.parts[0]);
+    // Shared shapes are kept at every distance, not worked out again each frame.
+    expect(inHaze(house, air, 0.2)).not.toBe(far);
+    expect(inHaze(house, air, hazeAt(100, 100))).toBe(far);
+    // Near by, nothing is lost to it.
+    expect(hazeAt(8, 17)).toBe(0);
   });
 
   it('keeps every ride on screen at top speed, on a desktop and a phone, in every direction', () => {
@@ -154,6 +197,26 @@ describe('moving the camera', () => {
       expect(coversSomeone(house, { x: 0, z: -5 }, proj, null)).toBe(true);
       expect(coversSomeone(house, { x: 0, z: -60 }, proj, null)).toBe(false);
     }
+  });
+
+  it('lowers a house only when it hides you or walls you in, never for being nearer the viewer', () => {
+    const at = (x: number, z: number) =>
+      ({ id: 'h', kind: 'building', x, y: 0, z, w: 10, d: 8, h: 7, turns: 0, parts: [] }) as unknown as OutdoorObject;
+    const you = { x: 0, z: 0 };
+    const side = { s: 80, kz: 0.3, ky: 1, ox: 0, oy: 0 };
+    expect(inTheWay(at(0, 8), you, side, null)).toBe(true);
+    expect(inTheWay(at(6.5, 8), you, side, null)).toBe(true);
+    expect(inTheWay(at(12, 8), you, side, null)).toBe(false);
+    expect(inTheWay(at(0, -8), you, side, null)).toBe(false);
+    // From above there is no wall to look over.
+    expect(inTheWay(at(6.5, 8), you, { ...side, kz: 1, ky: 0.55 }, null)).toBe(false);
+  });
+
+  it('leaves a parked car solid when it only hides your feet, and clears one that hides you', () => {
+    const car = { id: 'c', kind: 'car', x: 0, y: 0, z: 0, w: 4.4, d: 1.8, h: 1.45, turns: 0, parts: [] } as unknown as OutdoorObject;
+    const proj = { s: 80, kz: 0.3, ky: 1, ox: 0, oy: 0 };
+    expect(coversSomeone(car, { x: 0, z: -4.5 }, proj, null)).toBe(false);
+    expect(coversSomeone(car, { x: 0, z: -1.2 }, proj, null)).toBe(true);
   });
 
   it('keeps panes over frames and bars over panes on a building front, from both sides', () => {

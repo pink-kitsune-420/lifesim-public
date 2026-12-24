@@ -150,8 +150,12 @@ function house(w: number, d: number, style: HouseStyle, seed: number, named: boo
   }
   const side = rnd() < 0.5 ? -1 : 1;
   const top = h + (style.gabled ? w * 0.56 : deep * 0.5) + 0.5;
+  // It comes out of the roof where the slope is, not from the eaves up.
+  const rise = style.gabled ? Math.min(4.4, w * 0.56) : Math.min(3.5, deep * 0.42);
+  const off = style.gabled ? (w * 0.36 + 0.45) / ((w + thick) / 2) : (d * 0.12 + back + 0.4) / ((deep + thick * 1.4) / 2);
+  const foot = h - 0.15 + rise * Math.max(0, 1 - off);
   parts.push(
-    box(side * w * 0.36, h - 0.2, -d * 0.12, 0.9, top - h, 0.8, shade(TOWN_STONE, -0.1)),
+    box(side * w * 0.36, foot, -d * 0.12, 0.9, top - 0.2 - foot, 0.8, shade(TOWN_STONE, -0.1)),
     box(side * w * 0.36, top - 0.2, -d * 0.12, 1.06, 0.18, 0.96, shade(TOWN_STONE, 0.05)),
   );
   if (named) {

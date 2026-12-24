@@ -46,7 +46,7 @@
   import { splitAtNeck, type AnimalShape } from '../../lib/world/animal-body';
   import { onFloor, orderFrom, paintPartsAt, paintRoomSpun, shadowAt, spinAbout, spun, spunBox, type Spin } from './paint-spin-2d';
   import {
-    coversSomeone,
+    inTheWay,
     paintDark,
     paintNight,
     paintOutdoorObject,
@@ -59,6 +59,8 @@
     px as projX,
     py as projY,
     unproject,
+    airOf,
+    inHaze,
     type PaintLook,
     type Projection2D,
   } from './prop-paint-2d';
@@ -70,7 +72,10 @@
     glide,
     nextEighth,
     capLead,
+    hazeAt,
     horizonDepth,
+    skyOpens,
+    sunkAt,
     settleHeading,
     splitHeading,
     swingLeft,
@@ -182,6 +187,9 @@
   /** A turn under way: how far round it still has to go, and where the picture was when it began. */
   let swing: { by: number; since: number; from: { s: number; x: number; y: number } } | null = null;
   const SWING_MS = 520;
+  /** How much of the sky shows, eased, so the horizon glides in and out. */
+  let sky01 = 0;
+  let skySeen = false;
   /** How far the picture is off the quarter turn right now. */
   const offSquare = () => lean + (swing ? swing.by * swingLeft(performance.now() - swing.since, SWING_MS) : 0);
   const heading = () => turn * (Math.PI / 2) + lean;
@@ -962,10 +970,66 @@
       const lit = snap.daylight01;
       const look: PaintLook = { ink: activeRenderStyle.lineArt.lineArtAmount > 0.1 ? activeRenderStyle.lineArt.inkColor : null, daylight: lit };
       const open = worldCtrl.getOpenWorld();
-      const depth = horizonDepth(tilted, ch, vh * cfg.streetAt + cameraUp * s * ky, s, kz);
+      const eyeY = vh * cfg.streetAt + cameraUp * s * ky;
+      // The sky shows only where the ground ends: what is there from where the horizon would be to well past it?
+      const yonder: { water: boolean; below: number }[] = [];
+      const nearest = horizonDepth(tilted, ch, eyeY, s, kz, 1);
+      if (outside && projY(proj, underfoot, eye.z - nearest) > 0)
+        for (const far of [0, 18, 40, 70])
+          for (const across of [-0.5, -0.25, 0, 0.25, 0.5]) {
+            const v = unspun(eye.x + (across * cw) / s, eye.z - nearest - far);
+            const p = unturnPoint(v.x, v.z, turn);
+            yonder.push({ water: open.overWater(p.x, p.z), below: underfoot - open.groundAt(p.x, p.z) });
+          }
+      const skyWant = outside ? skyOpens(me.y - underfoot, yonder, sky01) : 0;
+      if (Math.abs(skyWant - sky01) > 0.004) {
+        sky01 = reducedMotionNow() || !skySeen ? skyWant : sky01 + (skyWant - sky01) * (1 - Math.exp(-drawDt * 2.5));
+        settling = true;
+      } else sky01 = skyWant;
+      skySeen = true;
+      let depth = horizonDepth(tilted, ch, eyeY, s, kz, sky01);
+      const air = airOf(snap.sky);
+      /** Where the land ends, and whether that is in the picture. */
+      let zEnd = eye.z - depth;
+      const ridgeAt = (x: number) => {
+        const p = unspun(x, zEnd);
+        return projY(proj, lift(p.x, p.z), zEnd);
+      };
+      const lowestRidge = () => Math.max(...[0, 0.25, 0.5, 0.75, 1].map((k) => ridgeAt(unproject(proj, cw * k, 0).x)));
+      // Where the land dips in the distance, look further, so that no edge shows.
+      for (let i = 0; i < 3 && outside && sky01 < 1; i++) {
+        const short = lowestRidge() + 60;
+        if (short <= 0) break;
+        depth = Math.min(220, depth + (short / (s * kz)) * (1 - sky01));
+        zEnd = eye.z - depth;
+      }
+      const landEnds = outside && lowestRidge() > -40;
+      let ridge: [number, number][] | null = null;
+      /** How much the air tints something whose near side is at `front`. */
+      const hazeOf = (front: number) => (outside ? hazeAt(eye.z - front, depth) : 0);
+      /** Whether something is so far past the edge of the land that none of it shows. */
+      const sunk = (front: number, tall: number) => outside && zEnd - front > (landEnds ? sunkAt(tall) : 2);
+      /**
+       * Draw something solid out of doors. What lies past the edge of the land stands behind it, lower the further
+       * off, so that it comes up over the horizon as you walk toward it.
+       */
+      const overRidge = (at: { x: number; y: number; front: number }, tall: number, draw: () => void) => {
+        const past = zEnd - at.front;
+        if (!landEnds || past <= 0) return draw();
+        ridge ??= Array.from({ length: Math.ceil(cw / 24) + 2 }, (_, i) => [i * 24 - 2, ridgeAt(unproject(proj, i * 24 - 2, 0).x)]);
+        ctx.save();
+        ctx.beginPath();
+        ctx.moveTo(-2, -2);
+        for (const [x, y] of ridge) ctx.lineTo(x, y + 0.5);
+        ctx.lineTo(ridge[ridge.length - 1]![0], -2);
+        ctx.clip();
+        ctx.translate(0, ridgeAt(at.x) - projY(proj, at.y, at.front) + (past / sunkAt(tall)) * tall * s * ky);
+        draw();
+        ctx.restore();
+      };
       // Far enough for the corners of the picture whichever way it is turned, and for what stands just below it.
       const reach = Math.max(
-        Math.hypot(cw / s / 2, Math.min(depth, ch / (s * kz) + (cameraUp * ky) / kz)),
+        Math.hypot(cw / s / 2, Math.min(depth + (landEnds ? 20 : 0), ch / (s * kz) + (cameraUp * ky) / kz)),
         (ch * (1 - cfg.streetAt)) / (s * kz) + 14,
       );
       const lamps: { x: number; y: number; r: number; c?: string }[] = [];
@@ -1001,6 +1065,10 @@
         // Turning sweeps the skyline past.
         const round = turn * (Math.PI / 2) + off;
         const scroll = focus.x * Math.cos(round) + focus.z * Math.sin(round) - Math.sin(round) * 40;
+        const grassAt = (x: number, z: number) => {
+          const p = unturnPoint(x, z, turn);
+          return open.chunkAt(p.x, p.z)?.ground[0]?.c ?? '#86ae70';
+        };
         const objects = paintStreetGround(
           ctx,
           chunks,
@@ -1015,28 +1083,38 @@
           turn,
           depth,
           skylineAt(session.game!.world, focus.x, focus.z),
+          landEnds,
+          yonder.length > 0 && yonder.every((y) => y.water),
         );
         for (const o of objects) {
           const b = spunBox(spin, o);
           if (o.kind === 'building') walls.push(o);
           tops.push({ x: o.x, z: o.z, w: o.w, d: o.d, top: o.y + o.h });
-          // Seen side-on, buildings across the road would stand between us and the player.
-          const across = makeWay(`${o.id}|across`, kz < 0.5 && o.kind === 'building' && b.z > eye.z);
-          const gone = makeWay(o.id, across < 1 && coversSomeone(o, cover, proj, spin));
-          // Comes out of the haze instead of popping up.
-          const clear = Math.min(1, Math.max(0, (b.z + b.d / 2 - eye.z + depth) / (o.kind === 'crag' || o.kind === 'cave' ? 2.5 : 9)));
-          if (across < 1)
-            layers.push({
-              ...solid(o, 0, o.h),
-              z: o.z + o.d / 2,
-              draw: () => {
-                ctx.save();
-                ctx.globalAlpha = (1 - across) * clear;
-                paintOutdoorObject(ctx, o, proj, look, gone, spin);
-                ctx.restore();
-              },
-            });
-          if (o.kind === 'street-lamp') lamps.push({ x: projX(proj, b.x), y: projY(proj, o.y + o.h * 0.9, b.z), r: 3.2 * s });
+          // Only what hides you makes way. The rest stays as it is, wherever it stands in the picture.
+          const gone = makeWay(o.id, inTheWay(o, cover, proj, spin));
+          const front = b.z + b.d / 2;
+          const seenAs = { ...o, parts: inHaze(o.parts, air, hazeOf(front)) };
+          // Turned, a house at the edge of the land has corners beyond it: they stand on a rise.
+          const rise = spin && landEnds && o.kind === 'building' && b.z - b.d / 2 < zEnd;
+          layers.push({
+            ...solid(o, 0, o.h),
+            z: o.z + o.d / 2,
+            draw: () => {
+              overRidge({ x: b.x, y: o.y, front }, o.h, () => {
+                if (rise) {
+                  ctx.save();
+                  onFloor(ctx, raised(proj, o.y), spin);
+                  ctx.fillStyle = inHaze({ c: grassAt(o.x, o.z) }, air, hazeAt(depth, depth)).c;
+                  ctx.beginPath();
+                  ctx.roundRect(o.x - o.w / 2 - 1.6, o.z - o.d / 2 - 1.6, o.w + 3.2, o.d + 3.2, 2);
+                  ctx.fill();
+                  ctx.restore();
+                }
+                paintOutdoorObject(ctx, seenAs, proj, look, gone, spin);
+              });
+            },
+          });
+          if (o.kind === 'street-lamp' && front > zEnd) lamps.push({ x: projX(proj, b.x), y: projY(proj, o.y + o.h * 0.9, b.z), r: 3.2 * s });
         }
         for (const st of stations) {
           const at = turnPoint(st.x, st.z, turn);
@@ -1114,7 +1192,9 @@
           draw: () => {
             ctx.save();
             ctx.globalAlpha = 1 - gone * 0.55;
-            paintPartsAt(ctx, t.parts, at.x, t.y, at.z, yaw, proj, look);
+            overRidge({ x: at.x, y: t.y, front: at.z }, t.h, () =>
+              paintPartsAt(ctx, inHaze(t.parts, air, hazeOf(at.z)), at.x, t.y, at.z, yaw, proj, look),
+            );
             ctx.restore();
           },
         });
@@ -1142,8 +1222,7 @@
         const [c, n] = [Math.abs(Math.cos(yaw)), Math.abs(Math.sin(yaw))];
         const box = propScreenBox({ ...at, y: a.y, w: a.w * c + a.d * n, d: a.d * c + a.w * n, h: a.h }, proj);
         if (box.x > cw || box.x + box.w < 0 || box.y > ch || box.y + box.h < 0) continue;
-        const clear = zone.kind === 'exterior' ? Math.min(1, Math.max(0, (at.z - eye.z + depth) / 9)) : 1;
-        if (clear <= 0) continue;
+        if (sunk(at.z, a.h)) continue;
         const spot = { ...at, y: a.y, yaw };
         const ground = a.y - lift(t.x, t.z);
         const foot = Math.min(0.5, a.d * 0.3);
@@ -1153,15 +1232,14 @@
             z,
             draw: () => {
               ctx.save();
-              ctx.globalAlpha = clear;
-              if (shadow) {
+              if (shadow && (!outside || at.z > zEnd)) {
                 ctx.fillStyle = 'rgba(20, 14, 18, 0.24)';
                 ctx.beginPath();
                 const [wide, deep] = [(a.w * c + a.d * n) * 0.46 * s, Math.max(2, (a.d * c + a.w * n) * 0.46 * s * kz)];
                 ctx.ellipse(projX(proj, at.x), projY(proj, a.y - Math.max(0, ground), at.z), wide, deep, 0, 0, Math.PI * 2);
                 ctx.fill();
               }
-              paintAnimal(ctx, shape, spot, proj, look);
+              overRidge({ x: at.x, y: a.y, front: at.z }, a.h, () => paintAnimal(ctx, inHaze(shape, air, hazeOf(at.z)), spot, proj, look));
               ctx.restore();
             },
           });
@@ -1185,9 +1263,8 @@
         const wide = { ...at, y: t.y, w: t.w * c + t.d * n, d: t.d * c + t.w * n, h: t.h };
         const box = propScreenBox(wide, proj);
         if (box.x > cw || box.x + box.w < 0 || box.y > ch || box.y + box.h < 0 || (t.h * s < 5 && t.w < 1)) continue;
-        // Out of the haze with the rest of the street.
-        const clear = Math.min(1, Math.max(0, (at.z - eye.z + depth) / 9));
-        if (clear <= 0) continue;
+        const front = at.z + wide.d / 2;
+        if (sunk(front, t.h)) continue;
         layers.push({
           ...solid(
             {
@@ -1201,10 +1278,9 @@
           ),
           z: t.z + 0.01,
           draw: () => {
-            ctx.save();
-            ctx.globalAlpha = clear;
-            paintPartsAt(ctx, t.parts, at.x, t.y, at.z, yaw, proj, look);
-            ctx.restore();
+            overRidge({ x: at.x, y: t.y, front }, t.h, () =>
+              paintPartsAt(ctx, inHaze(t.parts, air, hazeOf(front)), at.x, t.y, at.z, yaw, proj, look),
+            );
           },
         });
       }
@@ -1303,7 +1379,7 @@
         const above = Math.max(0, actor.y - actor.floorY);
         const rise = Math.max(0, actor.y - lift(actor.x, actor.z));
         const land = projY(proj, actor.floorY, at.z);
-        if (ax < -figureH || ax > cw + figureH || feet < -20 || feet > ch + figureH) continue;
+        if (ax < -figureH || ax > cw + figureH || feet < -20 || feet > ch + figureH || (outside && landEnds && at.z < zEnd)) continue;
         const selected = actor.id === selectedNpcId;
         const wantDeg = figureYawDeg(tilted, actor.yawRad + (spin?.a ?? 0), !lean);
         const hadDeg = facings.get(actor.id);
