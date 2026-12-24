@@ -71,5 +71,17 @@
   }
   button {
     min-height: 44px;
+    padding: 0.5rem 1rem;
+    border: 1px solid var(--line);
+    border-radius: 8px;
+    background: transparent;
+    color: var(--paper);
+    cursor: pointer;
+  }
+  .primary {
+    border-color: transparent;
+    background: var(--sodium);
+    color: var(--ink-on-accent);
+    font-weight: 700;
   }
 </style>

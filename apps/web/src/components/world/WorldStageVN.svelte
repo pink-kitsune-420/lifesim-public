@@ -1,7 +1,7 @@
 <script lang="ts">
   import { skylineAt } from '../../lib/world/skyline';
   import { onDestroy, onMount } from 'svelte';
-  import { isAdultHooksAllowed, roomsOfPlace } from '@lifesim/bundled';
+  import { boutOf, isAdultHooksAllowed, roomsOfPlace } from '@lifesim/bundled';
   import { ADULT_AGE, SLOTS, fmtClock } from '@lifesim/engine';
   import { currentArtStyle } from '../../lib/art-style.svelte';
   import {
@@ -167,7 +167,14 @@
   });
 
   const recentLines = $derived(showHistory ? entries.slice(-14) : entries.slice(-3));
-  const focusedNpc = $derived(roomNpcs.find((n) => n.id === focusedNpcId) ?? roomNpcs[0] ?? null);
+  /** Whoever you are fighting has all your attention. */
+  const foeId = $derived.by(() => {
+    session.version;
+    return session.game ? (boutOf(session.game.world)?.foe ?? null) : null;
+  });
+  const focusedNpc = $derived(roomNpcs.find((n) => n.id === (foeId ?? focusedNpcId)) ?? roomNpcs[0] ?? null);
+  /** Fights and spells take the story's place for as long as they last. */
+  const aside = $derived((!!street.fight.view || !!street.magic) && !showHistory);
   const activeDialogSpeaker = $derived.by(() => {
     session.version;
     const g = session.game;
@@ -247,7 +254,7 @@
       const cad = motionStepper.step(rawDt, elapsed, effectiveMotionPolicy);
       animElapsed = cad.animElapsed;
 
-      const sig = [zone.zoneId, activeRenderStyle.id, effectiveCadence, activeWear, cw, ch, focusedNpcId ?? '', session.version].join('|');
+      const sig = [zone.zoneId, activeRenderStyle.id, effectiveCadence, activeWear, cw, ch, foeId ?? focusedNpcId ?? '', session.version].join('|');
       if (!dirty && !resized && sig === lastSig) {
         const minIdleGapMs = Math.max(120, lastDrawCostMs * 2.5);
         if (!cad.advanced || nowMs - lastDrawMs < minIdleGapMs) return;
@@ -267,7 +274,7 @@
         artStyle: art,
         wearMode: activeWear,
         adultAllowed,
-        selectedNpcId: focusedNpcId,
+        selectedNpcId: foeId ?? focusedNpcId,
         cadenceOverride,
         elapsedSeconds: animElapsed,
       });
@@ -443,11 +450,18 @@
         {/each}
       </div>
     {/if}
-    {#if street.fight.view}<FightHud fight={street.fight} compact />{:else if street.magic}<SpellBook
+    {#if street.fight.view}<FightHud
+        fight={street.fight}
+        compact
+        told={recentLines
+          .slice(-2)
+          .map((l) => l.text)
+          .join(' ')}
+      />{:else if street.magic}<SpellBook {street} compact />{:else if street.putting}<PutPicker
         {street}
         compact
-      />{:else if street.putting}<PutPicker {street} compact />{:else if street.caring}<AnimalCare {street} compact />{/if}
-    {#if around.length > 0 && !showHistory && !street.putting && !street.caring && !street.magic && !street.fight.view}
+      />{:else if street.caring}<AnimalCare {street} compact />{/if}
+    {#if (around.length > 0 || street.caster) && !showHistory && !street.putting && !street.caring && !street.magic && !street.fight.view}
       <div class="vn-around" role="group" aria-label="Around you">
         {#each around as thing (thing.id)}
           <button
@@ -464,44 +478,46 @@
                 : `${thing.verb}: ${thing.label}`}
           </button>
         {/each}
+        {#if street.caster}<button type="button" class="cast-chip" onclick={() => street.openSpells()}>Spells</button>{/if}
       </div>
     {/if}
     {#if notice}<p class="vn-notice" role="status">{notice}</p>{/if}
-    <div class="vn-dialogue-head">
-      <span class="vn-speaker" data-testid="vn-speaker">{activeSpeakerName}</span>
-      <div class="vn-actions">
-        {#if onPlayCutscene}
-          <button type="button" class="vn-cutscene-btn" onclick={onPlayCutscene}>▶ Cutscene</button>
-        {/if}
-        <button type="button" class:active={showHistory} aria-pressed={showHistory} onclick={() => (showHistory = !showHistory)}>
-          {showHistory ? 'Compact' : 'History'}
-        </button>
-        {#if focusedNpc}
-          <button
-            type="button"
-            onclick={(e) => {
-              street.greet(focusedNpc.id);
-              if (onInspectNpc) onInspectNpc(focusedNpc.id);
-              else ui.open('person', e.currentTarget, { id: focusedNpc.id });
-            }}
-          >
-            Interact with {focusedNpc.shortName}
+    {#if !aside}<div class="vn-dialogue-head">
+        <span class="vn-speaker" data-testid="vn-speaker">{activeSpeakerName}</span>
+        <div class="vn-actions">
+          {#if onPlayCutscene}
+            <button type="button" class="vn-cutscene-btn" onclick={onPlayCutscene}>▶ Cutscene</button>
+          {/if}
+          <button type="button" class:active={showHistory} aria-pressed={showHistory} onclick={() => (showHistory = !showHistory)}>
+            {showHistory ? 'Compact' : 'History'}
           </button>
-        {/if}
+          {#if focusedNpc}
+            <button
+              type="button"
+              onclick={(e) => {
+                street.greet(focusedNpc.id);
+                if (onInspectNpc) onInspectNpc(focusedNpc.id);
+                else ui.open('person', e.currentTarget, { id: focusedNpc.id });
+              }}
+            >
+              Interact with {focusedNpc.shortName}
+            </button>
+          {/if}
+        </div>
       </div>
-    </div>
-    <div class="vn-lines">
-      <div class="vn-lines-inner">
-        {#if ambience && !showHistory}<p class="vn-ambience">{street.area ? `Out in the ${street.area}.` : ambience}</p>{/if}
-        {#each recentLines as line (line.seq)}
-          <p class="vn-line {line.kind}">
-            {#if line.kind === 'choice'}<time>{fmtClock(line.t)}</time>
-            {/if}{line.text}
-          </p>
-        {/each}
+      <div class="vn-lines">
+        <div class="vn-lines-inner">
+          {#if ambience && !showHistory}<p class="vn-ambience">{street.area ? `Out in the ${street.area}.` : ambience}</p>{/if}
+          {#each recentLines as line (line.seq)}
+            <p class="vn-line {line.kind}">
+              {#if line.kind === 'choice'}<time>{fmtClock(line.t)}</time>
+              {/if}{line.text}
+            </p>
+          {/each}
+        </div>
       </div>
-    </div>
-    {#if quickActions.length > 0 && !showHistory}
+    {/if}
+    {#if quickActions.length > 0 && !showHistory && !aside}
       <div class="vn-choices" role="group" aria-label="Quick choices">
         {#each quickActions.slice(0, 4) as act (act.id)}
           <button type="button" class="vn-choice-btn" class:primary={act.primary} onclick={(e) => act.onClick(e.currentTarget)}>

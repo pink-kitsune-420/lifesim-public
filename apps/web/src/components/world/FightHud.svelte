@@ -3,7 +3,8 @@
   import type { FightState } from '../../lib/world/fight.svelte';
 
   // The bout that is on: the score, both people's breath, and a button for each move. The same in every view.
-  let { fight, compact = false }: { fight: FightState; compact?: boolean } = $props();
+  // `told` is what the last move came to, for views that take turns.
+  let { fight, compact = false, told = '' }: { fight: FightState; compact?: boolean; told?: string } = $props();
 
   const STROKES: { id: Stroke; key: string }[] = [
     { id: 'high', key: 'J' },
@@ -66,7 +67,7 @@
         ? `${FROM[v.coming]}!`
         : v.casting
           ? `Casting: ${v.casting}. Hit them, and it is spoiled!`
-          : v.said || (v.live ? (v.to || v.real ? 'Watch the hands, not the eyes.' : 'It won’t hit back.') : ' ')}
+          : v.said || (v.live ? (v.to || v.real ? 'Watch the hands, not the eyes.' : 'It won’t hit back.') : told || ' ')}
     </p>
     <div class="moves">
       {#each STROKES as s (s.id)}

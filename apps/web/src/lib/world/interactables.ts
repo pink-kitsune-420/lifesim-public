@@ -186,7 +186,10 @@ export function interactablesNear(game: Game, ctrl: WorldController, everything 
   // Someone here teaches spells, or there is a book that does.
   if (!boutOf(game.world)) {
     const taught = new Map<string, { who?: string; label: string; n: number }>();
+    // A book has to be in reach: not from the street outside.
+    const shut = ctrl.isOutside && !game.world.places[game.player.location]?.tags.includes('outdoors');
     for (const { teacher, spell } of lessonsHere(game, game.player.id)) {
+      if (shut && !teacher.who) continue;
       const label = teacher.label ?? (teacher.who ? game.displayName(game.player.id, teacher.who) : 'A shelf of old books');
       const t = taught.get(teacher.id) ?? { who: teacher.who, label, n: 0 };
       taught.set(teacher.id, { ...t, n: t.n + (spell ? 1 : 0) });

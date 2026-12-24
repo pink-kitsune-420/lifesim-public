@@ -207,6 +207,17 @@ describe('a bout in the open world', () => {
     return { game, ctrl, go };
   };
 
+  it('offers lessons from a book indoors only, not from the doorstep', () => {
+    const { game } = yard();
+    game.emit('move', { who: game.player.id, to: 'market.scriptorium' });
+    const ctrl = new WorldController(game);
+    ctrl.syncFromGame(true);
+    const books = () => interactablesNear(game, ctrl, true).filter((i) => i.kind === 'teach');
+    expect(books().map((i) => i.target)).toContain('aldermere.chained-book');
+    ctrl.stepOutside();
+    expect(books()).toEqual([]);
+  });
+
   it('offers the straw man and whoever is there, and nothing else to fight once it has begun', () => {
     const { game, ctrl, go } = yard();
     go(0.2);

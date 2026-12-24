@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { session } from '../../lib/session.svelte';
   import type { StreetState } from '../../lib/world/street.svelte';
 
   // Spells to learn from whoever is here, or to cast on yourself and the people around you. The same in every view.
@@ -25,7 +26,12 @@
       <ul>
         {#each m.choices as c (c.key)}
           <li>
-            <button type="button" style:--tint={c.tint} disabled={!!c.reason || street.busy} onclick={() => street.doSpell(c)}>
+            <button
+              type="button"
+              style:--tint={c.tint}
+              disabled={!!c.reason || street.busy || !!session.timedActivity}
+              onclick={() => street.doSpell(c)}
+            >
               {c.label}
               <small>{c.reason ?? c.note}</small>
             </button>

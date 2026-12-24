@@ -23,6 +23,7 @@ import {
   spellHere,
   spellsOf,
 } from '@lifesim/bundled';
+import { shortActorLabel } from '../../components/world/world-stage-state';
 import { session } from '../session.svelte';
 import { ui } from '../ui.svelte';
 import { caveBehind, describeDoor, interactablesNear, type Interactable } from './interactables';
@@ -396,7 +397,7 @@ export class StreetState {
         const spell = spellHere(game, teacher ? b : a);
         return {
           key: o.key,
-          label: o.label.replace(/^(Cast|Learn) a spell[:,]? */, ''),
+          label: teacher || !spell ? o.label.replace(/^(Cast|Learn) a spell[:,]? */, '') : `${spell.label}: ${this.briefly(b)}`,
           note: spell?.description ?? '',
           reason: o.enabled ? null : (o.reason ?? 'Not now.'),
           tint: spell?.tint,
@@ -413,6 +414,15 @@ export class StreetState {
         note: `${theme.energy}: ${Math.round(focusOf(game, game.player.id))} of 100`,
         choices,
       };
+  }
+
+  /** Someone here in a word or two: "yourself", "Hazel", "the broad woman". */
+  private briefly(id: string): string {
+    const game = session.game!;
+    if (id === game.player.id) return 'yourself';
+    const name = game.displayName(game.player.id, id);
+    const short = shortActorLabel(name, name === game.world.characters[id]?.name);
+    return /^[a-z]/.test(short) && !/^(an?|the) /.test(short) ? `the ${short}` : short;
   }
 
   async doSpell(c: SpellChoices['choices'][number]): Promise<void> {
