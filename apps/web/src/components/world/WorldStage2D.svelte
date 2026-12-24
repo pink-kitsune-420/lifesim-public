@@ -41,6 +41,7 @@
   import { readyForWorldActivity, registerWorldChoreographyProbe, resolveWorldStage2DSideActors } from './world-choreography-bridge';
   import type { WorldPortal } from '../../lib/world/world-interfaces';
   import SpeechBubbles from './SpeechBubbles.svelte';
+  import { lostLimbs2D } from './lost-limbs-2d';
   import type { Blob } from '../../lib/world/fight-fx';
   import { freshGait, gaitBody, stepGait, type Gait } from '../../lib/world/gait-body';
   import { fightFx2D, fightGear2D } from './paint-fight-2d';
@@ -1519,6 +1520,8 @@
                     { yawDeg, ppm: figureH / (chibi > 0.5 ? 2 : 1.68), above: Math.min(1, kz) },
                   )
                 : null;
+            const lost = lostLimbs2D(frame, actor.palette, figureH);
+            lost?.behind(ctx);
             gear?.behind();
             paintRigActor(
               ctx,
@@ -1536,6 +1539,7 @@
               art,
               1,
             );
+            lost?.front(ctx);
             gear?.front();
           },
         });
