@@ -39,6 +39,9 @@ describe('speech bubbles', () => {
     // Someone standing right behind the speaker stays visible.
     const [c] = placeBubbles([{ x: 200, y: 200, w: 140, h: 50 }], 600, 400, [{ x: 205, y: 150 }]);
     expect(c!.x > 205 + 20 || c!.x + 140 < 205 - 20).toBe(true);
+    // No room above, as on a phone: still apart.
+    const [d, e] = placeBubbles([{ x: 120, y: 50, w: 200, h: 40 }, { x: 260, y: 60, w: 200, h: 60 }], 390, 300); // prettier-ignore
+    expect(e!.y >= d!.y + 40 || e!.x >= d!.x + 200 || e!.x + 200 <= d!.x).toBe(true);
   });
 });
 

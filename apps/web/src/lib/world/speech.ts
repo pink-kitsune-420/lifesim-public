@@ -65,7 +65,14 @@ export function placeBubbles(
     // Move up past whatever is in the way.
     for (const p of [...placed].sort((a, b) => b.y - a.y))
       if (left < p.x + p.w && left + w > p.x && top < p.y + p.h + gap && top + h + gap > p.y) top = p.y - h - gap;
-    top = Math.max(gap, top);
+    if (top < gap) {
+      top = gap;
+      // No room above: beside whatever is already up there, on the side with space.
+      const hit = placed.find((p) => left < p.x + p.w && left + w > p.x && top < p.y + p.h + gap && top + h + gap > p.y);
+      const beside = hit && [hit.x - gap - w, hit.x + hit.w + gap].filter((at) => at >= gap && at + w <= width - gap);
+      if (beside?.length) left = beside.sort((a, b) => Math.abs(a - left) - Math.abs(b - left))[0]!;
+      else if (hit) top = hit.y + hit.h + gap;
+    }
     placed.push({ x: left, y: top, w, h });
     return { x: left, y: top };
   });

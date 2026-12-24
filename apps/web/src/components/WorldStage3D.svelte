@@ -4,6 +4,7 @@
   import { onDestroy, onMount, untrack } from 'svelte';
   import {
     BUILTIN_POSES,
+    type SkeletonPose,
     ELECTROLYSIS_COST_PER_ZONE,
     LASER_COST_PER_ZONE,
     applyElectrolysisSession,
@@ -55,6 +56,7 @@
   import { ActProps3D } from '../lib/world/act-props-3d';
   import { LooseThings3D } from '../lib/world/loose-things-3d';
   import type { Perch } from '../lib/world/perches';
+  import { groundPose } from '../lib/world/ground-pose';
   import { actPlaceFor, playerAct } from '../lib/world/player-act';
   import { StreetScene } from '../lib/world/street-scene';
   import { StreetState } from '../lib/world/street.svelte';
@@ -601,7 +603,7 @@
       const vit = actorVitalityOf(actor.kind === 'npc' ? actor.id : undefined);
 
       entry.rig.root.position.set(entry.x, actor.y, entry.z);
-      entry.rig.root.rotation.y = entry.yawRad;
+      entry.rig.root.rotation.set(0, entry.yawRad, 0, 'YXZ');
       const act = actingOf(actor, elapsed);
       if (act?.pose) entry.rig.applyPose(act.pose);
       entry.rig.setAnimationState?.({
@@ -617,7 +619,17 @@
         },
       });
       entry.rig.update?.(dt, elapsed);
+      if (act?.pose) setDown(entry.rig, act.pose, { x: entry.x, y: actor.y, z: entry.z, yawRad: entry.yawRad });
     }
+  }
+
+  /** Rest a held pose on the floor: low ones would otherwise hang in the air. */
+  function setDown(rig: Rig3DInstance, pose: SkeletonPose, at: { x: number; y: number; z: number; yawRad: number }) {
+    const { pitch, lift } = groundPose(rig.getJointWorldPositions(), pose, at);
+    if (!pitch && !lift) return;
+    rig.root.rotation.x = pitch;
+    rig.root.position.y = at.y + lift;
+    rig.root.updateMatrixWorld(true);
   }
 
   /** Move in on the player while they do something hands-on, to where it can be seen, and back afterwards. */
@@ -637,7 +649,8 @@
     } else if (toward !== null) {
       // From the side, so both of you are in view: whichever side is nearer.
       const side = [toward + Math.PI / 2 + 0.3, toward - Math.PI / 2 - 0.3].sort((a, b) => Math.cos(b - cur.yawRad) - Math.cos(a - cur.yawRad))[0]!;
-      want = { ...viewBefore, distanceM: viewBefore.distanceM * 0.85 };
+      // Further back on a phone, where the view above the words is small.
+      want = { ...viewBefore, distanceM: viewBefore.distanceM * (ui.narrow ? 1.5 : 0.85) };
       if (cameraMode === 'third-person') want = { ...want, pitchRad: 0.22, yawRad: side };
       else if (cameraMode === 'first-person') want = { ...want, pitchRad: 0, yawRad: toward + Math.PI };
     }
@@ -1168,7 +1181,7 @@
         const vit = actorVitalityOf();
         playerRig.root.visible = !ride || ride.spec.seatY !== null;
         playerRig.root.position.set(player.x, player.y, player.z);
-        playerRig.root.rotation.y = player.yawRad;
+        playerRig.root.rotation.set(0, player.yawRad, 0, 'YXZ');
         if (act) playerRig.applyPose(act.pose);
         else if (wasActing) playerRig.applyPose(BUILTIN_POSES['studio-stand'] ?? Object.values(BUILTIN_POSES)[0]!);
         wasActing = !!act;
@@ -1197,6 +1210,7 @@
         });
         playerRig.update?.(animDt, animElapsed);
         playerRig.root.updateMatrixWorld(true);
+        if (act && act.prop !== 'pullup-bar' && perch?.posture !== 'sit') setDown(playerRig, act.pose, player);
       }
 
       if (worldMats) actProps3D.update(act, perch, player, playerRig?.getJointWorldPositions() ?? null, worldMats, animElapsed);
@@ -1374,7 +1388,8 @@
   const placeName = $derived.by(() => {
     session.version;
     const g = session.game;
-    return (g && g.world.places[g.player.location]?.name) || 'World';
+    const place = g?.world.places[g.player.location];
+    return (street.outside && place && g?.world.districts[place.district]?.name) || place?.name || 'World';
   });
 
   const roomsInPlace = $derived.by(() => {
@@ -1490,7 +1505,7 @@
       {/if}
     {/if}
 
-    <div class="hud-top-bar" hidden={ui.stageInWorld}>
+    <div class="hud-top-bar" hidden={ui.stageInWorld || !!talkingWith}>
       <div class="hud-top-left">
         <h1 class="stage-place-heading">
           <button type="button" class="stage-place-btn" onclick={(e) => ui.open('place', e.currentTarget)}>

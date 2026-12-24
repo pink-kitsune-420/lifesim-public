@@ -102,7 +102,8 @@
   const placeName = $derived.by(() => {
     session.version;
     const g = session.game;
-    return (g && g.world.places[g.player.location]?.name) || 'World';
+    const place = g?.world.places[g.player.location];
+    return (street.outside && place && g?.world.districts[place.district]?.name) || place?.name || 'World';
   });
   let selectedNpcId = $state<string | null>(null);
   let statusNotice = $state<string | null>(null);
@@ -568,10 +569,13 @@
       let s = outside ? frameScale(cw, ch, cfg.streetM, cfg.streetWideM, zoom, riding?.speed) : frameScale(cw, ch, cfg.roomM, cfg.roomWideM, zoom);
       // Step back a little if that brings the far wall, and whoever works there, into view.
       if (!outside) s = Math.max(s * 0.88, Math.min(s, (ch - 60) / (zone.space.depth * kz + WALL_HEIGHT * ky)));
-      s *= 1 + closeUp * 0.45;
       // Keep clear of the controls.
       const covered = actPanelInsets(cw, ch, ui.narrow, !!partner);
       const vh = ch - closeUp * covered.bottom;
+      let nearer = 1.45;
+      // Room for both heads, and what they say above them.
+      if (partner) nearer = Math.min(nearer, Math.max(0.5, (vh * 0.86 - 92) / ((1.8 * ky + Math.abs(partner.z - player.z) * kz) * s)));
+      s *= 1 + closeUp * (nearer - 1);
       const vw = cw - closeUp * covered.right;
       const lead = riding ? rideLead(riding, cw / s, ch / (s * kz)) : { x: 0, z: 0 };
       // Between the two of you while you talk.
@@ -887,7 +891,7 @@
     }}
   ></canvas>
 
-  <div class="hud-bar" hidden={ui.stageInWorld}>
+  <div class="hud-bar" hidden={ui.stageInWorld || !!talkingWith}>
     <div class="hud-left">
       <h1 class="stage-title">
         <button type="button" class="title-btn" onclick={(e) => ui.open('place', e.currentTarget)}>{placeName}</button>
