@@ -15,7 +15,7 @@ export interface Blob extends V3 {
   flat?: boolean;
 }
 
-export type FxKind = 'clash' | 'blood' | 'dust' | 'glow' | 'bolt' | 'shell' | 'gust' | 'smoke' | 'gather';
+export type FxKind = 'clash' | 'blood' | 'dust' | 'glow' | 'bolt' | 'shell' | 'gust' | 'smoke' | 'gather' | 'splash' | 'ripple';
 interface Fx {
   kind: FxKind;
   from: V3;
@@ -27,7 +27,19 @@ interface Fx {
   /** How much of it. */
   k: number;
 }
-const LASTS: Record<FxKind, number> = { clash: 0.22, blood: 0.5, dust: 0.5, glow: 1.1, bolt: 0.55, shell: 0.6, gust: 0.5, smoke: 1.4, gather: 0.3 };
+const LASTS: Record<FxKind, number> = {
+  clash: 0.22,
+  blood: 0.5,
+  dust: 0.5,
+  glow: 1.1,
+  bolt: 0.55,
+  shell: 0.6,
+  gust: 0.5,
+  smoke: 1.4,
+  gather: 0.3,
+  splash: 0.7,
+  ripple: 1.5,
+};
 /** Seconds a bolt is on its way before it lands. */
 const FLIES = 0.45;
 const STAINS = 14;
@@ -107,6 +119,25 @@ export class FightFx {
       case 'dust':
         spray(6, 1.1, '#d8c9a0', 0.05, 1.5);
         break;
+      case 'splash':
+        spray(Math.round(8 + k * 8), 1.9 * k, '#e6f4fa', 0.035, 3.2);
+        break;
+      case 'ripple': {
+        const r = (0.22 + t * 0.8) * k;
+        for (let i = 0; i < 14; i++) {
+          const a = (i / 14) * Math.PI * 2;
+          out.push({
+            x: from.x + Math.cos(a) * r,
+            y: from.y,
+            z: from.z + Math.sin(a) * r,
+            r: 0.05 + t * 0.03,
+            c: tint,
+            a: 0.4 * (1 - t),
+            flat: true,
+          });
+        }
+        break;
+      }
       case 'gather':
         // Motes drawn in to the hand while a spell is being said.
         for (let i = 0; i < 4; i++) {

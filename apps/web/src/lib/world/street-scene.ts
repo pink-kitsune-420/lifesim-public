@@ -1,3 +1,4 @@
+import { oars, rowingPull } from './boat-parts';
 import type { World } from '@lifesim/engine';
 import * as THREE from 'three';
 import { FarMountains } from './skyline';
@@ -136,6 +137,31 @@ export class StreetScene {
           break;
         }
       }
+  }
+
+  private blades: THREE.Group | null = null;
+  private stroke = -1;
+  /** The oars, worked by whoever is rowing `seconds` in. */
+  setOars(ride: { spec: RideSpec; state: RideState } | null, seconds: number): void {
+    const rows = ride?.spec.motion === 'rowing';
+    const pull = ride ? rowingPull(ride.state.speed) : 0;
+    const step = rows ? Math.round(seconds * 30 * pull) + pull * 0.5 : -1;
+    if (step === this.stroke) {
+      if (rows && this.blades && this.rideMesh) (this.blades.position.copy(this.rideMesh.position), (this.blades.rotation.y = ride.state.yawRad));
+      return;
+    }
+    this.stroke = step;
+    if (this.blades) {
+      this.group.remove(this.blades);
+      disposeParts(this.blades);
+      this.blades = null;
+    }
+    if (!rows || !this.rideMesh) return;
+    this.blades = buildPartsMesh([{ parts: oars(ride.spec.w, seconds, pull), x: 0, y: 0, z: 0 }], this.mats, { bevel: 0 });
+    this.blades.traverse((n) => (n.userData.skipFlat2D = true));
+    this.blades.position.copy(this.rideMesh.position);
+    this.blades.rotation.y = ride.state.yawRad;
+    this.group.add(this.blades);
   }
 
   setRide(ride: { spec: RideSpec; state: RideState } | null, ground: (x: number, z: number) => number): void {

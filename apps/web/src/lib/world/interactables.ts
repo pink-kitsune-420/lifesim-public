@@ -12,6 +12,7 @@ import {
   needsEquipment,
   partnersHere,
   rideFare,
+  swimOf,
   thingsToPutOn,
   roomsOfPlace,
   STRAW,
@@ -30,7 +31,7 @@ import { formatMoney, type Game, type Place } from '@lifesim/engine';
 import { reachTo } from './surfaces';
 import type { ActivityStation } from './activity-stations';
 import type { OutdoorDoor } from './open-world';
-import { rideBlocked } from './street-things';
+import { PUBLIC_BOAT, rideBlocked } from './street-things';
 import type { RideSpec } from './vehicles';
 import type { WorldController } from './world-controller';
 import type { WorldPortal } from './world-interfaces';
@@ -38,7 +39,7 @@ import type { WorldPortal } from './world-interfaces';
 /** Something the player can do right here. Every view offers this same list, whatever it draws. */
 export interface Interactable {
   id: string;
-  kind: 'door' | 'way' | 'hatch' | 'station' | 'person' | 'vehicle' | 'item' | 'seat' | 'surface' | 'animal' | 'spar' | 'foe' | 'teach';
+  kind: 'door' | 'way' | 'hatch' | 'station' | 'person' | 'vehicle' | 'item' | 'seat' | 'surface' | 'animal' | 'spar' | 'foe' | 'teach' | 'water';
   label: string;
   detail?: string;
   /** What the button says. */
@@ -232,12 +233,14 @@ function nearby(game: Game, ctrl: WorldController, everything: boolean): Interac
     if (t.kind === 'item' && far(t) <= reach(REACH.item))
       out.push({ id: `item:${t.id}`, kind: 'item', label: t.label, verb: 'Pick up', x: t.x, z: t.z, blocked: null, target: t.id });
     // Riding needs a view that moves.
+    const open = t.id.startsWith(PUBLIC_BOAT);
     if (t.kind === 'vehicle' && t.spec && !everything && far(t) <= t.d / 2 + 1.4)
       out.push({
         id: `vehicle:${t.id}`,
         kind: 'vehicle',
-        label: `Your ${t.label.toLowerCase()}`,
-        verb: t.spec.mode === 'car' ? 'Drive' : 'Ride',
+        label: open ? t.label : `Your ${t.label.toLowerCase()}`,
+        ...(t.spec.mode === 'hired-boat' ? { detail: 'Hired by the minute' } : {}),
+        verb: t.spec.by ? 'Get in' : t.spec.mode === 'car' ? 'Drive' : 'Ride',
         x: t.x,
         z: t.z,
         blocked: rideBlocked(game, t.spec),
@@ -281,6 +284,32 @@ function nearby(game: Game, ctrl: WorldController, everything: boolean): Interac
           surface: s,
         });
   }
+  // Where you choose instead of walking, the water is one of the choices, and so is a boat on it.
+  if (outdoors && everything) {
+    const shore = ctrl.getOpenWorld().waterNear(me.x, me.z, 'swim', 30);
+    const boat = ctrl.getLooseThings().find((t) => t.spec?.by === 'boat' && far(t) < 40);
+    if (shore)
+      out.push({
+        id: 'water:swim',
+        kind: 'water',
+        label: 'The water',
+        verb: 'Go for a swim',
+        ...shore,
+        blocked: swimOf(game, game.player.id).reason,
+        target: 'core-life.swim',
+      });
+    if (boat)
+      out.push({
+        id: 'water:boat',
+        kind: 'water',
+        label: boat.label,
+        verb: 'Take it out',
+        x: boat.x,
+        z: boat.z,
+        blocked: rideBlocked(game, boat.spec!),
+        target: 'core-life.boat-trip',
+      });
+  }
   if (outdoors && !everything && me.posture === 'stand')
     for (const o of ctrl
       .getOpenWorld()
@@ -294,6 +323,7 @@ function nearby(game: Game, ctrl: WorldController, everything: boolean): Interac
   // do come before things to pick up.
   const order = {
     station: 0,
+    water: 4,
     person: 0,
     spar: 0.2,
     foe: 8,

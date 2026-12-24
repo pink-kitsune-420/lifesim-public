@@ -51,6 +51,8 @@
   import WorldStreetHud from './WorldStreetHud.svelte';
   import { paintAnimal } from './paint-animal-2d';
   import { splitAtNeck, type AnimalShape } from '../../lib/world/animal-body';
+  import { AFLOAT } from '../../lib/world/in-water';
+  import { oars, rowingPull } from '../../lib/world/boat-parts';
   import { onFloor, orderFrom, paintPartsAt, paintRoomSpun, shadowAt, spinAbout, spun, spunBox, type Spin } from './paint-spin-2d';
   import {
     inTheWay,
@@ -1499,9 +1501,18 @@
         const parts = rideParts(ride.spec);
         layers.push({
           ...solid({ x: riding.x, z: riding.z, w: 0.7, d: 0.7 }, 0, 1),
-          z: riding.z + 0.01,
+          // Whoever sits in a boat is seen over its far side.
+          z: riding.z + (ride.spec.by === 'boat' ? -0.01 : 0.01),
           draw: () => paintPartsAt(ctx, parts, riding.x, underfoot, riding.z, riding.yawRad + (spin?.a ?? 0), proj, look),
         });
+        if (ride.spec.motion === 'rowing') {
+          const blades = oars(ride.spec.w, animElapsed, rowingPull(ride.state.speed));
+          layers.push({
+            ...solid({ x: riding.x, z: riding.z, w: 0.7, d: 0.7 }, 0, 1),
+            z: riding.z + 0.02,
+            draw: () => paintPartsAt(ctx, blades, riding.x, underfoot, riding.z, riding.yawRad + (spin?.a ?? 0), proj, look),
+          });
+        }
       }
 
       if (worldCtrl.fx.busy) settling = true;
@@ -1547,7 +1558,12 @@
         if (actor.isPlayer && ride?.spec.seatY === null) continue;
         const at = spun(spin, actor.x, actor.z);
         const ax = projX(proj, at.x);
-        const feet = projY(proj, actor.y, at.z);
+        // In the water, only what is above it shows. Figures aren't foreshortened, so they sink by their own height.
+        const waterline = actor.water === undefined ? null : projY(proj, actor.water, at.z);
+        const feet =
+          waterline === null
+            ? projY(proj, actor.y, at.z)
+            : waterline + figureH * (0.76 - 0.08 * chibi) * Math.min(1, (actor.water! - actor.y) / AFLOAT);
         const above = Math.max(0, actor.y - actor.floorY);
         const rise = Math.max(0, actor.y - (outside ? lift(actor.x, actor.z) : 0));
         // Someone else on the stairs goes out of sight behind the floor, or the ceiling.
@@ -1555,6 +1571,12 @@
         const floorLine = stepped < -0.02 && seen.plan ? nearEdge(turnPlan(seen.plan, turn), actor.x, actor.z, proj, spin) : null;
         const ceiling = stepped > 0.9 ? projY(proj, WALL_HEIGHT, lies.z - lies.d / 2) : null;
         const land = projY(proj, actor.floorY, at.z);
+        // In a boat, its near side hides the legs.
+        const hull = actor.isPlayer && ride?.spec.by === 'boat' ? ride : null;
+        const broad = hull
+          ? Math.min(0.75, (hull.spec.w * 0.45) / Math.max(0.2, Math.abs(Math.sin(actor.yawRad + (spin?.a ?? 0) + (turn * Math.PI) / 2))))
+          : 0;
+        const rim = hull ? projY(proj, underfoot + 0.4, at.z + broad) : null;
         const away = fartherIds.has(actor.id);
         if (ax < -figureH || ax > cw + figureH || feet < -20 || feet > ch + figureH || (outside && landEnds && at.z < zEnd)) continue;
         const selected = actor.id === selectedNpcId;
@@ -1617,21 +1639,53 @@
               ctx.clip();
               ctx.save();
             }
-            ctx.fillStyle = 'rgba(20, 14, 18, 0.28)';
-            ctx.beginPath();
-            const small = 1 / (1 + above * 0.12);
-            ctx.globalAlpha = Math.max(0.35, small);
-            ctx.ellipse(ax, land, (actor.fallen ? 0.85 : 0.27) * s * small, Math.max(4, 0.17 * s * Math.min(1, kz + 0.1)) * small, 0, 0, Math.PI * 2);
-            ctx.fill();
-            ctx.globalAlpha = 1;
-            const ring = selected ? 1 : actor.isPlayer ? Math.max(0, Math.min(1, (tilted - 0.2) * 5)) : 0;
-            if (ring > 0) {
-              ctx.globalAlpha = ring;
-              ctx.strokeStyle = actor.isPlayer ? '#f59e0b' : '#fde68a';
-              ctx.lineWidth = 2.4;
-              ctx.stroke();
+            if (rim !== null) {
+              ctx.save();
+              ctx.beginPath();
+              ctx.rect(0, 0, cw, rim);
+              ctx.clip();
             }
-            ctx.restore();
+            if (waterline !== null) {
+              // Their own shape shows dimly under the surface, and rings spread where they break it.
+              const [rx, ry] = [0.34 * s, Math.max(3, 0.34 * s * Math.min(1, kz))];
+              ctx.fillStyle = 'rgba(24, 62, 88, 0.3)';
+              ctx.beginPath();
+              ctx.ellipse(ax, waterline, rx, ry, 0, 0, Math.PI * 2);
+              ctx.fill();
+              ctx.strokeStyle = 'rgba(240, 250, 255, 0.75)';
+              ctx.lineWidth = Math.max(1, 0.025 * s);
+              ctx.stroke();
+              ctx.save();
+              ctx.beginPath();
+              ctx.rect(0, 0, cw, waterline);
+              ctx.ellipse(ax, waterline, rx * 0.8, Math.min(ry * 0.8, rx * 0.3), 0, 0, Math.PI);
+              ctx.clip();
+              ctx.save();
+            } else if (rim === null) {
+              ctx.fillStyle = 'rgba(20, 14, 18, 0.28)';
+              ctx.beginPath();
+              const small = 1 / (1 + above * 0.12);
+              ctx.globalAlpha = Math.max(0.35, small);
+              ctx.ellipse(
+                ax,
+                land,
+                (actor.fallen ? 0.85 : 0.27) * s * small,
+                Math.max(4, 0.17 * s * Math.min(1, kz + 0.1)) * small,
+                0,
+                0,
+                Math.PI * 2,
+              );
+              ctx.fill();
+              ctx.globalAlpha = 1;
+              const ring = selected ? 1 : actor.isPlayer ? Math.max(0, Math.min(1, (tilted - 0.2) * 5)) : 0;
+              if (ring > 0) {
+                ctx.globalAlpha = ring;
+                ctx.strokeStyle = actor.isPlayer ? '#f59e0b' : '#fde68a';
+                ctx.lineWidth = 2.4;
+                ctx.stroke();
+              }
+              ctx.restore();
+            }
             const { rWrist, lWrist } = frame.joints;
             const gear =
               actor.fight && rWrist && lWrist
@@ -1664,6 +1718,11 @@
             );
             lost?.front(ctx);
             gear?.front();
+            if (waterline !== null) {
+              ctx.restore();
+              ctx.restore();
+            }
+            if (rim !== null) ctx.restore();
             if (floorLine !== null || ceiling !== null) ctx.restore();
           },
         });

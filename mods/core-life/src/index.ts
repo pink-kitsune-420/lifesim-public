@@ -15,9 +15,13 @@ import { enterSpot, preferredSpotForAction, registerRoomSystem } from './rooms';
 import { moveResidents, registerLiving } from './living';
 import { registerTownsfolk } from './townsfolk';
 import { flyMode, registerAir } from './air';
+import { boatModes, registerBoats } from './boats';
+import { registerWater, swimMode } from './water';
 import { registerStreet, TOWN_GROWTH, type GroundItem, type WorldPosition } from './street';
 export * from './rooms';
 export * from './street';
+export * from './water';
+export * from './boats';
 export * from './air';
 export * from './surfaces';
 export * from './living';
@@ -770,6 +774,8 @@ export const coreLife: ModDefinition = {
     registerRoomSystem(api);
     registerStreet(api);
     registerAir(api);
+    registerWater(api);
+    registerBoats(api);
     registerLiving(api);
     registerTownsfolk(api);
     registerFoodHealthSystem(api);
@@ -1791,6 +1797,7 @@ export const coreLife: ModDefinition = {
         }),
     });
     modes.add(flyMode);
+    for (const mode of [swimMode, ...boatModes]) modes.add(mode);
     modes.add({
       id: 'bus',
       label: 'Bus',

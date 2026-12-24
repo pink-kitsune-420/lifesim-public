@@ -1,4 +1,6 @@
 import type { Game } from '@lifesim/engine';
+import { buildBoat, THWART } from './boat-parts';
+import type { GoingBy } from './in-water';
 import { box, buildProp, DEFAULT_PROP_COLORS, type PropKind, type PropPart } from './prop-parts';
 
 /** How a travel mode from the game handles on the street. */
@@ -24,8 +26,30 @@ export interface RideSpec {
   /** Top speed without urging it on. */
   easy?: number;
   /** How the rider sits. */
-  motion?: 'riding' | 'driving';
+  motion?: 'riding' | 'driving' | 'rowing' | 'sailing';
+  /** What it travels over; without it, dry land. */
+  by?: GoingBy;
 }
+
+/** How high the hips are above the feet of someone standing. */
+export const HIP_HEIGHT = 0.9;
+
+const ROWING: RideSpec = {
+  mode: 'rowboat',
+  label: 'Rowing boat',
+  prop: null,
+  w: 1.35,
+  d: 3.3,
+  topSpeed: 2.6,
+  easy: 1.7,
+  accel: 0.9,
+  brake: 1.4,
+  turn: 1.1,
+  radius: 0.8,
+  seatY: THWART + 0.1 - HIP_HEIGHT,
+  motion: 'rowing',
+  by: 'boat',
+};
 
 export const RIDES: Readonly<Record<string, RideSpec>> = {
   car: { mode: 'car', label: 'Car', prop: 'car', w: 1.8, d: 4, topSpeed: 15, accel: 6, brake: 13, turn: 1.5, radius: 1.05, seatY: null },
@@ -57,6 +81,21 @@ export const RIDES: Readonly<Record<string, RideSpec>> = {
     radius: 0.35,
     seatY: 0.19,
   },
+  rowboat: ROWING,
+  'hired-boat': { ...ROWING, mode: 'hired-boat', label: 'Hired rowing boat' },
+  sail: {
+    ...ROWING,
+    mode: 'sail',
+    label: 'Sailing dinghy',
+    w: 1.5,
+    d: 3.9,
+    topSpeed: 5.4,
+    easy: 3.4,
+    accel: 0.8,
+    turn: 1,
+    radius: 0.95,
+    motion: 'sailing',
+  },
 };
 
 export interface RideState {
@@ -67,8 +106,6 @@ export interface RideState {
   speed: number;
 }
 
-/** How high the hips are above the feet of someone standing. */
-export const HIP_HEIGHT = 0.9;
 /** On horseback, and on the bench of a cart. `seatY` is set so that a rider's hips are at the seat. */
 export const HORSE_RIDE: RideSpec = {
   mode: 'horse',
@@ -104,6 +141,7 @@ export const CART_RIDE: RideSpec = {
 
 /** What a ride looks like while someone is on it. */
 export function rideLook(spec: RideSpec): PropPart[] {
+  if (spec.by === 'boat') return buildBoat(spec.mode === 'sail' ? 'sail' : 'rowboat', spec.w, spec.d, undefined, false);
   if (!spec.prop) return [];
   const parts = buildProp(spec.prop, spec.w, spec.d, { ...DEFAULT_PROP_COLORS, accent: '#d9803f' }, 7);
   if (spec.mode !== 'cart') return parts;
@@ -135,7 +173,9 @@ export function stepRide(
   // Easing off from a gallop takes a moment.
   speed = Math.max(-spec.topSpeed * (spec.animal ? 0.1 : 0.3), Math.min(Math.max(top, Math.abs(s.speed) - spec.accel * 1.2 * dt), speed));
   // Wheels only turn you while rolling, and less sharply at speed.
-  const grip = Math.min(1, (Math.abs(speed) + (spec.motion === 'riding' ? 1.1 : 0)) / 2) / (1 + Math.abs(speed) / (spec.topSpeed * 1.4));
+  // A boat answers to its oars or rudder with hardly any way on.
+  const nimble = spec.motion === 'riding' || spec.by === 'boat' ? 1.1 : 0;
+  const grip = Math.min(1, (Math.abs(speed) + nimble) / 2) / (1 + Math.abs(speed) / (spec.topSpeed * 1.4));
   const yawRad = s.yawRad - Math.max(-1, Math.min(1, steer)) * spec.turn * grip * Math.sign(speed || 1) * dt;
   const dx = Math.sin(yawRad) * speed * dt;
   const dz = Math.cos(yawRad) * speed * dt;

@@ -2,7 +2,9 @@ import type { Duel } from './duel';
 import { scuffleStance, squaredUp } from './scuffle';
 import { FightFx } from './fight-fx';
 import type { Stance } from './fight-body';
+import { AFLOAT, isSwimming, WADE, type GoingBy } from './in-water';
 import {
+  boatOf,
   currentRoomOf,
   currentSpotOf,
   enterRoom,
@@ -12,6 +14,7 @@ import {
   pinTownPlan,
   roomFurniture,
   groundPiles,
+  leaveBoat,
   leaveMount,
   riddenBy,
   type Surface,
@@ -19,11 +22,14 @@ import {
   setWorldPosition,
   settleStreet,
   spotsOfRoom,
+  swimEffort,
+  swimOf,
   vehiclesOf,
   worldKitOf,
   worldPositionOf,
   type FloorplanRoom,
   type StreetLeg,
+  type Swim,
   type WorldKitId,
   type WorldPosition,
 } from '@lifesim/bundled';
@@ -38,7 +44,7 @@ import { Residents } from './residents';
 import { resolveRoomTemplateKind, roomTheme } from './room-themes';
 import { buildScenePlan, propColorsFor, type ScenePlan } from './scene-plan';
 import { surfacesOf, tableGames } from './surfaces';
-import { mountSpec, parkedVehicles, rideSpecOf, roofHatch, thingsOnGround, type LooseThing } from './street-things';
+import { mountSpec, parkedVehicles, PUBLIC_BOAT, publicBoats, rideSpecOf, roofHatch, thingsOnGround, type LooseThing } from './street-things';
 import { Height, type AirInput } from './leaving-ground';
 import { carBoxes, streetMovers, trafficOf, type StreetMover } from './street-traffic';
 import { coatNear } from './animal-body';
@@ -64,6 +70,8 @@ export interface WorldActorState {
   x: number;
   y: number;
   z: number;
+  /** How high the surface is of the water they are standing or swimming in. */
+  water?: number;
   yawRad: number;
   posture: WorldPosture;
   locomotion: WorldLocomotion;
@@ -163,8 +171,9 @@ function openOutside(game: Game): OutsideState {
   const spec = horse ? mountSpec(game, horse) : saved.ride ? ((mine && rideSpecOf(game, mine)) ?? RIDES[saved.ride] ?? null) : null;
   // If something stands there now, step aside.
   const up = spec ? 0 : (saved.up ?? 0);
-  const free = up > 0 && !out.open.blocked(saved.x, saved.z, 0.3, out.open.groundAt(saved.x, saved.z) + up, saved.flying);
-  const at = free ? { x: saved.x, z: saved.z } : out.open.nearestFree(saved.x, saved.z, spec ? spec.radius : 0.34);
+  const free = up > 0 && !out.open.blocked(saved.x, saved.z, 0.3, out.open.groundAt(saved.x, saved.z) + up, saved.flying ? 'air' : 'foot');
+  const by = spec ? spec.by : out.open.depthAt(saved.x, saved.z) > 0 ? 'swim' : 'foot';
+  const at = free ? { x: saved.x, z: saved.z } : out.open.nearestFree(saved.x, saved.z, spec ? spec.radius : 0.34, by);
   Object.assign(out, { active: true, ...at, yawRad: saved.yaw, up: free ? up : 0, flying: free && !!saved.flying });
   if (spec) out.ride = { spec, state: { ...at, yawRad: saved.yaw, speed: 0 } };
   return out;
@@ -190,6 +199,11 @@ export function recordWorldPosition(game: Game): void {
       legs[mode] = { min: round(sum.min), m: round(sum.m) };
     }
     const owed = round((was?.owed ?? 0) + out.owed);
+    const boat = out.ride
+      ? undefined
+      : publicBoats(game, out.open, out.x, out.z)
+          .find((b) => Math.hypot(b.x - out.x, b.z - out.z) < 6)
+          ?.id.slice(PUBLIC_BOAT.length);
     next = {
       place: out.placeId,
       room: null,
@@ -199,6 +213,8 @@ export function recordWorldPosition(game: Game): void {
       ...(out.ride ? { ride: out.ride.spec.mode } : {}),
       ...(!out.ride && out.up > 0.3 ? { up: round(out.up), ...(out.flying ? { flying: true } : {}) } : {}),
       ...(out.beside.length ? { beside: out.beside } : {}),
+      ...(!out.ride && out.up < 1 && out.open.waterNear(out.x, out.z, 'swim', 3) ? { shore: true as const } : {}),
+      ...(boat ? { boat } : {}),
       ...(Object.keys(legs).length ? { legs } : {}),
       ...(owed ? { owed } : {}),
     };
@@ -226,6 +242,8 @@ export function recordWorldPosition(game: Game): void {
     was.room === next.room &&
     was.ride === next.ride &&
     !!was.flying === !!next.flying &&
+    was.shore === next.shore &&
+    was.boat === next.boat &&
     (was.beside ?? []).join() === (next.beside ?? []).join() &&
     Math.hypot(was.x - next.x, was.z - next.z, (was.up ?? 0) - (next.up ?? 0)) < 0.5;
   if (!same || JSON.stringify(was.legs) !== JSON.stringify(next.legs)) setWorldPosition(game, next);
@@ -234,6 +252,7 @@ export function recordWorldPosition(game: Game): void {
     const spot = out.left ?? { x: round(out.x), z: round(out.z), yaw: round(out.yawRad) };
     leaveMount(game, game.player.id, spot, out.open.doorsNear(spot.x, spot.z, 60).find((d) => game.world.places[d.placeId])?.placeId);
   }
+  if (boatOf(game, game.player.id)) leaveBoat(game, game.player.id, out.left ?? { x: round(out.x), z: round(out.z), yaw: round(out.yawRad) });
   if (vehiclesOf(game, game.player.id).some((v) => v.riding)) {
     const spot = out.left ?? { x: round(out.x), z: round(out.z), yaw: round(out.yawRad) };
     // It counts as parked at whatever it stands in front of.
@@ -509,6 +528,15 @@ export class WorldController {
   private clock = { minutesPerSecond: 0.2, running: true };
   private loose: { key: unknown[]; list: LooseThing[] } | null = null;
   private readonly height: Height;
+  /** Whether they can go out of their depth, looked up now and then, and what was last said about it. */
+  private swim: { can: Swim; age: number; hushed: number; warned: boolean } = {
+    can: { speed: 1, reason: null },
+    age: Infinity,
+    hushed: 0,
+    warned: false,
+  };
+  /** Went under: the shore they were washed up on is where they are now, until the game has heard. */
+  washedUp = false;
   /** Where the last step ended, to tell walking from being put somewhere else. */
   private stepped = { zone: '', x: 0, z: 0 };
 
@@ -535,7 +563,9 @@ export class WorldController {
     const { inside } = this.outside;
     this.syncFromGame(true);
     if (this.outside.active) {
-      this.height.place(this.groundAt(this.player.x, this.player.z), this.outside.up, this.outside.flying);
+      if (this.outside.up || this.outside.flying)
+        this.height.place(this.groundAt(this.player.x, this.player.z), this.outside.up, this.outside.flying);
+      else this.height.place(this.restAt(this.player.x, this.player.z));
       this.showHeight();
     }
     // Carry on from the same spot, unless something in the game has put the player elsewhere since.
@@ -570,9 +600,13 @@ export class WorldController {
     const was = height.y;
     if (height.flying) this.travelled('fly', dt, distance);
     if (height.step(dt, open, player.x, player.z, input.rise ?? 0, this.legSoFar('fly').min, open ? 0 : this.groundAt(player.x, player.z))) {
-      Object.assign(player, outside.open.nearestFree(player.x, player.z, 0.34));
-      height.place(outside.open.groundAt(player.x, player.z));
-      height.notice = 'You splash down and wade ashore.';
+      const { x, z } = player;
+      this.fx.add('splash', { x, y: 0.05, z }, undefined, undefined, Math.min(1.6, 0.5 + open!.sinkAt(x, z)));
+      if (this.byNow() === 'wade' && open!.blocked(x, z, 0.34, undefined, 'wade')) {
+        Object.assign(player, outside.open.nearestFree(x, z, 0.34, 'wade'));
+        height.place(this.restAt(player.x, player.z));
+        height.notice = `You splash down and struggle back to where you can stand. ${this.swim.can.reason}`;
+      }
     }
     this.showHeight();
     return Math.abs(height.y - was) > 1e-3;
@@ -589,6 +623,8 @@ export class WorldController {
     else if (player.motion === 'flying' || player.motion === 'gliding' || player.motion === 'jumping') player.motion = undefined;
     outside.up = outside.active ? height.y - ground : 0;
     outside.flying = height.flying;
+    // Still in it while climbing out, or on the way under.
+    player.water = outside.active && height.y < ground - 0.04 ? ground : undefined;
     this.stepped = { zone: this.zone.zoneId, x: player.x, z: player.z };
   }
 
@@ -597,7 +633,12 @@ export class WorldController {
     const { stepped, player, outside } = this;
     const same = stepped.zone === this.zone.zoneId || (stepped.zone.startsWith('outside:') && outside.active);
     if (same && Math.hypot(stepped.x - player.x, stepped.z - player.z) < 0.5) return;
-    this.height.place(this.groundAt(player.x, player.z));
+    this.height.place(this.restAt(player.x, player.z));
+  }
+
+  /** Where the feet are standing still there: on the ground or a stair, or under water. */
+  private restAt(x: number, z: number): number {
+    return this.groundAt(x, z) - (this.outside.active ? this.outside.open.sinkAt(x, z) : 0);
   }
 
   private noteInside(): void {
@@ -625,26 +666,94 @@ export class WorldController {
     return { min: (saved?.min ?? 0) + (now?.min ?? 0), m: (saved?.m ?? 0) + (now?.m ?? 0) };
   }
 
+  /** Out of their depth, head above water. */
+  get swimming(): boolean {
+    return this.outside.active && !this.outside.ride && !this.height.aloft && this.afloatAt(this.player.x, this.player.z);
+  }
+  private afloatAt(x: number, z: number): boolean {
+    return this.outside.open.sinkAt(x, z) >= AFLOAT - 0.06 && this.height.y < this.groundAt(x, z) - 0.9;
+  }
+  /** What the player gets about by out here. */
+  private byNow(): GoingBy {
+    if (this.height.flying) return 'air';
+    const { can } = this.swim;
+    // Whoever is in deep already has to get out of it somehow.
+    return can.reason && this.outside.open.depthAt(this.player.x, this.player.z) <= WADE ? 'wade' : 'swim';
+  }
+  /** Getting tired in the water, and what happens when nothing is left. */
+  private stepSwim(dt: number, distance: number, toward: { x: number; z: number }): void {
+    const { swim, player } = this;
+    const { open } = this.outside;
+    if ((swim.age += dt) > 1) {
+      swim.age = 0;
+      swim.can = swimOf(this.game, player.id);
+      this.height.swims = !swim.can.reason;
+    }
+    swim.hushed = Math.max(0, swim.hushed - dt);
+    const go = Math.hypot(toward.x, toward.z);
+    if (swim.can.reason && go > 0.1 && !swim.hushed && !this.height.aloft && open.depthAt(player.x, player.z) > WADE * 0.7) {
+      const [x, z] = [player.x + (toward.x / go) * 0.6, player.z + (toward.z / go) * 0.6];
+      if (open.depthAt(x, z) > WADE) {
+        this.height.notice = swim.can.reason;
+        swim.hushed = 4;
+      }
+    }
+    if (!this.swimming) {
+      swim.warned &&= this.legSoFar('swim').min > 0;
+      return;
+    }
+    this.travelled('swim', dt, distance);
+    if (swim.age) return;
+    const left = this.game.stat(player.id, 'need.energy') - (swimEffort(this.game, player.id) * this.legSoFar('swim').min) / 60;
+    if (left < 9 && !swim.warned) {
+      swim.warned = true;
+      this.height.notice = 'Your arms are getting heavy. Make for the shore.';
+    }
+    if (left >= 0.5) return;
+    Object.assign(player, open.nearestFree(player.x, player.z, 0.34), { vx: 0, vz: 0, motion: undefined });
+    this.walkWaypoints = [];
+    this.height.place(this.groundAt(player.x, player.z));
+    this.showHeight();
+    Object.assign(this.outside, { x: player.x, z: player.z });
+    this.washedUp = true;
+  }
+
   /** Parked vehicles and dropped things around the player. */
   getLooseThings(): readonly LooseThing[] {
     const { flags } = this.game.world;
     const mine = this.outside.active ? vehiclesOf(this.game, this.game.player.id) : null;
-    const key = [this.zone.zoneId, this.zone.plan, flags.groundItems, flags.containers, mine, this.outside.open.version, this.game.player.location];
+    const key = [
+      this.zone.zoneId,
+      this.zone.plan,
+      flags.groundItems,
+      flags.containers,
+      mine,
+      this.outside.open.version,
+      this.game.player.location,
+      flags.boats,
+      ...this.tileNow(),
+    ];
     if (!this.loose || key.some((k, i) => k !== this.loose!.key[i])) {
       const { open } = this.outside;
       open.parked = [];
-      const vehicles = mine ? parkedVehicles(this.game, open) : [];
+      const vehicles = mine ? [...parkedVehicles(this.game, open), ...publicBoats(this.game, open, this.player.x, this.player.z)] : [];
       this.loose = { key, list: [...vehicles, ...thingsOnGround(this.game, open, this.zone), ...this.hatchOutside()] };
+      const boxOf = (v: LooseThing) => {
+        const along = Math.abs(Math.sin(v.yawRad)) > 0.7;
+        const [w, d] = along ? [v.d, v.w] : [v.w, v.d];
+        return { minX: v.x - w / 2, maxX: v.x + w / 2, minZ: v.z - d / 2, maxZ: v.z + d / 2, heightM: v.h };
+      };
       // Cars are in the way; bikes lean against something.
-      open.parked = vehicles
-        .filter((v) => v.w > 1)
-        .map((v) => {
-          const along = Math.abs(Math.sin(v.yawRad)) > 0.7;
-          const [w, d] = along ? [v.d, v.w] : [v.w, v.d];
-          return { minX: v.x - w / 2, maxX: v.x + w / 2, minZ: v.z - d / 2, maxZ: v.z + d / 2, heightM: v.h };
-        });
+      open.parked = vehicles.filter((v) => v.w > 1 && !v.spec?.by).map(boxOf);
+      open.afloat = vehicles.filter((v) => v.spec?.by === 'boat').map(boxOf);
     }
     return this.loose.list;
+  }
+
+  /** What the boats lying about depend on: which way out someone is, and roughly where. */
+  private tileNow(): unknown[] {
+    if (!this.outside.active) return [];
+    return [Math.round(this.player.x / 60), Math.round(this.player.z / 60), boatOf(this.game, this.game.player.id)];
   }
 
   /** Cars and traffic lights around the player; none indoors. */
@@ -953,9 +1062,10 @@ export class WorldController {
   mount(spec: RideSpec, from?: { x: number; z: number; yawRad: number }): boolean {
     if (!this.outside.active || this.height.aloft) return false;
     // It isn't in its own way.
-    if (from) this.outside.open.parked = [];
+    if (from) this.outside.open.parked = this.outside.open.afloat = [];
+    this.loose = null;
     const start = from ?? this.player;
-    const at = this.outside.open.nearestFree(start.x, start.z, spec.radius + 0.1);
+    const at = this.outside.open.nearestFree(start.x, start.z, spec.by ? spec.radius : spec.radius + 0.1, spec.by);
     this.outside.ride = { spec, state: { x: at.x, z: at.z, yawRad: start.yawRad, speed: 0 } };
     this.walkWaypoints = [];
     this.player.posture = 'stand';
@@ -963,9 +1073,11 @@ export class WorldController {
     return true;
   }
 
-  dismount(): void {
+  /** Off or out of what you ride. False when there is nowhere to step to. */
+  dismount(): boolean {
     const ride = this.outside.ride;
-    if (!ride) return;
+    if (!ride) return false;
+    if (ride.spec.by === 'boat') return this.leaveBoat(ride);
     this.outside.ride = null;
     this.outside.left = { x: round(ride.state.x), z: round(ride.state.z), yaw: round(ride.state.yawRad) };
     // Step off to the side
@@ -976,6 +1088,30 @@ export class WorldController {
     );
     Object.assign(this.player, at, { y: this.groundAt(at.x, at.z), vx: 0, vz: 0, locomotion: 'idle' as const, motion: undefined, floorY: undefined });
     Object.assign(this.outside, at);
+    return true;
+  }
+
+  /** Onto the jetty or the bank if one is near enough, or over the side for whoever can swim. */
+  private leaveBoat(ride: { spec: RideSpec; state: RideState }): boolean {
+    const { open } = this.outside;
+    const { x, z, yawRad } = ride.state;
+    const near = open.nearestFree(x, z, 0.34);
+    const dry = Math.hypot(near.x - x, near.z - z) <= 3.2;
+    this.swim.can = swimOf(this.game, this.player.id);
+    if (!dry && this.swim.can.reason) {
+      this.height.notice = `Bring it in to the shore first. ${this.swim.can.reason}`;
+      return false;
+    }
+    this.outside.ride = null;
+    this.outside.left = { x: round(x), z: round(z), yaw: round(yawRad) };
+    this.loose = null;
+    const at = dry ? near : { x: x + Math.cos(yawRad) * (ride.spec.w / 2 + 0.6), z: z - Math.sin(yawRad) * (ride.spec.w / 2 + 0.6) };
+    Object.assign(this.player, at, { vx: 0, vz: 0, locomotion: 'idle' as const, motion: undefined, floorY: undefined });
+    Object.assign(this.outside, at);
+    this.height.place(this.restAt(at.x, at.z));
+    this.showHeight();
+    if (!dry) this.fx.add('splash', { x: at.x, y: 0.05, z: at.z });
+    return true;
   }
 
   getZone(): InteriorZone {
@@ -1302,7 +1438,15 @@ export class WorldController {
     const out = this.outside;
     if (out.open.refresh()) {
       this.loose = null;
-      if (out.open.blocked(this.player.x, this.player.z, 0.3, this.height.aloft || out.up > 0.3 ? this.height.y : undefined, this.height.flying))
+      if (
+        out.open.blocked(
+          this.player.x,
+          this.player.z,
+          0.3,
+          this.height.aloft || out.up > 0.3 ? this.height.y : undefined,
+          out.ride?.spec.by ?? this.byNow(),
+        )
+      )
         snap = true;
     }
     this.zoneKey = '';
@@ -1435,14 +1579,19 @@ export class WorldController {
     const street = this.outside.active;
     if (input.jump || input.fly) {
       if (this.player.posture !== 'stand') this.player.posture = 'stand';
-      else this.height.command(input, street);
+      else this.height.command(this.swimming ? { ...input, jump: false } : input, street);
     }
     const { flying } = this.height;
     const before = { x: this.player.x, z: this.player.z };
     const mx = input.moveX ?? 0;
     const mz = input.moveZ ?? 0;
     const manualMag = Math.hypot(mx, mz);
+    // Water drags at the legs, and out of your depth you go as fast as you can swim.
+    const afloat = this.swimming;
+    const wading = street && !this.height.aloft ? 1 - (0.62 * this.outside.open.sinkAt(this.player.x, this.player.z)) / AFLOAT : 1;
     const climbing = !street && this.onStairs(this.player.x, this.player.z) ? 0.66 : 1;
+    const by = street ? this.byNow() : 'foot';
+    const stroke = (this.swim.can.speed || 0.5) * (input.sprint ? 1.45 : 1);
 
     let desiredVx = 0;
     let desiredVz = 0;
@@ -1460,7 +1609,9 @@ export class WorldController {
           ? desiredSprint
             ? 13
             : 7.5
-          : (street ? (desiredSprint ? 5.2 : STREET_WALK) : desiredSprint ? 3.4 : ROOM_WALK) * this.pace * climbing;
+          : afloat
+            ? stroke
+            : (street ? (desiredSprint ? 5.2 : STREET_WALK) : desiredSprint ? 3.4 : ROOM_WALK) * this.pace * climbing * wading;
       const nx = mx / manualMag;
       const nz = mz / manualMag;
       desiredVx = nx * targetSpeed;
@@ -1480,7 +1631,9 @@ export class WorldController {
           ? desiredSprint
             ? 13
             : 7.5
-          : (street ? (desiredSprint ? 5.2 : STREET_WALK) : desiredSprint ? 3.2 : ROOM_WALK) * this.pace * climbing;
+          : afloat
+            ? stroke
+            : (street ? (desiredSprint ? 5.2 : STREET_WALK) : desiredSprint ? 3.2 : ROOM_WALK) * this.pace * climbing * wading;
         // Slowing down for the last of it, so nobody has to turn back.
         const last = this.walkWaypoints.length === 1 ? 0.3 + dist * 4.5 : Infinity;
         const speed = Math.min(maxSpeed, last, dist / Math.max(0.016, dt));
@@ -1498,8 +1651,8 @@ export class WorldController {
     // On the ground a body has weight: about a step to get up to speed, and less to stop. Following a path it keeps closer.
     const onPath = this.walkWaypoints.length > 0;
     const settle = (rate: number) => (dt > 0 ? 1 - Math.exp(-dt * rate) : 1);
-    const accelAlpha = settle(flying ? 3 : onPath ? 18 : street ? 8 : 11);
-    const decelAlpha = settle(flying ? 2.4 : 12);
+    const accelAlpha = settle(flying || afloat ? 3 : onPath ? 18 : street ? 8 : 11);
+    const decelAlpha = settle(flying || afloat ? 2.4 : 12);
     const alpha = Math.hypot(desiredVx, desiredVz) > 0.05 ? accelAlpha : decelAlpha;
     const nextVx = curVx + (desiredVx - curVx) * alpha;
     const nextVz = curVz + (desiredVz - curVz) * alpha;
@@ -1518,7 +1671,7 @@ export class WorldController {
             prevZ + nextVz * dt,
             0.34,
             this.height.aloft || this.outside.up > 0.05 ? this.height.y : undefined,
-            flying,
+            by,
           )
         : this.zone.clampPosition(prevX + nextVx * dt, prevZ + nextVz * dt);
       // Walking at the end of a banister leads round it, onto the stairs.
@@ -1542,7 +1695,9 @@ export class WorldController {
     if (aside) {
       Object.assign(
         this.player,
-        street ? this.outside.open.slide(this.player.x, this.player.z, aside.x, aside.z, 0.34) : this.zone.clampPosition(aside.x, aside.z),
+        street
+          ? this.outside.open.slide(this.player.x, this.player.z, aside.x, aside.z, 0.34, undefined, by)
+          : this.zone.clampPosition(aside.x, aside.z),
       );
       moved = true;
     }
@@ -1587,10 +1742,14 @@ export class WorldController {
     }
 
     const lifted = this.stepHeight(dt, input, distMoved);
-    if (this.height.aloft) this.player.locomotion = 'idle';
+    if (this.height.aloft || this.swimming) this.player.locomotion = 'idle';
     if (street) {
       Object.assign(this.outside, { x: this.player.x, z: this.player.z, yawRad: this.player.yawRad });
-      if (moved && !flying) this.travelled('walk', dt, distMoved);
+      if (moved && !flying && !this.swimming) this.travelled('walk', dt, distMoved);
+      this.stepSwim(dt, distMoved, { x: desiredVx, z: desiredVz });
+      if (this.swimming) this.player.motion = distMoved > 0.2 * dt ? 'swimming' : 'treading';
+      else if (isSwimming(this.player)) this.player.motion = undefined;
+      this.stepRipples(dt, distMoved);
     } else if (moved) this.noteInside();
 
     // Street doors wait for the player to choose to go in; indoors, walking into a doorway uses it.
@@ -1616,6 +1775,18 @@ export class WorldController {
     }
 
     return { moved: moved || turning || lifted || !!this.duel, portalTriggered };
+  }
+
+  private rippled = 0;
+  /** Rings on the water round whoever moves through it. */
+  private stepRipples(dt: number, distance: number): void {
+    const { player } = this;
+    const wet = player.water !== undefined || !!this.outside.ride?.spec.by;
+    if (!wet) return void (this.rippled = 0);
+    this.rippled += dt * 0.35 + distance;
+    if (this.rippled < 0.75) return;
+    this.rippled = 0;
+    this.fx.add('ripple', { x: player.x, y: 0.02, z: player.z }, undefined, '#eaf6fb', this.outside.ride ? 1.7 : 1);
   }
 
   private onStairs(x: number, z: number): boolean {
@@ -1734,7 +1905,7 @@ export class WorldController {
       throttle,
       steer,
       dt,
-      (x, z) => this.outside.open.slide(from.x, from.z, x, z, ride.spec.radius),
+      (x, z) => this.outside.open.slide(from.x, from.z, x, z, ride.spec.radius, undefined, ride.spec.by),
       !!input.sprint,
     );
     ride.state = next;
@@ -1747,6 +1918,7 @@ export class WorldController {
       locomotion: 'idle' as const,
       motion: ride.spec.motion,
       floorY: ride.spec.motion ? this.groundAt(next.x, next.z) : undefined,
+      water: undefined,
       vx: 0,
       vz: 0,
       speedMps: 0,
@@ -1757,7 +1929,8 @@ export class WorldController {
     });
     Object.assign(this.outside, { x: next.x, z: next.z, yawRad: next.yawRad });
     // Rentals charge for standing still as well.
-    this.travelled(ride.spec.mode, dt, dist);
+    if (ride.spec.by !== 'boat' || dist > 0.05 * dt || ride.spec.mode === 'hired-boat') this.travelled(ride.spec.mode, dt, dist);
+    if (ride.spec.by === 'boat') this.stepRipples(dt, dist);
     return { moved: dist > 1e-4 || next.yawRad !== from.yawRad, portalTriggered: null };
   }
 }

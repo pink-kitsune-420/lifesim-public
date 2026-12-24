@@ -1,5 +1,6 @@
 <script lang="ts">
   import { talkPartnerOf } from '../lib/world/world-talk';
+  import { isSwimming } from '../lib/world/in-water';
   import * as THREE from 'three';
   import { onDestroy, onMount, untrack } from 'svelte';
   import {
@@ -84,6 +85,7 @@
     actorVitalityFromGame,
     actingOf,
     aloftLook,
+    swimLook,
     isHandling,
     isAloft,
     postureToBodyLoop,
@@ -648,6 +650,17 @@
     return body;
   }
   /** Hips on the saddle, however long the legs are. */
+  /** Lie a swimmer in the water, chin just clear of it; or upright and shoulder-deep when keeping their head up. */
+  function floatAt(rig: Rig3DInstance, who: Pick<WorldActorState, 'motion' | 'yawRad' | 'water'>) {
+    const flat = who.motion === 'swimming' ? 1.46 : 0.12;
+    rig.root.rotation.set(flat, who.yawRad, 0, 'YXZ');
+    rig.root.updateMatrixWorld(true);
+    const { neck, lShoulder, rShoulder } = rig.getJointWorldPositions();
+    const throat = neck?.y ?? ((lShoulder?.y ?? 0) + (rShoulder?.y ?? 0)) / 2;
+    if (!Number.isFinite(throat)) return;
+    rig.root.position.y += (who.water ?? 0) + (who.motion === 'swimming' ? -0.02 : 0.05) - throat;
+    rig.root.updateMatrixWorld(true);
+  }
   function sitAtHeight(rig: Rig3DInstance, y: number) {
     const { lHip, rHip } = rig.getJointWorldPositions();
     if (!lHip || !rHip) return;
@@ -775,6 +788,10 @@
       });
       entry.rig.update?.(dt, elapsed);
       if (actor.floorY !== undefined && isAloft(actor)) continue;
+      if (isSwimming(actor)) {
+        floatAt(entry.rig, { ...actor, yawRad: entry.yawRad });
+        continue;
+      }
       if (act?.pose && !(chibiOn && actor.posture === 'sit'))
         setDown(entry.rig, act.pose, { x: entry.x, y: actor.y, z: entry.z, yawRad: entry.yawRad });
       else liftOntoSeat(entry.rig, act?.pose ? 'seated' : bodyLoop, actor.y);
@@ -1458,7 +1475,8 @@
         const upright = act || ride || player.stance || player.posture !== 'stand' || player.y > (player.floorY ?? player.y) + 0.05;
         const sway = leanOf(playerLean, upright ? 0 : (player.speedMps ?? 0), player.angularVelRadPerSec ?? 0, animDt);
         playerRig.root.rotation.set(sway.pitch, player.yawRad, sway.roll, 'YXZ');
-        const air = act ? null : aloftLook(player, animElapsed);
+        const swim = act ? null : swimLook(player, animElapsed);
+        const air = act ? null : (swim ?? aloftLook(player, animElapsed));
         // Up on a horse, or with a hand on one.
         const fighting = !act && !air && player.stance ? takeStance(playerRig, player) : null;
         const hands = act || air || fighting || !isHandling(player) ? null : actingOf(player, animElapsed);
@@ -1499,6 +1517,7 @@
         else if (ride && hands) sitAtHeight(playerRig, player.y + HIP_HEIGHT);
         else if (hands?.pose && player.motion === 'petting-low') setDown(playerRig, hands.pose, player);
         else if (fighting) setDown(playerRig, fighting.pose, player);
+        else if (swim) floatAt(playerRig, player);
         else if (!air) liftOntoSeat(playerRig, act && perch?.posture === 'sit' ? 'seated' : bodyLoop, player.y);
         if (fighting) armed.push({ id: player.id, at: player, stance: player.stance!, body: fighting, joints: playerRig.getJointWorldPositions() });
       }
@@ -1529,6 +1548,7 @@
       if (streetScene) {
         if (streetScene.update(worldCtrl.getOpenWorld(), player.x, player.z)) styleDirty = true;
         streetScene.setRide(ride, (x, z) => worldCtrl!.groundAt(x, z));
+        streetScene.setOars(ride, animElapsed);
         streetScene.setDaylight(daylightNow);
         if (scene.background instanceof THREE.Color) streetScene.setHorizon(session.game!.world, player, scene.background);
       }
@@ -1555,7 +1575,8 @@
         dtSeconds: rawDt,
         elapsedSeconds: animElapsed,
         playerRig,
-        playerPos: { x: player.x, y: player.y, z: player.z },
+        // A swimmer is followed from above the water.
+        playerPos: { x: player.x, y: player.water === undefined ? player.y : Math.max(player.y, player.water - 0.55), z: player.z },
         playerYawRad: player.yawRad,
         locomotion: player.locomotion,
         roomBounds: act && cameraMode !== 'third-person' ? null : span,

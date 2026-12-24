@@ -14,7 +14,7 @@ import {
 } from '@lifesim/bundled';
 import { Game, loadMods, type SaveFile } from '@lifesim/engine';
 import { interactablesNear } from '../src/lib/world/interactables';
-import { rideSpecOf } from '../src/lib/world/street-things';
+import { PUBLIC_BOAT, rideSpecOf } from '../src/lib/world/street-things';
 import { RIDES } from '../src/lib/world/vehicles';
 import { createEphemeralGameMirror } from '../src/lib/world/world-clock';
 import { WorldController, recordWorldPosition, streetPosition } from '../src/lib/world/world-controller';
@@ -275,7 +275,8 @@ describe('what you leave behind', () => {
     giveVehicle(g, 'bike', g.player.location);
     const ctrl = new WorldController(g);
     ctrl.stepOutside();
-    const mine = () => ctrl.getLooseThings().find((t) => t.kind === 'vehicle');
+    // Not one of the boats anyone may take out.
+    const mine = () => ctrl.getLooseThings().find((t) => t.kind === 'vehicle' && !t.id.startsWith(PUBLIC_BOAT));
     // Never parked by hand yet: it waits by the entrance.
     expect(mine()).toBeDefined();
     const spec = rideSpecOf(g, vehiclesOf(g, g.player.id)[0]!)!;

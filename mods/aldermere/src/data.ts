@@ -124,7 +124,7 @@ export const PLACES: Place[] = [
     district: 'withybrook',
     kind: 'park',
     viewpoint: 'exterior',
-    tags: ['park', 'outdoors'],
+    tags: ['park', 'outdoors', 'swimming', 'boats'],
     public: true,
     description: 'Short grass, an old oak and a bench worn smooth by three generations of gossip.',
   },

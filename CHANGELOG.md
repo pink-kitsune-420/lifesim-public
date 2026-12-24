@@ -8,6 +8,13 @@ Each mod also carries its own semver in its definition; breaking data changes sh
 
 ### Added
 
+- **Swimming.** Lakes, rivers and the sea get deeper away from the shore: walk in, wade, and swim once you are out of your
+  depth, in every view. Swimming is a skill that gets faster and less tiring with practice. Sprains, heavy loads and mail keep
+  you where you can stand, and say so. Swim until you have nothing left and you are washed ashore, half-drowned. You come out
+  soaking wet. Merfolk are at home in the water. A game saved out in the water loads there.
+- **Boats.** Jetties stand by lakes, rivers and coasts, each with a rowing boat to take out: borrowed in the country, hired by
+  the minute in modern towns. A boat stays on the water, lies wherever you leave it, and is rowed home before dawn. The quay in Harrow
+  Bay sells rowing boats and sailing dinghies. In Visual Novel and Text, swimming and taking a boat out are choices by the water.
 - **Upstairs, cellars and dungeons.** Buildings have storeys joined by stairs you walk up and down: bedrooms over the taproom
   and barrels under it at the Gilded Goose, a solar, tower room, undercroft and cells at the castle, a crypt and a ringing
   chamber at the chapel, and upper floors in homes, the library, the gym, the hostel and more. On the stairs you see both

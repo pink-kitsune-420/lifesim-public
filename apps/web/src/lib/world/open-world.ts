@@ -1,3 +1,5 @@
+import { AFLOAT, depthOf, stopsIn, type GoingBy } from './in-water';
+import { fishingBoat } from './boat-parts';
 import {
   CHUNK_METRES,
   distanceTo,
@@ -81,6 +83,10 @@ export interface OutdoorChunk {
   solids: WorldAABB[];
   /** Water in chunk-independent world metres; null when dry. */
   water: { river: [number, number][] | null; sea: [number, number][] | null; lakes: [number, number][][]; all: boolean };
+  /** Jetties and quays: dry footing over the water. */
+  piers: { x: number; z: number; w: number; d: number }[];
+  /** Boats anyone may take out, where they are tied up. */
+  moorings: { id: string; x: number; z: number; yaw: number; what: string }[];
   /** Where you can cross the water. */
   bridges: { x: number; half: number }[];
   /** Its hills, with the ground they lift as it lies in the world; null when it is flat. */
@@ -93,6 +99,8 @@ const ZEBRA = '#f3efe4';
 /** Over how many metres a road draws in where it leaves town. */
 const TAPER = 24;
 const WATER = '#5fa3c4';
+const PLANKS = '#a07a52';
+const SEAM = '#7d5838';
 
 /** How much ground the things a town plan puts out take up. */
 const STANDING: Record<string, [number, number]> = {
@@ -362,6 +370,20 @@ export function buildOutdoorChunk(chunk: WorldMapChunk, patch: LandPatch | null 
   // City blocks are paved up to the pavements; the middle of a block stays green.
   const water: OutdoorChunk['water'] = { river: null, sea: null, lakes: [], all: allWater };
   const bridges: OutdoorChunk['bridges'] = [];
+  const piers: OutdoorChunk['piers'] = [];
+  const moorings: OutdoorChunk['moorings'] = [];
+  const pier = (x: number, z: number, w: number, d: number) => {
+    // Each a hair above the last, where two decks meet.
+    const y = 0.055 + piers.length * 0.012;
+    piers.push({ x, z, w, d });
+    ground.push(slab(x, z, w, d, y, PLANKS));
+    // Boards, with a gap of shadow between them.
+    const [long, n] = [Math.max(w, d), Math.floor(Math.max(w, d) / 0.55)];
+    for (let i = 1; i < n; i++) {
+      const at = (i / n - 0.5) * long;
+      ground.push(w > d ? slab(x + at, z, 0.05, d, y + 0.004, SEAM) : slab(x, z + at, w, 0.05, y + 0.004, SEAM));
+    }
+  };
   const paths: { pts: [number, number][]; half: number }[] = [];
   const poly = (y: number, c: string, pts: [number, number][]) => ground.push({ s: 'poly', x: 0, y, z: 0, w: 0, h: 0, d: 0, c, pts });
   const peaks = patch?.peaks ?? [];
@@ -563,7 +585,15 @@ export function buildOutdoorChunk(chunk: WorldMapChunk, patch: LandPatch | null 
       for (let i = 0; i < 7; i++) put('bush', x + (rnd() - 0.5) * w * 0.86, z - d * 0.46 + rnd() * 1.2, 1.2, 0.8, { solid: false });
       put('bin', x + 5.2, z - d * 0.05 - 1.5, 0.5, 0.5);
     } else if (lm.kind === 'pier') {
-      ground.push(slab(x, z, (lm.w ?? 40) * U, Math.max(3, (lm.h ?? 12) * U), 0.03, '#a07a52'));
+      const [w, d] = [(lm.w ?? 40) * U, (lm.h ?? 12) * U];
+      pier(x, z, w, d);
+      // Posts at the corners that stand in the water.
+      for (const [px, pz] of [-1, 1].flatMap((i) => [-1, 1].map((j) => [x + (i * w) / 2, z + (j * d) / 2] as const)))
+        if (inWater(water, px, pz, 0)) stand('old-stone', px, pz, 0.2, 0.2, [{ s: 'cyl', x: 0, y: 0, z: 0, w: 0.2, h: 0.75, d: 0.2, c: '#6b4a2f' }]);
+    } else if (lm.kind === 'mooring') {
+      moorings.push({ id: `${chunk.cx}:${chunk.cy}:${lm.id}`, x, z, yaw: ((lm.turns ?? 0) * Math.PI) / 2, what: lm.what ?? 'rowing-boat' });
+    } else if (lm.kind === 'ship') {
+      objects.push({ id: `${chunk.key}:${lm.id}`, kind: 'boat', x, y: 0, z, w: 9, d: 3.4, h: 6, parts: turnParts(fishingBoat(), 1), solid: true });
     } else if (lm.kind === 'lighthouse') {
       const parts: PropPart[] = [
         ...[0, 1, 2, 3].map((i): PropPart => ({
@@ -832,7 +862,7 @@ export function buildOutdoorChunk(chunk: WorldMapChunk, patch: LandPatch | null 
           for (let i = 0; i < 7; i++) put('fence', x + (side * w) / 2, z + ((i + 0.5) / 7 - 0.5) * d, d / 7, 0.14, { turns: 1 });
       }
     } else if (pl.kind === 'quay') {
-      ground.push(slab(x, z + 1, w, d + 4, 0.03, '#a07a52'));
+      pier(x, z + 1, w, d + 4);
       put('crates', x - w * 0.34, z, 1.6, 1);
       put('bench', x + w * 0.22, z - 0.6, 1.7, 0.55);
     } else if (pl.kind === 'yard') {
@@ -969,6 +999,8 @@ export function buildOutdoorChunk(chunk: WorldMapChunk, patch: LandPatch | null 
     (isTree(o) || wild.has(o.kind)) &&
     ((peaks.length > 0 && (isTree(o) || bare.has(o.kind)) && upMountain(peaks, o.x, o.z) < (isTree(o) ? TREE_LINE : 0.5)) ||
       big.some((b) => Math.abs(b.x - o.x) < b.w / 2 + (isTree(o) ? 1.2 : 0) && Math.abs(b.z - o.z) < b.d / 2 + (isTree(o) ? 1.2 : 0)) ||
+      // Nor through the boards of a jetty.
+      piers.some((p) => Math.abs(p.x - o.x) < p.w / 2 + 0.7 && Math.abs(p.z - o.z) < p.d / 2 + 0.7) ||
       // Each tile grows its own.
       o.x < ox ||
       o.x > ox + CHUNK_METRES ||
@@ -999,6 +1031,8 @@ export function buildOutdoorChunk(chunk: WorldMapChunk, patch: LandPatch | null 
     objects: kept,
     doors,
     water,
+    piers,
+    moorings,
     bridges,
     land: patch && { patch, ground },
     solids: kept
@@ -1082,6 +1116,8 @@ export class OpenWorld implements ChunkStreamer {
   private id: string | null = null;
   /** Parked cars and the like, kept up to date by whoever moves them. */
   parked: readonly WorldAABB[] = [];
+  /** Boats lying in the water, likewise. */
+  afloat: readonly WorldAABB[] = [];
   /** Cars driving past, likewise. */
   traffic: readonly WorldAABB[] = [];
 
@@ -1212,10 +1248,10 @@ export class OpenWorld implements ChunkStreamer {
     return at ? { ...at, up: y - this.groundAt(at.x, at.z) } : null;
   }
 
-  /** The highest thing under a point that feet at `feet` could stand on: the ground, a rock, a roof. */
+  /** The highest thing under a point that feet at `feet` could stand on: the ground, a rock, a roof, the bottom of a lake. */
   floorAt(x: number, z: number, feet: number): number {
     const ground = this.groundAt(x, z);
-    let best = ground;
+    let best = ground - this.sinkAt(x, z);
     for (const c of this.near(x, z, 0.3))
       for (const b of c.solids) {
         if (x < b.minX - 0.1 || x > b.maxX + 0.1 || z < b.minZ - 0.1 || z > b.maxZ + 0.1) continue;
@@ -1228,16 +1264,44 @@ export class OpenWorld implements ChunkStreamer {
   /** Whether there is only water below: nowhere to come down. */
   overWater(x: number, z: number): boolean {
     const c = this.chunkAt(x, z);
-    if (!inWater(c.water, x, z, 0.1)) return false;
-    const onBridge = c.water.river && c.bridges.some((b) => Math.abs(x - b.x) < b.half);
-    return !onBridge && !c.ground.some((g) => g.c === '#a07a52' && Math.abs(x - g.x) < g.w / 2 && Math.abs(z - g.z) < g.d / 2);
+    return inWater(c.water, x, z, 0.1) && !this.bridged(c, x, z);
+  }
+  /** Over the water on a bridge or a jetty. */
+  private bridged(c: OutdoorChunk, x: number, z: number, within = 0): boolean {
+    return (
+      (!!c.water.river && c.bridges.some((b) => Math.abs(x - b.x) < b.half - within)) ||
+      c.piers.some((g) => Math.abs(x - g.x) < g.w / 2 && Math.abs(z - g.z) < g.d / 2)
+    );
+  }
+
+  /** How deep the water is at a point; 0 on land, a bridge or a jetty. */
+  depthAt(x: number, z: number): number {
+    const c = this.chunkAt(x, z);
+    const depth = depthOf(c.water, x, z);
+    return depth > 0 && this.bridged(c, x, z) ? 0 : depth;
+  }
+
+  /** How far the feet are under the surface there: as deep as the bottom, until someone floats. */
+  sinkAt(x: number, z: number): number {
+    return Math.min(AFLOAT, this.depthAt(x, z));
+  }
+
+  /** The nearest water deep enough for `by`, within `reach` metres. */
+  waterNear(x: number, z: number, by: 'swim' | 'boat', reach: number, radius = 0.3): { x: number; z: number } | null {
+    for (let r = 0; r <= reach; r += 0.5)
+      for (let i = 0; i < (r ? 24 : 1); i++) {
+        const a = (i / 24) * Math.PI * 2;
+        const p = { x: x + Math.sin(a) * r, z: z + Math.cos(a) * r };
+        if (this.depthAt(p.x, p.z) > 0.3 && !this.blocked(p.x, p.z, radius, undefined, by)) return p;
+      }
+    return null;
   }
 
   /**
    * Whether someone can't be at a point. With `feet`, how high they are, what lies below them is no obstacle; and
-   * water is none either while `flying`.
+   * whether water is one depends on what they go `by`.
    */
-  blocked(x: number, z: number, radius: number, feet?: number, flying = false): boolean {
+  blocked(x: number, z: number, radius: number, feet?: number, by: GoingBy = 'foot'): boolean {
     const ground = feet === undefined ? 0 : this.groundAt(x, z);
     const inside = (b: WorldAABB) =>
       x > b.minX - radius &&
@@ -1248,11 +1312,19 @@ export class OpenWorld implements ChunkStreamer {
     if (this.parked.some(inside) || this.traffic.some(inside)) return true;
     for (const c of this.near(x, z, radius + 0.1)) {
       if (c.solids.some(inside)) return true;
-      const onBridge = c.bridges.some((b) => Math.abs(x - b.x) < b.half - radius * 0.5);
-      const pier = c.ground.some((g) => g.c === '#a07a52' && Math.abs(x - g.x) < g.w / 2 && Math.abs(z - g.z) < g.d / 2);
-      if (!flying && !pier && !(onBridge && c.water.river) && inWater(c.water, x, z, radius * 0.5)) return true;
+      // Whoever is on dry land keeps clear of the edge.
+      if (by === 'foot' && inWater(c.water, x, z, radius * 0.5) && !this.bridged(c, x, z, radius * 0.5)) return true;
     }
-    return false;
+    if (by === 'boat') {
+      // No part of it may touch the shore, a jetty or a bridge.
+      for (let i = 0; i < 8; i++) {
+        const a = (i / 8) * Math.PI * 2;
+        if (stopsIn(by, this.depthAt(x + Math.sin(a) * radius, z + Math.cos(a) * radius))) return true;
+      }
+      return this.afloat.some(inside);
+    }
+    if (by === 'foot') return false;
+    return stopsIn(by, this.depthAt(x, z)) || (by !== 'air' && this.afloat.some(inside));
   }
 
   /** Whether a point in the air is inside the ground, a building or another solid thing. */
@@ -1265,10 +1337,10 @@ export class OpenWorld implements ChunkStreamer {
   }
 
   /** Move as far as possible toward a point, sliding along whatever is in the way. */
-  slide(fromX: number, fromZ: number, toX: number, toZ: number, radius: number, feet?: number, flying = false): { x: number; z: number } {
-    const blocked = (x: number, z: number) => this.blocked(x, z, radius, feet, flying);
+  slide(fromX: number, fromZ: number, toX: number, toZ: number, radius: number, feet?: number, by: GoingBy = 'foot'): { x: number; z: number } {
+    const blocked = (x: number, z: number) => this.blocked(x, z, radius, feet, by);
     if (!blocked(toX, toZ)) return { x: toX, z: toZ };
-    if (feet === undefined && blocked(fromX, fromZ)) return this.nearestFree(fromX, fromZ, radius);
+    if (feet === undefined && blocked(fromX, fromZ)) return this.nearestFree(fromX, fromZ, radius, by);
     if (Math.abs(toX - fromX) > Math.abs(toZ - fromZ) * 0.2 && !blocked(toX, fromZ)) return { x: toX, z: fromZ };
     if (Math.abs(toZ - fromZ) > Math.abs(toX - fromX) * 0.2 && !blocked(fromX, toZ)) return { x: fromX, z: toZ };
     // Head-on into something narrow, like a tree or lamp post: sidestep toward the nearer gap, if there is one.
@@ -1287,12 +1359,12 @@ export class OpenWorld implements ChunkStreamer {
     return { x: fromX, z: fromZ };
   }
 
-  nearestFree(x: number, z: number, radius: number): { x: number; z: number } {
+  nearestFree(x: number, z: number, radius: number, by: GoingBy = 'foot'): { x: number; z: number } {
     for (let r = 0; r < 24; r += 0.5)
       for (let i = 0; i < 16; i++) {
         const a = (i / 16) * Math.PI * 2;
         const p = { x: x + Math.sin(a) * r, z: z + Math.cos(a) * r };
-        if (!this.blocked(p.x, p.z, radius)) return p;
+        if (!this.blocked(p.x, p.z, radius, undefined, by)) return p;
       }
     return { x, z };
   }

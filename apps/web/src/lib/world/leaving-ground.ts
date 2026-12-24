@@ -30,6 +30,8 @@ export class Height {
   /** Something to tell the player, until it is read. */
   notice: string | null = null;
   private checked = 0;
+  /** Whether the water is somewhere to come down. */
+  swims = true;
 
   constructor(private readonly game: Game) {}
 
@@ -89,7 +91,7 @@ export class Height {
 
   /**
    * One step at (x, z), after moving there. `open` is null indoors. `flown` is the game minutes in the air not yet
-   * charged, and `indoors` how high the floor of a room is there. Returns true when the feet have come down on water.
+   * charged, and `indoors` how high the floor of a room is there. Returns true when they have come down in water.
    */
   step(dt: number, open: OpenWorld | null, x: number, z: number, rise: number, flown: number, indoors = 0): boolean {
     const ground = open?.groundAt(x, z) ?? 0;
@@ -99,18 +101,24 @@ export class Height {
       if (this.y - floor > 0.5) {
         this.state = 'leap';
         this.vy = 0;
+      } else if (floor - this.y > 0.35 && open) {
+        // Hauling yourself out onto a jetty takes a moment.
+        this.y += Math.min(floor - this.y, dt * 3.4);
       } else this.y = floor;
       return false;
     }
-    const water = !!open?.overWater(x, z) && floor <= ground;
+    const wet = floor < ground;
+    // Nobody who can't swim comes down in the water.
+    const barred = wet && !this.swims;
+    const surface = Math.max(ground, floor);
     if (this.state === 'fly') {
       this.vy += (rise * CLIMB - this.vy) * Math.min(1, dt * 5);
       this.y = Math.min(ground + CEILING, this.y + this.vy * dt);
-      if (this.y < floor + HOVER) {
-        // Sinking all the way is landing, except on water.
-        if (rise < 0 && !water) this.state = 'leap';
-        else this.y += (floor + HOVER - this.y) * Math.min(1, dt * 8);
-        if (this.y < floor) this.y = floor;
+      if (this.y < surface + HOVER) {
+        // Sinking all the way is landing.
+        if (rise < 0 && !barred) this.state = 'leap';
+        else this.y += (surface + HOVER - this.y) * Math.min(1, dt * 8);
+        if (this.y < surface) this.y = surface;
       }
       this.checked += dt;
       if (this.checked > 1) {
@@ -130,6 +138,6 @@ export class Height {
     this.y = floor;
     this.vy = 0;
     this.state = 'ground';
-    return water;
+    return wet;
   }
 }

@@ -24,7 +24,7 @@ export interface FlightSource {
 export interface AirLimit {
   id: string;
   /** Why they can't do it right now, or null. */
-  stops(game: Game, who: Id, what: 'jump' | 'fly'): string | null;
+  stops(game: Game, who: Id, what: 'jump' | 'fly' | 'swim'): string | null;
 }
 
 export type Flight = { source: FlightSource; reason: null } | { source: FlightSource; reason: string };

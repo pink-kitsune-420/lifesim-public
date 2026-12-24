@@ -1,3 +1,4 @@
+import { AFLOAT, isSwimming } from './in-water';
 import { worldMultiplayer } from './multiplayer-client';
 import type { WorldActorState, WorldController } from './world-controller';
 
@@ -23,19 +24,23 @@ export function companyHere(ctrl: WorldController): WorldActorState[] {
     kind: 'companion' | 'peer',
     { id, name, x, z, yawRad, posture }: Pick<WorldActorState, 'id' | 'name' | 'x' | 'z' | 'yawRad' | 'posture'>,
     { up = 0, ...rest }: Pick<WorldActorState, 'locomotion' | 'wearMode' | 'motion'> & { up?: number },
-  ): WorldActorState => ({
-    id,
-    name,
-    kind,
-    roomId,
-    x,
-    y: ctrl.groundAt(x, z) + up,
-    z,
-    yawRad,
-    posture,
-    ...rest,
-    ...(up > 0.05 ? { floorY: ctrl.groundAt(x, z) } : {}),
-  });
+  ): WorldActorState => {
+    const wet = isSwimming(rest) && ctrl.isOutside;
+    return {
+      id,
+      name,
+      kind,
+      roomId,
+      x,
+      y: ctrl.groundAt(x, z) + (wet ? -AFLOAT : up),
+      ...(wet ? { water: ctrl.groundAt(x, z) } : {}),
+      z,
+      yawRad,
+      posture,
+      ...rest,
+      ...(up > 0.05 ? { floorY: ctrl.groundAt(x, z) } : {}),
+    };
+  };
   return [
     ...worldMultiplayer.companions.filter((c) => c.roomId === here).map((c) => actor('companion', c, { locomotion: 'walk', wearMode: 'clothed' })),
     ...[...worldMultiplayer.peers.values()]

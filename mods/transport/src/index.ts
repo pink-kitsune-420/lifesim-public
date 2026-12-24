@@ -1,4 +1,4 @@
-import { MONEY, TOWN_GROWTH, round5, travelEnergyRate, worldPositionOf, type TravelMode, pay } from '@lifesim/mod-core-life';
+import { boatCheck, isBoat, MONEY, TOWN_GROWTH, round5, travelEnergyRate, worldPositionOf, type TravelMode, pay } from '@lifesim/mod-core-life';
 import { hm, minuteOfDay, money, SLOTS, type Game, type Id, type ModDefinition, type Panel, type Place } from '@lifesim/engine';
 
 /** A kind of vehicle you can own. */
@@ -13,6 +13,8 @@ export interface VehicleDef {
   /** true: it stays where you leave it (bike, car). false: you carry it (skateboard). */
   parks: boolean;
   needsLicence?: boolean;
+  /** It floats: left at a mooring or a shore, never on a street. */
+  afloat?: boolean;
   description: string;
   /** Display & mechanical metadata for universal storefronts & garage panels. */
   speedKmh?: number;
@@ -91,6 +93,7 @@ export function parkVehicle(game: Game, who: Id, spot: { x: number; z: number; y
 
 /** What stops `who` from riding, wherever the vehicle is: true when nothing does. */
 export function rideCheck(game: Game, who: Id, mode: string): true | string {
+  if (isBoat(mode)) return boatCheck(game, who, mode);
   if (mode === 'car') {
     if (!game.char(who).flags[LICENCE_FLAG]) return "You don't have a driving licence.";
     if (game.hasCondition(who, TIPSY)) return "You've been drinking. Leave the car.";
@@ -114,7 +117,7 @@ function ride(game: Game, who: Id, mode: string, from: Place, to: Place): void {
   updateVehicle(game, who, found.vehicle.uid, ({ spot: _left, riding: _done, ...v }) => ({ ...v, at: to.id, ...(spot ? { spot } : {}) }));
 }
 
-function ownedMode(mode: string, extra?: (game: Game, who: Id, km: number) => boolean | string) {
+export function ownedMode(mode: string, extra?: (game: Game, who: Id, km: number) => boolean | string) {
   return (game: Game, who: Id, _from: Place, _to: Place, km: number): boolean | string => {
     const found = vehicleFor(game, who, mode);
     if (found === null) return false;
@@ -130,7 +133,7 @@ export const transport: ModDefinition = {
   id: 'transport',
   name: 'Getting Around',
   version: '0.1.1',
-  description: 'Bikes, skateboards, rental e-scooters, cars and taxis. Bikes and cars stay where you park them.',
+  description: 'Bikes, skateboards, rental e-scooters, cars, taxis and boats. Bikes, cars and boats stay where you leave them.',
   requires: { 'core-life': '^0.3.2' },
   migrations: [
     {
@@ -382,6 +385,33 @@ export const transport: ModDefinition = {
       available: (_g, _w, _f, _t, km) => km >= 0.5,
     });
 
+    vehicles.add({
+      id: 'rowing-boat',
+      label: 'Rowing boat',
+      mode: 'rowboat',
+      price: 320,
+      soldAt: 'boats',
+      parks: true,
+      afloat: true,
+      speedKmh: 6,
+      resaleRatio: 0.6,
+      cargo: { capacity: 8, maxSize: 'large' },
+      description: 'Clinker-built, freshly tarred, with a pair of oars and a tin for bailing.',
+    });
+    vehicles.add({
+      id: 'dinghy',
+      label: 'Sailing dinghy',
+      mode: 'sail',
+      price: 1450,
+      soldAt: 'boats',
+      parks: true,
+      afloat: true,
+      speedKmh: 14,
+      resaleRatio: 0.65,
+      cargo: { capacity: 6, maxSize: 'large' },
+      description: 'One mast, one sail, and room for a picnic. The wind does the work.',
+    });
+
     // Buying: places tagged vehicles:<cat> sell vehicles whose soldAt is <cat>.
     api.action({
       id: 'transport.buy',
@@ -413,7 +443,7 @@ export const transport: ModDefinition = {
         setVehicles(g, ctx.actor.id, [...vehiclesOf(g, ctx.actor.id), { uid, kind: def.id, at: def.parks ? ctx.place.id : null }]);
         g.narrate(
           def.parks
-            ? `You buy the ${def.label.toLowerCase()}. It's waiting outside.`
+            ? `You buy the ${def.label.toLowerCase()}. It's ${def.afloat ? 'tied up by the shore' : 'waiting outside'}.`
             : `You buy the ${def.label.toLowerCase()} and tuck it under your arm.`,
           'good',
         );

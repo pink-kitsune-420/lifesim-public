@@ -148,7 +148,7 @@ export const PLACES: Place[] = [
     district: 'harbour',
     kind: 'quay',
     viewpoint: 'exterior',
-    tags: ['quay', 'outdoors'],
+    tags: ['quay', 'outdoors', 'swimming', 'boats', 'vehicles:boats'],
     public: true,
     description: 'Fishing boats knock gently against the quay. Coiled ropes dry on the stone.',
   },

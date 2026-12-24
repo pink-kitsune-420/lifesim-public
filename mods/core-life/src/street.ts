@@ -32,6 +32,9 @@ export interface WorldPosition {
   flying?: boolean;
   /** Animals within arm's reach, as the view that wrote this saw them. */
   beside?: Id[];
+  /** Water to get into within a few steps, and a boat to take out, likewise. */
+  shore?: true;
+  boat?: Id;
   legs?: Record<string, StreetLeg>;
   /** Minutes of travel done while the clock stood still, still to be charged. */
   owed?: number;

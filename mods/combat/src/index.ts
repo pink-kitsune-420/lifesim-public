@@ -439,7 +439,12 @@ export const combat: ModDefinition = {
 
     api.registry<AirLimit>('air-limits')?.add({
       id: 'leg-wound',
-      stops: (game, who, what) => (what === 'jump' && legsLeft(game, who) < 0.75 ? 'Not on that leg.' : null),
+      stops: (game, who, what) => (what !== 'fly' && legsLeft(game, who) < 0.75 ? 'Not on that leg.' : null),
+    });
+    api.registry<AirLimit>('air-limits')?.add({
+      id: 'mail',
+      stops: (game, who, what) =>
+        what === 'swim' && armsOf(game, who).some((id) => armourOf(game, id)?.layer === 'mail') ? 'You would sink like a stone in mail.' : null,
     });
 
     registerTense(api, unfit);

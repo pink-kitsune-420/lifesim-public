@@ -944,6 +944,10 @@ export function renderWorldChunkSvg(chunk: WorldMapChunk, opts: { structureOnly?
         const h = lm.h ?? 14;
         return `<rect x="${lm.x - w / 2}" y="${lm.y - h / 2}" width="${w}" height="${h}" rx="2" fill="#70543a" stroke="#b08b63" stroke-width="1"/>`;
       }
+      if (lm.kind === 'mooring' || lm.kind === 'ship') {
+        const [rx, ry] = lm.kind === 'ship' ? [14, 5] : (lm.turns ?? 0) % 2 ? [4.6, 2.2] : [2.2, 4.6];
+        return `<ellipse cx="${lm.x}" cy="${lm.y}" rx="${rx}" ry="${ry}" fill="#8a5a36" stroke="#e8d3ae" stroke-width="1"/>`;
+      }
       if (lm.kind === 'lighthouse') {
         return (
           `<circle cx="${lm.x}" cy="${lm.y}" r="22" fill="rgba(248, 214, 128, 0.16)"/>` +

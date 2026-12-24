@@ -55,7 +55,7 @@ export const PLACES: Place[] = [
     district: 'riverside',
     kind: 'park',
     viewpoint: 'exterior' as const,
-    tags: ['park', 'outdoors'],
+    tags: ['park', 'outdoors', 'swimming', 'boats'],
     public: true,
     description: 'A strip of grass, plane trees and benches along the river.',
     ambience: [

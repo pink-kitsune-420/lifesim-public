@@ -14,6 +14,7 @@ import {
   putOnSurface,
   STREET,
   stopResident,
+  takeBoat,
   takeMount,
   takeVehicle,
   thingsToPutOn,
@@ -33,7 +34,7 @@ import { shortActorLabel } from '../../components/world/world-stage-state';
 import { session } from '../session.svelte';
 import { ui } from '../ui.svelte';
 import { caveBehind, describeDoor, interactablesNear, type Interactable } from './interactables';
-import { mountSpec, rideBlocked, rideSpecOf, type LooseThing } from './street-things';
+import { mountSpec, PUBLIC_BOAT, rideBlocked, rideSpecOf, type LooseThing } from './street-things';
 import { AirKeys } from './air-keys';
 import type { FxKind } from './fight-fx';
 import { FightState } from './fight.svelte';
@@ -96,6 +97,8 @@ export class StreetState {
   reach = $state.raw<Interactable[]>([]);
   rides = $state.raw<RideChoice[]>([]);
   riding = $state<string | null>(null);
+  /** What they ride is a boat. */
+  afloat = $state(false);
   speedKmh = $state(0);
   busy = $state(false);
   notice = $state<string | null>(null);
@@ -113,6 +116,7 @@ export class StreetState {
   /** Whether they can jump and fly right now, or why not; no `fly` for those who never can. */
   air = $state.raw<{ jump: string | null; fly: { label: string; reason: string | null } | null }>({ jump: null, fly: null });
   flying = $state(false);
+  swimming = $state(false);
   /** Metres above the ground, in the air. */
   heightM = $state(0);
   readonly airKeys = new AirKeys();
@@ -168,6 +172,8 @@ export class StreetState {
     const ride = ctrl.getRide();
     const riding = ride?.spec.label ?? null;
     if (this.riding !== riding) this.riding = riding;
+    const afloat = ride?.spec.by === 'boat';
+    if (this.afloat !== afloat) this.afloat = afloat;
     const kmh = ride ? Math.round(Math.abs(ride.state.speed) * 3.6) : 0;
     if (this.speedKmh !== kmh) this.speedKmh = kmh;
 
@@ -225,6 +231,16 @@ export class StreetState {
       this.flying = ctrl.flying;
       // The flight is over: it takes its toll now, and where they came down is saved.
       if (!ctrl.flying) session.mutate((g) => recordWorldPosition(g));
+    }
+    if (this.swimming !== ctrl.swimming) {
+      this.swimming = ctrl.swimming;
+      // Out of the water again: what the swim took is charged now.
+      if (!ctrl.swimming && !ctrl.washedUp) session.mutate((g) => recordWorldPosition(g));
+    }
+    if (ctrl.washedUp) {
+      ctrl.washedUp = false;
+      session.mutate((g) => recordWorldPosition(g));
+      void session.perform('core-life.washed-ashore||');
     }
     if (this.airFor === session.version) return;
     this.airFor = session.version;
@@ -302,6 +318,7 @@ export class StreetState {
     if (i.blocked) this.notice = i.blocked;
     else if (i.kind === 'door') void this.enter(i.target);
     else if (i.kind === 'hatch') this.useHatch();
+    else if (i.kind === 'water') void this.atWater(i);
     else if (i.kind === 'way') this.usePortal(i.portal!, true);
     else if (i.kind === 'vehicle') {
       const thing = this.ctrl?.getLooseThings().find((t) => t.kind === 'vehicle' && t.id === i.target);
@@ -346,6 +363,22 @@ export class StreetState {
       if (this.ctrl?.useHatch()) this.notice = this.ctrl.isOutside ? 'You climb out onto the roof.' : 'You climb back down.';
       recordWorldPosition(game);
     });
+  }
+
+  /** For the views where you choose: down to the water, and in or out on it. */
+  private async atWater(i: Interactable): Promise<void> {
+    if (this.busy || session.timedActivity) return;
+    this.busy = true;
+    try {
+      session.mutate((g) => {
+        this.ctrl?.goTo(i.x, i.z);
+        recordWorldPosition(g);
+      });
+      const res = await session.perform(`${i.target}||`);
+      if (!res.ok) this.notice = res.reason ?? 'That did not work.';
+    } finally {
+      this.busy = false;
+    }
   }
 
   goOutside(): void {
@@ -675,7 +708,10 @@ export class StreetState {
     const horse = choice.spec.animal ? ctrl?.animalSpot(choice.spec.animal) : null;
     session.mutate((game) => {
       if (!ctrl?.mount(choice.spec, choice.thing ?? horse ?? undefined)) return;
-      if (choice.uid) takeVehicle(game, game.player.id, choice.uid);
+      if (choice.uid?.startsWith(PUBLIC_BOAT)) {
+        const taken = takeBoat(game, game.player.id, choice.uid.slice(PUBLIC_BOAT.length));
+        if (taken) this.notice = taken;
+      } else if (choice.uid) takeVehicle(game, game.player.id, choice.uid);
       if (choice.spec.animal) takeMount(game, game.player.id, choice.spec.animal);
       this.caring = null;
       recordWorldPosition(game);
@@ -685,7 +721,7 @@ export class StreetState {
 
   getOff(): void {
     session.mutate((game) => {
-      this.ctrl?.dismount();
+      if (!this.ctrl?.dismount()) return;
       recordWorldPosition(game);
     });
   }

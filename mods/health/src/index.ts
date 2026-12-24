@@ -233,7 +233,7 @@ export const health: ModDefinition = {
     if (api.registry<AirLimit>('air-limits'))
       api.registry<AirLimit>('air-limits').add({
         id: 'sprain',
-        stops: (game, who, what) => (what === 'jump' && sprained(game, who) ? 'Not with a sprained ankle.' : null),
+        stops: (game, who, what) => (what !== 'fly' && sprained(game, who) ? 'Not with a sprained ankle.' : null),
       });
 
     // A fall can be worse than a scrape.

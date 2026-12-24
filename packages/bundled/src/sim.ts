@@ -105,6 +105,8 @@ const BOT_SKIP_LEISURE = new Set([
   'core-life.trait-deep-study',
   'core-life.photograph',
   'core-life.busk',
+  'core-life.swim',
+  'core-life.boat-trip',
 ]);
 
 /** A plausible-ish person: handle low needs, work if employed, otherwise look for work and meet people. */

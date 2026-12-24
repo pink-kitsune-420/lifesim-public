@@ -48,6 +48,41 @@ const driving = lowered(
   }),
   0.16,
 );
+/** Sitting with the knees up and both hands on the oars: reaching forward, and pulled in to the chest. */
+const rowing = (pull: number) =>
+  lowered(
+    posed('studio-stand', {
+      rKnee: at(0.44, 0.47),
+      rAnkle: at(0.45, 0.66),
+      lKnee: at(0.56, 0.47),
+      lAnkle: at(0.55, 0.66),
+      rElbow: at(0.37 - pull * 0.03, 0.37 + pull * 0.02),
+      rWrist: at(0.45, 0.42 - pull * 0.04),
+      lElbow: at(0.63 + pull * 0.03, 0.37 + pull * 0.02),
+      lWrist: at(0.55, 0.42 - pull * 0.04),
+    }),
+    0.16,
+  );
+/** Arms going out ahead and sweeping back round, legs kicking. */
+const swimStroke = (k: number) =>
+  posed('studio-stand', {
+    rElbow: at(0.35 - k * 0.05, 0.22 + k * 0.1),
+    rWrist: at(0.36 - k * 0.14, 0.08 + k * 0.28),
+    lElbow: at(0.65 + k * 0.05, 0.22 + k * 0.1),
+    lWrist: at(0.64 + k * 0.14, 0.08 + k * 0.28),
+    rKnee: at(0.45 - k * 0.05, 0.71),
+    rAnkle: at(0.46 - k * 0.07, 0.92 - k * 0.05),
+    lKnee: at(0.55 + k * 0.05, 0.71),
+    lAnkle: at(0.54 + k * 0.07, 0.92 - k * 0.05),
+  });
+/** Upright, hands sculling at the surface. */
+const tread = (k: number) =>
+  posed('studio-stand', {
+    rElbow: at(0.37 - k * 0.03, 0.36),
+    rWrist: at(0.3 - k * 0.08, 0.32 + k * 0.03),
+    lElbow: at(0.63 + k * 0.03, 0.36),
+    lWrist: at(0.7 + k * 0.08, 0.32 + k * 0.03),
+  });
 /** One hand out in front, seen from the side: standing, and down on one knee. */
 const stroke = (hand: number) =>
   posed('sit-cafe-idle', {
@@ -87,6 +122,10 @@ const crouch = (hand: number) =>
 const HELD: Record<string, readonly [from: SkeletonPose, to: SkeletonPose, seconds: number]> = {
   riding: [astride, astride, 1],
   driving: [driving, driving, 1],
+  sailing: [driving, driving, 1],
+  rowing: [rowing(0), rowing(1), 2.03],
+  swimming: [swimStroke(0), swimStroke(1), 1.7],
+  treading: [tread(0), tread(1), 1.5],
   petting: [stroke(0), stroke(1), 1.5],
   'petting-low': [crouch(0), crouch(1), 1.3],
 };

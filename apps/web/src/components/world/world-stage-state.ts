@@ -1,3 +1,4 @@
+import { isSwimming } from '../../lib/world/in-water';
 import {
   BUILTIN_POSES,
   characterRigPaletteOf,
@@ -35,6 +36,8 @@ export interface WorldStageActor {
   z: number;
   /** The height of what is under them. */
   floorY: number;
+  /** The surface of the water they are in. */
+  water?: number;
   yawRad: number;
   facing: -1 | 1;
   facingDir: WorldCardinalDir;
@@ -158,9 +161,13 @@ export function actingOf(a: WorldActorState, seconds: number): Acting | null {
 export function aloftLook(a: WorldActorState, seconds: number): Acting | null {
   return isAloft(a) ? actingOf({ ...a, locomotion: 'idle', posture: 'stand' }, seconds) : null;
 }
+/** How they look swimming, or null out of the water. */
+export function swimLook(a: WorldActorState, seconds: number): Acting | null {
+  return isSwimming(a) ? actingOf({ ...a, locomotion: 'idle', posture: 'stand' }, seconds) : null;
+}
 /** Motions the walker's own body takes on while playing, besides what they do at a station. */
 export const isHandling = (a: Pick<WorldActorState, 'motion' | 'locomotion'>) =>
-  a.locomotion === 'idle' && !!a.motion && ['riding', 'driving', 'petting', 'petting-low'].includes(a.motion);
+  a.locomotion === 'idle' && !!a.motion && ['riding', 'driving', 'rowing', 'sailing', 'petting', 'petting-low'].includes(a.motion);
 export const isAloft = (a: Pick<WorldActorState, 'motion'>) => a.motion === 'flying' || a.motion === 'gliding' || a.motion === 'jumping';
 
 export function postureToPoseId(posture: WorldPosture, locomotion: WorldActorState['locomotion']): keyof typeof BUILTIN_POSES {
@@ -370,6 +377,7 @@ export function projectWorldStageSnapshot(params: {
       y: a.y,
       z: a.z,
       floorY: a.floorY ?? a.y,
+      ...(a.water !== undefined ? { water: a.water } : {}),
       yawRad: a.yawRad,
       facing: yawToSideFacing(a.yawRad),
       facingDir: yawToCardinal(a.yawRad),

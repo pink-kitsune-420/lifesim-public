@@ -35,6 +35,8 @@ export const PLACE_TAGS = [
   'driving-school',
   'paid-parking',
   'secure-parking',
+  'swimming',
+  'boats',
 ];
 export const PLACE_TAG_PREFIXES = ['shop:', 'study:', 'vehicles:'];
 /** Item tags the bundled mods read, besides `sold:<what>`. */

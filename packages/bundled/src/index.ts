@@ -915,6 +915,15 @@ export {
   type SensoryProfile,
   jumpOf,
   flightOf,
+  boatOf,
+  boatsAway,
+  boatTakenBy,
+  isBoat,
+  leaveBoat,
+  takeBoat,
+  swimEffort,
+  swimOf,
+  type Swim,
   flightEffort,
   wingPairsOf,
   FLIGHT_ENERGY,
@@ -976,6 +985,7 @@ export * from './world-map-chunks';
 export * from './caves';
 export * from './world-kits';
 export * from './land';
+export * from './waterside';
 export * from './roads';
 export * from './traffic';
 export * from './street-walk';
