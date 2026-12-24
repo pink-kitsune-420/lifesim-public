@@ -60,6 +60,8 @@
   import { LooseThings3D } from '../lib/world/loose-things-3d';
   import { ShadowsBelow } from '../lib/world/shadows-below';
   import { StreetMovers3D } from '../lib/world/street-movers-3d';
+  import { Animals3D } from '../lib/world/animals-3d';
+  import { HIP_HEIGHT } from '../lib/world/vehicles';
   import type { Perch } from '../lib/world/perches';
   import { groundPose } from '../lib/world/ground-pose';
   import { actPlaceFor, playerAct } from '../lib/world/player-act';
@@ -77,6 +79,7 @@
     actorVitalityFromGame,
     actingOf,
     aloftLook,
+    isHandling,
     isAloft,
     postureToBodyLoop,
     readSavedDressState,
@@ -269,6 +272,7 @@
   let streetScene: StreetScene | null = null;
   const looseThings = new LooseThings3D();
   const movers3D = new StreetMovers3D();
+  const animals3D = new Animals3D();
   const actProps3D = new ActProps3D();
   let wasActing = false;
   const below = new ShadowsBelow();
@@ -548,11 +552,44 @@
     return rig;
   }
   /** Short legs: up onto the seat or the bed they're using. */
+  const lifted = (ctrl: WorldController) => ctrl.getCreatures().map((c) => ({ ...c, y: ctrl.groundAt(c.x, c.z) + c.up }));
   function liftOntoSeat(rig: Rig3DInstance, bodyLoop: string, floorY: number) {
     if (!chibiOn) return;
     const { lHip, rHip } = rig.getJointWorldPositions();
     if (!lHip || !rHip) return;
     rig.root.position.y += sdLift(bodyLoop, (lHip.y + rHip.y) / 2 - floorY);
+    rig.root.updateMatrixWorld(true);
+  }
+  let handled = false;
+  const [leftHand, rightHand] = [new THREE.Vector3(), new THREE.Vector3()];
+  /** Put the hands on the reins, or a palm on the animal; null lets go. */
+  function handsOn(rig: Rig3DInstance, who: WorldActorState | null, t: number) {
+    if (!who && !handled) return;
+    handled = !!who;
+    const touch = worldCtrl?.touching;
+    const stroking = !!who && !!touch && who.motion?.startsWith('petting');
+    const holding = who?.motion === 'riding' || who?.motion === 'driving';
+    if (who && (stroking || holding)) {
+      const [sin, cos] = [Math.sin(who.yawRad), Math.cos(who.yawRad)];
+      const put = (v: THREE.Vector3, side: number, ahead: number, y: number) =>
+        v.set(who.x + sin * ahead + cos * side, y, who.z + cos * ahead - sin * side);
+      if (holding) {
+        put(leftHand, 0.09, 0.36, who.y + HIP_HEIGHT + 0.2);
+        put(rightHand, -0.09, 0.36, who.y + HIP_HEIGHT + 0.2);
+      } else {
+        // Back and forth along the coat.
+        const stroke = Math.sin(t * 4.2) * 0.07;
+        leftHand.set(touch!.x + cos * stroke, touch!.y + 0.02, touch!.z - sin * stroke);
+      }
+    }
+    rig.setHandIkTarget?.('left', stroking || holding ? leftHand : null);
+    rig.setHandIkTarget?.('right', holding ? rightHand : null);
+  }
+  /** Hips on the saddle, however long the legs are. */
+  function sitAtHeight(rig: Rig3DInstance, y: number) {
+    const { lHip, rHip } = rig.getJointWorldPositions();
+    if (!lHip || !rHip) return;
+    rig.root.position.y += y - (lHip.y + rHip.y) / 2;
     rig.root.updateMatrixWorld(true);
   }
   const figureKey = (who: Pick<WorldActorState, 'id' | 'name'>, pal: RigPalette) => `${actorRigCacheKey(who, pal, activeRenderStyle.id)}|${figure}`;
@@ -813,6 +850,12 @@
         },
         34,
       );
+    }
+    for (const a of worldCtrl.getAnimals()) {
+      proj.set(a.x, a.y + a.h * 0.6, a.z).project(activeCam);
+      if (a.ridden || proj.z < -1 || proj.z > 1) continue;
+      const [sx, sy] = [(proj.x * 0.5 + 0.5) * rect.width, (-proj.y * 0.5 + 0.5) * rect.height];
+      consider({ kind: 'thing', id: `animal:${a.id}`, label: a.name, x: a.x, z: a.z, dist: Math.hypot(px - sx, py - sy) }, 46);
     }
     for (const t of worldCtrl.getLooseThings()) {
       proj.set(t.x, t.y + t.h / 2, t.z).project(activeCam);
@@ -1331,17 +1374,19 @@
         playerRig.root.position.set(player.x, player.y, player.z);
         playerRig.root.rotation.set(0, player.yawRad, 0, 'YXZ');
         const air = act ? null : aloftLook(player, animElapsed);
+        // Up on a horse, or with a hand on one.
+        const hands = act || air || !isHandling(player) ? null : actingOf(player, animElapsed);
         if (act) playerRig.applyPose(act.pose);
-        else if (air?.pose) playerRig.applyPose(air.pose);
+        else if (air?.pose ?? hands?.pose) playerRig.applyPose((air?.pose ?? hands?.pose)!);
         else if (wasActing) playerRig.applyPose(BUILTIN_POSES['studio-stand'] ?? Object.values(BUILTIN_POSES)[0]!);
-        wasActing = !!(act ?? air?.pose);
+        wasActing = !!(act ?? air?.pose ?? hands?.pose);
         const bodyLoop: BodyAnimationId = act
           ? 'pose-static'
           : directorBodyLoop !== 'auto'
             ? (directorBodyLoop as BodyAnimationId)
             : ride?.spec.prop === 'bike'
               ? 'seated'
-              : (air?.bodyLoop ?? postureToBodyLoop(...standingUp(player)));
+              : (air?.bodyLoop ?? hands?.bodyLoop ?? postureToBodyLoop(...standingUp(player)));
         playerRig.setAnimationState?.({
           bodyLoop,
           activeModAnimationId: directorModAnim || null,
@@ -1359,9 +1404,12 @@
             grounded: !air,
           },
         });
+        handsOn(playerRig, hands ? player : null, animElapsed);
         playerRig.update?.(animDt, animElapsed);
         playerRig.root.updateMatrixWorld(true);
         if (act && act.prop !== 'pullup-bar' && perch?.posture !== 'sit') setDown(playerRig, act.pose, player);
+        else if (ride && hands) sitAtHeight(playerRig, player.y + HIP_HEIGHT);
+        else if (hands?.pose && player.motion === 'petting-low') setDown(playerRig, hands.pose, player);
         else if (!air) liftOntoSeat(playerRig, act && perch?.posture === 'sit' ? 'seated' : bodyLoop, player.y);
       }
 
@@ -1379,6 +1427,8 @@
       if (looseThings.group.parent !== scene) scene.add(looseThings.group);
       if (worldMats && movers3D.update(worldCtrl.getStreetMovers(), worldMats)) styleDirty = true;
       if (movers3D.group.parent !== scene) scene.add(movers3D.group);
+      if (worldMats && animals3D.update([...worldCtrl.getAnimals(), ...lifted(worldCtrl)], worldMats)) styleDirty = true;
+      if (animals3D.group.parent !== scene) scene.add(animals3D.group);
       if (streetScene) {
         if (streetScene.update(worldCtrl.getOpenWorld(), player.x, player.z)) styleDirty = true;
         streetScene.setRide(ride, (x, z) => worldCtrl!.groundAt(x, z));
@@ -1497,6 +1547,7 @@
     street.record();
     looseThings.clear();
     movers3D.clear();
+    animals3D.clear();
     actProps3D.clear();
     freeWorldHydratedPolish(worldHydratedPolish);
     worldHydratedPolish = [];

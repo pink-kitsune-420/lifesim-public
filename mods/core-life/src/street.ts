@@ -30,6 +30,8 @@ export interface WorldPosition {
   /** How far above the ground: on a roof, or in the air when `flying`. */
   up?: number;
   flying?: boolean;
+  /** Animals within arm's reach, as the view that wrote this saw them. */
+  beside?: Id[];
   legs?: Record<string, StreetLeg>;
   /** Minutes of travel done while the clock stood still, still to be charged. */
   owed?: number;

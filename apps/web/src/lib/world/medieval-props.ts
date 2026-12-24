@@ -158,9 +158,9 @@ export function buildMedieval(kind: MedievalKind, w: number, d: number, colors: 
       ];
       // Spoked wheels, near enough: a rim of flat blocks.
       for (const side of [-1, 1])
-        for (let i = 0; i < 8; i++) {
-          const a = (i / 8) * Math.PI * 2;
-          parts.push(box(side * (w / 2 + 0.1), 0.42 + Math.sin(a) * 0.4, -d * 0.12 + Math.cos(a) * 0.4, 0.08, 0.17, 0.3, OAK_DARK));
+        for (let i = 0; i < 14; i++) {
+          const a = (i / 14) * Math.PI * 2;
+          parts.push(box(side * (w / 2 + 0.1), 0.4 + Math.sin(a) * 0.38, -d * 0.12 + Math.cos(a) * 0.38, 0.08, 0.13, 0.19, OAK_DARK));
         }
       for (const side of [-1, 1])
         parts.push(

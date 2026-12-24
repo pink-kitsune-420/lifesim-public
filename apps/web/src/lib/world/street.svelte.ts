@@ -1,10 +1,17 @@
 import {
+  ANIMAL_ACTIONS,
+  animalCondition,
+  animalFeeling,
+  animalNeeds,
+  animalsOf,
+  bondOf,
   discoverPlace,
   flightOf,
   jumpOf,
   putOnSurface,
   STREET,
   stopResident,
+  takeMount,
   takeVehicle,
   thingsToPutOn,
   vehiclesOf,
@@ -14,7 +21,7 @@ import {
 import { session } from '../session.svelte';
 import { ui } from '../ui.svelte';
 import { caveBehind, describeDoor, interactablesNear, type Interactable } from './interactables';
-import { rideBlocked, rideSpecOf, type LooseThing } from './street-things';
+import { mountSpec, rideBlocked, rideSpecOf, type LooseThing } from './street-things';
 import { AirKeys } from './air-keys';
 import { reachTo } from './surfaces';
 import { availableRides, tripOptions, type RideSpec } from './vehicles';
@@ -29,6 +36,21 @@ export interface RideChoice {
   thing?: LooseThing;
   /** Your own one's id. */
   uid?: string;
+}
+
+/** One thing to do with the animal you're with. */
+export interface CareChoice {
+  key: string;
+  label: string;
+  reason: string | null;
+}
+export interface Care {
+  id: string;
+  name: string;
+  feeling: string;
+  needs: { label: string; value: number }[];
+  bond: number;
+  choices: CareChoice[];
 }
 
 /** How far away your own vehicle can be and still be offered. */
@@ -53,6 +75,10 @@ export class StreetState {
   notice = $state<string | null>(null);
   /** The table or counter something is being put on, and what could go there. */
   putting = $state.raw<{ surface: Surface; choices: PutChoice[] } | null>(null);
+
+  /** The animal being looked after, and what can be done for it. */
+  caring = $state.raw<Care | null>(null);
+  private caredFor = -1;
 
   /** Whether they can jump and fly right now, or why not; no `fly` for those who never can. */
   air = $state.raw<{ jump: string | null; fly: { label: string; reason: string | null } | null }>({ jump: null, fly: null });
@@ -91,6 +117,7 @@ export class StreetState {
       const here = ctrl.getSurfaces().includes(surface);
       if (!here || (!this.everything && reachTo(surface, ctrl.getPlayer().x, ctrl.getPlayer().z) > 1.3)) this.putting = null;
     }
+    if (this.caring && this.caredFor !== session.version) this.care(this.caring.id);
     if (this.outside !== ctrl.isOutside) this.outside = ctrl.isOutside;
     const me = ctrl.getPlayer();
     const area = ctrl.isOutside ? ctrl.getOpenWorld().areaAt(me.x, me.z) : null;
@@ -115,6 +142,8 @@ export class StreetState {
         this.reachKey = key;
         this.reach = reach;
       }
+      ctrl.noteBeside(reach.flatMap((i) => (i.kind === 'animal' ? [i.target!] : [])));
+      if (this.caring && !reach.some((i) => i.target === this.caring!.id)) this.caring = null;
       const there = this.wanted && reach.find((i) => i.id === this.wanted!.id);
       if (there) {
         const { use } = this.wanted!;
@@ -177,6 +206,12 @@ export class StreetState {
         out.push({ spec, thing, uid: v.uid, reason: far ?? rideBlocked(game, spec) });
       }
     }
+    for (const a of ctrl.getAnimals()) {
+      const animal = Math.hypot(a.x - me.x, a.z - me.z) < FETCH_M ? animalsOf(game.world)[a.id] : undefined;
+      const spec = animal?.owner === game.player.id ? mountSpec(game, animal) : null;
+      if (spec) out.push({ spec, reason: rideBlocked(game, spec) });
+    }
+    owned.add('horse').add('cart');
     // Rentals: whatever else the game offers from here.
     for (const r of availableRides(tripOptions(game))) if (!owned.has(r.spec.mode)) out.push(r);
     return out;
@@ -217,6 +252,7 @@ export class StreetState {
       const thing = this.ctrl?.getLooseThings().find((t) => t.kind === 'vehicle' && t.id === i.target);
       if (thing && i.spec) this.ride({ spec: i.spec, thing, uid: thing.id, reason: null });
     } else if (i.kind === 'item') void this.pickUp(i.target!);
+    else if (i.kind === 'animal') void this.tendAnimal(`animals.pet||${i.target}`, i.target!);
     else if (i.kind === 'surface') this.choosePut(i.surface!);
     else if (i.kind === 'seat') this.ctrl?.sitAt(i.x, i.z);
     return true;
@@ -297,6 +333,54 @@ export class StreetState {
     this.choosePut(putting.surface);
   }
 
+  /** What can be done for an animal in reach. Greyed-out things say why. */
+  care(id: string): void {
+    const game = session.game;
+    const a = game && animalsOf(game.world)[id];
+    if (!a) {
+      this.caring = null;
+      return;
+    }
+    this.record();
+    this.caredFor = session.version;
+    const me = game.player.id;
+    const choices: CareChoice[] = ANIMAL_ACTIONS.flatMap((action) =>
+      game
+        .options(me, { action })
+        .filter((o) => o.variant === id)
+        .map((o) => ({ key: o.key, label: o.label, reason: o.enabled ? null : (o.reason ?? 'Not now.') })),
+    );
+    const needs = animalNeeds(game, a);
+    this.caring = {
+      id,
+      name: a.name,
+      feeling: `${animalCondition(needs)}, ${animalFeeling(a, me)}`,
+      bond: Math.round(bondOf(a, me)),
+      needs: [
+        { label: 'Fed', value: needs.food },
+        { label: 'Coat', value: needs.coat },
+        { label: 'Rested', value: needs.rest },
+        { label: 'Company', value: needs.company },
+      ],
+      choices,
+    };
+  }
+
+  /** Pet, feed, brush and so on. */
+  async tendAnimal(key: string, id: string): Promise<void> {
+    if (!session.game || this.busy || session.timedActivity) return;
+    this.busy = true;
+    try {
+      this.record();
+      if (/\.(pet|feed|brush|gather|adopt|hitch|unhitch)\b/.test(key)) this.ctrl?.tendTo(id);
+      else if (key.startsWith('animals.fetch')) this.ctrl?.throwStick(id);
+      const res = await session.perform(key);
+      if (!res.ok) this.notice = res.reason ?? 'That did not work.';
+    } finally {
+      this.busy = false;
+    }
+  }
+
   async pickUp(pileId: string): Promise<void> {
     const game = session.game;
     if (!game || this.busy) return;
@@ -325,9 +409,13 @@ export class StreetState {
       this.notice = choice.reason;
       return;
     }
+    const { ctrl } = this;
+    const horse = choice.spec.animal ? ctrl?.animalSpot(choice.spec.animal) : null;
     session.mutate((game) => {
-      if (!this.ctrl?.mount(choice.spec, choice.thing)) return;
+      if (!ctrl?.mount(choice.spec, choice.thing ?? horse ?? undefined)) return;
       if (choice.uid) takeVehicle(game, game.player.id, choice.uid);
+      if (choice.spec.animal) takeMount(game, game.player.id, choice.spec.animal);
+      this.caring = null;
       recordWorldPosition(game);
       this.notice = `${choice.spec.label}: steer with the movement keys.`;
     });

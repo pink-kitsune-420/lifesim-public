@@ -8,6 +8,89 @@ export interface Acting {
   pose?: SkeletonPose;
 }
 
+/** A drawn pose with some joints moved; the face goes along with the nose. */
+function posed(base: PoseId, joints: Partial<SkeletonPose>): SkeletonPose {
+  const from = BUILTIN_POSES[base];
+  const pose = { ...from, ...joints };
+  const [dx, dy] = [pose.nose.x - from.nose.x, pose.nose.y - from.nose.y];
+  for (const k of ['rEye', 'lEye', 'rEar', 'lEar'] as const) pose[k] = { x: from[k].x + dx, y: from[k].y + dy };
+  return pose;
+}
+const at = (x: number, y: number) => ({ x, y });
+
+/** The same pose further down the page: the rig takes low hips to mean that the knees come forward. */
+const lowered = (pose: SkeletonPose, by: number) =>
+  Object.fromEntries(Object.entries(pose).map(([k, p]) => [k, { x: p.x, y: p.y + by }])) as unknown as SkeletonPose;
+
+const astride = lowered(
+  posed('studio-stand', {
+    rKnee: at(0.352, 0.615),
+    rAnkle: at(0.356, 0.84),
+    lKnee: at(0.648, 0.62),
+    lAnkle: at(0.644, 0.845),
+    rElbow: at(0.398, 0.385),
+    rWrist: at(0.47, 0.425),
+    lElbow: at(0.602, 0.39),
+    lWrist: at(0.53, 0.43),
+  }),
+  0.1,
+);
+const driving = lowered(
+  posed('studio-stand', {
+    rKnee: at(0.44, 0.535),
+    rAnkle: at(0.44, 0.755),
+    lKnee: at(0.56, 0.54),
+    lAnkle: at(0.56, 0.76),
+    rElbow: at(0.398, 0.385),
+    rWrist: at(0.462, 0.42),
+    lElbow: at(0.602, 0.39),
+    lWrist: at(0.538, 0.425),
+  }),
+  0.16,
+);
+/** One hand out in front, seen from the side: standing, and down on one knee. */
+const stroke = (hand: number) =>
+  posed('sit-cafe-idle', {
+    nose: at(0.535, 0.17),
+    neck: at(0.505, 0.255),
+    rShoulder: at(0.478, 0.28),
+    lShoulder: at(0.53, 0.28),
+    rElbow: at(0.48, 0.42),
+    rWrist: at(0.52, 0.54),
+    lElbow: at(0.61, 0.37 + hand * 0.02),
+    lWrist: at(0.735, 0.345 + hand * 0.07),
+    rHip: at(0.47, 0.51),
+    rKnee: at(0.478, 0.715),
+    rAnkle: at(0.462, 0.92),
+    lHip: at(0.49, 0.51),
+    lKnee: at(0.52, 0.712),
+    lAnkle: at(0.51, 0.92),
+  });
+const crouch = (hand: number) =>
+  posed('sit-cafe-idle', {
+    nose: at(0.575, 0.375),
+    neck: at(0.535, 0.46),
+    rShoulder: at(0.508, 0.485),
+    lShoulder: at(0.56, 0.485),
+    rElbow: at(0.54, 0.62),
+    rWrist: at(0.62, 0.67),
+    lElbow: at(0.64, 0.575 + hand * 0.015),
+    lWrist: at(0.762, 0.57 + hand * 0.06),
+    rHip: at(0.455, 0.69),
+    rKnee: at(0.5, 0.895),
+    rAnkle: at(0.285, 0.9),
+    lHip: at(0.475, 0.69),
+    lKnee: at(0.69, 0.7),
+    lAnkle: at(0.675, 0.915),
+  });
+/** Poses of our own, by motion. */
+const HELD: Record<string, readonly [from: SkeletonPose, to: SkeletonPose, seconds: number]> = {
+  riding: [astride, astride, 1],
+  driving: [driving, driving, 1],
+  petting: [stroke(0), stroke(1), 1.5],
+  'petting-low': [crouch(0), crouch(1), 1.3],
+};
+
 /** Two poses to go back and forth between, how many seconds a round takes, and how much of it is spent at the first. */
 type Sway = readonly [from: PoseId, to: PoseId, seconds: number, rest: number];
 
@@ -40,6 +123,8 @@ function swing(t: number, seconds: number, rest: number): number {
 /** How someone doing `motion` looks at time `t`; `offset` keeps a room full of people out of step. */
 export function actingFor(motion: string, posture: WorldPosture, t: number, offset = 0): Acting {
   if (posture === 'lie') return { bodyLoop: motion === 'sleeping' ? 'sleeping' : 'lying' };
+  const held = HELD[motion];
+  if (held) return { bodyLoop: 'pose-static', pose: interpolatePose(held[0], held[1], swing(t, held[2], 0)) };
   const look = MOTIONS[motion]?.[posture === 'sit' ? 'sit' : 'stand'];
   if (!look) return { bodyLoop: posture === 'sit' ? 'seated' : 'idle' };
   if (typeof look === 'string') return { bodyLoop: look };

@@ -27,6 +27,7 @@ import { portraits } from '@lifesim/mod-portraits';
 import { scenes } from '@lifesim/mod-scenes';
 import { town } from '@lifesim/mod-town';
 import { aldermere } from '@lifesim/mod-aldermere';
+import { animals } from '@lifesim/mod-animals';
 
 export const BUNDLED_MODS: ModDefinition[] = [
   activities,
@@ -49,6 +50,7 @@ export const BUNDLED_MODS: ModDefinition[] = [
   aspirations,
   weather,
   transport,
+  animals,
   city,
   town,
   aldermere,
@@ -66,6 +68,7 @@ export const DEFAULT_MODS = [
   'city',
   'weather',
   'transport',
+  'animals',
   'story',
   'diary',
   'drama',
@@ -91,6 +94,25 @@ export {
   type ModelListResult,
 } from '@lifesim/mod-ai';
 export { parkVehicle, rideCheck, takeVehicle, vehicleDefs, vehiclesOf, type OwnedVehicle, type VehicleDef } from '@lifesim/mod-transport';
+export {
+  ANIMAL_ACTIONS,
+  animalAt,
+  animalsHere,
+  animalsOf,
+  bondOf,
+  cartOf,
+  condition as animalCondition,
+  feeling as animalFeeling,
+  kindOf,
+  leaveMount,
+  needsOf as animalNeeds,
+  riddenBy,
+  rideReason,
+  takeMount,
+  type Animal,
+  type AnimalKind,
+  type AnimalSeed,
+} from '@lifesim/mod-animals';
 export { activeStory, storylets } from '@lifesim/mod-story';
 export {
   activeTalk,

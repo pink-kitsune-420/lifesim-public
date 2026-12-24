@@ -17,6 +17,7 @@
   import { session } from '../../lib/session.svelte';
   import { ui } from '../../lib/ui.svelte';
   import type { Interactable } from '../../lib/world/interactables';
+  import AnimalCare from './AnimalCare.svelte';
   import PutPicker from './PutPicker.svelte';
   import { StreetState } from '../../lib/world/street.svelte';
   import { WorldController } from '../../lib/world/world-controller';
@@ -300,6 +301,7 @@
           ch,
           worldCtrl.getLooseThings(),
           skylineAt(session.game!.world, worldCtrl.getPlayer().x, worldCtrl.getPlayer().z),
+          worldCtrl.getAnimals(),
         );
       }
 
@@ -439,8 +441,8 @@
         {/each}
       </div>
     {/if}
-    {#if street.putting}<PutPicker {street} compact />{/if}
-    {#if around.length > 0 && !showHistory && !street.putting}
+    {#if street.putting}<PutPicker {street} compact />{:else if street.caring}<AnimalCare {street} compact />{/if}
+    {#if around.length > 0 && !showHistory && !street.putting && !street.caring}
       <div class="vn-around" role="group" aria-label="Around you">
         {#each around as thing (thing.id)}
           <button
@@ -448,7 +450,7 @@
             class="cast-chip"
             disabled={!!thing.blocked || street.busy}
             title={thing.blocked ?? thing.detail}
-            onclick={() => use(thing)}
+            onclick={() => (thing.kind === 'animal' ? street.care(thing.target!) : use(thing))}
           >
             {thing.kind === 'way'
               ? thing.label

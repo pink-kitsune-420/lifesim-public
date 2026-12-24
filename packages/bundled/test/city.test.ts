@@ -24,6 +24,7 @@ describe('bundled mods', () => {
       'activities',
       'ai',
       'ai-dialogue',
+      'animals',
       'aspirations',
       'bank',
       'city',

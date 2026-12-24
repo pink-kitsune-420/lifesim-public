@@ -1,10 +1,21 @@
-import { groundPiles, rideCheck, vehicleDefs, vehiclesOf, type OwnedVehicle } from '@lifesim/bundled';
+import {
+  cartOf,
+  groundPiles,
+  kindOf,
+  rideCheck,
+  rideReason,
+  vehicleDefs,
+  vehiclesOf,
+  animalsOf,
+  type Animal,
+  type OwnedVehicle,
+} from '@lifesim/bundled';
 import type { Game } from '@lifesim/engine';
 import { itemLook } from './item-parts';
 import type { OpenWorld } from './open-world';
 import { DEFAULT_PROP_COLORS, buildProp, hashText, turnParts, type PropPart } from './prop-parts';
 import { surfaceAt } from './surfaces';
-import { RIDES, type RideSpec } from './vehicles';
+import { CART_RIDE, HORSE_RIDE, RIDES, type RideSpec } from './vehicles';
 import type { InteriorZone } from './world-controller';
 
 /** Something the player left in the world: a parked vehicle or things on the ground. Every view draws the same list. */
@@ -40,6 +51,13 @@ export function rideSpecOf(game: Game, v: OwnedVehicle): RideSpec | null {
   return spec ? { ...spec, label: def.label } : null;
 }
 
+const animalsOn = (game: Game) => !!game.content.customRegistry('animal-kinds');
+
+/** How an animal carries someone: on its back, or on the cart it pulls. */
+export function mountSpec(game: Game, a: Animal): RideSpec | null {
+  return kindOf(game, a)?.ride ? { ...(a.cart ? CART_RIDE : HORSE_RIDE), label: a.cart ? `${a.name} and cart` : a.name, animal: a.id } : null;
+}
+
 /** The parts of a thing turned to the nearest quarter, for the drawn views. */
 export function turnedParts(t: Pick<LooseThing, 'parts' | 'yawRad'>): PropPart[] {
   return turnParts(t.parts, Math.round(t.yawRad / (Math.PI / 2)));
@@ -47,6 +65,27 @@ export function turnedParts(t: Pick<LooseThing, 'parts' | 'yawRad'>): PropPart[]
 
 export function parkedVehicles(game: Game, open: OpenWorld): LooseThing[] {
   const out: LooseThing[] = [];
+  const cart = animalsOn(game) ? cartOf(game, game.player.id) : null;
+  if (cart?.at) {
+    const door = cart.spot ? null : open.doorOf(cart.at);
+    const at = cart.spot ?? (door && { ...open.nearestFree(door.x + 4, door.z + 1.8, 1), yaw: Math.PI / 2 });
+    const { w, d } = CART_RIDE;
+    if (at)
+      out.push({
+        key: `cart:${at.x.toFixed(1)}:${at.z.toFixed(1)}`,
+        kind: 'vehicle',
+        id: 'cart',
+        label: 'Cart',
+        x: at.x,
+        y: open.groundAt(at.x, at.z),
+        z: at.z,
+        yawRad: at.yaw,
+        w,
+        d,
+        h: 1.3,
+        parts: buildProp('cart', w, d, DEFAULT_PROP_COLORS, 7),
+      });
+  }
   const defs = game.content.customRegistry('vehicles') ? vehicleDefs(game) : null;
   if (!defs) return out;
   vehiclesOf(game, game.player.id).forEach((v, i) => {
@@ -72,7 +111,7 @@ export function parkedVehicles(game: Game, open: OpenWorld): LooseThing[] {
       w: spec.w,
       d: spec.d,
       h: spec.mode === 'car' ? 1.5 : 1.1,
-      parts: buildProp(spec.prop, spec.w, spec.d, colours(v.uid), 7),
+      parts: spec.prop ? buildProp(spec.prop, spec.w, spec.d, colours(v.uid), 7) : [],
       spec,
     });
   });
@@ -123,6 +162,10 @@ export function thingsOnGround(game: Game, open: OpenWorld, zone: InteriorZone):
 
 /** Why the player can't ride this one, or null. */
 export function rideBlocked(game: Game, spec: RideSpec): string | null {
+  if (spec.animal) {
+    const a = animalsOf(game.world)[spec.animal];
+    return a ? rideReason(game, a, game.player.id) : 'It has wandered off.';
+  }
   const ok = rideCheck(game, game.player.id, spec.mode);
   return ok === true ? null : ok;
 }

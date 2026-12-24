@@ -1,3 +1,5 @@
+import type { AnimalSeen } from '../../lib/world/animals-around';
+import { paintAnimal } from './paint-animal-2d';
 import { applyPixelArtPass, pixelArtTargetHeight } from '../../lib/rig2d/pixel-art-pass';
 import type { RenderStyleOverlayPass } from '../../lib/rig3d/render-styles';
 import type { OpenWorld } from '../../lib/world/open-world';
@@ -30,6 +32,7 @@ export function paintVnBackdrop(
   height: number,
   things: readonly LooseThing[] = [],
   far?: (way: number) => number,
+  animals: readonly AnimalSeen[] = [],
 ): void {
   const lamps: { x: number; y: number; r: number; c?: string }[] = [];
   if (zone.plan) {
@@ -47,6 +50,7 @@ export function paintVnBackdrop(
     for (const t of things)
       if (!t.on) paintParts(ctx, turnedParts(t), t.x, 0, Math.min(t.z, minZ + 1.6), proj, look);
       else if (t.on.z < minZ + 1.6) paintParts(ctx, turnedParts(t), t.x, t.y, t.z, proj, look);
+    for (const a of animals) paintAnimal(ctx, a.shape, { x: a.x, y: 0, z: Math.min(a.z, minZ + 1.8), yaw: a.yawRad }, proj, look);
   } else {
     const s = height / 6.4;
     const proj: Projection2D = { s, kz: 0.3, ky: 1, ox: width / 2 - at.x * s, oy: height * 0.8 - at.z * s * 0.3 + open.groundAt(at.x, at.z) * s };
@@ -59,6 +63,11 @@ export function paintVnBackdrop(
           if (o.kind === 'street-lamp') lamps.push({ x: px(proj, o.x), y: py(proj, o.y + o.h * 0.9, o.z), r: 3.2 * s });
         },
       })),
+      // Whatever stands nearer than the speakers is moved behind them, so it can be seen.
+      ...animals
+        .filter((a) => a.z < at.z + 9)
+        .map((a) => ({ a, z: Math.min(a.z, at.z - 0.6) }))
+        .map(({ a, z }) => ({ z, draw: () => paintAnimal(ctx, a.shape, { x: a.x, y: a.y, z, yaw: a.yawRad }, proj, look) })),
       ...things.map((t) => ({ z: t.z, draw: () => paintParts(ctx, turnedParts(t), t.x, t.y, t.z, proj, look) })),
     ];
     for (const o of standing.filter((q) => q.z < at.z).sort((a, b) => a.z - b.z)) o.draw();

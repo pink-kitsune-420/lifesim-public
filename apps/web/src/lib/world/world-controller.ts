@@ -8,6 +8,8 @@ import {
   pinTownPlan,
   roomFurniture,
   groundPiles,
+  leaveMount,
+  riddenBy,
   type Surface,
   roomsOfPlace,
   setWorldPosition,
@@ -31,9 +33,12 @@ import { roomForAct, type ActPlace } from './player-act';
 import { Residents } from './residents';
 import { buildScenePlan, type ScenePlan } from './scene-plan';
 import { surfacesOf, tableGames } from './surfaces';
-import { parkedVehicles, rideSpecOf, thingsOnGround, type LooseThing } from './street-things';
+import { mountSpec, parkedVehicles, rideSpecOf, thingsOnGround, type LooseThing } from './street-things';
 import { Height, type AirInput } from './leaving-ground';
 import { carBoxes, streetMovers, trafficOf, type StreetMover } from './street-traffic';
+import { coatNear } from './animal-body';
+import { AnimalsAround, type AnimalSeen } from './animals-around';
+import { Wildlife, type Creature } from './wildlife';
 import { RIDES, stepRide, type RideSpec, type RideState } from './vehicles';
 import type { WorldAABB, WorldPortal, ZoneProvider } from './world-interfaces';
 
@@ -97,6 +102,8 @@ interface OutsideState {
   ride: { spec: RideSpec; state: RideState } | null;
   /** Where a vehicle was just left, until that is saved. */
   left: { x: number; z: number; yaw: number } | null;
+  /** Animals within reach, which the game can't see for itself. */
+  beside: string[];
   /** The last spot indoors, so changing the view doesn't move you. */
   inside: { zoneId: string; spotId?: string; x: number; z: number; yawRad: number } | null;
   /** Movement since it was last saved. */
@@ -126,6 +133,7 @@ function openOutside(game: Game): OutsideState {
     flying: false,
     ride: null,
     left: null,
+    beside: [],
     inside: null,
     legs: {},
     owed: 0,
@@ -139,7 +147,8 @@ function openOutside(game: Game): OutsideState {
     return out;
   }
   const mine = vehiclesOf(game, game.player.id).find((v) => v.riding);
-  const spec = saved.ride ? ((mine && rideSpecOf(game, mine)) ?? RIDES[saved.ride] ?? null) : null;
+  const horse = saved.ride ? riddenBy(game, game.player.id) : null;
+  const spec = horse ? mountSpec(game, horse) : saved.ride ? ((mine && rideSpecOf(game, mine)) ?? RIDES[saved.ride] ?? null) : null;
   // If something stands there now, step aside.
   const up = spec ? 0 : (saved.up ?? 0);
   const free = up > 0 && !out.open.blocked(saved.x, saved.z, 0.3, out.open.groundAt(saved.x, saved.z) + up, saved.flying);
@@ -177,6 +186,7 @@ export function recordWorldPosition(game: Game): void {
       yaw: round(out.yawRad),
       ...(out.ride ? { ride: out.ride.spec.mode } : {}),
       ...(!out.ride && out.up > 0.3 ? { up: round(out.up), ...(out.flying ? { flying: true } : {}) } : {}),
+      ...(out.beside.length ? { beside: out.beside } : {}),
       ...(Object.keys(legs).length ? { legs } : {}),
       ...(owed ? { owed } : {}),
     };
@@ -204,9 +214,14 @@ export function recordWorldPosition(game: Game): void {
     was.room === next.room &&
     was.ride === next.ride &&
     !!was.flying === !!next.flying &&
+    (was.beside ?? []).join() === (next.beside ?? []).join() &&
     Math.hypot(was.x - next.x, was.z - next.z, (was.up ?? 0) - (next.up ?? 0)) < 0.5;
   if (!same || JSON.stringify(was.legs) !== JSON.stringify(next.legs)) setWorldPosition(game, next);
   if (next.ride) return;
+  if (riddenBy(game, game.player.id)) {
+    const spot = out.left ?? { x: round(out.x), z: round(out.z), yaw: round(out.yawRad) };
+    leaveMount(game, game.player.id, spot, out.open.doorsNear(spot.x, spot.z, 60).find((d) => game.world.places[d.placeId])?.placeId);
+  }
   if (vehiclesOf(game, game.player.id).some((v) => v.riding)) {
     const spot = out.left ?? { x: round(out.x), z: round(out.z), yaw: round(out.yawRad) };
     // It counts as parked at whatever it stands in front of.
@@ -399,6 +414,10 @@ export class WorldController {
   private zone!: InteriorZone;
   private player: WorldActorState;
   private readonly residents: Residents;
+  private readonly herd: AnimalsAround;
+  private readonly wild = new Wildlife();
+  /** Kneeling or reaching to an animal, for this many more seconds. */
+  private tending: { id: string; left: number } | null = null;
   /** Something hands-on: where it's done, and how much longer to wait for the player to walk there. */
   private acting: { perch: Perch; motion: string; wait: number } | null = null;
   private talkingTo: string | null = null;
@@ -421,6 +440,7 @@ export class WorldController {
   constructor(game: Game, initialWearMode = 'clothed') {
     this.game = game;
     this.residents = new Residents(game);
+    this.herd = new AnimalsAround(game);
     this.height = new Height(game);
     this.player = {
       id: game.player.id,
@@ -555,12 +575,101 @@ export class WorldController {
     return this.outside.active ? streetMovers(this.game, this.outside.open, this.player.x, this.player.z) : [];
   }
 
+  /** The animals around the player, in this room or on this street. */
+  getAnimals(): readonly AnimalSeen[] {
+    return this.herdNow;
+  }
+  private herdNow: AnimalSeen[] = [];
+  /** The spot on an animal's coat under the player's hand. */
+  touching: { x: number; y: number; z: number } | null = null;
+  /** Something on its way across the picture. */
+  animalsStir = false;
+
+  /** Birds and squirrels; nobody's, and only out of doors. */
+  getCreatures(): Creature[] {
+    return this.outside.active ? this.wild.list() : [];
+  }
+
+  private stepAnimals(dt: number): void {
+    const { active, open, ride } = this.outside;
+    const people = [...this.residents.list(), ...this.peers.values()];
+    const scene = { zone: this.zone, outside: active, open, me: this.player, people, ride: active ? ride : null, now: this.residents.now };
+    this.animalsStir = this.herd.step(dt, scene);
+    this.herdNow = this.herd.list((x, z) => this.groundAt(x, z), scene.ride);
+    if (active) {
+      const speed = ride ? Math.abs(ride.state.speed) : (this.player.speedMps ?? 0);
+      const scary = [
+        ...people,
+        ...this.herdNow.filter((a) => a.d < 1).map((a) => ({ x: a.x, z: a.z, r: 3 })),
+        ...open.traffic.map((b) => ({ x: (b.minX + b.maxX) / 2, z: (b.minZ + b.maxZ) / 2, r: 2.2 })),
+      ];
+      this.wild.step(dt, open, { x: this.player.x, z: this.player.z, speed }, scary, (this.residents.now / 60) % 24);
+      if (this.wild.list().length) this.animalsStir = true;
+    }
+    const patient = this.tending && this.herdNow.find((a) => a.id === this.tending!.id);
+    if (patient && !ride) {
+      // Close enough to touch, and no closer.
+      const me = this.player;
+      const tall = patient.h > 1;
+      const touch = coatNear(patient, me.x, me.y + (tall ? 1.35 : 0.85), me.z);
+      const [dx, dz] = [touch.x - me.x, touch.z - me.z];
+      const gap = Math.hypot(dx, dz);
+      if (gap > 0.05) {
+        me.yawRad = Math.atan2(dx, dz);
+        const go = Math.max(-1, Math.min(1, (gap - (tall ? 0.42 : 0.5)) * 6)) * dt * 1.3;
+        const to = { x: me.x + (dx / gap) * go, z: me.z + (dz / gap) * go };
+        Object.assign(me, active ? open.slide(me.x, me.z, to.x, to.z, 0.3) : this.zone.clampPosition(to.x, to.z));
+      }
+      this.touching = touch;
+    } else this.touching = null;
+    if (this.tending && (this.tending.left -= dt) <= 0) {
+      this.tending = null;
+      if (this.player.motion === 'petting' || this.player.motion === 'petting-low') this.player.motion = undefined;
+    }
+  }
+
+  /** What is within arm's reach, so the game knows too. */
+  noteBeside(ids: string[]): void {
+    this.outside.beside = ids;
+  }
+
+  /** Turn to an animal and see to it; it stands still for that. */
+  tendTo(id: string, seconds = 2.8): void {
+    const at = this.herd.hold(id, seconds + 0.6);
+    const seen = this.herdNow.find((a) => a.id === id);
+    if (!at || !seen || this.outside.ride) return;
+    this.walkWaypoints = [];
+    this.tending = { id, left: seconds };
+    Object.assign(this.player, {
+      yawRad: Math.atan2(at.x - this.player.x, at.z - this.player.z),
+      posture: 'stand' as const,
+      locomotion: 'idle' as const,
+      vx: 0,
+      vz: 0,
+      motion: seen.h < 1 ? 'petting-low' : 'petting',
+    });
+  }
+
+  /** Throw a stick ahead for a dog to bring back. */
+  throwStick(id: string): void {
+    const { x, z, yawRad } = this.player;
+    const far = this.outside.active ? 9 : 2.5;
+    const to = { x: x + Math.sin(yawRad) * far, z: z + Math.cos(yawRad) * far };
+    this.herd.throwFor(id, this.outside.active ? this.outside.open.nearestFree(to.x, to.z, 0.25) : this.zone.clampPosition(to.x, to.z));
+  }
+
+  /** Where an animal is standing. */
+  animalSpot(id: string): { x: number; z: number; yawRad: number } | null {
+    const at = this.herd.at(id);
+    return at && { x: at.x, z: at.z, yawRad: at.yaw };
+  }
+
   private stepTraffic(dt: number): void {
     const { active, open, ride } = this.outside;
     if (!active) return;
     const { x, z, yawRad } = this.player;
     const you = ride ? { x, z, r: ride.spec.w / 2, d: ride.spec.d, yaw: ride.state.yawRad, speed: ride.state.speed } : { x, z, r: 0.35, yaw: yawRad };
-    const others = this.residents.list().map((n) => ({ x: n.x, z: n.z, r: 0.35 }));
+    const others = [...this.residents.list().map((n) => ({ x: n.x, z: n.z, r: 0.35 })), ...this.herdNow.map((a) => ({ x: a.x, z: a.z, r: a.w / 2 }))];
     const traffic = trafficOf(this.game.world);
     traffic.step(dt, { x, z }, [you, ...others], (this.game.world.time / 60) % 24);
     open.traffic = carBoxes(traffic, x, z);
@@ -730,7 +839,7 @@ export class WorldController {
       this.player.z - Math.sin(ride.state.yawRad) * 1.3,
       0.34,
     );
-    Object.assign(this.player, at, { y: this.groundAt(at.x, at.z), vx: 0, vz: 0, locomotion: 'idle' as const });
+    Object.assign(this.player, at, { y: this.groundAt(at.x, at.z), vx: 0, vz: 0, locomotion: 'idle' as const, motion: undefined, floorY: undefined });
     Object.assign(this.outside, at);
   }
 
@@ -999,11 +1108,13 @@ export class WorldController {
     if (this.portalCooldownSec > 0) this.portalCooldownSec = Math.max(0, this.portalCooldownSec - dt);
     this.residents.tick(dt, this.clock.minutesPerSecond, this.clock.running);
     this.residents.step(dt, this.outside.active);
+    this.stepAnimals(dt);
     this.stepTraffic(dt);
     this.settleHeight();
     if (this.stepAct(dt)) return { moved: true, portalTriggered: null };
     const turning = this.faceTalk(dt);
 
+    if (this.tending && (Math.hypot(input.moveX ?? 0, input.moveZ ?? 0) > 0.05 || this.walkWaypoints.length)) this.tending.left = 0;
     if (this.outside.active && this.outside.ride) return this.stepVehicle(this.outside.ride, input, dt);
     const street = this.outside.active;
     if (input.jump || input.fly) {
@@ -1084,6 +1195,16 @@ export class WorldController {
       this.player.z = next.z;
       // On the street there's no route planner: stop rather than push against a wall.
       if (street && this.walkWaypoints.length && distMoved < Math.hypot(nextVx, nextVz) * dt * 0.2) this.walkWaypoints = [];
+    }
+
+    // Round a cow, not through it.
+    const aside = this.height.aloft ? null : this.herd.besides(this.player.x, this.player.z);
+    if (aside) {
+      Object.assign(
+        this.player,
+        street ? this.outside.open.slide(this.player.x, this.player.z, aside.x, aside.z, 0.34) : this.zone.clampPosition(aside.x, aside.z),
+      );
+      moved = true;
     }
 
     const actualVx = dt > 1e-4 ? (this.player.x - prevX) / dt : 0;
@@ -1168,7 +1289,15 @@ export class WorldController {
       throttle = Math.min(1, mag) * (Math.abs(deltaRad) > 1 ? 0.5 : 1);
     }
     const from = ride.state;
-    const next = stepRide(from, ride.spec, throttle, steer, dt, (x, z) => this.outside.open.slide(from.x, from.z, x, z, ride.spec.radius));
+    const next = stepRide(
+      from,
+      ride.spec,
+      throttle,
+      steer,
+      dt,
+      (x, z) => this.outside.open.slide(from.x, from.z, x, z, ride.spec.radius),
+      !!input.sprint,
+    );
     ride.state = next;
     const dist = Math.hypot(next.x - from.x, next.z - from.z);
     Object.assign(this.player, {
@@ -1177,6 +1306,8 @@ export class WorldController {
       yawRad: next.yawRad,
       y: this.groundAt(next.x, next.z) + (ride.spec.seatY ?? 0),
       locomotion: 'idle' as const,
+      motion: ride.spec.motion,
+      floorY: ride.spec.motion ? this.groundAt(next.x, next.z) : undefined,
       vx: 0,
       vz: 0,
       speedMps: 0,

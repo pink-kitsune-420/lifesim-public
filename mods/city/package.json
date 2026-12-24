@@ -8,13 +8,14 @@
   },
   "dependencies": {
     "@lifesim/engine": "*",
-    "@lifesim/mod-core-life": "*",
-    "@lifesim/mod-social": "*",
-    "@lifesim/mod-work": "*",
-    "@lifesim/mod-home": "*",
+    "@lifesim/mod-animals": "*",
     "@lifesim/mod-bank": "*",
+    "@lifesim/mod-core-life": "*",
+    "@lifesim/mod-home": "*",
     "@lifesim/mod-learning": "*",
-    "@lifesim/mod-scenes": "*"
+    "@lifesim/mod-scenes": "*",
+    "@lifesim/mod-social": "*",
+    "@lifesim/mod-work": "*"
   },
   "license": "Apache-2.0",
   "scripts": {

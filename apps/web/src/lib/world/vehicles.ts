@@ -1,11 +1,12 @@
 import type { Game } from '@lifesim/engine';
-import type { PropKind } from './prop-parts';
+import { box, buildProp, DEFAULT_PROP_COLORS, type PropKind, type PropPart } from './prop-parts';
 
 /** How a travel mode from the game handles on the street. */
 export interface RideSpec {
   mode: string;
   label: string;
-  prop: PropKind;
+  /** What it looks like; null when there is nothing but the animal. */
+  prop: PropKind | null;
   w: number;
   d: number;
   topSpeed: number;
@@ -16,6 +17,14 @@ export interface RideSpec {
   radius: number;
   /** Rider's height above the road; null hides the rider (inside a car). */
   seatY: number | null;
+  /** The horse being ridden or driven. */
+  animal?: string;
+  /** How far in front of a cart its horse walks. */
+  ahead?: number;
+  /** Top speed without urging it on. */
+  easy?: number;
+  /** How the rider sits. */
+  motion?: 'riding' | 'driving';
 }
 
 export const RIDES: Readonly<Record<string, RideSpec>> = {
@@ -58,6 +67,55 @@ export interface RideState {
   speed: number;
 }
 
+/** How high the hips are above the feet of someone standing. */
+export const HIP_HEIGHT = 0.9;
+/** On horseback, and on the bench of a cart. `seatY` is set so that a rider's hips are at the seat. */
+export const HORSE_RIDE: RideSpec = {
+  mode: 'horse',
+  label: 'Horse',
+  prop: null,
+  w: 0.7,
+  d: 2.2,
+  topSpeed: 10,
+  easy: 3.6,
+  accel: 4.2,
+  brake: 9,
+  turn: 2.3,
+  radius: 0.5,
+  seatY: 1.64 - HIP_HEIGHT,
+  motion: 'riding',
+};
+export const CART_RIDE: RideSpec = {
+  mode: 'cart',
+  label: 'Horse and cart',
+  prop: 'cart',
+  w: 1.6,
+  d: 3,
+  topSpeed: 6,
+  easy: 2.6,
+  accel: 2.2,
+  brake: 6,
+  turn: 1.4,
+  radius: 0.9,
+  seatY: 1.36 - HIP_HEIGHT,
+  ahead: 2.15,
+  motion: 'driving',
+};
+
+/** What a ride looks like while someone is on it. */
+export function rideLook(spec: RideSpec): PropPart[] {
+  if (!spec.prop) return [];
+  const parts = buildProp(spec.prop, spec.w, spec.d, { ...DEFAULT_PROP_COLORS, accent: '#d9803f' }, 7);
+  if (spec.mode !== 'cart') return parts;
+  // Unloaded, with a bench to sit on, and shafts that reach along the horse.
+  const wood = '#6f4b30';
+  return [
+    ...parts.filter((p) => p.h !== 0.36),
+    box(0, 0.72, -0.08, spec.w * 0.92, 0.5, 0.36, wood),
+    ...[-1, 1].map((s) => box(s * 0.42, 0.86, spec.d * 0.62, 0.07, 0.07, 1.7, wood)),
+  ];
+}
+
 /** Advance a vehicle. `move` tests the next position and returns where it can actually go. */
 export function stepRide(
   s: RideState,
@@ -66,15 +124,18 @@ export function stepRide(
   steer: number,
   dt: number,
   move: (x: number, z: number) => { x: number; z: number },
+  hurry = true,
 ): RideState {
   const want = Math.max(-1, Math.min(1, throttle));
   let speed = s.speed;
   if (Math.abs(want) < 0.05) speed -= Math.sign(speed) * Math.min(Math.abs(speed), spec.accel * 0.45 * dt);
   else if (want * speed < 0) speed += want * spec.brake * dt;
   else speed += want * spec.accel * dt;
-  speed = Math.max(-spec.topSpeed * 0.3, Math.min(spec.topSpeed, speed));
+  const top = Math.abs(want) > 1e-3 && !hurry && spec.easy ? spec.easy : spec.topSpeed;
+  // Easing off from a gallop takes a moment.
+  speed = Math.max(-spec.topSpeed * (spec.animal ? 0.1 : 0.3), Math.min(Math.max(top, Math.abs(s.speed) - spec.accel * 1.2 * dt), speed));
   // Wheels only turn you while rolling, and less sharply at speed.
-  const grip = Math.min(1, Math.abs(speed) / 2) / (1 + Math.abs(speed) / (spec.topSpeed * 1.4));
+  const grip = Math.min(1, (Math.abs(speed) + (spec.motion === 'riding' ? 1.1 : 0)) / 2) / (1 + Math.abs(speed) / (spec.topSpeed * 1.4));
   const yawRad = s.yawRad - Math.max(-1, Math.min(1, steer)) * spec.turn * grip * Math.sign(speed || 1) * dt;
   const dx = Math.sin(yawRad) * speed * dt;
   const dz = Math.cos(yawRad) * speed * dt;

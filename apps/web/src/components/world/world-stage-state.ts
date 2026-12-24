@@ -153,6 +153,9 @@ export function actingOf(a: WorldActorState, seconds: number): Acting | null {
 export function aloftLook(a: WorldActorState, seconds: number): Acting | null {
   return isAloft(a) ? actingOf({ ...a, locomotion: 'idle', posture: 'stand' }, seconds) : null;
 }
+/** Motions the walker's own body takes on while playing, besides what they do at a station. */
+export const isHandling = (a: Pick<WorldActorState, 'motion' | 'locomotion'>) =>
+  a.locomotion === 'idle' && !!a.motion && ['riding', 'driving', 'petting', 'petting-low'].includes(a.motion);
 export const isAloft = (a: Pick<WorldActorState, 'motion'>) => a.motion === 'flying' || a.motion === 'gliding' || a.motion === 'jumping';
 
 export function postureToPoseId(posture: WorldPosture, locomotion: WorldActorState['locomotion']): keyof typeof BUILTIN_POSES {

@@ -61,6 +61,7 @@ import {
   WANTS,
   type NpcSpec,
 } from './data';
+import type { AnimalSeed } from '@lifesim/mod-animals';
 import type { ArtBible } from '@lifesim/mod-scenes';
 
 export * from './data';
@@ -261,9 +262,16 @@ export const city: ModDefinition = {
   description:
     'A realistic small city: four districts, twenty-two places to go, ten residents with routines, five direct-entry jobs and weekly rent.',
   requires: { 'core-life': '^0.3.0', social: '^0.2.0', work: '^0.1.0', home: '^0.1.0' },
-  optional: { weather: '^0.2.0', transport: '^0.1.0', bank: '^0.1.0', learning: '^0.1.0', scenes: '^0.1.0' },
+  optional: { animals: '^0.1.0', weather: '^0.2.0', transport: '^0.1.0', bank: '^0.1.0', learning: '^0.1.0', scenes: '^0.1.0' },
   tags: ['setting', 'modern', 'realistic'],
   setup(api) {
+    if (api.isLoaded('animals')) {
+      const seeds = api.registry<AnimalSeed>('animal-seeds');
+      seeds.add({ id: 'city.pepper', kind: 'dog', name: 'Pepper', coat: 'brown', home: 'riverside.homes', owner: 'greta', withOwner: true });
+      seeds.add({ id: 'city.moritz', kind: 'dog', name: 'Moritz', coat: 'grey', home: 'oldtown.homes', owner: 'jonas', withOwner: true });
+      // Somebody's once. The park has been home since the summer.
+      seeds.add({ id: 'city.biscuit', kind: 'dog', name: 'Biscuit', coat: 'golden', home: 'riverside.park' });
+    }
     if (api.isLoaded('scenes')) api.registry<ArtBible>('art-bibles').add(ART_BIBLE);
     for (const s of SKILLS)
       api.stat({ id: s.id, label: s.label, kind: 'skill', skill: { category: 'Professional' }, min: 0, max: 100, initial: 0, format: 'level' });

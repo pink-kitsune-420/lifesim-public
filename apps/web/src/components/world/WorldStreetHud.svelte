@@ -1,4 +1,5 @@
 <script lang="ts">
+  import AnimalCare from './AnimalCare.svelte';
   import PutPicker from './PutPicker.svelte';
   import { session } from '../../lib/session.svelte';
   import type { Interactable } from '../../lib/world/interactables';
@@ -51,17 +52,22 @@
           Fly
         </button>
       {/if}
-      {#each street.rides as r (r.uid ?? r.spec.mode)}
-        <button type="button" disabled={!!r.reason} title={r.reason ?? `Ride the ${r.spec.label.toLowerCase()}`} onclick={() => street.ride(r)}>
-          {r.spec.label}
+      {#each street.rides as r (r.uid ?? r.spec.animal ?? r.spec.mode)}
+        <button
+          type="button"
+          disabled={!!r.reason}
+          title={r.reason ?? (r.spec.animal ? `Ride ${r.spec.label}` : `Ride the ${r.spec.label.toLowerCase()}`)}
+          onclick={() => street.ride(r)}
+        >
+          {r.spec.animal ? `Ride ${r.spec.label}` : r.spec.label}
         </button>
       {/each}
     {/if}
   </div>
-  {#if street.putting}<PutPicker {street} />{/if}
+  {#if street.putting}<PutPicker {street} />{:else if street.caring}<AnimalCare {street} />{/if}
   <div class="prompts">
     {#if notice}<div class="notice" role="status">{notice}</div>{/if}
-    {#each street.putting ? [] : prompts as thing, i (thing.id)}
+    {#each street.putting || street.caring ? [] : prompts as thing, i (thing.id)}
       <div class="prompt" data-testid={thing.kind === 'door' || thing.kind === 'station' ? `world-${thing.kind}-prompt` : 'world-prompt'}>
         <span>
           <strong>{thing.label}</strong>
@@ -71,6 +77,7 @@
           {#if i === 0}<span class="kbd" aria-hidden="true">[E]</span>{/if}
           {thing.verb}
         </button>
+        {#if thing.more}<button type="button" onclick={() => street.care(thing.target!)}>More…</button>{/if}
       </div>
     {/each}
   </div>

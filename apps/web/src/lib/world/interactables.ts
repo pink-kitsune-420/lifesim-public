@@ -1,4 +1,8 @@
 import {
+  animalCondition,
+  animalFeeling,
+  animalNeeds,
+  animalsOf,
   atHome,
   boardItem,
   deckItem,
@@ -24,7 +28,7 @@ import type { WorldPortal } from './world-interfaces';
 /** Something the player can do right here. Every view offers this same list, whatever it draws. */
 export interface Interactable {
   id: string;
-  kind: 'door' | 'way' | 'station' | 'person' | 'vehicle' | 'item' | 'seat' | 'surface';
+  kind: 'door' | 'way' | 'station' | 'person' | 'vehicle' | 'item' | 'seat' | 'surface' | 'animal';
   label: string;
   detail?: string;
   /** What the button says. */
@@ -39,6 +43,8 @@ export interface Interactable {
   portal?: WorldPortal;
   spec?: RideSpec;
   surface?: Surface;
+  /** There is more to do with it than what the button says. */
+  more?: boolean;
 }
 
 /** What a game table still needs, matching the rules of the Actions menu. */
@@ -149,6 +155,24 @@ export function interactablesNear(game: Game, ctrl: WorldController, everything 
         spec: t.spec,
       });
   }
+  for (const a of ctrl.getAnimals()) {
+    // Beside it counts, all along its length.
+    if (far(a) > reach(1.15 + a.d / 2)) continue;
+    const animal = animalsOf(game.world)[a.id];
+    if (!animal) continue;
+    out.push({
+      id: `animal:${a.id}`,
+      kind: 'animal',
+      label: a.name,
+      detail: `${animalCondition(animalNeeds(game, animal))}, ${animalFeeling(animal, game.player.id)}`,
+      verb: 'Pet',
+      x: a.x,
+      z: a.z,
+      blocked: null,
+      target: a.id,
+      more: true,
+    });
+  }
   // The nearest top to put things on, while there is something in hand to put there.
   if (!outdoors) {
     const tops = ctrl.getSurfaces().map((s) => ({ s, gap: reachTo(s, me.x, me.z) }));
@@ -178,7 +202,7 @@ export function interactablesNear(game: Game, ctrl: WorldController, everything 
 
   // Doors first: it's what you walked up for. Then whatever is closest. Where you choose from a list, things to
   // do come before things to pick up.
-  const order = { station: 0, person: 0, way: 0, seat: 0, vehicle: 0, door: 0, surface: 100, item: 200 } as const;
+  const order = { station: 0, person: 0, way: 0, seat: 0, vehicle: 0, door: 0, animal: 0, surface: 100, item: 200 } as const;
   const rank = (i: Interactable) => (everything ? order[i.kind] : i.kind === 'door' ? -100 : i.kind === 'surface' ? 50 : 0) + far(i);
   return out.sort((a, b) => rank(a) - rank(b));
 }

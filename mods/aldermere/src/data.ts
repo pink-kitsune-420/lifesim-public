@@ -1,6 +1,7 @@
 // Aldermere: a walled market town, the castle above it and the village beside it. Everything here is data the shared
 // mods read through place tags. The land and its people are ordinary; what little magic there is stays half believed.
 import { hm, type District, type ItemDef, type Place, type Pronouns, type RoomDef, type RoutineBlock } from '@lifesim/engine';
+import type { AnimalSeed } from '@lifesim/mod-animals';
 import type { VoiceSheet } from '@lifesim/mod-core-life';
 import type { WantDef } from '@lifesim/mod-social';
 import type { JobDef } from '@lifesim/mod-work';
@@ -102,7 +103,7 @@ export const PLACES: Place[] = [
     district: 'withybrook',
     kind: 'farm',
     viewpoint: 'exterior',
-    tags: ['farm', 'outdoors'],
+    tags: ['farm', 'outdoors', 'animals:livestock', 'animals:dogs'],
     public: true,
     description: 'A barn, a hayrick and long strips of barley running down to the brook.',
     ambience: [{ from: hm(5), to: hm(9), text: 'Mist lies between the furrows.' }],
@@ -238,7 +239,7 @@ export const PLACES: Place[] = [
     district: 'castle-hill',
     kind: 'stable',
     viewpoint: 'interior',
-    tags: ['stable'],
+    tags: ['stable', 'animals:horses'],
     hours: daily(hm(5), hm(20)),
     public: true,
     description: 'Warm hay, saddle leather and a row of long curious faces.',
@@ -725,4 +726,25 @@ export const VOICES: VoiceSheet[] = [
     samples: ['So the gate’s open, right, and she looks at me.', 'Is it true you can’t see the other side? Of the sea?'],
     lines: table('Whoa! {Fact}. Do it again!', '{Fact}. Lucky, that.', '{Fact}. You sort of lean with it.'),
   },
+];
+
+/** Who else lives here. */
+export const ANIMALS: AnimalSeed[] = [
+  { id: 'aldermere.burr', kind: 'dog', name: 'Burr', coat: 'collie', home: 'withybrook.farm', owner: 'maud', withOwner: true },
+  { id: 'aldermere.damson', kind: 'cow', name: 'Damson', coat: 'red', home: 'withybrook.farm', owner: 'maud' },
+  { id: 'aldermere.buttercup', kind: 'cow', name: 'Buttercup', coat: 'pied', home: 'withybrook.farm', owner: 'maud' },
+  ...(
+    [
+      ['nettle', 'Nettle', 'white'],
+      ['dumpling', 'Dumpling', 'white'],
+      ['burdock', 'Burdock', 'blackface'],
+      ['teasel', 'Teasel', 'white'],
+      ['oatcake', 'Oatcake', 'brown'],
+    ] as const
+  ).map(([id, name, coat]) => ({ id: `aldermere.${id}`, kind: 'sheep', name, coat, home: 'withybrook.farm', owner: 'maud' })),
+  { id: 'aldermere.gull', kind: 'horse', name: 'Gull', coat: 'grey', home: 'castle.stables', owner: 'edda' },
+  { id: 'aldermere.hob', kind: 'horse', name: 'Hob', coat: 'bay', home: 'castle.stables', owner: 'rowan' },
+  { id: 'aldermere.sorrel', kind: 'horse', name: 'Sorrel', coat: 'chestnut', home: 'castle.stables', owner: 'rowan' },
+  // Nobody's dog, for now.
+  { id: 'aldermere.tansy', kind: 'dog', name: 'Tansy', coat: 'brown', home: 'withybrook.green' },
 ];

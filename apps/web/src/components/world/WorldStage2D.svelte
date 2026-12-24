@@ -35,13 +35,15 @@
   import { glowOf, WALL_HEIGHT, type PlacedProp } from '../../lib/world/scene-plan';
   import { StreetState } from '../../lib/world/street.svelte';
   import type { LooseThing } from '../../lib/world/street-things';
-  import type { RideSpec } from '../../lib/world/vehicles';
+  import { HIP_HEIGHT, rideLook, type RideSpec } from '../../lib/world/vehicles';
   import { trafficOf } from '../../lib/world/street-traffic';
   import { applyProjectedHandTargetsToRig2DFrame, worldChoreographySession } from '../../lib/rig3d/choreography';
   import { readyForWorldActivity, registerWorldChoreographyProbe, resolveWorldStage2DSideActors } from './world-choreography-bridge';
   import type { WorldPortal } from '../../lib/world/world-interfaces';
   import SpeechBubbles from './SpeechBubbles.svelte';
   import WorldStreetHud from './WorldStreetHud.svelte';
+  import { paintAnimal } from './paint-animal-2d';
+  import { splitAtNeck, type AnimalShape } from '../../lib/world/animal-body';
   import { onFloor, orderFrom, paintPartsAt, paintRoomSpun, shadowAt, spinAbout, spun, spunBox, type Spin } from './paint-spin-2d';
   import {
     coversSomeone,
@@ -156,7 +158,7 @@
   let actorHits: WorldActorHit2D[] = [];
   let stationHits: BoxHit<ActivityStation>[] = [];
   let portalHits: BoxHit<WorldPortal>[] = [];
-  let thingHits: BoxHit<LooseThing>[] = [];
+  let thingHits: BoxHit<{ kind: string; id: string; x: number; z: number }>[] = [];
   const boxAt = <T,>(hits: BoxHit<T>[], px: number, py: number) =>
     [...hits].reverse().find((h) => px >= h.x - 5 && px <= h.x + h.w + 5 && py >= h.y - 5 && py <= h.y + h.h + 5)?.target ?? null;
 
@@ -615,11 +617,7 @@
     mix(frame.anchors as never, to.anchors as never);
   }
   let rideBuilt: { spec: RideSpec; parts: PropPart[] } | null = null;
-  const rideParts = (spec: RideSpec) =>
-    (rideBuilt?.spec === spec
-      ? rideBuilt
-      : (rideBuilt = { spec, parts: buildProp(spec.prop, spec.w, spec.d, { ...DEFAULT_PROP_COLORS, accent: '#d9803f' }, 7) })
-    ).parts;
+  const rideParts = (spec: RideSpec) => (rideBuilt?.spec === spec ? rideBuilt : (rideBuilt = { spec, parts: rideLook(spec) })).parts;
 
   const shell = new RoomShellCache();
   let choreoActiveLabel = $state<string | null>(null);
@@ -1129,6 +1127,56 @@
         return [{ ...box, target: thing }];
       });
 
+      // Animals, and the birds about their feet.
+      const living = [
+        ...worldCtrl.getAnimals().map((a) => ({ ...a, tame: true })),
+        ...worldCtrl
+          .getCreatures()
+          .map((c) => ({ ...c, y: worldCtrl!.groundAt(c.x, c.z) + c.up, w: 0.2, h: 0.3, d: 0.3, ridden: false, tame: false })),
+      ];
+      if (worldCtrl.animalsStir) settling = true;
+      for (const a of living) {
+        const t = turnBody(a, turn);
+        const at = spun(spin, t.x, t.z);
+        const yaw = t.yawRad + (spin?.a ?? 0);
+        const [c, n] = [Math.abs(Math.cos(yaw)), Math.abs(Math.sin(yaw))];
+        const box = propScreenBox({ ...at, y: a.y, w: a.w * c + a.d * n, d: a.d * c + a.w * n, h: a.h }, proj);
+        if (box.x > cw || box.x + box.w < 0 || box.y > ch || box.y + box.h < 0) continue;
+        const clear = zone.kind === 'exterior' ? Math.min(1, Math.max(0, (at.z - eye.z + depth) / 9)) : 1;
+        if (clear <= 0) continue;
+        const spot = { ...at, y: a.y, yaw };
+        const ground = a.y - lift(t.x, t.z);
+        const foot = Math.min(0.5, a.d * 0.3);
+        const layer = (shape: AnimalShape, z: number, shadow: boolean) =>
+          layers.push({
+            ...solid({ x: t.x, z: t.z, w: foot, d: foot }, ground, a.h),
+            z,
+            draw: () => {
+              ctx.save();
+              ctx.globalAlpha = clear;
+              if (shadow) {
+                ctx.fillStyle = 'rgba(20, 14, 18, 0.24)';
+                ctx.beginPath();
+                const [wide, deep] = [(a.w * c + a.d * n) * 0.46 * s, Math.max(2, (a.d * c + a.w * n) * 0.46 * s * kz)];
+                ctx.ellipse(projX(proj, at.x), projY(proj, a.y - Math.max(0, ground), at.z), wide, deep, 0, 0, Math.PI * 2);
+                ctx.fill();
+              }
+              paintAnimal(ctx, shape, spot, proj, look);
+              ctx.restore();
+            },
+          });
+        if (!a.ridden) {
+          layer(a.shape, t.z, true);
+          if (a.tame) thingHits.push({ ...box, target: { kind: 'animal', id: a.id, x: a.x, z: a.z } });
+          continue;
+        }
+        // Whoever rides sits between its neck and its back.
+        const toward = Math.cos(yaw) > 0.25;
+        const { body, neck } = splitAtNeck(a.shape);
+        layer(toward ? body : neck, t.z - 0.02, true);
+        layer(toward ? neck : body, toward ? t.z + 0.03 : t.z - 0.01, false);
+      }
+
       for (const mover of worldCtrl.getStreetMovers()) {
         const t = turnBody(mover, turn);
         const at = spun(spin, t.x, t.z);
@@ -1269,8 +1317,10 @@
           yawDeg = (((yawDeg % 360) + 540) % 360) - 180;
         }
         facings.set(actor.id, yawDeg);
+        // Hips on the saddle, however long this figure's legs are.
+        const seated = actor.isPlayer && !!ride?.spec.motion;
         const bodyLoop = actor.isPlayer && ride?.spec.prop === 'bike' ? ('seated' as const) : stance;
-        const figure = (representationMode: 'chibi' | 'anime') =>
+        const figure = (representationMode: 'chibi' | 'anime', groundY = feet) =>
           evaluateRig2DFrame({
             actorId: actor.id,
             pose: actor.pose,
@@ -1278,7 +1328,7 @@
             stageWidth: cw,
             stageHeight: ch,
             centerX: ax,
-            groundY: feet,
+            groundY,
             figureHeightPx: figureH,
             yawDeg,
             representationMode,
@@ -1287,8 +1337,14 @@
             animationState: { bodyLoop },
             ...(actor.held ? { liveJoints3D: jointsFromPose(actor.pose), stageMetres: true } : {}),
           });
-        const standing = chibi > 0.99 ? figure('chibi') : figure('anime');
-        if (chibi > 0.01 && chibi <= 0.99) blendHead(standing, figure('chibi'), chibi);
+        const placed = (mode: 'chibi' | 'anime') => {
+          const f = figure(mode);
+          const [l, r] = [f.bones.lThigh, f.bones.rThigh];
+          if (!seated || !l || !r) return f;
+          return figure(mode, feet + projY(proj, actor.y + HIP_HEIGHT, at.z) - (l.start.y + r.start.y) / 2);
+        };
+        const standing = chibi > 0.99 ? placed('chibi') : placed('anime');
+        if (chibi > 0.01 && chibi <= 0.99) blendHead(standing, placed('chibi'), chibi);
         const frame = projected ? applyProjectedHandTargetsToRig2DFrame(standing, projected) : standing;
         layers.push({
           ...solid({ x: actor.x, z: actor.z, w: 0.3, d: 0.3 }, rise, 1.7),

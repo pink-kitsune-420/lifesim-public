@@ -8,6 +8,13 @@ Each mod also carries its own semver in its definition; breaking data changes sh
 
 ### Added
 
+- **Animals to live alongside.** Dogs, horses, cows and sheep have a name, a coat and needs of their own: food, a clean coat,
+  rest and company. Pet, feed and brush them, throw a stick, milk the cows and shear the sheep. Each remembers who has been kind
+  to it, and trust grows a little each day. Take in a stray or buy an animal, call it along or tell it to stay. Herds graze by
+  day and lie down at night, dogs follow their people indoors and out, and everything is saved and the same in every view.
+- **Riding.** A horse of yours that trusts you can be ridden on the street and across country, or hitched to a cart. It walks,
+  trots and gallops (hold Shift), stays where you get off, and is also a way to travel in menus.
+- **Birds and squirrels** in towns and woods, which hop about, peck and leave when you come too close.
 - **Aldermere, a medieval world to live in**: pick it on the title screen. A walled market town with four gates, a castle on the
   hill and a farming village, with nine residents, four jobs, a tavern, smithy, chapel, scriptorium, bathhouse, windmill and
   stables. You pay in silver. Rooms have hearths, candles and timbered or stone walls, and streets have torches, stalls and

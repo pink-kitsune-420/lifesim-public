@@ -4,8 +4,7 @@ import { FarMountains } from './skyline';
 import { buildLandMesh } from './land-mesh';
 import type { OpenWorld, OutdoorChunk, OutdoorObject } from './open-world';
 import { buildPartsMesh, disposeParts, type WorldMaterials } from './prop-mesh';
-import { DEFAULT_PROP_COLORS, buildProp } from './prop-parts';
-import type { RideSpec, RideState } from './vehicles';
+import { rideLook, type RideSpec, type RideState } from './vehicles';
 
 /** How far around the player the street is built. */
 const DRAW_RANGE_M = 78;
@@ -148,12 +147,7 @@ export class StreetScene {
         this.rideMesh = null;
       }
       if (ride) {
-        const { prop, w, d } = ride.spec;
-        this.rideMesh = buildPartsMesh(
-          [{ parts: buildProp(prop, w, d, { ...DEFAULT_PROP_COLORS, accent: '#d9803f' }, 7), x: 0, y: 0, z: 0 }],
-          this.mats,
-          { bevel: 0.03 },
-        );
+        this.rideMesh = buildPartsMesh([{ parts: rideLook(ride.spec), x: 0, y: 0, z: 0 }], this.mats, { bevel: 0.03 });
         this.rideMesh.traverse((n) => (n.userData.skipFlat2D = true));
         this.group.add(this.rideMesh);
       }

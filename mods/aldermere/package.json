@@ -8,10 +8,11 @@
   },
   "dependencies": {
     "@lifesim/engine": "*",
+    "@lifesim/mod-animals": "*",
     "@lifesim/mod-core-life": "*",
+    "@lifesim/mod-scenes": "*",
     "@lifesim/mod-social": "*",
-    "@lifesim/mod-work": "*",
-    "@lifesim/mod-scenes": "*"
+    "@lifesim/mod-work": "*"
   },
   "license": "Apache-2.0",
   "scripts": {
