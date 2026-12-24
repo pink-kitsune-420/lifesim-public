@@ -1,5 +1,6 @@
 import { isTree, type OutdoorChunk, type OutdoorObject } from '../../lib/world/open-world';
 import type { PropPart } from '../../lib/world/prop-parts';
+import { isPanelled, wallMarks } from '../../lib/world/room-themes';
 import { WALL_HEIGHT, type ScenePlan } from '../../lib/world/scene-plan';
 import type { WorldAABB } from '../../lib/world/world-interfaces';
 import { paintFloor, paintPart, paintRock, px, py, tone, type PaintLook, type Projection2D } from './prop-paint-2d';
@@ -340,7 +341,7 @@ export function paintRoomSpun(
   paintFloor(ctx, plan, b, flare * 1.5, proj);
   ctx.restore();
 
-  const dado = !theme.bare && k !== 'gym' && k !== 'store' && k !== 'office';
+  const dado = isPanelled(theme);
   const seen = WALLS.map((w) => ({ ...w, face: w.nz * sp.cos - w.nx * sp.sin, side: w.nx * sp.cos + w.nz * sp.sin })).filter((w) => w.face > -0.25);
   for (const { wall, face, side } of seen.sort((p, q) => q.face - p.face)) {
     const along = wall === 'back' || wall === 'front';
@@ -357,6 +358,7 @@ export function paintRoomSpun(
     ctx.save();
     ctx.globalAlpha = Math.min(1, 1 + face * 4);
     panel(lo, hi, 0, WALL_HEIGHT, tone(theme.wallHex, dim(0, side > 0 ? -0.13 : -0.09)));
+    for (const m of wallMarks(theme, lo, hi, WALL_HEIGHT)) panel(m.a0, m.a1, m.y0, m.y1, tone(m.c, dim(0, side > 0 ? -0.13 : -0.09)));
     if (dado) panel(lo, hi, 0, 0.95, tone(theme.wallHex, k === 'bar' ? dim(-0.22, -0.32) : dim(-0.07, -0.18)));
     if (!theme.bare) panel(lo, hi, 0, 0.13, theme.trimHex);
     const solid = ctx.globalAlpha;

@@ -354,6 +354,23 @@ player through events. See `mods/town` (Harrow Bay, under 600 lines) for a small
   include it where you can;
 - declares `conflicts` with other settings that define the same items.
 
+**What a world is built from.** By default towns are modern. A setting can choose a *world kit* by setting a flag when a life
+begins, before it adds its districts: `game.emit('flag.set', { key: 'worldKit', value: 'medieval' })`. The kit decides the
+street plans, the country roads, whether there is traffic, and how buildings, rooms and furniture look in every view. A
+district can then say where it lies and which plan it follows:
+
+```ts
+{ id: 'market-ward', name: 'Market Ward', x: 0, y: 0, tile: { cx: 0, cy: 0 }, layout: 'walled-town', description: '…' }
+```
+
+`tile` counts map tiles east and south from the middle, and works without a kit too. The medieval kit has `walled-town`,
+`castle` and `village`. Rooms ask for a purpose, not an object: a `kitchen` gets a hearth there and a cooker elsewhere. Room
+kinds `smithy`, `hall`, `chapel` and `stable`, and open-air places of kind `farm`, `market-square`, `yard` and `park`, have their
+own furnishings. `mods/aldermere` is a complete example.
+
+`conflicts` can also name mods that make no sense in your world, such as `phone`. The title screen turns them off with your
+setting and back on when the player leaves it.
+
 ### Testing
 
 `npm test` runs vitest over `packages/*/test`, `mods/*/test` and `templates/*/test`. A good mod test:

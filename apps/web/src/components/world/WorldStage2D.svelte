@@ -32,7 +32,7 @@
   import ModHudOverlay from '../ModHudOverlay.svelte';
   import { applyWorldStyleFinish2D } from './world-backdrop-2d';
   import { buildProp, DEFAULT_PROP_COLORS, turnParts, type PropPart } from '../../lib/world/prop-parts';
-  import { PROP_GLOW, WALL_HEIGHT, type PlacedProp } from '../../lib/world/scene-plan';
+  import { glowOf, WALL_HEIGHT, type PlacedProp } from '../../lib/world/scene-plan';
   import { StreetState } from '../../lib/world/street.svelte';
   import type { LooseThing } from '../../lib/world/street-things';
   import type { RideSpec } from '../../lib/world/vehicles';
@@ -1078,7 +1078,7 @@
           ctx.restore();
         };
         for (const p of plan.props) {
-          const glow = PROP_GLOW[p.kind];
+          const glow = glowOf(p, plan);
           if (glow) {
             const at = spun(spin, p.x, p.z);
             lamps.push({ x: projX(proj, at.x), y: projY(proj, p.y + p.h * (glow.up ?? (p.y > 0 ? 0.2 : 0.85)), at.z), r: glow.r * s, c: glow.c });

@@ -14,9 +14,11 @@ import {
   settleStreet,
   spotsOfRoom,
   vehiclesOf,
+  worldKitOf,
   worldPositionOf,
   type FloorplanRoom,
   type StreetLeg,
+  type WorldKitId,
   type WorldPosition,
 } from '@lifesim/bundled';
 import type { Game, Place, RoomDef, RoomSpotDef } from '@lifesim/engine';
@@ -250,6 +252,8 @@ export function buildInteriorZone(
   room: RoomDef,
   fpRoom?: FloorplanRoom,
   owned: readonly { id: string; slot: string; name: string }[] = [],
+  /** What the world is built from, when that isn't a modern town. */
+  kit?: WorldKitId | null,
 ): InteriorZone {
   const spots = spotsOfRoom(room);
   const aspect = fpRoom ? clamp(fpRoom.w / Math.max(40, fpRoom.h), 0.85, 1.65) : 1.25;
@@ -366,8 +370,8 @@ export function buildInteriorZone(
     plan: null,
     clampPosition,
   };
-  const stations = buildRoomActivityStations(place, room, base);
-  const plan = buildScenePlan({ place, room, bounds, portals, stations, fixtures: space.furniture, owned });
+  const stations = buildRoomActivityStations(place, room, base, kit);
+  const plan = buildScenePlan({ kit, place, room, bounds, portals, stations, fixtures: space.furniture, owned });
   colliders.push(...plan.colliders);
   return { ...base, stations, plan };
 }
@@ -836,7 +840,7 @@ export class WorldController {
     const owned = roomFurniture(this.game, place.id).filter((f) => f.roomId === room.id);
     const key = `${place.id}:${room.id}:${room.kind}:${place.name}:${owned.map((f) => f.id).join(',')}`;
     if (key !== this.zoneKey) {
-      this.zone = buildInteriorZone(place, room, fpRoom, owned);
+      this.zone = buildInteriorZone(place, room, fpRoom, owned, worldKitOf(this.game.world)?.id);
       this.zoneKey = key;
       this.bare = null;
     }
@@ -945,7 +949,12 @@ export class WorldController {
         .flatMap((c) => c.objects)
         .filter((o) => o.kind === 'bench')
         .sort((a, b) => Math.hypot(a.x - door.x, a.z - door.z) - Math.hypot(b.x - door.x, b.z - door.z))[0];
-      if (bench) stations = buildRoomActivityStations(place, room, base).map((s) => ({ ...s, x: bench.x, z: bench.z + 0.75 }));
+      if (bench)
+        stations = buildRoomActivityStations(place, room, base, worldKitOf(this.game.world)?.id).map((s) => ({
+          ...s,
+          x: bench.x,
+          z: bench.z + 0.75,
+        }));
     }
     this.zone = { ...base, stations };
   }

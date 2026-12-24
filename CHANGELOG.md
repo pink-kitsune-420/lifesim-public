@@ -8,6 +8,11 @@ Each mod also carries its own semver in its definition; breaking data changes sh
 
 ### Added
 
+- **Aldermere, a medieval world to live in**: pick it on the title screen. A walled market town with four gates, a castle on the
+  hill and a farming village, with nine residents, four jobs, a tavern, smithy, chapel, scriptorium, bathhouse, windmill and
+  stables. You pay in silver. Rooms have hearths, candles and timbered or stone walls, and streets have torches, stalls and
+  carts, in every view. Mods that belong to another century (phone, bank, internet, cars) are left out while you play there.
+- **World kits**: a setting can say what its towns are built from, and each district can name the street plan it follows.
 - **Caves you can walk into**: a cave mouth in the hills or mountains now leads inside. Each cave has its own name and two to
   four parts, with a still pool, glow-worms, crystals, glowing mushrooms or an old camp to find. It is dark but for the light
   you carry and what glows. A cave becomes a saved place the first time you go in; it never takes a plot in town.
@@ -42,6 +47,7 @@ Each mod also carries its own semver in its definition; breaking data changes sh
 
 ### Changed
 
+- Picking another world on the title screen now also turns off the mods it can't be used with, and turns them back on when you leave it. Mods you turned off yourself stay off.
 - **Leaving a doorway no longer takes you through it.** Setting off from a door you're standing in goes where you meant to go.
 - **Rooms look the same in 3D, 2.5D, Side, Top-Down and VN.** One plan furnishes each room to scale, with doors set in walls, clear walkways and furniture that matches its purpose, and every view draws from it. The 3D views gain soft shadows.
 - **Top-Down characters are much larger** and the camera follows you.

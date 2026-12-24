@@ -1,6 +1,7 @@
 import { SNOW_FROM } from '../../lib/world/skyline';
 import { rockFaces, shade, type PropPart } from '../../lib/world/prop-parts';
 import { CHUNK_METRES, isTree, type OutdoorChunk, type OutdoorObject } from '../../lib/world/open-world';
+import { flagstones, floorKind, isPanelled, wallMarks } from '../../lib/world/room-themes';
 import { WALL_HEIGHT, type PlacedProp, type ScenePlan } from '../../lib/world/scene-plan';
 import { onFloor, paintGroundSpun, paintObjectSpun, paintPartsAt, spun, spunBox, type Spin } from './paint-spin-2d';
 import { landView, paintLand } from './paint-land-2d';
@@ -330,7 +331,18 @@ export function paintFloor(ctx: CanvasRenderingContext2D, plan: ScenePlan, b: Wo
   ctx.transform(ax.x, ax.z, az.x, az.z, 0, 0);
   const from = (lo: number, size: number) => lo - Math.ceil(beyond / size) * size;
   const row = (z: number, size: number) => Math.round((z - minZ) / size);
-  if (k === 'kitchen' || k === 'bathroom' || k === 'clinic' || k === 'store') {
+  const under = floorKind(theme);
+  if (under === 'flags') {
+    const t = 0.7;
+    ctx.fillStyle = tone(theme.floorAccentHex, -0.18);
+    ctx.fillRect(minX - beyond, minZ - beyond, maxX - minX + beyond * 2, maxZ - minZ + beyond * 2);
+    const over = Math.ceil(beyond / t);
+    const wide = [-over, Math.ceil((maxX - minX) / t) + over, -over, Math.ceil((maxZ - minZ) / t) + over] as const;
+    for (const f of flagstones(...wide)) {
+      ctx.fillStyle = tone(theme.floorHex, f.tone);
+      ctx.fillRect(minX + f.x * t + ix, minZ + f.z * t + iz, f.w * t - ix * 2, t - iz * 2);
+    }
+  } else if (under === 'tiles') {
     const t = k === 'store' ? 0.75 : 0.42;
     for (let z = from(minZ, t); z < maxZ + beyond; z += t)
       for (let x = from(minX, t); x < maxX + beyond; x += t) {
@@ -338,7 +350,7 @@ export function paintFloor(ctx: CanvasRenderingContext2D, plan: ScenePlan, b: Wo
         ctx.fillStyle = tone(odd ? theme.floorHex : theme.floorAccentHex, odd ? 0.14 : 0.4);
         ctx.fillRect(x, z, t + ix * 0.5, t + iz * 0.5);
       }
-  } else if (k === 'dojo') {
+  } else if (under === 'mats') {
     ctx.fillStyle = '#4b5b42';
     ctx.fillRect(minX - beyond, minZ - beyond, maxX - minX + beyond * 2, maxZ - minZ + beyond * 2);
     for (let z = from(minZ, 0.9); z < maxZ + beyond; z += 0.9) {
@@ -346,7 +358,7 @@ export function paintFloor(ctx: CanvasRenderingContext2D, plan: ScenePlan, b: Wo
       ctx.fillStyle = tone(theme.floorHex, odd ? 0.1 : 0);
       for (let x = from(minX, 1.8) - odd * 0.9; x < maxX + beyond; x += 1.8) ctx.fillRect(x + ix, z + iz, 1.8 - ix * 2, 0.9 - iz * 2);
     }
-  } else if (theme.bare) {
+  } else if (under === 'earth') {
     // Trodden earth and stone, in flat patches.
     ctx.fillStyle = theme.floorHex;
     ctx.fillRect(minX - beyond, minZ - beyond, maxX - minX + beyond * 2, maxZ - minZ + beyond * 2);
@@ -358,7 +370,7 @@ export function paintFloor(ctx: CanvasRenderingContext2D, plan: ScenePlan, b: Wo
       ctx.fill();
     }
   } else {
-    const board = k === 'gym' ? 0.8 : 0.2;
+    const board = under === 'rubber' ? 0.8 : 0.2;
     const [x0, long] = [minX - beyond, maxX - minX + beyond * 2];
     for (let z = from(minZ, board); z < maxZ + beyond; z += board) {
       const seed = (Math.abs(row(z, board)) * 7919) % 13;
@@ -447,9 +459,13 @@ export function paintRoomShell(
 
   // Walls
   const H = WALL_HEIGHT;
-  const dado = !theme.bare && k !== 'gym' && k !== 'store' && k !== 'office';
+  const dado = isPanelled(theme);
   ctx.fillStyle = theme.wallHex;
   ctx.fillRect(X(minX), Y(H, minZ), W * proj.s, H * proj.s * proj.ky + 0.5);
+  for (const m of wallMarks(theme, minX, maxX, H)) {
+    ctx.fillStyle = m.c;
+    ctx.fillRect(X(m.a0), Y(m.y1, minZ), (m.a1 - m.a0) * proj.s, (m.y1 - m.y0) * proj.s * proj.ky);
+  }
   if (dado) {
     ctx.fillStyle = tone(theme.wallHex, k === 'bar' ? -0.22 : -0.07);
     ctx.fillRect(X(minX), Y(0.95, minZ), W * proj.s, 0.95 * proj.s * proj.ky);
@@ -476,6 +492,16 @@ export function paintRoomShell(
       ],
       tone(theme.wallHex, side < 0 ? -0.13 : -0.09),
     );
+    for (const m of wallMarks(theme, minZ, maxZ, H))
+      quad(
+        [
+          [wx(m.a0), Y(m.y1, m.a0)],
+          [wx(m.a1), Y(m.y1, m.a1)],
+          [wx(m.a1), Y(m.y0, m.a1)],
+          [wx(m.a0), Y(m.y0, m.a0)],
+        ],
+        tone(m.c, side < 0 ? -0.13 : -0.09),
+      );
     if (dado)
       quad(
         [
@@ -548,7 +574,7 @@ export function paintRoomShell(
     if (p.wall !== 'back') continue;
     paintProp(ctx, p, proj, look);
     if (p.kind === 'window') {
-      // Sky through the glass, with a hint of rooftops
+      // Sky through the glass, with a hint of rooftops, or of hills
       const gx = X(p.x - p.w / 2 + 0.07);
       const gy = Y(p.y + 1.13, p.z);
       const gw = (p.w - 0.14) * proj.s;
@@ -558,14 +584,27 @@ export function paintRoomShell(
       g.addColorStop(1, sky.horizon);
       ctx.fillStyle = g;
       ctx.fillRect(gx, gy, gw, gh);
-      ctx.fillStyle = 'rgba(70, 82, 110, 0.35)';
-      for (const [f, w, h] of [
-        [0.02, 0.2, 0.3],
-        [0.24, 0.16, 0.44],
-        [0.42, 0.24, 0.26],
-        [0.7, 0.18, 0.5],
-        [0.9, 0.1, 0.32],
-      ] as const)
+      if (plan.kit) {
+        ctx.fillStyle = 'rgba(96, 124, 104, 0.55)';
+        ctx.beginPath();
+        ctx.moveTo(gx, gy + gh);
+        for (let i = 0; i <= 12; i++) ctx.lineTo(gx + (gw * i) / 12, gy + gh * (0.74 - 0.1 * Math.sin(i * 0.55 + p.x) - 0.04 * Math.sin(i * 1.7)));
+        ctx.lineTo(gx + gw, gy + gh);
+        ctx.fill();
+        // Leaded panes
+        ctx.fillStyle = '#3d4046';
+        for (const k of [0.27, 0.73]) ctx.fillRect(gx + gw * k - 1, gy, 2, gh);
+        for (const k of [0.25, 0.73]) ctx.fillRect(gx, gy + gh * k - 1, gw, 2);
+      } else ctx.fillStyle = 'rgba(70, 82, 110, 0.35)';
+      for (const [f, w, h] of plan.kit
+        ? []
+        : ([
+            [0.02, 0.2, 0.3],
+            [0.24, 0.16, 0.44],
+            [0.42, 0.24, 0.26],
+            [0.7, 0.18, 0.5],
+            [0.9, 0.1, 0.32],
+          ] as const))
         ctx.fillRect(gx + gw * f, gy + gh * (1 - h), gw * w, gh * h);
       ctx.fillStyle = theme.trimHex;
       ctx.fillRect(gx + gw / 2 - 2, gy, 4, gh);
@@ -805,7 +844,8 @@ export function paintStreetGround(
     ctx.fillStyle = g;
     ctx.fillRect(0, 0, width, horizon + 1);
     if (far) paintFarMountains(ctx, far, horizon, proj.s, width, under(focus.x, focus.z), under(focus.x, focus.z - 1), sky.horizon);
-    if (under(focus.x, focus.z).chunk?.town) {
+    const here = under(focus.x, focus.z).chunk;
+    if (here?.town && !here.old) {
       // Distant rooftops slide by more slowly than the street
       for (const [rate, tall, alpha] of [
         [0.25, 7, 0.16],
@@ -838,6 +878,32 @@ export function paintStreetGround(
           );
         }
         ctx.lineTo(width + 12, horizon + 60);
+        ctx.fill();
+      }
+      if (here?.old === 'walls') {
+        // Gables and chimneys of the streets behind, with a spire among them.
+        const step = 6.4 * proj.s;
+        const slide = scroll * 0.42 * proj.s;
+        const first = Math.floor(slide / step);
+        ctx.fillStyle = 'rgba(92, 88, 108, 0.5)';
+        ctx.beginPath();
+        for (let i = -1; i * step < width + step; i++) {
+          const n = ((((first + i) * 7919) % 11) + 11) % 11;
+          const [x, eave] = [i * step - (slide % step), horizon - (1.5 + (n % 4) * 0.35) * proj.s];
+          const peak = eave - (n === 5 ? 6 : 1.6 + (n % 3) * 0.3) * proj.s;
+          const [w, mid] = [step * (n === 5 ? 0.5 : 0.98), x + step * 0.49];
+          for (const [k, [a, b]] of (
+            [
+              [mid - w / 2, horizon + 2],
+              [mid - w / 2, eave],
+              [mid, peak],
+              [mid + w / 2, eave],
+              [mid + w / 2, horizon + 2],
+            ] as const
+          ).entries())
+            if (k) ctx.lineTo(a, b);
+            else ctx.moveTo(a, b);
+        }
         ctx.fill();
       }
     }

@@ -1,3 +1,6 @@
+import type { WorldKitId } from '@lifesim/bundled';
+import { buildMedieval, isMedieval, medievalVersion, type MedievalKind } from './medieval-props';
+
 /**
  * World props described once, in metres, as simple solid parts. The 3D, 2.5D, side and top-down views all draw
  * these same parts, so a sofa has one shape and one size everywhere. Fronts face +Z; Y is up; (0,0,0) is the
@@ -31,6 +34,7 @@ export interface PropPart {
 }
 
 export type PropKind =
+  | MedievalKind
   | 'sofa'
   | 'armchair'
   | 'bed'
@@ -117,6 +121,9 @@ export interface PropColors {
   fabric: string;
   accent: string;
   trim: string;
+  /** What the world is built from, when that isn't a modern town, and the kind of room this stands in. */
+  kit?: WorldKitId;
+  room?: string;
 }
 
 export const DEFAULT_PROP_COLORS: PropColors = {
@@ -235,6 +242,11 @@ export const isOwnableShape = (shape: string): shape is (typeof OWNABLE)[number]
 export function buildProp(kind: PropKind, w: number, d: number, colors: PropColors = DEFAULT_PROP_COLORS, seed = 1): PropPart[] {
   const { wood, woodDark, fabric, accent, trim } = colors;
   const rnd = seededRandom(seed);
+  if (isMedieval(kind)) return buildMedieval(kind, w, d, colors, rnd);
+  if (colors.kit === 'medieval') {
+    const old = medievalVersion(kind, w, d, colors, rnd);
+    if (old) return old;
+  }
   switch (kind) {
     case 'sofa':
     case 'armchair': {

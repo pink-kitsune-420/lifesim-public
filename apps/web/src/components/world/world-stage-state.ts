@@ -327,7 +327,7 @@ export function projectWorldStageSnapshot(params: {
   const place = game.world.places[game.player.location];
   const roomsList = place ? roomsOfPlace(place) : [zone.room];
   const templateKind = resolveRoomTemplateKind(place, zone.room);
-  const roomTheme = resolveRoomThemePalette(place, zone.room);
+  const roomTheme = zone.plan?.theme ?? resolveRoomThemePalette(place, zone.room);
   const minute = minuteOfDay(game.world.time);
   const weather = game.world.flags.weather as { id?: string } | undefined;
   const sky = skyAt(minute, weather?.id);

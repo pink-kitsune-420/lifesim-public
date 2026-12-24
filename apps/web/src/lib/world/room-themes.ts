@@ -1,4 +1,6 @@
+import type { WorldKitId } from '@lifesim/bundled';
 import type { Place, RoomDef } from '@lifesim/engine';
+import { shade } from './prop-parts';
 
 export type RoomTemplateKind =
   | 'bedroom'
@@ -15,6 +17,10 @@ export type RoomTemplateKind =
   | 'library'
   | 'store'
   | 'cave'
+  | 'smithy'
+  | 'hall'
+  | 'chapel'
+  | 'stable'
   | 'outdoors';
 
 export interface RoomThemePalette {
@@ -31,6 +37,74 @@ export interface RoomThemePalette {
   dark?: boolean;
   /** Bare rock: no boards, panels or skirting. */
   bare?: boolean;
+  /** Walls of plaster between timbers, or of dressed stone, instead of painted panels. */
+  finish?: 'timber' | 'stone';
+  /** What is underfoot, where it isn't what this kind of room usually has. */
+  floor?: FloorKind;
+}
+export type FloorKind = 'boards' | 'tiles' | 'mats' | 'rubber' | 'earth' | 'flags';
+export function floorKind(theme: RoomThemePalette): FloorKind {
+  if (theme.floor) return theme.floor;
+  if (theme.bare) return 'earth';
+  const k = theme.templateKind;
+  if (k === 'kitchen' || k === 'bathroom' || k === 'clinic' || k === 'store') return 'tiles';
+  return k === 'dojo' ? 'mats' : k === 'gym' ? 'rubber' : 'boards';
+}
+/** Flagstones over a patch of floor, counted in stones. Some are twice as wide. They repeat every four. */
+export function flagstones(x0: number, x1: number, z0: number, z1: number): { x: number; z: number; w: number; tone: number }[] {
+  const out: ReturnType<typeof flagstones> = [];
+  const wrap = (n: number) => ((n % 4) + 4) % 4;
+  for (let z = z0; z < z1; z++)
+    for (let x = x0; x < x1; x++) {
+      const [c, r] = [wrap(x), wrap(z)];
+      const broad = (c + r * 2) % 4;
+      const tone = (((c * 3 + r * 5) % 7) - 3) * 0.03;
+      if (broad === 0) out.push({ x, z, w: 2, tone });
+      else if (broad === 1) {
+        // The stone beside covers this one, unless that is out of the patch.
+        if (x === x0) out.push({ x: x - 1, z, w: 2, tone });
+      } else out.push({ x, z, w: 1, tone });
+    }
+  return out;
+}
+/** Whether the lower wall is panelled. */
+export const isPanelled = ({ bare, finish, templateKind: k }: RoomThemePalette): boolean =>
+  !bare && !finish && k !== 'gym' && k !== 'store' && k !== 'office';
+
+/** How far apart the posts of a timbered wall stand. Half a wall's height, so a square of texture repeats. */
+const POSTS = 1.375;
+/** The timbers or stones that show in a wall, along it from `lo` to `hi`. The same for every view. */
+export function wallMarks(
+  theme: RoomThemePalette,
+  lo: number,
+  hi: number,
+  height: number,
+): { a0: number; a1: number; y0: number; y1: number; c: string }[] {
+  const out: ReturnType<typeof wallMarks> = [];
+  const add = (a0: number, a1: number, y0: number, y1: number, c: string) => {
+    if (a1 > lo && a0 < hi) out.push({ a0: Math.max(lo, a0), a1: Math.min(hi, a1), y0, y1, c });
+  };
+  if (theme.finish === 'timber') {
+    add(lo, hi, 0, 0.36, shade(theme.wallHex, -0.34));
+    add(lo, hi, 1.02, 1.13, theme.trimHex);
+    for (let a = lo; a < hi + 0.1; a += POSTS) add(a - 0.09, a + 0.09, 0, height, theme.trimHex);
+  } else if (theme.finish === 'stone') {
+    const course = height / 7;
+    for (let r = 0; r < 7; r++) {
+      const long = POSTS / 2;
+      for (let i = -1; lo + i * long < hi; i++) {
+        const a = lo + (i + (r % 2) / 2) * long;
+        add(
+          a + 0.02,
+          a + long - 0.02,
+          r * course + 0.02,
+          (r + 1) * course - 0.02,
+          shade(theme.wallHex, (((r * 5 + (((i % 2) + 2) % 2) * 3) % 7) - 3) * 0.022),
+        );
+      }
+    }
+  }
+  return out;
 }
 
 export const ROOM_THEME_PRESETS: Record<RoomTemplateKind, RoomThemePalette> = {
@@ -182,6 +256,54 @@ export const ROOM_THEME_PRESETS: Record<RoomTemplateKind, RoomThemePalette> = {
     dark: true,
     bare: true,
   },
+  smithy: {
+    templateKind: 'smithy',
+    floorHex: '#a39c90',
+    floorAccentHex: '#8b8478',
+    wallHex: '#958d84',
+    trimHex: '#6b5a48',
+    ceilingHex: '#7a6248',
+    hasWindow: false,
+    isOutdoor: false,
+    finish: 'stone',
+    floor: 'earth',
+  },
+  hall: {
+    templateKind: 'hall',
+    floorHex: '#a39c90',
+    floorAccentHex: '#8b8478',
+    wallHex: '#b3aca0',
+    trimHex: '#6b5a48',
+    ceilingHex: '#7a6248',
+    hasWindow: true,
+    isOutdoor: false,
+    finish: 'stone',
+    floor: 'flags',
+  },
+  chapel: {
+    templateKind: 'chapel',
+    floorHex: '#a39c90',
+    floorAccentHex: '#8b8478',
+    wallHex: '#cfc9bb',
+    trimHex: '#6b5a48',
+    ceilingHex: '#7a6248',
+    hasWindow: false,
+    isOutdoor: false,
+    finish: 'stone',
+    floor: 'flags',
+  },
+  stable: {
+    templateKind: 'stable',
+    floorHex: '#a39c90',
+    floorAccentHex: '#8b8478',
+    wallHex: '#b9966c',
+    trimHex: '#6b5a48',
+    ceilingHex: '#7a6248',
+    hasWindow: true,
+    isOutdoor: false,
+    finish: 'timber',
+    floor: 'earth',
+  },
   outdoors: {
     templateKind: 'outdoors',
     floorHex: '#6f9b64',
@@ -194,8 +316,56 @@ export const ROOM_THEME_PRESETS: Record<RoomTemplateKind, RoomThemePalette> = {
   },
 };
 
-export function resolveRoomThemePalette(place: Place | undefined, room: RoomDef): RoomThemePalette {
-  return { ...ROOM_THEME_PRESETS[resolveRoomTemplateKind(place, room)] };
+type Look = Partial<RoomThemePalette>;
+const COTTAGE: Look = {
+  wallHex: '#e9dcc0',
+  trimHex: '#5a3f2b',
+  ceilingHex: '#8a6a49',
+  floorHex: '#94714f',
+  floorAccentHex: '#775839',
+  finish: 'timber',
+  floor: 'boards',
+};
+const MASONRY: Look = {
+  wallHex: '#b3aca0',
+  trimHex: '#837b70',
+  ceilingHex: '#6f5a45',
+  floorHex: '#a39c90',
+  floorAccentHex: '#8b8478',
+  finish: 'stone',
+  floor: 'flags',
+};
+const MEDIEVAL: Partial<Record<RoomTemplateKind, Look>> = {
+  living: { ...COTTAGE, rugHex: '#8a5a48' },
+  bedroom: { ...COTTAGE, rugHex: '#7d6a86' },
+  kitchen: { ...COTTAGE, wallHex: '#dfcfae', floor: 'flags', floorHex: '#a2978a', floorAccentHex: '#8b8175' },
+  bathroom: { ...MASONRY, wallHex: '#c2baab' },
+  bar: { ...COTTAGE, wallHex: '#d9c094', trimHex: '#46301f', floorHex: '#7d5d41', floorAccentHex: '#5f4530' },
+  study: { ...MASONRY, wallHex: '#cdc5b2', floor: 'boards', floorHex: '#8a6848', rugHex: '#6d4a4a' },
+  library: { ...MASONRY, wallHex: '#c6bda9', floor: 'boards', floorHex: '#8a6848', rugHex: '#4f6a5c' },
+  clinic: { ...COTTAGE, wallHex: '#e2e2c8' },
+  store: { ...COTTAGE, wallHex: '#e4d3ac' },
+  smithy: { ...MASONRY, wallHex: '#958d84', floor: 'earth', floorHex: '#7d6f60', floorAccentHex: '#6d6054' },
+  stable: { ...COTTAGE, wallHex: '#b9966c', floor: 'earth', floorHex: '#b0935f', floorAccentHex: '#c9ac6c' },
+  hall: MASONRY,
+  chapel: { ...MASONRY, wallHex: '#cfc9bb', trimHex: '#a09786' },
+};
+
+/** The colours and surfaces of a kind of room, as the world it is in would build it. */
+export function roomTheme(kind: RoomTemplateKind, kit?: WorldKitId | null): RoomThemePalette {
+  const usual = ROOM_THEME_PRESETS[kind];
+  if (kit !== 'medieval' || usual.isOutdoor || usual.bare) return usual;
+  let made = medieval.get(kind);
+  if (!made) {
+    const { rugHex: _rug, ...rest } = usual;
+    medieval.set(kind, (made = { ...rest, ...(MEDIEVAL[kind] ?? COTTAGE) }));
+  }
+  return made;
+}
+const medieval = new Map<RoomTemplateKind, RoomThemePalette>();
+
+export function resolveRoomThemePalette(place: Place | undefined, room: RoomDef, kit?: WorldKitId | null): RoomThemePalette {
+  return { ...roomTheme(resolveRoomTemplateKind(place, room), kit) };
 }
 
 export function resolveRoomTemplateKind(place: Place | undefined, room: RoomDef): RoomTemplateKind {
@@ -203,7 +373,7 @@ export function resolveRoomTemplateKind(place: Place | undefined, room: RoomDef)
   if (place?.viewpoint === 'exterior' || /\b(park|plaza|outdoor|street|garden)\b/.test(token)) return 'outdoors';
   // The room's own kind wins over the place name: the kitchen of a "Two-bed flat" is still a kitchen.
   const own = `${room.id} ${room.kind}`.toLowerCase();
-  if (room.kind === 'cave') return 'cave';
+  if (room.kind === 'cave' || room.kind === 'smithy' || room.kind === 'hall' || room.kind === 'chapel' || room.kind === 'stable') return room.kind;
   if (/\bkitchen\b/.test(own)) return 'kitchen';
   if (/\b(bathroom|locker)\b/.test(own)) return 'bathroom';
   if (/\bstudy\b/.test(own)) return 'study';

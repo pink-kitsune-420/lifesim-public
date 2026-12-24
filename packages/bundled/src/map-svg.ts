@@ -908,7 +908,7 @@ export function renderWorldChunkSvg(chunk: WorldMapChunk, opts: { structureOnly?
       }
       if (lm.kind === 'paving') {
         const [w, h] = [lm.w ?? 60, lm.h ?? 60];
-        return `<rect x="${lm.x - w / 2}" y="${lm.y - h / 2}" width="${w}" height="${h}" rx="3" fill="#3f4450" stroke="#8b8577" stroke-width="1"/>`;
+        return `<rect x="${lm.x - w / 2}" y="${lm.y - h / 2}" width="${w}" height="${h}" rx="3" fill="${lm.what === 'earth' ? '#474438' : '#5b5a58'}"${lm.what ? '' : ' stroke="#8b8577" stroke-width="1"'}/>`;
       }
       if (lm.kind === 'town-wall') {
         const [w, h] = [lm.w ?? 4, lm.h ?? 4];

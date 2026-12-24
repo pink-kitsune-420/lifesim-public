@@ -178,6 +178,7 @@ const walledTown = (): DistrictPlan => {
     },
     clear: [{ x: 256, y: 256, w: 2 * HIGH, h: 424 }],
     landmarks: [
+      { id: 'town-ground', kind: 'paving', what: 'earth', x: 256, y: 256, w: 424, h: 424 },
       { id: 'market-paving', kind: 'paving', x: 256, y: 256, w: 94, h: 82 },
       ...wallRound(44, 44, 468, 468, [
         { x: 256, y: 44 },

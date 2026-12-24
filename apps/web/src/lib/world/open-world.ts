@@ -24,6 +24,7 @@ import type { World } from '@lifesim/engine';
 import { CAR_COLORS } from './street-traffic';
 import { hashText, DEFAULT_PROP_COLORS, buildProp, seededRandom, shade, turnParts, type PropKind, type PropPart } from './prop-parts';
 import { buildCaveMouth, buildCrag, buildRuinWall, buildStandingStone, CAVE, mountainGround, TREE_LINE, upMountain } from './wild-things';
+import { buildBarn, buildGateArch, buildMedievalHouse, buildMedievalPlace, buildTower, buildTownWall, GATE_OPENING } from './medieval-buildings';
 import type { ChunkCoord, ChunkStreamer, WorldAABB, WorldVec3 } from './world-interfaces';
 
 /**
@@ -71,6 +72,8 @@ export interface OutdoorChunk {
   title: string;
   /** Part of the town, with streets and houses. */
   town: boolean;
+  /** An old town or village rather than a modern one, and whether it has walls. */
+  old?: 'walls' | 'open';
   /** Flat ground pieces in paint order. */
   ground: PropPart[];
   objects: OutdoorObject[];
@@ -90,6 +93,18 @@ const ZEBRA = '#f3efe4';
 /** Over how many metres a road draws in where it leaves town. */
 const TAPER = 24;
 const WATER = '#5fa3c4';
+
+/** How much ground the things a town plan puts out take up. */
+const STANDING: Record<string, [number, number]> = {
+  well: [1.8, 1.8],
+  'market-cross': [2.2, 2.2],
+  'market-stall': [2.8, 1.5],
+  'hay-rick': [3.4, 3.4],
+  cart: [1.6, 3],
+  'wood-pile': [2.6, 0.7],
+  'banner-pole': [0.4, 0.4],
+  scarecrow: [0.7, 0.4],
+};
 
 const slab = (x: number, z: number, w: number, d: number, y: number, c: string): PropPart => ({ s: 'box', x, y, z, w, h: 0.01, d, c });
 
@@ -224,6 +239,73 @@ export function buildFacade(w: number, d: number, style: FacadeStyle, seed: numb
   return parts;
 }
 
+/** Places you walk into rather than through a door. */
+const OPEN_AIR = new Set(['park', 'quay', 'yard', 'farm', 'market-square']);
+
+/** Torches and clutter along the streets of an old town, and gardens, trees and long grass behind the houses. */
+function dressOldStreets(
+  chunk: WorldMapChunk,
+  runs: ReturnType<typeof roadsOf>['runs'],
+  water: OutdoorChunk['water'],
+  doors: readonly OutdoorDoor[],
+  at: (x: number, y: number) => [number, number],
+  put: (kind: PropKind, x: number, z: number, w: number, d: number, o?: { turns?: number; solid?: boolean }) => void,
+  free: (x: number, z: number) => boolean,
+  rnd: () => number,
+): void {
+  const paved = chunk.landmarks
+    .filter((l) => (l.kind === 'paving' && l.what !== 'earth') || l.kind === 'field')
+    .map((l) => ({ c: at(l.x, l.y), w: (l.w ?? 0) * METRES_PER_UNIT, d: (l.h ?? 0) * METRES_PER_UNIT }));
+  const open = chunk.plots.filter((p) => OPEN_AIR.has(p.kind)).map((p) => ({ c: at(p.x, p.y), w: p.w * METRES_PER_UNIT, d: p.h * METRES_PER_UNIT }));
+  const kept = (x: number, z: number, m: number) =>
+    [...paved, ...open].some((q) => Math.abs(q.c[0] - x) < q.w / 2 + m && Math.abs(q.c[1] - z) < q.d / 2 + m) || inWater(water, x, z, 1);
+  const inRoad = (x: number, z: number, m: number) =>
+    runs.some((r) => {
+      const [along, across] = r.axis === 'x' ? [x, z] : [z, x];
+      return along > r.from - m && along < r.to + m && Math.abs(across - r.line) < roadWidth(r.kind) / 2 + m;
+    });
+  for (const r of runs) {
+    const street = r.kind.id === 'high-street' || r.kind.id === 'cobbled';
+    if (!street && r.kind.id !== 'dirt-road') continue;
+    const side = roadWidth(r.kind) / 2 - (street ? 0.4 : -0.5);
+    for (const span of r.spans) {
+      const n = Math.floor((span.to - span.from - 6) / (street ? 13 : 24));
+      for (let i = 0; i <= n; i++) {
+        const { x, z } = onRoad(r, (span.from + span.to) / 2 + (i - n / 2) * (street ? 13 : 24), (i % 2 ? 1 : -1) * side);
+        if (free(x, z) && !kept(x, z, 0)) put('street-lamp', x, z, 0.3, 0.3);
+        if (!street || rnd() < 0.5) continue;
+        const q = onRoad(r, (span.from + span.to) / 2 + (i - n / 2) * 13 + 4 + rnd() * 4, (i % 2 ? -1 : 1) * (side - 0.1));
+        if (!free(q.x, q.z) || kept(q.x, q.z, 0)) continue;
+        const pick = rnd();
+        if (pick < 0.4) put('bin', q.x, q.z, 0.6, 0.6);
+        else if (pick < 0.7) put('sacks', q.x, q.z, 0.9, 0.6);
+        else put('crates', q.x, q.z, 1, 0.6);
+      }
+    }
+  }
+  const wall = chunk.landmarks.some((l) => l.what === 'earth');
+  /** Room to walk up to a door, and to see it. */
+  const byDoor = (x: number, z: number) => doors.some((q) => !q.openAir && Math.abs(q.x - x) < 3 && Math.abs(q.z - z) < 7);
+  for (let i = 0; i < 1100; i++) {
+    const [x, z] = at(6 + rnd() * 500, 6 + rnd() * 500);
+    if (!free(x, z) || kept(x, z, 0.6) || inRoad(x, z, 1) || byDoor(x, z)) continue;
+    const [gx, gz] = [Math.abs(x - at(256, 0)[0]) / METRES_PER_UNIT, Math.abs(z - at(0, 256)[1]) / METRES_PER_UNIT];
+    const inside = wall && gx < 214 && gz < 214;
+    const k = rnd();
+    if (inside) {
+      if (k < 0.12) put(k < 0.08 ? 'tree' : 'birch', x, z, 0.7, 0.7);
+      else if (k < 0.2) put('bush', x, z, 1.2, 0.8, { solid: false });
+      else if (k < 0.26) put('wood-pile', x, z, 1.8, 0.6);
+      else if (k < 0.3) put('barrels', x, z, 1.1, 0.7);
+      else if (k < 0.5) put('grass', x, z, 0.9, 0.5, { solid: false });
+    } else if (k < 0.2) put(k < 0.08 ? 'oak' : k < 0.15 ? 'birch' : 'tree', x, z, 0.7, 0.7);
+    else if (k < 0.3) put('bush', x, z, 1.2, 0.8, { solid: false });
+    else if (k < 0.55) put('flowers', x, z, 0.8, 0.7, { solid: false });
+    else if (k < 0.95) put('grass', x, z, 0.9, 0.5, { solid: false });
+    else put('rock', x, z, 0.6, 0.6);
+  }
+}
+
 /** Turn one map chunk into streets, buildings and planting. */
 export function buildOutdoorChunk(chunk: WorldMapChunk, patch: LandPatch | null = null): OutdoorChunk {
   const U = METRES_PER_UNIT;
@@ -234,11 +316,14 @@ export function buildOutdoorChunk(chunk: WorldMapChunk, patch: LandPatch | null 
   const ground: PropPart[] = [];
   const objects: OutdoorObject[] = [];
   const doors: OutdoorDoor[] = [];
+  /** Paving that lies over the roads running into it. */
+  const setts: PropPart[] = [];
   const allWater = chunk.kind === 'water';
 
   // Layers lie about a centimetre apart, or they would flicker through each other in 3D.
   const [mx, mz] = at(256, 256);
-  ground.push(slab(mx, mz, CHUNK_METRES, CHUNK_METRES, -0.03, allWater ? WATER : chunk.curated ? GRASS_CITY : GRASS));
+  const old = chunk.kit === 'medieval';
+  ground.push(slab(mx, mz, CHUNK_METRES, CHUNK_METRES, -0.03, allWater ? WATER : chunk.curated && !old ? GRASS_CITY : GRASS));
 
   const put = (
     kind: PropKind,
@@ -249,7 +334,13 @@ export function buildOutdoorChunk(chunk: WorldMapChunk, patch: LandPatch | null 
     o: { turns?: number; solid?: boolean; accent?: string; label?: string } = {},
   ) => {
     const parts = turnParts(
-      buildProp(kind, w, d, { ...DEFAULT_PROP_COLORS, ...(o.accent ? { accent: o.accent } : {}) }, chunk.seed + objects.length * 97),
+      buildProp(
+        kind,
+        w,
+        d,
+        { ...DEFAULT_PROP_COLORS, ...(o.accent ? { accent: o.accent } : {}), ...(chunk.kit ? { kit: chunk.kit } : {}) },
+        chunk.seed + objects.length * 97,
+      ),
       o.turns ?? 0,
     );
     const swap = (o.turns ?? 0) % 2 !== 0;
@@ -497,6 +588,51 @@ export function buildOutdoorChunk(chunk: WorldMapChunk, patch: LandPatch | null 
         const q = Math.sqrt(rnd()) * r * 2.2;
         put('tree', x + Math.cos(a) * q, z + Math.sin(a) * q, 0.7, 0.7);
       }
+    } else if (lm.kind === 'paving') {
+      const [w, d] = [(lm.w ?? 60) * U, (lm.h ?? 60) * U];
+      if (lm.what === 'earth') ground.push(slab(x, z, w, d, 0.0005, '#a8a97f'));
+      else if (lm.what === 'gravel') ground.push(slab(x, z, w, d, 0.004, '#bdb096'));
+      else {
+        setts.push(slab(x, z, w, d, 0.0215, '#9f978a'));
+        // Worn setts, a few to each pace.
+        for (let i = 0; i < 150; i++)
+          setts.push(
+            slab(
+              x + (rnd() - 0.5) * (w - 1.6),
+              z + (rnd() - 0.5) * (d - 1.4),
+              0.7 + rnd() * 0.8,
+              0.5 + rnd() * 0.4,
+              0.0225 + (i % 5) * 0.0004,
+              shade('#a9a194', rnd() * 0.16 - 0.1),
+            ),
+          );
+      }
+    } else if (lm.kind === 'town-wall') {
+      const [w, d] = [(lm.w ?? 4) * U, (lm.h ?? 4) * U];
+      stand('old-stone', x, z, w, d, turnParts(buildTownWall(Math.max(w, d), Math.min(w, d), rnd, drop(x, z, w, d)), w >= d ? 0 : 1));
+    } else if (lm.kind === 'tower') {
+      const dia = (lm.r ?? 9) * 2 * U;
+      stand('old-stone', x, z, dia, dia, buildTower(dia, 7.2, true, drop(x, z, dia, dia)));
+    } else if (lm.kind === 'gatehouse') {
+      const [w, d] = [(lm.w ?? 34) * U, (lm.h ?? 16) * U];
+      const wide = (w - GATE_OPENING) / 2;
+      for (const side of [-1, 1]) {
+        const off = side * (GATE_OPENING / 2 + wide / 2);
+        const [tx, tz] = lm.across ? [x + off, z] : [x, z + off];
+        stand(
+          'old-stone',
+          tx,
+          tz,
+          lm.across ? wide : d * 0.8,
+          lm.across ? d * 0.8 : wide,
+          buildTower(wide * 1.12, 8, false, drop(tx, tz, wide, wide)),
+        );
+      }
+      const [aw, ad] = lm.across ? [GATE_OPENING, d * 0.74] : [d * 0.74, GATE_OPENING];
+      stand('old-stone', x, z, aw, ad, turnParts(buildGateArch(d), lm.across ? 0 : 1), false);
+    } else if (lm.kind === 'prop' && lm.what) {
+      const [w, d] = STANDING[lm.what] ?? [1, 1];
+      put(lm.what as PropKind, x, z, w, d, { turns: lm.turns ?? 0 });
     } else if (lm.kind === 'signpost' && !chunk.curated) {
       put('signpost', x + 5, z - 2, 1.8, 0.3, { label: lm.label });
     }
@@ -536,6 +672,7 @@ export function buildOutdoorChunk(chunk: WorldMapChunk, patch: LandPatch | null 
       });
     }
   }
+  ground.push(...setts);
   // Where the town ends, the pavement closes in on the narrower road that goes on.
   for (const r of runs)
     for (const [kind, end, inward] of [
@@ -611,7 +748,19 @@ export function buildOutdoorChunk(chunk: WorldMapChunk, patch: LandPatch | null 
     front: 'south' | 'north',
     named?: { placeId: string; label: string },
   ) => {
-    const parts = turnParts(buildFacade(w, d, style, chunk.seed + objects.length * 53, !!named), front === 'north' ? 2 : 0);
+    standBuilding(id, x, z, w, d, buildFacade(w, d, style, chunk.seed + objects.length * 53, !!named), front, named);
+  };
+  const standBuilding = (
+    id: string,
+    x: number,
+    z: number,
+    w: number,
+    d: number,
+    built: PropPart[],
+    front: 'south' | 'north',
+    named?: { placeId: string; label: string },
+  ) => {
+    const parts = turnParts(built, front === 'north' ? 2 : 0);
     objects.push({
       id,
       kind: 'building',
@@ -631,7 +780,7 @@ export function buildOutdoorChunk(chunk: WorldMapChunk, patch: LandPatch | null 
     const w = pl.w * U;
     const d = pl.h * U;
     const sign = pl.front === 'south' ? 1 : -1;
-    const openAir = pl.kind === 'park' || pl.kind === 'quay' || pl.kind === 'yard';
+    const openAir = OPEN_AIR.has(pl.kind);
     doors.push({
       placeId: pl.placeId,
       label: pl.name,
@@ -640,7 +789,42 @@ export function buildOutdoorChunk(chunk: WorldMapChunk, patch: LandPatch | null 
       openAir,
       ...(openAir ? { area: { minX: x - w / 2, maxX: x + w / 2, minZ: z - d / 2, maxZ: z + d / 2 } } : {}),
     });
-    if (pl.kind === 'quay') {
+    if (old) {
+      const named = { placeId: pl.placeId, label: pl.name };
+      if (!openAir) {
+        const built = buildMedievalPlace(pl.kind, w, d, chunk.seed + objects.length * 53);
+        standBuilding(`${chunk.key}:plot:${pl.placeId}`, x, z, w, d, built, pl.front, named);
+        if (pl.kind === 'pub') put('barrels', x - w * 0.36, z + sign * (d / 2 + 0.9), 1.1, 0.7);
+        else if (pl.kind === 'mill') put('cart', x - w * 0.5 - 1.6, z + d * 0.2, 1.6, 3);
+        else if (pl.kind === 'stable') put('hay', x + w * 0.38, z + sign * (d / 2 + 0.9), 1.4, 0.9);
+        else if (pl.kind === 'home') put('wood-pile', x + w * 0.36, z + sign * (d / 2 + 0.6), 1.8, 0.6);
+      } else if (pl.kind === 'park') {
+        ground.push(slab(x, z, w, d, 0.004, '#8fba74'));
+        put('oak', x - w * 0.2, z + d * 0.1, 0.9, 0.9);
+        for (const f of [-0.42, 0.42]) put('birch', x + w * f, z + d * 0.38, 0.7, 0.7);
+        for (const f of [-0.02, 0.2]) put('bench', x + w * f, z - d * 0.14, 1.8, 0.5);
+        for (let i = 0; i < 16; i++) put('flowers', x + (rnd() - 0.5) * w * 0.94, z + (rnd() - 0.2) * d * 0.7, 0.8, 0.7, { solid: false });
+      } else if (pl.kind === 'farm') {
+        ground.push(slab(x, z, w, d, 0.004, '#b7a276'), slab(x + w * 0.2, z + d * 0.16, w * 0.52, d * 0.54, 0.012, '#94723f'));
+        for (let i = 0; i < 9; i++)
+          ground.push(slab(x + w * 0.2, z + d * (0.16 + ((i - 4) * 0.54) / 9.4), w * 0.5, 0.5, 0.02, i % 2 ? '#7fa04f' : '#a9b155'));
+        standBuilding(`${chunk.key}:barn:${pl.placeId}`, x - w * 0.3, z + d * 0.1, 12, 9, buildBarn(12, 9, chunk.seed), pl.front);
+        put('hay-rick', x - w * 0.3, z + d * 0.39, 3.2, 3.2);
+        put('cart', x - w * 0.09, z - d * 0.24, 1.6, 3, { turns: 1 });
+        put('scarecrow', x + w * 0.2, z + d * 0.16, 0.7, 0.4);
+        // A fence along the back and the far side; the front stays open.
+        for (let i = 0; i < 12; i++) put('fence', x + ((i + 0.5) / 12 - 0.5) * w, z + d / 2 - 0.2, w / 12, 0.14);
+        for (let i = 0; i < 8; i++) put('fence', x + w / 2 - 0.2, z + ((i + 0.5) / 8 - 0.5) * d, d / 8, 0.14, { turns: 1 });
+      } else if (pl.kind === 'yard') {
+        ground.push(slab(x, z, w, d, 0.012, '#cdb98c'));
+        for (const f of [-0.34, -0.12, 0.12, 0.34]) put('straw-man', x + w * f, z + d * 0.28, 0.7, 0.4);
+        put('barrels', x - w * 0.42, z - d * 0.1, 1.1, 0.7);
+        put('bench', x + w * 0.38, z - d * 0.1, 1.7, 0.5, { turns: 1 });
+        for (let i = 0; i < 9; i++) put('fence', x + ((i + 0.5) / 9 - 0.5) * w, z + d / 2 - 0.2, w / 9, 0.14);
+        for (const side of [-1, 1])
+          for (let i = 0; i < 7; i++) put('fence', x + (side * w) / 2, z + ((i + 0.5) / 7 - 0.5) * d, d / 7, 0.14, { turns: 1 });
+      }
+    } else if (pl.kind === 'quay') {
       ground.push(slab(x, z + 1, w, d + 4, 0.03, '#a07a52'));
       put('crates', x - w * 0.34, z, 1.6, 1);
       put('bench', x + w * 0.22, z - 0.6, 1.7, 0.55);
@@ -664,6 +848,11 @@ export function buildOutdoorChunk(chunk: WorldMapChunk, patch: LandPatch | null 
   }
   chunk.infill.forEach((b, i) => {
     const [x, z] = at(b.x, b.y);
+    if (old) {
+      const [w, d] = [b.w * U, b.h * U];
+      standBuilding(`${chunk.key}:infill:${i}`, x, z, w, d, buildMedievalHouse(w, d, b.floors, chunk.seed + i * 53), b.front);
+      return;
+    }
     const wall = INFILL_WALLS[Math.floor(rnd() * INFILL_WALLS.length)]!;
     raise(
       `${chunk.key}:infill:${i}`,
@@ -681,37 +870,39 @@ export function buildOutdoorChunk(chunk: WorldMapChunk, patch: LandPatch | null 
     const free = (x: number, z: number) =>
       !objects.some((o) => o.solid && Math.abs(o.x - x) < o.w / 2 + 0.9 && Math.abs(o.z - z) < o.d / 2 + 0.9) &&
       !doors.some((q) => !q.openAir && Math.abs(q.x - x) < 1.6 && Math.abs(q.z - z) < 1.8);
-    for (const r of runs)
-      for (const span of r.spans) {
-        if (!r.kind.city) continue;
-        const kerb = carriageWidth(r.kind) / 2 + 0.5;
-        // Lamps and trees stand opposite each other all the way down, with a bench or bin now and then.
-        const n = Math.floor((span.to - span.from - 9) / 8);
-        for (let i = 0; i <= n; i++)
-          for (const side of [-1, 1]) {
-            const { x, z } = onRoad(r, (span.from + span.to) / 2 + (i - n / 2) * 8, side * kerb);
-            if (!free(x, z)) continue;
-            const pick = (i + (side > 0 ? 1 : 0)) % 2;
-            if (pick === 0) put('street-lamp', x, z, 0.3, 0.3);
-            else if (rnd() < (r.kind.main ? 0.8 : 0.5)) {
-              ground.push(slab(x, z, 1, 1, 0.014, '#8a7d63'));
-              put('tree', x, z, 0.7, 0.7);
-            } else if (rnd() > 0.5) put('bin', x, z, 0.5, 0.5);
-            else put('bench', x, z, 1.6, 0.5, { turns: r.axis === 'x' ? (side > 0 ? 0 : 2) : side > 0 ? 3 : 1 });
-          }
-        for (const s of stripsOf(r.kind)) {
-          if (s.use !== 'parking') continue;
-          for (let q = span.from + 9; q < span.to - 8; q += 6) {
-            if (rnd() > (r.kind.main ? 0.5 : 0.42)) continue;
-            if ((r.narrows.start && q < r.from + TAPER + 6) || (r.narrows.end && q > r.to - TAPER - 6)) continue;
-            const { x, z } = onRoad(r, q + rnd() * 0.6, s.at);
-            put('car', x, z, 1.8, 4.1, {
-              turns: Math.round((laneYaw(r.axis, s.at > 0 ? 1 : -1) / Math.PI) * 2 + 4) % 4,
-              accent: CAR_COLORS[Math.floor(rnd() * CAR_COLORS.length)],
-            });
+    if (old) dressOldStreets(chunk, runs, water, doors, at, put, free, rnd);
+    else
+      for (const r of runs)
+        for (const span of r.spans) {
+          if (!r.kind.city) continue;
+          const kerb = carriageWidth(r.kind) / 2 + 0.5;
+          // Lamps and trees stand opposite each other all the way down, with a bench or bin now and then.
+          const n = Math.floor((span.to - span.from - 9) / 8);
+          for (let i = 0; i <= n; i++)
+            for (const side of [-1, 1]) {
+              const { x, z } = onRoad(r, (span.from + span.to) / 2 + (i - n / 2) * 8, side * kerb);
+              if (!free(x, z)) continue;
+              const pick = (i + (side > 0 ? 1 : 0)) % 2;
+              if (pick === 0) put('street-lamp', x, z, 0.3, 0.3);
+              else if (rnd() < (r.kind.main ? 0.8 : 0.5)) {
+                ground.push(slab(x, z, 1, 1, 0.014, '#8a7d63'));
+                put('tree', x, z, 0.7, 0.7);
+              } else if (rnd() > 0.5) put('bin', x, z, 0.5, 0.5);
+              else put('bench', x, z, 1.6, 0.5, { turns: r.axis === 'x' ? (side > 0 ? 0 : 2) : side > 0 ? 3 : 1 });
+            }
+          for (const s of stripsOf(r.kind)) {
+            if (s.use !== 'parking') continue;
+            for (let q = span.from + 9; q < span.to - 8; q += 6) {
+              if (rnd() > (r.kind.main ? 0.5 : 0.42)) continue;
+              if ((r.narrows.start && q < r.from + TAPER + 6) || (r.narrows.end && q > r.to - TAPER - 6)) continue;
+              const { x, z } = onRoad(r, q + rnd() * 0.6, s.at);
+              put('car', x, z, 1.8, 4.1, {
+                turns: Math.round((laneYaw(r.axis, s.at > 0 ? 1 : -1) / Math.PI) * 2 + 4) % 4,
+                accent: CAR_COLORS[Math.floor(rnd() * CAR_COLORS.length)],
+              });
+            }
           }
         }
-      }
   } else if (!allWater) {
     const n = chunk.nature;
     const anywhere = (): [number, number] => [ox + rnd() * CHUNK_METRES, oz + rnd() * CHUNK_METRES];
@@ -796,6 +987,7 @@ export function buildOutdoorChunk(chunk: WorldMapChunk, patch: LandPatch | null 
     cy: chunk.cy,
     title: chunk.title,
     town: chunk.curated,
+    ...(old ? { old: chunk.landmarks.some((l) => l.what === 'earth') ? ('walls' as const) : ('open' as const) } : {}),
     ground,
     objects: kept,
     doors,

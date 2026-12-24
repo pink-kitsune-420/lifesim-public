@@ -8,6 +8,7 @@ import {
   type MinigameMechanic,
   type MinigameOutcome,
   type MinigameSpec,
+  type WorldKitId,
 } from '@lifesim/bundled';
 import type { Game, Place, RoomDef } from '@lifesim/engine';
 import type { InteriorZone, WorldController, WorldPosture } from './world-controller';
@@ -44,7 +45,27 @@ function minigameForMechanic(mechanic: MinigameMechanic): MinigameSpec {
  * Bind LifeSim's reusable minigames, board/card games, shop counters, and room activities
  * to walkable furniture stations using place tags and room kinds (setting-free).
  */
-export function buildRoomActivityStations(place: Place, room: RoomDef, zone: InteriorZone): ActivityStation[] {
+/** What the same spots are called where there are no ovens or sofas. Null: there is no such thing here. */
+const MEDIEVAL_LABELS: Record<string, string | null> = {
+  stove: 'Cook at the hearth',
+  sink: 'Scrub the pots',
+  'prep-sort': 'Sort the larder',
+  'workout-mat': 'Train on the mat',
+  'rhythm-pad': 'Drill your footwork',
+  'breath-bed': 'Lie down and breathe',
+  'desk-study': 'Read by candlelight',
+  'vanity-grooming': 'Basin and razor',
+  'clinic-hair-suite': null,
+  'bench-observe': 'Sit and watch the world',
+  'shop-counter': 'See what’s for sale',
+  'bar-counter': 'Order at the board',
+  'card-table': 'Card table',
+  'chess-table': 'Chess and draughts',
+  'study-desk': 'Writing desk',
+  'couch-lounge': 'Sit by the fire',
+};
+
+export function buildRoomActivityStations(place: Place, room: RoomDef, zone: InteriorZone, kit?: WorldKitId | null): ActivityStation[] {
   const stations: ActivityStation[] = [];
   const w = zone.space.width;
   const d = zone.space.depth;
@@ -297,7 +318,7 @@ export function buildRoomActivityStations(place: Place, room: RoomDef, zone: Int
       tableId: `${place.id}:${room.id}:board`,
       seats: 2,
     });
-  } else if (kind === 'cave') {
+  } else if (kind === 'cave' || kind === 'chapel' || kind === 'hall') {
     const rest = room.spots?.find((s) => s.posture === 'sit');
     add({
       id: `${room.id}:rest`,
@@ -329,7 +350,11 @@ export function buildRoomActivityStations(place: Place, room: RoomDef, zone: Int
     });
   }
 
-  return stations;
+  if (kit !== 'medieval') return stations;
+  return stations.flatMap((s) => {
+    const label = MEDIEVAL_LABELS[s.id.slice(room.id.length + 1)];
+    return label === null ? [] : [{ ...s, label: label ?? s.label }];
+  });
 }
 
 export function findNearestActivityStation(stations: readonly ActivityStation[], x: number, z: number, maxDistM = 1.6): ActivityStation | null {

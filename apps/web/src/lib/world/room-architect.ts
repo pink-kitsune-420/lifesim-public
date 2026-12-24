@@ -4,7 +4,7 @@ import type { InteriorZone } from './world-controller';
 import { roomPropHooksOf, type RoomPropInstance } from '../rig3d/mod-hooks';
 import { buildPartsMesh, disposeParts, type PlacedParts, type WorldMaterials } from './prop-mesh';
 import { hashText, seededRandom, shade, turnParts, type PropPart } from './prop-parts';
-import { ROOM_THEME_PRESETS, resolveRoomTemplateKind, type RoomThemePalette } from './room-themes';
+import { flagstones, floorKind, isPanelled, resolveRoomTemplateKind, roomTheme, wallMarks, type RoomThemePalette } from './room-themes';
 import { WALL_HEIGHT } from './scene-plan';
 export { resolveRoomTemplateKind, resolveRoomThemePalette, type RoomTemplateKind, type RoomThemePalette } from './room-themes';
 
@@ -35,15 +35,22 @@ function createSurfaceTexture(theme: RoomThemePalette, kind: 'floor' | 'wall'): 
   const ctx = canvas.getContext('2d');
   if (!ctx) return null;
   const k = theme.templateKind;
+  const under = floorKind(theme);
   const rnd = seededRandom(hashText(`${k}:${kind}`));
   let metres = 2;
-  ctx.fillStyle = kind === 'floor' ? theme.floorHex : theme.wallHex;
+  ctx.fillStyle = kind === 'floor' ? (under === 'flags' ? shade(theme.floorAccentHex, -0.18) : theme.floorHex) : theme.wallHex;
   ctx.fillRect(0, 0, S, S);
   if (kind === 'wall') {
     metres = WALL_HEIGHT;
     const y = S * (1 - 0.95 / WALL_HEIGHT);
-    const panelled = !theme.bare && k !== 'gym' && k !== 'store' && k !== 'office';
-    if (k === 'bathroom' || k === 'kitchen') {
+    const panelled = isPanelled(theme);
+    const px = S / WALL_HEIGHT;
+    if (theme.finish)
+      for (const m of wallMarks(theme, 0, WALL_HEIGHT, WALL_HEIGHT)) {
+        ctx.fillStyle = m.c;
+        ctx.fillRect(m.a0 * px, S - m.y1 * px, (m.a1 - m.a0) * px, (m.y1 - m.y0) * px);
+      }
+    else if (k === 'bathroom' || k === 'kitchen') {
       ctx.strokeStyle = shade(theme.wallHex, -0.1);
       ctx.lineWidth = 2;
       const t = S / 14;
@@ -58,7 +65,13 @@ function createSurfaceTexture(theme: RoomThemePalette, kind: 'floor' | 'wall'): 
       ctx.lineWidth = 3;
       for (let i = 0; i < 4; i++) ctx.strokeRect((i * S) / 4 + 14, y + 20, S / 4 - 28, S - y - 58);
     }
-  } else if (k === 'kitchen' || k === 'bathroom' || k === 'clinic' || k === 'store') {
+  } else if (under === 'flags') {
+    metres = 2.8;
+    for (const f of flagstones(0, 4, 0, 4)) {
+      ctx.fillStyle = shade(theme.floorHex, f.tone);
+      ctx.fillRect((f.x * S) / 4 + 2, (f.z * S) / 4 + 2, (f.w * S) / 4 - 4, S / 4 - 4);
+    }
+  } else if (under === 'tiles') {
     metres = k === 'store' ? 3 : 1.6;
     const t = S / 4;
     for (let r = 0; r < 4; r++)
@@ -69,7 +82,7 @@ function createSurfaceTexture(theme: RoomThemePalette, kind: 'floor' | 'wall'): 
         ctx.lineWidth = 3;
         ctx.strokeRect(c * t, r * t, t, t);
       }
-  } else if (k === 'dojo') {
+  } else if (under === 'mats') {
     metres = 1.8;
     for (const x of [0, S / 2]) {
       ctx.fillStyle = shade(theme.floorHex, x ? 0.08 : 0);
@@ -78,13 +91,13 @@ function createSurfaceTexture(theme: RoomThemePalette, kind: 'floor' | 'wall'): 
       ctx.fillRect(x, 0, 12, S);
       ctx.fillRect(x, 0, S / 2, 6);
     }
-  } else if (k === 'gym') {
+  } else if (under === 'rubber') {
     ctx.fillStyle = shade(theme.floorHex, 0.1);
     for (let i = 0; i < 900; i++) ctx.fillRect(rnd() * S, rnd() * S, 3, 3);
     ctx.strokeStyle = shade(theme.floorHex, -0.3);
     ctx.lineWidth = 3;
     ctx.strokeRect(0, 0, S, S);
-  } else if (theme.bare) {
+  } else if (under === 'earth') {
     for (let i = 0; i < 60; i++) {
       ctx.fillStyle = shade(theme.floorHex, rnd() * 0.12 - 0.07);
       ctx.beginPath();
@@ -130,7 +143,7 @@ export function buildArchitecturalRoom(opts: {
 }): BuiltArchitecturalRoom {
   const { place, zone, cameraMode, actorAge, allowAdultProps, enabledPropIds = [], minute = 720, mats } = opts;
   const templateKind = zone.plan?.templateKind ?? resolveRoomTemplateKind(place, zone.room);
-  const theme = ROOM_THEME_PRESETS[templateKind];
+  const theme = zone.plan?.theme ?? roomTheme(templateKind);
   const props = zone.plan?.props ?? [];
   const group = new THREE.Group();
   group.name = `world_room_${templateKind}`;

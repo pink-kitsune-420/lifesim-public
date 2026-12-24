@@ -21,6 +21,7 @@
     spotIdForOption,
     vehicleCargoSummary,
     walkToNpc,
+    worldKitOf,
   } from '@lifesim/bundled';
   import { eventPicture, placePicture, previewAvatar, previewBackdrop } from '../lib/hosted-art';
   import { fmtClock, fmtDuration, fmtHours, inWindow, minuteOfDay, WEEKDAYS } from '@lifesim/engine';
@@ -592,7 +593,9 @@
                 <rect width="800" height="220" fill="var(--sky-top)" />
                 <rect y="90" width="800" height="130" fill="var(--sky-horizon)" opacity="0.55" />
                 <path
-                  d="M0 220V120h70V96h60v24h40V80h90v40h50V104h80v116zM470 220V110h60V86h80v34h40V98h70v122z"
+                  d={worldKitOf(session.game!.world)
+                    ? 'M0 220V150l34-34 34 34v14l40-44 40 44h20V96l16-40 16 40v68l44-36 44 36v56zM440 220v-60l38-42 38 42 30-30 30 30v-22l36-38 36 38v22l50-14v74z'
+                    : 'M0 220V120h70V96h60v24h40V80h90v40h50V104h80v116zM470 220V110h60V86h80v34h40V98h70v122z'}
                   fill="var(--sunken)"
                   opacity="0.55"
                 />

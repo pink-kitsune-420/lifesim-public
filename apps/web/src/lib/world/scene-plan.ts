@@ -1,3 +1,4 @@
+import type { WorldKitId } from '@lifesim/bundled';
 import type { Place, RoomDef } from '@lifesim/engine';
 import type { ActivityStation } from './activity-stations';
 import {
@@ -11,7 +12,7 @@ import {
   type PropPart,
   isOwnableShape,
 } from './prop-parts';
-import { ROOM_THEME_PRESETS, resolveRoomTemplateKind, type RoomTemplateKind, type RoomThemePalette } from './room-themes';
+import { roomTheme, resolveRoomTemplateKind, type RoomTemplateKind, type RoomThemePalette } from './room-themes';
 import type { WorldAABB, WorldPortal } from './world-interfaces';
 
 /** Interior wall height in metres, shared by every view. */
@@ -41,6 +42,8 @@ export interface PlacedProp {
 export interface ScenePlan {
   templateKind: RoomTemplateKind;
   theme: RoomThemePalette;
+  /** What the world it is in is built from. */
+  kit?: WorldKitId;
   props: PlacedProp[];
   rug: { x: number; z: number; w: number; d: number; color: string } | null;
   colliders: WorldAABB[];
@@ -49,16 +52,30 @@ export interface ScenePlan {
 }
 
 /** Things that light up what is round them in the dark: how far, and in what colour (r, g, b). */
-export const PROP_GLOW: Partial<Record<PropKind, { r: number; c?: string; up?: number }>> = {
+const PROP_GLOW: Partial<Record<PropKind, { r: number; c?: string; up?: number }>> = {
   'floor-lamp': { r: 2.4 },
   pendant: { r: 2.4 },
   'cave-exit': { r: 3.2, c: '176, 208, 224', up: 0.5 },
   crystals: { r: 1.9, c: '176, 146, 240', up: 0.4 },
   glowcaps: { r: 1.8, c: '110, 226, 170', up: 0.4 },
   'glow-worms': { r: 2.6, c: '104, 208, 226', up: 0.5 },
+  forge: { r: 3.2, c: '255, 158, 84', up: 0.35 },
+  altar: { r: 2, up: 0.8 },
+  'stained-glass': { r: 2.4, c: '214, 190, 232', up: 0.5 },
 };
+/** Fires and candles, where a modern room has none. */
+const FIRELIGHT: typeof PROP_GLOW = {
+  stove: { r: 2.8, c: '255, 170, 92', up: 0.14 },
+  tv: { r: 3.2, c: '255, 170, 92', up: 0.14 },
+  desk: { r: 1.3, up: 0.9 },
+  nightstand: { r: 1.5, up: 0.9 },
+  'bar-counter': { r: 1.5, up: 0.9 },
+};
+export const glowOf = (p: Pick<PlacedProp, 'kind'>, plan: Pick<ScenePlan, 'kit'>) =>
+  PROP_GLOW[p.kind] ?? (plan.kit === 'medieval' ? FIRELIGHT[p.kind] : undefined);
 
 export interface ScenePlanInput {
+  kit?: WorldKitId | null;
   place: Place;
   room: RoomDef;
   bounds: WorldAABB;
@@ -86,9 +103,16 @@ const THEME_COLORS: Partial<Record<RoomTemplateKind, Partial<PropColors>>> = {
   store: { fabric: '#5f8f8a', accent: '#e08a4f', wood: '#c09a6d' },
 };
 
-export function propColorsFor(kind: RoomTemplateKind): PropColors {
-  return { ...DEFAULT_PROP_COLORS, trim: ROOM_THEME_PRESETS[kind].trimHex, ...THEME_COLORS[kind] };
+export function propColorsFor(kind: RoomTemplateKind, kit?: WorldKitId | null): PropColors {
+  return { ...DEFAULT_PROP_COLORS, trim: roomTheme(kind, kit).trimHex, ...THEME_COLORS[kind], ...(kit ? { kit, room: kind, ...EARTHY[kind] } : {}) };
 }
+/** Wool, linen and oak. */
+const EARTHY: Partial<Record<RoomTemplateKind, Partial<PropColors>>> = {
+  living: { fabric: '#8a5a48', wood: '#8a6544', woodDark: '#4f3827' },
+  bedroom: { fabric: '#6f7f63', accent: '#b98a5a', wood: '#8a6544', woodDark: '#4f3827' },
+  hall: { fabric: '#8c2f35' },
+  chapel: { fabric: '#5a6f8c' },
+};
 
 const overlap = (ax: number, az: number, aw: number, ad: number, bx: number, bz: number, bw: number, bd: number, gap = 0) =>
   Math.abs(ax - bx) < (aw + bw) / 2 + gap && Math.abs(az - bz) < (ad + bd) / 2 + gap;
@@ -97,10 +121,12 @@ const partsHeight = (parts: readonly PropPart[]) => parts.reduce((m, p) => Math.
 
 /** Furnish one room. Pure and deterministic: every view asks for the same plan and gets the same room. */
 export function buildScenePlan(input: ScenePlanInput): ScenePlan {
-  const { place, room, bounds, portals, stations, fixtures, owned = [] } = input;
+  const { kit, place, room, bounds, portals, stations, fixtures, owned = [] } = input;
   const templateKind = resolveRoomTemplateKind(place, room);
-  const theme = ROOM_THEME_PRESETS[templateKind];
-  const colors = propColorsFor(templateKind);
+  const theme = roomTheme(templateKind, kit);
+  const colors = propColorsFor(templateKind, kit);
+  /** Rooms with nothing in them but what they are for. */
+  const special = templateKind === 'smithy' || templateKind === 'hall' || templateKind === 'chapel' || templateKind === 'stable';
   const seed = hashText(`${place.id}:${room.id}`);
   const rnd = seededRandom(seed);
   const { minX, maxX, minZ, maxZ } = bounds;
@@ -207,7 +233,7 @@ export function buildScenePlan(input: ScenePlanInput): ScenePlan {
   const kitchen = templateKind === 'kitchen';
   const seat = stations.find((s) => s.furnitureType === 'couch');
   const rest = stations.find((s) => s.furnitureType === 'bed');
-  for (const f of theme.bare ? [] : fixtures) {
+  for (const f of theme.bare || special ? [] : fixtures) {
     if (kitchen && f.type === 'cabinet') continue; // part of the counter run below
     if (f.type === 'sofa') add('sofa', f.x, f.z, f.w, f.d, { stationId: seat?.id });
     else if (f.type === 'bed') add('bed', f.x, f.z, f.w, f.d, { stationId: rest?.id });
@@ -273,6 +299,10 @@ export function buildScenePlan(input: ScenePlanInput): ScenePlan {
           add('flat-rock', s.x, s.z - 0.1, 1.2, 0.75, { ...o, solid: false });
           break;
         }
+        if (special) {
+          add('bench', s.x, s.z - 0.1, 1.5, 0.45, { ...o, solid: false });
+          break;
+        }
         add(theme.isOutdoor ? 'bench' : 'armchair', s.x, s.z - 0.1, theme.isOutdoor ? 1.6 : 0.95, theme.isOutdoor ? 0.5 : 0.85, {
           ...o,
           solid: false,
@@ -326,6 +356,39 @@ export function buildScenePlan(input: ScenePlanInput): ScenePlan {
     }
   };
   const k = room.kind;
+  const furnishKit = () => {
+    if (templateKind === 'smithy') {
+      side('forge', 'left', 0.42, 1.5, 1) ?? back('forge', 0.24, 1.5, 0.9);
+      fit('anvil', minX + W * 0.4, minZ + D * 0.52, 0.9, 0.5);
+      side('barrels', 'right', 0.62, 1.1, 0.7);
+      add('tool-wall', minX + W * 0.8, minZ + 0.03, 1.5, 0.08, { solid: false, wall: 'back' });
+      side('wood-pile', 'left', 0.84, 1.1, 0.5);
+    } else if (templateKind === 'hall') {
+      back('high-seat', 0.5, 1.5, 1.1);
+      for (const [fx, fz] of [
+        [0.72, 0.5],
+        [0.72, 0.86],
+        [0.3, 0.86],
+      ] as const) {
+        const t = fitNear('long-table', minX + W * fx, minZ + D * fz, 1.7, 0.66);
+        if (t) for (const out of [-1, 1]) fit('bench', t.x, t.z + out * 0.58, 1.6, 0.32, { solid: false });
+      }
+      side('tv', 'left', 0.36, 1.6, 0.5);
+    } else if (templateKind === 'chapel') {
+      back('altar', 0.5, 1.6, 0.7);
+      for (const f of [0.14, 0.86]) back('floor-lamp', f, 0.34, 0.34);
+      for (const fz of [0.48, 0.66, 0.84]) for (const f of [0.25, 0.75]) fit('pew', minX + W * f, minZ + D * fz, W * 0.32, 0.5, { solid: false });
+    } else if (templateKind === 'stable') {
+      const n = Math.max(2, Math.floor(W / 1.8));
+      for (let i = 0; i < n; i++) back('stall', (i + 0.5) / n, W / n - 0.12, 1.7);
+      side('hay', 'left', 0.76, 1.4, 1);
+      side('barrels', 'right', 0.74, 1, 0.66);
+      fit('hay', minX + W * 0.72, minZ + D * 0.84, 1, 0.7);
+    } else if (templateKind === 'bar') {
+      side('tv', 'left', 0.5, 1.5, 0.5);
+      side('barrels', 'right', 0.86, 1.1, 0.7);
+    } else if (place.kind === 'mill') side('sacks', 'left', 0.7, 1.2, 0.8) ?? back('sacks', 0.5, 1.2, 0.8);
+  };
   if (kitchen) {
     fit('fridge', maxX - 0.42, backZ(0.7), 0.76, 0.7);
     // Fill every free stretch of the back wall with cupboards.
@@ -405,6 +468,7 @@ export function buildScenePlan(input: ScenePlanInput): ScenePlan {
     ] as const)
       fit(kind, minX + W * fx, minZ + D * fz, 1.5, 0.5);
   }
+  if (kit) furnishKit();
   if (place.kind === 'laundrette') for (const f of [0.2, 0.55, 0.85]) back('washer', f, 1.4, 0.6);
   if (place.kind === 'warehouse' || k === 'warehouse' || k === 'workshop') {
     back('crates', 0.2, 1.4, 0.8);
@@ -563,11 +627,18 @@ export function buildScenePlan(input: ScenePlanInput): ScenePlan {
           return;
         }
     };
-    if (templateKind === 'cafe' || templateKind === 'bar') hang('menu-board', 1.3, 1.8, 0.72, [0.5, 0.3, 0.7]);
+    if (special) {
+      // High up, over the altar.
+      if (templateKind === 'chapel')
+        for (const f of [0.28, 0.5, 0.72]) add('stained-glass', minX + W * f, minZ, 0.9, 0.05, { y: 1.42, solid: false, wall: 'back' });
+      if (templateKind === 'hall')
+        for (const f of [0.14, 0.32, 0.68, 0.86])
+          if (wallFree(minX + W * f, 0.7, 0.85, 1.7)) add('banner', minX + W * f, minZ, 0.7, 0.05, { y: 0.85, solid: false, wall: 'back' });
+    } else if (templateKind === 'cafe' || templateKind === 'bar') hang('menu-board', 1.3, 1.8, 0.72, [0.5, 0.3, 0.7]);
     else if (templateKind === 'gym' || templateKind === 'clinic' || templateKind === 'office' || templateKind === 'store')
       hang('clock', 0.34, 2.1, 0.34, [0.5, 0.42, 0.6]);
     else if (templateKind !== 'bathroom') hang('picture', 0.72, 1.55, 0.52, [0.5, 0.45, 0.58, 0.14]);
-    if (['cafe', 'bar', 'kitchen', 'store', 'library'].includes(templateKind))
+    if (['cafe', 'bar', 'kitchen', 'store', 'library', 'hall', 'smithy'].includes(templateKind))
       for (const f of [0.28, 0.72]) add('pendant', minX + W * f, minZ + D * 0.45, 0.36, 0.36, { y: WALL_HEIGHT - 0.86, solid: false });
   }
 
@@ -579,6 +650,7 @@ export function buildScenePlan(input: ScenePlanInput): ScenePlan {
   return {
     templateKind,
     theme,
+    ...(kit ? { kit } : {}),
     props,
     rug,
     colliders: props

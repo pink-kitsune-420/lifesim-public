@@ -1,7 +1,7 @@
 import { applyPixelArtPass, pixelArtTargetHeight } from '../../lib/rig2d/pixel-art-pass';
 import type { RenderStyleOverlayPass } from '../../lib/rig3d/render-styles';
 import type { OpenWorld } from '../../lib/world/open-world';
-import { PROP_GLOW, WALL_HEIGHT } from '../../lib/world/scene-plan';
+import { glowOf, WALL_HEIGHT } from '../../lib/world/scene-plan';
 import { turnedParts, type LooseThing } from '../../lib/world/street-things';
 import type { InteriorZone } from '../../lib/world/world-controller';
 import {
@@ -40,7 +40,7 @@ export function paintVnBackdrop(
     paintRoomShell(ctx, zone.plan, zone.bounds, proj, look, sky);
     for (const p of zone.plan.props.filter((q) => !q.wall && q.z < minZ + 1.6).sort((a, b) => a.z - b.z)) {
       paintProp(ctx, p, proj, look);
-      const glow = PROP_GLOW[p.kind];
+      const glow = glowOf(p, zone.plan);
       if (glow) lamps.push({ x: px(proj, p.x), y: py(proj, p.y + p.h * (glow.up ?? 0.85), p.z), r: glow.r * s, c: glow.c });
     }
     // The front of the room is behind the speakers, so what lies there is shown along the back.

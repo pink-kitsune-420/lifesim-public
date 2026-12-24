@@ -11,6 +11,7 @@ import {
   sceneMoment,
   storylets,
   visualSpecFromCharacter,
+  worldKitOf,
   worldOf,
 } from '@lifesim/bundled';
 import type { Backdrop, Game } from '@lifesim/engine';
@@ -37,6 +38,8 @@ export function previewBackdrop(game: Game, id: string): (Backdrop & { dim?: boo
   if (session.hidePictures) return;
   const custom = game.backdropOf(id);
   if (custom && !(custom.by === 'scenes.picture' && custom.url.startsWith('data:image/svg+xml'))) return { ...custom, supplied: true };
+  // The painted stand-ins are all of modern rooms and streets.
+  const modern = !worldKitOf(game.world);
   const place = game.place(id),
     gallery = imagesFor(worldOf(game)),
     { band, sky } = sceneMoment(game, id, true);
@@ -51,16 +54,16 @@ export function previewBackdrop(game: Game, id: string): (Backdrop & { dim?: boo
     const isEntryRoom = rooms[0]?.id === activeRoom.id;
     const hostedRoom = isEntryRoom ? image(gallery?.rooms?.[id]) : undefined;
     if (hostedRoom) return { url: hostedRoom, dim: band === 'night' || band === 'evening' };
-    return { url: indoorPainting(activeRoom.kind, band, sky, artStyleOf(game)), note: custom?.note };
+    return modern ? { url: indoorPainting(activeRoom.kind, band, sky, artStyleOf(game)), note: custom?.note } : undefined;
   }
   const room = image(gallery?.rooms?.[id]);
   if (room) return { url: room, dim: band === 'night' || band === 'evening' };
-  if (indoor)
+  if (indoor && modern)
     return { url: indoorPainting(place.tags.includes('cottage') ? 'cottage' : place.kind, band, sky, artStyleOf(game)), note: custom?.note };
   const street = image(gallery?.places[id]?.[band + '|' + sky]);
   if (street) return { url: street };
-  if (custom) return custom;
-  if (['quay', 'yard', 'park'].includes(place.kind)) return { url: painting(id, band, sky, place.kind, artStyleOf(game)) };
+  if (custom && modern) return custom;
+  if (modern && ['quay', 'yard', 'park'].includes(place.kind)) return { url: painting(id, band, sky, place.kind, artStyleOf(game)) };
   return undefined;
 }
 /** A real picture of where the player is, for views that can draw the place themselves. Undefined means: draw it. */
