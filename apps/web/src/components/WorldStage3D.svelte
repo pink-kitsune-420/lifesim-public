@@ -58,6 +58,7 @@
   import { actPanelInsets } from '../lib/world/act-panel';
   import { ActProps3D } from '../lib/world/act-props-3d';
   import { FightFx3D, FightGear3D, type Armed } from '../lib/world/fight-gear';
+  import { leanOf, type Lean } from '../lib/world/gait-body';
   import { fightBody, outOf, type FightBody } from '../lib/world/fight-body';
   import { LooseThings3D } from '../lib/world/loose-things-3d';
   import { ShadowsBelow } from '../lib/world/shadows-below';
@@ -432,7 +433,8 @@
       playerRig.root.visible = false;
     }
   }
-  const actorRigs = new Map<string, { rig: Rig3DInstance; key: string; x: number; z: number; yawRad: number; fighting?: boolean }>();
+  const actorRigs = new Map<string, { rig: Rig3DInstance; key: string; x: number; z: number; yawRad: number; fighting?: boolean } & Lean>();
+  const playerLean: Lean = {};
   let builtZoneId = '';
   let rafId = 0;
   let dragging = false;
@@ -715,7 +717,8 @@
       const vit = actorVitalityOf(actor.kind === 'npc' ? actor.id : undefined);
 
       entry.rig.root.position.set(entry.x, actor.y, entry.z);
-      entry.rig.root.rotation.set(0, entry.yawRad, 0, 'YXZ');
+      const sway = leanOf(entry, actor.stance || actor.posture !== 'stand' ? 0 : speedMps, angVel, dt);
+      entry.rig.root.rotation.set(sway.pitch, entry.yawRad, sway.roll, 'YXZ');
       const fighting = actor.stance ? takeStance(entry.rig, actor) : null;
       if (!fighting && entry.fighting) for (const side of ['left', 'right'] as const) entry.rig.setHandIkTarget?.(side, null);
       entry.fighting = !!fighting;
@@ -1409,7 +1412,9 @@
         const vit = actorVitalityOf();
         playerRig.root.visible = !ride || ride.spec.seatY !== null;
         playerRig.root.position.set(player.x, player.y, player.z);
-        playerRig.root.rotation.set(0, player.yawRad, 0, 'YXZ');
+        const upright = act || ride || player.stance || player.posture !== 'stand' || player.y > (player.floorY ?? player.y) + 0.05;
+        const sway = leanOf(playerLean, upright ? 0 : (player.speedMps ?? 0), player.angularVelRadPerSec ?? 0, animDt);
+        playerRig.root.rotation.set(sway.pitch, player.yawRad, sway.roll, 'YXZ');
         const air = act ? null : aloftLook(player, animElapsed);
         // Up on a horse, or with a hand on one.
         const fighting = !act && !air && player.stance ? takeStance(playerRig, player) : null;

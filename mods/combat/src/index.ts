@@ -75,7 +75,12 @@ export function tell(game: Game, b: Blow, foe: Id): string {
   if (b.by === 'you') {
     if (foe === STRAW) return b.outcome === 'missed' ? 'You miss. It is not moving.' : `Straw flies from its ${zone}.`;
     if (b.outcome === 'missed') return `${Name} is not there any more.`;
-    if (b.outcome === 'blocked') return b.opened ? `${Name} catches it square and throws you open.` : `${Name} takes it on the shield.`;
+    if (b.outcome === 'blocked')
+      return b.opened
+        ? `${Name} catches it square and throws you open.`
+        : boutOf(game.world)?.them.shield
+          ? `${Name} takes it on the shield.`
+          : `${Name} turns it aside.`;
     if (real)
       return b.severity
         ? `You ${VERBS[b.kind]} ${name} ${b.severity > 1 ? 'badly ' : ''}in the ${zone}.`

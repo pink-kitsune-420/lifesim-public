@@ -42,6 +42,7 @@
   import type { WorldPortal } from '../../lib/world/world-interfaces';
   import SpeechBubbles from './SpeechBubbles.svelte';
   import type { Blob } from '../../lib/world/fight-fx';
+  import { freshGait, gaitBody, stepGait, type Gait } from '../../lib/world/gait-body';
   import { fightFx2D, fightGear2D } from './paint-fight-2d';
   import { FALLEN_JOINTS, lyingYawDeg } from '../../lib/world/fallen-pose';
   import WorldStreetHud from './WorldStreetHud.svelte';
@@ -243,6 +244,28 @@
   let stood = { s: 100, x: 0, y: 0 };
   /** Which way each figure is drawn facing, so they turn round instead of flipping. */
   const facings = new Map<string, number>();
+  /** How everyone on foot is walking, by who they are. */
+  const gaits = new Map<string, { gait: Gait; x: number; z: number; yaw: number }>();
+  /** On two legs of their own, going about on the ground or standing there with nothing to do. */
+  const onFoot = (a: WorldStageActor, loop: string, above: number) =>
+    !a.held &&
+    !a.fallen &&
+    a.posture === 'stand' &&
+    above < 0.02 &&
+    (loop === 'walk' || loop === 'run' || loop === 'idle') &&
+    (a.palette.lowerBody ?? 'humanoid') === 'humanoid';
+  function walked(a: WorldStageActor, dt: number) {
+    let g = gaits.get(a.id);
+    if (!g) gaits.set(a.id, (g = { gait: freshGait(a.id.length), x: a.x, z: a.z, yaw: a.yawRad }));
+    let [dx, dz] = [a.x - g.x, a.z - g.z];
+    const turned = Math.atan2(Math.sin(a.yawRad - g.yaw), Math.cos(a.yawRad - g.yaw));
+    // The view was turned, or they are suddenly somewhere else: that is not walking.
+    if (Math.hypot(dx, dz) > 0.9) [dx, dz] = [0, 0];
+    const [sin, cos] = [Math.sin(a.yawRad), Math.cos(a.yawRad)];
+    stepGait(g.gait, dt, dx * sin + dz * cos, dx * cos - dz * sin, Math.abs(turned) > 1.2 ? 0 : turned);
+    Object.assign(g, { x: a.x, z: a.z, yaw: a.yawRad });
+    return gaitBody(g.gait);
+  }
   /** How far things in the way have made room, by id. */
   const cleared = new Map<string, number>();
 
@@ -1430,6 +1453,9 @@
           yawDeg = (((yawDeg % 360) + 540) % 360) - 180;
         }
         facings.set(actor.id, yawDeg);
+        const gait = onFoot(actor, stance, above) ? walked(actor, drawDt) : null;
+        if (!gait) gaits.delete(actor.id);
+        if ((gaits.get(actor.id)?.gait.move ?? 0) > 0.01) settling = true;
         // Hips on the saddle, however long this figure's legs are.
         const seated = actor.isPlayer && !!ride?.spec.motion;
         const bodyLoop = actor.isPlayer && ride?.spec.prop === 'bike' ? ('seated' as const) : stance;
@@ -1449,6 +1475,7 @@
             elapsedSeconds: animElapsed,
             animationState: { bodyLoop },
             ...(actor.fallen ? { liveJoints3D: FALLEN_JOINTS, stageMetres: true } : {}),
+            ...(gait ? { liveJoints3D: gait, stageMetres: true } : {}),
             ...(actor.held ? { liveJoints3D: actor.fight?.body.joints ?? jointsFromPose(actor.pose), stageMetres: true } : {}),
           });
         const placed = (mode: 'chibi' | 'anime') => {

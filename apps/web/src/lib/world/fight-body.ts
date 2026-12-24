@@ -154,7 +154,7 @@ function swordAt(s: Stance): Key {
 }
 
 /** The bend between two bones: from `a` toward `b`, the middle joint pushed toward `pole`. Out of reach, `b` comes closer. */
-function bend(a: V3, b: V3, upper: number, lower: number, pole: V3): { mid: V3; end: V3 } {
+export function bend(a: V3, b: V3, upper: number, lower: number, pole: V3): { mid: V3; end: V3 } {
   const along = unit(plus(b, a, -1));
   const far = Math.hypot(b.x - a.x, b.y - a.y, b.z - a.z);
   const d = Math.max(Math.abs(upper - lower) + 0.01, Math.min(upper + lower - 0.004, far));

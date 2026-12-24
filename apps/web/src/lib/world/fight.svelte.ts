@@ -52,8 +52,8 @@ export interface FightView {
   real: boolean;
   /** What just happened, in words. */
   said: string;
-  /** The stroke that is on its way, and what it is called. */
-  coming: { stroke: Stroke; label: string } | null;
+  /** The stroke that is on its way. */
+  coming: Stroke | null;
   /** What the other one is busy with. */
   casting: string | null;
   strokes: Record<Stroke, string>;
@@ -119,7 +119,6 @@ export class FightState {
     this.gather(now);
     const breath = this.breath();
     const { you, them } = this.play ?? {};
-    const theirs = boutStyle(game, bout, 'them');
     const mine = boutStyle(game, bout, 'you');
     const rested = this.duel ? (now - this.since) / 1000 : 0;
     const dazed = (side: 'you' | 'them') => Math.round(Math.max(0, (bout[side].dazed ?? 0) - rested * CLEARS_A_SECOND));
@@ -133,7 +132,7 @@ export class FightState {
       blood: { you: Math.round(bloodOf(game, bout.who)), them: bout.foe === STRAW ? 100 : Math.round(bloodOf(game, bout.foe)) },
       real: !!bout.real,
       said: this.said,
-      coming: them && (them.phase === 'windup' || them.phase === 'swing') ? { stroke: them.stroke, label: theirs.strokes[them.stroke] } : null,
+      coming: them && (them.phase === 'windup' || them.phase === 'swing') ? them.stroke : null,
       casting: (them?.phase === 'cast' && them.trick?.label) || null,
       strokes: mine.strokes,
       guards: mine.guards,

@@ -45,6 +45,10 @@ import { Wildlife, type Creature } from './wildlife';
 import { RIDES, stepRide, type RideSpec, type RideState } from './vehicles';
 import type { WorldAABB, WorldPortal, ZoneProvider } from './world-interfaces';
 
+/** Metres a second on foot: a brisk walk out of doors, an easy one in a room. */
+const STREET_WALK = 2.05;
+const ROOM_WALK = 1.6;
+
 export type WorldPosture = 'stand' | 'sit' | 'lie' | 'kneel';
 export type WorldLocomotion = 'idle' | 'walk' | 'run';
 
@@ -1256,7 +1260,7 @@ export class WorldController {
           ? desiredSprint
             ? 13
             : 7.5
-          : (street ? (desiredSprint ? 5.2 : 2.4) : desiredSprint ? 3.4 : 1.75) * this.pace;
+          : (street ? (desiredSprint ? 5.2 : STREET_WALK) : desiredSprint ? 3.4 : ROOM_WALK) * this.pace;
       const nx = mx / manualMag;
       const nz = mz / manualMag;
       desiredVx = nx * targetSpeed;
@@ -1272,8 +1276,14 @@ export class WorldController {
       } else {
         this.player.posture = 'stand';
         desiredSprint = !!input.sprint;
-        const maxSpeed = flying ? (desiredSprint ? 13 : 7.5) : (street ? (desiredSprint ? 5.2 : 2.4) : desiredSprint ? 3.2 : 1.75) * this.pace;
-        const speed = Math.min(maxSpeed, dist / Math.max(0.016, dt));
+        const maxSpeed = flying
+          ? desiredSprint
+            ? 13
+            : 7.5
+          : (street ? (desiredSprint ? 5.2 : STREET_WALK) : desiredSprint ? 3.2 : ROOM_WALK) * this.pace;
+        // Slowing down for the last of it, so nobody has to turn back.
+        const last = this.walkWaypoints.length === 1 ? 0.3 + dist * 4.5 : Infinity;
+        const speed = Math.min(maxSpeed, last, dist / Math.max(0.016, dt));
         const nx = dx / dist;
         const nz = dz / dist;
         desiredVx = nx * speed;
@@ -1285,8 +1295,11 @@ export class WorldController {
     const curVx = this.player.vx ?? 0;
     const curVz = this.player.vz ?? 0;
     // In the air there is nothing to push against, so it takes longer to get going and to stop.
-    const accelAlpha = dt > 0 ? (flying ? 1 - Math.exp(-dt * 3) : clamp(dt * 14, 0.45, 1)) : 1;
-    const decelAlpha = dt > 0 ? (flying ? 1 - Math.exp(-dt * 2.4) : clamp(dt * 16, 0.35, 1)) : 1;
+    // On the ground a body has weight: about a step to get up to speed, and less to stop. Following a path it keeps closer.
+    const onPath = this.walkWaypoints.length > 0;
+    const settle = (rate: number) => (dt > 0 ? 1 - Math.exp(-dt * rate) : 1);
+    const accelAlpha = settle(flying ? 3 : onPath ? 18 : street ? 8 : 11);
+    const decelAlpha = settle(flying ? 2.4 : 12);
     const alpha = Math.hypot(desiredVx, desiredVz) > 0.05 ? accelAlpha : decelAlpha;
     const nextVx = curVx + (desiredVx - curVx) * alpha;
     const nextVz = curVz + (desiredVz - curVz) * alpha;
@@ -1343,7 +1356,9 @@ export class WorldController {
       this.player.yawRad = turned.yawRad;
       yawDelta = turned.deltaRad;
     } else if (desiredTravelYaw !== null && (moved || manualMag > 0.05)) {
-      const turned = stepShortestAngleYaw(this.player.yawRad, desiredTravelYaw, maxTurnRate * dt);
+      // Quick to set off round, and easing in at the end of it.
+      const off = Math.abs(stepShortestAngleYaw(this.player.yawRad, desiredTravelYaw, Math.PI).deltaRad);
+      const turned = stepShortestAngleYaw(this.player.yawRad, desiredTravelYaw, clamp(off * 9, 1.5, maxTurnRate + 1.5) * dt);
       this.player.yawRad = turned.yawRad;
       yawDelta = turned.deltaRad;
     }
@@ -1360,7 +1375,7 @@ export class WorldController {
     } else if (!moved) {
       this.player.locomotion = 'idle';
     } else {
-      this.player.locomotion = desiredSprint || actualSpeed > 2.25 ? 'run' : 'walk';
+      this.player.locomotion = (desiredSprint && actualSpeed > 1.2) || actualSpeed > 2.7 ? 'run' : 'walk';
     }
 
     const lifted = this.stepHeight(dt, input, distMoved);

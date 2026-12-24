@@ -12,7 +12,7 @@
     { id: 'thrust', key: 'I' },
   ];
   /** Where it is coming from matters more than what it is called. */
-  const FROM: Record<Stroke, string> = { high: 'high', side: 'from the side', low: 'low', thrust: 'straight at you' };
+  const FROM: Record<Stroke, string> = { high: 'High', side: 'From the side', low: 'Low', thrust: 'Straight at you' };
   /** Up for as long as it is held. */
   const held = (guard: 'shield-high' | 'shield-low') => ({
     onpointerdown: (e: PointerEvent) => {
@@ -63,7 +63,7 @@
     </div>
     <p class="said" class:coming={v.coming || v.casting}>
       {v.coming
-        ? `${v.coming.label}, ${FROM[v.coming.stroke]}!`
+        ? `${FROM[v.coming]}!`
         : v.casting
           ? `Casting: ${v.casting}. Hit them, and it is spoiled!`
           : v.said || (v.live ? (v.to || v.real ? 'Watch the hands, not the eyes.' : 'It won’t hit back.') : ' ')}
