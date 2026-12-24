@@ -1076,6 +1076,8 @@ export function paintOutdoorObject(
   look: PaintLook,
   gone = 0,
   spin: Spin | null = null,
+  /** How much of a tree is left when it makes way. */
+  left = 0.42,
 ): void {
   if (o.y) proj = raised(proj, o.y);
   ctx.save();
@@ -1095,7 +1097,7 @@ export function paintOutdoorObject(
   // A building goes down, solid all the way; a tree or a car stays up and lets you show through.
   const sinks = o.kind === 'building';
   if (sinks) proj = { ...proj, ky: proj.ky * (1 - gone) };
-  else ctx.globalAlpha *= 1 - 0.58 * gone;
+  else ctx.globalAlpha *= 1 - (1 - left) * gone;
   if (!sinks || gone < 1) {
     const draw = (on: CanvasRenderingContext2D) => (spin ? paintObjectSpun(on, o, proj, look, spin) : paintSquareOn(on, o, proj, look));
     if (BIG_STONE.has(o.kind) && ctx.globalAlpha < 0.99) fadedWhole(ctx, draw);

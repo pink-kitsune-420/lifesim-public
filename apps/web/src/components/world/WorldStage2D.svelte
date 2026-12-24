@@ -1076,6 +1076,8 @@
       const nextStationHits: typeof stationHits = [];
       const nextPortalHits: typeof portalHits = [];
       const cover = { x: me.x, y: me.y, z: me.z };
+      /** In a fight you need to see the other one too, and clearly. */
+      const facing = worldCtrl.duel && partner ? { x: partner.x, y: me.y, z: partner.z } : null;
       /** Walls doors can be in: whether the nearest one to a spot runs away from the viewer when standing still. */
       const walls: { x: number; z: number; w: number; d: number }[] = [];
       const tops: { x: number; z: number; w: number; d: number; top: number }[] = [];
@@ -1129,7 +1131,7 @@
           if (o.kind === 'building') walls.push(o);
           tops.push({ x: o.x, z: o.z, w: o.w, d: o.d, top: o.y + o.h });
           // Only what hides you makes way. The rest stays as it is, wherever it stands in the picture.
-          const gone = makeWay(o.id, inTheWay(o, cover, proj, spin));
+          const gone = makeWay(o.id, inTheWay(o, cover, proj, spin) || (!!facing && inTheWay(o, facing, proj, spin)));
           const front = b.z + b.d / 2;
           const seenAs = { ...o, parts: inHaze(o.parts, air, hazeOf(front)) };
           // Turned, a house at the edge of the land has corners beyond it: they stand on a rise.
@@ -1148,7 +1150,7 @@
                   ctx.fill();
                   ctx.restore();
                 }
-                paintOutdoorObject(ctx, seenAs, proj, look, gone, spin);
+                paintOutdoorObject(ctx, seenAs, proj, look, gone, spin, facing ? 0.12 : undefined);
               });
             },
           });
