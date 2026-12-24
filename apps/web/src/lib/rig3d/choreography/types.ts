@@ -63,6 +63,12 @@ export interface FurnitureSpec {
   readonly kind: Exclude<FurnitureKind, 'none'>;
   /** Solid surface collision volume (local metres) used for thigh/torso clearance. */
   readonly bounds: FurnitureBounds;
+  /** Top elevation of the seating/support surface in local metres. */
+  readonly seatTopY?: number;
+  /** Front face Z coordinate of a solid backrest in local metres (actors stay >= backrestFrontZ + clearance). */
+  readonly backrestFrontZ?: number;
+  /** Horizontal thickness of each side armrest inset from `bounds.minX`/`bounds.maxX` (metres). */
+  readonly armrestInsetX?: number;
   readonly anchors: readonly FurnitureAnchorDef[];
 }
 
@@ -77,22 +83,36 @@ export const FURNITURE_ANCHORS: Readonly<Record<Exclude<FurnitureKind, 'none'>, 
   bed: {
     kind: 'bed',
     bounds: { minX: -0.95, maxX: 0.95, minY: 0, maxY: 0.56, minZ: -1.0, maxZ: 1.0 },
+    seatTopY: 0.56,
+    backrestFrontZ: -0.92,
+    armrestInsetX: 0,
     anchors: [
       { id: 'furniture:bed_edge', kind: 'bed', localPos: [0, 0.56, 0.96], localNormal: [0, 0, 1], stance: 'sit' },
       { id: 'furniture:bed_center', kind: 'bed', localPos: [0, 0.56, 0], localNormal: [0, 1, 0], stance: 'recline' },
+      { id: 'furniture:bed_left', kind: 'bed', localPos: [-0.42, 0.56, 0.1], localNormal: [0, 1, 0], stance: 'recline' },
+      { id: 'furniture:bed_right', kind: 'bed', localPos: [0.42, 0.56, 0.1], localNormal: [0, 1, 0], stance: 'recline' },
     ],
   },
   couch: {
     kind: 'couch',
     bounds: { minX: -1.05, maxX: 1.05, minY: 0, maxY: 0.48, minZ: -0.45, maxZ: 0.45 },
+    seatTopY: 0.48,
+    backrestFrontZ: -0.25,
+    armrestInsetX: 0.16,
     anchors: [
-      { id: 'furniture:couch_seat', kind: 'couch', localPos: [0, 0.48, 0.16], localNormal: [0, 0, 1], stance: 'sit' },
+      { id: 'furniture:couch_seat', kind: 'couch', localPos: [0, 0.48, 0.14], localNormal: [0, 0, 1], stance: 'sit' },
+      { id: 'furniture:couch_seat_l', kind: 'couch', localPos: [-0.32, 0.48, 0.14], localNormal: [0, 0, 1], stance: 'sit' },
+      { id: 'furniture:couch_seat_c', kind: 'couch', localPos: [0, 0.48, 0.14], localNormal: [0, 0, 1], stance: 'sit' },
+      { id: 'furniture:couch_seat_r', kind: 'couch', localPos: [0.32, 0.48, 0.14], localNormal: [0, 0, 1], stance: 'sit' },
       { id: 'furniture:couch_back', kind: 'couch', localPos: [0, 0.86, -0.36], localNormal: [0, 0, 1], stance: 'sit' },
     ],
   },
   chair: {
     kind: 'chair',
     bounds: { minX: -0.28, maxX: 0.28, minY: 0, maxY: 0.46, minZ: -0.26, maxZ: 0.26 },
+    seatTopY: 0.46,
+    backrestFrontZ: -0.2,
+    armrestInsetX: 0,
     anchors: [
       { id: 'furniture:chair_seat', kind: 'chair', localPos: [0, 0.46, 0.04], localNormal: [0, 0, 1], stance: 'sit' },
       { id: 'furniture:chair_back', kind: 'chair', localPos: [0, 0.88, -0.24], localNormal: [0, 0, 1], stance: 'sit' },
@@ -101,8 +121,12 @@ export const FURNITURE_ANCHORS: Readonly<Record<Exclude<FurnitureKind, 'none'>, 
   bench: {
     kind: 'bench',
     bounds: { minX: -0.8, maxX: 0.8, minY: 0, maxY: 0.46, minZ: -0.28, maxZ: 0.28 },
+    seatTopY: 0.46,
+    armrestInsetX: 0,
     anchors: [
       { id: 'furniture:bench_top', kind: 'bench', localPos: [0, 0.46, 0], localNormal: [0, 1, 0], stance: 'sit' },
+      { id: 'furniture:bench_seat_l', kind: 'bench', localPos: [-0.36, 0.46, 0.04], localNormal: [0, 0, 1], stance: 'sit' },
+      { id: 'furniture:bench_seat_r', kind: 'bench', localPos: [0.36, 0.46, 0.04], localNormal: [0, 0, 1], stance: 'sit' },
       { id: 'furniture:bench_edge', kind: 'bench', localPos: [0, 0.46, 0.26], localNormal: [0, 0, 1], stance: 'sit' },
     ],
   },
@@ -200,6 +224,10 @@ export interface AnchorConstraint {
   targetGapMm?: number;
   maxTensionMm?: number;
   stiffness01?: number;
+  /** Constrain horizontal correction strictly along `fromRole`'s local lateral X axis. */
+  lateralOnly?: boolean;
+  /** Do not rotate `fromRole` yaw toward `toRole` (keeps seated couch/bench actors facing forward). */
+  preserveFacing?: boolean;
   adultOnly?: boolean;
 }
 
@@ -295,12 +323,25 @@ export interface ChoreographySolvedActor {
   escalated: boolean;
   escalationReason?: string;
   bolsterHeightM: number;
+  seatHeightM?: number;
   carriedBySlot?: ActorSlotId;
   spinePitchRad: number;
   spineYawRad: number;
   gazeTarget: [number, number, number] | null;
-  leftHandTarget: { position: [number, number, number]; pose: HandGripSpec['pose']; wrapPole?: boolean } | null;
-  rightHandTarget: { position: [number, number, number]; pose: HandGripSpec['pose']; wrapPole?: boolean } | null;
+  leftHandTarget: {
+    position: [number, number, number];
+    pose: HandGripSpec['pose'];
+    wrapPole?: boolean;
+    targetRole?: string;
+    targetSocket?: AnchorSocketId;
+  } | null;
+  rightHandTarget: {
+    position: [number, number, number];
+    pose: HandGripSpec['pose'];
+    wrapPole?: boolean;
+    targetRole?: string;
+    targetSocket?: AnchorSocketId;
+  } | null;
   rhythmOffsets: {
     pelvisZ: number;
     pelvisY: number;

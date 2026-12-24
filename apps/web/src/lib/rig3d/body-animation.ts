@@ -5,7 +5,16 @@ import { resolveBodyMotion } from './body-motion';
 import type { LowerBodyPlanId } from './body-plan';
 import { seatDuration, createStanceTransfer, createSwimTransfer, extensionStance } from './extension-motion';
 import { gestureProgress, motionProfile, type MotionStyle } from './motion-style';
-import { armPole, isLegIkEnabled, legPole, solveLegIK2Bone, solveLegIK3Bone, solveTwoBone as solveTwoBoneArmIK, wrapArmPole } from './limb-ik';
+import {
+  armPole,
+  DEFAULT_PLANTIGRADE_LIMITS,
+  isLegIkEnabled,
+  legPole,
+  solveLegIK2Bone,
+  solveLegIK3Bone,
+  solveTwoBone as solveTwoBoneArmIK,
+  wrapArmPole,
+} from './limb-ik';
 import { getSpeciesPostureAdapter } from './species-posture-adapter';
 import { forelegRest, restLean } from './centaur-contact';
 import { fitKneeSupport, fitKneelingPose, type createFloorContacts } from './floor-contacts';
@@ -608,6 +617,8 @@ export function createBodyAnimationController(opts: {
       rightHandIkPose?: HandPoseId;
       leftHandIkWrapPole?: boolean;
       rightHandIkWrapPole?: boolean;
+      leftHandIkPoleWorld?: THREE.Vector3 | null;
+      rightHandIkPoleWorld?: THREE.Vector3 | null;
       lookAtTargetWorld?: THREE.Vector3 | null;
       digitigrade?: boolean;
     },
@@ -867,14 +878,16 @@ export function createBodyAnimationController(opts: {
         addLocalEuler('lForearm', cast ? -0.34 : -0.97 - 0.42 * recoil, -0.23, -0.12);
       } else if (loop === 'seated') {
         const settle = Math.sin(t * 0.65) * 0.025 * expressionGain;
-        bones[0]!.position.y = restWorldPositions[0]!.y - 0.36;
+        const femurLen = Math.max(0.2, bones[14]!.position.length());
+        const seatedDrop = opts.furnitureFit?.anchor ? 0.36 : clamp(femurLen * 0.86, 0.24, 0.48);
+        bones[0]!.position.y = restWorldPositions[0]!.y - seatedDrop;
         addLocalEuler('hips', -0.08, 0, settle * 0.4);
         const driveLean = pushing ? 0.095 - 0.045 * Math.cos(elapsedSeconds * Math.PI * 2) : 0;
         addLocalEuler('spine', 0.06 + driveLean + breathWave * 0.016, 0, -settle * 0.4);
         addLocalEuler('chest', -0.04 - breathWave * 0.022, Math.sin(t * 0.45) * 0.025, 0);
         addLocalEuler('head', -breathWave * 0.01, Math.sin(t * 0.5) * 0.05, settle);
-        addLocalEuler('lThigh', -1.42, 0.08, 0.08);
-        addLocalEuler('rThigh', -1.42, -0.08, -0.08);
+        addLocalEuler('lThigh', -1.42, 0.12, 0.12);
+        addLocalEuler('rThigh', -1.42, -0.12, -0.12);
         addLocalEuler('lShin', 1.46, 0, 0);
         addLocalEuler('rShin', 1.46, 0, 0);
         addLocalEuler('lUpperArm', -0.18, 0.06, -0.44);
@@ -1241,17 +1254,6 @@ export function createBodyAnimationController(opts: {
       bp.rAnklePitch
     );
 
-    const buildHingeFrame = (segDirActor: THREE.Vector3, hingeAxisActor: THREE.Vector3) => {
-      // Exact 1-DOF hinge frame: keeps `xAxis` locked to the shared knee bend-plane normal so
-      // deep flexion (>90..145 deg) never flips `zAxis` upside down or introduces axial twist.
-      const yAxis = segDirActor.clone().normalize().negate();
-      const xAxis = hingeAxisActor.clone().addScaledVector(yAxis, -hingeAxisActor.dot(yAxis));
-      if (xAxis.lengthSq() < 1e-6) xAxis.set(1, 0, 0).addScaledVector(yAxis, -yAxis.x);
-      xAxis.normalize();
-      const zAxis = new THREE.Vector3().crossVectors(xAxis, yAxis).normalize();
-      return new THREE.Quaternion().setFromRotationMatrix(new THREE.Matrix4().makeBasis(xAxis, yAxis, zAxis));
-    };
-
     const alignLegSegmentHinge = (
       bone: THREE.Bone,
       parentActorQ: THREE.Quaternion,
@@ -1259,9 +1261,22 @@ export function createBodyAnimationController(opts: {
       segDirActor: THREE.Vector3,
       hingeAxisActor: THREE.Vector3,
     ): THREE.Quaternion => {
-      const targetActorQ = buildHingeFrame(segDirActor, hingeAxisActor);
-      const restAlignQ = new THREE.Quaternion().setFromUnitVectors(restDir, new THREE.Vector3(0, -1, 0));
-      bone.quaternion.copy(parentActorQ.clone().invert().multiply(targetActorQ).multiply(restAlignQ));
+      // Swing restDir -> segDirActor, then remove axial twist so the bone's rest frontal X-axis (1,0,0)
+      // aligns directly with hingeAxisActor (< 0.5 deg twist across all heights and rest femur cants).
+      const dir = segDirActor.clone().normalize();
+      const qSwing = new THREE.Quaternion().setFromUnitVectors(restDir, dir);
+      const xAfter = new THREE.Vector3(1, 0, 0).applyQuaternion(qSwing);
+      const curProj = xAfter.clone().addScaledVector(dir, -xAfter.dot(dir));
+      const tgtProj = hingeAxisActor.clone().addScaledVector(dir, -hingeAxisActor.dot(dir));
+      let targetActorQ = qSwing;
+      if (curProj.lengthSq() > 1e-6 && tgtProj.lengthSq() > 1e-6) {
+        curProj.normalize();
+        tgtProj.normalize();
+        const twistCos = clamp(curProj.dot(tgtProj), -1, 1);
+        const twistSign = new THREE.Vector3().crossVectors(curProj, tgtProj).dot(dir) >= 0 ? 1 : -1;
+        targetActorQ = new THREE.Quaternion().setFromAxisAngle(dir, twistSign * Math.acos(twistCos)).multiply(qSwing);
+      }
+      bone.quaternion.copy(parentActorQ.clone().invert().multiply(targetActorQ));
       return targetActorQ;
     };
 
@@ -1269,9 +1284,19 @@ export function createBodyAnimationController(opts: {
       const sgn = side === 'l' ? 1 : -1;
       const expected = new THREE.Vector3(Math.cos(spreadRad), 0, -sgn * Math.sin(spreadRad)).normalize();
       const bendSide = new THREE.Vector3().crossVectors(firstDir, secondDir);
-      if (bendSide.lengthSq() > 1e-5) {
+      // Keep the hinge axis horizontal in the actor XZ plane to prevent axial thigh/shin twist.
+      bendSide.y = 0;
+      if (bendSide.lengthSq() > 1e-4) {
         bendSide.normalize();
         if (bendSide.dot(expected) < 0) bendSide.negate();
+        const dot = clamp(bendSide.dot(expected), -1, 1);
+        const angle = Math.acos(dot);
+        if (angle > 0.05) {
+          return expected
+            .clone()
+            .lerp(bendSide, 0.05 / angle)
+            .normalize();
+        }
         return bendSide;
       }
       return expected;
@@ -1293,7 +1318,14 @@ export function createBodyAnimationController(opts: {
       const actorFwd = new THREE.Vector3(0, 0, 1);
       const digAdapter = getSpeciesPostureAdapter('digitigrade');
 
-      const solveActorLeg = (side: 'l' | 'r', ankleOrToeTarget: THREE.Vector3, spreadRad: number, isDigitigrade: boolean, footPitchRad: number) => {
+      const solveActorLeg = (
+        side: 'l' | 'r',
+        ankleOrToeTarget: THREE.Vector3,
+        spreadRad: number,
+        isDigitigrade: boolean,
+        footPitchRad: number,
+        levelSole = false,
+      ) => {
         const sgn = side === 'l' ? 1 : -1;
         const thIdx = side === 'l' ? 13 : 16;
         const shIdx = thIdx + 1;
@@ -1355,8 +1387,19 @@ export function createBodyAnimationController(opts: {
         const hingeAxis = computeLegHingeAxis(side, res.thighDir, res.shinDir, spreadRad);
         const thighQ = alignLegSegmentHinge(thigh, hipsQ, restThighDir, res.thighDir, hingeAxis);
         alignLegSegmentHinge(shin, thighQ, restShinDir, res.shinDir, hingeAxis);
-        foot.quaternion.identity();
-        foot.rotation.set(footPitchRad, 0, 0);
+        if (levelSole) {
+          // World-level sole pitch compensation clamped to anatomical ankle ROM using the actual shin bone frame.
+          const shinActualQ = hipsQ.clone().multiply(thigh.quaternion).multiply(shin.quaternion);
+          const levelFootQ = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), sgn * spreadRad);
+          const localFootQ = shinActualQ.invert().multiply(levelFootQ);
+          tmpEuler.setFromQuaternion(localFootQ, 'XYZ');
+          tmpEuler.x = clamp(tmpEuler.x, DEFAULT_PLANTIGRADE_LIMITS.anklePitchMinRad, DEFAULT_PLANTIGRADE_LIMITS.anklePitchMaxRad);
+          clampBoneRotation(`${side}Foot`, tmpEuler);
+          foot.quaternion.setFromEuler(tmpEuler);
+        } else {
+          foot.quaternion.identity();
+          foot.rotation.set(footPitchRad, 0, 0);
+        }
         if (toe) toe.quaternion.identity();
       };
 
@@ -1393,7 +1436,7 @@ export function createBodyAnimationController(opts: {
           const curKneePos = shin.position.clone().applyQuaternion(curThighQ).add(hipPos);
           const curShinQ = curThighQ.clone().multiply(shin.quaternion);
           const curAnklePos = foot.position.clone().applyQuaternion(curShinQ).add(curKneePos);
-          solveActorLeg(side, curAnklePos, 0.2, !!ctx.digitigrade, 0);
+          solveActorLeg(side, curAnklePos, 0.12, !!ctx.digitigrade, 0, true);
         }
       } else if (loop === 'exercise') {
         const sq = gestureProgress(0.5 - 0.5 * Math.cos(t * 2.5), opts.motionStyle);
@@ -1550,7 +1593,15 @@ export function createBodyAnimationController(opts: {
       const upperLen = Math.max(0.15, elWorld.distanceTo(shWorld));
       const lowerLen = Math.max(0.14, hdWorld.distanceTo(elWorld));
       const isExplicitHandTarget = targetWorld === (side === 'l' ? ctx.leftHandIkTargetWorld : ctx.rightHandIkTargetWorld);
+      const customPoleRaw =
+        isExplicitHandTarget && !lapFrame && !ctx.roomStride && !ctx.groundShoes && !ctx.propActive && !(ctx.lowPushup && loop === 'pose-static')
+          ? side === 'l'
+            ? ctx.leftHandIkPoleWorld
+            : ctx.rightHandIkPoleWorld
+          : null;
+      const customPoleWorld = customPoleRaw && customPoleRaw.lengthSq() > 1e-6 ? customPoleRaw : null;
       const isPairWrapReach =
+        !customPoleWorld &&
         isExplicitHandTarget &&
         (side === 'l' ? ctx.leftHandIkWrapPole === true : ctx.rightHandIkWrapPole === true) &&
         !lapFrame &&
@@ -1562,7 +1613,9 @@ export function createBodyAnimationController(opts: {
       let poleDir: THREE.Vector3;
       let shLocal: THREE.Vector3 | null = null;
       let tgtLocal: THREE.Vector3 | null = null;
-      if (isPairWrapReach) {
+      if (customPoleWorld) {
+        poleDir = customPoleWorld.clone().normalize();
+      } else if (isPairWrapReach) {
         shLocal = ctx.root.worldToLocal(shWorld.clone());
         tgtLocal = ctx.root.worldToLocal(targetWorld.clone());
         poleDir = wrapArmPole(side, shLocal, tgtLocal);
@@ -2162,8 +2215,8 @@ export function createBodyAnimationController(opts: {
     // Keep using the final trunk transform throughout a recline. A heel
     // briefly clearing the ground must not switch the hand to an earlier pose.
     const finalReach = extensionsPlanted || fitHandReach || pitched || braced || reclining;
-    if (finalReach && rightTarget && worktop === undefined) solveArmSide('r', rightTarget, ctx.propAxisWorld);
-    if (finalReach && ctx.leftHandIkTargetWorld) solveArmSide('l', ctx.leftHandIkTargetWorld);
+    if ((finalReach || ctx.rightHandIkPoleWorld) && rightTarget && worktop === undefined) solveArmSide('r', rightTarget, ctx.propAxisWorld);
+    if ((finalReach || ctx.leftHandIkPoleWorld) && ctx.leftHandIkTargetWorld) solveArmSide('l', ctx.leftHandIkTargetWorld);
     // Hover over the covers, then pull away from a snapping mimic. An
     // externally controlled hand retains its authored interaction target.
     if (loop === 'grimoire' || loop === 'mimic-surprise') {

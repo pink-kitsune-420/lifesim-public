@@ -928,7 +928,23 @@
         setDqsWeight: (w: number) => void;
         setLegIkEnabled: (v: boolean) => void;
         stopPair: () => void;
-        applyActivityGraph: (graphId: string, opts?: { actorCount?: number; paused?: boolean }) => Promise<boolean>;
+        setCameraView: (opts: { yawDeg?: number; pitchDeg?: number; zoom?: number }) => Promise<void>;
+        applyActivityGraph: (
+          graphId: string,
+          opts?: {
+            actorCount?: number;
+            paused?: boolean;
+            allowA?: boolean;
+            allowB?: boolean;
+            scaleA?: number;
+            scaleB?: number;
+            heightPctA?: number;
+            heightPctB?: number;
+            yawDeg?: number;
+            pitchDeg?: number;
+            zoom?: number;
+          },
+        ) => Promise<boolean>;
         startGroupPreview: (opts: {
           actorCount?: number;
           scaleA?: number;
@@ -958,6 +974,7 @@
         setState: (opts: {
           bodyLoop?: BodyAnimationId;
           poseId?: PoseId;
+          furnitureId?: FurnitureId;
           speciesModel?: string;
           bottomStyle?: string;
           topStyle?: string;
@@ -973,6 +990,19 @@
       setDqsWeight,
       setLegIkEnabled,
       stopPair: () => stopPair(),
+      setCameraView: async (opts) => {
+        if (!stage) return;
+        const view = stage.readView();
+        await stage.restoreView(
+          {
+            ...view,
+            ...(opts.yawDeg !== undefined ? { yaw: opts.yawDeg } : {}),
+            ...(opts.pitchDeg !== undefined ? { pitch: opts.pitchDeg } : {}),
+            ...(opts.zoom !== undefined ? { zoom: opts.zoom } : {}),
+          },
+          true,
+        );
+      },
       applyActivityGraph: async (graphId, opts) => {
         if (!stage) return false;
         const { choreographyDirector } = await import('../lib/rig3d/choreography');
@@ -985,6 +1015,20 @@
         stopPair();
         const baseSpec = $state.snapshot(visualSpec);
         const [palA, palB] = pairPalettes(baseSpec, Math.max(18, age), bodyFrame, partner);
+        const specA =
+          opts?.heightPctA !== undefined
+            ? rigPaletteFromVisualSpec(
+                { ...baseSpec, heightPct: String(opts.heightPctA), topStyle: 'tee', bottomStyle: 'jeans', shoeStyle: 'sneakers' },
+                { actorId: 'pair-A', age: Math.max(18, age), bodyFrame, dressState: 'clothed' },
+              )
+            : palA;
+        const specB =
+          opts?.heightPctB !== undefined
+            ? rigPaletteFromVisualSpec(
+                { ...baseSpec, heightPct: String(opts.heightPctB), topStyle: 'tee', bottomStyle: 'jeans', shoeStyle: 'sneakers' },
+                { actorId: 'pair-B', age: Math.max(18, age), bodyFrame: 'neutral', dressState: 'clothed' },
+              )
+            : palB;
         const session = new PairSession(partner, false);
         const ok = choreographyDirector.applyToSession(session, graphId, {
           actorCount: opts?.actorCount,
@@ -992,13 +1036,29 @@
           includeAdult: !!adultAddon && age >= 18,
         });
         if (!ok) return false;
+        if (opts?.scaleA !== undefined) session.scaleA = opts.scaleA;
+        if (opts?.scaleB !== undefined) session.scaleB = opts.scaleB;
+        if (opts?.allowA !== undefined) session.allowA = opts.allowA;
+        if (opts?.allowB !== undefined) session.allowB = opts.allowB;
         if (opts?.paused !== undefined) session.paused = opts.paused;
         stage.startPair(session, [
-          { ...palA, top: '#147d87', topAccent: '#185664' },
-          { ...palB, top: '#ce613f', topAccent: '#88352c' },
+          { ...specA, top: '#147d87', topAccent: '#185664' },
+          { ...specB, top: '#ce613f', topAccent: '#88352c' },
         ]);
         pair = session;
         await tick();
+        if (stage && (opts?.yawDeg !== undefined || opts?.pitchDeg !== undefined || opts?.zoom !== undefined)) {
+          const view = stage.readView();
+          await stage.restoreView(
+            {
+              ...view,
+              ...(opts.yawDeg !== undefined ? { yaw: opts.yawDeg } : {}),
+              ...(opts.pitchDeg !== undefined ? { pitch: opts.pitchDeg } : {}),
+              ...(opts.zoom !== undefined ? { zoom: opts.zoom } : {}),
+            },
+            true,
+          );
+        }
         return true;
       },
       startGroupPreview: async (opts) => {
@@ -1064,6 +1124,7 @@
         if (opts.topStyle !== undefined) specPatch.topStyle = opts.topStyle as CharacterVisualSpec['topStyle'];
         if (opts.shoeStyle !== undefined) specPatch.shoeStyle = opts.shoeStyle as CharacterVisualSpec['shoeStyle'];
         if (Object.keys(specPatch).length > 0) visualSpec = { ...visualSpec, ...specPatch };
+        if (opts.furnitureId !== undefined) furnitureId = opts.furnitureId;
         if (opts.poseId !== undefined) {
           poseId = opts.poseId;
           animState = { ...animState, bodyLoop: opts.bodyLoop ?? 'pose-static', activeModAnimationId: null };

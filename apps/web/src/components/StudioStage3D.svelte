@@ -826,9 +826,9 @@
   export function readView(): StudioView {
     return camInput.readView();
   }
-  export async function restoreView(value: StudioView) {
+  export async function restoreView(value: StudioView, forcePaired = false) {
     await tick();
-    camInput.parseAndApplyView(value);
+    camInput.parseAndApplyView(value, forcePaired);
   }
   export function hasReviewMesh() {
     return !is2DFallback && !importedBuffer && passMode !== 'openpose';

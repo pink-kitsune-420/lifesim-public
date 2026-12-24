@@ -72,8 +72,9 @@ export function buildPairLayoutForGraph(graph: ActivityGraph, requestedActorCoun
   if (furniture === 'couch' || furniture === 'bench') {
     const spec = FURNITURE_ANCHORS[furniture];
     const maxSpanMm = Math.round((spec.bounds.maxX - spec.bounds.minX) * 1000 * 0.62);
-    const desiredSpanMm = Math.min(maxSpanMm, actorCount === 2 ? 680 : Math.max(680, (actorCount - 1) * 480));
-    const seatZ = furniture === 'couch' ? 160 : 40;
+    const defaultPairSpanMm = furniture === 'couch' ? 640 : 720;
+    const desiredSpanMm = Math.min(maxSpanMm, actorCount === 2 ? defaultPairSpanMm : Math.max(defaultPairSpanMm, (actorCount - 1) * 480));
+    const seatZ = furniture === 'couch' ? 140 : 40;
     const positionsX = Array.from({ length: actorCount }, (_, i) =>
       actorCount === 1 ? 0 : Math.round(-desiredSpanMm * 0.5 + (desiredSpanMm * i) / Math.max(1, actorCount - 1)),
     );

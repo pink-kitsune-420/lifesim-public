@@ -827,18 +827,34 @@ export function createPairPreview(palettes: readonly RigPalette[], factory: (p: 
           linkTargets.add(entry.toSlot);
         }
         const lodStepDown = opts?.frameMs ? lodCtrl.update(opts.frameMs) : lodCtrl.currentStepDown;
+        const activeSlots = Array.from({ length: activeActorCount }, (_, i) => slotForIndex(i));
+        const resolvedGraph = input.choreographyGraph ? resolveGraphForSlots(input.choreographyGraph, activeSlots) : null;
+        const motionToStance = (m: string): ChoreographyActorInput['stance'] =>
+          m === 'seated'
+            ? 'sit'
+            : m === 'kneeling' || m === 'kneeling-spread'
+              ? 'kneel'
+              : m === 'lying' || m === 'lying-reclined' || m === 'sleeping'
+                ? 'recline'
+                : m === 'all-fours'
+                  ? 'all-fours'
+                  : 'stand';
         const solverActors: ChoreographyActorInput[] = [];
         for (let i = 0; i < activeActorCount; i++) {
           const actor = actors[i]!;
           const slot = slotForIndex(i);
           const ext = i >= 2 ? input.extraActors?.find((e) => e.id === slot) : undefined;
           const sc = i === 0 ? (input.scaleA ?? 1) : i === 1 ? (input.scaleB ?? 1) : (ext?.scale ?? 1);
+          const motion = i === 0 ? String(v['pair.motionA'] ?? 'idle') : i === 1 ? String(v['pair.motionB'] ?? 'idle') : (ext?.motion ?? 'idle');
+          const roleId = resolvedGraph?.roles[i]?.roleId ?? slot;
           solverActors.push({
             slotId: slot,
+            roleId,
             position: [actor.root.position.x, actor.root.position.y, actor.root.position.z],
             yawRad: actor.root.rotation.y,
             scale: Math.max(0.08, Math.min(6, sc)),
             bodyPlan: palettes[i]?.lowerBody ?? 'plantigrade',
+            stance: motionToStance(motion),
             allowContact: slotAllowed(slot),
             age: palettes[i]?.age ?? 28,
             isCameraFocus: i < 2 || linkTargets.has(slot),
@@ -860,8 +876,6 @@ export function createPairPreview(palettes: readonly RigPalette[], factory: (p: 
           input.autoSolveChoreography !== false &&
           (extraLinks.size > 0 || !!input.choreographyGraph || (!!input.furniture && input.furniture !== 'none'));
         if (useChoreoSolver) {
-          const activeSlots = solverActors.map((a) => a.slotId);
-          const resolvedGraph = input.choreographyGraph ? resolveGraphForSlots(input.choreographyGraph, activeSlots) : null;
           const constraints: AnchorConstraint[] = [...(resolvedGraph?.constraints ?? [])];
           for (const [id, entry] of extraLinks) {
             constraints.push({
@@ -890,6 +904,12 @@ export function createPairPreview(palettes: readonly RigPalette[], factory: (p: 
           const rigMap = new Map<ActorSlot, Rig3DInstance>();
           for (let i = 0; i < activeActorCount; i++) rigMap.set(slotForIndex(i), actors[i]!);
           applyChoreographyToRigs(rigMap, lastChoreography);
+          if (changed) {
+            // Pose newly switched stances/furniture fits first, then re-solve live 2-pass arm IK against
+            // the true posed joints so paused initial frames (e.g. couch-cuddle) never use standing heights.
+            for (let i = 0; i < activeActorCount; i++) actors[i]!.update(0, seconds);
+            applyChoreographyToRigs(rigMap, lastChoreography);
+          }
         } else {
           lastChoreography = null;
           for (let i = 0; i < activeActorCount; i++) {

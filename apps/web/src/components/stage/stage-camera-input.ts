@@ -274,9 +274,9 @@ export function createStageCameraInput(deps: StageCameraInputDeps) {
     deps.setPassMode(view.pass);
   }
 
-  function parseAndApplyView(raw: StudioView) {
+  function parseAndApplyView(raw: StudioView, forcePaired = false) {
     const view = parseStudioView(raw);
-    if (view && !deps.isPaired()) applyView(view);
+    if (view && (forcePaired || !deps.isPaired())) applyView(view);
   }
 
   function resetOrbit() {

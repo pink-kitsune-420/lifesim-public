@@ -4,6 +4,7 @@ import type { Rig3DInstance } from '../../lib/rig3d';
 import {
   applyChoreographyToRigs,
   listActivityGraphs,
+  stanceToBodyLoop,
   worldChoreographySession,
   type ChoreographyParticipant,
   type ProjectedChoreographyActor2D,
@@ -105,6 +106,12 @@ export function syncWorldStage3DChoreography(
     }
   }
   if (rigMap.size === 0) return false;
+  for (const actor of solved.actors) {
+    const rig = rigMap.get(actor.slotId);
+    if (rig && (actor.stance === 'sit' || actor.stance === 'kneel' || actor.stance === 'recline')) {
+      rig.setAnimationState?.({ bodyLoop: stanceToBodyLoop(actor.stance) as BodyAnimationId });
+    }
+  }
   applyChoreographyToRigs(rigMap, solved);
   for (const rig of rigMap.values()) {
     rig.update?.(0, worldChoreographySession.timeSeconds);
