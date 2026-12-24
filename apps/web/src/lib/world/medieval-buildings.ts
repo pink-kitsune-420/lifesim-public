@@ -145,8 +145,15 @@ function house(w: number, d: number, style: HouseStyle, seed: number, named: boo
     );
   } else {
     const up = Math.min(3.5, deep * 0.42);
-    parts.push({ s: 'gable', x: 0, y: h - 0.05, z: back, w: w + thick, h: up, d: deep + thick * 1.4, c: roof });
-    if (style.roof === 'thatch') parts.push(box(0, h - 0.05 + up - 0.16, back, w + thick, 0.24, 0.6, shade(roof, -0.22)));
+    parts.push({ s: 'gable', x: 0, y: h - 0.05, z: back, w: w + 0.16, h: up, d: deep + thick * 1.4, c: roof });
+    if (style.roof === 'thatch') parts.push(box(0, h - 0.05 + up - 0.16, back, w + 0.3, 0.24, 0.6, shade(roof, -0.22)));
+    // The ends of the house go up to the roof: plaster and timber, with the edge of the roof showing round them.
+    for (const s of [-1, 1])
+      parts.push(
+        { s: 'gable', x: s * (w / 2 + 0.13), y: h - 0.05, z: back, w: 0.08, h: up - 0.4, d: deep - 0.1, c: wall },
+        box(s * (w / 2 + 0.21), h - 0.05, back, 0.06, 0.18, deep, OAK),
+        box(s * (w / 2 + 0.21), h - 0.05, back, 0.05, up - 0.5, 0.18, OAK),
+      );
   }
   const side = rnd() < 0.5 ? -1 : 1;
   const top = h + (style.gabled ? w * 0.56 : deep * 0.5) + 0.5;

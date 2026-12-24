@@ -1,3 +1,4 @@
+import type { Projection2D } from '../src/components/world/prop-paint-2d';
 import { describe, expect, it } from 'vitest';
 import { airOf, coversSomeone, inHaze, inTheWay, nightfall, paintOrder, unnested } from '../src/components/world/prop-paint-2d';
 import type { PropPart } from '../src/lib/world/prop-parts';
@@ -315,5 +316,27 @@ describe('a wall with a footing round it', () => {
   it('lights the lamps at dusk and not in the morning sun', () => {
     expect(nightfall(0.62)).toBe(0);
     expect(nightfall(0.18)).toBeCloseTo(1);
+  });
+});
+
+describe('a house in front of you', () => {
+  // Three metres to the eaves and three more to the ridge, which runs across the view.
+  const house = {
+    id: 'house', kind: 'building', x: 0, y: 0, z: 0, w: 10, d: 8, h: 6,
+    parts: [
+      { s: 'box', x: 0, y: 0, z: 0, w: 10, h: 3, d: 8, c: '#ffffff' },
+      { s: 'gable', x: 0, y: 3, z: 0, w: 10, h: 3, d: 8, c: '#aa8844' },
+    ],
+  } as unknown as OutdoorObject; // prettier-ignore
+  const side = { s: 40, ky: 1, kz: 0.3, ox: 0, oy: 0 } as unknown as Projection2D;
+  it('makes way when it hides you, and not when it only has a high roof further along', () => {
+    expect(coversSomeone(house, { x: 0, z: -5 }, side, null)).toBe(true);
+    // The ridge still reaches this far back, but from here it stands lower on screen than your waist.
+    expect(coversSomeone(house, { x: 0, z: -18 }, side, null)).toBe(false);
+    expect(coversSomeone(house, { x: 6, z: -5 }, side, null)).toBe(false);
+    // Seen across a corner, only the eaves are in front of you.
+    const spin = spinAbout(Math.PI / 4, 0, 0);
+    expect(coversSomeone(house, { x: -4.6, z: -9.5 }, side, spin)).toBe(false);
+    expect(coversSomeone(house, { x: -2, z: -5 }, side, spin)).toBe(true);
   });
 });

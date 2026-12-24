@@ -1008,6 +1008,8 @@ export function paintStreetGround(
 /** Whether something stands between the viewer and someone at `who`, both as the view has them before the spin. */
 /** Something that only hides your feet can stay as it is. */
 const KNEE = 0.5;
+/** A house only makes way once it hides you to the waist. */
+const WAIST = 0.95;
 export function coversSomeone(o: OutdoorObject, who: { x: number; y?: number; z: number }, proj: Projection2D, spin: Spin | null): boolean {
   // From their feet straight toward the viewer: does that line meet the ground this stands on, and how soon?
   // Trees are round, and spread wider than the trunk that blocks the way.
@@ -1029,7 +1031,32 @@ export function coversSomeone(o: OutdoorObject, who: { x: number; y?: number; z:
     to = Math.min(to, Math.max(a, b));
   }
   // What is in front stands lower on screen, so it has to be tall enough to reach back up over them.
-  return from < to && from * proj.kz < (o.y + o.h - (who.y ?? 0) - KNEE) * proj.ky;
+  if (!(from < to && from * proj.kz < (o.y + o.h - (who.y ?? 0) - KNEE) * proj.ky)) return false;
+  if (o.kind !== 'building' || !o.parts.length) return true;
+  // A house is not as tall at the eaves as at the ridge: ask whether what stands on that line reaches you.
+  const [px0, pz0] = [who.x - o.x, who.z - o.z];
+  return o.parts.some((p) => {
+    let [a, b] = [0, Infinity];
+    for (const [at, along, half] of [
+      [px0 - p.x, dx, p.w / 2],
+      [pz0 - p.z, dz, p.d / 2],
+    ] as const) {
+      if (Math.abs(along) < 1e-6) {
+        if (Math.abs(at) >= half) return false;
+        continue;
+      }
+      a = Math.max(a, Math.min((-half - at) / along, (half - at) / along));
+      b = Math.min(b, Math.max((-half - at) / along, (half - at) / along));
+    }
+    if (a >= b) return false;
+    const reaches = (t: number, h: number) => t * proj.kz < (o.y + p.y + h - (who.y ?? 0) - WAIST) * proj.ky;
+    if (p.s !== 'gable') return reaches(a, p.h);
+    const ridge = p.across ? [px0 - p.x, dx, p.w / 2] : [pz0 - p.z, dz, p.d / 2];
+    const high = (t: number) => p.h * Math.max(0, 1 - Math.abs(ridge[0]! + ridge[1]! * t) / ridge[2]!);
+    // Highest where the line crosses the ridge, or at one of its ends.
+    const top = Math.abs(ridge[1]!) < 1e-6 ? a : Math.max(a, Math.min(b, -ridge[0]! / ridge[1]!));
+    return [a, top, b].some((t) => reaches(t, high(t)));
+  });
 }
 
 /** Seen side-on, the steps to either side of you that a house may not wall in. */

@@ -159,6 +159,8 @@ Each mod also carries its own semver in its definition; breaking data changes sh
 
 ### Fixed
 
+- Medieval houses have plaster and timber gable ends in place of solid thatch, and in 2D a house only lowers its walls once it
+  hides you to the waist.
 - Castle and town walls, and houses with a stone base, draw whole in the 2D views: no missing battlements or false ledges.
   Torches and windows light up at dusk instead of glowing all morning, and torchlight lies on the ground.
 - **Solid scenery in the 2D views.** Houses, trees, animals and traffic no longer turn see-through near the horizon: distance only
