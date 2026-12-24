@@ -33,8 +33,8 @@
   import { applyWorldStyleFinish2D } from './world-backdrop-2d';
   import { buildProp, DEFAULT_PROP_COLORS, turnParts, type PropPart } from '../../lib/world/prop-parts';
   import { glowOf, WALL_HEIGHT, type PlacedProp, type StairProp } from '../../lib/world/scene-plan';
-  import { mouthOf } from '../../lib/world/stairs';
-  import { cutBetween, nearEdge, otherStorey, paintOpenings, paintStair, paintStorey } from './paint-stairs-2d';
+  import { mouthOf, otherStorey, progress } from '../../lib/world/stairs';
+  import { cutBetween, nearEdge, paintOpenings, paintStair, paintStorey } from './paint-stairs-2d';
   import { StreetState } from '../../lib/world/street.svelte';
   import type { LooseThing } from '../../lib/world/street-things';
   import { HIP_HEIGHT, rideLook, type RideSpec } from '../../lib/world/vehicles';
@@ -914,11 +914,16 @@
       dirty = false;
       lastSig = sig;
 
+      // And whoever is on the storey the stairs lead to.
+      const upstairs = worldCtrl.getBeyond().find((o) => otherStorey(o.flight, mouthOf(o.flight), player).lit > 0.01);
+      const farther = upstairs ? worldCtrl.getPeopleBeyond(upstairs).map((o) => turnBody(o, turn)) : [];
+      const fartherIds = new Set(farther.map((o) => o.id));
+
       const snap = projectWorldStageSnapshot({
         game: session.game,
         zone: seen,
         playerActor: readyForWorldActivity([me], zone.room.id)[0]!,
-        secondaryActors: readyForWorldActivity(others, zone.room.id),
+        secondaryActors: readyForWorldActivity([...others, ...farther], zone.room.id),
         stations,
         artStyle: art,
         wearMode: activeWear,
@@ -1120,6 +1125,9 @@
       const layers: Layer[] = [];
       /** Draws what belongs to this storey, where it isn't cut away for the other one. */
       let within = (draw: () => void) => draw();
+      /** The same for what belongs to the other one. */
+      let beyondCut = (draw: () => void) => draw();
+      const farLayers: { z: number; draw: () => void }[] = [];
       const nextStationHits: typeof stationHits = [];
       const nextPortalHits: typeof portalHits = [];
       const cover = { x: me.x, y: me.y, z: me.z };
@@ -1233,16 +1241,19 @@
           const from = { ...proj, ox: proj.ox + past.x * s, oy: proj.oy + past.z * s * kz - beyond.at.y * s * ky };
           const about = spin && { ...spin, x: spin.x - past.x, z: spin.z - past.z };
           const other = turnPlan(beyond.zone.plan!, turn);
-          paintStorey(ctx, other, pastBounds!, from, look, snap.sky, about, shellBeyond, dpr);
+          farLayers.push(...paintStorey(ctx, other, pastBounds!, from, look, snap.sky, about, shellBeyond, dpr));
           for (const p of over > 0 ? other.props : []) {
             const glow = glowOf(p, other);
             const at = spun(about, p.x, p.z);
             if (glow) lamps.push({ x: projX(from, at.x), y: projY(from, p.y + p.h * (glow.up ?? 0.85), at.z), r: glow.r * s * over, c: glow.c });
           }
-          ctx.globalAlpha = 1 - beyond.lit;
-          ctx.fillStyle = '#1b1a24';
-          ctx.fillRect(0, 0, cw, ch);
           ctx.restore();
+          beyondCut = (draw) => {
+            ctx.save();
+            above(up);
+            draw();
+            ctx.restore();
+          };
           within = (draw) => {
             ctx.save();
             above(!up);
@@ -1289,7 +1300,12 @@
           const glow = glowOf(p, plan);
           if (glow) {
             const at = spun(spin, p.x, p.z);
-            lamps.push({ x: projX(proj, at.x), y: projY(proj, p.y + p.h * (glow.up ?? (p.y > 0 ? 0.2 : 0.85)), at.z), r: glow.r * s * (1 - over), c: glow.c });
+            lamps.push({
+              x: projX(proj, at.x),
+              y: projY(proj, p.y + p.h * (glow.up ?? (p.y > 0 ? 0.2 : 0.85)), at.z),
+              r: glow.r * s * (1 - over),
+              c: glow.c,
+            });
           }
           if (p.stationId) {
             const st = stations.find((q) => q.id === p.stationId);
@@ -1449,7 +1465,8 @@
           target: portal,
         });
         const named = portal.kind === 'exit' ? 'Go outside' : portal.label.replace(/^To /, '');
-        if (street.door?.target !== portal.targetPlaceId || portal.kind !== 'travel')
+        const onIt = portal.kind === 'stairs' && zone.flights.some((f) => f.portalId === portal.id && progress(f, player.x, player.z) !== null);
+        if (!onIt && (street.door?.target !== portal.targetPlaceId || portal.kind !== 'travel'))
           labels.push({ text: named, x, y: portal.kind === 'travel' ? y + deep + 10 : y, accent: hot });
       }
       portalHits = nextPortalHits;
@@ -1534,6 +1551,7 @@
         const floorLine = stepped < -0.02 && seen.plan ? nearEdge(turnPlan(seen.plan, turn), actor.x, actor.z, proj, spin) : null;
         const ceiling = stepped > 0.9 ? projY(proj, WALL_HEIGHT, lies.z - lies.d / 2) : null;
         const land = projY(proj, actor.floorY, at.z);
+        const away = fartherIds.has(actor.id);
         if (ax < -figureH || ax > cw + figureH || feet < -20 || feet > ch + figureH || (outside && landEnds && at.z < zEnd)) continue;
         const selected = actor.id === selectedNpcId;
         const facesDeg = figureYawDeg(tilted, actor.yawRad + (spin?.a ?? 0), !lean);
@@ -1583,10 +1601,10 @@
         const standing = chibi > 0.99 ? placed('chibi') : placed('anime');
         if (chibi > 0.01 && chibi <= 0.99) blendHead(standing, placed('chibi'), chibi);
         const frame = projected ? applyProjectedHandTargetsToRig2DFrame(standing, projected) : standing;
-        layers.push({
+        (away ? farLayers : layers).push({
           ...solid({ x: actor.x, z: actor.z, w: 0.3, d: 0.3 }, rise, 1.7),
           // Over a roof, they are in front of the whole house and not just the part behind them.
-          z: rise > (outside ? 0.3 : 0.02) ? overTops(actor.x, actor.z, actor.y) : actor.z,
+          z: away ? at.z - past!.z : rise > (outside ? 0.3 : 0.02) ? overTops(actor.x, actor.z, actor.y) : actor.z,
           draw: () => {
             ctx.save();
             if (floorLine !== null || ceiling !== null) {
@@ -1677,6 +1695,7 @@
             });
         }
         const headY = frame.joints.head?.y ?? feet - figureH * 0.8;
+        if (away) continue;
         actorLabels.push({ actor, px: ax, y: Math.max(46, headY - (frame.headRadiusPx || 14) - 13), selected });
         nextHits.push({
           id: actor.id,
@@ -1688,6 +1707,14 @@
         });
       }
       actorHits = nextHits;
+      if (farLayers.length)
+        beyondCut(() => {
+          for (const l of farLayers.sort((p, q) => p.z - q.z)) l.draw();
+          // Away from the stairs, that storey is in the dark.
+          ctx.globalAlpha = 1 - beyond!.lit;
+          ctx.fillStyle = '#1b1a24';
+          ctx.fillRect(0, 0, cw, ch);
+        });
       if (spin) {
         // What hangs overhead comes last, what lies flat comes first; the rest by what is really in front.
         const [sx, sz] = [spin.sin > 0 ? -1 : 1, spin.cos < 0 ? -1 : 1];

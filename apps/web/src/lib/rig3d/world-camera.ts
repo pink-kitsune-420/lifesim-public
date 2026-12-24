@@ -21,6 +21,10 @@ export interface WorldRoomBounds {
   minZ: number;
   maxZ: number;
   ceilingY?: number;
+  /** The lowest floor, when that isn't the one at 0. */
+  floorY?: number;
+  /** What to call the middle, where that isn't halfway between the walls. */
+  middle?: { x: number; z: number };
 }
 
 export interface WorldCameraUpdateInput {
@@ -51,6 +55,8 @@ export interface WorldCameraController {
   applyLookDelta(dxPx: number, dyPx: number): void;
   applyZoomDelta(delta: number): void;
   reset(): void;
+  /** The world has been moved by this much under the camera, as when a storey becomes the one you're on. */
+  moveBy(dx: number, dy: number, dz: number): void;
   update(input: WorldCameraUpdateInput): { activeCamera: THREE.Camera; isFirstPerson: boolean; isOrtho25D: boolean };
 }
 
@@ -80,6 +86,7 @@ export function pullCameraInsideBounds(
   const minZ = Math.min(bounds.minZ, bounds.maxZ) + marginM;
   const maxZ = Math.max(bounds.minZ, bounds.maxZ) - marginM;
   const maxY = (bounds.ceilingY ?? 3.1) - 0.14;
+  const minY = (bounds.floorY ?? 0) + 0.2;
   const dx = desiredCam.x - target.x;
   const dy = desiredCam.y - target.y;
   const dz = desiredCam.z - target.z;
@@ -90,10 +97,10 @@ export function pullCameraInsideBounds(
   if (dz > 1e-6 && desiredCam.z > maxZ && maxZ > target.z) tMax = Math.min(tMax, (maxZ - target.z) / dz);
   if (dz < -1e-6 && desiredCam.z < minZ && minZ < target.z) tMax = Math.min(tMax, (minZ - target.z) / dz);
   if (dy > 1e-6 && desiredCam.y > maxY && maxY > target.y) tMax = Math.min(tMax, (maxY - target.y) / dy);
-  if (dy < -1e-6 && desiredCam.y < 0.2) tMax = Math.min(tMax, (0.2 - target.y) / dy);
+  if (dy < -1e-6 && desiredCam.y < minY) tMax = Math.min(tMax, (minY - target.y) / dy);
 
   tMax = clamp(tMax, 0.15, 1.0);
-  return new THREE.Vector3(target.x + dx * tMax, Math.max(0.2, target.y + dy * tMax), target.z + dz * tMax);
+  return new THREE.Vector3(target.x + dx * tMax, Math.max(minY, target.y + dy * tMax), target.z + dz * tMax);
 }
 
 export { computeWalkMoveVector } from '../world/walk-input';
@@ -187,6 +194,11 @@ export function createWorldCameraController(initial?: Partial<WorldCameraOptions
       options.panZ = 0;
       hasSmooth = false;
     },
+    moveBy(dx, dy, dz) {
+      smoothCamPos.x += dx;
+      smoothCamPos.y += dy;
+      smoothCamPos.z += dz;
+    },
     update(input) {
       const {
         camera,
@@ -240,21 +252,20 @@ export function createWorldCameraController(initial?: Partial<WorldCameraOptions
         return { activeCamera: camera, isFirstPerson: true, isOrtho25D: false };
       }
 
+      const middle =
+        roomBounds?.middle ??
+        (roomBounds ? { x: (roomBounds.minX + roomBounds.maxX) / 2, z: (roomBounds.minZ + roomBounds.maxZ) / 2 } : { x: 0, z: 0 });
       const target =
         options.mode === 'free-orbit'
           ? new THREE.Vector3(playerPos.x + options.panX, playerPos.y + 1.05, playerPos.z + options.panZ)
           : isIso && roomBounds && !outdoors
-            ? new THREE.Vector3(
-                playerPos.x * 0.55 + ((roomBounds.minX + roomBounds.maxX) / 2) * 0.45,
-                playerPos.y + 0.9,
-                playerPos.z * 0.55 + ((roomBounds.minZ + roomBounds.maxZ) / 2) * 0.45,
-              )
+            ? new THREE.Vector3(playerPos.x * 0.55 + middle.x * 0.45, playerPos.y + 0.9, playerPos.z * 0.55 + middle.z * 0.45)
             : new THREE.Vector3(playerPos.x, playerPos.y + (framing?.lookY ?? (allowFrontCutaway ? 1.04 : 1.24)), playerPos.z);
 
       if (framing && roomBounds && !outdoors) {
         // Drift toward the middle of the room so less of the view falls outside its walls.
-        target.x += ((roomBounds.minX + roomBounds.maxX) / 2 - target.x) * 0.4;
-        if (options.mode === 'top-down') target.z += ((roomBounds.minZ + roomBounds.maxZ) / 2 - target.z) * 0.3;
+        target.x += (middle.x - target.x) * 0.4;
+        if (options.mode === 'top-down') target.z += (middle.z - target.z) * 0.3;
       }
 
       // The follow camera already looks the way you go, so it needs less.

@@ -1,11 +1,13 @@
 import * as THREE from 'three';
 import type { Game, Place } from '@lifesim/engine';
 import type { InteriorZone } from './world-controller';
+import type { WorldAABB } from './world-interfaces';
 import { roomPropHooksOf, type RoomPropInstance } from '../rig3d/mod-hooks';
 import { buildPartsMesh, disposeParts, type PlacedParts, type WorldMaterials } from './prop-mesh';
 import { hashText, seededRandom, shade, turnParts, type PropPart } from './prop-parts';
 import { flagstones, floorKind, isPanelled, resolveRoomTemplateKind, roomTheme, wallMarks, type RoomThemePalette } from './room-themes';
 import { WALL_HEIGHT } from './scene-plan';
+import { around, openingOf, STOREY } from './stairs';
 export { resolveRoomTemplateKind, resolveRoomThemePalette, type RoomTemplateKind, type RoomThemePalette } from './room-themes';
 
 type WallId = 'back' | 'left' | 'right' | 'front';
@@ -15,8 +17,10 @@ export interface BuiltArchitecturalRoom {
   theme: RoomThemePalette;
   frontWallMesh: THREE.Mesh;
   frontCurbMesh: THREE.Mesh;
-  ceilingMesh: THREE.Mesh;
+  ceilingMesh: THREE.Object3D;
   frontPortalFrames: THREE.Object3D[];
+  /** What lies in the openings in the floor, when the room below isn't there to be seen. */
+  under: THREE.Group;
   mountedProps: RoomPropInstance[];
   /** Show only the walls that don't block this camera. */
   /** `toward` is the direction back to the camera; pass it for a camera without perspective, whose position says nothing about what it sees. */
@@ -147,8 +151,10 @@ export function buildArchitecturalRoom(opts: {
   const props = zone.plan?.props ?? [];
   const group = new THREE.Group();
   group.name = `world_room_${templateKind}`;
-  const w = zone.space.width;
-  const d = zone.space.depth;
+  const b = zone.bounds;
+  const w = b.maxX - b.minX;
+  const d = b.maxZ - b.minZ;
+  const [midX, midZ] = [(b.minX + b.maxX) / 2, (b.minZ + b.maxZ) / 2];
   const wallH = theme.isOutdoor ? 0.9 : WALL_HEIGHT;
   const firstPerson = cameraMode === 'first-person' && !theme.isOutdoor;
 
@@ -173,11 +179,46 @@ export function buildArchitecturalRoom(opts: {
     return new THREE.Mesh(geometry, material);
   };
 
-  const floor = tiled(new THREE.BoxGeometry(w, 0.06, d), surface('floor'), w, d);
-  floor.position.y = -0.03;
-  floor.name = 'world_floor';
-  floor.receiveShadow = true;
-  group.add(floor);
+  const [down, up] = [false, true].map((way) => zone.flights.filter((f) => f.up === way).map(openingOf)) as [WorldAABB[], WorldAABB[]];
+  for (const r of around(b, down)) {
+    const [rw, rd] = [r.maxX - r.minX, r.maxZ - r.minZ];
+    const material = surface('floor');
+    const floor = new THREE.Mesh(new THREE.BoxGeometry(rw, 0.06, rd), material);
+    floor.position.set((r.minX + r.maxX) / 2, -0.03, (r.minZ + r.maxZ) / 2);
+    // The pattern runs on from one piece to the next.
+    const uv = floor.geometry.attributes.uv!;
+    const m = material.userData.metres as number;
+    for (let i = 0; i < uv.count; i++) uv.setXY(i, (r.minX - b.minX + uv.getX(i) * rw) / m, (b.maxZ - r.maxZ + uv.getY(i) * rd) / m);
+    floor.name = 'world_floor';
+    floor.receiveShadow = true;
+    group.add(floor);
+  }
+
+  // Stairs, and the dark they go down into.
+  const under = new THREE.Group();
+  group.add(under);
+  const pieces = zone.plan?.stairs.flatMap((s) => s.pieces) ?? [];
+  const steps = pieces.filter((p) => !p.sunk);
+  if (steps.length) group.add(buildPartsMesh(steps, mats));
+  const sunk = pieces.filter((p) => p.sunk);
+  if (sunk.length) under.add(buildPartsMesh(sunk, mats));
+  for (const h of down) {
+    const [hw, hd, x, z] = [h.maxX - h.minX, h.maxZ - h.minZ, (h.minX + h.maxX) / 2, (h.minZ + h.maxZ) / 2];
+    const shaft = new THREE.BoxGeometry(hw, STOREY, hd);
+    const sides = shaft.clone();
+    // All but its lid: that is where you look in.
+    sides.setIndex([...shaft.index!.array].filter((_, i) => i < 12 || i >= 18));
+    sides.clearGroups();
+    const dark = mats.surface('shaft', () => new THREE.MeshStandardMaterial({ color: '#1f1b20', roughness: 1, side: THREE.BackSide }));
+    // Seen from outside the room it isn't there: its near sides hide what is in it, and show nothing themselves.
+    const unseen = mats.surface('shaft:outside', () => new THREE.MeshStandardMaterial({ colorWrite: false }));
+    for (const material of [dark, unseen]) {
+      const side = new THREE.Mesh(material === unseen ? sides : shaft, material);
+      side.position.set(x, -STOREY / 2 - 0.03, z);
+      if (material === unseen) side.renderOrder = -1;
+      under.add(side);
+    }
+  }
 
   const trimParts = (len: number): PropPart[] => [
     { s: 'box', x: 0, y: 0, z: 0, w: len, h: 0.13, d: 0.05, c: theme.trimHex },
@@ -189,8 +230,8 @@ export function buildArchitecturalRoom(opts: {
     const alongX = id === 'back' || id === 'front';
     const len = alongX ? w + 0.24 : d;
     const mesh = tiled(new THREE.BoxGeometry(alongX ? len : 0.12, wallH, alongX ? 0.12 : len), surface('wall'), len, wallH);
-    const px = id === 'left' ? -w / 2 - 0.06 : id === 'right' ? w / 2 + 0.06 : 0;
-    const pz = id === 'back' ? -d / 2 - 0.06 : id === 'front' ? d / 2 + 0.06 : 0;
+    const px = id === 'left' ? b.minX - 0.06 : id === 'right' ? b.maxX + 0.06 : midX;
+    const pz = id === 'back' ? b.minZ - 0.06 : id === 'front' ? b.maxZ + 0.06 : midZ;
     mesh.position.set(px, wallH / 2, pz);
     mesh.receiveShadow = true;
     wallMeshes[id] = mesh;
@@ -199,10 +240,14 @@ export function buildArchitecturalRoom(opts: {
       const inset = 0.06;
       const turned = turnParts(trimParts(alongX ? w : d), alongX ? 0 : 1);
       walls[id].add(
-        buildPartsMesh([{ parts: turned, x: px + Math.sign(-px) * inset, y: 0, z: pz + Math.sign(-pz) * inset }], mats, {
-          shadows: false,
-          ink: false,
-        }),
+        buildPartsMesh(
+          [{ parts: turned, x: px + (alongX ? 0 : id === 'left' ? inset : -inset), y: 0, z: pz + (alongX ? (id === 'back' ? inset : -inset) : 0) }],
+          mats,
+          {
+            shadows: false,
+            ink: false,
+          },
+        ),
       );
     }
     const hung = props.filter((p) => p.wall === id);
@@ -222,9 +267,13 @@ export function buildArchitecturalRoom(opts: {
   walls.front.visible = firstPerson;
 
   const frontCurbMesh = new THREE.Mesh(new THREE.BoxGeometry(w + 0.24, 0.1, 0.1), plain(theme.trimHex, 0.6));
-  frontCurbMesh.position.set(0, 0.05, d / 2 + 0.05);
-  const ceilingMesh = new THREE.Mesh(new THREE.BoxGeometry(w + 0.24, 0.08, d + 0.24), plain(theme.ceilingHex, 0.92));
-  ceilingMesh.position.set(0, wallH + 0.04, 0);
+  frontCurbMesh.position.set(midX, 0.05, b.maxZ + 0.05);
+  const ceilingMesh = new THREE.Group();
+  for (const r of around({ minX: b.minX - 0.12, maxX: b.maxX + 0.12, minZ: b.minZ - 0.12, maxZ: b.maxZ + 0.12 }, up)) {
+    const piece = new THREE.Mesh(new THREE.BoxGeometry(r.maxX - r.minX, 0.05, r.maxZ - r.minZ), plain(theme.ceilingHex, 0.92));
+    piece.position.set((r.minX + r.maxX) / 2, wallH + 0.025, (r.minZ + r.maxZ) / 2);
+    ceilingMesh.add(piece);
+  }
   ceilingMesh.visible = firstPerson;
   group.add(frontCurbMesh, ceilingMesh);
 
@@ -242,7 +291,7 @@ export function buildArchitecturalRoom(opts: {
       ],
     });
   // A soft mat of light marks each way out
-  for (const p of zone.portals)
+  for (const p of zone.portals.filter((q) => q.kind !== 'stairs'))
     soft.push({
       x: p.x,
       y: 0,
@@ -286,14 +335,15 @@ export function buildArchitecturalRoom(opts: {
     frontCurbMesh,
     ceilingMesh,
     frontPortalFrames,
+    under,
     mountedProps,
     updateCutaway: (cam, isFirstPerson, toward) => {
       // Hide whichever walls stand between the camera and the room. Walls seen edge-on stay: they hide nothing.
       const EDGE = 0.08;
-      walls.back.visible = isFirstPerson || (toward ? toward.z > -EDGE : cam.z > -d / 2);
-      walls.left.visible = isFirstPerson || (toward ? toward.x > -EDGE : cam.x > -w / 2);
-      walls.right.visible = isFirstPerson || (toward ? toward.x < EDGE : cam.x < w / 2);
-      walls.front.visible = isFirstPerson || (toward ? toward.z < EDGE : cam.z < -d / 2);
+      walls.back.visible = isFirstPerson || (toward ? toward.z > -EDGE : cam.z > b.minZ);
+      walls.left.visible = isFirstPerson || (toward ? toward.x > -EDGE : cam.x > b.minX);
+      walls.right.visible = isFirstPerson || (toward ? toward.x < EDGE : cam.x < b.maxX);
+      walls.front.visible = isFirstPerson || (toward ? toward.z < EDGE : cam.z < b.minZ);
       for (const f of frontPortalFrames) f.visible = walls.front.visible;
       ceilingMesh.visible = isFirstPerson;
       frontCurbMesh.visible = !walls.front.visible;

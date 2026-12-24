@@ -221,11 +221,14 @@ export function buildScenePlan(input: ScenePlanInput): ScenePlan {
       }
       return false;
     });
+  const overlapsZ = (p: PlacedProp, f: Flight) => p.z + p.d / 2 > f.zTop - 0.6 && p.z - p.d / 2 < f.zFoot + 0.6;
   const clear = (p: PlacedProp, ownStation?: string, walkways = true) => {
     if (p.x - p.w / 2 < minX - 0.01 || p.x + p.w / 2 > maxX + 0.01 || p.z - p.d / 2 < minZ - 0.01 || p.z + p.d / 2 > maxZ + 0.01) return false;
     if (portals.some((t) => overlap(p.x, p.z, p.w, p.d, t.x, t.z, 0.9, 0.9))) return false;
     if (doors.some((t) => overlap(p.x, p.z, p.w, p.d, t.x, t.z, 1.1, 1.1))) return false;
     if (walkways && p.solid && inWalkway(p)) return false;
+    // Nothing tall beside the stairs, where it would hide whoever is on them.
+    if (p.h > 1.3 && flights.some((f) => (f.side === 'left' ? p.x - p.w / 2 - minX : maxX - p.x - p.w / 2) < 1.3 && overlapsZ(p, f))) return false;
     if (stations.some((s) => s.id !== ownStation && overlap(p.x, p.z, p.w, p.d, s.x, s.z, 0.7, 0.7))) return false;
     return !props.some((q) => !q.wall && q.y === 0 && overlap(p.x, p.z, p.w, p.d, q.x, q.z, q.w, q.d, 0.02));
   };
@@ -701,7 +704,7 @@ export function buildScenePlan(input: ScenePlanInput): ScenePlan {
     stairs: flights.map((f) => {
       const o = openingOf(f);
       return {
-        pieces: stairPieces(f, colors, theme.finish === 'stone').map((p) => ({ ...p, kind: 'stairs' as const, y: 0, turns: 0, solid: false })),
+        pieces: stairPieces(f).map((p) => ({ ...p, kind: 'stairs' as const, y: 0, turns: 0, solid: false })),
         hole: f.up ? null : { x: (o.minX + o.maxX) / 2, z: (o.minZ + o.maxZ) / 2, w: o.maxX - o.minX, d: o.maxZ - o.minZ },
       };
     }),

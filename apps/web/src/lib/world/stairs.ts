@@ -23,6 +23,8 @@ export interface Flight {
   side: StairSide;
   x: number;
   w: number;
+  /** What it is built of: the same from above and below. */
+  look?: { colors: PropColors; stone: boolean };
   /** Where the steps begin at the bottom, and end at the top. */
   zFoot: number;
   zTop: number;
@@ -93,13 +95,13 @@ export interface StairPiece {
   parts: PropPart[];
 }
 
-const built = new WeakMap<Flight, { key: string; pieces: StairPiece[] }>();
+const built = new WeakMap<Flight, StairPiece[]>();
 
 /** The steps and railings of a flight, piece by piece so that a figure can stand between them. */
-export function stairPieces(f: Flight, colors: PropColors = DEFAULT_PROP_COLORS, stone = false): StairPiece[] {
-  const key = `${colors.wood}${colors.woodDark}${stone}`;
+export function stairPieces(f: Flight): StairPiece[] {
   const had = built.get(f);
-  if (had?.key === key) return had.pieces;
+  if (had) return had;
+  const { colors, stone } = f.look ?? { colors: DEFAULT_PROP_COLORS, stone: false };
   const [tread, riser, post] = stone ? ['#aaa398', '#8d867b', '#5b554d'] : [colors.wood, shade(colors.wood, -0.2), colors.woodDark];
   const box = (x: number, y: number, z: number, w: number, h: number, d: number, c: string): PropPart => ({ s: 'box', x, y, z, w, h, d, c });
   const deep = (f.zFoot - f.zTop) / STEPS;
@@ -119,7 +121,19 @@ export function stairPieces(f: Flight, colors: PropColors = DEFAULT_PROP_COLORS,
     // A banister on the open side, as long as it is in the room.
     if (f.up && top < STOREY - 0.3) {
       if (i % 2 === 0) parts.push(box(inner * (f.w / 2 - 0.04), top, 0, 0.045, RAIL, 0.045, post));
-      parts.push(box(inner * (f.w / 2 - 0.04), top + RAIL - 0.02, 0, 0.07, rise + 0.03, deep, shade(post, 0.08)));
+      // In short lengths, so that it runs up as a line and not as blocks.
+      for (const k of [0, 1, 2])
+        parts.push(
+          box(
+            inner * (f.w / 2 - 0.04),
+            top + RAIL - 0.04 + (k * rise) / 3,
+            (1 / 3 - k / 3) * deep,
+            0.06,
+            rise / 3 + 0.05,
+            deep / 3,
+            shade(post, 0.08),
+          ),
+        );
     }
     pieces.push({ id: `step:${f.portalId}:${i}`, x: f.x, z, w: f.w, d: deep, tread: top, sunk: !f.up, h: Math.max(0, top), parts });
   }
@@ -140,9 +154,63 @@ export function stairPieces(f: Flight, colors: PropColors = DEFAULT_PROP_COLORS,
     ];
     pieces.push({ id: `end:${f.portalId}`, x: f.x, z: f.zFoot + 0.05, w: STRIP, d: 0.08, h: RAIL, parts: end });
   }
-  built.set(f, { key, pieces });
+  built.set(f, pieces);
   return pieces;
 }
 
-/** The hole in the floor over a flight down. */
+/** A floor or ceiling round the openings in it, as rectangles. */
+export function around(room: WorldAABB, holes: readonly WorldAABB[]): WorldAABB[] {
+  let rects: WorldAABB[] = [{ minX: room.minX, maxX: room.maxX, minZ: room.minZ, maxZ: room.maxZ }];
+  for (const h of holes)
+    rects = rects
+      .flatMap((r) => {
+        const [z0, z1] = [Math.max(r.minZ, h.minZ), Math.min(r.maxZ, h.maxZ)];
+        if (z0 >= z1 || h.minX >= r.maxX || h.maxX <= r.minX) return [r];
+        return [
+          { ...r, maxZ: z0 },
+          { ...r, minZ: z1 },
+          { ...r, minZ: z0, maxZ: z1, maxX: h.minX },
+          { ...r, minZ: z0, maxZ: z1, minX: h.maxX },
+        ];
+      })
+      .filter((r) => r.maxX - r.minX > 1e-3 && r.maxZ - r.minZ > 1e-3);
+  return rects;
+}
+
+/** The hole in the floor over a flight down, or in the ceiling over one up. */
 export const openingOf = (f: Flight): WorldAABB => ({ minX: f.x - STRIP / 2 + 0.02, maxX: f.x + STRIP / 2 - 0.02, minZ: f.zTop, maxZ: f.zFoot });
+
+export const smooth = (k: number): number => {
+  const t = Math.max(0, Math.min(1, k));
+  return t * t * (3 - 2 * t);
+};
+
+/**
+ * How the storey at the other end of a flight shows from here. `lit`: 0 well away from the stairs, 1 on them. `over`:
+ * how far the picture has moved on to it, 0 in this room and 1 in that one. `t` as in `progress`.
+ */
+export function otherStorey(flight: Flight, mouth: { x: number; z: number }, at: { x: number; z: number }): { lit: number; over: number; t: number } {
+  const t = progress(flight, at.x, at.z);
+  if (t !== null) return { lit: 1, over: smooth(flight.up ? t : 1 - t), t };
+  const gap = Math.hypot(at.x - mouth.x, at.z - mouth.z);
+  return { lit: smooth(1 - (gap - 0.4) / 1.5), over: 0, t: flight.up ? 0 : 1 };
+}
+
+/** Both rooms a flight joins, for a camera that follows someone from one to the other. */
+export function spanOf(
+  here: WorldAABB,
+  beyond: { zone: { bounds: WorldAABB }; at: { x: number; y: number; z: number }; over: number },
+): WorldAABB & { floorY: number; ceilingY: number; middle: { x: number; z: number } } {
+  const { at, over } = beyond;
+  const b = beyond.zone.bounds;
+  const mix = (a: number, c: number) => a + (c - a) * over;
+  return {
+    minX: Math.min(here.minX, b.minX + at.x),
+    maxX: Math.max(here.maxX, b.maxX + at.x),
+    minZ: Math.min(here.minZ, b.minZ + at.z),
+    maxZ: Math.max(here.maxZ, b.maxZ + at.z),
+    floorY: Math.min(0, at.y),
+    ceilingY: Math.max(0, at.y) + 3.1,
+    middle: { x: mix((here.minX + here.maxX) / 2, (b.minX + b.maxX) / 2 + at.x), z: mix((here.minZ + here.maxZ) / 2, (b.minZ + b.maxZ) / 2 + at.z) },
+  };
+}

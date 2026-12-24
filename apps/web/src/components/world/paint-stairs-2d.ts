@@ -1,6 +1,5 @@
 import type { ScenePlan, StairProp } from '../../lib/world/scene-plan';
-import type { Flight } from '../../lib/world/stairs';
-import { progress } from '../../lib/world/stairs';
+import { smooth } from '../../lib/world/stairs';
 import type { WorldAABB } from '../../lib/world/world-interfaces';
 import { WALL_HEIGHT } from '../../lib/world/scene-plan';
 import { paintParts, paintProp, px, py, type PaintLook, type Projection2D, type RoomShellCache } from './prop-paint-2d';
@@ -50,7 +49,7 @@ export function nearEdge(plan: ScenePlan, x: number, z: number, proj: Projection
   return null;
 }
 
-/** A whole room with nobody in it, seen past the edge of the one you're in. */
+/** The floor and walls of a room seen past the edge of the one you're in. Gives back what stands in it, to draw with its people. */
 export function paintStorey(
   ctx: CanvasRenderingContext2D,
   plan: ScenePlan,
@@ -61,11 +60,11 @@ export function paintStorey(
   spin: Spin | null,
   shell: RoomShellCache,
   dpr: number,
-): void {
+): { z: number; draw: () => void }[] {
   if (spin) paintRoomSpun(ctx, plan, b, proj, look, sky, spin);
   else shell.paint(ctx, plan, b, proj, look, sky, dpr);
   paintOpenings(ctx, plan, proj, look, spin);
-  const things = [
+  return [
     ...plan.props
       .filter((p) => !p.wall)
       .map((p) => ({
@@ -86,23 +85,6 @@ export function paintStorey(
         }),
     ),
   ];
-  for (const t of things.sort((p, q) => p.z - q.z)) t.draw();
-}
-
-const smooth = (k: number) => {
-  const t = Math.max(0, Math.min(1, k));
-  return t * t * (3 - 2 * t);
-};
-
-/**
- * How the storey at the other end of a flight shows from here. `lit`: 0 well away from the stairs, 1 on them. `over`:
- * how far the picture has moved on to it, 0 in this room and 1 in that one.
- */
-export function otherStorey(flight: Flight, mouth: { x: number; z: number }, at: { x: number; z: number }): { lit: number; over: number; t: number } {
-  const t = progress(flight, at.x, at.z);
-  if (t !== null) return { lit: 1, over: smooth(flight.up ? t : 1 - t), t };
-  const gap = Math.hypot(at.x - mouth.x, at.z - mouth.z);
-  return { lit: smooth(1 - (gap - 0.4) / 1.5), over: 0, t: flight.up ? 0 : 1 };
 }
 
 /**

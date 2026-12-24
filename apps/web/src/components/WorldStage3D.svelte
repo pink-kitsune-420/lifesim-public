@@ -19,7 +19,7 @@
     waxHairZones,
     type RigPalette,
   } from '@lifesim/bundled';
-  import { ADULT_AGE, minuteOfDay } from '@lifesim/engine';
+  import { ADULT_AGE, minuteOfDay, type Place } from '@lifesim/engine';
   import { currentArtStyle } from '../lib/art-style.svelte';
   import { skyAt } from '../lib/sky';
   import {
@@ -48,10 +48,11 @@
   import type { ActivityStation } from '../lib/world/activity-stations';
   import { worldMultiplayer } from '../lib/world/multiplayer-client';
   import type { WorldPortal } from '../lib/world/world-interfaces';
-  import { WorldController, type WorldActorState, type WorldPosture } from '../lib/world/world-controller';
+  import { WorldController, type InteriorZone, type WorldActorState, type WorldPosture } from '../lib/world/world-controller';
   import { buildArchitecturalRoom, type BuiltArchitecturalRoom } from '../lib/world/room-architect';
   import { SD_SCALE, sdLift, sdPalette, sdRender } from '../lib/world/super-deformed';
   import { buildChibiRig } from '../lib/world/chibi-figure';
+  import { mouthOf, otherStorey, spanOf } from '../lib/world/stairs';
   import { createWorldMaterials, type WorldLook, type WorldMaterials } from '../lib/world/prop-mesh';
   import { PinchTracker } from '../lib/world/pinch';
   import { stationBlocked, type Interactable } from '../lib/world/interactables';
@@ -272,6 +273,10 @@
   let rimLight: THREE.DirectionalLight | null = null;
   let fillLight: THREE.DirectionalLight | null = null;
   let builtRoom: BuiltArchitecturalRoom | null = null;
+  /** The storey at the other end of the stairs you're near, standing where it would be. */
+  let builtBeyond: { zoneId: string; plan: unknown; room: BuiltArchitecturalRoom } | null = null;
+  let climbs = 0;
+  let fartherIds = new Set<string>();
   let ceilingLamp: THREE.PointLight | null = null;
   let streetScene: StreetScene | null = null;
   const looseThings = new LooseThings3D();
@@ -497,6 +502,7 @@
       builtRoom.dispose();
       builtRoom = null;
     }
+    dropBeyond();
     if (streetScene && (zone.kind !== 'exterior' || lookKey !== builtLook)) {
       scene.remove(streetScene.group);
       streetScene.dispose();
@@ -515,21 +521,50 @@
       }
       return;
     }
-    builtRoom = buildArchitecturalRoom({
-      game: session.game,
+    builtRoom = roomFor(place, zone, worldMats);
+    scene.add(builtRoom.group);
+  }
+
+  /** The stairs you're on or near, and the storey at their other end. */
+  function nearStairs(ctrl: WorldController) {
+    const me = ctrl.getPlayer();
+    return ctrl
+      .getBeyond()
+      .map((o) => ({ ...o, ...otherStorey(o.flight, mouthOf(o.flight), me) }))
+      .sort((p, q) => q.lit - p.lit)
+      .find((o) => o.lit > 0);
+  }
+
+  /** How far you see by your own lantern: 1 in a cave or a cellar, and in between on the way down to one. */
+  function gloomOf(zone: InteriorZone, beyond: ReturnType<typeof nearStairs>): number {
+    const [here, there] = [zone, beyond?.zone].map((z) => (z?.plan?.theme.dark ? 1 : 0)) as [number, number];
+    return beyond ? here + (there - here) * beyond.over : here;
+  }
+
+  function dropBeyond() {
+    if (!builtBeyond) return;
+    scene?.remove(builtBeyond.room.group);
+    builtBeyond.room.dispose();
+    builtBeyond = null;
+  }
+
+  function roomFor(place: Place, zone: InteriorZone, mats: WorldMaterials): BuiltArchitecturalRoom {
+    const game = session.game!;
+    const made = buildArchitecturalRoom({
+      game,
       place,
       zone,
       cameraMode,
-      actorAge: session.game.player.age ?? ADULT_AGE,
+      actorAge: game.player.age ?? ADULT_AGE,
       allowAdultProps: adultAllowed && activeWear === 'uncensored',
       enabledPropIds: enabledRoomPropIds,
-      minute: minuteOfDay(session.game.world.time),
-      mats: worldMats,
+      minute: minuteOfDay(game.world.time),
+      mats,
     });
-    builtRoom.group.traverse((o) => {
+    made.group.traverse((o) => {
       o.userData.skipFlat2D = true;
     });
-    scene.add(builtRoom.group);
+    return made;
   }
 
   /** Characters throw shadows onto the world but keep their own drawn shading. */
@@ -684,7 +719,7 @@
       let rx = actor.x;
       let rz = actor.z;
       // Residents already stand where the furniture wants them.
-      for (const st of actor.motion ? [] : stations) {
+      for (const st of actor.motion || fartherIds.has(actor.id) ? [] : stations) {
         const dx = rx - st.x;
         const dz = rz - st.z;
         const dist = Math.hypot(dx, dz);
@@ -954,7 +989,7 @@
       if (Math.hypot(player.x - picked.x, player.z - picked.z) <= 1.25) {
         pendingPortalId = null;
         if (picked.portalKind === 'travel') void street.enter(picked.targetPlaceId);
-        else street.usePortal({ kind: picked.portalKind, label: picked.label, targetRoomId: picked.targetRoomId });
+        else street.usePortal({ id: picked.id, kind: picked.portalKind, label: picked.label, targetRoomId: picked.targetRoomId });
       } else {
         pendingPortalId = picked.id;
         worldCtrl.setWalkTarget(picked.x, picked.z);
@@ -1234,29 +1269,18 @@
         fillLight.color.set(studioLights.fillColor);
         fillLight.intensity = studioLights.fillIntensity;
         if (worldCtrl.isOutside) keyLight.intensity *= 0.25 + daylight * 0.75;
-        const dark = !!worldCtrl.getZone().plan?.theme.dark;
-        if (dark) {
-          hemiLight.intensity *= 0.34;
-          for (const light of [keyLight, rimLight]) light.intensity *= 0.2;
-          // What the lantern throws on people and stone, from the side you are seen from.
-          const from = camCtrl.getOptions().yawRad;
-          fillLight.position.set(Math.sin(from) * 4, 2.4, Math.cos(from) * 4);
-          fillLight.color.set('#ffdcb0');
-          fillLight.intensity = 2.1;
-        } else fillLight.position.set(0, 2, 4);
-        if (ceilingLamp) {
-          // In a cave you see by the light you carry.
-          const me = worldCtrl.getPlayer();
-          if (dark) {
-            // Held on the side you are seen from.
-            const from = camCtrl.getOptions().yawRad;
-            ceilingLamp.position.set(me.x + Math.sin(from) * 1.7, me.y + 1.7, me.z + Math.cos(from) * 1.7);
-          } else ceilingLamp.position.set(0, 2.45, 0);
-          if (!worldCtrl.isOutside) ceilingLamp.intensity = dark ? 5 : 1.1;
-        }
-        if (dark && scene.background instanceof THREE.Color) scene.background.set('#131118');
-        else if (scene.background instanceof THREE.Color) {
+        const gloom = gloomOf(worldCtrl.getZone(), nearStairs(worldCtrl));
+        hemiLight.intensity *= 1 - 0.66 * gloom;
+        for (const light of [keyLight, rimLight]) light.intensity *= 1 - 0.8 * gloom;
+        // What the lantern throws on people and stone, from the side you are seen from.
+        const from = camCtrl.getOptions().yawRad;
+        fillLight.position.set(0, 2, 4).lerp(new THREE.Vector3(Math.sin(from) * 4, 2.4, Math.cos(from) * 4), gloom);
+        fillLight.color.lerp(new THREE.Color('#ffdcb0'), gloom);
+        fillLight.intensity += (2.1 - fillLight.intensity) * gloom;
+        if (ceilingLamp && !worldCtrl.isOutside) ceilingLamp.intensity = 1.1 + 3.9 * gloom;
+        if (scene.background instanceof THREE.Color) {
           scene.background.set(sky.horizon.replace(/ /g, ',')).lerp(new THREE.Color(studioLights.backdrop), worldCtrl.isOutside ? 0.08 : 0.72);
+          scene.background.lerp(new THREE.Color('#131118'), gloom);
         }
       }
       const zone = worldCtrl.getZone();
@@ -1269,6 +1293,23 @@
         if (scene.background instanceof THREE.Color) scene.fog.color.copy(scene.background);
       }
       stations = zone.stations;
+      if (worldCtrl.climbed.count !== climbs) {
+        climbs = worldCtrl.climbed.count;
+        const { shift } = worldCtrl.climbed;
+        camCtrl.moveBy(-shift.x, -shift.y, -shift.z);
+        // The room ahead becomes the one you're in, and the one behind you stays where it was.
+        if (builtRoom && builtBeyond?.zoneId === zone.zoneId) {
+          const left = { zoneId: builtZoneId, plan: builtPlan, room: builtRoom };
+          builtRoom = builtBeyond.room;
+          builtRoom.group.position.set(0, 0, 0);
+          left.room.group.position.set(-shift.x, -shift.y, -shift.z);
+          builtBeyond = left;
+          builtZoneId = zone.zoneId;
+          builtPlan = zone.plan;
+          activeRoomId = zone.room.id;
+          styleDirty = true;
+        }
+      }
       if (zone.zoneId !== builtZoneId || (zone.plan && zone.plan !== builtPlan)) {
         rebuildRoomGeometry();
         styleDirty = true;
@@ -1466,7 +1507,10 @@
       if (actProps3D.group.parent !== scene) scene.add(actProps3D.group);
 
       const secondary = readyForWorldActivity([...worldCtrl.getNpcsInRoom(), ...companyHere(worldCtrl)], player.roomId);
-      syncSecondaryActors(secondary, animDt, animElapsed);
+      const beyond = outdoors ? undefined : nearStairs(worldCtrl);
+      const farther = beyond ? worldCtrl.getPeopleBeyond(beyond) : [];
+      fartherIds = new Set(farther.map((a) => a.id));
+      syncSecondaryActors([...secondary, ...farther], animDt, animElapsed);
       if (worldMats) fightGear.update(armed, worldMats);
       if (fightGear.group.parent !== scene) scene.add(fightGear.group);
       fightFx.update(worldCtrl.fx.blobs(), (x, z) => worldCtrl!.groundAt(x, z));
@@ -1493,6 +1537,17 @@
         if (session.game) builtRoom.updateTimeOfDay(minuteOfDay(session.game.world.time));
       }
 
+      // Near the stairs, the storey they lead to is there as well.
+      const here = session.game?.world.places[session.game.player.location];
+      if (beyond && here && worldMats && (builtBeyond?.zoneId !== beyond.zone.zoneId || !builtBeyond)) {
+        dropBeyond();
+        builtBeyond = { zoneId: beyond.zone.zoneId, plan: beyond.zone.plan, room: roomFor(here, beyond.zone, worldMats) };
+        builtBeyond.room.group.position.set(beyond.at.x, beyond.at.y, beyond.at.z);
+        scene.add(builtBeyond.room.group);
+      }
+      const climbing = !!beyond && worldCtrl.groundAt(player.x, player.z) !== 0;
+      const span = climbing && beyond ? spanOf(zone.bounds, beyond) : zone.bounds;
+
       const camRes = camCtrl.update({
         camera: perspCam,
         orthoCamera: orthoCam,
@@ -1503,7 +1558,7 @@
         playerPos: { x: player.x, y: player.y, z: player.z },
         playerYawRad: player.yawRad,
         locomotion: player.locomotion,
-        roomBounds: act && cameraMode !== 'third-person' ? null : zone.bounds,
+        roomBounds: act && cameraMode !== 'third-person' ? null : span,
         allowFrontCutaway: !outdoors,
         outdoors,
         wide: sense.wide,
@@ -1526,6 +1581,59 @@
         camRes.isFirstPerson,
         camRes.isOrtho25D ? { x: Math.sin(viewYaw), z: Math.cos(viewYaw) } : null,
       );
+      /** How far down the picture the upper storey shows, or null when only this one does. */
+      let split: number | null = null;
+      if (builtBeyond && builtRoom) {
+        const { room } = builtBeyond;
+        const fpv = camRes.isFirstPerson;
+        room.group.visible = !!beyond && (fpv || climbing);
+        if (beyond && room.group.visible) {
+          const cam = camRes.activeCamera.position;
+          const toward = camRes.isOrtho25D ? { x: Math.sin(viewYaw), z: Math.cos(viewYaw) } : null;
+          room.updateCutaway({ x: cam.x - beyond.at.x, z: cam.z - beyond.at.z }, fpv, toward);
+          room.updateTimeOfDay(minuteOfDay(session.game!.world.time));
+          if (!fpv) split = Math.max(0, Math.min(1, (beyond.t - 0.12) / 0.76));
+        }
+        // Looking down the stairs you see the room below, not the dark that stands in for it.
+        const upper = beyond?.flight.up ? room : builtRoom;
+        builtRoom.under.visible = room.under.visible = true;
+        if (fpv && room.group.visible) upper.under.visible = false;
+      }
+      /** Who is on this storey, and who is on the other. */
+      const showPeople = (own: boolean, others: boolean) => {
+        for (const [id, { rig }] of actorRigs) rig.root.visible = fartherIds.has(id) ? others : own;
+      };
+      showPeople(true, !!beyond && camRes.isFirstPerson);
+      const gloom = gloomOf(zone, beyond);
+      /** The lamp overhead, or the lantern you carry, held on the side you are seen from. */
+      const hangLamp = (o: { x: number; y: number; z: number }) =>
+        ceilingLamp?.position
+          .set(o.x, o.y + 2.45, o.z)
+          .lerp(new THREE.Vector3(player.x + Math.sin(viewYaw) * 1.7, (climbing ? o.y : player.y) + 1.7, player.z + Math.cos(viewYaw) * 1.7), gloom);
+      const over = beyond?.over ?? 0;
+      hangLamp(beyond ? { x: beyond.at.x * over, y: beyond.at.y * over, z: beyond.at.z * over } : { x: 0, y: 0, z: 0 });
+      /** On the stairs the picture is cut across: the upper storey above the line, the lower one below it. */
+      const drawScene = (cam: THREE.Camera) => {
+        if (split === null || !beyond || !builtRoom || !builtBeyond) return renderer!.render(scene!, cam);
+        const [upper, lower] = beyond.flight.up ? [builtBeyond.room.group, builtRoom.group] : [builtRoom.group, builtBeyond.room.group];
+        const line = Math.round(ch * split * split * (3 - 2 * split));
+        renderer!.setScissorTest(true);
+        for (const [show, hide, y, h] of [
+          [upper, lower, ch - line, line],
+          [lower, upper, 0, ch - line],
+        ] as const) {
+          if (h <= 0) continue;
+          show.visible = true;
+          hide.visible = false;
+          showPeople(show === builtRoom.group, show !== builtRoom.group);
+          hangLamp(show.position);
+          renderer!.setScissor(0, y, cw, h);
+          renderer!.render(scene!, cam);
+        }
+        renderer!.setScissorTest(false);
+        upper.visible = lower.visible = true;
+        showPeople(true, false);
+      };
       if (streetScene && !camRes.isFirstPerson && cameraMode !== 'third-person')
         streetScene.revealPlayer(camRes.activeCamera.position, new THREE.Vector3(player.x, player.y + 1, player.z));
       if (keyLight) {
@@ -1549,18 +1657,18 @@
         // The drawn look sets up its lights for one figure at the origin. Out in the world they follow the player and the time of day.
         keyLight.position.set(player.x - 6.6, player.y + 7.7, player.z + 6.5);
         const day = Math.max(0, (daylightNow - 0.18) / 0.82);
-        const lit = outdoors ? day : zone.plan?.theme.dark ? 0 : 0.65 + day * 0.35;
+        const lit = outdoors ? day : (0.65 + day * 0.35) * (1 - gloom);
         keyLight.intensity *= 0.2 + lit * 0.8;
         hemiLight.intensity *= 0.32 + lit * 0.68;
         // Moonlight outdoors; rooms keep their warm lamps.
         if (outdoors) for (const light of [keyLight, hemiLight]) light.color.lerp(MOONLIGHT, (1 - day) * 0.6);
         try {
-          renderer.render(scene, camRes.activeCamera);
+          drawScene(camRes.activeCamera);
         } finally {
           restoreFlat();
         }
       } else {
-        renderer.render(scene, camRes.activeCamera);
+        drawScene(camRes.activeCamera);
       }
       const heads = (who: string) => {
         const rig = who === session.game?.player.id ? playerRig : actorRigs.get(who)?.rig;
@@ -1607,6 +1715,7 @@
     freeWorldHydratedPolish(worldHydratedPolish);
     worldHydratedPolish = [];
     clearOverlay2DSurface(overlayCanvasEl);
+    dropBeyond();
     builtRoom?.dispose();
     builtRoom = null;
     streetScene?.dispose();

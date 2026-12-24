@@ -35,7 +35,8 @@ import { OpenWorld, type OutdoorDoor } from './open-world';
 import { actPerch, type Perch } from './perches';
 import { roomForAct, type ActPlace } from './player-act';
 import { Residents } from './residents';
-import { buildScenePlan, type ScenePlan } from './scene-plan';
+import { resolveRoomTemplateKind, roomTheme } from './room-themes';
+import { buildScenePlan, propColorsFor, type ScenePlan } from './scene-plan';
 import { surfacesOf, tableGames } from './surfaces';
 import { mountSpec, parkedVehicles, rideSpecOf, thingsOnGround, type LooseThing } from './street-things';
 import { Height, type AirInput } from './leaving-ground';
@@ -346,6 +347,9 @@ export function buildInteriorZone(
           const run = runBetween(space.depth, other ? spaceOf(other.room, other).depth : space.depth);
           const id = `stairs:${room.id}->${targetRoomId}`;
           const flight = flightIn(inner, side, up, run, id, targetRoomId);
+          const base = up ? room : (targetRoom ?? room);
+          const kind = resolveRoomTemplateKind(place, base);
+          flight.look = { colors: propColorsFor(kind, kit), stone: roomTheme(kind, kit).finish === 'stone' };
           flights.push(flight);
           if (side === 'left') bounds.minX = inner.minX - STRIP;
           else bounds.maxX = inner.maxX + STRIP;
@@ -1570,7 +1574,8 @@ export class WorldController {
 
   /** Whether these stairs are being walked, far enough to change storey. */
   isClimbing(portal: { id?: string }): boolean {
-    return this.flightDue()?.portalId === portal.id;
+    const due = this.flightDue();
+    return !!due && due.portalId === portal.id;
   }
 
   /** Walk a flight from wherever you are in the room. */
@@ -1636,6 +1641,13 @@ export class WorldController {
       this.others = { key, list };
     }
     return this.others.list;
+  }
+
+  /** The people in one of those rooms, placed as seen from this one. */
+  getPeopleBeyond({ zone, at }: Beyond): WorldActorState[] {
+    return this.residents
+      .elsewhere(this.game.player.location, zone)
+      .map((n) => ({ ...n, x: n.x + at.x, y: at.y + floorIn(zone.flights, n.x, n.z), z: n.z + at.z }));
   }
 
   /** Turn toward whoever you're talking with, once you've walked up. True while turning. */

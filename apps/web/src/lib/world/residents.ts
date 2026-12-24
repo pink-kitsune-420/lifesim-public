@@ -171,6 +171,19 @@ export class Residents {
     for (const id of this.rooms.keys()) if (world.characters[id]?.location !== placeId) this.rooms.delete(id);
   }
 
+  /** Whoever is in another room of this place, where they mean to be. */
+  elsewhere(placeId: string, zone: InteriorZone): WorldActorState[] {
+    const taken: Point[] = [];
+    return this.others().flatMap((c) => {
+      const doing = c.location === placeId ? residentDoing(this.game, c.id) : null;
+      if (doing?.room.id !== zone.room.id) return [];
+      const spot = zone.spots.find((s) => s.spot.id === doing.spot.id) ?? zone.spots[0];
+      const at = perchFor(doing.spot, spot ?? { x: 0, z: 0 }, zone.plan?.props ?? [], taken, (x, z) => zone.clampPosition(x, z));
+      taken.push(at);
+      return [{ ...this.actorFor(c, zone.room.id, at), posture: at.posture, motion: doing.motion, doing: doing.label, spotId: doing.spot.id }];
+    });
+  }
+
   /** People on the pavements around the player, and those spending time at this open-air place. */
   syncStreet(placeId: string, zoneId: string, me: Point, open: OpenWorld, openAir: Point | null): void {
     this.enterZone(zoneId);
