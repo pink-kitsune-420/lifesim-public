@@ -106,6 +106,7 @@ const BOT_SKIP_LEISURE = new Set([
   'core-life.photograph',
   'core-life.busk',
   'core-life.swim',
+  'core-life.dive',
   'core-life.boat-trip',
 ]);
 
