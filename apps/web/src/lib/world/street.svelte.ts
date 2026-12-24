@@ -30,10 +30,11 @@ import {
   tenseHere,
   type Tense,
 } from '@lifesim/bundled';
+import { bedCare, bedWants, savedBed } from './growing';
 import { shortActorLabel } from '../../components/world/world-stage-state';
 import { session } from '../session.svelte';
 import { ui } from '../ui.svelte';
-import { caveBehind, describeDoor, interactablesNear, type Interactable } from './interactables';
+import { caveBehind, describeDoor, interactablesNear, type Interactable, ALL_BEDS } from './interactables';
 import { mountSpec, PUBLIC_BOAT, rideBlocked, rideSpecOf, type LooseThing } from './street-things';
 import { AirKeys } from './air-keys';
 import type { FxKind } from './fight-fx';
@@ -64,8 +65,10 @@ export interface Care {
   name: string;
   feeling: string;
   needs: { label: string; value: number }[];
-  bond: number;
+  bond?: number;
   choices: CareChoice[];
+  /** Said when there is nothing to choose. */
+  none?: string;
 }
 
 /** How far away your own vehicle can be and still be offered. */
@@ -184,6 +187,8 @@ export class StreetState {
     else if (this.diving !== ctrl.diving) this.diving = ctrl.diving;
     const caster = spellsOf(game, game.player.id).length > 0;
     if (this.caster !== caster) this.caster = caster;
+    if (this.atWork && !this.busy && !session.timedActivity) this.atWork = false;
+    if (this.atWork) ctrl.keepAtIt();
     this.fight.update(ctrl);
     this.updateTense(ctrl);
     if ((this.fight.view || this.tense) && this.caring) this.caring = null;
@@ -203,7 +208,7 @@ export class StreetState {
         this.reachKey = key;
         this.reach = reach;
       }
-      ctrl.noteBeside(reach.flatMap((i) => (i.kind === 'animal' ? [i.target!] : [])));
+      ctrl.noteBeside([...new Set(reach.flatMap((i) => i.beside ?? (i.kind === 'animal' ? [i.target!] : [])))]);
       if (this.caring && !reach.some((i) => i.target === this.caring!.id)) this.caring = null;
       const there = this.wanted && reach.find((i) => i.id === this.wanted!.id);
       if (there) {
@@ -338,6 +343,7 @@ export class StreetState {
       if (thing && i.spec) this.ride({ spec: i.spec, thing, uid: thing.id, reason: null });
     } else if (i.kind === 'item') void this.pickUp(i.target!);
     else if (i.kind === 'animal') void this.tendAnimal(`animals.pet||${i.target}`, i.target!);
+    else if (i.kind === 'bed') this.atBed(i.target!);
     else if (i.kind === 'spar') void this.spar(i.target!);
     else if (i.kind === 'foe') void this.spar(i.target!, 'combat.fight');
     else if (i.kind === 'teach') this.openSpells(i.target!);
@@ -567,7 +573,7 @@ export class StreetState {
 
   /** The other thing to do about something in reach. */
   async more(i: Interactable): Promise<void> {
-    if (i.kind === 'animal') return this.care(i.target!);
+    if (i.kind === 'animal' || i.kind === 'bed') return this.care(i.target!);
     if (i.kind !== 'foe' || this.busy) return;
     this.busy = true;
     try {
@@ -662,6 +668,12 @@ export class StreetState {
   /** What can be done for an animal in reach. Greyed-out things say why. */
   care(id: string): void {
     const game = session.game;
+    if (game && id.includes('#')) {
+      this.record();
+      this.caredFor = session.version;
+      this.caring = bedCare(game, id);
+      return;
+    }
     const a = game && animalsOf(game.world)[id];
     if (!a) {
       this.caring = null;
@@ -690,6 +702,36 @@ export class StreetState {
       ],
       choices,
     };
+  }
+
+  /** Do the thing a bed most wants, or show what can be done. */
+  private atBed(id: string): void {
+    const bed = session.game && id !== ALL_BEDS ? savedBed(session.game, id) : undefined;
+    const key = bed && bedWants(session.game!, bed).key;
+    if (key) void this.tend(key, id);
+    else this.care(id);
+  }
+
+  /** Busy at a bed for as long as the job takes. */
+  private atWork = false;
+  /** Do something for an animal, or at a bed. */
+  async tend(key: string, id: string): Promise<void> {
+    if (!id.includes('#')) return this.tendAnimal(key, id);
+    if (!session.game || this.busy || session.timedActivity) return;
+    this.busy = true;
+    try {
+      this.record();
+      const me = this.ctrl?.getPlayer();
+      const beds = (this.ctrl?.getLooseThings() ?? []).filter((t) => t.kind === 'bed');
+      const at =
+        beds.find((t) => t.id === id) ?? (me && beds.sort((a, b) => Math.hypot(a.x - me.x, a.z - me.z) - Math.hypot(b.x - me.x, b.z - me.z))[0]);
+      if (at) this.ctrl?.workAt(at.x, at.z, key.startsWith('farming.water') ? 'watering' : 'gardening');
+      this.atWork = true;
+      const res = await session.perform(key);
+      if (!res.ok) this.notice = res.reason ?? 'That did not work.';
+    } finally {
+      this.busy = false;
+    }
   }
 
   /** Pet, feed, brush and so on. */

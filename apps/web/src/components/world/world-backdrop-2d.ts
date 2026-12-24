@@ -1,5 +1,7 @@
 import type { AnimalSeen } from '../../lib/world/animals-around';
+import type { Game } from '@lifesim/engine';
 import { paintAnimal } from './paint-animal-2d';
+import { fieldRows } from './paint-fields-2d';
 import { applyPixelArtPass, pixelArtTargetHeight } from '../../lib/rig2d/pixel-art-pass';
 import type { RenderStyleOverlayPass } from '../../lib/rig3d/render-styles';
 import type { OpenWorld } from '../../lib/world/open-world';
@@ -69,6 +71,7 @@ export function paintVnWater(
 /** The place behind a visual-novel conversation: the same room or street the walkable views show. */
 export function paintVnBackdrop(
   ctx: CanvasRenderingContext2D,
+  game: Game,
   zone: InteriorZone,
   open: OpenWorld,
   at: { x: number; z: number },
@@ -119,6 +122,12 @@ export function paintVnBackdrop(
         .filter((a) => a.z < at.z + 9)
         .map((a) => ({ a, z: Math.min(a.z, at.z - 0.6) }))
         .map(({ a, z }) => ({ z, draw: () => paintAnimal(ctx, a.shape, { x: a.x, y: a.y, z, yaw: a.yawRad }, proj, look) })),
+      ...fieldRows(
+        ctx,
+        game,
+        open.near(at.x, at.z, width / s / 2 + 14).flatMap((c) => c.fields),
+        { proj, width, height, lift: (x, z) => open.groundAt(x, z), from: at.z - 40 },
+      ),
       ...things.map((t) => ({ z: t.z, draw: () => paintParts(ctx, turnedParts(t), t.x, t.y, t.z, proj, look) })),
     ];
     for (const o of standing.filter((q) => q.z < at.z).sort((a, b) => a.z - b.z)) o.draw();

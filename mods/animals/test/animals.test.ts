@@ -31,6 +31,23 @@ describe('animals', () => {
     expect(g.log.length).toBe(before);
   });
 
+  it('gives eggs once a day, from the whole flock in one round, and a share of them to whoever helps', () => {
+    const g = start();
+    go(g, 'withybrook.farm');
+    const eggs = () => g.options().filter((o) => o.actionId === 'animals.gather' && /eggs/.test(o.label));
+    expect(eggs()).toHaveLength(1);
+    // Maud's hens: she wants to know who is at them.
+    expect(eggs()[0]!.enabled).toBe(false);
+    g.setRelFlag(g.player.id, 'maud', 'knowsName', true);
+    expect(g.perform(eggs()[0]!.key).ok).toBe(true);
+    expect(g.player.inventory['ing.eggs']).toBe(2);
+    expect(eggs()[0]!.enabled).toBe(false);
+    g.advance(23 * 60);
+    go(g, 'withybrook.farm');
+    expect(eggs()[0]!.enabled).toBe(true);
+    expect(Game.replay(c, g.log).world).toEqual(g.world);
+  });
+
   it('comes to trust you over days, not in one afternoon', () => {
     const g = start();
     go(g, 'withybrook.green');

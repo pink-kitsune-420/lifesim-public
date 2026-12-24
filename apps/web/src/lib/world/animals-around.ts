@@ -50,9 +50,15 @@ interface Beast {
   stuck: number;
 }
 
-const PACES: Record<AnimalBody, readonly [walk: number, run: number]> = { dog: [1.7, 6.2], horse: [1.6, 8], cow: [0.9, 3.2], sheep: [0.9, 3.8] };
+const PACES: Record<AnimalBody, readonly [walk: number, run: number]> = {
+  dog: [1.7, 6.2],
+  horse: [1.6, 8],
+  cow: [0.9, 3.2],
+  sheep: [0.9, 3.8],
+  hen: [0.55, 2.6],
+};
 /** Room each needs to pass. */
-const ROOM: Record<AnimalBody, number> = { dog: 0.22, horse: 0.45, cow: 0.5, sheep: 0.3 };
+const ROOM: Record<AnimalBody, number> = { dog: 0.22, horse: 0.45, cow: 0.5, sheep: 0.3, hen: 0.16 };
 const SIGHT = 80;
 /** Game minutes an animal spends on one patch of grass. */
 const PATCH = 9;

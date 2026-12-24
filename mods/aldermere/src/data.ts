@@ -911,6 +911,15 @@ export const ANIMALS: AnimalSeed[] = [
       ['oatcake', 'Oatcake', 'brown'],
     ] as const
   ).map(([id, name, coat]) => ({ id: `aldermere.${id}`, kind: 'sheep', name, coat, home: 'withybrook.farm', owner: 'maud' })),
+  ...(
+    [
+      ['dot', 'Dot', 'speckled'],
+      ['ginger', 'Ginger', 'red'],
+      ['duchess', 'Duchess', 'white'],
+      ['mabel', 'Mabel', 'red'],
+      ['plum', 'Plum', 'black'],
+    ] as const
+  ).map(([id, name, coat]) => ({ id: `aldermere.${id}`, kind: 'hen', name, coat, home: 'withybrook.farm', owner: 'maud' })),
   { id: 'aldermere.gull', kind: 'horse', name: 'Gull', coat: 'grey', home: 'castle.stables', owner: 'edda' },
   { id: 'aldermere.hob', kind: 'horse', name: 'Hob', coat: 'bay', home: 'castle.stables', owner: 'rowan' },
   { id: 'aldermere.sorrel', kind: 'horse', name: 'Sorrel', coat: 'chestnut', home: 'castle.stables', owner: 'rowan' },

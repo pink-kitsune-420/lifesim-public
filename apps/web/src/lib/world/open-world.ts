@@ -66,6 +66,17 @@ export interface OutdoorDoor {
   wild?: boolean;
   /** The ground an open-air venue covers. */
   area?: { minX: number; maxX: number; minZ: number; maxZ: number };
+  /** Dug ground kept for growing things in. */
+  garden?: { x: number; z: number };
+}
+
+/** A great field. What stands in it changes with the days, so it is drawn apart from the ground it lies on. */
+export interface OutdoorField {
+  id: string;
+  x: number;
+  z: number;
+  w: number;
+  d: number;
 }
 
 export interface OutdoorChunk {
@@ -92,6 +103,9 @@ export interface OutdoorChunk {
   sunken: { id: string; x: number; z: number; what: 'wreck' | 'ruin' | 'boat' }[];
   /** Where you can cross the water. */
   bridges: { x: number; half: number }[];
+  fields: OutdoorField[];
+  /** Whether a point is on a road, a path or paving, give or take some metres. */
+  onWay: (x: number, z: number, within: number) => boolean;
   /** Its hills, with the ground they lift as it lies in the world; null when it is flat. */
   land: { patch: LandPatch; ground: PropPart[] } | null;
 }
@@ -381,6 +395,7 @@ export function buildOutdoorChunk(chunk: WorldMapChunk, patch: LandPatch | null 
   const piers: OutdoorChunk['piers'] = [];
   const moorings: OutdoorChunk['moorings'] = [];
   const sunken: OutdoorChunk['sunken'] = [];
+  const fields: OutdoorField[] = [];
   const pier = (x: number, z: number, w: number, d: number) => {
     // Each a hair above the last, where two decks meet.
     const y = 0.055 + piers.length * 0.012;
@@ -567,8 +582,9 @@ export function buildOutdoorChunk(chunk: WorldMapChunk, patch: LandPatch | null 
       wall(x - w * 0.32, z + d / 2, w * 0.36, 'x');
       for (let i = 0; i < 5; i++) put('rock', x + (rnd() - 0.4) * w, z + (rnd() - 0.4) * d, 0.5 + rnd() * 0.6, 0.6);
     } else if (lm.kind === 'field') {
-      ground.push(slab(x, z, (lm.w ?? 120) * U, (lm.h ?? 80) * U, -0.008, '#c9b968'));
-      for (let i = 0; i < 6; i++) ground.push(slab(x, z + ((i - 2.5) * (lm.h ?? 80) * U) / 6, (lm.w ?? 120) * U, 0.5, -0.004, '#b3a254'));
+      const [w, d] = [(lm.w ?? 120) * U, (lm.h ?? 80) * U];
+      ground.push(slab(x, z, w + 1.6, d + 1.6, -0.012, '#9aa75c'), slab(x, z, w, d, -0.008, '#9c7a51'));
+      fields.push({ id: `${chunk.key}:${lm.id}`, x, z, w, d });
     } else if (lm.kind === 'park') {
       const w = (lm.w ?? 90) * U;
       const d = (lm.h ?? 60) * U;
@@ -847,12 +863,11 @@ export function buildOutdoorChunk(chunk: WorldMapChunk, patch: LandPatch | null 
         for (let i = 0; i < 16; i++) put('flowers', x + (rnd() - 0.5) * w * 0.94, z + (rnd() - 0.2) * d * 0.7, 0.8, 0.7, { solid: false });
       } else if (pl.kind === 'farm') {
         ground.push(slab(x, z, w, d, 0.004, '#b7a276'), slab(x + w * 0.2, z + d * 0.16, w * 0.52, d * 0.54, 0.012, '#94723f'));
-        for (let i = 0; i < 9; i++)
-          ground.push(slab(x + w * 0.2, z + d * (0.16 + ((i - 4) * 0.54) / 9.4), w * 0.5, 0.5, 0.02, i % 2 ? '#7fa04f' : '#a9b155'));
+        doors[doors.length - 1]!.garden = { x: x + w * 0.2, z: z + d * 0.16 };
         standBuilding(`${chunk.key}:barn:${pl.placeId}`, x - w * 0.3, z + d * 0.1, 12, 9, buildBarn(12, 9, chunk.seed), pl.front);
         put('hay-rick', x - w * 0.3, z + d * 0.39, 3.2, 3.2);
         put('cart', x - w * 0.09, z - d * 0.24, 1.6, 3, { turns: 1 });
-        put('scarecrow', x + w * 0.2, z + d * 0.16, 0.7, 0.4);
+        put('scarecrow', x + w * 0.42, z + d * 0.38, 0.7, 0.4);
         // A fence along the back and the far side; the front stays open.
         for (let i = 0; i < 12; i++) put('fence', x + ((i + 0.5) / 12 - 0.5) * w, z + d / 2 - 0.2, w / 12, 0.14);
         for (let i = 0; i < 8; i++) put('fence', x + w / 2 - 0.2, z + ((i + 0.5) / 8 - 0.5) * d, d / 8, 0.14, { turns: 1 });
@@ -1029,6 +1044,13 @@ export function buildOutdoorChunk(chunk: WorldMapChunk, patch: LandPatch | null 
       (o.kind !== 'reeds' && inWater(water, o.x, o.z, o.kind === 'rock' ? -0.6 : 0.8)) ||
       paths.some((p) => distanceTo(p.pts, o.x, o.z) < p.half + (isTree(o) ? 1.2 : 0.5)));
   const kept = objects.filter((o) => !inTheWay(o));
+  const paved = chunk.landmarks.flatMap((l) => {
+    const [x, z] = at(l.x, l.y);
+    const [w, d] = [(l.w ?? 0) * U, (l.h ?? 0) * U];
+    if (l.kind === 'paving' && l.what !== 'earth') return [{ x, z, w, d }];
+    // The two walks across a park.
+    return l.kind === 'park' ? [{ x, z, w: 5.4, d }, { x, z: z - d * 0.05, w, d: 5.4 }] : []; // prettier-ignore
+  });
   if (patch) for (const o of kept) o.y = patch.at(o.x, o.z);
 
   return {
@@ -1046,6 +1068,15 @@ export function buildOutdoorChunk(chunk: WorldMapChunk, patch: LandPatch | null 
     moorings,
     sunken,
     bridges,
+    fields,
+    onWay: (px, pz, m) =>
+      runs.some((r) => {
+        const [along, across] = r.axis === 'x' ? [px, pz] : [pz, px];
+        return along > r.from - m && along < r.to + m && Math.abs(across - r.line) < roadWidth(r.kind) / 2 + m;
+      }) ||
+      paths.some((p) => distanceTo(p.pts, px, pz) < p.half + m) ||
+      paved.some((q) => Math.abs(q.x - px) < q.w / 2 + m && Math.abs(q.z - pz) < q.d / 2 + m) ||
+      fields.some((q) => Math.abs(q.x - px) < q.w / 2 + m && Math.abs(q.z - pz) < q.d / 2 + m),
     land: patch && { patch, ground },
     solids: kept
       .filter((o) => o.solid)
@@ -1277,6 +1308,16 @@ export class OpenWorld implements ChunkStreamer {
   overWater(x: number, z: number): boolean {
     const c = this.chunkAt(x, z);
     return inWater(c.water, x, z, 0.1) && !this.bridged(c, x, z);
+  }
+  /** Whether something is already there: a road, water, a doorway, or anything standing about, even flowers. */
+  inUse(x: number, z: number, within: number): boolean {
+    return this.near(x, z, within + 6).some(
+      (c) =>
+        c.onWay(x, z, within) ||
+        inWater(c.water, x, z, within + 0.5) ||
+        c.doors.some((d) => !d.openAir && Math.abs(d.x - x) < 1.6 + within && Math.abs(d.z - z) < 2 + within) ||
+        c.objects.some((o) => Math.abs(o.x - x) < o.w / 2 + within && Math.abs(o.z - z) < o.d / 2 + within),
+    );
   }
   /** Over the water on a bridge or a jetty. */
   private bridged(c: OutdoorChunk, x: number, z: number, within = 0): boolean {

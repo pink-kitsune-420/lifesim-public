@@ -55,7 +55,8 @@ export interface AnimalPose {
 }
 export const STILL: AnimalPose = { stride: 0, pace: 0, graze: 0, sit: 0, lie: 0, look: 0, tail: 0, breath: 0 };
 
-export type AnimalBody = 'dog' | 'horse' | 'cow' | 'sheep';
+export type AnimalBody = 'dog' | 'horse' | 'cow' | 'sheep' | 'hen';
+type FourLegged = Exclude<AnimalBody, 'hen'>;
 
 interface Build {
   /** Height of the back over the front and hind legs, and where along the body each pair stands. */
@@ -78,7 +79,7 @@ interface Build {
   stride: readonly [number, number];
 }
 
-const BUILDS: Record<AnimalBody, Build> = {
+const BUILDS: Record<FourLegged, Build> = {
   horse: {
     front: { y: 1.5, z: 0.5 },
     hind: { y: 1.5, z: -0.56 },
@@ -133,9 +134,10 @@ const BUILDS: Record<AnimalBody, Build> = {
   },
 };
 
+const HEN_STRIDE = [0.34, 0.8] as const;
 /** How far one stride carries it. */
 export const strideOf = (body: AnimalBody, pace: number): number => {
-  const [walk, run] = BUILDS[body].stride;
+  const [walk, run] = body === 'hen' ? HEN_STRIDE : BUILDS[body].stride;
   return pace <= 1 ? walk : walk + (run - walk) * Math.min(1, pace - 1);
 };
 
@@ -145,6 +147,7 @@ export const ANIMAL_SIZE: Record<AnimalBody, { w: number; h: number; d: number }
   cow: { w: 0.8, h: 1.55, d: 2.2 },
   sheep: { w: 0.56, h: 0.98, d: 1.15 },
   dog: { w: 0.26, h: 0.78, d: 0.95 },
+  hen: { w: 0.24, h: 0.44, d: 0.44 },
 };
 /** Where a rider's seat is on its back. */
 export const SADDLE = { y: 1.52, z: -0.02 } as const;
@@ -161,7 +164,7 @@ interface Coat {
   spots?: string;
   blaze?: string;
 }
-const COATS: Record<AnimalBody, Record<string, Coat>> = {
+const COATS: Record<FourLegged, Record<string, Coat>> = {
   horse: {
     bay: { body: '#8a5232', legs: '#3a2a24', nose: '#5a3a2c', hair: '#2e2320', hoof: '#4a4038', blaze: '#efe6d8' },
     chestnut: { body: '#a9653a', legs: '#e6d8c4', nose: '#7d4a30', hair: '#c98a50', hoof: '#7a6a58', blaze: '#f3eadc' },
@@ -218,7 +221,73 @@ const WALK = { lh: 0, lf: 0.25, rh: 0.5, rf: 0.75 };
 const TROT = { lh: 0, lf: 0.5, rh: 0.5, rf: 1 };
 const RUN = { lh: 0, lf: 0.42, rh: 0.12, rf: 0.56 };
 
+/** Feathers, wing, tail and neck of a hen. Comb and legs are the same on all of them. */
+const HENS: Record<string, { body: string; wing: string; tail: string; neck: string }> = {
+  red: { body: '#a9572f', wing: '#8d4424', tail: '#3f3230', neck: '#c97b3d' },
+  speckled: { body: '#8d8a88', wing: '#6d6a6b', tail: '#4b484c', neck: '#c9c4bb' },
+  white: { body: '#f0ebe0', wing: '#ded7c8', tail: '#e6e0d2', neck: '#f6f2e9' },
+  black: { body: '#37343c', wing: '#2b2931', tail: '#26303a', neck: '#4a3a34' },
+};
+
+/** A hen: a boat of feathers on two thin legs, with a head that stays put while the rest walks on. */
+function henShape(coatId: string, pose: AnimalPose): AnimalShape {
+  const c = HENS[coatId] ?? HENS.red!;
+  const go = Math.min(1, pose.pace);
+  const low = pose.lie * 0.115;
+  const peck = pose.graze * (0.62 + 0.38 * pose.breath);
+  const jerk = Math.sin(pose.stride * Math.PI * 4) * 0.025 * go;
+  const y = 0.2 - low + Math.abs(Math.sin(pose.stride * Math.PI * 2)) * 0.012 * go;
+  const tubes: Tube[] = [];
+  for (const side of [1, -1]) {
+    const s = step(pose.stride + (side > 0 ? 0 : 0.5), 0.6);
+    const foot: V3 = [side * 0.045, 0.012 + s.y * 0.05 * go, 0.01 + s.z * 0.13 * go];
+    if (pose.lie < 0.6)
+      tubes.push(
+        { pts: [on([side * 0.045, y - 0.05, -0.01], 0.034), on(joint([side * 0.045, y - 0.06, -0.01], foot, 0.09, 0.09, -1), 0.013), on(foot, 0.01)], c: '#d9a441' },
+        { pts: [on([foot[0], foot[1], foot[2] - 0.025], 0.008), on([foot[0], foot[1] - 0.003, foot[2] + 0.045], 0.009)], c: '#d9a441' },
+      ); // prettier-ignore
+  }
+  const barrel = tubes.length;
+  const puff = 1 + pose.lie * 0.12 + pose.breath * 0.01;
+  tubes.push({ pts: [on([0, y + 0.045, -0.12], 0.055), on([0, y + 0.005, -0.045], 0.098 * puff), on([0, y + 0.01, 0.045], 0.1 * puff), on([0, y + 0.045, 0.105], 0.07)], c: c.body }); // prettier-ignore
+  // Tail up, wings folded.
+  tubes.push({
+    pts: [on([0, y + 0.06, -0.12], 0.05), on([pose.tail * 0.01, y + 0.14, -0.18], 0.042), on([pose.tail * 0.02, y + 0.19, -0.2], 0.02)],
+    c: c.tail,
+  });
+  for (const side of [1, -1]) tubes.push({ pts: [on([side * 0.082, y + 0.035, 0.05], 0.035), on([side * 0.092, y + 0.02, -0.03], 0.042), on([side * 0.06, y + 0.045, -0.13], 0.016)], c: c.wing, soft: true }); // prettier-ignore
+  const root: V3 = [0, y + 0.055, 0.1];
+  const head = mix([Math.sin(pose.look) * 0.05, y + 0.185, 0.135 + jerk], [Math.sin(pose.look) * 0.03, 0.05, 0.235], peck);
+  const dip = lerp(0.1, 1.05, peck);
+  const f: V3 = [Math.sin(pose.look) * Math.cos(dip), -Math.sin(dip), Math.cos(pose.look) * Math.cos(dip)];
+  const brow: V3 = [0, Math.cos(dip), Math.sin(dip)];
+  const at = (z: number, x = 0, up = 0): V3 => [head[0] + f[0] * z + x * Math.cos(pose.look), head[1] + f[1] * z + brow[1] * up, head[2] + f[2] * z + brow[2] * up - x * Math.sin(pose.look)]; // prettier-ignore
+  const red = '#cc3b34';
+  tubes.push(
+    { pts: [on(root, 0.062), on(mix(root, head, 0.55), 0.043), on(head, 0.032)], c: c.neck, soft: true },
+    { pts: [on(at(-0.012, 0, 0.034), 0.01), on(at(0.006, 0, 0.046), 0.013), on(at(0.026, 0, 0.034), 0.009)], c: red },
+    { pts: [on(head, 0.035), on(at(0.018), 0.027)], c: c.neck, soft: true },
+    { pts: [on(at(0.034), 0.014), on(at(0.062, 0, -0.006), 0.005)], c: '#e0ad4b' },
+    { pts: [on(at(0.026, 0, -0.026), 0.011), on(at(0.026, 0, -0.044), 0.01)], c: red },
+  );
+  const marks: Mark[] = [1, -1].map((side) => ({
+    at: at(0.012, side * 0.03, 0.008),
+    n: [Math.cos(pose.look) * side, 0, -Math.sin(pose.look) * side] as const,
+    r: 0.0075,
+    c: '#1c1718',
+    eye: true,
+  }));
+  if (coatId === 'speckled')
+    for (let i = 0; i < 14; i++) {
+      const [t, a, side] = [((i * 5) % 14) / 14, 0.1 + ((i * 3) % 7) / 6, i % 2 ? 1 : -1];
+      const n: V3 = [Math.cos(a) * side, Math.sin(a), 0];
+      marks.push({ at: [n[0] * 0.097, y + n[1] * 0.097, -0.09 + t * 0.17], n, r: 0.011, c: '#e9e4da', skin: true });
+    }
+  return { tubes, barrel, marks };
+}
+
 export function animalShape(body: AnimalBody, coatId: string, pose: AnimalPose): AnimalShape {
+  if (body === 'hen') return henShape(coatId, pose);
   const b = BUILDS[body];
   const coat = COATS[body][coatId] ?? Object.values(COATS[body])[0]!;
   const tubes: Tube[] = [];

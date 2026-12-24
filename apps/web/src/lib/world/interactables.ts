@@ -33,6 +33,7 @@ import { formatMoney, type Game, type Place } from '@lifesim/engine';
 import { reachTo } from './surfaces';
 import type { ActivityStation } from './activity-stations';
 import type { OutdoorDoor } from './open-world';
+import { bedSays, bedWants, savedBed } from './growing';
 import { PUBLIC_BOAT, rideBlocked } from './street-things';
 import type { RideSpec } from './vehicles';
 import { SEARCH_M, type WorldController } from './world-controller';
@@ -56,6 +57,7 @@ export interface Interactable {
     | 'foe'
     | 'teach'
     | 'water'
+    | 'bed'
     | 'sunken';
   label: string;
   detail?: string;
@@ -71,6 +73,8 @@ export interface Interactable {
   portal?: WorldPortal;
   spec?: RideSpec;
   surface?: Surface;
+  /** What the game is told is within arm's reach. */
+  beside?: string[];
   /** Something else to do about it than what the button says. */
   more?: string;
   /** Something that has to be held down, so that nobody does it by mistake. */
@@ -109,7 +113,13 @@ export function describeDoor(game: Game, door: OutdoorDoor, ctrl: WorldControlle
   return { ...base, detail: closed ?? (fare > 0 ? `${ride!.spec.label} so far: ${formatMoney(fare)}` : 'Open'), blocked: closed };
 }
 
-const REACH = { person: 1.9, station: 1.55, item: 1.5, seat: 1.5, surface: 0.85 } as const;
+/** Every bed here at once. */
+export const ALL_BEDS = '#all';
+/** How far someone stands from the boards of a bed. */
+const offBed = (t: { x: number; z: number; w: number; d: number }, me: { x: number; z: number }) =>
+  Math.hypot(Math.max(0, Math.abs(t.x - me.x) - t.w / 2), Math.max(0, Math.abs(t.z - me.z) - t.d / 2));
+
+const REACH = { bed: 0.75, person: 1.9, station: 1.55, item: 1.5, seat: 1.5, surface: 0.85 } as const;
 
 /**
  * What can be used from where the player stands, nearest first. With `everything`, the whole room counts as in
@@ -262,6 +272,32 @@ function nearby(game: Game, ctrl: WorldController, everything: boolean): Interac
       });
     }
   }
+  const beds = ctrl.getLooseThings().filter((t) => t.kind === 'bed' && offBed(t, me) <= reach(REACH.bed));
+  beds.sort((a, b) => offBed(a, me) - offBed(b, me));
+  // Where you choose instead of walking, a garden is one thing.
+  if (everything && beds.length) {
+    const says = beds.map((t) => bedWants(game, savedBed(game, t.id)!).verb);
+    const count = (verb: string, what: string) => (says.includes(verb) ? [`${says.filter((v) => v === verb).length} ${what}`] : []);
+    const detail = [...count('Pick', 'ready'), ...count('Water', 'thirsty'), ...count('Weed', 'weedy'), ...count('Sow', 'empty')].join(', ');
+    out.push({ id: 'bed:all', kind: 'bed', label: 'The beds', detail: detail || 'Growing', verb: 'See to', x: beds[0]!.x, z: beds[0]!.z, blocked: null, target: ALL_BEDS, beside: beds.map((t) => t.id) }); // prettier-ignore
+  } else
+    for (const t of beds) {
+      const bed = savedBed(game, t.id);
+      if (bed)
+        out.push({
+          id: `bed:${t.id}`,
+          kind: 'bed',
+          label: t.label,
+          detail: bedSays(game, bed),
+          verb: bedWants(game, bed).verb,
+          x: t.x,
+          z: t.z,
+          blocked: null,
+          target: t.id,
+          beside: beds.map((q) => q.id),
+          ...(bed.crop ? { more: 'More…' } : {}),
+        });
+    }
   for (const t of ctrl.getLooseThings()) {
     if (t.kind === 'item' && far(t) <= reach(REACH.item))
       out.push({ id: `item:${t.id}`, kind: 'item', label: t.label, verb: 'Pick up', x: t.x, z: t.z, blocked: null, target: t.id });
@@ -377,6 +413,7 @@ function nearby(game: Game, ctrl: WorldController, everything: boolean): Interac
     way: 0,
     hatch: 0,
     seat: 0,
+    bed: 0,
     vehicle: 0,
     door: 0,
     animal: 0,

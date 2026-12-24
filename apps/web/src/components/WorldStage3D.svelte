@@ -65,6 +65,7 @@
   import { FightFx3D, FightGear3D, type Armed } from '../lib/world/fight-gear';
   import { leanOf, type Lean } from '../lib/world/gait-body';
   import { fightBody, outOf, type FightBody } from '../lib/world/fight-body';
+  import { Fields3D } from '../lib/world/fields-3d';
   import { LooseThings3D } from '../lib/world/loose-things-3d';
   import { ShadowsBelow } from '../lib/world/shadows-below';
   import { StreetMovers3D } from '../lib/world/street-movers-3d';
@@ -284,6 +285,7 @@
   let ceilingLamp: THREE.PointLight | null = null;
   let streetScene: StreetScene | null = null;
   const looseThings = new LooseThings3D();
+  const fields = new Fields3D();
   const movers3D = new StreetMovers3D();
   const animals3D = new Animals3D();
   const actProps3D = new ActProps3D();
@@ -1567,6 +1569,9 @@
       if (below.mesh.parent !== scene) scene.add(below.mesh);
       if (worldMats && looseThings.update(worldCtrl.getLooseThings(), worldMats)) styleDirty = true;
       if (looseThings.group.parent !== scene) scene.add(looseThings.group);
+      if (worldMats && fields.update(session.game!, worldCtrl.isOutside ? worldCtrl.getOpenWorld() : null, player.x, player.z, worldMats))
+        styleDirty = true;
+      if (fields.group.parent !== scene) scene.add(fields.group);
       if (worldMats && movers3D.update(worldCtrl.getStreetMovers(), worldMats)) styleDirty = true;
       if (movers3D.group.parent !== scene) scene.add(movers3D.group);
       if (worldMats && animals3D.update([...worldCtrl.getAnimals(), ...lifted(worldCtrl)], worldMats)) styleDirty = true;
@@ -1773,6 +1778,7 @@
     cancelAnimationFrame(rafId);
     street.record();
     looseThings.clear();
+    fields.clear();
     movers3D.clear();
     animals3D.clear();
     actProps3D.clear();

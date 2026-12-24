@@ -118,6 +118,7 @@ describe('animal bodies', () => {
       ['horse', 'grey'],
       ['cow', 'red'],
       ['sheep', 'white'],
+      ['hen', 'speckled'],
     ] as const)
       for (const pace of [0, 1, 2])
         for (let stride = 0; stride < 1; stride += 0.125) {

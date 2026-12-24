@@ -218,6 +218,12 @@ export const animals: ModDefinition = {
         const text = k && label(a, k);
         return text ? [{ key: a.id, label: text }] : [];
       });
+    /** Those of its kind and owner here that have something to give now. */
+    const flock = (g: Game, who: Id, a: Animal): Animal[] =>
+      animalsHere(g, who).filter((b) => {
+        const gives = b.kind === a.kind && b.owner === a.owner ? kindOf(g, b)?.gives : undefined;
+        return !!gives && needsOf(g, b).food >= 25 && (b.gave ?? -Infinity) + gives.everyHours * 60 <= g.world.time;
+      });
     const calm = (ctx: ActionCtx) => (theirs(ctx).ridden ? 'Get down first.' : true);
     const some = (ctx: ActionCtx) => !!ctx.actor.isPlayer && animalsHere(ctx.game, ctx.actor.id).length > 0;
     const learn = (game: Game, who: Id, points: number) => {
@@ -315,14 +321,25 @@ export const animals: ModDefinition = {
     api.action({
       ...base,
       id: 'animals.gather',
-      label: 'Milk or shear',
-      variants: (ctx) => each(ctx, (a, k) => (k.gives ? `${k.gives.label} ${a.name}` : null)),
+      label: 'Milk, shear or collect eggs',
+      variants(ctx) {
+        const first = new Set<string>();
+        return each(ctx, (a, k) => {
+          if (!k.gives) return null;
+          if (!k.gives.together) return `${k.gives.label} ${a.name}`;
+          // One round for the whole flock.
+          if (first.has(k.id)) return null;
+          first.add(k.id);
+          return k.gives.label;
+        });
+      },
       available(ctx) {
         const { game: g, actor } = ctx;
         const a = theirs(ctx);
         const gives = kindOf(g, a)!.gives!;
         if (a.owner && a.owner !== actor.id && !g.rel(actor.id, a.owner).flags.knowsName)
           return `${a.name} belongs to someone you don't know. Ask first.`;
+        if (gives.together) return flock(g, actor.id, a).length ? true : 'They have laid all they are going to today.';
         if (bondOf(a, actor.id) < 10) return `${a.name} won't stand still for a stranger.`;
         if (needsOf(g, a).food < 25) return `${a.name} needs feeding first.`;
         const left = (a.gave ?? -Infinity) + gives.everyHours * 60 - g.world.time;
@@ -334,12 +351,19 @@ export const animals: ModDefinition = {
         const { game: g, actor } = ctx;
         const a = theirs(ctx);
         const gives = kindOf(g, a)!.gives!;
-        tend(g, a, actor.id, { needs: { food: -8, company: 5 }, bond: 2, set: { gave: g.world.time } });
+        const all = gives.together ? flock(g, actor.id, a) : [a];
+        for (const each of all)
+          tend(g, each, actor.id, {
+            needs: { food: gives.together ? -2 : -8, company: 5 },
+            bond: gives.together ? 1 : 2,
+            set: { gave: g.world.time },
+          });
         // What is not yours, you get a share of.
-        const share = a.owner && a.owner !== actor.id ? Math.max(1, Math.floor(gives.qty / 2)) : gives.qty;
+        const qty = gives.qty * all.length;
+        const share = a.owner && a.owner !== actor.id ? Math.max(1, Math.floor(qty / 2)) : qty;
         g.give(actor.id, gives.item, share);
         learn(g, actor.id, 2);
-        g.narrate(share < gives.qty ? `${gives.done} You keep a share and leave the rest on the step.` : gives.done, 'good');
+        g.narrate(share < qty ? `${gives.done} You keep a share and leave the rest on the step.` : gives.done, 'good');
       },
     });
 

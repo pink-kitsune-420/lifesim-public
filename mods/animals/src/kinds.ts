@@ -5,7 +5,7 @@ export interface AnimalKind {
   id: Id;
   label: string;
   /** The body the views draw: one of the built-in shapes. */
-  body: 'dog' | 'horse' | 'cow' | 'sheep';
+  body: 'dog' | 'horse' | 'cow' | 'sheep' | 'hen';
   /** Coats to choose from, by the names the views know. */
   coats: readonly string[];
   /** Hours a full belly lasts. */
@@ -20,8 +20,8 @@ export interface AnimalKind {
   followsAt: number;
   /** Can be ridden by someone it knows this well. */
   ride?: { trustedAt: number; minutesPerKm: number };
-  /** What it gives when looked after. */
-  gives?: { item: Id; qty: number; everyHours: number; label: string; done: string; minutes: number };
+  /** What it gives when looked after. `together`: one round sees to every one of its kind here, and no trust is needed. */
+  gives?: { item: Id; qty: number; everyHours: number; label: string; done: string; minutes: number; together?: boolean };
   /** Runs after a thrown stick. */
   fetches?: boolean;
   price: number;
@@ -106,6 +106,29 @@ export const KINDS: readonly AnimalKind[] = [
     soldAt: 'livestock',
     names: ['Nettle', 'Burdock', 'Dumpling', 'Cloud', 'Teasel', 'Oatcake', 'Button'],
     likes: ['deep in the wool', 'on the nose', 'under the chin'],
+  },
+  {
+    id: 'hen',
+    label: 'Hen',
+    body: 'hen',
+    coats: ['red', 'speckled', 'white', 'black'],
+    lastsHours: 30,
+    eats: ['oats', 'barley-sheaf', 'wheat-sheaf', 'hay'],
+    grazes: true,
+    followsAt: 60,
+    gives: {
+      item: 'ing.eggs',
+      qty: 1,
+      everyHours: 22,
+      label: 'Collect the eggs',
+      done: 'Warm eggs, one of them somewhere no sensible hen would have put it.',
+      minutes: 10,
+      together: true,
+    },
+    price: 8,
+    soldAt: 'livestock',
+    names: ['Pepper', 'Dot', 'Ginger', 'Henrietta', 'Speck', 'Duchess', 'Mabel', 'Plum'],
+    likes: ['on the back', 'under the wing', 'on the breast'],
   },
 ];
 

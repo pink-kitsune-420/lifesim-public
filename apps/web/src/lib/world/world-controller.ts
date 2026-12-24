@@ -1,4 +1,5 @@
 import type { Duel } from './duel';
+import { bedsAround } from './growing';
 import { scuffleStance, squaredUp } from './scuffle';
 import { FightFx } from './fight-fx';
 import type { Stance } from './fight-body';
@@ -535,6 +536,9 @@ function walkSpace(zone: InteriorZone): GarmentSpace {
 /** How far apart people stand to talk. */
 const TALK_GAP = 1.15;
 
+/** What someone does with their hands while standing at an animal or a bed. */
+const TENDING = new Set(['petting', 'petting-low', 'gardening', 'watering']);
+
 export class WorldController {
   readonly game: Game;
   private zone!: InteriorZone;
@@ -834,20 +838,23 @@ export class WorldController {
       this.outside.open.version,
       this.game.player.location,
       flags.boats,
+      flags.beds,
+      flags.weather,
       ...this.tileNow(),
     ];
     if (!this.loose || key.some((k, i) => k !== this.loose!.key[i])) {
       const { open } = this.outside;
       open.parked = [];
       const vehicles = mine ? [...parkedVehicles(this.game, open), ...publicBoats(this.game, open, this.player.x, this.player.z)] : [];
-      this.loose = { key, list: [...vehicles, ...thingsOnGround(this.game, open, this.zone), ...this.hatchOutside()] };
+      const beds = mine ? bedsAround(this.game, open, this.player.x, this.player.z) : [];
+      this.loose = { key, list: [...vehicles, ...beds, ...thingsOnGround(this.game, open, this.zone), ...this.hatchOutside()] };
       const boxOf = (v: LooseThing) => {
         const along = Math.abs(Math.sin(v.yawRad)) > 0.7;
         const [w, d] = along ? [v.d, v.w] : [v.w, v.d];
         return { minX: v.x - w / 2, maxX: v.x + w / 2, minZ: v.z - d / 2, maxZ: v.z + d / 2, heightM: v.h };
       };
-      // Cars are in the way; bikes lean against something.
-      open.parked = vehicles.filter((v) => v.w > 1 && !v.spec?.by).map(boxOf);
+      // Cars and beds are in the way; bikes lean against something.
+      open.parked = [...vehicles.filter((v) => v.w > 1 && !v.spec?.by).map(boxOf), ...beds.map((b) => ({ ...boxOf(b), heightM: 0.45 }))];
       open.afloat = vehicles.filter((v) => v.spec?.by === 'boat').map(boxOf);
     }
     return this.loose.list;
@@ -914,7 +921,7 @@ export class WorldController {
     } else this.touching = null;
     if (this.tending && (this.tending.left -= dt) <= 0) {
       this.tending = null;
-      if (this.player.motion === 'petting' || this.player.motion === 'petting-low') this.player.motion = undefined;
+      if (TENDING.has(this.player.motion ?? '')) this.player.motion = undefined;
     }
   }
 
@@ -938,6 +945,26 @@ export class WorldController {
       vz: 0,
       motion: seen.h < 1 ? 'petting-low' : 'petting',
     });
+  }
+
+  /** Turn to something on the ground and work at it. */
+  workAt(x: number, z: number, motion: 'gardening' | 'watering', seconds = 3.2): void {
+    if (this.outside.ride) return;
+    this.walkWaypoints = [];
+    this.tending = { id: '', left: seconds };
+    Object.assign(this.player, {
+      yawRad: Math.atan2(x - this.player.x, z - this.player.z),
+      posture: 'stand' as const,
+      locomotion: 'idle' as const,
+      vx: 0,
+      vz: 0,
+      motion,
+    });
+  }
+
+  /** Go on with what their hands are doing, for as long as it is asked. */
+  keepAtIt(): void {
+    if (this.tending && this.tending.left > 0) this.tending.left = Math.max(this.tending.left, 0.4);
   }
 
   /** Throw a stick ahead for a dog to bring back. */

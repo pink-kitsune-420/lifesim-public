@@ -306,6 +306,7 @@
         else
           paintVnBackdrop(
             ctx,
+            session.game!,
             zone,
             worldCtrl.getOpenWorld(),
             worldCtrl.getPlayer(),

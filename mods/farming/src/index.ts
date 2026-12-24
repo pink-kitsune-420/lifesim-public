@@ -60,7 +60,7 @@ export const farming: ModDefinition = {
     for (const i of [...CROPS.map(seedItem), ...PRODUCE]) if (!api.content.items.has(i.id)) api.item(i);
     const goods = api.registry<TradeGoods>('trade-goods');
     const buyers = ['shop:groceries', 'market'];
-    for (const id of new Set([...CROPS.flatMap((c) => c.yields.map((y) => y.item)), 'fresh-milk', 'raw-wool', 'egg'])) goods.add({ id, buyers });
+    for (const id of new Set([...CROPS.flatMap((c) => c.yields.map((y) => y.item)), 'fresh-milk', 'raw-wool', 'ing.eggs'])) goods.add({ id, buyers });
     for (const r of RECIPES) api.registry<RecipeDef>('recipes').add(r);
     registerActionCategory(api, { id: 'Farming', group: 'living', order: 123, description: 'Sowing, looking after and picking what you grow' });
     api.worldOption({

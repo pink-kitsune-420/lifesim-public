@@ -25,8 +25,8 @@ import type { InteriorZone } from './world-controller';
 export interface LooseThing {
   /** Changes whenever it has to be redrawn. */
   key: string;
-  kind: 'vehicle' | 'item' | 'hatch';
-  /** Vehicle uid or pile id. */
+  kind: 'vehicle' | 'item' | 'hatch' | 'bed';
+  /** Vehicle uid, pile id or bed id. */
   id: string;
   label: string;
   x: number;

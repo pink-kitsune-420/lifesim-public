@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { fieldRows, type FieldRow } from './paint-fields-2d';
   import { skylineAt } from '../../lib/world/skyline';
   import { talkPartnerOf } from '../../lib/world/world-talk';
   import { onDestroy, onMount, untrack } from 'svelte';
@@ -1131,6 +1132,8 @@
       const lamps: { x: number; y: number; r: number; c?: string; lies?: number }[] = [];
       /** Everything standing on the floor, far to near, with characters in between. */
       const layers: Layer[] = [];
+      /** Rows of standing corn, which lie across the picture from every side. */
+      let corn: FieldRow[] = [];
       /** Draws what belongs to this storey, where it isn't cut away for the other one. */
       let within = (draw: () => void) => draw();
       /** The same for what belongs to the other one. */
@@ -1262,6 +1265,14 @@
             lamps.push({ x: projX(proj, b.x), y: projY(proj, o.y, b.z), r: 4.2 * s, lies: Math.max(0.2, kz) });
           }
         }
+        // Standing corn, row by row, so that people walk in it and not on it.
+        if (!cutAt)
+          corn = fieldRows(
+            ctx,
+            session.game!,
+            near.flatMap((c) => c.fields),
+            { proj, width: cw, height: ch, turn, spin, lift, from: zEnd, haze: (z) => ({ air, k: hazeOf(z) }) },
+          ).sort((p, q) => p.z - q.z);
         for (const st of stations) {
           const at = turnPoint(st.x, st.z, turn);
           const p = spun(spin, at.x, at.z);
@@ -1832,12 +1843,19 @@
           standing.map(({ solid, draw }) => ({ ...solid, draw })),
           sx,
           sz,
-        ))
+        )) {
+          // Whatever is small enough to stand among the corn has the rows behind it drawn first.
+          if (corn.length) {
+            const b = spunBox(spin, l);
+            const behind = b.z - (l.w > 3 || l.d > 3 ? b.d / 2 : 0);
+            while (corn.length && corn[0]!.z < behind) corn.shift()!.draw();
+          }
           l.draw();
+        }
+        for (const row of corn) row.draw();
         for (const l of layers) if (l.z >= 1e6) l.draw();
       } else {
-        layers.sort((p, q) => p.z - q.z);
-        for (const l of layers) l.draw();
+        for (const l of [...layers, ...corn].sort((p, q) => p.z - q.z)) l.draw();
       }
       if (cleared.size > 1500) cleared.clear();
       const dark = !!seen.plan?.theme.dark;

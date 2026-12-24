@@ -1,7 +1,7 @@
 <script lang="ts">
   import type { StreetState } from '../../lib/world/street.svelte';
 
-  // How the animal beside you is doing, and everything you can do for it. The same in every view.
+  // How the animal or the bed of soil beside you is doing, and everything you can do for it. The same in every view.
   let { street, compact = false }: { street: StreetState; compact?: boolean } = $props();
 </script>
 
@@ -22,7 +22,7 @@
       <button type="button" onclick={() => (street.caring = null)}>Done</button>
     </div>
     <ul class="needs">
-      {#each [...c.needs, { label: 'Bond', value: c.bond }] as n (n.label)}
+      {#each [...c.needs, ...(c.bond === undefined ? [] : [{ label: 'Bond', value: c.bond }])] as n (n.label)}
         <li>
           <span>{n.label}</span>
           <meter min="0" max="100" low="30" high="60" optimum="100" value={n.value} aria-label="{n.label}: {Math.round(n.value)} of 100"></meter>
@@ -30,9 +30,10 @@
       {/each}
     </ul>
     <ul class="do">
+      {#if !c.choices.length}<li class="none">{c.none ?? 'Nothing to do right now.'}</li>{/if}
       {#each c.choices as o (o.key)}
         <li>
-          <button type="button" disabled={!!o.reason || street.busy} title={o.reason ?? o.label} onclick={() => street.tendAnimal(o.key, c.id)}>
+          <button type="button" disabled={!!o.reason || street.busy} title={o.reason ?? o.label} onclick={() => street.tend(o.key, c.id)}>
             {o.label}
             {#if o.reason}<small>{o.reason}</small>{/if}
           </button>

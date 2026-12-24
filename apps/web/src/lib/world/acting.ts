@@ -154,6 +154,8 @@ const HELD: Record<string, readonly [from: SkeletonPose, to: SkeletonPose, secon
   hovering: [hang(0), hang(1), 2.8],
   petting: [stroke(0), stroke(1), 1.5],
   'petting-low': [crouch(0), crouch(1), 1.3],
+  gardening: [crouch(0.3), crouch(2.4), 1.1],
+  watering: [stroke(0.8), stroke(1.6), 1.8],
 };
 
 /** Two poses to go back and forth between, how many seconds a round takes, and how much of it is spent at the first. */

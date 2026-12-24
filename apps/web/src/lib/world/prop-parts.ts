@@ -164,6 +164,18 @@ export function shade(hex: string, amount: number): string {
     .join('')}`;
 }
 
+/** Part of the way from one hex colour to another. */
+export function mix(from: string, to: string, k: number): string {
+  const [a, b] = [hexToRgb(from), hexToRgb(to)];
+  return `#${a
+    .map((v, i) =>
+      Math.round(v + (b[i]! - v) * k)
+        .toString(16)
+        .padStart(2, '0'),
+    )
+    .join('')}`;
+}
+
 /** Small seeded generator: the same place always looks the same. */
 export function seededRandom(seed: number): () => number {
   let s = seed >>> 0 || 1;
