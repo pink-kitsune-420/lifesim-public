@@ -44,7 +44,7 @@
     return garmentTargets(garmentSurfaces(game), garmentPieces(game), room, plan);
   });
   const current = $derived(targets.find((t) => t.id === chosen) ?? targets.find((t) => t.copies.length) ?? targets[0]!);
-  const space = $derived(garmentSpace(room?.name ?? place.name, room?.kind ?? '', plan ? plan.w / plan.h : 1.25, targets, color));
+  const space = $derived(garmentSpace(room?.name ?? place.name, room?.kind ?? '', plan ? (plan.aspect ?? plan.w / plan.h) : 1.25, targets, color));
   let show3d = $state(false);
   let failed = $state(false);
   let projected = $state<{ x: number; y: number }[]>([]);

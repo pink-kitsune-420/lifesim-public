@@ -24,12 +24,16 @@ export interface WorldAABB {
 export interface WorldPortal {
   id: string;
   label: string;
-  kind: 'door' | 'exit' | 'travel';
+  /** `stairs` are walked, and lead to `targetRoomId` part of the way along. */
+  kind: 'door' | 'exit' | 'travel' | 'stairs';
   x: number;
   z: number;
   radiusM: number;
   targetRoomId?: string;
   targetPlaceId?: string;
+  /** stairs: a spot well along them, to walk to. */
+  away?: { x: number; z: number };
+  up?: boolean;
 }
 
 export interface ZoneProvider {

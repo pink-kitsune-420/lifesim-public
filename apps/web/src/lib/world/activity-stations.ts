@@ -92,7 +92,21 @@ export function buildRoomActivityStations(place: Place, room: RoomDef, zone: Int
     stations.push({ ...partial, roomId: room.id, x: safe.x, z: safe.z });
   };
 
-  if (kind === 'kitchen' || room.id === 'kitchen') {
+  if (kind === 'cellar' || kind === 'crypt' || kind === 'dungeon' || kind === 'loft') {
+    add({
+      id: `${room.id}:rest`,
+      label: kind === 'loft' ? 'Sit and look out' : 'Sit and listen',
+      kind: 'minigame',
+      furnitureType: 'couch',
+      x: w * 0.24,
+      z: d * 0.24,
+      radiusM: 1.2,
+      posture: 'sit',
+      mechanic: 'observe',
+      minigameSpec: minigameForMechanic('observe'),
+      seats: 1,
+    });
+  } else if (kind === 'kitchen' || room.id === 'kitchen') {
     add({
       id: `${room.id}:stove`,
       label: 'Cook at Stove & Counter',

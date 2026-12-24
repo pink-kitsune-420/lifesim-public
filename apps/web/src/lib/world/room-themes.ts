@@ -21,6 +21,9 @@ export type RoomTemplateKind =
   | 'hall'
   | 'chapel'
   | 'stable'
+  | 'cellar'
+  | 'dungeon'
+  | 'loft'
   | 'outdoors';
 
 export interface RoomThemePalette {
@@ -304,6 +307,44 @@ export const ROOM_THEME_PRESETS: Record<RoomTemplateKind, RoomThemePalette> = {
     finish: 'timber',
     floor: 'earth',
   },
+  cellar: {
+    templateKind: 'cellar',
+    floorHex: '#8d8880',
+    floorAccentHex: '#77726b',
+    wallHex: '#9c7a68',
+    trimHex: '#6b5145',
+    ceilingHex: '#5d4a40',
+    hasWindow: false,
+    isOutdoor: false,
+    dark: true,
+    finish: 'stone',
+    floor: 'flags',
+  },
+  dungeon: {
+    templateKind: 'dungeon',
+    floorHex: '#807a72',
+    floorAccentHex: '#6b665f',
+    wallHex: '#8b857c',
+    trimHex: '#5f5a53',
+    ceilingHex: '#4c4843',
+    hasWindow: false,
+    isOutdoor: false,
+    dark: true,
+    finish: 'stone',
+    floor: 'flags',
+  },
+  loft: {
+    templateKind: 'loft',
+    floorHex: '#94714f',
+    floorAccentHex: '#775839',
+    wallHex: '#cbbfa6',
+    trimHex: '#6b5138',
+    ceilingHex: '#7a6248',
+    hasWindow: false,
+    isOutdoor: false,
+    finish: 'stone',
+    floor: 'boards',
+  },
   outdoors: {
     templateKind: 'outdoors',
     floorHex: '#6f9b64',
@@ -348,6 +389,9 @@ const MEDIEVAL: Partial<Record<RoomTemplateKind, Look>> = {
   smithy: { ...MASONRY, wallHex: '#958d84', floor: 'earth', floorHex: '#7d6f60', floorAccentHex: '#6d6054' },
   stable: { ...COTTAGE, wallHex: '#b9966c', floor: 'earth', floorHex: '#b0935f', floorAccentHex: '#c9ac6c' },
   hall: MASONRY,
+  cellar: { ...MASONRY, wallHex: '#a59d90' },
+  dungeon: { ...MASONRY, wallHex: '#8d877e', floorHex: '#827c73', floorAccentHex: '#6e6961' },
+  loft: { ...MASONRY, wallHex: '#bdb4a2', floor: 'boards', floorHex: '#8a6848' },
   chapel: { ...MASONRY, wallHex: '#cfc9bb', trimHex: '#a09786' },
 };
 
@@ -374,6 +418,8 @@ export function resolveRoomTemplateKind(place: Place | undefined, room: RoomDef)
   // The room's own kind wins over the place name: the kitchen of a "Two-bed flat" is still a kitchen.
   const own = `${room.id} ${room.kind}`.toLowerCase();
   if (room.kind === 'cave' || room.kind === 'smithy' || room.kind === 'hall' || room.kind === 'chapel' || room.kind === 'stable') return room.kind;
+  if (room.kind === 'cellar' || room.kind === 'dungeon' || room.kind === 'loft') return room.kind;
+  if (room.kind === 'crypt') return 'cellar';
   if (/\bkitchen\b/.test(own)) return 'kitchen';
   if (/\b(bathroom|locker)\b/.test(own)) return 'bathroom';
   if (/\bstudy\b/.test(own)) return 'study';

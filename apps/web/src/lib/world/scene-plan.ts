@@ -13,6 +13,7 @@ import {
   isOwnableShape,
 } from './prop-parts';
 import { roomTheme, resolveRoomTemplateKind, type RoomTemplateKind, type RoomThemePalette } from './room-themes';
+import { approachOf, guardsOf, type Flight } from './stairs';
 import type { WorldAABB, WorldPortal } from './world-interfaces';
 
 /** Interior wall height in metres, shared by every view. */
@@ -61,6 +62,7 @@ const PROP_GLOW: Partial<Record<PropKind, { r: number; c?: string; up?: number }
   'glow-worms': { r: 2.6, c: '104, 208, 226', up: 0.5 },
   forge: { r: 3.2, c: '255, 158, 84', up: 0.35 },
   altar: { r: 2, up: 0.8 },
+  lantern: { r: 3.4, c: '255, 176, 96', up: 0.2 },
   'stained-glass': { r: 2.4, c: '214, 190, 232', up: 0.5 },
 };
 /** Fires and candles, where a modern room has none. */
@@ -80,6 +82,8 @@ export interface ScenePlanInput {
   room: RoomDef;
   bounds: WorldAABB;
   portals: readonly WorldPortal[];
+  /** Stairs along the sides, beyond `bounds`. */
+  flights?: readonly Flight[];
   stations: readonly ActivityStation[];
   /** Furniture the room layout already reserves floor for. */
   fixtures: readonly { type: string; x: number; z: number; w: number; d: number }[];
@@ -121,12 +125,24 @@ const partsHeight = (parts: readonly PropPart[]) => parts.reduce((m, p) => Math.
 
 /** Furnish one room. Pure and deterministic: every view asks for the same plan and gets the same room. */
 export function buildScenePlan(input: ScenePlanInput): ScenePlan {
-  const { kit, place, room, bounds, portals, stations, fixtures, owned = [] } = input;
+  const { kit, place, room, bounds, flights = [], stations, fixtures, owned = [] } = input;
+  const portals = [
+    ...input.portals.filter((p) => p.kind !== 'stairs'),
+    // The way to the stairs stays clear too.
+    ...flights.map((f) => ({ id: f.portalId, kind: 'stairs' as const, ...approachOf(f) })),
+  ];
   const templateKind = resolveRoomTemplateKind(place, room);
   const theme = roomTheme(templateKind, kit);
   const colors = propColorsFor(templateKind, kit);
+  const below = templateKind === 'cellar' || templateKind === 'dungeon';
   /** Rooms with nothing in them but what they are for. */
-  const special = templateKind === 'smithy' || templateKind === 'hall' || templateKind === 'chapel' || templateKind === 'stable';
+  const special =
+    templateKind === 'smithy' ||
+    templateKind === 'hall' ||
+    templateKind === 'chapel' ||
+    templateKind === 'stable' ||
+    below ||
+    templateKind === 'loft';
   const seed = hashText(`${place.id}:${room.id}`);
   const rnd = seededRandom(seed);
   const { minX, maxX, minZ, maxZ } = bounds;
@@ -171,6 +187,7 @@ export function buildScenePlan(input: ScenePlanInput): ScenePlan {
   // Doors sit on the wall nearest their trigger.
   const doors: { x: number; z: number; wall: NonNullable<PlacedProp['wall']> }[] = [];
   for (const p of portals) {
+    if (p.kind === 'stairs') continue;
     const gaps = [
       { wall: 'back' as const, d: p.z - minZ },
       { wall: 'left' as const, d: p.x - minX },
@@ -299,6 +316,9 @@ export function buildScenePlan(input: ScenePlanInput): ScenePlan {
           add('flat-rock', s.x, s.z - 0.1, 1.2, 0.75, { ...o, solid: false });
           break;
         }
+        if (below) for (const f of [0.32, 0.68]) add('lantern', minX + W * f, minZ, 0.24, 0.3, { y: 1.45, solid: false, wall: 'back' });
+        if (templateKind === 'loft')
+          for (const f of [0.12, 0.5, 0.9]) add('arrow-slit', minX + W * f, minZ, 0.5, 0.05, { y: 1.05, solid: false, wall: 'back' });
         if (special) {
           add('bench', s.x, s.z - 0.1, 1.5, 0.45, { ...o, solid: false });
           break;
@@ -467,6 +487,27 @@ export function buildScenePlan(input: ScenePlanInput): ScenePlan {
       [0.76, 0.8],
     ] as const)
       fit(kind, minX + W * fx, minZ + D * fz, 1.5, 0.5);
+  }
+  if (templateKind === 'dungeon') {
+    fit('straw-bed', minX + W * 0.2, backZ(0.75), 1.7, 0.75) ?? back('straw-bed', 0.3, 1.5, 0.7);
+    for (const f of [0.2, 0.74]) fitNear('cell-bars', minX + W * f, minZ + D * 0.44, Math.min(1.8, W * 0.3), 0.1);
+    back('barrels', 0.88, 0.9, 0.6);
+  } else if (templateKind === 'cellar' && k === 'crypt') {
+    for (const [fx, fz] of [
+      [0.24, 0.3],
+      [0.72, 0.3],
+      [0.24, 0.7],
+    ] as const)
+      fitNear('tomb', minX + W * fx, minZ + D * fz, 1.7, 0.72);
+  } else if (templateKind === 'cellar') {
+    const cask: PropKind = kit ? 'barrels' : 'kegs';
+    for (const f of [0.18, 0.46, 0.74]) back(cask, f, 1.2, 0.7);
+    fitNear('chest', minX + W * 0.2, minZ + D * 0.66, 0.9, 0.5);
+    side('crates', 'right', 0.36, 1.1, 0.7) ?? side('crates', 'left', 0.36, 1.1, 0.7);
+  } else if (templateKind === 'loft') {
+    if (/ring|bell/i.test(room.name)) fitNear('bell-ropes', minX + W * 0.5, minZ + D * 0.5, 1.4, 0.5);
+    back('chest', 0.24, 0.9, 0.5);
+    back('barrels', 0.78, 1, 0.64);
   }
   if (kit) furnishKit();
   if (place.kind === 'laundrette') for (const f of [0.2, 0.55, 0.85]) back('washer', f, 1.4, 0.6);
@@ -653,8 +694,11 @@ export function buildScenePlan(input: ScenePlanInput): ScenePlan {
     ...(kit ? { kit } : {}),
     props,
     rug,
-    colliders: props
-      .filter((p) => p.solid)
-      .map((p) => ({ minX: p.x - p.w / 2, maxX: p.x + p.w / 2, minZ: p.z - p.d / 2, maxZ: p.z + p.d / 2, heightM: p.h })),
+    colliders: [
+      ...props
+        .filter((p) => p.solid)
+        .map((p) => ({ minX: p.x - p.w / 2, maxX: p.x + p.w / 2, minZ: p.z - p.d / 2, maxZ: p.z + p.d / 2, heightM: p.h })),
+      ...flights.flatMap((f) => guardsOf(f, bounds)),
+    ],
   };
 }

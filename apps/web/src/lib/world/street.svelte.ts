@@ -299,7 +299,7 @@ export class StreetState {
     if (i.kind === 'station' || i.kind === 'person') return false;
     if (i.blocked) this.notice = i.blocked;
     else if (i.kind === 'door') void this.enter(i.target);
-    else if (i.kind === 'way') this.usePortal(i.portal!);
+    else if (i.kind === 'way') this.usePortal(i.portal!, true);
     else if (i.kind === 'vehicle') {
       const thing = this.ctrl?.getLooseThings().find((t) => t.kind === 'vehicle' && t.id === i.target);
       if (thing && i.spec) this.ride({ spec: i.spec, thing, uid: thing.id, reason: null });
@@ -325,11 +325,15 @@ export class StreetState {
   }
 
   /** A doorway inside a building: another room, or the way out. */
-  usePortal(portal: Pick<WorldPortal, 'kind' | 'label' | 'targetRoomId'>): void {
-    if (portal.kind === 'door' && portal.targetRoomId) {
+  usePortal(portal: Pick<WorldPortal, 'kind' | 'label' | 'targetRoomId'> & Partial<WorldPortal>, atOnce = false): void {
+    if (portal.kind === 'stairs' && !atOnce) {
+      // Stairs are walked. Far enough along them, you are on the next storey.
+      if (this.ctrl?.isClimbing(portal)) session.mutate(() => this.ctrl?.climb());
+      else this.ctrl?.takeStairs(portal);
+    } else if ((portal.kind === 'door' || portal.kind === 'stairs') && portal.targetRoomId) {
       const target = portal.targetRoomId;
       session.mutate(() => this.ctrl?.enterRoomById(target));
-      this.notice = `Entered ${portal.label.replace(/^To /, '')}`;
+      this.notice = `Entered ${portal.label.replace(/^(To|Up to|Down to) /, '')}`;
     } else if (portal.kind === 'exit') this.goOutside();
   }
 

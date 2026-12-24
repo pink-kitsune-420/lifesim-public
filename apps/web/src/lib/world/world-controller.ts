@@ -44,6 +44,7 @@ import { coatNear } from './animal-body';
 import { AnimalsAround, type AnimalSeen } from './animals-around';
 import { Wildlife, type Creature } from './wildlife';
 import { RIDES, stepRide, type RideSpec, type RideState } from './vehicles';
+import { along, approachOf, flightIn, floorIn, guardsOf, mouthOf, progress, runBetween, shiftBetween, STRIP, type Flight } from './stairs';
 import type { WorldAABB, WorldPortal, ZoneProvider } from './world-interfaces';
 
 /** Metres a second on foot: a brisk walk out of doors, an easy one in a room. */
@@ -251,11 +252,23 @@ export function stepShortestAngleYaw(currentYaw: number, targetYaw: number, maxD
   return { yawRad: currentYaw + step, deltaRad: step };
 }
 
+/** A room at the other end of a flight of stairs. */
+export interface Beyond {
+  zone: InteriorZone;
+  /** The flight as it is in the room you're in, and as it is in this one. */
+  flight: Flight;
+  back: Flight;
+  /** Where its middle lies from the middle of yours. */
+  at: { x: number; y: number; z: number };
+}
+
 export interface InteriorZone extends ZoneProvider {
   readonly room: RoomDef;
   readonly space: GarmentSpace;
   readonly spots: readonly { spot: RoomSpotDef; x: number; z: number }[];
   readonly stations: readonly ActivityStation[];
+  /** The stairs in it, along its sides. */
+  readonly flights: readonly Flight[];
   /** What the room contains; null on the street, where the open world supplies the scenery. */
   readonly plan: ScenePlan | null;
 }
@@ -271,17 +284,9 @@ export function postureFromSpot(spot: RoomSpotDef | undefined): WorldPosture {
   return 'stand';
 }
 
-/** Project a RoomDef + FloorplanRoom into a bounded walkable meter-space InteriorZone. */
-export function buildInteriorZone(
-  place: Place,
-  room: RoomDef,
-  fpRoom?: FloorplanRoom,
-  owned: readonly { id: string; slot: string; name: string }[] = [],
-  /** What the world is built from, when that isn't a modern town. */
-  kit?: WorldKitId | null,
-): InteriorZone {
-  const spots = spotsOfRoom(room);
-  const aspect = fpRoom ? clamp(fpRoom.w / Math.max(40, fpRoom.h), 0.85, 1.65) : 1.25;
+/** The size of a room, and the furniture its layout allows for. */
+function spaceOf(room: RoomDef, fpRoom?: FloorplanRoom): GarmentSpace {
+  const aspect = fpRoom ? clamp(fpRoom.aspect ?? fpRoom.w / Math.max(40, fpRoom.h), 0.85, 1.65) : 1.25;
   const dims = roomDimensions(aspect);
   const bare = room.kind === 'cave';
   if (bare) Object.assign(dims, { width: dims.width * 1.3, depth: dims.depth * 1.2 });
@@ -293,32 +298,69 @@ export function buildInteriorZone(
     anchors: [],
     furniture: [],
   };
-  const space = bare ? { ...made, furniture: [] } : made;
+  return bare ? { ...made, furniture: [] } : made;
+}
 
-  const bounds: WorldAABB = {
+/** Floor the layout sets aside for furniture. */
+const reserved = (space: GarmentSpace): WorldAABB[] =>
+  roomObstacles(space).map((o) => ({ minX: o.x - o.w / 2, maxX: o.x + o.w / 2, minZ: o.z - o.d / 2, maxZ: o.z + o.d / 2, heightM: o.height }));
+
+/** Project a RoomDef + FloorplanRoom into a bounded walkable meter-space InteriorZone. */
+export function buildInteriorZone(
+  place: Place,
+  room: RoomDef,
+  fpRoom?: FloorplanRoom,
+  owned: readonly { id: string; slot: string; name: string }[] = [],
+  /** What the world is built from, when that isn't a modern town. */
+  kit?: WorldKitId | null,
+): InteriorZone {
+  const spots = spotsOfRoom(room);
+  const laid = spaceOf(room, fpRoom);
+  let space = laid;
+
+  /** The room itself, and with its stairs. */
+  const inner: WorldAABB = {
     minX: -space.width / 2,
     maxX: space.width / 2,
     minZ: -space.depth / 2,
     maxZ: space.depth / 2,
     heightM: 2.9,
   };
+  const bounds = { ...inner };
 
-  const colliders: WorldAABB[] = roomObstacles(space).map((obs) => ({
-    minX: obs.x - obs.w / 2,
-    maxX: obs.x + obs.w / 2,
-    minZ: obs.z - obs.d / 2,
-    maxZ: obs.z + obs.d / 2,
-    heightM: obs.height,
-  }));
+  const colliders: WorldAABB[] = reserved(space);
 
   const fp = floorplanOfPlace(place);
   const portals: WorldPortal[] = [];
+  const flights: Flight[] = [];
   if (fp) {
     for (const r of fp.rooms) {
       for (const door of r.doors) {
         if (door.a !== room.id && door.b !== room.id) continue;
         const targetRoomId = door.a === room.id ? door.b : door.a;
         const targetRoom = roomsOfPlace(place).find((rm) => rm.id === targetRoomId);
+        if (door.stairs) {
+          const up = door.a === room.id;
+          const side = up ? door.stairs.lower : door.stairs.upper;
+          const other = fp.rooms.find((fr) => fr.room.id === targetRoomId);
+          const run = runBetween(space.depth, other ? spaceOf(other.room, other).depth : space.depth);
+          const id = `stairs:${room.id}->${targetRoomId}`;
+          const flight = flightIn(inner, side, up, run, id, targetRoomId);
+          flights.push(flight);
+          if (side === 'left') bounds.minX = inner.minX - STRIP;
+          else bounds.maxX = inner.maxX + STRIP;
+          portals.push({
+            id,
+            label: `${up ? 'Up' : 'Down'} to ${targetRoom?.name ?? targetRoomId}`,
+            kind: 'stairs',
+            ...mouthOf(flight),
+            radiusM: 0.6,
+            targetRoomId,
+            away: along(flight, up ? 1 : 0),
+            up,
+          });
+          continue;
+        }
         const sourceFp = fp.rooms.find((fr) => fr.room.id === room.id);
         const rx = sourceFp ? clamp((door.x - sourceFp.x) / Math.max(1, sourceFp.w), 0.06, 0.94) : 0.92;
         const rz = sourceFp ? clamp((door.y - sourceFp.y) / Math.max(1, sourceFp.h), 0.06, 0.94) : 0.5;
@@ -348,9 +390,21 @@ export function buildInteriorZone(
     }
   }
 
+  // Nothing stands at the foot of the stairs, or at the top.
+  if (flights.length) {
+    const kept = laid.furniture.filter((f) =>
+      flights.every((q) => {
+        const at = approachOf(q);
+        return Math.abs(f.x - at.x) > f.w / 2 + 0.75 || Math.abs(f.z - at.z) > f.d / 2 + 0.6;
+      }),
+    );
+    space = { ...laid, furniture: kept };
+    colliders.splice(0, colliders.length, ...reserved(space));
+  }
+
   const projectedSpots = spots.map((spot) => ({
     spot,
-    x: clamp((spot.rx - 0.5) * (space.width - 0.9), bounds.minX + 0.48, bounds.maxX - 0.48),
+    x: clamp((spot.rx - 0.5) * (space.width - 0.9), inner.minX + 0.48, inner.maxX - 0.48),
     z: clamp((spot.ry - 0.5) * (space.depth - 0.9), bounds.minZ + 0.48, bounds.maxZ - 0.48),
   }));
 
@@ -392,23 +446,30 @@ export function buildInteriorZone(
     portals,
     spots: projectedSpots,
     stations: [],
+    flights,
     plan: null,
     clampPosition,
   };
   const stations = buildRoomActivityStations(place, room, base, kit);
-  const plan = buildScenePlan({ kit, place, room, bounds, portals, stations, fixtures: space.furniture, owned });
-  colliders.push(...plan.colliders);
+  const plan = buildScenePlan({ kit, place, room, bounds: inner, portals, flights, stations, fixtures: space.furniture, owned });
+  // From here on only what is really there is in the way.
+  colliders.splice(0, colliders.length, ...plan.colliders);
   return { ...base, stations, plan };
 }
+
+/** The route planner has its rooms centred; stairs on one side put this one off centre. */
+const middleOf = (zone: InteriorZone): number => (zone.flights.length ? (zone.bounds.minX + zone.bounds.maxX) / 2 : 0);
 
 /** Room geometry that click-to-walk plans around: the layout's own furniture plus everything the plan added. */
 function walkSpace(zone: InteriorZone): GarmentSpace {
   const extra = zone.plan?.colliders ?? [];
+  const mid = middleOf(zone);
   return {
     ...zone.space,
+    width: zone.bounds.maxX - zone.bounds.minX,
     furniture: extra.map((c) => ({
       type: 'cabinet' as const,
-      x: (c.minX + c.maxX) / 2,
+      x: (c.minX + c.maxX) / 2 - mid,
       z: (c.minZ + c.maxZ) / 2,
       w: c.maxX - c.minX,
       d: c.maxZ - c.minZ,
@@ -478,6 +539,8 @@ export class WorldController {
       const at = this.zone.clampPosition(inside.x, inside.z);
       if (Math.hypot(at.x - this.player.x, at.z - this.player.z) > 0.6) this.player.posture = 'stand';
       Object.assign(this.player, at, { yawRad: inside.yawRad });
+      this.height.place(this.groundAt(at.x, at.z));
+      this.showHeight();
       this.noteInside();
     }
   }
@@ -502,7 +565,7 @@ export class WorldController {
     const open = outside.active ? outside.open : null;
     const was = height.y;
     if (height.flying) this.travelled('fly', dt, distance);
-    if (height.step(dt, open, player.x, player.z, input.rise ?? 0, this.legSoFar('fly').min)) {
+    if (height.step(dt, open, player.x, player.z, input.rise ?? 0, this.legSoFar('fly').min, open ? 0 : this.groundAt(player.x, player.z))) {
       Object.assign(player, outside.open.nearestFree(player.x, player.z, 0.34));
       height.place(outside.open.groundAt(player.x, player.z));
       height.notice = 'You splash down and wade ashore.';
@@ -861,14 +924,14 @@ export class WorldController {
     return { ...this.player };
   }
 
-  /** How high the ground is here: hills outdoors, always 0 in a room. */
+  /** How high the ground is here: hills outdoors, and in a room 0 but for its stairs. */
   groundAt(x: number, z: number): number {
-    return this.outside.active ? this.outside.open.groundAt(x, z) : 0;
+    return this.outside.active ? this.outside.open.groundAt(x, z) : floorIn(this.zone.flights, x, z);
   }
 
   getNpcsInRoom(): WorldActorState[] {
     let list = this.residents.list();
-    if (this.outside.active) list = list.map((n) => ({ ...n, y: this.groundAt(n.x, n.z) }));
+    if (this.outside.active || this.zone.flights.length) list = list.map((n) => ({ ...n, y: this.groundAt(n.x, n.z) }));
     const { duel } = this;
     if (duel && !duel.set.straw) {
       const { foe } = duel;
@@ -1224,6 +1287,7 @@ export class WorldController {
       spots: [],
       stations: prev?.stations ?? [],
       plan: null,
+      flights: [],
       clampPosition: (px, pz, r = 0.34) => out.open.nearestFree(px, pz, r),
     };
     if (prev) {
@@ -1251,6 +1315,7 @@ export class WorldController {
 
   /** Set a click/tap-to-walk destination in room meters using visibility-graph A* when available. */
   setWalkTarget(targetX: number, targetZ: number): void {
+    this.toStairs = false;
     if (this.outside.active) {
       if (this.outside.ride) return;
       this.player.posture = 'stand';
@@ -1265,8 +1330,10 @@ export class WorldController {
   private pathBetween(from: { x: number; z: number }, to: { x: number; z: number }): { x: number; z: number }[] {
     const start = this.zone.clampPosition(from.x, from.z);
     const end = this.zone.clampPosition(to.x, to.z);
-    const plan = planCarryPath(walkSpace(this.zone), { ...start, yaw: 0 }, { ...end, yaw: 0 });
-    return [...(plan && plan.points.length > 1 ? plan.points.slice(1) : [end]), { x: to.x, z: to.z }];
+    const mid = middleOf(this.zone);
+    const plan = planCarryPath(walkSpace(this.zone), { ...start, x: start.x - mid, yaw: 0 }, { ...end, x: end.x - mid, yaw: 0 });
+    const way = plan && plan.points.length > 1 ? plan.points.slice(1).map((p) => ({ x: p.x + mid, z: p.z })) : [end];
+    return [...way, { x: to.x, z: to.z }];
   }
 
   /** Switch to a connected room and sync `Game` state via `enterRoom`. */
@@ -1313,6 +1380,7 @@ export class WorldController {
     const mx = input.moveX ?? 0;
     const mz = input.moveZ ?? 0;
     const manualMag = Math.hypot(mx, mz);
+    const climbing = !street && this.onStairs(this.player.x, this.player.z) ? 0.66 : 1;
 
     let desiredVx = 0;
     let desiredVz = 0;
@@ -1330,7 +1398,7 @@ export class WorldController {
           ? desiredSprint
             ? 13
             : 7.5
-          : (street ? (desiredSprint ? 5.2 : STREET_WALK) : desiredSprint ? 3.4 : ROOM_WALK) * this.pace;
+          : (street ? (desiredSprint ? 5.2 : STREET_WALK) : desiredSprint ? 3.4 : ROOM_WALK) * this.pace * climbing;
       const nx = mx / manualMag;
       const nz = mz / manualMag;
       desiredVx = nx * targetSpeed;
@@ -1350,7 +1418,7 @@ export class WorldController {
           ? desiredSprint
             ? 13
             : 7.5
-          : (street ? (desiredSprint ? 5.2 : STREET_WALK) : desiredSprint ? 3.2 : ROOM_WALK) * this.pace;
+          : (street ? (desiredSprint ? 5.2 : STREET_WALK) : desiredSprint ? 3.2 : ROOM_WALK) * this.pace * climbing;
         // Slowing down for the last of it, so nobody has to turn back.
         const last = this.walkWaypoints.length === 1 ? 0.3 + dist * 4.5 : Infinity;
         const speed = Math.min(maxSpeed, last, dist / Math.max(0.016, dt));
@@ -1457,8 +1525,15 @@ export class WorldController {
 
     // Street doors wait for the player to choose to go in; indoors, walking into a doorway uses it.
     let portalTriggered: WorldPortal | null = null;
-    if (!street && this.portalCooldownSec <= 0 && moved) {
+    if (!this.walkWaypoints.length) this.toStairs = false;
+    const flight = street ? undefined : this.flightDue();
+    if (flight) {
+      portalTriggered = this.zone.portals.find((p) => p.id === flight.portalId) ?? null;
+      if (portalTriggered) onPortal?.(portalTriggered);
+    } else if (!street && this.portalCooldownSec <= 0 && moved) {
       for (const portal of this.zone.portals) {
+        // On the way to some stairs, other doorways are only passed.
+        if (portal.kind === 'stairs' || this.toStairs) continue;
         const gap = Math.hypot(this.player.x - portal.x, this.player.z - portal.z);
         // Walking out of a doorway you're standing in isn't going through it.
         if (gap <= portal.radiusM && gap < Math.hypot(before.x - portal.x, before.z - portal.z)) {
@@ -1471,6 +1546,88 @@ export class WorldController {
     }
 
     return { moved: moved || turning || lifted || !!this.duel, portalTriggered };
+  }
+
+  private onStairs(x: number, z: number): boolean {
+    return this.zone.flights.some((f) => progress(f, x, z) !== null);
+  }
+  /** The flight the player is far enough along to belong to the next storey. The two sides overlap, so nobody flickers between them. */
+  private flightDue(): Flight | undefined {
+    const { x, z } = this.player;
+    return this.zone.flights.find((f) => {
+      const t = progress(f, x, z);
+      return t !== null && (f.up ? t > 0.54 : t < 0.46);
+    });
+  }
+
+  /** Whether these stairs are being walked, far enough to change storey. */
+  isClimbing(portal: { id?: string }): boolean {
+    return this.flightDue()?.portalId === portal.id;
+  }
+
+  /** Walk a flight from wherever you are in the room. */
+  takeStairs(portal: { id?: string }): void {
+    const f = this.outside.active ? undefined : this.zone.flights.find((q) => q.portalId === portal.id);
+    if (!f) return;
+    this.toStairs = true;
+    this.player.posture = 'stand';
+    const on = progress(f, this.player.x, this.player.z) !== null;
+    this.walkWaypoints = [...(on ? [] : [...this.pathBetween(this.player, approachOf(f)), mouthOf(f)]), along(f, f.up ? 1 : 0)];
+  }
+
+  /** Change storey halfway along a flight: the same step, the same stride, in the room at its other end. */
+  climb(): boolean {
+    const flight = this.outside.active ? undefined : this.flightDue();
+    if (!flight) return false;
+    const { player, height } = this;
+    const from = this.zone.room.id;
+    const { x, z, yawRad, vx, vz, speedMps, locomotion, distanceDeltaM } = player;
+    const t = progress(flight, x, z)!;
+    const above = height.y - this.groundAt(x, z);
+    const by = this.walkWaypoints.length > 0;
+    if (!enterRoom(this.game, this.game.player.location, flight.to)) return false;
+    this.syncFromGame(true);
+    const there = this.zone.flights.find((f) => f.to === from);
+    if (!there) return true;
+    const at = along(there, t);
+    Object.assign(player, { x: at.x + (x - flight.x), z: at.z, yawRad, vx, vz, speedMps, locomotion, distanceDeltaM, posture: 'stand' as const });
+    if (height.aloft) height.y = this.groundAt(player.x, player.z) + above;
+    else height.place(this.groundAt(player.x, player.z));
+    this.showHeight();
+    // Nobody stops halfway unless they mean to.
+    if (by) {
+      const off = mouthOf(there);
+      const out = approachOf(there);
+      this.walkWaypoints = [off, this.zone.clampPosition(out.x, out.z)];
+    }
+    this.noteInside();
+    this.climbed++;
+    return true;
+  }
+  private toStairs = false;
+  /** Counts the times a storey was changed on foot, so that a view can carry on instead of starting afresh. */
+  climbed = 0;
+
+  private others: { key: string; list: Beyond[] } = { key: '', list: [] };
+  /** The rooms at the other end of the stairs in this one, and where they lie from here. */
+  getBeyond(): readonly Beyond[] {
+    if (this.outside.active || !this.zone.flights.length) return [];
+    const place = this.game.world.places[this.game.player.location];
+    const furniture = place ? roomFurniture(this.game, place.id) : [];
+    const key = `${this.zoneKey}|${furniture.map((f) => `${f.id}${f.roomId}`).join()}`;
+    if (key !== this.others.key) {
+      const fp = floorplanOfPlace(place);
+      const list = this.zone.flights.flatMap((flight) => {
+        const room = fp?.rooms.find((r) => r.room.id === flight.to);
+        if (!place || !room) return [];
+        const owned = furniture.filter((f) => f.roomId === flight.to);
+        const zone = buildInteriorZone(place, room.room, room, owned, worldKitOf(this.game.world)?.id);
+        const back = zone.flights.find((f) => f.to === this.zone.room.id);
+        return back ? [{ zone, flight, back, at: shiftBetween(flight, back) }] : [];
+      });
+      this.others = { key, list };
+    }
+    return this.others.list;
   }
 
   /** Turn toward whoever you're talking with, once you've walked up. True while turning. */

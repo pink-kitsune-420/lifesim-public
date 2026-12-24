@@ -1,9 +1,10 @@
-import { fallenOf, pausedTripOf, residentDoing, residentOnStreet, STREET } from '@lifesim/bundled';
+import { floorplanDoorPath, floorplanOfPlace, fallenOf, pausedTripOf, residentDoing, residentOnStreet, STREET } from '@lifesim/bundled';
 import type { Character, Game } from '@lifesim/engine';
 import type { OpenWorld } from './open-world';
 import { perchFor } from './perches';
 import { hashText } from './prop-parts';
 import type { InteriorZone, WorldActorState } from './world-controller';
+import type { WorldPortal } from './world-interfaces';
 
 type Point = { x: number; z: number };
 
@@ -112,8 +113,19 @@ export class Residents {
     this.checked = key;
     const here = new Set<string>();
     const taken: Point[] = [];
-    const doorTo = (roomId: string | undefined) =>
-      zone.portals.find((p) => p.kind === 'door' && p.targetRoomId === roomId) ?? zone.portals.find((p) => p.kind === 'exit') ?? zone.portals[0];
+    const plan = floorplanOfPlace(world.places[placeId]);
+    /** The way toward another room, which may be several rooms off, or else toward the street. */
+    const doorTo = (roomId: string | undefined) => {
+      const via = (id: string) => {
+        const first = plan && floorplanDoorPath(plan, zone.room.id, id)?.[0];
+        const next = first && (first.a === zone.room.id ? first.b : first.a);
+        return next && zone.portals.find((p) => p.targetRoomId === next);
+      };
+      const exit = zone.portals.find((p) => p.kind === 'exit');
+      return (roomId ? via(roomId) : undefined) ?? exit ?? (plan ? via(plan.entrance.roomId) : undefined) ?? zone.portals[0];
+    };
+    // On stairs, all the way up or down them.
+    const beyond = (p: Point & Partial<Pick<WorldPortal, 'away'>>): Point => p.away ?? p;
     for (const c of this.others()) {
       if (c.location !== placeId) continue;
       const doing = residentDoing(this.game, c.id);
@@ -135,9 +147,9 @@ export class Residents {
       if (!r) {
         // Already here when the player came in, or coming through a door now.
         const door = fresh ? undefined : doorTo(was);
-        r = { actor: this.actorFor(c, zone.room.id, door ? { x: door.x, z: door.z, yaw: 0 } : goal), goal, goalKey, way: [], leaving: false };
+        r = { actor: this.actorFor(c, zone.room.id, door ? { ...beyond(door), yaw: 0 } : goal), goal, goalKey, way: [], leaving: false };
         this.people.set(c.id, r);
-        if (door) r.way = path(door, goal);
+        if (door) r.way = door.away ? [{ x: door.x, z: door.z }, ...path(door, goal)] : path(door, goal);
         else this.settle(r);
       } else r.way = path(r.actor, goal);
       Object.assign(r, { goal, goalKey, leaving: false });
@@ -153,8 +165,8 @@ export class Residents {
         continue;
       }
       r.leaving = true;
-      r.goal = { x: door.x, z: door.z, yaw: 0, posture: 'stand' };
-      r.way = path(r.actor, door);
+      r.goal = { ...beyond(door), yaw: 0, posture: 'stand' };
+      r.way = [...path(r.actor, door), ...(door.away ? [door.away] : [])];
     }
     for (const id of this.rooms.keys()) if (world.characters[id]?.location !== placeId) this.rooms.delete(id);
   }

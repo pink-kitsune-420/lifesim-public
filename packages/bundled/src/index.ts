@@ -742,6 +742,7 @@ export {
   type FitnessRoutine,
   type FitnessRoutineState,
   type FloorplanDoor,
+  type StairSide,
   type FloorplanEntrance,
   type FloorplanLayout,
   type FloorplanPoint,

@@ -89,11 +89,11 @@ export class Height {
 
   /**
    * One step at (x, z), after moving there. `open` is null indoors. `flown` is the game minutes in the air not yet
-   * charged. Returns true when the feet have come down on water.
+   * charged, and `indoors` how high the floor of a room is there. Returns true when the feet have come down on water.
    */
-  step(dt: number, open: OpenWorld | null, x: number, z: number, rise: number, flown: number): boolean {
+  step(dt: number, open: OpenWorld | null, x: number, z: number, rise: number, flown: number, indoors = 0): boolean {
     const ground = open?.groundAt(x, z) ?? 0;
-    const floor = open?.floorAt(x, z, this.y) ?? 0;
+    const floor = open?.floorAt(x, z, this.y) ?? indoors;
     if (this.state === 'ground') {
       // Down a slope or a kerb you walk; off an edge you drop.
       if (this.y - floor > 0.5) {

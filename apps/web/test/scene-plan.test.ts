@@ -32,7 +32,8 @@ describe('scene plan', () => {
       const plan = zone.plan!;
       const floor = plan.props.filter((p) => !p.wall && p.y === 0 && p.solid);
       if (floor.length < 2) problems.push(`${name}: only ${floor.length} pieces of furniture`);
-      if (plan.props.filter((p) => p.kind === 'door').length !== zone.portals.length) problems.push(`${name}: doors do not match portals`);
+      if (plan.props.filter((p) => p.kind === 'door').length !== zone.portals.filter((p) => p.kind !== 'stairs').length)
+        problems.push(`${name}: doors do not match portals`);
       floor.forEach((a, i) => {
         for (const b of floor.slice(i + 1))
           if (Math.abs(a.x - b.x) < (a.w + b.w) / 2 - 0.03 && Math.abs(a.z - b.z) < (a.d + b.d) / 2 - 0.03)
@@ -66,7 +67,8 @@ describe('scene plan', () => {
       for (const portal of probe.getZone().portals) {
         const ctrl = new WorldController(game);
         for (let i = 0; i < 15; i++) ctrl.step(0.1, {});
-        ctrl.setWalkTarget(portal.x, portal.z);
+        if (portal.kind === 'stairs') ctrl.takeStairs(portal);
+        else ctrl.setWalkTarget(portal.x, portal.z);
         let reached = false;
         for (let i = 0; i < 150 && !reached; i++) reached = ctrl.step(0.1, {}).portalTriggered?.id === portal.id;
         expect(reached, `${room.id} → ${portal.id}`).toBe(true);

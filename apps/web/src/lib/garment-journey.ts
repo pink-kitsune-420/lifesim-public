@@ -176,7 +176,7 @@ export function projectHome(game: Game, source: GarmentSpace) {
         for (const passage of [door, onward]) {
           const neighbour = byId.get(passage.a === nextId ? passage.b : passage.a);
           if (!neighbour) continue;
-          const size = roomDimensions(neighbour.w / neighbour.h);
+          const size = roomDimensions(neighbour.aspect ?? neighbour.w / neighbour.h);
           const margin = 2 * (halfDoor + inset);
           if (passage.horizontal && b.w > 1.25 * neighbour.w) minimum.width = Math.max(minimum.width ?? 0, (size.width * b.w) / neighbour.w + margin);
           if (!passage.horizontal && b.h > 1.25 * neighbour.h)
@@ -189,7 +189,7 @@ export function projectHome(game: Game, source: GarmentSpace) {
         const local = pieces
           .filter((p) => p.kind === 'floor' && p.at === game.player.location && p.interior === nextId)
           .map((p) => ({ ...p, here: true }));
-        space = garmentSpace(b.room.name, b.room.kind, b.w / b.h, garmentTargets(target.targets, local, b.room, b), color, minimum);
+        space = garmentSpace(b.room.name, b.room.kind, b.aspect ?? b.w / b.h, garmentTargets(target.targets, local, b.room, b), color, minimum);
         if (!space) return 'No room for a 3D layout in ' + b.room.name;
         spaces.set(key, space);
       }
