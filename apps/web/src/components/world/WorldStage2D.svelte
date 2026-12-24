@@ -1758,10 +1758,12 @@
         const tw = ctx.measureText(l.text).width + 14;
         ctx.fillStyle = l.accent ? 'rgba(245, 158, 11, 0.96)' : 'rgba(20, 22, 29, 0.82)';
         ctx.beginPath();
-        ctx.roundRect(l.x - tw / 2, l.y - 9, tw, 18, 9);
+        // One at the edge of the picture stays readable.
+        const lx = l.x < 0 || l.x > cw ? l.x : Math.max(tw / 2 + 4, Math.min(cw - tw / 2 - 4, l.x));
+        ctx.roundRect(lx - tw / 2, l.y - 9, tw, 18, 9);
         ctx.fill();
         ctx.fillStyle = l.accent ? '#14161d' : '#fde6b8';
-        ctx.fillText(l.text, l.x, l.y + 0.5);
+        ctx.fillText(l.text, lx, l.y + 0.5);
       }
       ctx.restore();
       for (const al of actorLabels) drawActorLabel(ctx, al.actor, al.px, al.y, al.selected);
