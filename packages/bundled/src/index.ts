@@ -26,6 +26,7 @@ import { internet, phone } from '@lifesim/mod-phone';
 import { portraits } from '@lifesim/mod-portraits';
 import { scenes } from '@lifesim/mod-scenes';
 import { town } from '@lifesim/mod-town';
+import { aldermere } from '@lifesim/mod-aldermere';
 
 export const BUNDLED_MODS: ModDefinition[] = [
   activities,
@@ -50,6 +51,7 @@ export const BUNDLED_MODS: ModDefinition[] = [
   transport,
   city,
   town,
+  aldermere,
   drama,
   health,
   style,
@@ -878,6 +880,7 @@ export * from './dental-state';
 export * from './art-style';
 export * from './world-map-chunks';
 export * from './caves';
+export * from './world-kits';
 export * from './land';
 export * from './roads';
 export * from './traffic';

@@ -92,6 +92,28 @@ export const ROAD_KINDS = {
     side: '#bdb3a2',
     speed: 4,
   },
+  'high-street': {
+    id: 'high-street',
+    label: 'Cobbled high street',
+    strips: both([
+      { use: 'pavement', w: 1.7 },
+      { use: 'lane', w: 2.7 },
+    ]),
+    surface: '#a39a8c',
+    side: '#b9ae9b',
+    speed: 4,
+  },
+  'dirt-road': {
+    id: 'dirt-road',
+    label: 'Dirt road',
+    strips: both([
+      { use: 'verge', w: 0.5 },
+      { use: 'lane', w: 2.2 },
+    ]),
+    surface: '#b89a6d',
+    side: '#a99a6b',
+    speed: 5,
+  },
   'cart-track': {
     id: 'cart-track',
     label: 'Cart track',
@@ -213,7 +235,10 @@ export function roadsOf(chunk: WorldMapChunk): { runs: RoadRun[]; junctions: Jun
   for (const r of runs) {
     let at = r.from;
     const met = junctions
-      .filter((j) => (r.axis === 'x' ? j.z === r.line : j.x === r.line))
+      // A road can change along its way: only the corners on this stretch of it count.
+      .filter((j) =>
+        r.axis === 'x' ? j.z === r.line && j.x >= r.from - j.hx && j.x <= r.to + j.hx : j.x === r.line && j.z >= r.from - j.hz && j.z <= r.to + j.hz,
+      )
       .map((j) => (r.axis === 'x' ? ([j.x, j.hx] as const) : ([j.z, j.hz] as const)))
       .sort((p, q) => p[0] - q[0]);
     for (const [mid, half] of met) {

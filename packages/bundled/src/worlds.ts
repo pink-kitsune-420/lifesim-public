@@ -11,11 +11,16 @@ export const settingsIn = (mods: ModDefinition[]): ModDefinition[] => mods.filte
 export const settingTags = (mods: ModDefinition[]): string[] =>
   [...new Set(settingsIn(mods).flatMap((m) => (m.tags ?? []).filter((t) => t !== 'setting')))].sort();
 
-/** The enabled mod list with `settingId` on and every other setting off. Other choices are kept. */
-export function modsForSetting(mods: ModDefinition[], settingId: string, enabled: string[]): string[] {
-  const others = new Set(settingsIn(mods).map((m) => m.id));
-  others.delete(settingId);
-  return [...enabled.filter((id) => !others.has(id) && id !== settingId), settingId];
+/**
+ * The enabled mod list with `settingId` on, and every other setting and whatever it can't be used with off. Other
+ * choices are kept. `usual` are the mods that are on unless a player turns them off.
+ */
+export function modsForSetting(mods: ModDefinition[], settingId: string, enabled: string[], usual: readonly string[] = []): string[] {
+  const clashes = (id: string | undefined) => mods.find((m) => m.id === id)?.conflicts ?? [];
+  const off = new Set([...settingsIn(mods).map((m) => m.id), ...clashes(settingId)]);
+  // What the last setting had no place for comes back, if it is usually on.
+  const back = clashes(activeSetting(mods, enabled)).filter((id) => usual.includes(id) && !enabled.includes(id));
+  return [...[...enabled, ...back].filter((id) => !off.has(id) && id !== settingId), settingId];
 }
 
 /** The setting that is on in `enabled` (the first, if somehow several are). */

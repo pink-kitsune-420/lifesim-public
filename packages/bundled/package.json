@@ -28,6 +28,7 @@
     "@lifesim/mod-social": "*",
     "@lifesim/mod-story": "*",
     "@lifesim/mod-style": "*",
+    "@lifesim/mod-aldermere": "*",
     "@lifesim/mod-town": "*",
     "@lifesim/mod-transport": "*",
     "@lifesim/mod-weather": "*",

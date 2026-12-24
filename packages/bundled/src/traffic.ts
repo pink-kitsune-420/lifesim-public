@@ -5,6 +5,7 @@
 import type { World } from '@lifesim/engine';
 import { CHUNK_METRES } from './land';
 import { lanesOf, laneYaw, onRoad, roadsOf, type Junction, type RoadKind, type RoadRun } from './roads';
+import { worldKitOf } from './world-kits';
 import { worldMapChunkDb } from './world-map-chunks';
 
 type Axis = 'x' | 'z';
@@ -112,6 +113,8 @@ const laneFor = (kind: RoadKind, dir: Way, side: 'inner' | 'outer' | number): nu
   return all.reduce((best, a) => (Math.abs(a - side) < Math.abs(best - side) ? a : best));
 };
 
+const NO_ROADS: ReturnType<typeof roadsOf> = { runs: [], junctions: [] };
+
 export class Traffic {
   private readonly list: Car[] = [];
   private seconds = 0;
@@ -139,6 +142,7 @@ export class Traffic {
   }
 
   private roads(x: number, z: number) {
+    if (worldKitOf(this.world)?.traffic === false) return NO_ROADS;
     return roadsOf(worldMapChunkDb.getChunk(this.world, Math.floor(x / CHUNK_METRES), Math.floor(z / CHUNK_METRES)));
   }
 

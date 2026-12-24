@@ -7,7 +7,7 @@ import { WILD_PLACE, type FloorplanLayout, type FloorplanRoom } from '@lifesim/m
 import type { PlacedFurnitureView } from '@lifesim/mod-home';
 import { METRES_PER_UNIT } from './land';
 import { carriageWidth, roadKind, roadWidth } from './roads';
-import { WORLD_CHUNK_SIZE, type TownMapBiome, type WorldMapChunk } from './world-map-chunks';
+import { detectWorldBiome, WORLD_CHUNK_SIZE, type TownMapBiome, type WorldMapChunk } from './world-map-chunks';
 
 export type { TownMapBiome };
 
@@ -108,13 +108,7 @@ export function buildTownMapLayout(world: World, currentPlaceId?: string): TownM
     return true;
   });
 
-  const hay = `${world.scenario} ${rawDistricts.map((d) => `${d.id} ${d.name}`).join(' ')}`.toLowerCase();
-  const biome: TownMapBiome =
-    hay.includes('harbour') || hay.includes('cliffs') || visiblePlaces.some((p) => p.kind === 'quay' || p.kind === 'market')
-      ? 'harbour-town'
-      : hay.includes('riverside') || hay.includes('oldtown') || hay.includes('northgate')
-        ? 'river-city'
-        : 'generic';
+  const biome = detectWorldBiome(world);
 
   const W = 500;
   const H = rawDistricts.length <= 1 ? 220 : 284;
@@ -809,14 +803,15 @@ export function renderWorldChunkSvg(chunk: WorldMapChunk, opts: { structureOnly?
       .map(([at, half], i): [number, number] => [i ? lines[i - 1]![0] + lines[i - 1]![1] : 10, at - half])
       .concat([[lines.at(-1)![0] + lines.at(-1)![1], 502]]);
   };
-  const cityBlocks = chunk.curated
-    ? `<g opacity="0.72" fill="#1d2836" stroke="rgba(182,202,224,0.1)" stroke-width="1">` +
-      cuts('y')
-        .slice(0, 3)
-        .flatMap(([y0, y1]) => cuts('x').map(([x0, x1]) => `<rect x="${x0}" y="${y0}" width="${x1 - x0}" height="${y1 - y0}" rx="5"/>`))
-        .join('') +
-      `</g>`
-    : '';
+  const cityBlocks =
+    chunk.curated && !chunk.kit
+      ? `<g opacity="0.72" fill="#1d2836" stroke="rgba(182,202,224,0.1)" stroke-width="1">` +
+        cuts('y')
+          .slice(0, 3)
+          .flatMap(([y0, y1]) => cuts('x').map(([x0, x1]) => `<rect x="${x0}" y="${y0}" width="${x1 - x0}" height="${y1 - y0}" rx="5"/>`))
+          .join('') +
+        `</g>`
+      : '';
 
   // Landmarks (waterways, parks, bridges, countryside groves, hills, lighthouses, coast piers)
   const landmarksSvg = chunk.landmarks
@@ -911,6 +906,19 @@ export function renderWorldChunkSvg(chunk: WorldMapChunk, opts: { structureOnly?
           `<circle cx="${lm.x}" cy="${lm.y}" r="8" fill="#d97b54" stroke="#f6e7cb" stroke-width="1.5"/>`
         );
       }
+      if (lm.kind === 'paving') {
+        const [w, h] = [lm.w ?? 60, lm.h ?? 60];
+        return `<rect x="${lm.x - w / 2}" y="${lm.y - h / 2}" width="${w}" height="${h}" rx="3" fill="#3f4450" stroke="#8b8577" stroke-width="1"/>`;
+      }
+      if (lm.kind === 'town-wall') {
+        const [w, h] = [lm.w ?? 4, lm.h ?? 4];
+        return `<rect x="${lm.x - w / 2}" y="${lm.y - h / 2}" width="${w}" height="${h}" fill="#8f8a7c"/>`;
+      }
+      if (lm.kind === 'gatehouse') {
+        const [w, h] = lm.across ? [lm.w ?? 34, lm.h ?? 16] : [lm.h ?? 16, lm.w ?? 34];
+        return `<rect x="${lm.x - w / 2}" y="${lm.y - h / 2}" width="${w}" height="${h}" rx="2" fill="none" stroke="#c4bca6" stroke-width="3"/>`;
+      }
+      if (lm.kind === 'tower') return `<circle cx="${lm.x}" cy="${lm.y}" r="${lm.r ?? 9}" fill="#8f8a7c" stroke="#c4bca6" stroke-width="1.5"/>`;
       if (lm.kind === 'signpost' && !structureOnly && lm.label) {
         return `<text x="${lm.x}" y="${lm.y - 26}" text-anchor="middle" font-size="10.5" font-weight="700" fill="rgba(164,184,210,0.58)" font-family="sans-serif">${esc(lm.label)}</text>`;
       }

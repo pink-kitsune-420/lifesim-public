@@ -24,6 +24,10 @@ export interface District {
   /** Kilometres on a flat city map; used for travel times. */
   x: number;
   y: number;
+  /** Which map tile it takes up, counted east and south from the middle of the map. Without one it gets the next free. */
+  tile?: { cx: number; cy: number };
+  /** The street plan it follows, by name, in worlds built from a kit that has several. */
+  layout?: string;
   description: string;
 }
 

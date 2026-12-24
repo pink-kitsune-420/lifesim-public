@@ -7,6 +7,7 @@
   import {
     activeEditionAddon,
     activeSetting,
+    DEFAULT_MODS,
     editionAddonsOf,
     isEditionAddonEnabled,
     modsForSetting,
@@ -72,7 +73,7 @@
   const setting = $derived(activeSetting(session.allMods, session.enabled));
   const cover = $derived(coverFor(setting));
   const settingName = $derived(settings.find((m) => m.id === setting)?.name ?? 'lifesim');
-  const pickSetting = (id: string) => session.setEnabled(modsForSetting(session.allMods, id, session.enabled));
+  const pickSetting = (id: string) => session.setEnabled(modsForSetting(session.allMods, id, session.enabled, DEFAULT_MODS));
   const toggleTag = (t: string) => (tagFilter = tagFilter.includes(t) ? tagFilter.filter((x) => x !== t) : [...tagFilter, t]);
   const worldOptions = $derived(session.preview.content.worldOptions.all());
   let optionValues = $state<Record<string, SettingValue>>({});
