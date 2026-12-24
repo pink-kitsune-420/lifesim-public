@@ -310,6 +310,7 @@ export const SPARRING: SparringPartner[] = [
 export const CASTLE_GUARD: Keeper = {
   id: 'aldermere.guard',
   called: 'two of the castle guard',
+  cell: 'castle.hall',
   holds: 'a cell under the gatehouse with one high window',
   fines: 0.5,
 };

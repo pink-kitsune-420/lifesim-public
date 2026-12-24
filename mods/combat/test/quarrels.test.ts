@@ -182,6 +182,7 @@ describe('what it leaves behind', () => {
     expect(b.perform(keys(b, 'combat.cell')[0]!.key).ok).toBe(true);
     expect(b.world.time - at).toBeGreaterThanOrEqual(480);
     expect(b.stat(b.player.id, 'need.food')).toBeGreaterThan(30);
+    expect(b.player.location).toBe('castle.hall');
     expect(chargeOf(b, b.player.id)).toBeNull();
 
     const c = attacked().g;

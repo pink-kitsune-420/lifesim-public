@@ -785,7 +785,7 @@
       const rival = act ? null : worldCtrl.getRival();
       const partner = act ? null : (worldCtrl.getTalkPartner() ?? rival);
       if (worldCtrl.duel) dirty = true;
-      const near = act || partner ? 1 : 0;
+      const near = act || partner || street.tense ? 1 : 0;
       closeUp += (near - closeUp) * (1 - Math.exp(-rawDt * 5));
       if (Math.abs(closeUp - near) > 0.004) dirty = true;
       else closeUp = near;
