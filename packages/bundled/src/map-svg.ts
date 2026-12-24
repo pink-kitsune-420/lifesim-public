@@ -5,6 +5,8 @@
 import type { Place, World } from '@lifesim/engine';
 import type { FloorplanLayout, FloorplanRoom } from '@lifesim/mod-core-life';
 import type { PlacedFurnitureView } from '@lifesim/mod-home';
+import { METRES_PER_UNIT } from './land';
+import { carriageWidth, roadKind, roadWidth } from './roads';
 import { WORLD_CHUNK_SIZE, type TownMapBiome, type WorldMapChunk } from './world-map-chunks';
 
 export type { TownMapBiome };
@@ -796,12 +798,22 @@ export function renderWorldChunkSvg(chunk: WorldMapChunk, opts: { structureOnly?
 
   const bg = `<rect width="${S}" height="${S}" fill="${baseFill}"/><rect width="${S}" height="${S}" fill="url(#g_${uid})"/>`;
 
-  // City-block sidewalk pads for curated district chunks
+  // The ground between the streets
+  const cuts = (axis: 'x' | 'y') => {
+    const lines = chunk.roads
+      .filter((r) => (axis === 'x' ? r.x1 === r.x2 : r.y1 === r.y2))
+      .map((r) => [axis === 'x' ? r.x1 : r.y1, roadWidth(roadKind(r.road)) / 2 / METRES_PER_UNIT] as const)
+      .sort((a, b) => a[0] - b[0]);
+    return lines
+      .map(([at, half], i): [number, number] => [i ? lines[i - 1]![0] + lines[i - 1]![1] : 10, at - half])
+      .concat([[lines.at(-1)![0] + lines.at(-1)![1], 502]]);
+  };
   const cityBlocks = chunk.curated
     ? `<g opacity="0.72" fill="#1d2836" stroke="rgba(182,202,224,0.1)" stroke-width="1">` +
-      `<rect x="18" y="18" width="84" height="92" rx="8"/><rect x="122" y="18" width="124" height="92" rx="8"/><rect x="266" y="18" width="124" height="92" rx="8"/><rect x="410" y="18" width="84" height="92" rx="8"/>` +
-      `<rect x="18" y="130" width="84" height="116" rx="8"/><rect x="122" y="130" width="124" height="116" rx="8"/><rect x="266" y="130" width="124" height="116" rx="8"/><rect x="410" y="130" width="84" height="116" rx="8"/>` +
-      `<rect x="18" y="266" width="84" height="106" rx="8"/><rect x="122" y="266" width="124" height="106" rx="8"/><rect x="266" y="266" width="124" height="106" rx="8"/><rect x="410" y="266" width="84" height="106" rx="8"/>` +
+      cuts('y')
+        .slice(0, 3)
+        .flatMap(([y0, y1]) => cuts('x').map(([x0, x1]) => `<rect x="${x0}" y="${y0}" width="${x1 - x0}" height="${y1 - y0}" rx="5"/>`))
+        .join('') +
       `</g>`
     : '';
 
@@ -811,7 +823,7 @@ export function renderWorldChunkSvg(chunk: WorldMapChunk, opts: { structureOnly?
       if (lm.kind === 'water-body') {
         if (lm.path) {
           if (chunk.biome === 'harbour-town') {
-            return `<path d="${lm.path}" fill="url(#w_${uid})"/><path d="M -6 416 Q 160 398, 320 422 T 518 414" fill="none" stroke="#9ac2d6" stroke-width="2" opacity="0.45"/>`;
+            return `<path d="${lm.path}" fill="url(#w_${uid})"/><path d="${lm.path.split(' L ')[0]}" fill="none" stroke="#9ac2d6" stroke-width="2" opacity="0.45"/>`;
           }
           return (
             `<path d="${lm.path}" fill="none" stroke="#2c607a" stroke-width="34" stroke-linecap="round" opacity="0.55"/>` +
@@ -852,7 +864,7 @@ export function renderWorldChunkSvg(chunk: WorldMapChunk, opts: { structureOnly?
         return `<path d="${lm.path}" fill="url(#w_${uid})" stroke="#9ac2d6" stroke-opacity="0.4" stroke-width="1.6"/>`;
       }
       if (lm.kind === 'path' && lm.path) {
-        return `<path d="${lm.path}" fill="none" stroke="#6b5a45" stroke-width="${lm.w ?? 8}" stroke-opacity="0.8" stroke-linecap="round"/>`;
+        return `<path d="${lm.path}" fill="none" stroke="#6b5a45" stroke-width="${roadWidth(roadKind(lm.road ?? 'trail')) / METRES_PER_UNIT + 1}" stroke-opacity="0.8" stroke-linecap="round"/>`;
       }
       if (lm.kind === 'field') {
         const w = lm.w ?? 120;
@@ -885,19 +897,16 @@ export function renderWorldChunkSvg(chunk: WorldMapChunk, opts: { structureOnly?
   // Roads: sidewalk casing + asphalt surface + subtle center stripe
   const roadsSvg = chunk.roads
     .map((rd) => {
-      const casing =
-        rd.kind === 'trail'
-          ? ''
-          : `<line x1="${rd.x1}" y1="${rd.y1}" x2="${rd.x2}" y2="${rd.y2}" stroke="#394659" stroke-width="${rd.width + 3}" stroke-linecap="round"/>`;
-      const coreColor = rd.kind === 'trail' ? '#3f3831' : '#26303f';
-      const core = `<line x1="${rd.x1}" y1="${rd.y1}" x2="${rd.x2}" y2="${rd.y2}" stroke="${coreColor}" stroke-width="${rd.width}" stroke-linecap="round"/>`;
-      const dash =
-        rd.kind === 'arterial'
-          ? `<line x1="${rd.x1}" y1="${rd.y1}" x2="${rd.x2}" y2="${rd.y2}" stroke="rgba(232,202,140,0.34)" stroke-width="1.3" stroke-dasharray="8 8"/>`
-          : '';
+      const kind = roadKind(rd.road);
+      const across = carriageWidth(kind) / METRES_PER_UNIT;
+      const line = (stroke: string, width: number, extra = '') =>
+        `<line x1="${rd.x1}" y1="${rd.y1}" x2="${rd.x2}" y2="${rd.y2}" stroke="${stroke}" stroke-width="${width.toFixed(1)}"${extra}/>`;
+      const casing = line('#394659', kind.city ? roadWidth(kind) / METRES_PER_UNIT : across + 3);
+      const core = line('#26303f', across);
+      const dash = kind.main ? line('rgba(232,202,140,0.34)', 1.3, ' stroke-dasharray="8 8"') : '';
       const nameTxt =
         !structureOnly && rd.name
-          ? `<text x="${Math.round((rd.x1 + rd.x2) / 2)}" y="${Math.round((rd.y1 + rd.y2) / 2) - 11}" text-anchor="middle" font-size="9.5" font-weight="700" fill="rgba(182,198,220,0.48)" font-family="sans-serif">${esc(rd.name)}</text>`
+          ? `<text x="${Math.round((rd.x1 + rd.x2) / 2)}" y="${Math.round((rd.y1 + rd.y2) / 2) + 3}" text-anchor="middle" font-size="9.5" font-weight="700" fill="rgba(182,198,220,0.48)" font-family="sans-serif">${esc(rd.name)}</text>`
           : '';
       return casing + core + dash + nameTxt;
     })

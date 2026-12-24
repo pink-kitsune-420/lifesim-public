@@ -1,0 +1,518 @@
+// Cars on the roads around whoever is looking. They keep to the lanes of the road kit, follow each other, take turns
+// at corners, stop at red and brake for anyone in front of them. It is scenery, not saved: one instance per running
+// game steps it, and every view of that game draws the same cars.
+
+import type { World } from '@lifesim/engine';
+import { CHUNK_METRES } from './land';
+import { lanesOf, laneYaw, onRoad, roadsOf, type Junction, type RoadKind, type RoadRun } from './roads';
+import { worldMapChunkDb } from './world-map-chunks';
+
+type Axis = 'x' | 'z';
+type Way = 1 | -1;
+type Turn = 'on' | 'left' | 'right';
+
+/** Someone or something on the street that cars must not drive into. */
+export interface RoadUser {
+  x: number;
+  z: number;
+  /** Half its width. */
+  r: number;
+  /** For something long: its length and where it points. */
+  d?: number;
+  yaw?: number;
+  /** Metres per second, along `yaw`. */
+  speed?: number;
+}
+export interface TrafficCar {
+  id: number;
+  x: number;
+  z: number;
+  yaw: number;
+  speed: number;
+  w: number;
+  d: number;
+  /** Picks its colour and shape. */
+  look: number;
+}
+export type Light = 'green' | 'amber' | 'red';
+export interface Signal {
+  key: string;
+  x: number;
+  z: number;
+  /** Faces the traffic it is for. */
+  yaw: number;
+  light: Light;
+}
+
+interface Exit {
+  turn: Turn;
+  axis: Axis;
+  dir: Way;
+  line: number;
+  kind: RoadKind;
+}
+interface Ahead {
+  j: Junction;
+  /** Its middle and half size along the way there. */
+  at: number;
+  half: number;
+  exit: Exit | null;
+  /** Cleared to drive in. */
+  go: boolean;
+}
+interface Car extends TrafficCar {
+  axis: Axis;
+  dir: Way;
+  line: number;
+  kind: RoadKind;
+  /** Metres right of the centre line, now and wanted. */
+  off: number;
+  want: number;
+  /** Where along the road it is. */
+  s: number;
+  ahead: Ahead | null;
+  /** The curve it is on across a junction. */
+  arc: { p: [number, number][]; len: number; done: number; j: Junction; from: Axis; fromDir: Way; exit: Exit; off: number } | null;
+  /** Drives a little faster or slower than others. */
+  temper: number;
+  waited: number;
+}
+
+/** Seconds of green, amber and everyone waiting; then the other road. */
+const [GREEN, AMBER, CLEAR] = [15, 2.5, 2];
+const HALF_CYCLE = GREEN + AMBER + CLEAR;
+/** From the junction to where cars stop: behind the crossing. */
+const STOP_BACK = 4.1;
+const BRAKE = 3.2;
+const NEAR = 100;
+const FAR = 150;
+const GONE = 180;
+const MOST = 30;
+
+export function lightFor(axis: Axis, seconds: number): Light {
+  const t = (seconds + (axis === 'x' ? 0 : HALF_CYCLE)) % (2 * HALF_CYCLE);
+  return t < GREEN ? 'green' : t < GREEN + AMBER ? 'amber' : 'red';
+}
+
+/** How busy the roads are, 0..1, by the hour: rush hours morning and evening, nearly nobody at night. */
+export function busyness(hour: number): number {
+  const peak = (at: number, wide: number) => Math.exp(-(((hour - at) / wide) ** 2));
+  const day = hour > 6 && hour < 22 ? 0.55 : 0.12;
+  return Math.min(1, day + 0.45 * peak(8.3, 1.3) + 0.45 * peak(17.5, 1.8));
+}
+
+const ways = (axis: Axis, dir: Way): [number, number] => (axis === 'x' ? [dir, 0] : [0, dir]);
+const laneFor = (kind: RoadKind, dir: Way, side: 'inner' | 'outer' | number): number => {
+  const all = lanesOf(kind)
+    .filter((l) => l.dir === dir)
+    .map((l) => l.at)
+    .sort((a, b) => Math.abs(a) - Math.abs(b));
+  if (side === 'inner') return all[0]!;
+  if (side === 'outer') return all.at(-1)!;
+  return all.reduce((best, a) => (Math.abs(a - side) < Math.abs(best - side) ? a : best));
+};
+
+export class Traffic {
+  private readonly list: Car[] = [];
+  private seconds = 0;
+  private nextId = 1;
+  private rng: number;
+  private seen: { x: number; z: number } | null = null;
+
+  constructor(
+    private readonly world: World,
+    seed = 1,
+  ) {
+    this.rng = (seed * 2654435761) >>> 0 || 1;
+  }
+
+  get cars(): readonly TrafficCar[] {
+    return this.list;
+  }
+  get time(): number {
+    return this.seconds;
+  }
+
+  private roll(): number {
+    this.rng = (Math.imul(this.rng, 1664525) + 1013904223) >>> 0;
+    return ((this.rng ^ (this.rng >>> 15)) >>> 0) / 2 ** 32;
+  }
+
+  private roads(x: number, z: number) {
+    return roadsOf(worldMapChunkDb.getChunk(this.world, Math.floor(x / CHUNK_METRES), Math.floor(z / CHUNK_METRES)));
+  }
+
+  /** The stretch of a road that holds a point just ahead of `s`, if it goes on there. */
+  private runAt(axis: Axis, line: number, s: number): RoadRun | null {
+    const { runs } = axis === 'x' ? this.roads(s, line) : this.roads(line, s);
+    return runs.find((r) => r.axis === axis && Math.abs(r.line - line) < 0.01 && s >= r.from - 0.01 && s <= r.to + 0.01) ?? null;
+  }
+
+  /** The next junction along a road, and whether the road leads anywhere at all. */
+  private scan(axis: Axis, line: number, dir: Way, s: number): { next: Omit<Ahead, 'exit' | 'go'> | null; leads: boolean } {
+    let from = s;
+    for (let hop = 0; hop < 3; hop++) {
+      const run = this.runAt(axis, line, from + dir * 0.02);
+      if (!run) return { next: null, leads: false };
+      const { junctions } = axis === 'x' ? this.roads(from + dir * 0.02, line) : this.roads(line, from + dir * 0.02);
+      const next = junctions
+        .filter((j) => (axis === 'x' ? j.z : j.x) === run.line)
+        .map((j) => (axis === 'x' ? { j, at: j.x, half: j.hx } : { j, at: j.z, half: j.hz }))
+        .filter((q) => (q.at - s) * dir > q.half)
+        .sort((a, b) => (a.at - b.at) * dir)[0];
+      if (next) return { next, leads: true };
+      from = dir > 0 ? run.to : run.from;
+      // It only carries on where the neighbouring tile takes it over.
+      if (Math.abs(from / CHUNK_METRES - Math.round(from / CHUNK_METRES)) > 1e-6) return { next: null, leads: false };
+    }
+    return { next: null, leads: true };
+  }
+
+  private exits(car: Pick<Car, 'axis' | 'dir'>, j: Junction): Exit[] {
+    const [hx, hz] = ways(car.axis, car.dir);
+    const out: Exit[] = [];
+    for (const [turn, x, z] of [
+      ['on', hx, hz],
+      ['right', -hz, hx],
+      ['left', hz, -hx],
+    ] as const) {
+      const axis: Axis = x ? 'x' : 'z';
+      const dir = (x || z) as Way;
+      const open = axis === 'x' ? (dir > 0 ? j.arms.e : j.arms.w) : dir > 0 ? j.arms.s : j.arms.n;
+      if (!open) continue;
+      const line = axis === 'x' ? j.z : j.x;
+      const edge = (axis === 'x' ? j.x : j.z) + dir * (axis === 'x' ? j.hx : j.hz);
+      const kind = axis === 'x' ? j.across : j.down;
+      if (kind.speed > 0 && lanesOf(kind).some((l) => l.dir === dir) && this.scan(axis, line, dir, edge).leads)
+        out.push({ turn, axis, dir, line, kind });
+    }
+    return out;
+  }
+
+  /** Look up the next corner and decide where to go there. */
+  private planAhead(car: Car): void {
+    const { next } = this.scan(car.axis, car.line, car.dir, car.s);
+    car.ahead = null;
+    car.waited = 0;
+    if (!next) return;
+    const exits = this.exits(car, next.j);
+    const weight = (e: Exit) => (e.turn === 'on' ? 3 : 1) * (e.kind.main ? 2 : 1);
+    let pick = this.roll() * exits.reduce((n, e) => n + weight(e), 0);
+    const exit = exits.find((e) => (pick -= weight(e)) <= 0) ?? exits[0] ?? null;
+    car.ahead = { ...next, exit, go: false };
+    if (exit?.turn === 'left') car.want = laneFor(car.kind, car.dir, 'inner');
+    else if (exit?.turn === 'right') car.want = laneFor(car.kind, car.dir, 'outer');
+  }
+
+  private place(car: Car): void {
+    if (car.arc) {
+      const { p, len, done } = car.arc;
+      const t = Math.min(1, done / len);
+      const u = 1 - t;
+      const [a, b, c] = p as [[number, number], [number, number], [number, number]];
+      car.x = u * u * a[0] + 2 * u * t * b[0] + t * t * c[0];
+      car.z = u * u * a[1] + 2 * u * t * b[1] + t * t * c[1];
+      const [dx, dz] = [u * (b[0] - a[0]) + t * (c[0] - b[0]), u * (b[1] - a[1]) + t * (c[1] - b[1])];
+      if (dx || dz) car.yaw = Math.atan2(dx, dz);
+      return;
+    }
+    const at = onRoad({ axis: car.axis, line: car.line }, car.s, car.off);
+    car.x = at.x;
+    car.z = at.z;
+    // Leans into a lane change.
+    const drift = Math.max(-0.16, Math.min(0.16, (car.want - car.off) * 0.12)) * Math.min(1, car.speed / 4);
+    car.yaw = laneYaw(car.axis, car.dir) - drift * car.dir;
+  }
+
+  /** The way ahead of the middle of a car, `m` metres on. */
+  private along(car: Car, m: number): [number, number] {
+    if (car.arc) {
+      const { p, len, done } = car.arc;
+      const left = len - done;
+      if (m <= left) {
+        const t = (done + m) / len;
+        const u = 1 - t;
+        const [a, b, c] = p as [[number, number], [number, number], [number, number]];
+        return [u * u * a[0] + 2 * u * t * b[0] + t * t * c[0], u * u * a[1] + 2 * u * t * b[1] + t * t * c[1]];
+      }
+      const [hx, hz] = ways(car.arc.exit.axis, car.arc.exit.dir);
+      const end = p[2]!;
+      return [end[0] + hx * (m - left), end[1] + hz * (m - left)];
+    }
+    const at = onRoad({ axis: car.axis, line: car.line }, car.s + car.dir * m, m > 6 ? car.want : car.off);
+    return [at.x, at.z];
+  }
+
+  /** Metres of clear road, from its bumper, and how fast what ends it moves away. */
+  private clear(car: Car, others: readonly RoadUser[]): { gap: number; away: number } {
+    const reach = 7 + (car.speed * car.speed) / (2 * BRAKE);
+    const near = others.filter((o) => Math.abs(o.x - car.x) < reach + 8 && Math.abs(o.z - car.z) < reach + 8);
+    if (near.length)
+      for (let m = car.d / 2 + 0.3; m < car.d / 2 + reach; m += 0.7) {
+        const [px, pz] = this.along(car, m);
+        for (const o of near) {
+          const long = Math.max(0, (o.d ?? 0) / 2 - o.r);
+          const [ux, uz] = [Math.sin(o.yaw ?? 0), Math.cos(o.yaw ?? 0)];
+          const k = Math.max(-long, Math.min(long, (px - o.x) * ux + (pz - o.z) * uz));
+          if (Math.hypot(px - o.x - ux * k, pz - o.z - uz * k) > car.w / 2 + o.r + 0.15) continue;
+          return { gap: m - car.d / 2, away: Math.max(0, (o.speed ?? 0) * Math.cos((o.yaw ?? 0) - car.yaw)) };
+        }
+      }
+    return { gap: Infinity, away: 0 };
+  }
+
+  /** Whether a car may drive into the junction it has reached. */
+  private mayGo(car: Car): boolean {
+    const { j, exit } = car.ahead!;
+    if (!exit) return false;
+    const mine = car.axis === 'x' ? j.across : j.down;
+    const other = car.axis === 'x' ? j.down : j.across;
+    if (j.lights && lightFor(car.axis, this.seconds) !== 'green') return false;
+    const patient = car.waited < 25;
+    const out = laneYaw(exit.axis, exit.dir);
+    for (const o of this.list) {
+      if (o === car) continue;
+      const inside = o.arc?.j === j || (o.ahead?.j === j && o.ahead.go);
+      const [axis, dir, its] = o.arc?.j === j ? [o.arc.from, o.arc.fromDir, o.arc.exit] : [o.axis, o.dir, o.ahead?.exit];
+      if (inside && its) {
+        if (axis === car.axis && dir === car.dir) continue;
+        const sameWay =
+          Math.abs(Math.cos(laneYaw(its.axis, its.dir)) - Math.cos(out)) + Math.abs(Math.sin(laneYaw(its.axis, its.dir)) - Math.sin(out)) < 0.1;
+        if (
+          axis === car.axis ? sameWay || (exit.turn === 'left') !== (its.turn === 'left') : sameWay || (exit.turn !== 'right' && its.turn !== 'right')
+        )
+          return false;
+      } else if (o.ahead?.j === j && patient) {
+        // Give way: turning left to oncoming traffic, and from a side street to the main road.
+        const gap = Math.abs(o.ahead.at - o.s) - o.ahead.half;
+        const soon = o.speed > 1.5 && gap < o.speed * 4 + 5;
+        if (!soon) continue;
+        const oncoming = o.axis === car.axis && o.dir !== car.dir;
+        if (exit.turn === 'left' && oncoming && o.ahead.exit?.turn !== 'left') return false;
+        if (!j.lights && !mine.main && other.main && o.axis !== car.axis) return false;
+      }
+    }
+    // Never stop in the middle: there must be room on the far side.
+    const edge = (exit.axis === 'x' ? j.x : j.z) + exit.dir * (exit.axis === 'x' ? j.hx : j.hz);
+    const lane = this.exitLane(car, exit);
+    return !this.list.some((o) => {
+      if (o === car || o.arc || o.axis !== exit.axis || o.dir !== exit.dir || Math.abs(o.line - exit.line) > 0.01 || Math.abs(o.off - lane) > 1.6)
+        return false;
+      const past = (o.s - edge) * exit.dir;
+      return past > -1 && past < 11 && o.speed < 2;
+    });
+  }
+
+  private exitLane(car: Car, exit: Exit): number {
+    return laneFor(exit.kind, exit.dir, exit.turn === 'left' ? 'inner' : exit.turn === 'right' ? 'outer' : car.off);
+  }
+
+  private enter(car: Car): void {
+    const { j, exit } = car.ahead!;
+    const off = this.exitLane(car, exit!);
+    const from = onRoad({ axis: car.axis, line: car.line }, car.s, car.off);
+    const edge = (exit!.axis === 'x' ? j.x : j.z) + exit!.dir * (exit!.axis === 'x' ? j.hx : j.hz);
+    const to = onRoad({ axis: exit!.axis, line: exit!.line }, edge, off);
+    const mid: [number, number] =
+      exit!.turn === 'on' ? [(from.x + to.x) / 2, (from.z + to.z) / 2] : car.axis === 'x' ? [to.x, from.z] : [from.x, to.z];
+    const p: [number, number][] = [[from.x, from.z], mid, [to.x, to.z]];
+    let len = 0;
+    let last = p[0]!;
+    for (let i = 1; i <= 12; i++) {
+      const [t, u] = [i / 12, 1 - i / 12];
+      const q: [number, number] = [0, 1].map((k) => u * u * p[0]![k]! + 2 * u * t * p[1]![k]! + t * t * p[2]![k]!) as [number, number];
+      len += Math.hypot(q[0] - last[0], q[1] - last[1]);
+      last = q;
+    }
+    car.arc = { p, len: Math.max(0.1, len), done: 0, j, from: car.axis, fromDir: car.dir, exit: exit!, off };
+    car.ahead = null;
+  }
+
+  private drive(car: Car, dt: number, others: readonly RoadUser[]): void {
+    let most = car.kind.speed * car.temper;
+    if (car.arc && car.arc.exit.turn !== 'on') most = Math.min(most, car.arc.exit.turn === 'left' ? 5.5 : 4.2);
+    const { gap, away } = this.clear(car, others);
+    if (gap < Infinity) most = Math.min(most, Math.sqrt(away * away + 2 * BRAKE * Math.max(0, gap - 1.6)));
+    const a = car.ahead;
+    // A narrower road takes over ahead: be in the inner lane by then.
+    if (!a && !car.arc) {
+      const on = this.runAt(car.axis, car.line, car.s);
+      const edge = on ? (on.to < car.s + 1 || car.dir < 0 ? on.from : on.to) : car.s;
+      const then = Math.abs(edge - car.s) < 85 ? this.runAt(car.axis, car.line, edge + car.dir * 0.5) : null;
+      if (on && then && lanesOf(then.kind).length < lanesOf(on.kind).length) {
+        car.want = laneFor(car.kind, car.dir, 'inner');
+        const left = Math.abs(edge - car.s) - 24;
+        if (Math.abs(car.off - car.want) > 0.6) most = Math.min(most, Math.max(2.5, left / 5));
+      }
+    }
+    if (a && !car.arc) {
+      const toBox = Math.abs(a.at - car.s) - a.half;
+      const toStop = toBox - (a.j.across.city && a.j.down.city ? STOP_BACK : 1) - car.d / 2;
+      if (!a.go && toStop < (car.speed * car.speed) / (2 * BRAKE) + 5) {
+        // Too close to stop at amber: carry on.
+        a.go = toStop > -1.5 && this.mayGo(car);
+        if (car.speed < 0.5) car.waited += dt;
+      }
+      if (!a.go) most = Math.min(most, Math.sqrt(2 * BRAKE * Math.max(0, toStop)));
+      else if (a.exit!.turn !== 'on') most = Math.min(most, Math.sqrt((a.exit!.turn === 'left' ? 30 : 17) + 2 * BRAKE * Math.max(0, toBox)));
+    } else if (!a && !car.arc && !this.runAt(car.axis, car.line, car.s + car.dir * 12)) most = Math.min(most, 1);
+    const hurry = most > car.speed ? 2.4 : Math.max(BRAKE * 1.3, (car.speed - most) * 5);
+    car.speed += Math.max(-hurry * dt, Math.min(hurry * dt, most - car.speed));
+    if (car.speed < 0.02) car.speed = 0;
+    let go = car.speed * dt;
+
+    if (car.arc) {
+      car.arc.done += go;
+      if (car.arc.done < car.arc.len) return;
+      const { exit, off, len, done, p } = car.arc;
+      Object.assign(car, { axis: exit.axis, dir: exit.dir, line: exit.line, kind: exit.kind, off, want: off, arc: null });
+      car.s = (exit.axis === 'x' ? p[2]![0] : p[2]![1]) + exit.dir * (done - len);
+      this.planAhead(car);
+      return;
+    }
+    if (car.off !== car.want && Math.abs(car.want - car.off) > 0.01) {
+      // Change lanes only next to a gap.
+      const beside = this.list.some(
+        (o) =>
+          o !== car &&
+          !o.arc &&
+          o.axis === car.axis &&
+          o.dir === car.dir &&
+          Math.abs(o.line - car.line) < 0.01 &&
+          Math.abs(o.s - car.s) < 8 &&
+          Math.abs(o.off - car.want) < 1.6 &&
+          Math.abs(o.off - car.off) > 1.2,
+      );
+      const near = a ? Math.abs(a.at - car.s) - a.half < 14 : false;
+      if (!beside && !near) car.off += Math.max(-1, Math.min(1, (car.want - car.off) * 3)) * Math.min(1, car.speed / 5) * 1.3 * dt;
+      else if (near) {
+        // Missed the lane for it: go on straight instead, if there is a way on.
+        car.want = laneFor(car.kind, car.dir, car.off);
+        car.off += Math.max(-1, Math.min(1, (car.want - car.off) * 3)) * Math.min(1, car.speed / 5) * 1.3 * dt;
+        if (a && !a.go && Math.abs(car.want - laneFor(car.kind, car.dir, a.exit?.turn === 'left' ? 'inner' : 'outer')) > 0.1 && a.exit?.turn !== 'on')
+          a.exit = this.exits(car, a.j).find((e) => e.turn === 'on') ?? a.exit;
+      }
+    }
+    if (a) {
+      const toBox = Math.abs(a.at - car.s) - a.half;
+      if (a.go && go >= toBox) {
+        car.s += car.dir * toBox;
+        go -= toBox;
+        this.enter(car);
+        car.arc!.done = go;
+        return;
+      }
+    }
+    car.s += car.dir * go;
+    // Another kind of road took over at a tile border.
+    const run = this.runAt(car.axis, car.line, car.s);
+    if (run && run.kind !== car.kind) {
+      car.kind = run.kind;
+      car.want = laneFor(run.kind, car.dir, car.off);
+    }
+  }
+
+  private spawn(x: number, z: number, nearest: number): void {
+    const span = CHUNK_METRES;
+    const runs: RoadRun[] = [];
+    for (let cz = Math.floor((z - FAR) / span); cz <= Math.floor((z + FAR) / span); cz++)
+      for (let cx = Math.floor((x - FAR) / span); cx <= Math.floor((x + FAR) / span); cx++)
+        runs.push(...this.roads((cx + 0.5) * span, (cz + 0.5) * span).runs.filter((r) => r.kind.speed > 0));
+    if (!runs.length) return;
+    const weight = (r: RoadRun) => (r.to - r.from) * (r.kind.main ? (r.kind.city ? 3 : 0.8) : 1);
+    let pick = this.roll() * runs.reduce((n, r) => n + weight(r), 0);
+    const run = runs.find((r) => (pick -= weight(r)) <= 0) ?? runs[0]!;
+    const lanes = lanesOf(run.kind);
+    const lane = lanes[Math.floor(this.roll() * lanes.length)]!;
+    const s = run.from + this.roll() * (run.to - run.from);
+    if (!run.spans.some((q) => s > q.from + 11 && s < q.to - 11)) return;
+    const at = onRoad(run, s, lane.at);
+    const far = Math.hypot(at.x - x, at.z - z);
+    if (far < nearest || far > FAR || !this.scan(run.axis, run.line, lane.dir, s).leads) return;
+    if (this.list.some((o) => Math.hypot(o.x - at.x, o.z - at.z) < 13)) return;
+    const car: Car = {
+      id: this.nextId++,
+      ...at,
+      yaw: laneYaw(run.axis, lane.dir),
+      speed: run.kind.speed * 0.7,
+      w: 1.8,
+      d: 4.1,
+      look: Math.floor(this.roll() * 1e6),
+      axis: run.axis,
+      dir: lane.dir,
+      line: run.line,
+      kind: run.kind,
+      off: lane.at,
+      want: lane.at,
+      s,
+      ahead: null,
+      arc: null,
+      temper: 0.85 + this.roll() * 0.25,
+      waited: 0,
+    };
+    this.planAhead(car);
+    this.list.push(car);
+  }
+
+  /** Move everything on by `dt` seconds. `others` are the people and vehicles cars must mind. */
+  step(dt: number, at: { x: number; z: number }, others: readonly RoadUser[], hour: number): void {
+    const step = Math.min(0.1, Math.max(0, dt));
+    this.seconds += step;
+    for (let i = this.list.length - 1; i >= 0; i--) {
+      const c = this.list[i]!;
+      const far = Math.hypot(c.x - at.x, c.z - at.z);
+      if (far > GONE || (far > 60 && !c.arc && !this.runAt(c.axis, c.line, c.s))) this.list.splice(i, 1);
+    }
+    const want = Math.round(MOST * busyness(hour));
+    // Arriving somewhere, the roads are already busy; after that, cars only ever drive in from out of sight.
+    const arrived = !this.seen || Math.hypot(this.seen.x - at.x, this.seen.z - at.z) > 60;
+    this.seen = { x: at.x, z: at.z };
+    for (let i = 0; i < (arrived ? want * 8 : 4) && this.list.length < want; i++) this.spawn(at.x, at.z, arrived ? 14 : NEAR);
+    if (this.list.length > want + 2) {
+      const i = this.list.findIndex((c) => Math.hypot(c.x - at.x, c.z - at.z) > NEAR);
+      if (i >= 0) this.list.splice(i, 1);
+    }
+    const body = (c: Car): RoadUser => ({ x: c.x, z: c.z, r: c.w / 2, d: c.d, yaw: c.yaw, speed: c.speed });
+    for (const car of this.list) {
+      this.drive(car, step, [...others, ...this.list.filter((o) => o !== car).map(body)]);
+      this.place(car);
+    }
+  }
+
+  /** The traffic lights around a point: one for each road into a junction, on its right. */
+  signals(x: number, z: number, range: number): Signal[] {
+    const out: Signal[] = [];
+    for (let cz = Math.floor((z - range) / CHUNK_METRES); cz <= Math.floor((z + range) / CHUNK_METRES); cz++)
+      for (let cx = Math.floor((x - range) / CHUNK_METRES); cx <= Math.floor((x + range) / CHUNK_METRES); cx++)
+        for (const j of roadsOf(worldMapChunkDb.getChunk(this.world, cx, cz)).junctions) {
+          if (!j.lights || Math.abs(j.x - x) > range || Math.abs(j.z - z) > range) continue;
+          for (const p of signalPosts(j)) out.push({ ...p, light: lightFor(p.axis, this.seconds) });
+        }
+    return out;
+  }
+}
+
+/** Where the lights of a junction stand: on the pavement, right of each road that comes in, at its stop line. */
+export function signalPosts(j: Junction): { key: string; x: number; z: number; yaw: number; axis: Axis }[] {
+  const out: ReturnType<typeof signalPosts> = [];
+  for (const [axis, dir, open] of [
+    ['x', 1, j.arms.w],
+    ['x', -1, j.arms.e],
+    ['z', 1, j.arms.n],
+    ['z', -1, j.arms.s],
+  ] as const) {
+    if (!open) continue;
+    const [mid, half, side] = axis === 'x' ? [j.x, j.hx, j.hz] : [j.z, j.hz, j.hx];
+    const at = onRoad({ axis, line: axis === 'x' ? j.z : j.x }, mid - dir * (half + 3.4), dir * (side + 0.45));
+    out.push({ key: `${j.x}:${j.z}:${axis}${dir}`, ...at, yaw: laneYaw(axis, dir === 1 ? -1 : 1), axis });
+  }
+  return out;
+}
+
+const running = new WeakMap<World, Traffic>();
+/** The traffic of a running game, the same for every view of it. */
+export function trafficOf(world: World): Traffic {
+  let t = running.get(world);
+  if (!t) running.set(world, (t = new Traffic(world, world.seed || 1)));
+  return t;
+}

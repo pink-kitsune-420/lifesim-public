@@ -14,7 +14,7 @@ export * from './cooking';
 import { enterSpot, preferredSpotForAction, registerRoomSystem } from './rooms';
 import { moveResidents, registerLiving } from './living';
 import { registerTownsfolk } from './townsfolk';
-import { registerStreet } from './street';
+import { registerStreet, TOWN_GROWTH, type GroundItem, type WorldPosition } from './street';
 export * from './rooms';
 export * from './street';
 export * from './surfaces';
@@ -627,7 +627,7 @@ export function pressing(game: Game, who: Id, need: string, at: number): number 
 export const coreLife: ModDefinition = {
   id: 'core-life',
   name: 'Core Life',
-  version: '0.3.1',
+  version: '0.3.2',
   description: 'Needs, mood, money, eating, sleeping, hygiene, shopping, travel and daily routines.',
   migrations: [
     {
@@ -649,6 +649,20 @@ export const coreLife: ModDefinition = {
       describe: 'merged species: Anthro Draconic characters are Dragonkin now and keep their green scales',
       run(world) {
         for (const c of Object.values(world.characters)) mergeSpeciesLook(c.flags?.visualLook as Record<string, unknown> | undefined);
+      },
+    },
+    {
+      to: '0.3.2',
+      describe: 'the town is laid out half as large again, with room for real roads; what was outdoors moves with it',
+      run(world) {
+        const spread = (p: { x?: number; z?: number }) => {
+          if (p.x !== undefined) p.x *= TOWN_GROWTH;
+          if (p.z !== undefined) p.z *= TOWN_GROWTH;
+        };
+        const you = world.flags.worldPosition as unknown as WorldPosition | null | undefined;
+        if (you?.room === null) spread(you);
+        for (const g of Object.values((world.flags.groundItems as unknown as Record<string, GroundItem> | undefined) ?? {}))
+          if (g.room === null) spread(g);
       },
     },
   ],

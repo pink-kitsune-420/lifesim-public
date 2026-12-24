@@ -5,19 +5,28 @@ import {
   lineAt,
   METRES_PER_UNIT,
   RIVER_HALF_WIDTH,
+  carriageWidth,
+  drivenBands,
+  laneYaw,
+  onRoad,
+  roadKind,
+  roadsOf,
+  roadWidth,
   samplePath,
+  stripsOf,
   worldMapChunkDb,
   type LandPatch,
   type TownLayout,
   type WorldMapChunk,
 } from '@lifesim/bundled';
 import type { World } from '@lifesim/engine';
+import { CAR_COLORS } from './street-traffic';
 import { hashText, DEFAULT_PROP_COLORS, buildProp, seededRandom, shade, turnParts, type PropKind, type PropPart } from './prop-parts';
 import type { ChunkCoord, ChunkStreamer, WorldAABB, WorldVec3 } from './world-interfaces';
 
 /**
- * The walkable city, generated from the same chunks the map draws. One map unit is a quarter of a metre, so a chunk
- * is 128 m across. East is +X and south is +Z, matching the map.
+ * The walkable city, generated from the same chunks the map draws. One map unit is 0.375 m, so a chunk is 192 m
+ * across. East is +X and south is +Z, matching the map.
  */
 export { CHUNK_METRES, METRES_PER_UNIT, RIVER_HALF_WIDTH, samplePath };
 
@@ -65,17 +74,17 @@ export interface OutdoorChunk {
   solids: WorldAABB[];
   /** Water in chunk-independent world metres; null when dry. */
   water: { river: [number, number][] | null; sea: [number, number][] | null; lakes: [number, number][][]; all: boolean };
+  /** Where you can cross the water. */
+  bridges: { x: number; half: number }[];
   /** Its hills, with the ground they lift as it lies in the world; null when it is flat. */
   land: { patch: LandPatch; ground: PropPart[] } | null;
 }
 
-const BRIDGE_HALF_WIDTH = 3;
-
 const GRASS = '#86ae70';
 const GRASS_CITY = '#a9b89a';
-const PAVEMENT = '#cfc8bc';
-const ASPHALT = '#5d6470';
-const PAINT = '#f0e3bb';
+const ZEBRA = '#f3efe4';
+/** Over how many metres a road draws in where it leaves town. */
+const TAPER = 24;
 const WATER = '#5fa3c4';
 
 const slab = (x: number, z: number, w: number, d: number, y: number, c: string): PropPart => ({ s: 'box', x, y, z, w, h: 0.01, d, c });
@@ -257,12 +266,13 @@ export function buildOutdoorChunk(chunk: WorldMapChunk, patch: LandPatch | null 
 
   // City blocks are paved up to the pavements; the middle of a block stays green.
   const water: OutdoorChunk['water'] = { river: null, sea: null, lakes: [], all: allWater };
-  const paths: [number, number][][] = [];
+  const bridges: OutdoorChunk['bridges'] = [];
+  const paths: { pts: [number, number][]; half: number }[] = [];
   const poly = (y: number, c: string, pts: [number, number][]) => ground.push({ s: 'poly', x: 0, y, z: 0, w: 0, h: 0, d: 0, c, pts });
   // Meadows are a patchwork: longer grass here, drier there.
   if (!chunk.curated && !allWater)
-    for (let i = 0; i < 9; i++) {
-      const r = 6 + rnd() * 9;
+    for (let i = 0; i < 13; i++) {
+      const r = 7 + rnd() * 11;
       const span = CHUNK_METRES - 2 * r;
       const [px, pz] = [ox + r + rnd() * span, oz + r + rnd() * span];
       const turn = rnd() * 6;
@@ -271,7 +281,7 @@ export function buildOutdoorChunk(chunk: WorldMapChunk, patch: LandPatch | null 
         const q = r * (0.86 + 0.13 * Math.sin(a * 2 + turn));
         return [px + Math.cos(a) * q, pz + Math.sin(a) * q * 0.7];
       });
-      poly(-0.005 + i * 0.0004, ['#92b777', '#7ea868', '#9dbb74'][i % 3]!, rim);
+      poly(-0.0095 + i * 0.0004, ['#92b777', '#7ea868', '#9dbb74'][i % 3]!, rim);
     }
 
   for (const lm of chunk.landmarks) {
@@ -314,16 +324,22 @@ export function buildOutdoorChunk(chunk: WorldMapChunk, patch: LandPatch | null 
       }
     } else if (lm.kind === 'path' && lm.path) {
       const pts = samplePath(lm.path, 16).map(([a, b]) => at(a, b));
-      const half = ((lm.w ?? 8) * U) / 2;
-      paths.push(pts);
+      const kind = roadKind(lm.road ?? 'trail');
+      const half = roadWidth(kind) / 2;
+      paths.push({ pts, half });
       // Mitred where pieces meet, so it bends without gaps.
-      const side = pts.map((_, i): [number, number] => {
+      const right = pts.map((_, i): [number, number] => {
         const [a, b] = [pts[Math.max(0, i - 1)]!, pts[Math.min(pts.length - 1, i + 1)]!];
         const len = Math.hypot(b[0] - a[0], b[1] - a[1]) || 1;
-        return [(-(b[1] - a[1]) / len) * half, ((b[0] - a[0]) / len) * half];
+        return [-(b[1] - a[1]) / len, (b[0] - a[0]) / len];
       });
-      const edge = (i: number, k: number): [number, number] => [pts[i]![0] + side[i]![0] * k, pts[i]![1] + side[i]![1] * k];
-      for (let i = 1; i < pts.length; i++) poly(0.02, '#c2a77c', [edge(i - 1, 1), edge(i, 1), edge(i, -1), edge(i - 1, -1)]);
+      const edge = (i: number, k: number): [number, number] => [pts[i]![0] + right[i]![0] * k, pts[i]![1] + right[i]![1] * k];
+      const ribbon = (y: number, c: string, from: number, to: number) => {
+        for (let i = 1; i < pts.length; i++) poly(y, c, [edge(i - 1, to), edge(i, to), edge(i, from), edge(i - 1, from)]);
+      };
+      const bands = drivenBands(kind);
+      if (bands.length > 1) ribbon(0.02, kind.side, -half, half);
+      for (const [from, to] of bands) ribbon(bands.length > 1 ? 0.03 : 0.02, kind.surface, from, to);
     } else if (lm.kind === 'forest') {
       const [rx, rz] = [((lm.w ?? 200) * U) / 2, ((lm.h ?? 200) * U) / 2];
       const rim = (k: number) =>
@@ -335,7 +351,7 @@ export function buildOutdoorChunk(chunk: WorldMapChunk, patch: LandPatch | null 
       poly(0.008, '#6e955a', rim(0.82));
       // Pines, oaks or birches lead in each wood, with a few of the others.
       const kinds = (['pine', 'oak', 'birch'] as const).map((_, i, all) => all[(i + (chunk.seed % 3)) % 3]!);
-      const GAP = 6;
+      const GAP = 7;
       for (let gz = -rz; gz < rz; gz += GAP)
         for (let gx = -rx; gx < rx; gx += GAP) {
           const [tx, tz] = [x + gx + rnd() * GAP * 0.8, z + gz + rnd() * GAP * 0.8];
@@ -408,62 +424,95 @@ export function buildOutdoorChunk(chunk: WorldMapChunk, patch: LandPatch | null 
     }
   }
 
-  // Roads: pavement below, then asphalt, then paint.
-  const flat = (rd: WorldMapChunk['roads'][number]) => rd.x1 === rd.x2 || rd.y1 === rd.y2;
-  for (const pass of [0, 1, 2] as const)
-    for (const rd of chunk.roads) {
-      const [x1, z1] = at(rd.x1, rd.y1);
-      const [x2, z2] = at(rd.x2, rd.y2);
-      const half = (rd.width * U) / 2;
-      if (!flat(rd)) {
-        if (pass === 1) {
-          const len = Math.hypot(x2 - x1, z2 - z1) || 1;
-          const nx = (-(z2 - z1) / len) * half;
-          const nz = ((x2 - x1) / len) * half;
-          ground.push({
-            s: 'poly',
-            x: 0,
-            y: 0.004,
-            z: 0,
-            w: 0,
-            h: 0,
-            d: 0,
-            c: '#bda37a',
-            pts: [
-              [x1 + nx, z1 + nz],
-              [x2 + nx, z2 + nz],
-              [x2 - nx, z2 - nz],
-              [x1 - nx, z1 - nz],
-            ],
-          });
+  // Roads: pavement or verge below, then the driven part, then paint.
+  const { runs, junctions } = roadsOf(chunk);
+  const strip = (r: (typeof runs)[number], from: number, to: number, off: number, width: number, y: number, c: string) => {
+    const { x, z } = onRoad(r, (from + to) / 2, off);
+    ground.push(r.axis === 'x' ? slab(x, z, to - from, width, y, c) : slab(x, z, width, to - from, y, c));
+  };
+  for (const r of runs) strip(r, r.from, r.to, 0, roadWidth(r.kind), 0.006, r.kind.side);
+  for (const r of runs)
+    if (r.kind.city)
+      for (const span of r.spans)
+        for (const side of [-1, 1]) strip(r, span.from, span.to, side * (carriageWidth(r.kind) / 2 + 0.09), 0.18, 0.012, shade(r.kind.side, 0.22));
+  for (const r of runs) for (const [a, b] of drivenBands(r.kind)) strip(r, r.from, r.to, (a + b) / 2, b - a, 0.018, r.kind.surface);
+  for (const r of runs) {
+    const strips = stripsOf(r.kind);
+    const lanes = strips.filter((s) => s.use === 'lane');
+    for (const span of r.spans) {
+      // Clear of the crossings at each corner.
+      const from = span.from + (r.kind.city && span.from > r.from ? 4.2 : 0);
+      const to = span.to - (r.kind.city && span.to < r.to ? 4.2 : 0);
+      if (to - from < 2 || !r.kind.line) continue;
+      for (const s of strips) if (s.use === 'parking') strip(r, from, to, s.at, s.w, 0.024, shade(r.kind.surface, 0.07));
+      lanes.slice(1).forEach((s, i) => {
+        const [before, at] = [lanes[i]!, s.at - s.w / 2];
+        if (before.dir !== s.dir && r.kind.main && lanes.length > 2) {
+          for (const k of [-0.13, 0.13]) strip(r, from, to, at + k, 0.12, 0.03, r.kind.line!);
+          return;
         }
-        continue;
-      }
-      const alongX = z1 === z2;
-      const len = Math.abs(alongX ? x2 - x1 : z2 - z1);
-      const cxm = (x1 + x2) / 2;
-      const czm = (z1 + z2) / 2;
-      const strip = (width: number, y: number, c: string, extra = 0) =>
-        slab(cxm, czm, alongX ? len + extra : width, alongX ? width : len + extra, y, c);
-      if (pass === 0 && chunk.curated) ground.push(strip(half * 2 + 5, 0.006, PAVEMENT, rd.kind === 'street' ? 2 : 0));
-      if (pass === 1) ground.push(strip(half * 2, 0.018, ASPHALT, 0));
-      if (pass === 2 && rd.kind === 'arterial')
-        for (let q = 2; q < len; q += 5) {
-          const px = alongX ? x1 + q : x1;
-          const pz = alongX ? z1 : z1 + q;
-          ground.push(slab(px, pz, alongX ? 2 : 0.14, alongX ? 0.14 : 2, 0.03, PAINT));
-        }
+        const n = Math.max(1, Math.round((to - from) / 8));
+        const pitch = (to - from) / n;
+        for (let q = 0; q < n; q++)
+          strip(r, from + (q + 0.3) * pitch, from + (q + 0.7) * pitch, at, 0.13, 0.03, before.dir === s.dir ? ZEBRA : r.kind.line!);
+      });
     }
+  }
+  // Where the town ends, the pavement closes in on the narrower road that goes on.
+  for (const r of runs)
+    for (const [kind, end, inward] of [
+      [r.narrows.start, r.from, 1],
+      [r.narrows.end, r.to, -1],
+    ] as const) {
+      if (!kind) continue;
+      const [wide, slim] = [carriageWidth(r.kind) / 2, carriageWidth(kind) / 2];
+      for (const side of [-1, 1]) {
+        const p = (along: number, off: number): [number, number] => {
+          const q = onRoad(r, along, off * side);
+          return [q.x, q.z];
+        };
+        const wedge = [p(end + inward * TAPER, wide + 0.18), p(end, wide + 0.18), p(end, slim)];
+        // Always the same way round, so it faces up.
+        const area = (wedge[1]![0] - wedge[0]![0]) * (wedge[2]![1] - wedge[0]![1]) - (wedge[1]![1] - wedge[0]![1]) * (wedge[2]![0] - wedge[0]![0]);
+        poly(0.047, r.kind.side, area > 0 ? wedge : wedge.reverse());
+      }
+    }
+  // Zebra crossings wherever an avenue meets another road.
+  for (const j of junctions) {
+    if (!(j.across.city && j.down.city && (j.across.main || j.down.main))) continue;
+    for (const [on, axis, line, box, dir, kind] of [
+      [j.arms.e, 'x', j.z, j.x + j.hx, 1, j.across],
+      [j.arms.w, 'x', j.z, j.x - j.hx, -1, j.across],
+      [j.arms.s, 'z', j.x, j.z + j.hz, 1, j.down],
+      [j.arms.n, 'z', j.x, j.z - j.hz, -1, j.down],
+    ] as const) {
+      if (!on) continue;
+      const wide = carriageWidth(kind);
+      const bars = Math.round(wide / 1.25);
+      const put = (near: number, far: number, off: number, w: number) => {
+        const { x, z } = onRoad({ axis, line }, box + (dir * (near + far)) / 2, off);
+        ground.push(axis === 'x' ? slab(x, z, far - near, w, 0.032, ZEBRA) : slab(x, z, w, far - near, 0.032, ZEBRA));
+      };
+      for (let i = 0; i < bars; i++) put(0.5, 2.7, ((i + 0.5) / bars - 0.5) * wide, 0.62);
+      // Traffic coming up to the corner stops here.
+      const coming = stripsOf(kind).filter((s) => s.use === 'lane' && s.dir === -dir);
+      if (coming.length) put(3.4, 3.75, coming.reduce((n, s) => n + s.at, 0) / coming.length, coming.reduce((n, s) => n + s.w, 0) - 0.3);
+    }
+  }
   for (const lm of chunk.landmarks)
     if (lm.kind === 'bridge') {
       const [x, z] = at(lm.x, lm.y);
       const len = RIVER_HALF_WIDTH * 2 + 5;
-      ground.push(slab(x, z, BRIDGE_HALF_WIDTH * 2 + 1.2, len, 0.02, '#b7a88f'), slab(x, z, 4.4, len, 0.03, ASPHALT));
+      const half = ((lm.w ?? 26) * U) / 2;
+      bridges.push({ x, half });
+      const over = runs.find((r) => r.axis === 'z' && Math.abs(r.line - x) < 1);
+      ground.push(slab(x, z, half * 2 + 0.6, len, 0.02, '#b7a88f'));
+      if (over) for (const [a, b] of drivenBands(over.kind)) strip(over, z - len / 2, z + len / 2, (a + b) / 2, b - a, 0.028, over.kind.surface);
       for (const side of [-1, 1])
         objects.push({
           id: `${chunk.key}:rail:${lm.id}:${side}`,
           kind: 'awning',
-          x: x + side * (BRIDGE_HALF_WIDTH + 0.4),
+          x: x + side * (half + 0.2),
           y: 0,
           z,
           w: 0.3,
@@ -473,14 +522,6 @@ export function buildOutdoorChunk(chunk: WorldMapChunk, patch: LandPatch | null 
           solid: true,
         });
     }
-  // Zebra crossings at the main junction
-  if (chunk.curated)
-    for (let i = -3; i <= 3; i++)
-      for (const side of [-1, 1])
-        ground.push(
-          slab(mx + i * 0.62, mz + side * 3.4, 0.36, 1.7, 0.032, '#f3efe4'),
-          slab(mx + side * 3.4, mz + i * 0.62, 1.7, 0.36, 0.032, '#f3efe4'),
-        );
 
   const raise = (
     id: string,
@@ -562,34 +603,40 @@ export function buildOutdoorChunk(chunk: WorldMapChunk, patch: LandPatch | null 
     const free = (x: number, z: number) =>
       !objects.some((o) => o.solid && Math.abs(o.x - x) < o.w / 2 + 0.9 && Math.abs(o.z - z) < o.d / 2 + 0.9) &&
       !doors.some((q) => !q.openAir && Math.abs(q.x - x) < 1.6 && Math.abs(q.z - z) < 1.8);
-    const roadX = chunk.roads.filter((r) => r.x1 === r.x2).map((r) => at(r.x1, 0)[0]);
-    for (const rd of chunk.roads.filter((r) => r.y1 === r.y2)) {
-      const [x0, z] = at(rd.x1, rd.y1);
-      const x1 = at(rd.x2, rd.y2)[0];
-      const edge = (rd.width * U) / 2 + 0.75;
-      let i = 0;
-      for (let x = x0 + 4; x < x1 - 3; x += 7.5, i++) {
-        if (roadX.some((r) => Math.abs(r - x) < 5)) continue;
-        const side = i % 2 ? -1 : 1;
-        const pz = z + side * edge;
-        if (!free(x, pz)) continue;
-        if (i % 3 === 0) put('street-lamp', x, pz, 0.3, 0.3);
-        else if (i % 3 === 1) put('tree', x, pz, 0.7, 0.7);
-        else if (rnd() > 0.5) put('bin', x, pz, 0.5, 0.5);
-        else put('bench', x, pz, 1.6, 0.5);
+    for (const r of runs)
+      for (const span of r.spans) {
+        if (!r.kind.city) continue;
+        const kerb = carriageWidth(r.kind) / 2 + 0.5;
+        // Lamps and trees stand opposite each other all the way down, with a bench or bin now and then.
+        const n = Math.floor((span.to - span.from - 9) / 8);
+        for (let i = 0; i <= n; i++)
+          for (const side of [-1, 1]) {
+            const { x, z } = onRoad(r, (span.from + span.to) / 2 + (i - n / 2) * 8, side * kerb);
+            if (!free(x, z)) continue;
+            const pick = (i + (side > 0 ? 1 : 0)) % 2;
+            if (pick === 0) put('street-lamp', x, z, 0.3, 0.3);
+            else if (rnd() < (r.kind.main ? 0.8 : 0.5)) {
+              ground.push(slab(x, z, 1, 1, 0.014, '#8a7d63'));
+              put('tree', x, z, 0.7, 0.7);
+            } else if (rnd() > 0.5) put('bin', x, z, 0.5, 0.5);
+            else put('bench', x, z, 1.6, 0.5, { turns: r.axis === 'x' ? (side > 0 ? 0 : 2) : side > 0 ? 3 : 1 });
+          }
+        for (const s of stripsOf(r.kind)) {
+          if (s.use !== 'parking') continue;
+          for (let q = span.from + 9; q < span.to - 8; q += 6) {
+            if (rnd() > (r.kind.main ? 0.5 : 0.42)) continue;
+            if ((r.narrows.start && q < r.from + TAPER + 6) || (r.narrows.end && q > r.to - TAPER - 6)) continue;
+            const { x, z } = onRoad(r, q + rnd() * 0.6, s.at);
+            put('car', x, z, 1.8, 4.1, {
+              turns: Math.round((laneYaw(r.axis, s.at > 0 ? 1 : -1) / Math.PI) * 2 + 4) % 4,
+              accent: CAR_COLORS[Math.floor(rnd() * CAR_COLORS.length)],
+            });
+          }
+        }
       }
-    }
-    for (const f of [0.14, 0.3, 0.68, 0.86]) {
-      const [x, z] = at(512 * f, 120);
-      if (rnd() > 0.35 && !roadX.some((r) => Math.abs(r - x) < 5))
-        put('car', x, z + 0.55, 1.75, 3.9, {
-          turns: rnd() > 0.5 ? 1 : 3,
-          accent: ['#c65f5f', '#4f7ea8', '#e8e2d6', '#5d8a66', '#39424f'][Math.floor(rnd() * 5)],
-        });
-    }
   } else if (!allWater) {
-    for (let i = 0; i < 90; i++) put('grass', ox + rnd() * CHUNK_METRES, oz + rnd() * CHUNK_METRES, 0.9, 0.5, { solid: false });
-    for (let i = 0; i < 44; i++) {
+    for (let i = 0; i < 150; i++) put('grass', ox + rnd() * CHUNK_METRES, oz + rnd() * CHUNK_METRES, 0.9, 0.5, { solid: false });
+    for (let i = 0; i < 80; i++) {
       const [x, z, k] = [ox + rnd() * CHUNK_METRES, oz + rnd() * CHUNK_METRES, rnd()];
       if (k < 0.5) put('flowers', x, z, 0.8, 0.7, { solid: false });
       else if (k < 0.74) put('bush', x, z, 1.2, 0.9, { solid: false });
@@ -599,22 +646,25 @@ export function buildOutdoorChunk(chunk: WorldMapChunk, patch: LandPatch | null 
   }
   // Nothing grows in the road or the water, or over the edge.
   const wild = new Set<string>(['bush', 'rock', 'log', 'stump', 'fern', 'flowers', 'grass', 'reeds']);
-  const onRoad = (o: OutdoorObject) =>
+  const inTheWay = (o: OutdoorObject) =>
     (isTree(o) || wild.has(o.kind)) &&
     // Each tile grows its own.
     (o.x < ox ||
       o.x > ox + CHUNK_METRES ||
       o.z < oz ||
       o.z > oz + CHUNK_METRES ||
-      chunk.roads.some((r) => {
-        const [x1, z1] = at(Math.min(r.x1, r.x2), Math.min(r.y1, r.y2));
-        const [x2, z2] = at(Math.max(r.x1, r.x2), Math.max(r.y1, r.y2));
-        const m = (r.width * U) / 2 + 0.4;
-        return o.x > x1 - m && o.x < x2 + m && o.z > z1 - m && o.z < z2 + m;
+      // Street trees stand in the pavement; nothing grows in a country road.
+      runs.some((r) => {
+        const [along, across] = r.axis === 'x' ? [o.x, o.z] : [o.z, o.x];
+        return (
+          along > r.from - 0.4 &&
+          along < r.to + 0.4 &&
+          Math.abs(across - r.line) < (r.kind.city ? carriageWidth(r.kind) : roadWidth(r.kind)) / 2 + 0.3
+        );
       }) ||
       (o.kind !== 'reeds' && inWater(water, o.x, o.z, o.kind === 'rock' ? -0.6 : 0.8)) ||
-      paths.some((p) => distanceTo(p, o.x, o.z) < (isTree(o) ? 2.2 : 1.5)));
-  const kept = objects.filter((o) => !onRoad(o));
+      paths.some((p) => distanceTo(p.pts, o.x, o.z) < p.half + (isTree(o) ? 1.2 : 0.5)));
+  const kept = objects.filter((o) => !inTheWay(o));
   if (patch) for (const o of kept) o.y = patch.at(o.x, o.z);
 
   return {
@@ -627,6 +677,7 @@ export function buildOutdoorChunk(chunk: WorldMapChunk, patch: LandPatch | null 
     objects: kept,
     doors,
     water,
+    bridges,
     land: patch && { patch, ground },
     solids: kept
       .filter((o) => o.solid)
@@ -662,6 +713,8 @@ export class OpenWorld implements ChunkStreamer {
   private id: string | null = null;
   /** Parked cars and the like, kept up to date by whoever moves them. */
   parked: readonly WorldAABB[] = [];
+  /** Cars driving past, likewise. */
+  traffic: readonly WorldAABB[] = [];
 
   constructor(private readonly world: World) {}
 
@@ -771,10 +824,10 @@ export class OpenWorld implements ChunkStreamer {
 
   blocked(x: number, z: number, radius: number): boolean {
     const inside = (b: WorldAABB) => x > b.minX - radius && x < b.maxX + radius && z > b.minZ - radius && z < b.maxZ + radius;
-    if (this.parked.some(inside)) return true;
+    if (this.parked.some(inside) || this.traffic.some(inside)) return true;
     for (const c of this.near(x, z, radius + 0.1)) {
       if (c.solids.some(inside)) return true;
-      const onBridge = Math.abs(x - (c.cx + 0.5) * CHUNK_METRES) < BRIDGE_HALF_WIDTH - radius * 0.5;
+      const onBridge = c.bridges.some((b) => Math.abs(x - b.x) < b.half - radius * 0.5);
       const pier = c.ground.some((g) => g.c === '#a07a52' && Math.abs(x - g.x) < g.w / 2 && Math.abs(z - g.z) < g.d / 2);
       if (!pier && !(onBridge && c.water.river) && inWater(c.water, x, z, radius * 0.5)) return true;
     }

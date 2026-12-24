@@ -55,6 +55,7 @@
   import { actPanelInsets } from '../lib/world/act-panel';
   import { ActProps3D } from '../lib/world/act-props-3d';
   import { LooseThings3D } from '../lib/world/loose-things-3d';
+  import { StreetMovers3D } from '../lib/world/street-movers-3d';
   import type { Perch } from '../lib/world/perches';
   import { groundPose } from '../lib/world/ground-pose';
   import { actPlaceFor, playerAct } from '../lib/world/player-act';
@@ -248,6 +249,7 @@
   let ceilingLamp: THREE.PointLight | null = null;
   let streetScene: StreetScene | null = null;
   const looseThings = new LooseThings3D();
+  const movers3D = new StreetMovers3D();
   const actProps3D = new ActProps3D();
   let wasActing = false;
   /** 0 to 1: how far the view has moved in on something hands-on. */
@@ -1280,6 +1282,8 @@
       syncSecondaryActors(secondary, animDt, animElapsed);
       if (worldMats && looseThings.update(worldCtrl.getLooseThings(), worldMats)) styleDirty = true;
       if (looseThings.group.parent !== scene) scene.add(looseThings.group);
+      if (worldMats && movers3D.update(worldCtrl.getStreetMovers(), worldMats)) styleDirty = true;
+      if (movers3D.group.parent !== scene) scene.add(movers3D.group);
       if (streetScene) {
         if (streetScene.update(worldCtrl.getOpenWorld(), player.x, player.z)) styleDirty = true;
         streetScene.setRide(ride, (x, z) => worldCtrl!.groundAt(x, z));
@@ -1399,6 +1403,7 @@
     cancelAnimationFrame(rafId);
     street.record();
     looseThings.clear();
+    movers3D.clear();
     actProps3D.clear();
     freeWorldHydratedPolish(worldHydratedPolish);
     worldHydratedPolish = [];

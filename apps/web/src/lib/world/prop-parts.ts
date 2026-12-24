@@ -700,21 +700,60 @@ export function buildProp(kind: PropKind, w: number, d: number, colors: PropColo
       return [cyl(0, 0, 0, 0.42, 0.76, '#3f5a4b', 1.12), cyl(0, 0.76, 0, 0.5, 0.07, '#2b3f35')];
     case 'car': {
       const paint = accent;
-      const y = 0.32;
-      const wheel = (x: number, z: number) => box(x, 0.02, z, 0.2, 0.58, 0.58, '#22262d');
+      // A saloon, a hatchback or a van: how far the cabin reaches, from the back (-) to the front (+), and how high.
+      const [back, front, tall] = (
+        [
+          [-0.36, 0.2, 1],
+          [-0.47, 0.18, 1.06],
+          [-0.485, 0.3, 1.5],
+        ] as const
+      )[[0, 1, 1, 0, 0, 2, 1][Math.floor(rnd() * 7)]!]!;
+      const [y, belt] = [0.24, 0.84];
+      const van = tall > 1.2;
+      const glass = '#33475c';
+      const wheel = (side: number, z: number): PropPart[] =>
+        (
+          [
+            [1, '#1f232a', 0.24],
+            [0.6, '#aeb5bd', 0.26],
+            [0.2, '#6c747d', 0.28],
+          ] as const
+        ).map(([f, c, across]) => ({
+          s: 'ball',
+          x: side * (w / 2 - 0.14),
+          y: 0.32 * (1 - f),
+          z,
+          w: across,
+          h: 0.64 * f,
+          d: 0.64 * f,
+          c,
+        }));
+      const [len, mid] = [(front - back) * d, ((front + back) / 2) * d];
+      const roofH = 0.56 * tall;
       return [
-        wheel(-w / 2 + 0.09, -d * 0.3),
-        wheel(w / 2 - 0.09, -d * 0.3),
-        wheel(-w / 2 + 0.09, d * 0.3),
-        wheel(w / 2 - 0.09, d * 0.3),
-        box(0, y, 0, w - 0.06, 0.5, d, paint),
-        box(0, y + 0.5, -d * 0.06, w - 0.26, 0.5, d * 0.5, '#3e5266'),
-        box(0, y + 1, -d * 0.06, w - 0.3, 0.05, d * 0.46, shade(paint, 0.1)),
-        box(0, y + 0.03, d / 2 + 0.01, w - 0.1, 0.13, 0.05, DARK),
-        box(-w * 0.34, y + 0.24, d / 2 + 0.01, 0.3, 0.14, 0.04, '#fff3cf', true),
-        box(w * 0.34, y + 0.24, d / 2 + 0.01, 0.3, 0.14, 0.04, '#fff3cf', true),
-        box(-w * 0.34, y + 0.24, -d / 2 - 0.01, 0.26, 0.12, 0.04, '#d6433c', true),
-        box(w * 0.34, y + 0.24, -d / 2 - 0.01, 0.26, 0.12, 0.04, '#d6433c', true),
+        box(0, y, 0, w - 0.1, 0.3, d - 0.12, shade(paint, -0.12)),
+        ...[-1, 1].flatMap((side) => [-0.31, 0.31].flatMap((z) => wheel(side, z * d))),
+        // Bonnet, boot and doors, a little narrower than the sills.
+        box(0, y + 0.3, 0, w - 0.06, belt - y - 0.3, d - 0.04, paint),
+        box(0, y + 0.06, d / 2 - 0.05, w - 0.04, 0.2, 0.12, DARK),
+        box(0, y + 0.06, -d / 2 + 0.05, w - 0.04, 0.2, 0.12, DARK),
+        // Windows, slimmer toward the roof.
+        box(0, belt, mid, w - 0.2, roofH * 0.5, len, van ? shade(paint, -0.04) : glass),
+        box(0, belt + roofH * 0.5, mid - (van ? 0 : 0.02 * d), w - 0.3, roofH * 0.5, len * (van ? 0.98 : 0.86), van ? shade(paint, 0.04) : glass),
+        box(0, belt + roofH, mid - (van ? 0 : 0.03 * d), w - 0.34, 0.06, len * (van ? 0.96 : 0.78), shade(paint, 0.12)),
+        ...(van
+          ? [
+              box(0, belt + 0.06, (front - 0.09) * d, w - 0.17, roofH * 0.62, d * 0.12, glass),
+              box(0, belt + 0.1, front * d + 0.01, w - 0.36, roofH * 0.6, 0.03, glass),
+            ]
+          : [-0.05, 0.06].slice(0, 1).map((z) => box(0, belt, mid + z * d, w - 0.18, roofH * 0.94, 0.09, paint))),
+        ...[-1, 1].flatMap((side) => [
+          box(side * w * 0.36, 0.6, d / 2 - 0.01, 0.34, 0.15, 0.05, '#fff3cf', true),
+          box(side * w * 0.37, 0.6, -d / 2 + 0.01, 0.28, 0.13, 0.05, '#d6433c', true),
+          box(side * (w / 2 + 0.03), belt, front * d - 0.12, 0.14, 0.12, 0.1, shade(paint, -0.1)),
+        ]),
+        box(0, 0.42, d / 2 + 0.01, 0.46, 0.11, 0.02, '#f4f4ee'),
+        box(0, 0.42, -d / 2 - 0.01, 0.46, 0.11, 0.02, '#f4f4ee'),
       ];
     }
     case 'bike':

@@ -35,6 +35,7 @@
   import { StreetState } from '../../lib/world/street.svelte';
   import type { LooseThing } from '../../lib/world/street-things';
   import type { RideSpec } from '../../lib/world/vehicles';
+  import { trafficOf } from '../../lib/world/street-traffic';
   import type { WorldPortal } from '../../lib/world/world-interfaces';
   import SpeechBubbles from './SpeechBubbles.svelte';
   import WorldStreetHud from './WorldStreetHud.svelte';
@@ -759,7 +760,11 @@
         rawDt,
         partner || act ? 'steady' : help,
       );
-      if (senseMoves) dirty = true;
+      if (
+        senseMoves ||
+        (zone.kind === 'exterior' && trafficOf(session.game!.world).cars.some((c) => c.speed > 0 && Math.hypot(c.x - player.x, c.z - player.z) < 90))
+      )
+        dirty = true;
       wasAt = { x: player.x, z: player.z };
       // The player and their surroundings, as the view sees them.
       const me = turnBody(player, turn);
@@ -1063,6 +1068,38 @@
         }
         return [{ ...box, target: thing }];
       });
+
+      for (const mover of worldCtrl.getStreetMovers()) {
+        const t = turnBody(mover, turn);
+        const at = spun(spin, t.x, t.z);
+        const yaw = t.yawRad + (spin?.a ?? 0);
+        const [c, n] = [Math.abs(Math.cos(yaw)), Math.abs(Math.sin(yaw))];
+        const wide = { ...at, y: t.y, w: t.w * c + t.d * n, d: t.d * c + t.w * n, h: t.h };
+        const box = propScreenBox(wide, proj);
+        if (box.x > cw || box.x + box.w < 0 || box.y > ch || box.y + box.h < 0 || (t.h * s < 5 && t.w < 1)) continue;
+        // Out of the haze with the rest of the street.
+        const clear = Math.min(1, Math.max(0, (at.z - eye.z + depth) / 9));
+        if (clear <= 0) continue;
+        layers.push({
+          ...solid(
+            {
+              x: t.x,
+              z: t.z,
+              w: t.w * Math.abs(Math.cos(t.yawRad)) + t.d * Math.abs(Math.sin(t.yawRad)),
+              d: t.d * Math.abs(Math.cos(t.yawRad)) + t.w * Math.abs(Math.sin(t.yawRad)),
+            },
+            t.y - lift(t.x, t.z),
+            t.h,
+          ),
+          z: t.z + 0.01,
+          draw: () => {
+            ctx.save();
+            ctx.globalAlpha = clear;
+            paintPartsAt(ctx, t.parts, at.x, t.y, at.z, yaw, proj, look);
+            ctx.restore();
+          },
+        });
+      }
 
       // Ways out
       const labels: { text: string; x: number; y: number; accent: boolean }[] = [];

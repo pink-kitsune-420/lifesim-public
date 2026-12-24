@@ -3,14 +3,13 @@
 
 import type { Character, Id, World } from '@lifesim/engine';
 import { tripOf } from '@lifesim/mod-core-life';
+import { METRES_PER_UNIT } from './land';
+import { roadsOf, walkLine } from './roads';
 import { WORLD_CHUNK_SIZE, worldMapChunkDb, type TownLayout, type WorldMapChunk } from './world-map-chunks';
 
-/** Street metres per map unit. */
-const U = 0.25;
-/** From the kerb to the walking line, in map units: clear of lamps at the kerb and doorsteps at the walls. */
-const PAVEMENT = 6.4;
-/** The same on side streets, where buildings stand closer and nothing is planted at the kerb. */
-const SIDE_PAVEMENT = 3;
+const U = METRES_PER_UNIT;
+/** From a front wall to its doorstep, in metres. */
+const DOORSTEP = 0.95;
 /** Street metres an unhurried walk covers in a game minute (1.4 m/s at the default clock). */
 const PACE = 7;
 /** Minutes spent walking to and from the stop on a bus trip. */
@@ -51,7 +50,7 @@ export function streetDoor(world: World, placeId: Id, who: Id): StreetDoor | nul
     const plot = chunk.plots.find((p) => p.placeId === placeId);
     if (plot) {
       const side = plot.front === 'south' ? 1 : -1;
-      return { ...point(chunk, plot.x, plot.y + side * (plot.h / 2 + 4)), chunk, side };
+      return { ...point(chunk, plot.x, plot.y + side * (plot.h / 2 + DOORSTEP / U)), chunk, side };
     }
   }
   const district = world.places[placeId]?.district;
@@ -60,27 +59,28 @@ export function streetDoor(world: World, placeId: Id, who: Id): StreetDoor | nul
   if (!chunk?.infill.length) return null;
   const house = chunk.infill[hash(`${who}:${placeId}`) % chunk.infill.length]!;
   const side = house.front === 'south' ? 1 : -1;
-  return { ...point(chunk, house.x, house.y + side * (house.h / 2 + 4)), chunk, side };
+  return { ...point(chunk, house.x, house.y + side * (house.h / 2 + DOORSTEP / U)), chunk, side };
 }
 
 /** The walking line of the pavement a door opens onto, as its z in metres. */
 function frontage({ chunk, z, side }: StreetDoor): number | null {
   let best: number | null = null;
   let gap = Infinity;
-  for (const r of chunk.roads) {
-    if (r.y1 !== r.y2) continue;
-    const mid = point(chunk, 0, r.y1).z;
-    const away = (mid - z) * side;
+  for (const r of roadsOf(chunk).runs) {
+    if (r.axis !== 'x') continue;
+    const away = (r.line - z) * side;
     if (away <= 0 || away >= gap) continue;
     gap = away;
-    best = mid - side * (r.width / 2 + PAVEMENT) * U;
+    best = r.line - side * walkLine(r.kind);
   }
   return best;
 }
 
-/** North-south streets of a chunk, as [centre, half width] in metres. */
+/** North-south streets of a chunk, as [centre, distance to the walking line] in metres. */
 function crossStreets(chunk: WorldMapChunk): [number, number][] {
-  return chunk.roads.filter((r) => r.x1 === r.x2).map((r) => [point(chunk, r.x1, 0).x, (r.width / 2) * U]);
+  return roadsOf(chunk)
+    .runs.filter((r) => r.axis === 'z')
+    .map((r) => [r.line, walkLine(r.kind)]);
 }
 
 const lengthOf = (path: readonly StreetPoint[]) => path.slice(1).reduce((n, p, i) => n + Math.hypot(p.x - path[i]!.x, p.z - path[i]!.z), 0);
@@ -100,7 +100,7 @@ export function streetPath(a: StreetDoor, b: StreetDoor): StreetPoint[] | null {
   if (Math.abs(from - to) < 0.1) return tidy([start, { x: a.x, z: from }, { x: b.x, z: to }, end]);
   const detour = (x: number) => Math.abs(a.x - x) + Math.abs(b.x - x);
   const street = crossStreets(a.chunk)
-    .map(([x, half]) => x + (a.x < x ? -1 : 1) * (half + SIDE_PAVEMENT * U))
+    .map(([x, half]) => x + (a.x < x ? -1 : 1) * half)
     .sort((p, q) => detour(p) - detour(q))[0];
   if (street === undefined) return null;
   return tidy([start, { x: a.x, z: from }, { x: street, z: from }, { x: street, z: to }, { x: b.x, z: to }, end]);
@@ -111,7 +111,7 @@ function pathToStop(door: StreetDoor): StreetPoint[] | null {
   const line = frontage(door);
   if (line === null) return null;
   const corner = crossStreets(door.chunk).sort((p, q) => Math.abs(p[0] - door.x) - Math.abs(q[0] - door.x))[0];
-  const stop = corner ? corner[0] + (door.x < corner[0] ? -1 : 1) * (corner[1] + SIDE_PAVEMENT * U) : door.x + 12;
+  const stop = corner ? corner[0] + (door.x < corner[0] ? -1 : 1) * corner[1] : door.x + 12;
   return tidy([
     { x: door.x, z: door.z },
     { x: door.x, z: line },

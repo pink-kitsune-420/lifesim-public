@@ -77,8 +77,8 @@ export function countryside(o: CountrysideInput, rnd: () => number): { nature: C
   const clear = (x: number, y: number) =>
     Math.min(
       ...lines.map((l) => distanceTo(l, x, y)),
-      o.roadNS ? Math.abs(x - S / 2) - 10 : Infinity,
-      o.roadEW ? Math.abs(y - S / 2) - 10 : Infinity,
+      o.roadNS ? Math.abs(x - S / 2) - 16 : Infinity,
+      o.roadEW ? Math.abs(y - S / 2) - 16 : Infinity,
       x,
       S - x,
       y,
@@ -135,6 +135,7 @@ export function countryside(o: CountrysideInput, rnd: () => number): { nature: C
       r: Math.round(lake.r),
       path: blob(lake.x, lake.y, lake.r, rnd),
     });
-  for (const p of paths) landmarks.push({ id: p.id, kind: 'path', x: hub[0], y: hub[1], w: 8, path: p.path });
+  for (const p of paths)
+    landmarks.push({ id: p.id, kind: 'path', x: hub[0], y: hub[1], path: p.path, road: nature === 'farm' ? 'cart-track' : 'trail' });
   return { nature, landmarks };
 }

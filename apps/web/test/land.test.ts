@@ -1,5 +1,16 @@
 import { describe, expect, it } from 'vitest';
-import { BUNDLED_MODS, DEFAULT_MODS, distanceTo, LAND_CELLS, LAND_STEP, landPatch, samplePath, STEEPEST, worldMapChunkDb } from '@lifesim/bundled';
+import {
+  BUNDLED_MODS,
+  DEFAULT_MODS,
+  distanceTo,
+  LAND_CELLS,
+  LAND_STEP,
+  landPatch,
+  METRES_PER_UNIT,
+  samplePath,
+  STEEPEST,
+  worldMapChunkDb,
+} from '@lifesim/bundled';
 import { Game, loadMods } from '@lifesim/engine';
 import { MeshBasicMaterial } from 'three';
 import { buildLandMesh } from '../src/lib/world/land-mesh';
@@ -49,7 +60,12 @@ describe('the land', () => {
       const paths = worldMapChunkDb
         .getChunk(world, cx, cy)
         .landmarks.filter((l) => l.kind === 'path')
-        .map((l) => samplePath(l.path!, 16).map(([a, b]): [number, number] => [cx * CHUNK_METRES + a / 4, cy * CHUNK_METRES + b / 4]));
+        .map((l) =>
+          samplePath(l.path!, 16).map(([a, b]): [number, number] => [
+            cx * CHUNK_METRES + a * METRES_PER_UNIT,
+            cy * CHUNK_METRES + b * METRES_PER_UNIT,
+          ]),
+        );
       lakes += c.water.lakes.length;
       trees += c.objects.filter(isTree).length;
       for (const lake of c.water.lakes) {
@@ -100,6 +116,11 @@ describe('the land', () => {
       ).toBeLessThan(0.08);
       expect(n.getY(i)).toBeGreaterThan(0.9);
     }
+    // Light falls the same on both sides of a tile border.
+    for (let j = 0; j <= LAND_CELLS; j++) {
+      const next = open.chunk(c.cx + 1, c.cy).land?.patch;
+      if (next) expect(c.land!.patch.corner(LAND_CELLS + 1, j)).toBeCloseTo(next.corner(1, j), 3);
+    }
     for (let i = 0; i < p.count; i += 3) {
       const [ax, az, bx, bz, qx, qz] = [p.getX(i), p.getZ(i), p.getX(i + 1), p.getZ(i + 1), p.getX(i + 2), p.getZ(i + 2)];
       expect((bz - az) * (qx - ax) - (bx - ax) * (qz - az)).toBeGreaterThan(-1e-6);
@@ -124,7 +145,7 @@ describe('the land', () => {
 
   it('carries you up and down as you walk, and puts you back at the same height after loading', () => {
     const game = Game.create(content, worlds[0]![0], { seed: 1, player: { name: 'Alex', pronouns: 'they', age: 25 } });
-    game.emit('world.position', { place: game.player.location, room: null, x: -215, z: -40, yaw: 0 });
+    game.emit('world.position', { place: game.player.location, room: null, x: -325, z: -60, yaw: 0 });
     const ctrl = new WorldController(game);
     const heights: number[] = [];
     for (let i = 0; i < 400; i++) {
@@ -146,7 +167,7 @@ describe('the land', () => {
       .flatMap(([cx, cy]) =>
         map(cx, cy)
           .landmarks.filter((l) => l.kind === 'hill')
-          .map((l) => ({ x: cx * CHUNK_METRES + l.x / 4, z: cy * CHUNK_METRES + l.y / 4 })),
+          .map((l) => ({ x: cx * CHUNK_METRES + l.x * METRES_PER_UNIT, z: cy * CHUNK_METRES + l.y * METRES_PER_UNIT })),
       )
       .sort((a, b) => open.groundAt(b.x, b.z) - open.groundAt(a.x, a.z))[0]!;
     const [cx, cy] = [Math.floor(hill.x / CHUNK_METRES), Math.floor(hill.z / CHUNK_METRES)];

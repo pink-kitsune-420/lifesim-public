@@ -30,7 +30,10 @@ export interface WorldPosition {
 }
 
 /** The map distance one street metre stands for. The town is drawn smaller than its travel times suggest. */
-export const KM_PER_STREET_METRE = 0.012;
+export const KM_PER_STREET_METRE = 0.008;
+
+/** How much larger the town became in 0.3.2, when its roads got their real width. */
+export const TOWN_GROWTH = 1.5;
 
 /** Where the player was last seen, if they're still at that place. */
 export function worldPositionOf(world: World): WorldPosition | null {

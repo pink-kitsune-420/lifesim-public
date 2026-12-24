@@ -89,11 +89,8 @@ function bandsOf(patch: LandPatch): Band[] {
   const sun = new Float32Array(n * n);
   for (let j = 0; j < n; j++)
     for (let i = 0; i < n; i++) {
-      // At the border only one side is known; doubling it keeps neighbours in step.
-      const [w, e] = [Math.max(0, i - 1), Math.min(LAND_CELLS, i + 1)];
-      const [u, d] = [Math.max(0, j - 1), Math.min(LAND_CELLS, j + 1)];
-      const gx = (patch.corner(e, j) - patch.corner(w, j)) / ((e - w) * LAND_STEP);
-      const gz = (patch.corner(i, d) - patch.corner(i, u)) / ((d - u) * LAND_STEP);
+      const gx = (patch.corner(i + 1, j) - patch.corner(i - 1, j)) / (2 * LAND_STEP);
+      const gz = (patch.corner(i, j + 1) - patch.corner(i, j - 1)) / (2 * LAND_STEP);
       sun[j * n + i] = gx * 0.7 - gz * 0.7;
     }
   type Corner = [x: number, z: number, h: number, light: number];

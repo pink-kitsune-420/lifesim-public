@@ -210,7 +210,18 @@ export function paintPartsAt(
       ctx.strokeStyle = tone(p.c, -0.5);
       ctx.lineWidth = 1;
       ctx.beginPath();
-      [lift(f), lift(r), r, n, l, lift(l)].forEach(([a, b], i) => (i ? ctx.lineTo(a, b) : ctx.moveTo(a, b)));
+      // Square on, whole edges are furthest left, right, up and down, so it is simply a box.
+      const square = Math.min(Math.abs(cos), Math.abs(sin)) < 0.004;
+      const [x0, x1, y0, y1] = [l[0], r[0], f[1] - rise, n[1]];
+      const around = square
+        ? ([
+            [x0, y0],
+            [x1, y0],
+            [x1, y1],
+            [x0, y1],
+          ] as const)
+        : [lift(f), lift(r), r, n, l, lift(l)];
+      around.forEach(([a, b], i) => (i ? ctx.lineTo(a, b) : ctx.moveTo(a, b)));
       ctx.closePath();
       ctx.stroke();
     }

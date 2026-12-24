@@ -30,6 +30,7 @@ import { Residents } from './residents';
 import { buildScenePlan, type ScenePlan } from './scene-plan';
 import { surfacesOf, tableGames } from './surfaces';
 import { parkedVehicles, rideSpecOf, thingsOnGround, type LooseThing } from './street-things';
+import { carBoxes, streetMovers, trafficOf, type StreetMover } from './street-traffic';
 import { RIDES, stepRide, type RideSpec, type RideState } from './vehicles';
 import type { WorldAABB, WorldPortal, ZoneProvider } from './world-interfaces';
 
@@ -467,6 +468,22 @@ export class WorldController {
     return this.loose.list;
   }
 
+  /** Cars and traffic lights around the player; none indoors. */
+  getStreetMovers(): StreetMover[] {
+    return this.outside.active ? streetMovers(this.game, this.outside.open, this.player.x, this.player.z) : [];
+  }
+
+  private stepTraffic(dt: number): void {
+    const { active, open, ride } = this.outside;
+    if (!active) return;
+    const { x, z, yawRad } = this.player;
+    const you = ride ? { x, z, r: ride.spec.w / 2, d: ride.spec.d, yaw: ride.state.yawRad, speed: ride.state.speed } : { x, z, r: 0.35, yaw: yawRad };
+    const others = this.residents.list().map((n) => ({ x: n.x, z: n.z, r: 0.35 }));
+    const traffic = trafficOf(this.game.world);
+    traffic.step(dt, { x, z }, [you, ...others], (this.game.world.time / 60) % 24);
+    open.traffic = carBoxes(traffic, x, z);
+  }
+
   get isOutside(): boolean {
     return this.outside.active;
   }
@@ -894,6 +911,7 @@ export class WorldController {
     if (this.portalCooldownSec > 0) this.portalCooldownSec = Math.max(0, this.portalCooldownSec - dt);
     this.residents.tick(dt, this.clock.minutesPerSecond, this.clock.running);
     this.residents.step(dt, this.outside.active);
+    this.stepTraffic(dt);
     if (this.stepAct(dt)) return { moved: true, portalTriggered: null };
     const turning = this.faceTalk(dt);
 

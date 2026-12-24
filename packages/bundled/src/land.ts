@@ -7,12 +7,12 @@ import type { WorldMapChunk } from './world-map-chunks';
 export const WORLD_CHUNK_SIZE = 512;
 
 /** Street metres per map unit. */
-export const METRES_PER_UNIT = 0.25;
+export const METRES_PER_UNIT = 0.375;
 export const CHUNK_METRES = WORLD_CHUNK_SIZE * METRES_PER_UNIT;
 /** Spacing of the height grid. Everything on the ground follows its triangles exactly. */
-export const LAND_STEP = 4;
+export const LAND_STEP = 6;
 /** Kept level round water, so no triangle that touches it is lifted. */
-const SHORE = 6;
+const SHORE = 9;
 const STEPS = CHUNK_METRES / LAND_STEP;
 /** Half the width of the town river, in metres. */
 export const RIVER_HALF_WIDTH = 3.4;
@@ -147,7 +147,7 @@ function featuresOf(chunk: WorldMapChunk): Features {
 /** Rounded-off maximum and minimum, so hills run into each other without a crease. */
 const blend = (a: number, b: number) => (a <= 0 ? b : b <= 0 ? a : (a ** 4 + b ** 4) ** 0.25);
 
-/** Heights of one chunk of ground, `STEPS + 1` each way. Null when it is all flat. */
+/** Heights of one chunk of ground, `STEPS + 1` each way with one more of the neighbours' all round. */
 export class LandPatch {
   constructor(
     readonly ox: number,
@@ -156,7 +156,7 @@ export class LandPatch {
   ) {}
 
   corner(i: number, j: number): number {
-    return this.heights[Math.max(0, Math.min(STEPS, j)) * (STEPS + 1) + Math.max(0, Math.min(STEPS, i))]!;
+    return this.heights[(j + 1) * (STEPS + 3) + i + 1]!;
   }
 
   /** Height at a point, on the triangles the ground is drawn with. */
@@ -184,13 +184,19 @@ export function landPatch(cx: number, cy: number, around: (cx: number, cy: numbe
   const [ox, oz] = [cx * CHUNK_METRES, cy * CHUNK_METRES];
   const hills = near
     .flatMap((f) => f.hills)
-    .filter((h) => h.x + h.rx > ox && h.x - h.rx < ox + CHUNK_METRES && h.z + h.rz > oz && h.z - h.rz < oz + CHUNK_METRES);
+    .filter(
+      (h) =>
+        h.x + h.rx > ox - LAND_STEP &&
+        h.x - h.rx < ox + CHUNK_METRES + LAND_STEP &&
+        h.z + h.rz > oz - LAND_STEP &&
+        h.z - h.rz < oz + CHUNK_METRES + LAND_STEP,
+    );
   if (!hills.length) return null;
   const level = near.flatMap((f) => f.level);
-  const heights = new Float32Array((STEPS + 1) ** 2);
+  const heights = new Float32Array((STEPS + 3) ** 2);
   let highest = 0;
-  for (let j = 0; j <= STEPS; j++)
-    for (let i = 0; i <= STEPS; i++) {
+  for (let j = -1; j <= STEPS + 1; j++)
+    for (let i = -1; i <= STEPS + 1; i++) {
       const [x, z] = [ox + i * LAND_STEP, oz + j * LAND_STEP];
       let up = 0;
       for (const h of hills) {
@@ -209,8 +215,8 @@ export function landPatch(cx: number, cy: number, around: (cx: number, cy: numbe
           up = cap <= 0 ? 0 : (up * cap) / (up ** 4 + cap ** 4) ** 0.25;
         }
       } else up = 0;
-      heights[j * (STEPS + 1) + i] = up;
-      if (up > highest) highest = up;
+      heights[(j + 1) * (STEPS + 3) + i + 1] = up;
+      if (up > highest && i >= 0 && j >= 0 && i <= STEPS && j <= STEPS) highest = up;
     }
   return highest > 0.05 ? new LandPatch(ox, oz, heights) : null;
 }

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { BUNDLED_MODS, DEFAULT_MODS, WORLD_CHUNK_SIZE, roomsOfPlace, worldMapChunkDb } from '@lifesim/bundled';
+import { BUNDLED_MODS, DEFAULT_MODS, METRES_PER_UNIT, WORLD_CHUNK_SIZE, roadKind, roadWidth, roomsOfPlace, worldMapChunkDb } from '@lifesim/bundled';
 import { Game, loadMods } from '@lifesim/engine';
 import { paintOrder } from '../src/components/world/prop-paint-2d';
 import { CHUNK_METRES, OpenWorld, buildOutdoorChunk, samplePath } from '../src/lib/world/open-world';
@@ -21,11 +21,13 @@ describe('map districts', () => {
         for (const b of buildings.slice(i + 1))
           expect(Math.abs(a.x - b.x) >= (a.w + b.w) / 2 || Math.abs(a.y - b.y) >= (a.h + b.h) / 2, `${chunk.title}: ${a.id} / ${b.id}`).toBe(true);
         for (const r of chunk.roads) {
+          // Pavements are part of the road.
+          const half = roadWidth(roadKind(r.road)) / 2 / METRES_PER_UNIT;
           const hit =
-            a.x + a.w / 2 > Math.min(r.x1, r.x2) - r.width / 2 &&
-            a.x - a.w / 2 < Math.max(r.x1, r.x2) + r.width / 2 &&
-            a.y + a.h / 2 > Math.min(r.y1, r.y2) - r.width / 2 &&
-            a.y - a.h / 2 < Math.max(r.y1, r.y2) + r.width / 2;
+            a.x + a.w / 2 > Math.min(r.x1, r.x2) - (r.x1 === r.x2 ? half : 0) &&
+            a.x - a.w / 2 < Math.max(r.x1, r.x2) + (r.x1 === r.x2 ? half : 0) &&
+            a.y + a.h / 2 > Math.min(r.y1, r.y2) - (r.y1 === r.y2 ? half : 0) &&
+            a.y - a.h / 2 < Math.max(r.y1, r.y2) + (r.y1 === r.y2 ? half : 0);
           expect(hit, `${chunk.title}: ${a.id} is on a road`).toBe(false);
         }
       });
@@ -85,7 +87,7 @@ describe('open world', () => {
     open.near(0, 0, 60);
     open.near(3000, 0, 60);
     open.unloadFar({ x: 3000, y: 0, z: 0 }, 2);
-    expect(open.loadedChunks().every((c) => c.cx > 15)).toBe(true);
+    expect(open.loadedChunks().every((c) => c.cx > 12)).toBe(true);
     expect(open.loadedChunks().length).toBeGreaterThan(0);
   });
 

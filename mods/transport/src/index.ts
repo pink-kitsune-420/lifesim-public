@@ -1,4 +1,4 @@
-import { MONEY, round5, travelEnergyRate, worldPositionOf, type TravelMode, pay } from '@lifesim/mod-core-life';
+import { MONEY, TOWN_GROWTH, round5, travelEnergyRate, worldPositionOf, type TravelMode, pay } from '@lifesim/mod-core-life';
 import { hm, minuteOfDay, money, SLOTS, type Game, type Id, type ModDefinition, type Panel, type Place } from '@lifesim/engine';
 
 /** A kind of vehicle you can own. */
@@ -129,9 +129,20 @@ const parkingFee = (to: Place) => (to.tags.includes('paid-parking') ? 2.5 : 0);
 export const transport: ModDefinition = {
   id: 'transport',
   name: 'Getting Around',
-  version: '0.1.0',
+  version: '0.1.1',
   description: 'Bikes, skateboards, rental e-scooters, cars and taxis. Bikes and cars stay where you park them.',
-  requires: { 'core-life': '^0.3.0' },
+  requires: { 'core-life': '^0.3.2' },
+  migrations: [
+    {
+      to: '0.1.1',
+      describe: 'the town is laid out larger; vehicles parked on the street moved with it',
+      run(world) {
+        for (const c of Object.values(world.characters))
+          for (const v of (c.flags?.vehicles as unknown as OwnedVehicle[] | undefined) ?? [])
+            if (v.spot) v.spot = { ...v.spot, x: v.spot.x * TOWN_GROWTH, z: v.spot.z * TOWN_GROWTH };
+      },
+    },
+  ],
   setup(api) {
     const vehicles = api.defineRegistry<VehicleDef>('vehicles');
     const modes = api.registry<TravelMode>('travel-modes');

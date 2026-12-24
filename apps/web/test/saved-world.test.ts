@@ -39,6 +39,25 @@ const standAt = (g: Game, ctrl: WorldController, placeId: string) => {
 const plots = (g: Game) =>
   Object.fromEntries(worldMapChunkDb.curatedChunks(g.world).flatMap((c) => c.plots.map((p) => [p.placeId, [c.cx, c.cy, p.x, p.y, p.w, p.h]])));
 
+describe('a save from before the town grew', () => {
+  it('puts you, your parked car and what you dropped back on the same corner', () => {
+    const g = newGame();
+    const ctrl = new WorldController(g);
+    ctrl.stepOutside();
+    recordWorldPosition(g);
+    const now = worldPositionOf(g.world)!;
+    g.emit('world.position', { ...now, x: now.x / 1.5, z: now.z / 1.5 });
+    g.setFlag(g.player.id, 'vehicles', [{ uid: 'v1', kind: 'bike', at: g.player.location, spot: { x: 20, z: 30, yaw: 1 } }] as never);
+    const old = JSON.parse(JSON.stringify(g.save())) as SaveFile;
+    for (const m of old.mods) if (m.id === 'core-life') m.version = '0.3.1';
+    for (const m of old.mods) if (m.id === 'transport') m.version = '0.1.0';
+    const back = Game.load(content, old).game;
+    expect(worldPositionOf(back.world)!.x).toBeCloseTo(now.x);
+    expect(worldPositionOf(back.world)!.z).toBeCloseTo(now.z);
+    expect(vehiclesOf(back, back.player.id)[0]!.spot).toEqual({ x: 30, z: 45, yaw: 1 });
+  });
+});
+
 describe('where you are', () => {
   it('comes back on the street, in a room and on a ride', () => {
     const g = newGame();
