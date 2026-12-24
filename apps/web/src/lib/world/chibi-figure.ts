@@ -6,6 +6,7 @@ import { ANATOMY_DETAIL_PRESETS } from '../rig3d/anatomy-detail';
 import type { Rig3DInstance } from '../rig3d/rig3d-types';
 import { hashText } from './prop-parts';
 import { Clay, type Hold, type V3 } from './chibi-clay';
+import { buildChibiWings } from './chibi-wings';
 import { buildFacePatch, buildChibiHead, HEAD_DOWN, mix, chibiFaceTexture, type ChibiMood } from './chibi-head';
 
 /**
@@ -468,11 +469,29 @@ export function buildChibiRig(pal: RigPalette, render: ArtStyleRender, look: Chi
   const face = new THREE.Mesh(patch, faces[0]);
   add(head, face, 'chibi_face');
 
+  const wings = buildChibiWings(pal, ink ? [solid, ink] : [solid]);
+  if (wings) {
+    own.push(wings.shape);
+    wings.group.position.set(0, 0.02, -0.075);
+    add(bound.bones[index('chest')]!, wings.group, 'chibi_wings');
+    wings.group.traverse((o) => {
+      o.userData.chibi = true;
+      o.frustumCulled = false;
+    });
+  }
+  let aloft = false;
+  const setAnimationState = rig.setAnimationState;
+  rig.setAnimationState = (state) => {
+    if (state.bodyLoop) aloft = state.bodyLoop === 'avian-wing-flap';
+    setAnimationState?.call(rig, state);
+  };
+
   rig.root.scale.setScalar(CHIBI_SCALE);
   const beat = hashText(pal.actorId ?? pal.displayName ?? pal.hair) % 37;
   const { update, dispose, setHeadVisible } = rig;
   rig.update = (dt, elapsed) => {
     update?.call(rig, dt, elapsed);
+    wings?.update(dt, elapsed, aloft);
     // A blink every few seconds, each to their own beat; now and then twice.
     const t = (elapsed + beat) % 4.7;
     face.material = faces[t < 0.13 || (beat % 3 === 0 && t > 0.26 && t < 0.38) ? 1 : 0]!;

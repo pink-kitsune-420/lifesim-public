@@ -53,7 +53,9 @@ export function stationBlocked(game: Game, st: ActivityStation): string | null {
 export function describeDoor(game: Game, door: OutdoorDoor, ctrl: WorldController): Interactable | null {
   const place = game.world.places[door.placeId];
   if (!place) return null;
+  const high = ctrl.flying || ctrl.getPlayer().y - ctrl.groundAt(ctrl.getPlayer().x, ctrl.getPlayer().z) > 1;
   const base = { id: `door:${door.placeId}`, kind: 'door' as const, label: door.label, verb: 'Enter', x: door.x, z: door.z, target: door.placeId };
+  if (high && !door.openAir) return { ...base, detail: 'Come down first.', blocked: 'Come down first.' };
   if (door.placeId === game.player.location) return roomsOfPlace(place).length ? { ...base, detail: 'Go back inside', blocked: null } : null;
   if (!place.public && place.owner !== game.player.id) return { ...base, detail: "You can't go in here.", blocked: "You can't go in here." };
   const closed = doorClosed(game, game.player.id, place);
@@ -84,6 +86,8 @@ export function interactablesNear(game: Game, ctrl: WorldController, everything 
     }
     // Everything else needs both hands free.
     if (ride) return out;
+    // From the air or a rooftop, what is on the ground is out of reach.
+    if (!everything && me.y - ctrl.groundAt(me.x, me.z) > 1.2) return out;
   } else {
     for (const p of zone.portals) {
       // Walking through a doorway is enough in the views where you walk.

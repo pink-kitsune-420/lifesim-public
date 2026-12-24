@@ -30,6 +30,7 @@ import { Residents } from './residents';
 import { buildScenePlan, type ScenePlan } from './scene-plan';
 import { surfacesOf, tableGames } from './surfaces';
 import { parkedVehicles, rideSpecOf, thingsOnGround, type LooseThing } from './street-things';
+import { Height, type AirInput } from './leaving-ground';
 import { carBoxes, streetMovers, trafficOf, type StreetMover } from './street-traffic';
 import { RIDES, stepRide, type RideSpec, type RideState } from './vehicles';
 import type { WorldAABB, WorldPortal, ZoneProvider } from './world-interfaces';
@@ -60,11 +61,13 @@ export interface WorldActorState {
   distanceDeltaM?: number;
   /** What their body is doing while they stand, sit or lie there. */
   motion?: string;
+  /** The height of what is under them, when they are above it. */
+  floorY?: number;
   /** The same in words: "cooking". */
   doing?: string;
 }
 
-export interface WorldMoveInput {
+export interface WorldMoveInput extends AirInput {
   moveX?: number;
   moveZ?: number;
   sprint?: boolean;
@@ -86,6 +89,9 @@ interface OutsideState {
   x: number;
   z: number;
   yawRad: number;
+  /** Above the ground: on a roof, or in the air when `flying`. */
+  up: number;
+  flying: boolean;
   ride: { spec: RideSpec; state: RideState } | null;
   /** Where a vehicle was just left, until that is saved. */
   left: { x: number; z: number; yaw: number } | null;
@@ -114,6 +120,8 @@ function openOutside(game: Game): OutsideState {
     x: 0,
     z: 0,
     yawRad: 0,
+    up: 0,
+    flying: false,
     ride: null,
     left: null,
     inside: null,
@@ -131,8 +139,10 @@ function openOutside(game: Game): OutsideState {
   const mine = vehiclesOf(game, game.player.id).find((v) => v.riding);
   const spec = saved.ride ? ((mine && rideSpecOf(game, mine)) ?? RIDES[saved.ride] ?? null) : null;
   // If something stands there now, step aside.
-  const at = out.open.nearestFree(saved.x, saved.z, spec ? spec.radius : 0.34);
-  Object.assign(out, { active: true, ...at, yawRad: saved.yaw });
+  const up = spec ? 0 : (saved.up ?? 0);
+  const free = up > 0 && !out.open.blocked(saved.x, saved.z, 0.3, out.open.groundAt(saved.x, saved.z) + up, saved.flying);
+  const at = free ? { x: saved.x, z: saved.z } : out.open.nearestFree(saved.x, saved.z, spec ? spec.radius : 0.34);
+  Object.assign(out, { active: true, ...at, yawRad: saved.yaw, up: free ? up : 0, flying: free && !!saved.flying });
   if (spec) out.ride = { spec, state: { ...at, yawRad: saved.yaw, speed: 0 } };
   return out;
 }
@@ -164,6 +174,7 @@ export function recordWorldPosition(game: Game): void {
       z: round(out.z),
       yaw: round(out.yawRad),
       ...(out.ride ? { ride: out.ride.spec.mode } : {}),
+      ...(!out.ride && out.up > 0.3 ? { up: round(out.up), ...(out.flying ? { flying: true } : {}) } : {}),
       ...(Object.keys(legs).length ? { legs } : {}),
       ...(owed ? { owed } : {}),
     };
@@ -186,7 +197,12 @@ export function recordWorldPosition(game: Game): void {
   }
   out.legs = {};
   out.owed = 0;
-  const same = was && was.room === next.room && was.ride === next.ride && Math.hypot(was.x - next.x, was.z - next.z) < 0.5;
+  const same =
+    was &&
+    was.room === next.room &&
+    was.ride === next.ride &&
+    !!was.flying === !!next.flying &&
+    Math.hypot(was.x - next.x, was.z - next.z, (was.up ?? 0) - (next.up ?? 0)) < 0.5;
   if (!same || JSON.stringify(was.legs) !== JSON.stringify(next.legs)) setWorldPosition(game, next);
   if (next.ride) return;
   if (vehiclesOf(game, game.player.id).some((v) => v.riding)) {
@@ -391,10 +407,14 @@ export class WorldController {
   /** Game minutes per second of movement, and whether the game's own clock is counting them. */
   private clock = { minutesPerSecond: 0.2, running: true };
   private loose: { key: unknown[]; list: LooseThing[] } | null = null;
+  private readonly height: Height;
+  /** Where the last step ended, to tell walking from being put somewhere else. */
+  private stepped = { zone: '', x: 0, z: 0 };
 
   constructor(game: Game, initialWearMode = 'clothed') {
     this.game = game;
     this.residents = new Residents(game);
+    this.height = new Height(game);
     this.player = {
       id: game.player.id,
       name: game.player.name,
@@ -412,6 +432,10 @@ export class WorldController {
     this.outside = openOutside(game);
     const { inside } = this.outside;
     this.syncFromGame(true);
+    if (this.outside.active) {
+      this.height.place(this.groundAt(this.player.x, this.player.z), this.outside.up, this.outside.flying);
+      this.showHeight();
+    }
     // Carry on from the same spot, unless something in the game has put the player elsewhere since.
     if (inside && !this.outside.active && inside.zoneId === this.zone.zoneId && (inside.spotId ?? this.player.spotId) === this.player.spotId) {
       const at = this.zone.clampPosition(inside.x, inside.z);
@@ -419,6 +443,57 @@ export class WorldController {
       Object.assign(this.player, at, { yawRad: inside.yawRad });
       this.noteInside();
     }
+  }
+
+  /** In the air, by jumping or flying. */
+  get aloft(): boolean {
+    return this.height.aloft;
+  }
+  get flying(): boolean {
+    return this.height.flying;
+  }
+  /** Something about jumping or flying the player should hear, once. */
+  takeNotice(): string | null {
+    const { notice } = this.height;
+    this.height.notice = null;
+    return notice;
+  }
+
+  /** How high the feet are after moving to where the player is now. */
+  private stepHeight(dt: number, input: AirInput, distance: number): boolean {
+    const { height, player, outside } = this;
+    const open = outside.active ? outside.open : null;
+    const was = height.y;
+    if (height.flying) this.travelled('fly', dt, distance);
+    if (height.step(dt, open, player.x, player.z, input.rise ?? 0, this.legSoFar('fly').min)) {
+      Object.assign(player, outside.open.nearestFree(player.x, player.z, 0.34));
+      height.place(outside.open.groundAt(player.x, player.z));
+      height.notice = 'You splash down and wade ashore.';
+    }
+    this.showHeight();
+    return Math.abs(height.y - was) > 1e-3;
+  }
+
+  private showHeight(): void {
+    const { height, player, outside } = this;
+    const ground = this.groundAt(player.x, player.z);
+    player.y = height.y;
+    const floor = outside.active ? outside.open.floorAt(player.x, player.z, height.y) : ground;
+    player.floorY = height.y - floor > 0.02 || floor > ground ? floor : undefined;
+    const motion = height.motion();
+    if (motion) player.motion = motion;
+    else if (player.motion === 'flying' || player.motion === 'gliding' || player.motion === 'jumping') player.motion = undefined;
+    outside.up = outside.active ? height.y - ground : 0;
+    outside.flying = height.flying;
+    this.stepped = { zone: this.zone.zoneId, x: player.x, z: player.z };
+  }
+
+  /** Being put somewhere by a door, a view or the game starts on the ground there. */
+  private settleHeight(): void {
+    const { stepped, player, outside } = this;
+    const same = stepped.zone === this.zone.zoneId || (stepped.zone.startsWith('outside:') && outside.active);
+    if (same && Math.hypot(stepped.x - player.x, stepped.z - player.z) < 0.5) return;
+    this.height.place(this.groundAt(player.x, player.z));
   }
 
   private noteInside(): void {
@@ -625,7 +700,7 @@ export class WorldController {
 
   /** Get on. `from` is where the vehicle stands; without it, it's one you had with you. */
   mount(spec: RideSpec, from?: { x: number; z: number; yawRad: number }): boolean {
-    if (!this.outside.active) return false;
+    if (!this.outside.active || this.height.aloft) return false;
     // It isn't in its own way.
     if (from) this.outside.open.parked = [];
     const start = from ?? this.player;
@@ -805,7 +880,8 @@ export class WorldController {
     const out = this.outside;
     if (out.open.refresh()) {
       this.loose = null;
-      if (out.open.blocked(this.player.x, this.player.z, 0.3)) snap = true;
+      if (out.open.blocked(this.player.x, this.player.z, 0.3, this.height.aloft || out.up > 0.3 ? this.height.y : undefined, this.height.flying))
+        snap = true;
     }
     this.zoneKey = '';
     this.bare = null;
@@ -813,7 +889,7 @@ export class WorldController {
       this.walkWaypoints = [];
       Object.assign(this.player, {
         x: out.x,
-        y: out.open.groundAt(out.x, out.z),
+        y: out.open.groundAt(out.x, out.z) + out.up,
         z: out.z,
         yawRad: out.yawRad,
         vx: 0,
@@ -912,11 +988,17 @@ export class WorldController {
     this.residents.tick(dt, this.clock.minutesPerSecond, this.clock.running);
     this.residents.step(dt, this.outside.active);
     this.stepTraffic(dt);
+    this.settleHeight();
     if (this.stepAct(dt)) return { moved: true, portalTriggered: null };
     const turning = this.faceTalk(dt);
 
     if (this.outside.active && this.outside.ride) return this.stepVehicle(this.outside.ride, input, dt);
     const street = this.outside.active;
+    if (input.jump || input.fly) {
+      if (this.player.posture !== 'stand') this.player.posture = 'stand';
+      else this.height.command(input, street);
+    }
+    const { flying } = this.height;
     const before = { x: this.player.x, z: this.player.z };
     const mx = input.moveX ?? 0;
     const mz = input.moveZ ?? 0;
@@ -932,7 +1014,7 @@ export class WorldController {
       this.walkWaypoints = [];
       this.player.posture = 'stand';
       desiredSprint = !!input.sprint;
-      const targetSpeed = street ? (desiredSprint ? 5.2 : 2.4) : desiredSprint ? 3.4 : 1.75;
+      const targetSpeed = flying ? (desiredSprint ? 13 : 7.5) : street ? (desiredSprint ? 5.2 : 2.4) : desiredSprint ? 3.4 : 1.75;
       const nx = mx / manualMag;
       const nz = mz / manualMag;
       desiredVx = nx * targetSpeed;
@@ -948,7 +1030,7 @@ export class WorldController {
       } else {
         this.player.posture = 'stand';
         desiredSprint = !!input.sprint;
-        const maxSpeed = street ? (desiredSprint ? 5.2 : 2.4) : desiredSprint ? 3.2 : 1.75;
+        const maxSpeed = flying ? (desiredSprint ? 13 : 7.5) : street ? (desiredSprint ? 5.2 : 2.4) : desiredSprint ? 3.2 : 1.75;
         const speed = Math.min(maxSpeed, dist / Math.max(0.016, dt));
         const nx = dx / dist;
         const nz = dz / dist;
@@ -960,8 +1042,9 @@ export class WorldController {
 
     const curVx = this.player.vx ?? 0;
     const curVz = this.player.vz ?? 0;
-    const accelAlpha = dt > 0 ? clamp(dt * 14, 0.45, 1) : 1;
-    const decelAlpha = dt > 0 ? clamp(dt * 16, 0.35, 1) : 1;
+    // In the air there is nothing to push against, so it takes longer to get going and to stop.
+    const accelAlpha = dt > 0 ? (flying ? 1 - Math.exp(-dt * 3) : clamp(dt * 14, 0.45, 1)) : 1;
+    const decelAlpha = dt > 0 ? (flying ? 1 - Math.exp(-dt * 2.4) : clamp(dt * 16, 0.35, 1)) : 1;
     const alpha = Math.hypot(desiredVx, desiredVz) > 0.05 ? accelAlpha : decelAlpha;
     const nextVx = curVx + (desiredVx - curVx) * alpha;
     const nextVz = curVz + (desiredVz - curVz) * alpha;
@@ -973,7 +1056,15 @@ export class WorldController {
 
     if (Math.hypot(nextVx, nextVz) > 0.02) {
       const next = street
-        ? this.outside.open.slide(prevX, prevZ, prevX + nextVx * dt, prevZ + nextVz * dt, 0.34)
+        ? this.outside.open.slide(
+            prevX,
+            prevZ,
+            prevX + nextVx * dt,
+            prevZ + nextVz * dt,
+            0.34,
+            this.height.aloft || this.outside.up > 0.05 ? this.height.y : undefined,
+            flying,
+          )
         : this.zone.clampPosition(prevX + nextVx * dt, prevZ + nextVz * dt);
       distMoved = Math.hypot(next.x - prevX, next.z - prevZ);
       moved = distMoved > 1e-4;
@@ -1020,10 +1111,11 @@ export class WorldController {
       this.player.locomotion = desiredSprint || actualSpeed > 2.25 ? 'run' : 'walk';
     }
 
-    this.player.y = this.groundAt(this.player.x, this.player.z);
+    const lifted = this.stepHeight(dt, input, distMoved);
+    if (this.height.aloft) this.player.locomotion = 'idle';
     if (street) {
       Object.assign(this.outside, { x: this.player.x, z: this.player.z, yawRad: this.player.yawRad });
-      if (moved) this.travelled('walk', dt, distMoved);
+      if (moved && !flying) this.travelled('walk', dt, distMoved);
     } else if (moved) this.noteInside();
 
     // Street doors wait for the player to choose to go in; indoors, walking into a doorway uses it.
@@ -1041,7 +1133,7 @@ export class WorldController {
       }
     }
 
-    return { moved: moved || turning, portalTriggered };
+    return { moved: moved || turning || lifted, portalTriggered };
   }
 
   /** Turn toward whoever you're talking with, once you've walked up. True while turning. */

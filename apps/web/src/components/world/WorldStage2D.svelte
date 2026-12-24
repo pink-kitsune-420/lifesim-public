@@ -469,12 +469,16 @@
     dirty = true;
   }
 
+  /** How far the picture has risen after someone flying. */
+  let cameraUp = 0;
+
   function clearHeldKeys() {
     keysHeld.forward = false;
     keysHeld.backward = false;
     keysHeld.left = false;
     keysHeld.right = false;
     keysHeld.sprint = false;
+    street.airKeys.letGo();
     if (turning) stopTurning();
     joystickActive = false;
     joystickVec = { x: 0, y: 0 };
@@ -520,6 +524,7 @@
     else if (k === 'a' || e.key === 'ArrowLeft') keysHeld.left = true;
     else if (k === 'd' || e.key === 'ArrowRight') keysHeld.right = true;
     else if (e.key === 'Shift') keysHeld.sprint = true;
+    else if (street.airKeys.press(e, street.flying)) return;
     else if (k === 'e' && street.reach.length) {
       e.preventDefault();
       use(street.reach[0]!);
@@ -536,6 +541,7 @@
   }
 
   function onKeyUp(e: KeyboardEvent) {
+    street.airKeys.release(e);
     const k = e.key.toLowerCase();
     if (k === 'w' || e.key === 'ArrowUp') keysHeld.forward = false;
     else if (k === 's' || e.key === 'ArrowDown') keysHeld.backward = false;
@@ -698,6 +704,7 @@
         moveX: walk.moveX,
         moveZ: walk.moveZ,
         sprint: walk.sprint,
+        ...street.airKeys.read(),
         ...(chase
           ? {
               throttle: (keysHeld.forward ? 1 : 0) - (keysHeld.backward ? 1 : 0) - joystickVec.y,
@@ -770,6 +777,7 @@
           x: player.x,
           z: player.z,
           rideM: rides ? rides.spec.d : 0,
+          up: player.y - worldCtrl.groundAt(player.x, player.z),
           room: zone.kind === 'exterior' ? null : { w: zone.bounds.maxX - zone.bounds.minX, d: zone.bounds.maxZ - zone.bounds.minZ },
           people: worldCtrl.getNpcsInRoom(),
         },
@@ -817,6 +825,7 @@
         cw,
         ch,
         player.x.toFixed(2),
+        player.y.toFixed(2),
         player.z.toFixed(2),
         player.yawRad.toFixed(2),
         zoom.toFixed(2),
@@ -898,6 +907,13 @@
         return worldCtrl!.groundAt(p.x, p.z);
       };
       const underfoot = lift(me.x, me.z);
+      // Up in the air the picture follows, but keeps the ground in sight for the first few metres.
+      // Then they rise to the upper part of it, so what lies below stays in view.
+      const wantUp = outside ? Math.max(0, me.y - underfoot - Math.max(2.2, (vh * (cfg.streetAt - 0.4)) / (s * ky))) : 0;
+      if (Math.abs(wantUp - cameraUp) > 0.01) {
+        cameraUp += (wantUp - cameraUp) * (1 - Math.exp(-rawDt * 6));
+        settling = true;
+      } else cameraUp = wantUp;
       /** Offset that keeps `lo..hi` on screen: centred when it fits, following `focus` when it doesn't. */
       const frame1 = (lo: number, hi: number, focus: number, size: number, at: number) => {
         if (hi - lo <= size) return (size - (hi + lo)) / 2;
@@ -906,7 +922,7 @@
       const flare = 0.34 * lies.d * ky;
       const margin = 26;
       proj = outside
-        ? { s, kz, ky, ox: vw / 2 - eye.x * s, oy: vh * cfg.streetAt - eye.z * s * kz + lift(camera.x, camera.z) * s * ky }
+        ? { s, kz, ky, ox: vw / 2 - eye.x * s, oy: vh * cfg.streetAt - eye.z * s * kz + (lift(camera.x, camera.z) + cameraUp) * s * ky }
         : {
             s,
             kz,
@@ -924,12 +940,12 @@
       // While turning, the picture goes on from where it was: same size, same place under your feet.
       if (swing && left > 0) {
         s += (swing.from.s - s) * left;
-        const [fx, fy] = [proj.ox + me.x * proj.s, proj.oy + me.z * proj.s * kz];
+        const [fx, fy] = [projX(proj, me.x), projY(proj, underfoot, me.z)];
         const [x, y] = [fx + (swing.from.x - fx) * left, fy + (swing.from.y - fy) * left];
         proj = { s, kz, ky, ox: x - me.x * s, oy: y - me.z * s * kz + underfoot * s * ky };
       }
       stood = { s, x: projX(proj, me.x), y: projY(proj, underfoot, me.z) };
-      settling = false;
+      settling = Math.abs(wantUp - cameraUp) > 0.01;
       // Fades and turning round keep the same pace however often the picture is drawn.
       const drawDt = Math.min(0.1, Math.max(rawDt, (nowMs - lastDrawMs) / 1000));
       /** Ease a thing's share of making way, so it never blinks. */
@@ -947,17 +963,28 @@
       const lit = snap.daylight01;
       const look: PaintLook = { ink: activeRenderStyle.lineArt.lineArtAmount > 0.1 ? activeRenderStyle.lineArt.inkColor : null, daylight: lit };
       const open = worldCtrl.getOpenWorld();
-      const depth = horizonDepth(tilted, ch, vh * cfg.streetAt, s, kz);
+      const depth = horizonDepth(tilted, ch, vh * cfg.streetAt + cameraUp * s * ky, s, kz);
       // Far enough for the corners of the picture whichever way it is turned, and for what stands just below it.
-      const reach = Math.max(Math.hypot(cw / s / 2, Math.min(depth, ch / (s * kz))), (ch * (1 - cfg.streetAt)) / (s * kz) + 14);
+      const reach = Math.max(
+        Math.hypot(cw / s / 2, Math.min(depth, ch / (s * kz) + (cameraUp * ky) / kz)),
+        (ch * (1 - cfg.streetAt)) / (s * kz) + 14,
+      );
       const lamps: { x: number; y: number; r: number }[] = [];
       /** Everything standing on the floor, far to near, with characters in between. */
       const layers: Layer[] = [];
       const nextStationHits: typeof stationHits = [];
       const nextPortalHits: typeof portalHits = [];
-      const cover = { x: me.x, y: underfoot, z: me.z };
+      const cover = { x: me.x, y: me.y, z: me.z };
       /** Walls doors can be in: whether the nearest one to a spot runs away from the viewer when standing still. */
       const walls: { x: number; z: number; w: number; d: number }[] = [];
+      const tops: { x: number; z: number; w: number; d: number; top: number }[] = [];
+      const overTops = (x: number, z: number, feet: number) => {
+        let front = z;
+        for (const o of tops)
+          if (o.top <= feet + 0.4 && Math.abs(x - o.x) < o.w / 2 + 0.4 && Math.abs(z - o.z) < o.d / 2 + 0.4)
+            front = Math.max(front, o.z + o.d / 2 + 0.01);
+        return front;
+      };
       const flush = (at: { x: number; z: number }) => {
         let [best, side] = [Infinity, false];
         for (const o of walls) {
@@ -993,6 +1020,7 @@
         for (const o of objects) {
           const b = spunBox(spin, o);
           if (o.kind === 'building') walls.push(o);
+          tops.push({ x: o.x, z: o.z, w: o.w, d: o.d, top: o.y + o.h });
           // Seen side-on, buildings across the road would stand between us and the player.
           const across = makeWay(`${o.id}|across`, kz < 0.5 && o.kind === 'building' && b.z > eye.z);
           const gone = makeWay(o.id, across < 1 && coversSomeone(o, cover, proj, spin));
@@ -1176,7 +1204,7 @@
         ctx.lineWidth = 2.4;
         ctx.beginPath();
         const goal = projY(proj, lift(flat.x, flat.z), to.z);
-        ctx.moveTo(projX(proj, me.x), projY(proj, underfoot, me.z));
+        ctx.moveTo(projX(proj, me.x), projY(proj, me.y, me.z));
         ctx.lineTo(projX(proj, to.x), goal);
         ctx.stroke();
         ctx.setLineDash([]);
@@ -1222,6 +1250,9 @@
         const at = spun(spin, actor.x, actor.z);
         const ax = projX(proj, at.x);
         const feet = projY(proj, actor.y, at.z);
+        const above = Math.max(0, actor.y - actor.floorY);
+        const rise = Math.max(0, actor.y - lift(actor.x, actor.z));
+        const land = projY(proj, actor.floorY, at.z);
         if (ax < -figureH || ax > cw + figureH || feet < -20 || feet > ch + figureH) continue;
         const selected = actor.id === selectedNpcId;
         const wantDeg = figureYawDeg(tilted, actor.yawRad + (spin?.a ?? 0), !lean);
@@ -1258,14 +1289,18 @@
         if (chibi > 0.01 && chibi <= 0.99) blendHead(standing, figure('chibi'), chibi);
         const frame = projected ? applyProjectedHandTargetsToRig2DFrame(standing, projected) : standing;
         layers.push({
-          ...solid({ x: actor.x, z: actor.z, w: 0.3, d: 0.3 }, 0, 1.7),
-          z: actor.z,
+          ...solid({ x: actor.x, z: actor.z, w: 0.3, d: 0.3 }, rise, 1.7),
+          // Over a roof, they are in front of the whole house and not just the part behind them.
+          z: rise > 0.3 ? overTops(actor.x, actor.z, actor.y) : actor.z,
           draw: () => {
             ctx.save();
             ctx.fillStyle = 'rgba(20, 14, 18, 0.28)';
             ctx.beginPath();
-            ctx.ellipse(ax, feet, 0.27 * s, Math.max(4, 0.17 * s * Math.min(1, kz + 0.1)), 0, 0, Math.PI * 2);
+            const small = 1 / (1 + above * 0.12);
+            ctx.globalAlpha = Math.max(0.35, small);
+            ctx.ellipse(ax, land, 0.27 * s * small, Math.max(4, 0.17 * s * Math.min(1, kz + 0.1)) * small, 0, 0, Math.PI * 2);
             ctx.fill();
+            ctx.globalAlpha = 1;
             const ring = selected ? 1 : actor.isPlayer ? Math.max(0, Math.min(1, (tilted - 0.2) * 5)) : 0;
             if (ring > 0) {
               ctx.globalAlpha = ring;

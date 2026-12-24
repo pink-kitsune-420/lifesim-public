@@ -1,8 +1,20 @@
-import { putOnSurface, STREET, stopResident, takeVehicle, thingsToPutOn, vehiclesOf, type PutChoice, type Surface } from '@lifesim/bundled';
+import {
+  flightOf,
+  jumpOf,
+  putOnSurface,
+  STREET,
+  stopResident,
+  takeVehicle,
+  thingsToPutOn,
+  vehiclesOf,
+  type PutChoice,
+  type Surface,
+} from '@lifesim/bundled';
 import { session } from '../session.svelte';
 import { ui } from '../ui.svelte';
 import { describeDoor, interactablesNear, type Interactable } from './interactables';
 import { rideBlocked, rideSpecOf, type LooseThing } from './street-things';
+import { AirKeys } from './air-keys';
 import { reachTo } from './surfaces';
 import { availableRides, tripOptions, type RideSpec } from './vehicles';
 import { gameMinutesPerRealSecond } from './world-clock';
@@ -41,6 +53,13 @@ export class StreetState {
   /** The table or counter something is being put on, and what could go there. */
   putting = $state.raw<{ surface: Surface; choices: PutChoice[] } | null>(null);
 
+  /** Whether they can jump and fly right now, or why not; no `fly` for those who never can. */
+  air = $state.raw<{ jump: string | null; fly: { label: string; reason: string | null } | null }>({ jump: null, fly: null });
+  flying = $state(false);
+  /** Metres above the ground, in the air. */
+  heightM = $state(0);
+  readonly airKeys = new AirKeys();
+
   readonly door = $derived(this.reach.find((i) => i.kind === 'door') ?? null);
   readonly station = $derived(this.reach.find((i) => i.kind === 'station')?.station ?? null);
 
@@ -49,6 +68,7 @@ export class StreetState {
   private checkedAt = 0;
   private checkedFor = '';
   private ridesFor = '';
+  private airFor = -1;
   private wanted: { id: string; use: (i: Interactable) => void } | null = null;
   private ground: { placeId: string; since: number; done: boolean } | null = null;
 
@@ -80,6 +100,8 @@ export class StreetState {
     const kmh = ride ? Math.round(Math.abs(ride.state.speed) * 3.6) : 0;
     if (this.speedKmh !== kmh) this.speedKmh = kmh;
 
+    if (!this.everything) this.updateAir(ctrl);
+
     // Looking around costs little, but not every frame is needed. People move about, so look again now and then.
     const now = performance.now();
     const at = `${ctrl.getZone().zoneId}|${me.x.toFixed(1)}|${me.z.toFixed(1)}|${me.posture}|${riding}|${session.version}`;
@@ -109,6 +131,24 @@ export class StreetState {
       this.rides = this.ridesFrom(ctrl);
     }
     if (!this.everything) this.visitOpenGround(ctrl, now);
+  }
+
+  private updateAir(ctrl: WorldController): void {
+    const game = session.game!;
+    const said = ctrl.takeNotice();
+    if (said) this.notice = said;
+    const me = ctrl.getPlayer();
+    const high = ctrl.flying ? Math.max(0, Math.round(me.y - ctrl.groundAt(me.x, me.z))) : 0;
+    if (this.heightM !== high) this.heightM = high;
+    if (this.flying !== ctrl.flying) {
+      this.flying = ctrl.flying;
+      // The flight is over: it takes its toll now, and where they came down is saved.
+      if (!ctrl.flying) session.mutate((g) => recordWorldPosition(g));
+    }
+    if (this.airFor === session.version) return;
+    this.airFor = session.version;
+    const flight = flightOf(game, game.player.id);
+    this.air = { jump: jumpOf(game, game.player.id).reason, fly: flight && { label: flight.source.label, reason: flight.reason } };
   }
 
   private ridesFrom(ctrl: WorldController): RideChoice[] {
@@ -144,7 +184,7 @@ export class StreetState {
   /** Parks and quays have no door: being there for a moment is going in. */
   private visitOpenGround(ctrl: WorldController, now: number): void {
     const game = session.game!;
-    const here = ctrl.getRide() ? null : ctrl.getOpenAirHere();
+    const here = ctrl.getRide() || ctrl.aloft ? null : ctrl.getOpenAirHere();
     if (!here || here.placeId === game.player.location) {
       this.ground = null;
       return;

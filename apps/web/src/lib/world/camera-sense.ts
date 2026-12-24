@@ -33,6 +33,8 @@ export interface Around {
   vz: number;
   /** Length of what they ride, or 0 on foot. */
   rideM: number;
+  /** Metres above the ground. */
+  up?: number;
   /** The room they're in; null outdoors. */
   room: { w: number; d: number } | null;
   people: readonly { x: number; z: number }[];
@@ -55,6 +57,8 @@ export function framingFor(a: Around): number {
   if (crowd) wide *= 1 + crowd * Math.min(0.3, 0.06 * Math.max(...near));
   if (a.rideM) wide *= 1 + 0.6 * Math.min(1, speed / 15) + Math.max(0, a.rideM - 1.8) * 0.12;
   else wide *= 1 + 0.1 * smooth(2.2, 4.5, speed);
+  // The higher up, the more there is to see below.
+  if (a.up) wide *= 1 + 0.95 * smooth(3, 26, a.up);
   return wide;
 }
 

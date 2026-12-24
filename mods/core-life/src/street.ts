@@ -24,6 +24,9 @@ export interface WorldPosition {
   yaw: number;
   /** Travel mode being ridden. */
   ride?: string;
+  /** How far above the ground: on a roof, or in the air when `flying`. */
+  up?: number;
+  flying?: boolean;
   legs?: Record<string, StreetLeg>;
   /** Minutes of travel done while the clock stood still, still to be charged. */
   owed?: number;

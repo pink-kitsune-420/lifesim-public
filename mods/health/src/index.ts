@@ -14,6 +14,7 @@ import {
   performSpecialistConsult,
   summarizeChronicForClinic,
   type TravelMode,
+  type AirLimit,
 } from '@lifesim/mod-core-life';
 import { getJob, jobsRegistry } from '@lifesim/mod-work';
 import { phoneCall, phonePost } from '@lifesim/mod-phone';
@@ -228,6 +229,12 @@ export const health: ModDefinition = {
         }));
       }
     }
+
+    if (api.registry<AirLimit>('air-limits'))
+      api.registry<AirLimit>('air-limits').add({
+        id: 'sprain',
+        stops: (game, who, what) => (what === 'jump' && sprained(game, who) ? 'Not with a sprained ankle.' : null),
+      });
 
     // A fall can be worse than a scrape.
     api.on('condition.add', (ev, game) => {

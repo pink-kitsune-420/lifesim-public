@@ -69,6 +69,23 @@ describe('anime chibi figures', () => {
     rig.dispose();
   });
 
+  it('have wings that open in the air, for those who have them', () => {
+    expect(rigOf().root.getObjectByName('chibi_wings')).toBeUndefined();
+    for (const speciesModel of ['angel', 'dragonkin', 'pixie']) {
+      const rig = rigOf({ speciesModel, wingPairs: '1' } as Partial<RigPalette>);
+      const wings = rig.root.getObjectByName('chibi_wings')!;
+      expect(wings.children.length).toBe(2);
+      sound((wings.children[0]!.children[0]!.children[0] as Mesh).geometry);
+      const folded = () => Math.abs(wings.children[0]!.rotation.y);
+      for (let t = 0; t < 1; t += 0.1) rig.update?.(0.1, t);
+      const rest = folded();
+      rig.setAnimationState?.({ bodyLoop: 'avian-wing-flap' });
+      for (let t = 1; t < 3; t += 0.1) rig.update?.(0.1, t);
+      expect(folded()).toBeLessThan(rest - 0.4);
+      rig.dispose();
+    }
+  });
+
   it('blink', () => {
     const rig = rigOf();
     const face = rig.root.getObjectByName('chibi_face') as Mesh;

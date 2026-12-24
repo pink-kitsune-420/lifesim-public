@@ -81,6 +81,8 @@ export interface RemotePeerState {
   z: number;
   yawRad: number;
   posture: WorldPosture;
+  /** Metres above the ground. */
+  up?: number;
   locomotion: WorldLocomotion;
   /** What they are busy with, if anything. */
   motion?: string;
@@ -326,6 +328,7 @@ export class WorldMultiplayerClient {
       roomId: string;
       xMm: number;
       zMm: number;
+      upMm?: number;
       yawMrad: number;
       posture: WorldPosture;
       locomotion: WorldLocomotion;
@@ -345,6 +348,7 @@ export class WorldMultiplayerClient {
       roomId: raw.transform.roomId,
       x: raw.transform.xMm / 1000,
       z: raw.transform.zMm / 1000,
+      up: (raw.transform.upMm ?? 0) / 1000,
       yawRad: raw.transform.yawMrad / 1000,
       posture: raw.transform.posture,
       locomotion: raw.transform.locomotion,
@@ -396,6 +400,7 @@ export class WorldMultiplayerClient {
         roomId: string;
         xMm: number;
         zMm: number;
+        upMm?: number;
         yawMrad: number;
         posture: WorldPosture;
         locomotion: WorldLocomotion;
@@ -406,6 +411,7 @@ export class WorldMultiplayerClient {
         peer.roomId = t.roomId;
         peer.x = t.xMm / 1000;
         peer.z = t.zMm / 1000;
+        peer.up = (t.upMm ?? 0) / 1000;
         peer.yawRad = t.yawMrad / 1000;
         peer.posture = t.posture;
         peer.locomotion = t.locomotion;
@@ -467,6 +473,8 @@ export class WorldMultiplayerClient {
     roomId: string;
     x: number;
     z: number;
+    /** Above the ground: jumping, flying or on a roof. */
+    up?: number;
     yawRad: number;
     posture: WorldPosture;
     locomotion: WorldLocomotion;
@@ -485,6 +493,7 @@ export class WorldMultiplayerClient {
       outdoors: !!input.outdoors,
       x: input.x,
       z: input.z,
+      up: input.up ?? 0,
       yawRad: input.yawRad,
       posture: input.posture,
       locomotion: input.locomotion,

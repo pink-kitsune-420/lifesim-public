@@ -32,6 +32,8 @@ export interface WorldStageActor {
   x: number;
   y: number;
   z: number;
+  /** The height of what is under them. */
+  floorY: number;
   yawRad: number;
   facing: -1 | 1;
   facingDir: WorldCardinalDir;
@@ -146,6 +148,12 @@ export function postureToBodyLoop(posture: WorldPosture, locomotion: WorldActorS
 export function actingOf(a: WorldActorState, seconds: number): Acting | null {
   return a.motion && a.locomotion === 'idle' ? actingFor(a.motion, a.posture, seconds, (hashText(a.id) % 97) / 7) : null;
 }
+
+/** How they look in the air, or null with their feet on something. */
+export function aloftLook(a: WorldActorState, seconds: number): Acting | null {
+  return isAloft(a) ? actingOf({ ...a, locomotion: 'idle', posture: 'stand' }, seconds) : null;
+}
+export const isAloft = (a: Pick<WorldActorState, 'motion'>) => a.motion === 'flying' || a.motion === 'gliding' || a.motion === 'jumping';
 
 export function postureToPoseId(posture: WorldPosture, locomotion: WorldActorState['locomotion']): keyof typeof BUILTIN_POSES {
   if (locomotion === 'run') return 'sprint-right';
@@ -348,6 +356,7 @@ export function projectWorldStageSnapshot(params: {
       x: a.x,
       y: a.y,
       z: a.z,
+      floorY: a.floorY ?? a.y,
       yawRad: a.yawRad,
       facing: yawToSideFacing(a.yawRad),
       facingDir: yawToCardinal(a.yawRad),

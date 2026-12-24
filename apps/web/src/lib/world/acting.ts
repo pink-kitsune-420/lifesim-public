@@ -24,6 +24,9 @@ const MOTIONS: Record<string, { stand: Sway | BodyAnimationId; sit: Sway | BodyA
   exercise: { stand: ['squat-stand', 'squat-deep', 2.6, 0.2], sit: ['sit-meditate-out', 'sit-meditate-in', 6, 0.2] },
   running: { stand: 'jog', sit: 'seated' },
   stretching: { stand: ['flow-exhale', 'flow-inhale', 7, 0.15], sit: ['sit-meditate-out', 'sit-meditate-in', 7, 0.2] },
+  flying: { stand: 'avian-wing-flap', sit: 'seated' },
+  gliding: { stand: ['flow-exhale', 'flow-inhale', 5, 0.1], sit: 'seated' },
+  jumping: { stand: ['squat-stand', 'squat-stand', 1, 1], sit: 'seated' },
   sleeping: { stand: 'idle', sit: ['sit-couch-relax', 'sit-couch-relax', 6, 1] },
 };
 

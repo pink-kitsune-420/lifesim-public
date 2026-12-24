@@ -806,7 +806,16 @@ export function buildOutdoorChunk(chunk: WorldMapChunk, patch: LandPatch | null 
         const cut = o.kind === 'crag' ? 0.86 : 1;
         const w = isTree(o) ? 0.4 : o.kind === 'street-lamp' || o.kind === 'signpost' ? 0.25 : o.w * cut;
         const d = isTree(o) ? 0.4 : o.kind === 'street-lamp' || o.kind === 'signpost' ? 0.25 : o.d * cut;
-        return { minX: o.x - w / 2, maxX: o.x + w / 2, minZ: o.z - d / 2, maxZ: o.z + d / 2, heightM: o.h };
+        const gable = o.kind === 'building' ? o.parts.find((q) => q.s === 'gable' && q.w > o.w * 0.8) : undefined;
+        return {
+          minX: o.x - w / 2,
+          maxX: o.x + w / 2,
+          minZ: o.z - d / 2,
+          maxZ: o.z + d / 2,
+          heightM: o.h,
+          baseM: o.y,
+          ...(gable ? { roof: { from: gable.y, rise: gable.h, across: !!gable.across } } : {}),
+        };
       }),
   };
 }
@@ -823,6 +832,17 @@ function inWater(water: OutdoorChunk['water'], x: number, z: number, radius: num
   }
   for (const lake of water.lakes) if (distanceTo(lake, x, z, true) < radius) return true;
   return false;
+}
+
+/** What feet can step up onto without a jump. */
+const STEP_UP = 0.3;
+/** How high the top of something is over a point. */
+function topOf(b: WorldAABB, x: number, z: number, ground: number): number {
+  const base = b.baseM ?? ground;
+  if (!b.roof) return base + (b.heightM ?? 1.7);
+  const [at, lo, hi] = b.roof.across ? [x, b.minX, b.maxX] : [z, b.minZ, b.maxZ];
+  const out = Math.min(1, Math.abs(at - (lo + hi) / 2) / ((hi - lo) / 2 || 1));
+  return base + b.roof.from + b.roof.rise * (1 - out);
 }
 
 /** Keeps the chunks near the player built, and answers what is solid there. */
@@ -943,14 +963,45 @@ export class OpenWorld implements ChunkStreamer {
     return pos ? (this.chunk(pos.cx, pos.cy).doors.find((d) => d.placeId === placeId) ?? null) : null;
   }
 
-  blocked(x: number, z: number, radius: number): boolean {
-    const inside = (b: WorldAABB) => x > b.minX - radius && x < b.maxX + radius && z > b.minZ - radius && z < b.maxZ + radius;
+  /** The highest thing under a point that feet at `feet` could stand on: the ground, a rock, a roof. */
+  floorAt(x: number, z: number, feet: number): number {
+    const ground = this.groundAt(x, z);
+    let best = ground;
+    for (const c of this.near(x, z, 0.3))
+      for (const b of c.solids) {
+        if (x < b.minX - 0.1 || x > b.maxX + 0.1 || z < b.minZ - 0.1 || z > b.maxZ + 0.1) continue;
+        const top = topOf(b, x, z, ground);
+        if (top > best && top <= feet + STEP_UP) best = top;
+      }
+    return best;
+  }
+
+  /** Whether there is only water below: nowhere to come down. */
+  overWater(x: number, z: number): boolean {
+    const c = this.chunkAt(x, z);
+    if (!inWater(c.water, x, z, 0.1)) return false;
+    const onBridge = c.water.river && c.bridges.some((b) => Math.abs(x - b.x) < b.half);
+    return !onBridge && !c.ground.some((g) => g.c === '#a07a52' && Math.abs(x - g.x) < g.w / 2 && Math.abs(z - g.z) < g.d / 2);
+  }
+
+  /**
+   * Whether someone can't be at a point. With `feet`, how high they are, what lies below them is no obstacle; and
+   * water is none either while `flying`.
+   */
+  blocked(x: number, z: number, radius: number, feet?: number, flying = false): boolean {
+    const ground = feet === undefined ? 0 : this.groundAt(x, z);
+    const inside = (b: WorldAABB) =>
+      x > b.minX - radius &&
+      x < b.maxX + radius &&
+      z > b.minZ - radius &&
+      z < b.maxZ + radius &&
+      (feet === undefined || topOf(b, x, z, ground) > feet + STEP_UP);
     if (this.parked.some(inside) || this.traffic.some(inside)) return true;
     for (const c of this.near(x, z, radius + 0.1)) {
       if (c.solids.some(inside)) return true;
       const onBridge = c.bridges.some((b) => Math.abs(x - b.x) < b.half - radius * 0.5);
       const pier = c.ground.some((g) => g.c === '#a07a52' && Math.abs(x - g.x) < g.w / 2 && Math.abs(z - g.z) < g.d / 2);
-      if (!pier && !(onBridge && c.water.river) && inWater(c.water, x, z, radius * 0.5)) return true;
+      if (!flying && !pier && !(onBridge && c.water.river) && inWater(c.water, x, z, radius * 0.5)) return true;
     }
     return false;
   }
@@ -965,11 +1016,12 @@ export class OpenWorld implements ChunkStreamer {
   }
 
   /** Move as far as possible toward a point, sliding along whatever is in the way. */
-  slide(fromX: number, fromZ: number, toX: number, toZ: number, radius: number): { x: number; z: number } {
-    if (!this.blocked(toX, toZ, radius)) return { x: toX, z: toZ };
-    if (this.blocked(fromX, fromZ, radius)) return this.nearestFree(fromX, fromZ, radius);
-    if (Math.abs(toX - fromX) > Math.abs(toZ - fromZ) * 0.2 && !this.blocked(toX, fromZ, radius)) return { x: toX, z: fromZ };
-    if (Math.abs(toZ - fromZ) > Math.abs(toX - fromX) * 0.2 && !this.blocked(fromX, toZ, radius)) return { x: fromX, z: toZ };
+  slide(fromX: number, fromZ: number, toX: number, toZ: number, radius: number, feet?: number, flying = false): { x: number; z: number } {
+    const blocked = (x: number, z: number) => this.blocked(x, z, radius, feet, flying);
+    if (!blocked(toX, toZ)) return { x: toX, z: toZ };
+    if (feet === undefined && blocked(fromX, fromZ)) return this.nearestFree(fromX, fromZ, radius);
+    if (Math.abs(toX - fromX) > Math.abs(toZ - fromZ) * 0.2 && !blocked(toX, fromZ)) return { x: toX, z: fromZ };
+    if (Math.abs(toZ - fromZ) > Math.abs(toX - fromX) * 0.2 && !blocked(fromX, toZ)) return { x: fromX, z: toZ };
     // Head-on into something narrow, like a tree or lamp post: sidestep toward the nearer gap, if there is one.
     const step = Math.hypot(toX - fromX, toZ - fromZ);
     if (step < 1e-6) return { x: fromX, z: fromZ };
@@ -979,9 +1031,9 @@ export class OpenWorld implements ChunkStreamer {
       for (const side of [1, -1]) {
         const ox = -uz * side;
         const oz = ux * side;
-        if (this.blocked(fromX + ox * gap + ux * (step + 0.05), fromZ + oz * gap + uz * (step + 0.05), radius)) continue;
+        if (blocked(fromX + ox * gap + ux * (step + 0.05), fromZ + oz * gap + uz * (step + 0.05))) continue;
         const next = { x: fromX + ox * Math.min(step, gap), z: fromZ + oz * Math.min(step, gap) };
-        if (!this.blocked(next.x, next.z, radius)) return next;
+        if (!blocked(next.x, next.z)) return next;
       }
     return { x: fromX, z: fromZ };
   }

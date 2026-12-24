@@ -8,6 +8,11 @@ Each mod also carries its own semver in its definition; breaking data changes sh
 
 ### Added
 
+- **Jumping and flying**: everyone able to can jump (Space, or the Jump button), higher with a springier body or stronger
+  legs, and not with a sprained ankle or when worn out. Characters with wings can fly: press Space twice or the Fly button to
+  take off, hold Space to climb and C to sink. They pass over houses and water, can land on roofs and rocks, tire in the
+  air, and glide down when they can't go on. It works in every walkable view, other players see it, and saves remember it.
+  "Fly" is also a way to travel in menus. Mods can add other ways to fly, such as a broom, through `flight-sources`.
 - **An open world in every walkable view:** the front door now leads onto a real street. The city streams in around you from the same districts the town map draws, so venues, parks, roads, bridges and water are where the map shows them. Walk it, or ride a car, bike, e-bike, skateboard or rental scooter you could already travel with. Going in at a venue's door uses the ordinary travel action, with its usual time, fare, opening hours and licence rules. Your spot on the street carries over when you switch views and shows live on the town map.
 - **Top and Side cameras in the 3D world,** and a choice of characters for 3D and 2.5D. Regular keeps your art style's proportions. Chibi puts the same faces and clothes on short, big-headed bodies. Anime chibi draws simple little figures with painted faces and chunky hair, and is what the Top camera starts with. All of them use the same counters, chairs and doors.
 - **Roads with real lanes, and traffic.** Avenues, streets, highways, cobbled lanes, cart tracks and trails are built from the same strips, with pavements, crossings and bridges. Cars and vans keep to their lanes, stop at lights and for people, and are busier at rush hour. Towns are laid out half as large again to make room; older saves move with them.

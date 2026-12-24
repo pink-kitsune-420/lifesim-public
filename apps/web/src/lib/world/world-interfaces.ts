@@ -15,6 +15,10 @@ export interface WorldAABB {
   minZ: number;
   maxZ: number;
   heightM?: number;
+  /** The height it stands at, where that isn't the floor. */
+  baseM?: number;
+  /** A pitched roof: where it starts, how much it rises to the ridge, and whether that runs along z. */
+  roof?: { from: number; rise: number; across: boolean };
 }
 
 export interface WorldPortal {

@@ -325,7 +325,7 @@ export function createWorldRoomManager(config, sendFn) {
           : !config.enabledRooms.length || config.enabledRooms.includes(next.roomId);
         if (!allowed) {
           // Stay put: a position only means something in the room it was sent for.
-          Object.assign(next, { roomId: prevRoom, outdoors: peer.transform.outdoors, xMm: prevX, zMm: prevZ });
+          Object.assign(next, { roomId: prevRoom, outdoors: peer.transform.outdoors, xMm: prevX, zMm: prevZ, upMm: peer.transform.upMm });
         }
         if (!peer.adultOptIn || !config.adultEnabled) next.wearMode = 'clothed';
         const movedDistMm = Math.hypot(next.xMm - prevX, next.zMm - prevZ);

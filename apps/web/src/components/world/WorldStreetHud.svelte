@@ -10,16 +10,47 @@
   const top = $derived(street.reach.find((i) => i.kind === 'surface'));
   const prompts = $derived(top ? [...street.reach.filter((i) => i !== top).slice(0, 2), top] : street.reach.slice(0, 3));
   const going = $derived(street.busy || !!session.timedActivity);
+  const keys = $derived(street.airKeys);
+  /** Goes on for as long as it is held. */
+  const held = (way: 1 | -1) => ({
+    onpointerdown: (e: PointerEvent) => {
+      (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
+      keys.hold(way, true);
+    },
+    onpointerup: () => keys.hold(way, false),
+    onpointercancel: () => keys.hold(way, false),
+    onkeydown: (e: KeyboardEvent) => (e.key === 'Enter' || e.key === ' ') && keys.hold(way, true),
+    onkeyup: () => keys.hold(way, false),
+    onblur: () => keys.hold(way, false),
+  });
 </script>
 
 <div class="reach">
   <div class="street-bar" role="group" aria-label="Getting around">
-    {#if !street.outside}
+    {#if !street.riding && !street.flying}
+      <button type="button" disabled={!!street.air.jump} title={street.air.jump ?? 'Jump (Space)'} onclick={() => keys.tapJump()}>Jump</button>
+    {/if}
+    {#if street.flying}
+      <span class="speed">Flying · {street.heightM} m up</span>
+      <button type="button" title="Hold to climb (Space)" {...held(1)}>Up</button>
+      <button type="button" title="Hold to sink (C)" {...held(-1)}>Down</button>
+      <button type="button" title="Come down (Space twice)" onclick={() => keys.tapFly()}>Land</button>
+    {:else if !street.outside}
       <button type="button" onclick={() => street.goOutside()}>Go outside</button>
     {:else if street.riding}
       <span class="speed">{street.riding} · {street.speedKmh} km/h</span>
       <button type="button" onclick={() => street.getOff()}>Get off</button>
     {:else}
+      {#if street.air.fly}
+        <button
+          type="button"
+          disabled={!!street.air.fly.reason}
+          title={street.air.fly.reason ?? `${street.air.fly.label}: take off (Space twice)`}
+          onclick={() => keys.tapFly()}
+        >
+          Fly
+        </button>
+      {/if}
       {#each street.rides as r (r.uid ?? r.spec.mode)}
         <button type="button" disabled={!!r.reason} title={r.reason ?? `Ride the ${r.spec.label.toLowerCase()}`} onclick={() => street.ride(r)}>
           {r.spec.label}

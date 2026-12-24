@@ -58,6 +58,7 @@
   import { actPanelInsets } from '../lib/world/act-panel';
   import { ActProps3D } from '../lib/world/act-props-3d';
   import { LooseThings3D } from '../lib/world/loose-things-3d';
+  import { ShadowsBelow } from '../lib/world/shadows-below';
   import { StreetMovers3D } from '../lib/world/street-movers-3d';
   import type { Perch } from '../lib/world/perches';
   import { groundPose } from '../lib/world/ground-pose';
@@ -75,6 +76,8 @@
     actorRigCacheKey,
     actorVitalityFromGame,
     actingOf,
+    aloftLook,
+    isAloft,
     postureToBodyLoop,
     readSavedDressState,
     resolveActorPaletteForWorld,
@@ -268,6 +271,7 @@
   const movers3D = new StreetMovers3D();
   const actProps3D = new ActProps3D();
   let wasActing = false;
+  const below = new ShadowsBelow();
   /** 0 to 1: how far the view has moved in on something hands-on. */
   let closeUp = 0;
   /** The view as it was before something hands-on took the camera closer. */
@@ -667,6 +671,7 @@
         },
       });
       entry.rig.update?.(dt, elapsed);
+      if (actor.floorY !== undefined && isAloft(actor)) continue;
       if (act?.pose && !(chibiOn && actor.posture === 'sit'))
         setDown(entry.rig, act.pose, { x: entry.x, y: actor.y, z: entry.z, yawRad: entry.yawRad });
       else liftOntoSeat(entry.rig, act?.pose ? 'seated' : bodyLoop, actor.y);
@@ -915,6 +920,7 @@
     keysHeld.left = false;
     keysHeld.right = false;
     keysHeld.sprint = false;
+    street.airKeys.letGo();
     joystickActive = false;
     joystickVec = { x: 0, y: 0 };
     dragging = false;
@@ -988,6 +994,7 @@
     else if (k === 'a' || e.key === 'ArrowLeft') keysHeld.left = true;
     else if (k === 'd' || e.key === 'ArrowRight') keysHeld.right = true;
     else if (e.key === 'Shift') keysHeld.sprint = true;
+    else if (street.airKeys.press(e, street.flying)) return;
     else if (e.key === '0') {
       e.preventDefault();
       camCtrl.reset();
@@ -1001,6 +1008,7 @@
   }
 
   function onKeyUp(e: KeyboardEvent) {
+    street.airKeys.release(e);
     const k = e.key.toLowerCase();
     if (k === 'w' || e.key === 'ArrowUp') keysHeld.forward = false;
     else if (k === 's' || e.key === 'ArrowDown') keysHeld.backward = false;
@@ -1183,6 +1191,7 @@
         moveX: walk.moveX,
         moveZ: walk.moveZ,
         sprint: walk.sprint,
+        ...street.airKeys.read(),
         facingYawRad: camYaw + Math.PI,
         strafeMode: isFpv,
         ...(chase
@@ -1223,6 +1232,7 @@
             x: player.x,
             z: player.z,
             rideM: ride ? ride.spec.d : 0,
+            up: player.y - worldCtrl.groundAt(player.x, player.z),
             room: outdoors ? null : { w: zone.bounds.maxX - zone.bounds.minX, d: zone.bounds.maxZ - zone.bounds.minZ },
             people: worldCtrl.getNpcsInRoom(),
           },
@@ -1268,6 +1278,7 @@
         ch,
         pixelRatio.toFixed(2),
         player.x.toFixed(3),
+        player.y.toFixed(3),
         player.z.toFixed(3),
         player.yawRad.toFixed(3),
         player.posture,
@@ -1298,16 +1309,18 @@
         playerRig.root.visible = !ride || ride.spec.seatY !== null;
         playerRig.root.position.set(player.x, player.y, player.z);
         playerRig.root.rotation.set(0, player.yawRad, 0, 'YXZ');
+        const air = act ? null : aloftLook(player, animElapsed);
         if (act) playerRig.applyPose(act.pose);
+        else if (air?.pose) playerRig.applyPose(air.pose);
         else if (wasActing) playerRig.applyPose(BUILTIN_POSES['studio-stand'] ?? Object.values(BUILTIN_POSES)[0]!);
-        wasActing = !!act;
+        wasActing = !!(act ?? air?.pose);
         const bodyLoop: BodyAnimationId = act
           ? 'pose-static'
           : directorBodyLoop !== 'auto'
             ? (directorBodyLoop as BodyAnimationId)
             : ride?.spec.prop === 'bike'
               ? 'seated'
-              : postureToBodyLoop(...standingUp(player));
+              : (air?.bodyLoop ?? postureToBodyLoop(...standingUp(player)));
         playerRig.setAnimationState?.({
           bodyLoop,
           activeModAnimationId: directorModAnim || null,
@@ -1322,13 +1335,13 @@
             energy01: vit.energy01,
             mood01: vit.mood01,
             isFirstPerson: isFpv,
-            grounded: true,
+            grounded: !air,
           },
         });
         playerRig.update?.(animDt, animElapsed);
         playerRig.root.updateMatrixWorld(true);
         if (act && act.prop !== 'pullup-bar' && perch?.posture !== 'sit') setDown(playerRig, act.pose, player);
-        else liftOntoSeat(playerRig, act && perch?.posture === 'sit' ? 'seated' : bodyLoop, player.y);
+        else if (!air) liftOntoSeat(playerRig, act && perch?.posture === 'sit' ? 'seated' : bodyLoop, player.y);
       }
 
       if (worldMats) actProps3D.update(act, perch, player, playerRig?.getJointWorldPositions() ?? null, worldMats, animElapsed);
@@ -1339,6 +1352,8 @@
       if (session.game) {
         syncWorldStage3DChoreography(session.game.player.id, playerRig, actorRigs, animDt, player.roomId);
       }
+      below.update([player, ...secondary]);
+      if (below.mesh.parent !== scene) scene.add(below.mesh);
       if (worldMats && looseThings.update(worldCtrl.getLooseThings(), worldMats)) styleDirty = true;
       if (looseThings.group.parent !== scene) scene.add(looseThings.group);
       if (worldMats && movers3D.update(worldCtrl.getStreetMovers(), worldMats)) styleDirty = true;
@@ -1391,9 +1406,8 @@
         streetScene.revealPlayer(camRes.activeCamera.position, new THREE.Vector3(player.x, player.y + 1, player.z));
       if (keyLight) {
         // The sun follows the player so shadows stay sharp; its direction never changes.
-        const ground = worldCtrl.groundAt(player.x, player.z);
-        keyLight.target.position.set(player.x, ground, player.z);
-        keyLight.position.set(player.x + 4.2, ground + 7, player.z + 5.6);
+        keyLight.target.position.set(player.x, player.y, player.z);
+        keyLight.position.set(player.x + 4.2, player.y + 7, player.z + 5.6);
       }
 
       const useFlat2D = mode === '2.5d' || camRes.isOrtho25D;
@@ -1409,7 +1423,7 @@
           { renderStyle: 'auto', hideStageHelpers: false, keepBackdrop: true },
         );
         // The drawn look sets up its lights for one figure at the origin. Out in the world they follow the player and the time of day.
-        keyLight.position.set(player.x - 6.6, worldCtrl.groundAt(player.x, player.z) + 7.7, player.z + 6.5);
+        keyLight.position.set(player.x - 6.6, player.y + 7.7, player.z + 6.5);
         const day = Math.max(0, (daylightNow - 0.18) / 0.82);
         const lit = outdoors ? day : 0.65 + day * 0.35;
         keyLight.intensity *= 0.2 + lit * 0.8;

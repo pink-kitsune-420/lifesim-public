@@ -14,9 +14,11 @@ export * from './cooking';
 import { enterSpot, preferredSpotForAction, registerRoomSystem } from './rooms';
 import { moveResidents, registerLiving } from './living';
 import { registerTownsfolk } from './townsfolk';
+import { flyMode, registerAir } from './air';
 import { registerStreet, TOWN_GROWTH, type GroundItem, type WorldPosition } from './street';
 export * from './rooms';
 export * from './street';
+export * from './air';
 export * from './surfaces';
 export * from './living';
 import {
@@ -767,6 +769,7 @@ export const coreLife: ModDefinition = {
     registerCookingSystem(api);
     registerRoomSystem(api);
     registerStreet(api);
+    registerAir(api);
     registerLiving(api);
     registerTownsfolk(api);
     registerFoodHealthSystem(api);
@@ -1787,6 +1790,7 @@ export const coreLife: ModDefinition = {
           'need.energy': (-travelEnergyRate(game, who, 6, true) * bodyConditioningPerks(game, who).travelEnergyMult * m) / 60,
         }),
     });
+    modes.add(flyMode);
     modes.add({
       id: 'bus',
       label: 'Bus',
