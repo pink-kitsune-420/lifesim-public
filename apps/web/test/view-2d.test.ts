@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { airOf, coversSomeone, inHaze, inTheWay, paintOrder } from '../src/components/world/prop-paint-2d';
+import { airOf, coversSomeone, inHaze, inTheWay, nightfall, paintOrder, unnested } from '../src/components/world/prop-paint-2d';
+import type { PropPart } from '../src/lib/world/prop-parts';
 import { orderFrom, spinAbout, spun, spunBox } from '../src/components/world/paint-spin-2d';
 import {
   chibiAt,
@@ -284,5 +285,35 @@ describe('looking from any side', () => {
     }
     expect(turned).toBeGreaterThan(0.6);
     expect(turned).toBeLessThanOrEqual(1.05);
+  });
+});
+
+describe('a wall with a footing round it', () => {
+  const part = (y: number, h: number, w: number, d: number, z = 0, x = 0): PropPart => ({ s: 'box', x, y, z, w, h, d, c: '#888888' });
+  it('is cut where the footing goes, so nothing is painted over what stands on it', () => {
+    const [wall, footing, cap, tooth, mark] = [part(-1, 5.6, 9, 1), part(-1, 1.7, 9, 1.24), part(4.6, 0.16, 9, 1.2), part(4.76, 0.7, 0.9, 0.4, 0.34, 3), part(2, 0.26, 0.8, 0.03, -0.51)]; // prettier-ignore
+    const parts = [wall, footing, cap, tooth, mark];
+    expect(unnested(parts)[0]!.y).toBeCloseTo(0.7);
+    expect(unnested(parts)[0]!.h).toBeCloseTo(3.9);
+    expect(unnested([cap, tooth])).toEqual([cap, tooth]);
+    for (const [sx, sz] of [
+      [1, 1],
+      [-1, 1],
+      [1, -1],
+      [-1, -1],
+    ] as const) {
+      // prettier-ignore
+      const order = orderFrom(unnested(parts), sx, sz).map((p) => +p.y.toFixed(2));
+      expect(order.indexOf(-1)).toBeLessThan(order.indexOf(0.7));
+      expect(order.indexOf(4.6)).toBeLessThan(order.indexOf(4.76));
+      expect(order.indexOf(0.7)).toBeLessThan(order.indexOf(4.6));
+    }
+    const square = paintOrder(parts).map((p) => +p.y.toFixed(2));
+    expect(square.indexOf(-1)).toBeLessThan(square.indexOf(0.7));
+    expect(square.at(-1)).toBe(4.76);
+  });
+  it('lights the lamps at dusk and not in the morning sun', () => {
+    expect(nightfall(0.62)).toBe(0);
+    expect(nightfall(0.18)).toBeCloseTo(1);
   });
 });

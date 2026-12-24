@@ -47,6 +47,34 @@ export function tone(hex: string, amount: number): string {
   return v;
 }
 
+/**
+ * Blocks that go right round another, like the footing of a wall or a band about a chimney. Drawn whole, the one inside
+ * could only be in front of all of it or behind all of it, so it is cut where the other goes round it.
+ */
+export function unnested(parts: readonly PropPart[]): readonly PropPart[] {
+  const E = 0.012;
+  const boxes = parts.filter((p) => p.s === 'box' && !p.glow);
+  const round = (a: PropPart, b: PropPart) =>
+    a !== b &&
+    a.h > E &&
+    Math.abs(a.x - b.x) <= (a.w - b.w) / 2 + 0.001 &&
+    Math.abs(a.z - b.z) <= (a.d - b.d) / 2 + 0.001 &&
+    (a.w > b.w + 0.001 || a.d > b.d + 0.001) &&
+    a.y + a.h > b.y + E &&
+    a.y < b.y + b.h - E;
+  let cut = false;
+  const out = parts.flatMap((p) => {
+    const bands = p.s === 'box' && !p.glow && p.h > 0.3 ? boxes.filter((a) => round(a, p)) : [];
+    if (!bands.length) return p;
+    cut = true;
+    let left = [[p.y, p.y + p.h] as const];
+    for (const a of bands)
+      left = left.flatMap(([y0, y1]) => [[y0, Math.min(y1, a.y)] as const, [Math.max(y0, a.y + a.h), y1] as const].filter(([u, v]) => v - u > E));
+    return left.map(([y0, y1]) => ({ ...p, y: y0, h: y1 - y0 }));
+  });
+  return cut ? out : parts;
+}
+
 const ordered = new WeakMap<readonly PropPart[], PropPart[]>();
 /** Order parts so anything behind or underneath another is painted first. */
 export function paintOrder(parts: readonly PropPart[]): PropPart[] {
@@ -54,7 +82,7 @@ export function paintOrder(parts: readonly PropPart[]): PropPart[] {
   if (cached) return cached;
   // Furniture is built with small overlaps. Things that stand on it are small themselves, so every step counts.
   const E = parts.every((p) => Math.abs(p.x) + p.w / 2 < 0.31 && Math.abs(p.z) + p.d / 2 < 0.31) ? 0.0005 : 0.012;
-  const left = [...parts].sort((a, b) => a.z + a.d / 2 - (b.z + b.d / 2) || a.y - b.y);
+  const left = [...unnested(parts)].sort((a, b) => a.z + a.d / 2 - (b.z + b.d / 2) || a.y - b.y);
   const before = (a: PropPart, b: PropPart) => {
     const behind = a.z + a.d / 2 <= b.z - b.d / 2 + E;
     const inFront = b.z + b.d / 2 <= a.z - a.d / 2 + E;
@@ -109,7 +137,7 @@ export function paintPart(
     const rise = p.h * s * ky;
     const deep = p.d * s * kz;
     const bottom = py(proj, base, zf);
-    const glow = p.glow && look.daylight < 0.75;
+    const glow = p.glow && look.daylight < 0.5;
     const main = p.c;
     const outline = look.ink && !p.glow && w > 5 && rise + deep > 5;
     ctx.fillStyle = glow ? main : tone(main, -0.05);
@@ -717,6 +745,9 @@ export function paintDark(
   ctx.restore();
 }
 
+/** 0 by day, 1 in the dead of night: lamps and windows only come into it at dusk. */
+export const nightfall = (daylight: number): number => Math.max(0, Math.min(1, (0.55 - daylight) / 0.37));
+
 /** Fade the scene toward night, leaving lamplight pools. */
 export function paintNight(
   ctx: CanvasRenderingContext2D,
@@ -724,9 +755,10 @@ export function paintNight(
   h: number,
   daylight: number,
   strength: number,
-  lamps: readonly { x: number; y: number; r: number; c?: string }[],
+  /** `lies`: the light falls on the ground, this much flatter than it is wide. */
+  lamps: readonly { x: number; y: number; r: number; c?: string; lies?: number }[],
 ): void {
-  const dark = Math.pow(1 - daylight, 1.5) * strength;
+  const dark = 0.74 * Math.pow(nightfall(daylight), 1.5) * strength;
   if (dark < 0.03) return;
   ctx.fillStyle = `rgba(22, 24, 58, ${dark.toFixed(3)})`;
   ctx.fillRect(0, 0, w, h);
@@ -736,8 +768,14 @@ export function paintNight(
     const g = ctx.createRadialGradient(l.x, l.y, 0, l.x, l.y, l.r);
     g.addColorStop(0, `rgba(${l.c ?? '255, 196, 110'}, ${(dark * 0.55).toFixed(3)})`);
     g.addColorStop(1, `rgba(${l.c ?? '255, 196, 110'}, 0)`);
+    ctx.save();
+    if (l.lies !== undefined) {
+      ctx.translate(0, l.y * (1 - l.lies));
+      ctx.scale(1, l.lies);
+    }
     ctx.fillStyle = g;
     ctx.fillRect(l.x - l.r, l.y - l.r, l.r * 2, l.r * 2);
+    ctx.restore();
   }
   ctx.restore();
 }

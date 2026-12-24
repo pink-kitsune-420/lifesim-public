@@ -3,7 +3,7 @@ import type { PropPart } from '../../lib/world/prop-parts';
 import { isPanelled, wallMarks } from '../../lib/world/room-themes';
 import { WALL_HEIGHT, type ScenePlan } from '../../lib/world/scene-plan';
 import type { WorldAABB } from '../../lib/world/world-interfaces';
-import { paintFloor, paintPart, paintRock, px, py, tone, type PaintLook, type Projection2D } from './prop-paint-2d';
+import { paintFloor, paintPart, paintRock, px, py, tone, unnested, type PaintLook, type Projection2D } from './prop-paint-2d';
 
 // Drawing at any angle. Standing still, the 2D views look at everything square on and the simpler painter does that.
 // While the camera swings round, and for vehicles, which point anywhere, this one draws the same parts turned.
@@ -109,7 +109,7 @@ function orderParts(parts: readonly PropPart[], cos: number, sin: number): PropP
   let list = byside.get(key);
   if (!list) {
     const small = parts.every((p) => Math.abs(p.x) + p.w / 2 < 0.31 && Math.abs(p.z) + p.d / 2 < 0.31);
-    byside.set(key, (list = orderFrom(parts, sx, sz, small ? 0.0005 : 0.012)));
+    byside.set(key, (list = orderFrom(unnested(parts), sx, sz, small ? 0.0005 : 0.012)));
   }
   return list;
 }
@@ -196,7 +196,7 @@ export function paintPartsAt(
       }
       continue;
     }
-    const glow = p.glow && look.daylight < 0.75;
+    const glow = p.glow && look.daylight < 0.5;
     if (rise > 0.4) {
       // Up to two sides face the viewer.
       for (const [i, j, n] of [

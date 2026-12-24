@@ -1038,7 +1038,7 @@
         Math.hypot(cw / s / 2, Math.min(depth + (landEnds ? 20 : 0), ch / (s * kz) + (cameraUp * ky) / kz)),
         (ch * (1 - cfg.streetAt)) / (s * kz) + 14,
       );
-      const lamps: { x: number; y: number; r: number; c?: string }[] = [];
+      const lamps: { x: number; y: number; r: number; c?: string; lies?: number }[] = [];
       /** Everything standing on the floor, far to near, with characters in between. */
       const layers: Layer[] = [];
       const nextStationHits: typeof stationHits = [];
@@ -1120,7 +1120,11 @@
               });
             },
           });
-          if (o.kind === 'street-lamp' && front > zEnd) lamps.push({ x: projX(proj, b.x), y: projY(proj, o.y + o.h * 0.9, b.z), r: 3.2 * s });
+          if (o.kind === 'street-lamp' && front > zEnd) {
+            // The flame itself, and the ground it lights.
+            lamps.push({ x: projX(proj, b.x), y: projY(proj, o.y + o.h * 0.9, b.z), r: 0.9 * s });
+            lamps.push({ x: projX(proj, b.x), y: projY(proj, o.y, b.z), r: 4.2 * s, lies: Math.max(0.2, kz) });
+          }
         }
         for (const st of stations) {
           const at = turnPoint(st.x, st.z, turn);

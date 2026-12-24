@@ -146,8 +146,9 @@ export function interactablesNear(game: Game, ctrl: WorldController, everything 
   if (!boutOf(game.world))
     for (const p of partnersHere(game, game.player.id)) {
       const straw = p.id === STRAW;
-      const them = straw ? ctrl.strawMan(everything ? 60 : 1.9) : ctrl.getNpcsPresent().find((n) => n.id === p.id);
-      if (!them || (!straw && far(them) > reach(REACH.person))) continue;
+      const them = straw ? ctrl.strawMan(60) : ctrl.getNpcsPresent().find((n) => n.id === p.id);
+      // Offered all over the yard: taking it up walks you over.
+      if (!them) continue;
       out.push({
         id: `spar:${p.id}`,
         kind: 'spar',

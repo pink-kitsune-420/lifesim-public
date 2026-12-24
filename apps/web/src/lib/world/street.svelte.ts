@@ -125,7 +125,7 @@ export class StreetState {
     if (this.caring && this.caredFor !== session.version) this.care(this.caring.id);
     if (this.outside !== ctrl.isOutside) this.outside = ctrl.isOutside;
     const me = ctrl.getPlayer();
-    const area = ctrl.isOutside ? ctrl.getOpenWorld().areaAt(me.x, me.z) : null;
+    const area = ctrl.isOutside ? (ctrl.getOpenAirHere()?.label ?? ctrl.getOpenWorld().areaAt(me.x, me.z)) : null;
     if (this.area !== area) this.area = area;
     const ride = ctrl.getRide();
     const riding = ride?.spec.label ?? null;

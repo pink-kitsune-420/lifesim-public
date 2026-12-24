@@ -159,6 +159,8 @@ Each mod also carries its own semver in its definition; breaking data changes sh
 
 ### Fixed
 
+- Castle and town walls, and houses with a stone base, draw whole in the 2D views: no missing battlements or false ledges.
+  Torches and windows light up at dusk instead of glowing all morning, and torchlight lies on the ground.
 - **Solid scenery in the 2D views.** Houses, trees, animals and traffic no longer turn see-through near the horizon: distance only
   tints them, and they rise from behind the edge of the land as you come closer. Streets and fields run on to the top of the
   picture, and the sky shows only where the ground ends: from up in the air, over open water, or where the land falls away. Only what really hides you makes way, houses by
