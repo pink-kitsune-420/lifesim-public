@@ -52,7 +52,7 @@ export function paintVnBackdrop(
       ...objects.map((o) => ({
         z: o.z,
         draw: () => {
-          paintOutdoorObject(ctx, o, proj, look, null);
+          paintOutdoorObject(ctx, o, proj, look);
           if (o.kind === 'street-lamp') lamps.push({ x: px(proj, o.x), y: py(proj, o.h * 0.9, o.z), r: 3.2 * s });
         },
       })),

@@ -14,7 +14,7 @@
   import { actProps } from '../../lib/world/act-props';
   import { actPlaceFor, playerAct } from '../../lib/world/player-act';
   import { jointsFromPose } from '../../lib/world/pose-joints';
-  import { evaluateRig2DFrame } from '../../lib/rig2d/rig2d-skeleton';
+  import { evaluateRig2DFrame, type Rig2DActorFrame } from '../../lib/rig2d/rig2d-skeleton';
   import { paintRigActor } from '../../lib/rig2d/rig2d-puppet';
   import { illustrationForFlatStyle } from '../../lib/rig2d/illustration';
   import { resolveRenderStyleFromRender } from '../../lib/rig3d/render-styles';
@@ -29,14 +29,17 @@
   import { WorldController } from '../../lib/world/world-controller';
   import ModHudOverlay from '../ModHudOverlay.svelte';
   import { applyWorldStyleFinish2D } from './world-backdrop-2d';
-  import { buildProp, DEFAULT_PROP_COLORS, turnParts } from '../../lib/world/prop-parts';
+  import { buildProp, DEFAULT_PROP_COLORS, turnParts, type PropPart } from '../../lib/world/prop-parts';
   import { WALL_HEIGHT, type PlacedProp } from '../../lib/world/scene-plan';
   import { StreetState } from '../../lib/world/street.svelte';
-  import { turnedParts, type LooseThing } from '../../lib/world/street-things';
+  import type { LooseThing } from '../../lib/world/street-things';
+  import type { RideSpec } from '../../lib/world/vehicles';
   import type { WorldPortal } from '../../lib/world/world-interfaces';
   import SpeechBubbles from './SpeechBubbles.svelte';
   import WorldStreetHud from './WorldStreetHud.svelte';
+  import { onFloor, orderFrom, paintPartsAt, paintRoomSpun, shadowAt, spinAbout, spun, spunBox, type Spin } from './paint-spin-2d';
   import {
+    coversSomeone,
     paintNight,
     paintOutdoorObject,
     paintParts,
@@ -50,7 +53,7 @@
     type PaintLook,
     type Projection2D,
   } from './prop-paint-2d';
-  import { figureYawDeg, frameScale, framingAt, rideLead, VIEWS_2D, type View2D } from './view-2d';
+  import { chibiAt, figureYawDeg, frameScale, framingAt, glide, rideLead, swingLeft, VIEWS_2D, type View2D } from './view-2d';
   import { quarter, turnBody, turnBounds, turnBox, turnChunk, turnPlan, turnPoint, unturnPoint, type QuarterTurn } from '../../lib/world/view-turn';
   import { reducedMotionNow } from '../../lib/display';
   import { dispatchWorldStation } from './world-station-dispatch';
@@ -140,6 +143,7 @@
   /** Where the camera is tilted to, and where it has got to. */
   let tilt = $state(untrack(() => VIEWS_2D[view].tilt));
   let tilted = untrack(() => tilt);
+  let tiltSpeed = 0;
   $effect(() => {
     tilt = preset.tilt;
     dirty = true;
@@ -150,23 +154,30 @@
   }
 
   let turn = $state<QuarterTurn>(0);
-  /** The picture from before a turn, sliding away over the new one. */
-  let swing: { from: HTMLCanvasElement; way: number; since: number } | null = null;
+  /** A turn under way: how far round it still has to go, and where the picture was when it began. */
+  let swing: { by: number; since: number; from: { s: number; x: number; y: number } } | null = null;
+  const SWING_MS = 520;
+  const swingBy = () => (swing ? swing.by * swingLeft(performance.now() - swing.since, SWING_MS) : 0);
   function setTurn(next: number) {
     const to = quarter(next);
     if (to === turn) return;
-    if (canvasEl && !reducedMotionNow()) {
-      const from = document.createElement('canvas');
-      from.width = canvasEl.width;
-      from.height = canvasEl.height;
-      from.getContext('2d')?.drawImage(canvasEl, 0, 0);
-      swing = { from, way: quarter(to - turn) === 3 ? 1 : -1, since: performance.now() };
-    }
+    const way = quarter(to - turn);
+    // Whichever way is shorter, going on from wherever the last turn has got to.
+    const by = swingBy() - (way === 3 ? -1 : way) * (Math.PI / 2);
+    swing = reducedMotionNow() ? null : { by, since: performance.now(), from: { ...stood } };
     turn = to;
     camera = null;
     pan = null;
     dirty = true;
   }
+  /** How the view stood to the world in the last picture, while turning. */
+  let spinNow: Spin | null = null;
+  /** The scale, and where on screen the player's feet were drawn last. */
+  let stood = { s: 100, x: 0, y: 0 };
+  /** Which way each figure is drawn facing, so they turn round instead of flipping. */
+  const facings = new Map<string, number>();
+  /** How far things in the way have made room, by id. */
+  const cleared = new Map<string, number>();
 
   /** Looking around: how far the view was dragged from the player, in the view's own metres. */
   let pan: { x: number; z: number } | null = null;
@@ -357,7 +368,8 @@
       }
       return;
     }
-    const at = unproject(proj, px, py);
+    const seen = unproject(proj, px, py);
+    const at = spun(spinNow && { ...spinNow, sin: -spinNow.sin }, seen.x, seen.z);
     const m = unturnPoint(at.x, at.z, turn);
     const { bounds } = worldCtrl.getZone();
     walkTo(Math.max(bounds.minX, Math.min(bounds.maxX, m.x)), Math.max(bounds.minZ, Math.min(bounds.maxZ, m.z)));
@@ -476,6 +488,36 @@
     ctx.restore();
   }
 
+  interface Layer {
+    /** Order when looked at square on. */
+    z: number;
+    /** The space it fills, in the view's own metres, to work out what is in front from any angle. */
+    solid: { x: number; y: number; z: number; w: number; h: number; d: number };
+    draw: () => void;
+  }
+  const solid = (b: { x: number; z: number; w: number; d: number }, y: number, h: number): Pick<Layer, 'solid'> => ({
+    solid: { x: b.x, y, z: b.z, w: b.w, h, d: b.d },
+  });
+  /** Head and neck part of the way from one figure's proportions to another's. */
+  function blendHead(frame: Rig2DActorFrame, to: Rig2DActorFrame, k: number) {
+    const mix = (a: Record<string, unknown>, b: Record<string, unknown>) => {
+      for (const [key, v] of Object.entries(a)) {
+        const w = b[key];
+        if (typeof v === 'number' && typeof w === 'number') a[key] = v + (w - v) * k;
+        else if (v && w && typeof v === 'object' && typeof w === 'object') mix(v as Record<string, unknown>, w as Record<string, unknown>);
+      }
+    };
+    frame.headRadiusPx += (to.headRadiusPx - frame.headRadiusPx) * k;
+    if (frame.bones.head && to.bones.head) mix(frame.bones.head as never, to.bones.head as never);
+    mix(frame.anchors as never, to.anchors as never);
+  }
+  let rideBuilt: { spec: RideSpec; parts: PropPart[] } | null = null;
+  const rideParts = (spec: RideSpec) =>
+    (rideBuilt?.spec === spec
+      ? rideBuilt
+      : (rideBuilt = { spec, parts: buildProp(spec.prop, spec.w, spec.d, { ...DEFAULT_PROP_COLORS, accent: '#d9803f' }, 7) })
+    ).parts;
+
   const shell = new RoomShellCache();
 
   onMount(() => {
@@ -489,6 +531,8 @@
     let lastDrawMs = 0;
     let lastCostMs = 0;
     let cameraMoving = false;
+    /** Something is still turning round or fading. */
+    let settling = false;
     /** 0 to 1: how far the view has moved in on something hands-on. */
     let closeUp = 0;
     /** How far they have walked into or out of the picture, until told they can turn it. */
@@ -524,6 +568,9 @@
         pan = null;
         // Rooms are laid out to be seen from the front.
         if (zone.kind !== 'exterior') turn = 0;
+        swing = null;
+        facings.clear();
+        cleared.clear();
         dirty = true;
       }
 
@@ -531,7 +578,7 @@
       worldCtrl.setAct(playerAct.now ? actPlaceFor(playerAct.now.prop) : null);
       worldCtrl.setTalk(talkingWith);
 
-      const walk = computeWalkMoveVector(keysHeld, joystickVec, (-turn * Math.PI) / 2);
+      const walk = computeWalkMoveVector(keysHeld, joystickVec, (-turn * Math.PI) / 2 - swingBy());
       const stepRes = worldCtrl.step(rawDt, { moveX: walk.moveX, moveZ: walk.moveZ, sprint: walk.sprint });
       if (stepRes.portalTriggered) usePortal(stepRes.portalTriggered);
       street.update(worldCtrl);
@@ -565,11 +612,14 @@
       closeUp += (near - closeUp) * (1 - Math.exp(-rawDt * 5));
       if (Math.abs(closeUp - near) > 0.004) dirty = true;
       else closeUp = near;
-      if (Math.abs(tilted - tilt) > 0.002) {
-        tilted += (tilt - tilted) * (reducedMotionNow() ? 1 : 1 - Math.exp(-rawDt * 8));
+      if (Math.abs(tilted - tilt) > 0.002 || Math.abs(tiltSpeed) > 0.02) {
+        const next = reducedMotionNow() ? { at: tilt, speed: 0 } : glide(tilted, tilt, tiltSpeed, rawDt);
+        tilted = next.at;
+        tiltSpeed = next.speed;
         dirty = true;
-      } else tilted = tilt;
-      if (swing) dirty = true;
+      } else [tilted, tiltSpeed] = [tilt, 0];
+      if (swing && nowMs - swing.since >= SWING_MS) swing = null;
+      if (swing || settling) dirty = true;
       if (stepRes.moved || partner || act) pan = null;
       // Seen side-on, a street that runs into the picture is better turned round.
       if (!toldAboutTurning && zone.kind === 'exterior' && tilted < 0.3 && !worldCtrl.getRide()) {
@@ -697,66 +747,130 @@
             oy: frame1(b.minZ * s * kz - WALL_HEIGHT * s * ky - margin, b.maxZ * s * kz + margin, camera.z * s * kz, vh, 0.8 + closeUp * 0.08),
           };
 
-      const chibi = preset.chibi || !!activeRenderStyle.bodyShape.chibiMode;
-      const figureH = (chibi ? 1.4 : cfg.figureM) * s;
+      // While turning, the picture goes on from where it was: same size, same place under your feet.
+      const left = swing ? swingLeft(nowMs - swing.since, SWING_MS) : 0;
+      if (swing && left > 0) {
+        s += (swing.from.s - s) * left;
+        const [fx, fy] = [proj.ox + me.x * proj.s, proj.oy + me.z * proj.s * kz];
+        const [x, y] = [fx + (swing.from.x - fx) * left, fy + (swing.from.y - fy) * left];
+        proj = { s, kz, ky, ox: x - me.x * s, oy: y - me.z * s * kz };
+      }
+      stood = { s, x: projX(proj, me.x), y: projY(proj, 0, me.z) };
+      const spin = swing && Math.abs(swing.by * left) > 1e-4 ? spinAbout(swing.by * left, me.x, me.z) : null;
+      spinNow = spin;
+      settling = false;
+      // Fades and turning round keep the same pace however often the picture is drawn.
+      const drawDt = Math.min(0.1, Math.max(rawDt, (nowMs - lastDrawMs) / 1000));
+      /** Ease a thing's share of making way, so it never blinks. */
+      const makeWay = (id: string, wanted: boolean) => {
+        const was = cleared.get(id);
+        const to = wanted ? 1 : 0;
+        const now = was === undefined || reducedMotionNow() ? to : was + Math.max(-drawDt * 6, Math.min(drawDt * 6, to - was));
+        cleared.set(id, now);
+        if (now !== to) settling = true;
+        return now;
+      };
+
+      const chibi = activeRenderStyle.bodyShape.chibiMode ? 1 : chibiAt(tilted, zoom) * (1 - closeUp);
+      const figureH = (cfg.figureM + (1.4 - cfg.figureM) * chibi) * s;
       const lit = snap.daylight01;
       const look: PaintLook = { ink: activeRenderStyle.lineArt.lineArtAmount > 0.1 ? activeRenderStyle.lineArt.inkColor : null, daylight: lit };
       const open = worldCtrl.getOpenWorld();
       const reach = Math.max(cw, ch / Math.min(1, kz)) / s / 2 + 14;
       const lamps: { x: number; y: number; r: number }[] = [];
       /** Everything standing on the floor, far to near, with characters in between. */
-      const layers: { z: number; draw: () => void }[] = [];
+      const layers: Layer[] = [];
       const nextStationHits: typeof stationHits = [];
       const nextPortalHits: typeof portalHits = [];
       const cover = { x: me.x, z: me.z };
+      /** Walls doors can be in: whether the nearest one to a spot runs away from the viewer when standing still. */
+      const walls: { x: number; z: number; w: number; d: number }[] = [];
+      const flush = (at: { x: number; z: number }) => {
+        let [best, side] = [Infinity, false];
+        for (const o of walls) {
+          const [dx, dz] = [Math.abs(at.x - o.x) - o.w / 2, Math.abs(at.z - o.z) - o.d / 2];
+          const off = Math.max(Math.abs(Math.max(dx, dz)), 0);
+          if (off < best) [best, side] = [off, dx > dz];
+        }
+        return side;
+      };
 
       if (outside) {
         const focus = unturnPoint(camera.x, camera.z, turn);
         const chunks = open.near(focus.x, focus.z, reach).map((c) => turnChunk(c, turn));
-        const objects = paintStreetGround(ctx, chunks, camera, proj, look, snap.sky, cw, ch);
+        const objects = paintStreetGround(ctx, chunks, camera, proj, look, snap.sky, cw, ch, spin);
         for (const o of objects) {
-          layers.push({ z: o.z + o.d / 2, draw: () => paintOutdoorObject(ctx, o, proj, look, cover) });
-          if (o.kind === 'street-lamp') lamps.push({ x: projX(proj, o.x), y: projY(proj, o.h * 0.9, o.z), r: 3.2 * s });
+          const b = spunBox(spin, o);
+          if (o.kind === 'building') walls.push(o);
+          // Seen side-on, buildings across the road would stand between us and the player.
+          const across = makeWay(`${o.id}|across`, kz < 0.5 && o.kind === 'building' && b.z > camera.z);
+          const gone = makeWay(o.id, across < 1 && coversSomeone(o, cover, proj, spin));
+          if (across < 1)
+            layers.push({
+              ...solid(o, 0, o.h),
+              z: o.z + o.d / 2,
+              draw: () => {
+                ctx.save();
+                ctx.globalAlpha = 1 - across;
+                paintOutdoorObject(ctx, o, proj, look, gone, spin);
+                ctx.restore();
+              },
+            });
+          if (o.kind === 'street-lamp') lamps.push({ x: projX(proj, b.x), y: projY(proj, o.h * 0.9, b.z), r: 3.2 * s });
         }
         for (const st of stations) {
-          const p = turnPoint(st.x, st.z, turn);
+          const at = turnPoint(st.x, st.z, turn);
+          const p = spun(spin, at.x, at.z);
           nextStationHits.push({ x: projX(proj, p.x) - s * 0.8, y: projY(proj, 0.9, p.z), w: s * 1.6, h: s * 0.9, target: st });
         }
       } else if (zone.plan) {
         const plan = turnPlan(zone.plan, turn);
         ctx.fillStyle = '#1b1a24';
         ctx.fillRect(0, 0, cw, ch);
-        shell.paint(ctx, plan, b, proj, look, snap.sky, dpr);
+        walls.push({ x: (b.minX + b.maxX) / 2, z: (b.minZ + b.maxZ) / 2, w: b.maxX - b.minX, d: b.maxZ - b.minZ });
+        if (spin) paintRoomSpun(ctx, plan, b, proj, look, snap.sky, spin);
+        else shell.paint(ctx, plan, b, proj, look, snap.sky, dpr);
         const drawProp = (p: PlacedProp) => {
+          const seen = spunBox(spin, p);
           const lead = !act && p.stationId && (p.stationId === hoveredStationId || p.stationId === nearestStation?.id);
           if (lead) {
             ctx.strokeStyle = '#f7b955';
             ctx.lineWidth = 3;
             ctx.beginPath();
-            ctx.ellipse(projX(proj, p.x), projY(proj, 0, p.z), (p.w / 2 + 0.16) * s, (p.d / 2 + 0.16) * s * kz, 0, 0, Math.PI * 2);
+            ctx.ellipse(projX(proj, seen.x), projY(proj, 0, seen.z), (seen.w / 2 + 0.16) * s, (seen.d / 2 + 0.16) * s * kz, 0, 0, Math.PI * 2);
             ctx.stroke();
           }
-          const box = propScreenBox(p, proj);
-          const near = Math.abs(p.x - me.x) < p.w / 2 + 0.2;
+          const box = propScreenBox(seen, proj);
+          const near = Math.abs(seen.x - me.x) < seen.w / 2 + 0.2;
           const over =
             p.y === 0
-              ? p.z > me.z && p.h > 0.9 && near && box.y < projY(proj, 0.5, me.z)
+              ? seen.z > me.z && p.h > 0.9 && near && box.y < projY(proj, 0.5, me.z)
               : near && box.y < projY(proj, 0, me.z) && box.y + box.h > projY(proj, 0, me.z) - figureH;
+          const gone = p.y === 0 && p.h <= 0.9 ? 0 : makeWay(p.id, over);
           ctx.save();
-          if (over) ctx.globalAlpha = p.y === 0 ? 0.45 : 0.18;
-          paintProp(ctx, p, proj, look);
+          ctx.globalAlpha = 1 - gone * (p.y === 0 ? 0.55 : 0.82);
+          if (spin) {
+            if (p.y === 0) shadowAt(ctx, p, proj, spin);
+            paintPartsAt(ctx, p.parts, seen.x, p.y, seen.z, spin.a, proj, look);
+          } else paintProp(ctx, p, proj, look);
           ctx.restore();
         };
         for (const p of plan.props) {
-          if (p.kind === 'floor-lamp' || p.kind === 'pendant')
-            lamps.push({ x: projX(proj, p.x), y: projY(proj, p.y + p.h * (p.y > 0 ? 0.2 : 0.85), p.z), r: 2.4 * s });
+          if (p.kind === 'floor-lamp' || p.kind === 'pendant') {
+            const at = spun(spin, p.x, p.z);
+            lamps.push({ x: projX(proj, at.x), y: projY(proj, p.y + p.h * (p.y > 0 ? 0.2 : 0.85), at.z), r: 2.4 * s });
+          }
           if (p.stationId) {
             const st = stations.find((q) => q.id === p.stationId);
-            if (st) nextStationHits.push({ ...propScreenBox(p, proj), target: st });
+            if (st) nextStationHits.push({ ...propScreenBox(spunBox(spin, p), proj), target: st });
           }
           if (p.wall) continue;
           // Mats lie under everyone; hanging lamps are above.
-          layers.push({ z: p.h < 0.1 ? -1e6 : p.y > 0 ? 1e6 : p.z + p.d / 2 - (p.solid ? 0 : p.d / 2 + 0.01), draw: () => drawProp(p) });
+          layers.push({
+            ...solid(p, p.y, p.h),
+            z: p.h < 0.1 ? -1e6 : p.y > 0 ? 1e6 : p.z + p.d / 2 - (p.solid ? 0 : p.d / 2 + 0.01),
+            draw: () => drawProp(p),
+          });
         }
       }
       stationHits = nextStationHits;
@@ -764,19 +878,22 @@
       // What was left lying or standing around.
       thingHits = worldCtrl.getLooseThings().flatMap((thing) => {
         const t = turnBody(thing, turn);
-        const parts = turnedParts(t);
-        const across = Math.round(t.yawRad / (Math.PI / 2)) % 2 !== 0;
-        const box = propScreenBox({ x: t.x, y: t.y, z: t.z, w: across ? t.d : t.w, d: across ? t.w : t.d, h: t.h }, proj);
+        const at = spun(spin, t.x, t.z);
+        const yaw = t.yawRad + (spin?.a ?? 0);
+        const [c, n] = [Math.abs(Math.cos(yaw)), Math.abs(Math.sin(yaw))];
+        const box = propScreenBox({ ...at, y: t.y, w: t.w * c + t.d * n, d: t.d * c + t.w * n, h: t.h }, proj);
         if (box.x > cw || box.x + box.w < 0 || box.y > ch || box.y + box.h < 0) return [];
         // On furniture it is drawn right after it, and fades with it when it stands in front of you.
         const on = thing.on && turnBox(thing.on, turn);
-        const over = !!on && t.y > 0.9 && on.z > me.z && Math.abs(on.x - me.x) < on.w / 2 + 0.2;
+        const under = on && spunBox(spin, on);
+        const gone = under && t.y > 0.9 ? makeWay(t.key, under.z > me.z && Math.abs(under.x - me.x) < under.w / 2 + 0.2) : 0;
         layers.push({
+          ...solid({ x: t.x, z: t.z, w: t.w, d: t.d }, t.y, t.h),
           z: on ? on.z + on.d / 2 + 0.002 + (t.z - on.z) * 0.001 : t.z + 0.01,
           draw: () => {
             ctx.save();
-            if (over) ctx.globalAlpha = 0.45;
-            paintParts(ctx, parts, t.x, t.y, t.z, proj, look);
+            ctx.globalAlpha = 1 - gone * 0.55;
+            paintPartsAt(ctx, t.parts, at.x, t.y, at.z, yaw, proj, look);
             ctx.restore();
           },
         });
@@ -792,7 +909,8 @@
       // Ways out
       const labels: { text: string; x: number; y: number; accent: boolean }[] = [];
       for (const portal of zone.portals) {
-        const p = turnPoint(portal.x, portal.z, turn);
+        const flat = turnPoint(portal.x, portal.z, turn);
+        const p = spun(spin, flat.x, flat.z);
         const x = projX(proj, p.x);
         const y = projY(proj, 0, p.z);
         if (x < -80 || x > cw + 80 || y < -80 || y > ch + 80) continue;
@@ -801,7 +919,14 @@
         const hot = hoveredPortalId === portal.id;
         ctx.fillStyle = hot ? 'rgba(247, 185, 85, 0.75)' : portal.kind === 'door' ? 'rgba(74, 52, 40, 0.45)' : 'rgba(201, 130, 74, 0.6)';
         ctx.beginPath();
-        ctx.roundRect(x - wide, y - deep, wide * 2, deep * 2, 5);
+        // The mat lies along the wall its door is in.
+        const against = flush(flat);
+        const [mw, md] = [wide / s, Math.max(0.28, 7 / (s * kz))];
+        ctx.save();
+        onFloor(ctx, proj, spin);
+        if (against) ctx.roundRect(flat.x - md, flat.z - mw, md * 2, mw * 2, 0.05);
+        else ctx.roundRect(flat.x - mw, flat.z - md, mw * 2, md * 2, 0.05);
+        ctx.restore();
         ctx.fill();
         nextPortalHits.push({
           x: x - wide,
@@ -817,7 +942,8 @@
       portalHits = nextPortalHits;
 
       if (lastTarget && !worldCtrl.getRide()) {
-        const to = turnPoint(lastTarget.x, lastTarget.z, turn);
+        const flat = turnPoint(lastTarget.x, lastTarget.z, turn);
+        const to = spun(spin, flat.x, flat.z);
         ctx.save();
         ctx.setLineDash([5, 6]);
         ctx.strokeStyle = 'rgba(245, 158, 11, 0.85)';
@@ -835,9 +961,12 @@
 
       const ride = worldCtrl.getRide();
       if (ride && riding) {
-        const turns = quarter(riding.yawRad / (Math.PI / 2));
-        const parts = turnParts(buildProp(ride.spec.prop, ride.spec.w, ride.spec.d, { ...DEFAULT_PROP_COLORS, accent: '#d9803f' }, 7), turns);
-        layers.push({ z: riding.z + 0.01, draw: () => paintParts(ctx, parts, riding.x, 0, riding.z, proj, look) });
+        const parts = rideParts(ride.spec);
+        layers.push({
+          ...solid({ x: riding.x, z: riding.z, w: 0.7, d: 0.7 }, 0, 1),
+          z: riding.z + 0.01,
+          draw: () => paintPartsAt(ctx, parts, riding.x, 0, riding.z, riding.yawRad + (spin?.a ?? 0), proj, look),
+        });
       }
 
       const illustration = illustrationForFlatStyle('auto', art.render);
@@ -845,29 +974,45 @@
       const actorLabels: { actor: WorldStageActor; px: number; y: number; selected: boolean }[] = [];
       for (const actor of snap.actors) {
         if (actor.isPlayer && ride?.spec.seatY === null) continue;
-        const ax = projX(proj, actor.x);
-        const feet = projY(proj, actor.isPlayer ? actor.y : 0, actor.z);
+        const at = spun(spin, actor.x, actor.z);
+        const ax = projX(proj, at.x);
+        const feet = projY(proj, actor.isPlayer ? actor.y : 0, at.z);
         if (ax < -figureH || ax > cw + figureH || feet < -20 || feet > ch + figureH) continue;
         const selected = actor.id === selectedNpcId;
-        const yawDeg = figureYawDeg(tilted, actor.yawRad);
+        const wantDeg = figureYawDeg(tilted, actor.yawRad + (spin?.a ?? 0));
+        const hadDeg = facings.get(actor.id);
+        let yawDeg = wantDeg;
+        if (hadDeg !== undefined && !reducedMotionNow()) {
+          const off = ((((wantDeg - hadDeg) % 360) + 540) % 360) - 180;
+          if (Math.abs(off) > 0.5) {
+            yawDeg = hadDeg + off * (1 - Math.exp(-drawDt * 13));
+            settling = true;
+          }
+          yawDeg = (((yawDeg % 360) + 540) % 360) - 180;
+        }
+        facings.set(actor.id, yawDeg);
         const bodyLoop = actor.isPlayer && ride?.spec.prop === 'bike' ? ('seated' as const) : actor.bodyLoop;
-        const frame = evaluateRig2DFrame({
-          actorId: actor.id,
-          pose: actor.pose,
-          palette: actor.palette,
-          stageWidth: cw,
-          stageHeight: ch,
-          centerX: ax,
-          groundY: feet,
-          figureHeightPx: figureH,
-          yawDeg,
-          representationMode: chibi ? 'chibi' : 'anime',
-          showVitalsFx: true,
-          elapsedSeconds: animElapsed,
-          animationState: { bodyLoop },
-          ...(actor.held ? { liveJoints3D: jointsFromPose(actor.pose), stageMetres: true } : {}),
-        });
+        const figure = (representationMode: 'chibi' | 'anime') =>
+          evaluateRig2DFrame({
+            actorId: actor.id,
+            pose: actor.pose,
+            palette: actor.palette,
+            stageWidth: cw,
+            stageHeight: ch,
+            centerX: ax,
+            groundY: feet,
+            figureHeightPx: figureH,
+            yawDeg,
+            representationMode,
+            showVitalsFx: true,
+            elapsedSeconds: animElapsed,
+            animationState: { bodyLoop },
+            ...(actor.held ? { liveJoints3D: jointsFromPose(actor.pose), stageMetres: true } : {}),
+          });
+        const frame = chibi > 0.99 ? figure('chibi') : figure('anime');
+        if (chibi > 0.01 && chibi <= 0.99) blendHead(frame, figure('chibi'), chibi);
         layers.push({
+          ...solid({ x: actor.x, z: actor.z, w: 0.3, d: 0.3 }, actor.isPlayer ? actor.y : 0, 1.7),
           z: actor.z,
           draw: () => {
             ctx.save();
@@ -875,7 +1020,9 @@
             ctx.beginPath();
             ctx.ellipse(ax, feet, 0.27 * s, Math.max(4, 0.17 * s * Math.min(1, kz + 0.1)), 0, 0, Math.PI * 2);
             ctx.fill();
-            if ((actor.isPlayer && tilted > 0.3) || selected) {
+            const ring = selected ? 1 : actor.isPlayer ? Math.max(0, Math.min(1, (tilted - 0.2) * 5)) : 0;
+            if (ring > 0) {
+              ctx.globalAlpha = ring;
               ctx.strokeStyle = actor.isPlayer ? '#f59e0b' : '#fde68a';
               ctx.lineWidth = 2.4;
               ctx.stroke();
@@ -912,20 +1059,22 @@
           });
           const props = actProps(act, { l: hand(joints.lWrist!), r: hand(joints.rWrist!) }, perch, animElapsed);
           // Figures stand upright whatever the view, and so does what they hold.
-          const upright = { ...proj, ky: 1, kz: 0.15, oy: feet - actor.z * s * 0.15 };
+          const upright = { ...proj, ky: 1, kz: 0.15, oy: feet - at.z * s * 0.15 };
           const worktop = (foot: { x: number; z: number; w: number; d: number }) => {
             const { z, d } = turnBox(foot, turn);
             return z + d / 2;
           };
           // Held in front of the body, unless its back is to us.
           layers.push({
+            ...solid({ x: actor.x, z: actor.z + (facing === 2 ? -0.2 : 0.2), w: 0.1, d: 0.1 }, 0.5, 1),
             z: actor.z + (facing === 2 ? -0.005 : 0.005),
-            draw: () => paintParts(ctx, turnParts(props.held, facing), actor.x, 0, actor.z, upright, look),
+            draw: () => paintParts(ctx, turnParts(props.held, facing), at.x, 0, at.z, upright, look),
           });
           if (perch.on && props.worktop.length)
             layers.push({
+              ...solid(turnBox(perch.on.foot, turn), perch.on.surface, 0.3),
               z: worktop(perch.on.foot) + 0.002,
-              draw: () => paintParts(ctx, turnParts(props.worktop, perch.on!.turns + turn), actor.x, 0, actor.z, proj, look),
+              draw: () => paintParts(ctx, turnParts(props.worktop, perch.on!.turns + turn), at.x, 0, at.z, proj, look),
             });
         }
         const headY = frame.joints.head?.y ?? feet - figureH * 0.8;
@@ -940,11 +1089,26 @@
         });
       }
       actorHits = nextHits;
-      layers.sort((p, q) => p.z - q.z);
-      for (const l of layers) l.draw();
+      if (spin) {
+        // What hangs overhead comes last, what lies flat comes first; the rest by what is really in front.
+        const [sx, sz] = [spin.sin > 0 ? -1 : 1, spin.cos < 0 ? -1 : 1];
+        const standing = layers.filter((l) => Math.abs(l.z) < 1e6);
+        for (const l of layers) if (l.z <= -1e6) l.draw();
+        for (const l of orderFrom(
+          standing.map(({ solid, draw }) => ({ ...solid, draw })),
+          sx,
+          sz,
+        ))
+          l.draw();
+        for (const l of layers) if (l.z >= 1e6) l.draw();
+      } else {
+        layers.sort((p, q) => p.z - q.z);
+        for (const l of layers) l.draw();
+      }
+      if (cleared.size > 1500) cleared.clear();
       paintNight(ctx, cw, ch, lit, outside ? 0.55 : 0.2, lamps);
 
-      applyWorldStyleFinish2D(canvasEl, snap.renderStyle.surface.overlayPass, cw, ch, chibi ? 'chibi' : 'auto');
+      applyWorldStyleFinish2D(canvasEl, snap.renderStyle.surface.overlayPass, cw, ch, chibi > 0.5 ? 'chibi' : 'auto');
 
       // Render crisp text labels AFTER pixel/style finish so labels stay readable in pixel-art modes.
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
@@ -966,17 +1130,6 @@
       }
       ctx.restore();
       for (const al of actorLabels) drawActorLabel(ctx, al.actor, al.px, al.y, al.selected);
-      if (swing) {
-        const e = (nowMs - swing.since) / 320;
-        if (e >= 1) swing = null;
-        else {
-          const out = 1 - (1 - Math.max(0, e)) ** 2;
-          ctx.save();
-          ctx.globalAlpha = 1 - out;
-          ctx.drawImage(swing.from, swing.way * out * cw * 0.3, 0, cw, ch);
-          ctx.restore();
-        }
-      }
       heads = new Map(actorLabels.map((al) => [al.actor.isPlayer ? session.game!.player.id : al.actor.id, { x: al.px, y: al.y - 12 }]));
       bubbles?.place((who) => heads.get(who) ?? null, cw, ch);
       lastDrawMs = nowMs;

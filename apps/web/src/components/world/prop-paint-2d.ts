@@ -1,6 +1,8 @@
 import { shade, type PropPart } from '../../lib/world/prop-parts';
 import type { OutdoorChunk, OutdoorObject } from '../../lib/world/open-world';
 import { WALL_HEIGHT, type PlacedProp, type ScenePlan } from '../../lib/world/scene-plan';
+import { onFloor, paintGroundSpun, paintObjectSpun, paintPartsAt, spun, spunBox, type Spin } from './paint-spin-2d';
+import { quarter, turnBounds, turnPoint } from '../../lib/world/view-turn';
 import type { WorldAABB } from '../../lib/world/world-interfaces';
 
 /**
@@ -28,7 +30,7 @@ export interface PaintLook {
 }
 
 const tones = new Map<string, string>();
-function tone(hex: string, amount: number): string {
+export function tone(hex: string, amount: number): string {
   const key = `${hex}${amount}`;
   let v = tones.get(key);
   if (!v) {
@@ -76,12 +78,26 @@ export function paintParts(
   proj: Projection2D,
   look: PaintLook,
 ): void {
-  const { s, ky, kz } = proj;
   ctx.lineJoin = 'round';
-  for (const p of paintOrder(parts)) {
-    const cx = px(proj, x + p.x);
-    const base = y + p.y;
-    const zf = z + p.z + p.d / 2;
+  for (const p of paintOrder(parts)) paintPart(ctx, p, x + p.x, y + p.y, z + p.z, proj, look, x, z);
+}
+
+/** One part, square on, with its own centre at (x, base, z). Outlines in `pts` count from (ox, oz). */
+export function paintPart(
+  ctx: CanvasRenderingContext2D,
+  p: PropPart,
+  x: number,
+  base: number,
+  z: number,
+  proj: Projection2D,
+  look: PaintLook,
+  ox = x,
+  oz = z,
+): void {
+  const { s, ky, kz } = proj;
+  {
+    const cx = px(proj, x);
+    const zf = z + p.d / 2;
     const w = p.w * s;
     const rise = p.h * s * ky;
     const deep = p.d * s * kz;
@@ -93,9 +109,9 @@ export function paintParts(
     if (p.s === 'poly' && p.pts) {
       ctx.fillStyle = main;
       ctx.beginPath();
-      p.pts.forEach(([a, b], i) => (i ? ctx.lineTo(px(proj, x + a), py(proj, base, z + b)) : ctx.moveTo(px(proj, x + a), py(proj, base, z + b))));
+      p.pts.forEach(([a, b], i) => (i ? ctx.lineTo(px(proj, ox + a), py(proj, base, oz + b)) : ctx.moveTo(px(proj, ox + a), py(proj, base, oz + b))));
       ctx.fill();
-      continue;
+      return;
     }
     if (p.s === 'box') {
       if (rise > 0.4) ctx.fillRect(cx - w / 2, bottom - rise, w, rise + 0.3);
@@ -148,8 +164,8 @@ export function paintParts(
     } else if (p.s === 'gable') {
       // The near slope runs from the eave up to the ridge
       ctx.fillStyle = main;
-      const ridge = py(proj, base + p.h, z + p.z);
-      const back = py(proj, base, z + p.z - p.d / 2);
+      const ridge = py(proj, base + p.h, z);
+      const back = py(proj, base, z - p.d / 2);
       if (back < ridge) {
         ctx.fillStyle = tone(main, 0.16);
         ctx.fillRect(cx - w / 2, back, w, ridge - back);
@@ -171,7 +187,7 @@ export function paintParts(
       }
     } else if (p.s === 'cyl') {
       const t = p.taper ?? 1;
-      const mid = py(proj, base, z + p.z);
+      const mid = py(proj, base, z);
       const ry = Math.max(0.6, deep / 2);
       ctx.beginPath();
       ctx.moveTo(cx - w / 2, mid);
@@ -192,7 +208,7 @@ export function paintParts(
       if (outline) ctx.stroke();
     } else {
       const ry = (rise + deep) / 2 / Math.max(1, Math.hypot(ky, kz));
-      const mid = py(proj, base + p.h / 2, z + p.z);
+      const mid = py(proj, base + p.h / 2, z);
       ctx.fillStyle = tone(main, -0.1);
       ctx.beginPath();
       ctx.ellipse(cx, mid, w / 2, ry, 0, 0, Math.PI * 2);
@@ -245,6 +261,59 @@ export function propScreenBox(
   return { x: px(proj, p.x - p.w / 2), y: top, w: p.w * proj.s, h: bottom - top };
 }
 
+/** Boards or tiles and the rug, drawn in floor metres. The boards turn with the room. */
+export function paintFloor(ctx: CanvasRenderingContext2D, plan: ScenePlan, b: WorldAABB, beyond: number, proj: Projection2D): void {
+  const { theme, templateKind: k } = plan;
+  const turned = plan.turned ?? 0;
+  const { minX, maxX, minZ, maxZ } = turnBounds(b, quarter(4 - turned));
+  // One pixel, along and across.
+  const [ix, iz] = turned % 2 ? [1 / (proj.s * proj.kz), 1 / proj.s] : [1 / proj.s, 1 / (proj.s * proj.kz)];
+  const [ax, az] = [turnPoint(1, 0, turned), turnPoint(0, 1, turned)];
+  ctx.save();
+  ctx.transform(ax.x, ax.z, az.x, az.z, 0, 0);
+  const from = (lo: number, size: number) => lo - Math.ceil(beyond / size) * size;
+  const row = (z: number, size: number) => Math.round((z - minZ) / size);
+  if (k === 'kitchen' || k === 'bathroom' || k === 'clinic' || k === 'store') {
+    const t = k === 'store' ? 0.75 : 0.42;
+    for (let z = from(minZ, t); z < maxZ + beyond; z += t)
+      for (let x = from(minX, t); x < maxX + beyond; x += t) {
+        const odd = (row(z, t) + Math.round((x - minX) / t)) & 1;
+        ctx.fillStyle = tone(odd ? theme.floorHex : theme.floorAccentHex, odd ? 0.14 : 0.4);
+        ctx.fillRect(x, z, t + ix * 0.5, t + iz * 0.5);
+      }
+  } else if (k === 'dojo') {
+    ctx.fillStyle = '#4b5b42';
+    ctx.fillRect(minX - beyond, minZ - beyond, maxX - minX + beyond * 2, maxZ - minZ + beyond * 2);
+    for (let z = from(minZ, 0.9); z < maxZ + beyond; z += 0.9) {
+      const odd = row(z, 0.9) & 1;
+      ctx.fillStyle = tone(theme.floorHex, odd ? 0.1 : 0);
+      for (let x = from(minX, 1.8) - odd * 0.9; x < maxX + beyond; x += 1.8) ctx.fillRect(x + ix, z + iz, 1.8 - ix * 2, 0.9 - iz * 2);
+    }
+  } else {
+    const board = k === 'gym' ? 0.8 : 0.2;
+    const [x0, long] = [minX - beyond, maxX - minX + beyond * 2];
+    for (let z = from(minZ, board); z < maxZ + beyond; z += board) {
+      const seed = (Math.abs(row(z, board)) * 7919) % 13;
+      ctx.fillStyle = tone(theme.floorHex, (seed % 5) * 0.03 - 0.06);
+      ctx.fillRect(x0, z, long, board + iz * 0.5);
+      ctx.fillStyle = tone(theme.floorHex, -0.2);
+      ctx.fillRect(x0, z, long, iz);
+      if (board > iz * 3) for (let x = from(minX, 1.6) + ((seed * 0.37) % 1.6); x < maxX + beyond; x += 1.6) ctx.fillRect(x, z, ix, board);
+    }
+  }
+  ctx.restore();
+  if (!plan.rug) return;
+  const { x, z, w, d, color } = plan.rug;
+  for (const [inset, c] of [
+    [0, tone(color, 0.45)],
+    [0.08, color],
+    [0.26, tone(color, 0.18)],
+  ] as const) {
+    ctx.fillStyle = c;
+    ctx.fillRect(x - w / 2 + inset, z - d / 2 + inset, w - inset * 2, d - inset * 2);
+  }
+}
+
 /** Floor, walls, rug and everything hung on the walls. */
 export function paintRoomShell(
   ctx: CanvasRenderingContext2D,
@@ -283,48 +352,10 @@ export function paintRoomShell(
   ctx.clip();
   const left = X(minX - flare);
   const width = (W + flare * 2) * proj.s;
-  if (k === 'kitchen' || k === 'bathroom' || k === 'clinic' || k === 'store') {
-    const t = k === 'store' ? 0.75 : 0.42;
-    let r = 0;
-    for (let z = minZ; z < maxZ; z += t, r++) {
-      let c = 0;
-      for (let x = minX - Math.ceil(flare / t) * t; x < maxX + flare; x += t, c++) {
-        ctx.fillStyle = tone((r + c) % 2 ? theme.floorHex : theme.floorAccentHex, (r + c) % 2 ? 0.14 : 0.4);
-        ctx.fillRect(X(x), Y(0, z), t * proj.s + 0.5, t * proj.s * proj.kz + 0.5);
-      }
-    }
-  } else if (k === 'dojo') {
-    for (let z = minZ, r = 0; z < maxZ; z += 0.9, r++)
-      for (let x = minX - 1.8 + (r % 2) * 0.9; x < maxX + flare; x += 1.8) {
-        ctx.fillStyle = tone(theme.floorHex, r % 2 ? 0.1 : 0);
-        ctx.fillRect(X(x), Y(0, z), 1.8 * proj.s, 0.9 * proj.s * proj.kz);
-        ctx.strokeStyle = '#4b5b42';
-        ctx.lineWidth = 2;
-        ctx.strokeRect(X(x), Y(0, z), 1.8 * proj.s, 0.9 * proj.s * proj.kz);
-      }
-  } else {
-    const board = k === 'gym' ? 0.8 : 0.2;
-    for (let z = minZ, r = 0; z < maxZ; z += board, r++) {
-      const h = board * proj.s * proj.kz;
-      const seed = (r * 7919) % 13;
-      ctx.fillStyle = tone(theme.floorHex, (seed % 5) * 0.03 - 0.06);
-      ctx.fillRect(left, Y(0, z), width, h + 0.5);
-      ctx.fillStyle = tone(theme.floorHex, -0.2);
-      ctx.fillRect(left, Y(0, z), width, 1);
-      if (h > 3) for (let x = minX - flare + ((seed * 0.37) % 1.6); x < maxX + flare; x += 1.6) ctx.fillRect(X(x), Y(0, z), 1, h);
-    }
-  }
-  if (plan.rug) {
-    const { x, z, w, d, color } = plan.rug;
-    for (const [inset, c] of [
-      [0, tone(color, 0.45)],
-      [0.08, color],
-      [0.26, tone(color, 0.18)],
-    ] as const) {
-      ctx.fillStyle = c;
-      ctx.fillRect(X(x - w / 2 + inset), Y(0, z - d / 2 + inset), (w - inset * 2) * proj.s, (d - inset * 2) * proj.s * proj.kz);
-    }
-  }
+  ctx.save();
+  ctx.transform(proj.s, 0, 0, proj.s * proj.kz, proj.ox, proj.oy);
+  paintFloor(ctx, plan, b, flare, proj);
+  ctx.restore();
   // Shade where the floor meets the back wall
   const ao = ctx.createLinearGradient(0, Y(0, minZ), 0, Y(0, minZ + 0.9));
   ao.addColorStop(0, 'rgba(38, 26, 32, 0.3)');
@@ -552,6 +583,8 @@ export function paintNight(
 /** How far up the street the side view looks before the skyline takes over. */
 export const SIDE_VIEW_DEPTH_M = 17;
 
+export const streetDepth = (kz: number) => SIDE_VIEW_DEPTH_M + Math.max(0, kz - 0.5) * 60;
+
 /** Sky, skyline and ground. Buildings and street furniture are returned far-to-near, ready to mix with characters. */
 export function paintStreetGround(
   ctx: CanvasRenderingContext2D,
@@ -562,14 +595,15 @@ export function paintStreetGround(
   sky: { top: string; horizon: string },
   width: number,
   height: number,
+  spin: Spin | null = null,
 ): OutdoorObject[] {
-  const sideOn = proj.kz < 0.5;
   const { x: x0, z: zTop } = unproject(proj, 0, 0);
   const { x: x1, z: zBottom } = unproject(proj, width, height);
-  const zFar = sideOn ? focus.z - SIDE_VIEW_DEPTH_M : zTop;
+  const zFar = focus.z - streetDepth(proj.kz);
   ctx.save();
-  if (sideOn) {
-    const horizon = py(proj, 0, zFar);
+  // Tilting down slides the skyline up and out of the picture.
+  const horizon = py(proj, 0, zFar);
+  if (horizon > -1) {
     const g = ctx.createLinearGradient(0, 0, 0, Math.max(1, horizon));
     g.addColorStop(0, sky.top);
     g.addColorStop(1, sky.horizon);
@@ -593,65 +627,105 @@ export function paintStreetGround(
     ctx.rect(0, horizon, width, Math.max(0, height - horizon));
     ctx.clip();
   }
-  for (const layer of [0, 1])
-    for (const c of chunks)
-      c.ground.forEach((p, i) => {
-        if ((i === 0) !== (layer === 0)) return;
-        ctx.fillStyle = p.c;
-        if (p.s === 'poly' && p.pts) {
-          ctx.beginPath();
-          p.pts.forEach(([a, b], k) => (k ? ctx.lineTo(px(proj, a), py(proj, 0, b)) : ctx.moveTo(px(proj, a), py(proj, 0, b))));
-          ctx.fill();
-          return;
-        }
-        if (p.x + p.w / 2 < x0 || p.x - p.w / 2 > x1 || p.z + p.d / 2 < Math.max(zTop, zFar) || p.z - p.d / 2 > zBottom) return;
-        ctx.fillRect(px(proj, p.x - p.w / 2), py(proj, 0, p.z - p.d / 2), p.w * proj.s + 0.6, p.d * proj.s * proj.kz + 0.6);
-      });
+  if (spin) paintGroundSpun(ctx, chunks, proj, spin);
+  else
+    for (const layer of [0, 1])
+      for (const c of chunks)
+        c.ground.forEach((p, i) => {
+          if ((i === 0) !== (layer === 0)) return;
+          ctx.fillStyle = p.c;
+          if (p.s === 'poly' && p.pts) {
+            ctx.beginPath();
+            p.pts.forEach(([a, b], k) => (k ? ctx.lineTo(px(proj, a), py(proj, 0, b)) : ctx.moveTo(px(proj, a), py(proj, 0, b))));
+            ctx.fill();
+            return;
+          }
+          if (p.x + p.w / 2 < x0 || p.x - p.w / 2 > x1 || p.z + p.d / 2 < Math.max(zTop, zFar) || p.z - p.d / 2 > zBottom) return;
+          ctx.fillRect(px(proj, p.x - p.w / 2), py(proj, 0, p.z - p.d / 2), p.w * proj.s + 0.6, p.d * proj.s * proj.kz + 0.6);
+        });
   ctx.restore();
 
   return chunks
     .flatMap((c) => c.objects)
-    .filter((o) => {
+    .filter((real) => {
+      const o = spunBox(spin, real);
       const zf = o.z + o.d / 2;
-      if (o.x + o.w / 2 + 1 < x0 || o.x - o.w / 2 - 1 > x1 || zf < zFar || o.z - o.d / 2 > zBottom + (o.h * proj.ky) / proj.kz) return false;
-      // Seen side-on, buildings across the road would stand between us and the player.
-      return !(sideOn && o.kind === 'building' && o.z > focus.z);
+      return !(o.x + o.w / 2 + 1 < x0 || o.x - o.w / 2 - 1 > x1 || zf < zFar || o.z - o.d / 2 > zBottom + (o.h * proj.ky) / proj.kz);
     })
     .sort((a, b) => a.z + a.d / 2 - (b.z + b.d / 2));
 }
 
-/** One building, tree or bench, see-through while it covers `cover`. */
+/** Whether something stands between the viewer and someone at `who`, both as the view has them before the spin. */
+export function coversSomeone(o: OutdoorObject, who: { x: number; z: number }, proj: Projection2D, spin: Spin | null): boolean {
+  // From their feet straight toward the viewer: does that line meet the ground this stands on, and how soon?
+  // Trees are round, and spread wider than the trunk that blocks the way.
+  const round = o.kind === 'tree';
+  const [me, it] = round ? [spun(spin, who.x, who.z), spun(spin, o.x, o.z)] : [who, o];
+  const [dx, dz] = spin && !round ? [-spin.sin, spin.cos] : [0, 1];
+  const w = (round ? 2.6 : o.w) / 2 + 0.15;
+  let [from, to] = [0.05, Infinity];
+  for (const [at, along, half] of [
+    [me.x - it.x, dx, w],
+    [me.z - it.z, dz, o.d / 2],
+  ] as const) {
+    if (Math.abs(along) < 1e-6) {
+      if (Math.abs(at) >= half) return false;
+      continue;
+    }
+    const [a, b] = [(-half - at) / along, (half - at) / along];
+    from = Math.max(from, Math.min(a, b));
+    to = Math.min(to, Math.max(a, b));
+  }
+  // What is in front stands lower on screen, so it has to be tall enough to reach back up over them.
+  return from < to && from * proj.kz < o.h * proj.ky;
+}
+
+/** One building, tree or bench. `gone` from 0 to 1 makes way for whoever it covers: buildings are cut down, the rest turns see-through. */
 export function paintOutdoorObject(
   ctx: CanvasRenderingContext2D,
   o: OutdoorObject,
   proj: Projection2D,
   look: PaintLook,
-  cover: { x: number; z: number } | null,
+  gone = 0,
+  spin: Spin | null = null,
 ): void {
-  let covers = false;
-  if (cover && o.z + o.d / 2 > cover.z) {
-    const x = px(proj, cover.x);
-    const feet = py(proj, 0, cover.z);
-    const head = py(proj, 1.5, cover.z);
-    // Trees spread wider than the trunk that blocks the way.
-    const box = propScreenBox({ ...o, w: o.kind === 'tree' ? 2.6 : o.w }, proj);
-    covers = x > box.x - 6 && x < box.x + box.w + 6 && feet > box.y && head < box.y + box.h;
-  }
   ctx.save();
-  if (covers && o.kind === 'building') {
+  if (gone > 0 && o.kind === 'building') {
     // Cut down to the ground it stands on and a low wall round it, so you and the street stay in view.
-    const wall = o.parts.find((q) => q.s === 'box' && q.w > o.w * 0.8 && q.h > 2)?.c ?? '#c9b8a4';
-    const [x, top, w, deep] = [px(proj, o.x - o.w / 2), py(proj, 0, o.z - o.d / 2), o.w * proj.s, o.d * proj.s * proj.kz];
+    const wall = o.parts.find((q) => q.s === 'box' && Math.max(q.w / o.w, q.d / o.d) > 0.8 && q.h > 2)?.c ?? '#c9b8a4';
+    ctx.save();
+    onFloor(ctx, proj, spin);
     ctx.fillStyle = tone(wall, 0.35);
-    ctx.fillRect(x, top, w, deep);
-    const t = 0.28;
-    const low = (cx: number, cz: number, bw: number, bd: number): PropPart => ({ s: 'box', x: cx, y: 0, z: cz, w: bw, h: 0.35, d: bd, c: wall });
-    const parts = [low(0, -(o.d - t) / 2, o.w, t), low(-(o.w - t) / 2, 0, t, o.d), low((o.w - t) / 2, 0, t, o.d), low(0, (o.d - t) / 2, o.w, t)];
-    for (const q of parts) paintParts(ctx, [q], o.x, 0, o.z, proj, look);
+    ctx.fillRect(o.x - o.w / 2, o.z - o.d / 2, o.w, o.d);
     ctx.restore();
-    return;
+    paintPartsAt(ctx, lowWalls(o, wall), spun(spin, o.x, o.z).x, 0, spun(spin, o.x, o.z).z, spin?.a ?? 0, proj, look);
   }
-  if (covers) ctx.globalAlpha = 0.42;
+  ctx.globalAlpha *= o.kind === 'building' ? 1 - gone : 1 - 0.58 * gone;
+  if (ctx.globalAlpha > 0.01) {
+    if (spin) paintObjectSpun(ctx, o, proj, look, spin);
+    else paintSquareOn(ctx, o, proj, look);
+  }
+  ctx.restore();
+}
+
+const cutDown = new WeakMap<OutdoorObject, PropPart[]>();
+function lowWalls(o: OutdoorObject, c: string): PropPart[] {
+  let parts = cutDown.get(o);
+  if (!parts) {
+    const t = 0.28;
+    const low = (x: number, z: number, w: number, d: number): PropPart => ({ s: 'box', x, y: 0, z, w, h: 0.35, d, c });
+    parts = [
+      low(0, -(o.d - t) / 2, o.w, t),
+      low(-(o.w - t) / 2, 0, t, o.d - t * 2),
+      low((o.w - t) / 2, 0, t, o.d - t * 2),
+      low(0, (o.d - t) / 2, o.w, t),
+    ];
+    cutDown.set(o, parts);
+  }
+  return parts;
+}
+
+function paintSquareOn(ctx: CanvasRenderingContext2D, o: OutdoorObject, proj: Projection2D, look: PaintLook): void {
   if (o.kind === 'building') {
     ctx.fillStyle = 'rgba(32, 24, 30, 0.2)';
     ctx.fillRect(px(proj, o.x - o.w / 2) + proj.s * 0.2, py(proj, 0, o.z - o.d / 2), (o.w + 0.5) * proj.s, (o.d + 0.6) * proj.s * proj.kz);
@@ -667,5 +741,4 @@ export function paintOutdoorObject(
       ctx.fillText(o.label, px(proj, o.x), py(proj, sign.y + sign.h / 2, o.z + sign.z + sign.d / 2), (sign.w - 0.2) * proj.s);
     }
   }
-  ctx.restore();
 }

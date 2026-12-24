@@ -1,0 +1,412 @@
+import type { OutdoorChunk, OutdoorObject } from '../../lib/world/open-world';
+import type { PropPart } from '../../lib/world/prop-parts';
+import { WALL_HEIGHT, type ScenePlan } from '../../lib/world/scene-plan';
+import type { WorldAABB } from '../../lib/world/world-interfaces';
+import { paintFloor, paintPart, px, py, tone, type PaintLook, type Projection2D } from './prop-paint-2d';
+
+// Drawing at any angle. Standing still, the 2D views look at everything square on and the simpler painter does that.
+// While the camera swings round, and for vehicles, which point anywhere, this one draws the same parts turned.
+
+/** A turn by `a` about (x, z), on top of the quarter turn the view already has. */
+export interface Spin {
+  a: number;
+  cos: number;
+  sin: number;
+  x: number;
+  z: number;
+}
+export const spinAbout = (a: number, x: number, z: number): Spin => ({ a, cos: Math.cos(a), sin: Math.sin(a), x, z });
+
+/** Where a point is seen while the view swings. */
+export function spun(sp: Spin | null, x: number, z: number): { x: number; z: number } {
+  if (!sp) return { x, z };
+  const [dx, dz] = [x - sp.x, z - sp.z];
+  return { x: sp.x + dx * sp.cos + dz * sp.sin, z: sp.z + dz * sp.cos - dx * sp.sin };
+}
+
+/** The upright box around a turned one. */
+export function spunBox<T extends { x: number; z: number; w: number; d: number }>(sp: Spin | null, b: T): T {
+  if (!sp) return b;
+  const [c, s] = [Math.abs(sp.cos), Math.abs(sp.sin)];
+  return { ...b, ...spun(sp, b.x, b.z), w: b.w * c + b.d * s, d: b.d * c + b.w * s };
+}
+
+/** Draw in floor metres from here on. */
+export function onFloor(ctx: CanvasRenderingContext2D, p: Projection2D, sp: Spin | null): void {
+  const { s, kz } = p;
+  if (!sp) return ctx.transform(s, 0, 0, s * kz, p.ox, p.oy);
+  const { cos, sin, x, z } = sp;
+  ctx.transform(s * cos, -s * kz * sin, s * sin, s * kz * cos, p.ox + s * (x - x * cos - z * sin), p.oy + s * kz * (z - z * cos + x * sin));
+}
+
+type Solid = Pick<PropPart, 'x' | 'y' | 'z' | 'w' | 'h' | 'd'>;
+
+/**
+ * Far to near for a viewer on the `sx`, `sz` side and above: what lies wholly behind or under something else comes
+ * first. Only the side matters, not the exact angle, so an order holds for a whole quarter turn.
+ */
+export function orderFrom<T extends Solid>(items: readonly T[], sx: number, sz: number, gap = 0.012): T[] {
+  const n = items.length;
+  // How far each reaches toward and away from the viewer, per axis.
+  const far = items.map((p) => [sx * p.x - p.w / 2, p.y, sz * p.z - p.d / 2] as const);
+  const near = items.map((p) => [sx * p.x + p.w / 2, p.y + p.h, sz * p.z + p.d / 2] as const);
+  const waits = new Int32Array(n);
+  const after: number[][] = Array.from({ length: n }, () => []);
+  for (let i = 0; i < n; i++)
+    for (let j = i + 1; j < n; j++) {
+      let first = 0;
+      let last = 0;
+      for (let k = 0; k < 3; k++) {
+        if (near[i]![k]! <= far[j]![k]! + gap) first++;
+        if (near[j]![k]! <= far[i]![k]! + gap) last++;
+      }
+      let way = first && !last ? 1 : last && !first ? -1 : 0;
+      if (!first && !last) {
+        // One is set into the other, like glass in a frame: across the thin of the two together, whichever sticks out further is on top.
+        let thin = 0;
+        let least = Infinity;
+        for (let k = 0; k < 3; k++) {
+          const t = Math.max(near[i]![k]!, near[j]![k]!) - Math.min(far[i]![k]!, far[j]![k]!);
+          if (t < least) [least, thin] = [t, k];
+        }
+        const by = near[j]![thin]! - near[i]![thin]!;
+        way = by > 1e-4 ? 1 : by < -1e-4 ? -1 : 0;
+      }
+      if (way > 0) {
+        after[i]!.push(j);
+        waits[j]!++;
+      } else if (way < 0) {
+        after[j]!.push(i);
+        waits[i]!++;
+      }
+    }
+  const depth = items.map((p) => sx * p.x + sz * p.z + p.y * 0.01);
+  const done = new Uint8Array(n);
+  const out: T[] = [];
+  while (out.length < n) {
+    // The furthest with nothing left behind it. In a knot, simply the furthest.
+    let pick = -1;
+    let free = false;
+    for (let i = 0; i < n; i++) {
+      if (done[i]) continue;
+      const ready = waits[i] === 0;
+      if (pick < 0 || (ready && !free) || (ready === free && depth[i]! < depth[pick]!)) [pick, free] = [i, ready];
+    }
+    done[pick] = 1;
+    out.push(items[pick]!);
+    for (const j of after[pick]!) waits[j]!--;
+  }
+  return out;
+}
+
+const orders = new WeakMap<readonly PropPart[], Map<string, PropPart[]>>();
+function orderParts(parts: readonly PropPart[], cos: number, sin: number): PropPart[] {
+  const [sx, sz] = [sin > 0 ? -1 : 1, cos < 0 ? -1 : 1];
+  const key = `${sx}${sz}`;
+  let byside = orders.get(parts);
+  if (!byside) orders.set(parts, (byside = new Map()));
+  let list = byside.get(key);
+  if (!list) {
+    const small = parts.every((p) => Math.abs(p.x) + p.w / 2 < 0.31 && Math.abs(p.z) + p.d / 2 < 0.31);
+    byside.set(key, (list = orderFrom(parts, sx, sz, small ? 0.0005 : 0.012)));
+  }
+  return list;
+}
+
+/** Shades are kept per colour, so use few of them. */
+const step = (v: number) => Math.round(v * 50) / 50;
+
+/** Parts standing at (x, z), turned by `yaw`. */
+export function paintPartsAt(
+  ctx: CanvasRenderingContext2D,
+  parts: readonly PropPart[],
+  x: number,
+  y: number,
+  z: number,
+  yaw: number,
+  proj: Projection2D,
+  look: PaintLook,
+): void {
+  const cos = Math.cos(yaw);
+  const sin = Math.sin(yaw);
+  const { s, ky, kz } = proj;
+  const X = (lx: number, lz: number) => px(proj, x + lx * cos + lz * sin);
+  const Z = (lx: number, lz: number) => proj.oy + (z + lz * cos - lx * sin) * s * kz;
+  ctx.lineJoin = 'round';
+  for (const p of orderParts(parts, cos, sin)) {
+    const up = (y + p.y) * s * ky;
+    const rise = p.h * s * ky;
+    if (p.s === 'cyl' || p.s === 'ball') {
+      paintPart(ctx, p, x + p.x * cos + p.z * sin, y + p.y, z + p.z * cos - p.x * sin, proj, look);
+      continue;
+    }
+    if (p.s === 'poly') {
+      ctx.fillStyle = p.c;
+      ctx.beginPath();
+      p.pts?.forEach(([a, b], i) => (i ? ctx.lineTo(X(a, b), Z(a, b) - up) : ctx.moveTo(X(a, b), Z(a, b) - up)));
+      ctx.fill();
+      continue;
+    }
+    const [hw, hd] = [p.w / 2, p.d / 2];
+    const corner = [
+      [p.x - hw, p.z - hd],
+      [p.x + hw, p.z - hd],
+      [p.x + hw, p.z + hd],
+      [p.x - hw, p.z + hd],
+    ].map(([a, b]) => [X(a!, b!), Z(a!, b!) - up] as const);
+    const fill = (pts: readonly (readonly [number, number])[], c: string) => {
+      ctx.fillStyle = c;
+      ctx.beginPath();
+      pts.forEach(([a, b], i) => (i ? ctx.lineTo(a, b) : ctx.moveTo(a, b)));
+      ctx.closePath();
+      ctx.fill();
+    };
+    const lift = ([a, b]: readonly [number, number]) => [a, b - rise] as const;
+    const inked = look.ink && !p.glow && p.w * s > 5 && rise + p.d * s * kz > 5;
+    if (p.s === 'gable') {
+      const mid = (a: readonly [number, number], b: readonly [number, number]) => lift([(a[0] + b[0]) / 2, (a[1] + b[1]) / 2]);
+      const [c0, c1, c2, c3] = corner as [(typeof corner)[0], (typeof corner)[0], (typeof corner)[0], (typeof corner)[0]];
+      // The ridge runs along x, or along z when `across`.
+      const [r0, r1] = p.across ? [mid(c0, c1), mid(c3, c2)] : [mid(c0, c3), mid(c1, c2)];
+      const slope = (nx: number, nz: number) => step(nz * nz * (0.08 - 0.08 * nz) + nx * nx * (0.04 - 0.1 * nx));
+      const faces: { n: number; pts: (readonly [number, number])[]; t: number }[] = p.across
+        ? [
+            { n: sin, pts: [c0, c3, r1, r0], t: slope(-cos, sin) },
+            { n: -sin, pts: [c1, c2, r1, r0], t: slope(cos, -sin) },
+            { n: -cos, pts: [c0, c1, r0], t: 0.3 },
+            { n: cos, pts: [c3, c2, r1], t: 0.3 },
+          ]
+        : [
+            { n: -cos, pts: [c0, c1, r1, r0], t: slope(-sin, -cos) },
+            { n: cos, pts: [c3, c2, r1, r0], t: slope(sin, cos) },
+            { n: sin, pts: [c0, c3, r0], t: 0.3 },
+            { n: -sin, pts: [c1, c2, r1], t: 0.3 },
+          ];
+      for (const f of faces.sort((a, b) => a.n - b.n)) {
+        fill(f.pts, tone(p.c, f.t));
+        if (!look.ink) continue;
+        ctx.strokeStyle = tone(p.c, -0.5);
+        ctx.lineWidth = 1;
+        ctx.stroke();
+      }
+      continue;
+    }
+    const glow = p.glow && look.daylight < 0.75;
+    if (rise > 0.4) {
+      // Up to two sides face the viewer.
+      for (const [i, j, n] of [
+        [0, 1, -cos],
+        [1, 2, -sin],
+        [2, 3, cos],
+        [3, 0, sin],
+      ] as const)
+        if (n > 0.001) fill([corner[i]!, corner[j]!, lift(corner[j]!), lift(corner[i]!)], glow ? p.c : tone(p.c, step(-0.05 - 0.13 * (1 - n))));
+    }
+    const top = corner.map(lift);
+    if (p.d * s * kz > 0.4) fill(top, glow || p.h < 0.02 ? p.c : tone(p.c, 0.14));
+    if (inked) {
+      const by = (k: 0 | 1, sign: number) => corner.reduce((m, c) => ((c[k] - m[k]) * sign > 0 ? c : m));
+      const [l, r, f, n] = [by(0, -1), by(0, 1), by(1, -1), by(1, 1)];
+      ctx.strokeStyle = tone(p.c, -0.5);
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      [lift(f), lift(r), r, n, l, lift(l)].forEach(([a, b], i) => (i ? ctx.lineTo(a, b) : ctx.moveTo(a, b)));
+      ctx.closePath();
+      ctx.stroke();
+    }
+  }
+}
+
+/** A soft shadow under something turned. */
+export function shadowAt(ctx: CanvasRenderingContext2D, b: { x: number; z: number; w: number; d: number }, proj: Projection2D, sp: Spin): void {
+  ctx.save();
+  onFloor(ctx, proj, sp);
+  ctx.fillStyle = 'rgba(32, 24, 30, 0.2)';
+  ctx.beginPath();
+  ctx.ellipse(b.x + 0.05, b.z + b.d * 0.08, b.w / 2 + 0.08, b.d / 2 + 0.05, 0, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.restore();
+}
+
+/** One building, tree or bench while the view swings. */
+export function paintObjectSpun(ctx: CanvasRenderingContext2D, o: OutdoorObject, proj: Projection2D, look: PaintLook, sp: Spin): void {
+  const at = spun(sp, o.x, o.z);
+  if (o.kind === 'building') {
+    ctx.save();
+    onFloor(ctx, proj, sp);
+    ctx.fillStyle = 'rgba(32, 24, 30, 0.2)';
+    ctx.fillRect(o.x - o.w / 2 + 0.2, o.z - o.d / 2, o.w + 0.5, o.d + 0.6);
+    ctx.restore();
+  } else shadowAt(ctx, { ...o, w: Math.min(o.w, o.kind === 'tree' ? 1.6 : o.w) }, proj, sp);
+  paintPartsAt(ctx, o.parts, at.x, 0, at.z, sp.a, proj, look);
+  const sign = o.label && o.kind === 'building' ? o.parts.find((p) => p.y === 2.78) : undefined;
+  if (!sign) return;
+  // The wall it hangs on, and how squarely that faces the viewer.
+  const flat = Math.abs(sign.x) / o.w > Math.abs(sign.z) / o.d;
+  const [nx, nz] = flat ? [Math.sign(sign.x), 0] : [0, Math.sign(sign.z) || 1];
+  const facing = nz * sp.cos - nx * sp.sin;
+  if (facing < 0.08) return;
+  const c = spun(sp, o.x + sign.x + (nx * sign.w) / 2, o.z + sign.z + (nz * sign.d) / 2);
+  const long = flat ? sign.d : sign.w;
+  ctx.save();
+  // Along the sign as you read it, left to right.
+  const [rx, rz] = [nz * sp.cos - nx * sp.sin, -(nx * sp.cos + nz * sp.sin)];
+  ctx.transform(rx, rz * proj.kz, 0, 1, px(proj, c.x), py(proj, sign.y + sign.h / 2, c.z));
+  ctx.globalAlpha *= Math.min(1, facing * 3);
+  ctx.fillStyle = '#fff3d6';
+  ctx.font = `700 ${Math.max(8, 0.36 * proj.s * Math.max(0.75, proj.ky)).toFixed(1)}px Georgia, serif`;
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText(o.label!, 0, 0, (long - 0.2) * proj.s);
+  ctx.restore();
+}
+
+/** The ground of the street, in floor metres. */
+export function paintGroundSpun(ctx: CanvasRenderingContext2D, chunks: readonly OutdoorChunk[], proj: Projection2D, sp: Spin): void {
+  ctx.save();
+  onFloor(ctx, proj, sp);
+  const seam = 0.6 / proj.s;
+  for (const layer of [0, 1])
+    for (const c of chunks)
+      c.ground.forEach((p, i) => {
+        if ((i === 0) !== (layer === 0)) return;
+        ctx.fillStyle = p.c;
+        if (p.s === 'poly' && p.pts) {
+          ctx.beginPath();
+          p.pts.forEach(([a, b], k) => (k ? ctx.lineTo(a, b) : ctx.moveTo(a, b)));
+          ctx.fill();
+        } else ctx.fillRect(p.x - p.w / 2, p.z - p.d / 2, p.w + seam, p.d + seam);
+      });
+  ctx.restore();
+}
+
+const WALLS = [
+  { wall: 'back', nx: 0, nz: 1 },
+  { wall: 'left', nx: 1, nz: 0 },
+  { wall: 'right', nx: -1, nz: 0 },
+  { wall: 'front', nx: 0, nz: -1 },
+] as const;
+
+/** Floor and walls of a room while the view swings: a wall comes in as it turns to face you and goes as it turns away. */
+export function paintRoomSpun(
+  ctx: CanvasRenderingContext2D,
+  plan: ScenePlan,
+  b: WorldAABB,
+  proj: Projection2D,
+  look: PaintLook,
+  sky: { top: string; horizon: string },
+  sp: Spin,
+): void {
+  const { theme, templateKind: k } = plan;
+  const [cx, cz] = [(b.minX + b.maxX) / 2, (b.minZ + b.maxZ) / 2];
+  const mid = spun(sp, cx, cz);
+  const [hw, hd] = [(b.maxX - b.minX) / 2, (b.maxZ - b.minZ) / 2];
+  const [ac, as] = [Math.abs(sp.cos), Math.abs(sp.sin)];
+  const [ex, ez] = [hw * ac + hd * as, hd * ac + hw * as];
+  // The sides open outward toward the viewer, as they do when standing still.
+  const flare = 0.68 * ez * Math.min(1, proj.ky);
+  const at = (x: number, z: number, y: number): [number, number] => {
+    const p = spun(sp, x, z);
+    const open = ((p.x - mid.x) / ex) * flare * ((p.z - mid.z + ez) / (2 * ez));
+    return [px(proj, p.x + open), py(proj, y, p.z)];
+  };
+  const path = (pts: readonly [number, number][]) => {
+    ctx.beginPath();
+    pts.forEach(([a, c], i) => (i ? ctx.lineTo(a, c) : ctx.moveTo(a, c)));
+    ctx.closePath();
+  };
+
+  ctx.save();
+  path([at(b.minX, b.minZ, 0), at(b.maxX, b.minZ, 0), at(b.maxX, b.maxZ, 0), at(b.minX, b.maxZ, 0)]);
+  ctx.fillStyle = theme.floorHex;
+  ctx.fill();
+  ctx.clip();
+  onFloor(ctx, proj, sp);
+  paintFloor(ctx, plan, b, flare * 1.5, proj);
+  ctx.restore();
+
+  const dado = k !== 'gym' && k !== 'store' && k !== 'office';
+  const seen = WALLS.map((w) => ({ ...w, face: w.nz * sp.cos - w.nx * sp.sin, side: w.nx * sp.cos + w.nz * sp.sin })).filter((w) => w.face > -0.25);
+  for (const { wall, face, side } of seen.sort((p, q) => q.face - p.face)) {
+    const along = wall === 'back' || wall === 'front';
+    const [lo, hi] = along ? [b.minX, b.maxX] : [b.minZ, b.maxZ];
+    const fixed = wall === 'back' ? b.minZ : wall === 'front' ? b.maxZ : wall === 'left' ? b.minX : b.maxX;
+    const on = (a: number, y: number) => (along ? at(a, fixed, y) : at(fixed, a, y));
+    const panel = (a0: number, a1: number, y0: number, y1: number, c: string) => {
+      ctx.fillStyle = c;
+      path([on(a0, y1), on(a1, y1), on(a1, y0), on(a0, y0)]);
+      ctx.fill();
+    };
+    const full = Math.max(0, face);
+    const dim = (front: number, edge: number) => step(front + (edge - front) * (1 - full));
+    ctx.save();
+    ctx.globalAlpha = Math.min(1, 1 + face * 4);
+    panel(lo, hi, 0, WALL_HEIGHT, tone(theme.wallHex, dim(0, side > 0 ? -0.13 : -0.09)));
+    if (dado) panel(lo, hi, 0, 0.95, tone(theme.wallHex, k === 'bar' ? dim(-0.22, -0.32) : dim(-0.07, -0.18)));
+    panel(lo, hi, 0, 0.13, theme.trimHex);
+    const solid = ctx.globalAlpha;
+    if (full > 0.02) {
+      ctx.globalAlpha = solid * full;
+      panel(lo, hi, WALL_HEIGHT - 0.09, WALL_HEIGHT, theme.trimHex);
+      if (dado) panel(lo, hi, 0.94, 0.99, theme.trimHex);
+      if (dado && k !== 'bathroom' && k !== 'kitchen') {
+        ctx.strokeStyle = tone(theme.wallHex, k === 'bar' ? -0.4 : -0.16);
+        ctx.lineWidth = 1.2;
+        for (let a = lo + 0.08; a + 0.6 < hi; a += 0.68) {
+          path([on(a, 0.84), on(a + 0.6, 0.84), on(a + 0.6, 0.24), on(a, 0.24)]);
+          ctx.stroke();
+        }
+      }
+      ctx.globalAlpha = solid;
+    }
+    for (const p of plan.props) {
+      if (p.wall !== wall) continue;
+      const centre = along ? p.x : p.z;
+      const wide = along ? p.w : p.d;
+      if (p.kind === 'door') {
+        const c = p.parts.find((q) => q.h > 2 && q.h < 2.1)?.c ?? '#8a5a3c';
+        const [a0, a1] = [centre - wide / 2, centre + wide / 2];
+        panel(a0 - 0.1, a1 + 0.1, 0, 2.18, theme.trimHex);
+        panel(a0, a1, 0, 2.06, tone(c, step(-0.05 * full)));
+        const boards = [
+          [1.14, 1.88],
+          [0.2, 0.92],
+        ] as const;
+        for (const [lower, upper] of boards) panel(a0 + 0.14, a1 - 0.14, lower, upper, tone(c, step(0.16 - 0.07 * full)));
+        if (full < 0.02) continue;
+        // Outlines and the knob come in as it turns to face you.
+        ctx.globalAlpha = solid * full * full;
+        ctx.lineWidth = 1;
+        if (look.ink) {
+          ctx.strokeStyle = tone(c, -0.5);
+          for (const [lower, upper] of [[0, 2.06] as const, ...boards]) {
+            const side = lower ? 0.14 : 0;
+            path([on(a0 + side, upper), on(a1 - side, upper), on(a1 - side, lower), on(a0 + side, lower)]);
+            ctx.stroke();
+          }
+        }
+        ctx.fillStyle = '#e3bd5b';
+        ctx.beginPath();
+        ctx.arc(...on(wall === 'back' || wall === 'right' ? a1 - 0.1 : a0 + 0.1, 0.98 + 0.04), 0.04 * proj.s, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.globalAlpha = solid;
+        continue;
+      }
+      const inward = wall === 'back' || wall === 'left' ? 1 : -1;
+      const out = (q: PropPart) => (along ? q.z * inward + q.d / 2 : q.x * inward + q.w / 2);
+      for (const q of [...p.parts].sort((m, n) => out(m) - out(n))) {
+        const [a, w] = along ? [p.x + q.x, q.w] : [p.z + q.z, q.d];
+        panel(a - w / 2, a + w / 2, p.y + q.y, p.y + q.y + q.h, q.c);
+      }
+      if (p.kind === 'window' && full > 0.02) {
+        ctx.globalAlpha = solid * full;
+        const glass = [centre - wide / 2 + 0.07, centre + wide / 2 - 0.07] as const;
+        panel(...glass, p.y + 0.07, p.y + 0.6, sky.horizon);
+        panel(...glass, p.y + 0.6, p.y + 1.13, sky.top);
+        panel(centre - 0.02, centre + 0.02, p.y + 0.07, p.y + 1.13, theme.trimHex);
+        ctx.globalAlpha = solid;
+      }
+    }
+    ctx.restore();
+  }
+}

@@ -44,6 +44,8 @@ export interface ScenePlan {
   props: PlacedProp[];
   rug: { x: number; z: number; w: number; d: number; color: string } | null;
   colliders: WorldAABB[];
+  /** Quarter turns it is seen at, when it isn't seen from the front. */
+  turned?: 0 | 1 | 2 | 3;
 }
 
 export interface ScenePlanInput {

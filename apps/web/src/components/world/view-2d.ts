@@ -26,11 +26,33 @@ export function framingAt(tilt: number): Framing2D {
 }
 
 /** Where each view starts. Tilting from there is up to the player. */
-export const VIEWS_2D: Record<View2D, { tilt: number; chibi: boolean; label: string }> = {
-  'side-2d': { tilt: 0, chibi: false, label: 'Interactive 2D Side World' },
-  'angled-2d': { tilt: 0.5, chibi: true, label: 'Interactive Angled 2D World' },
-  'top-down': { tilt: 1, chibi: true, label: 'Interactive Top-Down World' },
+export const VIEWS_2D: Record<View2D, { tilt: number; label: string }> = {
+  'side-2d': { tilt: 0, label: 'Interactive 2D Side World' },
+  'angled-2d': { tilt: 0.5, label: 'Interactive Angled 2D World' },
+  'top-down': { tilt: 1, label: 'Interactive Top-Down World' },
 };
+
+const smooth = (from: number, to: number, v: number) => {
+  const t = Math.max(0, Math.min(1, (v - from) / (to - from)));
+  return t * t * (3 - 2 * t);
+};
+
+/**
+ * How big-headed characters are drawn, 0 to 1. Seen from above, a big head is what you can recognise; from the side
+ * or close up there is room for the real figure.
+ */
+export const chibiAt = (tilt: number, zoom: number): number => smooth(0.55, 0.95, tilt) * (1 - smooth(1.25, 1.8, zoom));
+
+/** One step toward `to` that starts and stops gently. Returns the new value and speed. */
+export function glide(at: number, to: number, speed: number, dt: number, quick = 11): { at: number; speed: number } {
+  const e = Math.exp(-quick * dt);
+  const off = at - to;
+  const pull = (speed + quick * off) * dt;
+  return { at: to + (off + pull) * e, speed: (speed - quick * pull) * e };
+}
+
+/** A quarter turn of the camera: 1 when it starts, 0 when it has come to rest. */
+export const swingLeft = (elapsedMs: number, lastsMs: number): number => 1 - smooth(0, 1, elapsedMs / lastsMs);
 
 /** Pixels per metre: tall enough to show `tallM`, but never narrower than `wideM` on a phone. */
 export function frameScale(width: number, height: number, tallM: number, wideM: number, zoom: number, speedMps = 0): number {

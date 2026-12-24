@@ -62,6 +62,7 @@ const turnProp = (p: PlacedProp, t: QuarterTurn): PlacedProp => ({
 /** A furnished room; what hung on the back wall is now on a side wall, and so on. */
 export const turnPlan = remembered<ScenePlan>((plan, t) => ({
   ...plan,
+  turned: t,
   props: plan.props.map((p) => turnProp(p, t)),
   rug: plan.rug && turnBox(plan.rug, t),
   colliders: plan.colliders.map((c) => turnBounds(c, t)),

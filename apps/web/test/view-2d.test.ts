@@ -1,7 +1,9 @@
 import { describe, expect, it } from 'vitest';
-import { paintOrder } from '../src/components/world/prop-paint-2d';
-import { figureYawDeg, frameScale, rideLead } from '../src/components/world/view-2d';
+import { coversSomeone, paintOrder } from '../src/components/world/prop-paint-2d';
+import { orderFrom, spinAbout, spun, spunBox } from '../src/components/world/paint-spin-2d';
+import { chibiAt, figureYawDeg, frameScale, glide, rideLead, swingLeft } from '../src/components/world/view-2d';
 import { buildFacade } from '../src/lib/world/open-world';
+import { turnPoint } from '../src/lib/world/view-turn';
 import { RIDES } from '../src/lib/world/vehicles';
 
 describe('2D framing', () => {
@@ -48,5 +50,92 @@ describe('painting a shopfront', () => {
     // Anything later that overlaps the sign on screen must stand further out than it does.
     for (const p of order.slice(sign + 1))
       if (Math.abs(p.x - x) < (p.w + w) / 2 && p.y < 3.4 && p.y + p.h > 2.78) expect(p.z + p.d / 2).toBeGreaterThan(order[sign]!.z);
+  });
+});
+
+describe('moving the camera', () => {
+  it('draws the real figure from the side and close up, and a big head only from above', () => {
+    expect(chibiAt(0, 1)).toBe(0);
+    expect(chibiAt(0.5, 1)).toBe(0);
+    expect(chibiAt(1, 1)).toBe(1);
+    expect(chibiAt(1, 2)).toBe(0);
+    // No jumps on the way down.
+    for (let t = 0; t < 1; t += 0.02) expect(Math.abs(chibiAt(t + 0.02, 1) - chibiAt(t, 1))).toBeLessThan(0.1);
+  });
+
+  it('tilts without a jerk and settles without overshooting', () => {
+    let [at, speed] = [1, 0];
+    let last = 1;
+    let biggest = 0;
+    for (let i = 0; i < 90; i++) {
+      ({ at, speed } = glide(at, 0, speed, 1 / 60));
+      expect(at).toBeLessThanOrEqual(last);
+      expect(at).toBeGreaterThanOrEqual(0);
+      if (i === 0) expect(last - at).toBeLessThan(0.03);
+      biggest = Math.max(biggest, last - at);
+      last = at;
+    }
+    expect(biggest).toBeLessThan(0.08);
+    expect(at).toBeLessThan(0.001);
+  });
+
+  it('starts a turn exactly where the old view was and ends in the new one', () => {
+    expect(swingLeft(0, 500)).toBe(1);
+    expect(swingLeft(500, 500)).toBe(0);
+    // A point seen from view 0, and the same point in view 1 swung a quarter back, are one and the same.
+    const me = turnPoint(3, -2, 1);
+    const p = turnPoint(5, 7, 1);
+    const seen = spun(spinAbout(-Math.PI / 2, me.x, me.z), p.x, p.z);
+    expect(seen.x - me.x).toBeCloseTo(5 - 3);
+    expect(seen.z - me.z).toBeCloseTo(7 - -2);
+    expect(spunBox(spinAbout(Math.PI / 2, 0, 0), { x: 0, z: 0, w: 4, d: 1 })).toMatchObject({ w: expect.closeTo(1), d: expect.closeTo(4) });
+  });
+
+  it('works out what is in front from any side', () => {
+    const at = (id: string, x: number, z: number, w = 1, d = 1, y = 0, h = 1) => ({ id, x, y, z, w, h, d });
+    // A long wall with a small post in front of its far end: by distance alone the wall would cover the post.
+    const wall = at('wall', 0, 0, 10, 1);
+    const post = at('post', -4.5, 1, 0.2, 0.2);
+    for (const sx of [1, -1]) {
+      expect(orderFrom([post, wall], sx, 1).map((o) => o.id)).toEqual(['wall', 'post']);
+      expect(orderFrom([wall, post], sx, -1).map((o) => o.id)).toEqual(['post', 'wall']);
+    }
+    // Things on a table after the table.
+    expect(orderFrom([at('cup', 0.2, 0.2, 0.1, 0.1, 1, 0.1), at('table', 0, 0)], 1, 1).map((o) => o.id)).toEqual(['table', 'cup']);
+  });
+
+  it('clears a building only while it really stands in front of you, all the way round', () => {
+    const house = { id: 'h', kind: 'building' as const, x: 0, y: 0, z: 0, w: 14, d: 8, h: 7, parts: [], solid: true };
+    const door = { x: 0, z: 5 };
+    for (const [kz, ky] of [
+      [0.3, 1],
+      [1, 0.55],
+    ] as const) {
+      const proj = { s: 80, kz, ky, ox: 0, oy: 0 };
+      // At its front door it is behind you, or beside you, for the whole of a quarter turn either way.
+      for (let a = -90; a <= 90; a += 5) expect(coversSomeone(house, door, proj, spinAbout((a * Math.PI) / 180, door.x, door.z))).toBe(false);
+      expect(coversSomeone(house, door, proj, spinAbout(Math.PI, door.x, door.z))).toBe(true);
+      expect(coversSomeone(house, { x: 0, z: -5 }, proj, null)).toBe(true);
+      expect(coversSomeone(house, { x: 0, z: -60 }, proj, null)).toBe(false);
+    }
+  });
+
+  it('keeps panes over frames and bars over panes on a building front, from both sides', () => {
+    const style = { wall: '#e9d3b2', roof: '#7b523b', trim: '#6b4730', awning: '#c96f4a', floors: 3, shopfront: false };
+    const parts = buildFacade(12, 9, style, 7, false).filter((p) => p.s === 'box');
+    for (const sx of [1, -1]) {
+      const order = orderFrom(parts, sx, 1);
+      let layered = 0;
+      for (const [i, a] of order.entries())
+        for (const b of order.slice(i + 1)) {
+          // Both on the front wall, one squarely over part of the other: the one further out must come later.
+          const over =
+            Math.abs(a.x - b.x) < Math.abs(a.w - b.w) / 2 + 0.01 && Math.abs(a.y + a.h / 2 - b.y - b.h / 2) < Math.abs(a.h - b.h) / 2 + 0.01;
+          if (!over || a.d > 1 || b.d > 1 || a.z < 0 || b.z < 0) continue;
+          layered++;
+          expect(b.z + b.d / 2).toBeGreaterThanOrEqual(a.z + a.d / 2 - 1e-6);
+        }
+      expect(layered).toBeGreaterThan(10);
+    }
   });
 });
