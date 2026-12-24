@@ -289,8 +289,16 @@ export function cloakGeometry(frame: GarbFrame, bones: readonly THREE.Bone[], he
       const over = Math.min(1, t * 9);
       const half = 0.075 + (wide * 1.02 - 0.075) * Math.sqrt(over) + 0.1 * t;
       const fold = Math.sin(u * 13) * 0.014 * Math.min(1, t * 2.2);
+      // It stands clear of the shoulder blades.
+      const blades = 0.026 * Math.exp(-(((t - 0.14) / 0.1) ** 2));
       const z =
-        -0.062 - 0.058 * Math.min(1, t * 5) - 0.075 * t - 0.03 * (1 - u * u) * Math.min(1, t * 3) + fold + 0.05 * Math.abs(u) ** 3 * (1 - over * 0.4);
+        -blades -
+        0.062 -
+        0.058 * Math.min(1, t * 5) -
+        0.075 * t -
+        0.03 * (1 - u * u) * Math.min(1, t * 3) +
+        fold +
+        0.05 * Math.abs(u) ** 3 * (1 - over * 0.4);
       pos.push(u * half, y, z);
       uv.push(u * 0.5 + 0.5, 1 - t);
       const d = downAt(frame.ys, y);
@@ -393,7 +401,8 @@ export function garbHat(head: THREE.Object3D, skull: Skull, hat: GarbHead, mater
 
 /** A hood pushed back: a soft roll round the neck that hangs down behind. */
 export function hoodGeometry(frame: GarbFrame, bones: readonly THREE.Bone[]): THREE.BufferGeometry {
-  const geo = new THREE.TorusGeometry(1, 0.36, 10, 28);
+  const tube = 0.36;
+  const geo = new THREE.TorusGeometry(1, tube, 14, 40);
   const pos = geo.getAttribute('position');
   const chest = Math.max(
     0,
@@ -403,12 +412,18 @@ export function hoodGeometry(frame: GarbFrame, bones: readonly THREE.Bone[]): TH
   const garb = new Float32Array(pos.count * 4);
   for (let i = 0; i < pos.count; i++) {
     const [x, y, z] = [pos.getX(i), pos.getY(i), pos.getZ(i)];
-    const back = Math.max(0, y);
+    const r = Math.hypot(x, y);
+    // Round the neck, with the back at `behind` 1, then round the roll of cloth itself.
+    const [side, behind] = [x / r, y / r];
+    const [out, up] = [(r - 1) / tube, z / tube];
+    const bag = Math.max(0, behind) ** 1.6;
+    const [thick, tall] = [0.02 + 0.024 * bag, 0.026 + 0.046 * bag];
+    const reach = out * thick - up * 0.016 * bag;
     pos.setXYZ(
       i,
-      x * (0.094 + 0.012 * back),
-      y0 + 0.004 + z * 0.06 - 0.03 * (1 - y) - back * 0.085,
-      0.006 - y * 0.088 - back * 0.022 - back * z * 0.03,
+      side * (0.092 + 0.012 * bag + reach),
+      y0 + 0.008 - 0.034 * Math.max(0, -behind) - 0.05 * bag + up * tall - 0.045 * bag ** 3 * Math.max(0, -up),
+      0.004 - behind * (0.088 + reach) - 0.05 * bag,
     );
     garb.set([0, 0.1, 0.5, x * 0.1], i * 4);
   }

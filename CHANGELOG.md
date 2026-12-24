@@ -27,6 +27,10 @@ Each mod also carries its own semver in its definition; breaking data changes sh
   your best of each kind is written down under Me.
 - **Hens** at Withybrook farm lay eggs, beside the milk and wool.
 - **Selling what you grow, gather and catch** at grocers, markets and the fish market.
+- **Clothes of their own time.** People in Aldermere wear tunics, gowns, aprons, habits, cloaks, hoods and boots, each to their
+  trade, and so do you: the nearest thing to the clothes you picked, in the colour you chose. Whatever armour someone has on
+  shows, layer over layer: mail over a padded coat over a tunic, with an iron cap. It is the same in every view and on small
+  figures, and a coat lent for a practice bout is seen on both of you until it is over. Mods can add wardrobes for other worlds.
 - **Swimming.** Lakes, rivers and the sea get deeper away from the shore: walk in, wade, and swim once you are out of your
   depth, in every view. Swimming is a skill that gets faster and less tiring with practice. Sprains, heavy loads and mail keep
   you where you can stand, and say so. Swim until you have nothing left and you are washed ashore, half-drowned. You come out
@@ -119,6 +123,11 @@ Each mod also carries its own semver in its definition; breaking data changes sh
 
 ### Changed
 
+- **People move better in 3D.** Walking and running take longer strides, with feet that stay where they land. In a fight the
+  whole body turns into a blow, steps, staggers, kneels and falls.
+- **Crowds are lighter in 3D.** People far away are drawn with far fewer triangles, and a group arriving no longer freezes the
+  game.
+- **Scenery follows the art style** in every view, not only the characters. The pixel art filter is faster.
 - **Walking looks and feels more real.** In the 2D views each foot stays where it lands, strides lengthen with speed, and running
   is a stride of its own. In every view people pick up speed, slow down before they stop, and in 3D lean into starts and turns.
   An ordinary walk no longer looks like a run.

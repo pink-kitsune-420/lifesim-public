@@ -267,7 +267,7 @@ export function dressIn(wardrobe: WardrobeDef, outfit: OutfitDef, id: Id, own?: 
   const cloak = outfit.cloak && trimmed(outfit.cloak);
   return {
     // A cloak is fastened over the shoulders.
-    layers: [...outfit.layers.map(trimmed), ...(cloak ? [{ id: 'cape', cloth: 'wool' as const, color: cloak.color, sleeve: 0.2, hem: 0.2 }] : [])],
+    layers: [...outfit.layers.map(trimmed), ...(cloak ? [{ id: 'cape', cloth: 'wool' as const, color: cloak.color, sleeve: 0.2, hem: 0.29 }] : [])],
     ...(outfit.belt ? { belt: dye(outfit.belt) } : {}),
     ...(outfit.apron ? { apron: { ...outfit.apron, color: dye(outfit.apron.color) } } : {}),
     legs: { color: wardrobe.hose[(seed >>> 16) % wardrobe.hose.length]!, ...outfit.legs },

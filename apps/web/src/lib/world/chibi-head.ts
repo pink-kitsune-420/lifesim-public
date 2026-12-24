@@ -351,7 +351,9 @@ export function buildChibiHead(pal: RigPalette): THREE.BufferGeometry {
         Array.from({ length: n }, (_, i): V3 => {
           const phi = -(i / n) * 360;
           const edge = 60 + 22 * ease(40, 110, Math.abs(wrap(phi)));
-          return r > 10 ? onHead(phi, edge - 2, r === 11 ? 1.02 : 0.95) : onHead(phi, (edge * r) / 10, (r >= 8 ? 1.17 : 1.15 + 0.02 * (1 - r / 8)) * big);
+          return r > 10
+            ? onHead(phi, edge - 2, r === 11 ? 1.02 : 0.95)
+            : onHead(phi, (edge * r) / 10, (r >= 8 ? 1.17 : 1.15 + 0.02 * (1 - r / 8)) * big);
         }),
       ),
       (r) => (r >= 8 ? hat.trim : hat.color),
