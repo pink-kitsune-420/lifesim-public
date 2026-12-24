@@ -74,8 +74,11 @@ export interface Stride {
 /** The turn of the pelvis that goes with a stride: toward whichever leg is behind. */
 export function strideTurn(s: Pick<Stride, 'phase' | 'run' | 'length' | 'ahead'>): number {
   const [l, r] = [footAt(s.phase, s.run, s.length), footAt(s.phase + 0.5, s.run, s.length)];
-  return ((r.along - l.along) / Math.max(0.3, s.length)) * 0.3 * s.ahead;
+  return ((r.along - l.along) / Math.max(0.3, s.length)) * 0.17 * s.ahead;
 }
+
+/** How finely a step is looked at to plan the height of the hips. */
+const STEP_PARTS = 40;
 
 /** Both legs reaching where their feet are, and how far the hips sink or rise for it. Pitch is less forward, as bones have it. */
 export function strideLegs(build: LegBuild, s: Stride): { hipY: number; left: LegBends; right: LegBends } {
@@ -102,9 +105,8 @@ export function strideLegs(build: LegBuild, s: Stride): { hipY: number; left: Le
   }
   const start = footAt(0, s.run, s.length, stance).along;
   const gap = { along: flat - stance * s.length + off.along - last.along, up: off.up - last.up };
-  const feet = ([0, 0.5] as const).map((later, i) => {
-    const side = i ? -1 : 1;
-    const phase = (((s.phase + later) % 1) + 1) % 1;
+  const foot = (at: number, side: 1 | -1, turn: number) => {
+    const phase = ((at % 1) + 1) % 1;
     const down = phase < stance;
     let along: number, up: number, sole: number;
     if (down) {
@@ -127,19 +129,38 @@ export function strideLegs(build: LegBuild, s: Stride): { hipY: number; left: Le
       up,
       sole,
       toe: down ? -Math.max(0, sole) : -pushed * (1 - smooth(0, 0.3, (phase - stance) / (1 - stance))),
-      ahead: along * s.ahead + side * build.hip * Math.sin(s.turn),
+      ahead: along * s.ahead + side * build.hip * Math.sin(turn),
       // Feet fall nearer the line they walk along than the hips are wide.
       aside: along * s.aside * 0.7 - side * build.hip * 0.3 * Math.abs(s.ahead),
     };
-  });
+  };
   const over = (f: { ahead: number; aside: number; up: number }) =>
     f.up - build.drop + Math.sqrt(Math.max(0.1, reach * reach - f.ahead ** 2 - f.aside ** 2));
-  // Highest over a straight leg when walking; when running, highest in the air between steps.
-  const wave = Math.cos(s.phase * Math.PI * 4);
-  let hipY = -0.01 + -0.014 * wave * (1 - s.run) + 0.035 * wave * s.run - 0.03 * s.run;
   // Long steps bring the hips down, and they don't come all the way up again in between.
-  hipY = Math.min(hipY, over({ ahead: flat, aside: 0, up: 0 }) + 0.04 + 0.1 * s.run);
-  for (const f of feet) if (f.down) hipY = Math.min(hipY, over(f));
+  const most = over({ ahead: flat, aside: 0, up: 0 }) + 0.04 + 0.1 * s.run;
+  /** As high as the hips can be at some point of the stride with the feet that are down still reaching the ground. */
+  const highest = (phase: number) => {
+    // Highest over a straight leg when walking; when running, highest in the air between steps.
+    const wave = Math.cos(phase * Math.PI * 4);
+    let y = Math.min(most, -0.01 - 0.014 * wave * (1 - s.run) + 0.035 * wave * s.run - 0.03 * s.run);
+    const turn = strideTurn({ ...s, phase });
+    for (const side of [1, -1] as const) {
+      const f = foot(phase + (side < 0 ? 0.5 : 0), side, turn);
+      if (f.down) y = Math.min(y, over(f));
+    }
+    return y;
+  };
+  // They glide from one low point to the next: always under that height, and never turning up or down at once.
+  const limits = Array.from({ length: STEP_PARTS }, (_, i) => highest((i / STEP_PARTS) * 0.5));
+  const curve = 0.65 + 0.75 * s.run;
+  const glide = (phase: number) =>
+    limits.reduce((y, limit, i) => {
+      const off = ((((phase * 2 - i / STEP_PARTS) % 1) + 1.5) % 1) - 0.5;
+      return Math.min(y, limit + curve * (off / 2) ** 2);
+    }, Infinity);
+  let hipY = 0;
+  for (let i = -3; i <= 3; i++) hipY += glide(s.phase + i * 0.02) / 7;
+  const feet = [foot(s.phase, 1, s.turn), foot(s.phase + 0.5, -1, s.turn)];
   const [left, right] = feet.map((f): LegBends => {
     const down = build.drop + hipY - f.up;
     const far = clamp(Math.hypot(f.ahead, down, f.aside), Math.abs(build.thigh - build.shin) + 0.05, reach);

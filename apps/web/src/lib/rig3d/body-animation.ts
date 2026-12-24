@@ -663,6 +663,8 @@ export function createBodyAnimationController(opts: {
       else unfoldTime = Math.max(0, unfoldTime - dt);
     }
     const ownLegs = motion.bipedalLegs && !ctx.roomStride && !ctx.digitigrade;
+    // Striding legs reach for the ground themselves, and a runner leaves it.
+    const ownStride = ownLegs && !!legBuild && (loop === 'walk' || loop === 'run');
     const lower = unfoldTime > 0 && motion.lower === 'arachnid-skitter' ? 'idle' : motion.lower;
     const quadruped = ctx.lowerBody === 'quadruped';
     const pushing = riding && (requested === 'walk' || requested === 'run' || requested === 'jog');
@@ -1573,7 +1575,7 @@ export function createBodyAnimationController(opts: {
     // Native lower-body gestures use their own posed support after the
     // body blend. A hidden toe must not bias the next filtered hip target.
     const loadedExtension = ctx.poseLower && extensionStance(lower);
-    if (!loadedExtension && !isLying && (!ctx.hasStaticPose || loop !== 'pose-static')) {
+    if (!loadedExtension && !isLying && !ownStride && (!ctx.hasStaticPose || loop !== 'pose-static')) {
       const checkNames = ['lFoot', 'rFoot', 'lToe', 'rToe'];
       let lowY = Infinity;
       const wp = new THREE.Vector3();
@@ -1825,7 +1827,7 @@ export function createBodyAnimationController(opts: {
       crossFader.cancel();
     }
     // A stride is smooth already. Filtered again, the feet would lag behind the ground they stand on.
-    const striding = ownLegs && dt > 0 && (loop === 'walk' || loop === 'run') && !transferring ? 1 - loopTransitionRemain / 0.22 : 0;
+    const striding = ownStride && dt > 0 && !transferring ? 1 - loopTransitionRemain / 0.22 : 0;
     if (striding > 0) blendAlpha = Math.max(blendAlpha, striding ** 2);
     if (swimStep !== undefined) blendAlpha = swimStep;
     else if (stanceStep !== undefined) blendAlpha = Math.min(stanceStep, blendAlpha);
@@ -1853,6 +1855,7 @@ export function createBodyAnimationController(opts: {
     if (
       !!activeClip?.grounded &&
       motion.bipedalLegs &&
+      !ownStride &&
       !loadedExtension &&
       !isLying &&
       !ctx.roomStride &&

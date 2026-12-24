@@ -40,7 +40,12 @@ function stroll(speed: number, loop: 'walk' | 'run') {
   }
   const heights = track.map((f) => f.hips);
   rig.dispose();
-  return { pace: (steps / (track.length * dt)) * 60, slid: slid / covered, bob: Math.max(...heights) - Math.min(...heights) };
+  return {
+    pace: (steps / (track.length * dt)) * 60,
+    slid: slid / covered,
+    bob: Math.max(...heights) - Math.min(...heights),
+    jolt: Math.max(...heights.slice(1).map((h, i) => Math.abs(h - heights[i]!))),
+  };
 }
 
 describe('walking and running in 3D', () => {
@@ -53,10 +58,12 @@ describe('walking and running in 3D', () => {
     [5.2, 'run', 150, 205],
   ] as const)
     it(`${loop}s at ${speed} m/s with feet that stay where they land, at a pace people have`, () => {
-      const { pace, slid, bob } = stroll(speed, loop);
+      const { pace, slid, bob, jolt } = stroll(speed, loop);
       expect(slid).toBeLessThan(0.1);
       expect(pace).toBeGreaterThan(slowest);
       expect(pace).toBeLessThan(quickest);
       expect(bob).toBeLessThan(loop === 'run' ? 0.1 : 0.05);
+      // The hips glide: nothing gives way as a foot lands or leaves.
+      expect(jolt).toBeLessThan(loop === 'run' ? 0.02 : 0.009);
     });
 });
