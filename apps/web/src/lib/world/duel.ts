@@ -1,4 +1,5 @@
-import type { Stance } from './fight-body';
+import type { Hold, Stance } from './fight-body';
+import type { FightFx } from './fight-fx';
 import type { SwordPlay } from './sword-play';
 
 type Spot = { x: number; z: number };
@@ -15,6 +16,10 @@ export interface DuelSetup {
   straw: boolean;
   play: SwordPlay;
   weapons: { you: Stance['weapon']; them: Stance['weapon'] };
+  holds?: { you: Hold; them: Hold };
+  shields?: { you: boolean; them: boolean };
+  /** What flies, glows and falls while it goes on. */
+  fx?: FightFx;
 }
 
 /** A bout on the ground: where the other one stands, and how the two move round each other. */
@@ -89,6 +94,7 @@ export class Duel {
   }
 
   stance(side: 'you' | 'them'): Stance {
-    return this.set.play.stance(side, this.set.weapons[side]);
+    const { weapons, holds, shields } = this.set;
+    return this.set.play.stance(side, weapons[side], holds?.[side], shields?.[side]);
   }
 }

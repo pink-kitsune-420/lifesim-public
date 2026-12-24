@@ -10,6 +10,7 @@
     "@lifesim/engine": "*",
     "@lifesim/mod-animals": "*",
     "@lifesim/mod-combat": "*",
+    "@lifesim/mod-magic": "*",
     "@lifesim/mod-core-life": "*",
     "@lifesim/mod-scenes": "*",
     "@lifesim/mod-social": "*",

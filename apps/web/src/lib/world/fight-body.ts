@@ -1,11 +1,13 @@
-import type { Guard, SkeletonPose, Stroke } from '@lifesim/bundled';
+import type { FightingStyle, Guard, SkeletonPose, Stroke } from '@lifesim/bundled';
 import type { JointWorldMap } from '../rig3d/rig3d-types';
 import { posed } from './acting';
 import { jointsFromPose } from './pose-joints';
 
 export type V3 = { x: number; y: number; z: number };
 
-export type FightPhase = 'ready' | 'windup' | 'swing' | 'recover' | 'reel' | 'step';
+/** `cast`: busy with a spell or the like. `down`: knees gone, and not getting up. */
+export type FightPhase = 'ready' | 'windup' | 'swing' | 'recover' | 'reel' | 'step' | 'cast' | 'down';
+export type Hold = FightingStyle['hold'];
 
 /** How someone with a sword and shield is standing at this moment. */
 export interface Stance {
@@ -20,8 +22,10 @@ export interface Stance {
   stride: number;
   /** 0 standing still, 1 on the move. */
   pace: number;
-  weapon: { look: 'wood' | 'steel'; reach: number };
+  weapon: { look: 'wood' | 'steel' | 'none'; reach: number };
   shield: boolean;
+  /** What is held, and how; a sword and shield if left out. */
+  hold?: Hold;
 }
 
 /** In the body's own terms: +Z ahead, +X toward its own left, the origin between its feet. */
@@ -74,6 +78,40 @@ const STROKE: Record<Stroke, readonly [back: Key, round: Key, home: Key, through
     [v(-0.1, -0.14, 0.42), v(0.04, 0.1, 1), 0.14, 0.08],
   ],
 };
+/** Bare hands: the same strokes without a blade. A jab is the left hand's work, and a low kick the leg's. */
+const GUARDED = v(-0.13, -0.1, 0.27);
+const PUNCH: Record<Stroke, readonly [back: Key, round: Key, home: Key, through: Key]> = {
+  high: [
+    [v(-0.2, -0.12, 0.08), v(0, 0, 1), -0.03, 0.04],
+    [v(-0.12, -0.04, 0.3), v(0, 0, 1), 0.08, 0.05],
+    [v(0.02, 0.05, 0.52), v(0, 0, 1), 0.16, 0.06],
+    [v(-0.06, -0.04, 0.36), v(0, 0, 1), 0.1, 0.05],
+  ],
+  side: [
+    [v(-0.4, -0.12, 0.04), v(0, 0, 1), -0.02, 0.05],
+    [v(-0.38, -0.02, 0.26), v(0, 0, 1), 0.06, 0.06],
+    [v(0.02, 0, 0.42), v(0, 0, 1), 0.12, 0.07],
+    [v(0.14, -0.06, 0.28), v(0, 0, 1), 0.08, 0.05],
+  ],
+  low: [
+    [v(-0.22, -0.16, 0.16), v(0, 0, 1), -0.04, 0.03],
+    [v(-0.26, -0.2, 0.1), v(0, 0, 1), -0.1, 0.02],
+    [v(-0.3, -0.22, 0.04), v(0, 0, 1), -0.16, 0.02],
+    [v(-0.24, -0.16, 0.14), v(0, 0, 1), -0.06, 0.03],
+  ],
+  thrust: [
+    [GUARDED, v(0, 0, 1), 0, 0.05],
+    [GUARDED, v(0, 0, 1), 0.05, 0.05],
+    [GUARDED, v(0, 0, 1), 0.1, 0.06],
+    [GUARDED, v(0, 0, 1), 0.05, 0.05],
+  ],
+};
+const FISTS_UP: Key = [GUARDED, v(0, 0, 1), 0.04, 0.05];
+/** Where the blade goes when a longsword or a staff is held across to stop something. */
+const PARRY: Partial<Record<Guard, Key>> = {
+  'shield-high': [v(-0.2, 0.16, 0.34), v(0.92, 0.3, 0.2), -0.02, 0.05],
+  'shield-low': [v(-0.12, -0.42, 0.36), v(0.85, -0.45, 0.25), 0.05, 0.1],
+};
 const THROWN: Key = [v(-0.42, -0.26, 0.1), v(-0.65, 0.35, 0.65), -0.14, 0.03];
 
 type Held = readonly [hand: V3, face: V3];
@@ -89,20 +127,29 @@ const between = (a: Key, b: Key, k: number): Key => [mix(a[0], b[0], k), mix(a[1
 
 function swordAt(s: Stance): Key {
   const k = Math.max(0, Math.min(1, s.k));
-  const [back, round, home, through] = STROKE[s.stroke];
+  const bare = s.hold === 'fists';
+  const [back, round, home, through] = (bare ? PUNCH : STROKE)[s.stroke];
+  const parry = s.hold && s.hold !== 'shield' && !bare ? PARRY[s.guard] : undefined;
+  const REST = bare ? FISTS_UP : READY;
+  const READY_NOW = parry ? between(REST, parry, s.up) : REST;
   switch (s.phase) {
     case 'windup':
-      return between(READY, back, ease(Math.min(1, k * 1.25)));
+      return between(READY_NOW, back, ease(Math.min(1, k * 1.25)));
     case 'swing':
       return k < 0.5 ? between(back, round, k * 2) : between(round, home, k * 2 - 1);
     case 'recover':
-      return k < 0.35 ? between(home, through, ease(k / 0.35)) : between(through, READY, ease((k - 0.35) / 0.65));
+      return k < 0.35 ? between(home, through, ease(k / 0.35)) : between(through, READY_NOW, ease((k - 0.35) / 0.65));
     case 'reel':
-      return k < 0.25 ? between(READY, THROWN, ease(k * 4)) : between(THROWN, READY, ease((k - 0.25) / 0.75));
+      return k < 0.25 ? between(READY_NOW, THROWN, ease(k * 4)) : between(THROWN, READY_NOW, ease((k - 0.25) / 0.75));
     case 'step':
-      return [READY[0], READY[1], -0.1 * Math.sin(k * Math.PI), READY[3]];
+      return [READY_NOW[0], READY_NOW[1], -0.1 * Math.sin(k * Math.PI), READY_NOW[3]];
+    case 'cast':
+      // The weapon drops back out of the way while the other hand does the work.
+      return between(READY_NOW, [v(-0.34, -0.4, 0.02), v(-0.3, 0.2, 0.93), -0.05, 0.04], ease(Math.min(1, k * 3)));
+    case 'down':
+      return between(READY_NOW, [v(-0.3, -0.5, 0.12), v(-0.5, -0.7, 0.5), 0.3, 0.52], ease(Math.min(1, k)));
     default:
-      return READY;
+      return READY_NOW;
   }
 }
 
@@ -130,11 +177,20 @@ export function fightBody(s: Stance): FightBody {
   // Left foot forward. Moving, they shuffle: the feet never cross.
   const t = s.stride * 9;
   const lunge = Math.max(0, lean) * 0.7;
+  const gone = s.phase === 'down' ? ease(Math.min(1, s.k)) : 0;
+  // A low kick: the back foot comes round and through.
+  const kick =
+    s.hold === 'fists' && s.stroke === 'low' ? { windup: 0, swing: s.k, recover: 1 - ease(Math.min(1, s.k * 1.6)) }[s.phase as 'swing'] || 0 : 0;
   const foot = (z: number, phase: number) => ({
     y: 0.07 + Math.max(0, Math.cos(t + phase)) * 0.06 * s.pace,
     z: z + Math.sin(t + phase) * 0.1 * s.pace,
   });
   const [front, rear] = [foot(0.2 + lunge, 0), foot(-0.24, Math.PI)];
+  rear.z += kick * 0.86;
+  rear.y += Math.sin(Math.min(1, kick) * Math.PI * 0.62) * 0.36;
+  // Down on the knees, the feet are left behind.
+  front.z += (-0.34 - front.z) * gone;
+  rear.z += (-0.42 - rear.z) * gone;
   const leg = (f: { y: number; z: number }) => bend(hip, v(0, f.y, f.z), 0.43, 0.42, v(0, 0, 1));
   const [l, r] = [leg(front), leg(rear)];
   const neckY = hip.y + Math.sqrt(0.48 * 0.48 - tilt * tilt);
@@ -146,7 +202,7 @@ export function fightBody(s: Stance): FightBody {
   const guard = SHIELD[s.guard];
   const raised: Held = s.phase === 'reel' ? SHIELD_THROWN : guard;
   const amount = s.phase === 'reel' ? Math.sin(Math.min(1, s.k * 1.4) * Math.PI) : s.up;
-  const strap = mix(SHIELD.none[0], raised[0], amount);
+  const strap = offHand(s, mix(SHIELD.none[0], raised[0], amount), hand, blade, gone);
   const roughStrap = plus(neckFlat, strap);
   const elbow = (z: number, y: number) => page((neckY - 0.04 + y) / 2 - 0.09, (tilt + z) / 2);
   const pose = posed('sit-cafe-idle', {
@@ -185,6 +241,27 @@ export function fightBody(s: Stance): FightBody {
     strap: left.end,
     face: unit(mix(SHIELD.none[1], raised[1], amount)),
   };
+}
+
+/** Where the left hand goes: behind a shield, on the hilt, along the staff, up by the chin, or busy with a spell. */
+function offHand(s: Stance, shield: V3, hand: V3, blade: V3, gone: number): V3 {
+  const k = Math.max(0, Math.min(1, s.k));
+  let at = shield;
+  if (s.phase === 'cast') return mix(shield, v(0.12, 0.1 + Math.sin(k * 9) * 0.03, 0.46), ease(Math.min(1, k * 3)));
+  if (s.hold === 'two' && s.phase !== 'reel') at = plus(hand, unit(blade), -0.15);
+  else if (s.hold === 'staff' && s.phase !== 'reel') at = plus(hand, unit(blade), 0.42);
+  else if (s.hold === 'fists') {
+    at = mix(
+      v(0.12, -0.06, 0.34),
+      s.guard === 'shield-low' ? v(0.14, -0.3, 0.28) : v(0.08, 0.04, 0.26),
+      s.guard === 'none' || s.guard === 'step' ? 0 : s.up,
+    );
+    if (s.stroke === 'thrust') {
+      const out = s.phase === 'windup' ? -0.12 * ease(k) : s.phase === 'swing' ? k : s.phase === 'recover' ? 1 - ease(k) : 0;
+      at = mix(at, v(0.03, 0.04, 0.53), Math.max(-0.12, out));
+    }
+  }
+  return gone ? mix(at, v(0.26, -0.5, 0.12), gone) : at;
 }
 
 /** From the body's own terms to the world's. */

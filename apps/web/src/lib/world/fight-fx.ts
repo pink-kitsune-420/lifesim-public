@@ -1,0 +1,202 @@
+// What a fight throws about: sparks off a shield, blood where a blade lands, and whatever a spell looks like. It is all
+// soft round blobs in world metres, worked out from the time alone, so the 2D and 3D views show the same thing.
+
+type V3 = { x: number; y: number; z: number };
+
+export interface Blob extends V3 {
+  /** Metres across, half of it. */
+  r: number;
+  c: string;
+  /** 0 to 1. */
+  a: number;
+  /** Shines rather than covers. */
+  glow?: boolean;
+  /** Lies on the ground. */
+  flat?: boolean;
+}
+
+export type FxKind = 'clash' | 'blood' | 'dust' | 'glow' | 'bolt' | 'shell' | 'gust' | 'smoke' | 'gather';
+interface Fx {
+  kind: FxKind;
+  from: V3;
+  to: V3;
+  tint: string;
+  at: number;
+  lasts: number;
+  seed: number;
+  /** How much of it. */
+  k: number;
+}
+const LASTS: Record<FxKind, number> = { clash: 0.22, blood: 0.5, dust: 0.5, glow: 1.1, bolt: 0.55, shell: 0.6, gust: 0.5, smoke: 1.4, gather: 0.3 };
+/** Seconds a bolt is on its way before it lands. */
+const FLIES = 0.45;
+const STAINS = 14;
+
+const noise = (seed: number, i: number) => {
+  const s = Math.sin(seed * 12.9898 + i * 78.233) * 43758.5453;
+  return s - Math.floor(s);
+};
+const mix = (a: V3, b: V3, k: number): V3 => ({ x: a.x + (b.x - a.x) * k, y: a.y + (b.y - a.y) * k, z: a.z + (b.z - a.z) * k });
+
+export class FightFx {
+  private list: Fx[] = [];
+  private stains: Blob[] = [];
+  private n = 0;
+  private now = 0;
+
+  constructor(
+    /** Whether blood is drawn at all. */
+    private readonly blood: () => boolean = () => true,
+  ) {}
+
+  step(dt: number): void {
+    this.now += dt;
+    this.list = this.list.filter((f) => this.now - f.at < f.lasts);
+  }
+
+  add(kind: FxKind, from: V3, to: V3 = from, tint = '#ffffff', k = 1): void {
+    if (kind === 'blood') {
+      if (!this.blood()) return;
+      for (let i = 0; i < Math.ceil(k * 3); i++) {
+        const [a, d] = [noise(this.n, i) * Math.PI * 2, 0.1 + noise(this.n, i + 9) * 0.35 * k];
+        this.stains.push({
+          x: from.x + Math.cos(a) * d,
+          y: 0.012,
+          z: from.z + Math.sin(a) * d,
+          r: 0.03 + noise(this.n, i + 5) * 0.05 * k,
+          c: '#7a1620',
+          a: 0.8,
+          flat: true,
+        });
+      }
+      this.stains = this.stains.slice(-STAINS);
+    }
+    this.list.push({ kind, from, to, tint, at: this.now, lasts: LASTS[kind], seed: ++this.n, k });
+  }
+
+  /** Something to keep drawing for. */
+  get busy(): boolean {
+    return this.list.length > 0;
+  }
+
+  /** Everything to show right now. Heights are above the ground under it. */
+  blobs(): Blob[] {
+    return [...this.stains, ...this.list.flatMap((f) => this.shapeOf(f))];
+  }
+
+  private shapeOf(f: Fx): Blob[] {
+    const t = (this.now - f.at) / f.lasts;
+    const { from, to, tint, seed, k } = f;
+    const out: Blob[] = [];
+    const spray = (n: number, speed: number, c: string, r: number, drop: number, glow = false) => {
+      const s = t * f.lasts;
+      for (let i = 0; i < n; i++) {
+        const a = noise(seed, i) * Math.PI * 2;
+        const v = speed * (0.4 + noise(seed, i + 20) * 0.6);
+        const y = from.y + (0.6 + noise(seed, i + 40)) * speed * 0.5 * s - drop * s * s;
+        if (y > 0) out.push({ x: from.x + Math.cos(a) * v * s, y, z: from.z + Math.sin(a) * v * s, r: r * (1 - t * 0.5), c, a: 1 - t, glow });
+      }
+    };
+    switch (f.kind) {
+      case 'clash':
+        spray(6, 2.6, '#ffe9b0', 0.016, 3, true);
+        break;
+      case 'blood':
+        spray(Math.round(4 + k * 5), 1.5, '#9c1c28', 0.022, 4.9);
+        break;
+      case 'dust':
+        spray(6, 1.1, '#d8c9a0', 0.05, 1.5);
+        break;
+      case 'gather':
+        // Motes drawn in to the hand while a spell is being said.
+        for (let i = 0; i < 4; i++) {
+          const a = noise(seed, i) * Math.PI * 2;
+          const d = 0.28 * (1 - t);
+          out.push({
+            x: from.x + Math.cos(a) * d,
+            y: from.y + Math.sin(a * 3) * d * 0.7,
+            z: from.z + Math.sin(a) * d,
+            r: 0.022,
+            c: tint,
+            a: t,
+            glow: true,
+          });
+        }
+        out.push({ ...from, r: 0.05 + 0.03 * k, c: tint, a: 0.55, glow: true });
+        break;
+      case 'glow':
+        for (let i = 0; i < 14; i++) {
+          const a = noise(seed, i) * Math.PI * 2 + t * 2.4;
+          const d = 0.18 + noise(seed, i + 7) * 0.2;
+          out.push({
+            x: to.x + Math.cos(a) * d,
+            y: 0.15 + ((noise(seed, i + 3) + t * 0.9) % 1) * 1.6,
+            z: to.z + Math.sin(a) * d,
+            r: 0.03,
+            c: tint,
+            a: Math.sin(t * Math.PI),
+            glow: true,
+          });
+        }
+        out.push({ x: to.x, y: 0.95, z: to.z, r: 0.55, c: tint, a: 0.3 * Math.sin(t * Math.PI), glow: true });
+        break;
+      case 'bolt': {
+        const flight = FLIES / f.lasts;
+        if (t < flight) {
+          for (let i = 0; i < 6; i++) {
+            const p = mix(from, to, Math.max(0, t / flight - i * 0.05));
+            out.push({ ...p, r: 0.085 * (1 - i * 0.13), c: i ? tint : '#ffffff', a: 1 - i * 0.14, glow: true });
+          }
+        } else {
+          const b = (t - flight) / (1 - flight);
+          out.push({ ...to, r: 0.12 + b * 0.4, c: tint, a: 0.8 * (1 - b), glow: true });
+        }
+        break;
+      }
+      case 'shell':
+        for (let i = 0; i < 22; i++) {
+          const y = 1 - (2 * (i + 0.5)) / 22;
+          const [d, a] = [Math.sqrt(1 - y * y), i * 2.4];
+          out.push({
+            x: to.x + Math.cos(a) * d * 0.62,
+            y: 0.95 + y * 0.92,
+            z: to.z + Math.sin(a) * d * 0.62,
+            r: 0.04,
+            c: tint,
+            a: Math.sin(Math.min(1, t * 1.6) * Math.PI) * 0.9,
+            glow: true,
+          });
+        }
+        break;
+      case 'gust':
+        for (let i = 0; i < 12; i++) {
+          const p = mix(from, to, Math.min(1.25, t * 1.4 + noise(seed, i) * 0.25));
+          out.push({
+            x: p.x + (noise(seed, i + 3) - 0.5) * 0.7,
+            y: 0.3 + noise(seed, i + 6) * 1.3,
+            z: p.z + (noise(seed, i + 9) - 0.5) * 0.7,
+            r: 0.05,
+            c: tint,
+            a: 0.7 * (1 - t),
+          });
+        }
+        break;
+      case 'smoke':
+        for (let i = 0; i < 12; i++) {
+          const a = noise(seed, i) * Math.PI * 2 + t * 3;
+          const p = mix(from, to, Math.min(1, t * 2.4));
+          const d = 0.12 + 0.3 * t;
+          out.push({
+            x: p.x + Math.cos(a) * d,
+            y: Math.max(0.05, p.y + 0.3 - t * 0.9 + noise(seed, i + 4) * 0.7),
+            z: p.z + Math.sin(a) * d,
+            r: 0.09,
+            c: tint,
+            a: 0.5 * Math.sin(Math.min(1, t * 1.2) * Math.PI),
+          });
+        }
+        break;
+    }
+    return out;
+  }
+}

@@ -1,4 +1,4 @@
-import { pausedTripOf, residentDoing, residentOnStreet, STREET } from '@lifesim/bundled';
+import { fallenOf, pausedTripOf, residentDoing, residentOnStreet, STREET } from '@lifesim/bundled';
 import type { Character, Game } from '@lifesim/engine';
 import type { OpenWorld } from './open-world';
 import { perchFor } from './perches';
@@ -197,6 +197,15 @@ export class Residents {
           motion = (['stretching', 'talking', 'idle'] as const)[h % 3]!;
         }
         doing = 'here for a while';
+      }
+      const down = c.location === placeId ? fallenOf(c) : null;
+      if (at && down) {
+        // Where they fell, or near enough.
+        const was = this.people.get(c.id)?.actor;
+        at = { x: was?.x ?? at.x, z: was?.z ?? at.z, yaw: was?.yawRad ?? at.yaw };
+        posture = 'lie';
+        motion = 'sleeping';
+        doing = down.how === 'dead' ? 'dead' : 'out cold';
       }
       if (!at || Math.hypot(at.x - me.x, at.z - me.z) > SIGHT) continue;
       seen.add(c.id);

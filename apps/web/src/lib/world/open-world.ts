@@ -240,7 +240,7 @@ export function buildFacade(w: number, d: number, style: FacadeStyle, seed: numb
 }
 
 /** Places you walk into rather than through a door. */
-const OPEN_AIR = new Set(['park', 'quay', 'yard', 'farm', 'market-square']);
+const OPEN_AIR = new Set(['park', 'quay', 'yard', 'farm', 'market-square', 'camp']);
 
 /** Torches and clutter along the streets of an old town, and gardens, trees and long grass behind the houses. */
 function dressOldStreets(
@@ -815,6 +815,13 @@ export function buildOutdoorChunk(chunk: WorldMapChunk, patch: LandPatch | null 
         // A fence along the back and the far side; the front stays open.
         for (let i = 0; i < 12; i++) put('fence', x + ((i + 0.5) / 12 - 0.5) * w, z + d / 2 - 0.2, w / 12, 0.14);
         for (let i = 0; i < 8; i++) put('fence', x + w / 2 - 0.2, z + ((i + 0.5) / 8 - 0.5) * d, d / 8, 0.14, { turns: 1 });
+      } else if (pl.kind === 'camp') {
+        ground.push(slab(x, z, w * 0.6, d * 0.6, 0.012, '#a08a5e'));
+        put('campfire', x, z, 1, 1);
+        put('tent', x + w * 0.2, z + d * 0.24, 3, 2.6, { turns: 2 });
+        put('wood-pile', x + w * 0.1, z - d * 0.26, 1.8, 0.6);
+        put('barrels', x + w * 0.3, z - d * 0.1, 1.1, 0.7);
+        for (const [fx, fz] of [[-0.3, 0.4], [0, 0.44], [0.4, 0.4], [0.44, 0.02], [0.4, -0.36], [0.06, -0.44], [-0.34, -0.42]] as const) put(rnd() > 0.5 ? 'oak' : 'birch', x + w * fx, z + d * fz, 0.8, 0.8); // prettier-ignore
       } else if (pl.kind === 'yard') {
         ground.push(slab(x, z, w, d, 0.012, '#cdb98c'));
         for (const f of [-0.34, -0.12, 0.12, 0.34]) put('straw-man', x + w * f, z + d * 0.28, 0.7, 0.4);

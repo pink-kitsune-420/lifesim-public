@@ -29,6 +29,7 @@ import { town } from '@lifesim/mod-town';
 import { aldermere } from '@lifesim/mod-aldermere';
 import { animals } from '@lifesim/mod-animals';
 import { combat } from '@lifesim/mod-combat';
+import { magic } from '@lifesim/mod-magic';
 
 export const BUNDLED_MODS: ModDefinition[] = [
   activities,
@@ -53,6 +54,7 @@ export const BUNDLED_MODS: ModDefinition[] = [
   transport,
   animals,
   combat,
+  magic,
   city,
   town,
   aldermere,
@@ -72,6 +74,7 @@ export const DEFAULT_MODS = [
   'transport',
   'animals',
   'combat',
+  'magic',
   'story',
   'diary',
   'drama',
@@ -145,8 +148,33 @@ export {
   type Guard,
   type Side as BoutSide,
   type SparringPartner,
+  AT_REST,
+  bloodShown,
+  boutStyle,
+  chosenStyle,
+  deadly,
+  fallenOf,
+  foeOf,
+  foesHere,
+  isDead,
+  missing as missingLimbs,
+  startFight,
+  styleById,
+  styles as fightingStyles,
+  styleTrouble,
+  switchStyle,
+  theirTrick,
+  tricksFor,
+  useTrick,
+  violenceOf,
+  type Ending as BoutEnding,
+  type Fallen,
+  type FightingStyle,
+  type Limb,
+  type Trick,
   type Stroke,
 } from '@lifesim/mod-combat';
+export { cursesOn, focusOf, lessonsHere, rarityOf as magicRarity, spellsOf, themeOf as magicThemeOf } from '@lifesim/mod-magic';
 export { activeStory, storylets } from '@lifesim/mod-story';
 export {
   activeTalk,

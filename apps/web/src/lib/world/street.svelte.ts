@@ -262,6 +262,7 @@ export class StreetState {
     } else if (i.kind === 'item') void this.pickUp(i.target!);
     else if (i.kind === 'animal') void this.tendAnimal(`animals.pet||${i.target}`, i.target!);
     else if (i.kind === 'spar') void this.spar(i.target!);
+    else if (i.kind === 'foe') void this.spar(i.target!, 'combat.fight');
     else if (i.kind === 'surface') this.choosePut(i.surface!);
     else if (i.kind === 'seat') this.ctrl?.sitAt(i.x, i.z);
     return true;
@@ -325,12 +326,12 @@ export class StreetState {
   }
 
   /** Take up a wooden sword against someone here. */
-  private async spar(foe: string): Promise<void> {
+  private async spar(foe: string, action = 'combat.spar'): Promise<void> {
     if (this.busy || session.timedActivity) return;
     this.busy = true;
     try {
       this.record();
-      const res = await session.perform(`combat.spar||${foe}`);
+      const res = await session.perform(`${action}||${foe}`);
       if (!res.ok) this.notice = res.reason ?? 'Not now.';
     } finally {
       this.busy = false;

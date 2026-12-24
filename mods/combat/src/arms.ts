@@ -1,9 +1,10 @@
 // Weapons, shields and armour as data. Other mods add their own through the `weapons` and `armour` registries.
 import type { Id, ItemDef } from '@lifesim/engine';
 
-/** What a blow does to a body: slices it, goes into it, or knocks it about. */
-export type HarmKind = 'cut' | 'pierce' | 'blunt';
-export type Harm = Record<HarmKind, number>;
+/** What a blow does to a body: slices it, goes into it, knocks it about, or burns it. */
+export type HarmKind = 'cut' | 'pierce' | 'blunt' | 'burn';
+/** Weapons rarely burn, so leaving that out means none; for armour it means as much as it does against cuts, halved. */
+export type Harm = Record<'cut' | 'pierce' | 'blunt', number> & { burn?: number };
 
 export type Stroke = 'high' | 'side' | 'low' | 'thrust';
 export const STROKES: readonly Stroke[] = ['high', 'side', 'low', 'thrust'];
@@ -23,7 +24,7 @@ export interface Weapon {
   /** Made for practice: nobody comes away with more than bruises. */
   practice?: boolean;
   /** How a view draws it. */
-  look: 'wood' | 'steel';
+  look: 'wood' | 'steel' | 'none';
 }
 
 export interface Armour {
@@ -63,6 +64,43 @@ export const WEAPONS: readonly Weapon[] = [
     heft: 1,
     look: 'steel',
   },
+  {
+    id: 'wooden-longsword',
+    label: 'Wooden longsword',
+    swing: { cut: 0, pierce: 0, blunt: 29 },
+    thrust: { cut: 0, pierce: 0, blunt: 21 },
+    reach: 1.08,
+    heft: 1.15,
+    practice: true,
+    look: 'wood',
+  },
+  {
+    id: 'longsword',
+    label: 'Longsword',
+    swing: { cut: 70, pierce: 0, blunt: 20 },
+    thrust: { cut: 0, pierce: 62, blunt: 8 },
+    reach: 1.12,
+    heft: 1.25,
+    look: 'steel',
+  },
+  {
+    id: 'quarterstaff',
+    label: 'Quarterstaff',
+    swing: { cut: 0, pierce: 0, blunt: 38 },
+    thrust: { cut: 0, pierce: 0, blunt: 27 },
+    reach: 1.2,
+    heft: 1.05,
+    look: 'wood',
+  },
+  {
+    id: 'fists',
+    label: 'Bare hands',
+    swing: { cut: 0, pierce: 0, blunt: 22 },
+    thrust: { cut: 0, pierce: 0, blunt: 16 },
+    reach: 0.36,
+    heft: 0.62,
+    look: 'none',
+  },
 ];
 
 export const ARMOUR: readonly Armour[] = [
@@ -96,6 +134,33 @@ export const ARMS_ITEMS: readonly ItemDef[] = [
     description: 'Thousands of riveted rings. Turns an edge, and does very little about a hammer.',
   },
   { id: 'iron-cap', label: 'Iron cap', price: 55, tags: ['arms', 'sold:smith'], description: 'Plain, heavy and lined with wool.' },
-  { id: 'arming-sword', label: 'Arming sword', price: 260, tags: ['arms'], description: 'Straight, sharp on both sides, and not for the yard.' },
+  {
+    id: 'arming-sword',
+    label: 'Arming sword',
+    price: 260,
+    tags: ['arms', 'sold:smith'],
+    description: 'Straight, sharp on both sides, and not for the yard.',
+  },
+  {
+    id: 'wooden-longsword',
+    label: 'Wooden longsword',
+    price: 12,
+    tags: ['arms', 'sold:smith'],
+    description: 'As long as your leg, and weighted like the real thing.',
+  },
+  {
+    id: 'longsword',
+    label: 'Longsword',
+    price: 390,
+    tags: ['arms', 'sold:smith'],
+    description: 'Two hands, one long blade and no shield to hide behind.',
+  },
+  {
+    id: 'quarterstaff',
+    label: 'Quarterstaff',
+    price: 6,
+    tags: ['arms', 'sold:smith'],
+    description: 'Six feet of oak. A walking stick until it isn’t.',
+  },
   { id: 'bandage', label: 'Linen bandage', price: 2, tags: ['care', 'sold:smith'], description: 'Clean and rolled tight. Stops a wound bleeding.' },
 ];

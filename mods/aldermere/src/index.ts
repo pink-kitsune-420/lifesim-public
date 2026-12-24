@@ -30,7 +30,8 @@ import {
   type VoiceSheet,
 } from '@lifesim/mod-core-life';
 import type { AnimalSeed } from '@lifesim/mod-animals';
-import type { SparringPartner } from '@lifesim/mod-combat';
+import type { Foe, SparringPartner } from '@lifesim/mod-combat';
+import type { SpellTeacher } from '@lifesim/mod-magic';
 import type { ArtBible } from '@lifesim/mod-scenes';
 import { AXES, initialAgendas, type WantDef } from '@lifesim/mod-social';
 import type { JobDef, PayrollRule } from '@lifesim/mod-work';
@@ -42,7 +43,10 @@ import {
   ITEMS,
   JOBS,
   PLACES,
+  OUTLAWS,
   RESIDENTS,
+  SPELL_TEACHERS,
+  STRANGERS,
   SERVED_TEXT,
   SKILLS,
   SPARRING,
@@ -233,15 +237,20 @@ export const aldermere: ModDefinition = {
   id: 'aldermere',
   name: 'Aldermere',
   version: '0.1.0',
-  description: 'A walled medieval market town, its castle and the village beside it: nine residents, four jobs and a thatched cottage. Little magic.',
+  description:
+    'A walled medieval market town, its castle and the village beside it: nine residents, two outlaws, four jobs and a thatched cottage. Little magic.',
   requires: { 'core-life': '^0.3.2', social: '^0.2.0', work: '^0.1.0' },
-  optional: { animals: '^0.1.0', combat: '^0.1.0', weather: '^0.2.0', health: '^0.1.0', scenes: '^0.1.0' },
+  optional: { animals: '^0.1.0', combat: '^0.2.0', magic: '^0.1.0', weather: '^0.2.0', health: '^0.1.0', scenes: '^0.1.0' },
   // One world at a time, and nothing that needs a telephone, a bank or an engine.
   conflicts: ['city', 'town', 'phone', 'internet', 'bank', 'transport', 'drama', 'learning'],
   tags: ['setting', 'medieval', 'small-town', 'countryside'],
   setup(api) {
     if (api.isLoaded('scenes')) api.registry<ArtBible>('art-bibles').add(ART_BIBLE);
-    if (api.isLoaded('combat')) for (const p of SPARRING) api.registry<SparringPartner>('sparring-partners').add(p);
+    if (api.isLoaded('combat')) {
+      for (const p of SPARRING) api.registry<SparringPartner>('sparring-partners').add(p);
+      for (const f of OUTLAWS) api.registry<Foe>('foes').add(f);
+    }
+    if (api.isLoaded('magic')) for (const t of SPELL_TEACHERS) api.registry<SpellTeacher>('spell-teachers').add(t);
     if (api.isLoaded('animals')) {
       const seeds = api.registry<AnimalSeed>('animal-seeds');
       for (const a of ANIMALS) seeds.add(a);
@@ -313,6 +322,16 @@ export const aldermere: ModDefinition = {
         game.emit('character.add', { character: me });
         game.emit('player.set', { id: me.id });
         for (const r of RESIDENTS) game.emit('character.add', { character: resident(r, t0) });
+        for (const s of STRANGERS) {
+          const character = resident(s, t0);
+          if (s.spells) Object.assign(character.flags, { spells: s.spells, magicSkill: s.magic ?? 0 });
+          game.emit('character.add', { character });
+        }
+        for (const [x, y] of [
+          ['corbin', 'nettie'],
+          ['nettie', 'corbin'],
+        ] as const)
+          game.setRelFlag(x, y, 'knowsName', true);
         for (const [a, b, fam, aff, ten] of TIES)
           for (const [x, y] of [
             [a, b],

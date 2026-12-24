@@ -2,7 +2,8 @@
 // mods read through place tags. The land and its people are ordinary; what little magic there is stays half believed.
 import { hm, type District, type ItemDef, type Place, type Pronouns, type RoomDef, type RoutineBlock } from '@lifesim/engine';
 import type { AnimalSeed } from '@lifesim/mod-animals';
-import type { SparringPartner } from '@lifesim/mod-combat';
+import type { Foe, SparringPartner } from '@lifesim/mod-combat';
+import type { SpellTeacher } from '@lifesim/mod-magic';
 import type { VoiceSheet } from '@lifesim/mod-core-life';
 import type { WantDef } from '@lifesim/mod-social';
 import type { JobDef } from '@lifesim/mod-work';
@@ -120,6 +121,17 @@ export const PLACES: Place[] = [
     description: 'Short grass, an old oak and a bench worn smooth by three generations of gossip.',
   },
   {
+    id: 'withybrook.spinney',
+    name: 'Crake’s Spinney',
+    district: 'withybrook',
+    kind: 'camp',
+    viewpoint: 'exterior',
+    tags: ['camp', 'outdoors'],
+    public: true,
+    description: 'A patched tent and a fire among the trees, off the end of Mill Road. People in the village walk round it.',
+    ambience: [{ from: hm(18), to: hm(23), text: 'Somebody is whistling the same four notes, over and over.' }],
+  },
+  {
     id: 'market.square',
     name: 'Market Square',
     district: 'market-ward',
@@ -229,7 +241,7 @@ export const PLACES: Place[] = [
     district: 'castle-hill',
     kind: 'yard',
     viewpoint: 'exterior',
-    tags: ['gym', 'training', 'outdoors'],
+    tags: ['training', 'outdoors'],
     hours: daily(hm(6), hm(20)),
     public: true,
     description: 'Straw men, wooden swords and a sergeant’s idea of encouragement.',
@@ -290,6 +302,57 @@ export const SPARRING: SparringPartner[] = [
       won: '“Wait. Did I win? Did anyone see?”',
       lost: '“The straw man hits harder,” says Tibalt, generously.',
     },
+  },
+];
+
+/** Two who live off the road. With fights set to training only they are just bad company. */
+export const OUTLAWS: Foe[] = [
+  {
+    id: 'corbin',
+    skill: 46,
+    likes: 'side',
+    style: 'longsword',
+    worn: ['padded-coat'],
+    nerve: 52,
+    purse: 34,
+    demand: '“That’s a fine evening to be carrying a purse,” says the man with the long sword, whatever the time of day. “Half of it stays here.”',
+    says: {
+      start: 'Corbin draws, without any hurry at all.',
+      lost: '“Enough. Enough! Take it.”',
+    },
+  },
+  {
+    id: 'nettie',
+    skill: 34,
+    likes: 'low',
+    style: 'staff',
+    nerve: 40,
+    purse: 22,
+    demand: 'The woman by the fire doesn’t get up. “Toll,” she says, and holds out a hand.',
+    says: {
+      start: 'Nettie spits on her palms and picks up her staff. She is muttering something, and it isn’t a prayer.',
+      lost: '“All right! All right. No harm done. Well. Some.”',
+    },
+  },
+];
+
+/** What little there is to learn, and where. */
+export const SPELL_TEACHERS: SpellTeacher[] = [
+  {
+    id: 'aldermere.hazel',
+    who: 'hazel',
+    spells: ['mend', 'second-wind', 'renew', 'lift-curse', 'ward'],
+    fee: 25,
+    says: '“It isn’t magic,” says Hazel. “It’s paying attention. Hands here. No, here.”',
+  },
+  {
+    id: 'aldermere.chained-book',
+    place: 'market.scriptorium',
+    label: 'The sixth chained book',
+    spells: ['gust', 'ember', 'frost', 'weaken', 'stumble', 'misfortune'],
+    fee: 0,
+    needs: { stat: 'skill.letters', min: 12, reason: 'The sixth chained book is in no hand you can read. Better letters would help.' },
+    says: 'The sixth chained book falls open where it always falls open.',
   },
 ];
 
@@ -612,6 +675,38 @@ export const RESIDENTS: Resident[] = [
       block([3, 5], hm(18), hm(21), 'market.goose', 'telling a story about a horse'),
     ],
     facts: ['they can whistle a horse in from the far field', 'they want to see the sea'],
+  },
+];
+
+/** Not neighbours, exactly: they keep to the spinney, and only come into it where people can be robbed or fought. */
+export const STRANGERS: (Resident & { spells?: string[]; magic?: number })[] = [
+  {
+    id: 'corbin',
+    name: 'Corbin Ashby',
+    descriptor: 'a lean man with a scar through one eyebrow and a sword too good for his boots',
+    pronouns: 'he',
+    age: 36,
+    traits: ['easygoing'],
+    home: 'withybrook.homes',
+    bio: 'Was a soldier until the pay stopped. Lives off the road now, and calls it a toll.',
+    money: { income: 0, rent: 0, savings: 40 },
+    routine: [block(WEEK, hm(8), hm(22), 'withybrook.spinney', 'watching the road')],
+    facts: ['he fought for three lords and was paid by one', 'he never robs anyone with children along'],
+  },
+  {
+    id: 'nettie',
+    name: 'Nettie Crake',
+    descriptor: 'a broad woman in a patched cloak, stirring something that isn’t soup',
+    pronouns: 'she',
+    age: 44,
+    traits: ['bookish'],
+    home: 'withybrook.homes',
+    bio: 'Knows a few words better left alone. The spinney was her mother’s, she says, and so is the toll.',
+    money: { income: 0, rent: 0, savings: 60 },
+    routine: [block(WEEK, hm(7), hm(23), 'withybrook.spinney', 'minding the fire')],
+    facts: ['she and Hazel learned from the same old woman, and do not speak', 'she is owed for a cow'],
+    spells: ['gust', 'weaken', 'second-wind'],
+    magic: 34,
   },
 ];
 

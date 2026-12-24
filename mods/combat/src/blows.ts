@@ -48,7 +48,7 @@ const AIMS: Record<Stroke, readonly (readonly [zone: string, share: number])[]> 
   low: [['quads', 0.65], ['calves', 0.35]], // prettier-ignore
   thrust: [['chest', 0.5], ['abs', 0.5]], // prettier-ignore
 };
-const KINDS: readonly HarmKind[] = ['cut', 'pierce', 'blunt'];
+const KINDS: readonly HarmKind[] = ['cut', 'pierce', 'blunt', 'burn'];
 
 /** The share of a stroke a guard is in the way of. */
 export function covers(guard: Guard, stroke: Stroke): number {
@@ -69,17 +69,23 @@ export function throughArmour(harm: Harm, zone: string, worn: readonly Armour[])
   for (const a of worn) {
     if (!a.covers.includes(zone)) continue;
     const knock = left.cut * a.stops.cut * 0.3 + left.pierce * a.stops.pierce * 0.2;
-    left = { cut: left.cut * (1 - a.stops.cut), pierce: left.pierce * (1 - a.stops.pierce), blunt: (left.blunt + knock) * (1 - a.stops.blunt) };
+    left = {
+      cut: left.cut * (1 - a.stops.cut),
+      pierce: left.pierce * (1 - a.stops.pierce),
+      blunt: (left.blunt + knock) * (1 - a.stops.blunt),
+      burn: (left.burn ?? 0) * (1 - (a.stops.burn ?? a.stops.cut / 2)),
+    };
   }
   return left;
 }
 
 export function woundOf(harm: Harm, practice = false): { kind: HarmKind; through: number; severity: 0 | 1 | 2 | 3 } {
-  const kind = KINDS.reduce((best, k) => (harm[k] > harm[best] ? k : best), 'blunt' as HarmKind);
+  const kind = KINDS.reduce((best, k) => ((harm[k] ?? 0) > (harm[best] ?? 0) ? k : best), 'blunt' as HarmKind);
   // Bruises take more than nicks do.
-  const n = harm[kind] * (kind === 'blunt' ? 0.85 : 1);
+  const most = harm[kind] ?? 0;
+  const n = most * (kind === 'blunt' ? 0.85 : 1);
   const severity = n < 13 ? 0 : practice || n < 30 ? 1 : n < 50 ? 2 : 3;
-  return { kind, through: Math.round(harm[kind] * 10) / 10, severity };
+  return { kind, through: Math.round(most * 10) / 10, severity };
 }
 
 export function resolveBlow(b: BlowIn): BlowOut {

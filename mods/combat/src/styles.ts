@@ -1,0 +1,119 @@
+// Ways of fighting. A style says what is held, how it guards and what its strokes are called; the blows themselves
+// follow the same rules for everyone. Other mods add their own through the `fighting-styles` registry.
+import type { Game, Id } from '@lifesim/engine';
+import { LENT_SHIELD, WASTER, type Armour, type Stroke } from './arms';
+import { handsOf } from './limbs';
+
+export interface FightingStyle {
+  id: Id;
+  label: string;
+  description: string;
+  /** Weapons it is fought with, best first. Empty: with bare hands. */
+  weapons: readonly Id[];
+  /** What is lent for it in a training yard. */
+  practice: Id;
+  /** Hands it takes, the shield hand included. */
+  hands: 1 | 2;
+  /** Carries a shield. Without one, `guard` is the piece in the `armour` registry a guard counts as. */
+  shield?: boolean;
+  guard: Id;
+  /** How a view shows it held. */
+  hold: 'shield' | 'two' | 'staff' | 'fists';
+  /** What the four strokes are called. */
+  strokes: Record<Stroke, string>;
+  /** What the guards are called: high and low. */
+  guards: readonly [high: string, low: string];
+  /** How quick its strokes are: 1 for a sword and shield, less is quicker. */
+  pace: number;
+}
+
+export const SWORD_AND_SHIELD = 'sword-and-shield';
+export const BARE_HANDS = 'bare-hands';
+export const FISTS = 'fists';
+
+export const STYLES: readonly FightingStyle[] = [
+  {
+    id: SWORD_AND_SHIELD,
+    label: 'Sword and shield',
+    description: 'Steady and well covered. The shield does most of the work.',
+    weapons: ['arming-sword', WASTER],
+    practice: WASTER,
+    hands: 2,
+    shield: true,
+    guard: LENT_SHIELD,
+    hold: 'shield',
+    strokes: { high: 'High', side: 'Side', low: 'Low', thrust: 'Thrust' },
+    guards: ['Shield up', 'Shield low'],
+    pace: 1,
+  },
+  {
+    id: 'longsword',
+    label: 'Longsword',
+    description: 'Both hands on one long blade. More reach and harder blows, and only the blade to guard with.',
+    weapons: ['longsword', 'wooden-longsword'],
+    practice: 'wooden-longsword',
+    hands: 2,
+    guard: 'parry-blade',
+    hold: 'two',
+    strokes: { high: 'High', side: 'Side', low: 'Low', thrust: 'Thrust' },
+    guards: ['Parry high', 'Parry low'],
+    pace: 1.12,
+  },
+  {
+    id: 'staff',
+    label: 'Quarterstaff',
+    description: 'Long reach and quick ends. It breaks more than it cuts, and anyone can afford one.',
+    weapons: ['quarterstaff'],
+    practice: 'quarterstaff',
+    hands: 2,
+    guard: 'parry-staff',
+    hold: 'staff',
+    strokes: { high: 'High', side: 'Side', low: 'Sweep', thrust: 'Jab' },
+    guards: ['Block high', 'Block low'],
+    pace: 1,
+  },
+  {
+    id: BARE_HANDS,
+    label: 'Bare hands',
+    description: 'Fists, elbows and good footwork. Quick, close and always with you.',
+    weapons: [],
+    practice: FISTS,
+    hands: 1,
+    guard: 'parry-arms',
+    hold: 'fists',
+    strokes: { high: 'Cross', side: 'Hook', low: 'Low kick', thrust: 'Jab' },
+    guards: ['Cover up', 'Cover low'],
+    pace: 0.78,
+  },
+];
+
+/** What a guard is worth without a shield. Never worn, sold or listed. */
+export const PARRIES: readonly Armour[] = [
+  { id: 'parry-blade', label: 'Parry', layer: 'shield', covers: [], stops: { cut: 0.92, pierce: 0.86, blunt: 0.72 } },
+  { id: 'parry-staff', label: 'Parry', layer: 'shield', covers: [], stops: { cut: 0.88, pierce: 0.82, blunt: 0.76 } },
+  { id: 'parry-arms', label: 'Cover', layer: 'shield', covers: [], stops: { cut: 0.15, pierce: 0.1, blunt: 0.58 } },
+];
+
+const registry = (game: Game) => game.content.customRegistry<FightingStyle>('fighting-styles');
+export const styles = (game: Game): FightingStyle[] => registry(game)?.all() ?? [];
+export const styleById = (game: Game, id: Id | undefined): FightingStyle =>
+  (id ? registry(game)?.get(id) : undefined) ?? registry(game)?.get(SWORD_AND_SHIELD) ?? STYLES[0]!;
+
+const has = (game: Game, who: Id, item: Id) => (game.world.characters[who]?.inventory[item] ?? 0) > 0;
+/** The style someone has chosen to fight in. */
+export const chosenStyle = (game: Game, who: Id): FightingStyle => styleById(game, game.world.characters[who]?.flags.fightingStyle as Id | undefined);
+
+/** Why someone can't fight that way, or null. In a yard the gear is lent; in earnest you need your own. */
+export function styleTrouble(game: Game, who: Id, s: FightingStyle, real: boolean): string | null {
+  if (handsOf(game, who) < s.hands) return 'That takes both hands.';
+  if (real && s.weapons.length && !s.weapons.some((w) => has(game, who, w))) return 'You have nothing to fight that way with.';
+  return null;
+}
+
+/** The style they will really fight in, and what they hold for it. */
+export function readyStyle(game: Game, who: Id, real: boolean, wanted = chosenStyle(game, who)): { style: FightingStyle; weapon: Id } {
+  const fallback = styleById(game, BARE_HANDS);
+  const style = styleTrouble(game, who, wanted, real) ? fallback : wanted;
+  const weapon = real ? (style.weapons.find((w) => has(game, who, w)) ?? style.practice) : style.practice;
+  return { style, weapon: style.weapons.length ? weapon : FISTS };
+}

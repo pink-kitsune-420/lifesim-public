@@ -1,5 +1,5 @@
-import { theirGuard, theirStroke, type Blow, type BoutSide, type Guard, type Stroke } from '@lifesim/bundled';
-import type { FightPhase, Stance } from './fight-body';
+import { theirGuard, theirStroke, type Blow, type BoutSide, type Guard, type Stroke, type Trick } from '@lifesim/bundled';
+import type { FightPhase, Hold, Stance } from './fight-body';
 
 // The live side of a bout: who is winding up, who has a shield where, and when a stroke gets there. It only keeps
 // time; the game decides what a stroke does.
@@ -28,12 +28,19 @@ export interface Swordsman {
   up: number;
   stride: number;
   pace: number;
+  /** What they are busy with, in the `cast` phase. */
+  trick: Trick | null;
 }
-const fresh = (): Swordsman => ({ phase: 'ready', t: 0, lasts: 0, stroke: 'side', guard: 'none', held: 0, up: 0, stride: 0, pace: 0 });
+const fresh = (): Swordsman => ({ phase: 'ready', t: 0, lasts: 0, stroke: 'side', guard: 'none', held: 0, up: 0, stride: 0, pace: 0, trick: null });
 
 export interface PlaySetup {
-  /** From the hand to the tip. */
+  /** From the hand to the tip: yours, and theirs if it is different. */
   reach: number;
+  theirReach?: number;
+  /** How quick each one's way of fighting is: 1 for sword and shield, less is quicker. */
+  pace?: { you: number; them: number };
+  /** In earnest: nobody steps back politely after a touch. */
+  real?: boolean;
   skill: number;
   likes?: Stroke;
   /** Stands there and takes it. */
@@ -43,6 +50,10 @@ export interface PlaySetup {
   breath(): { you: number; them: number };
   /** A stroke got there: ask the game what came of it. Null when they had no breath for it. */
   land(by: BoutSide, stroke: Stroke, guard: Guard, timing: number, rested: number): Blow | null;
+  /** Something other than a stroke is done: metres it pushes the other one back, and whether that ended it. */
+  trick?(by: BoutSide, trick: Trick, rested: number): { push?: number; over?: boolean } | null;
+  /** What they would rather do than strike, if anything. */
+  theirTrick?(roll: number): Trick | null;
 }
 
 /** How well a guard was timed: best just as the blow comes, still good when held, no use when it is still on its way up. */
@@ -74,9 +85,33 @@ export class SwordPlay {
     private readonly roll: () => number = Math.random,
   ) {}
 
-  /** How close they have to be for a stroke to get there, centre to centre. */
+  /** How close you have to be for a stroke of yours to get there, centre to centre. */
   get range(): number {
     return this.set.reach + 0.62;
+  }
+  private get theirRange(): number {
+    return (this.set.theirReach ?? this.set.reach) + 0.62;
+  }
+  /** Driven back by something: metres still to go. */
+  private shoved = { you: 0, them: 0 };
+
+  /** Begin something that takes a moment. Being hit spoils it. */
+  cast(trick: Trick): boolean {
+    if (this.done || this.you.phase !== 'ready' || trick.reason) return false;
+    this.begin(this.you, trick);
+    return true;
+  }
+  private begin(s: Swordsman, trick: Trick): void {
+    this.go(s, 'cast', Math.max(0.35, trick.seconds));
+    s.trick = trick;
+    this.raise(s, 'none');
+  }
+
+  /** It is over for one of them, and they go down. */
+  fall(side: BoutSide): void {
+    this.go(this[side], 'down', 0.8);
+    this[side].guard = 'none';
+    this.done = true;
   }
 
   strike(stroke: Stroke): void {
@@ -113,7 +148,7 @@ export class SwordPlay {
     if (this.want && you.phase === 'ready' && !this.done && !this.apart) {
       you.stroke = this.want;
       this.want = null;
-      this.go(you, 'windup', YOURS.windup);
+      this.go(you, 'windup', YOURS.windup * (set.pace?.you ?? 1));
     }
     // The shield comes down to swing, and goes back up by itself.
     if (you.phase !== 'step') this.raise(you, you.phase === 'ready' || (you.phase === 'recover' && you.t > you.lasts * 0.5) ? this.hold : 'none');
@@ -126,10 +161,14 @@ export class SwordPlay {
       const winded = breath().them < 22;
       if (them.phase === 'ready' && !this.done && !this.apart) {
         this.wait -= dt * (winded ? 0.4 : 1);
-        if (this.wait <= 0 && gap < this.range - 0.04) {
+        const trick = this.wait <= 0 && !this.riposte && gap < 6 ? set.theirTrick?.(this.roll()) : null;
+        if (trick) {
+          this.begin(them, trick);
+          this.wait = this.pause();
+        } else if (this.wait <= 0 && gap < this.theirRange - 0.04) {
           them.stroke = theirStroke(set.skill, set.likes, you.guard, this.roll());
           this.raise(them, 'none');
-          this.go(them, 'windup', theirs(set.skill).windup * (this.riposte ? 0.62 : 1));
+          this.go(them, 'windup', theirs(set.skill).windup * (this.riposte ? 0.62 : 1) * (set.pace?.them ?? 1));
           this.riposte = false;
         }
       }
@@ -140,9 +179,14 @@ export class SwordPlay {
       s.up += Math.max(-dt / RAISE, Math.min(dt / RAISE, to - s.up));
     }
 
+    const blown = (side: BoutSide) => {
+      const go = Math.min(this.shoved[side], dt * 5);
+      this.shoved[side] -= go;
+      return dt ? go / dt : 0;
+    };
     return {
-      you: you.phase === 'step' ? ((HOP_M * (0.45 + 0.55 * set.legs)) / HOP) * (1.5 - you.t / HOP) : 0,
-      them: set.straw || this.done ? 0 : this.footwork(gap),
+      you: (you.phase === 'step' ? ((HOP_M * (0.45 + 0.55 * set.legs)) / HOP) * (1.5 - you.t / HOP) : 0) + blown('you'),
+      them: set.straw ? 0 : (this.done ? 0 : this.footwork(gap)) + blown('them'),
     };
   }
 
@@ -159,7 +203,7 @@ export class SwordPlay {
 
   private advance(side: BoutSide, times: typeof YOURS, gap: number): void {
     const s = this[side];
-    if (s.phase === 'ready' || s.t < s.lasts) return;
+    if (s.phase === 'ready' || s.phase === 'down' || s.t < s.lasts) return;
     if (s.phase === 'windup') {
       this.go(s, 'swing', times.swing);
       if (side === 'you' && !this.set.straw && (this.them.phase === 'ready' || this.them.phase === 'recover')) {
@@ -170,8 +214,20 @@ export class SwordPlay {
       } else this.answer = null;
     } else if (s.phase === 'swing') {
       this.go(s, 'recover', times.recover);
-      if (gap <= this.range && !this.done) this.land(side);
+      if (gap <= (side === 'you' ? this.range : this.theirRange) && !this.done) this.land(side);
       if (side === 'them') this.wait = this.pause();
+    } else if (s.phase === 'cast') {
+      const { trick } = s;
+      s.trick = null;
+      this.go(s, 'recover', 0.22);
+      if (!trick || this.done) return;
+      const res = this.set.trick?.(side, trick, this.sinceLast);
+      const to = side === 'you' ? 'them' : 'you';
+      if (res?.push) {
+        this.shoved[to] = res.push;
+        this.go(this[to], 'reel', REEL);
+      }
+      if (res?.over) this.fall(to);
     } else {
       this.go(s, 'ready', 0);
       if (s.guard === 'step') s.guard = 'none';
@@ -197,7 +253,8 @@ export class SwordPlay {
     else if (blow.touch && !(by === 'you' && this.set.straw)) {
       // Hit first, and what they were about to do never comes. Then both step apart and begin again.
       this.go(other, 'reel', FLINCH);
-      this.apart = APART;
+      if (other.trick) other.trick = null;
+      this.apart = this.set.real ? APART * 0.45 : APART;
       this.want = null;
       this.riposte = false;
       this.wait = this.pause() * 0.45;
@@ -206,6 +263,7 @@ export class SwordPlay {
       this.wait = 0.05;
     }
     if (blow.winner) this.done = true;
+    if (blow.winner && this.set.real) this.fall(blow.winner === 'you' ? 'them' : 'you');
   }
 
   private pause(): number {
@@ -216,15 +274,17 @@ export class SwordPlay {
   private footwork(gap: number): number {
     const { them } = this;
     if (them.phase === 'reel') return 0.5;
-    if (this.apart) return gap < this.range + 0.3 ? 0.9 : 0;
-    if (them.phase === 'windup' || them.phase === 'swing') return gap > this.range - 0.25 ? -0.9 : 0;
-    const want = this.set.breath().them < 22 ? this.range + 0.8 : this.wait < 0.6 ? this.range - 0.2 : this.range + 0.22;
+    const range = this.theirRange;
+    if (this.apart) return gap < range + 0.3 ? 0.9 : 0;
+    if (them.phase === 'cast') return gap < range + 1 ? 0.7 : 0;
+    if (them.phase === 'windup' || them.phase === 'swing') return gap > range - 0.25 ? -0.9 : 0;
+    const want = this.set.breath().them < 22 ? range + 0.8 : this.wait < 0.6 ? range - 0.2 : range + 0.22;
     const off = want - gap;
     return Math.abs(off) < 0.06 ? 0 : Math.max(-1.3, Math.min(1.1, off * 3));
   }
 
   /** How one of them stands right now. */
-  stance(side: BoutSide, weapon: Stance['weapon']): Stance {
+  stance(side: BoutSide, weapon: Stance['weapon'], hold: Hold = 'shield', shield = true): Stance {
     const s = this[side];
     return {
       phase: s.phase,
@@ -235,7 +295,8 @@ export class SwordPlay {
       stride: s.stride,
       pace: s.pace,
       weapon,
-      shield: true,
+      shield: shield && s.phase !== 'down',
+      hold,
     };
   }
 }

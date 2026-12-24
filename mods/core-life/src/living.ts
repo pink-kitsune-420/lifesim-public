@@ -90,7 +90,7 @@ export function moveResidents(game: Game, seen: Seen): void {
   const t = game.world.time;
   const living = livingDays(game);
   for (const c of Object.values(game.world.characters)) {
-    if (c.isPlayer || c.activity || !c.routine) continue;
+    if (c.isPlayer || c.activity || !c.routine || c.flags.fallen) continue;
     if (pausedTripOf(c, t)) continue;
     const want = dueAt(c, t);
     const trip = tripOf(c);

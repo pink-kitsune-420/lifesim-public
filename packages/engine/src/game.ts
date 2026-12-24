@@ -467,9 +467,9 @@ export class Game {
     return this.rel(viewer, id).flags.knowsName ? c.name : c.descriptor;
   }
 
-  /** Characters at a place who are not off doing something elsewhere. */
+  /** Characters at a place who can take part in things: not off elsewhere, and not lying there out of it (`fallen`). */
   presentAt(placeId: Id, exclude?: Id): Character[] {
-    return Object.values(this.world.characters).filter((c) => c.location === placeId && c.id !== exclude);
+    return Object.values(this.world.characters).filter((c) => c.location === placeId && c.id !== exclude && !c.flags.fallen);
   }
 
   isOpen(place: Place | Id, t = this.world.time): boolean {

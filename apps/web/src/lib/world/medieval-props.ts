@@ -82,6 +82,8 @@ const KINDS = [
   'stall',
   'hay',
   'herbs',
+  'tent',
+  'campfire',
 ] as const;
 export type MedievalKind = (typeof KINDS)[number];
 export const isMedieval = (kind: string): kind is MedievalKind => (KINDS as readonly string[]).includes(kind);
@@ -213,6 +215,25 @@ export function buildMedieval(kind: MedievalKind, w: number, d: number, colors: 
         cyl(w * 0.24, 0, 0.04, w * 0.44, 0.54, '#bfa97e', 0.7),
         cyl(0, 0.36, -d * 0.18, w * 0.42, 0.56, '#d6c39b', 0.7),
         cyl(-w * 0.24, 0.6, 0, w * 0.16, 0.1, '#a48c5f', 1.4),
+      ];
+    case 'tent':
+      return [
+        { s: 'gable', x: 0, y: 0, z: 0, w, h: 1.75, d, c: '#b39c74' },
+        { s: 'gable', x: w / 2 + 0.02, y: 0, z: 0, w: 0.04, h: 1.35, d: d * 0.5, c: '#2f2620' },
+        box(-w * 0.16, 0.5, d * 0.36, 0.6, 0.5, 0.05, '#8c6b4a'),
+        cyl(w / 2, 0, 0, 0.06, 1.95, OAK),
+        cyl(-w / 2, 0, 0, 0.06, 1.95, OAK),
+      ];
+    case 'campfire':
+      return [
+        ...Array.from({ length: 7 }, (_, i) => {
+          const a = (i / 7) * Math.PI * 2;
+          return ball(Math.cos(a) * w * 0.42, 0, Math.sin(a) * w * 0.42, 0.24, shade(FIELDSTONE, rnd() * 0.2 - 0.1), 0.7);
+        }),
+        box(0, 0.05, 0, w * 0.6, 0.11, 0.12, OAK_DARK),
+        box(0, 0.12, 0, 0.12, 0.11, w * 0.6, OAK_DARK),
+        { ...cyl(0, 0.18, 0, w * 0.34, 0.5, FLAME, 0.12), glow: true },
+        { ...ball(0, 0.12, 0, w * 0.3, EMBER, 0.6), glow: true },
       ];
     case 'forge':
       return [

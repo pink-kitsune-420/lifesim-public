@@ -282,6 +282,7 @@ const village = (): DistrictPlan => ({
     park: { x: 312, y: 302, w: 84, h: 62, front: 'north' },
     mill: { x: 430, y: 112, w: 30, h: 30, front: 'south' },
     farm: { x: 108, y: 436, w: 120, h: 86, front: 'north' },
+    camp: { x: 470, y: 338, w: 60, h: 46, front: 'north' },
   },
   clear: [
     { x: 206, y: 204, w: 76, h: 64 },

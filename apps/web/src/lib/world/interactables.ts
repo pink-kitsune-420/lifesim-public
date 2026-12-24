@@ -15,6 +15,9 @@ import {
   roomsOfPlace,
   STRAW,
   STREET,
+  chosenStyle,
+  fallenOf,
+  foesHere,
   type Surface,
   unfitToFight,
   wildTileOf,
@@ -32,7 +35,7 @@ import type { WorldPortal } from './world-interfaces';
 /** Something the player can do right here. Every view offers this same list, whatever it draws. */
 export interface Interactable {
   id: string;
-  kind: 'door' | 'way' | 'station' | 'person' | 'vehicle' | 'item' | 'seat' | 'surface' | 'animal' | 'spar';
+  kind: 'door' | 'way' | 'station' | 'person' | 'vehicle' | 'item' | 'seat' | 'surface' | 'animal' | 'spar' | 'foe';
   label: string;
   detail?: string;
   /** What the button says. */
@@ -136,7 +139,7 @@ export function interactablesNear(game: Game, ctrl: WorldController, everything 
         station: st,
       });
   for (const n of ctrl.getNpcsPresent()) {
-    if (far(n) > reach(REACH.person)) continue;
+    if (far(n) > reach(REACH.person) || fallenOf(game.world.characters[n.id])) continue;
     // Someone on their way somewhere stops first.
     const passing = game.world.characters[n.id]?.location === STREET;
     const verb = passing ? 'Say hello' : 'Talk';
@@ -153,12 +156,29 @@ export function interactablesNear(game: Game, ctrl: WorldController, everything 
         id: `spar:${p.id}`,
         kind: 'spar',
         label: straw ? 'Straw man' : game.displayName(game.player.id, p.id),
-        detail: 'Wooden swords',
+        detail: chosenStyle(game, game.player.id).label,
         verb: straw ? 'Practise' : 'Spar',
         x: them.x,
         z: them.z,
         blocked: p.reason ?? unfitToFight(game, game.player.id),
         target: p.id,
+      });
+    }
+  // Someone who means it. Fighting them is never what E does by itself: talking comes first.
+  if (!boutOf(game.world))
+    for (const f of foesHere(game, game.player.id)) {
+      const them = ctrl.getNpcsPresent().find((n) => n.id === f.id);
+      if (!them || far(them) > 9) continue;
+      out.push({
+        id: `foe:${f.id}`,
+        kind: 'foe',
+        label: game.displayName(game.player.id, f.id),
+        detail: 'In earnest',
+        verb: 'Fight',
+        x: them.x,
+        z: them.z,
+        blocked: unfitToFight(game, game.player.id),
+        target: f.id,
       });
     }
   for (const t of ctrl.getLooseThings()) {
@@ -225,7 +245,7 @@ export function interactablesNear(game: Game, ctrl: WorldController, everything 
 
   // Doors first: it's what you walked up for. Then whatever is closest. Where you choose from a list, things to
   // do come before things to pick up.
-  const order = { station: 0, person: 0, spar: 0.2, way: 0, seat: 0, vehicle: 0, door: 0, animal: 0, surface: 100, item: 200 } as const;
+  const order = { station: 0, person: 0, spar: 0.2, foe: 8, way: 0, seat: 0, vehicle: 0, door: 0, animal: 0, surface: 100, item: 200 } as const;
   const rank = (i: Interactable) => (everything ? order[i.kind] : i.kind === 'door' ? -100 : i.kind === 'surface' ? 50 : 0) + far(i);
   return out.sort((a, b) => rank(a) - rank(b));
 }
