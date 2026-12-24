@@ -21,7 +21,7 @@ async function intoTheCountry(page: Page, view: string) {
 }
 
 const heading = (page: Page) => page.locator('h1.stage-title, h1.stage-place-heading');
-const area = /^\s*(Western|Outer|Northern) (Woods|Lakes|Fields|Hills)\s*$/;
+const area = /^\s*(Western|Outer|Northern) (Woods|Lakes|Fields|Hills|Mountains|Moor|Marsh|Meadows)\s*$/;
 
 test('the countryside can be walked, and is the same place in every flat view', async ({ page }) => {
   const errors = watchErrors(page);

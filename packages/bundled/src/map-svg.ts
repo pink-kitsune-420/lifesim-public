@@ -3,7 +3,7 @@
 // for img2img / ControlNet AI map painting while keeping clickable rooms, spots, and pins pixel-aligned.
 
 import type { Place, World } from '@lifesim/engine';
-import type { FloorplanLayout, FloorplanRoom } from '@lifesim/mod-core-life';
+import { WILD_PLACE, type FloorplanLayout, type FloorplanRoom } from '@lifesim/mod-core-life';
 import type { PlacedFurnitureView } from '@lifesim/mod-home';
 import { METRES_PER_UNIT } from './land';
 import { carriageWidth, roadKind, roadWidth } from './roads';
@@ -102,6 +102,7 @@ export function buildTownMapLayout(world: World, currentPlaceId?: string): TownM
   // Exclude hidden off-screen places (e.g. "Homes in riverside", unowned NPC residences) unless owned/occupied by player
   const visiblePlaces = Object.values(world.places).filter((p) => {
     const isPlayerOwned = p.id === me?.homeId || p.owner === world.playerId || p.id === curId;
+    if (p.tags.includes(WILD_PLACE)) return false;
     if (p.hidden && !isPlayerOwned) return false;
     if (p.tags.includes('private-npc') && !isPlayerOwned) return false;
     return true;

@@ -1,4 +1,5 @@
 import {
+  discoverPlace,
   flightOf,
   jumpOf,
   putOnSurface,
@@ -12,7 +13,7 @@ import {
 } from '@lifesim/bundled';
 import { session } from '../session.svelte';
 import { ui } from '../ui.svelte';
-import { describeDoor, interactablesNear, type Interactable } from './interactables';
+import { caveBehind, describeDoor, interactablesNear, type Interactable } from './interactables';
 import { rideBlocked, rideSpecOf, type LooseThing } from './street-things';
 import { AirKeys } from './air-keys';
 import { reachTo } from './surfaces';
@@ -270,6 +271,7 @@ export class StreetState {
     }
     this.busy = true;
     try {
+      if (!game.world.places[placeId]) session.mutate((g) => discoverPlace(g, caveBehind(g, { placeId })));
       const res = await session.perform(`core-life.arrive||${placeId}`);
       if (!res.ok) this.notice = res.reason ?? 'That did not work.';
     } finally {

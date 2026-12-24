@@ -4,10 +4,11 @@
 
 import type { Game, Place, World } from '@lifesim/engine';
 import { hash32 } from '@lifesim/images';
+import { caveId, cavePlace, wildTileOf } from './caves';
 import { countryside, inMountains, type Countryside } from './countryside';
 import { METRES_PER_UNIT, WORLD_CHUNK_SIZE } from './land';
 import { ROAD_KINDS, roadWidth, type RoadKindId } from './roads';
-import { savedTownPlan, type SavedPlot, type SavedTownPlan } from '@lifesim/mod-core-life';
+import { savedTownPlan, WILD_PLACE, type SavedPlot, type SavedTownPlan } from '@lifesim/mod-core-life';
 
 export { WORLD_CHUNK_SIZE };
 
@@ -112,6 +113,7 @@ export function visibleMapPlaces(world: World, currentPlaceId?: string): Place[]
   const curId = currentPlaceId ?? me?.location;
   return Object.values(world.places).filter((p) => {
     const isPlayerOwned = p.id === me?.homeId || p.owner === world.playerId || p.id === curId;
+    if (p.tags.includes(WILD_PLACE)) return false;
     if (p.hidden && !isPlayerOwned) return false;
     if (p.tags.includes('private-npc') && !isPlayerOwned) return false;
     return true;
@@ -689,7 +691,20 @@ export class WorldMapChunkDb {
 
   /** Lookup world `(x, y)` center of any visible place. */
   placeWorldCoords(world: World, placeId: string): { x: number; y: number; cx: number; cy: number } | undefined {
-    return this.layout(world).places.get(placeId);
+    const plot = this.layout(world).places.get(placeId);
+    const tile = plot ? null : wildTileOf(placeId);
+    if (!tile) return plot;
+    const cave = this.getChunk(world, tile.cx, tile.cy).landmarks.find((l) => l.kind === 'cave');
+    return cave && { ...tile, x: tile.cx * WORLD_CHUNK_SIZE + cave.x, y: tile.cy * WORLD_CHUNK_SIZE + cave.y };
+  }
+
+  /** The cave that opens on a tile, if one does. It is the saved place once someone has been in. */
+  caveAt(world: World, cx: number, cy: number): Place | null {
+    if (!this.getChunk(world, cx, cy).landmarks.some((l) => l.kind === 'cave')) return null;
+    const known = world.places[caveId(cx, cy)];
+    if (known) return known;
+    const near = [...this.layout(world).cities].sort((a, b) => Math.hypot(a[1].cx - cx, a[1].cy - cy) - Math.hypot(b[1].cx - cx, b[1].cy - cy))[0];
+    return near ? cavePlace(world, cx, cy, near[0]) : null;
   }
 
   /** Lookup world `(x, y)` center of a curated district chunk. */

@@ -297,6 +297,21 @@ export function buildRoomActivityStations(place: Place, room: RoomDef, zone: Int
       tableId: `${place.id}:${room.id}:board`,
       seats: 2,
     });
+  } else if (kind === 'cave') {
+    const rest = room.spots?.find((s) => s.posture === 'sit');
+    add({
+      id: `${room.id}:rest`,
+      label: 'Sit and listen',
+      kind: 'minigame',
+      furnitureType: 'couch',
+      x: ((rest?.rx ?? 0.28) - 0.5) * w,
+      z: ((rest?.ry ?? 0.36) - 0.5) * d,
+      radiusM: 1.3,
+      posture: 'sit',
+      mechanic: 'focus',
+      minigameSpec: minigameForMechanic('focus'),
+      seats: 2,
+    });
   } else if (isHome) {
     // Games are played wherever a set has been put on a table: see `tableGames`.
     add({

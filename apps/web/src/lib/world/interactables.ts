@@ -9,8 +9,10 @@ import {
   roomsOfPlace,
   STREET,
   type Surface,
+  wildTileOf,
+  worldMapChunkDb,
 } from '@lifesim/bundled';
-import { formatMoney, type Game } from '@lifesim/engine';
+import { formatMoney, type Game, type Place } from '@lifesim/engine';
 import { reachTo } from './surfaces';
 import type { ActivityStation } from './activity-stations';
 import type { OutdoorDoor } from './open-world';
@@ -50,11 +52,18 @@ export function stationBlocked(game: Game, st: ActivityStation): string | null {
   return place?.hours && !game.isOpen(place) ? 'Closed right now.' : null;
 }
 
+/** The cave behind a door nobody has been through yet. */
+export function caveBehind(game: Game, door: Pick<OutdoorDoor, 'placeId'>): Place | null {
+  const tile = wildTileOf(door.placeId);
+  return tile && worldMapChunkDb.caveAt(game.world, tile.cx, tile.cy);
+}
+
 export function describeDoor(game: Game, door: OutdoorDoor, ctrl: WorldController): Interactable | null {
-  const place = game.world.places[door.placeId];
+  const place = game.world.places[door.placeId] ?? caveBehind(game, door);
   if (!place) return null;
   const high = ctrl.flying || ctrl.getPlayer().y - ctrl.groundAt(ctrl.getPlayer().x, ctrl.getPlayer().z) > 1;
-  const base = { id: `door:${door.placeId}`, kind: 'door' as const, label: door.label, verb: 'Enter', x: door.x, z: door.z, target: door.placeId };
+  const label = door.wild && game.world.places[door.placeId] ? place.name : door.label;
+  const base = { id: `door:${door.placeId}`, kind: 'door' as const, label, verb: 'Enter', x: door.x, z: door.z, target: door.placeId };
   if (high && !door.openAir) return { ...base, detail: 'Come down first.', blocked: 'Come down first.' };
   if (door.placeId === game.player.location) return roomsOfPlace(place).length ? { ...base, detail: 'Go back inside', blocked: null } : null;
   if (!place.public && place.owner !== game.player.id) return { ...base, detail: "You can't go in here.", blocked: "You can't go in here." };

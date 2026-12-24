@@ -42,7 +42,7 @@ function createSurfaceTexture(theme: RoomThemePalette, kind: 'floor' | 'wall'): 
   if (kind === 'wall') {
     metres = WALL_HEIGHT;
     const y = S * (1 - 0.95 / WALL_HEIGHT);
-    const panelled = k !== 'gym' && k !== 'store' && k !== 'office';
+    const panelled = !theme.bare && k !== 'gym' && k !== 'store' && k !== 'office';
     if (k === 'bathroom' || k === 'kitchen') {
       ctx.strokeStyle = shade(theme.wallHex, -0.1);
       ctx.lineWidth = 2;
@@ -84,6 +84,13 @@ function createSurfaceTexture(theme: RoomThemePalette, kind: 'floor' | 'wall'): 
     ctx.strokeStyle = shade(theme.floorHex, -0.3);
     ctx.lineWidth = 3;
     ctx.strokeRect(0, 0, S, S);
+  } else if (theme.bare) {
+    for (let i = 0; i < 60; i++) {
+      ctx.fillStyle = shade(theme.floorHex, rnd() * 0.12 - 0.07);
+      ctx.beginPath();
+      ctx.ellipse(rnd() * S, rnd() * S, 14 + rnd() * 42, 10 + rnd() * 22, rnd() * Math.PI, 0, Math.PI * 2);
+      ctx.fill();
+    }
   } else {
     // Boards along the room, each a slightly different tone
     const rows = 12;
@@ -175,7 +182,7 @@ export function buildArchitecturalRoom(opts: {
     mesh.receiveShadow = true;
     wallMeshes[id] = mesh;
     walls[id].add(mesh);
-    if (!theme.isOutdoor) {
+    if (!theme.isOutdoor && !theme.bare) {
       const inset = 0.06;
       const turned = turnParts(trimParts(alongX ? w : d), alongX ? 0 : 1);
       walls[id].add(

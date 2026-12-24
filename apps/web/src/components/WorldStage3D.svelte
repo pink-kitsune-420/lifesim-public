@@ -1152,7 +1152,28 @@
         fillLight.color.set(studioLights.fillColor);
         fillLight.intensity = studioLights.fillIntensity;
         if (worldCtrl.isOutside) keyLight.intensity *= 0.25 + daylight * 0.75;
-        if (scene.background instanceof THREE.Color) {
+        const dark = !!worldCtrl.getZone().plan?.theme.dark;
+        if (dark) {
+          hemiLight.intensity *= 0.34;
+          for (const light of [keyLight, rimLight]) light.intensity *= 0.2;
+          // What the lantern throws on people and stone, from the side you are seen from.
+          const from = camCtrl.getOptions().yawRad;
+          fillLight.position.set(Math.sin(from) * 4, 2.4, Math.cos(from) * 4);
+          fillLight.color.set('#ffdcb0');
+          fillLight.intensity = 2.1;
+        } else fillLight.position.set(0, 2, 4);
+        if (ceilingLamp) {
+          // In a cave you see by the light you carry.
+          const me = worldCtrl.getPlayer();
+          if (dark) {
+            // Held on the side you are seen from.
+            const from = camCtrl.getOptions().yawRad;
+            ceilingLamp.position.set(me.x + Math.sin(from) * 1.7, me.y + 1.7, me.z + Math.cos(from) * 1.7);
+          } else ceilingLamp.position.set(0, 2.45, 0);
+          if (!worldCtrl.isOutside) ceilingLamp.intensity = dark ? 5 : 1.1;
+        }
+        if (dark && scene.background instanceof THREE.Color) scene.background.set('#131118');
+        else if (scene.background instanceof THREE.Color) {
           scene.background.set(sky.horizon.replace(/ /g, ',')).lerp(new THREE.Color(studioLights.backdrop), worldCtrl.isOutside ? 0.08 : 0.72);
         }
       }
@@ -1425,7 +1446,7 @@
         // The drawn look sets up its lights for one figure at the origin. Out in the world they follow the player and the time of day.
         keyLight.position.set(player.x - 6.6, player.y + 7.7, player.z + 6.5);
         const day = Math.max(0, (daylightNow - 0.18) / 0.82);
-        const lit = outdoors ? day : 0.65 + day * 0.35;
+        const lit = outdoors ? day : zone.plan?.theme.dark ? 0 : 0.65 + day * 0.35;
         keyLight.intensity *= 0.2 + lit * 0.8;
         hemiLight.intensity *= 0.32 + lit * 0.68;
         // Moonlight outdoors; rooms keep their warm lamps.

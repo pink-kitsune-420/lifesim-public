@@ -48,6 +48,16 @@ export interface ScenePlan {
   turned?: 0 | 1 | 2 | 3;
 }
 
+/** Things that light up what is round them in the dark: how far, and in what colour (r, g, b). */
+export const PROP_GLOW: Partial<Record<PropKind, { r: number; c?: string; up?: number }>> = {
+  'floor-lamp': { r: 2.4 },
+  pendant: { r: 2.4 },
+  'cave-exit': { r: 3.2, c: '176, 208, 224', up: 0.5 },
+  crystals: { r: 1.9, c: '176, 146, 240', up: 0.4 },
+  glowcaps: { r: 1.8, c: '110, 226, 170', up: 0.4 },
+  'glow-worms': { r: 2.6, c: '104, 208, 226', up: 0.5 },
+};
+
 export interface ScenePlanInput {
   place: Place;
   room: RoomDef;
@@ -145,7 +155,13 @@ export function buildScenePlan(input: ScenePlanInput): ScenePlan {
     const x = wall === 'left' ? minX : wall === 'right' ? maxX : Math.max(minX + 0.6, Math.min(maxX - 0.6, p.x));
     const z = wall === 'back' ? minZ : wall === 'front' ? maxZ : Math.max(minZ + 0.6, Math.min(maxZ - 0.6, p.z));
     doors.push({ x, z, wall });
-    add('door', x, z, 0.92, 0.1, { turns: { back: 0, left: 1, front: 2, right: 3 }[wall], solid: false, wall, portalId: p.id });
+    const kind: PropKind = templateKind !== 'cave' ? 'door' : p.kind === 'exit' ? 'cave-exit' : 'cave-opening';
+    add(kind, x, z, kind === 'door' ? 0.92 : 1.5, kind === 'door' ? 0.1 : 0.24, {
+      turns: { back: 0, left: 1, front: 2, right: 3 }[wall],
+      solid: false,
+      wall,
+      portalId: p.id,
+    });
   }
 
   // Keep a walkway from the middle of the room to every door.
@@ -173,10 +189,25 @@ export function buildScenePlan(input: ScenePlanInput): ScenePlan {
     return p;
   };
 
+  /** Place it as near to a spot as the room allows. */
+  const fitNear = (kind: PropKind, x: number, z: number, w: number, d: number): PlacedProp | null => {
+    let best: PlacedProp | null = null;
+    let least = Infinity;
+    for (let pz = minZ + d / 2 + 0.3; pz <= maxZ - d / 2 - 0.1; pz += 0.2)
+      for (let px = minX + w / 2 + 0.3; px <= maxX - w / 2 - 0.3; px += 0.2) {
+        const far = Math.hypot(px - x, pz - z);
+        if (far >= least) continue;
+        const p = make(kind, px, pz, w, d);
+        if (clear(p)) [best, least] = [p, far];
+      }
+    if (best) props.push(best);
+    return best;
+  };
+
   const kitchen = templateKind === 'kitchen';
   const seat = stations.find((s) => s.furnitureType === 'couch');
   const rest = stations.find((s) => s.furnitureType === 'bed');
-  for (const f of fixtures) {
+  for (const f of theme.bare ? [] : fixtures) {
     if (kitchen && f.type === 'cabinet') continue; // part of the counter run below
     if (f.type === 'sofa') add('sofa', f.x, f.z, f.w, f.d, { stationId: seat?.id });
     else if (f.type === 'bed') add('bed', f.x, f.z, f.w, f.d, { stationId: rest?.id });
@@ -238,6 +269,10 @@ export function buildScenePlan(input: ScenePlanInput): ScenePlan {
         add('mat', s.x, s.z, 1.8, 0.8, { ...o, solid: false });
         break;
       case 'couch':
+        if (theme.bare) {
+          add('flat-rock', s.x, s.z - 0.1, 1.2, 0.75, { ...o, solid: false });
+          break;
+        }
         add(theme.isOutdoor ? 'bench' : 'armchair', s.x, s.z - 0.1, theme.isOutdoor ? 1.6 : 0.95, theme.isOutdoor ? 0.5 : 0.85, {
           ...o,
           solid: false,
@@ -377,6 +412,66 @@ export function buildScenePlan(input: ScenePlanInput): ScenePlan {
     side('crates', 'left', 0.6, 1.2, 0.8);
   }
 
+  if (templateKind === 'cave') {
+    // Rough stone all round, but not across a way out.
+    for (const [wall, long] of [
+      ['back', W],
+      ['left', D],
+      ['right', D],
+    ] as const) {
+      const n = Math.floor(long / 1.5);
+      for (let i = 0; i < n; i++) {
+        const at = ((i + 0.5) / n - 0.5) * long;
+        const [x, z] = wall === 'back' ? [at, minZ + 0.12] : [wall === 'left' ? minX + 0.12 : maxX - 0.12, at];
+        if (doors.some((t) => t.wall === wall && Math.abs((wall === 'back' ? t.x : t.z) - at) < 1.55)) continue;
+        add('cave-wall', x, z, long / n, 0.34, { turns: { back: 0, left: 1, right: 3 }[wall], wall });
+      }
+    }
+    const tags = room.tags ?? [];
+    const has = (f: string) => tags.includes(f);
+    if (has('cave-pool')) fitNear('cave-pool', minX + W * 0.72, minZ + D * 0.3, 2.1, 1.35) ?? fitNear('cave-pool', 0, minZ, 1.5, 1);
+    if (has('old-camp')) fitNear('old-camp', minX + W * 0.68, minZ + D * 0.36, 1.2, 1.2) ?? fitNear('old-camp', 0, minZ, 0.9, 0.9);
+    if (has('crystals'))
+      for (const [fx, fz, size] of [
+        [0.16, 0.2, 1],
+        [0.84, 0.24, 1.2],
+        [0.5, 0.16, 0.9],
+        [0.14, 0.8, 0.8],
+        [0.88, 0.78, 0.9],
+      ] as const)
+        fit('crystals', minX + W * fx, minZ + D * fz, size, size * 0.8);
+    if (has('glowcaps'))
+      for (const [fx, fz] of [
+        [0.2, 0.24],
+        [0.76, 0.2],
+        [0.86, 0.7],
+        [0.48, 0.3],
+        [0.14, 0.72],
+      ] as const)
+        fit('glowcaps', minX + W * fx, minZ + D * fz, 1, 0.8, { solid: false });
+    if (has('glow-worms'))
+      for (const [fx, fz] of [
+        [0.22, 0.24],
+        [0.52, 0.14],
+        [0.8, 0.3],
+      ] as const)
+        add('glow-worms', minX + W * fx, minZ + D * fz, 1.6, 0.8, { y: WALL_HEIGHT - 0.7, solid: false });
+    if (!props.some((p) => p.kind === 'flat-rock'))
+      fit('flat-rock', minX + W * 0.72, minZ + D * 0.32, 1.1, 0.7) ?? fit('flat-rock', minX + W * 0.28, minZ + D * 0.32, 1.1, 0.7);
+    for (const [fx, fz] of [
+      [0.1, 0.44],
+      [0.9, 0.5],
+      [0.4, 0.12],
+      [0.62, 0.12],
+      [0.08, 0.88],
+    ] as const)
+      if (rnd() < 0.75) fit('stalagmite', minX + W * fx, minZ + D * fz, 0.4 + rnd() * 0.25, 0.4);
+    if (!has('glow-worms'))
+      for (const f of [0.18, 0.44, 0.82])
+        add('stalactites', minX + W * f, minZ + 0.5 + rnd() * 0.6, 0.9, 0.3, { y: WALL_HEIGHT - 1.1, solid: false });
+    if (has('cave-mouth')) for (const f of [0.35, 0.7]) fit('grass', minX + W * f, minZ + D * 0.82, 0.5, 0.4, { solid: false });
+  }
+
   // Tables, counters and whatever else says what it looks like: near a wall if it can, otherwise out in the room.
   const stand = (kind: PropKind, w: number, d: number): PlacedProp | null => {
     const chairs = kind === 'long-table';
@@ -450,7 +545,7 @@ export function buildScenePlan(input: ScenePlanInput): ScenePlan {
   }
 
   // On the walls: windows and pictures go where nothing tall stands in front.
-  if (!theme.isOutdoor) {
+  if (!theme.isOutdoor && !theme.bare) {
     const wallFree = (x: number, w: number, y: number, h: number) =>
       !props.some((p) => Math.abs(p.x - x) < (p.w + w) / 2 + 0.06 && p.z - p.d / 2 < minZ + 0.5 && p.y < y + h && p.y + p.h > y) &&
       x - w / 2 > minX + 0.15 &&

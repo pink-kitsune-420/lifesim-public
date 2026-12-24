@@ -1,10 +1,11 @@
 import { applyPixelArtPass, pixelArtTargetHeight } from '../../lib/rig2d/pixel-art-pass';
 import type { RenderStyleOverlayPass } from '../../lib/rig3d/render-styles';
 import type { OpenWorld } from '../../lib/world/open-world';
-import { WALL_HEIGHT } from '../../lib/world/scene-plan';
+import { PROP_GLOW, WALL_HEIGHT } from '../../lib/world/scene-plan';
 import { turnedParts, type LooseThing } from '../../lib/world/street-things';
 import type { InteriorZone } from '../../lib/world/world-controller';
 import {
+  paintDark,
   paintNight,
   paintOutdoorObject,
   paintParts,
@@ -30,7 +31,7 @@ export function paintVnBackdrop(
   things: readonly LooseThing[] = [],
   far?: (way: number) => number,
 ): void {
-  const lamps: { x: number; y: number; r: number }[] = [];
+  const lamps: { x: number; y: number; r: number; c?: string }[] = [];
   if (zone.plan) {
     const { minX, maxX, minZ } = zone.bounds;
     // Fill the frame with the back wall, floor line low behind the speakers.
@@ -39,7 +40,8 @@ export function paintVnBackdrop(
     paintRoomShell(ctx, zone.plan, zone.bounds, proj, look, sky);
     for (const p of zone.plan.props.filter((q) => !q.wall && q.z < minZ + 1.6).sort((a, b) => a.z - b.z)) {
       paintProp(ctx, p, proj, look);
-      if (p.kind === 'floor-lamp' || p.kind === 'pendant') lamps.push({ x: px(proj, p.x), y: py(proj, p.y + p.h * 0.85, p.z), r: 2.4 * s });
+      const glow = PROP_GLOW[p.kind];
+      if (glow) lamps.push({ x: px(proj, p.x), y: py(proj, p.y + p.h * (glow.up ?? 0.85), p.z), r: glow.r * s, c: glow.c });
     }
     // The front of the room is behind the speakers, so what lies there is shown along the back.
     for (const t of things)
@@ -61,7 +63,10 @@ export function paintVnBackdrop(
     ];
     for (const o of standing.filter((q) => q.z < at.z).sort((a, b) => a.z - b.z)) o.draw();
   }
-  paintNight(ctx, width, height, look.daylight, zone.plan ? 0.2 : 0.55, lamps);
+  const dark = !!zone.plan?.theme.dark;
+  if (dark) lamps.push({ x: width / 2, y: height * 0.55, r: height * 0.85 });
+  if (dark) paintDark(ctx, width, height, lamps);
+  else paintNight(ctx, width, height, look.daylight, zone.plan ? 0.2 : 0.55, lamps);
 }
 
 /** Apply active RenderStyle post-finish (`pixel-retro`, `pixel-modern`, `watercolor-paper`, `comic-frame`) to a 2D stage canvas. */

@@ -346,6 +346,17 @@ export function paintFloor(ctx: CanvasRenderingContext2D, plan: ScenePlan, b: Wo
       ctx.fillStyle = tone(theme.floorHex, odd ? 0.1 : 0);
       for (let x = from(minX, 1.8) - odd * 0.9; x < maxX + beyond; x += 1.8) ctx.fillRect(x + ix, z + iz, 1.8 - ix * 2, 0.9 - iz * 2);
     }
+  } else if (theme.bare) {
+    // Trodden earth and stone, in flat patches.
+    ctx.fillStyle = theme.floorHex;
+    ctx.fillRect(minX - beyond, minZ - beyond, maxX - minX + beyond * 2, maxZ - minZ + beyond * 2);
+    for (let i = 0; i < 26; i++) {
+      const [a, e, r] = [((i * 7919) % 97) / 97, ((i * 104729) % 89) / 89, 0.25 + ((i * 31) % 7) * 0.09];
+      ctx.fillStyle = i % 3 ? tone(theme.floorHex, i % 2 ? 0.07 : -0.07) : theme.floorAccentHex;
+      ctx.beginPath();
+      ctx.ellipse(minX - beyond + a * (maxX - minX + beyond * 2), minZ + e * (maxZ - minZ + beyond), r * 1.5, r * 0.8, (i % 5) * 0.5, 0, Math.PI * 2);
+      ctx.fill();
+    }
   } else {
     const board = k === 'gym' ? 0.8 : 0.2;
     const [x0, long] = [minX - beyond, maxX - minX + beyond * 2];
@@ -436,7 +447,7 @@ export function paintRoomShell(
 
   // Walls
   const H = WALL_HEIGHT;
-  const dado = k !== 'gym' && k !== 'store' && k !== 'office';
+  const dado = !theme.bare && k !== 'gym' && k !== 'store' && k !== 'office';
   ctx.fillStyle = theme.wallHex;
   ctx.fillRect(X(minX), Y(H, minZ), W * proj.s, H * proj.s * proj.ky + 0.5);
   if (dado) {
@@ -475,15 +486,16 @@ export function paintRoomShell(
         ],
         tone(theme.wallHex, k === 'bar' ? -0.32 : -0.18),
       );
-    quad(
-      [
-        [wx(minZ), Y(0.13, minZ)],
-        [wx(maxZ), Y(0.13, maxZ)],
-        [wx(maxZ), Y(0, maxZ)],
-        [wx(minZ), Y(0, minZ)],
-      ],
-      theme.trimHex,
-    );
+    if (!theme.bare)
+      quad(
+        [
+          [wx(minZ), Y(0.13, minZ)],
+          [wx(maxZ), Y(0.13, maxZ)],
+          [wx(maxZ), Y(0, maxZ)],
+          [wx(minZ), Y(0, minZ)],
+        ],
+        theme.trimHex,
+      );
     for (const p of plan.props) {
       if (p.wall !== (side < 0 ? 'left' : 'right')) continue;
       if (p.kind !== 'door') {
@@ -492,10 +504,12 @@ export function paintRoomShell(
         for (const q of [...p.parts].sort((a, b) => out(a) - out(b))) {
           const [a, e] = [p.z + q.z - q.d / 2, p.z + q.z + q.d / 2];
           const [lo, hi] = [p.y + q.y, p.y + q.y + q.h];
+          // Rocks narrow toward the top.
+          const [ta, te] = q.s === 'rock' ? [a + (e - a) * 0.2, e - (e - a) * 0.28] : [a, e];
           quad(
             [
-              [wx(a), Y(hi, a)],
-              [wx(e), Y(hi, e)],
+              [wx(ta), Y(hi, ta)],
+              [wx(te), Y(hi, te)],
               [wx(e), Y(lo, e)],
               [wx(a), Y(lo, a)],
             ],
@@ -523,9 +537,11 @@ export function paintRoomShell(
       panel(z0 + 0.14, z1 - 0.14, 0.2, 0.92, tone(c, 0.16));
     }
   }
-  ctx.fillStyle = theme.trimHex;
-  ctx.fillRect(X(minX), Y(0.13, minZ), W * proj.s, 0.13 * proj.s * proj.ky);
-  ctx.fillRect(X(minX), Y(H, minZ), W * proj.s, 0.09 * proj.s * proj.ky);
+  if (!theme.bare) {
+    ctx.fillStyle = theme.trimHex;
+    ctx.fillRect(X(minX), Y(0.13, minZ), W * proj.s, 0.13 * proj.s * proj.ky);
+    ctx.fillRect(X(minX), Y(H, minZ), W * proj.s, 0.09 * proj.s * proj.ky);
+  }
   if (dado) ctx.fillRect(X(minX), Y(0.99, minZ), W * proj.s, 0.05 * proj.s * proj.ky);
 
   for (const p of plan.props) {
@@ -612,6 +628,55 @@ export class RoomShellCache {
   }
 }
 
+let shade2d: HTMLCanvasElement | null = null;
+
+/**
+ * Somewhere with no light but what is in it. The dark is lifted round each light, so things there show in their own
+ * colours. Worked out at a fraction of the size: it has no hard edges.
+ */
+export function paintDark(
+  ctx: CanvasRenderingContext2D,
+  w: number,
+  h: number,
+  lamps: readonly { x: number; y: number; r: number; c?: string }[],
+): void {
+  const K = 8;
+  shade2d ??= document.createElement('canvas');
+  const [W, H] = [Math.ceil(w / K), Math.ceil(h / K)];
+  if (shade2d.width !== W || shade2d.height !== H) Object.assign(shade2d, { width: W, height: H });
+  const d = shade2d.getContext('2d');
+  if (!d) return;
+  d.globalCompositeOperation = 'copy';
+  d.fillStyle = 'rgba(12, 11, 26, 0.86)';
+  d.fillRect(0, 0, W, H);
+  const pool = (on: CanvasRenderingContext2D, x: number, y: number, r: number, stops: readonly (readonly [number, string])[]) => {
+    const g = on.createRadialGradient(x, y, 0, x, y, r);
+    for (const [at, c] of stops) g.addColorStop(at, c);
+    on.fillStyle = g;
+    on.fillRect(x - r, y - r, r * 2, r * 2);
+  };
+  d.globalCompositeOperation = 'destination-out';
+  for (const l of lamps)
+    pool(d, l.x / K, l.y / K, l.r / K, [
+      [0, 'rgba(0, 0, 0, 0.95)'],
+      [0.45, 'rgba(0, 0, 0, 0.66)'],
+      [1, 'rgba(0, 0, 0, 0)'],
+    ]);
+  ctx.save();
+  ctx.imageSmoothingEnabled = true;
+  ctx.drawImage(shade2d, 0, 0, w, h);
+  // A breath of the light's own colour.
+  ctx.globalCompositeOperation = 'lighter';
+  for (const l of lamps) {
+    const c = l.c ?? '255, 196, 110';
+    pool(ctx, l.x, l.y, l.r, [
+      [0, `rgba(${c}, ${l.c ? 0.17 : 0.07})`],
+      [1, `rgba(${c}, 0)`],
+    ]);
+  }
+  ctx.restore();
+}
+
 /** Fade the scene toward night, leaving lamplight pools. */
 export function paintNight(
   ctx: CanvasRenderingContext2D,
@@ -619,7 +684,7 @@ export function paintNight(
   h: number,
   daylight: number,
   strength: number,
-  lamps: readonly { x: number; y: number; r: number }[],
+  lamps: readonly { x: number; y: number; r: number; c?: string }[],
 ): void {
   const dark = Math.pow(1 - daylight, 1.5) * strength;
   if (dark < 0.03) return;
@@ -629,8 +694,8 @@ export function paintNight(
   ctx.globalCompositeOperation = 'lighter';
   for (const l of lamps) {
     const g = ctx.createRadialGradient(l.x, l.y, 0, l.x, l.y, l.r);
-    g.addColorStop(0, `rgba(255, 196, 110, ${(dark * 0.55).toFixed(3)})`);
-    g.addColorStop(1, 'rgba(255, 196, 110, 0)');
+    g.addColorStop(0, `rgba(${l.c ?? '255, 196, 110'}, ${(dark * 0.55).toFixed(3)})`);
+    g.addColorStop(1, `rgba(${l.c ?? '255, 196, 110'}, 0)`);
     ctx.fillStyle = g;
     ctx.fillRect(l.x - l.r, l.y - l.r, l.r * 2, l.r * 2);
   }

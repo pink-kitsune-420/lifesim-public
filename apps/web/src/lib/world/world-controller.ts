@@ -208,7 +208,7 @@ export function recordWorldPosition(game: Game): void {
   if (vehiclesOf(game, game.player.id).some((v) => v.riding)) {
     const spot = out.left ?? { x: round(out.x), z: round(out.z), yaw: round(out.yawRad) };
     // It counts as parked at whatever it stands in front of.
-    parkVehicle(game, game.player.id, spot, out.open.doorsNear(spot.x, spot.z, 60)[0]?.placeId);
+    parkVehicle(game, game.player.id, spot, out.open.doorsNear(spot.x, spot.z, 60).find((d) => game.world.places[d.placeId])?.placeId);
   }
   out.left = null;
   // Back indoors, or off the ride: that journey is over.
@@ -254,7 +254,9 @@ export function buildInteriorZone(
   const spots = spotsOfRoom(room);
   const aspect = fpRoom ? clamp(fpRoom.w / Math.max(40, fpRoom.h), 0.85, 1.65) : 1.25;
   const dims = roomDimensions(aspect);
-  const space = garmentSpace(room.name, room.kind, aspect, [], undefined, { width: Math.max(4.4, dims.width), depth: Math.max(3.8, dims.depth) }) ?? {
+  const bare = room.kind === 'cave';
+  if (bare) Object.assign(dims, { width: dims.width * 1.3, depth: dims.depth * 1.2 });
+  const made = garmentSpace(room.name, room.kind, aspect, [], undefined, { width: Math.max(4.4, dims.width), depth: Math.max(3.8, dims.depth) }) ?? {
     name: room.name,
     kind: room.kind,
     width: Math.max(4.4, dims.width),
@@ -262,6 +264,7 @@ export function buildInteriorZone(
     anchors: [],
     furniture: [],
   };
+  const space = bare ? { ...made, furniture: [] } : made;
 
   const bounds: WorldAABB = {
     minX: -space.width / 2,

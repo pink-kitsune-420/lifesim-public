@@ -15,6 +15,9 @@ export interface StreetLeg {
   m: number;
 }
 
+/** Tag for places out in the country, such as caves: entered from where they lie, and never given a plot in town. */
+export const WILD_PLACE = 'wild-place';
+
 export interface WorldPosition {
   place: Id;
   /** The room this spot is in; null = outdoors, in street metres. */
@@ -214,7 +217,7 @@ export function registerStreet(api: ModApi): void {
     visible: (ctx) => !!ctx.actor.isPlayer && worldPositionOf(ctx.game.world)?.room === null,
     variants: (ctx) =>
       Object.values(ctx.game.world.places)
-        .filter((p) => p.id !== ctx.place.id && !p.hidden && (p.public || p.owner === ctx.actor.id))
+        .filter((p) => p.id !== ctx.place.id && (!p.hidden || p.tags.includes(WILD_PLACE)) && (p.public || p.owner === ctx.actor.id))
         .map((p) => ({ key: p.id, label: `Go in: ${p.name}` })),
     available: (ctx) => doorClosed(ctx.game, ctx.actor.id, target(ctx)) ?? true,
     minutes: 0,

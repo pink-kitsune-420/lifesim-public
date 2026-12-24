@@ -825,6 +825,7 @@ export {
   type AirLimit,
   type FlightSource,
   type Flight,
+  WILD_PLACE,
   worldPositionOf,
   setWorldPosition,
   settleStreet,
@@ -876,6 +877,7 @@ export * from './piece-look';
 export * from './dental-state';
 export * from './art-style';
 export * from './world-map-chunks';
+export * from './caves';
 export * from './land';
 export * from './roads';
 export * from './traffic';

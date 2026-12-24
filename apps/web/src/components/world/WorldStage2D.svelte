@@ -32,7 +32,7 @@
   import ModHudOverlay from '../ModHudOverlay.svelte';
   import { applyWorldStyleFinish2D } from './world-backdrop-2d';
   import { buildProp, DEFAULT_PROP_COLORS, turnParts, type PropPart } from '../../lib/world/prop-parts';
-  import { WALL_HEIGHT, type PlacedProp } from '../../lib/world/scene-plan';
+  import { PROP_GLOW, WALL_HEIGHT, type PlacedProp } from '../../lib/world/scene-plan';
   import { StreetState } from '../../lib/world/street.svelte';
   import type { LooseThing } from '../../lib/world/street-things';
   import type { RideSpec } from '../../lib/world/vehicles';
@@ -45,6 +45,7 @@
   import { onFloor, orderFrom, paintPartsAt, paintRoomSpun, shadowAt, spinAbout, spun, spunBox, type Spin } from './paint-spin-2d';
   import {
     coversSomeone,
+    paintDark,
     paintNight,
     paintOutdoorObject,
     paintParts,
@@ -969,7 +970,7 @@
         Math.hypot(cw / s / 2, Math.min(depth, ch / (s * kz) + (cameraUp * ky) / kz)),
         (ch * (1 - cfg.streetAt)) / (s * kz) + 14,
       );
-      const lamps: { x: number; y: number; r: number }[] = [];
+      const lamps: { x: number; y: number; r: number; c?: string }[] = [];
       /** Everything standing on the floor, far to near, with characters in between. */
       const layers: Layer[] = [];
       const nextStationHits: typeof stationHits = [];
@@ -1077,9 +1078,10 @@
           ctx.restore();
         };
         for (const p of plan.props) {
-          if (p.kind === 'floor-lamp' || p.kind === 'pendant') {
+          const glow = PROP_GLOW[p.kind];
+          if (glow) {
             const at = spun(spin, p.x, p.z);
-            lamps.push({ x: projX(proj, at.x), y: projY(proj, p.y + p.h * (p.y > 0 ? 0.2 : 0.85), at.z), r: 2.4 * s });
+            lamps.push({ x: projX(proj, at.x), y: projY(proj, p.y + p.h * (glow.up ?? (p.y > 0 ? 0.2 : 0.85)), at.z), r: glow.r * s, c: glow.c });
           }
           if (p.stationId) {
             const st = stations.find((q) => q.id === p.stationId);
@@ -1387,7 +1389,11 @@
         for (const l of layers) l.draw();
       }
       if (cleared.size > 1500) cleared.clear();
-      paintNight(ctx, cw, ch, lit, outside ? 0.55 : 0.2, lamps);
+      const dark = !!seen.plan?.theme.dark;
+      // In a cave you see by the light you carry.
+      if (dark) lamps.push({ x: projX(proj, me.x), y: projY(proj, me.y + 0.9, me.z), r: 4.4 * s });
+      if (dark) paintDark(ctx, cw, ch, lamps);
+      else paintNight(ctx, cw, ch, lit, outside ? 0.55 : 0.2, lamps);
 
       applyWorldStyleFinish2D(canvasEl, snap.renderStyle.surface.overlayPass, cw, ch, chibi > 0.5 ? 'chibi' : 'auto');
 

@@ -18,6 +18,7 @@ import {
   type LandPatch,
   type TownLayout,
   type WorldMapChunk,
+  caveId,
 } from '@lifesim/bundled';
 import type { World } from '@lifesim/engine';
 import { CAR_COLORS } from './street-traffic';
@@ -57,6 +58,8 @@ export interface OutdoorDoor {
   z: number;
   /** Open-air venues are entered by walking into them. */
   openAir: boolean;
+  /** Out in the country. It only becomes a place in the game when someone first goes in. */
+  wild?: boolean;
   /** The ground an open-air venue covers. */
   area?: { minX: number; maxX: number; minZ: number; maxZ: number };
 }
@@ -406,6 +409,7 @@ export function buildOutdoorChunk(chunk: WorldMapChunk, patch: LandPatch | null 
       for (let i = 0; i < 3; i++) put('rock', x + (rnd() - 0.5) * w * 1.3, z + d * 0.55 + rnd() * 1.6, 0.5 + rnd() * 0.9, 0.7);
     } else if (lm.kind === 'cave') {
       stand('cave', x, z, CAVE.w, CAVE.d, buildCaveMouth(rnd, drop(x, z, CAVE.w, CAVE.d)));
+      doors.push({ placeId: caveId(chunk.cx, chunk.cy), label: 'Cave', x, z: z + CAVE.d / 2 + 0.7, openAir: false, wild: true });
     } else if (lm.kind === 'stones') {
       const r = ((lm.w ?? 60) * U) / 2 - 1;
       for (let i = 0; i < 9; i++) {

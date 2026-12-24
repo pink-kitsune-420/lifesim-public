@@ -331,7 +331,7 @@ export function projectWorldStageSnapshot(params: {
   const minute = minuteOfDay(game.world.time);
   const weather = game.world.flags.weather as { id?: string } | undefined;
   const sky = skyAt(minute, weather?.id);
-  const daylight01 = Math.max(0.18, Math.sin(Math.max(0, Math.min(Math.PI, ((minute - 330) / 840) * Math.PI))));
+  const daylight01 = zone.plan?.theme.dark ? 0.18 : Math.max(0.18, Math.sin(Math.max(0, Math.min(Math.PI, ((minute - 330) / 840) * Math.PI))));
   const renderStyle = resolveRenderStyleFromRender(artStyle.render);
   const cadencePolicy = resolveEffectiveCadencePolicy(renderStyle.motion, cadenceOverride);
 

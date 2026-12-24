@@ -340,7 +340,7 @@ export function paintRoomSpun(
   paintFloor(ctx, plan, b, flare * 1.5, proj);
   ctx.restore();
 
-  const dado = k !== 'gym' && k !== 'store' && k !== 'office';
+  const dado = !theme.bare && k !== 'gym' && k !== 'store' && k !== 'office';
   const seen = WALLS.map((w) => ({ ...w, face: w.nz * sp.cos - w.nx * sp.sin, side: w.nx * sp.cos + w.nz * sp.sin })).filter((w) => w.face > -0.25);
   for (const { wall, face, side } of seen.sort((p, q) => q.face - p.face)) {
     const along = wall === 'back' || wall === 'front';
@@ -358,11 +358,11 @@ export function paintRoomSpun(
     ctx.globalAlpha = Math.min(1, 1 + face * 4);
     panel(lo, hi, 0, WALL_HEIGHT, tone(theme.wallHex, dim(0, side > 0 ? -0.13 : -0.09)));
     if (dado) panel(lo, hi, 0, 0.95, tone(theme.wallHex, k === 'bar' ? dim(-0.22, -0.32) : dim(-0.07, -0.18)));
-    panel(lo, hi, 0, 0.13, theme.trimHex);
+    if (!theme.bare) panel(lo, hi, 0, 0.13, theme.trimHex);
     const solid = ctx.globalAlpha;
     if (full > 0.02) {
       ctx.globalAlpha = solid * full;
-      panel(lo, hi, WALL_HEIGHT - 0.09, WALL_HEIGHT, theme.trimHex);
+      if (!theme.bare) panel(lo, hi, WALL_HEIGHT - 0.09, WALL_HEIGHT, theme.trimHex);
       if (dado) panel(lo, hi, 0.94, 0.99, theme.trimHex);
       if (dado && k !== 'bathroom' && k !== 'kitchen') {
         ctx.strokeStyle = tone(theme.wallHex, k === 'bar' ? -0.4 : -0.16);

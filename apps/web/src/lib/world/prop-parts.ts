@@ -70,6 +70,17 @@ export type PropKind =
   | 'crates'
   | 'parcel'
   | 'floor-lamp'
+  | 'cave-wall'
+  | 'cave-opening'
+  | 'cave-exit'
+  | 'stalagmite'
+  | 'stalactites'
+  | 'crystals'
+  | 'glowcaps'
+  | 'glow-worms'
+  | 'cave-pool'
+  | 'flat-rock'
+  | 'old-camp'
   | 'nightstand'
   | 'wardrobe'
   | 'tree'
@@ -123,6 +134,7 @@ const LINEN = '#f3ece0';
 const LEAF = '#4f8d57';
 const LEAF_LIGHT = '#74b06c';
 const STONE_GREY = '#9a9d9c';
+const CAVE_STONE = '#7a7378';
 const h0 = (w: number) => w * 0.72;
 
 export function hexToRgb(hex: string): [number, number, number] {
@@ -576,6 +588,79 @@ export function buildProp(kind: PropKind, w: number, d: number, colors: PropColo
         box(-w * 0.12, 0.5, -0.02, w * 0.42, 0.4, d * 0.72, '#c59a66'),
         box(-w * 0.22, 0.22, d * 0.45, w * 0.48, 0.05, 0.012, '#8f673b'),
         box(w * 0.26, 0.18, d * 0.44, w * 0.42, 0.05, 0.012, '#8f673b'),
+      ];
+    case 'cave-wall': {
+      // Broken stone standing against the wall, so a cave has no straight lines.
+      const n = Math.max(1, Math.round(w / 0.95));
+      return Array.from({ length: n }, (_, i) =>
+        rock(((i + 0.5) / n - 0.5) * w, 0, 0, (w / n) * (1.15 + rnd() * 0.35), 0.8 + rnd() * 1.75, d, shade(CAVE_STONE, rnd() * 0.2 - 0.12), rnd, {
+          taper: 0.55 + rnd() * 0.3,
+        }),
+      );
+    }
+    case 'cave-opening':
+    case 'cave-exit': {
+      const out = kind === 'cave-exit';
+      return [
+        box(0, 0, -d / 2, w * 0.86, 1.95, d * 0.6, out ? '#c4dbe4' : '#17151b', out),
+        rock(-w * 0.52, 0, 0.04, w * 0.42, 2.05, d * 2.2, shade(CAVE_STONE, -0.04), rnd, { taper: 0.6, lean: [w * 0.06, 0] }),
+        rock(w * 0.52, 0, 0.04, w * 0.42, 1.9, d * 2.2, shade(CAVE_STONE, 0.05), rnd, { taper: 0.6, lean: [-w * 0.06, 0] }),
+        rock(0, 1.72, 0.02, w * 1.15, 0.5, d * 2, shade(CAVE_STONE, 0.02), rnd, { taper: 0.75 }),
+      ];
+    }
+    case 'stalagmite':
+      return [
+        rock(0, 0, 0, w, 0.7 + rnd() * 0.8, d, shade(CAVE_STONE, 0.12), rnd, { taper: 0.16 }),
+        rock(w * 0.55, 0, d * 0.25, w * 0.6, 0.35 + rnd() * 0.3, d * 0.6, shade(CAVE_STONE, 0.18), rnd, { taper: 0.2 }),
+      ];
+    case 'stalactites':
+      return Array.from({ length: 3 }, (_, i) => {
+        const long = 0.45 + rnd() * 0.65;
+        return cyl(((i + 0.5) / 3 - 0.5) * w, 1.1 - long, (rnd() - 0.5) * d, 0.05, long, shade(CAVE_STONE, 0.06 + rnd() * 0.1), 4);
+      });
+    case 'crystals': {
+      const tint = ['#b79be8', '#8fc4ea', '#e3a7cf'][Math.floor(rnd() * 3)]!;
+      return [
+        rock(0, 0, 0, w, 0.24, d, shade(CAVE_STONE, -0.06), rnd, { taper: 0.8 }),
+        ...Array.from({ length: 6 }, (_, i) => {
+          const a = (i / 6) * Math.PI * 2 + rnd();
+          const [x, z] = i ? [Math.cos(a) * w * 0.27, Math.sin(a) * d * 0.27] : [0, 0];
+          const tall = i ? 0.35 + rnd() * 0.45 : 1.15;
+          return rock(x, 0.12, z, 0.2, tall, 0.2, shade(tint, rnd() * 0.24 - 0.08), rnd, { taper: 0.3, sides: 5, lean: [x * 0.7, z * 0.7] });
+        }),
+      ];
+    }
+    case 'glowcaps':
+      return Array.from({ length: 7 }, (_, i) => {
+        const a = (i / 7) * Math.PI * 2;
+        const [x, z] = [Math.cos(a) * w * 0.36 * (0.6 + rnd() * 0.5), Math.sin(a) * d * 0.36 * (0.6 + rnd() * 0.5)];
+        const tall = 0.1 + rnd() * 0.22;
+        return [cyl(x, 0, z, 0.05, tall, '#cfd8c4'), cyl(x, tall, z, 0.2 + rnd() * 0.1, 0.09, '#9be6bf', 0.45, true)];
+      }).flat();
+    case 'glow-worms':
+      return Array.from({ length: Math.round(w * 9) }, () => {
+        const long = 0.12 + rnd() * 0.55;
+        return cyl((rnd() - 0.5) * w, 0.7 - long, (rnd() - 0.5) * d, 0.035, long, shade('#8fe6ee', rnd() * 0.3 - 0.1), 1, true);
+      });
+    case 'cave-pool':
+      return [
+        cyl(-w * 0.14, 0, 0, d * 1.02, 0.012, shade(CAVE_STONE, -0.16)),
+        cyl(w * 0.2, 0, d * 0.06, d * 0.8, 0.012, shade(CAVE_STONE, -0.16)),
+        cyl(-w * 0.14, 0.004, 0, d * 0.92, 0.014, '#3f7f92'),
+        cyl(w * 0.2, 0.004, d * 0.06, d * 0.7, 0.014, '#3f7f92'),
+        cyl(-w * 0.17, 0.01, -d * 0.06, d * 0.5, 0.014, '#5da3b0'),
+      ];
+    case 'flat-rock':
+      return [rock(0, 0, 0, w, 0.42, d, shade(CAVE_STONE, 0.14), rnd, { taper: 0.92 })];
+    case 'old-camp':
+      return [
+        cyl(0, 0, 0, w * 0.6, 0.02, '#3b3634'),
+        ...Array.from({ length: 7 }, (_, i) => {
+          const a = (i / 7) * Math.PI * 2;
+          return rock(Math.cos(a) * w * 0.38, 0, Math.sin(a) * d * 0.38, 0.24, 0.16, 0.2, shade(CAVE_STONE, rnd() * 0.2 - 0.05), rnd, { taper: 0.7 });
+        }),
+        box(0.05, 0.02, 0, w * 0.42, 0.07, 0.08, '#54402f'),
+        box(-0.03, 0.05, 0.03, 0.08, 0.07, d * 0.38, '#6b5139'),
       ];
     case 'floor-lamp':
       return [cyl(0, 0, 0, 0.28, 0.035, DARK), cyl(0, 0.035, 0, 0.03, 1.4, DARK), cyl(0, 1.38, 0, 0.36, 0.26, '#fbe3ae', 0.65, true)];

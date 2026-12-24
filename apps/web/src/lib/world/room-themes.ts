@@ -1,7 +1,21 @@
 import type { Place, RoomDef } from '@lifesim/engine';
 
 export type RoomTemplateKind =
-  'bedroom' | 'living' | 'kitchen' | 'bathroom' | 'study' | 'cafe' | 'bar' | 'gym' | 'dojo' | 'clinic' | 'office' | 'library' | 'store' | 'outdoors';
+  | 'bedroom'
+  | 'living'
+  | 'kitchen'
+  | 'bathroom'
+  | 'study'
+  | 'cafe'
+  | 'bar'
+  | 'gym'
+  | 'dojo'
+  | 'clinic'
+  | 'office'
+  | 'library'
+  | 'store'
+  | 'cave'
+  | 'outdoors';
 
 export interface RoomThemePalette {
   templateKind: RoomTemplateKind;
@@ -13,6 +27,10 @@ export interface RoomThemePalette {
   rugHex?: string;
   hasWindow: boolean;
   isOutdoor: boolean;
+  /** No light of its own, day or night: only what you bring and what glows. */
+  dark?: boolean;
+  /** Bare rock: no boards, panels or skirting. */
+  bare?: boolean;
 }
 
 export const ROOM_THEME_PRESETS: Record<RoomTemplateKind, RoomThemePalette> = {
@@ -152,6 +170,18 @@ export const ROOM_THEME_PRESETS: Record<RoomTemplateKind, RoomThemePalette> = {
     hasWindow: true,
     isOutdoor: false,
   },
+  cave: {
+    templateKind: 'cave',
+    floorHex: '#7d7468',
+    floorAccentHex: '#665f57',
+    wallHex: '#6a6469',
+    trimHex: '#4d484f',
+    ceilingHex: '#4a464d',
+    hasWindow: false,
+    isOutdoor: false,
+    dark: true,
+    bare: true,
+  },
   outdoors: {
     templateKind: 'outdoors',
     floorHex: '#6f9b64',
@@ -173,6 +203,7 @@ export function resolveRoomTemplateKind(place: Place | undefined, room: RoomDef)
   if (place?.viewpoint === 'exterior' || /\b(park|plaza|outdoor|street|garden)\b/.test(token)) return 'outdoors';
   // The room's own kind wins over the place name: the kitchen of a "Two-bed flat" is still a kitchen.
   const own = `${room.id} ${room.kind}`.toLowerCase();
+  if (room.kind === 'cave') return 'cave';
   if (/\bkitchen\b/.test(own)) return 'kitchen';
   if (/\b(bathroom|locker)\b/.test(own)) return 'bathroom';
   if (/\bstudy\b/.test(own)) return 'study';

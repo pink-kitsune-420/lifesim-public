@@ -8,6 +8,9 @@ Each mod also carries its own semver in its definition; breaking data changes sh
 
 ### Added
 
+- **Caves you can walk into**: a cave mouth in the hills or mountains now leads inside. Each cave has its own name and two to
+  four parts, with a still pool, glow-worms, crystals, glowing mushrooms or an old camp to find. It is dark but for the light
+  you carry and what glows. A cave becomes a saved place the first time you go in; it never takes a plot in town.
 - **Jumping and flying**: everyone able to can jump (Space, or the Jump button), higher with a springier body or stronger
   legs, and not with a sprained ankle or when worn out. Characters with wings can fly: press Space twice or the Fly button to
   take off, hold Space to climb and C to sink. They pass over houses and water, can land on roofs and rocks, tire in the
