@@ -18,6 +18,7 @@ import {
   chosenStyle,
   fallenOf,
   foesHere,
+  lessonsHere,
   type Surface,
   unfitToFight,
   wildTileOf,
@@ -35,7 +36,7 @@ import type { WorldPortal } from './world-interfaces';
 /** Something the player can do right here. Every view offers this same list, whatever it draws. */
 export interface Interactable {
   id: string;
-  kind: 'door' | 'way' | 'station' | 'person' | 'vehicle' | 'item' | 'seat' | 'surface' | 'animal' | 'spar' | 'foe';
+  kind: 'door' | 'way' | 'station' | 'person' | 'vehicle' | 'item' | 'seat' | 'surface' | 'animal' | 'spar' | 'foe' | 'teach';
   label: string;
   detail?: string;
   /** What the button says. */
@@ -50,8 +51,8 @@ export interface Interactable {
   portal?: WorldPortal;
   spec?: RideSpec;
   surface?: Surface;
-  /** There is more to do with it than what the button says. */
-  more?: boolean;
+  /** Something else to do about it than what the button says. */
+  more?: string;
 }
 
 /** What a game table still needs, matching the rules of the Actions menu. */
@@ -179,8 +180,33 @@ export function interactablesNear(game: Game, ctrl: WorldController, everything 
         z: them.z,
         blocked: unfitToFight(game, game.player.id),
         target: f.id,
+        more: 'Pay them off',
       });
     }
+  // Someone here teaches spells, or there is a book that does.
+  if (!boutOf(game.world)) {
+    const taught = new Map<string, { who?: string; label: string; n: number }>();
+    for (const { teacher, spell } of lessonsHere(game, game.player.id)) {
+      const label = teacher.label ?? (teacher.who ? game.displayName(game.player.id, teacher.who) : 'A shelf of old books');
+      const t = taught.get(teacher.id) ?? { who: teacher.who, label, n: 0 };
+      taught.set(teacher.id, { ...t, n: t.n + (spell ? 1 : 0) });
+    }
+    for (const [id, t] of taught) {
+      const them = t.who ? ctrl.getNpcsPresent().find((n) => n.id === t.who) : me;
+      if (!them || (t.who && far(them) > reach(REACH.person))) continue;
+      out.push({
+        id: `teach:${id}`,
+        kind: 'teach',
+        label: t.label,
+        detail: `${t.n} ${t.n === 1 ? 'spell' : 'spells'} to learn`,
+        verb: 'Learn',
+        x: them.x,
+        z: them.z,
+        blocked: null,
+        target: id,
+      });
+    }
+  }
   for (const t of ctrl.getLooseThings()) {
     if (t.kind === 'item' && far(t) <= reach(REACH.item))
       out.push({ id: `item:${t.id}`, kind: 'item', label: t.label, verb: 'Pick up', x: t.x, z: t.z, blocked: null, target: t.id });
@@ -213,7 +239,7 @@ export function interactablesNear(game: Game, ctrl: WorldController, everything 
       z: a.z,
       blocked: null,
       target: a.id,
-      more: true,
+      more: 'More…',
     });
   }
   // The nearest top to put things on, while there is something in hand to put there.
@@ -245,7 +271,20 @@ export function interactablesNear(game: Game, ctrl: WorldController, everything 
 
   // Doors first: it's what you walked up for. Then whatever is closest. Where you choose from a list, things to
   // do come before things to pick up.
-  const order = { station: 0, person: 0, spar: 0.2, foe: 8, way: 0, seat: 0, vehicle: 0, door: 0, animal: 0, surface: 100, item: 200 } as const;
+  const order = {
+    station: 0,
+    person: 0,
+    spar: 0.2,
+    foe: 8,
+    teach: 6,
+    way: 0,
+    seat: 0,
+    vehicle: 0,
+    door: 0,
+    animal: 0,
+    surface: 100,
+    item: 200,
+  } as const;
   const rank = (i: Interactable) => (everything ? order[i.kind] : i.kind === 'door' ? -100 : i.kind === 'surface' ? 50 : 0) + far(i);
   return out.sort((a, b) => rank(a) - rank(b));
 }

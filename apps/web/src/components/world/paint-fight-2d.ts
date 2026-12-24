@@ -1,4 +1,15 @@
-import { fist, SHIELD_COLORS, SHIELD_R, swordColors, type FightBody, type Stance, type V3 } from '../../lib/world/fight-body';
+import type { Blob } from '../../lib/world/fight-fx';
+import {
+  fist,
+  SHIELD_COLORS,
+  SHIELD_R,
+  STAFF_BEHIND,
+  STAFF_COLOR,
+  swordColors,
+  type FightBody,
+  type Stance,
+  type V3,
+} from '../../lib/world/fight-body';
 
 type P = { x: number; y: number };
 
@@ -51,11 +62,18 @@ export function fightGear2D(
     ctx.lineWidth = ink;
     ctx.lineJoin = 'round';
     const r = stance.weapon.reach;
+    if (stance.hold === 'staff') {
+      shape([at(-STAFF_BEHIND, -0.016), at(r, -0.016), at(r, 0.016), at(-STAFF_BEHIND, 0.016)], STAFF_COLOR);
+      ctx.restore();
+      return;
+    }
+    // Room for both hands.
+    if (stance.hold === 'two') shape([at(-0.24, -0.015), at(-0.09, -0.015), at(-0.09, 0.015), at(-0.24, 0.015)], c.grip);
     shape([at(-0.1, -0.016), at(0.08, -0.016), at(0.08, 0.016), at(-0.1, 0.016)], c.grip);
     shape([at(0.09, -0.024), at(r - 0.09, -0.021), at(r, 0), at(r - 0.09, 0.021), at(0.09, 0.024)], c.blade);
     shape([at(0.068, -0.1), at(0.1, -0.1), at(0.1, 0.1), at(0.068, 0.1)], c.guard);
     ctx.beginPath();
-    const pommel = at(-0.11, 0);
+    const pommel = at(stance.hold === 'two' ? -0.25 : -0.11, 0);
     ctx.arc(pommel.x, pommel.y, view.ppm * 0.026, 0, Math.PI * 2);
     ctx.fillStyle = c.pommel;
     ctx.fill();
@@ -108,9 +126,41 @@ export function fightGear2D(
     { draw: sword, z: mid(body.grip, body.blade, 0.25) },
     { draw: shield, z: mid(body.strap, body.face, 0.05) },
   ].sort((a, b) => a.z - b.z);
-  const chosen = items.filter((i) => i.draw !== shield || stance.shield);
+  // Empty hands, or everything dropped.
+  const armed = stance.weapon.look !== 'none' && stance.phase !== 'down';
+  const chosen = items.filter((i) => (i.draw === shield ? stance.shield : armed));
   return {
     behind: () => chosen.forEach((i) => i.z < -0.02 && i.draw()),
     front: () => chosen.forEach((i) => i.z >= -0.02 && i.draw()),
   };
+}
+
+/** Sparks, spells and stains, as soft round spots. */
+export function fightFx2D(
+  ctx: CanvasRenderingContext2D,
+  blobs: readonly Blob[],
+  place: (b: Blob) => P,
+  /** Pixels in a metre, and how much of the ground is seen: 0 from the side, 1 from above. */
+  ppm: number,
+  above: number,
+): void {
+  ctx.save();
+  for (const b of blobs) {
+    const p = place(b);
+    const r = Math.max(0.8, b.r * ppm);
+    ctx.globalAlpha = Math.max(0, Math.min(1, b.a));
+    ctx.globalCompositeOperation = b.glow ? 'screen' : 'source-over';
+    ctx.beginPath();
+    if (b.flat) ctx.ellipse(p.x, p.y, r, r * Math.max(0.3, above), 0, 0, Math.PI * 2);
+    else ctx.arc(p.x, p.y, b.glow ? r * 2.2 : r, 0, Math.PI * 2);
+    if (b.glow) {
+      const g = ctx.createRadialGradient(p.x, p.y, 0, p.x, p.y, r * 2.2);
+      g.addColorStop(0, '#ffffff');
+      g.addColorStop(0.28, b.c);
+      g.addColorStop(1, `${b.c}00`);
+      ctx.fillStyle = g;
+    } else ctx.fillStyle = b.c;
+    ctx.fill();
+  }
+  ctx.restore();
 }

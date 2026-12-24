@@ -5,7 +5,7 @@
   import { SLOTS } from '@lifesim/engine';
   import { actionView } from '../lib/shortcuts';
   import { workspace } from '../lib/workspace.svelte';
-  import { boutOf } from '@lifesim/bundled';
+  import { boutOf, isDead } from '@lifesim/bundled';
   import { commandFor } from '../lib/keys';
   import { isWalkableWorldMode, ui } from '../lib/ui.svelte';
   import KeysPop from './KeysPop.svelte';
@@ -21,6 +21,7 @@
   import Dock from './Dock.svelte';
   import GameLauncherPop from './GameLauncherPop.svelte';
   import LayoutPop from './LayoutPop.svelte';
+  import LifeEnded from './LifeEnded.svelte';
   import NeedPop from './NeedPop.svelte';
   import Pause from './Pause.svelte';
   import PersonPop from './PersonPop.svelte';
@@ -51,6 +52,10 @@
   });
   const dock = $derived(view.shortcuts.slice(0, workspace.shortcutCount));
   let visibleDockCount = $state(6);
+  const ended = $derived.by(() => {
+    session.version;
+    return !!session.game && isDead(session.game.player);
+  });
   const dockOptionKeys = $derived(dock.flatMap((s) => ('option' in s ? [s.option.key] : [])));
   const sceneActivities = $derived(
     workspace.activities === 'scene' ? view.activities.filter((a) => !dock.some((s) => 'activity' in s && s.activity.id === a.id)) : [],
@@ -249,6 +254,7 @@
   {#if ui.stage}<ActivityStageModal />{/if}
   {#if ui.multiplayerOpen}<MultiplayerModal onclose={() => ui.closeMultiplayer()} />{/if}
   <Dialog />
+  {#if ended}<LifeEnded />{/if}
 </div>
 
 <style>

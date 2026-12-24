@@ -41,7 +41,9 @@
   import { readyForWorldActivity, registerWorldChoreographyProbe, resolveWorldStage2DSideActors } from './world-choreography-bridge';
   import type { WorldPortal } from '../../lib/world/world-interfaces';
   import SpeechBubbles from './SpeechBubbles.svelte';
-  import { fightGear2D } from './paint-fight-2d';
+  import type { Blob } from '../../lib/world/fight-fx';
+  import { fightFx2D, fightGear2D } from './paint-fight-2d';
+  import { FALLEN_JOINTS, lyingYawDeg } from '../../lib/world/fallen-pose';
   import WorldStreetHud from './WorldStreetHud.svelte';
   import { paintAnimal } from './paint-animal-2d';
   import { splitAtNeck, type AnimalShape } from '../../lib/world/animal-body';
@@ -539,9 +541,9 @@
     else if (k === 'd' || e.key === 'ArrowRight') keysHeld.right = true;
     else if (e.key === 'Shift') keysHeld.sprint = true;
     else if (street.airKeys.press(e, street.flying)) return;
-    else if (k === 'e' && street.reach.length) {
+    else if (street.keyed(k)) {
       e.preventDefault();
-      use(street.reach[0]!);
+      use(street.keyed(k)!);
     } else if ((k === 'q' || k === 'r') && !e.ctrlKey && !e.metaKey) {
       const way = k === 'q' ? -1 : 1;
       if (e.repeat) turning = reducedMotionNow() ? 0 : way;
@@ -785,6 +787,12 @@
           lookFrom(heading() + (way * Math.PI) / 2);
         }
       }
+      // Two people fighting are seen side by side, not one behind the other.
+      if (rival && tilted < 0.8 && zone.kind === 'exterior' && help !== 'steady' && !swing && !turning && nowMs - turnedAt > 2500) {
+        const flat = turnPoint(rival.x - player.x, rival.z - player.z, turn);
+        const between = spun(spinAbout(offSquare(), 0, 0), flat.x, flat.z);
+        if (Math.abs(between.z) > Math.abs(between.x) * 1.4) lookFrom(heading() + (between.z > 0 ? 1 : -1) * (Math.PI / 2));
+      }
       const senseMoves = sense.step(
         {
           x: player.x,
@@ -893,7 +901,7 @@
       // Step back a little if that brings the far wall, and whoever works there, into view.
       if (!outside) s = Math.max(s * 0.88, Math.min(s, (ch - 60) / (lies.d * kz + WALL_HEIGHT * ky)));
       // Keep clear of the controls.
-      const covered = actPanelInsets(cw, ch, ui.narrow, !!partner, !!worldCtrl.duel);
+      const covered = actPanelInsets(cw, ch, ui.narrow, !!partner, worldCtrl.duel ? street.fight.height : 0);
       const vh = ch - closeUp * covered.bottom;
       let nearer = 1.45;
       // Room for both heads, and what they say above them.
@@ -1360,6 +1368,24 @@
         });
       }
 
+      if (worldCtrl.fx.busy) settling = true;
+      const blobs = worldCtrl.fx.blobs();
+      if (blobs.length) {
+        const place = (b: Blob) => {
+          const flat = turnPoint(b.x, b.z, turn);
+          const p = spun(spin, flat.x, flat.z);
+          return { x: projX(proj, p.x), y: projY(proj, lift(flat.x, flat.z) + b.y, p.z), z: p.z };
+        };
+        const draw = (list: Blob[]) => () => fightFx2D(ctx, list, place, s, kz);
+        for (const flat of [true, false]) {
+          const some = blobs.filter((b) => !!b.flat === flat);
+          if (!some.length) continue;
+          const z = Math[flat ? 'min' : 'max'](...some.map((b) => turnPoint(b.x, b.z, turn).z)) + (flat ? -0.3 : 0.5);
+          const mid = turnPoint(some[0]!.x, some[0]!.z, turn);
+          layers.push({ ...solid({ x: mid.x, z, w: 0.4, d: 0.05 }, 0, flat ? 0.05 : 1.7), z, draw: draw(some) });
+        }
+      }
+
       const illustration = illustrationForFlatStyle('auto', art.render);
       const nextHits: WorldActorHit2D[] = [];
       const actorLabels: { actor: WorldStageActor; px: number; y: number; selected: boolean }[] = [];
@@ -1391,7 +1417,8 @@
         const land = projY(proj, actor.floorY, at.z);
         if (ax < -figureH || ax > cw + figureH || feet < -20 || feet > ch + figureH || (outside && landEnds && at.z < zEnd)) continue;
         const selected = actor.id === selectedNpcId;
-        const wantDeg = figureYawDeg(tilted, actor.yawRad + (spin?.a ?? 0), !lean);
+        const facesDeg = figureYawDeg(tilted, actor.yawRad + (spin?.a ?? 0), !lean);
+        const wantDeg = actor.fallen ? lyingYawDeg(facesDeg) : facesDeg;
         const hadDeg = facings.get(actor.id);
         let yawDeg = wantDeg;
         if (hadDeg !== undefined && !reducedMotionNow()) {
@@ -1421,6 +1448,7 @@
             showVitalsFx: true,
             elapsedSeconds: animElapsed,
             animationState: { bodyLoop },
+            ...(actor.fallen ? { liveJoints3D: FALLEN_JOINTS, stageMetres: true } : {}),
             ...(actor.held ? { liveJoints3D: actor.fight?.body.joints ?? jointsFromPose(actor.pose), stageMetres: true } : {}),
           });
         const placed = (mode: 'chibi' | 'anime') => {
@@ -1442,7 +1470,7 @@
             ctx.beginPath();
             const small = 1 / (1 + above * 0.12);
             ctx.globalAlpha = Math.max(0.35, small);
-            ctx.ellipse(ax, land, 0.27 * s * small, Math.max(4, 0.17 * s * Math.min(1, kz + 0.1)) * small, 0, 0, Math.PI * 2);
+            ctx.ellipse(ax, land, (actor.fallen ? 0.85 : 0.27) * s * small, Math.max(4, 0.17 * s * Math.min(1, kz + 0.1)) * small, 0, 0, Math.PI * 2);
             ctx.fill();
             ctx.globalAlpha = 1;
             const ring = selected ? 1 : actor.isPlayer ? Math.max(0, Math.min(1, (tilted - 0.2) * 5)) : 0;

@@ -47,6 +47,8 @@ export interface WorldStageActor {
   held: boolean;
   /** Sword and shield in hand. */
   fight?: { body: FightBody; stance: Stance };
+  /** Lying where they fell. */
+  fallen?: boolean;
   palette: RigPalette;
   age: number;
   speciesModel: string;
@@ -389,6 +391,7 @@ export function projectWorldStageSnapshot(params: {
       speedMps: a.speedMps ?? 0,
       ...(a.doing ? { doing: a.doing } : {}),
       ...(fight ? { fight } : {}),
+      ...(a.motion === 'fallen' ? { fallen: true } : {}),
     };
   });
 

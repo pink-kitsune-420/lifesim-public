@@ -19,6 +19,7 @@
   import type { Interactable } from '../../lib/world/interactables';
   import AnimalCare from './AnimalCare.svelte';
   import FightHud from './FightHud.svelte';
+  import SpellBook from './SpellBook.svelte';
   import PutPicker from './PutPicker.svelte';
   import { StreetState } from '../../lib/world/street.svelte';
   import { WorldController } from '../../lib/world/world-controller';
@@ -442,11 +443,11 @@
         {/each}
       </div>
     {/if}
-    {#if street.fight.view}<FightHud fight={street.fight} compact />{:else if street.putting}<PutPicker
+    {#if street.fight.view}<FightHud fight={street.fight} compact />{:else if street.magic}<SpellBook
         {street}
         compact
-      />{:else if street.caring}<AnimalCare {street} compact />{/if}
-    {#if around.length > 0 && !showHistory && !street.putting && !street.caring && !street.fight.view}
+      />{:else if street.putting}<PutPicker {street} compact />{:else if street.caring}<AnimalCare {street} compact />{/if}
+    {#if around.length > 0 && !showHistory && !street.putting && !street.caring && !street.magic && !street.fight.view}
       <div class="vn-around" role="group" aria-label="Around you">
         {#each around as thing (thing.id)}
           <button

@@ -1,17 +1,22 @@
 import * as THREE from 'three';
 import type { JointWorldMap } from '../rig3d/rig3d-types';
-import { fist, outOf, SHIELD_COLORS, SHIELD_R, swordColors, type FightBody, type Stance, type V3 } from './fight-body';
+import type { Blob } from './fight-fx';
+import { fist, outOf, SHIELD_COLORS, SHIELD_R, STAFF_BEHIND, STAFF_COLOR, swordColors, type FightBody, type Stance, type V3 } from './fight-body';
 import { buildPartsMesh, disposeParts, type WorldMaterials } from './prop-mesh';
 import type { PropPart } from './prop-parts';
 
 /** Standing on its pommel, the hand at the origin. */
-function swordParts(weapon: Stance['weapon']): PropPart[] {
+function swordParts({ weapon, hold }: Stance): PropPart[] {
+  if (weapon.look === 'none') return [];
+  if (hold === 'staff') return [{ s: 'cyl', x: 0, y: -STAFF_BEHIND, z: 0, w: 0.034, h: STAFF_BEHIND + weapon.reach, d: 0.034, c: STAFF_COLOR }];
   const c = swordColors(weapon.look);
   const box = (y: number, w: number, h: number, d: number, col: string): PropPart => ({ s: 'box', x: 0, y, z: 0, w, h, d, c: col });
+  // Room for both hands.
+  const back = hold === 'two' ? 0.14 : 0;
   const wide = weapon.look === 'wood' ? 0.05 : 0.046;
   return [
-    box(-0.07, 0.03, 0.14, 0.03, c.grip),
-    { s: 'ball', x: 0, y: -0.12, z: 0, w: 0.055, h: 0.055, d: 0.055, c: c.pommel },
+    box(-0.07 - back, 0.03, 0.14 + back, 0.03, c.grip),
+    { s: 'ball', x: 0, y: -0.12 - back, z: 0, w: 0.055, h: 0.055, d: 0.055, c: c.pommel },
     box(0.07, 0.2, 0.028, 0.035, c.guard),
     box(0.095, wide, weapon.reach - 0.2, 0.018, c.blade),
     box(weapon.reach - 0.105, wide * 0.6, 0.08, 0.016, c.blade),
@@ -55,19 +60,20 @@ export class FightGear3D {
     for (const a of armed) {
       const { rElbow, rWrist, lElbow, lWrist } = a.joints;
       if (!rElbow || !rWrist || !lElbow || !lWrist) continue;
-      const key = `${a.stance.weapon.look}|${a.stance.weapon.reach}`;
+      const key = `${a.stance.weapon.look}|${a.stance.weapon.reach}|${a.stance.hold}`;
       let g = this.held.get(a.id);
       if (g && g.key !== key) {
         this.drop(a.id);
         g = undefined;
       }
       if (!g) {
-        g = { key, sword: this.make(swordParts(a.stance.weapon)), shield: this.make(SHIELD_PARTS) };
+        g = { key, sword: this.make(swordParts(a.stance)), shield: this.make(SHIELD_PARTS) };
         this.held.set(a.id, g);
       }
       this.put(g.sword, fist(rElbow, rWrist), a.body.blade, a.at.yawRad);
       this.put(g.shield, fist(lElbow, lWrist, 0.05), a.body.face, a.at.yawRad);
       g.shield.visible = a.stance.shield;
+      g.sword.visible = a.stance.phase !== 'down';
     }
   }
 
@@ -96,5 +102,79 @@ export class FightGear3D {
 
   clear(): void {
     for (const id of [...this.held.keys()]) this.drop(id);
+  }
+}
+
+const MOST = 160;
+/** The same sparks, spells and stains, in 3D: soft round sprites, and flat spots for what lies on the ground. */
+export class FightFx3D {
+  readonly group = new THREE.Group();
+  private readonly spot: THREE.Texture;
+  private readonly pool: THREE.Sprite[] = [];
+  private readonly flats: THREE.Mesh<THREE.CircleGeometry, THREE.MeshBasicMaterial>[] = [];
+  private readonly disc = new THREE.CircleGeometry(1, 14).rotateX(-Math.PI / 2);
+
+  constructor() {
+    this.group.name = 'fight_fx';
+    const n = 32;
+    const px = new Uint8Array(n * n * 4);
+    for (let i = 0; i < n * n; i++) {
+      const d = Math.hypot((i % n) - 15.5, Math.floor(i / n) - 15.5) / 15.5;
+      px.set([255, 255, 255, Math.round(255 * Math.max(0, 1 - d) ** 1.4)], i * 4);
+    }
+    this.spot = new THREE.DataTexture(px, n, n);
+    this.spot.needsUpdate = true;
+  }
+
+  /** `groundAt`: the height of the ground there, which their own heights are above. */
+  update(blobs: readonly Blob[], groundAt: (x: number, z: number) => number): void {
+    let [s, f] = [0, 0];
+    for (const b of blobs.slice(-MOST)) {
+      const y = groundAt(b.x, b.z) + b.y;
+      if (b.flat) {
+        const m = (this.flats[f++] ??= this.flat());
+        m.visible = true;
+        m.position.set(b.x, y, b.z);
+        m.scale.setScalar(b.r);
+        m.material.color.set(b.c);
+        m.material.opacity = b.a;
+        continue;
+      }
+      const m = (this.pool[s++] ??= this.sprite());
+      m.visible = true;
+      m.position.set(b.x, y, b.z);
+      m.scale.setScalar(b.r * (b.glow ? 5 : 2.6));
+      m.material.color.set(b.c);
+      m.material.opacity = Math.max(0, Math.min(1, b.a));
+      const blending = b.glow ? THREE.AdditiveBlending : THREE.NormalBlending;
+      if (m.material.blending !== blending) {
+        m.material.blending = blending;
+        m.material.needsUpdate = true;
+      }
+    }
+    for (const m of this.pool.slice(s)) m.visible = false;
+    for (const m of this.flats.slice(f)) m.visible = false;
+  }
+
+  private sprite(): THREE.Sprite {
+    const m = new THREE.Sprite(new THREE.SpriteMaterial({ map: this.spot, transparent: true, depthWrite: false }));
+    m.userData.skipFlat2D = true;
+    this.group.add(m);
+    return m;
+  }
+  private flat() {
+    const mat = new THREE.MeshBasicMaterial({ transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2 });
+    const m = new THREE.Mesh(this.disc, mat);
+    m.userData.skipFlat2D = true;
+    this.group.add(m);
+    return m;
+  }
+
+  dispose(): void {
+    for (const m of [...this.pool, ...this.flats]) m.material.dispose();
+    this.disc.dispose();
+    this.spot.dispose();
+    this.group.clear();
+    this.pool.length = this.flats.length = 0;
   }
 }

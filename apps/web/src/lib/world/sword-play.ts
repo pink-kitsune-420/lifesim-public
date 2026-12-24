@@ -1,4 +1,4 @@
-import { theirGuard, theirStroke, type Blow, type BoutSide, type Guard, type Stroke, type Trick } from '@lifesim/bundled';
+import { theirGuard, theirStroke, type Blow, type BoutEnding, type BoutSide, type Guard, type Stroke, type Trick } from '@lifesim/bundled';
 import type { FightPhase, Hold, Stance } from './fight-body';
 
 // The live side of a bout: who is winding up, who has a shield where, and when a stroke gets there. It only keeps
@@ -51,7 +51,7 @@ export interface PlaySetup {
   /** A stroke got there: ask the game what came of it. Null when they had no breath for it. */
   land(by: BoutSide, stroke: Stroke, guard: Guard, timing: number, rested: number): Blow | null;
   /** Something other than a stroke is done: metres it pushes the other one back, and whether that ended it. */
-  trick?(by: BoutSide, trick: Trick, rested: number): { push?: number; over?: boolean } | null;
+  trick?(by: BoutSide, trick: Trick, rested: number): { push?: number; over?: BoutEnding } | null;
   /** What they would rather do than strike, if anything. */
   theirTrick?(roll: number): Trick | null;
 }
@@ -107,8 +107,12 @@ export class SwordPlay {
     this.raise(s, 'none');
   }
 
-  /** It is over for one of them, and they go down. */
-  fall(side: BoutSide): void {
+  /** Out of it, and not only on their knees. */
+  lies: BoutSide | null = null;
+
+  /** It is over for one of them, and they go down. Whoever yields stays on their knees. */
+  fall(side: BoutSide, yields = false): void {
+    if (!yields) this.lies = side;
     this.go(this[side], 'down', 0.8);
     this[side].guard = 'none';
     this.done = true;
@@ -227,7 +231,7 @@ export class SwordPlay {
         this.shoved[to] = res.push;
         this.go(this[to], 'reel', REEL);
       }
-      if (res?.over) this.fall(to);
+      if (res?.over) this.fall(to, res.over === 'yields');
     } else {
       this.go(s, 'ready', 0);
       if (s.guard === 'step') s.guard = 'none';
@@ -263,7 +267,7 @@ export class SwordPlay {
       this.wait = 0.05;
     }
     if (blow.winner) this.done = true;
-    if (blow.winner && this.set.real) this.fall(blow.winner === 'you' ? 'them' : 'you');
+    if (blow.winner && this.set.real) this.fall(blow.winner === 'you' ? 'them' : 'you', blow.ending === 'yields');
   }
 
   private pause(): number {

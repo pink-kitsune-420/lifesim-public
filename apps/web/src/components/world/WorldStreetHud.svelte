@@ -2,6 +2,7 @@
   import AnimalCare from './AnimalCare.svelte';
   import FightHud from './FightHud.svelte';
   import PutPicker from './PutPicker.svelte';
+  import SpellBook from './SpellBook.svelte';
   import { session } from '../../lib/session.svelte';
   import type { Interactable } from '../../lib/world/interactables';
   import type { StreetState } from '../../lib/world/street.svelte';
@@ -30,6 +31,9 @@
 <div class="reach">
   {#if !street.fight.view}
     <div class="street-bar" role="group" aria-label="Getting around">
+      {#if street.caster && !street.riding && !street.flying}
+        <button type="button" onclick={() => (street.magic ? (street.magic = null) : street.openSpells())}>Spells</button>
+      {/if}
       {#if !street.riding && !street.flying}
         <button type="button" disabled={!!street.air.jump} title={street.air.jump ?? 'Jump (Space)'} onclick={() => keys.tapJump()}>Jump</button>
       {/if}
@@ -67,22 +71,23 @@
       {/if}
     </div>
   {/if}
-  {#if street.fight.view}<FightHud fight={street.fight} />{:else if street.putting}<PutPicker {street} />{:else if street.caring}<AnimalCare
+  {#if street.fight.view}<FightHud fight={street.fight} />{:else if street.magic}<SpellBook {street} />{:else if street.putting}<PutPicker
       {street}
-    />{/if}
+    />{:else if street.caring}<AnimalCare {street} />{/if}
   <div class="prompts">
     {#if notice}<div class="notice" role="status">{notice}</div>{/if}
-    {#each street.putting || street.caring || street.fight.view ? [] : prompts as thing, i (thing.id)}
+    {#each street.putting || street.caring || street.magic || street.fight.view ? [] : prompts as thing (thing.id)}
       <div class="prompt" data-testid={thing.kind === 'door' || thing.kind === 'station' ? `world-${thing.kind}-prompt` : 'world-prompt'}>
         <span>
           <strong>{thing.label}</strong>
           {#if thing.blocked ?? thing.detail}<small>{thing.blocked ?? thing.detail}</small>{/if}
         </span>
         <button type="button" class="primary" disabled={!!thing.blocked || (going && thing.kind === 'door')} onclick={() => onUse(thing)}>
-          {#if i === 0}<span class="kbd" aria-hidden="true">[E]</span>{/if}
+          {#if thing === street.keyed('e')}<span class="kbd" aria-hidden="true">[E]</span>
+          {:else if thing === street.keyed('x')}<span class="kbd" aria-hidden="true">[X]</span>{/if}
           {thing.verb}
         </button>
-        {#if thing.more}<button type="button" onclick={() => street.care(thing.target!)}>More…</button>{/if}
+        {#if thing.more}<button type="button" onclick={() => street.more(thing)}>{thing.more}</button>{/if}
       </div>
     {/each}
   </div>

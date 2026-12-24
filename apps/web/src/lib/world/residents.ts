@@ -204,7 +204,7 @@ export class Residents {
         const was = this.people.get(c.id)?.actor;
         at = { x: was?.x ?? at.x, z: was?.z ?? at.z, yaw: was?.yawRad ?? at.yaw };
         posture = 'lie';
-        motion = 'sleeping';
+        motion = 'fallen';
         doing = down.how === 'dead' ? 'dead' : 'out cold';
       }
       if (!at || Math.hypot(at.x - me.x, at.z - me.z) > SIGHT) continue;
@@ -229,6 +229,12 @@ export class Residents {
       forwardSpeedMps: 0,
       distanceDeltaM: 0,
     });
+  }
+
+  /** Someone is here now, whatever the game last said. */
+  put(id: string, at: { x: number; z: number; yawRad: number }): void {
+    const r = this.people.get(id);
+    if (r) Object.assign(r.actor, { x: at.x, z: at.z, yawRad: at.yawRad });
   }
 
   /** Move everyone a little closer to where the game says they are. */

@@ -57,7 +57,7 @@
   import { companyHere, sharedRoomId, shareWhereabouts } from '../lib/world/company';
   import { actPanelInsets } from '../lib/world/act-panel';
   import { ActProps3D } from '../lib/world/act-props-3d';
-  import { FightGear3D, type Armed } from '../lib/world/fight-gear';
+  import { FightFx3D, FightGear3D, type Armed } from '../lib/world/fight-gear';
   import { fightBody, outOf, type FightBody } from '../lib/world/fight-body';
   import { LooseThings3D } from '../lib/world/loose-things-3d';
   import { ShadowsBelow } from '../lib/world/shadows-below';
@@ -593,6 +593,7 @@
     rig.setHandIkTarget?.('right', holding ? rightHand : null);
   }
   const fightGear = new FightGear3D();
+  const fightFx = new FightFx3D();
   let armed: Armed[] = [];
   /** Take up a fighting stance: the body from the pose, and both hands to where sword and shield are. */
   function takeStance(rig: Rig3DInstance, who: WorldActorState): FightBody {
@@ -1076,9 +1077,9 @@
       statusNotice = 'Camera reset.';
     } else if (e.key === '+' || e.key === '=') zoomBy(1 / 1.15);
     else if (e.key === '-') zoomBy(1.15);
-    else if (k === 'e' && street.reach.length) {
+    else if (street.keyed(k)) {
       e.preventDefault();
-      use(street.reach[0]!);
+      use(street.keyed(k)!);
     }
   }
 
@@ -1461,6 +1462,8 @@
       syncSecondaryActors(secondary, animDt, animElapsed);
       if (worldMats) fightGear.update(armed, worldMats);
       if (fightGear.group.parent !== scene) scene.add(fightGear.group);
+      fightFx.update(worldCtrl.fx.blobs(), (x, z) => worldCtrl!.groundAt(x, z));
+      if (fightFx.group.parent !== scene) scene.add(fightFx.group);
       if (session.game) {
         syncWorldStage3DChoreography(session.game.player.id, playerRig, actorRigs, animDt, player.roomId);
       }
@@ -1506,7 +1509,7 @@
       for (const cam of [perspCam, orthoCam]) {
         if (closeUp > 0) {
           // Centre on the part of the view the controls leave free.
-          const covered = actPanelInsets(cw, ch, ui.narrow, !!partner, !!worldCtrl.duel);
+          const covered = actPanelInsets(cw, ch, ui.narrow, !!partner, worldCtrl.duel ? street.fight.height : 0);
           cam.setViewOffset(cw, ch, (closeUp * covered.right) / 2, (closeUp * covered.bottom) / 2, cw, ch);
         } else if (cam.view?.enabled) cam.clearViewOffset();
       }
@@ -1593,6 +1596,7 @@
     animals3D.clear();
     actProps3D.clear();
     fightGear.clear();
+    fightFx.dispose();
     freeWorldHydratedPolish(worldHydratedPolish);
     worldHydratedPolish = [];
     clearOverlay2DSurface(overlayCanvasEl);

@@ -18,12 +18,17 @@ import {
   vehiclesOf,
   type PutChoice,
   type Surface,
+  focusOf,
+  magicThemeOf,
+  spellHere,
+  spellsOf,
 } from '@lifesim/bundled';
 import { session } from '../session.svelte';
 import { ui } from '../ui.svelte';
 import { caveBehind, describeDoor, interactablesNear, type Interactable } from './interactables';
 import { mountSpec, rideBlocked, rideSpecOf, type LooseThing } from './street-things';
 import { AirKeys } from './air-keys';
+import type { FxKind } from './fight-fx';
 import { FightState } from './fight.svelte';
 import { reachTo } from './surfaces';
 import { availableRides, tripOptions, type RideSpec } from './vehicles';
@@ -60,6 +65,14 @@ const FETCH_M = 6;
 /** Standing on open-air ground this long means you're visiting, not passing. */
 const SETTLE_MS = 1500;
 
+export interface SpellChoices {
+  /** Who or what teaches them; null for casting. */
+  teacher: string | null;
+  title: string;
+  note: string;
+  choices: { key: string; label: string; note: string; reason: string | null; tint?: string; look?: string; on?: string }[];
+}
+
 /**
  * What the player can do from here, for whichever stage is on screen. Every view shares this, so leaving a
  * building, entering a venue or picking something up means the same thing in each of them.
@@ -80,6 +93,10 @@ export class StreetState {
 
   /** The animal being looked after, and what can be done for it. */
   caring = $state.raw<Care | null>(null);
+  /** Spells to choose from: to learn here, or to cast. */
+  magic = $state.raw<SpellChoices | null>(null);
+  /** They know a spell or two. */
+  caster = $state(false);
   private caredFor = -1;
 
   /** Whether they can jump and fly right now, or why not; no `fly` for those who never can. */
@@ -99,6 +116,7 @@ export class StreetState {
   private checkedFor = '';
   private ridesFor = '';
   private airFor = -1;
+  private magicFor = -1;
   private wanted: { id: string; use: (i: Interactable) => void } | null = null;
   private ground: { placeId: string; since: number; done: boolean } | null = null;
 
@@ -134,8 +152,12 @@ export class StreetState {
     if (this.speedKmh !== kmh) this.speedKmh = kmh;
 
     if (!this.everything) this.updateAir(ctrl);
+    const caster = spellsOf(game, game.player.id).length > 0;
+    if (this.caster !== caster) this.caster = caster;
     this.fight.update(ctrl);
     if (this.fight.view && this.caring) this.caring = null;
+    if (this.fight.view && this.magic) this.magic = null;
+    if (this.magic && this.magicFor !== session.version) this.openSpells(this.magic.teacher);
 
     // Looking around costs little, but not every frame is needed. People move about, so look again now and then.
     const now = performance.now();
@@ -263,6 +285,7 @@ export class StreetState {
     else if (i.kind === 'animal') void this.tendAnimal(`animals.pet||${i.target}`, i.target!);
     else if (i.kind === 'spar') void this.spar(i.target!);
     else if (i.kind === 'foe') void this.spar(i.target!, 'combat.fight');
+    else if (i.kind === 'teach') this.openSpells(i.target!);
     else if (i.kind === 'surface') this.choosePut(i.surface!);
     else if (i.kind === 'seat') this.ctrl?.sitAt(i.x, i.z);
     return true;
@@ -332,6 +355,79 @@ export class StreetState {
     try {
       this.record();
       const res = await session.perform(`${action}||${foe}`);
+      if (!res.ok) this.notice = res.reason ?? 'Not now.';
+    } finally {
+      this.busy = false;
+    }
+  }
+
+  /** What a key does right here: E for the first thing in reach, X to start a real fight, which E never does. */
+  keyed(key: string): Interactable | null {
+    if (this.fight.view || (key !== 'e' && key !== 'x')) return null;
+    return this.reach.find((i) => (i.kind === 'foe') === (key === 'x')) ?? null;
+  }
+
+  /** The other thing to do about something in reach. */
+  async more(i: Interactable): Promise<void> {
+    if (i.kind === 'animal') return this.care(i.target!);
+    if (i.kind !== 'foe' || this.busy) return;
+    this.busy = true;
+    try {
+      this.record();
+      const res = await session.perform('combat.pay');
+      if (!res.ok) this.notice = res.reason ?? 'Not now.';
+    } finally {
+      this.busy = false;
+    }
+  }
+
+  /** What a teacher or a book has to teach, or with no teacher, what they can cast here and on whom. */
+  openSpells(teacher: string | null = null): void {
+    const game = session.game;
+    if (!game) return;
+    this.record();
+    this.magicFor = session.version;
+    const theme = magicThemeOf(game);
+    const choices = game
+      .options(game.player.id, { action: teacher ? 'magic.learn' : 'magic.cast' })
+      .filter((o) => !teacher || o.variant?.startsWith(`${teacher}>`))
+      .map((o) => {
+        const [a, b] = (o.variant ?? '').split('>') as [string, string];
+        const spell = spellHere(game, teacher ? b : a);
+        return {
+          key: o.key,
+          label: o.label.replace(/^(Cast|Learn) a spell[:,]? */, ''),
+          note: spell?.description ?? '',
+          reason: o.enabled ? null : (o.reason ?? 'Not now.'),
+          tint: spell?.tint,
+          look: spell?.look,
+          on: teacher ? undefined : b,
+        };
+      });
+    // Learned the last of it.
+    if (teacher && !choices.length) this.magic = null;
+    else
+      this.magic = {
+        teacher,
+        title: teacher ? 'Learn a spell' : theme.craft,
+        note: `${theme.energy}: ${Math.round(focusOf(game, game.player.id))} of 100`,
+        choices,
+      };
+  }
+
+  async doSpell(c: SpellChoices['choices'][number]): Promise<void> {
+    const { ctrl } = this;
+    if (!session.game || !ctrl || this.busy || session.timedActivity) return;
+    this.busy = true;
+    try {
+      this.record();
+      const me = ctrl.getPlayer();
+      const on = c.on === session.game.player.id ? me : ctrl.getNpcsPresent().find((n) => n.id === c.on);
+      if (on) {
+        const hand = { x: me.x + Math.sin(me.yawRad) * 0.5, y: 1.4, z: me.z + Math.cos(me.yawRad) * 0.5 };
+        ctrl.fx.add((c.look ?? 'glow') as FxKind, hand, { x: on.x, y: c.look === 'glow' ? 0 : 1.1, z: on.z }, c.tint);
+      }
+      const res = await session.perform(c.key);
       if (!res.ok) this.notice = res.reason ?? 'Not now.';
     } finally {
       this.busy = false;

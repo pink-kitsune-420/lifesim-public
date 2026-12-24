@@ -127,6 +127,7 @@ export {
   bloodOf,
   boutOf,
   BREATH_A_SECOND,
+  CLEARS_A_SECOND,
   endBout,
   finishBout,
   foeName,
@@ -174,7 +175,7 @@ export {
   type Trick,
   type Stroke,
 } from '@lifesim/mod-combat';
-export { cursesOn, focusOf, lessonsHere, rarityOf as magicRarity, spellsOf, themeOf as magicThemeOf } from '@lifesim/mod-magic';
+export { cursesOn, focusOf, spellHere, lessonsHere, rarityOf as magicRarity, spellsOf, themeOf as magicThemeOf } from '@lifesim/mod-magic';
 export { activeStory, storylets } from '@lifesim/mod-story';
 export {
   activeTalk,

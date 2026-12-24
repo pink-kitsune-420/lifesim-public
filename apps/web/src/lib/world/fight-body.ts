@@ -273,6 +273,9 @@ export const outOf = (p: V3, at: { x: number; y: number; z: number; yawRad: numb
 const WOOD = { blade: '#c79a5e', guard: '#7a5230', grip: '#4a3424', pommel: '#7a5230' };
 const STEEL = { blade: '#cfd6de', guard: '#8d7a4a', grip: '#3b2a22', pommel: '#8d7a4a' };
 export const swordColors = (look: Stance['weapon']['look']) => (look === 'wood' ? WOOD : STEEL);
+export const STAFF_COLOR = '#8a6238';
+/** How far a staff goes on behind the leading hand. */
+export const STAFF_BEHIND = 0.75;
 export const SHIELD_R = 0.31;
 export const SHIELD_COLORS = { rim: '#5b4632', face: '#8c2f35', band: '#d9b45c', boss: '#9aa3ad' };
 

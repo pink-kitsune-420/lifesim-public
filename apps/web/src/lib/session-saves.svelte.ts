@@ -213,6 +213,30 @@ export abstract class SessionSaves {
     return id;
   }
 
+  private beforeId(): string | null {
+    return this.slotId && !this.isSaveIsolated() ? `${this.slotId}-before` : null;
+  }
+  /** Keep how things are now, next to the life itself, in case it goes very wrong. There is only ever one of these. */
+  async keepBefore(): Promise<void> {
+    const id = this.beforeId();
+    if (!id || !(await this.save())) return;
+    await this.store.copy(this.slotId!, id, `${this.slotName} (before the fight)`);
+    await this.refreshSlots();
+  }
+  /** Whether there is a moment before it to go back to. */
+  async hasBefore(): Promise<boolean> {
+    const id = this.beforeId();
+    return !!id && !!(await this.store.meta(id));
+  }
+  /** Go on from there, as if it had not happened. */
+  async goBefore(): Promise<boolean> {
+    const [id, name, before] = [this.slotId, this.slotName, this.beforeId()];
+    if (!id || !before) return false;
+    await this.writing;
+    await this.store.copy(before, id, name);
+    return this.open(id);
+  }
+
   exportSave() {
     if (!this.game) return;
     recordWorldPosition(this.game);

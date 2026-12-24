@@ -5,13 +5,14 @@
   // The bout that is on: the score, both people's breath, and a button for each move. The same in every view.
   let { fight, compact = false }: { fight: FightState; compact?: boolean } = $props();
 
-  const STROKES: { id: Stroke; label: string; key: string }[] = [
-    { id: 'high', label: 'High', key: 'J' },
-    { id: 'side', label: 'Side', key: 'K' },
-    { id: 'low', label: 'Low', key: 'L' },
-    { id: 'thrust', label: 'Thrust', key: 'I' },
+  const STROKES: { id: Stroke; key: string }[] = [
+    { id: 'high', key: 'J' },
+    { id: 'side', key: 'K' },
+    { id: 'low', key: 'L' },
+    { id: 'thrust', key: 'I' },
   ];
-  const COMING: Record<Stroke, string> = { high: 'High!', side: 'From the side!', low: 'Low!', thrust: 'Thrust!' };
+  /** Where it is coming from matters more than what it is called. */
+  const FROM: Record<Stroke, string> = { high: 'high', side: 'from the side', low: 'low', thrust: 'straight at you' };
   /** Up for as long as it is held. */
   const held = (guard: 'shield-high' | 'shield-low') => ({
     onpointerdown: (e: PointerEvent) => {
@@ -28,37 +29,55 @@
 
 {#if fight.view}
   {@const v = fight.view}
-  <div class="fight" class:compact role="group" aria-label="Sparring with {v.foe}" data-testid="fight">
+  <div
+    class="fight"
+    class:compact
+    role="group"
+    aria-label="{v.real ? 'Fighting' : 'Sparring with'} {v.foe}"
+    data-testid="fight"
+    bind:clientHeight={fight.height}
+  >
     <div class="score">
       <div class="side">
         <span>
           You {#if v.to}<strong>{v.touches.you}</strong>{/if}
         </span>
         <meter min="0" max="100" low="20" high="45" optimum="100" value={v.breath.you} aria-label="Your breath: {v.breath.you} of 100"></meter>
+        {#if v.real}{@render state('you', 'Your')}{/if}
       </div>
-      <small class="to">{v.to ? `First to ${v.to}` : `${v.touches.you} ${v.touches.you === 1 ? 'hit' : 'hits'}`}</small>
-      {#if v.to}
+      <small class="to">
+        {v.real ? 'In earnest' : v.to ? `First to ${v.to}` : `${v.touches.you} ${v.touches.you === 1 ? 'hit' : 'hits'}`}
+      </small>
+      {#if v.to || v.real}
         <div class="side them">
-          <span><strong>{v.touches.them}</strong> {v.foe.split(' ')[0]}</span>
+          <span>
+            {#if v.to}<strong>{v.touches.them}</strong>{/if}
+            {v.foe.split(' ')[0]}
+          </span>
           <meter min="0" max="100" low="20" high="45" optimum="100" value={v.breath.them} aria-label="{v.foe}'s breath: {v.breath.them} of 100"
           ></meter>
+          {#if v.real}{@render state('them', `${v.foe}'s`)}{/if}
         </div>
       {/if}
-      <button type="button" class="stop" onclick={() => fight.stop()}>Stop</button>
+      <button type="button" class="stop" onclick={() => fight.stop()}>{v.real ? 'Run' : 'Stop'}</button>
     </div>
-    <p class="said" class:coming={v.coming}>
-      {v.coming ? COMING[v.coming] : v.said || (v.live ? (v.to ? 'Watch the sword, not the eyes.' : 'It won’t hit back.') : ' ')}
+    <p class="said" class:coming={v.coming || v.casting}>
+      {v.coming
+        ? `${v.coming.label}, ${FROM[v.coming.stroke]}!`
+        : v.casting
+          ? `Casting: ${v.casting}. Hit them, and it is spoiled!`
+          : v.said || (v.live ? (v.to || v.real ? 'Watch the hands, not the eyes.' : 'It won’t hit back.') : ' ')}
     </p>
     <div class="moves">
       {#each STROKES as s (s.id)}
         <button type="button" onclick={() => fight.strike(s.id)}>
-          {s.label}{#if v.live}<kbd aria-hidden="true">{s.key}</kbd>{/if}
+          {v.strokes[s.id]}{#if v.live}<kbd aria-hidden="true">{s.key}</kbd>{/if}
         </button>
       {/each}
-      {#if v.to}
+      {#if v.to || v.real}
         {#if v.live}
-          <button type="button" title="Hold" {...held('shield-high')}>Shield up<kbd aria-hidden="true">F</kbd></button>
-          <button type="button" title="Hold" {...held('shield-low')}>Shield low<kbd aria-hidden="true">C</kbd></button>
+          <button type="button" title="Hold" {...held('shield-high')}>{v.guards[0]}<kbd aria-hidden="true">F</kbd></button>
+          <button type="button" title="Hold" {...held('shield-low')}>{v.guards[1]}<kbd aria-hidden="true">C</kbd></button>
         {:else}
           <button type="button" onclick={() => fight.guard('shield-high', true)}>Guard</button>
         {/if}
@@ -66,15 +85,52 @@
           Step back{#if v.live}<kbd aria-hidden="true">Space</kbd>{/if}
         </button>
       {/if}
+      {#if v.styles.length > 1}
+        <select
+          aria-label="Way of fighting"
+          value={v.style}
+          onchange={(e) => {
+            fight.style(e.currentTarget.value);
+            e.currentTarget.value = fight.view?.style ?? '';
+            e.currentTarget.blur();
+          }}
+        >
+          {#each v.styles as s (s.id)}
+            <option value={s.id} disabled={!!s.reason} title={s.reason}>{s.label}</option>
+          {/each}
+        </select>
+      {/if}
     </div>
+    {#if v.tricks.length}
+      <div class="moves tricks" role="group" aria-label="Spells">
+        {#if v.focus}<small>{v.focus.label}: {v.focus.left}</small>{/if}
+        {#each v.tricks as t, i (t.key)}
+          <button type="button" style:--tint={t.tint} disabled={!!t.reason} title={t.reason ?? `Costs ${t.note}`} onclick={() => fight.trick(t.key)}>
+            {t.label}{#if v.live && i < 9}<kbd aria-hidden="true">{i + 1}</kbd>{/if}
+          </button>
+        {/each}
+      </div>
+    {/if}
   </div>
 {/if}
+
+{#snippet state(side: 'you' | 'them', whose: string)}
+  {@const v = fight.view!}
+  <div class="state">
+    <meter min="0" max="100" low="45" high="75" optimum="0" value={v.dazed[side]} aria-label="{whose} head: {v.dazed[side]} of 100 dazed"></meter>
+    <small>
+      {v.dazed[side] >= 70 ? 'Reeling' : v.dazed[side] >= 35 ? 'Dazed' : 'Clear-headed'}{#if v.blood[side] < 96}, <span class="blood">
+          {v.blood[side] < 70 ? 'bleeding badly' : 'bleeding'}
+        </span>{/if}
+    </small>
+  </div>
+{/snippet}
 
 <style>
   .fight {
     pointer-events: auto;
-    width: min(100%, 40rem);
-    padding: 0.35rem 0.6rem 0.45rem;
+    width: min(100%, 56rem);
+    padding: 0.3rem 0.6rem 0.4rem;
     border: 1px solid var(--sodium);
     border-radius: 10px;
     background: color-mix(in srgb, var(--sunken) 90%, transparent);
@@ -126,9 +182,21 @@
   .moves button {
     min-height: 2.1rem;
     padding: 0.2rem 0.5rem;
+    border: 1px solid var(--line);
+    border-radius: 7px;
+    background: color-mix(in srgb, var(--paper) 9%, transparent);
+    color: inherit;
     white-space: nowrap;
     touch-action: none;
     user-select: none;
+    cursor: pointer;
+  }
+  .moves button:active {
+    background: color-mix(in srgb, var(--paper) 24%, transparent);
+  }
+  .moves button:disabled {
+    opacity: 0.45;
+    cursor: default;
   }
   kbd {
     margin-left: 0.35rem;
@@ -143,7 +211,43 @@
       display: none;
     }
   }
-  .stop {
+  .tricks {
+    align-items: center;
+    margin-top: 0.3rem;
+  }
+  .tricks button {
+    border-color: var(--tint, var(--line));
+  }
+  .tricks small,
+  .state small {
     color: var(--muted);
+  }
+  .state {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+  }
+  .them .state {
+    flex-direction: row-reverse;
+  }
+  .state meter {
+    flex: 1;
+    height: 0.35rem;
+  }
+  .blood {
+    color: #e58a8a;
+  }
+  .moves select {
+    min-height: 2.1rem;
+    max-width: 10rem;
+  }
+  .stop {
+    align-self: center;
+    padding: 0.3rem 0.8rem;
+    border: 1px solid var(--line);
+    border-radius: 7px;
+    background: none;
+    color: inherit;
+    cursor: pointer;
   }
 </style>

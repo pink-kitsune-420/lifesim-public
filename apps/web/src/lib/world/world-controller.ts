@@ -1,4 +1,5 @@
 import type { Duel } from './duel';
+import { FightFx } from './fight-fx';
 import type { Stance } from './fight-body';
 import {
   currentRoomOf,
@@ -875,7 +876,11 @@ export class WorldController {
         motion: undefined,
         doing: 'sparring',
       };
-      const how = duel.on && !duel.leaving ? { stance: duel.stance('them') } : { locomotion: 'walk' as const, speedMps: 1.5 };
+      const how = duel.lying('them')
+        ? { posture: 'lie' as const, motion: 'fallen', doing: 'down' }
+        : duel.on && !duel.leaving
+          ? { stance: duel.stance('them') }
+          : { locomotion: 'walk' as const, speedMps: 1.5 };
       list = list.map((n) => (n.id === duel.set.foe ? { ...n, ...fighting, y: this.groundAt(foe.x, foe.z), ...how } : n));
     }
     const other = this.talkingTo && list.find((n) => n.id === this.talkingTo);
@@ -887,6 +892,9 @@ export class WorldController {
 
   /** The bout that is being fought here, if there is one. */
   duel: Duel | null = null;
+  /** Sparks, spells and the like, for whichever view is showing. */
+  readonly fx = new FightFx();
+  private fxAt = '';
   /** 0 to 1: how well their legs carry them. */
   pace = 1;
 
@@ -927,8 +935,14 @@ export class WorldController {
   }
 
   endDuel(): void {
-    if (this.duel) this.duel.leaving = true;
-    this.player.stance = undefined;
+    const { duel, player } = this;
+    if (duel?.set.play.lies === 'them') {
+      // They stay where they fell.
+      this.residents.put(duel.set.foe, duel.foe);
+      this.duel = null;
+    } else if (duel) duel.leaving = true;
+    player.stance = undefined;
+    if (player.motion === 'fallen') Object.assign(player, { posture: 'stand' as const, motion: undefined });
   }
 
   /** Each keeps facing the other, and the fight moves them both. */
@@ -940,7 +954,9 @@ export class WorldController {
       street ? this.outside.open.slide(from.x, from.z, to.x, to.z, 0.3) : this.zone.clampPosition(to.x, to.z);
     if (duel.step(dt, me, me.distanceDeltaM ?? 0, move)) this.duel = null;
     if (!this.duel || duel.leaving) return input;
-    me.stance = duel.on ? duel.stance('you') : undefined;
+    const down = duel.lying('you');
+    me.stance = duel.on && !down ? duel.stance('you') : undefined;
+    if (down) Object.assign(me, { posture: 'lie' as const, motion: 'fallen' });
     if (!duel.on) return input;
     this.walkWaypoints = [];
     const { shove } = duel;
@@ -948,7 +964,7 @@ export class WorldController {
       const to = move(me, { x: me.x + shove.x, z: me.z + shove.z });
       Object.assign(me, { x: to.x, z: to.z });
     }
-    const still = duel.set.play.you.phase === 'step';
+    const still = duel.set.play.you.phase === 'step' || duel.set.play.lies === 'you';
     return {
       moveX: still ? 0 : input.moveX,
       moveZ: still ? 0 : input.moveZ,
@@ -1196,6 +1212,11 @@ export class WorldController {
   /** Advance player physics, click-to-walk pathing, smooth turning, wall collisions, and doorway portal triggers. */
   step(dtSeconds: number, given: WorldMoveInput, onPortal?: (portal: WorldPortal) => void): { moved: boolean; portalTriggered: WorldPortal | null } {
     const dt = clamp(dtSeconds, 0, 0.1);
+    this.fx.step(dt);
+    if (this.fxAt !== this.zone.zoneId) {
+      this.fxAt = this.zone.zoneId;
+      this.fx.clear();
+    }
     const input = this.stepDuel(dt, given);
     if (this.portalCooldownSec > 0) this.portalCooldownSec = Math.max(0, this.portalCooldownSec - dt);
     this.residents.tick(dt, this.clock.minutesPerSecond, this.clock.running);

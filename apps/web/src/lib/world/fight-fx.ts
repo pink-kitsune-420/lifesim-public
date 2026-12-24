@@ -44,10 +44,11 @@ export class FightFx {
   private n = 0;
   private now = 0;
 
-  constructor(
-    /** Whether blood is drawn at all. */
-    private readonly blood: () => boolean = () => true,
-  ) {}
+  /** Somewhere else now: nothing of it is left. */
+  clear(): void {
+    this.list = [];
+    this.stains = [];
+  }
 
   step(dt: number): void {
     this.now += dt;
@@ -56,7 +57,6 @@ export class FightFx {
 
   add(kind: FxKind, from: V3, to: V3 = from, tint = '#ffffff', k = 1): void {
     if (kind === 'blood') {
-      if (!this.blood()) return;
       for (let i = 0; i < Math.ceil(k * 3); i++) {
         const [a, d] = [noise(this.n, i) * Math.PI * 2, 0.1 + noise(this.n, i + 9) * 0.35 * k];
         this.stains.push({
