@@ -150,20 +150,13 @@ class PartWriter {
       }
   }
 
-  gable(x: number, y: number, z: number, w: number, h: number, d: number, ink: boolean) {
+  gable(x: number, y: number, z: number, w: number, h: number, d: number, ink: boolean, across = false) {
     const mid: V3 = [x, y + h * 0.3, z];
-    const L = x - w / 2;
-    const R = x + w / 2;
-    const [a, b, c, e]: [V3, V3, V3, V3] = [
-      [L, y, z + d / 2],
-      [R, y, z + d / 2],
-      [R, y, z - d / 2],
-      [L, y, z - d / 2],
-    ];
-    const [t0, t1]: [V3, V3] = [
-      [L, y + h, z],
-      [R, y + h, z],
-    ];
+    // Along the ridge, up, and across it.
+    const [long, deep] = across ? [d / 2, w / 2] : [w / 2, d / 2];
+    const at = (l: number, up: number, o: number): V3 => (across ? [x + o * deep, y + up, z + l * long] : [x + l * long, y + up, z + o * deep]);
+    const [a, b, c, e] = [at(-1, 0, 1), at(1, 0, 1), at(1, 0, -1), at(-1, 0, -1)];
+    const [t0, t1] = [at(-1, h, 0), at(1, h, 0)];
     this.quad(a, b, t1, t0, mid);
     this.quad(e, c, t1, t0, mid);
     this.quad(a, b, c, e, mid);
@@ -281,7 +274,7 @@ export function buildPartsMesh(
       if (p.s === 'box') out.box(x, y, z, p.w, p.h, p.d, bevel, lines);
       else if (p.s === 'cyl') out.cylinder(x, y, z, p.w, p.h, p.d, p.taper ?? 1, lines);
       else if (p.s === 'ball') out.ball(x, y, z, p.w, p.h, p.d);
-      else if (p.s === 'gable') out.gable(x, y, z, p.w, p.h, p.d, lines);
+      else if (p.s === 'gable') out.gable(x, y, z, p.w, p.h, p.d, lines, p.across);
       else if (p.pts) out.patch(p.pts, x, y, z);
     }
   const group = new THREE.Group();

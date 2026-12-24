@@ -107,6 +107,43 @@ export function paintParts(
         ctx.lineWidth = 1;
         ctx.strokeRect(cx - w / 2, bottom - rise - deep, w, rise + deep);
       }
+    } else if (p.s === 'gable' && p.across) {
+      // Seen from the end: a triangle, with the two slopes running away behind it.
+      const top = py(proj, base + p.h, zf);
+      const back = p.d * s * kz;
+      const face = (pts: [number, number][], fill: string) => {
+        ctx.fillStyle = fill;
+        ctx.beginPath();
+        pts.forEach(([a, b], i) => (i ? ctx.lineTo(a, b) : ctx.moveTo(a, b)));
+        ctx.closePath();
+        ctx.fill();
+        if (look.ink) {
+          ctx.strokeStyle = tone(main, -0.5);
+          ctx.lineWidth = 1;
+          ctx.stroke();
+        }
+      };
+      for (const [side, light] of [
+        [-1, 0.14],
+        [1, -0.06],
+      ] as const)
+        face(
+          [
+            [cx + (side * w) / 2, bottom],
+            [cx, top],
+            [cx, top - back],
+            [cx + (side * w) / 2, bottom - back],
+          ],
+          tone(main, light),
+        );
+      face(
+        [
+          [cx - w / 2, bottom],
+          [cx, top],
+          [cx + w / 2, bottom],
+        ],
+        tone(main, 0.3),
+      );
     } else if (p.s === 'gable') {
       // The near slope runs from the eave up to the ridge
       ctx.fillStyle = main;
@@ -296,7 +333,7 @@ export function paintRoomShell(
   // Daylight falls through the windows
   if (look.daylight > 0.25)
     for (const p of plan.props)
-      if (p.kind === 'window')
+      if (p.kind === 'window' && p.wall === 'back')
         quad(
           [
             [X(p.x - p.w / 2 + 0.1), Y(0, minZ + 0.5)],
@@ -359,7 +396,25 @@ export function paintRoomShell(
       theme.trimHex,
     );
     for (const p of plan.props) {
-      if (p.kind !== 'door' || p.wall !== (side < 0 ? 'left' : 'right')) continue;
+      if (p.wall !== (side < 0 ? 'left' : 'right')) continue;
+      if (p.kind !== 'door') {
+        // Windows and pictures, foreshortened with the wall they hang on; what sticks out further goes on top.
+        const out = (q: PropPart) => -side * q.x + q.w / 2;
+        for (const q of [...p.parts].sort((a, b) => out(a) - out(b))) {
+          const [a, e] = [p.z + q.z - q.d / 2, p.z + q.z + q.d / 2];
+          const [lo, hi] = [p.y + q.y, p.y + q.y + q.h];
+          quad(
+            [
+              [wx(a), Y(hi, a)],
+              [wx(e), Y(hi, e)],
+              [wx(e), Y(lo, e)],
+              [wx(a), Y(lo, a)],
+            ],
+            q.c,
+          );
+        }
+        continue;
+      }
       const z0 = p.z - p.d / 2;
       const z1 = p.z + p.d / 2;
       const c = p.parts.find((q) => q.h > 2 && q.h < 2.1)?.c ?? '#8a5a3c';
@@ -507,7 +562,7 @@ export function paintStreetGround(
   width: number,
   height: number,
 ): OutdoorObject[] {
-  const sideOn = proj.ky > 0.9;
+  const sideOn = proj.kz < 0.5;
   const { x: x0, z: zTop } = unproject(proj, 0, 0);
   const { x: x1, z: zBottom } = unproject(proj, width, height);
   const zFar = sideOn ? focus.z - SIDE_VIEW_DEPTH_M : zTop;
@@ -582,7 +637,20 @@ export function paintOutdoorObject(
     covers = x > box.x - 6 && x < box.x + box.w + 6 && feet > box.y && head < box.y + box.h;
   }
   ctx.save();
-  if (covers) ctx.globalAlpha = o.kind === 'building' ? 0.22 : 0.42;
+  if (covers && o.kind === 'building') {
+    // Cut down to the ground it stands on and a low wall round it, so you and the street stay in view.
+    const wall = o.parts.find((q) => q.s === 'box' && q.w > o.w * 0.8 && q.h > 2)?.c ?? '#c9b8a4';
+    const [x, top, w, deep] = [px(proj, o.x - o.w / 2), py(proj, 0, o.z - o.d / 2), o.w * proj.s, o.d * proj.s * proj.kz];
+    ctx.fillStyle = tone(wall, 0.35);
+    ctx.fillRect(x, top, w, deep);
+    const t = 0.28;
+    const low = (cx: number, cz: number, bw: number, bd: number): PropPart => ({ s: 'box', x: cx, y: 0, z: cz, w: bw, h: 0.35, d: bd, c: wall });
+    const parts = [low(0, -(o.d - t) / 2, o.w, t), low(-(o.w - t) / 2, 0, t, o.d), low((o.w - t) / 2, 0, t, o.d), low(0, (o.d - t) / 2, o.w, t)];
+    for (const q of parts) paintParts(ctx, [q], o.x, 0, o.z, proj, look);
+    ctx.restore();
+    return;
+  }
+  if (covers) ctx.globalAlpha = 0.42;
   if (o.kind === 'building') {
     ctx.fillStyle = 'rgba(32, 24, 30, 0.2)';
     ctx.fillRect(px(proj, o.x - o.w / 2) + proj.s * 0.2, py(proj, 0, o.z - o.d / 2), (o.w + 0.5) * proj.s, (o.d + 0.6) * proj.s * proj.kz);

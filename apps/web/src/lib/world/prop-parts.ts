@@ -20,6 +20,8 @@ export interface PropPart {
   taper?: number;
   /** Lit from inside after dark (lamps, windows, signs). */
   glow?: boolean;
+  /** gable: the ridge runs along z instead. */
+  across?: boolean;
   /** poly: flat ground outline as [x, z] pairs. */
   pts?: [number, number][];
 }
@@ -697,6 +699,14 @@ export function turnParts(parts: readonly PropPart[], turns: number): PropPart[]
   return parts.map((p) => {
     const [x, z] = spin(p.x, p.z);
     const swap = t % 2 === 1;
-    return { ...p, x, z, w: swap ? p.d : p.w, d: swap ? p.w : p.d, ...(p.pts ? { pts: p.pts.map(([a, b]) => spin(a, b)) } : {}) };
+    return {
+      ...p,
+      x,
+      z,
+      w: swap ? p.d : p.w,
+      d: swap ? p.w : p.d,
+      ...(p.pts ? { pts: p.pts.map(([a, b]) => spin(a, b)) } : {}),
+      ...(swap && p.s === 'gable' ? { across: !p.across } : {}),
+    };
   });
 }

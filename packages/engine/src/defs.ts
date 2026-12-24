@@ -492,6 +492,11 @@ export interface ScenarioDef {
   description: string;
   /** e.g. 'modern', 'city', 'realistic'. A setup wizard can filter by these. */
   tags?: string[];
+  /**
+   * The views this game is made for, as ids the front end knows ('side-2d', '3d', 'vn'…): the first is the one it opens
+   * in, the rest can be switched to. Left out, every view is offered. Ids a front end doesn't know are skipped.
+   */
+  views?: readonly string[];
   setup(ctx: ScenarioCtx): void;
 }
 

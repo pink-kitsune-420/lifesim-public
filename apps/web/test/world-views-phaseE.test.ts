@@ -4,6 +4,7 @@ import { ADULT_AGE, Game, loadMods } from '@lifesim/engine';
 import {
   WORLD_VIEW_MODE_STORAGE_KEY,
   WORLD_VIEW_MODES,
+  viewsOfGame,
   isMultiplayerSupportedMode,
   isTurnFriendlyWorldMode,
   isWalkableWorldMode,
@@ -44,7 +45,7 @@ function createLindenGame(seed = 42) {
 describe('Phase E — WorldViewMode catalog & persistence', () => {
   it('supports all 6 mode-native world presentation modes with expected labels (Hybrid retired)', () => {
     const ids = WORLD_VIEW_MODES.map((m) => m.id);
-    expect(ids).toEqual(['text', '3d', '2.5d', 'side-2d', 'top-down', 'vn']);
+    expect(ids).toEqual(['text', '3d', '2.5d', 'side-2d', 'angled-2d', 'top-down', 'vn']);
     // Preserve exact labels used by existing e2e/world-iso-snap.spec.ts
     expect(WORLD_VIEW_MODES.find((m) => m.id === '3d')?.label).toBe('3D World');
     expect(WORLD_VIEW_MODES.find((m) => m.id === '2.5d')?.label).toBe('2.5D World');
@@ -231,5 +232,14 @@ describe('Phase E — world-stage-state projection, safety & determinism', () =>
       const parkStations = buildRoomActivityStations(park, { id: 'main', name: 'Park', kind: 'outdoors' } as typeof zone.room, zone);
       expect(parkStations.some((s) => s.kind === 'chess' || s.kind === 'checkers' || s.kind === 'poker')).toBe(false);
     }
+  });
+});
+
+describe('the views a game is made for', () => {
+  it('offers the ones it names, main one first, and everything when it names none that exist', () => {
+    expect(viewsOfGame(['side-2d', 'vn', 'side-2d'])).toEqual(['side-2d', 'vn']);
+    expect(viewsOfGame(['hologram', '3d'])).toEqual(['3d']);
+    expect(viewsOfGame(['hologram'])).toHaveLength(WORLD_VIEW_MODES.length);
+    expect(viewsOfGame(undefined)).toHaveLength(WORLD_VIEW_MODES.length);
   });
 });

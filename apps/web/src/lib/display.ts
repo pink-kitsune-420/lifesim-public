@@ -99,6 +99,12 @@ export function applyDisplay(d: Display, root: { dataset: DOMStringMap } = docum
   });
 }
 
+/** Whether to skip movement that is only for show, by the setting or the device's. */
+export function reducedMotionNow(root: { dataset: DOMStringMap } = document.documentElement): boolean {
+  const set = root.dataset.motion;
+  return set === 'reduce' || ((!set || set === 'system') && devicePrefersReducedMotion());
+}
+
 function devicePrefersReducedMotion(): boolean {
   try {
     const mm = (globalThis as { matchMedia?: (q: string) => { matches: boolean } }).matchMedia;

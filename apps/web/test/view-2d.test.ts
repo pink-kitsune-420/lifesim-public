@@ -26,7 +26,7 @@ describe('2D framing', () => {
     expect(frameScale(1280, 740, 8, 8, 1, 15)).toBeLessThan(frameScale(1280, 740, 8, 8, 1, 0));
   });
 
-  it.each(['side-2d', 'top-down'] as const)('%s: walking away shows a back and walking closer shows a face', (view) => {
+  it.each([0, 0.5, 1])('tilt %s: walking away shows a back and walking closer shows a face', (view) => {
     expect(Math.abs(figureYawDeg(view, Math.PI))).toBeGreaterThan(150);
     expect(Math.abs(figureYawDeg(view, 0))).toBeLessThan(30);
     expect(figureYawDeg(view, Math.PI / 2)).toBeGreaterThan(60);

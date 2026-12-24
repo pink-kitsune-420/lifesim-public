@@ -11,7 +11,7 @@ export interface Perch {
   yaw: number;
   posture: WorldPosture;
   /** The furniture they're using: how high its top is, and where to put things on it, square to it from where they stand. */
-  on?: { surface: number; reach: { x: number; z: number }; frontZ: number; turns: number };
+  on?: { surface: number; reach: { x: number; z: number }; foot: { x: number; z: number; w: number; d: number }; turns: number };
 }
 
 export type Side = 'on' | 'front' | 'behind';
@@ -88,7 +88,7 @@ export function actPerch(
     const on = {
       surface: WORKTOP[prop.kind] ?? prop.y + prop.h,
       reach: { x: 0, z: 0 },
-      frontZ: prop.z + (prop.turns % 2 ? prop.w : prop.d) / 2,
+      foot: { x: prop.x, z: prop.z, w: prop.w, d: prop.d },
       turns,
     };
     if (side === 'on') return { x: pos.x, z: pos.z, yaw: place.sideways && kind === 'mat' ? Math.PI / 2 : yaw, posture, on };

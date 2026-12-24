@@ -61,6 +61,7 @@ import {
   isWorldViewMode,
   persistWorldViewMode,
   readStoredWorldViewMode,
+  viewsOfGame,
   type WorldViewMode,
   type WorldViewModeOption,
 } from './world/world-view-mode';
@@ -148,6 +149,8 @@ class Ui {
   stage = $state<ActivityStage | null>(null);
   /** Playable world mode ('text' classic default, '3d', '2.5d', 'side-2d', 'top-down', or 'vn'). */
   worldViewMode = $state<WorldViewMode>(readStoredWorldViewMode());
+  /** What the game being played lets you switch between. */
+  views = $state.raw<readonly WorldViewMode[]>(viewsOfGame(undefined));
   /** Dismissible slide-over drawer used in non-Text full-bleed modes for story log or floorplan/town map. */
   stageDrawer = $state<'story' | 'map' | null>(null);
   /** The chat box in the world. */
@@ -363,8 +366,20 @@ class Ui {
     this.stage = null;
   }
 
+  /**
+   * A game starts, loads or (with nothing) closes. A game that names its views opens a new life in the main one; what
+   * the player likes to use elsewhere is remembered.
+   */
+  offerViews(named?: readonly string[], fresh = false) {
+    this.views = viewsOfGame(named);
+    const liked = readStoredWorldViewMode();
+    const limited = this.views.length < WORLD_VIEW_MODES.length;
+    this.worldViewMode = (limited && fresh) || !this.views.includes(liked) ? this.views[0]! : liked;
+    if (this.worldViewMode === 'text') this.stageDrawer = null;
+  }
+
   setWorldViewMode(mode: WorldViewMode) {
-    if (!isWorldViewMode(mode)) return;
+    if (!isWorldViewMode(mode) || !this.views.includes(mode)) return;
     this.worldViewMode = mode;
     if (mode === 'text') this.stageDrawer = null;
     persistWorldViewMode(mode);

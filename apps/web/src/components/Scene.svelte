@@ -558,7 +558,7 @@
         {:else}
           <p role="status" style="padding:1rem;color:var(--muted);">Loading 3D world…</p>
         {/if}
-      {:else if ui.worldViewMode === 'side-2d' || ui.worldViewMode === 'top-down'}
+      {:else if ui.worldViewMode === 'side-2d' || ui.worldViewMode === 'angled-2d' || ui.worldViewMode === 'top-down'}
         <WorldStage2D view={ui.worldViewMode} {modalOpen} onInspectNpc={(id) => walkAndInspectNpc(id)} />
       {:else if ui.worldViewMode === 'vn'}
         <WorldStageVN

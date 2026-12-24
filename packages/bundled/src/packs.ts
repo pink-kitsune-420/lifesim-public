@@ -39,6 +39,8 @@ export interface PackScenario {
   label: string;
   description: string;
   tags?: string[];
+  /** See ScenarioDef.views. */
+  views?: string[];
   startPlace: string;
   homePlace: string;
   startingMoney: number;
@@ -468,11 +470,13 @@ export function packToMod(json: unknown): PackResult {
     if (!startPlace) err(`${where}.startPlace`, 'needs a starting place id');
     const moneyVal = num(raw.startingMoney, 0, 1_000_000) ?? 500;
     const tags = strings(raw.tags, `${where}.tags`, err);
+    const views = strings(raw.views, `${where}.views`, err);
     return {
       id: sid,
       label,
       description,
       ...(tags.length ? { tags } : {}),
+      ...(views.length ? { views } : {}),
       startPlace,
       homePlace,
       startingMoney: moneyVal,
@@ -589,6 +593,7 @@ function modOf(pack: Pack): ModDefinition {
           label: sc.label,
           description: sc.description,
           tags: sc.tags ?? ['custom'],
+          ...(sc.views ? { views: sc.views } : {}),
           setup({ game, player }) {
             for (const d of pack.districts) {
               if (!game.world.districts[d.id]) game.emit('district.add', { district: structuredClone(d) });

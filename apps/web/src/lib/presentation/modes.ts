@@ -259,5 +259,13 @@ export const presentationOfStudioRenderer = (kind: '3d' | '2d' | 'drawing'): Pre
   kind === '3d' ? '3d' : kind === '2d' ? '2.5d' : 'flat-2d';
 
 /** The world view switch as a presentation mode. Text play shows no character view. Accepts legacy 'hybrid' → '3d'. */
-export const presentationOfWorldView = (mode: 'text' | 'hybrid' | '3d' | '2.5d' | 'side-2d' | 'top-down' | 'vn'): PresentationModeId | null =>
-  mode === 'text' ? null : mode === '2.5d' ? '2.5d' : mode === 'side-2d' || mode === 'top-down' || mode === 'vn' ? 'flat-2d' : '3d';
+export const presentationOfWorldView = (
+  mode: 'text' | 'hybrid' | '3d' | '2.5d' | 'side-2d' | 'angled-2d' | 'top-down' | 'vn',
+): PresentationModeId | null =>
+  mode === 'text'
+    ? null
+    : mode === '2.5d'
+      ? '2.5d'
+      : mode === 'side-2d' || mode === 'angled-2d' || mode === 'top-down' || mode === 'vn'
+        ? 'flat-2d'
+        : '3d';

@@ -315,7 +315,7 @@
       </button>
       {#if viewMenuOpen}
         <div class="top-popover view-mode-menu" role="group" aria-label="World view mode" data-testid="view-mode-switcher">
-          {#each WORLD_VIEW_MODES as m (m.id)}
+          {#each WORLD_VIEW_MODES.filter((v) => ui.views.includes(v.id)) as m (m.id)}
             {@const mpBlocked = session.multiplayerMirror && !isMultiplayerSupportedMode(m.id)}
             <button
               type="button"

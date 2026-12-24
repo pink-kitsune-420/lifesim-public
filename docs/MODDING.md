@@ -346,6 +346,10 @@ player through events. See `mods/town` (Harrow Bay, under 600 lines) for a small
 - registers its skills and items;
 - registers `backgrounds` (core-life's registry) and calls `applyBackground` after adding the residents;
 - uses `pickTraits` and `appearanceDescriptor` for the player;
+- may name the `views` it is made for, main one first: `views: ['side-2d', 'vn']` opens in Side and lets the player switch
+  to VN and nothing else. The ids are `text`, `3d`, `2.5d`, `side-2d`, `angled-2d`, `top-down` and `vn`; a scenario in a
+  JSON pack takes the same list. Leave it out to offer every view. Only `text` works fully with a screen reader, so
+  include it where you can;
 - declares `conflicts` with other settings that define the same items.
 
 ### Testing

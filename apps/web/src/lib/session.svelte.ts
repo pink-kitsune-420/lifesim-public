@@ -504,7 +504,7 @@ class Session extends SessionSaves {
       this.slotId = null;
       this.game = mirror;
       if (!isMultiplayerSupportedMode(ui.worldViewMode)) {
-        ui.setWorldViewMode('3d');
+        ui.setWorldViewMode(ui.views.find(isMultiplayerSupportedMode) ?? '3d');
       }
       this.needSamples = {};
       this.watchAi(mirror);
@@ -636,6 +636,7 @@ class Session extends SessionSaves {
   async leave() {
     observer.bind(null);
     this.game = null;
+    ui.offerViews();
     this.slotId = null;
     this.takenOver = false;
     await this.refreshSlots();
@@ -752,6 +753,7 @@ class Session extends SessionSaves {
     const { content } = loadMods(this.allMods, this.enabled, { settings: this.modSettings });
     setActiveCurrency(resolveCurrency(content, this.currencyOverride));
     this.game = Game.create(content, scenario, { player, seed, options });
+    ui.offerViews(content.scenarios.get(scenario)?.views, true);
     if (player.identityAnatomy || player.startingConditions?.length) {
       applyStartingIdentityAndHealth(this.game, this.game.player.id, player);
     }
@@ -907,6 +909,7 @@ class Session extends SessionSaves {
     setActiveCurrency(resolveCurrency(content, this.currencyOverride));
     const { game, warnings, migrated } = Game.load(content, save);
     this.game = game;
+    ui.offerViews(content.scenarios.get(game.world.scenario)?.views);
     this.watchAi(game);
     void migratePictures(game, this.pictures);
     this.warnings = [...content.problems.map((p) => p.message), ...warnings];
@@ -930,6 +933,7 @@ class Session extends SessionSaves {
     if (!(await this.save())) return;
     observer.bind(null);
     this.game = null;
+    ui.offerViews();
     this.slotId = null;
     await this.refreshSlots();
   }
