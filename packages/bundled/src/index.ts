@@ -28,6 +28,7 @@ import { scenes } from '@lifesim/mod-scenes';
 import { town } from '@lifesim/mod-town';
 import { aldermere } from '@lifesim/mod-aldermere';
 import { animals } from '@lifesim/mod-animals';
+import { farming } from '@lifesim/mod-farming';
 import { combat } from '@lifesim/mod-combat';
 import { magic } from '@lifesim/mod-magic';
 
@@ -53,6 +54,7 @@ export const BUNDLED_MODS: ModDefinition[] = [
   weather,
   transport,
   animals,
+  farming,
   combat,
   magic,
   city,
@@ -73,6 +75,7 @@ export const DEFAULT_MODS = [
   'weather',
   'transport',
   'animals',
+  'farming',
   'combat',
   'magic',
   'story',
@@ -119,6 +122,25 @@ export {
   type AnimalKind,
   type AnimalSeed,
 } from '@lifesim/mod-animals';
+export {
+  bedsAt,
+  bedsHere,
+  bedState,
+  cropOf,
+  crops,
+  daysLeft,
+  fieldNow,
+  growingPlace,
+  placeOfBed,
+  savedBeds,
+  seedOf,
+  waterIn,
+  type Bed,
+  type BedState,
+  type CropForm,
+  type CropKind,
+  type FieldNow,
+} from '@lifesim/mod-farming';
 export {
   armourOf,
   armsLeft,

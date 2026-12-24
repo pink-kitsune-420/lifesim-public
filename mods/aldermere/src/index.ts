@@ -30,6 +30,7 @@ import {
   type VoiceSheet,
 } from '@lifesim/mod-core-life';
 import type { AnimalSeed } from '@lifesim/mod-animals';
+import { OLD_CROPS, type GrowingPlace } from '@lifesim/mod-farming';
 import type { Foe, Keeper, SparringPartner } from '@lifesim/mod-combat';
 import type { SpellTeacher } from '@lifesim/mod-magic';
 import type { ArtBible } from '@lifesim/mod-scenes';
@@ -241,7 +242,7 @@ export const aldermere: ModDefinition = {
   description:
     'A walled medieval market town, its castle and the village beside it: nine residents, two outlaws, four jobs and a thatched cottage. Little magic.',
   requires: { 'core-life': '^0.3.2', social: '^0.2.0', work: '^0.1.0' },
-  optional: { animals: '^0.1.0', combat: '^0.2.0', magic: '^0.1.0', weather: '^0.2.0', health: '^0.1.0', scenes: '^0.1.0' },
+  optional: { animals: '^0.1.0', farming: '^0.1.0', combat: '^0.2.0', magic: '^0.1.0', weather: '^0.2.0', health: '^0.1.0', scenes: '^0.1.0' },
   // One world at a time, and nothing that needs a telephone, a bank or an engine.
   conflicts: ['city', 'town', 'phone', 'internet', 'bank', 'transport', 'drama', 'learning'],
   tags: ['setting', 'medieval', 'small-town', 'countryside'],
@@ -258,6 +259,11 @@ export const aldermere: ModDefinition = {
       for (const a of ANIMALS) seeds.add(a);
       // Every baker and stallholder here keeps feed as well.
       for (const id of ['hay', 'oats']) api.patch('item', id, (i) => ({ ...i, tags: [...(i.tags ?? []), 'sold:groceries'] }));
+    }
+    if (api.isLoaded('farming')) {
+      const growing = api.registry<GrowingPlace>('growing-places');
+      growing.add({ id: 'withybrook.farm', beds: 8, share: 1 / 3, crops: OLD_CROPS });
+      growing.add({ id: HOME, beds: 4 });
     }
     for (const s of SKILLS)
       api.stat({ id: s.id, label: s.label, kind: 'skill', skill: { category: 'Professional' }, min: 0, max: 100, initial: 0, format: 'level' });
