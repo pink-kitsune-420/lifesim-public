@@ -26,6 +26,7 @@
   import { StreetState } from '../../lib/world/street.svelte';
   import { WorldController } from '../../lib/world/world-controller';
   import ModHudOverlay from '../ModHudOverlay.svelte';
+  import { worldStyleOf } from '../../lib/world/world-style';
   import { applyWorldStyleFinish2D, paintVnBackdrop, paintVnWater } from './world-backdrop-2d';
   import { dispatchWorldStation } from './world-station-dispatch';
   import { applyProjectedHandTargetsToRig2DFrame, worldChoreographySession } from '../../lib/rig3d/choreography';
@@ -301,7 +302,7 @@
         ctx.fillRect(0, 0, cw, ch);
       } else {
         const { lineArtAmount, inkColor } = activeRenderStyle.lineArt;
-        const look = { ink: lineArtAmount > 0.1 ? inkColor : null, daylight: snap.daylight01 };
+        const look = { ink: lineArtAmount > 0.1 ? inkColor : null, daylight: snap.daylight01, style: worldStyleOf(activeRenderStyle) };
         if (worldCtrl.diving) paintVnWater(ctx, worldCtrl.getOpenWorld(), worldCtrl.getPlayer(), look, snap.sky, cw, ch, animElapsed);
         else
           paintVnBackdrop(

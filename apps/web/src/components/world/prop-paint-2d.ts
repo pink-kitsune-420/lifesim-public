@@ -8,6 +8,8 @@ import { hazeAt, sunkAt } from './view-2d';
 import { landView, paintLand } from './paint-land-2d';
 import { quarter, turnBounds, turnPoint, type QuarterTurn } from '../../lib/world/view-turn';
 import type { WorldAABB } from '../../lib/world/world-interfaces';
+import { dress, hue, recolour, type WorldStyle } from '../../lib/world/world-style';
+import { overDots, overSurface, skyDots } from './surface-2d';
 
 /**
  * Draws the shared world parts on a 2D canvas. Floors recede straight up the screen: `kz` is how much depth shows
@@ -34,7 +36,21 @@ export interface PaintLook {
   ink: string | null;
   /** 0 = night, 1 = midday. */
   daylight: number;
+  /** What the art style makes of the world. Without one, things keep their own colours. */
+  style?: WorldStyle;
 }
+
+/** Take up the style's pen for a line round something of this colour. `s` is pixels per metre. */
+export function pen(ctx: CanvasRenderingContext2D, look: PaintLook, c: string, s: number): void {
+  const p = look.style?.pen;
+  ctx.strokeStyle = p?.color ?? tone(c, -(p?.dark ?? 0.5));
+  ctx.lineWidth = p && p.width !== 1 ? Math.max(0.8, p.width * Math.min(1.5, Math.max(0.55, s / 90))) : 1;
+}
+/** A side of something: lighter or darker, by as much as the style has between light and shade. */
+export const sideTone = (look: PaintLook, c: string, amount: number): string =>
+  tone(c, look.style && look.style.shade !== 1 ? Math.round(Math.max(-0.7, Math.min(0.7, amount * look.style.shade)) * 50) / 50 : amount);
+/** A face this big, in pixels, shows how it was painted. */
+export const SHOWS_PAINT = 26;
 
 const tones = new Map<string, string>();
 export function tone(hex: string, amount: number): string {
@@ -138,9 +154,9 @@ export function paintPart(
     const deep = p.d * s * kz;
     const bottom = py(proj, base, zf);
     const glow = p.glow && look.daylight < 0.5;
-    const main = p.c;
+    const main = hue(look.style, p.c);
     const outline = look.ink && !p.glow && w > 5 && rise + deep > 5;
-    ctx.fillStyle = glow ? main : tone(main, -0.05);
+    ctx.fillStyle = glow ? main : sideTone(look, main, -0.05);
     if (p.s === 'poly' && p.pts) {
       ctx.fillStyle = main;
       ctx.beginPath();
@@ -153,14 +169,18 @@ export function paintPart(
       return;
     }
     if (p.s === 'box') {
-      if (rise > 0.4) ctx.fillRect(cx - w / 2, bottom - rise, w, rise + 0.3);
+      const face = (y: number, h: number) => {
+        const draw = () => ctx.fillRect(cx - w / 2, y, w, h + 0.3);
+        draw();
+        if (!glow && w > SHOWS_PAINT && h > SHOWS_PAINT) overSurface(ctx, look.style, cx - w / 2, bottom, s, draw);
+      };
+      if (rise > 0.4) face(bottom - rise, rise);
       if (deep > 0.4) {
-        ctx.fillStyle = glow ? main : p.h < 0.02 ? main : tone(main, 0.14);
-        ctx.fillRect(cx - w / 2, bottom - rise - deep, w, deep + 0.3);
+        ctx.fillStyle = glow ? main : p.h < 0.02 ? main : sideTone(look, main, 0.14);
+        face(bottom - rise - deep, deep);
       }
       if (outline) {
-        ctx.strokeStyle = tone(main, -0.5);
-        ctx.lineWidth = 1;
+        pen(ctx, look, main, s);
         ctx.strokeRect(cx - w / 2, bottom - rise - deep, w, rise + deep);
       }
     } else if (p.s === 'gable' && p.across) {
@@ -173,9 +193,9 @@ export function paintPart(
         pts.forEach(([a, b], i) => (i ? ctx.lineTo(a, b) : ctx.moveTo(a, b)));
         ctx.closePath();
         ctx.fill();
+        overSurface(ctx, look.style, cx, bottom, s, () => ctx.fill());
         if (look.ink) {
-          ctx.strokeStyle = tone(main, -0.5);
-          ctx.lineWidth = 1;
+          pen(ctx, look, main, s);
           ctx.stroke();
         }
       };
@@ -190,7 +210,7 @@ export function paintPart(
             [cx, top - back],
             [cx + (side * w) / 2, bottom - back],
           ],
-          tone(main, light),
+          sideTone(look, main, light),
         );
       face(
         [
@@ -206,11 +226,13 @@ export function paintPart(
       const ridge = py(proj, base + p.h, z);
       const back = py(proj, base, z - p.d / 2);
       if (back < ridge) {
-        ctx.fillStyle = tone(main, 0.16);
+        ctx.fillStyle = sideTone(look, main, 0.16);
         ctx.fillRect(cx - w / 2, back, w, ridge - back);
         ctx.fillStyle = main;
       }
-      ctx.fillRect(cx - w / 2, ridge, w, bottom - ridge);
+      const slope = () => ctx.fillRect(cx - w / 2, ridge, w, bottom - ridge);
+      slope();
+      overSurface(ctx, look.style, cx, bottom, s, slope);
       ctx.strokeStyle = tone(main, -0.22);
       ctx.lineWidth = 1;
       ctx.beginPath();
@@ -221,7 +243,7 @@ export function paintPart(
       }
       ctx.stroke();
       if (look.ink) {
-        ctx.strokeStyle = tone(main, -0.5);
+        pen(ctx, look, main, s);
         ctx.strokeRect(cx - w / 2, ridge, w, bottom - ridge);
       }
     } else if (p.s === 'cyl') {
@@ -236,11 +258,10 @@ export function paintPart(
       ctx.closePath();
       ctx.fill();
       if (outline) {
-        ctx.strokeStyle = tone(main, -0.5);
-        ctx.lineWidth = 1;
+        pen(ctx, look, main, s);
         ctx.stroke();
       }
-      ctx.fillStyle = glow ? main : tone(main, 0.16);
+      ctx.fillStyle = glow ? main : sideTone(look, main, 0.16);
       ctx.beginPath();
       ctx.ellipse(cx, mid - rise, (w * t) / 2, ry * t, 0, 0, Math.PI * 2);
       ctx.fill();
@@ -248,19 +269,24 @@ export function paintPart(
     } else {
       const ry = (rise + deep) / 2 / Math.max(1, Math.hypot(ky, kz));
       const mid = py(proj, base + p.h / 2, z);
-      ctx.fillStyle = tone(main, -0.1);
+      ctx.fillStyle = sideTone(look, main, -0.1);
       ctx.beginPath();
       ctx.ellipse(cx, mid, w / 2, ry, 0, 0, Math.PI * 2);
       ctx.fill();
       if (look.ink) {
-        ctx.strokeStyle = tone(main, -0.42);
-        ctx.lineWidth = 1;
+        pen(ctx, look, main, s);
         ctx.stroke();
       }
-      ctx.fillStyle = tone(main, 0.1);
+      if (w > SHOWS_PAINT) overDots(ctx, look.style, () => ctx.fill(), 0.34);
+      ctx.fillStyle = sideTone(look, main, 0.1);
       ctx.beginPath();
       ctx.ellipse(cx - w * 0.07, mid - ry * 0.14, w * 0.4, ry * 0.78, 0, 0, Math.PI * 2);
       ctx.fill();
+      if (w > SHOWS_PAINT) {
+        ctx.beginPath();
+        ctx.ellipse(cx, mid, w / 2, ry, 0, 0, Math.PI * 2);
+        overSurface(ctx, look.style, cx, mid, s, () => ctx.fill());
+      }
     }
   }
 }
@@ -274,6 +300,7 @@ export function paintRock(
   yaw = 0,
 ): void {
   const [cos, sin] = [Math.cos(yaw), Math.sin(yaw)];
+  const [stone, snow] = [hue(look.style, p.c), p.cap && hue(look.style, p.cap)];
   const seen: { pts: (readonly [number, number])[]; c: string; far: number }[] = [];
   for (const f of rockFaces(p)) {
     const [a, b, c] = f.pts.map((q) => at(q[0], q[2], q[1])) as [readonly [number, number], readonly [number, number], readonly [number, number]];
@@ -284,7 +311,7 @@ export function paintRock(
     const mid = f.pts.reduce((m, q) => m + q[2] * cos - q[0] * sin + q[1] * 0.02, 0);
     seen.push({
       pts: [a, b, c],
-      c: f.up && p.cap ? tone(p.cap, right > 0.2 ? -0.06 : 0) : tone(p.c, Math.round((lit + f.tone) * 25) / 25),
+      c: f.up && snow ? tone(snow, right > 0.2 ? -0.06 : 0) : sideTone(look, stone, Math.round((lit + f.tone) * 25) / 25),
       far: mid,
     });
   }
@@ -296,8 +323,8 @@ export function paintRock(
   };
   if (look.ink) {
     // Drawn wider and first, so only the outside of it is left showing.
-    ctx.strokeStyle = tone(p.c, -0.5);
-    ctx.lineWidth = 3;
+    pen(ctx, look, stone, 90);
+    ctx.lineWidth = ctx.lineWidth * 2 + 1;
     for (const f of seen) {
       trace(f.pts);
       ctx.stroke();
@@ -313,7 +340,7 @@ export function paintRock(
   }
 }
 
-function groundShadow(ctx: CanvasRenderingContext2D, x: number, z: number, w: number, d: number, proj: Projection2D) {
+function groundShadow(ctx: CanvasRenderingContext2D, x: number, z: number, w: number, d: number, proj: Projection2D, look: PaintLook) {
   ctx.fillStyle = 'rgba(32, 24, 30, 0.2)';
   ctx.beginPath();
   ctx.ellipse(
@@ -326,6 +353,7 @@ function groundShadow(ctx: CanvasRenderingContext2D, x: number, z: number, w: nu
     Math.PI * 2,
   );
   ctx.fill();
+  overDots(ctx, look.style, () => ctx.fill(), 0.6);
 }
 
 export function paintProp(
@@ -334,7 +362,7 @@ export function paintProp(
   proj: Projection2D,
   look: PaintLook,
 ): void {
-  if (!p.wall && p.y === 0) groundShadow(ctx, p.x, p.z, p.w, p.d, proj);
+  if (!p.wall && p.y === 0) groundShadow(ctx, p.x, p.z, p.w, p.d, proj, look);
   paintParts(ctx, p.parts, p.x, p.y, p.z, proj, look);
 }
 
@@ -349,8 +377,9 @@ export function propScreenBox(
 }
 
 /** Boards or tiles and the rug, drawn in floor metres. The boards turn with the room. */
-export function paintFloor(ctx: CanvasRenderingContext2D, plan: ScenePlan, b: WorldAABB, beyond: number, proj: Projection2D): void {
-  const { theme, templateKind: k } = plan;
+export function paintFloor(ctx: CanvasRenderingContext2D, plan: ScenePlan, b: WorldAABB, beyond: number, proj: Projection2D, look: PaintLook): void {
+  const { templateKind: k } = plan;
+  const theme = dress(plan.theme, look.style);
   const turned = plan.turned ?? 0;
   const { minX, maxX, minZ, maxZ } = turnBounds(b, quarter(4 - turned));
   // One pixel, along and across.
@@ -380,7 +409,7 @@ export function paintFloor(ctx: CanvasRenderingContext2D, plan: ScenePlan, b: Wo
         ctx.fillRect(x, z, t + ix * 0.5, t + iz * 0.5);
       }
   } else if (under === 'mats') {
-    ctx.fillStyle = '#4b5b42';
+    ctx.fillStyle = hue(look.style, '#4b5b42');
     ctx.fillRect(minX - beyond, minZ - beyond, maxX - minX + beyond * 2, maxZ - minZ + beyond * 2);
     for (let z = from(minZ, 0.9); z < maxZ + beyond; z += 0.9) {
       const odd = row(z, 0.9) & 1;
@@ -410,9 +439,11 @@ export function paintFloor(ctx: CanvasRenderingContext2D, plan: ScenePlan, b: Wo
       if (board > iz * 3) for (let x = from(minX, 1.6) + ((seed * 0.37) % 1.6); x < maxX + beyond; x += 1.6) ctx.fillRect(x, z, ix, board);
     }
   }
+  overSurface(ctx, look.style, 0, 0, 1, () => ctx.fillRect(minX - beyond, minZ - beyond, maxX - minX + beyond * 2, maxZ - minZ + beyond * 2));
   ctx.restore();
   if (!plan.rug) return;
-  const { x, z, w, d, color } = plan.rug;
+  const { x, z, w, d } = plan.rug;
+  const color = hue(look.style, plan.rug.color);
   for (const [inset, c] of [
     [0, tone(color, 0.45)],
     [0.08, color],
@@ -432,7 +463,8 @@ export function paintRoomShell(
   look: PaintLook,
   sky: { top: string; horizon: string },
 ): void {
-  const { theme, templateKind: k } = plan;
+  const { templateKind: k } = plan;
+  const theme = dress(plan.theme, look.style);
   const X = (x: number) => px(proj, x);
   const Y = (y: number, z: number) => py(proj, y, z);
   const { minX, maxX, minZ, maxZ } = b;
@@ -440,12 +472,13 @@ export function paintRoomShell(
   // Side walls open outward like a stage set, so doors on them can be seen from the front.
   const flare = 0.34 * (maxZ - minZ) * Math.min(1, proj.ky);
   const flareAt = (z: number) => (flare * (z - minZ)) / (maxZ - minZ);
-  const quad = (pts: [number, number][], fill: string) => {
+  const quad = (pts: [number, number][], fill: string, painted = false) => {
     ctx.fillStyle = fill;
     ctx.beginPath();
     pts.forEach(([a, c], i) => (i ? ctx.lineTo(a, c) : ctx.moveTo(a, c)));
     ctx.closePath();
     ctx.fill();
+    if (painted) overSurface(ctx, look.style, pts[0]![0], pts[0]![1], proj.s, () => ctx.fill());
   };
 
   // Floor
@@ -463,7 +496,7 @@ export function paintRoomShell(
   const width = (W + flare * 2) * proj.s;
   ctx.save();
   ctx.transform(proj.s, 0, 0, proj.s * proj.kz, proj.ox, proj.oy);
-  paintFloor(ctx, plan, b, flare, proj);
+  paintFloor(ctx, plan, b, flare, proj, look);
   ctx.restore();
   // Shade where the floor meets the back wall
   const ao = ctx.createLinearGradient(0, Y(0, minZ), 0, Y(0, minZ + 0.9));
@@ -495,6 +528,7 @@ export function paintRoomShell(
     ctx.fillStyle = m.c;
     ctx.fillRect(X(m.a0), Y(m.y1, minZ), (m.a1 - m.a0) * proj.s, (m.y1 - m.y0) * proj.s * proj.ky);
   }
+  overSurface(ctx, look.style, X(minX), Y(0, minZ), proj.s, () => ctx.fillRect(X(minX), Y(H, minZ), W * proj.s, H * proj.s * proj.ky));
   if (dado) {
     ctx.fillStyle = tone(theme.wallHex, k === 'bar' ? -0.22 : -0.07);
     ctx.fillRect(X(minX), Y(0.95, minZ), W * proj.s, 0.95 * proj.s * proj.ky);
@@ -520,6 +554,7 @@ export function paintRoomShell(
         [wx(minZ), Y(0, minZ)],
       ],
       tone(theme.wallHex, side < 0 ? -0.13 : -0.09),
+      true,
     );
     for (const m of wallMarks(theme, minZ, maxZ, H))
       quad(
@@ -568,14 +603,14 @@ export function paintRoomShell(
               [wx(e), Y(lo, e)],
               [wx(a), Y(lo, a)],
             ],
-            q.c,
+            hue(look.style, q.c),
           );
         }
         continue;
       }
       const z0 = p.z - p.d / 2;
       const z1 = p.z + p.d / 2;
-      const c = p.parts.find((q) => q.h > 2 && q.h < 2.1)?.c ?? '#8a5a3c';
+      const c = hue(look.style, p.parts.find((q) => q.h > 2 && q.h < 2.1)?.c ?? '#8a5a3c');
       const panel = (a: number, e: number, y0: number, y1: number, fill: string) =>
         quad(
           [
@@ -666,7 +701,7 @@ export class RoomShellCache {
     const y = py(proj, WALL_HEIGHT + 0.2, b.minZ);
     const w = px(proj, b.maxX + flare + pad) - x;
     const h = py(proj, 0, b.maxZ + pad) - y;
-    const key = [proj.ky, proj.kz, dpr, look.ink, look.daylight.toFixed(2), sky.top, sky.horizon].join();
+    const key = [proj.ky, proj.kz, dpr, look.ink, look.style?.key, look.daylight.toFixed(2), sky.top, sky.horizon].join();
     const settled = proj.s === this.asked;
     this.asked = proj.s;
     if (plan !== this.plan || key !== this.key || (settled && proj.s !== this.painted)) {
@@ -889,6 +924,7 @@ export function paintStreetGround(
     g.addColorStop(1, sky.horizon);
     ctx.fillStyle = g;
     ctx.fillRect(0, 0, width, horizon + 1);
+    skyDots(ctx, look.style, width, horizon);
     if (far && !sea) paintFarMountains(ctx, far, horizon, proj.s, width, under(focus.x, focus.z), under(focus.x, focus.z - 1), sky.horizon);
     const here = under(focus.x, focus.z).chunk;
     if (here?.town && !here.old && !sea) {
@@ -912,7 +948,7 @@ export function paintStreetGround(
         [0.12, 2.9, 34, '#93a9b4'],
         [0.3, 1.5, 21, '#7d9a86'],
       ] as const) {
-        ctx.fillStyle = c;
+        ctx.fillStyle = hue(look.style, c);
         ctx.beginPath();
         ctx.moveTo(0, horizon + 60);
         for (let x = 0; x <= width + 12; x += 12) {
@@ -961,14 +997,14 @@ export function paintStreetGround(
     ctx.clip();
   }
   const flat = hilly.length ? chunks.filter((c) => !c.land) : chunks;
-  for (const c of hilly) paintLand(ctx, c.land!, 0, view, proj.s, width, height);
-  if (spin) paintGroundSpun(ctx, flat, proj, spin);
+  for (const c of hilly) paintLand(ctx, c.land!, 0, view, proj.s, width, height, look.style);
+  if (spin) paintGroundSpun(ctx, flat, proj, spin, look);
   else
     for (const layer of [0, 1])
       for (const c of flat)
         c.ground.forEach((p, i) => {
           if ((i === 0) !== (layer === 0)) return;
-          ctx.fillStyle = p.c;
+          ctx.fillStyle = hue(look.style, p.c);
           if (p.s === 'poly' && p.pts) {
             ctx.beginPath();
             p.pts.forEach(([a, b], k) => (k ? ctx.lineTo(px(proj, a), py(proj, 0, b)) : ctx.moveTo(px(proj, a), py(proj, 0, b))));
@@ -978,7 +1014,15 @@ export function paintStreetGround(
           if (p.x + p.w / 2 < x0 || p.x - p.w / 2 > x1 || p.z + p.d / 2 < Math.max(zTop, zFar) || p.z - p.d / 2 > zBottom) return;
           ctx.fillRect(px(proj, p.x - p.w / 2), py(proj, 0, p.z - p.d / 2), p.w * proj.s + 0.6, p.d * proj.s * proj.kz + 0.6);
         });
-  for (const layer of [1, 2] as const) for (const c of hilly) paintLand(ctx, c.land!, layer, view, proj.s, width, height);
+  for (const layer of [1, 2] as const) for (const c of hilly) paintLand(ctx, c.land!, layer, view, proj.s, width, height, look.style);
+  // The strokes or the pigment of the ground itself, in the world's own metres so that it stays put.
+  ctx.save();
+  const [o, i, j] = [view.y(0, 0, 0), view.y(1, 0, 0), view.y(0, 1, 0)];
+  ctx.transform(view.x(1, 0) - view.x(0, 0), i - o, view.x(0, 1) - view.x(0, 0), j - o, view.x(0, 0), o);
+  const all = depth + width / proj.s + 60;
+  const mid = under(focus.x, focus.z);
+  overSurface(ctx, look.style, 0, 0, 1, () => ctx.fillRect(mid.x - all, mid.z - all, all * 2, all * 2));
+  ctx.restore();
   if (horizon > -height * 0.2) {
     // Distance takes the colour of the sky, so the land has no hard end.
     const [r, g, b] = sky.horizon.match(/\d+/g) ?? [190, 210, 220];
@@ -1090,7 +1134,7 @@ export function paintOutdoorObject(
     ctx.save();
     onFloor(ctx, proj, spin);
     // Boards, so that it reads as a house with its top off.
-    ctx.fillStyle = '#a5845f';
+    ctx.fillStyle = hue(look.style, '#a5845f');
     ctx.fillRect(o.x - o.w / 2, o.z - o.d / 2, o.w, o.d);
     ctx.fillStyle = 'rgba(70, 46, 28, 0.32)';
     for (let z = o.z - o.d / 2 + 0.55; z < o.z + o.d / 2; z += 0.55) ctx.fillRect(o.x - o.w / 2, z, o.w, 0.035);
@@ -1146,13 +1190,7 @@ export function inHaze<T extends object>(thing: T, air: readonly number[], k: nu
   if (!kept) hazy.set(thing, (kept = new Map()));
   const was = kept.get(key);
   if (was) return was as T;
-  const tint = (v: unknown): unknown => {
-    if (typeof v === 'string') return mixIn(v, air, step);
-    if (Array.isArray(v)) return typeof v[0] === 'object' ? v.map(tint) : v;
-    if (!v || typeof v !== 'object') return v;
-    return Object.fromEntries(Object.entries(v).map(([name, x]) => [name, name === 'pts' || name === 'at' || name === 'n' ? x : tint(x)]));
-  };
-  const it = tint(thing) as T;
+  const it = recolour(thing, (c) => mixIn(c, air, step)) as T;
   if (kept.size >= HAZE_STEPS * 2) kept.clear();
   kept.set(key, it);
   return it;
@@ -1179,7 +1217,13 @@ function paintSquareOn(ctx: CanvasRenderingContext2D, o: OutdoorObject, proj: Pr
   if (o.kind === 'building') {
     ctx.fillStyle = 'rgba(32, 24, 30, 0.2)';
     ctx.fillRect(px(proj, o.x - o.w / 2) + proj.s * 0.2, py(proj, 0, o.z - o.d / 2), (o.w + 0.5) * proj.s, (o.d + 0.6) * proj.s * proj.kz);
-  } else if (o.kind !== 'grass' && o.kind !== 'flowers') groundShadow(ctx, o.x, o.z, Math.min(o.w, isTree(o) ? 1.6 : o.w), o.d, proj);
+    overDots(
+      ctx,
+      look.style,
+      () => ctx.fillRect(px(proj, o.x - o.w / 2) + proj.s * 0.2, py(proj, 0, o.z - o.d / 2), (o.w + 0.5) * proj.s, (o.d + 0.6) * proj.s * proj.kz),
+      0.6,
+    );
+  } else if (o.kind !== 'grass' && o.kind !== 'flowers') groundShadow(ctx, o.x, o.z, Math.min(o.w, isTree(o) ? 1.6 : o.w), o.d, proj, look);
   paintParts(ctx, o.parts, o.x, 0, o.z, proj, look);
   if (o.label && o.kind === 'building') {
     const sign = o.parts.find((p) => p.y === 2.78);

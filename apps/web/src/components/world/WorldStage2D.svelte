@@ -33,6 +33,7 @@
   import { WorldController } from '../../lib/world/world-controller';
   import ModHudOverlay from '../ModHudOverlay.svelte';
   import { applyWorldStyleFinish2D } from './world-backdrop-2d';
+  import { hue, worldStyleOf } from '../../lib/world/world-style';
   import { buildProp, DEFAULT_PROP_COLORS, turnParts, type PropPart } from '../../lib/world/prop-parts';
   import { glowOf, WALL_HEIGHT, type PlacedProp, type StairProp } from '../../lib/world/scene-plan';
   import { mouthOf, otherStorey, progress } from '../../lib/world/stairs';
@@ -1066,7 +1067,12 @@
       const chibi = activeRenderStyle.bodyShape.chibiMode ? 1 : chibiAt(tilted, zoom) * (1 - closeUp);
       const figureH = (cfg.figureM + (1.4 - cfg.figureM) * chibi) * s;
       const lit = snap.daylight01;
-      const look: PaintLook = { ink: activeRenderStyle.lineArt.lineArtAmount > 0.1 ? activeRenderStyle.lineArt.inkColor : null, daylight: lit };
+      const look: PaintLook = {
+        ink: activeRenderStyle.lineArt.lineArtAmount > 0.1 ? activeRenderStyle.lineArt.inkColor : null,
+        daylight: lit,
+        style: worldStyleOf(activeRenderStyle),
+      };
+      const sky = { top: hue(look.style, snap.sky.top), horizon: hue(look.style, snap.sky.horizon) };
       const open = worldCtrl.getOpenWorld();
       const eyeY = vh * cfg.streetAt + cameraUp * s * ky;
       // The sky shows only where the ground ends: what is there from where the horizon would be to well past it?
@@ -1187,7 +1193,7 @@
           eye,
           proj,
           look,
-          snap.sky,
+          sky,
           cw,
           ch,
           spin,
@@ -1199,7 +1205,7 @@
           yonder.length > 0 && yonder.every((y) => y.water),
         );
         const water: WaterView | null = worldCtrl.diving
-          ? { open, proj, spin, turn, width: cw, height: ch, me, surface: underfoot, daylight: lit, seconds: animElapsed }
+          ? { open, proj, spin, turn, width: cw, height: ch, me, surface: underfoot, daylight: lit, seconds: animElapsed, style: look.style }
           : null;
         const cutAt = water && isCutOpen(proj) ? { y: waterlineOf(water), z: spun(spin, me.x, me.z).z } : null;
         if (water) {
@@ -1249,7 +1255,7 @@
                 if (rise) {
                   ctx.save();
                   onFloor(ctx, raised(proj, o.y), spin);
-                  ctx.fillStyle = inHaze({ c: grassAt(o.x, o.z) }, air, hazeAt(depth, depth)).c;
+                  ctx.fillStyle = hue(look.style, inHaze({ c: grassAt(o.x, o.z) }, air, hazeAt(depth, depth)).c);
                   ctx.beginPath();
                   ctx.roundRect(o.x - o.w / 2 - 1.6, o.z - o.d / 2 - 1.6, o.w + 3.2, o.d + 3.2, 2);
                   ctx.fill();
@@ -1272,7 +1278,7 @@
             ctx,
             session.game!,
             near.flatMap((c) => c.fields),
-            { proj, width: cw, height: ch, turn, spin, lift, from: zEnd, haze: (z) => ({ air, k: hazeOf(z) }) },
+            { proj, width: cw, height: ch, turn, spin, lift, from: zEnd, haze: (z) => ({ air, k: hazeOf(z) }), style: look.style },
           ).sort((p, q) => p.z - q.z);
         for (const st of stations) {
           const at = turnPoint(st.x, st.z, turn);
@@ -1300,7 +1306,7 @@
           const from = { ...proj, ox: proj.ox + past.x * s, oy: proj.oy + past.z * s * kz - beyond.at.y * s * ky };
           const about = spin && { ...spin, x: spin.x - past.x, z: spin.z - past.z };
           const other = turnPlan(beyond.zone.plan!, turn);
-          farLayers.push(...paintStorey(ctx, other, pastBounds!, from, look, snap.sky, about, shellBeyond, dpr));
+          farLayers.push(...paintStorey(ctx, other, pastBounds!, from, look, sky, about, shellBeyond, dpr));
           for (const p of over > 0 ? other.props : []) {
             const glow = glowOf(p, other);
             const at = spun(about, p.x, p.z);
@@ -1321,8 +1327,8 @@
           };
         }
         within(() => {
-          if (spin) paintRoomSpun(ctx, plan, b, proj, look, snap.sky, spin);
-          else shell.paint(ctx, plan, b, proj, look, snap.sky, dpr);
+          if (spin) paintRoomSpun(ctx, plan, b, proj, look, sky, spin);
+          else shell.paint(ctx, plan, b, proj, look, sky, dpr);
           paintOpenings(ctx, plan, proj, look, spin);
         });
         for (const p of plan.stairs.flatMap((f) => f.pieces)) {

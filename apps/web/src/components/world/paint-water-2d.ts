@@ -4,6 +4,7 @@ import { groundPartOf, type OpenWorld, type OutdoorChunk, type OutdoorObject } f
 import { bedColour, SWAYS, waterTint } from '../../lib/world/sea-floor';
 import { turnChunk, unturnPoint, type QuarterTurn } from '../../lib/world/view-turn';
 import { spinAbout, spun, spunBox, type Spin } from './paint-spin-2d';
+import { hue, type WorldStyle } from '../../lib/world/world-style';
 import { inHaze, px, py, unproject, type Projection2D } from './prop-paint-2d';
 
 // Looking into the water. From above, the bottom shows wherever the water is, inside its own shoreline. From the side
@@ -21,6 +22,7 @@ export interface WaterView {
   surface: number;
   daylight: number;
   seconds: number;
+  style?: WorldStyle;
 }
 
 /** From this flat on, the water is cut open. */
@@ -131,7 +133,7 @@ export function paintSeaBed(ctx: CanvasRenderingContext2D, v: WaterView, chunks:
       const fresh = offShore(chunk.water, a.p.x, a.p.z).of !== 'sea';
       // Lit from the upper left, so the ripples and slopes of the bottom show.
       const slope = (a.deep - c.deep) * 0.5;
-      const sand = bedColour(fresh, deep, Math.sin(a.p.x * 0.23 + a.p.z * 0.31) * 0.7 + slope * 2.4);
+      const sand = hue(v.style, bedColour(fresh, deep, Math.sin(a.p.x * 0.23 + a.p.z * 0.31) * 0.7 + slope * 2.4));
       const own = [1, 3, 5].map((k) => parseInt(sand.slice(k, k + 2), 16) * dim);
       const k = murk(deep, me.z - z, cut);
       ctx.fillStyle = rgb(mixed(own, tint, Math.min(0.94, k)));

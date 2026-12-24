@@ -2,6 +2,7 @@ import type { Game } from '@lifesim/engine';
 import { fieldLook, tuftAt, tuftFrom, TUFT, type FieldLook } from '../../lib/world/growing';
 import type { OutdoorField } from '../../lib/world/open-world';
 import { turnBox, type QuarterTurn } from '../../lib/world/view-turn';
+import { dress, type WorldStyle } from '../../lib/world/world-style';
 import { inHaze, px, py, type Projection2D } from './prop-paint-2d';
 import { spun, type Spin } from './paint-spin-2d';
 
@@ -43,9 +44,10 @@ export function fieldRows(
     /** Nothing further off than this shows. */
     from: number;
     haze?: (z: number) => { air: readonly number[]; k: number };
+    style?: WorldStyle;
   },
 ): FieldRow[] {
-  const { proj, width, height, turn = 0, spin = null, lift, from, haze } = view;
+  const { proj, width, height, turn = 0, spin = null, lift, from, haze, style } = view;
   const { s, ky, kz } = proj;
   const out: FieldRow[] = [];
   for (const field of fields) {
@@ -85,7 +87,7 @@ export function fieldRows(
       const seen = hidden ? step * kz - 0.3 * look.tall * ky : Infinity;
       const draw = () => {
         const tint = haze?.(z);
-        const c = tint ? inHaze(look, tint.air, tint.k) : look;
+        const c = dress(tint ? inHaze(look, tint.air, tint.k) : look, style);
         const strip = stripOf(ctx, c, { s, ky, kz, tuft, wide, lump, kind: ((r % KINDS) + KINDS) % KINDS });
         const long = BLADES * tuft;
         const deep = Math.min(strip.image.height, Math.max(1, Math.ceil((strip.up + seen) * strip.k)));
@@ -137,7 +139,7 @@ function stripOf(ctx: CanvasRenderingContext2D, look: FieldLook, shape: StripSha
   // Zooming goes through a handful of sizes and stretches between them.
   const size = 1.12 ** Math.ceil(Math.log(shape.s * Math.abs(ctx.getTransform().a || 1)) / Math.log(1.12));
   const { ky, kz, tuft, wide, lump, kind } = shape;
-  const key = [look.key, look.top, size.toFixed(1), ky.toFixed(2), kz.toFixed(2), tuft.toFixed(2), wide.toFixed(2), lump, kind].join();
+  const key = [look.key, look.top, look.side, size.toFixed(1), ky.toFixed(2), kz.toFixed(2), tuft.toFixed(2), wide.toFixed(2), lump, kind].join();
   let strip = strips.get(key);
   if (strip) return strip;
   if (strips.size > 240) strips.clear();

@@ -1,4 +1,5 @@
 import type { AnimalShape, Mark, Tube } from '../../lib/world/animal-body';
+import { dress } from '../../lib/world/world-style';
 import { tone, type PaintLook, type Projection2D } from './prop-paint-2d';
 
 type Dot = readonly [x: number, y: number, r: number];
@@ -63,12 +64,13 @@ export function paintAnimal(
   proj: Projection2D,
   look: PaintLook,
 ): void {
+  shape = dress(shape, look.style);
   const [cos, sin] = [Math.cos(at.yaw), Math.sin(at.yaw)];
   const { s, ky, kz } = proj;
   const X = (x: number, z: number) => proj.ox + (at.x + x * cos + z * sin) * s;
   const deep = (x: number, z: number) => z * cos - x * sin;
   const Y = (x: number, y: number, z: number) => proj.oy + (at.z + deep(x, z)) * s * kz - (at.y + y) * s * ky;
-  const line = Math.max(0.8, Math.min(1.8, s * 0.014));
+  const line = Math.max(0.8, Math.min(1.8, s * 0.014)) * Math.min(1.5, look.style?.pen?.width ?? 1);
 
   interface Piece {
     /** Nearer the eye is larger. */

@@ -57,6 +57,7 @@
   import { buildChibiRig } from '../lib/world/chibi-figure';
   import { mouthOf, otherStorey, spanOf } from '../lib/world/stairs';
   import { createWorldMaterials, type WorldLook, type WorldMaterials } from '../lib/world/prop-mesh';
+  import { hue, worldStyleOf } from '../lib/world/world-style';
   import { PinchTracker } from '../lib/world/pinch';
   import { stationBlocked, type Interactable } from '../lib/world/interactables';
   import { companyHere, sharedRoomId, shareWhereabouts } from '../lib/world/company';
@@ -504,7 +505,7 @@
     activeRoomId = zone.room.id;
     stations = zone.stations;
     const look = worldLook();
-    const lookKey = `${look.cel}:${look.ink}`;
+    const lookKey = `${look.style!.key}:${look.ink}`;
     if (builtRoom) {
       scene.remove(builtRoom.group);
       builtRoom.dispose();
@@ -594,6 +595,7 @@
   const worldLook = (): WorldLook => ({
     cel: activeRenderStyle.shading.toneBands > 0,
     ink: activeRenderStyle.lineArt.lineArtAmount > 0.1 ? activeRenderStyle.lineArt.inkColor : null,
+    style: worldStyleOf(activeRenderStyle),
   });
   /** A figure for the world: super-deformed in Chibi, otherwise the proportions of the art style. */
   function buildFigure(pal: RigPalette): Rig3DInstance {
@@ -1322,7 +1324,9 @@
         fillLight.intensity += (2.1 - fillLight.intensity) * gloom;
         if (ceilingLamp && !worldCtrl.isOutside) ceilingLamp.intensity = 1.1 + 3.9 * gloom;
         if (scene.background instanceof THREE.Color) {
-          scene.background.set(sky.horizon.replace(/ /g, ',')).lerp(new THREE.Color(studioLights.backdrop), worldCtrl.isOutside ? 0.08 : 0.72);
+          scene.background
+            .set(hue(worldMats?.style, sky.horizon).replace(/ /g, ','))
+            .lerp(new THREE.Color(studioLights.backdrop), worldCtrl.isOutside ? 0.08 : 0.72);
           scene.background.lerp(new THREE.Color('#131118'), gloom);
         }
       }

@@ -3,7 +3,22 @@ import type { PropPart } from '../../lib/world/prop-parts';
 import { isPanelled, wallMarks } from '../../lib/world/room-themes';
 import { WALL_HEIGHT, type ScenePlan } from '../../lib/world/scene-plan';
 import type { WorldAABB } from '../../lib/world/world-interfaces';
-import { paintFloor, paintPart, paintRock, px, py, tone, unnested, type PaintLook, type Projection2D } from './prop-paint-2d';
+import { dress, hue } from '../../lib/world/world-style';
+import {
+  paintFloor,
+  paintPart,
+  paintRock,
+  pen,
+  px,
+  py,
+  SHOWS_PAINT,
+  sideTone,
+  tone,
+  unnested,
+  type PaintLook,
+  type Projection2D,
+} from './prop-paint-2d';
+import { overDots, overSurface } from './surface-2d';
 
 // Drawing at any angle. Standing still, the 2D views look at everything square on and the simpler painter does that.
 // While the camera swings round, and for vehicles, which point anywhere, this one draws the same parts turned.
@@ -141,8 +156,9 @@ export function paintPartsAt(
       paintPart(ctx, p, x + p.x * cos + p.z * sin, y + p.y, z + p.z * cos - p.x * sin, proj, look);
       continue;
     }
+    const main = hue(look.style, p.c);
     if (p.s === 'poly') {
-      ctx.fillStyle = p.c;
+      ctx.fillStyle = main;
       ctx.beginPath();
       p.pts?.forEach(([a, b], i) => (i ? ctx.lineTo(X(a, b), Z(a, b) - up) : ctx.moveTo(X(a, b), Z(a, b) - up)));
       ctx.fill();
@@ -159,12 +175,16 @@ export function paintPartsAt(
       [p.x + hw, p.z + hd],
       [p.x - hw, p.z + hd],
     ].map(([a, b]) => [X(a!, b!), Z(a!, b!) - up] as const);
-    const fill = (pts: readonly (readonly [number, number])[], c: string) => {
+    const big = !p.glow && Math.max(p.w, p.d) * s > SHOWS_PAINT && Math.max(rise, Math.min(p.w, p.d) * s * kz) > SHOWS_PAINT;
+    const fill = (pts: readonly (readonly [number, number])[], c: string, shaded = false) => {
       ctx.fillStyle = c;
       ctx.beginPath();
       pts.forEach(([a, b], i) => (i ? ctx.lineTo(a, b) : ctx.moveTo(a, b)));
       ctx.closePath();
       ctx.fill();
+      if (!big) return;
+      overSurface(ctx, look.style, pts[0]![0], pts[0]![1], s, () => ctx.fill());
+      if (shaded) overDots(ctx, look.style, () => ctx.fill(), 0.34);
     };
     const lift = ([a, b]: readonly [number, number]) => [a, b - rise] as const;
     const inked = look.ink && !p.glow && p.w * s > 5 && rise + p.d * s * kz > 5;
@@ -188,10 +208,9 @@ export function paintPartsAt(
             { n: -sin, pts: [c1, c2, r1], t: 0.3 },
           ];
       for (const f of faces.sort((a, b) => a.n - b.n)) {
-        fill(f.pts, tone(p.c, f.t));
+        fill(f.pts, sideTone(look, main, f.t), f.t < 0);
         if (!look.ink) continue;
-        ctx.strokeStyle = tone(p.c, -0.5);
-        ctx.lineWidth = 1;
+        pen(ctx, look, main, s);
         ctx.stroke();
       }
       continue;
@@ -205,15 +224,19 @@ export function paintPartsAt(
         [2, 3, cos],
         [3, 0, sin],
       ] as const)
-        if (n > 0.001) fill([corner[i]!, corner[j]!, lift(corner[j]!), lift(corner[i]!)], glow ? p.c : tone(p.c, step(-0.05 - 0.13 * (1 - n))));
+        if (n > 0.001)
+          fill(
+            [corner[i]!, corner[j]!, lift(corner[j]!), lift(corner[i]!)],
+            glow ? main : sideTone(look, main, step(-0.05 - 0.13 * (1 - n))),
+            n < 0.6,
+          );
     }
     const top = corner.map(lift);
-    if (p.d * s * kz > 0.4) fill(top, glow || p.h < 0.02 ? p.c : tone(p.c, 0.14));
+    if (p.d * s * kz > 0.4) fill(top, glow || p.h < 0.02 ? main : sideTone(look, main, 0.14));
     if (inked) {
       const by = (k: 0 | 1, sign: number) => corner.reduce((m, c) => ((c[k] - m[k]) * sign > 0 ? c : m));
       const [l, r, f, n] = [by(0, -1), by(0, 1), by(1, -1), by(1, 1)];
-      ctx.strokeStyle = tone(p.c, -0.5);
-      ctx.lineWidth = 1;
+      pen(ctx, look, main, s);
       ctx.beginPath();
       // Square on, whole edges are furthest left, right, up and down, so it is simply a box.
       const square = Math.min(Math.abs(cos), Math.abs(sin)) < 0.004;
@@ -278,7 +301,7 @@ export function paintObjectSpun(ctx: CanvasRenderingContext2D, o: OutdoorObject,
 }
 
 /** The ground of the street, in floor metres. */
-export function paintGroundSpun(ctx: CanvasRenderingContext2D, chunks: readonly OutdoorChunk[], proj: Projection2D, sp: Spin): void {
+export function paintGroundSpun(ctx: CanvasRenderingContext2D, chunks: readonly OutdoorChunk[], proj: Projection2D, sp: Spin, look: PaintLook): void {
   ctx.save();
   onFloor(ctx, proj, sp);
   const seam = 0.6 / proj.s;
@@ -286,7 +309,7 @@ export function paintGroundSpun(ctx: CanvasRenderingContext2D, chunks: readonly 
     for (const c of chunks)
       c.ground.forEach((p, i) => {
         if ((i === 0) !== (layer === 0)) return;
-        ctx.fillStyle = p.c;
+        ctx.fillStyle = hue(look.style, p.c);
         if (p.s === 'poly' && p.pts) {
           ctx.beginPath();
           p.pts.forEach(([a, b], k) => (k ? ctx.lineTo(a, b) : ctx.moveTo(a, b)));
@@ -313,7 +336,8 @@ export function paintRoomSpun(
   sky: { top: string; horizon: string },
   sp: Spin,
 ): void {
-  const { theme, templateKind: k } = plan;
+  const { templateKind: k } = plan;
+  const theme = dress(plan.theme, look.style);
   const [cx, cz] = [(b.minX + b.maxX) / 2, (b.minZ + b.maxZ) / 2];
   const mid = spun(sp, cx, cz);
   const [hw, hd] = [(b.maxX - b.minX) / 2, (b.maxZ - b.minZ) / 2];
@@ -338,7 +362,7 @@ export function paintRoomSpun(
   ctx.fill();
   ctx.clip();
   onFloor(ctx, proj, sp);
-  paintFloor(ctx, plan, b, flare * 1.5, proj);
+  paintFloor(ctx, plan, b, flare * 1.5, proj, look);
   ctx.restore();
 
   const dado = isPanelled(theme);
@@ -358,6 +382,7 @@ export function paintRoomSpun(
     ctx.save();
     ctx.globalAlpha = Math.min(1, 1 + face * 4);
     panel(lo, hi, 0, WALL_HEIGHT, tone(theme.wallHex, dim(0, side > 0 ? -0.13 : -0.09)));
+    overSurface(ctx, look.style, ...on(lo, 0), proj.s, () => ctx.fill());
     for (const m of wallMarks(theme, lo, hi, WALL_HEIGHT)) panel(m.a0, m.a1, m.y0, m.y1, tone(m.c, dim(0, side > 0 ? -0.13 : -0.09)));
     if (dado) panel(lo, hi, 0, 0.95, tone(theme.wallHex, k === 'bar' ? dim(-0.22, -0.32) : dim(-0.07, -0.18)));
     if (!theme.bare) panel(lo, hi, 0, 0.13, theme.trimHex);
@@ -381,7 +406,7 @@ export function paintRoomSpun(
       const centre = along ? p.x : p.z;
       const wide = along ? p.w : p.d;
       if (p.kind === 'door') {
-        const c = p.parts.find((q) => q.h > 2 && q.h < 2.1)?.c ?? '#8a5a3c';
+        const c = hue(look.style, p.parts.find((q) => q.h > 2 && q.h < 2.1)?.c ?? '#8a5a3c');
         const [a0, a1] = [centre - wide / 2, centre + wide / 2];
         panel(a0 - 0.1, a1 + 0.1, 0, 2.18, theme.trimHex);
         panel(a0, a1, 0, 2.06, tone(c, step(-0.05 * full)));
@@ -413,7 +438,7 @@ export function paintRoomSpun(
       const out = (q: PropPart) => (along ? q.z * inward + q.d / 2 : q.x * inward + q.w / 2);
       for (const q of [...p.parts].sort((m, n) => out(m) - out(n))) {
         const [a, w] = along ? [p.x + q.x, q.w] : [p.z + q.z, q.d];
-        panel(a - w / 2, a + w / 2, p.y + q.y, p.y + q.y + q.h, q.c);
+        panel(a - w / 2, a + w / 2, p.y + q.y, p.y + q.y + q.h, hue(look.style, q.c));
       }
       if (p.kind === 'window' && full > 0.02) {
         ctx.globalAlpha = solid * full;

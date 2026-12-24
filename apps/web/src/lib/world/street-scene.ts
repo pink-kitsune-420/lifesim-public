@@ -103,7 +103,7 @@ export class StreetScene {
   private build(c: OutdoorChunk): void {
     const group = new THREE.Group();
     const ground = c.land
-      ? buildLandMesh(c.land, this.mats.solid)
+      ? buildLandMesh(c.land, this.mats.solid, this.mats.hue)
       : buildPartsMesh([{ parts: c.ground, x: 0, y: 0, z: 0 }], this.mats, { shadows: false, ink: false });
     const loose = buildPartsMesh(
       c.objects.filter((o) => o.kind !== 'building'),

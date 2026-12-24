@@ -24,7 +24,7 @@ function cut(pts: readonly Pt[], a: number, b: number, c: number): Pt[] {
  * The ground of a hilly chunk: every road, path and field is cut along the triangles of the height grid, so layers lie
  * exactly on each other however the ground runs.
  */
-export function buildLandMesh(land: NonNullable<OutdoorChunk['land']>, material: THREE.Material): THREE.Mesh {
+export function buildLandMesh(land: NonNullable<OutdoorChunk['land']>, material: THREE.Material, hue = (hex: string) => hex): THREE.Mesh {
   const { patch, ground } = land;
   const pos: number[] = [];
   const nor: number[] = [];
@@ -64,7 +64,7 @@ export function buildLandMesh(land: NonNullable<OutdoorChunk['land']>, material:
   };
   for (const part of ground) {
     const outline = outlineOf(part);
-    colour.set(part.c);
+    colour.set(hue(part.c));
     const [xs, zs] = [outline.map((p) => p[0]), outline.map((p) => p[1])];
     const [x0, x1, z0, z1] = [Math.min(...xs), Math.max(...xs), Math.min(...zs), Math.max(...zs)];
     const y = part.y + part.h;

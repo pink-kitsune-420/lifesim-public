@@ -64,7 +64,7 @@ function rowsMesh(f: OutdoorField, look: FieldLook, open: OpenWorld, mats: World
   const nor: number[] = [];
   const col: number[] = [];
   const idx: number[] = [];
-  const [foot, ear] = [new THREE.Color(look.side).multiplyScalar(0.82), new THREE.Color(look.top)];
+  const [foot, ear] = [new THREE.Color(mats.hue(look.side)).multiplyScalar(0.82), new THREE.Color(mats.hue(look.top))];
   const c = new THREE.Color();
   const point = (x: number, y: number, z: number, nx: number, ny: number, nz: number, p: THREE.Color) => {
     pos.push(x, y, z);

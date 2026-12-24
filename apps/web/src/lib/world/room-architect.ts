@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { dress } from './world-style';
 import type { Game, Place } from '@lifesim/engine';
 import type { InteriorZone } from './world-controller';
 import type { WorldAABB } from './world-interfaces';
@@ -147,7 +148,7 @@ export function buildArchitecturalRoom(opts: {
 }): BuiltArchitecturalRoom {
   const { place, zone, cameraMode, actorAge, allowAdultProps, enabledPropIds = [], minute = 720, mats } = opts;
   const templateKind = zone.plan?.templateKind ?? resolveRoomTemplateKind(place, zone.room);
-  const theme = zone.plan?.theme ?? roomTheme(templateKind);
+  const theme = dress(zone.plan?.theme ?? roomTheme(templateKind), mats.style);
   const props = zone.plan?.props ?? [];
   const group = new THREE.Group();
   group.name = `world_room_${templateKind}`;

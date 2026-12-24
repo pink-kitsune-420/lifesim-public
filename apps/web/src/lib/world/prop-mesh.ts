@@ -1,5 +1,7 @@
 import * as THREE from 'three';
 import { rockFaces, shade, type PropPart } from './prop-parts';
+import { surfaceShader } from './surface-3d';
+import { hue, type WorldStyle } from './world-style';
 
 /** How the world is shaded, taken from the active art style. */
 export interface WorldLook {
@@ -7,6 +9,8 @@ export interface WorldLook {
   cel: boolean;
   /** Ink outline colour, or null for none. */
   ink: string | null;
+  /** Colours, steps of light and the surface things are painted on. Without one they keep their own colours. */
+  style?: WorldStyle;
 }
 
 export interface PlacedParts {
@@ -200,7 +204,10 @@ export interface WorldMaterials {
   glow: THREE.MeshBasicMaterial;
   ink: THREE.LineBasicMaterial | null;
   /** Let any other world material (floors, walls) share the same ambient lift. */
-  lift<T extends THREE.Material>(material: T): T;
+  lift<T extends THREE.Material>(material: T, painted?: boolean): T;
+  /** What the art style makes of a colour, for whatever writes its own. */
+  hue(hex: string): string;
+  readonly style: WorldStyle | undefined;
   /** Floors, walls and trim, made once and kept: rebuilding them at every doorway makes the browser recompile shaders. */
   surface(key: string, make: () => THREE.MeshStandardMaterial): THREE.MeshStandardMaterial;
   /** 0 = deep night, 1 = midday. Indoors the lamps keep things readable. */
@@ -211,7 +218,9 @@ export interface WorldMaterials {
 export function createWorldMaterials(look: WorldLook): WorldMaterials {
   const ambient = { value: new THREE.Color(0.4, 0.4, 0.4) };
   let ramp: THREE.DataTexture | null = null;
-  const lift = <T extends THREE.Material>(material: T): T => {
+  const { style } = look;
+  const surface = surfaceShader(style);
+  const lift = <T extends THREE.Material>(material: T, painted = false): T => {
     // Rooms need more bounce light than the character rig's studio lighting gives them.
     material.onBeforeCompile = (shader) => {
       shader.uniforms.uWorldAmbient = ambient;
@@ -219,18 +228,22 @@ export function createWorldMaterials(look: WorldLook): WorldMaterials {
         '#include <opaque_fragment>',
         'outgoingLight += diffuseColor.rgb * uWorldAmbient;\n#include <opaque_fragment>',
       );
+      if (painted) surface?.apply(shader);
     };
-    material.customProgramCacheKey = () => 'world-ambient';
+    material.customProgramCacheKey = () => (painted && surface ? `world-ambient:${surface.key}` : 'world-ambient');
     return material;
   };
   let solid: THREE.Material;
   if (look.cel) {
-    ramp = new THREE.DataTexture(new Uint8Array([118, 190, 255]), 3, 1, THREE.RedFormat);
+    const steps = style?.ramp.length ? style.ramp : [118, 190, 255];
+    ramp = new THREE.DataTexture(new Uint8Array(steps), steps.length, 1, THREE.RedFormat);
     ramp.minFilter = ramp.magFilter = THREE.NearestFilter;
     ramp.needsUpdate = true;
-    solid = lift(new THREE.MeshToonMaterial({ vertexColors: true, gradientMap: ramp }));
-  } else solid = lift(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.82, metalness: 0 }));
+    solid = lift(new THREE.MeshToonMaterial({ vertexColors: true, gradientMap: ramp }), true);
+  } else solid = lift(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.82, metalness: 0 }), true);
   const glow = new THREE.MeshBasicMaterial({ vertexColors: true });
+  // Lines are always one pixel wide here, so a heavy pen is a dark one.
+  const press = Math.max(0.55, Math.min(1.7, style?.pen ? 0.4 + style.pen.width * 0.6 : 1));
   const ink = look.ink ? new THREE.LineBasicMaterial({ color: look.ink, transparent: true, opacity: 0.55 }) : null;
   const surfaces = new Map<string, THREE.MeshStandardMaterial>();
   return {
@@ -238,9 +251,11 @@ export function createWorldMaterials(look: WorldLook): WorldMaterials {
     glow,
     ink,
     lift,
+    style,
+    hue: (hex) => hue(style, hex),
     surface(key, make) {
       let m = surfaces.get(key);
-      if (!m) surfaces.set(key, (m = lift(make())));
+      if (!m) surfaces.set(key, (m = lift(make(), true)));
       return m;
     },
     setLight(daylight01, indoors) {
@@ -248,7 +263,7 @@ export function createWorldMaterials(look: WorldLook): WorldMaterials {
       const cool = indoors ? 0.02 : (1 - daylight01) * 0.12;
       ambient.value.setRGB(k * (indoors ? 1.06 : 1 - cool), k, k * (indoors ? 0.92 : 1 + cool * 2.4));
       glow.color.setScalar(0.82 + (1 - daylight01) * 0.5);
-      if (ink) ink.opacity = 0.34 + daylight01 * 0.24;
+      if (ink) ink.opacity = Math.min(1, (0.34 + daylight01 * 0.24) * press);
     },
     dispose() {
       solid.dispose();
@@ -278,7 +293,7 @@ export function buildPartsMesh(
   for (const item of items)
     for (const p of item.parts) {
       const out = p.glow ? glow : solid;
-      out.color(p.c, colors);
+      out.color(mats.hue(p.c), colors);
       const x = item.x + p.x;
       const y = item.y + p.y;
       const z = item.z + p.z;
@@ -286,7 +301,7 @@ export function buildPartsMesh(
       else if (p.s === 'cyl') out.cylinder(x, y, z, p.w, p.h, p.d, p.taper ?? 1, lines);
       else if (p.s === 'ball') out.ball(x, y, z, p.w, p.h, p.d);
       else if (p.s === 'gable') out.gable(x, y, z, p.w, p.h, p.d, lines, p.across);
-      else if (p.s === 'rock') out.rock(p, x, y, z, lines, (hex) => out.color(hex, colors));
+      else if (p.s === 'rock') out.rock(p, x, y, z, lines, (hex) => out.color(mats.hue(hex), colors));
       else if (p.pts) out.patch(p.pts, x, y, z);
     }
   const group = new THREE.Group();

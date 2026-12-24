@@ -22,6 +22,8 @@ import {
   type Projection2D,
 } from './prop-paint-2d';
 import { paintOpenings, paintStair } from './paint-stairs-2d';
+import { hue } from '../../lib/world/world-style';
+import { overPaper } from './surface-2d';
 import { clipToWater, paintSeaBed, paintWaterline, seaThings, type WaterView } from './paint-water-2d';
 
 /** Behind someone under water: the bottom, what grows and lies on it, and the surface when it is near. */
@@ -35,6 +37,7 @@ export function paintVnWater(
   height: number,
   seconds: number,
 ): void {
+  sky = { top: hue(look.style, sky.top), horizon: hue(look.style, sky.horizon) };
   const s = height / 6.4;
   const proj: Projection2D = { s, kz: 0.3, ky: 1, ox: width / 2 - at.x * s, oy: height * 0.6 - at.z * s * 0.3 + at.y * s };
   const water: WaterView = {
@@ -48,6 +51,7 @@ export function paintVnWater(
     surface: open.groundAt(at.x, at.z),
     daylight: look.daylight,
     seconds,
+    style: look.style,
   };
   const chunks = open.near(at.x, at.z, width / s / 2 + 14);
   const g = ctx.createLinearGradient(0, 0, 0, height * 0.5);
@@ -83,6 +87,7 @@ export function paintVnBackdrop(
   far?: (way: number) => number,
   animals: readonly AnimalSeen[] = [],
 ): void {
+  sky = { top: hue(look.style, sky.top), horizon: hue(look.style, sky.horizon) };
   const lamps: { x: number; y: number; r: number; c?: string }[] = [];
   if (zone.plan) {
     const { minX, maxX, minZ } = zone.bounds;
@@ -126,7 +131,7 @@ export function paintVnBackdrop(
         ctx,
         game,
         open.near(at.x, at.z, width / s / 2 + 14).flatMap((c) => c.fields),
-        { proj, width, height, lift: (x, z) => open.groundAt(x, z), from: at.z - 40 },
+        { proj, width, height, lift: (x, z) => open.groundAt(x, z), from: at.z - 40, style: look.style },
       ),
       ...things.map((t) => ({ z: t.z, draw: () => paintParts(ctx, turnedParts(t), t.x, t.y, t.z, proj, look) })),
     ];
@@ -152,6 +157,8 @@ export function applyWorldStyleFinish2D(
       preset,
       targetHeight: pixelArtTargetHeight(preset, framing),
       transparent: false,
+      // Scenery is flat colour already: the only thing left to dither is the softened edge along every line.
+      ditherStrength: 0,
     });
     return;
   }
@@ -160,6 +167,7 @@ export function applyWorldStyleFinish2D(
   ctx.save();
   ctx.setTransform(srcCanvas.width / Math.max(1, width), 0, 0, srcCanvas.height / Math.max(1, height), 0, 0);
   if (overlayPass === 'watercolor-paper') {
+    overPaper(ctx, width, height);
     const grad = ctx.createRadialGradient(
       width * 0.5,
       height * 0.5,

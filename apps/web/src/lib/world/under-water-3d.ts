@@ -12,20 +12,20 @@ const RANGE = 46;
 const STEP = 2;
 
 /** The bottom of one tile, meeting the land at the shore. Dry ground keeps the colour of the grass. */
-function bedMesh(c: OutdoorChunk, open: OpenWorld, material: THREE.Material): THREE.Mesh {
+function bedMesh(c: OutdoorChunk, open: OpenWorld, material: THREE.Material, hue: (hex: string) => string): THREE.Mesh {
   const n = CHUNK_METRES / STEP;
   const [ox, oz] = [c.cx * CHUNK_METRES, c.cy * CHUNK_METRES];
   const pos: number[] = [];
   const col: number[] = [];
   const index: number[] = [];
-  const [colour, grass] = [new THREE.Color(), new THREE.Color(c.ground[0]!.c)];
+  const [colour, grass] = [new THREE.Color(), new THREE.Color(hue(c.ground[0]!.c))];
   for (let j = 0; j <= n; j++)
     for (let i = 0; i <= n; i++) {
       const [x, z] = [ox + i * STEP, oz + j * STEP];
       const deep = depthOf(c.water, x, z);
       const ground = open.groundAt(Math.min(x, ox + CHUNK_METRES - 1e-3), Math.min(z, oz + CHUNK_METRES - 1e-3));
       pos.push(x, deep > 0 ? ground - deep : ground - 0.02, z);
-      if (deep > 0) colour.set(bedColour(offShore(c.water, x, z).of !== 'sea', deep, Math.sin(x * 1.7 + z * 0.6) + Math.sin(z * 2.3)));
+      if (deep > 0) colour.set(hue(bedColour(offShore(c.water, x, z).of !== 'sea', deep, Math.sin(x * 1.7 + z * 0.6) + Math.sin(z * 2.3))));
       else colour.copy(grass);
       col.push(colour.r, colour.g, colour.b);
     }
@@ -112,7 +112,7 @@ export class UnderWater {
   constructor(private readonly mats: WorldMaterials) {
     this.group.name = 'under_water';
     this.group.visible = false;
-    this.wet = mats.lift(mats.solid.clone());
+    this.wet = mats.lift(mats.solid.clone(), true);
     const lifted = this.wet.onBeforeCompile;
     this.wet.onBeforeCompile = (shader, renderer) => {
       lifted.call(this.wet, shader, renderer);
@@ -138,14 +138,14 @@ export class UnderWater {
         #include <opaque_fragment>`,
       );
     };
-    this.wet.customProgramCacheKey = () => 'world-under-water';
+    this.wet.customProgramCacheKey = () => `world-under-water:${mats.style?.finish ?? 'flat'}`;
     this.top = new THREE.MeshBasicMaterial({ transparent: true, opacity: 1, side: THREE.DoubleSide, depthWrite: false, map: this.ripples });
   }
 
   private build(open: OpenWorld, c: OutdoorChunk): THREE.Group {
     const group = new THREE.Group();
     const { objects } = open.under(c);
-    group.add(bedMesh(c, open, this.wet));
+    group.add(bedMesh(c, open, this.wet, this.mats.hue));
     const wet: WorldMaterials = { ...this.mats, solid: this.wet };
     group.add(buildPartsMesh(objects.filter((o) => !SWAYS.has(o.kind)), wet)); // prettier-ignore
     const plants = buildPartsMesh(objects.filter((o) => SWAYS.has(o.kind)), wet, { ink: false, shadows: false }); // prettier-ignore
@@ -166,7 +166,7 @@ export class UnderWater {
     if (dry.length)
       group.add(
         c.land
-          ? buildLandMesh({ patch: c.land.patch, ground: dry }, this.mats.solid)
+          ? buildLandMesh({ patch: c.land.patch, ground: dry }, this.mats.solid, this.mats.hue)
           : buildPartsMesh([{ parts: dry, x: 0, y: 0, z: 0 }], this.mats, { shadows: false, ink: false }),
       );
     group.add(surfaceMesh(c, open, this.top));

@@ -18,7 +18,10 @@ export class AnimalMesh {
   private readonly hull: THREE.Mesh | null = null;
   private size = 0;
 
-  constructor(mats: WorldMaterials, inkMat: THREE.Material | null) {
+  constructor(
+    private readonly mats: WorldMaterials,
+    inkMat: THREE.Material | null,
+  ) {
     this.mesh = new THREE.Mesh(this.geo, mats.solid);
     this.mesh.castShadow = true;
     this.mesh.receiveShadow = false;
@@ -124,7 +127,7 @@ export class AnimalMesh {
     const idx: number[] = [];
     let at = 0;
     shape.tubes.forEach((t, k) => {
-      const c = hue(t.c);
+      const c = hue(this.mats.hue(t.c));
       for (let p = 0; p < rows[k]! * ROUND; p++) c.toArray(col, (at + p) * 3);
       for (let r = 0; r + 1 < rows[k]!; r++)
         for (let n = 0; n < ROUND; n++) {
@@ -134,7 +137,7 @@ export class AnimalMesh {
       at += rows[k]! * ROUND;
     });
     for (const m of shape.marks) {
-      const c = hue(m.c);
+      const c = hue(this.mats.hue(m.c));
       for (let p = 0; p <= ROUND; p++) c.toArray(col, (at + p) * 3);
       for (let n = 0; n < ROUND; n++) idx.push(at + n, at + ((n + 1) % ROUND), at + ROUND);
       at += ROUND + 1;

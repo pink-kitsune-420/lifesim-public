@@ -4,6 +4,7 @@ import { outlineOf } from '../../lib/world/ground-outline';
 import { turnPoint, type QuarterTurn } from '../../lib/world/view-turn';
 import { spun, type Spin } from './paint-spin-2d';
 import type { Projection2D } from './prop-paint-2d';
+import { hue, type WorldStyle } from '../../lib/world/world-style';
 
 // Hills in the drawn views. Slopes are gentle enough that ground never hides ground, so it can all go down first, and
 // light on one side and shade on the other is what makes it read as a hill.
@@ -139,6 +140,7 @@ export function paintLand(
   s: number,
   width: number,
   height: number,
+  style?: WorldStyle,
 ): void {
   const { patch } = land;
   if (layer < 2) {
@@ -146,7 +148,7 @@ export function paintLand(
     for (const o of layer === 0 ? list.slice(0, 1) : list.slice(1)) {
       const cx = view.x(o.x, o.z);
       if (cx + o.r * s < 0 || cx - o.r * s > width) continue;
-      ctx.fillStyle = ctx.strokeStyle = o.c;
+      ctx.fillStyle = ctx.strokeStyle = hue(style, o.c);
       ctx.beginPath();
       let [top, bottom] = [Infinity, -Infinity];
       for (let k = 0; k < o.pts.length; k += 3) {
