@@ -5,7 +5,7 @@ import { resolveBodyMotion } from './body-motion';
 import type { LowerBodyPlanId } from './body-plan';
 import { seatDuration, createStanceTransfer, createSwimTransfer, extensionStance } from './extension-motion';
 import { gestureProgress, motionProfile, type MotionStyle } from './motion-style';
-import { armPole, isLegIkEnabled, legPole, solveLegIK2Bone, solveLegIK3Bone, solveTwoBone as solveTwoBoneArmIK } from './limb-ik';
+import { armPole, isLegIkEnabled, legPole, solveLegIK2Bone, solveLegIK3Bone, solveTwoBone as solveTwoBoneArmIK, wrapArmPole } from './limb-ik';
 import { getSpeciesPostureAdapter } from './species-posture-adapter';
 import { forelegRest, restLean } from './centaur-contact';
 import { fitKneeSupport, fitKneelingPose, type createFloorContacts } from './floor-contacts';
@@ -606,6 +606,8 @@ export function createBodyAnimationController(opts: {
       rightHandIkTargetWorld?: THREE.Vector3 | null;
       leftHandIkPose?: HandPoseId;
       rightHandIkPose?: HandPoseId;
+      leftHandIkWrapPole?: boolean;
+      rightHandIkWrapPole?: boolean;
       lookAtTargetWorld?: THREE.Vector3 | null;
       digitigrade?: boolean;
     },
@@ -1547,23 +1549,61 @@ export function createBodyAnimationController(opts: {
       const hdWorld = bones[hdIdx]!.getWorldPosition(new THREE.Vector3());
       const upperLen = Math.max(0.15, elWorld.distanceTo(shWorld));
       const lowerLen = Math.max(0.14, hdWorld.distanceTo(elWorld));
-      const poleDir = ctx.lowPushup && loop === 'pose-static' ? new THREE.Vector3(side === 'l' ? 0.54 : -0.54, 0, -1).normalize() : armPole(side);
-      // Wrist targets arrive in world space. Elbow bend is anatomical,
-      // so rotate its pole with the actor even for a stationary reach.
-      if (lapFrame) poleDir.applyQuaternion(lapFrame);
-      else if (
-        targetWorld === (side === 'l' ? ctx.leftHandIkTargetWorld : ctx.rightHandIkTargetWorld) ||
-        loop === 'grimoire' ||
-        loop === 'mimic-surprise' ||
-        fitHandReach ||
-        (loop === 'all-fours' && supportLift > 0) ||
-        (ctx.lowPushup && loop === 'pose-static') ||
-        ctx.roomStride ||
-        ctx.groundShoes ||
-        ctx.garmentBend
-      )
+      const isExplicitHandTarget = targetWorld === (side === 'l' ? ctx.leftHandIkTargetWorld : ctx.rightHandIkTargetWorld);
+      const isPairWrapReach =
+        isExplicitHandTarget &&
+        (side === 'l' ? ctx.leftHandIkWrapPole === true : ctx.rightHandIkWrapPole === true) &&
+        !lapFrame &&
+        !ctx.roomStride &&
+        !ctx.groundShoes &&
+        !ctx.propActive &&
+        !opts.furnitureFit?.anchor &&
+        !(ctx.lowPushup && loop === 'pose-static');
+      let poleDir: THREE.Vector3;
+      let shLocal: THREE.Vector3 | null = null;
+      let tgtLocal: THREE.Vector3 | null = null;
+      if (isPairWrapReach) {
+        shLocal = ctx.root.worldToLocal(shWorld.clone());
+        tgtLocal = ctx.root.worldToLocal(targetWorld.clone());
+        poleDir = wrapArmPole(side, shLocal, tgtLocal);
         poleDir.transformDirection(ctx.root.matrixWorld);
+      } else {
+        poleDir = ctx.lowPushup && loop === 'pose-static' ? new THREE.Vector3(side === 'l' ? 0.54 : -0.54, 0, -1).normalize() : armPole(side);
+        // Wrist targets arrive in world space. Elbow bend is anatomical,
+        // so rotate its pole with the actor even for a stationary reach.
+        if (lapFrame) poleDir.applyQuaternion(lapFrame);
+        else if (
+          isExplicitHandTarget ||
+          loop === 'grimoire' ||
+          loop === 'mimic-surprise' ||
+          fitHandReach ||
+          (loop === 'all-fours' && supportLift > 0) ||
+          (ctx.lowPushup && loop === 'pose-static') ||
+          ctx.roomStride ||
+          ctx.groundShoes ||
+          ctx.garmentBend
+        )
+          poleDir.transformDirection(ctx.root.matrixWorld);
+      }
       solveTwoBoneArmIK(shWorld, targetWorld, upperLen, lowerLen, poleDir, tmpElbow);
+      // Flare deep wrap-around elbows cleanly outside the torso envelope while preserving exact upper-arm length.
+      if (isPairWrapReach && shLocal && tgtLocal && tgtLocal.z > 0.22) {
+        const sgn = side === 'l' ? 1 : -1;
+        const elbowLocal = ctx.root.worldToLocal(tmpElbow.clone());
+        const minOutX = 0.24;
+        if (sgn * elbowLocal.x < minOutX) {
+          const upperLocalLen = Math.hypot(elbowLocal.x - shLocal.x, elbowLocal.y - shLocal.y, elbowLocal.z - shLocal.z);
+          const dx = sgn * minOutX - shLocal.x;
+          const dy = elbowLocal.y - shLocal.y;
+          const dz = elbowLocal.z - shLocal.z;
+          const curLen = Math.hypot(dx, dy, dz);
+          if (curLen > 1e-4 && upperLocalLen > 1e-4) {
+            const lenScale = upperLocalLen / curLen;
+            elbowLocal.set(shLocal.x + dx * lenScale, shLocal.y + dy * lenScale, shLocal.z + dz * lenScale);
+            ctx.root.localToWorld(tmpElbow.copy(elbowLocal));
+          }
+        }
+      }
       // The elbow pivot can move relative to its parent (a linked
       // forearm, for example). Aim the current segment, preserving length.
       const elbowAxis = bones[elIdx]!.position;

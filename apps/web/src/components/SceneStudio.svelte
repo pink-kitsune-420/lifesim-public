@@ -9,6 +9,7 @@
   import SceneMotion from './SceneMotion.svelte';
   import SceneArt from './SceneArt.svelte';
   import { SceneRenderer, width, height } from '../lib/scene2d/renderer';
+  import { ChoreographySession, listActivityGraphs } from '../lib/rig3d/choreography';
   import {
     at,
     initial,
@@ -165,6 +166,93 @@
     original = undefined;
     inspector.scrollTop = 0;
   }
+  let choreoTemplates = $derived(listActivityGraphs({ actorAge: 28, includeAdult: false }));
+  let choreoGraphId = $state('base.hug');
+  let choreoActors = $state(2);
+  const sceneChoreoSession = new ChoreographySession();
+  const VALID_SCENE_ACTIONS = new Set<string>(actions);
+
+  function toSceneAction(loop: string): Key['action'] {
+    if (VALID_SCENE_ACTIONS.has(loop)) return loop as Key['action'];
+    if (loop === 'squat-deep' || loop === 'all-fours' || loop === 'kneeling-spread') return 'kneeling';
+    if (loop === 'lying' || loop === 'lying-reclined') return 'sleeping';
+    return 'idle';
+  }
+
+  function applySceneChoreography(graphId = choreoGraphId, requestedCount?: number): boolean {
+    const graph = choreoTemplates.find((g) => g.id === graphId);
+    if (!graph) return false;
+    const count = Math.max(
+      graph.minActors,
+      Math.min(
+        4,
+        graph.maxActors === null
+          ? (requestedCount ?? Math.max(choreoActors, graph.minActors))
+          : Math.min(graph.maxActors, requestedCount ?? choreoActors),
+      ),
+    );
+    const participants = Array.from({ length: count }, (_, i) => ({
+      actorId: `scene-actor-${i + 1}`,
+      age: 28,
+      bodyPlan: 'plantigrade' as const,
+      allowContact: false,
+      position: [0, 0, 0] as [number, number, number],
+      yawRad: 0,
+    }));
+    if (!sceneChoreoSession.startGraph(graph.id, participants, { includeAdult: false })) return false;
+    const projected = sceneChoreoSession.project2D({
+      stageWidth: 100,
+      stageHeight: 100,
+      originX: 50,
+      groundY: 87,
+      baseFigureHeightPx: 48,
+      pixelsPerMetre: 24,
+      depthPerspective: 0.08,
+    });
+    if (!projected) return false;
+
+    const paletteCycle = ['#2d9596', '#d96b4f', '#6366f1', '#d97706'];
+    while (p.layers.filter((l) => l.type === 'rig').length < projected.actors.length && p.layers.length < 16) {
+      const idx = p.layers.filter((l) => l.type === 'rig').length;
+      const added = layer(nextId());
+      added.tint = paletteCycle[idx % paletteCycle.length]!;
+      added.name = `Actor ${idx + 1}`;
+      p.layers.push(added);
+    }
+    const existingRigs = p.layers.filter((l) => l.type === 'rig');
+    const nonRigs = p.layers.filter((l) => l.type !== 'rig');
+    const orderedRigs: Layer[] = [];
+    for (let i = 0; i < projected.actors.length; i++) {
+      const pa = projected.actors[i]!;
+      const actorLayer = existingRigs[i];
+      if (!actorLayer) continue;
+      actorLayer.yaw = Math.max(-80, Math.min(80, Math.round(pa.yawDeg)));
+      const clampedX = Math.max(8, Math.min(92, Math.round(pa.screenX)));
+      const clampedY = Math.max(55, Math.min(94, Math.round(pa.groundY)));
+      const nextScale = Math.max(70, Math.min(130, Math.round(pa.scaleFactor * 100)));
+      const act = toSceneAction(pa.bodyLoop);
+      const existingKey = actorLayer.keys.find((k) => k.frame === frame);
+      if (existingKey) {
+        existingKey.x = clampedX;
+        existingKey.y = clampedY;
+        existingKey.scale = nextScale;
+        existingKey.action = act;
+      } else {
+        actorLayer.keys = [{ ...key(frame, clampedX, clampedY), scale: nextScale, action: act }, ...actorLayer.keys].sort(
+          (a, b) => a.frame - b.frame,
+        );
+      }
+      orderedRigs.push(actorLayer);
+    }
+    const untouchedRigs = existingRigs.slice(projected.actors.length);
+    p.layers = [...nonRigs, ...orderedRigs, ...untouchedRigs];
+    choreoGraphId = graph.id;
+    choreoActors = projected.actors.length;
+    status = `Choreography applied: ${graph.label} (${projected.actors.length} actors).`;
+    revision += 1;
+    return true;
+  }
+
   function nextId() {
     return Math.max(0, ...p.layers.map((l) => l.id)) + 1;
   }
@@ -320,13 +408,31 @@
       );
   }
   onMount(() => {
+    const host = window as unknown as {
+      __lifesimSceneStudioProbe?: {
+        applyActivityGraph: (graphId: string, actorCount?: number) => Promise<boolean>;
+        getLayerCount: () => number;
+      };
+    };
+    host.__lifesimSceneStudioProbe = {
+      applyActivityGraph: async (graphId, actorCount) => {
+        const ok = applySceneChoreography(graphId, actorCount);
+        await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+        return ok;
+      },
+      getLayerCount: () => p.layers.filter((l) => l.type === 'rig').length,
+    };
     renderer = new SceneRenderer();
     void reload()
       .then(() => (ready = true))
       .catch(notice);
     return () => renderer.dispose();
   });
-  onDestroy(() => job?.abort());
+  onDestroy(() => {
+    delete (window as unknown as { __lifesimSceneStudioProbe?: unknown }).__lifesimSceneStudioProbe;
+    sceneChoreoSession.stop();
+    job?.abort();
+  });
   $effect(() => {
     if (!ready) return;
     void revision;
@@ -504,6 +610,20 @@
     >
       {@render icon('spark')}AI motion
     </button>
+    <details class="scene-choreo" data-scene-choreo>
+      <summary>Choreography</summary>
+      <div style="display:grid;gap:0.35rem;padding:0.35rem 0;">
+        <select aria-label="Scene choreography template" bind:value={choreoGraphId}>
+          {#each choreoTemplates as tpl (tpl.id)}
+            <option value={tpl.id}>{tpl.label} ({tpl.minActors}–{tpl.maxActors === null ? '∞' : tpl.maxActors})</option>
+          {/each}
+        </select>
+        <div style="display:flex;gap:0.35rem;align-items:center;">
+          <input type="number" min="2" max="4" aria-label="Actor count" bind:value={choreoActors} style="width:3.8rem;" />
+          <button type="button" onclick={() => applySceneChoreography()}>Apply</button>
+        </div>
+      </div>
+    </details>
     <div class="stack">
       {#each [...p.layers].reverse() as l (l.id)}
         <div class="layer" class:chosen={selected === l.id}>

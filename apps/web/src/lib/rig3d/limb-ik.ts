@@ -29,6 +29,23 @@ export function armPole(side: 'l' | 'r') {
 }
 
 /**
+ * Adaptive outward wrap-around elbow pole for deep forward/across pair reaches
+ * (hugs, dances, cuddles). Keeps `armPole` unchanged for furniture & single-actor poses,
+ * flares elbows laterally around partner torsos, and separates over-shoulder arcs from
+ * under-arm/waist arcs so arms never collide at the same height.
+ */
+export function wrapArmPole(side: 'l' | 'r', shoulderLocal: THREE.Vector3, targetLocal: THREE.Vector3): THREE.Vector3 {
+  if (targetLocal.z <= 0.18) return armPole(side);
+  const sgn = side === 'l' ? 1 : -1;
+  const wrap01 = THREE.MathUtils.clamp((targetLocal.z - 0.18) / 0.34, 0, 1);
+  const isHighReach = targetLocal.y >= shoulderLocal.y - 0.1;
+  const x = THREE.MathUtils.lerp(0.48, 0.92, wrap01) * sgn;
+  const y = isHighReach ? THREE.MathUtils.lerp(-0.78, -0.22, wrap01) : THREE.MathUtils.lerp(-0.78, -0.58, wrap01);
+  const z = isHighReach ? THREE.MathUtils.lerp(-0.35, 0.12, wrap01) : THREE.MathUtils.lerp(-0.35, -0.18, wrap01);
+  return new THREE.Vector3(x, y, z).normalize();
+}
+
+/**
  * Anatomical outward-and-forward knee pole vector for plantigrade & digitigrade Leg IK.
  * Rig convention: `+X` left, `+Y` up, `+Z` forward.
  */

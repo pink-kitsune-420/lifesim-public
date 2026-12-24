@@ -78,13 +78,17 @@ import { fingerContactsFor, twoHandStretch } from './lib/rig3d/finger-effectors'
 import { normalizePortScene } from './lib/rig3d/port-scenes';
 import { FURNITURE_PRESETS, alignRigToFurniture, createSceneTimelinePlayer, solveCharacterPairInteraction } from './lib/rig3d/scene-interaction';
 import {
+  applyProjectedHandTargetsToRig2DFrame,
+  ChoreographySession,
   getActivityGraph,
   listActivityGraphs,
+  projectChoreographyTo2D,
   registerActivityGraph,
   subscribeChoreographyRegistry,
   unregisterActivityGraph,
   unregisterActivityGraphsByOwner,
   validateActivityGraph,
+  worldChoreographySession,
 } from './lib/rig3d/choreography';
 import { observeControls } from './lib/observer.svelte';
 
@@ -210,6 +214,11 @@ const modApi = {
   getActivityGraph,
   validateActivityGraph,
   subscribeChoreographyRegistry,
+  // Additive (Phase 6D): cross-mode 2D projection & shared ChoreographySession runtime.
+  ChoreographySession,
+  worldChoreographySession,
+  projectChoreographyTo2D,
+  applyProjectedHandTargetsToRig2DFrame,
   getActorBiologyProfile(actorId?: string) {
     const g = session.game;
     if (!g) return null;

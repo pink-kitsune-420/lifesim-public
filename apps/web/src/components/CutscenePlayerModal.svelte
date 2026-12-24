@@ -370,6 +370,9 @@
                 usePuppet2D={visualMode === 'rig-2d'}
                 actorAge={g.player.age}
                 companionAge={companionPalette?.age}
+                choreographyGraphId={(beat as { choreographyGraphId?: string }).choreographyGraphId ??
+                  (plan as { choreographyGraphId?: string }).choreographyGraphId ??
+                  null}
                 theater={true}
                 accent="#f5b942"
               />

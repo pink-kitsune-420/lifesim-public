@@ -21,6 +21,8 @@
   import { WorldController } from '../../lib/world/world-controller';
   import ModHudOverlay from '../ModHudOverlay.svelte';
   import { applyWorldStyleFinish2D, drawSideBackdrop2D } from './world-backdrop-2d';
+  import { applyProjectedHandTargetsToRig2DFrame, worldChoreographySession } from '../../lib/rig3d/choreography';
+  import { registerWorldChoreographyProbe, resolveWorldStage2DSideActors } from './world-choreography-bridge';
   import { dispatchWorldStation } from './world-station-dispatch';
   import {
     hitTestWorldActor2D,
@@ -105,6 +107,9 @@
   let dirty = true;
   let lastSig = '';
   let cameraX = 0;
+  let choreoActiveLabel = $state<string | null>(null);
+  let unsubChoreo: (() => void) | null = null;
+  let unregChoreoProbe: (() => void) | null = null;
 
   $effect(() => {
     void art.id;
@@ -307,6 +312,16 @@
     if (!canvasEl || !session.game) return;
     boundGame = session.game;
     worldCtrl = new WorldController(session.game, activeWear);
+    choreoActiveLabel = worldChoreographySession.active ? (worldChoreographySession.graph?.label ?? 'Activity') : null;
+    unsubChoreo = worldChoreographySession.subscribe(() => {
+      choreoActiveLabel = worldChoreographySession.active ? (worldChoreographySession.graph?.label ?? 'Activity') : null;
+      dirty = true;
+      lastSig = '';
+    });
+    unregChoreoProbe = registerWorldChoreographyProbe(
+      () => session.game,
+      () => worldCtrl,
+    );
 
     let lastMs = performance.now();
     let elapsed = 0;
@@ -476,25 +491,25 @@
       const illustration = illustrationForFlatStyle('auto', art.render);
       const nextHits: WorldActorHit2D[] = [];
       const pendingLabels: { actor: WorldStageActor; x: number; y: number; selected: boolean }[] = [];
-      for (const actor of snap.actors) {
-        const pos = roomMeterToSideScreen(actor.x, actor.z, snap.bounds, cw, ch, cameraX);
-        const figureH = Math.min(ch * 0.56, Math.max(96, ch * 0.48)) * pos.depthScale;
-        const yawDeg = actor.locomotion === 'idle' && Math.abs(Math.sin(actor.yawRad)) < 0.2 ? 12 : actor.facing > 0 ? 74 : -74;
-        const frame = evaluateRig2DFrame({
+      const sideItems = resolveWorldStage2DSideActors(snap.actors, snap.bounds, cw, ch, cameraX, rawDt, zone.room.id);
+      for (const item of sideItems) {
+        const { actor, sx, sy, figureH, yawDeg, bodyLoop, projected } = item;
+        const baseFrame = evaluateRig2DFrame({
           actorId: actor.id,
           pose: actor.pose,
           palette: actor.palette,
           stageWidth: cw,
           stageHeight: ch,
-          centerX: pos.sx,
-          groundY: pos.sy,
+          centerX: sx,
+          groundY: sy,
           figureHeightPx: figureH,
           yawDeg,
           representationMode: activeRenderStyle.bodyShape.chibiMode ? 'chibi' : 'anime',
           showVitalsFx: true,
           elapsedSeconds: animElapsed,
-          animationState: { bodyLoop: actor.bodyLoop },
+          animationState: { bodyLoop },
         });
+        const frame = projected ? applyProjectedHandTargetsToRig2DFrame(baseFrame, projected) : baseFrame;
         paintRigActor(
           ctx,
           frame,
@@ -506,19 +521,19 @@
             actorAge: actor.age,
             yawDeg,
             illustration,
-            animationState: { bodyLoop: actor.bodyLoop },
+            animationState: { bodyLoop },
           },
           art,
           1,
         );
-        const headY = frame.joints.head?.y ?? pos.sy - figureH * 0.85;
+        const headY = frame.joints.head?.y ?? sy - figureH * 0.85;
         const tagY = Math.max(46, headY - (frame.headRadiusPx || 18) - 14);
-        pendingLabels.push({ actor, x: pos.sx, y: tagY, selected: actor.id === selectedNpcId });
+        pendingLabels.push({ actor, x: sx, y: tagY, selected: actor.id === selectedNpcId });
         nextHits.push({
           id: actor.id,
           kind: actor.kind,
-          x: pos.sx,
-          y: pos.sy - figureH * 0.46,
+          x: sx,
+          y: sy - figureH * 0.46,
           radiusX: Math.max(24, figureH * 0.24),
           radiusY: Math.max(40, figureH * 0.52),
         });
@@ -552,6 +567,8 @@
   });
 
   onDestroy(() => {
+    unsubChoreo?.();
+    unregChoreoProbe?.();
     cancelAnimationFrame(rafId);
   });
 </script>
@@ -603,6 +620,11 @@
       {/if}
     </div>
     <div class="hud-right">
+      {#if choreoActiveLabel}
+        <button type="button" class="hud-btn" data-world-choreo-stop onclick={() => worldChoreographySession.stop()}>
+          End: {choreoActiveLabel}
+        </button>
+      {/if}
       <select class="hud-select" aria-label="Motion cadence" bind:value={cadenceOverride}>
         {#each MOTION_CADENCE_OPTIONS as opt (opt.id)}
           <option value={opt.id}>{opt.shortLabel}</option>

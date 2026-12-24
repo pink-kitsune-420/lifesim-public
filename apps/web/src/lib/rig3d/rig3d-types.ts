@@ -367,7 +367,7 @@ export interface Rig3DInstance {
   setLookAtTarget?: (worldPos: THREE.Vector3 | null) => void;
   tentacleRadius?: number;
   greetWithTentacle?: (goal: THREE.Vector3, weight: number) => number;
-  setHandIkTarget?: (side: 'left' | 'right', worldPos: THREE.Vector3 | null, handPose?: HandPoseId) => void;
+  setHandIkTarget?: (side: 'left' | 'right', worldPos: THREE.Vector3 | null, handPose?: HandPoseId, opts?: { wrapPole?: boolean }) => void;
   attachPropToSocket?: (socket: InteractionSocketId, object: THREE.Object3D) => () => void;
   getSolePlane?: () => number;
   /** Lowest visible foot and shoe vertex in world space, for static stage shadows. */

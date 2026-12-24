@@ -33,6 +33,7 @@
     type Rig2DViewAngle,
   } from '../lib/rig2d';
   import { rig3DAnimationHooksOf, subscribeRig3DModHooks } from '../lib/rig3d/mod-hooks';
+  import { ChoreographySession } from '../lib/rig3d/choreography';
   import type { FullAnimationInput, JointWorldMap, Rig3DCameraPreset, RigPlaybackOptions } from '../lib/rig3d/rig3d-types';
   import type { OralAnimationInput } from '../lib/rig3d/oral-anatomy';
 
@@ -93,6 +94,8 @@
     pairActionId = null,
     pairPermitted = false,
     liveJoints3D = null,
+    choreographyGraphId = null,
+    choreographyAllowContact = false,
   }: {
     pose: SkeletonPose;
     poseAssetId?: string;
@@ -127,6 +130,8 @@
     pairActionId?: string | null;
     pairPermitted?: boolean;
     liveJoints3D?: JointWorldMap | null;
+    choreographyGraphId?: string | null;
+    choreographyAllowContact?: boolean;
   } = $props();
 
   const uid = `pr${++rigUidSeq}`;
@@ -354,6 +359,8 @@
   let rafId = 0;
   let elapsedSec = 0;
   let lastTs = 0;
+  const poseChoreoSession = new ChoreographySession();
+  let lastChoreoKey = '';
 
   onMount(() => {
     const unsub2D = subscribeRig2DModHooks(() => {
@@ -426,6 +433,48 @@
             }
           } else {
             const effAge = actorAge ?? palette.age;
+            let resolvedPrimaryYaw = puppetDragYaw !== null ? puppetDragYaw : puppetAngleOverride ? undefined : yawDeg;
+            let resolvedCompanionYaw = companionPalette?.viewAngle ? undefined : yawDeg;
+            if (choreographyGraphId && companionPose && companionPalette) {
+              const compAge = companionAge ?? companionPalette.age ?? 24;
+              const cKey = `${choreographyGraphId}|${effAge}|${compAge}|${choreographyAllowContact}`;
+              if (cKey !== lastChoreoKey) {
+                lastChoreoKey = cKey;
+                poseChoreoSession.startGraph(
+                  choreographyGraphId,
+                  [
+                    {
+                      actorId: 'player',
+                      age: effAge ?? 24,
+                      bodyPlan: 'plantigrade',
+                      allowContact: choreographyAllowContact,
+                      position: [-0.35, 0, 0],
+                      yawRad: Math.PI / 2,
+                    },
+                    {
+                      actorId: 'companion',
+                      age: compAge,
+                      bodyPlan: 'plantigrade',
+                      allowContact: choreographyAllowContact,
+                      position: [0.35, 0, 0],
+                      yawRad: -Math.PI / 2,
+                    },
+                  ],
+                  { includeAdult: pairPermitted && (effAge ?? 0) >= 18 && compAge >= 18 },
+                );
+              }
+              if (poseChoreoSession.active) {
+                poseChoreoSession.tick(isPaused ? 0 : rawDt * speed);
+                const proj = poseChoreoSession.project2D({ stageWidth: cssW, stageHeight: cssH });
+                const pa = proj?.actors.find((a) => a.actorId === 'player');
+                const pb = proj?.actors.find((a) => a.actorId === 'companion');
+                if (pa && resolvedPrimaryYaw === undefined) resolvedPrimaryYaw = pa.yawDeg;
+                if (pb) resolvedCompanionYaw = pb.yawDeg;
+              }
+            } else if (lastChoreoKey) {
+              lastChoreoKey = '';
+              poseChoreoSession.stop();
+            }
             const modAnimations = rig3DAnimationHooksOf({ actorAge: effAge });
             renderRig2DStage(ctx, {
               width: cssW,
@@ -452,7 +501,7 @@
                 palette,
                 actorAge: effAge,
                 viewAngle: effectivePuppetAngle,
-                yawDeg: puppetDragYaw !== null ? puppetDragYaw : puppetAngleOverride ? undefined : yawDeg,
+                yawDeg: resolvedPrimaryYaw,
                 animationState,
                 oralState,
                 expressionOverride,
@@ -467,6 +516,7 @@
                       palette: companionPalette,
                       actorAge: companionAge ?? companionPalette.age,
                       viewAngle: companionPalette.viewAngle ?? 'three-quarter',
+                      yawDeg: resolvedCompanionYaw,
                       flipX: true,
                       animationState,
                     }

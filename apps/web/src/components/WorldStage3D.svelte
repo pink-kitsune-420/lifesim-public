@@ -33,6 +33,8 @@
   import type { BodyAnimationId, Rig3DInstance } from '../lib/rig3d/rig3d-types';
   import { effectiveStagePixelRatio } from '../lib/rig3d/studio-review';
   import { resolveStyleProfile, resolveStudioLighting } from '../lib/rig3d/style-profile';
+  import { worldChoreographySession } from '../lib/rig3d/choreography';
+  import { registerWorldChoreographyProbe, syncWorldStage3DChoreography } from './world/world-choreography-bridge';
   import { applyCharacterToneMapping } from '../lib/rig3d/tone-mapping';
   import { computeWalkMoveVector, createWorldCameraController, raycastFloorTarget, type WorldCameraMode } from '../lib/rig3d/world-camera';
   import { BODY_ANIMATION_CATALOG } from '../lib/rig3d/animation-catalog';
@@ -113,6 +115,9 @@
   }
   let activePosture = $state<WorldPosture>('stand');
   let activeRoomId = $state('');
+  let choreoActiveLabel = $state<string | null>(null);
+  let unsubChoreo: (() => void) | null = null;
+  let unregChoreoProbe: (() => void) | null = null;
   let nearestStation = $state<ActivityStation | null>(null);
   let hairStationModal = $state<'grooming' | 'clinic-hair' | null>(null);
   let statusNotice = $state<string | null>(null);
@@ -819,6 +824,16 @@
     if (!canvasEl || !session.game) return;
     boundGame = session.game;
     worldCtrl = new WorldController(session.game, activeWear);
+    choreoActiveLabel = worldChoreographySession.active ? (worldChoreographySession.graph?.label ?? 'Activity') : null;
+    unsubChoreo = worldChoreographySession.subscribe(() => {
+      choreoActiveLabel = worldChoreographySession.active ? (worldChoreographySession.graph?.label ?? 'Activity') : null;
+      styleDirty = true;
+      lastRenderSig = '';
+    });
+    unregChoreoProbe = registerWorldChoreographyProbe(
+      () => session.game,
+      () => worldCtrl,
+    );
 
     try {
       renderer = new THREE.WebGLRenderer({ canvas: canvasEl, antialias: false, alpha: true, preserveDrawingBuffer: true });
@@ -1075,6 +1090,9 @@
         : [];
       const secondary = [...worldCtrl.getNpcsInRoom(), ...hostCompanions, ...remotePeers];
       syncSecondaryActors(secondary, animDt, animElapsed);
+      if (session.game) {
+        syncWorldStage3DChoreography(session.game.player.id, playerRig, actorRigs, animDt, player.roomId);
+      }
       if (builtRoom) {
         builtRoom.updateProps(animDt, animElapsed);
         if (session.game) builtRoom.updateTimeOfDay(minuteOfDay(session.game.world.time));
@@ -1142,6 +1160,8 @@
   });
 
   onDestroy(() => {
+    unsubChoreo?.();
+    unregChoreoProbe?.();
     cancelAnimationFrame(rafId);
     freeWorldHydratedPolish(worldHydratedPolish);
     worldHydratedPolish = [];
@@ -1386,6 +1406,11 @@
       </div>
 
       <div class="hud-top-right">
+        {#if choreoActiveLabel}
+          <button type="button" class="hud-btn" data-world-choreo-stop onclick={() => worldChoreographySession.stop()}>
+            End: {choreoActiveLabel}
+          </button>
+        {/if}
         <button type="button" class="hud-btn" onclick={() => (directorOpen = !directorOpen)} data-testid="world-director-toggle">
           {directorOpen ? 'Close Director' : 'Director'}
         </button>

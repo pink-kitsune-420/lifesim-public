@@ -62,20 +62,22 @@ export const PLATONIC_ACTIVITY_GRAPHS: readonly ActivityGraph[] = Object.freeze(
         toRole: 'partner',
         toSocket: 'chest_front',
         priority: 100,
-        targetGapMm: 180,
+        targetGapMm: 210,
         maxTensionMm: 110,
         stiffness01: 0.9,
       },
     ],
+    // Asymmetric over-under embrace: lead wraps low (waist/lower back), partner wraps high (shoulders/upper back)
+    // matching opposite facing sides (+X ↔ -X) so arms never cross or collide at the same height.
     handGrips: [
-      { roleId: 'lead', side: 'left', targetRole: 'partner', targetSocket: 'back_mid', pose: 'palm-rest' },
-      { roleId: 'lead', side: 'right', targetRole: 'partner', targetSocket: 'back_mid', pose: 'palm-rest' },
-      { roleId: 'partner', side: 'left', targetRole: 'lead', targetSocket: 'back_mid', pose: 'palm-rest' },
-      { roleId: 'partner', side: 'right', targetRole: 'lead', targetSocket: 'back_mid', pose: 'palm-rest' },
+      { roleId: 'lead', side: 'left', targetRole: 'partner', targetSocket: 'back_lower_r', pose: 'palm-rest' },
+      { roleId: 'lead', side: 'right', targetRole: 'partner', targetSocket: 'back_lower_l', pose: 'palm-rest' },
+      { roleId: 'partner', side: 'left', targetRole: 'lead', targetSocket: 'back_upper_r', pose: 'palm-rest' },
+      { roleId: 'partner', side: 'right', targetRole: 'lead', targetSocket: 'back_upper_l', pose: 'palm-rest' },
     ],
     gaze: [
-      { roleId: 'lead', targetRole: 'partner', targetSocket: 'cheek_l', weight01: 0.85 },
-      { roleId: 'partner', targetRole: 'lead', targetSocket: 'cheek_r', weight01: 0.85 },
+      { roleId: 'lead', targetRole: 'partner', targetSocket: 'cheek_r', weight01: 0.85 },
+      { roleId: 'partner', targetRole: 'lead', targetSocket: 'cheek_l', weight01: 0.85 },
     ],
     rhythm: {
       id: 'hug-breath',
@@ -83,8 +85,10 @@ export const PLATONIC_ACTIVITY_GRAPHS: readonly ActivityGraph[] = Object.freeze(
       bpm: 14,
       phaseOffset01: 0,
       targets: [
-        { roleId: 'lead', channel: 'spine_pitch', amplitude: 0.015 },
-        { roleId: 'partner', channel: 'spine_pitch', amplitude: 0.015 },
+        { roleId: 'lead', channel: 'spine_pitch', amplitude: 0.02 },
+        { roleId: 'partner', channel: 'spine_pitch', amplitude: 0.02 },
+        { roleId: 'lead', channel: 'pelvis_y', amplitude: 0.006 },
+        { roleId: 'partner', channel: 'pelvis_y', amplitude: 0.006 },
       ],
     },
   },
@@ -147,7 +151,7 @@ export const PLATONIC_ACTIVITY_GRAPHS: readonly ActivityGraph[] = Object.freeze(
     ],
     handGrips: [
       { roleId: 'lead', side: 'left', targetRole: 'follow', targetSocket: 'hand_r', pose: 'interlace' },
-      { roleId: 'lead', side: 'right', targetRole: 'follow', targetSocket: 'waist_l', pose: 'palm-rest' },
+      { roleId: 'lead', side: 'right', targetRole: 'follow', targetSocket: 'back_lower_l', pose: 'palm-rest' },
       { roleId: 'follow', side: 'left', targetRole: 'lead', targetSocket: 'shoulder_r', pose: 'palm-rest' },
       { roleId: 'follow', side: 'right', targetRole: 'lead', targetSocket: 'hand_l', pose: 'interlace' },
     ],
@@ -200,11 +204,14 @@ export const PLATONIC_ACTIVITY_GRAPHS: readonly ActivityGraph[] = Object.freeze(
         toRole: 'seat-left',
         toSocket: 'shoulder_l',
         priority: 85,
-        targetGapMm: 140,
-        stiffness01: 0.65,
+        targetGapMm: 460,
+        stiffness01: 0.45,
       },
     ],
-    handGrips: [{ roleId: 'seat-left', side: 'left', targetRole: 'seat-right', targetSocket: 'shoulder_r', pose: 'palm-rest' }],
+    handGrips: [
+      { roleId: 'seat-left', side: 'left', targetRole: 'seat-right', targetSocket: 'back_upper_r', pose: 'palm-rest' },
+      { roleId: 'seat-right', side: 'right', targetRole: 'seat-left', targetSocket: 'waist_l', pose: 'palm-rest' },
+    ],
     gaze: [
       { roleId: 'seat-left', targetRole: 'seat-right', targetSocket: 'mouth', weight01: 0.7 },
       { roleId: 'seat-right', targetRole: 'seat-left', targetSocket: 'mouth', weight01: 0.7 },
@@ -237,9 +244,9 @@ export const PLATONIC_ACTIVITY_GRAPHS: readonly ActivityGraph[] = Object.freeze(
       },
     ],
     handGrips: [
-      { roleId: 'carrier', side: 'left', targetRole: 'carried', targetSocket: 'back_mid', pose: 'palm-rest' },
-      { roleId: 'carrier', side: 'right', targetRole: 'carried', targetSocket: 'knee_r', pose: 'palm-rest' },
-      { roleId: 'carried', side: 'left', targetRole: 'carrier', targetSocket: 'shoulder_r', pose: 'palm-rest' },
+      { roleId: 'carrier', side: 'left', targetRole: 'carried', targetSocket: 'back_lower_r', pose: 'palm-rest' },
+      { roleId: 'carrier', side: 'right', targetRole: 'carried', targetSocket: 'knee_l', pose: 'palm-rest' },
+      { roleId: 'carried', side: 'right', targetRole: 'carrier', targetSocket: 'shoulder_l', pose: 'palm-rest' },
     ],
     gaze: [
       { roleId: 'carrier', targetRole: 'carried', targetSocket: 'mouth', weight01: 0.75 },

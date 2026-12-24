@@ -169,7 +169,15 @@ function socketLocalOffset(socket: AnchorSocketId, adapter: SpeciesPostureSpec, 
     case 'chest_front':
       return [0, hipY + 0.34 * s, 0.13 * s];
     case 'back_mid':
-      return [0, hipY + 0.28 * s, -0.12 * s];
+      return [0, hipY + 0.28 * s, -0.13 * s];
+    case 'back_upper_l':
+      return [0.14 * s, hipY + 0.39 * s, -0.14 * s];
+    case 'back_upper_r':
+      return [-0.14 * s, hipY + 0.39 * s, -0.14 * s];
+    case 'back_lower_l':
+      return [0.13 * s, hipY + 0.16 * s, -0.14 * s];
+    case 'back_lower_r':
+      return [-0.13 * s, hipY + 0.16 * s, -0.14 * s];
     case 'shoulder_l':
       return [0.2 * s, hipY + 0.44 * s, 0];
     case 'shoulder_r':
@@ -185,9 +193,9 @@ function socketLocalOffset(socket: AnchorSocketId, adapter: SpeciesPostureSpec, 
     case 'head_top':
       return [0, hipY + 0.78 * s, 0];
     case 'hand_l':
-      return [0.26 * s, hipY + 0.16 * s, 0.24 * s];
+      return [0.32 * s, hipY + 0.24 * s, 0.26 * s];
     case 'hand_r':
-      return [-0.26 * s, hipY + 0.16 * s, 0.24 * s];
+      return [-0.32 * s, hipY + 0.24 * s, 0.26 * s];
     case 'knee_l':
       return [0.11 * s, hipY * 0.52, 0.18 * s];
     case 'knee_r':
@@ -364,8 +372,8 @@ export function solveChoreographyTick(input: ChoreographySolveInput): Choreograp
     spinePitchRad: number;
     spineYawRad: number;
     gazeTarget: [number, number, number] | null;
-    leftHandTarget: { position: [number, number, number]; pose: HandGripSpec['pose'] } | null;
-    rightHandTarget: { position: [number, number, number]; pose: HandGripSpec['pose'] } | null;
+    leftHandTarget: { position: [number, number, number]; pose: HandGripSpec['pose']; wrapPole?: boolean } | null;
+    rightHandTarget: { position: [number, number, number]; pose: HandGripSpec['pose']; wrapPole?: boolean } | null;
     rhythmOffsets: ChoreographySolvedActor['rhythmOffsets'];
   }
 
@@ -619,8 +627,9 @@ export function solveChoreographyTick(input: ChoreographySolveInput): Choreograp
       worldPt = localToWorld(tgt!.pos, tgt!.yawRad, local);
     }
     if (!worldPt) continue;
-    if (grip.side === 'left') actor.leftHandTarget = { position: worldPt, pose: grip.pose };
-    else actor.rightHandTarget = { position: worldPt, pose: grip.pose };
+    const wrapPole = grip.targetSocket.startsWith('back_') || grip.targetSocket.startsWith('waist_');
+    if (grip.side === 'left') actor.leftHandTarget = { position: worldPt, pose: grip.pose, ...(wrapPole ? { wrapPole: true } : {}) };
+    else actor.rightHandTarget = { position: worldPt, pose: grip.pose, ...(wrapPole ? { wrapPole: true } : {}) };
   }
 
   // Tier 4: Rhythm Driver Coupling & Contact Compliance
@@ -700,7 +709,7 @@ export function stanceToBodyLoop(stance: PostureStanceId): string {
 export interface LiveChoreographyRigLike {
   root: THREE.Object3D;
   setLookAtTarget?: (target: THREE.Vector3 | null) => void;
-  setHandIkTarget?: (side: 'left' | 'right', target: THREE.Vector3 | null, handPose?: HandPoseId) => void;
+  setHandIkTarget?: (side: 'left' | 'right', target: THREE.Vector3 | null, handPose?: HandPoseId, opts?: { wrapPole?: boolean }) => void;
   setDetailViewDistance?: (distM: number) => void;
   fabric?: { enable: (enabled: boolean) => void };
 }
@@ -728,11 +737,13 @@ export function applyChoreographyToRigs(rigs: ReadonlyMap<ActorSlotId, LiveChore
         'left',
         actor.leftHandTarget ? new THREE.Vector3(...actor.leftHandTarget.position) : null,
         toHandPoseId(actor.leftHandTarget?.pose),
+        actor.leftHandTarget?.wrapPole ? { wrapPole: true } : undefined,
       );
       rig.setHandIkTarget(
         'right',
         actor.rightHandTarget ? new THREE.Vector3(...actor.rightHandTarget.position) : null,
         toHandPoseId(actor.rightHandTarget?.pose),
+        actor.rightHandTarget?.wrapPole ? { wrapPole: true } : undefined,
       );
     }
     // Map LOD tier to existing rig detail distance & fabric simulation budget.

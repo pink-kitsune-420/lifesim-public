@@ -34,6 +34,10 @@
     'waist_r',
     'chest_front',
     'back_mid',
+    'back_upper_l',
+    'back_upper_r',
+    'back_lower_l',
+    'back_lower_r',
     'shoulder_l',
     'shoulder_r',
     'neck_base',
@@ -420,7 +424,7 @@
     gap: 0.3rem;
   }
   .inline {
-    display: inline-flex;
+    display: inline-flex !important;
     flex-direction: row;
     align-items: center;
     gap: 0.35rem;
@@ -433,6 +437,9 @@
     gap: 0.35rem;
   }
   .consent {
+    display: inline-flex !important;
+    flex-direction: row;
+    align-items: center;
     gap: 0.25rem;
     font-size: 0.8rem;
   }

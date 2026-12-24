@@ -19,6 +19,8 @@
   import { WorldController } from '../../lib/world/world-controller';
   import ModHudOverlay from '../ModHudOverlay.svelte';
   import { applyWorldStyleFinish2D, drawSideBackdrop2D } from './world-backdrop-2d';
+  import { applyProjectedHandTargetsToRig2DFrame, worldChoreographySession } from '../../lib/rig3d/choreography';
+  import { registerWorldChoreographyProbe, resolveWorldStageVNCast } from './world-choreography-bridge';
   import {
     projectWorldStageSnapshot,
     readSavedDressState,
@@ -90,6 +92,9 @@
   let lastSig = '';
   let bgImg: HTMLImageElement | null = null;
   let loadedBgUrl = '';
+  let choreoActiveLabel = $state<string | null>(null);
+  let unsubChoreo: (() => void) | null = null;
+  let unregChoreoProbe: (() => void) | null = null;
 
   $effect(() => {
     const url = backdropUrl ?? '';
@@ -148,6 +153,16 @@
     if (!canvasEl || !session.game) return;
     boundGame = session.game;
     worldCtrl = new WorldController(session.game, activeWear);
+    choreoActiveLabel = worldChoreographySession.active ? (worldChoreographySession.graph?.label ?? 'Activity') : null;
+    unsubChoreo = worldChoreographySession.subscribe(() => {
+      choreoActiveLabel = worldChoreographySession.active ? (worldChoreographySession.graph?.label ?? 'Activity') : null;
+      dirty = true;
+      lastSig = '';
+    });
+    unregChoreoProbe = registerWorldChoreographyProbe(
+      () => session.game,
+      () => worldCtrl,
+    );
 
     let lastMs = performance.now();
     let elapsed = 0;
@@ -251,34 +266,28 @@
         });
       }
 
-      // Draw crisp bust / upper-body live 2D rigged portraits: player on left, focused NPC on right
-      const player = snap.actors.find((a) => a.isPlayer);
-      const cast: { actor: WorldStageActor; cx: number; yawDeg: number; dim: boolean }[] = [];
-      if (player) cast.push({ actor: player, cx: speaker ? cw * 0.28 : cw * 0.5, yawDeg: 20, dim: !!speaker });
-      if (speaker) cast.push({ actor: speaker, cx: cw * 0.72, yawDeg: -22, dim: false });
-
+      // Draw crisp bust / upper-body live 2D rigged portraits, projected from shared choreography when active.
+      const cast = resolveWorldStageVNCast(snap.actors, speaker, cw, ch, rawDt, zone.room.id);
       const illustration = illustrationForFlatStyle('auto', art.render);
-      const isPortrait = ch > cw * 1.1;
-      const portraitH = isPortrait ? Math.min(ch * 0.86, Math.max(360, cw * 1.25)) : Math.min(ch * 1.32, Math.max(280, cw * 0.56));
-      const baseGroundY = isPortrait ? ch * 1.04 : ch * 1.34;
       for (const entry of cast) {
         ctx.save();
         if (entry.dim) ctx.globalAlpha = 0.86;
-        const frame = evaluateRig2DFrame({
+        const baseFrame = evaluateRig2DFrame({
           actorId: entry.actor.id,
           pose: entry.actor.pose,
           palette: entry.actor.palette,
           stageWidth: cw,
           stageHeight: ch,
           centerX: entry.cx,
-          groundY: baseGroundY,
-          figureHeightPx: portraitH,
+          groundY: entry.groundY,
+          figureHeightPx: entry.portraitH,
           yawDeg: entry.yawDeg,
           representationMode: activeRenderStyle.bodyShape.chibiMode ? 'chibi' : 'vn-portrait',
           showVitalsFx: true,
           elapsedSeconds: animElapsed,
-          animationState: { bodyLoop: 'idle' },
+          animationState: { bodyLoop: entry.bodyLoop },
         });
+        const frame = entry.projected ? applyProjectedHandTargetsToRig2DFrame(baseFrame, entry.projected) : baseFrame;
         paintRigActor(
           ctx,
           frame,
@@ -290,7 +299,7 @@
             actorAge: entry.actor.age,
             yawDeg: entry.yawDeg,
             illustration,
-            animationState: { bodyLoop: 'idle' },
+            animationState: { bodyLoop: entry.bodyLoop },
           },
           art,
           1,
@@ -306,6 +315,8 @@
   });
 
   onDestroy(() => {
+    unsubChoreo?.();
+    unregChoreoProbe?.();
     cancelAnimationFrame(rafId);
   });
 </script>
@@ -344,6 +355,11 @@
         {/if}
       </div>
       <div class="vn-hud-right">
+        {#if choreoActiveLabel}
+          <button type="button" class="hud-btn" data-world-choreo-stop onclick={() => worldChoreographySession.stop()}>
+            End: {choreoActiveLabel}
+          </button>
+        {/if}
         <select class="hud-select" aria-label="Motion cadence" bind:value={cadenceOverride}>
           {#each MOTION_CADENCE_OPTIONS as opt (opt.id)}
             <option value={opt.id}>{opt.shortLabel}</option>

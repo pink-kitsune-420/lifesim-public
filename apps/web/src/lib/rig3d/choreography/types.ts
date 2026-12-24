@@ -30,6 +30,10 @@ export type AnchorSocketId =
   | 'knee_l'
   | 'knee_r'
   | 'back_mid'
+  | 'back_upper_l'
+  | 'back_upper_r'
+  | 'back_lower_l'
+  | 'back_lower_r'
   | `furniture:${string}`
   | `mod:${string}`;
 
@@ -295,8 +299,8 @@ export interface ChoreographySolvedActor {
   spinePitchRad: number;
   spineYawRad: number;
   gazeTarget: [number, number, number] | null;
-  leftHandTarget: { position: [number, number, number]; pose: HandGripSpec['pose'] } | null;
-  rightHandTarget: { position: [number, number, number]; pose: HandGripSpec['pose'] } | null;
+  leftHandTarget: { position: [number, number, number]; pose: HandGripSpec['pose']; wrapPole?: boolean } | null;
+  rightHandTarget: { position: [number, number, number]; pose: HandGripSpec['pose']; wrapPole?: boolean } | null;
   rhythmOffsets: {
     pelvisZ: number;
     pelvisY: number;

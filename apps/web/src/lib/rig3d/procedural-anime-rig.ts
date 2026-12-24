@@ -1253,6 +1253,8 @@ export function buildProceduralAnimeRig(pal: RigPalette, styleRender?: ArtStyleR
   let rightHandIkTargetWorld: THREE.Vector3 | null = null;
   let leftHandIkPose: HandPoseId | undefined;
   let rightHandIkPose: HandPoseId | undefined;
+  let leftHandIkWrapPole = false;
+  let rightHandIkWrapPole = false;
 
   const sampledAnchors = sampleAnatomicalAnchors(ev, restWorldPositions, builtWeights);
   const { hipBase, chestLSurf, chestRSurf, pelvisInfSurf, pelvisPostSurf, anatomicalAnchors, surfaceAnchorFrames, pelvisPosteriorLocal } =
@@ -3107,6 +3109,8 @@ export function buildProceduralAnimeRig(pal: RigPalette, styleRender?: ArtStyleR
         lastOrificeCoupling.rightHandIkTargetWorld ?? rightHandIkTargetWorld ?? hands?.right ?? clothRight ?? aidR ?? animationTargets.right,
       leftHandIkPose: hands?.left || clothLeft ? grasp : aidL ? 'cylinder-grip' : leftHandIkPose,
       rightHandIkPose: hands?.right || clothRight ? grasp : aidR ? 'cylinder-grip' : rightHandIkPose,
+      leftHandIkWrapPole: !hands?.left && !clothLeft && !aidL && leftHandIkWrapPole,
+      rightHandIkWrapPole: !hands?.right && !clothRight && !aidR && rightHandIkWrapPole,
       lookAtTargetWorld: lookAtTargetWorld ?? animationTargets.gaze,
       digitigrade: bodyPlan.lowerBody === 'digitigrade',
     });
@@ -3618,14 +3622,16 @@ export function buildProceduralAnimeRig(pal: RigPalette, styleRender?: ArtStyleR
   const setLookAtTarget = (worldPos: THREE.Vector3 | null) => {
     lookAtTargetWorld = worldPos ? worldPos.clone() : null;
   };
-  const setHandIkTarget = (side: 'left' | 'right', worldPos: THREE.Vector3 | null, handPose?: HandPoseId) => {
+  const setHandIkTarget = (side: 'left' | 'right', worldPos: THREE.Vector3 | null, handPose?: HandPoseId, opts?: { wrapPole?: boolean }) => {
     if (worldPos && !hasHand(pal, side)) return;
     if (side === 'left') {
       leftHandIkTargetWorld = worldPos ? worldPos.clone() : null;
       leftHandIkPose = handPose;
+      leftHandIkWrapPole = !!worldPos && opts?.wrapPole === true;
     } else {
       rightHandIkTargetWorld = worldPos ? worldPos.clone() : null;
       rightHandIkPose = handPose;
+      rightHandIkWrapPole = !!worldPos && opts?.wrapPole === true;
     }
   };
   const attachPropToSocket = (socket: InteractionSocketId, object: THREE.Object3D) => {
