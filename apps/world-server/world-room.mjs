@@ -1,8 +1,9 @@
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
-import { quantizeTransform } from './protocol.mjs';
+import { encodeWsText, quantizeTransform } from './protocol.mjs';
 
-export function createWorldRoomManager(config, sendFn) {
+/** `life`: the game run here for everyone (life.ts), when this server hosts one. */
+export function createWorldRoomManager(config, sendFn, life = null) {
   const peers = new Map(); // peerId -> { id, ip, name, pronouns, adultOptIn, isHost, card, transform, mutedBy, socket }
   const bannedIps = new Set();
   const bannedPeerIds = new Set();
@@ -71,6 +72,51 @@ export function createWorldRoomManager(config, sendFn) {
     }
   };
   loadSavedWorld();
+  if (life?.time != null) worldTime = life.time;
+
+  // ---- a life lived here ----
+  /** Tell everyone who is in the world what has happened in it. */
+  const tellLife = () => {
+    const batches = life.take();
+    if (!batches.length) return;
+    const packed = encodeWsText({ type: 'life_batch', batches });
+    for (const p of peers.values()) if (p.who) sendFn(p.socket, packed);
+  };
+  const enterLife = (peer, who, token) => {
+    // Somewhere else they were still at it: they are here now.
+    for (const other of peers.values())
+      if (other.who === who && other !== peer) {
+        other.who = null;
+        sendFn(other.socket, { type: 'kicked', banned: false, message: 'This life was opened somewhere else.' });
+        other.socket.end();
+      }
+    life.enter(who);
+    tellLife();
+    if (peers.size === 1 || worldTime < life.time) worldTime = life.time;
+    peer.who = who;
+    peer.name = life.nameOf(who);
+    sendFn(peer.socket, { type: 'life_state', who, ...(token ? { token } : {}), save: life.state() });
+    for (const p of peers.values()) if (p !== peer) sendFn(p.socket, { type: 'peer_who', peerId: peer.id, who, name: peer.name });
+  };
+  const beginLife = (peer, player) => {
+    try {
+      const { who, token } = life.begin(player);
+      enterLife(peer, who, token);
+    } catch (err) {
+      sendFn(peer.socket, { type: 'life_refused', message: err instanceof Error ? err.message : 'That did not work.' });
+    }
+  };
+  /** What everyone is in the middle of, for the vote to let time run. */
+  const watchLife = () => {
+    for (const p of peers.values()) {
+      if (!p.who) continue;
+      const busy = life.busy(p.who);
+      if (busy && !p.activityEndsAtWorldTime) p.readyToSkip = false;
+      p.activityState = busy ? 'auto-working' : 'idle';
+      p.activityLabel = busy?.label ?? '';
+      p.activityEndsAtWorldTime = busy?.until ?? null;
+    }
+  };
 
   const effectivePeerWear = (viewer, target) => {
     if (!config.adultEnabled || !viewer.adultOptIn) return 'clothed';
@@ -87,6 +133,7 @@ export function createWorldRoomManager(config, sendFn) {
     activityState: target.activityState,
     activityLabel: target.activityLabel,
     readyToSkip: target.readyToSkip,
+    ...(target.who ? { who: target.who } : {}),
     transform: {
       ...target.transform,
       wearMode: effectivePeerWear(viewer, target),
@@ -206,7 +253,7 @@ export function createWorldRoomManager(config, sendFn) {
   return {
     peerCount: () => peers.size,
     isBanned: (ip, peerId) => bannedIps.has(ip) || (peerId ? bannedPeerIds.has(peerId) : false),
-    addPeer({ id, ip, socket, card, adultOptIn, isHost }) {
+    addPeer({ id, ip, socket, card, adultOptIn, isHost, lifeToken }) {
       const cleanName =
         String(card?.name || 'Traveler')
           .trim()
@@ -219,6 +266,8 @@ export function createWorldRoomManager(config, sendFn) {
         socket,
         name: cleanName,
         pronouns,
+        /** Who they are in the life lived here, once they have come into it. */
+        who: null,
         adultOptIn: Boolean(adultOptIn && config.adultEnabled),
         isHost: Boolean(isHost),
         activityState: 'idle',
@@ -277,7 +326,11 @@ export function createWorldRoomManager(config, sendFn) {
         skipStatus: clock.skipStatus,
         peers: sameRoomPeers,
         tables: [...tables.values()],
+        ...(life ? { life: life.info() } : {}),
       });
+      const known = life?.known(lifeToken);
+      if (known) enterLife(peer, known);
+      else if (life) sendFn(socket, { type: 'life_needed' });
       sendFn(socket, companionsPayload());
       broadcastAll(clock);
       broadcastAll(roomDirectoryPayload());
@@ -288,6 +341,10 @@ export function createWorldRoomManager(config, sendFn) {
       const peer = peers.get(id);
       if (!peer) return;
       peers.delete(id);
+      if (peer.who) {
+        life.leave(peer.who);
+        tellLife();
+      }
       for (const [reqId, req] of pendingConsents.entries()) {
         if (req.fromId === id || req.toId === id) {
           pendingConsents.delete(reqId);
@@ -323,7 +380,9 @@ export function createWorldRoomManager(config, sendFn) {
         // The host picks which rooms are open. The street always is, but only under its own name.
         const allowed = next.outdoors
           ? /^street:[a-z0-9]{1,16}$/.test(next.roomId)
-          : !config.enabledRooms.length || config.enabledRooms.includes(next.roomId);
+          : life
+            ? /^[a-z0-9][a-z0-9:._/-]{0,95}$/i.test(next.roomId)
+            : !config.enabledRooms.length || config.enabledRooms.includes(next.roomId);
         if (!allowed) {
           // Stay put: a position only means something in the room it was sent for.
           Object.assign(next, { roomId: prevRoom, outdoors: peer.transform.outdoors, xMm: prevX, zMm: prevZ, upMm: prevUp });
@@ -332,7 +391,7 @@ export function createWorldRoomManager(config, sendFn) {
         const movedDistMm = Math.hypot(next.xMm - prevX, next.zMm - prevZ, next.upMm - prevUp);
         if (movedDistMm > 50 || next.roomId !== prevRoom || next.locomotion === 'walk' || next.locomotion === 'run') {
           peer.lastInputAt = nowMs;
-          if (peer.readyToSkip || peer.activityState !== 'idle') {
+          if (!peer.who && (peer.readyToSkip || peer.activityState !== 'idle')) {
             peer.readyToSkip = false;
             peer.activityState = 'idle';
             peer.activityLabel = '';
@@ -365,6 +424,25 @@ export function createWorldRoomManager(config, sendFn) {
             }),
             id,
           );
+        }
+      } else if (life && msg.type === 'life_begin') {
+        if (!peer.who) beginLife(peer, msg.player);
+      } else if (life && msg.type.startsWith('life_')) {
+        if (!peer.who) return;
+        peer.lastInputAt = nowMs;
+        if (msg.type === 'life_do') {
+          const result = life.act(peer.who, msg.deed);
+          tellLife();
+          sendFn(peer.socket, { type: 'life_done', n: Number(msg.n) || 0, result });
+        } else if (msg.type === 'life_change' && msg.change) {
+          life.change(peer.who, msg.change);
+          tellLife();
+        } else if (msg.type === 'life_stop') {
+          life.stop(peer.who);
+          tellLife();
+        } else if (msg.type === 'life_again') {
+          tellLife();
+          sendFn(peer.socket, { type: 'life_state', who: peer.who, save: life.state() });
         }
       } else if (msg.type === 'chat') {
         const text = String(msg.text || '')
@@ -448,6 +526,11 @@ export function createWorldRoomManager(config, sendFn) {
             actionLabel: req.actionLabel,
           });
         }
+      } else if (msg.type === 'activity_state' && peer.who) {
+        // What they are doing is known here; whether they mind waiting is theirs to say.
+        if (typeof msg.readyToSkip === 'boolean') peer.readyToSkip = msg.readyToSkip;
+        peer.lastInputAt = nowMs;
+        broadcastAll(worldClockPayload(nowMs));
       } else if (msg.type === 'activity_state') {
         const validStates = ['idle', 'sleeping', 'auto-working', 'busy'];
         const nextState = validStates.includes(msg.state) ? msg.state : 'idle';
@@ -479,7 +562,14 @@ export function createWorldRoomManager(config, sendFn) {
         this.removePeer(target.id);
       }
     },
+    close() {
+      for (const id of [...peers.keys()]) this.removePeer(id);
+    },
     tickClock(dtSeconds = 0.25, nowMs = Date.now()) {
+      // A world with nobody in it waits for them.
+      const living = life && [...peers.values()].some((p) => p.who);
+      if (life && !living) return;
+      if (life) watchLife();
       const dt = Math.max(0, Math.min(2, Number(dtSeconds) || 0));
       const consensus = evaluateConsensusSkip(nowMs);
       fastForwardActive = consensus.active;
@@ -494,6 +584,12 @@ export function createWorldRoomManager(config, sendFn) {
           nextTime = consensus.earliestEnd;
         }
         worldTime = nextTime;
+      }
+
+      if (life) {
+        life.runTo(Math.floor(worldTime));
+        weather = life.weather;
+        tellLife();
       }
 
       // Expire completed skippable activities & readyToSkip when their target end time arrives.
@@ -515,7 +611,7 @@ export function createWorldRoomManager(config, sendFn) {
 
       // Deterministic daily weather roll at 05:00 if crossing day 05:00 boundary
       const curWholeMin = Math.floor(worldTime);
-      if (curWholeMin > prevWholeMin && curWholeMin % 1440 === 5 * 60) {
+      if (!life && curWholeMin > prevWholeMin && curWholeMin % 1440 === 5 * 60) {
         const choices = ['clear', 'cloudy', 'breezy', 'rain', 'sunny'];
         weather = choices[Math.floor(curWholeMin / 1440) % choices.length] || 'clear';
       }

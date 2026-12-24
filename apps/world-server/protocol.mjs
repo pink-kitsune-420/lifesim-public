@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
 
 const WS_MAGIC = '258EAFA5-E914-47DA-95CA-C5AB0DC85B11';
-export const MAX_WS_FRAME_BYTES = 65536;
+export const MAX_WS_FRAME_BYTES = 262144;
 
 export function computeWebSocketAccept(key) {
   return createHash('sha1')
@@ -109,7 +109,7 @@ export function quantizeTransform(input = {}) {
   const outdoors = input.outdoors === true;
   const limit = outdoors ? 20_000_000 : 50_000;
   return {
-    roomId: String(input.roomId || 'living').slice(0, 48),
+    roomId: String(input.roomId || 'living').slice(0, 96),
     outdoors,
     xMm: clampInt(input.x !== undefined ? Number(input.x) * 1000 : input.xMm, -limit, limit),
     zMm: clampInt(input.z !== undefined ? Number(input.z) * 1000 : input.zMm, -limit, limit),

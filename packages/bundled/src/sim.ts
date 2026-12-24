@@ -126,7 +126,7 @@ export function makeBot(g: Game, seed: number): (opts: ActionOption[]) => Action
     // In a conversation: say a few things, then go.
     const says = ok.filter((o) => o.actionId === 'talk.say' || o.actionId === 'talk.flirt');
     if (says.length) return bot.chance(0.35) ? (by('talk.leave')[0] ?? bot.pick(says)) : bot.pick(says);
-    const need = (id: string) => g.stat('player', id);
+    const need = (id: string) => g.stat(g.world.playerId, id);
     const home = g.player.location === g.player.homeId;
     const travelTo = (placeId: string) => ok.find((o) => o.key === `core-life.travel||walk:${placeId}`);
 

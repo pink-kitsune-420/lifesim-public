@@ -9,6 +9,7 @@
     "templates/*/src",
     "templates/*/test",
     "scripts",
+    "apps/world-server",
     "apps/web/test",
     "e2e",
     "playwright.config.ts"

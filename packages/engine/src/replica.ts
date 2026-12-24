@@ -16,6 +16,8 @@ export interface Change {
   n: number;
   /** Only what they did themselves; what that sets off is for the real world to say. */
   events: { type: string; data: unknown }[];
+  /** How long it would have taken. */
+  minutes?: number;
 }
 
 export class Replica {
@@ -54,8 +56,10 @@ export class Replica {
       if (!game.inHook) own.push(event);
     });
     let result: T;
+    let minutes = 0;
     try {
-      result = fn(game);
+      // The clock is the real world's to move.
+      ({ result, minutes } = game.hold(() => fn(game)));
     } finally {
       stop();
       // Even if it failed halfway: what it did do has to go through or be taken back.
@@ -67,7 +71,10 @@ export class Replica {
         this.waiting.push({ n: ++this.sent, events: all });
       }
     }
-    return { result, change: all.length ? { n: this.sent, events: own.map(({ type, data }) => ({ type, data })) } : null };
+    return {
+      result,
+      change: all.length ? { n: this.sent, events: own.map(({ type, data }) => ({ type, data })), ...(minutes ? { minutes } : {}) } : null,
+    };
   }
 
   /** Take in what happened. Throws when it can't be made sense of: then the world has to be fetched anew. */

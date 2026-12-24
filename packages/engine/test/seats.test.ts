@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { Game, isAway, loadMods, playerIds, Replica, type Batch, type GameEvent, type ModDefinition } from '../src';
+import { Game, isAway, loadMods, playerIds, Replica, WorldHost, type Batch, type GameEvent, type ModDefinition } from '../src';
 
 const mod: ModDefinition = {
   id: 'toy',
@@ -107,7 +107,7 @@ describe('several players in one world', () => {
     g.as(ada, () => {
       expect(g.player.name).toBe('Ada');
       expect(g.world.flags.diary).toBe('Ada moved in');
-      g.perform('toy.write||', ada, { still: true });
+      g.hold(() => g.perform('toy.write||', ada)).result;
       g.setFlag(undefined, 'gate', 'open');
     });
     expect(g.player.name).toBe('Wren');
@@ -140,14 +140,14 @@ describe('several players in one world', () => {
   it('acts without moving the clock, or beside it', () => {
     const { g, ada } = two();
     const t = g.world.time;
-    expect(g.perform('toy.nap||', 'player', { still: true })).toMatchObject({ ok: true, minutes: 30 });
+    expect(g.hold(() => g.perform('toy.nap||', 'player')).result).toMatchObject({ ok: true, minutes: 30 });
     expect(g.world.time).toBe(t);
     expect(g.stat('player', 'hunger')).toBe(47);
     g.sit(ada);
     const nap = g.begin('toy.nap||', ada);
     if (!('finish' in nap)) throw new Error(nap.reason);
-    expect(g.perform('toy.write||', ada, { still: true }).ok).toBe(false);
-    expect(g.as('player', () => g.perform('toy.write||', 'player', { still: true })).ok).toBe(true);
+    expect(g.hold(() => g.perform('toy.write||', ada)).result.ok).toBe(false);
+    expect(g.as('player', () => g.hold(() => g.perform('toy.write||', 'player')).result).ok).toBe(true);
     g.advance(30, (m) => nap.tick(m));
     nap.finish();
     expect(g.log.filter((e) => e.type === 'narrate').map((e) => e.data.to)).toEqual(['player', ada]);
@@ -157,7 +157,7 @@ describe('several players in one world', () => {
     const { g, ada } = two();
     for (let i = 0; i < 400; i++) {
       g.sit(i % 2 ? ada : 'player');
-      g.perform('toy.write||', g.player.id, { still: true });
+      g.hold(() => g.perform('toy.write||', g.player.id)).result;
       g.advance(15);
     }
     expect(Game.replay(content, g.log).world).toEqual(g.world);
@@ -189,7 +189,7 @@ describe('a copy of a world run elsewhere', () => {
     const copies = [new Replica(content, g.save(), 'player'), new Replica(content, g.save(), ada)];
     for (let i = 0; i < 40; i++) {
       g.sit(i % 3 ? ada : 'player');
-      g.perform(i % 2 ? 'toy.write||' : 'toy.nap||', g.player.id, { still: true });
+      g.hold(() => g.perform(i % 2 ? 'toy.write||' : 'toy.nap||', g.player.id)).result;
       g.advance(15);
       const b = batch();
       for (const c of copies) c.receive(structuredClone(b));
@@ -234,5 +234,95 @@ describe('a copy of a world run elsewhere', () => {
     copy.receive(batch({ who: ada, n: 1 }));
     expect([copy.game.stat(ada, 'coins'), copy.game.world.flags.diary]).toEqual([10, 'Kept']);
     expect(copy.change(() => 7)).toEqual({ result: 7, change: null });
+  });
+});
+
+describe('a world run for several players', () => {
+  const wren = { name: 'Wren', pronouns: 'she', age: 27 } as const;
+  const ada = { name: 'Ada', pronouns: 'they', age: 31 } as const;
+  /** Two people playing, each with their own copy. */
+  const table = () => {
+    const host = WorldHost.begin(content, 'toy.start', wren, { seed: 3 });
+    const a = 'player';
+    const b = host.join(ada);
+    for (const id of [a, b]) host.enter(id);
+    host.take();
+    const copies = { [a]: new Replica(content, host.game.save(), a), [b]: new Replica(content, host.game.save(), b) };
+    const tell = () => host.take().forEach((batch) => Object.values(copies).forEach((c) => c.receive(structuredClone(batch))));
+    return { host, a, b, copies, tell };
+  };
+
+  it('does the short things at once and the long ones as time passes', () => {
+    const { host, a, b } = table();
+    const t = host.game.world.time;
+    expect(host.act(b, { key: 'toy.write||' })).toEqual({ ok: true });
+    expect(host.act(a, { key: 'toy.nap||' })).toEqual({ ok: true, until: t + 30 });
+    expect(host.act(a, { key: 'toy.write||' }).ok).toBe(false);
+    expect([host.waiting, host.game.world.time]).toEqual([false, t]);
+    host.advance(20);
+    expect(host.game.char(a).activity?.label).toBe('Nap');
+    expect(host.act(b, { key: 'toy.nap||' }).ok).toBe(true);
+    expect(host.waiting).toBe(true);
+    host.advance(10);
+    expect([host.game.char(a).activity, host.game.char(b).activity?.label]).toEqual([undefined, 'Nap']);
+    host.stop(b);
+    expect(host.game.log.flatMap((e) => (e.type === 'narrate' ? [e.data.to] : []))).toEqual([a, b]);
+    expect(host.act(b, { key: 'nothing' }).ok).toBe(false);
+  });
+
+  it('takes what a player did in their own copy, and keeps them busy for as long as it took', () => {
+    const { host, b, copies, tell } = table();
+    const mine = copies[b]!;
+    const { change } = mine.change((g) => {
+      g.give(b, 'apple', 1);
+      g.advance(40);
+    });
+    expect(change!.minutes).toBe(40);
+    expect(host.change(b, change!)).toBe(true);
+    tell();
+    expect([mine.unanswered, mine.game.has(b, 'apple'), mine.game.stat(b, 'coins')]).toEqual([0, 2, 9]);
+    expect(mine.game.char(b).activity?.until).toBe(host.game.world.time + 40);
+    host.advance(45);
+    tell();
+    expect(mine.game.char(b).activity).toBeUndefined();
+  });
+
+  it('refuses what is not theirs to do', () => {
+    const { host, a, b, copies, tell } = table();
+    const mine = copies[b]!;
+    for (const [type, data] of [
+      ['stats.add', { who: a, deltas: { coins: -5 } }],
+      ['seat.take', { who: a }],
+      ['time.advance', { to: 99999 }],
+      ['world.checkpoint', { world: {}, reason: '' }],
+      ['no.such.thing', {}],
+    ] as const) {
+      const before = structuredClone(host.game.world);
+      expect(host.change(b, { n: 1, events: [{ type, data }] }), type).toBe(false);
+      expect(host.game.world).toEqual(before);
+    }
+    const { change } = mine.change((g) => g.addStats(a, { coins: 50 }));
+    expect(host.change(b, change!)).toBe(false);
+    tell();
+    expect(mine.game.stat(a, 'coins')).toBe(10);
+  });
+
+  it('stands still with nobody there, and picks up where it was', () => {
+    const { host, a, b } = table();
+    host.act(a, { key: 'toy.nap||' });
+    host.leave(a);
+    expect(host.game.char(a).activity).toBeUndefined();
+    host.advance(60);
+    expect([host.game.stat(a, 'hunger'), host.game.stat(b, 'hunger')]).toEqual([50, 54]);
+    host.leave(b);
+    const t = host.game.world.time;
+    host.advance(600);
+    expect(host.game.world.time).toBe(t);
+    const again = WorldHost.load(content, host.game.save());
+    expect(again.isHere(a)).toBe(false);
+    again.enter(a);
+    again.advance(15);
+    expect(again.game.world.time).toBe(t + 15);
+    expect([again.game.stat(a, 'hunger'), again.game.stat(b, 'hunger')]).toEqual([51, 54]);
   });
 });

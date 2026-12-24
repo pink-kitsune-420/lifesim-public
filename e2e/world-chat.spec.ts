@@ -1,4 +1,3 @@
-// @ts-expect-error The world server is plain JavaScript.
 import { createWorldServer } from '../apps/world-server/server.mjs';
 import { expect, test, watchErrors } from './fixtures';
 

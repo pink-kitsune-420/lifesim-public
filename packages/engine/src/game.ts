@@ -62,8 +62,6 @@ export interface PerformOptions {
   invited?: boolean;
   /** What the action's `prepare` step came to, when it was run elsewhere (in the player's own browser). */
   prepared?: Json;
-  /** The clock is everyone's: this doesn't move it, however long it is said to take. */
-  still?: boolean;
 }
 
 export interface PerformResult {
@@ -104,6 +102,8 @@ export interface TimedActivityHandle {
   key: string;
   label: string;
   minutes: number;
+  /** Something worth stopping for ends it early. */
+  stoppable: boolean;
   startTime: number;
   endsAt: number;
   tick: (stepMinutes: number) => void;
@@ -190,6 +190,22 @@ export class Game {
       memories: own.memories.filter((m) => m.who === old).map((m) => ({ ...renamed(m), t: world.time })),
     });
     return id;
+  }
+
+  private held: { minutes: number } | null = null;
+  /**
+   * Do something without moving the clock, which is everyone's. `minutes`: how long it would have taken, for whoever
+   * runs the world to keep them busy with.
+   */
+  hold<T>(fn: () => T): { result: T; minutes: number } {
+    const outer = this.held;
+    const mine = (this.held = { minutes: 0 });
+    try {
+      return { result: fn(), minutes: mine.minutes };
+    } finally {
+      this.held = outer;
+      if (outer) outer.minutes += mine.minutes;
+    }
   }
 
   /** Observe newly reduced events in sequence, including events emitted by hooks. */
@@ -1011,7 +1027,7 @@ export class Game {
     if (this.pending) return { ok: false, reason: 'Busy.', minutes: 0, events: [] };
     const found = this.find(key, actorId, opts);
     if ('ok' in found) return found;
-    return this.run(found.def, { ...found.ctx, input: found.input, invited: opts.invited, prepared: opts.prepared }, found.option, opts.still);
+    return this.run(found.def, { ...found.ctx, input: found.input, invited: opts.invited, prepared: opts.prepared }, found.option);
   }
 
   /**
@@ -1119,6 +1135,7 @@ export class Game {
       key: option.key,
       label: option.label,
       minutes: option.minutes,
+      stoppable: typeof def.interruptible === 'function' ? def.interruptible(ctx) : !!def.interruptible,
       startTime,
       endsAt,
       tick: (stepMinutes: number) => {
@@ -1149,7 +1166,7 @@ export class Game {
     return { ...found, input };
   }
 
-  private run(def: ActionDef, ctx: ActionCtx, option: ActionOption, still = false): PerformResult {
+  private run(def: ActionDef, ctx: ActionCtx, option: ActionOption): PerformResult {
     const from = this.log.length;
     const actorId = ctx.actor.id;
     const guard = (stage: string, fn: () => void) => {
@@ -1164,8 +1181,10 @@ export class Game {
     guard('start', () => def.start?.(ctx));
     let interrupted: string | undefined;
     const start = this.world.time;
-    if (still && option.minutes > 0) guard('tick', () => def.tick?.(ctx, option.minutes));
-    else if (option.minutes > 0) {
+    if (this.held && option.minutes > 0) {
+      guard('tick', () => def.tick?.(ctx, option.minutes));
+      this.held.minutes += option.minutes;
+    } else if (option.minutes > 0) {
       const now = this.world.time;
       const stoppable = actorId === this.world.playerId && (typeof def.interruptible === 'function' ? def.interruptible(ctx) : !!def.interruptible);
       this.emit('activity.set', { who: actorId, activity: { action: def.id, label: option.label, from: now, until: now + option.minutes } });
@@ -1191,6 +1210,10 @@ export class Game {
   advance(minutes: number, onStep?: (step: number) => void): void {
     let left = Math.max(0, Math.round(minutes));
     if (left === 0) return;
+    if (this.held) {
+      this.held.minutes += left;
+      return;
+    }
     while (left > 0) {
       // Something happened that the player would want to see (an interruptible wait).
       if (this.stopping?.reason) break;

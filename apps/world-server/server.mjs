@@ -33,10 +33,13 @@ export function createWorldServer(userConfig = {}) {
 
   const sendSocket = (socket, obj) => {
     if (!socket || socket.destroyed || !socket.writable) return;
-    socket.write(encodeWsText(obj));
+    // Already packed, when the same thing goes to many.
+    socket.write(Buffer.isBuffer(obj) ? obj : encodeWsText(obj));
   };
 
-  const rooms = createWorldRoomManager(config, sendSocket);
+  // Without a life of its own the server only passes on what everyone does in their own game.
+  const life = config.life ?? null;
+  const rooms = createWorldRoomManager(config, sendSocket, life);
   const sockets = new Set();
 
   const server = createServer((req, res) => {
@@ -83,6 +86,7 @@ export function createWorldServer(userConfig = {}) {
           dayLengthMinutes: clock.dayLengthMinutes,
           skipVotePolicy: clock.skipVotePolicy,
           afkTimeoutSec: config.afkTimeoutSec,
+          ...(life ? { life: life.info() } : {}),
         }),
       );
       return;
@@ -205,6 +209,7 @@ export function createWorldServer(userConfig = {}) {
             card: msg.card,
             adultOptIn: msg.adultOptIn === true,
             isHost,
+            lifeToken: msg.lifeToken,
           });
           continue;
         }
@@ -228,6 +233,8 @@ export function createWorldServer(userConfig = {}) {
   timer.unref();
   const clockTimer = setInterval(() => rooms.tickClock(0.25), 250);
   clockTimer.unref();
+  const lifeTimer = life && setInterval(() => life.keep(), 60_000);
+  lifeTimer?.unref();
 
   return {
     config,
@@ -244,14 +251,17 @@ export function createWorldServer(userConfig = {}) {
     close() {
       clearInterval(timer);
       clearInterval(clockTimer);
+      if (lifeTimer) clearInterval(lifeTimer);
+      rooms.close();
+      life?.keep();
       for (const s of sockets) s.destroy();
       return new Promise((resolve) => server.close(() => resolve()));
     },
   };
 }
 
-if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
-  const cfg = loadWorldConfig();
+/** Start it from the command line, and stop it properly. */
+export async function runWorldServer(cfg) {
   const app = createWorldServer(cfg);
   const actualPort = await app.listen(cfg.port, resolveBindHost(cfg.bindMode));
   const urls = discoverInviteUrls(actualPort, cfg.bindMode);
@@ -262,4 +272,8 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
   if (typeof process.send === 'function') {
     process.send({ port: actualPort, hostToken: app.hostSecretToken });
   }
+  for (const signal of ['SIGINT', 'SIGTERM']) process.once(signal, () => void app.close().then(() => process.exit(0)));
+  return app;
 }
+
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) await runWorldServer(loadWorldConfig());

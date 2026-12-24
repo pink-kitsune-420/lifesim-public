@@ -27,6 +27,8 @@ export const DEFAULT_WORLD_CONFIG = Object.freeze({
   serverNotice: 'Respect room boundaries, mutual consent, and host guidelines.',
   savePath: '',
   serveWebDir: '',
+  /** Which world to host a life in (play.ts): a setting, or one of its scenarios. */
+  world: '',
 });
 
 export function hashInviteCode(code) {
@@ -96,6 +98,8 @@ export function loadWorldConfig(argv = process.argv.slice(2), env = process.env)
     else if (arg === '--invite' && argv[i + 1]) cfg.inviteCode = String(argv[++i]);
     else if (arg === '--serve-web' && argv[i + 1]) cfg.serveWebDir = String(argv[++i]);
     else if (arg === '--save' && argv[i + 1]) cfg.savePath = String(argv[++i]);
+    else if (arg === '--world' && argv[i + 1]) cfg.world = String(argv[++i]);
+    else if (arg === '--day-length' && argv[i + 1]) cfg.dayLengthMinutes = Number(argv[++i]);
   }
 
   if (env.WORLD_PORT !== undefined) cfg.port = Number(env.WORLD_PORT);
@@ -105,6 +109,7 @@ export function loadWorldConfig(argv = process.argv.slice(2), env = process.env)
   if (env.WORLD_ADULT !== undefined) cfg.adultEnabled = env.WORLD_ADULT === '1' || env.WORLD_ADULT === 'true';
   if (env.WORLD_SERVE_WEB) cfg.serveWebDir = env.WORLD_SERVE_WEB;
   if (env.WORLD_SAVE_PATH) cfg.savePath = env.WORLD_SAVE_PATH;
+  if (env.WORLD_WORLD) cfg.world = env.WORLD_WORLD;
   if (env.WORLD_DAY_LENGTH_MINUTES !== undefined) cfg.dayLengthMinutes = Number(env.WORLD_DAY_LENGTH_MINUTES);
   if (env.WORLD_SKIP_VOTE_POLICY) cfg.skipVotePolicy = env.WORLD_SKIP_VOTE_POLICY;
   if (env.WORLD_AFK_TIMEOUT_SEC !== undefined) cfg.afkTimeoutSec = Number(env.WORLD_AFK_TIMEOUT_SEC);
