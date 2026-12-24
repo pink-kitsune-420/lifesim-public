@@ -789,7 +789,7 @@ class Session extends SessionSaves {
     // What you can do depends on where you're standing.
     if (this.game) recordWorldPosition(this.game);
     // A fight you may not come back from.
-    if (this.game && key.startsWith('combat.fight') && deadly(this.game)) await this.keepBefore().catch(() => undefined);
+    if (this.game && /^combat\.(fight|attack|calm)\b/.test(key) && deadly(this.game)) await this.keepBefore().catch(() => undefined);
     return this.run(key, input, invited);
   }
 

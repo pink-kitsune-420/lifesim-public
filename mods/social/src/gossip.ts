@@ -164,7 +164,36 @@ function talkativeness(game: Game, id: Id): number {
   return game.char(id).traits.reduce((p, t) => p * (TALK[t] ?? 1), 1);
 }
 
+/** What the combat module tells of a fight, when it is loaded. */
+interface Fought {
+  who: Id;
+  foe: Id;
+  by: 'you' | 'them';
+  winner: 'you' | 'them' | null;
+  how: 'parted' | 'beaten' | 'killed' | 'broke off';
+  seenBy: Id[];
+  place: Id;
+}
+
+/** A fight is news. Those who were there know it first-hand, and it travels like anything else. */
+function fightNews(game: Game, d: Fought): void {
+  const [A, B] = [game.char(d.who).name, game.char(d.foe).name];
+  const at = game.world.places[d.place]?.name ?? 'the street';
+  const text =
+    d.how === 'killed'
+      ? `${A} killed ${B} at ${at}.`
+      : d.how === 'beaten'
+        ? d.winner === 'you'
+          ? `${A} beat ${B} in a fight at ${at}.`
+          : `${B} beat ${A} in a fight at ${at}.`
+        : `${A} and ${B} had to be pulled apart at ${at}.`;
+  const knowers = [...new Set([d.who, ...(d.how === 'killed' ? [] : [d.foe]), ...d.seenBy])];
+  const id = `fought:${d.who}|${d.foe}:${game.world.time}`;
+  addFact(game, { id, about: [d.who, d.foe], text, kind: 'event', juicy: d.how === 'killed' ? 5 : 4 }, knowers);
+}
+
 export function registerGossip(api: ModApi): void {
+  api.on('combat.fought', (ev, game) => fightNews(game, ev.data as Fought));
   api.event<{ fact: Fact }>({
     id: 'fact.add',
     reduce(world, d) {

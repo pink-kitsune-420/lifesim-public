@@ -1,5 +1,5 @@
 import type { SkillProfile } from './skills';
-import type { SettingDef } from './settings';
+import type { SettingDef, SettingValue } from './settings';
 // Definitions mods register. Data fields are plain; behaviour is functions that receive the Game.
 
 import type { Game } from './game';
@@ -500,6 +500,11 @@ export interface ScenarioDef {
    * in, the rest can be switched to. Left out, every view is offered. Ids a front end doesn't know are skipped.
    */
   views?: readonly string[];
+  /**
+   * World options this story starts with, where they differ from their defaults: `{ 'combat.violence': 'training' }`
+   * for one with no fighting in it. The player can still choose otherwise. Unknown ids are skipped.
+   */
+  options?: Readonly<Record<string, SettingValue>>;
   setup(ctx: ScenarioCtx): void;
 }
 

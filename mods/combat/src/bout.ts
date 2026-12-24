@@ -1,7 +1,7 @@
 // A bout: two people, what they hold and wear, their breath and the touches so far. It is saved in the world, and every
 // blow is an event, so each view, each player and a server all see the same fight. Views that show it live say when a
 // stroke lands and how well it was guarded; this decides what comes of it.
-import type { Game, Id, World } from '@lifesim/engine';
+import type { Character, Game, Id, World } from '@lifesim/engine';
 import { bodyConditioningPerks, medicalConfigOf } from '@lifesim/mod-core-life';
 import { LENT_COAT, LENT_SHIELD, STROKES, type Armour, type Harm, type Stroke, type Weapon } from './arms';
 import { covers, resolveBlow, throughArmour, woundOf, type BlowOut, type Guard } from './blows';
@@ -38,6 +38,8 @@ export interface Bout {
   to: number;
   /** In earnest: their own steel, and it goes on until someone is down, gives up or gets away. */
   real?: boolean;
+  /** With someone who doesn't live by it: who started it. */
+  quarrel?: Side;
   you: Fighter;
   them: Fighter;
   /** Strokes made by you, and how many of theirs you stopped. */
@@ -58,6 +60,8 @@ export interface SparringPartner {
   says?: { start?: string; won?: string; lost?: string };
   /** The style they fight in; sword and shield if not given. */
   style?: Id;
+  /** Goes about with the real thing, and will use it if it comes to that. */
+  armed?: boolean;
 }
 
 /** Someone who means it. A setting lists them in the `foes` registry. */
@@ -99,8 +103,30 @@ export const partnerOf = (game: Game, id: Id): SparringPartner | undefined =>
   game.content.customRegistry<SparringPartner>('sparring-partners')?.get(id) ?? foeOf(game, id);
 export const weaponOf = (game: Game, id: Id): Weapon | undefined => game.content.customRegistry<Weapon>('weapons')?.get(id);
 export const armourOf = (game: Game, id: Id): Armour | undefined => game.content.customRegistry<Armour>('armour')?.get(id);
-export const skillOf = (game: Game, who: Id): number =>
-  who === STRAW ? 0 : (partnerOf(game, who)?.skill ?? (game.world.characters[who] && game.content.stats.has(SKILL) ? game.stat(who, SKILL) : 0));
+export function skillOf(game: Game, who: Id): number {
+  if (who === STRAW) return 0;
+  const listed = partnerOf(game, who)?.skill;
+  const c = game.world.characters[who];
+  if (listed !== undefined || !c) return listed ?? 0;
+  const learned = game.content.stats.has(SKILL) ? game.stat(who, SKILL) : 0;
+  return c.isPlayer ? learned : Math.max(learned, handiness(game, c));
+}
+
+/** What someone who never took it up can do anyway: a little, and more for those who keep fit. */
+function handiness(game: Game, c: Character): number {
+  const trains = c.routine?.some((b) => ['training', 'dojo', 'gym'].some((t) => game.world.places[b.at]?.tags.includes(t)));
+  return 6 + (c.traits.includes('sporty') ? 9 : 0) + (trains ? 12 : 0) + ([...c.id].reduce((n, x) => n + x.charCodeAt(0), 0) % 7);
+}
+
+const NERVE: Record<string, number> = { brave: 16, sporty: 7, grumpy: 9, ambitious: 4, shy: -12, bookish: -6, warm: -4, easygoing: -4, friendly: -3 };
+/** 0 to 100: how much someone takes before they have had enough. */
+export function nerveOf(game: Game, who: Id): number {
+  const foe = foeOf(game, who);
+  if (foe) return foe.nerve;
+  const c = game.world.characters[who];
+  const n = 34 + (c?.traits ?? []).reduce((sum, t) => sum + (NERVE[t] ?? 0), 0) + skillOf(game, who) * 0.35;
+  return Math.max(12, Math.min(88, Math.round(n)));
+}
 
 /** What someone has put on, of what they own. */
 export const armsOf = (game: Game, who: Id): Id[] => {
@@ -112,13 +138,13 @@ const worn = (game: Game, who: Id) =>
   (foeOf(game, who)?.worn ?? armsOf(game, who)).filter((id) => ['padding', 'mail', 'head'].includes(armourOf(game, id)?.layer ?? ''));
 
 /** What each brings. In a yard the weapon, the shield and a coat are lent; in earnest it is their own or nothing. */
-function kit(game: Game, who: Id, real: boolean): Fighter {
+function kit(game: Game, who: Id, real: boolean, asked?: Id): Fighter {
   const fresh = { breath: 100, touches: 0, dazed: 0 };
   if (who === STRAW) return { ...fresh, style: SWORD_AND_SHIELD, weapon: styleById(game, SWORD_AND_SHIELD).practice, shield: null, worn: [] };
-  const theirs = partnerOf(game, who)?.style;
-  const wanted = theirs || partnerOf(game, who) ? styleById(game, theirs) : undefined;
+  const listed = partnerOf(game, who);
+  const wanted = asked || listed ? styleById(game, asked ?? listed?.style) : undefined;
   // Someone listed as a foe always has what their style needs.
-  const own = real && foeOf(game, who) && wanted?.weapons.length;
+  const own = real && !asked && (foeOf(game, who) || listed?.armed) && wanted?.weapons.length;
   const { style, weapon } = own ? { style: wanted, weapon: wanted.weapons[0]! } : readyStyle(game, who, real, wanted);
   const on = worn(game, who);
   if (!real && !on.some((id) => armourOf(game, id)?.layer === 'padding')) on.unshift(LENT_COAT);
@@ -126,7 +152,13 @@ function kit(game: Game, who: Id, real: boolean): Fighter {
   return { ...fresh, style: style.id, weapon, shield, worn: on };
 }
 
-export function beginBout(game: Game, who: Id, foe: Id, to = foe === STRAW ? 0 : 5, real = false): Bout {
+export interface HowItBegan {
+  /** Who started it, with someone who doesn't live by it. */
+  quarrel?: Side;
+  /** What you fight with, if not in your usual way. */
+  style?: Id;
+}
+export function beginBout(game: Game, who: Id, foe: Id, to = foe === STRAW ? 0 : 5, real = false, began: HowItBegan = {}): Bout {
   const place = game.char(who).location;
   const bout: Bout = {
     who,
@@ -134,14 +166,24 @@ export function beginBout(game: Game, who: Id, foe: Id, to = foe === STRAW ? 0 :
     place,
     to: real ? 0 : to,
     ...(real ? { real } : {}),
-    you: kit(game, who, real),
+    ...(began.quarrel ? { quarrel: began.quarrel } : {}),
+    you: kit(game, who, real, began.style),
     them: kit(game, foe, real),
     strokes: 0,
     stopped: 0,
     since: game.world.time,
   };
   game.emit('combat.bout', { bout });
+  if (foe !== STRAW) keepHere(game, foe, place);
   return bout;
+}
+
+/** Nobody goes back to work in the middle of a fight, whatever their day says. */
+export function keepHere(game: Game, who: Id, place: Id, minutes = 45): void {
+  const now = game.world.time;
+  const a = game.char(who).flags.appointment as unknown as { place: Id; from: number; until: number } | undefined;
+  if (a && a.place !== place && a.until > now && a.from < now + minutes) return;
+  game.setFlag(who, 'appointment', { place, from: now, until: now + minutes });
 }
 
 export const boutStyle = (game: Game, bout: Bout, side: Side): FightingStyle => styleById(game, bout[side].style);
@@ -160,13 +202,13 @@ export const BREATH_A_SECOND = 5;
 export const WINDED = 8;
 
 /** How it ended for the one who lost. */
-export type Ending = 'touches' | 'out' | 'dead' | 'yields';
+export type Ending = 'touches' | 'out' | 'dead' | 'yields' | 'parted';
 export interface Blow extends BlowOut {
   by: Side;
   stroke: Stroke;
   guard: Guard;
   touch: boolean;
-  /** Set when this one ended it. */
+  /** Set when this one ended it. Pulled apart (`parted`), it is over with no winner. */
   winner?: Side;
   ending?: Ending;
   /** A hand or a foot it took. */
@@ -353,12 +395,25 @@ function settle(game: Game, blow: Blow): void {
   const mortal = blow.severity === 3 && blow.kind !== 'blunt' && ['chest', 'head', 'abs'].includes(blow.zone);
   if (deadly(game) && (mortal || blood < FAINT - 12)) return void end('dead');
   if ((now[to].dazed ?? 0) >= 100 || blood < FAINT + 8 || (mortal && !deadly(game))) return void end('out');
-  const foe = to === 'them' ? foeOf(game, who) : undefined;
-  if (!foe || foe.nerve >= 100) return;
+  if (pulledApart(game, now)) return void (blow.ending = 'parted');
+  const nerve = to === 'them' ? nerveOf(game, who) : 100;
+  if (nerve >= 100) return;
   // How bad it looks from where they stand.
   const bad =
     (100 - blood) * 0.9 + (now[to].dazed ?? 0) * 0.35 + (1 - armsLeft(game, who)) * 60 + (1 - legsLeft(game, who)) * 45 + (blow.limb ? 60 : 0);
-  if (bad > foe.nerve) end('yields');
+  if (bad > nerve) end('yields');
+}
+
+/** Everyone who can see a fight at a place, apart from the two in it. */
+export const onlookers = (game: Game, place: Id, ...not: Id[]): Character[] =>
+  game.presentAt(place).filter((c) => !c.isPlayer && !not.includes(c.id) && c.age >= 18 && !foeOf(game, c.id));
+
+/** Ordinary people don't stand and watch for long: the more of them, the sooner someone gets in between. */
+function pulledApart(game: Game, bout: Bout): boolean {
+  const blows = bout.strokes + bout.stopped + bout.them.touches;
+  if (!bout.quarrel || blows < 6) return false;
+  const n = onlookers(game, bout.place, bout.who, bout.foe).length;
+  return n > 0 && game.rng.next() < Math.min(0.3, 0.05 * n);
 }
 
 const pickBy = <T>(list: readonly (readonly [T, number])[], roll: number): T => {

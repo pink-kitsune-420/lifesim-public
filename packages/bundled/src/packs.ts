@@ -18,6 +18,7 @@ import {
   type Place,
   type Pronouns,
   type RoutineBlock,
+  type SettingValue,
 } from '@lifesim/engine';
 import { applyPlayerCustomizations, MONEY, pay, routineSpot, startingMoney, type Budget } from '@lifesim/mod-core-life';
 import { registerSharedActivity, endTalk } from '@lifesim/mod-ai-dialogue';
@@ -41,6 +42,8 @@ export interface PackScenario {
   tags?: string[];
   /** See ScenarioDef.views. */
   views?: string[];
+  /** See ScenarioDef.options. */
+  options?: Record<string, SettingValue>;
   startPlace: string;
   homePlace: string;
   startingMoney: number;
@@ -476,12 +479,20 @@ export function packToMod(json: unknown): PackResult {
     const moneyVal = num(raw.startingMoney, 0, 1_000_000) ?? 500;
     const tags = strings(raw.tags, `${where}.tags`, err);
     const views = strings(raw.views, `${where}.views`, err);
+    const options = Object.fromEntries(
+      Object.entries((raw.options ?? {}) as Record<string, unknown>).filter((o): o is [string, SettingValue] => {
+        const ok = ['string', 'number', 'boolean'].includes(typeof o[1]);
+        if (!ok) err(`${where}.options.${o[0]}`, 'needs text, a number, true or false');
+        return ok;
+      }),
+    );
     return {
       id: sid,
       label,
       description,
       ...(tags.length ? { tags } : {}),
       ...(views.length ? { views } : {}),
+      ...(Object.keys(options).length ? { options } : {}),
       startPlace,
       homePlace,
       startingMoney: moneyVal,
@@ -599,6 +610,7 @@ function modOf(pack: Pack): ModDefinition {
           description: sc.description,
           tags: sc.tags ?? ['custom'],
           ...(sc.views ? { views: sc.views } : {}),
+          ...(sc.options ? { options: sc.options } : {}),
           setup({ game, player }) {
             for (const d of pack.districts) {
               if (!game.world.districts[d.id]) game.emit('district.add', { district: structuredClone(d) });

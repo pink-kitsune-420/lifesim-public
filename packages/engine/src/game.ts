@@ -139,9 +139,10 @@ export class Game {
     const scenario = content.scenarios.require(scenarioId);
     const seed = (options.seed ?? Math.floor(Math.random() * 2 ** 32)) >>> 0;
     const game = new Game(content, emptyWorld(scenarioId), Rng.fromSeed(seed));
-    // World options (T-701): only known ids with valid values are kept; the rest fall back to their defaults.
+    // World options (T-701): only known ids with valid values are kept; the rest fall back to what
+    // the scenario starts with, and then to their defaults.
     const chosen: Record<string, SettingValue> = {};
-    for (const [id, raw] of Object.entries(options.options ?? {})) {
+    for (const [id, raw] of [...Object.entries(scenario.options ?? {}), ...Object.entries(options.options ?? {})]) {
       const def = content.worldOptions.get(id);
       const check = def ? checkSetting(def, raw) : undefined;
       if (check?.ok) chosen[id] = check.value;

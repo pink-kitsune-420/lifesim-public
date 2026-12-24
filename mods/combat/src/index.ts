@@ -14,6 +14,7 @@ import {
   skillOf,
   boutStyle,
   foeOf,
+  onlookers,
   STRAW,
   strike,
   theirGuard,
@@ -27,20 +28,28 @@ import {
   type Side,
   type SparringPartner,
 } from './bout';
+import { afterQuarrel, chargeOf, mayBeCaught, walkedOut, type Fought, type Keeper } from './aftermath';
+import { brawlOf, endBrawl, stepBrawl, stepBrawls, type Brawl } from './brawls';
+import { standoffOf, stepGrudges, stepStandoff, type Standoff } from './quarrels';
+import { registerTense } from './tense';
 import { registerTricks, theirTrick, tricksFor, useTrick } from './tricks';
 import type { Guard } from './blows';
 import { fallenOf, isDead, stepFallen } from './fallen';
 import { LIMB_NAMES, missing } from './limbs';
-import { chosenStyle, PARRIES, styles, STYLES, styleTrouble, type FightingStyle } from './styles';
+import { chosenStyle, FISTS, PARRIES, styles, STYLES, styleTrouble, type FightingStyle } from './styles';
 import { registerViolence, violenceOf } from './violence';
 import { armsLeft, bind, bindAll, bleeding, bloodOf, legsLeft, registerWounds, stepBlood } from './wounds';
 
+export * from './aftermath';
 export * from './arms';
 export * from './blows';
 export * from './bout';
+export * from './brawls';
 export * from './fallen';
 export * from './limbs';
+export * from './quarrels';
 export * from './styles';
+export * from './tense';
 export * from './tricks';
 export * from './violence';
 export { armsLeft, bind, bindAll, bleeding, bloodLoss, bloodOf, isOpen, legsLeft, mend, setBlood, stepBlood, wound, woundId } from './wounds';
@@ -142,7 +151,7 @@ export function startBout(game: Game, who: Id, foe: Id): Bout {
 export function finishBout(game: Game, winner: Side | null, ending?: Ending): void {
   const bout = boutOf(game.world);
   if (!bout) return;
-  if (bout.real) return finishReal(game, bout, winner, ending ?? 'out');
+  if (bout.real) return finishReal(game, bout, winner, ending ?? (winner ? 'out' : undefined));
   const name = foeName(game, bout.foe);
   const says = partnerOf(game, bout.foe)?.says;
   const score = `${bout.you.touches} to ${bout.them.touches}`;
@@ -174,11 +183,19 @@ export function startFight(game: Game, who: Id, foe: Id): Bout {
   return bout;
 }
 
-function finishReal(game: Game, bout: Bout, winner: Side | null, ending: Ending): void {
+function finishReal(game: Game, bout: Bout, winner: Side | null, ending: Ending | undefined): void {
   const { who, foe } = bout;
+  const saw = bout.quarrel ? onlookers(game, bout.place, who, foe).map((c) => c.id) : [];
+  /** With someone who doesn't live by it, it isn't over when it is over. */
+  const after = () => bout.quarrel && !isDead(game.char(who)) && afterQuarrel(game, bout, winner, ending, saw);
   const name = foeName(game, foe);
   const Name = cap(name);
   const def = foeOf(game, foe);
+  if (ending === 'parted') {
+    endBout(game, 'stopped');
+    game.narrate(`Hands take hold of you from behind, and someone else has ${name}. It is over, whatever either of you says.`, 'warn');
+    return void after();
+  }
   if (!winner) {
     // Running is a last throw of the dice: good legs get you clear, and bad ones get you hit once more.
     const away = game.rng.next() < 0.35 + legsLeft(game, who) * 0.5;
@@ -188,6 +205,7 @@ function finishReal(game: Game, bout: Bout, winner: Side | null, ending: Ending)
       game.narrate(`You turn to run and ${name} catches you once more${b?.severity ? ' as you go' : ', and misses'}.`, 'warn');
     } else game.narrate(`You run. Behind you ${name} shouts something, and does not follow.`, 'info');
     endBout(game, 'stopped');
+    after();
     const home = game.char(who).homeId;
     leaveAlone(game, who, foe, 0.1);
     if (home && game.world.places[home]) game.emit('move', { who, to: home });
@@ -198,33 +216,40 @@ function finishReal(game: Game, bout: Bout, winner: Side | null, ending: Ending)
   if (winner === 'you') {
     const says = def?.says?.lost ? ` ${def.says.lost}` : '';
     if (ending === 'dead') game.narrate(`It is over. ${Name} is dead, and it is very quiet.`, 'bad');
-    else if (ending === 'yields') game.narrate(`${Name} throws down their weapon.${says}`, 'good');
+    else if (ending === 'yields')
+      game.narrate(
+        bout.them.weapon === FISTS ? `${Name} puts up both hands. “Enough. Enough.”${says}` : `${Name} throws down their weapon.${says}`,
+        bout.quarrel === 'you' ? 'warn' : 'good',
+      );
+    else if (bout.quarrel === 'you') game.narrate(`${Name} goes down and stays down. Nobody cheers.`, 'warn');
     else game.narrate(`${Name} goes down and stays down.`, 'good');
     if (def?.purse && game.content.stats.has(MONEY)) {
       game.addStats(who, { [MONEY]: def.purse });
       game.narrate(`There is a purse of ${money(def.purse)}, most of it other people’s.`, 'info');
     }
-    leaveAlone(game, who, foe, 14);
+    if (def) leaveAlone(game, who, foe, 14);
     game.remember(who, [foe], ending === 'dead' ? `Killed ${name} in a fight.` : `Beat ${name} in a fight, in earnest.`, {
       kind: 'life',
       salience: ending === 'dead' ? 10 : 7,
     });
-    return;
+    return void after();
   }
   // You come round somewhere kinder, with less in your purse.
-  const taken = game.content.stats.has(MONEY) ? Math.floor(Math.min(game.stat(who, MONEY) * 0.4, Math.max(40, (def?.purse ?? 20) * 3))) : 0;
+  // Someone you know doesn't go through your pockets.
+  const taken = def && game.content.stats.has(MONEY) ? Math.floor(Math.min(game.stat(who, MONEY) * 0.4, Math.max(40, def.purse * 3))) : 0;
   if (taken > 0) game.addStats(who, { [MONEY]: -taken });
   bindAll(game, who);
   const care = Object.values(game.world.places).find((p) => p.tags.includes('clinic') && !p.hidden);
   const to = care?.id ?? game.char(who).homeId;
   if (to) game.emit('move', { who, to });
   game.advance(90);
-  leaveAlone(game, who, foe, 3);
+  if (def) leaveAlone(game, who, foe, 3);
   game.narrate(
     `The next thing you know is ${care ? `a ceiling you have seen before: ${care.name}` : 'your own bed'}. Your head is splitting and someone has bound your wounds.${taken ? ` Your purse is lighter by ${money(taken)}.` : ''}`,
     'warn',
   );
   game.remember(who, [foe], `Was beaten senseless by ${name}.`, { kind: 'life', salience: 8 });
+  after();
 }
 const cap = (s: string) => s[0]!.toUpperCase() + s.slice(1);
 
@@ -259,13 +284,14 @@ export function exchange(game: Game, move: string): void {
     done = t.winner;
     ending = t.ending;
   }
-  const theirs = !done && bout.foe !== STRAW ? theirTrick(game, game.rng.next()) : null;
+  const over = () => !!done || ending === 'parted';
+  const theirs = !over() && bout.foe !== STRAW ? theirTrick(game, game.rng.next()) : null;
   if (theirs) {
     const t = useTrick(game, 'them', theirs.key);
     said.push(t.said);
     done = t.winner;
     ending = t.ending;
-  } else if (!done && bout.foe !== STRAW) {
+  } else if (!over() && bout.foe !== STRAW) {
     const skill = skillOf(game, bout.who);
     const like = partnerOf(game, bout.foe)?.likes;
     const stroke = theirStroke(foeSkill, like, mine ? 'none' : 'shield-high', game.rng.next());
@@ -279,13 +305,13 @@ export function exchange(game: Game, move: string): void {
   }
   const now = boutOf(game.world)!;
   game.narrate(`${said.join(' ')}${now.to ? ` (${now.you.touches}–${now.them.touches})` : ''}`, 'scene');
-  if (done) finishBout(game, done, ending);
+  if (done || ending === 'parted') finishBout(game, done ?? null, ending);
 }
 
 export const combat: ModDefinition = {
   id: 'combat',
   name: 'Arms and armour',
-  version: '0.2.0',
+  version: '0.2.1',
   description:
     'Fighting, from wooden swords in the training yard to fights in earnest. Several ways to fight, armour that covers what it covers, breath that runs out, and wounds that slow you down until they heal. How far it goes is a world setting.',
   requires: { 'core-life': '^0.3.2' },
@@ -300,6 +326,7 @@ export const combat: ModDefinition = {
     for (const s of STYLES) ways.add(s);
     api.defineRegistry<Foe>('foes');
     api.defineRegistry<FightEffect>('fight-effects');
+    api.defineRegistry<Keeper>('keepers');
     registerTricks(api);
     registerViolence(api);
     for (const i of ARMS_ITEMS) if (!api.content.items.has(i.id)) api.item(i);
@@ -352,6 +379,30 @@ export const combat: ModDefinition = {
         } as never;
       },
     });
+    const kept = <T>(id: string, key: string) =>
+      api.event<Record<string, T | null>>({
+        id: `combat.${id}`,
+        noise: true,
+        reduce(world, d) {
+          if (d[id]) world.flags[key] = d[id] as never;
+          else delete world.flags[key];
+        },
+      });
+    kept<Standoff>('standoff', 'standoff');
+    kept<Brawl>('brawl', 'brawl');
+    // Only for others to hear of: what it changed is in events of its own.
+    api.event<Fought>({ id: 'combat.fought', reduce() {} });
+    api.on('move', (ev, game) => {
+      const { who } = ev.data as { who: Id };
+      const s = standoffOf(game.world);
+      const w = brawlOf(game.world);
+      if (s && [s.who, s.foe].includes(who) && game.char(who).location !== s.place) game.emit('combat.standoff', { standoff: null });
+      // One of them has somewhere to be: that was the end of it.
+      if (w && [w.a, w.b].includes(who) && game.char(who).location !== w.place) endBrawl(game);
+      if (who !== game.world.playerId || boutOf(game.world)) return;
+      if (chargeOf(game, who)?.caught) walkedOut(game, who);
+      else mayBeCaught(game, who);
+    });
     // Walking off is one way to end it.
     api.on('move', (ev, game) => {
       const b = boutOf(game.world);
@@ -367,6 +418,17 @@ export const combat: ModDefinition = {
     });
 
     api.system({ id: 'combat.fallen', every: 15, run: stepFallen });
+    api.system({
+      id: 'combat.tempers',
+      every: 15,
+      run(game) {
+        stepStandoff(game);
+        stepBrawl(game);
+        if (game.world.time % 60 || boutOf(game.world) || standoffOf(game.world)) return;
+        stepBrawls(game);
+        if (!brawlOf(game.world)) stepGrudges(game);
+      },
+    });
     // Walk up to people like these and they let you know what they want.
     api.on('move', (ev, game) => {
       const { who } = ev.data as { who: Id };
@@ -380,6 +442,7 @@ export const combat: ModDefinition = {
       stops: (game, who, what) => (what === 'jump' && legsLeft(game, who) < 0.75 ? 'Not on that leg.' : null),
     });
 
+    registerTense(api, unfit);
     const fighting = (ctx: ActionCtx) => boutOf(ctx.game.world)?.who === ctx.actor.id;
     api.action({
       id: 'combat.spar',

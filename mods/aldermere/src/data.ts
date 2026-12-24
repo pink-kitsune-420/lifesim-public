@@ -2,7 +2,7 @@
 // mods read through place tags. The land and its people are ordinary; what little magic there is stays half believed.
 import { hm, type District, type ItemDef, type Place, type Pronouns, type RoomDef, type RoutineBlock } from '@lifesim/engine';
 import type { AnimalSeed } from '@lifesim/mod-animals';
-import type { Foe, SparringPartner } from '@lifesim/mod-combat';
+import type { Foe, Keeper, SparringPartner } from '@lifesim/mod-combat';
 import type { SpellTeacher } from '@lifesim/mod-magic';
 import type { VoiceSheet } from '@lifesim/mod-core-life';
 import type { WantDef } from '@lifesim/mod-social';
@@ -287,6 +287,7 @@ export const SPARRING: SparringPartner[] = [
     id: 'edda',
     skill: 68,
     likes: 'low',
+    armed: true,
     says: {
       start: '“Shield up. No, up.”',
       won: '“Better. Your feet still talk before you do.”',
@@ -304,6 +305,14 @@ export const SPARRING: SparringPartner[] = [
     },
   },
 ];
+
+/** Who comes when there has been a fight. */
+export const CASTLE_GUARD: Keeper = {
+  id: 'aldermere.guard',
+  called: 'two of the castle guard',
+  holds: 'a cell under the gatehouse with one high window',
+  fines: 0.5,
+};
 
 /** Two who live off the road. With fights set to training only they are just bad company. */
 export const OUTLAWS: Foe[] = [

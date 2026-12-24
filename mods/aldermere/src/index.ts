@@ -30,7 +30,7 @@ import {
   type VoiceSheet,
 } from '@lifesim/mod-core-life';
 import type { AnimalSeed } from '@lifesim/mod-animals';
-import type { Foe, SparringPartner } from '@lifesim/mod-combat';
+import type { Foe, Keeper, SparringPartner } from '@lifesim/mod-combat';
 import type { SpellTeacher } from '@lifesim/mod-magic';
 import type { ArtBible } from '@lifesim/mod-scenes';
 import { AXES, initialAgendas, type WantDef } from '@lifesim/mod-social';
@@ -43,6 +43,7 @@ import {
   ITEMS,
   JOBS,
   PLACES,
+  CASTLE_GUARD,
   OUTLAWS,
   RESIDENTS,
   SPELL_TEACHERS,
@@ -249,6 +250,7 @@ export const aldermere: ModDefinition = {
     if (api.isLoaded('combat')) {
       for (const p of SPARRING) api.registry<SparringPartner>('sparring-partners').add(p);
       for (const f of OUTLAWS) api.registry<Foe>('foes').add(f);
+      api.registry<Keeper>('keepers').add(CASTLE_GUARD);
     }
     if (api.isLoaded('magic')) for (const t of SPELL_TEACHERS) api.registry<SpellTeacher>('spell-teachers').add(t);
     if (api.isLoaded('animals')) {

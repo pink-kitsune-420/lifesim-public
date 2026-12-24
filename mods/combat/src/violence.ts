@@ -19,6 +19,15 @@ export function registerViolence(api: ModApi): void {
     ],
   });
   api.worldOption({
+    id: 'combat.anyone',
+    anytime: true,
+    label: 'Fights with anyone',
+    type: 'boolean',
+    default: true,
+    description:
+      'You can pick a fight with anyone, though never by accident, and people with a real grudge may come to blows. Off: only sparring, and those who live by it. Needs fights that go further than training.',
+  });
+  api.worldOption({
     id: 'combat.limbs',
     anytime: true,
     label: 'Losing limbs',
@@ -41,3 +50,5 @@ export const violenceOf = (game: Game): Violence => option<Violence>(game, 'comb
 export const deadly = (game: Game): boolean => violenceOf(game) === 'deadly';
 export const limbsCanGo = (game: Game): boolean => violenceOf(game) !== 'training' && option(game, 'combat.limbs', false);
 export const bloodShown = (game: Game): boolean => violenceOf(game) !== 'training' && option(game, 'combat.blood', true);
+/** Whether ordinary people can come to blows, with you or with each other. */
+export const anyoneCanFight = (game: Game): boolean => violenceOf(game) !== 'training' && option(game, 'combat.anyone', true);
