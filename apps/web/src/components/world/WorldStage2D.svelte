@@ -49,7 +49,7 @@
   import { lostLimbs2D } from './lost-limbs-2d';
   import type { Blob } from '../../lib/world/fight-fx';
   import { freshGait, gaitBody, stepGait, type Gait } from '../../lib/world/gait-body';
-  import { fightFx2D, fightGear2D } from './paint-fight-2d';
+  import { fightFx2D, fightGear2D, paintRods } from './paint-fight-2d';
   import type { JointWorldMap } from '../../lib/rig3d/rig3d-types';
   import { fallenJoints, fallsForward, lyingYawDeg } from '../../lib/world/fallen-pose';
   import WorldStreetHud from './WorldStreetHud.svelte';
@@ -979,9 +979,16 @@
       const vh = ch - closeUp * covered.bottom;
       let nearer = 1.45;
       // Room for both heads, and what they say above them.
-      if (other) nearer = Math.min(nearer, Math.max(0.5, (vh * 0.86 - 92) / ((1.8 * ky + Math.abs(spun(spin, other.x, other.z).z - me.z) * kz) * s)));
-      s *= 1 + closeUp * (nearer - 1);
+      if (other)
+        nearer = Math.min(
+          nearer,
+          Math.max(0.3, (vh * (worldCtrl.duel?.far ? 0.76 : 0.86) - 92) / ((1.8 * ky + Math.abs(spun(spin, other.x, other.z).z - me.z) * kz) * s)),
+        );
       const vw = cw - closeUp * covered.right;
+      // And both of them, with a field in between.
+      if (other)
+        nearer = Math.min(nearer, Math.max(0.3, (vw - 110) / ((Math.abs(spun(spin, other.x, other.z).x - spun(spin, me.x, me.z).x) + 1.6) * s)));
+      s *= 1 + closeUp * (nearer - 1);
       const going = turnPoint(sense.lead.x, sense.lead.z, turn);
       const ahead = spun(spinAbout(off, 0, 0), going.x, going.z);
       const capped = capLead(ahead, cw / s, ch / (s * kz));
@@ -1151,7 +1158,7 @@
       const nextPortalHits: typeof portalHits = [];
       const cover = { x: me.x, y: me.y, z: me.z };
       /** In a fight you need to see the other one too, and clearly. */
-      const facing = worldCtrl.duel && partner ? { x: partner.x, y: me.y, z: partner.z } : null;
+      const facing = worldCtrl.duel && partner && other ? { x: other.x, y: worldCtrl.groundAt(partner.x, partner.z), z: other.z } : null;
       /** Walls doors can be in: whether the nearest one to a spot runs away from the viewer when standing still. */
       const walls: { x: number; z: number; w: number; d: number }[] = [];
       const tops: { x: number; z: number; w: number; d: number; top: number }[] = [];
@@ -1237,7 +1244,10 @@
           if (o.kind === 'building') walls.push(o);
           tops.push({ x: o.x, z: o.z, w: o.w, d: o.d, top: o.y + o.h });
           // Only what hides you makes way. The rest stays as it is, wherever it stands in the picture.
-          const gone = makeWay(o.id, inTheWay(o, cover, proj, spin) || (!!facing && inTheWay(o, facing, proj, spin)));
+          const gone = makeWay(
+            o.id,
+            inTheWay(o, cover, proj, spin) || (!!facing && Math.hypot(o.x - facing.x, o.z - facing.z) > 0.3 && inTheWay(o, facing, proj, spin)),
+          );
           const front = b.z + b.d / 2;
           const seenAs = { ...o, parts: inHaze(o.parts, air, hazeOf(front)) };
           // Turned, a house at the edge of the land has corners beyond it: they stand on a rise.
@@ -1605,6 +1615,22 @@
           const mid = turnPoint(some[0]!.x, some[0]!.z, turn);
           layers.push({ ...solid({ x: mid.x, z, w: 0.4, d: 0.05 }, 0, flat ? 0.05 : 1.7), z, draw: draw(some) });
         }
+      }
+
+      // Arrows, each at its own depth.
+      for (const rod of worldCtrl.fx.rods()) {
+        const place = (p: { x: number; y: number; z: number }) => {
+          const flat = turnPoint(p.x, p.z, turn);
+          const q = spun(spin, flat.x, flat.z);
+          return { x: projX(proj, q.x), y: projY(proj, lift(flat.x, flat.z) + p.y, q.z) };
+        };
+        const mid = turnPoint(rod.b.x, rod.b.z, turn);
+        const { z } = spun(spin, mid.x, mid.z);
+        layers.push({
+          ...solid({ x: mid.x, z, w: 0.1, d: 0.05 }, 0, 0.1),
+          z,
+          draw: () => paintRods(ctx, [{ ...rod, r: rod.r * 1.4 }], place, s, Math.max(0.8, s * 0.007)),
+        });
       }
 
       const illustration = illustrationForFlatStyle('auto', art.render);

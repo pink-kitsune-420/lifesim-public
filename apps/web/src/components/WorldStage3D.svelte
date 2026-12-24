@@ -906,7 +906,7 @@
   }
 
   /** Move in on the player while they do something hands-on, to where it can be seen, and back afterwards. */
-  function frameAct(perch: Perch | null, dt: number, toward: number | null, fighting = false) {
+  function frameAct(perch: Perch | null, dt: number, toward: number | null, fighting = false, farM = 0) {
     const cur = camCtrl.getOptions();
     if ((perch || toward !== null) && !viewBefore) viewBefore = { yawRad: cur.yawRad, pitchRad: cur.pitchRad, distanceM: cur.distanceM };
     if (!viewBefore) return;
@@ -927,7 +927,16 @@
       if (cameraMode === 'third-person') want = { ...want, pitchRad: 0.22, yawRad: side };
       // Over the shoulder on your shield side, to see what is coming.
       if (fighting && cameraMode === 'third-person')
-        want = { ...want, pitchRad: 0.3, yawRad: toward + Math.PI + 0.85, distanceM: viewBefore.distanceM };
+        // The further off they are, the more it looks straight at them, past your shoulder.
+        want = {
+          ...want,
+          pitchRad: 0.3 - 0.13 * Math.min(1, Math.max(0, (farM - 3) / 6)),
+          yawRad: toward + Math.PI + 0.85 - 0.5 * Math.min(1, Math.max(0, (farM - 3) / 6)),
+          distanceM: viewBefore.distanceM * (1 - 0.32 * Math.min(1, Math.max(0, (farM - 3) / 6))),
+        };
+      // From above, back far enough for both.
+      else if (fighting && cameraMode === 'isometric-25d')
+        want = { ...want, distanceM: viewBefore.distanceM * Math.max(0.85, Math.min(1.7, farM / 7)) };
       else if (cameraMode === 'first-person') want = { ...want, pitchRad: 0, yawRad: toward + Math.PI };
     }
     const k = 1 - Math.exp(-dt * 5);
@@ -1520,7 +1529,14 @@
       const partner = act ? null : worldCtrl.getTalkPartner();
       const rival = worldCtrl.getRival();
       const facing = rival ?? partner;
-      if (!dragging) frameAct(act ? perch : null, rawDt, facing ? Math.atan2(facing.x - player.x, facing.z - player.z) : null, !!rival);
+      if (!dragging)
+        frameAct(
+          act ? perch : null,
+          rawDt,
+          facing ? Math.atan2(facing.x - player.x, facing.z - player.z) : null,
+          !!rival,
+          facing ? Math.hypot(facing.x - player.x, facing.z - player.z) : 0,
+        );
 
       if (pendingStationId) {
         const st = stations.find((s) => s.id === pendingStationId);
@@ -1648,6 +1664,7 @@
       if (worldMats) fightGear.update(armed, worldMats);
       if (fightGear.group.parent !== scene) scene.add(fightGear.group);
       fightFx.update(worldCtrl.fx.blobs(), (x, z) => worldCtrl!.groundAt(x, z));
+      if (worldMats) fightFx.arrows(worldCtrl.fx.rods(), (x, z) => worldCtrl!.groundAt(x, z), worldMats);
       if (fightFx.group.parent !== scene) scene.add(fightFx.group);
       if (session.game) {
         syncWorldStage3DChoreography(session.game.player.id, playerRig, actorRigs, animDt, player.roomId);

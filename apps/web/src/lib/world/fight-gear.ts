@@ -2,12 +2,13 @@ import * as THREE from 'three';
 import type { JointWorldMap } from '../rig3d/rig3d-types';
 import type { Blob } from './fight-fx';
 import { fist, outOf, SHIELD_COLORS, SHIELD_R, STAFF_BEHIND, STAFF_COLOR, swordColors, type FightBody, type Stance, type V3 } from './fight-body';
+import { launcherRods, type Rod } from './fight-shoot';
 import { buildPartsMesh, disposeParts, type WorldMaterials } from './prop-mesh';
 import type { PropPart } from './prop-parts';
 
 /** Standing on its pommel, the hand at the origin. */
 function swordParts({ weapon, hold }: Stance): PropPart[] {
-  if (weapon.look === 'none') return [];
+  if (weapon.look === 'none' || hold === 'bow' || hold === 'crossbow') return [];
   if (hold === 'staff') return [{ s: 'cyl', x: 0, y: -STAFF_BEHIND, z: 0, w: 0.034, h: STAFF_BEHIND + weapon.reach, d: 0.034, c: STAFF_COLOR }];
   const c = swordColors(weapon.look);
   const box = (y: number, w: number, h: number, d: number, col: string): PropPart => ({ s: 'box', x: 0, y, z: 0, w, h, d, c: col });
@@ -42,10 +43,61 @@ export interface Armed {
 
 const UP = new THREE.Vector3(0, 1, 0);
 
+/** The bow in somebody's hands, in world metres. */
+function held({ stance, body, joints, at }: Armed): Rod[] {
+  const turned = (p: V3) => outOf(p, { x: 0, y: 0, z: 0, yawRad: at.yawRad });
+  const left = fist(joints.lElbow!, joints.lWrist!);
+  const right = fist(joints.rElbow!, joints.rWrist!);
+  const { shooter } = body;
+  // Knocked about, or hitting out with it: it goes where the left hand does.
+  const how = shooter ?? { dir: { x: 0.5, y: 0.1, z: 0.85 }, up: { x: -0.4, y: 0.9, z: 0.1 }, held: false, arrow: false, cocked: !!stance.loaded };
+  return launcherRods({ ...how, dir: turned(how.dir), up: turned(how.up), left, right }, stance.weapon, stance.hold === 'crossbow');
+}
+
+/** Rods that change place and length all the time: a bow's limbs and string, and arrows on their way. */
+export class Rods3D {
+  private readonly pool = new Map<string, { used: number; all: THREE.Group[] }>();
+  private readonly dir = new THREE.Vector3();
+  constructor(
+    private readonly group: THREE.Group,
+    private readonly mats: WorldMaterials,
+  ) {}
+  show(rods: readonly Rod[]): void {
+    for (const p of this.pool.values()) p.used = 0;
+    for (const { a, b, r, c } of rods) {
+      let p = this.pool.get(c);
+      if (!p) this.pool.set(c, (p = { used: 0, all: [] }));
+      const m = (p.all[p.used] ??= this.make(c));
+      p.used++;
+      this.dir.set(b.x - a.x, b.y - a.y, b.z - a.z);
+      const long = this.dir.length() || 0.001;
+      m.visible = true;
+      m.position.set(a.x, a.y, a.z);
+      m.scale.set(r * 2, long, r * 2);
+      m.quaternion.setFromUnitVectors(UP, this.dir.divideScalar(long));
+    }
+    for (const p of this.pool.values()) for (const m of p.all.slice(p.used)) m.visible = false;
+  }
+  private make(c: string): THREE.Group {
+    const m = buildPartsMesh([{ parts: [{ s: 'cyl', x: 0, y: 0, z: 0, w: 1, h: 1, d: 1, c }], x: 0, y: 0, z: 0 }], this.mats, { ink: false });
+    m.traverse((n) => (n.userData.skipFlat2D = true));
+    this.group.add(m);
+    return m;
+  }
+  dispose(): void {
+    for (const { all } of this.pool.values())
+      for (const m of all) {
+        disposeParts(m);
+        this.group.remove(m);
+      }
+    this.pool.clear();
+  }
+}
+
 /** Swords and shields in people's hands, in 3D. */
 export class FightGear3D {
   readonly group = new THREE.Group();
-  private readonly held = new Map<string, { key: string; sword: THREE.Group; shield: THREE.Group }>();
+  private readonly held = new Map<string, { key: string; sword: THREE.Group; shield: THREE.Group; rods: Rods3D | null }>();
   private mats: WorldMaterials | null = null;
   private readonly dir = new THREE.Vector3();
 
@@ -67,13 +119,20 @@ export class FightGear3D {
         g = undefined;
       }
       if (!g) {
-        g = { key, sword: this.make(swordParts(a.stance)), shield: this.make(SHIELD_PARTS) };
+        const shoots = a.stance.hold === 'bow' || a.stance.hold === 'crossbow';
+        g = {
+          key,
+          sword: this.make(swordParts(a.stance)),
+          shield: this.make(SHIELD_PARTS),
+          rods: shoots ? new Rods3D(this.group, this.mats!) : null,
+        };
         this.held.set(a.id, g);
       }
       this.put(g.sword, fist(rElbow, rWrist), a.body.blade, a.at.yawRad);
       this.put(g.shield, fist(lElbow, lWrist, 0.05), a.body.face, a.at.yawRad);
       g.shield.visible = a.stance.shield;
       g.sword.visible = a.stance.phase !== 'down' && a.stance.phase !== 'fall';
+      g.rods?.show(g.sword.visible ? held(a) : []);
     }
   }
 
@@ -97,6 +156,7 @@ export class FightGear3D {
       disposeParts(n);
       this.group.remove(n);
     }
+    g.rods?.dispose();
     this.held.delete(id);
   }
 
@@ -112,6 +172,8 @@ export class FightFx3D {
   private readonly spot: THREE.Texture;
   private readonly pool: THREE.Sprite[] = [];
   private readonly flats: THREE.Mesh<THREE.CircleGeometry, THREE.MeshBasicMaterial>[] = [];
+  private rods: Rods3D | null = null;
+  private mats: WorldMaterials | null = null;
   private readonly disc = new THREE.CircleGeometry(1, 14).rotateX(-Math.PI / 2);
 
   constructor() {
@@ -156,6 +218,18 @@ export class FightFx3D {
     for (const m of this.flats.slice(f)) m.visible = false;
   }
 
+  /** Arrows, on their way or standing where they landed. */
+  arrows(rods: readonly Rod[], groundAt: (x: number, z: number) => number, mats: WorldMaterials): void {
+    if (mats !== this.mats) {
+      this.rods?.dispose();
+      this.rods = null;
+    }
+    this.mats = mats;
+    if (!rods.length && !this.rods) return;
+    const up = (p: V3): V3 => ({ ...p, y: p.y + groundAt(p.x, p.z) });
+    (this.rods ??= new Rods3D(this.group, mats)).show(rods.map((r) => ({ ...r, a: up(r.a), b: up(r.b), r: r.r * 1.6 })));
+  }
+
   private sprite(): THREE.Sprite {
     const m = new THREE.Sprite(new THREE.SpriteMaterial({ map: this.spot, transparent: true, depthWrite: false }));
     m.userData.skipFlat2D = true;
@@ -172,6 +246,8 @@ export class FightFx3D {
 
   dispose(): void {
     for (const m of [...this.pool, ...this.flats]) m.material.dispose();
+    this.rods?.dispose();
+    this.rods = null;
     this.disc.dispose();
     this.spot.dispose();
     this.group.clear();

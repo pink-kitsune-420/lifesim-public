@@ -1,6 +1,8 @@
 // What a fight throws about: sparks off a shield, blood where a blade lands, and whatever a spell looks like. It is all
 // soft round blobs in world metres, worked out from the time alone, so the 2D and 3D views show the same thing.
 
+import { arrowRods, type ArrowLook, type Rod } from './fight-shoot';
+
 type V3 = { x: number; y: number; z: number };
 
 export interface Blob extends V3 {
@@ -44,6 +46,21 @@ const LASTS: Record<FxKind, number> = {
 /** Seconds a bolt is on its way before it lands. */
 const FLIES = 0.45;
 const STAINS = 14;
+/** Arrows left standing in things. */
+const STUCK = 30;
+
+/** Something on its way, or standing where it ended up. */
+interface Flying {
+  from: V3;
+  to: V3;
+  look: ArrowLook;
+  at: number;
+  lasts: number;
+  /** How high it bows over the straight line, in metres. */
+  arc: number;
+  /** It stays there. */
+  sticks: boolean;
+}
 
 const noise = (seed: number, i: number) => {
   const s = Math.sin(seed * 12.9898 + i * 78.233) * 43758.5453;
@@ -54,6 +71,8 @@ const mix = (a: V3, b: V3, k: number): V3 => ({ x: a.x + (b.x - a.x) * k, y: a.y
 export class FightFx {
   private list: Fx[] = [];
   private stains: Blob[] = [];
+  private flying: Flying[] = [];
+  private stuck: { tip: V3; dir: V3; look: ArrowLook }[] = [];
   private n = 0;
   private now = 0;
 
@@ -61,11 +80,48 @@ export class FightFx {
   clear(): void {
     this.list = [];
     this.stains = [];
+    this.flying = [];
+    this.stuck = [];
+  }
+
+  /** Something shot, seen all the way there. `after`: seconds until it sets off. */
+  shoot(from: V3, to: V3, look: ArrowLook, lasts: number, o: { sticks?: boolean; after?: number; arc?: number } = {}): void {
+    const far = Math.hypot(to.x - from.x, to.z - from.z);
+    this.flying.push({ from, to, look, at: this.now + (o.after ?? 0), lasts, arc: o.arc ?? far * 0.018, sticks: !!o.sticks });
+  }
+
+  /** Arrows, in the air and standing in things. Heights are above the ground under them. */
+  rods(): Rod[] {
+    const out = this.stuck.flatMap((s) => arrowRods(s.tip, s.dir, s.look));
+    for (const f of this.flying) {
+      const t = (this.now - f.at) / f.lasts;
+      if (t < 0 || t > 1) continue;
+      const tip = mix(f.from, f.to, t);
+      // A streak behind it: it is there and gone in a quarter of a second.
+      const tail = mix(f.from, f.to, Math.max(0, t - 0.16));
+      const height = (k: number) => 4 * f.arc * k * (1 - k);
+      out.push({ a: { ...tail, y: tail.y + height(Math.max(0, t - 0.16)) }, b: { ...tip, y: tip.y + height(t) }, r: 0.0035, c: '#f6f1e2' });
+      const bow = 4 * f.arc;
+      out.push(
+        ...arrowRods(
+          { ...tip, y: tip.y + bow * t * (1 - t) },
+          { x: f.to.x - f.from.x, y: f.to.y - f.from.y + bow * (1 - 2 * t), z: f.to.z - f.from.z },
+          f.look,
+        ),
+      );
+    }
+    return out;
   }
 
   step(dt: number): void {
     this.now += dt;
     this.list = this.list.filter((f) => this.now - f.at < f.lasts);
+    if (!this.flying.length) return;
+    for (const f of this.flying)
+      if (f.sticks && this.now - f.at >= f.lasts)
+        this.stuck.push({ tip: f.to, dir: { x: f.to.x - f.from.x, y: f.to.y - f.from.y - 4 * f.arc, z: f.to.z - f.from.z }, look: f.look });
+    this.stuck = this.stuck.slice(-STUCK);
+    this.flying = this.flying.filter((f) => this.now - f.at < f.lasts);
   }
 
   add(kind: FxKind, from: V3, to: V3 = from, tint = '#ffffff', k = 1): void {
@@ -89,7 +145,7 @@ export class FightFx {
 
   /** Something to keep drawing for. */
   get busy(): boolean {
-    return this.list.length > 0;
+    return this.list.length > 0 || this.flying.length > 0;
   }
 
   /** Everything to show right now. Heights are above the ground under it. */

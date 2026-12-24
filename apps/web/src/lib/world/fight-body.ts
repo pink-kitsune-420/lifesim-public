@@ -2,11 +2,12 @@ import type { FightingStyle, Guard, SkeletonPose, Stroke } from '@lifesim/bundle
 import type { JointWorldMap } from '../rig3d/rig3d-types';
 import { posed } from './acting';
 import { fallenJoints, tween, type Joints } from './fallen-pose';
+import { shooterPose, type ArrowLook, type Shooter } from './fight-shoot';
 
 export type V3 = { x: number; y: number; z: number };
 
-/** `cast`: busy with a spell or the like. `down`: on their knees, and not getting up. `fall`: out of it, and all the way down. */
-export type FightPhase = 'ready' | 'windup' | 'swing' | 'recover' | 'reel' | 'step' | 'cast' | 'down' | 'fall';
+/** `aim`: drawing or taking aim, and holding it. `loose`: just let go. `load`: getting the next one ready. `cast`: busy with a spell or the like. `down`: on their knees, and not getting up. `fall`: out of it, and all the way down. */
+export type FightPhase = 'ready' | 'windup' | 'swing' | 'recover' | 'reel' | 'step' | 'aim' | 'loose' | 'load' | 'cast' | 'down' | 'fall';
 export type Hold = FightingStyle['hold'];
 
 /** How someone with a sword and shield is standing at this moment. */
@@ -22,10 +23,18 @@ export interface Stance {
   stride: number;
   /** 0 standing still, 1 on the move. */
   pace: number;
-  weapon: { look: 'wood' | 'steel' | 'none'; reach: number };
+  weapon: {
+    look: 'wood' | 'steel' | 'none';
+    reach: number;
+    /** Tip to tip, for a bow or a crossbow, and what lies on its string. */
+    shoots?: { size: number };
+    arrow?: ArrowLook;
+  };
   shield: boolean;
   /** What is held, and how; a sword and shield if left out. */
   hold?: Hold;
+  /** With a bow or a crossbow: one is on the string. */
+  loaded?: boolean;
   /** Someone going down goes forward, onto their face. */
   prone?: boolean;
 }
@@ -39,6 +48,8 @@ export interface FightBody {
   blade: V3;
   strap: V3;
   face: V3;
+  /** How a bow or crossbow is held. */
+  shooter?: Shooter;
   /** The way each foot points, heel to toes. */
   toes: { l?: V3; r?: V3 };
 }
@@ -131,7 +142,7 @@ const between = (a: Key, b: Key, k: number): Key => [mix(a[0], b[0], k), mix(a[1
 
 function swordAt(s: Stance): Key {
   const k = Math.max(0, Math.min(1, s.k));
-  const bare = s.hold === 'fists';
+  const bare = s.hold === 'fists' || s.hold === 'bow' || s.hold === 'crossbow';
   const [back, round, home, through] = (bare ? PUNCH : STROKE)[s.stroke];
   const parry = s.hold && s.hold !== 'shield' && !bare ? PARRY[s.guard] : undefined;
   const REST = bare ? FISTS_UP : READY;
@@ -218,8 +229,9 @@ function headAt(neck: V3, up: V3, look: V3): Partial<Joints> {
 export function fightBody(s: Stance): FightBody {
   if (s.phase === 'fall') return falling(s);
   const k = Math.max(0, Math.min(1, s.k));
-  const [hand, blade, lean, sink] = swordAt(s);
-  const bare = s.hold === 'fists';
+  const shooter = shooterPose(s);
+  const [hand, blade, lean, sink]: Key = shooter ? [shooter.right, shooter.dir, shooter.lean, shooter.sink] : swordAt(s);
+  const bare = s.hold === 'fists' || s.hold === 'bow' || s.hold === 'crossbow';
   const { turn, step } = (bare ? BARE : DRIVE)[s.stroke];
   const low = s.guard === 'shield-low' ? s.up : 0;
   const gone = s.phase === 'down' ? ease(k) : 0;
@@ -227,8 +239,10 @@ export function fightBody(s: Stance): FightBody {
 
   // Wound up, let go, and back: -1 with everything drawn back, 1 with all of it behind the blow.
   const drive = { windup: -ease(Math.min(1, k * 1.25)), swing: 2 * k - 1, recover: 1 - ease(k) }[s.phase as 'swing'] ?? 0;
-  const chestTurn = BLADED * (1 - gone) + drive * turn + hurt * 0.4 - (s.phase === 'cast' ? 0.25 * ease(Math.min(1, k * 3)) : 0);
-  const hipTurn = BLADED * (1 - gone) + drive * turn * 0.5 + hurt * 0.15;
+  const chestTurn = shooter
+    ? shooter.chest
+    : BLADED * (1 - gone) + drive * turn + hurt * 0.4 - (s.phase === 'cast' ? 0.25 * ease(Math.min(1, k * 3)) : 0);
+  const hipTurn = shooter ? shooter.chest * 0.7 : BLADED * (1 - gone) + drive * turn * 0.5 + hurt * 0.15;
   // The front foot steps in with the blow, and is drawn back after it.
   const [out, back] = [Math.min(1, k / 0.8), Math.max(0, (k - 0.35) / 0.65)];
   const stepped = { swing: step * ease(out), recover: step * (1 - ease(back)) }[s.phase as 'swing'] ?? 0;
@@ -270,12 +284,13 @@ export function fightBody(s: Stance): FightBody {
   const guard = SHIELD[s.guard];
   const raised: Held = s.phase === 'reel' ? SHIELD_THROWN : guard;
   const amount = s.phase === 'reel' ? Math.sin(Math.min(1, s.k * 1.4) * Math.PI) : s.up;
-  const strap = offHand(s, mix(SHIELD.none[0], raised[0], amount), hand, blade, gone);
+  const strap = shooter ? shooter.left : offHand(s, mix(SHIELD.none[0], raised[0], amount), hand, blade, gone);
   const shoulder = (side: 1 | -1) => plus(plus(neck, up, -0.036), turned(v(0.148 * side, 0, 0), chestTurn));
   const [ls, rs] = [shoulder(1), shoulder(-1)];
   // Elbows hang, until the hand goes up over the shoulder.
   const pole = (side: 1 | -1, to: V3) => mix(v(0.7 * side, -0.8, -0.25), v(0.9 * side, 0.1, 0.3), ease(Math.max(0, Math.min(1, to.y / 0.25))));
-  const right = bend(rs, plus(neck, hand), 0.275, 0.245, pole(-1, hand));
+  const drawing = shooter?.elbow ?? 0;
+  const right = bend(rs, plus(neck, hand), 0.275, 0.245, drawing ? mix(pole(-1, hand), v(-0.5, 0.25, -1), drawing) : pole(-1, hand));
   const left = bend(ls, plus(neck, strap), 0.275, 0.245, pole(1, strap));
 
   // Eyes on whoever is in front of them, however the shoulders turn; until it hurts, or it is over.
@@ -302,6 +317,7 @@ export function fightBody(s: Stance): FightBody {
     blade: unit(blade),
     strap: left.end,
     face: unit(mix(SHIELD.none[1], raised[1], amount)),
+    ...(shooter ? { shooter } : {}),
     toes: { l: toe(yaws[0], hop * 2 - hurt * 0.2, second), r: toe(yaws[1], heel + kick * 0.5, first) },
   };
 }
@@ -433,7 +449,7 @@ function offHand(s: Stance, shield: V3, hand: V3, blade: V3, gone: number): V3 {
   if (s.phase === 'cast') return mix(shield, v(0.12, 0.1 + Math.sin(k * 9) * 0.03, 0.46), ease(Math.min(1, k * 3)));
   if (s.hold === 'two' && s.phase !== 'reel') at = plus(hand, unit(blade), -0.15);
   else if (s.hold === 'staff' && s.phase !== 'reel') at = plus(hand, unit(blade), 0.42);
-  else if (s.hold === 'fists') {
+  else if (s.hold === 'fists' || s.hold === 'bow' || s.hold === 'crossbow') {
     at = mix(
       v(0.12, -0.06, 0.34),
       s.guard === 'shield-low' ? v(0.14, -0.3, 0.28) : v(0.08, 0.04, 0.26),

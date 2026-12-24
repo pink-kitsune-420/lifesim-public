@@ -15,6 +15,13 @@ Each mod also carries its own semver in its definition; breaking data changes sh
   money. Time runs for all of them, speeds up when everyone is busy, and stops when nobody is there. Someone who leaves finds
   their life as they left it. If the connection drops, the game gets back in by itself. The Multiplayer dialog writes the
   command to start one. Meeting in a shared room, each in your own game, still works as before.
+- **Bows and crossbows.** Hold to draw and aim at the head, arms, legs or body, and let go to loose. Distance, light, movement,
+  cover, your breath and your archery all change the chance of a hit, which is shown beside each aim. Arrows take a moment to
+  get there, so shields go up and people jump aside. A bow is quick but tiring; a crossbow is easy to aim, hits hard and has
+  to be spanned again by hand. Up close neither is any use, so change to something else or keep your distance. Arrows are used
+  up, and the good ones can be picked up afterwards. The smith in Aldermere sells them, Rowan and the straw man at Castle Hill
+  help you practise with blunts, and one more outlaw in the spinney shoots back. Visual Novel and Text play the same fight in
+  turns, closing in, backing off, spanning and taking cover. **Archery** is a skill of its own.
 - **Farms and gardens.** Dig, sow, water, weed and harvest beds at your cottage, on the farm at Withybrook and in the
   allotments at Riverside Park. Rain waters them and neglect shows; how well you kept a bed decides how much it gives. Wide
   fields of corn turn from ploughed earth to green, gold and stubble through the year, and you can help bring in the harvest.

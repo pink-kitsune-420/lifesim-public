@@ -1329,7 +1329,7 @@ export class WorldController {
       };
       const how = duel.lying('them')
         ? { posture: 'lie' as const, motion: 'fallen', doing: 'down' }
-        : duel.on && !duel.leaving
+        : (duel.on || duel.pacing) && !duel.leaving
           ? { stance: duel.stance('them', duel.set.foe) }
           : { locomotion: 'walk' as const, speedMps: 1.5 };
       list = list.map((n) => (n.id === duel.set.foe ? { ...n, ...fighting, y: this.groundAt(foe.x, foe.z), ...how } : n));
@@ -1451,7 +1451,7 @@ export class WorldController {
     const { x, z } = duel.foe;
     const gap = duel.gap(this.player) || 1;
     const close = duel.set.straw ? 1.25 : 1.7;
-    if (gap > close) this.setWalkTarget(x + ((this.player.x - x) / gap) * close, z + ((this.player.z - z) / gap) * close);
+    if (gap > close && !duel.far) this.setWalkTarget(x + ((this.player.x - x) / gap) * close, z + ((this.player.z - z) / gap) * close);
   }
 
   endDuel(): void {
@@ -1465,6 +1465,23 @@ export class WorldController {
     if (player.motion === 'fallen') Object.assign(player, { posture: 'stand' as const, motion: undefined });
   }
 
+  /** 0 to 1: how much of someone is hidden from someone else by what stands between them. */
+  between(from: { x: number; z: number }, to: { x: number; z: number }): number {
+    if (!this.outside.active) return 0;
+    const { open } = this.outside;
+    const far = Math.hypot(to.x - from.x, to.z - from.z);
+    const [low, high] = [open.groundAt(from.x, from.z), open.groundAt(to.x, to.z)];
+    let hidden = 0;
+    // Not what they are leaning round themselves.
+    for (let d = 0.7; d < far - 0.45 && hidden < 0.9; d += 0.3) {
+      const k = d / far;
+      const [x, z, y] = [from.x + (to.x - from.x) * k, from.z + (to.z - from.z) * k, low + (high - low) * k];
+      if (open.solidAt(x, y + 1.3, z)) hidden = 0.9;
+      else if (open.solidAt(x, y + 0.65, z)) hidden = Math.max(hidden, 0.5);
+    }
+    return hidden;
+  }
+
   /** Each keeps facing the other, and the fight moves them both. */
   private stepDuel(dt: number, input: WorldMoveInput): WorldMoveInput {
     const { duel, player: me } = this;
@@ -1475,16 +1492,16 @@ export class WorldController {
     if (duel.step(dt, me, me.distanceDeltaM ?? 0, move)) this.duel = null;
     if (!this.duel || duel.leaving) return input;
     const down = duel.lying('you');
-    me.stance = duel.on && !down ? duel.stance('you', me.id) : undefined;
+    me.stance = (duel.on || duel.pacing) && !down ? duel.stance('you', me.id) : undefined;
     if (down) Object.assign(me, { posture: 'lie' as const, motion: 'fallen' });
-    if (!duel.on) return input;
+    if (!duel.on && !duel.pacing) return input;
     this.walkWaypoints = [];
     const { shove } = duel;
     if (shove.x || shove.z) {
       const to = move(me, { x: me.x + shove.x, z: me.z + shove.z });
       Object.assign(me, { x: to.x, z: to.z });
     }
-    const still = duel.set.play.you.phase === 'step' || duel.set.play.lies === 'you';
+    const still = duel.pacing || duel.set.play.you.phase === 'step' || duel.set.play.lies === 'you';
     return {
       moveX: still ? 0 : input.moveX,
       moveZ: still ? 0 : input.moveZ,
@@ -1792,7 +1809,7 @@ export class WorldController {
       this.player.posture = 'stand';
       desiredSprint = !!input.sprint;
       const targetSpeed = this.duel?.on
-        ? 1.7 * this.pace
+        ? this.duel.set.play.footSpeed(this.duel.gap(this.player)) * this.pace
         : flying
           ? desiredSprint
             ? 13

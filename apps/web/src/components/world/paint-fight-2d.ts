@@ -10,6 +10,7 @@ import {
   type Stance,
   type V3,
 } from '../../lib/world/fight-body';
+import { launcherRods, type Rod } from '../../lib/world/fight-shoot';
 
 type P = { x: number; y: number };
 
@@ -121,9 +122,29 @@ export function fightGear2D(
     ctx.restore();
   };
 
+  const shoots = stance.hold === 'bow' || stance.hold === 'crossbow';
+  const launcher = () => {
+    const [left, right] = [fist(j.lElbow!, j.lWrist!), fist(j.rElbow!, j.rWrist!)];
+    const how = body.shooter ?? {
+      dir: { x: 0.5, y: 0.1, z: 0.85 },
+      up: { x: -0.4, y: 0.9, z: 0.1 },
+      held: false,
+      arrow: false,
+      cocked: !!stance.loaded,
+    };
+    const crossbow = stance.hold === 'crossbow';
+    // Hung from the hand that carries it, wherever that was drawn.
+    const [hand, wrist] = crossbow ? [hands.grip, j.rWrist!] : [hands.strap, j.lWrist!];
+    const place = (p: V3): P => {
+      const d = flat({ x: p.x - wrist.x, y: p.y - wrist.y, z: p.z - wrist.z });
+      return { x: hand.x + d.x, y: hand.y + d.y };
+    };
+    paintRods(ctx, launcherRods({ ...how, left, right }, stance.weapon, crossbow), place, view.ppm, ink);
+  };
+
   const mid = (hand: V3, dir: V3, by: number) => near({ x: hand.x + dir.x * by, y: 0, z: hand.z + dir.z * by });
   const items = [
-    { draw: sword, z: mid(body.grip, body.blade, 0.25) },
+    shoots ? { draw: launcher, z: mid(body.strap, body.blade, 0.02) + 0.03 } : { draw: sword, z: mid(body.grip, body.blade, 0.25) },
     { draw: shield, z: mid(body.strap, body.face, 0.05) },
   ].sort((a, b) => a.z - b.z);
   // Empty hands, or everything dropped.
@@ -133,6 +154,25 @@ export function fightGear2D(
     behind: () => chosen.forEach((i) => i.z < -0.02 && i.draw()),
     front: () => chosen.forEach((i) => i.z >= -0.02 && i.draw()),
   };
+}
+
+/** Rods as inked strokes, the thin ones as plain lines. */
+export function paintRods(ctx: CanvasRenderingContext2D, rods: readonly Rod[], place: (p: V3) => P, ppm: number, ink: number): void {
+  ctx.save();
+  ctx.lineCap = 'round';
+  const lines = rods.map((o) => ({ o, a: place(o.a), b: place(o.b), w: Math.max(o.r < 0.004 ? 0.8 : 1.3, o.r * 2 * ppm) }));
+  const stroke = (l: (typeof lines)[number], w: number, c: string) => {
+    ctx.beginPath();
+    ctx.moveTo(l.a.x, l.a.y);
+    ctx.lineTo(l.b.x, l.b.y);
+    ctx.lineWidth = w;
+    ctx.strokeStyle = c;
+    ctx.stroke();
+  };
+  // All the ink first, so that no joint shows a line across it.
+  for (const l of lines) if (l.o.r >= 0.004) stroke(l, l.w + ink * 1.6, 'rgba(30, 20, 18, 0.85)');
+  for (const l of lines) stroke(l, l.w, l.o.c);
+  ctx.restore();
 }
 
 /** Sparks, spells and stains, as soft round spots. */

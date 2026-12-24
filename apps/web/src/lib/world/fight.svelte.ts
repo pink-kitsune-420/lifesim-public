@@ -1,8 +1,10 @@
 import {
+  ammunitionOf,
   bloodOf,
   bloodShown,
   boutOf,
   boutStyle,
+  drawSidearm,
   BREATH_A_SECOND,
   CLEARS_A_SECOND,
   fightingStyles,
@@ -10,8 +12,14 @@ import {
   focusOf,
   foeName,
   legsLeft,
+  looseShot,
   magicThemeOf,
+  makeReady,
   partnerOf,
+  setGap,
+  shotArrives,
+  shotChance,
+  shotTrouble,
   spellsOf,
   STRAW,
   strike,
@@ -20,6 +28,7 @@ import {
   swordSkillOf,
   tellBlow,
   theirTrick,
+  TOO_CLOSE,
   tricksFor,
   useTrick,
   weaponOf,
@@ -27,6 +36,7 @@ import {
   type Bout,
   type BoutEnding,
   type Guard,
+  type Shot,
   type Stroke,
   type Trick,
 } from '@lifesim/bundled';
@@ -35,7 +45,7 @@ import { session } from '../session.svelte';
 import { Duel } from './duel';
 import { outOf } from './fight-body';
 import type { FxKind } from './fight-fx';
-import { SwordPlay } from './sword-play';
+import { flightTime, SwordPlay, type Shooting } from './sword-play';
 import type { WorldController } from './world-controller';
 
 /** What the screen shows of a bout. */
@@ -63,12 +73,31 @@ export interface FightView {
   tricks: Trick[];
   /** What spells draw on, for those who know any. */
   focus: { label: string; left: number } | null;
+  /** With something that shoots, or shot at: how far off they are, and what there is to shoot with. */
+  range: {
+    gap: number;
+    /** In percent, for each of the four aims; null for someone without anything to shoot. */
+    chance: Record<Stroke, number> | null;
+    loaded: boolean;
+    /** Left, if it is not lent. */
+    ammo: number | null;
+    /** What gets shot. */
+    what: string;
+    /** Why not, or null. */
+    reason: string | null;
+    /** It has to be made ready by hand. */
+    spans: boolean;
+    drawn: boolean;
+    behind: boolean;
+  } | null;
   /** Fought live here; otherwise the buttons take turns. */
   live: boolean;
 }
 
 const STROKE_KEYS: Record<string, Stroke> = { j: 'high', k: 'side', l: 'low', i: 'thrust' };
 const GUARD_KEYS: Record<string, Guard> = { f: 'shield-high', c: 'shield-low' };
+/** How high up each aim goes. */
+const HEIGHT: Record<Stroke, number> = { high: 1.6, side: 1.3, thrust: 1.18, low: 0.6 };
 /** How long someone lies there before it is called. */
 const FALL_MS = 2300;
 
@@ -141,6 +170,7 @@ export class FightState {
       // Busy with one already: the others wait.
       tricks: you?.phase === 'cast' ? tricks.map((t) => ({ ...t, reason: t.reason ?? 'In the middle of one.' })) : tricks,
       focus: spellsOf(game, bout.who).length ? { label: magicThemeOf(game).energy, left: Math.round(focusOf(game, bout.who)) } : null,
+      range: this.range(game, bout, ctrl),
       live: !!this.duel,
     };
     const key = JSON.stringify(view);
@@ -148,6 +178,29 @@ export class FightState {
       this.key = key;
       this.view = view;
     }
+  }
+
+  private gap(): number {
+    return this.duel && this.ctrl ? this.duel.gap(this.ctrl.getPlayer()) : (this.bout?.gap ?? 1.3);
+  }
+  private range(game: Game, bout: Bout, ctrl: WorldController): FightView['range'] {
+    const mine = weaponOf(game, bout.you.weapon)?.shoots;
+    if (bout.gap === undefined && !mine) return null;
+    const gap = this.duel ? this.duel.gap(ctrl.getPlayer()) : (bout.gap ?? 1.3);
+    const s = { gap, ...(this.duel ? { moving: this.duel.moving('them'), cover: this.duel.cover() } : {}) };
+    // To the nearest five: it is a feeling, not a reading.
+    const chance = (aim: Stroke) => Math.max(1, Math.min(95, Math.round(shotChance(game, 'you', aim, s) * 20) * 5));
+    return {
+      gap: Math.round(gap),
+      chance: mine ? { high: chance('high'), side: chance('side'), low: chance('low'), thrust: chance('thrust') } : null,
+      loaded: !!bout.you.loaded,
+      ammo: mine ? (bout.you.ammo ?? null) : null,
+      what: (mine && ammunitionOf(game, mine.ammo)?.label) || 'shot',
+      reason: mine ? shotTrouble(game, 'you', gap) : null,
+      spans: !!mine?.spans,
+      drawn: this.play?.you.phase === 'aim',
+      behind: (this.duel?.cover() ?? bout.you.cover ?? 0) >= 0.5,
+    };
   }
 
   /** What else can be done, looked up only when something has changed. */
@@ -189,17 +242,116 @@ export class FightState {
       trick: (by, trick) => this.trickDone(by, trick),
       theirTrick: (roll) => (session.game ? theirTrick(session.game, roll) : null),
     });
+    play.theyHaveShield = !!bout.them.shield;
+    if (mine.shoots || their.shoots) play.set.shooting = this.shooting(mine.shoots, their.shoots);
     this.play = play;
     this.duel = new Duel({
       foe: bout.foe,
       at,
       straw,
       play,
-      weapons: { you: mine, them: their },
+      weapons: { you: this.shown(game, mine), them: this.shown(game, their) },
+      between: (a, b) => ctrl.between(a, b),
       holds: { you: my.hold, them: theirStyle.hold },
       shields: { you: !!bout.you.shield, them: !!bout.them.shield },
     });
     ctrl.beginDuel(this.duel);
+  }
+
+  /** A weapon as a view needs it: with what lies on its string. */
+  private shown(game: Game, w: NonNullable<ReturnType<typeof weaponOf>>) {
+    return w.shoots ? { ...w, arrow: ammunitionOf(game, w.shoots.ammo)?.look } : w;
+  }
+
+  private shooting(you?: Shooting['with']['you'], them?: Shooting['with']['them']): Shooting {
+    const now = () => (session.game ? boutOf(session.game.world) : null);
+    return {
+      with: { you, them },
+      loaded: (side) => !!now()?.[side].loaded,
+      empty: (side) => now()?.[side].ammo === 0,
+      cover: () => this.duel?.cover() ?? 0,
+      loose: (by, aim, rested) => {
+        let shot: Shot | null = null;
+        session.mutateLive((g) => void (shot = looseShot(g, by, aim, 1, rested)));
+        this.since = performance.now();
+        if (shot) this.flies(shot, by);
+        else if (by === 'you') this.said = 'No breath left to draw. Take a moment.';
+        return shot;
+      },
+      arrive: (shot, guard, timing, gap) => {
+        let blow: Blow | null = null;
+        const to = shot.by === 'you' ? 'them' : 'you';
+        const at = this.spot(to, 0);
+        const room = !this.ctrl || this.ctrl.isOutside ? null : this.ctrl.getPlayer().roomId;
+        session.mutateLive((g) => {
+          const bout = boutOf(g.world);
+          blow =
+            bout &&
+            shotArrives(g, shot, guard, timing, {
+              gap,
+              moving: this.duel?.moving(to) ?? 0,
+              cover: this.duel?.cover() ?? 0,
+              ...(at ? { at: { x: at.x, z: at.z, room } } : {}),
+            });
+          if (blow) this.said = tellBlow(g, blow, bout!.foe);
+        });
+        this.since = performance.now();
+        const b = blow as Blow | null;
+        if (b) this.lands(b, shot);
+        if (b?.winner || b?.ending) this.call(b.winner, b.ending);
+        return b;
+      },
+      ready: (side) => {
+        session.mutateLive((g) => void makeReady(g, side));
+        this.since = performance.now();
+      },
+      sidearm: () => {
+        const gap = this.gap();
+        session.mutateLive((g) => {
+          setGap(g, gap);
+          const w = drawSidearm(g);
+          const bout = boutOf(g.world);
+          if (!w || !bout || !this.play || !this.duel) return;
+          const style = boutStyle(g, bout, 'them');
+          this.said = `${foeName(g, bout.foe)} ${w.look === 'none' ? 'throws the bow down' : `drops the bow for a ${w.label.toLowerCase()}`}.`;
+          this.play.set.theirReach = w.reach;
+          this.play.set.pace = { you: 1, ...this.play.set.pace, them: style.pace };
+          this.play.set.shooting!.with.them = undefined;
+          this.play.theyHaveShield = !!bout.them.shield;
+          const { set } = this.duel;
+          set.weapons = { ...set.weapons, them: w };
+          set.holds = { you: 'shield', ...set.holds, them: style.hold };
+          set.shields = { you: true, ...set.shields, them: !!bout.them.shield };
+        });
+      },
+    };
+  }
+
+  /** Seen all the way: from the bow to whoever it is for. */
+  private flies(shot: Shot, by: 'you' | 'them'): void {
+    const g = session.game!;
+    const w = weaponOf(g, shot.weapon)?.shoots;
+    const look = ammunitionOf(g, shot.ammo)?.look;
+    const from = this.spot(by, 1.42, 0.8);
+    const to = this.spot(by === 'you' ? 'them' : 'you', HEIGHT[shot.aim], 0.1);
+    if (w && look && from && to) this.ctrl?.fx.shoot(from, to, look, flightTime(this.gap(), w));
+  }
+  private lands(b: Blow, shot: Shot): void {
+    const fx = this.ctrl?.fx;
+    const look = session.game && ammunitionOf(session.game, shot.ammo)?.look;
+    const to = b.by === 'you' ? 'them' : 'you';
+    const at = this.spot(to, HEIGHT[shot.aim], 0.1);
+    if (!fx || !look || !at) return;
+    if (b.outcome !== 'missed') {
+      this.sparks(b);
+      // Straw keeps what is shot into it.
+      if (this.duel?.set.straw) fx.shoot(at, this.spot(to, HEIGHT[shot.aim] - 0.01, -0.12)!, look, 0.02, { sticks: true, arc: 0 });
+      return;
+    }
+    // On past them, and into the ground.
+    const past = this.spot(to, 0.02, -5 - ((shot.steady * 97) % 4), ((shot.steady * 53) % 2) - 1);
+    const by = this.spot(to, HEIGHT[shot.aim], 0, 0.35);
+    if (past && by) fx.shoot(by, past, look, 0.16, { sticks: true, arc: 0 });
   }
 
   /** The saved breath, and what has come back since. */
@@ -288,9 +440,20 @@ export class FightState {
 
   // ---- What you do
 
-  strike(stroke: Stroke): void {
-    if (this.play) this.play.strike(stroke);
+  /** `held`: with a bow, drawn for as long as the button or key is down. */
+  strike(stroke: Stroke, held = false): void {
+    if (this.play) this.play.strike(stroke, held);
     else void this.turn(stroke);
+  }
+
+  /** Let go of the string. */
+  loose(): void {
+    this.play?.release();
+  }
+
+  /** The turn by turn way with distance between them: closer, further, ready, or out of sight. */
+  move(move: 'close' | 'away' | 'load' | 'cover'): void {
+    if (!this.play) void this.turn(move);
   }
 
   guard(guard: Guard, on: boolean): void {
@@ -316,7 +479,12 @@ export class FightState {
   /** Another way of fighting, without stopping. */
   style(id: string): void {
     let trouble: string | null = null;
-    session.mutate((g) => (trouble = switchStyle(g, id)));
+    const gap = this.gap();
+    session.mutate((g) => {
+      if (this.duel) setGap(g, gap);
+      trouble = switchStyle(g, id);
+      if (this.duel) setGap(g, gap);
+    });
     const game = session.game;
     const bout = game && boutOf(game.world);
     if (trouble) this.said = trouble;
@@ -324,10 +492,12 @@ export class FightState {
     const weapon = weaponOf(game, bout.you.weapon);
     const now = boutStyle(game, bout, 'you');
     if (!weapon) return;
+    if (weapon.shoots && !this.play.set.shooting) this.play.set.shooting = this.shooting(weapon.shoots);
+    else if (this.play.set.shooting) this.play.set.shooting.with.you = weapon.shoots;
     this.play.set.reach = weapon.reach;
     this.play.set.pace = { them: 1, ...this.play.set.pace, you: now.pace };
     Object.assign(this.duel.set, {
-      weapons: { ...this.duel.set.weapons, you: weapon },
+      weapons: { ...this.duel.set.weapons, you: this.shown(game, weapon) },
       holds: { ...this.duel.set.holds, you: now.hold },
       shields: { ...this.duel.set.shields, you: !!bout.you.shield },
     });
@@ -346,6 +516,7 @@ export class FightState {
 
   letGo(): void {
     this.held = [];
+    this.play?.release();
     this.play?.guard('none');
   }
 
@@ -359,7 +530,7 @@ export class FightState {
     if (!stroke && !guard && !trick && k !== ' ') return false;
     e.preventDefault();
     if (e.repeat) return true;
-    if (stroke) this.strike(stroke);
+    if (stroke) this.strike(stroke, true);
     else if (guard) this.guard(guard, true);
     else if (trick) this.trick(trick.key);
     else this.hop();
@@ -367,7 +538,9 @@ export class FightState {
   }
 
   release(e: KeyboardEvent): void {
-    const guard = GUARD_KEYS[e.key.toLowerCase()];
+    const k = e.key.toLowerCase();
+    if (STROKE_KEYS[k]) this.loose();
+    const guard = GUARD_KEYS[k];
     if (guard && this.held.includes(guard)) this.guard(guard, false);
   }
 }

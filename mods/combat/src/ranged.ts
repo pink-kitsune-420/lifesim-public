@@ -20,6 +20,8 @@ export interface Launcher {
   speed: number;
   /** Metres at which a trained archer hits a standing man about half the time. */
   good: number;
+  /** Metres from tip to tip, for drawing it. */
+  size: number;
   /** Breath a shot takes, or for one that spans, making it ready. */
   tires: number;
 }
@@ -123,15 +125,33 @@ const bow = (id: Id, label: string, shoots: Launcher, practice = false): Weapon 
 export const PRACTICE_BOW = 'practice-bow';
 export const PRACTICE_CROSSBOW = 'practice-crossbow';
 export const LAUNCHERS: readonly Weapon[] = [
-  bow('longbow', 'Longbow', { harm: { cut: 0, pierce: 55, blunt: 6 }, ammo: 'arrow', draw: 1.05, load: 0.75, speed: 52, good: 34, tires: 15 }),
-  bow('hunting-bow', 'Hunting bow', { harm: { cut: 0, pierce: 42, blunt: 4 }, ammo: 'arrow', draw: 0.75, load: 0.6, speed: 46, good: 27, tires: 9 }),
-  bow(PRACTICE_BOW, 'Practice bow', { harm: { cut: 0, pierce: 0, blunt: 22 }, ammo: 'blunt', draw: 0.7, load: 0.55, speed: 40, good: 25, tires: 7 }, true), // prettier-ignore
+  bow('longbow', 'Longbow', {
+    harm: { cut: 0, pierce: 55, blunt: 6 },
+    ammo: 'arrow',
+    size: 1.75,
+    draw: 1.05,
+    load: 0.75,
+    speed: 52,
+    good: 34,
+    tires: 15,
+  }),
+  bow('hunting-bow', 'Hunting bow', {
+    harm: { cut: 0, pierce: 42, blunt: 4 },
+    ammo: 'arrow',
+    size: 1.25,
+    draw: 0.75,
+    load: 0.6,
+    speed: 46,
+    good: 27,
+    tires: 9,
+  }),
+  bow(PRACTICE_BOW, 'Practice bow', { harm: { cut: 0, pierce: 0, blunt: 22 }, ammo: 'blunt', size: 1.45, draw: 0.7, load: 0.55, speed: 40, good: 25, tires: 7 }, true), // prettier-ignore
   {
-    ...bow('crossbow', 'Crossbow', { harm: { cut: 0, pierce: 63, blunt: 10 }, ammo: 'bolt', draw: 0.4, load: 4.2, spans: true, speed: 58, good: 32, tires: 13 }), // prettier-ignore
+    ...bow('crossbow', 'Crossbow', { harm: { cut: 0, pierce: 63, blunt: 10 }, ammo: 'bolt', size: 0.72, draw: 0.4, load: 4.2, spans: true, speed: 58, good: 32, tires: 13 }), // prettier-ignore
     heft: 1.3,
   },
   {
-    ...bow(PRACTICE_CROSSBOW, 'Practice crossbow', { harm: { cut: 0, pierce: 0, blunt: 26 }, ammo: 'blunt', draw: 0.4, load: 3.2, spans: true, speed: 44, good: 30, tires: 9 }, true), // prettier-ignore
+    ...bow(PRACTICE_CROSSBOW, 'Practice crossbow', { harm: { cut: 0, pierce: 0, blunt: 26 }, ammo: 'blunt', size: 0.72, draw: 0.4, load: 3.2, spans: true, speed: 44, good: 30, tires: 9 }, true), // prettier-ignore
     heft: 1.3,
   },
 ];

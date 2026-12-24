@@ -20,6 +20,8 @@ import {
   STRAW,
   STREET,
   chosenStyle,
+  styleById,
+  styleTrouble,
   couldFace,
   fallenOf,
   foesHere,
@@ -283,10 +285,13 @@ function nearby(game: Game, ctrl: WorldController, everything: boolean): Interac
       });
     }
   // Someone who means it. Fighting them is never what E does by itself: talking comes first.
+  const mine = chosenStyle(game, game.player.id);
+  const field = mine.skill && !styleTrouble(game, game.player.id, mine, true) ? 18 : 9;
   if (!boutOf(game.world))
     for (const f of foesHere(game, game.player.id)) {
       const them = ctrl.getNpcsPresent().find((n) => n.id === f.id);
-      if (!them || far(them) > 9) continue;
+      // As far as either of them can shoot.
+      if (!them || far(them) > (f.style && styleById(game, f.style).skill ? 18 : field)) continue;
       out.push({
         id: `foe:${f.id}`,
         kind: 'foe',

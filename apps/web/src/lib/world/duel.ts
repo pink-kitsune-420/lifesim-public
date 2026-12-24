@@ -8,6 +8,9 @@ type Move = (from: Spot, to: Spot) => Spot;
 /** Two bodies are never closer than this. */
 const TOUCHING = 0.82;
 const APPROACH = 1.7;
+/** Practising with something that shoots, they pace this far apart first, and give up on it after so many seconds. */
+const PACED = 10.5;
+const PACING = 7;
 
 export interface DuelSetup {
   /** Who it is with; the straw man has nobody behind it. */
@@ -18,11 +21,16 @@ export interface DuelSetup {
   weapons: { you: Stance['weapon']; them: Stance['weapon'] };
   holds?: { you: Hold; them: Hold };
   shields?: { you: boolean; them: boolean };
+  /** How much stands in the way between two spots, 0 to 1. */
+  between?(from: Spot, to: Spot): number;
 }
 
 /** A bout on the ground: where the other one stands, and how the two move round each other. */
 export class Duel {
   readonly foe: DuelSetup['at'];
+  /** Where you were last, and how fast each has been going lately, in metres a second. */
+  private me: Spot = { x: 0, z: 0 };
+  readonly going = { you: 0, them: 0 };
   private readonly home: DuelSetup['at'];
   /** Close enough to begin. */
   on = false;
@@ -37,6 +45,24 @@ export class Duel {
 
   gap(me: Spot): number {
     return Math.hypot(this.foe.x - me.x, this.foe.z - me.z);
+  }
+
+  /** 0 to 1: how hard they are to hit for moving. */
+  moving(side: 'you' | 'them'): number {
+    return Math.min(1, this.going[side] / 4.5);
+  }
+  private hidden = 0;
+  private lookedAt = 0;
+  /** 0 to 1: what stands between the two. The same from both sides. */
+  cover(): number {
+    return this.hidden;
+  }
+  /** Walking apart before the first shot. */
+  pacing = false;
+  private paced = 0;
+  /** Something is shot: it can begin from where they are. */
+  get far(): boolean {
+    return !!this.set.play.set.shooting;
   }
 
   /**
@@ -57,12 +83,30 @@ export class Duel {
       foe.yawRad = Math.atan2(dx, dz);
       return false;
     }
+    const speed = (side: 'you' | 'them', m: number) => (this.going[side] += ((dt ? m / dt : 0) - this.going[side]) * Math.min(1, dt * 6));
+    speed('you', Math.min(walked, dt * 6));
+    const from = { ...foe };
+    this.me = { x: me.x, z: me.z };
+    if (this.far && set.between && (this.lookedAt -= dt) <= 0) {
+      this.lookedAt = 0.12;
+      this.hidden = set.between(this.me, foe);
+    }
     const gap = this.gap(me) || 0.001;
     const away = { x: (me.x - foe.x) / gap, z: (me.z - foe.z) / gap };
     if (!set.straw) foe.yawRad = Math.atan2(away.x, away.z);
     this.pushed = { x: 0, z: 0 };
     if (!this.on) {
-      if (gap < (set.straw ? set.play.range : APPROACH + 0.3)) this.on = true;
+      if (this.far) {
+        // In earnest it begins from wherever they are.
+        this.pacing = !set.play.set.real && gap < PACED && this.paced < PACING;
+        this.on = !this.pacing;
+        if (this.on) return false;
+        this.paced += dt;
+        this.pushed = { x: away.x * 2.1 * dt, z: away.z * 2.1 * dt };
+        set.play.you.stride += 2.1 * dt;
+        set.play.you.pace = 1;
+        if (!set.straw) this.walkFoe(dt, -away.x, -away.z, 2.1, move);
+      } else if (gap < (set.straw ? set.play.range : APPROACH + 0.3)) this.on = true;
       else if (!set.straw) this.walkFoe(dt, away.x, away.z, 1.7, move);
       return false;
     }
@@ -74,6 +118,7 @@ export class Duel {
     this.pushed = { x: away.x * apart * dt, z: away.z * apart * dt };
     if (!set.straw && go.them) this.walkFoe(dt, -away.x, -away.z, go.them, move);
     else them.pace += (0 - them.pace) * Math.min(1, dt * 9);
+    speed('them', Math.hypot(foe.x - from.x, foe.z - from.z));
     return false;
   }
 

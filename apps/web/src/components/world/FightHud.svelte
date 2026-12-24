@@ -14,6 +14,18 @@
   ];
   /** Where it is coming from matters more than what it is called. */
   const FROM: Record<Stroke, string> = { high: 'High', side: 'From the side', low: 'Low', thrust: 'Straight at you' };
+  /** A bow is drawn for as long as the button is down, and looses when it is let go. */
+  const drawn = (stroke: Stroke) => ({
+    onpointerdown: (e: PointerEvent) => {
+      (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
+      fight.strike(stroke, true);
+    },
+    onpointerup: () => fight.loose(),
+    onpointercancel: () => fight.loose(),
+    onkeydown: (e: KeyboardEvent) => (e.key === 'Enter' || e.key === ' ') && !e.repeat && fight.strike(stroke, true),
+    onkeyup: () => fight.loose(),
+    onblur: () => fight.loose(),
+  });
   /** Up for as long as it is held. */
   const held = (guard: 'shield-high' | 'shield-low') => ({
     onpointerdown: (e: PointerEvent) => {
@@ -67,14 +79,48 @@
         ? `${FROM[v.coming]}!`
         : v.casting
           ? `Casting: ${v.casting}. Hit them, and it is spoiled!`
-          : v.said || (v.live ? (v.to || v.real ? 'Watch the hands, not the eyes.' : 'It won’t hit back.') : told || ' ')}
+          : v.said ||
+            (v.range?.chance && v.live
+              ? 'Hold to aim, let go to loose.'
+              : v.live
+                ? v.to || v.real
+                  ? 'Watch the hands, not the eyes.'
+                  : 'It won’t hit back.'
+                : told || ' ')}
     </p>
+    {#if v.range}
+      <p class="range" data-testid="fight-range">
+        <span>{v.range.gap} m away{v.range.behind ? ', with something in between' : ''}</span>
+        {#if v.range.chance}
+          <span class:spent={!!v.range.reason}>
+            {v.range.reason ?? (v.range.drawn ? 'Drawn' : 'Ready')}{v.range.ammo === null
+              ? ''
+              : ` · ${v.range.ammo} ${v.range.what}${v.range.ammo === 1 ? '' : 's'} left`}
+          </span>
+        {/if}
+      </p>
+    {/if}
     <div class="moves">
       {#each STROKES as s (s.id)}
-        <button type="button" onclick={() => fight.strike(s.id)}>
-          {v.strokes[s.id]}{#if v.live}<kbd aria-hidden="true">{s.key}</kbd>{/if}
+        {@const aims = v.live && v.range?.chance && v.range.gap >= 2}
+        <button
+          type="button"
+          title={aims ? 'Hold to aim, let go to loose' : undefined}
+          {...aims ? drawn(s.id) : { onclick: () => fight.strike(s.id) }}
+        >
+          {v.strokes[s.id]}{#if v.range?.chance && v.range.gap >= 2}<small class="chance">{v.range.chance[s.id]}%</small>{/if}{#if v.live}<kbd
+              aria-hidden="true"
+            >
+              {s.key}
+            </kbd>{/if}
         </button>
       {/each}
+      {#if v.range && !v.live}
+        {#if v.range.spans && !v.range.loaded}<button type="button" onclick={() => fight.move('load')}>Make ready</button>{/if}
+        {#if v.range.gap >= 2}<button type="button" onclick={() => fight.move('close')}>Close in</button>{/if}
+        <button type="button" onclick={() => fight.move('away')}>Get away</button>
+        {#if v.range.gap >= 2 && !v.range.behind}<button type="button" onclick={() => fight.move('cover')}>Take cover</button>{/if}
+      {/if}
       {#if v.to || v.real}
         {#if v.live}
           <button type="button" title="Hold" {...held('shield-high')}>{v.guards[0]}<kbd aria-hidden="true">F</kbd></button>
@@ -169,6 +215,21 @@
     min-height: 1.3em;
     margin: 0.15rem 0;
     text-align: center;
+  }
+  .range {
+    display: flex;
+    justify-content: center;
+    gap: 1rem;
+    margin: 0;
+    color: var(--muted);
+    font-size: 0.92em;
+  }
+  .spent {
+    color: var(--sodium);
+  }
+  .chance {
+    margin-left: 0.3rem;
+    color: var(--sodium);
   }
   .coming {
     color: var(--sodium);
