@@ -4,10 +4,11 @@
 
 import type { Game, Place, World } from '@lifesim/engine';
 import { hash32 } from '@lifesim/images';
+import { countryside } from './countryside';
+import { WORLD_CHUNK_SIZE } from './land';
 import { savedTownPlan, type SavedPlot, type SavedTownPlan } from '@lifesim/mod-core-life';
 
-export const WORLD_CHUNK_SIZE = 512;
-const CHUNK_STORAGE_PREFIX = 'lifesim.mapchunks.v1.';
+export { WORLD_CHUNK_SIZE };
 
 export type TownMapBiome = 'river-city' | 'harbour-town' | 'generic';
 export type MapChunkKind = 'city-district' | 'suburb' | 'highway' | 'water' | 'countryside' | 'coast';
@@ -24,7 +25,7 @@ export interface ChunkRoadSegment {
 
 export interface ChunkLandmark {
   id: string;
-  kind: 'park' | 'water-body' | 'bridge' | 'grove' | 'pier' | 'lighthouse' | 'field' | 'hill' | 'signpost';
+  kind: 'park' | 'water-body' | 'bridge' | 'grove' | 'pier' | 'lighthouse' | 'field' | 'hill' | 'signpost' | 'lake' | 'forest' | 'path';
   x: number;
   y: number;
   w?: number;
@@ -32,6 +33,8 @@ export interface ChunkLandmark {
   r?: number;
   label?: string;
   path?: string;
+  /** How high a hill is, in metres. */
+  rise?: number;
 }
 
 export interface ChunkBuildingPlot {
@@ -399,7 +402,14 @@ function buildCityDistrictChunk(
   };
 }
 
-function buildOuterFrontierChunk(world: World, worldId: string, biome: TownMapBiome, cx: number, cy: number): WorldMapChunk {
+function buildOuterFrontierChunk(
+  world: World,
+  worldId: string,
+  biome: TownMapBiome,
+  cx: number,
+  cy: number,
+  isTown: (cx: number, cy: number) => boolean,
+): WorldMapChunk {
   const seed = hash32(`${worldId}|outer|${cx}|${cy}|${townSeed(world)}`);
   const rnd = prng(seed);
 
@@ -477,11 +487,22 @@ function buildOuterFrontierChunk(world: World, worldId: string, biome: TownMapBi
     });
   }
 
-  // Procedural hills, fields, woodland groves & scenic rural lane
+  const wild = countryside(
+    {
+      cx,
+      cy,
+      hash: (name) => hash32(`${worldId}|${townSeed(world)}|${name}`),
+      closed: (x, y) => isTown(x, y) || (biome === 'harbour-town' && y >= 1),
+      waterSouth: (_x, y) => y === 0 && (biome === 'river-city' || biome === 'harbour-town'),
+      roadNS: onNsAxis,
+      roadEW: onEwAxis,
+    },
+    rnd,
+  );
+  landmarks.push(...wild.landmarks);
   const isHighway = roads.length > 0;
   const kind: MapChunkKind =
     biome === 'harbour-town' && cy === 0 ? 'coast' : isHighway ? 'highway' : Math.abs(cx) + Math.abs(cy) <= 2 ? 'suburb' : 'countryside';
-
   const treeCount = 2 + Math.floor(rnd() * 3);
   for (let i = 0; i < treeCount; i++) {
     landmarks.push({
@@ -492,26 +513,8 @@ function buildOuterFrontierChunk(world: World, worldId: string, biome: TownMapBi
       r: Math.round(18 + rnd() * 22),
     });
   }
-  if (!isHighway) {
-    landmarks.push({
-      id: `field-${cx}-${cy}`,
-      kind: rnd() > 0.45 ? 'field' : 'hill',
-      x: Math.round(110 + rnd() * 260),
-      y: Math.round(100 + rnd() * 220),
-      w: Math.round(110 + rnd() * 70),
-      h: Math.round(74 + rnd() * 44),
-    });
-    roads.push({
-      x1: Math.round(rnd() * 140),
-      y1: Math.round(180 + rnd() * 160),
-      x2: Math.round(360 + rnd() * 150),
-      y2: Math.round(140 + rnd() * 180),
-      width: 7,
-      kind: 'trail',
-    });
-  }
 
-  const labelDir = cy < -1 ? 'Northern Uplands' : cx < 0 ? 'Western Meadows' : cx > 1 ? 'Eastern Flats' : 'Outer Valley';
+  const labelDir = `${cy < -1 ? 'Northern' : cx < 0 ? 'Western' : cx > 1 ? 'Eastern' : 'Outer'} ${{ forest: 'Woods', lake: 'Lakes', farm: 'Fields', hills: 'Hills' }[wild.nature]}`;
   const title = isHighway ? `${labelDir} · Hwy (${cx}, ${cy})` : `${labelDir} (${cx}, ${cy})`;
   landmarks.push({ id: `sign-${cx}-${cy}`, kind: 'signpost', x: 256, y: 242, label: `${labelDir} · ${distKm} km` });
 
@@ -541,30 +544,13 @@ export interface TownLayout {
   readonly places: Map<string, { x: number; y: number; cx: number; cy: number }>;
 }
 
-/** In-memory + optional localStorage-backed spatial chunk database for an infinite pannable world map. */
+/** Every tile of an endless map, worked out when first asked for. */
 export class WorldMapChunkDb {
   // Kept per life, not per seed: two lives from the same seed can have different places in them.
   private readonly layouts = new WeakMap<World, { signature: string; plan: unknown; layout: TownLayout }>();
 
   private worldIdOf(world: World): string {
     return `${world.scenario || 'world'}:${townSeed(world)}`;
-  }
-
-  private persistOuterChunk(chunk: WorldMapChunk): void {
-    if (chunk.curated || typeof localStorage === 'undefined') return;
-    try {
-      const storageKey = `${CHUNK_STORAGE_PREFIX}${chunk.worldId}`;
-      const raw = localStorage.getItem(storageKey);
-      const parsed = raw ? (JSON.parse(raw) as Record<string, { seed: number }>) : {};
-      const keys = Object.keys(parsed);
-      if (keys.length >= 64) {
-        delete parsed[keys[0]!];
-      }
-      parsed[chunk.key] = { seed: chunk.seed };
-      localStorage.setItem(storageKey, JSON.stringify(parsed));
-    } catch {
-      // Ignore storage quota / private mode failures cleanly
-    }
   }
 
   /** The town as it stands, laid out again only when its places changed. */
@@ -609,9 +595,8 @@ export class WorldMapChunkDb {
     const hit = chunks.get(key);
     if (hit) return hit;
 
-    const generated = buildOuterFrontierChunk(world, worldId, biome, cx, cy);
+    const generated = buildOuterFrontierChunk(world, worldId, biome, cx, cy, (x, y) => !!chunks.get(chunkKey(worldId, x, y))?.curated);
     chunks.set(key, generated);
-    this.persistOuterChunk(generated);
     return generated;
   }
 

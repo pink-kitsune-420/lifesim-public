@@ -1,8 +1,9 @@
 import { shade, type PropPart } from '../../lib/world/prop-parts';
-import type { OutdoorChunk, OutdoorObject } from '../../lib/world/open-world';
+import { CHUNK_METRES, isTree, type OutdoorChunk, type OutdoorObject } from '../../lib/world/open-world';
 import { WALL_HEIGHT, type PlacedProp, type ScenePlan } from '../../lib/world/scene-plan';
 import { onFloor, paintGroundSpun, paintObjectSpun, paintPartsAt, spun, spunBox, type Spin } from './paint-spin-2d';
-import { quarter, turnBounds, turnPoint } from '../../lib/world/view-turn';
+import { landView, paintLand } from './paint-land-2d';
+import { quarter, turnBounds, turnPoint, type QuarterTurn } from '../../lib/world/view-turn';
 import type { WorldAABB } from '../../lib/world/world-interfaces';
 
 /**
@@ -22,6 +23,9 @@ export const px = (p: Projection2D, x: number) => p.ox + x * p.s;
 export const py = (p: Projection2D, y: number, z: number) => p.oy + z * p.s * p.kz - y * p.s * p.ky;
 /** Canvas pixel back to a floor position. */
 export const unproject = (p: Projection2D, sx: number, sy: number) => ({ x: (sx - p.ox) / p.s, z: (sy - p.oy) / (p.s * p.kz) });
+
+/** The same view for things standing `h` metres up. */
+export const raised = (p: Projection2D, h: number): Projection2D => (h ? { ...p, oy: p.oy - h * p.s * p.ky } : p);
 
 export interface PaintLook {
   ink: string | null;
@@ -598,10 +602,24 @@ export function paintStreetGround(
   spin: Spin | null = null,
   /** How far the skyline has slid by, in metres. */
   scroll = focus.x,
+  turn: QuarterTurn = 0,
 ): OutdoorObject[] {
   const { x: x0, z: zTop } = unproject(proj, 0, 0);
   const { x: x1, z: zBottom } = unproject(proj, width, height);
   const zFar = focus.z - streetDepth(proj.kz);
+  const view = landView(proj, turn, spin);
+  const hilly = chunks.filter((c) => c.land);
+  /** The part of the map at a spot in the picture's own metres, and where that is in the world. */
+  const under = (x: number, z: number) => {
+    const flat = spin ? spun({ ...spin, sin: -spin.sin }, x, z) : { x, z };
+    const p = turnPoint(flat.x, flat.z, quarter(4 - turn));
+    return { ...p, chunk: chunks.find((c) => c.cx === Math.floor(p.x / CHUNK_METRES) && c.cy === Math.floor(p.z / CHUNK_METRES)) };
+  };
+  const groundAt = (x: number, z: number) => {
+    if (!hilly.length) return 0;
+    const at = under(x, z);
+    return at.chunk?.land?.patch.at(at.x, at.z) ?? 0;
+  };
   ctx.save();
   // Tilting down slides the skyline up and out of the picture.
   const horizon = py(proj, 0, zFar);
@@ -611,28 +629,55 @@ export function paintStreetGround(
     g.addColorStop(1, sky.horizon);
     ctx.fillStyle = g;
     ctx.fillRect(0, 0, width, horizon + 1);
-    // Distant rooftops slide by more slowly than the street
-    for (const [rate, tall, alpha] of [
-      [0.25, 7, 0.16],
-      [0.45, 4.6, 0.26],
-    ] as const) {
-      ctx.fillStyle = `rgba(58, 72, 104, ${alpha})`;
-      const step = 5.2 * proj.s;
-      const shift = (scroll * rate * proj.s) % step;
-      const first = Math.floor((scroll * rate * proj.s) / step);
-      for (let i = -1; i * step < width + step; i++) {
-        const h = (0.55 + (((((first + i) * 7919) % 11) + 11) % 11) / 20) * tall * proj.s;
-        ctx.fillRect(i * step - shift, horizon - h, step * 0.8, h + 1);
+    if (under(focus.x, focus.z).chunk?.town) {
+      // Distant rooftops slide by more slowly than the street
+      for (const [rate, tall, alpha] of [
+        [0.25, 7, 0.16],
+        [0.45, 4.6, 0.26],
+      ] as const) {
+        ctx.fillStyle = `rgba(58, 72, 104, ${alpha})`;
+        const step = 5.2 * proj.s;
+        const shift = (scroll * rate * proj.s) % step;
+        const first = Math.floor((scroll * rate * proj.s) / step);
+        for (let i = -1; i * step < width + step; i++) {
+          const h = (0.55 + (((((first + i) * 7919) % 11) + 11) % 11) / 20) * tall * proj.s;
+          ctx.fillRect(i * step - shift, horizon - h, step * 0.8, h + 1);
+        }
+      }
+    } else {
+      // Out in the country: far hills, the nearer ones wooded.
+      for (const [rate, tall, long, c] of [
+        [0.12, 2.9, 34, '#93a9b4'],
+        [0.3, 1.5, 21, '#7d9a86'],
+      ] as const) {
+        ctx.fillStyle = c;
+        ctx.beginPath();
+        ctx.moveTo(0, horizon + 60);
+        for (let x = 0; x <= width + 12; x += 12) {
+          const at = (x / proj.s + scroll * rate) / long;
+          ctx.lineTo(
+            x,
+            horizon -
+              (0.62 + 0.3 * Math.sin(at * 6.1) + 0.22 * Math.sin(at * 14.7 + 2) + (rate > 0.2 ? 0.05 * Math.sin(at * 95) : 0)) * tall * proj.s,
+          );
+        }
+        ctx.lineTo(width + 12, horizon + 60);
+        ctx.fill();
       }
     }
+    // The ground ends along the far edge, however high it lies there.
     ctx.beginPath();
-    ctx.rect(0, horizon, width, Math.max(0, height - horizon));
+    ctx.moveTo(-2, height + 2);
+    for (let x = -2; x <= width + 26; x += 24) ctx.lineTo(x, py(proj, groundAt(unproject(proj, x, 0).x, zFar), zFar));
+    ctx.lineTo(width + 26, height + 2);
     ctx.clip();
   }
-  if (spin) paintGroundSpun(ctx, chunks, proj, spin);
+  const flat = hilly.length ? chunks.filter((c) => !c.land) : chunks;
+  for (const c of hilly) paintLand(ctx, c.land!, 0, view, proj.s, width, height);
+  if (spin) paintGroundSpun(ctx, flat, proj, spin);
   else
     for (const layer of [0, 1])
-      for (const c of chunks)
+      for (const c of flat)
         c.ground.forEach((p, i) => {
           if ((i === 0) !== (layer === 0)) return;
           ctx.fillStyle = p.c;
@@ -645,6 +690,7 @@ export function paintStreetGround(
           if (p.x + p.w / 2 < x0 || p.x - p.w / 2 > x1 || p.z + p.d / 2 < Math.max(zTop, zFar) || p.z - p.d / 2 > zBottom) return;
           ctx.fillRect(px(proj, p.x - p.w / 2), py(proj, 0, p.z - p.d / 2), p.w * proj.s + 0.6, p.d * proj.s * proj.kz + 0.6);
         });
+  for (const layer of [1, 2] as const) for (const c of hilly) paintLand(ctx, c.land!, layer, view, proj.s, width, height);
   ctx.restore();
 
   return chunks
@@ -652,16 +698,16 @@ export function paintStreetGround(
     .filter((real) => {
       const o = spunBox(spin, real);
       const zf = o.z + o.d / 2;
-      return !(o.x + o.w / 2 + 1 < x0 || o.x - o.w / 2 - 1 > x1 || zf < zFar || o.z - o.d / 2 > zBottom + (o.h * proj.ky) / proj.kz);
+      return !(o.x + o.w / 2 + 1 < x0 || o.x - o.w / 2 - 1 > x1 || zf < zFar || o.z - o.d / 2 > zBottom + ((o.y + o.h) * proj.ky) / proj.kz);
     })
     .sort((a, b) => a.z + a.d / 2 - (b.z + b.d / 2));
 }
 
 /** Whether something stands between the viewer and someone at `who`, both as the view has them before the spin. */
-export function coversSomeone(o: OutdoorObject, who: { x: number; z: number }, proj: Projection2D, spin: Spin | null): boolean {
+export function coversSomeone(o: OutdoorObject, who: { x: number; y?: number; z: number }, proj: Projection2D, spin: Spin | null): boolean {
   // From their feet straight toward the viewer: does that line meet the ground this stands on, and how soon?
   // Trees are round, and spread wider than the trunk that blocks the way.
-  const round = o.kind === 'tree';
+  const round = isTree(o);
   const [me, it] = round ? [spun(spin, who.x, who.z), spun(spin, o.x, o.z)] : [who, o];
   const [dx, dz] = spin && !round ? [-spin.sin, spin.cos] : [0, 1];
   const w = (round ? 2.6 : o.w) / 2 + 0.15;
@@ -679,7 +725,7 @@ export function coversSomeone(o: OutdoorObject, who: { x: number; z: number }, p
     to = Math.min(to, Math.max(a, b));
   }
   // What is in front stands lower on screen, so it has to be tall enough to reach back up over them.
-  return from < to && from * proj.kz < o.h * proj.ky;
+  return from < to && from * proj.kz < (o.y + o.h - (who.y ?? 0)) * proj.ky;
 }
 
 /** One building, tree or bench. `gone` from 0 to 1 makes way for whoever it covers: buildings are cut down, the rest turns see-through. */
@@ -691,6 +737,7 @@ export function paintOutdoorObject(
   gone = 0,
   spin: Spin | null = null,
 ): void {
+  if (o.y) proj = raised(proj, o.y);
   ctx.save();
   if (gone > 0 && o.kind === 'building') {
     // Cut down to the ground it stands on and a low wall round it, so you and the street stay in view.
@@ -731,7 +778,7 @@ function paintSquareOn(ctx: CanvasRenderingContext2D, o: OutdoorObject, proj: Pr
   if (o.kind === 'building') {
     ctx.fillStyle = 'rgba(32, 24, 30, 0.2)';
     ctx.fillRect(px(proj, o.x - o.w / 2) + proj.s * 0.2, py(proj, 0, o.z - o.d / 2), (o.w + 0.5) * proj.s, (o.d + 0.6) * proj.s * proj.kz);
-  } else groundShadow(ctx, o.x, o.z, Math.min(o.w, o.kind === 'tree' ? 1.6 : o.w), o.d, proj);
+  } else if (o.kind !== 'grass' && o.kind !== 'flowers') groundShadow(ctx, o.x, o.z, Math.min(o.w, isTree(o) ? 1.6 : o.w), o.d, proj);
   paintParts(ctx, o.parts, o.x, 0, o.z, proj, look);
   if (o.label && o.kind === 'building') {
     const sign = o.parts.find((p) => p.y === 2.78);

@@ -1,4 +1,16 @@
-import { WORLD_CHUNK_SIZE, worldMapChunkDb, type TownLayout, type WorldMapChunk } from '@lifesim/bundled';
+import {
+  CHUNK_METRES,
+  distanceTo,
+  landPatch,
+  lineAt,
+  METRES_PER_UNIT,
+  RIVER_HALF_WIDTH,
+  samplePath,
+  worldMapChunkDb,
+  type LandPatch,
+  type TownLayout,
+  type WorldMapChunk,
+} from '@lifesim/bundled';
 import type { World } from '@lifesim/engine';
 import { hashText, DEFAULT_PROP_COLORS, buildProp, seededRandom, shade, turnParts, type PropKind, type PropPart } from './prop-parts';
 import type { ChunkCoord, ChunkStreamer, WorldAABB, WorldVec3 } from './world-interfaces';
@@ -7,8 +19,10 @@ import type { ChunkCoord, ChunkStreamer, WorldAABB, WorldVec3 } from './world-in
  * The walkable city, generated from the same chunks the map draws. One map unit is a quarter of a metre, so a chunk
  * is 128 m across. East is +X and south is +Z, matching the map.
  */
-export const METRES_PER_UNIT = 0.25;
-export const CHUNK_METRES = WORLD_CHUNK_SIZE * METRES_PER_UNIT;
+export { CHUNK_METRES, METRES_PER_UNIT, RIVER_HALF_WIDTH, samplePath };
+
+const TREES = new Set<string>(['tree', 'pine', 'oak', 'birch']);
+export const isTree = (o: { kind: string }): boolean => TREES.has(o.kind);
 
 export interface OutdoorObject {
   id: string;
@@ -42,16 +56,19 @@ export interface OutdoorChunk {
   cx: number;
   cy: number;
   title: string;
+  /** Part of the town, with streets and houses. */
+  town: boolean;
   /** Flat ground pieces in paint order. */
   ground: PropPart[];
   objects: OutdoorObject[];
   doors: OutdoorDoor[];
   solids: WorldAABB[];
   /** Water in chunk-independent world metres; null when dry. */
-  water: { river: [number, number][] | null; sea: [number, number][] | null; all: boolean };
+  water: { river: [number, number][] | null; sea: [number, number][] | null; lakes: [number, number][][]; all: boolean };
+  /** Its hills, with the ground they lift as it lies in the world; null when it is flat. */
+  land: { patch: LandPatch; ground: PropPart[] } | null;
 }
 
-export const RIVER_HALF_WIDTH = 3.4;
 const BRIDGE_HALF_WIDTH = 3;
 
 const GRASS = '#86ae70';
@@ -60,52 +77,6 @@ const PAVEMENT = '#cfc8bc';
 const ASPHALT = '#5d6470';
 const PAINT = '#f0e3bb';
 const WATER = '#5fa3c4';
-
-/** Sample the simple curves map landmarks use (M, C, Q, T, L, Z) into points. */
-export function samplePath(path: string, steps = 10): [number, number][] {
-  const out: [number, number][] = [];
-  let cur: [number, number] = [0, 0];
-  let ctrl: [number, number] = [0, 0];
-  for (const m of path.matchAll(/([MCQTLZ])([^MCQTLZ]*)/g)) {
-    const n = (m[2]!.match(/-?\d+(?:\.\d+)?/g) ?? []).map(Number);
-    if (m[1] === 'M' || m[1] === 'L') {
-      cur = [n[0]!, n[1]!];
-      out.push(cur);
-    } else if (m[1] === 'C') {
-      const [a, b, c, d, e, f] = n as [number, number, number, number, number, number];
-      const from = cur;
-      for (let i = 1; i <= steps; i++) {
-        const t = i / steps;
-        const u = 1 - t;
-        const at = (p0: number, p1: number, p2: number, p3: number) => u * u * u * p0 + 3 * u * u * t * p1 + 3 * u * t * t * p2 + t * t * t * p3;
-        out.push([at(from[0], a, c, e), at(from[1], b, d, f)]);
-      }
-      cur = [e, f];
-    } else if (m[1] === 'Q' || m[1] === 'T') {
-      const c: [number, number] = m[1] === 'Q' ? [n[0]!, n[1]!] : [2 * cur[0] - ctrl[0], 2 * cur[1] - ctrl[1]];
-      const e: [number, number] = m[1] === 'Q' ? [n[2]!, n[3]!] : [n[0]!, n[1]!];
-      const from = cur;
-      for (let i = 1; i <= steps; i++) {
-        const t = i / steps;
-        const u = 1 - t;
-        out.push([u * u * from[0] + 2 * u * t * c[0] + t * t * e[0], u * u * from[1] + 2 * u * t * c[1] + t * t * e[1]]);
-      }
-      ctrl = c;
-      cur = e;
-    }
-  }
-  return out;
-}
-
-/** Height of a left-to-right polyline at x. */
-function lineAt(pts: readonly [number, number][], x: number): number | null {
-  for (let i = 1; i < pts.length; i++) {
-    const [x0, z0] = pts[i - 1]!;
-    const [x1, z1] = pts[i]!;
-    if (x1 > x0 && x >= x0 && x <= x1) return z0 + ((z1 - z0) * (x - x0)) / (x1 - x0);
-  }
-  return null;
-}
 
 const slab = (x: number, z: number, w: number, d: number, y: number, c: string): PropPart => ({ s: 'box', x, y, z, w, h: 0.01, d, c });
 
@@ -241,7 +212,7 @@ export function buildFacade(w: number, d: number, style: FacadeStyle, seed: numb
 }
 
 /** Turn one map chunk into streets, buildings and planting. */
-export function buildOutdoorChunk(chunk: WorldMapChunk): OutdoorChunk {
+export function buildOutdoorChunk(chunk: WorldMapChunk, patch: LandPatch | null = null): OutdoorChunk {
   const U = METRES_PER_UNIT;
   const ox = chunk.cx * CHUNK_METRES;
   const oz = chunk.cy * CHUNK_METRES;
@@ -252,6 +223,7 @@ export function buildOutdoorChunk(chunk: WorldMapChunk): OutdoorChunk {
   const doors: OutdoorDoor[] = [];
   const allWater = chunk.kind === 'water';
 
+  // Layers lie about a centimetre apart, or they would flicker through each other in 3D.
   const [mx, mz] = at(256, 256);
   ground.push(slab(mx, mz, CHUNK_METRES, CHUNK_METRES, -0.02, allWater ? WATER : chunk.curated ? GRASS_CITY : GRASS));
 
@@ -284,7 +256,24 @@ export function buildOutdoorChunk(chunk: WorldMapChunk): OutdoorChunk {
   };
 
   // City blocks are paved up to the pavements; the middle of a block stays green.
-  const water: OutdoorChunk['water'] = { river: null, sea: null, all: allWater };
+  const water: OutdoorChunk['water'] = { river: null, sea: null, lakes: [], all: allWater };
+  const paths: [number, number][][] = [];
+  const poly = (y: number, c: string, pts: [number, number][]) => ground.push({ s: 'poly', x: 0, y, z: 0, w: 0, h: 0, d: 0, c, pts });
+  // Meadows are a patchwork: longer grass here, drier there.
+  if (!chunk.curated && !allWater)
+    for (let i = 0; i < 9; i++) {
+      const r = 6 + rnd() * 9;
+      const span = CHUNK_METRES - 2 * r;
+      const [px, pz] = [ox + r + rnd() * span, oz + r + rnd() * span];
+      const turn = rnd() * 6;
+      const rim = Array.from({ length: 14 }, (_, k): [number, number] => {
+        const a = (k / 14) * Math.PI * 2;
+        const q = r * (0.86 + 0.13 * Math.sin(a * 2 + turn));
+        return [px + Math.cos(a) * q, pz + Math.sin(a) * q * 0.7];
+      });
+      poly(-0.005 + i * 0.0004, ['#92b777', '#7ea868', '#9dbb74'][i % 3]!, rim);
+    }
+
   for (const lm of chunk.landmarks) {
     const [x, z] = at(lm.x, lm.y);
     if (lm.kind === 'water-body' && lm.path) {
@@ -308,10 +297,62 @@ export function buildOutdoorChunk(chunk: WorldMapChunk): OutdoorChunk {
         ground.push({ s: 'poly', x: 0, y: -0.008, z: 0, w: 0, h: 0, d: 0, c: '#e3d3a4', pts: sea(2.6) });
         ground.push({ s: 'poly', x: 0, y: -0.004, z: 0, w: 0, h: 0, d: 0, c: WATER, pts: sea(0) });
       }
-    } else if (lm.kind === 'field' || lm.kind === 'hill') {
-      ground.push(slab(x, z, (lm.w ?? 120) * U, (lm.h ?? 80) * U, -0.008, lm.kind === 'field' ? '#c9b968' : '#76a062'));
-      if (lm.kind === 'field')
-        for (let i = 0; i < 6; i++) ground.push(slab(x, z + ((i - 2.5) * (lm.h ?? 80) * U) / 6, (lm.w ?? 120) * U, 0.5, -0.004, '#b3a254'));
+    } else if (lm.kind === 'lake' && lm.path) {
+      const pts = samplePath(lm.path, 4).map(([a, b]) => at(a, b));
+      const grown = (m: number) =>
+        pts.map(([a, b]): [number, number] => {
+          const r = Math.hypot(a - x, b - z) || 1;
+          return [a + ((a - x) / r) * m, b + ((b - z) / r) * m];
+        });
+      poly(0.014, '#cdbf92', grown(1.5));
+      poly(0.022, WATER, pts);
+      poly(0.03, '#74b4d1', grown(-(lm.r ?? 60) * U * 0.22));
+      water.lakes.push(pts);
+      for (const [i, [a, b]] of grown(0.4).entries()) {
+        if (i % 4 === 0 && rnd() > 0.35) put('reeds', a, b, 1.4, 0.6, { solid: false });
+        else if (i % 11 === 5) put('rock', a, b, 0.7 + rnd() * 0.6, 0.7);
+      }
+    } else if (lm.kind === 'path' && lm.path) {
+      const pts = samplePath(lm.path, 16).map(([a, b]) => at(a, b));
+      const half = ((lm.w ?? 8) * U) / 2;
+      paths.push(pts);
+      // Mitred where pieces meet, so it bends without gaps.
+      const side = pts.map((_, i): [number, number] => {
+        const [a, b] = [pts[Math.max(0, i - 1)]!, pts[Math.min(pts.length - 1, i + 1)]!];
+        const len = Math.hypot(b[0] - a[0], b[1] - a[1]) || 1;
+        return [(-(b[1] - a[1]) / len) * half, ((b[0] - a[0]) / len) * half];
+      });
+      const edge = (i: number, k: number): [number, number] => [pts[i]![0] + side[i]![0] * k, pts[i]![1] + side[i]![1] * k];
+      for (let i = 1; i < pts.length; i++) poly(0.02, '#c2a77c', [edge(i - 1, 1), edge(i, 1), edge(i, -1), edge(i - 1, -1)]);
+    } else if (lm.kind === 'forest') {
+      const [rx, rz] = [((lm.w ?? 200) * U) / 2, ((lm.h ?? 200) * U) / 2];
+      const rim = (k: number) =>
+        Array.from({ length: 28 }, (_, i): [number, number] => [
+          x + Math.cos((i / 28) * Math.PI * 2) * rx * k,
+          z + Math.sin((i / 28) * Math.PI * 2) * rz * k,
+        ]);
+      poly(0, '#7aa262', rim(1));
+      poly(0.008, '#6e955a', rim(0.82));
+      // Pines, oaks or birches lead in each wood, with a few of the others.
+      const kinds = (['pine', 'oak', 'birch'] as const).map((_, i, all) => all[(i + (chunk.seed % 3)) % 3]!);
+      const GAP = 6;
+      for (let gz = -rz; gz < rz; gz += GAP)
+        for (let gx = -rx; gx < rx; gx += GAP) {
+          const [tx, tz] = [x + gx + rnd() * GAP * 0.8, z + gz + rnd() * GAP * 0.8];
+          const q = Math.hypot((tx - x) / rx, (tz - z) / rz);
+          const pick = rnd();
+          if (q > 1 || pick < q * q * 0.6) continue;
+          const small = rnd();
+          if (small < 0.68) put(kinds[pick > 0.9 ? 2 : pick > 0.72 ? 1 : 0]!, tx, tz, 0.7, 0.7);
+          else if (small < 0.84) put('fern', tx, tz, 0.8, 0.8, { solid: false });
+          else if (small < 0.9) put('bush', tx, tz, 1.2, 0.8, { solid: false });
+          else if (small < 0.94) put('rock', tx, tz, 0.6 + rnd() * 0.9, 0.7);
+          else if (small < 0.97) put('log', tx, tz, 1.8, 0.4, { turns: small > 0.955 ? 1 : 0 });
+          else put('stump', tx, tz, 0.6, 0.6);
+        }
+    } else if (lm.kind === 'field') {
+      ground.push(slab(x, z, (lm.w ?? 120) * U, (lm.h ?? 80) * U, -0.008, '#c9b968'));
+      for (let i = 0; i < 6; i++) ground.push(slab(x, z + ((i - 2.5) * (lm.h ?? 80) * U) / 6, (lm.w ?? 120) * U, 0.5, -0.004, '#b3a254'));
     } else if (lm.kind === 'park') {
       const w = (lm.w ?? 90) * U;
       const d = (lm.h ?? 60) * U;
@@ -547,35 +588,52 @@ export function buildOutdoorChunk(chunk: WorldMapChunk): OutdoorChunk {
         });
     }
   } else if (!allWater) {
-    for (let i = 0; i < 10; i++) put('bush', ox + rnd() * CHUNK_METRES, oz + rnd() * CHUNK_METRES * 0.75, 1.2, 0.9, { solid: false });
+    for (let i = 0; i < 90; i++) put('grass', ox + rnd() * CHUNK_METRES, oz + rnd() * CHUNK_METRES, 0.9, 0.5, { solid: false });
+    for (let i = 0; i < 44; i++) {
+      const [x, z, k] = [ox + rnd() * CHUNK_METRES, oz + rnd() * CHUNK_METRES, rnd()];
+      if (k < 0.5) put('flowers', x, z, 0.8, 0.7, { solid: false });
+      else if (k < 0.74) put('bush', x, z, 1.2, 0.9, { solid: false });
+      else if (k < 0.88) put('rock', x, z, 0.5 + rnd(), 0.7);
+      else put(k < 0.94 ? 'oak' : 'birch', x, z, 0.7, 0.7);
+    }
   }
-  // Nothing grows in the road or the water.
+  // Nothing grows in the road or the water, or over the edge.
+  const wild = new Set<string>(['bush', 'rock', 'log', 'stump', 'fern', 'flowers', 'grass', 'reeds']);
   const onRoad = (o: OutdoorObject) =>
-    (o.kind === 'tree' || o.kind === 'bush') &&
-    (chunk.roads.some((r) => {
-      const [x1, z1] = at(Math.min(r.x1, r.x2), Math.min(r.y1, r.y2));
-      const [x2, z2] = at(Math.max(r.x1, r.x2), Math.max(r.y1, r.y2));
-      const m = (r.width * U) / 2 + 0.4;
-      return o.x > x1 - m && o.x < x2 + m && o.z > z1 - m && o.z < z2 + m;
-    }) ||
-      inWater(water, o.x, o.z, -1));
+    (isTree(o) || wild.has(o.kind)) &&
+    // Each tile grows its own.
+    (o.x < ox ||
+      o.x > ox + CHUNK_METRES ||
+      o.z < oz ||
+      o.z > oz + CHUNK_METRES ||
+      chunk.roads.some((r) => {
+        const [x1, z1] = at(Math.min(r.x1, r.x2), Math.min(r.y1, r.y2));
+        const [x2, z2] = at(Math.max(r.x1, r.x2), Math.max(r.y1, r.y2));
+        const m = (r.width * U) / 2 + 0.4;
+        return o.x > x1 - m && o.x < x2 + m && o.z > z1 - m && o.z < z2 + m;
+      }) ||
+      (o.kind !== 'reeds' && inWater(water, o.x, o.z, o.kind === 'rock' ? -0.6 : 0.8)) ||
+      paths.some((p) => distanceTo(p, o.x, o.z) < (isTree(o) ? 2.2 : 1.5)));
   const kept = objects.filter((o) => !onRoad(o));
+  if (patch) for (const o of kept) o.y = patch.at(o.x, o.z);
 
   return {
     key: chunk.key,
     cx: chunk.cx,
     cy: chunk.cy,
     title: chunk.title,
+    town: chunk.curated,
     ground,
     objects: kept,
     doors,
     water,
+    land: patch && { patch, ground },
     solids: kept
       .filter((o) => o.solid)
       .map((o) => {
         // A tree or lamp blocks at its trunk, not its crown.
-        const w = o.kind === 'tree' ? 0.4 : o.kind === 'street-lamp' || o.kind === 'signpost' ? 0.25 : o.w;
-        const d = o.kind === 'tree' ? 0.4 : o.kind === 'street-lamp' || o.kind === 'signpost' ? 0.25 : o.d;
+        const w = isTree(o) ? 0.4 : o.kind === 'street-lamp' || o.kind === 'signpost' ? 0.25 : o.w;
+        const d = isTree(o) ? 0.4 : o.kind === 'street-lamp' || o.kind === 'signpost' ? 0.25 : o.d;
         return { minX: o.x - w / 2, maxX: o.x + w / 2, minZ: o.z - d / 2, maxZ: o.z + d / 2, heightM: o.h };
       }),
   };
@@ -591,6 +649,7 @@ function inWater(water: OutdoorChunk['water'], x: number, z: number, radius: num
     const line = lineAt(water.sea, x);
     if (line !== null && z > line - radius) return true;
   }
+  for (const lake of water.lakes) if (distanceTo(lake, x, z, true) < radius) return true;
   return false;
 }
 
@@ -636,7 +695,8 @@ export class OpenWorld implements ChunkStreamer {
     const key = this.key(cx, cy);
     let c = this.chunks.get(key);
     if (!c) {
-      c = buildOutdoorChunk(worldMapChunkDb.getChunk(this.world, cx, cy));
+      const map = (x: number, y: number) => worldMapChunkDb.getChunk(this.world, x, y);
+      c = buildOutdoorChunk(map(cx, cy), landPatch(cx, cy, map));
       this.chunks.set(key, c);
     }
     return c;
@@ -644,6 +704,37 @@ export class OpenWorld implements ChunkStreamer {
 
   chunkAt(x: number, z: number): OutdoorChunk {
     return this.chunk(Math.floor(x / CHUNK_METRES), Math.floor(z / CHUNK_METRES));
+  }
+
+  /** How high the ground is at a point. */
+  groundAt(x: number, z: number): number {
+    return this.chunkAt(x, z).land?.patch.at(x, z) ?? 0;
+  }
+
+  /** What the countryside at a point is called; null among the streets. */
+  areaAt(x: number, z: number): string | null {
+    const c = this.chunkAt(x, z);
+    return c.town ? null : c.title.replace(/ · Hwy.*$| \(.*\)$/, '');
+  }
+
+  /** Where a line of sight meets the ground, if it does within `reach` metres. */
+  sightedGround(from: WorldVec3, along: WorldVec3, reach = 160): { x: number; z: number } | null {
+    const at = (t: number) => ({ x: from.x + along.x * t, y: from.y + along.y * t, z: from.z + along.z * t });
+    const under = (t: number) => {
+      const p = at(t);
+      return p.y <= this.groundAt(p.x, p.z);
+    };
+    for (let t = 0; t < reach; t += 0.75) {
+      if (!under(t + 0.75)) continue;
+      let [lo, hi] = [t, t + 0.75];
+      for (let i = 0; i < 12; i++) {
+        const mid = (lo + hi) / 2;
+        if (under(mid)) hi = mid;
+        else lo = mid;
+      }
+      return at(hi);
+    }
+    return null;
   }
 
   /** Chunks overlapping a square around a point, nearest first. */
@@ -679,8 +770,10 @@ export class OpenWorld implements ChunkStreamer {
     return false;
   }
 
-  /** Whether a point in the air is inside a building or other solid thing. */
-  solidAt(x: number, y: number, z: number): boolean {
+  /** Whether a point in the air is inside the ground, a building or another solid thing. */
+  solidAt(x: number, height: number, z: number): boolean {
+    const y = height - this.groundAt(x, z);
+    if (y < 0.15) return true;
     return this.chunkAt(x, z).solids.some(
       (b) => y < (b.heightM ?? 0) && x > b.minX - 0.15 && x < b.maxX + 0.15 && z > b.minZ - 0.15 && z < b.maxZ + 0.15,
     );

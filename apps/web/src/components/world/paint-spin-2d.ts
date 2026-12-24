@@ -1,4 +1,4 @@
-import type { OutdoorChunk, OutdoorObject } from '../../lib/world/open-world';
+import { isTree, type OutdoorChunk, type OutdoorObject } from '../../lib/world/open-world';
 import type { PropPart } from '../../lib/world/prop-parts';
 import { WALL_HEIGHT, type ScenePlan } from '../../lib/world/scene-plan';
 import type { WorldAABB } from '../../lib/world/world-interfaces';
@@ -237,7 +237,7 @@ export function paintObjectSpun(ctx: CanvasRenderingContext2D, o: OutdoorObject,
     ctx.fillStyle = 'rgba(32, 24, 30, 0.2)';
     ctx.fillRect(o.x - o.w / 2 + 0.2, o.z - o.d / 2, o.w + 0.5, o.d + 0.6);
     ctx.restore();
-  } else shadowAt(ctx, { ...o, w: Math.min(o.w, o.kind === 'tree' ? 1.6 : o.w) }, proj, sp);
+  } else if (o.kind !== 'grass' && o.kind !== 'flowers') shadowAt(ctx, { ...o, w: Math.min(o.w, isTree(o) ? 1.6 : o.w) }, proj, sp);
   paintPartsAt(ctx, o.parts, at.x, 0, at.z, sp.a, proj, look);
   const sign = o.label && o.kind === 'building' ? o.parts.find((p) => p.y === 2.78) : undefined;
   if (!sign) return;

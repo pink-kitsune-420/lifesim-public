@@ -29,6 +29,8 @@ const SETTLE_MS = 1500;
  */
 export class StreetState {
   outside = $state(false);
+  /** Out in the country: what this part is called. */
+  area = $state<string | null>(null);
   /** Everything in reach, most relevant first. */
   reach = $state.raw<Interactable[]>([]);
   rides = $state.raw<RideChoice[]>([]);
@@ -69,6 +71,9 @@ export class StreetState {
       if (!here || (!this.everything && reachTo(surface, ctrl.getPlayer().x, ctrl.getPlayer().z) > 1.3)) this.putting = null;
     }
     if (this.outside !== ctrl.isOutside) this.outside = ctrl.isOutside;
+    const me = ctrl.getPlayer();
+    const area = ctrl.isOutside ? ctrl.getOpenWorld().areaAt(me.x, me.z) : null;
+    if (this.area !== area) this.area = area;
     const ride = ctrl.getRide();
     const riding = ride?.spec.label ?? null;
     if (this.riding !== riding) this.riding = riding;
@@ -77,7 +82,6 @@ export class StreetState {
 
     // Looking around costs little, but not every frame is needed. People move about, so look again now and then.
     const now = performance.now();
-    const me = ctrl.getPlayer();
     const at = `${ctrl.getZone().zoneId}|${me.x.toFixed(1)}|${me.z.toFixed(1)}|${me.posture}|${riding}|${session.version}`;
     if (at !== this.checkedFor || now - this.checkedAt > 300) {
       this.checkedFor = at;

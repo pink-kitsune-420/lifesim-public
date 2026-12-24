@@ -81,7 +81,7 @@
   const placeName = $derived.by(() => {
     session.version;
     const g = session.game;
-    return (g && g.world.places[g.player.location]?.name) || 'World';
+    return street.area || (g && g.world.places[g.player.location]?.name) || 'World';
   });
   let focusedNpcId = $state<string | null>(null);
   let roomNpcs = $state<WorldStageActor[]>([]);
@@ -352,7 +352,7 @@
         <h1 class="stage-title">
           <button type="button" class="title-btn" onclick={(e) => ui.open('place', e.currentTarget)}>{placeName}</button>
         </h1>
-        {#if roomsInPlace.length > 1}
+        {#if roomsInPlace.length > 1 && !street.area}
           <div class="pill-row" role="group" aria-label="Rooms">
             {#each roomsInPlace as r (r.id)}
               <button

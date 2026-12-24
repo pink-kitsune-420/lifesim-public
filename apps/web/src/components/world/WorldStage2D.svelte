@@ -47,6 +47,7 @@
     RoomShellCache,
     paintStreetGround,
     propScreenBox,
+    raised,
     px as projX,
     py as projY,
     unproject,
@@ -122,7 +123,7 @@
     session.version;
     const g = session.game;
     const place = g?.world.places[g.player.location];
-    return (street.outside && place && g?.world.districts[place.district]?.name) || place?.name || 'World';
+    return street.area || (street.outside && place && g?.world.districts[place.district]?.name) || place?.name || 'World';
   });
   let selectedNpcId = $state<string | null>(null);
   let statusNotice = $state<string | null>(null);
@@ -412,9 +413,20 @@
       }
       return;
     }
-    const seen = unproject(proj, px, py);
-    const at = spun(spinNow && { ...spinNow, sin: -spinNow.sin }, seen.x, seen.z);
-    const m = unturnPoint(at.x, at.z, turn);
+    const under = (height: number) => {
+      const seen = unproject(proj, px, py + height * proj.s * proj.ky);
+      const at = spun(spinNow && { ...spinNow, sin: -spinNow.sin }, seen.x, seen.z);
+      return unturnPoint(at.x, at.z, turn);
+    };
+    // On a slope: the height at which the line of sight meets the ground.
+    let [lo, hi] = [-1, worldCtrl.isOutside ? 40 : -1];
+    for (let i = 0; i < 14 && hi > lo; i++) {
+      const mid = (lo + hi) / 2;
+      const p = under(mid);
+      if (worldCtrl.groundAt(p.x, p.z) > mid) lo = mid;
+      else hi = mid;
+    }
+    const m = under(worldCtrl.isOutside ? (lo + hi) / 2 : 0);
     const { bounds } = worldCtrl.getZone();
     walkTo(Math.max(bounds.minX, Math.min(bounds.maxX, m.x)), Math.max(bounds.minZ, Math.min(bounds.maxZ, m.z)));
   }
@@ -791,6 +803,13 @@
       camera = { x: camera.x + (want.x - camera.x) * ease, z: camera.z + (want.z - camera.z) * ease };
       cameraMoving = Math.hypot(camera.x - before.x, camera.z - before.z) * s > 0.2;
       const eye = spun(spin, camera.x, camera.z);
+      /** How high the ground is at a spot as the view has it. */
+      const lift = (x: number, z: number) => {
+        if (!outside) return 0;
+        const p = unturnPoint(x, z, turn);
+        return worldCtrl!.groundAt(p.x, p.z);
+      };
+      const underfoot = lift(me.x, me.z);
       /** Offset that keeps `lo..hi` on screen: centred when it fits, following `focus` when it doesn't. */
       const frame1 = (lo: number, hi: number, focus: number, size: number, at: number) => {
         if (hi - lo <= size) return (size - (hi + lo)) / 2;
@@ -799,7 +818,7 @@
       const flare = 0.34 * lies.d * ky;
       const margin = 26;
       proj = outside
-        ? { s, kz, ky, ox: vw / 2 - eye.x * s, oy: vh * cfg.streetAt - eye.z * s * kz }
+        ? { s, kz, ky, ox: vw / 2 - eye.x * s, oy: vh * cfg.streetAt - eye.z * s * kz + lift(camera.x, camera.z) * s * ky }
         : {
             s,
             kz,
@@ -819,9 +838,9 @@
         s += (swing.from.s - s) * left;
         const [fx, fy] = [proj.ox + me.x * proj.s, proj.oy + me.z * proj.s * kz];
         const [x, y] = [fx + (swing.from.x - fx) * left, fy + (swing.from.y - fy) * left];
-        proj = { s, kz, ky, ox: x - me.x * s, oy: y - me.z * s * kz };
+        proj = { s, kz, ky, ox: x - me.x * s, oy: y - me.z * s * kz + underfoot * s * ky };
       }
-      stood = { s, x: projX(proj, me.x), y: projY(proj, 0, me.z) };
+      stood = { s, x: projX(proj, me.x), y: projY(proj, underfoot, me.z) };
       settling = false;
       // Fades and turning round keep the same pace however often the picture is drawn.
       const drawDt = Math.min(0.1, Math.max(rawDt, (nowMs - lastDrawMs) / 1000));
@@ -846,7 +865,7 @@
       const layers: Layer[] = [];
       const nextStationHits: typeof stationHits = [];
       const nextPortalHits: typeof portalHits = [];
-      const cover = { x: me.x, z: me.z };
+      const cover = { x: me.x, y: underfoot, z: me.z };
       /** Walls doors can be in: whether the nearest one to a spot runs away from the viewer when standing still. */
       const walls: { x: number; z: number; w: number; d: number }[] = [];
       const flush = (at: { x: number; z: number }) => {
@@ -865,7 +884,7 @@
         // Turning sweeps the skyline past.
         const round = turn * (Math.PI / 2) + off;
         const scroll = focus.x * Math.cos(round) + focus.z * Math.sin(round) - Math.sin(round) * 40;
-        const objects = paintStreetGround(ctx, chunks, eye, proj, look, snap.sky, cw, ch, spin, scroll);
+        const objects = paintStreetGround(ctx, chunks, eye, proj, look, snap.sky, cw, ch, spin, scroll, turn);
         for (const o of objects) {
           const b = spunBox(spin, o);
           if (o.kind === 'building') walls.push(o);
@@ -883,12 +902,12 @@
                 ctx.restore();
               },
             });
-          if (o.kind === 'street-lamp') lamps.push({ x: projX(proj, b.x), y: projY(proj, o.h * 0.9, b.z), r: 3.2 * s });
+          if (o.kind === 'street-lamp') lamps.push({ x: projX(proj, b.x), y: projY(proj, o.y + o.h * 0.9, b.z), r: 3.2 * s });
         }
         for (const st of stations) {
           const at = turnPoint(st.x, st.z, turn);
           const p = spun(spin, at.x, at.z);
-          nextStationHits.push({ x: projX(proj, p.x) - s * 0.8, y: projY(proj, 0.9, p.z), w: s * 1.6, h: s * 0.9, target: st });
+          nextStationHits.push({ x: projX(proj, p.x) - s * 0.8, y: projY(proj, 0.9 + lift(at.x, at.z), p.z), w: s * 1.6, h: s * 0.9, target: st });
         }
       } else if (zone.plan) {
         const plan = turnPlan(zone.plan, turn);
@@ -955,7 +974,7 @@
         const under = on && spunBox(spin, on);
         const gone = under && t.y > 0.9 ? makeWay(t.key, under.z > me.z && Math.abs(under.x - me.x) < under.w / 2 + 0.2) : 0;
         layers.push({
-          ...solid({ x: t.x, z: t.z, w: t.w, d: t.d }, t.y, t.h),
+          ...solid({ x: t.x, z: t.z, w: t.w, d: t.d }, t.y - lift(t.x, t.z), t.h),
           z: on ? on.z + on.d / 2 + 0.002 + (t.z - on.z) * 0.001 : t.z + 0.01,
           draw: () => {
             ctx.save();
@@ -979,7 +998,8 @@
         const flat = turnPoint(portal.x, portal.z, turn);
         const p = spun(spin, flat.x, flat.z);
         const x = projX(proj, p.x);
-        const y = projY(proj, 0, p.z);
+        const up = lift(flat.x, flat.z);
+        const y = projY(proj, up, p.z);
         if (x < -80 || x > cw + 80 || y < -80 || y > ch + 80) continue;
         const wide = (portal.kind === 'travel' ? 0.75 : 0.45) * s;
         const deep = Math.max(7, 0.28 * s * kz);
@@ -990,7 +1010,7 @@
         const against = flush(flat);
         const [mw, md] = [wide / s, Math.max(0.28, 7 / (s * kz))];
         ctx.save();
-        onFloor(ctx, proj, spin);
+        onFloor(ctx, raised(proj, up), spin);
         if (against) ctx.roundRect(flat.x - md, flat.z - mw, md * 2, mw * 2, 0.05);
         else ctx.roundRect(flat.x - mw, flat.z - md, mw * 2, md * 2, 0.05);
         ctx.restore();
@@ -1016,12 +1036,13 @@
         ctx.strokeStyle = 'rgba(245, 158, 11, 0.85)';
         ctx.lineWidth = 2.4;
         ctx.beginPath();
-        ctx.moveTo(projX(proj, me.x), projY(proj, 0, me.z));
-        ctx.lineTo(projX(proj, to.x), projY(proj, 0, to.z));
+        const goal = projY(proj, lift(flat.x, flat.z), to.z);
+        ctx.moveTo(projX(proj, me.x), projY(proj, underfoot, me.z));
+        ctx.lineTo(projX(proj, to.x), goal);
         ctx.stroke();
         ctx.setLineDash([]);
         ctx.beginPath();
-        ctx.ellipse(projX(proj, to.x), projY(proj, 0, to.z), s * 0.16, s * 0.16 * kz, 0, 0, Math.PI * 2);
+        ctx.ellipse(projX(proj, to.x), goal, s * 0.16, s * 0.16 * kz, 0, 0, Math.PI * 2);
         ctx.stroke();
         ctx.restore();
       }
@@ -1032,7 +1053,7 @@
         layers.push({
           ...solid({ x: riding.x, z: riding.z, w: 0.7, d: 0.7 }, 0, 1),
           z: riding.z + 0.01,
-          draw: () => paintPartsAt(ctx, parts, riding.x, 0, riding.z, riding.yawRad + (spin?.a ?? 0), proj, look),
+          draw: () => paintPartsAt(ctx, parts, riding.x, underfoot, riding.z, riding.yawRad + (spin?.a ?? 0), proj, look),
         });
       }
 
@@ -1043,7 +1064,7 @@
         if (actor.isPlayer && ride?.spec.seatY === null) continue;
         const at = spun(spin, actor.x, actor.z);
         const ax = projX(proj, at.x);
-        const feet = projY(proj, actor.isPlayer ? actor.y : 0, at.z);
+        const feet = projY(proj, actor.y, at.z);
         if (ax < -figureH || ax > cw + figureH || feet < -20 || feet > ch + figureH) continue;
         const selected = actor.id === selectedNpcId;
         const wantDeg = figureYawDeg(tilted, actor.yawRad + (spin?.a ?? 0), !lean);
@@ -1079,7 +1100,7 @@
         const frame = chibi > 0.99 ? figure('chibi') : figure('anime');
         if (chibi > 0.01 && chibi <= 0.99) blendHead(frame, figure('chibi'), chibi);
         layers.push({
-          ...solid({ x: actor.x, z: actor.z, w: 0.3, d: 0.3 }, actor.isPlayer ? actor.y : 0, 1.7),
+          ...solid({ x: actor.x, z: actor.z, w: 0.3, d: 0.3 }, 0, 1.7),
           z: actor.z,
           draw: () => {
             ctx.save();
@@ -1262,7 +1283,7 @@
       <h1 class="stage-title">
         <button type="button" class="title-btn" onclick={(e) => ui.open('place', e.currentTarget)}>{placeName}</button>
       </h1>
-      {#if roomsInPlace.length > 1}
+      {#if roomsInPlace.length > 1 && !street.area}
         <div class="pill-row" role="group" aria-label="Rooms">
           {#each roomsInPlace as r (r.id)}
             <button

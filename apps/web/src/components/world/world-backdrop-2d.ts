@@ -46,17 +46,17 @@ export function paintVnBackdrop(
       else if (t.on.z < minZ + 1.6) paintParts(ctx, turnedParts(t), t.x, t.y, t.z, proj, look);
   } else {
     const s = height / 6.4;
-    const proj: Projection2D = { s, kz: 0.3, ky: 1, ox: width / 2 - at.x * s, oy: height * 0.8 - at.z * s * 0.3 };
+    const proj: Projection2D = { s, kz: 0.3, ky: 1, ox: width / 2 - at.x * s, oy: height * 0.8 - at.z * s * 0.3 + open.groundAt(at.x, at.z) * s };
     const objects = paintStreetGround(ctx, open.near(at.x, at.z, width / s / 2 + 14), at, proj, look, sky, width, height);
     const standing = [
       ...objects.map((o) => ({
         z: o.z,
         draw: () => {
           paintOutdoorObject(ctx, o, proj, look);
-          if (o.kind === 'street-lamp') lamps.push({ x: px(proj, o.x), y: py(proj, o.h * 0.9, o.z), r: 3.2 * s });
+          if (o.kind === 'street-lamp') lamps.push({ x: px(proj, o.x), y: py(proj, o.y + o.h * 0.9, o.z), r: 3.2 * s });
         },
       })),
-      ...things.map((t) => ({ z: t.z, draw: () => paintParts(ctx, turnedParts(t), t.x, 0, t.z, proj, look) })),
+      ...things.map((t) => ({ z: t.z, draw: () => paintParts(ctx, turnedParts(t), t.x, t.y, t.z, proj, look) })),
     ];
     for (const o of standing.filter((q) => q.z < at.z).sort((a, b) => a.z - b.z)) o.draw();
   }

@@ -835,10 +835,15 @@
     pendingPortalId = null;
     const ndcX = (clickX / Math.max(1, rect.width)) * 2 - 1;
     const ndcY = -(clickY / Math.max(1, rect.height)) * 2 + 1;
-    const hit = raycastFloorTarget(ndcX, ndcY, activeCam, 0);
+    let hit = raycastFloorTarget(ndcX, ndcY, activeCam, 0);
+    if (worldCtrl.isOutside) {
+      sight.setFromCamera(new THREE.Vector2(ndcX, ndcY), activeCam);
+      hit = worldCtrl.getOpenWorld().sightedGround(sight.ray.origin, sight.ray.direction);
+    }
     if (hit) worldCtrl.setWalkTarget(hit.x, hit.z);
   }
 
+  const sight = new THREE.Raycaster();
   const fingers = new PinchTracker();
   /** Move the camera nearer (below 1) or further away. */
   function zoomBy(factor: number) {
@@ -1231,7 +1236,7 @@
       if (looseThings.group.parent !== scene) scene.add(looseThings.group);
       if (streetScene) {
         if (streetScene.update(worldCtrl.getOpenWorld(), player.x, player.z)) styleDirty = true;
-        streetScene.setRide(ride);
+        streetScene.setRide(ride, (x, z) => worldCtrl!.groundAt(x, z));
         streetScene.setDaylight(daylightNow);
       }
       if (builtRoom) {
@@ -1272,11 +1277,12 @@
         camRes.isOrtho25D ? { x: Math.sin(viewYaw), z: Math.cos(viewYaw) } : null,
       );
       if (streetScene && !camRes.isFirstPerson && cameraMode !== 'third-person')
-        streetScene.revealPlayer(camRes.activeCamera.position, new THREE.Vector3(player.x, 1, player.z));
+        streetScene.revealPlayer(camRes.activeCamera.position, new THREE.Vector3(player.x, player.y + 1, player.z));
       if (keyLight) {
         // The sun follows the player so shadows stay sharp; its direction never changes.
-        keyLight.target.position.set(player.x, 0, player.z);
-        keyLight.position.set(player.x + 4.2, 7, player.z + 5.6);
+        const ground = worldCtrl.groundAt(player.x, player.z);
+        keyLight.target.position.set(player.x, ground, player.z);
+        keyLight.position.set(player.x + 4.2, ground + 7, player.z + 5.6);
       }
 
       const useFlat2D = mode === '2.5d' || camRes.isOrtho25D;
@@ -1295,7 +1301,7 @@
           { renderStyle: 'auto', hideStageHelpers: false, keepBackdrop: true },
         );
         // The drawn look sets up its lights for one figure at the origin. Out in the world they follow the player and the time of day.
-        keyLight.position.set(player.x - 6.6, 7.7, player.z + 6.5);
+        keyLight.position.set(player.x - 6.6, worldCtrl.groundAt(player.x, player.z) + 7.7, player.z + 6.5);
         const day = Math.max(0, (daylightNow - 0.18) / 0.82);
         const lit = outdoors ? day : 0.65 + day * 0.35;
         keyLight.intensity *= 0.2 + lit * 0.8;
@@ -1398,7 +1404,7 @@
     session.version;
     const g = session.game;
     const place = g?.world.places[g.player.location];
-    return (street.outside && place && g?.world.districts[place.district]?.name) || place?.name || 'World';
+    return street.area || (street.outside && place && g?.world.districts[place.district]?.name) || place?.name || 'World';
   });
 
   const roomsInPlace = $derived.by(() => {
@@ -1521,7 +1527,7 @@
             {placeName}
           </button>
         </h1>
-        {#if roomsInPlace.length > 1}
+        {#if roomsInPlace.length > 1 && !street.area}
           <div class="pill-group" role="group" aria-label="Rooms">
             {#each roomsInPlace as r (r.id)}
               <button

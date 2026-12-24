@@ -22,7 +22,7 @@ export function companyHere(ctrl: WorldController): WorldActorState[] {
     kind: 'companion' | 'peer',
     { id, name, x, z, yawRad, posture }: Pick<WorldActorState, 'id' | 'name' | 'x' | 'z' | 'yawRad' | 'posture'>,
     rest: Pick<WorldActorState, 'locomotion' | 'wearMode' | 'motion'>,
-  ): WorldActorState => ({ id, name, kind, roomId, x, y: 0, z, yawRad, posture, ...rest });
+  ): WorldActorState => ({ id, name, kind, roomId, x, y: ctrl.groundAt(x, z), z, yawRad, posture, ...rest });
   return [
     ...worldMultiplayer.companions.filter((c) => c.roomId === here).map((c) => actor('companion', c, { locomotion: 'walk', wearMode: 'clothed' })),
     ...[...worldMultiplayer.peers.values()]

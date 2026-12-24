@@ -829,11 +829,35 @@ export function renderWorldChunkSvg(chunk: WorldMapChunk, opts: { structureOnly?
       if (lm.kind === 'grove') {
         return drawTreeCluster(lm.x, lm.y, Math.min(18, (lm.r ?? 22) * 0.55));
       }
-      if (lm.kind === 'field' || lm.kind === 'hill') {
+      if (lm.kind === 'hill') {
+        // Two rings, like contour lines.
+        const [rx, ry] = [(lm.w ?? 120) / 2, (lm.h ?? 80) / 2];
+        return [0.8, 0.45]
+          .map(
+            (k) =>
+              `<ellipse cx="${lm.x}" cy="${lm.y}" rx="${rx * k}" ry="${ry * k}" fill="rgba(112, 132, 92, 0.13)" stroke="rgba(150,176,128,0.2)" stroke-width="1"/>`,
+          )
+          .join('');
+      }
+      if (lm.kind === 'forest') {
+        const [rx, ry] = [(lm.w ?? 200) / 2, (lm.h ?? 200) / 2];
+        const trees = Array.from({ length: Math.round((rx * ry) / 900) }, (_, i) => {
+          // Evenly scattered without a pattern showing.
+          const [a, q] = [i * 2.39996, Math.sqrt((i + 0.5) / ((rx * ry) / 900)) * 0.92];
+          return `<circle cx="${(lm.x + Math.cos(a) * q * rx).toFixed(1)}" cy="${(lm.y + Math.sin(a) * q * ry).toFixed(1)}" r="7"/>`;
+        });
+        return `<ellipse cx="${lm.x}" cy="${lm.y}" rx="${rx}" ry="${ry}" fill="rgba(34, 66, 42, 0.55)"/><g fill="#2c5a38" stroke="#3f7a4c" stroke-width="0.8">${trees.join('')}</g>`;
+      }
+      if (lm.kind === 'lake' && lm.path) {
+        return `<path d="${lm.path}" fill="url(#w_${uid})" stroke="#9ac2d6" stroke-opacity="0.4" stroke-width="1.6"/>`;
+      }
+      if (lm.kind === 'path' && lm.path) {
+        return `<path d="${lm.path}" fill="none" stroke="#6b5a45" stroke-width="${lm.w ?? 8}" stroke-opacity="0.8" stroke-linecap="round"/>`;
+      }
+      if (lm.kind === 'field') {
         const w = lm.w ?? 120;
         const h = lm.h ?? 80;
-        const fill = lm.kind === 'field' ? 'rgba(62, 92, 58, 0.25)' : 'rgba(92, 108, 84, 0.2)';
-        return `<rect x="${lm.x - w / 2}" y="${lm.y - h / 2}" width="${w}" height="${h}" rx="${lm.kind === 'hill' ? 28 : 8}" fill="${fill}" stroke="rgba(136,168,128,0.24)" stroke-width="1"/>`;
+        return `<rect x="${lm.x - w / 2}" y="${lm.y - h / 2}" width="${w}" height="${h}" rx="8" fill="rgba(62, 92, 58, 0.25)" stroke="rgba(136,168,128,0.24)" stroke-width="1"/>`;
       }
       if (lm.kind === 'bridge') {
         const w = lm.w ?? 26;

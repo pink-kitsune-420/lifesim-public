@@ -868,6 +868,7 @@ export * from './piece-look';
 export * from './dental-state';
 export * from './art-style';
 export * from './world-map-chunks';
+export * from './land';
 export * from './street-walk';
 export * from './map-svg';
 export * from './assets';

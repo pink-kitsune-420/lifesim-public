@@ -631,7 +631,7 @@ export class WorldController {
       this.player.z - Math.sin(ride.state.yawRad) * 1.3,
       0.34,
     );
-    Object.assign(this.player, at, { y: 0, vx: 0, vz: 0, locomotion: 'idle' as const });
+    Object.assign(this.player, at, { y: this.groundAt(at.x, at.z), vx: 0, vz: 0, locomotion: 'idle' as const });
     Object.assign(this.outside, at);
   }
 
@@ -643,8 +643,14 @@ export class WorldController {
     return { ...this.player };
   }
 
+  /** How high the ground is here: hills outdoors, always 0 in a room. */
+  groundAt(x: number, z: number): number {
+    return this.outside.active ? this.outside.open.groundAt(x, z) : 0;
+  }
+
   getNpcsInRoom(): WorldActorState[] {
-    const list = this.residents.list();
+    let list = this.residents.list();
+    if (this.outside.active) list = list.map((n) => ({ ...n, y: this.groundAt(n.x, n.z) }));
     const other = this.talkingTo && list.find((n) => n.id === this.talkingTo);
     if (!other || other.posture === 'lie') return list;
     // In conversation they turn to you, and stay seated if they were.
@@ -790,7 +796,7 @@ export class WorldController {
       this.walkWaypoints = [];
       Object.assign(this.player, {
         x: out.x,
-        y: 0,
+        y: out.open.groundAt(out.x, out.z),
         z: out.z,
         yawRad: out.yawRad,
         vx: 0,
@@ -996,6 +1002,7 @@ export class WorldController {
       this.player.locomotion = desiredSprint || actualSpeed > 2.25 ? 'run' : 'walk';
     }
 
+    this.player.y = this.groundAt(this.player.x, this.player.z);
     if (street) {
       Object.assign(this.outside, { x: this.player.x, z: this.player.z, yawRad: this.player.yawRad });
       if (moved) this.travelled('walk', dt, distMoved);
@@ -1046,7 +1053,7 @@ export class WorldController {
       x: next.x,
       z: next.z,
       yawRad: next.yawRad,
-      y: ride.spec.seatY ?? 0,
+      y: this.groundAt(next.x, next.z) + (ride.spec.seatY ?? 0),
       locomotion: 'idle' as const,
       vx: 0,
       vz: 0,

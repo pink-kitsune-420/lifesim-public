@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { buildLandMesh } from './land-mesh';
 import type { OpenWorld, OutdoorChunk, OutdoorObject } from './open-world';
 import { buildPartsMesh, disposeParts, type WorldMaterials } from './prop-mesh';
 import { DEFAULT_PROP_COLORS, buildProp } from './prop-parts';
@@ -32,7 +33,7 @@ function signMesh(o: OutdoorObject, chunk: OutdoorChunk): THREE.Mesh | null {
   const mesh = new THREE.Mesh(new THREE.PlaneGeometry(w, w * (52 / 512)), new THREE.MeshBasicMaterial({ map, transparent: true }));
   const door = chunk.doors.find((d) => d.placeId === o.placeId);
   const side = door && door.z < o.z ? -1 : 1;
-  mesh.position.set(o.x, 3.09, o.z + side * (o.d / 2 + 0.18));
+  mesh.position.set(o.x, o.y + 3.09, o.z + side * (o.d / 2 + 0.18));
   if (side < 0) mesh.rotation.y = Math.PI;
   return mesh;
 }
@@ -81,7 +82,9 @@ export class StreetScene {
 
   private build(c: OutdoorChunk): void {
     const group = new THREE.Group();
-    const ground = buildPartsMesh([{ parts: c.ground, x: 0, y: 0, z: 0 }], this.mats, { shadows: false, ink: false });
+    const ground = c.land
+      ? buildLandMesh(c.land, this.mats.solid)
+      : buildPartsMesh([{ parts: c.ground, x: 0, y: 0, z: 0 }], this.mats, { shadows: false, ink: false });
     const loose = buildPartsMesh(
       c.objects.filter((o) => o.kind !== 'building'),
       this.mats,
@@ -119,7 +122,7 @@ export class StreetScene {
         if (Math.abs(o.x - target.x) > 45 || Math.abs(o.z - target.z) > 45) continue;
         for (let i = 1; i <= 20; i++) {
           p.lerpVectors(target, cam, i / 20);
-          if (p.y > o.h + 0.5 || Math.abs(p.x - o.x) > o.w / 2 + 0.6 || Math.abs(p.z - o.z) > o.d / 2 + 0.6) continue;
+          if (p.y > o.y + o.h + 0.5 || Math.abs(p.x - o.x) > o.w / 2 + 0.6 || Math.abs(p.z - o.z) > o.d / 2 + 0.6) continue;
           mesh.visible = false;
           this.hidden.push(mesh);
           break;
@@ -127,7 +130,7 @@ export class StreetScene {
       }
   }
 
-  setRide(ride: { spec: RideSpec; state: RideState } | null): void {
+  setRide(ride: { spec: RideSpec; state: RideState } | null, ground: (x: number, z: number) => number): void {
     if ((ride?.spec.mode ?? '') !== this.rideMode) {
       this.rideMode = ride?.spec.mode ?? '';
       if (this.rideMesh) {
@@ -147,8 +150,12 @@ export class StreetScene {
       }
     }
     if (ride && this.rideMesh) {
-      this.rideMesh.position.set(ride.state.x, 0, ride.state.z);
-      this.rideMesh.rotation.y = ride.state.yawRad;
+      const { x, z, yawRad } = ride.state;
+      const half = ride.spec.d / 2;
+      const [ahead, behind] = [1, -1].map((k) => ground(x + Math.sin(yawRad) * half * k, z + Math.cos(yawRad) * half * k)) as [number, number];
+      this.rideMesh.position.set(x, ground(x, z), z);
+      // Nose up going uphill.
+      this.rideMesh.rotation.set(Math.atan2(behind - ahead, half * 2), yawRad, 0, 'YXZ');
     }
   }
 
