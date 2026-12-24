@@ -69,12 +69,12 @@ test('a park opens in every view, and 3D offers Top, Side and Chibi', async ({ p
     await expect(page.getByTestId(id)).toBeVisible({ timeout: 20_000 });
   }
   const camera = page.getByRole('group', { name: 'Camera perspective' });
-  const chibi = camera.getByRole('button', { name: 'Chibi' });
-  await expect(chibi).toHaveAttribute('aria-pressed', 'false');
+  const people = camera.getByRole('combobox', { name: 'Characters' });
+  await expect(people).toHaveValue('regular');
   await camera.getByRole('button', { name: 'Top', exact: true }).click();
-  await expect(chibi).toHaveAttribute('aria-pressed', 'true');
+  await expect(people).toHaveValue('anime');
   await camera.getByRole('button', { name: 'Side', exact: true }).click();
-  await expect(chibi).toHaveAttribute('aria-pressed', 'false');
+  await expect(people).toHaveValue('regular');
   await expect(page.getByText('WebGL unavailable')).toHaveCount(0);
   expect(errors).toEqual([]);
 });

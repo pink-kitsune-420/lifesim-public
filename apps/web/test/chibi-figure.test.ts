@@ -1,0 +1,83 @@
+import { describe, expect, it } from 'vitest';
+import { Bone, Mesh, SkinnedMesh, type BufferGeometry } from 'three';
+import { resolveArtStyle, type RigPalette } from '@lifesim/bundled';
+import { buildChibiHead } from '../src/lib/world/chibi-head';
+import { buildChibiRig, CHIBI_SCALE } from '../src/lib/world/chibi-figure';
+
+const pal: RigPalette = {
+  skin: '#e8b596',
+  skinShade: '#c48a6c',
+  hair: '#3a2418',
+  top: '#a63a22',
+  topAccent: '#e0a040',
+  bottom: '#1c2740',
+  shoes: '#e8e8ee',
+  aura: '#88aaff',
+  outfitKind: 'casual',
+  age: 26,
+  actorId: 'a',
+};
+const sound = (g: BufferGeometry) => {
+  for (const name of ['position', 'normal', 'color']) expect([...g.attributes[name]!.array].every(Number.isFinite)).toBe(true);
+  g.computeBoundingBox();
+  return g.boundingBox!;
+};
+const rigOf = (over: Partial<RigPalette> = {}) =>
+  buildChibiRig({ ...pal, ...over }, resolveArtStyle('soft-anime-cel').render, { cel: true, ink: '#2c1b2e', lift: (m) => m });
+
+describe('anime chibi figures', () => {
+  it('have a sound head for every hairstyle, kind of head and accessory', () => {
+    const heads: Partial<RigPalette>[] = [
+      ...(['short', 'side-part', 'bob', 'wavy', 'long', 'curly', 'bun', 'braids', 'buzz'] as const).map((hairStyle) => ({ hairStyle })),
+      ...['muzzle-canine', 'muzzle-feline', 'muzzle-lagomorph', 'muzzle-equine', 'snout-draconic', 'kemonomimi'].map((headMorph) => ({ headMorph })),
+      ...['round', 'square', 'cat-eye', 'sunglasses'].map((glassesStyle) => ({ glassesStyle })),
+      { headphones: true, earrings: 'hoops' },
+    ];
+    for (const h of heads) {
+      const box = sound(buildChibiHead({ ...pal, ...h }));
+      expect(box.max.x - box.min.x).toBeGreaterThan(0.4);
+      expect(box.max.y).toBeLessThan(0.7);
+    }
+  });
+
+  it('dress the body in what they wear, every point held by its bones', () => {
+    for (const over of [
+      {},
+      { topStyle: 'dress' },
+      { topStyle: 'hoodie', bottomStyle: 'skirt' },
+      { bottomStyle: 'shorts', tailStyle: 'fox-brush' },
+      { dressState: 'basewear' },
+    ]) {
+      const rig = rigOf(over);
+      const g = (rig.root.getObjectByName('chibi_body') as SkinnedMesh).geometry;
+      expect(sound(g).min.y).toBeGreaterThan(-0.02);
+      const w = g.attributes.skinWeight!.array;
+      for (let i = 0; i < w.length; i += 4) expect(w[i]! + w[i + 1]! + w[i + 2]! + w[i + 3]!).toBeCloseTo(1, 3);
+      rig.dispose();
+    }
+  });
+
+  it('show only themselves, not the rig inside, and stand tall enough for a counter', () => {
+    const rig = rigOf();
+    rig.root.traverse((o) => {
+      if (o instanceof Mesh && !(o instanceof Bone)) expect(o.layers.mask !== 0, o.name).toBe(o.name.startsWith('chibi_'));
+    });
+    expect(rig.getJointWorldPositions().head!.y).toBeGreaterThan(0.8);
+    expect(rig.root.scale.y).toBe(CHIBI_SCALE);
+    rig.setHeadVisible?.(false);
+    expect(rig.root.getObjectByName('chibi_head')!.visible).toBe(false);
+    rig.dispose();
+  });
+
+  it('blink', () => {
+    const rig = rigOf();
+    const face = rig.root.getObjectByName('chibi_face') as Mesh;
+    const seen = new Set<unknown>();
+    for (let t = 0; t < 5; t += 0.05) {
+      rig.update?.(0.05, t);
+      seen.add(face.material);
+    }
+    expect(seen.size).toBe(2);
+    rig.dispose();
+  });
+});

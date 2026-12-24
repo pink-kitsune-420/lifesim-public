@@ -50,6 +50,7 @@
   import { WorldController, type WorldActorState, type WorldPosture } from '../lib/world/world-controller';
   import { buildArchitecturalRoom, type BuiltArchitecturalRoom } from '../lib/world/room-architect';
   import { SD_SCALE, sdLift, sdPalette, sdRender } from '../lib/world/super-deformed';
+  import { buildChibiRig } from '../lib/world/chibi-figure';
   import { createWorldMaterials, type WorldLook, type WorldMaterials } from '../lib/world/prop-mesh';
   import { PinchTracker } from '../lib/world/pinch';
   import { stationBlocked, type Interactable } from '../lib/world/interactables';
@@ -209,23 +210,33 @@
   let boundGame: typeof session.game = null;
   const street = new StreetState();
   const CHIBI_KEY = 'lifesim.world.chibi3d';
-  /** Little big-headed characters: 'auto' uses them for the Top camera only. */
-  let chibi = $state<'auto' | 'on' | 'off'>(
+  /** How people are drawn. Until you choose, they're regular, and small and big-headed from above. */
+  const FIGURES = [
+    { id: 'regular', label: 'Regular', about: 'Everyday proportions, in the art style you chose' },
+    { id: 'chibi', label: 'Chibi', about: 'The same faces and clothes on short, big-headed bodies' },
+    { id: 'anime', label: 'Anime chibi', about: 'Simple little anime figures with big heads and painted faces' },
+  ] as const;
+  type FigureLook = (typeof FIGURES)[number]['id'];
+  let chosenFigure = $state<FigureLook | null>(
     untrack(() => {
       try {
         const saved = localStorage.getItem(CHIBI_KEY);
-        return saved === 'on' || saved === 'off' ? saved : 'auto';
+        return FIGURES.find((f) => f.id === saved)?.id ?? (saved === 'on' ? 'chibi' : saved === 'off' ? 'regular' : null);
       } catch {
-        return 'auto';
+        return null;
       }
     }),
   );
-  const chibiOn = $derived(!!activeRenderStyle.bodyShape.chibiMode || chibi === 'on' || (chibi === 'auto' && cameraMode === 'top-down'));
-  function toggleChibi() {
-    chibi = chibiOn ? 'off' : 'on';
+  const chibiStyle = $derived(!!activeRenderStyle.bodyShape.chibiMode);
+  const figure = $derived<FigureLook>(
+    chosenFigure && !(chibiStyle && chosenFigure === 'regular') ? chosenFigure : chibiStyle || cameraMode === 'top-down' ? 'anime' : 'regular',
+  );
+  const chibiOn = $derived(figure !== 'regular');
+  function setFigure(next: string) {
+    chosenFigure = FIGURES.find((f) => f.id === next)?.id ?? null;
     styleDirty = true;
     try {
-      localStorage.setItem(CHIBI_KEY, chibi);
+      localStorage.setItem(CHIBI_KEY, next);
     } catch {
       // Private browsing: the choice lasts for this visit.
     }
@@ -461,10 +472,7 @@
     builtPlan = zone.plan;
     activeRoomId = zone.room.id;
     stations = zone.stations;
-    const look: WorldLook = {
-      cel: activeRenderStyle.shading.toneBands > 0,
-      ink: activeRenderStyle.lineArt.lineArtAmount > 0.1 ? activeRenderStyle.lineArt.inkColor : null,
-    };
+    const look = worldLook();
     const lookKey = `${look.cel}:${look.ink}`;
     if (builtRoom) {
       scene.remove(builtRoom.group);
@@ -522,10 +530,15 @@
     });
   }
 
+  const worldLook = (): WorldLook => ({
+    cel: activeRenderStyle.shading.toneBands > 0,
+    ink: activeRenderStyle.lineArt.lineArtAmount > 0.1 ? activeRenderStyle.lineArt.inkColor : null,
+  });
   /** A figure for the world: super-deformed in Chibi, otherwise the proportions of the art style. */
   function buildFigure(pal: RigPalette): Rig3DInstance {
     const options = { detailPreset: ANATOMY_DETAIL_PRESETS.low };
-    if (!chibiOn) return buildProceduralAnimeRig(pal, art.render, options);
+    if (figure === 'anime' && worldMats) return buildChibiRig(pal, art.render, { ...worldLook(), lift: worldMats.lift });
+    if (figure === 'regular') return buildProceduralAnimeRig(pal, art.render, options);
     const rig = buildProceduralAnimeRig(sdPalette(pal), sdRender(art.render), { ...options, styledProportions: false });
     rig.root.scale.setScalar(SD_SCALE);
     return rig;
@@ -538,11 +551,11 @@
     rig.root.position.y += sdLift(bodyLoop, (lHip.y + rHip.y) / 2 - floorY);
     rig.root.updateMatrixWorld(true);
   }
-  const figureKey = (who: Pick<WorldActorState, 'id' | 'name'>, pal: RigPalette) =>
-    `${actorRigCacheKey(who, pal, activeRenderStyle.id)}|${chibiOn ? 'sd' : ''}`;
+  const figureKey = (who: Pick<WorldActorState, 'id' | 'name'>, pal: RigPalette) => `${actorRigCacheKey(who, pal, activeRenderStyle.id)}|${figure}`;
 
   function syncPlayerRig() {
-    if (!scene || !worldCtrl) return;
+    // Anime figures share the room's light, so they wait for the room.
+    if (!scene || !worldCtrl || (figure === 'anime' && !worldMats)) return;
     const p = worldCtrl.getPlayer();
     const pal = resolveActorPaletteForWorld(session.game, p, activeWear, adultAllowed);
     const key = figureKey(p, pal);
@@ -1267,7 +1280,7 @@
         directorBodyLoop,
         directorModAnim,
         cameraMode,
-        chibiOn,
+        figure,
         session.version,
       ].join('|');
 
@@ -1414,7 +1427,7 @@
         const rig = who === session.game?.player.id ? playerRig : actorRigs.get(who)?.rig;
         const head = rig?.root.visible ? rig.getJointWorldPositions().head : null;
         if (!head || (rig === playerRig && camRes.isFirstPerson)) return null;
-        headAt.set(head.x, head.y + (chibiOn ? 0.45 : 0.3), head.z).project(camRes.activeCamera);
+        headAt.set(head.x, head.y + (figure === 'anime' ? 0.62 : chibiOn ? 0.45 : 0.3), head.z).project(camRes.activeCamera);
         return Math.abs(headAt.z) > 1 ? null : { x: ((headAt.x + 1) / 2) * cw, y: ((1 - headAt.y) / 2) * ch };
       };
       bubbles?.place(heads, cw, ch);
@@ -1657,11 +1670,19 @@
               <option value={h.id}>{h.label}</option>
             {/each}
           </select>
-          {#if !activeRenderStyle.bodyShape.chibiMode && cameraMode !== 'first-person'}
-            <button type="button" class:active={chibiOn} aria-pressed={chibiOn} title="Little big-headed characters" onclick={toggleChibi}>
-              Chibi
-            </button>
-          {/if}
+          <select
+            class="iso-snap"
+            aria-label="Characters"
+            title={FIGURES.find((f) => f.id === figure)?.about}
+            value={figure}
+            onchange={(e) => setFigure(e.currentTarget.value)}
+          >
+            {#each FIGURES as f (f.id)}
+              <option value={f.id} disabled={chibiStyle && f.id === 'regular'}>
+                {f.label}{chibiStyle && f.id === 'regular' ? ' (not in the Chibi art style)' : ''}
+              </option>
+            {/each}
+          </select>
           {#if cameraMode === 'isometric-25d'}
             <select
               class="iso-snap"
