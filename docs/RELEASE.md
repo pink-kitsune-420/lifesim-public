@@ -2,7 +2,7 @@
 
 ## Automated CI Workflows
 
-- **[.github/workflows/ci.yml](../.github/workflows/ci.yml)**: Runs three parallel jobs (`checks`, `unit` with isolated timing tests, and 4-shard Playwright `e2e`) on every push, PR, and manual dispatch.
+- **[.github/workflows/ci.yml](../.github/workflows/ci.yml)**: Runs three parallel jobs (`checks`, `unit` with isolated timing tests, and 8-shard Playwright `e2e`) on every push, PR, and manual dispatch.
 - **[.github/workflows/pages.yml](../.github/workflows/pages.yml)**: Deploys `apps/web/dist` automatically to **GitHub Pages** at **[pink-kitsune-420.github.io/lifesim-public](https://pink-kitsune-420.github.io/lifesim-public/)** on pushes to `main`.
 - **[.github/workflows/release.yml](../.github/workflows/release.yml)**: On any `v*` tag push (or manual dispatch), builds and attaches `lifesim-<version>-web.zip`, `lifesim-<version>-standalone.html`, and `SHA256SUMS.txt` to a GitHub Release.
 

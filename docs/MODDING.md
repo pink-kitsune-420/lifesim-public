@@ -8,7 +8,7 @@ There are two ways to add your own:
 | What | One JSON file (or a zip with one in it) | A TypeScript module |
 | Adds | Places, people, items, texts, jobs, ties, character actions | Anything: actions, systems, panels, events, settings, whole settings |
 | Needs | A text editor | Node 22 and this repository |
-| Load | Title screen → Mods → *Import a mod pack*, or `npm run sim -- 7 1 --packs <folder>` | Add it to `packages/bundled` |
+| Load | Title screen → Creator Tools → Mods → *Import a mod pack*, or `npm run sim -- 7 1 --packs <folder>` | Add it to `packages/bundled` |
 | Start from | [`templates/pack/pack.json`](../templates/pack/pack.json) | [`templates/mod`](../templates/mod) |
 
 ## Packs
@@ -191,7 +191,7 @@ Every view draws one world that the engine keeps. A mod changes it through event
 
 ### Several people in one world
 
-A world can be run for several players at once (`npm run world:play`). Most code never notices: whoever is being played *is* `game.player`, with their own flags in `world.flags`, and the engine changes seats between them. Six things to know:
+A world can be run for several players at once ([hosting guide](HOSTING.md)). Most code never notices: whoever is being played *is* `game.player`, with their own flags in `world.flags`, and the engine changes seats between them. Six things to know:
 
 - **Whose flag is it?** A flag in `world.flags` belongs to the world unless you say it is a person's: `api.personal('diary', 'phone')`. Do that for anything about the player's own life, and leave out what everyone shares (weather, prices, things on the ground).
 - **Systems** run once for the world. One about the player's life takes `each: 'player'` and then runs once as each player who is here. For part of a system, use `game.each(fn)` or `game.as(who, fn)`.

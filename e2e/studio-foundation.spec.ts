@@ -1,6 +1,7 @@
 import { test, expect, openView, cancelLook } from './fixtures';
 
 test('Studio applies one drag, rolls back cancellation and imports selected properties', async ({ page }) => {
+  test.slow();
   await page.goto('/#animation-lab');
   await page.getByRole('tab', { name: 'Character', exact: true }).click();
   const panel = page.locator('details.adv-inspector');

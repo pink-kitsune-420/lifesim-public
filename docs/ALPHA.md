@@ -1,6 +1,6 @@
 # LifeSim alpha
 
-LifeSim is a text-based game about getting to know a place and the people who live there. You can play the bundled worlds and talk to residents without an account or a model server.
+LifeSim is a game about getting to know a place and the people who live there. You can play it as text or a visual novel, or walk about in 2D, 2.5D or 3D ([guide to the world](WORLD.md)). You can play the bundled worlds and talk to residents without an account or a model server.
 
 ## Start playing
 
@@ -19,7 +19,7 @@ LifeSim is a text-based game about getting to know a place and the people who li
 
 On a solo board or against a resident, **Autoplay** plays your chess or checkers turns at your current ability. **Skip 5 rounds** speeds through up to five rounds, up to five game minutes for checkers or ten for chess. **Take over** returns control to you. Assisted turns earn half the normal skill and Intelligence practice and the usual Fun. Reloading returns to manual play.
 
-Open **Phone → Me → Skills** to see learned skills ranked by level. Expand one for its category, rank and next threshold. Captures train Capturing tactics, quiet turns train Piece positioning, and both build Board strategy. Residents learn from their own turns. Solitaire and Poker build Cards. Half of each specialty gain also goes to its parent. Existing practice points carry forward.
+Open **Me → Skills & Fitness** to see learned skills ranked by level. Expand one for its category, rank and next threshold. Captures train Capturing tactics, quiet turns train Piece positioning, and both build Board strategy. Residents learn from their own turns. Solitaire and Poker build Cards. Half of each specialty gain also goes to its parent. Existing practice points carry forward.
 
 At the board, choose **Same device** to pass turns between two people. Choose **Computer** to let the resident or practice opponent play black again. Internet invitations require a host-configured relay. [Relay setup](MODDING.md#private-guest-seats)
 
@@ -66,7 +66,7 @@ The packaged web and Linux builds use the bundled illustrations and written dial
 
 ### Planning your day
 
-Open Phone → Jobs to see pay, requirements and routes to employers. At the workplace, apply from the listing. Search All actions for “rent” to reach Money. In Stats, select a need for available remedies or a route to help. Goals shows the next step and explains world-specific requirements.
+Open **Me → Life → Work** to see pay, requirements and routes to employers. At the workplace, apply from the listing. Search All actions for “rent” to reach Money. In Stats, select a need for available remedies or a route to help. Goals shows the next step and explains world-specific requirements.
 
 Use the section buttons in Me and Money to jump to your inventory, skills, budget, statement or credit. Contacts lets you look up a resident. In Journal, enter a day number or a resident’s name.
 

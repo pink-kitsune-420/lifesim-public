@@ -1,6 +1,6 @@
 # LifeSim
 
-An open, modular, browser-first **slice-of-life & cognitive roleplay simulation** that runs **100% offline in your browser** — and optionally connects to **your own local or cloud AI text & image models** when you want generative storytelling, character drafting, custom venues, or painted worlds.
+An open, modular **life simulation in an open world** that runs **100% offline in your browser**. Live in a modern city, a harbour town or a medieval valley, and see it as text, a visual novel, 2D, 2.5D or 3D. Friends can join you in one shared world, and you can connect **your own local or cloud AI models** for conversations, stories and pictures.
 
 [![CI](https://github.com/pink-kitsune-420/lifesim-public/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/pink-kitsune-420/lifesim-public/actions/workflows/ci.yml)
 [![Pages](https://github.com/pink-kitsune-420/lifesim-public/actions/workflows/pages.yml/badge.svg?branch=main)](https://pink-kitsune-420.github.io/lifesim-public/)
@@ -34,7 +34,32 @@ All saves live locally in your browser (`IndexedDB` / `localStorage`) and export
 
 ## Highlights & Screenshots
 
-### 1. Visual Character Creator + AI Drafting
+### 1. One Open World, in Every View
+
+![The same town in 3D, 2.5D, Side and Top-Down](docs/img/world-views.png)
+
+- **Step out of your front door** onto a street that carries on into hills, woods, lakes, mountains, caves and the sea. Walk, drive, cycle, ride a horse, sail, swim, dive, or fly if your character can.
+- **Text, Visual Novel, Side, Angled 2D, Top-Down, 2.5D and 3D** all show the same saved world. Change view whenever you like and carry on from the same spot.
+- **People live their day where you can see it**: they walk to work, cook, read and rest, and you can stop them for a word.
+- **Plenty to do**: farming, fishing, animals that come to trust you, cooking, work, sport and table games.
+- **Fighting, wounds and a little magic**, as realistic or as gentle as you set them, or not at all.
+
+![A farm, a wreck on the sea bed, a castle and a tavern](docs/img/world-places.png)
+
+**[Read the guide to the world](docs/WORLD.md)**
+
+### 2. Live There Together
+
+One server can run, save and serve the whole game, and everyone who opens its page lives in the same world, each in the view they like.
+
+```sh
+npm run build
+npm run world:play -- --world city --serve-web apps/web/dist
+```
+
+**[Read the hosting guide](docs/HOSTING.md)** before you let others in: it covers invites, saves and why to invite only people you trust.
+
+### 3. Visual Character Creator + AI Drafting
 
 Create your character step-by-step or describe them in one sentence (`"warm painter with teal hair and round glasses"`):
 
@@ -43,24 +68,15 @@ Create your character step-by-step or describe them in one sentence (`"warm pain
 - **Live interactive portrait & 3D studio builder**: Mix skin tones, hairstyles, hair dyes, eye colors, expressions, glasses, facial hair, earrings, freckles, outfits, and species presets with instant preview.
 - **Full identity, voice & traits**: Customize speaking voice styles (`warm`, `witty`, `shy`, `outgoing`, `direct`, `thoughtful`), decoupled gender identity & pronouns, starting skills/attributes, or optional 1-click AI character drafting when an image/text backend is connected.
 
-### 2. Unified Render Pipeline, Art Styles & Character Studio
+### 4. Unified Render Pipeline, Art Styles & Character Studio
 
-Open **[Animation Lab](https://pink-kitsune-420.github.io/lifesim-public/#animation-lab)** or **Scene Studio** from the title screen:
+Open **[Animation Lab](https://pink-kitsune-420.github.io/lifesim-public/#animation-lab)** or **Scene Studio** under **Creator Tools** on the title screen:
 
 - **4 presentation modes from one character**: Switch between **3D**, **2.5D**, **2D Puppet**, and **Sprites**, or open **Compare modes** to preview all four side by side (desktop 4-column strip, mobile 2×2 grid).
 - **11 canonical `RenderStyle` profiles**: Switch between **Modern Anime Cel** (default), **Anime Hard Cel**, **Soft Anime**, **Semi-Realistic Illustrated**, **Painterly Cozy**, **Editorial Realism**, **Watercolor**, **Comic Halftone**, **Pixel Art**, **Pixel Modern**, and **Chibi**, each with presentation-only stepped cadence (`smooth`, `24fps`, or `12fps`).
 - **Capability-driven Species & Body Plans**: Explore biped, digitigrade, taur, serpentine, winged, aquatic, and multi-limbed body plans with matching 2D/3D coat markings, declarative Studio controls, and optional **AI Sprite Polish** kit export.
-- **Experimental 3D world**: Room activities, companions, and a shared clock work offline in single-player; run `npm run world:server` from a source checkout for a local loopback multiplayer session.
-- **A world of your own, with friends in it**: one server runs, saves and serves the whole game, and everyone who opens its page lives in the same world.
 
-  ```sh
-  npm run build
-  npm run world:play -- --world city --save world-saves/our-world.json --serve-web apps/web/dist --bind lan --invite <code>
-  ```
-
-  `--world` is `city`, `town` or `aldermere`; without `--bind lan` only this computer can join. The file is written every minute and when the server stops, with the one before it kept beside it as `.before`. Only let in people you trust: the server checks that nobody acts for another player, but takes their word for what they do themselves, and every copy of the game holds the whole world, other players' private messages included. AI replies are thought up on each player's own computer, and their keys stay there.
-
-### 3. Centered Interactive Pocket Device (`Phone` · `Grimoire` · `Commlink`)
+### 5. Centered Interactive Pocket Device (`Phone` · `Grimoire` · `Commlink`)
 
 Your in-world companion lives cleanly inside a themed handheld device overlay tailored to your world tier and setting:
 
@@ -70,7 +86,7 @@ Your in-world companion lives cleanly inside a themed handheld device overlay ta
 - **Messages, calls & meetups**: Text contacts in your own voice, place quick calls, or tap **Invite here** to meet friends across town.
 - **Finances, Jobs, Markets & Diegetic Browser**: Check bank accounts and CDs, browse local venues and newspapers, trade markets, snap candid photos, and keep private diary notes.
 
-### 4. Desktop Split-Rail Workspace & Mobile-First Controls
+### 6. Desktop Split-Rail Workspace & Mobile-First Controls
 
 Designed cleanly across desktop widescreen and mobile touch screens:
 
@@ -79,7 +95,7 @@ Designed cleanly across desktop widescreen and mobile touch screens:
 
 <img src="docs/img/mobile-play.png" alt="Mobile Play View" width="320" />
 
-### 5. AI Story Director, Place Designer & Modding Studio
+### 7. AI Story Director, Place Designer & Modding Studio
 
 Open **Settings → Story Director** or **AI & Mods** anytime mid-save to reshape the world:
 
@@ -105,9 +121,10 @@ When you want dynamic dialogue, live neighborhood websites, AI character draftin
 | Guide | What it covers |
 | :--- | :--- |
 | **[docs/ALPHA.md](docs/ALPHA.md)** | Getting started, cafés, card & board games, saves, and feedback |
+| **[docs/WORLD.md](docs/WORLD.md)** | The open world: views, controls, things to do, and settings for fights and magic |
+| **[docs/HOSTING.md](docs/HOSTING.md)** | Running one world for you and your friends |
 | **[docs/AI-SETUP.md](docs/AI-SETUP.md)** | Local & cloud AI text/image setup and CORS flags |
 | **[docs/STUDIO.md](docs/STUDIO.md)** | Character Studio, body plans, clothing fit, and editing API |
-| **[docs/SCENE-STUDIO.md](docs/SCENE-STUDIO.md)** | Scene Studio composition, framing, and exports |
 | **[docs/MODDING.md](docs/MODDING.md)** | Writing mods, content packs, and private guest-seat relays |
 | **[docs/MODDING-BODY-ANATOMY.md](docs/MODDING-BODY-ANATOMY.md)** | Body, surface, port, and edition add-on extension hooks |
 | **[docs/DESIGN.md](docs/DESIGN.md)** | Engine architecture and simulation design rules |
@@ -121,9 +138,10 @@ When you want dynamic dialogue, live neighborhood websites, AI character draftin
 LifeSim is built on an event-sourced TypeScript core where **every mod compiles deterministically** and replays identically from the event log:
 
 - `packages/engine`: Core event log, deterministic RNG, registries, action tree (`buildActionIndex`), and save/replay engine.
-- `mods/*`: Modular gameplay systems (`core-life`, `city`, `town`, `work`, `home`, `bank`, `health`, `style`, `social`, `phone`, `diary`, `drama`, `story`, `activities`, `ai`, `ai-dialogue`, `scenes`, `portraits`).
+- `mods/*`: Modular gameplay systems (needs, work, homes, health, friendships, weather, travel, animals, farming, fishing, combat, magic and more), and the worlds themselves (`city`, `town`, `aldermere`).
 - `packages/bundled`: High-level studios (`character-wizard`, `world-forge`, `procedural-art`, `assets`, `pose-rig`).
 - `apps/web`: Svelte 5 progressive web app + Vite single-file HTML builder.
+- `apps/world-server`: Runs a world for several players, or a meeting place for separate games.
 
 ### Community Extensions & Alternate Editions
 
@@ -143,6 +161,7 @@ npm run typecheck    # TypeScript + svelte-check
 npm test             # Run all Vitest suites (timing specs run sequentially)
 npm run sim -- 7 1   # Run 7-day deterministic playtest invariant check
 npm run e2e          # Build & run Playwright end-to-end tests
+npm run world:play   # Host one world for several players (docs/HOSTING.md)
 ```
 
 ---

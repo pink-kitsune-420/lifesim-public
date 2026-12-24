@@ -1,4 +1,4 @@
-# Design notes and roadmap
+# Design notes
 
 ## LifeSim design principles
 
@@ -17,13 +17,16 @@
 6. **Everything is a mod, every change is an event.** The event log gives replay tests, save diffs, a story
    inspector and "previously on" summaries for free.
 
-## Milestones
+## One world, many views
 
-The roadmap, with tickets and done-when checks, is in [ROADMAP.md](ROADMAP.md).
+The engine owns the world: where everyone is, what lies on the ground, which way a parked bike points. A view only draws it and turns what you press into actions, so every view offers the same things with the same reasons, and a game can move between views, saves and a server without changing. Anything that happens over time (residents' days, crops, animals' needs) is worked out in the engine from the clock and must work with no view open.
 
-## Known gaps in M0
+## Several players
 
-- ~~NPCs don't have simulated needs or money yet~~: residents live coarse lives since T-401 (M4).
+The world belongs to everybody and has a seat for each player. Whoever acts sits in the player's seat with their own flags, so mods written for one player work for many. The host runs the engine and is the only one to move time on. Each browser keeps a copy, shows its own changes at once, and starts afresh from the host when a fingerprint shows the two have drifted apart. [Rules for mods](MODDING.md#several-people-in-one-world)
+
+## Known gaps
+
 - Eviction stops at a notice; the flat isn't taken away yet.
 
 ## Player money ledger

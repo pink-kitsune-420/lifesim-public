@@ -1,0 +1,69 @@
+# Living in the world
+
+One world, seen the way you like it. This guide covers getting about, what there is to do outdoors, and the settings that change the rules. For cafés, table games and saves, see the [alpha guide](ALPHA.md).
+
+## Worlds
+
+Pick one on the title screen.
+
+| World | What it is |
+| --- | --- |
+| **Linden City** | A modern city: jobs, rent, cafés, a gym, a library and a phone |
+| **Harrow Bay** | A small harbour town with a fish market, boats and people who know each other |
+| **Aldermere** | A medieval market town with a castle and a farming village. You pay in silver, ride horses, and there is a little magic |
+
+## Views
+
+Change view at any time from the button in the top bar. Everything is the same world: your spot, your things and the people around you stay as they are.
+
+| View | How it plays |
+| --- | --- |
+| **Text**, **Visual Novel** | You choose what to do. Time can wait for you |
+| **Side**, **Angled 2D**, **Top-Down** | Walk about in a drawn world. They are one camera, tilted |
+| **2.5D**, **3D** | Walk about in a modelled world, with Regular, Chibi or Anime chibi characters |
+
+## Getting about
+
+| Key | What it does |
+| --- | --- |
+| WASD or arrows | Walk. Hold **Shift** to run, or to gallop on a horse |
+| **E** | Use what you are beside: a door, a stove, a vehicle, stairs, a bench |
+| **Space** | Jump. Twice to take off, if you can fly; hold to climb |
+| **C** | Sink while flying, or dive while swimming |
+| **T** | Chat with the people near you |
+| **Q**, **R** | Turn the 2D view. **Page Up** and **Page Down** tilt it |
+| Mouse wheel, **+**, **−** | Zoom. **0** resets the camera |
+| **F** | Everything you can do, with search |
+| **?** | The full list of keys |
+
+On a phone the same things are buttons on the screen, and you pinch to zoom.
+
+Walk out of your front door and the town carries on into the country: hills, woods, lakes, rivers, mountains with caves, and the sea. Walking or riding somewhere is the journey, so there is no extra travel time when you arrive. Cars, bikes, scooters and horses stay where you leave them. Buildings have floors, cellars and sometimes a way onto the roof.
+
+## Things to do outdoors
+
+- **Farm.** Dig, sow, water, weed and harvest. Rain helps and neglect shows. *How fast things grow* runs from a week or two to as long as it really takes.
+- **Keep animals.** Feed, brush and pet them, and they come to trust you. Cows give milk, sheep wool and hens eggs. A horse that trusts you can be ridden.
+- **Fish.** Cast from a bank, a beach or a boat. Strike when the float goes under, reel, and let the line run when the fish does.
+- **Swim, dive and take a boat out.** The sea has reefs, kelp, a wreck and drowned ruins. Watch your breath.
+- **Sell what you grow, gather and catch** at grocers and markets.
+
+## Fighting and magic
+
+In Aldermere you can practise with wooden swords in the training yard, learn spells from a healer or an old book, and meet outlaws in the woods.
+
+A fight with an ordinary person can't start by accident: hold **X** beside them to square up, and hitting them is a separate choice. People remember it, and someone may come to ask about it.
+
+You decide how far it goes, when you start a life or later under **Settings → This world**:
+
+| Setting | Choices | To begin with |
+| --- | --- | --- |
+| How far fights go | Training only; real, nobody dies; deadly | Real, nobody dies |
+| Fights with anyone | On or off | On |
+| Losing limbs | On or off | Off |
+| Show blood | On or off | On |
+| Magic | As the world has it, none, rare, common | As the world has it |
+
+## With other people
+
+Friends can live in the same world as you, each in the view they like. See [hosting a world](HOSTING.md).

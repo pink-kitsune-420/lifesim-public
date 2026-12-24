@@ -50,12 +50,16 @@ set-view-sheets/
 !/docs/DESIGN.md
 !/docs/AI-SETUP.md
 !/docs/RELEASE.md
+!/docs/WORLD.md
+!/docs/HOSTING.md
 !/docs/img/
 /docs/img/*
 !/docs/img/screenshot.png
 !/docs/img/character-creator.png
 !/docs/img/mobile-play.png
 !/docs/img/phone-overlay.png
+!/docs/img/world-views.png
+!/docs/img/world-places.png
 
 # Loose planning data can also be exported alongside the source.
 *[Rr][Oo][Aa][Dd][Mm][Aa][Pp]*.[Jj][Ss][Oo][Nn]
