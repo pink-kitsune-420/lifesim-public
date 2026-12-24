@@ -766,9 +766,26 @@
         const t = turnBody(thing, turn);
         const parts = turnedParts(t);
         const across = Math.round(t.yawRad / (Math.PI / 2)) % 2 !== 0;
-        const box = propScreenBox({ x: t.x, y: 0, z: t.z, w: across ? t.d : t.w, d: across ? t.w : t.d, h: t.h }, proj);
+        const box = propScreenBox({ x: t.x, y: t.y, z: t.z, w: across ? t.d : t.w, d: across ? t.w : t.d, h: t.h }, proj);
         if (box.x > cw || box.x + box.w < 0 || box.y > ch || box.y + box.h < 0) return [];
-        layers.push({ z: t.z + 0.01, draw: () => paintParts(ctx, parts, t.x, 0, t.z, proj, look) });
+        // On furniture it is drawn right after it, and fades with it when it stands in front of you.
+        const on = thing.on && turnBox(thing.on, turn);
+        const over = !!on && t.y > 0.9 && on.z > me.z && Math.abs(on.x - me.x) < on.w / 2 + 0.2;
+        layers.push({
+          z: on ? on.z + on.d / 2 + 0.002 + (t.z - on.z) * 0.001 : t.z + 0.01,
+          draw: () => {
+            ctx.save();
+            if (over) ctx.globalAlpha = 0.45;
+            paintParts(ctx, parts, t.x, t.y, t.z, proj, look);
+            ctx.restore();
+          },
+        });
+        // A game set on a table is there to be played.
+        const st = stations.find((q) => q.id === `set:${thing.id}`);
+        if (st && thing.kind === 'item') {
+          stationHits.push({ ...box, target: st });
+          return [];
+        }
         return [{ ...box, target: thing }];
       });
 

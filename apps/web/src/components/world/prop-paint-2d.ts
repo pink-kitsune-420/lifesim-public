@@ -43,7 +43,8 @@ const ordered = new WeakMap<readonly PropPart[], PropPart[]>();
 export function paintOrder(parts: readonly PropPart[]): PropPart[] {
   const cached = ordered.get(parts);
   if (cached) return cached;
-  const E = 0.012;
+  // Furniture is built with small overlaps. Things that stand on it are small themselves, so every step counts.
+  const E = parts.every((p) => Math.abs(p.x) + p.w / 2 < 0.31 && Math.abs(p.z) + p.d / 2 < 0.31) ? 0.0005 : 0.012;
   const left = [...parts].sort((a, b) => a.z + a.d / 2 - (b.z + b.d / 2) || a.y - b.y);
   const before = (a: PropPart, b: PropPart) => {
     const behind = a.z + a.d / 2 <= b.z - b.d / 2 + E;

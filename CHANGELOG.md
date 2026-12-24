@@ -12,6 +12,9 @@ Each mod also carries its own semver in its definition; breaking data changes sh
 - **Top and Side cameras in the 3D world,** with a Chibi switch for small, big-headed characters (on by default for Top).
 - **The world remembers.** Your exact spot, the vehicle you're riding, where you parked and what you put down are saved, and are the same in every view and after loading. Older saves start indoors as before.
 - **Put things down and pick them up again,** indoors or on the street.
+- **Put things on tables and counters.** Desks, tables, worktops, bedside tables and shop counters all have room for things, by size: several small ones or one big one. They stay where you put them, look like what they are, and are saved and shown in every view.
+- **Chess and poker sets are things you own.** Put one on any table and that table is where you play. Homes start with a plain table instead of fixed game tables; pubs and libraries keep theirs. A poker set with chips joins the deck of cards in the shops.
+- **Tables to buy:** a side table, a dining table and a kitchen island.
 - **The same things to do in every view.** Stations, people, doors, your vehicles, dropped things and benches come from one list, with the same reasons when something isn't possible. VN offers them as choices.
 - **Meet on the street in multiplayer.** People playing the same scenario share the same streets, and the 2D views now show other players and companions.
 - **Residents live their day where you can see it.** They walk or take the bus between places, and you can stop them on the way for a word. At each place they cook, eat, work, read, exercise and rest at the furniture meant for it. The new Residents' days option (Full or Simple) turns this off.
@@ -26,6 +29,7 @@ Each mod also carries its own semver in its definition; breaking data changes sh
 
 ### Changed
 
+- **Leaving a doorway no longer takes you through it.** Setting off from a door you're standing in goes where you meant to go.
 - **Rooms look the same in 3D, 2.5D, Side, Top-Down and VN.** One plan furnishes each room to scale, with doors set in walls, clear walkways and furniture that matches its purpose, and every view draws from it. The 3D views gain soft shadows.
 - **Top-Down characters are much larger** and the camera follows you.
 - **The town map puts venues on street fronts** instead of on top of roads, with ordinary buildings between them. AI-painted map tiles need repainting to match.

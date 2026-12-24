@@ -1,7 +1,9 @@
 import { groundPiles, rideCheck, vehicleDefs, vehiclesOf, type OwnedVehicle } from '@lifesim/bundled';
 import type { Game } from '@lifesim/engine';
+import { itemLook } from './item-parts';
 import type { OpenWorld } from './open-world';
 import { DEFAULT_PROP_COLORS, buildProp, hashText, turnParts, type PropPart } from './prop-parts';
+import { surfaceAt } from './surfaces';
 import { RIDES, type RideSpec } from './vehicles';
 import type { InteriorZone } from './world-controller';
 
@@ -14,7 +16,11 @@ export interface LooseThing {
   id: string;
   label: string;
   x: number;
+  /** Height it stands at: 0 on the floor. */
+  y: number;
   z: number;
+  /** The furniture it stands on. */
+  on?: { x: number; z: number; w: number; d: number };
   yawRad: number;
   w: number;
   d: number;
@@ -60,6 +66,7 @@ export function parkedVehicles(game: Game, open: OpenWorld): LooseThing[] {
       id: v.uid,
       label: spec.label,
       x: at.x,
+      y: 0,
       z: at.z,
       yawRad: at.yaw,
       w: spec.w,
@@ -72,7 +79,7 @@ export function parkedVehicles(game: Game, open: OpenWorld): LooseThing[] {
   return out;
 }
 
-/** Things lying on the ground in this room, or anywhere on the street. */
+/** Things put down in this room, on the floor or on the furniture, or anywhere on the street. */
 export function thingsOnGround(game: Game, open: OpenWorld, zone: InteriorZone): LooseThing[] {
   const place = game.player.location;
   const outdoors = zone.kind === 'exterior';
@@ -89,20 +96,26 @@ export function thingsOnGround(game: Game, open: OpenWorld, zone: InteriorZone):
         ? open.nearestFree(door.x + spread.x, door.z + 1 + spread.z, 0.3)
         : zone.clampPosition(zone.bounds.minX * 0.4 + spread.x, zone.bounds.maxZ * 0.3 + spread.z, 0.2);
     }
+    // If the furniture it stood on has gone, it's on the floor.
+    const top = p.up && !outdoors ? surfaceAt(zone.plan, at.x, at.z) : null;
     // Against a wall it ends up in front of it.
-    at = outdoors ? open.nearestFree(at.x, at.z, 0.15) : zone.clampPosition(at.x, at.z, 0.2);
+    if (!top) at = outdoors ? open.nearestFree(at.x, at.z, 0.15) : zone.clampPosition(at.x, at.z, 0.2);
+    const only = p.items.length === 1 && p.items[0]!.qty === 1 ? p.items[0]!.id : null;
+    const look = only ? itemLook(game.content.items.get(only), only) : null;
     return [
       {
-        key: `${p.id}:${at.x.toFixed(1)}:${at.z.toFixed(1)}`,
+        key: `${p.id}:${only}:${at.x.toFixed(2)}:${at.z.toFixed(2)}:${top?.y ?? 0}`,
         kind: 'item' as const,
         id: p.id,
         label: p.items.map((i) => (i.qty > 1 ? `${i.label} ×${i.qty}` : i.label)).join(', ') || 'Something',
         ...at,
-        yawRad: 0,
-        w: 0.42,
-        d: 0.3,
-        h: 0.4,
-        parts: buildProp('parcel', 0.42, 0.3, DEFAULT_PROP_COLORS, h),
+        y: top?.y ?? 0,
+        ...(top ? { on: { x: top.x, z: top.z, w: top.w, d: top.d } } : {}),
+        yawRad: ((p.turns ?? 0) * Math.PI) / 2,
+        w: look?.size ?? 0.42,
+        d: look?.size ?? 0.3,
+        h: look?.h ?? 0.4,
+        parts: look?.parts ?? buildProp('parcel', 0.42, 0.3, DEFAULT_PROP_COLORS, h),
       },
     ];
   });

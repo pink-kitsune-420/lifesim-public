@@ -109,6 +109,10 @@ export interface GroundItem {
   /** Unknown when it was put down in a view without positions. */
   x?: number;
   z?: number;
+  /** On top of the furniture at this spot, rather than on the floor. */
+  up?: true;
+  /** Quarter turns it is set down at. */
+  turns?: number;
 }
 export interface GroundPile extends GroundItem {
   items: { id: Id; label: string; qty: number }[];
@@ -123,6 +127,8 @@ export function groundPiles(game: Game): GroundPile[] {
     items: Object.entries(containers[`ground:${g.id}`] ?? {}).map(([id, qty]) => ({ id, qty, label: game.content.items.get(id)?.label ?? id })),
   }));
 }
+
+export const nextPileId = (game: Game) => String(1 + Math.max(0, ...Object.keys(groundOf(game.world)).map(Number)));
 
 /** Where the player is standing, as far as things on the floor are concerned. */
 function footing(game: Game): Omit<GroundItem, 'id'> {
@@ -147,7 +153,7 @@ export function pilesHere(game: Game): GroundPile[] {
 }
 
 const round2 = (n: number) => Math.round(n * 100) / 100;
-const droppable = (game: Game, item: Id) => {
+export const droppable = (game: Game, item: Id) => {
   const tags = game.content.items.get(item)?.tags ?? [];
   // Clothes have their own places in a room (Room garments).
   return game.content.items.has(item) && !tags.includes('garment') && !tags.includes('outfit');
@@ -240,8 +246,10 @@ export function registerStreet(api: ModApi): void {
       const yaw = worldPositionOf(g.world)?.yaw ?? 0;
       // In front of your feet, not on them.
       if (at.x !== undefined) Object.assign(at, { x: round2(at.x + Math.sin(yaw) * 0.6), z: round2(at.z! + Math.cos(yaw) * 0.6) });
-      const near = pilesHere(g).find((p) => (p.x === undefined ? at.x === undefined : Math.hypot(p.x - (at.x ?? 1e9), p.z! - (at.z ?? 1e9)) < 0.8));
-      const id = near?.id ?? String(1 + Math.max(0, ...Object.keys(groundOf(g.world)).map(Number)));
+      const near = pilesHere(g).find(
+        (p) => !p.up && (p.x === undefined ? at.x === undefined : Math.hypot(p.x - (at.x ?? 1e9), p.z! - (at.z ?? 1e9)) < 0.8),
+      );
+      const id = near?.id ?? nextPileId(g);
       if (!near) g.emit('world.ground.add', { id, ...at });
       transferStorageItem(g, ctx.actor.id, 'person', `ground:${id}`, item);
       g.narrate(`You put down the ${g.content.items.get(item)!.label.toLowerCase()}.`, 'info');

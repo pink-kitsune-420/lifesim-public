@@ -1,10 +1,23 @@
+import { groundPiles } from '@lifesim/mod-core-life';
 import { money, SLOTS, type Game, type ActionOption, type ModApi, type PanelBlock } from '@lifesim/engine';
 
 export const deckItem = 'activities.playing-cards';
 export const boardItem = 'activities.board-set';
+/** Cards and chips: does everything the plain deck does. */
+export const pokerSetItem = 'activities.poker-set';
 export const atHome = (g: Game) => g.player.location === g.player.homeId;
+const counts = (need: string, item: string) => item === need || (need === deckItem && item === pokerSetItem);
+/** Whether a set is at hand: carried, or standing on a table or the floor here. */
+export function hasEquipment(g: Game, id: string): boolean {
+  return (
+    Object.entries(g.player.inventory).some(([item, n]) => n > 0 && counts(id, item)) ||
+    groundPiles(g).some((p) => p.place === g.player.location && p.items.some((i) => counts(id, i.id)))
+  );
+}
+/** The game something put down can be played with, if any. */
+export const gameOfItem = (id: string): 'chess' | 'poker' | null => (id === boardItem ? 'chess' : counts(deckItem, id) ? 'poker' : null);
 export function needsEquipment(g: Game, id: string) {
-  return g.has(g.player.id, id) > 0 || (id === deckItem ? 'You need a deck of playing cards.' : 'You need a chess and checkers set.');
+  return hasEquipment(g, id) || (id === deckItem ? 'You need a deck of playing cards.' : 'You need a chess and checkers set.');
 }
 export function registerEquipment(api: ModApi) {
   api.item({
@@ -12,14 +25,27 @@ export function registerEquipment(api: ModApi) {
     label: 'Deck of playing cards',
     price: 4,
     tags: ['sold:groceries', 'table-game'],
-    description: 'A reusable 52-card deck for solitaire and poker at home.',
+    size: 'small',
+    shape: 'cards',
+    description: 'A reusable 52-card deck for solitaire and poker at home. Put it on a table to play there.',
+  });
+  api.item({
+    id: pokerSetItem,
+    label: 'Poker set',
+    price: 28,
+    tags: ['sold:groceries', 'table-game'],
+    size: 'medium',
+    shape: 'poker-set',
+    description: 'Two decks, a dealer button and a tray of clay chips. Put it on any table and that is the poker table.',
   });
   api.item({
     id: boardItem,
     label: 'Chess and checkers set',
     price: 16,
     tags: ['sold:groceries', 'table-game'],
-    description: 'A folding board with chess pieces and checkers for practice or company at home.',
+    size: 'medium',
+    shape: 'board-game',
+    description: 'A folding board with chess pieces and checkers. Put it on any table and sit down to play.',
   });
   const rows = (opts: ActionOption[]): PanelBlock => ({
     type: 'actions',
@@ -31,7 +57,7 @@ export function registerEquipment(api: ModApi) {
     slot: SLOTS.actionCategory,
     render(g, { viewer }) {
       if (viewer !== g.player.id || !g.place(g.player.location).tags.includes('shop:groceries')) return null;
-      const items = [deckItem, boardItem];
+      const items = [deckItem, pokerSetItem, boardItem];
       const buy = g
         .options(viewer, { action: 'core-life.buy' })
         .filter((o) => items.some((id) => !g.has(viewer, id) && (o.variant === id || o.variant === 'cash:' + id)));
@@ -52,7 +78,7 @@ export function registerEquipment(api: ModApi) {
       if (!home && !g.place(g.player.location).tags.includes('cafe')) return null;
       const blocks: PanelBlock[] = [];
       if (!home) blocks.push({ type: 'text', text: 'The café supplies the deck and boards.' });
-      const missing = [deckItem, boardItem].filter((id) => !g.has(viewer, id));
+      const missing = [deckItem, boardItem].filter((id) => !hasEquipment(g, id));
       if (home && missing.length) {
         const shop =
           Object.values(g.world.places).find((p) => p.tags.includes('shop:groceries') && p.district === g.place(g.player.location).district) ??

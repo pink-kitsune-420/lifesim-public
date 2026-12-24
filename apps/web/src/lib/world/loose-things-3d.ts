@@ -28,9 +28,9 @@ export class LooseThings3D {
     }
     for (const t of list) {
       if (this.built.has(t.key)) continue;
-      const mesh = buildPartsMesh([{ parts: t.parts, x: 0, y: 0, z: 0 }], mats, { bevel: 0.03 });
+      const mesh = buildPartsMesh([{ parts: t.parts, x: 0, y: 0, z: 0 }], mats, { bevel: t.w < 0.5 ? 0.008 : 0.03, ink: t.w > 0.3 });
       mesh.traverse((n) => (n.userData.skipFlat2D = true));
-      mesh.position.set(t.x, 0, t.z);
+      mesh.position.set(t.x, t.y, t.z);
       mesh.rotation.y = t.yawRad;
       this.group.add(mesh);
       this.built.set(t.key, mesh);

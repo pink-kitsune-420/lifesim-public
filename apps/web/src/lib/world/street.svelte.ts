@@ -1,8 +1,9 @@
-import { STREET, stopResident, takeVehicle, vehiclesOf } from '@lifesim/bundled';
+import { putOnSurface, STREET, stopResident, takeVehicle, thingsToPutOn, vehiclesOf, type PutChoice, type Surface } from '@lifesim/bundled';
 import { session } from '../session.svelte';
 import { ui } from '../ui.svelte';
 import { describeDoor, interactablesNear, type Interactable } from './interactables';
 import { rideBlocked, rideSpecOf, type LooseThing } from './street-things';
+import { reachTo } from './surfaces';
 import { availableRides, tripOptions, type RideSpec } from './vehicles';
 import { gameMinutesPerRealSecond } from './world-clock';
 import { recordWorldPosition, type WorldController } from './world-controller';
@@ -35,6 +36,8 @@ export class StreetState {
   speedKmh = $state(0);
   busy = $state(false);
   notice = $state<string | null>(null);
+  /** The table or counter something is being put on, and what could go there. */
+  putting = $state.raw<{ surface: Surface; choices: PutChoice[] } | null>(null);
 
   readonly door = $derived(this.reach.find((i) => i.kind === 'door') ?? null);
   readonly station = $derived(this.reach.find((i) => i.kind === 'station')?.station ?? null);
@@ -59,6 +62,12 @@ export class StreetState {
     const running = session.isLiveClockActive() && !paused && rateMultiplier > 0;
     ctrl.setClock(gameMinutesPerRealSecond(dayLengthMinutes, running ? rateMultiplier : 1), running);
 
+    // Walked away from the table.
+    if (this.putting) {
+      const { surface } = this.putting;
+      const here = ctrl.getSurfaces().includes(surface);
+      if (!here || (!this.everything && reachTo(surface, ctrl.getPlayer().x, ctrl.getPlayer().z) > 1.3)) this.putting = null;
+    }
     if (this.outside !== ctrl.isOutside) this.outside = ctrl.isOutside;
     const ride = ctrl.getRide();
     const riding = ride?.spec.label ?? null;
@@ -163,6 +172,7 @@ export class StreetState {
       const thing = this.ctrl?.getLooseThings().find((t) => t.kind === 'vehicle' && t.id === i.target);
       if (thing && i.spec) this.ride({ spec: i.spec, thing, uid: thing.id, reason: null });
     } else if (i.kind === 'item') void this.pickUp(i.target!);
+    else if (i.kind === 'surface') this.choosePut(i.surface!);
     else if (i.kind === 'seat') this.ctrl?.sitAt(i.x, i.z);
     return true;
   }
@@ -221,6 +231,24 @@ export class StreetState {
     } finally {
       this.busy = false;
     }
+  }
+
+  choosePut(surface: Surface): void {
+    const game = session.game;
+    if (!game) return;
+    const choices = thingsToPutOn(game, surface);
+    this.putting = choices.length ? { surface, choices } : null;
+  }
+
+  /** Put it there, and keep choosing while there is more to put down. */
+  putOn(item: string): void {
+    const { putting, ctrl } = this;
+    if (!putting || !ctrl) return;
+    this.record();
+    session.mutate((g) => {
+      this.notice = putOnSurface(g, putting.surface, item, ctrl.getPlayer());
+    });
+    this.choosePut(putting.surface);
   }
 
   async pickUp(pileId: string): Promise<void> {

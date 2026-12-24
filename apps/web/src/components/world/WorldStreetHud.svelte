@@ -1,10 +1,14 @@
 <script lang="ts">
+  import PutPicker from './PutPicker.svelte';
   import { session } from '../../lib/session.svelte';
   import type { Interactable } from '../../lib/world/interactables';
   import type { StreetState } from '../../lib/world/street.svelte';
 
   // What you can do right here: use what's in reach, go through a door, get about. The same in every walkable view.
   let { street, notice = null, onUse }: { street: StreetState; notice?: string | null; onUse: (thing: Interactable) => void } = $props();
+  // Room for three; putting something down stays on offer beside a table full of things.
+  const top = $derived(street.reach.find((i) => i.kind === 'surface'));
+  const prompts = $derived(top ? [...street.reach.filter((i) => i !== top).slice(0, 2), top] : street.reach.slice(0, 3));
   const going = $derived(street.busy || !!session.timedActivity);
 </script>
 
@@ -23,9 +27,10 @@
       {/each}
     {/if}
   </div>
+  {#if street.putting}<PutPicker {street} />{/if}
   <div class="prompts">
     {#if notice}<div class="notice" role="status">{notice}</div>{/if}
-    {#each street.reach.slice(0, 3) as thing, i (thing.id)}
+    {#each street.putting ? [] : prompts as thing, i (thing.id)}
       <div class="prompt" data-testid={thing.kind === 'door' || thing.kind === 'station' ? `world-${thing.kind}-prompt` : 'world-prompt'}>
         <span>
           <strong>{thing.label}</strong>

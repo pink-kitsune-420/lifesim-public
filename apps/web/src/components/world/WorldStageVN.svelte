@@ -16,6 +16,7 @@
   import { session } from '../../lib/session.svelte';
   import { ui } from '../../lib/ui.svelte';
   import type { Interactable } from '../../lib/world/interactables';
+  import PutPicker from './PutPicker.svelte';
   import { StreetState } from '../../lib/world/street.svelte';
   import { WorldController } from '../../lib/world/world-controller';
   import ModHudOverlay from '../ModHudOverlay.svelte';
@@ -410,7 +411,8 @@
         {/each}
       </div>
     {/if}
-    {#if around.length > 0 && !showHistory}
+    {#if street.putting}<PutPicker {street} compact />{/if}
+    {#if around.length > 0 && !showHistory && !street.putting}
       <div class="vn-around" role="group" aria-label="Around you">
         {#each around as thing (thing.id)}
           <button
@@ -420,7 +422,11 @@
             title={thing.blocked ?? thing.detail}
             onclick={() => use(thing)}
           >
-            {thing.kind === 'way' ? thing.label : `${thing.verb}: ${thing.label}`}
+            {thing.kind === 'way'
+              ? thing.label
+              : thing.kind === 'surface'
+                ? `Put something on the ${thing.label.toLowerCase()}`
+                : `${thing.verb}: ${thing.label}`}
           </button>
         {/each}
       </div>

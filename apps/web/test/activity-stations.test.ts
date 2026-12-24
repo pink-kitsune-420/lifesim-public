@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { BUILTIN_MINIGAMES, BUNDLED_MODS, DEFAULT_MODS, matchOf } from '@lifesim/bundled';
+import { boardItem, BUILTIN_MINIGAMES, BUNDLED_MODS, DEFAULT_MODS, deckItem, matchOf, putOnSurface } from '@lifesim/bundled';
 import { Game, loadMods } from '@lifesim/engine';
 import { WorldController } from '../src/lib/world/world-controller';
 import {
@@ -22,9 +22,17 @@ describe('unified interactive activity & minigame stations', () => {
   it('binds living room furniture stations to chess, poker, and universal minigame mechanics', () => {
     const game = makeTestGame();
     const ctrl = new WorldController(game);
+    // Games are played where a set has been put on a table.
+    for (const item of [boardItem, deckItem]) {
+      game.emit('item.add', { who: game.player.id, item, qty: 1 });
+      const table = ctrl.getSurfaces().find((s) => s.label === 'Table')!;
+      expect(putOnSurface(game, table, item, ctrl.getPlayer())).toBeNull();
+    }
+    ctrl.syncFromGame(false);
     const zone = ctrl.getZone();
     const place = game.world.places[game.player.location]!;
-    const stations = buildRoomActivityStations(place, zone.room, zone);
+    expect(buildRoomActivityStations(place, zone.room, zone).some((s) => s.kind === 'chess' || s.kind === 'poker')).toBe(false);
+    const stations = zone.stations;
     expect(stations.some((s) => s.kind === 'chess')).toBe(true);
     expect(stations.some((s) => s.kind === 'poker')).toBe(true);
     expect(stations.some((s) => s.kind === 'minigame')).toBe(true);

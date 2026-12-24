@@ -18,7 +18,9 @@ export interface DispatchWorldStationOptions {
 export function dispatchWorldStation(worldCtrl: WorldController | null, station: ActivityStation, opts: DispatchWorldStationOptions = {}): void {
   const g = session.game;
   if (!g || !worldCtrl) return;
-  seatActorAtStation(worldCtrl, station);
+  // At a table: take the chair, facing it.
+  if (station.yaw !== undefined && station.posture === 'sit') worldCtrl.sitAt(station.x, station.z, station.yaw);
+  else seatActorAtStation(worldCtrl, station);
   opts.onPosture?.(station.posture);
 
   if (station.kind === 'cooking') {

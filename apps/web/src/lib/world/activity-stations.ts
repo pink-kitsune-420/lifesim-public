@@ -32,6 +32,8 @@ export interface ActivityStation {
   minigameSpec?: MinigameSpec;
   tableId?: string;
   seats: number;
+  /** Which way someone using it faces, when the furniture decides. */
+  yaw?: number;
 }
 
 function minigameForMechanic(mechanic: MinigameMechanic): MinigameSpec {
@@ -296,7 +298,7 @@ export function buildRoomActivityStations(place: Place, room: RoomDef, zone: Int
       seats: 2,
     });
   } else if (isHome) {
-    // Cozy home living space: tuck tables to the side walls, never blocking doorways.
+    // Games are played wherever a set has been put on a table: see `tableGames`.
     add({
       id: `${room.id}:couch-lounge`,
       label: 'Couch Focus & Observation',
@@ -309,30 +311,6 @@ export function buildRoomActivityStations(place: Place, room: RoomDef, zone: Int
       mechanic: 'focus',
       minigameSpec: minigameForMechanic('focus'),
       seats: 2,
-    });
-    add({
-      id: `${room.id}:chess-table`,
-      label: 'Chess Table',
-      kind: 'chess',
-      furnitureType: 'game-table',
-      x: -w * 0.28,
-      z: -d * 0.06,
-      radiusM: 1.35,
-      posture: 'sit',
-      tableId: `${place.id}:${room.id}:board`,
-      seats: 2,
-    });
-    add({
-      id: `${room.id}:card-table`,
-      label: 'Poker & Solitaire Card Table',
-      kind: 'poker',
-      furnitureType: 'card-table',
-      x: w * 0.28,
-      z: -d * 0.06,
-      radiusM: 1.35,
-      posture: 'sit',
-      tableId: `${place.id}:${room.id}:cards`,
-      seats: 4,
     });
   }
 

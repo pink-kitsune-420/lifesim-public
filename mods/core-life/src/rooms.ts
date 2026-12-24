@@ -20,6 +20,7 @@ export function defaultRoomForFurniture(place: Place | undefined, def: { slot: s
     case 'dishwasher':
     case 'pantry':
     case 'fridge':
+    case 'counter':
       return pick('kitchen', 'cook') ?? rooms[0]!.id;
     case 'desk':
       return pick('study', 'bedroom', 'living') ?? rooms[0]!.id;

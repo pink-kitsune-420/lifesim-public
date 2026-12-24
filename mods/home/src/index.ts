@@ -40,6 +40,8 @@ export interface FurnitureDef {
   size?: ItemSize;
   /** Extra home container capacity granted while placed in your home. */
   storage?: { kind: 'closet' | 'fridge' | 'freezer' | 'pantry' | 'general'; capacity: number };
+  /** Which piece of furniture the world views draw, e.g. 'long-table', and its width and depth in metres. Guessed from the name when absent. */
+  look?: { shape: string; w: number; d: number };
 }
 
 const COSY_AT = 3;
@@ -225,6 +227,39 @@ export const home: ModDefinition = {
       'Standing ergonomic desk',
       240,
       'Motorised desk built for long creative and coding sessions (+4 home stash).',
+    );
+    // Tables and counters: somewhere to put things. Each has its own slot, so they can all stand in one home.
+    add(
+      { id: 'side-table', slot: 'side-table', name: 'a small side table', size: 'large', look: { shape: 'side-table', w: 0.5, d: 0.5 } },
+      'Small side table',
+      35,
+      'Room for a lamp, a book and a cup of tea. Things you put on it stay where you leave them.',
+    );
+    add(
+      {
+        id: 'dining-table',
+        slot: 'dining-table',
+        name: 'an oak dining table',
+        decor: 1,
+        size: 'bulky',
+        look: { shape: 'long-table', w: 1.5, d: 0.8 },
+      },
+      'Oak dining table',
+      165,
+      'Seats four. Big enough for dinner and a board game side by side.',
+    );
+    add(
+      {
+        id: 'kitchen-island',
+        slot: 'counter',
+        name: 'a kitchen island',
+        size: 'bulky',
+        storage: { kind: 'pantry', capacity: 6 },
+        look: { shape: 'island', w: 1.3, d: 0.65 },
+      },
+      'Kitchen island',
+      230,
+      'A free-standing counter with cupboards under it (+6 home pantry space). Plenty of worktop.',
     );
     add(
       { id: 'cookware-set', slot: 'kitchen', name: 'a cast-iron cookware set', mealBonus: 1.2, size: 'medium' },

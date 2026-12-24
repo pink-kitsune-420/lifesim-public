@@ -1,5 +1,17 @@
-import { atHome, boardItem, deckItem, doorClosed, needsEquipment, rideFare, roomsOfPlace, STREET } from '@lifesim/bundled';
+import {
+  atHome,
+  boardItem,
+  deckItem,
+  doorClosed,
+  needsEquipment,
+  rideFare,
+  thingsToPutOn,
+  roomsOfPlace,
+  STREET,
+  type Surface,
+} from '@lifesim/bundled';
 import { formatMoney, type Game } from '@lifesim/engine';
+import { reachTo } from './surfaces';
 import type { ActivityStation } from './activity-stations';
 import type { OutdoorDoor } from './open-world';
 import { rideBlocked } from './street-things';
@@ -10,7 +22,7 @@ import type { WorldPortal } from './world-interfaces';
 /** Something the player can do right here. Every view offers this same list, whatever it draws. */
 export interface Interactable {
   id: string;
-  kind: 'door' | 'way' | 'station' | 'person' | 'vehicle' | 'item' | 'seat';
+  kind: 'door' | 'way' | 'station' | 'person' | 'vehicle' | 'item' | 'seat' | 'surface';
   label: string;
   detail?: string;
   /** What the button says. */
@@ -24,6 +36,7 @@ export interface Interactable {
   station?: ActivityStation;
   portal?: WorldPortal;
   spec?: RideSpec;
+  surface?: Surface;
 }
 
 /** What a game table still needs, matching the rules of the Actions menu. */
@@ -49,7 +62,7 @@ export function describeDoor(game: Game, door: OutdoorDoor, ctrl: WorldControlle
   return { ...base, detail: closed ?? (fare > 0 ? `${ride!.spec.label} so far: ${formatMoney(fare)}` : 'Open'), blocked: closed };
 }
 
-const REACH = { person: 1.9, station: 1.55, item: 1.5, seat: 1.5 } as const;
+const REACH = { person: 1.9, station: 1.55, item: 1.5, seat: 1.5, surface: 0.85 } as const;
 
 /**
  * What can be used from where the player stands, nearest first. With `everything`, the whole room counts as in
@@ -93,7 +106,7 @@ export function interactablesNear(game: Game, ctrl: WorldController, everything 
         id: `station:${st.id}`,
         kind: 'station',
         label: st.label,
-        verb: 'Use',
+        verb: st.id.startsWith('set:') ? 'Play' : 'Use',
         x: st.x,
         z: st.z,
         blocked: stationBlocked(game, st),
@@ -123,6 +136,24 @@ export function interactablesNear(game: Game, ctrl: WorldController, everything 
         spec: t.spec,
       });
   }
+  // The nearest top to put things on, while there is something in hand to put there.
+  if (!outdoors) {
+    const tops = ctrl.getSurfaces().map((s) => ({ s, gap: reachTo(s, me.x, me.z) }));
+    const near = tops.filter((t) => t.gap <= reach(REACH.surface)).sort((a, b) => a.gap - b.gap);
+    if (near.length && thingsToPutOn(game, near[0]!.s).length)
+      for (const { s } of everything ? near : near.slice(0, 1))
+        out.push({
+          id: `surface:${s.id}`,
+          kind: 'surface',
+          label: s.label,
+          verb: 'Put something on',
+          x: s.x,
+          z: s.z,
+          blocked: null,
+          target: s.id,
+          surface: s,
+        });
+  }
   if (outdoors && !everything && me.posture === 'stand')
     for (const o of ctrl
       .getOpenWorld()
@@ -132,7 +163,9 @@ export function interactablesNear(game: Game, ctrl: WorldController, everything 
       if (o.kind === 'bench' && far(o) <= REACH.seat && !zone.stations.some((s) => Math.hypot(s.x - o.x, s.z - o.z) < 1.2))
         out.push({ id: `seat:${o.id}`, kind: 'seat', label: 'Bench', verb: 'Sit', x: o.x, z: o.z, blocked: null });
 
-  // Doors first: it's what you walked up for. Then whatever is closest.
-  const rank = (i: Interactable) => (i.kind === 'door' && !everything ? -100 : 0) + far(i);
+  // Doors first: it's what you walked up for. Then whatever is closest. Where you choose from a list, things to
+  // do come before things to pick up.
+  const order = { station: 0, person: 0, way: 0, seat: 0, vehicle: 0, door: 0, surface: 100, item: 200 } as const;
+  const rank = (i: Interactable) => (everything ? order[i.kind] : i.kind === 'door' ? -100 : i.kind === 'surface' ? 50 : 0) + far(i);
   return out.sort((a, b) => rank(a) - rank(b));
 }

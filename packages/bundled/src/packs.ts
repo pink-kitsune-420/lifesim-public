@@ -174,6 +174,11 @@ export function packToMod(json: unknown): PackResult {
     if (raw.minutes !== undefined)
       num(raw.minutes, 1, 600) !== undefined ? (item.minutes = raw.minutes as number) : err(`${where}.minutes`, 'must be 1–600');
     if (typeof raw.description === 'string') item.description = raw.description;
+    if (raw.size !== undefined)
+      ['tiny', 'small', 'medium', 'large', 'bulky'].includes(raw.size as string)
+        ? (item.size = raw.size as ItemDef['size'])
+        : err(`${where}.size`, 'must be tiny, small, medium, large or bulky');
+    if (raw.shape !== undefined) str(raw.shape) ? (item.shape = str(raw.shape)) : err(`${where}.shape`, 'must be text');
     if (raw.effects !== undefined) {
       if (!isObj(raw.effects)) err(`${where}.effects`, 'must be an object');
       else {

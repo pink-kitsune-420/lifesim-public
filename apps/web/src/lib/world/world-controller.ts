@@ -7,6 +7,8 @@ import {
   parkVehicle,
   pinTownPlan,
   roomFurniture,
+  groundPiles,
+  type Surface,
   roomsOfPlace,
   setWorldPosition,
   settleStreet,
@@ -26,6 +28,7 @@ import { actPerch, type Perch } from './perches';
 import { roomForAct, type ActPlace } from './player-act';
 import { Residents } from './residents';
 import { buildScenePlan, type ScenePlan } from './scene-plan';
+import { surfacesOf, tableGames } from './surfaces';
 import { parkedVehicles, rideSpecOf, thingsOnGround, type LooseThing } from './street-things';
 import { RIDES, stepRide, type RideSpec, type RideState } from './vehicles';
 import type { WorldAABB, WorldPortal, ZoneProvider } from './world-interfaces';
@@ -381,6 +384,8 @@ export class WorldController {
   private walkWaypoints: { x: number; z: number }[] = [];
   private portalCooldownSec = 0;
   private zoneKey = '';
+  /** The room without what was put on its tables, and what that was worked out from. */
+  private bare: { zone: InteriorZone; ground: unknown; items: unknown } | null = null;
   private readonly outside: OutsideState;
   /** Game minutes per second of movement, and whether the game's own clock is counting them. */
   private clock = { minutesPerSecond: 0.2, running: true };
@@ -444,7 +449,7 @@ export class WorldController {
   getLooseThings(): readonly LooseThing[] {
     const { flags } = this.game.world;
     const mine = this.outside.active ? vehiclesOf(this.game, this.game.player.id) : null;
-    const key = [this.zone.zoneId, flags.groundItems, flags.containers, mine, this.outside.open.version];
+    const key = [this.zone.zoneId, this.zone.plan, flags.groundItems, flags.containers, mine, this.outside.open.version];
     if (!this.loose || key.some((k, i) => k !== this.loose!.key[i])) {
       const { open } = this.outside;
       open.parked = [];
@@ -567,9 +572,9 @@ export class WorldController {
   }
 
   /** Sit on a bench or anything else out here. */
-  sitAt(x: number, z: number): void {
+  sitAt(x: number, z: number, yawRad = 0): void {
     this.walkWaypoints = [];
-    Object.assign(this.player, { x, z, yawRad: 0, vx: 0, vz: 0, posture: 'sit' as const, locomotion: 'idle' as const });
+    Object.assign(this.player, { x, z, yawRad, vx: 0, vz: 0, posture: 'sit' as const, locomotion: 'idle' as const });
   }
 
   /** Go out of the front door onto the street. False when the place isn't on the map. */
@@ -732,7 +737,9 @@ export class WorldController {
     if (key !== this.zoneKey) {
       this.zone = buildInteriorZone(place, room, fpRoom, owned);
       this.zoneKey = key;
+      this.bare = null;
     }
+    this.setTables();
     this.player.roomId = room.id;
     if (roomChanged) this.acting = null;
 
@@ -754,6 +761,22 @@ export class WorldController {
     this.residents.syncRoom(place.id, this.zone, (from, to) => this.pathBetween(from, to));
   }
 
+  /** A chess set on a table is somewhere to play chess, until it's picked up again. */
+  private setTables(): void {
+    const { groundItems: ground, containers: items } = this.game.world.flags;
+    if (this.bare && this.bare.ground === ground && this.bare.items === items) return;
+    const zone = this.bare?.zone ?? this.zone;
+    this.bare = { zone, ground, items };
+    const here = groundPiles(this.game).filter((p) => p.up && p.place === this.game.player.location && p.room === zone.room.id);
+    const games = tableGames(zone, here);
+    this.zone = games.length ? { ...zone, stations: [...zone.stations, ...games] } : zone;
+  }
+
+  /** The tables, counters and other tops in this room. */
+  getSurfaces(): readonly Surface[] {
+    return surfacesOf(this.zone.plan);
+  }
+
   /** The street around the player, shaped like a room so every stage can use it the same way. */
   private syncOutside(place: Place, snap: boolean): void {
     const out = this.outside;
@@ -762,6 +785,7 @@ export class WorldController {
       if (out.open.blocked(this.player.x, this.player.z, 0.3)) snap = true;
     }
     this.zoneKey = '';
+    this.bare = null;
     if (snap || this.zone?.kind !== 'exterior') {
       this.walkWaypoints = [];
       Object.assign(this.player, {
@@ -869,6 +893,7 @@ export class WorldController {
 
     if (this.outside.active && this.outside.ride) return this.stepVehicle(this.outside.ride, input, dt);
     const street = this.outside.active;
+    const before = { x: this.player.x, z: this.player.z };
     const mx = input.moveX ?? 0;
     const mz = input.moveZ ?? 0;
     const manualMag = Math.hypot(mx, mz);
@@ -980,7 +1005,9 @@ export class WorldController {
     let portalTriggered: WorldPortal | null = null;
     if (!street && this.portalCooldownSec <= 0 && moved) {
       for (const portal of this.zone.portals) {
-        if (Math.hypot(this.player.x - portal.x, this.player.z - portal.z) <= portal.radiusM) {
+        const gap = Math.hypot(this.player.x - portal.x, this.player.z - portal.z);
+        // Walking out of a doorway you're standing in isn't going through it.
+        if (gap <= portal.radiusM && gap < Math.hypot(before.x - portal.x, before.z - portal.z)) {
           portalTriggered = portal;
           this.portalCooldownSec = 1.25;
           onPortal?.(portal);

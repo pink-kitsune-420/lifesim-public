@@ -14,7 +14,7 @@ import { rematchGreeting, learnResidentName, rememberEncounter } from '@lifesim/
 import { registerEquipment, atHome, boardItem, needsEquipment } from './game-equipment';
 import { registerSolitaire, solitaireResume } from './solitaire';
 import { pokerResume, registerPoker } from './poker-table';
-export { atHome, needsEquipment, boardItem, deckItem } from './game-equipment';
+export { atHome, needsEquipment, hasEquipment, gameOfItem, boardItem, deckItem, pokerSetItem } from './game-equipment';
 export { startPoker } from './poker-table';
 export { pokerNames } from './poker';
 export { pokerVisit } from './poker-conversation';

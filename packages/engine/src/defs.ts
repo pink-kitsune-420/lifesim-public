@@ -56,6 +56,8 @@ export interface ItemDef {
   tags: string[];
   /** Physical carry size tier for pockets, bags, trunks, and home storage. */
   size?: ItemSize;
+  /** What it looks like when put down: a shape the views know, e.g. 'board-game', 'cards', 'book', 'mug', 'bottle', 'box'. Guessed from tags when absent. */
+  shape?: string;
   /** Approximate physical weight in kilograms (used for carry fatigue). */
   weightKg?: number;
   /** Time to use or eat it. */

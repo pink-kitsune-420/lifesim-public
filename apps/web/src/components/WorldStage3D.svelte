@@ -228,6 +228,7 @@
     street.notice = null;
   });
   let stations: readonly ActivityStation[] = [];
+  let builtPlan: unknown = null;
   let pendingStationId: string | null = null;
   let pendingPortalId: string | null = null;
   let hoveredTarget = $state<{ label: string; x: number; y: number } | null>(null);
@@ -448,6 +449,7 @@
     const place = session.game.world.places[session.game.player.location];
     if (!place) return;
     builtZoneId = zone.zoneId;
+    builtPlan = zone.plan;
     activeRoomId = zone.room.id;
     stations = zone.stations;
     const look: WorldLook = {
@@ -760,10 +762,16 @@
       );
     }
     for (const t of worldCtrl.getLooseThings()) {
-      proj.set(t.x, t.h / 2, t.z).project(activeCam);
+      proj.set(t.x, t.y + t.h / 2, t.z).project(activeCam);
       if (proj.z < -1 || proj.z > 1) continue;
       const sx = (proj.x * 0.5 + 0.5) * rect.width;
       const sy = (-proj.y * 0.5 + 0.5) * rect.height;
+      // A game set on a table is there to be played.
+      const st = t.kind === 'item' && stations.find((q) => q.id === `set:${t.id}`);
+      if (st) {
+        consider({ kind: 'station', id: st.id, label: st.label, x: st.x, z: st.z, dist: Math.hypot(px - sx, py - sy), station: st }, 40);
+        continue;
+      }
       consider({ kind: 'thing', id: `${t.kind}:${t.id}`, label: t.label, x: t.x, z: t.z, dist: Math.hypot(px - sx, py - sy) }, 40);
     }
     return best;
@@ -1076,7 +1084,8 @@
         scene.fog.near = outdoors ? 45 : 399;
         if (scene.background instanceof THREE.Color) scene.fog.color.copy(scene.background);
       }
-      if (zone.zoneId !== builtZoneId) {
+      stations = zone.stations;
+      if (zone.zoneId !== builtZoneId || (zone.plan && zone.plan !== builtPlan)) {
         rebuildRoomGeometry();
         styleDirty = true;
       }

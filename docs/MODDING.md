@@ -49,7 +49,7 @@ reported).
 
 | Section | Fields |
 |---|---|
-| `items[]` | `id`, `label`, `price`, `tags` (`food`, `snack`, `served`, `groceries`, `sold:<shop>`, `carry:<n>`: hold at most n; default 6, furniture 1, served items no limit), `minutes`, `effects: { stats: { "need.food": 20 }, condition: { id, hours } }`, `description` |
+| `items[]` | `id`, `label`, `price`, `tags` (`food`, `snack`, `served`, `groceries`, `sold:<shop>`, `carry:<n>`: hold at most n; default 6, furniture 1, served items no limit), `minutes`, `effects: { stats: { "need.food": 20 }, condition: { id, hours } }`, `description`, `size` (`tiny`, `small`, `medium`, `large`, `bulky`: how much room it takes in bags and on tables), `shape` (what it looks like when put down: `board-game`, `cards`, `poker-set`, `book`, `mug`, `bottle`, `plate`, `fruit`, `bag`, `plant`, `lamp`, `crate`, `box`; guessed from tags and name when left out) |
 | `texts` | `"served.<item id>": ["a line", "another line"]`: what the player reads after a served item |
 | `places[]` | `id`, `name`, `district` (one the setting has), `kind`, `tags`, `hours: { open, close, days }`, `description`, `public` (default true), `hidden`, `ambience: [{ from, to, text }]` |
 | `people[]` | `id`, `name`, `descriptor` (how strangers see them), `pronouns` (`she`/`he`/`they`), `age`, `traits`, `home`, `bio`, `facts`, `secrets`, `money: { income, rent, savings }` (weekly), `routine: [{ days, from, to, at, doing, busy }]` |

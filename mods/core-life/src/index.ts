@@ -17,6 +17,7 @@ import { registerTownsfolk } from './townsfolk';
 import { registerStreet } from './street';
 export * from './rooms';
 export * from './street';
+export * from './surfaces';
 export * from './living';
 import {
   absorbNutrients,

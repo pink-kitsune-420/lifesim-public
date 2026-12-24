@@ -38,6 +38,9 @@ export type PropKind =
   | 'chair'
   | 'stool'
   | 'table'
+  | 'long-table'
+  | 'side-table'
+  | 'island'
   | 'game-table'
   | 'card-table'
   | 'kitchen-unit'
@@ -141,7 +144,7 @@ export function hashText(text: string): number {
   return h >>> 0;
 }
 
-const box = (x: number, y: number, z: number, w: number, h: number, d: number, c: string, glow?: boolean): PropPart => ({
+export const box = (x: number, y: number, z: number, w: number, h: number, d: number, c: string, glow?: boolean): PropPart => ({
   s: 'box',
   x,
   y,
@@ -152,7 +155,7 @@ const box = (x: number, y: number, z: number, w: number, h: number, d: number, c
   c,
   ...(glow ? { glow } : {}),
 });
-const cyl = (x: number, y: number, z: number, dia: number, h: number, c: string, taper = 1, glow?: boolean): PropPart => ({
+export const cyl = (x: number, y: number, z: number, dia: number, h: number, c: string, taper = 1, glow?: boolean): PropPart => ({
   s: 'cyl',
   x,
   y,
@@ -164,7 +167,7 @@ const cyl = (x: number, y: number, z: number, dia: number, h: number, c: string,
   taper,
   ...(glow ? { glow } : {}),
 });
-const ball = (x: number, y: number, z: number, dia: number, c: string, squash = 1): PropPart => ({
+export const ball = (x: number, y: number, z: number, dia: number, c: string, squash = 1): PropPart => ({
   s: 'ball',
   x,
   y,
@@ -194,6 +197,10 @@ function shelfRow(w: number, y: number, z: number, maxH: number, rnd: () => numb
   }
   return out;
 }
+
+/** Furniture a home can own that says itself what it looks like. */
+const OWNABLE = ['table', 'long-table', 'side-table', 'island', 'coffee-table', 'desk', 'cabinet', 'bookcase'] as const satisfies readonly PropKind[];
+export const isOwnableShape = (shape: string): shape is (typeof OWNABLE)[number] => (OWNABLE as readonly string[]).includes(shape);
 
 /** Build one prop to a footprint of `w` by `d` metres. */
 export function buildProp(kind: PropKind, w: number, d: number, colors: PropColors = DEFAULT_PROP_COLORS, seed = 1): PropPart[] {
@@ -243,8 +250,8 @@ export function buildProp(kind: PropKind, w: number, d: number, colors: PropColo
       return [
         ...legs(w, d, 0.36, woodDark),
         box(0, 0.36, 0, w, 0.06, d, wood),
-        box(-w * 0.2, 0.42, 0, 0.26, 0.04, 0.19, '#4f7ea8'),
-        cyl(w * 0.22, 0.42, 0.02, 0.09, 0.1, trim),
+        box(-w * 0.36, 0.42, 0, 0.24, 0.04, 0.19, '#4f7ea8'),
+        cyl(w * 0.4, 0.42, 0.02, 0.09, 0.1, trim),
       ];
     case 'tv':
       return [
@@ -299,9 +306,26 @@ export function buildProp(kind: PropKind, w: number, d: number, colors: PropColo
         cyl(0, 0, 0, w * 0.5, 0.04, DARK),
         cyl(0, 0.04, 0, 0.08, 0.68, DARK),
         cyl(0, 0.71, 0, Math.min(w, d), 0.045, wood),
-        cyl(-0.12, 0.755, 0.06, 0.08, 0.09, trim),
-        cyl(0.14, 0.755, -0.04, 0.17, 0.02, trim),
+        // At the edges, where people sit: the middle is free for whatever is put there.
+        cyl(-0.27, 0.755, 0.06, 0.08, 0.09, trim),
+        cyl(0.27, 0.755, -0.05, 0.13, 0.02, trim),
       ];
+    case 'long-table':
+      return [...legs(w, d, 0.7, woodDark, 0.07), box(0, 0.62, 0, w - 0.16, 0.08, d - 0.16, woodDark), box(0, 0.7, 0, w, 0.05, d, wood)];
+    case 'side-table':
+      return [...legs(w, d, 0.52, woodDark, 0.045), box(0, 0.2, 0, w - 0.08, 0.03, d - 0.08, wood), box(0, 0.52, 0, w, 0.04, d, wood)];
+    case 'island': {
+      const n = Math.max(2, Math.round(w / 0.45));
+      const parts = [
+        box(0, 0, 0, w - 0.06, 0.08, d - 0.06, DARK),
+        box(0, 0.08, 0, w, 0.79, d, accent),
+        box(0, 0.87, 0, w + 0.08, 0.05, d + 0.08, STONE),
+      ];
+      for (const side of [-1, 1])
+        for (let i = 0; i < n; i++)
+          parts.push(box(-w / 2 + (i + 0.5) * (w / n), 0.14, (side * d) / 2, w / n - 0.05, 0.66, 0.02, shade(accent, 0.12)));
+      return parts;
+    }
     case 'game-table': {
       const parts = [cyl(0, 0, 0, w * 0.5, 0.05, woodDark), cyl(0, 0.05, 0, 0.1, 0.63, woodDark), box(0, 0.68, 0, w, 0.06, d, wood)];
       const cell = (Math.min(w, d) * 0.78) / 8;
@@ -543,8 +567,8 @@ export function buildProp(kind: PropKind, w: number, d: number, colors: PropColo
         box(0, 0, 0, w, 0.5, d, wood),
         box(0, 0.27, d / 2, w - 0.07, 0.18, 0.02, shade(wood, 0.15)),
         box(0, 0.05, d / 2, w - 0.07, 0.18, 0.02, shade(wood, 0.15)),
-        cyl(0, 0.5, 0, 0.1, 0.16, accent),
-        cyl(0, 0.64, 0, 0.24, 0.17, '#fbe3ae', 0.65, true),
+        cyl(0.11, 0.5, -0.07, 0.1, 0.16, accent),
+        cyl(0.11, 0.64, -0.07, 0.21, 0.17, '#fbe3ae', 0.65, true),
       ];
     case 'wardrobe':
       return [

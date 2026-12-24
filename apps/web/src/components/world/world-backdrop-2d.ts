@@ -41,7 +41,9 @@ export function paintVnBackdrop(
       if (p.kind === 'floor-lamp' || p.kind === 'pendant') lamps.push({ x: px(proj, p.x), y: py(proj, p.y + p.h * 0.85, p.z), r: 2.4 * s });
     }
     // The front of the room is behind the speakers, so what lies there is shown along the back.
-    for (const t of things) paintParts(ctx, turnedParts(t), t.x, 0, Math.min(t.z, minZ + 1.6), proj, look);
+    for (const t of things)
+      if (!t.on) paintParts(ctx, turnedParts(t), t.x, 0, Math.min(t.z, minZ + 1.6), proj, look);
+      else if (t.on.z < minZ + 1.6) paintParts(ctx, turnedParts(t), t.x, t.y, t.z, proj, look);
   } else {
     const s = height / 6.4;
     const proj: Projection2D = { s, kz: 0.3, ky: 1, ox: width / 2 - at.x * s, oy: height * 0.8 - at.z * s * 0.3 };

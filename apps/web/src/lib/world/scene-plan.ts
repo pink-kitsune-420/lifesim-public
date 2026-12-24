@@ -1,6 +1,16 @@
 import type { Place, RoomDef } from '@lifesim/engine';
 import type { ActivityStation } from './activity-stations';
-import { DEFAULT_PROP_COLORS, buildProp, hashText, seededRandom, turnParts, type PropColors, type PropKind, type PropPart } from './prop-parts';
+import {
+  DEFAULT_PROP_COLORS,
+  buildProp,
+  hashText,
+  seededRandom,
+  turnParts,
+  type PropColors,
+  type PropKind,
+  type PropPart,
+  isOwnableShape,
+} from './prop-parts';
 import { ROOM_THEME_PRESETS, resolveRoomTemplateKind, type RoomTemplateKind, type RoomThemePalette } from './room-themes';
 import type { WorldAABB, WorldPortal } from './world-interfaces';
 
@@ -45,7 +55,7 @@ export interface ScenePlanInput {
   /** Furniture the room layout already reserves floor for. */
   fixtures: readonly { type: string; x: number; z: number; w: number; d: number }[];
   /** Furniture the player owns and placed in this room. */
-  owned?: readonly { id: string; slot: string; name: string }[];
+  owned?: readonly { id: string; slot: string; name: string; def?: { look?: { shape: string; w: number; d: number } } }[];
 }
 
 const THEME_COLORS: Partial<Record<RoomTemplateKind, Partial<PropColors>>> = {
@@ -258,6 +268,26 @@ export function buildScenePlan(input: ScenePlanInput): ScenePlan {
       }
     }
   };
+  // Somewhere to eat, play or put things down.
+  const homely = templateKind === 'living' && (place.kind === 'home' || place.tags.includes('home'));
+  const starterTable = () => {
+    for (const [fx, fz] of [
+      [0.8, 0.46],
+      [0.2, 0.46],
+      [0.82, 0.62],
+      [0.18, 0.66],
+      [0.78, 0.78],
+      [0.24, 0.8],
+    ] as const) {
+      // prettier-ignore
+      const t = fit('table', minX + W * fx, minZ + D * fz, 0.8, 0.8);
+      if (!t) continue;
+      // Front and back, or at the sides where that's where the room is.
+      const ends = [-1, 1].filter((out) => fit('chair', t.x, t.z + out * 0.64, 0.42, 0.42, { turns: out > 0 ? 2 : 0, solid: false }));
+      if (ends.length < 2) for (const out of [-1, 1]) fit('chair', t.x + out * 0.64, t.z, 0.42, 0.42, { turns: out > 0 ? 3 : 1, solid: false });
+      return;
+    }
+  };
   const k = room.kind;
   if (kitchen) {
     fit('fridge', maxX - 0.42, backZ(0.7), 0.76, 0.7);
@@ -273,6 +303,7 @@ export function buildScenePlan(input: ScenePlanInput): ScenePlan {
     back('bookcase', 0.72, 1.1, 0.32) ?? back('bookcase', 0.8, 0.8, 0.32);
     back('floor-lamp', 0.17, 0.3, 0.3);
     fit('coffee-table', minX + W * 0.5, minZ + D * 0.62, 1, 0.55);
+    if (homely) starterTable();
   } else if (templateKind === 'bedroom') {
     const bed = props.find((p) => p.kind === 'bed');
     if (bed) fit('nightstand', bed.x - bed.w / 2 - 0.3, backZ(0.4), 0.44, 0.4);
@@ -344,8 +375,47 @@ export function buildScenePlan(input: ScenePlanInput): ScenePlan {
     side('crates', 'left', 0.6, 1.2, 0.8);
   }
 
-  // Things the player bought: always shown, in the first free stretch of wall.
+  // Tables, counters and whatever else says what it looks like: near a wall if it can, otherwise out in the room.
+  const stand = (kind: PropKind, w: number, d: number): PlacedProp | null => {
+    const chairs = kind === 'long-table';
+    let best: PlacedProp | null = null;
+    let most = -1;
+    for (const turns of [0, 1])
+      for (let fz = 0.12; fz <= 0.9; fz += 0.06)
+        for (let fx = 0.08; fx <= 0.93; fx += 0.05) {
+          const p = make(kind, minX + W * fx, minZ + D * fz, w, d, { turns });
+          // A gap to walk through, or flat against the wall.
+          const wide = make(kind, p.x, p.z, w + 0.5, d + (chairs ? 0.9 : 0.5), { turns });
+          const roomy = !props.some((q) => !q.wall && q.y === 0 && q.solid && overlap(wide.x, wide.z, wide.w, wide.d, q.x, q.z, q.w, q.d));
+          const atWall = Math.min(p.x - p.w / 2 - minX, maxX - p.x - p.w / 2, p.z - p.d / 2 - minZ);
+          const score = (roomy ? 2 : 0) + (kind === 'side-table' ? 1 - Math.min(1, atWall) : 1 - Math.hypot(fx - 0.5, fz - 0.6));
+          if (score > most && clear(p)) [best, most] = [p, score];
+        }
+    if (!best) return null;
+    props.push(best);
+    if (chairs)
+      for (const [along, out] of [
+        [-0.24, -1],
+        [0.24, -1],
+        [-0.24, 1],
+        [0.24, 1],
+      ] as const) {
+        // prettier-ignore
+        const [dx, dz] = [along * w, out * (d / 2 + 0.24)];
+        if (best.turns) fit('chair', best.x + dz, best.z + dx, 0.42, 0.42, { turns: out > 0 ? 3 : 1, solid: false });
+        else fit('chair', best.x + dx, best.z + dz, 0.42, 0.42, { turns: out > 0 ? 2 : 0, solid: false });
+      }
+    return best;
+  };
+  // The biggest first, while there is most room.
+  const looks = owned.flatMap(({ def }) => (def?.look ? [def.look] : [])).sort((a, b) => b.w * b.d - a.w * a.d);
+  for (const { shape, w, d } of looks) if (isOwnableShape(shape)) stand(shape, w, d);
+  // A second small table, until there is a proper one.
+  if (homely && !props.some((p) => p.kind === 'long-table')) starterTable();
+
+  // Other things the player bought: always shown, in the first free stretch of wall.
   for (const item of owned) {
+    if (item.def?.look && isOwnableShape(item.def.look.shape)) continue;
     const t = `${item.slot} ${item.name}`.toLowerCase();
     const kind: PropKind = /bed|mattress/.test(t)
       ? 'bed'
