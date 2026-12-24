@@ -38,7 +38,7 @@ import { Residents } from './residents';
 import { resolveRoomTemplateKind, roomTheme } from './room-themes';
 import { buildScenePlan, propColorsFor, type ScenePlan } from './scene-plan';
 import { surfacesOf, tableGames } from './surfaces';
-import { mountSpec, parkedVehicles, rideSpecOf, thingsOnGround, type LooseThing } from './street-things';
+import { mountSpec, parkedVehicles, rideSpecOf, roofHatch, thingsOnGround, type LooseThing } from './street-things';
 import { Height, type AirInput } from './leaving-ground';
 import { carBoxes, streetMovers, trafficOf, type StreetMover } from './street-traffic';
 import { coatNear } from './animal-body';
@@ -629,12 +629,12 @@ export class WorldController {
   getLooseThings(): readonly LooseThing[] {
     const { flags } = this.game.world;
     const mine = this.outside.active ? vehiclesOf(this.game, this.game.player.id) : null;
-    const key = [this.zone.zoneId, this.zone.plan, flags.groundItems, flags.containers, mine, this.outside.open.version];
+    const key = [this.zone.zoneId, this.zone.plan, flags.groundItems, flags.containers, mine, this.outside.open.version, this.game.player.location];
     if (!this.loose || key.some((k, i) => k !== this.loose!.key[i])) {
       const { open } = this.outside;
       open.parked = [];
       const vehicles = mine ? parkedVehicles(this.game, open) : [];
-      this.loose = { key, list: [...vehicles, ...thingsOnGround(this.game, open, this.zone)] };
+      this.loose = { key, list: [...vehicles, ...thingsOnGround(this.game, open, this.zone), ...this.hatchOutside()] };
       // Cars are in the way; bikes lean against something.
       open.parked = vehicles
         .filter((v) => v.w > 1)
@@ -862,21 +862,79 @@ export class WorldController {
     Object.assign(this.player, { x, z, yawRad, vx: 0, vz: 0, posture: 'sit' as const, locomotion: 'idle' as const });
   }
 
+  /** The ladder in this room to a hatch in the roof; or, up on that roof, the hatch back in. */
+  getHatch(): { x: number; z: number; room: RoomDef } | null {
+    const place = this.game.world.places[this.game.player.location];
+    const room = place && roomsOfPlace(place).find((r) => r.tags?.includes('roof'));
+    if (!room) return null;
+    if (this.outside.active) {
+      if (this.outside.up < 2.5) return null;
+      const roof = this.roof(place.id);
+      return roof && Math.abs(roof.up - this.outside.up) < 0.5 ? { x: roof.x, z: roof.z, room } : null;
+    }
+    const ladder = this.zone.room.id === room.id && this.zone.plan?.props.find((p) => p.kind === 'ladder');
+    return ladder && this.roof(place.id) ? { x: ladder.x, z: ladder.z, room } : null;
+  }
+
+  private hatchOutside(): LooseThing[] {
+    const place = this.outside.active ? this.game.world.places[this.game.player.location] : null;
+    const at = place && roomsOfPlace(place).some((r) => r.tags?.includes('roof')) && this.roof(place.id);
+    return at ? [roofHatch({ x: at.x, y: this.outside.open.groundAt(at.x, at.z) + at.up, z: at.z })] : [];
+  }
+
+  private roofAt: { key: string; at: ReturnType<OpenWorld['roofOf']> } | null = null;
+  private roof(placeId: string): ReturnType<OpenWorld['roofOf']> {
+    const key = `${placeId}:${this.outside.open.version}`;
+    if (this.roofAt?.key !== key) this.roofAt = { key, at: this.outside.open.roofOf(placeId) };
+    return this.roofAt.at;
+  }
+
+  /** Up the ladder onto the roof, or down through the hatch. */
+  useHatch(): boolean {
+    const hatch = this.getHatch();
+    if (!hatch) return false;
+    if (this.outside.active) {
+      if (!this.enterRoomById(hatch.room.id)) this.goInside(hatch.room.id);
+      const ladder = this.getHatch();
+      if (ladder) Object.assign(this.player, this.zone.clampPosition(ladder.x, ladder.z + 0.8), { posture: 'stand' as const, yawRad: 0 });
+      this.height.place(this.groundAt(this.player.x, this.player.z));
+      this.showHeight();
+      this.noteInside();
+      return true;
+    }
+    const { x, z: middle, up } = this.roof(this.game.player.location)!;
+    const { open } = this.outside;
+    // Beside the hatch, where there is roof to stand on.
+    const y = open.groundAt(x, middle) + up;
+    const z =
+      [0.85, -0.85].map((d) => middle + d).find((at) => Math.abs(open.floorAt(x, at, y) - y) < 0.1 && !open.blocked(x, at, 0.34, y)) ?? middle;
+    Object.assign(this.outside, { active: true, placeId: this.game.player.location, x, z, yawRad: 0, ride: null, up, flying: false });
+    this.syncFromGame(true);
+    this.height.place(y);
+    this.showHeight();
+    return true;
+  }
+
   /** Go out of the front door onto the street. False when the place isn't on the map. */
   stepOutside(): boolean {
     const placeId = this.game.player.location;
     const door = this.outside.open.doorOf(placeId);
     if (!door) return false;
     const at = this.outside.open.nearestFree(door.x, door.z + 0.5, 0.34);
-    Object.assign(this.outside, { active: true, placeId, x: at.x, z: at.z, yawRad: 0, ride: null });
+    Object.assign(this.outside, { active: true, placeId, x: at.x, z: at.z, yawRad: 0, ride: null, up: 0, flying: false });
     this.syncFromGame(true);
+    this.height.place(this.outside.open.groundAt(at.x, at.z));
+    this.showHeight();
     return true;
   }
 
   /** Back through the door of the place the game says we're at. */
-  goInside(): boolean {
+  goInside(roomId?: string): boolean {
     const place = this.game.world.places[this.game.player.location];
     if (!place || !roomsOfPlace(place).length) return false;
+    // The door leads to the room behind it, whichever one you were in before.
+    const room = roomId ?? floorplanOfPlace(place)?.entrance.roomId;
+    if (room && currentRoomOf(this.game, place.id)?.id !== room) enterRoom(this.game, place.id, room);
     this.outside.active = false;
     this.outside.ride = null;
     this.portalCooldownSec = 1;

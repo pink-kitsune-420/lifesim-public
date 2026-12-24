@@ -8,7 +8,7 @@ const OAK_DARK = '#46301f';
 const STONE = '#9b958b';
 const FLAME = '#ffd27a';
 
-const KINDS = ['lantern', 'cell-bars', 'chest', 'tomb', 'bell-ropes', 'arrow-slit', 'kegs', 'straw-bed', 'stairs'] as const;
+const KINDS = ['lantern', 'cell-bars', 'chest', 'tomb', 'bell-ropes', 'arrow-slit', 'kegs', 'straw-bed', 'ladder', 'stairs'] as const;
 export type StoreyKind = (typeof KINDS)[number];
 const known = new Set<string>(KINDS);
 export const isStoreyProp = (kind: PropKind): kind is StoreyKind => known.has(kind);
@@ -57,6 +57,13 @@ export function buildStoreyProp(kind: StoreyKind, w: number, d: number): PropPar
         cyl(x * w, 0.72 + i * 0.12, 0, 0.08, 0.34, ['#a8434b', '#d9cfae', '#3f5f8a'][i]!),
         cyl(x * w, 2.7, 0, 0.2, 0.05, OAK_DARK),
       ]);
+    case 'ladder':
+      // Up to a hatch in the ceiling
+      return [
+        ...[-1, 1].map((s) => box(s * (w / 2 - 0.04), 0, 0, 0.06, 2.7, 0.07, OAK)),
+        ...Array.from({ length: 8 }, (_, i) => box(0, 0.26 + i * 0.32, 0, w - 0.1, 0.045, 0.05, shade(OAK, 0.12))),
+        box(0, 2.7, 0, w + 0.3, 0.05, d + 0.36, OAK_DARK),
+      ];
     case 'arrow-slit':
       return [box(0, 0, 0, 0.5, 1.24, 0.05, shade(STONE, -0.2)), { ...box(0, 0.08, 0.03, 0.13, 1.08, 0.02, '#cfe3ee'), glow: true }];
     case 'kegs':

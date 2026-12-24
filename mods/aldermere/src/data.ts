@@ -268,7 +268,7 @@ export const PLACES: Place[] = [
         1,
         'hall',
       ),
-      room('tower', 'loft', 'Tower room', 'Arrow slits on every side and a wind that knows them all.', ['tower'], 2),
+      room('tower', 'loft', 'Tower room', 'Arrow slits on every side and a wind that knows them all.', ['tower', 'roof'], 2),
       room('stores', 'cellar', 'Undercroft', 'Salt, candles and a hundred years of things that might be useful.', ['cellar'], -1, 'buttery'),
       room('cells', 'dungeon', 'The cells', 'Iron bars, a stone bench and one high window. Someone has counted days on the wall.', ['dungeon'], -2),
     ],

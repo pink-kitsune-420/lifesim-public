@@ -214,7 +214,7 @@ export function roomsOfPlace(place: Place | undefined): RoomDef[] {
         level: 1,
         kind: 'study',
         description: 'Hushed wooden carrels and reference desks for uninterrupted reading and writing.',
-        tags: ['study', 'desk', 'work'],
+        tags: ['study', 'desk', 'work', 'roof'],
       },
     ];
   }
@@ -274,7 +274,7 @@ export function roomsOfPlace(place: Place | undefined): RoomDef[] {
         level: 1,
         kind: 'studio',
         description: 'Sunlit hardwood studio with yoga mats, kettlebells, and space for HIIT & mobility classes.',
-        tags: ['studio', 'workout', 'fitness'],
+        tags: ['studio', 'workout', 'fitness', 'roof'],
       },
       {
         id: 'locker',

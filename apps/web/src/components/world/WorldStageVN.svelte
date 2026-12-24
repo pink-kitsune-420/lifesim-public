@@ -119,7 +119,7 @@
   });
   function use(thing: Interactable) {
     // Rooms are chosen, but on the street you walk over first, and that takes effort.
-    if (thing.kind !== 'way') worldCtrl?.goTo(thing.x, thing.z);
+    if (thing.kind !== 'way' && thing.kind !== 'hatch') worldCtrl?.goTo(thing.x, thing.z);
     if (!street.use(thing) && thing.station) dispatchWorldStation(worldCtrl, thing.station, { onNotice: (msg) => (notice = msg) });
     dirty = true;
   }

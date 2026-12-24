@@ -38,7 +38,7 @@ import type { WorldPortal } from './world-interfaces';
 /** Something the player can do right here. Every view offers this same list, whatever it draws. */
 export interface Interactable {
   id: string;
-  kind: 'door' | 'way' | 'station' | 'person' | 'vehicle' | 'item' | 'seat' | 'surface' | 'animal' | 'spar' | 'foe' | 'teach';
+  kind: 'door' | 'way' | 'hatch' | 'station' | 'person' | 'vehicle' | 'item' | 'seat' | 'surface' | 'animal' | 'spar' | 'foe' | 'teach';
   label: string;
   detail?: string;
   /** What the button says. */
@@ -98,6 +98,15 @@ const REACH = { person: 1.9, station: 1.55, item: 1.5, seat: 1.5, surface: 0.85 
  * reach: for views where you choose instead of walking.
  */
 export function interactablesNear(game: Game, ctrl: WorldController, everything = false): Interactable[] {
+  const hatch = ctrl.getHatch();
+  const me = ctrl.getPlayer();
+  const list = nearby(game, ctrl, everything);
+  if (!hatch || ctrl.getRide() || (!everything && Math.hypot(hatch.x - me.x, hatch.z - me.z) > 1.7)) return list;
+  const [label, verb] = ctrl.isOutside ? [hatch.room.name, 'Climb down'] : ['Hatch to the roof', 'Climb up'];
+  return [{ id: 'hatch:roof', kind: 'hatch', label, verb, x: hatch.x, z: hatch.z, blocked: null }, ...list];
+}
+
+function nearby(game: Game, ctrl: WorldController, everything: boolean): Interactable[] {
   const me = ctrl.getPlayer();
   const zone = ctrl.getZone();
   const outdoors = zone.kind === 'exterior';
@@ -290,6 +299,7 @@ export function interactablesNear(game: Game, ctrl: WorldController, everything 
     foe: 8,
     teach: 6,
     way: 0,
+    hatch: 0,
     seat: 0,
     vehicle: 0,
     door: 0,

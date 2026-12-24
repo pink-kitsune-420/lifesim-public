@@ -22,7 +22,7 @@ import type { InteriorZone } from './world-controller';
 export interface LooseThing {
   /** Changes whenever it has to be redrawn. */
   key: string;
-  kind: 'vehicle' | 'item';
+  kind: 'vehicle' | 'item' | 'hatch';
   /** Vehicle uid or pile id. */
   id: string;
   label: string;
@@ -119,6 +119,24 @@ export function parkedVehicles(game: Game, open: OpenWorld): LooseThing[] {
 }
 
 /** Things put down in this room, on the floor or on the furniture, or anywhere on the street. */
+/** The way back in from a roof. */
+export function roofHatch(at: { x: number; y: number; z: number }): LooseThing {
+  const wood = '#6e4c33';
+  const part = (x: number, y: number, w: number, h: number, d: number, c: string): PropPart => ({ s: 'box', x, y, z: 0, w, h, d, c });
+  return {
+    key: `hatch:${at.x}:${at.z}`,
+    kind: 'hatch',
+    id: 'roof',
+    label: 'Hatch',
+    ...at,
+    yawRad: 0,
+    w: 1,
+    d: 0.9,
+    h: 0.16,
+    parts: [part(0, 0, 1, 0.1, 0.9, '#46301f'), part(0, 0.1, 0.86, 0.05, 0.76, wood), part(0.28, 0.15, 0.06, 0.03, 0.26, '#3d4046')],
+  };
+}
+
 export function thingsOnGround(game: Game, open: OpenWorld, zone: InteriorZone): LooseThing[] {
   const place = game.player.location;
   const outdoors = zone.kind === 'exterior';

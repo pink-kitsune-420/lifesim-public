@@ -267,6 +267,8 @@ export function buildScenePlan(input: ScenePlanInput): ScenePlan {
     } else add('cabinet', f.x, f.z, f.w, f.d);
   }
 
+  if (room.tags?.includes('roof')) fitNear('ladder', minX + W * 0.62, minZ + 0.5, 0.56, 0.3);
+
   const backZ = (d: number) => minZ + d / 2 + 0.03;
 
   // Interactive furniture. The station marks where you stand or sit; the furniture goes beside that spot.

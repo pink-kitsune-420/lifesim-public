@@ -3,7 +3,7 @@
 // for img2img / ControlNet AI map painting while keeping clickable rooms, spots, and pins pixel-aligned.
 
 import type { Place, World } from '@lifesim/engine';
-import { WILD_PLACE, type FloorplanLayout, type FloorplanRoom } from '@lifesim/mod-core-life';
+import { WILD_PLACE, type FloorplanLayout, type FloorplanRoom, type StairSide } from '@lifesim/mod-core-life';
 import type { PlacedFurnitureView } from '@lifesim/mod-home';
 import { METRES_PER_UNIT } from './land';
 import { carriageWidth, roadKind, roadWidth } from './roads';
@@ -596,6 +596,28 @@ function drawRoomArchitecture(r: FloorplanRoom, placedFurniture: PlacedFurniture
   return parts.join('');
 }
 
+/** Stairs as a plan shows them, at one end of a flight: treads along the wall and an arrow the way they go. SVG paths. */
+export function stairMark(
+  x: number,
+  y: number,
+  side: StairSide,
+  up: boolean,
+): { x: number; y: number; w: number; h: number; treads: string; arrow: string } {
+  const [w, h] = [13, 30];
+  const left = side === 'left' ? x - 5 : x - w + 5;
+  const top = y - h / 2;
+  const [tip, tail, back] = up ? [top + 5, top + h - 5, 4] : [top + h - 5, top + 5, -4];
+  const mid = left + w / 2;
+  return {
+    x: left,
+    y: top,
+    w,
+    h,
+    treads: [1, 2, 3, 4, 5, 6].map((i) => `M${left} ${top + (i * h) / 7}h${w}`).join(''),
+    arrow: `M${mid} ${tail}V${tip}M${mid - 3} ${tip + back}L${mid} ${tip}L${mid + 3} ${tip + back}`,
+  };
+}
+
 /**
  * Render an illustrated pure-SVG top-down architectural interior floorplan.
  * Pass `structureOnly: true` for clean img2img / ControlNet conditioning without selection glow or text labels.
@@ -665,6 +687,7 @@ export function renderInteriorFloorplanSvg(
   // Interior partition doors with clean quarter-circle swing arc
   const doorsSvg = rooms
     .flatMap((r) => r.doors)
+    .filter((d) => !d.stairs)
     .map((d) =>
       d.horizontal
         ? `<line x1="${d.x - 10}" y1="${d.y}" x2="${d.x + 10}" y2="${d.y}" stroke="#121824" stroke-width="4.5"/>` +
@@ -672,6 +695,21 @@ export function renderInteriorFloorplanSvg(
         : `<line x1="${d.x}" y1="${d.y - 10}" x2="${d.x}" y2="${d.y + 10}" stroke="#121824" stroke-width="4.5"/>` +
           `<path d="M ${d.x} ${d.y - 9} A 9 9 0 0 1 ${d.x + 9} ${d.y} L ${d.x} ${d.y - 9}" fill="rgba(240,192,100,0.12)" stroke="#e6c47e" stroke-width="0.9"/>`,
     )
+    .join('');
+
+  const stairsSvg = rooms
+    .flatMap((r) => r.doors)
+    .flatMap((d) => (d.stairs ? [stairMark(d.x, d.y, d.stairs.lower, true), stairMark(d.stairs.x, d.stairs.y, d.stairs.upper, false)] : []))
+    .map(
+      (m) =>
+        `<rect x="${m.x}" y="${m.y}" width="${m.w}" height="${m.h}" rx="1" fill="#2b3340" stroke="#cdd9ea" stroke-width="0.9"/>` +
+        `<path d="${m.treads}" stroke="#8d9db3" stroke-width="0.8"/><path d="${m.arrow}" fill="none" stroke="#f0c064" stroke-width="1.4"/>`,
+    )
+    .join('');
+  // Between one storey and the next, open ground.
+  const storeysSvg = (layout.levels ?? [])
+    .slice(1)
+    .map((l) => `<rect x="0" y="${l.y - 3}" width="${W}" height="6" fill="#0b0f16"/>`)
     .join('');
 
   // Front entrance doorway threshold & swing arc
@@ -682,7 +720,7 @@ export function renderInteriorFloorplanSvg(
       : `<line x1="${entrance.x}" y1="${entrance.y - 12}" x2="${entrance.x}" y2="${entrance.y + 12}" stroke="#10151f" stroke-width="5"/>` +
         `<path d="M ${entrance.x} ${entrance.y - 11} A 11 11 0 0 1 ${entrance.x + 11} ${entrance.y}" fill="none" stroke="#f0c064" stroke-width="1" stroke-dasharray="2 1.5"/>`;
 
-  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${W} ${H}" data-place="${esc(place.id)}">${defs}${bg}${roomsSvg}${doorsSvg}${entSvg}</svg>`;
+  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${W} ${H}" data-place="${esc(place.id)}">${defs}${bg}${storeysSvg}${roomsSvg}${doorsSvg}${stairsSvg}${entSvg}</svg>`;
 }
 
 function drawPlotFootprint(x: number, y: number, w: number, h: number, kind: string): string {

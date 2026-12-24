@@ -1139,7 +1139,11 @@
       const overTops = (x: number, z: number, feet: number) => {
         let front = z;
         for (const o of tops)
-          if (o.top <= feet + 0.4 && Math.abs(x - o.x) < o.w / 2 + 0.4 && Math.abs(z - o.z) < o.d / 2 + 0.4)
+          // Within its walls and off the ground is on its roof, whatever else stands taller up there.
+          if (
+            (o.top <= feet + 0.4 && Math.abs(x - o.x) < o.w / 2 + 0.4 && Math.abs(z - o.z) < o.d / 2 + 0.4) ||
+            (o.top > 2 && Math.abs(x - o.x) < o.w / 2 && Math.abs(z - o.z) < o.d / 2)
+          )
             front = Math.max(front, o.z + o.d / 2 + 0.01);
         return front;
       };
@@ -1336,7 +1340,7 @@
         const gone = under && t.y > 0.9 ? makeWay(t.key, under.z > me.z && Math.abs(under.x - me.x) < under.w / 2 + 0.2) : 0;
         layers.push({
           ...solid({ x: t.x, z: t.z, w: t.w, d: t.d }, t.y - lift(t.x, t.z), t.h),
-          z: on ? on.z + on.d / 2 + 0.002 + (t.z - on.z) * 0.001 : t.z + 0.01,
+          z: on ? on.z + on.d / 2 + 0.002 + (t.z - on.z) * 0.001 : thing.kind === 'hatch' ? overTops(t.x, t.z, t.y) - 0.005 : t.z + 0.01,
           draw: () => {
             ctx.save();
             ctx.globalAlpha = 1 - gone * 0.55;

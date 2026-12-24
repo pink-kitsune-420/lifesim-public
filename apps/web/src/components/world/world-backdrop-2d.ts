@@ -19,6 +19,7 @@ import {
   type PaintLook,
   type Projection2D,
 } from './prop-paint-2d';
+import { paintOpenings, paintStair } from './paint-stairs-2d';
 
 /** The place behind a visual-novel conversation: the same room or street the walkable views show. */
 export function paintVnBackdrop(
@@ -39,8 +40,13 @@ export function paintVnBackdrop(
     const { minX, maxX, minZ } = zone.bounds;
     // Fill the frame with the back wall, floor line low behind the speakers.
     const s = Math.max(width / (maxX - minX), (height * 0.8) / WALL_HEIGHT);
-    const proj: Projection2D = { s, kz: 0.3, ky: 1, ox: width / 2 - ((minX + maxX) / 2) * s, oy: height * 0.78 - minZ * s * 0.3 };
+    // What doesn't fit is left out at both sides, or at the side away from the stairs.
+    const toward = zone.flights.reduce((n, f) => n + (f.side === 'left' ? -1 : 1), 0);
+    const middle = (minX + maxX) / 2 + (Math.sign(toward) * Math.max(0, maxX - minX - width / s)) / 2;
+    const proj: Projection2D = { s, kz: 0.3, ky: 1, ox: width / 2 - middle * s, oy: height * 0.78 - minZ * s * 0.3 };
     paintRoomShell(ctx, zone.plan, zone.bounds, proj, look, sky);
+    paintOpenings(ctx, zone.plan, proj, look, null);
+    for (const p of zone.plan.stairs.flatMap((f) => f.pieces.filter((q) => !q.sunk)).sort((a, b) => a.z - b.z)) paintStair(ctx, p, proj, look, null);
     for (const p of zone.plan.props.filter((q) => !q.wall && q.z < minZ + 1.6).sort((a, b) => a.z - b.z)) {
       paintProp(ctx, p, proj, look);
       const glow = glowOf(p, zone.plan);

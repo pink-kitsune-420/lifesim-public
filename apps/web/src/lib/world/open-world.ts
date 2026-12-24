@@ -1003,13 +1003,15 @@ export function buildOutdoorChunk(chunk: WorldMapChunk, patch: LandPatch | null 
     land: patch && { patch, ground },
     solids: kept
       .filter((o) => o.solid)
-      .map((o) => {
+      .flatMap((o) => {
         // A tree or lamp blocks at its trunk, not its crown.
         // A crag's corners are cut off, so its box is a little smaller than it is wide.
         const cut = o.kind === 'crag' ? 0.86 : 1;
         const w = isTree(o) ? 0.4 : o.kind === 'street-lamp' || o.kind === 'signpost' ? 0.25 : o.w * cut;
         const d = isTree(o) ? 0.4 : o.kind === 'street-lamp' || o.kind === 'signpost' ? 0.25 : o.d * cut;
         const gable = o.kind === 'building' ? o.parts.find((q) => q.s === 'gable' && q.w > o.w * 0.8) : undefined;
+        const built = o.kind === 'building' && !gable ? massesOf(o) : [];
+        if (built.length) return built;
         return {
           minX: o.x - w / 2,
           maxX: o.x + w / 2,
@@ -1021,6 +1023,29 @@ export function buildOutdoorChunk(chunk: WorldMapChunk, patch: LandPatch | null 
         };
       }),
   };
+}
+
+/**
+ * What of a building is in the way, and how high each piece of it reaches: its walls and wings, and what stands on
+ * them, so that a roof can be stood on where it is drawn. Signs, awnings and steps don't count.
+ */
+function massesOf(o: OutdoorObject): WorldAABB[] {
+  const out: (WorldAABB & { top: number })[] = [];
+  for (const p of [...o.parts].sort((a, b) => a.y - b.y)) {
+    const least = Math.min(p.w, p.d);
+    // A spire is only as wide as its middle.
+    const wide = p.s === 'cyl' && (p.taper ?? 1) < 0.5 ? 0.6 : 1;
+    const mass = { minX: p.x - (p.w * wide) / 2, maxX: p.x + (p.w * wide) / 2, minZ: p.z - (p.d * wide) / 2, maxZ: p.z + (p.d * wide) / 2 };
+    const top = p.y + p.h;
+    if (p.y > 1.2) {
+      const under = out.find((b) => p.x >= b.minX && p.x <= b.maxX && p.z >= b.minZ && p.z <= b.maxZ && Math.abs(b.top - p.y) < 0.45);
+      if (!under || least < 0.3 || p.s === 'poly') continue;
+      for (const side of ['minX', 'minZ'] as const) mass[side] = Math.max(mass[side], under[side]);
+      for (const side of ['maxX', 'maxZ'] as const) mass[side] = Math.min(mass[side], under[side]);
+    } else if (least < 0.9 || top < 2) continue;
+    out.push({ ...mass, top, heightM: top, ...(p.s === 'gable' ? { roof: { from: p.y, rise: p.h, across: !!p.across } } : {}) });
+  }
+  return out.map(({ top: _, ...b }) => ({ ...b, minX: b.minX + o.x, maxX: b.maxX + o.x, minZ: b.minZ + o.z, maxZ: b.maxZ + o.z, baseM: o.y }));
 }
 
 function inWater(water: OutdoorChunk['water'], x: number, z: number, radius: number): boolean {
@@ -1164,6 +1189,27 @@ export class OpenWorld implements ChunkStreamer {
   doorOf(placeId: string): OutdoorDoor | null {
     const pos = worldMapChunkDb.placeWorldCoords(this.world, placeId);
     return pos ? (this.chunk(pos.cx, pos.cy).doors.find((d) => d.placeId === placeId) ?? null) : null;
+  }
+
+  /** Somewhere to stand on the flat part of a building's roof, or null when it has none. */
+  roofOf(placeId: string): { x: number; z: number; up: number } | null {
+    const pos = worldMapChunkDb.placeWorldCoords(this.world, placeId);
+    const b = pos && this.chunk(pos.cx, pos.cy).objects.find((o) => o.kind === 'building' && o.placeId === placeId);
+    if (!b) return null;
+    const top = (x: number, z: number) => Math.round(this.floorAt(x, z, 200) * 10) / 10;
+    const flat = new Map<number, { x: number; z: number }[]>();
+    for (let x = b.x - b.w / 2 + 1; x <= b.x + b.w / 2 - 1; x += 0.5)
+      for (let z = b.z - b.d / 2 + 1; z <= b.z + b.d / 2 - 1; z += 0.5) {
+        const y = top(x, z);
+        if (y - this.groundAt(x, z) < 2.5 || this.blocked(x, z, 0.4, y)) continue;
+        if (top(x - 0.7, z) !== y || top(x + 0.7, z) !== y || top(x, z - 0.7) !== y || top(x, z + 0.7) !== y) continue;
+        flat.set(y, [...(flat.get(y) ?? []), { x, z }]);
+      }
+    // The widest level, in the middle of it.
+    const [y, spots] = [...flat].sort((p, q) => q[1].length - p[1].length)[0] ?? [0, []];
+    const far = (p: { x: number; z: number }) => Math.hypot(p.x - b.x, p.z - b.z);
+    const at = spots.sort((p, q) => far(p) - far(q))[0];
+    return at ? { ...at, up: y - this.groundAt(at.x, at.z) } : null;
   }
 
   /** The highest thing under a point that feet at `feet` could stand on: the ground, a rock, a roof. */

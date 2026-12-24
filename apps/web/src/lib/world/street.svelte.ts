@@ -244,6 +244,8 @@ export class StreetState {
         .map((t) => [t.id, t]),
     );
     const out: RideChoice[] = [];
+    // Nobody rides off a roof.
+    if (ctrl.isOutside && me.y - ctrl.groundAt(me.x, me.z) > 2) return out;
     const owned = new Set<string>();
     for (const v of mine) {
       const spec = rideSpecOf(game, v);
@@ -299,6 +301,7 @@ export class StreetState {
     if (i.kind === 'station' || i.kind === 'person') return false;
     if (i.blocked) this.notice = i.blocked;
     else if (i.kind === 'door') void this.enter(i.target);
+    else if (i.kind === 'hatch') this.useHatch();
     else if (i.kind === 'way') this.usePortal(i.portal!, true);
     else if (i.kind === 'vehicle') {
       const thing = this.ctrl?.getLooseThings().find((t) => t.kind === 'vehicle' && t.id === i.target);
@@ -335,6 +338,14 @@ export class StreetState {
       session.mutate(() => this.ctrl?.enterRoomById(target));
       this.notice = `Entered ${portal.label.replace(/^(To|Up to|Down to) /, '')}`;
     } else if (portal.kind === 'exit') this.goOutside();
+  }
+
+  /** Up onto the roof, or back in from it. */
+  private useHatch(): void {
+    session.mutate((game) => {
+      if (this.ctrl?.useHatch()) this.notice = this.ctrl.isOutside ? 'You climb out onto the roof.' : 'You climb back down.';
+      recordWorldPosition(game);
+    });
   }
 
   goOutside(): void {

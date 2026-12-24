@@ -10,6 +10,7 @@
     generateSingleAsset,
     postureLabel,
     resolveInteriorMapAsset,
+    stairMark,
     type FloorplanLayout,
     type FloorplanPoint,
     type FloorplanRoom,
@@ -883,7 +884,15 @@
       <!-- Connecting doorways drawn over shared room walls -->
       {#each layout.rooms as r (r.room.id + ':doors')}
         {#each r.doors as d, di (di)}
-          {#if d.horizontal}
+          {#if d.stairs}
+            {#each [stairMark(d.x, d.y, d.stairs.lower, true), stairMark(d.stairs.x, d.stairs.y, d.stairs.upper, false)] as m, mi (mi)}
+              <g pointer-events="none">
+                <rect x={m.x} y={m.y} width={m.w} height={m.h} rx="1" fill="#2b3340" stroke="#cdd9ea" stroke-width="0.9" />
+                <path d={m.treads} stroke="#8d9db3" stroke-width="0.8" />
+                <path d={m.arrow} fill="none" stroke="#f0c064" stroke-width="1.4" />
+              </g>
+            {/each}
+          {:else if d.horizontal}
             <rect x={d.x - 11} y={d.y - 3.6} width="22" height="7.2" fill="#121722" pointer-events="none" />
             <line
               x1={d.x - 10}
@@ -911,6 +920,24 @@
             />
           {/if}
         {/each}
+      {/each}
+
+      <!-- Which storey each band of rooms is -->
+      {#each layout.levels ?? [] as l (l.level)}
+        <text
+          x={layout.width - 10}
+          y={l.y + l.h - 9}
+          text-anchor="end"
+          font-size="7"
+          font-weight="700"
+          fill="#d6dfed"
+          stroke="#0b0f16"
+          stroke-width="2.4"
+          paint-order="stroke"
+          pointer-events="none"
+        >
+          {l.name}
+        </text>
       {/each}
 
       <!-- Active walking footstep path through doorways -->

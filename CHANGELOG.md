@@ -8,6 +8,13 @@ Each mod also carries its own semver in its definition; breaking data changes sh
 
 ### Added
 
+- **Upstairs, cellars and dungeons.** Buildings have storeys joined by stairs you walk up and down: bedrooms over the taproom
+  and barrels under it at the Gilded Goose, a solar, tower room, undercroft and cells at the castle, a crypt and a ringing
+  chamber at the chapel, and upper floors in homes, the library, the gym, the hostel and more. On the stairs you see both
+  storeys at once in every view, and in first person you look up through the opening into the room above. Cellars and cells are
+  dark but for lanterns. Residents use the stairs too, and a game saved halfway up loads halfway up. The floor plan shows each
+  storey and where the stairs are.
+- **Out on the roof.** A ladder in the castle's tower room, the library and the gym leads up to the roof, and a hatch back in.
 - **Sword and shield in the training yard.** Take up a wooden sword in Aldermere against Captain Edda, Tibalt or a straw man.
   In views you walk about in, the bout is live: strike high, to the side, low or with a thrust, hold your shield up or low,
   or step back, and watch the other's sword to see what is coming. In Visual Novel and Text you choose a move at a time.
@@ -179,6 +186,7 @@ Each mod also carries its own semver in its definition; breaking data changes sh
 
 ### Fixed
 
+- Standing or landing on a flat roof puts your feet on it, not in the air at the height of its highest turret or chimney.
 - Number keys cast spells in a fight again after switching views, instead of pressing a button in the action bar.
 - Someone you are fighting no longer walks off because it is time for work.
 - Medieval houses have plaster and timber gable ends in place of solid thatch, and in 2D a house only lowers its walls once it
