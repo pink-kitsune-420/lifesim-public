@@ -140,9 +140,10 @@ export const farming: ModDefinition = {
         'need.fun': (3 * m) / 60,
         'skill.growing': (Math.max(0.4, learn - game.stat(who, 'skill.growing') / 40) * m) / 60,
       });
-    /** Digging turns up worms, in worlds where somebody wants them. */
-    const worms = (game: Game, who: Id) =>
-      void (game.content.items.has('worms') && game.rng.next() < 0.6 && game.give(who, 'worms', 1 + Math.floor(game.rng.next() * 3)));
+    /** Digging fills a tin with worms, in worlds where somebody wants them. */
+    const worms = (game: Game, who: Id) => {
+      if (game.content.items.has('worms') && !game.has(who, 'worms') && game.rng.next() < 0.6) game.give(who, 'worms', 1);
+    };
     const tired = (ctx: ActionCtx) => (ctx.game.stat(ctx.actor.id, 'need.energy') < 8 ? 'You are too tired to dig.' : true);
     const base = { category: 'Farming' } as const;
 

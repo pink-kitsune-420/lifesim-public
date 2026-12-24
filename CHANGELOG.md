@@ -8,6 +8,18 @@ Each mod also carries its own semver in its definition; breaking data changes sh
 
 ### Added
 
+- **Farms and gardens.** Dig, sow, water, weed and harvest beds at your cottage, on the farm at Withybrook and in the
+  allotments at Riverside Park. Rain waters them and neglect shows; how well you kept a bed decides how much it gives. Wide
+  fields of corn turn from ploughed earth to green, gold and stubble through the year, and you can help bring in the harvest.
+  **How fast things grow** (World options) goes from a week or two to as long as it really takes. A farm keeps a third of what
+  you grow on its land.
+- **Fishing.** With a rod in hand, cast from any bank or beach, or from a boat at rest. Wait for the float to go under, strike,
+  then hold to reel and let go while the fish runs, or the line parts. Seventeen kinds live in the sea, lakes and rivers, and
+  what bites depends on the water, how deep it is, the hour, the weather and your bait, so better fish are had from a boat
+  further out. In Visual Novel and Text the same fight is played in choices. Clean a fish for the pan or sell it whole, and
+  your best of each kind is written down under Me.
+- **Hens** at Withybrook farm lay eggs, beside the milk and wool.
+- **Selling what you grow, gather and catch** at grocers, markets and the fish market.
 - **Swimming.** Lakes, rivers and the sea get deeper away from the shore: walk in, wade, and swim once you are out of your
   depth, in every view. Swimming is a skill that gets faster and less tiring with practice. Sprains, heavy loads and mail keep
   you where you can stand, and say so. Swim until you have nothing left and you are washed ashore, half-drowned. You come out

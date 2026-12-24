@@ -59,7 +59,7 @@ export const ROD = 'fishing-rod';
 export const BAIT = 'worms';
 export const FILLET = 'fish-fillet';
 export const TACKLE: readonly ItemDef[] = [
-  { id: ROD, label: 'Fishing rod', price: 18, tags: ['fishing-rod', 'sold:groceries', 'sold:gear'], description: 'Rod, line, a float and two hooks. The fish are extra.' },
-  { id: BAIT, label: 'Worms', price: 0.5, tags: ['bait', 'sold:groceries'], size: 'tiny', weightKg: 0.02, description: 'Anything that swims would rather have one of these. You find them when you dig.' },
+  { id: ROD, label: 'Fishing rod', price: 18, tags: ['fishing-rod', 'sold:groceries', 'sold:gear'], weightKg: 0.7, description: 'Rod, line, a float and two hooks. The fish are extra.' },
+  { id: BAIT, label: 'Tin of worms', price: 2, tags: ['bait', 'sold:groceries'], size: 'tiny', weightKg: 0.1, description: 'Anything that swims would rather have one of these. Dig a bed and you fill a tin.' },
   { id: FILLET, label: 'Fish fillet', price: 3, tags: ['ingredient', 'food'], weightKg: 0.2, description: 'Cleaned and ready for the pan.' },
 ]; // prettier-ignore

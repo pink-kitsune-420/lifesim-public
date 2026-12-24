@@ -39,7 +39,7 @@ export const KINDS: readonly AnimalKind[] = [
     body: 'dog',
     coats: ['brown', 'grey', 'black', 'golden', 'collie'],
     lastsHours: 30,
-    eats: ['dog-food', 'pet-treat', 'meat'],
+    eats: ['dog-food', 'pet-treat', 'meat', 'fish'],
     indoors: true,
     followsAt: 25,
     fetches: true,

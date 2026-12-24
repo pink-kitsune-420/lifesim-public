@@ -134,7 +134,8 @@ export const fishing: ModDefinition = {
           game.narrate(say(game, 'fishing.nothing', {}, { who: actor.id }), 'info');
           return;
         }
-        if (game.has(actor.id, BAIT)) game.give(actor.id, BAIT, -1);
+        // A tin lasts a good few bites.
+        if (game.has(actor.id, BAIT) && game.rng.next() < 0.15) game.give(actor.id, BAIT, -1);
         let at = pick * there.reduce((n, f) => n + f.weight, 0);
         const { fish } = there.find((f) => (at -= f.weight) <= 0) ?? there.at(-1)!;
         // Most are small. Now and then one is not.

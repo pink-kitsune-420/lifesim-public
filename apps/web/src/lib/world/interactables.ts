@@ -141,14 +141,16 @@ function fishingHere(game: Game, ctrl: WorldController, everything: boolean): In
       target: o.key,
     }));
   }
-  if (line || (!everything && (ctrl.aloft || me.posture !== 'stand'))) return [];
+  if (line || (!everything && !ctrl.getRide() && (ctrl.aloft || me.posture !== 'stand'))) return [];
   const open = ctrl.getOpenWorld();
-  const shore = everything ? open.waterNear(me.x, me.z, 'swim', 30) : null;
-  const cast = castSpot(open, shore ? { ...me, ...shore } : me);
+  // Where you choose, you walk to the water first if it is out of reach from here.
+  const here = castSpot(open, me);
+  const shore = everything && !here ? open.waterNear(me.x, me.z, 'swim', 30) : null;
+  const cast = here ?? (shore && castSpot(open, { ...me, ...shore }));
   if (!cast) return [];
   const water = { sea: 'The sea', lake: 'The lake', river: 'The river' }[cast.kind];
   const detail = `About ${cast.depth < 1.5 ? 'a metre' : `${Math.round(cast.depth)} metres`} deep`;
-  const [x, z] = everything ? [cast.x, cast.z] : [me.x + Math.sin(me.yawRad) * 1.2, me.z + Math.cos(me.yawRad) * 1.2];
+  const [x, z] = everything ? (shore ? [shore.x, shore.z] : [me.x, me.z]) : [me.x + Math.sin(me.yawRad) * 1.2, me.z + Math.cos(me.yawRad) * 1.2];
   return [
     {
       id: 'fish:cast',
@@ -201,8 +203,8 @@ function nearby(game: Game, ctrl: WorldController, everything: boolean): Interac
       const door = d && describeDoor(game, d, ctrl);
       if (door) out.push(door);
     }
-    // Everything else needs both hands free.
-    if (ride) return out;
+    // Everything else needs both hands free. A boat at rest leaves them so.
+    if (ride) return ride.spec.by === 'boat' && Math.abs(ride.state.speed) < 0.7 ? [...out, ...fishingHere(game, ctrl, false)] : out;
     // Under the water, only what is down there.
     if (ctrl.diving) {
       const lies = ctrl.getOpenWorld().sunkenNear(me.x, me.z, SEARCH_M);

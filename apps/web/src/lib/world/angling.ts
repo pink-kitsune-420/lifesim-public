@@ -109,6 +109,8 @@ export class Angler {
   constructor(
     readonly spot: CastSpot,
     readonly from: { x: number; z: number },
+    /** In a boat, which is fished from sitting down. */
+    readonly seated = false,
   ) {}
 
   private go(phase: Angler['phase']): void {
@@ -150,13 +152,14 @@ export class Angler {
     const strain = play && phase === 'reel' ? play.strain : 0;
     const lift = phase === 'shown' ? 0.45 : phase === 'reel' ? 0.35 : 0;
     const angle = 0.62 + lift - swing * 1.5;
-    const grip = at(0.34, 1.02);
+    const held = this.seated ? 0.74 : 1.02;
+    const grip = at(0.34, held);
     const long = 2.3;
     // Bent by what pulls on it.
     const bend = strain * 0.8 + (phase === 'bite' ? 0.12 + 0.1 * Math.sin(t * 22) : 0) + (phase === 'shown' ? 0.25 : 0);
     const rod: V3[] = [0, 0.35, 0.7, 1].map((k) => {
       const a = angle - bend * k * k;
-      return at(0.34 + Math.cos(a) * long * k, 1.02 + Math.sin(a) * long * k);
+      return at(0.34 + Math.cos(a) * long * k, held + Math.sin(a) * long * k);
     });
     rod[0] = grip;
     const tip = rod[3]!;

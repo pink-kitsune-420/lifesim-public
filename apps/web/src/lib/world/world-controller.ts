@@ -977,15 +977,27 @@ export class WorldController {
   castLine(spot: CastSpot): void {
     const { x, z } = this.player;
     this.walkWaypoints = [];
-    this.angling = new Angler(spot, { x, z });
-    Object.assign(this.player, { yawRad: Math.atan2(spot.x - x, spot.z - z), posture: 'stand' as const, locomotion: 'idle' as const, vx: 0, vz: 0 });
+    this.angling = new Angler(spot, { x, z }, !!this.outside.ride);
+    if (this.outside.ride) this.outside.ride.state.speed = 0;
+    Object.assign(this.player, {
+      ...(this.outside.ride ? {} : { yawRad: Math.atan2(spot.x - x, spot.z - z), posture: 'stand' as const }),
+      locomotion: 'idle' as const,
+      vx: 0,
+      vz: 0,
+    });
   }
   /** Rod, line and float, with the height they are measured from; null when nobody is fishing. */
   getTackle(): { tackle: Tackle; ground: number } | null {
     const a = this.angling;
     if (!a || !this.outside.active) return null;
     const ground = this.player.y;
-    return { tackle: a.tackle(this.player, this.groundAt(a.spot.x, a.spot.z) - ground), ground };
+    return {
+      tackle: a.tackle(
+        a.seated ? { ...this.player, yawRad: Math.atan2(a.spot.x - this.player.x, a.spot.z - this.player.z) } : this.player,
+        this.groundAt(a.spot.x, a.spot.z) - ground,
+      ),
+      ground,
+    };
   }
   private stepAngling(dt: number, moving: boolean): void {
     const a = this.angling;
