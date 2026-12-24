@@ -2049,11 +2049,14 @@ export function buildFittedGarmentGeometry(
     const kneeR = hem ? joints[names.indexOf('rShin') * 3 + 1]! : 0;
     // Re-evaluate the sternum bridge on the current shape while dragging.
     let sternumBridgeZ = joints[2 * 3 + 2]! + 0.135;
+    const headBone = names.indexOf('head');
     if (drapeStrength > 0) {
       let maxChestZ = -Infinity;
       for (let i = 0; i < sternumDrape.length; i++) {
         if (
           sternumDrape[i]! === 0 &&
+          // The cheeks of a large head hang in front of the ribs; they are not part of the chest.
+          bodySkinIdx[i * 4]! !== headBone &&
           Math.abs(bodyPos[i * 3]!) > 0.06 &&
           Math.abs(bodyPos[i * 3]!) < 0.12 &&
           bodyPos[i * 3 + 1]! > joints[2 * 3 + 1]! - 0.12

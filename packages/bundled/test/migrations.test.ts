@@ -26,6 +26,7 @@ describe('core-life 0.1 saves', () => {
       'Core Life 0.1.0 → 0.2.0: travel became a registry of ways to get around (walk, bus, and whatever other mods add)',
       'Core Life 0.2.0 → 0.3.0: residents have needs, money and mood now; in older saves they start rested, fed and with no savings until the setting gives them some',
       'Core Life 0.3.0 → 0.3.1: merged species: Anthro Draconic characters are Dragonkin now and keep their green scales',
+      'Core Life 0.3.1 → 0.3.2: the town is laid out half as large again, with room for real roads; what was outdoors moves with it',
     ]);
     // The save now records the current core-life version.
     expect(game.world.mods.find((m) => m.id === 'core-life')!.version).toBe(game.content.mods.find((m) => m.id === 'core-life')!.version);

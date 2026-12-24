@@ -49,7 +49,7 @@
   import { worldMultiplayer } from '../lib/world/multiplayer-client';
   import { WorldController, type WorldActorState, type WorldPosture } from '../lib/world/world-controller';
   import { buildArchitecturalRoom, type BuiltArchitecturalRoom } from '../lib/world/room-architect';
-  import { applyWorldChibi } from '../lib/world/chibi';
+  import { SD_SCALE, sdLift, sdPalette, sdRender } from '../lib/world/super-deformed';
   import { createWorldMaterials, type WorldLook, type WorldMaterials } from '../lib/world/prop-mesh';
   import { PinchTracker } from '../lib/world/pinch';
   import { stationBlocked, type Interactable } from '../lib/world/interactables';
@@ -220,7 +220,7 @@
       }
     }),
   );
-  const chibiOn = $derived(!activeRenderStyle.bodyShape.chibiMode && (chibi === 'on' || (chibi === 'auto' && cameraMode === 'top-down')));
+  const chibiOn = $derived(!!activeRenderStyle.bodyShape.chibiMode || chibi === 'on' || (chibi === 'auto' && cameraMode === 'top-down'));
   function toggleChibi() {
     chibi = chibiOn ? 'off' : 'on';
     styleDirty = true;
@@ -522,11 +522,30 @@
     });
   }
 
+  /** A figure for the world: super-deformed in Chibi, otherwise the proportions of the art style. */
+  function buildFigure(pal: RigPalette): Rig3DInstance {
+    const options = { detailPreset: ANATOMY_DETAIL_PRESETS.low };
+    if (!chibiOn) return buildProceduralAnimeRig(pal, art.render, options);
+    const rig = buildProceduralAnimeRig(sdPalette(pal), sdRender(art.render), { ...options, styledProportions: false });
+    rig.root.scale.setScalar(SD_SCALE);
+    return rig;
+  }
+  /** Short legs: up onto the seat or the bed they're using. */
+  function liftOntoSeat(rig: Rig3DInstance, bodyLoop: string, floorY: number) {
+    if (!chibiOn) return;
+    const { lHip, rHip } = rig.getJointWorldPositions();
+    if (!lHip || !rHip) return;
+    rig.root.position.y += sdLift(bodyLoop, (lHip.y + rHip.y) / 2 - floorY);
+    rig.root.updateMatrixWorld(true);
+  }
+  const figureKey = (who: Pick<WorldActorState, 'id' | 'name'>, pal: RigPalette) =>
+    `${actorRigCacheKey(who, pal, activeRenderStyle.id)}|${chibiOn ? 'sd' : ''}`;
+
   function syncPlayerRig() {
     if (!scene || !worldCtrl) return;
     const p = worldCtrl.getPlayer();
     const pal = resolveActorPaletteForWorld(session.game, p, activeWear, adultAllowed);
-    const key = actorRigCacheKey(p, pal, activeRenderStyle.id);
+    const key = figureKey(p, pal);
     if (playerRig && playerRigKey === key) return;
     if (playerRig) {
       scene.remove(playerRig.root);
@@ -535,7 +554,7 @@
     }
     playerPalette = pal;
     playerNameForPolish = p.name;
-    playerRig = buildProceduralAnimeRig(pal, art.render, { detailPreset: ANATOMY_DETAIL_PRESETS.low });
+    playerRig = buildFigure(pal);
     playerRig.applyPose(BUILTIN_POSES['studio-stand'] ?? Object.values(BUILTIN_POSES)[0]!);
     castShadows(playerRig);
     playerRigKey = key;
@@ -566,14 +585,14 @@
     const drawn = actors.length > 8 ? [...actors].sort((a, b) => gap(a) - gap(b)).slice(0, 8) : actors;
     for (const actor of drawn) {
       const pal = resolveActorPaletteForWorld(session.game, actor, undefined, adultAllowed);
-      const key = actorRigCacheKey(actor, pal, activeRenderStyle.id);
+      const key = figureKey(actor, pal);
       let entry = actorRigs.get(actor.id);
       if (!entry || entry.key !== key) {
         if (entry) {
           scene.remove(entry.rig.root);
           entry.rig.dispose();
         }
-        const rig = buildProceduralAnimeRig(pal, art.render, { detailPreset: ANATOMY_DETAIL_PRESETS.low });
+        const rig = buildFigure(pal);
         rig.applyPose(BUILTIN_POSES['studio-stand'] ?? Object.values(BUILTIN_POSES)[0]!);
         castShadows(rig);
         entry = { rig, key, x: actor.x, z: actor.z, yawRad: actor.yawRad };
@@ -621,8 +640,9 @@
       entry.rig.root.rotation.set(0, entry.yawRad, 0, 'YXZ');
       const act = actingOf(actor, elapsed);
       if (act?.pose) entry.rig.applyPose(act.pose);
+      const bodyLoop = act?.bodyLoop ?? postureToBodyLoop(actor.posture, actor.locomotion);
       entry.rig.setAnimationState?.({
-        bodyLoop: act?.bodyLoop ?? postureToBodyLoop(actor.posture, actor.locomotion),
+        bodyLoop,
         locomotion: {
           speedMps,
           forwardSpeedMps: actor.forwardSpeedMps ?? speedMps,
@@ -634,7 +654,9 @@
         },
       });
       entry.rig.update?.(dt, elapsed);
-      if (act?.pose) setDown(entry.rig, act.pose, { x: entry.x, y: actor.y, z: entry.z, yawRad: entry.yawRad });
+      if (act?.pose && !(chibiOn && actor.posture === 'sit'))
+        setDown(entry.rig, act.pose, { x: entry.x, y: actor.y, z: entry.z, yawRad: entry.yawRad });
+      else liftOntoSeat(entry.rig, act?.pose ? 'seated' : bodyLoop, actor.y);
     }
   }
 
@@ -1266,14 +1288,15 @@
         if (act) playerRig.applyPose(act.pose);
         else if (wasActing) playerRig.applyPose(BUILTIN_POSES['studio-stand'] ?? Object.values(BUILTIN_POSES)[0]!);
         wasActing = !!act;
+        const bodyLoop: BodyAnimationId = act
+          ? 'pose-static'
+          : directorBodyLoop !== 'auto'
+            ? (directorBodyLoop as BodyAnimationId)
+            : ride?.spec.prop === 'bike'
+              ? 'seated'
+              : postureToBodyLoop(...standingUp(player));
         playerRig.setAnimationState?.({
-          bodyLoop: act
-            ? 'pose-static'
-            : directorBodyLoop !== 'auto'
-              ? (directorBodyLoop as BodyAnimationId)
-              : ride?.spec.prop === 'bike'
-                ? 'seated'
-                : postureToBodyLoop(...standingUp(player)),
+          bodyLoop,
           activeModAnimationId: directorModAnim || null,
           motionIntensity: directorIntensity,
           motionRhythm: directorRhythm,
@@ -1292,6 +1315,7 @@
         playerRig.update?.(animDt, animElapsed);
         playerRig.root.updateMatrixWorld(true);
         if (act && act.prop !== 'pullup-bar' && perch?.posture !== 'sit') setDown(playerRig, act.pose, player);
+        else liftOntoSeat(playerRig, act && perch?.posture === 'sit' ? 'seated' : bodyLoop, player.y);
       }
 
       if (worldMats) actProps3D.update(act, perch, player, playerRig?.getJointWorldPositions() ?? null, worldMats, animElapsed);
@@ -1361,9 +1385,6 @@
       const useFlat2D = mode === '2.5d' || camRes.isOrtho25D;
       applyCharacterToneMapping(renderer, useFlat2D ? studioLights.exposure * 0.92 : studioLights.exposure, useFlat2D ? 'flat' : 'shaded');
       updateWorldAiSpriteBillboard({ useFlat2D, activeCam: camRes.activeCamera, player, elapsed: animElapsed });
-      const restoreChibi = chibiOn
-        ? [playerRig, ...[...actorRigs.values()].map((e) => e.rig)].map((r) => (r ? applyWorldChibi(r.root) : () => {}))
-        : [];
       if (useFlat2D && hemiLight && keyLight && rimLight && fillLight) {
         const flatProfile = resolveStyleProfile(art.render);
         const restoreFlat = beginFlatAnimeScenePass(
@@ -1393,11 +1414,10 @@
         const rig = who === session.game?.player.id ? playerRig : actorRigs.get(who)?.rig;
         const head = rig?.root.visible ? rig.getJointWorldPositions().head : null;
         if (!head || (rig === playerRig && camRes.isFirstPerson)) return null;
-        headAt.set(head.x, head.y + (chibiOn ? 0.55 : 0.3), head.z).project(camRes.activeCamera);
+        headAt.set(head.x, head.y + (chibiOn ? 0.45 : 0.3), head.z).project(camRes.activeCamera);
         return Math.abs(headAt.z) > 1 ? null : { x: ((headAt.x + 1) / 2) * cw, y: ((1 - headAt.y) / 2) * ch };
       };
       bubbles?.place(heads, cw, ch);
-      for (const restore of restoreChibi) restore();
 
       applyPixelPostPassIfNeeded({
         flat2DStyle: useFlat2D ? 'auto' : 'cel',
