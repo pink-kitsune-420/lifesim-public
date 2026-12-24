@@ -65,7 +65,9 @@
   import { ActProps3D } from '../lib/world/act-props-3d';
   import { FightFx3D, FightGear3D, type Armed } from '../lib/world/fight-gear';
   import { leanOf, type Lean } from '../lib/world/gait-body';
+  import { castsShadow, DistantFigure } from '../lib/world/distant-figure';
   import { fallenJoints, fallsForward } from '../lib/world/fallen-pose';
+  import { FigurePool } from '../lib/world/figure-pool';
   import { fightBody, outOf, type FightBody } from '../lib/world/fight-body';
   import { Tackle3D } from '../lib/world/tackle-3d';
   import { Fields3D } from '../lib/world/fields-3d';
@@ -449,7 +451,21 @@
       playerRig.root.visible = false;
     }
   }
-  const actorRigs = new Map<string, { rig: Rig3DInstance; key: string; x: number; z: number; yawRad: number; fighting?: boolean } & Lean>();
+  /** `owed`: seconds and metres someone far off has gone without their body being moved. */
+  type Someone = {
+    rig: Rig3DInstance;
+    key: string;
+    x: number;
+    z: number;
+    yawRad: number;
+    fighting?: boolean;
+    body: DistantFigure;
+    owed?: [number, number];
+  } & Lean;
+  const actorRigs = new Map<string, Someone>();
+  const figures = new FigurePool<Someone>();
+  /** The most other people drawn at once, the nearest first. */
+  const MOST_PEOPLE = 12;
   const playerLean: Lean = {};
   let builtZoneId = '';
   let rafId = 0;
@@ -589,7 +605,7 @@
 
   function castShadows(rig: Rig3DInstance) {
     rig.root.traverse((o) => {
-      if (o instanceof THREE.Mesh) o.castShadow = true;
+      if (o instanceof THREE.Mesh) o.castShadow = castsShadow(o);
     });
   }
 
@@ -747,36 +763,57 @@
     const [ready] = readyForWorldActivity([me], me.roomId);
     return [ready!.posture, ready!.locomotion];
   };
+  /** Pixels from head to foot for someone standing there. */
+  function tallOnScreen(x: number, y: number, z: number): number {
+    const cam = cameraMode === 'isometric-25d' ? orthoCam : perspCam;
+    const high = canvasEl?.height ?? 0;
+    if (!cam || !high) return Infinity;
+    if (cam instanceof THREE.OrthographicCamera) return ((1.75 * cam.zoom) / Math.max(0.1, cam.top - cam.bottom)) * high;
+    const far = Math.hypot(cam.position.x - x, cam.position.y - y - 1, cam.position.z - z);
+    return ((1.75 * cam.zoom) / (2 * Math.max(0.3, far) * Math.tan((cam.fov * Math.PI) / 360))) * high;
+  }
   function syncSecondaryActors(actors: readonly WorldActorState[], dt: number, elapsed: number) {
     if (!scene) return;
-    const activeIds = new Set(actors.map((a) => a.id));
+    const me = worldCtrl?.getPlayer();
+    const gap = (a: WorldActorState) => (me ? Math.hypot(a.x - me.x, a.z - me.z) : 0);
+    const drawn = [...actors].sort((a, b) => gap(a) - gap(b)).slice(0, MOST_PEOPLE);
+    const activeIds = new Set(drawn.map((a) => a.id));
     for (const [id, entry] of actorRigs.entries()) {
       if (!activeIds.has(id)) {
         scene.remove(entry.rig.root);
-        entry.rig.dispose();
+        letGo(entry.rig);
         actorRigs.delete(id);
+        figures.leave(id, entry);
       }
     }
-    const me = worldCtrl?.getPlayer();
-    const gap = (a: WorldActorState) => (me ? Math.hypot(a.x - me.x, a.z - me.z) : 0);
-    const drawn = actors.length > 8 ? [...actors].sort((a, b) => gap(a) - gap(b)).slice(0, 8) : actors;
     for (const actor of drawn) {
       const pal = resolveActorPaletteForWorld(session.game, actor, undefined, adultAllowed);
       const key = figureKey(actor, pal);
       let entry = actorRigs.get(actor.id);
       if (!entry || entry.key !== key) {
-        if (entry) {
-          scene.remove(entry.rig.root);
-          entry.rig.dispose();
+        const made: Someone | null =
+          figures.back(actor.id, key) ??
+          figures.make(() => {
+            const rig = buildFigure(pal);
+            rig.applyPose(BUILTIN_POSES['studio-stand'] ?? Object.values(BUILTIN_POSES)[0]!);
+            castShadows(rig);
+            return { rig, key, x: 0, z: 0, yawRad: 0, body: new DistantFigure(rig.root) };
+          });
+        // Their turn comes. Until then they wear what they had on.
+        if (!made && !entry) continue;
+        if (made) {
+          if (entry) {
+            scene.remove(entry.rig.root);
+            entry.rig.dispose();
+          }
+          entry = Object.assign(made, { x: actor.x, z: actor.z, yawRad: actor.yawRad });
+          actorRigs.set(actor.id, entry);
+          styleDirty = true;
+          scene.add(entry.rig.root);
         }
-        const rig = buildFigure(pal);
-        rig.applyPose(BUILTIN_POSES['studio-stand'] ?? Object.values(BUILTIN_POSES)[0]!);
-        castShadows(rig);
-        entry = { rig, key, x: actor.x, z: actor.z, yawRad: actor.yawRad };
-        actorRigs.set(actor.id, entry);
-        styleDirty = true;
-        scene.add(rig.root);
       }
+      if (!entry) continue;
+      if (entry.rig.root.visible && entry.body.look(tallOnScreen(entry.x, actor.y, entry.z))) styleDirty = true;
       let rx = actor.x;
       let rz = actor.z;
       // Residents already stand where the furniture wants them.
@@ -816,6 +853,15 @@
       entry.rig.root.position.set(entry.x, actor.y, entry.z);
       const sway = leanOf(entry, actor.stance || actor.posture !== 'stand' ? 0 : speedMps, angVel, dt);
       entry.rig.root.rotation.set(sway.pitch, entry.yawRad, sway.roll, 'YXZ');
+      // Someone far off, only walking or standing about, moves every other time.
+      const plain =
+        entry.body.far && !actor.stance && !entry.fighting && actor.posture === 'stand' && !actor.motion && !isAloft(actor) && !isSwimming(actor);
+      if (plain && !entry.owed) {
+        entry.owed = [dt, distDelta];
+        continue;
+      }
+      const [owedS, owedM] = entry.owed ?? [0, 0];
+      entry.owed = undefined;
       const fighting = actor.stance ? takeStance(entry.rig, actor) : null;
       if (!fighting && entry.fighting) letGo(entry.rig);
       entry.fighting = !!fighting;
@@ -830,12 +876,12 @@
           forwardSpeedMps: actor.forwardSpeedMps ?? speedMps,
           strafeSpeedMps: actor.strafeSpeedMps ?? 0,
           angularVelRadPerSec: angVel,
-          distanceDeltaM: distDelta,
+          distanceDeltaM: distDelta + owedM,
           energy01: vit.energy01,
           mood01: vit.mood01,
         },
       });
-      entry.rig.update?.(dt, elapsed);
+      entry.rig.update?.(dt + owedS, elapsed);
       if (actor.floorY !== undefined && isAloft(actor)) continue;
       if (isSwimming(actor)) {
         floatAt(entry.rig, { ...actor, yawRad: entry.yawRad }, dt);
@@ -1863,6 +1909,7 @@
       entry.rig.dispose();
     }
     actorRigs.clear();
+    figures.dispose();
     if (renderer) {
       try {
         renderer.renderLists?.dispose?.();
