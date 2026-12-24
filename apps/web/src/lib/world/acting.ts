@@ -174,6 +174,7 @@ const HELD: Record<string, readonly [from: SkeletonPose, to: SkeletonPose, secon
   'petting-low': [crouch(0), crouch(1), 1.3],
   gardening: [crouch(0.3), crouch(2.4), 1.1],
   fishing: [angling(0), angling(1), 3.4],
+  'fishing-afloat': [rowing(0), rowing(0.3), 3.4],
   watering: [stroke(0.8), stroke(1.6), 1.8],
 };
 

@@ -1572,7 +1572,7 @@
           z: riding.z + (ride.spec.by === 'boat' ? -0.01 : 0.01),
           draw: () => paintPartsAt(ctx, parts, riding.x, underfoot, riding.z, riding.yawRad + (spin?.a ?? 0), proj, look),
         });
-        if (ride.spec.motion === 'rowing') {
+        if (ride.spec.motion === 'rowing' && !worldCtrl.angling) {
           const blades = oars(ride.spec.w, animElapsed, rowingPull(ride.state.speed));
           layers.push({
             ...solid({ x: riding.x, z: riding.z, w: 0.7, d: 0.7 }, 0, 1),

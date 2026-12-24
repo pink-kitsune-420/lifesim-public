@@ -477,6 +477,8 @@ function nearby(game: Game, ctrl: WorldController, everything: boolean): Interac
     surface: 100,
     item: 200,
   } as const;
-  const rank = (i: Interactable) => (everything ? order[i.kind] : i.kind === 'door' ? -100 : i.kind === 'surface' ? 50 : 0) + far(i);
+  // The water is all along the bank: anything else in reach there is what you came for.
+  const walking: Partial<Record<Interactable['kind'], number>> = { door: -100, surface: 50, fish: 20 };
+  const rank = (i: Interactable) => (everything ? order[i.kind] : (walking[i.kind] ?? 0)) + far(i);
   return out.sort((a, b) => rank(a) - rank(b));
 }

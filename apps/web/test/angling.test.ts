@@ -46,12 +46,18 @@ describe('fishing in the world', () => {
   it('is offered from a boat at rest, and not while it moves', () => {
     const { g, ctrl } = stand(bank());
     const boat = ctrl.getLooseThings().find((t) => t.spec?.by === 'boat')!;
+    // From the jetty, the boat beside you comes before the water all round.
+    const pier = stand({ x: boat.x - 1.4, z: boat.z });
+    const near = interactablesNear(pier.g, pier.ctrl);
+    expect(near.map((i) => i.kind)).toEqual(expect.arrayContaining(['vehicle', 'fish']));
+    expect(near[0]!.kind).toBe('vehicle');
     expect(ctrl.mount(boat.spec!, boat)).toBe(true);
     ctrl.step(1 / 30, {});
     expect(fishing(g, ctrl)).toHaveLength(1);
     ctrl.castLine(fishing(g, ctrl)[0]!.cast!);
     ctrl.step(1 / 30, {});
     expect(ctrl.getTackle()!.tackle.float).toBeTruthy();
+    expect(ctrl.getPlayer().motion).toBe('fishing-afloat');
     expect(ctrl.angling!.left).toBe(false);
     ctrl.step(1 / 30, { moveZ: 1 });
     expect(ctrl.angling!.left).toBe(true);

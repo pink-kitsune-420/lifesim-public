@@ -168,7 +168,7 @@ export function aloftLook(a: WorldActorState, seconds: number): Acting | null {
 export function swimLook(a: WorldActorState, seconds: number): Acting | null {
   return isSwimming(a) ? actingOf({ ...a, locomotion: 'idle', posture: 'stand' }, seconds) : null;
 }
-const HANDLING = new Set(['riding', 'driving', 'rowing', 'sailing', 'petting', 'petting-low', 'gardening', 'watering', 'fishing']);
+const HANDLING = new Set(['riding', 'driving', 'rowing', 'sailing', 'petting', 'petting-low', 'gardening', 'watering', 'fishing', 'fishing-afloat']);
 /** Motions the walker's own body takes on while playing, besides what they do at a station. */
 export const isHandling = (a: Pick<WorldActorState, 'motion' | 'locomotion'>) => a.locomotion === 'idle' && !!a.motion && HANDLING.has(a.motion);
 export const isAloft = (a: Pick<WorldActorState, 'motion'>) => a.motion === 'flying' || a.motion === 'gliding' || a.motion === 'jumping';

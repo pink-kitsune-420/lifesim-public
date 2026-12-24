@@ -888,11 +888,12 @@ export class WorldController {
     const caught = this.angling?.caught;
     const list = this.height.diving ? this.fish.list() : this.wild.list();
     if (!caught) return list;
-    const { x, z, yawRad, y } = this.player;
+    const { x, z, y } = this.player;
+    const yawRad = this.rodYaw(this.angling!);
     const hangs = caught.long <= 0.62;
     const [ahead, side] = [0.62, HAND];
     const at = { x: x + Math.sin(yawRad) * ahead - Math.cos(yawRad) * side, z: z + Math.cos(yawRad) * ahead + Math.sin(yawRad) * side };
-    const up = hangs ? 1.42 - caught.long : 0.12 + caught.long * 0.14;
+    const up = hangs ? 1.42 - caught.long : (this.angling!.seated ? 0.5 : 0.12) + caught.long * 0.14;
     return [...list, { id: 'caught', ...at, up: up + y - this.groundAt(at.x, at.z), yawRad: yawRad + Math.PI / 2, shape: caught.shape }];
   }
 
@@ -991,13 +992,12 @@ export class WorldController {
     const a = this.angling;
     if (!a || !this.outside.active) return null;
     const ground = this.player.y;
-    return {
-      tackle: a.tackle(
-        a.seated ? { ...this.player, yawRad: Math.atan2(a.spot.x - this.player.x, a.spot.z - this.player.z) } : this.player,
-        this.groundAt(a.spot.x, a.spot.z) - ground,
-      ),
-      ground,
-    };
+    return { tackle: a.tackle({ ...this.player, yawRad: this.rodYaw(a) }, this.groundAt(a.spot.x, a.spot.z) - ground), ground };
+  }
+  /** Which way the rod points. In a boat it swings round to bring the catch in over the side, where it shows. */
+  private rodYaw(a: Angler): number {
+    const { x, z, yawRad } = this.player;
+    return a.seated ? Math.atan2(a.spot.x - x, a.spot.z - z) + (a.phase === 'shown' ? Math.min(1, a.t * 2.5) * 1.35 : 0) : yawRad;
   }
   private stepAngling(dt: number, moving: boolean): void {
     const a = this.angling;
@@ -1299,7 +1299,7 @@ export class WorldController {
   }
 
   getPlayer(): WorldActorState {
-    return { ...this.player };
+    return this.angling?.seated ? { ...this.player, motion: 'fishing-afloat' } : { ...this.player };
   }
 
   /** How high the ground is here: hills outdoors, and in a room 0 but for its stairs. */

@@ -623,7 +623,7 @@
     const stroking = !!who && !!touch && who.motion?.startsWith('petting');
     const holding = who?.motion === 'riding' || who?.motion === 'driving';
     // Both hands on the rod, one ahead of the other.
-    const rod = who?.motion === 'fishing' ? worldCtrl?.getTackle() : null;
+    const rod = who?.motion?.startsWith('fishing') ? worldCtrl?.getTackle() : null;
     if (rod) {
       const [a, b] = [rod.tackle.rod[0]!, rod.tackle.rod[1]!];
       const along = (v: THREE.Vector3, k: number) => v.set(a[0] + (b[0] - a[0]) * k, rod.ground + a[1] + (b[1] - a[1]) * k, a[2] + (b[2] - a[2]) * k);
@@ -1592,7 +1592,8 @@
       if (streetScene) {
         if (streetScene.update(worldCtrl.getOpenWorld(), player.x, player.z)) styleDirty = true;
         streetScene.setRide(ride, (x, z) => worldCtrl!.groundAt(x, z));
-        streetScene.setOars(ride, animElapsed);
+        // Nobody rows with a rod in their hands.
+        streetScene.setOars(worldCtrl.angling ? null : ride, animElapsed);
         streetScene.setDaylight(daylightNow);
         const eyeY = perspCam?.position.y ?? 0;
         const eyeIn = worldCtrl.diving && camCtrl.getMode() !== 'isometric-25d' && eyeY < worldCtrl.groundAt(player.x, player.z);
