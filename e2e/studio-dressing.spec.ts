@@ -1,4 +1,4 @@
-import { test, expect, openView } from './fixtures';
+import { test, expect, openView, cancelLook } from './fixtures';
 import type { Game } from '@lifesim/engine';
 
 test('keyboard jacket removal waits for a decision and commits one change', async ({ page }) => {
@@ -65,7 +65,7 @@ test('Look Studio requires explicit consent before changing an owned jacket', as
   if (await button('Wear jacket').isVisible()) await button('Wear jacket').click();
   await expect(opt).not.toBeChecked();
   await opt.check();
-  await button('Cancel').click();
+  await cancelLook(page);
   expect(await owned()).toBe('');
   await open();
   if (await button('Wear jacket').isVisible()) await button('Wear jacket').click();

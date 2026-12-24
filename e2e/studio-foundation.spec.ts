@@ -1,4 +1,4 @@
-import { test, expect, openView } from './fixtures';
+import { test, expect, openView, cancelLook } from './fixtures';
 
 test('Studio applies one drag, rolls back cancellation and imports selected properties', async ({ page }) => {
   await page.goto('/#animation-lab');
@@ -123,7 +123,7 @@ test('Wizard history follows navigation and Look Studio discards edits on cancel
   await expect(slider).toHaveValue('71');
   await dialog.getByRole('button', { name: 'Redo', exact: true }).click();
   await expect(slider).toHaveValue('34');
-  await dialog.getByRole('button', { name: 'Cancel', exact: true }).click();
+  await cancelLook(page);
   await edit.click();
   await openList();
   await expect(slider).toHaveValue('71');

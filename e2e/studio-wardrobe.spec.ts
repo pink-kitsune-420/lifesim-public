@@ -1,4 +1,4 @@
-import { test, expect, openView } from './fixtures';
+import { test, expect, openView, cancelLook } from './fixtures';
 
 test('Clothing gestures are temporary and wardrobe changes share timeline history', async ({ page }) => {
   test.slow();
@@ -55,7 +55,7 @@ test('Wizard and Look Studio persist layer changes through creation, cancellatio
   await edit.click();
   await selectShoes();
   await button('Put on').click();
-  await button('Cancel').click();
+  await cancelLook(page);
   await edit.click();
   await selectShoes();
   await button('Put on').click();

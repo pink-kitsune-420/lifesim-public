@@ -1,4 +1,4 @@
-import { test, expect, openView } from './fixtures';
+import { test, expect, openView, cancelLook } from './fixtures';
 
 test('Sculpt selects a live surface, coalesces moves and gives the camera back', async ({ page }, info) => {
   test.slow();
@@ -93,7 +93,7 @@ test('Wizard and Look Studio share direct editing and isolate the comparison', a
   await expect(button('Sculpt')).toHaveCount(0);
   await button('Show edits').click();
   await expect(button('Sculpt')).toHaveAttribute('aria-pressed', 'false');
-  await button('Cancel').click();
+  await cancelLook(page);
 });
 
 test('Outfit drags, cancellation and history refit without rebuilding the rig', async ({ page }) => {

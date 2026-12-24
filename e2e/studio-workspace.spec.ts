@@ -1,4 +1,4 @@
-import { test, expect, openView } from './fixtures';
+import { test, expect, openView, cancelLook } from './fixtures';
 
 test('Studio keeps its live canvas, inspector state and keyboard focus while navigating', async ({ page }) => {
   test.slow();
@@ -124,5 +124,5 @@ test('Guided choices undo together and the shared layout works in both creation 
   await expect(look.getByRole('button', { name: 'Undo' })).toHaveAttribute('title', 'Randomize appearance');
   await look.getByRole('button', { name: 'Undo' }).click();
   await expect(look.getByRole('button', { name: 'Undo' })).toBeDisabled();
-  await look.getByRole('button', { name: 'Cancel', exact: true }).click();
+  await cancelLook(page);
 });

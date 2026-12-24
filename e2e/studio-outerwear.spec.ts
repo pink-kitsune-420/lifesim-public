@@ -1,4 +1,4 @@
-import { test, expect, openView } from './fixtures';
+import { test, expect, openView, cancelLook } from './fixtures';
 import type { Game } from '@lifesim/engine';
 
 test('Remember a parka look on one numbered copy, cancel, recall and clear', async ({ page }) => {
@@ -31,7 +31,7 @@ test('Remember a parka look on one numbered copy, cancel, recall and clear', asy
     await expect(button('Remember #' + serial)).toBeVisible();
   };
   await remember();
-  await button('Cancel').click();
+  await cancelLook(page);
   await open();
   await expect(parkas.filter({ hasText: 'Saved' })).toHaveCount(0);
   await remember();

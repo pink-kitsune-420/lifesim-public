@@ -237,6 +237,17 @@ export async function closeView(page: Page) {
   if (await putAway.count()) await putAway.click();
 }
 
+/** Leave the Body & Outfit Studio without keeping the changes; it asks first when there are any. */
+export async function cancelLook(page: Page) {
+  const studio = page.getByRole('dialog', { name: 'Body & Outfit Studio' });
+  await studio.getByRole('button', { name: 'Cancel', exact: true }).click();
+  const discard = studio.getByRole('button', { name: 'Discard changes' });
+  await expect(async () => {
+    if (await discard.isVisible()) await discard.click();
+    await expect(studio).toHaveCount(0, { timeout: 500 });
+  }).toPass({ timeout: 15_000 });
+}
+
 /** The Act panel, opened. */
 export async function openAct(page: Page) {
   const pop = page.getByRole('dialog', { name: 'What do you do?' });
