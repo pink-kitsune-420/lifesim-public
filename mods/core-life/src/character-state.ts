@@ -2,6 +2,8 @@
 
 import { weatherOver } from './grounds';
 import { minuteOfDay, type ConditionDef, type Game, type GarmentDef, type Id, type ModApi, type TraitDef, owns } from '@lifesim/engine';
+import { worldPositionOf } from './street';
+import { dryOff, isWet } from './wet';
 import { NEEDS, ownedEquipment, say, type ImpressionDef } from './index';
 
 export const ATTRIBUTES = {
@@ -535,13 +537,14 @@ export function registerCharacterStates(api: ModApi): void {
     label: 'Dry off & warm up',
     category: 'Needs',
     priority: 12,
-    note: 'Clears rain-soaked',
+    note: 'Clears being wet',
     description: 'Shake out your wet layers, wipe dry, and get warm indoors.',
     benefits: () => ({ 'need.hygiene': 8, 'need.fun': 5 }),
-    visible: (ctx) => !!ctx.actor.isPlayer && ctx.game.hasCondition(ctx.actor.id, 'rain-soaked') && !ctx.place.tags.includes('outdoors'),
+    visible: (ctx) =>
+      !!ctx.actor.isPlayer && isWet(ctx.game, ctx.actor.id) && !ctx.place.tags.includes('outdoors') && worldPositionOf(ctx.game.world)?.room !== null,
     minutes: 10,
     perform(ctx) {
-      ctx.game.removeCondition(ctx.actor.id, 'rain-soaked');
+      dryOff(ctx.game, ctx.actor.id);
       ctx.game.addStats(ctx.actor.id, { 'need.hygiene': 8, 'need.fun': 5 });
       if (owns(ctx.place, ctx.actor.id) || ctx.place.tags.includes('cafe')) ctx.game.addCondition(ctx.actor.id, 'cozy', 2);
       ctx.game.narrate(say(ctx.game, 'core-life.state.dry-off', {}, { who: ctx.actor.id }), 'good');

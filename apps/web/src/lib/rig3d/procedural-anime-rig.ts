@@ -42,6 +42,7 @@ import { createGarmentAdjustments, type GarmentAdjustments } from './garment-adj
 import { wardrobeFor } from '../studio/wardrobe';
 import { createSpellProps } from './fantasy-effects';
 import { createFabricMotion } from './fabric-motion';
+import { soak } from './wet-cloth';
 import { createGarmentMotion } from './garment-motion';
 import { createSwingClearance } from './swing-clearance';
 import { createArmClearance } from './arm-clearance';
@@ -3623,6 +3624,7 @@ export function buildProceduralAnimeRig(pal: RigPalette, styleRender?: ArtStyleR
     }
   };
 
+  let soakedTo = 0;
   const repaintSkin = (nextPal: RigPalette) => {
     repaintUniversalSkinTextures(
       { albedoMap: skinTexPack.albedoMap, roughnessMap: skinTexPack.roughnessMap },
@@ -4344,6 +4346,12 @@ export function buildProceduralAnimeRig(pal: RigPalette, styleRender?: ArtStyleR
       return true;
     },
     setNailFinishes: (next) => setSkinNailFinishes(skinMat, next),
+    setWet: (wetness) => {
+      if (disposed || wetness === soakedTo) return;
+      soakedTo = wetness;
+      soak(root, wetness);
+      fabric.weigh(wetness);
+    },
     previewPalette: (next) => {
       if (!previewPalette(next)) return false;
       // Volumes barely move per drag step; refit once the drag pauses (a refit costs ~10 ms on a desktop).

@@ -524,6 +524,8 @@ export interface Rig3DInstance {
   updateHairLive?: (nextPal: RigPalette) => boolean;
   /** Incremental live garment color update (top/bottom/accents) without rebuilding geometry. */
   updateGarmentColorsLive?: (nextPal: RigPalette) => boolean;
+  /** Clothes and hair from dry (0) to dripping (1), without a rebuild. */
+  setWet?: (wetness: number) => void;
   getDetailState?: () => Rig3DDetailState;
   /**
    * Mesh quality of the torso skin as it is drawn at rest (T-2546): folded triangles, slivers, short edges, creases.

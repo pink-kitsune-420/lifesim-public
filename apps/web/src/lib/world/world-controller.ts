@@ -38,6 +38,7 @@ import {
   TANK,
   TETHER_M,
   whyNoWayOut,
+  wetnessOf,
   worldPositionOf,
   type FloorplanRoom,
   type StreetLeg,
@@ -2179,6 +2180,7 @@ export class WorldController {
       else if (isSwimming(this.player)) this.player.motion = undefined;
       this.stepRipples(dt, distMoved);
     } else if (moved) this.noteInside();
+    this.stepDrips(dt);
 
     // Street doors wait for the player to choose to go in; indoors, walking into a doorway uses it.
     let portalTriggered: WorldPortal | null = null;
@@ -2203,6 +2205,25 @@ export class WorldController {
     }
 
     return { moved: moved || turning || lifted || !!this.duel, portalTriggered };
+  }
+
+  private readonly drips = { wet: 0, asked: 1, due: 0 };
+  /** Water running off whoever is wet through, a drop at a time. */
+  private stepDrips(dt: number): void {
+    const { drips, player } = this;
+    if ((drips.asked += dt) >= 1) {
+      drips.asked = 0;
+      drips.wet = wetnessOf(this.game, player.id);
+    }
+    if (drips.wet < 0.55 || player.water !== undefined || this.outside.ride || (drips.due -= dt) > 0) return;
+    drips.due = 0.25 + (1 - drips.wet) * 1.4 + Math.random() * 0.3;
+    const [round, out] = [Math.random() * Math.PI * 2, 0.12 + Math.random() * 0.1];
+    this.fx.add(
+      'drip',
+      { x: player.x + Math.cos(round) * out, y: 0.3 + Math.random() * 0.6, z: player.z + Math.sin(round) * out },
+      undefined,
+      '#cfe6f2',
+    );
   }
 
   private rippled = 0;

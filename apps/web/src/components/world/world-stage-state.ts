@@ -12,6 +12,7 @@ import {
   foeName,
   isLost,
   weatherOver,
+  wetLook,
 } from '@lifesim/bundled';
 import { ADULT_AGE, minuteOfDay, type Game } from '@lifesim/engine';
 import { resolveEffectiveCadencePolicy, type CadenceOverride, type MotionCadencePolicy } from '../../lib/presentation/motion-cadence';
@@ -256,7 +257,7 @@ function hashString(str: string): number {
  */
 export function resolveActorPaletteForWorld(
   game: Game | null | undefined,
-  actor: Pick<WorldActorState, 'id' | 'name' | 'kind' | 'wearMode'>,
+  actor: Pick<WorldActorState, 'id' | 'name' | 'kind' | 'wearMode' | 'motion'>,
   overrideWearMode: string | undefined,
   adultAllowed: boolean,
 ): RigPalette {
@@ -270,6 +271,7 @@ export function resolveActorPaletteForWorld(
       displayName: actor.name || pal.displayName,
       dressState: safeDress,
       age: realChar.age,
+      ...(isSwimming(actor) ? { wet: 1 } : {}),
     };
   }
 
@@ -368,7 +370,7 @@ export function projectWorldStageSnapshot(params: {
     const isPlayer = a.kind === 'player';
     const realChar = game.world.characters[a.id];
     const known = isPlayer || a.kind === 'companion' || a.kind === 'peer' || !!game.rel(game.player.id, a.id).flags.knowsName;
-    const palette = resolveActorPaletteForWorld(game, a, isPlayer ? wearMode : undefined, adultAllowed);
+    const palette = wetLook(resolveActorPaletteForWorld(game, a, isPlayer ? wearMode : undefined, adultAllowed));
     const vit = actorVitalityFromGame(game, realChar?.id);
     const fight = a.stance && { body: fightBody(a.stance), stance: a.stance };
     const act: Acting | null = fight

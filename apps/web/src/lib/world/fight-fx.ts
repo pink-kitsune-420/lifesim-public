@@ -30,6 +30,7 @@ export type FxKind =
   | 'splash'
   | 'ripple'
   | 'bubbles'
+  | 'drip'
   | 'flash'
   | 'chips'
   | 'zap'
@@ -58,6 +59,7 @@ const LASTS: Record<FxKind, number> = {
   splash: 0.7,
   ripple: 1.5,
   bubbles: 2.2,
+  drip: 0.9,
   flash: 0.5,
   chips: 0.45,
   zap: 0.12,
@@ -300,6 +302,13 @@ export class FightFx {
             flat: true,
           });
         }
+        break;
+      }
+      case 'drip': {
+        // Off a sleeve or a hem, and a small ring where it lands.
+        const fall = Math.min(1, t / 0.45);
+        if (fall < 1) out.push({ ...from, y: from.y * (1 - fall * fall), r: 0.008 * k, c: tint, a: 0.85 });
+        else out.push({ ...from, y: 0.012, r: 0.014 + 0.06 * (t - 0.45), c: tint, a: 0.35 * (1 - t), flat: true });
         break;
       }
       case 'bubbles':

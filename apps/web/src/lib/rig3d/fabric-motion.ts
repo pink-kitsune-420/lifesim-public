@@ -315,7 +315,7 @@ function makePanel(mesh: T.Mesh, kind: FabricPanel, body?: T.SkinnedMesh) {
     layerHits = 0;
   const local = new T.Matrix4(),
     up = new V();
-  function run(field: ContactField, steps: number, gustTime: number, direction: number, seat?: SeatPlane) {
+  function run(field: ContactField, steps: number, gustTime: number, direction: number, seat?: SeatPlane, wet = 0) {
     const fitting = fit?.prepare();
     if (!steps && !fitting) {
       restore();
@@ -347,15 +347,17 @@ function makePanel(mesh: T.Mesh, kind: FabricPanel, body?: T.SkinnedMesh) {
           c.prev.copy(c.target);
           continue;
         }
-        vel.subVectors(c.pos, c.prev).multiplyScalar(0.934);
+        vel.subVectors(c.pos, c.prev).multiplyScalar(0.934 - 0.05 * wet);
         c.prev.copy(c.pos);
         motion.subVectors(c.target, c.pos);
         const strength = tube ? 142 : 80;
         wind
           .copy(field.side)
           .multiplyScalar(breeze * 18)
-          .addScaledVector(field.back, Math.abs(breeze) * (tube ? 4 : 12));
-        wind.y -= 1.45;
+          .addScaledVector(field.back, Math.abs(breeze) * (tube ? 4 : 12))
+          .multiplyScalar(1 - 0.6 * wet);
+        // Water is heavy.
+        wind.y -= 1.45 + 1.6 * wet;
         c.pos
           .add(vel)
           .addScaledVector(motion, strength * h * h)
@@ -456,7 +458,8 @@ export function createFabricMotion(bones: T.Bone[], size: number, beforeReset?: 
     gustTime = 0,
     direction = 1,
     lastSteps = 0,
-    resets = 0;
+    resets = 0,
+    wet = 0;
   function reset() {
     beforeReset?.();
     accumulator = 0;
@@ -499,7 +502,7 @@ export function createFabricMotion(bones: T.Bone[], size: number, beforeReset?: 
     const start = measure('fabric frame');
     body.pose(bones, size);
 
-    for (const panel of panels) if (panel.mesh !== held) panel.run(body.field, steps, gustTime, direction, seat);
+    for (const panel of panels) if (panel.mesh !== held) panel.run(body.field, steps, gustTime, direction, seat, wet);
     gustTime = Math.max(0, gustTime - steps * h);
     start();
   }
@@ -518,6 +521,10 @@ export function createFabricMotion(bones: T.Bone[], size: number, beforeReset?: 
         reset();
         enabled = value;
       }
+    },
+    /** 0 dry, 1 dripping: how heavily it hangs. */
+    weigh(wetness: number) {
+      wet = wetness;
     },
     gust(side: 1 | -1 = 1) {
       if (!enabled || !panels.length) return false;

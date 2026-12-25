@@ -1,5 +1,12 @@
 import { readCharacterOptions, type CharacterOptions } from './character-options';
-import { resolveBiology, speciesCapabilitiesFor, statureProfileFor, type BiologyProfile, type SpeciesCapabilities } from '@lifesim/mod-core-life';
+import {
+  resolveBiology,
+  speciesCapabilitiesFor,
+  statureProfileFor,
+  type BiologyProfile,
+  type SpeciesCapabilities,
+  wetnessOf,
+} from '@lifesim/mod-core-life';
 export { statureProfileFor };
 import { visibleMarks, type SkinMark } from './skin-marks';
 // Modular 2D Articulated Skeleton & OpenPose Pose-Template Engine.
@@ -224,6 +231,8 @@ export interface RigPalette extends CharacterOptions, BoneMaterials, Partial<Rec
   glasses?: boolean;
   bandage?: boolean;
   sweat?: boolean;
+  /** Their clothes and hair: 0 or left out for dry, 1 for dripping. The colours here are the dry ones; see `wetLook`. */
+  wet?: number;
   flowAura?: boolean;
   /** v2 Modular Face / Hair / Body Composition / 14-Zone Physiology */
   age?: number;
@@ -1746,9 +1755,46 @@ export function characterRigPaletteOf(
     if (profile?.family === 'shoulder-bag') palette.wornBag = profile;
   }
   if (game && c && opts?.garb !== false && palette.dressState === 'clothed' && palette.topLayer !== 'removed') wearGarb(game, c, palette);
+  const wet = game && c ? wetnessOf(game, c.id) : 0;
+  if (wet > 0) palette.wet = Math.round(wet * 20) / 20;
   const pallor = Number(c?.flags.pallor ?? 0);
   if (pallor > 0) goGrey(palette, Math.min(1, pallor));
   return palette;
+}
+
+/** How much of its light water takes from what it soaks into. */
+export const WET_DARK = { cloth: 0.42, hair: 0.34, leather: 0.16 } as const;
+/** The same person in their wet colours, for views that paint with flat ones. */
+export function wetLook(pal: RigPalette): RigPalette {
+  const { wet = 0 } = pal;
+  if (wet <= 0) return pal;
+  const to = <T extends string | undefined>(c: T, by: number): T => (c ? mixHex(c, '#05070c', by * wet) : c) as T;
+  const cloth = <T extends string | undefined>(c: T) => to(c, WET_DARK.cloth);
+  const dyed = <T extends { color: string; trim?: string }>(o: T): T => ({ ...o, color: cloth(o.color), ...(o.trim ? { trim: cloth(o.trim) } : {}) });
+  const { garb } = pal;
+  return {
+    ...pal,
+    top: cloth(pal.top),
+    topAccent: cloth(pal.topAccent),
+    bottom: cloth(pal.bottom),
+    bottomShade: cloth(pal.bottomShade),
+    shoes: to(pal.shoes, WET_DARK.leather),
+    hair: to(pal.hair, WET_DARK.hair),
+    hairHighlight: to(pal.hairHighlight, WET_DARK.hair * 0.5),
+    ...(garb
+      ? {
+          garb: {
+            ...garb,
+            // Mail and leather only shine.
+            layers: garb.layers.map((l) => (l.cloth === 'mail' || l.cloth === 'leather' ? l : dyed(l))),
+            ...(garb.apron ? { apron: dyed(garb.apron) } : {}),
+            legs: { ...garb.legs, color: cloth(garb.legs.color), ...(garb.legs.wraps ? { wraps: cloth(garb.legs.wraps) } : {}) },
+            ...(garb.cloak ? { cloak: dyed(garb.cloak) } : {}),
+            ...(garb.head && (garb.head.kind === 'hood' || garb.head.kind === 'straw-hat') ? { head: dyed(garb.head) } : {}),
+          },
+        }
+      : {}),
+  };
 }
 
 /** Illness in someone's face: their own colour, on its way to grey. */

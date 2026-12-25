@@ -53,7 +53,8 @@ const practice = (game: Game, who: Id, m: number) =>
     'need.hygiene': (4 * m) / 60,
   });
 
-const drip = (game: Game, who: Id) => void (bornSwimmer(game, who) || game.addCondition(who, 'soaked', 1));
+/** Fresh out of the water. */
+export const drip = (game: Game, who: Id): void => void (bornSwimmer(game, who) || game.addCondition(who, 'soaked', 1));
 
 /** Swimming in person, in the views with a world to move in. Never on a travel menu. */
 export const swimMode: TravelMode = {

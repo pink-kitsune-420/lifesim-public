@@ -23,6 +23,7 @@
     type RigPalette,
     figureKeyOf,
     weatherOver,
+    wetLook,
   } from '@lifesim/bundled';
   import { ADULT_AGE, minuteOfDay, type Place } from '@lifesim/engine';
   import { currentArtStyle } from '../lib/art-style.svelte';
@@ -620,7 +621,7 @@
   }
   /** A figure for the world: an anime chibi, or the proportions of the art style. */
   function buildFigure(pal: RigPalette): Rig3DInstance {
-    if (chibiOn && worldMats) return buildChibiRig(pal, art.render, { ...worldLook(), lift: worldMats.lift });
+    if (chibiOn && worldMats) return buildChibiRig(wetLook({ ...pal, wet: dampness(pal) }), art.render, { ...worldLook(), lift: worldMats.lift });
     return buildProceduralAnimeRig(pal, art.render, { detailPreset: ANATOMY_DETAIL_PRESETS.low });
   }
   /** Short legs: up onto the seat or the bed they're using. */
@@ -732,7 +733,9 @@
     rig.root.updateMatrixWorld(true);
   }
   const figureKey = (who: Pick<WorldActorState, 'id' | 'name'>, pal: RigPalette) =>
-    `${actorRigCacheKey(who, pal, activeRenderStyle.id)}|${figureKeyOf(art.render)}|${figure}`;
+    `${actorRigCacheKey(who, pal, activeRenderStyle.id)}|${figureKeyOf(art.render)}|${figure}${chibiOn ? dampness(pal) : ''}`;
+  /** Chibi figures are painted in their colours, so theirs change in three steps. */
+  const dampness = (pal: RigPalette) => Math.ceil((pal.wet ?? 0) * 2) / 2;
 
   function syncPlayerRig() {
     // Anime figures share the room's light, so they wait for the room.
@@ -740,7 +743,7 @@
     const p = worldCtrl.getPlayer();
     const pal = resolveActorPaletteForWorld(session.game, p, activeWear, adultAllowed);
     const key = figureKey(p, pal);
-    if (playerRig && playerRigKey === key) return;
+    if (playerRig && playerRigKey === key) return playerRig.setWet?.(pal.wet ?? 0);
     if (playerRig) {
       scene.remove(playerRig.root);
       playerRig.dispose();
@@ -752,6 +755,7 @@
     playerRig.applyPose(BUILTIN_POSES['studio-stand'] ?? Object.values(BUILTIN_POSES)[0]!);
     dressForLight(playerRig);
     playerRigKey = key;
+    playerRig.setWet?.(pal.wet ?? 0);
     styleDirty = true;
     scene.add(playerRig.root);
   }
@@ -814,6 +818,7 @@
         }
       }
       if (!entry) continue;
+      entry.rig.setWet?.(pal.wet ?? 0);
       if (entry.rig.root.visible && entry.body.look(tallOnScreen(entry.x, actor.y, entry.z))) styleDirty = true;
       let rx = actor.x;
       let rz = actor.z;

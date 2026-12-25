@@ -7,7 +7,7 @@ import type { TravelMode } from './index';
 import { say } from './lines';
 import { getSpeciesEntry } from './species-registry';
 import { worldPositionOf } from './street';
-import { bornSwimmer, swimEffort, swimOf, SWIM_ENERGY, SWIM_PLACE } from './water';
+import { bornSwimmer, drip, swimEffort, swimOf, SWIM_ENERGY, SWIM_PLACE } from './water';
 
 /** Something that lets a character breathe water. Register more with `api.registry<WaterBreath>('water-breathing')`. */
 export interface WaterBreath {
@@ -65,7 +65,6 @@ const practice = (game: Game, who: Id, m: number) =>
     'need.energy': (-swimEffort(game, who) * m) / 60,
     'need.hygiene': (4 * m) / 60,
   });
-const drip = (game: Game, who: Id) => void (bornSwimmer(game, who) || game.addCondition(who, 'soaked', 1));
 
 /** Diving in person, in the views with a world to move in. Never on a travel menu. */
 export const diveMode: TravelMode = {

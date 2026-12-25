@@ -34,6 +34,7 @@ import {
   waterId,
   TANK,
   whyNoWayOut,
+  drip,
 } from '@lifesim/bundled';
 import { AnglingState } from './angling.svelte';
 import { bedCare, bedWants, savedBed } from './growing';
@@ -255,7 +256,11 @@ export class StreetState {
     if (this.swimming !== ctrl.swimming) {
       this.swimming = ctrl.swimming;
       // Out of the water again: what the swim took is charged now.
-      if (!ctrl.swimming && !ctrl.washedUp) session.mutate((g) => recordWorldPosition(g));
+      if (!ctrl.swimming && !ctrl.washedUp)
+        session.mutate((g) => {
+          recordWorldPosition(g);
+          drip(g, g.player.id);
+        });
     }
     if (this.diving !== ctrl.diving) {
       this.diving = ctrl.diving;

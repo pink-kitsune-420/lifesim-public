@@ -3,6 +3,7 @@ import { studioFinish } from './surface-finish';
 import { linerFragment, linerUniforms } from './lid-ink';
 import { skinInk } from './skin-ink';
 import * as THREE from 'three';
+import { soaksUp, WET_SHEEN_GLSL } from './wet-cloth';
 import { NAIL_FINISHES, type NailFinishId, type RigPalette, hexToRgb, mixHex, type CharacterRamps } from '@lifesim/bundled';
 import type { ArtStyleRender } from '@lifesim/images';
 import { FLAT_ANIME_UNIFORMS } from './flat-anime-uniforms';
@@ -2235,6 +2236,7 @@ export function createUniversalHairMaterial(
     envMapIntensity: Math.max(0.16, lighting.envIntensity * 0.94),
     side: THREE.DoubleSide,
   });
+  soaksUp(material, 'hair');
   attachHairHaloAndCelHook(material, ramps, profile, 'cap');
   if (profile.theme === 'editorial-realism') attachRealHair(material, ramps, 'cap');
   return { material, map };
@@ -2259,6 +2261,7 @@ export function createFeatheredHairStrandMaterial(
     envMapIntensity: Math.max(0.16, lighting.envIntensity * 0.94),
     side: THREE.FrontSide,
   });
+  soaksUp(material, 'hair');
   attachHairHaloAndCelHook(material, ramps, profile, 'strand');
   if (profile.theme === 'editorial-realism') attachRealHair(material, ramps, 'strand');
   return { material, map };
@@ -2347,6 +2350,7 @@ export function createClothingMaterial(
   });
 
   const isIll = profile?.theme === 'semi-realistic-illustrated' ? 1.0 : 0.0;
+  const uWet = soaksUp(material, fabricKind === 'leather' ? 'leather' : 'cloth');
   material.userData.flat2DPatched = true;
   material.userData.shadeProxy = true;
   attachDqsToMaterial(material);
@@ -2355,6 +2359,7 @@ export function createClothingMaterial(
     shader.uniforms.uDqsWeight = material.userData.dqsWeightUniform ?? DQS_SKINNING_UNIFORMS.uDqsWeight;
     shader.uniforms.uDqsLegOnly = material.userData.dqsLegOnlyUniform ?? DQS_SKINNING_UNIFORMS.uDqsLegOnly;
     shader.uniforms.uClothCel = { value: celMix };
+    shader.uniforms.uWet = uWet;
     Object.assign(shader.uniforms, clothDesign ?? createDesignUniforms({ ...NEUTRAL_DESIGN_PROFILE }));
     shader.vertexShader = shader.vertexShader
       .replace(
@@ -2382,6 +2387,7 @@ export function createClothingMaterial(
       .replace(
         '#include <common>',
         `#include <common>
+        uniform float uWet;
         uniform float uClothCel;
         uniform float uClothPainterly;
         uniform float uClothIll;
@@ -2435,6 +2441,7 @@ export function createClothingMaterial(
           vec3 dLitCol = material.diffuseColor * RECIPROCAL_PI * dLight;
           vec3 dShadowCol = dLitCol * uDesignShadow * mix(uDesignCoreShadow, vec3(1.0), mix(1.0, dTone.y, uDesignCore));
           gl_FragColor.rgb = mix(gl_FragColor.rgb, mix(dShadowCol, dLitCol, dTone.x) + totalEmissiveRadiance, uDesign3D);
+          ${WET_SHEEN_GLSL}
         }
         if (uFlat2D > 0.5) {
           // Sample the averaged cloth dye in pixel modes. The fine weave

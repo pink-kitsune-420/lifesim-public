@@ -1,6 +1,7 @@
 import { hm, type Game, type ModDefinition } from '@lifesim/engine';
 import {
   hasWeatherProtection,
+  isRainedOn,
   say,
   type ChatTopicDef,
   type LineContextDef,
@@ -69,6 +70,32 @@ export const weather: ModDefinition = {
     api.on('player.set', (_ev, game) => {
       if (!game.world.flags.weather) roll(game, climate);
     });
+
+    // Out in it in person, in the views with a street to walk down.
+    api.system({
+      id: 'weather.caught-out',
+      each: 'player',
+      every: 15,
+      run(game) {
+        const { id, flags } = game.player;
+        if (!flags.hasActed || !isRainedOn(game, id)) return;
+        const left = ((game.player.conditions['rain-soaked'] ?? 0) - game.world.time) / 60;
+        if (left > 1.5) return;
+        const already = left > 0;
+        game.addCondition(id, 'rain-soaked', already ? 2 : 1);
+        if (already) return;
+        const last = flags.soakedAt as number | undefined;
+        if (last === undefined || game.world.time - last >= 180) game.narrate(say(game, 'weather.soaked.out', {}, { who: id }), 'warn');
+        game.setFlag(id, 'soakedAt', game.world.time);
+      },
+    });
+    api.text('weather.soaked.out', [
+      'The rain is through your sleeves already.',
+      'Your hair is flat to your head and there is water in your collar.',
+      'You are getting properly wet out here.',
+      'Your clothes have gone dark and heavy with rain.',
+      'There is no use hurrying now. You are as wet as you are going to get.',
+    ]);
 
     // Written lines in the weather (T-903): "rain" indoors (coming in out of it), "rain-out" in the open.
     api.registry<LineContextDef>('line-contexts').add({
