@@ -1579,7 +1579,7 @@
                 ctx.ellipse(px, py, reach * wide, reach * (rotor.about === 'up' ? kz : Math.max(ky, 0.35)), 0, 0, Math.PI * 2);
                 ctx.fill();
               }
-              if (rotor.about === 'up') paintPartsAt(ctx, rotor.parts, hub.x, y + rotor.y, hub.z, facing + 0.62 + angle * whirl, proj, look);
+              if (rotor.about === 'up') paintPartsAt(ctx, rotor.parts, hub.x, y + rotor.y, hub.z, facing + angle * whirl, proj, look);
               else if (whirl < 0.6) paintPartsAt(ctx, rotor.parts, hub.x, y + rotor.y, hub.z, facing, proj, look);
             },
           });

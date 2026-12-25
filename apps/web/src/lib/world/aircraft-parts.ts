@@ -94,8 +94,16 @@ const panel = (y: number, z: number, w: number): Fixture =>
     ...[-0.62, -0.44, 0.44, 0.62].map((x) => ball(x, 0.52, -0.1, 0.14, 0.14, 0.03, '#dfe6ea')),
     box(0, 0.5, -0.1, 0.34, 0.18, 0.02, '#6fa8bd'),
   ]);
-const blades = (n: number, reach: number, broad: number, c: string): PropPart[] =>
-  n === 2 ? [box(0, 0, 0, reach * 2, 0.03, broad, c)] : [box(0, 0, 0, reach * 2, 0.03, broad, c), box(0, 0.002, 0, broad, 0.03, reach * 2, c)];
+/** Four of them, resting across the body rather than along it. */
+const blades = (reach: number, broad: number, c: string): PropPart[] =>
+  [0.62, 0.62 + Math.PI / 2].map((turn, i) => {
+    const [sin, cos] = [Math.sin(turn), Math.cos(turn)];
+    const pts = [[-1, -1], [1, -1], [1, 1], [-1, 1]].map(([a, b]): [number, number] => {
+      const [x, z] = [a! * reach, (b! * broad) / 2];
+      return [x * cos - z * sin, x * sin + z * cos];
+    }); // prettier-ignore
+    return block(pts, i * 0.002, 0, 0.03, c, 1);
+  });
 /** The body narrowing toward the tail, `long` metres back from `from`, its belly sweeping up to meet its back. */
 const tail = (from: number, long: number, wide: number, slim: number, y: number, h: number, c: string, keel = 0.5): PropPart => {
   const half = (long * keel) / 2;
@@ -148,7 +156,7 @@ function helicopter(accent: string): Deck {
       0.96,
     ), // prettier-ignore
     rotors: [
-      { x: 0, y: roof + 0.94, z: -0.2, about: 'up', reach: 4.7, over: true, parts: [...blades(4, 4.7, 0.26, DARK), ball(0, -0.06, 0, 0.42, 0.16, 0.42, METAL)] },
+      { x: 0, y: roof + 0.94, z: -0.2, about: 'up', reach: 4.7, over: true, parts: [...blades(4.7, 0.26, DARK), ball(0, -0.06, 0, 0.42, 0.16, 0.42, METAL)] },
       { x: 0.14, y: y + 1.95, z: -6.45, about: 'side', reach: 0.72, parts: [box(0, -0.72, 0, 0.03, 1.44, 0.12, DARK), box(0, -0.06, 0, 0.032, 0.12, 1.44, DARK)] },
     ],
   }; // prettier-ignore

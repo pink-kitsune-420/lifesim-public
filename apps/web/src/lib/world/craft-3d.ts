@@ -2,8 +2,6 @@ import * as THREE from 'three';
 import { deckBody, sideInTheWay, type Deck } from './decks';
 import { buildPartsMesh, disposeParts, type WorldMaterials } from './prop-mesh';
 
-/** How the blades lie when they stand still. */
-export const REST_ANGLE = 0.62;
 /** Turns a second at full speed: slow enough to see that they turn. */
 const ROUND = 2.6;
 
@@ -13,8 +11,7 @@ export class CraftMesh {
   private readonly roof: THREE.Group | null = null;
   private readonly sides: { nx: number; nz: number; mesh: THREE.Group }[] = [];
   private readonly blades: { about: 'up' | 'ahead' | 'side'; over: boolean; hub: THREE.Group }[] = [];
-  /** Parked, the blades rest across it rather than along it. */
-  private angle = REST_ANGLE;
+  private angle = 0;
   private open = '';
 
   constructor(
