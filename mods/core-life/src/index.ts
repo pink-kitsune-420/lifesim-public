@@ -19,6 +19,7 @@ import { joined } from './grounds';
 import { boatModes, registerBoats } from './boats';
 import { registerBreathing } from './breathing';
 import { diveMode, registerDiving } from './diving';
+import { registerFigureTypes } from './figure-types';
 import { registerTradeGoods } from './trade-goods';
 import { registerWater, swimMode } from './water';
 import { registerBetweenPlayers } from './between-players';
@@ -31,6 +32,7 @@ export * from './trade-goods';
 export * from './water';
 export * from './boats';
 export * from './air';
+export * from './figure-types';
 export * from './surfaces';
 export * from './living';
 import {
@@ -789,6 +791,7 @@ export const coreLife: ModDefinition = {
     registerDiving(api);
     registerBreathing(api);
     registerTradeGoods(api);
+    registerFigureTypes(api);
     registerBoats(api);
     registerLiving(api);
     registerTownsfolk(api);

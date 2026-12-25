@@ -55,7 +55,7 @@ import type { Rig3DAnatomyLandmark } from '../../lib/rig3d/mod-hooks';
 import type { createGhostStage } from '../../lib/rig3d/ghost-stage';
 import { applyCharacterToneMapping } from '../../lib/rig3d/tone-mapping';
 import { measure, profileUploads } from '../../lib/studio/profile';
-import type { ArtStylePreset, MakeupConfig, RigPalette, SkeletonPose } from '@lifesim/bundled';
+import { figureKeyOf, type ArtStylePreset, type MakeupConfig, type RigPalette, type SkeletonPose } from '@lifesim/bundled';
 export interface ProjectedLandmark {
   id: string;
   label: string;
@@ -291,6 +291,8 @@ export function computeStageRenderKey(params: {
   polishStatus: AiPolish2DStatus;
   artId: string;
   renderStyleId?: string;
+  /** The chosen body and face types. */
+  figure?: string;
   viewAngleSet: string;
   drawingSeconds: number;
   expressionOverride?: string;
@@ -324,6 +326,7 @@ export function computeStageRenderKey(params: {
     params.polishStatus,
     params.artId,
     params.renderStyleId ?? '',
+    params.figure ?? '',
     params.viewAngleSet,
     params.drawingSeconds.toFixed(4),
     params.expressionOverride ?? '',
@@ -774,6 +777,7 @@ export function drawSingleActorStageFrame(p: SingleActorFrameParams): void {
         polishStatus: polishRes.status,
         artId: p.art.id,
         renderStyleId: p.art.renderStyleId,
+        figure: figureKeyOf(p.art.render),
         viewAngleSet: p.viewAngleSet,
         drawingSeconds: p.drawingSeconds,
         expressionOverride: p.expressionOverride,
@@ -934,7 +938,7 @@ export function drawSingleActorStageFrame(p: SingleActorFrameParams): void {
     }
   } else if (decision.draw && p.overlay2DCanvasEl && p.passMode === 'color' && !interiorActive) {
     const dpr2d = Math.min(window.devicePixelRatio || 1, 2);
-    const paintKey = `${p.idCacheVersion ?? -1}|${cw}|${ch}|${dpr2d}|${p.liveYaw.toFixed(2)}|${effPitchDeg.toFixed(2)}|${p.liveZoom.toFixed(3)}|${p.livePanX.toFixed(4)}|${p.livePanY.toFixed(4)}|${p.flat2DStyle}|${p.flat2DFraming}|${p.art.id}|${p.art.renderStyleId ?? ''}|${p.cameraMode}|${p.sectionTargetId ?? ''}|${p.inspectionPortId}|${p.flat2DShowVitals ? 1 : 0}|${p.flat2DShowSkeleton ? 1 : 0}|${p.showTailAside ? 1 : 0}|${p.drawingSeconds.toFixed(4)}|${p.expressionOverride ?? ''}`;
+    const paintKey = `${p.idCacheVersion ?? -1}|${cw}|${ch}|${dpr2d}|${p.liveYaw.toFixed(2)}|${effPitchDeg.toFixed(2)}|${p.liveZoom.toFixed(3)}|${p.livePanX.toFixed(4)}|${p.livePanY.toFixed(4)}|${p.flat2DStyle}|${p.flat2DFraming}|${p.art.id}|${p.art.renderStyleId ?? ''}|${figureKeyOf(p.art.render)}|${p.cameraMode}|${p.sectionTargetId ?? ''}|${p.inspectionPortId}|${p.flat2DShowVitals ? 1 : 0}|${p.flat2DShowSkeleton ? 1 : 0}|${p.showTailAside ? 1 : 0}|${p.drawingSeconds.toFixed(4)}|${p.expressionOverride ?? ''}`;
     if (p.stepAdvanced !== false || p.idCacheVersion === undefined || paintKey !== last2DPaintKey) {
       last2DPaintKey = paintKey;
       paintDrawingSurface({

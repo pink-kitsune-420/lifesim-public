@@ -490,6 +490,13 @@ export interface ScenarioCtx {
   readonly player: PlayerSpec;
 }
 
+/** How a game pack wants to look, in three parts that mix freely. */
+export interface ScenarioLook {
+  artStyle?: string;
+  bodyType?: string;
+  faceType?: string;
+}
+
 /** A starting situation: a world (the city), who you are in it, and what happens first. */
 export interface ScenarioDef {
   /** Optional shortcut to this starting situation on the title screen. */
@@ -509,6 +516,11 @@ export interface ScenarioDef {
    * for one with no fighting in it. The player can still choose otherwise. Unknown ids are skipped.
    */
   options?: Readonly<Record<string, SettingValue>>;
+  /**
+   * How people and places look here until the player chooses otherwise, as ids the front end knows. Any part can be left
+   * out, and unknown ids are skipped. `bodyType` and `faceType` name entries of core-life's `body-types` and `face-types`.
+   */
+  look?: ScenarioLook;
   setup(ctx: ScenarioCtx): void;
 }
 

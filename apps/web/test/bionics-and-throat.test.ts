@@ -57,7 +57,8 @@ describe('Universal Bionic Slots, Esophageal Canal & Genetic Mods', () => {
       const beforeHead = Float32Array.from(headMesh.geometry.getAttribute('position').array as Float32Array);
       const beforeTorso = Float32Array.from(torsoMesh.geometry.getAttribute('position').array as Float32Array);
 
-      rig.setNeckThroatDistension?.({ active: true, depthMm: 120, radiusMm: 28, lateralMm: 0 });
+      // Depths are measured on an ordinary body. An anime head sits 12 mm higher, so the same spot is that much less deep.
+      rig.setNeckThroatDistension?.({ active: true, depthMm: 108, radiusMm: 28, lateralMm: 0 });
       rig.update(1 / 60, 0.2);
 
       const afterHead = headMesh.geometry.getAttribute('position').array as Float32Array;

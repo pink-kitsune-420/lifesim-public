@@ -59,8 +59,12 @@ export function fitProportions(
     const parent = parents[i]!;
     const d = to[i]!.sub(from[parent]!);
     if (i === 6 || i === 10) d.y -= shoulderDrop;
+    // A big head reaches further down, and on a short neck the chin would fold over the throat. The head sits as much higher
+    // as keeps it clear.
+    const clear = i === 4 && head > 1 ? Math.max(0, 0.0725 * (head - 1) - 0.0075 + d.y * Math.max(0, 1 - neck)) : 0;
     if (i <= 3 || i === 5 || i === 9) d.y *= gain(i);
     else d.multiplyScalar(gain(i));
+    d.y += clear;
     d.add(to[parent]!);
     d.toArray(joints, 3 * i);
   }

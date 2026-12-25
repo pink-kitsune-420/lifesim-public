@@ -4,7 +4,7 @@
   import { skylineAt } from '../../lib/world/skyline';
   import { talkPartnerOf } from '../../lib/world/world-talk';
   import { onDestroy, onMount, untrack } from 'svelte';
-  import { isAdultHooksAllowed, roomsOfPlace } from '@lifesim/bundled';
+  import { figureKeyOf, isAdultHooksAllowed, roomsOfPlace } from '@lifesim/bundled';
   import { ADULT_AGE } from '@lifesim/engine';
   import { currentArtStyle } from '../../lib/art-style.svelte';
   import {
@@ -17,6 +17,7 @@
   import { actProps } from '../../lib/world/act-props';
   import { actPlaceFor, playerAct } from '../../lib/world/player-act';
   import { jointsFromPose } from '../../lib/world/pose-joints';
+  import { body2DOf, reshapeJoints } from '../../lib/rig2d/body-2d';
   import { evaluateRig2DFrame, type Rig2DActorFrame } from '../../lib/rig2d/rig2d-skeleton';
   import { paintRigActor } from '../../lib/rig2d/rig2d-puppet';
   import { illustrationForFlatStyle } from '../../lib/rig2d/illustration';
@@ -267,7 +268,7 @@
     above < 0.02 &&
     (loop === 'walk' || loop === 'run' || loop === 'idle') &&
     (a.palette.lowerBody ?? 'humanoid') === 'humanoid';
-  function walked(a: WorldStageActor, dt: number) {
+  function walked(a: WorldStageActor, dt: number, legs = 1) {
     let g = gaits.get(a.id);
     if (!g) gaits.set(a.id, (g = { gait: freshGait(a.id.length), x: a.x, z: a.z, yaw: a.yawRad }));
     let [dx, dz] = [a.x - g.x, a.z - g.z];
@@ -275,7 +276,8 @@
     // The view was turned, or they are suddenly somewhere else: that is not walking.
     if (Math.hypot(dx, dz) > 0.9) [dx, dz] = [0, 0];
     const [sin, cos] = [Math.sin(a.yawRad), Math.cos(a.yawRad)];
-    stepGait(g.gait, dt, dx * sin + dz * cos, dx * cos - dz * sin, Math.abs(turned) > 1.2 ? 0 : turned);
+    // Shorter legs take more steps over the same ground, and the drawn stride is as much shorter.
+    stepGait(g.gait, dt, (dx * sin + dz * cos) / legs, (dx * cos - dz * sin) / legs, Math.abs(turned) > 1.2 ? 0 : turned);
     Object.assign(g, { x: a.x, z: a.z, yaw: a.yawRad });
     return gaitBody(g.gait);
   }
@@ -376,6 +378,7 @@
 
   $effect(() => {
     void art.id;
+    void figureKeyOf(art.render);
     void activeRenderStyle.id;
     void effectiveCadence;
     void activeWear;
@@ -1645,6 +1648,7 @@
       }
 
       const illustration = illustrationForFlatStyle('auto', art.render);
+      const body2D = body2DOf(art.render.body?.shape);
       const nextHits: WorldActorHit2D[] = [];
       const actorLabels: { actor: WorldStageActor; px: number; y: number; selected: boolean }[] = [];
       const cast = resolveWorldStage2DSideActors(
@@ -1707,12 +1711,24 @@
         facings.set(actor.id, yawDeg);
         const above2D = { yawDeg, kz: Math.min(1, kz) };
         if (under && backShows(above2D)) yawDeg += 180;
-        const gait = onFoot(actor, stance, above) ? walked(actor, drawDt) : null;
+        const gait = onFoot(actor, stance, above) ? walked(actor, drawDt, body2D?.leg) : null;
         if (!gait) gaits.delete(actor.id);
         if ((gaits.get(actor.id)?.gait.move ?? 0) > 0.01) settling = true;
         // Hips on the saddle, however long this figure's legs are.
         const seated = actor.isPlayer && !!ride?.spec.motion;
         const bodyLoop = actor.isPlayer && ride?.spec.prop === 'bike' ? ('seated' as const) : stance;
+        const shaped = (joints: JointWorldMap) => reshapeJoints(joints, body2D);
+        const posed = under
+          ? swimBody(shaped(jointsFromPose(actor.pose)), actor, above2D)
+          : actor.held
+            ? shaped(actor.fight?.body.joints ?? jointsFromPose(actor.pose))
+            : actor.adrift && !actor.fight
+              ? shaped(adriftBody(actor.id, animElapsed).joints)
+              : gait
+                ? shaped(gait)
+                : actor.fallen
+                  ? shaped(fallenJoints(fallsForward(actor.id)) as unknown as JointWorldMap)
+                  : null;
         const figure = (representationMode: 'chibi' | 'anime', groundY = feet) =>
           evaluateRig2DFrame({
             actorId: actor.id,
@@ -1728,11 +1744,8 @@
             showVitalsFx: true,
             elapsedSeconds: animElapsed,
             animationState: { bodyLoop },
-            ...(actor.fallen ? { liveJoints3D: fallenJoints(fallsForward(actor.id)) as unknown as JointWorldMap, stageMetres: true } : {}),
-            ...(gait ? { liveJoints3D: gait, stageMetres: true } : {}),
-            ...(actor.adrift && !actor.fight ? { liveJoints3D: adriftBody(actor.id, animElapsed).joints, stageMetres: true } : {}),
-            ...(actor.held ? { liveJoints3D: actor.fight?.body.joints ?? jointsFromPose(actor.pose), stageMetres: true } : {}),
-            ...(under ? { liveJoints3D: swimBody(jointsFromPose(actor.pose), actor, above2D), stageMetres: true } : {}),
+            body: art.render.body?.shape,
+            ...(posed ? { liveJoints3D: posed, stageMetres: true } : {}),
           });
         const placed = (mode: 'chibi' | 'anime') => {
           const f = figure(mode);
@@ -1843,7 +1856,7 @@
           },
         });
         if (actor.isPlayer && act && perch) {
-          const joints = jointsFromPose(act.pose);
+          const joints = reshapeJoints(jointsFromPose(act.pose), body2D);
           const k = figureH / (1.68 * s);
           const facing = ((Math.round(actor.yawRad / (Math.PI / 2)) % 4) + 4) % 4;
           // Things are drawn square to the view, so turn the hands by whatever the body is off by.

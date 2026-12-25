@@ -21,6 +21,7 @@
     trimHairZones,
     waxHairZones,
     type RigPalette,
+    figureKeyOf,
   } from '@lifesim/bundled';
   import { ADULT_AGE, minuteOfDay, type Place } from '@lifesim/engine';
   import { currentArtStyle } from '../lib/art-style.svelte';
@@ -248,7 +249,7 @@
       }
     }),
   );
-  const chibiStyle = $derived(!!activeRenderStyle.bodyShape.chibiMode);
+  const chibiStyle = $derived(!!activeRenderStyle.bodyShape.chibiMode && !art.render.body);
   const figure = $derived<FigureLook>(
     chosenFigure && !(chibiStyle && chosenFigure === 'regular') ? chosenFigure : chibiStyle || cameraMode === 'top-down' ? 'anime' : 'regular',
   );
@@ -481,6 +482,7 @@
 
   $effect(() => {
     void art.id;
+    void figureKeyOf(art.render);
     void activeRenderStyle.id;
     void effectiveCadence;
     void mode;
@@ -728,7 +730,8 @@
     rig.root.position.y += y - (lHip.y + rHip.y) / 2;
     rig.root.updateMatrixWorld(true);
   }
-  const figureKey = (who: Pick<WorldActorState, 'id' | 'name'>, pal: RigPalette) => `${actorRigCacheKey(who, pal, activeRenderStyle.id)}|${figure}`;
+  const figureKey = (who: Pick<WorldActorState, 'id' | 'name'>, pal: RigPalette) =>
+    `${actorRigCacheKey(who, pal, activeRenderStyle.id)}|${figureKeyOf(art.render)}|${figure}`;
 
   function syncPlayerRig() {
     // Anime figures share the room's light, so they wait for the room.

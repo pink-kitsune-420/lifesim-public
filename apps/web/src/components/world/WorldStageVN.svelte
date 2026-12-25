@@ -1,7 +1,7 @@
 <script lang="ts">
   import { skylineAt } from '../../lib/world/skyline';
   import { onDestroy, onMount } from 'svelte';
-  import { boutOf, isAdultHooksAllowed, isLost, roomsOfPlace, standoffOf } from '@lifesim/bundled';
+  import { boutOf, figureKeyOf, isAdultHooksAllowed, isLost, roomsOfPlace, standoffOf } from '@lifesim/bundled';
   import { ADULT_AGE, SLOTS, fmtClock } from '@lifesim/engine';
   import { currentArtStyle } from '../../lib/art-style.svelte';
   import {
@@ -154,6 +154,7 @@
 
   $effect(() => {
     void art.id;
+    void figureKeyOf(art.render);
     void activeRenderStyle.id;
     void effectiveCadence;
     void activeWear;
@@ -341,6 +342,7 @@
           showVitalsFx: true,
           elapsedSeconds: animElapsed,
           animationState: { bodyLoop: entry.bodyLoop },
+          body: art.render.body?.shape,
         });
         const frame = entry.projected ? applyProjectedHandTargetsToRig2DFrame(baseFrame, entry.projected) : baseFrame;
         paintRigActor(

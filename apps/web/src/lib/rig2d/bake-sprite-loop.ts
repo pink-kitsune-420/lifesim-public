@@ -117,6 +117,7 @@ async function renderLoopFrames(
               representationMode: profile.chibiMode ? 'chibi' : 'anime',
               showVitalsFx: false,
               liveJoints3D: actor.getJointWorldPositions(),
+              body: style.render.body?.shape,
               expressionOverride: request.expression,
             });
             paintRigActor(

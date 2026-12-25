@@ -12,7 +12,7 @@ import { fitProportions, type FitDelta } from './bind-proportions';
 import { frameBlendOf, profileContour, anatomyExtensionsOf, isAdultHooksAllowed, resolvePhysique, type RigPalette } from '@lifesim/bundled';
 import type { ArtStyleRender } from '@lifesim/images';
 import type { UniversalSkinLandmarks } from './face-texture-painter';
-import { resolveEffectiveFaceArchetype, type ResolvedFaceArchetype, type RigStyleProfile } from './style-profile';
+import { shapedFaceArchetype, type ResolvedFaceArchetype, type RigStyleProfile } from './style-profile';
 import rawAssetJson from './universal-human.json';
 
 interface BakedTarget {
@@ -677,6 +677,35 @@ const FACE_ARCHETYPE_DELTAS: Record<
   },
 };
 
+/** A face type's own numbers, over the face it starts from. Whatever a mod asks for, the face stays one that can be drawn. */
+function faceShapeOf(shape: Readonly<Record<string, number>>, from: (typeof FACE_ARCHETYPE_DELTAS)[ResolvedFaceArchetype]) {
+  const out: Record<string, number> = {};
+  for (const key of Object.keys(from)) {
+    const v = shape[key];
+    if (key !== 'underSnout' && typeof v === 'number' && Number.isFinite(v)) out[key] = clamp(v, -1, 1);
+  }
+  return out;
+}
+
+/** How a chosen face type differs from the modern anime one, which is what the 2D heads are drawn after. Null while none is chosen. */
+export function faceDifference(
+  face: ArtStyleRender['face'],
+): Record<'eyesSize' | 'eyesHeight' | 'eyesTilt' | 'jawWidth' | 'chinWidth' | 'chinHeight', number> | null {
+  if (!face) return null;
+  const plain = FACE_ARCHETYPE_DELTAS['modern-anime'];
+  const from = FACE_ARCHETYPE_DELTAS[face.like as ResolvedFaceArchetype] ?? plain;
+  const to = { ...from, ...faceShapeOf(face.shape, from) };
+  const by = (key: 'eyesSize' | 'eyesHeight' | 'eyesTilt' | 'jawWidth' | 'chinWidth' | 'chinHeight') => to[key] - plain[key];
+  return {
+    eyesSize: by('eyesSize'),
+    eyesHeight: by('eyesHeight'),
+    eyesTilt: by('eyesTilt'),
+    jawWidth: by('jawWidth'),
+    chinWidth: by('chinWidth'),
+    chinHeight: by('chinHeight'),
+  };
+}
+
 export function resolveMorphWeights(pal: RigPalette, render: ArtStyleRender, profile: RigStyleProfile): Record<string, number> {
   const phys = pal.physique ?? resolvePhysique({ spec: {}, age: pal.age ?? 26 });
   const build = pal.buildScale ?? 1.0;
@@ -695,8 +724,8 @@ export function resolveMorphWeights(pal: RigPalette, render: ArtStyleRender, pro
   const excess = Math.max(0, -0.82 - raw);
   const breast = clamp(raw < -0.82 ? -0.82 - excess / (1 + excess * (1 / 0.08 - 1 / 0.355)) : raw, -0.9, 1.15);
 
-  const arch = resolveEffectiveFaceArchetype(pal.faceArchetype, profile);
-  const ad = FACE_ARCHETYPE_DELTAS[arch];
+  const from = FACE_ARCHETYPE_DELTAS[shapedFaceArchetype(pal.faceArchetype, profile)];
+  const ad = profile.face ? { ...from, ...faceShapeOf(profile.face.shape, from) } : from;
   // A masculine frame keeps more of its jaw, whatever the style.
   const slender = 0.82 + (genderFem < 0 ? 0.3 : 0.2) * genderFem;
   // A muzzle, beak or snout needs the room for its teeth: a human chin is not its to have.
@@ -711,6 +740,7 @@ export function resolveMorphWeights(pal: RigPalette, render: ArtStyleRender, pro
 
   const faceShape = pal.faceShape ?? 'oval';
   // A face shape narrows the same jaw the style does. At full strength together they leave no cheek and a spike for a chin.
+  // The square one widens it instead, and at more than a third its corners stand out under the ears.
   // A snout covers all of that, and its own fit already allows for it.
   const human = kind === 'human';
   const shape = human ? 0.55 : 1;
@@ -740,7 +770,7 @@ export function resolveMorphWeights(pal: RigPalette, render: ArtStyleRender, pro
     waist_slim: clamp((1.0 - (pal.waistScale ?? 1.0)) * 2.5, -1.15, 1.25),
     face_oval: faceShape === 'oval' ? 0.92 * shape : 0,
     face_round: faceShape === 'round' ? 1.08 * shape : 0,
-    face_square: faceShape === 'square' ? 1.08 * shape : 0,
+    face_square: faceShape === 'square' ? 1.08 * (human ? 0.32 : 1) : 0,
     face_heart: faceShape === 'heart' ? 1.08 * shape : 0,
     face_diamond: faceShape === 'diamond' ? 1.08 * shape : 0,
     face_long: faceShape === 'long' ? 1.02 * shape : 0,

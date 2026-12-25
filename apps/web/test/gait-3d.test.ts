@@ -1,11 +1,16 @@
 import * as THREE from 'three';
 import { describe, expect, it } from 'vitest';
-import { rigPaletteFromVisualSpec } from '@lifesim/bundled';
+import { BODY_TYPES, resolveArtStyle, rigPaletteFromVisualSpec } from '@lifesim/bundled';
 import { buildProceduralAnimeRig } from '../src/lib/rig3d';
 
 /** Someone going straight ahead for eight seconds, and what their feet and hips did after the first two. */
-function stroll(speed: number, loop: 'walk' | 'run') {
-  const rig = buildProceduralAnimeRig(rigPaletteFromVisualSpec({}, { actorId: 'stroller', age: 30 }));
+function stroll(speed: number, loop: 'walk' | 'run', body?: string) {
+  const { render } = resolveArtStyle();
+  const shape = BODY_TYPES.find((t) => t.id === body)?.shape as Record<string, number> | undefined;
+  const rig = buildProceduralAnimeRig(
+    rigPaletteFromVisualSpec({}, { actorId: 'stroller', age: 30 }),
+    ...(body && shape ? [{ ...render, body: { id: body, shape } }] : []),
+  );
   const dt = 1 / 60;
   const bone = (name: string): THREE.Object3D => {
     let found: THREE.Object3D | undefined;
@@ -65,5 +70,19 @@ describe('walking and running in 3D', () => {
       expect(bob).toBeLessThan(loop === 'run' ? 0.1 : 0.05);
       // The hips glide: nothing gives way as a foot lands or leaves.
       expect(jolt).toBeLessThan(loop === 'run' ? 0.02 : 0.009);
+    });
+
+  for (const body of ['storybook', 'long-legged', 'heroic'])
+    it(`keeps its feet where they land in a ${body} body`, () => {
+      for (const [speed, loop] of [
+        [1.4, 'walk'],
+        [3.4, 'run'],
+      ] as const) {
+        const { pace, slid, jolt } = stroll(speed, loop, body);
+        expect(slid, loop).toBeLessThan(0.1);
+        expect(pace, loop).toBeGreaterThan(90);
+        expect(pace, loop).toBeLessThan(235);
+        expect(jolt, loop).toBeLessThan(loop === 'run' ? 0.024 : 0.01);
+      }
     });
 });

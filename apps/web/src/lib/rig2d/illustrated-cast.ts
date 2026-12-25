@@ -65,6 +65,7 @@ export function drawCast(
       yawDeg: ((Math.atan2(forward.x, forward.z) - yaw) * 180) / Math.PI,
       elapsedSeconds,
       liveJoints3D: local,
+      body: style.render.body?.shape,
     });
     paintRigActor(ctx, frame, { pose, palette, actorAge: palette.age, actorId: palette.actorId, illustration, readRim: readRims(rig) }, style);
   }

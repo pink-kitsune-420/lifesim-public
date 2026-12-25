@@ -1,7 +1,7 @@
 import type { ArtStyleRender } from '@lifesim/images';
 import type { MotionCadencePolicy } from '../presentation/motion-cadence';
 import type { Rig3DDetailSizing } from './anatomy-detail';
-import type { StyledProportionTargets } from './anime-body-shape';
+import { targetsOfBody, type StyledProportionTargets } from './anime-body-shape';
 import {
   inferLegacyThemeFromRender,
   resolveRenderStyleFromRender,
@@ -40,6 +40,9 @@ export interface RigStyleProfile {
   bodyShapeAmount?: number;
   /** Optional custom proportion targets (e.g. Chibi). */
   bodyTargets?: Readonly<StyledProportionTargets>;
+  /** The body type and face type somebody chose, if they did. */
+  bodyType?: string;
+  face?: ArtStyleRender['face'];
   /** Informational stature multiplier relative to neutral realism. */
   statureMultiplier?: number;
   /** True when the style uses chibi proportions (guards against double-chibi). */
@@ -167,10 +170,13 @@ export function resolveStyleProfile(render: ArtStyleRender): RigStyleProfile {
   return {
     theme,
     renderStyleId: rs.id,
-    bodyShapeAmount: rs.bodyShape.amount,
-    bodyTargets: rs.bodyShape.targets,
+    // A body type somebody chose takes the place of the style's own, at full strength.
+    bodyShapeAmount: render.body ? 1 : rs.bodyShape.amount,
+    bodyTargets: render.body ? targetsOfBody(render.body.shape) : rs.bodyShape.targets,
+    ...(render.body ? { bodyType: render.body.id } : {}),
+    ...(render.face ? { face: render.face } : {}),
     statureMultiplier: rs.bodyShape.statureMultiplier,
-    chibiMode: rs.bodyShape.chibiMode,
+    chibiMode: render.body ? false : rs.bodyShape.chibiMode,
     toneBands: rs.shading.toneBands,
     lineArtAmount: rs.lineArt.lineArtAmount,
     hullPx: rs.lineArt.hullPx,
@@ -220,10 +226,24 @@ export interface Rig3DStyleInfo {
 
 export type ResolvedFaceArchetype = 'modern-anime' | 'soft-moe' | 'sharp-cool' | 'classic-90s' | 'manhwa' | 'realistic';
 
+const FACE_ARCHETYPES: ReadonlySet<string> = new Set(['modern-anime', 'soft-moe', 'sharp-cool', 'classic-90s', 'manhwa', 'realistic']);
+
+/** The face whose shape somebody has: the one a chosen face type starts from, whatever art style draws it. */
+export function shapedFaceArchetype(faceArchetype: string | undefined, profile: Pick<RigStyleProfile, 'theme' | 'face'>): ResolvedFaceArchetype {
+  const like = profile.face?.like;
+  return like && FACE_ARCHETYPES.has(like) ? (like as ResolvedFaceArchetype) : resolveEffectiveFaceArchetype(faceArchetype, profile);
+}
+
 /** Resolve explicit character face archetype override or infer a style-native default. */
-export function resolveEffectiveFaceArchetype(faceArchetype: string | undefined, profile: Pick<RigStyleProfile, 'theme'>): ResolvedFaceArchetype {
+export function resolveEffectiveFaceArchetype(
+  faceArchetype: string | undefined,
+  profile: Pick<RigStyleProfile, 'theme' | 'face'>,
+): ResolvedFaceArchetype {
   // Every named archetype is a way of drawing an anime face, and most characters were given one at random.
   if (profile.theme === 'editorial-realism') return 'realistic';
+  // A chosen face type is everybody's. Lifelike features in a drawn style get the most grown-up of the drawn ones.
+  const like = profile.face?.like;
+  if (like && FACE_ARCHETYPES.has(like)) return like === 'realistic' ? 'manhwa' : (like as ResolvedFaceArchetype);
   if (
     faceArchetype === 'modern-anime' ||
     faceArchetype === 'soft-moe' ||

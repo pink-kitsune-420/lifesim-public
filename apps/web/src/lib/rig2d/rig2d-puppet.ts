@@ -882,6 +882,7 @@ export function renderRig2DStage(ctx: CanvasRenderingContext2D, opts: Rig2DStage
       modAnimations,
       liveJoints3D: primary.liveJoints3D,
       liveMotion: primary.liveMotion,
+      body: style.render.body?.shape,
     });
 
   const yaw = primary.yawDeg;
@@ -938,6 +939,7 @@ export function renderRig2DStage(ctx: CanvasRenderingContext2D, opts: Rig2DStage
         expressionOverride: companion.expressionOverride,
         modAnimations,
         liveJoints3D: companion.liveJoints3D,
+        body: style.render.body?.shape,
       })
     : null;
 

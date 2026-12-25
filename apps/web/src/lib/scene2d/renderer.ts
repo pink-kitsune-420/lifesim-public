@@ -163,6 +163,7 @@ export class SceneRenderer {
       elapsedSeconds: index / p.fps,
       animationState: { bodyLoop: key.action },
       expressionOverride: key.face,
+      body: render.body?.shape,
       liveJoints3D: rig.getJointWorldPositions(),
     });
     const matrix = ctx

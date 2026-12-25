@@ -1,4 +1,4 @@
-import type { RigPalette } from '@lifesim/bundled';
+import { BODY_TYPE_LIMITS, type RigPalette } from '@lifesim/bundled';
 import type { RigStyleProfile } from './style-profile';
 
 /**
@@ -83,6 +83,50 @@ export const CHIBI_PROPORTION_TARGETS: Readonly<StyledProportionTargets> = {
   chinLength: 0.72,
   eyeSize: 1.24,
 };
+
+/** What each number of a body type is called here. */
+const BODY_TARGETS: Readonly<Record<keyof typeof BODY_TYPE_LIMITS, keyof StyledProportionTargets>> = {
+  head: 'head',
+  legs: 'leg',
+  torso: 'torso',
+  upperArms: 'upperArmLen',
+  forearms: 'forearmLen',
+  neck: 'neckGirth',
+  arms: 'armGirth',
+  neckLength: 'neckLength',
+  hands: 'hand',
+  feet: 'foot',
+  calves: 'calf',
+  thighs: 'thigh',
+  shoulders: 'shoulder',
+  waist: 'waist',
+  hips: 'hip',
+  definition: 'definition',
+  shoulderSlope: 'shoulderSlope',
+  ribs: 'ribs',
+};
+
+/** A body type's plain numbers as proportions. Whatever it leaves out stays the person's own. */
+export function targetsOfBody(shape: Readonly<Record<string, number>>): StyledProportionTargets {
+  const out: StyledProportionTargets = {
+    head: 1,
+    leg: 1,
+    torso: 1,
+    neckGirth: 1,
+    neckLength: 1,
+    hand: 1,
+    foot: 1,
+    armGirth: 1,
+    calf: 1,
+    definition: 1,
+  };
+  for (const key of Object.keys(BODY_TARGETS) as (keyof typeof BODY_TARGETS)[]) {
+    const v = shape[key];
+    const [least, most] = BODY_TYPE_LIMITS[key];
+    if (typeof v === 'number' && Number.isFinite(v)) out[BODY_TARGETS[key]] = Math.min(most, Math.max(least, v));
+  }
+  return out;
+}
 
 function smoothstep(a: number, b: number, x: number) {
   const t = Math.min(1, Math.max(0, (x - a) / (b - a)));

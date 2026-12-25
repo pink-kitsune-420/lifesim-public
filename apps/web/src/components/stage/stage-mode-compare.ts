@@ -510,6 +510,7 @@ export function captureCompareModeSnapshots(p: CaptureCompareParams): CompareMod
           showVitalsFx: false,
           liveJoints3D: liveJoints,
           expressionOverride: p.expressionOverride,
+          body: p.art.render.body?.shape,
         });
         paintRigActor(
           sctx,

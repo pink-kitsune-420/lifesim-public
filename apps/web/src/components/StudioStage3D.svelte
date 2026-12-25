@@ -11,6 +11,7 @@
     type RigPalette,
     type SkeletonPose,
     type SkinPoint,
+    figureKeyOf,
   } from '@lifesim/bundled';
   import { useStudio } from '../lib/studio/session.svelte';
   import { resolveBodyPlanDescriptor } from '../lib/rig3d/body-plan';
@@ -998,7 +999,7 @@
   });
 
   $effect(() => {
-    void [palette, art.id, activeRenderStyleId, importedBuffer];
+    void [palette, art.id, figureKeyOf(art.render), activeRenderStyleId, importedBuffer];
     if (!is2DFallback) untrack(requestRebuild);
   });
   $effect(() => {
@@ -1072,7 +1073,19 @@
     }
   });
   $effect(() => {
-    void [sculpting, clothing, touchToolMode, sectionOpen, inspection, flat2DStyle, rendererKind, art.id, activeRenderStyleId, compareModesOpen];
+    void [
+      sculpting,
+      clothing,
+      touchToolMode,
+      sectionOpen,
+      inspection,
+      flat2DStyle,
+      rendererKind,
+      art.id,
+      figureKeyOf(art.render),
+      activeRenderStyleId,
+      compareModesOpen,
+    ];
     rigSceneVersion++;
     renderCache.lastKey = '';
   });

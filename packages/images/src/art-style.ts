@@ -41,7 +41,19 @@ export interface ArtStyleRender {
   texture: number;
   /** Optional canonical unified RenderStyle profile ID (only present when overriding the base preset). */
   renderStyleId?: string;
+  /** A body type and a face type that somebody chose, in place of the ones that come with the style. */
+  body?: FigurePart;
+  face?: FigurePart & { like?: string };
 }
+
+/** A body or face type as the renderers get it: plain numbers, already looked up. */
+export interface FigurePart {
+  id: string;
+  shape: Readonly<Record<string, number>>;
+}
+
+/** What tells one combination of body and face type from another. Part of every key under which a figure is kept. */
+export const figureKeyOf = (render: Pick<ArtStyleRender, 'body' | 'face'>): string => `${render.body?.id ?? ''}/${render.face?.id ?? ''}`;
 
 /** Prompt tokens the AI image, cutscene and video builders append. */
 export interface ArtStyleAiTokens {
@@ -67,6 +79,9 @@ export interface ArtStyleSetting {
   custom?: CustomArtStyle;
   /** Optional canonical unified RenderStyle profile ID for saves using expanded profiles. */
   renderStyleId?: string;
+  /** Ids of a body type and a face type. Left out, the game pack decides, and after it the art style. */
+  bodyType?: string;
+  faceType?: string;
 }
 
 export interface CustomArtStyle {
@@ -284,8 +299,17 @@ function sanitizeRenderStyleId(raw: unknown, baseId: ArtStyleId): string | undef
   return trimmed;
 }
 
+const typeId = (v: unknown): string | undefined => (typeof v === 'string' && /^[a-z0-9._-]{1,64}$/i.test(v) ? v : undefined);
+
 /** Sanitise a saved / imported setting (unknown values fall back to the default preset). */
 export function normalizeArtStyleSetting(raw: unknown): ArtStyleSetting {
+  const style = normalizeStyle(raw);
+  const { bodyType, faceType } = (raw && typeof raw === 'object' ? raw : {}) as { bodyType?: unknown; faceType?: unknown };
+  const [body, face] = [typeId(bodyType), typeId(faceType)];
+  return { ...style, ...(body ? { bodyType: body } : {}), ...(face ? { faceType: face } : {}) };
+}
+
+function normalizeStyle(raw: unknown): ArtStyleSetting {
   if (typeof raw === 'string') {
     const alias = RENDER_STYLE_LEGACY_BASE[raw];
     if (alias) return alias.renderStyleId ? { id: alias.id, renderStyleId: alias.renderStyleId } : { id: alias.id };

@@ -18,6 +18,7 @@ import {
   type Place,
   type Pronouns,
   type RoutineBlock,
+  type ScenarioLook,
   type SettingValue,
 } from '@lifesim/engine';
 import { applyPlayerCustomizations, MONEY, pay, routineSpot, startingMoney, type Budget } from '@lifesim/mod-core-life';
@@ -34,6 +35,7 @@ import { readPackCatalog, registerPackCatalog, type PackCatalog } from './pack-c
 import { readPackAreas, readPackFactions, registerPackAreas, registerPackFactions } from './pack-factions';
 import type { FactionDef } from '@lifesim/mod-factions';
 import type { AreaDef } from '@lifesim/mod-governments';
+import { readLook, readPackLooks, registerPackLooks, type PackLooks } from './pack-looks';
 import { readPackMaking, registerPackMaking, type PackMaking } from './pack-making';
 import { GRAVE_FEVER, turnedFlags } from '@lifesim/mod-infection';
 export const PACK_FORMAT = 'lifesim-pack';
@@ -50,6 +52,8 @@ export interface PackScenario {
   views?: string[];
   /** See ScenarioDef.options. */
   options?: Record<string, SettingValue>;
+  /** See ScenarioDef.look. */
+  look?: ScenarioLook;
   startPlace: string;
   homePlace: string;
   startingMoney: number;
@@ -94,6 +98,8 @@ export interface Pack {
   catalog: PackCatalog;
   /** What can be made at a bench, and what comes apart. */
   making: PackMaking;
+  /** Body types and face types it adds for people to choose from. */
+  looks: PackLooks;
   /** Groups people belong to. */
   factions: FactionDef[];
   /** Who runs what: the town, what it is part of, and what that is part of. */
@@ -497,6 +503,8 @@ export function packToMod(json: unknown, settings: readonly string[] = []): Pack
     if (!body) err(`${where}.body`, 'needs lore body text');
     return { id: lid, title, category: str(raw.category) ?? 'Lore', body };
   });
+  const looks = readPackLooks(list(json.bodyTypes, 'bodyTypes', err), list(json.faceTypes, 'faceTypes', err), ownId, err);
+  for (const [key, all] of Object.entries(looks)) all.forEach((t: { id: string }, i: number) => unique(`${key}[${i}]`, t.id));
   const scenarios: PackScenario[] = list(json.scenarios, 'scenarios', err).map((raw, i) => {
     const where = `scenarios[${i}]`;
     const sid = ownId(where, raw.id);
@@ -517,10 +525,12 @@ export function packToMod(json: unknown, settings: readonly string[] = []): Pack
         return ok;
       }),
     );
+    const look = readLook(raw.look, `${where}.look`, prefix, looks, err);
     return {
       id: sid,
       label,
       description,
+      ...(look ? { look } : {}),
       ...(tags.length ? { tags } : {}),
       ...(views.length ? { views } : {}),
       ...(Object.keys(options).length ? { options } : {}),
@@ -594,6 +604,7 @@ export function packToMod(json: unknown, settings: readonly string[] = []): Pack
     jobs,
     catalog,
     making,
+    looks,
     factions,
     areas,
     outbreak,
@@ -673,6 +684,7 @@ function modOf(pack: Pack): ModDefinition {
       for (const item of pack.items) api.item(item);
       registerPackCatalog(api, pack.catalog);
       registerPackMaking(api, pack.making);
+      registerPackLooks(api, pack.looks);
       registerPackFactions(api, pack.factions);
       registerPackAreas(api, pack.areas);
       for (const entry of pack.lore) api.registry<LoreEntry>('lore').add(entry);
@@ -689,6 +701,7 @@ function modOf(pack: Pack): ModDefinition {
           tags: sc.tags ?? ['custom'],
           ...(sc.views ? { views: sc.views } : {}),
           ...(sc.options ? { options: sc.options } : {}),
+          ...(sc.look ? { look: sc.look } : {}),
           setup({ game, player }) {
             if (pack.worldKit) game.emit('flag.set', { key: 'worldKit', value: pack.worldKit });
             if (pack.outbreak) game.emit('flag.set', { key: 'outbreak', value: true });

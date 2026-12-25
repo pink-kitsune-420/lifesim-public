@@ -1167,7 +1167,7 @@ export function drawAnimeTorsoAndPelvis(
   const underPitch = clamp(-Math.sin(pitchRad) / 0.86, 0, 1);
   const overPitch = clamp(Math.sin(pitchRad) / 0.65, 0, 1);
   // Proportional neck anchored cleanly under jaw (never inverts below neckBaseY under pitch)
-  const neckHalf = clamp(frame.headRadiusPx * 0.36, 3.2 * unit, 6.2 * unit);
+  const neckHalf = frame.neckGirth ? 4.14 * unit * frame.neckGirth : clamp(frame.headRadiusPx * 0.36, 3.2 * unit, 6.2 * unit);
   const neckBaseY = joints.neck.y;
   const neckTopY = Math.min(neckBaseY - 1.5 * unit, joints.head.y + frame.headRadiusPx * lerp(0.56, 0.22, underPitch) * lerp(1.0, 0.65, overPitch));
   const shY = (joints.lShoulder.y + joints.rShoulder.y) * 0.5;

@@ -9,6 +9,7 @@
     type ArtStyleSetting,
     type CharacterVisualSpec,
   } from '@lifesim/bundled';
+  import FigurePicker from './FigurePicker.svelte';
   import { chooseArtStyle, currentArtStyle, lifeHasOwnArtStyle } from '../lib/art-style.svelte';
   import { session } from '../lib/session.svelte';
   import { listRenderStyles, renderStyleIdFromArtSetting, renderStyleToArtSetting } from '../lib/rig3d/render-styles';
@@ -136,6 +137,8 @@
           {ownStyle ? 'Saved with this life.' : 'Applies to every life on this device.'}
         {/if}
       </p>
+      <FigurePicker hints />
+      <p class="hint">Body and face types are for everyone in the world. Each person's own height, build and features still count.</p>
       <details>
         <summary>Share style with Scene Studio</summary>
         <p class="hint">Import the character settings and AI prompts. The final image effect stays in Scene Studio.</p>

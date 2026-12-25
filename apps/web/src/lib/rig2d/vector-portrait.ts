@@ -4,6 +4,7 @@ import { gradeHex, type ArtStylePreset, type RigPalette } from '@lifesim/bundled
 import type { ModelShape } from '@lifesim/images';
 import { drawingTilt, type Rig2DActorFrame } from './rig2d-skeleton';
 import { resolveBodyPlanDescriptor } from '../rig3d/body-plan';
+import { faceDifference } from '../rig3d/universal-human-data';
 import { animalJawMap, cheekTufts, drawBeak2D, drawMuzzle, hidesHumanEars, muzzleFacing, muzzleSpecOf } from './animal-face-2d';
 import { faceCountershade, paintFaceCoatMarkings2D, resolveCoatMarkings2D } from './species-surface-2d';
 import { animeOutlineWidth, dampedZoomScale, mixHexColors as mix, rgbaOf as alpha, clamp } from './anime-style-helpers';
@@ -29,6 +30,7 @@ export function portrait(
     skin = grade(p.skin),
     ink = r.lineColor,
     rim = r.rimColor;
+  const kind = faceDifference(r.face);
   const zScale = dampedZoomScale(zoom);
   const headMorph = resolveBodyPlanDescriptor(p).headMorph;
   const muzzle = muzzleSpecOf(p, headMorph),
@@ -158,8 +160,9 @@ export function portrait(
     if (visibility < 0.08) return;
     c.save();
     c.translate(x, 6 - 3 * q);
-    const size = clamp((pixel ? 0.96 : 0.84) * r.eyeScale, 0.65, 1.19);
+    const size = clamp((pixel ? 0.96 : 0.84) * r.eyeScale, 0.65, 1.19) * (kind ? 1 + 0.4 * kind.eyesSize : 1);
     c.scale(side * visibility * size, 1);
+    if (kind) c.rotate(-0.22 * kind.eyesTilt);
     const up = face.browsUp * 12,
       inner = face.browsFurrow * 13 - up,
       outer = -up * 0.5;
@@ -177,7 +180,8 @@ export function portrait(
     const round = parts.eyes === 'Round',
       wing = parts.eyes === 'Winged',
       narrow = parts.eyes === 'Narrow';
-    const tall = (pixel ? 1.16 : 1) * shape.eyes * (0.8 + 0.2 * size) * (round ? 1.24 : narrow ? 0.7 : wing ? 0.95 : 1);
+    const tall =
+      (pixel ? 1.16 : 1) * shape.eyes * (0.8 + 0.2 * size) * (round ? 1.24 : narrow ? 0.7 : wing ? 0.95 : 1) * (kind ? 1 + 0.4 * kind.eyesHeight : 1);
     c.scale(1, tall);
     const y = 10 * (1 - open);
     const top = round
@@ -289,7 +293,16 @@ export function portrait(
       chin = t * 54,
       cheek = q * 22;
     // A muzzled head seen from the front loses the human chin and cheeks: the map pulls them in to the kind's.
-    const jawMap = animalJawMap(muzzle, t),
+    // A face type widens or narrows the lower face about its own middle, the chin most.
+    const human = (x: number, y: number): [number, number] => {
+      const low = clamp((y - 16) / 60, 0, 1),
+        tip = clamp((y - 76) / 24, 0, 1);
+      if (!kind || low <= 0) return [x, y];
+      const middle = chin * low;
+      const wide = 1 + 0.24 * kind.jawWidth * low + 0.7 * Math.max(-0.6, kind.chinWidth) * tip;
+      return [middle + (x - middle) * wide, y + 9 * kind.chinHeight * low];
+    };
+    const jawMap = muzzle ? animalJawMap(muzzle, t) : human,
       facing = muzzle ? muzzleFacing(t) : 0;
     const P = (x: number, y: number) => {
       const [u, v] = jawMap(x, y);

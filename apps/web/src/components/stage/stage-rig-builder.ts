@@ -1,6 +1,6 @@
 import { castsShadow } from '../../lib/world/distant-figure';
 import * as THREE from 'three';
-import type { ArtStylePreset, MakeupConfig, RigPalette, SkeletonPose } from '@lifesim/bundled';
+import { figureKeyOf, type ArtStylePreset, type MakeupConfig, type RigPalette, type SkeletonPose } from '@lifesim/bundled';
 import {
   alignRigToFurniture,
   buildProceduralAnimeRig,
@@ -404,7 +404,7 @@ export function createStageRigController(deps: StageRigControllerDeps) {
   let previewed = false;
   let exchangeOwner: string | undefined;
 
-  const artKeyOf = (art: ArtStylePreset) => `${art.id}:${art.renderStyleId ?? ''}`;
+  const artKeyOf = (art: ArtStylePreset) => `${art.id}:${art.renderStyleId ?? ''}:${figureKeyOf(art.render)}`;
 
   const disposeRetiredRigs = () => {
     for (const r of retiredRigs.splice(0)) {

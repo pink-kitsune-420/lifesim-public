@@ -58,6 +58,8 @@ reported).
 | `outbreak` | `true` for a world with grave fever in it. A person with `lost: 12` turned twelve days before the life begins |
 | `factions[]` | Groups people belong to: `id`, `name`, `called` (in the middle of a sentence), `many` (takes a plural verb), `about`, `kind` (`guild`, `watch`, `council`, `club`, `company`, `crew`, `faith` or `neighbours`), `seat` (a place), `members: { "<person>": "<rank>" }`, `toward: { "<faction>": -60 }`, `joins` (`open`, `asked` or `{ "never": "why not" }`), `wants` (the standing it takes), `purse`, `dues`, `colors: { main, trim }`, `secret`, and `ranks` or `tasks` of its own |
 | `areas[]` | What the world is part of, and who runs it: `id`, `name`, `level` (your own word: city, county, realm, sector), `about`, `within` (the area around it), `districts`, `government` (a faction) or `ruler` (words, for someone nobody meets) or `silent` (nobody runs it any more, and what there is instead), `chosen` (`vote` or `named`), `votes` (the day of the first vote), `laws: { "tax": "light" }` and `keeps` (laws that areas inside it can't change). Laws are `tax`, `relief`, `works`, `order`, `arms` and `curfew` |
+| `bodyTypes[]` | Proportions people can be given: `id`, `label`, `description`, `shape`. Every number in `shape` is a multiple of the person's own (`head`, `legs`, `torso`, `upperArms`, `forearms`, `neck`, `arms`, `neckLength`, `hands`, `feet`, `calves`, `thighs`, `shoulders`, `waist`, `hips`, `definition`), except `shoulderSlope` and `ribs`, which are added in percent. Leave out what stays ordinary |
+| `faceTypes[]` | Faces: `id`, `label`, `description`, `like` (the built-in one it starts from: `modern-anime`, `soft-moe`, `sharp-cool`, `classic-90s`, `manhwa` or `realistic`), `shape` (numbers from -1 to 1 that take the place of that face's: `eyesSize`, `eyesWidth`, `eyesHeight`, `eyesTilt`, `noseWidth`, `noseBridge`, `noseLength`, `chinWidth`, `chinHeight`, `jawWidth`, `cheekbones`, `browsHeight`, `browsAngle`, `lipsWidth`, `lipsFull`) |
 | `ties[]` | `a`, `b`, `familiarity` (0–100), `affection` (−100–100): people who already know each other |
 | `jobs[]` | `id`, `title`, `place`, `wage` (per hour), `shifts: [{ days, from, to }]`, `skill`, `hiring` (0–1), `description` |
 
@@ -167,6 +169,31 @@ export const myMod: ModDefinition = {
 | `api.defineRegistry` / `api.registry` | Your own extension points, and adding to other mods' (jobs, bills, courses, backgrounds, agendas) |
 | `api.patch` | Change another mod's definition (list it in `requires` or `loadAfter`) |
 | `api.setting` | Read one of your settings |
+
+### How people look
+
+A look has three parts that mix freely: the **art style** (how things are drawn), a **body type** (proportions) and a
+**face type**. The last two are plain data in two registries of core-life, and work in every view, 3D and 2D:
+
+```ts
+api.registry<BodyTypeDef>('body-types').add({
+  id: 'my-mod.sprite', label: 'Sprite', description: 'Small and light.',
+  shape: { head: 1.3, legs: 0.9, neck: 0.7 },
+});
+api.registry<FaceTypeDef>('face-types').add({
+  id: 'my-mod.fox', label: 'Foxy', description: 'Slanted eyes and a small chin.',
+  like: 'sharp-cool', shape: { eyesTilt: 0.8 },
+});
+```
+
+A JSON pack lists the same fields under `bodyTypes` and `faceTypes`. `natural`, `anime`, `storybook`, `long-legged` and
+`heroic` are built in and good to start from. Numbers past what a figure can be posed and dressed at are held at
+the limit (`BODY_TYPE_LIMITS`); a pack is told about them. A body type changes nobody's own height, build or sliders and
+is never saved on a character.
+
+A scenario says how its game starts out with `look`, in a mod or a pack:
+`look: { artStyle: 'soft-anime-cel', bodyType: 'storybook', faceType: 'my-mod.fox' }`. Each part can be left out. What the
+player picks in the art style menu always comes first, and one whose mod is gone leaves that part to the art style.
 
 ### The walkable world
 
@@ -390,6 +417,7 @@ player through events. See `mods/town` (Harrow Bay, under 600 lines) for a small
   to VN and nothing else. The ids are `text`, `3d`, `2.5d`, `side-2d`, `angled-2d`, `top-down` and `vn`; a scenario in a
   JSON pack takes the same list. Leave it out to offer every view. Only `text` works fully with a screen reader, so
   include it where you can;
+- may say how people and places `look` until the player chooses otherwise (see How people look);
 - declares `conflicts` with other settings that define the same items.
 
 **What a world is built from.** By default towns are modern. A setting can choose a *world kit* by setting a flag when a life

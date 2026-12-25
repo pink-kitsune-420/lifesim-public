@@ -4,6 +4,7 @@
 // depth-sorted 2D skeletal frame for front, three-quarter, side, and back views.
 
 import type { RigPalette, RigViewAngle, SkeletonPose } from '@lifesim/bundled';
+import { body2DOf, headRise } from './body-2d';
 import type { BodyAnimationId, BodyPartRotationOffsets, FullAnimationInput, JointWorldMap } from '../rig3d/rig3d-types';
 import type { OralAnimationInput } from '../rig3d/oral-anatomy';
 import type { Rig3DAnimationHook } from '../rig3d/mod-hooks';
@@ -194,6 +195,8 @@ export interface Rig2DActorFrame {
   isSideView: boolean;
   facingSign: 1 | -1;
   headRadiusPx: number;
+  /** How thick the neck is beside an ordinary one. Only with a chosen body type; otherwise it goes by the head. */
+  neckGirth?: number;
   shoulderWidthPx: number;
   hipWidthPx: number;
   waistWidthPx: number;
@@ -249,6 +252,11 @@ export interface Rig2DDriverInput {
   /** Optional live 3D animation/eye/jaw state for single-source-of-truth 2D puppet sync. */
   liveMotion?: import('../rig3d/rig3d-types').Rig3DLiveMotionState | null;
   stageMetres?: boolean;
+  /**
+   * A chosen body type's numbers (`style.render.body?.shape`). Live joints must have its proportions already:
+   * they do off a 3D rig, and `reshapeJoints` gives them to a pose in ordinary measurements.
+   */
+  body?: Readonly<Record<string, number>>;
 }
 
 const FRONT_PITCH = (4 * Math.PI) / 180;
@@ -1183,6 +1191,7 @@ export function evaluateRig2DFrame(input: Rig2DDriverInput): Rig2DActorFrame {
   } = input;
 
   const scales = resolveBodyScale(palette);
+  const body = body2DOf(input.body);
   const vitals = resolveRig2DVitals(palette, animationState);
   const isChibi = representationMode === 'chibi';
   const centerX = input.centerX ?? stageWidth * 0.5;
@@ -1290,19 +1299,20 @@ export function evaluateRig2DFrame(input: Rig2DDriverInput): Rig2DActorFrame {
     const poseHipCenterY = ((pose?.lHip?.y ?? 0.52) + (pose?.rHip?.y ?? 0.52)) * 0.5;
     const pxPerM = figureHeightPx / 1.68;
 
-    const shHalf = 0.148 * scales.shoulderFactor;
-    const hipHalf = 0.094 * scales.hipFactor;
-    const torsoLen = 0.46;
-    const neckLen = 0.078;
-    const headLen = 0.14 * scales.headFactor;
-    const upperArmLen = 0.275;
-    const foreArmLen = 0.245;
-    const thighLen = 0.43;
-    const shinLen = 0.42;
+    const shHalf = 0.148 * scales.shoulderFactor * (body?.shoulder ?? 1);
+    const hipHalf = 0.094 * scales.hipFactor * (body?.hip ?? 1);
+    const torsoLen = 0.46 * (body?.torso ?? 1);
+    const headScale = scales.headFactor * (body?.head ?? 1);
+    const headUp = (0.078 + 0.14 * scales.headFactor * 0.52) * (body ? headRise(body) : 1);
+    const upperArmLen = 0.275 * (body?.upperArm ?? 1);
+    const foreArmLen = 0.245 * (body?.foreArm ?? 1);
+    const legScale = body?.leg ?? 1;
+    const thighLen = 0.43 * legScale;
+    const shinLen = 0.42 * legScale;
 
     const hips3 = {
       x: offsets.hipsDx + (poseHipCenterX - 0.5) * 0.24 * poseBias,
-      y: 0.91 + offsets.hipsDy - (poseHipCenterY - 0.52) * 0.35 * poseBias,
+      y: 0.91 + 0.85 * (legScale - 1) + offsets.hipsDy * legScale - (poseHipCenterY - 0.52) * 0.35 * poseBias,
       z: offsets.hipsDz,
     };
 
@@ -1332,27 +1342,27 @@ export function evaluateRig2DFrame(input: Rig2DDriverInput): Rig2DActorFrame {
     const headPitch = offsets.torsoPitch * 0.35 + offsets.headPitch;
     const headYaw = offsets.torsoYaw * 0.5 + offsets.headYaw;
     const head3 = {
-      x: neck3.x + Math.sin(offsets.torsoRoll * 0.6) * (neckLen + headLen * 0.52),
-      y: neck3.y + Math.cos(headPitch) * (neckLen + headLen * 0.52),
-      z: neck3.z + Math.sin(headPitch) * (neckLen + headLen * 0.52),
+      x: neck3.x + Math.sin(offsets.torsoRoll * 0.6) * headUp,
+      y: neck3.y + Math.cos(headPitch) * headUp,
+      z: neck3.z + Math.sin(headPitch) * headUp,
     };
     const headFwdX = Math.sin(headYaw);
     const headFwdZ = Math.cos(headYaw);
     const nose3 = {
-      x: head3.x + headFwdX * 0.095 * scales.headFactor,
-      y: head3.y - 0.015 * scales.headFactor - Math.sin(headPitch) * 0.04,
-      z: head3.z + headFwdZ * 0.095 * scales.headFactor,
+      x: head3.x + headFwdX * 0.095 * headScale,
+      y: head3.y - 0.015 * headScale - Math.sin(headPitch) * 0.04,
+      z: head3.z + headFwdZ * 0.095 * headScale,
     };
-    const eyeOffSide = 0.036 * scales.headFactor;
-    const earOffSide = 0.075 * scales.headFactor;
+    const eyeOffSide = 0.036 * headScale;
+    const earOffSide = 0.075 * headScale;
     const lEye3 = {
       x: head3.x + headFwdX * 0.08 + headFwdZ * eyeOffSide,
-      y: head3.y + 0.018 * scales.headFactor,
+      y: head3.y + 0.018 * headScale,
       z: head3.z + headFwdZ * 0.08 - headFwdX * eyeOffSide,
     };
     const rEye3 = {
       x: head3.x + headFwdX * 0.08 - headFwdZ * eyeOffSide,
-      y: head3.y + 0.018 * scales.headFactor,
+      y: head3.y + 0.018 * headScale,
       z: head3.z + headFwdZ * 0.08 + headFwdX * eyeOffSide,
     };
     const lEar3 = {
@@ -1531,28 +1541,35 @@ export function evaluateRig2DFrame(input: Rig2DDriverInput): Rig2DActorFrame {
     }
   }
 
-  const unit = figureHeightPx / 168; // ~1 px per cm at standard height
+  // ~1 px per cm at standard height. A live figure is fitted to the frame, so a body type's centimetres come off its joints.
+  const unit = body && projectWorld ? projectWorld.pxPerM / 100 : figureHeightPx / 168;
   const pitchMix = clamp(Math.abs(sinCamPitch), 0, 1);
   const perspAt = (z: number) => lerp(1, clamp(3.8 / Math.max(1.4, 3.8 - z), 0.78, 1.2), pitchMix);
   // Match 3D anime rig (~7.2 heads tall); Chibi scales head up to ~3.2 heads tall for playful stylized charm!
   const headPersp = perspAt(joints.head.z);
-  const headRadiusPx = clamp((isChibi ? 21.0 : 11.5) * unit * scales.headFactor * headPersp, 6, 82);
+  const headRadiusPx = clamp(
+    (isChibi ? Math.max(21, 11.5 * (body?.head ?? 1)) : 11.5 * (body?.head ?? 1)) * unit * scales.headFactor * headPersp,
+    6,
+    82,
+  );
   // The joint span has already been projected once. Add the transverse
   // depth of an elliptical section so profiles keep a ribcage and pelvis.
   const span = (a: Rig2DPoint, b: Rig2DPoint, breadth: number, depth: number, factor: number) => {
     const p = perspAt((a.z + b.z) * 0.5);
     return Math.hypot(Math.max(Math.hypot(a.x - b.x, a.y - b.y), breadth * unit * factor * p * Math.abs(cosYaw)), depth * unit * factor * p * sinYaw);
   };
-  const shoulderWidthPx = span(joints.lShoulder, joints.rShoulder, 33, 22, scales.shoulderFactor);
-  const hipWidthPx = span(joints.lHip, joints.rHip, 32, 22, scales.hipFactor);
-  const waistWidthPx = Math.min(shoulderWidthPx, hipWidthPx) * (0.78 * scales.waistFactor);
+  const shoulderWidthPx = span(joints.lShoulder, joints.rShoulder, 33, 22, scales.shoulderFactor * (body?.shoulder ?? 1));
+  const hipWidthPx = span(joints.lHip, joints.rHip, 32, 22, scales.hipFactor * (body?.hip ?? 1));
+  const waistWidthPx = Math.min(shoulderWidthPx, hipWidthPx) * (0.78 * scales.waistFactor * (body?.waist ?? 1));
 
-  const uArmR = 3.85 * unit * scales.limbFactor;
-  const elbowR = 2.95 * unit * scales.limbFactor;
-  const wristR = 2.1 * unit * scales.limbFactor;
-  const thighR = 8.45 * unit * scales.limbFactor;
-  const kneeR = 4.65 * unit * scales.limbFactor;
-  const ankleR = 2.85 * unit * scales.limbFactor;
+  const armUnit = unit * scales.limbFactor * (body?.arm ?? 1);
+  const legUnit = unit * scales.limbFactor;
+  const uArmR = 3.85 * armUnit;
+  const elbowR = 2.95 * armUnit;
+  const wristR = 2.1 * armUnit;
+  const thighR = 8.45 * legUnit * (body?.thigh ?? 1);
+  const kneeR = 4.65 * legUnit * (body?.calf ?? 1);
+  const ankleR = 2.85 * legUnit * (body?.calf ?? 1);
 
   const bones: Record<string, Rig2DBoneSegment> = {
     lowerSpine: makeBone('lowerSpine', 'hips', 'spine', joints, hipWidthPx * 0.44, waistWidthPx * 0.45),
@@ -1671,7 +1688,7 @@ export function evaluateRig2DFrame(input: Rig2DDriverInput): Rig2DActorFrame {
     actorId,
     stageWidth,
     stageHeight,
-    scalePx: figureHeightPx,
+    scalePx: body ? unit * 168 : figureHeightPx,
     projectWorld,
     pxPerMetre,
     projectPelvis,
@@ -1689,6 +1706,7 @@ export function evaluateRig2DFrame(input: Rig2DDriverInput): Rig2DActorFrame {
     isSideView,
     facingSign,
     headRadiusPx,
+    ...(body ? { neckGirth: body.neck } : {}),
     shoulderWidthPx,
     hipWidthPx,
     waistWidthPx,

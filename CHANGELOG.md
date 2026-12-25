@@ -18,6 +18,10 @@ Each mod also carries its own semver in its definition; breaking data changes sh
   for wool, and nibs that come indoors, along with small wild things that fly, climb and float. **Nacre** is further out. The sun
   never leaves its horizon, caps grow where trees would, and moth, jelly and lizard folk live in a town of shells called Lull. The
   air there is thin, so take a breather from the rack by the pads, or have your lungs changed first.
+- **Body types and face types.** Next to the art style you can now choose people's proportions and faces, and mix all three. Bodies
+  come in Natural, Anime, Storybook (about five heads tall), Long-legged anime and Heroic comic; faces in Natural, Modern anime,
+  Soft and rounded, Sharp and cool, Classic nineties, Manhwa, Storybook and Heroic. They work in 3D, 2.5D and 2D. Mods and JSON
+  packs can add more as plain numbers, and a game pack can say which ones it starts with.
 - **New faces for every style.** Each art style has a face shape of its own. Anime faces have full cheeks over a small soft chin, a light nose and
   mouth, brows with some weight, and eyes that look at you: tucked under a dark lash line, and glowing in their own colour, and lip colour only when you choose lipstick. Realistic faces lose their square jaw. Masculine builds keep a broader
   one with narrower eyes and heavier brows, and your own jaw and chin sliders still count. Smiles curve, open mouths show one row of

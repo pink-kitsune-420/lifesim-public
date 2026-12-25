@@ -1,5 +1,6 @@
 <script lang="ts">
   import { FLAT_2D_STYLE_OPTIONS, type Flat2DRenderStyle } from '../../lib/rig3d';
+  import FigurePicker from '../FigurePicker.svelte';
   import { MOTION_CADENCE_OPTIONS, type CadenceOverride, type MotionCadenceId } from '../../lib/presentation/motion-cadence';
 
   /**
@@ -147,6 +148,7 @@
             {#each artChoices as st (st.id)}<option value={st.id}>{st.label}</option>{/each}
           </select>
         </label>
+        <FigurePicker />
         <label>
           <span>Shader</span>
           <select

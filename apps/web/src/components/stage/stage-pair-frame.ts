@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { resolveArtStyle, type ArtStylePreset, type RigPalette, type SkeletonPose } from '@lifesim/bundled';
+import { figureKeyOf, resolveArtStyle, type ArtStylePreset, type RigPalette, type SkeletonPose } from '@lifesim/bundled';
 import {
   beginFlatAnimeScenePass,
   FLAT_ANIME_UNIFORMS,
@@ -184,6 +184,7 @@ export function drawPairedStageFrame(params: {
         params.focusPoint?.z,
         params.art.id,
         params.art.renderStyleId ?? '',
+        figureKeyOf(params.art.render),
         params.rendererKind,
         params.flat2DStyle,
         params.flat2DTiltUnlocked,
