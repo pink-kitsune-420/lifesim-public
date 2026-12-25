@@ -435,10 +435,29 @@ const RUINED: Partial<Record<RoomTemplateKind, Look>> = {
   library: { ...PATCHED, wallHex: '#b5b094', rugHex: '#56685f' },
   office: { ...PATCHED, wallHex: '#b7b5a6' },
 };
+/** Pale shell and woven floors, warm where a station is cold. */
+const GROWN: Look = {
+  wallHex: '#e2d3c4',
+  trimHex: '#7d5f78',
+  ceilingHex: '#b7a3b0',
+  floorHex: '#a98f9a',
+  floorAccentHex: '#8f7784',
+  floor: 'boards',
+};
+const GROWN_ROOMS: Partial<Record<RoomTemplateKind, Look>> = {
+  living: { ...GROWN, rugHex: '#3f8f8c' },
+  bedroom: { ...GROWN, wallHex: '#d6c6d8', rugHex: '#c98352' },
+  cafe: { ...GROWN, wallHex: '#d9bfa2' },
+  bar: { ...GROWN, wallHex: '#8f7390', trimHex: '#5a4060' },
+  clinic: { ...GROWN, wallHex: '#cfdcd2', trimHex: '#4c8d85', floor: 'tiles', floorHex: '#a9bcb4', floorAccentHex: '#8fa59c' },
+  library: { ...GROWN, wallHex: '#cdbfd6', rugHex: '#4c7f9c' },
+};
 const KIT_LOOKS: Record<WorldKitId, { rooms: Partial<Record<RoomTemplateKind, Look>>; usual: Look }> = {
   medieval: { rooms: MEDIEVAL, usual: COTTAGE },
   'sci-fi': { rooms: SCI_FI, usual: PANELS },
   ruined: { rooms: RUINED, usual: PATCHED },
+  station: { rooms: SCI_FI, usual: PANELS },
+  otherworld: { rooms: GROWN_ROOMS, usual: GROWN },
 };
 
 /** The colours and surfaces of a kind of room, as the world it is in would build it. */

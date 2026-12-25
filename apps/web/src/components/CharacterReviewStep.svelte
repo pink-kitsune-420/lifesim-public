@@ -119,7 +119,7 @@
 
 {#if worldOptions.length}
   <section class="block">
-    <h3>World options</h3>
+    <h3>Game options</h3>
     <div class="row-2">
       {#each worldOptions as opt (opt.id)}
         <label>

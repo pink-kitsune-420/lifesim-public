@@ -248,8 +248,8 @@
     {/if}
 
     <div class="quick">
-      <h2>What world would you like to live in?</h2>
-      <div class="genres" role="radiogroup" aria-label="World">
+      <h2>Choose a game pack</h2>
+      <div class="genres" role="radiogroup" aria-label="Game pack">
         {#each genres as { genre, settings: worlds } (genre.id)}
           <section class="genre" style:--n={worlds.length} aria-labelledby="genre-{genre.id}">
             <h3 id="genre-{genre.id}">{genre.label} <small>{genre.about}</small></h3>
@@ -370,7 +370,7 @@
 
     <details class="quick-edit-wrap" bind:open={showQuickEdit}>
       <summary>Quick customize without wizard</summary>
-      <section class="customize-box" aria-label="Customize character and world">
+      <section class="customize-box" aria-label="Customize character and game">
         <form onsubmit={start}>
           <h2>Who are you?</h2>
           <div class="fields">
@@ -394,7 +394,7 @@
 
           <div class="actions actions-top">
             <button class="primary" type="submit" disabled={!chosen || cannotStart}> Start with custom settings </button>
-            <span class="hint-inline">Or tailor looks, traits, background &amp; world below first</span>
+            <span class="hint-inline">Or tailor looks, traits, background &amp; game options below first</span>
           </div>
 
           {#if looks.length}
@@ -464,7 +464,7 @@
           {/if}
 
           {#if worldOptions.length}
-            <h2>World options</h2>
+            <h2>Game options</h2>
             <div class="options">
               {#each worldOptions as o (o.id)}
                 {#if o.type === 'boolean'}
@@ -530,7 +530,7 @@
             aria-expanded={showMods}
             aria-controls="title-mods"
             title={totalModCount > session.preview.content.mods.length
-              ? `${session.preview.content.mods.length} of ${totalModCount} installed mods are active for this world (mutually exclusive setting/optional mods stay unloaded).`
+              ? `${session.preview.content.mods.length} of ${totalModCount} installed mods are active for this game pack (mutually exclusive setting/optional mods stay unloaded).`
               : `${session.preview.content.mods.length} mods loaded`}
           >
             {showMods ? 'Hide mods' : `Mods (${session.preview.content.mods.length} of ${totalModCount} loaded)`}

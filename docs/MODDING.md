@@ -139,7 +139,7 @@ export const myMod: ModDefinition = {
   requires: { 'core-life': '^0.3.0' },  // loaded first; the mod won't load without them
   optional: { phone: '^0.1.0' },        // loaded first if present: check api.isLoaded('phone')
   conflicts: ['other-mod'],
-  tags: ['setting'],                    // 'setting' makes it a world on the title screen
+  tags: ['setting'],                    // 'setting' makes it a game pack on the title screen
   settings: [/* the player's choices, per browser */],
   migrations: [/* steps that bring older saves up to date */],
   setup(api) { /* register everything here */ },
@@ -410,6 +410,21 @@ The ruined kit has `holdfast` (one street behind a wall, with a gate at each end
 plan's `tended` rectangle is looked after: whole windows, working lamps, vegetables. Everywhere else is overgrown. Tag a place `derelict`
 and its rooms are bare, dark and boarded up. A row of buildings with `houses: true` never gets a named place. `mods/wrenfield` is the
 complete example.
+
+The space kits are `station` (`promenade`, `docks` and `open-space`) and `otherworld` (`landing` and `grown-town`). A `deck` in a plan is
+the only floor there is. Tag a place `built:station` and its rooms keep that look wherever it is, which is what a ship needs.
+
+**Several pieces of ground.** A station and a planet are not joined, so nobody can walk from one to the other. Set the world flag `grounds`
+(`GROUNDS` in core-life) before adding districts, and give each district the `ground` it is on:
+
+```ts
+game.emit('flag.set', { key: GROUNDS, value: { oriel: { id: 'oriel', name: 'Oriel', about: '…', kit: 'otherworld', air: 'open', at: { x: 1.4, y: 0.6 } } } });
+```
+
+`kit` is what its towns are built from, `sky` its colours and what hangs in it, `adrift` means there is nothing past the edge of its
+districts, and `at` is where it lies on a chart. Each ground has a map of its own, and `tile` counts from its own middle. The `spacecraft` mod
+crosses between them: register a `ships` entry (a place, the district it is in on the way, and its helm) and a `ports` entry for each
+landing place. `mods/farlight` is the complete example.
 
 `conflicts` can also name mods that make no sense in your world, such as `phone`. The title screen turns them off with your
 setting and back on when the player leaves it.

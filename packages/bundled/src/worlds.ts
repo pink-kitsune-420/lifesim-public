@@ -7,7 +7,7 @@ export const isSetting = (m: ModDefinition): boolean => (m.tags ?? []).includes(
 /** The setting mods among `mods`, in their order. */
 export const settingsIn = (mods: ModDefinition[]): ModDefinition[] => mods.filter(isSetting);
 
-/** A sort of world to live in. */
+/** A sort of game pack. Players choose a "game pack"; in the code it is a setting. A world is a place inside one. */
 export interface WorldGenre {
   id: string;
   label: string;
@@ -22,7 +22,7 @@ export const WORLD_GENRES: readonly WorldGenre[] = [
   { id: 'fantasy', label: 'Medieval fantasy', about: 'Castles, villages, and a little magic', tags: ['medieval', 'fantasy'] },
   { id: 'modern', label: 'Modern living', about: 'Jobs, rent, friends and a phone', tags: ['modern'] },
 ];
-const OTHER: WorldGenre = { id: 'other', label: 'Other worlds', about: 'Made by you, or by someone else', tags: [] };
+const OTHER: WorldGenre = { id: 'other', label: 'Other game packs', about: 'Made by you, or by someone else', tags: [] };
 const SHOWN = ['modern', 'fantasy', 'ruined', 'space', 'other'];
 
 export const genreOf = (m: ModDefinition): WorldGenre => WORLD_GENRES.find((g) => g.tags.some((t) => m.tags?.includes(t))) ?? OTHER;

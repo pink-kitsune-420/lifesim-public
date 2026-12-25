@@ -24,7 +24,7 @@
   } from '@lifesim/bundled';
   import { ADULT_AGE, minuteOfDay, type Place } from '@lifesim/engine';
   import { currentArtStyle } from '../lib/art-style.svelte';
-  import { skyAt } from '../lib/sky';
+  import { daylightOver, skyOver } from '../lib/sky';
   import {
     createMotionCadenceStepper,
     MOTION_CADENCE_OPTIONS,
@@ -1382,8 +1382,8 @@
         const g = session.game;
         const w = g.world.flags.weather as { id?: string } | undefined;
         const m = minuteOfDay(g.world.time);
-        const sky = skyAt(m, w?.id);
-        const daylight = (daylightNow = Math.max(0.18, Math.sin(Math.max(0, Math.min(Math.PI, ((m - 330) / 840) * Math.PI)))));
+        const sky = skyOver(g.world);
+        const daylight = (daylightNow = daylightOver(g.world));
         hemiLight.color.set(studioLights.hemiSky);
         hemiLight.groundColor.set(studioLights.hemiGround);
         hemiLight.intensity = studioLights.hemiIntensity * (0.68 + daylight * 0.42);
@@ -1693,7 +1693,8 @@
         const eyeIn = worldCtrl.diving && camCtrl.getMode() !== 'isometric-25d' && eyeY < worldCtrl.groundAt(player.x, player.z);
         submerged = eyeIn ? Math.min(1, submerged + rawDt * 5) : Math.max(0, submerged - rawDt * 6);
         streetScene.setWater(worldCtrl.getOpenWorld(), player, worldCtrl.diving, submerged > 0.5, rawDt, animElapsed, daylightNow);
-        if (scene.background instanceof THREE.Color) streetScene.setHorizon(session.game!.world, player, scene.background);
+        if (scene.background instanceof THREE.Color)
+          streetScene.setHorizon(session.game!.world, player, scene.background, skyOver(session.game!.world));
       }
       if (builtRoom) {
         builtRoom.updateProps(animDt, animElapsed);

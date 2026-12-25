@@ -10,7 +10,7 @@ const start = (setting: string) => {
 const lines = (g: Game) => g.content.texts.all().flatMap((t) => g.fitting(t.variants).map((l) => `${t.id}: ${l}`));
 
 describe('lines that only fit some worlds', () => {
-  it.each(['aldermere', 'wrenfield'])('leaves telephones and traffic out of %s', (setting) => {
+  it.each(['aldermere', 'wrenfield', 'farlight'])('leaves telephones and traffic out of %s', (setting) => {
     const g = start(setting);
     expect(lines(g).filter((l) => /\b(phones?|traffic|telly|television|laptop)\b/i.test(l))).toEqual([]);
     // Nobody is left with nothing to say.

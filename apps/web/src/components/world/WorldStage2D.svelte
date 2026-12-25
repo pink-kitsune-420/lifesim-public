@@ -1084,7 +1084,7 @@
         daylight: lit,
         style: worldStyleOf(activeRenderStyle),
       };
-      const sky = { top: hue(look.style, snap.sky.top), horizon: hue(look.style, snap.sky.horizon) };
+      const sky = { ...snap.sky, top: hue(look.style, snap.sky.top), horizon: hue(look.style, snap.sky.horizon) };
       const open = worldCtrl.getOpenWorld();
       const eyeY = vh * cfg.streetAt + cameraUp * s * ky;
       // The sky shows only where the ground ends: what is there from where the horizon would be to well past it?

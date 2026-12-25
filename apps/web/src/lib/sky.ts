@@ -1,3 +1,6 @@
+import { groundAt } from '@lifesim/bundled';
+import { minuteOfDay, type World } from '@lifesim/engine';
+
 // The colour of the sky at a minute of the day: the one place the UI lets the world's mood show.
 
 type RGB = [number, number, number];
@@ -27,6 +30,10 @@ export interface Sky {
   /** Text colour that reads on this sky. */
   ink: string;
   night: boolean;
+  /** How clearly the stars are out, on ground where that is part of the view. */
+  stars?: number;
+  /** Moons and planets hanging in it. */
+  globes?: readonly { color: string; size: number; way: number; up: number; ring?: string }[];
 }
 
 export function skyAt(minuteOfDay: number, weather?: string): Sky {
@@ -43,7 +50,43 @@ export function skyAt(minuteOfDay: number, weather?: string): Sky {
     top = mix(top, mix(GREY, top, 0.4), k);
     horizon = mix(horizon, mix(GREY, horizon, 0.5), k);
   }
-  const lum = (c: RGB) => (0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2]) / 255;
   const light = (lum(top) + lum(horizon)) / 2 > 0.52;
   return { top: css(top), horizon: css(horizon), ink: light ? '#1d2230' : '#f3efe6', night: m < 330 || m > 1230 };
+}
+
+const lum = (c: RGB) => (0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2]) / 255;
+/** How light it is out, from 0.18 at night to 1 at noon. */
+const sunAt = (minute: number) => Math.max(0.18, Math.sin(Math.max(0, Math.min(Math.PI, ((minute - 330) / 840) * Math.PI))));
+
+/** How light it is where the player is. Where there is no day, the lamps are always on. */
+export function daylightOver(world: World): number {
+  const day = groundAt(world)?.sky?.day ?? 1;
+  return 0.62 + (sunAt(minuteOfDay(world.time)) - 0.62) * day;
+}
+
+/** The sky over the ground the player is on. */
+export function skyOver(world: World): Sky {
+  const minute = minuteOfDay(world.time);
+  const usual = skyAt(minute, (world.flags.weather as { id?: string } | undefined)?.id);
+  const own = groundAt(world)?.sky;
+  if (!own) return usual;
+  const day = own.day ?? 1;
+  const sun = (sunAt(minute) - 0.18) / 0.82;
+  const rgb = (c: string) => c.match(/\d+/g)!.slice(0, 3).map(Number) as RGB;
+  const under = (noon: string | undefined, now: string, night: string): RGB => {
+    if (!noon) return rgb(now);
+    if (!day) return hex(noon);
+    // The colours of dusk come through while the sun is low.
+    const low = Math.max(0, 1 - Math.abs(sun - 0.3) / 0.3);
+    return mix(mix(hex(night), hex(noon), Math.min(1, sun * 1.5)), rgb(now), low * 0.35);
+  };
+  const [top, horizon] = [under(own.top, usual.top, '#0c0f26'), under(own.low, usual.horizon, '#1d1a3a')];
+  return {
+    top: css(top),
+    horizon: css(horizon),
+    ink: (lum(top) + lum(horizon)) / 2 > 0.52 ? '#1d2230' : '#f3efe6',
+    night: day > 0 && usual.night,
+    stars: day ? Math.max(0, 1 - sun * 2.4) : 1,
+    ...(own.globes ? { globes: own.globes } : {}),
+  };
 }

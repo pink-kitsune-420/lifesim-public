@@ -98,7 +98,9 @@ export function buildTownMapLayout(world: World, currentPlaceId?: string): TownM
   const me = world.characters[world.playerId];
   const curId = currentPlaceId ?? me?.location;
   const curPlace = curId ? world.places[curId] : undefined;
-  const rawDistricts = Object.values(world.districts);
+  // Only what can be walked to: another planet has a map of its own.
+  const ground = world.districts[curPlace?.district ?? '']?.ground;
+  const rawDistricts = Object.values(world.districts).filter((d) => d.ground === ground);
 
   // Exclude hidden off-screen places (e.g. "Homes in riverside", unowned NPC residences) unless owned/occupied by player
   const visiblePlaces = Object.values(world.places).filter((p) => {
@@ -824,7 +826,15 @@ export function renderWorldChunkSvg(chunk: WorldMapChunk, opts: { structureOnly?
   const uid = `ch_${chunk.cx}_${chunk.cy}`.replace(/-/g, 'm');
 
   const isWater = chunk.kind === 'water';
-  const baseFill = isWater ? '#143345' : chunk.curated ? '#161f2b' : chunk.kind === 'highway' ? '#151d27' : '#141e22';
+  const baseFill = isWater
+    ? '#143345'
+    : chunk.kit === 'otherworld'
+      ? '#2b2438'
+      : chunk.curated
+        ? '#161f2b'
+        : chunk.kind === 'highway'
+          ? '#151d27'
+          : '#141e22';
 
   const defs =
     `<defs>` +
@@ -836,7 +846,22 @@ export function renderWorldChunkSvg(chunk: WorldMapChunk, opts: { structureOnly?
     `</linearGradient>` +
     `</defs>`;
 
-  const bg = `<rect width="${S}" height="${S}" fill="${baseFill}"/><rect width="${S}" height="${S}" fill="url(#g_${uid})"/>`;
+  // A tile that hangs in space is stars, with whatever deck there is laid over them.
+  const star = (i: number, salt: number) => (((chunk.seed ^ (i * 7919 + salt)) >>> 0) * 2654435761) % 4294967296;
+  const bg = chunk.deck
+    ? `<rect width="${S}" height="${S}" fill="#080b18"/><g fill="#dfe8ff">` +
+      Array.from(
+        { length: 46 },
+        (_, i) => `<circle cx="${star(i, 1) % S}" cy="${star(i, 2) % S}" r="${i % 7 ? 0.7 : 1.3}" opacity="${i % 3 ? 0.45 : 0.8}"/>`,
+      ).join('') +
+      `</g>` +
+      chunk.deck
+        .map(
+          (d) =>
+            `<rect x="${d.x - d.w / 2}" y="${d.y - d.h / 2}" width="${d.w}" height="${d.h}" rx="6" fill="#222c3d" stroke="#5fc6dc" stroke-opacity="0.5" stroke-width="2"/>`,
+        )
+        .join('')
+    : `<rect width="${S}" height="${S}" fill="${baseFill}"/><rect width="${S}" height="${S}" fill="url(#g_${uid})"/>`;
 
   // The ground between the streets
   const cuts = (axis: 'x' | 'y') => {
@@ -849,7 +874,7 @@ export function renderWorldChunkSvg(chunk: WorldMapChunk, opts: { structureOnly?
       .concat([[lines.at(-1)![0] + lines.at(-1)![1], 502]]);
   };
   const cityBlocks =
-    chunk.curated && chunk.kit !== 'medieval' && chunk.kit !== 'ruined'
+    chunk.curated && !['medieval', 'ruined', 'station', 'otherworld'].includes(chunk.kit ?? '')
       ? `<g opacity="0.72" fill="#1d2836" stroke="rgba(182,202,224,0.1)" stroke-width="1">` +
         cuts('y')
           .slice(0, 3)

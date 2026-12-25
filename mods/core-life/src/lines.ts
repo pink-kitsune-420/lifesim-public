@@ -83,7 +83,7 @@ export const LINE_GUARDS: LineGuard[] = [
   {
     id: 'screens',
     words: /\b(telly|television|tv|laptop|e-?mails?)\b/i,
-    here: (game) => !['medieval', 'ruined'].includes(String(game.world.flags.worldKit ?? '')),
+    here: (game) => !['medieval', 'ruined', 'station', 'otherworld'].includes(String(game.world.flags.worldKit ?? '')),
   },
 ];
 

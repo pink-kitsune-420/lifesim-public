@@ -32,6 +32,7 @@ import {
   tenseHere,
   type Tense,
   waterId,
+  whyNoWayOut,
 } from '@lifesim/bundled';
 import { AnglingState } from './angling.svelte';
 import { bedCare, bedWants, savedBed } from './growing';
@@ -427,6 +428,8 @@ export class StreetState {
   }
 
   goOutside(): void {
+    const no = session.game && whyNoWayOut(session.game.world);
+    if (no) return void (this.notice = no);
     let out = false;
     session.mutate((game) => {
       out = !!this.ctrl?.stepOutside();

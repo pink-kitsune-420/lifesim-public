@@ -18,7 +18,7 @@ Open the address it prints and make a character. To let others on your network i
 
 | Option | What it does | Without it |
 | --- | --- | --- |
-| `--world` | `city`, `town`, `aldermere` or `wrenfield`, or the id of a scenario. Used when the file is new | `city` |
+| `--world` | `city`, `town`, `aldermere`, `wrenfield` or `farlight`, or the id of a scenario. Used when the file is new | `city` |
 | `--save` | The file the world is kept in | `world-saves/world.json` |
 | `--serve-web` | The built game to serve to browsers | Only the world is served |
 | `--bind` | `local` for this computer only, `lan` for your network | `local` |

@@ -12,6 +12,7 @@ Pick one on the title screen.
 | **Harrow Bay** | A small harbour town with a fish market, boats and people who know each other |
 | **Aldermere** | A medieval market town with a castle and a farming village. You pay in silver, ride horses, and there is a little magic |
 | **Wrenfield** | One walled street and eight survivors, eleven weeks after an outbreak, and a ruined town outside to search. It has frightening and sad moments |
+| **Farlight** | A space station, a planet with people of its own, and a small ship to live in and fly between them |
 
 ## Views
 
@@ -40,6 +41,12 @@ Change view at any time from the button in the top bar. Everything is the same w
 On a phone the same things are buttons on the screen, and you pinch to zoom.
 
 Walk out of your front door and the town carries on into the country: hills, woods, lakes, rivers, mountains with caves, and the sea. Walking or riding somewhere is the journey, so there is no extra travel time when you arrive. Cars, bikes, scooters and horses stay where you leave them. Buildings have floors, cellars and sometimes a way onto the roof.
+
+### By ship
+
+In Farlight no road leads from the station to the planet. Sit at the **Helm** of your ship and choose **Set a course**, or pick it under **Go**. Everyone who lives aboard comes along, and visitors have to get off first. Nobody can go outside until you land. Without the ship, take the shuttle from the Harbour Office or the Landing Hut.
+
+**Space travel**, chosen when a life begins, sets how long that takes: a **cruise** is a few hours living aboard, and **lightspeed** gets you there in minutes.
 
 ## Things to do outdoors
 
@@ -94,7 +101,7 @@ Everyone belongs somewhere: a guild, the watch, a union, a quiz team, people in 
 
 **You → Where you live** shows what your home is part of, who runs it, and its laws. Taxes come out of your wages and pay for the rest. A curfew means what it says. You can ask for a law to be changed where they meet. Every four weeks there is a vote in most places: a week before it, put your name down with or without a promise, and shake hands wherever there are people. In Aldermere the steward is named, not chosen, so be thought well of at the High Table.
 
-**Groups carry on without you** and **Votes** in World options turn the parts you don't want off.
+**Groups carry on without you** and **Votes** in Game options turn the parts you don't want off.
 
 ## With other people
 

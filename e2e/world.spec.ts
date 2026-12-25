@@ -11,12 +11,12 @@ test('the world picker: Linden City on hard starts with half the money', async (
     });
   });
   await page.reload();
-  await expect(page.getByRole('heading', { name: 'What world would you like to live in?' })).toBeVisible();
-  const world = page.getByRole('radiogroup', { name: 'World' });
+  await expect(page.getByRole('heading', { name: 'Choose a game pack' })).toBeVisible();
+  const world = page.getByRole('radiogroup', { name: 'Game pack' });
   await expect(world.getByRole('radio', { name: /Linden City/ })).toBeChecked();
   await customize(page);
   await expect(page.getByRole('radiogroup', { name: 'Scenario' }).getByRole('radio')).not.toHaveCount(0);
-  await expect(page.getByRole('heading', { name: 'World options' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Game options' })).toBeVisible();
   await page.getByLabel('Difficulty').selectOption('hard');
   await expect(page.getByRole('checkbox', { name: /Life events/ })).toBeChecked();
   await page.getByRole('checkbox', { name: /Romance/ }).uncheck();
@@ -38,7 +38,7 @@ test('the world picker: a life in Harrow Bay instead', async ({ page }) => {
   });
   await page.reload();
   await customize(page);
-  const world = page.getByRole('radiogroup', { name: 'World' });
+  const world = page.getByRole('radiogroup', { name: 'Game pack' });
   await expect(world.getByRole('radio', { name: /Harrow Bay/ })).toBeVisible();
   await world.getByRole('radio', { name: /Harrow Bay/ }).check();
   await expect(page.getByRole('heading', { level: 1, name: 'Harrow Bay' })).toBeVisible();

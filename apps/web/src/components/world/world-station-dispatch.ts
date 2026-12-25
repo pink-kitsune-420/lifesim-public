@@ -27,6 +27,10 @@ export function dispatchWorldStation(worldCtrl: WorldController | null, station:
     ui.open('kitchen', null);
     return;
   }
+  if (station.kind === 'course') {
+    ui.open('act', null, { path: ['Go'] });
+    return;
+  }
   if (station.kind === 'shop') {
     ui.open('shop', null);
     return;

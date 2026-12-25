@@ -29,7 +29,7 @@
   import { session } from '../lib/session.svelte';
   import { feed, initials } from '../lib/view';
   import { pictureFile } from '../lib/pictures';
-  import { skyAt } from '../lib/sky';
+  import { skyOver } from '../lib/sky';
   import { shortActorLabel } from './world/world-stage-state';
   import { ui } from '../lib/ui.svelte';
   import { workspace } from '../lib/workspace.svelte';
@@ -304,7 +304,7 @@
       district: g.world.districts[place.district]?.name,
       open: g.isOpen(place),
       ambience: activeRoom && rooms.length > 1 ? activeRoom.description : place.ambience?.find((a) => inWindow(mod, a.from, a.to))?.text,
-      sky: skyAt(mod, weather?.id),
+      sky: skyOver(g.world),
       people,
       entries: feed(g),
     };

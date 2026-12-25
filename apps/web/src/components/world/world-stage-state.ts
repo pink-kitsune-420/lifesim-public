@@ -16,7 +16,7 @@ import { ADULT_AGE, minuteOfDay, type Game } from '@lifesim/engine';
 import { resolveEffectiveCadencePolicy, type CadenceOverride, type MotionCadencePolicy } from '../../lib/presentation/motion-cadence';
 import { resolveRenderStyleFromRender, type RenderStyle } from '../../lib/rig3d/render-styles';
 import type { BodyAnimationId } from '../../lib/rig3d/rig3d-types';
-import { skyAt } from '../../lib/sky';
+import { daylightOver, skyOver, type Sky } from '../../lib/sky';
 import { actingFor, type Acting } from '../../lib/world/acting';
 import { fightBody, type FightBody, type Stance } from '../../lib/world/fight-body';
 import type { ActivityStation } from '../../lib/world/activity-stations';
@@ -94,7 +94,7 @@ export interface WorldStageSnapshot {
   isOutdoor: boolean;
   minute: number;
   weatherId?: string;
-  sky: { top: string; horizon: string; ink: string };
+  sky: Sky;
   daylight01: number;
   bounds: WorldAABB;
   widthM: number;
@@ -355,8 +355,8 @@ export function projectWorldStageSnapshot(params: {
   const roomTheme = zone.plan?.theme ?? resolveRoomThemePalette(place, zone.room);
   const minute = minuteOfDay(game.world.time);
   const weather = game.world.flags.weather as { id?: string } | undefined;
-  const sky = skyAt(minute, weather?.id);
-  const daylight01 = zone.plan?.theme.dark ? 0.18 : Math.max(0.18, Math.sin(Math.max(0, Math.min(Math.PI, ((minute - 330) / 840) * Math.PI))));
+  const sky = skyOver(game.world);
+  const daylight01 = zone.plan?.theme.dark ? 0.18 : daylightOver(game.world);
   const renderStyle = resolveRenderStyleFromRender(artStyle.render);
   const cadencePolicy = resolveEffectiveCadencePolicy(renderStyle.motion, cadenceOverride);
 

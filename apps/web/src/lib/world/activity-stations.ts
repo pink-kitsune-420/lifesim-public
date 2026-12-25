@@ -14,9 +14,9 @@ import type { Game, Place, RoomDef } from '@lifesim/engine';
 import type { InteriorZone, WorldController, WorldPosture } from './world-controller';
 
 export type ActivityStationKind =
-  'cooking' | 'dishwash' | 'workout' | 'chess' | 'checkers' | 'poker' | 'solitaire' | 'minigame' | 'grooming' | 'clinic-hair' | 'shop';
+  'cooking' | 'dishwash' | 'workout' | 'chess' | 'checkers' | 'poker' | 'solitaire' | 'minigame' | 'grooming' | 'clinic-hair' | 'shop' | 'course';
 
-export type StationFurnitureType = 'stove' | 'sink' | 'mat' | 'game-table' | 'card-table' | 'desk' | 'couch' | 'bed' | 'counter';
+export type StationFurnitureType = 'stove' | 'sink' | 'mat' | 'game-table' | 'card-table' | 'desk' | 'couch' | 'bed' | 'counter' | 'console';
 
 export interface ActivityStation {
   id: string;
@@ -109,6 +109,18 @@ export function buildRoomActivityStations(place: Place, room: RoomDef, zone: Int
       posture: 'sit',
       mechanic: 'observe',
       minigameSpec: minigameForMechanic('observe'),
+      seats: 1,
+    });
+  } else if (kind === 'helm') {
+    add({
+      id: `${room.id}:course`,
+      label: 'Set a course',
+      kind: 'course',
+      furnitureType: 'console',
+      x: 0,
+      z: -d * 0.24,
+      radiusM: 1.5,
+      posture: 'sit',
       seats: 1,
     });
   } else if (kind === 'kitchen' || room.id === 'kitchen') {

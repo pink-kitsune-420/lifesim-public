@@ -1,7 +1,7 @@
 // Coming to blows with ordinary people. Nobody is hit out of nowhere: first someone squares up, and the other shows what
 // they think of that. Only then can it go further, or be let go. The same goes for people who come at you.
 import { fill, type Character, type Game, type Id, type World } from '@lifesim/engine';
-import { livingDays, residentRoute, STREET } from '@lifesim/mod-core-life';
+import { joined, livingDays, residentRoute, STREET } from '@lifesim/mod-core-life';
 import { afterQuarrel, chargeOf } from './aftermath';
 import { beginBout, boutOf, foeOf, keepHere, nerveOf, onlookers, partnerOf, skillOf, weaponOf, type Bout, type Side } from './bout';
 import { BARE_HANDS } from './styles';
@@ -220,6 +220,8 @@ export function sendOff(game: Game, who: Id, minutes: number, to = game.char(who
   if (!to || !game.world.places[to]) return;
   game.setFlag(who, 'appointment', { place: to, from: game.world.time, until: game.world.time + minutes });
   if (c.location === to || c.flags.fallen || c.location === STREET || !game.world.places[c.location]) return;
+  // There is no walking off a ship that is under way.
+  if (!joined(game.world, game.world.places[c.location]!, game.world.places[to]!)) return;
   if (!livingDays(game)) return void game.emit('move', { who, to });
   const { mode, minutes: walk } = residentRoute(game, c.location, to);
   game.emit('resident.depart', { who, to, until: game.world.time + walk, mode });

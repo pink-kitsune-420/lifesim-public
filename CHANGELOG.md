@@ -8,6 +8,12 @@ Each mod also carries its own semver in its definition; breaking data changes sh
 
 ### Added
 
+- **Farlight, a space game pack.** You start aboard your own small ship, an old mail boat with an android called Pip, on a pad
+  at Farlight Station. The station is a street of shops on a plate in the dark, with a rail round it and stars at noon. The
+  planet Oriel has violet grass, two moons, a ringed neighbour in the sky, and a town of people with the heads of wolves, hares,
+  birds and frogs. Sit at the helm to set a course, and the whole ship goes, with everyone aboard; or take the shuttle and leave
+  yours behind. **Space travel** in the world options is either a cruise of a few hours, spent living aboard, or lightspeed, which
+  takes minutes and suits shared servers. Nine residents, jobs, two councils to join, and a map for each place.
 - **One world on a server, for everyone in it.** `npm run world:play` runs the whole game in one place: its people, days,
   vehicles, animals, pockets and things on the ground, saved as it goes to one file. Friends open the page it serves, make a
   character and live there together, each in whichever view they like, Visual Novel and Text included. Everyone has their own
@@ -180,7 +186,7 @@ Each mod also carries its own semver in its definition; breaking data changes sh
 
 ### Changed
 
-- Worlds on the title screen are grouped by what they are like: Modern living, Medieval fantasy, Post-apocalyptic, Space, and your own.
+- What you start a life in is called a game pack now, so that "world" can mean a planet or place inside one. Game packs on the title screen are grouped by what they are like: Modern living, Medieval fantasy, Post-apocalyptic, Space, and your own.
 - **People move better in 3D.** Walking and running take longer strides, with feet that stay where they land. In a fight the
   whole body turns into a blow, steps, staggers, kneels and falls.
 - **Crowds are lighter in 3D.** People far away are drawn with far fewer triangles, and a group arriving no longer freezes the
@@ -286,6 +292,8 @@ Each mod also carries its own semver in its definition; breaking data changes sh
 
 ### Fixed
 
+- Farms outside medieval worlds are open beds with a shed and a fence, not a solid building nobody could walk into.
+- Two places in a town laid out from a kit no longer end up sharing one door.
 - Knocked out by one of the lost at the clinic, you no longer come round beside them, and they don't take your money.
 - Nobody mentions phones, traffic or television in worlds that have none, work sends word some other way there, and gossip about how you
   helped someone says your name.

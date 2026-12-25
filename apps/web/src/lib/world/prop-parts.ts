@@ -3,6 +3,7 @@ import { buildRangeProp, isRangeProp, type RangeKind } from './range-props';
 import { buildStoreyProp, isStoreyProp, type StoreyKind } from './storey-props';
 import { futureVersion } from './future-props';
 import { buildRuined, isRuined, ruinedVersion, type RuinedKind } from './ruined-props';
+import { buildSpaceProp, isSpaceKind, otherworldVersion, type SpaceKind } from './space-props';
 import { buildMedieval, isMedieval, medievalVersion, type MedievalKind } from './medieval-props';
 
 /**
@@ -41,6 +42,7 @@ export type PropKind =
   | MedievalKind
   | StoreyKind
   | RuinedKind
+  | SpaceKind
   | RangeKind
   | 'sofa'
   | 'armchair'
@@ -226,7 +228,7 @@ export const cyl = (x: number, y: number, z: number, dia: number, h: number, c: 
   taper,
   ...(glow ? { glow } : {}),
 });
-export const ball = (x: number, y: number, z: number, dia: number, c: string, squash = 1): PropPart => ({
+export const ball = (x: number, y: number, z: number, dia: number, c: string, squash = 1, glow?: boolean): PropPart => ({
   s: 'ball',
   x,
   y,
@@ -235,6 +237,7 @@ export const ball = (x: number, y: number, z: number, dia: number, c: string, sq
   h: dia * squash,
   d: dia,
   c,
+  ...(glow ? { glow } : {}),
 });
 
 function legs(w: number, d: number, h: number, c: string, t = 0.06): PropPart[] {
@@ -269,6 +272,7 @@ export function buildProp(kind: PropKind, w: number, d: number, colors: PropColo
   if (isStoreyProp(kind)) return buildStoreyProp(kind, w, d);
   if (isMedieval(kind)) return buildMedieval(kind, w, d, colors, rnd);
   if (isRuined(kind)) return buildRuined(kind, w, d, colors, rnd);
+  if (isSpaceKind(kind)) return buildSpaceProp(kind, w, d, colors, rnd);
   if (colors.kit === 'ruined') {
     const left = ruinedVersion(kind, w, d, colors, rnd);
     if (left) return left;
@@ -277,7 +281,11 @@ export function buildProp(kind: PropKind, w: number, d: number, colors: PropColo
     const old = medievalVersion(kind, w, d, colors, rnd);
     if (old) return old;
   }
-  if (colors.kit === 'sci-fi') {
+  if (colors.kit === 'otherworld') {
+    const grown = otherworldVersion(kind, w, d, colors, rnd);
+    if (grown) return grown;
+  }
+  if (colors.kit === 'sci-fi' || colors.kit === 'station' || colors.kit === 'otherworld') {
     const later = futureVersion(kind, w, d, colors, rnd);
     if (later) return later;
   }
@@ -966,6 +974,17 @@ export function buildProp(kind: PropKind, w: number, d: number, colors: PropColo
     case 'pendant':
       return [cyl(0, 0.24, 0, 0.02, 0.62, DARK), cyl(0, 0.06, 0, 0.36, 0.2, woodDark, 0.35), cyl(0, 0, 0, 0.26, 0.07, '#ffe7ae', 1, true)];
     case 'window':
+      // A thick pane with its corners cut off, bolted in. Nobody hangs curtains against the dark.
+      if (colors.kit === 'station')
+        return [
+          box(0, 0, 0, w, 1.2, 0.08, '#8793a1'),
+          box(0, 0.07, 0.035, w - 0.14, 1.06, 0.01, '#101938', true),
+          ...[-1, 1].flatMap((i) => [0.07, 0.97].map((y) => box(i * (w / 2 - 0.15), y, 0.045, 0.16, 0.16, 0.02, '#8793a1'))),
+          ...[-1, 1].flatMap((i) => [0.02, 1.13].map((y) => box(i * (w / 2 - 0.06), y, 0.05, 0.05, 0.05, 0.02, '#d9e1e8'))),
+          ...Array.from({ length: 7 }, (_, i) =>
+            box((rnd() - 0.5) * (w - 0.5), 0.2 + ((i + rnd()) / 7) * 0.78, 0.042, 0.02, 0.02, 0.01, '#e8f0ff', true),
+          ),
+        ];
       return [
         box(0, 0, 0, w, 1.2, 0.06, trim),
         box(0, 0.07, 0.035, w - 0.14, 1.06, 0.01, '#bfe0f2', true),

@@ -53,6 +53,7 @@ describe.each([
   ['town', 'town.cottage', 3],
   ['aldermere', 'aldermere.cottage', 3],
   ['wrenfield', 'wrenfield.the-row', 3],
+  ['farlight', 'farlight.marigold', 3],
 ])('three players in %s', (setting, scenario, days) => {
   let ran: ReturnType<typeof live>;
   beforeAll(() => void (ran = live(setting, scenario, days)), 60_000);

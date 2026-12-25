@@ -35,7 +35,9 @@ import { combat } from '@lifesim/mod-combat';
 import { firearms } from '@lifesim/mod-firearms';
 import { crafting } from '@lifesim/mod-crafting';
 import { factions } from '@lifesim/mod-factions';
+import { farlight } from '@lifesim/mod-farlight';
 import { governments } from '@lifesim/mod-governments';
+import { spacecraft } from '@lifesim/mod-spacecraft';
 import { scavenging } from '@lifesim/mod-scavenging';
 import { infection } from '@lifesim/mod-infection';
 import { magic } from '@lifesim/mod-magic';
@@ -73,12 +75,14 @@ export const BUNDLED_MODS: ModDefinition[] = [
   scavenging,
   factions,
   governments,
+  spacecraft,
   infection,
   magic,
   city,
   town,
   aldermere,
   wrenfield,
+  farlight,
   drama,
   health,
   style,
@@ -102,6 +106,7 @@ export const DEFAULT_MODS = [
   'scavenging',
   'factions',
   'governments',
+  'spacecraft',
   'infection',
   'magic',
   'story',
@@ -1038,6 +1043,13 @@ export {
   type GroundPile,
   type StreetLeg,
   type WorldPosition,
+  groundAt,
+  groundsOf,
+  joined,
+  pullAt,
+  whyNoWayOut,
+  type Ground,
+  type GroundSky,
 } from '@lifesim/mod-core-life';
 export {
   defaultRoomForFurniture,

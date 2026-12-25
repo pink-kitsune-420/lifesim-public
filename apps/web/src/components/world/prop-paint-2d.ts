@@ -1,3 +1,4 @@
+import { paintHeavens, type HeavenlySky } from '../../lib/world/heavens';
 import { SNOW_FROM } from '../../lib/world/skyline';
 import { rockFaces, shade, type PropPart } from '../../lib/world/prop-parts';
 import { CHUNK_METRES, isTree, type OutdoorChunk, type OutdoorObject } from '../../lib/world/open-world';
@@ -461,7 +462,7 @@ export function paintRoomShell(
   b: WorldAABB,
   proj: Projection2D,
   look: PaintLook,
-  sky: { top: string; horizon: string },
+  sky: HeavenlySky,
 ): void {
   const { templateKind: k } = plan;
   const theme = dress(plan.theme, look.style);
@@ -505,7 +506,7 @@ export function paintRoomShell(
   ctx.fillStyle = ao;
   ctx.fillRect(left, Y(0, minZ), width, 0.9 * proj.s * proj.kz);
   // Daylight falls through the windows
-  if (look.daylight > 0.25)
+  if (look.daylight > 0.25 && plan.kit !== 'station')
     for (const p of plan.props)
       if (p.kind === 'window' && p.wall === 'back')
         quad(
@@ -659,8 +660,15 @@ export function paintRoomShell(
         ctx.fillStyle = '#3d4046';
         for (const k of [0.27, 0.73]) ctx.fillRect(gx + gw * k - 1, gy, 2, gh);
         for (const k of [0.25, 0.73]) ctx.fillRect(gx, gy + gh * k - 1, gw, 2);
+      } else if (plan.kit === 'station' || plan.kit === 'otherworld') {
+        ctx.save();
+        ctx.beginPath();
+        ctx.rect(gx, gy, gw, gh);
+        ctx.clip();
+        paintHeavens(ctx, sky, X(maxX) - X(minX), H * proj.s, { way: p.x * 0.05, horizon: gy + gh * 1.25 });
+        ctx.restore();
       } else ctx.fillStyle = plan.kit === 'ruined' ? 'rgba(84, 88, 78, 0.45)' : 'rgba(70, 82, 110, 0.35)';
-      for (const [f, w, h] of plan.kit === 'medieval'
+      for (const [f, w, h] of plan.kit && plan.kit !== 'sci-fi' && plan.kit !== 'ruined'
         ? []
         : ([
             [0.02, 0.2, 0.3],
@@ -670,6 +678,24 @@ export function paintRoomShell(
             [0.9, 0.1, 0.32],
           ] as const))
         ctx.fillRect(gx + gw * f, gy + gh * (1 - h), gw * w, gh * h);
+      if (plan.kit === 'station') {
+        // The corners the frame comes across.
+        const c = 0.16 * proj.s;
+        ctx.fillStyle = '#8793a1';
+        for (const [cx, cy, sx, sy] of [
+          [gx, gy, 1, 1],
+          [gx + gw, gy, -1, 1],
+          [gx, gy + gh, 1, -1],
+          [gx + gw, gy + gh, -1, -1],
+        ] as const) {
+          ctx.beginPath();
+          ctx.moveTo(cx, cy);
+          ctx.lineTo(cx + sx * c, cy);
+          ctx.lineTo(cx, cy + sy * c * proj.ky);
+          ctx.fill();
+        }
+        continue;
+      }
       ctx.fillStyle = theme.trimHex;
       ctx.fillRect(gx + gw / 2 - 2, gy, 4, gh);
       ctx.fillRect(gx, gy + gh * 0.48, gw, 3);
@@ -686,15 +712,7 @@ export class RoomShellCache {
   private painted = 0;
   private asked = 0;
 
-  paint(
-    ctx: CanvasRenderingContext2D,
-    plan: ScenePlan,
-    b: WorldAABB,
-    proj: Projection2D,
-    look: PaintLook,
-    sky: { top: string; horizon: string },
-    dpr: number,
-  ): void {
+  paint(ctx: CanvasRenderingContext2D, plan: ScenePlan, b: WorldAABB, proj: Projection2D, look: PaintLook, sky: HeavenlySky, dpr: number): void {
     const flare = 0.34 * (b.maxZ - b.minZ) * Math.min(1, proj.ky);
     const pad = 0.02;
     const x = px(proj, b.minX - flare - pad);
@@ -883,7 +901,7 @@ export function paintStreetGround(
   focus: { x: number; z: number },
   proj: Projection2D,
   look: PaintLook,
-  sky: { top: string; horizon: string },
+  sky: HeavenlySky,
   width: number,
   height: number,
   spin: Spin | null = null,
@@ -918,15 +936,24 @@ export function paintStreetGround(
   ctx.save();
   // Tilting down slides the skyline up and out of the picture.
   const horizon = py(proj, 0, zFar);
-  if (horizon > -1) {
+  const here = under(focus.x, focus.z).chunk;
+  /** Past the edge of a deck there is no ground to paint, only what lies beyond it. */
+  const adrift = !!here?.deck;
+  const [near, ahead] = [under(focus.x, focus.z), under(focus.x, focus.z - 1)];
+  const way = Math.atan2(ahead.x - near.x, ahead.z - near.z);
+  if (adrift) {
+    ctx.fillStyle = sky.top;
+    ctx.fillRect(0, 0, width, height);
+    paintHeavens(ctx, sky, width, height, horizon > height * 0.12 ? { way, horizon } : { drift: { x: focus.x, y: focus.z } });
+  } else if (horizon > -1) {
     const g = ctx.createLinearGradient(0, 0, 0, Math.max(1, horizon));
     g.addColorStop(0, sky.top);
     g.addColorStop(1, sky.horizon);
     ctx.fillStyle = g;
     ctx.fillRect(0, 0, width, horizon + 1);
     skyDots(ctx, look.style, width, horizon);
+    paintHeavens(ctx, sky, width, height, { way, horizon });
     if (far && !sea) paintFarMountains(ctx, far, horizon, proj.s, width, under(focus.x, focus.z), under(focus.x, focus.z - 1), sky.horizon);
-    const here = under(focus.x, focus.z).chunk;
     if (here?.town && !here.old && !sea) {
       // Distant rooftops slide by more slowly than the street
       for (const [rate, tall, alpha] of [
@@ -1023,7 +1050,7 @@ export function paintStreetGround(
   const mid = under(focus.x, focus.z);
   overSurface(ctx, look.style, 0, 0, 1, () => ctx.fillRect(mid.x - all, mid.z - all, all * 2, all * 2));
   ctx.restore();
-  if (horizon > -height * 0.2) {
+  if (!adrift && horizon > -height * 0.2) {
     // Distance takes the colour of the sky, so the land has no hard end.
     const [r, g, b] = sky.horizon.match(/\d+/g) ?? [190, 210, 220];
     const low = horizon + (py(proj, 0, focus.z) - horizon) * 0.5;

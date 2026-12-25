@@ -64,11 +64,12 @@ const cityWith = (options: Record<string, string | boolean>, seed = 1) =>
 
 describe('the world picker', () => {
   it('settings are the mods tagged "setting", grouped by the sort of world they are', () => {
-    expect(settingsIn(ALL).map((m) => m.id)).toEqual(['city', 'town', 'aldermere', 'wrenfield', 'zz-village']);
+    expect(settingsIn(ALL).map((m) => m.id)).toEqual(['city', 'town', 'aldermere', 'wrenfield', 'farlight', 'zz-village']);
     expect(settingsByGenre(ALL).map((g) => [g.genre.id, g.settings.map((m) => m.id)])).toEqual([
       ['modern', ['city', 'town']],
       ['fantasy', ['aldermere']],
       ['ruined', ['wrenfield']],
+      ['space', ['farlight']],
       ['other', ['zz-village']],
     ]);
     expect(activeSetting(ALL, DEFAULT_MODS)).toBe('city');

@@ -3,13 +3,15 @@
 // follows (`District.layout`); a plan is roads, rows to build along, ground kept for particular places, and landmarks.
 // How things of a kit look is up to the views.
 
-import type { World } from '@lifesim/engine';
+import type { Id, World } from '@lifesim/engine';
+import { groundOfDistrict } from '@lifesim/mod-core-life';
 import { METRES_PER_UNIT } from './land';
 import { ROAD_KINDS, roadWidth, type RoadKindId } from './roads';
 import { RUINED } from './ruined-kit';
+import { OTHERWORLD, STATION } from './space-kits';
 import type { ChunkInfillBuilding, ChunkLandmark, ChunkRoadSegment } from './world-map-chunks';
 
-export type WorldKitId = 'medieval' | 'sci-fi' | 'ruined';
+export type WorldKitId = 'medieval' | 'sci-fi' | 'ruined' | 'station' | 'otherworld';
 
 /** A line houses stand along: their fronts are at `base`, between the `spans`. */
 export interface BuildingRow {
@@ -37,6 +39,8 @@ export interface DistrictPlan {
   landmarks: ChunkLandmark[];
   /** The part of it somebody still looks after, in a kit where most of it is left to itself. */
   tended?: { x: number; y: number; w: number; h: number };
+  /** The only floor there is, where a town hangs in space. Past its edge there is nothing. */
+  deck?: { x: number; y: number; w: number; h: number }[];
   /** Ground nobody builds on. */
   clear: { x: number; y: number; w: number; h: number }[];
   venue: { w: number; h: number };
@@ -333,15 +337,34 @@ const MEDIEVAL: PlannedKit = {
 };
 /** A city as it might be later: the same grid of streets, with everything on it built differently. */
 const SCI_FI: WorldKit = { id: 'sci-fi', label: 'Science fiction', traffic: true };
-export const WORLD_KITS: Record<WorldKitId, WorldKit> = { medieval: MEDIEVAL, 'sci-fi': SCI_FI, ruined: RUINED };
+export const WORLD_KITS: Record<WorldKitId, WorldKit> = {
+  medieval: MEDIEVAL,
+  'sci-fi': SCI_FI,
+  ruined: RUINED,
+  station: STATION,
+  otherworld: OTHERWORLD,
+};
 
 export const isPlanned = (kit: WorldKit | null | undefined): kit is PlannedKit => !!kit && 'plans' in kit;
 
-/** The kit a world is built from, or null for a modern one. */
-export const worldKitOf = (world: World): WorldKit | null => WORLD_KITS[world.flags.worldKit as WorldKitId] ?? null;
+/** The kit a district is built from, or null for a modern one. */
+export const districtKitOf = (world: World, district: Id | undefined): WorldKit | null =>
+  WORLD_KITS[(groundOfDistrict(world, district)?.kit ?? world.flags.worldKit) as WorldKitId] ?? null;
+/** The kit that what is around the player is built from, or null for a modern one. */
+export const worldKitOf = (world: World): WorldKit | null =>
+  districtKitOf(world, world.places[world.characters[world.playerId]?.location ?? '']?.district);
+
+/** What the rooms of a place are built like. A ship tagged `built:station` stays what it is wherever it lands. */
+export function roomKitOf(world: World, place: { district: Id; tags: readonly string[] }): WorldKit | null {
+  const own = place.tags.find((t) => t.startsWith('built:'))?.slice(6);
+  return own && Object.hasOwn(WORLD_KITS, own) ? WORLD_KITS[own as WorldKitId]! : districtKitOf(world, place.district);
+}
 
 type Box = { x: number; y: number; w: number; h: number };
-const overlaps = (a: Box, b: Box, gap: number) => Math.abs(a.x - b.x) < (a.w + b.w) / 2 + gap && Math.abs(a.y - b.y) < (a.h + b.h) / 2 + gap;
+/** Exactly as far apart as they should be is far enough, whatever the last decimal says. */
+const HAIR = 1e-6;
+const overlaps = (a: Box, b: Box, gap: number) =>
+  Math.abs(a.x - b.x) < (a.w + b.w) / 2 + gap - HAIR && Math.abs(a.y - b.y) < (a.h + b.h) / 2 + gap - HAIR;
 const onRow = (row: BuildingRow, x: number, w: number, h: number, back = 0): PlotSpace => ({
   x,
   y: row.front === 'south' ? row.base - back - h / 2 : row.base + back + h / 2,

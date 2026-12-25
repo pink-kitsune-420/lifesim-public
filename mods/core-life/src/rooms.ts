@@ -721,6 +721,11 @@ export function spotsOfRoom(room: RoomDef | undefined): RoomSpotDef[] {
         { id: 'bay', name: 'Loading Bay', posture: 'stand', rx: 0.36, ry: 0.44, capacity: 3, tags: ['work', 'warehouse'] },
         { id: 'racks', name: 'Pallet Racks', posture: 'stand', rx: 0.74, ry: 0.48, capacity: 3, tags: ['work', 'warehouse'] },
       ];
+    case 'helm':
+      return [
+        { id: 'pilot', name: 'Pilot’s Seat', posture: 'sit', rx: 0.5, ry: 0.36, capacity: 1, tags: ['helm'] },
+        { id: 'second', name: 'Second Seat', posture: 'sit', rx: 0.72, ry: 0.36, capacity: 1, tags: ['relax'] },
+      ];
     case 'games':
       return [
         { id: 'table', name: 'Board-Game Table', posture: 'sit', rx: 0.34, ry: 0.5, capacity: 4, tags: ['games', 'social'] },

@@ -9,6 +9,7 @@
     assetStore,
     buildAssetCatalog,
     generateSingleAsset,
+    groundAt,
     resolveChunkMapAsset,
     worldMapChunkDb,
     type WorldMapChunk,
@@ -120,7 +121,7 @@
     const g = session.game!;
     const me = g.player;
     const currentPlace = g.place(me.location);
-    const curated = worldMapChunkDb.curatedChunks(g.world);
+    const curated = worldMapChunkDb.curatedChunks(g.world, groundAt(g.world));
     const allDistricts = curated.map((ch) => ({
       id: ch.districtId ?? ch.key,
       name: ch.title,

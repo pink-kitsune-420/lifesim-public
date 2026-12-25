@@ -47,6 +47,7 @@ describe('bundled mods', () => {
       'phone',
       'scavenging',
       'social',
+      'spacecraft',
       'story',
       'style',
       'transport',

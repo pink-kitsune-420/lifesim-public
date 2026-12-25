@@ -126,6 +126,19 @@ export const ROAD_KINDS = {
     side: '#8fae6c',
     speed: 4,
   },
+  walkway: {
+    id: 'walkway',
+    label: 'Walkway',
+    strips: both([
+      { use: 'pavement', w: 2.2 },
+      { use: 'lane', w: 2 },
+    ]),
+    surface: '#aab6c0',
+    side: '#c3ccd3',
+    line: '#46d3ff',
+    speed: 3,
+    city: true,
+  },
   trail: { id: 'trail', label: 'Footpath', strips: [{ use: 'lane', w: 1.9 }], surface: '#c2a77c', side: '#c2a77c', speed: 0 },
 } as const satisfies Record<string, RoadKind>;
 export type RoadKindId = keyof typeof ROAD_KINDS;

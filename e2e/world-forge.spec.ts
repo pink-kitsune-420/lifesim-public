@@ -10,7 +10,7 @@ test('World Architect generates packs, Browser is diegetic with world-rule 404s,
   const studio = page.getByRole('dialog', { name: /World & Content Studio/ });
   await expect(studio).toBeVisible();
   await studio.getByLabel('World concept prompt').fill('Rainy cyberpunk port with credits');
-  await studio.getByRole('button', { name: /Generate World/ }).click();
+  await studio.getByRole('button', { name: /Generate game pack/ }).click();
   await expect(studio).toContainText(/cyberpunk|Architected|Drafted/i, { timeout: 15000 });
   await expect(studio.getByRole('button', { name: 'Install pack into LifeSim' })).toBeEnabled();
   await studio.getByRole('button', { name: 'Close' }).click();
@@ -74,7 +74,7 @@ test('a world made in World Architect can be started', async ({ page }) => {
   await page.getByRole('button', { name: /Open World & Content Studio/ }).click();
   const studio = page.getByRole('dialog', { name: /World & Content Studio/ });
   await studio.getByLabel('World concept prompt').fill('Rainy cyberpunk port with credits');
-  await studio.getByRole('button', { name: /Generate World/ }).click();
+  await studio.getByRole('button', { name: /Generate game pack/ }).click();
   await studio.getByRole('button', { name: 'Install pack into LifeSim' }).click();
   await expect(studio).toContainText(/Installed/);
   await studio.getByRole('button', { name: 'Close' }).click();

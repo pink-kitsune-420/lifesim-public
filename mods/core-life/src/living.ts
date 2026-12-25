@@ -16,6 +16,7 @@ import {
   type RoutineBlock,
   type World,
 } from '@lifesim/engine';
+import { joined } from './grounds';
 import { busMinutes, distanceKm, walkMinutes } from './index';
 import { isAsleep, isResident } from './lives';
 import { levelOf, roomsOfPlace, spotsOfRoom } from './rooms';
@@ -103,7 +104,12 @@ export function moveResidents(game: Game, seen: Seen): void {
       // Just passing through (home between work and the park): they may have to be off again already.
     }
     const from = c.location;
-    const go = (to: Id | undefined): to is Id => !!to && to !== from && !!game.world.places[to];
+    const go = (to: Id | undefined): to is Id =>
+      // Nobody can walk to another piece of ground, or to a ship that has left it.
+      !!to &&
+      to !== from &&
+      !!game.world.places[to] &&
+      (from === STREET || !game.world.places[from] || joined(game.world, game.world.places[from], game.world.places[to]));
     let to = go(want) ? want : undefined;
     // Time to themselves: leave early enough to be where they're due next. Going home can wait until they're done.
     if (!to && living && !routineAt(c, t) && !appointmentAt(c, t)) {

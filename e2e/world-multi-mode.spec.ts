@@ -172,7 +172,7 @@ test('Phase E: Harrow Bay renders cleanly in 2D Side and VN modes', async ({ pag
   });
   await page.reload();
   await page
-    .getByRole('radiogroup', { name: 'World' })
+    .getByRole('radiogroup', { name: 'Game pack' })
     .getByRole('radio', { name: /Harrow Bay/ })
     .check();
   await page.getByTestId('title-play-now').click();

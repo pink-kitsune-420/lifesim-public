@@ -7,7 +7,7 @@
   import { resolvePins } from '../lib/pins';
   import { LOOK_ICONS, pauseNotes } from '../lib/pause';
   import { session } from '../lib/session.svelte';
-  import { skyAt } from '../lib/sky';
+  import { skyOver } from '../lib/sky';
   import { WORLD_VIEW_MODES, isMultiplayerSupportedMode, isTurnFriendlyWorldMode, ui } from '../lib/ui.svelte';
   import { worldMultiplayer } from '../lib/world/multiplayer-client';
   import { DAY_LENGTH_PRESETS, TIME_RATE_PRESETS, formatDayLengthLabel } from '../lib/world/world-clock';
@@ -83,7 +83,7 @@
       money: money(g.stat(me.id, 'money')),
       bagCount,
       overloaded: carry.loadLevel === 'overloaded' || carry.loadLevel === 'heavy',
-      sky: skyAt(minuteOfDay(t), weather?.id),
+      sky: skyOver(g.world),
       mood,
       chips,
       look: g.look().look,

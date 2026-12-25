@@ -333,11 +333,11 @@
       type="text"
       aria-label="World concept prompt"
       bind:value={worldPrompt}
-      placeholder="Generate a complete playable world (e.g. Rainy cyberpunk port with credits, or Sunlit Mediterranean harbor)…"
+      placeholder="Generate a complete game pack (e.g. Rainy cyberpunk port with credits, or Sunlit Mediterranean harbor)…"
       maxlength="220"
     />
     <button type="submit" class="primary" disabled={worldDrafting || !worldPrompt.trim()}>
-      {worldDrafting ? 'Architecting…' : hasAI ? 'Generate World with AI' : 'Generate World'}
+      {worldDrafting ? 'Architecting…' : hasAI ? 'Generate game pack with AI' : 'Generate game pack'}
     </button>
   </form>
 

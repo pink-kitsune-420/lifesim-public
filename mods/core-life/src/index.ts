@@ -15,6 +15,7 @@ import { enterSpot, preferredSpotForAction, registerRoomSystem } from './rooms';
 import { moveResidents, registerLiving } from './living';
 import { registerTownsfolk } from './townsfolk';
 import { flyMode, registerAir } from './air';
+import { joined } from './grounds';
 import { boatModes, registerBoats } from './boats';
 import { diveMode, registerDiving } from './diving';
 import { registerTradeGoods } from './trade-goods';
@@ -1851,7 +1852,7 @@ export const coreLife: ModDefinition = {
         const out = [];
         const all = modes.all().sort((a, b) => (a.order ?? 50) - (b.order ?? 50));
         for (const p of Object.values(g.world.places)) {
-          if (p.id === ctx.place.id || p.hidden || !canEnter(g, ctx.actor.id, p)) continue;
+          if (p.id === ctx.place.id || p.hidden || !canEnter(g, ctx.actor.id, p) || !joined(g.world, ctx.place, p)) continue;
           const km = distanceKm(g, ctx.place, p);
           for (const mode of all) {
             const ok = mode.available ? mode.available(g, ctx.actor.id, ctx.place, p, km) : true;
@@ -1917,3 +1918,4 @@ function partKey(t: number): 'day' | 'night' {
 export { needRemedies } from './advice';
 
 export { worldRulesOf } from './world-rules';
+export * from './grounds';

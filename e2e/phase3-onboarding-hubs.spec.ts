@@ -26,12 +26,12 @@ test('Phase 3: Title funnel, 4-step CharacterWizard, PlayGuideBar, retired Actio
 
   // Switch to Harrow Bay -> symmetric quickStart CTA ("Play Now" starts at cottage)
   await page
-    .getByRole('radiogroup', { name: 'World' })
+    .getByRole('radiogroup', { name: 'Game pack' })
     .getByRole('radio', { name: /Harrow Bay/ })
     .check();
   await expect(page.locator('.quick-note')).toContainText('cottage');
   await page
-    .getByRole('radiogroup', { name: 'World' })
+    .getByRole('radiogroup', { name: 'Game pack' })
     .getByRole('radio', { name: /Linden City/ })
     .check();
 

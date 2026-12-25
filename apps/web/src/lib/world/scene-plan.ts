@@ -142,6 +142,8 @@ const KIT_COLORS: Record<WorldKitId, (kind: RoomTemplateKind) => Partial<PropCol
   medieval: (kind) => EARTHY[kind],
   'sci-fi': () => METAL,
   ruined: (kind) => ({ wood: '#957250', woodDark: '#5d4736', ...SALVAGED[kind] }),
+  station: () => METAL,
+  otherworld: () => ({ wood: '#b08a78', woodDark: '#6b4f66', fabric: '#3f8f8c' }),
 };
 
 const overlap = (ax: number, az: number, aw: number, ad: number, bx: number, bz: number, bw: number, bd: number, gap = 0) =>
@@ -170,7 +172,8 @@ export function buildScenePlan(input: ScenePlanInput): ScenePlan {
     templateKind === 'chapel' ||
     templateKind === 'stable' ||
     below ||
-    templateKind === 'loft';
+    templateKind === 'loft' ||
+    room.kind === 'helm';
   const seed = hashText(`${place.id}:${room.id}`);
   const rnd = seededRandom(seed);
   const { minX, maxX, minZ, maxZ } = bounds;
@@ -341,6 +344,10 @@ export function buildScenePlan(input: ScenePlanInput): ScenePlan {
         fit('chair', table.x + pick.dx * 0.98, table.z + pick.dz * 0.98, 0.42, 0.42, { turns: (pick.turns + 2) % 4, solid: false });
         break;
       }
+      case 'console':
+        add('console', s.x, Math.max(minZ + 0.5, s.z - 0.8), Math.min(2.6, W * 0.6), 0.8, o);
+        for (const x of [s.x, s.x + 1.1]) add('chair', x, s.z, 0.5, 0.5, { turns: 2, solid: false });
+        break;
       case 'mat':
         add('mat', s.x, s.z, 1.8, 0.8, { ...o, solid: false });
         break;
@@ -389,7 +396,7 @@ export function buildScenePlan(input: ScenePlanInput): ScenePlan {
     }
   };
   // Somewhere to eat, play or put things down.
-  const homely = templateKind === 'living' && (place.kind === 'home' || place.tags.includes('home'));
+  const homely = templateKind === 'living' && room.kind !== 'helm' && (place.kind === 'home' || place.tags.includes('home'));
   const starterTable = () => {
     for (const [fx, fz] of [
       [0.8, 0.46],
@@ -451,6 +458,9 @@ export function buildScenePlan(input: ScenePlanInput): ScenePlan {
       if (a - x > 0.35) fit('kitchen-unit', (x + a) / 2, backZ(0.62), a - x - 0.02, 0.62);
       x = Math.max(x, b);
     }
+  } else if (k === 'helm') {
+    side('cabinet', 'left', 0.7, 1.1, 0.42);
+    side('locker', 'right', 0.66, 1.2, 0.45);
   } else if (templateKind === 'living') {
     side('tv', 'left', 0.42, 1.4, 0.4);
     back('bookcase', 0.72, 1.1, 0.32) ?? back('bookcase', 0.8, 0.8, 0.32);

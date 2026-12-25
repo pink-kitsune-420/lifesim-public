@@ -28,6 +28,7 @@ import type { World } from '@lifesim/engine';
 import { CAR_COLORS } from './street-traffic';
 import { hashText, DEFAULT_PROP_COLORS, buildProp, seededRandom, shade, turnParts, type PropKind, type PropPart } from './prop-parts';
 import { buildCaveMouth, buildCrag, buildRuinWall, buildStandingStone, CAVE, mountainGround, TREE_LINE, upMountain } from './wild-things';
+import { buildCraft, buildGrownHouse } from './space-props';
 import { buildScrapGate, buildScrapWall, buildWatchtower, buildWornBuilding } from './ruined-buildings';
 import { buildFutureBuilding, FUTURE_PLACES, FUTURE_SHOP } from './future-buildings';
 import { buildBarn, buildGateArch, buildMedievalHouse, buildMedievalPlace, buildTower, buildTownWall, GATE_OPENING } from './medieval-buildings';
@@ -108,6 +109,8 @@ export interface OutdoorChunk {
   sunken: { id: string; x: number; z: number; what: 'wreck' | 'ruin' | 'boat' }[];
   /** Where you can cross the water. */
   bridges: { x: number; half: number }[];
+  /** The only floor there is, where a town hangs in space; null on solid ground. */
+  deck: { x: number; z: number; w: number; d: number }[] | null;
   fields: OutdoorField[];
   /** Whether a point is on a road, a path or paving, give or take some metres. */
   onWay: (x: number, z: number, within: number) => boolean;
@@ -132,6 +135,85 @@ const BEACHES = ['#c9bf9d', '#e3d3a4', '#cdbf92'];
 /** Which part of the ground of a tile this is: the water, the beach round it, or anything else. */
 export const groundPartOf = (p: PropPart): 'water' | 'beach' | 'land' =>
   p.c === WATER || p.c === LAKE_LIGHT ? 'water' : BEACHES.includes(p.c) ? 'beach' : 'land';
+/** Light panelling, so that a station doesn't look like a street at night. */
+const STATION_SHELLS = ['#a9b5c0', '#98a5b3', '#b7bfc6'];
+/** The ship players live in. */
+const SHIP_PAINT = { hull: '#d9dde0', trim: '#c8743c', light: '#8fe3ff' };
+/** Grass is not green there. Water, sand, stone and paving look much as they do anywhere. */
+const otherHues = new Map<string, string>();
+function otherGround(c: string): string {
+  let to = otherHues.get(c);
+  if (!to) {
+    const [r, g, b] = [1, 3, 5].map((i) => parseInt(c.slice(i, i + 2), 16)) as [number, number, number];
+    const green = g > r && g > b * 1.08;
+    to = green ? `#${[g * 0.9, r * 0.66 + b * 0.2, g * 0.94].map((v) => Math.round(Math.min(255, v)).toString(16).padStart(2, '0')).join('')}` : c;
+    otherHues.set(c, to);
+  }
+  return to;
+}
+/** Plates to walk on, a rail along every edge that leads nowhere, and what holds it up below. */
+function layDeck(deck: NonNullable<OutdoorChunk['deck']>, ground: PropPart[], objects: OutdoorObject[], key: string): void {
+  deck.forEach((r, n) => {
+    ground.push(slab(r.x, r.z, r.w, r.d, -0.03 + n * 0.002, DECK));
+    for (let i = 1; i * 6 < r.w; i++) ground.push(slab(r.x - r.w / 2 + i * 6, r.z, 0.05, r.d, -0.02, '#74808a'));
+    for (let i = 1; i * 6 < r.d; i++) ground.push(slab(r.x, r.z - r.d / 2 + i * 6, r.w, 0.05, -0.02, '#74808a'));
+  });
+  const PIECE = 4;
+  for (const r of deck)
+    for (const [along, side] of [
+      ['x', -1],
+      ['x', 1],
+      ['z', -1],
+      ['z', 1],
+    ] as const) {
+      const long = along === 'x' ? r.w : r.d;
+      const count = Math.max(1, Math.round(long / PIECE));
+      for (let i = 0; i < count; i++) {
+        const at = ((i + 0.5) / count - 0.5) * long;
+        const [x, z] = along === 'x' ? [r.x + at, r.z + (side * r.d) / 2] : [r.x + (side * r.w) / 2, r.z + at];
+        // Open where the floor carries on, there or on the next tile.
+        const [bx, bz] = along === 'x' ? [x, z + side * 0.6] : [x + side * 0.6, z];
+        const edge =
+          Math.floor(bx / CHUNK_METRES) !== Math.floor(r.x / CHUNK_METRES) || Math.floor(bz / CHUNK_METRES) !== Math.floor(r.z / CHUNK_METRES);
+        if (edge || deck.some((q) => Math.abs(bx - q.x) < q.w / 2 && Math.abs(bz - q.z) < q.d / 2)) continue;
+        const [w, d] = along === 'x' ? [long / count, 0.3] : [0.3, long / count];
+        const inward = (k: number): [number, number] => (along === 'x' ? [0, -side * k] : [-side * k, 0]);
+        const [ix, iz] = inward(0.16);
+        objects.push({
+          id: `${key}:rail:${objects.length}`,
+          kind: 'awning',
+          x,
+          y: 0,
+          z,
+          w,
+          d,
+          h: 1.15,
+          solid: true,
+          parts: [
+            { s: 'box', x: 0, y: 0, z: 0, w, h: 0.32, d, c: '#5a6778' },
+            { s: 'box', x: ix, y: 0.16, z: iz, w: along === 'x' ? w : 0.05, h: 0.07, d: along === 'x' ? 0.05 : d, c: '#46d3ff', glow: true },
+            { s: 'box', x: 0, y: 1.05, z: 0, w: along === 'x' ? w : 0.12, h: 0.1, d: along === 'x' ? 0.12 : d, c: '#dbe3ea' },
+            {
+              s: 'box',
+              x: along === 'x' ? -w / 2 + 0.06 : 0,
+              y: 0.32,
+              z: along === 'z' ? -d / 2 + 0.06 : 0,
+              w: 0.12,
+              h: 0.73,
+              d: 0.12,
+              c: '#8d99a6',
+            },
+          ],
+        });
+      }
+    }
+}
+/** Somewhere for a ship to come down: a dark plate with a ring of lights. */
+function layPad(ground: PropPart[], x: number, z: number, w: number, d: number): void {
+  ground.push(slab(x, z, w, d, 0.004, '#59636f'), slab(x, z, w - 0.8, d - 0.8, 0.006, '#c8743c'), slab(x, z, w - 1.4, d - 1.4, 0.008, '#4b5561'));
+  for (let i = 0; i < 6; i++)
+    for (const side of [-1, 1]) ground.push(slab(x + ((i + 0.5) / 6 - 0.5) * (w - 2), z + side * (d / 2 - 0.4), 0.5, 0.26, 0.012, '#dff6ff'));
+}
 const PLANKS = '#a07a52';
 const SEAM = '#7d5838';
 
@@ -151,6 +233,12 @@ const STANDING: Record<string, [number, number]> = {
   container: [6, 2.4],
   'fire-barrel': [0.7, 0.7],
   sandbags: [2.6, 0.7],
+  'field-post': [1.1, 1.1],
+  'cargo-stack': [5.6, 1.9],
+  dish: [3.2, 3.2],
+  shuttle: [20, 11],
+  spire: [2.2, 2.2],
+  'glow-pod': [0.6, 0.6],
   barricade: [2.8, 0.9],
   'dead-bus': [2.5, 9.4],
   rubble: [2.8, 2.2],
@@ -532,21 +620,28 @@ export function buildOutdoorChunk(chunk: WorldMapChunk, patch: LandPatch | null 
   // Layers lie about a centimetre apart, or they would flicker through each other in 3D.
   const [mx, mz] = at(256, 256);
   const old = chunk.kit === 'medieval';
-  const later = chunk.kit === 'sci-fi';
+  const station = chunk.kit === 'station';
+  const later = chunk.kit === 'sci-fi' || station;
+  const alien = chunk.kit === 'otherworld';
+  /** Where people from elsewhere came down and built the way they do at home. */
+  const outpost = alien && chunk.landmarks.some((l) => l.what === 'pad');
+  const deck = chunk.deck?.map((r) => ({ x: ox + r.x * U, z: oz + r.y * U, w: r.w * U, d: r.h * U })) ?? null;
   const ruined = chunk.kit === 'ruined';
   /** Whether anybody still looks after this spot, in map units. */
   const tendedAt = (x: number, y: number) =>
     !!chunk.tended && Math.abs(x - chunk.tended.x) < chunk.tended.w / 2 && Math.abs(y - chunk.tended.y) < chunk.tended.h / 2;
-  ground.push(
-    slab(
-      mx,
-      mz,
-      CHUNK_METRES,
-      CHUNK_METRES,
-      -0.03,
-      allWater ? WATER : chunk.curated && !old ? (later ? DECK : ruined ? '#8fa06f' : GRASS_CITY) : GRASS,
-    ),
-  );
+  if (deck) layDeck(deck, ground, objects, chunk.key);
+  else
+    ground.push(
+      slab(
+        mx,
+        mz,
+        CHUNK_METRES,
+        CHUNK_METRES,
+        -0.03,
+        allWater ? WATER : chunk.curated && !old ? (later ? DECK : ruined ? '#8fa06f' : GRASS_CITY) : GRASS,
+      ),
+    );
 
   const put = (
     kind: PropKind,
@@ -846,7 +941,8 @@ export function buildOutdoorChunk(chunk: WorldMapChunk, patch: LandPatch | null 
       }
     } else if (lm.kind === 'paving') {
       const [w, d] = [(lm.w ?? 60) * U, (lm.h ?? 60) * U];
-      if (lm.what === 'earth') ground.push(slab(x, z, w, d, 0.0005, ruined ? '#a89f82' : '#a8a97f'));
+      if (lm.what === 'pad') layPad(ground, x, z, w, d);
+      else if (lm.what === 'earth') ground.push(slab(x, z, w, d, 0.0005, ruined ? '#a89f82' : '#a8a97f'));
       else if (lm.what === 'tarmac') ground.push(slab(x, z, w, d, 0.004, '#7f8084'));
       else if (lm.what === 'gravel') ground.push(slab(x, z, w, d, 0.004, '#bdb096'));
       else {
@@ -903,7 +999,7 @@ export function buildOutdoorChunk(chunk: WorldMapChunk, patch: LandPatch | null 
 
   // Roads: pavement or verge below, then the driven part, then paint.
   const { runs: laid, junctions } = roadsOf(chunk);
-  const runs = later || ruined ? laid.map((r) => ({ ...r, kind: (later ? laterRoad : wornRoad)(r.kind) })) : laid;
+  const runs = (later && !station) || ruined ? laid.map((r) => ({ ...r, kind: (later ? laterRoad : wornRoad)(r.kind) })) : laid;
   const painted = later ? '#bdeeff' : ruined ? '#a9a79c' : ZEBRA;
   const strip = (r: (typeof runs)[number], from: number, to: number, off: number, width: number, y: number, c: string) => {
     const { x, z } = onRoad(r, (from + to) / 2, off);
@@ -1017,17 +1113,25 @@ export function buildOutdoorChunk(chunk: WorldMapChunk, patch: LandPatch | null 
     tended = false,
   ) => {
     const seed = chunk.seed + objects.length * 53;
-    const built = later
-      ? buildFutureBuilding(
-          w,
-          d,
-          { ...(FUTURE_PLACES[kind ?? ''] ?? (named ? FUTURE_SHOP : { floors: style.floors + 2 })), ...(style.floors === 1 ? { floors: 1 } : {}) },
-          seed,
-          !!named,
-        )
-      : ruined
-        ? buildWornBuilding(w, d, style, seed, !!named, tended)
-        : buildFacade(w, d, style, seed, !!named);
+    const shop = !!named && !!FUTURE_PLACES[kind ?? '']?.shopfront;
+    const built =
+      later || outpost
+        ? buildFutureBuilding(
+            w,
+            d,
+            {
+              ...(FUTURE_PLACES[kind ?? ''] ?? (named ? FUTURE_SHOP : { floors: style.floors + 2 })),
+              ...(style.floors === 1 || outpost ? { floors: 1 } : station ? { floors: Math.min(3, style.floors) } : {}),
+              ...(station || outpost ? { shell: shade(STATION_SHELLS[seed % 3]!, 0) } : {}),
+            },
+            seed,
+            !!named,
+          )
+        : ruined
+          ? buildWornBuilding(w, d, style, seed, !!named, tended)
+          : alien
+            ? buildGrownHouse(w, d, Math.min(2, style.floors), seededRandom(seed), !!named, shop)
+            : buildFacade(w, d, style, seed, !!named);
     standBuilding(id, x, z, w, d, built, front, named);
   };
   const standBuilding = (
@@ -1112,6 +1216,11 @@ export function buildOutdoorChunk(chunk: WorldMapChunk, patch: LandPatch | null 
       }
     } else if (ruined && openAir) {
       layRuinedGround(pl, { x, z, w, d, sign }, { ground, put, raise, rnd, key: chunk.key, garden: (at) => (doors[doors.length - 1]!.garden = at) });
+    } else if (pl.kind === 'ship') {
+      standBuilding(`${chunk.key}:plot:${pl.placeId}`, x, z, w, d, buildCraft(w, d, SHIP_PAINT, true), pl.front, {
+        placeId: pl.placeId,
+        label: pl.name,
+      });
     } else if (pl.kind === 'quay') {
       pier(x, z + 1, w, d + 4);
       put('crates', x - w * 0.34, z, 1.6, 1);
@@ -1119,6 +1228,19 @@ export function buildOutdoorChunk(chunk: WorldMapChunk, patch: LandPatch | null 
     } else if (pl.kind === 'yard') {
       ground.push(slab(x, z, w, d, 0.014, '#b3a991'));
       for (const f of [-0.36, -0.12, 0.3]) put('crates', x + w * f, z - d * 0.34, 1.6, 1);
+    } else if (pl.kind === 'farm') {
+      // Turned earth in the middle, a shed at one side, and a fence round the back.
+      const away = chunk.kit === 'otherworld';
+      ground.push(
+        slab(x, z, w, d, 0.004, away ? '#9c86a4' : '#a9b57c'),
+        slab(x + w * 0.14, z - sign * d * 0.1, w * 0.56, d * 0.56, 0.012, '#6f5746'),
+      );
+      doors[doors.length - 1]!.garden = { x: x + w * 0.14, z: z - sign * d * 0.1 };
+      raise(`${chunk.key}:shed:${pl.placeId}`, x - w * 0.36, z - sign * d * 0.2, 7, 5, { ...SHOP, floors: 1 }, pl.front);
+      put('crates', x - w * 0.34, z + sign * d * 0.12, 1.6, 1);
+      if (away) for (const f of [-0.44, 0.46]) put('glow-pod', x + w * f, z - sign * d * 0.42, 0.6, 0.6);
+      for (let i = 0; i < 12; i++) put('fence', x + ((i + 0.5) / 12 - 0.5) * w, z - sign * (d / 2 - 0.2), w / 12, 0.14);
+      for (let i = 0; i < 8; i++) put('fence', x + w / 2 - 0.2, z + ((i + 0.5) / 8 - 0.5) * d, d / 8, 0.14, { turns: 1 });
     } else if (pl.kind === 'range') {
       // From the street: the cabin and the way in, the line, a long strip of nothing, the targets, and earth to stop everything.
       const back = pl.front === 'south' ? 2 : 0;
@@ -1227,7 +1349,7 @@ export function buildOutdoorChunk(chunk: WorldMapChunk, patch: LandPatch | null 
             }
           }
         }
-  } else if (!allWater) {
+  } else if (!allWater && !deck) {
     const n = chunk.nature;
     const anywhere = (): [number, number] => [ox + rnd() * CHUNK_METRES, oz + rnd() * CHUNK_METRES];
     for (let i = 0; i < 150; i++) put('grass', ...anywhere(), 0.9, 0.5, { solid: false });
@@ -1313,6 +1435,7 @@ export function buildOutdoorChunk(chunk: WorldMapChunk, patch: LandPatch | null 
     return l.kind === 'park' ? [{ x, z, w: 5.4, d }, { x, z: z - d * 0.05, w, d: 5.4 }] : []; // prettier-ignore
   });
   if (patch) for (const o of kept) o.y = patch.at(o.x, o.z);
+  if (alien) for (const p of ground) p.c = otherGround(p.c);
 
   return {
     key: chunk.key,
@@ -1329,6 +1452,7 @@ export function buildOutdoorChunk(chunk: WorldMapChunk, patch: LandPatch | null 
     moorings,
     sunken,
     bridges,
+    deck,
     fields,
     onWay: (px, pz, m) =>
       runs.some((r) => {
@@ -1588,6 +1712,14 @@ export class OpenWorld implements ChunkStreamer {
     );
   }
 
+  /** Whether any part of someone that wide would be over the edge of a deck, with nothing below. */
+  adrift(x: number, z: number, radius = 0): boolean {
+    if (!this.chunkAt(x, z).deck) return false;
+    const held = (px: number, pz: number) =>
+      this.near(px, pz, 0.01).some((c) => !c.deck || c.deck.some((r) => Math.abs(px - r.x) <= r.w / 2 && Math.abs(pz - r.z) <= r.d / 2));
+    return [-radius, radius].some((a) => [-radius, radius].some((b) => !held(x + a, z + b)));
+  }
+
   /** How deep the water is at a point; 0 on land, a bridge or a jetty. */
   depthAt(x: number, z: number): number {
     const c = this.chunkAt(x, z);
@@ -1665,6 +1797,7 @@ export class OpenWorld implements ChunkStreamer {
       );
     }
     const ground = feet === undefined ? 0 : this.groundAt(x, z);
+    if (this.adrift(x, z, radius)) return true;
     const inside = (b: WorldAABB) =>
       x > b.minX - radius &&
       x < b.maxX + radius &&

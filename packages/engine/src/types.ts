@@ -28,6 +28,8 @@ export interface District {
   tile?: { cx: number; cy: number };
   /** The street plan it follows, by name, in worlds built from a kit that has several. */
   layout?: string;
+  /** Which piece of ground it is on, when not all of them can be walked between. */
+  ground?: Id;
   description: string;
 }
 

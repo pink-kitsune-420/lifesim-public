@@ -327,7 +327,7 @@
             <select bind:value={hostWorld} data-testid="mp-host-world">
               {#each genres as { genre, settings } (genre.id)}
                 <optgroup label={genre.label}>
-                  {#each settings as w (w.id)}<option value={w.id}>A whole world: {w.name}</option>{/each}
+                  {#each settings as w (w.id)}<option value={w.id}>{w.name}</option>{/each}
                 </optgroup>
               {/each}
               <option value="">Only a shared room</option>

@@ -3,20 +3,20 @@
 // seamlessly generates & caches deterministic highway, countryside, river, and coastal frontier chunks.
 
 import { owns } from '@lifesim/engine';
-import type { Game, Place, World } from '@lifesim/engine';
+import type { Game, Id, Place, World } from '@lifesim/engine';
 import { hash32 } from '@lifesim/images';
 import { caveId, cavePlace, wildTileOf } from './caves';
 import { countryside, inMountains, type Countryside } from './countryside';
 import { METRES_PER_UNIT, WORLD_CHUNK_SIZE } from './land';
 import { addMoorings, addSunken } from './waterside';
 import { ROAD_KINDS, roadWidth, type RoadKindId } from './roads';
-import { isPlanned, settleDistrict, worldKitOf, type PlannedKit, type PlotSpace, type WorldKitId } from './world-kits';
-import { savedTownPlan, WILD_PLACE, type SavedPlot, type SavedTownPlan } from '@lifesim/mod-core-life';
+import { districtKitOf, isPlanned, settleDistrict, WORLD_KITS, type PlannedKit, type PlotSpace, type WorldKit, type WorldKitId } from './world-kits';
+import { groundsOf, savedTownPlan, WILD_PLACE, type Ground, type SavedPlot, type SavedTownPlan } from '@lifesim/mod-core-life';
 
 export { WORLD_CHUNK_SIZE };
 
 export type TownMapBiome = 'river-city' | 'harbour-town' | 'generic';
-export type MapChunkKind = 'city-district' | 'suburb' | 'highway' | 'water' | 'countryside' | 'coast';
+export type MapChunkKind = 'space' | 'city-district' | 'suburb' | 'highway' | 'water' | 'countryside' | 'coast';
 
 export interface ChunkRoadSegment {
   x1: number;
@@ -121,6 +121,8 @@ export interface WorldMapChunk {
   kit?: WorldKitId;
   /** In a town left to itself, the part somebody still looks after. */
   tended?: { x: number; y: number; w: number; h: number };
+  /** The only floor there is, on a tile that hangs in space. */
+  deck?: { x: number; y: number; w: number; h: number }[];
   districtId?: string;
   title: string;
   seed: number;
@@ -145,18 +147,27 @@ export function visibleMapPlaces(world: World, currentPlaceId?: string): Place[]
 }
 
 /** The kit that lays out this world's towns, if one does. */
-const plannedKitOf = (world: World): PlannedKit | null => {
-  const kit = worldKitOf(world);
-  return isPlanned(kit) ? kit : null;
-};
+const planned = (kit: WorldKit | null): PlannedKit | null => (isPlanned(kit) ? kit : null);
+/**
+ * Pieces of ground that aren't joined lie this many tiles apart, side by side: far enough that none can be seen or
+ * walked to from another, and near enough that places on them are still exact to the millimetre.
+ */
+const GROUND_SPAN = 64;
+const groundOffset = (world: World, ground: Id | undefined): number =>
+  ground ? Math.max(0, Object.keys(groundsOf(world)).indexOf(ground)) * GROUND_SPAN : 0;
+/** The ground a tile is part of; null in a world that is all one piece. */
+export const groundOfTile = (world: World, cx: number): Ground | null =>
+  Object.values(groundsOf(world))[Math.max(0, Math.round(cx / GROUND_SPAN))] ?? Object.values(groundsOf(world)).at(-1) ?? null;
+const tileKitOf = (world: World, cx: number): WorldKit | null =>
+  WORLD_KITS[(groundOfTile(world, cx)?.kit ?? world.flags.worldKit) as WorldKitId] ?? null;
 /** What a tile of an ordinary city is built from. */
 const builtFrom = (world: World, chunk: WorldMapChunk): WorldMapChunk => {
-  const kit = worldKitOf(world);
+  const kit = tileKitOf(world, chunk.cx);
   return kit && !chunk.kit ? { ...chunk, kit: kit.id } : chunk;
 };
 
 export function detectWorldBiome(world: World): TownMapBiome {
-  if (plannedKitOf(world)) return 'generic';
+  if (isPlanned(WORLD_KITS[world.flags.worldKit as WorldKitId]) || Object.keys(groundsOf(world)).length) return 'generic';
   const districts = Object.values(world.districts);
   const places = Object.values(world.places);
   const hay = `${world.scenario} ${districts.map((d) => `${d.id} ${d.name}`).join(' ')}`.toLowerCase();
@@ -213,10 +224,11 @@ function mapDistrictChunks(world: World): Map<string, { districtId: string; cx: 
     if (out.has(d.id)) continue;
     const known = d.tile ?? KNOWN_CITY_CHUNKS[d.id];
     if (known) {
-      const coord = `${known.cx}:${known.cy}`;
+      const cx = known.cx + groundOffset(world, d.ground);
+      const coord = `${cx}:${known.cy}`;
       if (!used.has(coord)) {
         used.add(coord);
-        out.set(d.id, { districtId: d.id, cx: known.cx, cy: known.cy });
+        out.set(d.id, { districtId: d.id, cx, cy: known.cy });
       }
     }
   }
@@ -516,6 +528,7 @@ function buildKitDistrictChunk(
     biome: 'generic',
     kit: kit.id,
     ...(plan.tended ? { tended: plan.tended } : {}),
+    ...(plan.deck ? { deck: plan.deck } : {}),
     districtId,
     title: dist?.name ?? districtId,
     seed,
@@ -544,7 +557,9 @@ function roadComesBy(
   cy: number,
   axis: 'ns' | 'ew',
 ): boolean {
+  const ground = groundOfTile(world, cx)?.id;
   const line = [...cities]
+    .filter(([id]) => world.districts[id]?.ground === ground)
     .filter(([, c]) => (axis === 'ns' ? c.cx === cx : c.cy === cy))
     .map(([id, c]) => ({ open: planOf(kit, world.districts[id]?.layout).open, off: axis === 'ns' ? c.cy - cy : c.cx - cx }));
   const [before, after] = [
@@ -570,9 +585,28 @@ function buildOuterFrontierChunk(
   isTown: (cx: number, cy: number) => boolean,
   cities: ReadonlyMap<string, { cx: number; cy: number }>,
 ): WorldMapChunk {
-  const kit = plannedKitOf(world);
+  const kit = planned(tileKitOf(world, cx));
   const seed = hash32(`${worldId}|outer|${cx}|${cy}|${townSeed(world)}`);
   const rnd = prng(seed);
+  const ground = groundOfTile(world, cx);
+  if (ground?.adrift)
+    return {
+      key: chunkKey(worldId, cx, cy),
+      worldId,
+      cx,
+      cy,
+      kind: 'space',
+      biome,
+      ...(kit ? { kit: kit.id } : {}),
+      title: 'Open space',
+      seed,
+      roads: [],
+      landmarks: [],
+      plots: [],
+      infill: [],
+      deck: [],
+      curated: false,
+    };
 
   // Harbour Town: chunks south of coast row (`cy >= 1`) are open sea chunks
   if (biome === 'harbour-town' && cy >= 1) {
@@ -598,7 +632,8 @@ function buildOuterFrontierChunk(
     };
   }
 
-  const distKm = Math.round(Math.hypot(cx, cy) * 1.4);
+  const middle = groundOffset(world, ground?.id);
+  const distKm = Math.round(Math.hypot(cx - middle, cy) * 1.4);
   const roads: ChunkRoadSegment[] = [];
   const landmarks: ChunkLandmark[] = [];
 
@@ -717,7 +752,7 @@ export class WorldMapChunkDb {
   /** The town as it stands, laid out again only when its places changed. */
   layout(world: World): TownLayout {
     const places = visibleMapPlaces(world);
-    const signature = `${this.worldIdOf(world)}|${world.characters[world.playerId]?.homeId}|${Object.keys(world.districts)}|${places.map((p) => `${p.id}:${p.name}:${p.kind}:${p.district}`)}`;
+    const signature = `${this.worldIdOf(world)}|${world.characters[world.playerId]?.homeId}|${Object.values(world.districts).map((d) => `${d.id}@${d.ground ?? ''}`)}|${places.map((p) => `${p.id}:${p.name}:${p.kind}:${p.district}`)}`;
     const plan = world.flags.townPlan;
     const known = this.layouts.get(world);
     if (known?.signature === signature && known.plan === plan) return known.layout;
@@ -725,12 +760,12 @@ export class WorldMapChunkDb {
     const worldId = this.worldIdOf(world);
     const biome = detectWorldBiome(world);
     const layout: TownLayout = { worldId, biome, chunks: new Map(), cities: new Map(), places: new Map() };
-    const kit = plannedKitOf(world);
     const districts = mapDistrictChunks(world);
     const towns = new Set([...districts.values()].map((d) => `${d.cx}:${d.cy}`));
     for (const [distId, coord] of districts) {
       layout.cities.set(distId, { cx: coord.cx, cy: coord.cy });
       const inDistrict = places.filter((p) => p.district === distId);
+      const kit = planned(districtKitOf(world, distId));
       const chunk = kit
         ? buildKitDistrictChunk(world, worldId, kit, distId, coord.cx, coord.cy, inDistrict)
         : buildCityDistrictChunk(world, worldId, biome, distId, coord.cx, coord.cy, inDistrict, (x, y) => towns.has(`${x}:${y}`));
@@ -783,11 +818,12 @@ export class WorldMapChunkDb {
     return generated;
   }
 
-  /** Return all curated city/town chunks for `world` cleanly sorted. */
-  curatedChunks(world: World): WorldMapChunk[] {
+  /** All the town tiles, sorted; only those on one piece of ground when it is given. */
+  curatedChunks(world: World, ground?: Ground | null): WorldMapChunk[] {
     const { worldId, cities, chunks } = this.layout(world);
     const list: WorldMapChunk[] = [];
-    for (const { cx, cy } of cities.values()) {
+    for (const [id, { cx, cy }] of cities) {
+      if (ground && world.districts[id]?.ground !== ground.id) continue;
       const ch = chunks.get(chunkKey(worldId, cx, cy));
       if (ch) list.push(ch);
     }

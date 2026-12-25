@@ -1,3 +1,4 @@
+import type { HeavenlySky } from '../../lib/world/heavens';
 import type { AnimalSeen } from '../../lib/world/animals-around';
 import type { Game } from '@lifesim/engine';
 import { paintAnimal } from './paint-animal-2d';
@@ -32,7 +33,7 @@ export function paintVnWater(
   open: OpenWorld,
   at: { x: number; y: number; z: number },
   look: PaintLook,
-  sky: { top: string; horizon: string },
+  sky: HeavenlySky,
   width: number,
   height: number,
   seconds: number,
@@ -80,7 +81,7 @@ export function paintVnBackdrop(
   open: OpenWorld,
   at: { x: number; z: number },
   look: PaintLook,
-  sky: { top: string; horizon: string },
+  sky: HeavenlySky,
   width: number,
   height: number,
   things: readonly LooseThing[] = [],

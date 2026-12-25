@@ -5,6 +5,7 @@ import { fmtDateTime, nextOpening, type ActionCtx, type Game, type Id, type ModA
 import type { Sunken } from './diving';
 import type { TravelMode } from './index';
 import { transferStorageItem } from './carry';
+import { joined } from './grounds';
 import { MONEY, pay } from './ledger';
 import { currentRoomOf, roomsOfPlace } from './rooms';
 
@@ -227,7 +228,13 @@ export function registerStreet(api: ModApi): void {
     visible: (ctx) => !!ctx.actor.isPlayer && worldPositionOf(ctx.game.world)?.room === null,
     variants: (ctx) =>
       Object.values(ctx.game.world.places)
-        .filter((p) => p.id !== ctx.place.id && (!p.hidden || p.tags.includes(WILD_PLACE)) && (p.public || owns(p, ctx.actor.id)))
+        .filter(
+          (p) =>
+            p.id !== ctx.place.id &&
+            (!p.hidden || p.tags.includes(WILD_PLACE)) &&
+            (p.public || owns(p, ctx.actor.id)) &&
+            joined(ctx.game.world, ctx.place, p),
+        )
         .map((p) => ({ key: p.id, label: `Go in: ${p.name}` })),
     available: (ctx) => doorClosed(ctx.game, ctx.actor.id, target(ctx)) ?? true,
     minutes: 0,

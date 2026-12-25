@@ -23,6 +23,7 @@ import {
   roomsOfPlace,
   factionsOf,
   setWorldPosition,
+  roomKitOf,
   settleStreet,
   spotsOfRoom,
   swimEffort,
@@ -30,7 +31,7 @@ import {
   diveOf,
   type Dive,
   vehiclesOf,
-  worldKitOf,
+  whyNoWayOut,
   worldPositionOf,
   type FloorplanRoom,
   type StreetLeg,
@@ -1221,6 +1222,7 @@ export class WorldController {
   /** Go out of the front door onto the street. False when the place isn't on the map. */
   stepOutside(): boolean {
     const placeId = this.game.player.location;
+    if (whyNoWayOut(this.game.world, placeId)) return false;
     const door = this.outside.open.doorOf(placeId);
     if (!door) return false;
     const at = this.outside.open.nearestFree(door.x, door.z + 0.5, 0.34);
@@ -1610,7 +1612,7 @@ export class WorldController {
     const banners = bannersIn(this.game, place, room);
     const key = `${place.id}:${room.id}:${room.kind}:${place.name}:${owned.map((f) => f.id).join(',')}:${banners.map((b) => b.main).join(',')}`;
     if (key !== this.zoneKey) {
-      this.zone = buildInteriorZone(place, room, fpRoom, owned, worldKitOf(this.game.world)?.id, banners);
+      this.zone = buildInteriorZone(place, room, fpRoom, owned, roomKitOf(this.game.world, place)?.id, banners);
       this.zoneKey = key;
       this.bare = null;
     }
@@ -1729,7 +1731,7 @@ export class WorldController {
         .filter((o) => o.kind === 'bench')
         .sort((a, b) => Math.hypot(a.x - door.x, a.z - door.z) - Math.hypot(b.x - door.x, b.z - door.z))[0];
       if (bench)
-        stations = buildRoomActivityStations(place, room, base, worldKitOf(this.game.world)?.id).map((s) => ({
+        stations = buildRoomActivityStations(place, room, base, roomKitOf(this.game.world, place)?.id).map((s) => ({
           ...s,
           x: bench.x,
           z: bench.z + 0.75,
@@ -2098,7 +2100,7 @@ export class WorldController {
         const room = fp?.rooms.find((r) => r.room.id === flight.to);
         if (!place || !room) return [];
         const owned = furniture.filter((f) => f.roomId === flight.to);
-        const zone = buildInteriorZone(place, room.room, room, owned, worldKitOf(this.game.world)?.id, bannersIn(this.game, place, room.room));
+        const zone = buildInteriorZone(place, room.room, room, owned, roomKitOf(this.game.world, place)?.id, bannersIn(this.game, place, room.room));
         const back = zone.flights.find((f) => f.to === this.zone.room.id);
         return back ? [{ zone, flight, back, at: shiftBetween(flight, back) }] : [];
       });
