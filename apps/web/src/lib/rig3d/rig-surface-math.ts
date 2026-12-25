@@ -4,7 +4,14 @@ export function clamp(n: number, lo: number, hi: number): number {
   return Math.max(lo, Math.min(hi, n));
 }
 
-export function resolveExpressionWeights(expr: string, blinkL: number, blinkR: number, baselineFatigue = 0): Record<string, number> {
+/** `restSmile` lifts the corners of a face with nothing on its mind. Real lips hang a little there, and look sad without it. */
+export function resolveExpressionWeights(
+  expr: string,
+  blinkL: number,
+  blinkR: number,
+  baselineFatigue = 0,
+  restSmile = 0.08,
+): Record<string, number> {
   const w: Record<string, number> = {
     expr_blink_l: clamp(blinkL + baselineFatigue, 0, 1),
     expr_blink_r: clamp(blinkR + baselineFatigue, 0, 1),
@@ -123,7 +130,7 @@ export function resolveExpressionWeights(expr: string, blinkL: number, blinkR: n
       w.expr_mouth_open = 0.08;
       break;
     default:
-      w.expr_smile = 0.08;
+      w.expr_smile = restSmile;
       w.expr_mouth_open = 0.0;
       break;
   }

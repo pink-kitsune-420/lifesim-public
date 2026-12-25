@@ -1,3 +1,4 @@
+import { MathUtils } from 'three';
 import type { DecodedHumanAsset } from './universal-human-data';
 
 const landmarks = new WeakMap<DecodedHumanAsset, { left: number; right: number }>();
@@ -106,4 +107,106 @@ export function buildChestCompression(asset: DecodedHumanAsset) {
     delta.push(x, y, z);
   }
   targets.chest_compression = { idx: Uint16Array.from(ids), d: Int16Array.from(delta), eyeScale: 0 };
+}
+
+type Patch = [vertex: number, weight: number][];
+const chestSpots = new WeakMap<DecodedHumanAsset, { inside: Patch; around: number[]; size: number }[]>();
+
+/** How far apart the middle points of a patch lie. */
+function spread(pos: ArrayLike<number>, patch: Patch) {
+  const ids = patch.filter(([, w]) => w > 0.5).map(([i]) => i);
+  const [x, y, z] = [0, 1, 2].map((k) => ids.reduce((sum, i) => sum + pos[i + k]!, 0) / ids.length) as [number, number, number];
+  return Math.sqrt(ids.reduce((sum, i) => sum + (pos[i]! - x) ** 2 + (pos[i + 1]! - y) ** 2 + (pos[i + 2]! - z) ** 2, 0) / ids.length);
+}
+
+/** Fabric hangs over the chest from its widest curve. Fitted cloth is kept outside the skin everywhere, so a top would
+ * otherwise show every small detail under it. Takes the points cloth rests on and the way it faces there, and lifts them
+ * onto the curve of what surrounds that detail. It never lowers one, so the cloth stays clear of the skin. */
+export function hangOverChest(asset: DecodedHumanAsset, pos: Float32Array, normals: Float32Array) {
+  let sites = chestSpots.get(asset);
+  if (!sites) {
+    const { bodyPos: p, meta } = asset;
+    const inner = 0.012,
+      outer = 0.028,
+      far = 0.046;
+    sites = [-1, 1].map((side) => {
+      const site = { inside: [] as Patch, around: [] as number[] };
+      for (let i = 0; i < p.length; i += 3) {
+        const r = Math.hypot(p[i]! / meta.posQuant - side * 0.1015, p[i + 1]! / meta.posQuant - 1.21, p[i + 2]! / meta.posQuant - 0.148);
+        const t = Math.max(0, Math.min(1, (outer - r) / (outer - inner)));
+        if (t) site.inside.push([i, t * t * (3 - 2 * t)]);
+        if (r > outer * 0.8 && r < far) site.around.push(i);
+      }
+      return { ...site, size: spread(p, site.inside) / meta.posQuant };
+    });
+    chestSpots.set(asset, sites);
+  }
+  for (const { inside, around, size } of sites) {
+    if (around.length < 12) continue;
+    // Depth over the plane across the surroundings, as a quadratic: d = a + bu + cv + du² + euv + fv².
+    const c = [0, 0, 0];
+    for (const i of around) for (let k = 0; k < 3; k++) c[k]! += pos[i + k]! / around.length;
+    const n = [0, 0, 0];
+    for (const [i, w] of inside) for (let k = 0; k < 3; k++) n[k]! += w * (pos[i + k]! - c[k]!);
+    const len = Math.hypot(n[0]!, n[1]!, n[2]!);
+    if (!(len > 0)) continue;
+    for (let k = 0; k < 3; k++) n[k]! /= len;
+    // Any two directions across it will do; +y is never along it.
+    const flat = Math.hypot(n[0]!, n[2]!) || 1;
+    const u = [n[2]! / flat, 0, -n[0]! / flat];
+    const v = [n[1]! * u[2]!, n[2]! * u[0]! - n[0]! * u[2]!, -n[1]! * u[0]!];
+    const local = (i: number) => {
+      const d = [pos[i]! - c[0]!, pos[i + 1]! - c[1]!, pos[i + 2]! - c[2]!];
+      const along = (a: number[]) => d[0]! * a[0]! + d[1]! * a[1]! + d[2]! * a[2]!;
+      return [along(u) * 20, along(v) * 20, along(n)] as const;
+    };
+    const terms = (a: number, b: number) => [1, a, b, a * a, a * b, b * b];
+    const m = Array.from({ length: 6 }, () => new Float64Array(7));
+    for (const i of around) {
+      const [a, b, d] = local(i);
+      const t = terms(a, b);
+      for (let r = 0; r < 6; r++) {
+        for (let k = 0; k < 6; k++) m[r]![k]! += t[r]! * t[k]!;
+        m[r]![6]! += t[r]! * d;
+      }
+    }
+    for (let r = 0; r < 6; r++) {
+      let best = r;
+      for (let k = r + 1; k < 6; k++) if (Math.abs(m[k]![r]!) > Math.abs(m[best]![r]!)) best = k;
+      [m[r], m[best]] = [m[best]!, m[r]!];
+      const pivot = m[r]![r]!;
+      if (Math.abs(pivot) < 1e-9) return;
+      for (let k = r; k < 7; k++) m[r]![k]! /= pivot;
+      for (let q = 0; q < 6; q++) {
+        if (q === r) continue;
+        const f = m[q]![r]!;
+        for (let k = r; k < 7; k++) m[q]![k]! -= f * m[r]![k]!;
+      }
+    }
+    const curve = (a: number, b: number) => terms(a, b).reduce((sum, t, k) => sum + t * m[k]![6]!, 0);
+    let lift = 0;
+    for (const [i] of inside) {
+      const [a, b, d] = local(i);
+      lift = Math.max(lift, d - curve(a, b));
+    }
+    // A flattened chest draws these points together and leaves no such curve to follow, nor anything to cover.
+    const miss = Math.sqrt(around.reduce((sum, i) => sum + (([a, b, d]) => (d - curve(a, b)) ** 2)(local(i)), 0) / around.length);
+    const squeeze = spread(pos, inside) / size;
+    const trust = 1 - MathUtils.smoothstep(miss / squeeze ** 2, 0.0022, 0.0034);
+    if (!trust) continue;
+    for (const [i, share] of inside) {
+      const w = share * trust;
+      const [a, b, d] = local(i);
+      const want = curve(a, b) + lift;
+      for (let k = 0; k < 3; k++) pos[i + k]! += (want - d) * w * n[k]!;
+      // Which way that curve faces here.
+      const q = (k: number) => m[k]![6]!;
+      const du = 20 * (q(1) + 2 * q(3) * a + q(4) * b);
+      const dv = 20 * (q(2) + q(4) * a + 2 * q(5) * b);
+      const slope = Math.hypot(1, du, dv);
+      const face = [0, 1, 2].map((k) => normals[i + k]! * (1 - w) + ((n[k]! - du * u[k]! - dv * v[k]!) / slope) * w);
+      const unit = Math.hypot(face[0]!, face[1]!, face[2]!) || 1;
+      for (let k = 0; k < 3; k++) normals[i + k] = face[k]! / unit;
+    }
+  }
 }

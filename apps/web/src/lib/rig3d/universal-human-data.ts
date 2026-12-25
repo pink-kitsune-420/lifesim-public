@@ -6,7 +6,7 @@ import { supportToes } from './toe-support';
 import { fitLegBends } from './leg-weights';
 import { blendFingerHinges, fitHands, preserveHandShape } from './hand-articulation';
 import { alignSleeveQuads, bindGarmentOpenings, createShellDrape, garmentBoundary, garmentSupport } from './garment-support';
-import { buildChestCompression } from './chest-compression';
+import { buildChestCompression, hangOverChest } from './chest-compression';
 import * as THREE from 'three';
 import { fitProportions, type FitDelta } from './bind-proportions';
 import { frameBlendOf, profileContour, anatomyExtensionsOf, isAdultHooksAllowed, resolvePhysique, type RigPalette } from '@lifesim/bundled';
@@ -698,6 +698,8 @@ export function resolveMorphWeights(pal: RigPalette, render: ArtStyleRender, pro
         : 0.14;
 
   const faceShape = pal.faceShape ?? 'oval';
+  // On a real face a pointed chin is a hint, not a triangle.
+  const mild = arch === 'realistic' ? 0.45 : 1;
   const eyeShape = pal.eyeShape ?? 'almond';
   const noseStyle = pal.noseStyle ?? 'delicate';
   const lipFullness = pal.lipFullness ?? 'medium';
@@ -722,12 +724,12 @@ export function resolveMorphWeights(pal: RigPalette, render: ArtStyleRender, pro
     face_oval: faceShape === 'oval' ? 0.92 : 0,
     face_round: faceShape === 'round' ? 1.08 : 0,
     face_square: faceShape === 'square' ? 1.08 : 0,
-    face_heart: faceShape === 'heart' ? 1.08 : 0,
-    face_diamond: faceShape === 'diamond' ? 1.08 : 0,
+    face_heart: faceShape === 'heart' ? 1.08 * mild : 0,
+    face_diamond: faceShape === 'diamond' ? 1.08 * mild : 0,
     face_long: faceShape === 'long' ? 1.02 : 0,
     jaw_width: clamp(((pal.jawWidthScale ?? 1.0) - 1.0) * 2.8 + ad.jawWidth * slender * own, -1.6, 1.15),
     chin_height: clamp(((pal.chinLengthScale ?? 1.0) - 1.0) * 2.4 + ad.chinHeight * own, -1.0, 1.0),
-    chin_width: clamp((faceShape === 'heart' ? -0.35 : faceShape === 'square' ? 0.35 : 0) + ad.chinWidth * slender * own, -1.3, 0.9),
+    chin_width: clamp((faceShape === 'heart' ? -0.35 * mild : faceShape === 'square' ? 0.35 : 0) + ad.chinWidth * slender * own, -1.3, 0.9),
     cheekbones: clamp((faceShape === 'diamond' ? 0.55 : faceShape === 'round' ? -0.25 : 0) + ad.cheekbones, -0.8, 1.0),
     eyes_size: clamp(((pal.eyeSizePct ?? 100) - 100) / 18 + (render.eyeScale - 1.0) * 1.15 + ad.eyesSize, -0.9, 1.38),
     eyes_width: clamp((eyeShape === 'narrow' ? 0.28 : eyeShape === 'wide' ? 0.18 : 0) + ad.eyesWidth, -0.8, 1.0),
@@ -2069,7 +2071,13 @@ export function buildFittedGarmentGeometry(
   const passes = 5;
   const fit = (ease: number, drapeStrength: number, shape: EvaluatedUniversalHuman = ev) => {
     const { bodyPos, bodyNormals, joints } = shape;
-    const { base, normal: dir } = garmentSupport(shape);
+    let { base, normal: dir } = garmentSupport(shape);
+    // One layer of cloth hangs by itself. A jacket and its lining are fitted to each other.
+    if (upper && !layered) {
+      base = base.slice();
+      dir = dir.slice();
+      hangOverChest(shape.asset, base, dir);
+    }
     const lowerPanel = opts.bitMask & (GARMENT_BITS.SHORTS | GARMENT_BITS.TROUSERS);
     const thighY = joints[13 * 3 + 1]! - 0.135;
     // Keep room for an ordinary shoe collar at either fit extreme. Fade

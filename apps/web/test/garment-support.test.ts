@@ -69,6 +69,12 @@ describe('welded chest and fitted fabric support', () => {
       fresh.dispose();
     }
   });
+  it.each([-100, 0, 100])('hangs a single layer without folds on a %i frame, whatever the chest', (frame) => {
+    for (const n of [0, 18, 32, 50, 75, 100]) {
+      const top = buildFittedGarmentGeometry(evaluate(look(n, frame)), { bitMask: GARMENT_BITS.LONGSLEEVE, offsetM: 0.0064, drapeStrength: 0.88 });
+      expect(inspectMeshQuality(top).folded, `contour ${n}`).toBe(0);
+    }
+  });
   it('shares the same support and skin weights along a refitted knee seam', () => {
     const body = evaluate({ ...look(0), heightScale: 0.82, thighScale: 1.2 });
     const knee = body.joints[3 * 14 + 1]! + 0.02;

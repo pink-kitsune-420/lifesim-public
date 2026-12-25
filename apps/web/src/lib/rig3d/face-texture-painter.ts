@@ -710,6 +710,12 @@ export function paintUniversalHumanSkinCanvas(
     const thick = browShape === 'thick' ? 1.32 : browShape === 'thin' ? 0.68 : 1.0;
 
     pArch[1] += archLift;
+    // Over a real brow ridge a level brow seems to climb towards the nose, which looks worried.
+    if (real) {
+      pIn[1] += 7;
+      pArch[1] -= 2;
+      pOut[1] -= 2;
+    }
     if (browShape === 'straight') pOut[1] = (pIn[1] + pArch[1]) * 0.5;
 
     let browBase = mixHex(ramps.hair.deepShade, ramps.skin.midShade, 0.16);

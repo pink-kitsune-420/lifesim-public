@@ -64,7 +64,8 @@
   import { ActProps3D } from '../lib/world/act-props-3d';
   import { FightFx3D, FightGear3D, secondHand, type Armed } from '../lib/world/fight-gear';
   import { leanOf, type Lean } from '../lib/world/gait-body';
-  import { castsShadow, DistantFigure } from '../lib/world/distant-figure';
+  import { CloseShade, worldLights } from '../lib/world/close-shade';
+  import { DistantFigure } from '../lib/world/distant-figure';
   import { fallenJoints, fallsForward } from '../lib/world/fallen-pose';
   import { FigurePool } from '../lib/world/figure-pool';
   import { adriftBody, fightBody, outOf, type FightBody } from '../lib/world/fight-body';
@@ -296,6 +297,7 @@
   const actProps3D = new ActProps3D();
   let wasActing = false;
   const below = new ShadowsBelow();
+  const closeShade = new CloseShade();
   /** 0 to 1: how far the view has moved in on something hands-on. */
   let closeUp = 0;
   /** The view as it was before something hands-on took the camera closer. */
@@ -592,20 +594,15 @@
     return made;
   }
 
-  /** Characters throw shadows onto the world but keep their own drawn shading. */
   function setSlowMode(on: boolean) {
     slowGpuMode = on;
     if (!keyLight || !renderer) return;
     // Cheaper shadows, not none: turning them off changes every shader and freezes the game while they rebuild.
-    keyLight.shadow.mapSize.setScalar(on ? 1024 : 2048);
-    keyLight.shadow.map?.dispose();
-    keyLight.shadow.map = null;
-  }
-
-  function castShadows(rig: Rig3DInstance) {
-    rig.root.traverse((o) => {
-      if (o instanceof THREE.Mesh) o.castShadow = castsShadow(o);
-    });
+    for (const { shadow } of [keyLight, closeShade.light]) {
+      shadow.mapSize.setScalar(on ? 1024 : 2048);
+      shadow.map?.dispose();
+      shadow.map = null;
+    }
   }
 
   const worldLook = (): WorldLook => ({
@@ -613,6 +610,11 @@
     ink: activeRenderStyle.lineArt.lineArtAmount > 0.1 ? activeRenderStyle.lineArt.inkColor : null,
     style: worldStyleOf(activeRenderStyle),
   });
+  /** People throw shadows onto the world. Only a style that lights them like real people puts any on themselves. */
+  function dressForLight(rig: Rig3DInstance) {
+    closeShade.on = !chibiOn && resolveStudioLighting(art.render).selfShadows;
+    closeShade.dress(rig.root);
+  }
   /** A figure for the world: an anime chibi, or the proportions of the art style. */
   function buildFigure(pal: RigPalette): Rig3DInstance {
     if (chibiOn && worldMats) return buildChibiRig(pal, art.render, { ...worldLook(), lift: worldMats.lift });
@@ -744,7 +746,7 @@
     playerNameForPolish = p.name;
     playerRig = buildFigure(pal);
     playerRig.applyPose(BUILTIN_POSES['studio-stand'] ?? Object.values(BUILTIN_POSES)[0]!);
-    castShadows(playerRig);
+    dressForLight(playerRig);
     playerRigKey = key;
     styleDirty = true;
     scene.add(playerRig.root);
@@ -791,7 +793,7 @@
           figures.make(() => {
             const rig = buildFigure(pal);
             rig.applyPose(BUILTIN_POSES['studio-stand'] ?? Object.values(BUILTIN_POSES)[0]!);
-            castShadows(rig);
+            dressForLight(rig);
             return { rig, key, x: 0, z: 0, yawRad: 0, body: new DistantFigure(rig.root) };
           });
         // Their turn comes. Until then they wear what they had on.
@@ -1316,7 +1318,7 @@
       renderer.shadowMap.enabled = true;
       renderer.shadowMap.type = THREE.PCFShadowMap;
       scene.fog = new THREE.Fog('#151926', 399, 400);
-      scene.add(hemiLight, keyLight, keyLight.target, rimLight, fillLight, ceilingLamp);
+      scene.add(hemiLight, keyLight, keyLight.target, rimLight, fillLight, ceilingLamp, closeShade.light, closeShade.light.target);
 
       rebuildRoomGeometry();
       syncPlayerRig();
@@ -1367,7 +1369,7 @@
       worldCtrl.setWearMode(activeWear);
       worldCtrl.syncFromGame(false);
       const rs = activeRenderStyle;
-      const studioLights = resolveStudioLighting(art.render);
+      const studioLights = worldLights(resolveStudioLighting(art.render));
       if (rs.id !== lastStyleId) {
         lastStyleId = rs.id;
         styleDirty = true;
@@ -1818,6 +1820,7 @@
       }
 
       const useFlat2D = mode === '2.5d' || camRes.isOrtho25D;
+      if (keyLight) closeShade.aim(keyLight, new THREE.Vector3(player.x, player.y + 1, player.z), useFlat2D);
       applyCharacterToneMapping(renderer, useFlat2D ? studioLights.exposure * 0.92 : studioLights.exposure, useFlat2D ? 'flat' : 'shaded');
       updateWorldAiSpriteBillboard({ useFlat2D, activeCam: camRes.activeCamera, player, elapsed: animElapsed });
       if (useFlat2D && hemiLight && keyLight && rimLight && fillLight) {
@@ -1889,6 +1892,7 @@
     actProps3D.clear();
     fightGear.clear();
     fightFx.dispose();
+    closeShade.dispose();
     freeWorldHydratedPolish(worldHydratedPolish);
     worldHydratedPolish = [];
     clearOverlay2DSurface(overlayCanvasEl);

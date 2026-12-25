@@ -2721,7 +2721,13 @@ export function buildProceduralAnimeRig(pal: RigPalette, styleRender?: ArtStyleR
     const effectiveExpr = (animationTargets.physiology ?? modPhysiologyOverride)?.expression || activeExpr;
     // A blink or wink can be unilateral. Keep the two authored curves
     // separate through the morphs, visibility and paused-frame cache.
-    const baseWeights = resolveExpressionWeights(effectiveExpr, blinkL, blinkR, baselineFatigue);
+    const baseWeights = resolveExpressionWeights(
+      effectiveExpr,
+      blinkL,
+      blinkR,
+      baselineFatigue,
+      profile.theme === 'editorial-realism' ? 0.3 : undefined,
+    );
     lastBlinkL = baseWeights.expr_blink_l!;
     lastBlinkR = baseWeights.expr_blink_r!;
 

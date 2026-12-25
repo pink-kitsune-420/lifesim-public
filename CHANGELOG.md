@@ -28,6 +28,9 @@ Each mod also carries its own semver in its definition; breaking data changes sh
   out. Skin has blood under it, brows are made of single hairs, and eyes sit in the shade of their lids with a glint in them. The
   realistic style also stops giving people anime faces, which it did to most of them.
   Hair is made of single strands that catch the light along their length and fray at the ends, and a buzz cut is stubble.
+  Out in the 3D world, hair, noses and glasses shade the faces of you and whoever is near you, streets are no longer bleached
+  by studio lights, and people look at ease instead of worried when nothing is on their mind.
+- **Tops that hang.** Fitted tops, in every style, fall smoothly over the chest instead of tracing the skin.
 - **Tidier hair and ears.** Parted hair and curtain bangs cover the bare patch at the front of the parting, in every 3D style.
   The outlines of ears and cheeks are whole lines instead of dashes.
 - **Changed bodies.** Second Skin, a clinic on Farlight Station, fits built arms and legs in matt black, chrome or pale shell, and
