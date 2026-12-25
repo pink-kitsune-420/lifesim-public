@@ -2350,7 +2350,7 @@ export function createClothingMaterial(
   });
 
   const isIll = profile?.theme === 'semi-realistic-illustrated' ? 1.0 : 0.0;
-  const { sheen: uWet, age: uClothAge } = soaksUp(material, fabricKind === 'leather' ? 'leather' : 'cloth');
+  const { sheen: uWet, age: uClothAge, stains: uClothStains } = soaksUp(material, fabricKind === 'leather' ? 'leather' : 'cloth');
   material.userData.flat2DPatched = true;
   material.userData.shadeProxy = true;
   attachDqsToMaterial(material);
@@ -2361,6 +2361,7 @@ export function createClothingMaterial(
     shader.uniforms.uClothCel = { value: celMix };
     shader.uniforms.uWet = uWet;
     shader.uniforms.uClothAge = uClothAge;
+    shader.uniforms.uClothStains = uClothStains;
     Object.assign(shader.uniforms, clothDesign ?? createDesignUniforms({ ...NEUTRAL_DESIGN_PROFILE }));
     shader.vertexShader = shader.vertexShader
       .replace(
@@ -2528,7 +2529,7 @@ export function createClothingMaterial(
         #include <dithering_fragment>`,
       );
   };
-  material.customProgramCacheKey = () => `universal-cloth-v8-${profile?.theme ?? 'std'}-${celMix.toFixed(2)}-${painterly.toFixed(2)}`;
+  material.customProgramCacheKey = () => `universal-cloth-v9-${profile?.theme ?? 'std'}-${celMix.toFixed(2)}-${painterly.toFixed(2)}`;
 
   return { material, map };
 }

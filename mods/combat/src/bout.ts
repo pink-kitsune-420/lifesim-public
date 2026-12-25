@@ -2,7 +2,7 @@
 // blow is an event, so each view, each player and a server all see the same fight. Views that show it live say when a
 // stroke lands and how well it was guarded; this decides what comes of it.
 import type { Character, Game, Id, World } from '@lifesim/engine';
-import { bodyConditioningPerks, currentRoomOf, medicalConfigOf, nextPileId } from '@lifesim/mod-core-life';
+import { bodyConditioningPerks, bodyLiquid, currentRoomOf, medicalConfigOf, nextPileId, splashOn } from '@lifesim/mod-core-life';
 import { LENT_COAT, LENT_SHIELD, STROKES, type Armour, type Harm, type Stroke, type Weapon } from './arms';
 import { covers, resolveBlow, throughArmour, woundOf, type BlowOut, type Guard } from './blows';
 import { die, isDead, knockOut } from './fallen';
@@ -404,6 +404,9 @@ export function deliver(
     // Padding and good manners: most touches in the yard leave nothing behind.
     if (!weapon.practice || game.rng.next() < 0.22) {
       hurt(game, bout, to, blow, !weapon.practice);
+      // A blade puts whoever holds it near enough to get some of it too.
+      const runs = blow.kind !== 'blunt' && blow.severity > 1 && !weapon.shoots && !weapon.practice && bodyLiquid(game, idOf(bout, to));
+      if (runs) splashOn(game, idOf(bout, by), runs, blow.severity * 0.1);
       for (const e of game.content.customRegistry<BlowEffect>('blow-effects')?.all() ?? [])
         e.landed(game, blow, idOf(bout, by), idOf(bout, to), weapon);
     } else blow.severity = 0;

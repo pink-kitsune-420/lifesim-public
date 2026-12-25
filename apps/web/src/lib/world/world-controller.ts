@@ -2,6 +2,8 @@ import type { Duel } from './duel';
 import { Angler, HAND, type CastSpot, type Tackle } from './angling';
 import { bedsAround } from './growing';
 import { scuffleStance, squaredUp } from './scuffle';
+import { SeenStains } from './leave-marks';
+import type { ShownStain } from './stain-shapes';
 import { FightFx } from './fight-fx';
 import type { Stance } from './fight-body';
 import { AFLOAT, isSwimming, WADE, type GoingBy } from './in-water';
@@ -717,6 +719,11 @@ export class WorldController {
     if (!line) return rods;
     const pts = lineOf(line.from, line.to, this.loose.seconds);
     return [...rods, ...pts.slice(1).map((b, i): Rod => ({ a: pts[i]!, b, r: 0.012, c: i % 2 ? '#f2b56b' : '#e8873a' }))];
+  }
+  private readonly seenStains = new SeenStains();
+  /** What has been spilled round here. */
+  getStains(): readonly ShownStain[] {
+    return this.seenStains.of(this.game, this);
   }
   /** For the views where you choose: straight to within reach of something, off the line if it won't stretch. */
   goBeside(id: string): void {

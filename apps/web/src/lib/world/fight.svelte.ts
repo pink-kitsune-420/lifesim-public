@@ -1,7 +1,7 @@
 import {
   ammunitionOf,
   bloodOf,
-  bloodShown,
+  bodyLiquid,
   boutOf,
   boutStyle,
   drawSidearm,
@@ -12,6 +12,8 @@ import {
   focusOf,
   foeName,
   legsLeft,
+  liquidOf,
+  liquidShown,
   looseShot,
   magicThemeOf,
   makeReady,
@@ -46,6 +48,7 @@ import { session } from '../session.svelte';
 import { Duel } from './duel';
 import { outOf } from './fight-body';
 import type { FxKind } from './fight-fx';
+import { bleedFrom, poolUnder } from './leave-marks';
 import { flightTime, SwordPlay, type Shooting } from './sword-play';
 import type { WorldController } from './world-controller';
 
@@ -381,7 +384,7 @@ export class FightState {
     const at = this.spot(to, HEIGHT[shot.aim], 0.1);
     if (!fx || !look || !at) return;
     if (b.outcome !== 'missed') {
-      this.sparks(b);
+      this.sparks(b, true);
       if (look.glow) return fx.add('sear', at, at, look.glow);
       // Straw keeps what is shot into it.
       if (this.duel?.set.straw) fx.shoot(at, this.spot(to, HEIGHT[shot.aim] - 0.01, -0.12)!, look, 0.02, { sticks: true, arc: 0 });
@@ -424,6 +427,13 @@ export class FightState {
     const quick = !ending || ending === 'touches' || ending === 'parted';
     if (ending === 'parted') this.said = 'Someone has hold of you. It is over.';
     this.over = { at: performance.now() + (quick ? 1100 : FALL_MS), winner, ending };
+    const [down, ctrl] = [winner === 'you' ? 'them' : 'you', this.ctrl] as const;
+    const at = quick || !winner ? null : this.spot(down, 0);
+    if (at && ctrl)
+      session.mutateLive((g) => {
+        const who = this.idOf(g, down);
+        if (who) poolUnder(g, ctrl, who, at);
+      });
   }
 
   private trickDone(by: 'you' | 'them', trick: Trick): { push?: number; over?: BoutEnding } | null {
@@ -449,7 +459,7 @@ export class FightState {
     return at ? outOf({ x: left, y: high, z: ahead }, { x: at.x, y: 0, z: at.z, yawRad: at.yawRad }) : null;
   }
 
-  private sparks(b: Blow): void {
+  private sparks(b: Blow, shot = false): void {
     const to = b.by === 'you' ? 'them' : 'you';
     const fx = this.ctrl?.fx;
     const high = b.stroke === 'low' ? 0.55 : b.stroke === 'high' ? 1.45 : 1.15;
@@ -458,8 +468,23 @@ export class FightState {
     if (b.warded) fx.add('shell', at, this.spot(to, 0)!, '#8fb4f0');
     if (b.outcome === 'blocked') fx.add('clash', at);
     else if (this.duel?.set.straw) fx.add('dust', at);
-    else if ((b.kind === 'cut' || b.kind === 'pierce') && b.severity && session.game && bloodShown(session.game))
-      fx.add('blood', at, at, '#9c1c28', b.limb ? 4 : b.severity);
+    else if ((b.kind === 'cut' || b.kind === 'pierce') && b.severity) this.bleeds(to, at, b, shot);
+  }
+
+  /** It flies for a moment, and stays where it lands. Hot light leaves next to nothing. */
+  private bleeds(side: 'you' | 'them', at: { x: number; y: number; z: number }, b: Blow, shot: boolean): void {
+    const [game, ctrl] = [session.game, this.ctrl];
+    const who = game && this.idOf(game, side);
+    const liquid = who && bodyLiquid(game, who);
+    if (!ctrl || !liquid) return;
+    const from = this.spot(side === 'you' ? 'them' : 'you', 0);
+    const dir = from ? Math.atan2(at.z - from.z, at.x - from.x) : 0;
+    if (liquidShown(game, liquid)) ctrl.fx.add('blood', at, at, liquidOf(game, liquid)!.color, b.limb ? 4 : b.severity);
+    session.mutateLive((g) => bleedFrom(g, ctrl, who, at, dir, b.severity, shot));
+  }
+  private idOf(game: Game, side: 'you' | 'them'): string | null {
+    const bout = boutOf(game.world);
+    return bout ? (side === 'you' ? bout.who : bout.foe) : null;
   }
 
   /** Motes at the hand of whoever is casting. */

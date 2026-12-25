@@ -1,4 +1,4 @@
-import { shabbinessOf } from '@lifesim/mod-style';
+import { shabbinessOf, stainsOn } from '@lifesim/mod-style';
 import { readCharacterOptions, type CharacterOptions } from './character-options';
 import {
   resolveBiology,
@@ -6,6 +6,7 @@ import {
   statureProfileFor,
   type BiologyProfile,
   type SpeciesCapabilities,
+  liquidColor,
   wetnessOf,
 } from '@lifesim/mod-core-life';
 export { statureProfileFor };
@@ -237,6 +238,8 @@ export interface RigPalette extends CharacterOptions, BoneMaterials, Partial<Rec
   /** How dirty what they have on is, and how much of its colour has gone: 0 to 1 each. */
   grime?: number;
   faded?: number;
+  /** What has been spilled on it, as it looks by now: its colour, and how much from 0 to 1. The two that show most. */
+  stains?: { color: string; much: number }[];
   flowAura?: boolean;
   /** v2 Modular Face / Hair / Body Composition / 14-Zone Physiology */
   age?: number;
@@ -1765,6 +1768,13 @@ export function characterRigPaletteOf(
     const { grime, faded } = shabbinessOf(game, c.id);
     if (grime) palette.grime = grime;
     if (faded) palette.faded = faded;
+    const spilled = stainsOn(game, c.id).slice(0, 2);
+    // In steps, so that a figure isn't made anew for every minute it dries.
+    if (spilled.length)
+      palette.stains = spilled.map((s) => ({
+        color: liquidColor(s.liquid, (Math.floor((4 * (game.world.time - s.at)) / s.liquid.dries) * s.liquid.dries) / 4),
+        much: Math.max(0.25, Math.round(s.much * 4) / 4),
+      }));
   }
   const pallor = Number(c?.flags.pallor ?? 0);
   if (pallor > 0) goGrey(palette, Math.min(1, pallor));
@@ -1776,6 +1786,17 @@ export const WET_DARK = { cloth: 0.42, hair: 0.34, leather: 0.16 } as const;
 /** What dirt and long wear turn cloth towards, and how far at most. */
 export const GRIME = { color: '#5d4a33', most: 0.42 } as const;
 export const FADED = { color: '#a9a59b', most: 0.34 } as const;
+/** For figures too simple to show spots: what is spilled on their clothes as a tint of the whole. */
+export function tintedBySpills(pal: RigPalette): RigPalette {
+  const [most] = pal.stains ?? [];
+  if (!most) return pal;
+  const tint = (c: string) => mixHex(c, most.color, 0.5 * most.much);
+  return {
+    ...pal,
+    top: tint(pal.top),
+    bottom: tint(pal.bottom),
+  };
+}
 /** The same person in their clothes as they are now, wet, dirty or faded, for views that paint with flat colours. */
 export function asWorn(pal: RigPalette): RigPalette {
   const { wet = 0, grime = 0, faded = 0 } = pal;

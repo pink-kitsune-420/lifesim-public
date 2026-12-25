@@ -23,6 +23,7 @@ export {
   type PieceMove,
 } from './garment-pieces';
 import {
+  alarmOf,
   anythingToWash,
   changeClothes,
   clothesOn,
@@ -187,6 +188,7 @@ const clothesImpression: ImpressionDef = {
     const seen = clothesOn(game, who).map((c) => upkeepOf(game, who, c));
     d += Math.min(0, ...seen.map((u) => (dirtOf(u) === 'clean' ? 0 : STATE_PENALTY[dirtOf(u) as 'worn' | 'dirty'][context])));
     d += Math.min(0, ...seen.map((u) => CONDITION_PENALTY[conditionOf(u)]?.[context] ?? 0));
+    d -= alarmOf(game, who) * (context === 'social' ? 0.15 : 0.3);
     if (game.hasCondition(who, 'groomed')) d += GROOMED[context];
     return d;
   },

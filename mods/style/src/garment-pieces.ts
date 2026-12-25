@@ -31,6 +31,7 @@ type Piece = {
   dirt?: number;
   wear?: number;
   damp?: number;
+  stains?: Record<Id, { much: number; at: number }>;
 };
 export type PieceRecord = Piece;
 type Index = { next: number; pieces: Piece[] };

@@ -37,6 +37,12 @@ Each mod also carries its own semver in its definition; breaking data changes sh
   fights are hard on them, and it shows: dirty clothes look dirty and old ones fade, in every view. Wash them by hand at home or at a
   laundrette, let them dry before wearing them, and mend them with a sewing kit or have a clothes shop do it. People notice clothes that
   are dirty or falling apart, and a coat that is falling apart keeps nothing out.
+- **Liquids that leave a mark.** Blood, mud, water, oil, paint, coffee, wine, sauce, and the coolant, sap or slime that runs in some bodies.
+  A shot sprays away from the shooter onto the wall behind, a blade spatters, bad wounds leave a pool and a trail, and somebody wet through
+  drips on the floor. Marks dry and darken, are saved, and look the same in 3D, 2.5D and every 2D view. Rain and snow clear the street, except
+  of oil; indoors they stay until somebody cleans up, which shops and other public places do at night. They land on clothes as well. Fresh spots
+  wash out, dried ones only partly, and people stare if you walk about covered in blood. **Show blood** now hides it on floors, walls and
+  clothes too.
 - **Rain you can see.** On rainy days it falls in every view, with rings where it lands, and it stays put as you walk and turn the camera.
   It is left out when the reduced motion setting is on.
 - **Wet clothes.** Walking about in the rain or climbing out of the water leaves your clothes and hair dark and dripping, in every view and

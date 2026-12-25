@@ -698,6 +698,9 @@ export function paintRoomShell(
   }
 }
 
+/** How far out the side walls of a room have splayed by `z`, which is what lets them be seen at all. */
+export const splayAt = (p: Projection2D, back: number, z: number): number => 0.34 * (z - back) * Math.min(1, p.ky);
+
 /** Keeps the painted floor and walls of a room, which only change with the zoom and the light, instead of repainting them every frame. */
 export class RoomShellCache {
   private canvas: HTMLCanvasElement | null = null;

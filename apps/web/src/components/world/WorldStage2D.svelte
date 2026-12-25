@@ -50,6 +50,7 @@
   import { lostLimbs2D } from './lost-limbs-2d';
   import type { Blob } from '../../lib/world/fight-fx';
   import { freshGait, gaitBody, stepGait, type Gait } from '../../lib/world/gait-body';
+  import { NORMALS, paintStain } from '../../lib/world/stain-shapes';
   import { fightFx2D, fightGear2D, paintRods } from './paint-fight-2d';
   import type { JointWorldMap } from '../../lib/rig3d/rig3d-types';
   import { adriftBody } from '../../lib/world/fight-body';
@@ -63,6 +64,7 @@
   import { oars, rowingPull } from '../../lib/world/boat-parts';
   import { onFloor, orderFrom, paintPartsAt, paintRoomSpun, shadowAt, spinAbout, spun, spunBox, type Spin } from './paint-spin-2d';
   import {
+    splayAt,
     inTheWay,
     paintDark,
     paintNight,
@@ -1612,6 +1614,26 @@
         }
       }
 
+      for (const stain of worldCtrl.getStains()) {
+        const at = turnPoint(stain.x, stain.z, turn);
+        // On the side of something, only when that side is the one being looked at.
+        const n = stain.on ? NORMALS[stain.on] : null;
+        const [faces, from] = [turnPoint(n?.x ?? 0, n?.z ?? 1, turn), turnPoint(0, 0, turn)];
+        // The side walls of a room lean outwards here, and what is on them goes along.
+        const room = n && !worldCtrl.isOutside && !spin ? turnBounds(worldCtrl.getZone().bounds, turn) : null;
+        const side = Math.sign(from.x - faces.x) * (Math.abs(faces.x - from.x) > 0.5 ? 1 : 0);
+        const leans = !!room && !!side && Math.abs(at.x - (side < 0 ? room.minX : room.maxX)) < 0.1;
+        if (n && !leans && faces.z - from.z < 0.5) continue;
+        const land = lift(at.x, at.z);
+        const place = (p: { x: number; y: number; z: number }) => {
+          const flat = turnPoint(p.x, p.z, turn);
+          const q = spun(spin, flat.x, flat.z);
+          const out = leans ? side * splayAt(proj, room!.minZ, flat.z) : 0;
+          return { x: projX(proj, q.x + out), y: projY(proj, (n ? land : lift(flat.x, flat.z)) + p.y, q.z) };
+        };
+        const z = n ? at.z + 0.02 : at.z - stain.r - 0.1;
+        layers.push({ ...solid({ x: at.x, z, w: stain.r * 2, d: 0.02 }, 0, n ? 2 : 0.02), z, draw: () => paintStain(ctx, stain, place) });
+      }
       if (worldCtrl.fx.busy) settling = true;
       const blobs = worldCtrl.fx.blobs();
       if (blobs.length) {

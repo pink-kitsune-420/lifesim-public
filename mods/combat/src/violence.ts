@@ -41,7 +41,7 @@ export function registerViolence(api: ModApi): void {
     label: 'Show blood',
     type: 'boolean',
     default: true,
-    description: 'Draw blood when a blade lands. Turning it off changes nothing about the fight itself.',
+    description: 'Blood when a blade lands, and where it falls: floors, walls and clothes. Turning it off changes nothing about the fight itself.',
   });
 }
 

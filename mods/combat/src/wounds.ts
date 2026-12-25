@@ -10,6 +10,8 @@ import {
   repairPlanOf,
   type ActiveLocalizedInjury,
   type LocalizedInjuryDef,
+  bodyLiquid,
+  splashOn,
 } from '@lifesim/mod-core-life';
 import type { HarmKind } from './arms';
 import { die } from './fallen';
@@ -54,6 +56,8 @@ export function registerWounds(api: ModApi): void {
 
 /** Give someone a wound. Says nothing itself: the fight does the talking. */
 export function wound(game: Game, who: Id, kind: HarmKind, zone: string, severity: 1 | 2 | 3, cause: string): boolean {
+  const runs = (kind === 'cut' || kind === 'pierce') && bodyLiquid(game, who);
+  if (runs) splashOn(game, who, runs, severity * 0.25);
   return inflictLocalizedInjury(game, who, woundId(kind, zone), { severity, cause, silent: true }).ok;
 }
 

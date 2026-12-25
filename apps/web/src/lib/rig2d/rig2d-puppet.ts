@@ -1,3 +1,4 @@
+import { paintSpills2D } from './spills-2d';
 import { limbEdgesAt, modelSheetFor, pelvisMidlineAt, type LimbSegment } from './model-sheet-2d';
 import { buildPelvisOcclusionBuffer, drawPelvisWrap2D } from './pelvis-wrap-2d';
 import type { VectorParts } from './vector-parts';
@@ -1086,7 +1087,7 @@ export function renderRig2DStage(ctx: CanvasRenderingContext2D, opts: Rig2DStage
 // Draw into an existing composited scene without clearing the other tracks.
 export function paintRigActor(ctx: CanvasRenderingContext2D, frame: Rig2DActorFrame, actor: Rig2DPuppetActorInput, style: ArtStylePreset, zoom = 1) {
   const useHybridTex = actor.illustration !== 'pixel' && actor.illustration !== 'ink';
-  return renderSingleActor(
+  const drawn = renderSingleActor(
     ctx,
     frame,
     null,
@@ -1101,4 +1102,6 @@ export function paintRigActor(ctx: CanvasRenderingContext2D, frame: Rig2DActorFr
     rig2DAttachmentHooksOf({ actorAge: actor.actorAge ?? actor.palette.age }),
     zoom,
   );
+  paintSpills2D(ctx, frame, actor.palette);
+  return drawn;
 }

@@ -1,7 +1,7 @@
 // Arms and armour: sword and shield, what armour is worth, and what wounds do to you. Setting-free: a place tagged
 // `training` has straw men and wooden swords, and a setting lists who spars in the `sparring-partners` registry.
 import { money, SLOTS, type ActionCtx, type ActionVariant, type Game, type Id, type ModDefinition, type Panel } from '@lifesim/engine';
-import { MONEY, registerActionCategory, type AirLimit } from '@lifesim/mod-core-life';
+import { MONEY, registerActionCategory, type AirLimit, type LiquidDef } from '@lifesim/mod-core-life';
 import { ARMOUR, ARMOUR_LOOKS, ARMS_ITEMS, WEAPONS, type Armour, type ArmourLook, type Stroke, type Weapon } from './arms';
 import {
   armourOf,
@@ -41,7 +41,7 @@ import { AMMUNITION, ammunitionOf, LAUNCHERS, RANGED_ITEMS, type Ammunition } fr
 import { FIELD_MOVES, fieldTurn, moveTrouble } from './shots';
 import { LIMB_NAMES, missing } from './limbs';
 import { ARCHERY, chosenStyle, FISTS, PARRIES, styles, STYLES, stylesFor, styleTrouble, type FightingStyle } from './styles';
-import { registerViolence, violenceOf } from './violence';
+import { bloodShown, registerViolence, violenceOf } from './violence';
 import { armsLeft, bind, bindAll, bleeding, bloodOf, legsLeft, registerWounds, stepBlood } from './wounds';
 
 export * from './aftermath';
@@ -544,6 +544,8 @@ export const combat: ModDefinition = {
       },
     });
 
+    // Not seeing blood means not seeing it anywhere, on the floor or on clothes.
+    for (const id of ['blood', 'coolant', 'sap', 'gel']) api.registry<LiquidDef>('liquids').patch(id, (l) => ({ ...l, shown: bloodShown }));
     api.system({ id: 'combat.fallen', every: 15, run: stepFallen });
     api.system({
       id: 'combat.tempers',

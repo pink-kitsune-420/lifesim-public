@@ -39,6 +39,7 @@ import {
 import { AnglingState } from './angling.svelte';
 import { bedCare, bedWants, savedBed } from './growing';
 import { shortActorLabel } from '../../components/world/world-stage-state';
+import { Trail } from './leave-marks';
 import { session } from '../session.svelte';
 import { ui } from '../ui.svelte';
 import { caveBehind, describeDoor, interactablesNear, type Interactable, ALL_BEDS } from './interactables';
@@ -207,6 +208,9 @@ export class StreetState {
     if (this.fight.view && this.magic) this.magic = null;
     if (this.magic && this.magicFor !== session.version) this.openSpells(this.magic.teacher);
 
+    const leaves = this.trail.due(game, ctrl);
+    if (leaves) session.mutateLive(leaves);
+
     // Looking around costs little, but not every frame is needed. People move about, so look again now and then.
     const now = performance.now();
     const at = `${ctrl.getZone().zoneId}|${me.x.toFixed(1)}|${me.z.toFixed(1)}|${me.posture}|${riding}|${session.version}`;
@@ -241,6 +245,7 @@ export class StreetState {
     if (!this.everything) this.visitOpenGround(ctrl, now);
   }
 
+  private readonly trail = new Trail();
   private updateAir(ctrl: WorldController): void {
     const game = session.game!;
     const said = ctrl.takeNotice();

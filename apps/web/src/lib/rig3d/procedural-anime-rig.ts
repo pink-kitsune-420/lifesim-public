@@ -4346,11 +4346,11 @@ export function buildProceduralAnimeRig(pal: RigPalette, styleRender?: ArtStyleR
       return true;
     },
     setNailFinishes: (next) => setSkinNailFinishes(skinMat, next),
-    setWet: (wetness, { grime = 0, faded = 0 } = {}) => {
-      const to = `${wetness}/${grime}/${faded}`;
+    setWet: (wetness, { grime = 0, faded = 0, stains = [] } = {}) => {
+      const to = `${wetness}/${grime}/${faded}/${stains.map((s) => s.color + s.much)}`;
       if (disposed || to === soakedTo) return;
       soakedTo = to;
-      soak(root, wetness, grime, faded);
+      soak(root, wetness, grime, faded, stains);
       fabric.weigh(wetness);
     },
     previewPalette: (next) => {

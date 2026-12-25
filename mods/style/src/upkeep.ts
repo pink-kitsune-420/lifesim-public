@@ -3,7 +3,7 @@
 // are only a name (everyday clothes, gym clothes) keep theirs on whoever owns them.
 
 import { minuteOfDay, money, owns, type ActionCtx, type Game, type GarmentDef, type Id, type ModApi, type World } from '@lifesim/engine';
-import { homeContainerId, isRainedOn, isWet, MONEY, outdoorTemp, pay } from '@lifesim/mod-core-life';
+import { homeContainerId, isRainedOn, isWet, liquidOf, liquidShown, MONEY, outdoorTemp, pay, type LiquidDef } from '@lifesim/mod-core-life';
 import { carriedSerial, pieceRecords, type PieceRecord } from './garment-pieces';
 
 /** Hours of ordinary wear before something looks worn, and before it is plainly dirty. */
@@ -25,13 +25,16 @@ export interface Upkeep {
   wear: number;
   /** World time at which it is dry again. */
   damp: number;
+  /** What has been spilled on it: how much of each, 0 to 1, and when. */
+  stains?: Stains;
 }
+export type Stains = Record<Id, { much: number; at: number }>;
 /** One thing out of somebody's wardrobe. Without a serial it is an outfit that is only a name. */
 export interface Clothing {
   id: Id;
   serial?: number;
 }
-type Change = Clothing & Partial<Upkeep>;
+type Change = Clothing & Partial<Omit<Upkeep, 'stains'>> & { stains?: Stains | null };
 
 const NEW: Upkeep = { dirt: 0, wear: 0, damp: 0 };
 const tidy = (n: number) => Math.round(n * 100) / 100;
@@ -40,7 +43,12 @@ const wornOf = (game: Game, who: Id) => (game.char(who).flags.worn as Record<str
 const outfitOf = (game: Game, who: Id) => (game.char(who).flags.wearing as string | undefined) ?? 'casual-clothes';
 type Outfits = Record<string, Partial<Upkeep>>;
 
-const fromPiece = (p?: PieceRecord): Upkeep => ({ dirt: p?.dirt ?? 0, wear: p?.wear ?? 0, damp: p?.damp ?? 0 });
+const fromPiece = (p?: PieceRecord): Upkeep => ({
+  dirt: p?.dirt ?? 0,
+  wear: p?.wear ?? 0,
+  damp: p?.damp ?? 0,
+  ...(p?.stains ? { stains: p.stains } : {}),
+});
 export function upkeepOf(game: Game, who: Id, { id, serial }: Clothing): Upkeep {
   if (serial) return fromPiece(pieceRecords(game.world).find((p) => p.serial === serial));
   const c = game.char(who);
@@ -52,11 +60,32 @@ export const dirtOf = (u: Upkeep): Dirt => (u.dirt >= DIRTY ? 'dirty' : u.dirt >
 export const conditionOf = (u: Upkeep): Condition =>
   u.wear >= 100 ? 'falling apart' : u.wear >= 70 ? 'threadbare' : u.wear >= 35 ? 'lived-in' : 'good';
 export const isDamp = (game: Game, u: Upkeep): boolean => u.damp > game.world.time;
+/** What can be seen on it, the most of it first. */
+export const spotted = (game: Game, u: Upkeep): { liquid: LiquidDef; much: number; at: number }[] =>
+  Object.entries(u.stains ?? {})
+    .flatMap(([id, s]) => (liquidShown(game, id) ? [{ liquid: liquidOf(game, id)!, ...s }] : []))
+    .sort((a, b) => b.much - a.much);
+/** Everything there is to see on what somebody has on, each liquid once. */
+export function stainsOn(game: Game, who: Id): { liquid: LiquidDef; much: number; at: number }[] {
+  const most = new Map<Id, { liquid: LiquidDef; much: number; at: number }>();
+  for (const c of clothesOn(game, who))
+    for (const s of spotted(game, upkeepOf(game, who, c))) if ((most.get(s.liquid.id)?.much ?? 0) < s.much) most.set(s.liquid.id, s);
+  return [...most.values()].sort((a, b) => b.much - a.much);
+}
+/** How much an onlooker minds, 0 to 1. */
+export const alarmOf = (game: Game, who: Id): number => stainsOn(game, who).reduce((m, s) => Math.max(m, s.much * (s.liquid.alarming ?? 0.1)), 0);
+
 /** In a few words, or nothing when there is nothing to say. */
 export function upkeepWords(game: Game, u: Upkeep): string {
   const dirt = dirtOf(u);
   const c = conditionOf(u);
-  return [isDamp(game, u) ? 'damp' : '', dirt === 'clean' ? '' : dirt === 'worn' ? 'could do with a wash' : 'dirty', c === 'good' ? '' : c]
+  const on = spotted(game, u).map((s) => s.liquid.label);
+  return [
+    isDamp(game, u) ? 'damp' : '',
+    on.length ? `${on.join(' and ')} on it` : '',
+    dirt === 'clean' ? '' : dirt === 'worn' ? 'could do with a wash' : 'dirty',
+    c === 'good' ? '' : c,
+  ]
     .filter(Boolean)
     .join(', ');
 }
@@ -103,9 +132,9 @@ function change(world: World, who: Id, changes: readonly Change[]): void {
     if (serial) {
       const piece = pieceRecords(world).find((p) => p.serial === serial);
       if (!piece) continue;
-      for (const [k, v] of Object.entries(to) as [keyof Upkeep, number][]) {
-        if (v) piece[k] = v;
-        else delete piece[k];
+      for (const [k, v] of Object.entries(to)) {
+        if (v) Object.assign(piece, { [k]: v });
+        else delete piece[k as keyof Upkeep];
       }
       continue;
     }
@@ -119,7 +148,9 @@ function change(world: World, who: Id, changes: readonly Change[]): void {
     }
     if (Object.keys(rest).length) {
       const all = (c.flags.outfitUpkeep as Outfits | undefined) ?? {};
-      c.flags.outfitUpkeep = { ...all, [id]: { ...all[id], ...rest } } as never;
+      const next = { ...all[id], ...rest } as Partial<Upkeep>;
+      if (!next.stains) delete next.stains;
+      c.flags.outfitUpkeep = { ...all, [id]: next } as never;
     }
   }
 }
@@ -147,7 +178,39 @@ function anHour(game: Game): void {
   );
 }
 
-/** Blood, mud and a torn sleeve. */
+/** Something landed on them. The outermost things catch most of it. */
+function splashed(game: Game, who: Id, liquid: Id, much: number): void {
+  if (!game.world.characters[who]?.isPlayer) return;
+  const slot = (c: Clothing) => garments(game)?.get(c.id)?.slot;
+  const on = clothesOn(game, who).filter((c) => slot(c) !== 'accessory');
+  const coat = on.some((c) => slot(c) === 'outerwear');
+  record(
+    game,
+    who,
+    on.map((c) => {
+      const u = upkeepOf(game, who, c);
+      const under = coat && (slot(c) === 'top' || !slot(c));
+      const was = u.stains?.[liquid]?.much ?? 0;
+      return { ...c, stains: { ...u.stains, [liquid]: { much: tidy(Math.min(1, was + much * (under ? 0.3 : 1))), at: game.world.time } } };
+    }),
+  );
+}
+
+/** People look. Said once in a while, and only where there is somebody to look. */
+const STARE_EVERY = 360;
+function stared(game: Game, who: Id): void {
+  const me = game.player;
+  if (who !== me.id || alarmOf(game, who) < 0.3) return;
+  const last = me.flags.staredAt as number | undefined;
+  if (last !== undefined && game.world.time - last < STARE_EVERY) return;
+  const by = Object.values(game.world.characters).find((c) => c.id !== who && c.location === me.location);
+  if (!by) return;
+  const [worst] = stainsOn(game, who);
+  game.setFlag(who, 'staredAt', game.world.time);
+  game.narrate(game.text('style.stared', { name: game.displayName(who, by.id), what: worst!.liquid.label }), 'warn');
+}
+
+/** Dirt and a torn sleeve. */
 function afterFight(game: Game, who: Id, lost: boolean): void {
   const at = game.world.characters[who];
   if (!at?.isPlayer) return;
@@ -156,7 +219,7 @@ function afterFight(game: Game, who: Id, lost: boolean): void {
     who,
     clothesOn(game, who).map((c) => {
       const u = upkeepOf(game, who, c);
-      return { ...c, dirt: tidy(u.dirt + 24), wear: tidy(Math.min(100, u.wear + (lost ? 14 : 7))) };
+      return { ...c, dirt: tidy(u.dirt + 10), wear: tidy(Math.min(100, u.wear + (lost ? 14 : 7))) };
     }),
   );
 }
@@ -186,9 +249,20 @@ export function changeClothes(game: Game, who: Id, into: () => void): void {
 const washing = (game: Game, who: Id, owned: readonly Id[]) =>
   wardrobeOf(game, who, owned).filter((c) => {
     const u = upkeepOf(game, who, c);
-    return u.dirt > 0 || isDamp(game, u);
+    return u.dirt > 0 || isDamp(game, u) || !!u.stains;
   });
-/** Get everything clean. `dryBy` is when the last of it is dry, if it isn't already. */
+/** What a wash leaves: fresh spots come out, and what has dried in only partly does. A machine is twice as good as hands. */
+function afterWash(game: Game, stains: Stains | undefined, machine: boolean): Stains | null {
+  const left = Object.entries(stains ?? {}).flatMap(([id, s]) => {
+    const l = liquidOf(game, id);
+    if (!l) return [];
+    const set = Math.min(1, Math.max(0, game.world.time - s.at - l.dries) / l.dries);
+    const much = tidy(s.much * l.holds * set * (machine ? 0.5 : 1));
+    return much >= 0.08 ? [[id, { ...s, much }] as const] : [];
+  });
+  return left.length ? Object.fromEntries(left) : null;
+}
+/** Get everything clean. `dryBy` is when the last of it is dry, for clothes that weren't put through a dryer. */
 export function washAll(game: Game, who: Id, owned: readonly Id[], dryBy = 0): void {
   const on = clothesOn(game, who);
   record(
@@ -197,7 +271,8 @@ export function washAll(game: Game, who: Id, owned: readonly Id[], dryBy = 0): v
     washing(game, who, owned).map((c) => {
       const u = upkeepOf(game, who, c);
       const wearing = on.some((o) => o.id === c.id && o.serial === c.serial);
-      return { ...c, dirt: 0, wear: tidy(Math.min(100, u.wear + (u.dirt > 0 ? WASH_WEAR : 0))), damp: wearing ? 0 : dryBy };
+      const wear = tidy(Math.min(100, u.wear + (u.dirt > 0 ? WASH_WEAR : 0)));
+      return { ...c, dirt: 0, wear, damp: wearing ? 0 : dryBy, ...(u.stains ? { stains: afterWash(game, u.stains, !dryBy) } : {}) };
     }),
   );
 }
@@ -217,6 +292,16 @@ export function registerUpkeep(api: ModApi, ownedIds: (game: Game, who: Id) => I
     afterFight(game, who, winner === 'them');
     afterFight(game, foe, winner === 'you');
   });
+  api.on('body.splash', (ev, game) => {
+    const { who, liquid, much } = ev.data as { who: Id; liquid: Id; much: number };
+    splashed(game, who, liquid, much);
+  });
+  api.on('move', (ev, game) => stared(game, (ev.data as { who: Id }).who));
+  api.text('style.stared', [
+    '{name} looks at the {what} on your clothes, then very carefully at something else.',
+    '{name} sees the {what} all over you and takes half a step back.',
+    'The talk stops when you come in. {name} is staring at the {what} on you.',
+  ]);
   const mine = (ctx: ActionCtx) => ownedIds(ctx.game, ctx.actor.id);
   const describe = (ctx: ActionCtx, u: Upkeep) => `It is ${upkeepWords(ctx.game, u) || 'a little worn'}.`;
 
@@ -227,7 +312,10 @@ export function registerUpkeep(api: ModApi, ownedIds: (game: Game, who: Id) => I
     description: 'In the sink, for nothing. What you have on dries by the heater; the rest hangs up overnight.',
     visible: (ctx) => owns(ctx.place, ctx.actor.id) && anythingToWash(ctx.game, ctx.actor.id, mine(ctx)),
     available: (ctx) =>
-      wardrobeOf(ctx.game, ctx.actor.id, mine(ctx)).some((c) => upkeepOf(ctx.game, ctx.actor.id, c).dirt >= WORN / 2) || 'Nothing needs it yet.',
+      wardrobeOf(ctx.game, ctx.actor.id, mine(ctx)).some((c) => {
+        const u = upkeepOf(ctx.game, ctx.actor.id, c);
+        return u.dirt >= WORN / 2 || !!u.stains;
+      }) || 'Nothing needs it yet.',
     minutes: 75,
     perform(ctx) {
       const { game, actor } = ctx;

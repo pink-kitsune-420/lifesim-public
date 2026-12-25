@@ -24,6 +24,7 @@
     figureKeyOf,
     weatherOver,
     asWorn,
+    tintedBySpills,
   } from '@lifesim/bundled';
   import { ADULT_AGE, minuteOfDay, type Place } from '@lifesim/engine';
   import { currentArtStyle } from '../lib/art-style.svelte';
@@ -66,6 +67,7 @@
   import { actPanelInsets } from '../lib/world/act-panel';
   import { ActProps3D } from '../lib/world/act-props-3d';
   import { FightFx3D, FightGear3D, secondHand, type Armed } from '../lib/world/fight-gear';
+  import { Stains3D } from '../lib/world/stain-shapes';
   import { leanOf, type Lean } from '../lib/world/gait-body';
   import { CloseShade, worldLights } from '../lib/world/close-shade';
   import { DistantFigure } from '../lib/world/distant-figure';
@@ -622,7 +624,8 @@
   }
   /** A figure for the world: an anime chibi, or the proportions of the art style. */
   function buildFigure(pal: RigPalette): Rig3DInstance {
-    if (chibiOn && worldMats) return buildChibiRig(asWorn({ ...pal, wet: dampness(pal) }), art.render, { ...worldLook(), lift: worldMats.lift });
+    if (chibiOn && worldMats)
+      return buildChibiRig(asWorn(tintedBySpills({ ...pal, wet: dampness(pal) })), art.render, { ...worldLook(), lift: worldMats.lift });
     return buildProceduralAnimeRig(pal, art.render, { detailPreset: ANATOMY_DETAIL_PRESETS.low });
   }
   /** Short legs: up onto the seat or the bed they're using. */
@@ -670,6 +673,7 @@
   }
   const fightGear = new FightGear3D();
   const fightFx = new FightFx3D();
+  const stains3D = new Stains3D();
   const rain = new Rain3D();
   const snow = new Snow3D();
   let armed: Armed[] = [];
@@ -736,7 +740,7 @@
     rig.root.updateMatrixWorld(true);
   }
   const figureKey = (who: Pick<WorldActorState, 'id' | 'name'>, pal: RigPalette) =>
-    `${actorRigCacheKey(who, pal, activeRenderStyle.id)}|${figureKeyOf(art.render)}|${figure}${chibiOn ? `${dampness(pal)}/${pal.grime ?? 0}/${pal.faded ?? 0}` : ''}`;
+    `${actorRigCacheKey(who, pal, activeRenderStyle.id)}|${figureKeyOf(art.render)}|${figure}${chibiOn ? `${dampness(pal)}/${pal.grime ?? 0}/${pal.faded ?? 0}/${(pal.stains ?? []).map((s) => s.color + s.much)}` : ''}`;
   /** Chibi figures are painted in their colours, so theirs change in three steps. */
   const dampness = (pal: RigPalette) => Math.ceil((pal.wet ?? 0) * 2) / 2;
 
@@ -1677,6 +1681,8 @@
       fightFx.update(worldCtrl.fx.blobs(), (x, z) => worldCtrl!.groundAt(x, z));
       if (worldMats) fightFx.arrows(worldCtrl.getRods(), (x, z) => worldCtrl!.groundAt(x, z), worldMats);
       if (fightFx.group.parent !== scene) scene.add(fightFx.group);
+      stains3D.update(worldCtrl.getStains(), (x, z) => worldCtrl!.groundAt(x, z));
+      if (stains3D.mesh.parent !== scene) scene.add(stains3D.mesh);
       const falling = worldCtrl.isOutside && !worldCtrl.diving && !reducedMotionNow() ? weatherOver(session.game!.world)?.id : undefined;
       rain.update(
         falling === 'rain' ? { x: player.x, y: worldCtrl.groundAt(player.x, player.z), z: player.z } : null,
@@ -1915,6 +1921,7 @@
     actProps3D.clear();
     fightGear.clear();
     fightFx.dispose();
+    stains3D.dispose();
     rain.dispose();
     snow.dispose();
     closeShade.dispose();

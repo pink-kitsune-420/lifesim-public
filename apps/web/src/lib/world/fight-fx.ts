@@ -67,7 +67,6 @@ const LASTS: Record<FxKind, number> = {
 };
 /** Seconds a bolt is on its way before it lands. */
 const FLIES = 0.45;
-const STAINS = 14;
 /** Arrows left standing in things. */
 const STUCK = 30;
 
@@ -92,7 +91,6 @@ const mix = (a: V3, b: V3, k: number): V3 => ({ x: a.x + (b.x - a.x) * k, y: a.y
 
 export class FightFx {
   private list: Fx[] = [];
-  private stains: Blob[] = [];
   private flying: Flying[] = [];
   private stuck: { tip: V3; dir: V3; look: ArrowLook }[] = [];
   private n = 0;
@@ -101,7 +99,6 @@ export class FightFx {
   /** Somewhere else now: nothing of it is left. */
   clear(): void {
     this.list = [];
-    this.stains = [];
     this.flying = [];
     this.stuck = [];
   }
@@ -181,21 +178,6 @@ export class FightFx {
   }
 
   add(kind: FxKind, from: V3, to: V3 = from, tint = '#ffffff', k = 1): void {
-    if (kind === 'blood') {
-      for (let i = 0; i < Math.ceil(k * 3); i++) {
-        const [a, d] = [noise(this.n, i) * Math.PI * 2, 0.1 + noise(this.n, i + 9) * 0.35 * k];
-        this.stains.push({
-          x: from.x + Math.cos(a) * d,
-          y: 0.012,
-          z: from.z + Math.sin(a) * d,
-          r: 0.03 + noise(this.n, i + 5) * 0.05 * k,
-          c: '#7a1620',
-          a: 0.8,
-          flat: true,
-        });
-      }
-      this.stains = this.stains.slice(-STAINS);
-    }
     this.list.push({ kind, from, to, tint, at: this.now, lasts: LASTS[kind], seed: ++this.n, k });
   }
 
@@ -206,7 +188,7 @@ export class FightFx {
 
   /** Everything to show right now. Heights are above the ground under it. */
   blobs(): Blob[] {
-    return [...this.stains, ...this.halos(), ...this.list.flatMap((f) => this.shapeOf(f))];
+    return [...this.halos(), ...this.list.flatMap((f) => this.shapeOf(f))];
   }
 
   private shapeOf(f: Fx): Blob[] {
@@ -227,7 +209,7 @@ export class FightFx {
         spray(6, 2.6, '#ffe9b0', 0.016, 3, true);
         break;
       case 'blood':
-        spray(Math.round(4 + k * 5), 1.5, '#9c1c28', 0.022, 4.9);
+        spray(Math.round(4 + k * 5), 1.5, tint, 0.022, 4.9);
         break;
       case 'dust':
         spray(6, 1.1, '#d8c9a0', 0.05, 1.5);
