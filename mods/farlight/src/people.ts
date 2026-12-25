@@ -35,6 +35,7 @@ const block = (days: number[], from: number, to: number, at: string, doing: stri
 });
 const STATION = 'promenade.homes';
 const TESSEL = 'tessel.homes';
+const LULL = 'lull.homes';
 
 export const RESIDENTS: Resident[] = [
   {
@@ -197,6 +198,72 @@ export const RESIDENTS: Resident[] = [
     ],
     facts: ['he hums when he is working something out', 'he has never been cold, he says, only early'],
   },
+  {
+    id: 'ilka',
+    name: 'Ilka Tarrant',
+    descriptor: 'a wiry woman with a breathing mask pushed up on her forehead and a pencil behind each ear',
+    pronouns: 'she',
+    age: 44,
+    home: LULL,
+    traits: ['hardworking', 'grumpy'],
+    bio: 'Runs the Breath House. Forty masks, forty hooks, and in eleven years nobody left outside.',
+    savings: 210,
+    stats: { 'skill.fitness': 42 },
+    routine: [
+      block(WEEK, hm(7), hm(17), 'shelf.breath', 'counting masks', true),
+      block(WEEK, hm(18), hm(20), 'lull.dusk', 'in the seat that faces the door'),
+    ],
+    facts: ['she counts people under her breath wherever she is', 'she came for a season and missed the ship on purpose'],
+  },
+  {
+    id: 'sill',
+    name: 'Sill',
+    descriptor: 'a grey moth-winged man with a furred collar, who carries his own lamp',
+    pronouns: 'he',
+    age: 38,
+    home: LULL,
+    traits: ['warm', 'bookish'],
+    bio: 'Keeps the Lantern House. Knows which lamp is whose, and what they were like, and what they were like really.',
+    savings: 95,
+    look: { speciesModel: 'moth-fae' },
+    routine: [
+      block(WEEK, hm(9), hm(18), 'lull.lanterns', 'trimming wicks', true),
+      block(WEEK, hm(19), hm(20), 'lull.field', 'listening for a note he heard once'),
+    ],
+    facts: ['he can’t pass a lit window without looking in', 'there is one lamp he never lights himself'],
+    secrets: ['the lamp he doesn’t light is his own'],
+  },
+  {
+    id: 'ombre',
+    name: 'Ombre',
+    descriptor: 'a rose-coloured woman you can very nearly see through',
+    pronouns: 'she',
+    age: 29,
+    home: LULL,
+    traits: ['charming', 'easygoing'],
+    bio: 'Runs the Long Dusk. Turns a darker pink when she is pleased, and has stopped being embarrassed about it.',
+    savings: 130,
+    look: { speciesModel: 'jelly' },
+    routine: [block(WEEK, hm(8), hm(20), 'lull.dusk', 'tuning a kettle', true), block(WEEK, hm(21), hm(22), 'lull.wells', 'up to her chin')],
+    facts: ['you can tell what she had for lunch', 'she tunes her kettles in thirds'],
+  },
+  {
+    id: 'tace',
+    name: 'Tace',
+    descriptor: 'a long green-scaled person in a leather apron, with burns they’re proud of',
+    pronouns: 'they',
+    age: 51,
+    home: LULL,
+    traits: ['hardworking', 'curious'],
+    bio: 'Blows glass. Came for the sand, stayed for the sand, and will tell you about the sand.',
+    savings: 160,
+    look: { speciesModel: 'lizardfolk-reptilian' },
+    routine: [
+      block(MON_SAT, hm(9), hm(19), 'lull.furnace', 'turning something orange on the end of a pipe', true),
+      block(WEEK, hm(20), hm(21, 30), 'lull.dusk', 'sitting as near the stove as the stove allows'),
+    ],
+    facts: ['they made every window in Lull', 'they’re only ever warm at work'],
+  },
 ];
 
 export const TIES: [string, string, number, number, number][] = [
@@ -213,6 +280,14 @@ export const TIES: [string, string, number, number, number][] = [
   ['renn', 'quill', 55, 50, 0],
   ['renn', 'juno', 30, 45, 0],
   ['quill', 'moss', 50, 55, 0],
+  ['ilka', 'odile', 45, 55, 5],
+  ['ilka', 'brannock', 40, 30, 20],
+  ['ilka', 'ombre', 60, 50, 5],
+  ['sill', 'ombre', 65, 70, 0],
+  ['sill', 'quill', 30, 45, 0],
+  ['sill', 'ilka', 55, 50, 0],
+  ['tace', 'ombre', 60, 55, 5],
+  ['tace', 'sill', 50, 45, 5],
 ];
 
 export const SKILLS = [
@@ -262,6 +337,16 @@ export const JOBS: JobDef[] = [
     hiring: 0.8,
     description: 'Renn watches six. You watch three. Nobody blinks.',
   },
+  {
+    id: 'farlight.glass',
+    title: 'Hand at the furnace',
+    placeId: 'lull.furnace',
+    wagePerHour: 15,
+    shifts: [{ days: MON_SAT, from: hm(10), to: hm(15) }],
+    skill: 'skill.dockwork',
+    hiring: 0.85,
+    description: 'Fetch sand, hold the pipe, don’t sneeze. Bring a breather for the walk.',
+  },
 ];
 
 const food = (id: string, label: string, price: number, minutes: number, fill: number, tags: string[], description?: string): ItemDef => ({
@@ -302,6 +387,29 @@ export const ITEMS: ItemDef[] = [
     minutes: 30,
     effects: { stats: { 'need.fun': 14, 'need.social': 6 } },
   },
+  food('cap-roast', 'Cap roast', 8, 25, 48, ['served', 'sold:cafe']),
+  {
+    id: 'glass-tea',
+    label: 'Glass tea',
+    price: 4,
+    tags: ['served', 'sold:cafe'],
+    minutes: 15,
+    effects: { stats: { 'need.fun': 8, 'need.energy': 4 } },
+  },
+  {
+    id: 'sweetreed',
+    label: 'Bundle of sweetreed',
+    price: 3,
+    tags: ['animal-feed', 'sold:groceries'],
+    description: 'Blue at the root and sugary all the way up. Anything with six legs will follow you home for it.',
+  },
+  {
+    id: 'tuftwool',
+    label: 'Tuftwool',
+    price: 9,
+    tags: ['material', 'material:cloth'],
+    description: 'Warm, weightless, and still very slightly lit.',
+  },
   {
     id: 'late-letter',
     label: 'An undelivered letter',
@@ -338,6 +446,20 @@ export const SERVED_TEXT: Record<string, string[]> = {
     'You drink it slowly, because everybody else is.',
     'Red, sharp, and then very calm.',
     'The second cup is better, and free.',
+  ],
+  'cap-roast': [
+    'Sliced from a cap older than the town, and basted in something bright.',
+    'It tastes like the brown edges of everything good.',
+    'You’re given a very sharp knife and no advice.',
+    'There’s a glow left on the plate afterwards. You’re told that’s the gravy.',
+    'Ombre watches your face while you try it, and then goes away satisfied.',
+  ],
+  'glass-tea': [
+    'You can see all the way through it, and it tastes of smoke.',
+    'The cup rings when you put it down, so you keep putting it down.',
+    'Hot enough that you hold it for ten minutes before you drink any.',
+    'It’s a clear, plain, evening sort of taste.',
+    'A second cup arrives before you’ve asked, a semitone lower.',
   ],
   'long-orbit': [
     'Blue at the top, gold at the bottom, and it takes its time.',
@@ -393,7 +515,16 @@ export const WANTS: WantDef[] = [
   },
 ];
 
-export const ANIMALS: AnimalSeed[] = [{ id: 'farlight.ballast', kind: 'dog', name: 'Ballast', coat: 'golden', home: 'docks.yard', owner: 'odile' }];
+export const ANIMALS: AnimalSeed[] = [
+  { id: 'farlight.ballast', kind: 'dog', name: 'Ballast', coat: 'golden', home: 'docks.yard', owner: 'odile' },
+  { id: 'oriel.thrum', kind: 'lope', name: 'Thrum', coat: 'teal', home: 'tessel.terrace', owner: 'ashka' },
+  { id: 'oriel.sorry', kind: 'lope', name: 'Sorry', coat: 'copper', home: 'tessel.terrace', owner: 'ashka' },
+  { id: 'oriel.pudding', kind: 'tuft', name: 'Pudding', coat: 'cream', home: 'tessel.terrace', owner: 'renn' },
+  { id: 'oriel.second-pudding', kind: 'tuft', name: 'Second Pudding', coat: 'lilac', home: 'tessel.terrace', owner: 'renn' },
+  { id: 'oriel.gravel', kind: 'tuft', name: 'Gravel', coat: 'slate', home: 'tessel.terrace', owner: 'renn' },
+  // Nobody's yet.
+  { id: 'oriel.comma', kind: 'nib', name: 'Comma', coat: 'dusk', home: 'tessel.low-lamp' },
+];
 
 const table = (turn: string, answer: string, explain: string) => ({ 'table.turn': [turn], 'table.answer': [answer], 'table.explain': [explain] });
 export const VOICES: VoiceSheet[] = [
@@ -486,5 +617,48 @@ export const VOICES: VoiceSheet[] = [
     opinions: { sefa: 'clever hands, both of them', ashka: 'you set her arm when she was six, and she bit you' },
     samples: ['In you get. We’ll talk about it when you’re warm.', 'Now this was before the ferry had a bottom.'],
     lines: table('Mmm. {Fact}. So it is.', '{Fact}. There was a song about it.', '{Fact}. No rush. There. No rush.'),
+  },
+  {
+    id: 'ilka',
+    style: 'Clipped and practical; numbers first, kindness second, both every time.',
+    likes: ['a full rack', 'people who sign out', 'boots with a grip'],
+    dislikes: ['heroes', '“I’ll only be a minute”'],
+    topics: ['who is out', 'filters', 'the wind'],
+    opinions: { odile: 'she tells you who’s coming; you tell her who got there', brannock: 'sells good seals and terrible advice' },
+    samples: ['Mask. Strap. Pull it. No, pull it. Good. Off you go.', 'That’s forty. That’s forty. All right. Now I’ll have a drink.'],
+    lines: table('Right. {Fact}. Written down.', '{Fact}. Counted it twice.', '{Fact}. Strap first. Always strap first.'),
+  },
+  {
+    id: 'sill',
+    style: 'Hushed and fond; talks about the dead as if they’d just stepped out for bread.',
+    likes: ['lamps', 'long stories', 'open windows'],
+    dislikes: ['draughts near a flame', 'being called spooky'],
+    topics: ['whose lamp is whose', 'the field when it sings', 'what light does to people'],
+    opinions: {
+      ombre: 'glows when she laughs; you’ve never told her you noticed',
+      quill: 'wrote to ask what’s past the shelf, and you wrote back nine pages',
+    },
+    samples: ['That one’s Oda. She cheated at cards. Beautifully.', 'Come in, come in. Mind the light. It minds you.'],
+    lines: table('Ah. {Fact}. I’ll keep that.', '{Fact}. It’s in one of the little books.', '{Fact}. Closer. There, now you see it.'),
+  },
+  {
+    id: 'ombre',
+    style: 'Bubbly, musical and frank; can’t hide a feeling, so doesn’t try.',
+    likes: ['harmony', 'visitors', 'hot stones'],
+    dislikes: ['salt', 'being stared through'],
+    topics: ['kettles', 'who’s sweet on whom', 'what evening tastes of'],
+    opinions: { sill: 'he brings his own lamp to a lit room, bless him', tace: 'you keep them the seat by the stove' },
+    samples: ['Oh, now I’ve gone pink. Well, that’s your answer, isn’t it?', 'Sit in the middle! Everybody’s shy of the middle.'],
+    lines: table('Ooh, {fact}! Lovely.', '{Fact}. It’s got a tune to it, that.', '{Fact}. Listen for it. There!'),
+  },
+  {
+    id: 'tace',
+    style: 'Dry, slow and exact; long pauses, usually because something is hot.',
+    likes: ['sand', 'a steady hand', 'heat'],
+    dislikes: ['the cold, meaning all of it', 'fingerprints'],
+    topics: ['sand', 'what glass remembers', 'windows'],
+    opinions: { ombre: 'breaks a cup a week, and you make her two', ilka: 'the only other person here who checks things' },
+    samples: ['Wait. … Wait. … There. What were you saying?', 'It isn’t a mistake. It’s a vase with opinions.'],
+    lines: table('Hm. {Fact}. Good.', '{Fact}. The glass knew that already.', '{Fact}. Turn it. Keep turning it.'),
   },
 ];

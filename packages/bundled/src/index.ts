@@ -1054,6 +1054,9 @@ export {
   whyNoWayOut,
   type Ground,
   type GroundSky,
+  type GroundLand,
+  airAround,
+  airSupplyOf,
 } from '@lifesim/mod-core-life';
 export {
   defaultRoomForFurniture,

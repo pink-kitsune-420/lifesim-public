@@ -24,7 +24,7 @@ interface Small {
   up: number;
   yaw: number;
   /** What it does now, and for how much longer. */
-  doing: 'still' | 'peck' | 'hop' | 'flee' | 'climb' | 'land' | 'gone';
+  doing: 'still' | 'peck' | 'hop' | 'flee' | 'climb' | 'land' | 'hide' | 'float' | 'gone';
   left: number;
   to: Point;
   t: number;
@@ -32,6 +32,19 @@ interface Small {
   tree?: Point;
 }
 
+/** How each kind lives: in flocks that fly up, by a tree it can climb, under a shell, or adrift on the air. */
+type Way = 'flock' | 'climber' | 'hider' | 'drifter';
+const WAYS: Partial<Record<SmallCreature, { way: Way; flock?: number; nights?: boolean }>> = {
+  pigeon: { way: 'flock', flock: 3 },
+  sparrow: { way: 'flock', flock: 3 },
+  crow: { way: 'flock', flock: 1 },
+  squirrel: { way: 'climber' },
+  flitter: { way: 'flock', flock: 2 },
+  skitter: { way: 'climber' },
+  drift: { way: 'drifter', nights: true },
+  dustwing: { way: 'flock', flock: 2, nights: true },
+  shellback: { way: 'hider', nights: true },
+};
 const flockOf = (s: Small) => s.id.replace(/#.*/, '');
 const NEAR = 42;
 const MOST = 20;
@@ -94,11 +107,12 @@ export class Wildlife {
         this.small.delete(id);
         if (s.doing === 'gone') this.away.set(id.replace(/#.*/, ''), this.t + 45);
       }
-    // Asleep somewhere out of sight.
-    if (hour < 6 || hour >= 20) return;
     for (const c of open.near(me.x, me.z, NEAR)) {
       const { flocks, trees } = this.spotsOf(c);
-      const kind: SmallCreature = c.old ? 'sparrow' : c.town ? 'pigeon' : 'crow';
+      // By night most are asleep somewhere out of sight.
+      const night = hour < 6 || hour >= 20;
+      const about = (way: Way) =>
+        c.wild.map((k) => ({ kind: k as SmallCreature, ...WAYS[k as SmallCreature]! })).filter((k) => k.way === way && (!night || k.nights));
       const add = (group: string, i: number, what: SmallCreature, at: Point, spread: number, tree?: Point) => {
         const id = `${group}#${i}`;
         if (this.small.size >= MOST || this.small.has(id)) return;
@@ -106,7 +120,8 @@ export class Wildlife {
         const a = ((h % 360) * Math.PI) / 180;
         const r = 0.5 + (((h >>> 9) % 100) / 100) * spread;
         const p = { x: at.x + Math.sin(a) * r, z: at.z + Math.cos(a) * r };
-        if (open.blocked(p.x, p.z, 0.12)) return;
+        const floats = WAYS[what]!.way === 'drifter';
+        if (!floats && open.blocked(p.x, p.z, 0.12)) return;
         const bird: Small = {
           id,
           kind: what,
@@ -120,7 +135,8 @@ export class Wildlife {
           home: at,
           ...(tree ? { tree } : {}),
         };
-        if (!this.first && !tree) {
+        if (floats) Object.assign(bird, { doing: 'float', up: 1.1 + (h % 17) / 10 });
+        else if (!this.first && !tree) {
           // Coming in from over the rooftops.
           const from = a * 0.2 + (hashText(id.replace(/#.*/, '')) % 6);
           Object.assign(bird, { doing: 'land', up: 6 + (h % 3), x: p.x + Math.sin(from) * 7, z: p.z + Math.cos(from) * 7, yaw: from + Math.PI });
@@ -131,14 +147,26 @@ export class Wildlife {
         const d = Math.hypot(p.x - me.x, p.z - me.z);
         return d < NEAR && d > 4.5 && (this.away.get(group) ?? 0) < this.t;
       };
+      const flying = about('flock')[0];
       flocks.forEach((p, n) => {
         const group = `b:${c.key}:${n}`;
-        if (here(group, p)) for (let i = 0; i < 3 + (hashText(group) % 4) - (kind === 'crow' ? 2 : 0); i++) add(group, i, kind, p, 1.2);
+        if (flying && here(group, p)) for (let i = 0; i < flying.flock! + (hashText(group) % 4); i++) add(group, i, flying.kind, p, 1.2);
       });
+      for (const { kind } of about('drifter'))
+        [...trees, ...flocks].slice(0, 9).forEach((p, n) => {
+          const group = `d:${c.key}:${n}`;
+          if (here(group, p)) for (let i = 0; i < 1 + (hashText(group) % 3); i++) add(group, i, kind, p, 3.4);
+        });
+      for (const { kind } of about('hider'))
+        flocks.forEach((p, n) => {
+          const group = `h:${c.key}:${n}`;
+          if (n % 2 === 0 && here(group, p) && (this.first || Math.hypot(p.x - me.x, p.z - me.z) > 16)) add(group, 0, kind, p, 2.6, p);
+        });
+      const climbing = about('climber')[0];
       trees.forEach((p, n) => {
         const group = `s:${c.key}:${n}`;
         // Out of sight, or there from the start: a squirrel can't drop from the sky.
-        if (here(group, p) && (this.first || Math.hypot(p.x - me.x, p.z - me.z) > 16)) add(group, 0, 'squirrel', p, 1.6, p);
+        if (climbing && here(group, p) && (this.first || Math.hypot(p.x - me.x, p.z - me.z) > 16)) add(group, 0, climbing.kind, p, 1.6, p);
       });
     }
     this.first = false;
@@ -147,8 +175,12 @@ export class Wildlife {
   /** A bang: everything on the ground within so many metres goes up at once, away from it. */
   startle(at: Point, within: number): void {
     for (const s of this.small.values()) {
-      if (s.doing === 'flee' || s.doing === 'climb' || s.doing === 'gone' || Math.hypot(s.x - at.x, s.z - at.z) > within) continue;
+      if (['flee', 'climb', 'gone', 'float', 'hide'].includes(s.doing) || Math.hypot(s.x - at.x, s.z - at.z) > within) continue;
       const off = Math.atan2(s.x - at.x, s.z - at.z) + (this.random() - 0.5) * 1.2;
+      if (WAYS[s.kind]!.way === 'hider') {
+        Object.assign(s, { doing: 'hide', left: 6 });
+        continue;
+      }
       Object.assign(s, { doing: 'flee', left: 4, yaw: off });
       if (s.tree) s.to = { x: s.tree.x + Math.sin(off) * 0.24, z: s.tree.z + Math.cos(off) * 0.24 };
     }
@@ -164,7 +196,21 @@ export class Wildlife {
     for (const s of this.small.values()) {
       s.t += dt;
       s.left -= dt;
-      const bold = s.kind === 'squirrel' ? 3.6 : 2.3;
+      const { way } = WAYS[s.kind]!;
+      const bold = way === 'climber' ? 3.6 : way === 'hider' ? 1.5 : 2.3;
+      if (s.doing === 'float') {
+        this.float(s, dt, me);
+        continue;
+      }
+      if (way === 'hider') {
+        // It doesn't run. It waits until you have gone.
+        const near = Math.hypot(me.x - s.x, me.z - s.z) < bold + Math.min(1.5, me.speed * 0.4);
+        if (near) Object.assign(s, { doing: 'hide', left: 2.5 });
+        if (s.doing === 'hide') {
+          if (s.left <= 0) Object.assign(s, { doing: 'still', left: 1 });
+          continue;
+        }
+      }
       if (s.doing !== 'flee' && s.doing !== 'climb' && s.doing !== 'gone') {
         const scare = [{ ...me, r: bold + Math.min(3, me.speed * 0.6) }, ...others.map((o) => ({ ...o, r: o.r ?? bold * 0.6 }))].find(
           (o) => Math.hypot(o.x - s.x, o.z - s.z) < o.r,
@@ -201,7 +247,7 @@ export class Wildlife {
       if (s.doing === 'flee' || s.doing === 'hop') {
         const [dx, dz] = [s.to.x - s.x, s.to.z - s.z];
         const d = Math.hypot(dx, dz);
-        const v = s.doing === 'flee' ? 5.4 : s.kind === 'squirrel' ? 1.7 : 0.75;
+        const v = s.doing === 'flee' ? 5.4 : way === 'climber' ? 1.7 : way === 'hider' ? 0.12 : 0.75;
         if (d > 0.04) s.yaw = Math.atan2(dx, dz);
         const go = Math.min(d, v * dt);
         if (d > 1e-4) {
@@ -231,20 +277,36 @@ export class Wildlife {
     }
   }
 
+  /** On the air: round and round its own patch, and slowly out of the way of anyone. */
+  private float(s: Small, dt: number, me: Point): void {
+    const h = hashText(s.id);
+    const a = s.t * (0.05 + (h % 7) / 120) + (h % 63) / 10;
+    const r = 1.4 + (h % 23) / 10;
+    let [x, z] = [s.home.x + Math.sin(a) * r, s.home.z + Math.cos(a * 0.8) * r];
+    const off = Math.hypot(s.x - me.x, s.z - me.z);
+    const shy = Math.max(0, 1 - off / 3.2);
+    if (shy && off > 0.01) [x, z] = [s.x + ((s.x - me.x) / off) * 2, s.z + ((s.z - me.z) / off) * 2];
+    const go = 1 - Math.exp(-dt * (0.35 + shy));
+    s.x += (x - s.x) * go;
+    s.z += (z - s.z) * go;
+    s.up += (1.1 + ((h >>> 5) % 17) / 10 + Math.sin(s.t * 0.5) * 0.3 + shy * 1.4 - s.up) * go;
+  }
+
   list(): Creature[] {
     const out: Creature[] = [];
     for (const s of this.small.values()) {
       if (s.doing === 'gone') continue;
       const moving = s.doing === 'hop' || (s.doing === 'flee' && !!s.tree);
       const flying = !s.tree && (s.doing === 'flee' || s.doing === 'land');
-      const peck = s.doing === 'peck' ? Math.max(0, Math.sin(s.t * 9)) : 0;
+      const crawls = WAYS[s.kind]!.way === 'hider';
+      const peck = s.doing === 'hide' ? 1 : s.doing === 'peck' && !crawls ? Math.max(0, Math.sin(s.t * 9)) : 0;
       out.push({
         id: s.id,
         x: s.x,
-        up: s.up + (moving ? Math.abs(Math.sin(s.t * (s.tree ? 13 : 11))) * (s.tree ? 0.05 : 0.03) : 0),
+        up: s.up + (moving && !crawls ? Math.abs(Math.sin(s.t * (s.tree ? 13 : 11))) * (s.tree ? 0.05 : 0.03) : 0),
         z: s.z,
         yawRad: s.yaw,
-        shape: smallShape(s.kind, { up: flying || s.doing === 'climb' || (moving && s.tree) ? 1 : 0, t: s.t, peck }),
+        shape: smallShape(s.kind, { up: flying || s.doing === 'climb' || (moving && s.tree) || s.doing === 'float' ? 1 : 0, t: s.t, peck }),
       });
     }
     return out;

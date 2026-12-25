@@ -13,7 +13,7 @@ import {
   type Place,
   type World,
 } from '@lifesim/engine';
-import { groundOfDistrict, groundsOf, joined, MONEY, pay } from '@lifesim/mod-core-life';
+import { airSupplyOf, badAirOf, groundAt, groundOfDistrict, groundsOf, joined, MONEY, pay } from '@lifesim/mod-core-life';
 
 /** A place that can cross from one ground to another. Register with `api.registry<ShipDef>('ships')`. */
 export interface ShipDef {
@@ -219,6 +219,31 @@ export const spacecraft: ModDefinition = {
         // At lightspeed setting off is most of it: there is no waiting about.
         if (driveOf(g) === 'lightspeed') land(g, voyageOf(g.world, ctx.place.id)!);
         g.remember(ctx.actor.id, [], `Took ${ctx.place.name} out from ${go.from.label}.`, { kind: 'event', salience: 3 });
+      },
+    });
+    api.item({
+      id: 'breather',
+      label: 'Breather',
+      price: 14,
+      tags: ['air:thin', 'sold:workshop'],
+      description: 'A mask, a strap and a small tin of better air. For thin places, not for no air at all.',
+    });
+    // Nobody is sent out of a port without one.
+    api.action({
+      id: 'spacecraft.breather',
+      label: 'Take a breather from the rack',
+      category: 'Travel',
+      primary: true,
+      description: 'It costs nothing. They would much rather have you back.',
+      visible: (ctx) => !!ctx.actor.isPlayer && ctx.place.tags.includes('breathers') && !ctx.actor.inventory.breather,
+      available(ctx) {
+        const air = badAirOf(groundAt(ctx.game.world, ctx.place.id));
+        return air && airSupplyOf(ctx.game, ctx.actor.id, air) ? 'You can breathe well enough out there already.' : true;
+      },
+      minutes: 5,
+      perform(ctx) {
+        ctx.game.give(ctx.actor.id, 'breather', 1);
+        ctx.game.narrate('You pull the strap until it’s snug, then once more. The air in it tastes of tin and mint.', 'good');
       },
     });
     api.action({

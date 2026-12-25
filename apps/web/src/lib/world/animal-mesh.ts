@@ -3,6 +3,8 @@ import type { AnimalShape } from './animal-body';
 import type { WorldMaterials } from './prop-mesh';
 
 const ROUND = 9;
+/** How much brighter a light of its own is than the same colour lit by the sky, so that it still shows at night. */
+const GLOW = 2.6;
 const hues = new Map<string, THREE.Color>();
 const hue = (hex: string) => {
   let c = hues.get(hex);
@@ -127,7 +129,7 @@ export class AnimalMesh {
     const idx: number[] = [];
     let at = 0;
     shape.tubes.forEach((t, k) => {
-      const c = hue(this.mats.hue(t.c));
+      const c = t.glow ? hue(this.mats.hue(t.c)).clone().multiplyScalar(GLOW) : hue(this.mats.hue(t.c));
       for (let p = 0; p < rows[k]! * ROUND; p++) c.toArray(col, (at + p) * 3);
       for (let r = 0; r + 1 < rows[k]!; r++)
         for (let n = 0; n < ROUND; n++) {

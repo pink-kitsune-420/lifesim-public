@@ -10,8 +10,29 @@ export interface GroundSky {
   low?: string;
   /** How much the sun and the weather change it: 0 in space, 1 under an ordinary sky. */
   day?: number;
+  /** How bright it is where the sun never moves, 0 to 1. */
+  light?: number;
   /** Something large hanging in it. */
   globes?: { color: string; size: number; way: number; up: number; ring?: string }[];
+}
+
+/** What grows, stands and lives on a ground that isn't like Earth. Anything left out is as it is on Oriel. */
+export interface GroundLand {
+  /** What colour the grass is, or whatever lies there instead. */
+  grass?: string;
+  leaves?: readonly string[];
+  stem?: string;
+  /** Leaves of the other sort. */
+  copper?: string;
+  /** Things that shine by themselves. */
+  lights?: readonly string[];
+  /** The shape of what stands where trees would: shelves of leaf, or caps on stalks among blades of glass. */
+  grows?: 'shelves' | 'caps';
+  /** How people build: a drum under a leaf, or a coil of shells. */
+  builds?: 'drums' | 'shells';
+  walls?: readonly string[];
+  /** Small wild creatures, by the names the views know: flitter, skitter, drift, dustwing, shellback. */
+  wild?: readonly string[];
 }
 
 export interface Ground {
@@ -22,6 +43,9 @@ export interface Ground {
   kit?: string;
   /** What there is to breathe outdoors. `kept` is held in under a roof or a dome. */
   air?: 'open' | 'kept' | 'thin' | 'none';
+  /** Kinds of body, by species id, that were made for its air and need no help with it. */
+  natives?: readonly string[];
+  land?: GroundLand;
   /** Nothing to stand on past the edge of its districts. */
   adrift?: boolean;
   /** Weight, against what people are used to. */

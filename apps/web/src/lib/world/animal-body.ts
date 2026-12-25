@@ -1,3 +1,5 @@
+import { alienShape, ALIEN_SIZE, ALIEN_STRIDE, isAlien, type AlienBody } from './alien-animals';
+import { joint, lerp, mix, on, step } from './animal-limbs';
 import { shade } from './prop-parts';
 
 /**
@@ -13,6 +15,8 @@ export interface Tube {
   c: string;
   /** Lies against another shape: no outline of its own where they meet. */
   soft?: boolean;
+  /** Gives off light of its own. */
+  glow?: boolean;
 }
 /** A patch of another colour lying on a surface, seen only from the side it faces. */
 export interface Mark {
@@ -55,8 +59,8 @@ export interface AnimalPose {
 }
 export const STILL: AnimalPose = { stride: 0, pace: 0, graze: 0, sit: 0, lie: 0, look: 0, tail: 0, breath: 0 };
 
-export type AnimalBody = 'dog' | 'horse' | 'cow' | 'sheep' | 'hen';
-type FourLegged = Exclude<AnimalBody, 'hen'>;
+export type AnimalBody = 'dog' | 'horse' | 'cow' | 'sheep' | 'hen' | AlienBody;
+type FourLegged = Exclude<AnimalBody, 'hen' | AlienBody>;
 
 interface Build {
   /** Height of the back over the front and hind legs, and where along the body each pair stands. */
@@ -137,7 +141,7 @@ const BUILDS: Record<FourLegged, Build> = {
 const HEN_STRIDE = [0.34, 0.8] as const;
 /** How far one stride carries it. */
 export const strideOf = (body: AnimalBody, pace: number): number => {
-  const [walk, run] = body === 'hen' ? HEN_STRIDE : BUILDS[body].stride;
+  const [walk, run] = body === 'hen' ? HEN_STRIDE : isAlien(body) ? ALIEN_STRIDE[body] : BUILDS[body].stride;
   return pace <= 1 ? walk : walk + (run - walk) * Math.min(1, pace - 1);
 };
 
@@ -148,6 +152,7 @@ export const ANIMAL_SIZE: Record<AnimalBody, { w: number; h: number; d: number }
   sheep: { w: 0.56, h: 0.98, d: 1.15 },
   dog: { w: 0.26, h: 0.78, d: 0.95 },
   hen: { w: 0.24, h: 0.44, d: 0.44 },
+  ...ALIEN_SIZE,
 };
 /** Where a rider's seat is on its back. */
 export const SADDLE = { y: 1.52, z: -0.02 } as const;
@@ -190,31 +195,6 @@ const COATS: Record<FourLegged, Record<string, Coat>> = {
     collie: { body: '#38343a', nose: '#1d1b1e', hair: '#38343a', hoof: '#f1ece2', under: '#f1ece2', blaze: '#f1ece2' },
   },
 };
-
-const lerp = (a: number, b: number, k: number) => a + (b - a) * k;
-const mix = (a: V3, b: V3, k: number): V3 => [lerp(a[0], b[0], k), lerp(a[1], b[1], k), lerp(a[2], b[2], k)];
-const on = (p: V3, r: number) => [p[0], p[1], p[2], r] as const;
-
-/** The joint between two bones of these lengths, bending toward +z when `bend` is 1. */
-function joint(a: V3, b: V3, la: number, lb: number, bend: 1 | -1): V3 {
-  const dy = b[1] - a[1];
-  const dz = b[2] - a[2];
-  const d = Math.max(1e-4, Math.min(la + lb - 1e-4, Math.hypot(dy, dz)));
-  const along = (la * la - lb * lb + d * d) / (2 * d);
-  const off = Math.sqrt(Math.max(0, la * la - along * along)) * bend;
-  const [uy, uz] = [dy / d, dz / d];
-  // Square to the leg, toward the front.
-  return [lerp(a[0], b[0], la / (la + lb)), a[1] + uy * along + uz * off, a[2] + uz * along - uy * off];
-}
-
-/** Where a foot is in its step: back along the ground, then up and forward. */
-function step(phase: number, down: number): { z: number; y: number } {
-  const p = ((phase % 1) + 1) % 1;
-  if (p < down) return { z: 0.5 - p / down, y: 0 };
-  const t = (p - down) / (1 - down);
-  const ease = t * t * (3 - 2 * t);
-  return { z: -0.5 + ease, y: Math.sin(t * Math.PI) };
-}
 
 /** When each foot lands: walking goes round the corners, running gathers and stretches. */
 const WALK = { lh: 0, lf: 0.25, rh: 0.5, rf: 0.75 };
@@ -288,6 +268,7 @@ function henShape(coatId: string, pose: AnimalPose): AnimalShape {
 
 export function animalShape(body: AnimalBody, coatId: string, pose: AnimalPose): AnimalShape {
   if (body === 'hen') return henShape(coatId, pose);
+  if (isAlien(body)) return alienShape(body, coatId, pose);
   const b = BUILDS[body];
   const coat = COATS[body][coatId] ?? Object.values(COATS[body])[0]!;
   const tubes: Tube[] = [];

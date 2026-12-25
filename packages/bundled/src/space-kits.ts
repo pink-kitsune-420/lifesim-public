@@ -193,7 +193,7 @@ const grown = (): DistrictPlan => ({
   ],
   kept: {
     park: { x: 256, y: 312, w: 78, h: 66, front: 'north' },
-    farm: { x: 460, y: 440, w: 90, h: 100, front: 'north' },
+    pasture: { x: 460, y: 440, w: 90, h: 100, front: 'north' },
   },
   clear: [
     { x: 256, y: 206, w: 74, h: 74 },
@@ -228,12 +228,70 @@ const grown = (): DistrictPlan => ({
   house: { w: [22, 30], h: [20, 26], floors: [1, 2], gap: [7, 20], setback: 7 },
 });
 
+/** A town in a dip, out of the wind: one street through it, and a field of glass at the foot. */
+const hollow = (): DistrictPlan => {
+  const blocks: BuildingRow['spans'] = [
+    [60, 130 - T - 3],
+    [130 + T + 3, 382 - T - 3],
+    [382 + T + 3, 452],
+  ];
+  return {
+    open: { n: false, e: true, s: false, w: true },
+    roads: [
+      ew('dirt-road', 226, 0, 512, 'The Hollow'),
+      ew('trail', 128, 130, 382),
+      ew('trail', 356, 130, 382),
+      ns('trail', 130, 128, 356),
+      ns('trail', 382, 128, 356),
+    ],
+    rows: [
+      north('dirt-road', 226, blocks),
+      south('dirt-road', 226, blocks),
+      { houses: true, ...north('trail', 128, [[136, 376]]) },
+      {
+        houses: true,
+        ...south('trail', 356, [
+          [60, 150],
+          [362, 452],
+        ]),
+      },
+    ],
+    kept: { park: { x: 256, y: 356 + T + 4 + 38, w: 150, h: 74, front: 'north' } },
+    clear: [
+      { x: 256, y: 226, w: 512, h: 2 * D },
+      { x: 130, y: 242, w: 2 * T + 1, h: 232 },
+      { x: 382, y: 242, w: 2 * T + 1, h: 232 },
+    ],
+    landmarks: [
+      ...[84, 172, 214, 298, 340, 428].map((x, i) => thing('glow-pod', x, 226 + (i % 2 ? 1 : -1) * (D + 2))),
+      thing('spire', 40, 60),
+      thing('spire', 58, 74),
+      thing('spire', 470, 90),
+      thing('spire', 452, 452),
+      thing('spire', 476, 440),
+      thing('spire', 62, 440),
+      ...(
+        [
+          [40, 160, 20],
+          [472, 330, 22],
+          [90, 60, 26],
+          [330, 56, 22],
+          [430, 400, 18],
+          [100, 430, 24],
+        ] as const
+      ).map(([x, y, r]) => ({ id: `caps-${x}`, kind: 'grove' as const, x, y, r })),
+    ],
+    venue: { w: 34, h: 26 },
+    house: { w: [22, 30], h: [20, 25], floors: [1, 2], gap: [6, 16], setback: 5 },
+  };
+};
+
 export const OTHERWORLD: PlannedKit = {
   id: 'otherworld',
   label: 'Another planet',
   countryRoad: 'dirt-road',
   roadName: 'Old way',
   traffic: false,
-  plans: { landing: landing(), 'grown-town': grown() },
+  plans: { landing: landing(), 'grown-town': grown(), hollow: hollow() },
   usual: 'grown-town',
 };

@@ -5,7 +5,7 @@ export interface AnimalKind {
   id: Id;
   label: string;
   /** The body the views draw: one of the built-in shapes. */
-  body: 'dog' | 'horse' | 'cow' | 'sheep' | 'hen';
+  body: 'dog' | 'horse' | 'cow' | 'sheep' | 'hen' | 'lope' | 'tuft' | 'nib';
   /** Coats to choose from, by the names the views know. */
   coats: readonly string[];
   /** Hours a full belly lasts. */

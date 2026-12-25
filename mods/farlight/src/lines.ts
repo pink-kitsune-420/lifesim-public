@@ -23,6 +23,13 @@ const LINES: Record<string, string[]> = {
     'The engines murmur. You catch yourself murmuring back.',
     'You find the planet with your thumb, and cover it, and uncover it.',
   ],
+  'core-life.wait.nothing.nacre': [
+    'The sun sits on the edge of the world. It hasn’t moved. You check again.',
+    'A shellback crosses the path. It takes a while, and you both see it through.',
+    'Something soft and winged settles on the lamp, and the light goes pink.',
+    'The glass sings one note, a long way up, and lets it go.',
+    'Your breath comes out as a small cloud, and thinks about falling as snow.',
+  ],
   'core-life.evening.rest.farlight': [
     'You put your feet up on the bolted bench. The rug has moved again.',
     'The kettle clicks off. Pip looks pleased.',
@@ -44,6 +51,12 @@ const LINES: Record<string, string[]> = {
     'You’re a little light here. Every step goes slightly further than you meant.',
     'Both moons are up, thin as nail parings, in broad daylight.',
     'Something sings from the copper trees, stops when you do, and starts again when you go.',
+  ],
+  'core-life.walk.day.park.nacre': [
+    'You walk between blades of glass, and see yourself in every one, going the other way.',
+    'You weigh about half what you’re used to. You try one long step, and then a longer one.',
+    'A drift goes by at head height, lit up like a paper lantern, on no particular errand.',
+    'You hum to see what happens. The field gives it back a third higher.',
   ],
 };
 

@@ -11,7 +11,7 @@ import { METRES_PER_UNIT, WORLD_CHUNK_SIZE } from './land';
 import { addMoorings, addSunken } from './waterside';
 import { ROAD_KINDS, roadWidth, type RoadKindId } from './roads';
 import { districtKitOf, isPlanned, settleDistrict, WORLD_KITS, type PlannedKit, type PlotSpace, type WorldKit, type WorldKitId } from './world-kits';
-import { groundsOf, savedTownPlan, WILD_PLACE, type Ground, type SavedPlot, type SavedTownPlan } from '@lifesim/mod-core-life';
+import { groundsOf, savedTownPlan, WILD_PLACE, type Ground, type GroundLand, type SavedPlot, type SavedTownPlan } from '@lifesim/mod-core-life';
 
 export { WORLD_CHUNK_SIZE };
 
@@ -119,6 +119,8 @@ export interface WorldMapChunk {
   biome: TownMapBiome;
   /** What it is built from; a modern town has none. */
   kit?: WorldKitId;
+  /** What the planet it is on looks like, where that has been said. */
+  land?: GroundLand;
   /** In a town left to itself, the part somebody still looks after. */
   tended?: { x: number; y: number; w: number; h: number };
   /** The only floor there is, on a tile that hangs in space. */
@@ -160,6 +162,10 @@ export const groundOfTile = (world: World, cx: number): Ground | null =>
   Object.values(groundsOf(world))[Math.max(0, Math.round(cx / GROUND_SPAN))] ?? Object.values(groundsOf(world)).at(-1) ?? null;
 const tileKitOf = (world: World, cx: number): WorldKit | null =>
   WORLD_KITS[(groundOfTile(world, cx)?.kit ?? world.flags.worldKit) as WorldKitId] ?? null;
+const landOf = (world: World, cx: number): { land?: GroundLand } => {
+  const land = groundOfTile(world, cx)?.land;
+  return land ? { land } : {};
+};
 /** What a tile of an ordinary city is built from. */
 const builtFrom = (world: World, chunk: WorldMapChunk): WorldMapChunk => {
   const kit = tileKitOf(world, chunk.cx);
@@ -527,6 +533,7 @@ function buildKitDistrictChunk(
     kind: 'city-district',
     biome: 'generic',
     kit: kit.id,
+    ...landOf(world, cx),
     ...(plan.tended ? { tended: plan.tended } : {}),
     ...(plan.deck ? { deck: plan.deck } : {}),
     districtId,
@@ -721,6 +728,7 @@ function buildOuterFrontierChunk(
     nature: wild.nature,
     biome,
     ...(kit ? { kit: kit.id } : {}),
+    ...landOf(world, cx),
     title,
     seed,
     roads,

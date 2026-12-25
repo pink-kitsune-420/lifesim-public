@@ -56,9 +56,14 @@ const PACES: Record<AnimalBody, readonly [walk: number, run: number]> = {
   cow: [0.9, 3.2],
   sheep: [0.9, 3.8],
   hen: [0.55, 2.6],
+  lope: [1.7, 8.4],
+  tuft: [0.7, 2.6],
+  nib: [1.4, 5],
 };
 /** Room each needs to pass. */
-const ROOM: Record<AnimalBody, number> = { dog: 0.22, horse: 0.45, cow: 0.5, sheep: 0.3, hen: 0.16 };
+const ROOM: Record<AnimalBody, number> = { dog: 0.22, horse: 0.45, cow: 0.5, sheep: 0.3, hen: 0.16, lope: 0.45, tuft: 0.36, nib: 0.16 };
+/** Those that keep close, sit down beside you and are pleased about it. */
+const PETS: ReadonlySet<AnimalBody> = new Set(['dog', 'nib']);
 const SIGHT = 80;
 /** Game minutes an animal spends on one patch of grass. */
 const PATCH = 9;
@@ -147,7 +152,7 @@ export class AnimalsAround {
     };
     if (a.follows === player.id) {
       if (!s.outside && !indoorKind) return null;
-      const at = beside(me, body === 'dog' ? 1.15 : 1.9 + nth * 0.8);
+      const at = beside(me, PETS.has(body) ? 1.15 : 1.9 + nth * 0.8);
       return { ...(s.outside ? open.nearestFree(at.x, at.z, ROOM[body]) : zone.clampPosition(at.x, at.z, 0.25)), with: true };
     }
     if (a.follows) {
@@ -288,7 +293,7 @@ export class AnimalsAround {
   private move(b: Beast, s: HerdScene, dt: number, bond: number): boolean {
     const { me } = s;
     const [walk, run] = PACES[b.body];
-    const dog = b.body === 'dog';
+    const dog = PETS.has(b.body);
     let goal: Beast['goal'] = b.goal;
     if (b.fetch) {
       goal = b.fetch.stage === 'out' ? b.fetch.out : { x: me.x + Math.sin(me.yawRad) * 0.9, z: me.z + Math.cos(me.yawRad) * 0.9 };
@@ -362,10 +367,10 @@ export class AnimalsAround {
           Object.assign(b, { goal: { ...to, yaw: b.yaw }, x: b.x - off.x * Math.min(1, dt * 3), z: b.z - off.z * Math.min(1, dt * 3) });
       }
     // Something with doubts about you moves off a little.
-    if (wary && b.body === 'sheep' && !b.held && !b.with && near < 1.7 && near > 0.05) {
+    if (wary && (b.body === 'sheep' || b.body === 'tuft') && !b.held && !b.with && near < 1.7 && near > 0.05) {
       const k = 3.2 / near;
       const off = { x: b.x + (b.x - me.x) * k, z: b.z + (b.z - me.z) * k };
-      if (s.outside && !s.open.blocked(off.x, off.z, ROOM.sheep)) Object.assign(b, { goal: off, stuck: 0, still: 0 });
+      if (s.outside && !s.open.blocked(off.x, off.z, ROOM[b.body])) Object.assign(b, { goal: off, stuck: 0, still: 0 });
     }
     return true;
   }
@@ -393,7 +398,7 @@ export class AnimalsAround {
   /** Keep a walker from standing inside a horse. */
   besides(x: number, z: number): Point | null {
     for (const b of this.beasts.values()) {
-      const off = b.body === 'dog' ? null : this.outOf(b, x, z);
+      const off = PETS.has(b.body) ? null : this.outOf(b, x, z);
       if (off) return { x: x + off.x, z: z + off.z };
     }
     return null;

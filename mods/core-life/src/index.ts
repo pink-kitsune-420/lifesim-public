@@ -17,6 +17,7 @@ import { registerTownsfolk } from './townsfolk';
 import { flyMode, registerAir } from './air';
 import { joined } from './grounds';
 import { boatModes, registerBoats } from './boats';
+import { registerBreathing } from './breathing';
 import { diveMode, registerDiving } from './diving';
 import { registerTradeGoods } from './trade-goods';
 import { registerWater, swimMode } from './water';
@@ -25,6 +26,7 @@ import { registerStreet, TOWN_GROWTH, type GroundItem, type WorldPosition } from
 export * from './rooms';
 export * from './street';
 export * from './diving';
+export * from './breathing';
 export * from './trade-goods';
 export * from './water';
 export * from './boats';
@@ -785,6 +787,7 @@ export const coreLife: ModDefinition = {
     registerAir(api);
     registerWater(api);
     registerDiving(api);
+    registerBreathing(api);
     registerTradeGoods(api);
     registerBoats(api);
     registerLiving(api);

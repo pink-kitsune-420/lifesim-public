@@ -28,6 +28,16 @@ export const AREAS: AreaDef[] = [
   },
   { id: 'farlight.oriel', name: 'Oriel', level: 'planet', about: 'Two hundred towns, and no word for capital.', within: 'farlight.charter' },
   {
+    id: 'farlight.lull',
+    name: 'Lull',
+    level: 'town',
+    about: 'Whoever has kept a lamp here for a year may say what they think, and does.',
+    within: 'farlight.nacre',
+    districts: ['lull', 'shelf'],
+    ruler: 'whoever is nearest, usually Sill',
+  },
+  { id: 'farlight.nacre', name: 'Nacre', level: 'planet', about: 'One long evening, from pole to pole.', within: 'farlight.charter' },
+  {
     id: 'farlight.charter',
     name: 'The Near Charter',
     level: 'treaty',

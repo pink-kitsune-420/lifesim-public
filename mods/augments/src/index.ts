@@ -2,7 +2,7 @@
 // Setting-free: any place tagged `body-shop` can do it, and worlds add their own changes through a registry. A lost limb
 // can be replaced here, whatever took it. Everything can be put back.
 import { fmtDuration, money, type ActionCtx, type Character, type Game, type Id, type ModDefinition } from '@lifesim/engine';
-import { MONEY, pay, runsOnCharge, type WaterBreath } from '@lifesim/mod-core-life';
+import { MONEY, pay, runsOnCharge, type AirSupply, type WaterBreath } from '@lifesim/mod-core-life';
 import { AUGMENTS, FINISHES, type AugmentDef, type Finish } from './augments';
 
 export * from './augments';
@@ -100,6 +100,12 @@ export const augments: ModDefinition = {
       label: 'Sealed lungs',
       metres: 12,
       breathes: (game, who) => augmentsOf(game, who).some((h) => typeof defOf(game, h.id)?.breath === 'number'),
+    });
+    api.registry<AirSupply>('air-supplies').add({
+      id: 'augments.sealed',
+      label: 'Sealed lungs',
+      copes: 'thin',
+      has: (game, who) => augmentsOf(game, who).some((h) => typeof defOf(game, h.id)?.breath === 'number'),
     });
     api.system({
       id: 'augments.hourly',

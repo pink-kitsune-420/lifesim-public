@@ -11,7 +11,7 @@ import {
   type ShopDef,
   type WorldRulesDef,
 } from '@lifesim/engine';
-import type { AnimalSeed } from '@lifesim/mod-animals';
+import type { AnimalKind, AnimalSeed } from '@lifesim/mod-animals';
 import type { SparringPartner } from '@lifesim/mod-combat';
 import {
   appearanceDescriptor,
@@ -34,6 +34,7 @@ import type { ArtBible } from '@lifesim/mod-scenes';
 import { AXES, initialAgendas, type WantDef } from '@lifesim/mod-social';
 import type { PortDef, ShipDef } from '@lifesim/mod-spacecraft';
 import type { JobDef, PayrollRule } from '@lifesim/mod-work';
+import { ANIMAL_KINDS } from './animals';
 import { AREAS } from './areas';
 import { GROUPS } from './groups';
 import { registerFarlightLines } from './lines';
@@ -89,6 +90,14 @@ const PORTS: PortDef[] = [
     stop: 'landing.hut',
     arriving:
       'The sky goes from black to teal in about a minute. Then there is grass, and it is violet, and the ship settles into it with a sigh. You weigh a little less than you did.',
+  },
+  {
+    id: 'nacre',
+    label: 'Nacre',
+    district: 'shelf',
+    stop: 'shelf.breath',
+    arriving:
+      'You come down out of the dark into a sunset, and it stays one. The ship settles on bare rock with a long glass note. A light on the wall by the door says BREATHER in nine alphabets.',
   },
 ];
 const SHIPS: ShipDef[] = [{ id: SHIP, passage: PASSAGE, helm: 'helm' }];
@@ -153,7 +162,7 @@ export const farlight: ModDefinition = {
   name: 'Farlight',
   version: '0.1.0',
   description:
-    'A station in the dark, a violet planet with people of its own, and an old mail boat to live in and fly between them. Humans, androids, and folk with fur, feathers and gills.',
+    'A station in the dark, two planets with people and animals of their own, and an old mail boat to live in and fly between them. Humans, androids, and folk with fur, feathers and gills.',
   requires: { 'core-life': '^0.3.2', social: '^0.2.0', work: '^0.1.0', combat: '^0.2.0', spacecraft: '^0.1.0' },
   optional: {
     augments: '^0.1.0',
@@ -189,7 +198,10 @@ export const farlight: ModDefinition = {
     if (api.isLoaded('scenes')) api.registry<ArtBible>('art-bibles').add(ART_BIBLE);
     if (api.isLoaded('factions')) for (const f of GROUPS) api.registry<FactionDef>('factions').add(f);
     if (api.isLoaded('governments')) for (const a of AREAS) api.registry<AreaDef>('areas').add(a);
-    if (api.isLoaded('animals')) for (const a of ANIMALS) api.registry<AnimalSeed>('animal-seeds').add(a);
+    if (api.isLoaded('animals')) {
+      for (const k of ANIMAL_KINDS) api.registry<AnimalKind>('animal-kinds').add(k);
+      for (const a of ANIMALS) api.registry<AnimalSeed>('animal-seeds').add(a);
+    }
     if (api.isLoaded('farming')) api.registry<GrowingPlace>('growing-places').add({ id: 'landing.field', beds: 8, share: 1 / 3 });
     for (const p of SPARRING) api.registry<SparringPartner>('sparring-partners').add(p);
     for (const s of SHIPS) api.registry<ShipDef>('ships').add(s);
@@ -211,7 +223,9 @@ export const farlight: ModDefinition = {
     shop('workshop', 'Useful things', 'Tested by being sat on');
     registerBackgrounds(api);
     registerFarlightLines(api);
-    api.registry<TravelMode>('travel-modes').patch('bus', (m) => ({ ...m, available: () => false }));
+    const modes = api.registry<TravelMode>('travel-modes');
+    modes.patch('bus', (m) => ({ ...m, available: () => false }));
+    if (api.isLoaded('animals')) modes.patch('horse', (m) => ({ ...m, label: 'Lope' }));
 
     api.look({
       id: 'farlight.slate',
@@ -227,7 +241,7 @@ export const farlight: ModDefinition = {
       label: 'A ship of your own',
       quickStart: 'Start aboard the Marigold',
       description:
-        'You have bought an old mail boat, and an android came with her. She’s standing on pad three at Farlight Station with the kettle on. The planet Oriel is three hours away, and it has people on it.',
+        'You have bought an old mail boat, and an android came with her. She’s standing on pad three at Farlight Station with the kettle on. The planet Oriel is three hours away and has people on it. Nacre is further, and it’s always evening there.',
       tags: ['sci-fi', 'space', 'aliens'],
       setup({ game, player }) {
         const t0 = hm(8);
@@ -299,13 +313,17 @@ export const farlight: ModDefinition = {
       tone: 'gentle lived-in science fiction: small ships, odd neighbours, dry humour; bodies come in many kinds and nobody makes a fuss about it',
       domainSuffix: '.far',
       loreSummary:
-        'Farlight Station holds four hundred people above the planet Oriel, with a field to keep its air in. Oriel has violet grass, two moons, and people with the heads of wolves, hares, birds and frogs who have always lived there. Androids are people. So are humans who have changed their bodies with grown or built parts. Small ships and a shuttle go between.',
+        'Farlight Station holds four hundred people above the planet Oriel, with a field to keep its air in. Oriel has violet grass, two moons, and people with the heads of wolves, hares, birds and frogs who have always lived there. Androids are people. So are humans who have changed their bodies with grown or built parts. Small ships and a shuttle go between. Further out is Nacre, where it is always evening, the air is too thin for most visitors, and moth, jelly and lizard folk live in a town of shells called Lull. Oriel’s animals all have six legs: lopes are ridden, tufts are combed for wool, and nibs sleep in your hood.',
       allowedTopics: [
         'ships',
         'the docks',
         'Oriel',
         'Tessel',
         'the moons',
+        'Nacre',
+        'Lull',
+        'thin air and breathers',
+        'lopes, tufts and nibs',
         'bodies and changing them',
         'food',
         'letters',

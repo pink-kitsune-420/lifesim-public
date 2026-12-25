@@ -1,9 +1,10 @@
+import { alienCreature, isAlienCreature, type AlienCreature } from './alien-creatures';
 import type { AnimalShape, Tube } from './animal-body';
 import { shade } from './prop-parts';
 
 /** Birds and squirrels: the same rounded shapes as larger animals, but simple enough for a whole flock. */
 export type Fish = 'sardine' | 'clownfish' | 'angelfish' | 'lanternfish' | 'perch' | 'carp' | 'turtle';
-export type SmallCreature = 'pigeon' | 'sparrow' | 'crow' | 'squirrel' | Fish;
+export type SmallCreature = 'pigeon' | 'sparrow' | 'crow' | 'squirrel' | AlienCreature | Fish;
 
 export interface SmallPose {
   /** Birds: 0 standing, 1 in the air. Squirrels: 1 against a trunk. */
@@ -14,7 +15,10 @@ export interface SmallPose {
   peck: number;
 }
 
-const LOOKS: Record<Exclude<SmallCreature, Fish>, { size: number; body: string; head: string; wing: string; belly: string; beak: string }> = {
+const LOOKS: Record<
+  Exclude<SmallCreature, Fish | AlienCreature>,
+  { size: number; body: string; head: string; wing: string; belly: string; beak: string }
+> = {
   pigeon: { size: 1, body: '#8f98a6', head: '#59677a', wing: '#a9b1bc', belly: '#a3aab5', beak: '#d8a07a' },
   sparrow: { size: 0.55, body: '#94714f', head: '#7a5638', wing: '#6d4f36', belly: '#d8c7ad', beak: '#5a4a3a' },
   crow: { size: 1.35, body: '#35343d', head: '#2b2a33', wing: '#2b2a33', belly: '#3d3c46', beak: '#23222a' },
@@ -91,6 +95,7 @@ export const isFish = (kind: SmallCreature): kind is Fish => kind in FISH;
 
 export function smallShape(kind: SmallCreature, pose: SmallPose): AnimalShape {
   if (isFish(kind)) return fishShape(kind, pose.t);
+  if (isAlienCreature(kind)) return alienCreature(kind, pose);
   const c = LOOKS[kind];
   const k = c.size;
   const tube = (pts: readonly (readonly [number, number, number, number])[], col: string, soft = false): Tube => ({

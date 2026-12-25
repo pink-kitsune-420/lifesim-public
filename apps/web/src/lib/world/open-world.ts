@@ -18,6 +18,7 @@ import {
   samplePath,
   stripsOf,
   worldMapChunkDb,
+  type GroundLand,
   type LandPatch,
   type RoadKind,
   type TownLayout,
@@ -114,6 +115,8 @@ export interface OutdoorChunk {
   fields: OutdoorField[];
   /** Whether a point is on a road, a path or paving, give or take some metres. */
   onWay: (x: number, z: number, within: number) => boolean;
+  /** The small wild things about here, by kind. */
+  wild: readonly string[];
   /** Its hills, with the ground they lift as it lies in the world; null when it is flat. */
   land: { patch: LandPatch; ground: PropPart[] } | null;
 }
@@ -141,13 +144,17 @@ const STATION_SHELLS = ['#a9b5c0', '#98a5b3', '#b7bfc6'];
 const SHIP_PAINT = { hull: '#d9dde0', trim: '#c8743c', light: '#8fe3ff' };
 /** Grass is not green there. Water, sand, stone and paving look much as they do anywhere. */
 const otherHues = new Map<string, string>();
-function otherGround(c: string): string {
-  let to = otherHues.get(c);
+function otherGround(c: string, land?: GroundLand): string {
+  const key = `${c}:${land?.grass ?? ''}`;
+  let to = otherHues.get(key);
   if (!to) {
     const [r, g, b] = [1, 3, 5].map((i) => parseInt(c.slice(i, i + 2), 16)) as [number, number, number];
     const green = g > r && g > b * 1.08;
-    to = green ? `#${[g * 0.9, r * 0.66 + b * 0.2, g * 0.94].map((v) => Math.round(Math.min(255, v)).toString(16).padStart(2, '0')).join('')}` : c;
-    otherHues.set(c, to);
+    const light = (n: string) => [1, 3, 5].reduce((sum, i) => sum + parseInt(n.slice(i, i + 2), 16), 0) / 765;
+    if (green && land?.grass) to = shade(land.grass, Math.max(-0.4, Math.min(0.4, (light(c) - light(GRASS)) * 1.6)));
+    else
+      to = green ? `#${[g * 0.9, r * 0.66 + b * 0.2, g * 0.94].map((v) => Math.round(Math.min(255, v)).toString(16).padStart(2, '0')).join('')}` : c;
+    otherHues.set(key, to);
   }
   return to;
 }
@@ -378,7 +385,7 @@ export function buildFacade(w: number, d: number, style: FacadeStyle, seed: numb
 }
 
 /** Places you walk into rather than through a door. */
-const OPEN_AIR = new Set(['park', 'quay', 'yard', 'farm', 'market-square', 'camp', 'range']);
+const OPEN_AIR = new Set(['park', 'quay', 'yard', 'farm', 'pasture', 'market-square', 'camp', 'range']);
 
 /** Torches and clutter along the streets of an old town, and gardens, trees and long grass behind the houses. */
 function dressOldStreets(
@@ -661,6 +668,7 @@ export function buildOutdoorChunk(chunk: WorldMapChunk, patch: LandPatch | null 
           ...(o.accent ? { accent: o.accent } : {}),
           ...(later ? { wood: '#cbd5dd', woodDark: '#57667a' } : {}),
           ...(chunk.kit ? { kit: chunk.kit } : {}),
+          ...(chunk.land ? { land: chunk.land } : {}),
         },
         chunk.seed + objects.length * 97,
       ),
@@ -1130,7 +1138,7 @@ export function buildOutdoorChunk(chunk: WorldMapChunk, patch: LandPatch | null 
         : ruined
           ? buildWornBuilding(w, d, style, seed, !!named, tended)
           : alien
-            ? buildGrownHouse(w, d, Math.min(2, style.floors), seededRandom(seed), !!named, shop)
+            ? buildGrownHouse(w, d, Math.min(2, style.floors), seededRandom(seed), !!named, shop, chunk.land)
             : buildFacade(w, d, style, seed, !!named);
     standBuilding(id, x, z, w, d, built, front, named);
   };
@@ -1216,6 +1224,32 @@ export function buildOutdoorChunk(chunk: WorldMapChunk, patch: LandPatch | null 
       }
     } else if (ruined && openAir) {
       layRuinedGround(pl, { x, z, w, d, sign }, { ground, put, raise, rnd, key: chunk.key, garden: (at) => (doors[doors.length - 1]!.garden = at) });
+    } else if (pl.kind === 'pasture') {
+      // Grass, a shelter at the back, and a fence with a wide way in.
+      ground.push(slab(x, z, w, d, 0.004, '#96ab8a'));
+      raise(`${chunk.key}:shelter:${pl.placeId}`, x + w * 0.34, z - sign * d * 0.34, 7, 5, { ...SHOP, floors: 1 }, pl.front);
+      put('hay-rick', x + w * 0.1, z - sign * d * 0.36, 2.4, 2.4);
+      put('planter', x - w * 0.2, z - sign * d * 0.3, 2.6, 0.8);
+      for (let i = 0; i < 26; i++)
+        put(i % 4 ? 'grass' : 'flowers', x + (rnd() - 0.5) * w * 0.92, z + (rnd() - 0.5) * d * 0.9, 0.9, 0.5, { solid: false });
+      for (let i = 0; i < 12; i++) {
+        put('fence', x + ((i + 0.5) / 12 - 0.5) * w, z - sign * (d / 2 - 0.2), w / 12, 0.14);
+        if (i < 4 || i > 7) put('fence', x + ((i + 0.5) / 12 - 0.5) * w, z + sign * (d / 2 - 0.2), w / 12, 0.14);
+      }
+      for (const side of [-1, 1])
+        for (let i = 0; i < 8; i++) put('fence', x + side * (w / 2 - 0.2), z + ((i + 0.5) / 8 - 0.5) * d, d / 8, 0.14, { turns: 1 });
+    } else if (alien && chunk.land?.grows === 'caps' && pl.kind === 'park') {
+      // Glass on either side of a path through the middle, taller toward the edges.
+      ground.push(slab(x, z, w, d, 0.004, '#8fba74'), slab(x, z, 2.4, d, 0.012, '#c9c1cf'), slab(x, z, w * 0.94, 2, 0.013, '#c9c1cf'));
+      const across = Math.round(w / 2.6);
+      for (let i = 0; i < across; i++)
+        for (let k = 0; k < Math.round(d / 2.6); k++) {
+          const [fx, fz] = [((i + 0.2 + rnd() * 0.6) / across - 0.5) * 0.98, ((k + 0.2 + rnd() * 0.6) / Math.round(d / 2.6) - 0.5) * 0.98];
+          if (Math.abs(fx * w) < 1.9 || Math.abs(fz * d) < 1.7 || rnd() < 0.24) continue;
+          put(rnd() < 0.72 ? 'reeds' : rnd() < 0.5 ? 'flowers' : 'bush', x + fx * w, z + fz * d, 1.1 + Math.abs(fx) * 1.4, 0.7, { solid: false });
+        }
+      for (const f of [-0.46, 0.46]) for (const g of [-0.36, 0.38]) put('tree', x + w * f, z + d * g, 0.8, 0.8);
+      for (const side of [-1, 1]) put('bench', x + side * 3.4, z - 1.7, 1.7, 0.55);
     } else if (pl.kind === 'ship') {
       standBuilding(`${chunk.key}:plot:${pl.placeId}`, x, z, w, d, buildCraft(w, d, SHIP_PAINT, true), pl.front, {
         placeId: pl.placeId,
@@ -1435,7 +1469,7 @@ export function buildOutdoorChunk(chunk: WorldMapChunk, patch: LandPatch | null 
     return l.kind === 'park' ? [{ x, z, w: 5.4, d }, { x, z: z - d * 0.05, w, d: 5.4 }] : []; // prettier-ignore
   });
   if (patch) for (const o of kept) o.y = patch.at(o.x, o.z);
-  if (alien) for (const p of ground) p.c = otherGround(p.c);
+  if (alien) for (const p of ground) p.c = otherGround(p.c, chunk.land);
 
   return {
     key: chunk.key,
@@ -1462,6 +1496,7 @@ export function buildOutdoorChunk(chunk: WorldMapChunk, patch: LandPatch | null 
       paths.some((p) => distanceTo(p.pts, px, pz) < p.half + m) ||
       paved.some((q) => Math.abs(q.x - px) < q.w / 2 + m && Math.abs(q.z - pz) < q.d / 2 + m) ||
       fields.some((q) => Math.abs(q.x - px) < q.w / 2 + m && Math.abs(q.z - pz) < q.d / 2 + m),
+    wild: alien ? (chunk.land?.wild ?? ['flitter', 'skitter', 'drift']) : [old ? 'sparrow' : chunk.curated ? 'pigeon' : 'crow', 'squirrel'],
     land: patch && { patch, ground },
     solids: kept
       .filter((o) => o.solid)

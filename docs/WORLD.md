@@ -22,7 +22,7 @@ Change view at any time from the button in the top bar. Everything is the same w
 | --- | --- |
 | **Text**, **Visual Novel** | You choose what to do. Time can wait for you |
 | **Side**, **Angled 2D**, **Top-Down** | Walk about in a drawn world. They are one camera, tilted |
-| **2.5D**, **3D** | Walk about in a modelled world, with Regular, Chibi or Anime chibi characters |
+| **2.5D**, **3D** | Walk about in a modelled world, with Regular or Anime chibi characters |
 
 ## Getting about
 
@@ -89,6 +89,12 @@ Wrenfield has a disease that turns people. Any other world can have it too, unde
 
 Wash a bite in the first hour. Medicine buys time. To work out a cure you need samples, a laboratory bench, a good head and patience, or
 the notes other people left behind. Board a place up with wood and nails before you sleep in it.
+
+### Two planets
+
+**Oriel** has violet grass and two moons. Its animals have six legs. Tessel Market sells **lopes**, which you can ride once they know you, **tufts**, which are combed for wool, and **nibs**, which come indoors. They all like sweetreed. Comma, a nib at the Low Lamp, belongs to nobody yet.
+
+**Nacre** is further away, and it is always evening there. The air is thin: outdoors you get short of breath and tire quickly. Take a breather from the rack in the Breath House for free. Androids, people made for that air, and anyone with sealed lungs don’t need one. Buildings keep their air in.
 
 ### Built and grown
 

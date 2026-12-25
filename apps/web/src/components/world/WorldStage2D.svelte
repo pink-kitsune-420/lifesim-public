@@ -34,7 +34,7 @@
   import ModHudOverlay from '../ModHudOverlay.svelte';
   import { applyWorldStyleFinish2D } from './world-backdrop-2d';
   import { hue, worldStyleOf } from '../../lib/world/world-style';
-  import { buildProp, DEFAULT_PROP_COLORS, turnParts, type PropPart } from '../../lib/world/prop-parts';
+  import { buildProp, DEFAULT_PROP_COLORS, hexToRgb, turnParts, type PropPart } from '../../lib/world/prop-parts';
   import { glowOf, WALL_HEIGHT, type PlacedProp, type StairProp } from '../../lib/world/scene-plan';
   import { mouthOf, otherStorey, progress } from '../../lib/world/stairs';
   import { cutBetween, nearEdge, paintOpenings, paintStair, paintStorey } from './paint-stairs-2d';
@@ -1454,6 +1454,13 @@
         const spot = { ...at, y: a.y, yaw };
         const ground = a.y - lift(t.x, t.z);
         const foot = Math.min(0.5, a.d * 0.3);
+        // The lights some of them carry.
+        for (const t of a.shape.tubes)
+          if (t.glow) {
+            const [px, py, pz] = t.pts[0]!;
+            const [x, z] = [at.x + px * Math.cos(yaw) + pz * Math.sin(yaw), at.z + pz * Math.cos(yaw) - px * Math.sin(yaw)];
+            lamps.push({ x: projX(proj, x), y: projY(proj, a.y + py, z), r: Math.max(0.16, t.pts[0]![3] * 7) * s, c: hexToRgb(t.c).join(', ') });
+          }
         const layer = (shape: AnimalShape, z: number, shadow: boolean) =>
           layers.push({
             ...solid({ x: t.x, z: t.z, w: foot, d: foot }, ground, a.h),

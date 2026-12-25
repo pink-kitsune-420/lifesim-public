@@ -1,4 +1,4 @@
-import type { WorldKitId } from '@lifesim/bundled';
+import type { GroundLand, WorldKitId } from '@lifesim/bundled';
 import { buildRangeProp, isRangeProp, type RangeKind } from './range-props';
 import { buildStoreyProp, isStoreyProp, type StoreyKind } from './storey-props';
 import { futureVersion } from './future-props';
@@ -133,6 +133,8 @@ export interface PropColors {
   /** What the world is built from, when that isn't a modern town, and the kind of room this stands in. */
   kit?: WorldKitId;
   room?: string;
+  /** What the planet it stands on looks like. */
+  land?: GroundLand;
   /** Somebody has been through it: next to nothing left on the shelves. */
   picked?: boolean;
   /** Whose banner it is. */

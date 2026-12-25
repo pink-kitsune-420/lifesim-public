@@ -417,6 +417,13 @@ the only floor there is. Tag a place `built:station` and its rooms keep that loo
 Changes to bodies are data too: `api.registry<AugmentDef>('augments')` takes a label, a price, the look settings it changes, and what it
 does (`limb`, `breath`, `hourly`). Any place tagged `body-shop` offers all of them.
 
+A ground can also say what its planet looks like. `land` sets the colour of the grass, leaves, stalks and lights, whether `shelves` or
+`caps` grow where trees would, whether people build `drums` or `shells`, and which small wild creatures live there. It needs the
+`otherworld` kit. `air: 'thin'` makes going outdoors hard work for anyone without help. Carrying an item tagged `air:thin` (or
+`air:none` for a full suit) is enough help, and so is anything in the `air-supplies` registry. `natives` lists the species that need
+none. Animals can use the bodies `lope`, `tuft` and `nib` as well as the ordinary ones, and a place of kind `pasture` gives them a
+fenced field.
+
 **Several pieces of ground.** A station and a planet are not joined, so nobody can walk from one to the other. Set the world flag `grounds`
 (`GROUNDS` in core-life) before adding districts, and give each district the `ground` it is on:
 

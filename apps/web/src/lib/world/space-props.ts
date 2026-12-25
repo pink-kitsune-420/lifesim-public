@@ -1,3 +1,4 @@
+import type { GroundLand } from '@lifesim/bundled';
 import { ball, box, cyl, shade, type PropColors, type PropKind, type PropPart } from './prop-parts';
 
 // What stands about on a space station and a landing field, and what grows on a planet where nothing is related to
@@ -15,7 +16,8 @@ export const isSpaceKind = (kind: string): kind is SpaceKind => (KINDS as readon
 
 /** Teal, copper and gold: what leaves are made of there. */
 const LEAVES = ['#3f8f8c', '#4c9c8a', '#38808f'];
-const COPPER = '#c98352';
+const COPPER_LEAF = '#c98352';
+const LIGHTS = ['#8ff0d8', '#ffd58a', '#c5a8ff'];
 
 export function buildSpaceProp(kind: SpaceKind, w: number, d: number, colors: PropColors, rnd: () => number): PropPart[] {
   switch (kind) {
@@ -80,7 +82,8 @@ export function buildSpaceProp(kind: SpaceKind, w: number, d: number, colors: Pr
       );
     }
     case 'glow-pod': {
-      const light = ['#8ff0d8', '#ffd58a', '#c5a8ff'][Math.floor(rnd() * 3)]!;
+      const lights = colors.land?.lights ?? LIGHTS;
+      const light = lights[Math.floor(rnd() * lights.length)]!;
       const h = 1.5 + rnd() * 0.8;
       return [
         cyl(0, 0, 0, 0.5, 0.3, '#4c7d7e', 0.5),
@@ -93,8 +96,11 @@ export function buildSpaceProp(kind: SpaceKind, w: number, d: number, colors: Pr
 }
 
 /** The same thing there, or null where the usual shape will do. */
-export function otherworldVersion(kind: PropKind, w: number, _d: number, _colors: PropColors, rnd: () => number): PropPart[] | null {
-  const leaf = shade(LEAVES[Math.floor(rnd() * LEAVES.length)]!, rnd() * 0.16 - 0.08);
+export function otherworldVersion(kind: PropKind, w: number, _d: number, { land }: PropColors, rnd: () => number): PropPart[] | null {
+  const leaves = land?.leaves ?? LEAVES;
+  const leaf = shade(leaves[Math.floor(rnd() * leaves.length)]!, rnd() * 0.16 - 0.08);
+  if (land?.grows === 'caps') return cappedVersion(kind, w, leaf, land, rnd);
+  const COPPER = land?.copper ?? COPPER_LEAF;
   switch (kind) {
     case 'tree':
     case 'oak': {
@@ -206,9 +212,10 @@ export function buildCraft(w: number, d: number, { hull, trim, light }: { hull: 
 }
 
 /** A house that was grown on a frame: drums of pale shell under a wide leaf roof, light coming through the seams. */
-export function buildGrownHouse(w: number, d: number, floors: number, rnd: () => number, named = false, shop = false): PropPart[] {
+export function buildGrownHouse(w: number, d: number, floors: number, rnd: () => number, named = false, shop = false, land?: GroundLand): PropPart[] {
+  if (land?.builds === 'shells') return buildShellHouse(w, d, floors, rnd, named, shop, land);
   const wall = shade(['#e6d6c4', '#d9c6d6', '#cfd8cf', '#e3cdb4'][Math.floor(rnd() * 4)]!, rnd() * 0.08 - 0.04);
-  const roof = [...LEAVES, COPPER][Math.floor(rnd() * 4)]!;
+  const roof = [...LEAVES, COPPER_LEAF][Math.floor(rnd() * 4)]!;
   const light = ['#ffd58a', '#8ff0d8'][Math.floor(rnd() * 2)]!;
   const parts: PropPart[] = [];
   const b = (x: number, y: number, z: number, bw: number, h: number, bd: number, c: string, glow = false) =>
@@ -239,5 +246,101 @@ export function buildGrownHouse(w: number, d: number, floors: number, rnd: () =>
   b(0, 0, front + 0.06, 1.3, 2.2, 0.14, '#6b4f66');
   b(0, 0, front + 0.45, 2, 0.08, 0.9, '#a596a8');
   if (named) b(0, 2.78, front + 0.4, Math.min(w - 0.6, 5.4), 0.62, 0.18, '#4a3b52');
+  return parts;
+}
+
+/** What stands about where nothing has leaves: pale caps on stalks, lit from underneath, and blades of glass between. */
+function cappedVersion(kind: PropKind, w: number, cap: string, land: GroundLand, rnd: () => number): PropPart[] | null {
+  const stem = land.stem ?? '#e6dccf';
+  const lights = land.lights ?? LIGHTS;
+  const light = lights[Math.floor(rnd() * lights.length)]!;
+  const glass = land.copper ?? '#a9d3e4';
+  const one = (x: number, z: number, h: number, dia: number, thick = 0.4): PropPart[] => [
+    cyl(x, 0, z, thick * 1.35, h * 0.2, shade(stem, -0.1), 0.72),
+    cyl(x, h * 0.2, z, thick, h * 0.8, stem, 0.8),
+    cyl(x, h - 0.14, z, dia * 0.8, 0.16, light, 1.12, true),
+    ball(x, h - dia * 0.04, z, dia, cap, 0.36),
+    ball(x, h + dia * 0.14, z, dia * 0.52, shade(cap, 0.16), 0.34),
+  ];
+  const blade = (x: number, z: number, h: number, c = glass) => cyl(x, 0, z, 0.13, h, c, 0.15);
+  switch (kind) {
+    case 'tree':
+    case 'oak':
+      return one(0, 0, 3.4 + rnd() * 2, 3.4 + rnd() * 1.6, 0.62);
+    case 'pine':
+      return [...one(0, 0, 6 + rnd() * 3, 2.6 + rnd(), 0.44), ...one(0.75, 0.2, 2.6 + rnd(), 1.4, 0.26)];
+    case 'birch':
+      return [...one(0, 0, 2.6 + rnd(), 1.7, 0.26), ...one(0.8, -0.1, 1.6 + rnd() * 0.6, 1.2, 0.2), ...one(-0.6, 0.15, 1.1 + rnd() * 0.5, 0.9, 0.18)];
+    case 'bush':
+      return [-0.4, -0.16, 0.08, 0.34].map((x, i) => blade(x * w, i % 2 ? 0.14 : -0.1, 0.8 + rnd() * 0.9, shade(glass, i * 0.07 - 0.08)));
+    case 'fern':
+      return [ball(-0.2, 0, 0, 0.5, shade(cap, 0.1), 0.8), ball(0.2, 0, 0.1, 0.34, cap, 0.85), ball(0.02, 0.32, 0.06, 0.12, light, 1, true)];
+    case 'grass':
+      return [-0.3, -0.06, 0.2].map((x, i) =>
+        cyl(x, 0, ((i * 5) % 3) * 0.12 - 0.12, 0.05, 0.2 + rnd() * 0.24, i % 2 ? shade(stem, -0.12) : glass, 0.2),
+      );
+    case 'flowers':
+      return [[-0.28, 0.08], [0.04, -0.12], [0.3, 0.1]].flatMap(([x, z]) => [cyl(x!, 0, z!, 0.03, 0.32 + rnd() * 0.2, stem), ball(x!, 0.4, z!, 0.11, light, 1, true)]); // prettier-ignore
+    case 'reeds':
+      return [-0.5, -0.2, 0.1, 0.42].map((x, i) => blade(x, (i % 2) * 0.16, 1.1 + rnd(), shade(glass, i * 0.05)));
+    case 'dead-tree':
+      return [cyl(0, 0, 0, 0.5, 2.2, shade(stem, -0.2), 0.7), cyl(0.5, 0, 0.2, 1.4, 0.3, shade(cap, -0.25), 0.5)];
+    default:
+      return null;
+  }
+}
+
+/** A house in a coil of shells, each a little smaller than the last, with light in the seams. */
+function buildShellHouse(w: number, d: number, floors: number, rnd: () => number, named: boolean, shop: boolean, land: GroundLand): PropPart[] {
+  const walls = land.walls ?? ['#efe4da', '#e4d3dc', '#d9e0e6'];
+  const wall = shade(walls[Math.floor(rnd() * walls.length)]!, rnd() * 0.06 - 0.03);
+  const lights = land.lights ?? LIGHTS;
+  const light = lights[Math.floor(rnd() * lights.length)]!;
+  const rim = shade(wall, -0.34);
+  const parts: PropPart[] = [];
+  const b = (x: number, y: number, z: number, bw: number, h: number, bd: number, c: string, glow = false) =>
+    parts.push({ s: 'box', x, y, z, w: bw, h, d: bd, c, ...(glow ? { glow } : {}) });
+  const H = 2.6;
+  // A low front to go in by, and the coil standing on it.
+  b(0, 0, d * 0.1, w * 0.96, H, d * 0.8, wall);
+  b(0, 0, d * 0.1, w * 0.96 + 0.14, 0.3, d * 0.8 + 0.14, rim);
+  b(0, H, d * 0.1, w * 0.96 + 0.3, 0.16, d * 0.8 + 0.3, rim);
+  const side = rnd() > 0.5 ? 1 : -1;
+  const wide = Math.min(w, d);
+  let [x, y, size] = [-side * w * 0.12, H - wide * 0.2, wide * 0.98];
+  for (let i = 0; i < 3 + floors; i++) {
+    parts.push({ s: 'ball', x, y, z: -d * 0.04, w: size, h: size * 0.66, d: size, c: shade(wall, 0.05 * (i % 2) + i * 0.02) });
+    // Round panes along each turn of it.
+    if (i)
+      for (const k of [-0.62, 0, 0.62])
+        parts.push({
+          s: 'ball',
+          x: x + Math.sin(k) * size * 0.47,
+          y: y + size * 0.26,
+          z: -d * 0.04 + Math.cos(k) * size * 0.47,
+          w: 0.46,
+          h: 0.46,
+          d: 0.3,
+          c: light,
+          glow: true,
+        });
+    y += size * 0.42;
+    x += side * size * 0.16;
+    size *= 0.68;
+  }
+  const front = d * 0.5;
+  const each = w / 2 - 1.3;
+  for (const s of [1, -1]) {
+    const at = s * (1 + each / 2);
+    b(at, 0.75, front + 0.03, each * (shop ? 0.86 : 0.5), shop ? 1.4 : 1, 0.08, rim);
+    b(at, 0.85, front + 0.05, each * (shop ? 0.86 : 0.5) - 0.2, shop ? 1.2 : 0.8, 0.1, light, true);
+  }
+  // Two doors, one behind the other, to keep the air in.
+  // Kept nearly flush, or a camera across a narrow street ends up inside the doorway.
+  b(0, 0, front + 0.01, 2.1, 2.45, 0.14, shade(wall, -0.1));
+  b(0, 0, front + 0.05, 1.5, 2.2, 0.1, light, true);
+  b(0, 0, front + 0.06, 1.24, 2.08, 0.14, '#4f5a78');
+  b(0, 0, front + 0.9, 2, 0.08, 0.8, '#c9c1c4');
+  if (named) b(0, H + 0.2, front + 0.4, Math.min(w - 0.6, 5.4), 0.62, 0.18, '#3d4560');
   return parts;
 }

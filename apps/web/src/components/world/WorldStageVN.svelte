@@ -516,7 +516,7 @@
       <div class="vn-lines">
         <div class="vn-lines-inner">
           {#if ambience && !showHistory}<p class="vn-ambience">
-              {street.diving ? 'Under the water.' : street.area ? `Out in the ${street.area}.` : ambience}
+              {street.diving ? 'Under the water.' : street.area ? `Out in the ${street.area.replace(/^the /i, '')}.` : ambience}
             </p>{/if}
           {#each recentLines as line (line.seq)}
             <p class="vn-line {line.kind}">

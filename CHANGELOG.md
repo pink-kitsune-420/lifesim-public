@@ -13,7 +13,11 @@ Each mod also carries its own semver in its definition; breaking data changes sh
   planet Oriel has violet grass, two moons, a ringed neighbour in the sky, and a town of people with the heads of wolves, hares,
   birds and frogs. Sit at the helm to set a course, and the whole ship goes, with everyone aboard; or take the shuttle and leave
   yours behind. **Space travel** in the world options is either a cruise of a few hours, spent living aboard, or lightspeed, which
-  takes minutes and suits shared servers. Nine residents, jobs, two councils to join, and a map for each place.
+  takes minutes and suits shared servers. Thirteen residents, jobs, councils to join, and a map for each place.
+- **Life on other planets, and a second one to visit.** Oriel has animals of its own, all with six legs: lopes to ride, tufts to comb
+  for wool, and nibs that come indoors, along with small wild things that fly, climb and float. **Nacre** is further out. The sun
+  never leaves its horizon, caps grow where trees would, and moth, jelly and lizard folk live in a town of shells called Lull. The
+  air there is thin, so take a breather from the rack by the pads, or have your lungs changed first.
 - **Changed bodies.** Second Skin, a clinic on Farlight Station, fits built arms and legs in matt black, chrome or pale shell, and
   grows ears and tails, gills and wings that work. A built limb replaces one lost in a fight, and the hand or foot counts again.
   Everything can be put back. Characters with an android's body run on a **Charge** instead of Food, and plug in at home, a café or
@@ -165,7 +169,7 @@ Each mod also carries its own semver in its definition; breaking data changes sh
   air, and glide down when they can't go on. It works in every walkable view, other players see it, and saves remember it.
   "Fly" is also a way to travel in menus. Mods can add other ways to fly, such as a broom, through `flight-sources`.
 - **An open world in every walkable view:** the front door now leads onto a real street. The city streams in around you from the same districts the town map draws, so venues, parks, roads, bridges and water are where the map shows them. Walk it, or ride a car, bike, e-bike, skateboard or rental scooter you could already travel with. Going in at a venue's door uses the ordinary travel action, with its usual time, fare, opening hours and licence rules. Your spot on the street carries over when you switch views and shows live on the town map.
-- **Top and Side cameras in the 3D world,** and a choice of characters for 3D and 2.5D. Regular keeps your art style's proportions. Chibi puts the same faces and clothes on short, big-headed bodies. Anime chibi draws simple little figures with painted faces and chunky hair, and is what the Top camera starts with. All of them use the same counters, chairs and doors.
+- **Top and Side cameras in the 3D world,** and a choice of characters for 3D and 2.5D. Regular keeps your art style's proportions. Anime chibi draws simple little figures with painted faces and chunky hair, and is what the Top camera starts with. Both use the same counters, chairs and doors.
 - **Roads with real lanes, and traffic.** Avenues, streets, highways, cobbled lanes, cart tracks and trails are built from the same strips, with pavements, crossings and bridges. Cars and vans keep to their lanes, stop at lights and for people, and are busier at rush hour. Towns are laid out half as large again to make room; older saves move with them.
 - **See further in the 2D views.** Zooming out shows the world to the horizon, fading into haze.
 - **A camera that frames for you.** It looks ahead where you're going, pulls back at speed and comes in for small rooms. Camera help can be set to Smart, Follow or Steady in each view.

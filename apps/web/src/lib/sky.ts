@@ -60,8 +60,8 @@ const sunAt = (minute: number) => Math.max(0.18, Math.sin(Math.max(0, Math.min(M
 
 /** How light it is where the player is. Where there is no day, the lamps are always on. */
 export function daylightOver(world: World): number {
-  const day = groundAt(world)?.sky?.day ?? 1;
-  return 0.62 + (sunAt(minuteOfDay(world.time)) - 0.62) * day;
+  const { day = 1, light = 0.62 } = groundAt(world)?.sky ?? {};
+  return light + (sunAt(minuteOfDay(world.time)) - light) * day;
 }
 
 /** The sky over the ground the player is on. */
