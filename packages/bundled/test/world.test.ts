@@ -12,7 +12,7 @@ import {
   modsForSetting,
   settingScenarios,
   settingsIn,
-  settingTags,
+  settingsByGenre,
 } from '../src';
 
 // T-701: "What world would you like to live in?" Settings are mods; picking one loads it and its scenarios only.
@@ -63,19 +63,13 @@ const cityWith = (options: Record<string, string | boolean>, seed = 1) =>
   Game.create(loadMods(BUNDLED_MODS, DEFAULT_MODS).content, 'city.new-in-town', { seed, player, options });
 
 describe('the world picker', () => {
-  it('settings are the mods tagged "setting", with tags to filter by', () => {
+  it('settings are the mods tagged "setting", grouped by the sort of world they are', () => {
     expect(settingsIn(ALL).map((m) => m.id)).toEqual(['city', 'town', 'aldermere', 'wrenfield', 'zz-village']);
-    expect(settingTags(ALL)).toEqual([
-      'coastal',
-      'countryside',
-      'medieval',
-      'modern',
-      'post-apocalyptic',
-      'quiet',
-      'realistic',
-      'rural',
-      'small-town',
-      'survival',
+    expect(settingsByGenre(ALL).map((g) => [g.genre.id, g.settings.map((m) => m.id)])).toEqual([
+      ['modern', ['city', 'town']],
+      ['fantasy', ['aldermere']],
+      ['ruined', ['wrenfield']],
+      ['other', ['zz-village']],
     ]);
     expect(activeSetting(ALL, DEFAULT_MODS)).toBe('city');
   });

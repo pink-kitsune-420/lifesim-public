@@ -13,7 +13,7 @@
     setEditionAddonEnabled,
     settingScenarios,
     settingsIn,
-    settingTags,
+    settingsByGenre,
   } from '@lifesim/bundled';
   import { fmtClock, type Pronouns, type SettingValue } from '@lifesim/engine';
   import { session } from '../lib/session.svelte';
@@ -67,14 +67,11 @@
 
   // The world picker (T-701): a setting (a mod tagged 'setting'), its scenarios, and the world options.
   const settings = $derived(settingsIn(session.allMods));
-  const tags = $derived(settingTags(session.allMods));
-  let tagFilter = $state<string[]>([]);
-  const shownSettings = $derived(settings.filter((m) => tagFilter.every((t) => (m.tags ?? []).includes(t))));
+  const genres = $derived(settingsByGenre(session.allMods));
   const setting = $derived(activeSetting(session.allMods, session.enabled));
   const cover = $derived(coverFor(setting));
   const settingName = $derived(settings.find((m) => m.id === setting)?.name ?? 'lifesim');
   const pickSetting = (id: string) => session.pickSetting(id);
-  const toggleTag = (t: string) => (tagFilter = tagFilter.includes(t) ? tagFilter.filter((x) => x !== t) : [...tagFilter, t]);
   /** With what this story starts with in place of the defaults. */
   const worldOptions = $derived.by(() =>
     session.preview.content.worldOptions.all().map((o) => ({ ...o, default: chosen?.options?.[o.id] ?? o.default })),
@@ -252,30 +249,22 @@
 
     <div class="quick">
       <h2>What world would you like to live in?</h2>
-      {#if tags.length > 1 && (settings.length > 3 || tagFilter.length > 0)}
-        <div class="tags" role="group" aria-label="Filter worlds">
-          {#each tags as t (t)}
-            <button type="button" class="tag" aria-pressed={tagFilter.includes(t)} onclick={() => toggleTag(t)}>{t}</button>
-          {/each}
-        </div>
-      {/if}
-      {#if setting && !shownSettings.some((m) => m.id === setting)}
-        <p role="status">{settingName} is still selected. Choose a visible world or clear the filters.</p>
-        <button type="button" class="link" onclick={() => (tagFilter = [])}>Clear world filters</button>
-      {/if}
-      {#if shownSettings.length === 0}
-        <p class="empty">No world has all of those tags.</p>
-      {:else}
-        <div class="world-strip" role="radiogroup" aria-label="World">
-          {#each shownSettings as m (m.id)}
-            <label class="world-card" class:on={setting === m.id}>
-              <input type="radio" name="setting" value={m.id} checked={setting === m.id} onchange={() => pickSetting(m.id)} />
-              <strong>{m.name}</strong>
-              <span class="world-desc">{m.description ?? ''}</span>
-            </label>
-          {/each}
-        </div>
-      {/if}
+      <div class="genres" role="radiogroup" aria-label="World">
+        {#each genres as { genre, settings: worlds } (genre.id)}
+          <section class="genre" style:--n={worlds.length} aria-labelledby="genre-{genre.id}">
+            <h3 id="genre-{genre.id}">{genre.label} <small>{genre.about}</small></h3>
+            <div class="world-strip">
+              {#each worlds as m (m.id)}
+                <label class="world-card" class:on={setting === m.id}>
+                  <input type="radio" name="setting" value={m.id} checked={setting === m.id} onchange={() => pickSetting(m.id)} />
+                  <strong>{m.name}</strong>
+                  <span class="world-desc">{m.description ?? ''}</span>
+                </label>
+              {/each}
+            </div>
+          </section>
+        {/each}
+      </div>
       <div class="actions">
         <button
           type="button"
@@ -656,11 +645,35 @@
     content: '▾ ';
     color: var(--sodium);
   }
+  .genres {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.9rem 1.1rem;
+    margin: 0.6rem 0 0.95rem;
+  }
+  /* As wide as the worlds in it. */
+  .genre {
+    flex: var(--n) 1 calc(var(--n) * 15rem);
+    min-width: min(15rem, 100%);
+    display: flex;
+    flex-direction: column;
+  }
+  .genre h3 {
+    margin: 0 0 0.4rem;
+    font-size: var(--t-sm);
+    color: var(--sodium);
+  }
+  .genre h3 small {
+    margin-inline-start: 0.35rem;
+    font-weight: 400;
+    font-size: var(--t-xs);
+    color: var(--muted);
+  }
   .world-strip {
+    flex: 1;
     display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(min(17rem, 100%), 1fr));
+    grid-template-columns: repeat(auto-fit, minmax(min(14rem, 100%), 1fr));
     gap: 0.6rem;
-    margin: 0.6rem 0 0.85rem;
   }
   .world-card {
     display: block;
@@ -1204,20 +1217,25 @@
       padding-top: 1rem;
     }
     .world-strip {
-      grid-template-columns: repeat(2, minmax(0, 1fr));
+      grid-template-columns: repeat(auto-fit, minmax(8rem, 1fr));
       gap: 0.45rem;
+    }
+    .genres {
+      gap: 0.6rem;
       margin: 0.4rem 0 0.65rem;
+    }
+    .genre {
+      min-width: calc(50% - 0.3rem);
+      flex-basis: calc(var(--n) * 8.5rem);
+    }
+    .genre h3 small {
+      display: none;
     }
     .world-card {
       padding: 0.55rem 0.65rem;
     }
     .world-desc {
       display: none;
-    }
-    .quick .tags {
-      flex-wrap: nowrap;
-      overflow-x: auto;
-      margin-bottom: 0.45rem;
     }
     .continue {
       flex-direction: column;

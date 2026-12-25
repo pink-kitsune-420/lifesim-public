@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { BUNDLED_MODS, isAdultHooksAllowed, settingsIn } from '@lifesim/bundled';
+  import { BUNDLED_MODS, isAdultHooksAllowed, settingsByGenre } from '@lifesim/bundled';
   import { ADULT_AGE } from '@lifesim/engine';
   import { cycleDialogTab } from '../lib/dialog-tab';
   import { session } from '../lib/session.svelte';
@@ -35,7 +35,7 @@
   let hostWorldName = $state('Shared Neighborhood');
   /** Which world to run, or none for a shared room. */
   let hostWorld = $state('city');
-  const worlds = settingsIn(BUNDLED_MODS);
+  const genres = settingsByGenre(BUNDLED_MODS);
   let hostInviteCode = $state('');
   let hostMaxPlayers = $state(12);
   let hostBindMode = $state<'local' | 'lan' | 'dedicated'>('lan');
@@ -325,7 +325,11 @@
           <label>
             <span>What to Run</span>
             <select bind:value={hostWorld} data-testid="mp-host-world">
-              {#each worlds as w (w.id)}<option value={w.id}>A whole world: {w.name}</option>{/each}
+              {#each genres as { genre, settings } (genre.id)}
+                <optgroup label={genre.label}>
+                  {#each settings as w (w.id)}<option value={w.id}>A whole world: {w.name}</option>{/each}
+                </optgroup>
+              {/each}
               <option value="">Only a shared room</option>
             </select>
           </label>

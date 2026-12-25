@@ -180,6 +180,7 @@ Each mod also carries its own semver in its definition; breaking data changes sh
 
 ### Changed
 
+- Worlds on the title screen are grouped by what they are like: Modern living, Medieval fantasy, Post-apocalyptic, Space, and your own.
 - **People move better in 3D.** Walking and running take longer strides, with feet that stay where they land. In a fight the
   whole body turns into a blow, steps, staggers, kneels and falls.
 - **Crowds are lighter in 3D.** People far away are drawn with far fewer triangles, and a group arriving no longer freezes the

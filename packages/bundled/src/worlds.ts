@@ -7,9 +7,34 @@ export const isSetting = (m: ModDefinition): boolean => (m.tags ?? []).includes(
 /** The setting mods among `mods`, in their order. */
 export const settingsIn = (mods: ModDefinition[]): ModDefinition[] => mods.filter(isSetting);
 
-/** Tags to filter settings by (what they are like, not that they are settings or came in a pack), sorted. */
-export const settingTags = (mods: ModDefinition[]): string[] =>
-  [...new Set(settingsIn(mods).flatMap((m) => (m.tags ?? []).filter((t) => t !== 'setting' && t !== 'pack')))].sort();
+/** A sort of world to live in. */
+export interface WorldGenre {
+  id: string;
+  label: string;
+  about: string;
+  /** A world with one of these tags belongs here. */
+  tags: readonly string[];
+}
+/** In the order they are looked through: a ruined modern town is a ruined one first. */
+export const WORLD_GENRES: readonly WorldGenre[] = [
+  { id: 'ruined', label: 'Post-apocalyptic', about: 'What is left, and who', tags: ['post-apocalyptic', 'survival'] },
+  { id: 'space', label: 'Space', about: 'Ships, stations, other people’s planets', tags: ['sci-fi', 'space', 'cyberpunk'] },
+  { id: 'fantasy', label: 'Medieval fantasy', about: 'Castles, villages, and a little magic', tags: ['medieval', 'fantasy'] },
+  { id: 'modern', label: 'Modern living', about: 'Jobs, rent, friends and a phone', tags: ['modern'] },
+];
+const OTHER: WorldGenre = { id: 'other', label: 'Other worlds', about: 'Made by you, or by someone else', tags: [] };
+const SHOWN = ['modern', 'fantasy', 'ruined', 'space', 'other'];
+
+export const genreOf = (m: ModDefinition): WorldGenre => WORLD_GENRES.find((g) => g.tags.some((t) => m.tags?.includes(t))) ?? OTHER;
+
+/** The settings among `mods` by genre. Genres without a world are left out. */
+export function settingsByGenre(mods: ModDefinition[]): { genre: WorldGenre; settings: ModDefinition[] }[] {
+  const all = settingsIn(mods);
+  return [...WORLD_GENRES, OTHER]
+    .map((genre) => ({ genre, settings: all.filter((m) => genreOf(m).id === genre.id) }))
+    .filter((g) => g.settings.length)
+    .sort((a, b) => SHOWN.indexOf(a.genre.id) - SHOWN.indexOf(b.genre.id));
+}
 
 /**
  * The enabled mod list with `settingId` on, and every other setting and whatever it can't be used with off. Other
