@@ -14,6 +14,10 @@ Each mod also carries its own semver in its definition; breaking data changes sh
   birds and frogs. Sit at the helm to set a course, and the whole ship goes, with everyone aboard; or take the shuttle and leave
   yours behind. **Space travel** in the world options is either a cruise of a few hours, spent living aboard, or lightspeed, which
   takes minutes and suits shared servers. Nine residents, jobs, two councils to join, and a map for each place.
+- **Changed bodies.** Second Skin, a clinic on Farlight Station, fits built arms and legs in matt black, chrome or pale shell, and
+  grows ears and tails, gills and wings that work. A built limb replaces one lost in a fight, and the hand or foot counts again.
+  Everything can be put back. Characters with an android's body run on a **Charge** instead of Food, and plug in at home, a café or
+  a library. **Changing bodies** in the world options turns the clinics off.
 - **One world on a server, for everyone in it.** `npm run world:play` runs the whole game in one place: its people, days,
   vehicles, animals, pockets and things on the ground, saved as it goes to one file. Friends open the page it serves, make a
   character and live there together, each in whichever view they like, Visual Novel and Text included. Everyone has their own

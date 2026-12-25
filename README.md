@@ -138,7 +138,7 @@ When you want dynamic dialogue, live neighborhood websites, AI character draftin
 LifeSim is built on an event-sourced TypeScript core where **every mod compiles deterministically** and replays identically from the event log:
 
 - `packages/engine`: Core event log, deterministic RNG, registries, action tree (`buildActionIndex`), and save/replay engine.
-- `mods/*`: Modular gameplay systems (needs, work, homes, health, friendships, weather, travel, animals, farming, fishing, combat, firearms, magic, crafting, scavenging, infection, groups, governments, ships and more), and the game packs themselves (`city`, `town`, `aldermere`, `wrenfield`, `farlight`).
+- `mods/*`: Modular gameplay systems (needs, work, homes, health, friendships, weather, travel, animals, farming, fishing, combat, firearms, magic, crafting, scavenging, infection, groups, governments, ships, changed bodies and more), and the game packs themselves (`city`, `town`, `aldermere`, `wrenfield`, `farlight`).
 - `packages/bundled`: High-level studios (`character-wizard`, `world-forge`, `procedural-art`, `assets`, `pose-rig`).
 - `apps/web`: Svelte 5 progressive web app + Vite single-file HTML builder.
 - `apps/world-server`: Runs a world for several players, or a meeting place for separate games.

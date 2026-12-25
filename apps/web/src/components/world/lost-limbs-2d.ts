@@ -16,20 +16,43 @@ const HAND = 0.052;
 const LINEN = '#e6dcc8';
 const WOOD = '#8a6238';
 const INK = 'rgba(40, 26, 24, 0.85)';
+/** Arms and legs that were built, by the setting that says what they are finished in. */
+const BUILT = { leftForearm: 'leftArmSlot', rightForearm: 'rightArmSlot', leftLowerLeg: 'leftLegSlot', rightLowerLeg: 'rightLegSlot' } as const;
+const PLATE: Record<string, string> = {
+  'bionic-matte': '#3a414e',
+  'bionic-chrome': '#cfd7e3',
+  'synth-skin': '#dde2ea',
+  'crystal-prosthetic': '#9fd4ee',
+  'chitin-armor': '#5a4632',
+  'slime-gel': '#8fd6c4',
+  'translucent-acrylic': '#c8dbe8',
+};
 
 /**
  * Drawn figures always have hands and feet. A lost hand is shortened here and bound in linen, and a lost foot is a
- * wooden shin in a shoe. Returns how to paint them: those on the far side go behind the body.
+ * wooden shin in a shoe. One that was built shows its plates past the cuff. Returns how to paint them: those on the far side go behind the body.
  */
 export function lostLimbs2D(frame: Rig2DActorFrame, palette: RigPalette, figureH: number): { behind: PaintLimb; front: PaintLimb } | null {
   const bits: { from: P; to: P; r: number; color: string; far: boolean }[] = [];
   for (const [key, bone, joint, anchor] of LIMBS) {
-    if ((palette as unknown as Record<string, unknown>)[key] !== 'residual') continue;
+    const look = palette as unknown as Record<string, unknown>;
+    const plate = PLATE[String(look[BUILT[key]])];
     const b = frame.bones[bone];
-    if (!b) continue;
+    if (!b || (look[key] !== 'residual' && !plate)) continue;
     const along = (k: number) => ({ x: b.start.x + (b.end.x - b.start.x) * k, y: b.start.y + (b.end.y - b.start.y) * k, z: b.end.z });
     // Seen from the side, the body hides the far arm. A leg is never hidden for long.
     const far = !!joint && Math.abs(Math.sin(frame.viewYawRad)) > 0.5 && b.end.z < (frame.joints.chest?.z ?? 0) - 0.04;
+    if (look[key] !== 'residual') {
+      const hand = (HAND * figureH) / Math.max(1, b.lengthPx);
+      bits.push({
+        from: along(joint ? 0.8 : 0.5),
+        to: along(joint ? 1 + hand * 0.8 : 0.93),
+        r: b.radiusEnd * (joint ? 1.05 : 1.15),
+        color: plate!,
+        far,
+      });
+      continue;
+    }
     if (!joint) {
       bits.push({ from: along(0.42), to: along(0.93), r: b.radiusEnd * 1.15, color: WOOD, far });
       continue;

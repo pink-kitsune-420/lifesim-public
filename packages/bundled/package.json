@@ -46,7 +46,8 @@
     "@lifesim/mod-work": "*",
     "@lifesim/mod-wrenfield": "*",
     "@lifesim/mod-spacecraft": "*",
-    "@lifesim/mod-farlight": "*"
+    "@lifesim/mod-farlight": "*",
+    "@lifesim/mod-augments": "*"
   },
   "license": "Apache-2.0"
 }

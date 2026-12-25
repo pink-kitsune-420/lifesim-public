@@ -414,6 +414,9 @@ complete example.
 The space kits are `station` (`promenade`, `docks` and `open-space`) and `otherworld` (`landing` and `grown-town`). A `deck` in a plan is
 the only floor there is. Tag a place `built:station` and its rooms keep that look wherever it is, which is what a ship needs.
 
+Changes to bodies are data too: `api.registry<AugmentDef>('augments')` takes a label, a price, the look settings it changes, and what it
+does (`limb`, `breath`, `hourly`). Any place tagged `body-shop` offers all of them.
+
 **Several pieces of ground.** A station and a planet are not joined, so nobody can walk from one to the other. Set the world flag `grounds`
 (`GROUNDS` in core-life) before adding districts, and give each district the `ground` it is on:
 

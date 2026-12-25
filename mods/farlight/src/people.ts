@@ -82,7 +82,7 @@ export const RESIDENTS: Resident[] = [
     traits: ['charming', 'night-owl'],
     bio: 'Runs the Perihelion. Had the ears done at twenty-one, and has never once regretted it.',
     savings: 180,
-    look: { speciesModel: 'cat' },
+    look: { speciesModel: 'cat', headMorph: 'cat', tailStyle: 'cat-tabby', surfaceMedium: 'skin', coatColor: 'match-skin' },
     routine: [
       block(WEEK, hm(9), hm(10, 30), 'far.garden', 'lying under their tree'),
       block(WEEK, hm(11), hm(23), 'far.perihelion', 'behind the bar', true),
@@ -101,7 +101,7 @@ export const RESIDENTS: Resident[] = [
     bio: 'Runs Second Skin. Made her own hand, on the third try. The first two are on the shelf, waving.',
     savings: 420,
     stats: { 'skill.medicine': 80, 'attribute.intelligence': 84 },
-    look: { leftForearm: 'bionic-matte' },
+    look: { leftArmSlot: 'bionic-matte' },
     routine: [
       block(MON_SAT, hm(9), hm(19), 'far.second-skin', 'with somebody in the chair', true),
       block(WEEK, hm(20), hm(22), 'far.observatory', 'reading with her feet up'),
@@ -164,7 +164,7 @@ export const RESIDENTS: Resident[] = [
   {
     id: 'quill',
     name: 'Quill',
-    descriptor: 'a slender bird-headed person, blue at the crest, with ink on every fingertip',
+    descriptor: 'a slender bird-headed person with ink on every fingertip',
     pronouns: 'they',
     age: 27,
     home: TESSEL,

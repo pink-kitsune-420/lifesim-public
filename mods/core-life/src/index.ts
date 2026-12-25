@@ -58,7 +58,7 @@ export * from './dialogue-presets';
 import { bodyConditioningPerks, recoverBodyZones, registerBodyConditioningSystem } from './body-conditioning';
 import { registerBodyHairSystem } from './body-hair';
 import { registerBodySchemaSystem } from './body-schemas';
-import { registerBiologyProfileSystem } from './biology-profiles';
+import { registerBiologyProfileSystem, runsOnCharge } from './biology-profiles';
 import { registerSensoryPerceptionSystem } from './sensory-perception';
 import { registerSkillTreeSystem } from './skill-trees';
 export * from './skill-trees';
@@ -901,7 +901,15 @@ export const coreLife: ModDefinition = {
           const level = v < 10 ? 2 : v < 25 ? 1 : 0;
           const before = warned[n.id] ?? 0;
           if (level > before)
-            game.narrate(say(game, `core-life.${n.id}.${level === 2 ? 'critical' : 'warn'}`, {}, { who: p.id }), level === 2 ? 'bad' : 'warn');
+            game.narrate(
+              say(
+                game,
+                `core-life.${n.id === 'need.food' && runsOnCharge(game, p.id) ? 'need.charge' : n.id}.${level === 2 ? 'critical' : 'warn'}`,
+                {},
+                { who: p.id },
+              ),
+              level === 2 ? 'bad' : 'warn',
+            );
           next[n.id] = level;
         }
         if (JSON.stringify(next) !== JSON.stringify(warned)) game.setFlag(p.id, 'needWarned', next);
@@ -969,6 +977,18 @@ export const coreLife: ModDefinition = {
         'Your hands are shaky. Eat something, soon.',
         "You're running on empty.",
       ],
+    ]);
+    api.text('core-life.need.charge.warn', [
+      'Your charge is getting low.',
+      'A small amber light comes on at the edge of what you can see.',
+      'You catch yourself looking for sockets.',
+      'You turn off two thoughts you weren’t using.',
+    ]);
+    api.text('core-life.need.charge.critical', [
+      'You are nearly flat. Everything takes a moment longer than it should.',
+      'Red light. You need to plug in, and soon.',
+      'Your hands have gone to half speed to save the rest of you.',
+      'You are running on the last of it.',
     ]);
     api.text('core-life.need.energy.warn', [
       NEEDS.find((n) => n.id === 'need.energy')!.warn,

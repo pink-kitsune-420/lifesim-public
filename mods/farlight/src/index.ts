@@ -156,6 +156,7 @@ export const farlight: ModDefinition = {
     'A station in the dark, a violet planet with people of its own, and an old mail boat to live in and fly between them. Humans, androids, and folk with fur, feathers and gills.',
   requires: { 'core-life': '^0.3.2', social: '^0.2.0', work: '^0.1.0', combat: '^0.2.0', spacecraft: '^0.1.0' },
   optional: {
+    augments: '^0.1.0',
     factions: '^0.1.0',
     governments: '^0.1.0',
     activities: '^1.0.0',

@@ -35,6 +35,7 @@ import { combat } from '@lifesim/mod-combat';
 import { firearms } from '@lifesim/mod-firearms';
 import { crafting } from '@lifesim/mod-crafting';
 import { factions } from '@lifesim/mod-factions';
+import { augments } from '@lifesim/mod-augments';
 import { farlight } from '@lifesim/mod-farlight';
 import { governments } from '@lifesim/mod-governments';
 import { spacecraft } from '@lifesim/mod-spacecraft';
@@ -76,6 +77,7 @@ export const BUNDLED_MODS: ModDefinition[] = [
   factions,
   governments,
   spacecraft,
+  augments,
   infection,
   magic,
   city,
@@ -107,6 +109,7 @@ export const DEFAULT_MODS = [
   'factions',
   'governments',
   'spacecraft',
+  'augments',
   'infection',
   'magic',
   'story',
@@ -984,6 +987,7 @@ export {
   type ExchangeType,
   type PumpType,
   biologyProfileOf,
+  runsOnCharge,
   setBiologyProfile,
   divergentBiologyStateOf,
   syntheticTrainingStateOf,

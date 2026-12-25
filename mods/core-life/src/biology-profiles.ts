@@ -216,6 +216,9 @@ export function biologyProfileOf(game: Game, who: Id): BiologyProfile {
   return resolveBiology((flags?.visualLook as { speciesModel?: string })?.speciesModel, flags?.biologyProfile);
 }
 
+/** Whether they live on a charge rather than on food. What they need is counted the same way. */
+export const runsOnCharge = (game: Game, who: Id): boolean => biologyProfileOf(game, who).usesBatteryNotFood;
+
 export function setBiologyProfile(game: Game, who: Id, patch: Partial<BiologyProfile> & { applyPresetDefaults?: boolean }): BiologyProfile {
   const current = biologyProfileOf(game, who);
   const reset = typeof patch.presetId === 'string' && Object.hasOwn(BIOLOGY_PROFILE_PRESETS, patch.presetId);

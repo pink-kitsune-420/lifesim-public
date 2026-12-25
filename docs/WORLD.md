@@ -90,6 +90,12 @@ Wrenfield has a disease that turns people. Any other world can have it too, unde
 Wash a bite in the first hour. Medicine buys time. To work out a cure you need samples, a laboratory bench, a good head and patience, or
 the notes other people left behind. Board a place up with wood and nails before you sleep in it.
 
+### Built and grown
+
+At **Second Skin**, on the Promenade at Farlight, choose **Have something changed** under Health. A built arm or leg works like the one it replaces, and it is there for people who have lost one. Gills let you breathe under water, and wings let you fly. Each change needs a day or more to settle before the next. **Have something put back** undoes any of it for free.
+
+Someone with an android's body has a **Charge** where others have Food. **Plug in and charge** at home, or in a café, a library or an office.
+
 ## Groups, laws and votes
 
 Everyone belongs somewhere: a guild, the watch, a union, a quiz team, people in the woods. **You → Groups** shows the ones you know of and what they make of you.
