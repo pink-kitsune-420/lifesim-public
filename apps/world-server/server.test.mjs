@@ -174,6 +174,20 @@ test('world-server enforces manifest, host isolation, 18+/host-trust gate, room-
     const plain = await host.nextMsg((m) => m.type === 'peer_transform' && m.peerId === guestWelcome.selfId);
     assert.equal(plain.transform.ride, null);
     assert.equal(plain.transform.aboard, null);
+    // Other worlds lie far out on the same street
+    guest.ws.send(JSON.stringify({ ...afloat, x: 49248.5, ride: { ...ride, mode: 'hired-skiff', x: 49248, y: 40 } }));
+    const far = await host.nextMsg((m) => m.type === 'peer_transform' && m.peerId === guestWelcome.selfId && m.transform.ride);
+    assert.equal(far.transform.xMm, 49248500);
+    assert.equal(far.transform.ride.xMm, 49248000);
+    // And what is out in space is shared with those near the same one
+    host.ws.send(street('space:abc:oriel', 49248));
+    guest.ws.send(street('space:abc:oriel', 49250));
+    const near = await host.nextMsg(
+      (m) => (m.type === 'peer_join' && m.peer.id === guestWelcome.selfId) || (m.type === 'room_peers' && m.peers.length),
+    );
+    assert.equal((near.peer ?? near.peers[0]).transform.roomId, 'space:abc:oriel');
+    for (const p of [guest, host]) p.ws.send(street('street:abc', 1210.5));
+    await host.nextMsg((m) => (m.type === 'peer_join' && m.peer.id === guestWelcome.selfId) || (m.type === 'room_peers' && m.peers.length));
     // Calling a closed room the street doesn't open it: the guest stays where they were
     guest.ws.send(JSON.stringify({ type: 'transform', roomId: 'cellar', outdoors: true, x: 5, z: 5 }));
     const stayed = await host.nextMsg((m) => m.type === 'peer_transform' && m.peerId === guestWelcome.selfId);

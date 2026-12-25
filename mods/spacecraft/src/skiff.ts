@@ -209,7 +209,7 @@ export function registerSkiffs(api: ModApi): void {
       if (no) return no;
       return !t || ctx.game.stat(ctx.actor.id, MONEY) >= t.fuel ? true : 'You can’t pay for the fuel.';
     },
-    minutes: 5,
+    minutes: 0,
     perform(ctx) {
       const { game, actor } = ctx;
       const [space, t] = [out(ctx), trips(ctx).find((x) => x.key === ctx.variant!.key)];

@@ -8,6 +8,12 @@ Each mod also carries its own semver in its definition; breaking data changes sh
 
 ### Added
 
+- **Small spaceships you fly yourself.** In Farlight, skiffs stand on the pads at the station, on Oriel and on Nacre, hired by the minute.
+  Lift off, climb until the air runs out, and leave for open space. Nothing slows you down out there, so a push one way
+  lasts until you push the other. Rocks, a buoy, a wreck, the station itself and now and then something worth bringing in float
+  about, each world with its own. Come down again, or set a course and walk about the cabin while she flies herself to the next world. With
+  real orbits some journeys are too long for a ship without a bed; with lightspeed none are. Works in every view, loads where it was saved,
+  and friends on a shared server can come along.
 - **Planes and helicopters you can walk about in while they fly.** Linden City and Harrow Bay each have an airfield outside town, with a
   runway, helipads and a clubhouse. Hire a helicopter or a light plane by the minute, take lessons to raise the new Piloting skill, or
   buy one of your own. A helicopter lifts straight up and hovers. A plane needs a run at the runway and never stops in the air. Leave the
@@ -377,6 +383,9 @@ Each mod also carries its own semver in its definition; breaking data changes sh
 
 ### Fixed
 
+- On a shared server, players on a world far from the first one, such as Nacre, were shown in the wrong place to each other.
+- A hired boat or aircraft left a long way from where it was hired could no longer be seen or used.
+- In 2.5D there were no stars or planets in the sky.
 - Horse heads: a fringe no longer hangs out in front of the eyes, and two spikes of skin on the forehead are gone. The mane's own forelock is
   hair-coloured, and shows only where there is no fringe. A werewolf's cheeks have fur lying along the jaw instead of ridges.
 - Farms outside medieval worlds are open beds with a shed and a fence, not a solid building nobody could walk into.

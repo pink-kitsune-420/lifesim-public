@@ -478,7 +478,8 @@ game.emit('flag.set', { key: GROUNDS, value: { oriel: { id: 'oriel', name: 'Orie
 `kit` is what its towns are built from, `sky` its colours and what hangs in it, `adrift` means there is nothing past the edge of its
 districts, and `at` is where it lies on a chart. Each ground has a map of its own, and `tile` counts from its own middle. The `spacecraft` mod
 crosses between them: register a `ships` entry (a place, the district it is in on the way, and its helm) and a `ports` entry for each
-landing place. `mods/farlight` is the complete example.
+landing place. `mods/farlight` is the complete example. A map landmark of kind `mooring` with
+`what: 'skiff'` puts a skiff for hire on a pad; whoever takes one up comes back down at the pads in their port's district.
 
 For **real orbits**, say how each ground with a port moves. Without it, that choice falls back to a cruise.
 

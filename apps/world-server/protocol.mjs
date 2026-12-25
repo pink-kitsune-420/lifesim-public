@@ -105,9 +105,9 @@ export function quantizeTransform(input = {}) {
   const wearMode = ['clothed', 'basewear', 'uncensored'].includes(input.wearMode) ? input.wearMode : 'clothed';
   // What they are busy with, as a plain name each player's own game knows how to act out.
   const motion = typeof input.motion === 'string' && /^[a-z][a-z0-9-]{0,31}$/.test(input.motion) ? input.motion : '';
-  // Rooms are small; the street runs for kilometres and counts from the middle of the map.
+  // Rooms are small; the street runs for kilometres and counts from the middle of the map. Other worlds lie a long way out on it.
   const outdoors = input.outdoors === true;
-  const limit = outdoors ? 20_000_000 : 50_000;
+  const limit = outdoors ? 400_000_000 : 50_000;
   const mm = (v, lim) => clampInt(Number(v) * 1000, -lim, lim);
   const { ride, aboard } = outdoors ? input : {};
   const onRide = ride && typeof ride.mode === 'string' && /^[a-z][a-z0-9-]{0,31}$/.test(ride.mode);

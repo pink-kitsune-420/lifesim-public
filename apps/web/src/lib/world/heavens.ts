@@ -153,6 +153,9 @@ export function paintWindowSky(
   ctx.restore();
 }
 
+/** Drawn before anything else and written over by all of it, however near or far either of them is. */
+const BEHIND = { transparent: false, blending: THREE.CustomBlending, depthTest: false, depthWrite: false } as const;
+
 /** The same for the 3D views: a shell round the camera, behind everything built. */
 export class Heavens {
   readonly group = new THREE.Group();
@@ -181,8 +184,7 @@ export class Heavens {
         size: 2,
         sizeAttenuation: false,
         vertexColors: true,
-        transparent: true,
-        depthWrite: false,
+        ...BEHIND,
         fog: false,
         toneMapped: false,
       }),
@@ -193,8 +195,19 @@ export class Heavens {
     this.group.add(this.dots);
   }
 
-  update(sky: HeavenlySky, at: { x: number; y: number; z: number }): void {
-    this.group.position.set(at.x, at.y, at.z);
+  /** `from`: a camera without perspective, which would see a hand's breadth of the sky. It gets all of it, drawn small. */
+  update(sky: HeavenlySky, at: { x: number; y: number; z: number }, from?: THREE.OrthographicCamera | null): void {
+    if (from) {
+      const reach = (Math.hypot(from.right - from.left, from.top - from.bottom) / 2 / from.zoom) * 1.15;
+      this.group.scale.setScalar(reach / this.radius);
+      from
+        .getWorldDirection(this.group.position)
+        .multiplyScalar(from.far / 2)
+        .add(from.position);
+    } else {
+      this.group.scale.setScalar(1);
+      this.group.position.set(at.x, at.y, at.z);
+    }
     const clear = sky.stars ?? 0;
     this.dots.visible = clear > 0.02;
     (this.dots.material as THREE.PointsMaterial).opacity = clear;
@@ -210,7 +223,7 @@ export class Heavens {
         paintGlobe(ctx, 256, 256, 130, g);
         const map = new THREE.CanvasTexture(canvas);
         map.colorSpace = THREE.SRGBColorSpace;
-        const disc = new THREE.Sprite(new THREE.SpriteMaterial({ map, transparent: true, depthWrite: false, fog: false, toneMapped: false }));
+        const disc = new THREE.Sprite(new THREE.SpriteMaterial({ map, ...BEHIND, fog: false, toneMapped: false }));
         const flat = Math.cos(g.up) * this.radius;
         disc.position.set(Math.sin(g.way) * flat, Math.sin(g.up) * this.radius, Math.cos(g.way) * flat);
         disc.scale.setScalar(g.size * this.radius * 2);

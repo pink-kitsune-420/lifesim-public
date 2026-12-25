@@ -1432,8 +1432,10 @@
       worldCtrl.setAct(playerAct.now ? actPlaceFor(playerAct.now.prop) : null);
       worldCtrl.setTalk(talkingWith);
       if (scene.fog instanceof THREE.Fog) {
-        scene.fog.far = outdoors ? 105 : 400;
-        scene.fog.near = outdoors ? 45 : 399;
+        // Where there is no air there is no haze.
+        const clear = !!worldCtrl.space;
+        scene.fog.far = outdoors && !clear ? 105 : 400;
+        scene.fog.near = outdoors && !clear ? 45 : 399;
         if (scene.background instanceof THREE.Color) {
           if (submerged > 0 && hemiLight && keyLight) {
             // Under the water it is what you look through that you see: blue, and darker the deeper you go.
@@ -1734,6 +1736,7 @@
             cameraMode !== 'isometric-25d' && perspCam ? perspCam.position : player,
             scene.background,
             skyOver(session.game!.world),
+            cameraMode === 'isometric-25d' ? orthoCam : null,
           );
       }
       if (builtRoom) {

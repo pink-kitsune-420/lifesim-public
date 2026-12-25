@@ -67,6 +67,14 @@ There is no weight out there. A push keeps you going until you push the other wa
 
 Small things hit a ship on its way: a pitted plate, a sprung panel, a weeping seam. Each makes flights take more fuel until you **mend** it, outside or for money in a harbour. Now and then something worth having drifts by, always further off than the line reaches. In VN you choose what to go to, and in Text mode the same things are under **Actions**.
 
+### Flying a skiff
+
+**Skiffs** stand on the pads at Farlight Station, on Oriel and on Nacre. Walk up to one and **Go aboard**; it is paid by the minute. At the controls, hold **Space** to go up and **C** to come down, and choose **Leave for space** once you are high enough.
+
+In open space nothing slows you down. Push the other way, or hold **Shift** (or **Hold still**), to stop. Bumping into things scrapes the paint and nothing worse. When something worth having drifts by, come up beside it slowly and **Bring it in**. **Come down** takes you back to the world below, and **Set a course** has the skiff fly itself to the next one while you walk about in it; **Wait until you arrive** skips the time. A journey of twelve hours or more takes a ship with a bed in it.
+
+In Text mode, **Take a skiff out** at a port is an hour's trip up and down again.
+
 ## Things to do outdoors
 
 - **Farm.** Dig, sow, water, weed and harvest. Rain helps and neglect shows. *How fast things grow* runs from a week or two to as long as it really takes.

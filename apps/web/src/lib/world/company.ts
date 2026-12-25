@@ -1,7 +1,7 @@
 import { AFLOAT, isSwimming, isUnder } from './in-water';
 import { spread } from './crowding';
 import { worldMultiplayer } from './multiplayer-client';
-import { worldPositionOf } from '@lifesim/bundled';
+import { spaceOf, worldPositionOf } from '@lifesim/bundled';
 import { session } from '../session.svelte';
 import { onDeckToWorld } from './decks';
 import { RIDES } from './vehicles';
@@ -11,7 +11,7 @@ import { rideHeight, type OthersRide, type WorldActorState, type WorldController
 export function sharedRoomId(ctrl: WorldController): string {
   // Out in space, those near another world are a long way off.
   const { space } = ctrl;
-  if (space) return `space:${ctrl.getOpenWorld().townId}:${space.near}${space.until === undefined ? '' : `>${space.to}:${space.until}`}`;
+  if (space) return `space:${ctrl.getOpenWorld().townId}:${space.near}${space.until === undefined ? '' : `:${space.to}:${space.until}`}`;
   if (ctrl.isOutside) return `street:${ctrl.getOpenWorld().townId}`;
   // Where everyone lives in the same world, a kitchen is somebody's kitchen.
   return worldMultiplayer.life ? ctrl.getZone().zoneId : ctrl.getZone().room.id;
@@ -56,8 +56,13 @@ const lost = new Map<string, OthersRide>();
 /** Which character flies what the player is a guest aboard of, where everyone lives in the same world. */
 export function pilotOf(ctrl: WorldController): string | null {
   const host = ctrl.getRide()?.guestOf;
-  return (host && worldMultiplayer.life && worldMultiplayer.peers.get(host)?.who) || null;
+  if (!host || !worldMultiplayer.life) return null;
+  // Gone on to another world a moment before us, they are out of earshot: go by who it was.
+  const who = worldMultiplayer.peers.get(host)?.who;
+  if (who) flownBy = { host, who };
+  return flownBy.host === host ? flownBy.who : null;
 }
+let flownBy = { host: '', who: '' };
 
 /** What the other players here ride, moved on by one frame. */
 function ridesHere(ctrl: WorldController, dt: number, now: number): OthersRide[] {
@@ -99,10 +104,11 @@ function stillHere(ctrl: WorldController) {
   const world = worldMultiplayer.life && session.game?.world;
   if (!world) return [];
   const here = sharedRoomId(ctrl);
-  const onStreet = (room: string) => ctrl.isOutside && room.startsWith('street:');
+  const onStreet = (room: string) => ctrl.isOutside && /^(street|space):/.test(room);
   const walking = new Set([...worldMultiplayer.peers.values()].filter((p) => p.roomId === here || onStreet(p.roomId)).map((p) => p.who));
   return session.game!.players().flatMap((id) => {
     const pos = id !== world.playerId && !walking.has(id) && worldPositionOf(world, id);
+    if (pos && spaceOf(world, id)?.near !== spaceOf(world, world.playerId)?.near) return [];
     if (!pos || (pos.room === null) !== ctrl.isOutside || (pos.room !== null && `${pos.place}:${pos.room}` !== here)) return [];
     return [{ id, name: world.characters[id]!.name, pos }];
   });

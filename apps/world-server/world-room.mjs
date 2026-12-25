@@ -377,9 +377,9 @@ export function createWorldRoomManager(config, sendFn, life = null) {
         const prevZ = peer.transform.zMm;
         const prevUp = peer.transform.upMm;
         const next = quantizeTransform(msg);
-        // The host picks which rooms are open. The street always is, but only under its own name.
+        // The host picks which rooms are open. The street always is, and the space above it, but only under their own names.
         const allowed = next.outdoors
-          ? /^street:[a-z0-9]{1,16}$/.test(next.roomId)
+          ? /^(street:[a-z0-9]{1,16}|space:[a-z0-9]{1,16}(:[\w-]{1,24}){1,3})$/.test(next.roomId)
           : life
             ? /^[a-z0-9][a-z0-9:._/-]{0,95}$/i.test(next.roomId)
             : !config.enabledRooms.length || config.enabledRooms.includes(next.roomId);

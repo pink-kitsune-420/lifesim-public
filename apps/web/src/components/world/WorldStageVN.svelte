@@ -321,7 +321,7 @@
             worldCtrl.getLooseThings(),
             skylineAt(session.game!.world, worldCtrl.getPlayer().x, worldCtrl.getPlayer().z),
             worldCtrl.getAnimals(),
-            worldCtrl.weightless
+            worldCtrl.weightless || worldCtrl.space
               ? {
                   y: worldCtrl.getPlayer().y,
                   turn: worldCtrl.getClearView() ? 2 : 0,
@@ -549,11 +549,15 @@
           {#if ambience && !showHistory}<p class="vn-ambience">
               {street.adrift
                 ? `Outside, ${street.adrift.metres} m from the lock${street.adrift.air === null ? '' : `, with ${Math.round(street.adrift.air * 100)}% of your air`}.`
-                : street.diving
-                  ? 'Under the water.'
-                  : street.area
-                    ? `Out in the ${street.area.replace(/^the /i, '')}.`
-                    : ambience}
+                : street.space
+                  ? street.space === 'course'
+                    ? 'Under way, with nothing in the window but where you are going.'
+                    : 'In open space, with a kettle.'
+                  : street.diving
+                    ? 'Under the water.'
+                    : street.area
+                      ? `Out in the ${street.area.replace(/^the /i, '')}.`
+                      : ambience}
             </p>{/if}
           {#each recentLines as line (line.seq)}
             <p class="vn-line {line.kind}">

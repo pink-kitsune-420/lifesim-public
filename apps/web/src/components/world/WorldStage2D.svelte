@@ -1021,7 +1021,7 @@
       // Up in the air the picture follows, but keeps the ground in sight for the first few metres.
       // Then they rise to the upper part of it, so what lies below stays in view.
       const wantUp =
-        worldCtrl.diving || worldCtrl.weightless
+        worldCtrl.diving || worldCtrl.weightless || worldCtrl.space
           ? me.y - underfoot + 0.65 - ((cfg.streetAt - 0.5) * vh) / (s * ky)
           : outside
             ? Math.max(0, me.y - underfoot - Math.max(2.2, (vh * (cfg.streetAt - 0.4)) / (s * ky)))

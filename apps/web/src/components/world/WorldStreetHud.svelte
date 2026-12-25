@@ -47,7 +47,7 @@
 
 <div class="reach">
   {#if !street.fight.view}
-    <div class="street-bar" role="group" aria-label="Getting around">
+    <div class="street-bar" class:above={street.craft} role="group" aria-label="Getting around">
       {#if street.under && street.under.breath !== null}
         {@const left = Math.round(street.under.breath * 100)}
         <span class="breath" class:low={left < 30} role="meter" aria-label="Breath" aria-valuemin="0" aria-valuemax="100" aria-valuenow={left}>
@@ -270,6 +270,12 @@
     align-items: center;
     gap: 0.28rem;
     max-width: 30%;
+  }
+  /* More to press, so it goes above the prompts and not beside them. */
+  .street-bar.above {
+    position: static;
+    align-self: flex-end;
+    max-width: 100%;
   }
   .pair {
     display: inline-flex;

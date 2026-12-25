@@ -101,9 +101,15 @@ export class StreetScene {
   }
 
   /** The mountains on the horizon, in the colour of the sky behind them. */
-  setHorizon(world: World, at: { x: number; y: number; z: number }, colour: THREE.Color, sky: HeavenlySky): void {
+  setHorizon(
+    world: World,
+    at: { x: number; y: number; z: number },
+    colour: THREE.Color,
+    sky: HeavenlySky,
+    from?: THREE.OrthographicCamera | null,
+  ): void {
     this.far.update(world, at.x, at.y, at.z, colour);
-    this.heavens.update(sky, at);
+    this.heavens.update(sky, at, from);
   }
 
   /** Someone is under the water: what is down there takes the place of the painted surface. */

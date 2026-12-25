@@ -59,6 +59,10 @@ function board() {
   ctrl.goTo(pads[0]!.x, pads[0]!.z + 4.5);
   const thing = ctrl.getLooseThings().find((t) => t.id === `${PUBLIC_BOAT}${pads[0]!.id}`)!;
   expect(thing.spec?.mode).toBe(SKIFF);
+  // Whoever walks up to it can get in, with nothing learned or bought first.
+  ctrl.goTo(thing.x + thing.w / 2 + 1.7, thing.z);
+  ctrl.step(DT, {});
+  expect(interactablesNear(game, ctrl).find((i) => i.target === thing.id)).toMatchObject({ verb: 'Go aboard', blocked: null });
   expect(ctrl.mount(thing.spec!, thing)).toBe(true);
   takeBoat(game, game.player.id, pads[0]!.id);
   recordWorldPosition(game);
@@ -182,6 +186,22 @@ describe('a skiff', () => {
     expect(Math.hypot(a.x - b.x, a.y! - b.y!, a.z - b.z)).toBeLessThan(0.1);
     run(back, 1);
     expect(back.space?.near).toBe('farlight');
+  });
+
+  it('can bring in what has drifted by, from the controls', () => {
+    const { game, ctrl } = toSpace();
+    for (let day = 0; day < 40 && !ctrl.getOutThere().length; day++) game.advance(1440);
+    const [found] = ctrl.getOutThere();
+    expect(found?.kind).toBe('drifter');
+    ctrl.goBeside(found!.id);
+    run(ctrl, 0.1);
+    game.emit('stats.set', { who: game.player.id, values: { 'need.energy': 80 } });
+    const offer = interactablesNear(game, ctrl).find((i) => i.kind === 'adrift');
+    expect(offer).toMatchObject({ blocked: null, target: 'spacecraft.salvage||' });
+    ctrl.noteBeside(offer!.beside!);
+    recordWorldPosition(game);
+    expect(game.perform(offer!.target!).ok).toBe(true);
+    expect(ctrl.getOutThere()).toHaveLength(0);
   });
 
   it('knows when somebody is out there with nothing round them', () => {

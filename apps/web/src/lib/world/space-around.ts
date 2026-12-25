@@ -64,7 +64,8 @@ export function stationParts(rnd: () => number): PropPart[] {
       const [w, h, d] = [5 + rnd() * 2, 2.6 + rnd() * 5, 5 + rnd() * 3];
       const c = shade(SHELL, rnd() * 0.2 - 0.14);
       parts.push(box(x, 9.9, z, w, h, d, c), box(x, 9.9 + h, z, w * 0.7, 0.5, d * 0.7, shade(c, -0.18)));
-      for (let y = 1.1; y < h - 0.6; y += 1.5) parts.push(box(x, 9.9 + y, z + (side * -d) / 2, w * 0.7, 0.45, 0.08, '#ffe0a3', true));
+      for (let y = 1.1; y < h - 0.6; y += 1.5)
+        parts.push(box(x, 9.9 + y, z, w * 0.7, 0.45, d + 0.1, '#ffe0a3', true), box(x, 9.9 + y, z, w + 0.1, 0.45, d * 0.7, '#ffe0a3', true));
     }
   for (const [x, z] of [[-31, -16], [31, -16], [-31, 16], [31, 16]] as const) parts.push(cyl(x, 9.6, z, 0.7, 9, SHELL, 0.7), box(x, 18.6, z, 0.8, 0.8, 0.8, '#bff1ff', true)); // prettier-ignore
   return parts;
