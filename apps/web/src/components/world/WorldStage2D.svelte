@@ -838,7 +838,9 @@
         }
       }
       // Two people fighting are seen side by side, not one behind the other.
-      if (rival && tilted < 0.8 && zone.kind === 'exterior' && help !== 'steady' && !swing && !turning && nowMs - turnedAt > 2500) {
+      // From above too, once there is a field between them: the controls leave more width than height.
+      const afield = !!worldCtrl.duel?.far && !!rival && Math.hypot(rival.x - player.x, rival.z - player.z) > 6;
+      if (rival && (tilted < 0.8 || afield) && zone.kind === 'exterior' && help !== 'steady' && !swing && !turning && nowMs - turnedAt > 2500) {
         const flat = turnPoint(rival.x - player.x, rival.z - player.z, turn);
         const between = spun(spinAbout(offSquare(), 0, 0), flat.x, flat.z);
         if (Math.abs(between.z) > Math.abs(between.x) * 1.4) lookFrom(heading() + (between.z > 0 ? 1 : -1) * (Math.PI / 2));
@@ -982,7 +984,7 @@
       if (other)
         nearer = Math.min(
           nearer,
-          Math.max(0.3, (vh * (worldCtrl.duel?.far ? 0.76 : 0.86) - 92) / ((1.8 * ky + Math.abs(spun(spin, other.x, other.z).z - me.z) * kz) * s)),
+          Math.max(0.3, (vh * (worldCtrl.duel?.far ? 0.6 : 0.86) - 92) / ((1.8 * ky + Math.abs(spun(spin, other.x, other.z).z - me.z) * kz) * s)),
         );
       const vw = cw - closeUp * covered.right;
       // And both of them, with a field in between.
