@@ -43,6 +43,13 @@ export function shadeColor(hex: string, factor: number): string {
   return toHex(r + (255 - r) * f, g + (255 - g) * f, b + (255 - b) * f);
 }
 
+/** Brighter without going pale: scales the colour up until its strongest part is full, so brown turns amber, not grey. */
+export function glowColor(hex: string, factor: number): string {
+  const rgb = parseHex(hex);
+  const f = Math.min(factor, 255 / Math.max(1, ...rgb));
+  return toHex(rgb[0] * f, rgb[1] * f, rgb[2] * f);
+}
+
 /**
  * Derive clean anime colored-ink outline color for skin: warm dark rose-brown / plum tint
  * blended with style.render.lineColor so skin contours look hand-inked rather than flat black.

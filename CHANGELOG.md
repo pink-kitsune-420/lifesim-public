@@ -18,8 +18,8 @@ Each mod also carries its own semver in its definition; breaking data changes sh
   for wool, and nibs that come indoors, along with small wild things that fly, climb and float. **Nacre** is further out. The sun
   never leaves its horizon, caps grow where trees would, and moth, jelly and lizard folk live in a town of shells called Lull. The
   air there is thin, so take a breather from the rack by the pads, or have your lungs changed first.
-- **New faces for every style.** Each art style has a face shape of its own. Anime faces have a small pointed chin, redrawn eyes, a light
-  nose and mouth, and lip colour only when you choose lipstick. Realistic faces lose their square jaw. Masculine builds keep a broader
+- **New faces for every style.** Each art style has a face shape of its own. Anime faces have a small pointed chin, a light nose and
+  mouth, brows with some weight, and eyes that look at you: tucked under a dark lash line, and glowing in their own colour, and lip colour only when you choose lipstick. Realistic faces lose their square jaw. Masculine builds keep a broader
   one with narrower eyes and heavier brows, and your own jaw and chin sliders still count. Smiles curve, open mouths show one row of
   teeth. Animal faces have a proper muzzle line instead of human lips, a pale muzzle on
   narrower cheeks, and no trace of human ears. A **Snout** slider in the character editor runs from the full snout to a human nose

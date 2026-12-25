@@ -385,15 +385,15 @@ export function createPaintedFace(input: PaintedFaceInput) {
           const gazeX = clamp(face.gazeX - side * (face.convergence ?? 0) * 0.14, -1, 1);
           const eyeFrame = { ...frame, face: { ...face, gazeX } };
           ctx.save();
-          ctx.translate(side * eyeSpan * (perspective ? 0.96 : 1), eyeY);
+          ctx.translate(side * eyeSpan * (perspective ? 0.94 : 1), eyeY);
           ctx.rotate(-side * (cornerTilt - 0.04));
           drawAnimeEye(
             ctx,
             0,
             0,
             // Up close a lens makes them look bigger than the flat views do.
-            eyeW * (perspective ? 0.94 : 1),
-            eyeH * (perspective ? 0.94 : 1),
+            eyeW * (perspective ? 1.06 : 1),
+            eyeH * (perspective ? 0.9 : 1),
             side,
             side === 1 ? face.blinkL : face.blinkR,
             eyeFrame,
@@ -426,9 +426,9 @@ export function createPaintedFace(input: PaintedFaceInput) {
           // Just the shadow under the tip, in the middle: from the front an anime nose is hardly drawn.
           ctx.globalAlpha = 0.62;
           ctx.beginPath();
-          ctx.moveTo(-0.034, 0.014);
-          ctx.quadraticCurveTo(0, 0.034, 0.034, 0.014);
-          ctx.quadraticCurveTo(0, 0.058, -0.034, 0.014);
+          ctx.moveTo(-0.044, 0.01);
+          ctx.quadraticCurveTo(0, 0.034, 0.044, 0.01);
+          ctx.quadraticCurveTo(0, 0.074, -0.044, 0.01);
           ctx.fill();
         } else if (!constructed || inspecting) drawAnimeNose(ctx, frame, palette, style, layout, ink);
         else {
@@ -457,7 +457,7 @@ export function createPaintedFace(input: PaintedFaceInput) {
           const lip = palette.makeupConfig?.lipColor ?? '#ad515c';
           tint.addColorStop(0, lip);
           tint.addColorStop(1, rgbaOf(lip, 0));
-          ctx.globalAlpha = 0.24 * (1 - (palette.makeupConfig?.lipIntensity ?? 0));
+          ctx.globalAlpha = 0.16 * (1 - (palette.makeupConfig?.lipIntensity ?? 0));
           ctx.fillStyle = tint;
           ctx.fillRect(-1, -1, 2, 2);
           ctx.restore();
@@ -470,10 +470,11 @@ export function createPaintedFace(input: PaintedFaceInput) {
             // the corners and round the centre over the moving contact edge.
             ctx.translate(seam.cx - head2D.x, seam.yAt(seam.cx) - head2D.y);
             const smile = clamp(face.smile - face.frown, -1, 1);
-            const half = Math.min(r * (0.155 + 0.07 * Math.abs(smile)), seam.halfW * 0.95);
+            const half = Math.min(r * (0.175 + 0.07 * Math.abs(smile)), seam.halfW * 0.95);
             const thick = Math.max(ink.outlineW, ink.zScale) * 1.3;
             // The lips lift from the corners in two straight halves. Hang the line between them, or a smile is a "v".
-            const sag = r * 0.115 * smile;
+            // At rest it turns up the least bit: dead straight looks blank.
+            const sag = r * (0.115 * smile + 0.03 * (1 - Math.abs(smile)));
             const at = (x: number) => (Math.abs(x) - x * x) * sag;
             ctx.fillStyle = '#6d2f3c';
             ctx.beginPath();

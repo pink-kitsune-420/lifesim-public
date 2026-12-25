@@ -4,7 +4,7 @@
 
 import { frameBlendOf, gradeHex, type ArtStylePreset, type RigPalette } from '@lifesim/bundled';
 import type { Rig2DActorFrame } from './rig2d-skeleton';
-import { clamp, drawAirbrushGlow, lerp, mixHexColors, rgbaOf, shadeColor } from './anime-style-helpers';
+import { clamp, drawAirbrushGlow, glowColor, lerp, mixHexColors, rgbaOf, shadeColor } from './anime-style-helpers';
 
 /** What the painters read from a puppet frame: the face and vitals state, and which way the body faces. */
 export type FaceFeatureFrame = Pick<Rig2DActorFrame, 'face' | 'vitals' | 'facingSign'>;
@@ -98,9 +98,9 @@ export function drawAnimeEye(
     if (tapered) {
       // An almond, a little higher toward the outside.
       const u = w * side;
-      ctx.moveTo(-u * 0.97, effH * 0.12);
-      ctx.bezierCurveTo(-u * 0.68, -effH * 1.0, u * 0.5, -effH * 1.2, u, -effH * 0.02);
-      ctx.bezierCurveTo(u * 0.72, effH * 0.92, -u * 0.5, effH * 0.96, -u * 0.97, effH * 0.12);
+      ctx.moveTo(-u * 0.97, effH * 0.16);
+      ctx.bezierCurveTo(-u * 0.74, -effH * 1.0, u * 0.5, -effH * 1.14, u, -effH * 0.02);
+      ctx.bezierCurveTo(u * 0.84, effH * 0.8, -u * 0.46, effH * 0.98, -u * 0.97, effH * 0.16);
     } else if (isProfile) {
       ctx.moveTo(-w * 0.78, -effH * 0.15);
       ctx.quadraticCurveTo(w * 0.1, -effH * 1.05, w * 0.85, -effH * 0.12);
@@ -129,13 +129,13 @@ export function drawAnimeEye(
 
   // Iris center tracks gaze smoothly
   const ix = f.gazeX * w * (tapered ? 0.26 : 0.34) + (isProfile ? w * 0.18 : 0);
-  const iy = f.gazeY * effH * 0.24 + effH * (tapered ? 0.02 : -0.04);
+  const iy = f.gazeY * effH * 0.24 + effH * (tapered ? -0.08 : -0.04);
   // A big iris tucked under the lid looks at you; one with white all round it stares.
-  const irisRx = w * (tapered ? 0.7 : isProfile ? 0.42 : 0.54);
-  const irisRy = h * (tapered ? 0.94 : 0.74);
+  const irisRx = w * (tapered ? 0.62 : isProfile ? 0.42 : 0.54);
+  const irisRy = h * (tapered ? 0.9 : 0.74);
   const eyeHex = gradeHex(palette.eyeColor ?? '#4a729c', style.render);
   const irisDark = shadeColor(eyeHex, 0.46);
-  const irisLight = shadeColor(eyeHex, tapered ? 1.22 : 1.42);
+  const irisLight = tapered ? glowColor(eyeHex, 1.75) : shadeColor(eyeHex, 1.42);
 
   // Dual-tone vertical anime iris gradient (dark upper -> luminous lower crescent)
   ctx.beginPath();
@@ -161,7 +161,8 @@ export function drawAnimeEye(
   // Lower luminous crescent highlight inside iris
   ctx.beginPath();
   ctx.arc(ix, iy + irisRy * 0.22, irisRx * 0.56, 0.18 * Math.PI, 0.82 * Math.PI);
-  ctx.strokeStyle = rgbaOf('#ffffff', (tapered ? 0.24 : 0.42) + v.pupilDilation * 0.18);
+  // Light through the iris keeps the iris's colour; white there turns brown eyes grey.
+  ctx.strokeStyle = rgbaOf(tapered ? shadeColor(glowColor(eyeHex, 2.4), 1.35) : '#ffffff', (tapered ? 0.6 : 0.42) + v.pupilDilation * 0.18);
   ctx.lineWidth = Math.max(0.8, irisRx * 0.18);
   ctx.lineCap = 'round';
   ctx.stroke();
@@ -247,24 +248,37 @@ function drawTaperedLid(
 ) {
   const liner = palette.makeupConfig?.eyelinerStyle;
   const wing = liner === 'dramatic' || liner === 'winged' ? 1.32 : 1.14;
-  const t = Math.max(1.05 * scale, outline * (1.4 + style.render.lashes * 0.95) * (1 - 0.35 * masculineOf(palette)));
+  const t = Math.max(1.05 * scale, outline * (2.1 + style.render.lashes * 1.35) * (1 - 0.45 * masculineOf(palette)));
   const arc = h * 0.32 * (1 - clamp(open / (h * 0.35), 0, 1));
   ctx.scale(side, 1);
   ctx.fillStyle = '#1d1524';
   ctx.beginPath();
-  ctx.moveTo(-w, open * 0.12);
-  ctx.bezierCurveTo(-w * 0.7, arc - open * 1.0 - t * 0.8, w * 0.5, arc - open * 1.2 - t * 1.35, w * 0.98, -open * 0.04 - t * 0.95);
+  ctx.moveTo(-w, open * 0.16);
+  ctx.bezierCurveTo(-w * 0.76, arc - open * 1.0 - t * 0.5, w * 0.5, arc - open * 1.14 - t * 1.35, w * 0.98, -open * 0.04 - t * 0.95);
   ctx.lineTo(w * wing, -open * 0.12 - t * 1.25);
   ctx.lineTo(w * 1.02, t * 0.4);
-  ctx.bezierCurveTo(w * 0.5, arc - open * 1.16 + t * 0.6, -w * 0.66, arc - open * 0.97 + t * 0.25, -w, open * 0.12);
+  ctx.bezierCurveTo(w * 0.5, arc - open * 1.1 + t * 0.6, -w * 0.7, arc - open * 0.97 + t * 0.25, -w, open * 0.16);
   ctx.fill();
+  // Two lashes swept out from the corner: the eye ends in a flick instead of a round edge.
+  if (masculineOf(palette) < 0.5) {
+    for (const [x, y, len] of [
+      [0.92, 0.26, 0.16],
+      [0.8, 0.5, 0.11],
+    ] as const) {
+      ctx.beginPath();
+      ctx.moveTo(w * (x - 0.1), arc - open * y - t * 0.9);
+      ctx.quadraticCurveTo(w * (x + len * 0.6), arc - open * y - t * 0.9, w * (x + len), arc - open * (y + 0.16) - t * 1.7);
+      ctx.quadraticCurveTo(w * (x + len * 0.7), arc - open * y - t * 0.2, w * (x + 0.02), arc - open * (y - 0.12) - t * 0.3);
+      ctx.fill();
+    }
+  }
   if (open < h * 0.12) return;
   ctx.globalAlpha *= Math.min(1, (open / h - 0.12) * 2);
   ctx.fillStyle = rgbaOf(ink, 0.65);
   ctx.beginPath();
   ctx.moveTo(w, open * 0.02);
-  ctx.bezierCurveTo(w * 0.72, open * 0.86, w * 0.1, open * 0.82, -w * 0.4, open * 0.62);
-  ctx.bezierCurveTo(w * 0.1, open * 0.94, w * 0.76, open * 1.06, w, open * 0.02);
+  ctx.bezierCurveTo(w * 0.86, open * 0.74, w * 0.2, open * 0.8, -w * 0.3, open * 0.68);
+  ctx.bezierCurveTo(w * 0.2, open * 0.92, w * 0.9, open * 0.94, w, open * 0.02);
   ctx.fill();
   if (style.render.line > 0.2) {
     ctx.beginPath();
@@ -449,23 +463,25 @@ export function drawAnimeBrows(
   const { r, isProfile, dir, eyeY, eyeSpan, eyeW, eyeH, faceShiftX } = layout;
   const { skinInk, outlineW, zScale } = ink;
   // Expressive Eyebrows (delicate clean anime arch well clear of upper lashes)
-  const browCol = mixHexColors(gradeHex(palette.hair, style.render), skinInk, 0.35);
+  const browCol = mixHexColors(gradeHex(palette.hair, style.render), skinInk, tapered ? 0.15 : 0.35);
   const browLift = -f.browsUp * r * 0.14 + (f.browsFurrow + v.stressCue * 0.35) * r * 0.09 - r * 0.04;
   const browPinch = (f.browsFurrow + v.stressCue * 0.45) * r * 0.08;
   ctx.strokeStyle = browCol;
   ctx.lineWidth = Math.max(0.42 * zScale, outlineW * (palette.browShape === 'thick' ? 1.05 : 0.74));
   if (tapered) {
     const heavy = masculineOf(palette);
-    const thickness = ctx.lineWidth * (1.65 + 2.4 * heavy);
+    const thickness = ctx.lineWidth * (2.7 + 2 * heavy);
     for (const side of [-1, 1]) {
       ctx.save();
-      ctx.translate(faceShiftX + side * eyeSpan, eyeY + browLift - eyeH * (1.32 - 0.1 * heavy));
+      ctx.translate(faceShiftX + side * eyeSpan, eyeY + browLift - eyeH * (1.4 - 0.18 * heavy));
       ctx.scale(side * (1 + 0.1 * heavy), 1 - 0.3 * heavy);
       ctx.fillStyle = browCol;
       ctx.beginPath();
-      ctx.moveTo(-eyeW * 0.86, browPinch);
-      ctx.bezierCurveTo(-eyeW * 0.54, browPinch - thickness, eyeW * 0.42, -eyeH * 0.45, eyeW, 0);
-      ctx.quadraticCurveTo(eyeW * 0.51, -eyeH * 0.22, -eyeW * 0.78, browPinch + thickness * 0.54);
+      // Rounded by the nose, thickest a third of the way along, and drawn out to a point.
+      ctx.moveTo(-eyeW * 0.84, browPinch - thickness * 0.1);
+      ctx.bezierCurveTo(-eyeW * 0.5, browPinch - thickness * 0.9, eyeW * 0.42, -eyeH * 0.4 - thickness * 0.3, eyeW * 1.04, eyeH * 0.04);
+      ctx.bezierCurveTo(eyeW * 0.5, -eyeH * 0.2, -eyeW * 0.2, browPinch + thickness * 0.3, -eyeW * 0.8, browPinch + thickness * 0.7);
+      ctx.quadraticCurveTo(-eyeW * 0.92, browPinch + thickness * 0.4, -eyeW * 0.84, browPinch - thickness * 0.1);
       ctx.closePath();
       ctx.fill();
       ctx.restore();
