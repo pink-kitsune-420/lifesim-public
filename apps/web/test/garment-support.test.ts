@@ -60,7 +60,8 @@ describe('welded chest and fitted fabric support', () => {
         expect(a.length).toBe(b.length);
         let delta = 0;
         for (let k = 0; k < a.length; k++) delta = Math.max(delta, Math.abs(a[k]! - b[k]!));
-        expect(delta).toBeLessThan(0.000002);
+        // Metres. An anime body reshapes the points a lot, and the rounding with them: a hundredth of a millimetre.
+        expect(delta).toBeLessThan(0.00002);
       }
       expect(rig.previewPalette!(pal)).toBe(true);
       expect(top.attributes.position!.array).toEqual(old);

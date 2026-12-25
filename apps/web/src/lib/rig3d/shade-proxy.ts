@@ -423,7 +423,8 @@ function baseBias(p: THREE.Vector3, vols: ShadeVolumes, isHead: boolean, neckA: 
   if (vols.chin && neckA) {
     const c = vols.chin;
     // The reference chin sits about 55 mm above the neck joint. Apply the minimum scale after converting metres to a ratio.
-    const scale = Math.max(0.6, (c.y - neckA.y) / 0.055);
+    // A long neck puts the chin higher without making the jaw any bigger, so height sets the most it can be.
+    const scale = Math.max(0.6, Math.min((c.y - neckA.y) / 0.055, neckA.y / 1.32));
     const lateral = Math.abs(p.x - c.x);
     const below = c.y - p.y;
     const front = p.z - (neckA.z - 0.02 * scale);

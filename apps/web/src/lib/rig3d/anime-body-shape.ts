@@ -24,6 +24,14 @@ export interface StyledProportionTargets {
   armGirth: number;
   calf: number;
   definition: number;
+  shoulder?: number;
+  /** Added to how far the shoulders slope, in percent. */
+  shoulderSlope?: number;
+  waist?: number;
+  hip?: number;
+  thigh?: number;
+  /** Added to the rib cage's width, in percent. */
+  ribs?: number;
   buildScale?: number;
   jawWidth?: number;
   chinLength?: number;
@@ -38,18 +46,22 @@ export type StyledBodyProfileRef = Pick<RigStyleProfile, 'stylization'> & {
   statureMultiplier?: number;
 };
 
-/** Full-anime targets (amount 1): a modern anime-game adult, about 7 heads tall. */
+/**
+ * Full-anime targets (amount 1): a slim neck, a bigger head, narrow shoulders and slender arms. The numbers sit where
+ * jackets, straps and sleeves stay clear, walking feet stay put and hands meet what they hold. After a change, run the whole suite.
+ */
 export const ANIME_PROPORTION_TARGETS: Readonly<StyledProportionTargets> = {
-  head: 1.2,
-  leg: 1.08,
+  head: 1.27,
+  leg: 1.07,
   torso: 0.97,
-  neckGirth: 0.82,
+  neckGirth: 0.52,
   neckLength: 1.04,
-  hand: 0.88,
+  hand: 0.885,
   foot: 0.84,
-  armGirth: 0.94,
+  armGirth: 0.8,
   calf: 0.95,
   definition: 0.5,
+  shoulder: 0.84,
 };
 
 /** Chibi targets (amount 1): petite super-deformed proportions (~3.5–4 heads tall, ~0.68× stature), softer jaw/chin, larger eyes & head. */
@@ -87,6 +99,21 @@ export function animeProportionAmount(profile: StyledBodyProfileRef): number {
   return smoothstep(0.1, 1, profile.stylization);
 }
 
+/** What the body sliders allow. Clothes, seats and grips are fitted across this range. */
+const FITTED = {
+  shoulder: [0.78, 1.26],
+  waist: [0.72, 1.35],
+  hip: [0.78, 1.32],
+  thigh: [0.76, 1.34],
+  arm: [0.76, 1.32],
+  slope: [-100, 100],
+} as const;
+
+/** A style may slim a slim person only as far as the sliders go. Someone already past that (a species, say) stays as they are. */
+function fitted(own: number, styled: number, [least, most]: readonly [number, number]): number {
+  return Math.min(Math.max(most, own), Math.max(Math.min(least, own), styled));
+}
+
 /** Deterministic key for rig and model-sheet caches so style/proportion changes always refresh geometry. */
 export function bodyShapeCacheKey(profile: StyledBodyProfileRef): string {
   const a = animeProportionAmount(profile);
@@ -105,6 +132,12 @@ export function bodyShapeCacheKey(profile: StyledBodyProfileRef): string {
     T.armGirth,
     T.calf,
     T.definition,
+    T.shoulder ?? 1,
+    T.waist ?? 1,
+    T.hip ?? 1,
+    T.thigh ?? 1,
+    T.ribs ?? 0,
+    T.shoulderSlope ?? 0,
     T.buildScale ?? 1,
     T.jawWidth ?? 1,
     T.chinLength ?? 1,
@@ -147,7 +180,7 @@ export function styledProportions<P extends Partial<RigPalette>>(pal: P, profile
     headScale: (pal.headScale ?? 1) * mix(T.head),
     legLenScale: (pal.legLenScale ?? 1) * mix(T.leg),
     torsoLenScale: (pal.torsoLenScale ?? 1) * mix(T.torso),
-    armScale: (pal.armScale ?? 1) * mix(T.armGirth),
+    armScale: fitted(pal.armScale ?? 1, (pal.armScale ?? 1) * mix(T.armGirth), FITTED.arm),
     neckPct: pct(pal.neckPct, T.neckGirth),
     neckLenPct: pct(pal.neckLenPct, T.neckLength),
     handPct: pct(pal.handPct, T.hand),
@@ -158,6 +191,13 @@ export function styledProportions<P extends Partial<RigPalette>>(pal: P, profile
   };
   if (T.upperArmLen !== undefined) out.upperArmLenPct = pct(pal.upperArmLenPct, T.upperArmLen);
   if (T.forearmLen !== undefined) out.forearmLenPct = pct(pal.forearmLenPct, T.forearmLen);
+  if (T.shoulder !== undefined) out.shoulderScale = fitted(pal.shoulderScale ?? 1, (pal.shoulderScale ?? 1) * mix(T.shoulder), FITTED.shoulder);
+  if (T.waist !== undefined) out.waistScale = fitted(pal.waistScale ?? 1, (pal.waistScale ?? 1) * mix(T.waist), FITTED.waist);
+  if (T.hip !== undefined) out.hipScale = fitted(pal.hipScale ?? 1, (pal.hipScale ?? 1) * mix(T.hip), FITTED.hip);
+  if (T.thigh !== undefined) out.thighScale = fitted(pal.thighScale ?? 1, (pal.thighScale ?? 1) * mix(T.thigh), FITTED.thigh);
+  if (T.shoulderSlope !== undefined)
+    out.shoulderSlopePct = fitted(pal.shoulderSlopePct ?? 0, (pal.shoulderSlopePct ?? 0) + T.shoulderSlope * a, FITTED.slope);
+  if (T.ribs !== undefined) out.ribWidthPct = (pal.ribWidthPct ?? 0) + T.ribs * a;
   if (T.buildScale !== undefined) out.buildScale = (pal.buildScale ?? 1) * mix(T.buildScale);
   if (T.jawWidth !== undefined) out.jawWidthScale = (pal.jawWidthScale ?? 1) * mix(T.jawWidth);
   if (T.chinLength !== undefined) out.chinLengthScale = (pal.chinLengthScale ?? 1) * mix(T.chinLength);

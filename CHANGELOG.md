@@ -30,6 +30,8 @@ Each mod also carries its own semver in its definition; breaking data changes sh
   Hair is made of single strands that catch the light along their length and fray at the ends, and a buzz cut is stubble.
   Out in the 3D world, hair, noses and glasses shade the faces of you and whoever is near you, streets are no longer bleached
   by studio lights, and people look at ease instead of worried when nothing is on their mind.
+- **Anime bodies for anime faces.** Anime styles now shape the whole figure: a slim neck, a bigger head, narrower shoulders and slender
+  arms. Your own body sliders still count on top, and a style never slims anyone past what clothes are fitted for.
 - **Tops that hang.** Fitted tops, in every style, fall smoothly over the chest instead of tracing the skin.
 - **Tidier hair and ears.** Parted hair and curtain bangs cover the bare patch at the front of the parting, in every 3D style.
   The outlines of ears and cheeks are whole lines instead of dashes.

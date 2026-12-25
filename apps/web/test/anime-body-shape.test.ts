@@ -21,6 +21,25 @@ describe('art-style body proportions', () => {
     expect(out.footPct).toBeCloseTo(100 * ANIME_PROPORTION_TARGETS.foot, 4);
   });
 
+  it('gives anime people an anime body, not only an anime head', () => {
+    const anime = profileOf('semi-realistic-anime');
+    const out = styledProportions({ shoulderScale: 1.1, neckPct: 100, armScale: 1 }, anime);
+    expect(out.neckPct!).toBeLessThan(70);
+    expect(out.headScale!).toBeGreaterThan(1.2);
+    expect(out.shoulderScale!).toBeLessThan(1);
+    expect(out.armScale!).toBeLessThan(0.9);
+    expect(out.legLenScale!).toBeGreaterThan(1.05);
+    // Broad shoulders are still broader than narrow ones.
+    expect(out.shoulderScale!).toBeGreaterThan(styledProportions({ shoulderScale: 0.9 }, anime).shoulderScale!);
+  });
+
+  it('never slims anyone past what the sliders allow, which is as far as clothes are fitted', () => {
+    const anime = profileOf('soft-anime-cel');
+    expect(styledProportions({ shoulderScale: 0.8, armScale: 0.78 }, anime)).toMatchObject({ shoulderScale: 0.78, armScale: 0.76 });
+    // A species already narrower than that keeps its own build.
+    expect(styledProportions({ shoulderScale: 0.6 }, anime).shoulderScale).toBe(0.6);
+  });
+
   it('scales with stylization, so semi-realistic anime sits in between', () => {
     const semi = styledProportions({}, profileOf('semi-realistic-anime')).headScale!;
     expect(semi).toBeGreaterThan(1);

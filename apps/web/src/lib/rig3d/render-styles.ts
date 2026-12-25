@@ -251,7 +251,7 @@ export const BUILTIN_RENDER_STYLES: readonly RenderStyle[] = [
     aliases: ['semi-realistic-anime', 'modern-anime', 'drawn-anime'],
     stylization: 0.58,
     bodyShape: {
-      amount: 0.54,
+      amount: 0.85,
       targets: ANIME_PROPORTION_TARGETS,
       statureMultiplier: 1.03,
     },
