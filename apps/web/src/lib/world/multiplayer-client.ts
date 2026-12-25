@@ -105,6 +105,11 @@ export interface PortableCharacterCard {
   bottom?: string;
 }
 
+export interface SharedPlace {
+  x: number;
+  z: number;
+  yaw: number;
+}
 export interface RemotePeerState {
   id: string;
   /** Who they are in the life lived on the server. */
@@ -124,12 +129,31 @@ export interface RemotePeerState {
   locomotion: WorldLocomotion;
   /** What they are busy with, if anything. */
   motion?: string;
+  /** What they ride, and where it is. */
+  ride?: SharedPlace & { mode: string };
+  /** Where on a deck they are: whose, by peer id, or '' for their own. */
+  aboard?: SharedPlace & { of: string };
   wearMode: string;
   clothedOverride: boolean;
   hidden: boolean;
   muted: boolean;
   blocked: boolean;
 }
+
+interface PlaceSent {
+  xMm: number;
+  zMm: number;
+  yawMrad: number;
+}
+interface RidingSent {
+  ride?: (PlaceSent & { mode: string }) | null;
+  aboard?: (PlaceSent & { of: string }) | null;
+}
+const placeIn = (p: PlaceSent): SharedPlace => ({ x: p.xMm / 1000, z: p.zMm / 1000, yaw: p.yawMrad / 1000 });
+const ridingIn = ({ ride, aboard }: RidingSent): Pick<RemotePeerState, 'ride' | 'aboard'> => ({
+  ride: ride ? { mode: ride.mode, ...placeIn(ride) } : undefined,
+  aboard: aboard ? { of: aboard.of, ...placeIn(aboard) } : undefined,
+});
 
 export interface WorldChatMessage {
   fromId: string;
@@ -411,7 +435,7 @@ export class WorldMultiplayerClient {
       locomotion: WorldLocomotion;
       wearMode: string;
       motion?: string;
-    };
+    } & RidingSent;
   }): void {
     const existing = this.peers.get(raw.id);
     const clothedOverride = existing?.clothedOverride ?? false;
@@ -431,6 +455,7 @@ export class WorldMultiplayerClient {
       posture: raw.transform.posture,
       locomotion: raw.transform.locomotion,
       motion: raw.transform.motion || undefined,
+      ...ridingIn(raw.transform),
       wearMode: this.resolveWearMode(raw.transform.wearMode, clothedOverride),
       clothedOverride,
       hidden: existing?.hidden ?? false,
@@ -508,7 +533,7 @@ export class WorldMultiplayerClient {
         locomotion: WorldLocomotion;
         wearMode: string;
         motion?: string;
-      };
+      } & RidingSent;
       if (peer && t) {
         peer.roomId = t.roomId;
         peer.x = t.xMm / 1000;
@@ -518,6 +543,7 @@ export class WorldMultiplayerClient {
         peer.posture = t.posture;
         peer.locomotion = t.locomotion;
         peer.motion = t.motion || undefined;
+        Object.assign(peer, ridingIn(t));
         peer.wearMode = this.resolveWearMode(t.wearMode, peer.clothedOverride);
       }
     } else if (type === 'chat') {
@@ -590,6 +616,8 @@ export class WorldMultiplayerClient {
     locomotion: WorldLocomotion;
     wearMode: string;
     motion?: string;
+    ride?: RemotePeerState['ride'];
+    aboard?: RemotePeerState['aboard'];
     /** On the street, where positions run for kilometres. */
     outdoors?: boolean;
     force?: boolean;
@@ -608,6 +636,8 @@ export class WorldMultiplayerClient {
       posture: input.posture,
       locomotion: input.locomotion,
       motion: input.motion,
+      ...(input.ride ? { ride: input.ride } : {}),
+      ...(input.aboard ? { aboard: input.aboard } : {}),
       wearMode: this.clothedFallbackActive ? 'clothed' : input.wearMode,
     });
   }

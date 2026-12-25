@@ -106,6 +106,9 @@
         <button type="button" onclick={() => street.goOutside()}>Go outside</button>
       {:else if street.riding}
         <span class="speed">{street.riding} · {street.speedKmh} km/h</span>
+        {#if street.aboard && !street.guest}
+          <button type="button" onclick={() => street.setCruise(!street.cruising)}>{street.cruising ? 'Stop her' : 'Sail on'}</button>
+        {/if}
         <button type="button" onclick={() => street.getOff()}>{street.afloat ? 'Get out' : 'Get off'}</button>
       {:else}
         {#if street.air.fly}

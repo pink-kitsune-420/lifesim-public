@@ -12,7 +12,16 @@ import { worldPositionOf } from './street';
 export const BOAT_PLACE = 'boats';
 
 /** What each kind of boat is called, by travel mode. */
-export const BOATS: Readonly<Record<string, string>> = { rowboat: 'Rowing boat', 'hired-boat': 'Hired rowing boat', sail: 'Sailing dinghy' };
+export const BOATS: Readonly<Record<string, string>> = {
+  rowboat: 'Rowing boat',
+  'hired-boat': 'Hired rowing boat',
+  sail: 'Sailing dinghy',
+  launch: 'Cabin boat',
+  'hired-launch': 'Hired cabin boat',
+  cog: 'Old cog',
+};
+/** Moved by whoever is in them, and nothing else. */
+const ROWED = ['rowboat', 'hired-boat'];
 export const isBoat = (mode: string): boolean => mode in BOATS;
 
 export interface BoatSpot {
@@ -54,6 +63,10 @@ const row = (game: Game, who: Id, m: number) =>
   });
 const rowEffort = (game: Game, who: Id) => travelEnergyRate(game, who, 11, true) * (1.2 - game.stat(who, 'skill.boating') / 250);
 
+/** Standing about on a deck, with something else doing the work. */
+const cruise = (game: Game, who: Id, m: number) =>
+  game.addStats(who, { 'skill.boating': (1.6 * m) / 60, 'need.fun': (8 * m) / 60, 'need.energy': (-1.5 * m) / 60 });
+
 /** Only ever taken out in person, so never on a travel menu. */
 const afloat = { order: 40, exposed: true, minutes: (km: number) => Math.max(5, Math.round(km * 12)), available: () => false } as const;
 export const boatModes: readonly TravelMode[] = [
@@ -65,12 +78,21 @@ export const boatModes: readonly TravelMode[] = [
     label: BOATS.sail!,
     tick: (game, who, m) => game.addStats(who, { 'skill.boating': (2.4 * m) / 60, 'need.fun': (9 * m) / 60, 'need.energy': (-3 * m) / 60 }),
   },
+  { ...afloat, id: 'launch', label: BOATS.launch!, cost: (_g, _w, km) => 0.45 * km, tick: cruise },
+  {
+    ...afloat,
+    id: 'hired-launch',
+    label: BOATS['hired-launch']!,
+    cost: (_g, _w, _km, minutes) => (minutes > 0 ? 4 + 0.35 * minutes : 0),
+    tick: cruise,
+  },
+  { ...afloat, id: 'cog', label: BOATS.cog!, tick: cruise },
 ];
 
 /** What keeps `who` off the water: true when nothing does. */
 export function boatCheck(game: Game, who: Id, mode: string): true | string {
   if (game.hasCondition(who, 'tipsy')) return 'Not on the water after drinks.';
-  if (mode !== 'sail' && game.stat(who, 'need.energy') < 8) return "You're too tired to row.";
+  if (ROWED.includes(mode) && game.stat(who, 'need.energy') < 8) return "You're too tired to row.";
   return true;
 }
 

@@ -48,6 +48,14 @@ const driving = lowered(
   }),
   0.16,
 );
+/** On their feet with both hands on the wheel, easing it a little one way and back. */
+const steering = (k: number) =>
+  posed('studio-stand', {
+    rElbow: at(0.398, 0.385),
+    rWrist: at(0.462, 0.395 + k * 0.012),
+    lElbow: at(0.602, 0.39),
+    lWrist: at(0.538, 0.407 - k * 0.012),
+  });
 /** Sitting with the knees up and both hands on the oars: reaching forward, and pulled in to the chest. */
 const rowing = (pull: number) =>
   lowered(
@@ -177,6 +185,7 @@ const HELD: Record<string, readonly [from: SkeletonPose, to: SkeletonPose, secon
   riding: [astride, astride, 1],
   driving: [driving, driving, 1],
   sailing: [driving, driving, 1],
+  steering: [steering(0), steering(1), 3.4],
   rowing: [rowing(0), rowing(1), 2.03],
   swimming: [swimStroke(0), swimStroke(1), 1.7],
   treading: [tread(0), tread(1), 1.5],

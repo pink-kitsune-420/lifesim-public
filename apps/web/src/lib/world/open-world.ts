@@ -795,8 +795,9 @@ export function buildOutdoorChunk(chunk: WorldMapChunk, patch: LandPatch | null 
         water.sea = shore;
         const sea = (k: number): [number, number][] => [
           ...shore.map(([a, b]): [number, number] => [a, b - k]),
-          [ox + CHUNK_METRES + 1, oz + CHUNK_METRES],
-          [ox - 1, oz + CHUNK_METRES],
+          // A little into the next tiles, so that the land below shows nowhere between them.
+          [ox + CHUNK_METRES + 1, oz + CHUNK_METRES + 1],
+          [ox - 1, oz + CHUNK_METRES + 1],
         ];
         ground.push({ s: 'poly', x: 0, y: -0.008, z: 0, w: 0, h: 0, d: 0, c: '#e3d3a4', pts: sea(2.6) });
         ground.push({ s: 'poly', x: 0, y: -0.004, z: 0, w: 0, h: 0, d: 0, c: WATER, pts: sea(0) });

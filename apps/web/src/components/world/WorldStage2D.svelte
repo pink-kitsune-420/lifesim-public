@@ -42,6 +42,7 @@
   import { StreetState } from '../../lib/world/street.svelte';
   import type { LooseThing } from '../../lib/world/street-things';
   import { HIP_HEIGHT, rideLook, type RideSpec } from '../../lib/world/vehicles';
+  import { onDeckToWorld, type Deck } from '../../lib/world/decks';
   import { trafficOf } from '../../lib/world/street-traffic';
   import { applyProjectedHandTargetsToRig2DFrame, worldChoreographySession } from '../../lib/rig3d/choreography';
   import { readyForWorldActivity, registerWorldChoreographyProbe, resolveWorldStage2DSideActors } from './world-choreography-bridge';
@@ -273,7 +274,10 @@
     above < 0.02 &&
     (loop === 'walk' || loop === 'run' || loop === 'idle') &&
     (a.palette.lowerBody ?? 'humanoid') === 'humanoid';
-  function walked(a: WorldStageActor, dt: number, legs = 1) {
+  function walked(actor: WorldStageActor, dt: number, legs = 1) {
+    // On something that moves, steps are taken over its boards and not over the sea.
+    const deck = actor.rides?.at;
+    const a = deck ? { id: actor.id, x: deck.x, z: deck.z, yawRad: deck.yaw } : actor;
     let g = gaits.get(a.id);
     if (!g) gaits.set(a.id, (g = { gait: freshGait(a.id.length), x: a.x, z: a.z, yaw: a.yawRad }));
     let [dx, dz] = [a.x - g.x, a.z - g.z];
@@ -759,7 +763,8 @@
       }
       const rides = worldCtrl.getRide();
       // Following a ride from above, up is always ahead: so the keys drive instead of pointing.
-      const chase = !!rides && help === 'follow' && tilted >= 0.3;
+      const steers = worldCtrl.getHelm();
+      const chase = !!steers && help === 'follow' && tilted >= 0.3;
       const stepRes = worldCtrl.step(rawDt, {
         moveX: walk.moveX,
         moveZ: walk.moveZ,
@@ -773,7 +778,7 @@
           : {}),
       });
       if (chase && !swing && !drag && nowMs - turnedAt > 1500) {
-        const off = Math.PI - rides.state.yawRad - heading();
+        const off = Math.PI - steers.state.yawRad - heading();
         const by = Math.atan2(Math.sin(off), Math.cos(off));
         if (Math.abs(by) > 0.004) lookFrom(heading() + by * (1 - Math.exp(-rawDt * 2.6)), false);
       }
@@ -1508,6 +1513,42 @@
         }
       }
 
+      // The hull under everyone's feet, and each thing on it in its own place among them.
+      const layDeck = (
+        id: string,
+        deck: Deck,
+        size: { w: number; d: number },
+        { x, y, z, yawRad }: { x: number; y: number; z: number; yawRad: number },
+      ) => {
+        const mid = spun(spin, x, z);
+        const at = (parts: PropPart[]) => () => paintPartsAt(ctx, parts, mid.x, y, mid.z, yawRad + (spin?.a ?? 0), proj, look);
+        const across = (w: number, d: number) => {
+          const [n, c] = [Math.abs(Math.sin(yawRad)), Math.abs(Math.cos(yawRad))];
+          return { w: w * c + d * n, d: d * c + w * n };
+        };
+        const all = across(size.w, size.d);
+        layers.push({ ...solid({ x, z, ...all }, y - 0.4, deck.y + 0.38), z: z - all.d / 2, draw: at(deck.hull) });
+        deck.fixtures.forEach((f, i) => {
+          const p = onDeckToWorld({ x, z, yawRad }, f);
+          const [size, base] = [across(f.w, f.d), y + deck.y + f.y];
+          // A cabin or a sail makes way for whoever is behind it; a railing hides nobody.
+          let gone = 0;
+          if (f.h > 1) {
+            const b = propScreenBox({ ...spun(spin, p.x, p.z), ...size, y: base, h: f.h }, proj);
+            const [px, py] = [projX(proj, me.x), projY(proj, me.y, me.z)];
+            const hides = p.z + size.d / 2 > me.z + 0.1 && b.x < px && b.x + b.w > px && b.y < py - tall * 0.25 && b.y + b.h > py - tall * 0.9;
+            gone = makeWay(`${id}:${i}`, hides);
+          }
+          const paint = at(f.parts);
+          const draw = () => {
+            ctx.save();
+            ctx.globalAlpha = 1 - gone * 0.72;
+            paint();
+            ctx.restore();
+          };
+          layers.push({ ...solid({ ...p, ...size }, base, f.h), z: p.z, draw: gone ? draw : paint });
+        });
+      };
       for (const mover of worldCtrl.getStreetMovers()) {
         const t = turnBody(mover, turn);
         const at = spun(spin, t.x, t.z);
@@ -1518,6 +1559,10 @@
         if (box.x > cw || box.x + box.w < 0 || box.y > ch || box.y + box.h < 0 || (t.h * s < 5 && t.w < 1)) continue;
         const front = at.z + wide.d / 2;
         if (sunk(front, t.h)) continue;
+        if (t.deck) {
+          layDeck(t.id, t.deck, t, t);
+          continue;
+        }
         layers.push({
           ...solid(
             {
@@ -1596,7 +1641,11 @@
       }
 
       const ride = worldCtrl.getRide();
-      if (ride && riding) {
+      const deck = ride?.spec.deck;
+      if (ride && riding && deck) {
+        // The hull under everyone's feet, and each thing on it in its own place among them.
+        layDeck('ride', deck, ride.spec, { ...riding, y: underfoot });
+      } else if (ride && riding) {
         const parts = rideParts(ride.spec);
         layers.push({
           ...solid({ x: riding.x, z: riding.z, w: 0.7, d: 0.7 }, 0, 1),
@@ -1710,7 +1759,8 @@
       );
       if (cast.some((c) => c.projected)) settling = true;
       for (const { actor, bodyLoop: stance, projected } of cast) {
-        if (actor.isPlayer && ride?.spec.seatY === null) continue;
+        const on = actor.rides?.spec;
+        if (on?.seatY === null) continue;
         const at = spun(spin, actor.x, actor.z);
         const ax = projX(proj, at.x);
         // In the water, only what is above it shows. Figures aren't foreshortened, so they sink by their own height.
@@ -1727,11 +1777,11 @@
         const ceiling = stepped > 0.9 ? projY(proj, WALL_HEIGHT, lies.z - lies.d / 2) : null;
         const land = projY(proj, actor.floorY, at.z);
         // In a boat, its near side hides the legs.
-        const hull = actor.isPlayer && ride?.spec.by === 'boat' ? ride : null;
+        const hull = on?.by === 'boat' && !on.deck ? on : null;
         const broad = hull
-          ? Math.min(0.75, (hull.spec.w * 0.45) / Math.max(0.2, Math.abs(Math.sin(actor.yawRad + (spin?.a ?? 0) + (turn * Math.PI) / 2))))
+          ? Math.min(0.75, (hull.w * 0.45) / Math.max(0.2, Math.abs(Math.sin(actor.yawRad + (spin?.a ?? 0) + (turn * Math.PI) / 2))))
           : 0;
-        const rim = hull ? projY(proj, underfoot + 0.4, at.z + broad) : null;
+        const rim = hull ? projY(proj, (actor.isPlayer ? underfoot : lift(actor.x, actor.z)) + 0.4, at.z + broad) : null;
         const away = fartherIds.has(actor.id);
         if (ax < -figureH || ax > cw + figureH || feet < -20 || feet > ch + figureH || (outside && landEnds && at.z < zEnd)) continue;
         const selected = actor.id === selectedNpcId;
@@ -1754,8 +1804,8 @@
         if (!gait) gaits.delete(actor.id);
         if ((gaits.get(actor.id)?.gait.move ?? 0) > 0.01) settling = true;
         // Hips on the saddle, however long this figure's legs are.
-        const seated = actor.isPlayer && !!ride?.spec.motion;
-        const bodyLoop = actor.isPlayer && ride?.spec.prop === 'bike' ? ('seated' as const) : stance;
+        const seated = !!on?.motion && !on.deck;
+        const bodyLoop = on?.prop === 'bike' ? ('seated' as const) : stance;
         const shaped = (joints: JointWorldMap) => reshapeJoints(joints, body2D);
         const posed =
           under || loose

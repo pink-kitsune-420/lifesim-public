@@ -3,7 +3,9 @@ import { spread } from './crowding';
 import { worldMultiplayer } from './multiplayer-client';
 import { worldPositionOf } from '@lifesim/bundled';
 import { session } from '../session.svelte';
-import type { WorldActorState, WorldController } from './world-controller';
+import { onDeckToWorld } from './decks';
+import { RIDES } from './vehicles';
+import type { OthersRide, WorldActorState, WorldController } from './world-controller';
 
 /** The room other players know this spot by. Streets are shared by everyone whose town is the same. */
 export function sharedRoomId(ctrl: WorldController): string {
@@ -18,13 +20,114 @@ function isStillHere(ctrl: WorldController, who?: string): boolean {
   return !who || !world || ctrl.isOutside || world.characters[who]?.location === world.characters[world.playerId]?.location;
 }
 
-/** Tell the others where we are. Call every frame; the client decides how often to send. */
+/**
+ * How long a boat stays where it was once its owner falls silent. The street goes by another name as soon as its town plan is
+ * first saved, and for a moment some have heard and others have not.
+ */
+const GRACE_MS = 3000;
+interface Followed {
+  x: number;
+  z: number;
+  yaw: number;
+}
+/** Word of where something is comes a dozen times a second; between those it glides on. */
+const followed = new Map<string, Followed & { speed: number; heard: number }>();
+let lookedAt = 0;
+/** Seconds since the frame before. */
+let frame = 0;
+function follow(key: string, to: Followed, dt: number, now: number) {
+  let at = followed.get(key);
+  // Just come into view, or suddenly somewhere else.
+  if (!at || now - at.heard > GRACE_MS || Math.hypot(to.x - at.x, to.z - at.z) > 12) followed.set(key, (at = { ...to, speed: 0, heard: now }));
+  const k = 1 - Math.exp(-dt * 9);
+  const [dx, dz] = [(to.x - at.x) * k, (to.z - at.z) * k];
+  const turn = Math.atan2(Math.sin(to.yaw - at.yaw), Math.cos(to.yaw - at.yaw)) * k;
+  Object.assign(at, { x: at.x + dx, z: at.z + dz, yaw: at.yaw + turn, speed: dt > 0 ? Math.hypot(dx, dz) / dt : at.speed, heard: now });
+  return at;
+}
+const lost = new Map<string, OthersRide>();
+
+/** What the other players here ride, moved on by one frame. */
+function ridesHere(ctrl: WorldController, dt: number, now: number): OthersRide[] {
+  if (!ctrl.isOutside) return [];
+  const here = sharedRoomId(ctrl);
+  const out: OthersRide[] = [];
+  const add = (id: string, name: string, mode: string, to: Followed, open: boolean) => {
+    const spec = RIDES[mode];
+    if (!spec) return;
+    const { x, z, yaw, speed } = follow(`ride:${id}`, to, dt, now);
+    const ride = { id, name, spec, state: { x, z, yawRad: yaw, speed }, open };
+    out.push(ride);
+    if (open) lost.set(id, ride);
+  };
+  const heard = new Set<string>();
+  for (const p of worldMultiplayer.peers.values()) {
+    if (p.roomId !== here || !isStillHere(ctrl, p.who)) continue;
+    heard.add(p.id);
+    if (p.hidden || !p.ride) lost.delete(p.id);
+    else add(p.id, p.name, p.ride.mode, p.ride, true);
+  }
+  for (const [id, ride] of lost) {
+    if (heard.has(id)) continue;
+    if (now - (followed.get(`ride:${id}`)?.heard ?? 0) > GRACE_MS) lost.delete(id);
+    else out.push({ ...ride, state: { ...ride.state, speed: 0 } });
+  }
+  for (const { id, name, pos } of stillHere(ctrl)) if (pos.ride) add(id, name, pos.ride, pos, false);
+  for (const [key, at] of followed) if (now - at.heard > 2 * GRACE_MS) followed.delete(key);
+  return out;
+}
+
+/** In a world of their own, everyone is somewhere: whoever plays on in words is where they last stood. */
+function stillHere(ctrl: WorldController) {
+  const world = worldMultiplayer.life && session.game?.world;
+  if (!world) return [];
+  const here = sharedRoomId(ctrl);
+  const onStreet = (room: string) => ctrl.isOutside && room.startsWith('street:');
+  const walking = new Set([...worldMultiplayer.peers.values()].filter((p) => p.roomId === here || onStreet(p.roomId)).map((p) => p.who));
+  return session.game!.players().flatMap((id) => {
+    const pos = id !== world.playerId && !walking.has(id) && worldPositionOf(world, id);
+    if (!pos || (pos.room === null) !== ctrl.isOutside || (pos.room !== null && `${pos.place}:${pos.room}` !== here)) return [];
+    return [{ id, name: world.characters[id]!.name, pos }];
+  });
+}
+
+/** Tell the others where we are, and hear where they and their boats have got to. Call every frame; the client decides how often to send. */
 export function shareWhereabouts(ctrl: WorldController): void {
-  if (!worldMultiplayer.connected) return;
+  const now = performance.now();
+  const dt = Math.min(0.1, Math.max(0, (now - lookedAt) / 1000));
+  lookedAt = now;
+  frame = dt;
+  if (!worldMultiplayer.connected) {
+    if (ctrl.getOthersRides().length) ctrl.setOthersRides([]);
+    return;
+  }
+  ctrl.setOthersRides(ridesHere(ctrl, dt, now));
   const { x, y, z, yawRad, posture, locomotion, wearMode, motion } = ctrl.getPlayer();
   // In open space, below the ship is as good a place to be as above it.
   const up = ctrl.weightless ? y : Math.max(0, y - ctrl.groundAt(x, z));
-  worldMultiplayer.sendTransform({ roomId: sharedRoomId(ctrl), outdoors: ctrl.isOutside, x, z, up, yawRad, posture, locomotion, wearMode, motion });
+  worldMultiplayer.sendTransform({
+    roomId: sharedRoomId(ctrl),
+    outdoors: ctrl.isOutside,
+    x,
+    z,
+    up,
+    yawRad,
+    posture,
+    locomotion,
+    wearMode,
+    motion,
+    ...riding(ctrl),
+  });
+}
+function riding(ctrl: WorldController) {
+  const ride = ctrl.getRide();
+  if (!ride) return {};
+  const { x, z, yawRad } = ride.state;
+  const at = ctrl.getPlayer().rides?.at;
+  return {
+    ...(ride.guestOf ? {} : { ride: { mode: ride.spec.mode, x, z, yaw: yawRad % (Math.PI * 2) } }),
+    ...(at ? { aboard: { of: ride.guestOf ?? '', x: at.x, z: at.z, yaw: at.yaw % (Math.PI * 2) } } : {}),
+  };
 }
 
 function apart(ctrl: WorldController, others: WorldActorState[]): WorldActorState[] {
@@ -63,28 +166,54 @@ export function companyHere(ctrl: WorldController): WorldActorState[] {
       ...(up > 0.05 && rest.motion !== 'drifting' ? { floorY: ctrl.groundAt(x, z) } : {}),
     };
   };
-  // In a world of their own, everyone is somewhere: whoever plays on in words is where they last stood.
-  const world = worldMultiplayer.life && session.game?.world;
-  const walking = new Set([...worldMultiplayer.peers.values()].filter((p) => p.roomId === here).map((p) => p.who));
-  const still = world
-    ? session.game!.players().flatMap((who) => {
-        const pos = who !== world.playerId && !walking.has(who) && worldPositionOf(world, who);
-        if (!pos || (pos.room === null) !== ctrl.isOutside || (pos.room !== null && `${pos.place}:${pos.room}` !== here)) return [];
-        const { name } = world.characters[who]!;
-        return [
-          actor(
-            'peer',
-            { id: who, name, x: pos.x, z: pos.z, yawRad: pos.yaw, posture: 'stand' },
-            { locomotion: 'idle', wearMode: 'clothed', up: pos.up, ...(pos.loose ? { motion: 'drifting' } : {}) },
-          ),
-        ];
-      })
-    : [];
+  const now = performance.now();
+  const rides = new Map(ctrl.getOthersRides().map((r) => [r.id, r]));
+  const mine = ctrl.getRide();
+  /** On what they ride, wherever that has got to; null for whoever is out of sight in a car. */
+  const seatedOn = (who: WorldActorState, id: string, aboard: (Followed & { of: string }) | undefined): WorldActorState | null => {
+    const own = !!aboard && aboard.of === worldMultiplayer.selfId;
+    const ride = own ? mine : rides.get(aboard?.of || id);
+    if (!ride) return who;
+    const { spec, state } = ride;
+    if (spec.seatY === null) return null;
+    const floorY = ctrl.groundAt(state.x, state.z) + (spec.deck?.y ?? 0);
+    if (!spec.deck || !aboard) {
+      const { x, z, yawRad } = state;
+      return { ...who, x, z, y: floorY + spec.seatY, floorY, yawRad, water: undefined, distanceDeltaM: 0, speedMps: 0, rides: { spec } };
+    }
+    const was = followed.get(`aboard:${id}`);
+    const from = was && { x: was.x, z: was.z };
+    const { x, z, yaw, speed } = follow(`aboard:${id}`, aboard, frame, now);
+    const at = { x, z, yaw };
+    return {
+      ...who,
+      ...onDeckToWorld(state, at),
+      y: floorY,
+      floorY,
+      yawRad: state.yawRad + yaw,
+      water: undefined,
+      distanceDeltaM: from ? Math.hypot(x - from.x, z - from.z) : 0,
+      speedMps: speed,
+      rides: { spec, at },
+    };
+  };
+  const still = stillHere(ctrl).flatMap(({ id, name, pos }) => {
+    const { x, z, yaw: yawRad, up, loose, aboard } = pos;
+    const who = actor(
+      'peer',
+      { id, name, x, z, yawRad, posture: 'stand' },
+      { locomotion: 'idle', wearMode: 'clothed', up, ...(loose ? { motion: 'drifting' } : {}) },
+    );
+    return (pos.ride && seatedOn(who, id, aboard && { of: '', ...aboard })) || (pos.ride ? [] : who);
+  });
   return apart(ctrl, [
     ...still,
     ...worldMultiplayer.companions.filter((c) => c.roomId === here).map((c) => actor('companion', c, { locomotion: 'walk', wearMode: 'clothed' })),
     ...[...worldMultiplayer.peers.values()]
       .filter((p) => !p.hidden && p.roomId === here && isStillHere(ctrl, p.who))
-      .map((p) => actor('peer', { ...p, id: p.who ?? p.id }, { locomotion: p.locomotion, wearMode: p.wearMode, motion: p.motion, up: p.up })),
+      .flatMap((p) => {
+        const who = actor('peer', { ...p, id: p.who ?? p.id }, { locomotion: p.locomotion, wearMode: p.wearMode, motion: p.motion, up: p.up });
+        return (p.ride || p.aboard ? seatedOn(who, p.id, p.aboard) : who) ?? [];
+      }),
   ]);
 }

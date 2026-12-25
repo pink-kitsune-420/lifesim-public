@@ -75,6 +75,7 @@ export interface WorldStageActor {
   energy01: number;
   mood01: number;
   speedMps: number;
+  rides?: WorldActorState['rides'];
 }
 
 export interface WorldRoomTab {
@@ -175,7 +176,19 @@ export function aloftLook(a: WorldActorState, seconds: number): Acting | null {
 export function swimLook(a: WorldActorState, seconds: number): Acting | null {
   return isSwimming(a) || a.motion === 'drifting' ? actingOf({ ...a, locomotion: 'idle', posture: 'stand' }, seconds) : null;
 }
-const HANDLING = new Set(['riding', 'driving', 'rowing', 'sailing', 'petting', 'petting-low', 'gardening', 'watering', 'fishing', 'fishing-afloat']);
+const HANDLING = new Set([
+  'riding',
+  'driving',
+  'rowing',
+  'sailing',
+  'steering',
+  'petting',
+  'petting-low',
+  'gardening',
+  'watering',
+  'fishing',
+  'fishing-afloat',
+]);
 /** Motions the walker's own body takes on while playing, besides what they do at a station. */
 export const isHandling = (a: Pick<WorldActorState, 'motion' | 'locomotion'>) => a.locomotion === 'idle' && !!a.motion && HANDLING.has(a.motion);
 export const isAloft = (a: Pick<WorldActorState, 'motion'>) => a.motion === 'flying' || a.motion === 'gliding' || a.motion === 'jumping';
@@ -410,6 +423,7 @@ export function projectWorldStageSnapshot(params: {
       energy01: vit.energy01,
       mood01: vit.mood01,
       speedMps: a.speedMps ?? 0,
+      ...(a.rides ? { rides: a.rides } : {}),
       ...(a.doing ? { doing: a.doing } : {}),
       ...(fight ? { fight } : {}),
       ...(a.motion === 'fallen' ? { fallen: true } : {}),

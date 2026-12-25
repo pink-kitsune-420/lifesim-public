@@ -108,6 +108,11 @@ export function quantizeTransform(input = {}) {
   // Rooms are small; the street runs for kilometres and counts from the middle of the map.
   const outdoors = input.outdoors === true;
   const limit = outdoors ? 20_000_000 : 50_000;
+  const mm = (v, lim) => clampInt(Number(v) * 1000, -lim, lim);
+  const { ride, aboard } = outdoors ? input : {};
+  const onRide = ride && typeof ride.mode === 'string' && /^[a-z][a-z0-9-]{0,31}$/.test(ride.mode);
+  // Whose deck they are on, as that player is known here; nobody means their own.
+  const onDeck = aboard && typeof aboard.of === 'string' && /^[\w:-]{0,64}$/.test(aboard.of);
   return {
     roomId: String(input.roomId || 'living').slice(0, 96),
     outdoors,
@@ -120,6 +125,8 @@ export function quantizeTransform(input = {}) {
     locomotion,
     wearMode,
     motion,
+    ride: onRide ? { mode: ride.mode, xMm: mm(ride.x, limit), zMm: mm(ride.z, limit), yawMrad: mm(ride.yaw, 6284) } : null,
+    aboard: onDeck ? { of: aboard.of, xMm: mm(aboard.x, 100_000), zMm: mm(aboard.z, 100_000), yawMrad: mm(aboard.yaw, 6284) } : null,
   };
 }
 

@@ -159,6 +159,17 @@ test('world-server enforces manifest, host isolation, 18+/host-trust gate, room-
     guest.ws.send(JSON.stringify({ type: 'transform', roomId: 'street:abc', outdoors: true, x: 1210.5, z: -900, up: -900 }));
     const sunk = await host.nextMsg((m) => m.type === 'peer_transform' && m.peerId === guestWelcome.selfId);
     assert.equal(sunk.transform.upMm, -60000);
+    // What they ride goes along, and where on its deck they are; only out of doors, and only in the shape expected
+    const afloat = { type: 'transform', roomId: 'street:abc', outdoors: true, x: 1210.5, z: -900 };
+    const ride = { mode: 'launch', x: 1210, z: -899, yaw: 1.5 };
+    guest.ws.send(JSON.stringify({ ...afloat, ride, aboard: { of: '', x: 0.5, z: -1, yaw: 0 } }));
+    const sailed = await host.nextMsg((m) => m.type === 'peer_transform' && m.peerId === guestWelcome.selfId && m.transform.ride);
+    assert.deepEqual(sailed.transform.ride, { mode: 'launch', xMm: 1210000, zMm: -899000, yawMrad: 1500 });
+    assert.deepEqual(sailed.transform.aboard, { of: '', xMm: 500, zMm: -1000, yawMrad: 0 });
+    guest.ws.send(JSON.stringify({ ...afloat, ride: { ...ride, mode: '<b>' }, aboard: { of: '"><i>', x: 1e9 } }));
+    const plain = await host.nextMsg((m) => m.type === 'peer_transform' && m.peerId === guestWelcome.selfId);
+    assert.equal(plain.transform.ride, null);
+    assert.equal(plain.transform.aboard, null);
     // Calling a closed room the street doesn't open it: the guest stays where they were
     guest.ws.send(JSON.stringify({ type: 'transform', roomId: 'cellar', outdoors: true, x: 5, z: 5 }));
     const stayed = await host.nextMsg((m) => m.type === 'peer_transform' && m.peerId === guestWelcome.selfId);

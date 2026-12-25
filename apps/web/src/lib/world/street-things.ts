@@ -14,7 +14,8 @@ import {
   type OwnedVehicle,
 } from '@lifesim/bundled';
 import type { Game } from '@lifesim/engine';
-import { buildBoat } from './boat-parts';
+import { boatDeck, buildBoat } from './boat-parts';
+import { deckParts } from './decks';
 import { itemLook } from './item-parts';
 import type { OpenWorld } from './open-world';
 import { DEFAULT_PROP_COLORS, buildProp, hashText, turnParts, type PropPart } from './prop-parts';
@@ -55,7 +56,8 @@ export function rideSpecOf(game: Game, v: OwnedVehicle): RideSpec | null {
   const def = vehicleDefs(game).get(v.kind);
   const spec = def && RIDES[def.mode];
   const kit = worldKitOf(game.world)?.id;
-  return spec ? { ...spec, label: def.label, ...(kit ? { kit } : {}) } : null;
+  const deck = spec?.deck && { deck: boatDeck(deckKind(spec), spec.w, spec.d, colours(v.uid).accent) };
+  return spec ? { ...spec, label: def.label, ...(kit ? { kit } : {}), ...deck } : null;
 }
 
 const animalsOn = (game: Game) => !!game.content.customRegistry('animal-kinds');
@@ -70,7 +72,11 @@ export function turnedParts(t: Pick<LooseThing, 'parts' | 'yawRad'>): PropPart[]
   return turnParts(t.parts, Math.round(t.yawRad / (Math.PI / 2)));
 }
 
-const boatLook = (spec: RideSpec, paint: string) => buildBoat(spec.mode === 'sail' ? 'sail' : 'rowboat', spec.w, spec.d, paint);
+const deckKind = (spec: RideSpec) => (spec.mode === 'cog' ? 'cog' : 'cabin');
+const boatLook = (spec: RideSpec, paint: string) =>
+  spec.deck
+    ? deckParts(boatDeck(deckKind(spec), spec.w, spec.d, paint))
+    : buildBoat(spec.mode === 'sail' ? 'sail' : 'rowboat', spec.w, spec.d, paint);
 
 /** What the id of a boat anyone may take out starts with, among the loose things. */
 export const PUBLIC_BOAT = 'boat:';
@@ -82,7 +88,8 @@ export function publicBoats(game: Game, open: OpenWorld, x: number, z: number): 
     c.moorings.flatMap((m): LooseThing[] => {
       if (boatTakenBy(game, m.id)) return [];
       const at = away[m.id] ?? m;
-      const spec = RIDES[c.town && !c.old ? 'hired-boat' : 'rowboat']!;
+      const hired = c.town && !c.old;
+      const spec = RIDES[m.what === 'big-boat' ? (c.old || worldKitOf(game.world)?.id === 'medieval' ? 'cog' : hired ? 'hired-launch' : 'launch') : hired ? 'hired-boat' : 'rowboat']!; // prettier-ignore
       return [
         {
           key: `${m.id}:${at.x.toFixed(1)}:${at.z.toFixed(1)}`,
@@ -95,7 +102,7 @@ export function publicBoats(game: Game, open: OpenWorld, x: number, z: number): 
           yawRad: at.yaw,
           w: spec.w,
           d: spec.d,
-          h: 0.5,
+          h: spec.deck ? 2.2 : 0.5,
           parts: boatLook(spec, DEFAULT_PROP_COLORS.accent),
           spec,
         },
@@ -155,7 +162,7 @@ export function parkedVehicles(game: Game, open: OpenWorld): LooseThing[] {
       yawRad: at.yaw,
       w: spec.w,
       d: spec.d,
-      h: spec.by ? 0.5 : spec.mode === 'car' ? 1.5 : 1.1,
+      h: spec.deck ? 2.2 : spec.by ? 0.5 : spec.mode === 'car' ? 1.5 : 1.1,
       parts: spec.by
         ? boatLook(spec, colours(v.uid).accent)
         : spec.prop

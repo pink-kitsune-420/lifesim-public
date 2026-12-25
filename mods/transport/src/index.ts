@@ -423,6 +423,20 @@ export const transport: ModDefinition = {
       description: 'One mast, one sail, and room for a picnic. The wind does the work.',
     });
 
+    vehicles.add({
+      id: 'cabin-boat',
+      label: 'Cabin boat',
+      mode: 'launch',
+      price: 11800,
+      soldAt: 'boats',
+      parks: true,
+      afloat: true,
+      speedKmh: 30,
+      resaleRatio: 0.7,
+      cargo: { capacity: 30, maxSize: 'large' },
+      description: 'A small cabin, a big engine, and a deck you can walk all the way round while she goes.',
+    });
+
     // Buying: places tagged vehicles:<cat> sell vehicles whose soldAt is <cat>.
     api.action({
       id: 'transport.buy',

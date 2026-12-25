@@ -40,6 +40,7 @@ import {
 import { formatMoney, type Game, type Place, owns } from '@lifesim/engine';
 import { reachTo } from './surfaces';
 import { castSpot, type CastSpot } from './angling';
+import { onDeckToWorld, worldToDeck } from './decks';
 import type { ActivityStation } from './activity-stations';
 import type { OutdoorDoor } from './open-world';
 import { bedSays, bedWants, savedBed } from './growing';
@@ -73,6 +74,7 @@ export interface Interactable {
     | 'bed'
     | 'fish'
     | 'sunken'
+    | 'deck'
     | 'adrift';
   label: string;
   detail?: string;
@@ -179,6 +181,48 @@ function fishingHere(game: Game, ctrl: WorldController, everything: boolean): In
   ];
 }
 
+/** Metres from somebody to the side of a long thing lying any way round. */
+function besideIt(t: { x: number; z: number; w: number; d: number; yawRad: number }, me: { x: number; z: number }): number {
+  const at = worldToDeck(t, me);
+  return Math.hypot(Math.max(0, Math.abs(at.x) - t.w / 2), Math.max(0, Math.abs(at.z) - t.d / 2));
+}
+
+/** What there is to do on something with a deck: the wheel, somewhere to sit, the way off, a line over the side. */
+function onDeck(game: Game, ctrl: WorldController): Interactable[] {
+  const me = ctrl.getPlayer();
+  const on = ctrl.getDeck();
+  const base = { kind: 'deck' as const, blocked: null };
+  if (!on) return [{ ...base, id: 'deck:leave', label: ctrl.getRide()!.spec.label, verb: 'Let go of the wheel', x: me.x, z: me.z }];
+  const { deck, ride, aboard } = on;
+  const out: Interactable[] = [];
+  const gap = (p: { x: number; z: number }) => Math.hypot(p.x - aboard.x, p.z - aboard.z);
+  if (!ride.guestOf && gap(deck.helm) < 0.95 && !aboard.sits)
+    out.push({
+      ...base,
+      id: 'deck:helm',
+      label: ride.spec.mode === 'cog' ? 'The tiller' : 'The wheel',
+      verb: 'Take it',
+      ...onDeckToWorld(ride.state, deck.helm),
+    });
+  const [seat] = [...deck.seats].sort((a, b) => gap(a) - gap(b));
+  if (seat && gap(seat) < 1.1 && !aboard.sits)
+    out.push({
+      kind: 'seat',
+      id: 'deck:seat',
+      label: ride.spec.mode === 'cog' ? 'The hatch' : 'The bench',
+      verb: 'Sit down',
+      blocked: null,
+      ...onDeckToWorld(ride.state, seat),
+    });
+  if (Math.abs(ride.state.speed) < 0.7) {
+    const shore = ctrl.getOpenWorld().nearestFree(me.x, me.z, 0.34);
+    if (Math.hypot(shore.x - me.x, shore.z - me.z) <= 2.6 && !ctrl.getOpenWorld().blocked(shore.x, shore.z, 0.3))
+      out.push({ ...base, id: 'deck:ashore', label: 'The shore', verb: 'Step ashore', ...shore });
+    if (!aboard.sits) out.push(...fishingHere(game, ctrl, false));
+  }
+  return out;
+}
+
 /** Every bed here at once. */
 export const ALL_BEDS = '#all';
 /** How far someone stands from the boards of a bed. */
@@ -215,6 +259,7 @@ function nearby(game: Game, ctrl: WorldController, everything: boolean): Interac
       if (door) out.push(door);
     }
     // Everything else needs both hands free. A boat at rest leaves them so.
+    if (ride?.spec.deck) return [...out, ...onDeck(game, ctrl)];
     if (ride) return ride.spec.by === 'boat' && Math.abs(ride.state.speed) < 0.7 ? [...out, ...fishingHere(game, ctrl, false)] : out;
     // Out in open space, what is wrong with the hull and what has drifted by.
     if (ctrl.weightless) {
@@ -385,18 +430,33 @@ function nearby(game: Game, ctrl: WorldController, everything: boolean): Interac
           ...(bed.crop ? { more: 'More…' } : {}),
         });
     }
+  for (const { id, name, spec, state, open } of ctrl.getOthersRides()) {
+    if (!open || !spec.deck || Math.abs(state.speed) > 1.2 || besideIt({ ...state, w: spec.w, d: spec.d }, me) > 1.9) continue;
+    out.push({
+      kind: 'deck',
+      id: `deck:join:${id}`,
+      target: id,
+      label: spec.label,
+      detail: `${name} is aboard`,
+      verb: 'Go aboard',
+      blocked: null,
+      x: state.x,
+      z: state.z,
+    });
+  }
   for (const t of ctrl.getLooseThings()) {
     if (t.kind === 'item' && far(t) <= reach(REACH.item))
       out.push({ id: `item:${t.id}`, kind: 'item', label: t.label, verb: 'Pick up', x: t.x, z: t.z, blocked: null, target: t.id });
     // Riding needs a view that moves.
     const open = t.id.startsWith(PUBLIC_BOAT);
-    if (t.kind === 'vehicle' && t.spec && !everything && far(t) <= t.d / 2 + 1.4)
+    const gap = t.spec?.deck ? besideIt(t, me) : far(t) - t.d / 2;
+    if (t.kind === 'vehicle' && t.spec && !everything && gap <= (t.spec.deck ? 1.9 : 1.4))
       out.push({
         id: `vehicle:${t.id}`,
         kind: 'vehicle',
         label: open ? t.label : `Your ${t.label.toLowerCase()}`,
-        ...(t.spec.mode === 'hired-boat' ? { detail: 'Hired by the minute' } : {}),
-        verb: t.spec.by ? 'Get in' : t.spec.mode === 'car' ? 'Drive' : 'Ride',
+        ...(t.spec.mode.startsWith('hired') ? { detail: 'Hired by the minute' } : {}),
+        verb: t.spec.deck ? 'Go aboard' : t.spec.by ? 'Get in' : t.spec.mode === 'car' ? 'Drive' : 'Ride',
         x: t.x,
         z: t.z,
         blocked: rideBlocked(game, t.spec),
@@ -499,6 +559,7 @@ function nearby(game: Game, ctrl: WorldController, everything: boolean): Interac
     foe: 8,
     teach: 6,
     way: 0,
+    deck: 0,
     hatch: 0,
     seat: 0,
     bed: 0,

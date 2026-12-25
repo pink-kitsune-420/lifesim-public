@@ -2,6 +2,7 @@ import type { Duel } from './duel';
 import { Angler, HAND, type CastSpot, type Tackle } from './angling';
 import { bedsAround } from './growing';
 import { scuffleStance, squaredUp } from './scuffle';
+import { keepOnDeck, onDeckToWorld, walkDeck, worldToDeck, type Aboard, type Deck } from './decks';
 import { Balance, FIRM, footingAt, SeenPuddles, underfoot, type Footing } from './grip';
 import { SeenStains } from './leave-marks';
 import type { ShownStain } from './stain-shapes';
@@ -70,7 +71,7 @@ import { SeaLife } from './sea-life';
 import { Wildlife, type Creature } from './wildlife';
 import type { Rod } from './fight-shoot';
 import { clearView, handsFrom, hullAt, lineOf, lockOf, Loose, outThere, REACH_M, SUIT_R, wayRound, type OutThere } from './open-space';
-import { RIDES, stepRide, TIPPED, tips, type RideSpec, type RideState } from './vehicles';
+import { rideLook, RIDES, stepRide, TIPPED, tips, type RideSpec, type RideState } from './vehicles';
 import { along, approachOf, flightIn, floorIn, guardsOf, mouthOf, progress, runBetween, shiftBetween, STRIP, type Flight } from './stairs';
 import type { WorldAABB, WorldPortal, ZoneProvider } from './world-interfaces';
 
@@ -112,6 +113,8 @@ export interface WorldActorState {
   stance?: Stance;
   /** The height of what is under them, when they are above it. */
   floorY?: number;
+  /** What they ride, and where they are if it has a deck. */
+  rides?: { spec: RideSpec; at?: { x: number; z: number; yaw: number } };
   /** The same in words: "cooking". */
   doing?: string;
 }
@@ -133,6 +136,27 @@ export interface WorldMoveInput extends AirInput {
 /** How near something on the bottom has to be to look through it. */
 export const SEARCH_M = 8;
 
+/** What somebody rides, and where on it they are. */
+export interface Riding {
+  spec: RideSpec;
+  state: RideState;
+  /** Up from the wheel, and about on its deck. */
+  aboard?: Aboard | null;
+  /** With nobody at the wheel, how hard it goes on by itself: 0 is lying still. */
+  cruise?: number;
+  /** Somebody else's, who sails it: their id among the players here. */
+  guestOf?: string;
+}
+/** What another player rides nearby. */
+export interface OthersRide {
+  id: string;
+  /** Whose it is. */
+  name: string;
+  spec: RideSpec;
+  state: RideState;
+  /** Whether anyone is there to be a guest of. */
+  open: boolean;
+}
 interface OutsideState {
   open: OpenWorld;
   active: boolean;
@@ -149,7 +173,7 @@ interface OutsideState {
   breath: number;
   /** In open space: on the end of the line. */
   line: boolean;
-  ride: { spec: RideSpec; state: RideState } | null;
+  ride: Riding | null;
   /** Where a vehicle was just left, until that is saved. */
   left: { x: number; z: number; yaw: number } | null;
   /** Animals within reach, which the game can't see for itself. */
@@ -227,7 +251,13 @@ function openOutside(game: Game): OutsideState {
   const by = spec ? spec.by : out.open.depthAt(saved.x, saved.z) > 0 ? 'swim' : 'foot';
   const at = free ? { x: saved.x, z: saved.z } : out.open.nearestFree(saved.x, saved.z, spec ? spec.radius : 0.34, by);
   Object.assign(out, { active: true, ...at, yawRad: saved.yaw, up: free ? up : 0, flying: free && !!saved.flying });
-  if (spec) out.ride = { spec, state: { ...at, yawRad: saved.yaw, speed: 0 } };
+  if (spec) {
+    out.ride = { spec, state: { ...at, yawRad: saved.yaw, speed: 0 } };
+    if (spec.deck && saved.aboard) {
+      const { x, z, yaw } = saved.aboard;
+      out.ride.aboard = { ...keepOnDeck(spec.deck, { x, z }), yaw, vx: 0, vz: 0 };
+    }
+  }
   return out;
 }
 
@@ -238,7 +268,10 @@ const round = (n: number) => Math.round(n * 100) / 100;
  * vehicle that was got off, and charges a finished journey. Does nothing when nothing changed.
  */
 export function recordWorldPosition(game: Game): void {
-  const out = outsideOf.get(game);
+  const kept = outsideOf.get(game);
+  // A guest on somebody else's deck is saved as being there, and not as having a boat.
+  const guest = kept?.ride?.guestOf && kept.ride.spec.deck ? onDeckToWorld(kept.ride.state, kept.ride.aboard ?? kept.ride.spec.deck.helm) : null;
+  const out = kept && guest ? { ...kept, ...guest, ride: null } : kept;
   pinTownPlan(game);
   // Never seen in a view, or the game moved the player and no view has caught up: nothing known to write.
   if (!out || out.placeId !== game.player.location) return;
@@ -265,6 +298,7 @@ export function recordWorldPosition(game: Game): void {
       z: round(out.z),
       yaw: round(out.yawRad),
       ...(out.ride ? { ride: out.ride.spec.mode } : {}),
+      ...(out.ride?.aboard ? { aboard: { x: round(out.ride.aboard.x), z: round(out.ride.aboard.z), yaw: round(out.ride.aboard.yaw) } } : {}),
       ...(loose
         ? { up: round(out.up), loose: true as const, line: out.line }
         : !out.ride && out.up > 0.3
@@ -296,8 +330,8 @@ export function recordWorldPosition(game: Game): void {
       ...(owed ? { owed } : {}),
     };
   }
-  out.legs = {};
-  out.owed = 0;
+  kept!.legs = {};
+  kept!.owed = 0;
   const same =
     was &&
     was.room === next.room &&
@@ -305,6 +339,8 @@ export function recordWorldPosition(game: Game): void {
     !!was.flying === !!next.flying &&
     was.shore === next.shore &&
     was.boat === next.boat &&
+    !!was.aboard === !!next.aboard &&
+    Math.hypot((was.aboard?.x ?? 0) - (next.aboard?.x ?? 0), (was.aboard?.z ?? 0) - (next.aboard?.z ?? 0)) < 0.5 &&
     was.loose === next.loose &&
     was.line === next.line &&
     (was.beside ?? []).join() === (next.beside ?? []).join() &&
@@ -650,6 +686,7 @@ export class WorldController {
       else if (this.outside.up || this.outside.flying)
         this.height.place(this.groundAt(this.player.x, this.player.z), this.outside.up, this.outside.flying);
       else this.height.place(this.restAt(this.player.x, this.player.z));
+      if (this.outside.ride?.spec.deck) this.standAboard();
       this.showHeight();
     }
     // Carry on from the same spot, unless something in the game has put the player elsewhere since.
@@ -1148,7 +1185,68 @@ export class WorldController {
 
   /** Cars and traffic lights around the player; none indoors. */
   getStreetMovers(): StreetMover[] {
-    return this.outside.active ? streetMovers(this.game, this.outside.open, this.player.x, this.player.z) : [];
+    if (!this.outside.active) return [];
+    const riding = this.outside.ride?.guestOf;
+    return [
+      ...streetMovers(this.game, this.outside.open, this.player.x, this.player.z),
+      // The one we are on ourselves is drawn with us.
+      ...this.othersRides
+        .filter((r) => r.id !== riding)
+        .map(({ id, spec, state }): StreetMover => {
+          const { x, z, yawRad } = state;
+          const h = spec.deck ? 2.2 : spec.by ? 0.5 : spec.mode === 'car' ? 1.5 : 1.1;
+          return {
+            id: `ride:${id}`,
+            model: `ride:${spec.mode}`,
+            x,
+            y: this.groundAt(x, z),
+            z,
+            yawRad,
+            w: spec.w,
+            d: spec.d,
+            h,
+            parts: rideLook(spec),
+            deck: spec.deck,
+          };
+        }),
+    ];
+  }
+
+  /** What the other players here ride, as last heard. */
+  private othersRides: readonly OthersRide[] = [];
+  getOthersRides(): readonly OthersRide[] {
+    return this.outside.active ? this.othersRides : [];
+  }
+  /** Where they have got to; a guest on one of them goes along. */
+  setOthersRides(rides: readonly OthersRide[]): void {
+    this.othersRides = rides;
+    const mine = this.outside.active ? this.outside.ride : null;
+    if (!mine?.guestOf) return;
+    const now = rides.find((r) => r.id === mine.guestOf);
+    if (now) {
+      mine.state = now.state;
+      this.standAboard();
+      return;
+    }
+    // Whoever brought them here took the boat along, or is gone.
+    mine.state = { ...mine.state, speed: 0 };
+    if (this.leaveBoat(mine, true)) this.height.notice = 'The boat is no longer there.';
+  }
+  /** Step onto somebody else's deck. */
+  joinRide(id: string): boolean {
+    const ride = this.getOthersRides().find((r) => r.id === id);
+    if (!ride?.spec.deck || this.outside.ride) return false;
+    this.outside.ride = { spec: ride.spec, state: ride.state, guestOf: id };
+    this.walkWaypoints = [];
+    this.player.posture = 'stand';
+    this.stepOnto(this.outside.ride, ride.spec.deck);
+    return true;
+  }
+  /** Over the side from where they stand, and about on the deck. */
+  private stepOnto(ride: Riding, deck: Deck): void {
+    const step = keepOnDeck(deck, worldToDeck(ride.state, this.player));
+    ride.aboard = { ...step, yaw: Math.atan2(-step.x, -step.z), vx: 0, vz: 0 };
+    this.standAboard();
   }
 
   /** The animals around the player, in this room or on this street. */
@@ -1257,8 +1355,14 @@ export class WorldController {
   castLine(spot: CastSpot): void {
     const { x, z } = this.player;
     this.walkWaypoints = [];
-    this.angling = new Angler(spot, { x, z }, !!this.outside.ride);
-    if (this.outside.ride) this.outside.ride.state.speed = 0;
+    const on = this.getDeck();
+    this.angling = new Angler(spot, { x, z }, !!this.outside.ride && !on);
+    if (this.outside.ride && !this.outside.ride.guestOf) this.outside.ride.state.speed = 0;
+    if (on) {
+      on.ride.cruise = 0;
+      Object.assign(on.aboard, { yaw: Math.atan2(spot.x - x, spot.z - z) - on.ride.state.yawRad, sits: false, to: null });
+      this.player.posture = 'stand';
+    }
     Object.assign(this.player, {
       ...(this.outside.ride ? {} : { yawRad: Math.atan2(spot.x - x, spot.z - z), posture: 'stand' as const }),
       locomotion: 'idle' as const,
@@ -1284,7 +1388,7 @@ export class WorldController {
     a.step(dt);
     const { player: me } = this;
     if (!this.outside.active || this.swimming || moving || Math.hypot(me.x - a.from.x, me.z - a.from.z) > 0.8) a.left = true;
-    else if (!this.outside.ride) me.motion = 'fishing';
+    else if (!a.seated) me.motion = 'fishing';
     // Side-on to the water, so that what they hold up isn't hidden behind them.
     if (a.phase === 'shown' && !this.outside.ride) me.yawRad += Math.max(0, Math.min(dt, 0.5 - a.t + dt)) * 3.4;
     if (a.left && me.motion === 'fishing') me.motion = undefined;
@@ -1328,8 +1432,18 @@ export class WorldController {
     return this.outside.open;
   }
 
-  getRide(): { spec: RideSpec; state: RideState } | null {
+  getRide(): Riding | null {
     return this.outside.active ? this.outside.ride : null;
+  }
+  /** The same, while they are the one steering it. */
+  getHelm(): Riding | null {
+    const ride = this.getRide();
+    return ride && !ride.aboard ? ride : null;
+  }
+  /** The deck they are about on. */
+  getDeck(): { deck: Deck; ride: Riding; aboard: Aboard } | null {
+    const ride = this.getRide();
+    return ride?.aboard && ride.spec.deck ? { deck: ride.spec.deck, ride, aboard: ride.aboard } : null;
   }
 
   /** The nearest venue whose entrance is within reach. */
@@ -1428,6 +1542,17 @@ export class WorldController {
   /** Sit on a bench or anything else out here. */
   sitAt(x: number, z: number, yawRad = 0): void {
     this.walkWaypoints = [];
+    const on = this.getDeck();
+    if (on) {
+      const seat = [...on.deck.seats].sort(
+        (a, b) => Math.hypot(a.x - on.aboard.x, a.z - on.aboard.z) - Math.hypot(b.x - on.aboard.x, b.z - on.aboard.z),
+      )[0];
+      if (!seat) return;
+      Object.assign(on.aboard, seat, { vx: 0, vz: 0, sits: true, to: null });
+      Object.assign(this.player, { posture: 'sit' as const, locomotion: 'idle' as const });
+      this.standAboard();
+      return;
+    }
     Object.assign(this.player, { x, z, yawRad, vx: 0, vz: 0, posture: 'sit' as const, locomotion: 'idle' as const });
   }
 
@@ -1536,11 +1661,137 @@ export class WorldController {
     this.things = null;
     const start = from ?? this.player;
     const at = this.outside.open.nearestFree(start.x, start.z, spec.by ? spec.radius : spec.radius + 0.1, spec.by);
-    this.outside.ride = { spec, state: { x: at.x, z: at.z, yawRad: start.yawRad, speed: 0 } };
+    const state = { x: at.x, z: at.z, yawRad: start.yawRad, speed: 0 };
+    this.outside.ride = { spec, state };
     this.walkWaypoints = [];
     this.player.posture = 'stand';
+    if (spec.deck) {
+      this.stepOnto(this.outside.ride, spec.deck);
+      Object.assign(this.outside, { x: state.x, z: state.z });
+      return true;
+    }
     Object.assign(this.player, at);
     return true;
+  }
+
+  /** Put the player where they are on the deck, wherever that has got to. */
+  private standAboard(): void {
+    const ride = this.outside.ride;
+    const deck = ride?.spec.deck;
+    if (!ride || !deck) return;
+    const { state, aboard } = ride;
+    const at = onDeckToWorld(state, aboard ?? deck.helm);
+    const y = this.groundAt(state.x, state.z) + deck.y;
+    Object.assign(this.player, at, { y, floorY: y, yawRad: state.yawRad + (aboard?.yaw ?? 0), water: undefined });
+  }
+  /** Take the wheel. */
+  takeHelm(): void {
+    const ride = this.outside.ride;
+    if (!ride?.aboard || ride.guestOf) return;
+    ride.aboard = null;
+    ride.cruise = 0;
+    Object.assign(this.player, { posture: 'stand' as const, vx: 0, vz: 0, locomotion: 'idle' as const });
+    this.standAboard();
+  }
+  /** Let go of it. Under way, she holds her course. */
+  leaveHelm(): void {
+    const ride = this.outside.ride;
+    if (!ride?.spec.deck || ride.aboard) return;
+    ride.cruise = ride.state.speed > 0.8 ? 1 : 0;
+    ride.aboard = { ...ride.spec.deck.helm, yaw: 0, vx: 0, vz: 0 };
+    this.player.motion = undefined;
+    this.standAboard();
+  }
+  /** Sail on, or lie still, from anywhere on deck. */
+  setCruise(on: boolean): void {
+    const ride = this.outside.ride;
+    if (!ride?.aboard || ride.guestOf) return;
+    if (on && this.shoalAhead(ride, 3)) this.height.notice = "There isn't room to sail on from here. Take the wheel.";
+    else ride.cruise = on ? 1 : 0;
+  }
+  get cruising(): boolean {
+    return !!this.outside.ride?.cruise;
+  }
+  /** Whether something stops her within so many metres of where she would come to rest. */
+  private shoalAhead({ spec, state }: Riding, spare: number): boolean {
+    const far = (state.speed * state.speed) / (2 * spec.brake) + spare;
+    for (let m = 1; m <= far + spec.d / 2; m += 1)
+      if (this.outside.open.blocked(state.x + Math.sin(state.yawRad) * m, state.z + Math.cos(state.yawRad) * m, spec.radius, undefined, spec.by))
+        return true;
+    return false;
+  }
+  /** About on the deck, and the deck itself on its way. */
+  private stepAboard(ride: Riding, aboard: Aboard, input: WorldMoveInput, dt: number): { moved: boolean; portalTriggered: null } {
+    const { spec, player: me } = { spec: ride.spec, player: this.player };
+    const deck = spec.deck!;
+    if (ride.cruise && this.shoalAhead(ride, 5)) {
+      ride.cruise = 0;
+      this.height.notice = 'She slows down by herself: there is something ahead.';
+    }
+    const from = ride.state;
+    const slide = (x: number, z: number) => this.outside.open.slide(from.x, from.z, x, z, spec.radius, undefined, spec.by);
+    // Somebody else's goes where they take it.
+    const next = ride.guestOf ? from : stepRide(from, spec, ride.cruise ? 0.9 : from.speed > 0.15 ? -1 : 0, 0, dt, slide, false);
+    if (!ride.guestOf) {
+      if (!ride.cruise && next.speed < 0.15) next.speed = 0;
+      ride.state = next;
+    }
+    const dist = Math.hypot(next.x - from.x, next.z - from.z);
+
+    // On foot, against the boards and not against the shore.
+    const push = Math.hypot(input.moveX ?? 0, input.moveZ ?? 0);
+    const [s, c] = [Math.sin(next.yawRad), Math.cos(next.yawRad)];
+    let want = { x: 0, z: 0 };
+    let face: number | null = null;
+    if (push > 0.05) {
+      aboard.to = null;
+      const [mx, mz] = [input.moveX! / push, input.moveZ! / push];
+      const pace = (input.sprint ? 3.2 : ROOM_WALK) * this.pace;
+      want = { x: (mx * c - mz * s) * pace, z: (mx * s + mz * c) * pace };
+    } else if (aboard.to) {
+      const [dx, dz] = [aboard.to.x - aboard.x, aboard.to.z - aboard.z];
+      const gap = Math.hypot(dx, dz);
+      if (gap < 0.1) aboard.to = null;
+      else {
+        const pace = Math.min(ROOM_WALK * this.pace, 0.3 + gap * 4.5);
+        want = { x: (dx / gap) * pace, z: (dz / gap) * pace };
+      }
+    }
+    const going = Math.hypot(want.x, want.z) > 0.05;
+    if (going) {
+      face = Math.atan2(want.x, want.z);
+      if (aboard.sits) Object.assign(aboard, { sits: false });
+      me.posture = 'stand';
+    }
+    const settle = dt > 0 ? 1 - Math.exp(-dt * (going ? 11 : 12)) : 1;
+    aboard.vx += (want.x - aboard.vx) * settle;
+    aboard.vz += (want.z - aboard.vz) * settle;
+    const was = { x: aboard.x, z: aboard.z };
+    if (Math.hypot(aboard.vx, aboard.vz) > 0.02) Object.assign(aboard, walkDeck(deck, was, { x: was.x + aboard.vx * dt, z: was.z + aboard.vz * dt }));
+    const walked = Math.hypot(aboard.x - was.x, aboard.z - was.z);
+    // Nothing for it but to stop, where a railing is in the way.
+    if (aboard.to && walked < 0.1 * dt) aboard.to = null;
+    if (input.strafeMode && input.facingYawRad !== undefined && !aboard.sits) face = input.facingYawRad - next.yawRad;
+    const turned = face === null ? 0 : stepShortestAngleYaw(aboard.yaw, face, 9.5 * dt).deltaRad;
+    aboard.yaw += turned;
+    const speed = dt > 1e-4 ? walked / dt : 0;
+    const ahead = face === null ? 1 : Math.cos(Math.atan2(aboard.vx, aboard.vz) - aboard.yaw);
+    Object.assign(me, {
+      locomotion: speed < 0.08 ? ('idle' as const) : speed > 2.7 ? ('run' as const) : ('walk' as const),
+      vx: speed ? (aboard.x - was.x) / dt : 0,
+      vz: speed ? (aboard.z - was.z) / dt : 0,
+      speedMps: speed,
+      distanceDeltaM: walked,
+      forwardSpeedMps: speed * ahead,
+      strafeSpeedMps: 0,
+      angularVelRadPerSec: dt > 1e-4 ? turned / dt : 0,
+    });
+    if (!this.angling && me.motion !== 'talking') me.motion = undefined;
+    this.standAboard();
+    Object.assign(this.outside, { x: next.x, z: next.z, yawRad: next.yawRad });
+    if (!ride.guestOf && (dist > 0.05 * dt || spec.mode.startsWith('hired'))) this.travelled(spec.mode, dt, dist);
+    this.stepRipples(dt, dist);
+    return { moved: dist > 1e-4 || walked > 1e-4 || turned !== 0, portalTriggered: null };
   }
 
   /** Off or out of what you ride. False when there is nowhere to step to. */
@@ -1562,20 +1813,34 @@ export class WorldController {
   }
 
   /** Onto the jetty or the bank if one is near enough, or over the side for whoever can swim. */
-  private leaveBoat(ride: { spec: RideSpec; state: RideState }): boolean {
+  private leaveBoat(ride: Riding, gone = false): boolean {
     const { open } = this.outside;
     const { x, z, yawRad } = ride.state;
-    const near = open.nearestFree(x, z, 0.34);
-    const dry = Math.hypot(near.x - x, near.z - z) <= 3.2;
+    if (Math.abs(ride.state.speed) > 1.2 && ride.spec.deck) {
+      this.height.notice = 'Not while she is under way.';
+      return false;
+    }
+    const from = ride.spec.deck ? this.player : ride.state;
     this.swim.can = swimOf(this.game, this.player.id);
-    if (!dry && this.swim.can.reason) {
+    // Whoever can't swim isn't left out there when it goes from under them: they struggle to where they can stand, or are
+    // brought back to the door they came from.
+    const washed = gone && !!this.swim.can.reason;
+    let near = washed ? open.nearestFree(from.x, from.z, 0.34, 'wade') : open.nearestFree(from.x, from.z, 0.34);
+    const door = washed && open.blocked(near.x, near.z, 0.3, undefined, 'wade') && open.doorOf(this.outside.placeId);
+    if (door) near = open.nearestFree(door.x, door.z, 0.4);
+    // Far out there is no land to find, and the answer is where they are.
+    const dry = washed || (Math.hypot(near.x - from.x, near.z - from.z) <= 3.2 && !open.blocked(near.x, near.z, 0.3));
+    if (!dry && !gone && this.swim.can.reason) {
       this.height.notice = `Bring it in to the shore first. ${this.swim.can.reason}`;
       return false;
     }
     this.outside.ride = null;
-    this.outside.left = { x: round(x), z: round(z), yaw: round(yawRad) };
+    if (!ride.guestOf) this.outside.left = { x: round(x), z: round(z), yaw: round(yawRad) };
     this.things = null;
-    const at = dry ? near : { x: x + Math.cos(yawRad) * (ride.spec.w / 2 + 0.6), z: z - Math.sin(yawRad) * (ride.spec.w / 2 + 0.6) };
+    // Over the nearer side, from where they stand.
+    const along = ride.spec.deck ? worldToDeck(ride.state, this.player) : { x: 1, z: 0 };
+    const over = onDeckToWorld(ride.state, { x: (along.x < 0 ? -1 : 1) * (ride.spec.w / 2 + 0.6), z: along.z });
+    const at = dry ? near : over;
     Object.assign(this.player, at, { vx: 0, vz: 0, locomotion: 'idle' as const, motion: undefined, floorY: undefined });
     Object.assign(this.outside, at);
     this.height.place(this.restAt(at.x, at.z));
@@ -1589,7 +1854,10 @@ export class WorldController {
   }
 
   getPlayer(): WorldActorState {
-    return this.angling?.seated ? { ...this.player, motion: 'fishing-afloat' } : { ...this.player };
+    const ride = this.getRide();
+    const at = ride?.spec.deck && (ride.aboard ?? { ...ride.spec.deck.helm, yaw: 0 });
+    const rides = ride ? { rides: { spec: ride.spec, ...(at ? { at: { x: at.x, z: at.z, yaw: at.yaw } } : {}) } } : {};
+    return { ...this.player, ...rides, ...(this.angling?.seated ? { motion: 'fishing-afloat' } : {}) };
   }
 
   /** How high the ground is here: hills outdoors, and in a room 0 but for its stairs. */
@@ -1935,8 +2203,8 @@ export class WorldController {
       this.things = null;
       if (
         out.open.blocked(
-          this.player.x,
-          this.player.z,
+          out.ride ? out.x : this.player.x,
+          out.ride ? out.z : this.player.z,
           0.3,
           this.height.aloft || this.height.diving || out.up > 0.3 ? this.height.y : undefined,
           out.ride?.spec.by ?? this.byNow(),
@@ -1959,6 +2227,7 @@ export class WorldController {
         posture: 'stand',
         spotId: undefined,
       });
+      if (out.ride?.spec.deck) this.standAboard();
     }
     const { x, z } = this.player;
     const RANGE = 60;
@@ -2018,6 +2287,8 @@ export class WorldController {
   setWalkTarget(targetX: number, targetZ: number): void {
     this.toStairs = false;
     if (this.outside.active) {
+      const on = this.getDeck();
+      if (on) on.aboard.to = keepOnDeck(on.deck, worldToDeck(on.ride.state, { x: targetX, z: targetZ }));
       if (this.outside.ride) return;
       this.player.posture = 'stand';
       this.walkWaypoints = [{ x: targetX, z: targetZ }];
@@ -2437,7 +2708,8 @@ export class WorldController {
     return Math.abs(turned.deltaRad) > 1e-3;
   }
 
-  private stepVehicle(ride: { spec: RideSpec; state: RideState }, input: WorldMoveInput, dt: number): { moved: boolean; portalTriggered: null } {
+  private stepVehicle(ride: Riding, input: WorldMoveInput, dt: number): { moved: boolean; portalTriggered: null } {
+    if (ride.aboard) return this.stepAboard(ride, ride.aboard, input, dt);
     let throttle = input.throttle ?? 0;
     let steer = input.steer ?? 0;
     const mag = Math.hypot(input.moveX ?? 0, input.moveZ ?? 0);
@@ -2478,9 +2750,10 @@ export class WorldController {
       distanceDeltaM: 0,
       angularVelRadPerSec: 0,
     });
+    if (ride.spec.deck) this.standAboard();
     Object.assign(this.outside, { x: next.x, z: next.z, yawRad: next.yawRad });
     // Rentals charge for standing still as well.
-    if (ride.spec.by !== 'boat' || dist > 0.05 * dt || ride.spec.mode === 'hired-boat') this.travelled(ride.spec.mode, dt, dist);
+    if (ride.spec.by !== 'boat' || dist > 0.05 * dt || ride.spec.mode.startsWith('hired')) this.travelled(ride.spec.mode, dt, dist);
     if (ride.spec.by === 'boat') this.stepRipples(dt, dist);
     if (footing.puddle && dist) this.stepPuddle(dt, dist, Math.abs(next.speed), ride.spec.w);
     const slide = next.slide ?? 0;

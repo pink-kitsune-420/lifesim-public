@@ -29,6 +29,8 @@ export interface WorldPosition {
   yaw: number;
   /** Travel mode being ridden. */
   ride?: string;
+  /** Up and about on its deck: where, from its middle, and facing which way. `x` and `z` above are where it is. */
+  aboard?: { x: number; z: number; yaw: number };
   /** How far above the ground: on a roof, or in the air when `flying`. */
   up?: number;
   flying?: boolean;

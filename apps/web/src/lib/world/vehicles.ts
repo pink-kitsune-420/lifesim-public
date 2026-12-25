@@ -1,6 +1,7 @@
 import type { WorldKitId } from '@lifesim/bundled';
 import type { Game } from '@lifesim/engine';
-import { buildBoat, THWART } from './boat-parts';
+import { boatDeck, buildBoat, THWART } from './boat-parts';
+import { deckParts, type Deck } from './decks';
 import type { GoingBy } from './in-water';
 import { box, buildProp, DEFAULT_PROP_COLORS, type PropKind, type PropPart } from './prop-parts';
 
@@ -29,7 +30,9 @@ export interface RideSpec {
   /** Top speed without urging it on. */
   easy?: number;
   /** How the rider sits. */
-  motion?: 'riding' | 'driving' | 'rowing' | 'sailing';
+  motion?: 'riding' | 'driving' | 'rowing' | 'sailing' | 'steering';
+  /** A floor to walk about on while it goes. */
+  deck?: Deck;
   /** What it travels over; without it, dry land. */
   by?: GoingBy;
 }
@@ -52,6 +55,24 @@ const ROWING: RideSpec = {
   seatY: THWART + 0.1 - HIP_HEIGHT,
   motion: 'rowing',
   by: 'boat',
+};
+
+const LAUNCH: RideSpec = {
+  mode: 'launch',
+  label: 'Cabin boat',
+  prop: null,
+  w: 3.2,
+  d: 9,
+  topSpeed: 9,
+  easy: 4,
+  accel: 1.5,
+  brake: 2.4,
+  turn: 0.75,
+  radius: 1.55,
+  seatY: 0,
+  motion: 'steering',
+  by: 'boat',
+  deck: boatDeck('cabin', 3.2, 9),
 };
 
 export const RIDES: Readonly<Record<string, RideSpec>> = {
@@ -86,6 +107,22 @@ export const RIDES: Readonly<Record<string, RideSpec>> = {
   },
   rowboat: ROWING,
   'hired-boat': { ...ROWING, mode: 'hired-boat', label: 'Hired rowing boat' },
+  launch: LAUNCH,
+  'hired-launch': { ...LAUNCH, mode: 'hired-launch', label: 'Hired cabin boat' },
+  cog: {
+    ...LAUNCH,
+    mode: 'cog',
+    label: 'Old cog',
+    w: 3.8,
+    d: 11,
+    topSpeed: 5.2,
+    easy: 3,
+    accel: 0.7,
+    brake: 1.5,
+    turn: 0.55,
+    radius: 1.85,
+    deck: boatDeck('cog', 3.8, 11),
+  },
   sail: {
     ...ROWING,
     mode: 'sail',
@@ -146,6 +183,7 @@ export const CART_RIDE: RideSpec = {
 
 /** What a ride looks like while someone is on it. */
 export function rideLook(spec: RideSpec): PropPart[] {
+  if (spec.deck) return deckParts(spec.deck);
   if (spec.by === 'boat') return buildBoat(spec.mode === 'sail' ? 'sail' : 'rowboat', spec.w, spec.d, undefined, false);
   if (!spec.prop) return [];
   const parts = buildProp(spec.prop, spec.w, spec.d, { ...DEFAULT_PROP_COLORS, accent: '#d9803f', ...(spec.kit ? { kit: spec.kit } : {}) }, 7);

@@ -8,6 +8,13 @@ Each mod also carries its own semver in its definition; breaking data changes sh
 
 ### Added
 
+- **Boats you can walk about on while they sail.** A cabin boat lies at the jetties by the sea and on large lakes, hired by the minute in
+  modern towns, and Aldermere's lakes have an old cog with a mast and a tiller. Go aboard and you are on deck. Take the wheel to
+  steer; let go of it under way and she holds her course while you walk round the cabin, sit on the bench or look out from the bow. She
+  slows down by herself before she runs aground. At rest you can fish over the side, step ashore or go for a swim. A game saved at sea
+  loads on the same boards. The quay in Harrow Bay sells the cabin boat.
+- **Seeing what other players ride.** On a shared server, bikes, cars and boats now show under the people using them. You can step aboard
+  a friend's boat and walk about on it while they steer.
 - **Farlight, a space game pack.** You start aboard your own small ship, an old mail boat with an android called Pip, on a pad
   at Farlight Station. The station is a street of shops on a plate in the dark, with a rail round it and stars at noon. The
   planet Oriel has violet grass, two moons, a ringed neighbour in the sky, and a town of people with the heads of wolves, hares,

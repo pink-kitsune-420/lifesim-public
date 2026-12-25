@@ -111,6 +111,11 @@ export class StreetState {
   riding = $state<string | null>(null);
   /** What they ride is a boat. */
   afloat = $state(false);
+  /** Up and about on the deck of it, and whether it is sailing on by itself. */
+  aboard = $state(false);
+  cruising = $state(false);
+  /** On the deck of somebody else's. */
+  guest = $state(false);
   speedKmh = $state(0);
   busy = $state(false);
   notice = $state<string | null>(null);
@@ -192,6 +197,9 @@ export class StreetState {
     if (this.riding !== riding) this.riding = riding;
     const afloat = ride?.spec.by === 'boat';
     if (this.afloat !== afloat) this.afloat = afloat;
+    if (this.aboard !== !!ride?.aboard) this.aboard = !!ride?.aboard;
+    if (this.guest !== !!ride?.guestOf) this.guest = !!ride?.guestOf;
+    if (this.cruising !== ctrl.cruising) this.cruising = ctrl.cruising;
     const kmh = ride ? Math.round(Math.abs(ride.state.speed) * 3.6) : 0;
     if (this.speedKmh !== kmh) this.speedKmh = kmh;
 
@@ -220,7 +228,8 @@ export class StreetState {
 
     // Looking around costs little, but not every frame is needed. People move about, so look again now and then.
     const now = performance.now();
-    const at = `${ctrl.getZone().zoneId}|${me.x.toFixed(1)}|${me.z.toFixed(1)}|${me.posture}|${riding}|${session.version}`;
+    const deck = ctrl.getDeck()?.aboard;
+    const at = `${deck ? `${deck.x.toFixed(1)},${deck.z.toFixed(1)}|${deck.sits}|` : ''}${ctrl.getZone().zoneId}|${me.x.toFixed(1)}|${me.z.toFixed(1)}|${me.posture}|${riding}|${session.version}`;
     if (at !== this.checkedFor || now - this.checkedAt > 300) {
       this.checkedFor = at;
       this.checkedAt = now;
@@ -372,6 +381,7 @@ export class StreetState {
     if (i.blocked) this.notice = i.blocked;
     else if (i.kind === 'door') void this.enter(i.target);
     else if (i.kind === 'hatch') this.useHatch();
+    else if (i.kind === 'deck') this.onDeck(i.id, i.target);
     else if (i.kind === 'water') void this.atWater(i);
     else if (i.kind === 'sunken') void this.searchSunken();
     else if (i.kind === 'adrift') void this.atHull(i);
@@ -884,8 +894,29 @@ export class StreetState {
       if (choice.spec.animal) takeMount(game, game.player.id, choice.spec.animal);
       this.caring = null;
       recordWorldPosition(game);
-      this.notice = `${choice.spec.label}: steer with the movement keys.`;
+      this.notice = choice.spec.deck ? 'You step aboard. The wheel is yours to take.' : `${choice.spec.label}: steer with the movement keys.`;
     });
+  }
+
+  /** The wheel, or the way off. */
+  private onDeck(id: string, whose?: string): void {
+    const { ctrl } = this;
+    if (whose) {
+      if (ctrl?.joinRide(whose)) this.notice = 'You step aboard as a guest.';
+      return;
+    }
+    if (id === 'deck:ashore') return this.getOff();
+    if (id === 'deck:helm') {
+      ctrl?.takeHelm();
+      this.notice = 'You take the wheel: steer with the movement keys.';
+    } else {
+      ctrl?.leaveHelm();
+      this.notice = ctrl?.cruising ? 'She holds her course. Walk about as you like.' : 'You let go of the wheel.';
+    }
+    session.mutate((game) => recordWorldPosition(game));
+  }
+  setCruise(on: boolean): void {
+    this.ctrl?.setCruise(on);
   }
 
   getOff(): void {

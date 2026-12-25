@@ -7,7 +7,11 @@ import type { ChunkLandmark, WorldMapChunk } from './world-map-chunks';
 const M = 1 / METRES_PER_UNIT;
 /** A public boat's size in metres. */
 export const ROWING_BOAT = { w: 1.35, d: 3.3 };
+/** The biggest of those with a deck, for the room it needs at a jetty. */
+const BIG_BOAT = { w: 3.8, d: 11 };
 const WIDTH = 2;
+/** Half the metres across a lake needs before a big boat is any use on it. */
+const ROOMY = 30;
 
 /** Add jetties with their boats to a chunk with water in it. */
 export function addMoorings(chunk: WorldMapChunk): WorldMapChunk {
@@ -37,13 +41,25 @@ export function addMoorings(chunk: WorldMapChunk): WorldMapChunk {
     return true;
   };
 
+  /** On the other side of a jetty, one with a deck to walk about on, far enough out to float. */
+  const bigBoat = (id: string, x: number, shore: number, dir: 1 | -1) =>
+    out.push({
+      id: `${id}-big-boat`,
+      kind: 'mooring',
+      x: x - (WIDTH / 2 + BIG_BOAT.w / 2 + 0.3) * M,
+      y: shore + dir * 11.5 * M,
+      what: 'big-boat',
+      turns: dir > 0 ? 0 : 2,
+    });
+
   for (const lm of chunk.landmarks) {
     if (lm.kind === 'lake' && lm.path && (lm.r ?? 0) * METRES_PER_UNIT > 8) {
       // From the near shore, straight below the middle.
       const pts = samplePath(lm.path, 6);
       let y = lm.y;
       while (y < 512 && distanceTo(pts, lm.x, y, true) < 0) y += 0.5;
-      if (y < 490) jetty(lm.id, lm.x, y, -1, 5);
+      const room = (lm.r ?? 0) * METRES_PER_UNIT > ROOMY;
+      if (y < 490 && jetty(lm.id, lm.x, y, -1, room ? 9 : 5) && room) bigBoat(lm.id, lm.x, y, -1);
     } else if (lm.kind === 'water-body' && lm.path && chunk.biome === 'river-city') {
       const line = samplePath(lm.path);
       for (const x of [330, 180, 420, 90]) {
@@ -56,7 +72,9 @@ export function addMoorings(chunk: WorldMapChunk): WorldMapChunk {
       const line = samplePath(lm.path).filter(([, y]) => y < 440);
       for (const x of [300, 340, 120, 420, 60]) {
         const shore = lineAt(line, x);
-        if (shore !== null && jetty(lm.id, x, shore, 1, 9)) break;
+        if (shore === null || !jetty(lm.id, x, shore, 1, 9)) continue;
+        bigBoat(lm.id, x, shore, 1);
+        break;
       }
     }
   }

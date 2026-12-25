@@ -845,7 +845,8 @@
       const prevX = entry.x;
       const prevZ = entry.z;
       const prevYaw = entry.yawRad;
-      if (actor.kind === 'peer' || (actor.kind === 'companion' && worldMultiplayer.connected)) {
+      // Whoever rides goes exactly where that goes.
+      if (!actor.rides && (actor.kind === 'peer' || (actor.kind === 'companion' && worldMultiplayer.connected))) {
         const alpha = Math.min(1, dt * 12);
         entry.x += (rx - entry.x) * alpha;
         entry.z += (rz - entry.z) * alpha;
@@ -902,7 +903,8 @@
       }
       if (flat || (fighting && entry.rig.applyJoints)) {
         // Already resting on the ground.
-      } else if (act?.pose && !(chibiOn && actor.posture === 'sit'))
+      } else if (act?.pose && actor.rides && !actor.rides.spec.deck) sitAtHeight(entry.rig, actor.y + HIP_HEIGHT);
+      else if (act?.pose && !(chibiOn && actor.posture === 'sit'))
         setDown(entry.rig, act.pose, { x: entry.x, y: actor.y, z: entry.z, yawRad: entry.yawRad });
       else liftOntoSeat(entry.rig, act?.pose ? 'seated' : bodyLoop, actor.y);
       if (fighting) armed.push({ id: actor.id, at: actor, stance: actor.stance!, body: fighting, joints: entry.rig.getJointWorldPositions() });
@@ -1470,8 +1472,9 @@
       }
 
       const ride = worldCtrl.getRide();
+      const steers = worldCtrl.getHelm();
       const chase =
-        !!ride &&
+        !!steers &&
         (cameraMode === 'third-person' ||
           cameraMode === 'first-person' ||
           (help === 'follow' && (cameraMode === 'isometric-25d' || cameraMode === 'top-down')));
@@ -1479,7 +1482,7 @@
       if (chase && !dragging) {
         // Swing round behind the vehicle
         const cur = camCtrl.getOptions().yawRad;
-        const diff = Math.atan2(Math.sin(ride.state.yawRad + Math.PI - cur), Math.cos(ride.state.yawRad + Math.PI - cur));
+        const diff = Math.atan2(Math.sin(steers.state.yawRad + Math.PI - cur), Math.cos(steers.state.yawRad + Math.PI - cur));
         camCtrl.setOptions({ yawRad: cur + diff * (1 - Math.exp(-rawDt * 4)) });
       }
       const camYaw = camCtrl.getOptions().yawRad;
@@ -1659,7 +1662,7 @@
         playerRig.update?.(animDt, animElapsed);
         playerRig.root.updateMatrixWorld(true);
         if (act && act.prop !== 'pullup-bar' && perch?.posture !== 'sit') setDown(playerRig, act.pose, player);
-        else if (ride && hands) sitAtHeight(playerRig, player.y + HIP_HEIGHT);
+        else if (ride && hands && !ride.spec.deck) sitAtHeight(playerRig, player.y + HIP_HEIGHT);
         else if (hands?.pose && (player.motion === 'petting-low' || player.motion === 'gardening')) setDown(playerRig, hands.pose, player);
         else if (fighting && !playerRig.applyJoints) setDown(playerRig, fighting.pose, player);
         else if (fighting || flat) handled = true;

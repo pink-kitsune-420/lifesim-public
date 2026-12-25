@@ -1,3 +1,4 @@
+import type { Deck } from './decks';
 import { signalPosts, trafficOf, worldKitOf, type Light, type Traffic } from '@lifesim/bundled';
 import type { Game } from '@lifesim/engine';
 import type { OpenWorld } from './open-world';
@@ -19,6 +20,8 @@ export interface StreetMover {
   d: number;
   h: number;
   parts: PropPart[];
+  /** With people about on it: drawn thing by thing, so that they stand among it. */
+  deck?: Deck;
 }
 
 export const CAR_COLORS = ['#c65f5f', '#4f7ea8', '#e8e2d6', '#5d8a66', '#39424f', '#8b9097', '#d9b45a', '#7d5a78', '#f2f1ec', '#2f4a63'];
