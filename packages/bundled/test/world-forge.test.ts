@@ -14,6 +14,7 @@ import {
   evaluateWebQuery,
   fetchAvailableModels,
   loreCodexOf,
+  isSetting,
   packToMod,
   publishGeneratedSite,
   publishSiteArticle,
@@ -75,6 +76,9 @@ describe('AI Provider Presets, Procedural Web Generator, World Architect & Live 
     const built = packToMod(pack);
     expect(built.ok).toBe(true);
     if (!built.ok) return;
+    // It is a world to pick, not something added to another.
+    expect(isSetting(built.mod)).toBe(true);
+    expect(built.mod.tags).toContain('sci-fi');
 
     const { content } = loadMods([...BUNDLED_MODS, built.mod], [...OFFLINE_MODS, built.mod.id]);
     const scenario = content.scenarios.all().find((s) => s.id.startsWith(`${built.pack.id}.`));

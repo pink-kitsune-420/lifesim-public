@@ -2,7 +2,18 @@ import { describe, expect, it } from 'vitest';
 import { Game, hm, loadMods, MINUTES_PER_DAY, type ModDefinition } from '@lifesim/engine';
 import { NEEDS } from '@lifesim/mod-core-life';
 import { infect } from '@lifesim/mod-health';
-import { activeSetting, BUNDLED_MODS, DEFAULT_MODS, modsForSetting, settingScenarios, settingsIn, settingTags } from '../src';
+import {
+  oneSetting,
+  packToMod,
+  draftWorldPackOffline,
+  activeSetting,
+  BUNDLED_MODS,
+  DEFAULT_MODS,
+  modsForSetting,
+  settingScenarios,
+  settingsIn,
+  settingTags,
+} from '../src';
 
 // T-701: "What world would you like to live in?" Settings are mods; picking one loads it and its scenarios only.
 const village: ModDefinition = {
@@ -56,6 +67,28 @@ describe('the world picker', () => {
     expect(settingsIn(ALL).map((m) => m.id)).toEqual(['city', 'town', 'aldermere', 'zz-village']);
     expect(settingTags(ALL)).toEqual(['coastal', 'countryside', 'medieval', 'modern', 'quiet', 'realistic', 'rural', 'small-town']);
     expect(activeSetting(ALL, DEFAULT_MODS)).toBe('city');
+  });
+
+  it('a pack is a world when it says so, or when a life in it needs no other', () => {
+    const { world: _said, ...pack } = draftWorldPackOffline('A quiet harbour town').pack as Record<string, unknown>;
+    const isWorld = (json: unknown) => {
+      const r = packToMod(json, ['city', 'town']);
+      if (!r.ok) throw new Error(r.errors.join(' '));
+      return r.mod.tags!.includes('setting');
+    };
+    expect(isWorld(pack)).toBe(true);
+    expect(isWorld({ ...pack, world: false })).toBe(false);
+    // Built on the city, it can't be played without it.
+    expect(isWorld({ ...pack, requires: { city: '^0.7.0' } })).toBe(false);
+    expect(isWorld({ ...pack, scenarios: [] })).toBe(false);
+    expect(packToMod({ ...pack, world: true, scenarios: [] }).ok).toBe(false);
+    expect(packToMod({ ...pack, world: 'yes' }).ok).toBe(false);
+  });
+
+  it('only one setting is on at a time', () => {
+    expect(oneSetting(ALL, [...DEFAULT_MODS, 'zz-village'])).toEqual(DEFAULT_MODS);
+    const on = [...DEFAULT_MODS];
+    expect(oneSetting(ALL, on)).toBe(on);
   });
 
   it('picking a setting loads that setting and its scenarios only, and keeps the other choices', () => {

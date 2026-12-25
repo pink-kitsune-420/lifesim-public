@@ -78,10 +78,18 @@ test('a world made in World Architect can be started', async ({ page }) => {
   await studio.getByRole('button', { name: 'Install pack into LifeSim' }).click();
   await expect(studio).toContainText(/Installed/);
   await studio.getByRole('button', { name: 'Close' }).click();
-  // Packs come back out of storage on the next visit.
+  // Packs come back out of storage on the next visit, and the world just made is the one picked.
   await page.reload();
-  await page.getByText('Quick customize without wizard').click();
-  await page.locator('.scenarios label', { hasText: 'New Arrival' }).click();
-  await page.getByRole('button', { name: 'Start with custom settings' }).click();
+  const card = page.locator('label.world-card', { hasText: /cyberpunk/i });
+  await expect(card.locator('input')).toBeChecked();
+  await expect(page.locator('label.world-card input:checked')).toHaveCount(1);
+  await page.getByTestId('title-play-now').click();
   await expect(page.locator('button.act').first()).toBeVisible();
+  const places = await page.evaluate(() => {
+    const { session } = (window as unknown as { lifesim: { session: { game: { world: { places: Record<string, unknown> } } } } }).lifesim;
+    return Object.keys(session.game.world.places);
+  });
+  // Its own streets, and none of Linden City's.
+  expect(places.length).toBeGreaterThan(4);
+  expect(places.every((id) => id.startsWith('rainy-cyberpunk'))).toBe(true);
 });

@@ -397,6 +397,9 @@ own furnishings. `mods/aldermere` is a complete example.
 `conflicts` can also name mods that make no sense in your world, such as `phone`. The title screen turns them off with your
 setting and back on when the player leaves it.
 
+A pack can be a setting too. Give it districts, places and at least one scenario, and say `"world": true`: it gets a card on the title
+screen, and picking it switches the other worlds off. Say `"world": false` for a scenario that only adds a start to another world.
+
 ### Testing
 
 `npm test` runs vitest over `packages/*/test`, `mods/*/test` and `templates/*/test`. A good mod test:

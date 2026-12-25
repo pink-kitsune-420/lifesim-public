@@ -445,6 +445,7 @@ export function draftWorldPackOffline(prompt: string): { pack: Record<string, un
     name: worldName,
     version: '0.1.0',
     description: `${clean}. Modular standalone world pack with districts, venues, residents, currency, market tickers, websites, and lore.`,
+    world: true,
     requires: { 'core-life': '^0.3.0', social: '^0.2.0', work: '^0.1.0', bank: '^0.1.0', internet: '^0.1.0' },
     districts: [d1, d2],
     places,

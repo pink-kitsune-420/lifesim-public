@@ -27,6 +27,13 @@ export function modsForSetting(mods: ModDefinition[], settingId: string, enabled
 export const activeSetting = (mods: ModDefinition[], enabled: string[]): string | undefined =>
   settingsIn(mods).find((m) => enabled.includes(m.id))?.id;
 
+/** The enabled list with one world at most: the one that is active stays. */
+export function oneSetting(mods: ModDefinition[], enabled: string[]): string[] {
+  const active = activeSetting(mods, enabled);
+  const others = new Set(settingsIn(mods).flatMap((m) => (m.id === active ? [] : [m.id])));
+  return enabled.some((id) => others.has(id)) ? enabled.filter((id) => !others.has(id)) : enabled;
+}
+
 /** Scenarios the setting registers (scenarios from other mods are listed too: they're setting-free). */
 export function settingScenarios(content: Content, settingId: string): ScenarioDef[] {
   const settings = new Set(content.mods.filter((m) => m.tags.includes('setting')).map((m) => m.id));

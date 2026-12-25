@@ -58,6 +58,8 @@ export interface Pack {
   description?: string;
   author?: string;
   requires: Record<string, string>;
+  /** A world of its own to pick on the title screen, rather than something added to another. */
+  world: boolean;
   boards: BoardPack[];
   scenes: ScenePack[];
   chessSets: ChessSet[];
@@ -102,7 +104,8 @@ const ID = /^[a-z0-9]+(-[a-z0-9]+)*$/;
 const SEMVER = /^\d+\.\d+\.\d+$/;
 
 /** Check a parsed JSON pack and build its mod. Every problem is reported, with where it is. */
-export function packToMod(json: unknown): PackResult {
+/** Check a pack. `settings` are the ids of worlds it could be built on top of. */
+export function packToMod(json: unknown, settings: readonly string[] = []): PackResult {
   const errors: string[] = [];
   const err = (where: string, what: string) => errors.push(`${where}: ${what}`);
   if (!isObj(json)) return { ok: false, errors: ['The file is not a JSON object.'] };
@@ -501,6 +504,12 @@ export function packToMod(json: unknown): PackResult {
       intro: str(raw.intro) ?? description,
     };
   });
+  if (json.world !== undefined && typeof json.world !== 'boolean') err('world', 'must be true or false');
+  // Packs from before they could say so: a life that starts, lives and has its streets in the pack itself.
+  const own = (placeId: string) => places.some((p) => p.id === placeId && districts.some((d) => d.id === p.district));
+  const alone = scenarios.length > 0 && scenarios.every((s) => own(s.startPlace) && own(s.homePlace));
+  const world = typeof json.world === 'boolean' ? json.world : alone && !Object.keys(requires).some((k) => settings.includes(k));
+  if (json.world === true && !scenarios.length) err('world', 'needs at least one scenario to begin with');
   const catalog = readPackCatalog(json, ownId, unique, err, requires);
   if (errors.length || !id) return { ok: false, errors };
   const pack: Pack = {
@@ -510,6 +519,7 @@ export function packToMod(json: unknown): PackResult {
     description: str(json.description),
     author: str(json.author),
     requires,
+    world,
     boards,
     scenes,
     chessSets,
@@ -540,7 +550,7 @@ function modOf(pack: Pack): ModDefinition {
     author: pack.author,
     requires: pack.requires,
     loadAfter: Object.keys(pack.requires),
-    tags: ['pack'],
+    tags: pack.world ? [...new Set(['pack', 'setting', ...pack.scenarios.flatMap((s) => s.tags ?? []).filter((t) => t !== 'custom')])] : ['pack'],
     setup(api) {
       for (const set of pack.chessSets) api.registry<ChessSet>('chess-sets').add(set);
       for (const scene of pack.scenes) registerScene(api, scene);

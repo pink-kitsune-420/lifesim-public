@@ -8,12 +8,17 @@ import {
   DEFAULT_MODS,
   applyCharacterBodyHairSpec,
   applyMinigameOverride,
+  activeSetting,
   applyStartingIdentityAndHealth,
   deadly,
+  isSetting,
   migratePictures,
+  modsForSetting,
+  oneSetting,
   packToMod,
   providerFor,
   readPackBytes,
+  settingsIn,
   type MinigameActivityOverride,
   type MinigameSpec,
 } from '@lifesim/bundled';
@@ -90,6 +95,9 @@ function storedPacks(key = PACKS_KEY): Record<string, unknown> {
   }
   return {};
 }
+
+/** The worlds that come with the game. */
+const WORLDS = settingsIn(BUNDLED_MODS).map((m) => m.id);
 
 function storedMods(): string[] {
   try {
@@ -394,7 +402,7 @@ class Session extends SessionSaves {
   packs = $state.raw<Record<string, unknown>>(storedPacks());
   packMods = $derived(
     Object.values(this.packs).flatMap((j) => {
-      const r = packToMod(j);
+      const r = packToMod(j, WORLDS);
       return r.ok ? [r.mod] : [];
     }),
   );
@@ -478,6 +486,8 @@ class Session extends SessionSaves {
     // Pictures (portraits, scenes) are kept with the saves (T-806).
     keepPicturesIn(this.pictures, smaller);
     this.startSaves(REMOTE);
+    // From when an imported world was only added to the city: two at once mix up what age it is.
+    this.enabled = oneSetting(this.allMods, this.enabled);
     worldMultiplayer.onClock((clock) => {
       if (this.multiplayerMirror) this.syncMirrorToServerClock(clock);
     });
@@ -828,7 +838,7 @@ class Session extends SessionSaves {
     this.packErrors = [];
     try {
       const json = await readPackBytes(new Uint8Array(await file.arrayBuffer()));
-      const r = packToMod(json);
+      const r = packToMod(json, WORLDS);
       if (!r.ok) {
         this.packErrors = r.errors;
         return false;
@@ -843,7 +853,8 @@ class Session extends SessionSaves {
       }
       this.packs = { ...this.packs, [r.mod.id]: json };
       localStorage.setItem(PACKS_KEY, JSON.stringify(this.packs));
-      if (!this.enabled.includes(r.mod.id)) this.setEnabled([...this.enabled, r.mod.id]);
+      if (isSetting(r.mod)) this.pickSetting(r.mod.id);
+      else if (!this.enabled.includes(r.mod.id)) this.setEnabled([...this.enabled, r.mod.id]);
       return true;
     } catch (err) {
       this.packErrors = [(err as Error).message];
@@ -869,6 +880,13 @@ class Session extends SessionSaves {
     this.packs = rest;
     localStorage.setItem(PACKS_KEY, JSON.stringify(this.packs));
     this.setEnabled(this.enabled.filter((m) => m !== id));
+    // It was the world itself: back to one that is still here.
+    if (!activeSetting(this.allMods, this.enabled)) this.pickSetting(settingsIn(BUNDLED_MODS)[0]!.id);
+  }
+
+  /** Play in this world: it goes on, every other one off. */
+  pickSetting(id: string) {
+    this.setEnabled(modsForSetting(this.allMods, id, this.enabled, DEFAULT_MODS));
   }
 
   setEnabled(ids: string[]) {
@@ -877,6 +895,7 @@ class Session extends SessionSaves {
   }
 
   toggleMod(id: string) {
+    if (!this.enabled.includes(id) && this.allMods.some((m) => m.id === id && isSetting(m))) return this.pickSetting(id);
     this.setEnabled(this.enabled.includes(id) ? this.enabled.filter((m) => m !== id) : [...this.enabled, id]);
   }
 

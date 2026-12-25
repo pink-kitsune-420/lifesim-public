@@ -250,6 +250,8 @@ Each mod also carries its own semver in its definition; breaking data changes sh
 
 - You keep your stance in a fight when something else in the game changes; for a moment you used to drop it.
 - A world made in World Forge can be started again. It stopped with an error before the first day.
+- Worlds made in World Forge have a card of their own on the title screen and no longer bring Linden City along. A pack says it is
+  a world with `"world": true`.
 - Rifles and shotguns are held level in 3D, with the front hand under the barrel.
 - Modules added to the game and on by default now reach browsers that had chosen their modules before.
 - **Prepare pictures of every place** draws every place as it looks now before going on to other times and weathers.

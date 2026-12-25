@@ -7,10 +7,8 @@
   import {
     activeEditionAddon,
     activeSetting,
-    DEFAULT_MODS,
     editionAddonsOf,
     isEditionAddonEnabled,
-    modsForSetting,
     onEditionChange,
     setEditionAddonEnabled,
     settingScenarios,
@@ -75,7 +73,7 @@
   const setting = $derived(activeSetting(session.allMods, session.enabled));
   const cover = $derived(coverFor(setting));
   const settingName = $derived(settings.find((m) => m.id === setting)?.name ?? 'lifesim');
-  const pickSetting = (id: string) => session.setEnabled(modsForSetting(session.allMods, id, session.enabled, DEFAULT_MODS));
+  const pickSetting = (id: string) => session.pickSetting(id);
   const toggleTag = (t: string) => (tagFilter = tagFilter.includes(t) ? tagFilter.filter((x) => x !== t) : [...tagFilter, t]);
   /** With what this story starts with in place of the defaults. */
   const worldOptions = $derived.by(() =>
