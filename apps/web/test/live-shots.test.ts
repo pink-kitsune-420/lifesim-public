@@ -18,6 +18,7 @@ function field(who: { you?: string; them?: string }, over: Partial<PlaySetup> = 
     with: { you: who.you ? shoots(who.you) : undefined, them: who.them ? shoots(who.them) : undefined },
     loaded: (s) => loaded[s],
     empty: (s) => ammo[s] === 0,
+    full: () => true,
     loose(by, aim) {
       log.push(`${by} looses ${aim}`);
       ammo[by]--;
@@ -164,7 +165,7 @@ describe('what a bow looks like', () => {
     expect(dist(drawn.strap, drawn.grip)).toBeGreaterThan(0.5);
     expect(drawn.strap.z).toBeGreaterThan(0.5);
     expect(Math.abs(drawn.grip.x - drawn.strap.x)).toBeLessThan(0.12);
-    const rods = launcherRods({ ...drawn.shooter!, left: drawn.strap, right: drawn.grip }, st('bow', 'aim', 1, true).weapon, false);
+    const rods = launcherRods({ ...drawn.shooter!, left: drawn.strap, right: drawn.grip }, st('bow', 'aim', 1, true).weapon, 'bow');
     const string = rods.filter((r) => r.r < 0.004);
     expect(string).toHaveLength(2);
     for (const s of string) expect(dist(s.b, drawn.grip)).toBeLessThan(0.001);
@@ -195,5 +196,107 @@ describe('what a bow looks like', () => {
     expect(Math.max(...fx.rods().map((r) => r.b.z))).toBeCloseTo(20, 1);
     fx.clear();
     expect(fx.rods()).toEqual([]);
+  });
+});
+
+describe('a gun, live', () => {
+  const pistol = { harm: { cut: 0, pierce: 48, blunt: 6 }, ammo: 'pistol-round', size: 0.2, draw: 0.35, load: 1.6, holds: 3, between: 0.4, speed: 360, good: 15, tires: 0 }; // prettier-ignore
+  const range = (o: { them?: boolean } = {}) => {
+    const log: { what: string; at: number; still?: number }[] = [];
+    const mag = { you: 3, them: 3 };
+    let now = 0;
+    const p = new SwordPlay(
+      {
+        reach: 0.45,
+        skill: 50,
+        straw: !o.them,
+        legs: 1,
+        real: true,
+        breath: () => ({ you: 100, them: 100 }),
+        land: () => hit({ touch: false }),
+        shooting: {
+          with: o.them ? { them: pistol } : { you: pistol },
+          loaded: (s) => mag[s] > 0,
+          empty: () => false,
+          full: (s) => mag[s] === 3,
+          loose(by, aim, _rested, still) {
+            mag[by]--;
+            log.push({ what: 'shot', at: now, still });
+            return { by, aim, draw: 1, ammo: 'pistol-round', steady: 1, weapon: 'pistol' };
+          },
+          arrive: (shot) => hit({ by: shot.by, outcome: 'missed', touch: false }),
+          ready: (s) => (log.push({ what: 'loaded', at: now }), (mag[s] = 3)),
+          sidearm: () => undefined,
+          cover: () => 0,
+        },
+      },
+      () => 0.5,
+    );
+    const run = (seconds: number, each?: () => void) => {
+      for (let t = 0; t < seconds; t += 0.02) (each?.(), p.step(0.02, 12), (now += 0.02));
+    };
+    return { p, log, mag, run };
+  };
+
+  it('stays up for the next shot, which comes quicker and less steady', () => {
+    const { p, log, run } = range();
+    p.strike('thrust');
+    run(0.8);
+    expect(log).toHaveLength(1);
+    expect(p.stance('you', { look: 'steel', reach: 0.45 }, 'pistol', false).raised).toBe(1);
+    p.strike('thrust');
+    run(0.3);
+    expect(log).toHaveLength(2);
+    expect(log[1]!.still).toBeLessThan(1);
+    // Down again once nothing more is asked of it.
+    run(1.35);
+    expect(p.you.raised).toBeLessThan(1);
+  });
+
+  it('is loaded again by itself when it is empty, and by hand before that', () => {
+    const { p, log, mag, run } = range();
+    p.strike('thrust');
+    run(1);
+    expect(mag.you).toBe(2);
+    p.reload();
+    run(1.8);
+    expect(mag.you).toBe(3);
+    p.reload();
+    expect(p.you.phase).toBe('ready');
+    for (let i = 0; i < 3; i++) (p.strike('thrust'), run(0.9));
+    run(2);
+    expect(log.filter((l) => l.what === 'shot')).toHaveLength(4);
+    expect(mag.you).toBe(3);
+  });
+
+  it('is shot by someone else a few at a time, with a pause to load', () => {
+    const { log, run } = range({ them: true });
+    run(12);
+    const what = log.map((l) => l.what).join(' ');
+    expect(what).toMatch(/shot shot shot loaded shot/);
+    const shots = log.filter((l) => l.what === 'shot');
+    expect(shots[1]!.at - shots[0]!.at).toBeGreaterThanOrEqual(0.4);
+  });
+
+  it('is held out in front with both hands, or into the shoulder with one under the barrel', () => {
+    const st = (hold: 'pistol' | 'rifle', phase: Stance['phase'], k: number, raised = 0): Stance => ({ phase, k, stroke: 'thrust', guard: 'none', up: 0, stride: 0, pace: 0, weapon: { look: 'steel', reach: 0.5, shoots: { size: hold === 'rifle' ? 1.1 : 0.2 } }, shield: false, hold, loaded: true, raised }); // prettier-ignore
+    const dist = (a: { x: number; y: number; z: number }, b: { x: number; y: number; z: number }) => Math.hypot(a.x - b.x, a.y - b.y, a.z - b.z);
+    const aimed = fightBody(st('pistol', 'aim', 1));
+    expect(dist(aimed.grip, aimed.strap)).toBeLessThan(0.12);
+    expect(aimed.grip.z).toBeGreaterThan(0.4);
+    const shouldered = fightBody(st('rifle', 'aim', 1));
+    expect(dist(shouldered.grip, shouldered.strap)).toBeGreaterThan(0.22);
+    for (const hold of ['pistol', 'rifle'] as const) {
+      const frames = [
+        ...[...Array(41).keys()].map((i) => st(hold, 'aim', i / 40)),
+        ...[...Array(41).keys()].map((i) => st(hold, 'loose', i / 40, 1)),
+        ...[...Array(41).keys()].map((i) => st(hold, 'ready', 0, 1 - i / 40)),
+        ...[...Array(41).keys()].map((i) => st(hold, 'load', i / 40)),
+        st(hold, 'ready', 0),
+      ].map(fightBody);
+      for (let i = 1; i < frames.length; i++)
+        for (const hand of ['grip', 'strap'] as const)
+          expect(dist(frames[i]![hand], frames[i - 1]![hand]), `${hold} ${i} ${hand}`).toBeLessThan(0.14);
+    }
   });
 });

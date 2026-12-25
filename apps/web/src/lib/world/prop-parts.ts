@@ -1,4 +1,5 @@
 import type { WorldKitId } from '@lifesim/bundled';
+import { buildRangeProp, isRangeProp, type RangeKind } from './range-props';
 import { buildStoreyProp, isStoreyProp, type StoreyKind } from './storey-props';
 import { buildMedieval, isMedieval, medievalVersion, type MedievalKind } from './medieval-props';
 
@@ -37,6 +38,7 @@ export interface PropPart {
 export type PropKind =
   | MedievalKind
   | StoreyKind
+  | RangeKind
   | 'sofa'
   | 'armchair'
   | 'bed'
@@ -256,6 +258,7 @@ export const isOwnableShape = (shape: string): shape is (typeof OWNABLE)[number]
 export function buildProp(kind: PropKind, w: number, d: number, colors: PropColors = DEFAULT_PROP_COLORS, seed = 1): PropPart[] {
   const { wood, woodDark, fabric, accent, trim } = colors;
   const rnd = seededRandom(seed);
+  if (isRangeProp(kind)) return buildRangeProp(kind, w, d);
   if (isStoreyProp(kind)) return buildStoreyProp(kind, w, d);
   if (isMedieval(kind)) return buildMedieval(kind, w, d, colors, rnd);
   if (colors.kit === 'medieval') {

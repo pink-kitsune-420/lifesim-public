@@ -244,7 +244,7 @@ export const aldermere: ModDefinition = {
   requires: { 'core-life': '^0.3.2', social: '^0.2.0', work: '^0.1.0' },
   optional: { animals: '^0.1.0', farming: '^0.1.0', combat: '^0.2.0', magic: '^0.1.0', weather: '^0.2.0', health: '^0.1.0', scenes: '^0.1.0' },
   // One world at a time, and nothing that needs a telephone, a bank or an engine.
-  conflicts: ['city', 'town', 'phone', 'internet', 'bank', 'transport', 'drama', 'learning'],
+  conflicts: ['city', 'town', 'phone', 'internet', 'bank', 'transport', 'drama', 'learning', 'firearms'],
   tags: ['setting', 'medieval', 'small-town', 'countryside'],
   setup(api) {
     if (api.isLoaded('scenes')) api.registry<ArtBible>('art-bibles').add(ART_BIBLE);

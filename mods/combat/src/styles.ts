@@ -19,7 +19,7 @@ export interface FightingStyle {
   shield?: boolean;
   guard: Id;
   /** How a view shows it held. */
-  hold: 'shield' | 'two' | 'staff' | 'fists' | 'bow' | 'crossbow';
+  hold: 'shield' | 'two' | 'staff' | 'fists' | 'bow' | 'crossbow' | 'pistol' | 'rifle';
   /** What the four strokes are called. */
   strokes: Record<Stroke, string>;
   /** What the guards are called: high and low. */
@@ -28,6 +28,10 @@ export interface FightingStyle {
   pace: number;
   /** The skill it takes, if not the usual one for fighting. */
   skill?: Id;
+  /** The tag of the only places that lend what it takes. Never used on each other there, and not spoken of by people who have none. */
+  grounds?: string;
+  /** Why nobody fights this way in this world, or null: a setting that has been switched off. */
+  barred?(game: Game): string | null;
 }
 
 export const SWORD_AND_SHIELD = 'sword-and-shield';
@@ -141,9 +145,30 @@ const ready = (game: Game, who: Id, weapon: Id) => {
 /** The style someone has chosen to fight in. */
 export const chosenStyle = (game: Game, who: Id): FightingStyle => styleById(game, game.world.characters[who]?.flags.fightingStyle as Id | undefined);
 
+const hereIs = (game: Game, who: Id, tag: string) => !!game.world.places[game.char(who).location]?.tags.includes(tag);
+/** The ways of fighting there are to choose from where someone is: at a place that lends only one kind, that kind. */
+export function stylesFor(game: Game, who: Id, how: 'any' | 'target' | 'spar' | 'real' = 'any'): FightingStyle[] {
+  const all = styles(game);
+  if (how === 'target' && !hereIs(game, who, 'training')) return all.filter((s) => s.grounds && hereIs(game, who, s.grounds));
+  return all.filter((s) => {
+    if (!s.grounds) return true;
+    if (how === 'spar') return false;
+    return s.weapons.some((w) => has(game, who, w)) || (how !== 'real' && hereIs(game, who, s.grounds));
+  });
+}
+
+/** The way someone practises where they are: their own if it is done there, or the usual one of the place. */
+export function practiceStyle(game: Game, who: Id, how: 'target' | 'spar', wanted = chosenStyle(game, who)): FightingStyle {
+  const there = stylesFor(game, who, how);
+  return there.includes(wanted) ? wanted : (there.find((s) => s.id === SWORD_AND_SHIELD) ?? there[0] ?? wanted);
+}
+
 /** Why someone can't fight that way, or null. In a yard the gear is lent; in earnest you need your own. */
 export function styleTrouble(game: Game, who: Id, s: FightingStyle, real: boolean): string | null {
+  const barred = s.barred?.(game);
+  if (barred) return barred;
   if (handsOf(game, who) < s.hands) return 'That takes both hands.';
+  if (!real && s.grounds && !hereIs(game, who, s.grounds)) return 'Nobody lends that here.';
   if (!real || !s.weapons.length || s.weapons.some((w) => ready(game, who, w))) return null;
   if (!s.weapons.some((w) => has(game, who, w))) return 'You have nothing to fight that way with.';
   return 'You have nothing left to shoot.';

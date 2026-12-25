@@ -44,6 +44,8 @@ export interface Fought {
   winner: Side | null;
   how: 'parted' | 'beaten' | 'killed' | 'broke off';
   armed: boolean;
+  /** With something the whole street would hear. */
+  gun?: boolean;
   seenBy: Id[];
   place: Id;
 }
@@ -63,7 +65,17 @@ export function afterQuarrel(game: Game, bout: Bout, winner: Side | null, ending
   // Before anyone's feelings change: those who were fond of them take it hardest.
   const fond = Object.values(game.world.characters).filter((c) => !c.isPlayer && c.id !== foe && game.axis(c.id, foe, 'rel.affection') >= 40);
 
-  game.emit('combat.fought', { who, foe, by, winner, how, armed, seenBy: seen.map((c) => c.id), place } satisfies Fought);
+  game.emit('combat.fought', {
+    who,
+    foe,
+    by,
+    winner,
+    how,
+    armed,
+    ...(weaponOf(game, bout.you.weapon)?.shoots?.loud ? { gun: true } : {}),
+    seenBy: seen.map((c) => c.id),
+    place,
+  } satisfies Fought);
   if (!dead) {
     const lost = winner === 'you';
     game.relate(
@@ -106,19 +118,25 @@ export function afterQuarrel(game: Game, bout: Bout, winner: Side | null, ending
     sendOff(game, foe, bad ? 1440 : 300, care ?? them.homeId);
   }
   if (by !== 'you') return;
-  if (dead && !seen.length) return game.narrate('Nobody saw. It doesn’t feel the way you would have thought.', 'bad');
-  charge(game, who, bout, { dead, armed, out: ending === 'out' && winner === 'you', seen: seen.length > 0 });
+  if (dead && !seen.length && !bout.heard) return game.narrate('Nobody saw. It doesn’t feel the way you would have thought.', 'bad');
+  charge(game, who, bout, {
+    dead,
+    armed,
+    out: ending === 'out' && winner === 'you',
+    seen: seen.length > 0 || !!bout.heard,
+    shots: !!bout.heard && !!bout.shots,
+  });
 }
 
-function charge(game: Game, who: Id, bout: Bout, it: { dead: boolean; armed: boolean; out: boolean; seen: boolean }): void {
+function charge(game: Game, who: Id, bout: Bout, it: { dead: boolean; armed: boolean; out: boolean; seen: boolean; shots: boolean }): void {
   const keeper = keeperOf(game);
   const hurt = Math.max(0, 100 - bloodOf(game, bout.foe));
   const before = chargeOf(game, who);
-  const fine = (it.dead ? 1500 : (it.armed ? 140 : 40) + (it.out ? 60 : 0) + hurt * 4) * (keeper.fines ?? 1) + (before?.fine ?? 0);
+  const fine = (it.dead ? 1500 : (it.shots ? 600 : it.armed ? 140 : 40) + (it.out ? 60 : 0) + hurt * 4) * (keeper.fines ?? 1) + (before?.fine ?? 0);
   const next: Charge = {
-    what: it.dead ? 'a killing' : it.armed ? 'drawing a weapon on someone' : 'a beating',
+    what: it.dead ? 'a killing' : it.shots ? 'shooting at someone' : it.armed ? 'drawing a weapon on someone' : 'a beating',
     fine: Math.round(fine / 5) * 5,
-    hours: Math.min(240, (it.dead ? 168 : it.armed ? 24 : 8) + (before?.hours ?? 0)),
+    hours: Math.min(240, (it.dead ? 168 : it.shots ? 96 : it.armed ? 24 : 8) + (before?.hours ?? 0)),
     at: game.world.time,
     caught: false,
   };

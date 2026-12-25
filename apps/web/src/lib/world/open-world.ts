@@ -53,6 +53,8 @@ export interface OutdoorObject {
   /** Shown on the sign of a venue. */
   label?: string;
   placeId?: string;
+  /** Where this is shot at from. */
+  stand?: { x: number; z: number };
 }
 
 export interface OutdoorDoor {
@@ -270,7 +272,7 @@ export function buildFacade(w: number, d: number, style: FacadeStyle, seed: numb
 }
 
 /** Places you walk into rather than through a door. */
-const OPEN_AIR = new Set(['park', 'quay', 'yard', 'farm', 'market-square', 'camp']);
+const OPEN_AIR = new Set(['park', 'quay', 'yard', 'farm', 'market-square', 'camp', 'range']);
 
 /** Torches and clutter along the streets of an old town, and gardens, trees and long grass behind the houses. */
 function dressOldStreets(
@@ -361,7 +363,7 @@ export function buildOutdoorChunk(chunk: WorldMapChunk, patch: LandPatch | null 
     z: number,
     w: number,
     d: number,
-    o: { turns?: number; solid?: boolean; accent?: string; label?: string } = {},
+    o: { turns?: number; solid?: boolean; accent?: string; label?: string; stand?: { x: number; z: number } } = {},
   ) => {
     const parts = turnParts(
       buildProp(
@@ -386,6 +388,7 @@ export function buildOutdoorChunk(chunk: WorldMapChunk, patch: LandPatch | null 
       parts,
       solid: o.solid ?? true,
       ...(o.label ? { label: o.label } : {}),
+      ...(o.stand ? { stand: o.stand } : {}),
     });
   };
 
@@ -894,6 +897,27 @@ export function buildOutdoorChunk(chunk: WorldMapChunk, patch: LandPatch | null 
     } else if (pl.kind === 'yard') {
       ground.push(slab(x, z, w, d, 0.014, '#b3a991'));
       for (const f of [-0.36, -0.12, 0.3]) put('crates', x + w * f, z - d * 0.34, 1.6, 1);
+    } else if (pl.kind === 'range') {
+      // From the street: the cabin and the way in, the line, a long strip of nothing, the targets, and earth to stop everything.
+      const back = pl.front === 'south' ? 2 : 0;
+      ground.push(slab(x, z, w, d, 0.004, '#93a86f'), slab(x, z + sign * d * 0.25, w, d * 0.22, 0.012, '#b9b3a6'));
+      ground.push(slab(x, z + sign * d * 0.145, w * 0.9, 0.16, 0.018, '#d8573f'));
+      put('earth-bank', x, z - sign * d * 0.44, w * 0.96, d * 0.1, { turns: 2 - back });
+      for (const f of [-0.36, -0.18, 0, 0.18, 0.36]) {
+        put('target', x + w * f, z - sign * d * 0.36, 0.62, 0.2, { turns: 2 - back, stand: { x: x + w * f, z: z + sign * d * 0.18 } });
+        // Beside whoever is shooting, never in front of them.
+        if (f < 0.3) put('firing-bench', x + w * (f + 0.09), z + sign * d * 0.19, 1.5, 0.6, { turns: 2 - back });
+      }
+      for (const side of [-1, 1])
+        for (let i = 0; i < 6; i++)
+          put('fence', x + (side * w) / 2, z + sign * d * (((i + 0.5) / 6) * 0.86 - 0.4), (d * 0.86) / 6, 0.14, { turns: 1 });
+      put('range-flag', x + w * 0.46, z + sign * d * 0.3, 0.4, 0.4);
+      const [cw, cd] = [w * 0.34, d * 0.14];
+      raise(`${chunk.key}:plot:${pl.placeId}`, x - w * 0.3, z + sign * d * 0.42, cw, cd, { ...SHOP, floors: 1 }, pl.front, {
+        placeId: pl.placeId,
+        label: pl.name,
+      });
+      doors[doors.length - 1]!.z = z + sign * d * 0.27;
     } else if (pl.kind === 'car-lot') {
       ground.push(slab(x, z, w, d, 0.014, '#8d949c'));
       raise(`${chunk.key}:plot:${pl.placeId}`, x, z - d * 0.25, w * 0.6, d * 0.42, { ...SHOP, floors: 1 }, pl.front, {

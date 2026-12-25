@@ -326,7 +326,7 @@ describe('Interior Rooms & Generated Room Assets', () => {
       const visitable = Object.values(g.world.places).filter((p) => !p.hidden || p.id === g.player.homeId);
       for (const pl of visitable) {
         const rooms = roomsOfPlace(pl);
-        if (pl.kind === 'park' || pl.kind === 'quay' || pl.kind === 'yard') {
+        if (pl.kind === 'park' || pl.kind === 'quay' || pl.kind === 'yard' || pl.kind === 'range') {
           expect(rooms).toEqual([]);
           continue;
         }

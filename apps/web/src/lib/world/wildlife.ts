@@ -144,6 +144,16 @@ export class Wildlife {
     this.first = false;
   }
 
+  /** A bang: everything on the ground within so many metres goes up at once, away from it. */
+  startle(at: Point, within: number): void {
+    for (const s of this.small.values()) {
+      if (s.doing === 'flee' || s.doing === 'climb' || s.doing === 'gone' || Math.hypot(s.x - at.x, s.z - at.z) > within) continue;
+      const off = Math.atan2(s.x - at.x, s.z - at.z) + (this.random() - 0.5) * 1.2;
+      Object.assign(s, { doing: 'flee', left: 4, yaw: off });
+      if (s.tree) s.to = { x: s.tree.x + Math.sin(off) * 0.24, z: s.tree.z + Math.cos(off) * 0.24 };
+    }
+  }
+
   step(dt: number, open: OpenWorld, me: Point & { speed: number }, others: readonly (Point & { r?: number })[], hour: number): void {
     this.t += dt;
     this.look -= dt;

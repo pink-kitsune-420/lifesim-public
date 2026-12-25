@@ -21,6 +21,8 @@ export interface DuelSetup {
   weapons: { you: Stance['weapon']; them: Stance['weapon'] };
   holds?: { you: Hold; them: Hold };
   shields?: { you: boolean; them: boolean };
+  /** Where it is shot from, at a place that has a line to stand on. */
+  stand?: Spot;
   /** How much stands in the way between two spots, 0 to 1. */
   between?(from: Spot, to: Spot): number;
 }
@@ -96,7 +98,10 @@ export class Duel {
     if (!set.straw) foe.yawRad = Math.atan2(away.x, away.z);
     this.pushed = { x: 0, z: 0 };
     if (!this.on) {
-      if (this.far) {
+      if (this.far && set.stand) {
+        this.paced += dt;
+        this.on = Math.hypot(me.x - set.stand.x, me.z - set.stand.z) < 0.4 || this.paced > PACING * 2;
+      } else if (this.far) {
         // In earnest it begins from wherever they are.
         this.pacing = !set.play.set.real && gap < PACED && this.paced < PACING;
         this.on = !this.pacing;

@@ -31,6 +31,7 @@ import { animals } from '@lifesim/mod-animals';
 import { farming } from '@lifesim/mod-farming';
 import { fishing } from '@lifesim/mod-fishing';
 import { combat } from '@lifesim/mod-combat';
+import { firearms } from '@lifesim/mod-firearms';
 import { magic } from '@lifesim/mod-magic';
 
 import { MEDIEVAL_WARDROBE, type WardrobeDef } from './garb';
@@ -61,6 +62,7 @@ export const BUNDLED_MODS: ModDefinition[] = [
   farming,
   fishing,
   combat,
+  firearms,
   magic,
   city,
   town,
@@ -83,6 +85,7 @@ export const DEFAULT_MODS = [
   'farming',
   'fishing',
   'combat',
+  'firearms',
   'magic',
   'story',
   'diary',
@@ -227,6 +230,8 @@ export {
   startFight,
   styleById,
   styles as fightingStyles,
+  practiceStyle,
+  stylesFor,
   styleTrouble,
   switchStyle,
   tenseHere,
@@ -242,6 +247,7 @@ export {
   type Trick,
   type Stroke,
 } from '@lifesim/mod-combat';
+export { gunsAllowed } from '@lifesim/mod-firearms';
 export { cursesOn, focusOf, spellHere, lessonsHere, rarityOf as magicRarity, spellsOf, themeOf as magicThemeOf } from '@lifesim/mod-magic';
 export { activeStory, storylets } from '@lifesim/mod-story';
 export {

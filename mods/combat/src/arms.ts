@@ -39,6 +39,8 @@ export interface Armour {
   covers: readonly string[];
   /** The share of each kind of harm it stops, 0 to 1. */
   stops: Harm;
+  /** The share of a bullet it stops, if it was made for that. */
+  bullets?: number;
 }
 
 const BODY = ['chest', 'abs', 'shoulders', 'upper-back', 'lower-back', 'biceps', 'triceps'] as const;

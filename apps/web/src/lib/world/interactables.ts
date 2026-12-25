@@ -20,6 +20,8 @@ import {
   STRAW,
   STREET,
   chosenStyle,
+  foeName,
+  practiceStyle,
   styleById,
   styleTrouble,
   couldFace,
@@ -44,6 +46,9 @@ import { PUBLIC_BOAT, rideBlocked } from './street-things';
 import type { RideSpec } from './vehicles';
 import { SEARCH_M, type WorldController } from './world-controller';
 import type { WorldPortal } from './world-interfaces';
+
+/** What there is to practise on, as a sign would have it. */
+const STRAW_NAMES: Record<string, string> = { 'the straw man': 'Straw man', 'the target': 'Target' };
 
 /** Something the player can do right here. Every view offers this same list, whatever it draws. */
 export interface Interactable {
@@ -275,8 +280,8 @@ function nearby(game: Game, ctrl: WorldController, everything: boolean): Interac
       out.push({
         id: `spar:${p.id}`,
         kind: 'spar',
-        label: straw ? 'Straw man' : game.displayName(game.player.id, p.id),
-        detail: chosenStyle(game, game.player.id).label,
+        label: straw ? (STRAW_NAMES[foeName(game, STRAW)] ?? 'Target') : game.displayName(game.player.id, p.id),
+        detail: practiceStyle(game, game.player.id, straw ? 'target' : 'spar').label,
         verb: straw ? 'Practise' : 'Spar',
         x: them.x,
         z: them.z,

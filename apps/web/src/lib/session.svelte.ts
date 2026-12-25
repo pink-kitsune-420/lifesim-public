@@ -1,4 +1,5 @@
 import { actionView } from './shortcuts';
+import { withNewMods } from './mod-list';
 import { observer } from './observer.svelte';
 import { extensionMod, readExtension, type Extension } from '@lifesim/bundled';
 import { recordWorldPosition } from './world/world-controller';
@@ -64,6 +65,8 @@ const PAIRING = REMOTE ? pairingCode() : null;
 if (REMOTE) watchPairing();
 
 const MODS_KEY = 'lifesim.mods.v1';
+/** The default modules this browser has been offered, so that a new one is added only once. */
+const SEEN_MODS_KEY = 'lifesim.mods.seen.v1';
 const NUMBERS_KEY = 'lifesim.numbers.v1';
 const DEBUG_KEY = 'lifesim.debug.v1';
 function readFlag(key: string): boolean {
@@ -91,7 +94,13 @@ function storedPacks(key = PACKS_KEY): Record<string, unknown> {
 function storedMods(): string[] {
   try {
     const raw = localStorage.getItem(MODS_KEY);
-    if (raw) return JSON.parse(raw) as string[];
+    const seen = localStorage.getItem(SEEN_MODS_KEY);
+    localStorage.setItem(SEEN_MODS_KEY, JSON.stringify(DEFAULT_MODS));
+    if (raw) {
+      const mods = withNewMods(JSON.parse(raw) as string[], DEFAULT_MODS, seen ? (JSON.parse(seen) as string[]) : null);
+      localStorage.setItem(MODS_KEY, JSON.stringify(mods));
+      return mods;
+    }
   } catch {
     /* fall through */
   }

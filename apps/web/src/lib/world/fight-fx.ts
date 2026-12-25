@@ -17,7 +17,8 @@ export interface Blob extends V3 {
   flat?: boolean;
 }
 
-export type FxKind = 'clash' | 'blood' | 'dust' | 'glow' | 'bolt' | 'shell' | 'gust' | 'smoke' | 'gather' | 'splash' | 'ripple' | 'bubbles';
+export type FxKind =
+  'clash' | 'blood' | 'dust' | 'glow' | 'bolt' | 'shell' | 'gust' | 'smoke' | 'gather' | 'splash' | 'ripple' | 'bubbles' | 'flash' | 'chips';
 interface Fx {
   kind: FxKind;
   from: V3;
@@ -42,6 +43,8 @@ const LASTS: Record<FxKind, number> = {
   splash: 0.7,
   ripple: 1.5,
   bubbles: 2.2,
+  flash: 0.5,
+  chips: 0.45,
 };
 /** Seconds a bolt is on its way before it lands. */
 const FLIES = 0.45;
@@ -85,9 +88,19 @@ export class FightFx {
   }
 
   /** Something shot, seen all the way there. `after`: seconds until it sets off. */
-  shoot(from: V3, to: V3, look: ArrowLook, lasts: number, o: { sticks?: boolean; after?: number; arc?: number } = {}): void {
+  shoot(from: V3, to: V3, look: ArrowLook, seconds: number, o: { sticks?: boolean; after?: number; arc?: number } = {}): void {
+    // Long enough to be on the screen at all.
+    const lasts = look.flash ? Math.max(0.09, seconds) : seconds;
     const far = Math.hypot(to.x - from.x, to.z - from.z);
-    this.flying.push({ from, to, look, at: this.now + (o.after ?? 0), lasts, arc: o.arc ?? far * 0.018, sticks: !!o.sticks });
+    this.flying.push({
+      from,
+      to,
+      look,
+      at: this.now + (o.after ?? 0),
+      lasts,
+      arc: look.flash ? 0 : (o.arc ?? far * 0.018),
+      sticks: !!o.sticks && !look.flash,
+    });
   }
 
   /** Arrows, in the air and standing in things. Heights are above the ground under them. */
@@ -97,6 +110,11 @@ export class FightFx {
       const t = (this.now - f.at) / f.lasts;
       if (t < 0 || t > 1) continue;
       const tip = mix(f.from, f.to, t);
+      if (f.look.flash) {
+        // Nobody sees a bullet, only the line it leaves in the air.
+        out.push({ a: mix(f.from, f.to, Math.max(0, t - 0.45)), b: tip, r: 0.006, c: f.look.flash });
+        continue;
+      }
       // A streak behind it: it is there and gone in a quarter of a second.
       const tail = mix(f.from, f.to, Math.max(0, t - 0.16));
       const height = (k: number) => 4 * f.arc * k * (1 - k);
@@ -176,6 +194,37 @@ export class FightFx {
       case 'dust':
         spray(6, 1.1, '#d8c9a0', 0.05, 1.5);
         break;
+      case 'chips':
+        spray(9, 2.4, tint, 0.022, 4.4);
+        break;
+      case 'flash': {
+        // Fire for a moment, out of the end of it, and then smoke that hangs there.
+        const s = t * f.lasts;
+        const dir = { x: to.x - from.x, y: to.y - from.y, z: to.z - from.z };
+        if (s < 0.07)
+          for (let i = 0; i < 5; i++)
+            out.push({
+              x: from.x + dir.x * i * 0.22,
+              y: from.y + dir.y * i * 0.22,
+              z: from.z + dir.z * i * 0.22,
+              r: (0.1 - i * 0.015) * k,
+              c: i ? tint : '#fffbe8',
+              a: 1 - s * 8,
+              glow: true,
+            });
+        for (let i = 0; i < 5; i++) {
+          const go = Math.min(1, t * 2.2) * (0.5 + noise(seed, i));
+          out.push({
+            x: from.x + dir.x * go + (noise(seed, i + 3) - 0.5) * 0.16 * t,
+            y: from.y + dir.y * go + t * 0.2 + (noise(seed, i + 6) - 0.5) * 0.1,
+            z: from.z + dir.z * go + (noise(seed, i + 9) - 0.5) * 0.16 * t,
+            r: (0.03 + 0.07 * t) * k,
+            c: '#d5d6d8',
+            a: 0.45 * (1 - t),
+          });
+        }
+        break;
+      }
       case 'splash':
         spray(Math.round(8 + k * 8), 1.9 * k, '#e6f4fa', 0.035, 3.2);
         break;

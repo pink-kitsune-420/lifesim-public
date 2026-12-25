@@ -2,7 +2,7 @@ import type { FightingStyle, Guard, SkeletonPose, Stroke } from '@lifesim/bundle
 import type { JointWorldMap } from '../rig3d/rig3d-types';
 import { posed } from './acting';
 import { fallenJoints, tween, type Joints } from './fallen-pose';
-import { shooterPose, type ArrowLook, type Shooter } from './fight-shoot';
+import { shooterPose, shootsWith, type ArrowLook, type Shooter } from './fight-shoot';
 
 export type V3 = { x: number; y: number; z: number };
 
@@ -26,8 +26,8 @@ export interface Stance {
   weapon: {
     look: 'wood' | 'steel' | 'none';
     reach: number;
-    /** Tip to tip, for a bow or a crossbow, and what lies on its string. */
-    shoots?: { size: number };
+    /** End to end, for something that shoots, whether its shot scatters, and what it shoots. */
+    shoots?: { size: number; spreads?: number };
     arrow?: ArrowLook;
   };
   shield: boolean;
@@ -35,6 +35,8 @@ export interface Stance {
   hold?: Hold;
   /** With a bow or a crossbow: one is on the string. */
   loaded?: boolean;
+  /** 0 to 1: a gun still up from the last shot. */
+  raised?: number;
   /** Someone going down goes forward, onto their face. */
   prone?: boolean;
 }
@@ -142,7 +144,7 @@ const between = (a: Key, b: Key, k: number): Key => [mix(a[0], b[0], k), mix(a[1
 
 function swordAt(s: Stance): Key {
   const k = Math.max(0, Math.min(1, s.k));
-  const bare = s.hold === 'fists' || s.hold === 'bow' || s.hold === 'crossbow';
+  const bare = s.hold === 'fists' || shootsWith(s.hold);
   const [back, round, home, through] = (bare ? PUNCH : STROKE)[s.stroke];
   const parry = s.hold && s.hold !== 'shield' && !bare ? PARRY[s.guard] : undefined;
   const REST = bare ? FISTS_UP : READY;
@@ -231,7 +233,7 @@ export function fightBody(s: Stance): FightBody {
   const k = Math.max(0, Math.min(1, s.k));
   const shooter = shooterPose(s);
   const [hand, blade, lean, sink]: Key = shooter ? [shooter.right, shooter.dir, shooter.lean, shooter.sink] : swordAt(s);
-  const bare = s.hold === 'fists' || s.hold === 'bow' || s.hold === 'crossbow';
+  const bare = s.hold === 'fists' || shootsWith(s.hold);
   const { turn, step } = (bare ? BARE : DRIVE)[s.stroke];
   const low = s.guard === 'shield-low' ? s.up : 0;
   const gone = s.phase === 'down' ? ease(k) : 0;
@@ -449,7 +451,7 @@ function offHand(s: Stance, shield: V3, hand: V3, blade: V3, gone: number): V3 {
   if (s.phase === 'cast') return mix(shield, v(0.12, 0.1 + Math.sin(k * 9) * 0.03, 0.46), ease(Math.min(1, k * 3)));
   if (s.hold === 'two' && s.phase !== 'reel') at = plus(hand, unit(blade), -0.15);
   else if (s.hold === 'staff' && s.phase !== 'reel') at = plus(hand, unit(blade), 0.42);
-  else if (s.hold === 'fists' || s.hold === 'bow' || s.hold === 'crossbow') {
+  else if (s.hold === 'fists' || shootsWith(s.hold)) {
     at = mix(
       v(0.12, -0.06, 0.34),
       s.guard === 'shield-low' ? v(0.14, -0.3, 0.28) : v(0.08, 0.04, 0.26),

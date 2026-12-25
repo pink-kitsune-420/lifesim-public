@@ -2,13 +2,13 @@ import * as THREE from 'three';
 import type { JointWorldMap } from '../rig3d/rig3d-types';
 import type { Blob } from './fight-fx';
 import { fist, outOf, SHIELD_COLORS, SHIELD_R, STAFF_BEHIND, STAFF_COLOR, swordColors, type FightBody, type Stance, type V3 } from './fight-body';
-import { launcherRods, type Rod } from './fight-shoot';
+import { launcherRods, shootsWith, type Rod } from './fight-shoot';
 import { buildPartsMesh, disposeParts, type WorldMaterials } from './prop-mesh';
 import type { PropPart } from './prop-parts';
 
 /** Standing on its pommel, the hand at the origin. */
 function swordParts({ weapon, hold }: Stance): PropPart[] {
-  if (weapon.look === 'none' || hold === 'bow' || hold === 'crossbow') return [];
+  if (weapon.look === 'none' || shootsWith(hold)) return [];
   if (hold === 'staff') return [{ s: 'cyl', x: 0, y: -STAFF_BEHIND, z: 0, w: 0.034, h: STAFF_BEHIND + weapon.reach, d: 0.034, c: STAFF_COLOR }];
   const c = swordColors(weapon.look);
   const box = (y: number, w: number, h: number, d: number, col: string): PropPart => ({ s: 'box', x: 0, y, z: 0, w, h, d, c: col });
@@ -51,7 +51,7 @@ function held({ stance, body, joints, at }: Armed): Rod[] {
   const { shooter } = body;
   // Knocked about, or hitting out with it: it goes where the left hand does.
   const how = shooter ?? { dir: { x: 0.5, y: 0.1, z: 0.85 }, up: { x: -0.4, y: 0.9, z: 0.1 }, held: false, arrow: false, cocked: !!stance.loaded };
-  return launcherRods({ ...how, dir: turned(how.dir), up: turned(how.up), left, right }, stance.weapon, stance.hold === 'crossbow');
+  return launcherRods({ ...how, dir: turned(how.dir), up: turned(how.up), left, right }, stance.weapon, stance.hold);
 }
 
 /** Rods that change place and length all the time: a bow's limbs and string, and arrows on their way. */
@@ -119,7 +119,7 @@ export class FightGear3D {
         g = undefined;
       }
       if (!g) {
-        const shoots = a.stance.hold === 'bow' || a.stance.hold === 'crossbow';
+        const shoots = shootsWith(a.stance.hold);
         g = {
           key,
           sword: this.make(swordParts(a.stance)),

@@ -2,7 +2,7 @@
 // they think of that. Only then can it go further, or be let go. The same goes for people who come at you.
 import { fill, type Character, type Game, type Id, type World } from '@lifesim/engine';
 import { livingDays, residentRoute, STREET } from '@lifesim/mod-core-life';
-import { chargeOf } from './aftermath';
+import { afterQuarrel, chargeOf } from './aftermath';
 import { beginBout, boutOf, foeOf, keepHere, nerveOf, onlookers, partnerOf, skillOf, weaponOf, type Bout, type Side } from './bout';
 import { BARE_HANDS } from './styles';
 import { anyoneCanFight } from './violence';
@@ -155,6 +155,14 @@ export function comeToBlows(game: Game, by: Side, style: Id = BARE_HANDS): Bout 
   const v = game.vars(foe);
   const drawn = mine && mine.look !== 'none' ? `You have the ${mine.label.toLowerCase()} in your hand.` : 'It is fists.';
   const starts = by === 'you' ? 'You go for it.' : `${v.Name} swings first.`;
+  // Faced with that and nothing of their own to answer it, most people don't go through with it.
+  if (by === 'you' && mine?.shoots?.loud && !theirs?.shoots && nerveOf(game, foe) + game.rng.next() * 40 < 88) {
+    const saw = onlookers(game, bout.place, who, foe).map((c) => c.id);
+    game.emit('combat.bout', { bout: null });
+    game.narrate(`${drawn} ${v.Name} stops dead, and both hands go up. “Please,” ${v.they} say${v.s}. “Please.”`, 'warn');
+    afterQuarrel(game, bout, 'you', 'yields', saw);
+    return null;
+  }
   const back = theirs && theirs.look !== 'none' ? ` ${v.They} ${v.has} a ${theirs.label.toLowerCase()}.` : '';
   game.narrate(`${starts} ${drawn}${back}`, 'warn');
   return bout;

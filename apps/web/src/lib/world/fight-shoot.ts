@@ -1,7 +1,7 @@
 import type { Stroke } from '@lifesim/bundled';
-import type { Stance, V3 } from './fight-body';
+import type { Hold, Stance, V3 } from './fight-body';
 
-// Bows and crossbows: where the arms go to use one, and what one looks like from any side. Both the 3D and the drawn
+// Bows, crossbows and guns: where the arms go to use one, and what one looks like from any side. Both the 3D and the drawn
 // views build it from the same few rods, so the string is always where the hand is.
 
 const v = (x: number, y: number, z: number): V3 => ({ x, y, z });
@@ -32,7 +32,7 @@ export interface Shooter {
   chest: number;
   /** 0 to 1: the right elbow up and back, in line with the arrow. */
   elbow: number;
-  /** The right hand has the string. */
+  /** The right hand has the string; with a long gun, the left is under the barrel. */
   held: boolean;
   /** One is on the string, or in the groove. */
   arrow: boolean;
@@ -61,6 +61,10 @@ const between = (a: Pose, b: Pose, k: number): Pose => ({
   elbow: a.elbow + (b.elbow - a.elbow) * k,
 });
 
+/** Held in both hands and pointed at somebody, rather than swung. */
+export const shootsWith = (hold: Hold | undefined): boolean => hold === 'bow' || hold === 'crossbow' || isGun(hold);
+export const isGun = (hold: Hold | undefined): boolean => hold === 'pistol' || hold === 'rifle';
+
 /** Up or down a little, by where it is meant to go. */
 const PITCH: Record<Stroke, number> = { high: 0.1, side: 0.04, thrust: 0.03, low: -0.08 };
 
@@ -83,12 +87,51 @@ const CROSS = {
   bent: pose(v(-0.09, -0.62, 0.24), v(0.09, -0.62, 0.24), v(0, -1, 0.06), v(0, 0.06, 1), 0.33, 0.2, 0),
   hauled: pose(v(-0.09, -0.52, 0.17), v(0.09, -0.52, 0.17), v(0, -1, 0.06), v(0, 0.06, 1), 0.1, 0.03, 0),
 };
+const PISTOL = {
+  /** Both hands on it, pointed at the ground ahead. */
+  ready: pose(v(-0.06, -0.33, 0.25), v(0.0, -0.36, 0.26), v(0.16, -0.72, 0.68), v(0.1, 0.7, 0.7), 0.03, 0.05, -0.2),
+  /** Out in front of the eyes, arms nearly straight. */
+  aimed: (p: number) => pose(v(-0.035, 0.025 + p * 0.6, 0.47), v(0.015, 0.0 + p * 0.6, 0.44), v(0.02, p, 1), v(0, 1, -p), 0.07, 0.07, -0.16),
+  kicked: (p: number) =>
+    pose(v(-0.04, 0.08 + p * 0.6, 0.41), v(0.01, 0.05 + p * 0.6, 0.39), v(0.02, p + 0.34, 1), v(0, 1, -p - 0.34), 0.0, 0.06, -0.2),
+  /** Tipped up in front of the chest while the other hand goes for a full magazine, and brings it. */
+  emptied: pose(v(-0.1, -0.14, 0.3), v(0.19, -0.5, 0.02), v(0.3, 0.42, 0.86), v(-0.25, 0.9, -0.3), 0.04, 0.05, -0.3),
+  filled: pose(v(-0.09, -0.13, 0.31), v(-0.06, -0.24, 0.29), v(0.26, 0.34, 0.9), v(-0.2, 0.92, -0.25), 0.04, 0.05, -0.28),
+};
+const RIFLE = {
+  /** Across the body, muzzle down and away. */
+  ready: pose(v(-0.17, -0.33, 0.12), v(0.05, -0.38, 0.4), v(0.5, -0.32, 0.8), v(0.1, 0.95, 0.3), 0.04, 0.05, -0.42),
+  aimed: (p: number) => pose(v(-0.1, -0.17, 0.17), v(-0.075, -0.178 + p * 0.38, 0.45), v(0.04, p, 1), v(0, 1, -p), 0.08, 0.07, -0.6, 0.3),
+  kicked: (p: number) =>
+    pose(v(-0.11, -0.15, 0.11), v(-0.08, -0.12 + p * 0.38, 0.39), v(0.04, p + 0.16, 1), v(0, 1, -p - 0.16), -0.02, 0.07, -0.68, 0.3),
+  /** The butt under the arm, one hand to the pocket and back to the breech. */
+  emptied: pose(v(-0.17, -0.26, 0.13), v(0.17, -0.5, 0.03), v(0.24, -0.1, 0.96), v(0, 1, 0.1), 0.06, 0.05, -0.4),
+  filled: pose(v(-0.17, -0.26, 0.13), v(-0.09, -0.19, 0.27), v(0.24, -0.1, 0.96), v(0, 1, 0.1), 0.08, 0.05, -0.42),
+};
+
+/** The same for a gun, which stays up between one shot and the next. */
+function gunPose(s: Stance, k: number, p: number): Shooter | null {
+  const G = s.hold === 'pistol' ? PISTOL : RIFLE;
+  const at = (q: Pose, closed = true, held = true): Shooter => ({ ...q, held, arrow: !!s.loaded, cocked: closed });
+  const up = s.raised ?? 0;
+  if (s.phase === 'aim') return at(between(G.ready, G.aimed(p), Math.max(up, ease(k * 1.15))));
+  if (s.phase === 'loose')
+    return at(k < 0.22 ? between(G.aimed(p), G.kicked(p), ease(k / 0.22)) : between(G.kicked(p), G.aimed(p), part(k, 0.22, 0.95)));
+  if (s.phase === 'load') {
+    if (k < 0.3) return at(between(G.ready, G.emptied, ease(k / 0.3)), k < 0.12, false);
+    if (k < 0.75) return at(between(G.emptied, G.filled, part(k, 0.38, 0.66)), false, false);
+    return at(between(G.filled, G.ready, part(k, 0.78, 1)), k > 0.84, false);
+  }
+  if (s.phase === 'ready' || s.phase === 'step') return at(between(G.ready, G.aimed(p), ease(up)));
+  return null;
+}
 
 /** Where someone who shoots has their arms right now. Null when they are doing something else. */
 export function shooterPose(s: Stance): Shooter | null {
-  if (s.hold !== 'bow' && s.hold !== 'crossbow') return null;
+  if (!shootsWith(s.hold)) return null;
   const k = Math.max(0, Math.min(1, s.k));
   const p = PITCH[s.stroke];
+  if (isGun(s.hold)) return gunPose(s, k, p);
   const loaded = !!s.loaded;
   if (s.hold === 'bow') {
     const at = (q: Pose, held: boolean, arrow: boolean): Shooter => ({ ...q, held, arrow, cocked: false });
@@ -133,12 +176,17 @@ export interface ArrowLook {
   length: number;
   shaft: string;
   feathers: string;
+  /** Too quick to see: the colour of the flash it leaves with. */
+  flash?: string;
 }
 const PLAIN_ARROW: ArrowLook = { length: 0.74, shaft: '#d8c08c', feathers: '#e9e4d4' };
 const STRING = '#efe6d2';
 const YEW = '#8a5a30';
 const LEATHER = '#4a2f20';
 const IRON = '#7d8690';
+const BLUED = '#3b434d';
+const BLACK = '#23272d';
+const WALNUT = '#7a4a2a';
 
 /** An arrow with its point at `tip`, going along `dir`. */
 export function arrowRods(tip: V3, dir: V3, look: ArrowLook = PLAIN_ARROW): Rod[] {
@@ -152,12 +200,54 @@ export function arrowRods(tip: V3, dir: V3, look: ArrowLook = PLAIN_ARROW): Rod[
   ];
 }
 
-/** A bow or a crossbow in these two hands. Everything in the same terms the hands are in. */
+/** A gun in the right hand, pointing along `dir`. */
+function gunRods(at: Pick<Shooter, 'dir' | 'up' | 'cocked' | 'held'> & { left: V3; right: V3 }, weapon: Stance['weapon'], pistol: boolean): Rod[] {
+  // With a hand under the barrel it points from the one through the other, wherever this body has them.
+  const dir = at.held && !pistol ? unit(plus(at.left, at.right, -1)) : unit(at.dir);
+  const up = unit(plus(at.up, dir, -dot(at.up, dir)));
+  const side = cross(up, dir);
+  const size = weapon.shoots?.size ?? (pistol ? 0.2 : 1.1);
+  const p = (ahead: number, high = 0, left = 0): V3 => plus(plus(plus(at.right, dir, ahead), up, high), side, left);
+  if (pistol)
+    return [
+      { a: p(-0.012, -0.045), b: p(0.012, 0.03), r: 0.016, c: BLACK },
+      { a: p(-0.035, 0.05), b: p(size - 0.055, 0.05), r: 0.0155, c: BLUED },
+      { a: p(0.0, 0.03), b: p(size - 0.075, 0.032), r: 0.0125, c: BLACK },
+      { a: p(size - 0.055, 0.052), b: p(size - 0.035, 0.052), r: 0.0075, c: BLACK },
+    ];
+  const long = size - 0.34;
+  const out: Rod[] = [
+    // From the shoulder to the grip, dropping a little toward the butt.
+    { a: p(-0.31, -0.025), b: p(-0.27, -0.018), r: 0.034, c: BLACK },
+    { a: p(-0.28, -0.02), b: p(-0.06, 0.02), r: 0.026, c: WALNUT },
+    { a: p(-0.06, 0.02), b: p(0.0, 0.03), r: 0.02, c: WALNUT },
+    { a: p(-0.02, 0.045), b: p(0.13, 0.045), r: 0.021, c: BLUED },
+  ];
+  const twin = !!weapon.shoots?.spreads;
+  // Broken open, everything ahead of the breech hangs from the hinge.
+  const barrel = twin && !at.cocked ? unit(plus(dir, up, -0.62)) : dir;
+  const above = unit(plus(up, barrel, -dot(up, barrel)));
+  const q = (ahead: number, high = 0, left = 0): V3 => plus(plus(plus(p(0.12, 0.045), barrel, ahead), above, high), side, left);
+  out.push({ a: q(0.03, -0.02), b: q(0.31, -0.016), r: 0.021, c: WALNUT });
+  if (twin) for (const s of [-0.011, 0.011]) out.push({ a: q(0, 0.006, s), b: q(long, 0.006, s), r: 0.0115, c: BLUED });
+  else {
+    out.push({ a: q(0, 0.004), b: q(long, 0.004), r: 0.0105, c: BLUED });
+    out.push({ a: p(-0.03, 0.095), b: p(0.17, 0.095), r: 0.0155, c: BLACK }, { a: p(0.17, 0.095), b: p(0.2, 0.095), r: 0.021, c: BLACK });
+    out.push({ a: p(0.0, 0.065), b: p(0.0, 0.085), r: 0.006, c: BLACK }, { a: p(0.13, 0.065), b: p(0.13, 0.085), r: 0.006, c: BLACK });
+    // The bolt handle.
+    out.push({ a: p(0.02, 0.045, -0.02), b: p(0.0, 0.02, -0.055), r: 0.006, c: IRON });
+  }
+  return out;
+}
+
+/** Whatever shoots, in these two hands. Everything in the same terms the hands are in. */
 export function launcherRods(
   at: Pick<Shooter, 'dir' | 'up' | 'held' | 'arrow' | 'cocked'> & { left: V3; right: V3 },
   weapon: Stance['weapon'],
-  crossbow: boolean,
+  hold: Hold | undefined,
 ): Rod[] {
+  if (isGun(hold)) return gunRods(at, weapon, hold === 'pistol');
+  const crossbow = hold === 'crossbow';
   const size = weapon.shoots?.size ?? (crossbow ? 0.72 : 1.5);
   const look = weapon.arrow ?? PLAIN_ARROW;
   const { left, right } = at;
@@ -190,13 +280,13 @@ export function launcherRods(
   }
   const side = cross(up, dir);
   // Hauling on the string, the hands are on that and not on the stock.
-  const hold = at.held ? plus(mix(left, right, 0.5), dir, -0.02) : right;
-  const top = plus(hold, up, 0.035);
+  const grip = at.held ? plus(mix(left, right, 0.5), dir, -0.02) : right;
+  const top = plus(grip, up, 0.035);
   const nose = plus(top, dir, at.held ? 0.36 : 0.44);
   out.push({ a: plus(top, dir, -0.24), b: plus(top, dir, -0.02), r: 0.03, c: YEW }, { a: plus(top, dir, -0.04), b: nose, r: 0.02, c: YEW });
   const back = at.cocked ? 0.17 : 0.1;
   const tips = [limb(nose, side, size / 2 - (at.cocked ? 0.04 : 0), back, 0.015, IRON), limb(nose, side, -size / 2 + (at.cocked ? 0.04 : 0), back, 0.015, IRON)] as const; // prettier-ignore
-  const nock = at.cocked ? plus(plus(top, dir, 0.06), up, 0.022) : at.held ? plus(hold, up, 0.03) : mix(tips[0], tips[1], 0.5);
+  const nock = at.cocked ? plus(plus(top, dir, 0.06), up, 0.022) : at.held ? plus(grip, up, 0.03) : mix(tips[0], tips[1], 0.5);
   for (const tip of tips) out.push({ a: tip, b: nock, r: 0.0035, c: STRING });
   // The stirrup.
   const front = plus(nose, dir, 0.11);

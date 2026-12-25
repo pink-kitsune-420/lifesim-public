@@ -1358,7 +1358,8 @@ export class WorldController {
       for (const n of list) if (now.with.includes(n.id)) this.residents.put(n.id, n);
     }
     this.tension = to && { ...to, t: 0 };
-    if (!to) this.player.stance = undefined;
+    // A fight that is on says for itself how they stand.
+    if (!to) this.player.stance = this.duel ? this.player.stance : undefined;
     else if (to.kind === 'faced') this.player.posture = 'stand';
   }
 
@@ -1413,23 +1414,28 @@ export class WorldController {
   pace = 1;
 
   /** Where someone to fight is standing; null asks for the nearest straw man. */
-  foeSpot(id: string | null): { x: number; z: number; yawRad: number } | null {
+  foeSpot(id: string | null): { x: number; z: number; yawRad: number; stand?: { x: number; z: number } } | null {
     if (id) {
       const n = this.residents.list().find((r) => r.id === id);
       return n ? { x: n.x, z: n.z, yawRad: n.yawRad } : null;
     }
     const s = this.strawMan(40);
-    return s && { x: s.x, z: s.z, yawRad: 0 };
+    return s && { ...s, yawRad: 0 };
   }
 
-  /** The nearest straw man within so many metres. */
-  strawMan(within: number): { x: number; z: number } | null {
+  /** A shot goes off: whatever has wings is away. */
+  startle(at: { x: number; z: number }): void {
+    this.wild.startle(at, 45);
+  }
+
+  /** The nearest straw man, or paper one, within so many metres. */
+  strawMan(within: number): { x: number; z: number; stand?: { x: number; z: number } } | null {
     if (!this.outside.active) return null;
     const { x, z } = this.player;
     const far = (o: { x: number; z: number }) => Math.hypot(o.x - x, o.z - z);
-    const all = this.outside.open.near(x, z, within).flatMap((c) => c.objects.filter((o) => o.kind === 'straw-man'));
+    const all = this.outside.open.near(x, z, within).flatMap((c) => c.objects.filter((o) => o.kind === 'straw-man' || o.kind === 'target'));
     const near = all.sort((a, b) => far(a) - far(b))[0];
-    return near && far(near) <= within ? { x: near.x, z: near.z } : null;
+    return near && far(near) <= within ? { x: near.x, z: near.z, stand: near.stand } : null;
   }
 
   /** Who they are fighting right now, and where. */
@@ -1448,6 +1454,7 @@ export class WorldController {
     this.duel = duel;
     this.tending = null;
     Object.assign(this.player, { posture: 'stand' as const, motion: undefined });
+    if (duel.set.stand && duel.far) return this.setWalkTarget(duel.set.stand.x, duel.set.stand.z);
     const { x, z } = duel.foe;
     const gap = duel.gap(this.player) || 1;
     const close = duel.set.straw ? 1.25 : 1.7;

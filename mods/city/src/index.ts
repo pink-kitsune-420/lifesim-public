@@ -56,6 +56,7 @@ import {
   NPCS,
   PLACES,
   PLAYER_HOME,
+  RANGE_PLACE,
   SERVED_TEXT,
   SKILLS,
   TIES,
@@ -192,7 +193,7 @@ const ART_BIBLE: ArtBible = {
 export const city: ModDefinition = {
   id: 'city',
   name: 'Linden City',
-  version: '0.7.1',
+  version: '0.7.2',
   migrations: [
     {
       to: '0.2.0',
@@ -267,6 +268,13 @@ export const city: ModDefinition = {
         }
       },
     },
+    {
+      to: '0.7.2',
+      describe: 'a shooting range on Depot Road, for worlds with guns in them',
+      run(world, { content }) {
+        if (content.mods.some((m) => m.id === 'firearms')) world.places[RANGE_PLACE] ??= structuredClone(PLACES.find((p) => p.id === RANGE_PLACE)!);
+      },
+    },
   ],
   description:
     'A realistic small city: four districts, twenty-two places to go, ten residents with routines, five direct-entry jobs and weekly rent.',
@@ -275,6 +283,7 @@ export const city: ModDefinition = {
     animals: '^0.1.0',
     farming: '^0.1.0',
     fishing: '^0.1.0',
+    firearms: '^0.1.0',
     weather: '^0.2.0',
     transport: '^0.1.0',
     bank: '^0.1.0',
@@ -660,7 +669,7 @@ export const city: ModDefinition = {
         const t0 = hm(7, 30);
         game.emit('time.advance', { to: t0 });
         for (const d of DISTRICTS) game.emit('district.add', { district: d });
-        for (const p of PLACES) game.emit('place.add', { place: p });
+        for (const p of PLACES) if (p.id !== RANGE_PLACE || api.isLoaded('firearms')) game.emit('place.add', { place: p });
 
         const needs = Object.fromEntries(NEEDS.map((n) => [n.id, 70]));
         const me: Character = {

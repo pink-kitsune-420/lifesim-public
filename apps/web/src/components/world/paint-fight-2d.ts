@@ -10,7 +10,7 @@ import {
   type Stance,
   type V3,
 } from '../../lib/world/fight-body';
-import { launcherRods, type Rod } from '../../lib/world/fight-shoot';
+import { launcherRods, shootsWith, type Rod } from '../../lib/world/fight-shoot';
 
 type P = { x: number; y: number };
 
@@ -122,7 +122,7 @@ export function fightGear2D(
     ctx.restore();
   };
 
-  const shoots = stance.hold === 'bow' || stance.hold === 'crossbow';
+  const shoots = shootsWith(stance.hold);
   const launcher = () => {
     const [left, right] = [fist(j.lElbow!, j.lWrist!), fist(j.rElbow!, j.rWrist!)];
     const how = body.shooter ?? {
@@ -132,14 +132,13 @@ export function fightGear2D(
       arrow: false,
       cocked: !!stance.loaded,
     };
-    const crossbow = stance.hold === 'crossbow';
     // Hung from the hand that carries it, wherever that was drawn.
-    const [hand, wrist] = crossbow ? [hands.grip, j.rWrist!] : [hands.strap, j.lWrist!];
+    const [hand, wrist] = stance.hold !== 'bow' ? [hands.grip, j.rWrist!] : [hands.strap, j.lWrist!];
     const place = (p: V3): P => {
       const d = flat({ x: p.x - wrist.x, y: p.y - wrist.y, z: p.z - wrist.z });
       return { x: hand.x + d.x, y: hand.y + d.y };
     };
-    paintRods(ctx, launcherRods({ ...how, left, right }, stance.weapon, crossbow), place, view.ppm, ink);
+    paintRods(ctx, launcherRods({ ...how, left, right }, stance.weapon, stance.hold), place, view.ppm, ink);
   };
 
   const mid = (hand: V3, dir: V3, by: number) => near({ x: hand.x + dir.x * by, y: 0, z: hand.z + dir.z * by });

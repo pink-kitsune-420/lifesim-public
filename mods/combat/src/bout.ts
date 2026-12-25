@@ -8,7 +8,18 @@ import { covers, resolveBlow, throughArmour, woundOf, type BlowOut, type Guard }
 import { die, isDead, knockOut } from './fallen';
 import { limbAt, takeLimb, type Limb } from './limbs';
 import { ammoLeft, ammunitionOf, unbundle, type Launcher } from './ranged';
-import { ARCHERY, BARE_HANDS, FISTS, readyStyle, styleById, styleTrouble, SWORD_AND_SHIELD, type FightingStyle } from './styles';
+import {
+  ARCHERY,
+  BARE_HANDS,
+  FISTS,
+  practiceStyle,
+  readyStyle,
+  styleById,
+  stylesFor,
+  styleTrouble,
+  SWORD_AND_SHIELD,
+  type FightingStyle,
+} from './styles';
 import { deadly, limbsCanGo } from './violence';
 import { armsLeft, bindAll, bloodOf, FAINT, legsLeft, setBlood, wound } from './wounds';
 
@@ -33,6 +44,8 @@ export interface Fighter {
   loaded?: boolean;
   /** Shots left; left out when there is no end of them. */
   ammo?: number;
+  /** How many of those are in it, for something that holds several. */
+  mag?: number;
   /** 0 to 1: how much of them is behind something. */
   cover?: number;
 }
@@ -59,6 +72,8 @@ export interface Bout {
   shots?: number;
   /** What was shot and can still be used, lying about, and where the last of it fell. */
   spent?: { of: Record<Id, number>; at?: { x: number; z: number; room: Id | null } };
+  /** Something went off that everyone heard, and who was there and ran. */
+  heard?: Id[];
 }
 
 /** Someone who will cross swords with you. A setting lists them in the `sparring-partners` registry. */
@@ -163,27 +178,33 @@ export function armourOn(game: Game, who: Id): Id[] {
 }
 
 /** What each brings. In a yard the weapon, the shield and a coat are lent; in earnest it is their own or nothing. */
-function kit(game: Game, who: Id, real: boolean, asked?: Id): Fighter {
+function kit(game: Game, who: Id, real: boolean, asked?: Id, straw = false): Fighter {
   const fresh = { breath: 100, touches: 0, dazed: 0 };
   if (who === STRAW) return { ...fresh, style: SWORD_AND_SHIELD, weapon: styleById(game, SWORD_AND_SHIELD).practice, shield: null, worn: [] };
   const listed = partnerOf(game, who);
-  const wanted = asked || listed ? styleById(game, asked ?? listed?.style) : undefined;
+  let wanted = asked || listed ? styleById(game, asked ?? listed?.style) : undefined;
+  // What the world has done without, they do without.
+  if (listed && wanted && (wanted.barred?.(game) || (!real && wanted.grounds))) wanted = styleById(game, listed.sidearm ?? BARE_HANDS);
+  if (!real && !listed) wanted = practiceStyle(game, who, straw ? 'target' : 'spar', wanted);
   // Someone listed as a foe always has what their style needs.
   const own = !!(real && !asked && (foeOf(game, who) || listed?.armed) && wanted?.weapons.length);
-  const { style, weapon } = own ? { style: wanted!, weapon: listed?.weapon ?? wanted!.weapons[0]! } : readyStyle(game, who, real, wanted);
+  const theirs = listed?.weapon && wanted?.weapons.includes(listed.weapon) ? listed.weapon : wanted?.weapons[0];
+  const { style, weapon } = own ? { style: wanted!, weapon: theirs! } : readyStyle(game, who, real, wanted);
   const on = worn(game, who);
-  if (!real && !on.some((id) => armourOf(game, id)?.layer === 'padding')) on.unshift(LENT_COAT);
+  if (!real && !style.grounds && !on.some((id) => armourOf(game, id)?.layer === 'padding')) on.unshift(LENT_COAT);
   const shield = style.shield && (!real || own || game.has(who, LENT_SHIELD) > 0) ? LENT_SHIELD : null;
   return { ...fresh, style: style.id, weapon, shield, worn: on, ...quiver(game, who, weapon, real, own) };
 }
 /** Strung and ready, with as many as they have. */
-function quiver(game: Game, who: Id, weapon: Id, real: boolean, own: boolean): Pick<Fighter, 'loaded' | 'ammo'> {
+function quiver(game: Game, who: Id, weapon: Id, real: boolean, own: boolean): Pick<Fighter, 'loaded' | 'ammo' | 'mag'> {
   const shoots = weaponOf(game, weapon)?.shoots;
   if (!shoots) return {};
-  if (!real) return { loaded: true };
-  if (own) return { loaded: true, ammo: 10 };
+  const { holds } = shoots;
+  const full = (ammo: number) => ({ loaded: true, ammo, ...(holds ? { mag: Math.min(holds, ammo) } : {}) });
+  if (!real) return { loaded: true, ...(holds ? { mag: holds } : {}) };
+  if (own) return full(Math.max(10, (holds ?? 0) * 2));
   unbundle(game, who, shoots.ammo);
-  return { loaded: true, ammo: ammoLeft(game, who, shoots.ammo) };
+  return full(ammoLeft(game, who, shoots.ammo));
 }
 /** What someone shoots with in this bout, if they do. */
 export const launcherOf = (game: Game, bout: Bout, side: Side): Launcher | undefined => weaponOf(game, bout[side].weapon)?.shoots;
@@ -209,7 +230,7 @@ export function beginBout(game: Game, who: Id, foe: Id, to = foe === STRAW ? 0 :
     to: real ? 0 : to,
     ...(real ? { real } : {}),
     ...(began.quarrel ? { quarrel: began.quarrel } : {}),
-    you: kit(game, who, real, began.style),
+    you: kit(game, who, real, began.style, foe === STRAW),
     them: kit(game, foe, real),
     strokes: 0,
     stopped: 0,
@@ -428,7 +449,7 @@ const both = (bout: Bout, key: 'breath' | 'dazed') => ({ you: bout.you[key] ?? 0
 export function changeFighter(
   game: Game,
   side: Side,
-  by: { breath?: number; dazed?: number; ward?: number; loaded?: boolean; cover?: number },
+  by: { breath?: number; dazed?: number; ward?: number; loaded?: boolean; mag?: number; cover?: number },
 ): void {
   const bout = boutOf(game.world);
   if (!bout) return;
@@ -441,6 +462,7 @@ export function changeFighter(
     // A new ward takes the place of what is left of the old one.
     ward: Math.max(0, by.ward ?? f.ward ?? 0),
     ...(by.loaded === undefined ? {} : { loaded: by.loaded }),
+    ...(by.mag === undefined ? {} : { mag: by.mag }),
     ...(by.cover === undefined ? {} : { cover: by.cover }),
   });
 }
@@ -450,7 +472,8 @@ export function switchStyle(game: Game, id: Id): string | null {
   const bout = boutOf(game.world);
   if (!bout) return 'There is no fight.';
   const wanted = styleById(game, id);
-  const trouble = styleTrouble(game, bout.who, wanted, !!bout.real);
+  const there = stylesFor(game, bout.who, bout.real ? 'real' : bout.foe === STRAW ? 'target' : 'spar');
+  const trouble = styleTrouble(game, bout.who, wanted, !!bout.real) ?? (there.includes(wanted) ? null : 'Not here.');
   if (trouble) return trouble;
   const { style, weapon } = readyStyle(game, bout.who, !!bout.real, wanted);
   const shield = style.shield && (!bout.real || game.has(bout.who, LENT_SHIELD) > 0) ? LENT_SHIELD : null;
@@ -459,9 +482,9 @@ export function switchStyle(game: Game, id: Id): string | null {
   return null;
 }
 /** Change what one of them holds. A crossbow comes off the shoulder unspanned. */
-function takeUp(game: Game, side: Side, now: Pick<Fighter, 'style' | 'weapon' | 'shield' | 'loaded' | 'ammo'>): void {
+function takeUp(game: Game, side: Side, now: Pick<Fighter, 'style' | 'weapon' | 'shield' | 'loaded' | 'ammo' | 'mag'>): void {
   const bout = boutOf(game.world)!;
-  const { loaded: _l, ammo: _a, ...f } = bout[side];
+  const { loaded: _l, ammo: _a, mag: _m, ...f } = bout[side];
   const next: Bout = { ...bout, [side]: { ...f, ...now, breath: Math.max(0, f.breath - 8) } };
   if (now.loaded) next[side].loaded = !weaponOf(game, now.weapon)?.shoots?.spans;
   if (!eitherShoots(game, next)) {
@@ -513,7 +536,8 @@ export const onlookers = (game: Game, place: Id, ...not: Id[]): Character[] =>
 /** Ordinary people don't stand and watch for long: the more of them, the sooner someone gets in between. */
 function pulledApart(game: Game, bout: Bout): boolean {
   const blows = bout.strokes + bout.stopped + bout.them.touches;
-  if (!bout.quarrel || blows < 6) return false;
+  // Nor do they stand between two people when one of them is shooting.
+  if (!bout.quarrel || blows < 6 || bout.heard) return false;
   const n = onlookers(game, bout.place, bout.who, bout.foe).length;
   return n > 0 && game.rng.next() < Math.min(0.3, 0.05 * n);
 }
@@ -573,9 +597,10 @@ export function endBout(game: Game, how: 'won' | 'lost' | 'stopped', ending?: En
   const work = strokes + stopped;
   if (!work && how === 'stopped') return;
   const theirs = skillOf(game, foe);
+  const shoots = boutStyle(game, bout, 'you').skill ?? ARCHERY;
   for (const [skill, n, straw] of [
     [SKILL, work - shots, 25],
-    [ARCHERY, shots, 60],
+    [shoots, shots, 60],
   ] as const) {
     if (n <= 0 || !game.content.stats.has(skill)) continue;
     const mine = game.stat(who, skill);

@@ -22,6 +22,14 @@ Each mod also carries its own semver in its definition; breaking data changes sh
   up, and the good ones can be picked up afterwards. The smith in Aldermere sells them, Rowan and the straw man at Castle Hill
   help you practise with blunts, and one more outlaw in the spinney shoots back. Visual Novel and Text play the same fight in
   turns, closing in, backing off, spanning and taking cover. **Archery** is a skill of its own.
+- **Guns, and a range to learn on.** Depot Road Range in Eastfield lends you a pistol, a shotgun or a rifle to shoot at paper
+  targets from the line. Each holds only so many rounds: **R** reloads, and an empty one is loaded by itself. The gun stays up
+  after a shot, so the next comes quicker, but before the kick has settled it is less steady. Shotguns spread and fade with
+  distance; rifles reach furthest. A safety course there earns the certificate needed to buy one. In a real fight a
+  shot is loud: bystanders run, it is always witnessed, and shooting someone costs you your guns, your certificate and a heavy
+  fine. Many people give up as soon as one is drawn on them. Armour made for blades does little against bullets; a ballistic
+  vest does more. **Guns** in World options takes them all out of a life, and medieval Aldermere never has them. **Shooting**
+  is a skill of its own.
 - **Farms and gardens.** Dig, sow, water, weed and harvest beds at your cottage, on the farm at Withybrook and in the
   allotments at Riverside Park. Rain waters them and neglect shows; how well you kept a bed decides how much it gives. Wide
   fields of corn turn from ploughed earth to green, gold and stubble through the year, and you can help bring in the harvest.
@@ -235,6 +243,9 @@ Each mod also carries its own semver in its definition; breaking data changes sh
 
 ### Fixed
 
+- You keep your stance in a fight when something else in the game changes; for a moment you used to drop it.
+- Modules added to the game and on by default now reach browsers that had chosen their modules before.
+- **Prepare pictures of every place** draws every place as it looks now before going on to other times and weathers.
 - The key **1** (and the first button under Now) no longer gets stuck picking up and putting down the same thing when a place
   has nothing better to offer.
 - Pinned shortcuts set to the top bar stay in the dock on phones and narrow windows, where they used to disappear.

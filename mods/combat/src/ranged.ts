@@ -24,6 +24,20 @@ export interface Launcher {
   size: number;
   /** Breath a shot takes, or for one that spans, making it ready. */
   tires: number;
+  /** Shots it holds before `load` seconds have to be spent on it. Left out, they go on one at a time. */
+  holds?: number;
+  /** Seconds before it can be shot again, for one that holds several. */
+  between?: number;
+  /** 0 to 1: how much of a steady hand each shot costs. It comes back within a second. */
+  kicks?: number;
+  /** Everyone for streets around hears it. */
+  loud?: boolean;
+  /** 0 to 1: how little armour and shields that were not made for it matter. */
+  bores?: number;
+  /** Metres at which half its force has gone, for shot that scatters. */
+  spreads?: number;
+  /** What making it ready looks like: "You ...", "They ...". */
+  loads?: { you: string; them: string };
 }
 export interface Ammunition {
   /** The item it is. */
@@ -31,8 +45,10 @@ export interface Ammunition {
   label: string;
   /** How it is sold: an item that comes apart into so many. */
   bundle?: { item: Id; n: number };
-  /** How a view draws one. */
-  look: { length: number; shaft: string; feathers: string };
+  /** How a view draws one. `flash`: too quick to see, only the flash it leaves with and the line it draws in the air. */
+  look: { length: number; shaft: string; feathers: string; flash?: string };
+  /** Nothing is left of it to pick up. */
+  once?: boolean;
 }
 
 /** Closer than this there is no room to shoot: all that is left is to hit out with it. */
@@ -84,6 +100,12 @@ export function chanceOf(s: Pick<ShotIn, 'launcher' | 'aim' | 'gap' | 'skill' | 
   return clamp(far * AIMS[s.aim].chance * (1 - 0.38 * clamp(s.moving)) * (1 - 0.85 * clamp(s.cover)));
 }
 
+/** How much of a steady hand is left so many seconds after the last shot. */
+export const settled = (launcher: Launcher, rested: number): number => 1 - (launcher.kicks ?? 0) * Math.max(0, 1 - rested / 0.9);
+/** What a piece of armour is worth against what this shoots. */
+const against = (launcher: Launcher, a: Armour): Armour =>
+  launcher.bores ? { ...a, stops: { ...a.stops, pierce: a.bullets ?? a.stops.pierce * (1 - launcher.bores) } } : a;
+
 export function resolveShot(s: ShotIn): BlowOut {
   const { launcher, aim, rolls } = s;
   let left = rolls[2];
@@ -96,12 +118,22 @@ export function resolveShot(s: ShotIn): BlowOut {
     const seen = clamp(s.gap / launcher.speed / 0.42);
     if (rolls[1] < (0.2 + 0.65 * s.timing) * (0.3 + 0.7 * seen) * (0.4 + 0.6 * s.legs)) return { ...none, outcome: 'missed' };
   }
-  const force = (0.3 + 0.7 * clamp(s.draw)) * (1 - Math.min(0.35, s.gap / 220)) * (0.82 + 0.36 * rolls[3]) * (0.92 + s.skill * 0.0016);
+  const carries = (1 - Math.min(0.35, s.gap / 220)) / (1 + (launcher.spreads ? (s.gap / launcher.spreads) ** 2 : 0));
+  const force = (0.3 + 0.7 * clamp(s.draw)) * carries * (0.82 + 0.36 * rolls[3]) * (0.92 + s.skill * 0.0016);
   const { harm } = launcher;
   const hit: Harm = { cut: harm.cut * force, pierce: harm.pierce * force, blunt: harm.blunt * force, burn: (harm.burn ?? 0) * force };
   const full = hit.cut + hit.pierce + hit.blunt + hit.burn!;
-  if (s.shield && rolls[1] < covers(s.guard, aim) * (0.8 + 0.2 * s.timing)) return { ...none, outcome: 'blocked', shock: Math.round(full * 0.07) };
-  const wound = woundOf(throughArmour(hit, zone, s.worn), s.practice);
+  const stops = s.shield && launcher.bores ? (s.shield.bullets ?? 1 - launcher.bores) : 1;
+  if (s.shield && rolls[1] < covers(s.guard, aim) * (0.8 + 0.2 * s.timing) * stops)
+    return { ...none, outcome: 'blocked', shock: Math.round(full * 0.07) };
+  const wound = woundOf(
+    throughArmour(
+      hit,
+      zone,
+      s.worn.map((a) => against(launcher, a)),
+    ),
+    s.practice,
+  );
   return { ...wound, zone, outcome: wound.severity ? 'landed' : 'turned', shock: Math.round(Math.min(24, full * 0.24)), opened: false };
 }
 

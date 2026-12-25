@@ -31,6 +31,7 @@
     "@lifesim/mod-aldermere": "*",
     "@lifesim/mod-animals": "*",
     "@lifesim/mod-farming": "*",
+    "@lifesim/mod-firearms": "*",
     "@lifesim/mod-fishing": "*",
     "@lifesim/mod-combat": "*",
     "@lifesim/mod-magic": "*",

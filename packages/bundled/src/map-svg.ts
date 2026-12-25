@@ -263,7 +263,7 @@ function drawRoofFootprint(pin: TownPlacePin): string {
     );
   }
   if (k === 'camp') return `<path d="M${x - 9} ${top + h * 0.7}l9 -14l9 14z" fill="#8a744e" stroke="#c4ab7c" stroke-width="0.9"/>`;
-  if (k === 'yard' || k === 'car-lot') {
+  if (k === 'yard' || k === 'car-lot' || k === 'range') {
     return (
       `<rect x="${left - 2}" y="${top}" width="${w + 4}" height="${h}" rx="2" fill="#3a424d" stroke="#7d8c9e" stroke-width="0.9" stroke-dasharray="2.2 1.4"/>` +
       `<rect x="${left + 1}" y="${top + 3}" width="7" height="5" rx="1" fill="#6b8aad"/>` +
@@ -746,7 +746,7 @@ function drawPlotFootprint(x: number, y: number, w: number, h: number, kind: str
       `<rect x="${left}" y="${top}" width="${w}" height="${h}" rx="8" fill="#2c3a2c" stroke="#5d7a52" stroke-width="1.2" stroke-dasharray="3 2"/>` +
       `<path d="M${x - 11} ${top + h * 0.72}l11 -17l11 17z" fill="#8a744e" stroke="#c4ab7c" stroke-width="1.2"/>`
     );
-  if (kind === 'yard' || kind === 'car-lot') {
+  if (kind === 'yard' || kind === 'car-lot' || kind === 'range') {
     return (
       `<rect x="${left}" y="${top}" width="${w}" height="${h}" rx="3" fill="#323b47" stroke="#7c8da3" stroke-width="1.2" stroke-dasharray="3 2"/>` +
       `<rect x="${left + 6}" y="${top + 6}" width="12" height="7" rx="1.5" fill="#6b8aad"/><rect x="${left + 22}" y="${top + 6}" width="12" height="7" rx="1.5" fill="#c77758"/>`

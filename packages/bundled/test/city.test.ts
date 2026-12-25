@@ -33,6 +33,7 @@ describe('bundled mods', () => {
       'diary',
       'drama',
       'farming',
+      'firearms',
       'fishing',
       'health',
       'home',

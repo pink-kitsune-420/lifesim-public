@@ -81,7 +81,7 @@
           ? `Casting: ${v.casting}. Hit them, and it is spoiled!`
           : v.said ||
             (v.range?.chance && v.live
-              ? 'Hold to aim, let go to loose.'
+              ? `Hold to aim, let go to ${v.range.mag ? 'fire' : 'loose'}.`
               : v.live
                 ? v.to || v.real
                   ? 'Watch the hands, not the eyes.'
@@ -93,7 +93,8 @@
         <span>{v.range.gap} m away{v.range.behind ? ', with something in between' : ''}</span>
         {#if v.range.chance}
           <span class:spent={!!v.range.reason}>
-            {v.range.reason ?? (v.range.drawn ? 'Drawn' : 'Ready')}{v.range.ammo === null
+            {v.range.reason ?? (v.range.mag ? `${v.range.mag.left} of ${v.range.mag.of} in it` : v.range.drawn ? 'Drawn' : 'Ready')}{v.range.ammo ===
+            null
               ? ''
               : ` · ${v.range.ammo} ${v.range.what}${v.range.ammo === 1 ? '' : 's'} left`}
           </span>
@@ -105,7 +106,7 @@
         {@const aims = v.live && v.range?.chance && v.range.gap >= 2}
         <button
           type="button"
-          title={aims ? 'Hold to aim, let go to loose' : undefined}
+          title={aims ? `Hold to aim, let go to ${v.range?.mag ? 'fire' : 'loose'}` : undefined}
           {...aims ? drawn(s.id) : { onclick: () => fight.strike(s.id) }}
         >
           {v.strokes[s.id]}{#if v.range?.chance && v.range.gap >= 2}<small class="chance">{v.range.chance[s.id]}%</small>{/if}{#if v.live}<kbd
@@ -115,7 +116,17 @@
             </kbd>{/if}
         </button>
       {/each}
+      {#if v.range?.mag && v.live}
+        <button
+          type="button"
+          disabled={v.range.mag.left >= Math.min(v.range.mag.of, v.range.ammo ?? v.range.mag.of)}
+          onclick={() => fight.move('load')}
+        >
+          Reload<kbd aria-hidden="true">R</kbd>
+        </button>
+      {/if}
       {#if v.range && !v.live}
+        {#if v.range.mag && v.range.mag.left < v.range.mag.of}<button type="button" onclick={() => fight.move('load')}>Reload</button>{/if}
         {#if v.range.spans && !v.range.loaded}<button type="button" onclick={() => fight.move('load')}>Make ready</button>{/if}
         {#if v.range.gap >= 2}<button type="button" onclick={() => fight.move('close')}>Close in</button>{/if}
         <button type="button" onclick={() => fight.move('away')}>Get away</button>

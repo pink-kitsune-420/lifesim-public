@@ -49,13 +49,34 @@ export interface Swordsman {
   pace: number;
   /** What they are busy with, in the `cast` phase. */
   trick: Trick | null;
+  /** Seconds since they last shot, and how much longer the gun stays up. */
+  still: number;
+  raised: number;
 }
-const fresh = (): Swordsman => ({ phase: 'ready', t: 0, lasts: 0, stroke: 'side', guard: 'none', held: 0, up: 0, stride: 0, pace: 0, trick: null });
+const fresh = (): Swordsman => ({
+  phase: 'ready',
+  t: 0,
+  lasts: 0,
+  stroke: 'side',
+  guard: 'none',
+  held: 0,
+  up: 0,
+  stride: 0,
+  pace: 0,
+  trick: null,
+  still: 9,
+  raised: 0,
+});
 
 /** Seconds something is in the air. */
 export const flightTime = (gap: number, by: Pick<Launcher, 'speed'>): number => Math.max(0.05, gap / by.speed);
 /** Seconds after letting go before the hands are free again. */
 const LET_GO = 0.3;
+/** A gun stays up this long after a shot, for the next one, and takes this long to come down. */
+const STAYS_UP = 1.3;
+const LOWERS = 0.3;
+/** Less than this and nobody has seen it coming. */
+const SEEN = 0.12;
 /** Nobody holds a full draw for longer. */
 const HOLDS = 3.2;
 /** How fast someone comes at a person who is shooting at them, and how fast one who shoots backs away. */
@@ -70,7 +91,10 @@ export interface Shooting {
   loaded(side: BoutSide): boolean;
   /** Out of arrows. */
   empty(side: BoutSide): boolean;
-  loose(by: BoutSide, aim: Stroke, rested: number): Shot | null;
+  /** Nothing more goes in. */
+  full(side: BoutSide): boolean;
+  /** `rested`: seconds since anything happened. `still`: since this one last shot. */
+  loose(by: BoutSide, aim: Stroke, rested: number, still: number): Shot | null;
   arrive(shot: Shot, guard: Guard, timing: number, gap: number): Blow | null;
   /** The next one is ready. */
   ready(side: BoutSide): void;
@@ -178,6 +202,21 @@ export class SwordPlay {
   release(): void {
     this.holding = false;
   }
+  /** Load it now, with some still left in it. */
+  reload(): void {
+    const sh = this.set.shooting;
+    if (this.done || !sh?.with.you?.holds || this.you.phase !== 'ready' || sh.full('you') || sh.empty('you')) return;
+    this.want = null;
+    this.load('you', sh.with.you);
+  }
+  private load(side: BoutSide, l: Launcher): void {
+    this[side].raised = 0;
+    this.go(this[side], 'load', l.load);
+  }
+  /** Take aim. A gun that is still up is quickly back on them. */
+  private aim(s: Swordsman, seconds: number): void {
+    this.go(s, 'aim', s.raised > 0 ? seconds * 0.3 : seconds);
+  }
   private holding = false;
   private theyHold = 0;
   /** On their way: seconds left until they are there. */
@@ -219,6 +258,8 @@ export class SwordPlay {
     for (const s of [you, them]) {
       s.t += dt;
       s.held += dt;
+      s.still += dt;
+      if (s.phase === 'ready' || s.phase === 'step') s.raised = Math.max(0, s.raised - dt);
     }
 
     const mine = this.shoots('you', gap);
@@ -227,11 +268,11 @@ export class SwordPlay {
       else if (this.want && set.shooting!.loaded('you')) {
         you.stroke = this.want;
         this.want = null;
-        this.go(you, 'aim', mine.draw);
+        this.aim(you, mine.draw);
       } else if (!set.shooting!.loaded('you') && !set.shooting!.empty('you') && (this.want || you.pace < 0.2)) {
         // Whoever stands still gets on with it by themselves.
         this.want = null;
-        this.go(you, 'load', mine.load);
+        this.load('you', mine);
       }
     }
     if (!mine && this.want && you.phase === 'ready' && !this.done && !this.apart) {
@@ -319,7 +360,8 @@ export class SwordPlay {
     } else if (s.phase === 'loose') {
       // A bow has its next arrow fetched and nocked; a crossbow is spanned when there is time for it.
       const l = this.set.shooting?.with[side];
-      this.go(s, l && !l.spans ? 'load' : 'ready', l && !l.spans ? l.load : 0);
+      const next = l && !l.spans && !l.holds;
+      this.go(s, next ? 'load' : 'ready', next ? l.load : 0);
     } else if (s.phase === 'cast') {
       const { trick } = s;
       s.trick = null;
@@ -350,26 +392,31 @@ export class SwordPlay {
       this.wait = this.pause() * 0.6;
       return true;
     }
-    if (!sh.loaded('them')) this.go(them, 'load', sh.with.them.load);
+    const { between } = sh.with.them;
+    if (!sh.loaded('them')) this.load('them', sh.with.them);
     else if (this.wait <= 0) {
       them.stroke = theirAim(set.skill, this.roll());
       this.raise(them, 'none');
       // The less they know, the longer they take over it.
-      this.go(them, 'aim', sh.with.them.draw * (1.5 - set.skill * 0.005));
-      this.theyHold = 0.15 + this.roll() * 0.7;
-      this.wait = this.pause();
+      this.aim(them, sh.with.them.draw * (1.5 - set.skill * 0.005));
+      this.theyHold = 0.15 + this.roll() * (between ? 0.4 : 0.7);
+      // With more in it, the next one isn't long in coming.
+      this.wait = between ? between + this.roll() * (1.1 - set.skill * 0.005) : this.pause();
     } else return false;
     return true;
   }
 
   private letFly(by: BoutSide, gap: number): void {
     const s = this[by];
-    const shot = this.set.shooting?.loose(by, s.stroke, this.sinceLast);
+    const mine = this.set.shooting?.with[by];
+    const shot = this.set.shooting?.loose(by, s.stroke, this.sinceLast, s.still);
     this.sinceLast = 0;
-    this.go(s, 'loose', LET_GO);
+    if (mine?.holds) s.raised = STAYS_UP;
+    this.go(s, 'loose', mine?.between ?? LET_GO);
     if (!shot) return;
-    const answer = by === 'you' ? this.theirAnswer(s.stroke) : null;
-    this.flying.push({ shot, left: flightTime(gap, this.set.shooting!.with[by]!), answer });
+    s.still = 0;
+    const answer = by === 'you' && flightTime(gap, mine!) > SEEN ? this.theirAnswer(s.stroke) : null;
+    this.flying.push({ shot, left: flightTime(gap, mine!), answer });
   }
   /** They see it leave: up with the shield, or out of the way. */
   private theirAnswer(aim: Stroke): { guard: Guard; timing: number } | null {
@@ -481,6 +528,7 @@ export class SwordPlay {
       pace: s.pace,
       weapon,
       loaded: this.set.shooting?.with[side] ? this.set.shooting.loaded(side) : undefined,
+      raised: Math.min(1, s.raised / LOWERS),
       shield: shield && s.phase !== 'down' && s.phase !== 'fall',
       hold,
     };

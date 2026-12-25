@@ -63,7 +63,8 @@ export function previewBackdrop(game: Game, id: string): (Backdrop & { dim?: boo
   const street = image(gallery?.places[id]?.[band + '|' + sky]);
   if (street) return { url: street };
   if (custom && modern) return custom;
-  if (modern && ['quay', 'yard', 'park'].includes(place.kind)) return { url: painting(id, band, sky, place.kind, artStyleOf(game)) };
+  if (modern && ['quay', 'yard', 'park', 'range'].includes(place.kind))
+    return { url: painting(id, band, sky, place.kind === 'range' ? 'park' : place.kind, artStyleOf(game)) };
   return undefined;
 }
 /** A real picture of where the player is, for views that can draw the place themselves. Undefined means: draw it. */

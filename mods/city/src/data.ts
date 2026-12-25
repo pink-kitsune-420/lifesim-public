@@ -20,6 +20,8 @@ export const DISTRICTS: District[] = [
 
 const daily = (open: number, close: number) => ({ open, close });
 
+/** Only there in worlds with guns in them. */
+export const RANGE_PLACE = 'eastfield.range';
 export const PLACES: Place[] = [
   {
     id: PLAYER_HOME,
@@ -343,6 +345,21 @@ export const PLACES: Place[] = [
     ambience: [
       { from: hm(7), to: hm(11), text: 'Rhythmic heavy-bag thuds and crisp padwork echo from the boxing floor.' },
       { from: hm(17), to: hm(21), text: 'Evening classes are humming — gis snapping on the tatami and gloves tapping in light sparring.' },
+    ],
+  },
+  {
+    id: RANGE_PLACE,
+    name: 'Depot Road Range',
+    district: 'eastfield',
+    kind: 'range',
+    viewpoint: 'exterior' as const,
+    tags: ['outdoors', 'shooting-range', 'guns-for-sale'],
+    public: true,
+    hours: daily(hm(10), hm(20)),
+    description: 'Paper targets in front of a high bank of earth, a row of benches, and a cabin where they lend, sell and write things down.',
+    ambience: [
+      { from: hm(10), to: hm(20), text: 'Somebody calls “clear”, and a moment later somebody else calls it back.' },
+      { from: hm(17), to: hm(20), text: 'Single shots, a long way apart. Everyone here is taking their time.' },
     ],
   },
 ];

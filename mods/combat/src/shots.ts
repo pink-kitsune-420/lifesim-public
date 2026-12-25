@@ -15,6 +15,7 @@ import {
   footingOf,
   idOf,
   launcherOf,
+  onlookers,
   other,
   partnerOf,
   restedNow,
@@ -30,7 +31,8 @@ import {
   type Ending,
   type Side,
 } from './bout';
-import { chanceOf, resolveShot, SURVIVES, TOO_CLOSE } from './ranged';
+import { sendOff } from './quarrels';
+import { ammunitionOf, chanceOf, resolveShot, settled, SURVIVES, TOO_CLOSE, type Launcher } from './ranged';
 import { armsLeft, legsLeft } from './wounds';
 
 /** One on its way. */
@@ -71,8 +73,8 @@ export interface Situation {
   at?: { x: number; z: number; room: Id | null };
 }
 
-/** The chance of a shot landing if nothing is done about it, for showing beside the aim. */
-export function shotChance(game: Game, side: Side, aim: Stroke, s: Situation, draw = 1): number {
+/** The chance of a shot landing if nothing is done about it, for showing beside the aim. `rested`: seconds since the last one. */
+export function shotChance(game: Game, side: Side, aim: Stroke, s: Situation, draw = 1, rested = 1): number {
   const bout = boutOf(game.world);
   const launcher = bout && launcherOf(game, bout, side);
   if (!bout || !launcher) return 0;
@@ -82,12 +84,15 @@ export function shotChance(game: Game, side: Side, aim: Stroke, s: Situation, dr
     gap: s.gap,
     draw,
     skill: archery(game, bout, side),
-    steady: steadiness(game, bout, side, bout[side].breath, bout[side].dazed ?? 0),
+    steady: steadiness(game, bout, side, bout[side].breath, bout[side].dazed ?? 0) * settled(launcher, rested),
     light: lightFor(game, bout.who),
     moving: s.moving ?? 0,
     cover: s.cover ?? bout[other(side)].cover ?? 0,
   });
 }
+
+/** Bending a bow takes breath; pulling a trigger doesn't. */
+const spentFor = (launcher: Launcher, breath: number) => launcher.tires > 0 && breath < WINDED;
 
 /** Why someone can't shoot right now, or null. */
 export function shotTrouble(game: Game, side: Side, gap?: number): string | null {
@@ -96,21 +101,25 @@ export function shotTrouble(game: Game, side: Side, gap?: number): string | null
   if (!bout || !launcher) return 'Nothing to shoot with.';
   if (bout[side].ammo === 0) return 'Nothing left to shoot.';
   if ((gap ?? bout.gap ?? 0) < TOO_CLOSE) return 'Too close to shoot.';
-  if (!bout[side].loaded) return launcher.spans ? 'It has to be spanned first.' : 'Nothing on the string.';
-  if (bout[side].breath < WINDED) return 'No breath left to draw.';
+  if (!bout[side].loaded)
+    return launcher.holds ? 'Empty. It has to be loaded.' : launcher.spans ? 'It has to be spanned first.' : 'Nothing on the string.';
+  if (spentFor(launcher, bout[side].breath)) return 'No breath left to draw.';
   return null;
 }
 
-/** Let one go. Null when they can't. */
-export function loose(game: Game, by: Side, aim: Stroke, draw = 1, rested = 1): Shot | null {
+/** Let one go. Null when they can't. `rested`: seconds since the last blow of either's. `still`: since this one last shot. */
+export function loose(game: Game, by: Side, aim: Stroke, draw = 1, rested = 1, still = rested): Shot | null {
   const bout = boutOf(game.world);
   const launcher = bout && launcherOf(game, bout, by);
   if (!bout || !launcher || !STROKES.includes(aim) || !bout[by].loaded || bout[by].ammo === 0) return null;
   const { breath, dazed } = restedNow(game, bout, rested);
-  if (breath[by] < WINDED) return null;
-  const steady = steadiness(game, bout, by, breath[by], dazed[by]);
+  if (spentFor(launcher, breath[by])) return null;
+  const steady = steadiness(game, bout, by, breath[by], dazed[by]) * settled(launcher, still);
   const { ammo } = bout[by];
+  const mag = launcher.holds ? Math.max(0, (bout[by].mag ?? launcher.holds) - 1) : undefined;
   const who = idOf(bout, by);
+  // The first one is the one that empties the street.
+  const ran = launcher.loud && bout.real && !bout.heard ? onlookers(game, bout.place, bout.who, bout.foe) : null;
   if (ammo !== undefined && who === bout.who) game.give(who, launcher.ammo, -1);
   game.emit('combat.loose', {
     by,
@@ -118,9 +127,15 @@ export function loose(game: Game, by: Side, aim: Stroke, draw = 1, rested = 1): 
     breath: { ...breath, [by]: round1(Math.max(0, breath[by] - (launcher.spans ? 1 : launcher.tires))) } as Record<Side, number>,
     dazed: { you: round1(dazed.you), them: round1(dazed.them) },
     // The next arrow is on the string before anyone could do anything about it. A crossbow has to be spanned.
-    loaded: !launcher.spans,
+    loaded: mag === undefined ? !launcher.spans : mag > 0,
+    ...(mag === undefined ? {} : { mag }),
     ...(ammo === undefined ? {} : { ammo: ammo - 1 }),
+    ...(ran ? { heard: ran.map((c) => c.id) } : {}),
   });
+  if (ran?.length) {
+    for (const c of ran) sendOff(game, c.id, 90);
+    game.narrate(ran.length === 1 ? 'Somebody screams, and runs.' : 'Somebody screams. Then everyone is running.', 'warn');
+  }
   return { by, aim, draw: Math.max(0, Math.min(1, draw)), ammo: launcher.ammo, steady, weapon: bout[by].weapon };
 }
 
@@ -150,7 +165,7 @@ export function arrive(game: Game, shot: Shot, guard: Guard, timing: number, s: 
     worn: bout[to].worn.flatMap((a) => armourOf(game, a) ?? []),
     rolls: [game.rng.next(), game.rng.next(), game.rng.next(), game.rng.next()],
   });
-  const good = !!bout.real && !weapon.practice && game.rng.next() < SURVIVES[out.outcome];
+  const good = !!bout.real && !weapon.practice && !ammunitionOf(game, shot.ammo)?.once && game.rng.next() < SURVIVES[out.outcome];
   const { breath, dazed } = restedNow(game, bout, 0);
   return deliver(game, bout, out, {
     by: shot.by,
@@ -167,8 +182,10 @@ export function arrive(game: Game, shot: Shot, guard: Guard, timing: number, s: 
 export function makeReady(game: Game, side: Side): boolean {
   const bout = boutOf(game.world);
   const launcher = bout && launcherOf(game, bout, side);
-  if (!bout || !launcher || bout[side].loaded || bout[side].ammo === 0) return false;
-  changeFighter(game, side, { breath: launcher.spans ? -launcher.tires : 0, loaded: true });
+  if (!bout || !launcher || bout[side].ammo === 0) return false;
+  const full = launcher.holds && Math.min(launcher.holds, bout[side].ammo ?? launcher.holds);
+  if (full ? bout[side].mag === full : bout[side].loaded) return false;
+  changeFighter(game, side, { breath: launcher.spans ? -launcher.tires : 0, loaded: true, ...(full ? { mag: full } : {}) });
   return true;
 }
 
@@ -194,8 +211,10 @@ export const theirAim = (skill: number, roll: number): Stroke =>
 
 // ---- A turn at a time
 
-/** Metres somebody covers in a turn. */
+/** Metres somebody covers in a turn, and how long one lasts for someone with something quick to shoot. */
 const RUN = 6;
+const TURN = 1.25;
+const volley = (l: Launcher) => (l.between ? Math.max(1, Math.min(2, Math.floor(TURN / l.between))) : 1);
 export const FIELD_MOVES: Record<string, string> = {
   load: 'Make ready',
   close: 'Close in',
@@ -213,8 +232,12 @@ export function moveTrouble(game: Game, move: string): string | null {
     if (launcher && gap >= TOO_CLOSE) return shotTrouble(game, 'you');
     return gap > ARMS_LENGTH ? 'Too far away.' : null;
   }
-  if (move === 'load')
-    return !launcher?.spans ? 'Nothing to make ready.' : bout.you.loaded ? 'It is ready.' : bout.you.ammo === 0 ? 'Nothing left to shoot.' : null;
+  if (move === 'load') {
+    if (!launcher?.spans && !launcher?.holds) return 'Nothing to make ready.';
+    if (bout.you.ammo === 0) return 'Nothing left to shoot.';
+    if (launcher.holds) return bout.you.mag === Math.min(launcher.holds, bout.you.ammo ?? launcher.holds) ? 'It is full.' : null;
+    return bout.you.loaded ? 'It is ready.' : null;
+  }
   if (move === 'close') return gap <= ARMS_LENGTH ? 'You are close enough.' : null;
   if (move === 'cover') return (bout.you.cover ?? 0) > 0 ? 'You are behind something.' : gap <= ARMS_LENGTH ? 'Not with them this close.' : null;
   return null;
@@ -239,18 +262,22 @@ export function fieldTurn(game: Game, move: string, tell: (b: Blow) => string, n
   let moving = 0;
   if (stroke) {
     const gap = now().gap ?? 0;
-    const g = alive ? theirCover(foeSkill, !!bout.them.shield, stroke, [game.rng.next(), game.rng.next()]) : { guard: 'none' as const, timing: 0 };
-    const shot = launcherOf(game, bout, 'you') && gap >= TOO_CLOSE ? loose(game, 'you', stroke) : null;
-    const b = shot
-      ? // Someone running at you is an easier mark than someone running across.
-        arrive(game, shot, g.guard, g.timing, { gap, moving: alive && !theyShoot ? 0.4 : 0.15 })
-      : strike(game, 'you', stroke, g.guard, g.timing, 1);
-    said.push(b ? tell(b) : 'You have no breath left for it.');
-    const end = over(b);
-    if (end) return end;
+    const launcher = gap >= TOO_CLOSE ? launcherOf(game, bout, 'you') : undefined;
+    // Something quick gets more than one off before anyone else has done anything.
+    for (let i = 0; i < (launcher ? volley(launcher) : 1) && (!i || now().you.loaded); i++) {
+      const g = alive ? theirCover(foeSkill, !!bout.them.shield, stroke, [game.rng.next(), game.rng.next()]) : { guard: 'none' as const, timing: 0 };
+      const shot = launcher ? loose(game, 'you', stroke, 1, i ? launcher.between : 1) : null;
+      const b = shot
+        ? // Someone running at you is an easier mark than someone running across.
+          arrive(game, shot, g.guard, g.timing, { gap, moving: alive && !theyShoot ? 0.4 : 0.15 })
+        : strike(game, 'you', stroke, g.guard, g.timing, 1);
+      said.push(b ? tell(b) : 'You have no breath left for it.');
+      const end = over(b);
+      if (end) return end;
+    }
   } else if (move === 'load') {
     makeReady(game, 'you');
-    said.push('You set your foot to it, haul the string back and lay a bolt in the groove.');
+    said.push(`You ${launcherOf(game, bout, 'you')?.loads?.you ?? 'set your foot to it, haul the string back and lay a bolt in the groove'}.`);
   } else if (move === 'close' || move === 'away') {
     const far = RUN * legs(you);
     moving = move === 'away' ? 0.8 : 0.5;
@@ -277,14 +304,19 @@ export function fieldTurn(game: Game, move: string, tell: (b: Blow) => string, n
   if (theyShoot) {
     if (!now().them.loaded) {
       makeReady(game, 'them');
-      said.push(`${name} bends to span the crossbow.`);
+      said.push(`${name} ${launcherOf(game, now(), 'them')?.loads?.them ?? 'bends to span the crossbow'}.`);
       return { said };
     }
     const guard: Guard = move === 'breathe' || move === 'away' || !now().you.shield ? 'step' : 'shield-high';
-    const shot = loose(game, 'them', theirAim(foeSkill, game.rng.next()), 1, rested);
-    const b = shot && arrive(game, shot, guard, reads ? 0.85 : 0.3, { gap, moving });
-    said.push(b ? tell(b) : `${name} is getting ${game.vars(foe).their} breath back.`);
-    return over(b) ?? { said };
+    const launcher = launcherOf(game, now(), 'them')!;
+    for (let i = 0; i < volley(launcher) && (!i || now().them.loaded); i++) {
+      const shot = loose(game, 'them', theirAim(foeSkill, game.rng.next()), 1, i ? launcher.between : rested);
+      const b = shot && arrive(game, shot, guard, reads ? 0.85 : 0.3, { gap, moving });
+      said.push(b ? tell(b) : `${name} is getting ${game.vars(foe).their} breath back.`);
+      const end = over(b);
+      if (end) return end;
+    }
+    return { said };
   }
   if (gap > ARMS_LENGTH) {
     const left = Math.max(1.6, gap - RUN * legs(foe));

@@ -367,11 +367,15 @@ export function sceneBackdrop(o: SceneOptions, why?: string) {
           const ref = styleRef(prefs);
           if (ref === 'loading') throw new Error('The style picture is still loading. Try again in a moment.');
           // Every place as it looks right now first, then the other times of day and weathers.
-          for (const sky of skies)
-            for (const band of bands)
-              for (const p of placesToPrepare(game))
-                if (!prefs.own[p.id])
-                  want(sceneRequest(game, p, band, sky, prefs.variant[p.id] ?? 0, o, ref, prefs.redo?.[momentKey(p.id, band, sky)]), false);
+          const places = placesToPrepare(game).filter((p) => !prefs.own[p.id]);
+          const all = skies.flatMap((sky) =>
+            bands.flatMap((band) =>
+              places.map((p) => sceneRequest(game, p, band, sky, prefs.variant[p.id] ?? 0, o, ref, prefs.redo?.[momentKey(p.id, band, sky)])),
+            ),
+          );
+          // Looked for together and queued in order, or whatever is quickest to look for would be drawn first.
+          const have = await Promise.all(all.map((req) => sceneStore.find(req)));
+          for (const [i, req] of all.entries()) if (!have[i]) sceneStore.request(req, o.source);
           return;
         }
         case 'stop':

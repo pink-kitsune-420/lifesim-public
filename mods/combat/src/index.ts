@@ -38,7 +38,7 @@ import { fallenOf, isDead, stepFallen } from './fallen';
 import { AMMUNITION, ammunitionOf, LAUNCHERS, RANGED_ITEMS, type Ammunition } from './ranged';
 import { FIELD_MOVES, fieldTurn, moveTrouble } from './shots';
 import { LIMB_NAMES, missing } from './limbs';
-import { ARCHERY, chosenStyle, FISTS, PARRIES, styles, STYLES, styleTrouble, type FightingStyle } from './styles';
+import { ARCHERY, chosenStyle, FISTS, PARRIES, styles, STYLES, stylesFor, styleTrouble, type FightingStyle } from './styles';
 import { registerViolence, violenceOf } from './violence';
 import { armsLeft, bind, bindAll, bleeding, bloodOf, legsLeft, registerWounds, stepBlood } from './wounds';
 
@@ -58,7 +58,10 @@ export * from './tricks';
 export * from './violence';
 export { armsLeft, bind, bindAll, bleeding, bloodLoss, bloodOf, isOpen, legsLeft, mend, setBlood, stepBlood, wound, woundId } from './wounds';
 
-export const foeName = (game: Game, foe: Id) => (foe === STRAW ? 'the straw man' : (game.world.characters[foe]?.name ?? 'your partner'));
+/** Practising where there is no straw: a figure printed on paper. */
+const onPaper = (game: Game) => !game.world.places[game.player.location]?.tags.includes('training');
+export const foeName = (game: Game, foe: Id) =>
+  foe === STRAW ? (onPaper(game) ? 'the target' : 'the straw man') : (game.world.characters[foe]?.name ?? 'your partner');
 
 const ZONES: Record<string, string> = {
   head: 'head',
@@ -115,10 +118,14 @@ function tellShot(game: Game, b: Blow, name: string, Name: string, zone: string,
   const it = ammunitionOf(game, b.shot!)?.label ?? 'shot';
   const The = `The ${it}`;
   const straw = name === foeName(game, STRAW);
+  const bullet = !!ammunitionOf(game, b.shot!)?.look.flash;
   if (b.by === 'you') {
-    if (straw) return b.outcome === 'missed' ? `${The} goes wide of the straw man.` : `Into its ${zone}, and straw flies.`;
+    if (straw) {
+      if (b.outcome === 'missed') return `${The} goes wide of ${name}.`;
+      return onPaper(game) ? `A hole in its ${zone}.` : `Into its ${zone}, and straw flies.`;
+    }
     if (b.outcome === 'missed') return b.guard === 'step' ? `${Name} is out of the way before it gets there.` : `${The} goes past ${name}.`;
-    if (b.outcome === 'blocked') return `${The} stands quivering in ${name}’s shield.`;
+    if (b.outcome === 'blocked') return bullet ? `${The} is stopped by ${name}’s shield.` : `${The} stands quivering in ${name}’s shield.`;
     if (!real) return `${The} thumps into ${name}’s ${zone}.`;
     return b.severity
       ? `${The} takes ${name} ${b.severity > 1 ? 'deep ' : ''}in the ${zone}.`
@@ -134,7 +141,12 @@ function tellShot(game: Game, b: Blow, name: string, Name: string, zone: string,
 export function partnersHere(game: Game, who: Id): { id: Id; label: string; reason: string | null }[] {
   const here = game.char(who).location;
   const place = game.world.places[here];
-  if (!place?.tags.includes('training')) return [];
+  if (!place?.tags.includes('training')) {
+    // Somewhere that lends only one kind of thing: there is a target, and nobody faces anybody.
+    const lent = styles(game).filter((s) => s.grounds && place?.tags.includes(s.grounds));
+    const barred = lent.map((s) => s.barred?.(game) ?? null);
+    return lent.length ? [{ id: STRAW, label: 'Practise on the target', reason: barred.every(Boolean) ? barred[0]! : null }] : [];
+  }
   const people = game.presentAt(here, who).filter((c) => partnerOf(game, c.id) && !foeOf(game, c.id) && c.age >= 18);
   return [
     ...people.map((c) => ({
@@ -165,7 +177,7 @@ export function startBout(game: Game, who: Id, foe: Id): Bout {
   if (foe !== STRAW && !game.rel(who, foe).flags.knowsName) game.setRelFlag(who, foe, 'knowsName', true);
   game.narrate(
     foe === STRAW
-      ? `You take a ${weaponOf(game, bout.you.weapon)?.label.toLowerCase() ?? 'wooden sword'} from the rack. The straw man waits with great patience.`
+      ? `You take a ${weaponOf(game, bout.you.weapon)?.label.toLowerCase() ?? 'wooden sword'} from the rack. ${cap(foeName(game, STRAW))} waits with great patience.`
       : `${weaponOf(game, bout.you.weapon)?.label ?? 'Weapons'} from the rack, first to ${bout.to}. ${says ?? `${foeName(game, foe)} nods.`}`,
     'info',
   );
@@ -186,7 +198,7 @@ export function finishBout(game: Game, winner: Side | null, ending?: Ending): vo
   else
     game.narrate(
       bout.foe === STRAW
-        ? `You put the ${weaponOf(game, bout.you.weapon)?.label.toLowerCase() ?? 'sword'} back. The straw man has learned nothing.`
+        ? `You put the ${weaponOf(game, bout.you.weapon)?.label.toLowerCase() ?? 'sword'} back. ${cap(foeName(game, STRAW))} has learned nothing.`
         : `You leave it at ${score}.`,
       'info',
     );
@@ -216,7 +228,7 @@ export function startFight(game: Game, who: Id, foe: Id): Bout {
 
 function finishReal(game: Game, bout: Bout, winner: Side | null, ending: Ending | undefined): void {
   const { who, foe } = bout;
-  const saw = bout.quarrel ? onlookers(game, bout.place, who, foe).map((c) => c.id) : [];
+  const saw = bout.quarrel ? [...new Set([...(bout.heard ?? []), ...onlookers(game, bout.place, who, foe).map((c) => c.id)])] : [];
   /** With someone who doesn't live by it, it isn't over when it is over. */
   const after = () => bout.quarrel && !isDead(game.char(who)) && afterQuarrel(game, bout, winner, ending, saw);
   const name = foeName(game, foe);
@@ -389,7 +401,7 @@ export const combat: ModDefinition = {
         else delete world.flags.bout;
       },
     });
-    api.event<{ side: Side; breath: number; dazed: number; ward: number; loaded?: boolean; cover?: number }>({
+    api.event<{ side: Side; breath: number; dazed: number; ward: number; loaded?: boolean; mag?: number; cover?: number }>({
       id: 'combat.fighter',
       noise: true,
       reduce(world, { side, ...d }) {
@@ -397,15 +409,27 @@ export const combat: ModDefinition = {
         if (b) world.flags.bout = { ...b, [side]: { ...b[side], ...d } } as never;
       },
     });
-    api.event<{ by: Side; breath: Record<Side, number>; dazed: Record<Side, number>; loaded: boolean; ammo?: number }>({
+    api.event<{ by: Side; breath: Record<Side, number>; dazed: Record<Side, number>; loaded: boolean; mag?: number; ammo?: number; heard?: Id[] }>({
       id: 'combat.loose',
       noise: true,
       reduce(world, d) {
         const b = boutOf(world);
         if (!b) return;
         const now = (s: Side) => ({ ...b[s], breath: d.breath[s], dazed: d.dazed[s] });
-        const shooter = { ...now(d.by), loaded: d.loaded, ...(d.ammo === undefined ? {} : { ammo: d.ammo }) };
-        world.flags.bout = { ...b, you: now('you'), them: now('them'), [d.by]: shooter, shots: (b.shots ?? 0) + (d.by === 'you' ? 1 : 0) } as never;
+        const shooter = {
+          ...now(d.by),
+          loaded: d.loaded,
+          ...(d.ammo === undefined ? {} : { ammo: d.ammo }),
+          ...(d.mag === undefined ? {} : { mag: d.mag }),
+        };
+        world.flags.bout = {
+          ...b,
+          you: now('you'),
+          them: now('them'),
+          [d.by]: shooter,
+          shots: (b.shots ?? 0) + (d.by === 'you' ? 1 : 0),
+          ...(d.heard ? { heard: d.heard } : {}),
+        } as never;
       },
     });
     api.event<{ gap: number | null }>({
@@ -554,7 +578,7 @@ export const combat: ModDefinition = {
         (armed(ctx) || partnersHere(ctx.game, ctx.actor.id).length > 0 || foesHere(ctx.game, ctx.actor.id).length > 0),
       variants(ctx) {
         const now = chosenStyle(ctx.game, ctx.actor.id).id;
-        return styles(ctx.game).map((s) => ({ key: s.id, label: s.id === now ? `${s.label} (yours now)` : s.label }));
+        return stylesFor(ctx.game, ctx.actor.id).map((s) => ({ key: s.id, label: s.id === now ? `${s.label} (yours now)` : s.label }));
       },
       available(ctx) {
         const s = styles(ctx.game).find((x) => x.id === ctx.variant!.key);
