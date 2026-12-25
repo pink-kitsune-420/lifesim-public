@@ -181,6 +181,25 @@ describe('infection', () => {
     same(g);
   });
 
+  it('lets you wake up somewhere else than beside the one who knocked you out', () => {
+    for (let seed = 1; seed <= 6; seed++) {
+      const g = start({}, seed);
+      const who = adults(g)[0]!.id;
+      const here = placeWith(g, 'clinic');
+      go(g, g.player.id, here);
+      go(g, who, here);
+      turn(g, who, GRAVE_FEVER);
+      startFight(g, g.player.id, who);
+      // Too tired to stop anything.
+      for (let i = 0; i < 200 && boutOf(g.world); i++) exchange(g, 'high');
+      if (g.log.some((e) => e.type === 'narrate' && /Was beaten|splitting/.test((e.data as { text: string }).text))) {
+        expect(g.player.location).not.toBe(here);
+        return;
+      }
+    }
+    throw new Error('nobody was knocked out');
+  });
+
   it('gets in with their teeth, and never through a coat of mail that held', () => {
     let bitten = 0;
     let fights = 0;

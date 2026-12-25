@@ -1,0 +1,19 @@
+{
+  "name": "@lifesim/mod-factions",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "dependencies": {
+    "@lifesim/engine": "*",
+    "@lifesim/mod-combat": "*",
+    "@lifesim/mod-core-life": "*",
+    "@lifesim/mod-social": "*"
+  },
+  "license": "Apache-2.0",
+  "scripts": {
+    "test": "vitest run test"
+  }
+}

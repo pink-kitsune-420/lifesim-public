@@ -31,6 +31,8 @@ import { boardFromPack, startBoard, type ChessSet, type BoardPack, type BoardRul
 
 import { readScene, registerScene, type ScenePack } from './pack-scenes';
 import { readPackCatalog, registerPackCatalog, type PackCatalog } from './pack-catalog';
+import { readPackFactions, registerPackFactions } from './pack-factions';
+import type { FactionDef } from '@lifesim/mod-factions';
 import { readPackMaking, registerPackMaking, type PackMaking } from './pack-making';
 import { GRAVE_FEVER, turnedFlags } from '@lifesim/mod-infection';
 export const PACK_FORMAT = 'lifesim-pack';
@@ -91,6 +93,8 @@ export interface Pack {
   catalog: PackCatalog;
   /** What can be made at a bench, and what comes apart. */
   making: PackMaking;
+  /** Groups people belong to. */
+  factions: FactionDef[];
   /** Grave fever is about from the first day (see the infection mod). */
   outbreak: boolean;
 }
@@ -541,6 +545,13 @@ export function packToMod(json: unknown, settings: readonly string[] = []): Pack
     err,
   );
   if (making.recipes.length || making.salvage.length) requires.crafting ??= '^0.1.0';
+  const factions = readPackFactions(
+    list(json.factions, 'factions', err),
+    ownId,
+    { prefix, places: new Set(places.map((p) => p.id)), people: new Set(people.map((p) => p.id)) },
+    err,
+  );
+  if (factions.length) requires.factions ??= '^0.1.0';
   if (json.outbreak !== undefined && typeof json.outbreak !== 'boolean') err('outbreak', 'must be true or false');
   const outbreak = json.outbreak === true;
   if (people.some((p) => p.lost !== undefined) && !outbreak) err('people', '"lost" needs "outbreak": true');
@@ -573,6 +584,7 @@ export function packToMod(json: unknown, settings: readonly string[] = []): Pack
     jobs,
     catalog,
     making,
+    factions,
     outbreak,
   };
   return { ok: true, pack, mod: modOf(pack) };
@@ -650,6 +662,7 @@ function modOf(pack: Pack): ModDefinition {
       for (const item of pack.items) api.item(item);
       registerPackCatalog(api, pack.catalog);
       registerPackMaking(api, pack.making);
+      registerPackFactions(api, pack.factions);
       for (const entry of pack.lore) api.registry<LoreEntry>('lore').add(entry);
       for (const [id, lines] of Object.entries(pack.texts)) api.text(id, lines);
       if (pack.jobs.length) {

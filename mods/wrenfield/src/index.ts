@@ -1,6 +1,8 @@
 // Wrenfield: a small town eleven weeks after an outbreak, built only from mods. One walled street with eight people on
 // it, and round that a town to go through for what they need. The infection, crafting and scavenging mods do the
 // work; this says who is here, what is where and how it sounds. Without the infection mod it is only a ruined town.
+import type { FactionDef } from '@lifesim/mod-factions';
+import { GROUPS } from './groups';
 import {
   hm,
   money,
@@ -294,6 +296,7 @@ export const wrenfield: ModDefinition = {
     'A small town eleven weeks after an outbreak: one walled street, eight survivors, and ruined shops, flats and a hospital to search. Some of the lost can be brought home.',
   requires: { 'core-life': '^0.3.2', social: '^0.2.0', work: '^0.1.0', combat: '^0.2.0' },
   optional: {
+    factions: '^0.1.0',
     activities: '^1.0.0',
     animals: '^0.1.0',
     farming: '^0.1.0',
@@ -311,6 +314,7 @@ export const wrenfield: ModDefinition = {
   tags: ['setting', 'post-apocalyptic', 'small-town', 'survival'],
   setup(api) {
     if (api.isLoaded('scenes')) api.registry<ArtBible>('art-bibles').add(ART_BIBLE);
+    if (api.isLoaded('factions')) for (const f of GROUPS) api.registry<FactionDef>('factions').add(f);
     for (const p of SPARRING) api.registry<SparringPartner>('sparring-partners').add(p);
     if (api.isLoaded('animals')) for (const a of ANIMALS) api.registry<AnimalSeed>('animal-seeds').add(a);
     if (api.isLoaded('farming')) {

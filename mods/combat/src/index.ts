@@ -283,6 +283,7 @@ function finishReal(game: Game, bout: Bout, winner: Side | null, ending: Ending 
       game.narrate(`There is a purse of ${money(def.purse)}, most of it other people’s.`, 'info');
     }
     if (def) leaveAlone(game, who, foe, 14);
+    if (def && !bout.quarrel) game.emit('combat.bested', { who, foe, dead: ending === 'dead', place: bout.place });
     game.remember(who, [foe], ending === 'dead' ? `Killed ${name} in a fight.` : `Beat ${name} in a fight, in earnest.`, {
       kind: 'life',
       salience: ending === 'dead' ? 10 : 7,
@@ -290,11 +291,14 @@ function finishReal(game: Game, bout: Bout, winner: Side | null, ending: Ending 
     return void after();
   }
   // You come round somewhere kinder, with less in your purse.
-  // Someone you know doesn't go through your pockets.
-  const taken = def && game.content.stats.has(MONEY) ? Math.floor(Math.min(game.stat(who, MONEY) * 0.4, Math.max(40, def.purse * 3))) : 0;
+  // Someone you know doesn't go through your pockets, and neither does someone who only wants you.
+  const taken =
+    def && !def.relentless && game.content.stats.has(MONEY) ? Math.floor(Math.min(game.stat(who, MONEY) * 0.4, Math.max(40, def.purse * 3))) : 0;
   if (taken > 0) game.addStats(who, { [MONEY]: -taken });
   bindAll(game, who);
-  const care = Object.values(game.world.places).find((p) => p.tags.includes('clinic') && !p.hidden);
+  // Not beside someone who would only start again, though.
+  const unsafe = (id: Id) => !!def?.relentless && (id === bout.place || id === game.char(foe).location);
+  const care = Object.values(game.world.places).find((p) => p.tags.includes('clinic') && !p.hidden && !unsafe(p.id));
   const to = care?.id ?? game.char(who).homeId;
   if (to) game.emit('move', { who, to });
   game.advance(90);
@@ -512,6 +516,8 @@ export const combat: ModDefinition = {
     kept<Brawl>('brawl', 'brawl');
     // Only for others to hear of: what it changed is in events of its own.
     api.event<Fought>({ id: 'combat.fought', reduce() {} });
+    /** Someone who lives by it was beaten, or killed, in earnest. */
+    api.event<{ who: Id; foe: Id; dead: boolean; place: Id }>({ id: 'combat.bested', reduce() {} });
     api.on('move', (ev, game) => {
       const { who } = ev.data as { who: Id };
       const s = standoffOf(game.world);

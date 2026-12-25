@@ -112,7 +112,8 @@ describe('dates and hang-outs as scenes', () => {
   it('a tease is all or nothing', () => {
     const seen = new Set<string>();
     for (let seed = 1; seed <= 30; seed++) {
-      const g = withMara('hang-out', seed);
+      // Someone who isn’t sure of you yet, so that it can go either way.
+      const g = withMara('hang-out', seed, false, -60);
       pick(g, 'Just sit and talk');
       pick(g, 'Tease her about it');
       seen.add(outcome(g));

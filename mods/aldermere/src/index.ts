@@ -1,6 +1,8 @@
 // Aldermere: a grounded medieval setting, built only from mods. A walled market town with a castle above it and a
 // village beside it. It uses the same actions as the modern settings through place tags, says a few of them in older
 // words, and leaves out the mods that belong to another century.
+import type { FactionDef } from '@lifesim/mod-factions';
+import { GROUPS } from './groups';
 import {
   hm,
   money,
@@ -242,12 +244,22 @@ export const aldermere: ModDefinition = {
   description:
     'A walled medieval market town, its castle and the village beside it: nine residents, two outlaws, four jobs and a thatched cottage. Little magic.',
   requires: { 'core-life': '^0.3.2', social: '^0.2.0', work: '^0.1.0' },
-  optional: { animals: '^0.1.0', farming: '^0.1.0', combat: '^0.2.0', magic: '^0.1.0', weather: '^0.2.0', health: '^0.1.0', scenes: '^0.1.0' },
+  optional: {
+    factions: '^0.1.0',
+    animals: '^0.1.0',
+    farming: '^0.1.0',
+    combat: '^0.2.0',
+    magic: '^0.1.0',
+    weather: '^0.2.0',
+    health: '^0.1.0',
+    scenes: '^0.1.0',
+  },
   // One world at a time, and nothing that needs a telephone, a bank or an engine.
   conflicts: ['city', 'town', 'phone', 'internet', 'bank', 'transport', 'drama', 'learning', 'firearms'],
   tags: ['setting', 'medieval', 'small-town', 'countryside'],
   setup(api) {
     if (api.isLoaded('scenes')) api.registry<ArtBible>('art-bibles').add(ART_BIBLE);
+    if (api.isLoaded('factions')) for (const f of GROUPS) api.registry<FactionDef>('factions').add(f);
     if (api.isLoaded('combat')) {
       for (const p of SPARRING) api.registry<SparringPartner>('sparring-partners').add(p);
       for (const f of OUTLAWS) api.registry<Foe>('foes').add(f);

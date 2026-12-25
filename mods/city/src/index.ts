@@ -12,6 +12,8 @@ import {
   type Sleep,
   pay,
 } from '@lifesim/mod-core-life';
+import type { FactionDef } from '@lifesim/mod-factions';
+import { GROUPS } from './groups';
 import { AXES, initialAgendas, moveIn, moveOut, type WantDef } from '@lifesim/mod-social';
 import type { JobDef, PayrollRule } from '@lifesim/mod-work';
 import type { VoiceSheet } from '@lifesim/mod-core-life';
@@ -280,6 +282,7 @@ export const city: ModDefinition = {
     'A realistic small city: four districts, twenty-two places to go, ten residents with routines, five direct-entry jobs and weekly rent.',
   requires: { 'core-life': '^0.3.0', social: '^0.2.0', work: '^0.1.0', home: '^0.1.0' },
   optional: {
+    factions: '^0.1.0',
     animals: '^0.1.0',
     farming: '^0.1.0',
     fishing: '^0.1.0',
@@ -294,6 +297,7 @@ export const city: ModDefinition = {
   setup(api) {
     // Each player has their own (see seats.ts).
     api.personal('rent', 'evictionNotice', 'flatmate', 'flatmateAd');
+    if (api.isLoaded('factions')) for (const f of GROUPS) api.registry<FactionDef>('factions').add(f);
     if (api.isLoaded('animals')) {
       const seeds = api.registry<AnimalSeed>('animal-seeds');
       seeds.add({ id: 'city.pepper', kind: 'dog', name: 'Pepper', coat: 'brown', home: 'riverside.homes', owner: 'greta', withOwner: true });

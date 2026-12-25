@@ -435,7 +435,7 @@ describe('Unified Full-Body Character Rig, Edition Add-On Gating & 3-Tier Cutsce
       'Accent: Shoulder freckles',
     );
     expect(directorPrefixFor(g, npc.id, g.player.id)).toContain('Custom 18+ consenting adult rule (bold).');
-    expect(resolveDialogueContext(g, npc.id, g.player.id).sceneNotes).toEqual(['Preference: gentle pacing']);
+    expect(resolveDialogueContext(g, npc.id, g.player.id).sceneNotes).toContain('Preference: gentle pacing');
 
     // Minor participant strictly blocked even when enabled
     const gMinor = Game.create(content, 'city.new-in-town', { seed: 409, player: { name: 'Kid', pronouns: 'they', age: 24 } });

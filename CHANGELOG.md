@@ -42,6 +42,14 @@ Each mod also carries its own semver in its definition; breaking data changes sh
   bite, and never give up. How fast it works, who can turn, how many it reaches, whether there is a cure at all and whether your own blood
   is resistant or immune are world settings. There is also ash cough, which
   hangs in closed rooms and which a mask keeps out.
+- **Groups.** Every world has some now: the castle guard, a guild, the chapel and the people in the spinney in Aldermere; the
+  Linden Street residents, Halden & Co., a union and a quiz team in Linden City; the Harbour Committee and the lifeboat crew in
+  Harrow Bay; the Row and its watch in Wrenfield. Help them and they think better of you, and so do their friends, while their
+  rivals think less. Join, rise, put yourself forward to lead and be voted in or not. Whoever leads can invite people, put them
+  out, make peace or enemies and spend the purse. You can also start a group of your own. Beating somebody up is remembered by
+  everyone they belong with. People know who they are with, and the AI does too. **Groups** in You shows where you stand, and
+  **Groups carry on without you** in World options decides whether they quarrel and change by themselves. Packs can bring groups
+  (`factions`), and worlds made in World Forge have their own.
 - **Wrenfield**, a new world: a small town eleven weeks after an outbreak. Eight people live on one walled street, with a gate at each
   end and beans growing in old bathtubs. The town outside is empty except for those who turned. Eat from the common stores and bring
   back what you find, keep people going, look for the notes that lead to a cure, and be in by dark. Ruined streets, dead cars, boarded
@@ -269,6 +277,7 @@ Each mod also carries its own semver in its definition; breaking data changes sh
 
 ### Fixed
 
+- Knocked out by one of the lost at the clinic, you no longer come round beside them, and they don't take your money.
 - Nobody mentions phones, traffic or television in worlds that have none, work sends word some other way there, and gossip about how you
   helped someone says your name.
 - You keep your stance in a fight when something else in the game changes; for a moment you used to drop it.

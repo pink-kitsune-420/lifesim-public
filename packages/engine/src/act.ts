@@ -202,7 +202,7 @@ const stripCount = (label: string) => label.replace(/ \(\d+\)$/, '');
 const STOP = new Set(
   `i i'm im me my mine a an the to some something for of in on at and or with go going get got have having do doing
   want wanna would like let's lets let maybe just please bit little quick quickly now then up out off it this that
-  there here try could can will should feel think need really kind sort`.split(/\s+/),
+  there here about try could can will should feel think need really kind sort`.split(/\s+/),
 );
 
 /** A rough stem, so "showers", "showering" and "shower" meet. */

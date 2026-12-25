@@ -8,6 +8,7 @@
   },
   "dependencies": {
     "@lifesim/engine": "*",
+    "@lifesim/mod-factions": "*",
     "@lifesim/mod-animals": "*",
     "@lifesim/mod-combat": "*",
     "@lifesim/mod-core-life": "*",

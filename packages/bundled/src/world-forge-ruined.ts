@@ -28,6 +28,7 @@ export function ruin(pack: Raw, world: { id: string; name: string }): void {
     infection: '^0.1.0',
     scavenging: '^0.1.0',
     crafting: '^0.1.0',
+    factions: '^0.1.0',
   };
   pack.conflicts = ['phone', 'internet', 'bank', 'transport'];
   pack.currencies = [
@@ -238,6 +239,31 @@ export function ruin(pack: Raw, world: { id: string; name: string }): void {
       homePlace: id('home'),
       startingMoney: 20,
       intro: 'They let you in last night and gave you a room. It is morning, and nobody has told you to leave.',
+    },
+  ];
+  pack.factions = [
+    {
+      id: id('fold'),
+      name: 'The Fold',
+      called: 'the Fold',
+      kind: 'council',
+      about: 'Everyone behind the wall. They talk things over at supper.',
+      colors: { main: '#c78a3b', trim: '#3b2e22' },
+      seat: id('hub'),
+      members: { [id('host')]: 'chair', [id('merchant')]: 'councillor', [id('scholar')]: 'member' },
+      purse: 20,
+      joins: 'open',
+      tasks: [
+        { id: 'pot', label: 'Peel, stir and wash up', minutes: 60, standing: 4, says: 'Everyone is fed. Nobody asks what was in it.' },
+        {
+          id: 'tins',
+          label: 'Bring something for the pot',
+          minutes: 15,
+          needs: { tag: 'ration', label: 'food that keeps' },
+          standing: 7,
+          says: 'Dunya writes it down, looks at the page, and underlines it.',
+        },
+      ],
     },
   ];
   // One thing everyone here learns to make, to show how a pack adds its own.
