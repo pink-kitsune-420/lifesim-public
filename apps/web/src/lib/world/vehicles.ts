@@ -1,4 +1,4 @@
-import type { WorldKitId } from '@lifesim/bundled';
+import { SKIFF, type WorldKitId } from '@lifesim/bundled';
 import type { Game } from '@lifesim/engine';
 import { aircraftDeck } from './aircraft-parts';
 import { boatDeck, buildBoat, THWART } from './boat-parts';
@@ -41,6 +41,8 @@ export interface RideSpec {
   air?: Flies;
   /** What sticks out on both sides, low enough to walk into: how far across, how deep, and how far forward its middle is. */
   wings?: { w: number; d: number; z: number };
+  /** It keeps its own air in. */
+  sealed?: true;
 }
 
 /** How high the hips are above the feet of someone standing. */
@@ -115,6 +117,25 @@ const PLANE: RideSpec = {
   deck: aircraftDeck('plane'),
 };
 
+const SKIFF_RIDE: RideSpec = {
+  mode: SKIFF,
+  label: 'Hired skiff',
+  prop: null,
+  w: 2.6,
+  d: 6,
+  topSpeed: 27,
+  easy: 15,
+  accel: 7,
+  brake: 9,
+  turn: 1.3,
+  radius: 1.9,
+  seatY: 0,
+  air: { kind: 'skiff', climb: 6.5, lift: 0, ceiling: 55 },
+  wings: { w: 5, d: 3.4, z: -1.25 },
+  deck: aircraftDeck('skiff'),
+  sealed: true,
+};
+
 export const RIDES: Readonly<Record<string, RideSpec>> = {
   car: { mode: 'car', label: 'Car', prop: 'car', w: 1.8, d: 4, topSpeed: 15, accel: 6, brake: 13, turn: 1.5, radius: 1.05, seatY: null },
   bike: { mode: 'bike', label: 'Bike', prop: 'bike', w: 0.55, d: 1.7, topSpeed: 6, accel: 3.2, brake: 8, turn: 2.4, radius: 0.45, seatY: 0.36 },
@@ -166,6 +187,7 @@ export const RIDES: Readonly<Record<string, RideSpec>> = {
   helicopter: HELICOPTER,
   'hired-helicopter': { ...HELICOPTER, mode: 'hired-helicopter', label: 'Hired helicopter' },
   plane: PLANE,
+  [SKIFF]: SKIFF_RIDE,
   'hired-plane': { ...PLANE, mode: 'hired-plane', label: 'Hired light plane' },
   sail: {
     ...ROWING,

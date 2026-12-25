@@ -971,8 +971,9 @@ export function renderWorldChunkSvg(chunk: WorldMapChunk, opts: { structureOnly?
         return `<rect x="${lm.x - w / 2}" y="${lm.y - h / 2}" width="${w}" height="${h}" rx="2" fill="#70543a" stroke="#b08b63" stroke-width="1"/>`;
       }
       if (lm.kind === 'mooring' && lm.what === 'bay') return '';
-      if (lm.kind === 'mooring' && (lm.what === 'plane' || lm.what === 'helicopter')) {
-        const wings = lm.what === 'plane' ? 'M 3 -15 h 5 v 30 h -5 Z' : 'M -8 -8 l 16 16 M 8 -8 l -16 16';
+      if (lm.kind === 'mooring' && (lm.what === 'plane' || lm.what === 'helicopter' || lm.what === 'skiff')) {
+        const wings =
+          lm.what === 'skiff' ? 'M -10 -8 h 9 v 16 h -9 Z' : lm.what === 'plane' ? 'M 3 -15 h 5 v 30 h -5 Z' : 'M -8 -8 l 16 16 M 8 -8 l -16 16';
         return `<g transform="translate(${lm.x} ${lm.y}) rotate(${(1 - (lm.turns ?? 0)) * 90})" fill="#eef0ee" stroke="#eef0ee" stroke-width="1.6"><path d="M -14 -1.5 H 9 q 4 1.5 0 3 H -14 Z"/><path d="${wings}"/></g>`;
       }
       if (lm.kind === 'mooring' || lm.kind === 'ship') {

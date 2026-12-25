@@ -31,6 +31,8 @@ export interface WorldPosition {
   ride?: string;
   /** Up and about on its deck: where, from its middle, and facing which way. `x` and `z` above are where it is. */
   aboard?: { x: number; z: number; yaw: number };
+  /** Behind a hull that keeps the air in, their own or somebody else's. */
+  sealed?: true;
   /** How far above the ground: on a roof, or in the air when `flying`. */
   up?: number;
   flying?: boolean;

@@ -94,7 +94,7 @@ function markParts(fault: string, out: readonly [number, number, number]): PropP
   });
 }
 
-function drifterParts(what: Drifter['what']): PropPart[] {
+export function drifterParts(what: Drifter['what']): PropPart[] {
   const b = (x: number, y: number, z: number, w: number, h: number, d: number, c: string, glow = false): PropPart => ({
     s: 'box',
     x,
@@ -129,7 +129,7 @@ function drifterParts(what: Drifter['what']): PropPart[] {
   ];
 }
 
-const boundsOf = (parts: readonly PropPart[]) => ({
+export const boundsOf = (parts: readonly PropPart[]) => ({
   w: Math.max(...parts.map((p) => Math.abs(p.x) + p.w / 2)) * 2,
   d: Math.max(...parts.map((p) => Math.abs(p.z) + p.d / 2)) * 2,
   h: Math.max(...parts.map((p) => p.y + p.h)),

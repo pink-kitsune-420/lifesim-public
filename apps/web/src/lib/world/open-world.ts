@@ -1978,7 +1978,8 @@ export class OpenWorld implements ChunkStreamer {
       );
     }
     const ground = feet === undefined ? 0 : this.groundAt(x, z);
-    if (this.adrift(x, z, radius)) return true;
+    // The field that keeps the air in lets a ship through.
+    if (by !== 'craft' && this.adrift(x, z, radius)) return true;
     const inside = (b: WorldAABB) =>
       x > b.minX - radius &&
       x < b.maxX + radius &&
@@ -2000,7 +2001,7 @@ export class OpenWorld implements ChunkStreamer {
       return this.afloat.some(inside);
     }
     if (by === 'foot') return false;
-    return stopsIn(by, this.depthAt(x, z)) || (by !== 'air' && this.afloat.some(inside));
+    return stopsIn(by, this.depthAt(x, z)) || (by !== 'air' && by !== 'craft' && this.afloat.some(inside));
   }
 
   /** Whether a point in the air is inside the ground, a building or another solid thing. */

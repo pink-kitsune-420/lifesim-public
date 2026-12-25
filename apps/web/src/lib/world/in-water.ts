@@ -22,7 +22,7 @@ const DEEPEST = { lake: 7.5, river: 4 } as const;
 /**
  * How someone gets about: on dry land, wading only as far as they can stand, swimming, under the water, in a boat, in the air, or where there is no air.
  */
-export type GoingBy = 'foot' | 'wade' | 'swim' | 'dive' | 'boat' | 'air' | 'float';
+export type GoingBy = 'foot' | 'wade' | 'swim' | 'dive' | 'boat' | 'air' | 'craft' | 'float';
 
 /** Metres from a point to the nearest shore, over water; negative on land. */
 export function offShore(water: OutdoorChunk['water'], x: number, z: number): { gap: number; of: 'sea' | 'lake' | 'river' } {
@@ -63,7 +63,15 @@ function seaDepth(gap: number): number {
 
 /** Whether water this deep stops someone going `by`. */
 export const stopsIn = (by: GoingBy, depth: number): boolean =>
-  by === 'air' || by === 'swim' ? false : by === 'dive' ? depth < DIVER : by === 'boat' ? depth < DRAUGHT : by === 'wade' ? depth > WADE : depth > 0;
+  by === 'air' || by === 'craft' || by === 'swim'
+    ? false
+    : by === 'dive'
+      ? depth < DIVER
+      : by === 'boat'
+        ? depth < DRAUGHT
+        : by === 'wade'
+          ? depth > WADE
+          : depth > 0;
 
 /** Afloat: on the move, or keeping their head up in one place. */
 export const isSwimming = (a: { motion?: string }): boolean => a.motion === 'swimming' || a.motion === 'treading' || isUnder(a);

@@ -9,6 +9,9 @@ import { rideHeight, type OthersRide, type WorldActorState, type WorldController
 
 /** The room other players know this spot by. Streets are shared by everyone whose town is the same. */
 export function sharedRoomId(ctrl: WorldController): string {
+  // Out in space, those near another world are a long way off.
+  const { space } = ctrl;
+  if (space) return `space:${ctrl.getOpenWorld().townId}:${space.near}${space.until === undefined ? '' : `>${space.to}:${space.until}`}`;
   if (ctrl.isOutside) return `street:${ctrl.getOpenWorld().townId}`;
   // Where everyone lives in the same world, a kitchen is somebody's kitchen.
   return worldMultiplayer.life ? ctrl.getZone().zoneId : ctrl.getZone().room.id;
@@ -50,6 +53,12 @@ function follow(key: string, to: Followed, dt: number, now: number) {
 }
 const lost = new Map<string, OthersRide>();
 
+/** Which character flies what the player is a guest aboard of, where everyone lives in the same world. */
+export function pilotOf(ctrl: WorldController): string | null {
+  const host = ctrl.getRide()?.guestOf;
+  return (host && worldMultiplayer.life && worldMultiplayer.peers.get(host)?.who) || null;
+}
+
 /** What the other players here ride, moved on by one frame. */
 function ridesHere(ctrl: WorldController, dt: number, now: number): OthersRide[] {
   if (!ctrl.isOutside) return [];
@@ -65,9 +74,11 @@ function ridesHere(ctrl: WorldController, dt: number, now: number): OthersRide[]
     out.push(ride);
     if (open) lost.set(id, ride);
   };
+  // Whoever has taken us along is still with us, though they were told first where that is.
+  const host = pilotOf(ctrl) && ctrl.getRide()!.guestOf;
   const heard = new Set<string>();
   for (const p of worldMultiplayer.peers.values()) {
-    if (p.roomId !== here || !isStillHere(ctrl, p.who)) continue;
+    if ((p.roomId !== here && p.id !== host) || !isStillHere(ctrl, p.who)) continue;
     heard.add(p.id);
     if (p.hidden || !p.ride) lost.delete(p.id);
     else add(p.id, p.name, p.ride.mode, p.ride, true);

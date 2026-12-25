@@ -24,6 +24,7 @@ export const SHORT_OF_BREATH = 'short-of-breath';
 /** Whether somebody is out under the sky, rather than behind a door that keeps the air in. */
 function outOfDoors(world: World, who: Id): boolean {
   const place = world.places[world.characters[who]?.location ?? ''];
+  if (worldPositionOf(world, who)?.sealed) return false;
   if (who === world.playerId && worldPositionOf(world)?.room === null) return true;
   return !!place && !place.rooms?.length;
 }

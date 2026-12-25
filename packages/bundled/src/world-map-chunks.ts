@@ -12,6 +12,7 @@ import { METRES_PER_UNIT, WORLD_CHUNK_SIZE } from './land';
 import { addMoorings, addSunken } from './waterside';
 import { ROAD_KINDS, roadWidth, type RoadKindId } from './roads';
 import { districtKitOf, isPlanned, settleDistrict, WORLD_KITS, type PlannedKit, type PlotSpace, type WorldKit, type WorldKitId } from './world-kits';
+import { OPEN_SPACE } from '@lifesim/mod-spacecraft';
 import { groundsOf, savedTownPlan, WILD_PLACE, type Ground, type GroundLand, type SavedPlot, type SavedTownPlan } from '@lifesim/mod-core-life';
 
 export { WORLD_CHUNK_SIZE };
@@ -144,7 +145,7 @@ export function visibleMapPlaces(world: World, currentPlaceId?: string): Place[]
   const curId = currentPlaceId ?? me?.location;
   return Object.values(world.places).filter((p) => {
     const isPlayerOwned = p.id === me?.homeId || owns(p, world.playerId) || p.id === curId;
-    if (p.tags.includes(WILD_PLACE)) return false;
+    if (p.tags.includes(WILD_PLACE) || p.id === OPEN_SPACE) return false;
     if (p.hidden && !isPlayerOwned) return false;
     if (p.tags.includes('private-npc') && !isPlayerOwned) return false;
     return true;
@@ -163,6 +164,11 @@ const groundOffset = (world: World, ground: Id | undefined): number =>
 /** The ground a tile is part of; null in a world that is all one piece. */
 export const groundOfTile = (world: World, cx: number): Ground | null =>
   Object.values(groundsOf(world))[Math.max(0, Math.round(cx / GROUND_SPAN))] ?? Object.values(groundsOf(world)).at(-1) ?? null;
+/** Whether a tile is a long way out from the ground it belongs to, on the way to where the next one lies. */
+export function farOut(world: World, cx: number): boolean {
+  const last = Object.keys(groundsOf(world)).length - 1;
+  return last > 0 && Math.abs(cx - Math.max(0, Math.min(last, Math.round(cx / GROUND_SPAN))) * GROUND_SPAN) > 12;
+}
 const tileKitOf = (world: World, cx: number): WorldKit | null =>
   WORLD_KITS[(groundOfTile(world, cx)?.kit ?? world.flags.worldKit) as WorldKitId] ?? null;
 const landOf = (world: World, cx: number): { land?: GroundLand } => {

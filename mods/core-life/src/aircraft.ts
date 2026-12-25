@@ -18,17 +18,19 @@ export const AIRCRAFT: Readonly<Record<string, string>> = {
   'hired-helicopter': 'Hired helicopter',
   plane: 'Light plane',
   'hired-plane': 'Hired light plane',
+  'hired-skiff': 'Hired skiff',
 };
 export const isAircraft = (mode: string): boolean => mode in AIRCRAFT;
 
-const fly = (game: Game, who: Id, m: number) =>
+/** What time at the controls does for somebody. */
+export const flyFor = (game: Game, who: Id, m: number) =>
   game.addStats(who, {
     [PILOTING]: (Math.max(1, 5 - game.stat(who, PILOTING) / 25) * m) / 60,
     'need.fun': (11 * m) / 60,
     'need.energy': (-4 * m) / 60,
   });
-/** Only ever flown in person, so never on a travel menu. */
-const aloft = { order: 41, minutes: (km: number) => Math.max(5, Math.round(km * 1.5)), available: () => false, tick: fly } as const;
+/** Only ever flown in person, so never on a travel menu: the start of a travel mode for one more. */
+export const aloft = { order: 41, minutes: (km: number) => Math.max(5, Math.round(km * 1.5)), available: () => false, tick: flyFor } as const;
 export const aircraftModes: readonly TravelMode[] = [
   { ...aloft, id: 'helicopter', label: AIRCRAFT.helicopter!, cost: (_g, _w, km) => 1.6 * km },
   { ...aloft, id: 'plane', label: AIRCRAFT.plane!, cost: (_g, _w, km) => 0.9 * km },
@@ -71,7 +73,7 @@ export function registerAircraft(api: ModApi): void {
       return ctx.game.stat(ctx.actor.id, MONEY) < FEE ? "You can't afford a lesson." : true;
     },
     minutes: 45,
-    tick: (ctx, m) => fly(ctx.game, ctx.actor.id, m * 1.4),
+    tick: (ctx, m) => flyFor(ctx.game, ctx.actor.id, m * 1.4),
     perform(ctx) {
       const { game } = ctx;
       pay(game, ctx.actor.id, -FEE, { with: ctx.place.name, category: 'transport', note: 'Flying lesson' });

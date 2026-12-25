@@ -215,10 +215,79 @@ function plane(accent: string): Deck {
   }; // prettier-ignore
 }
 
+const LIT = '#7fe3ff';
+const lamp = (x: number, y: number, z: number, w: number, h: number, d: number, c: string): PropPart => ({ ...box(x, y, z, w, h, d, c), glow: true });
+
+/** A small ship: a room with an engine on each side of it. */
+function skiff(accent: string): Deck {
+  const hull: Hull = { y: 0.86, half: 1.2, front: 2.15, back: -2.3, ceiling: 2.0, posts: [-2.23, -1.1, 0.2, 2.08], accent };
+  const { y, half, front, back, ceiling } = hull;
+  const roof = y + ceiling;
+  const engine = (s: 1 | -1): Fixture =>
+    stand(y, s * 2.02, -1.25, 0.95, 3.6, 1.3, [
+      { ...block([[-0.46, -1.6], [-0.46, 1.0], [-0.24, 1.7], [0.24, 1.7], [0.46, 1.0], [0.46, -1.6]], 0, 0, 0.92, WHITE, 0.86) },
+      box(0, 0.3, 0.1, 0.98, 0.2, 2.2, accent),
+      box(0, 0.12, -1.66, 0.74, 0.68, 0.16, DARK),
+      lamp(0, 0.2, -1.76, 0.56, 0.52, 0.06, LIT),
+      // What holds it on, and the fin on top.
+      box(-s * 0.6, 0.24, 0, 0.5, 0.3, 1.5, METAL),
+      { s: 'rock', x: 0, y: 0.88, z: -0.85, w: 0.12, h: 0.8, d: 1.1, c: accent, taper: 0.55, lean: [0, -0.3], pts: wound([[0.06, -0.55], [0.06, 0.55], [-0.06, 0.55], [-0.06, -0.55]]) },
+    ], false, -0.1); // prettier-ignore
+  const rear = [-0.74, 0.74];
+  return {
+    y,
+    sides: [[back + 0.05, half], [front - 0.05, half * 0.94]],
+    helm: { x: -0.62, z: onChair(0, 1.05).z },
+    helmSits: true,
+    aisle: true,
+    seats: [onChair(0.62, 1.05), ...rear.map((x) => onChair(x, -0.75))],
+    hull: [
+      block([[-1.02, 2.1], [-1.2, 0.6], [-1.2, -2.0], [-0.95, -2.35], [0.95, -2.35], [1.2, -2.0], [1.2, 0.6], [1.02, 2.1]], y - 0.42, 0, 0.42, accent, 1.05),
+      box(0, y - 0.01, (front + back) / 2, half * 2, 0.012, front - back, FLOOR),
+      // Four feet.
+      ...[-1, 1].flatMap((s) => [1.35, -1.6].flatMap((z) => [box(s * 0.92, 0.1, z, 0.12, 0.42, 0.12, METAL), box(s * 0.98, 0, z, 0.42, 0.1, 0.5, DARK)])),
+      lamp(0, y - 0.46, -0.4, 0.7, 0.05, 0.7, LIT),
+    ],
+    fixtures: [
+      ...[-0.62, 0.62].map((x) => chair(y, x, 1.05, 0.52)),
+      ...rear.map((x) => chair(y, x, -0.75, 0.56)),
+      panel(y, front - 0.16, 1.8),
+      // A locker, with the kettle on it.
+      stand(y, 0.78, back + 0.42, 0.7, 0.5, 1.12, [
+        box(0, 0, 0, 0.7, 0.86, 0.46, METAL), box(0, 0.86, 0, 0.74, 0.05, 0.5, WHITE), box(-0.16, 0.4, 0.235, 0.2, 0.05, 0.02, DARK),
+        ball(0.1, 0.9, 0, 0.24, 0.2, 0.24, accent), box(0.1, 1.08, 0, 0.14, 0.03, 0.03, DARK),
+      ]), // prettier-ignore
+      stand(y, -0.78, back + 0.42, 0.7, 0.5, 1.7, [box(0, 0, 0, 0.7, 1.66, 0.46, shade(WHITE, -0.08)), box(0, 0.1, 0.235, 0.6, 1.4, 0.02, shade(accent, 0.2)), box(0.2, 0.8, 0.25, 0.04, 0.2, 0.03, DARK)]),
+      // The nose, below where they look out.
+      stand(y, 0, front + 0.6, 2.0, 1.2, 0.8, [
+        { ...block([[-1.08, -0.6], [-0.9, 0.2], [-0.42, 0.68], [0.42, 0.68], [0.9, 0.2], [1.08, -0.6]], -0.42, 0, 1.12, WHITE, 0.66, [0, -0.2]) },
+        box(0, -0.12, 0.62, 0.9, 0.16, 0.1, accent),
+        ...[-0.62, 0.62].map((x) => lamp(x, 0.02, 0.38, 0.2, 0.14, 0.16, '#fff0c4')),
+      ], false), // prettier-ignore
+      engine(-1),
+      engine(1),
+      stand(y, 0, back - 0.22, 1.5, 0.5, 1.1, [box(0, 0.1, 0, 1.3, 0.8, 0.36, DARK), lamp(0, 0.24, -0.2, 0.96, 0.5, 0.06, LIT)], false),
+    ],
+    cabin: cabinOf(
+      hull,
+      [
+        block([[-0.85, 1.5], [-1.0, -1.6], [1.0, -1.6], [0.85, 1.5]], roof + 0.09, 0, 0.26, WHITE, 0.82),
+        box(0, roof + 0.35, -0.3, 0.3, 0.05, 2.2, accent),
+        { s: 'cyl', x: 0.5, y: roof + 0.3, z: -1.0, w: 0.09, h: 0.34, d: 0.09, c: METAL }, { s: 'cyl', x: 0.5, y: roof + 0.62, z: -1.0, w: 0.56, h: 0.08, d: 0.56, c: WHITE, taper: 1.3 },
+        lamp(0, roof + 0.4, 0.7, 0.14, 0.1, 0.14, '#ff8a5a'),
+      ],
+      0.7,
+    ), // prettier-ignore
+    rotors: [],
+  }; // prettier-ignore
+}
+
 const decks = new Map<string, Deck>();
-export function aircraftDeck(kind: 'helicopter' | 'plane', accent = DEFAULT_PROP_COLORS.accent): Deck {
+/** What each comes in when nobody has painted it. */
+const usual = { helicopter: DEFAULT_PROP_COLORS.accent, plane: DEFAULT_PROP_COLORS.accent, skiff: '#e08a3c' };
+export function aircraftDeck(kind: 'helicopter' | 'plane' | 'skiff', accent = usual[kind]): Deck {
   const key = `${kind}:${accent}`;
   let deck = decks.get(key);
-  if (!deck) decks.set(key, (deck = kind === 'plane' ? plane(accent) : helicopter(accent)));
+  if (!deck) decks.set(key, (deck = { plane, helicopter, skiff }[kind](accent)));
   return deck;
 }

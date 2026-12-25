@@ -36,6 +36,11 @@ import {
   whyNoWayOut,
   drip,
   slipped,
+  bringBack,
+  comeDown,
+  goAlong,
+  leaveForSpace,
+  leftBehind,
 } from '@lifesim/bundled';
 import { AnglingState } from './angling.svelte';
 import { bedCare, bedWants, savedBed } from './growing';
@@ -46,6 +51,7 @@ import { ui } from '../ui.svelte';
 import { caveBehind, describeDoor, interactablesNear, type Interactable, ALL_BEDS } from './interactables';
 import { mountSpec, PUBLIC_BOAT, rideBlocked, rideSpecOf, type LooseThing } from './street-things';
 import { AirKeys } from './air-keys';
+import { pilotOf } from './company';
 import type { FxKind } from './fight-fx';
 import { FightState } from './fight.svelte';
 import { reachTo } from './surfaces';
@@ -117,7 +123,9 @@ export class StreetState {
   /** On the deck of somebody else's. */
   guest = $state(false);
   /** What they ride leaves the ground: which kind, and how high it is right now (null: it stands on the ground). */
-  craft = $state<'helicopter' | 'plane' | null>(null);
+  craft = $state<'helicopter' | 'plane' | 'skiff' | null>(null);
+  /** Out in open space in it, and whether it is flying itself somewhere. */
+  space = $state<'near' | 'course' | null>(null);
   altitude = $state<number | null>(null);
   speedKmh = $state(0);
   busy = $state(false);
@@ -205,14 +213,18 @@ export class StreetState {
     if (this.cruising !== ctrl.cruising) this.cruising = ctrl.cruising;
     const craft = ride?.spec.air?.kind ?? null;
     if (this.craft !== craft) this.craft = craft;
-    const altitude = ride?.state.y === undefined ? null : Math.max(0, Math.round(ride.state.y - ctrl.groundAt(ride.state.x, ride.state.z)));
+    const out = ctrl.space;
+    const space = out && ride ? (out.until === undefined ? 'near' : 'course') : null;
+    if (this.space !== space) this.space = space;
+    this.keepTogether(ctrl, game);
+    const altitude = out || ride?.state.y === undefined ? null : Math.max(0, Math.round(ride.state.y - ctrl.groundAt(ride.state.x, ride.state.z)));
     if (this.altitude !== altitude) {
       const landed = altitude === null || this.altitude === null;
       this.altitude = altitude;
       // Taking off and touching down are saved as they happen.
-      if (landed && craft && !ride?.guestOf) session.mutate((g) => recordWorldPosition(g));
+      if (landed && craft && !out && !ride?.guestOf) session.mutate((g) => recordWorldPosition(g));
     }
-    const kmh = ride ? Math.round(Math.abs(ride.state.speed) * 3.6) : 0;
+    const kmh = ride ? Math.round(Math.hypot(ride.state.speed, out ? (ride.state.slide ?? 0) : 0, out ? (ride.state.vy ?? 0) : 0) * 3.6) : 0;
     if (this.speedKmh !== kmh) this.speedKmh = kmh;
 
     if (!this.everything) this.updateAir(ctrl);
@@ -915,8 +927,54 @@ export class StreetState {
   }
 
   /** The wheel, or the way off. */
+  /** A guest goes where their pilot does; and nobody stays out there with nothing round them. */
+  private keepTogether(ctrl: WorldController, game: Game): void {
+    const pilot = pilotOf(ctrl);
+    const me = game.player.id;
+    if (pilot && game.world.characters[pilot] && leftBehind(game.world, me, pilot))
+      session.mutate((g) => {
+        goAlong(g, me, pilot);
+        ctrl.goAlong();
+        recordWorldPosition(g);
+      });
+    else if (ctrl.lostInSpace) session.mutate((g) => bringBack(g, g.player.id));
+  }
+  private toSpace(): void {
+    session.mutate((g) => {
+      const no = leaveForSpace(g, g.player.id);
+      if (no) this.notice = no;
+      else {
+        this.ctrl?.enterSpace();
+        recordWorldPosition(g);
+        this.notice = 'She keeps going the way she was going. Push the other way to stop, or hold still.';
+      }
+    });
+  }
+  private fromSpace(): void {
+    session.mutate((g) => {
+      const port = comeDown(g, g.player.id);
+      if (!port) return;
+      this.ctrl?.leaveSpace(port);
+      recordWorldPosition(g);
+      this.notice = `${port.label} is below you. Hold C to come down.`;
+    });
+  }
+  private async onCourse(key: string): Promise<void> {
+    if (this.busy || session.timedActivity) return;
+    this.busy = true;
+    try {
+      this.record();
+      const res = await session.perform(key);
+      if (!res.ok) this.notice = res.reason ?? 'That did not work.';
+    } finally {
+      this.busy = false;
+    }
+  }
   private onDeck(id: string, whose?: string): void {
     const { ctrl } = this;
+    if (id === 'deck:space') return this.toSpace();
+    if (id === 'deck:down') return this.fromSpace();
+    if (id === 'deck:wait' || id.startsWith('deck:course')) return void this.onCourse(whose!);
     if (whose) {
       if (ctrl?.joinRide(whose)) this.notice = 'You step aboard as a guest.';
       return;
@@ -927,17 +985,23 @@ export class StreetState {
       const kind = ctrl?.getRide()?.spec.air?.kind;
       this.notice = !kind
         ? 'You take the wheel: steer with the movement keys.'
-        : ctrl!.airborne
-          ? 'You have her. Space climbs, C sinks.'
-          : kind === 'plane'
-            ? 'Hold Space to run up and lift off. C brakes on the ground, and sinks in the air.'
-            : 'Hold Space to lift off, and C to come down.';
+        : ctrl!.space
+          ? 'You have her. Every push lasts until the next one; Shift holds her still.'
+          : ctrl!.airborne
+            ? 'You have her. Space climbs, C sinks.'
+            : kind === 'plane'
+              ? 'Hold Space to run up and lift off. C brakes on the ground, and sinks in the air.'
+              : 'Hold Space to lift off, and C to come down.';
     } else {
       ctrl?.leaveHelm();
       this.notice = ctrl?.cruising
-        ? 'She holds her course. Walk about as you like.'
+        ? ctrl.space
+          ? 'She drifts on. Walk about as you like.'
+          : 'She holds her course. Walk about as you like.'
         : ctrl?.airborne
-          ? 'She hovers where she is. Walk about as you like.'
+          ? ctrl.space
+            ? 'She keeps still. Walk about as you like.'
+            : 'She hovers where she is. Walk about as you like.'
           : ctrl?.getRide()?.spec.air
             ? 'You leave the controls.'
             : 'You let go of the wheel.';

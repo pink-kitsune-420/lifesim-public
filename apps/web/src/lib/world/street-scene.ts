@@ -219,7 +219,7 @@ export class StreetScene {
       const half = ride.spec.d / 2;
       const [ahead, behind] = [1, -1].map((k) => ground(x + Math.sin(yawRad) * half * k, z + Math.cos(yawRad) * half * k)) as [number, number];
       // People inside stand upright, so it leans only while they sit still.
-      const nose = y === undefined ? Math.atan2(behind - ahead, half * 2) : eye ? 0 : Math.max(-0.16, Math.min(0.16, -vy * 0.022 + (ride.spec.air?.kind === 'helicopter' ? speed * 0.007 : 0))); // prettier-ignore
+      const nose = y === undefined ? Math.atan2(behind - ahead, half * 2) : eye ? 0 : Math.max(-0.16, Math.min(0.16, -vy * 0.022 + (ride.spec.air && ride.spec.air.kind !== 'plane' ? speed * 0.007 : 0))); // prettier-ignore
       this.craft.place({ x, y: y ?? ground(x, z), z, yawRad }, nose, eye ? 0 : bank, spin, dt);
       return this.craft.look(eye);
     }

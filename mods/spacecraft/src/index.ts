@@ -1,21 +1,7 @@
 // Ships: homes that go somewhere. A ship is an ordinary place with rooms. Setting a course moves the whole of it, with
 // everyone aboard, to another piece of ground, and the time in between is spent living on it. Anyone without a ship
 // takes the shuttle. Which ships and ports there are is up to the setting.
-import {
-  fmtDay,
-  fmtClock,
-  fmtDuration,
-  money,
-  owns,
-  TICK,
-  type Character,
-  type Game,
-  type Id,
-  type ModApi,
-  type ModDefinition,
-  type Place,
-  type World,
-} from '@lifesim/engine';
+import { money, owns, TICK, type Character, type Game, type Id, type ModApi, type ModDefinition, type Place, type World } from '@lifesim/engine';
 import {
   airSupplyOf,
   badAirOf,
@@ -26,38 +12,35 @@ import {
   joined,
   MONEY,
   pay,
-  type Ground,
   type GroundSky,
   type Star,
 } from '@lifesim/mod-core-life';
-import { berthOf, choicesBetween, pathOf, planetAt, type Choices, type Flight } from './orbits';
+import { pathOf, planetAt, type Flight } from './orbits';
+import {
+  choicesOf,
+  driveOf,
+  flightMinutes,
+  flightTime,
+  fuelForBurns,
+  groundOfPort,
+  HOUR,
+  LONG,
+  portAt,
+  portsOf,
+  shipsOf,
+  tripsBetween,
+  when,
+  type PortDef,
+  type ShipDef,
+  type Trip,
+} from './ports';
+import { registerSkiffs, spaceOf } from './skiff';
 import { callIn, hullDrag, registerSpacewalk, weatherHull } from './spacewalk';
 
 export * from './orbits';
+export * from './ports';
+export * from './skiff';
 export * from './spacewalk';
-
-/** A place that can cross from one ground to another. Register with `api.registry<ShipDef>('ships')`. */
-export interface ShipDef {
-  /** The place it is. */
-  id: Id;
-  /** The district it is in while it is under way. */
-  passage: Id;
-  /** Tag of the room its course is set from. */
-  helm: string;
-  /** How fast it is, against an ordinary one; by real orbits, how much it can change its speed. */
-  speed?: number;
-}
-/** Where ships come down. Register with `api.registry<PortDef>('ports')`. */
-export interface PortDef {
-  id: Id;
-  label: string;
-  /** The district ships stand in. */
-  district: Id;
-  /** Where a passenger gets off the shuttle, and on. */
-  stop: Id;
-  /** What it is like to come in. */
-  arriving?: string;
-}
 
 export interface Voyage {
   ship: Id;
@@ -70,12 +53,7 @@ export interface Voyage {
   grounds?: [Id, Id];
 }
 const FLAG = 'voyages';
-const HOUR = 60;
-/** Fuel, in money, for an hour's flight. */
-const FUEL = 6;
 const FARE = 9;
-/** A flight long enough to be slept through. */
-const LONG = 12 * HOUR;
 const fareFor = (minutes: number) => FARE + (minutes >= LONG ? Math.round((minutes / 1440) * 6) : 0);
 
 /** Minutes until a ship is down: it lands on a tick of the clock. */
@@ -91,96 +69,12 @@ function wake(game: Game, who: Id): void {
   game.removeCondition(who, COLD_SLEEP);
   game.narrate('Four. You were counting to four. Your mouth tastes of pennies, and it is another day entirely.', 'scene');
 }
-/** Getting up and coming down again. */
-const LEAST = 90;
-
 const voyages = (world: World) => (world.flags[FLAG] as unknown as Record<Id, Voyage> | undefined) ?? {};
 /** The journey a ship is on, or null while it stands somewhere. */
 export const voyageOf = (world: World, ship: Id): Voyage | null => voyages(world)[ship] ?? null;
 
-const shipsOf = (game: Game) => game.content.customRegistry<ShipDef>('ships');
-const portsOf = (game: Game) => game.content.customRegistry<PortDef>('ports')?.all() ?? [];
-/** The port on the ground a place is on. */
-export function portAt(game: Game, place: Place): PortDef | null {
-  const ground = groundOfDistrict(game.world, place.district);
-  return (ground && portsOf(game).find((p) => groundOfDistrict(game.world, p.district)?.id === ground.id)) ?? null;
-}
-
-/** How ships get about: at the speed of a story, with time to live aboard, or by the paths real ones take. */
-export type Drive = 'lightspeed' | 'cruise' | 'orbits';
-const groundOfPort = (world: World, p: PortDef): Ground | null => groundOfDistrict(world, p.district);
-export function driveOf(game: Game): Drive {
-  // The map asks in every world, with or without this mod in it.
-  if (!game.content.worldOptions.has('spacecraft.travel')) return 'cruise';
-  const drive = game.option('spacecraft.travel');
-  if (drive === 'lightspeed') return drive;
-  // Real orbits need to be told where everything is. A life begun before that, or a setting that doesn't say, cruises.
-  return drive === 'orbits' && portsOf(game).every((p) => berthOf(game.world, groundOfPort(game.world, p))) ? 'orbits' : 'cruise';
-}
-/** Out of the harbour, one long blink, and in again. */
-const BLINK = 10;
-
-/** How long it takes from one port to another, in minutes; by real orbits, the cheapest way of leaving now. */
-export function flightMinutes(game: Game, from: PortDef, to: PortDef, speed = 1): number {
-  const drive = driveOf(game);
-  if (drive === 'lightspeed') return BLINK;
-  if (drive === 'orbits') return choicesOf(game, from, to, speed)?.now?.minutes ?? 0;
-  const at = (p: PortDef) => groundsOf(game.world)[game.world.districts[p.district]?.ground ?? '']?.at ?? { x: 0, y: 0 };
-  const [a, b] = [at(from), at(to)];
-  return Math.round((LEAST + (Math.hypot(a.x - b.x, a.y - b.y) * HOUR) / speed) / 5) * 5;
-}
-export const fuelFor = (minutes: number): number => Math.max(8, Math.round((minutes / HOUR) * FUEL));
-
-/** How much an ordinary ship can change its speed by before the tanks are dry, km/s. */
-const REACH = 30;
-/** How fast the engines throw things out of the back, km/s: the rocket equation is why hurrying costs so much. */
-const EXHAUST = 12;
-/** Fuel, in money, for a flight by real orbits. */
-export const fuelForBurns = (dv: number): number => Math.max(8, Math.round(26 * (Math.exp(dv / EXHAUST) - 1)));
 /** The same for a ship with its hull as it is now. */
 export const flightFuel = (game: Game, ship: Id, f: Flight): number => Math.round(fuelForBurns(f.dv) * hullDrag(game, ship));
-/** By real orbits: the ways of getting from one port to another, now and later. */
-export const choicesOf = (game: Game, from: PortDef, to: PortDef, speed = 1, at = game.world.time): Choices | null =>
-  choicesBetween(game.world, groundOfPort(game.world, from), groundOfPort(game.world, to), at, REACH * speed);
-
-/** How long a flight takes, in words. Hours are for an afternoon; past a day or two people count in days. */
-export const flightTime = (minutes: number): string => {
-  const [days, hours] = [Math.floor(minutes / 1440), Math.round((minutes % 1440) / HOUR)];
-  if (!days) return fmtDuration(minutes);
-  return `${days} ${days === 1 ? 'day' : 'days'}${hours ? ` ${hours}h` : ''}`;
-};
-const when = (t: number): string => `${fmtDay(t)}, ${fmtClock(t)}`;
-
-/** One thing that can be chosen at the helm. */
-interface Trip {
-  key: string;
-  from: PortDef;
-  to: PortDef;
-  minutes: number;
-  fuel: number;
-  fast?: true;
-  /** Why it can't be done now. */
-  not?: string;
-  /** A later departure that costs a good deal less. */
-  later?: Flight;
-}
-/** `drag` is how much more fuel than usual this ship takes. */
-function tripsBetween(game: Game, from: PortDef, to: PortDef, speed = 1, drag = 1): Trip[] {
-  if (driveOf(game) !== 'orbits') {
-    const minutes = flightMinutes(game, from, to, speed);
-    return [{ key: to.id, from, to, minutes, fuel: Math.round(fuelFor(minutes) * drag) }];
-  }
-  const all = choicesOf(game, from, to, speed);
-  const trip = (f: Flight) => ({ from, to, minutes: f.minutes, fuel: Math.round(fuelForBurns(f.dv) * drag) });
-  const best = all?.best && all.best.depart > game.world.time ? all.best : undefined;
-  if (!all?.now) {
-    const not = best ? `Out of reach from here until ${when(best.depart)}.` : 'No ship like this can reach it.';
-    return [{ key: to.id, from, to, minutes: 0, fuel: 0, not, later: best }];
-  }
-  const now = trip(all.now);
-  const later = best && fuelForBurns(best.dv) * drag <= now.fuel * 0.85 ? best : undefined;
-  return [{ key: to.id, ...now, later }, ...(all.fast ? [{ key: `${to.id}~fast`, ...trip(all.fast), fast: true as const }] : [])];
-}
 
 /** What a ship is waiting to leave for, and when. */
 export interface Departure {
@@ -195,22 +89,29 @@ export const departureOf = (world: World, ship: Id): Departure | null => plans(w
 type Globe = NonNullable<GroundSky['globes']>[number];
 /** Low enough to be seen from inside, through the windows over the helm. */
 const AHEAD = { way: 3.3, up: 0.17 };
-/** What hangs in the windows of a ship under way: where it came from getting smaller, and where it is going getting bigger. */
-export function sightsAboard(world: World): Globe[] | null {
-  const v = voyageOf(world, world.characters[world.playerId]?.location ?? '');
-  if (!v) return null;
+const round = (n: number) => Math.round(n * 1000) / 1000;
+const look = ({ color, ring }: Pick<Globe, 'color' | 'ring'>) => ({ color, ...(ring ? { ring } : {}) });
+/** The world somebody at a port on `ground` is at. A station can't be seen from far away, but the planet it goes round can. */
+function bodyAt(world: World, ground?: Id): { id: Id; near: boolean; color: string; ring?: string } | null {
   const grounds = groundsOf(world);
-  // A station can't be seen from far away, but the planet it goes round can.
-  const body = (port?: Id | null) => {
-    const ground = port ? grounds[port] : undefined;
-    const planet = typeof ground?.orbit?.around === 'string' ? grounds[ground.orbit.around] : ground;
-    return planet?.seen ? { id: planet.id, near: planet === ground, ...planet.seen } : null;
-  };
-  const [a, b] = [body(v.grounds?.[0]), body(v.grounds?.[1])];
+  const own = ground ? grounds[ground] : undefined;
+  const planet = typeof own?.orbit?.around === 'string' ? grounds[own.orbit.around] : own;
+  return planet?.seen ? { id: planet.id, near: planet === own, ...planet.seen } : null;
+}
+/** What hangs in the windows of whatever the player flies in: where it came from getting smaller, and where it is going getting bigger. */
+export function sightsAboard(world: World): Globe[] | null {
+  const space = spaceOf(world, world.playerId);
+  if (space && space.until === undefined) {
+    const body = bodyAt(world, space.over);
+    return body && [{ ...look(body), size: body.near ? 0.7 : 0.36, way: 3.3, up: body.near ? 0.06 : 0.2 }];
+  }
+  const v = voyageOf(world, world.characters[world.playerId]?.location ?? '');
+  const [from, to, start, until] = space
+    ? [space.over, space.toward, space.start!, space.until!]
+    : [v?.grounds?.[0], v?.grounds?.[1], v?.start ?? 0, v?.until ?? 0];
+  const [a, b] = [bodyAt(world, from), bodyAt(world, to)];
   if (!a || !b) return null;
-  const done = Math.max(0, Math.min(1, (world.time - v.start) / Math.max(1, v.until - v.start)));
-  const round = (n: number) => Math.round(n * 1000) / 1000;
-  const look = ({ color, ring }: typeof a) => ({ color, ...(ring ? { ring } : {}) });
+  const done = Math.max(0, Math.min(1, (world.time - start) / Math.max(1, until - start)));
   if (a.id === b.id) return [{ ...look(b), size: round(0.3 + 0.4 * (b.near ? done : 1 - done)), ...AHEAD }];
   const seen = (far: number) => round(0.42 / (1 + 40 * far));
   const sights = [
@@ -359,6 +260,7 @@ export const spacecraft: ModDefinition = {
       (world, ship) => voyageOf(world, ship)?.start,
       (game, place) => !!shipsOf(game)?.get(place),
     );
+    registerSkiffs(api);
     api.event<Voyage>({
       id: 'spacecraft.leave',
       reduce(world, d) {

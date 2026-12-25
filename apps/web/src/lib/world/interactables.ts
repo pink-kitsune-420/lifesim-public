@@ -17,6 +17,10 @@ import {
   swimOf,
   thingsToPutOn,
   roomsOfPlace,
+  flightTime,
+  portsOf,
+  spaceLeft,
+  spaceOf,
   STRAW,
   STREET,
   chosenStyle,
@@ -187,6 +191,59 @@ function besideIt(t: { x: number; z: number; w: number; d: number; yawRad: numbe
   return Math.hypot(Math.max(0, Math.abs(at.x) - t.w / 2), Math.max(0, Math.abs(at.z) - t.d / 2));
 }
 
+/** Up out of the air, down into it, or on to another world: what whoever flies a skiff can do from the controls. */
+function bySkiff(game: Game, ctrl: WorldController): Interactable[] {
+  const { x, z } = ctrl.getPlayer();
+  const base = { kind: 'deck' as const, blocked: null, x, z };
+  const { space } = ctrl;
+  if (!space)
+    return ctrl.canLeaveAir ? [{ ...base, id: 'deck:space', label: 'Open space', detail: 'Up out of the air', verb: 'Leave for space' }] : [];
+  if (space.until !== undefined) return [{ ...base, ...courseEnd(game) }];
+  const near = portsOf(game).find((p) => p.id === space.near);
+  return [
+    ...(near ? [{ ...base, id: 'deck:down', label: near.label, detail: 'Below you', verb: 'Come down' }] : []),
+    ...game.options(game.player.id, { action: 'spacecraft.skiff-course' }).map((o) => ({
+      ...base,
+      id: `deck:course:${o.variant}`,
+      label: portsOf(game).find((p) => p.id === o.variant)?.label ?? o.label,
+      detail: o.description,
+      verb: 'Set a course',
+      blocked: o.enabled ? null : (o.reason ?? 'Not now.'),
+      target: o.key,
+    })),
+  ];
+}
+const courseEnd = (game: Game) => {
+  const { to } = spaceOf(game.world, game.player.id)!;
+  return {
+    id: 'deck:wait',
+    label: portsOf(game).find((p) => p.id === to)?.label ?? 'On course',
+    detail: `${flightTime(spaceLeft(game.world, game.player.id))} to go`,
+    verb: 'Wait until you arrive',
+    target: 'spacecraft.skiff-wait||',
+  };
+};
+
+/** Out in open space, what is wrong with a hull and what has drifted by. */
+function drifting(game: Game, ctrl: WorldController, everything: boolean): Interactable[] {
+  const speed = ctrl.getRide()?.state.speed ?? 0;
+  return ctrl
+    .getOutThere()
+    .filter((t) => everything || t.far <= REACH_M)
+    .map((t) => ({
+      id: `adrift:${t.id}`,
+      kind: 'adrift' as const,
+      label: t.label,
+      detail: t.detail ?? (everything ? `${Math.round(t.far)} m off` : undefined),
+      verb: t.kind === 'mark' ? 'Mend' : 'Bring it in',
+      x: t.x,
+      z: t.z,
+      blocked: game.stat(game.player.id, 'need.energy') < 4 ? 'You’re too tired.' : Math.abs(speed) > 5 ? 'Slow down first.' : null,
+      target: t.kind === 'mark' ? `spacecraft.mend||${t.id}` : 'spacecraft.salvage||',
+      beside: [t.id],
+    }));
+}
+
 /** What there is to do on something with a deck: the wheel, somewhere to sit, the way off, a line over the side. */
 function onDeck(game: Game, ctrl: WorldController): Interactable[] {
   const me = ctrl.getPlayer();
@@ -194,7 +251,8 @@ function onDeck(game: Game, ctrl: WorldController): Interactable[] {
   const base = { kind: 'deck' as const, blocked: null };
   if (!on) {
     const { spec } = ctrl.getRide()!;
-    return [{ ...base, id: 'deck:leave', label: spec.label, verb: spec.air ? 'Leave the controls' : 'Let go of the wheel', x: me.x, z: me.z }];
+    const leave = { ...base, id: 'deck:leave', label: spec.label, verb: spec.air ? 'Leave the controls' : 'Let go of the wheel', x: me.x, z: me.z };
+    return spec.air?.kind === 'skiff' ? [...drifting(game, ctrl, false), leave, ...bySkiff(game, ctrl)] : [leave];
   }
   const { deck, ride, aboard } = on;
   const out: Interactable[] = [];
@@ -217,6 +275,7 @@ function onDeck(game: Game, ctrl: WorldController): Interactable[] {
       blocked: null,
       ...onDeckToWorld(ride.state, seat),
     });
+  if (ctrl.space?.until !== undefined && !ride.guestOf) out.push({ ...base, x: me.x, z: me.z, ...courseEnd(game) });
   if (ride.spec.air) {
     // Before the seats and the controls, or there would be no getting out for things to press.
     if (!ctrl.airborne && Math.abs(ride.state.speed) < 0.7 && !aboard.sits) out.push({ ...base, id: 'deck:ashore', label: 'The door', verb: 'Step out', x: me.x, z: me.z }); // prettier-ignore
@@ -267,23 +326,7 @@ function nearby(game: Game, ctrl: WorldController, everything: boolean): Interac
     // Everything else needs both hands free. A boat at rest leaves them so.
     if (ride?.spec.deck) return [...out, ...onDeck(game, ctrl)];
     if (ride) return ride.spec.by === 'boat' && Math.abs(ride.state.speed) < 0.7 ? [...out, ...fishingHere(game, ctrl, false)] : out;
-    // Out in open space, what is wrong with the hull and what has drifted by.
-    if (ctrl.weightless) {
-      for (const t of ctrl.getOutThere().filter((t) => everything || t.far <= REACH_M))
-        out.push({
-          id: `adrift:${t.id}`,
-          kind: 'adrift',
-          label: t.label,
-          detail: t.detail ?? (everything ? `${Math.round(t.far)} m off` : undefined),
-          verb: t.kind === 'mark' ? 'Mend' : 'Bring it in',
-          x: t.x,
-          z: t.z,
-          blocked: game.stat(game.player.id, 'need.energy') < 4 ? 'You’re too tired.' : null,
-          target: t.kind === 'mark' ? `spacecraft.mend||${t.id}` : 'spacecraft.salvage||',
-          beside: [t.id],
-        });
-      return out;
-    }
+    if (ctrl.weightless) return [...out, ...drifting(game, ctrl, everything)];
     // Under the water, only what is down there.
     if (ctrl.diving) {
       const lies = ctrl.getOpenWorld().sunkenNear(me.x, me.z, SEARCH_M);

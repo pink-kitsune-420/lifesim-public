@@ -2,10 +2,11 @@ import type { RideSpec, RideState } from './vehicles';
 
 // Aircraft. A helicopter goes up and down and stands still in the air; a plane needs a run to leave the ground, and has
 // to keep moving once it has. Neither is flown into anything: they lift over what is ahead of them, and only come down
-// where there is room.
+// where there is room. A skiff goes up like a helicopter; out of the air altogether it is another thing again, and goes
+// on the way it was going until something is done about it.
 
 export interface Flies {
-  kind: 'helicopter' | 'plane';
+  kind: 'helicopter' | 'plane' | 'skiff';
   /** Metres a second, up or down. */
   climb: number;
   /** The speed it takes to leave the ground and stay off it; 0 for what lifts itself. */
@@ -21,6 +22,8 @@ export interface Stick {
   hurry: boolean;
   /** Somebody is at the controls. */
   manned: boolean;
+  /** Stop, where nothing stops by itself. */
+  still?: boolean;
 }
 /** What there is below and around. */
 export interface Sky {
@@ -47,7 +50,7 @@ const toward = (at: number, to: number, by: number) => (at < to ? Math.min(to, a
 
 export function stepFlight(s: RideState, spec: RideSpec, stick: Stick, dt: number, sky: Sky): { state: RideState; notice?: string } {
   const air = spec.air!;
-  const heli = air.kind === 'helicopter';
+  const heli = air.kind !== 'plane';
   const cruise = spec.easy ?? spec.topSpeed;
   const push = Math.max(-1, Math.min(1, stick.throttle));
   const steer = Math.max(-1, Math.min(1, stick.steer));
@@ -120,4 +123,90 @@ export function stepFlight(s: RideState, spec: RideSpec, stick: Stick, dt: numbe
     y = ground + 0.02;
   }
   return { state: { ...state, y, vy }, ...(notice ? { notice } : {}) };
+}
+
+/** What there is to run into where there is no ground, and how far out it is worth going. */
+export interface Around {
+  /** The way out of whatever is touched there, and how far in it is; null in the clear. */
+  touch(x: number, y: number, z: number): { x: number; y: number; z: number; deep: number } | null;
+  middle: { x: number; z: number };
+  reach: number;
+  low: number;
+  high: number;
+}
+/** As slowly as it goes on with nobody at the controls, unless it is holding still. */
+const DRIFT = 3.5;
+
+/** One step where there is no air: a push lasts until there is another. `bump` is how hard it ran into something. */
+export function stepDrift(
+  s: RideState,
+  spec: RideSpec,
+  stick: Stick,
+  dt: number,
+  around: Around,
+): { state: RideState; notice?: string; bump?: number } {
+  const push = Math.max(-1, Math.min(1, stick.throttle));
+  const steer = Math.max(-1, Math.min(1, stick.steer));
+  const [s0, c0] = [Math.sin(s.yawRad), Math.cos(s.yawRad)];
+  const slide = s.slide ?? 0;
+  const v = { x: s0 * s.speed + c0 * slide, y: s.vy ?? 0, z: c0 * s.speed - s0 * slide };
+  const yawRad = s.yawRad - steer * spec.turn * dt;
+  const [sin, cos] = [Math.sin(yawRad), Math.cos(yawRad)];
+  const along = (by: number) => {
+    v.x += sin * by;
+    v.z += cos * by;
+  };
+  if (Math.abs(push) > 0.05) along(push * spec.accel * (push < 0 ? 0.7 : 1) * dt);
+  v.y += Math.max(-1, Math.min(1, stick.rise)) * spec.accel * 0.7 * dt;
+  const fast = Math.hypot(v.x, v.y, v.z);
+  const scale = (k: number) => {
+    v.x *= k;
+    v.y *= k;
+    v.z *= k;
+  };
+  if (stick.still) scale(fast > 0.02 ? Math.max(0, 1 - (spec.brake * dt) / fast) : 0);
+  else if (fast > spec.topSpeed) scale(spec.topSpeed / fast);
+  else if (!stick.manned && fast < DRIFT) along(spec.accel * 0.3 * dt);
+
+  let notice: string | undefined;
+  const at = { x: s.x + v.x * dt, y: (s.y ?? 0) + v.y * dt, z: s.z + v.z * dt };
+  if (at.y < around.low || at.y > around.high) {
+    at.y = Math.max(around.low, Math.min(around.high, at.y));
+    v.y = 0;
+  }
+  const [ox, oz] = [at.x - around.middle.x, at.z - around.middle.z];
+  const out = Math.hypot(ox, oz);
+  if (out > around.reach) {
+    const [nx, nz] = [ox / out, oz / out];
+    [at.x, at.z] = [around.middle.x + nx * around.reach, around.middle.z + nz * around.reach];
+    const off = v.x * nx + v.z * nz;
+    if (off > 0) {
+      v.x -= nx * off;
+      v.z -= nz * off;
+      if (stick.manned) notice = 'There is nothing further out that you could reach by hand. Set a course, or turn back.';
+    }
+  }
+  let bump: number | undefined;
+  const hit = around.touch(at.x, at.y, at.z);
+  if (hit) {
+    at.x += hit.x * hit.deep;
+    at.y += hit.y * hit.deep;
+    at.z += hit.z * hit.deep;
+    const into = v.x * hit.x + v.y * hit.y + v.z * hit.z;
+    if (into < 0) {
+      // Off again, a good deal slower.
+      bump = -into;
+      v.x -= hit.x * into * 1.35;
+      v.y -= hit.y * into * 1.35;
+      v.z -= hit.z * into * 1.35;
+    }
+  }
+  const leans = steer * 0.2;
+  const bank = (s.bank ?? 0) + (leans - (s.bank ?? 0)) * Math.min(1, dt * 2.6);
+  const [speed, aside] = [sin * v.x + cos * v.z, cos * v.x - sin * v.z];
+  return {
+    state: { ...at, yawRad, speed, slide: aside, vy: v.y, spin: 1, ...(Math.abs(bank) > 0.002 ? { bank } : {}) },
+    ...(notice ? { notice } : {}),
+    ...(bump === undefined ? {} : { bump }),
+  };
 }

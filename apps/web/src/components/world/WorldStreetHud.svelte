@@ -15,7 +15,7 @@
   let { street, notice = null, onUse }: { street: StreetState; notice?: string | null; onUse: (thing: Interactable) => void } = $props();
   // Room for three; putting something down stays on offer beside a table full of things.
   const top = $derived(street.reach.find((i) => i.kind === 'surface'));
-  const prompts = $derived(top ? [...street.reach.filter((i) => i !== top).slice(0, 2), top] : street.reach.slice(0, 3));
+  const prompts = $derived(top ? [...street.reach.filter((i) => i !== top).slice(0, 2), top] : street.reach.slice(0, street.space ? 5 : 3));
   /** The one X is for. */
   const holds = $derived(street.keyed('x') ? null : street.reach.find((i) => i.hold));
   const going = $derived(street.busy || !!session.timedActivity);
@@ -106,28 +106,37 @@
         <button type="button" onclick={() => street.goOutside()}>Go outside</button>
       {:else if street.riding}
         <span class="speed">
-          {street.riding} · {street.speedKmh} km/h{street.altitude === null ? '' : ` · ${street.altitude} m up`}
+          {street.riding} · {street.speedKmh} km/h{street.space
+            ? street.space === 'course'
+              ? ' · on course'
+              : ' · open space'
+            : ''}{street.altitude === null ? '' : ` · ${street.altitude} m up`}
         </span>
-        {#if street.craft && !street.aboard}
+        {#if street.craft && !street.aboard && street.space !== 'course'}
           <span class="pair">
             <button type="button" title="Hold to climb (Space)" {...held(1)}>Up</button>
             <button type="button" title="Hold to come down (C)" {...held(-1)}>Down</button>
+            {#if street.space}<button type="button" title="Hold to stop where you are (Shift)" {...steady}>Hold still</button>{/if}
           </span>
         {/if}
-        {#if street.aboard && !street.guest && (!street.craft || street.altitude !== null)}
+        {#if street.aboard && !street.guest && (!street.craft || street.altitude !== null || street.space === 'near')}
           <button type="button" onclick={() => street.setCruise(!street.cruising)}>
-            {street.craft
+            {street.space
               ? street.cruising
-                ? street.craft === 'plane'
-                  ? 'Circle here'
-                  : 'Hover here'
-                : 'Fly on'
-              : street.cruising
-                ? 'Stop her'
-                : 'Sail on'}
+                ? 'Hold still'
+                : 'Drift on'
+              : street.craft
+                ? street.cruising
+                  ? street.craft === 'plane'
+                    ? 'Circle here'
+                    : 'Hover here'
+                  : 'Fly on'
+                : street.cruising
+                  ? 'Stop her'
+                  : 'Sail on'}
           </button>
         {/if}
-        {#if street.altitude === null}
+        {#if street.altitude === null && !street.space}
           <button type="button" onclick={() => street.getOff()}>{street.afloat || street.craft ? 'Get out' : 'Get off'}</button>
         {/if}
       {:else}

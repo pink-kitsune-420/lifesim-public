@@ -16,6 +16,8 @@ import {
   type TravelMode,
 } from '@lifesim/mod-core-life';
 
+import { spaceOf } from './skiff';
+
 export const SUIT = 'vac-suit';
 export const SPACEWALK = 'spacewalk';
 /** Minutes of air in a full suit. */
@@ -107,6 +109,9 @@ export function drifterNear(world: World, ship: Id, start: number | undefined): 
     up: ((seed >>> 20) % 13) - 4,
   };
 }
+
+/** What is turning over near a port, high above it, for whoever goes out in a skiff today. */
+export const drifterOver = (world: World, port: Id): Drifter | null => drifterNear(world, `over ${port}`, Math.floor(world.time / 1440) * 1440);
 
 export interface Suited {
   /** What somebody breathes out there: "Vacuum suit". */
@@ -280,7 +285,11 @@ export function registerSpacewalk(
     const ground = groundAt(ctx.game.world, ctx.place.id);
     return !!ctx.actor.isPlayer && isShip(ctx.game, ctx.place.id) && !!ground?.adrift && ground.air === 'none';
   };
-  const drifter = (ctx: ActionCtx) => drifterNear(ctx.world, ctx.place.id, startOf(ctx.world, ctx.place.id));
+  const drifter = (ctx: ActionCtx) => {
+    const space = spaceOf(ctx.world, ctx.actor.id);
+    if (space) return space.until === undefined ? drifterOver(ctx.world, space.near) : null;
+    return drifterNear(ctx.world, ctx.place.id, startOf(ctx.world, ctx.place.id));
+  };
   const noGo = (ctx: ActionCtx, minutes: number): string | true => {
     const no = whyNoWayOut(ctx.game, ctx.actor.id, ctx.place.id);
     if (no) return no;
@@ -401,11 +410,11 @@ export function registerSpacewalk(
     label: 'Bring in what is drifting there',
     category: 'Travel',
     visible(ctx) {
-      const d = isOutThere(ctx.game, ctx.actor.id) ? drifter(ctx) : null;
+      const d = isOutThere(ctx.game, ctx.actor.id) || spaceOf(ctx.world, ctx.actor.id) ? drifter(ctx) : null;
       return !!d && !!worldPositionOf(ctx.world)?.beside?.includes(d.id);
     },
     minutes: 5,
-    tick: (ctx, m) => practice(ctx.game, ctx.actor.id, m),
+    tick: (ctx, m) => !spaceOf(ctx.world, ctx.actor.id) && practice(ctx.game, ctx.actor.id, m),
     perform(ctx) {
       const d = drifter(ctx);
       if (d) take(ctx.game, ctx.actor.id, d);

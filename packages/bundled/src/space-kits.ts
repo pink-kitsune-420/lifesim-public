@@ -21,6 +21,9 @@ const south = (road: RoadKindId, y: number, spans: BuildingRow['spans']): Buildi
 const thing = (what: string, x: number, y: number, turns = 0): ChunkLandmark => ({ id: `${what}-${x}-${y}`, kind: 'prop', what, x, y, turns });
 const pad = (x: number, y: number, w: number, h: number): ChunkLandmark => ({ id: `pad-${x}-${y}`, kind: 'paving', what: 'pad', x, y, w, h });
 
+/** One to hire, on the pad it goes up from. Between two there is room for a third to come down. */
+const skiff = (x: number, y: number): ChunkLandmark => ({ id: `skiff-${x}-${y}`, kind: 'mooring', what: 'skiff', x, y });
+
 /** How much ground a small ship takes up. */
 const BERTH = { w: 60, h: 34 };
 const W = half('walkway');
@@ -91,8 +94,10 @@ const docks = (): DistrictPlan => ({
     pad(150, 256 + W + 3 + BERTH.h / 2, BERTH.w + 12, BERTH.h + 8),
     pad(70, 256 + W + 3 + BERTH.h / 2, BERTH.w + 4, BERTH.h + 8),
     thing('shuttle', 150, 256 + W + 3 + BERTH.h / 2),
-    thing('cargo-stack', 60, 296),
-    thing('cargo-stack', 82, 300, 1),
+    skiff(46, 256 + W + 3 + BERTH.h / 2),
+    skiff(94, 256 + W + 3 + BERTH.h / 2),
+    thing('cargo-stack', 60, 336),
+    thing('cargo-stack', 82, 340, 1),
     thing('cargo-stack', 398, 150),
     thing('cargo-stack', 376, 142, 1),
     thing('field-post', 34, 134),
@@ -146,6 +151,8 @@ const landing = (): DistrictPlan => ({
   landmarks: [
     pad(200, 256 + D + 8 + BERTH.h / 2, BERTH.w + 16, BERTH.h + 12),
     pad(200, 384, BERTH.w + 16, BERTH.h + 12),
+    skiff(174, 384),
+    skiff(226, 384),
     thing('cargo-stack', 262, 290),
     thing('cargo-stack', 262, 384, 1),
     thing('dish', 70, 200),

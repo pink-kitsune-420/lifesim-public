@@ -5,6 +5,7 @@ import {
   groundPiles,
   kindOf,
   rideCheck,
+  SKIFF,
   rideReason,
   vehicleDefs,
   vehiclesOf,
@@ -74,7 +75,11 @@ export function turnedParts(t: Pick<LooseThing, 'parts' | 'yawRad'>): PropPart[]
 }
 
 const deckOf = (spec: RideSpec, paint: string) =>
-  spec.air ? aircraftDeck(spec.air.kind, paint) : boatDeck(spec.mode === 'cog' ? 'cog' : 'cabin', spec.w, spec.d, paint);
+  spec.air?.kind === 'skiff'
+    ? spec.deck!
+    : spec.air
+      ? aircraftDeck(spec.air.kind, paint)
+      : boatDeck(spec.mode === 'cog' ? 'cog' : 'cabin', spec.w, spec.d, paint);
 /** How tall it is, standing there. */
 const tallOf = (spec: RideSpec) => (spec.air ? deckTop(spec.deck!) : spec.deck ? 2.2 : spec.by ? 0.5 : spec.mode === 'car' ? 1.5 : 1.1);
 const boatLook = (spec: RideSpec, paint: string) =>
@@ -86,31 +91,41 @@ export const PUBLIC_BOAT = 'boat:';
 /** Boats at the jetties and aircraft on the airfields around a point, or wherever they were last left. */
 export function publicBoats(game: Game, open: OpenWorld, x: number, z: number): LooseThing[] {
   const away = boatsAway(game.world);
-  return open.near(x, z, 200).flatMap((c) =>
-    c.moorings.flatMap((m): LooseThing[] => {
-      if (m.what === 'bay' || boatTakenBy(game, m.id)) return [];
-      const at = away[m.id] ?? m;
-      const hired = c.town && !c.old;
-      const spec = RIDES[m.what === 'plane' || m.what === 'helicopter' ? `hired-${m.what}` : m.what === 'big-boat' ? (c.old || worldKitOf(game.world)?.id === 'medieval' ? 'cog' : hired ? 'hired-launch' : 'launch') : hired ? 'hired-boat' : 'rowboat']!; // prettier-ignore
-      return [
-        {
-          key: `${m.id}:${at.x.toFixed(1)}:${at.z.toFixed(1)}`,
-          kind: 'vehicle',
-          id: `${PUBLIC_BOAT}${m.id}`,
-          label: spec.label,
-          x: at.x,
-          y: open.groundAt(at.x, at.z),
-          z: at.z,
-          yawRad: at.yaw,
-          w: spec.w,
-          d: spec.d,
-          h: tallOf(spec),
-          parts: boatLook(spec, DEFAULT_PROP_COLORS.accent),
-          spec,
-        },
-      ];
-    }),
-  );
+  const near = open.near(x, z, 200);
+  const moored = near.flatMap((c) => c.moorings.map((m) => ({ m, c })));
+  // And whatever was taken a long way from where it belongs, and left here.
+  for (const [id, at] of Object.entries(away)) {
+    if (moored.some(({ m }) => m.id === id) || Math.hypot(at.x - x, at.z - z) > 200) continue;
+    const [cx, cy] = id.split(':').map(Number) as [number, number];
+    const c = open.chunk(cx, cy);
+    const m = c.moorings.find((q) => q.id === id);
+    if (m) moored.push({ m, c });
+  }
+  const aloft: Record<string, string> = { plane: 'hired-plane', helicopter: 'hired-helicopter', skiff: SKIFF };
+  return moored.flatMap(({ m, c }): LooseThing[] => {
+    if (m.what === 'bay' || boatTakenBy(game, m.id)) return [];
+    const at = away[m.id] ?? m;
+    const hired = c.town && !c.old;
+    const big = c.old || worldKitOf(game.world)?.id === 'medieval' ? 'cog' : hired ? 'hired-launch' : 'launch';
+    const spec = RIDES[aloft[m.what] ?? (m.what === 'big-boat' ? big : hired ? 'hired-boat' : 'rowboat')]!;
+    return [
+      {
+        key: `${m.id}:${at.x.toFixed(1)}:${at.z.toFixed(1)}`,
+        kind: 'vehicle',
+        id: `${PUBLIC_BOAT}${m.id}`,
+        label: spec.label,
+        x: at.x,
+        y: open.groundAt(at.x, at.z),
+        z: at.z,
+        yawRad: at.yaw,
+        w: spec.w,
+        d: spec.d,
+        h: tallOf(spec),
+        parts: boatLook(spec, DEFAULT_PROP_COLORS.accent),
+        spec,
+      },
+    ];
+  });
 }
 
 export function parkedVehicles(game: Game, open: OpenWorld): LooseThing[] {
