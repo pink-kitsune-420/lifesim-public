@@ -26,6 +26,8 @@ Each mod also carries its own semver in its definition; breaking data changes sh
   there: you drift until you brake or catch hold of the hull, on a 30-metre line that can reel you in from the far side of the ship or be let go
   of. The suit has a glass helmet, a pack and two hours of air. Knocks along the way cost fuel until somebody mends them, outside or in a
   harbour, and now and then something worth fetching drifts by. All of it is saved, and there is a Text version of each.
+- **Rain you can see.** On rainy days it falls in every view, with rings where it lands, and it stays put as you walk and turn the camera.
+  It is left out when the reduced motion setting is on.
 - **Wet clothes.** Walking about in the rain or climbing out of the water leaves your clothes and hair dark and dripping, in every view and
   style. They dry bit by bit over an hour or two, or at once with **Dry off & warm up** or a change of clothes. An umbrella, a raincoat or a
   car keeps you dry. Rain now catches you on the street as well as on trips from the travel menu.

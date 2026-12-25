@@ -1,4 +1,6 @@
 <script lang="ts">
+  import { reducedMotionNow } from '../../lib/display';
+  import { paintRain, rainAround } from '../../lib/world/rain';
   import { skylineAt } from '../../lib/world/skyline';
   import { onDestroy, onMount } from 'svelte';
   import { boutOf, figureKeyOf, isAdultHooksAllowed, isLost, roomsOfPlace, standoffOf } from '@lifesim/bundled';
@@ -328,6 +330,12 @@
                 }
               : null,
           );
+      }
+
+      if (worldCtrl.isOutside && snap.weatherId === 'rain' && !worldCtrl.diving && !reducedMotionNow()) {
+        const { drops } = rainAround({ x: 0, z: 0 }, animElapsed, { wide: 7, deep: 4, high: 4 }, 150);
+        const far = (z: number) => 1 / (1.1 + (z + 2) * 0.3);
+        paintRain(ctx, drops, (p) => ({ x: cw / 2 + (p.x * far(p.z) * cw) / 3.4, y: ch * (1 - p.y / 4) }), Math.max(0.9, ch / 520), snap.daylight01);
       }
 
       // Draw crisp bust / upper-body live 2D rigged portraits, projected from shared choreography when active.

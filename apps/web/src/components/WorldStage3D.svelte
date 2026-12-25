@@ -87,6 +87,7 @@
   import SpeechBubbles from './world/SpeechBubbles.svelte';
   import WorldStreetHud from './world/WorldStreetHud.svelte';
   import { reducedMotionNow } from '../lib/display';
+  import { Rain3D } from '../lib/world/rain';
   import { CAMERA_HELP, CameraSense, saveCameraHelp, savedCameraHelp, type CameraHelp } from '../lib/world/camera-sense';
   import ModHudOverlay from './ModHudOverlay.svelte';
   import { applyPixelPostPassIfNeeded, clearOverlay2DSurface } from './stage/stage-render-loop';
@@ -669,6 +670,7 @@
   }
   const fightGear = new FightGear3D();
   const fightFx = new FightFx3D();
+  const rain = new Rain3D();
   let armed: Armed[] = [];
   /** Take up a fighting stance: the body from the pose, and both hands to where sword and shield are. */
   function takeStance(rig: Rig3DInstance, who: WorldActorState): FightBody {
@@ -1674,6 +1676,12 @@
       fightFx.update(worldCtrl.fx.blobs(), (x, z) => worldCtrl!.groundAt(x, z));
       if (worldMats) fightFx.arrows(worldCtrl.getRods(), (x, z) => worldCtrl!.groundAt(x, z), worldMats);
       if (fightFx.group.parent !== scene) scene.add(fightFx.group);
+      const raining = (weatherOver(session.game!.world) as { id?: string } | undefined)?.id === 'rain';
+      const wetOut = raining && worldCtrl.isOutside && !worldCtrl.diving && !reducedMotionNow();
+      rain.update(wetOut ? { x: player.x, y: worldCtrl.groundAt(player.x, player.z), z: player.z } : null, animElapsed, daylightNow, (x, z) =>
+        worldCtrl!.groundAt(x, z),
+      );
+      if (rain.lines.parent !== scene) scene.add(rain.lines);
       if (session.game) {
         syncWorldStage3DChoreography(session.game.player.id, playerRig, actorRigs, animDt, player.roomId);
       }
@@ -1903,6 +1911,7 @@
     actProps3D.clear();
     fightGear.clear();
     fightFx.dispose();
+    rain.dispose();
     closeShade.dispose();
     freeWorldHydratedPolish(worldHydratedPolish);
     worldHydratedPolish = [];
