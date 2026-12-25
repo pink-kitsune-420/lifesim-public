@@ -65,6 +65,11 @@ const MEDIEVAL_LABELS: Record<string, string | null> = {
   'couch-lounge': 'Sit by the fire',
 };
 
+/** What there is no power, or nobody left, for. */
+const RUINED_LABELS: Record<string, string | null> = { 'clinic-hair-suite': null };
+/** Nobody behind it. */
+const SERVED = ['shop-counter', 'bar-counter', 'cafe-counter'];
+
 export function buildRoomActivityStations(place: Place, room: RoomDef, zone: InteriorZone, kit?: WorldKitId | null): ActivityStation[] {
   const stations: ActivityStation[] = [];
   const w = zone.space.width;
@@ -364,9 +369,17 @@ export function buildRoomActivityStations(place: Place, room: RoomDef, zone: Int
     });
   }
 
-  if (kit !== 'medieval') return stations;
+  if (tags.includes('derelict'))
+    for (const id of SERVED)
+      while (stations.some((s) => s.id.endsWith(`:${id}`)))
+        stations.splice(
+          stations.findIndex((s) => s.id.endsWith(`:${id}`)),
+          1,
+        );
+  const labels = kit === 'medieval' ? MEDIEVAL_LABELS : kit === 'ruined' ? RUINED_LABELS : null;
+  if (!labels) return stations;
   return stations.flatMap((s) => {
-    const label = MEDIEVAL_LABELS[s.id.slice(room.id.length + 1)];
+    const label = labels[s.id.slice(room.id.length + 1)];
     return label === null ? [] : [{ ...s, label: label ?? s.label }];
   });
 }

@@ -23,6 +23,14 @@ export interface FindDef {
   says?: string;
 }
 
+/** Whether something can turn up at all in this game. Every one of them must agree. */
+export interface LeftBehind {
+  id: Id;
+  allows(game: Game, item: ItemDef): boolean;
+}
+const canTurnUp = (game: Game, item: ItemDef): boolean =>
+  (game.content.customRegistry<LeftBehind>('left-behind')?.all() ?? []).every((l) => l.allows(game, item));
+
 interface Searched {
   times: number;
   left: number;
@@ -40,7 +48,11 @@ export function leftAt(game: Game, place: Id): number {
 }
 export const findsLeft = (game: Game, place: Id): FindDef[] =>
   (game.content.customRegistry<FindDef>('finds')?.all() ?? []).filter(
-    (f) => f.place === place && game.content.items.has(f.item) && !((game.world.flags.found as Id[] | undefined) ?? []).includes(f.id),
+    (f) =>
+      f.place === place &&
+      game.content.items.has(f.item) &&
+      canTurnUp(game, game.content.items.require(f.item)) &&
+      !((game.world.flags.found as Id[] | undefined) ?? []).includes(f.id),
   );
 
 const WAYS = {
@@ -69,7 +81,7 @@ export function search(game: Game, who: Id, placeId: Id, how: Manner): Record<Id
   // Cheap things are what is left lying about; a good one turns up now and then.
   const pool = game.content.items
     .all()
-    .filter((i) => i.tags.some((t) => kinds.includes(t)))
+    .filter((i) => i.tags.some((t) => kinds.includes(t)) && canTurnUp(game, i))
     .map((i) => ({ i, weight: 1 / (4 + (i.price ?? 4)) }));
   const total = pool.reduce((n, p) => n + p.weight, 0);
   const luck = 0.72 + game.stat(who, SCAVENGING) * 0.003 + WAYS[how].luck - (PICKINGS - left) * 0.06;
@@ -144,6 +156,7 @@ export const scavenging: ModDefinition = {
   tags: ['items', 'exploration'],
   setup(api) {
     api.defineRegistry<FindDef>('finds');
+    api.defineRegistry<LeftBehind>('left-behind');
     for (const i of JUNK) if (!api.content.items.has(i.id)) api.item(i);
     api.stat({ id: SCAVENGING, label: 'Scavenging', kind: 'skill', skill: { category: 'Physical' }, min: 0, max: 100, initial: 0, format: 'level' });
     registerActionCategory(api, { id: 'Scavenging', group: 'living', order: 116, description: 'Going through what others left behind' });

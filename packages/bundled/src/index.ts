@@ -27,6 +27,7 @@ import { portraits } from '@lifesim/mod-portraits';
 import { scenes } from '@lifesim/mod-scenes';
 import { town } from '@lifesim/mod-town';
 import { aldermere } from '@lifesim/mod-aldermere';
+import { wrenfield } from '@lifesim/mod-wrenfield';
 import { animals } from '@lifesim/mod-animals';
 import { farming } from '@lifesim/mod-farming';
 import { fishing } from '@lifesim/mod-fishing';
@@ -73,6 +74,7 @@ export const BUNDLED_MODS: ModDefinition[] = [
   city,
   town,
   aldermere,
+  wrenfield,
   drama,
   health,
   style,

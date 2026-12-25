@@ -1,6 +1,6 @@
 import type { WorldKitId } from '@lifesim/bundled';
 import type { Place, RoomDef } from '@lifesim/engine';
-import { shade } from './prop-parts';
+import { mix, shade } from './prop-parts';
 
 export type RoomTemplateKind =
   | 'bedroom'
@@ -414,9 +414,31 @@ const SCI_FI: Partial<Record<RoomTemplateKind, Look>> = {
   gym: { ...PANELS, floor: 'rubber' },
   dojo: { ...PANELS, floor: 'mats' },
 };
+/** Old rooms, patched: worn boards, faded paint, whatever wood came to hand. */
+const PATCHED: Look = {
+  wallHex: '#cbbfa4',
+  trimHex: '#6f5a45',
+  ceilingHex: '#a89c86',
+  floorHex: '#8f7559',
+  floorAccentHex: '#755d45',
+  floor: 'boards',
+};
+const RUINED: Partial<Record<RoomTemplateKind, Look>> = {
+  living: { ...PATCHED, rugHex: '#7d5a4c' },
+  bedroom: { ...PATCHED, wallHex: '#bfb8a8', rugHex: '#5f6f73' },
+  kitchen: { ...PATCHED, wallHex: '#c6c3a4', floor: 'tiles', floorHex: '#a59c8b', floorAccentHex: '#8a8172' },
+  bathroom: { ...PATCHED, wallHex: '#b4bfb8', floor: 'tiles', floorHex: '#9da29c', floorAccentHex: '#858a84' },
+  clinic: { ...PATCHED, wallHex: '#c5cfc4', trimHex: '#6d7d78', floor: 'tiles', floorHex: '#aeb0a4', floorAccentHex: '#96988c' },
+  store: { ...PATCHED, wallHex: '#c4b48e', floor: 'tiles', floorHex: '#a09684', floorAccentHex: '#898070' },
+  bar: { ...PATCHED, wallHex: '#a98c66', trimHex: '#4b3a2c' },
+  cafe: { ...PATCHED, wallHex: '#b99f78' },
+  library: { ...PATCHED, wallHex: '#b5b094', rugHex: '#56685f' },
+  office: { ...PATCHED, wallHex: '#b7b5a6' },
+};
 const KIT_LOOKS: Record<WorldKitId, { rooms: Partial<Record<RoomTemplateKind, Look>>; usual: Look }> = {
   medieval: { rooms: MEDIEVAL, usual: COTTAGE },
   'sci-fi': { rooms: SCI_FI, usual: PANELS },
+  ruined: { rooms: RUINED, usual: PATCHED },
 };
 
 /** The colours and surfaces of a kind of room, as the world it is in would build it. */
@@ -430,6 +452,19 @@ export function roomTheme(kind: RoomTemplateKind, kit?: WorldKitId | null): Room
     kitRooms.set(key, (made = { ...rest, ...(KIT_LOOKS[kit].rooms[kind] ?? KIT_LOOKS[kit].usual) }));
   }
   return made;
+}
+/** The same room after nobody has been in to clean, or mend the roof, for a long while. */
+export function derelictTheme(theme: RoomThemePalette): RoomThemePalette {
+  if (theme.isOutdoor || theme.bare) return theme;
+  const { rugHex: _rug, ...rest } = theme;
+  return {
+    ...rest,
+    wallHex: mix(theme.wallHex, '#6f6c5e', 0.45),
+    trimHex: mix(theme.trimHex, '#4d4a42', 0.5),
+    ceilingHex: mix(theme.ceilingHex, '#5a574e', 0.5),
+    floorHex: mix(theme.floorHex, '#6b6558', 0.45),
+    floorAccentHex: mix(theme.floorAccentHex, '#565146', 0.45),
+  };
 }
 const kitRooms = new Map<string, RoomThemePalette>();
 

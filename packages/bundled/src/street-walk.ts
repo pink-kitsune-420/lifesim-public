@@ -57,7 +57,11 @@ export function streetDoor(world: World, placeId: Id, who: Id): StreetDoor | nul
   const city = district ? layout.cities.get(district) : undefined;
   const chunk = city && worldMapChunkDb.getChunk(world, city.cx, city.cy);
   if (!chunk?.infill.length) return null;
-  const house = chunk.infill[hash(`${who}:${placeId}`) % chunk.infill.length]!;
+  // Where only part of a town is lived in, that is where people live.
+  const { tended } = chunk;
+  const lived = tended ? chunk.infill.filter((b) => Math.abs(b.x - tended.x) < tended.w / 2 && Math.abs(b.y - tended.y) < tended.h / 2) : [];
+  const houses = lived.length ? lived : chunk.infill;
+  const house = houses[hash(`${who}:${placeId}`) % houses.length]!;
   const side = house.front === 'south' ? 1 : -1;
   return { ...point(chunk, house.x, house.y + side * (house.h / 2 + DOORSTEP / U)), chunk, side };
 }
@@ -102,7 +106,11 @@ export function streetPath(a: StreetDoor, b: StreetDoor): StreetPoint[] | null {
   const street = crossStreets(a.chunk)
     .map(([x, half]) => x + (a.x < x ? -1 : 1) * half)
     .sort((p, q) => detour(p) - detour(q))[0];
-  if (street === undefined) return null;
+  if (street === undefined) {
+    // One street and no corners: straight over to the other side of it.
+    const shared = roadsOf(a.chunk).runs.some((r) => r.axis === 'x' && Math.abs(r.line * 2 - from - to) < 0.2);
+    return shared ? tidy([start, { x: a.x, z: from }, { x: b.x, z: from }, { x: b.x, z: to }, end]) : null;
+  }
   return tidy([start, { x: a.x, z: from }, { x: street, z: from }, { x: street, z: to }, { x: b.x, z: to }, end]);
 }
 

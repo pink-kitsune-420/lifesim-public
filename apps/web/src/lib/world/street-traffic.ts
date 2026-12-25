@@ -33,7 +33,7 @@ const modelOf = (key: string, build: () => PropPart[]) => {
 };
 
 const LAMPS: Record<Light, string> = { red: '#ff5a4a', amber: '#ffb938', green: '#4fdd7c' };
-function lightParts(light: Light): PropPart[] {
+function lightParts(light: Light | null): PropPart[] {
   const dark = '#2b3038';
   return [
     cyl(0, 0, 0, 0.13, 2.5, '#4a515b', 0.8),
@@ -66,7 +66,7 @@ export function streetMovers(game: Game, open: OpenWorld, x: number, z: number):
   for (const s of traffic.signals(x, z, SEEN))
     out.push({
       id: `light:${s.key}`,
-      model: `light:${s.light}`,
+      model: `light:${kit === 'ruined' ? 'out' : s.light}`,
       x: s.x,
       y: 0,
       z: s.z,
@@ -74,7 +74,8 @@ export function streetMovers(game: Game, open: OpenWorld, x: number, z: number):
       w: 0.34,
       d: 0.3,
       h: 3.3,
-      parts: modelOf(`light:${s.light}`, () => lightParts(s.light)),
+      // Nothing to run them on, after the end.
+      parts: kit === 'ruined' ? modelOf('light:out', () => lightParts(null)) : modelOf(`light:${s.light}`, () => lightParts(s.light)),
     });
   return out;
 }

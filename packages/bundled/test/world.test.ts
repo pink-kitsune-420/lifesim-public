@@ -64,8 +64,19 @@ const cityWith = (options: Record<string, string | boolean>, seed = 1) =>
 
 describe('the world picker', () => {
   it('settings are the mods tagged "setting", with tags to filter by', () => {
-    expect(settingsIn(ALL).map((m) => m.id)).toEqual(['city', 'town', 'aldermere', 'zz-village']);
-    expect(settingTags(ALL)).toEqual(['coastal', 'countryside', 'medieval', 'modern', 'quiet', 'realistic', 'rural', 'small-town']);
+    expect(settingsIn(ALL).map((m) => m.id)).toEqual(['city', 'town', 'aldermere', 'wrenfield', 'zz-village']);
+    expect(settingTags(ALL)).toEqual([
+      'coastal',
+      'countryside',
+      'medieval',
+      'modern',
+      'post-apocalyptic',
+      'quiet',
+      'realistic',
+      'rural',
+      'small-town',
+      'survival',
+    ]);
     expect(activeSetting(ALL, DEFAULT_MODS)).toBe('city');
   });
 

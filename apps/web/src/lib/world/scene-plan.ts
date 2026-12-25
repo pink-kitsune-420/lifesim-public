@@ -12,7 +12,7 @@ import {
   type PropPart,
   isOwnableShape,
 } from './prop-parts';
-import { roomTheme, resolveRoomTemplateKind, type RoomTemplateKind, type RoomThemePalette } from './room-themes';
+import { derelictTheme, roomTheme, resolveRoomTemplateKind, type RoomTemplateKind, type RoomThemePalette } from './room-themes';
 import { approachOf, guardsOf, openingOf, stairPieces, type Flight } from './stairs';
 import type { WorldAABB, WorldPortal } from './world-interfaces';
 
@@ -117,7 +117,7 @@ export function propColorsFor(kind: RoomTemplateKind, kit?: WorldKitId | null): 
     ...DEFAULT_PROP_COLORS,
     trim: roomTheme(kind, kit).trimHex,
     ...THEME_COLORS[kind],
-    ...(kit ? { kit, room: kind, ...(kit === 'medieval' ? EARTHY[kind] : METAL) } : {}),
+    ...(kit ? { kit, room: kind, ...KIT_COLORS[kit](kind) } : {}),
   };
 }
 /** Brushed metal and moulded white where there would be wood. */
@@ -128,6 +128,18 @@ const EARTHY: Partial<Record<RoomTemplateKind, Partial<PropColors>>> = {
   bedroom: { fabric: '#6f7f63', accent: '#b98a5a', wood: '#8a6544', woodDark: '#4f3827' },
   hall: { fabric: '#8c2f35' },
   chapel: { fabric: '#5a6f8c' },
+};
+
+/** Reclaimed wood and army blankets. */
+const SALVAGED: Partial<Record<RoomTemplateKind, Partial<PropColors>>> = {
+  living: { fabric: '#7a6552' },
+  bedroom: { fabric: '#66705a' },
+  clinic: { fabric: '#7d9a94', wood: '#b9b7a6', woodDark: '#77796e' },
+};
+const KIT_COLORS: Record<WorldKitId, (kind: RoomTemplateKind) => Partial<PropColors> | undefined> = {
+  medieval: (kind) => EARTHY[kind],
+  'sci-fi': () => METAL,
+  ruined: (kind) => ({ wood: '#957250', woodDark: '#5d4736', ...SALVAGED[kind] }),
 };
 
 const overlap = (ax: number, az: number, aw: number, ad: number, bx: number, bz: number, bw: number, bd: number, gap = 0) =>
@@ -144,8 +156,10 @@ export function buildScenePlan(input: ScenePlanInput): ScenePlan {
     ...flights.map((f) => ({ id: f.portalId, kind: 'stairs' as const, ...approachOf(f) })),
   ];
   const templateKind = resolveRoomTemplateKind(place, room);
-  const theme = roomTheme(templateKind, kit);
-  const colors = propColorsFor(templateKind, kit);
+  /** Nobody has looked after it for months. */
+  const derelict = place.tags.includes('derelict');
+  const theme = derelict ? derelictTheme(roomTheme(templateKind, kit)) : roomTheme(templateKind, kit);
+  const colors = { ...propColorsFor(templateKind, kit), ...(derelict ? { trim: theme.trimHex } : {}) };
   const below = templateKind === 'cellar' || templateKind === 'dungeon';
   /** Rooms with nothing in them but what they are for. */
   const special =
@@ -472,6 +486,7 @@ export function buildScenePlan(input: ScenePlanInput): ScenePlan {
     back('cabinet', 0.8, 1.2, 0.4);
     fit('mat', 0, minZ + D * 0.55, W * 0.62, D * 0.45, { solid: false });
   } else if (templateKind === 'clinic') {
+    if (!props.some((p) => p.kind === 'exam-bed')) fit('exam-bed', W * 0.16, minZ + 1.5, 0.75, 1.9);
     back('cabinet', 0.28, 1.2, 0.42);
     side('chair', 'left', 0.55, 0.48, 0.48);
     side('chair', 'left', 0.72, 0.48, 0.48);
@@ -698,6 +713,28 @@ export function buildScenePlan(input: ScenePlanInput): ScenePlan {
     else if (templateKind !== 'bathroom') hang('picture', 0.72, 1.55, 0.52, [0.5, 0.45, 0.58, 0.14]);
     if (['cafe', 'bar', 'kitchen', 'store', 'library', 'hall', 'smithy'].includes(templateKind))
       for (const f of [0.28, 0.72]) add('pendant', minX + W * f, minZ + D * 0.45, 0.36, 0.36, { y: WALL_HEIGHT - 0.86, solid: false });
+  }
+
+  if (derelict && !theme.isOutdoor && !theme.bare) {
+    // No lights, half the furniture carried off, and what came down from the ceiling. Whatever there is to use stays.
+    const gone = (p: PlacedProp) =>
+      p.kind === 'pendant' ||
+      p.kind === 'floor-lamp' ||
+      p.kind === 'plant' ||
+      (p.kind !== 'exam-bed' && !p.wall && !p.stationId && !p.portalId && rnd() < 0.34);
+    for (let i = props.length - 1; i >= 0; i--) {
+      const p = props[i]!;
+      if (gone(p)) props.splice(i, 1);
+      else if (p.kind === 'window') props[i] = { ...make('boarded-window', p.x, p.z, p.w, p.d, { y: p.y, solid: false, wall: 'back' }), id: p.id };
+    }
+    for (let i = 0; i < 14 && props.filter((p) => p.kind === 'rubble').length < 3; i++) {
+      const p = make('rubble', minX + 0.6 + rnd() * (W - 1.2), minZ + 0.5 + rnd() * (D - 1), 0.9 + rnd() * 0.5, 0.7 + rnd() * 0.3);
+      if (clear(p)) props.push({ ...p, id: `rubble:fallen-${i}` });
+    }
+    for (let i = 0; i < 4; i++) {
+      const p = make('litter', minX + 0.8 + rnd() * (W - 1.6), minZ + 0.8 + rnd() * (D - 1.6), 1.3, 1, { solid: false });
+      props.push({ ...p, id: `litter:${i}` });
+    }
   }
 
   const rug =

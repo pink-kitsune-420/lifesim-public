@@ -41,7 +41,8 @@
     "@lifesim/mod-town": "*",
     "@lifesim/mod-transport": "*",
     "@lifesim/mod-weather": "*",
-    "@lifesim/mod-work": "*"
+    "@lifesim/mod-work": "*",
+    "@lifesim/mod-wrenfield": "*"
   },
   "license": "Apache-2.0"
 }

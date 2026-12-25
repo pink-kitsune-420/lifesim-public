@@ -659,7 +659,7 @@ export function paintRoomShell(
         ctx.fillStyle = '#3d4046';
         for (const k of [0.27, 0.73]) ctx.fillRect(gx + gw * k - 1, gy, 2, gh);
         for (const k of [0.25, 0.73]) ctx.fillRect(gx, gy + gh * k - 1, gw, 2);
-      } else ctx.fillStyle = 'rgba(70, 82, 110, 0.35)';
+      } else ctx.fillStyle = plan.kit === 'ruined' ? 'rgba(84, 88, 78, 0.45)' : 'rgba(70, 82, 110, 0.35)';
       for (const [f, w, h] of plan.kit === 'medieval'
         ? []
         : ([

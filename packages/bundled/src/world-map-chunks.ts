@@ -119,6 +119,8 @@ export interface WorldMapChunk {
   biome: TownMapBiome;
   /** What it is built from; a modern town has none. */
   kit?: WorldKitId;
+  /** In a town left to itself, the part somebody still looks after. */
+  tended?: { x: number; y: number; w: number; h: number };
   districtId?: string;
   title: string;
   seed: number;
@@ -513,6 +515,7 @@ function buildKitDistrictChunk(
     kind: 'city-district',
     biome: 'generic',
     kit: kit.id,
+    ...(plan.tended ? { tended: plan.tended } : {}),
     districtId,
     title: dist?.name ?? districtId,
     seed,

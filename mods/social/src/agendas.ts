@@ -32,7 +32,13 @@ export type WantHow =
       label: string;
       minutes: number;
       times: number;
-      needs?: { familiarity?: number; trust?: number; stat?: [id: string, min: number, label: string]; tag?: [tag: string, reason: string] };
+      needs?: {
+        familiarity?: number;
+        trust?: number;
+        stat?: [id: string, min: number, label: string];
+        tag?: [tag: string, reason: string];
+        item?: [id: Id, reason: string];
+      };
     }
   | { kind: 'hours'; tag: string; n: number }
   | { kind: 'savings'; amount: number }
@@ -223,6 +229,7 @@ export function registerAgendas(api: ModApi): void {
       }
       if (n.stat && ctx.game.stat(ctx.actor.id, n.stat[0]) < n.stat[1]) return `You need ${n.stat[2]}.`;
       if (n.tag && !ctx.place.tags.includes(n.tag[0])) return n.tag[1];
+      if (n.item && ctx.game.has(ctx.actor.id, n.item[0]) < 1) return n.item[1];
       return true;
     },
     perform(ctx) {

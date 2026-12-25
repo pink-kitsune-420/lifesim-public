@@ -176,7 +176,7 @@ describe('modular navigation taxonomy & launcher registry', () => {
       loadAfter: ['core-life'],
       setup(api) {
         registerActionCategory(api, {
-          id: 'Crafting',
+          id: 'Woodwork',
           group: 'living',
           order: 95,
           description: 'Woodworking and DIY crafting',
@@ -199,8 +199,8 @@ describe('modular navigation taxonomy & launcher registry', () => {
 
     const g = createCityGame([customMod]);
     const order = resolveActionCategoryOrder(g);
-    expect(order.indexOf('Crafting')).toBeGreaterThan(order.indexOf('Leisure'));
-    expect(order.indexOf('Crafting')).toBeLessThan(order.indexOf('Games'));
+    expect(order.indexOf('Woodwork')).toBeGreaterThan(order.indexOf('Leisure'));
+    expect(order.indexOf('Woodwork')).toBeLessThan(order.indexOf('Games'));
 
     const home = g.place(g.player.homeId!);
     g.emit('move', { who: g.player.id, to: home.id });

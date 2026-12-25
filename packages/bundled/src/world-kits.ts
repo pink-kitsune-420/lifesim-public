@@ -6,15 +6,18 @@
 import type { World } from '@lifesim/engine';
 import { METRES_PER_UNIT } from './land';
 import { ROAD_KINDS, roadWidth, type RoadKindId } from './roads';
+import { RUINED } from './ruined-kit';
 import type { ChunkInfillBuilding, ChunkLandmark, ChunkRoadSegment } from './world-map-chunks';
 
-export type WorldKitId = 'medieval' | 'sci-fi';
+export type WorldKitId = 'medieval' | 'sci-fi' | 'ruined';
 
 /** A line houses stand along: their fronts are at `base`, between the `spans`. */
 export interface BuildingRow {
   base: number;
   front: 'south' | 'north';
   spans: readonly (readonly [number, number])[];
+  /** Only ordinary houses here: no named place is ever put on it. */
+  houses?: true;
 }
 export interface PlotSpace {
   x: number;
@@ -32,6 +35,8 @@ export interface DistrictPlan {
   /** Ground kept for a kind of place. */
   kept: Record<string, PlotSpace>;
   landmarks: ChunkLandmark[];
+  /** The part of it somebody still looks after, in a kit where most of it is left to itself. */
+  tended?: { x: number; y: number; w: number; h: number };
   /** Ground nobody builds on. */
   clear: { x: number; y: number; w: number; h: number }[];
   venue: { w: number; h: number };
@@ -328,7 +333,7 @@ const MEDIEVAL: PlannedKit = {
 };
 /** A city as it might be later: the same grid of streets, with everything on it built differently. */
 const SCI_FI: WorldKit = { id: 'sci-fi', label: 'Science fiction', traffic: true };
-export const WORLD_KITS: Record<WorldKitId, WorldKit> = { medieval: MEDIEVAL, 'sci-fi': SCI_FI };
+export const WORLD_KITS: Record<WorldKitId, WorldKit> = { medieval: MEDIEVAL, 'sci-fi': SCI_FI, ruined: RUINED };
 
 export const isPlanned = (kit: WorldKit | null | undefined): kit is PlannedKit => !!kit && 'plans' in kit;
 
@@ -373,7 +378,7 @@ export function settleDistrict<P extends { id: string; kind: string }>(
   const free = (at: Box) => !taken.some((t) => overlaps(at, t, 1));
   const { w, h } = plan.venue;
   const sites = plan.rows.flatMap((row) =>
-    row.spans.flatMap(([a, b]) => {
+    (row.houses ? [] : row.spans).flatMap(([a, b]) => {
       const n = Math.max(1, Math.floor((b - a) / (w + 4)));
       return Array.from({ length: n }, (_, i) => onRow(row, a + ((i + 0.5) / n) * (b - a), w, h));
     }),

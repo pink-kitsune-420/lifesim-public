@@ -1,0 +1,25 @@
+{
+  "name": "@lifesim/mod-wrenfield",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "dependencies": {
+    "@lifesim/engine": "*",
+    "@lifesim/mod-animals": "*",
+    "@lifesim/mod-combat": "*",
+    "@lifesim/mod-core-life": "*",
+    "@lifesim/mod-farming": "*",
+    "@lifesim/mod-infection": "*",
+    "@lifesim/mod-scavenging": "*",
+    "@lifesim/mod-scenes": "*",
+    "@lifesim/mod-social": "*",
+    "@lifesim/mod-work": "*"
+  },
+  "license": "Apache-2.0",
+  "scripts": {
+    "test": "vitest run test"
+  }
+}

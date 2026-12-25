@@ -849,7 +849,7 @@ export function renderWorldChunkSvg(chunk: WorldMapChunk, opts: { structureOnly?
       .concat([[lines.at(-1)![0] + lines.at(-1)![1], 502]]);
   };
   const cityBlocks =
-    chunk.curated && chunk.kit !== 'medieval'
+    chunk.curated && chunk.kit !== 'medieval' && chunk.kit !== 'ruined'
       ? `<g opacity="0.72" fill="#1d2836" stroke="rgba(182,202,224,0.1)" stroke-width="1">` +
         cuts('y')
           .slice(0, 3)

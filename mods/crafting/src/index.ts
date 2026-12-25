@@ -69,7 +69,7 @@ export const crafting: ModDefinition = {
     for (const s of SALVAGE) salvage.add(s);
     api.defineRegistry<RecipeSource>('recipe-sources');
     for (const i of [...MATERIALS, ...TOOLS, ...MADE]) if (!api.content.items.has(i.id)) api.item(i);
-    registerActionCategory(api, { id: 'Crafting', group: 'living', order: 118, description: 'Making things, and taking them apart' });
+    registerActionCategory(api, { id: 'Crafting', group: 'living', order: 95, description: 'Making things, and taking them apart' });
     api.stat({ id: MAKING, label: 'Making things', kind: 'skill', skill: { category: 'Creative' }, min: 0, max: 100, initial: 0, format: 'level' });
 
     /** Those with something of what they need to hand. The rest are on the Crafting page under Me. */

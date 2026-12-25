@@ -16,6 +16,7 @@ import {
   type Weapon,
 } from '@lifesim/mod-combat';
 import { MONEY, pay, worldEraBucket } from '@lifesim/mod-core-life';
+import type { LeftBehind } from '@lifesim/mod-scavenging';
 import { BLASTER_ITEMS, BLASTERS, blasterStyles, CELL_SHOTS, CHARGE, CHARGES, MIRROR_LOOK, MIRROR_VEST } from './blasters';
 import { GUN_ITEMS, GUNS, gunStyles, MARKSMANSHIP, RANGE, ROUNDS, SELLS, VEST, VEST_LOOK } from './guns';
 
@@ -52,6 +53,7 @@ export const firearms: ModDefinition = {
   description:
     'Pistols, shotguns and rifles for modern worlds, and blasters for future ones: a range to learn on, a certificate to own one, and police who take it seriously.',
   requires: { 'core-life': '^0.3.2', combat: '^0.2.0' },
+  optional: { scavenging: '^0.1.0' },
   tags: ['combat', 'modern'],
   setup(api) {
     api.worldOption({
@@ -75,6 +77,9 @@ export const firearms: ModDefinition = {
       ],
       description: 'Weapons that shoot light: no magazine, but they run hot, and they burn. Wherever there are guns to lend or buy, there are these.',
     });
+    // Nobody left behind what this world never had.
+    if (api.isLoaded('scavenging'))
+      api.registry<LeftBehind>('left-behind').add({ id: 'firearms', allows: (game, i) => !ITEMS.includes(i) || !barredItem(game, i.id) });
     const weapons = api.registry<Weapon>('weapons');
     for (const g of ALL) weapons.add(g);
     const ammunition = api.registry<Ammunition>('ammunition');
