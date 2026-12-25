@@ -109,8 +109,9 @@ export function quantizeTransform(input = {}) {
   const outdoors = input.outdoors === true;
   const limit = outdoors ? 400_000_000 : 50_000;
   const mm = (v, lim) => clampInt(Number(v) * 1000, -lim, lim);
-  const { ride, aboard } = outdoors ? input : {};
-  const onRide = ride && typeof ride.mode === 'string' && /^[a-z][a-z0-9-]{0,31}$/.test(ride.mode);
+  const { ride, aboard, drone } = outdoors ? input : {};
+  const named = (v) => typeof v === 'string' && /^[a-z][a-z0-9-]{0,31}$/.test(v);
+  const onRide = ride && named(ride.mode);
   // Whose deck they are on, as that player is known here; nobody means their own.
   const onDeck = aboard && typeof aboard.of === 'string' && /^[\w:-]{0,64}$/.test(aboard.of);
   return {
@@ -135,6 +136,18 @@ export function quantizeTransform(input = {}) {
         }
       : null,
     aboard: onDeck ? { of: aboard.of, xMm: mm(aboard.x, 100_000), zMm: mm(aboard.z, 100_000), yawMrad: mm(aboard.yaw, 6284) } : null,
+    // What they have sent out, and steer from where they stand.
+    drone:
+      drone && named(drone.kind)
+        ? {
+            kind: drone.kind,
+            xMm: mm(drone.x, limit),
+            yMm: mm(drone.y, 400_000),
+            zMm: mm(drone.z, limit),
+            yawMrad: mm(drone.yaw, 6284),
+            loaded: drone.loaded === true,
+          }
+        : null,
   };
 }
 

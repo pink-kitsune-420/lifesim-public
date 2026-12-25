@@ -133,6 +133,8 @@ export interface RemotePeerState {
   ride?: SharedPlace & { mode: string; /** In the air: how high. */ y?: number };
   /** Where on a deck they are: whose, by peer id, or '' for their own. */
   aboard?: SharedPlace & { of: string };
+  /** What they have sent out and steer from where they stand. */
+  drone?: SharedPlace & { kind: string; y: number; loaded: boolean };
   wearMode: string;
   clothedOverride: boolean;
   hidden: boolean;
@@ -148,9 +150,11 @@ interface PlaceSent {
 interface RidingSent {
   ride?: (PlaceSent & { mode: string; yMm?: number | null }) | null;
   aboard?: (PlaceSent & { of: string }) | null;
+  drone?: (PlaceSent & { kind: string; yMm: number; loaded?: boolean }) | null;
 }
 const placeIn = (p: PlaceSent): SharedPlace => ({ x: p.xMm / 1000, z: p.zMm / 1000, yaw: p.yawMrad / 1000 });
-const ridingIn = ({ ride, aboard }: RidingSent): Pick<RemotePeerState, 'ride' | 'aboard'> => ({
+const ridingIn = ({ ride, aboard, drone }: RidingSent): Pick<RemotePeerState, 'ride' | 'aboard' | 'drone'> => ({
+  drone: drone ? { kind: drone.kind, ...placeIn(drone), y: drone.yMm / 1000, loaded: !!drone.loaded } : undefined,
   ride: ride ? { mode: ride.mode, ...placeIn(ride), ...(typeof ride.yMm === 'number' ? { y: ride.yMm / 1000 } : {}) } : undefined,
   aboard: aboard ? { of: aboard.of, ...placeIn(aboard) } : undefined,
 });
@@ -618,6 +622,7 @@ export class WorldMultiplayerClient {
     motion?: string;
     ride?: RemotePeerState['ride'];
     aboard?: RemotePeerState['aboard'];
+    drone?: RemotePeerState['drone'];
     /** On the street, where positions run for kilometres. */
     outdoors?: boolean;
     force?: boolean;
@@ -638,6 +643,7 @@ export class WorldMultiplayerClient {
       motion: input.motion,
       ...(input.ride ? { ride: input.ride } : {}),
       ...(input.aboard ? { aboard: input.aboard } : {}),
+      ...(input.drone ? { drone: input.drone } : {}),
       wearMode: this.clothedFallbackActive ? 'clothed' : input.wearMode,
     });
   }

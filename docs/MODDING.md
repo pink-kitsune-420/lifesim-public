@@ -481,6 +481,14 @@ crosses between them: register a `ships` entry (a place, the district it is in o
 landing place. `mods/farlight` is the complete example. A map landmark of kind `mooring` with
 `what: 'skiff'` puts a skiff for hire on a pad; whoever takes one up comes back down at the pads in their port's district.
 
+**Drones** are items with an entry of the same id in the `drone-kinds` registry of the `drones` mod. `range` is in metres, `lasts` in seconds on a full
+battery, `carries` is the largest item size it can lift, and `look` is `camera`, `carrier` or `rover`:
+
+```ts
+api.item({ id: 'survey-drone', label: 'Survey drone', price: 400, size: 'medium', tags: ['gear', 'drone', 'sold:gear'] });
+api.registry<DroneKind>('drone-kinds').add({ id: 'survey-drone', label: 'Survey drone', flies: true, range: 160, lasts: 600, speed: 14, camera: true, look: 'camera' });
+```
+
 For **real orbits**, say how each ground with a port moves. Without it, that choice falls back to a cruise.
 
 ```ts

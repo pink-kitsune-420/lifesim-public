@@ -547,17 +547,19 @@
       <div class="vn-lines">
         <div class="vn-lines-inner">
           {#if ambience && !showHistory}<p class="vn-ambience">
-              {street.adrift
-                ? `Outside, ${street.adrift.metres} m from the lock${street.adrift.air === null ? '' : `, with ${Math.round(street.adrift.air * 100)}% of your air`}.`
-                : street.space
-                  ? street.space === 'course'
-                    ? 'Under way, with nothing in the window but where you are going.'
-                    : 'In open space, with a kettle.'
-                  : street.diving
-                    ? 'Under the water.'
-                    : street.area
-                      ? `Out in the ${street.area.replace(/^the /i, '')}.`
-                      : ambience}
+              {street.drone
+                ? `The ${street.drone.label.toLowerCase()} is ${street.drone.metres} m away, with ${Math.round(street.drone.charge * 100)}% left in it.`
+                : street.adrift
+                  ? `Outside, ${street.adrift.metres} m from the lock${street.adrift.air === null ? '' : `, with ${Math.round(street.adrift.air * 100)}% of your air`}.`
+                  : street.space
+                    ? street.space === 'course'
+                      ? 'Under way, with nothing in the window but where you are going.'
+                      : 'In open space, with a kettle.'
+                    : street.diving
+                      ? 'Under the water.'
+                      : street.area
+                        ? `Out in the ${street.area.replace(/^the /i, '')}.`
+                        : ambience}
             </p>{/if}
           {#each recentLines as line (line.seq)}
             <p class="vn-line {line.kind}">

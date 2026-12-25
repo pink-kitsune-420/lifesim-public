@@ -8,6 +8,11 @@ Each mod also carries its own semver in its definition; breaking data changes sh
 
 ### Added
 
+- **Drones and rovers.** Gear shops in the modern packs and workshops in Farlight sell a camera drone, a carrying drone and a six-wheeled
+  rover. Send one out and you stand still with the controller while the view follows it, in every mode; first person looks out of its nose. Take
+  photos, or have it fetch something lying about and bring it to your bag. It climbs over buildings by itself, stops where the signal ends, and
+  comes home before the battery is gone, so none can be lost. A rover goes where there is no air for blades. A game saved with one out
+  loads with it out, and friends on a shared server see it. Packs can add kinds of their own.
 - **Small spaceships you fly yourself.** In Farlight, skiffs stand on the pads at the station, on Oriel and on Nacre, hired by the minute.
   Lift off, climb until the air runs out, and leave for open space. Nothing slows you down out there, so a push one way
   lasts until you push the other. Rocks, a buoy, a wreck, the station itself and now and then something worth bringing in float
@@ -385,6 +390,7 @@ Each mod also carries its own semver in its definition; breaking data changes sh
 
 - On a shared server, players on a world far from the first one, such as Nacre, were shown in the wrong place to each other.
 - A hired boat or aircraft left a long way from where it was hired could no longer be seen or used.
+- In VN, running out of air on a spacewalk did nothing. You are hauled in now, and the caption says how far off you are.
 - In 2.5D there were no stars or planets in the sky.
 - Horse heads: a fringe no longer hangs out in front of the eyes, and two spikes of skin on the forehead are gone. The mane's own forelock is
   hair-coloured, and shows only where there is no fringe. A werewolf's cheeks have fur lying along the jaw instead of ridges.

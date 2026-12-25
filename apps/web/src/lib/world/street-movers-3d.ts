@@ -52,7 +52,7 @@ export class StreetMovers3D {
         this.group.add(mesh);
         this.shown.set(m.id, { model: m.model, mesh });
         changed = true;
-      } else if (mesh.position.x === m.x && mesh.position.z === m.z && mesh.rotation.y === m.yawRad) continue;
+      } else if (mesh.position.x === m.x && mesh.position.y === m.y && mesh.position.z === m.z && mesh.rotation.y === m.yawRad) continue;
       mesh.position.set(m.x, m.y, m.z);
       mesh.rotation.y = m.yawRad;
       changed = true;

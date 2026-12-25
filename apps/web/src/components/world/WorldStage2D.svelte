@@ -462,7 +462,7 @@
   }
 
   function handleCanvasClick(e: MouseEvent) {
-    if (!canvasEl || !worldCtrl || fingers.pinched || dragged) return;
+    if (!canvasEl || !worldCtrl || fingers.pinched || dragged || worldCtrl.getDrone()) return;
     const rect = canvasEl.getBoundingClientRect();
     const px = e.clientX - rect.left;
     const py = e.clientY - rect.top;
@@ -826,8 +826,9 @@
       if (swing || settling) dirty = true;
       if (stepRes.moved || partner || act) pan = null;
       // Seen side-on, a street that runs into the picture is better turned round.
+      const at = worldCtrl.getFocus() ?? player;
       if (zone.kind === 'exterior' && !worldCtrl.weightless && tilted < 0.3 && stepRes.moved && !swing && !partner && !act) {
-        const flat = turnPoint(player.x - wasAt.x, player.z - wasAt.z, turn);
+        const flat = turnPoint(at.x - wasAt.x, at.z - wasAt.z, turn);
         const step = spun(spinAbout(offSquare(), 0, 0), flat.x, flat.z);
         const way = Math.hypot(step.x, step.z) < 3 ? corner.step(step.x, step.z, rides ? 7 : 5) : 0;
         if (way && help === 'steady') {
@@ -853,12 +854,14 @@
         const between = spun(spinAbout(offSquare(), 0, 0), flat.x, flat.z);
         if (Math.abs(between.z) > Math.abs(between.x) * 1.4) lookFrom(heading() + (between.z > 0 ? 1 : -1) * (Math.PI / 2));
       }
+      // What they are steering from afar, if anything, is what the picture is about.
+      const hub = { ...player, ...worldCtrl.getFocus() };
       const senseMoves = sense.step(
         {
-          x: player.x,
-          z: player.z,
+          x: hub.x,
+          z: hub.z,
           rideM: rides ? rides.spec.d : 0,
-          up: player.y - worldCtrl.groundAt(player.x, player.z),
+          up: hub.y - worldCtrl.groundAt(hub.x, hub.z),
           room: zone.kind === 'exterior' ? null : { w: zone.bounds.maxX - zone.bounds.minX, d: zone.bounds.maxZ - zone.bounds.minZ },
           people: worldCtrl.getNpcsInRoom(),
         },
@@ -870,9 +873,9 @@
         (zone.kind === 'exterior' && trafficOf(session.game!.world).cars.some((c) => c.speed > 0 && Math.hypot(c.x - player.x, c.z - player.z) < 90))
       )
         dirty = true;
-      wasAt = { x: player.x, z: player.z };
+      wasAt = { x: hub.x, z: hub.z };
       // The player and their surroundings, as the view sees them.
-      const me = turnBody(player, turn);
+      const me = turnBody(hub, turn);
       const other = partner && turnBody(partner, turn);
       const b = turnBounds(zone.bounds, turn);
       const left = swing ? swingLeft(nowMs - swing.since, SWING_MS) : 0;
@@ -905,9 +908,9 @@
         activeWear,
         cw,
         ch,
-        player.x.toFixed(2),
-        player.y.toFixed(2),
-        player.z.toFixed(2),
+        hub.x.toFixed(2),
+        hub.y.toFixed(2),
+        hub.z.toFixed(2),
         player.yawRad.toFixed(2),
         zoom.toFixed(2),
         hoveredStationId ?? '',
@@ -940,7 +943,7 @@
       const snap = projectWorldStageSnapshot({
         game: session.game,
         zone: seen,
-        playerActor: readyForWorldActivity([me], zone.room.id)[0]!,
+        playerActor: readyForWorldActivity([turnBody(player, turn)], zone.room.id)[0]!,
         secondaryActors: readyForWorldActivity([...others, ...farther], zone.room.id),
         stations,
         artStyle: art,

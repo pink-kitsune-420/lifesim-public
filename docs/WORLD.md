@@ -75,6 +75,14 @@ In open space nothing slows you down. Push the other way, or hold **Shift** (or 
 
 In Text mode, **Take a skiff out** at a port is an hour's trip up and down again.
 
+### Drones and rovers
+
+Buy a **camera drone**, a **carrying drone** or a **rover** where gear is sold (in Farlight, at a workshop). Outdoors, its button is beside the ones for your vehicles. Press it and you stand there with the controller while the view follows the drone: the movement keys steer, **Space** and **C** (or **Up** and **Down**) change its height, and **Shift** hurries it. In 3D, first person looks out of its nose.
+
+**Take a photo** is worth most the first time you photograph a place. The carrying drone and the rover can **Take hold of** something lying outdoors and either **Set it down** elsewhere or bring it back to your bag. The picture breaks up at the edge of the signal, 70 to 90 metres away, and it goes no further. With the battery low it comes back by itself, and it charges in about an hour once it is put away. Blades need air: in thin air they tire sooner, and with none only a rover will do.
+
+In Text mode, **Send out a drone** is under **Actions** when you are outdoors.
+
 ## Things to do outdoors
 
 - **Farm.** Dig, sow, water, weed and harvest. Rain helps and neglect shows. *How fast things grow* runs from a week or two to as long as it really takes.

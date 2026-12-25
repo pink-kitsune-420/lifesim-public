@@ -37,6 +37,12 @@ import {
   drip,
   slipped,
   bringBack,
+  dronesWith,
+  letGo,
+  sendDrone,
+  stowDrone,
+  takeHold,
+  takePhoto,
   comeDown,
   goAlong,
   leaveForSpace,
@@ -57,6 +63,7 @@ import { FightState } from './fight.svelte';
 import { reachTo } from './surfaces';
 import { availableRides, tripOptions, type RideSpec } from './vehicles';
 import { gameMinutesPerRealSecond } from './world-clock';
+import type { OpenWorld } from './open-world';
 import { recordWorldPosition, type WorldController } from './world-controller';
 import type { WorldPortal } from './world-interfaces';
 
@@ -107,6 +114,14 @@ export interface SpellChoices {
  * What the player can do from here, for whichever stage is on screen. Every view shares this, so leaving a
  * building, entering a venue or picking something up means the same thing in each of them.
  */
+/** What a photo from there is of. */
+function whatIsBelow(open: OpenWorld, at: { x: number; z: number }): string {
+  const area = open.areaAt(at.x, at.z);
+  if (area) return area;
+  const [door] = open.doorsNear(at.x, at.z, 35).sort((a, b) => Math.hypot(a.x - at.x, a.z - at.z) - Math.hypot(b.x - at.x, b.z - at.z));
+  return door?.label ?? 'the rooftops';
+}
+
 export class StreetState {
   outside = $state(false);
   /** Out in the country: what this part is called. */
@@ -152,6 +167,11 @@ export class StreetState {
   adrift = $state.raw<{ metres: number; air: number | null; line: boolean } | null>(null);
   /** Metres above the ground, in the air. */
   heightM = $state(0);
+  /** What they have sent out: how far off it is, what is left in it, and whether it goes up and down. */
+  drone = $state.raw<{ label: string; metres: number; charge: number; flies: boolean; homing: boolean } | null>(null);
+  /** Those they have with them to send out. */
+  drones = $state.raw<{ id: string; label: string; reason: string | null }[]>([]);
+  private dronesFor = '';
   readonly airKeys = new AirKeys();
   readonly fight: FightState;
 
@@ -227,6 +247,8 @@ export class StreetState {
     const kmh = ride ? Math.round(Math.hypot(ride.state.speed, out ? (ride.state.slide ?? 0) : 0, out ? (ride.state.vy ?? 0) : 0) * 3.6) : 0;
     if (this.speedKmh !== kmh) this.speedKmh = kmh;
 
+    this.updateDrone(ctrl);
+    this.updateAdrift(ctrl);
     if (!this.everything) this.updateAir(ctrl);
     else if (this.diving !== ctrl.diving) this.diving = ctrl.diving;
     const caster = spellsOf(game, game.player.id).length > 0;
@@ -312,15 +334,6 @@ export class StreetState {
       // Where they are down there, or that they came up, is saved.
       session.mutate((g) => recordWorldPosition(g));
     }
-    const lock = ctrl.weightless ? ctrl.getDoorHome() : null;
-    const air = ctrl.airLeft;
-    const adrift =
-      lock === null ? null : { metres: Math.round(lock), air: air === null ? null : Math.ceil((air / TANK) * 100) / 100, line: ctrl.loose.line };
-    if (JSON.stringify(adrift) !== JSON.stringify(this.adrift)) this.adrift = adrift;
-    if (ctrl.hauledIn) {
-      ctrl.hauledIn = false;
-      void session.perform('spacecraft.hauled-in||');
-    }
     const under = ctrl.under;
     const now = under && { metres: Math.round(under.metres), breath: under.breath === null ? null : Math.ceil(under.breath * 50) / 50 };
     if (now?.metres !== this.under?.metres || now?.breath !== this.under?.breath) this.under = now;
@@ -334,6 +347,74 @@ export class StreetState {
     ctrl.pace = legsLeft(game, game.player.id);
     const flight = flightOf(game, game.player.id);
     this.air = { jump: jumpOf(game, game.player.id).reason, fly: flight && { label: flight.source.label, reason: flight.reason } };
+  }
+
+  private updateAdrift(ctrl: WorldController): void {
+    const lock = ctrl.weightless ? ctrl.getDoorHome() : null;
+    const air = ctrl.airLeft;
+    const adrift =
+      lock === null ? null : { metres: Math.round(lock), air: air === null ? null : Math.ceil((air / TANK) * 100) / 100, line: ctrl.loose.line };
+    if (JSON.stringify(adrift) !== JSON.stringify(this.adrift)) this.adrift = adrift;
+    if (ctrl.hauledIn) {
+      ctrl.hauledIn = false;
+      void session.perform('spacecraft.hauled-in||');
+    }
+  }
+
+  private updateDrone(ctrl: WorldController): void {
+    const game = session.game!;
+    const d = ctrl.getDrone();
+    if (d?.home) {
+      this.drone = null;
+      session.mutate((g) => {
+        recordWorldPosition(g);
+        stowDrone(g, g.player.id);
+      });
+      return;
+    }
+    const now = d && {
+      label: d.kind.label,
+      metres: Math.round(d.far(ctrl.getPlayer())),
+      charge: Math.ceil(d.charge * 50) / 50,
+      flies: d.kind.flies,
+      homing: d.homing,
+    };
+    if (JSON.stringify(now) !== JSON.stringify(this.drone)) this.drone = now;
+    // What is charging gets a little further every minute.
+    const free =
+      ctrl.isOutside && !d && !ctrl.getRide() && !ctrl.swimming && !ctrl.diving && !ctrl.weightless && !ctrl.space && !ctrl.angling && !ctrl.duel;
+    const at = `${session.version}|${game.world.time}|${free}`;
+    if (at === this.dronesFor) return;
+    this.dronesFor = at;
+    const list = free ? dronesWith(game, game.player.id).map(({ kind, reason }) => ({ id: kind.id, label: kind.label, reason })) : [];
+    if (JSON.stringify(list) !== JSON.stringify(this.drones)) this.drones = list;
+  }
+  /** Off it goes, from just in front of them. */
+  sendOut(id: string): void {
+    const { ctrl } = this;
+    if (!ctrl) return;
+    const { x, z, yawRad: yaw } = ctrl.getPlayer();
+    const at = ctrl.getOpenWorld().nearestFree(x + Math.sin(yaw) * 1.1, z + Math.cos(yaw) * 1.1, 0.35);
+    session.mutate((g) => {
+      const no = sendDrone(g, g.player.id, id, { ...at, yaw });
+      this.notice =
+        no ??
+        (this.drones.find((d) => d.id === id)?.label ?? 'It') + ': steer with the movement keys. It comes back by itself when the battery runs low.';
+    });
+  }
+  private withDrone(id: string): void {
+    const { ctrl } = this;
+    const d = ctrl?.getDrone();
+    if (!ctrl || !d) return;
+    if (id === 'drone:home') d.comeHome();
+    session.mutate((g) => {
+      recordWorldPosition(g);
+      const me = g.player.id;
+      if (id === 'drone:photo') this.notice = takePhoto(g, me, whatIsBelow(ctrl.getOpenWorld(), d));
+      else if (id === 'drone:drop') letGo(g, me);
+      else if (id.startsWith('drone:take'))
+        this.notice = takeHold(g, me) ? 'It has it. Bring it back to put it in your bag.' : 'It can’t get hold of that.';
+    });
   }
 
   private ridesFrom(ctrl: WorldController): RideChoice[] {
@@ -406,6 +487,7 @@ export class StreetState {
     else if (i.kind === 'door') void this.enter(i.target);
     else if (i.kind === 'hatch') this.useHatch();
     else if (i.kind === 'deck') this.onDeck(i.id, i.target);
+    else if (i.kind === 'drone') this.withDrone(i.id);
     else if (i.kind === 'water') void this.atWater(i);
     else if (i.kind === 'sunken') void this.searchSunken();
     else if (i.kind === 'adrift') void this.atHull(i);

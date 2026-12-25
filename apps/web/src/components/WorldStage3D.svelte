@@ -78,6 +78,7 @@
   import { Fields3D } from '../lib/world/fields-3d';
   import { LooseThings3D } from '../lib/world/loose-things-3d';
   import { ShadowsBelow } from '../lib/world/shadows-below';
+  import { OWN_DRONE } from '../lib/world/drones';
   import { StreetMovers3D } from '../lib/world/street-movers-3d';
   import { Animals3D } from '../lib/world/animals-3d';
   import { HIP_HEIGHT } from '../lib/world/vehicles';
@@ -1082,7 +1083,7 @@
   }
 
   function handleCanvasClick(e: MouseEvent) {
-    if (dragMoved || !canvasEl || !perspCam || !orthoCam || !worldCtrl) return;
+    if (dragMoved || !canvasEl || !perspCam || !orthoCam || !worldCtrl || worldCtrl.getDrone()) return;
     const rect = canvasEl.getBoundingClientRect();
     const clickX = e.clientX - rect.left;
     const clickY = e.clientY - rect.top;
@@ -1514,6 +1515,9 @@
 
       const player = worldCtrl.getPlayer();
       activePosture = player.posture;
+      const focus = worldCtrl.getFocus();
+      /** What the picture is about: them, or what they steer from afar. */
+      const hub = { ...player, ...focus };
       // On foot the follow camera drifts round behind you, unless you have just looked round yourself.
       if (
         help !== 'steady' &&
@@ -1525,17 +1529,17 @@
         !reducedMotionNow()
       ) {
         const cur = camCtrl.getOptions().yawRad;
-        const diff = Math.atan2(Math.sin(player.yawRad + Math.PI - cur), Math.cos(player.yawRad + Math.PI - cur));
+        const diff = Math.atan2(Math.sin(hub.yawRad + Math.PI - cur), Math.cos(hub.yawRad + Math.PI - cur));
         // Walking toward the camera is a way to see your own face: leave that be.
         if (Math.abs(diff) < 2.4) camCtrl.setOptions({ yawRad: cur + diff * (1 - Math.exp(-rawDt * 0.9)) });
       }
       if (
         sense.step(
           {
-            x: player.x,
-            z: player.z,
+            x: hub.x,
+            z: hub.z,
             rideM: ride ? ride.spec.d : 0,
-            up: player.y - worldCtrl.groundAt(player.x, player.z),
+            up: hub.y - worldCtrl.groundAt(hub.x, hub.z),
             room: outdoors ? null : { w: zone.bounds.maxX - zone.bounds.minX, d: zone.bounds.maxZ - zone.bounds.minZ },
             people: worldCtrl.getNpcsInRoom(),
           },
@@ -1589,10 +1593,10 @@
         cw,
         ch,
         pixelRatio.toFixed(2),
-        player.x.toFixed(3),
-        player.y.toFixed(3),
-        player.z.toFixed(3),
-        player.yawRad.toFixed(3),
+        hub.x.toFixed(3),
+        hub.y.toFixed(3),
+        hub.z.toFixed(3),
+        hub.yawRad.toFixed(3),
         player.posture,
         player.locomotion,
         player.wearMode,
@@ -1689,13 +1693,10 @@
       stains3D.update(worldCtrl.getStains(), (x, z) => worldCtrl!.groundAt(x, z));
       if (stains3D.mesh.parent !== scene) scene.add(stains3D.mesh);
       const falling = worldCtrl.isOutside && !worldCtrl.diving && !reducedMotionNow() ? weatherOver(session.game!.world)?.id : undefined;
-      rain.update(
-        falling === 'rain' ? { x: player.x, y: worldCtrl.groundAt(player.x, player.z), z: player.z } : null,
-        animElapsed,
-        daylightNow,
-        (x, z) => worldCtrl!.groundAt(x, z),
+      rain.update(falling === 'rain' ? { x: hub.x, y: worldCtrl.groundAt(hub.x, hub.z), z: hub.z } : null, animElapsed, daylightNow, (x, z) =>
+        worldCtrl!.groundAt(x, z),
       );
-      snow.update(falling === 'snow' ? { x: player.x, y: worldCtrl.groundAt(player.x, player.z), z: player.z } : null, animElapsed, daylightNow);
+      snow.update(falling === 'snow' ? { x: hub.x, y: worldCtrl.groundAt(hub.x, hub.z), z: hub.z } : null, animElapsed, daylightNow);
       if (rain.lines.parent !== scene) scene.add(rain.lines, snow.points);
       if (session.game) {
         syncWorldStage3DChoreography(session.game.player.id, playerRig, actorRigs, animDt, player.roomId);
@@ -1707,18 +1708,20 @@
       if (below.mesh.parent !== scene) scene.add(below.mesh);
       if (worldMats && looseThings.update(worldCtrl.getLooseThings(), worldMats)) styleDirty = true;
       if (looseThings.group.parent !== scene) scene.add(looseThings.group);
-      if (worldMats && fields.update(session.game!, worldCtrl.isOutside ? worldCtrl.getOpenWorld() : null, player.x, player.z, worldMats))
+      if (worldMats && fields.update(session.game!, worldCtrl.isOutside ? worldCtrl.getOpenWorld() : null, hub.x, hub.z, worldMats))
         styleDirty = true;
       if (fields.group.parent !== scene) scene.add(fields.group);
       const fishing = worldCtrl.getTackle();
       tackle.update(fishing?.tackle ?? null, fishing?.ground ?? 0);
       if (tackle.group.parent !== scene) scene.add(tackle.group);
-      if (worldMats && movers3D.update(worldCtrl.getStreetMovers(), worldMats, rawDt)) styleDirty = true;
+      // Looking out of its nose, they don't see it.
+      const moving = worldCtrl.getStreetMovers().filter((m) => !(focus && isFpv && m.id === OWN_DRONE));
+      if (worldMats && movers3D.update(moving, worldMats, rawDt)) styleDirty = true;
       if (movers3D.group.parent !== scene) scene.add(movers3D.group);
       if (worldMats && animals3D.update([...worldCtrl.getAnimals(), ...lifted(worldCtrl)], worldMats)) styleDirty = true;
       if (animals3D.group.parent !== scene) scene.add(animals3D.group);
       if (streetScene) {
-        if (streetScene.update(worldCtrl.getOpenWorld(), player.x, player.z)) styleDirty = true;
+        if (streetScene.update(worldCtrl.getOpenWorld(), hub.x, hub.z)) styleDirty = true;
         // Looking in from outside, the roof and the near side come off while somebody walks about in there.
         const eye = ride?.aboard && cameraMode !== 'first-person' ? (cameraMode === 'isometric-25d' ? orthoCam : perspCam) : null;
         if (streetScene.setRide(ride, (x, z) => worldCtrl!.groundAt(x, z), rawDt, eye?.position ?? null)) styleDirty = true;
@@ -1733,7 +1736,7 @@
           // Round the eye, not the player: the camera may stand well back from them.
           streetScene.setHorizon(
             session.game!.world,
-            cameraMode !== 'isometric-25d' && perspCam ? perspCam.position : player,
+            cameraMode !== 'isometric-25d' && perspCam ? perspCam.position : hub,
             scene.background,
             skyOver(session.game!.world),
             cameraMode === 'isometric-25d' ? orthoCam : null,
@@ -1755,20 +1758,28 @@
       const climbing = !!beyond && worldCtrl.groundAt(player.x, player.z) !== 0;
       const span = climbing && beyond ? spanOf(zone.bounds, beyond) : zone.bounds;
 
+      // Their own head shows again while they look out of something else.
+      if (focus) playerRig?.setHeadVisible?.(true);
       const camRes = camCtrl.update({
         camera: perspCam,
         orthoCamera: orthoCam,
         aspect: cw / Math.max(1, ch),
         dtSeconds: rawDt,
         elapsedSeconds: animElapsed,
-        playerRig,
-        // A swimmer is followed from above the water.
+        playerRig: focus ? null : playerRig,
+        // A swimmer is followed from above the water, and something small by looking right at it.
         playerPos: {
-          x: player.x,
-          y: worldCtrl.diving ? player.y - 0.25 : player.water === undefined ? player.y : Math.max(player.y, player.water - 0.55),
-          z: player.z,
+          x: hub.x,
+          y: focus
+            ? focus.y - (isFpv ? 1.45 : 0.85)
+            : worldCtrl.diving
+              ? player.y - 0.25
+              : player.water === undefined
+                ? player.y
+                : Math.max(player.y, player.water - 0.55),
+          z: hub.z,
         },
-        playerYawRad: player.yawRad,
+        playerYawRad: hub.yawRad,
         locomotion: player.locomotion,
         roomBounds: act && cameraMode !== 'third-person' ? null : span,
         allowFrontCutaway: !outdoors,
@@ -1858,15 +1869,15 @@
         showPeople(true, false);
       };
       if (streetScene && !camRes.isFirstPerson && cameraMode !== 'third-person')
-        streetScene.revealPlayer(camRes.activeCamera.position, new THREE.Vector3(player.x, player.y + 1, player.z));
+        streetScene.revealPlayer(camRes.activeCamera.position, new THREE.Vector3(hub.x, hub.y + (focus ? 0.2 : 1), hub.z));
       if (keyLight) {
         // The sun follows the player so shadows stay sharp; its direction never changes.
-        keyLight.target.position.set(player.x, player.y, player.z);
-        keyLight.position.set(player.x + 4.2, player.y + 7, player.z + 5.6);
+        keyLight.target.position.set(hub.x, hub.y, hub.z);
+        keyLight.position.set(hub.x + 4.2, hub.y + 7, hub.z + 5.6);
       }
 
       const useFlat2D = mode === '2.5d' || camRes.isOrtho25D;
-      if (keyLight) closeShade.aim(keyLight, new THREE.Vector3(player.x, player.y + 1, player.z), useFlat2D);
+      if (keyLight) closeShade.aim(keyLight, new THREE.Vector3(hub.x, hub.y + 1, hub.z), useFlat2D);
       applyCharacterToneMapping(renderer, useFlat2D ? studioLights.exposure * 0.92 : studioLights.exposure, useFlat2D ? 'flat' : 'shaded');
       updateWorldAiSpriteBillboard({ useFlat2D, activeCam: camRes.activeCamera, player, elapsed: animElapsed });
       if (useFlat2D && hemiLight && keyLight && rimLight && fillLight) {
@@ -1879,7 +1890,7 @@
           { renderStyle: 'auto', hideStageHelpers: false, keepBackdrop: true },
         );
         // The drawn look sets up its lights for one figure at the origin. Out in the world they follow the player and the time of day.
-        keyLight.position.set(player.x - 6.6, player.y + 7.7, player.z + 6.5);
+        keyLight.position.set(hub.x - 6.6, hub.y + 7.7, hub.z + 6.5);
         const day = Math.max(0, (daylightNow - 0.18) / 0.82);
         const lit = outdoors ? day : (0.65 + day * 0.35) * (1 - gloom);
         keyLight.intensity *= 0.2 + lit * 0.8;

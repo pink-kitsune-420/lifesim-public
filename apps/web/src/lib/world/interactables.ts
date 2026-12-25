@@ -18,6 +18,8 @@ import {
   thingsToPutOn,
   roomsOfPlace,
   flightTime,
+  droneOf,
+  inItsReach,
   portsOf,
   spaceLeft,
   spaceOf,
@@ -79,6 +81,7 @@ export interface Interactable {
     | 'fish'
     | 'sunken'
     | 'deck'
+    | 'drone'
     | 'adrift';
   label: string;
   detail?: string;
@@ -191,6 +194,22 @@ function besideIt(t: { x: number; z: number; w: number; d: number; yawRad: numbe
   return Math.hypot(Math.max(0, Math.abs(at.x) - t.w / 2), Math.max(0, Math.abs(at.z) - t.d / 2));
 }
 
+/** What there is to do with something they have sent out: their hands are full of the controller. */
+function byDrone(game: Game, ctrl: WorldController): Interactable[] {
+  const drone = ctrl.getDrone()!;
+  const sent = droneOf(game.world)!;
+  const base = { kind: 'drone' as const, blocked: null, x: drone.x, z: drone.z };
+  const what = (id: string) => game.content.items.get(id)?.label ?? id;
+  const now = drone.saved(sent, ctrl.getOpenWorld());
+  const pile = inItsReach(game, game.player.id, now);
+  return [
+    ...(pile ? [{ ...base, id: `drone:take:${pile.id}`, label: what(pile.items[0]!.id), verb: 'Take hold of it' }] : []),
+    ...(drone.homing ? [] : [{ ...base, id: 'drone:home', label: drone.kind.label, verb: 'Bring it back' }]),
+    ...(drone.kind.camera ? [{ ...base, id: 'drone:photo', label: 'Camera', verb: 'Take a photo' }] : []),
+    ...(sent.load && now.up < 3 ? [{ ...base, id: 'drone:drop', label: what(sent.load.item), verb: 'Set it down here' }] : []),
+  ];
+}
+
 /** Up out of the air, down into it, or on to another world: what whoever flies a skiff can do from the controls. */
 function bySkiff(game: Game, ctrl: WorldController): Interactable[] {
   const { x, z } = ctrl.getPlayer();
@@ -301,6 +320,7 @@ const REACH = { bed: 0.75, person: 1.9, station: 1.55, item: 1.5, seat: 1.5, sur
  * reach: for views where you choose instead of walking.
  */
 export function interactablesNear(game: Game, ctrl: WorldController, everything = false): Interactable[] {
+  if (ctrl.getDrone()) return byDrone(game, ctrl);
   const hatch = ctrl.getHatch();
   const me = ctrl.getPlayer();
   const list = nearby(game, ctrl, everything);
@@ -610,6 +630,7 @@ function nearby(game: Game, ctrl: WorldController, everything: boolean): Interac
     teach: 6,
     way: 0,
     deck: 0,
+    drone: 0,
     hatch: 0,
     seat: 0,
     bed: 0,

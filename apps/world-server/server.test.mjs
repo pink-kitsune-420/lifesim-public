@@ -174,6 +174,10 @@ test('world-server enforces manifest, host isolation, 18+/host-trust gate, room-
     const plain = await host.nextMsg((m) => m.type === 'peer_transform' && m.peerId === guestWelcome.selfId);
     assert.equal(plain.transform.ride, null);
     assert.equal(plain.transform.aboard, null);
+    // What they have sent out, likewise
+    guest.ws.send(JSON.stringify({ ...afloat, drone: { kind: 'camera-drone', x: 1230, y: 12.5, z: -890, yaw: 1, loaded: true } }));
+    const sent = await host.nextMsg((m) => m.type === 'peer_transform' && m.peerId === guestWelcome.selfId && m.transform.drone);
+    assert.deepEqual(sent.transform.drone, { kind: 'camera-drone', xMm: 1230000, yMm: 12500, zMm: -890000, yawMrad: 1000, loaded: true });
     // Other worlds lie far out on the same street
     guest.ws.send(JSON.stringify({ ...afloat, x: 49248.5, ride: { ...ride, mode: 'hired-skiff', x: 49248, y: 40 } }));
     const far = await host.nextMsg((m) => m.type === 'peer_transform' && m.peerId === guestWelcome.selfId && m.transform.ride);

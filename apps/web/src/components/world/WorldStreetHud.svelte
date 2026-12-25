@@ -15,7 +15,9 @@
   let { street, notice = null, onUse }: { street: StreetState; notice?: string | null; onUse: (thing: Interactable) => void } = $props();
   // Room for three; putting something down stays on offer beside a table full of things.
   const top = $derived(street.reach.find((i) => i.kind === 'surface'));
-  const prompts = $derived(top ? [...street.reach.filter((i) => i !== top).slice(0, 2), top] : street.reach.slice(0, street.space ? 5 : 3));
+  const prompts = $derived(
+    top ? [...street.reach.filter((i) => i !== top).slice(0, 2), top] : street.reach.slice(0, street.space ? 5 : street.drone ? 4 : 3),
+  );
   /** The one X is for. */
   const holds = $derived(street.keyed('x') ? null : street.reach.find((i) => i.hold));
   const going = $derived(street.busy || !!session.timedActivity);
@@ -47,11 +49,17 @@
 
 <div class="reach">
   {#if !street.fight.view}
-    <div class="street-bar" class:above={street.craft} role="group" aria-label="Getting around">
+    <div class="street-bar" class:above={street.craft || street.drone} role="group" aria-label="Getting around">
       {#if street.under && street.under.breath !== null}
         {@const left = Math.round(street.under.breath * 100)}
         <span class="breath" class:low={left < 30} role="meter" aria-label="Breath" aria-valuemin="0" aria-valuemax="100" aria-valuenow={left}>
           Breath <i style:--left="{left}%"></i>
+        </span>
+      {/if}
+      {#if street.drone}
+        {@const left = Math.round(street.drone.charge * 100)}
+        <span class="breath" class:low={left < 25} role="meter" aria-label="Battery" aria-valuemin="0" aria-valuemax="100" aria-valuenow={left}>
+          Battery <i style:--left="{left}%"></i>
         </span>
       {/if}
       {#if street.adrift && street.adrift.air !== null}
@@ -71,10 +79,16 @@
       {#if street.caster && !street.riding && !street.flying}
         <button type="button" onclick={() => (street.magic ? (street.magic = null) : street.openSpells())}>Spells</button>
       {/if}
-      {#if !street.riding && !street.flying && !street.swimming && !street.adrift}
+      {#if !street.riding && !street.flying && !street.swimming && !street.adrift && !street.drone}
         <button type="button" disabled={!!street.air.jump} title={street.air.jump ?? 'Jump (Space)'} onclick={() => keys.tapJump()}>Jump</button>
       {/if}
-      {#if street.adrift}
+      {#if street.drone}
+        <span class="speed">{street.drone.label} · {street.drone.metres} m away{street.drone.homing ? ' · coming back' : ''}</span>
+        {#if street.drone.flies}
+          <button type="button" title="Hold to climb (Space)" {...held(1)}>Up</button>
+          <button type="button" title="Hold to sink (C)" {...held(-1)}>Down</button>
+        {/if}
+      {:else if street.adrift}
         <span class="speed">{street.adrift.metres} m from the lock</span>
         <button type="button" title="Hold to go up (Space)" {...held(1)}>Up</button>
         <button type="button" title="Hold to go down (C)" {...held(-1)}>Down</button>
@@ -150,6 +164,16 @@
             Fly
           </button>
         {/if}
+        {#each street.drones as d (d.id)}
+          <button
+            type="button"
+            disabled={!!d.reason}
+            title={d.reason ?? `Send out the ${d.label.toLowerCase()}`}
+            onclick={() => street.sendOut(d.id)}
+          >
+            {d.label}
+          </button>
+        {/each}
         {#each street.rides as r (r.uid ?? r.spec.animal ?? r.spec.mode)}
           <button
             type="button"

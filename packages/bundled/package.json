@@ -25,6 +25,7 @@
     "@lifesim/mod-narrator": "*",
     "@lifesim/mod-phone": "*",
     "@lifesim/mod-portraits": "*",
+    "@lifesim/mod-drones": "*",
     "@lifesim/mod-factions": "*",
     "@lifesim/mod-governments": "*",
     "@lifesim/mod-scavenging": "*",

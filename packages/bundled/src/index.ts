@@ -32,6 +32,7 @@ import { animals } from '@lifesim/mod-animals';
 import { farming } from '@lifesim/mod-farming';
 import { fishing } from '@lifesim/mod-fishing';
 import { combat } from '@lifesim/mod-combat';
+import { drones } from '@lifesim/mod-drones';
 import { firearms } from '@lifesim/mod-firearms';
 import { crafting } from '@lifesim/mod-crafting';
 import { factions } from '@lifesim/mod-factions';
@@ -108,6 +109,7 @@ export const BUNDLED_MODS: ModDefinition[] = [
   fishing,
   combat,
   firearms,
+  drones,
   crafting,
   scavenging,
   factions,
@@ -140,6 +142,7 @@ export const DEFAULT_MODS = [
   'fishing',
   'combat',
   'firearms',
+  'drones',
   'crafting',
   'scavenging',
   'factions',
@@ -311,6 +314,20 @@ export {
   type Trick,
   type Stroke,
 } from '@lifesim/mod-combat';
+export {
+  droneKind,
+  droneOf,
+  dronesWith,
+  inItsReach,
+  keepDrone,
+  letGo,
+  sendDrone,
+  stowDrone,
+  takeHold,
+  takePhoto,
+  type Drone,
+  type DroneKind,
+} from '@lifesim/mod-drones';
 export { blastersAllowed, gunsAllowed } from '@lifesim/mod-firearms';
 export { factionsOf, groupsWith, leaderOf, membersOf, rankOf, standingOf } from '@lifesim/mod-factions';
 export { areasAt, headOf, lawAt } from '@lifesim/mod-governments';

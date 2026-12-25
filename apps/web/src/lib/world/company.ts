@@ -1,7 +1,7 @@
 import { AFLOAT, isSwimming, isUnder } from './in-water';
 import { spread } from './crowding';
 import { worldMultiplayer } from './multiplayer-client';
-import { spaceOf, worldPositionOf } from '@lifesim/bundled';
+import { droneKind, droneOf, spaceOf, worldPositionOf } from '@lifesim/bundled';
 import { session } from '../session.svelte';
 import { onDeckToWorld } from './decks';
 import { RIDES } from './vehicles';
@@ -99,6 +99,19 @@ function ridesHere(ctrl: WorldController, dt: number, now: number): OthersRide[]
   return out;
 }
 
+/** And what they have sent out. */
+function dronesHere(ctrl: WorldController, dt: number, now: number) {
+  const game = session.game;
+  if (!game || !ctrl.isOutside) return [];
+  const here = sharedRoomId(ctrl);
+  return [...worldMultiplayer.peers.values()].flatMap((p) => {
+    const kind = p.drone && droneKind(game, p.drone.kind);
+    if (!p.drone || !kind || p.hidden || p.roomId !== here || !isStillHere(ctrl, p.who)) return [];
+    const { x, z, y = p.drone.y, yaw } = follow(`drone:${p.id}`, p.drone, dt, now);
+    return [{ id: p.id, look: kind.look, x, y, z, yaw, loaded: p.drone.loaded }];
+  });
+}
+
 /** In a world of their own, everyone is somewhere: whoever plays on in words is where they last stood. */
 function stillHere(ctrl: WorldController) {
   const world = worldMultiplayer.life && session.game?.world;
@@ -122,9 +135,25 @@ export function shareWhereabouts(ctrl: WorldController): void {
   frame = dt;
   if (!worldMultiplayer.connected) {
     if (ctrl.getOthersRides().length) ctrl.setOthersRides([]);
+    ctrl.setOthersDrones([]);
     return;
   }
   ctrl.setOthersRides(ridesHere(ctrl, dt, now));
+  ctrl.setOthersDrones(dronesHere(ctrl, dt, now));
+  const drone = ctrl.getDrone();
+  const sent =
+    drone && session.game
+      ? {
+          drone: {
+            kind: drone.kind.id,
+            x: drone.x,
+            y: drone.y,
+            z: drone.z,
+            yaw: drone.yaw % (Math.PI * 2),
+            loaded: !!droneOf(session.game.world)?.load,
+          },
+        }
+      : {};
   const { x, y, z, yawRad, posture, locomotion, wearMode, motion } = ctrl.getPlayer();
   // In open space, below the ship is as good a place to be as above it.
   const up = ctrl.weightless ? y : Math.max(0, y - ctrl.groundAt(x, z));
@@ -140,6 +169,7 @@ export function shareWhereabouts(ctrl: WorldController): void {
     wearMode,
     motion,
     ...riding(ctrl),
+    ...sent,
   });
 }
 function riding(ctrl: WorldController) {

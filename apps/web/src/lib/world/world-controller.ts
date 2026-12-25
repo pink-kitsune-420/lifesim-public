@@ -11,6 +11,10 @@ import type { Stance } from './fight-body';
 import { AFLOAT, isSwimming, WADE, type GoingBy } from './in-water';
 import {
   boatOf,
+  droneKind,
+  groundAt,
+  droneOf,
+  keepDrone,
   farOut,
   OPEN_SPACE,
   portsOf,
@@ -78,6 +82,7 @@ import { AnimalsAround, type AnimalSeen } from './animals-around';
 import { SeaLife } from './sea-life';
 import { Wildlife, type Creature } from './wildlife';
 import type { Rod } from './fight-shoot';
+import { DroneFlight, droneMover, type SeenDrone } from './drones';
 import { COMES_OUT, HOOK_M, spaceAround, spaceMiddle, type SpaceAround } from './space-around';
 import { clearView, handsFrom, hullAt, lineOf, lockOf, Loose, outThere, REACH_M, SUIT_R, wayRound, type OutThere } from './open-space';
 import { aloftRide, stepDrift, stepFlight, type Sky, type Stick } from './flying';
@@ -188,6 +193,8 @@ interface OutsideState {
   /** In open space: on the end of the line. */
   line: boolean;
   ride: Riding | null;
+  /** What the player has sent out and is steering from where they stand. */
+  drone?: DroneFlight | null;
   /** Where a vehicle was just left, until that is saved. */
   left: { x: number; z: number; yaw: number } | null;
   /** Animals within reach, which the game can't see for itself. */
@@ -293,6 +300,8 @@ const THIN = 0.62;
 
 export function recordWorldPosition(game: Game): void {
   const kept = outsideOf.get(game);
+  const sent = droneOf(game.world);
+  if (kept?.drone && sent) keepDrone(game, game.player.id, kept.drone.saved(sent, kept.open));
   // A guest on somebody else's deck is saved as being there, and not as having a boat.
   const guest = kept?.ride?.guestOf && kept.ride.spec.deck ? onDeckToWorld(kept.ride.state, kept.ride.aboard ?? kept.ride.spec.deck.helm) : null;
   const out = kept && guest ? { ...kept, ...guest, ride: null } : kept;
@@ -1332,7 +1341,14 @@ export class WorldController {
             ...(spec.air ? { spin: state.spin ?? 0, bank: state.bank ?? 0 } : {}),
           };
         }),
+      ...this.dronesHere(),
     ];
+  }
+
+  private dronesHere(): StreetMover[] {
+    const d = this.getDrone();
+    const mine = d && { id: 'mine', look: d.kind.look, x: d.x, y: d.y, z: d.z, yaw: d.yaw, loaded: !!droneOf(this.game.world)?.load };
+    return [...(mine ? [mine] : []), ...this.othersDrones].map((s) => droneMover(s.id, s, this.droneSeconds));
   }
 
   /** What the other players here ride, as last heard. */
@@ -2537,8 +2553,59 @@ export class WorldController {
     return ok;
   }
 
-  /** Advance player physics, click-to-walk pathing, smooth turning, wall collisions, and doorway portal triggers. */
+  /** What they have sent out, or null. */
+  getDrone(): DroneFlight | null {
+    const { outside } = this;
+    const sent = outside.active && !outside.ride ? droneOf(this.game.world) : null;
+    const kind = sent && droneKind(this.game, sent.kind);
+    if (!sent || !kind) outside.drone = null;
+    else if (outside.drone?.kind !== kind) {
+      outside.drone = new DroneFlight(sent, kind, outside.open);
+      if (kind.flies && groundAt(this.game.world)?.air === 'thin') outside.drone.drain = 1.6;
+    }
+    return outside.drone ?? null;
+  }
+  /** What the view should follow in place of the player: what they are steering. */
+  getFocus(): { x: number; y: number; z: number; yawRad: number } | null {
+    const d = this.getDrone();
+    return d && { x: d.x, y: d.y, z: d.z, yawRad: d.yaw };
+  }
+  private droneSeconds = 0;
+  private othersDrones: readonly (SeenDrone & { id: string })[] = [];
+  /** What the other players have sent out, as last heard. */
+  setOthersDrones(list: readonly (SeenDrone & { id: string })[]): void {
+    this.othersDrones = list;
+  }
+
   step(dtSeconds: number, given: WorldMoveInput, onPortal?: (portal: WorldPortal) => void): { moved: boolean; portalTriggered: WorldPortal | null } {
+    const drone = this.getDrone();
+    this.droneSeconds += dtSeconds;
+    if (!drone) {
+      if (this.steersDrone) this.player.motion = undefined;
+      this.steersDrone = false;
+      return this.stepSelf(dtSeconds, given, onPortal);
+    }
+    // They stand where they are, and it goes instead.
+    const { moveX: x = 0, moveZ: z = 0, rise = 0, sprint } = given;
+    const went = drone.step(
+      clamp(dtSeconds, 0, 0.1),
+      { x, z, rise, hurry: !!sprint, face: given.strafeMode ? given.facingYawRad : undefined },
+      this.outside.open,
+      this.player,
+    );
+    if (drone.notice) [this.height.notice, drone.notice] = [drone.notice, null];
+    const res = this.stepSelf(dtSeconds, {}, onPortal);
+    this.steersDrone = !this.player.motion || this.player.motion === 'steering';
+    if (this.steersDrone) this.player.motion = this.player.locomotion === 'idle' ? 'steering' : undefined;
+    return { ...res, moved: res.moved || went };
+  }
+  private steersDrone = false;
+  /** Advance player physics, click-to-walk pathing, smooth turning, wall collisions, and doorway portal triggers. */
+  private stepSelf(
+    dtSeconds: number,
+    given: WorldMoveInput,
+    onPortal?: (portal: WorldPortal) => void,
+  ): { moved: boolean; portalTriggered: WorldPortal | null } {
     const dt = clamp(dtSeconds, 0, 0.1);
     this.fx.step(dt);
     if (this.fxAt !== this.zone.zoneId) {
