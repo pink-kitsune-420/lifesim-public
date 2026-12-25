@@ -338,6 +338,8 @@ Each mod also carries its own semver in its definition; breaking data changes sh
 
 ### Fixed
 
+- Horse heads: a fringe no longer hangs out in front of the eyes, and two spikes of skin on the forehead are gone. The mane's own forelock is
+  hair-coloured, and shows only where there is no fringe. A werewolf's cheeks have fur lying along the jaw instead of ridges.
 - Farms outside medieval worlds are open beds with a shed and a fence, not a solid building nobody could walk into.
 - Two places in a town laid out from a kit no longer end up sharing one door.
 - Knocked out by one of the lost at the clinic, you no longer come round beside them, and they don't take your money.

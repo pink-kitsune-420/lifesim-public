@@ -932,11 +932,21 @@ function equineProfile(headSrc: ArrayLike<number>, pos: Float32Array, eye: THREE
     const i = source * 3;
     const x = Math.abs(pos[i]! - eye.x) / unit;
     const y = (pos[i + 1]! - eye.y) / drop;
-    if (x > 0.006 || y < lo || y > hi) continue;
+    const z = (pos[i + 2]! - eye.z) / unit;
+    // The back of the skull has a midline too.
+    if (x > 0.006 || y < lo || y > hi || z < -0.02) continue;
     const b = binOf(y);
-    front[b] = Math.max(front[b]!, (pos[i + 2]! - eye.z) / unit);
+    front[b] = Math.max(front[b]!, z);
   }
-  for (let b = 0; b < bins; b++) if (!Number.isFinite(front[b]!)) front[b] = b ? front[b - 1]! : 0;
+  // Where no point of the midline falls in a slice, go straight on from the one below to the one above.
+  const found = front.flatMap((z, b) => (Number.isFinite(z) ? [b] : []));
+  if (!found.length) return;
+  for (let b = 0; b < bins; b++) {
+    if (Number.isFinite(front[b]!)) continue;
+    const below = found.filter((f) => f < b).at(-1) ?? found[0]!;
+    const above = found.find((f) => f > b) ?? found.at(-1)!;
+    front[b] = front[below]! + (front[above]! - front[below]!) * (above === below ? 0 : (b - below) / (above - below));
+  }
   const at = (y: number) => front[binOf(y)]!;
   const top = 0.9,
     bottom = -0.6;

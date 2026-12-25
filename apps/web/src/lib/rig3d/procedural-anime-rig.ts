@@ -35,6 +35,7 @@ import { timed as timeStudioStage } from '../studio/profile';
 import { createBagArmGuide } from './bag-arm-guide';
 import { createBagDressing, fittedBag } from './shoulder-bag';
 import { createHeadwearDressing, fittedHeadwear } from './headwear';
+import { FORELOCK } from './species-crests-builder';
 import { backPack, bubbleHelmet, garbFrame, garbHat, gloveGeometry } from './garb-3d';
 import { createJacketDressing, type JacketDressing } from './jacket-dressing';
 import { createGarmentAdjustments, type GarmentAdjustments } from './garment-adjustments';
@@ -1367,6 +1368,9 @@ export function buildProceduralAnimeRig(pal: RigPalette, styleRender?: ArtStyleR
         side: THREE.DoubleSide,
       }),
   });
+  // It is hair, and takes the light like the rest of it.
+  const forelock = headBone.getObjectByName(FORELOCK);
+  if (forelock instanceof THREE.Mesh) forelock.material = hairStrandPack.material;
   // Residual endpoints are collision-only. Keep them out of the grip and
   // sole maps used by interaction eligibility and pose retargeting.
   const cores = [...(speciesController.contactCores ?? [])];

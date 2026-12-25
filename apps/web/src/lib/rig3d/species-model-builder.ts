@@ -1,4 +1,5 @@
-import { buildSpeciesCrests } from './species-crests-builder';
+import { buildSpeciesCrests, fringeCovers } from './species-crests-builder';
+import { resolveHairSlotIds } from './rig-head-hair';
 import { buildSpeciesFeet } from './species-feet-builder';
 import { createSpring1D, createSpringChain, SPRING_PRESETS } from './secondary-springs';
 import { createExtensionBlend, createFinSupport } from './extension-motion';
@@ -1212,7 +1213,7 @@ export function createSpeciesModelController(opts: {
             oval('species_ear_shell_' + s, [x, y, -57], [r, r * 1.12, 12], coat, -s * 0.4);
             oval('species_ear_bowl_' + s, [x, y, -51], [r * 0.79, r * 0.82, 9], mask ? bellyCol : pinkInnerCol, -s * 0.4);
           }
-          if (mask || wolf) {
+          if (mask) {
             for (let j = 0; j < 3; j++) {
               const y = -12 - 12 * j;
               sweep(
@@ -1224,8 +1225,8 @@ export function createSpeciesModelController(opts: {
                 ],
                 14,
                 0,
-                mask ? bellyCol : coat,
-                mask ? shadeCol : hairCol,
+                bellyCol,
+                shadeCol,
               );
             }
           }
@@ -1539,6 +1540,7 @@ export function createSpeciesModelController(opts: {
       darkCol,
       hornCol,
       hairCol,
+      hasFringe: fringeCovers(resolveHairSlotIds(pal).bangs),
       mountedGroups,
       trackGeo,
     });

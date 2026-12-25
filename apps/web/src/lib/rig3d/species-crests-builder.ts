@@ -19,9 +19,15 @@ export interface BuildSpeciesCrestsParams {
   darkCol: THREE.Color;
   hornCol: THREE.Color;
   hairCol: THREE.Color;
+  /** Their own hair hangs over the brow already. */
+  hasFringe: boolean;
   mountedGroups: THREE.Object3D[];
   trackGeo: <T extends THREE.BufferGeometry>(g: T) => T;
 }
+
+/** The part of a mane that falls over the forehead. It gives way to a fringe. */
+export const FORELOCK = 'species_equine_forelock';
+export const fringeCovers = (bangs: string): boolean => bangs !== 'none' && bangs !== 'pushed-back';
 
 /**
  * Builds sculpted, closed, outward-normal species hair/mane/cheek-ruff/head-crest lofts.
@@ -42,6 +48,7 @@ export function buildSpeciesCrests(params: BuildSpeciesCrestsParams): void {
     darkCol,
     hornCol,
     hairCol,
+    hasFringe,
     mountedGroups,
     trackGeo,
   } = params;
@@ -50,26 +57,26 @@ export function buildSpeciesCrests(params: BuildSpeciesCrestsParams): void {
 
   // Equine / Centaur neck-crest mane & forelock tuft
   if (headMorph === 'muzzle-equine' || activeSpecies === 'centaur') {
+    // Out of the parting between the ears and down the forehead to a point above the eyes.
     const forelockGeo = trackGeo(
       buildLoft(
-        12,
+        18,
         12,
         (t, u) => {
           const ang = u * Math.PI * 2;
-          const env = Math.sin(t * Math.PI) ** 0.7;
-          const rx = 0.022 * s * env * (1 - 0.35 * t);
-          const rz = 0.011 * s * env;
+          const wide = Math.sin(Math.min(1, t * 3.2 + 0.08) * Math.PI * 0.5) * (1 - t) ** 0.62;
           return [
-            Math.cos(ang) * rx,
-            eyeMid.y + (0.095 - t * 0.072) * s,
-            eyeMid.z + (0.008 + Math.sin(t * Math.PI) * 0.028) * s + Math.sin(ang) * rz,
+            0.005 * Math.sin(t * 2.6) * s + Math.cos(ang) * 0.0155 * s * wide,
+            eyeMid.y + (0.118 - 0.082 * t) * s + Math.sin(ang) * 0.002 * s * wide,
+            eyeMid.z + (-0.03 + 0.056 * Math.sin(Math.min(1, t * 1.15) * Math.PI * 0.5)) * s + Math.sin(ang) * 0.0055 * s * wide,
           ];
         },
-        (t, _u, out) => out.copy(hairCol).lerp(darkCol, t * 0.32),
+        (t, u, out) => out.copy(hairCol).multiplyScalar(0.86 + 0.2 * Math.sin(t * Math.PI) * Math.max(0, Math.cos((u - 0.25) * Math.PI * 2))),
       ),
     );
     const forelock = new THREE.Mesh(forelockGeo, coatMat);
-    forelock.name = 'species_equine_forelock';
+    forelock.name = FORELOCK;
+    forelock.visible = !hasFringe;
     headParent.add(forelock);
     if (headParent instanceof THREE.Bone) mountedGroups.push(forelock);
 
@@ -99,7 +106,7 @@ export function buildSpeciesCrests(params: BuildSpeciesCrestsParams): void {
   }
 
   // Feline / Canine subtle cheek-fur ruffs framing the lower jaw
-  if (headMorph === 'muzzle-feline' || headMorph === 'muzzle-canine') {
+  if (headMorph === 'muzzle-feline' || headMorph === 'muzzle-canine' || headMorph === 'werewolf') {
     const feline = headMorph === 'muzzle-feline';
     for (const side of [-1, 1] as const) {
       const ruffGeo = trackGeo(

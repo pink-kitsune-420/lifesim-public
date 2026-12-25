@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { FORELOCK, fringeCovers } from './species-crests-builder';
 import { rigFeatureFlags, type HairBackId, type HairBangsId, type HairTextureId, type RigPalette } from '@lifesim/bundled';
 import { buildEyewear } from './eyewear';
 import { buildUniversalHairSlots, type UniversalHeadHairAnchors } from './hair-builder';
@@ -144,6 +145,9 @@ export function computeHeadHairAnchors(
   restWorldPositions: readonly THREE.Vector3[],
 ): ComputedHeadAnchors {
   const craniumMinY = ev.eyeCenterL.y - headJoint.y + 0.016;
+  // A brow stands out past the eyes by most of the distance between them and the middle. A horse's nose starts as high
+  // as its brow and goes on well past that; hair fitted over it would hang in front of the eyes.
+  const browZ = ev.eyeCenterL.z - headJoint.z + Math.abs(ev.eyeCenterL.x) * 1.15;
   let minHx = Infinity,
     maxHx = -Infinity;
   let minHz = Infinity,
@@ -160,6 +164,7 @@ export function computeHeadHairAnchors(
     const lz = (ev.cranium?.[source + 2] ?? headPosAttr.getZ(i)) - headJoint.z;
     if (ly > maxHy) maxHy = ly;
     if (lz > 0.045 && ly < minChinHy) minChinHy = ly;
+    if (ly > craniumMinY && lz > browZ) continue;
     if (ly > craniumMinY) {
       if (lx < minHx) minHx = lx;
       if (lx > maxHx) maxHx = lx;
@@ -309,6 +314,8 @@ export function createHairController(params: {
       currentSlots.root.visible = wasVisible;
       mountGroup.add(currentSlots.root);
       mountGroup.visible = wasVisible;
+      const forelock = headBone.getObjectByName(FORELOCK);
+      if (forelock) forelock.visible = !fringeCovers(resolveHairSlotIds(nextPal).bangs);
       return true;
     },
     dispose() {

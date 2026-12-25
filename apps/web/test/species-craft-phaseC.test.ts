@@ -178,6 +178,39 @@ describe('Phase C — Integrated Species Models & Facial/Jaw/Limb Craft', () => 
     }
   });
 
+  it('keeps a horse’s forehead whole and its eyes clear in every style', () => {
+    const at = (mesh: THREE.Mesh, i: number) => new THREE.Vector3().fromBufferAttribute(mesh.geometry.getAttribute('position'), i);
+    for (const style of ['semi-realistic-anime', 'semi-realistic-illustrated', 'soft-anime-cel', 'editorial-realism']) {
+      const look = resolveArtStyle(style).render;
+      const build = (hairBangs: string) =>
+        buildProceduralAnimeRig(
+          rigPaletteFromVisualSpec({ speciesModel: 'anthro-equine', hairBangs } as never, { age: 24, dressState: 'clothed' }),
+          look,
+        );
+      const rig = build('curtain');
+      const bare = build('none');
+      try {
+        const head = rig.root.getObjectByName('head_skin') as THREE.Mesh;
+        const points = Array.from({ length: head.geometry.getAttribute('position').count }, (_, i) => at(head, i));
+        // The furthest forward is the end of the nose, and the brow is well behind it.
+        const nose = points.reduce((a, b) => (b.z > a.z ? b : a));
+        const top = Math.max(...points.map((p) => p.y));
+        const brow = Math.max(...points.filter((p) => p.y > nose.y + (top - nose.y) * 0.45).map((p) => p.z));
+        expect(brow, style).toBeLessThan(nose.z - 0.05);
+        // One or the other hangs over the forehead, never both.
+        expect(rig.root.getObjectByName('species_equine_forelock')!.visible, style).toBe(false);
+        expect(bare.root.getObjectByName('species_equine_forelock')!.visible, style).toBe(true);
+        // The fringe lies on the brow, not out over the nose.
+        rig.root.updateMatrixWorld(true);
+        const fringe = new THREE.Box3().setFromObject(rig.root.getObjectByName('hair_bangs')!);
+        expect(fringe.max.z, style).toBeLessThan(brow + 0.05);
+      } finally {
+        rig.dispose();
+        bare.dispose();
+      }
+    }
+  });
+
   it('renders 2D bovine/kobold muzzles, multi-angle drawBeak2D, and full 2D puppets without throwing', () => {
     class MockPath2D {
       moveTo() {}
