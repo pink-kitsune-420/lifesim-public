@@ -149,9 +149,9 @@ describe('open world', () => {
   it('builds the same street every time, at the map position of each venue', () => {
     const game = newGame();
     const a = buildOutdoorChunk(worldMapChunkDb.getChunk(game.world, 0, 0));
-    // Everything in it but the function that answers questions about it.
-    const onWay = expect.any(Function);
-    expect(buildOutdoorChunk(worldMapChunkDb.getChunk(game.world, 0, 0))).toEqual({ ...a, onWay });
+    // Everything in it but the functions that answer questions about it.
+    const [onWay, wayAt] = [expect.any(Function), expect.any(Function)];
+    expect(buildOutdoorChunk(worldMapChunkDb.getChunk(game.world, 0, 0))).toEqual({ ...a, onWay, wayAt });
     for (const d of a.doors) {
       const pos = worldMapChunkDb.placeWorldCoords(game.world, d.placeId)!;
       expect(Math.abs((pos.x / WORLD_CHUNK_SIZE) * CHUNK_METRES - d.x)).toBeLessThan(1);
