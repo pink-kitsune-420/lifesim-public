@@ -205,7 +205,8 @@ export function registerCorePocketDevices(api: ModApi): void {
   for (const def of BUILTIN_POCKET_DEVICES) registerPocketDevice(api, def);
 }
 
-function worldEraBucket(game: Game): 'modern' | 'low-tech' | 'sci-fi' {
+/** Roughly when a world is set, going by what it says of itself. */
+export function worldEraBucket(game: Game): 'modern' | 'low-tech' | 'sci-fi' {
   const rules = game.content.customRegistry<WorldRulesDef>('world-rules')?.all()[0];
   const scenario = game.content.scenarios.get(game.world.scenario);
   const { look } = game.look();

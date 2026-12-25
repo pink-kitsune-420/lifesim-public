@@ -26,8 +26,12 @@ export interface Launcher {
   tires: number;
   /** Shots it holds before `load` seconds have to be spent on it. Left out, they go on one at a time. */
   holds?: number;
-  /** Seconds before it can be shot again, for one that holds several. */
+  /** Seconds before it can be shot again, for one that goes on shooting. */
   between?: number;
+  /** 0 to 1: how much hotter each shot makes it. At 1 it stops, and `load` seconds are spent letting the heat out. */
+  heats?: number;
+  /** How much of that it loses in a second by itself. */
+  cools?: number;
   /** 0 to 1: how much of a steady hand each shot costs. It comes back within a second. */
   kicks?: number;
   /** Everyone for streets around hears it. */
@@ -45,8 +49,9 @@ export interface Ammunition {
   label: string;
   /** How it is sold: an item that comes apart into so many. */
   bundle?: { item: Id; n: number };
-  /** How a view draws one. `flash`: too quick to see, only the flash it leaves with and the line it draws in the air. */
-  look: { length: number; shaft: string; feathers: string; flash?: string };
+  /** How a view draws one. `flash`: too quick to see, only the flash it leaves with and the line it draws in the air.
+   * `glow`: a streak of light, seen all the way. */
+  look: { length: number; shaft: string; feathers: string; flash?: string; glow?: string };
   /** Nothing is left of it to pick up. */
   once?: boolean;
 }
@@ -102,6 +107,8 @@ export function chanceOf(s: Pick<ShotIn, 'launcher' | 'aim' | 'gap' | 'skill' | 
 
 /** How much of a steady hand is left so many seconds after the last shot. */
 export const settled = (launcher: Launcher, rested: number): number => 1 - (launcher.kicks ?? 0) * Math.max(0, 1 - rested / 0.9);
+/** How hot it is so many seconds after it was last this hot. */
+export const heatAfter = (launcher: Launcher, heat: number, seconds: number): number => clamp(heat - (launcher.cools ?? 0) * Math.max(0, seconds));
 /** What a piece of armour is worth against what this shoots. */
 const against = (launcher: Launcher, a: Armour): Armour =>
   launcher.bores ? { ...a, stops: { ...a.stops, pierce: a.bullets ?? a.stops.pierce * (1 - launcher.bores) } } : a;

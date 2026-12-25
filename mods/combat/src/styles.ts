@@ -32,6 +32,8 @@ export interface FightingStyle {
   grounds?: string;
   /** Why nobody fights this way in this world, or null: a setting that has been switched off. */
   barred?(game: Game): string | null;
+  /** This world has never heard of it, so nobody is told about it either. */
+  unheard?(game: Game): boolean;
 }
 
 export const SWORD_AND_SHIELD = 'sword-and-shield';
@@ -148,7 +150,7 @@ export const chosenStyle = (game: Game, who: Id): FightingStyle => styleById(gam
 const hereIs = (game: Game, who: Id, tag: string) => !!game.world.places[game.char(who).location]?.tags.includes(tag);
 /** The ways of fighting there are to choose from where someone is: at a place that lends only one kind, that kind. */
 export function stylesFor(game: Game, who: Id, how: 'any' | 'target' | 'spar' | 'real' = 'any'): FightingStyle[] {
-  const all = styles(game);
+  const all = styles(game).filter((s) => !s.unheard?.(game));
   if (how === 'target' && !hereIs(game, who, 'training')) return all.filter((s) => s.grounds && hereIs(game, who, s.grounds));
   return all.filter((s) => {
     if (!s.grounds) return true;
@@ -160,7 +162,8 @@ export function stylesFor(game: Game, who: Id, how: 'any' | 'target' | 'spar' | 
 /** The way someone practises where they are: their own if it is done there, or the usual one of the place. */
 export function practiceStyle(game: Game, who: Id, how: 'target' | 'spar', wanted = chosenStyle(game, who)): FightingStyle {
   const there = stylesFor(game, who, how);
-  return there.includes(wanted) ? wanted : (there.find((s) => s.id === SWORD_AND_SHIELD) ?? there[0] ?? wanted);
+  if (there.includes(wanted) && !wanted.barred?.(game)) return wanted;
+  return there.find((s) => s.id === SWORD_AND_SHIELD) ?? there.find((s) => !s.barred?.(game)) ?? there[0] ?? wanted;
 }
 
 /** Why someone can't fight that way, or null. In a yard the gear is lent; in earnest you need your own. */

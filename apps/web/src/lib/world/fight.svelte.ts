@@ -8,6 +8,7 @@ import {
   BREATH_A_SECOND,
   CLEARS_A_SECOND,
   finishBout,
+  heatAfter,
   focusOf,
   foeName,
   legsLeft,
@@ -83,6 +84,8 @@ export interface FightView {
     ammo: number | null;
     /** How many are in it, and how many go in, for something that holds several. */
     mag: { left: number; of: number } | null;
+    /** 0 to 100, for something that runs hot instead. */
+    heat: number | null;
     /** What gets shot. */
     what: string;
     /** Why not, or null. */
@@ -198,12 +201,24 @@ export class FightState {
       loaded: !!bout.you.loaded,
       ammo: mine ? (bout.you.ammo ?? null) : null,
       mag: mine?.holds ? { left: bout.you.mag ?? 0, of: mine.holds } : null,
+      heat: mine?.heats ? Math.round(this.heat('you') * 20) * 5 : null,
       what: (mine && ammunitionOf(game, mine.ammo)?.label) || 'shot',
       reason: mine ? shotTrouble(game, 'you', gap) : null,
       spans: !!mine?.spans,
       drawn: this.play?.you.phase === 'aim',
       behind: (this.duel?.cover() ?? bout.you.cover ?? 0) >= 0.5,
     };
+  }
+
+  /** 0 to 1: how hot what one of them shoots with is right now. */
+  private heat(side: 'you' | 'them'): number {
+    const f = session.game && boutOf(session.game.world)?.[side];
+    const l = f && weaponOf(session.game!, f.weapon)?.shoots;
+    if (!f?.heat || !l?.heats) return 0;
+    const s = this.play?.[side];
+    // Stopped altogether, it only cools while it is being seen to.
+    if (!f.loaded) return s?.phase === 'load' ? 1 - s.t / s.lasts : 1;
+    return heatAfter(l, f.heat, s?.still ?? 0);
   }
 
   /** What else can be done, looked up only when something has changed. */
@@ -279,9 +294,12 @@ export class FightState {
       empty: (side) => now()?.[side].ammo === 0,
       full: (side) => {
         const f = now()?.[side];
-        const holds = f && session.game ? weaponOf(session.game, f.weapon)?.shoots?.holds : undefined;
+        const l = f && session.game ? weaponOf(session.game, f.weapon)?.shoots : undefined;
+        if (l?.heats) return this.heat(side) < 0.05;
+        const holds = l?.holds;
         return !holds || (f!.mag ?? 0) >= Math.min(holds, f!.ammo ?? holds);
       },
+      heat: (side) => this.heat(side),
       cover: () => this.duel?.cover() ?? 0,
       loose: (by, aim, rested, still) => {
         let shot: Shot | null = null;
@@ -347,14 +365,14 @@ export class FightState {
     const g = session.game!;
     const w = weaponOf(g, shot.weapon)?.shoots;
     const look = ammunitionOf(g, shot.ammo)?.look;
-    const from = this.spot(by, 1.42, w && w.holds ? (w.size > 0.5 ? 1.05 : 0.72) : 0.8);
+    const from = this.spot(by, 1.42, w?.between ? (w.size > 0.5 ? 1.05 : 0.72) : 0.8);
     const to = this.spot(by === 'you' ? 'them' : 'you', HEIGHT[shot.aim], 0.1);
     if (!w || !look || !from || !to) return;
     this.ctrl?.fx.shoot(from, to, look, flightTime(this.gap(), w));
-    if (look.flash) {
-      this.ctrl?.fx.add('flash', from, this.spot(by, 1.46, 1.25)!, look.flash, w.size > 0.5 ? 1.35 : 0.9);
-      this.ctrl?.startle(from);
-    }
+    const big = w.size > 0.5 ? 1.35 : 0.9;
+    if (look.flash) this.ctrl?.fx.add('flash', from, this.spot(by, 1.46, 1.25)!, look.flash, big);
+    if (look.glow) this.ctrl?.fx.add('zap', from, from, look.glow, big);
+    if (w.loud) this.ctrl?.startle(from);
   }
   private lands(b: Blow, shot: Shot): void {
     const fx = this.ctrl?.fx;
@@ -364,6 +382,7 @@ export class FightState {
     if (!fx || !look || !at) return;
     if (b.outcome !== 'missed') {
       this.sparks(b);
+      if (look.glow) return fx.add('sear', at, at, look.glow);
       // Straw keeps what is shot into it.
       if (this.duel?.set.straw) fx.shoot(at, this.spot(to, HEIGHT[shot.aim] - 0.01, -0.12)!, look, 0.02, { sticks: true, arc: 0 });
       return;
@@ -372,6 +391,7 @@ export class FightState {
     const past = this.spot(to, 0.02, -5 - ((shot.steady * 97) % 4), ((shot.steady * 53) % 2) - 1);
     const by = this.spot(to, HEIGHT[shot.aim], 0, 0.35);
     if (past && by) fx.shoot(by, past, look, 0.16, { sticks: true, arc: 0 });
+    if (past && look.glow) fx.add('sear', { ...past, y: 0.05 }, undefined, look.glow);
     // It throws up earth where it ends.
     if (past && look.flash) fx.add('chips', { ...past, y: 0.05 }, undefined, '#a89878');
   }
@@ -550,7 +570,7 @@ export class FightState {
     const stroke = STROKE_KEYS[k];
     const guard = GUARD_KEYS[k];
     const trick = /^[1-9]$/.test(k) ? this.view?.tricks[Number(k) - 1] : undefined;
-    const loads = k === 'r' && !!this.view?.range?.mag;
+    const loads = k === 'r' && !!(this.view?.range?.mag || this.view?.range?.heat != null);
     if (!stroke && !guard && !trick && !loads && k !== ' ') return false;
     e.preventDefault();
     if (e.repeat) return true;

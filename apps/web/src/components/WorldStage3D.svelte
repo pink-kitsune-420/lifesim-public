@@ -63,7 +63,7 @@
   import { companyHere, sharedRoomId, shareWhereabouts } from '../lib/world/company';
   import { actPanelInsets } from '../lib/world/act-panel';
   import { ActProps3D } from '../lib/world/act-props-3d';
-  import { FightFx3D, FightGear3D, type Armed } from '../lib/world/fight-gear';
+  import { FightFx3D, FightGear3D, secondHand, type Armed } from '../lib/world/fight-gear';
   import { leanOf, type Lean } from '../lib/world/gait-body';
   import { castsShadow, DistantFigure } from '../lib/world/distant-figure';
   import { fallenJoints, fallsForward } from '../lib/world/fallen-pose';
@@ -677,13 +677,10 @@
     const grip = limp ? 'relaxed' : 'fist';
     rig.setAnimationState?.({ leftHandPose: grip, rightHandPose: grip });
     if (rig.applyJoints?.(body.joints, { toes: body.toes, quick: true })) {
-      // The arms are already where they go. A second hand on a hilt or a staff goes to where this body really holds it.
-      const wrist = rig.getJointWorldPositions().rWrist;
-      const along =
-        limp || stance.phase === 'reel' || stance.phase === 'cast' ? 0 : stance.hold === 'two' ? -0.15 : stance.hold === 'staff' ? 0.42 : 0;
-      const p = outOf(body.blade, { x: 0, y: 0, z: 0, yawRad: who.yawRad });
+      // The arms are already where they go, but a second hand goes to where this body really holds the thing.
+      const to = secondHand({ stance, body, joints: rig.getJointWorldPositions(), at: who });
       rig.setHandIkTarget?.('right', null);
-      rig.setHandIkTarget?.('left', along && wrist ? leftHand.set(p.x, p.y, p.z).multiplyScalar(along).add(wrist) : null, 'fist');
+      rig.setHandIkTarget?.('left', to && leftHand.set(to.x, to.y, to.z), 'fist');
       return body;
     }
     rig.applyPose(body.pose);

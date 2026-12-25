@@ -46,6 +46,8 @@ export interface Fighter {
   ammo?: number;
   /** How many of those are in it, for something that holds several. */
   mag?: number;
+  /** 0 to 1: how hot it was after the last shot, for something that runs hot. */
+  heat?: number;
   /** 0 to 1: how much of them is behind something. */
   cover?: number;
 }
@@ -202,7 +204,7 @@ function quiver(game: Game, who: Id, weapon: Id, real: boolean, own: boolean): P
   const { holds } = shoots;
   const full = (ammo: number) => ({ loaded: true, ammo, ...(holds ? { mag: Math.min(holds, ammo) } : {}) });
   if (!real) return { loaded: true, ...(holds ? { mag: holds } : {}) };
-  if (own) return full(Math.max(10, (holds ?? 0) * 2));
+  if (own) return full(shoots.heats ? 40 : Math.max(10, (holds ?? 0) * 2));
   unbundle(game, who, shoots.ammo);
   return full(ammoLeft(game, who, shoots.ammo));
 }
@@ -449,7 +451,7 @@ const both = (bout: Bout, key: 'breath' | 'dazed') => ({ you: bout.you[key] ?? 0
 export function changeFighter(
   game: Game,
   side: Side,
-  by: { breath?: number; dazed?: number; ward?: number; loaded?: boolean; mag?: number; cover?: number },
+  by: { breath?: number; dazed?: number; ward?: number; loaded?: boolean; mag?: number; heat?: number; cover?: number },
 ): void {
   const bout = boutOf(game.world);
   if (!bout) return;
@@ -463,6 +465,7 @@ export function changeFighter(
     ward: Math.max(0, by.ward ?? f.ward ?? 0),
     ...(by.loaded === undefined ? {} : { loaded: by.loaded }),
     ...(by.mag === undefined ? {} : { mag: by.mag }),
+    ...(by.heat === undefined ? {} : { heat: by.heat }),
     ...(by.cover === undefined ? {} : { cover: by.cover }),
   });
 }
@@ -484,7 +487,7 @@ export function switchStyle(game: Game, id: Id): string | null {
 /** Change what one of them holds. A crossbow comes off the shoulder unspanned. */
 function takeUp(game: Game, side: Side, now: Pick<Fighter, 'style' | 'weapon' | 'shield' | 'loaded' | 'ammo' | 'mag'>): void {
   const bout = boutOf(game.world)!;
-  const { loaded: _l, ammo: _a, mag: _m, ...f } = bout[side];
+  const { loaded: _l, ammo: _a, mag: _m, heat: _h, ...f } = bout[side];
   const next: Bout = { ...bout, [side]: { ...f, ...now, breath: Math.max(0, f.breath - 8) } };
   if (now.loaded) next[side].loaded = !weaponOf(game, now.weapon)?.shoots?.spans;
   if (!eitherShoots(game, next)) {

@@ -32,7 +32,7 @@ import {
   type Side,
 } from './bout';
 import { sendOff } from './quarrels';
-import { ammunitionOf, chanceOf, resolveShot, settled, SURVIVES, TOO_CLOSE, type Launcher } from './ranged';
+import { ammunitionOf, chanceOf, heatAfter, resolveShot, settled, SURVIVES, TOO_CLOSE, type Launcher } from './ranged';
 import { armsLeft, legsLeft } from './wounds';
 
 /** One on its way. */
@@ -102,7 +102,13 @@ export function shotTrouble(game: Game, side: Side, gap?: number): string | null
   if (bout[side].ammo === 0) return 'Nothing left to shoot.';
   if ((gap ?? bout.gap ?? 0) < TOO_CLOSE) return 'Too close to shoot.';
   if (!bout[side].loaded)
-    return launcher.holds ? 'Empty. It has to be loaded.' : launcher.spans ? 'It has to be spanned first.' : 'Nothing on the string.';
+    return launcher.heats
+      ? 'Too hot. It has to cool.'
+      : launcher.holds
+        ? 'Empty. It has to be loaded.'
+        : launcher.spans
+          ? 'It has to be spanned first.'
+          : 'Nothing on the string.';
   if (spentFor(launcher, bout[side].breath)) return 'No breath left to draw.';
   return null;
 }
@@ -117,6 +123,7 @@ export function loose(game: Game, by: Side, aim: Stroke, draw = 1, rested = 1, s
   const steady = steadiness(game, bout, by, breath[by], dazed[by]) * settled(launcher, still);
   const { ammo } = bout[by];
   const mag = launcher.holds ? Math.max(0, (bout[by].mag ?? launcher.holds) - 1) : undefined;
+  const heat = launcher.heats ? Math.round(Math.min(1, heatAfter(launcher, bout[by].heat ?? 0, still) + launcher.heats) * 1000) / 1000 : undefined;
   const who = idOf(bout, by);
   // The first one is the one that empties the street.
   const ran = launcher.loud && bout.real && !bout.heard ? onlookers(game, bout.place, bout.who, bout.foe) : null;
@@ -127,7 +134,8 @@ export function loose(game: Game, by: Side, aim: Stroke, draw = 1, rested = 1, s
     breath: { ...breath, [by]: round1(Math.max(0, breath[by] - (launcher.spans ? 1 : launcher.tires))) } as Record<Side, number>,
     dazed: { you: round1(dazed.you), them: round1(dazed.them) },
     // The next arrow is on the string before anyone could do anything about it. A crossbow has to be spanned.
-    loaded: mag === undefined ? !launcher.spans : mag > 0,
+    loaded: heat !== undefined ? heat < 1 : mag === undefined ? !launcher.spans : mag > 0,
+    ...(heat === undefined ? {} : { heat }),
     ...(mag === undefined ? {} : { mag }),
     ...(ammo === undefined ? {} : { ammo: ammo - 1 }),
     ...(ran ? { heard: ran.map((c) => c.id) } : {}),
@@ -183,10 +191,22 @@ export function makeReady(game: Game, side: Side): boolean {
   const bout = boutOf(game.world);
   const launcher = bout && launcherOf(game, bout, side);
   if (!bout || !launcher || bout[side].ammo === 0) return false;
+  if (launcher.heats) {
+    if (bout[side].loaded && !bout[side].heat) return false;
+    changeFighter(game, side, { loaded: true, heat: 0 });
+    return true;
+  }
   const full = launcher.holds && Math.min(launcher.holds, bout[side].ammo ?? launcher.holds);
   if (full ? bout[side].mag === full : bout[side].loaded) return false;
   changeFighter(game, side, { breath: launcher.spans ? -launcher.tires : 0, loaded: true, ...(full ? { mag: full } : {}) });
   return true;
+}
+
+/** So many seconds without a shot. One that has stopped altogether has to be seen to instead. */
+function coolDown(game: Game, side: Side, seconds: number): void {
+  const bout = boutOf(game.world);
+  const launcher = bout && launcherOf(game, bout, side);
+  if (launcher?.heats && bout![side].loaded && bout![side].heat) changeFighter(game, side, { heat: heatAfter(launcher, bout![side].heat!, seconds) });
 }
 
 /** How far apart they are now. Nothing changes when neither of them shoots and they are within reach. */
@@ -233,8 +253,9 @@ export function moveTrouble(game: Game, move: string): string | null {
     return gap > ARMS_LENGTH ? 'Too far away.' : null;
   }
   if (move === 'load') {
-    if (!launcher?.spans && !launcher?.holds) return 'Nothing to make ready.';
+    if (!launcher?.spans && !launcher?.holds && !launcher?.heats) return 'Nothing to make ready.';
     if (bout.you.ammo === 0) return 'Nothing left to shoot.';
+    if (launcher.heats) return bout.you.loaded && (bout.you.heat ?? 0) < 0.1 ? 'It is cool.' : null;
     if (launcher.holds) return bout.you.mag === Math.min(launcher.holds, bout.you.ammo ?? launcher.holds) ? 'It is full.' : null;
     return bout.you.loaded ? 'It is ready.' : null;
   }
@@ -288,6 +309,7 @@ export function fieldTurn(game: Game, move: string, tell: (b: Blow) => string, n
     changeFighter(game, 'you', { cover: 0.65 });
     said.push('You get something solid between the two of you.');
   }
+  if (!stroke) coolDown(game, 'you', 3);
   if (!alive) return { said };
 
   // Theirs.

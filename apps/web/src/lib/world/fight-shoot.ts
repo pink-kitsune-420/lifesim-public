@@ -102,8 +102,9 @@ const RIFLE = {
   /** Across the body, muzzle down and away. */
   ready: pose(v(-0.17, -0.33, 0.12), v(0.05, -0.38, 0.4), v(0.5, -0.32, 0.8), v(0.1, 0.95, 0.3), 0.04, 0.05, -0.42),
   aimed: (p: number) => pose(v(-0.1, -0.17, 0.17), v(-0.075, -0.178 + p * 0.38, 0.45), v(0.04, p, 1), v(0, 1, -p), 0.08, 0.07, -0.6, 0.3),
+  /** It rocks the shoulder and lifts the muzzle. Straight back, the butt would come out behind. */
   kicked: (p: number) =>
-    pose(v(-0.11, -0.15, 0.11), v(-0.08, -0.12 + p * 0.38, 0.39), v(0.04, p + 0.16, 1), v(0, 1, -p - 0.16), -0.02, 0.07, -0.68, 0.3),
+    pose(v(-0.105, -0.15, 0.165), v(-0.08, -0.12 + p * 0.38, 0.44), v(0.04, p + 0.12, 1), v(0, 1, -p - 0.12), -0.02, 0.07, -0.68, 0.3),
   /** The butt under the arm, one hand to the pocket and back to the breech. */
   emptied: pose(v(-0.17, -0.26, 0.13), v(0.17, -0.5, 0.03), v(0.24, -0.1, 0.96), v(0, 1, 0.1), 0.06, 0.05, -0.4),
   filled: pose(v(-0.17, -0.26, 0.13), v(-0.09, -0.19, 0.27), v(0.24, -0.1, 0.96), v(0, 1, 0.1), 0.08, 0.05, -0.42),
@@ -117,6 +118,8 @@ function gunPose(s: Stance, k: number, p: number): Shooter | null {
   if (s.phase === 'aim') return at(between(G.ready, G.aimed(p), Math.max(up, ease(k * 1.15))));
   if (s.phase === 'loose')
     return at(k < 0.22 ? between(G.aimed(p), G.kicked(p), ease(k / 0.22)) : between(G.kicked(p), G.aimed(p), part(k, 0.22, 0.95)));
+  // Nothing to fetch: it is held low and open until it has cooled.
+  if (s.phase === 'load' && s.weapon.shoots?.heats) return at(G.ready, k < 0.08 || k > 0.92);
   if (s.phase === 'load') {
     if (k < 0.3) return at(between(G.ready, G.emptied, ease(k / 0.3)), k < 0.12, false);
     if (k < 0.75) return at(between(G.emptied, G.filled, part(k, 0.38, 0.66)), false, false);
@@ -171,6 +174,8 @@ export interface Rod {
   /** Metres across, half of it. */
   r: number;
   c: string;
+  /** It shines by itself. */
+  glow?: boolean;
 }
 export interface ArrowLook {
   length: number;
@@ -178,6 +183,7 @@ export interface ArrowLook {
   feathers: string;
   /** Too quick to see: the colour of the flash it leaves with. */
   flash?: string;
+  glow?: string;
 }
 const PLAIN_ARROW: ArrowLook = { length: 0.74, shaft: '#d8c08c', feathers: '#e9e4d4' };
 const STRING = '#efe6d2';
@@ -201,13 +207,56 @@ export function arrowRods(tip: V3, dir: V3, look: ArrowLook = PLAIN_ARROW): Rod[
 }
 
 /** A gun in the right hand, pointing along `dir`. */
-function gunRods(at: Pick<Shooter, 'dir' | 'up' | 'cocked' | 'held'> & { left: V3; right: V3 }, weapon: Stance['weapon'], pistol: boolean): Rod[] {
+const [SHELL, SHELL_DARK, HOT] = ['#dfe5ea', '#aeb8c1', '#ff5a2a'];
+/** Its own light, and more and more orange the hotter it runs. In few steps: every colour is a mesh of its own in 3D. */
+function lit(tint: string, heat: number): string {
+  const k = Math.round(Math.max(0, Math.min(1, heat)) * 5) / 5;
+  const part = (c: string, i: number) => parseInt(c.slice(1 + i * 2, 3 + i * 2), 16);
+  return `#${[0, 1, 2].map((i) => Math.round(part(tint, i) + (part(HOT, i) - part(tint, i)) * k).toString(16).padStart(2, '0')).join('')}`; // prettier-ignore
+}
+/** One that shoots light: a pale shell over something that glows, and opens up to let the heat out. */
+function blasterRods(p: (ahead: number, high?: number, left?: number) => V3, size: number, pistol: boolean, open: boolean, c: string): Rod[] {
+  const apart = open ? 0.022 : 0;
+  if (pistol)
+    return [
+      { a: p(-0.014, -0.05), b: p(0.014, 0.025), r: 0.017, c: BLACK },
+      { a: p(-0.045, 0.05), b: p(size - 0.1, 0.05), r: 0.018, c, glow: true },
+      { a: p(-0.05, 0.062 + apart), b: p(size - 0.09, 0.06 + apart), r: 0.018, c: SHELL },
+      { a: p(0.0, 0.032 - apart / 2), b: p(size - 0.1, 0.034 - apart / 2), r: 0.013, c: SHELL_DARK },
+      { a: p(size - 0.1, 0.05), b: p(size - 0.055, 0.05), r: 0.012, c: BLACK },
+      { a: p(size - 0.055, 0.05), b: p(size - 0.047, 0.05), r: 0.0125, c, glow: true },
+    ];
+  const nose = size - 0.24;
+  return [
+    { a: p(-0.25, -0.03), b: p(-0.24, 0.045), r: 0.02, c: BLACK },
+    { a: p(-0.24, 0.04), b: p(-0.05, 0.05), r: 0.014, c: BLACK },
+    { a: p(-0.24, -0.02), b: p(-0.04, 0.012), r: 0.011, c: BLACK },
+    { a: p(-0.02, -0.045), b: p(0.01, 0.03), r: 0.017, c: BLACK },
+    { a: p(-0.06, 0.052), b: p(0.18, 0.052), r: 0.03, c: SHELL },
+    // The cell, ahead of the hand.
+    { a: p(0.1, -0.03), b: p(0.13, 0.03), r: 0.019, c: SHELL_DARK },
+    { a: p(0.18, 0.05), b: p(nose, 0.05), r: 0.017, c, glow: true },
+    { a: p(0.18, 0.068 + apart), b: p(nose - 0.06, 0.066 + apart), r: 0.017, c: SHELL },
+    { a: p(0.18, 0.032 - apart), b: p(nose - 0.02, 0.034 - apart), r: 0.016, c: SHELL_DARK },
+    { a: p(nose, 0.05), b: p(nose + 0.06, 0.05), r: 0.014, c: BLACK },
+    { a: p(nose + 0.06, 0.05), b: p(nose + 0.07, 0.05), r: 0.0145, c, glow: true },
+    { a: p(0.0, 0.1), b: p(0.1, 0.1), r: 0.012, c: BLACK },
+  ];
+}
+
+function gunRods(
+  at: Pick<Shooter, 'dir' | 'up' | 'cocked' | 'held'> & { left: V3; right: V3 },
+  weapon: Stance['weapon'],
+  pistol: boolean,
+  heat = 0,
+): Rod[] {
   // With a hand under the barrel it points from the one through the other, wherever this body has them.
   const dir = at.held && !pistol ? unit(plus(at.left, at.right, -1)) : unit(at.dir);
   const up = unit(plus(at.up, dir, -dot(at.up, dir)));
   const side = cross(up, dir);
   const size = weapon.shoots?.size ?? (pistol ? 0.2 : 1.1);
   const p = (ahead: number, high = 0, left = 0): V3 => plus(plus(plus(at.right, dir, ahead), up, high), side, left);
+  if (weapon.shoots?.heats) return blasterRods(p, size, pistol, !at.cocked, lit(weapon.arrow?.glow ?? '#46d3ff', heat));
   if (pistol)
     return [
       { a: p(-0.012, -0.045), b: p(0.012, 0.03), r: 0.016, c: BLACK },
@@ -218,8 +267,8 @@ function gunRods(at: Pick<Shooter, 'dir' | 'up' | 'cocked' | 'held'> & { left: V
   const long = size - 0.34;
   const out: Rod[] = [
     // From the shoulder to the grip, dropping a little toward the butt.
-    { a: p(-0.31, -0.025), b: p(-0.27, -0.018), r: 0.034, c: BLACK },
-    { a: p(-0.28, -0.02), b: p(-0.06, 0.02), r: 0.026, c: WALNUT },
+    { a: p(-0.26, -0.025), b: p(-0.22, -0.018), r: 0.034, c: BLACK },
+    { a: p(-0.23, -0.02), b: p(-0.06, 0.02), r: 0.026, c: WALNUT },
     { a: p(-0.06, 0.02), b: p(0.0, 0.03), r: 0.02, c: WALNUT },
     { a: p(-0.02, 0.045), b: p(0.13, 0.045), r: 0.021, c: BLUED },
   ];
@@ -245,8 +294,9 @@ export function launcherRods(
   at: Pick<Shooter, 'dir' | 'up' | 'held' | 'arrow' | 'cocked'> & { left: V3; right: V3 },
   weapon: Stance['weapon'],
   hold: Hold | undefined,
+  heat = 0,
 ): Rod[] {
-  if (isGun(hold)) return gunRods(at, weapon, hold === 'pistol');
+  if (isGun(hold)) return gunRods(at, weapon, hold === 'pistol', heat);
   const crossbow = hold === 'crossbow';
   const size = weapon.shoots?.size ?? (crossbow ? 0.72 : 1.5);
   const look = weapon.arrow ?? PLAIN_ARROW;

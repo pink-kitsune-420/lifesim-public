@@ -138,7 +138,7 @@ export function fightGear2D(
       const d = flat({ x: p.x - wrist.x, y: p.y - wrist.y, z: p.z - wrist.z });
       return { x: hand.x + d.x, y: hand.y + d.y };
     };
-    paintRods(ctx, launcherRods({ ...how, left, right }, stance.weapon, stance.hold), place, view.ppm, ink);
+    paintRods(ctx, launcherRods({ ...how, left, right }, stance.weapon, stance.hold, stance.heat), place, view.ppm, ink);
   };
 
   const mid = (hand: V3, dir: V3, by: number) => near({ x: hand.x + dir.x * by, y: 0, z: hand.z + dir.z * by });
@@ -169,7 +169,7 @@ export function paintRods(ctx: CanvasRenderingContext2D, rods: readonly Rod[], p
     ctx.stroke();
   };
   // All the ink first, so that no joint shows a line across it.
-  for (const l of lines) if (l.o.r >= 0.004) stroke(l, l.w + ink * 1.6, 'rgba(30, 20, 18, 0.85)');
+  for (const l of lines) if (l.o.r >= 0.004 && !l.o.glow) stroke(l, l.w + ink * 1.6, 'rgba(30, 20, 18, 0.85)');
   for (const l of lines) stroke(l, l.w, l.o.c);
   ctx.restore();
 }

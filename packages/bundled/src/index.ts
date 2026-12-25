@@ -230,6 +230,7 @@ export {
   startFight,
   styleById,
   styles as fightingStyles,
+  heatAfter,
   practiceStyle,
   stylesFor,
   styleTrouble,
@@ -247,7 +248,7 @@ export {
   type Trick,
   type Stroke,
 } from '@lifesim/mod-combat';
-export { gunsAllowed } from '@lifesim/mod-firearms';
+export { blastersAllowed, gunsAllowed } from '@lifesim/mod-firearms';
 export { cursesOn, focusOf, spellHere, lessonsHere, rarityOf as magicRarity, spellsOf, themeOf as magicThemeOf } from '@lifesim/mod-magic';
 export { activeStory, storylets } from '@lifesim/mod-story';
 export {

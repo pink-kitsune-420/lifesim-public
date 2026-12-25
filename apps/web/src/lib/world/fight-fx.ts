@@ -18,7 +18,22 @@ export interface Blob extends V3 {
 }
 
 export type FxKind =
-  'clash' | 'blood' | 'dust' | 'glow' | 'bolt' | 'shell' | 'gust' | 'smoke' | 'gather' | 'splash' | 'ripple' | 'bubbles' | 'flash' | 'chips';
+  | 'clash'
+  | 'blood'
+  | 'dust'
+  | 'glow'
+  | 'bolt'
+  | 'shell'
+  | 'gust'
+  | 'smoke'
+  | 'gather'
+  | 'splash'
+  | 'ripple'
+  | 'bubbles'
+  | 'flash'
+  | 'chips'
+  | 'zap'
+  | 'sear';
 interface Fx {
   kind: FxKind;
   from: V3;
@@ -45,6 +60,8 @@ const LASTS: Record<FxKind, number> = {
   bubbles: 2.2,
   flash: 0.5,
   chips: 0.45,
+  zap: 0.12,
+  sear: 0.7,
 };
 /** Seconds a bolt is on its way before it lands. */
 const FLIES = 0.45;
@@ -90,7 +107,7 @@ export class FightFx {
   /** Something shot, seen all the way there. `after`: seconds until it sets off. */
   shoot(from: V3, to: V3, look: ArrowLook, seconds: number, o: { sticks?: boolean; after?: number; arc?: number } = {}): void {
     // Long enough to be on the screen at all.
-    const lasts = look.flash ? Math.max(0.09, seconds) : seconds;
+    const lasts = look.flash || look.glow ? Math.max(0.09, seconds) : seconds;
     const far = Math.hypot(to.x - from.x, to.z - from.z);
     this.flying.push({
       from,
@@ -98,8 +115,8 @@ export class FightFx {
       look,
       at: this.now + (o.after ?? 0),
       lasts,
-      arc: look.flash ? 0 : (o.arc ?? far * 0.018),
-      sticks: !!o.sticks && !look.flash,
+      arc: look.flash || look.glow ? 0 : (o.arc ?? far * 0.018),
+      sticks: !!o.sticks && !look.flash && !look.glow,
     });
   }
 
@@ -113,6 +130,10 @@ export class FightFx {
       if (f.look.flash) {
         // Nobody sees a bullet, only the line it leaves in the air.
         out.push({ a: mix(f.from, f.to, Math.max(0, t - 0.45)), b: tip, r: 0.006, c: f.look.flash });
+        continue;
+      }
+      if (f.look.glow) {
+        out.push({ a: this.streak(f, t), b: tip, r: 0.013, c: f.look.shaft, glow: true });
         continue;
       }
       // A streak behind it: it is there and gone in a quarter of a second.
@@ -129,6 +150,21 @@ export class FightFx {
       );
     }
     return out;
+  }
+
+  /** Where the back end of a streak of light is. */
+  private streak(f: Flying, t: number): V3 {
+    const far = Math.hypot(f.to.x - f.from.x, f.to.y - f.from.y, f.to.z - f.from.z) || 1;
+    return mix(f.from, f.to, Math.max(0, t - f.look.length / far));
+  }
+  /** The light around it. */
+  private halos(): Blob[] {
+    return this.flying.flatMap((f) => {
+      const t = (this.now - f.at) / f.lasts;
+      if (!f.look.glow || t < 0 || t > 1) return [];
+      const [tail, tip] = [this.streak(f, t), mix(f.from, f.to, t)];
+      return [0, 0.2, 0.4, 0.6, 0.8, 1].map((k) => ({ ...mix(tail, tip, k), r: 0.05 + 0.05 * k, c: f.look.glow!, a: 0.3 + 0.35 * k, glow: true }));
+    });
   }
 
   step(dt: number): void {
@@ -168,7 +204,7 @@ export class FightFx {
 
   /** Everything to show right now. Heights are above the ground under it. */
   blobs(): Blob[] {
-    return [...this.stains, ...this.list.flatMap((f) => this.shapeOf(f))];
+    return [...this.stains, ...this.halos(), ...this.list.flatMap((f) => this.shapeOf(f))];
   }
 
   private shapeOf(f: Fx): Blob[] {
@@ -197,6 +233,28 @@ export class FightFx {
       case 'chips':
         spray(9, 2.4, tint, 0.022, 4.4);
         break;
+      case 'zap':
+        out.push(
+          { ...from, r: (0.09 + 0.06 * t) * k, c: tint, a: 0.9 * (1 - t), glow: true },
+          { ...from, r: 0.045 * k, c: '#ffffff', a: 1 - t, glow: true },
+        );
+        break;
+      case 'sear': {
+        // White hot for a moment, embers, and a thread of smoke.
+        const s = t * f.lasts;
+        if (s < 0.16) out.push({ ...from, r: 0.06 + s * 1.1, c: tint, a: 0.9 * (1 - s / 0.16), glow: true });
+        spray(6, 1.5, '#ffb35c', 0.014, 3.4, true);
+        for (let i = 0; i < 4; i++)
+          out.push({
+            x: from.x + (noise(seed, i + 3) - 0.5) * 0.1,
+            y: from.y + t * (0.25 + noise(seed, i) * 0.3),
+            z: from.z + (noise(seed, i + 9) - 0.5) * 0.1,
+            r: 0.02 + 0.05 * t,
+            c: '#9a9da3',
+            a: 0.4 * (1 - t),
+          });
+        break;
+      }
       case 'flash': {
         // Fire for a moment, out of the end of it, and then smoke that hangs there.
         const s = t * f.lasts;

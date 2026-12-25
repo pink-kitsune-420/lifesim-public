@@ -1,9 +1,10 @@
 import { AMMUNITION, LAUNCHERS, type Blow, type Shot } from '@lifesim/bundled';
+import { secondHand } from '../src/lib/world/fight-gear';
 import { describe, expect, it } from 'vitest';
 import { Duel } from '../src/lib/world/duel';
 import { fightBody, type Stance } from '../src/lib/world/fight-body';
 import { FightFx } from '../src/lib/world/fight-fx';
-import { launcherRods } from '../src/lib/world/fight-shoot';
+import { launcherRods, shooterPose } from '../src/lib/world/fight-shoot';
 import { SwordPlay, type PlaySetup, type Shooting } from '../src/lib/world/sword-play';
 
 const shoots = (id: string) => LAUNCHERS.find((w) => w.id === id)!.shoots!;
@@ -298,5 +299,103 @@ describe('a gun, live', () => {
         for (const hand of ['grip', 'strap'] as const)
           expect(dist(frames[i]![hand], frames[i - 1]![hand]), `${hold} ${i} ${hand}`).toBeLessThan(0.14);
     }
+  });
+});
+
+describe('a blaster, live', () => {
+  const blaster = { harm: { cut: 0, pierce: 0, blunt: 4, burn: 48 }, ammo: 'cell-charge', size: 0.24, draw: 0.35, load: 2.2, between: 0.3, heats: 0.4, cools: 0.1, speed: 85, good: 17, tires: 0 }; // prettier-ignore
+  const st = (hold: 'pistol' | 'rifle', over: Partial<Stance> = {}): Stance => ({ phase: 'aim', k: 1, stroke: 'thrust', guard: 'none', up: 0, stride: 0, pace: 0, weapon: { look: 'steel', reach: 0.5, shoots: { size: 0.5, heats: 0.2 }, arrow: { length: 0.9, shaft: '#eafcff', feathers: '#46d3ff', glow: '#46d3ff' } }, shield: false, hold, loaded: true, ...over }); // prettier-ignore
+
+  it('shoots until it is too hot, and vents by itself before the next', () => {
+    const log: string[] = [];
+    let heat = 0;
+    const p = new SwordPlay(
+      {
+        reach: 0.45,
+        skill: 50,
+        straw: true,
+        legs: 1,
+        breath: () => ({ you: 100, them: 100 }),
+        land: () => hit({ touch: false }),
+        shooting: {
+          with: { you: blaster },
+          loaded: () => heat < 1,
+          empty: () => false,
+          full: () => heat === 0,
+          heat: () => heat,
+          loose(by, aim) {
+            heat = Math.min(1, heat + 0.4);
+            log.push('shot');
+            return { by, aim, draw: 1, ammo: 'cell-charge', steady: 1, weapon: 'blaster' };
+          },
+          arrive: (shot) => hit({ by: shot.by, outcome: 'missed', touch: false }),
+          ready: () => (log.push('vented'), (heat = 0)),
+          sidearm: () => undefined,
+          cover: () => 0,
+        },
+      },
+      () => 0.5,
+    );
+    for (let i = 0; i < 4; i++) {
+      p.strike('thrust');
+      for (let t = 0; t < 0.8; t += 0.02) p.step(0.02, 12);
+    }
+    for (let t = 0; t < 3; t += 0.02) p.step(0.02, 12);
+    expect(log.slice(0, 4)).toEqual(['shot', 'shot', 'shot', 'vented']);
+    expect(p.stance('you', st('pistol').weapon, 'pistol', false).heat).toBe(heat);
+  });
+
+  it('glows its own colour cool and orange hot, and opens up to vent', () => {
+    const rods = (heat: number, cocked = true) => {
+      const s = st('pistol');
+      const body = fightBody(s);
+      return launcherRods({ ...body.shooter!, cocked, left: body.strap, right: body.grip }, s.weapon, 'pistol', heat);
+    };
+    const light = (list: ReturnType<typeof rods>) => list.find((r) => r.glow)!.c;
+    expect(light(rods(0))).toBe('#46d3ff');
+    expect(light(rods(1))).toBe('#ff5a2a');
+    expect(rods(1, false).map((r) => r.a.y)).not.toEqual(rods(1).map((r) => r.a.y));
+  });
+
+  it('sends a streak of light, not an arrow, and leaves nothing standing in the target', () => {
+    const fx = new FightFx();
+    fx.shoot({ x: 0, y: 1.4, z: 0 }, { x: 0, y: 1.2, z: 12 }, st('pistol').weapon.arrow!, 0.14, { sticks: true });
+    fx.step(0.07);
+    const [rod, ...more] = fx.rods();
+    expect(more).toEqual([]);
+    expect(rod).toMatchObject({ glow: true });
+    expect(Math.hypot(rod!.a.z - rod!.b.z, rod!.a.y - rod!.b.y)).toBeCloseTo(0.9, 1);
+    expect(fx.blobs().every((b) => b.glow)).toBe(true);
+    expect(fx.blobs().length).toBeGreaterThan(3);
+    fx.step(0.2);
+    expect(fx.rods()).toEqual([]);
+    expect(fx.busy).toBe(false);
+  });
+});
+
+describe('the second hand on something long', () => {
+  it('is put where the barrel is, whatever the arms came to, and lets go to reload', () => {
+    const s = (over: Partial<Stance>): Stance => ({ phase: 'aim', k: 1, stroke: 'thrust', guard: 'none', up: 0, stride: 0, pace: 0, weapon: { look: 'steel', reach: 0.7, shoots: { size: 1.1 } }, shield: false, hold: 'rifle', loaded: true, ...over }); // prettier-ignore
+    const joints = { rWrist: { x: -0.1, y: 1.3, z: 0.2 }, lWrist: { x: 0, y: 1.1, z: 0.4 } } as never;
+    const at = { x: 0, y: 0, z: 0, yawRad: 0 };
+    const hand = (stance: Stance) => secondHand({ stance, body: fightBody(stance), joints, at });
+    // Aimed at the body, the barrel is level.
+    expect(Math.abs(hand(s({}))!.y - 1.3)).toBeLessThan(0.02);
+    expect(hand(s({ phase: 'load', k: 0.5 }))).toBeNull();
+    expect(hand(s({ hold: 'pistol' }))).toBeNull();
+    expect(hand(s({ phase: 'fall' }))).toBeNull();
+  });
+});
+
+describe('a long gun going off', () => {
+  it('kicks against the shoulder, not out through the back', () => {
+    for (const shoots of [{ size: 1.1 }, { size: 0.96, heats: 0.3 }])
+      for (let k = 0; k <= 1; k += 0.05) {
+        const s: Stance = { phase: 'loose', k, stroke: 'high', guard: 'none', up: 0, stride: 0, pace: 0, weapon: { look: 'steel', reach: 0.7, shoots }, shield: false, hold: 'rifle', loaded: true }; // prettier-ignore
+        const gun = shooterPose(s)!;
+        const rods = launcherRods({ ...gun, left: gun.left, right: gun.right }, s.weapon, 'rifle');
+        // Measured from the base of the neck; a back is about this deep.
+        expect(Math.min(...rods.flatMap((r) => [r.a.z, r.b.z]))).toBeGreaterThan(-0.11);
+      }
   });
 });

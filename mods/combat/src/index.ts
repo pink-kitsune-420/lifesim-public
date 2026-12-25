@@ -118,22 +118,26 @@ function tellShot(game: Game, b: Blow, name: string, Name: string, zone: string,
   const it = ammunitionOf(game, b.shot!)?.label ?? 'shot';
   const The = `The ${it}`;
   const straw = name === foeName(game, STRAW);
-  const bullet = !!ammunitionOf(game, b.shot!)?.look.flash;
+  const { once } = ammunitionOf(game, b.shot!) ?? {};
+  const burnt = b.kind === 'burn';
   if (b.by === 'you') {
     if (straw) {
       if (b.outcome === 'missed') return `${The} goes wide of ${name}.`;
-      return onPaper(game) ? `A hole in its ${zone}.` : `Into its ${zone}, and straw flies.`;
+      return onPaper(game) ? `${burnt ? 'A smoking hole' : 'A hole'} in its ${zone}.` : `Into its ${zone}, and straw flies.`;
     }
     if (b.outcome === 'missed') return b.guard === 'step' ? `${Name} is out of the way before it gets there.` : `${The} goes past ${name}.`;
-    if (b.outcome === 'blocked') return bullet ? `${The} is stopped by ${name}’s shield.` : `${The} stands quivering in ${name}’s shield.`;
+    if (b.outcome === 'blocked') return once ? `${The} is stopped by ${name}’s shield.` : `${The} stands quivering in ${name}’s shield.`;
     if (!real) return `${The} thumps into ${name}’s ${zone}.`;
     return b.severity
-      ? `${The} takes ${name} ${b.severity > 1 ? 'deep ' : ''}in the ${zone}.`
+      ? burnt
+        ? `${The} burns ${name} ${b.severity > 1 ? 'badly ' : ''}across the ${zone}.`
+        : `${The} takes ${name} ${b.severity > 1 ? 'deep ' : ''}in the ${zone}.`
       : `${The} hits ${name} in the ${zone}, and armour turns it.`;
   }
   if (b.outcome === 'missed') return b.guard === 'step' ? `You throw yourself aside and the ${it} hisses past.` : `${The} goes past you.`;
   if (b.outcome === 'blocked') return `${The} thuds into your shield.`;
   if (!real) return `${The} gets you in the ${zone}. That will bruise.`;
+  if (burnt && b.severity) return `${The} burns you ${b.severity > 1 ? 'badly ' : ''}across the ${zone}.`;
   return b.severity ? `${The} hits you ${b.severity > 1 ? 'deep ' : ''}in the ${zone}.` : `${The} hits your ${zone}, and your armour holds.`;
 }
 
@@ -401,7 +405,7 @@ export const combat: ModDefinition = {
         else delete world.flags.bout;
       },
     });
-    api.event<{ side: Side; breath: number; dazed: number; ward: number; loaded?: boolean; mag?: number; cover?: number }>({
+    api.event<{ side: Side; breath: number; dazed: number; ward: number; loaded?: boolean; mag?: number; heat?: number; cover?: number }>({
       id: 'combat.fighter',
       noise: true,
       reduce(world, { side, ...d }) {
@@ -409,7 +413,16 @@ export const combat: ModDefinition = {
         if (b) world.flags.bout = { ...b, [side]: { ...b[side], ...d } } as never;
       },
     });
-    api.event<{ by: Side; breath: Record<Side, number>; dazed: Record<Side, number>; loaded: boolean; mag?: number; ammo?: number; heard?: Id[] }>({
+    api.event<{
+      by: Side;
+      breath: Record<Side, number>;
+      dazed: Record<Side, number>;
+      loaded: boolean;
+      mag?: number;
+      heat?: number;
+      ammo?: number;
+      heard?: Id[];
+    }>({
       id: 'combat.loose',
       noise: true,
       reduce(world, d) {
@@ -421,6 +434,7 @@ export const combat: ModDefinition = {
           loaded: d.loaded,
           ...(d.ammo === undefined ? {} : { ammo: d.ammo }),
           ...(d.mag === undefined ? {} : { mag: d.mag }),
+          ...(d.heat === undefined ? {} : { heat: d.heat }),
         };
         world.flags.bout = {
           ...b,

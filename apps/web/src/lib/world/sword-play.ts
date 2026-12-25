@@ -91,8 +91,10 @@ export interface Shooting {
   loaded(side: BoutSide): boolean;
   /** Out of arrows. */
   empty(side: BoutSide): boolean;
-  /** Nothing more goes in. */
+  /** Nothing more goes in, or it is as cool as it gets. */
   full(side: BoutSide): boolean;
+  /** 0 to 1: how hot what they shoot with is by now. */
+  heat?(side: BoutSide): number;
   /** `rested`: seconds since anything happened. `still`: since this one last shot. */
   loose(by: BoutSide, aim: Stroke, rested: number, still: number): Shot | null;
   arrive(shot: Shot, guard: Guard, timing: number, gap: number): Blow | null;
@@ -205,7 +207,7 @@ export class SwordPlay {
   /** Load it now, with some still left in it. */
   reload(): void {
     const sh = this.set.shooting;
-    if (this.done || !sh?.with.you?.holds || this.you.phase !== 'ready' || sh.full('you') || sh.empty('you')) return;
+    if (this.done || !(sh?.with.you?.holds || sh?.with.you?.heats) || this.you.phase !== 'ready' || sh.full('you') || sh.empty('you')) return;
     this.want = null;
     this.load('you', sh.with.you);
   }
@@ -360,7 +362,7 @@ export class SwordPlay {
     } else if (s.phase === 'loose') {
       // A bow has its next arrow fetched and nocked; a crossbow is spanned when there is time for it.
       const l = this.set.shooting?.with[side];
-      const next = l && !l.spans && !l.holds;
+      const next = l && !l.spans && !l.between;
       this.go(s, next ? 'load' : 'ready', next ? l.load : 0);
     } else if (s.phase === 'cast') {
       const { trick } = s;
@@ -411,7 +413,7 @@ export class SwordPlay {
     const mine = this.set.shooting?.with[by];
     const shot = this.set.shooting?.loose(by, s.stroke, this.sinceLast, s.still);
     this.sinceLast = 0;
-    if (mine?.holds) s.raised = STAYS_UP;
+    if (mine?.between) s.raised = STAYS_UP;
     this.go(s, 'loose', mine?.between ?? LET_GO);
     if (!shot) return;
     s.still = 0;
@@ -529,6 +531,7 @@ export class SwordPlay {
       weapon,
       loaded: this.set.shooting?.with[side] ? this.set.shooting.loaded(side) : undefined,
       raised: Math.min(1, s.raised / LOWERS),
+      heat: this.set.shooting?.heat?.(side),
       shield: shield && s.phase !== 'down' && s.phase !== 'fall',
       hold,
     };

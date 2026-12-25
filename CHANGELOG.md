@@ -30,6 +30,11 @@ Each mod also carries its own semver in its definition; breaking data changes sh
   fine. Many people give up as soon as one is drawn on them. Armour made for blades does little against bullets; a ballistic
   vest does more. **Guns** in World options takes them all out of a life, and medieval Aldermere never has them. **Shooting**
   is a skill of its own.
+- **Blasters**, for worlds set in the future: a blaster and a blast rifle that shoot bolts of light you can see coming. There is
+  no magazine. Every shot makes them hotter, they glow from blue to orange, and one that is run too hot stops until it has been
+  vented (**R** lets the heat out sooner). They burn instead of piercing, so the wounds don’t bleed; mirrorweave stops most of a
+  bolt, a ballistic vest little. Power cells can be charged at home. Worlds of the future made in World Forge get a test range of
+  their own. **Blasters** in World options brings them to any world that has a range, or takes them away.
 - **Farms and gardens.** Dig, sow, water, weed and harvest beds at your cottage, on the farm at Withybrook and in the
   allotments at Riverside Park. Rain waters them and neglect shows; how well you kept a bed decides how much it gives. Wide
   fields of corn turn from ploughed earth to green, gold and stubble through the year, and you can help bring in the harvest.
@@ -244,6 +249,8 @@ Each mod also carries its own semver in its definition; breaking data changes sh
 ### Fixed
 
 - You keep your stance in a fight when something else in the game changes; for a moment you used to drop it.
+- A world made in World Forge can be started again. It stopped with an error before the first day.
+- Rifles and shotguns are held level in 3D, with the front hand under the barrel.
 - Modules added to the game and on by default now reach browsers that had chosen their modules before.
 - **Prepare pictures of every place** draws every place as it looks now before going on to other times and weathers.
 - The key **1** (and the first button under Now) no longer gets stuck picking up and putting down the same thing when a place

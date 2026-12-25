@@ -42,6 +42,7 @@
 
 {#if fight.view}
   {@const v = fight.view}
+  {@const fires = !!v.range && (!!v.range.mag || v.range.heat !== null)}
   <div
     class="fight"
     class:compact
@@ -81,7 +82,7 @@
           ? `Casting: ${v.casting}. Hit them, and it is spoiled!`
           : v.said ||
             (v.range?.chance && v.live
-              ? `Hold to aim, let go to ${v.range.mag ? 'fire' : 'loose'}.`
+              ? `Hold to aim, let go to ${fires ? 'fire' : 'loose'}.`
               : v.live
                 ? v.to || v.real
                   ? 'Watch the hands, not the eyes.'
@@ -93,10 +94,16 @@
         <span>{v.range.gap} m away{v.range.behind ? ', with something in between' : ''}</span>
         {#if v.range.chance}
           <span class:spent={!!v.range.reason}>
-            {v.range.reason ?? (v.range.mag ? `${v.range.mag.left} of ${v.range.mag.of} in it` : v.range.drawn ? 'Drawn' : 'Ready')}{v.range.ammo ===
-            null
-              ? ''
-              : ` · ${v.range.ammo} ${v.range.what}${v.range.ammo === 1 ? '' : 's'} left`}
+            {v.range.reason ??
+              (v.range.heat !== null
+                ? v.range.heat
+                  ? `${v.range.heat}% hot`
+                  : 'Cool'
+                : v.range.mag
+                  ? `${v.range.mag.left} of ${v.range.mag.of} in it`
+                  : v.range.drawn
+                    ? 'Drawn'
+                    : 'Ready')}{v.range.ammo === null ? '' : ` · ${v.range.ammo} ${v.range.what}${v.range.ammo === 1 ? '' : 's'} left`}
           </span>
         {/if}
       </p>
@@ -106,7 +113,7 @@
         {@const aims = v.live && v.range?.chance && v.range.gap >= 2}
         <button
           type="button"
-          title={aims ? `Hold to aim, let go to ${v.range?.mag ? 'fire' : 'loose'}` : undefined}
+          title={aims ? `Hold to aim, let go to ${fires ? 'fire' : 'loose'}` : undefined}
           {...aims ? drawn(s.id) : { onclick: () => fight.strike(s.id) }}
         >
           {v.strokes[s.id]}{#if v.range?.chance && v.range.gap >= 2}<small class="chance">{v.range.chance[s.id]}%</small>{/if}{#if v.live}<kbd
@@ -123,6 +130,11 @@
           onclick={() => fight.move('load')}
         >
           Reload<kbd aria-hidden="true">R</kbd>
+        </button>
+      {/if}
+      {#if v.range && v.range.heat !== null && (v.live || v.range.heat >= 10)}
+        <button type="button" disabled={v.range.heat < 5} onclick={() => fight.move('load')}>
+          Vent{#if v.live}<kbd aria-hidden="true">R</kbd>{/if}
         </button>
       {/if}
       {#if v.range && !v.live}

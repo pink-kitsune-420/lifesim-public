@@ -369,6 +369,20 @@ export function draftWorldPackOffline(prompt: string): { pack: Record<string, un
       tags: ['park', 'outdoors', 'social'],
       description: `Benches, fresh air, and wide views across ${d2.name}.`,
     },
+    ...(isSciFi
+      ? [
+          {
+            id: `${pid}.range`,
+            name: 'Drydock Test Range',
+            district: d2.id,
+            kind: 'range',
+            public: true,
+            tags: ['outdoors', 'shooting-range', 'guns-for-sale'],
+            hours: { open: '10:00', close: '20:00' },
+            description: 'A long strip behind the old drydock, scorched targets at the far end, and a cabin that lends blasters by the hour.',
+          },
+        ]
+      : []),
   ];
 
   const people = [

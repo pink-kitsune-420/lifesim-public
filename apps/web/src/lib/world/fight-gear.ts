@@ -43,6 +43,29 @@ export interface Armed {
 
 const UP = new THREE.Vector3(0, 1, 0);
 
+/**
+ * Where the left wrist belongs on something held in both hands, in world metres: a hilt, a staff or under a barrel. The
+ * arms are posed by angles, and on a real body those end a little off. Null when it holds nothing with the right one.
+ */
+export function secondHand({ stance, body, joints, at }: Omit<Armed, 'id'>): V3 | null {
+  const { rWrist, lWrist } = joints;
+  const { phase, hold, k } = stance;
+  if (!rWrist || !lWrist || phase === 'down' || phase === 'fall' || phase === 'reel' || phase === 'cast') return null;
+  const from = (v: V3, by: number): V3 => {
+    const p = outOf(v, { x: 0, y: 0, z: 0, yawRad: at.yawRad });
+    return { x: rWrist.x + p.x * by, y: rWrist.y + p.y * by, z: rWrist.z + p.z * by };
+  };
+  if (hold === 'two') return from(body.blade, -0.15);
+  if (hold === 'staff') return from(body.blade, 0.42);
+  if (hold !== 'rifle' || !body.shooter) return null;
+  // Reloading, it leaves the barrel and comes back to it.
+  const busy = phase === 'load' && !stance.weapon.shoots?.heats;
+  const on = busy ? Math.max(0, 1 - k / 0.12, (k - 0.85) / 0.15) : 1;
+  if (!on) return null;
+  const to = from({ x: body.strap.x - body.grip.x, y: body.strap.y - body.grip.y, z: body.strap.z - body.grip.z }, 1);
+  return { x: lWrist.x + (to.x - lWrist.x) * on, y: lWrist.y + (to.y - lWrist.y) * on, z: lWrist.z + (to.z - lWrist.z) * on };
+}
+
 /** The bow in somebody's hands, in world metres. */
 function held({ stance, body, joints, at }: Armed): Rod[] {
   const turned = (p: V3) => outOf(p, { x: 0, y: 0, z: 0, yawRad: at.yawRad });
@@ -51,7 +74,7 @@ function held({ stance, body, joints, at }: Armed): Rod[] {
   const { shooter } = body;
   // Knocked about, or hitting out with it: it goes where the left hand does.
   const how = shooter ?? { dir: { x: 0.5, y: 0.1, z: 0.85 }, up: { x: -0.4, y: 0.9, z: 0.1 }, held: false, arrow: false, cocked: !!stance.loaded };
-  return launcherRods({ ...how, dir: turned(how.dir), up: turned(how.up), left, right }, stance.weapon, stance.hold);
+  return launcherRods({ ...how, dir: turned(how.dir), up: turned(how.up), left, right }, stance.weapon, stance.hold, stance.heat);
 }
 
 /** Rods that change place and length all the time: a bow's limbs and string, and arrows on their way. */
@@ -64,10 +87,11 @@ export class Rods3D {
   ) {}
   show(rods: readonly Rod[]): void {
     for (const p of this.pool.values()) p.used = 0;
-    for (const { a, b, r, c } of rods) {
-      let p = this.pool.get(c);
-      if (!p) this.pool.set(c, (p = { used: 0, all: [] }));
-      const m = (p.all[p.used] ??= this.make(c));
+    for (const { a, b, r, c, glow } of rods) {
+      const key = glow ? `${c}*` : c;
+      let p = this.pool.get(key);
+      if (!p) this.pool.set(key, (p = { used: 0, all: [] }));
+      const m = (p.all[p.used] ??= this.make(c, glow));
       p.used++;
       this.dir.set(b.x - a.x, b.y - a.y, b.z - a.z);
       const long = this.dir.length() || 0.001;
@@ -78,8 +102,12 @@ export class Rods3D {
     }
     for (const p of this.pool.values()) for (const m of p.all.slice(p.used)) m.visible = false;
   }
-  private make(c: string): THREE.Group {
-    const m = buildPartsMesh([{ parts: [{ s: 'cyl', x: 0, y: 0, z: 0, w: 1, h: 1, d: 1, c }], x: 0, y: 0, z: 0 }], this.mats, { ink: false });
+  private make(c: string, glow?: boolean): THREE.Group {
+    const m = buildPartsMesh(
+      [{ parts: [{ s: 'cyl', x: 0, y: 0, z: 0, w: 1, h: 1, d: 1, c, ...(glow ? { glow } : {}) }], x: 0, y: 0, z: 0 }],
+      this.mats,
+      { ink: false },
+    );
     m.traverse((n) => (n.userData.skipFlat2D = true));
     this.group.add(m);
     return m;

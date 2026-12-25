@@ -27,7 +27,7 @@ export interface Stance {
     look: 'wood' | 'steel' | 'none';
     reach: number;
     /** End to end, for something that shoots, whether its shot scatters, and what it shoots. */
-    shoots?: { size: number; spreads?: number };
+    shoots?: { size: number; spreads?: number; heats?: number };
     arrow?: ArrowLook;
   };
   shield: boolean;
@@ -37,6 +37,8 @@ export interface Stance {
   loaded?: boolean;
   /** 0 to 1: a gun still up from the last shot. */
   raised?: number;
+  /** 0 to 1: how hot it is, for something that runs hot. */
+  heat?: number;
   /** Someone going down goes forward, onto their face. */
   prone?: boolean;
 }
