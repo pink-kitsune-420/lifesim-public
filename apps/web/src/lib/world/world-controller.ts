@@ -1123,7 +1123,8 @@ export class WorldController {
   private leaveTree(): void {
     this.climbing = null;
     this.treeGoal = null;
-    this.outside.tree = undefined;
+    // Kept from here on they are on the ground, whether they got down or fell.
+    Object.assign(this.outside, { tree: undefined, up: 0 });
     if (this.player.motion === 'climbing' || this.player.motion === 'perched') this.player.motion = undefined;
   }
   private putInTree(c: TreeClimb): void {
@@ -1743,7 +1744,11 @@ export class WorldController {
       const list = Object.values(cut).flatMap((t) => {
         if (!t.blocks || (t.stage !== 'down' && t.stage !== 'limbed')) return [];
         const way = t.way ?? 0;
-        return Array.from({ length: Math.ceil(t.h * 0.75) }, (_, i) => ({ x: t.x + Math.sin(way) * (i + 0.5), z: t.z + Math.cos(way) * (i + 0.5), r: 0.7 }));
+        return Array.from({ length: Math.ceil(t.h * 0.75) }, (_, i) => ({
+          x: t.x + Math.sin(way) * (i + 0.5),
+          z: t.z + Math.cos(way) * (i + 0.5),
+          r: 0.7,
+        }));
       });
       this.trunks = { of: cut, list };
     }
