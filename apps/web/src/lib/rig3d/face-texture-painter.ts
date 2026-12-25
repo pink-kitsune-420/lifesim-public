@@ -730,8 +730,8 @@ export function paintUniversalHumanSkinCanvas(
       pigment.addColorStop(0.63, mixHex(lipColor, ramps.skin.highlight, 0.18));
     }
     pigment.addColorStop(1, ramps.skin.base);
-    // Leave a hint of colour on the moving skin. Deliberate lipstick still builds to full intensity.
-    const tint = opts.inspectingMouth ? 0.42 + makeup.lipIntensity * 0.55 : 0.08 + makeup.lipIntensity ** 2 * 0.9;
+    // Bare anime lips have no colour of their own: any at all reads as a smudge. Chosen lipstick builds to full intensity.
+    const tint = opts.inspectingMouth ? 0.42 + makeup.lipIntensity * 0.55 : Math.max(0, (makeup.lipIntensity - 0.45) / 0.55) ** 1.3 * 0.95;
     const opacity = plainLips ? 1 : animeLips ? clamp01(tint) : clamp01(0.68 + makeup.lipIntensity * 0.28);
     ctx.fillStyle = pigment;
     if (landmarks.lipBorder) {

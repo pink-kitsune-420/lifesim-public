@@ -129,6 +129,9 @@ export interface ComputedHeadAnchors {
   shoulderFall: number;
 }
 
+/** How far an ordinary chin is below the eyes, against how far the crown is above them. */
+const CHIN_BELOW_EYES = 1.14;
+
 /**
  * Compute head-bone-local cranium bounds strictly above eyes/nose + nose-free skull samples for collision-free hair fitting.
  * Always populates backDepth/frontDepth over the shoulder band so live hair-length swaps work even starting from buzz/cropped.
@@ -170,7 +173,9 @@ export function computeHeadHairAnchors(
   }
   const headRx = Math.max(0.068, (maxHx - minHx) * 0.5);
   const headRz = Math.max(0.088, (maxHz - minHz) * 0.5);
-  const minBaseY = Number.isFinite(minChinHy) ? minChinHy : -0.055;
+  // Hair is fitted to the skull. A style with a short chin mustn't pull the whole head of hair up with it.
+  const eyesY = ev.eyeCenterL.y - headJoint.y;
+  const minBaseY = Number.isFinite(minChinHy) ? Math.min(minChinHy, eyesY - CHIN_BELOW_EYES * (maxHy - eyesY)) : -0.055;
   const headH = Math.max(0.18, maxHy - minBaseY);
   const skullCenterZ = (minHz + maxHz) * 0.5;
   const shoulderFall = headJoint.y - restWorldPositions[6]!.y;

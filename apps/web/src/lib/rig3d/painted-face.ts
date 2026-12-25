@@ -236,7 +236,7 @@ export function createPaintedFace(input: PaintedFaceInput) {
     eyeY: r * 0.08,
     eyeSpan: r * 0.41,
     eyeW: r * 0.175 * eyeScale,
-    eyeH: r * 0.145 * eyeScale * apertureScale,
+    eyeH: r * (sculpt ? 0.16 : 0.145) * eyeScale * apertureScale,
     faceShiftX: 0,
     under: 0,
     over: 0,
@@ -381,14 +381,15 @@ export function createPaintedFace(input: PaintedFaceInput) {
           const gazeX = clamp(face.gazeX - side * (face.convergence ?? 0) * 0.14, -1, 1);
           const eyeFrame = { ...frame, face: { ...face, gazeX } };
           ctx.save();
-          ctx.translate(side * eyeSpan, eyeY);
+          ctx.translate(side * eyeSpan * (perspective ? 0.96 : 1), eyeY);
           ctx.rotate(-side * (cornerTilt - 0.04));
           drawAnimeEye(
             ctx,
             0,
             0,
-            eyeW,
-            eyeH,
+            // Up close a lens makes them look bigger than the flat views do.
+            eyeW * (perspective ? 0.94 : 1),
+            eyeH * (perspective ? 0.94 : 1),
             side,
             side === 1 ? face.blinkL : face.blinkR,
             eyeFrame,
@@ -413,19 +414,12 @@ export function createPaintedFace(input: PaintedFaceInput) {
           ctx.translate(0, layout.eyeY + r * 0.31);
           ctx.scale(r, r);
           ctx.fillStyle = ink.skinInk;
-          ctx.globalAlpha = 0.24;
+          // Just the shadow under the tip, in the middle: from the front an anime nose is hardly drawn.
+          ctx.globalAlpha = 0.62;
           ctx.beginPath();
-          ctx.moveTo(0.018, -0.19);
-          ctx.quadraticCurveTo(0.03, -0.075, 0.068, 0.012);
-          ctx.lineTo(0.007, 0.052);
-          ctx.lineTo(-0.062, 0.019);
-          ctx.quadraticCurveTo(0.027, 0.01, 0.018, -0.19);
-          ctx.fill();
-          ctx.globalAlpha = 0.88;
-          ctx.beginPath();
-          ctx.moveTo(-0.055, 0.012);
-          ctx.quadraticCurveTo(0.002, 0.031, 0.051, -0.003);
-          ctx.quadraticCurveTo(0.014, 0.062, -0.055, 0.012);
+          ctx.moveTo(-0.034, 0.014);
+          ctx.quadraticCurveTo(0, 0.034, 0.034, 0.014);
+          ctx.quadraticCurveTo(0, 0.058, -0.034, 0.014);
           ctx.fill();
         } else if (!constructed || inspecting) drawAnimeNose(ctx, frame, palette, style, layout, ink);
         else {
@@ -445,16 +439,16 @@ export function createPaintedFace(input: PaintedFaceInput) {
         // Only the ink line is drawn: the lip colour is painted on the 3D lips (face-texture-painter),
         // so it stays on them as they move and open.
         if (perspective && seam) {
-          // A soft wash on the rest UVs follows each half of the moving lip.
+          // A hint of the lower lip, just under the line. Any wider and it reads as a smudge.
           // Leave deliberate lipstick to the skin atlas.
           ctx.save();
-          ctx.translate(seam.cx - head2D.x, seam.yAt(seam.cx) - head2D.y);
-          ctx.scale(seam.halfW * 0.94, r * 0.082);
+          ctx.translate(seam.cx - head2D.x, seam.yAt(seam.cx) - head2D.y + r * 0.045);
+          ctx.scale(seam.halfW * 0.5, r * 0.04);
           const tint = ctx.createRadialGradient(0, 0, 0, 0, 0, 1);
           const lip = palette.makeupConfig?.lipColor ?? '#ad515c';
           tint.addColorStop(0, lip);
           tint.addColorStop(1, rgbaOf(lip, 0));
-          ctx.globalAlpha = 0.32 * (1 - (palette.makeupConfig?.lipIntensity ?? 0));
+          ctx.globalAlpha = 0.24 * (1 - (palette.makeupConfig?.lipIntensity ?? 0));
           ctx.fillStyle = tint;
           ctx.fillRect(-1, -1, 2, 2);
           ctx.restore();
@@ -466,21 +460,21 @@ export function createPaintedFace(input: PaintedFaceInput) {
             // The aperture itself becomes the line as the lips part. Taper
             // the corners and round the centre over the moving contact edge.
             ctx.translate(seam.cx - head2D.x, seam.yAt(seam.cx) - head2D.y);
-            const half = Math.min(r * 0.17, seam.halfW * 0.89);
-            ctx.scale(half, Math.max(ink.outlineW, ink.zScale) * 1.56);
-            ctx.fillStyle = '#592438';
+            const half = Math.min(r * 0.155, seam.halfW * 0.85);
+            ctx.scale(half, Math.max(ink.outlineW, ink.zScale) * 1.3);
+            ctx.fillStyle = '#6d2f3c';
             ctx.beginPath();
-            ctx.moveTo(-1, -0.24);
-            ctx.bezierCurveTo(-0.74, -0.92, -0.34, -0.72, 0, -0.62);
-            ctx.bezierCurveTo(0.34, -0.72, 0.74, -0.92, 1, -0.24);
-            ctx.quadraticCurveTo(0.48, 0.24, 0, 0.28);
-            ctx.quadraticCurveTo(-0.48, 0.24, -1, -0.24);
+            // Corners a little up, and enough of it above the fold between the lips to be seen all the way along.
+            ctx.moveTo(-1, -1);
+            ctx.quadraticCurveTo(0, -0.5, 1, -1);
+            ctx.bezierCurveTo(0.5, 0.2, 0.2, 0.32, 0, 0.32);
+            ctx.bezierCurveTo(-0.2, 0.32, -0.5, 0.2, -1, -1);
             ctx.fill();
           } else if (seam) {
             // On the rest seam the 3D lips carry the smile, frown and pout. The line takes the seam's own curve: the
             // puppet's quadratic through the seam at the line's ends, with its middle on the seam's centre.
             const radius = inspecting ? r : r * 0.84;
-            const weight = inspecting ? SEAM_LINE_WIDEN : SEAM_LINE_WIDEN * 1.43;
+            const weight = inspecting ? SEAM_LINE_WIDEN : SEAM_LINE_WIDEN * 0.95;
             const halfW = radius * 0.19;
             const endY = (seam.yAt(seam.cx - halfW) + seam.yAt(seam.cx + halfW)) / 2;
             const bend = (2 * (seam.yAt(seam.cx) - endY)) / (radius * 0.11);

@@ -1,5 +1,5 @@
 import { growEars } from './auricle';
-import { muzzleByHead } from './muzzle-fit';
+import { mouthTreatmentForHead, muzzleByHead } from './muzzle-fit';
 import { resolveBodyPlanDescriptor } from './body-plan';
 import { nailBedAttribute } from './nail-beds';
 import { supportToes } from './toe-support';
@@ -532,6 +532,7 @@ export function bodyMorphControls(pal: RigPalette) {
   return controls;
 }
 
+/** What makes each kind of face itself. The bare model has a broad, square jaw, so every one of them says how far to leave it. */
 const FACE_ARCHETYPE_DELTAS: Record<
   ResolvedFaceArchetype,
   {
@@ -553,105 +554,105 @@ const FACE_ARCHETYPE_DELTAS: Record<
   }
 > = {
   'soft-moe': {
-    eyesSize: 0.32,
+    eyesSize: 0.55,
     eyesWidth: 0.24,
     eyesHeight: 0.56,
     eyesTilt: 0.06,
     noseWidth: -0.34,
     noseBridge: -0.36,
-    noseLength: -0.3,
-    chinWidth: -0.34,
-    chinHeight: -0.14,
-    jawWidth: -0.14,
+    noseLength: -0.6,
+    chinWidth: -0.95,
+    chinHeight: -0.7,
+    jawWidth: -1.25,
     cheekbones: -0.1,
     browsHeight: 0.14,
     browsAngle: -0.12,
-    lipsWidth: -0.18,
+    lipsWidth: -0.6,
     lipsFull: 0,
   },
   'sharp-cool': {
-    eyesSize: 0.1,
+    eyesSize: 0.2,
     eyesWidth: 0.34,
     eyesHeight: -0.14,
     eyesTilt: 0.42,
     noseWidth: -0.12,
     noseBridge: 0.18,
-    noseLength: 0.12,
-    chinWidth: -0.26,
-    chinHeight: 0.08,
-    jawWidth: 0.14,
+    noseLength: -0.1,
+    chinWidth: -0.85,
+    chinHeight: -0.15,
+    jawWidth: -0.8,
     cheekbones: 0.48,
     browsHeight: -0.12,
     browsAngle: 0.32,
-    lipsWidth: 0.06,
+    lipsWidth: -0.25,
     lipsFull: -0.06,
   },
   'classic-90s': {
-    eyesSize: 0.3,
+    eyesSize: 0.5,
     eyesWidth: 0.18,
     eyesHeight: 0.62,
     eyesTilt: -0.04,
     noseWidth: -0.38,
     noseBridge: -0.22,
-    noseLength: -0.18,
-    chinWidth: -0.44,
-    chinHeight: 0.14,
-    jawWidth: -0.22,
+    noseLength: -0.35,
+    chinWidth: -1.15,
+    chinHeight: -0.4,
+    jawWidth: -1.35,
     cheekbones: 0.08,
     browsHeight: 0.28,
     browsAngle: 0.08,
-    lipsWidth: -0.24,
+    lipsWidth: -0.6,
     lipsFull: -0.1,
   },
   manhwa: {
-    eyesSize: 0.12,
+    eyesSize: 0.18,
     eyesWidth: 0.22,
     eyesHeight: 0.16,
     eyesTilt: 0.18,
     noseWidth: -0.08,
     noseBridge: 0.26,
-    noseLength: 0.1,
-    chinWidth: -0.12,
-    chinHeight: 0.1,
-    jawWidth: 0.08,
+    noseLength: 0,
+    chinWidth: -0.5,
+    chinHeight: -0.1,
+    jawWidth: -0.85,
     cheekbones: 0.38,
     browsHeight: 0.04,
     browsAngle: 0.16,
-    lipsWidth: 0.14,
+    lipsWidth: -0.1,
     lipsFull: 0.22,
   },
   'modern-anime': {
-    eyesSize: 0.22,
+    eyesSize: 0.45,
     eyesWidth: 0.14,
     eyesHeight: 0.34,
     eyesTilt: 0.12,
     noseWidth: -0.22,
     noseBridge: -0.18,
-    noseLength: -0.16,
-    chinWidth: -0.18,
-    chinHeight: -0.04,
-    jawWidth: -0.08,
+    noseLength: -0.55,
+    chinWidth: -1.1,
+    chinHeight: -0.7,
+    jawWidth: -1.25,
     cheekbones: 0.1,
     browsHeight: 0.08,
     browsAngle: 0.06,
-    lipsWidth: -0.08,
+    lipsWidth: -0.5,
     lipsFull: 0.04,
   },
   realistic: {
-    eyesSize: 0,
+    eyesSize: 0.1,
     eyesWidth: 0,
     eyesHeight: 0,
     eyesTilt: 0,
-    noseWidth: 0,
+    noseWidth: -0.2,
     noseBridge: 0,
     noseLength: 0,
-    chinWidth: 0,
-    chinHeight: 0,
-    jawWidth: 0,
-    cheekbones: 0,
+    chinWidth: -0.25,
+    chinHeight: 0.05,
+    jawWidth: -0.8,
+    cheekbones: 0.3,
     browsHeight: 0,
     browsAngle: 0,
-    lipsWidth: 0,
+    lipsWidth: -0.15,
     lipsFull: 0,
   },
 };
@@ -676,6 +677,10 @@ export function resolveMorphWeights(pal: RigPalette, render: ArtStyleRender, pro
 
   const arch = resolveEffectiveFaceArchetype(pal.faceArchetype, profile);
   const ad = FACE_ARCHETYPE_DELTAS[arch];
+  // A masculine frame keeps more of its jaw, whatever the style.
+  const slender = 0.82 + 0.2 * genderFem;
+  // A muzzle, beak or snout needs the room for its teeth: a human chin is not its to have.
+  const own = mouthTreatmentForHead(resolveBodyPlanDescriptor(pal).headMorph) === 'human' ? 1 : 0.14;
 
   const faceShape = pal.faceShape ?? 'oval';
   const eyeShape = pal.eyeShape ?? 'almond';
@@ -705,9 +710,9 @@ export function resolveMorphWeights(pal: RigPalette, render: ArtStyleRender, pro
     face_heart: faceShape === 'heart' ? 1.08 : 0,
     face_diamond: faceShape === 'diamond' ? 1.08 : 0,
     face_long: faceShape === 'long' ? 1.02 : 0,
-    jaw_width: clamp(((pal.jawWidthScale ?? 1.0) - 1.0) * 2.8 + ad.jawWidth, -1.15, 1.15),
-    chin_height: clamp(((pal.chinLengthScale ?? 1.0) - 1.0) * 2.4 + ad.chinHeight, -1.0, 1.0),
-    chin_width: clamp((faceShape === 'heart' ? -0.35 : faceShape === 'square' ? 0.35 : 0) + ad.chinWidth, -0.9, 0.9),
+    jaw_width: clamp(((pal.jawWidthScale ?? 1.0) - 1.0) * 2.8 + ad.jawWidth * slender * own, -1.6, 1.15),
+    chin_height: clamp(((pal.chinLengthScale ?? 1.0) - 1.0) * 2.4 + ad.chinHeight * own, -1.0, 1.0),
+    chin_width: clamp((faceShape === 'heart' ? -0.35 : faceShape === 'square' ? 0.35 : 0) + ad.chinWidth * slender * own, -1.3, 0.9),
     cheekbones: clamp((faceShape === 'diamond' ? 0.55 : faceShape === 'round' ? -0.25 : 0) + ad.cheekbones, -0.8, 1.0),
     eyes_size: clamp(((pal.eyeSizePct ?? 100) - 100) / 18 + (render.eyeScale - 1.0) * 1.15 + ad.eyesSize, -0.9, 1.38),
     eyes_width: clamp((eyeShape === 'narrow' ? 0.28 : eyeShape === 'wide' ? 0.18 : 0) + ad.eyesWidth, -0.8, 1.0),
@@ -728,7 +733,7 @@ export function resolveMorphWeights(pal: RigPalette, render: ArtStyleRender, pro
       -1.0,
       1.05,
     ),
-    lips_width: clamp((lipFullness === 'heart' ? -0.22 : 0) + ad.lipsWidth, -0.8, 0.8),
+    lips_width: clamp((lipFullness === 'heart' ? -0.22 : 0) + ad.lipsWidth * (own < 1 ? 0.3 : 1), -0.8, 0.8),
     brows_height: clamp((pal.browShape === 'high-arch' ? 0.5 : pal.browShape === 'straight' ? -0.22 : 0) + ad.browsHeight, -0.8, 0.9),
     brows_angle: clamp((pal.browShape === 'angled' || pal.browShape === 'high-arch' ? 0.6 : 0) + ad.browsAngle, -0.8, 1.0),
   };

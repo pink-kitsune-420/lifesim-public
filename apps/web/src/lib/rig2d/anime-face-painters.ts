@@ -95,7 +95,13 @@ export function drawAnimeEye(
   // Almond / anime eye aperture path
   const drawAperture = () => {
     ctx.beginPath();
-    if (isProfile) {
+    if (tapered) {
+      // An almond, a little higher toward the outside.
+      const u = w * side;
+      ctx.moveTo(-u * 0.97, effH * 0.12);
+      ctx.bezierCurveTo(-u * 0.68, -effH * 1.0, u * 0.5, -effH * 1.2, u, -effH * 0.02);
+      ctx.bezierCurveTo(u * 0.66, effH * 0.95, -u * 0.52, effH * 1.0, -u * 0.97, effH * 0.12);
+    } else if (isProfile) {
       ctx.moveTo(-w * 0.78, -effH * 0.15);
       ctx.quadraticCurveTo(w * 0.1, -effH * 1.05, w * 0.85, -effH * 0.12);
       ctx.quadraticCurveTo(w * 0.2, effH * 0.96, -w * 0.78, effH * 0.32);
@@ -122,10 +128,11 @@ export function drawAnimeEye(
   ctx.fillRect(-w * 1.2, -effH * 1.2, w * 2.4, effH * 0.68);
 
   // Iris center tracks gaze smoothly
-  const ix = f.gazeX * w * 0.34 + (isProfile ? w * 0.18 : 0);
-  const iy = f.gazeY * effH * 0.24 - effH * 0.04;
-  const irisRx = w * (isProfile ? 0.42 : 0.54);
-  const irisRy = h * 0.74;
+  const ix = f.gazeX * w * (tapered ? 0.26 : 0.34) + (isProfile ? w * 0.18 : 0);
+  const iy = f.gazeY * effH * 0.24 - effH * (tapered ? 0.02 : 0.04);
+  // A big iris tucked under the lid looks at you; one with white all round it stares.
+  const irisRx = w * (tapered ? 0.65 : isProfile ? 0.42 : 0.54);
+  const irisRy = h * (tapered ? 0.86 : 0.74);
   const eyeHex = gradeHex(palette.eyeColor ?? '#4a729c', style.render);
   const irisDark = shadeColor(eyeHex, 0.46);
   const irisLight = shadeColor(eyeHex, 1.42);
@@ -236,29 +243,29 @@ function drawTaperedLid(
 ) {
   const liner = palette.makeupConfig?.eyelinerStyle;
   const wing = liner === 'dramatic' || liner === 'winged' ? 1.32 : 1.14;
-  const t = Math.max(0.75 * scale, outline * (1 + style.render.lashes * 0.72));
+  const t = Math.max(1.05 * scale, outline * (1.4 + style.render.lashes * 0.95));
   const arc = h * 0.32 * (1 - clamp(open / (h * 0.35), 0, 1));
   ctx.scale(side, 1);
   ctx.fillStyle = '#1d1524';
   ctx.beginPath();
-  ctx.moveTo(-w, open * 0.08);
-  ctx.bezierCurveTo(-w * 0.62, arc - open * 1.08 - t * 0.85, w * 0.54, arc - open * 1.08 - t * 1.18, w * 0.94, -t * 0.95);
-  ctx.lineTo(w * wing, -t * 1.38);
-  ctx.lineTo(w * 0.99, t * 0.35);
-  ctx.bezierCurveTo(w * 0.55, arc - open * 1.08 + t * 0.54, -w * 0.6, arc - open * 1.08 + t * 0.27, -w, open * 0.08);
+  ctx.moveTo(-w, open * 0.12);
+  ctx.bezierCurveTo(-w * 0.7, arc - open * 1.0 - t * 0.8, w * 0.5, arc - open * 1.2 - t * 1.35, w * 0.98, -open * 0.04 - t * 0.95);
+  ctx.lineTo(w * wing, -open * 0.12 - t * 1.25);
+  ctx.lineTo(w * 1.02, t * 0.4);
+  ctx.bezierCurveTo(w * 0.5, arc - open * 1.16 + t * 0.6, -w * 0.66, arc - open * 0.97 + t * 0.25, -w, open * 0.12);
   ctx.fill();
   if (open < h * 0.12) return;
   ctx.globalAlpha *= Math.min(1, (open / h - 0.12) * 2);
   ctx.fillStyle = rgbaOf(ink, 0.65);
   ctx.beginPath();
-  ctx.moveTo(w * 0.96, open * 0.18);
-  ctx.quadraticCurveTo(w * 0.74, open * 0.69, w * 0.32, open * 0.72);
-  ctx.quadraticCurveTo(w * 0.77, open * 0.78, w * 0.96, open * 0.18);
+  ctx.moveTo(w * 1.0, open * 0.02);
+  ctx.quadraticCurveTo(w * 0.78, open * 0.62, w * 0.34, open * 0.78);
+  ctx.quadraticCurveTo(w * 0.8, open * 0.74, w * 1.0, open * 0.02);
   ctx.fill();
   if (style.render.line > 0.2) {
     ctx.beginPath();
-    ctx.moveTo(-w * 0.66, -open * 0.78 - t);
-    ctx.quadraticCurveTo(0, -open * 1.34 - t, w * 0.66, -open * 0.81 - t);
+    ctx.moveTo(-w * 0.6, -open * 0.86 - t);
+    ctx.quadraticCurveTo(w * 0.2, -open * 1.42 - t, w * 0.86, -open * 0.62 - t);
     ctx.strokeStyle = rgbaOf(ink, 0.43);
     ctx.lineWidth = t * 0.19;
     ctx.stroke();

@@ -18,6 +18,9 @@ Each mod also carries its own semver in its definition; breaking data changes sh
   for wool, and nibs that come indoors, along with small wild things that fly, climb and float. **Nacre** is further out. The sun
   never leaves its horizon, caps grow where trees would, and moth, jelly and lizard folk live in a town of shells called Lull. The
   air there is thin, so take a breather from the rack by the pads, or have your lungs changed first.
+- **New faces for every style.** Each art style has a face shape of its own. Anime faces have a small pointed chin, redrawn eyes, a light
+  nose and mouth, and lip colour only when you choose lipstick. Realistic faces lose their square jaw. Masculine builds keep a broader
+  one, and your own jaw and chin sliders still count.
 - **Changed bodies.** Second Skin, a clinic on Farlight Station, fits built arms and legs in matt black, chrome or pale shell, and
   grows ears and tails, gills and wings that work. A built limb replaces one lost in a fight, and the hand or foot counts again.
   Everything can be put back. Characters with an android's body run on a **Charge** instead of Food, and plug in at home, a café or

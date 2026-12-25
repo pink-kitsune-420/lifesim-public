@@ -188,7 +188,8 @@ describe('designed shading: shadow bias', () => {
     let face = 0;
     for (let i = 0; i < hp.count; i++)
       if (mask.getX(i) > 0.9) {
-        expect(hp.getW(i) - 1).toBeLessThan(-0.85);
+        // A little less under a small chin, which curves away sooner.
+        expect(hp.getW(i) - 1).toBeLessThan(-0.8);
         face++;
       }
     expect(face).toBeGreaterThan(50);
