@@ -1,7 +1,7 @@
 import { layAirfieldPaving } from './airfield-props';
 import { findPuddles, type Puddle } from './puddles';
-import { speck, type Habitat } from './plants';
-import { growing, shedsAt, lookKey, lookOf, seasonalGround, seasonalParts, type Look } from './seasonal';
+import { fruited, plantPatch, speck, type Left } from './plants';
+import { growing, hashed, shedsAt, lookKey, lookOf, seasonalGround, seasonalParts, type Look } from './seasonal';
 import { AFLOAT, depthOf, stopsIn, type GoingBy } from './in-water';
 import { furnishWater, type SeaKind } from './sea-floor';
 import { fishingBoat } from './boat-parts';
@@ -9,6 +9,12 @@ import { brokenParts } from './broken-things';
 import {
   brokenThings,
   cutTrees,
+  patchId,
+  picked,
+  plantAt,
+  WILD_PLANTS,
+  type Habitat,
+  type WildPlant,
   spotId,
   treeId,
   type TreeHit,
@@ -68,8 +74,12 @@ export interface OutdoorObject {
   parts: PropPart[];
   /** The colour of the leaves lying under it. */
   sheds?: string;
-  /** Flowers: the ground they stand in, which settles what they are. */
+  /** Flowers and bushes: the ground they stand in, which settles what they are. */
   habitat?: Habitat;
+  /** What grows wild there now. */
+  plant?: WildPlant;
+  /** That bush with nothing on it. */
+  bare?: PropPart[];
   solid: boolean;
   /** Shown on the sign of a venue. */
   label?: string;
@@ -657,6 +667,12 @@ const habitatOf = (chunk: WorldMapChunk): Habitat =>
       : chunk.nature === 'mountains' || chunk.nature === 'hills'
         ? 'hill'
         : 'meadow';
+
+/** Something wild as it stands there, with all of it, some or nothing left to pick. */
+const grownAs = (o: OutdoorObject, left: Left): PropPart[] => {
+  const seed = hashed(o.id) % 100000;
+  return o.plant!.bush ? fruited(o.bare!, o.plant!.look, seed, left) : plantPatch(o.plant!.look, 0.8, 0.7, seed, left);
+};
 
 /** Turn one map chunk into streets, buildings and planting. */
 export function buildOutdoorChunk(chunk: WorldMapChunk, patch: LandPatch | null = null): OutdoorChunk {
@@ -1552,7 +1568,7 @@ export function buildOutdoorChunk(chunk: WorldMapChunk, patch: LandPatch | null 
     .map((l) => ({ c: at(l.x, l.y), rx: ((l.w ?? 200) * U) / 2, rz: ((l.h ?? 200) * U) / 2 }));
   if (!later && !alien)
     for (const o of kept)
-      if (o.kind === 'flowers')
+      if (o.kind === 'flowers' || o.kind === 'bush')
         o.habitat = woods.some((f) => Math.hypot((o.x - f.c[0]) / f.rx, (o.z - f.c[1]) / f.rz) < 1) ? 'wood' : habitatOf(chunk);
   const dips =
     deck || allWater
@@ -1690,6 +1706,7 @@ export class OpenWorld implements ChunkStreamer {
   /** The same, with every tree that has ever stood there. */
   private readonly whole = new Map<string, OutdoorChunk>();
   private timber: ReturnType<typeof cutTrees> | null = null;
+  private gathered: ReturnType<typeof picked> | null = null;
   private broken: ReturnType<typeof brokenThings> | null = null;
   /** A tree is on its way down: nothing is broken before it lands. Whoever shows it falling clears this. */
   waits = false;
@@ -1705,7 +1722,10 @@ export class OpenWorld implements ChunkStreamer {
   /** Cars driving past, likewise. */
   traffic: readonly WorldAABB[] = [];
 
-  constructor(private readonly world: World) {}
+  constructor(
+    private readonly world: World,
+    private readonly plants: readonly WildPlant[] = WILD_PLANTS,
+  ) {}
 
   /** The same for everyone who has exactly this town, so people only meet where their streets agree. */
   get townId(): string {
@@ -1744,19 +1764,22 @@ export class OpenWorld implements ChunkStreamer {
   /** Somebody has cut a tree down, or one has grown back: only the land it stands on is another. */
   private clearTrees(): void {
     const now = cutTrees(this.world);
-    const [was, wasBroken] = [this.timber, this.broken];
+    const [was, wasBroken, wasPicked] = [this.timber, this.broken, this.gathered];
+    const gathered = picked(this.world);
     if (was && now !== was && Object.values(now).some((t) => t.stage === 'down' && was[t.id]?.stage === 'notched')) this.waits = true;
     const broken = this.waits ? (wasBroken ?? {}) : brokenThings(this.world);
     // Half a day on, somebody has covered the hole.
     const covered = new Set(Object.values(broken).filter((b) => this.world.time - b.at > 720).map((b) => b.id)); // prettier-ignore
     const sheeted = Object.keys(broken).filter((id) => covered.has(id) !== this.covered.has(id));
-    if (now === was && broken === wasBroken && !sheeted.length) return;
+    if (now === was && broken === wasBroken && gathered === wasPicked && !sheeted.length) return;
+    this.gathered = gathered;
     this.covered = covered;
     this.timber = now;
     this.broken = broken;
     const ids = Object.keys({ ...now, ...was }).filter((id) => !!now[id] !== !!was?.[id]);
     const hurt = Object.keys({ ...broken, ...wasBroken }).filter((id) => broken[id]?.at !== wasBroken?.[id]?.at);
-    for (const id of new Set([...ids, ...hurt, ...sheeted])) {
+    const taken = Object.keys({ ...gathered, ...wasPicked }).filter((id) => gathered[id]?.at !== wasPicked?.[id]?.at);
+    for (const id of new Set([...ids, ...hurt, ...sheeted, ...taken])) {
       const [x, z] = id.split(':').map((v) => Number(v) / 10) as [number, number];
       const key = this.key(Math.floor(x / CHUNK_METRES), Math.floor(z / CHUNK_METRES));
       const c = this.whole.get(key);
@@ -1768,9 +1791,16 @@ export class OpenWorld implements ChunkStreamer {
     const broken = this.broken ?? {};
     const hurt = (o: OutdoorObject) => (o.solid && !isTree(o) ? broken[spotId(o.x, o.z)] : undefined);
     const gone = c.objects.filter((o) => (isTree(o) && cut[treeId(o.x, o.z)]) || (THINGS.has(o.kind) && hurt(o)));
-    if (!gone.length && !c.objects.some(hurt)) return c;
+    const from = this.gathered ?? {};
+    const lost = (o: OutdoorObject) => {
+      const p = o.plant && from[patchId(o.x, o.z)];
+      return p && p.kind === o.plant!.id ? p : undefined;
+    };
+    if (!gone.length && !c.objects.some((o) => hurt(o) || lost(o))) return c;
     const old = this.world.flags.worldKit === 'medieval';
     const broke = (o: OutdoorObject): OutdoorObject => {
+      const p = lost(o);
+      if (p) return { ...o, id: `${o.id}!${p.at}`, parts: grownAs(o, p.all ? 0 : 0.5) };
       const b = hurt(o);
       if (!b || b.what === 'tree') return o;
       const parts = brokenParts(o.kind, o.parts, b, o, this.covered.has(b.id), old);
@@ -1811,12 +1841,24 @@ export class OpenWorld implements ChunkStreamer {
         // Under snow only what stands taller shows.
         if (look.snow) for (const p of c.ground) delete p.turf;
         for (const o of c.objects) {
-          o.parts = seasonalParts(o.kind, o.id, o.parts, look, o.habitat);
+          o.parts = seasonalParts(o.kind, o.id, o.parts, look);
           const leaves = shedsAt(o.kind, o.parts, look);
           if (leaves) o.sheds = leaves;
         }
       }
+      for (const o of c.objects) {
+        const h = o.habitat ? hashed(o.id) : 0;
+        // Not every bush has something on it.
+        if (!o.habitat || (o.kind === 'bush' && speck(h, 11) > 0.45)) continue;
+        const plant = plantAt(this.plants, o.habitat, this.look?.season, speck(h, 7), o.kind === 'bush');
+        if (!plant || (this.look?.snow && !plant.bush)) continue;
+        o.plant = plant;
+        o.bare = o.parts;
+        o.parts = grownAs(o, 1);
+        if (!plant.bush) o.h = plant.look.h;
+      }
       this.whole.set(key, c);
+      this.gathered ??= picked(this.world);
       this.timber ??= cutTrees(this.world);
       this.broken ??= brokenThings(this.world);
       c = this.asCut(c);

@@ -11,7 +11,7 @@ import {
   type Panel,
   type RecipeDef,
 } from '@lifesim/engine';
-import { pay, registerActionCategory, say, type TradeGoods, MONEY } from '@lifesim/mod-core-life';
+import { pay, registerActionCategory, say, worldPositionOf, type TradeGoods, MONEY } from '@lifesim/mod-core-life';
 import {
   bedsHere,
   bedState,
@@ -20,16 +20,21 @@ import {
   dayOn,
   emptied,
   growingPlace,
+  MOST_BEDS,
+  newBed,
+  ownBeds,
   paceOf,
   placeOfBed,
   saveBeds,
   savedBeds,
+  spotHere,
   waterIn,
+  yardBed,
   yieldOf,
   type Bed,
   type GrowingPlace,
 } from './beds';
-import { CROPS, PRODUCE, seedItem, seedOf, type CropKind } from './crops';
+import { CROPS, GARDEN_TOOLS, PRODUCE, RAISED_BED, seedItem, seedOf, type CropKind } from './crops';
 import { fieldNow, fieldWork } from './fields';
 
 export * from './beds';
@@ -57,7 +62,7 @@ export const farming: ModDefinition = {
     const kinds = api.defineRegistry<CropKind>('crops');
     api.defineRegistry<GrowingPlace>('growing-places');
     for (const c of CROPS) kinds.add(c);
-    for (const i of [...CROPS.map(seedItem), ...PRODUCE]) if (!api.content.items.has(i.id)) api.item(i);
+    for (const i of [...CROPS.map(seedItem), ...PRODUCE, ...GARDEN_TOOLS]) if (!api.content.items.has(i.id)) api.item(i);
     const goods = api.registry<TradeGoods>('trade-goods');
     const buyers = ['shop:groceries', 'market'];
     for (const id of new Set([...CROPS.flatMap((c) => c.yields.map((y) => y.item)), 'fresh-milk', 'raw-wool', 'ing.eggs'])) goods.add({ id, buyers });
@@ -86,12 +91,13 @@ export const farming: ModDefinition = {
       initial: 5,
       format: 'level',
     });
-    api.event<{ beds: Bed[] }>({
+    api.event<{ beds: Bed[]; gone?: Id[] }>({
       id: 'farming.beds',
       noise: true,
       reduce(world, d) {
         const all = { ...savedBeds(world) };
         for (const b of d.beds) all[b.id] = b;
+        for (const id of d.gone ?? []) delete all[id];
         world.flags.beds = all as never;
       },
     });
@@ -267,10 +273,97 @@ export const farming: ModDefinition = {
       },
     });
 
+    // What is left standing gives next year's seed.
+    const seeding = (g: Game) => (b: Bed) => ripe(b) && g.content.items.has(seedOf(b.crop!));
+    api.action({
+      ...base,
+      id: 'farming.seed',
+      label: 'Let a bed go to seed',
+      visible: (ctx) => visible(ctx) && mine(ctx).some(seeding(ctx.game)),
+      variants: (ctx) =>
+        mine(ctx)
+          .filter(seeding(ctx.game))
+          .map((b) => ({
+            key: b.id,
+            label: `Save seed from the ${cropOf(ctx.game, b)!.label.toLowerCase()}`,
+            description: 'Three beds’ worth of seed instead of a harvest.',
+          })),
+      available: tired,
+      minutes: 25,
+      tick: (ctx, m) => work(ctx.game, ctx.actor.id, m, 6, 5),
+      perform(ctx) {
+        const { game, actor } = ctx;
+        const [bed] = chosen(ctx, seeding(game));
+        if (!bed) return;
+        const crop = cropOf(game, bed)!;
+        game.give(actor.id, seedOf(crop.id), 3);
+        saveBeds(game, [emptied(bed)]);
+        game.narrate(say(game, 'farming.seed', { crop: crop.label.toLowerCase() }, { who: actor.id }), 'good');
+      },
+    });
+
+    // A garden of your own.
+    const digger = (ctx: ActionCtx) =>
+      Object.entries(ctx.actor.inventory).some(([id, n]) => n > 0 && !!ctx.game.content.items.get(id)?.tags.includes('tool:digging'));
+    const atHome = (ctx: ActionCtx) => ctx.actor.homeId === ctx.actor.location && worldPositionOf(ctx.game.world, ctx.actor.id)?.room !== null;
+    const ways = (ctx: ActionCtx): ActionVariant[] => {
+      const spot = spotHere(ctx.game, ctx.actor.id);
+      // From indoors it goes outside the front door.
+      if (!spot && atHome(ctx) && ctx.game.has(ctx.actor.id, RAISED_BED)) return [{ key: 'yard', label: 'Set up a raised bed outside your door' }];
+      if (!spot) return [];
+      return [
+        ...(digger(ctx) && spot.soft ? [{ key: 'dig', label: 'Dig a bed here' }] : []),
+        ...(ctx.game.has(ctx.actor.id, RAISED_BED) ? [{ key: 'raised', label: 'Set down a raised bed here' }] : []),
+      ];
+    };
+    api.action({
+      ...base,
+      id: 'farming.make',
+      label: 'Make a garden bed',
+      visible: (ctx) => !!ctx.actor.isPlayer && ways(ctx).length > 0,
+      variants: ways,
+      available(ctx) {
+        if (ownBeds(ctx.game.world).filter((b) => b.own === ctx.actor.id).length >= MOST_BEDS)
+          return 'You have as many beds as one person can keep up with.';
+        return ctx.game.stat(ctx.actor.id, 'need.energy') < 15 ? 'You are too tired to dig.' : true;
+      },
+      minutes: (ctx) => (ctx.variant?.key === 'dig' ? 60 : 25),
+      tick: (ctx, m) => work(ctx.game, ctx.actor.id, m, 18, 4),
+      perform(ctx) {
+        const { game, actor } = ctx;
+        const spot = spotHere(game, actor.id);
+        const raised = ctx.variant?.key !== 'dig';
+        if (!ways(ctx).some((w) => w.key === ctx.variant?.key)) return;
+        if (raised) game.give(actor.id, RAISED_BED, -1);
+        else worms(game, actor.id);
+        saveBeds(game, [spot ? newBed(actor.id, spot, actor.homeId, raised) : yardBed(game, actor.id, actor.homeId!)]);
+        game.narrate(say(game, raised ? 'farming.raised' : 'farming.dig', {}, { who: actor.id }), 'good');
+      },
+    });
+    const undone = (ctx: ActionCtx) => mine(ctx).filter((b) => b.own === ctx.actor.id && !b.crop);
+    api.action({
+      ...base,
+      id: 'farming.unmake',
+      label: 'Do away with a bed',
+      visible: (ctx) => !!ctx.actor.isPlayer && undone(ctx).length > 0,
+      variants: (ctx) => undone(ctx).map((b) => ({ key: b.id, label: b.raised ? 'Take the raised bed up' : 'Turf the empty bed over' })),
+      minutes: 20,
+      perform(ctx) {
+        const bed = undone(ctx).find((b) => b.id === ctx.variant?.key);
+        if (!bed) return;
+        ctx.game.emit('farming.beds', { beds: [], gone: [bed.id] });
+        if (bed.raised) ctx.game.give(ctx.actor.id, RAISED_BED, 1);
+        ctx.game.narrate(
+          bed.raised ? 'You tip the earth out and carry the boards off.' : 'You lay the turf back and tread it down. By next month nobody will know.',
+          'info',
+        );
+      },
+    });
+
     // Seed, wherever food is sold and on farms.
     const seeds = (game: Game): CropKind[] => {
       const only = (game.content.customRegistry<GrowingPlace>('growing-places')?.all() ?? []).flatMap((p) => p.crops ?? []);
-      return kinds.all().filter((c) => !only.length || only.includes(c.id));
+      return kinds.all().filter((c) => !c.wild && (!only.length || only.includes(c.id)));
     };
     api.action({
       id: 'farming.buy-seed',
@@ -360,6 +453,16 @@ export const farming: ModDefinition = {
     ]);
     api.text('farming.help.gleaning', ['You follow the stubble, bent double, picking up what the harvest dropped. It adds up.']);
 
+    api.text('farming.seed', [
+      'You leave them until they rattle, and then shake them out over a cloth. Enough for three beds.',
+      'Dry heads, a paper bag and a pencil to write {crop} on it with.',
+    ]);
+    api.text('farming.dig', [
+      'You cut the turf in squares, stack it, and turn what is underneath until it stops coming up in lumps. It looks like a very small field.',
+      'An hour, two blisters and most of a worm. You have a garden.',
+    ]);
+    api.text('farming.raised', ['Four boards, four posts, and a sack of earth that weighs more than you were told. It is level, more or less.']);
+
     api.panel({
       id: 'farming.beds',
       slot: SLOTS.me,
@@ -376,7 +479,7 @@ export const farming: ModDefinition = {
               const left = daysLeft(game, b);
               return {
                 text: cropOf(game, b)?.label ?? 'A bed',
-                note: `${words[state]}${left ? `, ${some(left, 'day')} to go` : ''}, at ${game.world.places[placeOfBed(b.id)]?.name ?? '?'}`,
+                note: `${words[state]}${left ? `, ${some(left, 'day')} to go` : ''}, ${b.own ? (b.home ? 'in your garden' : 'out in the country') : `at ${game.world.places[placeOfBed(b.id)]?.name ?? '?'}`}`,
               };
             }),
           },

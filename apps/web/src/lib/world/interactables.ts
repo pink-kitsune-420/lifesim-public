@@ -48,6 +48,10 @@ import {
   isWholeTree,
   vehiclesOf,
   wreckSays,
+  calledBy,
+  patchId,
+  picked,
+  plantToken,
 } from '@lifesim/bundled';
 import { formatMoney, type Game, type Place, owns } from '@lifesim/engine';
 import { reachTo } from './surfaces';
@@ -58,7 +62,7 @@ import type { OutdoorDoor } from './open-world';
 import { hasTool } from './hand-tools';
 import { boughsOf } from './boughs';
 import { grownParts, TREE_VERB, treeNear, treeSays } from './cut-trees';
-import { bedSays, bedWants, savedBed } from './growing';
+import { bedSays, bedWants, plotAhead, savedBed } from './growing';
 import { PUBLIC_BOAT, rideBlocked } from './street-things';
 import type { RideSpec } from './vehicles';
 import { REACH_M } from './open-space';
@@ -92,6 +96,8 @@ export interface Interactable {
     | 'deck'
     | 'drone'
     | 'tree'
+    | 'plant'
+    | 'plot'
     | 'adrift';
   label: string;
   detail?: string;
@@ -270,6 +276,66 @@ function treesAbout(game: Game, ctrl: WorldController, reach: number): Interacta
         blocked: null,
         target: 'soil',
         beside: [soilToken(at.x, at.z)],
+      });
+  }
+  return out;
+}
+
+/** Wild plants to pick, nearest first, and room for a bed of your own. */
+function plantsAbout(game: Game, ctrl: WorldController, everything: boolean): Interactable[] {
+  const me = ctrl.getPlayer();
+  if (me.posture !== 'stand' || hasTool(me.motion) || ctrl.swimming || ctrl.aloft || ctrl.getRide()) return [];
+  const open = ctrl.getOpenWorld();
+  const out: Interactable[] = [];
+  const who = game.player.id;
+  if (game.content.isLoaded('foraging')) {
+    const reach = everything ? 9 : 1.05;
+    const seen = new Set<string>();
+    const near = open
+      .near(me.x, me.z, reach + 1)
+      .flatMap((c) => c.objects)
+      // What the town planted is only there to look at.
+      .filter((o) => o.plant && !(o.plant.planted && o.habitat === 'town') && offBed(o, me) <= reach)
+      .sort((a, b) => offBed(a, me) - offBed(b, me));
+    for (const o of near) {
+      const plant = o.plant!;
+      if (seen.has(plant.id) || seen.size >= (everything ? 4 : 1)) continue;
+      seen.add(plant.id);
+      const id = patchId(o.x, o.z);
+      const was = picked(game.world)[id];
+      const called = calledBy(game, who, plant);
+      const taken = was?.kind === plant.id;
+      const [x, z] = [Math.round(o.x * 10), Math.round(o.z * 10)];
+      out.push({
+        id: `wild:${x}:${z}`,
+        kind: 'plant',
+        label: called[0]!.toUpperCase() + called.slice(1),
+        ...(taken ? { detail: was!.all ? 'Picked bare' : 'Picked over' } : {}),
+        verb: taken ? 'Look' : plant.bush ? 'Pick from' : 'Pick',
+        x: o.x,
+        z: o.z,
+        blocked: null,
+        target: `wild:${x}:${z}`,
+        beside: [plantToken(plant.id, o.x, o.z, o.habitat!)],
+      });
+    }
+  }
+  const has = (tag: string) => Object.entries(game.player.inventory).some(([id, n]) => n > 0 && !!game.content.items.get(id)?.tags.includes(tag));
+  const boards = has('garden');
+  if (game.content.isLoaded('farming') && (boards || has('tool:digging'))) {
+    const beds = ctrl.getLooseThings().filter((t) => t.kind === 'bed');
+    const plot = plotAhead(game, open, me, beds);
+    if (plot && (boards || plot.token.includes(':soft')))
+      out.push({
+        id: 'plot',
+        kind: 'plot',
+        label: 'Open ground',
+        verb: 'Make a bed',
+        x: plot.x,
+        z: plot.z,
+        blocked: null,
+        target: 'plot',
+        beside: [plot.token],
       });
   }
   return out;
@@ -561,7 +627,7 @@ function nearby(game: Game, ctrl: WorldController, everything: boolean): Interac
     }
   }
   if (outdoors) out.push(...fishingHere(game, ctrl, everything));
-  if (outdoors) out.push(...treesAbout(game, ctrl, reach(1.35)));
+  if (outdoors) out.push(...treesAbout(game, ctrl, reach(1.35)), ...plantsAbout(game, ctrl, everything));
   const beds = ctrl.getLooseThings().filter((t) => t.kind === 'bed' && offBed(t, me) <= reach(REACH.bed));
   beds.sort((a, b) => offBed(a, me) - offBed(b, me));
   // Where you choose instead of walking, a garden is one thing.
@@ -734,6 +800,8 @@ function nearby(game: Game, ctrl: WorldController, everything: boolean): Interac
     seat: 0,
     bed: 0,
     tree: 3,
+    plant: 5,
+    plot: 12,
     fish: 2,
     vehicle: 0,
     door: 0,
@@ -742,7 +810,7 @@ function nearby(game: Game, ctrl: WorldController, everything: boolean): Interac
     item: 200,
   } as const;
   // The water is all along the bank: anything else in reach there is what you came for.
-  const walking: Partial<Record<Interactable['kind'], number>> = { door: -100, surface: 50, fish: 20, tree: 0.3 };
+  const walking: Partial<Record<Interactable['kind'], number>> = { door: -100, surface: 50, fish: 20, tree: 0.3, plant: 1.2, plot: 6 };
   const rank = (i: Interactable) => (everything ? order[i.kind] : (walking[i.kind] ?? 0)) + far(i);
   return out.sort((a, b) => rank(a) - rank(b));
 }

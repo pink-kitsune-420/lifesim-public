@@ -31,6 +31,7 @@ import { wrenfield } from '@lifesim/mod-wrenfield';
 import { animals } from '@lifesim/mod-animals';
 import { farming } from '@lifesim/mod-farming';
 import { fishing } from '@lifesim/mod-fishing';
+import { foraging } from '@lifesim/mod-foraging';
 import { timber } from '@lifesim/mod-timber';
 import { combat } from '@lifesim/mod-combat';
 import { drones } from '@lifesim/mod-drones';
@@ -108,6 +109,7 @@ export const BUNDLED_MODS: ModDefinition[] = [
   animals,
   farming,
   fishing,
+  foraging,
   timber,
   combat,
   firearms,
@@ -142,6 +144,7 @@ export const DEFAULT_MODS = [
   'animals',
   'farming',
   'fishing',
+  'foraging',
   'timber',
   'combat',
   'firearms',
@@ -199,6 +202,7 @@ export {
   type AnimalSeed,
 } from '@lifesim/mod-animals';
 export {
+  bedById,
   bedsAt,
   bedsHere,
   bedState,
@@ -207,9 +211,12 @@ export {
   daysLeft,
   fieldNow,
   growingPlace,
+  ownBeds,
   placeOfBed,
   savedBeds,
   seedOf,
+  sharesBed,
+  spotToken,
   waterIn,
   type Bed,
   type BedState,
@@ -217,6 +224,18 @@ export {
   type CropKind,
   type FieldNow,
 } from '@lifesim/mod-farming';
+export {
+  calledBy,
+  picked,
+  plantAt,
+  plantToken,
+  patchId,
+  plantOf,
+  WILD_PLANTS,
+  type Habitat,
+  type Picked,
+  type WildPlant,
+} from '@lifesim/mod-foraging';
 export {
   biteChance,
   bookOf,
@@ -1157,6 +1176,8 @@ export {
   brokenThings,
   spotId,
   type Broken,
+  type PlantForm,
+  type PlantLook,
 } from '@lifesim/mod-core-life';
 export {
   defaultRoomForFurniture,

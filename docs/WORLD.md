@@ -86,6 +86,10 @@ In Text mode, **Send out a drone** is under **Actions** when you are outdoors.
 ## Things to do outdoors
 
 - **Farm.** Dig, sow, water, weed and harvest. Rain helps and neglect shows. *How fast things grow* runs from a week or two to as long as it really takes.
+- **Make a garden.** Carry a spade, stand on open ground near your own front door or out in the country, and choose **Make a bed**. A raised bed
+  needs no soil and can go outside the door of a flat. Let a bed go to seed to sow it again.
+- **Pick wild plants.** Stand beside flowers, herbs, mushrooms or a bush with fruit on it. What is out depends on the place and the season. Leave
+  some and it is back within days. Be careful with what “might be” something: its poisonous double looks the same until you know better.
 - **Keep animals.** Feed, brush and pet them, and they come to trust you. Cows give milk, sheep wool and hens eggs. A horse that trusts you can be ridden.
 - **Cut wood.** Carry an axe, a bow saw or a chainsaw and walk up to a tree. Choose which way it should fall, and read what it would land on, and cut the notch, then fell it, trim it and saw it up; every step is one press away when the last is done. Logs are too heavy to carry many of, so split them or cut planks where they lie. Plant a sapling on a bare stump or any open ground. *How fast felled trees grow back* is in the options. In Text mode, **Cut up a fallen tree outside town** is under **Actions**.
 - **Climb trees.** Stand against a trunk and choose **Climb it**, then go up and down with the forward and back keys or the **Up** and **Down** buttons. A bare trunk needs a rope or climbing spikes; a rope also catches you when you slip. With an axe or a saw you can take off single boughs, low ones from the ground and the others from up there. *Losing your hold in a tree* can be turned off in the options.

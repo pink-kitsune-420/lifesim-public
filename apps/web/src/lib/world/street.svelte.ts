@@ -55,7 +55,7 @@ import {
 } from '@lifesim/bundled';
 import { AnglingState } from './angling.svelte';
 import { CLIMB, treeCare } from './cut-trees';
-import { bedCare, bedWants, savedBed } from './growing';
+import { bedCare, bedWants, groundCare, savedBed } from './growing';
 import { shortActorLabel } from '../../components/world/world-stage-state';
 import { Trail } from './leave-marks';
 import { session } from '../session.svelte';
@@ -525,6 +525,7 @@ export class StreetState {
     else if (i.kind === 'animal') void this.tendAnimal(`animals.pet||${i.target}`, i.target!);
     else if (i.kind === 'bed') this.atBed(i.target!);
     else if (i.kind === 'tree') this.atTree(i);
+    else if (i.kind === 'plant' || i.kind === 'plot') this.care(i.target!);
     else if (i.kind === 'fish') void this.fish(i);
     else if (i.kind === 'spar') void this.spar(i.target!);
     else if (i.kind === 'foe') void this.spar(i.target!, 'combat.fight');
@@ -907,6 +908,12 @@ export class StreetState {
       );
       return;
     }
+    if (game && /^(wild:|plot$)/.test(id)) {
+      this.record();
+      this.caredFor = session.version;
+      this.caring = groundCare(game, id, this.reach.find((i) => i.target === id) ?? null);
+      return;
+    }
     if (game && id.includes('#')) {
       this.record();
       this.caredFor = session.version;
@@ -970,7 +977,7 @@ export class StreetState {
   private atWork = false;
   /** Do something for an animal, or at a bed. */
   async tend(key: string, id: string): Promise<void> {
-    if (key.startsWith('timber.')) return this.cutWood(key);
+    if (key.startsWith('timber.') || /^(foraging\.pick|farming\.make)/.test(key)) return this.cutWood(key);
     if (!id.includes('#')) return this.tendAnimal(key, id);
     if (!session.game || this.busy || session.timedActivity) return;
     this.busy = true;
@@ -1027,7 +1034,7 @@ export class StreetState {
         this.ctrl?.workAt(
           at?.x ?? me.x + Math.sin(me.yawRad),
           at?.z ?? me.z + Math.cos(me.yawRad),
-          key.includes('.plant') ? 'gardening' : by === 'axe' ? 'chopping' : by === 'chainsaw' ? 'chainsawing' : 'sawing',
+          /\.(plant|pick|make)\b/.test(key) ? 'gardening' : by === 'axe' ? 'chopping' : by === 'chainsaw' ? 'chainsawing' : 'sawing',
         );
       this.atWork = true;
       const res = await session.perform(key);

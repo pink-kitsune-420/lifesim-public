@@ -1,8 +1,25 @@
 import { Game, loadMods, type Id } from '@lifesim/engine';
 import { BUNDLED_MODS, DEFAULT_MODS, modsForSetting } from '@lifesim/bundled';
-import { goodsFor } from '@lifesim/mod-core-life';
+import { goodsFor, setWorldPosition } from '@lifesim/mod-core-life';
 import { describe, expect, it } from 'vitest';
-import { bedsAt, bedsHere, bedState, CROPS, cropOf, dayOn, daysLeft, fieldNow, OLD_CROPS, savedBeds, seedOf, yieldOf, type Bed } from '../src';
+import {
+  bedsAt,
+  bedsHere,
+  bedState,
+  CROPS,
+  cropOf,
+  dayOn,
+  daysLeft,
+  fieldNow,
+  OLD_CROPS,
+  ownBeds,
+  savedBeds,
+  seedOf,
+  sharesBed,
+  spotToken,
+  yieldOf,
+  type Bed,
+} from '../src';
 
 const contentOf = (setting: string) => loadMods(BUNDLED_MODS, modsForSetting(BUNDLED_MODS, setting, DEFAULT_MODS, DEFAULT_MODS)).content;
 const c = contentOf('aldermere');
@@ -156,5 +173,67 @@ describe('growing', () => {
     const g = Game.create(city, 'city.new-in-town', { seed: 3, player });
     expect(bedsAt(g, 'riverside.park')).toHaveLength(6);
     expect(bedsAt(g, g.player.homeId!)).toHaveLength(0);
+  });
+});
+
+describe('a garden of your own', () => {
+  const stand = (g: Game, soft = true, home = true, x = 30.4, z = 12) =>
+    setWorldPosition(g, { place: g.player.location, room: null, x, z: z - 1.8, yaw: 0, beside: [spotToken({ x, z, soft, home })] });
+  const options = (g: Game, action: string) => g.options(g.player.id, { action: `farming.${action}` });
+
+  it('is dug with a spade, sown, picked for seed and turfed over', () => {
+    const g = start();
+    go(g, HOME);
+    stand(g);
+    expect(options(g, 'make')).toHaveLength(0);
+    g.give(g.player.id, 'spade', 1);
+    stand(g, false);
+    expect(options(g, 'make')).toHaveLength(0);
+    stand(g);
+    rested(g);
+    expect(does(g, 'make', 'dig').ok).toBe(true);
+    const [bed] = ownBeds(g.world);
+    expect(bed).toMatchObject({ own: g.player.id, home: HOME, at: { x: 30.4, z: 12 } });
+    const near = () => setWorldPosition(g, { place: g.player.location, room: null, x: 30, z: 11, yaw: 0, beside: [bed!.id] });
+    near();
+    expect(bedsHere(g, g.player.id).map((b) => b.id)).toEqual([bed!.id]);
+    sow(g, 'peas');
+    const saved = () => savedBeds(g.world)[bed!.id]!;
+    expect(saved()).toMatchObject({ crop: 'peas', at: { x: 30.4, z: 12 } });
+    g.emit('farming.beds', { beds: [{ ...saved(), growth: 1 }] });
+    rested(g);
+    expect(does(g, 'seed', bed!.id).ok).toBe(true);
+    expect(g.has(g.player.id, seedOf('peas'))).toBe(3);
+    expect(saved()).toMatchObject({ own: g.player.id, at: { x: 30.4, z: 12 } });
+    expect(saved().crop).toBeUndefined();
+    expect(savedBeds(Game.load(c, g.save()).game.world)).toEqual(savedBeds(g.world));
+    expect(savedBeds(Game.replay(c, g.log).world)).toEqual(savedBeds(g.world));
+    expect(does(g, 'unmake', bed!.id).ok).toBe(true);
+    expect(ownBeds(g.world)).toHaveLength(0);
+  });
+
+  it('is nobody else’s to pick, but shared with whoever you live with', () => {
+    const g = start();
+    const bed = { id: 'plot.1.1#0', growth: 1, crop: 'peas', water: 50, weeds: 0, health: 100, own: 'somebody', at: { x: 1, z: 1 } };
+    expect(sharesBed(g, g.player.id, bed)).toBe(false);
+    expect(sharesBed(g, g.player.id, { ...bed, home: g.player.homeId! })).toBe(true);
+  });
+
+  it('is a raised bed outside the door where there is no soil, and comes up again', () => {
+    const city = loadMods(BUNDLED_MODS, DEFAULT_MODS).content;
+    const g = Game.create(city, 'city.new-in-town', { seed: 3, player });
+    go(g, g.player.homeId!);
+    expect(options(g, 'make')).toHaveLength(0);
+    g.give(g.player.id, 'raised-bed', 2);
+    for (const _ of [1, 2]) {
+      rested(g);
+      expect(does(g, 'make', 'yard').ok).toBe(true);
+    }
+    expect(ownBeds(g.world).map((b) => b.id)).toEqual([`yard.${g.player.homeId}#0`, `yard.${g.player.homeId}#1`]);
+    sow(g, 'tulips');
+    expect(bedsHere(g, g.player.id).filter((b) => b.crop)).toHaveLength(1);
+    const empty = bedsHere(g, g.player.id).find((b) => !b.crop)!;
+    expect(does(g, 'unmake', empty.id).ok).toBe(true);
+    expect(g.has(g.player.id, 'raised-bed')).toBe(1);
   });
 });

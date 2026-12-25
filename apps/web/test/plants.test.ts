@@ -1,20 +1,19 @@
 import { describe, expect, it } from 'vitest';
 import * as THREE from 'three';
 import { Game, loadMods } from '@lifesim/engine';
-import { BUNDLED_MODS, DEFAULT_MODS, modsForSetting } from '@lifesim/bundled';
+import { BUNDLED_MODS, DEFAULT_MODS, modsForSetting, patchId, plantAt, WILD_PLANTS, type Habitat } from '@lifesim/bundled';
 import { coverIn, type Tuft } from '../src/lib/world/ground-cover';
 import { GroundCover3D } from '../src/lib/world/ground-cover-3d';
 import { CHUNK_METRES, isTree, OpenWorld } from '../src/lib/world/open-world';
-import { flowerAt, FLOWERS, flowerPatch, gustAt, isSoft } from '../src/lib/world/plants';
+import { gustAt, isSoft, plantPatch } from '../src/lib/world/plants';
 import { buildPartsMesh, createWorldMaterials, disposeParts } from '../src/lib/world/prop-mesh';
 import { buildProp, DEFAULT_PROP_COLORS } from '../src/lib/world/prop-parts';
 import { breezeOver, seasonalParts } from '../src/lib/world/seasonal';
 
 const old = loadMods(BUNDLED_MODS, modsForSetting(BUNDLED_MODS, 'aldermere', DEFAULT_MODS, DEFAULT_MODS)).content;
 const life = (season = 'spring') => {
-  const g = Game.create(old, 'aldermere.cottage', { seed: 11, player: { name: 'Alex', pronouns: 'they', age: 25 } });
-  g.setOption('world.first-season', season);
-  return g;
+  const options = { 'world.season-days': '0', 'world.first-season': season };
+  return Game.create(old, 'aldermere.cottage', { seed: 11, player: { name: 'Alex', pronouns: 'they', age: 25 }, options });
 };
 const TREES = ['tree', 'oak', 'birch', 'pine'] as const;
 
@@ -49,22 +48,52 @@ describe('trees', () => {
   });
 });
 
-describe('flowers', () => {
+describe('wild plants', () => {
   it('grow by place and season', () => {
-    const seen = (habitat: Parameters<typeof flowerAt>[0], season: Parameters<typeof flowerAt>[1]) =>
-      new Set(Array.from({ length: 60 }, (_, i) => flowerAt(habitat, season, i * 31)));
-    expect(seen('moor', 'summer')).toEqual(new Set(['heather']));
+    const seen = (habitat: Habitat, season: 'spring' | 'summer' | 'autumn' | 'winter', bush = false) =>
+      new Set(Array.from({ length: 200 }, (_, i) => plantAt(WILD_PLANTS, habitat, season, i / 200, bush)?.id));
+    expect(seen('moor', 'summer')).toEqual(new Set(['heather', 'st-johns-wort']));
     expect(seen('wood', 'spring').has('bluebell')).toBe(true);
     expect(seen('meadow', 'spring').has('bluebell')).toBe(false);
-    expect(seen('meadow', 'winter')).toEqual(new Set([null]));
+    expect(seen('meadow', 'winter')).toEqual(new Set([undefined]));
+    expect(seen('wood', 'autumn').has('blackberry')).toBe(false);
+    expect(seen('wood', 'autumn', true).has('blackberry')).toBe(true);
   });
 
-  it('look different from each other', () => {
-    const looks = Object.keys(FLOWERS).map((id) => {
-      const b = flowerPatch(id as keyof typeof FLOWERS, 0.8, 0.7, 3).find((p) => p.s === 'bloom')!;
+  it('look different from each other, all but those that are easily mixed up', () => {
+    const twins = new Set(WILD_PLANTS.flatMap((p) => (p.twin ? [p.twin] : [])));
+    const looks = WILD_PLANTS.filter((p) => !twins.has(p.id)).map(({ look }) => {
+      const b = plantPatch(look, 0.8, 0.7, 3).find((p) => p.s === 'bloom')!;
       return `${b.form}${b.c}`;
     });
     expect(new Set(looks).size).toBe(looks.length);
+  });
+
+  it('show in the world, and show what has been taken', () => {
+    const g = life('autumn');
+    const open = new OpenWorld(g.world);
+    open.refresh();
+    const plants = () => open.near(0, 0, 500).flatMap((c) => c.objects.filter((o) => o.plant));
+    const blooms = (o: { parts: { s: string }[] }) => o.parts.filter((p) => p.s === 'bloom').length;
+    for (const bush of [false, true]) {
+      const o = plants().find((q) => !!q.plant!.bush === bush && blooms(q) > 3)!;
+      expect(o, bush ? 'a bush' : 'a flower').toBeDefined();
+      const again = () => plants().find((q) => q.x === o.x && q.z === o.z)!;
+      const pick = (all?: true) =>
+        g.emit('foraging.patch', { patch: { id: patchId(o.x, o.z), kind: o.plant!.id, at: g.world.time, ...(all ? { all } : {}) } });
+      pick();
+      open.refresh();
+      expect(blooms(again())).toBeLessThan(blooms(o));
+      expect(blooms(again())).toBeGreaterThan(0);
+      g.advance(15);
+      pick(true);
+      open.refresh();
+      expect(blooms(again())).toBe(0);
+      expect(again().parts.length).toBeGreaterThan(1);
+      g.emit('foraging.patch', { gone: [patchId(o.x, o.z)] });
+      open.refresh();
+      expect(again().parts).toEqual(o.parts);
+    }
   });
 });
 

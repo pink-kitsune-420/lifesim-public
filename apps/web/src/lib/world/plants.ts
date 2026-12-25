@@ -1,4 +1,4 @@
-import type { Season } from '@lifesim/bundled';
+import type { PlantForm, PlantLook } from '@lifesim/bundled';
 import type { PropPart } from './prop-parts';
 import { ball, box, cyl, shade } from './prop-parts';
 
@@ -8,8 +8,6 @@ import { ball, box, cyl, shade } from './prop-parts';
 
 /** How the edge of a clump of leaves is cut. */
 export type LeafCut = 'broad' | 'small' | 'needle';
-/** What a flower looks like close to. */
-export type BloomForm = 'daisy' | 'cup' | 'bell' | 'spike' | 'puff' | 'star';
 
 /** Drawn soft: they move in the wind, and are laid over the wood that carries them. */
 export const isSoft = (p: { s: string }): boolean => p.s === 'leaves' || p.s === 'blades' || p.s === 'bloom';
@@ -45,7 +43,7 @@ export const blades = (x: number, z: number, w: number, h: number, c: string, ti
   ...(frond ? { frond } : {}),
 });
 /** One flower on its stem: `w` across the head, `h` to the top of it. `eye` is its middle. */
-export const bloom = (x: number, z: number, w: number, h: number, c: string, eye: string, form: BloomForm, seed: number): PropPart => ({
+export const bloom = (x: number, z: number, w: number, h: number, c: string, eye: string, form: PlantForm, seed: number): PropPart => ({
   s: 'bloom',
   x,
   y: 0,
@@ -294,67 +292,41 @@ export function reeds(rnd: Rnd, w: number, c = '#6f9150', tip = '#9db269'): Prop
   return out;
 }
 
-export interface FlowerLook {
-  form: BloomForm;
-  /** Across the head, and from the ground to the top of it, in metres. */
-  w: number;
-  h: number;
-  petals: readonly string[];
-  eye: string;
-  /** How many stand together. */
-  n: number;
-}
-/** What flowers in the wild and in beds, a little larger than life so that they can be told apart from where you stand. */
-export const FLOWERS = {
-  daisy: { form: 'daisy', w: 0.13, h: 0.2, petals: ['#fbf9f0'], eye: '#f0c23c', n: 7 },
-  poppy: { form: 'cup', w: 0.15, h: 0.4, petals: ['#d9432f', '#e2563b'], eye: '#2b2226', n: 5 },
-  buttercup: { form: 'cup', w: 0.09, h: 0.26, petals: ['#f3cd36'], eye: '#d99f1e', n: 8 },
-  cornflower: { form: 'star', w: 0.13, h: 0.38, petals: ['#4f6fd0', '#5f82de'], eye: '#3a3f8c', n: 5 },
-  bluebell: { form: 'bell', w: 0.1, h: 0.34, petals: ['#6a6fd2', '#7c84dd'], eye: '#4f50a8', n: 6 },
-  foxglove: { form: 'spike', w: 0.15, h: 0.86, petals: ['#c56aa6', '#d98bbd'], eye: '#f3dcea', n: 3 },
-  lavender: { form: 'spike', w: 0.08, h: 0.42, petals: ['#8f78c8', '#a08ad6'], eye: '#6f5ba6', n: 9 },
-  clover: { form: 'puff', w: 0.1, h: 0.18, petals: ['#d58fb4', '#efe3ea'], eye: '#b86a96', n: 8 },
-  dandelion: { form: 'puff', w: 0.11, h: 0.2, petals: ['#f2c62e'], eye: '#dba018', n: 6 },
-  tulip: { form: 'cup', w: 0.12, h: 0.36, petals: ['#d8475a', '#f0b73e', '#f3e9ee', '#a34fa0'], eye: '#3b2b30', n: 6 },
-  daffodil: { form: 'star', w: 0.15, h: 0.34, petals: ['#f6de5a', '#fbf2c4'], eye: '#f0a02e', n: 6 },
-  aster: { form: 'star', w: 0.12, h: 0.34, petals: ['#a27cc9', '#c79ad8'], eye: '#f0c23c', n: 7 },
-  heather: { form: 'spike', w: 0.07, h: 0.3, petals: ['#a56fa8', '#c48bb4'], eye: '#8a558f', n: 11 },
-  flag: { form: 'star', w: 0.16, h: 0.66, petals: ['#f0cf3a'], eye: '#b9861c', n: 4 },
-  snowdrop: { form: 'bell', w: 0.08, h: 0.17, petals: ['#f8fbf6'], eye: '#9cc27e', n: 8 },
-} as const satisfies Record<string, FlowerLook>;
-export type FlowerId = keyof typeof FLOWERS;
+/** What somebody has left of a patch: 1 is all of it, 0 only the leaves. */
+export type Left = 0 | 0.5 | 1;
+const untold = (look: PlantLook) => look.form === 'cap';
 
-/** The kinds of ground wild things choose between. */
-export type Habitat = 'town' | 'meadow' | 'wood' | 'moor' | 'marsh' | 'hill';
-/** What is out where, and when. Nothing listed means nothing in flower. */
-const IN_FLOWER: Record<Habitat, Partial<Record<Season, readonly FlowerId[]>>> = {
-  town: { spring: ['tulip', 'daffodil', 'daisy'], summer: ['lavender', 'daisy', 'clover', 'poppy'], autumn: ['aster'], winter: [] },
-  meadow: { spring: ['buttercup', 'daisy', 'dandelion'], summer: ['poppy', 'cornflower', 'daisy', 'clover'], autumn: ['aster', 'clover'] },
-  wood: { spring: ['bluebell', 'bluebell', 'daffodil'], summer: ['foxglove', 'daisy'], winter: ['snowdrop'] },
-  moor: { spring: ['buttercup', 'heather'], summer: ['heather'], autumn: ['heather'] },
-  marsh: { spring: ['buttercup', 'flag'], summer: ['flag', 'clover'] },
-  hill: { spring: ['daffodil', 'dandelion'], summer: ['cornflower', 'foxglove', 'daisy'], autumn: ['aster'] },
-};
-/** Which flower grows at a spot now, or null while there is none. Without seasons it is always early summer. */
-export function flowerAt(habitat: Habitat, season: Season | undefined, seed: number): FlowerId | null {
-  const out = IN_FLOWER[habitat][season ?? 'summer'] ?? [];
-  return out.length ? out[Math.floor(speck(seed, 7) * out.length)]! : null;
-}
-
-/** A few of the same flower, standing in their own leaves. */
-export function flowerPatch(id: FlowerId, w: number, d: number, seed: number): PropPart[] {
-  const f: FlowerLook = FLOWERS[id];
+/** A few of the same thing, standing in their own leaves. */
+export function plantPatch(f: PlantLook, w: number, d: number, seed: number, left: Left = 1): PropPart[] {
   const r = (i: number) => speck(seed, i);
   const c = f.petals[Math.floor(r(1) * f.petals.length)]!;
+  // Mushrooms stand in what little grows under trees; what is all leaf brings its own.
+  const [low, green, tip] = untold(f) ? [0.13, '#6d7a45', '#93985e'] : [f.h * (left ? 1 : 0.6), '#55813f', '#7fa85a'];
   const out: PropPart[] = [
-    blades(-w * 0.18, 0, 0.42, f.h * 0.55, '#55813f', '#7fa85a', 7, seed + 3),
-    blades(w * 0.2, 0.06, 0.38, f.h * 0.48, '#4d7a3c', '#77a052', 6, seed + 5),
+    blades(-w * 0.18, 0, 0.42, untold(f) ? low : low * 0.55, green, tip, untold(f) ? 5 : 7, seed + 3),
+    blades(w * 0.2, 0.06, 0.38, untold(f) ? low * 0.8 : low * 0.48, shade(green, -0.05), shade(tip, -0.05), untold(f) ? 4 : 6, seed + 5),
   ];
-  for (let i = 0; i < f.n; i++) {
+  const n = left ? Math.max(1, Math.round(f.n * left)) : 0;
+  for (let i = 0; i < n; i++) {
     const [a, q] = [i * 2.4 + r(i + 20), Math.sqrt((i + 0.5) / f.n)];
     out.push(bloom(Math.cos(a) * q * w * 0.44, Math.sin(a) * q * d * 0.4, f.w * (0.85 + r(i + 40) * 0.3), f.h * (0.78 + r(i + 60) * 0.4), shade(c, r(i + 80) * 0.14 - 0.07), f.eye, f.form, seed + i)); // prettier-ignore
   }
   return out;
+}
+
+/** Fruit on a bush: hung on the outside of its leaves, more of it where the light is. */
+export function fruited(parts: readonly PropPart[], f: PlantLook, seed: number, left: Left = 1): PropPart[] {
+  const clumps = parts.filter((p) => p.s === 'leaves');
+  if (!clumps.length || !left) return [...parts];
+  const berries = Array.from({ length: Math.round(f.n * left) }, (_, i): PropPart => {
+    const on = clumps[i % clumps.length]!;
+    // Mostly on the side everyone looks at from.
+    const [a, up] = [Math.PI / 2 + (speck(seed, i) - 0.5) * 4.4, 0.3 + speck(seed, i + 50) * 0.52];
+    const out = (on.w / 2) * Math.sqrt(1 - (up * 2 - 1) ** 2 * 0.8) * 1.02;
+    const c = f.petals[Math.floor(speck(seed, i + 90) * f.petals.length)]!;
+    return { ...bloom(on.x + Math.cos(a) * out, on.z + Math.sin(a) * out, f.w * (0.9 + speck(seed, i + 70) * 0.3), 0.04, c, f.eye, 'berry', seed + i), y: on.y + on.h * up }; // prettier-ignore
+  });
+  return [...parts, ...berries];
 }
 
 /** Something green in a pot: leafy, upright or trailing, as its seed has it. */

@@ -8,6 +8,15 @@ Each mod also carries its own semver in its definition; breaking data changes sh
 
 ### Added
 
+- **Wild herbs, flowers, berries and mushrooms.** What grows in the world can now be picked: thirty-five kinds, each in its own places and
+  seasons, from bluebells and wild garlic in the spring woods to brambles, hazelnuts and mushrooms in autumn. Take a little and it is back in days;
+  take all of it and it stays bare for longer, for everyone. Some have a poisonous double that looks the same until you know better: have what you picked
+  gone through at a clinic or a herbalist’s, carry a field guide, or take your chances. You get better at it, and there is a list of the plants
+  you know. They can be cooked, eaten, sold, tied into a posy for somebody, twisted into cord or made into teas, jam and a salve for wounds. Text
+  and visual novel players go for a walk and see what they find. Look-alikes can be turned off.
+- **A garden of your own.** Dig beds near your own front door or out in open country with a spade, or set down a raised bed where there is no soil,
+  which also works outside a flat. They belong to you and whoever you live with. Save seed from wild plants or let your own beds go to seed, and grow
+  lavender, chamomile, mint, wildflowers and more beside the vegetables; seed shops have tulips, sweet peas and sunflowers.
 - **Climbing trees, and cutting boughs.** Walk up to a tree, take hold and climb it hand over hand, in every walkable view. A tree with a low
   bough needs nothing but your arms; a bare trunk takes a rope or climbing spikes. You can lose your hold, more easily when it is wet, icy or you
   are tired, and a fall from high up hurts; a rope catches you. Climbing is a skill that gets better with use. With an axe or a saw, low boughs come off from the
@@ -24,7 +33,7 @@ Each mod also carries its own semver in its definition; breaking data changes sh
 - **Axes in a fight.** An axe is a way of fighting of its own: slow, heavy and hard to stop. Training yards lend a wooden one.
 - **Trees, grass and flowers that look like themselves.** Trees have trunks, boughs and leaves: limes, maples, wide oaks, birches in twos,
   spruces in tiers and bare-trunked pines. They sway with the weather, turn in autumn and drop leaves on the ground, and stand bare in winter.
-  Grass grows wherever the ground is turf, in every view. Fifteen kinds of flower can be told apart, and which ones you meet depends on the
+  Grass grows wherever the ground is turf, in every view. Flowers can be told apart, and which ones you meet depends on the
   place and the season. In 3D and 2.5D, leaves open up when they hang between you and the camera. House plants are new too.
 - **Drones and rovers.** Gear shops in the modern packs and workshops in Farlight sell a camera drone, a carrying drone and a six-wheeled
   rover. Send one out and you stand still with the controller while the view follows it, in every mode; first person looks out of its nose. Take

@@ -1,4 +1,5 @@
 import {
+  bedById,
   bedsAt,
   bedState,
   cropOf,
@@ -6,14 +7,18 @@ import {
   daysLeft,
   fieldNow,
   growingPlace,
-  placeOfBed,
+  ownBeds,
+  sharesBed,
+  spotToken,
   waterIn,
   type Bed,
   type CropKind,
   type FieldNow,
 } from '@lifesim/bundled';
 import type { Game } from '@lifesim/engine';
+import { turfAt } from './ground-cover';
 import type { OpenWorld, OutdoorDoor, OutdoorField } from './open-world';
+import { plantPatch } from './plants';
 import { box, cyl, hashText, mix, seededRandom, shade, type PropPart } from './prop-parts';
 import type { Care } from './street.svelte';
 import type { LooseThing } from './street-things';
@@ -46,15 +51,6 @@ function layBeds(open: OpenWorld, door: OutdoorDoor, n: number): Spot[] {
       x: cx + ((i % cols) - (cols - 1) / 2) * (BED_W + GAP),
       z: cz + (Math.floor(i / cols) - (rows - 1) / 2) * (BED_D + GAP),
     }));
-  const free = (p: Spot) => {
-    const y = open.groundAt(p.x, p.z);
-    for (const dx of [-0.5, 0, 0.5])
-      for (const dz of [-0.5, 0, 0.5]) {
-        const [x, z] = [p.x + dx * BED_W, p.z + dz * BED_D];
-        if (open.inUse(x, z, 0.5) || Math.abs(open.groundAt(x, z) - y) > 0.18) return false;
-      }
-    return true;
-  };
   // In a park they lie off to one side.
   const { area } = door;
   const from = door.garden ?? (area ? { x: area.minX * 0.75 + area.maxX * 0.25, z: area.minZ * 0.7 + area.maxZ * 0.3 } : door);
@@ -62,41 +58,97 @@ function layBeds(open: OpenWorld, door: OutdoorDoor, n: number): Spot[] {
     for (let i = 0; i < (r ? 32 : 1); i++) {
       const a = (i / 32) * Math.PI * 2;
       const spots = block(from.x + Math.sin(a) * r, from.z + Math.cos(a) * r);
-      if (spots.every(free)) return spots;
+      if (spots.every((p) => hasRoom(open, p))) return spots;
     }
   return [];
+}
+
+/** Whether a bed could lie there: level, and nothing in the way. */
+function hasRoom(open: OpenWorld, p: Spot, clear = 0.5): boolean {
+  const y = open.groundAt(p.x, p.z);
+  for (const dx of [-0.5, 0, 0.5])
+    for (const dz of [-0.5, 0, 0.5]) {
+      const [x, z] = [p.x + dx * BED_W, p.z + dz * BED_D];
+      if (open.inUse(x, z, clear) || Math.abs(open.groundAt(x, z) - y) > 0.18) return false;
+    }
+  return true;
+}
+const apart = (a: Spot, b: Spot) => Math.abs(a.x - b.x) > BED_W + 0.35 || Math.abs(a.z - b.z) > BED_D + 0.35;
+
+/** Where the `n`th bed somebody had put outside this door lies, clear of the ones before it and of the place's own. */
+function yardSpot(game: Game, open: OpenWorld, door: OutdoorDoor, n: number): Spot | null {
+  bedSpots(open, door, 0);
+  const { spots } = laid.get(open)!;
+  const key = `yard:${door.placeId}`;
+  let yard = spots.get(key);
+  if (!yard) spots.set(key, (yard = []));
+  const others = bedSpots(open, door, growingPlace(game, door.placeId)?.beds ?? 0);
+  for (let r = 2; r <= 24 && yard.length <= n; r += 0.75)
+    for (let i = 0; i < 32 && yard.length <= n; i++) {
+      const a = (i / 32) * Math.PI * 2;
+      const p = { x: door.x + Math.sin(a) * r, z: door.z + Math.cos(a) * r };
+      if ([...others, ...yard].every((q) => apart(p, q)) && hasRoom(open, p)) yard.push(p);
+    }
+  return yard[n] ?? null;
+}
+
+/** Metres from your own front door that are your garden. */
+const GARDEN_M = 26;
+/** Where someone could make a bed from where they stand, a step ahead of them; or null. */
+export function plotAhead(
+  game: Game,
+  open: OpenWorld,
+  me: Spot & { yawRad: number },
+  beds: readonly Spot[],
+): { token: string; x: number; z: number } | null {
+  const tidy = (n: number) => Math.round(n * 10) / 10;
+  const at = { x: tidy(me.x + Math.sin(me.yawRad) * 1.8), z: tidy(me.z + Math.cos(me.yawRad) * 1.8) };
+  if (open.isVoid(at.x, at.z) || !beds.every((b) => apart(at, b)) || !hasRoom(open, at, 0.25)) return null;
+  const doors = open.doorsNear(at.x, at.z, GARDEN_M);
+  const mine = doors.find((d) => d.placeId === game.player.homeId);
+  // Not in other people's gardens, nor in the middle of town.
+  if (!mine && (open.chunkAt(at.x, at.z).town || doors.length)) return null;
+  const soft = turfAt(open, at.x, at.z);
+  return { ...at, token: spotToken({ ...at, soft, home: !!mine }) };
 }
 
 /** The beds around a point, as things standing in the world. */
 export function bedsAround(game: Game, open: OpenWorld, x: number, z: number): LooseThing[] {
   if (!crops(game)) return [];
-  return open.doorsNear(x, z, 120).flatMap((door) => {
+  const lie = (bed: Bed, at: Spot): LooseThing => {
+    const crop = cropOf(game, bed);
+    const wet = Math.round(waterIn(game, bed) / 20);
+    const look = [bed.crop, Math.round(bed.growth * 12), wet, Math.round(bed.weeds / 12), bed.dead, Math.round(bed.health / 34)].join('/');
+    return {
+      key: `${bed.id}:${look}`,
+      kind: 'bed',
+      id: bed.id,
+      label: crop?.label ?? 'Empty bed',
+      x: at.x,
+      z: at.z,
+      y: open.groundAt(at.x, at.z),
+      yawRad: 0,
+      w: BED_W,
+      d: BED_D,
+      h: Math.max(0.25, crop ? 0.15 + crop.look.tall * bed.growth : 0),
+      parts: bedParts(bed, crop, wet / 5),
+    };
+  };
+  const own = ownBeds(game.world).flatMap((bed): LooseThing[] => {
+    const door = bed.at || !bed.home ? null : open.doorOf(bed.home);
+    const at = bed.at ?? (door && yardSpot(game, open, door, Number(bed.id.split('#')[1])));
+    return at && Math.hypot(at.x - x, at.z - z) < 120 ? [lie(bed, at)] : [];
+  });
+  const placed = open.doorsNear(x, z, 120).flatMap((door) => {
     const n = growingPlace(game, door.placeId)?.beds ?? 0;
     if (!n || open.isVoid(door.x, door.z)) return [];
     const spots = bedSpots(open, door, n);
     return bedsAt(game, door.placeId).flatMap((bed, i): LooseThing[] => {
       const at = spots[i];
-      if (!at) return [];
-      const crop = cropOf(game, bed);
-      const wet = Math.round(waterIn(game, bed) / 20);
-      const look = [bed.crop, Math.round(bed.growth * 12), wet, Math.round(bed.weeds / 12), bed.dead, Math.round(bed.health / 34)].join('/');
-      return [
-        {
-          key: `${bed.id}:${look}`,
-          kind: 'bed',
-          id: bed.id,
-          label: crop?.label ?? 'Empty bed',
-          ...at,
-          y: open.groundAt(at.x, at.z),
-          yawRad: 0,
-          w: BED_W,
-          d: BED_D,
-          h: Math.max(0.25, crop ? 0.15 + crop.look.tall * bed.growth : 0),
-          parts: bedParts(bed, crop, wet / 5),
-        },
-      ];
+      return at ? [lie(bed, at)] : [];
     });
   });
+  return [...placed, ...own];
 }
 
 const blob = (x: number, y: number, z: number, w: number, h: number, d: number, c: string): PropPart => ({ s: 'ball', x, y, z, w, h, d, c });
@@ -112,25 +164,48 @@ export function bedParts(bed: Bed, crop: CropKind | undefined, wet: number): Pro
   const rnd = seededRandom(hashText(bed.id));
   const [w, d] = [BED_W, BED_D];
   const soil = mix(DRY, WET, Math.min(1, wet));
-  const out: PropPart[] = [
-    box(0, 0, 0, w - 0.08, 0.13, d - 0.08, soil),
-    box(-w / 2 + 0.03, 0, 0, 0.06, 0.18, d, BOARD),
-    box(w / 2 - 0.03, 0, 0, 0.06, 0.18, d, BOARD),
-    box(0, 0, -d / 2 + 0.03, w - 0.12, 0.18, 0.06, shade(BOARD, -0.08)),
-    box(0, 0, d / 2 - 0.03, w - 0.12, 0.18, 0.06, shade(BOARD, 0.06)),
-  ];
+  const dug = !!bed.own && !bed.raised;
+  const Y = dug ? 0.05 : 0.13;
+  // Dug out of the grass it is bare earth with ragged edges, and nothing round it.
+  const earth = (k: number, y: number, c: string): PropPart => ({
+    s: 'poly',
+    x: 0,
+    y,
+    z: 0,
+    w: (w + 0.16) * k,
+    h: 0.01,
+    d: (d + 0.16) * k,
+    c,
+    pts: Array.from({ length: 26 }, (_, i): [number, number] => {
+      // Along a rectangle with its corners worn off.
+      const a = (i / 26) * Math.PI * 2;
+      const [cx, cz] = [Math.cos(a), Math.sin(a)];
+      const r = (Math.abs(cx) ** 5 + Math.abs(cz) ** 5) ** -0.2 * (0.95 + rnd() * 0.1) * k;
+      return [cx * r * (w / 2 + 0.08), cz * r * (d / 2 + 0.08)];
+    }),
+  });
+  const out: PropPart[] = dug
+    ? [earth(1.05, 0.02, shade(soil, -0.16)), earth(0.95, 0.04, soil)]
+    : [
+        box(0, 0, 0, w - 0.08, 0.13, d - 0.08, soil),
+        box(-w / 2 + 0.03, 0, 0, 0.06, 0.18, d, BOARD),
+        box(w / 2 - 0.03, 0, 0, 0.06, 0.18, d, BOARD),
+        box(0, 0, -d / 2 + 0.03, w - 0.12, 0.18, 0.06, shade(BOARD, -0.08)),
+        box(0, 0, d / 2 - 0.03, w - 0.12, 0.18, 0.06, shade(BOARD, 0.06)),
+      ];
   // Drills, where nothing covers them yet.
-  if (!crop || bed.growth < 0.4) for (const x of [-0.35, 0, 0.35]) out.push(box(x, 0.13, 0, 0.13, 0.035, d - 0.24, shade(soil, crop ? -0.12 : 0.08)));
-  if (crop) out.push(...plants(bed, crop, rnd));
+  if (!crop || bed.growth < 0.4)
+    for (const x of [-0.35, 0, 0.35]) out.push(box(x, Y - (dug ? 0.01 : 0), 0, 0.13, 0.035, d - 0.24, shade(soil, crop ? -0.12 : 0.08)));
+  if (crop) out.push(...plants(bed, crop, rnd, Y));
   const weeds = Math.round(bed.weeds / 12);
   for (let i = 0; i < weeds * 2; i++) {
     const h = 0.1 + rnd() * 0.05 * weeds;
-    out.push(cyl((rnd() - 0.5) * (w - 0.3), 0.12, (rnd() - 0.5) * (d - 0.3), 0.06, h, shade(WEED, (rnd() - 0.5) * 0.3), 2.2));
+    out.push(cyl((rnd() - 0.5) * (w - 0.3), Y - 0.01, (rnd() - 0.5) * (d - 0.3), 0.06, h, shade(WEED, (rnd() - 0.5) * 0.3), 2.2));
   }
   return out;
 }
 
-function plants(bed: Bed, crop: CropKind, rnd: () => number): PropPart[] {
+function plants(bed: Bed, crop: CropKind, rnd: () => number, Y: number): PropPart[] {
   const { form, tall } = crop.look;
   const g = Math.max(0.12, bed.growth) * (bed.dead ? 0.6 : 1);
   const ripe = !bed.dead && bed.growth >= 1;
@@ -138,7 +213,6 @@ function plants(bed: Bed, crop: CropKind, rnd: () => number): PropPart[] {
   const pale = bed.dead ? 0.9 : bed.health < 67 ? 0.35 : 0;
   const leaf = mix(crop.look.leaf, WITHERED, pale);
   const out: PropPart[] = [];
-  const Y = 0.13;
   const grid = (cols: number, rows: number, plant: (x: number, z: number, c: string) => void) => {
     for (let r = 0; r < rows; r++)
       for (let c = 0; c < cols; c++) {
@@ -162,6 +236,16 @@ function plants(bed: Bed, crop: CropKind, rnd: () => number): PropPart[] {
       tuft(x, z, 2, 0.16, 0.06, h * 0.8, straw);
       out.push(cyl(x, Y, z, 0.035, h, shade(straw, -0.12), 0.8));
       if (bed.growth > 0.7 && !bed.dead) out.push(blob(x, Y + h - 0.08, z, 0.075, 0.2, 0.075, shade(turned, 0.12)));
+    });
+  } else if (form === 'flower' && crop.look.flower) {
+    const f = crop.look.flower;
+    // In bud until it is nearly there, then out all at once.
+    const open = !bed.dead && bed.growth > 0.8;
+    const n = Math.max(3, Math.min(8, Math.round(f.n * 0.7)));
+    grid(2, f.h > 1 ? 4 : 5, (x, z) => {
+      const petals = [f.petals[Math.floor(rnd() * f.petals.length)]!];
+      const patch = plantPatch({ ...f, h: Math.max(0.1, f.h * g), n, petals }, 0.6, 0.5, Math.floor(rnd() * 1e6), open ? 1 : 0);
+      for (const p of patch) out.push({ ...p, x: p.x + x, y: p.y + Y, z: p.z + z, ...(p.s === 'blades' && pale ? { c: mix(p.c, WITHERED, pale), cap: mix(p.cap!, WITHERED, pale) } : {}) }); // prettier-ignore
     });
   } else if (form === 'leafy')
     grid(2, 4, (x, z, c) => {
@@ -234,7 +318,7 @@ export function bedWants(game: Game, bed: Bed): { verb: string; key: string | nu
   return { verb: state === 'empty' ? 'Sow' : state === 'dead' ? 'Clear' : 'Look', key: null };
 }
 
-export const savedBed = (game: Game, id: string): Bed | undefined => bedsAt(game, placeOfBed(id)).find((b) => b.id === id);
+export const savedBed = (game: Game, id: string): Bed | undefined => bedById(game, id);
 
 /** How the rows of a field look today. The drawn views and 3D make the same rows from this. */
 export interface FieldLook {
@@ -290,10 +374,21 @@ export function tuftAt(row: number, i: number): number {
   return (i % 2 ? 0.7 : 0.96) + (n - Math.floor(n)) * 0.14;
 }
 
+/** Everything that can be done with a wild plant, or with ground somebody could dig. */
+export function groundCare(game: Game, id: string, t: { label: string; detail?: string } | null): Care {
+  const [what, x, z] = id.split(':');
+  const wild = what === 'wild';
+  const choices = game
+    .options(game.player.id, { action: wild ? 'foraging.pick' : 'farming.make' })
+    .filter((o) => !wild || o.variant?.startsWith(`${x}:${z}/`))
+    .map((o) => ({ key: o.key, label: o.label, reason: o.enabled ? null : (o.reason ?? 'Not now.') }));
+  return { id, name: t?.label ?? 'Open ground', feeling: t?.detail ?? '', needs: [], choices, none: 'There is nothing to be done here.' };
+}
+
 /** How a bed is doing and everything that can be done with it, or with all of them here. */
 export function bedCare(game: Game, id: string): Care | null {
   const bed = savedBed(game, id);
-  const all = game.options(game.player.id).filter((o) => /^farming\.(sow|water|weed|harvest|clear)$/.test(o.actionId));
+  const all = game.options(game.player.id).filter((o) => /^farming\.(sow|water|weed|harvest|seed|clear|unmake)$/.test(o.actionId));
   const mine = all.filter((o) => (o.actionId === 'farming.sow' ? !bed?.crop : !bed || o.variant === id || o.variant === 'all'));
   const choices = mine.map((o) => ({ key: o.key, label: o.label, reason: o.enabled ? null : (o.reason ?? 'Not now.') }));
   const seedless = !choices.some((c) => c.key.startsWith('farming.sow')) && !bed?.crop;

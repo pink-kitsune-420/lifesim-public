@@ -1,11 +1,11 @@
-import type { GroundLand, WorldKitId } from '@lifesim/bundled';
+import { WILD_PLANTS, type GroundLand, type PlantForm, type WorldKitId } from '@lifesim/bundled';
 import { buildAirfieldProp, isAirfieldProp, type AirfieldKind } from './airfield-props';
 import { buildRangeProp, isRangeProp, type RangeKind } from './range-props';
 import { buildStoreyProp, isStoreyProp, type StoreyKind } from './storey-props';
 import { futureVersion } from './future-props';
 import { buildRuined, isRuined, ruinedVersion, type RuinedKind } from './ruined-props';
-import { birchTree, bush, deadTree, fallenLog, fern, flowerPatch, grassTuft, oakTree, pineTree, pottedPlant, reeds, streetTree } from './plants';
-import type { BloomForm, LeafCut } from './plants';
+import { birchTree, bush, deadTree, fallenLog, fern, plantPatch, grassTuft, oakTree, pineTree, pottedPlant, reeds, streetTree } from './plants';
+import type { LeafCut } from './plants';
 import { buildSpaceProp, isSpaceKind, otherworldVersion, type SpaceKind } from './space-props';
 import { buildMedieval, isMedieval, medievalVersion, type MedievalKind } from './medieval-props';
 
@@ -50,7 +50,7 @@ export interface PropPart {
   n?: number;
   frond?: boolean;
   /** bloom: what kind of flower it is. */
-  form?: BloomForm;
+  form?: PlantForm;
   /** Ground that grass grows on. */
   turf?: boolean;
   /** Laid over everything else of the same thing, like a tree's leaves over its boughs. */
@@ -781,7 +781,7 @@ export function buildProp(kind: PropKind, w: number, d: number, colors: PropColo
     case 'grass':
       return grassTuft(rnd, w);
     case 'flowers':
-      return flowerPatch((['daisy', 'poppy', 'buttercup', 'cornflower', 'clover'] as const)[Math.floor(rnd() * 5)]!, w, d, Math.floor(rnd() * 1e6));
+      return plantPatch(WILD_PLANTS[Math.floor(rnd() * 4)]!.look, w, d, Math.floor(rnd() * 1e6));
     case 'bush':
       return bush(rnd, w);
     case 'street-lamp':

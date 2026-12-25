@@ -215,7 +215,7 @@ Every view draws one world that the engine keeps. A mod changes it through event
 - **Clothes** keep a record each: `upkeepOf(game, who, clothing)` gives `{ dirt, wear, damp }` and `clothesOn(game, who)` what somebody has on.
   A garment's `lasts` says how long it stands up to wear, against ordinary cotton at 1 (jeans are 2). To change a record, emit `style.upkeep` with
   `{ who, items: [{ id, serial?, dirt?, wear?, damp? }] }`.
-- **Growing things** comes from `@lifesim/mod-farming`. `crops` describes what can be sown: `{ id, label, days, thirst, yields, again?, keeps, seedPrice, look }`. `growing-places` lists where: `{ id: '<place>', beds, share?, crops? }`, with `share` the part the land's owner keeps and `crops` the ones whose seed is to be had there. Places tagged `farm` or `cottage` have beds by themselves. Change beds only through the `farming.beds` event; growth is worked out from the time and the weather, so nothing is logged while it goes on.
+- **Growing things** comes from `@lifesim/mod-farming`. `crops` describes what can be sown: `{ id, label, days, thirst, yields, again?, keeps, seedPrice, look }`. `growing-places` lists where: `{ id: '<place>', beds, share?, crops? }`, with `share` the part the land's owner keeps and `crops` the ones whose seed is to be had there. Places tagged `farm` or `cottage` have beds by themselves. A crop marked `wild` has seed that is saved and never sold, and the look `form: 'flower'` takes a `flower` to draw (see wild plants below). Beds people make for themselves carry `own`, `home` and where they lie, `at`; `ownBeds` lists them, and items with the tag `tool:digging` dig them. Change beds only through the `farming.beds` event; growth is worked out from the time and the weather, so nothing is logged while it goes on.
 - **Fish** come from `@lifesim/mod-fishing`. Add to `fish`: `{ id, label, in: ['sea' | 'lake' | 'river'], deep, hours, kg, common, fight, price, fillets, look }`, and an item called `fish.<id>`. Places tagged `quay`, `fish-market`, `boats` or `swimming` have water to fish; `fishing-waters` adds others: `{ id: '<place>', kind, depth }`. In the views you walk in, the water you stand beside decides. A view that plays the fight itself calls `hookFish`, then `landFish` or `loseFish`.
 - **Things people buy from you**: add `{ id: '<item>', buyers: ['<place tag>', …] }` to core-life's `trade-goods`, and it can be sold at places with one of those tags.
 - **Arms and armour** come from `@lifesim/mod-combat`. `weapons` says what a full swing and a thrust do (`cut`, `pierce`, `blunt`), the reach, how tiring it is, and `practice: true` for ones that only bruise. `armour` says which body zones a piece `covers`, its layer, and the share of each kind of harm it `stops`. `sparring-partners` lists who will fight in places tagged `training`: `{ id, skill, likes?, says? }`. A bout lives in `world.flags.bout`; begin one with `startBout`, make each stroke with `strike(game, by, stroke, guard, timing)` and end it with `finishBout`. Wounds are ordinary injuries, so `armsLeft` and `legsLeft` (0 to 1) also count hurts from elsewhere.
@@ -494,6 +494,22 @@ in `world.flags.timber`, by where it stands, and changes only through the `timbe
 `tool:saw` and `tool:chainsaw`. An item with the tag `material:wood` works in recipes that take planks. Logs and firewood lying in a pile are
 drawn stacked when the item has `shape: 'log'` or `shape: 'firewood'`. A weapon with `head: 'axe'` is drawn as one.
 `tool:rope` and `tool:spikes` are what a climber looks for.
+
+**Wild plants** are the registry `wild-plants` of the `foraging` mod. Each entry says where it is out and when, and every view draws it from its `look`:
+
+```ts
+api.registry<WildPlant>('wild-plants').add({
+  id: 'sea-holly', label: 'Sea holly', seen: 'something blue and prickly',
+  grows: { hill: ['summer'], moor: ['summer', 'autumn'] }, // town, meadow, wood, moor, marsh, hill
+  often: 0.5, hard: 20, gives: { item: 'sea-holly', qty: 3 }, back: 12,
+  look: { form: 'star', w: 0.12, h: 0.4, petals: ['#7d9cc9'], eye: '#4a6a94', n: 5 },
+});
+```
+
+The forms are `daisy`, `cup`, `bell`, `spike`, `puff`, `star`, `head`, `leaf`, `cap` and `berry`; an entry with `bush: true` hangs on bushes. `hard` is the
+skill it takes to be sure of it, `twin` names the poisonous plant it is taken for, and `poison` how ill that one makes you. `crop` is what its saved
+seed grows into. What has been picked is in `world.flags.foraged` and changes only through the `foraging.patch` event. Herbs have the tag
+`material:herb`, and `material:calming`, `material:soothing` or `material:healing` for what they do.
 
 **Things that get broken** are in `world.flags.broken`, by where they stand, and change only through the `world.broken` event. Call
 `breakThing(game, …)` from `core-life` for a roof, a car or anything standing in a street: every view then draws it broken, somebody can be asked to pay, and it is mended in time.

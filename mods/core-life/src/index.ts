@@ -39,6 +39,7 @@ export * from './trade-goods';
 export * from './water';
 export * from './wet';
 export * from './seasons';
+export * from './plant-look';
 export * from './warmth';
 export * from './liquids';
 export * from './slippery';

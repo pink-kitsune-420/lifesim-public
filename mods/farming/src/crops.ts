@@ -1,7 +1,8 @@
 import type { Id, ItemDef } from '@lifesim/engine';
+import type { PlantLook } from '@lifesim/mod-core-life';
 
 /** How a crop is drawn. Every view knows these shapes. */
-export type CropForm = 'grain' | 'leafy' | 'root' | 'bush' | 'climber' | 'sprawl';
+export type CropForm = 'grain' | 'leafy' | 'root' | 'bush' | 'climber' | 'sprawl' | 'flower';
 
 /** Something that can be sown. Settings and packs add their own to the `crops` registry. */
 export interface CropKind {
@@ -18,7 +19,16 @@ export interface CropKind {
   /** Days it can be left ripe before it goes over. */
   keeps: number;
   seedPrice: number;
-  look: { form: CropForm; leaf: string; ripe: string; tall: number };
+  /** Its seed is saved from plants, and no shop has it. */
+  wild?: true;
+  look: {
+    form: CropForm;
+    leaf: string;
+    ripe: string;
+    tall: number;
+    /** For the form `flower`: what is in bloom when it is ready. */
+    flower?: PlantLook;
+  };
 }
 
 export const CROPS: readonly CropKind[] = [
@@ -36,10 +46,25 @@ export const CROPS: readonly CropKind[] = [
   { id: 'strawberries', label: 'Strawberries', days: 10, thirst: 30, yields: [{ item: 'ing.berries', qty: 2 }], again: 4, keeps: 3, seedPrice: 2.5, look: { form: 'sprawl', leaf: '#4b8f43', ripe: '#d5393f', tall: 0.22 } },
   { id: 'tomatoes', label: 'Tomatoes', days: 9, thirst: 32, yields: [{ item: 'ing.tomatoes', qty: 2 }], again: 3, keeps: 4, seedPrice: 2, look: { form: 'climber', leaf: '#47803f', ripe: '#dc4530', tall: 1.2 } },
   { id: 'pumpkins', label: 'Pumpkins', days: 14, thirst: 30, yields: [{ item: 'pumpkin', qty: 2 }], keeps: 14, seedPrice: 2, look: { form: 'sprawl', leaf: '#4f8446', ripe: '#e5852b', tall: 0.36 } },
+  { id: 'tulips', label: 'Tulips', days: 9, thirst: 16, yields: [{ item: 'cut-flowers', qty: 3 }], keeps: 6, seedPrice: 2, look: { form: 'flower', leaf: '#5f9455', ripe: '#d8475a', tall: 0.4, flower: { form: 'cup', w: 0.13, h: 0.4, petals: ['#d8475a', '#f0b73e', '#f3e9ee', '#a34fa0'], eye: '#3b2b30', n: 6 } } },
+  { id: 'sweet-peas', label: 'Sweet peas', days: 8, thirst: 24, yields: [{ item: 'cut-flowers', qty: 2 }], again: 2, keeps: 5, seedPrice: 1.5, look: { form: 'climber', leaf: '#6fa45c', ripe: '#d98bc0', tall: 1.4 } },
+  { id: 'sunflowers', label: 'Sunflowers', days: 12, thirst: 26, yields: [{ item: 'cut-flowers', qty: 3 }], keeps: 10, seedPrice: 1.5, look: { form: 'flower', leaf: '#5b8f43', ripe: '#f2b928', tall: 1.5, flower: { form: 'daisy', w: 0.36, h: 1.5, petals: ['#f2b928', '#eea71f'], eye: '#5a3a20', n: 2 } } },
 ]; // prettier-ignore
 
 /** What a farm in the old style grew. */
-export const OLD_CROPS: readonly Id[] = ['barley', 'wheat', 'oats', 'carrots', 'onions', 'cabbages', 'beans', 'peas', 'herbs', 'strawberries'];
+export const OLD_CROPS: readonly Id[] = [
+  'barley',
+  'wheat',
+  'oats',
+  'carrots',
+  'onions',
+  'cabbages',
+  'beans',
+  'peas',
+  'herbs',
+  'strawberries',
+  'sweet-peas',
+];
 
 const raw = (id: Id, label: string, price: number, fill: number, description: string, more: Partial<ItemDef> = {}): ItemDef => ({
   id,
@@ -70,6 +95,15 @@ export const PRODUCE: readonly ItemDef[] = [
   raw('runner-beans', 'Runner beans', 1.4, 7, 'A good double handful, best eaten today.'),
   raw('garden-peas', 'Garden peas', 1.4, 7, 'Still in the pod. Few of them reach the pot.'),
   raw('pumpkin', 'Pumpkin', 3.5, 14, 'It takes two arms.', { size: 'medium', weightKg: 3 } as Partial<ItemDef>),
+  { id: 'cut-flowers', label: 'Cut flowers', price: 2.5, size: 'small', weightKg: 0.2, tags: ['flowers', 'gift', 'produce'], description: 'Out of your own garden, which is the whole point of them.' },
   { id: 'barley-sheaf', label: 'Sheaf of barley', price: 2, tags: ['material', 'produce'], weightKg: 1, description: 'Tied with its own straw, and it prickles.' },
   { id: 'wheat-sheaf', label: 'Sheaf of wheat', price: 2.4, tags: ['material', 'produce'], weightKg: 1, description: 'Bread, eventually.' },
+]; // prettier-ignore
+
+/** For making a bed where there is none. */
+export const SPADE: Id = 'spade';
+export const RAISED_BED: Id = 'raised-bed';
+export const GARDEN_TOOLS: readonly ItemDef[] = [
+  { id: SPADE, label: 'Spade', price: 18, size: 'large', weightKg: 1.9, tags: ['tool', 'tool:digging', 'sold:gear', 'sold:smith', 'scavenge:tools'], description: 'For turning a piece of grass into a garden, one square at a time.' },
+  { id: RAISED_BED, label: 'Raised bed', price: 32, size: 'large', weightKg: 9, tags: ['garden', 'sold:gear', 'sold:smith'], description: 'Boards, corner posts and a sack of earth. It stands anywhere, paving included.' },
 ]; // prettier-ignore

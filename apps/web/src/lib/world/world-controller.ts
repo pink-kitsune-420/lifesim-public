@@ -65,6 +65,7 @@ import {
   type WorldKitId,
   type WorldPosition,
   type Slip,
+  type WildPlant,
 } from '@lifesim/bundled';
 import type { Game, Place, RoomDef, RoomSpotDef } from '@lifesim/engine';
 import { garmentSpace, roomDimensions, type GarmentSpace } from '../garment-space';
@@ -226,7 +227,7 @@ function openOutside(game: Game): OutsideState {
   const known = outsideOf.get(game);
   if (known) return known;
   const out: OutsideState = {
-    open: new OpenWorld(game.world),
+    open: new OpenWorld(game.world, game.content.customRegistry<WildPlant>('wild-plants')?.all()),
     active: false,
     placeId: '',
     x: 0,

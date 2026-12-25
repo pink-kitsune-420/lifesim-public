@@ -1,0 +1,20 @@
+{
+  "name": "@lifesim/mod-foraging",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "dependencies": {
+    "@lifesim/engine": "*",
+    "@lifesim/mod-combat": "*",
+    "@lifesim/mod-core-life": "*",
+    "@lifesim/mod-crafting": "*",
+    "@lifesim/mod-farming": "*"
+  },
+  "license": "Apache-2.0",
+  "scripts": {
+    "test": "vitest run test"
+  }
+}

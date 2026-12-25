@@ -313,6 +313,38 @@ function paintBlades(ctx: CanvasRenderingContext2D, { p, x, y, z }: SoftAt, proj
   }
 }
 
+/** A mushroom: its stem, the dark under its cap, and the cap, which is all there is of it from above. */
+function paintCap(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  foot: number,
+  tall: number,
+  r: number,
+  c: string,
+  stem: string,
+  look: PaintLook,
+  kz: number,
+): void {
+  // prettier-ignore
+  const flat = 0.3 + 0.7 * Math.min(1, kz);
+  const under = foot - Math.max(0, tall - r * 0.7);
+  const oval = (cy: number, rx: number, ry: number, fill: string, from = 0, to = Math.PI * 2) => {
+    ctx.fillStyle = fill;
+    ctx.beginPath();
+    ctx.ellipse(x, cy, rx, ry, 0, from, to);
+    ctx.fill();
+  };
+  if (foot - under > 1) {
+    ctx.fillStyle = stem;
+    ctx.fillRect(x - r * 0.27, under, r * 0.54, foot - under);
+    oval(foot, r * 0.32, r * 0.14, sideTone(look, stem, -0.08));
+  }
+  oval(under, r, r * 0.3 * (1.2 - flat * 0.4), sideTone(look, stem, -0.3));
+  oval(under, r, r * (0.72 + flat * 0.2), c, Math.PI, Math.PI * 2);
+  if (flat > 0.5) oval(under, r, r * flat * 0.8, c);
+  if (r > 2) oval(under - r * 0.4, r * 0.42, r * 0.17, sideTone(look, c, 0.22));
+}
+
 function paintBloom(ctx: CanvasRenderingContext2D, { p, x, y, z }: SoftAt, proj: Projection2D, look: PaintLook): void {
   const { s, ky, kz } = proj;
   const seed = p.seed ?? 1;
@@ -322,7 +354,8 @@ function paintBloom(ctx: CanvasRenderingContext2D, { p, x, y, z }: SoftAt, proj:
   const [tx, ty] = [px(proj, x + Math.cos(a0) * p.h * 0.1 + push), py(proj, y + p.h, z)];
   const r = Math.max(1.1, (p.w * s) / 2);
   const [petal, eye] = [hue(look.style, p.c), hue(look.style, p.cap ?? p.c)];
-  if (by - ty > 2) {
+  if (p.form === 'cap') return paintCap(ctx, bx, by, p.h * s * ky, Math.max(1.3, (p.w * s) / 2), petal, eye, look, kz);
+  if (p.form !== 'berry' && by - ty > 2) {
     ctx.strokeStyle = hue(look.style, '#5f8f4c');
     ctx.lineWidth = Math.max(0.8, 0.014 * s);
     ctx.beginPath();
@@ -337,6 +370,38 @@ function paintBloom(ctx: CanvasRenderingContext2D, { p, x, y, z }: SoftAt, proj:
     ctx.fill();
   };
   const form = p.form ?? 'daisy';
+  if (form === 'berry') {
+    dot(bx, by, r, r, sideTone(look, petal, -0.1));
+    if (r > 1.6) dot(bx - r * 0.25, by - r * 0.3, r * 0.42, r * 0.38, sideTone(look, petal, 0.35));
+    return;
+  }
+  if (form === 'leaf') {
+    const pairs = Math.max(3, Math.min(8, Math.round((by - ty) / Math.max(2.4, r * 0.62))));
+    for (let i = 0; i < pairs; i++) {
+      const t = (i + 0.7) / pairs;
+      const [cx, cy] = [bx + (tx - bx) * t * t, by + (ty - by) * t];
+      // Every other pair points at you, and is seen short.
+      const size = r * (1.12 - t * 0.7) * (i % 2 ? 1 : 0.55);
+      for (const side of [-1, 1]) {
+        ctx.fillStyle = sideTone(look, petal, (side > 0 ? -0.12 : 0.02) + t * 0.12);
+        ctx.beginPath();
+        ctx.moveTo(cx, cy);
+        ctx.quadraticCurveTo(cx + side * size * 0.45, cy - size * 0.5, cx + side * size, cy + size * 0.22);
+        ctx.quadraticCurveTo(cx + side * size * 0.4, cy + size * 0.34, cx, cy);
+        ctx.fill();
+      }
+    }
+    return;
+  }
+  if (form === 'head') {
+    const low = 0.42 + 0.5 * Math.min(1, kz);
+    for (let i = 0; i < 11; i++) {
+      const [b, q] = [i * 2.4 + a0, Math.sqrt(i / 11) * r];
+      const k = Math.max(0.7, r * 0.3);
+      dot(tx + Math.cos(b) * q, ty + Math.sin(b) * q * low + (q * q) / r / 3.2, k, k * 0.8, i % 3 ? petal : sideTone(look, petal, -0.12));
+    }
+    return;
+  }
   if (form === 'spike' || form === 'bell') {
     const from = form === 'spike' ? 0.42 : 0.6;
     const rows = Math.max(3, Math.min(9, Math.round(((1 - from) * (by - ty)) / Math.max(1.4, r * 0.8))));

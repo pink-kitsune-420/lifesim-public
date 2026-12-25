@@ -135,12 +135,77 @@ function writeBloom(out: LeafWriter, p: PropPart, x: number, y: number, z: numbe
   const lean = p.h * 0.1;
   const top: V3 = [x + Math.cos(a) * lean, y + p.h, z + Math.sin(a) * lean];
   const stem: V3 = [STEM.r, STEM.g, STEM.b];
+  const tri = (pts: readonly V3[], n: V3, c: V3) => pts.forEach((v) => out.point(v, n, c, give));
+  const dim = (k: number): V3 => [petal[0] * k, petal[1] * k, petal[2] * k];
+  if (form === 'berry') {
+    const pole = (k: number): V3 => [x, y + r * k, z];
+    for (let i = 0; i < 5; i++) {
+      const [b, c] = [(i / 5) * Math.PI * 2, ((i + 1) / 5) * Math.PI * 2];
+      const [p0, p1]: V3[] = [[x + Math.cos(b) * r, y, z + Math.sin(b) * r], [x + Math.cos(c) * r, y, z + Math.sin(c) * r]]; // prettier-ignore
+      const n: V3 = [Math.cos((b + c) / 2), 0.4, Math.sin((b + c) / 2)];
+      tri([p0!, p1!, pole(1)], n, dim(1.3));
+      tri([p0!, p1!, pole(-1.05)], n, dim(0.75));
+    }
+    return;
+  }
+  if (form === 'cap') {
+    // A stout stem and a dome on it, darker underneath.
+    const ringAt = (q: number, up: number, b: number): V3 => [x + Math.cos(b) * q, y + up, z + Math.sin(b) * q];
+    const under = p.h - r * 0.75;
+    for (let i = 0; i < 8; i++) {
+      const [b, c] = [(i / 8) * Math.PI * 2 + a, ((i + 1) / 8) * Math.PI * 2 + a];
+      const n: V3 = [Math.cos(b), 0.7, Math.sin(b)];
+      tri([ringAt(r * 0.3, 0, b), ringAt(r * 0.3, 0, c), ringAt(r * 0.22, under, c)], n, eye);
+      tri([ringAt(r * 0.3, 0, b), ringAt(r * 0.22, under, c), ringAt(r * 0.22, under, b)], n, eye);
+      tri([ringAt(r, under, b), ringAt(r, under, c), ringAt(r * 0.1, under + r * 0.12, c)], [0, -1, 0], [eye[0] * 0.6, eye[1] * 0.6, eye[2] * 0.6]);
+      const [o0, o1, i0, i1] = [
+        ringAt(r, under, b),
+        ringAt(r, under, c),
+        ringAt(r * 0.66, under + r * 0.55, b),
+        ringAt(r * 0.66, under + r * 0.55, c),
+      ];
+      tri([o0, o1, i1], n, dim(0.86));
+      tri([o0, i1, i0], n, dim(0.92));
+      tri([i0, i1, [x, y + p.h, z]], [n[0] * 0.3, 1, n[2] * 0.3], dim(1.04));
+    }
+    return;
+  }
   for (const q of [0, Math.PI / 2]) {
     const [sx, sz] = [Math.cos(q) * 0.009, Math.sin(q) * 0.009];
     for (const [v, g] of [[[x - sx, y, z - sz], 0], [[x + sx, y, z + sz], 0], [top, give]] as const) out.point([...v] as V3, [0, 1, 0], stem, g); // prettier-ignore
   }
-  const tri = (pts: readonly V3[], n: V3, c: V3) => pts.forEach((v) => out.point(v, n, c, give));
-  const dim = (k: number): V3 => [petal[0] * k, petal[1] * k, petal[2] * k];
+  if (form === 'leaf') {
+    // Pairs of toothed leaves up the stem, each pair across the one below.
+    const pairs = Math.max(4, Math.round(p.h * 9));
+    for (let i = 0; i < pairs; i++) {
+      const t = (i + 0.7) / pairs;
+      const [cx, cy, cz] = [x + (top[0] - x) * t, y + p.h * t, z + (top[2] - z) * t];
+      const size = r * (1.12 - t * 0.7);
+      for (const side of [0, Math.PI]) {
+        const b = a + i * (Math.PI / 2) + side;
+        const [dx, dz] = [Math.cos(b), Math.sin(b)];
+        const at = (q: number, w: number, up: number): V3 => [cx + dx * size * q - dz * size * w, cy + size * up, cz + dz * size * q + dx * size * w];
+        const [foot, l, m, tip] = [at(0, 0, 0), at(0.4, 0.3, 0.12), at(0.4, -0.3, 0.12), at(1, 0, -0.2)];
+        tri([foot, l, tip], [dx * 0.3, 1, dz * 0.3], dim(0.86 + t * 0.3));
+        tri([foot, tip, m], [dx * 0.3, 1, dz * 0.3], dim(0.74 + t * 0.3));
+      }
+    }
+    return;
+  }
+  if (form === 'head') {
+    // Stalks that part near the top, and one flat top of tiny flowers.
+    for (let i = 0; i < 11; i++) {
+      const [b, q] = [i * 2.4 + a, Math.sqrt(i / 11) * r];
+      const c: V3 = [top[0] + Math.cos(b) * q, top[1] - (q * q) / r / 3.2 + speck(seed, i + 5) * r * 0.1, top[2] + Math.sin(b) * q];
+      if (i > 5) tri([[top[0], top[1] - r * 0.9, top[2]], [c[0] - 0.004, c[1], c[2]], [c[0] + 0.004, c[1], c[2]]], [0, 1, 0], stem); // prettier-ignore
+      const k = r * 0.3;
+      for (let j = 0; j < 4; j++) {
+        const [e, f] = [(j / 4) * Math.PI * 2 + b, ((j + 1) / 4) * Math.PI * 2 + b];
+        tri([[c[0], c[1] + k * 0.45, c[2]], [c[0] + Math.cos(e) * k, c[1], c[2] + Math.sin(e) * k], [c[0] + Math.cos(f) * k, c[1], c[2] + Math.sin(f) * k]], [Math.cos(e) * 0.4, 1, Math.sin(e) * 0.4], dim(j % 2 ? 1 : 0.9)); // prettier-ignore
+      }
+    }
+    return;
+  }
   if (form === 'spike' || form === 'bell') {
     // Little bells round the stem, larger toward the foot.
     const rows = form === 'spike' ? Math.max(4, Math.round(p.h * 9)) : 4;

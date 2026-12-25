@@ -29,6 +29,7 @@
     "@lifesim/mod-farming": "*",
     "@lifesim/mod-firearms": "*",
     "@lifesim/mod-fishing": "*",
+    "@lifesim/mod-foraging": "*",
     "@lifesim/mod-governments": "*",
     "@lifesim/mod-health": "*",
     "@lifesim/mod-home": "*",

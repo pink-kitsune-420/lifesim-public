@@ -1,6 +1,6 @@
 import { seasonOf, snowOn, waterOnGround, weatherOver, type Season } from '@lifesim/bundled';
 import type { World } from '@lifesim/engine';
-import { flowerAt, flowerPatch, limb, speck, type Habitat } from './plants';
+import { limb, speck } from './plants';
 import type { PropPart } from './prop-parts';
 
 // What the time of year does to the land. Streets are laid out the same all year round; only the colours change, what
@@ -79,7 +79,7 @@ function bareCrown(kind: string, crown: PropPart[], snow: boolean): PropPart[] {
   });
 }
 
-const hashed = (id: string) => {
+export const hashed = (id: string) => {
   let h = 7;
   for (let i = 0; i < id.length; i++) h = (h * 31 + id.charCodeAt(i)) >>> 0;
   return h;
@@ -122,13 +122,9 @@ const SETTLES: Record<string, number> = {
 };
 
 /** The same thing at this time of year. `id` settles which colour it turns, so it stays that one. */
-export function seasonalParts(kind: string, id: string, parts: PropPart[], look: Look, habitat?: Habitat): PropPart[] {
+export function seasonalParts(kind: string, id: string, parts: PropPart[], look: Look): PropPart[] {
   const { season, snow } = look;
   const h = hashed(id);
-  if (kind === 'flowers' && habitat) {
-    const which = snow ? null : flowerAt(habitat, season, h);
-    if (which) return flowerPatch(which, 0.8, 0.7, h % 100000);
-  }
   if (LEAFY.has(kind)) {
     const evergreen = kind === 'hedge';
     const hue =

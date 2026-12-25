@@ -19,6 +19,13 @@ export interface Bed {
   /** Days it has stood ripe. */
   ripe?: number;
   dead?: true;
+  /** One somebody made, instead of one that belongs to a place: whose it is, and where it lies. */
+  own?: Id;
+  at?: { x: number; z: number };
+  /** The home it is the garden of; out in the country when left out. */
+  home?: Id;
+  /** Boards on top of the ground, to be taken up again. */
+  raised?: true;
 }
 
 /** A place with beds anyone may work. Cottages and farms have some without being listed. */
@@ -63,6 +70,51 @@ export function bedsAt(game: Game, place: Id): Bed[] {
   return Array.from({ length: growingPlace(game, place)?.beds ?? 0 }, (_, n) => saved[`${place}#${n}`] ?? fresh(`${place}#${n}`));
 }
 
+/** One bed by its id, whether it belongs to a place or to somebody. */
+export function bedById(game: Game, id: string): Bed | undefined {
+  const saved = savedBeds(game.world)[id];
+  return saved?.own ? saved : bedsAt(game, placeOfBed(id)).find((b) => b.id === id);
+}
+/** The beds people have made for themselves. */
+export const ownBeds = (world: World): Bed[] => Object.values(savedBeds(world)).filter((b) => b.own);
+/** Somebody's own beds are for them and whoever they live with. */
+export const sharesBed = (game: Game, who: Id, bed: Bed): boolean => bed.own === who || (!!bed.home && game.char(who).homeId === bed.home);
+/** As many as one person can keep up with. */
+export const MOST_BEDS = 12;
+
+/** Views say where there is room for a bed by ids of this kind among the things in reach. */
+export interface BedSpot {
+  x: number;
+  z: number;
+  /** Earth that a spade goes into. */
+  soft: boolean;
+  /** Near their own door; otherwise it is out in the country. */
+  home: boolean;
+}
+export const spotToken = (s: BedSpot): string =>
+  ['plot', Math.round(s.x * 10), Math.round(s.z * 10), s.soft ? 'soft' : 'hard', s.home ? 'home' : 'wild'].join(':');
+export function spotHere(game: Game, who: Id): BedSpot | null {
+  const pos = worldPositionOf(game.world, who);
+  const [, x, z, ground, whose] = ((pos?.room === null && pos.beside) || []).find((b) => b.startsWith('plot:'))?.split(':') ?? [];
+  const at = { x: Number(x) / 10, z: Number(z) / 10 };
+  return Number.isFinite(at.x) && Number.isFinite(at.z) ? { ...at, soft: ground === 'soft', home: whose === 'home' } : null;
+}
+export const newBed = (who: Id, s: BedSpot, home: Id | null | undefined, raised: boolean): Bed => ({
+  ...fresh(`plot.${Math.round(s.x * 10)}.${Math.round(s.z * 10)}#0`),
+  own: who,
+  at: { x: s.x, z: s.z },
+  ...(s.home && home ? { home } : {}),
+  ...(raised ? { raised: true as const } : {}),
+});
+
+/** One set down outside someone's door by a person who never said where: views find it a spot, the same one for its number. */
+export function yardBed(game: Game, who: Id, home: Id): Bed {
+  const saved = savedBeds(game.world);
+  let n = 0;
+  while (saved[`yard.${home}#${n}`]) n++;
+  return { ...fresh(`yard.${home}#${n}`), own: who, home, raised: true };
+}
+
 /** Whether someone may work here: at somebody else's home they may not. */
 const welcome = (game: Game, who: Id, place: Id): boolean => {
   const p = game.world.places[place]!;
@@ -73,11 +125,12 @@ const welcome = (game: Game, who: Id, place: Id): boolean => {
 export function bedsHere(game: Game, who: Id): Bed[] {
   const pos = who === game.world.playerId ? worldPositionOf(game.world) : null;
   const here = game.char(who).location;
+  const mine = ownBeds(game.world).filter((b) => sharesBed(game, who, b));
   if (pos?.room === null) {
-    const near = (pos.beside ?? []).filter((id) => id.includes('#') && welcome(game, who, placeOfBed(id)));
-    return near.flatMap((id) => bedsAt(game, placeOfBed(id)).find((b) => b.id === id) ?? []);
+    const near = (pos.beside ?? []).filter((id) => id.includes('#') && !!game.world.places[placeOfBed(id)] && welcome(game, who, placeOfBed(id)));
+    return [...near.flatMap((id) => bedsAt(game, placeOfBed(id)).find((b) => b.id === id) ?? []), ...mine.filter((b) => pos.beside?.includes(b.id))];
   }
-  return welcome(game, who, here) ? bedsAt(game, here) : [];
+  return welcome(game, who, here) ? [...bedsAt(game, here), ...mine.filter((b) => b.home === here)] : [];
 }
 
 const raining = (game: Game) => (game.world.flags.weather as { id?: string } | undefined)?.id === 'rain';
@@ -140,4 +193,7 @@ export function yieldOf(game: Game, bed: Bed, who: Id): { item: Id; qty: number 
 export const saveBeds = (game: Game, beds: Bed[]): void => {
   if (beds.length) game.emit('farming.beds', { beds });
 };
-export const emptied = (bed: Bed): Bed => ({ ...fresh(bed.id), water: bed.water, weeds: 0 });
+export const emptied = (bed: Bed): Bed => {
+  const { own, at, home, raised } = bed;
+  return { ...fresh(bed.id), water: bed.water, weeds: 0, ...(own ? { own, at, ...(home ? { home } : {}), ...(raised ? { raised } : {}) } : {}) };
+};

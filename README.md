@@ -41,7 +41,7 @@ All saves live locally in your browser (`IndexedDB` / `localStorage`) and export
 - **Step out of your front door** onto a street that carries on into hills, woods, lakes, mountains, caves and the sea. Walk, drive, cycle, ride a horse, sail, swim, dive, or fly if your character can.
 - **Text, Visual Novel, Side, Angled 2D, Top-Down, 2.5D and 3D** all show the same saved world. Change view whenever you like and carry on from the same spot.
 - **People live their day where you can see it**: they walk to work, cook, read and rest, and you can stop them for a word.
-- **Plenty to do**: farming, fishing, animals that come to trust you, cooking, work, sport and table games.
+- **Plenty to do**: farming and gardens of your own, wild herbs and mushrooms, fishing, animals that come to trust you, cooking, work, sport and table games.
 - **Fighting, wounds and a little magic**, as realistic or as gentle as you set them, or not at all.
 
 ![A farm, a wreck on the sea bed, a castle and a tavern](docs/img/world-places.png)
@@ -138,7 +138,7 @@ When you want dynamic dialogue, live neighborhood websites, AI character draftin
 LifeSim is built on an event-sourced TypeScript core where **every mod compiles deterministically** and replays identically from the event log:
 
 - `packages/engine`: Core event log, deterministic RNG, registries, action tree (`buildActionIndex`), and save/replay engine.
-- `mods/*`: Modular gameplay systems (needs, work, homes, health, friendships, weather, travel, animals, farming, fishing, woodcutting, combat, firearms, drones, magic, crafting, scavenging, infection, groups, governments, ships, changed bodies and more), and the game packs themselves (`city`, `town`, `aldermere`, `wrenfield`, `farlight`).
+- `mods/*`: Modular gameplay systems (needs, work, homes, health, friendships, weather, travel, animals, farming, fishing, foraging, woodcutting, combat, firearms, drones, magic, crafting, scavenging, infection, groups, governments, ships, changed bodies and more), and the game packs themselves (`city`, `town`, `aldermere`, `wrenfield`, `farlight`).
 - `packages/bundled`: High-level studios (`character-wizard`, `world-forge`, `procedural-art`, `assets`, `pose-rig`).
 - `apps/web`: Svelte 5 progressive web app + Vite single-file HTML builder.
 - `apps/world-server`: Runs a world for several players, or a meeting place for separate games.

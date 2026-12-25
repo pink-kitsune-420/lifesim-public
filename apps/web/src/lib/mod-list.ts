@@ -1,5 +1,5 @@
 /** Modules the game has gained since it began to write down which ones a browser had been offered. */
-const SINCE = ['firearms', 'drones', 'timber'];
+const SINCE = ['firearms', 'drones', 'timber', 'foraging'];
 
 /**
  * The modules a returning player has on. One that is new and on by default joins them, once; one they have been

@@ -96,10 +96,19 @@ function patchy(x: number, z: number, size: number, salt: number): number {
 
 const BLOCK = 20;
 const kept = new WeakMap<OutdoorChunk, { grid: Grid; blocks: Map<number, Tuft[]> }>();
-/** Everything growing in one block of a chunk, `BLOCK` squares each way. */
-function blockOf(c: OutdoorChunk, bi: number, bk: number): Tuft[] {
+const known = (c: OutdoorChunk) => {
   let had = kept.get(c);
   if (!had) kept.set(c, (had = { grid: gridOf(c), blocks: new Map() }));
+  return had;
+};
+/** Whether the ground at a point is bare earth or grass, and not paved over or under snow. */
+export function turfAt(open: OpenWorld, x: number, z: number): boolean {
+  const c = open.chunkAt(x, z);
+  return !c.deck && !c.water.all && !!known(c).grid.turf[Math.floor(z - c.cy * CHUNK_METRES) * N + Math.floor(x - c.cx * CHUNK_METRES)];
+}
+/** Everything growing in one block of a chunk, `BLOCK` squares each way. */
+function blockOf(c: OutdoorChunk, bi: number, bk: number): Tuft[] {
+  const had = known(c);
   const key = bk * 64 + bi;
   let out = had.blocks.get(key);
   if (out) return out;
