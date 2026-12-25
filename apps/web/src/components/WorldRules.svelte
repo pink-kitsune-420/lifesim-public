@@ -40,6 +40,7 @@
 <style>
   section {
     display: grid;
+    grid-template-columns: minmax(0, 1fr);
     gap: 0.8rem;
     margin-bottom: 1.4rem;
   }
@@ -48,10 +49,15 @@
   }
   label {
     display: grid;
+    grid-template-columns: minmax(0, 1fr);
     gap: 0.35rem;
   }
+  select {
+    width: 100%;
+    min-width: 0;
+  }
   .check {
-    grid-template-columns: auto 1fr;
+    grid-template-columns: auto minmax(0, 1fr);
     align-items: start;
     gap: 0.6rem;
   }

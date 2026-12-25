@@ -102,7 +102,7 @@ test('an imported month-old life supports large-text keyboard lookup and jumps',
   const query = journal.getByRole('searchbox');
   await query.focus();
   await page.keyboard.type('Day 7');
-  await expect(journal.getByText('Sunday, day 7', { exact: true })).toBeVisible();
+  await expect(journal.getByRole('heading', { name: 'Sunday, day 7', exact: true })).toBeVisible();
   await expect(journal.getByText(/day 31/i)).toHaveCount(0);
   await query.fill('Mara');
   await expect(journal.locator('.diary')).toContainText(/Mara/);

@@ -18,6 +18,8 @@ Each mod also carries its own semver in its definition; breaking data changes sh
   for wool, and nibs that come indoors, along with small wild things that fly, climb and float. **Nacre** is further out. The sun
   never leaves its horizon, caps grow where trees would, and moth, jelly and lizard folk live in a town of shells called Lull. The
   air there is thin, so take a breather from the rack by the pads, or have your lungs changed first.
+- **A shorter title screen.** Play Now, the other starts and Load a save file fit on the first screen again: only the chosen game pack shows
+  its description. The world's settings no longer push the page sideways on small phones.
 - **A proper chibi in 2D.** Looking down from above or from far off, people are now drawn about three heads tall all over, with short
   legs and arms and hair to match, where they used to be a big head on a grown-up's body. The whole figure eases into it as the
   camera tilts. The Chibi art style uses the same body from every side, and in the VN view short and tall bodies stay above the words.

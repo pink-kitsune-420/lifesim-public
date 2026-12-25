@@ -258,13 +258,13 @@
                 <label class="world-card" class:on={setting === m.id}>
                   <input type="radio" name="setting" value={m.id} checked={setting === m.id} onchange={() => pickSetting(m.id)} />
                   <strong>{m.name}</strong>
-                  <span class="world-desc">{m.description ?? ''}</span>
                 </label>
               {/each}
             </div>
           </section>
         {/each}
       </div>
+      <p class="world-desc" aria-live="polite">{settings.find((m) => m.id === setting)?.description ?? ''}</p>
       <div class="actions">
         <button
           type="button"
@@ -649,7 +649,15 @@
     display: flex;
     flex-wrap: wrap;
     gap: 0.9rem 1.1rem;
-    margin: 0.6rem 0 0.95rem;
+    margin: 0.6rem 0 0.75rem;
+  }
+  .world-desc {
+    margin: 0;
+    font-size: var(--t-sm);
+    color: var(--muted);
+  }
+  .quick .actions {
+    margin-top: 1rem;
   }
   /* As wide as the worlds in it. */
   .genre {
@@ -681,7 +689,7 @@
     border: 1px solid var(--line);
     border-radius: var(--r-md);
     background: var(--sunken);
-    padding: 0.75rem 0.9rem;
+    padding: 0.6rem 0.9rem;
     cursor: pointer;
   }
   .world-card.on {
@@ -695,15 +703,6 @@
   .world-card strong {
     display: block;
     font-size: var(--t-md);
-    margin-bottom: 0.2rem;
-  }
-  .world-card span {
-    font-size: var(--t-xs);
-    color: var(--muted);
-    margin: 0;
-  }
-  .world-card.on span {
-    color: #d6dbe4;
   }
   .secondary {
     background: var(--raised);
@@ -832,7 +831,7 @@
   .dawn {
     background: linear-gradient(180deg, var(--sky-top), var(--sky-horizon));
     color: #1d2230;
-    padding: 4.5rem 1.5rem 3rem;
+    padding: 2.5rem 1.5rem 1.75rem;
   }
   .dawn.illustrated {
     position: relative;
@@ -1233,9 +1232,6 @@
     }
     .world-card {
       padding: 0.55rem 0.65rem;
-    }
-    .world-desc {
-      display: none;
     }
     .continue {
       flex-direction: column;
