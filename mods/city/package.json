@@ -9,6 +9,7 @@
   "dependencies": {
     "@lifesim/engine": "*",
     "@lifesim/mod-factions": "*",
+    "@lifesim/mod-governments": "*",
     "@lifesim/mod-animals": "*",
     "@lifesim/mod-farming": "*",
     "@lifesim/mod-fishing": "*",

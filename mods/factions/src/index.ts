@@ -54,6 +54,7 @@ import {
   type FactionState,
   type FactionStates,
   type FactionTask,
+  type RankDef,
 } from './groups';
 import { KINDS } from './kinds';
 
@@ -64,6 +65,13 @@ const WEEK = 7 * MINUTES_PER_DAY;
 /** Days between one choosing of who leads and the next. */
 const TERM = 28;
 const SUPPER = 25;
+/** For the banners of groups people start themselves. */
+const COLOURS = [
+  { main: '#7a4f8c', trim: '#f2c14e' },
+  { main: '#2f7a78', trim: '#f4efe6' },
+  { main: '#b5563c', trim: '#f4efe6' },
+  { main: '#4a5fa8', trim: '#e8dcc6' },
+];
 const today = (game: Game) => Math.floor(game.world.time / MINUTES_PER_DAY);
 
 /** The groups you can deal with where you are: this is their place, or one of them is here. */
@@ -112,6 +120,13 @@ function news(game: Game, id: string, text: string, about: Id[], groups: Faction
   const knowers = [...new Set(groups.flatMap((f) => membersOf(game, f).map((m) => m.id)))].filter((who) => !game.world.characters[who]!.isPlayer);
   addFact(game, { id: `faction:${id}`, about, text, kind: 'event', juicy: 3 }, knowers);
 }
+
+/** The next rank, and what is missing for it. */
+const nextWhen = (next: RankDef, n: number): string => {
+  const at = next.at ?? 0;
+  const word = standingWord(at);
+  return `${next.label}, ${n >= at ? 'if you ask' : word === standingWord(n) ? 'once they think a little more of you' : `once you are ${word}`}`;
+};
 
 /** Without anyone at its head, whoever is most senior takes over. */
 function fillTheChair(game: Game): void {
@@ -424,6 +439,7 @@ export const factions: ModDefinition = {
       visible: (ctx) => votable(ctx).length > 0,
       variants: (ctx) => each(ctx, votable(ctx), (f) => `Put yourself forward to lead ${called(f)}`),
       available: choose(({ game: g, actor }, f) => {
+        if (f.vote) return f.vote.never;
         const top = ranksOf(g, f).find((r) => r.leads)!;
         const wait = TERM - (today(g) - (stateOf(g, f.id).voted ?? -TERM));
         if (wait > 0) return `They chose not long ago. Ask again in ${wait === 1 ? 'a day' : `${wait} days`}.`;
@@ -633,6 +649,7 @@ export const factions: ModDefinition = {
           kind: kind.id,
           about: `Started by ${actor.name} at ${place.name}.`,
           seat: place.id,
+          colors: COLOURS[(n - 1) % COLOURS.length]!,
           joins: 'asked',
         };
         g.emit('faction.started', { def });
@@ -683,7 +700,7 @@ export const factions: ModDefinition = {
                   ...(friends ? [{ label: 'Friends', value: friends }] : []),
                   ...(rivals ? [{ label: 'Rivals', value: rivals }] : []),
                   ...(rank ? [{ label: 'In the purse', value: money(purseOf(game, f)) }] : []),
-                  ...(rank && next ? [{ label: 'Next', value: `${next.label}, once you are ${standingWord(next.at ?? 0)}` }] : []),
+                  ...(rank && next ? [{ label: 'Next', value: nextWhen(next, n) }] : []),
                 ],
               },
             ];

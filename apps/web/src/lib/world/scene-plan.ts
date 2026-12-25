@@ -94,6 +94,8 @@ export interface ScenePlanInput {
   fixtures: readonly { type: string; x: number; z: number; w: number; d: number }[];
   /** Furniture the player owns and placed in this room. */
   owned?: readonly { id: string; slot: string; name: string; def?: { look?: { shape: string; w: number; d: number } } }[];
+  /** The colours of the groups who meet here. */
+  banners?: readonly { main: string; trim: string }[];
 }
 
 const THEME_COLORS: Partial<Record<RoomTemplateKind, Partial<PropColors>>> = {
@@ -149,7 +151,7 @@ const partsHeight = (parts: readonly PropPart[]) => parts.reduce((m, p) => Math.
 
 /** Furnish one room. Pure and deterministic: every view asks for the same plan and gets the same room. */
 export function buildScenePlan(input: ScenePlanInput): ScenePlan {
-  const { kit, place, room, bounds, flights = [], stations, fixtures, owned = [] } = input;
+  const { kit, place, room, bounds, flights = [], stations, fixtures, owned = [], banners = [] } = input;
   const portals = [
     ...input.portals.filter((p) => p.kind !== 'stairs'),
     // The way to the stairs stays clear too.
@@ -182,10 +184,10 @@ export function buildScenePlan(input: ScenePlanInput): ScenePlan {
     z: number,
     w: number,
     d: number,
-    o: Partial<Pick<PlacedProp, 'y' | 'turns' | 'solid' | 'wall' | 'stationId' | 'portalId'>> = {},
+    o: Partial<Pick<PlacedProp, 'y' | 'turns' | 'solid' | 'wall' | 'stationId' | 'portalId'>> & { flag?: PropColors['flag'] } = {},
   ): PlacedProp => {
     const turns = o.turns ?? 0;
-    const parts = turnParts(buildProp(kind, w, d, colors, seed + props.length * 131), turns);
+    const parts = turnParts(buildProp(kind, w, d, o.flag ? { ...colors, flag: o.flag } : colors, seed + props.length * 131), turns);
     const swap = turns % 2 !== 0;
     return {
       id: `${kind}:${props.length}`,
@@ -713,6 +715,21 @@ export function buildScenePlan(input: ScenePlanInput): ScenePlan {
     else if (templateKind !== 'bathroom') hang('picture', 0.72, 1.55, 0.52, [0.5, 0.45, 0.58, 0.14]);
     if (['cafe', 'bar', 'kitchen', 'store', 'library', 'hall', 'smithy'].includes(templateKind))
       for (const f of [0.28, 0.72]) add('pendant', minX + W * f, minZ + D * 0.45, 0.36, 0.36, { y: WALL_HEIGHT - 0.86, solid: false });
+    // Whoever meets here has hung something up. A hall has banners already: theirs go in place of those.
+    const plain = props.filter((p) => p.kind === 'banner');
+    banners.forEach((flag, i) => {
+      if (plain.length)
+        return plain
+          .filter((_, j) => j % banners.length === i)
+          .forEach((p) => {
+            const at = props.indexOf(p);
+            props[at] = { ...make('banner', p.x, p.z, p.w, p.d, { y: p.y, solid: false, wall: 'back', flag }), id: p.id };
+          });
+      const f = [0.5, 0.2, 0.8, 0.35, 0.65, 0.12, 0.88, 0.27, 0.73, 0.42, 0.58].find((x) => wallFree(minX + W * x, 0.5, 0.95, 1.7));
+      const picture = props.findIndex((p) => p.kind === 'picture');
+      if (f !== undefined) add('banner', minX + W * f, minZ, 0.5, 0.05, { y: 0.95, solid: false, wall: 'back', flag });
+      else if (picture >= 0) props[picture] = make('banner', props[picture]!.x, minZ, 0.5, 0.05, { y: 1, solid: false, wall: 'back', flag });
+    });
   }
 
   if (derelict && !theme.isOutdoor && !theme.bare) {

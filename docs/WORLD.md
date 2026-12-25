@@ -83,6 +83,19 @@ Wrenfield has a disease that turns people. Any other world can have it too, unde
 Wash a bite in the first hour. Medicine buys time. To work out a cure you need samples, a laboratory bench, a good head and patience, or
 the notes other people left behind. Board a place up with wood and nails before you sleep in it.
 
+## Groups, laws and votes
+
+Everyone belongs somewhere: a guild, the watch, a union, a quiz team, people in the woods. **You → Groups** shows the ones you know of and what they make of you.
+
+- **Help out** once a day at their place, or beside one of them. They think better of you, their friends hear about it, and so do their rivals.
+- Once they know you, ask to **join**. Later ask for more to do, or ask them to choose who leads and see whose hands go up.
+- Whoever leads can invite people, put them out, make peace or enemies, and spend what is in the purse.
+- **Start something of your own** at home, or anywhere people meet. It needs a name.
+
+**You → Where you live** shows what your home is part of, who runs it, and its laws. Taxes come out of your wages and pay for the rest. A curfew means what it says. You can ask for a law to be changed where they meet. Every four weeks there is a vote in most places: a week before it, put your name down with or without a promise, and shake hands wherever there are people. In Aldermere the steward is named, not chosen, so be thought well of at the High Table.
+
+**Groups carry on without you** and **Votes** in World options turn the parts you don't want off.
+
 ## With other people
 
 Friends can live in the same world as you, each in the view they like. See [hosting a world](HOSTING.md).

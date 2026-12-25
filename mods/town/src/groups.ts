@@ -15,6 +15,7 @@ export const GROUPS: FactionDef[] = [
     purse: 320,
     joins: 'asked',
     wants: 20,
+    vote: { never: 'Everyone in Harrow Bay votes for that.' },
   },
   {
     id: 'town.lifeboat',

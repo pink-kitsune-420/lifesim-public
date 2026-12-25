@@ -50,7 +50,7 @@ export function tenseHere(game: Game): Tense | null {
     return { kind, title: `Face to face with ${v.name}.`, text, with: [s!.foe], choices };
   }
   if (kind === 'law') {
-    const called = keeperOf(game).called;
+    const called = keeperOf(game, game.player.location).called;
     return { kind, title: `${called[0]!.toUpperCase()}${called.slice(1)}.`, text: `They want an answer for ${c!.what}.`, with: [], choices };
   }
   const [a, b] = [game.vars(w!.a).name, game.vars(w!.b).name];

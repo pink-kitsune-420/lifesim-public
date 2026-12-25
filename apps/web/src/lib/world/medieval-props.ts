@@ -298,9 +298,10 @@ export function buildMedieval(kind: MedievalKind, w: number, d: number, colors: 
     case 'banner':
       return [
         box(0, 1.62, 0, w + 0.16, 0.05, 0.05, OAK),
-        box(0, 0.12, 0, w, 1.5, 0.025, cloth),
-        box(0, 0, 0, w * 0.44, 0.14, 0.025, cloth),
-        box(0, 0.72, 0.018, w * 0.44, 0.42, 0.01, '#e0b64e'),
+        box(0, 0.12, 0, w, 1.5, 0.025, colors.flag?.main ?? cloth),
+        box(0, 0, 0, w * 0.44, 0.14, 0.025, colors.flag?.main ?? cloth),
+        box(0, 0.72, 0.018, w * 0.44, 0.42, 0.01, colors.flag?.trim ?? '#e0b64e'),
+        ...(colors.flag ? [box(0, 0.22, 0.018, w, 0.07, 0.01, colors.flag.trim), box(0, 1.46, 0.018, w, 0.07, 0.01, colors.flag.trim)] : []),
       ];
     case 'high-seat':
       return [

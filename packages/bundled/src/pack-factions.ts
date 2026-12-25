@@ -1,5 +1,6 @@
-// The part of a pack that lists its groups: `factions`. Plain data in, checked data out.
+// The parts of a pack that list its groups (`factions`) and who runs what (`areas`). Plain data in, checked data out.
 import type { Id, ModApi } from '@lifesim/engine';
+import { LAWS, type AreaDef } from '@lifesim/mod-governments';
 import { KINDS, type FactionDef, type FactionTask, type RankDef } from '@lifesim/mod-factions';
 
 type Raw = Record<string, unknown>;
@@ -127,4 +128,59 @@ export function registerPackFactions(api: ModApi, list: readonly FactionDef[]): 
       ...f,
       heard: (game) => (f.seat ? !!game.world.places[f.seat] : Object.keys(f.members ?? {}).some((id) => !!game.world.characters[id])),
     });
+}
+
+export function readPackAreas(
+  list: readonly Raw[],
+  ownId: (where: string, v: unknown) => string,
+  own: { districts: ReadonlySet<Id>; factions: ReadonlySet<Id>; prefix: string },
+  err: Err,
+): AreaDef[] {
+  const ids = new Set(list.map((a) => a.id));
+  return list.map((raw, i): AreaDef => {
+    const where = `areas[${i}]`;
+    const id = ownId(where, raw.id);
+    const [name, level] = [text(raw.name, 60) ?? '', text(raw.level, 40) ?? ''];
+    if (!name) err(`${where}.name`, 'is required');
+    if (!level) err(`${where}.level`, 'is required: what sort of area it is, such as "city" or "realm"');
+    const inside = text(raw.within);
+    if (inside && (inside === id || (inside.startsWith(own.prefix) && !ids.has(inside))))
+      err(`${where}.within`, `"${inside}" isn't another of this pack's areas`);
+    const districts = (Array.isArray(raw.districts) ? raw.districts : []).filter((d): d is string => typeof d === 'string');
+    for (const d of districts)
+      if (d.startsWith(own.prefix) && !own.districts.has(d)) err(`${where}.districts`, `"${d}" isn't one of this pack's districts`);
+    const government = text(raw.government);
+    if (government?.startsWith(own.prefix) && !own.factions.has(government))
+      err(`${where}.government`, `"${government}" isn't one of this pack's factions`);
+    const laws: Record<Id, Id> = {};
+    for (const [law, choice] of Object.entries(isObj(raw.laws) ? raw.laws : {})) {
+      const def = LAWS.find((l) => l.id === law);
+      if (typeof choice !== 'string') err(`${where}.laws`, `"${law}" needs one of its choices`);
+      else if (def && !def.choices.some((c) => c.id === choice))
+        err(`${where}.laws`, `"${law}" must be one of ${def.choices.map((c) => c.id).join(', ')}`);
+      else laws[law] = choice;
+    }
+    if (raw.chosen !== undefined && raw.chosen !== 'vote' && raw.chosen !== 'named') err(`${where}.chosen`, 'must be "vote" or "named"');
+    const keeps = (Array.isArray(raw.keeps) ? raw.keeps : []).filter((k): k is string => typeof k === 'string');
+    return {
+      id,
+      name,
+      level,
+      about: text(raw.about, 400) ?? '',
+      ...(inside ? { within: inside } : {}),
+      ...(districts.length ? { districts } : {}),
+      ...(government ? { government } : {}),
+      ...(text(raw.ruler, 120) ? { ruler: text(raw.ruler, 120)! } : {}),
+      ...(text(raw.silent, 300) ? { silent: text(raw.silent, 300)! } : {}),
+      ...(raw.chosen === 'vote' || raw.chosen === 'named' ? { chosen: raw.chosen } : {}),
+      ...(num(raw.votes, 1, 365) ? { votes: Math.round(num(raw.votes, 1, 365)!) } : {}),
+      laws,
+      ...(keeps.length ? { keeps } : {}),
+    };
+  });
+}
+export function registerPackAreas(api: ModApi, list: readonly AreaDef[]): void {
+  // Not in somebody else's world, where nobody could be in them.
+  const near = (a: AreaDef): boolean => !!a.districts?.length || list.some((x) => x.within === a.id && near(x));
+  for (const a of list) if (near(a)) api.registry<AreaDef>('areas').add(a);
 }

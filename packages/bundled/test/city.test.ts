@@ -37,6 +37,7 @@ describe('bundled mods', () => {
       'farming',
       'firearms',
       'fishing',
+      'governments',
       'health',
       'home',
       'infection',

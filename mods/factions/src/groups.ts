@@ -70,6 +70,8 @@ export interface FactionDef {
   /** `asked`: those they think well enough of (`wants`). A string says why nobody can. */
   joins?: 'open' | 'asked' | { never: string };
   wants?: number;
+  /** Its members don’t choose who leads it: who does. */
+  vote?: { never: string };
   tasks?: readonly FactionTask[];
   /** Nobody hears of it until they are told or meet it. */
   secret?: boolean;

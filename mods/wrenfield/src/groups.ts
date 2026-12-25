@@ -19,6 +19,7 @@ export const GROUPS: FactionDef[] = [
     toward: { 'wrenfield.watch': 75 },
     purse: 30,
     joins: 'open',
+    vote: { never: 'Everyone on the Row has a say in that.' },
     tasks: [
       {
         id: 'pot',

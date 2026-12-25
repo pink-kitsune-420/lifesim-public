@@ -599,6 +599,31 @@ export function draftWorldPackOffline(prompt: string): { pack: Record<string, un
         joins: 'open',
       },
     ],
+    areas: [
+      {
+        id: `${pid}.place`,
+        name: worldName,
+        level: isSciFi ? 'station' : 'town',
+        about: `${d1.name}, ${d2.name}, and everything that has to be agreed between them.`,
+        within: `${pid}.beyond`,
+        districts: [d1.id, d2.id],
+        government: `${pid}.traders`,
+        chosen: 'vote',
+        votes: 15,
+        laws: { tax: 'fair', works: 'some' },
+      },
+      {
+        id: `${pid}.beyond`,
+        name: isSciFi ? 'The Outer Charter' : isFantasy ? 'The Lantern March' : 'The county',
+        level: isSciFi ? 'sector' : isFantasy ? 'realm' : 'county',
+        about: 'Further than most people here have ever had a reason to go.',
+        ruler: isSciFi
+          ? 'a charter board, eleven days away by relay'
+          : isFantasy
+            ? 'a margrave who writes twice a year'
+            : 'a board that meets on alternate Thursdays',
+      },
+    ],
     garments: [],
     equipment: [],
     furniture: [],

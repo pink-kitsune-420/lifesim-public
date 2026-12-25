@@ -20,9 +20,19 @@ export interface Keeper {
   holds?: string;
   /** How much dearer or cheaper it is to settle things here; 1 if left out. */
   fines?: number;
+  /** Whether they come here. Everywhere, without this. */
+  serves?(game: Game, place: Id): boolean;
+}
+/** Something that decides how hard people are dealt with at a place: 1 is usual, 2 is twice as hard. */
+export interface Justice {
+  id: Id;
+  scale(game: Game, place: Id, it: { armed: boolean }): number;
 }
 const ANYWHERE: Keeper = { id: 'keepers', called: 'two officers', holds: 'a small room with a drain in the floor' };
-export const keeperOf = (game: Game): Keeper => game.content.customRegistry<Keeper>('keepers')?.all()[0] ?? ANYWHERE;
+export const keeperOf = (game: Game, place?: Id): Keeper => {
+  const all = game.content.customRegistry<Keeper>('keepers')?.all() ?? [];
+  return all.find((k) => k.serves && place && k.serves(game, place)) ?? all.find((k) => !k.serves) ?? ANYWHERE;
+};
 
 /** What you have to answer for. */
 export interface Charge {
@@ -128,15 +138,31 @@ export function afterQuarrel(game: Game, bout: Bout, winner: Side | null, ending
   });
 }
 
-function charge(game: Game, who: Id, bout: Bout, it: { dead: boolean; armed: boolean; out: boolean; seen: boolean; shots: boolean }): void {
-  const keeper = keeperOf(game);
-  const hurt = Math.max(0, 100 - bloodOf(game, bout.foe));
+/** Something else to answer for than a fight: `caught` when they have you already. */
+export function layCharge(game: Game, who: Id, it: { what: string; fine: number; hours: number }, how?: string): void {
   const before = chargeOf(game, who);
-  const fine = (it.dead ? 1500 : (it.shots ? 600 : it.armed ? 140 : 40) + (it.out ? 60 : 0) + hurt * 4) * (keeper.fines ?? 1) + (before?.fine ?? 0);
+  if (before?.caught) return;
+  setCharge(game, who, {
+    what: it.what,
+    fine: it.fine + (before?.fine ?? 0),
+    hours: it.hours + (before?.hours ?? 0),
+    at: game.world.time,
+    caught: false,
+  });
+  if (how) caught(game, who, how);
+}
+
+function charge(game: Game, who: Id, bout: Bout, it: { dead: boolean; armed: boolean; out: boolean; seen: boolean; shots: boolean }): void {
+  const keeper = keeperOf(game, bout.place);
+  const hurt = Math.max(0, 100 - bloodOf(game, bout.foe));
+  const hard = (game.content.customRegistry<Justice>('justice')?.all() ?? []).reduce((n, j) => n * j.scale(game, bout.place, it), 1);
+  const before = chargeOf(game, who);
+  const fine =
+    (it.dead ? 1500 : (it.shots ? 600 : it.armed ? 140 : 40) + (it.out ? 60 : 0) + hurt * 4) * (keeper.fines ?? 1) * hard + (before?.fine ?? 0);
   const next: Charge = {
     what: it.dead ? 'a killing' : it.shots ? 'shooting at someone' : it.armed ? 'drawing a weapon on someone' : 'a beating',
     fine: Math.round(fine / 5) * 5,
-    hours: Math.min(240, (it.dead ? 168 : it.shots ? 96 : it.armed ? 24 : 8) + (before?.hours ?? 0)),
+    hours: Math.min(240, Math.round((it.dead ? 168 : it.shots ? 96 : it.armed ? 24 : 8) * hard) + (before?.hours ?? 0)),
     at: game.world.time,
     caught: false,
   };
@@ -149,7 +175,7 @@ function charge(game: Game, who: Id, bout: Bout, it: { dead: boolean; armed: boo
 function caught(game: Game, who: Id, how: string): void {
   const c = chargeOf(game, who);
   if (!c || c.caught) return;
-  const keeper = keeperOf(game);
+  const keeper = keeperOf(game, game.char(who).location);
   setCharge(game, who, { ...c, caught: true, at: game.world.time });
   game.narrate(`${how} Before long you are looking at ${keeper.called}, who want to talk about ${c.what}.`, 'warn');
   game.interrupt(`${cap(keeper.called)} want a word with you.`);
@@ -175,7 +201,7 @@ export function payFine(game: Game, who: Id): void {
 export function serveTime(game: Game, who: Id): void {
   const c = chargeOf(game, who);
   if (!c) return;
-  const keeper = keeperOf(game);
+  const keeper = keeperOf(game, game.char(who).location);
   setCharge(game, who, null);
   if (keeper.cell && game.world.places[keeper.cell] && game.char(who).location !== keeper.cell) game.emit('move', { who, to: keeper.cell });
   if (keeper.cell && keeper.cellRoom && who === game.player.id && game.player.location === keeper.cell) enterRoom(game, keeper.cell, keeper.cellRoom);

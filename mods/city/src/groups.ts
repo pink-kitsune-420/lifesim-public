@@ -3,6 +3,26 @@ import type { FactionDef } from '@lifesim/mod-factions';
 
 export const GROUPS: FactionDef[] = [
   {
+    id: 'city.council',
+    name: 'Linden City Council',
+    called: 'the city council',
+    kind: 'council',
+    about: 'It meets upstairs at the library, because the town hall roof is still being discussed.',
+    colors: { main: '#2f5a4f', trim: '#e3c878' },
+    seat: 'oldtown.library',
+    members: { viktor: 'chair', tom: 'councillor' },
+    ranks: [
+      { id: 'member', label: 'Volunteer' },
+      { id: 'councillor', label: 'Councillor', at: 45, admits: true },
+      { id: 'chair', label: 'Leader of the council', at: 65, leads: true, pay: 40 },
+    ],
+    toward: { 'city.linden-street': -10, 'city.halden': 35 },
+    purse: 900,
+    joins: 'asked',
+    wants: 15,
+    vote: { never: 'The whole city votes for that.' },
+  },
+  {
     id: 'city.linden-street',
     name: 'The Linden Street Residents',
     called: 'the Linden Street residents',

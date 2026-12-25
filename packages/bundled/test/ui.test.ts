@@ -11,7 +11,7 @@ const ids = (g: Game, slot: string, subject?: string) => g.panels(slot, { viewer
 describe('mod panels in UI slots', () => {
   it('the city fills the pause screen: Me (home, getting around, clothes, looks), Goals, Money, Jobs, and notes (T-1406)', () => {
     const g = start();
-    expect(ids(g, SLOTS.me)).toEqual(['home.home', 'transport.rides', 'style.wearing', 'crafting.you', 'style.looks']);
+    expect(ids(g, SLOTS.me)).toEqual(['home.home', 'transport.rides', 'style.wearing', 'governments.here', 'crafting.you', 'style.looks']);
     expect(ids(g, SLOTS.goals)).toEqual(['aspirations.goals', 'aspirations.choose']);
     // The current and savings accounts and their statement are available from day one.
     expect(ids(g, SLOTS.money)).toEqual(['city.rent', 'bank.money', 'bank.budget', 'bank.statement', 'bank.credit']);

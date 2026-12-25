@@ -13,6 +13,8 @@ import {
   pay,
 } from '@lifesim/mod-core-life';
 import type { FactionDef } from '@lifesim/mod-factions';
+import type { AreaDef } from '@lifesim/mod-governments';
+import { AREAS } from './areas';
 import { GROUPS } from './groups';
 import { AXES, initialAgendas, moveIn, moveOut, type WantDef } from '@lifesim/mod-social';
 import type { JobDef, PayrollRule } from '@lifesim/mod-work';
@@ -283,6 +285,7 @@ export const city: ModDefinition = {
   requires: { 'core-life': '^0.3.0', social: '^0.2.0', work: '^0.1.0', home: '^0.1.0' },
   optional: {
     factions: '^0.1.0',
+    governments: '^0.1.0',
     animals: '^0.1.0',
     farming: '^0.1.0',
     fishing: '^0.1.0',
@@ -298,6 +301,7 @@ export const city: ModDefinition = {
     // Each player has their own (see seats.ts).
     api.personal('rent', 'evictionNotice', 'flatmate', 'flatmateAd');
     if (api.isLoaded('factions')) for (const f of GROUPS) api.registry<FactionDef>('factions').add(f);
+    if (api.isLoaded('governments')) for (const a of AREAS) api.registry<AreaDef>('areas').add(a);
     if (api.isLoaded('animals')) {
       const seeds = api.registry<AnimalSeed>('animal-seeds');
       seeds.add({ id: 'city.pepper', kind: 'dog', name: 'Pepper', coat: 'brown', home: 'riverside.homes', owner: 'greta', withOwner: true });

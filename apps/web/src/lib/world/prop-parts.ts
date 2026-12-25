@@ -133,6 +133,8 @@ export interface PropColors {
   room?: string;
   /** Somebody has been through it: next to nothing left on the shelves. */
   picked?: boolean;
+  /** Whose banner it is. */
+  flag?: { main: string; trim: string };
 }
 
 export const DEFAULT_PROP_COLORS: PropColors = {

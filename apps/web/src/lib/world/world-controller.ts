@@ -21,6 +21,7 @@ import {
   riddenBy,
   type Surface,
   roomsOfPlace,
+  factionsOf,
   setWorldPosition,
   settleStreet,
   spotsOfRoom,
@@ -359,6 +360,12 @@ function spaceOf(room: RoomDef, fpRoom?: FloorplanRoom): GarmentSpace {
 const reserved = (space: GarmentSpace): WorldAABB[] =>
   roomObstacles(space).map((o) => ({ minX: o.x - o.w / 2, maxX: o.x + o.w / 2, minZ: o.z - o.d / 2, maxZ: o.z + o.d / 2, heightM: o.height }));
 
+/** Groups hang their colours in the first room of the place where they meet, unless they would rather nobody knew. */
+export const bannersIn = (game: Game, place: Place, room: RoomDef): { main: string; trim: string }[] =>
+  roomsOfPlace(place)[0]?.id === room.id
+    ? factionsOf(game).flatMap((f) => (f.seat === place.id && f.colors && !f.secret && f.kind !== 'crew' ? [f.colors] : []))
+    : [];
+
 /** Project a RoomDef + FloorplanRoom into a bounded walkable meter-space InteriorZone. */
 export function buildInteriorZone(
   place: Place,
@@ -367,6 +374,8 @@ export function buildInteriorZone(
   owned: readonly { id: string; slot: string; name: string }[] = [],
   /** What the world is built from, when that isn't a modern town. */
   kit?: WorldKitId | null,
+  /** The colours of the groups who meet here. */
+  banners: readonly { main: string; trim: string }[] = [],
 ): InteriorZone {
   const spots = spotsOfRoom(room);
   const laid = spaceOf(room, fpRoom);
@@ -508,7 +517,7 @@ export function buildInteriorZone(
     clampPosition,
   };
   const stations = buildRoomActivityStations(place, room, base, kit);
-  const plan = buildScenePlan({ kit, place, room, bounds: inner, portals, flights, stations, fixtures: space.furniture, owned });
+  const plan = buildScenePlan({ kit, place, room, bounds: inner, portals, flights, stations, fixtures: space.furniture, owned, banners });
   // From here on only what is really there is in the way.
   colliders.splice(0, colliders.length, ...plan.colliders);
   return { ...base, stations, plan };
@@ -1598,9 +1607,10 @@ export class WorldController {
     const roomChanged = !this.zone || this.zone.zoneId !== `${place.id}:${room.id}`;
     // Called every frame, so only rebuild when the room or its furniture changed.
     const owned = roomFurniture(this.game, place.id).filter((f) => f.roomId === room.id);
-    const key = `${place.id}:${room.id}:${room.kind}:${place.name}:${owned.map((f) => f.id).join(',')}`;
+    const banners = bannersIn(this.game, place, room);
+    const key = `${place.id}:${room.id}:${room.kind}:${place.name}:${owned.map((f) => f.id).join(',')}:${banners.map((b) => b.main).join(',')}`;
     if (key !== this.zoneKey) {
-      this.zone = buildInteriorZone(place, room, fpRoom, owned, worldKitOf(this.game.world)?.id);
+      this.zone = buildInteriorZone(place, room, fpRoom, owned, worldKitOf(this.game.world)?.id, banners);
       this.zoneKey = key;
       this.bare = null;
     }
@@ -2088,7 +2098,7 @@ export class WorldController {
         const room = fp?.rooms.find((r) => r.room.id === flight.to);
         if (!place || !room) return [];
         const owned = furniture.filter((f) => f.roomId === flight.to);
-        const zone = buildInteriorZone(place, room.room, room, owned, worldKitOf(this.game.world)?.id);
+        const zone = buildInteriorZone(place, room.room, room, owned, worldKitOf(this.game.world)?.id, bannersIn(this.game, place, room.room));
         const back = zone.flights.find((f) => f.to === this.zone.room.id);
         return back ? [{ zone, flight, back, at: shiftBetween(flight, back) }] : [];
       });

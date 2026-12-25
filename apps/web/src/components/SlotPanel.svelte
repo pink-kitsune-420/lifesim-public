@@ -512,6 +512,10 @@
 </section>
 
 <style>
+  /* A new heading after a list of rows starts something else. */
+  .rows + .text:has(> strong) {
+    margin-top: 0.9rem;
+  }
   .leave {
     flex: none;
     display: flex;

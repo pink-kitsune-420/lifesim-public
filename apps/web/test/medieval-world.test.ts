@@ -101,3 +101,17 @@ describe('a medieval world', () => {
     expect(wallMarks(ROOM_THEME_PRESETS.living, 0, 5, 2.75)).toEqual([]);
   });
 });
+
+it('hangs up the colours of whoever meets there, and changes nothing else', () => {
+  const place = game.world.places['castle.hall']!;
+  const room = roomsOfPlace(place)[0]!;
+  const flag = { main: '#123456', trim: '#fedcba' };
+  for (const kit of ['medieval', undefined] as const) {
+    const before = buildInteriorZone(place, room, undefined, [], kit).plan!;
+    const after = buildInteriorZone(place, room, undefined, [], kit, [flag]).plan!;
+    const mine = after.props.filter((p) => p.parts.some((q) => JSON.stringify(q).includes(flag.main)));
+    expect(mine.length).toBeGreaterThan(0);
+    expect(mine.every((p) => p.kind === 'banner' && !p.solid)).toBe(true);
+    expect(after.colliders).toEqual(before.colliders);
+  }
+});

@@ -15,7 +15,7 @@ it('credits the final half hour of a six-hour shift proportionately', () => {
 });
 for (const [setting, scenario, job, hour, rate] of [
   ['city', 'city.new-in-town', 'city.barista', 18, 0.1],
-  ['town', 'town.cottage', 'town.porter', 17, 0.08],
+  ['town', 'town.cottage', 'town.porter', 17, 0.1],
 ] as const)
   it(`${setting} deposits net wages at the local payday and keeps the itemised slip`, () => {
     const c = loadMods(BUNDLED_MODS, modsForSetting(BUNDLED_MODS, setting, DEFAULT_MODS)).content;

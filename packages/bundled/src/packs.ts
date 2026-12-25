@@ -31,8 +31,9 @@ import { boardFromPack, startBoard, type ChessSet, type BoardPack, type BoardRul
 
 import { readScene, registerScene, type ScenePack } from './pack-scenes';
 import { readPackCatalog, registerPackCatalog, type PackCatalog } from './pack-catalog';
-import { readPackFactions, registerPackFactions } from './pack-factions';
+import { readPackAreas, readPackFactions, registerPackAreas, registerPackFactions } from './pack-factions';
 import type { FactionDef } from '@lifesim/mod-factions';
+import type { AreaDef } from '@lifesim/mod-governments';
 import { readPackMaking, registerPackMaking, type PackMaking } from './pack-making';
 import { GRAVE_FEVER, turnedFlags } from '@lifesim/mod-infection';
 export const PACK_FORMAT = 'lifesim-pack';
@@ -95,6 +96,8 @@ export interface Pack {
   making: PackMaking;
   /** Groups people belong to. */
   factions: FactionDef[];
+  /** Who runs what: the town, what it is part of, and what that is part of. */
+  areas: AreaDef[];
   /** Grave fever is about from the first day (see the infection mod). */
   outbreak: boolean;
 }
@@ -552,6 +555,13 @@ export function packToMod(json: unknown, settings: readonly string[] = []): Pack
     err,
   );
   if (factions.length) requires.factions ??= '^0.1.0';
+  const areas = readPackAreas(
+    list(json.areas, 'areas', err),
+    ownId,
+    { prefix, districts: new Set(districts.map((d) => d.id)), factions: new Set(factions.map((f) => f.id)) },
+    err,
+  );
+  if (areas.length) requires.governments ??= '^0.1.0';
   if (json.outbreak !== undefined && typeof json.outbreak !== 'boolean') err('outbreak', 'must be true or false');
   const outbreak = json.outbreak === true;
   if (people.some((p) => p.lost !== undefined) && !outbreak) err('people', '"lost" needs "outbreak": true');
@@ -585,6 +595,7 @@ export function packToMod(json: unknown, settings: readonly string[] = []): Pack
     catalog,
     making,
     factions,
+    areas,
     outbreak,
   };
   return { ok: true, pack, mod: modOf(pack) };
@@ -663,6 +674,7 @@ function modOf(pack: Pack): ModDefinition {
       registerPackCatalog(api, pack.catalog);
       registerPackMaking(api, pack.making);
       registerPackFactions(api, pack.factions);
+      registerPackAreas(api, pack.areas);
       for (const entry of pack.lore) api.registry<LoreEntry>('lore').add(entry);
       for (const [id, lines] of Object.entries(pack.texts)) api.text(id, lines);
       if (pack.jobs.length) {

@@ -1,6 +1,8 @@
 // Harrow Bay (T-704): a second setting, built only from mods. A fishing harbour with six residents, three jobs and
 // a cottage. It uses the same actions as Linden City through place tags; the engine knows nothing about either.
 import type { FactionDef } from '@lifesim/mod-factions';
+import type { AreaDef } from '@lifesim/mod-governments';
+import { AREAS } from './areas';
 import { GROUPS } from './groups';
 import {
   hm,
@@ -228,13 +230,14 @@ export const town: ModDefinition = {
   ],
   description: 'A small fishing harbour: three parts of town, eleven places, six residents, three jobs and a cottage by the boats.',
   requires: { 'core-life': '^0.3.0', social: '^0.2.0', work: '^0.1.0' },
-  optional: { factions: '^0.1.0', bank: '^0.1.0', weather: '^0.2.0', transport: '^0.1.0', scenes: '^0.1.0' },
+  optional: { factions: '^0.1.0', governments: '^0.1.0', bank: '^0.1.0', weather: '^0.2.0', transport: '^0.1.0', scenes: '^0.1.0' },
   // Two settings define the same skills and shop items; pick one world at a time.
   conflicts: ['city'],
   tags: ['setting', 'modern', 'small-town', 'coastal'],
   setup(api) {
     if (api.isLoaded('scenes')) api.registry<ArtBible>('art-bibles').add(ART_BIBLE);
     if (api.isLoaded('factions')) for (const f of GROUPS) api.registry<FactionDef>('factions').add(f);
+    if (api.isLoaded('governments')) for (const a of AREAS) api.registry<AreaDef>('areas').add(a);
     for (const s of SKILLS)
       api.stat({ id: s.id, label: s.label, kind: 'skill', skill: { category: 'Professional' }, min: 0, max: 100, initial: 0, format: 'level' });
     for (const item of ITEMS) api.item(item);
@@ -254,7 +257,7 @@ export const town: ModDefinition = {
       'The lighthouse beam sweeps the water. Stars everywhere.',
       'The harbour lights glitter far below. The wind has dropped.',
     ]);
-    api.registry<PayrollRule>('payroll').add({ id: 'weekly', weekday: 4, hour: 17, allowance: 100, rate: 0.08 });
+    api.registry<PayrollRule>('payroll').add({ id: 'weekly', weekday: 4, hour: 17, allowance: 100, rate: 0.1 });
     const jobs = api.registry<JobDef>('jobs');
     for (const job of JOBS) jobs.add(job);
     const wants = api.registry<WantDef>('agendas');

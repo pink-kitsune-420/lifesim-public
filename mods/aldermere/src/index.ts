@@ -2,6 +2,8 @@
 // village beside it. It uses the same actions as the modern settings through place tags, says a few of them in older
 // words, and leaves out the mods that belong to another century.
 import type { FactionDef } from '@lifesim/mod-factions';
+import type { AreaDef } from '@lifesim/mod-governments';
+import { AREAS } from './areas';
 import { GROUPS } from './groups';
 import {
   hm,
@@ -246,6 +248,7 @@ export const aldermere: ModDefinition = {
   requires: { 'core-life': '^0.3.2', social: '^0.2.0', work: '^0.1.0' },
   optional: {
     factions: '^0.1.0',
+    governments: '^0.1.0',
     animals: '^0.1.0',
     farming: '^0.1.0',
     combat: '^0.2.0',
@@ -260,6 +263,7 @@ export const aldermere: ModDefinition = {
   setup(api) {
     if (api.isLoaded('scenes')) api.registry<ArtBible>('art-bibles').add(ART_BIBLE);
     if (api.isLoaded('factions')) for (const f of GROUPS) api.registry<FactionDef>('factions').add(f);
+    if (api.isLoaded('governments')) for (const a of AREAS) api.registry<AreaDef>('areas').add(a);
     if (api.isLoaded('combat')) {
       for (const p of SPARRING) api.registry<SparringPartner>('sparring-partners').add(p);
       for (const f of OUTLAWS) api.registry<Foe>('foes').add(f);

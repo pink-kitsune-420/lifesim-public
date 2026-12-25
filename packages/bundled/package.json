@@ -26,6 +26,7 @@
     "@lifesim/mod-phone": "*",
     "@lifesim/mod-portraits": "*",
     "@lifesim/mod-factions": "*",
+    "@lifesim/mod-governments": "*",
     "@lifesim/mod-scavenging": "*",
     "@lifesim/mod-scenes": "*",
     "@lifesim/mod-social": "*",

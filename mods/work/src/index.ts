@@ -145,6 +145,13 @@ export interface PayrollRule {
   allowance: number;
   rate: number;
 }
+/** Someone who sets what is taken from wages here, and gets it. Without one, the setting's payroll rule stands. */
+export interface WageTax {
+  id: string;
+  /** The share taken for someone's work at a place, or null to leave it alone. */
+  rate(game: Game, who: Id, place: Id): number | null;
+  taken?(game: Game, who: Id, place: Id, amount: number): void;
+}
 const standardPay: PayrollRule = { id: 'weekly', weekday: 4, hour: 18, allowance: 0, rate: 0 };
 const payrollRule = (game: Game) => game.content.customRegistry<PayrollRule>('payroll')?.get('weekly') ?? standardPay;
 interface Payslip {
@@ -160,7 +167,11 @@ const slipsOf = (game: Game, who: Id) => (game.char(who).flags.payslips ?? []) a
 function settlePay(game: Game, who: Id, st: JobState, note: string): number {
   if (st.owed <= 0) return 0;
   const rule = payrollRule(game);
-  const deduction = Math.round(Math.max(0, st.owed - rule.allowance) * rule.rate * 100) / 100;
+  const at = jobsRegistry(game).get(st.id)?.placeId;
+  const tax = at ? (game.content.customRegistry<WageTax>('wage-taxes')?.all() ?? []).find((t) => t.rate(game, who, at) !== null) : undefined;
+  const rate = at ? (tax?.rate(game, who, at) ?? rule.rate) : rule.rate;
+  const deduction = Math.round(Math.max(0, st.owed - rule.allowance) * rate * 100) / 100;
+  if (at && deduction) tax?.taken?.(game, who, at, deduction);
   const net = Math.round((st.owed - deduction) * 100) / 100;
   const workplace = employer(game, st.id);
   pay(game, who, net, { with: workplace, category: 'wages', note });
@@ -228,6 +239,7 @@ export const work: ModDefinition = {
       'You yawned through the whole thing. It did not go unnoticed.',
     ]);
     api.defineRegistry<PayrollRule>('payroll');
+    api.defineRegistry<WageTax>('wage-taxes');
     api.panel({
       id: 'work.payslips',
       slot: SLOTS.money,

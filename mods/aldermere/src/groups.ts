@@ -3,6 +3,26 @@ import type { FactionDef } from '@lifesim/mod-factions';
 
 export const GROUPS: FactionDef[] = [
   {
+    id: 'aldermere.table',
+    name: 'The High Table',
+    called: 'the High Table',
+    kind: 'council',
+    about: 'Lady Isolde has been at court for three winters. Until she is back, whoever sits here in her place answers for Aldermere.',
+    colors: { main: '#3b3f6b', trim: '#d9b45c' },
+    seat: 'castle.hall',
+    members: { edda: 'steward', maud: 'elder', piers: 'clerk' },
+    ranks: [
+      { id: 'clerk', label: 'Clerk' },
+      { id: 'elder', label: 'Elder', at: 45, admits: true },
+      { id: 'steward', label: 'Steward of Aldermere', at: 75, leads: true, pay: 25 },
+    ],
+    toward: { 'aldermere.guard': 80, 'aldermere.guild': 30, 'aldermere.crake': -60 },
+    purse: 420,
+    joins: 'asked',
+    wants: 30,
+    vote: { never: 'That is for Lady Isolde to say.' },
+  },
+  {
     id: 'aldermere.guard',
     name: 'The Castle Guard',
     called: 'the castle guard',

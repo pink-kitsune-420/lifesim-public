@@ -50,6 +50,14 @@ Each mod also carries its own semver in its definition; breaking data changes sh
   everyone they belong with. People know who they are with, and the AI does too. **Groups** in You shows where you stand, and
   **Groups carry on without you** in World options decides whether they quarrel and change by themselves. Packs can bring groups
   (`factions`), and worlds made in World Forge have their own.
+- **Governments, laws and votes.** Every world is part of something bigger now: Linden City is in a county, in a state, in a
+  country; Aldermere is a manor in a shire in a realm; and on Kestrel Row nobody further out has answered since the second week.
+  A government is a group in charge of an area, with a purse. Six laws do something: taxes come out of wages and pay for the
+  rest, help for people with nothing, streets and lamps, how hard fines and cells are, weapons, and a curfew. You can ask for a
+  law to be changed. Every four weeks people vote where it is theirs to choose: whoever holds it, a rival with a promise, and
+  you, if you put your name down and shake some hands. What the winner promised becomes law. Aldermere's steward is named
+  instead. Laws please some groups and annoy others, and a purse can run dry. **Where you live** in You shows all of it, and
+  **Votes** in World options turns them off. Packs can bring areas (`areas`), and World Forge makes them.
 - **Wrenfield**, a new world: a small town eleven weeks after an outbreak. Eight people live on one walled street, with a gate at each
   end and beans growing in old bathtubs. The town outside is empty except for those who turned. Eat from the common stores and bring
   back what you find, keep people going, look for the notes that lead to a cure, and be in by dark. Ruined streets, dead cars, boarded

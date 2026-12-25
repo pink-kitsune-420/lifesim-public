@@ -35,6 +35,7 @@ import { combat } from '@lifesim/mod-combat';
 import { firearms } from '@lifesim/mod-firearms';
 import { crafting } from '@lifesim/mod-crafting';
 import { factions } from '@lifesim/mod-factions';
+import { governments } from '@lifesim/mod-governments';
 import { scavenging } from '@lifesim/mod-scavenging';
 import { infection } from '@lifesim/mod-infection';
 import { magic } from '@lifesim/mod-magic';
@@ -71,6 +72,7 @@ export const BUNDLED_MODS: ModDefinition[] = [
   crafting,
   scavenging,
   factions,
+  governments,
   infection,
   magic,
   city,
@@ -99,6 +101,7 @@ export const DEFAULT_MODS = [
   'crafting',
   'scavenging',
   'factions',
+  'governments',
   'infection',
   'magic',
   'story',
@@ -264,6 +267,8 @@ export {
   type Stroke,
 } from '@lifesim/mod-combat';
 export { blastersAllowed, gunsAllowed } from '@lifesim/mod-firearms';
+export { factionsOf, groupsWith, leaderOf, membersOf, rankOf, standingOf } from '@lifesim/mod-factions';
+export { areasAt, headOf, lawAt } from '@lifesim/mod-governments';
 export { doomed, inDanger, outbreak } from '@lifesim/mod-infection';
 export { cursesOn, focusOf, spellHere, lessonsHere, rarityOf as magicRarity, spellsOf, themeOf as magicThemeOf } from '@lifesim/mod-magic';
 export { activeStory, storylets } from '@lifesim/mod-story';

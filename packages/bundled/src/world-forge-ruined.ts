@@ -29,6 +29,7 @@ export function ruin(pack: Raw, world: { id: string; name: string }): void {
     scavenging: '^0.1.0',
     crafting: '^0.1.0',
     factions: '^0.1.0',
+    governments: '^0.1.0',
   };
   pack.conflicts = ['phone', 'internet', 'bank', 'transport'];
   pack.currencies = [
@@ -264,6 +265,28 @@ export function ruin(pack: Raw, world: { id: string; name: string }): void {
           says: 'Dunya writes it down, looks at the page, and underlines it.',
         },
       ],
+    },
+  ];
+  const districts = pack.districts as { id: string }[];
+  pack.areas = [
+    {
+      id: id('wall'),
+      name: 'Inside the wall',
+      level: 'street',
+      about: 'One street, a gate, and whatever everyone agreed at supper.',
+      within: id('outside'),
+      districts: [districts[0]!.id],
+      government: id('fold'),
+      chosen: 'vote',
+      votes: 18,
+      laws: { tax: 'none', works: 'none', relief: 'bread' },
+    },
+    {
+      id: id('outside'),
+      name: 'Outside',
+      level: 'nobody’s',
+      districts: districts.slice(1).map((d) => d.id),
+      silent: 'Nobody has answered since the second week.',
     },
   ];
   // One thing everyone here learns to make, to show how a pack adds its own.
