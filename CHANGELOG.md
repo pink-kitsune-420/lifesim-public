@@ -27,6 +27,9 @@ Each mod also carries its own semver in its definition; breaking data changes sh
 - **A realistic style that looks real.** In the Studio, hair, noses and chins now throw shadows, under light that no longer washes them
   out. Skin has blood under it, brows are made of single hairs, and eyes sit in the shade of their lids with a glint in them. The
   realistic style also stops giving people anime faces, which it did to most of them.
+  Hair is made of single strands that catch the light along their length and fray at the ends, and a buzz cut is stubble.
+- **Tidier hair and ears.** Parted hair and curtain bangs cover the bare patch at the front of the parting, in every 3D style.
+  The outlines of ears and cheeks are whole lines instead of dashes.
 - **Changed bodies.** Second Skin, a clinic on Farlight Station, fits built arms and legs in matt black, chrome or pale shell, and
   grows ears and tails, gills and wings that work. A built limb replaces one lost in a fight, and the hand or foot counts again.
   Everything can be put back. Characters with an android's body run on a **Charge** instead of Food, and plug in at home, a café or

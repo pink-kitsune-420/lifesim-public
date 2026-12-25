@@ -65,7 +65,7 @@ export const INK_PART_CAVITY = 61;
  * flat shape with one or two drawn inner lines instead of every crease of the 3D ear.
  */
 export const INK_PART_EAR = 60;
-const INK_PART_HEAD = 3;
+export const INK_PART_HEAD = 3;
 
 /**
  * Feature windows a mesh keeps quiet in the line pass (a painted face): bind position → canvas UV, eye centres

@@ -1,6 +1,14 @@
 import * as THREE from 'three';
 import { FLAT_ANIME_UNIFORMS } from './flat-anime-uniforms';
-import { createInkIdMaterial, INK_PART_CAVITY, INK_PART_EAR, INK_PART_QUIET, INK_PART_QUIET_MOUTH, isTextureCutOverlay } from './ink-lines';
+import {
+  createInkIdMaterial,
+  INK_PART_CAVITY,
+  INK_PART_EAR,
+  INK_PART_HEAD,
+  INK_PART_QUIET,
+  INK_PART_QUIET_MOUTH,
+  isTextureCutOverlay,
+} from './ink-lines';
 
 export interface FlatAnimeLineartOptions {
   inkColor: THREE.Color;
@@ -18,6 +26,11 @@ export interface FlatAnimeLineartOptions {
   /** Optional monotonic scene/pose/rig version allowing exact part-ID target reuse on held stepped frames. */
   idCacheVersion?: number;
 }
+
+/** How far (m) one part of the head has to stand in front of the next for a line between them. */
+const HEAD_STEP = '0.03';
+/** The same for the ear, which lies close to the head. */
+const EAR_STEP = '0.004';
 
 const POST_VERTEX_SHADER = /* glsl */ `
 varying vec2 vUv;
@@ -41,7 +54,6 @@ uniform float uGapEps;
 uniform float uGapFold;
 uniform float uWorldPerPx;
 uniform float uMouthLowerInk;
-uniform float uEarFold;
 /** Share of the line that came from an open mouth's lip line (it takes the lip ink colour). */
 float gMouthInk = 0.0;
 
@@ -115,7 +127,7 @@ float partLineInk(vec2 uv) {
   float partC = mod(floor(C.z + 0.5), 64.0);
   bool mouth = partC == ${INK_PART_QUIET_MOUTH}.0;
   bool quiet = mouth || partC == ${INK_PART_QUIET}.0;
-  // The outer ear: its outline as usual, but inside only its deepest folds (one or two drawn lines) and no creases.
+  // The outer ear: its outline only, with no folds or creases.
   bool ear = partC == ${INK_PART_EAR}.0;
   float ink = 0.0;
   float mouthInk = 0.0;
@@ -134,11 +146,17 @@ float partLineInk(vec2 uv) {
         : vec2(0.70710678, -0.70710678);
       vec4 Q = sampleId(uv + dir * fr * uTexel);
       float line = quiet ? (idIsBg(Q) ? 1.0 : 0.0) : occluderInk(C, Q, fr);
+      float partQ = mod(floor(Q.z + 0.5), 64.0);
       if (ear) {
-        // The ear has no hull: its outline against the background is drawn here; inside, only folds deeper than uEarFold.
+        // The ear has no hull: its outline against the background is drawn here. Its folds are left to the shading; as
+        // lines they break up into dashes.
         if (idIsBg(Q)) line = 1.0;
-        else if (floor(Q.z + 0.5) == floor(C.z + 0.5)) line = C.w - Q.w > max(uGapFold, uEarFold) + 1.5 * slopeGap(idNormal(C), fr) ? 1.0 : 0.0;
+        else if (floor(Q.z / 64.0) == floor(C.z / 64.0)) line = 0.0;
       }
+      // The face and the side of the head are one skin under two labels: a line between them only where one really
+      // stands in front of the other. A smaller step is just the skin curving away, and breaks up into dashes.
+      if (partC == ${INK_PART_HEAD}.0 && (partQ == ${INK_PART_QUIET}.0 || partQ == ${INK_PART_EAR}.0) &&
+          floor(Q.z / 64.0) == floor(C.z / 64.0) && C.w - Q.w < (partQ == ${INK_PART_EAR}.0 ? ${EAR_STEP} : ${HEAD_STEP})) line = 0.0;
       if (mouth && idIsCavity(Q)) {
         // An open mouth: the upper lip (the opening below it) takes the full line, the lower lip a light one.
         float lip = mix(uMouthLowerInk, 1.0, clamp(0.5 - dir.y * 0.75, 0.0, 1.0)) * ring;
@@ -278,12 +296,6 @@ void main() {
  * ring that makes the opening read as a cut-out. The lips' silhouette against the background keeps the normal ink.
  */
 const MOUTH_LOWER_INK = 0.3;
-/**
- * Inside an outer ear (INK_PART_EAR) a fold is inked only where it is at least this deep (m, and never less than the
- * body's fold gap): in practice the helix rim's line over the scapha and nothing smaller, so the ear reads as a flat
- * shape with one drawn inner line. 0.012 leaves the outline alone; 0.003 adds a concha mark (nose-ears options).
- */
-export const EAR_FOLD_GAP = 0.006;
 const MOUTH_INK = new THREE.Color('#6b2632');
 
 function isTranslucentOverlay(obj: THREE.Object3D): boolean {
@@ -483,7 +495,6 @@ export class FlatAnimeLineartPass {
       uGapFold: { value: 0.02 },
       uWorldPerPx: { value: 0.005 },
       uMouthLowerInk: { value: MOUTH_LOWER_INK },
-      uEarFold: { value: EAR_FOLD_GAP },
     };
     const mat = new THREE.ShaderMaterial({
       vertexShader: POST_VERTEX_SHADER,

@@ -1,3 +1,4 @@
+import { STRAND_ATTR } from './hair-geometry';
 import { studioFinish } from './surface-finish';
 import { linerFragment, linerUniforms } from './lid-ink';
 import { skinInk } from './skin-ink';
@@ -1961,6 +1962,105 @@ function paintHairFiberCanvas(ctx: CanvasRenderingContext2D, S: number, ramps: C
   ctx.globalAlpha = 1;
 }
 
+/**
+ * Real hair (no drawn shading): single strands worked out per pixel, so a lock needs no more triangles. Each strand has
+ * its own shade and lie, light runs along the strands instead of sitting on the lock like a lamp on plastic, roots
+ * are darker, and the ends fray. `vMapUv.x` goes round a lock and `vMapUv.y` runs from its tip (0) to its root (1).
+ */
+const REAL_HAIR_GLSL = /* glsl */ `
+uniform float uStrands;
+uniform float uFray;
+uniform float uRootShade;
+varying vec3 vStrand;
+float hairHash(float n) { return fract(sin(n * 127.1) * 43758.5453); }
+/** Strand shade (x), tuft shade (y), place across the strand -0.5..0.5 (z) and how much of it is big enough to see (w). */
+vec4 hairStrand(vec2 uv) {
+  float wander = 0.9 * sin(uv.y * 7.0 + uv.x * 19.0) + 0.4 * sin(uv.y * 17.0 + uv.x * 43.0);
+  float x = uv.x * uStrands + wander;
+  float seen = 1.0 - smoothstep(0.35, 1.1, fwidth(uv.x) * uStrands);
+  float tuft = x * 0.19 + 0.3 * sin(uv.y * 5.0);
+  float k = fract(tuft);
+  float shade = mix(hairHash(floor(tuft)), hairHash(floor(tuft) + 1.0), smoothstep(0.55, 1.0, k));
+  return vec4(hairHash(floor(x) + 3.0), shade, fract(x) - 0.5, seen);
+}
+`;
+
+/** Strands round a lock, and round the whole head for the cap. */
+const REAL_HAIR = { strand: { strands: 74, fray: 0.2, root: 0.45 }, cap: { strands: 560, fray: 0.04, root: 0 } } as const;
+
+/** Call after attachHairHaloAndCelHook: adds to its shader. */
+function attachRealHair(mat: THREE.MeshStandardMaterial, ramps: CharacterRamps, kind: keyof typeof REAL_HAIR) {
+  const shape = REAL_HAIR[kind];
+  mat.roughness = 0.82;
+  // A frayed end shows the inside of the lock behind it.
+  mat.side = THREE.DoubleSide;
+  const base = mat.onBeforeCompile;
+  mat.onBeforeCompile = (shader, renderer) => {
+    base.call(mat, shader, renderer);
+    shader.uniforms.uStrands = { value: shape.strands };
+    shader.uniforms.uFray = { value: shape.fray };
+    shader.uniforms.uRootShade = { value: shape.root };
+    shader.uniforms.uGlint = { value: new THREE.Color(ramps.hair.specular) };
+    shader.vertexShader = shader.vertexShader
+      .replace('void main() {', `attribute vec3 ${STRAND_ATTR};\nvarying vec3 vStrand;\nvoid main() {`)
+      .replace(
+        '#include <skinnormal_vertex>',
+        `#include <skinnormal_vertex>
+        vec3 strand = ${STRAND_ATTR};
+        #ifdef USE_SKINNING
+        strand = (skinMatrix * vec4(strand, 0.0)).xyz;
+        #endif
+        vStrand = normalMatrix * strand;`,
+      );
+    shader.fragmentShader = shader.fragmentShader
+      .replace('void main() {', `#ifdef USE_MAP\nuniform vec3 uGlint;\n${REAL_HAIR_GLSL}\n#endif\nvoid main() {`)
+      .replace(
+        '#include <map_fragment>',
+        `#include <map_fragment>
+        #ifdef USE_MAP
+        vec4 hs = hairStrand(vMapUv);
+        // A buzz cut has no strand directions: short stubble with the skin showing between, and no long shine.
+        float longHair = step(0.2, dot(vStrand, vStrand));
+        if (uFlat2D < 0.5) {
+          float cut = uFray * (0.15 + 0.85 * hairHash(floor((vMapUv.x * uStrands) * (uFray < 0.1 ? 0.9 : 0.22)) + 9.0));
+          vec2 dot2 = floor(vMapUv * vec2(uStrands * 1.6, uStrands * 0.55));
+          float stubble = hairHash(dot2.x + dot2.y * 57.0);
+          if (longHair < 0.5) {
+            hs = vec4(stubble, 0.5, 0.0, 1.0 - smoothstep(0.35, 1.1, fwidth(vMapUv.x) * uStrands * 1.6));
+            cut = 0.09 * stubble;
+          }
+          if (vMapUv.y < cut) discard;
+          diffuseColor.rgb *= 0.74 + 0.4 * hs.y + (0.5 * hs.x - 0.25 - 0.5 * hs.z * hs.z) * hs.w;
+          diffuseColor.rgb *= 1.0 - uRootShade * smoothstep(0.72, 1.0, vMapUv.y);
+        }
+        #endif`,
+      )
+      .replace(
+        '#include <opaque_fragment>',
+        `
+        #if defined(USE_MAP) && NUM_DIR_LIGHTS > 0
+        if (uFlat2D < 0.5) {
+          vec3 hn = normalize(normal);
+          vec3 along = normalize(vStrand - hn * dot(hn, vStrand) + vec3(1e-6));
+          vec3 toEye = normalize(vViewPosition);
+          // What the lights really put here, shadows and all.
+          vec3 reach = reflectedLight.directDiffuse / max(diffuseColor.rgb, vec3(0.004));
+          vec3 h = normalize(directionalLights[0].direction + toEye);
+          float lie = (hs.x - 0.5) * 0.3 * hs.w + (hs.y - 0.5) * 0.22;
+          float a = dot(normalize(along + hn * (lie - 0.08)), h);
+          float b = dot(normalize(along + hn * (lie + 0.16)), h);
+          float glint = pow(max(0.0, 1.0 - a * a), 70.0);
+          float glow = pow(max(0.0, 1.0 - b * b), 14.0);
+          outgoingLight += longHair * reach * (uGlint * glint * 0.2 + diffuseColor.rgb * glow * 0.75);
+        }
+        #endif
+        #include <opaque_fragment>`,
+      );
+  };
+  const key = mat.customProgramCacheKey;
+  mat.customProgramCacheKey = () => `${key.call(mat)}-real-${kind}`;
+}
+
 function attachHairHaloAndCelHook(mat: THREE.MeshStandardMaterial, ramps: CharacterRamps, profile: RigStyleProfile, suffix: string) {
   const specularCol = new THREE.Color(ramps.hair.specular);
   const deepCol = new THREE.Color(ramps.hair.deepShade);
@@ -2136,6 +2236,7 @@ export function createUniversalHairMaterial(
     side: THREE.DoubleSide,
   });
   attachHairHaloAndCelHook(material, ramps, profile, 'cap');
+  if (profile.theme === 'editorial-realism') attachRealHair(material, ramps, 'cap');
   return { material, map };
 }
 
@@ -2159,6 +2260,7 @@ export function createFeatheredHairStrandMaterial(
     side: THREE.FrontSide,
   });
   attachHairHaloAndCelHook(material, ramps, profile, 'strand');
+  if (profile.theme === 'editorial-realism') attachRealHair(material, ramps, 'strand');
   return { material, map };
 }
 
@@ -2612,6 +2714,11 @@ export function createSkinnedOutlineMaterial(lineColor: string, thickness = 0.00
         #endif
         view.xyz += normalize(normalMatrix * objectNormal) * (width * mask);
         gl_Position = projectionMatrix * view;
+        #ifdef HEAD_CONTOUR
+        // Set back, so it shows round the head and under the chin but not through skin that only curves away.
+        vec4 back = projectionMatrix * vec4(view.xy, view.z - 0.05, 1.0);
+        gl_Position.z = back.z / back.w * gl_Position.w;
+        #endif
       }
     `),
     fragmentShader: `

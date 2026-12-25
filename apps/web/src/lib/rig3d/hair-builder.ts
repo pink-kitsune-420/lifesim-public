@@ -3,6 +3,7 @@ import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js
 import type { HairBackId, HairBangsId, HairTextureId, RigPalette } from '@lifesim/bundled';
 import type { RigStyleProfile } from './style-profile';
 
+import { addStrandDirections } from './hair-geometry';
 import { hairBinding } from './hair-motion';
 import { buildSculptedHairLockGeometry, lockGeometry, separateLocks, type LockRing } from './hair-lock';
 import { INK_TAPER_ATTR } from './ink-lines';
@@ -81,7 +82,12 @@ export function buildUniversalHairSlots(opts: {
   const { anchors, bangs, back, texture, hairMat, strandMat, accentMat, addTrackedMesh } = opts;
 
   const drape = back === 'shoulder' || back === 'mid-back' || back === 'waist-long' || back === 'half-up';
-  const { key, mesh: follow } = hairBinding(back === 'buzz' ? undefined : opts.skeleton, anchors.shoulderFall);
+  const { key, mesh: bound } = hairBinding(back === 'buzz' ? undefined : opts.skeleton, anchors.shoulderFall);
+  const strands = opts.profile.theme === 'editorial-realism';
+  const follow: typeof bound = (geometry, ...rest) => {
+    if (strands) addStrandDirections(geometry);
+    return bound(geometry, ...rest);
+  };
   const activeStrandMat = strandMat ?? hairMat;
   const root = new THREE.Group();
   root.name = 'hair_group';
@@ -251,6 +257,24 @@ export function buildUniversalHairSlots(opts: {
     } else if (bangs === 'curtain' || bangs === 'parted') {
       const isCurtain = bangs === 'curtain';
       for (const side of [-1, 1]) {
+        // Out of the parting right at the hairline and away over the temple. Without them bare scalp shows below it.
+        for (const [y, z, reach] of [
+          [0.885, 0.62, 0],
+          [0.825, 0.8, 0.05],
+        ] as const) {
+          addLock(
+            bangsGroup,
+            [
+              p(side * 0.012, y, z),
+              p(side * (0.2 - reach), y - 0.045, z + 0.13),
+              p(side * (0.5 - reach), y - 0.125 + reach, 0.84),
+              p(side * (0.8 - reach), y - 0.21, 0.6),
+            ],
+            headR * 0.15,
+            headR * 0.1,
+            headR * 0.017,
+          );
+        }
         const counts = isCurtain ? 3 : 2;
         for (let k = 0; k < counts; k++) {
           const spread = 0.24 + k * 0.2;
