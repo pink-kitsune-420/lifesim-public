@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import * as THREE from 'three';
 import { resolveArtStyle, rigPaletteFromVisualSpec } from '@lifesim/bundled';
 import { buildProceduralAnimeRig } from '../src/lib/rig3d';
-import { buildToothBandGeometry, DRAWN_MOUTH_COLORS, LOWER_BAND_OPEN } from '../src/lib/rig3d/drawn-mouth';
+import { buildToothBandGeometry, DRAWN_MOUTH_COLORS } from '../src/lib/rig3d/drawn-mouth';
 
 // The anime styles draw the open mouth flat over the anatomical one: flat colours, one tooth band per arch, a flat
 // tongue. The geometry, the tooth chart and mouth inspection stay anatomical; editorial realism is untouched.
@@ -45,7 +45,7 @@ const shown = (o: THREE.Object3D) => {
 afterEach(() => vi.unstubAllGlobals());
 
 describe('drawn anime mouth', () => {
-  it('a painted face draws the open mouth flat: interior, tongue and teeth band, lower teeth only as the lower band', () => {
+  it('a painted face draws the open mouth flat: interior, tongue and one upper teeth band, never a ring of teeth', () => {
     stubDocument();
     const rig = build('soft-anime-cel');
     try {
@@ -56,13 +56,11 @@ describe('drawn anime mouth', () => {
       expect((mesh(rig, 'tongue').material as THREE.MeshBasicMaterial).color.getHexString()).toBe(DRAWN_MOUTH_COLORS.tongue.slice(1));
       expect(shown(mesh(rig, 'teeth_band_upper'))).toBe(true);
       expect(mesh(rig, 'teeth_lower').visible).toBe(false);
-      // Below the lower band's opening it stays down; a wide-open mouth shows it at full height.
-      expect(LOWER_BAND_OPEN[0]).toBeGreaterThan(0.3);
       expect(mesh(rig, 'teeth_band_lower').visible).toBe(false);
       open(rig, 1);
-      const lower = mesh(rig, 'teeth_band_lower');
-      expect(lower.visible).toBe(true);
-      expect(lower.scale.y).toBeCloseTo(1, 3);
+      expect(shown(mesh(rig, 'teeth_band_upper'))).toBe(true);
+      expect(mesh(rig, 'teeth_band_lower').visible).toBe(false);
+      expect(mesh(rig, 'teeth_lower').visible).toBe(false);
       // The head's own mouth lining is drawn in the interior tone too.
       const head = rig.root.getObjectByName('head_skin') as THREE.SkinnedMesh;
       expect((head.material as THREE.Material[])[1]!.type).toBe('MeshBasicMaterial');

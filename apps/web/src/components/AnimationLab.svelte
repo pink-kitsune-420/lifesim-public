@@ -979,6 +979,12 @@
           bottomStyle?: string;
           topStyle?: string;
           shoeStyle?: string;
+          /** Any other part of how the character looks. */
+          look?: Partial<CharacterVisualSpec>;
+          expression?: string;
+          face?: Partial<NonNullable<FullAnimationInput['face']>>;
+          eyes?: Partial<NonNullable<FullAnimationInput['eyes']>>;
+          oral?: Partial<OralAnimationInput>;
           yawDeg?: number;
           pitchDeg?: number;
           zoom?: number;
@@ -1118,7 +1124,7 @@
         }
       },
       setState: async (opts) => {
-        const specPatch: Partial<CharacterVisualSpec> = {};
+        const specPatch: Partial<CharacterVisualSpec> = { ...opts.look };
         if (opts.speciesModel !== undefined) specPatch.speciesModel = opts.speciesModel as CharacterVisualSpec['speciesModel'];
         if (opts.bottomStyle !== undefined) specPatch.bottomStyle = opts.bottomStyle as CharacterVisualSpec['bottomStyle'];
         if (opts.topStyle !== undefined) specPatch.topStyle = opts.topStyle as CharacterVisualSpec['topStyle'];
@@ -1131,6 +1137,10 @@
         } else if (opts.bodyLoop !== undefined) {
           animState = { ...animState, bodyLoop: opts.bodyLoop, activeModAnimationId: null };
         }
+        if (opts.expression !== undefined) expressionOverride = opts.expression;
+        if (opts.face) animState = { ...animState, face: { ...animState.face, ...opts.face } };
+        if (opts.eyes) animState = { ...animState, eyes: { ...animState.eyes, ...opts.eyes } };
+        if (opts.oral) oralState = { ...oralState, ...opts.oral };
         if (opts.paused !== undefined) playback = { ...playback, paused: opts.paused };
         await tick();
         if (stage && (opts.yawDeg !== undefined || opts.pitchDeg !== undefined || opts.zoom !== undefined)) {

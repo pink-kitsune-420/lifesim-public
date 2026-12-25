@@ -712,6 +712,7 @@ export function paintUniversalHumanSkinCanvas(
   // follows them as they move and stays on when the mouth opens. Anime lips get a flat, soft tint with no
   // dark seam band (the ink line is the seam); a snout, beak, or creature face keeps its own lips.
   const animeLips = !!opts.paintedFace && mouthTreatment === 'human';
+  const furredMouth = plainLips && snout && !beaked;
   {
     ctx.save();
     const pigment = ctx.createLinearGradient(0, upperLipTop[1], 0, lowerLipBot[1]);
@@ -732,7 +733,8 @@ export function paintUniversalHumanSkinCanvas(
     pigment.addColorStop(1, ramps.skin.base);
     // Bare anime lips have no colour of their own: any at all reads as a smudge. Chosen lipstick builds to full intensity.
     const tint = opts.inspectingMouth ? 0.42 + makeup.lipIntensity * 0.55 : Math.max(0, (makeup.lipIntensity - 0.45) / 0.55) ** 1.3 * 0.95;
-    const opacity = plainLips ? 1 : animeLips ? clamp01(tint) : clamp01(0.68 + makeup.lipIntensity * 0.28);
+    // Animals have no coloured lips: their fur or hide runs right up to the mouth, and the line below is all there is.
+    const opacity = furredMouth ? 0.1 : plainLips ? 1 : animeLips ? clamp01(tint) : clamp01(0.68 + makeup.lipIntensity * 0.28);
     ctx.fillStyle = pigment;
     if (landmarks.lipBorder) {
       const border = landmarks.lipBorder.map(px);
@@ -755,6 +757,40 @@ export function paintUniversalHumanSkinCanvas(
       ctx.beginPath();
       ctx.ellipse(mouthC[0], slitY, lipW / 2, 10, 0, 0, Math.PI * 2);
       ctx.fill();
+    }
+    ctx.restore();
+  }
+  if (furredMouth) {
+    // The mouth of an animal from the front: a split down from the nose, then a line each way that dips and runs back
+    // up along the cheek. Hooved and scaled snouts have no split.
+    const split = muzzleShape !== 'equine' && muzzleShape !== 'bovine' && muzzleShape !== 'reptile';
+    const half = Math.abs(mouthL[0] - mouthR[0]) / 2;
+    ctx.save();
+    ctx.strokeStyle = mixHex(lipColor, '#1d1416', 0.45);
+    ctx.lineCap = ctx.lineJoin = 'round';
+    ctx.globalAlpha = 0.92;
+    ctx.lineWidth = Math.max(2, half * 0.05);
+    for (const side of [-1, 1]) {
+      ctx.beginPath();
+      ctx.moveTo(mouthC[0], slitY);
+      ctx.bezierCurveTo(
+        mouthC[0] + side * half * 0.35,
+        slitY + half * 0.07,
+        mouthC[0] + side * half * 0.8,
+        slitY + half * 0.05,
+        mouthC[0] + side * half,
+        slitY,
+      );
+      ctx.quadraticCurveTo(mouthC[0] + side * half * 1.1, slitY - half * 0.04, mouthC[0] + side * half * 1.18, slitY - half * 0.16);
+      ctx.stroke();
+    }
+    if (split) {
+      ctx.lineWidth *= 0.85;
+      ctx.beginPath();
+      ctx.moveTo(mouthC[0], slitY);
+      // Up to the pad of the nose, not over it.
+      ctx.lineTo(mouthC[0], slitY + (noseTip[1] - slitY) * 0.7);
+      ctx.stroke();
     }
     ctx.restore();
   }

@@ -13,6 +13,8 @@ export interface BuildSpeciesCrestsParams {
   eyeMid: THREE.Vector3;
   coatMat: THREE.MeshStandardMaterial;
   skinCol: THREE.Color;
+  /** The colour the head's own fur is painted. */
+  coatCol: THREE.Color;
   bellyCol: THREE.Color;
   darkCol: THREE.Color;
   hornCol: THREE.Color;
@@ -35,6 +37,7 @@ export function buildSpeciesCrests(params: BuildSpeciesCrestsParams): void {
     eyeMid,
     coatMat,
     skinCol,
+    coatCol,
     bellyCol,
     darkCol,
     hornCol,
@@ -104,19 +107,20 @@ export function buildSpeciesCrests(params: BuildSpeciesCrestsParams): void {
           10,
           10,
           (t, u) => {
+            // A flat lock of fur lying back along the jaw, wide where it grows and pointed at the tip.
             const ang = u * Math.PI * 2;
-            const env = Math.sin(t * Math.PI) ** 0.68;
-            const spread = feline ? 0.028 : 0.032;
-            const drop = feline ? 0.016 : 0.026;
-            const rx = 0.012 * s * env;
-            const ry = 0.015 * s * env;
+            const env = Math.min(1, Math.sin(Math.min(1, t * 2.4) * Math.PI * 0.5) ** 0.7) * Math.cos(t * Math.PI * 0.5) ** 0.8;
+            const spread = feline ? 0.016 : 0.022;
+            const drop = feline ? 0.03 : 0.04;
+            const rx = 0.0045 * s * env;
+            const ry = 0.017 * s * env * (1 + 0.22 * Math.sin(t * Math.PI * 5));
             return [
-              side * (0.052 + t * spread) * s + Math.cos(ang) * rx,
-              eyeMid.y + (-0.036 - t * drop) * s + Math.sin(ang) * ry,
-              eyeMid.z + (-0.024 - t * 0.022) * s,
+              side * (0.05 + t * t * spread) * s + Math.cos(ang) * rx,
+              eyeMid.y + (-0.03 - t * drop) * s + Math.sin(ang) * ry,
+              eyeMid.z + (-0.02 - t * 0.05) * s - Math.sin(ang) * ry * 0.5,
             ];
           },
-          (t, _u, out) => out.copy(skinCol).lerp(bellyCol, t * 0.68),
+          (t, _u, out) => out.copy(coatCol).lerp(bellyCol, Math.max(0, t - 0.55) * 0.6),
         ),
       );
       const ruff = new THREE.Mesh(ruffGeo, coatMat);

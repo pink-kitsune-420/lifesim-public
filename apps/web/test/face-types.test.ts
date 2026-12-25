@@ -1,5 +1,7 @@
 import { describe, expect, it } from 'vitest';
-import { resolveArtStyle, type RigPalette } from '@lifesim/bundled';
+import type { Mesh } from 'three';
+import { resolveArtStyle, rigPaletteFromVisualSpec, type RigPalette } from '@lifesim/bundled';
+import { buildProceduralAnimeRig } from '../src/lib/rig3d';
 import { resolveStyleProfile } from '../src/lib/rig3d/style-profile';
 import { resolveMorphWeights } from '../src/lib/rig3d/universal-human-data';
 
@@ -49,5 +51,29 @@ describe('kinds of face', () => {
       expect(wolf.jaw_width, s).toBeGreaterThan(face(s).jaw_width! + 0.5);
       expect(wolf.chin_height, s).toBeGreaterThan(face(s).chin_height! + 0.2);
     }
+  });
+
+  it('give a muzzle thin lips, even when somebody asks for fuller ones than before', () => {
+    for (const headMorph of ['muzzle-canine', 'muzzle-feline', 'muzzle-equine'] as const) {
+      const lips = (o: Partial<RigPalette>) => face('semi-realistic-anime', { ...o, headMorph } as Partial<RigPalette>).lips_fullness!;
+      expect(lips({}), headMorph).toBeLessThan(face('semi-realistic-anime').lips_fullness! - 0.7);
+      expect(lips({ lipFullness: 'full' }), headMorph).toBeGreaterThan(lips({}));
+    }
+  });
+});
+
+describe('animal heads', () => {
+  it('fold the human ears away and leave them out of the line art; people keep theirs', () => {
+    const { render } = resolveArtStyle('semi-realistic-anime');
+    const tucked = (speciesModel: string) => {
+      const rig = buildProceduralAnimeRig(rigPaletteFromVisualSpec({ speciesModel } as never, { age: 24, dressState: 'clothed' }), render);
+      try {
+        return (rig.root.getObjectByName('head_skin') as Mesh).geometry.userData.inkTuckedVerts as number[] | undefined;
+      } finally {
+        rig.dispose();
+      }
+    };
+    expect(tucked('anthro-feline')!.length).toBeGreaterThan(40);
+    expect(tucked('human')).toBeUndefined();
   });
 });

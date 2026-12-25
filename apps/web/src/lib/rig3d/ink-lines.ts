@@ -317,6 +317,12 @@ function markEar(mesh: THREE.Mesh, out: Float32Array) {
     for (let i = 0; i < n; i++) set(i);
     return;
   }
+  // A human ear folded away under an animal's: its curls are still in the skin, so nothing draws them.
+  for (const i of (mesh.geometry.userData.inkTuckedVerts as number[] | undefined) ?? []) {
+    if (i >= n) continue;
+    out[i * 2] = EAR_HULL_TAPER;
+    out[i * 2 + 1] = INK_CLASS.body * 64 + INK_PART_QUIET;
+  }
   const ears = mesh.geometry.userData.inkEarVerts as ArrayLike<number> | undefined;
   if (!ears) return;
   for (let k = 0; k < ears.length; k++) if (ears[k]! < n) set(ears[k]!);

@@ -1367,6 +1367,7 @@ export function buildProceduralAnimeRig(pal: RigPalette, styleRender?: ArtStyleR
     for (const o of features.children) if (/^species_pinna_/.test(o.name)) o.userData.inkEar = true;
   }
   // The head's own ears: the anime styles draw them simply (ink-lines.ts INK_PART_EAR).
+  if (inkAmount > 0 && ev.tuckedEars) headMesh.geometry.userData.inkTuckedVerts = ev.tuckedEars;
   if (inkAmount > 0 && !hidesHumanEarsForHead(bodyPlan.headMorph))
     headMesh.geometry.userData.inkEarVerts = outerEarVertices(headMesh.geometry, [ev.oralLandmarks.earLobeL, ev.oralLandmarks.earLobeR]);
   const bionicController = createBionicLimbController({ pal, ev, skeleton, body: torsoMesh, hideLegs: topologyMetrics.hideBipedalLegs });

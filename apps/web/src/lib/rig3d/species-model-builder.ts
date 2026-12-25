@@ -1533,6 +1533,7 @@ export function createSpeciesModelController(opts: {
       eyeMid,
       coatMat,
       skinCol,
+      coatCol: pal.speciesPigment?.base ? new THREE.Color(pal.speciesPigment.base) : skinCol,
       bellyCol,
       darkCol,
       hornCol,

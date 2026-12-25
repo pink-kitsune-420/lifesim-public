@@ -427,6 +427,8 @@ function clamp(n: number, lo: number, hi: number): number {
 
 export interface EvaluatedUniversalHuman {
   cranium?: Float32Array;
+  /** Head vertices of the human ears folded flat under an animal's. */
+  tuckedEars?: number[];
   jawExtension?: number;
   handAxes?: ReturnType<typeof fitHands>;
   asset: DecodedHumanAsset;
@@ -678,7 +680,7 @@ export function resolveMorphWeights(pal: RigPalette, render: ArtStyleRender, pro
   const arch = resolveEffectiveFaceArchetype(pal.faceArchetype, profile);
   const ad = FACE_ARCHETYPE_DELTAS[arch];
   // A masculine frame keeps more of its jaw, whatever the style.
-  const slender = 0.82 + 0.2 * genderFem;
+  const slender = 0.82 + (genderFem < 0 ? 0.3 : 0.2) * genderFem;
   // A muzzle, beak or snout needs the room for its teeth: a human chin is not its to have.
   const own = mouthTreatmentForHead(resolveBodyPlanDescriptor(pal).headMorph) === 'human' ? 1 : 0.14;
 
@@ -729,7 +731,7 @@ export function resolveMorphWeights(pal: RigPalette, render: ArtStyleRender, pro
     nose_length: clamp((noseStyle === 'aquiline' ? 0.24 : noseStyle === 'button' ? -0.28 : 0) + ad.noseLength, -0.8, 0.8),
     nose_upturned: noseStyle === 'button' ? 0.72 : noseStyle === 'aquiline' ? -0.32 : 0,
     lips_fullness: clamp(
-      (lipFullness === 'full' ? 0.86 : lipFullness === 'thin' ? -0.78 : lipFullness === 'heart' ? 0.4 : 0.1) + ad.lipsFull,
+      (lipFullness === 'full' ? 0.86 : lipFullness === 'thin' ? -0.78 : lipFullness === 'heart' ? 0.4 : 0.1) + ad.lipsFull - (own < 1 ? 0.95 : 0),
       -1.0,
       1.05,
     ),

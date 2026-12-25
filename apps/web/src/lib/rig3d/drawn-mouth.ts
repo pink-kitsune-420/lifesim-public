@@ -18,8 +18,8 @@ import * as THREE from 'three';
  */
 export type DrawnTeeth = 'band' | 'band-lower' | 'flat';
 
-/** The chosen look: an upper tooth band, and a lower band that rises into view only as the mouth opens wide. */
-export const DRAWN_TEETH_DEFAULT: DrawnTeeth = 'band-lower';
+/** The chosen look: one upper tooth band. With a lower one as well, a wide-open mouth reads as a ring of teeth. */
+export const DRAWN_TEETH_DEFAULT: DrawnTeeth = 'band';
 
 export const DRAWN_MOUTH_COLORS = {
   interior: '#6a2331',

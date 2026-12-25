@@ -178,6 +178,7 @@ function tuckHumanEars(a: DecodedHumanAsset, p: Float32Array, landmarks: Evaluat
   }
   const lobes = [landmarks.earLobeL, landmarks.earLobeR];
   const out = new Float32Array(p);
+  const tucked: number[] = [];
   const pt = new THREE.Vector3();
   const q = new THREE.Vector3();
   const readHead = (hid: number, target: THREE.Vector3) => target.fromArray(p, 3 * headSrc[hid]!);
@@ -209,6 +210,7 @@ function tuckHumanEars(a: DecodedHumanAsset, p: Float32Array, landmarks: Evaluat
         stack.push(v);
       }
     }
+    tucked.push(...seen);
     // Collect scalp anchor points just outside the tucked ear region.
     const anchors: Array<{ x: number; y: number; z: number }> = [];
     for (const u of seen) {
@@ -244,13 +246,13 @@ function tuckHumanEars(a: DecodedHumanAsset, p: Float32Array, landmarks: Evaluat
       }
     }
   }
-  return out;
+  return { bodyPos: out, tuckedEars: tucked };
 }
 
 export function growEars(a: DecodedHumanAsset, p: Float32Array, head: string, landmarks: EvaluatedUniversalHuman['oralLandmarks'], scale: number) {
   const shape = shapes[head];
   if (!shape) {
-    if (hidesHumanEarsForHead(head)) return { asset: a, bodyPos: tuckHumanEars(a, p, landmarks) };
+    if (hidesHumanEarsForHead(head)) return { asset: a, ...tuckHumanEars(a, p, landmarks) };
     return { asset: a, bodyPos: p };
   }
   const [span, lift, height, sweep] = shape;

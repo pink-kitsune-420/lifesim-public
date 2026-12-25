@@ -5,6 +5,7 @@ import {
   drawAnimeBlush,
   drawAnimeBrows,
   drawAnimeEye,
+  masculineOf,
   drawAnimeMouth,
   drawAnimeNose,
   type AnimeFaceInk,
@@ -235,8 +236,8 @@ export function createPaintedFace(input: PaintedFaceInput) {
     dir: 1,
     eyeY: r * 0.08,
     eyeSpan: r * 0.41,
-    eyeW: r * 0.175 * eyeScale,
-    eyeH: r * (sculpt ? 0.16 : 0.145) * eyeScale * apertureScale,
+    eyeW: r * 0.175 * eyeScale * (1 - 0.08 * masculineOf(pal)),
+    eyeH: r * (sculpt ? 0.172 : 0.145) * (1 - 0.24 * masculineOf(pal)) * eyeScale * apertureScale,
     faceShiftX: 0,
     under: 0,
     over: 0,
@@ -374,6 +375,9 @@ export function createPaintedFace(input: PaintedFaceInput) {
       };
       ctx.save();
       ctx.translate(head2D.x, head2D.y);
+      // Lower on the face than real eyes, which leaves less empty cheek above the mouth.
+      const drop = perspective ? r * 0.05 : 0;
+      ctx.translate(0, drop);
       drawAnimeBlush(ctx, frame, palette, style, layout, ink);
       if (debug.eyes !== false) {
         const { eyeSpan, eyeY, eyeW, eyeH } = layout;
@@ -405,6 +409,7 @@ export function createPaintedFace(input: PaintedFaceInput) {
         }
       }
       drawAnimeBrows(ctx, frame, palette, style, layout, ink, perspective);
+      ctx.translate(0, -drop);
       // The puppet places the nose tick and mouth by head proportions; on the 3D head they go on its nose and lips.
       // A muzzle keeps its own sculpted nose and mouth.
       if (!muzzle) {
@@ -460,15 +465,17 @@ export function createPaintedFace(input: PaintedFaceInput) {
             // The aperture itself becomes the line as the lips part. Taper
             // the corners and round the centre over the moving contact edge.
             ctx.translate(seam.cx - head2D.x, seam.yAt(seam.cx) - head2D.y);
-            const half = Math.min(r * 0.155, seam.halfW * 0.85);
-            ctx.scale(half, Math.max(ink.outlineW, ink.zScale) * 1.3);
+            const smile = clamp(face.smile - face.frown, -1, 1);
+            const half = Math.min(r * (0.155 + 0.07 * Math.abs(smile)), seam.halfW * 0.95);
+            const thick = Math.max(ink.outlineW, ink.zScale) * 1.3;
+            // The lips lift from the corners in two straight halves. Hang the line between them, or a smile is a "v".
+            const sag = r * 0.115 * smile;
+            const at = (x: number) => (Math.abs(x) - x * x) * sag;
             ctx.fillStyle = '#6d2f3c';
             ctx.beginPath();
             // Corners a little up, and enough of it above the fold between the lips to be seen all the way along.
-            ctx.moveTo(-1, -1);
-            ctx.quadraticCurveTo(0, -0.5, 1, -1);
-            ctx.bezierCurveTo(0.5, 0.2, 0.2, 0.32, 0, 0.32);
-            ctx.bezierCurveTo(-0.2, 0.32, -0.5, 0.2, -1, -1);
+            for (let i = -8; i <= 8; i++) ctx.lineTo((i / 8) * half, at(i / 8) - thick * (0.75 + 0.25 * (i / 8) ** 2));
+            for (let i = 8; i >= -8; i--) ctx.lineTo((i / 8) * half, at(i / 8) + thick * (0.32 - 1.32 * (i / 8) ** 2));
             ctx.fill();
           } else if (seam) {
             // On the rest seam the 3D lips carry the smile, frown and pout. The line takes the seam's own curve: the
