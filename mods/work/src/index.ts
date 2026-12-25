@@ -185,6 +185,11 @@ const employer = (game: Game, jobId: string): string => {
   return j ? game.place(j.placeId).name : 'Work';
 };
 
+/** How news from work gets to you, in a world with phones or without. */
+const wordComes = (game: Game): string => (game.content.isLoaded('phone') ? 'Your phone buzzes.' : 'Word reaches you.');
+const managerSays = (game: Game, missed: number): string =>
+  !game.content.isLoaded('phone') ? 'Whoever is in charge sends word' : missed === 2 ? 'Your manager texts' : 'A text from your manager';
+
 /**
  * End someone's job from outside (a layoff, a closure): they are paid what they're owed. Returns false without a job.
  * `why` completes "...is letting you go" style lines, e.g. "cutting staff".
@@ -198,7 +203,7 @@ export function layOff(game: Game, who: Id, why: string): boolean {
   const place = j ? game.place(j.placeId).name : 'Work';
   if (game.char(who).isPlayer) {
     game.narrate(
-      `Your phone buzzes. ${place} is ${why} and letting you go.${st.owed > 0 ? ` Your last ${money(net)} will be paid out.` : ''}`,
+      `${wordComes(game)} ${place} is ${why} and letting you go.${st.owed > 0 ? ` Your last ${money(net)} will be paid out.` : ''}`,
       'bad',
     );
     if (j) phoneText(game, workContact(game, j), false, `I'm sorry, we're ${why} and we have to let you go.`);
@@ -550,7 +555,7 @@ export const work: ModDefinition = {
               setJob(game, c.id, null);
               if (c.isPlayer) {
                 game.narrate(
-                  `Your phone buzzes. ${game.place(j.placeId).name} is letting you go.${st.owed > 0 ? ` Your last ${money(net)} will be paid out.` : ''}`,
+                  `${wordComes(game)} ${game.place(j.placeId).name} is letting you go.${st.owed > 0 ? ` Your last ${money(net)} will be paid out.` : ''}`,
                   'bad',
                 );
                 phoneText(game, workContact(game, j), false, "That's three. Don't come in tomorrow.");
@@ -560,10 +565,7 @@ export const work: ModDefinition = {
               setJob(game, c.id, { ...st, missed, performance, done: [...st.done.slice(-20), s.key] });
               if (c.isPlayer) {
                 const line = missed === 2 ? "One more and we're done." : 'Where are you?';
-                game.narrate(
-                  `You missed your shift at ${game.place(j.placeId).name}. ${missed === 2 ? 'Your manager texts' : 'A text from your manager'}: "${line}"`,
-                  'bad',
-                );
+                game.narrate(`You missed your shift at ${game.place(j.placeId).name}. ${managerSays(game, missed)}: "${line}"`, 'bad');
                 phoneText(game, workContact(game, j), false, line);
               }
             }

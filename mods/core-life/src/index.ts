@@ -80,7 +80,7 @@ import {
 } from './carry';
 export * from './carry';
 import { MONEY, moveMoney, pay, registerLedger } from './ledger';
-import { CORE_CONTEXTS, say, type LineContextDef, type VoiceSheet, type ChatTopicDef } from './lines';
+import { CORE_CONTEXTS, LINE_GUARDS, say, type LineContextDef, type VoiceSheet, type ChatTopicDef } from './lines';
 import {
   fmtDuration,
   fmtDateTime,
@@ -105,6 +105,7 @@ import {
   type ShopDef,
   type ShoppingPresetDef,
   owns,
+  type LineGuard,
 } from '@lifesim/engine';
 
 // ---- shared vocabulary other mods build on ----------------------------------------------------
@@ -945,6 +946,8 @@ export const coreLife: ModDefinition = {
 
     // Context for written lines (T-903): time of day and the place's tags; other mods add more.
     const contexts = api.defineRegistry<LineContextDef>('line-contexts');
+    const guards = api.defineRegistry<LineGuard>('line-guards');
+    for (const g of LINE_GUARDS) guards.add(g);
     api.defineRegistry<VoiceSheet>('voices');
     api.defineRegistry<ChatTopicDef>('chat-topics');
     // Need warnings (T-1002): several ways to say each, so a week of hunger doesn't read the same.

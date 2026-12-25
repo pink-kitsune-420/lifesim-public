@@ -928,7 +928,7 @@ export const BUILTIN_CHRONIC_CONDITIONS: readonly ChronicConditionDef[] = [
       label: 'Guided Wind-Down',
       minutes: 10,
       reliefAmount: 65,
-      narration: 'Ten calm minutes away from screens with slow breathing settles your racing mind.',
+      narration: 'Ten calm minutes of slow breathing settles your racing mind.',
       onUse: (g, who) => {
         const cur = vitalsOf(g, who);
         g.emit('vitals.update', {

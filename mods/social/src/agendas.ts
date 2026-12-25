@@ -107,11 +107,11 @@ function change(game: Game, w: WantDef, status: AgendaState['status'], life: Lif
   if (life?.sleep !== undefined) data.sleep = life.sleep;
   game.emit('agenda.change', data);
   // Good news gets posted (T-605).
-  if (status === 'done' && life?.fact) phonePost(game, w.who, life.fact, [w.who]);
-  if (life?.fact)
-    addFact(game, { id: `agenda:${w.id}${status === 'done' ? '' : `:${status}`}`, about: [w.who], text: life.fact, kind: 'event', juicy: 3 }, [
-      w.who,
-    ]);
+  // Everyone who passes it on says who it was.
+  const fact = life?.fact?.replaceAll('{player}', game.player.name);
+  if (status === 'done' && fact) phonePost(game, w.who, fact, [w.who]);
+  if (fact)
+    addFact(game, { id: `agenda:${w.id}${status === 'done' ? '' : `:${status}`}`, about: [w.who], text: fact, kind: 'event', juicy: 3 }, [w.who]);
   game.remember(w.who, [], memory, { kind: 'agenda', salience: 6 });
 }
 

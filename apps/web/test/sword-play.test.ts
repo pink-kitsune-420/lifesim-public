@@ -242,6 +242,13 @@ describe('the body in a fight', () => {
 describe('someone who has turned', () => {
   const lean = (b: ReturnType<typeof adriftBody>) => b.joints.head!;
   it('sways on their feet, each in their own way, with both feet on the ground', () => {
+    // Upright on loose knees, not down in a fighter's stance.
+    for (const id of ['mara', 'tomas', 'callum']) {
+      const { lHip, lKnee, rKnee, lAnkle, rAnkle } = adriftBody(id, 1).joints as Record<string, { x: number; y: number; z: number }>;
+      expect(lHip!.y).toBeGreaterThan(0.85);
+      for (const knee of [lKnee!, rKnee!]) expect(Math.abs(knee.z)).toBeLessThan(0.2);
+      expect(Math.abs(lAnkle!.z - rAnkle!.z)).toBeLessThan(0.2);
+    }
     const [a, b] = [adriftBody('mara', 3), adriftBody('tomas', 3)];
     expect(lean(a).x).not.toBeCloseTo(lean(b).x, 2);
     let far = 0;

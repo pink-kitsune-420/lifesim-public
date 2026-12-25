@@ -111,6 +111,14 @@ export interface TimedActivityHandle {
   cancel: (reason?: string) => PerformResult;
 }
 
+/** Words that only make sense in some worlds: nobody mentions a phone where there are none. An entry in `line-guards`. */
+export interface LineGuard {
+  id: Id;
+  /** Not a global (`g`) pattern. */
+  words: RegExp;
+  here(game: Game): boolean;
+}
+
 export class Game {
   readonly log: GameEvent[];
   /** Errors thrown by mod code at runtime. The game keeps going; the UI can show these. */
@@ -627,7 +635,15 @@ export class Game {
     const def = this.content.texts.get(id);
     if (!def || def.variants.length === 0) return `[missing text: ${id}]`;
     // Not a line the player saw in the last two days, while others remain (T-1002); one draw as before.
-    return freshPick(def.variants, vars, this.recentLines(), this.rng.next());
+    return freshPick(this.fitting(def.variants), vars, this.recentLines(), this.rng.next());
+  }
+
+  /** Lines without the ones that speak of something this world hasn't got (see LineGuard). All of them if none is left. */
+  fitting(lines: readonly string[]): string[] {
+    const out = (this.content.customRegistry<LineGuard>('line-guards')?.all() ?? [])
+      .filter((g) => !g.here(this))
+      .reduce((left, g) => left.filter((l) => !g.words.test(l)), [...lines]);
+    return out.length ? out : [...lines];
   }
 
   /**

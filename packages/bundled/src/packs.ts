@@ -32,7 +32,7 @@ import { boardFromPack, startBoard, type ChessSet, type BoardPack, type BoardRul
 import { readScene, registerScene, type ScenePack } from './pack-scenes';
 import { readPackCatalog, registerPackCatalog, type PackCatalog } from './pack-catalog';
 import { readPackMaking, registerPackMaking, type PackMaking } from './pack-making';
-import { GRAVE_FEVER } from '@lifesim/mod-infection';
+import { GRAVE_FEVER, turnedFlags } from '@lifesim/mod-infection';
 export const PACK_FORMAT = 'lifesim-pack';
 
 type Raw = Record<string, unknown>;
@@ -750,7 +750,7 @@ function addToWorld(game: Game, pack: Pack): void {
       bio: n.bio,
     };
     c.location = routineSpot(c, w.time)?.at ?? n.home;
-    if (n.lost !== undefined) c.flags.lost = { strain: GRAVE_FEVER, at: w.time - n.lost * 1440 };
+    if (n.lost !== undefined) Object.assign(c.flags, turnedFlags(GRAVE_FEVER, w.time - n.lost * 1440));
     game.emit('character.add', { character: c });
   }
   for (const t of pack.ties) {

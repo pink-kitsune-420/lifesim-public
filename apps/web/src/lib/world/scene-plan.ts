@@ -159,7 +159,7 @@ export function buildScenePlan(input: ScenePlanInput): ScenePlan {
   /** Nobody has looked after it for months. */
   const derelict = place.tags.includes('derelict');
   const theme = derelict ? derelictTheme(roomTheme(templateKind, kit)) : roomTheme(templateKind, kit);
-  const colors = { ...propColorsFor(templateKind, kit), ...(derelict ? { trim: theme.trimHex } : {}) };
+  const colors = { ...propColorsFor(templateKind, kit), ...(derelict ? { trim: theme.trimHex, picked: true } : {}) };
   const below = templateKind === 'cellar' || templateKind === 'dungeon';
   /** Rooms with nothing in them but what they are for. */
   const special =

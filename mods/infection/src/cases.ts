@@ -71,9 +71,14 @@ export const knownImmune = (game: Game, who: Id): boolean =>
 const setCase = (game: Game, who: Id, strain: Id, c: Case | null) => game.emit('infection.case', { who, strain, case: c as never });
 const cap = (s: string) => s[0]!.toUpperCase() + s.slice(1);
 
+/** How grey somebody goes who has turned. */
+const TURNED_PALLOR = 0.62;
+/** The flags of someone who turned before the story begins, for a setting that starts with them. */
+export const turnedFlags = (strain: Id, at: number) => ({ lost: { strain, at }, pallor: TURNED_PALLOR });
+
 function showPallor(game: Game, who: Id): void {
   const worst = lostOf(game.char(who))
-    ? 0.62
+    ? TURNED_PALLOR
     : Math.max(0, ...strains(game).map((s) => (caseOf(game, who, s.id) ? (stageOf(s, caseOf(game, who, s.id)!).pallor ?? 0) : 0)));
   if (Number(game.char(who).flags.pallor ?? 0) !== worst) game.setFlag(who, 'pallor', worst || null);
 }

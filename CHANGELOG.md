@@ -269,6 +269,8 @@ Each mod also carries its own semver in its definition; breaking data changes sh
 
 ### Fixed
 
+- Nobody mentions phones, traffic or television in worlds that have none, work sends word some other way there, and gossip about how you
+  helped someone says your name.
 - You keep your stance in a fight when something else in the game changes; for a moment you used to drop it.
 - A world made in World Forge can be started again. It stopped with an error before the first day.
 - Worlds made in World Forge have a card of their own on the title screen and no longer bring Linden City along. A pack says it is

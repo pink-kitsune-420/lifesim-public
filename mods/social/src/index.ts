@@ -710,7 +710,10 @@ export const social: ModDefinition = {
       category: 'Social',
       target: 'character',
       visible: (ctx) =>
-        npcTarget(ctx) && knows(ctx.game, ctx.actor.id, ctx.target!.id) && !ctx.game.rel(ctx.actor.id, ctx.target!.id).flags.hasNumber,
+        ctx.game.content.isLoaded('phone') &&
+        npcTarget(ctx) &&
+        knows(ctx.game, ctx.actor.id, ctx.target!.id) &&
+        !ctx.game.rel(ctx.actor.id, ctx.target!.id).flags.hasNumber,
       available(ctx) {
         const g = ctx.game;
         const t = ctx.target!.id;

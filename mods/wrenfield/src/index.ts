@@ -31,7 +31,7 @@ import {
 import type { AnimalSeed } from '@lifesim/mod-animals';
 import { isLost, type SparringPartner } from '@lifesim/mod-combat';
 import type { GrowingPlace } from '@lifesim/mod-farming';
-import { GRAVE_FEVER } from '@lifesim/mod-infection';
+import { GRAVE_FEVER, turnedFlags } from '@lifesim/mod-infection';
 import type { FindDef } from '@lifesim/mod-scavenging';
 import type { ArtBible } from '@lifesim/mod-scenes';
 import { AXES, initialAgendas, type WantDef } from '@lifesim/mod-social';
@@ -108,7 +108,7 @@ function turned(r: Turned, t: number, ill: boolean): Character {
       { days: week, from: hm(9), to: hm(12), at: 'row.garden', doing: 'sitting in the sun with a blanket on' },
       { days: week, from: hm(18, 30), to: hm(20), at: 'row.kitchen', doing: 'at the long table with everyone else' },
     ],
-    flags: ill ? { lost: { strain: GRAVE_FEVER, at: t - r.days * 1440 } } : {},
+    flags: ill ? turnedFlags(GRAVE_FEVER, t - r.days * 1440) : {},
     bio: r.bio,
   };
 }

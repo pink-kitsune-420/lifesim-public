@@ -595,7 +595,7 @@ export const BUILTIN_AILMENT_DEFS: readonly AcuteAilmentDef[] = [
     fatiguePerHour: 1.6,
     moodPenalty: 5,
     visibleClue: 'pinching the bridge of their nose with a headache',
-    careHint: 'Hydrate, step away from screens, take a short rest, or take Ibuprofen.',
+    careHint: 'Drink some water, rest your eyes, lie down for a while, or take ibuprofen.',
     treatedBySubstances: ['sub.ibuprofen', 'sub.electrolytes'],
   },
   {

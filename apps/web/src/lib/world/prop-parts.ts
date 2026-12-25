@@ -131,6 +131,8 @@ export interface PropColors {
   /** What the world is built from, when that isn't a modern town, and the kind of room this stands in. */
   kit?: WorldKitId;
   room?: string;
+  /** Somebody has been through it: next to nothing left on the shelves. */
+  picked?: boolean;
 }
 
 export const DEFAULT_PROP_COLORS: PropColors = {
@@ -351,7 +353,8 @@ export function buildProp(kind: PropKind, w: number, d: number, colors: PropColo
       for (let i = 0; i < 3; i++) {
         const y = 0.16 + i * 0.47;
         parts.push(box(0, y - 0.03, 0, w, 0.03, d, METAL));
-        parts.push(...shelfRow(w - 0.08, y, d * 0.24, 0.36, rnd, ['#e2725b', '#f2c14e', '#5fa8a0', '#8fb8de', '#f4efe6', '#9a6fb0']));
+        const goods = shelfRow(w - 0.08, y, d * 0.24, 0.36, rnd, ['#e2725b', '#f2c14e', '#5fa8a0', '#8fb8de', '#f4efe6', '#9a6fb0']);
+        parts.push(...(colors.picked ? goods.filter(() => rnd() < 0.14) : goods));
       }
       parts.push(box(0, 1.54, 0, w, 0.12, 0.08, accent));
       return parts;
@@ -515,6 +518,7 @@ export function buildProp(kind: PropKind, w: number, d: number, colors: PropColo
       const cloth = ['#c65f5f', '#4f7ea8', '#e8dcc6', '#5d8a66', '#2f3a4d', '#d8a24a'];
       for (let i = 0; i < n; i++) {
         const h = 0.62 + rnd() * 0.32;
+        if (colors.picked && rnd() < 0.8) continue;
         parts.push(box(-w / 2 + 0.16 + i * 0.13, 1.44 - h, 0, 0.09, h, d * 0.72, cloth[Math.floor(rnd() * cloth.length)]!));
       }
       return parts;

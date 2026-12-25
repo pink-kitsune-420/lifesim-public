@@ -4,7 +4,7 @@
 // weather mod gives today's weather, and so on. Lines are picked with dice of their own, so narrating never changes
 // the game's shared dice.
 
-import { freshPick, partOfDay, Rng, type Game, type Id } from '@lifesim/engine';
+import { freshPick, partOfDay, Rng, type Game, type Id, type LineGuard } from '@lifesim/engine';
 
 /** Who and where a line is about, for context tags. */
 export interface LineAbout {
@@ -29,7 +29,7 @@ export function diceFor(game: Game, salt: string): Rng {
 }
 
 /** A text's variants, or none. */
-export const variantsOf = (game: Game, key: string): string[] => game.content.texts.get(key)?.variants ?? [];
+export const variantsOf = (game: Game, key: string): string[] => game.fitting(game.content.texts.get(key)?.variants ?? []);
 
 /** The first of `keys` that has text. */
 export const firstKey = (game: Game, keys: string[]): string | undefined => keys.find((k) => variantsOf(game, k).length > 0);
@@ -71,6 +71,21 @@ export function say(game: Game, key: string, vars: Record<string, string>, about
   if (!pool.length) return `[missing text: ${key}]`;
   return freshPick(pool, vars, game.recentLines(), diceFor(game, `${key}|${about.who ?? ''}|${salt}`).next());
 }
+
+/** Things not every world has, and how to tell. A mod for another kind of world adds its own to `line-guards`. */
+export const LINE_GUARDS: LineGuard[] = [
+  {
+    id: 'phones',
+    words: /\bphones?\b|\ba text\b|\btext(s|ing)? (you|me|back)\b|\btexting\b|\bto type\b|\bposts a (photo|picture)\b/i,
+    here: (game) => game.content.isLoaded('phone'),
+  },
+  { id: 'traffic', words: /\btraffic\b/i, here: (game) => game.content.isLoaded('transport') },
+  {
+    id: 'screens',
+    words: /\b(telly|television|tv|laptop|e-?mails?)\b/i,
+    here: (game) => !['medieval', 'ruined'].includes(String(game.world.flags.worldKit ?? '')),
+  },
+];
 
 /** core-life's own contexts: the part of the day, the place's plain tags ("cafe", "park"), and the mood of whoever the line is about. */
 export const CORE_CONTEXTS: LineContextDef[] = [

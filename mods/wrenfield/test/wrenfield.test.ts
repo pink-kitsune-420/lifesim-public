@@ -19,7 +19,7 @@ describe('Wrenfield', () => {
     for (const id of ['infection', 'crafting', 'scavenging']) expect(ids).toContain(id);
     const g = newGame();
     expect(g.world.flags.worldKit).toBe('ruined');
-    expect(TURNED.every((t) => isLost(g.char(t.id)))).toBe(true);
+    expect(TURNED.every((t) => isLost(g.char(t.id)) && Number(g.char(t.id).flags.pallor) > 0.5)).toBe(true);
     for (const c of Object.values(g.world.characters)) expect(c.age).toBeGreaterThanOrEqual(18);
   });
 

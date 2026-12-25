@@ -513,7 +513,7 @@ export function fist(elbow: V3, wrist: V3, by = 0.07): V3 {
 export function adriftBody(id: string, seconds: number): FightBody {
   const own = [...id].reduce((n, c) => (n * 31 + c.charCodeAt(0)) % 997, 7) / 997;
   const t = seconds * (0.7 + own * 0.4) + own * 20;
-  return fightBody({
+  const body = fightBody({
     phase: 'ready',
     k: 0,
     stroke: 'side',
@@ -528,4 +528,15 @@ export function adriftBody(id: string, seconds: number): FightBody {
     slack: (own > 0.6 ? 0.8 : 0.96) + 0.04 * Math.sin(t * 0.6),
     sway: Math.sin(t) * 0.55 + (own - 0.5) * 0.5,
   });
+  // Not braced for anything: up off the fighting crouch, on loose knees, one foot a little behind and turned in.
+  const RISE = 0.07;
+  const joints = Object.fromEntries(Object.entries(body.joints).map(([k, p]) => [k, { ...p, y: p.y + RISE }])) as unknown as Joints;
+  const trailing = own > 0.5 ? 1 : -1;
+  for (const side of [1, -1] as const) {
+    const back = side === trailing;
+    const foot = v(side * (back ? 0.13 : 0.1), 0.07, back ? -0.09 : 0.05);
+    const leg = bend(side > 0 ? joints.lHip : joints.rHip, foot, THIGH, SHIN, v(back ? -0.25 * side : 0.12 * side, 0, 1));
+    Object.assign(joints, side > 0 ? { lKnee: leg.mid, lAnkle: leg.end } : { rKnee: leg.mid, rAnkle: leg.end });
+  }
+  return { ...body, pose: drawn(joints), joints: joints as unknown as JointWorldMap };
 }
