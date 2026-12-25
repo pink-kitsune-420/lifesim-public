@@ -884,7 +884,7 @@
       });
       entry.rig.update?.(dt + owedS, elapsed);
       if (actor.floorY !== undefined && isAloft(actor)) continue;
-      if (isSwimming(actor)) {
+      if (isSwimming(actor) || actor.motion === 'drifting') {
         floatAt(entry.rig, { ...actor, yawRad: entry.yawRad }, dt);
         continue;
       }
@@ -1667,7 +1667,7 @@
       if (worldMats) fightGear.update(armed, worldMats);
       if (fightGear.group.parent !== scene) scene.add(fightGear.group);
       fightFx.update(worldCtrl.fx.blobs(), (x, z) => worldCtrl!.groundAt(x, z));
-      if (worldMats) fightFx.arrows(worldCtrl.fx.rods(), (x, z) => worldCtrl!.groundAt(x, z), worldMats);
+      if (worldMats) fightFx.arrows(worldCtrl.getRods(), (x, z) => worldCtrl!.groundAt(x, z), worldMats);
       if (fightFx.group.parent !== scene) scene.add(fightFx.group);
       if (session.game) {
         syncWorldStage3DChoreography(session.game.player.id, playerRig, actorRigs, animDt, player.roomId);

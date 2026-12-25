@@ -31,7 +31,8 @@ export interface GarbLayer {
 }
 export interface GarbHead {
   id: Id;
-  kind: 'iron-cap' | 'coif' | 'hood' | 'straw-hat';
+  /** A `bubble` is a globe of glass in this colour, on a ring in the `trim`. */
+  kind: 'iron-cap' | 'coif' | 'hood' | 'straw-hat' | 'bubble';
   color: string;
   trim?: string;
 }
@@ -45,6 +46,9 @@ export interface Garb {
   /** Hangs from the shoulders down the back. */
   cloak?: { color: string; trim?: string; hem: number };
   head?: GarbHead;
+  /** A box on the back. */
+  pack?: { color: string; trim: string };
+  gloves?: string;
 }
 
 /** How a colour is come by: named here, or somebody's own out of the wardrobe's dyes. */
@@ -77,6 +81,12 @@ export interface WornLookDef {
   id: Id;
   layer?: Omit<GarbLayer, 'id'>;
   head?: Omit<GarbHead, 'id'>;
+}
+
+/** What somebody has on from head to foot where there is no air, in place of what they wear indoors. Its id is the item's. */
+export interface SuitLookDef {
+  id: Id;
+  suit: Garb;
 }
 
 const LINEN = '#e4d9c0';

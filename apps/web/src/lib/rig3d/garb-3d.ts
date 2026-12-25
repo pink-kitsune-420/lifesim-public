@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
 import { BELT, type Garb, type GarbCloth, type GarbHead, type GarbLayer } from '@lifesim/bundled';
 
 /**
@@ -326,7 +327,7 @@ export function cloakGeometry(frame: GarbFrame, bones: readonly THREE.Bone[], he
 
 type Skull = { origin: THREE.Vector3; headH: number; headRx: number; headRz: number };
 /** Rings of a hat from the brim up: how wide, how high, and whether it is the band. */
-const HATS: Record<Exclude<GarbHead['kind'], 'hood'>, readonly (readonly [number, number, number])[]> = {
+const HATS: Record<Exclude<GarbHead['kind'], 'hood' | 'bubble'>, readonly (readonly [number, number, number])[]> = {
   'iron-cap': [
     [0.98, 0.1, 1],
     [1.07, 0.1, 1],
@@ -369,7 +370,7 @@ const HATS: Record<Exclude<GarbHead['kind'], 'hood'>, readonly (readonly [number
 };
 
 export function garbHat(head: THREE.Object3D, skull: Skull, hat: GarbHead, material: THREE.MeshStandardMaterial): THREE.Mesh | null {
-  if (hat.kind === 'hood') return null;
+  if (hat.kind === 'hood' || hat.kind === 'bubble') return null;
   const rings = HATS[hat.kind];
   const geo = new THREE.LatheGeometry(
     rings.map(([r, y]) => new THREE.Vector2(r, y)),
@@ -437,5 +438,116 @@ export function hoodGeometry(frame: GarbFrame, bones: readonly THREE.Bone[]): TH
   geo.setAttribute('skinWeight', new THREE.BufferAttribute(weights, 4));
   geo.setAttribute('aGarb', new THREE.BufferAttribute(garb, 4));
   geo.computeVertexNormals();
+  return geo;
+}
+
+/** A globe of glass over a head, and the ring it sits on. It hangs on the chest, so that the head turns inside it. */
+export function bubbleHelmet(frame: GarbFrame, skull: Skull, hat: GarbHead): { group: THREE.Group; materials: THREE.Material[] } {
+  const group = new THREE.Group();
+  group.name = 'worn_helmet';
+  const neck = frame.ys[0];
+  const r = skull.headH * 0.74;
+  const middle = neck + skull.headH * 0.56;
+  const glass = new THREE.MeshStandardMaterial({
+    color: linear(hat.color),
+    transparent: true,
+    opacity: 0.16,
+    roughness: 0.06,
+    metalness: 0.1,
+    depthWrite: false,
+  });
+  // Brighter toward the rim, the way glass is.
+  glass.onBeforeCompile = (shader) => {
+    shader.fragmentShader = shader.fragmentShader.replace(
+      '#include <opaque_fragment>',
+      `diffuseColor.a = mix( 0.07, 0.6, pow( 1.0 - abs( dot( normalize( vViewPosition ), normalize( vNormal ) ) ), 2.6 ) );
+      #include <opaque_fragment>`,
+    );
+  };
+  const globe = new THREE.Mesh(new THREE.SphereGeometry(r, 36, 26, 0, Math.PI * 2, 0, Math.PI * 0.78), glass);
+  globe.position.y = middle;
+  globe.renderOrder = 6;
+  const shine = new THREE.MeshBasicMaterial({ color: '#ffffff', transparent: true, opacity: 0.55, depthWrite: false });
+  const glint = new THREE.Mesh(new THREE.SphereGeometry(r * 1.005, 10, 8, Math.PI * 0.62, 0.42, Math.PI * 0.2, 0.34), shine);
+  glint.position.y = middle;
+  glint.renderOrder = 7;
+  const metal = new THREE.MeshStandardMaterial({ color: linear(hat.trim ?? hat.color), roughness: 0.45, metalness: 0.35 });
+  const ring = new THREE.Mesh(new THREE.TorusGeometry(r * 0.66, 0.017, 12, 40), metal);
+  ring.rotation.x = Math.PI / 2;
+  ring.position.y = middle - r * 0.76;
+  ring.castShadow = true;
+  group.add(globe, glint, ring);
+  return { group, materials: [glass, shine, metal] };
+}
+
+/** What is carried on the back to breathe from. */
+export function backPack(frame: GarbFrame, pack: NonNullable<Garb['pack']>): { group: THREE.Group; materials: THREE.Material[] } {
+  const group = new THREE.Group();
+  group.name = 'worn_pack';
+  const wide = Math.abs(frame.arms.l[0].x);
+  const [top, low] = [heightOf(frame, 0.12), heightOf(frame, 0.78)];
+  const tall = top - low;
+  const box = (x: number, y: number, z: number, w: number, h: number, d: number, m: THREE.Material) => {
+    const mesh = new THREE.Mesh(new RoundedBoxGeometry(w, h, d, 3, Math.min(w, h, d) * 0.22), m);
+    mesh.position.set(x, y, z);
+    mesh.castShadow = true;
+    group.add(mesh);
+  };
+  const [shell, band, lamp] = [
+    new THREE.MeshStandardMaterial({ color: linear(pack.color), roughness: 0.62 }),
+    new THREE.MeshStandardMaterial({ color: linear(pack.trim), roughness: 0.6 }),
+    new THREE.MeshStandardMaterial({ color: '#8ff0d8', emissive: '#6fe6cf', emissiveIntensity: 0.9 }),
+  ];
+  const back = -0.215;
+  box(0, (top + low) / 2, back, wide * 1.7, tall, 0.17, shell);
+  box(0, low + tall * 0.3, back, wide * 1.74, tall * 0.13, 0.178, band);
+  for (const s of [-1, 1]) box(s * wide * 0.92, low + tall * 0.36, back + 0.01, 0.07, tall * 0.5, 0.11, band);
+  box(wide * 0.45, top - tall * 0.16, back - 0.085, 0.045, 0.024, 0.012, lamp);
+  return { group, materials: [shell, band, lamp] };
+}
+
+/** Gloves cut from the hands themselves and let out a little, so every finger still moves. */
+export function gloveGeometry(body: THREE.BufferGeometry, bones: readonly THREE.Bone[]): THREE.BufferGeometry | null {
+  const [pos, normal] = [body.getAttribute('position'), body.getAttribute('normal')];
+  const [index, weight] = [body.getAttribute('skinIndex'), body.getAttribute('skinWeight')];
+  const tris = body.getIndex();
+  if (!tris || !index || !weight || !normal) return null;
+  const hand = new Set(bones.flatMap((b, i) => (/^[lr](Hand|Thumb|Index|Middle|Ring|Pinky)/.test(b.name) ? [i] : [])));
+  const held = (i: number) => {
+    let n = 0;
+    for (let k = 0; k < 4; k++) if (hand.has(index.getComponent(i, k))) n += weight.getComponent(i, k);
+    return n;
+  };
+  const from = new Map<number, number>();
+  const kept: number[] = [];
+  const out = { p: [] as number[], n: [] as number[], uv: [] as number[], i: [] as number[], w: [] as number[] };
+  const copy = (i: number) => {
+    const known = from.get(i);
+    if (known !== undefined) return known;
+    const at = out.p.length / 3;
+    from.set(i, at);
+    const [nx, ny, nz] = [normal.getX(i), normal.getY(i), normal.getZ(i)];
+    const by = 0.0035;
+    out.p.push(pos.getX(i) + nx * by, pos.getY(i) + ny * by, pos.getZ(i) + nz * by);
+    out.n.push(nx, ny, nz);
+    out.uv.push(0, 0);
+    for (let k = 0; k < 4; k++) {
+      out.i.push(index.getComponent(i, k));
+      out.w.push(weight.getComponent(i, k));
+    }
+    return at;
+  };
+  for (let t = 0; t < tris.count; t += 3) {
+    const abc = [tris.getX(t), tris.getX(t + 1), tris.getX(t + 2)];
+    if (abc.some((i) => held(i) > 0.35)) kept.push(...abc.map(copy));
+  }
+  if (!kept.length) return null;
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.Float32BufferAttribute(out.p, 3));
+  geo.setAttribute('normal', new THREE.Float32BufferAttribute(out.n, 3));
+  geo.setAttribute('uv', new THREE.Float32BufferAttribute(out.uv, 2));
+  geo.setAttribute('skinIndex', new THREE.Uint16BufferAttribute(out.i, 4));
+  geo.setAttribute('skinWeight', new THREE.Float32BufferAttribute(out.w, 4));
+  geo.setIndex(kept);
   return geo;
 }

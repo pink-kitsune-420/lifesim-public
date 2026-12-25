@@ -6,6 +6,7 @@
   import TensePanel from './TensePanel.svelte';
   import PutPicker from './PutPicker.svelte';
   import SpellBook from './SpellBook.svelte';
+  import { TETHER_M } from '@lifesim/bundled';
   import { session } from '../../lib/session.svelte';
   import type { Interactable } from '../../lib/world/interactables';
   import type { StreetState } from '../../lib/world/street.svelte';
@@ -31,6 +32,17 @@
     onkeyup: () => keys.hold(way, false),
     onblur: () => keys.hold(way, false),
   });
+  const steady = {
+    onpointerdown: (e: PointerEvent) => {
+      (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
+      keys.steady = true;
+    },
+    onpointerup: () => (keys.steady = false),
+    onpointercancel: () => (keys.steady = false),
+    onkeydown: (e: KeyboardEvent) => (e.key === 'Enter' || e.key === ' ') && (keys.steady = true),
+    onkeyup: () => (keys.steady = false),
+    onblur: () => (keys.steady = false),
+  };
 </script>
 
 <div class="reach">
@@ -42,13 +54,44 @@
           Breath <i style:--left="{left}%"></i>
         </span>
       {/if}
+      {#if street.adrift && street.adrift.air !== null}
+        {@const left = Math.round(street.adrift.air * 100)}
+        <span
+          class="breath"
+          class:low={left < 25}
+          role="meter"
+          aria-label="Air in the suit"
+          aria-valuemin="0"
+          aria-valuemax="100"
+          aria-valuenow={left}
+        >
+          Air <i style:--left="{left}%"></i>
+        </span>
+      {/if}
       {#if street.caster && !street.riding && !street.flying}
         <button type="button" onclick={() => (street.magic ? (street.magic = null) : street.openSpells())}>Spells</button>
       {/if}
-      {#if !street.riding && !street.flying && !street.swimming}
+      {#if !street.riding && !street.flying && !street.swimming && !street.adrift}
         <button type="button" disabled={!!street.air.jump} title={street.air.jump ?? 'Jump (Space)'} onclick={() => keys.tapJump()}>Jump</button>
       {/if}
-      {#if street.flying}
+      {#if street.adrift}
+        <span class="speed">{street.adrift.metres} m from the lock</span>
+        <button type="button" title="Hold to go up (Space)" {...held(1)}>Up</button>
+        <button type="button" title="Hold to go down (C)" {...held(-1)}>Down</button>
+        <button type="button" title="Hold to stop where you are (Shift)" {...steady}>Hold still</button>
+        <button type="button" onclick={() => street.reelIn()}>{street.adrift.line ? 'Reel in' : 'Fly back'}</button>
+        <button
+          type="button"
+          aria-pressed={street.adrift.line}
+          disabled={!street.adrift.line && street.adrift.metres > TETHER_M}
+          title={street.adrift.line
+            ? `The line is ${TETHER_M} m long. Off it you can go further.`
+            : `Clip on again within ${TETHER_M} m of the lock.`}
+          onclick={() => street.toggleLine()}
+        >
+          {street.adrift.line ? 'Unclip' : 'Clip on'}
+        </button>
+      {:else if street.flying}
         <span class="speed">Flying · {street.heightM} m up</span>
         <button type="button" title="Hold to climb (Space)" {...held(1)}>Up</button>
         <button type="button" title="Hold to sink (C)" {...held(-1)}>Down</button>

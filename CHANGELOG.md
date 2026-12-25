@@ -22,6 +22,11 @@ Each mod also carries its own semver in its definition; breaking data changes sh
   go round their star, flights follow real transfer paths and take days, and the fuel depends on when you leave and how much you hurry. The
   map has a **Star Chart** with a slider to look days ahead, the helm can tell you when a good time to leave has come, and cold sleep passes
   the days without hunger. A cruise is still what a new life starts with.
+- **Spacewalks.** Between two landings you can take a suit from the locker and go out through the lock, in every view. There is no weight out
+  there: you drift until you brake or catch hold of the hull, on a 30-metre line that can reel you in from the far side of the ship or be let go
+  of. The suit has a glass helmet, a pack and two hours of air. Knocks along the way cost fuel until somebody mends them, outside or in a
+  harbour, and now and then something worth fetching drifts by. All of it is saved, and there is a Text version of each.
+- **Stars in the VN view.** Its backdrop left out the stars and planets that the other views show.
 - **Planets in the windows.** From a ship or a station the windows show what is really out there, in every view. Under way, the world you left
   shrinks and the one ahead grows.
 - **No rain in space.** Stations and ships under way have no weather any more, and Farlight no longer logs an error about outbreaks.

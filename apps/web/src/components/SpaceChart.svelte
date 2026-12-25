@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { chartOf, chartRoutes, departureOf, flightTime, fuelForBurns } from '@lifesim/bundled';
+  import { chartOf, chartRoutes, departureOf, flightFuel, flightTime, type SpaceFlight as Flight } from '@lifesim/bundled';
   import { fmtClock, fmtDay, money } from '@lifesim/engine';
   import { session } from '../lib/session.svelte';
 
@@ -46,7 +46,8 @@
     return { x: a.x + (b.x - a.x) * k, y: a.y + (b.y - a.y) * k, i: Math.floor(i) };
   });
   const day = (t: number) => `${fmtDay(t)}, ${fmtClock(t)}`;
-  const cost = (f: { minutes: number; dv: number }) => `${flightTime(f.minutes)} · ${money(fuelForBurns(f.dv))} of fuel`;
+  const fuel = (f: Flight) => flightFuel(session.game!, session.game!.player.location, f);
+  const cost = (f: Flight) => `${flightTime(f.minutes)} · ${money(fuel(f))} of fuel`;
 </script>
 
 {#if chart}
@@ -110,7 +111,7 @@
               <button type="button" aria-pressed={route?.to.id === r.to.id} onclick={() => (picked = r.to.id)}>
                 <strong>{r.to.label}</strong>
                 <span>{r.now ? cost(r.now) : 'Out of reach on that day'}</span>
-                {#if r.best && (!r.now || fuelForBurns(r.best.dv) < fuelForBurns(r.now.dv) * 0.85)}
+                {#if r.best && (!r.now || fuel(r.best) < fuel(r.now) * 0.85)}
                   <small>Best after that: {day(r.best.depart)} · {cost(r.best)}</small>
                 {/if}
               </button>

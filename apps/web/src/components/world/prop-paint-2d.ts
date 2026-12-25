@@ -1043,7 +1043,7 @@ export function paintStreetGround(
   ctx.transform(view.x(1, 0) - view.x(0, 0), i - o, view.x(0, 1) - view.x(0, 0), j - o, view.x(0, 0), o);
   const all = depth + width / proj.s + 60;
   const mid = under(focus.x, focus.z);
-  overSurface(ctx, look.style, 0, 0, 1, () => ctx.fillRect(mid.x - all, mid.z - all, all * 2, all * 2));
+  if (here?.deck?.length !== 0) overSurface(ctx, look.style, 0, 0, 1, () => ctx.fillRect(mid.x - all, mid.z - all, all * 2, all * 2));
   ctx.restore();
   if (!adrift && horizon > -height * 0.2) {
     // Distance takes the colour of the sky, so the land has no hard end.
@@ -1150,7 +1150,7 @@ export function paintOutdoorObject(
 ): void {
   if (o.y) proj = raised(proj, o.y);
   ctx.save();
-  if (gone > 0 && o.kind === 'building') {
+  if (gone > 0 && o.kind === 'building' && !o.afloat) {
     // Cut down to the ground it stands on and a low wall round it, so you and the street stay in view.
     const wall = o.parts.find((q) => q.s === 'box' && Math.max(q.w / o.w, q.d / o.d) > 0.8 && q.h > 2)?.c ?? '#c9b8a4';
     ctx.save();
@@ -1164,12 +1164,12 @@ export function paintOutdoorObject(
     paintPartsAt(ctx, lowWalls(o, wall), spun(spin, o.x, o.z).x, 0, spun(spin, o.x, o.z).z, spin?.a ?? 0, proj, look);
   }
   // A building goes down, solid all the way; a tree or a car stays up and lets you show through.
-  const sinks = o.kind === 'building';
+  const sinks = o.kind === 'building' && !o.afloat;
   if (sinks) proj = { ...proj, ky: proj.ky * (1 - gone) };
-  else ctx.globalAlpha *= 1 - (1 - left) * gone;
+  else ctx.globalAlpha *= 1 - (1 - (o.afloat ? 0.2 : left)) * gone;
   if (!sinks || gone < 1) {
     const draw = (on: CanvasRenderingContext2D) => (spin ? paintObjectSpun(on, o, proj, look, spin) : paintSquareOn(on, o, proj, look));
-    if (BIG_STONE.has(o.kind) && ctx.globalAlpha < 0.99) fadedWhole(ctx, draw);
+    if ((BIG_STONE.has(o.kind) || o.afloat) && ctx.globalAlpha < 0.99) fadedWhole(ctx, draw);
     else draw(ctx);
   }
   ctx.restore();
@@ -1236,7 +1236,9 @@ function lowWalls(o: OutdoorObject, c: string): PropPart[] {
 }
 
 function paintSquareOn(ctx: CanvasRenderingContext2D, o: OutdoorObject, proj: Projection2D, look: PaintLook): void {
-  if (o.kind === 'building') {
+  if (o.afloat) {
+    // Nothing under it for a shadow to fall on.
+  } else if (o.kind === 'building') {
     ctx.fillStyle = 'rgba(32, 24, 30, 0.2)';
     ctx.fillRect(px(proj, o.x - o.w / 2) + proj.s * 0.2, py(proj, 0, o.z - o.d / 2), (o.w + 0.5) * proj.s, (o.d + 0.6) * proj.s * proj.kz);
     overDots(

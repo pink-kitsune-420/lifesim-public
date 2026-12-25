@@ -363,8 +363,8 @@ function buildChibiBody(pal: RigPalette, joint: (name: string) => THREE.Vector3,
     const turn = new THREE.Euler().setFromQuaternion(new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 1, 0), dir));
     const palm = new THREE.Vector3(...hand).addScaledVector(dir, 0.032);
     const hold: Hold = [[H1, 1]];
-    clay.ball(palm.toArray() as V3, [0.021, 0.038, 0.03], skin, hold, turn, 14);
-    clay.ball([palm.x - x * 0.006, palm.y + 0.006, palm.z + 0.026], [0.01, 0.021, 0.011], skin, hold, turn, 10);
+    clay.ball(palm.toArray() as V3, [0.021, 0.038, 0.03], garb?.gloves ?? skin, hold, turn, 14);
+    clay.ball([palm.x - x * 0.006, palm.y + 0.006, palm.z + 0.026], [0.01, 0.021, 0.011], garb?.gloves ?? skin, hold, turn, 10);
   }
 
   buildTail(clay, pal, [0, crotch + H * 0.16, hips[2] * 0.4 - 0.08], [[B('hips'), 1]]);
@@ -518,6 +518,34 @@ export function buildChibiRig(pal: RigPalette, render: ArtStyleRender, look: Chi
   own.push(patch);
   const face = new THREE.Mesh(patch, faces[0]);
   add(head, face, 'chibi_face');
+
+  const globe = pal.garb?.head?.kind === 'bubble' ? pal.garb.head : null;
+  if (globe) {
+    const [round, rim] = [new THREE.SphereGeometry(0.37, 32, 24), new THREE.TorusGeometry(0.16, 0.018, 10, 32)];
+    const glass = new THREE.MeshBasicMaterial({ color: globe.color, transparent: true, opacity: 0.2, depthWrite: false });
+    glass.onBeforeCompile = (shader) => {
+      shader.vertexShader = shader.vertexShader
+        .replace('#include <common>', '#include <common>\nvarying float vRim;')
+        .replace(
+          '#include <project_vertex>',
+          '#include <project_vertex>\nvRim = 1.0 - abs( dot( normalize( mvPosition.xyz ), normalize( normalMatrix * normal ) ) );',
+        );
+      shader.fragmentShader = shader.fragmentShader
+        .replace('#include <common>', '#include <common>\nvarying float vRim;')
+        .replace('#include <opaque_fragment>', 'diffuseColor.a = mix( 0.08, 0.7, vRim * vRim * vRim );\n#include <opaque_fragment>');
+    };
+    glass.customProgramCacheKey = () => 'chibi-globe';
+    const metal = new THREE.MeshStandardMaterial({ color: globe.trim ?? globe.color, roughness: 0.7 });
+    own.push(round, rim, glass, metal);
+    const ball = new THREE.Mesh(round, glass);
+    ball.position.y = 0.02;
+    ball.renderOrder = 6;
+    add(head, ball, 'chibi_globe');
+    const ring = new THREE.Mesh(rim, metal);
+    ring.rotation.x = Math.PI / 2;
+    ring.position.y = -0.285;
+    add(head, ring, 'chibi_globe_ring');
+  }
 
   const wings = buildChibiWings(pal, ink ? [solid, ink] : [solid]);
   if (wings) {

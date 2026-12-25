@@ -22,7 +22,8 @@ function isStillHere(ctrl: WorldController, who?: string): boolean {
 export function shareWhereabouts(ctrl: WorldController): void {
   if (!worldMultiplayer.connected) return;
   const { x, y, z, yawRad, posture, locomotion, wearMode, motion } = ctrl.getPlayer();
-  const up = Math.max(0, y - ctrl.groundAt(x, z));
+  // In open space, below the ship is as good a place to be as above it.
+  const up = ctrl.weightless ? y : Math.max(0, y - ctrl.groundAt(x, z));
   worldMultiplayer.sendTransform({ roomId: sharedRoomId(ctrl), outdoors: ctrl.isOutside, x, z, up, yawRad, posture, locomotion, wearMode, motion });
 }
 
@@ -59,7 +60,7 @@ export function companyHere(ctrl: WorldController): WorldActorState[] {
       yawRad,
       posture,
       ...rest,
-      ...(up > 0.05 ? { floorY: ctrl.groundAt(x, z) } : {}),
+      ...(up > 0.05 && rest.motion !== 'drifting' ? { floorY: ctrl.groundAt(x, z) } : {}),
     };
   };
   // In a world of their own, everyone is somewhere: whoever plays on in words is where they last stood.
@@ -74,7 +75,7 @@ export function companyHere(ctrl: WorldController): WorldActorState[] {
           actor(
             'peer',
             { id: who, name, x: pos.x, z: pos.z, yawRad: pos.yaw, posture: 'stand' },
-            { locomotion: 'idle', wearMode: 'clothed', up: pos.up },
+            { locomotion: 'idle', wearMode: 'clothed', up: pos.up, ...(pos.loose ? { motion: 'drifting' } : {}) },
           ),
         ];
       })

@@ -32,6 +32,7 @@ import {
   tenseHere,
   type Tense,
   waterId,
+  TANK,
   whyNoWayOut,
 } from '@lifesim/bundled';
 import { AnglingState } from './angling.svelte';
@@ -128,6 +129,8 @@ export class StreetState {
   /** Under the water: how deep, and how much of a breath is left (null: they need none). */
   under = $state.raw<{ metres: number; breath: number | null } | null>(null);
   diving = $state(false);
+  /** Out in open space: how far from the lock, the air left as a share of a tank (null: needs none), and whether on the line. */
+  adrift = $state.raw<{ metres: number; air: number | null; line: boolean } | null>(null);
   /** Metres above the ground, in the air. */
   heightM = $state(0);
   readonly airKeys = new AirKeys();
@@ -259,6 +262,15 @@ export class StreetState {
       // Where they are down there, or that they came up, is saved.
       session.mutate((g) => recordWorldPosition(g));
     }
+    const lock = ctrl.weightless ? ctrl.getDoorHome() : null;
+    const air = ctrl.airLeft;
+    const adrift =
+      lock === null ? null : { metres: Math.round(lock), air: air === null ? null : Math.ceil((air / TANK) * 100) / 100, line: ctrl.loose.line };
+    if (JSON.stringify(adrift) !== JSON.stringify(this.adrift)) this.adrift = adrift;
+    if (ctrl.hauledIn) {
+      ctrl.hauledIn = false;
+      void session.perform('spacecraft.hauled-in||');
+    }
     const under = ctrl.under;
     const now = under && { metres: Math.round(under.metres), breath: under.breath === null ? null : Math.ceil(under.breath * 50) / 50 };
     if (now?.metres !== this.under?.metres || now?.breath !== this.under?.breath) this.under = now;
@@ -345,6 +357,7 @@ export class StreetState {
     else if (i.kind === 'hatch') this.useHatch();
     else if (i.kind === 'water') void this.atWater(i);
     else if (i.kind === 'sunken') void this.searchSunken();
+    else if (i.kind === 'adrift') void this.atHull(i);
     else if (i.kind === 'way') this.usePortal(i.portal!, true);
     else if (i.kind === 'vehicle') {
       const thing = this.ctrl?.getLooseThings().find((t) => t.kind === 'vehicle' && t.id === i.target);
@@ -393,6 +406,39 @@ export class StreetState {
     });
   }
 
+  /** Something to do outside a ship, at arm's length. */
+  private async atHull(i: Interactable): Promise<void> {
+    if (this.busy || session.timedActivity) return;
+    this.busy = true;
+    try {
+      session.mutate((g) => {
+        if (this.everything) {
+          this.ctrl?.goBeside(i.beside![0]!);
+          this.ctrl?.noteBeside(i.beside!);
+        }
+        this.ctrl?.loose.halt();
+        recordWorldPosition(g);
+      });
+      const res = await session.perform(i.target!);
+      if (!res.ok) this.notice = res.reason ?? 'That did not work.';
+    } finally {
+      this.busy = false;
+    }
+  }
+  /** On or off the end of the line. */
+  toggleLine(): void {
+    const { ctrl } = this;
+    if (!ctrl?.weightless) return;
+    ctrl.setLine(!ctrl.loose.line);
+    this.notice = ctrl.loose.line
+      ? 'You clip on. It’s only a click, but you feel better for it.'
+      : 'You unclip. Nothing is holding you to anything now. You have the jets, and as much air as the needle says.';
+    session.mutate((g) => recordWorldPosition(g));
+  }
+  reelIn(): void {
+    if (this.ctrl && !this.ctrl.reelIn()) this.notice = 'There is no straight way back from here. Get clear of the hull first.';
+  }
+
   /** Go through a wreck or a ruin on the bottom. */
   private async searchSunken(): Promise<void> {
     if (this.busy) return;
@@ -428,7 +474,7 @@ export class StreetState {
   }
 
   goOutside(): void {
-    const no = session.game && whyNoWayOut(session.game.world);
+    const no = session.game && whyNoWayOut(session.game, session.game.player.id);
     if (no) return void (this.notice = no);
     let out = false;
     session.mutate((game) => {
@@ -436,7 +482,8 @@ export class StreetState {
       recordWorldPosition(game);
     });
     // Somewhere that isn't on the map still has its travel menu.
-    if (out) this.notice = 'You step outside.';
+    if (out)
+      this.notice = this.ctrl?.weightless ? 'The lock opens, and there is no outside to step on to. You push off, gently.' : 'You step outside.';
     else this.openTravel();
   }
 

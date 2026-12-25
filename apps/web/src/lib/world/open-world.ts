@@ -58,6 +58,8 @@ export interface OutdoorObject {
   /** Shown on the sign of a venue. */
   label?: string;
   placeId?: string;
+  /** It stands on nothing: no shadow under it, and no floor plan left of it when it makes way. */
+  afloat?: true;
   /** Where this is shot at from. */
   stand?: { x: number; z: number };
 }
@@ -157,6 +159,19 @@ function otherGround(c: string, land?: GroundLand): string {
     otherHues.set(key, to);
   }
   return to;
+}
+/** Rocks turning over in the dark, a good way from anything: something for whoever is out there to see themselves move by. */
+function strewRocks(chunk: WorldMapChunk, ox: number, oz: number, objects: OutdoorObject[]): void {
+  const rnd = seededRandom(chunk.seed + 41);
+  const kept = chunk.plots.map((p) => ({ x: ox + p.x * METRES_PER_UNIT, z: oz + p.y * METRES_PER_UNIT }));
+  for (let i = 0; i < 11; i++) {
+    const [x, z] = [ox + rnd() * CHUNK_METRES, oz + rnd() * CHUNK_METRES];
+    const w = 1.2 + rnd() ** 2 * 6;
+    const y = (rnd() - 0.5) * 44;
+    if (kept.some((k) => Math.hypot(k.x - x, k.z - z) < 40 + w)) continue;
+    const parts = buildProp('space-rock', w, w, DEFAULT_PROP_COLORS, chunk.seed + i * 97);
+    objects.push({ id: `${chunk.key}:rock:${i}`, kind: 'space-rock', x, y, z, w, d: w, h: w, parts, solid: true, afloat: true });
+  }
 }
 /** Plates to walk on, a rail along every edge that leads nowhere, and what holds it up below. */
 function layDeck(deck: NonNullable<OutdoorChunk['deck']>, ground: PropPart[], objects: OutdoorObject[], key: string): void {
@@ -637,7 +652,8 @@ export function buildOutdoorChunk(chunk: WorldMapChunk, patch: LandPatch | null 
   /** Whether anybody still looks after this spot, in map units. */
   const tendedAt = (x: number, y: number) =>
     !!chunk.tended && Math.abs(x - chunk.tended.x) < chunk.tended.w / 2 && Math.abs(y - chunk.tended.y) < chunk.tended.h / 2;
-  if (deck) layDeck(deck, ground, objects, chunk.key);
+  if (deck && !deck.length) strewRocks(chunk, ox, oz, objects);
+  else if (deck) layDeck(deck, ground, objects, chunk.key);
   else
     ground.push(
       slab(
@@ -1165,6 +1181,7 @@ export function buildOutdoorChunk(chunk: WorldMapChunk, patch: LandPatch | null 
       parts,
       solid: true,
       ...(named ? { label: named.label, placeId: named.placeId } : {}),
+      ...(deck && !deck.length ? { afloat: true as const } : {}),
     });
   };
   for (const pl of chunk.plots) {
@@ -1251,10 +1268,19 @@ export function buildOutdoorChunk(chunk: WorldMapChunk, patch: LandPatch | null 
       for (const f of [-0.46, 0.46]) for (const g of [-0.36, 0.38]) put('tree', x + w * f, z + d * g, 0.8, 0.8);
       for (const side of [-1, 1]) put('bench', x + side * 3.4, z - 1.7, 1.7, 0.55);
     } else if (pl.kind === 'ship') {
-      standBuilding(`${chunk.key}:plot:${pl.placeId}`, x, z, w, d, buildCraft(w, d, SHIP_PAINT, true), pl.front, {
-        placeId: pl.placeId,
-        label: pl.name,
-      });
+      standBuilding(
+        `${chunk.key}:plot:${pl.placeId}`,
+        x,
+        z,
+        w,
+        d,
+        buildCraft(w, d, SHIP_PAINT, { named: true, flying: deck?.length === 0 }),
+        pl.front,
+        {
+          placeId: pl.placeId,
+          label: pl.name,
+        },
+      );
     } else if (pl.kind === 'quay') {
       pier(x, z + 1, w, d + 4);
       put('crates', x - w * 0.34, z, 1.6, 1);
@@ -1755,6 +1781,38 @@ export class OpenWorld implements ChunkStreamer {
     return [-radius, radius].some((a) => [-radius, radius].some((b) => !held(x + a, z + b)));
   }
 
+  /** Whether there is nothing at all there: no ground, no deck, and no way down. */
+  isVoid(x: number, z: number): boolean {
+    return this.chunkAt(x, z).deck?.length === 0;
+  }
+  private readonly hulls = new WeakMap<OutdoorChunk, WorldAABB[]>();
+  /** What is solid in open space, piece by piece, with room above and below each of them. */
+  private hull(c: OutdoorChunk): WorldAABB[] {
+    let all = this.hulls.get(c);
+    if (!all) {
+      all = c.objects
+        .filter((o) => o.solid)
+        .flatMap((o) =>
+          o.parts
+            .filter((p) => Math.min(p.w, p.d) > 0.25 && p.h > 0.12)
+            .map((p) => {
+              // A ball reaches its full width only in the middle.
+              const [w, d] = p.s === 'ball' ? [p.w * 0.84, p.d * 0.84] : [p.w, p.d];
+              return {
+                minX: o.x + p.x - w / 2,
+                maxX: o.x + p.x + w / 2,
+                minZ: o.z + p.z - d / 2,
+                maxZ: o.z + p.z + d / 2,
+                baseM: o.y + p.y,
+                heightM: p.h,
+              };
+            }),
+        );
+      this.hulls.set(c, all);
+    }
+    return all;
+  }
+
   /** How deep the water is at a point; 0 on land, a bridge or a jetty. */
   depthAt(x: number, z: number): number {
     const c = this.chunkAt(x, z);
@@ -1831,6 +1889,16 @@ export class OpenWorld implements ChunkStreamer {
         this.under(c).solids.some((b) => on(b) && b.baseM! + b.heightM! > y + STEP_UP && b.baseM! < y + 1.2),
       );
     }
+    if (by === 'float') {
+      // Nothing underfoot to be over the edge of: only what is there all the way round counts.
+      const [y0, y1] = [(feet ?? 0) + 0.05, (feet ?? 0) + 1.75];
+      return this.near(x, z, radius + 0.1).some((c) =>
+        this.hull(c).some(
+          (b) =>
+            x > b.minX - radius && x < b.maxX + radius && z > b.minZ - radius && z < b.maxZ + radius && y1 > b.baseM! && y0 < b.baseM! + b.heightM!,
+        ),
+      );
+    }
     const ground = feet === undefined ? 0 : this.groundAt(x, z);
     if (this.adrift(x, z, radius)) return true;
     const inside = (b: WorldAABB) =>
@@ -1859,6 +1927,7 @@ export class OpenWorld implements ChunkStreamer {
 
   /** Whether a point in the air is inside the ground, a building or another solid thing. */
   solidAt(x: number, height: number, z: number, under = false): boolean {
+    if (this.isVoid(x, z)) return this.blocked(x, z, 0.15, height - 0.9, 'float');
     const y = height - this.groundAt(x, z);
     if (under && y < 0.3) {
       const deep = this.depthAt(x, z);

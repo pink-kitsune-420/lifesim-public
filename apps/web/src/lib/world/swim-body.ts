@@ -1,6 +1,7 @@
 import type { JointWorldMap } from '../rig3d/rig3d-types';
 import { AFLOAT } from './in-water';
 
+const THROAT = 1.42;
 /** What of someone in the water decides how they lie in it. */
 export interface Lying {
   motion?: string;
@@ -13,11 +14,12 @@ export interface Lying {
 export function lieOf(a: Lying): { flat: number; throat: number } {
   const deep = (a.water ?? 0) - a.y - AFLOAT;
   if (a.motion === 'diving') return { flat: 1.46 + Math.max(-1.25, Math.min(1.25, a.pitchRad ?? 0)), throat: 0.55 + 0.7 * Math.max(0, 1 - deep) };
+  // Nothing holds them up out there: a little curled, and leaning the way they go.
+  if (a.motion === 'drifting') return { flat: 0.12 + (a.pitchRad ?? 0), throat: THROAT };
   if (a.motion === 'hovering') return { flat: 0.3, throat: 1.25 };
   return a.motion === 'swimming' ? { flat: 1.46, throat: AFLOAT - 0.02 } : { flat: 0.12, throat: AFLOAT + 0.05 };
 }
 
-const THROAT = 1.42;
 /** How far behind their feet the middle of a body is when it lies flat, so that it turns about its middle. */
 export const MIDDLE = 0.85;
 

@@ -476,6 +476,11 @@ station: { …, orbit: { around: 'oriel', far: 21_560 } },
 kilometres, and `seen` is what it looks like from a ship's window and on the Star Chart. A small, dim star keeps its planets close, so that
 flights take days; round a star like ours they would take months. Where there is air to brake in, landing is nearly free.
 
+What can be wrong with a ship's hull is the `hull-faults` registry: `{ id, label, happens, mended, fuel }`, where `fuel` is how much more a flight
+takes (0.1 is a tenth). An item that lets somebody breathe where there is no air is an `air-supplies` entry, and `suit-looks` says how they look
+in it from head to foot, in the terms of `wardrobes` (see "Clothes of another age"): `{ id, suit }`, with the item's id. A suit can also have
+`gloves`, a `pack` on the back, and a `head` of kind `bubble`.
+
 `conflicts` can also name mods that make no sense in your world, such as `phone`. The title screen turns them off with your
 setting and back on when the player leaves it.
 

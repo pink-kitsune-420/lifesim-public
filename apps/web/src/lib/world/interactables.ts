@@ -45,6 +45,7 @@ import type { OutdoorDoor } from './open-world';
 import { bedSays, bedWants, savedBed } from './growing';
 import { PUBLIC_BOAT, rideBlocked } from './street-things';
 import type { RideSpec } from './vehicles';
+import { REACH_M } from './open-space';
 import { SEARCH_M, type WorldController } from './world-controller';
 import type { WorldPortal } from './world-interfaces';
 
@@ -71,7 +72,8 @@ export interface Interactable {
     | 'water'
     | 'bed'
     | 'fish'
-    | 'sunken';
+    | 'sunken'
+    | 'adrift';
   label: string;
   detail?: string;
   /** What the button says. */
@@ -119,6 +121,7 @@ export function describeDoor(game: Game, door: OutdoorDoor, ctrl: WorldControlle
   const high = ctrl.flying || ctrl.getPlayer().y - ctrl.groundAt(ctrl.getPlayer().x, ctrl.getPlayer().z) > 1;
   const label = door.wild && game.world.places[door.placeId] ? place.name : door.label;
   const base = { id: `door:${door.placeId}`, kind: 'door' as const, label, verb: 'Enter', x: door.x, z: door.z, target: door.placeId };
+  if (ctrl.weightless) return { ...base, label: 'The lock', detail: 'Go back inside', blocked: null };
   if (high && !door.openAir) return { ...base, detail: 'Come down first.', blocked: 'Come down first.' };
   if (door.placeId === game.player.location) return roomsOfPlace(place).length ? { ...base, detail: 'Go back inside', blocked: null } : null;
   if (!place.public && !owns(place, game.player.id)) return { ...base, detail: "You can't go in here.", blocked: "You can't go in here." };
@@ -213,6 +216,23 @@ function nearby(game: Game, ctrl: WorldController, everything: boolean): Interac
     }
     // Everything else needs both hands free. A boat at rest leaves them so.
     if (ride) return ride.spec.by === 'boat' && Math.abs(ride.state.speed) < 0.7 ? [...out, ...fishingHere(game, ctrl, false)] : out;
+    // Out in open space, what is wrong with the hull and what has drifted by.
+    if (ctrl.weightless) {
+      for (const t of ctrl.getOutThere().filter((t) => everything || t.far <= REACH_M))
+        out.push({
+          id: `adrift:${t.id}`,
+          kind: 'adrift',
+          label: t.label,
+          detail: t.detail ?? (everything ? `${Math.round(t.far)} m off` : undefined),
+          verb: t.kind === 'mark' ? 'Mend' : 'Bring it in',
+          x: t.x,
+          z: t.z,
+          blocked: game.stat(game.player.id, 'need.energy') < 4 ? 'You’re too tired.' : null,
+          target: t.kind === 'mark' ? `spacecraft.mend||${t.id}` : 'spacecraft.salvage||',
+          beside: [t.id],
+        });
+      return out;
+    }
     // Under the water, only what is down there.
     if (ctrl.diving) {
       const lies = ctrl.getOpenWorld().sunkenNear(me.x, me.z, SEARCH_M);
@@ -473,6 +493,7 @@ function nearby(game: Game, ctrl: WorldController, everything: boolean): Interac
     station: 0,
     water: 4,
     sunken: 0,
+    adrift: 0,
     person: 0,
     spar: 0.2,
     foe: 8,

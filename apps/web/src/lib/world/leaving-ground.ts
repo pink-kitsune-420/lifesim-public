@@ -20,6 +20,8 @@ export interface AirInput {
   fly?: boolean;
   /** While flying or in the water: 1 to climb, -1 to sink. */
   rise?: number;
+  /** In open space: brake. */
+  steady?: boolean;
 }
 
 export class Height {

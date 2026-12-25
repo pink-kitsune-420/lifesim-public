@@ -53,6 +53,18 @@ export function airSupplyOf(game: Game, who: Id, air: BadAir): Pick<AirSupply, '
   return null;
 }
 
+/** Whether there is nothing at all outside a place: no air, and nothing to stand on. */
+export function overNothing(world: World, place?: Id): boolean {
+  const ground = groundAt(world, place);
+  return !!ground?.adrift && ground.air === 'none';
+}
+
+/** Why somebody can't go out of the door of a place, or null. */
+export const whyNoWayOut = (game: Game, who: Id, place = game.world.characters[who]?.location): string | null =>
+  overNothing(game.world, place) && !airSupplyOf(game, who, 'none')
+    ? 'There is nothing outside to step on to, and nothing to breathe. You need a suit.'
+    : null;
+
 export function registerBreathing(api: ModApi): void {
   api.defineRegistry<AirSupply>('air-supplies').add({
     id: 'charge',

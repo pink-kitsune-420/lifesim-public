@@ -26,7 +26,7 @@ import type { InteriorZone } from './world-controller';
 export interface LooseThing {
   /** Changes whenever it has to be redrawn. */
   key: string;
-  kind: 'vehicle' | 'item' | 'hatch' | 'bed';
+  kind: 'vehicle' | 'item' | 'hatch' | 'bed' | 'adrift';
   /** Vehicle uid, pile id or bed id. */
   id: string;
   label: string;
@@ -36,6 +36,8 @@ export interface LooseThing {
   z: number;
   /** The furniture it stands on. */
   on?: { x: number; z: number; w: number; d: number };
+  /** The ship whose skin it is part of. */
+  of?: string;
   yawRad: number;
   w: number;
   d: number;

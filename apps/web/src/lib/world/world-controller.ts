@@ -31,6 +31,12 @@ import {
   diveOf,
   type Dive,
   vehiclesOf,
+  jetOf,
+  overNothing,
+  SPACEWALK,
+  suitOf,
+  TANK,
+  TETHER_M,
   whyNoWayOut,
   worldPositionOf,
   type FloorplanRoom,
@@ -57,6 +63,8 @@ import { coatNear } from './animal-body';
 import { AnimalsAround, type AnimalSeen } from './animals-around';
 import { SeaLife } from './sea-life';
 import { Wildlife, type Creature } from './wildlife';
+import type { Rod } from './fight-shoot';
+import { clearView, handsFrom, hullAt, lineOf, lockOf, Loose, outThere, REACH_M, SUIT_R, wayRound, type OutThere } from './open-space';
 import { RIDES, stepRide, type RideSpec, type RideState } from './vehicles';
 import { along, approachOf, flightIn, floorIn, guardsOf, mouthOf, progress, runBetween, shiftBetween, STRIP, type Flight } from './stairs';
 import type { WorldAABB, WorldPortal, ZoneProvider } from './world-interfaces';
@@ -134,6 +142,8 @@ interface OutsideState {
   /** Under the water, how far below floating; and how much of a breath is left, 0 to 1. */
   deep: number;
   breath: number;
+  /** In open space: on the end of the line. */
+  line: boolean;
   ride: { spec: RideSpec; state: RideState } | null;
   /** Where a vehicle was just left, until that is saved. */
   left: { x: number; z: number; yaw: number } | null;
@@ -168,6 +178,7 @@ function openOutside(game: Game): OutsideState {
     flying: false,
     deep: 0,
     breath: 1,
+    line: true,
     ride: null,
     left: null,
     beside: [],
@@ -181,6 +192,10 @@ function openOutside(game: Game): OutsideState {
   out.placeId = saved.place;
   if (saved.room !== null) {
     out.inside = { zoneId: `${saved.place}:${saved.room}`, x: saved.x, z: saved.z, yawRad: saved.yaw };
+    return out;
+  }
+  if (saved.loose) {
+    Object.assign(out, { active: true, x: saved.x, z: saved.z, yawRad: saved.yaw, up: saved.up ?? 0, line: saved.line !== false });
     return out;
   }
   const mine = vehiclesOf(game, game.player.id).find((v) => v.riding);
@@ -224,6 +239,7 @@ export function recordWorldPosition(game: Game): void {
   if (!out || out.placeId !== game.player.location) return;
   const was = worldPositionOf(game.world);
   let next: WorldPosition;
+  const loose = out.active && out.open.isVoid(out.x, out.z);
   if (out.active) {
     const legs = { ...was?.legs };
     for (const [mode, leg] of Object.entries(out.legs)) {
@@ -244,9 +260,13 @@ export function recordWorldPosition(game: Game): void {
       z: round(out.z),
       yaw: round(out.yawRad),
       ...(out.ride ? { ride: out.ride.spec.mode } : {}),
-      ...(!out.ride && out.up > 0.3 ? { up: round(out.up), ...(out.flying ? { flying: true } : {}) } : {}),
+      ...(loose
+        ? { up: round(out.up), loose: true as const, line: out.line }
+        : !out.ride && out.up > 0.3
+          ? { up: round(out.up), ...(out.flying ? { flying: true } : {}) }
+          : {}),
       ...(out.beside.length ? { beside: out.beside } : {}),
-      ...(!out.ride && out.up < 1 && out.open.waterNear(out.x, out.z, 'swim', 3) ? { shore: true as const } : {}),
+      ...(!out.ride && !loose && out.up < 1 && out.open.waterNear(out.x, out.z, 'swim', 3) ? { shore: true as const } : {}),
       ...(boat ? { boat } : {}),
       ...(out.deep > 0.05 ? { deep: round(out.deep) } : {}),
       ...(out.breath < 1 ? { breath: round(out.breath) } : {}),
@@ -280,6 +300,8 @@ export function recordWorldPosition(game: Game): void {
     !!was.flying === !!next.flying &&
     was.shore === next.shore &&
     was.boat === next.boat &&
+    was.loose === next.loose &&
+    was.line === next.line &&
     (was.beside ?? []).join() === (next.beside ?? []).join() &&
     Math.hypot(was.x - next.x, was.z - next.z, (was.up ?? 0) - (next.up ?? 0)) < 0.5;
   if (!same || JSON.stringify(was.legs) !== JSON.stringify(next.legs)) setWorldPosition(game, next);
@@ -574,7 +596,7 @@ export class WorldController {
   private readonly outside: OutsideState;
   /** Game minutes per second of movement, and whether the game's own clock is counting them. */
   private clock = { minutesPerSecond: 0.2, running: true };
-  private loose: { key: unknown[]; list: LooseThing[] } | null = null;
+  private things: { key: unknown[]; list: LooseThing[] } | null = null;
   private readonly height: Height;
   /** Whether they can go out of their depth, looked up now and then, and what was last said about it. */
   private swim: { can: Swim; dive: Dive; age: number; hushed: number; warned: boolean; gasping: boolean } = {
@@ -618,7 +640,8 @@ export class WorldController {
       if (nth > 0) Object.assign(this.player, this.zone.clampPosition(this.player.x + (nth % 2 ? 0.9 : -0.9) * Math.ceil(nth / 2), this.player.z));
     }
     if (this.outside.active) {
-      if (this.outside.deep) this.height.dive(this.groundAt(this.player.x, this.player.z) + this.outside.up);
+      if (this.weightless) this.setAdrift(this.outside.up);
+      else if (this.outside.deep) this.height.dive(this.groundAt(this.player.x, this.player.z) + this.outside.up);
       else if (this.outside.up || this.outside.flying)
         this.height.place(this.groundAt(this.player.x, this.player.z), this.outside.up, this.outside.flying);
       else this.height.place(this.restAt(this.player.x, this.player.z));
@@ -633,6 +656,161 @@ export class WorldController {
       this.showHeight();
       this.noteInside();
     }
+  }
+
+  /** Out where there is nothing to stand on. */
+  readonly loose = new Loose();
+  /** The air ran out: they are inside again already, and the game has yet to hear. */
+  hauledIn = false;
+  private suit = { age: Infinity, minutes: null as number | null, warned: 1, jet: 1.2 };
+  get weightless(): boolean {
+    return this.outside.active && this.outside.open.isVoid(this.outside.x, this.outside.z);
+  }
+  /** Minutes of air left in the suit, or null for whoever needs none. */
+  get airLeft(): number | null {
+    const { minutes } = this.suit;
+    return minutes === null ? null : Math.max(0, minutes - this.legSoFar(SPACEWALK).min);
+  }
+  /** Hanging at a height, going nowhere. */
+  private setAdrift(y: number): void {
+    this.loose.halt();
+    this.loose.line = this.outside.line;
+    this.height.place(y);
+    this.suit.age = Infinity;
+  }
+  /** Take hold of the line, or let go of it. */
+  setLine(on: boolean): void {
+    this.outside.line = this.loose.line = on;
+  }
+  /** Back along the line to the lock, round whatever is in the way. */
+  reelIn(): boolean {
+    const { open } = this.outside;
+    const lock = lockOf(open, this.game.player.location);
+    const ship = hullAt(open, this.game.player.location);
+    const way = lock && ship && wayRound(open, { ...this.player }, { x: lock.x, y: lock.y, z: lock.z + lock.way * 0.5 }, ship);
+    if (!way) return false;
+    this.walkWaypoints = [];
+    this.loose.course = way;
+    this.loose.homeward = true;
+    return true;
+  }
+  /** The heading that has the ship behind them, out in open space. */
+  getClearView(): number | null {
+    const ship = this.weightless ? hullAt(this.outside.open, this.game.player.location) : null;
+    return ship && clearView(ship, this.player);
+  }
+  /** How far back it is to the lock. */
+  getDoorHome(): number | null {
+    const lock = lockOf(this.outside.open, this.game.player.location);
+    return lock && Math.max(0.5, Math.hypot(lock.x - this.player.x, lock.y - this.player.y, lock.z - this.player.z));
+  }
+  /** What there is to go to out there, and how far off each of them is from a hand. */
+  getOutThere(): (OutThere & { far: number })[] {
+    if (!this.weightless) return [];
+    return outThere(this.game, this.outside.open, this.game.player.location).map((t) => ({ ...t, far: handsFrom(this.player, t) }));
+  }
+  /** Arrows, and the line from a belt to the lock: whatever is long, thin and in the air. */
+  getRods(): Rod[] {
+    const rods = this.fx.rods();
+    const line = this.getLine();
+    if (!line) return rods;
+    const pts = lineOf(line.from, line.to, this.loose.seconds);
+    return [...rods, ...pts.slice(1).map((b, i): Rod => ({ a: pts[i]!, b, r: 0.012, c: i % 2 ? '#f2b56b' : '#e8873a' }))];
+  }
+  /** For the views where you choose: straight to within reach of something, off the line if it won't stretch. */
+  goBeside(id: string): void {
+    const t = this.getOutThere().find((o) => o.id === id);
+    if (!t) return;
+    const { open } = this.outside;
+    const lock = lockOf(open, this.game.player.location);
+    for (const r of [1.4, 1.9])
+      for (let i = 0; i < 24; i++)
+        for (const up of [0, 0.7, -0.7]) {
+          const a = (i / 24) * Math.PI * 2;
+          const at = { x: t.x + Math.sin(a) * r * Math.cos(up), y: t.y - 1 + Math.sin(up) * r, z: t.z + Math.cos(a) * r * Math.cos(up) };
+          if (open.blocked(at.x, at.z, SUIT_R, at.y, 'float') || handsFrom(at, t) > REACH_M) continue;
+          this.travelled(SPACEWALK, t.far / 1.4, t.far);
+          if (lock && Math.hypot(at.x - lock.x, at.y - lock.y, at.z - lock.z) > TETHER_M) this.setLine(false);
+          Object.assign(this.player, at, { yawRad: a + Math.PI });
+          Object.assign(this.outside, { x: at.x, z: at.z, up: at.y, yawRad: a + Math.PI });
+          this.loose.halt();
+          this.height.y = at.y;
+          return;
+        }
+  }
+  /** Where the line runs, for the views to draw; null when nobody is on one. */
+  getLine(): { from: { x: number; y: number; z: number }; to: { x: number; y: number; z: number } } | null {
+    if (!this.weightless || !this.loose.line) return null;
+    const lock = lockOf(this.outside.open, this.game.player.location);
+    const { x, y, z } = this.player;
+    return lock && { from: { x: lock.x + 1.1, y: lock.y + 1.6, z: lock.z - lock.way * 0.9 }, to: { x, y: y + 1, z } };
+  }
+
+  private stepAdrift(dt: number, input: WorldMoveInput): { moved: boolean; portalTriggered: null } {
+    const { player, outside, loose, suit } = this;
+    if ((suit.age += dt) > 1) {
+      suit.age = 0;
+      suit.minutes = suitOf(this.game, player.id)?.minutes ?? null;
+      suit.jet = jetOf(this.game, player.id);
+    }
+    const [mx, mz] = [input.moveX ?? 0, input.moveZ ?? 0];
+    const push = { x: mx, z: mz, rise: input.rise ?? 0, steady: !!input.sprint || !!input.steady };
+    // Somewhere that was pointed at: go there and stop.
+    const to = this.walkWaypoints.at(-1);
+    if (to && !loose.homeward) loose.course = [{ x: to.x, y: player.y, z: to.z }];
+    this.walkWaypoints = [];
+    const at = { x: player.x, y: this.height.y, z: player.z };
+    const was = { ...at };
+    loose.step(dt, outside.open, at, push, suit.jet * (input.sprint ? 1.5 : 1), lockOf(outside.open, this.game.player.location));
+    if (loose.notice) {
+      this.height.notice = loose.notice;
+      loose.notice = null;
+    }
+    this.height.y = at.y;
+    const flat = Math.hypot(at.x - was.x, at.z - was.z);
+    const all = Math.hypot(flat, at.y - was.y);
+    const turn = (yaw: number, rate: number) => {
+      const t = stepShortestAngleYaw(player.yawRad, yaw, rate * dt);
+      player.yawRad = t.yawRad;
+    };
+    if (input.strafeMode && Number.isFinite(input.facingYawRad)) turn(input.facingYawRad!, 9);
+    else if (Math.hypot(mx, mz) > 0.05) turn(Math.atan2(mx, mz), 2.6);
+    else if (loose.course[0] && flat > 1e-4) turn(Math.atan2(at.x - was.x, at.z - was.z), 2.2);
+    const pushing = Math.hypot(mx, mz, push.rise) > 0.05 || loose.course.length > 0;
+    // Leaning into it, more the faster they go; upright again when they hang still.
+    const lean = Math.min(0.75, (flat / Math.max(dt, 1e-4)) * 0.3) * (pushing ? 1 : 0.6);
+    Object.assign(player, at, {
+      posture: 'stand' as const,
+      locomotion: 'idle' as const,
+      motion: 'drifting',
+      pitchRad: lean,
+      vx: loose.vx,
+      vz: loose.vz,
+      speedMps: loose.speed,
+      distanceDeltaM: all,
+      floorY: undefined,
+      water: undefined,
+    });
+    Object.assign(outside, { x: at.x, z: at.z, yawRad: player.yawRad, up: at.y, flying: false, deep: 0 });
+    this.stepped = { zone: this.zone.zoneId, x: at.x, z: at.z };
+    this.travelled(SPACEWALK, dt, all);
+    this.warnOfAir();
+    return { moved: all > 1e-5 || pushing || loose.line, portalTriggered: null };
+  }
+  private warnOfAir(): void {
+    const left = this.airLeft;
+    if (left === null || this.suit.age) return;
+    const share = left / TANK;
+    if (share <= 0) {
+      this.goInside();
+      this.hauledIn = true;
+    } else if (share < 0.1 && this.suit.warned > 0.1) {
+      this.suit.warned = 0.1;
+      this.height.notice = 'The needle is nearly flat. Go in. Now.';
+    } else if (share < 0.25 && this.suit.warned > 0.25) {
+      this.suit.warned = 0.25;
+      this.height.notice = 'A quarter of your air left. Time to think about the lock.';
+    } else if (share > 0.5) this.suit.warned = 1;
   }
 
   /** In the air, by jumping or flying. */
@@ -702,6 +880,7 @@ export class WorldController {
 
   /** Being put somewhere by a door, a view or the game starts on the ground there. */
   private settleHeight(): void {
+    if (this.weightless) return;
     const { stepped, player, outside } = this;
     const same = stepped.zone === this.zone.zoneId || (stepped.zone.startsWith('outside:') && outside.active);
     if (same && Math.hypot(stepped.x - player.x, stepped.z - player.z) < 0.5) return;
@@ -856,14 +1035,18 @@ export class WorldController {
       flags.boats,
       flags.beds,
       flags.weather,
+      flags.hulls,
+      flags.voyages,
+      flags.driftersTaken,
       ...this.tileNow(),
     ];
-    if (!this.loose || key.some((k, i) => k !== this.loose!.key[i])) {
+    if (!this.things || key.some((k, i) => k !== this.things!.key[i])) {
       const { open } = this.outside;
       open.parked = [];
       const vehicles = mine ? [...parkedVehicles(this.game, open), ...publicBoats(this.game, open, this.player.x, this.player.z)] : [];
       const beds = mine ? bedsAround(this.game, open, this.player.x, this.player.z) : [];
-      this.loose = { key, list: [...vehicles, ...beds, ...thingsOnGround(this.game, open, this.zone), ...this.hatchOutside()] };
+      const adrift = this.getOutThere().map((t) => t.thing);
+      this.things = { key, list: [...vehicles, ...beds, ...adrift, ...thingsOnGround(this.game, open, this.zone), ...this.hatchOutside()] };
       const boxOf = (v: LooseThing) => {
         const along = Math.abs(Math.sin(v.yawRad)) > 0.7;
         const [w, d] = along ? [v.d, v.w] : [v.w, v.d];
@@ -873,7 +1056,7 @@ export class WorldController {
       open.parked = [...vehicles.filter((v) => v.w > 1 && !v.spec?.by).map(boxOf), ...beds.map((b) => ({ ...boxOf(b), heightM: 0.45 }))];
       open.afloat = vehicles.filter((v) => v.spec?.by === 'boat').map(boxOf);
     }
-    return this.loose.list;
+    return this.things.list;
   }
 
   /** What the boats lying about depend on: which way out someone is, and roughly where. */
@@ -1075,7 +1258,8 @@ export class WorldController {
     return (
       this.outside.open
         .doorsNear(this.player.x, this.player.z, 12)
-        .find((d) => !d.openAir && Math.hypot(d.x - this.player.x, d.z - this.player.z) <= reach) ?? null
+        // Out in the open there is a way past above and below it as well.
+        .find((d) => !d.openAir && Math.hypot(d.x - this.player.x, d.z - this.player.z, this.weightless ? this.height.y : 0) <= reach) ?? null
     );
   }
 
@@ -1172,7 +1356,7 @@ export class WorldController {
     const room = place && roomsOfPlace(place).find((r) => r.tags?.includes('roof'));
     if (!room) return null;
     if (this.outside.active) {
-      if (this.outside.up < 2.5) return null;
+      if (this.outside.up < 2.5 || this.weightless) return null;
       const roof = this.roof(place.id);
       return roof && Math.abs(roof.up - this.outside.up) < 0.5 ? { x: roof.x, z: roof.z, room } : null;
     }
@@ -1182,7 +1366,7 @@ export class WorldController {
 
   private hatchOutside(): LooseThing[] {
     const place = this.outside.active ? this.game.world.places[this.game.player.location] : null;
-    const at = place && roomsOfPlace(place).some((r) => r.tags?.includes('roof')) && this.roof(place.id);
+    const at = place && !this.weightless && roomsOfPlace(place).some((r) => r.tags?.includes('roof')) && this.roof(place.id);
     return at ? [roofHatch({ x: at.x, y: this.outside.open.groundAt(at.x, at.z) + at.up, z: at.z })] : [];
   }
 
@@ -1222,9 +1406,18 @@ export class WorldController {
   /** Go out of the front door onto the street. False when the place isn't on the map. */
   stepOutside(): boolean {
     const placeId = this.game.player.location;
-    if (whyNoWayOut(this.game.world, placeId)) return false;
+    if (whyNoWayOut(this.game, this.game.player.id, placeId)) return false;
     const door = this.outside.open.doorOf(placeId);
     if (!door) return false;
+    const lock = overNothing(this.game.world, placeId) && lockOf(this.outside.open, placeId);
+    if (lock) {
+      // A step out of the lock, with a hand still on the rail and the line made fast.
+      const out = { active: true, placeId, x: lock.x, z: lock.z + lock.way * 0.5, yawRad: lock.way > 0 ? 0 : Math.PI, up: lock.y, line: true };
+      Object.assign(this.outside, out, { ride: null, flying: false, deep: 0, breath: 1 });
+      this.syncFromGame(true);
+      this.setAdrift(lock.y);
+      return true;
+    }
     const at = this.outside.open.nearestFree(door.x, door.z + 0.5, 0.34);
     Object.assign(this.outside, { active: true, placeId, x: at.x, z: at.z, yawRad: 0, ride: null, up: 0, flying: false });
     this.syncFromGame(true);
@@ -1259,7 +1452,7 @@ export class WorldController {
     if (!this.outside.active || this.height.aloft) return false;
     // It isn't in its own way.
     if (from) this.outside.open.parked = this.outside.open.afloat = [];
-    this.loose = null;
+    this.things = null;
     const start = from ?? this.player;
     const at = this.outside.open.nearestFree(start.x, start.z, spec.by ? spec.radius : spec.radius + 0.1, spec.by);
     this.outside.ride = { spec, state: { x: at.x, z: at.z, yawRad: start.yawRad, speed: 0 } };
@@ -1300,7 +1493,7 @@ export class WorldController {
     }
     this.outside.ride = null;
     this.outside.left = { x: round(x), z: round(z), yaw: round(yawRad) };
-    this.loose = null;
+    this.things = null;
     const at = dry ? near : { x: x + Math.cos(yawRad) * (ride.spec.w / 2 + 0.6), z: z - Math.sin(yawRad) * (ride.spec.w / 2 + 0.6) };
     Object.assign(this.player, at, { vx: 0, vz: 0, locomotion: 'idle' as const, motion: undefined, floorY: undefined });
     Object.assign(this.outside, at);
@@ -1658,7 +1851,7 @@ export class WorldController {
   private syncOutside(place: Place, snap: boolean): void {
     const out = this.outside;
     if (out.open.refresh()) {
-      this.loose = null;
+      this.things = null;
       if (
         out.open.blocked(
           this.player.x,
@@ -1798,6 +1991,11 @@ export class WorldController {
     const turning = this.stepTension(dt, Math.hypot(input.moveX ?? 0, input.moveZ ?? 0) > 0.05) || this.faceTalk(dt);
 
     if (this.tending && (Math.hypot(input.moveX ?? 0, input.moveZ ?? 0) > 0.05 || this.walkWaypoints.length)) this.tending.left = 0;
+    // The ship came down, or left, while somebody was outside it: the lock is behind them again.
+    if (this.outside.active && this.weightless !== overNothing(this.game.world, this.outside.placeId)) {
+      if (this.goInside()) return { moved: true, portalTriggered: null };
+    }
+    if (this.weightless) return this.stepAdrift(dt, input);
     if (this.outside.active && this.outside.ride) return this.stepVehicle(this.outside.ride, input, dt);
     const street = this.outside.active;
     if (this.swimming && !this.height.diving && (input.rise ?? 0) < 0) this.goUnder();

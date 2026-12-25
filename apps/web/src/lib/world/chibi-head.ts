@@ -319,7 +319,7 @@ export function buildChibiHead(pal: RigPalette): THREE.BufferGeometry {
     hairBack: pal.hairBack,
     hairTexture: pal.hairTexture,
   } as Parameters<typeof resolveModularHair>[0]);
-  const garbed = pal.garb?.head && pal.garb.head.kind !== 'hood' ? pal.garb.head : undefined;
+  const garbed = pal.garb?.head && pal.garb.head.kind !== 'hood' && pal.garb.head.kind !== 'bubble' ? pal.garb.head : undefined;
   const hat = pal.wornHeadwear ?? (garbed && { color: garbed.color, trim: garbed.trim ?? garbed.color });
   clay.hair = true;
   buildHair(

@@ -23,6 +23,9 @@ import {
   type Projection2D,
 } from './prop-paint-2d';
 import { paintOpenings, paintStair } from './paint-stairs-2d';
+import { paintRods } from './paint-fight-2d';
+import type { Rod } from '../../lib/world/fight-shoot';
+import { turnBody, turnChunk, turnPoint, type QuarterTurn } from '../../lib/world/view-turn';
 import { hue } from '../../lib/world/world-style';
 import { overPaper } from './surface-2d';
 import { clipToWater, paintSeaBed, paintWaterline, seaThings, type WaterView } from './paint-water-2d';
@@ -38,7 +41,7 @@ export function paintVnWater(
   height: number,
   seconds: number,
 ): void {
-  sky = { top: hue(look.style, sky.top), horizon: hue(look.style, sky.horizon) };
+  sky = { ...sky, top: hue(look.style, sky.top), horizon: hue(look.style, sky.horizon) };
   const s = height / 6.4;
   const proj: Projection2D = { s, kz: 0.3, ky: 1, ox: width / 2 - at.x * s, oy: height * 0.6 - at.z * s * 0.3 + at.y * s };
   const water: WaterView = {
@@ -87,8 +90,10 @@ export function paintVnBackdrop(
   things: readonly LooseThing[] = [],
   far?: (way: number) => number,
   animals: readonly AnimalSeen[] = [],
+  /** Out in open space: how high they are, the half turn that has the ship behind them, and the line they are on. */
+  loose: { y: number; turn: QuarterTurn; rods: readonly Rod[]; far: number } | null = null,
 ): void {
-  sky = { top: hue(look.style, sky.top), horizon: hue(look.style, sky.horizon) };
+  sky = { ...sky, top: hue(look.style, sky.top), horizon: hue(look.style, sky.horizon) };
   const lamps: { x: number; y: number; r: number; c?: string }[] = [];
   if (zone.plan) {
     const { minX, maxX, minZ } = zone.bounds;
@@ -111,6 +116,33 @@ export function paintVnBackdrop(
       if (!t.on) paintParts(ctx, turnedParts(t), t.x, 0, Math.min(t.z, minZ + 1.6), proj, look);
       else if (t.on.z < minZ + 1.6) paintParts(ctx, turnedParts(t), t.x, t.y, t.z, proj, look);
     for (const a of animals) paintAnimal(ctx, a.shape, { x: a.x, y: 0, z: Math.min(a.z, minZ + 1.8), yaw: a.yawRad }, proj, look);
+  } else if (loose) {
+    // The whole ship, seen from as far off as it takes.
+    const { turn } = loose;
+    const me = turnPoint(at.x, at.z, turn);
+    const s = height / Math.max(9, Math.min(16, 7 + loose.far * 0.6));
+    const proj: Projection2D = { s, kz: 0.3, ky: 1, ox: width / 2 - me.x * s, oy: height * 0.62 - me.z * s * 0.3 + loose.y * s };
+    const chunks = open.near(at.x, at.z, width / s / 2 + 14).map((c) => turnChunk(c, turn));
+    const objects = paintStreetGround(ctx, chunks, me, proj, look, sky, width, height, null, me.x, turn, 60);
+    const standing = [
+      ...objects.map((o) => ({ z: o.z + o.d / 2, draw: () => paintOutdoorObject(ctx, o, proj, look) })),
+      ...things.map((t) => {
+        const b = turnBody(t, turn);
+        return { z: b.z + 0.02, draw: () => paintParts(ctx, turnedParts(b), b.x, b.y, b.z, proj, look) };
+      }),
+    ];
+    for (const o of standing.sort((a, b) => a.z - b.z)) o.draw();
+    const place = (p: { x: number; y: number; z: number }) => {
+      const q = turnPoint(p.x, p.z, turn);
+      return { x: px(proj, q.x), y: py(proj, p.y, q.z) };
+    };
+    paintRods(
+      ctx,
+      loose.rods.map((r) => ({ ...r, r: r.r * 1.6 })),
+      place,
+      s,
+      Math.max(1.2, s * 0.012),
+    );
   } else {
     const s = height / 6.4;
     const proj: Projection2D = { s, kz: 0.3, ky: 1, ox: width / 2 - at.x * s, oy: height * 0.8 - at.z * s * 0.3 + open.groundAt(at.x, at.z) * s };

@@ -20,9 +20,9 @@ const OFFING = 30;
 const DEEPEST = { lake: 7.5, river: 4 } as const;
 
 /**
- * How someone gets about: on dry land, wading only as far as they can stand, swimming, under the water, in a boat, or in the air.
+ * How someone gets about: on dry land, wading only as far as they can stand, swimming, under the water, in a boat, in the air, or where there is no air.
  */
-export type GoingBy = 'foot' | 'wade' | 'swim' | 'dive' | 'boat' | 'air';
+export type GoingBy = 'foot' | 'wade' | 'swim' | 'dive' | 'boat' | 'air' | 'float';
 
 /** Metres from a point to the nearest shore, over water; negative on land. */
 export function offShore(water: OutdoorChunk['water'], x: number, z: number): { gap: number; of: 'sea' | 'lake' | 'river' } {

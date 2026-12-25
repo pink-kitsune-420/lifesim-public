@@ -10,7 +10,7 @@ import { visibleMarks, type SkinMark } from './skin-marks';
 import { mixHex } from './character-model/shading-palette';
 import { ADULT_AGE, type Character, type Game, type Id } from '@lifesim/engine';
 import { armourOn } from '@lifesim/mod-combat';
-import { dressIn, isGown, mainLayer, outfitOf, plainLayer, wardrobeOf, wearOver, type Garb, type WornLookDef } from './garb';
+import { dressIn, isGown, mainLayer, outfitOf, plainLayer, wardrobeOf, wearOver, type Garb, type SuitLookDef, type WornLookDef } from './garb';
 import {
   handlingProfile,
   type HeadwearProfile,
@@ -22,6 +22,8 @@ import {
 } from './garment-actions';
 import { isAdultHooksAllowed } from './edition';
 import {
+  airAround,
+  airSupplyOf,
   carriedBagsOf,
   digestiveFill,
   bodyConditioningOf,
@@ -48,6 +50,7 @@ import {
   type SpeciesPigment,
   visualSpecFromCharacter,
   type CharacterVisualSpec,
+  resolveModularHair,
   type BoneMaterials,
   boneMaterialsOf,
   type FaceArchetypeId,
@@ -1763,8 +1766,32 @@ function goGrey(palette: RigPalette, much: number): void {
   if (palette.upperSkin) palette.upperSkin = { skin: to(palette.upperSkin.skin, '#8d998a'), skinShade: to(palette.upperSkin.skinShade, '#5f6a68') };
 }
 
+const LONG_HAIR = /shoulder|mid-back|waist-long|low-ponytail|twin-braids|half-up|top-bun/;
 /** Puts on what the world's wardrobe has for them and whatever armour they have on. */
 function wearGarb(game: Game, c: Character, palette: RigPalette): void {
+  const air = airAround(game, c.id);
+  const by = air && airSupplyOf(game, c.id, air);
+  const suit = by && game.content.customRegistry<SuitLookDef>('suit-looks')?.get(by.id)?.suit;
+  if (suit) {
+    palette.garb = suit;
+    const main = mainLayer(suit);
+    const hair = resolveModularHair(palette as Partial<CharacterVisualSpec>);
+    Object.assign(palette, {
+      top: main.color,
+      topAccent: main.trim ?? palette.topAccent,
+      topStyle: 'sweater',
+      bottom: suit.legs.color,
+      bottomStyle: 'joggers',
+      outfitKind: 'casual',
+      shoeStyle: 'boots',
+      shoes: suit.legs.boots ?? palette.shoes,
+      // Long hair goes up before a globe goes on over it.
+      ...(suit.head?.kind === 'bubble' && LONG_HAIR.test(hair.hairBack) ? { ...hair, hairBack: 'chin-bob', hairStyle: 'bob' } : {}),
+    });
+    delete palette.wornBag;
+    delete palette.wornHeadwear;
+    return;
+  }
   const wardrobe = wardrobeOf(game);
   const looks = armourOn(game, c.id).flatMap((id) => game.content.customRegistry<WornLookDef>('worn-looks')?.get(id) ?? []);
   const outfit = wardrobe && outfitOf(wardrobe, c);

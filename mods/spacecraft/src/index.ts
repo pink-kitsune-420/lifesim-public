@@ -31,8 +31,10 @@ import {
   type Star,
 } from '@lifesim/mod-core-life';
 import { berthOf, choicesBetween, pathOf, planetAt, type Choices, type Flight } from './orbits';
+import { callIn, hullDrag, registerSpacewalk, weatherHull } from './spacewalk';
 
 export * from './orbits';
+export * from './spacewalk';
 
 /** A place that can cross from one ground to another. Register with `api.registry<ShipDef>('ships')`. */
 export interface ShipDef {
@@ -135,6 +137,8 @@ const REACH = 30;
 const EXHAUST = 12;
 /** Fuel, in money, for a flight by real orbits. */
 export const fuelForBurns = (dv: number): number => Math.max(8, Math.round(26 * (Math.exp(dv / EXHAUST) - 1)));
+/** The same for a ship with its hull as it is now. */
+export const flightFuel = (game: Game, ship: Id, f: Flight): number => Math.round(fuelForBurns(f.dv) * hullDrag(game, ship));
 /** By real orbits: the ways of getting from one port to another, now and later. */
 export const choicesOf = (game: Game, from: PortDef, to: PortDef, speed = 1, at = game.world.time): Choices | null =>
   choicesBetween(game.world, groundOfPort(game.world, from), groundOfPort(game.world, to), at, REACH * speed);
@@ -160,20 +164,21 @@ interface Trip {
   /** A later departure that costs a good deal less. */
   later?: Flight;
 }
-function tripsBetween(game: Game, from: PortDef, to: PortDef, speed = 1): Trip[] {
+/** `drag` is how much more fuel than usual this ship takes. */
+function tripsBetween(game: Game, from: PortDef, to: PortDef, speed = 1, drag = 1): Trip[] {
   if (driveOf(game) !== 'orbits') {
     const minutes = flightMinutes(game, from, to, speed);
-    return [{ key: to.id, from, to, minutes, fuel: fuelFor(minutes) }];
+    return [{ key: to.id, from, to, minutes, fuel: Math.round(fuelFor(minutes) * drag) }];
   }
   const all = choicesOf(game, from, to, speed);
-  const trip = (f: Flight) => ({ from, to, minutes: f.minutes, fuel: fuelForBurns(f.dv) });
+  const trip = (f: Flight) => ({ from, to, minutes: f.minutes, fuel: Math.round(fuelForBurns(f.dv) * drag) });
   const best = all?.best && all.best.depart > game.world.time ? all.best : undefined;
   if (!all?.now) {
     const not = best ? `Out of reach from here until ${when(best.depart)}.` : 'No ship like this can reach it.';
     return [{ key: to.id, from, to, minutes: 0, fuel: 0, not, later: best }];
   }
   const now = trip(all.now);
-  const later = best && fuelForBurns(best.dv) <= now.fuel * 0.85 ? best : undefined;
+  const later = best && fuelForBurns(best.dv) * drag <= now.fuel * 0.85 ? best : undefined;
   return [{ key: to.id, ...now, later }, ...(all.fast ? [{ key: `${to.id}~fast`, ...trip(all.fast), fast: true as const }] : [])];
 }
 
@@ -309,6 +314,7 @@ function launch(game: Game, ship: Place, def: ShipDef, from: PortDef, to: PortDe
 
 function land(game: Game, v: Voyage): void {
   const to = portsOf(game).find((p) => p.id === v.to);
+  callIn(game, v.ship);
   game.emit('spacecraft.land', { ship: v.ship });
   if (!to || !game.world.places[v.ship]) return;
   game.emit('place.update', { id: v.ship, patch: { district: to.district } });
@@ -348,6 +354,11 @@ export const spacecraft: ModDefinition = {
       ],
     });
     api.defineRegistry<PortDef>('ports');
+    registerSpacewalk(
+      api,
+      (world, ship) => voyageOf(world, ship)?.start,
+      (game, place) => !!shipsOf(game)?.get(place),
+    );
     api.event<Voyage>({
       id: 'spacecraft.leave',
       reduce(world, d) {
@@ -391,7 +402,9 @@ export const spacecraft: ModDefinition = {
     api.system({
       id: 'spacecraft.voyages',
       run(game) {
-        for (const v of Object.values(voyages(game.world))) if (game.world.time >= v.until) land(game, v);
+        for (const v of Object.values(voyages(game.world)))
+          if (game.world.time >= v.until) land(game, v);
+          else weatherHull(game, v.ship, v.until - v.start);
       },
     });
 
@@ -404,8 +417,8 @@ export const spacecraft: ModDefinition = {
         : [];
     };
     const trips = (game: Game, place: Place): Trip[] =>
-      others(game, place).flatMap(({ from, to }) => tripsBetween(game, from, to, shipsOf(game)?.get(place.id)?.speed));
-    const cheaper = (f: Flight) => `Leaving on ${when(f.depart)} takes ${flightTime(f.minutes)} and ${money(fuelForBurns(f.dv))} of fuel.`;
+      others(game, place).flatMap(({ from, to }) => tripsBetween(game, from, to, shipsOf(game)?.get(place.id)?.speed, hullDrag(game, place.id)));
+    const cheaper = (f: Flight, fuel: number) => `Leaving on ${when(f.depart)} takes ${flightTime(f.minutes)} and ${money(fuel)} of fuel.`;
 
     api.action({
       id: 'spacecraft.course',
@@ -417,7 +430,9 @@ export const spacecraft: ModDefinition = {
         return trips(ctx.game, ctx.place).map((t) => ({
           key: t.key,
           label: t.fast ? `Set a fast course for ${t.to.label}` : `Set a course for ${t.to.label}`,
-          description: t.not ?? `${flightTime(t.minutes)} in flight, ${money(t.fuel)} of fuel.${t.later ? ` ${cheaper(t.later)}` : ''}`,
+          description:
+            t.not ??
+            `${flightTime(t.minutes)} in flight, ${money(t.fuel)} of fuel.${t.later ? ` ${cheaper(t.later, flightFuel(ctx.game, ctx.place.id, t.later))}` : ''}`,
         }));
       },
       available(ctx) {
@@ -457,7 +472,11 @@ export const spacecraft: ModDefinition = {
       variants(ctx) {
         return trips(ctx.game, ctx.place)
           .filter((t) => t.later)
-          .map((t) => ({ key: t.to.id, label: `Plan to leave for ${t.to.label} later`, description: cheaper(t.later!) }));
+          .map((t) => ({
+            key: t.to.id,
+            label: `Plan to leave for ${t.to.label} later`,
+            description: cheaper(t.later!, flightFuel(ctx.game, ctx.place.id, t.later!)),
+          }));
       },
       available(ctx) {
         const go = trips(ctx.game, ctx.place).find((t) => t.key === ctx.variant?.key);

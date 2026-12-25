@@ -153,4 +153,19 @@ export function buildChibiGarb(clay: Clay, garb: Garb, t: ChibiTrunk): void {
   }
   if (garb.head?.kind === 'hood')
     clay.ball([0, t.neckY - 0.008, t.z - 0.07], [0.09, 0.046, 0.046], t.mix(garb.head.color, '#1a1420', 0.1), [[chest, 1]]);
+  if (garb.pack) {
+    const [mid, half] = [(t.chestY + t.waistY) / 2 + 0.012, (t.chestY - t.waistY) / 2 + 0.05];
+    const box = (y: number, h: number, w: number, d: number, color: string) =>
+      clay.tube(
+        [-1, -0.92, 0.92, 1].map((k): TubePoint => ({
+          at: [0, y + k * h, t.z - 0.128],
+          w: Math.abs(k) === 1 ? w * 0.86 : w,
+          d: Math.abs(k) === 1 ? d * 0.8 : d,
+          hold: [[chest, 1]],
+        })),
+        { color, round: 20 },
+      );
+    box(mid, half, 0.092, 0.05, garb.pack.color);
+    box(mid - half * 0.35, half * 0.16, 0.096, 0.054, garb.pack.trim);
+  }
 }

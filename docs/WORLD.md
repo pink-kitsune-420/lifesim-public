@@ -44,7 +44,7 @@ Walk out of your front door and the town carries on into the country: hills, woo
 
 ### By ship
 
-In Farlight no road leads from the station to the planet. Sit at the **Helm** of your ship and choose **Set a course**, or pick it under **Go**. Everyone who lives aboard comes along, and visitors have to get off first. Nobody can go outside until you land. Without the ship, take the shuttle from the Harbour Office or the Landing Hut.
+In Farlight no road leads from the station to the planet. Sit at the **Helm** of your ship and choose **Set a course**, or pick it under **Go**. Everyone who lives aboard comes along, and visitors have to get off first. Without the ship, take the shuttle from the Harbour Office or the Landing Hut.
 
 **Space travel** sets how long that takes, and you can change it under **Settings**: a **cruise** is a few hours living aboard, **lightspeed** gets you there in minutes, and with **real orbits** it depends on the day.
 
@@ -52,6 +52,14 @@ With real orbits the planets circle their star, and ships follow the paths real 
 good day costs a fraction of what a bad one does, and hurrying always costs more. On the map, **Star Chart** shows where everything is: move
 the slider to see the days ahead and what leaving then would take. **Plan to leave** has the helm tell you when the time comes, and **Go into
 cold sleep** skips the wait without getting hungry. The shuttle puts you to sleep by itself on the long way.
+
+### Outside the ship
+
+Between two landings you can go out through the lock. Take a **suit from the locker** first. It holds two hours of air, which the **Air** gauge shows, and it fills again while you are indoors. At nothing left you are hauled in, worse for wear.
+
+There is no weight out there. A push keeps you going until you push the other way, hold **Shift** (or **Hold still**), or catch hold of the hull. **Space** goes up and **C** goes down. You are on a line 30 metres long, and **Reel in** brings you back to the lock, round the ship if need be. **Unclip** to go further.
+
+Small things hit a ship on its way: a pitted plate, a sprung panel, a weeping seam. Each makes flights take more fuel until you **mend** it, outside or for money in a harbour. Now and then something worth having drifts by, always further off than the line reaches. In VN you choose what to go to, and in Text mode the same things are under **Actions**.
 
 ## Things to do outdoors
 

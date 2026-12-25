@@ -412,6 +412,44 @@ export function garbDrawing(c: CanvasRenderingContext2D, f: Rig2DActorFrame, gar
       }
       return shape;
     };
+    if (worn.kind === 'bubble') {
+      // A globe with the light on it, brighter toward its edge, on a ring at the neck.
+      const [cy, r] = [-14, 158];
+      const glass = c.createRadialGradient(0, cy, r * 0.62, 0, cy, r);
+      glass.addColorStop(0, rgbaOf(color, 0.05));
+      glass.addColorStop(0.8, rgbaOf(color, 0.2));
+      glass.addColorStop(1, rgbaOf(mix(color, '#ffffff', 0.5), 0.62));
+      c.beginPath();
+      c.arc(0, cy, r, 0, Math.PI * 2);
+      c.fillStyle = glass;
+      c.fill();
+      c.strokeStyle = rgbaOf(shade(color, 0.6), 0.75);
+      c.lineWidth = Math.max(edge, 2.5);
+      c.stroke();
+      c.lineCap = 'round';
+      c.strokeStyle = rgbaOf('#ffffff', 0.8);
+      c.lineWidth = 11;
+      c.beginPath();
+      c.arc(0, cy, r * 0.84, Math.PI * 1.1, Math.PI * 1.32);
+      c.stroke();
+      c.beginPath();
+      c.arc(0, cy, r * 0.84, Math.PI * 1.38, Math.PI * 1.41);
+      c.stroke();
+      const [y, w, h] = [cy + r * 0.86, r * 0.62, 12 + 34 * tilt];
+      const ring = new Path2D();
+      ring.ellipse(0, y, w, h, 0, 0, Math.PI);
+      ring.ellipse(0, y - 13, w, h, 0, Math.PI, 0, true);
+      ring.closePath();
+      c.fillStyle = trim;
+      c.fill(ring);
+      if (edge > 0) {
+        c.strokeStyle = shade(trim, 0.85);
+        c.lineWidth = edge;
+        c.stroke(ring);
+      }
+      c.restore();
+      return;
+    }
     const n = (v: number) => v.toFixed(1);
     // The rim is a ring round the head: its near side drops as the camera rises.
     const dip = (back ? -1 : 1) * 70 * tilt;
@@ -456,6 +494,36 @@ export function garbDrawing(c: CanvasRenderingContext2D, f: Rig2DActorFrame, gar
     }
     c.restore();
   }
+  /** On the back: past the shoulders from in front, in full from behind, and standing out behind them from the side. */
+  function pack() {
+    if (!garb.pack) return;
+    const flat = Math.abs(Math.cos(f.viewYawRad));
+    const w = f.shoulderWidthPx * (0.5 + 0.44 * flat);
+    const top = (j.lShoulder.y + j.rShoulder.y) / 2 - 3 * unit;
+    const low = top + ((thigh('l').start.y + thigh('r').start.y) / 2 - top) * 0.86;
+    const x = (j.lShoulder.x + j.rShoulder.x) / 2 - yaw * f.hipWidthPx * 0.62;
+    const box = (y0: number, y1: number, wide: number, color: string) => {
+      c.beginPath();
+      c.roundRect(x - wide / 2, y0, wide, y1 - y0, 3.2 * unit);
+      c.fillStyle = color;
+      c.fill();
+      if (line > 0) {
+        c.strokeStyle = shade(color, 0.85);
+        c.lineWidth = line;
+        c.stroke();
+      }
+    };
+    const tall = low - top;
+    c.save();
+    box(top, low, w, back ? grade(garb.pack.color) : shade(grade(garb.pack.color), 0.22));
+    box(top + tall * 0.58, top + tall * 0.72, w * 1.04, grade(garb.pack.trim));
+    if (back) {
+      c.fillStyle = grade('#8ff0d8');
+      c.fillRect(x + w * 0.2, top + tall * 0.14, 4 * unit, 2 * unit);
+    }
+    c.restore();
+  }
+  const glove = (side: Side) => (garb.gloves ? tone(garb.gloves, side) : null);
   /** Pushed back off the head, it lies round the neck. */
   function hood() {
     if (garb.head?.kind !== 'hood') return;
@@ -488,11 +556,20 @@ export function garbDrawing(c: CanvasRenderingContext2D, f: Rig2DActorFrame, gar
     belt,
     hat,
     hood,
+    glove,
     sleeve,
     /** The colour the body shell is drawn in. */
     main: mainLayer(garb).color,
-    behind: () => !back && cloak(),
-    over: () => back && cloak(),
+    behind: () => {
+      if (back) return;
+      cloak();
+      pack();
+    },
+    over: () => {
+      if (!back) return;
+      cloak();
+      pack();
+    },
   };
 }
 export type GarbDrawing = ReturnType<typeof garbDrawing>;

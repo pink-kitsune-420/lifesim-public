@@ -10,7 +10,7 @@ const INK = '#232b38';
 const CYAN = '#46d3ff';
 const AMBER = '#ffb14a';
 
-const KINDS = ['field-post', 'cargo-stack', 'dish', 'shuttle', 'spire', 'glow-pod', 'console'] as const;
+const KINDS = ['field-post', 'cargo-stack', 'dish', 'shuttle', 'spire', 'glow-pod', 'console', 'space-rock'] as const;
 export type SpaceKind = (typeof KINDS)[number];
 export const isSpaceKind = (kind: string): kind is SpaceKind => (KINDS as readonly string[]).includes(kind);
 
@@ -80,6 +80,20 @@ export function buildSpaceProp(kind: SpaceKind, w: number, d: number, colors: Pr
       return [0, 1, 2, 3].map((i) =>
         cyl(i * 0.16 * (rnd() - 0.3), i * tall * 0.92, 0, w * (1 - i * 0.22), tall, shade(c, i * 0.05), i === 3 ? 0.12 : 0.78),
       );
+    }
+    case 'space-rock': {
+      // Lumps run together, and no way up.
+      const c = shade('#6f6a72', rnd() * 0.2 - 0.12);
+      const lump = (k: number, off: number) =>
+        ball(
+          (rnd() - 0.5) * w * off,
+          w * (0.5 - k / 2 + (rnd() - 0.5) * off * 0.6),
+          (rnd() - 0.5) * w * off,
+          w * k,
+          shade(c, rnd() * 0.16 - 0.08),
+          0.86,
+        );
+      return [lump(0.8, 0.1), lump(0.55, 0.5), lump(0.46, 0.6), lump(0.36, 0.7)];
     }
     case 'glow-pod': {
       const lights = colors.land?.lights ?? LIGHTS;
@@ -156,7 +170,12 @@ export function otherworldVersion(kind: PropKind, w: number, _d: number, { land 
 }
 
 /** A small ship on its legs, nose toward +X and its way in at +Z. */
-export function buildCraft(w: number, d: number, { hull, trim, light }: { hull: string; trim: string; light: string }, named = false): PropPart[] {
+export function buildCraft(
+  w: number,
+  d: number,
+  { hull, trim, light }: { hull: string; trim: string; light: string },
+  { named = false, flying = false } = {},
+): PropPart[] {
   const parts: PropPart[] = [];
   const b = (x: number, y: number, z: number, bw: number, h: number, bd: number, c: string, glow = false) =>
     parts.push({ s: 'box', x, y, z, w: bw, h, d: bd, c, ...(glow ? { glow } : {}) });
@@ -190,12 +209,14 @@ export function buildCraft(w: number, d: number, { hull, trim, light }: { hull: 
   }
   b(-w * 0.04 - L / 2 - 0.12, 1.35, 0, 0.3, 1.2, D * 0.5, INK);
   b(-w * 0.04 - L / 2 - 0.28, 1.5, 0, 0.12, 0.9, D * 0.4, light, true);
-  // Legs.
-  for (const [x, z] of [
-    [w * 0.2, 0],
-    [-w * 0.2, D * 0.36],
-    [-w * 0.2, -D * 0.36],
-  ] as const) {
+  // Legs, folded away in flight.
+  for (const [x, z] of flying
+    ? []
+    : ([
+        [w * 0.2, 0],
+        [-w * 0.2, D * 0.36],
+        [-w * 0.2, -D * 0.36],
+      ] as const)) {
     parts.push({ s: 'cyl', x, y: 0.12, z, w: 0.3, h: 0.7, d: 0.3, c: STEEL });
     parts.push({ s: 'cyl', x, y: 0, z, w: 0.9, h: 0.14, d: 0.9, c: INK });
   }

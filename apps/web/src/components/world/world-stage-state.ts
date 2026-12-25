@@ -170,9 +170,9 @@ export function actingOf(a: WorldActorState, seconds: number): Acting | null {
 export function aloftLook(a: WorldActorState, seconds: number): Acting | null {
   return isAloft(a) ? actingOf({ ...a, locomotion: 'idle', posture: 'stand' }, seconds) : null;
 }
-/** How they look swimming, or null out of the water. */
+/** How they look swimming or weightless, or null on their feet. */
 export function swimLook(a: WorldActorState, seconds: number): Acting | null {
-  return isSwimming(a) ? actingOf({ ...a, locomotion: 'idle', posture: 'stand' }, seconds) : null;
+  return isSwimming(a) || a.motion === 'drifting' ? actingOf({ ...a, locomotion: 'idle', posture: 'stand' }, seconds) : null;
 }
 const HANDLING = new Set(['riding', 'driving', 'rowing', 'sailing', 'petting', 'petting-low', 'gardening', 'watering', 'fishing', 'fishing-afloat']);
 /** Motions the walker's own body takes on while playing, besides what they do at a station. */
@@ -388,7 +388,7 @@ export function projectWorldStageSnapshot(params: {
       y: a.y,
       z: a.z,
       floorY: a.floorY ?? a.y,
-      ...(a.water !== undefined ? { water: a.water, motion: a.motion, pitchRad: a.pitchRad } : {}),
+      ...(a.water !== undefined || a.motion === 'drifting' ? { water: a.water, motion: a.motion, pitchRad: a.pitchRad } : {}),
       yawRad: a.yawRad,
       facing: yawToSideFacing(a.yawRad),
       facingDir: yawToCardinal(a.yawRad),

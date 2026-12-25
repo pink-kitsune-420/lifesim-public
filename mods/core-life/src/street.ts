@@ -32,7 +32,10 @@ export interface WorldPosition {
   /** How far above the ground: on a roof, or in the air when `flying`. */
   up?: number;
   flying?: boolean;
-  /** Animals within arm's reach, as the view that wrote this saw them. */
+  /** Hanging in open space: `up` can be below the ship, and `line` is whether they are on the end of one. */
+  loose?: true;
+  line?: boolean;
+  /** Animals, and other things to do something with, within arm's reach, as the view that wrote this saw them. */
   beside?: Id[];
   /** Water to get into within a few steps, and a boat to take out, likewise. */
   shore?: true;

@@ -18,6 +18,8 @@ export class AirKeys {
   private jump = false;
   private fly = false;
   private last = -Infinity;
+  /** Holding still, where nothing else would stop them. */
+  steady = false;
 
   /** True when the key was one of ours. */
   press(e: KeyboardEvent, flying: boolean): boolean {
@@ -61,13 +63,13 @@ export class AirKeys {
   }
 
   letGo(): void {
-    this.up = this.down = this.jump = this.fly = false;
+    this.up = this.down = this.jump = this.fly = this.steady = false;
   }
 
   /** What to do this frame. Presses count once. */
   read(): AirInput {
     const { jump, fly } = this;
     this.jump = this.fly = false;
-    return { jump, fly, rise: (this.up ? 1 : 0) - (this.down ? 1 : 0) };
+    return { jump, fly, rise: (this.up ? 1 : 0) - (this.down ? 1 : 0), ...(this.steady ? { steady: true } : {}) };
   }
 }

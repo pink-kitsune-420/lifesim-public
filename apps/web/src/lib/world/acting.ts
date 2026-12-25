@@ -99,6 +99,18 @@ const hang = (k: number) =>
     lKnee: at(0.54, 0.7),
     lAnkle: at(0.55 + k * 0.02, 0.91 - k * 0.02),
   });
+/** With no weight on anything, arms float up and knees bend by themselves. */
+const loose = (k: number) =>
+  posed('studio-stand', {
+    rElbow: at(0.37 - k * 0.01, 0.34 + k * 0.01),
+    rWrist: at(0.31 - k * 0.015, 0.41 - k * 0.03),
+    lElbow: at(0.63 + k * 0.01, 0.34 + k * 0.01),
+    lWrist: at(0.69 + k * 0.015, 0.42 - k * 0.03),
+    rKnee: at(0.455, 0.69),
+    rAnkle: at(0.45 - k * 0.01, 0.87 + k * 0.01),
+    lKnee: at(0.55, 0.7),
+    lAnkle: at(0.56 + k * 0.01, 0.89 - k * 0.015),
+  });
 /** Upright, hands sculling at the surface. */
 const tread = (k: number) =>
   posed('studio-stand', {
@@ -170,6 +182,7 @@ const HELD: Record<string, readonly [from: SkeletonPose, to: SkeletonPose, secon
   treading: [tread(0), tread(1), 1.5],
   diving: [glide(0), glide(1), 1.9],
   hovering: [hang(0), hang(1), 2.8],
+  drifting: [loose(0), loose(1), 7],
   petting: [stroke(0), stroke(1), 1.5],
   'petting-low': [crouch(0), crouch(1), 1.3],
   gardening: [crouch(0.3), crouch(2.4), 1.1],

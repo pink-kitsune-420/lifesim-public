@@ -98,12 +98,6 @@ export const groundAt = (world: World, place: Id | undefined = world.characters[
 /** Whether there is a way from one to the other without leaving the ground. */
 export const joined = (world: World, a: Place, b: Place): boolean => world.districts[a.district]?.ground === world.districts[b.district]?.ground;
 
-/** Why nobody can go out of the door of a place, or null. */
-export function whyNoWayOut(world: World, place?: Id): string | null {
-  const ground = groundAt(world, place);
-  return ground?.adrift && ground.air === 'none' ? 'There is nothing outside to step on to, and nothing to breathe.' : null;
-}
-
 /** Whatever a weather mod says it is like out, for the ground the player is on. There is none on a station or between planets. */
 export const weatherOver = (world: World): { id?: string; label?: string; line?: string } | undefined =>
   groundAt(world)?.adrift ? undefined : (world.flags.weather as { id?: string; label?: string; line?: string } | undefined);

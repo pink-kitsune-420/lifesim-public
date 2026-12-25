@@ -818,7 +818,7 @@
       if (swing || settling) dirty = true;
       if (stepRes.moved || partner || act) pan = null;
       // Seen side-on, a street that runs into the picture is better turned round.
-      if (zone.kind === 'exterior' && tilted < 0.3 && stepRes.moved && !swing && !partner && !act) {
+      if (zone.kind === 'exterior' && !worldCtrl.weightless && tilted < 0.3 && stepRes.moved && !swing && !partner && !act) {
         const flat = turnPoint(player.x - wasAt.x, player.z - wasAt.z, turn);
         const step = spun(spinAbout(offSquare(), 0, 0), flat.x, flat.z);
         const way = Math.hypot(step.x, step.z) < 3 ? corner.step(step.x, step.z, rides ? 7 : 5) : 0;
@@ -830,6 +830,12 @@
           held = { keys: keysNow(), heading: held?.heading ?? heading() };
           lookFrom(heading() + (way * Math.PI) / 2);
         }
+      }
+      // Out in space, with the ship behind them and not in front.
+      const clear = help !== 'steady' && tilted < 0.8 && !swing && !turning && nowMs - turnedAt > 4000 ? worldCtrl.getClearView() : null;
+      if (clear !== null && Math.cos(heading() - clear) < 0.5) {
+        held = { keys: keysNow(), heading: held?.heading ?? heading() };
+        lookFrom(clear);
       }
       // Two people fighting are seen side by side, not one behind the other.
       // From above too, once there is a field between them: the controls leave more width than height.
@@ -1006,11 +1012,12 @@
       const underfoot = lift(me.x, me.z);
       // Up in the air the picture follows, but keeps the ground in sight for the first few metres.
       // Then they rise to the upper part of it, so what lies below stays in view.
-      const wantUp = worldCtrl.diving
-        ? me.y - underfoot + 0.65 - ((cfg.streetAt - 0.5) * vh) / (s * ky)
-        : outside
-          ? Math.max(0, me.y - underfoot - Math.max(2.2, (vh * (cfg.streetAt - 0.4)) / (s * ky)))
-          : 0;
+      const wantUp =
+        worldCtrl.diving || worldCtrl.weightless
+          ? me.y - underfoot + 0.65 - ((cfg.streetAt - 0.5) * vh) / (s * ky)
+          : outside
+            ? Math.max(0, me.y - underfoot - Math.max(2.2, (vh * (cfg.streetAt - 0.4)) / (s * ky)))
+            : 0;
       if (Math.abs(wantUp - cameraUp) > 0.01) {
         cameraUp += (wantUp - cameraUp) * (1 - Math.exp(-rawDt * 6));
         settling = true;
@@ -1413,7 +1420,7 @@
           z: on ? on.z + on.d / 2 + 0.002 + (t.z - on.z) * 0.001 : thing.kind === 'hatch' ? overTops(t.x, t.z, t.y) - 0.005 : t.z + 0.01,
           draw: () => {
             ctx.save();
-            ctx.globalAlpha = 1 - gone * 0.55;
+            ctx.globalAlpha = (1 - gone * 0.55) * (1 - 0.8 * ((thing.of && cleared.get(thing.of)) || 0));
             overRidge({ x: at.x, y: t.y, front: at.z }, t.h, () =>
               paintPartsAt(ctx, inHaze(t.parts, air, hazeOf(at.z)), at.x, t.y, at.z, yaw, proj, look),
             );
@@ -1623,7 +1630,7 @@
       }
 
       // Arrows, each at its own depth.
-      for (const rod of worldCtrl.fx.rods()) {
+      for (const rod of worldCtrl.getRods()) {
         const place = (p: { x: number; y: number; z: number }) => {
           const flat = turnPoint(p.x, p.z, turn);
           const q = spun(spin, flat.x, flat.z);
@@ -1667,6 +1674,7 @@
         const ax = projX(proj, at.x);
         // In the water, only what is above it shows. Figures aren't foreshortened, so they sink by their own height.
         const under = isUnder(actor);
+        const loose = actor.motion === 'drifting';
         const waterline = actor.water === undefined || under ? null : projY(proj, actor.water, at.z);
         const feet =
           waterline === null ? projY(proj, actor.y, at.z) : waterline + tall * (0.76 - 0.08 * chibi) * Math.min(1, (actor.water! - actor.y) / AFLOAT);
@@ -1708,17 +1716,18 @@
         const seated = actor.isPlayer && !!ride?.spec.motion;
         const bodyLoop = actor.isPlayer && ride?.spec.prop === 'bike' ? ('seated' as const) : stance;
         const shaped = (joints: JointWorldMap) => reshapeJoints(joints, body2D);
-        const posed = under
-          ? swimBody(shaped(jointsFromPose(actor.pose)), actor, above2D)
-          : actor.held
-            ? shaped(actor.fight?.body.joints ?? jointsFromPose(actor.pose))
-            : actor.adrift && !actor.fight
-              ? shaped(adriftBody(actor.id, animElapsed).joints)
-              : gait
-                ? shaped(gait)
-                : actor.fallen
-                  ? shaped(fallenJoints(fallsForward(actor.id)) as unknown as JointWorldMap)
-                  : null;
+        const posed =
+          under || loose
+            ? swimBody(shaped(jointsFromPose(actor.pose)), actor, above2D)
+            : actor.held
+              ? shaped(actor.fight?.body.joints ?? jointsFromPose(actor.pose))
+              : actor.adrift && !actor.fight
+                ? shaped(adriftBody(actor.id, animElapsed).joints)
+                : gait
+                  ? shaped(gait)
+                  : actor.fallen
+                    ? shaped(fallenJoints(fallsForward(actor.id)) as unknown as JointWorldMap)
+                    : null;
         const figure = (groundY = feet) =>
           evaluateRig2DFrame({
             actorId: actor.id,
@@ -1775,7 +1784,7 @@
               ctx.ellipse(ax, waterline, rx * 0.8, Math.min(ry * 0.8, rx * 0.3), 0, 0, Math.PI);
               ctx.clip();
               ctx.save();
-            } else if (rim === null) {
+            } else if (rim === null && !loose) {
               ctx.fillStyle = 'rgba(20, 14, 18, 0.28)';
               ctx.beginPath();
               const small = 1 / (1 + above * 0.12);

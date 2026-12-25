@@ -35,7 +35,7 @@ import { timed as timeStudioStage } from '../studio/profile';
 import { createBagArmGuide } from './bag-arm-guide';
 import { createBagDressing, fittedBag } from './shoulder-bag';
 import { createHeadwearDressing, fittedHeadwear } from './headwear';
-import { garbHat } from './garb-3d';
+import { backPack, bubbleHelmet, garbFrame, garbHat, gloveGeometry } from './garb-3d';
 import { createJacketDressing, type JacketDressing } from './jacket-dressing';
 import { createGarmentAdjustments, type GarmentAdjustments } from './garment-adjustments';
 import { wardrobeFor } from '../studio/wardrobe';
@@ -1224,6 +1224,31 @@ export function buildProceduralAnimeRig(pal: RigPalette, styleRender?: ArtStyleR
     if (hat) {
       trackGeo(hat.geometry);
       addTrackedMesh(hat, true);
+    }
+  }
+  if (garb?.pack || garb?.head?.kind === 'bubble' || garb?.gloves) {
+    const frame = garbFrame(bones, restWorldPositions);
+    const chest = bones.findIndex((b) => b.name === 'chest');
+    const hang = ({ group, materials }: ReturnType<typeof backPack>) => {
+      materials.forEach(trackMat);
+      group.traverse((o) => o instanceof THREE.Mesh && trackGeo(o.geometry));
+      // Laid out standing at rest, and carried by the chest from there.
+      group.position.copy(restWorldPositions[chest]!).negate();
+      bones[chest]!.add(group);
+    };
+    if (garb.head?.kind === 'bubble') hang(bubbleHelmet(frame, hairAnchors, garb.head));
+    if (garb.pack) hang(backPack(frame, garb.pack));
+    const cut = garb.gloves && gloveGeometry(torsoMesh.geometry, bones);
+    if (cut) {
+      const leather = createClothingMaterial(garb.gloves!, 'leather', render, profile);
+      trackTex(leather.map);
+      trackMat(leather.material);
+      trackGeo(cut);
+      const gloves = new THREE.SkinnedMesh(cut, leather.material);
+      gloves.name = 'worn_gloves';
+      gloves.frustumCulled = false;
+      gloves.bind(skeleton, torsoMesh.bindMatrix.clone());
+      torsoMesh.parent!.add(gloves);
     }
   }
   const bagProfile = pal.handlingBag?.profile ?? pal.wornBag;

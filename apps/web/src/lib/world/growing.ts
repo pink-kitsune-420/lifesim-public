@@ -72,7 +72,7 @@ export function bedsAround(game: Game, open: OpenWorld, x: number, z: number): L
   if (!crops(game)) return [];
   return open.doorsNear(x, z, 120).flatMap((door) => {
     const n = growingPlace(game, door.placeId)?.beds ?? 0;
-    if (!n) return [];
+    if (!n || open.isVoid(door.x, door.z)) return [];
     const spots = bedSpots(open, door, n);
     return bedsAt(game, door.placeId).flatMap((bed, i): LooseThing[] => {
       const at = spots[i];

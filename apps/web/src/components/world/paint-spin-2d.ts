@@ -270,7 +270,9 @@ export function shadowAt(ctx: CanvasRenderingContext2D, b: { x: number; z: numbe
 /** One building, tree or bench while the view swings. */
 export function paintObjectSpun(ctx: CanvasRenderingContext2D, o: OutdoorObject, proj: Projection2D, look: PaintLook, sp: Spin): void {
   const at = spun(sp, o.x, o.z);
-  if (o.kind === 'building') {
+  if (o.afloat) {
+    // Nothing under it for a shadow to fall on.
+  } else if (o.kind === 'building') {
     ctx.save();
     onFloor(ctx, proj, sp);
     ctx.fillStyle = 'rgba(32, 24, 30, 0.2)';

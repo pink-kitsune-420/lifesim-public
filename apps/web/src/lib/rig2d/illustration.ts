@@ -284,17 +284,18 @@ export function illustrator(
     }
     place(e.x, e.y, Math.atan2(b.x - e.x, e.y - b.y));
     c.scale(side === 'l' ? 1 : -1, 1);
-    if (paper) path('M-2.6 -1 L2.8 -1 5 4 3.1 5.2 2 9 -1 11 -3.2 6Z', skin);
+    const handColor = garb?.glove(side) ?? limbSkin;
+    if (paper) path('M-2.6 -1 L2.8 -1 5 4 3.1 5.2 2 9 -1 11 -3.2 6Z', garb?.glove(side) ?? skin);
     else if (vector && resolvedParts.hands !== 'Relaxed') {
       const def = handDrawings[resolvedParts.hands],
         glove = resolvedParts.hands === 'Gloves';
-      path(def.contour, wash(glove ? shade(top, 0.64) : limbSkin, -3, 1, 3, 6), outline * 0.66);
+      path(def.contour, wash(glove ? shade(top, 0.64) : handColor, -3, 1, 3, 6), outline * 0.66);
       line(def.seams, glove ? alpha(rim, 0.54) : alpha(ink, 0.54), 0.38 * zScale);
       if (glove) path('M-3.6 -1 H3.6 L3 1.5 H-3Z', accent, outline * 0.52);
     } else {
       path(
         'M-2.6 -1 C-2.1 1 -3.8 3 -3.4 5 L-2.6 9.5 Q-2.1 11 -1.6 10.2 L-1 11.9 Q-.6 12.6 .1 11.9 Q1.3 12.1 1.4 10.7 Q2.4 10.8 2.6 9 L2.8 4.9 L4.4 6.9 Q5.8 7.5 5.3 5.8 Q4.1 2.1 2.4 1 L2.4 -1 Z',
-        wash(limbSkin, -3, 1, 3, 6),
+        wash(handColor, -3, 1, 3, 6),
         outline * 0.64,
       );
       line('M-2.1 6.4 L-1.6 10.2 M-.5 6.7 L.1 11.9 M1.2 6.6 L1.4 10.7 M2.8 4.9 Q1.2 3.4 1.6 2.4', alpha(ink, 0.36), 0.35 * zScale);

@@ -799,6 +799,7 @@ export class WorldMapChunkDb {
 
   /** Whether a tile lies in a mountain range, without working out the rest of it. */
   mountainsAt(world: World, cx: number, cy: number): boolean {
+    if (groundOfTile(world, cx)?.adrift) return false;
     const { worldId, biome, chunks } = this.layout(world);
     return inMountains(
       wilds(world, worldId, biome, (x, y) => !!chunks.get(chunkKey(worldId, x, y))?.curated),
