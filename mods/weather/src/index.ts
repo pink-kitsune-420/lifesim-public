@@ -3,15 +3,18 @@ import {
   hasWeatherProtection,
   isRainedOn,
   say,
+  seasonOf,
+  type Season,
   type ChatTopicDef,
   type LineContextDef,
   type TravelData,
+  snowOn,
   type TravelMode,
   weatherOver,
 } from '@lifesim/mod-core-life';
 
 export interface Weather {
-  id: 'sunny' | 'cloudy' | 'rain' | 'cold';
+  id: 'sunny' | 'cloudy' | 'rain' | 'cold' | 'snow' | 'hot';
   label: string;
   line: string;
 }
@@ -21,6 +24,9 @@ export const WEATHER: (Weather & { weight: number })[] = [
   { id: 'cloudy', label: 'Cloudy', line: 'A flat grey sky.', weight: 4 },
   { id: 'rain', label: 'Rain', line: 'Steady rain.', weight: 3 },
   { id: 'cold', label: 'Cold', line: 'A sharp, bitter cold.', weight: 1 },
+  // Only in their seasons.
+  { id: 'snow', label: 'Snow', line: 'Snow, coming down thick and quiet.', weight: 0 },
+  { id: 'hot', label: 'Hot', line: 'Still, heavy heat.', weight: 0 },
 ];
 
 export const weatherNow = (game: Game): Weather | null => (weatherOver(game.world) as unknown as Weather | undefined) ?? null;
@@ -28,16 +34,28 @@ export const weatherNow = (game: Game): Weather | null => (weatherOver(game.worl
 /** Weight multipliers per climate setting. */
 const CLIMATES: Record<string, Partial<Record<Weather['id'], number>>> = {
   mild: {},
-  wet: { rain: 2, sunny: 0.5 },
-  dry: { rain: 0.3, sunny: 1.5 },
+  wet: { rain: 2, snow: 1.5, sunny: 0.5 },
+  dry: { rain: 0.3, snow: 0.3, sunny: 1.5 },
 };
 
+/** The odds in each season. Spring, and ground without seasons, goes by the weights above. */
+const BY_SEASON: Record<Exclude<Season, 'spring'>, Record<Weather['id'], number>> = {
+  summer: { sunny: 5, cloudy: 2, rain: 1.5, cold: 0, snow: 0, hot: 2 },
+  autumn: { sunny: 2, cloudy: 4, rain: 4, cold: 1.5, snow: 0, hot: 0 },
+  winter: { sunny: 1.5, cloudy: 3, rain: 1.5, cold: 2.5, snow: 3, hot: 0 },
+};
+
+/** Whether there is snow on the ground: from the day it falls until something melts it. */
+export const snowLies = (game: Game): boolean => snowOn(game.world);
+
 function roll(game: Game, climate = 'mild'): void {
-  const weights = WEATHER.map((w) => w.weight * (CLIMATES[climate]?.[w.id] ?? 1));
+  const season = seasonOf(game.world) ?? 'spring';
+  const weights = WEATHER.map((w) => (season === 'spring' ? w.weight : BY_SEASON[season][w.id]) * (CLIMATES[climate]?.[w.id] ?? 1));
   const total = weights.reduce((s, w) => s + w, 0);
   let r = game.rng.next() * total;
   const pick = WEATHER.find((_w, i) => (r -= weights[i]!) < 0) ?? WEATHER[0]!;
-  game.setFlag(undefined, 'weather', { id: pick.id, label: pick.label, line: pick.line });
+  const lying = pick.id === 'snow' || (season === 'winter' && snowOn(game.world) && (pick.id === 'cold' || pick.id === 'cloudy'));
+  game.setFlag(undefined, 'weather', { id: pick.id, label: pick.label, line: pick.line, ...(lying ? { lying } : {}) });
 }
 
 /**
@@ -48,7 +66,7 @@ export const weather: ModDefinition = {
   id: 'weather',
   name: 'Weather',
   version: '0.2.1',
-  description: 'Daily weather. Walking in the rain gets you wet; parks are less fun in a downpour.',
+  description: 'Daily weather that follows the season. Walking in the rain gets you wet; parks are less fun in a downpour.',
   requires: { 'core-life': '^0.3.0' },
   settings: [
     {
@@ -125,6 +143,21 @@ export const weather: ModDefinition = {
       '{Name} hurries in out of the cold and stands by the radiator.',
     ]);
     api.text('core-life.leaves.cold', ['{Name} zips up {their} coat to the chin and goes.', '{Name} braces for the cold and steps out.']);
+    api.text('core-life.arrives.snow', [
+      '{Name} comes in with snow on {their} shoulders.',
+      '{Name} stamps the snow off {their} boots in the doorway.',
+      '{Name} arrives pink-nosed, brushing snowflakes out of {their} hair.',
+    ]);
+    api.text('core-life.leaves.snow', [
+      '{Name} winds a scarf round twice and goes out into the snow.',
+      '{Name} heads out, and the snow takes the sound of {their} steps.',
+    ]);
+    api.text('core-life.arrives.snow-out', [
+      '{Name} comes crunching along through the snow.',
+      '{Name} walks up with {their} hands deep in {their} pockets.',
+    ]);
+    api.text('core-life.arrives.hot', ['{Name} comes in out of the heat and stands in the shade a moment.', '{Name} arrives fanning {themself}.']);
+    api.text('core-life.arrives.hot-out', ['{Name} strolls up slowly. Nobody is hurrying in this heat.', '{Name} comes along keeping to the shade.']);
     api.text('core-life.arrives.sunny', [
       '{Name} comes in squinting from the sunshine.',
       '{Name} arrives with sunglasses pushed up on {their} head.',
@@ -137,6 +170,8 @@ export const weather: ModDefinition = {
     const TALK: Record<Weather['id'], [string, number]> = {
       rain: ['the rain', 2],
       cold: ['the cold snap', 2],
+      snow: ['the snow', 2.5],
+      hot: ['the heat', 2],
       sunny: ['the sunshine', 1.5],
       cloudy: ['the grey sky', 0.6],
     };
@@ -192,7 +227,7 @@ export const weather: ModDefinition = {
           if (last === undefined || ctx.game.world.time - last >= 180)
             ctx.game.narrate(say(ctx.game, mode.id === 'walk' ? 'weather.soaked.walk' : 'weather.soaked.ride', {}, { who: ctx.actor.id }), 'warn');
           ctx.game.setFlag(ctx.actor.id, 'soakedAt', ctx.game.world.time);
-        } else if (w.id === 'cold') {
+        } else if (w.id === 'cold' || w.id === 'snow') {
           if (!hasWeatherProtection(ctx.game, ctx.actor.id, 'cold')) ctx.game.addStats(ctx.actor.id, { 'need.energy': -3 });
         }
       };
@@ -204,7 +239,7 @@ export const weather: ModDefinition = {
         tick?.(ctx, m);
         const w = weatherNow(ctx.game)?.id;
         if (w === 'rain') ctx.game.addStats(ctx.actor.id, { 'need.fun': (-5 * m) / 60, 'need.hygiene': (-6 * m) / 60 });
-        if (w === 'sunny') ctx.game.addStats(ctx.actor.id, { 'need.fun': (3 * m) / 60 });
+        if (w === 'sunny' || w === 'snow') ctx.game.addStats(ctx.actor.id, { 'need.fun': (3 * m) / 60 });
       };
     });
   },

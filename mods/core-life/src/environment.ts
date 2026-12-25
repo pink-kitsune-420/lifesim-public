@@ -3,6 +3,7 @@
 // Setting-free: reads place tags and the optional `world.flags.weather` ({ id, label }) any weather mod may set.
 
 import { weatherOver } from './grounds';
+import { outdoorTemp } from './seasons';
 import { minuteOfDay, type Game, type Id } from '@lifesim/engine';
 
 import { currentRoomOf } from './rooms';
@@ -78,25 +79,9 @@ export function environmentOf(game: Game, who: Id): EnvironmentReading {
   const light = lightBand(game);
   const crowd = c ? Object.values(game.world.characters).filter((o) => o.id !== who && o.location === c.location).length : 0;
 
-  // Outdoor temperature from the weather and hour; indoors evens it towards mild.
-  const night = light === 'night' || light === 'dawn';
-  const outside: TemperatureBand = /cold|snow|frost|ice/.test(weatherId)
-    ? 'cold'
-    : /rain|storm|wind|fog|wet/.test(weatherId)
-      ? night
-        ? 'cold'
-        : 'cool'
-      : /hot|heat/.test(weatherId)
-        ? 'hot'
-        : /sun|clear/.test(weatherId)
-          ? night
-            ? 'cool'
-            : light === 'daylight' && minuteOfDay(game.world.time) >= 11 * 60 && minuteOfDay(game.world.time) < 17 * 60
-              ? 'warm'
-              : 'mild'
-          : night
-            ? 'cool'
-            : 'mild';
+  // Being indoors evens it out towards mild.
+  const air = outdoorTemp(game.world);
+  const outside: TemperatureBand = air < 5 ? 'cold' : air < 11 ? 'cool' : air < 20 ? 'mild' : air < 27 ? 'warm' : 'hot';
   const temperature: TemperatureBand = outdoors ? outside : outside === 'cold' && !atHome ? 'cool' : outside === 'hot' ? 'warm' : 'mild';
 
   const noisy = tags.some((t) => NOISY.includes(t));

@@ -28,6 +28,8 @@ export interface GarmentDef {
   weatherProtection?: ('rain' | 'cold')[];
   /** Physical pockets provided while worn (e.g. { count: 2, maxSize: 'small' }). */
   pockets?: { count: number; maxSize: 'tiny' | 'small' | 'medium' };
+  /** How long it stands up to being worn, against ordinary cotton at 1. */
+  lasts?: number;
   tags?: string[];
 }
 

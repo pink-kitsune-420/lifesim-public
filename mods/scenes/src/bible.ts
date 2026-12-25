@@ -48,7 +48,7 @@ export function bandAt(minuteOfDay: number): Band {
 
 /** The weather mod's ids, grouped by how they look. Unknown or no weather: grey. */
 export function skyOf(weather: string | undefined): Sky {
-  if (weather === 'sunny') return 'clear';
+  if (weather === 'sunny' || weather === 'hot') return 'clear';
   if (weather === 'rain') return 'wet';
   return 'grey';
 }

@@ -45,8 +45,8 @@ export function skyAt(minuteOfDay: number, weather?: string): Sky {
   const t = (m - m0) / (m1 - m0);
   let top = mix(hex(t0), hex(t1), t);
   let horizon = mix(hex(h0), hex(h1), t);
-  if (weather === 'rain' || weather === 'cloudy') {
-    const k = weather === 'rain' ? 0.55 : 0.35;
+  if (weather === 'rain' || weather === 'cloudy' || weather === 'snow') {
+    const k = weather === 'rain' ? 0.55 : weather === 'snow' ? 0.5 : 0.35;
     top = mix(top, mix(GREY, top, 0.4), k);
     horizon = mix(horizon, mix(GREY, horizon, 0.5), k);
   }

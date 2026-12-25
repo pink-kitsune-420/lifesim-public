@@ -3,7 +3,7 @@ import { studioFinish } from './surface-finish';
 import { linerFragment, linerUniforms } from './lid-ink';
 import { skinInk } from './skin-ink';
 import * as THREE from 'three';
-import { soaksUp, WET_SHEEN_GLSL } from './wet-cloth';
+import { soaksUp, WET_SHEEN_GLSL, WORN_CLOTH_GLSL, WORN_CLOTH_PARS_GLSL } from './wet-cloth';
 import { NAIL_FINISHES, type NailFinishId, type RigPalette, hexToRgb, mixHex, type CharacterRamps } from '@lifesim/bundled';
 import type { ArtStyleRender } from '@lifesim/images';
 import { FLAT_ANIME_UNIFORMS } from './flat-anime-uniforms';
@@ -2350,7 +2350,7 @@ export function createClothingMaterial(
   });
 
   const isIll = profile?.theme === 'semi-realistic-illustrated' ? 1.0 : 0.0;
-  const uWet = soaksUp(material, fabricKind === 'leather' ? 'leather' : 'cloth');
+  const { sheen: uWet, age: uClothAge } = soaksUp(material, fabricKind === 'leather' ? 'leather' : 'cloth');
   material.userData.flat2DPatched = true;
   material.userData.shadeProxy = true;
   attachDqsToMaterial(material);
@@ -2360,14 +2360,17 @@ export function createClothingMaterial(
     shader.uniforms.uDqsLegOnly = material.userData.dqsLegOnlyUniform ?? DQS_SKINNING_UNIFORMS.uDqsLegOnly;
     shader.uniforms.uClothCel = { value: celMix };
     shader.uniforms.uWet = uWet;
+    shader.uniforms.uClothAge = uClothAge;
     Object.assign(shader.uniforms, clothDesign ?? createDesignUniforms({ ...NEUTRAL_DESIGN_PROFILE }));
     shader.vertexShader = shader.vertexShader
       .replace(
         '#include <common>',
         `#include <common>
         attribute vec4 aShadeProxy;
+        varying vec3 vClothAt;
         varying vec4 vShadeProxy;`,
       )
+      .replace('#include <begin_vertex>', '#include <begin_vertex>\n        vClothAt = position;')
       .replace(
         '#include <skinnormal_vertex>',
         `#include <skinnormal_vertex>
@@ -2388,6 +2391,7 @@ export function createClothingMaterial(
         '#include <common>',
         `#include <common>
         uniform float uWet;
+        ${WORN_CLOTH_PARS_GLSL}
         uniform float uClothCel;
         uniform float uClothPainterly;
         uniform float uClothIll;
@@ -2412,6 +2416,11 @@ export function createClothingMaterial(
         uniform vec3 uFlatDesignCoreShade;
         uniform float uFlatDesignThresh;
         ${DESIGNED_SHADE_GLSL}`,
+      )
+      .replace(
+        '#include <map_fragment>',
+        `#include <map_fragment>
+        ${WORN_CLOTH_GLSL}`,
       )
       .replace(
         '#include <normal_fragment_maps>',
@@ -2519,7 +2528,7 @@ export function createClothingMaterial(
         #include <dithering_fragment>`,
       );
   };
-  material.customProgramCacheKey = () => `universal-cloth-v7-${profile?.theme ?? 'std'}-${celMix.toFixed(2)}-${painterly.toFixed(2)}`;
+  material.customProgramCacheKey = () => `universal-cloth-v8-${profile?.theme ?? 'std'}-${celMix.toFixed(2)}-${painterly.toFixed(2)}`;
 
   return { material, map };
 }

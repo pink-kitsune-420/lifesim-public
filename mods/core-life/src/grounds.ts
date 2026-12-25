@@ -102,5 +102,8 @@ export const joined = (world: World, a: Place, b: Place): boolean => world.distr
 export const weatherOver = (world: World): { id?: string; label?: string; line?: string } | undefined =>
   groundAt(world)?.adrift ? undefined : (world.flags.weather as { id?: string; label?: string; line?: string } | undefined);
 
+/** Whether snow is lying where the player is. */
+export const snowOn = (world: World): boolean => !groundAt(world) && !!(world.flags.weather as { lying?: boolean } | undefined)?.lying;
+
 /** Weight where somebody is, against what people are used to. */
 export const pullAt = (world: World, place?: Id): number => groundAt(world, place)?.pull ?? 1;

@@ -23,7 +23,20 @@ export {
   type PieceMove,
 } from './garment-pieces';
 import {
-  minuteOfDay,
+  anythingToWash,
+  changeClothes,
+  clothesOn,
+  conditionOf,
+  dirtOf,
+  registerUpkeep,
+  upkeepOf,
+  upkeepWords,
+  washAll,
+  type Condition,
+  type Dirt,
+} from './upkeep';
+export * from './upkeep';
+import {
   money,
   SLOTS,
   type Game,
@@ -60,14 +73,16 @@ export interface OutfitDef {
 }
 
 export const EVERYDAY = 'casual-clothes';
-const WORN = 32;
-const DIRTY = 64;
 const LAUNDRY_PRICE = 4.5;
 const HAIR_PRICE = 15;
 const GROOMED_HOURS = 10;
 const STATE_PENALTY: Record<'worn' | 'dirty', Record<ImpressionContext, number>> = {
   worn: { interview: -0.03, social: -0.03, date: -0.03 },
   dirty: { interview: -0.15, social: -0.08, date: -0.12 },
+};
+const CONDITION_PENALTY: Partial<Record<Condition, Record<ImpressionContext, number>>> = {
+  threadbare: { interview: -0.06, social: -0.02, date: -0.05 },
+  'falling apart': { interview: -0.18, social: -0.08, date: -0.14 },
 };
 const GROOMED: Record<ImpressionContext, number> = { interview: 0.05, social: 0.04, date: 0.06 };
 
@@ -145,17 +160,15 @@ export function describeWorn(game: Game, who: Id): string {
   return o ? o.wear.charAt(0).toUpperCase() + o.wear.slice(1) : 'Everyday clothes';
 }
 
-const wearOf = (game: Game, who: Id) => (game.char(who).flags.wear as Record<string, number> | undefined) ?? {};
 /** How clean an outfit is: hours worn since its last wash. */
-export function outfitState(game: Game, who: Id, outfit: string): 'clean' | 'worn' | 'dirty' {
-  const h = wearOf(game, who)[outfit] ?? 0;
-  return h >= DIRTY ? 'dirty' : h >= WORN ? 'worn' : 'clean';
-}
+export const outfitState = (game: Game, who: Id, outfit: string): Dirt => dirtOf(upkeepOf(game, who, { id: outfit }));
 /** Outfits someone has: everyday clothes, plus any outfit items they carry. */
 export const ownedOutfits = (game: Game, who: Id): OutfitDef[] =>
   outfits(game)
     .all()
     .filter((o) => o.id === EVERYDAY || (game.char(who).inventory[o.id] ?? 0) > 0);
+
+const ownedNames = (game: Game, who: Id): Id[] => ownedOutfits(game, who).map((o) => o.id);
 
 const clothesImpression: ImpressionDef = {
   id: 'clothes',
@@ -170,8 +183,10 @@ const clothesImpression: ImpressionDef = {
         if (g?.fits?.[context]) d += g.fits[context]!;
       }
     }
-    const state = outfitState(game, who, wearing(game, who));
-    if (state !== 'clean') d += STATE_PENALTY[state][context];
+    // The worst of what they have on is what gets noticed.
+    const seen = clothesOn(game, who).map((c) => upkeepOf(game, who, c));
+    d += Math.min(0, ...seen.map((u) => (dirtOf(u) === 'clean' ? 0 : STATE_PENALTY[dirtOf(u) as 'worn' | 'dirty'][context])));
+    d += Math.min(0, ...seen.map((u) => CONDITION_PENALTY[conditionOf(u)]?.[context] ?? 0));
     if (game.hasCondition(who, 'groomed')) d += GROOMED[context];
     return d;
   },
@@ -267,6 +282,7 @@ export const style: ModDefinition = {
         label: 'Evening Silk Shirt',
         wear: 'an evening silk shirt',
         price: 55,
+        lasts: 0.6,
         description: 'Draped dark shirt for nights out.',
         fits: { date: 0.1, social: 0.03 },
       },
@@ -286,6 +302,7 @@ export const style: ModDefinition = {
         label: 'Indigo Denim Jeans',
         wear: 'indigo denim jeans',
         price: 36,
+        lasts: 2,
         description: 'Sturdy selvedge denim with deep everyday pockets.',
         fits: { social: 0.02 },
         pockets: { count: 2, maxSize: 'small' },
@@ -296,6 +313,7 @@ export const style: ModDefinition = {
         label: 'Cargo Utility Pants',
         wear: 'olive cargo utility pants',
         price: 46,
+        lasts: 1.8,
         description: 'Relaxed twill trousers with generous side pockets for daily errands.',
         fits: { interview: -0.04, social: 0.01 },
         pockets: { count: 4, maxSize: 'small' },
@@ -316,6 +334,7 @@ export const style: ModDefinition = {
         label: 'Waterproof Parka',
         wear: 'a waterproof parka',
         price: 75,
+        lasts: 1.6,
         description: 'Sealed seams, deep hood, and roomy storm pockets for wet commutes.',
         fits: { social: 0.02 },
         weatherProtection: ['rain', 'cold'],
@@ -327,6 +346,7 @@ export const style: ModDefinition = {
         label: 'Vintage Denim Jacket',
         wear: 'a vintage denim jacket',
         price: 58,
+        lasts: 2.2,
         description: 'Broken-in indigo jacket with brass buttons and chest pockets.',
         fits: { social: 0.05, date: 0.05 },
         pockets: { count: 2, maxSize: 'small' },
@@ -337,6 +357,7 @@ export const style: ModDefinition = {
         label: 'Tailored Wool Coat',
         wear: 'a tailored wool coat',
         price: 110,
+        lasts: 1.8,
         description: 'Long charcoal overcoat with deep lined pockets.',
         fits: { interview: 0.1, date: 0.08 },
         weatherProtection: ['cold'],
@@ -348,6 +369,7 @@ export const style: ModDefinition = {
         label: 'Leather Chelsea Boots',
         wear: 'leather Chelsea boots',
         price: 85,
+        lasts: 2,
         description: 'Polished weather-resistant boots.',
         fits: { interview: 0.06, date: 0.06 },
         weatherProtection: ['rain'],
@@ -367,6 +389,7 @@ export const style: ModDefinition = {
         label: 'Silver Wristwatch',
         wear: 'a silver wristwatch',
         price: 65,
+        lasts: 20,
         description: 'Minimalist analogue watch on a steel strap.',
         fits: { interview: 0.05, date: 0.04 },
       },
@@ -462,19 +485,7 @@ export const style: ModDefinition = {
       },
     });
 
-    // Clothes wear with use while you're up and about (three times as fast working out at the gym).
-    api.system({
-      id: 'style.wear',
-      each: 'player',
-      every: 60,
-      run(game) {
-        const h = Math.floor(minuteOfDay(game.world.time) / 60);
-        if (h < 7 || h >= 23) return;
-        const p = game.char(game.world.playerId);
-        const place = game.world.places[p.location];
-        game.emit('style.worn', { who: p.id, outfit: wearing(game, p.id), hours: place?.tags.includes('gym') ? 3 : 1 });
-      },
-    });
+    registerUpkeep(api, ownedNames);
 
     api.action({
       id: 'style.change',
@@ -485,14 +496,14 @@ export const style: ModDefinition = {
         ownedOutfits(ctx.game, ctx.actor.id)
           .filter((o) => o.id !== wearing(ctx.game, ctx.actor.id))
           .map((o) => {
-            const state = outfitState(ctx.game, ctx.actor.id, o.id);
-            return { key: o.id, label: `Change into ${o.wear}`, description: state === 'clean' ? undefined : `They're ${state}.` };
+            const words = upkeepWords(ctx.game, upkeepOf(ctx.game, ctx.actor.id, { id: o.id }));
+            return { key: o.id, label: `Change into ${o.wear}`, description: words ? `Condition: ${words}.` : undefined };
           }),
       minutes: 5,
       perform(ctx) {
         const o = outfits(ctx.game).require(ctx.variant!.key);
-        ctx.game.emit('style.wear', { who: ctx.actor.id, outfit: o.id });
         ctx.game.narrate(`You change into ${o.wear}.`, 'info');
+        changeClothes(ctx.game, ctx.actor.id, () => ctx.game.emit('style.wear', { who: ctx.actor.id, outfit: o.id }));
       },
     });
 
@@ -507,14 +518,14 @@ export const style: ModDefinition = {
       available(ctx) {
         const g = ctx.game;
         if (!g.isOpen(ctx.place)) return 'Closed.';
-        if (!Object.keys(wearOf(g, ctx.actor.id)).length) return 'Everything is clean.';
+        if (!anythingToWash(g, ctx.actor.id, ownedNames(g, ctx.actor.id))) return 'Everything is clean.';
         if (g.stat(ctx.actor.id, MONEY) < LAUNDRY_PRICE) return "You can't afford it.";
         return true;
       },
       minutes: 90,
       perform(ctx) {
         pay(ctx.game, ctx.actor.id, -LAUNDRY_PRICE, { with: ctx.place.name, category: 'personal care', note: 'Laundry' });
-        ctx.game.emit('style.washed', { who: ctx.actor.id });
+        washAll(ctx.game, ctx.actor.id, ownedNames(ctx.game, ctx.actor.id));
         ctx.game.narrate(ctx.game.text('style.laundry'), 'info');
       },
     });
@@ -622,7 +633,7 @@ export const style: ModDefinition = {
         if (garment && ctx.game.has(me.id, garment) < 1 && closetId && containerItemCount(ctx.game, closetId, garment) > 0) {
           ctx.game.emit('storage.transfer', { who: me.id, from: closetId, to: 'person', item: garment, qty: 1 });
         }
-        ctx.game.emit('style.equip', { who: me.id, slot, garment });
+        changeClothes(ctx.game, me.id, () => ctx.game.emit('style.equip', { who: me.id, slot, garment }));
         if (prev && prev !== garment && closetId && ctx.game.has(me.id, prev) > 0) {
           ctx.game.emit('storage.transfer', {
             who: me.id,
@@ -663,7 +674,7 @@ export const style: ModDefinition = {
             ctx.game.emit('storage.transfer', { who: me.id, from: closet, to: 'person', item, qty: 1 });
           if (ctx.game.has(me.id, item) > 0) slots[slot] = item;
         }
-        ctx.game.emit('style.wear-saved', { who: ctx.actor.id, slots });
+        changeClothes(ctx.game, ctx.actor.id, () => ctx.game.emit('style.wear-saved', { who: ctx.actor.id, slots }));
         syncEncumbrance(ctx.game, ctx.actor.id);
         ctx.game.narrate(`You change into your “${found.name}” outfit.`, 'info');
       },
@@ -674,11 +685,17 @@ export const style: ModDefinition = {
       slot: SLOTS.me,
       order: 45,
       render(game, ctx) {
-        const id = wearing(game, ctx.viewer);
-        const state = outfitState(game, ctx.viewer, id);
-        const desc = describeWorn(game, ctx.viewer);
-        const text = `${desc}${state === 'clean' ? '' : ` (${state})`}`;
-        return { title: 'Wearing', blocks: [{ type: 'text', text, tone: state === 'dirty' ? 'bad' : undefined }] };
+        const on = clothesOn(game, ctx.viewer).map((c) => ({ c, u: upkeepOf(game, ctx.viewer, c) }));
+        const items = on.flatMap(({ c, u }) => {
+          const words = upkeepWords(game, u);
+          const def = garmentDefs(game)?.get(c.id) ?? outfits(game).get(c.id);
+          const bad = dirtOf(u) === 'dirty' || u.wear >= 70;
+          return words && def ? [{ text: def.wear, note: words, tone: bad ? ('bad' as const) : ('warn' as const) }] : [];
+        });
+        return {
+          title: 'Wearing',
+          blocks: [{ type: 'text', text: describeWorn(game, ctx.viewer) }, ...(items.length ? [{ type: 'list' as const, items }] : [])],
+        };
       },
     });
   },

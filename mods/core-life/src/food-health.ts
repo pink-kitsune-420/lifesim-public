@@ -1682,7 +1682,7 @@ export function registerFoodHealthSystem(api: ModApi): void {
       const weather = (weatherOver(game.world) as { id?: string } | undefined)?.id ?? 'clear';
       const isOutdoors = place?.viewpoint === 'exterior' || place?.tags.includes('park') || place?.tags.includes('outdoor');
       const isDaylight = hour >= 7 && hour <= 18;
-      const sunnyMult = weather === 'clear' || weather === 'sunny' ? 1 : weather === 'cloudy' ? 0.5 : 0.2;
+      const sunnyMult = weather === 'clear' || weather === 'sunny' || weather === 'hot' ? 1 : weather === 'cloudy' ? 0.5 : 0.2;
 
       const foodNeed = game.stat(me.id, 'need.food');
       const energyNeed = game.stat(me.id, 'need.energy');

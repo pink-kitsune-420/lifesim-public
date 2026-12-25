@@ -26,11 +26,22 @@ Each mod also carries its own semver in its definition; breaking data changes sh
   there: you drift until you brake or catch hold of the hull, on a 30-metre line that can reel you in from the far side of the ship or be let go
   of. The suit has a glass helmet, a pack and two hours of air. Knocks along the way cost fuel until somebody mends them, outside or in a
   harbour, and now and then something worth fetching drifts by. All of it is saved, and there is a Text version of each.
+- **Seasons.** Spring, summer, autumn and winter take turns, four weeks each unless a world says otherwise (a week, two weeks, three
+  months, or one season for ever). Each has its own weather, with snow in winter and hot days in summer. In every view the grass turns,
+  trees blossom, colour and lose their leaves, and snow settles on roofs, benches, cars and the road until something melts it. The top bar
+  shows the season and the temperature. A new life still starts in spring, and so do old saves.
+- **Keeping warm.** Body temperature follows the air, how wet you are and whether you have a coat on. Wet clothes no longer dry by
+  themselves in an hour: they take most of the day indoors and longer in the cold, and until then they pull your temperature and mood down.
+  First you are chilled, then cold to the bone, which can let a cold in. Drying off, dry clothes, a coat or a warm room put it right.
+- **Clothes that need looking after.** Every garment keeps its own dirt, wear and damp, wherever it is put. Sport, farm work, rain and
+  fights are hard on them, and it shows: dirty clothes look dirty and old ones fade, in every view. Wash them by hand at home or at a
+  laundrette, let them dry before wearing them, and mend them with a sewing kit or have a clothes shop do it. People notice clothes that
+  are dirty or falling apart, and a coat that is falling apart keeps nothing out.
 - **Rain you can see.** On rainy days it falls in every view, with rings where it lands, and it stays put as you walk and turn the camera.
   It is left out when the reduced motion setting is on.
 - **Wet clothes.** Walking about in the rain or climbing out of the water leaves your clothes and hair dark and dripping, in every view and
-  style. They dry bit by bit over an hour or two, or at once with **Dry off & warm up** or a change of clothes. An umbrella, a raincoat or a
-  car keeps you dry. Rain now catches you on the street as well as on trips from the travel menu.
+  style. They dry bit by bit, or at once with **Dry off & warm up** or a change of clothes. An umbrella, a raincoat or a car keeps you dry.
+  A parka or boots you were wearing used to make no difference to the rain or the cold; only what you carried counted. Now they work. Rain now catches you on the street as well as on trips from the travel menu.
 - **Stars in the VN view.** Its backdrop left out the stars and planets that the other views show.
 - **Planets in the windows.** From a ship or a station the windows show what is really out there, in every view. Under way, the world you left
   shrinks and the one ahead grows.

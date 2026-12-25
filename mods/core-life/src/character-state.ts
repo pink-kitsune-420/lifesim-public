@@ -30,9 +30,11 @@ export function hasWeatherProtection(game: Game, who: Id, kind: 'rain' | 'cold')
   const garments = game.content.customRegistry<GarmentDef>('garments');
   if (garments) {
     const c = game.world.characters[who];
-    const w = c?.flags.wardrobe as { worn?: Record<string, string> } | undefined;
-    for (const gid of Object.values(w?.worn ?? {})) {
-      if (garments.get(gid)?.weatherProtection?.includes(kind)) return true;
+    const kept = (game.world.flags['style.garments'] as { pieces?: { item: Id; at: Id; wear?: number }[] } | undefined)?.pieces;
+    for (const gid of Object.values((c?.flags.worn as Record<string, string> | undefined) ?? {})) {
+      if (!garments.get(gid)?.weatherProtection?.includes(kind)) continue;
+      // Something falling apart keeps nothing out.
+      if ((kept?.find((p) => p.item === gid && p.at === who)?.wear ?? 0) < 100) return true;
     }
   }
   return false;
@@ -629,7 +631,7 @@ export function registerCharacterStates(api: ModApi): void {
 
       // Automatic Cozy when indoors at home or a warm café during rain/cold (unless soaked or stressed).
       const w = weatherOver(game.world) as { id?: string } | undefined;
-      const badWeather = w?.id === 'rain' || w?.id === 'cold';
+      const badWeather = w?.id === 'rain' || w?.id === 'cold' || w?.id === 'snow';
       const warmSpot = !!place && !place.tags.includes('outdoors') && (owns(place, p.id) || place.tags.includes('cafe'));
       if (badWeather && warmSpot && !game.hasCondition(p.id, 'rain-soaked') && !game.hasCondition(p.id, 'stressed')) {
         if (!game.hasCondition(p.id, 'cozy')) game.addCondition(p.id, 'cozy', 2);

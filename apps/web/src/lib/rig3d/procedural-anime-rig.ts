@@ -3624,7 +3624,7 @@ export function buildProceduralAnimeRig(pal: RigPalette, styleRender?: ArtStyleR
     }
   };
 
-  let soakedTo = 0;
+  let soakedTo = '0/0/0';
   const repaintSkin = (nextPal: RigPalette) => {
     repaintUniversalSkinTextures(
       { albedoMap: skinTexPack.albedoMap, roughnessMap: skinTexPack.roughnessMap },
@@ -4346,10 +4346,11 @@ export function buildProceduralAnimeRig(pal: RigPalette, styleRender?: ArtStyleR
       return true;
     },
     setNailFinishes: (next) => setSkinNailFinishes(skinMat, next),
-    setWet: (wetness) => {
-      if (disposed || wetness === soakedTo) return;
-      soakedTo = wetness;
-      soak(root, wetness);
+    setWet: (wetness, { grime = 0, faded = 0 } = {}) => {
+      const to = `${wetness}/${grime}/${faded}`;
+      if (disposed || to === soakedTo) return;
+      soakedTo = to;
+      soak(root, wetness, grime, faded);
       fabric.weigh(wetness);
     },
     previewPalette: (next) => {

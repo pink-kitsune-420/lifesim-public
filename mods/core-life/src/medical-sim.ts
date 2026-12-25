@@ -1,4 +1,4 @@
-import { weatherOver } from './grounds';
+import { airTemp } from './seasons';
 import { repairPlanOf, zoneRepair, type RepairPlan } from './body-capabilities';
 import { digestionOf, portionMass } from './digestion';
 // Modular, Data-Driven Medical & Human Body Simulation Engine:
@@ -13,8 +13,11 @@ import { digestionOf, portionMass } from './digestion';
 import { dayOf, minuteOfDay, MINUTES_PER_DAY, money, type Game, type Id, type Json, type ModApi } from '@lifesim/engine';
 import { BODY_ZONE_BY_ID, type BodyZoneId } from './body-zones-data';
 import { absorbNutrients, vitalsOf } from './food-health';
-import { hasWeatherProtection } from './character-state';
 import { pay } from './ledger';
+
+const NORMAL_TEMP = 36.8;
+/** Degrees of air from which the heat tells. */
+const HOT = 27;
 
 export type MedicalPresetId = 'cozy' | 'balanced' | 'clinical' | 'custom';
 
@@ -1387,18 +1390,15 @@ export function stepCharacterMedicalHour(game: Game, who: Id, hours = 1): void {
     }
   }
 
-  // 4. Thermoregulation, Weather Exposure & Sleep Debt
+  // 4. Fever, heat & sleep debt (keeping warm is in warmth.ts)
   let nextTemp = st.coreTempC;
   let nextElec = st.electrolytes;
   let nextDebt = st.sleepDebtHours;
   if (cfg.sleepAndWeather) {
-    const place = game.world.places[c.location];
-    const outdoors = place && !place.tags.includes('home') && place.viewpoint === 'exterior';
-    const weatherId = String((weatherOver(game.world) as { id?: string } | undefined)?.id ?? 'clear').toLowerCase();
-    const coldExposed = outdoors && /cold|rain|storm|snow|wind/.test(weatherId) && !hasWeatherProtection(game, who, 'rain');
-    const hotExposed = outdoors && /heat|hot|sunny/.test(weatherId);
-
-    const targetTemp = 36.8 + feverDelta + (coldExposed ? -0.45 : 0) + (hotExposed ? 0.35 : 0);
+    const hotExposed = airTemp(game, who) >= HOT;
+    const settled = NORMAL_TEMP + feverDelta + (hotExposed ? 0.35 : 0);
+    // Someone who is cold gets colder or warms up by the half-hour, in warmth.ts.
+    const targetTemp = settled <= NORMAL_TEMP && st.coreTempC < NORMAL_TEMP ? st.coreTempC : settled;
     nextTemp = Math.round((st.coreTempC + (targetTemp - st.coreTempC) * Math.min(1, 0.45 * hours)) * 10) / 10;
     if (hotExposed || feverDelta > 0.2) {
       const elecDrain = (hotExposed ? 2.8 : 1.4) * hours;
@@ -1427,6 +1427,20 @@ export function stepCharacterMedicalHour(game: Game, who: Id, hours = 1): void {
       lastUpdatedAt: now,
     });
   }
+}
+
+/** What their body temperature is heading for, when the cold is pulling it down by `chill` degrees. */
+export function settledTemp(game: Game, who: Id, chill: number): number {
+  const defs = acuteAilmentDefsRegistry(game);
+  const potency = medicalConfigOf(game).substancePotencyMult;
+  const eased = activeSubstancesOf(game, who).reduce((sum, s) => sum + (s.def.effects.feverRelief ?? 0) * s.level * potency, 0);
+  const relief = 1 - Math.min(0.75, eased / 100);
+  const fever = Object.keys(medicalStateOf(game, who).ailments).reduce((sum, a) => sum + (defs.find((d) => d.id === a)?.feverC ?? 0) * relief, 0);
+  return NORMAL_TEMP + Math.max(0, fever) + (airTemp(game, who) >= HOT ? 0.35 : 0) - chill;
+}
+
+export function setCoreTemp(game: Game, who: Id, to: number): void {
+  saveMedicalState(game, who, { ...medicalStateOf(game, who), coreTempC: Math.round(to * 100) / 100 });
 }
 
 export interface MedicalOverviewReport {
@@ -1459,7 +1473,16 @@ export function medicalOverviewReport(game: Game, who: Id): MedicalOverviewRepor
     .map((ailment) => ({ ailment, def: ailDefs.get(ailment.defId) }))
     .filter((x): x is { ailment: ActiveAcuteAilment; def: AcuteAilmentDef } => !!x.def);
 
-  const tempLabel = state.coreTempC >= 38.0 ? 'Feverish' : state.coreTempC >= 37.4 ? 'Warm' : state.coreTempC <= 36.1 ? 'Chilled' : 'Normal';
+  const tempLabel =
+    state.coreTempC >= 38.0
+      ? 'Feverish'
+      : state.coreTempC >= 37.4
+        ? 'Warm'
+        : state.coreTempC <= 35.3
+          ? 'Dangerously cold'
+          : state.coreTempC <= 36.4
+            ? 'Chilled'
+            : 'Normal';
   const sleepLabel =
     state.sleepDebtHours >= 6
       ? 'Heavy sleep debt'

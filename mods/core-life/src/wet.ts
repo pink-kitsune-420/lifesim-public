@@ -46,6 +46,15 @@ export function dryOff(game: Game, who: Id): void {
   for (const id of Object.keys(WET)) game.removeCondition(who, id);
 }
 
+/** Put off by `minutes` when they will be dry. */
+export function stayWet(game: Game, who: Id, minutes: number): void {
+  const { time } = game.world;
+  for (const id of Object.keys(WET)) {
+    const left = (game.world.characters[who]?.conditions[id] ?? 0) - time;
+    if (left > 0) game.addCondition(who, id, (left + minutes) / 60);
+  }
+}
+
 export function registerWet(api: ModApi): void {
   // Dry clothes are dry.
   for (const id of ['style.wear', 'style.wear-saved']) api.on(id, (ev, game) => dryOff(game, (ev.data as { who: Id }).who));

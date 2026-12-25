@@ -1,3 +1,4 @@
+import { lookKey, lookOf, seasonalGround, seasonalParts, type Look } from './seasonal';
 import { AFLOAT, depthOf, stopsIn, type GoingBy } from './in-water';
 import { furnishWater, type SeaKind } from './sea-floor';
 import { fishingBoat } from './boat-parts';
@@ -1601,6 +1602,7 @@ export class OpenWorld implements ChunkStreamer {
   readonly chunkSizeM = CHUNK_METRES;
   private readonly chunks = new Map<string, OutdoorChunk>();
   private layout: TownLayout | null = null;
+  private look: Look | null = null;
   version = 0;
   private id: string | null = null;
   /** Parked cars and the like, kept up to date by whoever moves them. */
@@ -1625,6 +1627,13 @@ export class OpenWorld implements ChunkStreamer {
 
   /** Rebuild the streets if the town has changed since they were built. Returns whether it had. */
   refresh(): boolean {
+    const look = lookOf(this.world);
+    if (lookKey(look) !== lookKey(this.look)) {
+      // Another season: the same streets in other colours.
+      this.look = look;
+      this.chunks.clear();
+      this.version++;
+    }
     const layout = worldMapChunkDb.layout(this.world);
     if (layout === this.layout) return false;
     this.layout = layout;
@@ -1644,6 +1653,11 @@ export class OpenWorld implements ChunkStreamer {
     if (!c) {
       const map = (x: number, y: number) => worldMapChunkDb.getChunk(this.world, x, y);
       c = buildOutdoorChunk(map(cx, cy), landPatch(cx, cy, map));
+      if (this.look) {
+        const { look } = this;
+        seasonalGround(c.ground, look);
+        for (const o of c.objects) o.parts = seasonalParts(o.kind, o.id, o.parts, look);
+      }
       this.chunks.set(key, c);
     }
     return c;

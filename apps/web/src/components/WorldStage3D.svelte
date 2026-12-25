@@ -23,7 +23,7 @@
     type RigPalette,
     figureKeyOf,
     weatherOver,
-    wetLook,
+    asWorn,
   } from '@lifesim/bundled';
   import { ADULT_AGE, minuteOfDay, type Place } from '@lifesim/engine';
   import { currentArtStyle } from '../lib/art-style.svelte';
@@ -87,7 +87,7 @@
   import SpeechBubbles from './world/SpeechBubbles.svelte';
   import WorldStreetHud from './world/WorldStreetHud.svelte';
   import { reducedMotionNow } from '../lib/display';
-  import { Rain3D } from '../lib/world/rain';
+  import { Rain3D, Snow3D } from '../lib/world/rain';
   import { CAMERA_HELP, CameraSense, saveCameraHelp, savedCameraHelp, type CameraHelp } from '../lib/world/camera-sense';
   import ModHudOverlay from './ModHudOverlay.svelte';
   import { applyPixelPostPassIfNeeded, clearOverlay2DSurface } from './stage/stage-render-loop';
@@ -622,7 +622,7 @@
   }
   /** A figure for the world: an anime chibi, or the proportions of the art style. */
   function buildFigure(pal: RigPalette): Rig3DInstance {
-    if (chibiOn && worldMats) return buildChibiRig(wetLook({ ...pal, wet: dampness(pal) }), art.render, { ...worldLook(), lift: worldMats.lift });
+    if (chibiOn && worldMats) return buildChibiRig(asWorn({ ...pal, wet: dampness(pal) }), art.render, { ...worldLook(), lift: worldMats.lift });
     return buildProceduralAnimeRig(pal, art.render, { detailPreset: ANATOMY_DETAIL_PRESETS.low });
   }
   /** Short legs: up onto the seat or the bed they're using. */
@@ -671,6 +671,7 @@
   const fightGear = new FightGear3D();
   const fightFx = new FightFx3D();
   const rain = new Rain3D();
+  const snow = new Snow3D();
   let armed: Armed[] = [];
   /** Take up a fighting stance: the body from the pose, and both hands to where sword and shield are. */
   function takeStance(rig: Rig3DInstance, who: WorldActorState): FightBody {
@@ -735,7 +736,7 @@
     rig.root.updateMatrixWorld(true);
   }
   const figureKey = (who: Pick<WorldActorState, 'id' | 'name'>, pal: RigPalette) =>
-    `${actorRigCacheKey(who, pal, activeRenderStyle.id)}|${figureKeyOf(art.render)}|${figure}${chibiOn ? dampness(pal) : ''}`;
+    `${actorRigCacheKey(who, pal, activeRenderStyle.id)}|${figureKeyOf(art.render)}|${figure}${chibiOn ? `${dampness(pal)}/${pal.grime ?? 0}/${pal.faded ?? 0}` : ''}`;
   /** Chibi figures are painted in their colours, so theirs change in three steps. */
   const dampness = (pal: RigPalette) => Math.ceil((pal.wet ?? 0) * 2) / 2;
 
@@ -745,7 +746,7 @@
     const p = worldCtrl.getPlayer();
     const pal = resolveActorPaletteForWorld(session.game, p, activeWear, adultAllowed);
     const key = figureKey(p, pal);
-    if (playerRig && playerRigKey === key) return playerRig.setWet?.(pal.wet ?? 0);
+    if (playerRig && playerRigKey === key) return playerRig.setWet?.(pal.wet ?? 0, pal);
     if (playerRig) {
       scene.remove(playerRig.root);
       playerRig.dispose();
@@ -757,7 +758,7 @@
     playerRig.applyPose(BUILTIN_POSES['studio-stand'] ?? Object.values(BUILTIN_POSES)[0]!);
     dressForLight(playerRig);
     playerRigKey = key;
-    playerRig.setWet?.(pal.wet ?? 0);
+    playerRig.setWet?.(pal.wet ?? 0, pal);
     styleDirty = true;
     scene.add(playerRig.root);
   }
@@ -820,7 +821,7 @@
         }
       }
       if (!entry) continue;
-      entry.rig.setWet?.(pal.wet ?? 0);
+      entry.rig.setWet?.(pal.wet ?? 0, pal);
       if (entry.rig.root.visible && entry.body.look(tallOnScreen(entry.x, actor.y, entry.z))) styleDirty = true;
       let rx = actor.x;
       let rz = actor.z;
@@ -1676,12 +1677,15 @@
       fightFx.update(worldCtrl.fx.blobs(), (x, z) => worldCtrl!.groundAt(x, z));
       if (worldMats) fightFx.arrows(worldCtrl.getRods(), (x, z) => worldCtrl!.groundAt(x, z), worldMats);
       if (fightFx.group.parent !== scene) scene.add(fightFx.group);
-      const raining = (weatherOver(session.game!.world) as { id?: string } | undefined)?.id === 'rain';
-      const wetOut = raining && worldCtrl.isOutside && !worldCtrl.diving && !reducedMotionNow();
-      rain.update(wetOut ? { x: player.x, y: worldCtrl.groundAt(player.x, player.z), z: player.z } : null, animElapsed, daylightNow, (x, z) =>
-        worldCtrl!.groundAt(x, z),
+      const falling = worldCtrl.isOutside && !worldCtrl.diving && !reducedMotionNow() ? weatherOver(session.game!.world)?.id : undefined;
+      rain.update(
+        falling === 'rain' ? { x: player.x, y: worldCtrl.groundAt(player.x, player.z), z: player.z } : null,
+        animElapsed,
+        daylightNow,
+        (x, z) => worldCtrl!.groundAt(x, z),
       );
-      if (rain.lines.parent !== scene) scene.add(rain.lines);
+      snow.update(falling === 'snow' ? { x: player.x, y: worldCtrl.groundAt(player.x, player.z), z: player.z } : null, animElapsed, daylightNow);
+      if (rain.lines.parent !== scene) scene.add(rain.lines, snow.points);
       if (session.game) {
         syncWorldStage3DChoreography(session.game.player.id, playerRig, actorRigs, animDt, player.roomId);
       }
@@ -1912,6 +1916,7 @@
     fightGear.clear();
     fightFx.dispose();
     rain.dispose();
+    snow.dispose();
     closeShade.dispose();
     freeWorldHydratedPolish(worldHydratedPolish);
     worldHydratedPolish = [];

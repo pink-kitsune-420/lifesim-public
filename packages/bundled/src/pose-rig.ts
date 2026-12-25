@@ -1,3 +1,4 @@
+import { shabbinessOf } from '@lifesim/mod-style';
 import { readCharacterOptions, type CharacterOptions } from './character-options';
 import {
   resolveBiology,
@@ -231,8 +232,11 @@ export interface RigPalette extends CharacterOptions, BoneMaterials, Partial<Rec
   glasses?: boolean;
   bandage?: boolean;
   sweat?: boolean;
-  /** Their clothes and hair: 0 or left out for dry, 1 for dripping. The colours here are the dry ones; see `wetLook`. */
+  /** Their clothes and hair: 0 or left out for dry, 1 for dripping. The colours here are the clean, dry ones; see `asWorn`. */
   wet?: number;
+  /** How dirty what they have on is, and how much of its colour has gone: 0 to 1 each. */
+  grime?: number;
+  faded?: number;
   flowAura?: boolean;
   /** v2 Modular Face / Hair / Body Composition / 14-Zone Physiology */
   age?: number;
@@ -1757,6 +1761,11 @@ export function characterRigPaletteOf(
   if (game && c && opts?.garb !== false && palette.dressState === 'clothed' && palette.topLayer !== 'removed') wearGarb(game, c, palette);
   const wet = game && c ? wetnessOf(game, c.id) : 0;
   if (wet > 0) palette.wet = Math.round(wet * 20) / 20;
+  if (game && c?.isPlayer) {
+    const { grime, faded } = shabbinessOf(game, c.id);
+    if (grime) palette.grime = grime;
+    if (faded) palette.faded = faded;
+  }
   const pallor = Number(c?.flags.pallor ?? 0);
   if (pallor > 0) goGrey(palette, Math.min(1, pallor));
   return palette;
@@ -1764,12 +1773,16 @@ export function characterRigPaletteOf(
 
 /** How much of its light water takes from what it soaks into. */
 export const WET_DARK = { cloth: 0.42, hair: 0.34, leather: 0.16 } as const;
-/** The same person in their wet colours, for views that paint with flat ones. */
-export function wetLook(pal: RigPalette): RigPalette {
-  const { wet = 0 } = pal;
-  if (wet <= 0) return pal;
+/** What dirt and long wear turn cloth towards, and how far at most. */
+export const GRIME = { color: '#5d4a33', most: 0.42 } as const;
+export const FADED = { color: '#a9a59b', most: 0.34 } as const;
+/** The same person in their clothes as they are now, wet, dirty or faded, for views that paint with flat colours. */
+export function asWorn(pal: RigPalette): RigPalette {
+  const { wet = 0, grime = 0, faded = 0 } = pal;
+  if (wet <= 0 && !grime && !faded) return pal;
   const to = <T extends string | undefined>(c: T, by: number): T => (c ? mixHex(c, '#05070c', by * wet) : c) as T;
-  const cloth = <T extends string | undefined>(c: T) => to(c, WET_DARK.cloth);
+  const aged = (c: string) => mixHex(mixHex(c, FADED.color, FADED.most * faded), GRIME.color, GRIME.most * grime);
+  const cloth = <T extends string | undefined>(c: T) => to((c ? aged(c) : c) as T, WET_DARK.cloth);
   const dyed = <T extends { color: string; trim?: string }>(o: T): T => ({ ...o, color: cloth(o.color), ...(o.trim ? { trim: cloth(o.trim) } : {}) });
   const { garb } = pal;
   return {
@@ -1778,7 +1791,7 @@ export function wetLook(pal: RigPalette): RigPalette {
     topAccent: cloth(pal.topAccent),
     bottom: cloth(pal.bottom),
     bottomShade: cloth(pal.bottomShade),
-    shoes: to(pal.shoes, WET_DARK.leather),
+    shoes: to(pal.shoes && aged(pal.shoes), WET_DARK.leather),
     hair: to(pal.hair, WET_DARK.hair),
     hairHighlight: to(pal.hairHighlight, WET_DARK.hair * 0.5),
     ...(garb

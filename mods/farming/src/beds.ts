@@ -102,7 +102,7 @@ export function daysLeft(game: Game, bed: Bed): number {
 
 const clamp = (n: number) => Math.max(0, Math.min(100, n));
 const tidy = (n: number, k = 10) => Math.round(n * k) / k;
-const DRIES: Record<string, number> = { sunny: 1.25, cloudy: 0.85, cold: 0.6, rain: 0.35 };
+const DRIES: Record<string, number> = { hot: 1.6, sunny: 1.25, cloudy: 0.85, cold: 0.6, snow: 0.4, rain: 0.35 };
 
 /** A bed after one more day of this weather. */
 export function dayOn(bed: Bed, crop: CropKind, weather: string | undefined, pace: number): Bed {
@@ -110,7 +110,7 @@ export function dayOn(bed: Bed, crop: CropKind, weather: string | undefined, pac
   const wet = weather === 'rain' ? 100 : bed.water;
   const drink = Math.min(1, wet / 25);
   const crowded = 1 - bed.weeds * 0.006;
-  const step = (drink * crowded * (weather === 'cold' ? 0.6 : 1)) / (crop.days * pace);
+  const step = (drink * crowded * (weather === 'cold' ? 0.6 : weather === 'snow' ? 0.35 : 1)) / (crop.days * pace);
   const ripe = bed.growth >= 1 ? (bed.ripe ?? 0) + 1 : 0;
   const over = ripe > crop.keeps * Math.sqrt(pace);
   // A crop that takes longer is not more work: it dries out and weeds over more slowly too.

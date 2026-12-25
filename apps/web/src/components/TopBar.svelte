@@ -3,7 +3,7 @@
   import { visibleNeeds } from '../lib/needs';
   import { workspace } from '../lib/workspace.svelte';
   import { fmtClock, money, WEEKDAYS, dayOf, weekdayOf, minuteOfDay } from '@lifesim/engine';
-  import { carrySummary, pocketDeviceReport, weatherOver } from '@lifesim/bundled';
+  import { carrySummary, pocketDeviceReport, outdoorTemp, SEASON_LABEL, seasonOf, weatherOver } from '@lifesim/bundled';
   import { resolvePins } from '../lib/pins';
   import { LOOK_ICONS, pauseNotes } from '../lib/pause';
   import { session } from '../lib/session.svelte';
@@ -66,6 +66,7 @@
     const me = g.player;
     const t = g.world.time;
     const weather = weatherOver(g.world) as { id: string; label: string; line: string } | undefined;
+    const season = seasonOf(g.world);
     const mood = g.content.derived
       .all()
       .filter((d) => d.describe)
@@ -79,7 +80,8 @@
       clock: fmtClock(t),
       day: `${WEEKDAYS[weekdayOf(t)]}, day ${dayOf(t) + 1}`,
       shortDay: `${WEEKDAYS[weekdayOf(t)]?.slice(0, 3) ?? ''} D${dayOf(t) + 1}`,
-      weather,
+      weather: weather && { ...weather, label: `${weather.label}, ${outdoorTemp(g.world)}°` },
+      season: season && SEASON_LABEL[season],
       money: money(g.stat(me.id, 'money')),
       bagCount,
       overloaded: carry.loadLevel === 'overloaded' || carry.loadLevel === 'heavy',
@@ -143,6 +145,7 @@
           <div class="pop-meta">
             <span data-testid="topbar-day">{v.day}</span>
             {#if v.weather}<strong>{v.weather.label}</strong>{/if}
+            {#if v.season}<span data-testid="topbar-season">{v.season}</span>{/if}
           </div>
           {#if session.multiplayerMirror}
             <div class="pop-row">
@@ -256,7 +259,7 @@
     </div>
     <span class="day" data-testid={clockOpen ? undefined : 'topbar-day'}>{v.day}</span>
     {#if v.weather}
-      <span class="weather"><strong>{v.weather.label}</strong></span>
+      <span class="weather" title={v.weather.line}><strong>{v.season ? `${v.season} · ` : ''}{v.weather.label}</strong></span>
     {/if}
   </div>
 

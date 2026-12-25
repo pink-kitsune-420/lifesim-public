@@ -11,6 +11,9 @@
     resolveItemAsset,
     setEquippedBag,
     transferStorageItem,
+    clothesOn,
+    upkeepOf,
+    upkeepWords,
     vehicleCargoSummary,
   } from '@lifesim/bundled';
   import { session } from '../lib/session.svelte';
@@ -119,10 +122,16 @@
         sellOpt: opts.find((o) => !o.listed && o.category === 'Shop' && o.variant === v.uid),
       }));
 
+    // How each thing they have on is holding up, in a few words.
+    const upkeep = new Map(clothesOn(g, me.id).map((c) => [c.id, upkeepWords(g, upkeepOf(g, me.id, c))]));
+    const everyday = !(worn.top && worn.bottom) ? upkeep.values().next().value : '';
+
     return {
       slots,
       garments,
       worn,
+      upkeep,
+      everyday,
       savedOutfits,
       ownedGarments,
       equipOpts,
@@ -212,6 +221,7 @@
         <button type="button" class="mini" onclick={() => (lookStudioOpen = true)}>Edit Look &amp; Outfit</button>
       </div>
       <GarmentPieces />
+      {#if data.everyday}<p class="muted" data-testid="outfit-condition">What you have on underneath: {data.everyday}.</p>{/if}
       {#if data.slots.length}
         <div class="slot-grid">
           {#each data.slots as sl (sl.id)}
@@ -233,6 +243,7 @@
                   <strong>{sl.label}</strong>
                 </div>
                 <span class="val">{wornDef?.label ?? 'Everyday / none'}</span>
+                {#if wornId && data.upkeep.get(wornId)}<small class="muted" data-testid="garment-condition">{data.upkeep.get(wornId)}</small>{/if}
               </div>
               {#if choices.length}
                 <div class="btn-wrap">

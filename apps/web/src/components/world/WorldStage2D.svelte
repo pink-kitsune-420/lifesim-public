@@ -101,7 +101,7 @@
   } from './view-2d';
   import { turnBody, turnBounds, turnBox, turnChunk, turnPlan, turnPoint, unturnPoint, type QuarterTurn } from '../../lib/world/view-turn';
   import { reducedMotionNow } from '../../lib/display';
-  import { paintRain, paintRings, rainAround } from '../../lib/world/rain';
+  import { paintRain, paintRings, paintSnow, rainAround, snowAround } from '../../lib/world/rain';
   import { dispatchWorldStation } from './world-station-dispatch';
   import {
     hitTestWorldActor2D,
@@ -1630,7 +1630,8 @@
         }
       }
 
-      const shower = !reducedMotionNow() && outside && snap.weatherId === 'rain' && !worldCtrl.diving;
+      const falling = !reducedMotionNow() && outside && !worldCtrl.diving ? snap.weatherId : undefined;
+      const shower = falling === 'rain';
       const wetAt = (p: { x: number; y: number; z: number }) => {
         const flat = turnPoint(p.x, p.z, turn);
         const q = spun(spin, flat.x, flat.z);
@@ -1639,6 +1640,8 @@
       const [wideM, tallM] = [cw / s + 2, ch / s + 2];
       const patch = { wide: Math.min(40, wideM), deep: Math.min(28, Math.max(9, wideM * 0.6)), high: Math.min(16, Math.max(4, tallM)) };
       const rain = shower ? rainAround(me, animElapsed, patch, Math.round(Math.min(320, 90 + patch.wide * 11))) : null;
+      const flakes = falling === 'snow' ? snowAround(me, animElapsed, patch, Math.round(Math.min(420, 120 + patch.wide * 14))) : null;
+      if (flakes) settling = true;
       if (rain) {
         settling = true;
         const back = turnPoint(me.x, me.z, turn).z - patch.deep;
@@ -1946,6 +1949,7 @@
       // In a cave you see by the light you carry.
       if (darkness > 0) lamps.push({ x: projX(proj, me.x), y: projY(proj, me.y + 0.9, me.z), r: 4.4 * s });
       if (rain) paintRain(ctx, rain.drops, wetAt, Math.max(0.8, s * 0.011), lit);
+      if (flakes) paintSnow(ctx, flakes, wetAt, s, lit);
       if (darkness < 1) paintNight(ctx, cw, ch, lit, (outside ? 0.55 : 0.2) * (1 - darkness), lamps);
       if (darkness > 0) paintDark(ctx, cw, ch, lamps, darkness);
 

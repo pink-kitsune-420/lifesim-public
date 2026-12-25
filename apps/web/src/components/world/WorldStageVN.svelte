@@ -1,6 +1,6 @@
 <script lang="ts">
   import { reducedMotionNow } from '../../lib/display';
-  import { paintRain, rainAround } from '../../lib/world/rain';
+  import { paintRain, paintSnow, rainAround, snowAround } from '../../lib/world/rain';
   import { skylineAt } from '../../lib/world/skyline';
   import { onDestroy, onMount } from 'svelte';
   import { boutOf, figureKeyOf, isAdultHooksAllowed, isLost, roomsOfPlace, standoffOf } from '@lifesim/bundled';
@@ -332,10 +332,15 @@
           );
       }
 
-      if (worldCtrl.isOutside && snap.weatherId === 'rain' && !worldCtrl.diving && !reducedMotionNow()) {
-        const { drops } = rainAround({ x: 0, z: 0 }, animElapsed, { wide: 7, deep: 4, high: 4 }, 150);
+      if (worldCtrl.isOutside && (snap.weatherId === 'rain' || snap.weatherId === 'snow') && !worldCtrl.diving && !reducedMotionNow()) {
+        const [eye, patch] = [
+          { x: 0, z: 0 },
+          { wide: 7, deep: 4, high: 4 },
+        ];
         const far = (z: number) => 1 / (1.1 + (z + 2) * 0.3);
-        paintRain(ctx, drops, (p) => ({ x: cw / 2 + (p.x * far(p.z) * cw) / 3.4, y: ch * (1 - p.y / 4) }), Math.max(0.9, ch / 520), snap.daylight01);
+        const at = (p: { x: number; y: number; z: number }) => ({ x: cw / 2 + (p.x * far(p.z) * cw) / 3.4, y: ch * (1 - p.y / 4) });
+        if (snap.weatherId === 'snow') paintSnow(ctx, snowAround(eye, animElapsed, patch, 170), at, ch / 6, snap.daylight01);
+        else paintRain(ctx, rainAround(eye, animElapsed, patch, 150).drops, at, Math.max(0.9, ch / 520), snap.daylight01);
       }
 
       // Draw crisp bust / upper-body live 2D rigged portraits, projected from shared choreography when active.

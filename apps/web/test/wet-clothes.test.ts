@@ -9,7 +9,7 @@ import {
   isRainedOn,
   resolveArtStyle,
   rigPaletteFromVisualSpec,
-  wetLook,
+  asWorn,
   wetnessOf,
 } from '@lifesim/bundled';
 import { buildProceduralAnimeRig } from '../src/lib/rig3d';
@@ -51,7 +51,7 @@ describe('getting wet', () => {
     const me = game.player.id;
     drip(game, me);
     expect(wetnessOf(game, me)).toBe(1);
-    const seen = [1, 2, 3, 4].map(() => (game.advance(15), wetnessOf(game, me)));
+    const seen = [1, 2, 3, 4].map(() => (game.advance(45), wetnessOf(game, me)));
     for (let i = 1; i < seen.length; i++) expect(seen[i]).toBeLessThan(seen[i - 1]!);
     expect(seen.at(-1)).toBe(0);
 
@@ -67,11 +67,11 @@ describe('getting wet', () => {
     const game = start('sunny');
     const me = game.player.id;
     const dry = characterRigPaletteOf(game, me);
-    expect(wetLook(dry)).toBe(dry);
+    expect(asWorn(dry)).toBe(dry);
     drip(game, me);
     const now = characterRigPaletteOf(game, me);
     expect([now.wet, now.top, now.hair]).toEqual([1, dry.top, dry.hair]);
-    const wet = wetLook(now);
+    const wet = asWorn(now);
     for (const k of ['top', 'bottom', 'hair', 'shoes'] as const) expect(light(wet[k]!), k).toBeLessThan(light(dry[k]!));
     expect(wet.skin).toBe(dry.skin);
   });

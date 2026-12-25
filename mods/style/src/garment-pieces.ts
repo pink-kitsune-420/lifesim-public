@@ -27,7 +27,12 @@ type Piece = {
   at: Id;
   interior?: string;
   owner?: Id;
+  /** See upkeep.ts. */
+  dirt?: number;
+  wear?: number;
+  damp?: number;
 };
+export type PieceRecord = Piece;
 type Index = { next: number; pieces: Piece[] };
 type Movement = { who: Id; from: string; to: string; item: Id; qty: number; wornSerial?: number };
 const key = 'style.garments';
@@ -45,6 +50,7 @@ export function indexShoulderBags(world: World, content: Content) {
 function read(world: World): Index {
   return (world.flags[key] as Index | undefined) ?? { next: 1, pieces: [] };
 }
+export const pieceRecords = (world: World): Piece[] => read(world).pieces;
 function containers(world: World) {
   return (world.flags.containers ?? {}) as Record<string, Record<string, number>>;
 }

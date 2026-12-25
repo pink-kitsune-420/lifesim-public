@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 
-// Rain. The drops are worked out from the time alone, in world metres around whoever is being watched, so every view
+// Rain and snow. The drops are worked out from the time alone, in world metres around whoever is being watched, so every view
 // shows the same shower and walking through it moves you past it.
 
 type V3 = { x: number; y: number; z: number };
@@ -53,6 +53,50 @@ export function rainAround(at: { x: number; z: number }, now: number, patch: { w
     });
   }
   return { drops, rings };
+}
+
+/** Seconds a flake takes to come down one metre. */
+const DRIFT = 0.9;
+/** Snow over the same kind of patch: slow, and never quite straight down. `r` is how big each flake is, in metres. */
+export function snowAround(
+  at: { x: number; z: number },
+  now: number,
+  patch: { wide: number; deep: number; high: number },
+  most: number,
+): (V3 & { r: number })[] {
+  const { wide, deep, high } = patch;
+  return Array.from({ length: most }, (_, i) => {
+    const down = (now / DRIFT) * (0.75 + noise(i, 3) * 0.5) + noise(i, 1) * high;
+    const turn = Math.floor(down / high);
+    const y = high - (down - turn * high);
+    const sway = Math.sin(now * (0.7 + noise(i, 5) * 0.8) + i) * 0.22;
+    return {
+      x: wrap(noise(i, turn) * wide + now * 0.25 + sway, at.x, wide),
+      y,
+      z: wrap(noise(turn, i + 0.5) * deep + sway * 0.6, at.z, deep),
+      r: 0.018 + noise(i, 9) * 0.02,
+    };
+  });
+}
+
+export function paintSnow(
+  ctx: CanvasRenderingContext2D,
+  flakes: (V3 & { r: number })[],
+  place: (p: V3) => { x: number; y: number },
+  ppm: number,
+  daylight: number,
+): void {
+  ctx.save();
+  ctx.fillStyle = daylight > 0.45 ? 'rgba(255, 255, 255, 0.92)' : 'rgba(214, 224, 238, 0.75)';
+  ctx.beginPath();
+  for (const f of flakes) {
+    const p = place(f);
+    const r = Math.max(1.1, f.r * ppm);
+    ctx.moveTo(p.x + r, p.y);
+    ctx.arc(p.x, p.y, r, 0, Math.PI * 2);
+  }
+  ctx.fill();
+  ctx.restore();
 }
 
 /** Streaks in the drawn views, each end put on the picture by `place`. */
@@ -143,5 +187,42 @@ export class Rain3D {
   dispose(): void {
     this.lines.geometry.dispose();
     (this.lines.material as THREE.Material).dispose();
+  }
+}
+
+const FLAKES_3D = 900;
+/** Snow in the 3D scene. */
+export class Snow3D {
+  readonly points: THREE.Points;
+  private readonly at = new Float32Array(FLAKES_3D * 3);
+
+  constructor() {
+    const geometry = new THREE.BufferGeometry();
+    geometry.setAttribute('position', new THREE.BufferAttribute(this.at, 3).setUsage(THREE.DynamicDrawUsage));
+    const material = new THREE.PointsMaterial({ color: '#ffffff', size: 0.055, transparent: true, opacity: 0.9, depthWrite: false, fog: true });
+    // Round, not the squares points are drawn as.
+    material.onBeforeCompile = (shader) => {
+      shader.fragmentShader = shader.fragmentShader.replace(
+        '#include <map_particle_fragment>',
+        '#include <map_particle_fragment>\n  if (length(gl_PointCoord - 0.5) > 0.5) discard;',
+      );
+    };
+    this.points = new THREE.Points(geometry, material);
+    this.points.name = 'snow';
+    this.points.frustumCulled = false;
+    this.points.visible = false;
+  }
+
+  update(at: V3 | null, now: number, daylight: number): void {
+    this.points.visible = !!at;
+    if (!at) return;
+    snowAround(at, now, { wide: 18, deep: 18, high: 9 }, FLAKES_3D).forEach((f, i) => this.at.set([f.x, at.y + f.y, f.z], i * 3));
+    this.points.geometry.getAttribute('position').needsUpdate = true;
+    (this.points.material as THREE.PointsMaterial).opacity = 0.45 + 0.5 * Math.min(1, daylight);
+  }
+
+  dispose(): void {
+    this.points.geometry.dispose();
+    (this.points.material as THREE.Material).dispose();
   }
 }
