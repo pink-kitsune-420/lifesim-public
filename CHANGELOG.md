@@ -388,6 +388,9 @@ Each mod also carries its own semver in its definition; breaking data changes sh
 
 ### Fixed
 
+- Art styles in the world: painterly and watercolor no longer lay a brown or grey veil over every colour in the 2D views, and in 3D their
+  tinted lamps no longer turn grey roads brown and white walls tan.
+- Nights in 3D are dark now, as they already were in the drawn views, and street lamps light the ground under them in 3D and 2.5D.
 - On a shared server, players on a world far from the first one, such as Nacre, were shown in the wrong place to each other.
 - A hired boat or aircraft left a long way from where it was hired could no longer be seen or used.
 - In VN, running out of air on a spacewalk did nothing. You are hauled in now, and the caption says how far off you are.

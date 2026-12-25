@@ -5,7 +5,7 @@ import type { WorldFinish, WorldStyle } from '../../lib/world/world-style';
 
 const SIZE = 256;
 /** How many metres one tile of each finish covers. */
-const METRES: Partial<Record<WorldFinish, number>> = { brush: 5, wash: 7, grain: 2.6 };
+const METRES: Partial<Record<WorldFinish, number>> = { brush: 4, wash: 7, grain: 2.6 };
 
 /** The same numbers every time, so a wall looks the same on every visit. */
 function numbers(seed: number): () => number {
@@ -46,12 +46,12 @@ function canvas(size = SIZE): [HTMLCanvasElement, CanvasRenderingContext2D] | nu
 }
 
 /** A tile of see-through dark and light, from a number for each pixel: below 0 darkens, above 0 lightens. */
-function tileOf(at: (i: number) => number, dark: readonly number[], pale: readonly number[]): HTMLCanvasElement | null {
-  const made = canvas();
+function tileOf(at: (i: number) => number, dark: readonly number[], pale: readonly number[], size = SIZE): HTMLCanvasElement | null {
+  const made = canvas(size);
   if (!made) return null;
   const [c, ctx] = made;
-  const image = ctx.createImageData(SIZE, SIZE);
-  for (let i = 0; i < SIZE * SIZE; i++) {
+  const image = ctx.createImageData(size, size);
+  for (let i = 0; i < size * size; i++) {
     const v = at(i);
     const [r, g, b] = v < 0 ? dark : pale;
     image.data.set([r!, g!, b!, Math.min(255, Math.abs(v) * 255)], i * 4);
@@ -67,9 +67,9 @@ function washTile(): HTMLCanvasElement | null {
     (i) => {
       const n = broad[i]! * 0.72 + mid[i]! * 0.28;
       const line = Math.max(0, 1 - Math.abs(n - 0.5) * 46) * Math.max(0, fade[i]! - 0.45) * 0.55;
-      return (n < 0.5 ? (n - 0.5) * 0.5 : (n - 0.5) * 1.15) - line * 0.6;
+      return (n < 0.5 ? (n - 0.5) * 0.48 : (n - 0.5) * 0.62) - line * 0.5;
     },
-    [96, 74, 110],
+    [58, 64, 104],
     [255, 255, 255],
   );
 }
@@ -79,7 +79,11 @@ function brushTile(): HTMLCanvasElement | null {
   const size = SIZE * 2;
   const made = canvas(size);
   if (!made) return null;
-  const [c, ctx] = made;
+  const [, ctx] = made;
+  // Laid down in greys first. Only what comes out lighter or darker than the middle is kept: strokes put straight on
+  // top of each other would add up to a brown veil over every colour.
+  ctx.fillStyle = 'rgb(128, 128, 128)';
+  ctx.fillRect(0, 0, size, size);
   const next = numbers(21);
   const flow = softNoise(4, 22);
   for (let i = 0; i < 1100; i++) {
@@ -87,7 +91,7 @@ function brushTile(): HTMLCanvasElement | null {
     const a = -0.5 + (flow[(y >> 1) * SIZE + (x >> 1)]! - 0.5) * 2.2 + (next() - 0.5) * 0.35;
     const [dx, dy, bend] = [Math.cos(a) * long, Math.sin(a) * long, (next() - 0.5) * 14];
     ctx.lineWidth = 9 + next() * 19;
-    ctx.strokeStyle = next() < 0.5 ? `rgba(62, 32, 40, ${0.015 + next() * 0.04})` : `rgba(255, 240, 212, ${0.02 + next() * 0.055})`;
+    ctx.strokeStyle = next() < 0.5 ? `rgba(0, 0, 0, ${0.04 + next() * 0.14})` : `rgba(255, 255, 255, ${0.04 + next() * 0.14})`;
     // Strokes that go over an edge come in again at the other side.
     for (const ox of x < 120 ? [0, size] : x > size - 120 ? [-size, 0] : [0])
       for (const oy of y < 120 ? [0, size] : y > size - 120 ? [-size, 0] : [0]) {
@@ -97,7 +101,8 @@ function brushTile(): HTMLCanvasElement | null {
         ctx.stroke();
       }
   }
-  return c;
+  const { data } = ctx.getImageData(0, 0, size, size);
+  return tileOf((i) => ((data[i * 4]! - 128) / 128) * 0.27, [58, 26, 52], [255, 240, 206], size);
 }
 
 function grainTile(): HTMLCanvasElement | null {

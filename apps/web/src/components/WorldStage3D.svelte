@@ -1388,7 +1388,7 @@
       worldCtrl.setWearMode(activeWear);
       worldCtrl.syncFromGame(false);
       const rs = activeRenderStyle;
-      const studioLights = worldLights(resolveStudioLighting(art.render));
+      const studioLights = worldLights(resolveStudioLighting(art.render), worldCtrl.isOutside ? 'outside' : 'inside');
       if (rs.id !== lastStyleId) {
         lastStyleId = rs.id;
         styleDirty = true;
@@ -1411,7 +1411,15 @@
         rimLight.intensity = studioLights.rimIntensity;
         fillLight.color.set(studioLights.fillColor);
         fillLight.intensity = studioLights.fillIntensity;
-        if (worldCtrl.isOutside) keyLight.intensity *= 0.25 + daylight * 0.75;
+        if (worldCtrl.isOutside) {
+          keyLight.intensity *= 0.25 + daylight * 0.75;
+          // The drawn view sees to its own nights further down.
+          if (cameraMode !== 'isometric-25d') {
+            const dark = 1 - Math.max(0, (daylight - 0.18) / 0.82);
+            for (const light of [hemiLight, fillLight, rimLight]) light.intensity *= 1 - 0.5 * dark;
+            for (const light of [keyLight, hemiLight, fillLight]) light.color.lerp(MOONLIGHT, dark * 0.6);
+          }
+        }
         const gloom = gloomOf(worldCtrl.getZone(), nearStairs(worldCtrl));
         hemiLight.intensity *= 1 - 0.66 * gloom;
         for (const light of [keyLight, rimLight]) light.intensity *= 1 - 0.8 * gloom;

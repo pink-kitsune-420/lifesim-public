@@ -1,6 +1,7 @@
 import { oars, rowingPull } from './boat-parts';
 import type { World } from '@lifesim/engine';
 import * as THREE from 'three';
+import { LampLight } from './lamp-light';
 import { Heavens, type HeavenlySky } from './heavens';
 import { FarMountains } from './skyline';
 import { UnderWater } from './under-water-3d';
@@ -18,6 +19,8 @@ interface BuiltChunk {
   ground: THREE.Object3D;
   buildings: { o: OutdoorObject; mesh: THREE.Group }[];
   signs: THREE.Mesh[];
+  /** What its lamps throw on the ground. */
+  light: THREE.InstancedMesh | null;
 }
 
 /** Just clear of the board a building's name is written on, measured from the building. */
@@ -130,6 +133,8 @@ export class StreetScene {
       this.mats,
     );
     group.add(ground, loose);
+    const light = this.lamps.over(c.objects.filter((o) => o.kind === 'street-lamp'));
+    if (light) group.add(light);
     const buildings: BuiltChunk['buildings'] = [];
     const signs: THREE.Mesh[] = [];
     for (const o of c.objects) {
@@ -149,7 +154,7 @@ export class StreetScene {
       n.updateMatrix();
     });
     this.group.add(group);
-    this.chunks.set(c.key, { group, ground, buildings, signs });
+    this.chunks.set(c.key, { group, ground, buildings, signs, light });
   }
 
   /** Hide buildings standing between the camera and the player. */
@@ -170,6 +175,7 @@ export class StreetScene {
       }
   }
 
+  private readonly lamps = new LampLight();
   private blades: THREE.Group | null = null;
   private stroke = -1;
   /** The oars, worked by whoever is rowing `seconds` in. */
@@ -242,10 +248,15 @@ export class StreetScene {
 
   setDaylight(daylight01: number): void {
     this.mats.setLight(daylight01, false);
+    this.lamps.setDaylight(daylight01);
   }
 
   private drop(built: BuiltChunk): void {
     this.group.remove(built.group);
+    if (built.light) {
+      built.group.remove(built.light);
+      this.lamps.drop(built.light);
+    }
     for (const s of built.signs) {
       const m = s.material as THREE.MeshBasicMaterial;
       m.map?.dispose();
@@ -258,6 +269,7 @@ export class StreetScene {
     this.craft?.dispose();
     this.far.dispose();
     this.heavens.dispose();
+    this.lamps.dispose();
     this.below.dispose();
     for (const b of this.chunks.values()) this.drop(b);
     this.chunks.clear();

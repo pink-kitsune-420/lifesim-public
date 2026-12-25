@@ -56,7 +56,7 @@ const LOOKS: Record<BuiltinRenderStyleId, Omit<WorldStyle, 'key'>> = {
   'soft-anime-cel': {
     finish: 'flat',
     strength: 0,
-    grade: { saturation: 0.88, contrast: 0.86, light: 0.06, tint: ['#e9cdf0', 0.12] },
+    grade: { saturation: 1, contrast: 0.88, light: 0.06, tint: ['#e9cdf0', 0.1] },
     pen: { dark: 0.34, width: 1 },
     shade: 0.75,
     ramp: [176, 255],
@@ -88,7 +88,7 @@ const LOOKS: Record<BuiltinRenderStyleId, Omit<WorldStyle, 'key'>> = {
   watercolor: {
     finish: 'wash',
     strength: 1,
-    grade: { saturation: 1.02, contrast: 0.76, light: 0.11, warmth: 0.01 },
+    grade: { saturation: 1.34, contrast: 0.84, light: 0.085, warmth: 0.01 },
     pen: { dark: 0.36, width: 1.2 },
     shade: 0.85,
     ramp: [172, 216, 255],

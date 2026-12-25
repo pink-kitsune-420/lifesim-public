@@ -26,7 +26,7 @@ const COLOUR: Partial<Record<WorldFinish, string>> = {
   float wsN = wsNoise(vWorldAt * 0.55) * 0.7 + wsNoise(vWorldAt * 1.6 + 7.0) * 0.3;
   float wsLine = max(0.0, 1.0 - abs(wsN - 0.5) * 40.0) * max(0.0, wsNoise(vWorldAt * 0.9 + 31.0) - 0.45) * 0.4;
   float wsTooth = wsHash(vec3(mod(floor(gl_FragCoord.xy / 1.5), 289.0), 3.0)) - 0.5;
-  float wsPool = (0.5 - wsN) * 0.9 * uSurface;
+  float wsPool = (0.5 - wsN) * 0.68 * uSurface;
   // More water or more pigment: the same colour, paler or deeper.
   diffuseColor.rgb = pow(max(diffuseColor.rgb, vec3(0.0)), vec3(1.0 + wsPool * (wsPool < 0.0 ? 1.1 : 1.5)));
   diffuseColor.rgb *= 1.0 - (wsLine + wsTooth * 0.07) * uSurface;`,
