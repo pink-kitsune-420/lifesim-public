@@ -493,6 +493,15 @@ api.registry<DroneKind>('drone-kinds').add({ id: 'survey-drone', label: 'Survey 
 in `world.flags.timber`, by where it stands, and changes only through the `timber.tree` event; an untouched tree has no entry. Tools are found by tag: `tool:axe`,
 `tool:saw` and `tool:chainsaw`. An item with the tag `material:wood` works in recipes that take planks. Logs and firewood lying in a pile are
 drawn stacked when the item has `shape: 'log'` or `shape: 'firewood'`. A weapon with `head: 'axe'` is drawn as one.
+`tool:rope` and `tool:spikes` are what a climber looks for.
+
+**Things that get broken** are in `world.flags.broken`, by where they stand, and change only through the `world.broken` event. Call
+`breakThing(game, …)` from `core-life` for a roof, a car or anything standing in a street: every view then draws it broken, somebody can be asked to pay, and it is mended in time.
+To have a say in what happens when nobody pays, add to the `claims` registry. The first entry whose `press` returns true has dealt with it.
+
+```ts
+api.registry<Claim>('claims').add({ id: 'my-mod.bailiffs', press: (game, who, { what, owed }) => sendBailiffs(game, who, what, owed) });
+```
 
 For **real orbits**, say how each ground with a port moves. Without it, that choice falls back to a cruise.
 

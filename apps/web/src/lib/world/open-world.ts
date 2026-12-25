@@ -5,9 +5,13 @@ import { growing, shedsAt, lookKey, lookOf, seasonalGround, seasonalParts, type 
 import { AFLOAT, depthOf, stopsIn, type GoingBy } from './in-water';
 import { furnishWater, type SeaKind } from './sea-floor';
 import { fishingBoat } from './boat-parts';
+import { brokenParts } from './broken-things';
 import {
+  brokenThings,
   cutTrees,
+  spotId,
   treeId,
+  type TreeHit,
   CHUNK_METRES,
   distanceTo,
   landPatch,
@@ -47,6 +51,8 @@ import type { ChunkCoord, ChunkStreamer, WorldAABB, WorldVec3 } from './world-in
  */
 export { CHUNK_METRES, METRES_PER_UNIT, RIVER_HALF_WIDTH, samplePath };
 
+/** Small things that a tree flattens or takes down with it. */
+const THINGS = new Set<string>(['street-lamp', 'signpost', 'bench', 'fence']);
 const TREES = new Set<string>(['tree', 'pine', 'oak', 'birch', 'dead-tree']);
 export const isTree = (o: { kind: string }): boolean => TREES.has(o.kind);
 
@@ -129,6 +135,8 @@ export interface OutdoorChunk {
   fields: OutdoorField[];
   /** Whether a point is on a road, a path or paving, give or take some metres. */
   onWay: (x: number, z: number, within: number) => boolean;
+  /** Which of those a point is on, if any: `road` is where the traffic goes. */
+  wayAt: (x: number, z: number) => 'road' | 'pavement' | 'path' | null;
   /** Hollows that fill up when it rains. */
   puddles: Puddle[];
   /** The small wild things about here, by kind. */
@@ -1589,6 +1597,18 @@ export function buildOutdoorChunk(chunk: WorldMapChunk, patch: LandPatch | null 
       paths.some((p) => distanceTo(p.pts, px, pz) < p.half + m) ||
       paved.some((q) => Math.abs(q.x - px) < q.w / 2 + m && Math.abs(q.z - pz) < q.d / 2 + m) ||
       fields.some((q) => Math.abs(q.x - px) < q.w / 2 + m && Math.abs(q.z - pz) < q.d / 2 + m),
+    wayAt: (px, pz) => {
+      const on = (width: (kind: RoadKind) => number) =>
+        runs.some((r) => {
+          const [along, across] = r.axis === 'x' ? [px, pz] : [pz, px];
+          return along > r.from && along < r.to && Math.abs(across - r.line) < width(r.kind) / 2;
+        });
+      if (on(carriageWidth)) return 'road';
+      if (on(roadWidth)) return 'pavement';
+      const path =
+        paths.some((p) => distanceTo(p.pts, px, pz) < p.half) || paved.some((q) => Math.abs(q.x - px) < q.w / 2 && Math.abs(q.z - pz) < q.d / 2);
+      return path ? 'path' : null;
+    },
     wild: alien ? (chunk.land?.wild ?? ['flitter', 'skitter', 'drift']) : [old ? 'sparrow' : chunk.curated ? 'pigeon' : 'crow', 'squirrel'],
     land: patch && { patch, ground },
     solids: kept
@@ -1670,6 +1690,10 @@ export class OpenWorld implements ChunkStreamer {
   /** The same, with every tree that has ever stood there. */
   private readonly whole = new Map<string, OutdoorChunk>();
   private timber: ReturnType<typeof cutTrees> | null = null;
+  private broken: ReturnType<typeof brokenThings> | null = null;
+  /** A tree is on its way down: nothing is broken before it lands. Whoever shows it falling clears this. */
+  waits = false;
+  private covered = new Set<string>();
   private layout: TownLayout | null = null;
   private look: Look | null = null;
   version = 0;
@@ -1720,11 +1744,19 @@ export class OpenWorld implements ChunkStreamer {
   /** Somebody has cut a tree down, or one has grown back: only the land it stands on is another. */
   private clearTrees(): void {
     const now = cutTrees(this.world);
-    const was = this.timber;
-    if (now === was) return;
+    const [was, wasBroken] = [this.timber, this.broken];
+    if (was && now !== was && Object.values(now).some((t) => t.stage === 'down' && was[t.id]?.stage === 'notched')) this.waits = true;
+    const broken = this.waits ? (wasBroken ?? {}) : brokenThings(this.world);
+    // Half a day on, somebody has covered the hole.
+    const covered = new Set(Object.values(broken).filter((b) => this.world.time - b.at > 720).map((b) => b.id)); // prettier-ignore
+    const sheeted = Object.keys(broken).filter((id) => covered.has(id) !== this.covered.has(id));
+    if (now === was && broken === wasBroken && !sheeted.length) return;
+    this.covered = covered;
     this.timber = now;
-    for (const id of new Set([...Object.keys(now), ...Object.keys(was ?? {})])) {
-      if (!!now[id] === !!was?.[id]) continue;
+    this.broken = broken;
+    const ids = Object.keys({ ...now, ...was }).filter((id) => !!now[id] !== !!was?.[id]);
+    const hurt = Object.keys({ ...broken, ...wasBroken }).filter((id) => broken[id]?.at !== wasBroken?.[id]?.at);
+    for (const id of new Set([...ids, ...hurt, ...sheeted])) {
       const [x, z] = id.split(':').map((v) => Number(v) / 10) as [number, number];
       const key = this.key(Math.floor(x / CHUNK_METRES), Math.floor(z / CHUNK_METRES));
       const c = this.whole.get(key);
@@ -1733,10 +1765,25 @@ export class OpenWorld implements ChunkStreamer {
   }
   private asCut(c: OutdoorChunk): OutdoorChunk {
     const cut = this.timber ?? {};
-    const gone = c.objects.filter((o) => isTree(o) && cut[treeId(o.x, o.z)]);
-    if (!gone.length) return c;
+    const broken = this.broken ?? {};
+    const hurt = (o: OutdoorObject) => (o.solid && !isTree(o) ? broken[spotId(o.x, o.z)] : undefined);
+    const gone = c.objects.filter((o) => (isTree(o) && cut[treeId(o.x, o.z)]) || (THINGS.has(o.kind) && hurt(o)));
+    if (!gone.length && !c.objects.some(hurt)) return c;
+    const old = this.world.flags.worldKit === 'medieval';
+    const broke = (o: OutdoorObject): OutdoorObject => {
+      const b = hurt(o);
+      if (!b || b.what === 'tree') return o;
+      const parts = brokenParts(o.kind, o.parts, b, o, this.covered.has(b.id), old);
+      return {
+        ...o,
+        id: `${o.id}!${b.at}`,
+        parts,
+        h: o.kind === 'building' ? o.h : parts.reduce((m, p) => Math.max(m, p.y + p.h), 0.1),
+        ...(THINGS.has(o.kind) ? { solid: false } : {}),
+      };
+    };
     const trunk = (b: WorldAABB) => gone.some((o) => Math.abs((b.minX + b.maxX) / 2 - o.x) < 0.01 && Math.abs((b.minZ + b.maxZ) / 2 - o.z) < 0.01);
-    return { ...c, objects: c.objects.filter((o) => !gone.includes(o)), solids: c.solids.filter((b) => !trunk(b)) };
+    return { ...c, objects: c.objects.filter((o) => !isTree(o) || !gone.includes(o)).map(broke), solids: c.solids.filter((b) => !trunk(b)) };
   }
   /** A tree as it stood before anybody touched it. */
   untouched(id: string): OutdoorObject | undefined {
@@ -1771,6 +1818,7 @@ export class OpenWorld implements ChunkStreamer {
       }
       this.whole.set(key, c);
       this.timber ??= cutTrees(this.world);
+      this.broken ??= brokenThings(this.world);
       c = this.asCut(c);
       this.chunks.set(key, c);
     }
@@ -1921,16 +1969,36 @@ export class OpenWorld implements ChunkStreamer {
         c.objects.some((o) => Math.abs(o.x - x) < o.w / 2 + within && Math.abs(o.z - z) < o.d / 2 + within),
     );
   }
-  /** Whether something falling here would come down on a road, a house, or anything else that is not wild. */
-  wouldHit(x: number, z: number): boolean {
-    const over = (b: WorldAABB) => x > b.minX - 0.3 && x < b.maxX + 0.3 && z > b.minZ - 0.3 && z < b.maxZ + 0.3;
-    if (this.parked.some((b) => (b.heightM ?? 1) > 0.5 && over(b))) return true;
-    return this.near(x, z, 8).some(
-      (c) =>
-        c.onWay(x, z, 0) ||
-        inWater(c.water, x, z, 0.3) ||
-        c.objects.some((o) => o.solid && !isTree(o) && Math.abs(o.x - x) < o.w / 2 + 0.3 && Math.abs(o.z - z) < o.d / 2 + 0.3),
+  /** What something falling here would come down on: null for wild ground, and 'stop' for what no tree should land on. */
+  landingOn(x: number, z: number): Pick<TreeHit, 'what' | 'x' | 'z' | 'ref' | 'place' | 'up'> | 'stop' | null {
+    const over = (b: WorldAABB, by: number) => x > b.minX - by && x < b.maxX + by && z > b.minZ - by && z < b.maxZ + by;
+    const box = this.parked.find((b) => (b.heightM ?? 1) > 0.5 && over(b, 0.3));
+    if (box && !box.ref) return 'stop';
+    if (box) return { what: 'mine', x: (box.minX + box.maxX) / 2, z: (box.minZ + box.maxZ) / 2, ref: box.ref!, up: 0.95 };
+    const chunks = this.near(x, z, 8);
+    if (chunks.some((c) => inWater(c.water, x, z, 0.3))) return 'stop';
+    const under = chunks.flatMap((c) =>
+      c.objects.filter((o) => o.solid && !isTree(o) && Math.abs(o.x - x) < o.w / 2 + 0.3 && Math.abs(o.z - z) < o.d / 2 + 0.3),
     );
+    if (under.some((o) => o.kind !== 'building' && o.kind !== 'car' && !THINGS.has(o.kind))) return 'stop';
+    const house = under.find((o) => o.kind === 'building');
+    if (house) {
+      const up =
+        Math.max(...chunks.flatMap((c) => c.solids.filter((b) => over(b, 0.3)).map((b) => topOf(b, x, z, house.y) - house.y)), 0) || house.h * 0.6;
+      return { what: 'roof', x: house.x, z: house.z, up, ...(house.placeId ? { place: house.placeId } : {}) };
+    }
+    const thing = under.find((o) => o.kind === 'car') ?? under[0];
+    if (thing)
+      return {
+        what: thing.kind === 'car' ? 'car' : 'thing',
+        x: thing.x,
+        z: thing.z,
+        up: thing.kind === 'car' ? 0.95 : 0.3,
+        ...(thing.kind === 'car' ? {} : { ref: thing.kind }),
+      };
+    const way = chunks.map((c) => c.wayAt(x, z)).find(Boolean);
+    if (way) return { what: 'road', x, z, up: 0, ...(way === 'road' ? {} : { ref: way }) };
+    return chunks.some((c) => c.onWay(x, z, 0)) ? 'stop' : null;
   }
   /** Over the water on a bridge or a jetty. */
   private bridged(c: OutdoorChunk, x: number, z: number, within = 0): boolean {

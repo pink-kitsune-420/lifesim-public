@@ -1,6 +1,6 @@
 import type { Duel } from './duel';
 import { Angler, HAND, type CastSpot, type Tackle } from './angling';
-import { cutTreeParts, cutTreesAround, FALL_S } from './cut-trees';
+import { BOUGH_S, boughsFalling, cutTreeParts, cutTreesAround, FALL_S } from './cut-trees';
 import { bedsAround } from './growing';
 import { scuffleStance, squaredUp } from './scuffle';
 import { deckBody, deckTop, keepOnDeck, onDeckToWorld, walkDeck, worldToDeck, type Aboard, type Deck } from './decks';
@@ -12,6 +12,7 @@ import type { Stance } from './fight-body';
 import { AFLOAT, isSwimming, WADE, type GoingBy } from './in-water';
 import {
   cutTrees,
+  isWholeTree,
   boatOf,
   droneKind,
   groundAt,
@@ -84,6 +85,7 @@ import { AnimalsAround, type AnimalSeen } from './animals-around';
 import { SeaLife } from './sea-life';
 import { Wildlife, type Creature } from './wildlife';
 import type { Rod } from './fight-shoot';
+import { TreeClimb } from './in-a-tree';
 import { DroneFlight, droneMover, type SeenDrone } from './drones';
 import { COMES_OUT, HOOK_M, spaceAround, spaceMiddle, type SpaceAround } from './space-around';
 import { clearView, handsFrom, hullAt, lineOf, lockOf, Loose, outThere, REACH_M, SUIT_R, wayRound, type OutThere } from './open-space';
@@ -147,6 +149,8 @@ export interface WorldMoveInput extends AirInput {
   /** Driving with a chase camera: -1..1 along the nose and to the right. Without these, a vehicle steers toward moveX/moveZ. */
   throttle?: number;
   steer?: number;
+  /** The key or stick for forward, from -1 to 1, whichever way that is just now: up and down a trunk. */
+  ahead?: number;
 }
 
 /** Where the player is on the street. Kept per game, so every view mode carries on from the same spot. */
@@ -197,6 +201,8 @@ interface OutsideState {
   ride: Riding | null;
   /** What the player has sent out and is steering from where they stand. */
   drone?: DroneFlight | null;
+  /** The tree they are up in. */
+  tree?: string;
   /** Where a vehicle was just left, until that is saved. */
   left: { x: number; z: number; yaw: number } | null;
   /** Animals within reach, which the game can't see for itself. */
@@ -248,6 +254,10 @@ function openOutside(game: Game): OutsideState {
   }
   if (saved.loose) {
     Object.assign(out, { active: true, x: saved.x, z: saved.z, yawRad: saved.yaw, up: saved.up ?? 0, line: saved.line !== false });
+    return out;
+  }
+  if (saved.tree && saved.up) {
+    Object.assign(out, { active: true, x: saved.x, z: saved.z, yawRad: saved.yaw, up: saved.up, tree: saved.tree });
     return out;
   }
   const mine = vehiclesOf(game, game.player.id).find((v) => v.riding);
@@ -340,7 +350,7 @@ export function recordWorldPosition(game: Game): void {
         : out.ride?.state.y !== undefined
           ? { up: round(Math.max(0.1, out.ride.state.y - out.open.groundAt(out.x, out.z))) }
           : !out.ride && out.up > 0.3
-            ? { up: round(out.up), ...(out.flying ? { flying: true } : {}) }
+            ? { up: round(out.up), ...(out.flying ? { flying: true } : {}), ...(out.tree ? { tree: out.tree } : {}) }
             : {}),
       ...(out.beside.length ? { beside: out.beside } : {}),
       ...(!out.ride && !loose && out.up < 1 && out.open.waterNear(out.x, out.z, 'swim', 3) ? { shore: true as const } : {}),
@@ -377,6 +387,7 @@ export function recordWorldPosition(game: Game): void {
     !!was.flying === !!next.flying &&
     was.shore === next.shore &&
     was.boat === next.boat &&
+    was.tree === next.tree &&
     !!was.aboard === !!next.aboard &&
     Math.hypot((was.aboard?.x ?? 0) - (next.aboard?.x ?? 0), (was.aboard?.z ?? 0) - (next.aboard?.z ?? 0)) < 0.5 &&
     was.loose === next.loose &&
@@ -721,6 +732,7 @@ export class WorldController {
     if (this.outside.active) {
       if (this.weightless) this.setAdrift(this.outside.up);
       else if (this.outside.deep) this.height.dive(this.groundAt(this.player.x, this.player.z) + this.outside.up);
+      else if (this.outside.tree && this.climbTree(this.outside.tree, this.outside.up)) this.height.place(this.player.y);
       else if (this.outside.up || this.outside.flying)
         this.height.place(this.groundAt(this.player.x, this.player.z), this.outside.up, this.outside.flying);
       else this.height.place(this.restAt(this.player.x, this.player.z));
@@ -1056,6 +1068,112 @@ export class WorldController {
     } else if (share > 0.5) this.suit.warned = 1;
   }
 
+  private climbing: TreeClimb | null = null;
+  /** Lost their hold, and not landed yet. */
+  private tumbling = false;
+  /** The tree they are up in, and how high their feet are; null on the ground. */
+  get inTree(): { id: string; kind: string; up: number; top: number; busy: boolean } | null {
+    const c = this.climbing;
+    return c && { id: c.tree.id, kind: c.tree.kind, up: c.up, top: c.top, busy: !!this.tending || c.dangling };
+  }
+  /** Take hold of a trunk within reach. */
+  climbTree(id: string, up = 0): boolean {
+    const { outside, player } = this;
+    if (!outside.active || outside.ride || this.duel || this.height.aloft || this.swimming) return false;
+    const c = TreeClimb.on(this.game, outside.open, id, player, up);
+    if (!c) return false;
+    this.climbing = c;
+    this.walkWaypoints = [];
+    this.tending = null;
+    Object.assign(player, { posture: 'stand' as const, locomotion: 'idle' as const, vx: 0, vz: 0, speedMps: 0 });
+    // Off the ground, so that what they do next is climbing.
+    if (!up) c.up = 0.12;
+    this.putInTree(c);
+    return true;
+  }
+  private treeGoal: number | null = null;
+  /** For buttons: a good step up or down the trunk, or all the way to the ground. */
+  climbBy(metres: number): void {
+    const c = this.climbing;
+    if (c) this.treeGoal = Math.max(0, Math.min(c.top, metres === -Infinity ? 0 : c.up + metres));
+  }
+  /** Whether they have climbed another metre since this was last asked: the game says if they still have hold. */
+  takeClimbed(): { id: string; kind: string; up: number } | null {
+    const c = this.climbing;
+    return c?.takeMetre() ? { ...c.tree, up: c.up } : null;
+  }
+  /** They have lost it. On a rope that is a short drop and a fright. */
+  loseHold(roped: boolean): void {
+    const c = this.climbing;
+    if (!c) return;
+    this.treeGoal = null;
+    this.tending = null;
+    if (roped) return c.dangle();
+    const at = c.body();
+    this.leaveTree();
+    // Out from the trunk, and down.
+    const free = this.outside.open.nearestFree(at.x + Math.sin(c.side) * 0.35, at.z + Math.cos(c.side) * 0.35, 0.34);
+    Object.assign(this.player, free, { motion: 'jumping' });
+    Object.assign(this.outside, free);
+    this.height.place(this.groundAt(free.x, free.z), c.up);
+    this.height.state = 'leap';
+    this.tumbling = true;
+    this.showHeight();
+  }
+  private leaveTree(): void {
+    this.climbing = null;
+    this.treeGoal = null;
+    this.outside.tree = undefined;
+    if (this.player.motion === 'climbing' || this.player.motion === 'perched') this.player.motion = undefined;
+  }
+  private putInTree(c: TreeClimb): void {
+    const { player, outside } = this;
+    const at = c.body();
+    this.height.place(at.y);
+    Object.assign(player, at, { floorY: this.groundAt(at.x, at.z), water: undefined, pitchRad: undefined });
+    if (!this.tending) player.motion = c.going ? 'climbing' : 'perched';
+    Object.assign(outside, { x: at.x, z: at.z, yawRad: at.yawRad, up: c.up, flying: false, deep: 0, tree: c.tree.id });
+    this.stepped = { zone: this.zone.zoneId, x: at.x, z: at.z };
+  }
+  /** Up and down the trunk. True while they are in the tree. */
+  private stepClimb(dt: number, input: WorldMoveInput): { moved: boolean } | null {
+    const c = this.climbing;
+    if (!c) return null;
+    const cut = cutTrees(this.game.world)[c.tree.id];
+    // Put somewhere else by the game, or the tree is no longer one to be in.
+    if (!this.outside.active || this.outside.ride || (cut && cut.stage !== 'pruned' && !isWholeTree(this.game.world, { cut }))) {
+      this.leaveTree();
+      return null;
+    }
+    const pressed = clamp(input.rise || (Math.abs(input.ahead ?? 0) > 0.25 ? input.ahead! : 0), -1, 1);
+    if (pressed) this.treeGoal = null;
+    let go = pressed;
+    if (!go && this.treeGoal !== null) {
+      // All the way down is onto the ground.
+      const left = this.treeGoal - c.up;
+      if (this.treeGoal > 0 && Math.abs(left) < 0.03) this.treeGoal = null;
+      else go = this.treeGoal === 0 ? -1 : Math.sign(left);
+    }
+    if (this.tending) {
+      if (pressed) this.tending.left = 0;
+      go = 0;
+    }
+    const was = c.up;
+    if (c.step(dt, go)) {
+      const at = c.body();
+      this.leaveTree();
+      const free = this.outside.open.nearestFree(at.x + Math.sin(c.side) * 0.15, at.z + Math.cos(c.side) * 0.15, 0.34);
+      Object.assign(this.player, free);
+      Object.assign(this.outside, free);
+      this.height.place(this.restAt(free.x, free.z));
+      this.showHeight();
+      return { moved: true };
+    }
+    Object.assign(this.player, { locomotion: 'idle' as const, vx: 0, vz: 0, speedMps: 0, distanceDeltaM: Math.abs(c.up - was), forwardSpeedMps: 0, strafeSpeedMps: 0, angularVelRadPerSec: 0 }); // prettier-ignore
+    this.putInTree(c);
+    return { moved: c.going || !!this.tending || c.dangling };
+  }
+
   /** In the air, by jumping or flying. */
   get aloft(): boolean {
     return this.height.aloft;
@@ -1265,7 +1383,9 @@ export class WorldController {
 
   /** Trees on their way down: for how many seconds each. */
   private readonly coming = new Map<string, number>();
-  private stages: { of: unknown; all: Map<string, string> } | null = null;
+  private stages: { of: unknown; all: Map<string, string>; lost: Map<string, number> } | null = null;
+  /** Boughs on their way down: of which tree, which ones, and for how long. */
+  private dropping: { id: string; lost: number; t: number }[] = [];
   private falls: { step: number; list: LooseThing[]; all: LooseThing[] } | null = null;
   /** Notice a tree that was up a moment ago. */
   private watchTrees(): void {
@@ -1274,12 +1394,19 @@ export class WorldController {
     const was = this.stages?.all;
     const all = new Map(Object.values(now).map((t) => [t.id, t.stage]));
     if (was) for (const [id, stage] of all) if (stage === 'down' && was.get(id) === 'notched') this.coming.set(id, 0);
-    this.stages = { of: now, all };
+    const lost = new Map(Object.values(now).map((t) => [t.id, t.stage === 'pruned' ? (t.lost ?? 0) : 0]));
+    if (this.stages)
+      for (const [id, bits] of lost) {
+        const fresh = bits & ~(this.stages.lost.get(id) ?? 0);
+        if (fresh) this.dropping.push({ id, lost: fresh, t: 0 });
+      }
+    this.stages = { of: now, all, lost };
   }
   isFalling(tree: string): boolean {
     return this.coming.has(tree);
   }
   private stepTrees(dt: number): void {
+    if (this.dropping.length) this.dropping = this.dropping.map((d) => ({ ...d, t: d.t + dt })).filter((d) => d.t < BOUGH_S);
     for (const [id, t] of this.coming) {
       if (t + dt < FALL_S) this.coming.set(id, t + dt);
       else {
@@ -1287,17 +1414,20 @@ export class WorldController {
         this.things = null;
       }
     }
+    const { open } = this.outside;
+    if (open.waits && !this.coming.size && this.stages?.of === cutTrees(this.game.world)) open.waits = false;
   }
 
   /** Parked vehicles, dropped things, cut trees and so on around the player. */
   getLooseThings(): readonly LooseThing[] {
     const list = this.lyingAbout();
-    if (!this.coming.size) return list;
-    const step = [...this.coming.values()].reduce((n, t) => n + Math.round(t * 30), 0);
+    if (!this.coming.size && !this.dropping.length) return list;
+    const step = [...this.coming.values(), ...this.dropping.map((d) => d.t)].reduce((n, t) => n + Math.round(t * 30), 0);
     if (this.falls?.list !== list || this.falls.step !== step) {
       const cut = cutTrees(this.game.world);
       const moving = [...this.coming].flatMap(([id, t]) => (cut[id] ? cutTreeParts(this.game, this.outside.open, cut[id], t).things : []));
-      this.falls = { step, list: list as LooseThing[], all: [...list, ...moving] };
+      const boughs = this.dropping.flatMap((d) => (cut[d.id] ? boughsFalling(this.game, this.outside.open, cut[d.id]!, d.lost, d.t) : []));
+      this.falls = { step, list: list as LooseThing[], all: [...list, ...moving, ...boughs] };
     }
     return this.falls.all;
   }
@@ -1339,7 +1469,8 @@ export class WorldController {
       const boxOf = (v: LooseThing) => {
         const along = Math.abs(Math.sin(v.yawRad)) > 0.7;
         const [w, d] = along ? [v.d, v.w] : [v.w, v.d];
-        return { minX: v.x - w / 2, maxX: v.x + w / 2, minZ: v.z - d / 2, maxZ: v.z + d / 2, heightM: v.h };
+        const ref = mine?.some((q) => q.uid === v.id) ? { ref: v.id } : {};
+        return { minX: v.x - w / 2, maxX: v.x + w / 2, minZ: v.z - d / 2, maxZ: v.z + d / 2, heightM: v.h, ...ref };
       };
       // Cars and beds are in the way; bikes lean against something.
       const wingsOf = ({ spec, x, z, yawRad }: LooseThing): WorldAABB[] => {
@@ -1604,6 +1735,20 @@ export class WorldController {
     return at && { x: at.x, z: at.z, yawRad: at.yaw };
   }
 
+  private trunks: { of: unknown; list: { x: number; z: number; r: number }[] } = { of: null, list: [] };
+  /** Trees lying where cars would want to go. */
+  private trunksAcross(): { x: number; z: number; r: number }[] {
+    const cut = cutTrees(this.game.world);
+    if (this.trunks.of !== cut) {
+      const list = Object.values(cut).flatMap((t) => {
+        if (!t.blocks || (t.stage !== 'down' && t.stage !== 'limbed')) return [];
+        const way = t.way ?? 0;
+        return Array.from({ length: Math.ceil(t.h * 0.75) }, (_, i) => ({ x: t.x + Math.sin(way) * (i + 0.5), z: t.z + Math.cos(way) * (i + 0.5), r: 0.7 }));
+      });
+      this.trunks = { of: cut, list };
+    }
+    return this.trunks.list;
+  }
   private stepTraffic(dt: number): void {
     const { active, open, ride } = this.outside;
     if (!active) return;
@@ -1612,7 +1757,7 @@ export class WorldController {
     const under = this.airborne ? [] : [you];
     const others = [...this.residents.list().map((n) => ({ x: n.x, z: n.z, r: 0.35 })), ...this.herdNow.map((a) => ({ x: a.x, z: a.z, r: a.w / 2 }))];
     const traffic = trafficOf(this.game.world);
-    traffic.step(dt, { x, z }, [...under, ...others], (this.game.world.time / 60) % 24);
+    traffic.step(dt, { x, z }, [...under, ...others, ...this.trunksAcross()], (this.game.world.time / 60) % 24);
     open.traffic = carBoxes(traffic, x, z);
   }
 
@@ -2680,6 +2825,8 @@ export class WorldController {
     }
     if (this.weightless) return this.stepAdrift(dt, input);
     if (this.outside.active && this.outside.ride) return this.stepVehicle(this.outside.ride, input, dt);
+    const up = this.stepClimb(dt, input);
+    if (up) return { ...up, portalTriggered: null };
     const street = this.outside.active;
     if (this.swimming && !this.height.diving && (input.rise ?? 0) < 0) this.goUnder();
     if (input.jump || input.fly) {
@@ -2859,6 +3006,13 @@ export class WorldController {
     }
 
     const lifted = this.stepHeight(dt, input, distMoved);
+    if (this.tumbling && !this.height.aloft) {
+      this.tumbling = false;
+      if (!this.swimming) {
+        this.floored = { left: 2.4, vx: 0, vz: 0 };
+        Object.assign(this.player, { posture: 'lie' as const, motion: 'fallen', locomotion: 'idle' as const });
+      }
+    }
     if (this.height.aloft || this.swimming) this.player.locomotion = 'idle';
     if (street) {
       Object.assign(this.outside, { x: this.player.x, z: this.player.z, yawRad: this.player.yawRad });

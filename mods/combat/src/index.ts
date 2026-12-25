@@ -1,7 +1,7 @@
 // Arms and armour: sword and shield, what armour is worth, and what wounds do to you. Setting-free: a place tagged
 // `training` has straw men and wooden swords, and a setting lists who spars in the `sparring-partners` registry.
 import { money, SLOTS, type ActionCtx, type ActionVariant, type Game, type Id, type ModDefinition, type Panel } from '@lifesim/engine';
-import { MONEY, registerActionCategory, type AirLimit, type LiquidDef } from '@lifesim/mod-core-life';
+import { MONEY, registerActionCategory, type AirLimit, type Claim, type LiquidDef } from '@lifesim/mod-core-life';
 import { ARMOUR, ARMOUR_LOOKS, ARMS_ITEMS, WEAPONS, type Armour, type ArmourLook, type Stroke, type Weapon } from './arms';
 import {
   armourOf,
@@ -30,7 +30,7 @@ import {
   type Side,
   type SparringPartner,
 } from './bout';
-import { afterQuarrel, chargeOf, mayBeCaught, walkedOut, type Fought, type Justice, type Keeper } from './aftermath';
+import { afterQuarrel, chargeOf, layCharge, mayBeCaught, walkedOut, type Fought, type Justice, type Keeper } from './aftermath';
 import { brawlOf, endBrawl, stepBrawl, stepBrawls, type Brawl } from './brawls';
 import { standoffOf, stepGrudges, stepStandoff, type Standoff } from './quarrels';
 import { registerTense } from './tense';
@@ -389,6 +389,15 @@ export const combat: ModDefinition = {
     api.personal('bout', 'standoff');
     const weapons = api.defineRegistry<Weapon>('weapons');
     const armour = api.defineRegistry<Armour>('armour');
+    // A bill nobody pays ends up with whoever keeps the peace.
+    api.registry<Claim>('claims').add({
+      id: 'combat.keepers',
+      press(game, who, it) {
+        if (isDead(game.char(who)) || chargeOf(game, who)?.caught) return false;
+        layCharge(game, who, { what: `not paying for ${it.what}`, fine: Math.round((it.owed * 1.5) / 5) * 5, hours: 24 }, 'You were given three days to pay.');
+        return true;
+      },
+    });
     api.defineRegistry<SparringPartner>('sparring-partners');
     for (const w of [...WEAPONS, ...LAUNCHERS]) weapons.add(w);
     const ammunition = api.defineRegistry<Ammunition>('ammunition');

@@ -200,6 +200,26 @@ const saw = (k: number) =>
     lKnee: at(0.56, 0.712),
     lAnkle: at(0.555, 0.92),
   });
+/** Against a trunk, one hand and the other foot up at a time. Seen from the side. */
+const climb = (k: number) => {
+  const [l, r] = [k, 1 - k];
+  return posed('sit-cafe-idle', {
+    nose: at(0.55, 0.16),
+    neck: at(0.505, 0.25),
+    rShoulder: at(0.49, 0.28),
+    lShoulder: at(0.53, 0.28),
+    rElbow: at(0.555, 0.31 - r * 0.13),
+    rWrist: at(0.64, 0.27 - r * 0.21),
+    lElbow: at(0.585, 0.31 - l * 0.13),
+    lWrist: at(0.655, 0.27 - l * 0.21),
+    rHip: at(0.46, 0.51),
+    lHip: at(0.485, 0.51),
+    rKnee: at(0.545 + l * 0.05, 0.68 - l * 0.09),
+    rAnkle: at(0.555 + l * 0.02, 0.88 - l * 0.13),
+    lKnee: at(0.56 + r * 0.05, 0.68 - r * 0.09),
+    lAnkle: at(0.565 + r * 0.02, 0.88 - r * 0.13),
+  });
+};
 const crouch = (hand: number) =>
   posed('sit-cafe-idle', {
     nose: at(0.575, 0.375),
@@ -231,6 +251,8 @@ const HELD: Record<string, readonly [from: SkeletonPose, to: SkeletonPose, secon
   drifting: [loose(0), loose(1), 7],
   petting: [stroke(0), stroke(1), 1.5],
   'petting-low': [crouch(0), crouch(1), 1.3],
+  climbing: [climb(0), climb(1), 1.5],
+  perched: [climb(0.38), climb(0.42), 3.6],
   gardening: [crouch(0.3), crouch(2.4), 1.1],
   fishing: [angling(0), angling(1), 3.4],
   'fishing-afloat': [rowing(0), rowing(0.3), 3.4],

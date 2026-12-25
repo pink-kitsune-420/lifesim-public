@@ -4,7 +4,8 @@
   import { skylineAt } from '../../lib/world/skyline';
   import { talkPartnerOf } from '../../lib/world/world-talk';
   import { onDestroy, onMount, untrack } from 'svelte';
-  import { figureKeyOf, isAdultHooksAllowed, roomsOfPlace } from '@lifesim/bundled';
+  import { isTree } from '../../lib/world/open-world';
+  import { figureKeyOf, isAdultHooksAllowed, roomsOfPlace, treeId } from '@lifesim/bundled';
   import { ADULT_AGE } from '@lifesim/engine';
   import { currentArtStyle } from '../../lib/art-style.svelte';
   import {
@@ -123,6 +124,8 @@
 
   // The drawn 2D world: one camera that tilts from the street to looking down on it, and turns by quarters. The views
   // are where it starts. Everything below `turnBody` and friends is in the turned view's own x and z.
+  /** How much of the leaves is left to see of the tree somebody is up in. */
+  const IN_LEAVES = 0.42;
   let {
     view,
     modalOpen = false,
@@ -773,6 +776,7 @@
         moveX: walk.moveX,
         moveZ: walk.moveZ,
         sprint: walk.sprint,
+        ahead: (keysHeld.forward ? 1 : 0) - (keysHeld.backward ? 1 : 0) - joystickVec.y,
         ...street.airKeys.read(),
         ...(chase
           ? {
@@ -1259,6 +1263,9 @@
           }
           if (cutAt) layers.push({ ...solid({ x: me.x, z: me.z, w: 1, d: 1 }, 0, 0), z: 1e6, draw: () => paintWaterline(ctx, water) });
         }
+        // The crown somebody is climbing about in is seen into.
+        const inTree = worldCtrl.inTree;
+        const upIn = (o: { kind: string; x: number; z: number }) => !!inTree && isTree(o) && treeId(o.x, o.z) === inTree.id;
         for (const o of objects) {
           const b = spunBox(spin, o);
           // Where the water is cut open, whatever stands nearer is not in the picture.
@@ -1294,7 +1301,11 @@
                   ctx.fill();
                   ctx.restore();
                 }
-                paintOutdoorObject(ctx, seenAs, proj, look, gone, spin, facing ? 0.12 : undefined);
+                if (upIn(o)) {
+                  const [leaves, wood] = [true, false].map((l) => ({ ...seenAs, parts: seenAs.parts.filter((p) => (p.s === 'leaves') === l) }));
+                  paintOutdoorObject(ctx, leaves!, proj, look, 1, spin, IN_LEAVES);
+                  paintOutdoorObject(ctx, wood!, proj, look, 0, spin);
+                } else paintOutdoorObject(ctx, seenAs, proj, look, gone, spin, facing ? 0.12 : undefined);
               });
               if (cutAt) ctx.restore();
             },
@@ -1457,9 +1468,17 @@
           draw: () => {
             ctx.save();
             ctx.globalAlpha = (1 - gone * 0.55) * (1 - thinned * 0.72) * (1 - 0.8 * ((thing.of && cleared.get(thing.of)) || 0));
-            overRidge({ x: at.x, y: t.y, front: at.z }, t.h, () =>
-              paintPartsAt(ctx, inHaze(t.parts, air, hazeOf(at.z)), at.x, t.y, at.z, yaw, proj, look),
-            );
+            const inside = thing.id === `tree:${worldCtrl?.inTree?.id}`;
+            if (inside) ctx.globalAlpha = 1;
+            overRidge({ x: at.x, y: t.y, front: at.z }, t.h, () => {
+              const parts = inHaze(t.parts, air, hazeOf(at.z));
+              if (inside) {
+                ctx.globalAlpha = IN_LEAVES;
+                paintPartsAt(ctx, parts.filter((p) => p.s === 'leaves'), at.x, t.y, at.z, yaw, proj, look); // prettier-ignore
+                ctx.globalAlpha = 1;
+              }
+              paintPartsAt(ctx, inside ? parts.filter((p) => p.s !== 'leaves') : parts, at.x, t.y, at.z, yaw, proj, look);
+            });
             ctx.restore();
           },
         });

@@ -1517,6 +1517,7 @@
         moveX: walk.moveX,
         moveZ: walk.moveZ,
         sprint: walk.sprint,
+        ahead: (keysHeld.forward ? 1 : 0) - (keysHeld.backward ? 1 : 0) - joystickVec.y,
         ...street.airKeys.read(),
         facingYawRad: camYaw + Math.PI,
         strafeMode: isFpv,

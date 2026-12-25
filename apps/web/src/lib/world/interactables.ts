@@ -45,6 +45,9 @@ import {
   grownBack,
   soilToken,
   TREE_KINDS,
+  isWholeTree,
+  vehiclesOf,
+  wreckSays,
 } from '@lifesim/bundled';
 import { formatMoney, type Game, type Place, owns } from '@lifesim/engine';
 import { reachTo } from './surfaces';
@@ -53,7 +56,8 @@ import { onDeckToWorld, worldToDeck } from './decks';
 import type { ActivityStation } from './activity-stations';
 import type { OutdoorDoor } from './open-world';
 import { hasTool } from './hand-tools';
-import { TREE_VERB, treeNear, treeSays } from './cut-trees';
+import { boughsOf } from './boughs';
+import { grownParts, TREE_VERB, treeNear, treeSays } from './cut-trees';
 import { bedSays, bedWants, savedBed } from './growing';
 import { PUBLIC_BOAT, rideBlocked } from './street-things';
 import type { RideSpec } from './vehicles';
@@ -195,6 +199,10 @@ function fishingHere(game: Game, ctrl: WorldController, everything: boolean): In
 }
 
 /** Metres from somebody to the side of a long thing lying any way round. */
+const wreckOf = (game: Game, uid: string): string | null => {
+  const v = vehiclesOf(game, game.player.id).find((q) => q.uid === uid);
+  return v?.broken ? wreckSays(game, v) : null;
+};
 /** A tree to cut or go on with, and open ground for a sapling. */
 function treesAbout(game: Game, ctrl: WorldController, reach: number): Interactable[] {
   if (!game.content.isLoaded('timber')) return [];
@@ -204,19 +212,45 @@ function treesAbout(game: Game, ctrl: WorldController, reach: number): Interacta
   const open = ctrl.getOpenWorld();
   const has = (tag: string) => Object.entries(game.player.inventory).some(([id, n]) => n > 0 && !!game.content.items.get(id)?.tags.includes(tag));
   const sapling = has('sapling');
-  const t = treeNear(game, open, me, reach, has('tool:axe') || has('tool:saw'));
+  const tooled = has('tool:axe') || has('tool:saw');
+  const up = ctrl.inTree;
+  if (up) {
+    const [x, z] = up.id.split(':').map((v) => Number(v) / 10) as [number, number];
+    const t = treeNear(game, open, { x, z }, 0.5, true);
+    if (!t) return [];
+    const near = boughsOf(grownParts(game, open, t)).some((b) => !((t.cut?.lost ?? 0) & (1 << b.n)) && b.y > up.up - 0.2 && b.y < up.up + 2);
+    const saws = tooled && near;
+    return [
+      {
+        id: `tree:${t.id}`,
+        kind: 'tree',
+        label: TREE_KINDS[t.kind]!.label,
+        detail: `${Math.max(1, Math.round(up.up))} m up${up.up >= up.top - 0.05 ? ', as high as it will hold you' : ''}`,
+        verb: saws ? 'Cut a bough' : 'Climb down',
+        x: t.x,
+        z: t.z,
+        blocked: null,
+        target: `tree:${t.id}`,
+        beside: [t.token],
+      },
+    ];
+  }
+  // Without a tool there is only climbing it, and for that you go up to it.
+  const t = treeNear(game, open, me, tooled || reach > 5 ? reach : Math.min(reach, 0.95), tooled);
   const out: Interactable[] = [];
   // Not while it is still on its way down.
   if (t && ctrl.isFalling(t.id)) return [];
   const stump = t?.cut?.stage === 'stump' && grownBack(game.world, t.cut) === null;
-  if (t && (!stump || sapling)) {
-    const bare = t.token.split(':')[5] !== '0';
+  const whole = !!t && isWholeTree(game.world, t);
+  if (t && (!stump || sapling) && (tooled || !whole || t.h >= 3.4)) {
+    const [, , , , , clear, , hits] = t.token.split(':');
+    const bare = clear !== '0' || !!hits;
     out.push({
       id: `tree:${t.id}`,
       kind: 'tree',
       label: TREE_KINDS[t.kind]!.label,
       detail: treeSays(t, bare),
-      verb: (t.cut && (stump || t.cut.stage !== 'stump') && TREE_VERB[t.cut.stage]) || 'Cut it down',
+      verb: (t.cut && (stump || t.cut.stage !== 'stump') && TREE_VERB[t.cut.stage]) || (whole && !tooled ? 'Climb it' : 'Cut or climb'),
       x: t.x,
       z: t.z,
       blocked: null,
@@ -373,6 +407,8 @@ const REACH = { bed: 0.75, person: 1.9, station: 1.55, item: 1.5, seat: 1.5, sur
  */
 export function interactablesNear(game: Game, ctrl: WorldController, everything = false): Interactable[] {
   if (ctrl.getDrone()) return byDrone(game, ctrl);
+  // Up in a tree there is only the tree.
+  if (ctrl.inTree) return treesAbout(game, ctrl, 0);
   const hatch = ctrl.getHatch();
   const me = ctrl.getPlayer();
   const list = nearby(game, ctrl, everything);
@@ -592,7 +628,7 @@ function nearby(game: Game, ctrl: WorldController, everything: boolean): Interac
         verb: t.spec.deck ? 'Go aboard' : t.spec.by ? 'Get in' : t.spec.mode === 'car' ? 'Drive' : 'Ride',
         x: t.x,
         z: t.z,
-        blocked: rideBlocked(game, t.spec),
+        blocked: wreckOf(game, t.id) ?? rideBlocked(game, t.spec),
         target: t.id,
         spec: t.spec,
       });

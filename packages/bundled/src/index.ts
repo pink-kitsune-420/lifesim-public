@@ -178,7 +178,7 @@ export {
   type ModelCheck,
   type ModelListResult,
 } from '@lifesim/mod-ai';
-export { parkVehicle, rideCheck, takeVehicle, vehicleDefs, vehiclesOf, type OwnedVehicle, type VehicleDef } from '@lifesim/mod-transport';
+export { parkVehicle, rideCheck, takeVehicle, vehicleDefs, vehiclesOf, wreckSays, type OwnedVehicle, type VehicleDef } from '@lifesim/mod-transport';
 export {
   ANIMAL_ACTIONS,
   animalAt,
@@ -1154,6 +1154,9 @@ export {
   type GroundLand,
   airAround,
   airSupplyOf,
+  brokenThings,
+  spotId,
+  type Broken,
 } from '@lifesim/mod-core-life';
 export {
   defaultRoomForFurniture,
@@ -1273,5 +1276,17 @@ export {
   treeToken,
   wayOf as treeWay,
   WORTH as WORTH_FELLING,
+  climbable,
+  climbed,
+  climbReason,
+  CUT_AT,
+  fellFrom,
+  isRoped,
+  isWhole as isWholeTree,
+  topOf as topOfTree,
+  treesHere,
+  type Bough,
   type CutTree,
+  type Hit as TreeHit,
+  type TreeHere,
 } from '@lifesim/mod-timber';

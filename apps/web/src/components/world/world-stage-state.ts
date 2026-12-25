@@ -190,6 +190,8 @@ const HANDLING = new Set([
   'chopping',
   'sawing',
   'chainsawing',
+  'climbing',
+  'perched',
   'fishing',
   'fishing-afloat',
 ]);

@@ -2,6 +2,8 @@ import type { Game } from '@lifesim/engine';
 import {
   cutTrees,
   toolFor,
+  climbed,
+  fellFrom,
   ANIMAL_ACTIONS,
   animalCondition,
   animalFeeling,
@@ -21,6 +23,7 @@ import {
   takeVehicle,
   thingsToPutOn,
   vehiclesOf,
+  wreckSays,
   type PutChoice,
   type Surface,
   focusOf,
@@ -51,7 +54,7 @@ import {
   leftBehind,
 } from '@lifesim/bundled';
 import { AnglingState } from './angling.svelte';
-import { treeCare } from './cut-trees';
+import { CLIMB, treeCare } from './cut-trees';
 import { bedCare, bedWants, savedBed } from './growing';
 import { shortActorLabel } from '../../components/world/world-stage-state';
 import { Trail } from './leave-marks';
@@ -170,6 +173,8 @@ export class StreetState {
   adrift = $state.raw<{ metres: number; air: number | null; line: boolean } | null>(null);
   /** Metres above the ground, in the air. */
   heightM = $state(0);
+  /** How far up a tree they are; null on the ground. */
+  treeM = $state<number | null>(null);
   /** What they have sent out: how far off it is, what is left in it, and whether it goes up and down. */
   drone = $state.raw<{ label: string; metres: number; charge: number; flies: boolean; homing: boolean } | null>(null);
   /** Those they have with them to send out. */
@@ -345,11 +350,29 @@ export class StreetState {
       session.mutate((g) => recordWorldPosition(g));
       void session.perform('core-life.washed-ashore||');
     }
+    const tree = ctrl.inTree;
+    const treeM = tree && Math.max(1, Math.round(tree.up));
+    if (this.treeM !== treeM) {
+      // Up, or down again: that is saved.
+      if ((this.treeM === null) !== (treeM === null)) session.mutate((g) => recordWorldPosition(g));
+      this.treeM = treeM;
+    }
+    const metre = ctrl.takeClimbed();
+    if (metre) this.testHold(ctrl, metre);
     if (this.airFor === session.version) return;
     this.airFor = session.version;
     ctrl.pace = legsLeft(game, game.player.id);
     const flight = flightOf(game, game.player.id);
     this.air = { jump: jumpOf(game, game.player.id).reason, fly: flight && { label: flight.source.label, reason: flight.reason } };
+  }
+
+  /** Another metre of bark, or a stroke of the saw up there: do they still have hold? */
+  private testHold(ctrl: WorldController, on: { id: string; kind: string; up: number }): void {
+    let how: ReturnType<typeof fellFrom> | null = null;
+    session.mutate((g) => {
+      if (climbed(g, g.player.id, on)) how = fellFrom(g, g.player.id, on.up);
+    });
+    if (how) ctrl.loseHold(how === 'held');
   }
 
   private updateAdrift(ctrl: WorldController): void {
@@ -444,7 +467,7 @@ export class StreetState {
         const metres = Math.hypot(thing.x - me.x, thing.z - me.z);
         if (metres > 150) continue;
         const far = metres > FETCH_M + spec.d / 2 ? `Your ${spec.label.toLowerCase()} is ${Math.round(metres)} m away.` : null;
-        out.push({ spec, thing, uid: v.uid, reason: far ?? rideBlocked(game, spec) });
+        out.push({ spec, thing, uid: v.uid, reason: far ?? (v.broken ? wreckSays(game, v) : rideBlocked(game, spec)) });
       }
     }
     for (const a of ctrl.getAnimals()) {
@@ -501,7 +524,7 @@ export class StreetState {
     } else if (i.kind === 'item') void this.pickUp(i.target!);
     else if (i.kind === 'animal') void this.tendAnimal(`animals.pet||${i.target}`, i.target!);
     else if (i.kind === 'bed') this.atBed(i.target!);
-    else if (i.kind === 'tree') this.care(i.target!);
+    else if (i.kind === 'tree') this.atTree(i);
     else if (i.kind === 'fish') void this.fish(i);
     else if (i.kind === 'spar') void this.spar(i.target!);
     else if (i.kind === 'foe') void this.spar(i.target!, 'combat.fight');
@@ -880,6 +903,7 @@ export class StreetState {
         game,
         id,
         id.startsWith('tree:') && at ? { kind: at.beside![0]!.split(':')[1]!, says: cut || at.detail ? at.detail! : '' } : null,
+        this.ctrl?.inTree ?? null,
       );
       return;
     }
@@ -965,8 +989,29 @@ export class StreetState {
     }
   }
 
+  /** Climb it or come down where that is all there is to do; otherwise, everything that can be done with it. */
+  private atTree(i: Interactable): void {
+    const game = session.game;
+    if (i.verb === 'Climb down') return this.ctrl?.climbBy(-Infinity);
+    this.care(i.target!);
+    const only = this.caring?.choices;
+    if (game && i.verb === 'Climb it' && only?.length === 1 && !only[0]!.reason && !this.everything) void this.cutWood(only[0]!.key);
+  }
+
   /** At a tree or a log, with whatever tool it is done with. */
   private async cutWood(key: string): Promise<void> {
+    const { ctrl } = this;
+    if (key === CLIMB.up || key === CLIMB.down) {
+      this.caring = null;
+      return ctrl?.climbBy(key === CLIMB.up ? 1.2 : -Infinity);
+    }
+    // Hand over hand, where there is a trunk to do it on.
+    if (key.startsWith('timber.climb') && ctrl && !this.everything) {
+      this.caring = null;
+      if (ctrl.climbTree(key.split('|')[2]!)) ctrl.climbBy(1.2);
+      else this.notice = 'You can’t get at the trunk from here.';
+      return;
+    }
     const game = session.game;
     if (!game || this.busy || session.timedActivity) return;
     this.busy = true;
@@ -974,7 +1019,7 @@ export class StreetState {
       this.record();
       const me = this.ctrl?.getPlayer();
       const at = this.reach.find((i) => i.id === this.caring?.id || i.target === this.caring?.id || `logs:${i.target}` === this.caring?.id);
-      const job = key.includes('.split') ? 'split' : key.includes('.limb') ? 'limb' : /buck|planks/.test(key) ? 'saw' : 'fell';
+      const job = key.includes('.split') ? 'split' : /limb|prune/.test(key) ? 'limb' : /buck|planks/.test(key) ? 'saw' : 'fell';
       const by = toolFor(game, game.player.id, job)?.tool;
       // Out of the way while they work; what comes next is offered when they are done.
       this.caring = null;
@@ -987,6 +1032,8 @@ export class StreetState {
       this.atWork = true;
       const res = await session.perform(key);
       if (!res.ok) this.notice = res.reason ?? 'That did not work.';
+      const tree = this.ctrl?.inTree;
+      if (res.ok && tree) this.testHold(this.ctrl!, tree);
     } finally {
       this.busy = false;
     }

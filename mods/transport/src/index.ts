@@ -54,6 +54,8 @@ export interface OwnedVehicle {
   riding?: boolean;
   /** Taken while parked; the owner finds out on arrival. */
   stolen?: boolean;
+  /** Not to be driven until somebody has mended it: what happened to it, and what that costs. */
+  broken?: { by: string; worth: number };
 }
 
 export const LICENCE_FLAG = 'drivingLicence';
@@ -81,10 +83,24 @@ export function vehicleFor(
   const defs = vehicleDefs(game);
   const mine = vehiclesOf(game, who).filter((v) => defs.get(v.kind)?.mode === mode);
   if (mine.length === 0) return null;
-  const usable = mine.find((v) => v.riding) ?? mine.find((v) => v.at === null || v.at === here);
+  const near = (v: OwnedVehicle) => v.at === null || v.at === here;
+  const usable = mine.find((v) => v.riding) ?? mine.find((v) => near(v) && !v.broken);
+  const wreck = !usable && mine.find(near);
+  if (wreck) return wreckSays(game, wreck);
   if (usable) return { vehicle: usable, def: defs.get(usable.kind)! };
   const elsewhere = mine[0]!;
   return `Your ${defs.get(elsewhere.kind)!.label.toLowerCase()} is at ${game.world.places[elsewhere.at!]?.name ?? 'somewhere else'}.`;
+}
+
+const calledOf = (game: Game, v: OwnedVehicle): string => vehicleDefs(game).get(v.kind)?.label.toLowerCase() ?? 'vehicle';
+/** Why a broken one goes nowhere. */
+export const wreckSays = (game: Game, v: OwnedVehicle): string => `Your ${calledOf(game, v)} is not going anywhere until it has been mended.`;
+/** Something has come down on a parked vehicle; `share` is how much of its price mending it takes. */
+export function breakVehicle(game: Game, who: Id, uid: string, by: string, share = 0.35): void {
+  updateVehicle(game, who, uid, (v) => {
+    const worth = Math.max(5, Math.round(((vehicleDefs(game).get(v.kind)?.price ?? 100) * share) / 5) * 5);
+    return { ...v, broken: { by, worth: Math.max(worth, v.broken?.worth ?? 0) } };
+  });
 }
 
 function updateVehicle(game: Game, who: Id, uid: string, change: (v: OwnedVehicle) => OwnedVehicle): void {
@@ -517,6 +533,29 @@ export const transport: ModDefinition = {
     });
 
     api.action({
+      id: 'transport.mend',
+      label: 'Have a vehicle mended',
+      category: 'Damage',
+      visible: (ctx) => !!ctx.actor.isPlayer && vehiclesOf(ctx.game, ctx.actor.id).some((v) => v.broken && !v.stolen),
+      variants: (ctx) =>
+        vehiclesOf(ctx.game, ctx.actor.id)
+          .filter((v) => v.broken && !v.stolen)
+          .map((v) => ({ key: v.uid, label: `Have your ${calledOf(ctx.game, v)} mended (${money(v.broken!.worth)})`, description: `${v.broken!.by} came down on it.` })),
+      available(ctx) {
+        const v = vehiclesOf(ctx.game, ctx.actor.id).find((x) => x.uid === ctx.variant?.key);
+        return !v?.broken || ctx.game.stat(ctx.actor.id, MONEY) >= v.broken.worth || "You can't afford it yet.";
+      },
+      minutes: 60,
+      perform(ctx) {
+        const v = vehiclesOf(ctx.game, ctx.actor.id).find((x) => x.uid === ctx.variant?.key);
+        if (!v?.broken) return;
+        pay(ctx.game, ctx.actor.id, -v.broken.worth, { with: 'Repairs', category: 'transport', note: calledOf(ctx.game, v) });
+        updateVehicle(ctx.game, ctx.actor.id, v.uid, ({ broken: _mended, ...rest }) => rest);
+        ctx.game.narrate(`Somebody comes out to your ${calledOf(ctx.game, v)} with a hammer and a great deal of patience. It runs again.`, 'good');
+      },
+    });
+
+    api.action({
       id: 'transport.sell',
       label: 'Sell a vehicle',
       category: 'Shop',
@@ -534,6 +573,7 @@ export const transport: ModDefinition = {
       available(ctx) {
         const v = vehiclesOf(ctx.game, ctx.actor.id).find((x) => x.uid === ctx.variant!.key && !x.stolen);
         if (!v) return "You don't own that vehicle.";
+        if (v.broken) return 'Nobody will buy it in that state.';
         if (v.at !== null && v.at !== ctx.place.id && !ctx.place.tags.some((t) => t.startsWith('vehicles:'))) {
           return `Pick it up at ${ctx.game.world.places[v.at]?.name ?? 'where you parked it'} or visit a dealer.`;
         }

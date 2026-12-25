@@ -17,6 +17,8 @@ export interface WorldAABB {
   heightM?: number;
   /** The height it stands at, where that isn't the floor. */
   baseM?: number;
+  /** Which vehicle of the player's it is. */
+  ref?: string;
   /** A pitched roof: where it starts, how much it rises to the ridge, and whether that runs along z. */
   roof?: { from: number; rise: number; across: boolean };
 }

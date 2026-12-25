@@ -36,6 +36,8 @@ export interface WorldPosition {
   /** How far above the ground: on a roof, or in the air when `flying`. */
   up?: number;
   flying?: boolean;
+  /** Up in a tree, at `up`: which one. */
+  tree?: Id;
   /** Hanging in open space: `up` can be below the ship, and `line` is whether they are on the end of one. */
   loose?: true;
   line?: boolean;

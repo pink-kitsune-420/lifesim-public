@@ -8,11 +8,19 @@ Each mod also carries its own semver in its definition; breaking data changes sh
 
 ### Added
 
+- **Climbing trees, and cutting boughs.** Walk up to a tree, take hold and climb it hand over hand, in every walkable view. A tree with a low
+  bough needs nothing but your arms; a bare trunk takes a rope or climbing spikes. You can lose your hold, more easily when it is wet, icy or you
+  are tired, and a fall from high up hurts; a rope catches you. Climbing is a skill that gets better with use. With an axe or a saw, low boughs come off from the
+  ground and the rest from up in the tree, one at a time, and grow again in time. Falling can be turned off.
+- **Trees that come down on things.** A tree can now be felled onto a road, a car, a lamp post or a house, and the game says so before you do
+  it. A trunk across a road stops the traffic until it is sawn up. One that hits a house leans on it and leaves a hole, one that hits a car flattens it, and they stay
+  that way, for everybody, until somebody has mended them. What wasn't yours has to be paid for within three days, town trees included; after that the bill
+  goes to whoever keeps the peace. Your own roof you can patch yourself with planks. A setting keeps trees away from anything they could break.
 - **Woodcutting.** With an axe, a bow saw or a chainsaw, walk up to a tree outside town and cut it down the way it is really done: choose which
   way it should go, cut the notch, fell it, trim the branches, saw the trunk into logs, and split those for firewood or cut planks for making
-  things. The tree falls where you aimed it, or a little to one side until you get better at it, and never toward a house, a road or somebody standing there.
+  things. The tree falls where you aimed it, or a little to one side until you get better at it, and never onto somebody standing there.
   The trunk lies in the way until it is sawn up. The stump stays and grows back as fast as you like, and saplings can be planted
-  anywhere there is room. Trees in town belong to the town. All of it is saved, and friends on a shared server see the same tree come down.
+  anywhere there is room. All of it is saved, and friends on a shared server see the same tree come down.
 - **Axes in a fight.** An axe is a way of fighting of its own: slow, heavy and hard to stop. Training yards lend a wooden one.
 - **Trees, grass and flowers that look like themselves.** Trees have trunks, boughs and leaves: limes, maples, wide oaks, birches in twos,
   spruces in tiers and bare-trunked pines. They sway with the weather, turn in autumn and drop leaves on the ground, and stand bare in winter.

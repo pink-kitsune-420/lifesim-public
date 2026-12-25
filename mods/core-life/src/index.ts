@@ -28,6 +28,7 @@ import { registerSeasons } from './seasons';
 import { registerWarmth } from './warmth';
 import { registerLiquids } from './liquids';
 import { registerSlippery } from './slippery';
+import { registerBroken } from './broken';
 import { registerBetweenPlayers } from './between-players';
 import { registerStreet, TOWN_GROWTH, type GroundItem, type WorldPosition } from './street';
 export * from './rooms';
@@ -41,6 +42,7 @@ export * from './seasons';
 export * from './warmth';
 export * from './liquids';
 export * from './slippery';
+export * from './broken';
 export * from './aircraft';
 export * from './boats';
 export * from './air';
@@ -831,6 +833,7 @@ export const coreLife: ModDefinition = {
     registerTrainingSystem(api);
     registerExerciseSystem(api);
     registerNavigationSystem(api);
+    registerBroken(api);
 
     // ---- Physical carry, pockets, and modular storage events ----
     api.condition({

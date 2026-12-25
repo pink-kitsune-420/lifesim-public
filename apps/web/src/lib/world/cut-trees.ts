@@ -1,87 +1,24 @@
 import { cutTrees, girthOf, grownBack, heightNow, treeId, treeToken, WORTH_FELLING, treeWay, TREE_KINDS, type CutTree } from '@lifesim/bundled';
+import { CUT_AT, isWholeTree, type TreeHit } from '@lifesim/bundled';
 import type { Game } from '@lifesim/engine';
+import { boughsOf, without } from './boughs';
 import { isTree, type OpenWorld } from './open-world';
 import { leaves as clump, limb } from './plants';
 import { box, buildProp, cyl, DEFAULT_PROP_COLORS, hashText, mix, shade, type PropKind, type PropPart } from './prop-parts';
 import { lookOf, seasonalParts } from './seasonal';
 import type { LooseThing } from './street-things';
 import type { Care } from './street.svelte';
+import { fallAngle, STUMP, tipped } from './tipping';
 import type { WorldAABB } from './world-interfaces';
+
+export { fallAngle, FALL_S, tipped } from './tipping';
 
 /** Trees somebody has cut or planted, as things in the world: notched, falling, lying, trimmed, a stump, growing. */
 
-const STUMP = 0.36;
 const FRESH = '#e2c08f';
 const OLD_CUT = '#a89878';
 const BARKS: Record<string, string> = { oak: '#64482f', birch: '#e3dfd4', pine: '#5d4331', 'dead-tree': '#7d7468' };
 const barkOf = (kind: string) => BARKS[kind] ?? '#6e4c34';
-/** Seconds from the last cut until it lies still. */
-export const FALL_S = 2.6;
-
-/** How far over it is after that long, from 0 to a quarter turn: hardly at all, and then all at once. */
-export function fallAngle(t: number): number {
-  const down = FALL_S - 0.5;
-  if (t <= 0) return 0;
-  if (t < down) return (Math.PI / 2) * ((Math.exp((2.6 * t) / down) - 1) / (Math.exp(2.6) - 1));
-  // It lands, and the branches push it up again a little.
-  const k = Math.min(1, (t - down) / 0.5);
-  return Math.PI / 2 - Math.sin(k * Math.PI) * 0.05 * (1 - k);
-}
-
-/** A trunk or bough shortened to what is above a height, or null when all of it is below. */
-function above(p: PropPart, y: number): PropPart | null {
-  if (p.s !== 'limb' && p.s !== 'cyl') return p;
-  if (p.y >= y) return p;
-  if (p.y + p.h <= y + 0.05) return null;
-  const k = (y - p.y) / p.h;
-  const [lx, lz] = p.lean ?? [0, 0];
-  const taper = p.taper ?? 1;
-  const w = p.w * (1 - (1 - taper) * k);
-  return {
-    ...p, s: 'limb', y, h: p.h * (1 - k), x: p.x + lx * k, z: p.z + lz * k, w, d: w, taper: (p.w * taper) / w, lean: [lx * (1 - k), lz * (1 - k)],
-  }; // prettier-ignore
-}
-
-/** What is above the cut, tipped over its foot by `angle` toward `way`. Boughs under the trunk are crushed flat. */
-export function tipped(parts: readonly PropPart[], way: number, angle: number, thick: number): PropPart[] {
-  const [ux, uz] = [Math.sin(way), Math.cos(way)];
-  const [s, c] = [Math.sin(angle), Math.cos(angle)];
-  // It slides off the stump as it goes.
-  const from = STUMP - (STUMP - thick * 0.5) * s;
-  const turn = (x: number, y: number, z: number): [number, number, number] => {
-    const along = x * ux + z * uz;
-    const up = y - STUMP;
-    const now = along * c + up * s;
-    return [x + (now - along) * ux, from + up * c - along * s, z + (now - along) * uz];
-  };
-  return parts.flatMap((q): PropPart[] => {
-    const p = above(q, STUMP);
-    if (!p) return [];
-    if (p.s === 'limb' || p.s === 'cyl') {
-      const [lx, lz] = p.lean ?? [0, 0];
-      const a = turn(p.x, p.y, p.z);
-      const b = turn(p.x + lx, p.y + p.h, p.z + lz);
-      // A limb goes up from its foot.
-      const over = b[1] < a[1];
-      const [lo, hi] = over ? [b, a] : [a, b];
-      const y = Math.max(0.02, lo[1]);
-      const taper = p.taper ?? 1;
-      return [
-        {
-          ...p, s: 'limb', x: lo[0], y, z: lo[2], h: Math.max(0.012, hi[1] - y), lean: [hi[0] - lo[0], hi[2] - lo[2]],
-          w: over ? p.w * taper : p.w, d: over ? p.w * taper : p.w, taper: over ? 1 / Math.max(0.05, taper) : taper,
-        },
-      ]; // prettier-ignore
-    }
-    const mid = turn(p.x, p.y + p.h / 2, p.z);
-    const w = p.w + (Math.min(p.w, p.h) - p.w) * s * 0.35;
-    const h = p.h + (Math.min(p.w, p.h) * 0.86 - p.h) * s;
-    // The underside is pressed into the ground.
-    const y = Math.max(-h * 0.22, mid[1] - h / 2);
-    return [{ ...p, x: mid[0], y, z: mid[2], w, d: w, h, ...(p.cut === 'needle' && s > 0.5 ? { cut: 'small' as const } : {}) }];
-  });
-}
-
 const scaled = (parts: readonly PropPart[], k: number): PropPart[] =>
   parts.map((p) => ({
     ...p, x: p.x * k, y: p.y * k, z: p.z * k, w: p.w * k, h: p.h * k, d: p.d * k, ...(p.lean ? { lean: [p.lean[0] * k, p.lean[1] * k] as [number, number] } : {}),
@@ -125,6 +62,9 @@ function pole(t: CutTree): PropPart[] {
 
 /** The whole tree as it stood, in the colours of the season. */
 function standing(open: OpenWorld, t: CutTree, look: ReturnType<typeof lookOf>): PropPart[] {
+  return without(asGrown(open, t, look), t.lost ?? 0);
+}
+function asGrown(open: OpenWorld, t: CutTree, look: ReturnType<typeof lookOf>): PropPart[] {
   const was = open.untouched(t.id);
   if (was && was.kind === t.kind) return was.parts;
   const seed = hashText(t.id);
@@ -182,6 +122,12 @@ export function cutTreeParts(game: Game, open: OpenWorld, t: CutTree, fell: numb
   const way = t.way ?? 0;
   const thick = thickOf(t);
 
+  if (t.stage === 'pruned') {
+    const parts = standing(open, t, look);
+    add(`up${t.lost}`, parts);
+    block(t.x, t.z, 0.4, heightOf(parts));
+    return { things, solid };
+  }
   if (t.stage === 'notched') {
     const parts = standing(open, t, look);
     const [ux, uz] = [Math.sin(way), Math.cos(way)];
@@ -210,17 +156,19 @@ export function cutTreeParts(game: Game, open: OpenWorld, t: CutTree, fell: numb
   }
   if (t.stage === 'down' || t.stage === 'limbed') {
     const whole = t.stage === 'down' ? standing(open, t, look) : pole(t);
+    const rest = t.rest ?? Math.PI / 2;
     if (fell !== null)
-      add(`fall${Math.round(fell * 30)}`, tipped(whole, way, fallAngle(fell), thick), t.x + Math.sin(way) * 0.02, t.z + Math.cos(way) * 0.02);
+      add(`fall${Math.round(fell * 30)}`, tipped(whole, way, (fallAngle(fell) * rest) / (Math.PI / 2), thick), t.x + Math.sin(way) * 0.02, t.z + Math.cos(way) * 0.02);
     else {
-      const lying = tipped(whole, way, Math.PI / 2, thick);
+      const lying = tipped(whole, way, rest, thick);
       // The butt, freshly cut.
       lying.push(
         limb(Math.sin(way) * -0.02, thick * 0.5, Math.cos(way) * -0.02, Math.sin(way) * 0.03, 0.01, Math.cos(way) * 0.03, thick * 0.92, FRESH, 1),
       );
       for (const [i, s] of lengths(lying, way).entries()) add(`l${i}`, s.parts, t.x + s.x, t.z + s.z, 1.1);
-      const long = t.h * (t.stage === 'down' ? 0.8 : 0.66);
-      for (let d = 0.5; d < long; d += 0.55) block(t.x + Math.sin(way) * d, t.z + Math.cos(way) * d, Math.max(0.3, thick), Math.max(0.3, thick));
+      const long = t.h * (t.stage === 'down' ? 0.8 : 0.66) * Math.sin(rest);
+      // Held up by something, there is room to walk under the far end.
+      for (let d = 0.5; d < long && (d * Math.cos(rest)) / Math.sin(rest) < 1.5; d += 0.55) block(t.x + Math.sin(way) * d, t.z + Math.cos(way) * d, Math.max(0.3, thick), Math.max(0.3, thick));
     }
   }
   if (grown !== null) {
@@ -233,6 +181,23 @@ export function cutTreeParts(game: Game, open: OpenWorld, t: CutTree, fell: numb
     if (grown > 0.3) block(t.x + off, t.z + off * 0.3, 0.15 + grown * 0.25, tall * k);
   }
   return { things, solid };
+}
+
+/** Seconds a cut bough takes to come down and be still. */
+export const BOUGH_S = 1.5;
+/** The boughs in `lost` on their way down, that long after they were cut. */
+export function boughsFalling(game: Game, open: OpenWorld, t: CutTree, lost: number, seconds: number): LooseThing[] {
+  return boughsOf(grownParts(game, open, { id: t.id, kind: t.kind, cut: t })).flatMap((b) => {
+    if (!(lost & (1 << b.n))) return [];
+    // It drops as it hung, and what is under it gives a little where it lands.
+    const fell = 4.9 * seconds * seconds;
+    const parts = [...b.parts].map((p) => {
+      const y = Math.max(0.03, p.y - fell);
+      return p.s === 'leaves' ? { ...p, y, h: Math.max(p.h * 0.45, p.h - Math.max(0, fell - p.y) * 0.4) } : { ...p, y };
+    });
+    const y = open.groundAt(t.x, t.z);
+    return [{ key: `bough:${t.id}|${b.n}|${Math.round(seconds * 30)}`, kind: 'tree' as const, id: `bough:${t.id}`, label: 'Bough', x: t.x, y, z: t.z, yawRad: 0, w: 0.8, d: 0.8, h: heightOf(parts), parts }]; // prettier-ignore
+  });
 }
 
 /** All of them near a point. Those in `falling` are left to whoever moves them. */
@@ -253,34 +218,59 @@ export interface TreeNear {
   x: number;
   z: number;
   cut?: CutTree;
+  h: number;
   /** What the game is told about it. */
   token: string;
 }
-const ways = new WeakMap<OpenWorld, Map<string, number>>();
-/** A bit for each eighth of a turn in which it could come down without hitting anything. */
-export function clearWays(open: OpenWorld, t: { x: number; z: number; h: number }): number {
+export interface Ways {
+  /** A bit for each eighth of a turn in which it could come down without hitting anything. */
+  clear: number;
+  /** And what is there in the others. A way that is in neither is not to be had. */
+  hits: TreeHit[];
+}
+const ways = new WeakMap<OpenWorld, Map<string, Ways>>();
+export function waysDown(open: OpenWorld, t: { x: number; z: number; h: number }): Ways {
   let known = ways.get(open);
   if (!known) ways.set(open, (known = new Map()));
   const key = `${open.version}|${treeId(t.x, t.z)}|${Math.round(t.h * 2)}|${open.parked.length}`;
   const was = known.get(key);
   if (was !== undefined) return was;
   if (known.size > 200) known.clear();
-  let bits = 0;
+  const out: Ways = { clear: 0, hits: [] };
   for (let e = 0; e < 8; e++) {
     const [ux, uz] = [Math.sin(treeWay(e)), Math.cos(treeWay(e))];
-    let free = true;
-    for (let d = 1; d <= t.h && free; d += 0.9)
-      for (const side of [-0.8, 0, 0.8]) if (free && open.wouldHit(t.x + ux * d + uz * side, t.z + uz * d - ux * side)) free = false;
-    if (free) bits |= 1 << e;
+    const found = new Map<string, TreeHit & { lean: number }>();
+    let stop = false;
+    for (let d = 1; d <= t.h && !stop; d += 0.6)
+      for (const side of [0, -0.8, 0.8]) {
+        const on = open.landingOn(t.x + ux * d + uz * side, t.z + uz * d - ux * side);
+        if (on === 'stop') stop = true;
+        if (!on || on === 'stop') continue;
+        // Of a house, the place that holds it up soonest; a road is one road.
+        const id = on.what === 'road' ? `road${on.ref ?? ''}` : `${on.what}|${on.x}|${on.z}`;
+        const lean = on.what === 'road' ? Infinity : Math.atan2(d, Math.max(0.05, on.up - CUT_AT));
+        if (lean < (found.get(id)?.lean ?? Infinity) || !found.has(id)) found.set(id, { ...on, eighth: e, far: d, lean });
+      }
+    if (stop) continue;
+    if (!found.size) out.clear |= 1 << e;
+    // The nearest few; a fence is a row of short ones.
+    const near = [...found.values()].sort((a, b) => a.far - b.far);
+    out.hits.push(...near.filter((h, i) => near.findIndex((q) => q.what === h.what && q.ref === h.ref) > i - 2).slice(0, 5).map(({ lean: _, ...h }) => h)); // prettier-ignore
   }
-  known.set(key, bits);
-  return bits;
+  known.set(key, out);
+  return out;
+}
+
+/** All the parts of a standing tree, the boughs somebody has cut off it included. */
+export function grownParts(game: Game, open: OpenWorld, t: { id: string; kind: string; cut?: CutTree }): PropPart[] {
+  if (t.cut) return asGrown(open, t.cut, lookOf(game.world));
+  return open.untouched(t.id)?.parts ?? [];
 }
 
 /** The nearest tree or trunk within `reach` of someone, if it is one that something can be done about. */
 export function treeNear(game: Game, open: OpenWorld, me: { x: number; z: number }, reach: number, tooled: boolean): TreeNear | null {
-  let best: (Omit<TreeNear, 'token'> & { h: number; far: number }) | null = null;
-  const offer = (t: Omit<TreeNear, 'token'> & { h: number }, far: number) => {
+  let best: (Omit<TreeNear, 'token'> & { far: number }) | null = null;
+  const offer = (t: Omit<TreeNear, 'token'>, far: number) => {
     if (far <= reach && (!best || far < best.far)) best = { ...t, far };
   };
   for (const t of Object.values(cutTrees(game.world))) {
@@ -288,26 +278,29 @@ export function treeNear(game: Game, open: OpenWorld, me: { x: number; z: number
     if (Math.abs(dx) > 14 + reach || Math.abs(dz) > 14 + reach || !TREE_KINDS[t.kind]) continue;
     const grown = grownBack(game.world, t);
     const lies = t.stage === 'down' || t.stage === 'limbed';
-    if (!lies && t.stage !== 'notched' && !(tooled && (grown ?? 0) >= WORTH_FELLING) && !(t.stage === 'stump' && grown === null)) continue;
+    const whole = isWholeTree(game.world, { cut: t });
+    if (!lies && t.stage !== 'notched' && !whole && !(tooled && (grown ?? 0) >= WORTH_FELLING) && !(t.stage === 'stump' && grown === null)) continue;
     const [ux, uz] = [Math.sin(t.way ?? 0), Math.cos(t.way ?? 0)];
-    const along = lies ? Math.max(0, Math.min(t.h * 0.66, dx * ux + dz * uz)) : 0;
+    const along = lies ? Math.max(0, Math.min(t.h * 0.66 * Math.sin(t.rest ?? Math.PI / 2), dx * ux + dz * uz)) : 0;
     offer(
       { id: t.id, kind: t.kind, x: t.x, z: t.z, h: grown === null ? t.h : heightNow(t, grown), cut: t },
       Math.hypot(dx - ux * along, dz - uz * along) - 0.2,
     );
   }
-  if (tooled)
-    for (const c of open.near(me.x, me.z, 4))
-      for (const o of c.objects)
-        if (isTree(o) && TREE_KINDS[o.kind])
-          offer({ id: treeId(o.x, o.z), kind: o.kind, x: o.x, z: o.z, h: heightOf(o.parts) }, Math.hypot(me.x - o.x, me.z - o.z) - 0.2);
+  for (const c of open.near(me.x, me.z, 4))
+    for (const o of c.objects)
+      if (isTree(o) && TREE_KINDS[o.kind])
+        offer({ id: treeId(o.x, o.z), kind: o.kind, x: o.x, z: o.z, h: heightOf(o.parts) }, Math.hypot(me.x - o.x, me.z - o.z) - 0.2);
   if (!best) return null;
-  const { h, far: _, ...t } = best as Omit<TreeNear, 'token'> & { h: number; far: number };
+  const { h, far: _, ...t } = best as Omit<TreeNear, 'token'> & { far: number };
   const standing = open.chunkAt(t.x, t.z).town ? 'town' : 'wild';
-  return { ...t, token: treeToken({ kind: t.kind, x: t.x, z: t.z, h, clear: clearWays(open, { ...t, h }), standing }) };
+  const up = !t.cut || isWholeTree(game.world, t);
+  const boughs = up ? boughsOf(grownParts(game, open, t)).map(({ n, y, eighth, thick }) => ({ n, y, eighth, thick })) : [];
+  return { ...t, h, token: treeToken({ kind: t.kind, x: t.x, z: t.z, h, ...waysDown(open, { ...t, h }), standing, boughs }) };
 }
 
 const SAYS: Record<string, string> = {
+  pruned: 'Standing, short of a bough or two',
   notched: 'Notched, and ready to come down',
   down: 'Down, with its branches on',
   limbed: 'Trimmed to a bare trunk',
@@ -317,18 +310,25 @@ const SAYS: Record<string, string> = {
 export const treeSays = (t: TreeNear, clear: boolean): string => (t.cut ? SAYS[t.cut.stage]! : clear ? 'Standing' : 'Hemmed in on every side');
 export const TREE_VERB: Record<string, string> = { notched: 'Fell it', down: 'Trim it', limbed: 'Saw it up', stump: 'Plant here' };
 
+/** What the view does by itself, up in a tree. */
+export const CLIMB = { up: 'timber.up', down: 'timber.down' } as const;
 /** What can be done with a tree, with logs, or with open ground and a sapling. */
-export function treeCare(game: Game, id: string, t: { kind: string; says: string } | null): Care {
+export function treeCare(game: Game, id: string, t: { kind: string; says: string } | null, up: { up: number; top: number } | null = null): Care {
   const [, x, z] = id.split(':');
   const which = id.startsWith('tree:')
-    ? /^timber\.(notch|fell|limb|buck|plant)$/
+    ? /^timber\.(climb|notch|fell|prune|limb|buck|plant)$/
     : id.startsWith('soil')
       ? /^timber\.plant$/
       : /^timber\.(split|planks)$/;
   const choices = game
     .options(game.player.id)
-    .filter((o) => which.test(o.actionId) && (!/notch|fell|limb|buck/.test(o.actionId) || o.variant?.startsWith(`${x}:${z}`)))
+    .filter((o) => which.test(o.actionId) && (!/climb|notch|fell|prune|limb|buck/.test(o.actionId) || o.variant?.startsWith(`${x}:${z}`)))
+    .sort((a, b) => Number(b.actionId === 'timber.climb') - Number(a.actionId === 'timber.climb'))
     .map((o) => ({ key: o.key, label: o.label, reason: o.enabled ? null : (o.reason ?? 'Not now.') }));
+  if (up) {
+    if (up.up < up.top - 0.3) choices.unshift({ key: CLIMB.up, label: 'Climb higher', reason: null });
+    choices.push({ key: CLIMB.down, label: 'Climb down', reason: null });
+  }
   const name = t ? (TREE_KINDS[t.kind]?.label ?? 'Tree') : id.startsWith('soil') ? 'Open ground' : 'Logs';
   return {
     id,

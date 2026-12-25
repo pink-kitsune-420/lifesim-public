@@ -19,6 +19,7 @@ import { aircraftDeck } from './aircraft-parts';
 import { boatDeck, buildBoat } from './boat-parts';
 import { deckParts, deckTop } from './decks';
 import { itemLook, stacks } from './item-parts';
+import { brokenParts } from './broken-things';
 import type { OpenWorld } from './open-world';
 import { DEFAULT_PROP_COLORS, buildProp, hashText, turnParts, type PropPart } from './prop-parts';
 import { surfaceAt } from './surfaces';
@@ -173,8 +174,15 @@ export function parkedVehicles(game: Game, open: OpenWorld): LooseThing[] {
       if (!free) return;
       at = { ...free, yaw: Math.PI / 2 };
     }
+    const whole =
+      spec.by || spec.air
+        ? boatLook(spec, colours(v.uid).accent)
+        : spec.prop
+          ? buildProp(spec.prop, spec.w, spec.d, { ...colours(v.uid), ...(spec.kit ? { kit: spec.kit } : {}) }, 7)
+          : [];
+    const wreck = v.broken && spec.prop ? { id: v.uid, what: 'car' as const, name: '', x: at.x, z: at.z, at: 0, worth: v.broken.worth } : null;
     out.push({
-      key: `${v.uid}:${at.x.toFixed(1)}:${at.z.toFixed(1)}`,
+      key: `${v.uid}:${at.x.toFixed(1)}:${at.z.toFixed(1)}${wreck ? ':broken' : ''}`,
       kind: 'vehicle',
       id: v.uid,
       label: spec.label,
@@ -185,12 +193,7 @@ export function parkedVehicles(game: Game, open: OpenWorld): LooseThing[] {
       w: spec.w,
       d: spec.d,
       h: tallOf(spec),
-      parts:
-        spec.by || spec.air
-          ? boatLook(spec, colours(v.uid).accent)
-          : spec.prop
-            ? buildProp(spec.prop, spec.w, spec.d, { ...colours(v.uid), ...(spec.kit ? { kit: spec.kit } : {}) }, 7)
-            : [],
+      parts: wreck ? brokenParts('car', whole, wreck, at, false, false) : whole,
       spec,
     });
   });

@@ -107,6 +107,7 @@ describe('felling', () => {
 
   it('leaves the town’s trees alone, unless there is no town left', () => {
     const g = life();
+    g.setOption('timber.damage', false);
     g.give(g.player.id, 'axe', 1);
     stand(g, [treeToken({ ...OAK, standing: 'town' })]);
     expect(does(g, 'timber.notch')!.reason).toMatch(/belongs to the town/);

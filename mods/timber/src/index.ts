@@ -2,6 +2,7 @@
 // Setting-free: which trees there are is up to the land, and who may cut them is up to where they stand.
 import { isAway, MINUTES_PER_DAY, type ActionCtx, type ActionVariant, type Game, type Id, type ItemDef, type ModDefinition } from '@lifesim/engine';
 import {
+  breakThing,
   containerItemCount,
   diceFor,
   nextPileId,
@@ -13,11 +14,17 @@ import {
   type TradeGoods,
 } from '@lifesim/mod-core-life';
 import type { FightingStyle, Weapon } from '@lifesim/mod-combat';
+import { breakVehicle, vehicleDefs, vehiclesOf } from '@lifesim/mod-transport';
+import { climbable, climbed, climbReason, fellFrom, isRoped, REACH_UP, registerClimbing, topOf } from './climbing';
 import {
+  CUT_AT,
   cutTrees,
   eighthOf,
   girthOf,
   grownBack,
+  healed,
+  isStanding,
+  isWhole,
   KINDS,
   logsIn,
   soilHere,
@@ -26,17 +33,22 @@ import {
   treesHere,
   under,
   wayOf,
-  WORTH,
+  restOn,
+  type Bough,
   type CutTree,
+  type Hit,
+  type TreeHere,
   type TreeKind,
 } from './trees';
 
 export * from './trees';
+export * from './climbing';
 
 export const FELLING = 'skill.woodcutting';
 export const LOG = 'log';
 export const FIREWOOD = 'firewood';
 const PLANKS = 'planks';
+const DAMAGE = 'timber.damage';
 
 const wares: readonly ItemDef[] = [
   { id: 'axe', label: 'Felling axe', price: 34, size: 'large', weightKg: 2.4, tags: ['tool', 'tool:axe', 'sold:gear', 'sold:smith', 'scavenge:tools'], description: 'A long ash handle and a head that wants keeping sharp.' },
@@ -93,15 +105,24 @@ export function minutesOn(game: Game, who: Id, job: Job, work: number): number {
   const t = toolFor(game, who, job);
   return five(work * (t?.pace ?? 1) * (1.25 - Math.min(100, game.stat(who, FELLING)) / 200));
 }
+/** How a thing in the way is called, and how big a job it is to mend. */
+const THINGS: Record<string, [name: string, size: number]> = {
+  'street-lamp': ['a street lamp', 2.7],
+  signpost: ['a signpost', 0.5],
+  bench: ['a bench', 0.75],
+  fence: ['a fence', 0.35],
+};
+/** Hours until somebody comes and clears a road. */
+const ROAD_HOURS = 6;
 const hardness = (t: { kind: string }) => KINDS[t.kind]?.hard ?? 1;
 
 export const timber: ModDefinition = {
   id: 'timber',
   name: 'Woodcutting',
   version: '0.1.0',
-  description: 'Fell a tree where you want it to fall, trim it, saw it up, split it or cut planks, and plant another.',
+  description: 'Climb trees, cut boughs off them, fell them where you want them to fall, saw them up, split them or cut planks, and plant another.',
   requires: { 'core-life': '^0.3.2' },
-  optional: { crafting: '^0.1.0', combat: '^0.2.1' },
+  optional: { crafting: '^0.1.0', combat: '^0.2.1', transport: '^0.1.1' },
   tags: ['countryside'],
   setup(api) {
     const items: ItemDef[] = [
@@ -141,6 +162,16 @@ export const timber: ModDefinition = {
         { value: 'never', label: 'Not unless you plant one' },
       ],
     });
+    api.worldOption({
+      id: DAMAGE,
+      label: 'Trees can come down on things',
+      type: 'boolean',
+      default: true,
+      anytime: true,
+      description:
+        'A tree can be felled onto a road, a car or a roof, and then it has to be paid for. Otherwise it only goes where nothing is in the way.',
+    });
+    registerClimbing(api);
     api.stat({
       id: FELLING,
       label: 'Woodcutting',
@@ -167,16 +198,70 @@ export const timber: ModDefinition = {
       offset: 300,
       run(game) {
         // One that is a tree again needs no note any more, unless there would be none without it.
-        const gone = Object.values(cutTrees(game.world)).filter((t) => !t.planted && grownBack(game.world, t) === 1);
+        const all = Object.values(cutTrees(game.world));
+        const gone = all.filter((t) => !t.planted && (healed(game.world, t) || grownBack(game.world, t) === 1));
+        for (const { lost: _grown, ...t } of all.filter((q) => q.planted && healed(game.world, q)))
+          game.emit('timber.tree', { tree: { ...t, stage: 'young', at: game.world.time - 10_000 * MINUTES_PER_DAY } });
         if (gone.length) game.emit('timber.tree', { gone: gone.map((t) => t.id) });
+      },
+    });
+    api.system({
+      id: 'timber.roads',
+      every: 60,
+      offset: 45,
+      run(game) {
+        if (game.world.flags.worldKit === 'ruined') return;
+        for (const t of Object.values(cutTrees(game.world))) {
+          if (!t.blocks || (t.stage !== 'down' && t.stage !== 'limbed') || game.world.time - t.at < ROAD_HOURS * 60) continue;
+          const { blocks: _clear, rest: _up, way = 0, ...rest } = t;
+          game.emit('timber.tree', { tree: { ...rest, stage: 'stump', at: game.world.time } });
+          const by = t.by && game.world.characters[t.by]?.isPlayer ? t.by : undefined;
+          if (!by) continue;
+          breakThing(game, {
+            what: 'thing',
+            name: 'clearing your tree away',
+            x: t.x + Math.sin(way) * t.h,
+            z: t.z + Math.cos(way) * t.h,
+            size: 0.5,
+            by,
+          });
+          game.narrate(say(game, 'timber.cleared', { tree: KINDS[t.kind]?.label.toLowerCase() ?? 'tree' }, { who: by }), 'info');
+        }
       },
     });
 
     const base = { category: 'Woodcutting' } as const;
     const me = (ctx: ActionCtx) => ctx.actor.id;
     const trees = (ctx: ActionCtx) => (ctx.actor.isPlayer ? treesHere(ctx.game, me(ctx)) : []);
-    type Here = ReturnType<typeof treesHere>[number];
-    const isUp = (ctx: ActionCtx) => (t: Here) => !t.cut || (grownBack(ctx.game.world, t.cut) ?? 0) >= WORTH;
+    type Here = TreeHere;
+    const isUp = (ctx: ActionCtx) => (t: Here) => isStanding(ctx.game.world, t);
+    /** How high up in a tree they are; 0 with their feet on the ground. */
+    const aloft = (ctx: ActionCtx): number => {
+      const pos = worldPositionOf(ctx.game.world, me(ctx));
+      return (pos?.tree && pos.up) || 0;
+    };
+    /** From the ground: nobody fells the tree they are sitting in. */
+    const below = (ctx: ActionCtx) => (aloft(ctx) ? [] : trees(ctx));
+    const harm = (game: Game) => game.option<boolean>(DAMAGE);
+    const ruined = (game: Game) => game.world.flags.worldKit === 'ruined';
+    const towns = (game: Game, t: Here) => t.standing === 'town' && !ruined(game);
+    /** What a tree would come down on, that way. */
+    const hitsOf = (game: Game, t: Here, way: number) => (harm(game) ? t.hits.filter((h) => h.eighth === eighthOf(way)) : []);
+    const calledOf = (game: Game, who: Id, h: Hit): string => {
+      const place = h.place ? game.world.places[h.place] : undefined;
+      if (h.what === 'road') return `the ${h.ref ?? 'road'}`;
+      if (h.what === 'roof') return !place ? 'a house' : game.char(who).homeId === place.id ? 'your own home' : place.name;
+      if (h.what === 'car') return 'somebody’s car';
+      if (h.what === 'thing') return THINGS[h.ref ?? '']?.[0] ?? 'something that isn’t yours';
+      const v = vehiclesOf(game, who).find((q) => q.uid === h.ref);
+      return `your ${(v && vehicleDefs(game).get(v.kind)?.label.toLowerCase()) || 'vehicle'}`;
+    };
+    /** "the road and your car", the worst first. */
+    const WORST: Hit['what'][] = ['roof', 'mine', 'car', 'thing', 'road'];
+    const onto = (ctx: ActionCtx, hits: readonly Hit[]): string => {
+      const all = [...new Set([...hits].sort((a, b) => WORST.indexOf(a.what) - WORST.indexOf(b.what)).map((h) => calledOf(ctx.game, me(ctx), h)))];
+      return all.length > 1 ? `${all.slice(0, 2).join(' and ')}` : (all[0] ?? '');
+    };
     const bare = (ctx: ActionCtx) => (t: Here) => t.cut?.stage === 'stump' && grownBack(ctx.game.world, t.cut) === null;
     const at = (stage: CutTree['stage']) => (t: Here) => t.cut?.stage === stage;
     const chosen = (ctx: ActionCtx) => trees(ctx).find((t) => t.id === ctx.variant?.key.split('/')[0]);
@@ -190,13 +275,14 @@ export const timber: ModDefinition = {
         'need.fun': (2 * m) / 60,
         [FELLING]: (Math.max(0.5, 5 - ctx.game.stat(me(ctx), FELLING) / 25) * m) / 60,
       });
-    const set = (game: Game, t: Here, stage: CutTree['stage'], way?: number) => {
+    const set = (game: Game, t: Here, stage: CutTree['stage'], way?: number, more: Partial<CutTree> = {}) => {
       const was = t.cut;
       const full = was?.full ?? t.h;
       game.emit('timber.tree', {
         tree: {
           id: t.id, kind: t.kind, x: t.x, z: t.z, h: stage === 'notched' ? t.h : (was?.h ?? t.h), full, stage, at: game.world.time, by: game.player.id,
           ...(way === undefined ? {} : { way: Math.round(way * 1000) / 1000 }), ...(was?.planted ? { planted: true as const } : {}),
+          ...(was?.lost && stage !== 'stump' ? { lost: was.lost } : {}), ...(stage === 'limbed' && was?.blocks ? { blocks: true as const } : {}), ...(stage === 'limbed' && was?.rest ? { rest: was.rest } : {}), ...more,
         },
       }); // prettier-ignore
     };
@@ -209,33 +295,42 @@ export const timber: ModDefinition = {
       const { game } = ctx;
       const pos = worldPositionOf(game.world, me(ctx));
       if (pos && under(t, way, pos)) return 'You are standing where it will come down.';
+      const up = others(game, me(ctx)).find((c) => worldPositionOf(game.world, c.id)?.tree === t.id);
+      if (up) return `${up.name} is up in it.`;
       const who = others(game, me(ctx)).find((c) => under(t, way, worldPositionOf(game.world, c.id)!));
       return who ? `${who.name} is standing where it will come down.` : null;
     };
 
     // The notch settles which way it goes.
     const SIDES = ['Straight away from you', 'Away, to your left', 'To your left', '', '', '', 'To your right', 'Away, to your right'];
+    const aheadOf = (ctx: ActionCtx, t: Here): number => {
+      const pos = worldPositionOf(ctx.game.world, me(ctx));
+      return pos ? eighthOf(Math.atan2(t.x - pos.x, t.z - pos.z)) : 0;
+    };
     api.action({
       ...base,
       id: 'timber.notch',
       label: 'Cut a notch',
       primary: true,
-      visible: (ctx) => trees(ctx).some(isUp(ctx)),
+      visible: (ctx) => below(ctx).some(isUp(ctx)),
       variants(ctx): ActionVariant[] {
-        const pos = worldPositionOf(ctx.game.world, me(ctx));
-        return trees(ctx).filter(isUp(ctx)).flatMap((t) => {
-          const ahead = pos ? eighthOf(Math.atan2(t.x - pos.x, t.z - pos.z)) : 0;
-          return SIDES.flatMap((side, i) => {
-            const eighth = (ahead + i) % 8;
-            return side && t.clear & (1 << eighth) ? [{ key: `${t.id}/${eighth}`, label: `Notch the ${name(t)}: ${side.toLowerCase()}`, description: 'It falls toward the notch.' }] : [];
+        return below(ctx).filter(isUp(ctx)).flatMap((t) => {
+          const all = SIDES.flatMap((side, i) => {
+            const eighth = (aheadOf(ctx, t) + i) % 8;
+            const hits = hitsOf(ctx.game, t, wayOf(eighth));
+            if (!side || !(t.clear & (1 << eighth) || hits.length)) return [];
+            const label = `Notch the ${name(t)}: ${side.toLowerCase()}${hits.length ? `, onto ${onto(ctx, hits)}` : ''}`;
+            const costs = hits.some((h) => h.what !== 'road' && h.what !== 'mine') && !ruined(ctx.game) ? ' You will have to pay for that.' : '';
+            return [{ key: `${t.id}/${eighth}`, label, description: `It falls toward the notch.${costs}`, risky: hits.length > 0 }];
           });
+          // What does no harm comes first.
+          return all.sort((a, b) => Number(a.risky) - Number(b.risky)).map(({ risky: _, ...v }) => v);
         }); // prettier-ignore
       },
       available(ctx) {
-        const t = ctx.variant ? chosen(ctx) : trees(ctx).find(isUp(ctx));
-        if (t?.standing === 'town' && ctx.game.world.flags.worldKit !== 'ruined')
-          return 'That one belongs to the town. Trees outside it are nobody’s in particular.';
-        if (t && !t.clear) return 'There is no way to bring it down here without hitting something.';
+        const t = ctx.variant ? chosen(ctx) : below(ctx).find(isUp(ctx));
+        if (t && towns(ctx.game, t) && !harm(ctx.game)) return 'That one belongs to the town. Trees outside it are nobody’s in particular.';
+        if (t && !t.clear && !(harm(ctx.game) && t.hits.length)) return 'There is no way to bring it down here without hitting something.';
         return ready(ctx, 'fell');
       },
       minutes: (ctx) => {
@@ -248,18 +343,70 @@ export const timber: ModDefinition = {
         if (!t) return;
         set(ctx.game, t, 'notched', wayOf(Number(ctx.variant!.key.split('/')[1])));
         ctx.game.narrate(say(ctx.game, 'timber.notch', { tree: name(t) }, { who: me(ctx) }), 'info');
+        if (towns(ctx.game, t)) ctx.game.narrate('It is the town’s tree, not yours. Bringing it down will cost you.', 'warn');
       },
     });
     const each = (ctx: ActionCtx, which: (t: Here) => boolean, label: (t: Here) => string): ActionVariant[] =>
       trees(ctx).filter(which).map((t) => ({ key: t.id, label: label(t) })); // prettier-ignore
+
+    /** What a tree does to whatever it comes down on, and who hears about it. */
+    const landOn = (ctx: ActionCtx, t: Here, way: number, hits: readonly Hit[]): void => {
+      const { game } = ctx;
+      const who = me(ctx);
+      const heavy = 0.6 + girthOf(t) / 70;
+      const owed: string[] = [];
+      for (const h of hits) {
+        const it = calledOf(game, who, h);
+        const says = (kind: string) => game.narrate(say(game, `timber.hit.${kind}`, { it, tree: name(t) }, { who }), 'bad');
+        if (h.what === 'road') says('road');
+        else if (h.what === 'mine') {
+          says('car');
+          if (h.ref && game.content.isLoaded('transport')) breakVehicle(game, who, h.ref, `The ${name(t)} you felled`);
+        } else {
+          const size = h.what === 'thing' ? (THINGS[h.ref ?? '']?.[1] ?? 0.5) : heavy;
+          // A house too tall to fall over is hit as high up as the tree is long.
+          const reach = CUT_AT + Math.sqrt(Math.max(0, (t.h * 0.92) ** 2 - h.far ** 2));
+          const landed = {
+            x: Math.round((t.x + Math.sin(way) * h.far) * 100) / 100,
+            z: Math.round((t.z + Math.cos(way) * h.far) * 100) / 100,
+            y: Math.round(Math.min(h.up, reach) * 100) / 100,
+          };
+          const b = breakThing(game, {
+            what: h.what,
+            name: h.what === 'roof' ? `the damage to ${it}` : it,
+            x: h.x,
+            z: h.z,
+            way,
+            hit: landed,
+            size,
+            by: who,
+            ...(h.place ? { place: h.place } : {}),
+          });
+          says(h.what);
+          if (b.owed) owed.push(it);
+        }
+      }
+      if (towns(game, t)) {
+        breakThing(game, { what: 'tree', name: 'one of the town’s trees', x: t.x, z: t.z, size: heavy, by: who });
+        owed.push('the tree');
+      }
+      if (!owed.length) return;
+      for (const c of game.presentAt(game.char(who).location, who))
+        game.remember(c.id, [who], `Saw ${game.char(who).name} bring a tree down on ${owed[0]}.`, { kind: 'life', salience: 5 });
+      game.narrate('It didn’t go unheard. You are asked for your name, and told what it will cost: you have three days to pay.', 'warn');
+    };
 
     api.action({
       ...base,
       id: 'timber.fell',
       label: 'Fell it',
       primary: true,
-      visible: (ctx) => trees(ctx).some(at('notched')),
-      variants: (ctx) => each(ctx, at('notched'), (t) => `Fell the ${name(t)}`),
+      visible: (ctx) => below(ctx).some(at('notched')),
+      variants: (ctx) =>
+        each(ctx, at('notched'), (t) => {
+          const hits = hitsOf(ctx.game, t, t.cut!.way ?? 0);
+          return `Fell the ${name(t)}${hits.length ? ` onto ${onto(ctx, hits)}` : ''}`;
+        }),
       available(ctx) {
         const t = ctx.variant ? chosen(ctx) : trees(ctx).find(at('notched'));
         return (t && inTheWay(ctx, t, t.cut!.way ?? 0)) || ready(ctx, 'fell');
@@ -278,10 +425,114 @@ export const timber: ModDefinition = {
         const loose = Math.max(0.03, 0.55 * (1 - game.stat(me(ctx), FELLING) / 60));
         const meant = t.cut.way ?? 0;
         const went = meant + (dice.next() + dice.next() - 1) * loose;
-        const safe = !!(t.clear & (1 << eighthOf(went))) && !inTheWay(ctx, t, went);
-        set(game, t, 'down', safe ? went : meant);
+        const safe = (!!(t.clear & (1 << eighthOf(went))) || eighthOf(went) === eighthOf(meant)) && !inTheWay(ctx, t, went);
+        const way = safe ? went : meant;
+        const hits = hitsOf(game, t, way);
+        const rest = Math.round(restOn({ h: t.cut.h }, hits) * 1000) / 1000;
+        set(game, t, 'down', way, {
+          ...(hits.some((h) => h.what === 'road' || ((h.what === 'roof' || h.what === 'car') && h.place !== game.char(me(ctx)).homeId))
+            ? { blocks: true }
+            : {}),
+          ...(rest < 1.5 ? { rest } : {}),
+        });
         game.narrate(say(game, safe && Math.abs(went - meant) > 0.22 ? 'timber.askew' : 'timber.down', { tree: name(t) }, { who: me(ctx) }), 'good');
         game.addStats(me(ctx), { 'need.fun': 5 });
+        landOn(ctx, t, way, hits);
+      },
+    });
+
+    /** The boughs they can get a saw to from where they are. */
+    const inReach = (ctx: ActionCtx, t: Here): Bough[] => {
+      const up = aloft(ctx);
+      return t.boughs.filter((b) => (up ? b.y > up - 0.2 && b.y < up + 2 : b.y <= REACH_UP));
+    };
+    const prunable = (ctx: ActionCtx) => trees(ctx).filter((t) => isWhole(ctx.game.world, t) && inReach(ctx, t).length > 0);
+    const ROUND = ['on the far side', 'far left', 'on your left', 'near left', 'on your side', 'near right', 'on your right', 'far right'];
+    const boughOf = (ctx: ActionCtx, t: Here | undefined) => t?.boughs.find((b) => `${b.n}` === ctx.variant?.key.split('/')[1]);
+    /** Where a bough lands: under where it was, a step out. */
+    const drops = (t: Here, b: Bough) => ({ x: t.x + Math.sin(wayOf(b.eighth)) * 1.1, z: t.z + Math.cos(wayOf(b.eighth)) * 1.1 });
+    api.action({
+      ...base,
+      id: 'timber.prune',
+      label: 'Cut a bough off',
+      visible: (ctx) => prunable(ctx).length > 0 && !!toolFor(ctx.game, me(ctx), 'limb'),
+      variants: (ctx) =>
+        prunable(ctx).flatMap((t) =>
+          inReach(ctx, t).map((b) => ({
+            key: `${t.id}/${b.n}`,
+            label: `Cut off the bough ${ROUND[(b.eighth - aheadOf(ctx, t) + 8) % 8]}, ${b.y.toFixed(1)} m up`,
+          })),
+        ),
+      available(ctx) {
+        const { game } = ctx;
+        const t = chosen(ctx);
+        const b = boughOf(ctx, t);
+        if (t && towns(game, t)) return 'It is the town’s tree, and so are its boughs.';
+        if (aloft(ctx) && toolFor(game, me(ctx), 'limb')?.tool === 'chainsaw' && !isRoped(game, me(ctx)))
+          return 'Not one-handed with a chainsaw. Tie yourself in with a rope, or leave it on the ground.';
+        if (t && b) {
+          const spot = drops(t, b);
+          const beneath = others(game, me(ctx)).find((c) => {
+            const pos = worldPositionOf(game.world, c.id)!;
+            return !pos.tree && Math.hypot(pos.x - spot.x, pos.z - spot.z) < 1.4;
+          });
+          if (beneath) return `${beneath.name} is standing right under it.`;
+        }
+        return ready(ctx, 'limb');
+      },
+      minutes: (ctx) => {
+        const t = chosen(ctx);
+        const b = boughOf(ctx, t);
+        return t && b ? minutesOn(ctx.game, me(ctx), 'limb', (2 + b.thick * 0.2) * hardness(t) * (aloft(ctx) ? 1.4 : 1)) : 10;
+      },
+      tick: work,
+      perform(ctx) {
+        const { game } = ctx;
+        const t = chosen(ctx);
+        const b = boughOf(ctx, t);
+        if (!t || !b) return;
+        const lost = (t.cut?.lost ?? 0) | (1 << b.n);
+        set(game, t, 'pruned', undefined, { lost });
+        const { x, z } = drops(t, b);
+        const id = nextPileId(game);
+        game.emit('world.ground.add', {
+          id,
+          place: game.char(me(ctx)).location,
+          room: null,
+          x: Math.round(x * 100) / 100,
+          z: Math.round(z * 100) / 100,
+        });
+        const [item, qty]: [Id, number] = b.thick >= 14 ? [FIREWOOD, Math.round(b.thick / 7)] : ['sticks', 1];
+        give(game, me(ctx), item, qty);
+        game.emit('storage.transfer', { who: me(ctx), from: 'person', to: `ground:${id}`, item, qty });
+        game.narrate(say(game, aloft(ctx) ? 'timber.prune.up' : 'timber.prune', { tree: name(t) }, { who: me(ctx) }), 'good');
+      },
+    });
+
+    // Where there is a tree to walk up to, the view climbs it hand over hand instead.
+    api.action({
+      ...base,
+      id: 'timber.climb',
+      label: 'Climb it',
+      visible: (ctx) => below(ctx).some((t) => climbable(ctx.game, t)),
+      variants: (ctx) => below(ctx).filter((t) => climbable(ctx.game, t)).map((t) => ({ key: t.id, label: `Climb the ${name(t)}` })), // prettier-ignore
+      available(ctx) {
+        const t = chosen(ctx);
+        return (t && climbReason(ctx.game, me(ctx), t)) || true;
+      },
+      minutes: 20,
+      perform(ctx) {
+        const { game } = ctx;
+        const t = chosen(ctx);
+        if (!t) return;
+        const top = topOf(t);
+        for (let m = 1; m <= top * 2; m++)
+          if (climbed(game, me(ctx), t)) {
+            const up = m <= top ? m : top * 2 - m;
+            if (fellFrom(game, me(ctx), up) !== 'held') return;
+          }
+        game.addStats(me(ctx), { 'need.fun': 6 });
+        game.narrate(say(game, 'timber.climb', {}, { who: me(ctx) }), 'good');
       },
     });
 
@@ -291,7 +542,7 @@ export const timber: ModDefinition = {
       id: 'timber.limb',
       label: 'Trim the branches off',
       primary: true,
-      visible: (ctx) => trees(ctx).some(at('down')),
+      visible: (ctx) => below(ctx).some(at('down')),
       variants: (ctx) => each(ctx, at('down'), (t) => `Trim the ${name(t)}`),
       available: (ctx) => ready(ctx, 'limb'),
       minutes: (ctx) => {
@@ -317,7 +568,7 @@ export const timber: ModDefinition = {
       id: 'timber.buck',
       label: 'Saw it into logs',
       primary: true,
-      visible: (ctx) => trees(ctx).some(at('limbed')),
+      visible: (ctx) => below(ctx).some(at('limbed')),
       variants: (ctx) => each(ctx, at('limbed'), (t) => `Saw the ${name(t)} into ${logsIn(t.cut!) === 1 ? 'a log' : `${logsIn(t.cut!)} logs`}`),
       available: (ctx) => ready(ctx, 'saw'),
       minutes: (ctx) => {
@@ -474,6 +725,31 @@ export const timber: ModDefinition = {
     api.text('timber.askew', [
       'It twists on the stump and comes down well to one side of where you wanted it. You were right to step back.',
       'The {tree} has ideas of its own about where to lie. Next time, a more even cut.',
+    ]);
+    api.text('timber.cleared', [
+      'Your {tree} was in the way, so people have come and sawn it up. It took three of them most of a morning, and the bill has your name on it.',
+      'Somebody has cut your {tree} up and dragged it off. They left you the bill.',
+    ]);
+    api.text('timber.hit.road', [
+      'It lies right across the road. Nothing is getting past until somebody saws it up.',
+      'The road is shut, by about a tonne of {tree}.',
+    ]);
+    api.text('timber.hit.roof', [
+      'It comes down on {it} with a noise you feel in your teeth. Bits of it go on falling for some time afterwards.',
+      'There is a long crack, and then there is a {tree} in {it}.',
+    ]);
+    api.text('timber.hit.car', [
+      'There is a bang, a great deal of glass, and {it} is a good deal lower than it was.',
+      'It lands square on {it}. The alarm goes off, and then thinks better of it.',
+    ]);
+    api.text('timber.hit.thing', ['It takes {it} down with it.', 'On its way it flattens {it}.']);
+    api.text('timber.prune', [
+      'A cut from below first, so that it doesn’t tear, and then from above. It drops where you wanted it.',
+      'The bough sags, cracks and is on the ground. The {tree} looks a little surprised.',
+    ]);
+    api.text('timber.prune.up', [
+      'You saw at arm’s length and don’t look down. The bough goes, and the whole trunk swings back the other way.',
+      'It falls away under you, turning slowly, and takes a surprisingly long time to land.',
     ]);
     api.text('timber.limb', [
       'You work from the butt to the top, always with the trunk between you and the blade.',

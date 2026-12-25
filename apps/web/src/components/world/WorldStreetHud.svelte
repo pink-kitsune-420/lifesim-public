@@ -56,7 +56,11 @@
           Breath <i style:--left="{left}%"></i>
         </span>
       {/if}
-      {#if street.drone}
+      {#if street.treeM !== null}
+        <span class="speed">{street.treeM} m up</span>
+        <button type="button" title="Hold to climb (W or Space)" {...held(1)}>Up</button>
+        <button type="button" title="Hold to climb down (S or C)" {...held(-1)}>Down</button>
+      {:else if street.drone}
         {@const left = Math.round(street.drone.charge * 100)}
         <span class="breath" class:low={left < 25} role="meter" aria-label="Battery" aria-valuemin="0" aria-valuemax="100" aria-valuenow={left}>
           Battery <i style:--left="{left}%"></i>
@@ -79,7 +83,7 @@
       {#if street.caster && !street.riding && !street.flying}
         <button type="button" onclick={() => (street.magic ? (street.magic = null) : street.openSpells())}>Spells</button>
       {/if}
-      {#if !street.riding && !street.flying && !street.swimming && !street.adrift && !street.drone}
+      {#if !street.riding && !street.flying && !street.swimming && !street.adrift && !street.drone && street.treeM === null}
         <button type="button" disabled={!!street.air.jump} title={street.air.jump ?? 'Jump (Space)'} onclick={() => keys.tapJump()}>Jump</button>
       {/if}
       {#if street.drone}

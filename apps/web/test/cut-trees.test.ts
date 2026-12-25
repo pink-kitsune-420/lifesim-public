@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { Game, loadMods } from '@lifesim/engine';
 import { BUNDLED_MODS, cutTrees, DEFAULT_MODS, modsForSetting, treeId, treeWay, type CutTree } from '@lifesim/bundled';
-import { clearWays, cutTreeParts, cutTreesAround, FALL_S, fallAngle, tipped, treeNear } from '../src/lib/world/cut-trees';
+import { cutTreeParts, cutTreesAround, FALL_S, fallAngle, tipped, treeNear, waysDown } from '../src/lib/world/cut-trees';
 import { hasTool, otherHand, STROKE, toolRods } from '../src/lib/world/hand-tools';
 import { isTree, OpenWorld } from '../src/lib/world/open-world';
 
@@ -16,7 +16,7 @@ const start = () => {
 const OAK = (() => {
   const { open } = start();
   const all = open.near(480, 40, 120).flatMap((c) => c.objects.filter((o) => o.kind === 'oak'));
-  const { x, z } = all.find((o) => clearWays(open, { x: o.x, z: o.z, h: 7 }) === 255)!;
+  const { x, z } = all.find((o) => waysDown(open, { x: o.x, z: o.z, h: 7 }).clear === 255)!;
   return { x, z };
 })();
 const ID = treeId(OAK.x, OAK.z);
@@ -92,21 +92,22 @@ describe('falling', () => {
   it('is offered only toward where there is nothing to hit', () => {
     const { open } = start();
     const w = open.near(0, 0, 400).flatMap((c) => c.objects.filter((o) => isTree(o)));
-    const by = (o: { x: number; z: number }) => clearWays(open, { x: o.x, z: o.z, h: 7 });
+    const by = (o: { x: number; z: number }) => waysDown(open, { x: o.x, z: o.z, h: 7 }).clear;
     for (const o of w.slice(0, 120)) {
       const bits = by(o);
       for (let e = 0; e < 8; e++)
         if (bits & (1 << e))
-          for (let d = 1; d < 7; d += 0.9) expect(open.wouldHit(o.x + Math.sin(treeWay(e)) * d, o.z + Math.cos(treeWay(e)) * d)).toBe(false);
+          for (let d = 1; d < 7; d += 0.9) expect(open.landingOn(o.x + Math.sin(treeWay(e)) * d, o.z + Math.cos(treeWay(e)) * d)).toBeNull();
     }
   });
 });
 
 describe('standing at one', () => {
-  it('finds a standing tree only for someone with a tool, and a trunk all along its length', () => {
+  it('finds a standing tree beside somebody, and a trunk all along its length', () => {
     const { g, open } = start();
     const me = { x: OAK.x, z: OAK.z + 1 };
-    expect(treeNear(g, open, me, 1.6, false)).toBeNull();
+    expect(treeNear(g, open, me, 1.6, false)).toMatchObject({ id: ID, kind: 'oak' });
+    expect(treeNear(g, open, { x: OAK.x, z: OAK.z + 2.4 }, 1.6, true)).toBeNull();
     expect(treeNear(g, open, me, 1.6, true)).toMatchObject({ id: ID, kind: 'oak' });
     cut(g, 'down');
     open.refresh();
