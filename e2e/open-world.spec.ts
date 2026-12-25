@@ -71,6 +71,7 @@ test('a park opens in every view, and 3D offers Top, Side and Chibi', async ({ p
   const camera = page.getByRole('group', { name: 'Camera perspective' });
   const people = camera.getByRole('combobox', { name: 'Characters' });
   await expect(people).toHaveValue('regular');
+  await expect(people.locator('option')).toHaveText(['Regular', 'Anime chibi']);
   await camera.getByRole('button', { name: 'Top', exact: true }).click();
   await expect(people).toHaveValue('anime');
   await camera.getByRole('button', { name: 'Side', exact: true }).click();

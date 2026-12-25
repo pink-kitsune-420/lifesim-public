@@ -53,8 +53,7 @@
   import type { WorldPortal } from '../lib/world/world-interfaces';
   import { WorldController, type InteriorZone, type WorldActorState, type WorldPosture } from '../lib/world/world-controller';
   import { buildArchitecturalRoom, type BuiltArchitecturalRoom } from '../lib/world/room-architect';
-  import { SD_SCALE, sdLift, sdPalette, sdRender } from '../lib/world/super-deformed';
-  import { buildChibiRig } from '../lib/world/chibi-figure';
+  import { buildChibiRig, seatLift } from '../lib/world/chibi-figure';
   import { mouthOf, otherStorey, spanOf } from '../lib/world/stairs';
   import { createWorldMaterials, type WorldLook, type WorldMaterials } from '../lib/world/prop-mesh';
   import { hue, worldStyleOf } from '../lib/world/world-style';
@@ -234,7 +233,6 @@
   /** How people are drawn. Until you choose, they're regular, and small and big-headed from above. */
   const FIGURES = [
     { id: 'regular', label: 'Regular', about: 'Everyday proportions, in the art style you chose' },
-    { id: 'chibi', label: 'Chibi', about: 'The same faces and clothes on short, big-headed bodies' },
     { id: 'anime', label: 'Anime chibi', about: 'Simple little anime figures with big heads and painted faces' },
   ] as const;
   type FigureLook = (typeof FIGURES)[number]['id'];
@@ -242,7 +240,8 @@
     untrack(() => {
       try {
         const saved = localStorage.getItem(CHIBI_KEY);
-        return FIGURES.find((f) => f.id === saved)?.id ?? (saved === 'on' ? 'chibi' : saved === 'off' ? 'regular' : null);
+        // 'chibi' and 'on' were an earlier, more lifelike chibi.
+        return FIGURES.find((f) => f.id === saved)?.id ?? (saved === 'chibi' || saved === 'on' ? 'anime' : saved === 'off' ? 'regular' : null);
       } catch {
         return null;
       }
@@ -614,14 +613,10 @@
     ink: activeRenderStyle.lineArt.lineArtAmount > 0.1 ? activeRenderStyle.lineArt.inkColor : null,
     style: worldStyleOf(activeRenderStyle),
   });
-  /** A figure for the world: super-deformed in Chibi, otherwise the proportions of the art style. */
+  /** A figure for the world: an anime chibi, or the proportions of the art style. */
   function buildFigure(pal: RigPalette): Rig3DInstance {
-    const options = { detailPreset: ANATOMY_DETAIL_PRESETS.low };
-    if (figure === 'anime' && worldMats) return buildChibiRig(pal, art.render, { ...worldLook(), lift: worldMats.lift });
-    if (figure === 'regular') return buildProceduralAnimeRig(pal, art.render, options);
-    const rig = buildProceduralAnimeRig(sdPalette(pal), sdRender(art.render), { ...options, styledProportions: false });
-    rig.root.scale.setScalar(SD_SCALE);
-    return rig;
+    if (chibiOn && worldMats) return buildChibiRig(pal, art.render, { ...worldLook(), lift: worldMats.lift });
+    return buildProceduralAnimeRig(pal, art.render, { detailPreset: ANATOMY_DETAIL_PRESETS.low });
   }
   /** Short legs: up onto the seat or the bed they're using. */
   const lifted = (ctrl: WorldController) => ctrl.getCreatures().map((c) => ({ ...c, y: ctrl.groundAt(c.x, c.z) + c.up }));
@@ -629,7 +624,7 @@
     if (!chibiOn) return;
     const { lHip, rHip } = rig.getJointWorldPositions();
     if (!lHip || !rHip) return;
-    rig.root.position.y += sdLift(bodyLoop, (lHip.y + rHip.y) / 2 - floorY);
+    rig.root.position.y += seatLift(bodyLoop, (lHip.y + rHip.y) / 2 - floorY);
     rig.root.updateMatrixWorld(true);
   }
   let handled = false;
@@ -1854,7 +1849,7 @@
         const rig = who === session.game?.player.id ? playerRig : actorRigs.get(who)?.rig;
         const head = rig?.root.visible ? rig.getJointWorldPositions().head : null;
         if (!head || (rig === playerRig && camRes.isFirstPerson)) return null;
-        headAt.set(head.x, head.y + (figure === 'anime' ? 0.62 : chibiOn ? 0.45 : 0.3), head.z).project(camRes.activeCamera);
+        headAt.set(head.x, head.y + (chibiOn ? 0.62 : 0.3), head.z).project(camRes.activeCamera);
         return Math.abs(headAt.z) > 1 ? null : { x: ((headAt.x + 1) / 2) * cw, y: ((1 - headAt.y) / 2) * ch };
       };
       bubbles?.place(heads, cw, ch);

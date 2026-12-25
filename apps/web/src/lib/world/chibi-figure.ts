@@ -34,6 +34,15 @@ const CHIBI_BONES: Readonly<StyledProportionTargets> = {
 /** Drawn this much larger, they stand about 1.45 m tall and can use full-size furniture. */
 export const CHIBI_SCALE = 1.1;
 
+/** How high the hips belong, in metres above the floor, when resting on furniture made for full-size people. */
+const HIPS_AT: Readonly<Record<string, number>> = { seated: 0.54, lounging: 0.6, lying: 0.15, 'lying-reclined': 0.15, kneeling: 0.28 };
+
+/** How far to raise someone with short legs so they rest on the seat, not in it. */
+export function seatLift(bodyLoop: string, hipsAboveFloor: number): number {
+  const at = HIPS_AT[bodyLoop];
+  return at === undefined ? 0 : Math.max(0, at - hipsAboveFloor);
+}
+
 export interface ChibiLook {
   /** Flat stepped tones, matching the world's cel shading. */
   cel: boolean;

@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { Bone, Mesh, SkinnedMesh, type BufferGeometry } from 'three';
 import { resolveArtStyle, type RigPalette } from '@lifesim/bundled';
 import { buildChibiHead } from '../src/lib/world/chibi-head';
-import { buildChibiRig, CHIBI_SCALE } from '../src/lib/world/chibi-figure';
+import { buildChibiRig, CHIBI_SCALE, seatLift } from '../src/lib/world/chibi-figure';
 
 const pal: RigPalette = {
   skin: '#e8b596',
@@ -96,5 +96,11 @@ describe('anime chibi figures', () => {
     }
     expect(seen.size).toBe(2);
     rig.dispose();
+  });
+
+  it('sit on a seat rather than in it, and stay on the floor otherwise', () => {
+    expect(seatLift('seated', 0.3)).toBeCloseTo(0.24);
+    expect(seatLift('seated', 0.7)).toBe(0);
+    expect(seatLift('walk', 0.3)).toBe(0);
   });
 });
