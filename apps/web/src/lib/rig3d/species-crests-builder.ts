@@ -110,12 +110,12 @@ export function buildSpeciesCrests(params: BuildSpeciesCrestsParams): void {
             // A flat lock of fur lying back along the jaw, wide where it grows and pointed at the tip.
             const ang = u * Math.PI * 2;
             const env = Math.min(1, Math.sin(Math.min(1, t * 2.4) * Math.PI * 0.5) ** 0.7) * Math.cos(t * Math.PI * 0.5) ** 0.8;
-            const spread = feline ? 0.016 : 0.022;
+            const spread = feline ? 0.008 : 0.012;
             const drop = feline ? 0.03 : 0.04;
             const rx = 0.0045 * s * env;
-            const ry = 0.017 * s * env * (1 + 0.22 * Math.sin(t * Math.PI * 5));
+            const ry = 0.012 * s * env;
             return [
-              side * (0.05 + t * t * spread) * s + Math.cos(ang) * rx,
+              side * (0.041 + t * t * spread) * s + Math.cos(ang) * rx,
               eyeMid.y + (-0.03 - t * drop) * s + Math.sin(ang) * ry,
               eyeMid.z + (-0.02 - t * 0.05) * s - Math.sin(ang) * ry * 0.5,
             ];

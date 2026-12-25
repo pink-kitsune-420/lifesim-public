@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import type { RigPalette } from '@lifesim/bundled';
 import type { HeadMorphId } from './body-plan';
 import type { EvaluatedUniversalHuman } from './universal-human-data';
 
@@ -39,6 +40,22 @@ export function mouthTreatmentForHead(headMorph: HeadMorphId): HeadMouthTreatmen
   if (headMorph in muzzleByHead) return 'snout';
   if (headMorph === 'frog' || headMorph === 'shark' || headMorph === 'insectoid-mandible') return 'creature';
   return 'human';
+}
+
+/** Below this much snout an animal head has a human nose and mouth. */
+export const HUMAN_MOUTH_BELOW = 0.25;
+
+/** How much of its snout a character shows: 0 for a human face, 1 for the whole of it. */
+export function snoutAmount(pal: Pick<RigPalette, 'snoutScale'>, headMorph: HeadMorphId): number {
+  if (mouthTreatmentForHead(headMorph) !== 'snout') return 0;
+  const amount = Math.max(0, Math.min(1.2, pal.snoutScale ?? 1));
+  return amount < HUMAN_MOUTH_BELOW ? 0 : amount;
+}
+
+/** The mouth this character has, with their own choice of how much snout to show. */
+export function mouthTreatmentOf(pal: Pick<RigPalette, 'snoutScale'>, headMorph: HeadMorphId): HeadMouthTreatment {
+  const kind = mouthTreatmentForHead(headMorph);
+  return kind === 'snout' && !snoutAmount(pal, headMorph) ? 'human' : kind;
 }
 
 export function nasalTip(ev: EvaluatedUniversalHuman) {

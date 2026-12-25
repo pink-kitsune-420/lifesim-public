@@ -1,5 +1,5 @@
 import { growEars } from './auricle';
-import { mouthTreatmentForHead, muzzleByHead } from './muzzle-fit';
+import { mouthTreatmentOf, muzzleByHead, snoutAmount } from './muzzle-fit';
 import { resolveBodyPlanDescriptor } from './body-plan';
 import { nailBedAttribute } from './nail-beds';
 import { supportToes } from './toe-support';
@@ -534,6 +534,12 @@ export function bodyMorphControls(pal: RigPalette) {
   return controls;
 }
 
+/** Muzzles that sit on a narrower face, unlike the long faces of horses, cattle and lizards. */
+const TAPERED_MUZZLES: ReadonlySet<string> = new Set(['canine', 'feline', 'wolf', 'mask', 'rodent', 'bat']);
+
+/** The short muzzles, whose teeth still fit above a small chin. */
+const SMALL_CHINS: ReadonlySet<string> = new Set(['feline', 'mask', 'rodent', 'bat']);
+
 /** What makes each kind of face itself. The bare model has a broad, square jaw, so every one of them says how far to leave it. */
 const FACE_ARCHETYPE_DELTAS: Record<
   ResolvedFaceArchetype,
@@ -682,7 +688,14 @@ export function resolveMorphWeights(pal: RigPalette, render: ArtStyleRender, pro
   // A masculine frame keeps more of its jaw, whatever the style.
   const slender = 0.82 + (genderFem < 0 ? 0.3 : 0.2) * genderFem;
   // A muzzle, beak or snout needs the room for its teeth: a human chin is not its to have.
-  const own = mouthTreatmentForHead(resolveBodyPlanDescriptor(pal).headMorph) === 'human' ? 1 : 0.14;
+  const { headMorph } = resolveBodyPlanDescriptor(pal);
+  const kind = mouthTreatmentOf(pal, headMorph);
+  const own =
+    kind === 'human'
+      ? 1
+      : kind === 'snout'
+        ? THREE.MathUtils.lerp(0.75, SMALL_CHINS.has(muzzleByHead[headMorph]!.shape) ? 0.4 : 0.14, Math.min(1, snoutAmount(pal, headMorph)))
+        : 0.14;
 
   const faceShape = pal.faceShape ?? 'oval';
   const eyeShape = pal.eyeShape ?? 'almond';
@@ -1253,13 +1266,14 @@ export function evaluateUniversalHuman(pal: RigPalette, render: ArtStyleRender, 
   if (plan.lowerBody === 'digitigrade') fitDigitigradeLegs(asset, bodyPos, joints, scaleXZ);
   let jawExtension = 0;
   const profileFit = muzzleByHead[plan.headMorph];
-  if (profileFit) {
+  const snout = mouthTreatmentOf(pal, plan.headMorph) === 'snout' ? snoutAmount(pal, plan.headMorph) : 1;
+  if (profileFit && mouthTreatmentOf(pal, plan.headMorph) !== 'human') {
     // Project the *animated* face together with the front of the dental
     // arches and tongue. The throat, hinge and eyelids stay in place.
     const eye = eyeCenterL.clone().lerp(eyeCenterR, 0.5);
     const lipY = bodyPos[asset.lipRings[0]![0]! * 3 + 1]!;
     const { smoothstep } = THREE.MathUtils;
-    jawExtension = profileFit.reach * headSize * eyeHeadXz;
+    jawExtension = profileFit.reach * snout * headSize * eyeHeadXz;
     const project = (p: Float32Array, i: number) => {
       const x = Math.abs(p[i]! - eye.x) / (headSize * eyeHeadXz);
       const y = (p[i + 1]! - eye.y) / (eye.y - lipY);
@@ -1281,6 +1295,23 @@ export function evaluateUniversalHuman(pal: RigPalette, render: ArtStyleRender, 
     for (const source of new Set(asset.headSrc)) project(bodyPos, source * 3);
     for (const points of [teethPos, tonguePos]) {
       for (let i = 0; i < points.length; i += 3) project(points, i);
+    }
+    if (TAPERED_MUZZLES.has(profileFit.shape)) {
+      // A muzzle stands out from the face only if the face narrows behind it. Draw the cheeks and jaw in toward it, and
+      // leave the mouth itself, the eyes and the neck where they are.
+      const mm = headSize * eyeHeadXz * 0.001;
+      const small = SMALL_CHINS.has(profileFit.shape);
+      // Dogs and wolves have a long row of teeth, so their cheeks only narrow behind it.
+      const inner = small ? 26 : 36;
+      for (const source of new Set(asset.headSrc)) {
+        const k = source * 3;
+        const x = Math.abs(bodyPos[k]! - eye.x) / mm;
+        const y = (bodyPos[k + 1]! - eye.y) / mm;
+        const z = (bodyPos[k + 2]! - eye.z) / mm;
+        const side = smoothstep(x, inner, inner + 21) * smoothstep(-y, 8, 62) * (1 - smoothstep(-y, 104, 132)) * smoothstep(z, -92, -48);
+        const chin = Number(small) * smoothstep(x, 8, 34) * smoothstep(-y, 72, 104) * (1 - smoothstep(-y, 112, 136)) * smoothstep(z, -60, -10);
+        bodyPos[k] = eye.x + (bodyPos[k]! - eye.x) * (1 - 0.24 * snout * Math.max(side, chin));
+      }
     }
     if (profileFit.shape === 'equine') equineProfile(asset.headSrc, bodyPos, eye, lipY, headSize * eyeHeadXz);
   }

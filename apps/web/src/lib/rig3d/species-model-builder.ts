@@ -10,7 +10,7 @@ import { animateSecondaryArm, secondaryArmGeometry } from './secondary-arms';
 import { fitExtension, registerExtension } from './skin-pick';
 import { paintRestSurface } from './skin-ink';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
-import { equineWing, muzzleByHead, nasalSurface, nasalTip } from './muzzle-fit';
+import { equineWing, mouthTreatmentOf, muzzleByHead, nasalSurface, nasalTip } from './muzzle-fit';
 import { hipRadius, hipRelief } from './hindquarter-profile';
 import { hindquarterDriver, sculptCroup, sculptHindThigh } from './centaur-muscles';
 import { legDepth, upperLegRadius } from './centaur-contact';
@@ -185,12 +185,13 @@ export function applySpeciesMarkings(geometry: THREE.BufferGeometry, ev: Evaluat
       c.copy(fur);
       coverage = 0.78 * (1 - smoothstep(patch, 0.85, 1.18));
     } else {
-      const muzzle = 1 - smoothstep(nose, 0.55, 1.48);
+      const muzzle = 1 - smoothstep(Math.hypot(x / 33, (y + 58) / 34), 0.6, 1.25);
       const wolf = head === 'werewolf' || head === 'bat';
       const coatBase = pal.speciesPigment?.base ? new THREE.Color(pal.speciesPigment.base) : wolf ? accent : shade;
       const muzzleTint = pal.speciesPigment?.accent ? new THREE.Color(pal.speciesPigment.accent) : pale;
-      c.copy(coatBase).lerp(muzzleTint, muzzle * 0.58);
-      coverage = wolf ? 0.48 : 0.28;
+      // A pale muzzle, whatever the coat, so it stands out from the face.
+      c.copy(coatBase).lerp(muzzleTint.lerp(pale, 0.6), muzzle * (wolf ? 0.58 : 0.8));
+      coverage = wolf ? 0.48 : THREE.MathUtils.lerp(0.28, 0.85, muzzle);
     }
     tint.setXYZW(i, c.r, c.g, c.b, 1 - front * coverage);
   }
@@ -433,7 +434,7 @@ export function createSpeciesModelController(opts: {
     };
 
     const headMorph = bodyPlan.headMorph;
-    const profileFit = muzzleByHead[headMorph];
+    const profileFit = mouthTreatmentOf(pal, headMorph) === 'human' ? undefined : muzzleByHead[headMorph];
     const fittedNose = profileFit && nasalTip(ev);
     if (profileFit && fittedNose && profileFit.shape !== 'beak') {
       const { shape } = profileFit;

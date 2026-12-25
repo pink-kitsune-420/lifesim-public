@@ -452,6 +452,7 @@ export async function draftCharacterWithAI(prompt: string, content: Content): Pr
   if (rawVisual.hipPct !== undefined) visualLook.hipPct = clampPct(rawVisual.hipPct, 85, 120);
   if (rawVisual.headPct !== undefined) visualLook.headPct = clampPct(rawVisual.headPct, 86, 114);
   if (rawVisual.jawWidthPct !== undefined) visualLook.jawWidthPct = clampPct(rawVisual.jawWidthPct, 80, 120);
+  if (rawVisual.snoutPct !== undefined) visualLook.snoutPct = clampPct(rawVisual.snoutPct, 0, 120);
   if (rawVisual.chinLengthPct !== undefined) visualLook.chinLengthPct = clampPct(rawVisual.chinLengthPct, 80, 120);
   if (rawVisual.eyeSizePct !== undefined) visualLook.eyeSizePct = clampPct(rawVisual.eyeSizePct, 85, 118);
   if (rawVisual.bodyFatPct !== undefined) visualLook.bodyFatPct = clampPct(rawVisual.bodyFatPct, 10, 40);

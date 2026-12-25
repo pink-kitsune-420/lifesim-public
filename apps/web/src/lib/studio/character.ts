@@ -1,3 +1,5 @@
+import { resolveBodyPlanDescriptor } from '../rig3d/body-plan';
+import { mouthTreatmentForHead } from '../rig3d/muzzle-fit';
 import { characterOptions, irisTints, markSlots, decodeMark } from '@lifesim/bundled';
 import { DEFAULT_GUM_COLOR } from '../rig3d/gum-motion';
 import { wardrobeFor } from './wardrobe';
@@ -304,6 +306,30 @@ export function characterRegistry(extensions: AnatomyModExtension[]) {
       preset: true,
       animatable: false,
     })),
+    // Edited beside the animal's level in SpeciesBodyPlanTab.
+    {
+      id: prefix + 'snoutPct',
+      owner: 'lifesim',
+      label: 'Snout',
+      type: 'number',
+      category: sectionOf('snoutPct'),
+      group: groupForSection(sectionOf('snoutPct')),
+      rendererSupport: rendererSupportForLookKey('snoutPct'),
+      visibleWhen: (read) =>
+        mouthTreatmentForHead(
+          resolveBodyPlanDescriptor({ speciesModel: read(prefix + 'speciesModel'), headMorph: read(prefix + 'headMorph') } as never).headMorph,
+        ) === 'snout',
+      level: 'basic',
+      control: 'slider',
+      default: 100,
+      min: 0,
+      max: 120,
+      step: 5,
+      unit: '%',
+      affects: ['structural'],
+      preset: true,
+      animatable: false,
+    },
     {
       id: prefix + 'gumColor',
       owner: 'lifesim',

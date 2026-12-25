@@ -21,7 +21,9 @@ Each mod also carries its own semver in its definition; breaking data changes sh
 - **New faces for every style.** Each art style has a face shape of its own. Anime faces have a small pointed chin, redrawn eyes, a light
   nose and mouth, and lip colour only when you choose lipstick. Realistic faces lose their square jaw. Masculine builds keep a broader
   one with narrower eyes and heavier brows, and your own jaw and chin sliders still count. Smiles curve, open mouths show one row of
-  teeth. Animal faces have a proper muzzle line instead of human lips, cheek fur instead of discs, and no trace of human ears.
+  teeth. Animal faces have a proper muzzle line instead of human lips, a pale muzzle on
+  narrower cheeks, and no trace of human ears. A **Snout** slider in the character editor runs from the full snout to a human nose
+  and mouth that keep the fur and ears.
 - **Changed bodies.** Second Skin, a clinic on Farlight Station, fits built arms and legs in matt black, chrome or pale shell, and
   grows ears and tails, gills and wings that work. A built limb replaces one lost in a fight, and the hand or foot counts again.
   Everything can be put back. Characters with an android's body run on a **Charge** instead of Food, and plug in at home, a café or

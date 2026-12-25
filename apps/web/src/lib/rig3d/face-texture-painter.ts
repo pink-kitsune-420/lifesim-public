@@ -129,7 +129,7 @@ export function resolveMakeupConfig(pal: Pick<RigPalette, 'makeupStyle' | 'makeu
 import type { ArtStyleRender } from '@lifesim/images';
 import { resolveEffectiveFaceArchetype, type RigStyleProfile } from './style-profile';
 import { resolveBodyPlanDescriptor, type HeadMorphId } from './body-plan';
-import { mouthTreatmentForHead, muzzleByHead } from './muzzle-fit';
+import { mouthTreatmentForHead, mouthTreatmentOf, muzzleByHead } from './muzzle-fit';
 
 export function resolveLiner(pal: RigPalette, ramps: CharacterRamps, profile: Pick<RigStyleProfile, 'theme'>) {
   const arch = resolveEffectiveFaceArchetype(pal.faceArchetype, profile);
@@ -279,7 +279,7 @@ export function paintUniversalHumanSkinCanvas(
   const browShape = pal.browShape ?? 'soft-arch';
   // An animal snout or creature face: leathery/scale/skin-matched lips and brow instead of human lipstick.
   const facePlan = resolveBodyPlanDescriptor(pal).headMorph;
-  const mouthTreatment = mouthTreatmentForHead(facePlan);
+  const mouthTreatment = mouthTreatmentOf(pal, facePlan);
   const snout = mouthTreatment === 'snout';
   const beaked = mouthTreatment === 'beak';
   const creatureMouth = mouthTreatment === 'creature';
@@ -765,23 +765,38 @@ export function paintUniversalHumanSkinCanvas(
     // up along the cheek. Hooved and scaled snouts have no split.
     const split = muzzleShape !== 'equine' && muzzleShape !== 'bovine' && muzzleShape !== 'reptile';
     const half = Math.abs(mouthL[0] - mouthR[0]) / 2;
+    if (split) {
+      // A pale muzzle and chin, whatever the coat, so they stand out from the face.
+      const cy = slitY + (noseTip[1] - slitY) * 0.25;
+      ctx.save();
+      ctx.translate(mouthC[0], cy);
+      ctx.scale(half * 1.7, Math.abs(slitY - noseTip[1]) * 1.9);
+      const pale = ctx.createRadialGradient(0, 0, 0, 0, 0, 1);
+      const cream = mixHex('#fff4dc', pal.speciesPigment?.base ?? ramps.skin.base, 0.16);
+      pale.addColorStop(0, cream);
+      pale.addColorStop(0.55, cream);
+      pale.addColorStop(1, cream + '00');
+      ctx.globalAlpha = 0.8;
+      ctx.fillStyle = pale;
+      ctx.fillRect(-1, -1, 2, 2);
+      ctx.restore();
+    }
     ctx.save();
     ctx.strokeStyle = mixHex(lipColor, '#1d1416', 0.45);
     ctx.lineCap = ctx.lineJoin = 'round';
-    ctx.globalAlpha = 0.92;
-    ctx.lineWidth = Math.max(2, half * 0.05);
+    ctx.globalAlpha = 0.8;
+    ctx.lineWidth = Math.max(1.6, half * 0.036);
+    // Cats, rabbits and mice have a small curled mouth. Dogs and wolves have a longer one that just turns up.
+    const curled = muzzleShape === 'feline' || muzzleShape === 'rodent' || muzzleShape === 'mask' || muzzleShape === 'bat';
     for (const side of [-1, 1]) {
+      const at = (x: number, y: number) => [mouthC[0] + side * half * x, slitY + half * y] as const;
       ctx.beginPath();
       ctx.moveTo(mouthC[0], slitY);
-      ctx.bezierCurveTo(
-        mouthC[0] + side * half * 0.35,
-        slitY + half * 0.07,
-        mouthC[0] + side * half * 0.8,
-        slitY + half * 0.05,
-        mouthC[0] + side * half,
-        slitY,
-      );
-      ctx.quadraticCurveTo(mouthC[0] + side * half * 1.1, slitY - half * 0.04, mouthC[0] + side * half * 1.18, slitY - half * 0.16);
+      if (curled) ctx.bezierCurveTo(...at(0.2, 0.02), ...at(0.62, 0.05), ...at(0.8, -0.14));
+      else {
+        ctx.bezierCurveTo(...at(0.3, 0.02), ...at(0.7, 0.03), ...at(0.92, -0.03));
+        ctx.quadraticCurveTo(...at(1.0, -0.05), ...at(1.04, -0.13));
+      }
       ctx.stroke();
     }
     if (split) {

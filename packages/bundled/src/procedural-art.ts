@@ -606,6 +606,8 @@ export interface CharacterVisualSpec extends CharacterOptions, SkinLook, BoneMat
   eyeShape?: EyeShapeId;
   eyeSizePct?: string;
   jawWidthPct?: string;
+  /** On an animal head, 0 for a human face and mouth to 100 for the full snout. */
+  snoutPct?: string;
   chinLengthPct?: string;
   browShape?: BrowShapeId;
   noseStyle?: NoseStyleId;
@@ -2132,6 +2134,7 @@ export function visualSpecFromCharacter(c: {
     eyeShape,
     eyeSizePct,
     jawWidthPct: clampPct(saved?.jawWidthPct, 80, 120, defaultJawWidth),
+    ...(saved?.snoutPct !== undefined ? { snoutPct: clampPct(saved.snoutPct, 0, 120, 100) } : {}),
     chinLengthPct: clampPct(saved?.chinLengthPct, 80, 120, defaultChinLen),
     browShape,
     noseStyle,

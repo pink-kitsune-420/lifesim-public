@@ -4,7 +4,7 @@ import { gradeHex, type ArtStylePreset, type RigPalette } from '@lifesim/bundled
 import type { ModelShape } from '@lifesim/images';
 import { drawingTilt, type Rig2DActorFrame } from './rig2d-skeleton';
 import { resolveBodyPlanDescriptor } from '../rig3d/body-plan';
-import { animalJawMap, cheekTufts, drawBeak2D, drawMuzzle, hidesHumanEars, muzzleFacing, muzzleSpecFor } from './animal-face-2d';
+import { animalJawMap, cheekTufts, drawBeak2D, drawMuzzle, hidesHumanEars, muzzleFacing, muzzleSpecOf } from './animal-face-2d';
 import { faceCountershade, paintFaceCoatMarkings2D, resolveCoatMarkings2D } from './species-surface-2d';
 import { animeOutlineWidth, dampedZoomScale, mixHexColors as mix, rgbaOf as alpha, clamp } from './anime-style-helpers';
 
@@ -31,7 +31,7 @@ export function portrait(
     rim = r.rimColor;
   const zScale = dampedZoomScale(zoom);
   const headMorph = resolveBodyPlanDescriptor(p).headMorph;
-  const muzzle = muzzleSpecFor(headMorph),
+  const muzzle = muzzleSpecOf(p, headMorph),
     beaked = headMorph === 'beak-avian',
     animalEars = hidesHumanEars(headMorph),
     countershade = faceCountershade(p);

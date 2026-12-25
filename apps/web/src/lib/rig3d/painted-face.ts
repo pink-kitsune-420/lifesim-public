@@ -19,7 +19,7 @@ import type { InkFaceWindows } from './ink-lines';
 import { resolveBodyPlanDescriptor } from './body-plan';
 import { resolveSpeciesCapabilities } from './species-registry';
 import { resolveEyeSocketSpec } from './face-landmarks';
-import { mouthTreatmentForHead } from './muzzle-fit';
+import { mouthTreatmentOf } from './muzzle-fit';
 import { designedShadingAmount, designedShadingStyle } from './shade-proxy';
 import type { EvaluatedUniversalHuman } from './universal-human-data';
 import { animeFaceSurface } from './anime-face-surface';
@@ -201,7 +201,7 @@ export function createPaintedFace(input: PaintedFaceInput) {
   const style: ArtStylePreset = { ...resolveArtStyle(profile.theme), render };
   // An animal muzzle, beak, or creature face: painted eyes, brows and blush only; no human nose flattening or chin.
   const { headMorph } = resolveBodyPlanDescriptor(pal);
-  const muzzle = mouthTreatmentForHead(headMorph) !== 'human';
+  const muzzle = mouthTreatmentOf(pal, headMorph) !== 'human';
 
   let inspecting = false;
   const treatment = input.treatment ?? DRAWN_FACE_DEFAULT;
@@ -403,12 +403,16 @@ export function createPaintedFace(input: PaintedFaceInput) {
             ink.outlineW,
             false,
             ink.zScale,
-            perspective,
+            // Animals have hardly any white showing round the iris.
+            perspective || muzzle,
           );
           ctx.restore();
         }
       }
+      // Faint on fur: enough to show a mood, without a person's drawn-on eyebrows.
+      ctx.globalAlpha = muzzle ? 0.45 : 1;
       drawAnimeBrows(ctx, frame, palette, style, layout, ink, perspective);
+      ctx.globalAlpha = 1;
       ctx.translate(0, -drop);
       // The puppet places the nose tick and mouth by head proportions; on the 3D head they go on its nose and lips.
       // A muzzle keeps its own sculpted nose and mouth.

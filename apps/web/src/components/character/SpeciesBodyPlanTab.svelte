@@ -12,6 +12,7 @@
     type SpeciesCoatType,
   } from '@lifesim/bundled';
   import { resolveBodyPlanDescriptor } from '../../lib/rig3d/body-plan';
+  import { HUMAN_MOUTH_BELOW, mouthTreatmentForHead } from '../../lib/rig3d/muzzle-fit';
   import { useStudio } from '../../lib/studio/session.svelte';
   import BodyPlanControls from '../BodyPlanControls.svelte';
   import DeclarativeControlPanel, { type FieldOverride } from '../DeclarativeControlPanel.svelte';
@@ -221,6 +222,8 @@
   const lineage = $derived(lineageOfSpecies(look.speciesModel));
   const animalLevel = $derived(lineage ? animalLevelOf(look, lineage) : null);
   const blockedLevels = $derived(lineage ? ANIMAL_LEVELS.map((l) => levelUnavailable(lineage, l.id)).filter((r): r is string => !!r) : []);
+  const hasSnout = $derived(mouthTreatmentForHead(resolveBodyPlanDescriptor(look as never).headMorph) === 'snout');
+  const snoutPct = $derived(Number(look.snoutPct ?? 100));
   function pickAnimal(id: string) {
     const next = ANIMAL_LINEAGES.find((l) => l.id === id);
     if (!next) {
@@ -365,6 +368,20 @@
           </button>
         {/each}
       </div>
+      {#if hasSnout}
+        <label>
+          <span>Snout · {snoutPct < HUMAN_MOUTH_BELOW * 100 ? 'human nose and mouth' : snoutPct + '%'}</span>
+          <input
+            type="range"
+            aria-label="Snout"
+            min="0"
+            max="120"
+            step="5"
+            value={snoutPct}
+            onchange={(e) => patchLook('Change snout', { snoutPct: e.currentTarget.value })}
+          />
+        </label>
+      {/if}
       {#if animalLevel === null}<small class="hint-row">Custom mix · pick a level to reset the head, tail, stance and coat.</small>{/if}
       {#each blockedLevels as reason (reason)}<small class="hint-row">{reason}</small>{/each}
     {:else}

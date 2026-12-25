@@ -291,6 +291,8 @@ export interface RigPalette extends CharacterOptions, BoneMaterials, Partial<Rec
   eyeShape?: string;
   eyeSizePct?: number;
   jawWidthScale?: number;
+  /** Animal heads: 0 is a human face and mouth, 1 the full snout. */
+  snoutScale?: number;
   chinLengthScale?: number;
   browShape?: string;
   noseStyle?: string;
@@ -1434,6 +1436,7 @@ export function rigPaletteFromVisualSpec(
     eyeShape: spec.eyeShape,
     eyeSizePct: Number(clampPct(spec.eyeSizePct, 85, 118)),
     jawWidthScale: toScale(spec.jawWidthPct, 0.8, 1.2, 1),
+    ...(spec.snoutPct !== undefined ? { snoutScale: toScale(spec.snoutPct, 0, 1.2, 1) } : {}),
     chinLengthScale: toScale(spec.chinLengthPct, 0.8, 1.2, 1),
     browShape: spec.browShape,
     noseStyle: spec.noseStyle,

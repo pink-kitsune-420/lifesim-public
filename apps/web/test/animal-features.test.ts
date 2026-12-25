@@ -1,6 +1,7 @@
 import { CHARACTER_ADAPTIVE_RIG_OPTIONS, CHARACTER_SPECIES_OPTIONS } from '@lifesim/bundled';
 import { describe, expect, it } from 'vitest';
 import { resolveBodyPlanDescriptor } from '../src/lib/rig3d/body-plan';
+import { characterRegistry, project } from '../src/lib/studio/character';
 import {
   ANIMAL_LEVELS,
   ANIMAL_LINEAGES,
@@ -99,5 +100,15 @@ describe('human / animal features / anthro', () => {
     expect(lineageOfSpecies('kobold')?.id).toBe('lizard');
     expect(lineageOfSpecies('human')).toBeUndefined();
     expect(lineageOfSpecies('elf')).toBeUndefined();
+  });
+
+  it('the Studio keeps a chosen snout, and only offers one on heads that have it', () => {
+    const r = characterRegistry([]);
+    const kept = (look: Record<string, unknown>) => project(r, { look, traits: {}, fields: {} } as never);
+    expect(kept({ speciesModel: 'anthro-canine', snoutPct: '40' })['lifesim.look.snoutPct']).toBe(40);
+    const field = r.get('lifesim.look.snoutPct')!;
+    const shown = (look: Record<string, string>) => field.visibleWhen!((id) => look[id.replace('lifesim.look.', '')] as never);
+    expect(shown({ speciesModel: 'anthro-canine' })).toBe(true);
+    expect(shown({ speciesModel: 'human' })).toBe(false);
   });
 });

@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import type { Mesh } from 'three';
 import { resolveArtStyle, rigPaletteFromVisualSpec, type RigPalette } from '@lifesim/bundled';
 import { buildProceduralAnimeRig } from '../src/lib/rig3d';
+import { muzzleSpecOf } from '../src/lib/rig2d/animal-face-2d';
 import { resolveStyleProfile } from '../src/lib/rig3d/style-profile';
 import { resolveMorphWeights } from '../src/lib/rig3d/universal-human-data';
 
@@ -75,5 +76,36 @@ describe('animal heads', () => {
     };
     expect(tucked('anthro-feline')!.length).toBeGreaterThan(40);
     expect(tucked('human')).toBeUndefined();
+  });
+
+  it('slide from a full snout to a human face that keeps its fur and animal ears', () => {
+    const { render } = resolveArtStyle('semi-realistic-anime');
+    const at = (snoutPct?: string) => {
+      const pal = rigPaletteFromVisualSpec({ speciesModel: 'anthro-canine', ...(snoutPct ? { snoutPct } : {}) } as never, {
+        age: 24,
+        dressState: 'clothed',
+      });
+      const rig = buildProceduralAnimeRig(pal, render);
+      try {
+        const skin = rig.root.getObjectByName('head_skin') as Mesh;
+        skin.geometry.computeBoundingBox();
+        return {
+          reach: skin.geometry.boundingBox!.max.z,
+          nose: !!rig.root.getObjectByName('species_muzzle_canine'),
+          ears: !!rig.root.getObjectByName('species_ear_L'),
+          drawn: muzzleSpecOf(pal, 'muzzle-canine')?.sections.at(-1)![0],
+        };
+      } finally {
+        rig.dispose();
+      }
+    };
+    const [none, half, full, plain] = [at('0'), at('50'), at('100'), at()];
+    expect(full).toEqual(plain);
+    expect(half.reach).toBeLessThan(full.reach - 0.02);
+    expect(none.reach).toBeLessThan(half.reach - 0.01);
+    expect([none.nose, half.nose, full.nose]).toEqual([false, true, true]);
+    expect(none.ears).toBe(true);
+    expect(none.drawn).toBeUndefined();
+    expect(half.drawn).toBeLessThan(full.drawn!);
   });
 });

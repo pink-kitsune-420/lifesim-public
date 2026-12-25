@@ -1,4 +1,5 @@
-import { hidesHumanEarsForHead } from '@lifesim/bundled';
+import { hidesHumanEarsForHead, type RigPalette } from '@lifesim/bundled';
+import { HUMAN_MOUTH_BELOW } from '../rig3d/muzzle-fit';
 import { mixHexColors as mix, rgbaOf as alpha } from './anime-style-helpers';
 
 /**
@@ -111,6 +112,16 @@ const SPECS: Partial<Record<string, MuzzleSpec>> = {
 /** The muzzle a head morph wears in the drawing, or null for a face without one (human, kemonomimi, beak). */
 export function muzzleSpecFor(headMorph: string): MuzzleSpec | null {
   return SPECS[headMorph] ?? null;
+}
+
+/** The muzzle this character wears: none when they chose a human face, and shorter with less snout. */
+export function muzzleSpecOf(pal: Pick<RigPalette, 'snoutScale'>, headMorph: string): MuzzleSpec | null {
+  const spec = muzzleSpecFor(headMorph);
+  const amount = pal.snoutScale ?? 1;
+  if (!spec || amount < HUMAN_MOUTH_BELOW) return null;
+  if (amount === 1) return spec;
+  const reach = (depth: number) => (depth > FACE_DEPTH ? FACE_DEPTH + (depth - FACE_DEPTH) * amount : depth);
+  return { ...spec, sections: spec.sections.map(([d, y, w, h]) => [reach(d), y, w, h] as const) };
 }
 
 /** Heads drawn with animal ears in place of human ones. Kemonomimi keeps a human face but not four ears. */

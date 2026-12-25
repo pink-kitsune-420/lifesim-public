@@ -5,7 +5,7 @@
 import { gradeHex, type ArtStylePreset, type RigPalette } from '@lifesim/bundled';
 import type { Rig2DActorFrame } from './rig2d-skeleton';
 import { resolveBodyPlanDescriptor } from '../rig3d/body-plan';
-import { drawBeak2D, drawMuzzle, hidesHumanEars, muzzleSpecFor } from './animal-face-2d';
+import { drawBeak2D, drawMuzzle, hidesHumanEars, muzzleSpecOf } from './animal-face-2d';
 import { paintFaceCoatMarkings2D, resolveCoatMarkings2D } from './species-surface-2d';
 import type { SurfaceLight } from './surface-light';
 import {
@@ -210,7 +210,7 @@ export function drawAnimeHeadAndFace(
   const coatMarking = resolveCoatMarkings2D(palette, style);
   if (coatMarking) {
     const headMorph = resolveBodyPlanDescriptor(palette).headMorph;
-    paintFaceCoatMarkings2D(ctx, coatMarking, { yaw: sinYaw, scale: r / 100, isMuzzled: !!muzzleSpecFor(headMorph), isBackView: isFullBack });
+    paintFaceCoatMarkings2D(ctx, coatMarking, { yaw: sinYaw, scale: r / 100, isMuzzled: !!muzzleSpecOf(palette, headMorph), isBackView: isFullBack });
   }
 
   // Directional form shadow + warm subsurface bounce along jaw & far cheek
@@ -327,7 +327,7 @@ export function drawAnimeHeadAndFace(
   drawAnimeBrows(ctx, frame, palette, style, faceLayout, faceInk);
 
   const headMorph2d = resolveBodyPlanDescriptor(palette).headMorph;
-  const muzzle2d = muzzleSpecFor(headMorph2d);
+  const muzzle2d = muzzleSpecOf(palette, headMorph2d);
   const beaked2d = headMorph2d === 'beak-avian';
   if (muzzle2d || beaked2d) {
     // Non-human snouts & beaks replace the human nose and pink human lips cleanly.
