@@ -19,7 +19,7 @@ export interface FightingStyle {
   shield?: boolean;
   guard: Id;
   /** How a view shows it held. */
-  hold: 'shield' | 'two' | 'staff' | 'fists' | 'bow' | 'crossbow' | 'pistol' | 'rifle';
+  hold: 'shield' | 'two' | 'staff' | 'fists' | 'clutch' | 'bow' | 'crossbow' | 'pistol' | 'rifle';
   /** What the four strokes are called. */
   strokes: Record<Stroke, string>;
   /** What the guards are called: high and low. */

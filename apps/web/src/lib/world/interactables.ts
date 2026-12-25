@@ -27,6 +27,7 @@ import {
   couldFace,
   fallenOf,
   foesHere,
+  isLost,
   lessonsHere,
   type Surface,
   unfitToFight,
@@ -262,7 +263,7 @@ function nearby(game: Game, ctrl: WorldController, everything: boolean): Interac
   for (const n of ctrl.getNpcsPresent()) {
     // Two people with their hands full of each other are past talking to.
     if (brawl && (n.id === brawl.a || n.id === brawl.b)) continue;
-    if (far(n) > reach(REACH.person) || fallenOf(game.world.characters[n.id])) continue;
+    if (far(n) > reach(REACH.person) || fallenOf(game.world.characters[n.id]) || isLost(game.world.characters[n.id])) continue;
     // Someone on their way somewhere stops first.
     const passing = game.world.characters[n.id]?.location === STREET;
     const verb = passing ? 'Say hello' : 'Talk';
@@ -300,14 +301,14 @@ function nearby(game: Game, ctrl: WorldController, everything: boolean): Interac
       out.push({
         id: `foe:${f.id}`,
         kind: 'foe',
-        label: game.displayName(game.player.id, f.id),
-        detail: 'In earnest',
+        label: f.called ? f.called[0]!.toUpperCase() + f.called.slice(1) : game.displayName(game.player.id, f.id),
+        detail: f.called ? 'Not themselves' : 'In earnest',
         verb: 'Fight',
         x: them.x,
         z: them.z,
         blocked: unfitToFight(game, game.player.id),
         target: f.id,
-        more: 'Pay them off',
+        ...(f.purse ? { more: 'Pay them off' } : {}),
       });
     }
   // Someone here teaches spells, or there is a book that does.

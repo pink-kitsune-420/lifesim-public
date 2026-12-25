@@ -11,6 +11,7 @@ import {
   activeSetting,
   applyStartingIdentityAndHealth,
   deadly,
+  doomed,
   isSetting,
   migratePictures,
   modsForSetting,
@@ -969,7 +970,8 @@ class Session extends SessionSaves {
     // What you can do depends on where you're standing.
     if (this.game) recordWorldPosition(this.game);
     // A fight you may not come back from.
-    if (this.game && /^combat\.(fight|attack|calm)\b/.test(key) && deadly(this.game)) await this.keepBefore().catch(() => undefined);
+    if (this.game && /^combat\.(fight|attack|calm)\b/.test(key) && deadly(this.game) && !doomed(this.game, this.game.player.id))
+      await this.keepBefore().catch(() => undefined);
     return this.shared ? this.runShared(key, input, invited) : this.run(key, input, invited);
   }
 

@@ -41,6 +41,9 @@ export interface Stance {
   heat?: number;
   /** Someone going down goes forward, onto their face. */
   prone?: boolean;
+  /** 0 to 1: how much of the fight has gone out of their arms, and how far they sway to one side (-1 to 1). */
+  slack?: number;
+  sway?: number;
 }
 
 /** In the body's own terms: +Z ahead, +X toward its own left, the origin between its feet. */
@@ -125,6 +128,18 @@ const PUNCH: Record<Stroke, readonly [back: Key, round: Key, home: Key, through:
     [GUARDED, v(0, 0, 1), 0.05, 0.05],
   ],
 };
+/** Reaching for whoever is there: both arms out, and the teeth after them. */
+const REACHING: Key = [v(-0.13, -0.03, 0.47), v(0, 0, 1), 0.13, 0.07];
+const HANGING: Key = [v(-0.2, -0.48, 0.1), v(0, 0, 1), 0.09, 0.05];
+const CLUTCH: typeof PUNCH = {
+  ...PUNCH,
+  thrust: [
+    [v(-0.16, 0, 0.36), v(0, 0, 1), 0.02, 0.05],
+    [v(-0.15, 0, 0.46), v(0, 0, 1), 0.2, 0.08],
+    [v(-0.17, -0.06, 0.4), v(0, 0, 1), 0.34, 0.1],
+    [v(-0.15, -0.05, 0.44), v(0, 0, 1), 0.22, 0.08],
+  ],
+};
 const FISTS_UP: Key = [GUARDED, v(0, 0, 1), 0.04, 0.05];
 /** Where the blade goes when a longsword or a staff is held across to stop something. */
 const PARRY: Partial<Record<Guard, Key>> = {
@@ -146,10 +161,11 @@ const between = (a: Key, b: Key, k: number): Key => [mix(a[0], b[0], k), mix(a[1
 
 function swordAt(s: Stance): Key {
   const k = Math.max(0, Math.min(1, s.k));
-  const bare = s.hold === 'fists' || shootsWith(s.hold);
-  const [back, round, home, through] = (bare ? PUNCH : STROKE)[s.stroke];
+  const clutch = s.hold === 'clutch';
+  const bare = clutch || s.hold === 'fists' || shootsWith(s.hold);
+  const [back, round, home, through] = (clutch ? CLUTCH : bare ? PUNCH : STROKE)[s.stroke];
   const parry = s.hold && s.hold !== 'shield' && !bare ? PARRY[s.guard] : undefined;
-  const REST = bare ? FISTS_UP : READY;
+  const REST = clutch ? between(REACHING, HANGING, s.slack ?? 0) : bare ? FISTS_UP : READY;
   const READY_NOW = parry ? between(REST, parry, s.up) : REST;
   switch (s.phase) {
     case 'windup':
@@ -235,7 +251,9 @@ export function fightBody(s: Stance): FightBody {
   const k = Math.max(0, Math.min(1, s.k));
   const shooter = shooterPose(s);
   const [hand, blade, lean, sink]: Key = shooter ? [shooter.right, shooter.dir, shooter.lean, shooter.sink] : swordAt(s);
-  const bare = s.hold === 'fists' || shootsWith(s.hold);
+  const clutch = s.hold === 'clutch';
+  const bare = clutch || s.hold === 'fists' || shootsWith(s.hold);
+  const bladed = clutch ? -0.08 : BLADED;
   const { turn, step } = (bare ? BARE : DRIVE)[s.stroke];
   const low = s.guard === 'shield-low' ? s.up : 0;
   const gone = s.phase === 'down' ? ease(k) : 0;
@@ -245,8 +263,8 @@ export function fightBody(s: Stance): FightBody {
   const drive = { windup: -ease(Math.min(1, k * 1.25)), swing: 2 * k - 1, recover: 1 - ease(k) }[s.phase as 'swing'] ?? 0;
   const chestTurn = shooter
     ? shooter.chest
-    : BLADED * (1 - gone) + drive * turn + hurt * 0.4 - (s.phase === 'cast' ? 0.25 * ease(Math.min(1, k * 3)) : 0);
-  const hipTurn = shooter ? shooter.chest * 0.7 : BLADED * (1 - gone) + drive * turn * 0.5 + hurt * 0.15;
+    : bladed * (1 - gone) + drive * turn + hurt * 0.4 - (s.phase === 'cast' ? 0.25 * ease(Math.min(1, k * 3)) : 0);
+  const hipTurn = shooter ? shooter.chest * 0.7 : bladed * (1 - gone) + drive * turn * 0.5 + hurt * 0.15;
   // The front foot steps in with the blow, and is drawn back after it.
   const [out, back] = [Math.min(1, k / 0.8), Math.max(0, (k - 0.35) / 0.65)];
   const stepped = { swing: step * ease(out), recover: step * (1 - ease(back)) }[s.phase as 'swing'] ?? 0;
@@ -256,7 +274,7 @@ export function fightBody(s: Stance): FightBody {
   const tilt = lean + 0.05 * low;
   const weight = (stepped * 0.55 + (drive < 0 ? 0.05 * drive : 0.03 * drive)) * (1 - gone) - hurt * 0.1 - gone * 0.03;
   const hip = v(0.01 - 0.03 * hurt, HIP - 0.03 * (1 - gone) - sink - 0.09 * low - 0.05 * hurt, weight);
-  const up = unit(v(-0.05 * drive * turn + 0.08 * hurt, Math.sqrt(1 - Math.min(0.9, (tilt / 0.48) ** 2)), tilt / 0.48));
+  const up = unit(v(-0.05 * drive * turn + 0.08 * hurt + 0.12 * (s.sway ?? 0), Math.sqrt(1 - Math.min(0.9, (tilt / 0.48) ** 2)), tilt / 0.48));
   const neck = plus(hip, up, 0.48);
 
   // Left foot forward. Moving, they shuffle: the feet never cross.
@@ -300,7 +318,8 @@ export function fightBody(s: Stance): FightBody {
   // Eyes on whoever is in front of them, however the shoulders turn; until it hurts, or it is over.
   const look = unit(turned(v(0, -0.1 + 0.4 * hurt - 0.75 * gone, 1), chestTurn * 0.2 + hurt * 0.35));
   const joints = {
-    ...headAt(neck, unit(mix(v(0, 1, 0), plus(up, v(0, 0, -0.5 * hurt + 0.45 * gone)), 0.6)), look),
+    // Those who only reach don’t hold their head up.
+    ...headAt(neck, unit(mix(v(0, 1, 0), plus(up, v(clutch ? 0.42 : 0, 0, -0.5 * hurt + 0.45 * gone + 0.3 * (s.slack ?? 0))), 0.6)), look),
     lShoulder: ls,
     lElbow: left.mid,
     lWrist: left.end,
@@ -453,6 +472,7 @@ function offHand(s: Stance, shield: V3, hand: V3, blade: V3, gone: number): V3 {
   if (s.phase === 'cast') return mix(shield, v(0.12, 0.1 + Math.sin(k * 9) * 0.03, 0.46), ease(Math.min(1, k * 3)));
   if (s.hold === 'two' && s.phase !== 'reel') at = plus(hand, unit(blade), -0.15);
   else if (s.hold === 'staff' && s.phase !== 'reel') at = plus(hand, unit(blade), 0.42);
+  else if (s.hold === 'clutch') at = mix(v(0.14, -0.1, 0.44), v(0.19, -0.44, 0.14), (s.slack ?? 0) ** 3);
   else if (s.hold === 'fists' || shootsWith(s.hold)) {
     at = mix(
       v(0.12, -0.06, 0.34),
@@ -487,4 +507,25 @@ export function fist(elbow: V3, wrist: V3, by = 0.07): V3 {
   const d = { x: wrist.x - elbow.x, y: wrist.y - elbow.y, z: wrist.z - elbow.z };
   const n = Math.hypot(d.x, d.y, d.z) || 1;
   return { x: wrist.x + (d.x / n) * by, y: wrist.y + (d.y / n) * by, z: wrist.z + (d.z / n) * by };
+}
+
+/** Someone who has turned, with nobody to go for: on their feet, more or less, and swaying. */
+export function adriftBody(id: string, seconds: number): FightBody {
+  const own = [...id].reduce((n, c) => (n * 31 + c.charCodeAt(0)) % 997, 7) / 997;
+  const t = seconds * (0.7 + own * 0.4) + own * 20;
+  return fightBody({
+    phase: 'ready',
+    k: 0,
+    stroke: 'side',
+    guard: 'none',
+    up: 0,
+    stride: 0,
+    pace: 0,
+    weapon: { look: 'none', reach: 0 },
+    shield: false,
+    hold: 'clutch',
+    // One arm forgets to come down, on some of them.
+    slack: (own > 0.6 ? 0.8 : 0.96) + 0.04 * Math.sin(t * 0.6),
+    sway: Math.sin(t) * 0.55 + (own - 0.5) * 0.5,
+  });
 }

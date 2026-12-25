@@ -90,7 +90,7 @@ export function moveResidents(game: Game, seen: Seen): void {
   const t = game.world.time;
   const living = livingDays(game);
   for (const c of Object.values(game.world.characters)) {
-    if (c.isPlayer || c.activity || !c.routine || c.flags.fallen) continue;
+    if (c.isPlayer || c.activity || !c.routine || c.flags.fallen || c.flags.lost) continue;
     if (pausedTripOf(c, t)) continue;
     const want = dueAt(c, t);
     const trip = tripOf(c);
@@ -199,6 +199,8 @@ const ACTS: LivingActDef[] = [
 ];
 const WORK: Omit<LivingActDef, 'weight'> = { id: 'work', label: 'working', tags: ['work'], motion: 'working' };
 const SLEEP: Omit<LivingActDef, 'weight'> = { id: 'sleep', label: 'asleep', tags: ['bed'], motion: 'sleeping' };
+/** Someone who isn't themselves uses nothing they find. */
+const ADRIFT: Omit<LivingActDef, 'weight'> = { id: 'adrift', label: 'swaying on their feet', tags: [], motion: 'adrift' };
 const IDLE: Omit<LivingActDef, 'weight'> = { id: 'idle', label: 'about', tags: [], motion: 'idle' };
 
 /** Rooms a guest has no business in. */
@@ -259,6 +261,11 @@ function planPlace(game: Game, place: Place): Map<Id, ResidentDoing> {
       out.set(who.id, { act: act.id, label, motion: act.motion, room: seat.room, spot: seat.spot, busy: atWork });
     };
 
+    if (who.flags.lost) {
+      const stands = seats.filter((s) => s.spot.posture === 'stand' && open(s));
+      settle(ADRIFT, stands[Math.floor(hash(`${spell}:adrift`) * stands.length)] ?? anySeat());
+      continue;
+    }
     if (atWork) {
       const spots = seats.filter((s) => fits(s, 'work'));
       // Nowhere set aside for staff: they do what the place is for, like an instructor joining the class.

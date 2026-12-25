@@ -604,10 +604,10 @@ export class Game {
     return this.rel(viewer, id).flags.knowsName ? c.name : c.descriptor;
   }
 
-  /** Characters at a place who can take part in things: not off elsewhere, and not lying there out of it (`fallen`). */
+  /** Characters at a place who can take part in things: not off elsewhere, lying there out of it (`fallen`), or not themselves (`lost`). */
   presentAt(placeId: Id, exclude?: Id): Character[] {
     return Object.values(this.world.characters).filter(
-      (c) => c.location === placeId && c.id !== exclude && !c.flags.fallen && !this.world.away?.includes(c.id),
+      (c) => c.location === placeId && c.id !== exclude && !c.flags.fallen && !c.flags.lost && !this.world.away?.includes(c.id),
     );
   }
 

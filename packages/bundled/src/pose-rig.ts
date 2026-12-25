@@ -7,6 +7,7 @@ import { visibleMarks, type SkinMark } from './skin-marks';
 // smooth keyframe interpolation, character palette syncing, and exact OpenPose PNG/SVG
 // pose-template export for ComfyUI ControlNet OpenPose / DWpose & external AI pipelines.
 
+import { mixHex } from './character-model/shading-palette';
 import { ADULT_AGE, type Character, type Game, type Id } from '@lifesim/engine';
 import { armourOn } from '@lifesim/mod-combat';
 import { dressIn, isGown, mainLayer, outfitOf, plainLayer, wardrobeOf, wearOver, type Garb, type WornLookDef } from './garb';
@@ -1739,7 +1740,24 @@ export function characterRigPaletteOf(
     if (profile?.family === 'shoulder-bag') palette.wornBag = profile;
   }
   if (game && c && opts?.garb !== false && palette.dressState === 'clothed' && palette.topLayer !== 'removed') wearGarb(game, c, palette);
+  const pallor = Number(c?.flags.pallor ?? 0);
+  if (pallor > 0) goGrey(palette, Math.min(1, pallor));
   return palette;
+}
+
+/** Illness in someone's face: their own colour, on its way to grey. */
+function goGrey(palette: RigPalette, much: number): void {
+  const to = (c: string, grey: string) => mixHex(c, grey, much);
+  palette.skin = to(palette.skin, '#8d998a');
+  palette.skinShade = to(palette.skinShade, '#5f6a68');
+  if (much > 0.5) {
+    // Nobody has looked after these clothes, and nobody is behind those eyes.
+    for (const k of ['top', 'topAccent', 'bottom', 'bottomShade', 'shoes'] as const) if (palette[k]) palette[k] = mixHex(palette[k], '#56524a', 0.42);
+    palette.hair = mixHex(palette.hair, '#5c5a54', 0.35);
+    palette.eyeColor = '#cdd3c9';
+    palette.expression = 'tired';
+  }
+  if (palette.upperSkin) palette.upperSkin = { skin: to(palette.upperSkin.skin, '#8d998a'), skinShade: to(palette.upperSkin.skinShade, '#5f6a68') };
 }
 
 /** Puts on what the world's wardrobe has for them and whatever armour they have on. */

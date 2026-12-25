@@ -8,9 +8,14 @@ export interface Fallen {
   /** When someone knocked out comes round. */
   until?: number;
   cause: string;
+  /** It was not dying, but it was the end of them. */
+  turned?: boolean;
 }
 export const fallenOf = (c: Character | undefined): Fallen | null => (c?.flags.fallen as unknown as Fallen | undefined) ?? null;
 export const isDead = (c: Character | undefined): boolean => fallenOf(c)?.how === 'dead';
+
+/** Up and about but not themselves: they know nobody, keep no hours and can't be talked to. Another module says why. */
+export const isLost = (c: Character | undefined): boolean => !!c?.flags.lost;
 
 /** Where the dead are taken. Not a place anyone can go. */
 export const AT_REST: Id = 'at-rest';
@@ -21,12 +26,12 @@ export function knockOut(game: Game, who: Id, minutes: number, cause: string): v
 }
 
 /** Only ever called where the world allows it. */
-export function die(game: Game, who: Id, cause: string): void {
+export function die(game: Game, who: Id, cause: string, turned = false): void {
   const c = game.char(who);
   if (isDead(c)) return;
-  game.setFlag(who, 'fallen', { how: 'dead', at: game.world.time, cause } as never);
+  game.setFlag(who, 'fallen', { how: 'dead', at: game.world.time, cause, ...(turned ? { turned } : {}) } as never);
   if (c.isPlayer) {
-    game.narrate(`You die of ${cause}.`, 'bad');
+    if (!turned) game.narrate(`You die of ${cause}.`, 'bad');
     game.interrupt('Your life ends here.');
     return;
   }

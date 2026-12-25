@@ -9,6 +9,8 @@ import {
   type ArtStylePreset,
   type RigPalette,
   type SkeletonPose,
+  foeName,
+  isLost,
 } from '@lifesim/bundled';
 import { ADULT_AGE, minuteOfDay, type Game } from '@lifesim/engine';
 import { resolveEffectiveCadencePolicy, type CadenceOverride, type MotionCadencePolicy } from '../../lib/presentation/motion-cadence';
@@ -56,6 +58,8 @@ export interface WorldStageActor {
   fight?: { body: FightBody; stance: Stance };
   /** Lying where they fell. */
   fallen?: boolean;
+  /** Not themselves, and swaying where they stand. */
+  adrift?: boolean;
   palette: RigPalette;
   age: number;
   speciesModel: string;
@@ -207,6 +211,7 @@ export function yawToCardinal(yawRad: number): WorldCardinalDir {
 
 export function shortActorLabel(name: string, known: boolean): string {
   const trimmed = (name || 'Someone').trim();
+  if (/^one of the lost$/i.test(trimmed)) return 'one of the lost';
   if (known) return trimmed.split(/\s+/)[0] || trimmed;
   // "a big bearded man polishing glasses" is a "bearded man".
   const stripped = trimmed.replace(/^(a|an|the)\s+/i, '').split(/\s+(?:with|in|on|who|from|buried|\w+ing)\s+/i)[0] ?? trimmed;
@@ -374,7 +379,7 @@ export function projectWorldStageSnapshot(params: {
     return {
       id: a.id,
       name: a.name,
-      shortName: isPlayer ? 'You' : shortActorLabel(a.name, known),
+      shortName: isPlayer ? 'You' : shortActorLabel(isLost(realChar) ? foeName(game, a.id) : a.name, known),
       kind: a.kind,
       isPlayer,
       known,
@@ -405,6 +410,7 @@ export function projectWorldStageSnapshot(params: {
       ...(a.doing ? { doing: a.doing } : {}),
       ...(fight ? { fight } : {}),
       ...(a.motion === 'fallen' ? { fallen: true } : {}),
+      ...(a.motion === 'adrift' && a.locomotion === 'idle' ? { adrift: true } : {}),
     };
   });
 

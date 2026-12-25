@@ -51,6 +51,7 @@
   import { freshGait, gaitBody, stepGait, type Gait } from '../../lib/world/gait-body';
   import { fightFx2D, fightGear2D, paintRods } from './paint-fight-2d';
   import type { JointWorldMap } from '../../lib/rig3d/rig3d-types';
+  import { adriftBody } from '../../lib/world/fight-body';
   import { fallenJoints, fallsForward, lyingYawDeg } from '../../lib/world/fallen-pose';
   import WorldStreetHud from './WorldStreetHud.svelte';
   import { paintAnimal } from './paint-animal-2d';
@@ -261,6 +262,7 @@
   const onFoot = (a: WorldStageActor, loop: string, above: number) =>
     !a.held &&
     !a.fallen &&
+    !a.adrift &&
     a.posture === 'stand' &&
     above < 0.02 &&
     (loop === 'walk' || loop === 'run' || loop === 'idle') &&
@@ -1721,6 +1723,7 @@
             animationState: { bodyLoop },
             ...(actor.fallen ? { liveJoints3D: fallenJoints(fallsForward(actor.id)) as unknown as JointWorldMap, stageMetres: true } : {}),
             ...(gait ? { liveJoints3D: gait, stageMetres: true } : {}),
+            ...(actor.adrift && !actor.fight ? { liveJoints3D: adriftBody(actor.id, animElapsed).joints, stageMetres: true } : {}),
             ...(actor.held ? { liveJoints3D: actor.fight?.body.joints ?? jointsFromPose(actor.pose), stageMetres: true } : {}),
             ...(under ? { liveJoints3D: swimBody(jointsFromPose(actor.pose), actor, above2D), stageMetres: true } : {}),
           });

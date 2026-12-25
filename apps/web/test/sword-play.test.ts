@@ -14,7 +14,7 @@ import {
 import { Game, loadMods } from '@lifesim/engine';
 import { Duel } from '../src/lib/world/duel';
 import { fallenJoints } from '../src/lib/world/fallen-pose';
-import { fightBody, outOf, type FightPhase, type Stance } from '../src/lib/world/fight-body';
+import { adriftBody, fightBody, outOf, type FightPhase, type Stance } from '../src/lib/world/fight-body';
 import { interactablesNear } from '../src/lib/world/interactables';
 import { WorldController } from '../src/lib/world/world-controller';
 import { guardTiming, SwordPlay, type PlaySetup } from '../src/lib/world/sword-play';
@@ -238,6 +238,32 @@ describe('the body in a fight', () => {
     expect(outOf({ x: 0, y: 1, z: 1 }, { x: 5, y: 0, z: 5, yawRad: Math.PI / 2 }).x).toBeCloseTo(6);
   });
 });
+
+describe('someone who has turned', () => {
+  const lean = (b: ReturnType<typeof adriftBody>) => b.joints.head!;
+  it('sways on their feet, each in their own way, with both feet on the ground', () => {
+    const [a, b] = [adriftBody('mara', 3), adriftBody('tomas', 3)];
+    expect(lean(a).x).not.toBeCloseTo(lean(b).x, 2);
+    let far = 0;
+    for (let t = 0; t < 12; t += 0.25) {
+      const now = adriftBody('mara', t);
+      far = Math.max(far, Math.abs(lean(now).x - lean(a).x));
+      for (const ankle of [now.joints.lAnkle!, now.joints.rAnkle!]) expect(ankle.y).toBeLessThan(0.12);
+      // Arms down, not up in a guard.
+      expect(Math.max(now.joints.lWrist!.y, now.joints.rWrist!.y)).toBeLessThan(1.25);
+    }
+    expect(far).toBeGreaterThan(0.03);
+  });
+
+  it('reaches with both arms, and puts the head into a bite', () => {
+    const at = (phase: 'ready' | 'swing', k: number) => fightBody({ ...swordless, hold: 'clutch', phase, k, stroke: 'thrust' } as never).joints;
+    const ready = at('ready', 0);
+    expect(ready.lWrist!.z).toBeGreaterThan(0.35);
+    expect(ready.rWrist!.z).toBeGreaterThan(0.35);
+    expect(at('swing', 1).head!.z - ready.head!.z).toBeGreaterThan(0.12);
+  });
+});
+const swordless = { guard: 'none', up: 0, stride: 0, pace: 0, weapon: { look: 'none', reach: 0.5 }, shield: false };
 
 describe('a bout in the open world', () => {
   const { content } = loadMods(BUNDLED_MODS, modsForSetting(BUNDLED_MODS, 'aldermere', DEFAULT_MODS, DEFAULT_MODS));

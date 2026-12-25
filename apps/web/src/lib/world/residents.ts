@@ -1,4 +1,14 @@
-import { floorplanDoorPath, floorplanOfPlace, fallenOf, pausedTripOf, residentDoing, residentOnStreet, STREET } from '@lifesim/bundled';
+import {
+  floorplanDoorPath,
+  floorplanOfPlace,
+  fallenOf,
+  foeName,
+  isLost,
+  pausedTripOf,
+  residentDoing,
+  residentOnStreet,
+  STREET,
+} from '@lifesim/bundled';
 import type { Character, Game } from '@lifesim/engine';
 import type { OpenWorld } from './open-world';
 import { perchFor } from './perches';
@@ -74,10 +84,15 @@ export class Residents {
     } else if (running) this.fraction = Math.min(1.5, this.fraction + dt * minutesPerSecond);
   }
 
+  /** Someone who isn't themselves goes by what they are now, unless you knew them. */
+  private nameOf(c: Character): string {
+    return isLost(c) ? foeName(this.game, c.id) : this.game.displayName(this.game.player.id, c.id);
+  }
+
   private actorFor(c: Character, roomId: string, at: Point & { yaw: number }): WorldActorState {
     return {
       id: c.id,
-      name: this.game.displayName(this.game.player.id, c.id),
+      name: this.nameOf(c),
       kind: 'npc',
       roomId,
       x: at.x,
@@ -153,7 +168,7 @@ export class Residents {
         else this.settle(r);
       } else r.way = path(r.actor, goal);
       Object.assign(r, { goal, goalKey, leaving: false });
-      Object.assign(r.actor, { motion: doing.motion, doing: doing.label, spotId: doing.spot.id });
+      Object.assign(r.actor, { motion: doing.motion, doing: doing.label, spotId: doing.spot.id, name: this.nameOf(c) });
     }
     for (const [id, r] of this.people) {
       if (here.has(id) || r.leaving) continue;
@@ -208,7 +223,7 @@ export class Residents {
       else if (openAir && c.location === placeId) {
         const h = hashText(c.id);
         // The first few find a bench; the rest stand about.
-        const bench = h % 3 !== 0 ? benches.shift() : undefined;
+        const bench = h % 3 !== 0 && !isLost(c) ? benches.shift() : undefined;
         if (bench) {
           at = { x: bench.x, z: bench.z, yaw: 0 };
           posture = 'sit';
@@ -221,7 +236,12 @@ export class Residents {
             known?.goalKey === 'about' ? known.goal : { ...open.nearestFree(openAir.x + Math.sin(a) * r, openAir.z + Math.cos(a) * r, 0.4), yaw: a };
           motion = (['stretching', 'talking', 'idle'] as const)[h % 3]!;
         }
-        doing = 'here for a while';
+        if (isLost(c)) {
+          // Between one noise and the next they only stand there.
+          posture = 'stand';
+          motion = 'adrift';
+          doing = 'swaying on their feet';
+        } else doing = 'here for a while';
       }
       const down = c.location === placeId ? fallenOf(c) : null;
       if (at && down) {
@@ -238,7 +258,7 @@ export class Residents {
       let r = this.people.get(c.id);
       if (!r) this.people.set(c.id, (r = { actor: this.actorFor(c, zoneId, at), goal: { ...at, posture }, goalKey, way: [], leaving: false }));
       Object.assign(r, { goal: { x: at.x, z: at.z, yaw: at.yaw, posture }, goalKey });
-      Object.assign(r.actor, { motion, doing });
+      Object.assign(r.actor, { motion, doing, name: this.nameOf(c) });
     }
     for (const id of this.people.keys()) if (!seen.has(id)) this.people.delete(id);
   }

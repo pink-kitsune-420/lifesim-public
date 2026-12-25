@@ -26,6 +26,8 @@ import {
   spellHere,
   spellsOf,
   deadly,
+  doomed,
+  inDanger,
   standoffOf,
   tenseHere,
   type Tense,
@@ -135,6 +137,7 @@ export class StreetState {
   /** How tall its panel is on the screen, in pixels. */
   tenseHeight = $state(90);
   private tenseFor = -1;
+  private keptAt = -Infinity;
   /** Who is being squared up to, and how far along it is, 0 to 1. */
   squaring = $state.raw<{ id: string; k: number } | null>(null);
   private squaringFrom = 0;
@@ -481,8 +484,14 @@ export class StreetState {
       const was = this.tense;
       const now = tenseHere(game);
       if (JSON.stringify(was) !== JSON.stringify(now)) this.tense = now;
+      // So could being near somebody who bites. Once an hour is enough.
+      if (inDanger(game, game.player.id) && !(Math.abs(game.world.time - this.keptAt) < 60)) {
+        this.keptAt = game.world.time;
+        void session.keepBefore().catch(() => undefined);
+      }
       // They came looking for you, and it could end badly.
-      if (s?.by === 'them' && was?.kind !== 'standoff' && deadly(game)) void session.keepBefore().catch(() => undefined);
+      if (s?.by === 'them' && was?.kind !== 'standoff' && deadly(game) && !doomed(game, game.player.id))
+        void session.keepBefore().catch(() => undefined);
       ctrl.setTension(
         now && now.kind !== 'law'
           ? { kind: now.kind === 'brawl' ? 'brawl' : 'faced', with: now.with, mood: s?.mood, look: true }

@@ -68,7 +68,7 @@
   import { castsShadow, DistantFigure } from '../lib/world/distant-figure';
   import { fallenJoints, fallsForward } from '../lib/world/fallen-pose';
   import { FigurePool } from '../lib/world/figure-pool';
-  import { fightBody, outOf, type FightBody } from '../lib/world/fight-body';
+  import { adriftBody, fightBody, outOf, type FightBody } from '../lib/world/fight-body';
   import { Tackle3D } from '../lib/world/tackle-3d';
   import { Fields3D } from '../lib/world/fields-3d';
   import { LooseThings3D } from '../lib/world/loose-things-3d';
@@ -701,6 +701,9 @@
   /** Someone out cold, exactly as they fell. */
   const layDown = (rig: Rig3DInstance, who: WorldActorState) =>
     who.motion === 'fallen' && who.posture === 'lie' && !!rig.applyJoints?.(fallenJoints(fallsForward(who.id)), { quick: true });
+  /** Someone who isn't themselves, swaying where they stand. */
+  const setAdrift = (rig: Rig3DInstance, who: WorldActorState, elapsed: number) =>
+    who.motion === 'adrift' && who.locomotion === 'idle' && !!rig.applyJoints?.(adriftBody(who.id, elapsed).joints, { quick: true });
   /** Lie a swimmer in the water, chin just clear of it; or upright and shoulder-deep when keeping their head up. */
   const lying = new WeakMap<Rig3DInstance, { flat: number; throat: number }>();
   function floatAt(rig: Rig3DInstance, who: Pick<WorldActorState, 'motion' | 'yawRad' | 'water' | 'pitchRad' | 'y'>, dt: number) {
@@ -862,7 +865,7 @@
       const fighting = actor.stance ? takeStance(entry.rig, actor) : null;
       if (!fighting && entry.fighting) letGo(entry.rig);
       entry.fighting = !!fighting;
-      const flat = !fighting && layDown(entry.rig, actor);
+      const flat = !fighting && (layDown(entry.rig, actor) || setAdrift(entry.rig, actor, elapsed));
       const act = fighting || flat ? { bodyLoop: 'pose-static' as const, pose: fighting?.pose } : actingOf(actor, elapsed);
       if (act?.pose && !fighting) entry.rig.applyPose(act.pose);
       const bodyLoop = act?.bodyLoop ?? postureToBodyLoop(actor.posture, actor.locomotion);

@@ -13,7 +13,9 @@ import {
   SKILL,
   skillOf,
   boutStyle,
+  type BlowEffect,
   foeOf,
+  type FoeKind,
   onlookers,
   STRAW,
   strike,
@@ -34,7 +36,7 @@ import { standoffOf, stepGrudges, stepStandoff, type Standoff } from './quarrels
 import { registerTense } from './tense';
 import { registerTricks, theirTrick, tricksFor, useTrick } from './tricks';
 import type { Guard } from './blows';
-import { fallenOf, isDead, stepFallen } from './fallen';
+import { fallenOf, isDead, isLost, stepFallen } from './fallen';
 import { AMMUNITION, ammunitionOf, LAUNCHERS, RANGED_ITEMS, type Ammunition } from './ranged';
 import { FIELD_MOVES, fieldTurn, moveTrouble } from './shots';
 import { LIMB_NAMES, missing } from './limbs';
@@ -61,7 +63,7 @@ export { armsLeft, bind, bindAll, bleeding, bloodLoss, bloodOf, isOpen, legsLeft
 /** Practising where there is no straw: a figure printed on paper. */
 const onPaper = (game: Game) => !game.world.places[game.player.location]?.tags.includes('training');
 export const foeName = (game: Game, foe: Id) =>
-  foe === STRAW ? (onPaper(game) ? 'the target' : 'the straw man') : (game.world.characters[foe]?.name ?? 'your partner');
+  foe === STRAW ? (onPaper(game) ? 'the target' : 'the straw man') : (foeOf(game, foe)?.called ?? game.world.characters[foe]?.name ?? 'your partner');
 
 const ZONES: Record<string, string> = {
   head: 'head',
@@ -89,6 +91,7 @@ export function tell(game: Game, b: Blow, foe: Id): string {
       ? `It goes right through. ${Name} has lost a ${LIMB_NAMES[b.limb].split(' ')[1]}.`
       : `It goes right through. You have lost your ${LIMB_NAMES[b.limb]}.`;
   if (b.shot) return tellShot(game, b, name, Name, zone, real);
+  const verb = weaponOf(game, boutOf(game.world)?.[b.by].weapon ?? '')?.verbs?.[b.stroke] ?? VERBS[b.kind];
   if (b.by === 'you') {
     if (foe === STRAW) return b.outcome === 'missed' ? 'You miss. It is not moving.' : `Straw flies from its ${zone}.`;
     if (b.outcome === 'missed') return `${Name} is not there any more.`;
@@ -99,17 +102,13 @@ export function tell(game: Game, b: Blow, foe: Id): string {
           ? `${Name} takes it on the shield.`
           : `${Name} turns it aside.`;
     if (real)
-      return b.severity
-        ? `You ${VERBS[b.kind]} ${name} ${b.severity > 1 ? 'badly ' : ''}in the ${zone}.`
-        : `It lands on the ${zone}, and does no harm.`;
+      return b.severity ? `You ${verb} ${name} ${b.severity > 1 ? 'badly ' : ''}in the ${zone}.` : `It lands on the ${zone}, and does no harm.`;
     return b.severity ? `You catch ${name} hard on the ${zone}.` : `A clean touch to the ${zone}.`;
   }
   if (b.outcome === 'missed') return b.guard === 'step' ? `You step back, and ${name} cuts air.` : `${Name} misses.`;
   if (b.outcome === 'blocked') return b.opened ? `You catch it square. ${Name} is wide open.` : 'You stop it.';
   if (real)
-    return b.severity
-      ? `${Name} ${VERBS[b.kind]}s you ${b.severity > 1 ? 'badly ' : ''}in the ${zone}.`
-      : `It hits your ${zone}, and your armour holds.`;
+    return b.severity ? `${Name} ${verb}s you ${b.severity > 1 ? 'badly ' : ''}in the ${zone}.` : `It hits your ${zone}, and your armour holds.`;
   return b.severity ? `${Name} gets you on the ${zone}. That will bruise.` : `${Name} touches your ${zone}.`;
 }
 
@@ -213,11 +212,14 @@ export function finishBout(game: Game, winner: Side | null, ending?: Ending): vo
 /** Those here who mean you harm, as long as fights may go that far. */
 export function foesHere(game: Game, who: Id): Foe[] {
   if (violenceOf(game) === 'training') return [];
-  return game.presentAt(game.char(who).location, who).flatMap((c) => (c.age >= 18 && !leftAlone(game, who, c.id) && foeOf(game, c.id)) || []);
+  const here = game.char(who).location;
+  const lost = Object.values(game.world.characters).filter((c) => isLost(c) && c.location === here && c.id !== who && !fallenOf(c));
+  return [...game.presentAt(here, who), ...lost].flatMap((c) => (c.age >= 18 && !leftAlone(game, who, c.id) && foeOf(game, c.id)) || []);
 }
 /** Paid off or beaten, they leave you be for a while. */
 const leftAlone = (game: Game, who: Id, foe: Id) => game.world.time < Number(game.rel(foe, who).flags.leavesAloneUntil ?? 0);
-const leaveAlone = (game: Game, who: Id, foe: Id, days: number) => game.setRelFlag(foe, who, 'leavesAloneUntil', game.world.time + days * 1440);
+const leaveAlone = (game: Game, who: Id, foe: Id, days: number) =>
+  foeOf(game, foe)?.relentless || game.setRelFlag(foe, who, 'leavesAloneUntil', game.world.time + days * 1440);
 
 /** Fight someone who means it, with whatever you have. */
 export function startFight(game: Game, who: Id, foe: Id): Bout {
@@ -250,7 +252,13 @@ function finishReal(game: Game, bout: Bout, winner: Side | null, ending: Ending 
       const b = strike(game, 'them', 'side', 'none', 0, 2);
       if (b?.winner) return finishReal(game, boutOf(game.world)!, b.winner, b.ending ?? 'out');
       game.narrate(`You turn to run and ${name} catches you once more${b?.severity ? ' as you go' : ', and misses'}.`, 'warn');
-    } else game.narrate(`You run. Behind you ${name} shouts something, and does not follow.`, 'info');
+    } else
+      game.narrate(
+        def?.relentless
+          ? `You run. ${Name} comes after you, and falls behind.`
+          : `You run. Behind you ${name} shouts something, and does not follow.`,
+        'info',
+      );
     endBout(game, 'stopped');
     after();
     const home = game.char(who).homeId;
@@ -387,6 +395,8 @@ export const combat: ModDefinition = {
     const ways = api.defineRegistry<FightingStyle>('fighting-styles');
     for (const s of STYLES) ways.add(s);
     api.defineRegistry<Foe>('foes');
+    api.defineRegistry<FoeKind>('foe-kinds');
+    api.defineRegistry<BlowEffect>('blow-effects');
     api.defineRegistry<FightEffect>('fight-effects');
     api.defineRegistry<Keeper>('keepers');
     registerTricks(api);

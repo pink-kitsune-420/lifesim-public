@@ -100,6 +100,8 @@ export interface SparringPartner {
 
 /** Someone who means it. A setting lists them in the `foes` registry. */
 export interface Foe extends SparringPartner {
+  /** What they are called in a fight, if their name isn't the thing to say. */
+  called?: string;
   /** What they have on. */
   worn?: Id[];
   /** 0 to 100: how much they take before they give up. At 100 they never do. */
@@ -108,6 +110,24 @@ export interface Foe extends SparringPartner {
   purse: number;
   /** Said when you walk up to them. */
   demand?: string;
+  /** Nothing said, paid or done to them makes them leave you be. */
+  relentless?: boolean;
+  /** For someone who never gives up: how much their body takes, on the scale of `nerve`, before it gives out under them. */
+  givesOut?: number;
+  /** Minutes they stay down once they are knocked out; 45 if left out. */
+  downFor?: number;
+}
+
+/** People who are foes for as long as something about them is so, and need not be listed one by one. In the `foe-kinds` registry. */
+export interface FoeKind {
+  id: Id;
+  of(game: Game, who: Id): Foe | null;
+}
+
+/** Told of every blow that leaves a wound, in earnest or not: for whatever else gets in with it. In the `blow-effects` registry. */
+export interface BlowEffect {
+  id: Id;
+  landed(game: Game, blow: Blow, by: Id, on: Id, weapon: Weapon): void;
 }
 
 /** Whatever else changes how someone fights for now: a curse, a drink, a blessing. */
@@ -132,7 +152,15 @@ export function footingOf(game: Game, who: Id): Footing {
 
 export const boutOf = (world: World): Bout | null => (world.flags.bout as unknown as Bout | null | undefined) ?? null;
 export const other = (side: Side): Side => (side === 'you' ? 'them' : 'you');
-export const foeOf = (game: Game, id: Id): Foe | undefined => game.content.customRegistry<Foe>('foes')?.get(id);
+export function foeOf(game: Game, id: Id): Foe | undefined {
+  const listed = game.content.customRegistry<Foe>('foes')?.get(id);
+  if (listed || !game.world.characters[id]) return listed;
+  for (const k of game.content.customRegistry<FoeKind>('foe-kinds')?.all() ?? []) {
+    const foe = k.of(game, id);
+    if (foe) return foe;
+  }
+  return undefined;
+}
 export const partnerOf = (game: Game, id: Id): SparringPartner | undefined =>
   game.content.customRegistry<SparringPartner>('sparring-partners')?.get(id) ?? foeOf(game, id);
 export const weaponOf = (game: Game, id: Id): Weapon | undefined => game.content.customRegistry<Weapon>('weapons')?.get(id);
@@ -374,8 +402,11 @@ export function deliver(
   });
   if (blow.severity && alive(to)) {
     // Padding and good manners: most touches in the yard leave nothing behind.
-    if (!weapon.practice || game.rng.next() < 0.22) hurt(game, bout, to, blow, !weapon.practice);
-    else blow.severity = 0;
+    if (!weapon.practice || game.rng.next() < 0.22) {
+      hurt(game, bout, to, blow, !weapon.practice);
+      for (const e of game.content.customRegistry<BlowEffect>('blow-effects')?.all() ?? [])
+        e.landed(game, blow, idOf(bout, by), idOf(bout, to), weapon);
+    } else blow.severity = 0;
   }
   settle(game, blow);
   return blow;
@@ -524,12 +555,13 @@ function settle(game: Game, blow: Blow): void {
   if (deadly(game) && (mortal || blood < FAINT - 12)) return void end('dead');
   if ((now[to].dazed ?? 0) >= 100 || blood < FAINT + 8 || (mortal && !deadly(game))) return void end('out');
   if (pulledApart(game, now)) return void (blow.ending = 'parted');
-  const nerve = to === 'them' ? nerveOf(game, who) : 100;
-  if (nerve >= 100) return;
   // How bad it looks from where they stand.
   const bad =
     (100 - blood) * 0.9 + (now[to].dazed ?? 0) * 0.35 + (1 - armsLeft(game, who)) * 60 + (1 - legsLeft(game, who)) * 45 + (blow.limb ? 60 : 0);
-  if (bad > nerve) end('yields');
+  const body = foeOf(game, who)?.givesOut;
+  if (body !== undefined && bad > body) return void end('out');
+  const nerve = to === 'them' ? nerveOf(game, who) : 100;
+  if (nerve < 100 && bad > nerve) end('yields');
 }
 
 /** Everyone who can see a fight at a place, apart from the two in it. */
@@ -594,7 +626,7 @@ export function endBout(game: Game, how: 'won' | 'lost' | 'stopped', ending?: En
   if (how !== 'stopped' && ending === 'dead') die(game, loser, 'wounds taken in a fight');
   if (how !== 'stopped' && ending === 'out') {
     bindAll(game, loser);
-    if (loser === foe) knockOut(game, foe, 45, 'a blow in a fight');
+    if (loser === foe) knockOut(game, foe, foeOf(game, foe)?.downFor ?? 45, 'a blow in a fight');
   }
   if (isDead(game.world.characters[who])) return;
   const work = strokes + stopped;

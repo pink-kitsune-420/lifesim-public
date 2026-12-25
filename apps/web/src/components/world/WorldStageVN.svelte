@@ -1,7 +1,7 @@
 <script lang="ts">
   import { skylineAt } from '../../lib/world/skyline';
   import { onDestroy, onMount } from 'svelte';
-  import { boutOf, isAdultHooksAllowed, roomsOfPlace, standoffOf } from '@lifesim/bundled';
+  import { boutOf, isAdultHooksAllowed, isLost, roomsOfPlace, standoffOf } from '@lifesim/bundled';
   import { ADULT_AGE, SLOTS, fmtClock } from '@lifesim/engine';
   import { currentArtStyle } from '../../lib/art-style.svelte';
   import {
@@ -498,7 +498,7 @@
           <button type="button" class:active={showHistory} aria-pressed={showHistory} onclick={() => (showHistory = !showHistory)}>
             {showHistory ? 'Compact' : 'History'}
           </button>
-          {#if focusedNpc}
+          {#if focusedNpc && !isLost(session.game?.world.characters[focusedNpc.id])}
             <button
               type="button"
               onclick={(e) => {

@@ -25,11 +25,13 @@
 <div class="ended" role="dialog" aria-modal="true" aria-labelledby="ended-title" data-testid="life-ended">
   <div class="card">
     <h2 id="ended-title">{game.player.name}</h2>
-    <p>Died on day {dayOf(died?.at ?? game.world.time) + 1}, of {died?.cause ?? 'their wounds'}.</p>
+    <p>{died?.turned ? 'Turned' : 'Died'} on day {dayOf(died?.at ?? game.world.time) + 1}, of {died?.cause ?? 'their wounds'}.</p>
     {#if failed}<p role="alert">{failed}</p>{/if}
     <div class="row">
       {#if before}
-        <button type="button" class="primary" bind:this={first} disabled={busy} onclick={back}>Go back to before the fight</button>
+        <button type="button" class="primary" bind:this={first} disabled={busy} onclick={back}>
+          Go back to before {died?.turned ? 'you were bitten' : 'the fight'}
+        </button>
       {/if}
       <button type="button" disabled={busy} onclick={() => session.quit()}>Leave it here</button>
     </div>

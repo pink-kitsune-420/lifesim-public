@@ -26,6 +26,8 @@ export interface Weapon {
   practice?: boolean;
   /** It shoots; `swing` and `thrust` are what it does when they are too close for that. */
   shoots?: Launcher;
+  /** What it does to somebody, when `cut`, `stab` or `hit` isn't the word. */
+  verbs?: Partial<Record<Stroke, string>>;
   /** How a view draws it. */
   look: 'wood' | 'steel' | 'none';
 }

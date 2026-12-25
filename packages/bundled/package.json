@@ -32,6 +32,7 @@
     "@lifesim/mod-animals": "*",
     "@lifesim/mod-farming": "*",
     "@lifesim/mod-firearms": "*",
+    "@lifesim/mod-infection": "*",
     "@lifesim/mod-fishing": "*",
     "@lifesim/mod-combat": "*",
     "@lifesim/mod-magic": "*",

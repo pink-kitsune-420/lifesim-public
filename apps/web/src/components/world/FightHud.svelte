@@ -1,5 +1,6 @@
 <script lang="ts">
   import type { Stroke } from '@lifesim/bundled';
+  import { shortActorLabel } from './world-stage-state';
   import type { FightState } from '../../lib/world/fight.svelte';
 
   // The bout that is on: the score, both people's breath, and a button for each move. The same in every view.
@@ -66,7 +67,7 @@
         <div class="side them">
           <span>
             {#if v.to}<strong>{v.touches.them}</strong>{/if}
-            {v.foe.split(' ')[0]}
+            {shortActorLabel(v.foe, true)}
           </span>
           <meter min="0" max="100" low="20" high="45" optimum="100" value={v.breath.them} aria-label="{v.foe}'s breath: {v.breath.them} of 100"
           ></meter>
