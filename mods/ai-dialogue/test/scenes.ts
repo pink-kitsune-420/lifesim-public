@@ -2,7 +2,7 @@ import { Game, hm, loadMods, MINUTES_PER_DAY } from '@lifesim/engine';
 import { BUNDLED_MODS } from '@lifesim/bundled';
 
 // Fixed scenes for the scene-card golden files and the live token check (scripts/ai-cards.ts).
-export const content = loadMods(BUNDLED_MODS, ['city', 'weather', 'transport', 'ai', 'ai-dialogue']).content;
+export const content = loadMods(BUNDLED_MODS, ['city', 'weather', 'transport', 'phone', 'ai', 'ai-dialogue']).content;
 export const start = (seed = 1) => Game.create(content, 'city.new-in-town', { seed, player: { name: 'Alex', pronouns: 'they', age: 24 } });
 export const at = (g: Game, day: number, h: number, m = 0) => g.advance(day * MINUTES_PER_DAY + hm(h, m) - g.world.time);
 export const moveTo = (g: Game, who: string, place: string) => g.emit('move', { who, to: place });
