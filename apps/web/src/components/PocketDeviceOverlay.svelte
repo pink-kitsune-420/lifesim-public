@@ -13,6 +13,7 @@
     sendInteractiveText,
     snapDevicePhoto,
     type DeviceCapability,
+    weatherOver,
   } from '@lifesim/bundled';
   import { pauseNotes } from '../lib/pause';
   import { session } from '../lib/session.svelte';
@@ -81,7 +82,7 @@
     const deviceLabel = active?.label ?? shortLabel;
     const phoneState = phoneOf(g);
     const place = g.place(me.location);
-    const weather = g.world.flags.weather as { id: string; label: string } | undefined;
+    const weather = weatherOver(g.world) as { id: string; label: string } | undefined;
 
     // Contacts you have a number for or an existing message thread with
     const contactMap = new Map<string, { id: string; name: string; here: boolean; msgCount: number }>();

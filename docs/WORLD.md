@@ -46,7 +46,12 @@ Walk out of your front door and the town carries on into the country: hills, woo
 
 In Farlight no road leads from the station to the planet. Sit at the **Helm** of your ship and choose **Set a course**, or pick it under **Go**. Everyone who lives aboard comes along, and visitors have to get off first. Nobody can go outside until you land. Without the ship, take the shuttle from the Harbour Office or the Landing Hut.
 
-**Space travel**, chosen when a life begins, sets how long that takes: a **cruise** is a few hours living aboard, and **lightspeed** gets you there in minutes.
+**Space travel** sets how long that takes, and you can change it under **Settings**: a **cruise** is a few hours living aboard, **lightspeed** gets you there in minutes, and with **real orbits** it depends on the day.
+
+With real orbits the planets circle their star, and ships follow the paths real ones would. A flight between planets takes days. Leaving on a
+good day costs a fraction of what a bad one does, and hurrying always costs more. On the map, **Star Chart** shows where everything is: move
+the slider to see the days ahead and what leaving then would take. **Plan to leave** has the helm tell you when the time comes, and **Go into
+cold sleep** skips the wait without getting hungry. The shuttle puts you to sleep by itself on the long way.
 
 ## Things to do outdoors
 

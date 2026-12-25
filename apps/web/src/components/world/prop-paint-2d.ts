@@ -1,4 +1,4 @@
-import { paintHeavens, type HeavenlySky } from '../../lib/world/heavens';
+import { paintHeavens, paintWindowSky, type HeavenlySky } from '../../lib/world/heavens';
 import { SNOW_FROM } from '../../lib/world/skyline';
 import { rockFaces, shade, type PropPart } from '../../lib/world/prop-parts';
 import { CHUNK_METRES, isTree, type OutdoorChunk, type OutdoorObject } from '../../lib/world/open-world';
@@ -661,12 +661,7 @@ export function paintRoomShell(
         for (const k of [0.27, 0.73]) ctx.fillRect(gx + gw * k - 1, gy, 2, gh);
         for (const k of [0.25, 0.73]) ctx.fillRect(gx, gy + gh * k - 1, gw, 2);
       } else if (plan.kit === 'station' || plan.kit === 'otherworld') {
-        ctx.save();
-        ctx.beginPath();
-        ctx.rect(gx, gy, gw, gh);
-        ctx.clip();
-        paintHeavens(ctx, sky, X(maxX) - X(minX), H * proj.s, { way: p.x * 0.05, horizon: gy + gh * 1.25 });
-        ctx.restore();
+        paintWindowSky(ctx, sky, { x: gx, y: gy, w: gw, h: gh, aside: p.x });
       } else ctx.fillStyle = plan.kit === 'ruined' ? 'rgba(84, 88, 78, 0.45)' : 'rgba(70, 82, 110, 0.35)';
       for (const [f, w, h] of plan.kit && plan.kit !== 'sci-fi' && plan.kit !== 'ruined'
         ? []

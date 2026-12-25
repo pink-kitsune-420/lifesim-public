@@ -11,6 +11,7 @@ import {
   type SkeletonPose,
   foeName,
   isLost,
+  weatherOver,
 } from '@lifesim/bundled';
 import { ADULT_AGE, minuteOfDay, type Game } from '@lifesim/engine';
 import { resolveEffectiveCadencePolicy, type CadenceOverride, type MotionCadencePolicy } from '../../lib/presentation/motion-cadence';
@@ -354,7 +355,7 @@ export function projectWorldStageSnapshot(params: {
   const templateKind = resolveRoomTemplateKind(place, zone.room);
   const roomTheme = zone.plan?.theme ?? resolveRoomThemePalette(place, zone.room);
   const minute = minuteOfDay(game.world.time);
-  const weather = game.world.flags.weather as { id?: string } | undefined;
+  const weather = weatherOver(game.world) as { id?: string } | undefined;
   const sky = skyOver(game.world);
   const daylight01 = zone.plan?.theme.dark ? 0.18 : daylightOver(game.world);
   const renderStyle = resolveRenderStyleFromRender(artStyle.render);

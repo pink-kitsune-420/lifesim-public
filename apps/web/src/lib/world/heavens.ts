@@ -131,6 +131,28 @@ export function paintHeavens(
   });
 }
 
+/** What a window in the back wall shows. The wall looks the way the streets call ahead; `aside` is how far along it the window is. */
+export function paintWindowSky(
+  ctx: CanvasRenderingContext2D,
+  sky: HeavenlySky,
+  pane: { x: number; y: number; w: number; h: number; aside?: number },
+): void {
+  const { x, y, w, h, aside = 0 } = pane;
+  const g = ctx.createLinearGradient(0, y, 0, y + h);
+  g.addColorStop(0, sky.top);
+  g.addColorStop(1, sky.horizon);
+  ctx.save();
+  ctx.beginPath();
+  ctx.rect(x, y, w, h);
+  ctx.clip();
+  ctx.fillStyle = g;
+  ctx.fillRect(x, y, w, h);
+  // What is far off is in the same place in every window.
+  ctx.translate(x - w * 0.3, 0);
+  paintHeavens(ctx, sky, w * 1.6, h * 2.4, { way: Math.PI + aside * 0.02, horizon: y + h * 1.15 });
+  ctx.restore();
+}
+
 /** The same for the 3D views: a shell round the camera, behind everything built. */
 export class Heavens {
   readonly group = new THREE.Group();

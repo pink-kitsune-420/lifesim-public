@@ -464,6 +464,18 @@ districts, and `at` is where it lies on a chart. Each ground has a map of its ow
 crosses between them: register a `ships` entry (a place, the district it is in on the way, and its helm) and a `ports` entry for each
 landing place. `mods/farlight` is the complete example.
 
+For **real orbits**, say how each ground with a port moves. Without it, that choice falls back to a cruise.
+
+```ts
+const SUN: Star = { name: 'Tallow', mass: 0.12, color: '#ffb27a' }; // in solar masses
+oriel: { …, orbit: { around: SUN, far: 7_400_000, turn: 0.1 }, size: 5600, pull: 0.82, seen: { color: '#8f6fa6' } },
+station: { …, orbit: { around: 'oriel', far: 21_560 } },
+```
+
+`far` is in kilometres from middle to middle, `turn` is where on its way round it starts (0 to 1), `size` is the planet's radius in
+kilometres, and `seen` is what it looks like from a ship's window and on the Star Chart. A small, dim star keeps its planets close, so that
+flights take days; round a star like ours they would take months. Where there is air to brake in, landing is nearly free.
+
 `conflicts` can also name mods that make no sense in your world, such as `phone`. The title screen turns them off with your
 setting and back on when the player leaves it.
 

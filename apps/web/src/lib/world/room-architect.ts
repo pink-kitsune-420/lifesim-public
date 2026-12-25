@@ -7,6 +7,7 @@ import { roomPropHooksOf, type RoomPropInstance } from '../rig3d/mod-hooks';
 import { buildPartsMesh, disposeParts, type PlacedParts, type WorldMaterials } from './prop-mesh';
 import { hashText, seededRandom, shade, turnParts, type PropPart } from './prop-parts';
 import { flagstones, floorKind, isPanelled, resolveRoomTemplateKind, roomTheme, wallMarks, type RoomThemePalette } from './room-themes';
+import { paintWindowSky, type HeavenlySky } from './heavens';
 import { WALL_HEIGHT } from './scene-plan';
 import { around, openingOf, STOREY } from './stairs';
 export { resolveRoomTemplateKind, resolveRoomThemePalette, type RoomTemplateKind, type RoomThemePalette } from './room-themes';
@@ -27,6 +28,8 @@ export interface BuiltArchitecturalRoom {
   /** `toward` is the direction back to the camera; pass it for a camera without perspective, whose position says nothing about what it sees. */
   updateCutaway: (camera: { x: number; z: number }, isFirstPerson: boolean, toward?: { x: number; z: number } | null) => void;
   updateTimeOfDay: (minute: number) => void;
+  /** Paint what is outside into the windows, where that is worth looking at: from a station, or on another world. */
+  showSky: (sky: HeavenlySky) => void;
   updateProps: (dt: number, elapsed: number) => void;
   dispose: () => void;
 }
@@ -256,6 +259,34 @@ export function buildArchitecturalRoom(opts: {
     group.add(walls[id]);
   }
 
+  const panes = zone.plan?.kit === 'station' || zone.plan?.kit === 'otherworld' ? props.filter((p) => p.kind === 'window' && p.wall === 'back') : [];
+  let view: { ctx: CanvasRenderingContext2D; map: THREE.CanvasTexture; material: THREE.Material; key: string } | null = null;
+  const showSky = (sky: HeavenlySky) => {
+    if (!panes.length) return;
+    if (!view) {
+      const canvas = document.createElement('canvas');
+      canvas.width = 512;
+      canvas.height = 448;
+      const ctx = canvas.getContext('2d');
+      if (!ctx) return;
+      const map = new THREE.CanvasTexture(canvas);
+      map.colorSpace = THREE.SRGBColorSpace;
+      const material = new THREE.MeshBasicMaterial({ map, fog: false, toneMapped: false });
+      view = { ctx, map, material, key: '' };
+      for (const p of panes) {
+        const pane = new THREE.Mesh(new THREE.PlaneGeometry(p.w - 0.14, 1.06), material);
+        // Over the glass and under the bars across it.
+        pane.position.set(p.x, p.y + 0.6, p.z + 0.044);
+        walls.back.add(pane);
+      }
+    }
+    const key = JSON.stringify([sky.top, sky.horizon, sky.stars, sky.globes]);
+    if (key === view.key) return;
+    view.key = key;
+    paintWindowSky(view.ctx, sky, { x: 0, y: 0, w: 512, h: 448 });
+    view.map.needsUpdate = true;
+  };
+
   // The front wall is cut away except in first person, together with its doors.
   const frontPortalFrames: THREE.Object3D[] = props
     .filter((p) => p.wall === 'front')
@@ -350,11 +381,14 @@ export function buildArchitecturalRoom(opts: {
       frontCurbMesh.visible = !walls.front.visible;
     },
     updateTimeOfDay,
+    showSky,
     updateProps: (dt, elapsed) => {
       for (const mp of mountedProps) mp.update?.(dt, elapsed);
     },
     dispose: () => {
       for (const mp of mountedProps) mp.dispose();
+      view?.map.dispose();
+      view?.material.dispose();
       disposeParts(group);
     },
   };

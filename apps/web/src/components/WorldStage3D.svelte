@@ -22,6 +22,7 @@
     waxHairZones,
     type RigPalette,
     figureKeyOf,
+    weatherOver,
   } from '@lifesim/bundled';
   import { ADULT_AGE, minuteOfDay, type Place } from '@lifesim/engine';
   import { currentArtStyle } from '../lib/art-style.svelte';
@@ -1380,10 +1381,12 @@
       }
       if (session.game && hemiLight && keyLight && rimLight && fillLight && scene) {
         const g = session.game;
-        const w = g.world.flags.weather as { id?: string } | undefined;
+        const w = weatherOver(g.world) as { id?: string } | undefined;
         const m = minuteOfDay(g.world.time);
         const sky = skyOver(g.world);
         const daylight = (daylightNow = daylightOver(g.world));
+        builtRoom?.showSky(sky);
+        builtBeyond?.room.showSky(sky);
         hemiLight.color.set(studioLights.hemiSky);
         hemiLight.groundColor.set(studioLights.hemiGround);
         hemiLight.intensity = studioLights.hemiIntensity * (0.68 + daylight * 0.42);

@@ -1,3 +1,4 @@
+import { COLD_SLEEP, weatherOver } from './grounds';
 import { recordMeal } from './digestion';
 // Fridge & Freezer Spoilage, Balanced Food Vitamins/Nutrients, Rich HRT (E2/T) & Diabetes/Blood Glucose Physiology.
 // 100% deterministic, event-sourced, replay-safe, and setting-free.
@@ -1674,10 +1675,11 @@ export function registerFoodHealthSystem(api: ModApi): void {
     every: 60,
     run(game) {
       const me = game.player;
+      if (game.hasCondition(me.id, COLD_SLEEP)) return;
       const cur = vitalsOf(game, me.id);
       const place = game.world.places[me.location];
       const hour = minuteOfDay(game.world.time) / 60;
-      const weather = (game.world.flags.weather as { id?: string } | undefined)?.id ?? 'clear';
+      const weather = (weatherOver(game.world) as { id?: string } | undefined)?.id ?? 'clear';
       const isOutdoors = place?.viewpoint === 'exterior' || place?.tags.includes('park') || place?.tags.includes('outdoor');
       const isDaylight = hour >= 7 && hour <= 18;
       const sunnyMult = weather === 'clear' || weather === 'sunny' ? 1 : weather === 'cloudy' ? 0.5 : 0.2;

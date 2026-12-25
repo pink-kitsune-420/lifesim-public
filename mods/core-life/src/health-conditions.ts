@@ -6,6 +6,7 @@
 //   - Daily preventive & fast-acting rescue medications with pharmacy refills
 //   - Automatic HUD/dashboard rendering & GP clinic checkup integration.
 
+import { weatherOver } from './grounds';
 import { minuteOfDay, type Game, type Id, type Json, type ModApi, type SimModifier } from '@lifesim/engine';
 import { environmentOf, triggerPressure, type TriggerRule } from './environment';
 import { absorbNutrients, setDiabetesMode, vitalsOf } from './food-health';
@@ -690,7 +691,7 @@ const isOutdoors = (game: Game, who: Id) => {
   const p = game.world.places[game.char(who).location];
   return p?.viewpoint === 'exterior' || !!p?.tags.includes('park') || !!p?.tags.includes('outdoor');
 };
-const weatherId = (game: Game) => ((game.world.flags.weather as { id?: string } | undefined)?.id ?? 'clear').toLowerCase();
+const weatherId = (game: Game) => ((weatherOver(game.world) as { id?: string } | undefined)?.id ?? 'clear').toLowerCase();
 const isColdOrWet = (game: Game) => /rain|storm|wind|snow|cold|fog/.test(weatherId(game));
 const isWarmOrSunny = (game: Game) => /clear|sun|warm|hot/.test(weatherId(game));
 const crowdCount = (game: Game, who: Id) => {

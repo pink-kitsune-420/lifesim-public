@@ -31,6 +31,7 @@ import {
   type LocalizedInjuryDef,
   type SubstanceDef,
   type WorldCalendarEventSpec,
+  weatherOver,
 } from '@lifesim/mod-core-life';
 import { providerFor } from '@lifesim/mod-ai';
 import { startStory } from '@lifesim/mod-story';
@@ -80,7 +81,7 @@ export function draftWebsiteOffline(game: Game, topicOrDomain: string): { site: 
   const d2 = districts[1]?.name ?? d1;
   const p1 = places[0]?.name ?? 'the corner café';
   const p2 = places[1]?.name ?? 'the park';
-  const weather = (game.world.flags.weather as { label?: string } | undefined)?.label?.toLowerCase() ?? 'mild';
+  const weather = (weatherOver(game.world) as { label?: string } | undefined)?.label?.toLowerCase() ?? 'mild';
   const topStock = portfolioSummary(game).positions[0];
 
   const category = /recipe|food|cook|cafe|coffee/i.test(clean)

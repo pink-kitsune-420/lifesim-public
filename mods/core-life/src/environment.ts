@@ -2,6 +2,7 @@
 // Feeds condition-linked reserves, flare triggers and AI continuity.
 // Setting-free: reads place tags and the optional `world.flags.weather` ({ id, label }) any weather mod may set.
 
+import { weatherOver } from './grounds';
 import { minuteOfDay, type Game, type Id } from '@lifesim/engine';
 
 import { currentRoomOf } from './rooms';
@@ -50,7 +51,7 @@ const NOISY = ['bar', 'club', 'shop', 'cafe', 'restaurant', 'gym', 'station', 'm
 const CALM = ['home', 'park', 'library', 'garden'];
 
 const weatherOf = (game: Game): { id: string; label: string } => {
-  const w = game.world.flags.weather as { id?: unknown; label?: unknown } | undefined;
+  const w = weatherOver(game.world) as { id?: unknown; label?: unknown } | undefined;
   const id = typeof w?.id === 'string' && w.id ? w.id.toLowerCase() : 'mild';
   const label = typeof w?.label === 'string' && w.label ? w.label : 'Mild';
   return { id, label };

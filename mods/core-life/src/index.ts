@@ -15,7 +15,7 @@ import { enterSpot, preferredSpotForAction, registerRoomSystem } from './rooms';
 import { moveResidents, registerLiving } from './living';
 import { registerTownsfolk } from './townsfolk';
 import { flyMode, registerAir } from './air';
-import { joined } from './grounds';
+import { COLD_SLEEP, joined } from './grounds';
 import { boatModes, registerBoats } from './boats';
 import { registerBreathing } from './breathing';
 import { diveMode, registerDiving } from './diving';
@@ -815,6 +815,15 @@ export const coreLife: ModDefinition = {
     registerNavigationSystem(api);
 
     // ---- Physical carry, pockets, and modular storage events ----
+    api.condition({
+      id: COLD_SLEEP,
+      label: 'In cold sleep',
+      description: 'Hardly a heartbeat to the minute. You don’t get hungry, tired or lonely.',
+      tone: 'neutral',
+      category: 'physical',
+      drains: Object.fromEntries(NEEDS.map((n) => [n.id, 0])),
+      remedyHint: 'You wake when the ship gets there.',
+    });
     api.condition({
       id: 'encumbered',
       label: 'Weighed Down',

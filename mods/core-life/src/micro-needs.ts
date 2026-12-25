@@ -1,5 +1,6 @@
 // Condition-linked reserves. High values mean comfortable. The sensory comfort reserve is the inverse of legacy sensory load.
 
+import { COLD_SLEEP } from './grounds';
 import type { ActionCtx, ActionDef, Game, Id, Json, ModApi, SimModifier } from '@lifesim/engine';
 import { environmentOf, triggerPressure, type TriggerRule } from './environment';
 import { chronicConditionDef, chronicHealthOf, flareMicroNeedMultipliers } from './health-conditions';
@@ -280,6 +281,7 @@ export function registerMicroNeeds(api: ModApi): void {
       if (!microNeedsEnabled(game)) return;
       for (const person of game.people()) {
         if (!Object.keys(chronicHealthOf(game, person.id)).length && !person.traits.length) continue;
+        if (game.hasCondition(person.id, COLD_SLEEP)) continue;
         const current = microNeedsOf(game, person.id);
         if (Object.keys(current).length) tendMicroNeeds(game, person.id, microNeedsHour(game, person.id, current), 'set');
       }

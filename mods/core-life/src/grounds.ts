@@ -35,6 +35,22 @@ export interface GroundLand {
   wild?: readonly string[];
 }
 
+/** A sun. `mass` is against ours. */
+export interface Star {
+  name: string;
+  mass: number;
+  color?: string;
+}
+/** How a ground goes round: a planet round its star, or a station round a planet. */
+export interface Orbit {
+  /** The star, or the id of the ground that is the planet. */
+  around: Id | Star;
+  /** From the middle of one to the middle of the other, in kilometres. */
+  far: number;
+  /** Where on its way round it is when a life begins, 0 to 1. */
+  turn?: number;
+}
+
 export interface Ground {
   id: Id;
   name: string;
@@ -53,7 +69,16 @@ export interface Ground {
   sky?: GroundSky;
   /** Where it lies among the others, for a chart: millions of kilometres from the middle. */
   at?: { x: number; y: number };
+  /** How it really moves. With this on every ground there are ports on, ships can fly by orbital mechanics. */
+  orbit?: Orbit;
+  /** Kilometres from its middle to its surface. */
+  size?: number;
+  /** What it looks like from a long way off. */
+  seen?: { color: string; ring?: string };
 }
+
+/** The condition of somebody asleep in the cold on a long flight: nothing in them runs down. */
+export const COLD_SLEEP = 'cold-sleep';
 
 /** The world flag they are kept in. A setting sets it when a life begins. */
 export const GROUNDS = 'grounds';
@@ -78,6 +103,10 @@ export function whyNoWayOut(world: World, place?: Id): string | null {
   const ground = groundAt(world, place);
   return ground?.adrift && ground.air === 'none' ? 'There is nothing outside to step on to, and nothing to breathe.' : null;
 }
+
+/** Whatever a weather mod says it is like out, for the ground the player is on. There is none on a station or between planets. */
+export const weatherOver = (world: World): { id?: string; label?: string; line?: string } | undefined =>
+  groundAt(world)?.adrift ? undefined : (world.flags.weather as { id?: string; label?: string; line?: string } | undefined);
 
 /** Weight where somebody is, against what people are used to. */
 export const pullAt = (world: World, place?: Id): number => groundAt(world, place)?.pull ?? 1;

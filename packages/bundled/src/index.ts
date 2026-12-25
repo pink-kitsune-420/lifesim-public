@@ -39,6 +39,16 @@ import { augments } from '@lifesim/mod-augments';
 import { farlight } from '@lifesim/mod-farlight';
 import { governments } from '@lifesim/mod-governments';
 import { spacecraft } from '@lifesim/mod-spacecraft';
+export {
+  chartOf,
+  chartRoutes,
+  departureOf,
+  flightTime,
+  fuelForBurns,
+  sightsAboard,
+  voyageOf,
+  type Chart as StarChart,
+} from '@lifesim/mod-spacecraft';
 import { scavenging } from '@lifesim/mod-scavenging';
 import { infection } from '@lifesim/mod-infection';
 import { magic } from '@lifesim/mod-magic';
@@ -1052,6 +1062,7 @@ export {
   joined,
   pullAt,
   whyNoWayOut,
+  weatherOver,
   type Ground,
   type GroundSky,
   type GroundLand,

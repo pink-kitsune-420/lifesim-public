@@ -2,6 +2,7 @@
 // server in the world's art bible style, varied by time of day and weather, and kept so each is drawn once.
 // Nothing here touches the world: pictures and the player's picture choices live with the saves' storage, not in
 // the event log.
+import { weatherOver } from '@lifesim/mod-core-life';
 import {
   minuteOfDay,
   SLOTS,
@@ -132,7 +133,7 @@ export function bibleOf(game: Game): ArtBible {
 
 /** Everything that decides how `place` looks right now. */
 export function moment(game: Game, _place: Id, weather: boolean): { band: Band; sky: Sky } {
-  const w = game.world.flags.weather as { id?: string } | undefined;
+  const w = weatherOver(game.world) as { id?: string } | undefined;
   return { band: bandAt(minuteOfDay(game.world.time)), sky: weather ? skyOf(w?.id) : 'grey' };
 }
 

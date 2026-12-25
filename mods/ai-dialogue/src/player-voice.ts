@@ -1,6 +1,6 @@
 import { dayOf, fmtClock, partOfDay, WEEKDAYS, weekdayOf, type Game, type Id } from '@lifesim/engine';
 import { providerFor, type ChatMessage, type JsonSchema } from '@lifesim/mod-ai';
-import { chronicHealthOf, listDialoguePresets, storyDirectorConfigOf, type DialoguePromptPreset } from '@lifesim/mod-core-life';
+import { chronicHealthOf, listDialoguePresets, storyDirectorConfigOf, type DialoguePromptPreset, weatherOver } from '@lifesim/mod-core-life';
 import { AXES, knows } from '@lifesim/mod-social';
 import { continuityFor } from './card';
 import { checkLine, lineContext } from './check';
@@ -833,7 +833,7 @@ export function buildPlayerGroundContext(game: Game, npcId: Id, playerId: Id = g
   const clock = fmtClock(game.world.time);
   const weekday = WEEKDAYS[weekdayOf(game.world.time)] ?? 'Monday';
   const part = partOfDay(game.world.time);
-  const weatherLabel = ((game.world.flags.weather as { label?: string } | undefined)?.label ?? '').trim();
+  const weatherLabel = ((weatherOver(game.world) as { label?: string } | undefined)?.label ?? '').trim();
   const placeName = game.place(game.player.location).name;
   const moodDesc = game.content.derived.get('mood')?.describe;
   const moodWord = moodDesc ? moodDesc(game.derived(playerId, 'mood')) : 'steady';
@@ -1395,7 +1395,7 @@ function buildDynamicTopics(
   if (preset.dynamicTopics === 'scene') {
     const cues: string[] = [];
     if (curPlace.name) cues.push(`${curPlace.name}`);
-    const weather = (game.world.flags.weather as { label?: string } | undefined)?.label;
+    const weather = (weatherOver(game.world) as { label?: string } | undefined)?.label;
     if (weather) cues.push(`Today's ${weather.toLowerCase()} weather`);
     if (/paint|sketch/i.test(npc.descriptor)) cues.push('Their painting or sketches');
     return { topics: [...new Set([...cues, ...preset.topicChips])].slice(0, 4), linkedActions: [] };

@@ -1,5 +1,6 @@
 // Modular Core Attributes, Dynamic Character States (Moodlets), Lifestyle Habits, and Trait Actions.
 
+import { weatherOver } from './grounds';
 import { minuteOfDay, type ConditionDef, type Game, type GarmentDef, type Id, type ModApi, type TraitDef, owns } from '@lifesim/engine';
 import { NEEDS, ownedEquipment, say, type ImpressionDef } from './index';
 
@@ -624,7 +625,7 @@ export function registerCharacterStates(api: ModApi): void {
       }
 
       // Automatic Cozy when indoors at home or a warm café during rain/cold (unless soaked or stressed).
-      const w = game.world.flags.weather as { id?: string } | undefined;
+      const w = weatherOver(game.world) as { id?: string } | undefined;
       const badWeather = w?.id === 'rain' || w?.id === 'cold';
       const warmSpot = !!place && !place.tags.includes('outdoors') && (owns(place, p.id) || place.tags.includes('cafe'));
       if (badWeather && warmSpot && !game.hasCondition(p.id, 'rain-soaked') && !game.hasCondition(p.id, 'stressed')) {

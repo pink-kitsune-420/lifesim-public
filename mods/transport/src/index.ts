@@ -1,4 +1,15 @@
-import { boatCheck, isBoat, MONEY, TOWN_GROWTH, round5, travelEnergyRate, worldPositionOf, type TravelMode, pay } from '@lifesim/mod-core-life';
+import {
+  boatCheck,
+  isBoat,
+  MONEY,
+  TOWN_GROWTH,
+  round5,
+  travelEnergyRate,
+  worldPositionOf,
+  type TravelMode,
+  pay,
+  weatherOver,
+} from '@lifesim/mod-core-life';
 import { hm, minuteOfDay, money, SLOTS, type Game, type Id, type ModDefinition, type Panel, type Place, owns } from '@lifesim/engine';
 
 /** A kind of vehicle you can own. */
@@ -126,7 +137,7 @@ export function ownedMode(mode: string, extra?: (game: Game, who: Id, km: number
   };
 }
 
-const raining = (game: Game) => (game.world.flags.weather as { id?: string } | undefined)?.id === 'rain';
+const raining = (game: Game) => (weatherOver(game.world) as { id?: string } | undefined)?.id === 'rain';
 const parkingFee = (to: Place) => (to.tags.includes('paid-parking') ? 2.5 : 0);
 
 export const transport: ModDefinition = {

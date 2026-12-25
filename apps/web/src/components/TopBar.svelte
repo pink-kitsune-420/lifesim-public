@@ -3,7 +3,7 @@
   import { visibleNeeds } from '../lib/needs';
   import { workspace } from '../lib/workspace.svelte';
   import { fmtClock, money, WEEKDAYS, dayOf, weekdayOf, minuteOfDay } from '@lifesim/engine';
-  import { carrySummary, pocketDeviceReport } from '@lifesim/bundled';
+  import { carrySummary, pocketDeviceReport, weatherOver } from '@lifesim/bundled';
   import { resolvePins } from '../lib/pins';
   import { LOOK_ICONS, pauseNotes } from '../lib/pause';
   import { session } from '../lib/session.svelte';
@@ -65,7 +65,7 @@
     const g = session.game!;
     const me = g.player;
     const t = g.world.time;
-    const weather = g.world.flags.weather as { id: string; label: string; line: string } | undefined;
+    const weather = weatherOver(g.world) as { id: string; label: string; line: string } | undefined;
     const mood = g.content.derived
       .all()
       .filter((d) => d.describe)

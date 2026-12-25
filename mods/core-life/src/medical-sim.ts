@@ -1,3 +1,4 @@
+import { weatherOver } from './grounds';
 import { repairPlanOf, zoneRepair, type RepairPlan } from './body-capabilities';
 import { digestionOf, portionMass } from './digestion';
 // Modular, Data-Driven Medical & Human Body Simulation Engine:
@@ -1393,7 +1394,7 @@ export function stepCharacterMedicalHour(game: Game, who: Id, hours = 1): void {
   if (cfg.sleepAndWeather) {
     const place = game.world.places[c.location];
     const outdoors = place && !place.tags.includes('home') && place.viewpoint === 'exterior';
-    const weatherId = String((game.world.flags.weather as { id?: string } | undefined)?.id ?? 'clear').toLowerCase();
+    const weatherId = String((weatherOver(game.world) as { id?: string } | undefined)?.id ?? 'clear').toLowerCase();
     const coldExposed = outdoors && /cold|rain|storm|snow|wind/.test(weatherId) && !hasWeatherProtection(game, who, 'rain');
     const hotExposed = outdoors && /heat|hot|sunny/.test(weatherId);
 

@@ -18,6 +18,13 @@ Each mod also carries its own semver in its definition; breaking data changes sh
   for wool, and nibs that come indoors, along with small wild things that fly, climb and float. **Nacre** is further out. The sun
   never leaves its horizon, caps grow where trees would, and moth, jelly and lizard folk live in a town of shells called Lull. The
   air there is thin, so take a breather from the rack by the pads, or have your lungs changed first.
+- **Real orbits.** A third choice for **Space travel**, beside a cruise and lightspeed, and one that can be changed during a life. The planets
+  go round their star, flights follow real transfer paths and take days, and the fuel depends on when you leave and how much you hurry. The
+  map has a **Star Chart** with a slider to look days ahead, the helm can tell you when a good time to leave has come, and cold sleep passes
+  the days without hunger. A cruise is still what a new life starts with.
+- **Planets in the windows.** From a ship or a station the windows show what is really out there, in every view. Under way, the world you left
+  shrinks and the one ahead grows.
+- **No rain in space.** Stations and ships under way have no weather any more, and Farlight no longer logs an error about outbreaks.
 - **A shorter title screen.** Play Now, the other starts and Load a save file fit on the first screen again: only the chosen game pack shows
   its description. The world's settings no longer push the page sideways on small phones.
 - **A proper chibi in 2D.** Looking down from above or from far off, people are now drawn about three heads tall all over, with short

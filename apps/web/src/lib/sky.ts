@@ -1,4 +1,4 @@
-import { groundAt } from '@lifesim/bundled';
+import { groundAt, sightsAboard, weatherOver } from '@lifesim/bundled';
 import { minuteOfDay, type World } from '@lifesim/engine';
 
 // The colour of the sky at a minute of the day: the one place the UI lets the world's mood show.
@@ -67,9 +67,10 @@ export function daylightOver(world: World): number {
 /** The sky over the ground the player is on. */
 export function skyOver(world: World): Sky {
   const minute = minuteOfDay(world.time);
-  const usual = skyAt(minute, (world.flags.weather as { id?: string } | undefined)?.id);
+  const usual = skyAt(minute, (weatherOver(world) as { id?: string } | undefined)?.id);
   const own = groundAt(world)?.sky;
   if (!own) return usual;
+  const globes = sightsAboard(world) ?? own.globes;
   const day = own.day ?? 1;
   const sun = (sunAt(minute) - 0.18) / 0.82;
   const rgb = (c: string) => c.match(/\d+/g)!.slice(0, 3).map(Number) as RGB;
@@ -87,6 +88,6 @@ export function skyOver(world: World): Sky {
     ink: (lum(top) + lum(horizon)) / 2 > 0.52 ? '#1d2230' : '#f3efe6',
     night: day > 0 && usual.night,
     stars: day ? Math.max(0, 1 - sun * 2.4) : 1,
-    ...(own.globes ? { globes: own.globes } : {}),
+    ...(globes ? { globes } : {}),
   };
 }

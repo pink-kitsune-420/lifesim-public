@@ -1,6 +1,6 @@
 // What is on the end of the line. The game decides what bites and how it ends; a view may play the fight in between.
 import type { Game, Id, World } from '@lifesim/engine';
-import { worldPositionOf } from '@lifesim/mod-core-life';
+import { worldPositionOf, weatherOver } from '@lifesim/mod-core-life';
 import { BAIT, type FishKind, type Hour, type WaterKind } from './fish';
 
 export interface Water {
@@ -86,7 +86,7 @@ export function fishHere(game: Game, water: Water): { fish: FishKind; weight: nu
 /** The chance that anything bites before you pull the line in. */
 export function biteChance(game: Game, who: Id, water: Water): number {
   const hour = hourOf(game);
-  const weather = (game.world.flags.weather as { id?: string } | undefined)?.id;
+  const weather = (weatherOver(game.world) as { id?: string } | undefined)?.id;
   const good = { dawn: 0.2, dusk: 0.2, day: 0, night: -0.05 }[hour] + (weather === 'rain' ? 0.1 : weather === 'sunny' && hour === 'day' ? -0.08 : 0);
   const shallow = water.depth < 0.6 ? -0.25 : 0;
   const bait = game.has(who, BAIT) ? 0.16 : 0;

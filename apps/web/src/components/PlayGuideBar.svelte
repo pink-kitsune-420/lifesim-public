@@ -1,6 +1,6 @@
 <script lang="ts">
   import { dayOf, owns } from '@lifesim/engine';
-  import { dirtyDishesAt, placeVenueKind, todaysScheduledRoutines } from '@lifesim/bundled';
+  import { dirtyDishesAt, placeVenueKind, todaysScheduledRoutines, weatherOver } from '@lifesim/bundled';
   import { session } from '../lib/session.svelte';
   import { ui } from '../lib/ui.svelte';
 
@@ -22,7 +22,7 @@
     const food = Math.round(g.stat(me.id, 'need.food'));
     const energy = Math.round(g.stat(me.id, 'need.energy'));
     const hygiene = Math.round(g.stat(me.id, 'need.hygiene'));
-    const weather = g.world.flags.weather as { id?: string; label?: string } | undefined;
+    const weather = weatherOver(g.world) as { id?: string; label?: string } | undefined;
     const raining = /rain|storm|drizzle/i.test(String(weather?.id ?? weather?.label ?? ''));
     const hasUmbrella = g.has(me.id, 'umbrella');
     const dishes = atHome && place.tags.includes('kitchen') ? dirtyDishesAt(g, place.id) : 0;

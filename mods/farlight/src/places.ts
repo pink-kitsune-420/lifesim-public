@@ -1,11 +1,14 @@
 // Farlight: a station, a planet, and the ship that goes between them. Three pieces of ground, none of them joined.
 import { hm, type District, type Place, type RoomDef } from '@lifesim/engine';
-import type { Ground } from '@lifesim/mod-core-life';
+import type { Ground, Star } from '@lifesim/mod-core-life';
 
 export const SHIP = 'marigold';
 export const PASSAGE = 'the-passage';
 const daily = (open: number, close: number) => ({ open, close });
 const MON_SAT = [0, 1, 2, 3, 4, 5];
+
+/** Small, dim and close: its planets go round in days, so a flight between them is days too, and not a year. */
+const TALLOW: Star = { name: 'Tallow', mass: 0.12, color: '#ffb27a' };
 
 export const GROUNDS: Record<string, Ground> = {
   farlight: {
@@ -16,6 +19,7 @@ export const GROUNDS: Record<string, Ground> = {
     air: 'kept',
     adrift: true,
     at: { x: 0, y: 0 },
+    orbit: { around: 'oriel', far: 21_560 },
     sky: {
       top: '#070915',
       low: '#0e1328',
@@ -34,6 +38,9 @@ export const GROUNDS: Record<string, Ground> = {
     air: 'open',
     pull: 0.82,
     at: { x: 1.4, y: 0.6 },
+    orbit: { around: TALLOW, far: 7_400_000, turn: 0.1 },
+    size: 5600,
+    seen: { color: '#8f6fa6' },
     sky: {
       top: '#5fa5ae',
       low: '#f1c5a4',
@@ -52,6 +59,9 @@ export const GROUNDS: Record<string, Ground> = {
     natives: ['moth-fae', 'jelly', 'lizardfolk-reptilian'],
     pull: 0.55,
     at: { x: -2.1, y: 1.8 },
+    orbit: { around: TALLOW, far: 4_200_000, turn: 0.3 },
+    size: 3900,
+    seen: { color: '#d9a88f' },
     land: {
       grass: '#a59fb6',
       leaves: ['#d98f8a', '#c77f9c', '#e0ad8c', '#8f86b8'],

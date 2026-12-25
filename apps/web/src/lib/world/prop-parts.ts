@@ -983,9 +983,6 @@ export function buildProp(kind: PropKind, w: number, d: number, colors: PropColo
           box(0, 0.07, 0.035, w - 0.14, 1.06, 0.01, '#101938', true),
           ...[-1, 1].flatMap((i) => [0.07, 0.97].map((y) => box(i * (w / 2 - 0.15), y, 0.045, 0.16, 0.16, 0.02, '#8793a1'))),
           ...[-1, 1].flatMap((i) => [0.02, 1.13].map((y) => box(i * (w / 2 - 0.06), y, 0.05, 0.05, 0.05, 0.02, '#d9e1e8'))),
-          ...Array.from({ length: 7 }, (_, i) =>
-            box((rnd() - 0.5) * (w - 0.5), 0.2 + ((i + rnd()) / 7) * 0.78, 0.042, 0.02, 0.02, 0.01, '#e8f0ff', true),
-          ),
         ];
       return [
         box(0, 0, 0, w, 1.2, 0.06, trim),

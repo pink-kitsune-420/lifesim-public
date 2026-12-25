@@ -32,6 +32,7 @@
     type SearchHit,
     type WebQueryEvaluation,
     type WebSuggestion,
+    weatherOver,
   } from '@lifesim/bundled';
   import { coverFor, previewBackdrop } from '../lib/hosted-art';
   import { session } from '../lib/session.svelte';
@@ -95,7 +96,7 @@
     const rules = worldRulesOf(g);
     const sites = allWebsitesOf(g);
     const activeSite = sites.find((s) => s.domain === currentDomain) ?? sites[0];
-    const weather = g.world.flags.weather as { id: string; label: string; line: string } | undefined;
+    const weather = weatherOver(g.world) as { id: string; label: string; line: string } | undefined;
     const pf = portfolioSummary(g);
     const newsStories = saveDrivenNewsStories(g);
     const posts = socialFeedPosts(g);

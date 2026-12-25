@@ -15,7 +15,7 @@ import {
   type WebSiteDef,
   type WorldRulesDef,
 } from '@lifesim/engine';
-import { buildAiContinuityContext } from '@lifesim/mod-core-life';
+import { buildAiContinuityContext, weatherOver } from '@lifesim/mod-core-life';
 import { providerFor } from '@lifesim/mod-ai';
 import { portfolioSummary } from '@lifesim/mod-bank';
 import { allWebsitesOf } from '@lifesim/mod-phone';
@@ -207,7 +207,7 @@ export function saveDrivenNewsStories(game: Game): WebArticleDef[] {
   const rules = worldRulesOf(game);
   const stories: WebArticleDef[] = [];
   const day = dayOf(game.world.time) + 1;
-  const weather = game.world.flags.weather as { id?: string; label?: string; line?: string; rain?: boolean; cold?: boolean } | undefined;
+  const weather = weatherOver(game.world) as { id?: string; label?: string; line?: string; rain?: boolean; cold?: boolean } | undefined;
   const districts = Object.values(game.world.districts);
   const d1 = districts[0]?.name ?? rules.worldName;
   const places = Object.values(game.world.places).filter((p) => p.public);
@@ -503,7 +503,7 @@ function synthesizeGroundedSiteOffline(game: Game, ev: WebQueryEvaluation, rules
     (ev.matchedPlace ? game.world.districts[ev.matchedPlace.district]?.name : undefined) ??
     districts[0]?.name ??
     rules.worldName;
-  const weather = (game.world.flags.weather as { label?: string } | undefined)?.label?.toLowerCase() ?? 'mild';
+  const weather = (weatherOver(game.world) as { label?: string } | undefined)?.label?.toLowerCase() ?? 'mild';
   const articles: WebArticleDef[] = [];
 
   if (ev.matchedPlace) {

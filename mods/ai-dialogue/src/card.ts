@@ -1,4 +1,4 @@
-import { buildAiContinuityContext, type AiContinuityPurpose } from '@lifesim/mod-core-life';
+import { buildAiContinuityContext, type AiContinuityPurpose, weatherOver } from '@lifesim/mod-core-life';
 // The director's prefix and the scene card: what a model is told before it speaks for a character.
 //
 // The prefix is the same text in every request, so a llama.cpp server reuses its cached tokens. The card is built
@@ -196,7 +196,7 @@ export function buildSceneCard(game: Game, speakerId: Id, listenerId: Id, budget
   const me: Character = game.char(speakerId);
   const place = game.place(me.location);
   const district = w.districts[place.district]?.name;
-  const weather = w.flags.weather as { label?: string; line?: string } | undefined;
+  const weather = weatherOver(w) as { label?: string; line?: string } | undefined;
   const ambience = place.ambience?.find((a) => inWindow(minuteOfDay(now), a.from, a.to))?.text;
 
   const scene = [

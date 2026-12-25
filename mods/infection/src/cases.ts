@@ -36,6 +36,8 @@ export const BACK_WITHIN = 14 * DAY;
 export type Outbreak = 'world' | 'on' | 'off';
 /** Whether any of this goes on here. */
 export const outbreak = (game: Game): boolean => {
+  // The views ask in every world, with or without this mod in it.
+  if (!game.content.worldOptions.has('infection.outbreak')) return false;
   const o = game.option<Outbreak>('infection.outbreak');
   return o === 'on' || (o === 'world' && !!game.world.flags.outbreak);
 };

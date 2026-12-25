@@ -1,5 +1,13 @@
 import { hm, type Game, type ModDefinition } from '@lifesim/engine';
-import { hasWeatherProtection, say, type ChatTopicDef, type LineContextDef, type TravelData, type TravelMode } from '@lifesim/mod-core-life';
+import {
+  hasWeatherProtection,
+  say,
+  type ChatTopicDef,
+  type LineContextDef,
+  type TravelData,
+  type TravelMode,
+  weatherOver,
+} from '@lifesim/mod-core-life';
 
 export interface Weather {
   id: 'sunny' | 'cloudy' | 'rain' | 'cold';
@@ -14,7 +22,7 @@ export const WEATHER: (Weather & { weight: number })[] = [
   { id: 'cold', label: 'Cold', line: 'A sharp, bitter cold.', weight: 1 },
 ];
 
-export const weatherNow = (game: Game): Weather | null => (game.world.flags.weather as unknown as Weather | undefined) ?? null;
+export const weatherNow = (game: Game): Weather | null => (weatherOver(game.world) as unknown as Weather | undefined) ?? null;
 
 /** Weight multipliers per climate setting. */
 const CLIMATES: Record<string, Partial<Record<Weather['id'], number>>> = {

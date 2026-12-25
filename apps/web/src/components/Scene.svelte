@@ -22,6 +22,8 @@
     vehicleCargoSummary,
     walkToNpc,
     worldKitOf,
+    chartOf,
+    weatherOver,
   } from '@lifesim/bundled';
   import { eventPicture, placePicture, previewAvatar, previewBackdrop } from '../lib/hosted-art';
   import { fmtClock, fmtDuration, fmtHours, inWindow, minuteOfDay, WEEKDAYS, owns } from '@lifesim/engine';
@@ -49,6 +51,7 @@
   }
   import InteriorMap, { type SpotQuickAction } from './InteriorMap.svelte';
   import ExteriorMap from './ExteriorMap.svelte';
+  import SpaceChart from './SpaceChart.svelte';
   let WorldStage3DComp = $state<Component<{ mode: '3d' | '2.5d'; modalOpen?: boolean; onInspectNpc?: (id: string) => void }> | null>(null);
   let world3dError = $state<string | null>(null);
   $effect(() => {
@@ -77,7 +80,7 @@
   let feedEl: HTMLElement | undefined = $state();
   // Story-first default: keep narrative prose generous and unclipped; 2D floorplan & Town Map live in sidebar or 1-click toggle.
   let showMap = $state(false);
-  let mapMode = $state<'auto' | 'interior' | 'town'>('auto');
+  let mapMode = $state<'auto' | 'interior' | 'town' | 'stars'>('auto');
   let activeCutscene = $state<ReturnType<typeof buildAdaptiveLiveCutscene> | null>(null);
   const mapOpenOnDesktop = $derived(!ui.narrow && !!workspace.data.panels.find((p) => p.id === 'life.map')?.open);
   let assetTick = $state(0);
@@ -141,7 +144,7 @@
       : [];
     const activeSpot = rooms.length ? currentSpotOf(g, place.id) : undefined;
     const mod = minuteOfDay(g.world.time);
-    const weather = g.world.flags.weather as { id: string } | undefined;
+    const weather = weatherOver(g.world) as { id: string } | undefined;
     const primaryByWho = new Map(view.people.filter((p) => p.primary).map((p) => [p.who, p.primary!]));
     const people = g.presentAt(place.id, me.id).map((c) => {
       const name = g.displayName(me.id, c.id);
@@ -328,8 +331,21 @@
     return !!session.game && !!streetPosition(session.game);
   });
   const preferInterior = $derived(canShowFloorplan && v.place.viewpoint !== 'exterior' && !onStreet);
-  const activeMapView = $derived<'interior' | 'town'>(
-    mapMode === 'auto' ? (preferInterior ? 'interior' : 'town') : mapMode === 'interior' && canShowFloorplan ? 'interior' : 'town',
+  /** Where the planets move, there is a chart of them. */
+  const stars = $derived.by(() => {
+    void session.version;
+    return !!session.game && !!chartOf(session.game);
+  });
+  const activeMapView = $derived<'interior' | 'town' | 'stars'>(
+    mapMode === 'stars' && stars
+      ? 'stars'
+      : mapMode === 'auto'
+        ? preferInterior
+          ? 'interior'
+          : 'town'
+        : mapMode === 'interior' && canShowFloorplan
+          ? 'interior'
+          : 'town',
   );
   const showInlineMapToggle = $derived(!mapOpenOnDesktop);
 
@@ -408,51 +424,56 @@
   }}
 />
 
+{#snippet mapTab(kind: 'interior' | 'town' | 'stars', label: string)}
+  <button
+    type="button"
+    class="map-mode-btn"
+    class:active={activeMapView === kind}
+    aria-pressed={activeMapView === kind}
+    onclick={() => (mapMode = kind)}
+  >
+    {label}
+  </button>
+{/snippet}
+{#snippet mapTabs()}
+  <div class="map-mode-switch" role="group" aria-label="Map view mode">
+    {#if canShowFloorplan}{@render mapTab('interior', 'Floorplan')}{/if}
+    {@render mapTab('town', 'Town Map')}
+    {#if stars}{@render mapTab('stars', 'Star Chart')}{/if}
+  </div>
+{/snippet}
+{#snippet mapView(compact: boolean)}
+  {#if activeMapView === 'stars'}
+    <SpaceChart />
+  {:else if activeMapView === 'interior' && v.floorplan && v.activeRoom}
+    <InteriorMap
+      place={v.place}
+      layout={v.floorplan}
+      activeRoomId={v.activeRoom.id}
+      activeSpot={v.activeSpot}
+      npcs={v.mapNpcs}
+      placedFurniture={v.placedFurniture}
+      spotActions={v.mapSpotActions}
+      dirtyDishes={v.dirtyDishes}
+      onSelectSpot={switchSpot}
+      onSelectNpc={walkAndInspectNpc}
+      onFrontDoor={stepOutside}
+    />
+  {:else}
+    <ExteriorMap {view} {compact} onOpenGo={(el) => ui.open('act', el, { path: ['Go'] })} />
+  {/if}
+{/snippet}
+
 <Workspace {modalOpen}>
   {#snippet map()}
     <div class="side-map-bar">
-      {#if canShowFloorplan}
-        <div class="map-mode-switch" role="group" aria-label="Map view mode">
-          <button
-            type="button"
-            class="map-mode-btn"
-            class:active={activeMapView === 'interior'}
-            aria-pressed={activeMapView === 'interior'}
-            onclick={() => (mapMode = 'interior')}
-          >
-            Floorplan
-          </button>
-          <button
-            type="button"
-            class="map-mode-btn"
-            class:active={activeMapView === 'town'}
-            aria-pressed={activeMapView === 'town'}
-            onclick={() => (mapMode = 'town')}
-          >
-            Town Map
-          </button>
-        </div>
+      {#if canShowFloorplan || stars}
+        {@render mapTabs()}
       {:else}
         <span class="map-mode-title">Town Map{v.district ? ` · ${v.district}` : ''}</span>
       {/if}
     </div>
-    {#if activeMapView === 'interior' && v.floorplan && v.activeRoom}
-      <InteriorMap
-        place={v.place}
-        layout={v.floorplan}
-        activeRoomId={v.activeRoom.id}
-        activeSpot={v.activeSpot}
-        npcs={v.mapNpcs}
-        placedFurniture={v.placedFurniture}
-        spotActions={v.mapSpotActions}
-        dirtyDishes={v.dirtyDishes}
-        onSelectSpot={switchSpot}
-        onSelectNpc={walkAndInspectNpc}
-        onFrontDoor={stepOutside}
-      />
-    {:else}
-      <ExteriorMap {view} compact onOpenGo={(el) => ui.open('act', el, { path: ['Go'] })} />
-    {/if}
+    {@render mapView(true)}
   {/snippet}
   {#snippet people()}
     <section class="people" aria-label="People here">
@@ -793,45 +814,10 @@
           {/if}
           {#if showMap && showInlineMapToggle}
             <div class="inline-map-wrap">
-              {#if canShowFloorplan}
-                <div class="map-mode-switch" role="group" aria-label="Map view mode">
-                  <button
-                    type="button"
-                    class="map-mode-btn"
-                    class:active={activeMapView === 'interior'}
-                    aria-pressed={activeMapView === 'interior'}
-                    onclick={() => (mapMode = 'interior')}
-                  >
-                    Floorplan
-                  </button>
-                  <button
-                    type="button"
-                    class="map-mode-btn"
-                    class:active={activeMapView === 'town'}
-                    aria-pressed={activeMapView === 'town'}
-                    onclick={() => (mapMode = 'town')}
-                  >
-                    Town Map
-                  </button>
-                </div>
+              {#if canShowFloorplan || stars}
+                {@render mapTabs()}
               {/if}
-              {#if activeMapView === 'interior' && v.floorplan && v.activeRoom}
-                <InteriorMap
-                  place={v.place}
-                  layout={v.floorplan}
-                  activeRoomId={v.activeRoom.id}
-                  activeSpot={v.activeSpot}
-                  npcs={v.mapNpcs}
-                  placedFurniture={v.placedFurniture}
-                  spotActions={v.mapSpotActions}
-                  dirtyDishes={v.dirtyDishes}
-                  onSelectSpot={switchSpot}
-                  onSelectNpc={walkAndInspectNpc}
-                  onFrontDoor={stepOutside}
-                />
-              {:else}
-                <ExteriorMap {view} onOpenGo={(el) => ui.open('act', el, { path: ['Go'] })} />
-              {/if}
+              {@render mapView(false)}
             </div>
           {/if}
         {:else if showInlineMapToggle}
@@ -969,45 +955,10 @@
             </header>
             <div class="stage-drawer-body">
               {#if ui.stageDrawer === 'map'}
-                {#if canShowFloorplan}
-                  <div class="map-mode-switch" role="group" aria-label="Map view mode">
-                    <button
-                      type="button"
-                      class="map-mode-btn"
-                      class:active={activeMapView === 'interior'}
-                      aria-pressed={activeMapView === 'interior'}
-                      onclick={() => (mapMode = 'interior')}
-                    >
-                      Floorplan
-                    </button>
-                    <button
-                      type="button"
-                      class="map-mode-btn"
-                      class:active={activeMapView === 'town'}
-                      aria-pressed={activeMapView === 'town'}
-                      onclick={() => (mapMode = 'town')}
-                    >
-                      Town Map
-                    </button>
-                  </div>
+                {#if canShowFloorplan || stars}
+                  {@render mapTabs()}
                 {/if}
-                {#if activeMapView === 'interior' && v.floorplan && v.activeRoom}
-                  <InteriorMap
-                    place={v.place}
-                    layout={v.floorplan}
-                    activeRoomId={v.activeRoom.id}
-                    activeSpot={v.activeSpot}
-                    npcs={v.mapNpcs}
-                    placedFurniture={v.placedFurniture}
-                    spotActions={v.mapSpotActions}
-                    dirtyDishes={v.dirtyDishes}
-                    onSelectSpot={switchSpot}
-                    onSelectNpc={walkAndInspectNpc}
-                    onFrontDoor={stepOutside}
-                  />
-                {:else}
-                  <ExteriorMap {view} compact onOpenGo={(el) => ui.open('act', el, { path: ['Go'] })} />
-                {/if}
+                {@render mapView(true)}
               {:else}
                 <div class="drawer-actions">
                   <button
