@@ -540,7 +540,11 @@ const TAPERED_MUZZLES: ReadonlySet<string> = new Set(['canine', 'feline', 'wolf'
 /** The short muzzles, whose teeth still fit above a small chin. */
 const SMALL_CHINS: ReadonlySet<string> = new Set(['feline', 'mask', 'rodent', 'bat']);
 
-/** What makes each kind of face itself. The bare model has a broad, square jaw, so every one of them says how far to leave it. */
+/**
+ * What makes each kind of face itself. The bare model has a broad, square jaw, so every one of them says how far to leave it.
+ * A small chin comes from `chinWidth`. Much `jawWidth` below nought makes a straight V from ear to chin, and past -0.9 the
+ * cheeks cave in and the chin folds to a spike.
+ */
 const FACE_ARCHETYPE_DELTAS: Record<
   ResolvedFaceArchetype,
   {
@@ -554,6 +558,8 @@ const FACE_ARCHETYPE_DELTAS: Record<
     chinWidth: number;
     chinHeight: number;
     jawWidth: number;
+    /** The same two for a head with a muzzle or beak, which covers what they would spoil on a person. */
+    underSnout: { chinWidth: number; jawWidth: number };
     cheekbones: number;
     browsHeight: number;
     browsAngle: number;
@@ -569,9 +575,10 @@ const FACE_ARCHETYPE_DELTAS: Record<
     noseWidth: -0.34,
     noseBridge: -0.36,
     noseLength: -0.6,
-    chinWidth: -0.95,
+    chinWidth: -0.85,
     chinHeight: -0.7,
-    jawWidth: -1.25,
+    jawWidth: -0.3,
+    underSnout: { chinWidth: -0.95, jawWidth: -1.25 },
     cheekbones: -0.1,
     browsHeight: 0.14,
     browsAngle: -0.12,
@@ -586,9 +593,10 @@ const FACE_ARCHETYPE_DELTAS: Record<
     noseWidth: -0.12,
     noseBridge: 0.18,
     noseLength: -0.1,
-    chinWidth: -0.85,
+    chinWidth: -0.75,
     chinHeight: -0.15,
-    jawWidth: -0.8,
+    jawWidth: -0.45,
+    underSnout: { chinWidth: -0.85, jawWidth: -0.8 },
     cheekbones: 0.48,
     browsHeight: -0.12,
     browsAngle: 0.32,
@@ -603,9 +611,10 @@ const FACE_ARCHETYPE_DELTAS: Record<
     noseWidth: -0.38,
     noseBridge: -0.22,
     noseLength: -0.35,
-    chinWidth: -1.15,
+    chinWidth: -0.92,
     chinHeight: -0.4,
-    jawWidth: -1.35,
+    jawWidth: -0.42,
+    underSnout: { chinWidth: -1.15, jawWidth: -1.35 },
     cheekbones: 0.08,
     browsHeight: 0.28,
     browsAngle: 0.08,
@@ -620,9 +629,10 @@ const FACE_ARCHETYPE_DELTAS: Record<
     noseWidth: -0.08,
     noseBridge: 0.26,
     noseLength: 0,
-    chinWidth: -0.5,
+    chinWidth: -0.45,
     chinHeight: -0.1,
-    jawWidth: -0.85,
+    jawWidth: -0.45,
+    underSnout: { chinWidth: -0.5, jawWidth: -0.85 },
     cheekbones: 0.38,
     browsHeight: 0.04,
     browsAngle: 0.16,
@@ -637,9 +647,10 @@ const FACE_ARCHETYPE_DELTAS: Record<
     noseWidth: -0.22,
     noseBridge: -0.18,
     noseLength: -0.55,
-    chinWidth: -1.1,
+    chinWidth: -0.9,
     chinHeight: -0.7,
-    jawWidth: -1.25,
+    jawWidth: -0.35,
+    underSnout: { chinWidth: -1.1, jawWidth: -1.25 },
     cheekbones: 0.1,
     browsHeight: 0.08,
     browsAngle: 0.06,
@@ -654,9 +665,10 @@ const FACE_ARCHETYPE_DELTAS: Record<
     noseWidth: -0.2,
     noseBridge: 0,
     noseLength: 0,
-    chinWidth: -0.44,
+    chinWidth: -0.3,
     chinHeight: 0.05,
-    jawWidth: -0.85,
+    jawWidth: -0.5,
+    underSnout: { chinWidth: -0.44, jawWidth: -0.85 },
     cheekbones: 0.3,
     browsHeight: 0,
     browsAngle: 0,
@@ -698,8 +710,13 @@ export function resolveMorphWeights(pal: RigPalette, render: ArtStyleRender, pro
         : 0.14;
 
   const faceShape = pal.faceShape ?? 'oval';
-  // On a real face a pointed chin is a hint, not a triangle.
-  const mild = arch === 'realistic' ? 0.45 : 1;
+  // A face shape narrows the same jaw the style does. At full strength together they leave no cheek and a spike for a chin.
+  // A snout covers all of that, and its own fit already allows for it.
+  const human = kind === 'human';
+  const shape = human ? 0.55 : 1;
+  const taper = human ? ad : ad.underSnout;
+  const broad = human ? 0.25 * Math.max(0, -genderFem) : 0;
+  const [jawFloor, chinFloor] = human ? [-0.8, -0.95] : [-1.6, -1.3];
   const eyeShape = pal.eyeShape ?? 'almond';
   const noseStyle = pal.noseStyle ?? 'delicate';
   const lipFullness = pal.lipFullness ?? 'medium';
@@ -721,16 +738,20 @@ export function resolveMorphWeights(pal: RigPalette, render: ArtStyleRender, pro
     shoulders_broad: clamp(((pal.shoulderScale ?? 1.0) - 1.0) * 2.5, -1.15, 1.25),
     hip_wide: clamp(((pal.hipScale ?? 1.0) - 1.0) * 2.5, -1.15, 1.25),
     waist_slim: clamp((1.0 - (pal.waistScale ?? 1.0)) * 2.5, -1.15, 1.25),
-    face_oval: faceShape === 'oval' ? 0.92 : 0,
-    face_round: faceShape === 'round' ? 1.08 : 0,
-    face_square: faceShape === 'square' ? 1.08 : 0,
-    face_heart: faceShape === 'heart' ? 1.08 * mild : 0,
-    face_diamond: faceShape === 'diamond' ? 1.08 * mild : 0,
-    face_long: faceShape === 'long' ? 1.02 : 0,
-    jaw_width: clamp(((pal.jawWidthScale ?? 1.0) - 1.0) * 2.8 + ad.jawWidth * slender * own, -1.6, 1.15),
+    face_oval: faceShape === 'oval' ? 0.92 * shape : 0,
+    face_round: faceShape === 'round' ? 1.08 * shape : 0,
+    face_square: faceShape === 'square' ? 1.08 * shape : 0,
+    face_heart: faceShape === 'heart' ? 1.08 * shape : 0,
+    face_diamond: faceShape === 'diamond' ? 1.08 * shape : 0,
+    face_long: faceShape === 'long' ? 1.02 * shape : 0,
+    jaw_width: clamp(((pal.jawWidthScale ?? 1.0) - 1.0) * 2.8 + taper.jawWidth * slender * own + broad, jawFloor, 1.15),
     chin_height: clamp(((pal.chinLengthScale ?? 1.0) - 1.0) * 2.4 + ad.chinHeight * own, -1.0, 1.0),
-    chin_width: clamp((faceShape === 'heart' ? -0.35 * mild : faceShape === 'square' ? 0.35 : 0) + ad.chinWidth * slender * own, -1.3, 0.9),
-    cheekbones: clamp((faceShape === 'diamond' ? 0.55 : faceShape === 'round' ? -0.25 : 0) + ad.cheekbones, -0.8, 1.0),
+    chin_width: clamp(
+      (faceShape === 'heart' ? -0.35 * shape : faceShape === 'square' ? 0.35 * shape : 0) + taper.chinWidth * slender * own,
+      chinFloor,
+      0.9,
+    ),
+    cheekbones: clamp((faceShape === 'diamond' ? 0.55 * shape : faceShape === 'round' ? -0.25 : 0) + ad.cheekbones, -0.8, 1.0),
     eyes_size: clamp(((pal.eyeSizePct ?? 100) - 100) / 18 + (render.eyeScale - 1.0) * 1.15 + ad.eyesSize, -0.9, 1.38),
     eyes_width: clamp((eyeShape === 'narrow' ? 0.28 : eyeShape === 'wide' ? 0.18 : 0) + ad.eyesWidth, -0.8, 1.0),
     eyes_height: clamp((eyeShape === 'wide' ? 0.44 : eyeShape === 'narrow' ? -0.32 : 0) + ad.eyesHeight, -0.8, 1.1),

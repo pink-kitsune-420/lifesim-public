@@ -4,7 +4,7 @@ import { resolveArtStyle, rigPaletteFromVisualSpec, type RigPalette } from '@lif
 import { buildProceduralAnimeRig } from '../src/lib/rig3d';
 import { muzzleSpecOf } from '../src/lib/rig2d/animal-face-2d';
 import { resolveEffectiveFaceArchetype, resolveStudioLighting, resolveStyleProfile } from '../src/lib/rig3d/style-profile';
-import { resolveMorphWeights } from '../src/lib/rig3d/universal-human-data';
+import { evaluateUniversalHuman, getUniversalHumanAsset, resolveMorphWeights } from '../src/lib/rig3d/universal-human-data';
 
 const pal: RigPalette = {
   skin: '#e8b596',
@@ -26,13 +26,13 @@ const face = (style: string, over: Partial<RigPalette> = {}) => {
 const ANIME = ['semi-realistic-anime', 'soft-anime-cel', 'painterly-cozy'];
 
 describe('kinds of face', () => {
-  it('give anime a small pointed chin, and realism a broader one that is still not square', () => {
+  it('give anime full cheeks over a small chin, and realism a broader chin that is still not square', () => {
     const real = face('editorial-realism');
     expect(real.jaw_width).toBeLessThan(-0.4);
     for (const s of ANIME) {
       const f = face(s);
-      expect(f.jaw_width, s).toBeLessThan(real.jaw_width! - 0.25);
-      expect(f.chin_width, s).toBeLessThan(real.chin_width! - 0.4);
+      expect(f.jaw_width, s).toBeLessThan(-0.2);
+      expect(f.chin_width, s).toBeLessThan(real.chin_width! - 0.3);
       expect(f.eyes_size, s).toBeGreaterThan(real.eyes_size! + 0.2);
     }
   });
@@ -46,10 +46,37 @@ describe('kinds of face', () => {
     }
   });
 
+  it('never hollow the cheeks or fold the chin to a spike, whatever shape and jaw a face was given', () => {
+    const asset = getUniversalHumanAsset();
+    const front = [...new Set(asset.headSrc)];
+    for (const s of [...ANIME, 'semi-realistic-illustrated', 'editorial-realism'])
+      for (const faceShape of ['oval', 'round', 'square', 'heart', 'diamond', 'long'] as const)
+        for (const jawWidthScale of [0.88, 1]) {
+          const { render } = resolveArtStyle(s);
+          const ev = evaluateUniversalHuman({ ...pal, frameBlendPct: 90, faceShape, jawWidthScale }, render, resolveStyleProfile(render));
+          const at = (v: number, k: number) => ev.bodyPos[v * 3 + k]!;
+          const eye = ev.eyeCenterL;
+          const lip = at(asset.lipRings[0]![0]!, 1);
+          // Half the width of the front of the face, in eye-to-lip drops, at a height of the same measure.
+          const width = (h: number) => {
+            const drop = eye.y - lip;
+            let most = 0;
+            for (const v of front)
+              if (Math.abs((at(v, 1) - lip) / drop - h) < 0.09 && at(v, 2) > eye.z - 0.55 * drop) most = Math.max(most, Math.abs(at(v, 0)));
+            return most / drop;
+          };
+          const [cheek, mouth, chin] = [width(0.5), width(0), width(-0.4)];
+          const who = `${s} ${faceShape} ${jawWidthScale}`;
+          expect(mouth / cheek, who).toBeGreaterThan(0.64);
+          expect(chin, who).toBeGreaterThan(0.325);
+          expect(chin, who).toBeLessThan(mouth);
+        }
+  });
+
   it('leave a muzzle the room its teeth need', () => {
     for (const s of ANIME) {
       const wolf = face(s, { headMorph: 'muzzle-canine' } as Partial<RigPalette>);
-      expect(wolf.jaw_width, s).toBeGreaterThan(face(s).jaw_width! + 0.5);
+      expect(wolf.jaw_width, s).toBeGreaterThan(-0.2);
       expect(wolf.chin_height, s).toBeGreaterThan(face(s).chin_height! + 0.2);
     }
   });
