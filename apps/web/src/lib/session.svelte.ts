@@ -390,7 +390,8 @@ class Session extends SessionSaves {
   /** The player's mod settings (per browser, not per save). */
   settings = $state<SettingsStore>(storedSettings());
   /** Imported packs (raw JSON by id) and the mods made from them; a pack that no longer checks out is left out. */
-  packs = $state<Record<string, unknown>>(storedPacks());
+  // Raw: what a pack says is copied into new games, and a reactive wrapper can’t be.
+  packs = $state.raw<Record<string, unknown>>(storedPacks());
   packMods = $derived(
     Object.values(this.packs).flatMap((j) => {
       const r = packToMod(j);

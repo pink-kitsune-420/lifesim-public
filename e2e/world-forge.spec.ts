@@ -67,3 +67,21 @@ test('World Architect generates packs, Browser is diegetic with world-rule 404s,
   await debug.getByRole('button', { name: /Publish & Bookmark/ }).click();
   await expect(debug).toContainText('Published secret-club.local');
 });
+
+test('a world made in World Architect can be started', async ({ page }) => {
+  await page.goto('/');
+  await openMods(page);
+  await page.getByRole('button', { name: /Open World & Content Studio/ }).click();
+  const studio = page.getByRole('dialog', { name: /World & Content Studio/ });
+  await studio.getByLabel('World concept prompt').fill('Rainy cyberpunk port with credits');
+  await studio.getByRole('button', { name: /Generate World/ }).click();
+  await studio.getByRole('button', { name: 'Install pack into LifeSim' }).click();
+  await expect(studio).toContainText(/Installed/);
+  await studio.getByRole('button', { name: 'Close' }).click();
+  // Packs come back out of storage on the next visit.
+  await page.reload();
+  await page.getByText('Quick customize without wizard').click();
+  await page.locator('.scenarios label', { hasText: 'New Arrival' }).click();
+  await page.getByRole('button', { name: 'Start with custom settings' }).click();
+  await expect(page.locator('button.act').first()).toBeVisible();
+});
