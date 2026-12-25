@@ -3,6 +3,7 @@
 // 2. 1-prompt Standalone World Pack Architect for Pack & World Studio
 // 3. Preview-before-spawn Live Mid-Game World Expander (Places, NPCs, Lore Codex)
 
+import { ruin, soundsInfected, soundsRuined } from './world-forge-ruined';
 import {
   hm,
   money,
@@ -272,7 +273,8 @@ export function publishSiteArticle(game: Game, domain: string, article: WebArtic
 export function draftWorldPackOffline(prompt: string): { pack: Record<string, unknown>; source: 'offline'; note: string } {
   const clean = prompt.trim() || 'Sunlit Coastal Port';
   const low = clean.toLowerCase();
-  const isSciFi = /cyber|neon|space|orbital|station|sci-?fi|future|mars|synth/i.test(low);
+  const isRuined = soundsRuined(low);
+  const isSciFi = !isRuined && /cyber|neon|space|orbital|station|sci-?fi|future|mars|synth/i.test(low);
   const isFantasy = /fantasy|medieval|magic|tavern|guild|kingdom|wizard|castle|dragon/i.test(low);
   const isCoastal = /coast|island|harbour|harbor|sea|mediterranean|beach|port/i.test(low);
 
@@ -579,6 +581,9 @@ export function draftWorldPackOffline(prompt: string): { pack: Record<string, un
     conditions: [],
     characterPresets: [],
   };
+
+  if (isRuined) ruin(pack, { id: pid, name: worldName });
+  else if (soundsInfected(low)) pack.outbreak = true;
 
   return {
     pack,

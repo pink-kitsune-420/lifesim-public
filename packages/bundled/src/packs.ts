@@ -31,6 +31,8 @@ import { boardFromPack, startBoard, type ChessSet, type BoardPack, type BoardRul
 
 import { readScene, registerScene, type ScenePack } from './pack-scenes';
 import { readPackCatalog, registerPackCatalog, type PackCatalog } from './pack-catalog';
+import { readPackMaking, registerPackMaking, type PackMaking } from './pack-making';
+import { GRAVE_FEVER } from '@lifesim/mod-infection';
 export const PACK_FORMAT = 'lifesim-pack';
 
 type Raw = Record<string, unknown>;
@@ -87,6 +89,10 @@ export interface Pack {
   ties: { a: string; b: string; familiarity: number; affection: number }[];
   jobs: JobDef[];
   catalog: PackCatalog;
+  /** What can be made at a bench, and what comes apart. */
+  making: PackMaking;
+  /** Grave fever is about from the first day (see the infection mod). */
+  outbreak: boolean;
 }
 
 export interface PackPerson {
@@ -102,6 +108,8 @@ export interface PackPerson {
   secrets: string[];
   money: { income: number; rent: number; savings: number };
   routine: RoutineBlock[];
+  /** Turned, this many days before the life begins. */
+  lost?: number;
 }
 
 const DAY_NAMES = ['mon', 'tue', 'wed', 'thu', 'fri', 'sat', 'sun'];
@@ -331,6 +339,11 @@ export function packToMod(json: unknown, settings: readonly string[] = []): Pack
         };
       }),
     };
+    if (raw.lost !== undefined) {
+      const ago = num(raw.lost, 0, 365);
+      if (ago === undefined) err(`${where}.lost`, 'must be how many days ago they turned, from 0 to 365');
+      else person.lost = ago;
+    }
     unique(where, person.id);
     if (!person.name) err(where, 'needs a name');
     if (!person.descriptor) err(where, 'needs a descriptor (how strangers see them: "a woman in a green apron")');
@@ -520,6 +533,18 @@ export function packToMod(json: unknown, settings: readonly string[] = []): Pack
   for (const c of conflicts) if (c in requires) err('conflicts', `"${c}" is also in requires`);
   const worldKit = str(json.worldKit);
   if (json.worldKit !== undefined && !(worldKit && worldKit in WORLD_KITS)) err('worldKit', `must be one of ${Object.keys(WORLD_KITS).join(', ')}`);
+  const making = readPackMaking(
+    list(json.crafting, 'crafting', err),
+    list(json.salvage, 'salvage', err),
+    ownId,
+    { prefix, items: new Set(items.map((i) => i.id)) },
+    err,
+  );
+  if (making.recipes.length || making.salvage.length) requires.crafting ??= '^0.1.0';
+  if (json.outbreak !== undefined && typeof json.outbreak !== 'boolean') err('outbreak', 'must be true or false');
+  const outbreak = json.outbreak === true;
+  if (people.some((p) => p.lost !== undefined) && !outbreak) err('people', '"lost" needs "outbreak": true');
+  if (outbreak) requires.infection ??= '^0.1.0';
   const catalog = readPackCatalog(json, ownId, unique, err, requires);
   if (errors.length || !id) return { ok: false, errors };
   const pack: Pack = {
@@ -547,6 +572,8 @@ export function packToMod(json: unknown, settings: readonly string[] = []): Pack
     ties,
     jobs,
     catalog,
+    making,
+    outbreak,
   };
   return { ok: true, pack, mod: modOf(pack) };
 }
@@ -622,6 +649,7 @@ function modOf(pack: Pack): ModDefinition {
       }
       for (const item of pack.items) api.item(item);
       registerPackCatalog(api, pack.catalog);
+      registerPackMaking(api, pack.making);
       for (const entry of pack.lore) api.registry<LoreEntry>('lore').add(entry);
       for (const [id, lines] of Object.entries(pack.texts)) api.text(id, lines);
       if (pack.jobs.length) {
@@ -638,6 +666,7 @@ function modOf(pack: Pack): ModDefinition {
           ...(sc.options ? { options: sc.options } : {}),
           setup({ game, player }) {
             if (pack.worldKit) game.emit('flag.set', { key: 'worldKit', value: pack.worldKit });
+            if (pack.outbreak) game.emit('flag.set', { key: 'outbreak', value: true });
             for (const d of pack.districts) {
               if (!game.world.districts[d.id]) game.emit('district.add', { district: structuredClone(d) });
             }
@@ -721,6 +750,7 @@ function addToWorld(game: Game, pack: Pack): void {
       bio: n.bio,
     };
     c.location = routineSpot(c, w.time)?.at ?? n.home;
+    if (n.lost !== undefined) c.flags.lost = { strain: GRAVE_FEVER, at: w.time - n.lost * 1440 };
     game.emit('character.add', { character: c });
   }
   for (const t of pack.ties) {

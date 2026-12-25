@@ -58,6 +58,14 @@ describe('Wrenfield', () => {
     expect(g.stat(g.player.id, 'money')).toBeGreaterThan(had);
   });
 
+  it('sells what people take every day, and leaves the rest to be found', () => {
+    const sold = (id: string) => content.items.require(id).tags.some((t) => t.startsWith('sold:'));
+    for (const id of ['med.insulin-pen', 'med.estradiol', 'med.testosterone', 'med.reliever-inhaler', 'antiseptic', 'groceries'])
+      expect(sold(id), id).toBe(true);
+    for (const id of ['suppressant', 'surgeons-roll', 'painkillers', 'activities.board-set', 'fishing-rod', 'pistol'])
+      expect(sold(id), id).toBe(false);
+  });
+
   it('has something worth going out for in every ruin, and a film for Wes', () => {
     const g = newGame();
     for (const p of PLACES.filter((q) => q.tags.some((t) => t.startsWith('scavenge:')))) {

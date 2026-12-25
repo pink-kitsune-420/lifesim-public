@@ -233,6 +233,21 @@ const WORKSHOP = [
   'bandage',
 ];
 
+/** Not on any shelf here: only what somebody left behind. What people take every day stays in the cupboard for them. */
+const FOUND_ONLY: readonly [tag: string, ids: readonly Id[]][] = [
+  [
+    'scavenge:medicine',
+    ['suppressant', 'surgeons-roll', 'painkillers', 'flu-tablets', 'supp.multivitamin', 'supp.vitamin-d', 'supp.iron-b12', 'supp.electrolytes'],
+  ],
+  ['scavenge:home', ['activities.board-set', 'activities.playing-cards', 'activities.poker-set', 'fishing-rod']],
+];
+function scarce(api: ModApi): void {
+  for (const [tag, ids] of FOUND_ONLY)
+    for (const id of ids)
+      if (api.content.items.has(id))
+        api.patch('item', id, (i) => ({ ...i, tags: [...i.tags.filter((t) => !t.startsWith('sold:') && t !== tag), tag] }));
+}
+
 function speakPlainly(api: ModApi): void {
   const say = (words: Record<string, string>) => {
     for (const [id, label] of Object.entries(words)) api.patch('action', id, (a: ActionDef) => ({ ...a, label }));
@@ -279,10 +294,12 @@ export const wrenfield: ModDefinition = {
     'A small town eleven weeks after an outbreak: one walled street, eight survivors, and ruined shops, flats and a hospital to search. Some of the lost can be brought home.',
   requires: { 'core-life': '^0.3.2', social: '^0.2.0', work: '^0.1.0', combat: '^0.2.0' },
   optional: {
+    activities: '^1.0.0',
     animals: '^0.1.0',
     farming: '^0.1.0',
     crafting: '^0.1.0',
     firearms: '^0.1.0',
+    fishing: '^0.1.0',
     infection: '^0.1.0',
     scavenging: '^0.1.0',
     weather: '^0.2.0',
@@ -327,7 +344,7 @@ export const wrenfield: ModDefinition = {
       id: 'wrenfield.shop-pharmacy',
       tag: 'shop:pharmacy',
       title: 'The locked cupboard',
-      subtitle: 'What little there is, and what it costs to get more',
+      subtitle: 'What people here take every day, and not much else',
       kind: 'items',
     });
     shops.add({
@@ -341,6 +358,7 @@ export const wrenfield: ModDefinition = {
     registerWrenfieldLines(api);
     registerStores(api);
     speakPlainly(api);
+    scarce(api);
     api.system({ id: 'wrenfield.callum', every: 30, run: callumHome });
 
     api.look({

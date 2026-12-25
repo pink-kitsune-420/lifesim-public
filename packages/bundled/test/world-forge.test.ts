@@ -212,4 +212,38 @@ describe('AI Provider Presets, Procedural Web Generator, World Architect & Live 
     const plain = start('A quiet modern town with a bakery');
     expect(worldKitOf(plain.g.world)).toBeNull();
   });
+
+  it('walls off one street when the idea is a world after the end', () => {
+    const built = packToMod(draftWorldPackOffline('A quiet valley after a zombie outbreak').pack);
+    if (!built.ok) throw new Error(built.errors.join(' '));
+    const all = [...BUNDLED_MODS, built.mod];
+    const { content } = loadMods(all, modsForSetting(all, built.mod.id, DEFAULT_MODS, DEFAULT_MODS));
+    expect(content.problems.filter((p) => p.severity === 'error')).toEqual([]);
+    const g = Game.create(content, content.scenarios.all().find((s) => s.id.startsWith(built.mod.id))!.id, {
+      seed: 4,
+      player: { name: 'Vex', pronouns: 'they', age: 26 },
+    });
+    expect(worldKitOf(g.world)?.id).toBe('ruined');
+    expect(g.world.flags.outbreak).toBe(true);
+    expect(worldMapChunkDb.curatedChunks(g.world).some((t) => t.tended)).toBe(true);
+    const lost = Object.values(g.world.characters).filter((c) => c.flags.lost);
+    expect(lost).toHaveLength(4);
+    expect(lost.every((c) => !g.world.places[c.location]!.tags.includes('safe-house'))).toBe(true);
+    // Its own recipe is on the bench, and makes something this world has.
+    const made = content
+      .customRegistry<{ id: string; makes: { item: string } }>('crafting-recipes')!
+      .all()
+      .find((r) => r.id.startsWith(built.mod.id))!;
+    expect(content.items.has(made.makes.item)).toBe(true);
+    for (let i = 0; i < 24; i++) g.advance(60);
+    expect(Game.replay(content, g.log).world).toEqual(g.world);
+  });
+
+  it('keeps an outbreak in a castle or on a space station where it is', () => {
+    const kit = (idea: string) => (({ worldKit, outbreak }) => ({ worldKit, outbreak }))(draftWorldPackOffline(idea).pack);
+    expect(kit('A medieval castle under siege by zombies')).toEqual({ worldKit: 'medieval', outbreak: true });
+    expect(kit('An outbreak on a space station')).toEqual({ worldKit: 'sci-fi', outbreak: true });
+    expect(kit('A post-apocalyptic future')).toEqual({ worldKit: 'ruined', outbreak: true });
+    expect(kit('A seaside town')).toEqual({ worldKit: undefined, outbreak: undefined });
+  });
 });

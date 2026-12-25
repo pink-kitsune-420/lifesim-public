@@ -11,6 +11,7 @@ Pick one on the title screen.
 | **Linden City** | A modern city: jobs, rent, cafés, a gym, a library and a phone |
 | **Harrow Bay** | A small harbour town with a fish market, boats and people who know each other |
 | **Aldermere** | A medieval market town with a castle and a farming village. You pay in silver, ride horses, and there is a little magic |
+| **Wrenfield** | One walled street and eight survivors, eleven weeks after an outbreak, and a ruined town outside to search. It has frightening and sad moments |
 
 ## Views
 
@@ -46,6 +47,8 @@ Walk out of your front door and the town carries on into the country: hills, woo
 - **Keep animals.** Feed, brush and pet them, and they come to trust you. Cows give milk, sheep wool and hens eggs. A horse that trusts you can be ridden.
 - **Fish.** Cast from a bank, a beach or a boat. Strike when the float goes under, reel, and let the line run when the fish does.
 - **Swim, dive and take a boat out.** The sea has reefs, kelp, a wreck and drowned ruins. Watch your breath.
+- **Make and mend.** Turn wood, cloth, metal and herbs into things you can use, at home or at a workbench. Take what you don’t need apart.
+- **Search empty places** in worlds that have them. Going carefully takes longer and makes less noise.
 - **Sell what you grow, gather and catch** at grocers and markets.
 
 ## Fighting and magic
@@ -63,6 +66,22 @@ You decide how far it goes, when you start a life or later under **Settings → 
 | Losing limbs | On or off | Off |
 | Show blood | On or off | On |
 | Magic | As the world has it, none, rare, common | As the world has it |
+
+### Outbreaks
+
+Wrenfield has a disease that turns people. Any other world can have it too, under **Settings → This world**:
+
+| Setting | Choices | To begin with |
+| --- | --- | --- |
+| Outbreak | Only in worlds that have one, here too, none | Only in worlds that have one |
+| How fast it works | About six days, two days, or most of a day | About two days |
+| Who can turn | Anyone, others but not you, nobody | Anyone |
+| How many it reaches | Few, some, many | Some |
+| Your blood | Like anyone’s, resistant, immune, nobody knows yet | Like anyone’s |
+| The cure | Can be worked out, only from notes others left, there isn’t one | Can be worked out |
+
+Wash a bite in the first hour. Medicine buys time. To work out a cure you need samples, a laboratory bench, a good head and patience, or
+the notes other people left behind. Board a place up with wood and nails before you sleep in it.
 
 ## With other people
 

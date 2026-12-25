@@ -15,7 +15,7 @@ import {
 import { WorldHost, loadMods, type Batch, type Change, type Deed, type DeedResult, type Id, type PlayerSpec, type SaveFile } from '@lifesim/engine';
 
 export interface LifeOptions {
-  /** A setting (`city`, `town`, `aldermere`) or one of its scenarios. */
+  /** A setting (`city`, `town`, `aldermere`, `wrenfield`) or one of its scenarios. */
   world?: string;
   /** Where it is kept. Without this it lasts as long as the server does. */
   file?: string;

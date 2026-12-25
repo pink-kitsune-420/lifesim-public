@@ -37,10 +37,21 @@ Each mod also carries its own semver in its definition; breaking data changes sh
   their own. **Blasters** in World options brings them to any world that has a range, or takes them away.
 - **Infection.** A disease any world can have, and off unless the world has an outbreak or you switch one on. A bite leaves you waiting
   to see; then come fever, failing, and turning. Clean it in the first hour, hold it off with medicine that works a little less each
-  time, take off the hand where the world allows losing limbs, or find the cure: samples, long sessions at a bench, and doses that also
-  bring back people who turned in the last two weeks. Those who have turned stand swaying where people used to be, come to loud shots,
-  bite, and never give up. How fast it works, who can turn and how many it reaches are world settings. There is also ash cough, which
+  time, take off the hand where the world allows losing limbs, or find the cure. That is a puzzle of its own: work each part out at a bench
+  from samples, or find the notes other people left, and then make doses that also bring back people who turned in the last two weeks. Those who have turned stand swaying where people used to be, come to loud shots,
+  bite, and never give up. How fast it works, who can turn, how many it reaches, whether there is a cure at all and whether your own blood
+  is resistant or immune are world settings. There is also ash cough, which
   hangs in closed rooms and which a mask keeps out.
+- **Wrenfield**, a new world: a small town eleven weeks after an outbreak. Eight people live on one walled street, with a gate at each
+  end and beans growing in old bathtubs. The town outside is empty except for those who turned. Eat from the common stores and bring
+  back what you find, keep people going, look for the notes that lead to a cure, and be in by dark. Ruined streets, dead cars, boarded
+  houses and rooms nobody has been in for months are drawn in every view. World Forge builds one like it from ideas such as “after a
+  zombie outbreak”.
+- **Crafting.** Make things out of what you have, at home, at a workbench or in a smithy: mending, clothes, medicine, tools, arrows. Any
+  wood or cloth will do where a recipe asks for wood or cloth. **Making** is a skill, things can spoil while you learn, some recipes have
+  to be taught, and most things can be taken apart again. Mods and packs add their own.
+- **Searching ruins.** Go through empty shops, houses and garages carefully, or quickly and loudly. What you find depends on the place,
+  and it runs out. Board up doors and windows to keep the lost out for a few days.
 - **Cities of the future.** Worlds that World Forge makes from a science-fiction idea are built like one: dark towers with lit
   edges and hanging signs, hover cars, wet black streets, metal and moulded white indoors, in every view. Fantasy ideas get the
   walled town, village and clothes of Aldermere, and no engines or guns. A pack picks its look with `worldKit` and can leave
