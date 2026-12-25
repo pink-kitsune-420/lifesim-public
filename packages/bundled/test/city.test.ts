@@ -38,6 +38,7 @@ describe('bundled mods', () => {
       'health',
       'home',
       'internet',
+      'infection',
       'learning',
       'magic',
       'phone',
