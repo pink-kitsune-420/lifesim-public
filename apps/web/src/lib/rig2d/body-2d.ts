@@ -48,8 +48,49 @@ export function body2DOf(shape: Readonly<Record<string, number>> | null | undefi
   return body;
 }
 
+/** Super-deformed, about three heads tall: what a drawn figure turns into when it is seen from above or far off. */
+export const CHIBI_SHAPE: Readonly<Record<string, number>> = {
+  head: 1.7,
+  legs: 0.56,
+  torso: 0.68,
+  upperArms: 0.64,
+  forearms: 0.62,
+  neck: 0.85,
+  neckLength: 0.6,
+  shoulders: 0.8,
+  hips: 0.92,
+  waist: 1.08,
+  arms: 1.12,
+  thighs: 0.98,
+  calves: 1.12,
+};
+const eased = new Map<number, WeakMap<object, Readonly<Record<string, number>>>>();
+const ORDINARY = {};
+/** Every proportion part of the way from somebody's own body type to the chibi one, 0 to 1. */
+export function chibiShape(own: Readonly<Record<string, number>> | undefined, amount: number): Readonly<Record<string, number>> | undefined {
+  const k = Math.round(Math.max(0, Math.min(1, amount)) * 100) / 100;
+  if (k <= 0) return own;
+  if (k >= 1) return CHIBI_SHAPE;
+  const from = own ?? ORDINARY;
+  let of = eased.get(k);
+  if (!of) eased.set(k, (of = new WeakMap()));
+  let shape = of.get(from);
+  if (!shape) {
+    const mixed: Record<string, number> = { ...from };
+    for (const [key, to] of Object.entries(CHIBI_SHAPE)) {
+      const was = (from as Record<string, number>)[key] ?? 1;
+      mixed[key] = was + (to - was) * k;
+    }
+    of.set(from, (shape = mixed));
+  }
+  return shape;
+}
+
 /** From the base of the neck to the middle of the head, as a multiple of the ordinary distance: a bigger head sits higher, so its chin stays clear. */
 export const headRise = (b: Body2D): number => (0.036 * b.neckLen + 0.115 * b.head) / 0.151;
+
+/** Hair is drawn in head sizes. On a bigger head or a shorter body it is this much shorter, so it ends at the same place on them. */
+export const hairReach = (b: Body2D): number => Math.min(1, (0.48 * b.torso + 0.151 * headRise(b)) / (0.631 * b.head));
 
 type V = { x: number; y: number; z: number };
 const FACE = ['nose', 'lEye', 'rEye', 'lEar', 'rEar'] as const;

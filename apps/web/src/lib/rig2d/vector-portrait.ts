@@ -76,7 +76,8 @@ export function portrait(
     braid = hs === 'braids',
     wave = hs === 'wavy',
     curl = hs === 'curly';
-  const h = short || bun ? 74 : bob ? 137 : wave ? 217 : hs === 'side-part' ? 122 : 273;
+  const length = short || bun ? 74 : bob ? 137 : wave ? 217 : hs === 'side-part' ? 122 : 273;
+  const h = 74 + (length - 74) * (f.hairReach ?? 1);
   const swing = clamp(Math.sin(f.elapsedSeconds * 2.1) * 5 - f.dynamics.pelvisVelocityX * 10, -21, 21) * dir;
   function start() {
     const u = (f.headRadiusPx * shape.head) / 100;

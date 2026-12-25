@@ -328,22 +328,30 @@
       for (const entry of cast) {
         ctx.save();
         if (entry.dim) ctx.globalAlpha = 0.86;
-        const baseFrame = evaluateRig2DFrame({
-          actorId: entry.actor.id,
-          pose: entry.actor.pose,
-          palette: entry.actor.palette,
-          stageWidth: cw,
-          stageHeight: ch,
-          centerX: entry.cx,
-          groundY: entry.groundY,
-          figureHeightPx: entry.portraitH,
-          yawDeg: entry.yawDeg,
-          representationMode: activeRenderStyle.bodyShape.chibiMode ? 'chibi' : 'vn-portrait',
-          showVitalsFx: true,
-          elapsedSeconds: animElapsed,
-          animationState: { bodyLoop: entry.bodyLoop },
-          body: art.render.body?.shape,
-        });
+        const chibi = activeRenderStyle.bodyShape.chibiMode && !art.render.body;
+        const portrait = (groundY: number, ordinary = false) =>
+          evaluateRig2DFrame({
+            actorId: entry.actor.id,
+            pose: entry.actor.pose,
+            palette: entry.actor.palette,
+            stageWidth: cw,
+            stageHeight: ch,
+            centerX: entry.cx,
+            groundY,
+            figureHeightPx: entry.portraitH,
+            yawDeg: entry.yawDeg,
+            representationMode: chibi && !ordinary ? 'chibi' : 'vn-portrait',
+            showVitalsFx: true,
+            elapsedSeconds: animElapsed,
+            animationState: { bodyLoop: entry.bodyLoop },
+            body: ordinary ? undefined : art.render.body?.shape,
+          });
+        let baseFrame = portrait(entry.groundY);
+        // A shorter or taller body keeps the top of its head where an ordinary one has it, clear of the words below.
+        if (chibi || art.render.body) {
+          const top = (f: typeof baseFrame) => f.joints.head.y - f.headRadiusPx;
+          baseFrame = portrait(entry.groundY + top(portrait(entry.groundY, true)) - top(baseFrame));
+        }
         const frame = entry.projected ? applyProjectedHandTargetsToRig2DFrame(baseFrame, entry.projected) : baseFrame;
         paintRigActor(
           ctx,

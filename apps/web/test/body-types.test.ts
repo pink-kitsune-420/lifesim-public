@@ -13,7 +13,7 @@ import type { JointWorldMap } from '../src/lib/rig3d/rig3d-types';
 import { resolveStyleProfile } from '../src/lib/rig3d/style-profile';
 import { evaluateUniversalHuman, faceDifference, getUniversalHumanAsset } from '../src/lib/rig3d/universal-human-data';
 import { bodyPaletteForStyle } from '../src/lib/rig3d/anime-body-shape';
-import { body2DOf, reshapeJoints } from '../src/lib/rig2d/body-2d';
+import { body2DOf, CHIBI_SHAPE, chibiShape, reshapeJoints } from '../src/lib/rig2d/body-2d';
 import { evaluateRig2DFrame } from '../src/lib/rig2d/rig2d-skeleton';
 import { fallenJoints } from '../src/lib/world/fallen-pose';
 import { freshGait, gaitBody, stepGait } from '../src/lib/world/gait-body';
@@ -171,6 +171,57 @@ describe('body types in 2D', () => {
         expect(flat, `${id} ${speed}`).toBeGreaterThan(1);
         expect(slid / flat / speed, `${id} ${speed}`).toBeLessThan(0.05);
       }
+  });
+});
+
+describe('the chibi in 2D', () => {
+  const PX = 420;
+  const draw = (body: Readonly<Record<string, number>> | undefined, more: Partial<Parameters<typeof evaluateRig2DFrame>[0]> = {}) =>
+    evaluateRig2DFrame({
+      pose: BUILTIN_POSES['studio-stand']!,
+      palette: pal,
+      stageWidth: 400,
+      stageHeight: 600,
+      groundY: 550,
+      figureHeightPx: PX,
+      elapsedSeconds: 1,
+      body,
+      ...more,
+    });
+  const heads = (f: ReturnType<typeof draw>) => (550 - f.joints.head.y + f.headRadiusPx) / (2 * f.headRadiusPx);
+
+  it('is about three heads tall with its chin above its shoulders, not a big head on an ordinary body', () => {
+    for (const f of [draw(CHIBI_SHAPE), draw(undefined, { representationMode: 'chibi' })]) {
+      expect(heads(f)).toBeGreaterThan(2.8);
+      expect(heads(f)).toBeLessThan(3.7);
+      expect(f.joints.head.y + f.headRadiusPx).toBeLessThan(f.joints.neck.y + 0.03 * PX);
+      expect(f.joints.lHip.y - f.joints.lShoulder.y).toBeGreaterThan(0.12 * PX);
+    }
+  });
+
+  it('comes on smoothly as the camera tilts, from whatever body somebody has', () => {
+    for (const own of [undefined, shapeOf('storybook'), shapeOf('long-legged')]) {
+      expect(chibiShape(own, 0)).toBe(own);
+      expect(chibiShape(own, 1)).toBe(CHIBI_SHAPE);
+      let was = draw(own);
+      for (let k = 0.02; k <= 1.001; k += 0.02) {
+        const f = draw(chibiShape(own, k));
+        for (const j of ['head', 'neck', 'lWrist', 'lKnee', 'lHip'] as const)
+          expect(Math.abs(f.joints[j].y - was.joints[j].y), `${j} at ${k}`).toBeLessThan(0.02 * PX);
+        expect(Math.abs(f.headRadiusPx - was.headRadiusPx)).toBeLessThan(0.006 * PX);
+        was = f;
+      }
+    }
+    // The same amount is the same object, so a figure that isn't changing isn't worked out again.
+    expect(chibiShape(undefined, 0.5)).toBe(chibiShape(undefined, 0.5));
+  });
+
+  it('wears its hair to the same place on its body', () => {
+    expect(draw(undefined).hairReach).toBeUndefined();
+    expect(draw({}).hairReach).toBeCloseTo(1, 5);
+    const long = (f: ReturnType<typeof draw>) => f.headRadiusPx * (0.74 + 1.99 * (f.hairReach ?? 1));
+    const end = (f: ReturnType<typeof draw>) => (f.joints.head.y + long(f) - f.joints.neck.y) / (f.joints.hips.y - f.joints.neck.y);
+    expect(end(draw(CHIBI_SHAPE))).toBeLessThan(end(draw(undefined)) + 0.25);
   });
 });
 

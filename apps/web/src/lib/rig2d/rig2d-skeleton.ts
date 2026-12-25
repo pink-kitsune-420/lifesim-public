@@ -4,7 +4,7 @@
 // depth-sorted 2D skeletal frame for front, three-quarter, side, and back views.
 
 import type { RigPalette, RigViewAngle, SkeletonPose } from '@lifesim/bundled';
-import { body2DOf, headRise } from './body-2d';
+import { body2DOf, CHIBI_SHAPE, hairReach, headRise } from './body-2d';
 import type { BodyAnimationId, BodyPartRotationOffsets, FullAnimationInput, JointWorldMap } from '../rig3d/rig3d-types';
 import type { OralAnimationInput } from '../rig3d/oral-anatomy';
 import type { Rig3DAnimationHook } from '../rig3d/mod-hooks';
@@ -197,6 +197,8 @@ export interface Rig2DActorFrame {
   headRadiusPx: number;
   /** How thick the neck is beside an ordinary one. Only with a chosen body type; otherwise it goes by the head. */
   neckGirth?: number;
+  /** How far long hair hangs beside an ordinary figure's, in head sizes. */
+  hairReach?: number;
   shoulderWidthPx: number;
   hipWidthPx: number;
   waistWidthPx: number;
@@ -1191,12 +1193,13 @@ export function evaluateRig2DFrame(input: Rig2DDriverInput): Rig2DActorFrame {
   } = input;
 
   const scales = resolveBodyScale(palette);
-  const body = body2DOf(input.body);
   const vitals = resolveRig2DVitals(palette, animationState);
   const isChibi = representationMode === 'chibi';
+  // A chibi 3D rig brings its own short joints. Everyone else gets the proportions here.
+  const body = body2DOf(input.body ?? (isChibi && !liveJoints3D ? CHIBI_SHAPE : undefined));
   const centerX = input.centerX ?? stageWidth * 0.5;
   const groundY = input.groundY ?? stageHeight * 0.91;
-  const figureHeightPx = (input.figureHeightPx ?? stageHeight * 0.8) * scales.heightFactor * (isChibi && !input.stageMetres ? 0.78 : 1);
+  const figureHeightPx = (input.figureHeightPx ?? stageHeight * 0.8) * scales.heightFactor * (isChibi && !input.stageMetres && !body ? 0.78 : 1);
 
   const yawDeg = input.yawDeg !== undefined ? input.yawDeg : viewAngleToYawDeg(input.viewAngle ?? palette.viewAngle, flipX);
   const viewAngle = input.viewAngle ?? yawDegToViewAngle(yawDeg);
@@ -1547,11 +1550,7 @@ export function evaluateRig2DFrame(input: Rig2DDriverInput): Rig2DActorFrame {
   const perspAt = (z: number) => lerp(1, clamp(3.8 / Math.max(1.4, 3.8 - z), 0.78, 1.2), pitchMix);
   // Match 3D anime rig (~7.2 heads tall); Chibi scales head up to ~3.2 heads tall for playful stylized charm!
   const headPersp = perspAt(joints.head.z);
-  const headRadiusPx = clamp(
-    (isChibi ? Math.max(21, 11.5 * (body?.head ?? 1)) : 11.5 * (body?.head ?? 1)) * unit * scales.headFactor * headPersp,
-    6,
-    82,
-  );
+  const headRadiusPx = clamp((body ? 11.5 * body.head : isChibi ? 21 : 11.5) * unit * scales.headFactor * headPersp, 6, 82 * (body?.head ?? 1));
   // The joint span has already been projected once. Add the transverse
   // depth of an elliptical section so profiles keep a ribcage and pelvis.
   const span = (a: Rig2DPoint, b: Rig2DPoint, breadth: number, depth: number, factor: number) => {
@@ -1706,7 +1705,7 @@ export function evaluateRig2DFrame(input: Rig2DDriverInput): Rig2DActorFrame {
     isSideView,
     facingSign,
     headRadiusPx,
-    ...(body ? { neckGirth: body.neck } : {}),
+    ...(body ? { neckGirth: body.neck, hairReach: hairReach(body) } : {}),
     shoulderWidthPx,
     hipWidthPx,
     waistWidthPx,

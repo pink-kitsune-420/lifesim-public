@@ -17,7 +17,7 @@
   import { actProps } from '../../lib/world/act-props';
   import { actPlaceFor, playerAct } from '../../lib/world/player-act';
   import { jointsFromPose } from '../../lib/world/pose-joints';
-  import { body2DOf, reshapeJoints } from '../../lib/rig2d/body-2d';
+  import { body2DOf, chibiShape, reshapeJoints } from '../../lib/rig2d/body-2d';
   import { evaluateRig2DFrame, type Rig2DActorFrame } from '../../lib/rig2d/rig2d-skeleton';
   import { paintRigActor } from '../../lib/rig2d/rig2d-puppet';
   import { illustrationForFlatStyle } from '../../lib/rig2d/illustration';
@@ -127,6 +127,8 @@
 
   const art = $derived(currentArtStyle());
   const activeRenderStyle = $derived(resolveRenderStyleFromRender(art.render));
+  /** Chibi in every view. Somebody's choice of body type comes first, as in 3D. */
+  const chibiStyle = $derived(!!activeRenderStyle.bodyShape.chibiMode && !art.render.body);
   let cadenceOverride = $state<CadenceOverride>('auto');
   const effectiveMotionPolicy = $derived(resolveEffectiveCadencePolicy(activeRenderStyle.motion, cadenceOverride));
   const effectiveCadence = $derived(effectiveMotionPolicy.cadence);
@@ -657,19 +659,6 @@
   const solid = (b: { x: number; z: number; w: number; d: number }, y: number, h: number): Pick<Layer, 'solid'> => ({
     solid: { x: b.x, y, z: b.z, w: b.w, h, d: b.d },
   });
-  /** Head and neck part of the way from one figure's proportions to another's. */
-  function blendHead(frame: Rig2DActorFrame, to: Rig2DActorFrame, k: number) {
-    const mix = (a: Record<string, unknown>, b: Record<string, unknown>) => {
-      for (const [key, v] of Object.entries(a)) {
-        const w = b[key];
-        if (typeof v === 'number' && typeof w === 'number') a[key] = v + (w - v) * k;
-        else if (v && w && typeof v === 'object' && typeof w === 'object') mix(v as Record<string, unknown>, w as Record<string, unknown>);
-      }
-    };
-    frame.headRadiusPx += (to.headRadiusPx - frame.headRadiusPx) * k;
-    if (frame.bones.head && to.bones.head) mix(frame.bones.head as never, to.bones.head as never);
-    mix(frame.anchors as never, to.anchors as never);
-  }
   let rideBuilt: { spec: RideSpec; parts: PropPart[] } | null = null;
   const rideParts = (spec: RideSpec) => (rideBuilt?.spec === spec ? rideBuilt : (rideBuilt = { spec, parts: rideLook(spec) })).parts;
 
@@ -1079,8 +1068,10 @@
         return now;
       };
 
-      const chibi = activeRenderStyle.bodyShape.chibiMode ? 1 : chibiAt(tilted, zoom) * (1 - closeUp);
-      const figureH = (cfg.figureM + (1.4 - cfg.figureM) * chibi) * s;
+      const chibi = chibiStyle ? 1 : chibiAt(tilted, zoom) * (1 - closeUp);
+      const figureH = cfg.figureM * s;
+      /** From their feet to the top of their head: a chibi is a good quarter shorter. */
+      const tall = figureH * (1 - 0.25 * chibi);
       const lit = snap.daylight01;
       const look: PaintLook = {
         ink: activeRenderStyle.lineArt.lineArtAmount > 0.1 ? activeRenderStyle.lineArt.inkColor : null,
@@ -1369,7 +1360,7 @@
           const over =
             p.y === 0
               ? seen.z > me.z && p.h > 0.9 && near && box.y < projY(proj, 0.5, me.z)
-              : near && box.y < projY(proj, 0, me.z) && box.y + box.h > projY(proj, 0, me.z) - figureH;
+              : near && box.y < projY(proj, 0, me.z) && box.y + box.h > projY(proj, 0, me.z) - tall;
           const gone = p.y === 0 && p.h <= 0.9 ? 0 : makeWay(p.id, over);
           ctx.save();
           ctx.globalAlpha = 1 - gone * (p.y === 0 ? 0.55 : 0.82);
@@ -1648,7 +1639,8 @@
       }
 
       const illustration = illustrationForFlatStyle('auto', art.render);
-      const body2D = body2DOf(art.render.body?.shape);
+      const bodyShape = chibiShape(art.render.body?.shape, chibi);
+      const body2D = body2DOf(bodyShape);
       const nextHits: WorldActorHit2D[] = [];
       const actorLabels: { actor: WorldStageActor; px: number; y: number; selected: boolean }[] = [];
       const cast = resolveWorldStage2DSideActors(
@@ -1677,9 +1669,7 @@
         const under = isUnder(actor);
         const waterline = actor.water === undefined || under ? null : projY(proj, actor.water, at.z);
         const feet =
-          waterline === null
-            ? projY(proj, actor.y, at.z)
-            : waterline + figureH * (0.76 - 0.08 * chibi) * Math.min(1, (actor.water! - actor.y) / AFLOAT);
+          waterline === null ? projY(proj, actor.y, at.z) : waterline + tall * (0.76 - 0.08 * chibi) * Math.min(1, (actor.water! - actor.y) / AFLOAT);
         const above = Math.max(0, actor.y - actor.floorY);
         const rise = Math.max(0, actor.y - (outside ? lift(actor.x, actor.z) : 0));
         // Someone else on the stairs goes out of sight behind the floor, or the ceiling.
@@ -1729,7 +1719,7 @@
                 : actor.fallen
                   ? shaped(fallenJoints(fallsForward(actor.id)) as unknown as JointWorldMap)
                   : null;
-        const figure = (representationMode: 'chibi' | 'anime', groundY = feet) =>
+        const figure = (groundY = feet) =>
           evaluateRig2DFrame({
             actorId: actor.id,
             pose: actor.pose,
@@ -1740,21 +1730,16 @@
             groundY,
             figureHeightPx: figureH,
             yawDeg,
-            representationMode,
+            representationMode: chibi > 0.5 ? 'chibi' : 'anime',
             showVitalsFx: true,
             elapsedSeconds: animElapsed,
             animationState: { bodyLoop },
-            body: art.render.body?.shape,
+            body: bodyShape,
             ...(posed ? { liveJoints3D: posed, stageMetres: true } : {}),
           });
-        const placed = (mode: 'chibi' | 'anime') => {
-          const f = figure(mode);
-          const [l, r] = [f.bones.lThigh, f.bones.rThigh];
-          if (!seated || !l || !r) return f;
-          return figure(mode, feet + projY(proj, actor.y + HIP_HEIGHT, at.z) - (l.start.y + r.start.y) / 2);
-        };
-        const standing = chibi > 0.99 ? placed('chibi') : placed('anime');
-        if (chibi > 0.01 && chibi <= 0.99) blendHead(standing, placed('chibi'), chibi);
+        let standing = figure();
+        const [lThigh, rThigh] = [standing.bones.lThigh, standing.bones.rThigh];
+        if (seated && lThigh && rThigh) standing = figure(feet + projY(proj, actor.y + HIP_HEIGHT, at.z) - (lThigh.start.y + rThigh.start.y) / 2);
         const frame = projected ? applyProjectedHandTargetsToRig2DFrame(standing, projected) : standing;
         (away ? farLayers : layers).push({
           ...solid({ x: actor.x, z: actor.z, w: 0.3, d: 0.3 }, rise, 1.7),
@@ -1823,10 +1808,10 @@
                     actor.fight.body,
                     actor.fight.stance,
                     { grip: rWrist, strap: lWrist },
-                    { yawDeg, ppm: figureH / (chibi > 0.5 ? 2 : 1.68), above: Math.min(1, kz) },
+                    { yawDeg, ppm: (figureH * (1 - 0.3 * chibi)) / 1.68, above: Math.min(1, kz) },
                   )
                 : null;
-            const lost = lostLimbs2D(frame, actor.palette, figureH);
+            const lost = lostLimbs2D(frame, actor.palette, tall);
             lost?.behind(ctx);
             gear?.behind();
             paintRigActor(
@@ -1886,16 +1871,16 @@
               draw: () => paintPartsAt(ctx, props.worktop, at.x, 0, at.z, (perch.on!.turns + turn) * (Math.PI / 2) + off, proj, look),
             });
         }
-        const headY = frame.joints.head?.y ?? feet - figureH * 0.8;
+        const headY = frame.joints.head?.y ?? feet - tall * 0.8;
         if (away) continue;
         actorLabels.push({ actor, px: ax, y: Math.max(46, headY - (frame.headRadiusPx || 14) - 13), selected });
         nextHits.push({
           id: actor.id,
           kind: actor.kind,
           x: ax,
-          y: feet - figureH * 0.48,
+          y: feet - tall * 0.48,
           radiusX: Math.max(20, figureH * 0.26),
-          radiusY: Math.max(30, figureH * 0.54),
+          radiusY: Math.max(30, tall * 0.54),
         });
       }
       actorHits = nextHits;

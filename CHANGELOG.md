@@ -18,6 +18,9 @@ Each mod also carries its own semver in its definition; breaking data changes sh
   for wool, and nibs that come indoors, along with small wild things that fly, climb and float. **Nacre** is further out. The sun
   never leaves its horizon, caps grow where trees would, and moth, jelly and lizard folk live in a town of shells called Lull. The
   air there is thin, so take a breather from the rack by the pads, or have your lungs changed first.
+- **A proper chibi in 2D.** Looking down from above or from far off, people are now drawn about three heads tall all over, with short
+  legs and arms and hair to match, where they used to be a big head on a grown-up's body. The whole figure eases into it as the
+  camera tilts. The Chibi art style uses the same body from every side, and in the VN view short and tall bodies stay above the words.
 - **Body types and face types.** Next to the art style you can now choose people's proportions and faces, and mix all three. Bodies
   come in Natural, Anime, Storybook (about five heads tall), Long-legged anime and Heroic comic; faces in Natural, Modern anime,
   Soft and rounded, Sharp and cool, Classic nineties, Manhwa, Storybook and Heroic. They work in 3D, 2.5D and 2D. Mods and JSON
