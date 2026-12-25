@@ -55,6 +55,8 @@ export interface PropPart {
   turf?: boolean;
   /** Laid over everything else of the same thing, like a tree's leaves over its boughs. */
   over?: boolean;
+  /** Set into or laid on a roof: how far off the ridge is, as [x, up, z]. A flat drawing puts it on last, unless the ridge hides it. */
+  laid?: [number, number, number];
 }
 
 export type PropKind =

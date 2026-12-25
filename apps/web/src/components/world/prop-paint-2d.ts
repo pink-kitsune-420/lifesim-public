@@ -1200,11 +1200,39 @@ export function paintOutdoorObject(
   if (sinks) proj = { ...proj, ky: proj.ky * (1 - gone) };
   else ctx.globalAlpha *= 1 - (1 - (o.afloat ? 0.2 : left)) * gone;
   if (!sinks || gone < 1) {
+    const { laid, rest } = laidOn(o.parts);
+    if (laid.length) o = { ...o, parts: rest };
     const draw = (on: CanvasRenderingContext2D) => (spin ? paintObjectSpun(on, o, proj, look, spin) : paintSquareOn(on, o, proj, look));
     if ((BIG_STONE.has(o.kind) || o.afloat) && ctx.globalAlpha < 0.99) fadedWhole(ctx, draw);
     else draw(ctx);
+    for (const p of laid) {
+      const [rx, up, rz] = p.laid!;
+      const near = spun(spin, rx, rz).z;
+      // Beyond the ridge, and lower on the canvas than the ridge is: it is on the side nobody sees from here.
+      if (near > 0.01 && near * proj.kz < up * proj.ky) continue;
+      const at = spun(spin, o.x + p.x, o.z + p.z);
+      paintPartsAt(ctx, alone(p), at.x, p.y, at.z, spin?.a ?? 0, proj, look);
+    }
   }
   ctx.restore();
+}
+
+const laidParts = new WeakMap<readonly PropPart[], { laid: PropPart[]; rest: PropPart[] }>();
+/** The parts set into a roof, and all the others. */
+function laidOn(parts: PropPart[]): { laid: PropPart[]; rest: PropPart[] } {
+  let two = laidParts.get(parts);
+  if (!two) {
+    const laid = parts.filter((p) => p.laid);
+    laidParts.set(parts, (two = { laid, rest: laid.length ? parts.filter((p) => !p.laid) : parts }));
+  }
+  return two;
+}
+const singles = new WeakMap<PropPart, PropPart[]>();
+/** One part as a thing of its own, about its own middle. */
+function alone(p: PropPart): PropPart[] {
+  let one = singles.get(p);
+  if (!one) singles.set(p, (one = [{ ...p, x: 0, y: 0, z: 0 }]));
+  return one;
 }
 
 /** How strong the air's tint is, in steps, so that a whole street shares a few colours. */

@@ -76,28 +76,33 @@ export function brokenParts(
   const top = roofAt(parts, x, z);
   if (hit.y < top.y - 2.2) return [...parts, ...wallHit(rnd, hx, hz, halfW, halfD, Math.max(1.4, hit.y), old), ...bits];
   const out = [...parts];
-  // A torn hole, following the slope, with what held the roof up sticking out of it.
-  for (let i = 0; i < 26; i++) {
+  const g = top.of?.s === 'gable' ? top.of : null;
+  /** What is on the far side of the ridge is out of sight from this one. */
+  const set = (p: PropPart): PropPart => ({
+    ...p,
+    laid: g ? (g.across ? [g.x - p.x, g.y + g.h - p.y - p.h, 0] : [0, g.y + g.h - p.y - p.h, g.z - p.z]) : [0, 0, 0],
+  });
+  // Until it is covered: a torn hole, following the slope, with what held the roof up sticking out of it.
+  for (let i = 0; i < (old ? 0 : 26); i++) {
     const [px, pz] = [x + (rnd() + rnd() - 1) * 0.95, z + (rnd() + rnd() - 1) * 0.95];
     const s = 0.26 + rnd() * 0.2;
-    out.push(box(px, roofAt(parts, px, pz).y - 0.3, pz, s, 0.36, s, i % 3 ? DARK : '#2a2622'));
+    out.push(set(box(px, roofAt(parts, px, pz).y - 0.3, pz, s, 0.36, s, i % 3 ? DARK : '#2a2622')));
   }
   if (old) {
     // Somebody has been up with a sheet and some battens. On a pitched roof it goes over the ridge and down both sides.
     const sheet = medieval ? '#a98f63' : '#3f78b8';
-    const g = top.of?.s === 'gable' ? top.of : null;
     if (g) {
       const down = 1 - (top.y - g.y) / g.h;
       const k = Math.min(1, down + 1.2 / ((g.across ? g.w : g.d) / 2));
-      const over = { ...g, y: g.y + g.h * (1 - k) + 0.1, h: g.h * k, c: sheet };
+      const over = { ...g, y: g.y + g.h * (1 - k) + 0.1, h: g.h * k, c: sheet, laid: [0, 0, 0] as [number, number, number] };
       out.push(g.across ? { ...over, z, d: 2.4, w: g.w * k } : { ...over, x, w: 2.4, d: g.d * k });
       for (const o of [-1.05, 1.05])
         out.push({ ...over, y: over.y + 0.05, c: SPLINTER, ...(g.across ? { z: z + o, d: 0.1, w: g.w * k } : { x: x + o, w: 0.1, d: g.d * k }) });
     } else
       out.push(
-        box(x, top.y + 0.08, z, 2.4, 0.06, 2.4, sheet),
-        box(x, top.y + 0.14, z - 0.8, 2.5, 0.05, 0.09, SPLINTER),
-        box(x, top.y + 0.14, z + 0.8, 2.5, 0.05, 0.09, SPLINTER),
+        set(box(x, top.y + 0.08, z, 2.4, 0.06, 2.4, sheet)),
+        set(box(x, top.y + 0.14, z - 0.8, 2.5, 0.05, 0.09, SPLINTER)),
+        set(box(x, top.y + 0.14, z + 0.8, 2.5, 0.05, 0.09, SPLINTER)),
       );
   } else
     for (let i = 0; i < 7; i++) {
@@ -105,16 +110,18 @@ export function brokenParts(
       const long = 0.3 + rnd() * 0.5;
       const [px, pz] = [x + Math.cos(a) * 0.6, z + Math.sin(a) * 0.6];
       out.push(
-        limb(
-          px,
-          roofAt(parts, px, pz).y - 0.1,
-          pz,
-          Math.cos(a) * long * 0.5,
-          long,
-          Math.sin(a) * long * 0.5,
-          0.09,
-          mix(SPLINTER, '#6b4d33', rnd() * 0.6),
-          0.6,
+        set(
+          limb(
+            px,
+            roofAt(parts, px, pz).y - 0.1,
+            pz,
+            Math.cos(a) * long * 0.5,
+            long,
+            Math.sin(a) * long * 0.5,
+            0.09,
+            mix(SPLINTER, '#6b4d33', rnd() * 0.6),
+            0.6,
+          ),
         ),
       );
     }
