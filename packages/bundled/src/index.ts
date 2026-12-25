@@ -33,6 +33,7 @@ import { fishing } from '@lifesim/mod-fishing';
 import { combat } from '@lifesim/mod-combat';
 import { firearms } from '@lifesim/mod-firearms';
 import { crafting } from '@lifesim/mod-crafting';
+import { scavenging } from '@lifesim/mod-scavenging';
 import { infection } from '@lifesim/mod-infection';
 import { magic } from '@lifesim/mod-magic';
 
@@ -66,6 +67,7 @@ export const BUNDLED_MODS: ModDefinition[] = [
   combat,
   firearms,
   crafting,
+  scavenging,
   infection,
   magic,
   city,
@@ -91,6 +93,7 @@ export const DEFAULT_MODS = [
   'combat',
   'firearms',
   'crafting',
+  'scavenging',
   'infection',
   'magic',
   'story',

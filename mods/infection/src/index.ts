@@ -65,7 +65,23 @@ import {
   type CureWork,
   type Mix,
 } from './cure';
-import { amongOthers, BITES, breatheIn, closeIn, CLUTCHING, lostFoe, lostName, makeNoise, TEETH, wander, type Noise } from './lost';
+import {
+  amongOthers,
+  BITES,
+  boardedUntil,
+  boardUp,
+  isSafe,
+  lostAt,
+  breatheIn,
+  closeIn,
+  CLUTCHING,
+  lostFoe,
+  lostName,
+  makeNoise,
+  TEETH,
+  wander,
+  type Noise,
+} from './lost';
 import { conditionOf, GRAVE_FEVER, STRAINS, strainOf, strains, type Strain } from './strains';
 
 export * from './cases';
@@ -280,6 +296,13 @@ export const infection: ModDefinition = {
         world.flags.lostHeard = { place: d.place, until: d.until } as never;
       },
     });
+    api.event<{ place: Id; until: number }>({
+      id: 'infection.boards',
+      noise: true,
+      reduce(world, d) {
+        world.flags.boarded = { ...(world.flags.boarded as object | undefined), [d.place]: d.until } as never;
+      },
+    });
     api.event<{ work: CureWork }>({
       id: 'infection.cure',
       reduce(world, d) {
@@ -292,6 +315,12 @@ export const infection: ModDefinition = {
       const b = boutOf(game.world);
       const { by } = ev.data as { by: 'you' | 'them' };
       if (b?.real && outbreak(game) && weaponOf(game, b[by].weapon)?.shoots?.loud) makeNoise(game, b.place);
+    });
+
+    // So can drawers being tipped out on the floor.
+    api.on('scavenging.search', (ev, game) => {
+      const { place, how } = ev.data as { place: Id; how: string };
+      if (outbreak(game) && how === 'quick' && game.rng.next() < 0.55) makeNoise(game, place, 60);
     });
 
     api.system({
@@ -327,6 +356,43 @@ export const infection: ModDefinition = {
     });
 
     // ---- What you can do
+
+    /** Indoors, open to anybody, and not shut yet. */
+    const boardable = (ctx: ActionCtx) => ctx.place.public && !ctx.place.tags.includes('outdoors') && ctx.place.viewpoint !== 'exterior';
+    const material = (ctx: ActionCtx, tag: string) =>
+      Object.keys(ctx.actor.inventory)
+        .filter((id) => ctx.actor.inventory[id]! > 0 && ctx.game.content.items.get(id)?.tags.includes(`material:${tag}`))
+        .sort((a, b) => (ctx.game.content.items.get(a)!.price ?? 0) - (ctx.game.content.items.get(b)!.price ?? 0));
+    const spend = (ctx: ActionCtx, tag: string, n: number) => {
+      for (const id of material(ctx, tag)) {
+        const k = Math.min(n, ctx.game.has(ctx.actor.id, id));
+        if (k > 0) ctx.game.give(ctx.actor.id, id, -k);
+        n -= k;
+      }
+    };
+    const enough = (ctx: ActionCtx, tag: string, n: number) => material(ctx, tag).reduce((k, id) => k + ctx.game.has(ctx.actor.id, id), 0) >= n;
+    api.action({
+      id: 'infection.board',
+      label: 'Board the place up',
+      category: 'Infection',
+      description: 'Three planks and some nails. Nothing gets in for about five days, or less if they hear you.',
+      visible: (ctx) => free(ctx) && boardable(ctx) && !ctx.place.tags.includes('safe-house'),
+      available(ctx) {
+        const until = boardedUntil(ctx.game, ctx.place.id);
+        if (until && until - ctx.game.world.time > 3 * 1440) return 'The boards are still sound.';
+        if (lostAt(ctx.game, ctx.place.id).length) return 'Not with one of them in here with you.';
+        if (!enough(ctx, 'wood', 3)) return 'You need three planks.';
+        return enough(ctx, 'fastening', 1) || 'You need nails.';
+      },
+      minutes: 75,
+      perform(ctx) {
+        spend(ctx, 'wood', 3);
+        spend(ctx, 'fastening', 1);
+        boardUp(ctx.game, ctx.place.id);
+        ctx.game.addStats(ctx.actor.id, { 'need.energy': -8 });
+        ctx.game.narrate('You put the last nail in, and lean on it, and it leans back. For now this is somewhere you can shut your eyes.', 'good');
+      },
+    });
 
     const cleanable = (ctx: ActionCtx) => list(ctx.game, ctx.actor.id).filter(([, c]) => c.stage === 0 && c.how !== 'air');
     api.action({
@@ -698,6 +764,10 @@ export const infection: ModDefinition = {
         if (cureFound(game)) items.push({ text: 'The cure', note: 'found' });
         else if (cureMode(game) !== 'none' && (trials.length || Object.keys(known).length))
           items.push({ text: 'Work on a cure', note: `${closeness(game)}% of the guessing is over` });
+        const here = game.char(ctx.viewer).location;
+        const boards = boardedUntil(game, here);
+        if (boards) items.push({ text: 'The boards here', note: `will hold ${left(boards - t)}` });
+        else if (isSafe(game, here)) items.push({ text: 'This place', note: 'kept shut against them' });
         if (!items.length) return null;
         const blocks: Panel['blocks'] = [{ type: 'list', items }];
         return { title: 'Infection', blocks };

@@ -103,15 +103,46 @@ export const makeNoise = (game: Game, place: Id, minutes = 150): void =>
 
 /** Doors that are kept shut against them. */
 export const SAFE = 'safe-house';
+const boardedOf = (game: Game): Record<Id, number> => (game.world.flags.boarded as unknown as Record<Id, number> | undefined) ?? {};
+/** Until when the boards over its doors and windows will hold. Null where there are none. */
+export const boardedUntil = (game: Game, id: Id): number | null => {
+  const until = boardedOf(game)[id];
+  return until !== undefined && until > game.world.time ? until : null;
+};
+export const isSafe = (game: Game, id: Id): boolean => !!game.world.places[id]?.tags.includes(SAFE) || boardedUntil(game, id) !== null;
+/** How long fresh boards hold, if nothing leans on them. */
+const HOLD = 5 * 1440;
+/** Nail it shut. Whoever is lying there out cold is carried outside first. */
+export function boardUp(game: Game, id: Id): void {
+  const here = game.world.places[id]!;
+  const out = Object.values(game.world.places).find(
+    (p) => p.id !== id && p.district === here.district && p.tags.includes('outdoors') && openTo(game, p.id),
+  );
+  for (const c of Object.values(game.world.characters))
+    if (out && c.location === id && isLost(c) && fallenOf(c)?.how === 'out') game.emit('move', { who: c.id, to: out.id });
+  game.emit('infection.boards', { place: id, until: game.world.time + HOLD });
+}
 const openTo = (game: Game, id: Id): boolean => {
   const p = game.world.places[id];
-  return !!p && !!p.public && !p.hidden && !p.tags.includes(SAFE);
+  return !!p && !!p.public && !p.hidden && !isSafe(game, id);
 };
 
 /** Half an hour of wandering. */
 export function wander(game: Game): void {
   const noise = noiseOf(game);
   const bout = boutOf(game.world);
+  // They can't get in, but they can lean on it.
+  const held = noise && boardedUntil(game, noise.place);
+  if (held) {
+    const { district } = game.world.places[noise.place]!;
+    const at = Object.values(game.world.characters).filter(
+      (c) => isLost(c) && !fallenOf(c) && c.location !== noise.place && game.world.places[c.location]?.district === district,
+    ).length;
+    if (at) {
+      game.emit('infection.boards', { place: noise.place, until: held - Math.min(6, at) * 120 });
+      if (noise.place === game.player.location) game.narrate('Something leans on the boards, and goes on leaning.', 'warn');
+    }
+  }
   for (const c of Object.values(game.world.characters)) {
     if (!isLost(c) || fallenOf(c) || bout?.foe === c.id) continue;
     const here = game.world.places[c.location];

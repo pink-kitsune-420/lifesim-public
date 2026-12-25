@@ -25,6 +25,7 @@
     "@lifesim/mod-narrator": "*",
     "@lifesim/mod-phone": "*",
     "@lifesim/mod-portraits": "*",
+    "@lifesim/mod-scavenging": "*",
     "@lifesim/mod-scenes": "*",
     "@lifesim/mod-social": "*",
     "@lifesim/mod-story": "*",

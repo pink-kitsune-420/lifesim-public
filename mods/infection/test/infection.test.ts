@@ -4,6 +4,7 @@ import { Game, loadMods, type Id } from '@lifesim/engine';
 import { describe, expect, it } from 'vitest';
 import {
   ASH_COUGH,
+  boardedUntil,
   casesOf,
   caseOf,
   closeness,
@@ -17,6 +18,7 @@ import {
   tryMix,
   expose,
   GRAVE_FEVER,
+  isSafe,
   INFECTION_ITEMS,
   lostAt,
   makeNoise,
@@ -212,6 +214,37 @@ describe('infection', () => {
     makeNoise(g, pair[0]);
     g.advance(60);
     expect(lostAt(g, pair[0])).toEqual([]);
+  });
+
+  it('is kept out by boards, until enough of them have leaned on those', () => {
+    const g = start();
+    const lab = placeWith(g, 'clinic');
+    go(g, g.player.id, lab);
+    expect(can(g, 'infection.board')[0]!.reason).toBe('You need three planks.');
+    g.give(g.player.id, 'planks', 3);
+    g.give(g.player.id, 'nails', 1);
+    const [a, b] = adults(g).map((c) => c.id);
+    for (const id of [a!, b!]) turn(g, id, GRAVE_FEVER);
+    go(g, a!, lab);
+    expect(can(g, 'infection.board')[0]!.reason).toMatch(/one of them/);
+    knockOut(g, a!, 600, 'a blow');
+    expect(act(g, 'infection.board').ok).toBe(true);
+    expect(g.has(g.player.id, 'planks')).toBe(0);
+    expect(lostAt(g, lab)).toEqual([]);
+    expect(isSafe(g, lab)).toBe(true);
+    const near = Object.values(g.world.places).find((p) => p.district === g.world.places[lab]!.district && p.id !== lab && p.public)!.id;
+    go(g, b!, near);
+    const held = boardedUntil(g, lab)!;
+    makeNoise(g, lab, 1440);
+    g.advance(60);
+    expect(boardedUntil(g, lab)!).toBeLessThan(held);
+    expect(lostAt(g, lab)).toEqual([]);
+    for (let i = 0; i < 12 && isSafe(g, lab); i++) {
+      makeNoise(g, lab, 1440);
+      hours(g, 12);
+    }
+    expect(isSafe(g, lab)).toBe(false);
+    same(g);
   });
 
   it('is found at a bench, one sample at a time, and brings people back', () => {
