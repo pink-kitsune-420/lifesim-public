@@ -1,6 +1,7 @@
 import { oars, rowingPull } from './boat-parts';
 import type { World } from '@lifesim/engine';
 import * as THREE from 'three';
+import { GroundCover3D } from './ground-cover-3d';
 import { LampLight } from './lamp-light';
 import { Heavens, type HeavenlySky } from './heavens';
 import { FarMountains } from './skyline';
@@ -67,16 +68,19 @@ export class StreetScene {
   private readonly far = new FarMountains();
   private readonly heavens = new Heavens();
   private readonly below: UnderWater;
+  private readonly cover: GroundCover3D;
 
   /** The materials are shared with the rooms; whoever made them disposes them. */
   constructor(private readonly mats: WorldMaterials) {
     this.group.name = 'world_street';
     this.below = new UnderWater(mats);
-    this.group.add(this.far.group, this.heavens.group, this.below.group);
+    this.cover = new GroundCover3D(mats);
+    this.group.add(this.cover.group, this.far.group, this.heavens.group, this.below.group);
   }
 
   /** Bring the streets around a point up to date. Returns true when something was added or removed. */
   update(world: OpenWorld, x: number, z: number): boolean {
+    this.cover.update(world, x, z);
     let changed = false;
     if (world.version !== this.version) {
       // The town itself changed: a venue opened, or a different life.
@@ -120,6 +124,7 @@ export class StreetScene {
     const wet = this.below.update(open, at, diving, submerged, dt, seconds, daylight);
     for (const [key, c] of this.chunks) c.ground.visible = !wet?.has(key);
     this.far.group.visible = !submerged;
+    this.cover.group.visible = !submerged;
     this.heavens.group.visible = !submerged;
   }
 
@@ -270,6 +275,7 @@ export class StreetScene {
     this.far.dispose();
     this.heavens.dispose();
     this.lamps.dispose();
+    this.cover.dispose();
     this.below.dispose();
     for (const b of this.chunks.values()) this.drop(b);
     this.chunks.clear();

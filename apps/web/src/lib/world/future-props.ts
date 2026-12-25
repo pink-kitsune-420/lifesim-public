@@ -1,3 +1,4 @@
+import { leaves } from './plants';
 import { ball, box, cyl, shade, type PropColors, type PropKind, type PropPart } from './prop-parts';
 
 // What a world of the future puts on its streets and in its rooms. Anything not here keeps its usual shape and takes
@@ -32,9 +33,9 @@ export function futureVersion(kind: PropKind, w: number, d: number, { accent, fa
         cyl(0, 0, 0, 1.1, 0.4, SHELL, 1.1),
         cyl(0, 0.4, 0, 1.24, 0.05, CYAN, undefined, true),
         cyl(0, 0.45, 0, 0.2, h - 0.4, '#5d5350', 0.7),
-        ball(0, h - 0.4, 0, r, leaf, 0.86),
-        ball(-r * 0.3, h + r * 0.24, 0.1, r * 0.72, shade(leaf, 0.14)),
-        ball(r * 0.32, h + r * 0.1, -0.05, r * 0.62, shade(leaf, -0.08)),
+        leaves(0, h - 0.4, 0, r, r * 0.86, shade(leaf, -0.04), r * 1e5, 'small'),
+        leaves(r * 0.32, h - 0.05, -0.05, r * 0.7, r * 0.64, shade(leaf, -0.08), r * 2e5, 'small'),
+        leaves(-r * 0.3, h + r * 0.2, 0.1, r * 0.74, r * 0.7, shade(leaf, 0.14), r * 3e5, 'small'),
       ];
     }
     case 'car': {

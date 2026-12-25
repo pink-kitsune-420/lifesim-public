@@ -1,6 +1,7 @@
 import { layAirfieldPaving } from './airfield-props';
 import { findPuddles, type Puddle } from './puddles';
-import { lookKey, lookOf, seasonalGround, seasonalParts, type Look } from './seasonal';
+import { speck, type Habitat } from './plants';
+import { growing, shedsAt, lookKey, lookOf, seasonalGround, seasonalParts, type Look } from './seasonal';
 import { AFLOAT, depthOf, stopsIn, type GoingBy } from './in-water';
 import { furnishWater, type SeaKind } from './sea-floor';
 import { fishingBoat } from './boat-parts';
@@ -57,6 +58,10 @@ export interface OutdoorObject {
   d: number;
   h: number;
   parts: PropPart[];
+  /** The colour of the leaves lying under it. */
+  sheds?: string;
+  /** Flowers: the ground they stand in, which settles what they are. */
+  habitat?: Habitat;
   solid: boolean;
   /** Shown on the sign of a venue. */
   label?: string;
@@ -100,6 +105,8 @@ export interface OutdoorChunk {
   town: boolean;
   /** An old town or village rather than a modern one, and whether it has walls. */
   old?: 'walls' | 'open';
+  /** The time of year it is dressed for, where there are seasons. */
+  season?: Look['season'];
   /** Flat ground pieces in paint order. */
   ground: PropPart[];
   objects: OutdoorObject[];
@@ -632,6 +639,15 @@ function dressRuinedStreets(
   }
 }
 
+const habitatOf = (chunk: WorldMapChunk): Habitat =>
+  chunk.curated
+    ? 'town'
+    : chunk.nature === 'moor' || chunk.nature === 'marsh'
+      ? chunk.nature
+      : chunk.nature === 'mountains' || chunk.nature === 'hills'
+        ? 'hill'
+        : 'meadow';
+
 /** Turn one map chunk into streets, buildings and planting. */
 export function buildOutdoorChunk(chunk: WorldMapChunk, patch: LandPatch | null = null): OutdoorChunk {
   const U = METRES_PER_UNIT;
@@ -840,11 +856,14 @@ export function buildOutdoorChunk(chunk: WorldMapChunk, patch: LandPatch | null 
       for (const [from, to] of bands) ribbon(bands.length > 1 ? 0.03 : 0.02, kind.surface, from, to);
     } else if (lm.kind === 'forest') {
       const [rx, rz] = [((lm.w ?? 200) * U) / 2, ((lm.h ?? 200) * U) / 2];
+      // A wood that runs up to the next tile ends in a ragged edge short of it, not in a straight line.
       const rim = (k: number) =>
-        Array.from({ length: 28 }, (_, i): [number, number] => [
-          x + Math.cos((i / 28) * Math.PI * 2) * rx * k,
-          z + Math.sin((i / 28) * Math.PI * 2) * rz * k,
-        ]);
+        Array.from({ length: 48 }, (_, i): [number, number] => {
+          const a = (i / 48) * Math.PI * 2;
+          const [px, pz] = [x + Math.cos(a) * rx * k, z + Math.sin(a) * rz * k];
+          const short = 1 + speck(chunk.seed + i, 3) * 3 + (1 - k) * 22;
+          return [Math.max(ox + short, Math.min(ox + CHUNK_METRES - short, px)), Math.max(oz + short, Math.min(oz + CHUNK_METRES - short, pz))];
+        });
       poly(0, '#7aa262', rim(1));
       poly(0.008, '#6e955a', rim(0.82));
       // Pines, oaks or birches lead in each wood, with a few of the others.
@@ -1516,6 +1535,15 @@ export function buildOutdoorChunk(chunk: WorldMapChunk, patch: LandPatch | null 
     return l.kind === 'park' ? [{ x, z, w: 5.4, d }, { x, z: z - d * 0.05, w, d: 5.4 }] : []; // prettier-ignore
   });
   if (patch) for (const o of kept) o.y = patch.at(o.x, o.z);
+  if (!deck && !later && !alien) for (const p of ground) if (growing(p.c)) p.turf = true;
+  // What a wild flower is depends on where it stands.
+  const woods = chunk.landmarks
+    .filter((l) => l.kind === 'forest')
+    .map((l) => ({ c: at(l.x, l.y), rx: ((l.w ?? 200) * U) / 2, rz: ((l.h ?? 200) * U) / 2 }));
+  if (!later && !alien)
+    for (const o of kept)
+      if (o.kind === 'flowers')
+        o.habitat = woods.some((f) => Math.hypot((o.x - f.c[0]) / f.rx, (o.z - f.c[1]) / f.rz) < 1) ? 'wood' : habitatOf(chunk);
   const dips =
     deck || allWater
       ? { puddles: [], drains: [] }
@@ -1691,8 +1719,15 @@ export class OpenWorld implements ChunkStreamer {
       c = buildOutdoorChunk(map(cx, cy), landPatch(cx, cy, map));
       if (this.look) {
         const { look } = this;
+        c.season = look.season;
         seasonalGround(c.ground, look);
-        for (const o of c.objects) o.parts = seasonalParts(o.kind, o.id, o.parts, look);
+        // Under snow only what stands taller shows.
+        if (look.snow) for (const p of c.ground) delete p.turf;
+        for (const o of c.objects) {
+          o.parts = seasonalParts(o.kind, o.id, o.parts, look, o.habitat);
+          const leaves = shedsAt(o.kind, o.parts, look);
+          if (leaves) o.sheds = leaves;
+        }
       }
       this.chunks.set(key, c);
     }

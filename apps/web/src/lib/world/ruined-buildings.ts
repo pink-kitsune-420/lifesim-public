@@ -35,7 +35,18 @@ function ivy(w: number, d: number, h: number, side: number, rnd: () => number): 
   const out: PropPart[] = [];
   const reach = h * (0.45 + rnd() * 0.5);
   const clump = (x: number, y: number, z: number, wide: number, tall: number, deep: number) =>
-    out.push({ s: 'ball', x, y, z, w: wide, h: tall, d: deep, c: shade(IVY[Math.floor(rnd() * 3)]!, rnd() * 0.14 - 0.08) });
+    out.push({
+      s: 'leaves',
+      cut: 'small',
+      seed: out.length + Math.round(w * 10),
+      x,
+      y,
+      z,
+      w: wide,
+      h: tall,
+      d: deep,
+      c: shade(IVY[Math.floor(rnd() * 3)]!, rnd() * 0.14 - 0.08),
+    });
   for (let y = -0.3; y < reach; y += 0.72) {
     const left = 1 - Math.max(0, y) / (reach * 1.1);
     const spread = left * w * 0.36 + 0.5;

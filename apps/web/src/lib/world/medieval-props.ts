@@ -1,3 +1,4 @@
+import { pottedPlant } from './plants';
 import { ball, box, cyl, rock, shade, type PropColors, type PropKind, type PropPart } from './prop-parts';
 
 // What a medieval world puts where a modern one has a stove, a fridge or a street lamp. A room still asks for
@@ -428,14 +429,10 @@ export function medievalVersion(kind: PropKind, w: number, d: number, colors: Pr
         box(big ? w * 0.22 : 0, 0.52, -d / 2 + 0.18, big ? w * 0.42 : w - 0.3, 0.44, 0.09, '#d9cdb4'),
       ];
     }
-    case 'plant':
-      return [
-        cyl(0, 0, 0, Math.min(w, d) * 0.6, 0.36, OAK, 1.1),
-        cyl(0, 0.16, 0, Math.min(w, d) * 0.65, 0.04, IRON),
-        ball(0, 0.36, 0, 0.42, '#6f8f4f'),
-        ball(0.1, 0.52, 0.05, 0.28, '#8aa560'),
-        ball(-0.12, 0.54, 0, 0.24, '#8f7fa0'),
-      ];
+    case 'plant': {
+      const m = Math.min(w, d);
+      return pottedPlant(rnd, m, [cyl(0, 0, 0, m * 0.6, 0.36, OAK, 1.1), cyl(0, 0.16, 0, m * 0.65, 0.04, IRON)], 0.34);
+    }
     case 'coffee-table':
       return [
         box(0, 0, 0, w, 0.34, d, OAK),

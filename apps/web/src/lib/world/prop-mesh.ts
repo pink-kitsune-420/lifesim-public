@@ -1,4 +1,6 @@
 import * as THREE from 'three';
+import { buildSoft, leafShader, leafUniforms, type PlacedSoft } from './plants-3d';
+import { isSoft } from './plants';
 import { rockFaces, shade, type PropPart } from './prop-parts';
 import { surfaceShader } from './surface-3d';
 import { hue, type WorldStyle } from './world-style';
@@ -154,6 +156,29 @@ class PartWriter {
       }
   }
 
+  /** A tapering bough, set over toward its tip. */
+  limb(x: number, y: number, z: number, p: PropPart) {
+    const [dx, dz] = p.lean ?? [0, 0];
+    const n = p.w > 0.12 ? 7 : 4;
+    const [r0, r1] = [p.w / 2, (p.w * (p.taper ?? 1)) / 2];
+    // Rings square to the way it grows.
+    const len = Math.hypot(dx, p.h, dz) || 1;
+    const u: V3 = Math.abs(dx) + Math.abs(dz) < 1e-6 ? [1, 0, 0] : [p.h / Math.hypot(dx, p.h), -dx / Math.hypot(dx, p.h), 0];
+    const w: V3 = [(u[1] * dz - u[2] * p.h) / len, (u[2] * dx - u[0] * dz) / len, (u[0] * p.h - u[1] * dx) / len];
+    const out = (i: number): V3 => {
+      const a = (i / n) * Math.PI * 2;
+      return [u[0] * Math.cos(a) + w[0] * Math.sin(a), u[1] * Math.cos(a) + w[1] * Math.sin(a), u[2] * Math.cos(a) + w[2] * Math.sin(a)];
+    };
+    const at = (o: V3, r: number, t: number): V3 => [x + dx * t + o[0] * r, y + p.h * t + o[1] * r, z + dz * t + o[2] * r];
+    const mid: V3 = [x + dx / 2, y + p.h / 2, z + dz / 2];
+    for (let i = 0; i < n; i++) {
+      const [a, b] = [out(i), out(i + 1)];
+      this.tri(at(a, r0, 0), at(b, r0, 0), at(b, r1, 1), mid, [a, b, b]);
+      this.tri(at(a, r0, 0), at(b, r1, 1), at(a, r1, 1), mid, [a, b, a]);
+      if (r1 > 0.02) this.tri(at(a, r1, 1), at(b, r1, 1), [x + dx, y + p.h, z + dz], mid);
+    }
+  }
+
   rock(p: PropPart, x: number, y: number, z: number, ink: boolean, colour: (hex: string) => void) {
     const mid: V3 = [x + (p.lean?.[0] ?? 0) * 0.4, y + p.h * 0.4, z + (p.lean?.[1] ?? 0) * 0.4];
     for (const f of rockFaces(p)) {
@@ -202,6 +227,8 @@ class PartWriter {
 export interface WorldMaterials {
   solid: THREE.Material;
   glow: THREE.MeshBasicMaterial;
+  /** Leaves, blades and flowers. */
+  leaf: THREE.Material;
   ink: THREE.LineBasicMaterial | null;
   /** Let any other world material (floors, walls) share the same ambient lift. */
   lift<T extends THREE.Material>(material: T, painted?: boolean): T;
@@ -212,6 +239,10 @@ export interface WorldMaterials {
   surface(key: string, make: () => THREE.MeshStandardMaterial): THREE.MeshStandardMaterial;
   /** 0 = deep night, 1 = midday. Indoors the lamps keep things readable. */
   setLight(daylight01: number, indoors: boolean): void;
+  /** What the wind is doing to leaves and grass: seconds, and 0 for still to 2 for a storm. */
+  setWind(seconds: number, force: number): void;
+  /** Open leaves up in front of whoever the camera follows; `radius` 0 leaves them be. Call it once the camera is in place. */
+  seeThrough(camera: THREE.Camera, at: { x: number; y: number; z: number }, radius: number): void;
   dispose(): void;
 }
 
@@ -220,7 +251,8 @@ export function createWorldMaterials(look: WorldLook): WorldMaterials {
   let ramp: THREE.DataTexture | null = null;
   const { style } = look;
   const surface = surfaceShader(style);
-  const lift = <T extends THREE.Material>(material: T, painted = false): T => {
+  const wind = leafUniforms();
+  const lift = <T extends THREE.Material>(material: T, painted = false, leafy = false): T => {
     // Rooms need more bounce light than the character rig's studio lighting gives them.
     material.onBeforeCompile = (shader) => {
       shader.uniforms.uWorldAmbient = ambient;
@@ -229,25 +261,33 @@ export function createWorldMaterials(look: WorldLook): WorldMaterials {
         'outgoingLight += diffuseColor.rgb * uWorldAmbient;\n#include <opaque_fragment>',
       );
       if (painted) surface?.apply(shader);
+      if (leafy) leafShader(shader, wind);
     };
-    material.customProgramCacheKey = () => (painted && surface ? `world-ambient:${surface.key}` : 'world-ambient');
+    material.customProgramCacheKey = () => `world-ambient${painted && surface ? `:${surface.key}` : ''}${leafy ? ':leaf' : ''}`;
     return material;
   };
   let solid: THREE.Material;
+  let leaf: THREE.Material;
   if (look.cel) {
     const steps = style?.ramp.length ? style.ramp : [118, 190, 255];
     ramp = new THREE.DataTexture(new Uint8Array(steps), steps.length, 1, THREE.RedFormat);
     ramp.minFilter = ramp.magFilter = THREE.NearestFilter;
     ramp.needsUpdate = true;
     solid = lift(new THREE.MeshToonMaterial({ vertexColors: true, gradientMap: ramp }), true);
-  } else solid = lift(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.82, metalness: 0 }), true);
+    leaf = lift(new THREE.MeshToonMaterial({ vertexColors: true, gradientMap: ramp, side: THREE.DoubleSide }), true, true);
+  } else {
+    solid = lift(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.82, metalness: 0 }), true);
+    leaf = lift(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.9, metalness: 0, side: THREE.DoubleSide }), true, true);
+  }
   const glow = new THREE.MeshBasicMaterial({ vertexColors: true });
   // Lines are always one pixel wide here, so a heavy pen is a dark one.
   const press = Math.max(0.55, Math.min(1.7, style?.pen ? 0.4 + style.pen.width * 0.6 : 1));
   const ink = look.ink ? new THREE.LineBasicMaterial({ color: look.ink, transparent: true, opacity: 0.55 }) : null;
+  const seen = new THREE.Vector3();
   const surfaces = new Map<string, THREE.MeshStandardMaterial>();
   return {
     solid,
+    leaf,
     glow,
     ink,
     lift,
@@ -265,8 +305,19 @@ export function createWorldMaterials(look: WorldLook): WorldMaterials {
       glow.color.setScalar(0.82 + (1 - daylight01) * 0.5);
       if (ink) ink.opacity = Math.min(1, (0.34 + daylight01 * 0.24) * press);
     },
+    setWind(seconds, force) {
+      wind.uWind.value.set(seconds, force);
+    },
+    seeThrough(camera, at, radius) {
+      if (radius > 0) {
+        camera.updateMatrixWorld();
+        seen.set(at.x, at.y, at.z).applyMatrix4(camera.matrixWorldInverse);
+      }
+      wind.uSee.value.set(seen.x, seen.y, seen.z, radius);
+    },
     dispose() {
       solid.dispose();
+      leaf.dispose();
       glow.dispose();
       ink?.dispose();
       ramp?.dispose();
@@ -290,8 +341,13 @@ export function buildPartsMesh(
   const glow = new PartWriter();
   const colors = new Map<string, THREE.Color>();
   const lines = ink && !!mats.ink;
+  const soft: PlacedSoft[] = [];
   for (const item of items)
     for (const p of item.parts) {
+      if (isSoft(p)) {
+        soft.push({ p, x: item.x, y: item.y, z: item.z });
+        continue;
+      }
       const out = p.glow ? glow : solid;
       out.color(mats.hue(p.c), colors);
       const x = item.x + p.x;
@@ -300,6 +356,7 @@ export function buildPartsMesh(
       if (p.s === 'box') out.box(x, y, z, p.w, p.h, p.d, bevel, lines);
       else if (p.s === 'cyl') out.cylinder(x, y, z, p.w, p.h, p.d, p.taper ?? 1, lines);
       else if (p.s === 'ball') out.ball(x, y, z, p.w, p.h, p.d);
+      else if (p.s === 'limb') out.limb(x, y, z, p);
       else if (p.s === 'gable') out.gable(x, y, z, p.w, p.h, p.d, lines, p.across);
       else if (p.s === 'rock') out.rock(p, x, y, z, lines, (hex) => out.color(mats.hue(hex), colors));
       else if (p.pts) out.patch(p.pts, x, y, z);
@@ -311,6 +368,7 @@ export function buildPartsMesh(
     mesh.receiveShadow = true;
     group.add(mesh);
   }
+  if (soft.length) for (const m of buildSoft(soft, mats.leaf, mats.hue, shadows)) group.add(m);
   if (glow.pos.length) group.add(new THREE.Mesh(glow.geometry(), mats.glow));
   const strokes = [...solid.lines, ...glow.lines];
   if (lines && strokes.length) {
@@ -323,5 +381,8 @@ export function buildPartsMesh(
 
 /** Free a group's geometry. Materials belong to `WorldMaterials`. */
 export function disposeParts(group: THREE.Object3D): void {
-  group.traverse((o) => (o as THREE.Mesh).geometry?.dispose?.());
+  group.traverse((o) => {
+    if (o.userData.sharedShape) (o as THREE.InstancedMesh).dispose();
+    else (o as THREE.Mesh).geometry?.dispose?.();
+  });
 }

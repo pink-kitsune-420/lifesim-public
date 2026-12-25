@@ -61,6 +61,7 @@
   import { mouthOf, otherStorey, spanOf } from '../lib/world/stairs';
   import { createWorldMaterials, type WorldLook, type WorldMaterials } from '../lib/world/prop-mesh';
   import { hue, worldStyleOf } from '../lib/world/world-style';
+  import { breezeOver } from '../lib/world/seasonal';
   import { PinchTracker } from '../lib/world/pinch';
   import { stationBlocked, type Interactable } from '../lib/world/interactables';
   import { companyHere, sharedRoomId, shareWhereabouts } from '../lib/world/company';
@@ -1736,6 +1737,7 @@
         // Nobody rows with a rod in their hands.
         streetScene.setOars(worldCtrl.angling ? null : ride, animElapsed);
         streetScene.setDaylight(daylightNow);
+        worldMats?.setWind(animElapsed, reducedMotionNow() ? 0 : breezeOver(session.game!.world));
         const eyeY = perspCam?.position.y ?? 0;
         const eyeIn = worldCtrl.diving && camCtrl.getMode() !== 'isometric-25d' && eyeY < worldCtrl.groundAt(player.x, player.z);
         submerged = eyeIn ? Math.min(1, submerged + rawDt * 5) : Math.max(0, submerged - rawDt * 6);
@@ -1878,6 +1880,12 @@
       };
       if (streetScene && !camRes.isFirstPerson && cameraMode !== 'third-person')
         streetScene.revealPlayer(camRes.activeCamera.position, new THREE.Vector3(hub.x, hub.y + (focus ? 0.2 : 1), hub.z));
+      // Leaves open up in front of you; the world behind you stays as it is.
+      worldMats?.seeThrough(
+        camRes.activeCamera,
+        { x: hub.x, y: hub.y + (focus ? 0.2 : 1), z: hub.z },
+        streetScene && !camRes.isFirstPerson ? 1.1 : 0,
+      );
       if (keyLight) {
         // The sun follows the player so shadows stay sharp; its direction never changes.
         keyLight.target.position.set(hub.x, hub.y, hub.z);

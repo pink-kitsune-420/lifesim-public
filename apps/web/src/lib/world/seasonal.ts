@@ -1,5 +1,6 @@
-import { seasonOf, snowOn, waterOnGround, type Season } from '@lifesim/bundled';
+import { seasonOf, snowOn, waterOnGround, weatherOver, type Season } from '@lifesim/bundled';
 import type { World } from '@lifesim/engine';
+import { flowerAt, flowerPatch, limb, speck, type Habitat } from './plants';
 import type { PropPart } from './prop-parts';
 
 // What the time of year does to the land. Streets are laid out the same all year round; only the colours change, what
@@ -20,6 +21,10 @@ export function lookOf(world: World): Look | null {
 }
 export const lookKey = (l: Look | null): string => (l ? `${l.season}${l.snow ? '*' : ''}${l.wet ? '~' : ''}` : '');
 
+/** How hard it blows: 0 is still, 1 a fresh breeze. */
+const BLOWS: Record<string, number> = { sunny: 0.55, cloudy: 0.8, rain: 1.15, cold: 1.2, snow: 0.45, hot: 0.2 };
+export const breezeOver = (world: World): number => BLOWS[(weatherOver(world) as { id?: string } | undefined)?.id ?? ''] ?? 0.55;
+
 const SNOW = '#eef3f7';
 const read = (c: string): [number, number, number] => [1, 3, 5].map((i) => parseInt(c.slice(i, i + 2), 16)) as [number, number, number];
 const mix = (a: string, b: string, t: number): string => {
@@ -34,12 +39,16 @@ const mix = (a: string, b: string, t: number): string => {
 };
 const plain = (c: string) => /^#[0-9a-f]{6}$/i.test(c);
 /** Anything that grows is greener than it is anything else. */
-function growing(c: string): boolean {
+export function growing(c: string): boolean {
   if (!plain(c)) return false;
   const [r, g, b] = read(c);
   return g > r * 1.02 && g > b * 1.06;
 }
 const light = (c: string) => read(c).reduce((a, b) => a + b, 0) / 765;
+
+/** Trees that drop their leaves, and what colour those are once they lie about. */
+export const shedsAt = (kind: string, parts: readonly PropPart[], look: Look | null): string | undefined =>
+  look?.season === 'autumn' && !look.snow && BARK[kind] ? parts.find((p) => p.s === 'leaves')?.c : undefined;
 
 /** Grass through the year. Spring is as the land was painted. */
 const TURF: Record<Season, [string, number]> = {
@@ -54,30 +63,20 @@ const BLOSSOM = ['#f0c6d2', '#f6e4e6', '#e9b3c6'];
 const TWIGS = '#8d7b6c';
 const BARK: Record<string, string> = { tree: '#6e4c34', oak: '#64482f', birch: '#cfc9bd' };
 
-/** One branch, from where it leaves the tree to its tip: `dx` and `dz` across, `h` up. */
-const branch = (x: number, y: number, z: number, dx: number, h: number, dz: number, thick: number, c: string, cap?: string): PropPart => {
-  const t = thick / 2;
-  return { s: 'rock', x, y, z, w: thick, h, d: thick, c, pts: [[-t, -t], [t, -t], [t, t], [-t, t]], taper: 0.4, lean: [dx, dz], ...(cap ? { cap } : {}) }; // prettier-ignore
-};
-/** What a tree is without its leaves: boughs out of the top of the trunk, and thinner ones out of those. */
-function bareCrown(kind: string, h: number, crown: PropPart[], snow: boolean): PropPart[] {
-  const wide = Math.max(...crown.map((p) => p.w)) / 2;
-  const from = Math.min(...crown.map((p) => p.y)) + 0.35;
-  const tall = Math.max(...crown.map((p) => p.y + p.h)) - from;
+/** What a tree is without its leaves: a spray of twigs where each clump hung. */
+function bareCrown(kind: string, crown: PropPart[], snow: boolean): PropPart[] {
   const c = BARK[kind] ?? TWIGS;
   const tips = snow ? mix(c, SNOW, 0.7) : mix(c, TWIGS, 0.5);
-  const boughs = 5;
-  return Array.from({ length: boughs }, (_, i) => {
-    const a = (i / boughs) * Math.PI * 2 + (h % 7) * 0.3;
-    const out = wide * (0.5 + ((h >> (i * 2)) % 4) * 0.07);
-    const up = tall * (0.5 + ((h >> (i + 3)) % 4) * 0.08);
-    const [dx, dz] = [Math.cos(a) * out, Math.sin(a) * out * 0.8];
-    const twig = (k: number, turn: number, long: number) =>
-      branch(dx * k, from + up * k, dz * k, Math.cos(a + turn) * out * long, up * long * 1.1, Math.sin(a + turn) * out * long * 0.8, 0.07, tips);
-    return [branch(0, from, 0, dx, up, dz, 0.17, snow ? mix(c, SNOW, 0.35) : c), twig(0.55, 0.9, 0.6), twig(0.7, -0.8, 0.55), twig(0.98, 0.2, 0.45)];
-  })
-    .flat()
-    .concat(branch(0, from, 0, wide * 0.08, tall * 0.92, 0, 0.16, snow ? mix(c, SNOW, 0.35) : c));
+  return crown.flatMap((p) => {
+    const [n, seed] = [kind === 'birch' ? 4 : 5, p.seed ?? 1];
+    const out = Math.hypot(p.x, p.z) || 1;
+    return Array.from({ length: n }, (_, i) => {
+      // Up and outward from the end of the bough.
+      const a = (i / n) * Math.PI * 2 + speck(seed, i) * 0.9;
+      const [dx, dz] = [Math.cos(a) * p.w * 0.36 + (p.x / out) * p.w * 0.16, Math.sin(a) * p.w * 0.36 + (p.z / out) * p.w * 0.16];
+      return limb(p.x * 0.94, p.y + p.h * 0.38, p.z * 0.94, dx, p.h * (0.34 + speck(seed, i + 9) * 0.3), dz, 0.055, tips, 0.25);
+    });
+  });
 }
 
 const hashed = (id: string) => {
@@ -123,9 +122,13 @@ const SETTLES: Record<string, number> = {
 };
 
 /** The same thing at this time of year. `id` settles which colour it turns, so it stays that one. */
-export function seasonalParts(kind: string, id: string, parts: PropPart[], look: Look): PropPart[] {
+export function seasonalParts(kind: string, id: string, parts: PropPart[], look: Look, habitat?: Habitat): PropPart[] {
   const { season, snow } = look;
   const h = hashed(id);
+  if (kind === 'flowers' && habitat) {
+    const which = snow ? null : flowerAt(habitat, season, h);
+    if (which) return flowerPatch(which, 0.8, 0.7, h % 100000);
+  }
   if (LEAFY.has(kind)) {
     const evergreen = kind === 'hedge';
     const hue =
@@ -136,7 +139,7 @@ export function seasonalParts(kind: string, id: string, parts: PropPart[], look:
           : undefined;
     const crown = parts.filter((p) => growing(p.c));
     const top = Math.max(0, ...crown.map((p) => p.y + p.h));
-    if (season === 'winter' && BARK[kind] && crown.length) return [...parts.filter((p) => !growing(p.c)), ...bareCrown(kind, h, crown, snow)];
+    if (season === 'winter' && BARK[kind] && crown.length) return [...parts.filter((p) => !growing(p.c)), ...bareCrown(kind, crown, snow)];
     return parts.flatMap((p) => {
       if (!growing(p.c)) return [p];
       let c = p.c;
@@ -145,7 +148,7 @@ export function seasonalParts(kind: string, id: string, parts: PropPart[], look:
       if (season === 'winter' && !evergreen) {
         c = mix(p.c, TWIGS, 0.92);
         shape = { w: p.w * 0.72, d: p.d * 0.72, h: p.h * 0.72, y: p.y + p.h * 0.12 };
-      } else if (hue) c = mix(hue, p.c, 0.18);
+      } else if (hue) c = mix(mix(hue, TURNING[(p.seed ?? h) % TURNING.length]!, season === 'autumn' ? 0.35 : 0), p.c, 0.18);
       else if (season === 'summer') c = mix(p.c, '#3f7a3c', 0.22);
       if (snow) c = mix(c, SNOW, p.y + p.h >= top - 0.3 ? 0.78 : 0.4);
       return [{ ...p, ...shape, c }];
@@ -153,13 +156,14 @@ export function seasonalParts(kind: string, id: string, parts: PropPart[], look:
   }
   if (kind === 'flowers') {
     if (season === 'autumn' || season === 'winter')
-      return snow ? [] : parts.filter((p) => p.s !== 'ball').map((p) => ({ ...p, c: mix(p.c, '#a08f5c', 0.7) }));
+      return snow ? [] : parts.filter((p) => p.s !== 'ball' && p.s !== 'bloom').map((p) => ({ ...p, c: mix(p.c, '#a08f5c', 0.7), ...(p.cap ? { cap: mix(p.cap, '#a08f5c', 0.7) } : {}) })); // prettier-ignore
     return parts;
   }
   if (LOW.has(kind)) {
     const [to, much] = TURF[season];
     // Only the tips stand out of the snow.
-    return parts.map((p) => ({ ...p, c: mix(mix(p.c, to, Math.min(1, much * 1.3)), SNOW, snow ? 0.45 : 0), h: snow ? p.h * 0.7 : p.h }));
+    const turned = (c: string) => mix(mix(c, to, Math.min(1, much * 1.3)), SNOW, snow ? 0.45 : 0);
+    return parts.map((p) => ({ ...p, c: turned(p.c), ...(p.cap ? { cap: turned(p.cap) } : {}), h: snow ? p.h * 0.7 : p.h }));
   }
   if (!snow) return parts;
   if (kind === 'pine') return parts.map((p) => (growing(p.c) ? { ...p, c: mix(p.c, SNOW, 0.45) } : p));

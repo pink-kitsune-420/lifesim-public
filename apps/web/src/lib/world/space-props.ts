@@ -1,4 +1,5 @@
 import type { GroundLand } from '@lifesim/bundled';
+import { blades, grassTuft, leaves as clump } from './plants';
 import { ball, box, cyl, shade, type PropColors, type PropKind, type PropPart } from './prop-parts';
 
 // What stands about on a space station and a landing field, and what grows on a planet where nothing is related to
@@ -140,18 +141,19 @@ export function otherworldVersion(kind: PropKind, w: number, _d: number, { land 
     case 'birch':
       return [
         cyl(0, 0, 0, 0.22, 2.6 + rnd(), '#d8cfe2', 0.8),
-        ball(0, 2.3, 0, 1.5, shade(COPPER, rnd() * 0.14 - 0.07), 0.8),
-        ball(0.5, 3, 0.1, 1.1, shade(COPPER, 0.14), 0.8),
-        ball(-0.45, 3.2, -0.1, 0.9, shade(COPPER, -0.08), 0.8),
+        clump(0, 2.3, 0, 1.5, 1.2, shade(COPPER, rnd() * 0.14 - 0.07), 1, 'small'),
+        clump(-0.45, 3.1, -0.1, 0.95, 0.76, shade(COPPER, -0.08), 2, 'small'),
+        clump(0.45, 2.95, 0.1, 1.1, 0.88, shade(COPPER, 0.14), 3, 'small'),
       ];
     case 'bush':
       return [-0.3, 0.02, 0.32].map((x, i) => cyl(x * w, 0, i % 2 ? 0.1 : -0.06, 0.22, 0.5 + rnd() * 0.4, shade(leaf, i * 0.08), 3));
     case 'fern':
-      return [ball(0, -0.1, 0, 0.5, leaf, 0.6), ...[-0.25, 0.05, 0.3].map((x) => cyl(x, 0, 0.1, 0.07, 0.55 + rnd() * 0.3, COPPER, 0.6))];
+      return [
+        blades(0, 0, 1, 0.55, shade(leaf, -0.2), leaf, 8, Math.floor(rnd() * 999), true),
+        ...[-0.2, 0.05, 0.26].map((x) => cyl(x, 0, 0.1, 0.05, 0.55 + rnd() * 0.3, COPPER, 0.6)),
+      ];
     case 'grass':
-      return [-0.34, -0.12, 0.08, 0.3].map((x, i) =>
-        cyl(x, 0, ((i * 5) % 3) * 0.12 - 0.12, 0.09, 0.26 + rnd() * 0.26, i % 2 ? '#7f5f96' : '#b689bd', 0.1),
-      );
+      return grassTuft(rnd, 0.9, '#7f5f96', '#b689bd');
     case 'flowers': {
       const c = ['#ffd58a', '#8ff0d8', '#f29a7e', '#e8e2ff'][Math.floor(rnd() * 4)]!;
       return [
@@ -161,7 +163,7 @@ export function otherworldVersion(kind: PropKind, w: number, _d: number, { land 
       ].flatMap(([x, z]) => [cyl(x!, 0, z!, 0.04, 0.3, '#4c8d85'), cyl(x!, 0.28, z!, 0.07, 0.13, c, 2.6)]);
     }
     case 'reeds':
-      return [-0.5, -0.2, 0.1, 0.42].map((x, i) => cyl(x, 0, (i % 2) * 0.16, 0.08, 1 + rnd() * 0.7, i % 2 ? '#4c9c8a' : COPPER, 0.5));
+      return [-0.5, -0.05, 0.4].map((x, i) => blades(x, (i % 2) * 0.16, 0.45, 1 + rnd() * 0.7, '#4c9c8a', COPPER, 7, Math.floor(rnd() * 999)));
     case 'dead-tree':
       return [cyl(0, 0, 0, 0.5, 2.6, '#8d7f9e', 0.35), cyl(0.3, 1.2, 0, 0.18, 1.5, '#8d7f9e', 0.3)];
     default:

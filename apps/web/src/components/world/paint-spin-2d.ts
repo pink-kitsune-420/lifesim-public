@@ -1,3 +1,5 @@
+import { isSoft } from '../../lib/world/plants';
+import { paintCrown, paintLimb, type SoftAt } from './paint-plants-2d';
 import { isTree, type OutdoorChunk, type OutdoorObject } from '../../lib/world/open-world';
 import type { PropPart } from '../../lib/world/prop-parts';
 import { isPanelled, wallMarks } from '../../lib/world/room-themes';
@@ -6,6 +8,7 @@ import type { WorldAABB } from '../../lib/world/world-interfaces';
 import { dress, hue } from '../../lib/world/world-style';
 import {
   paintFloor,
+  crownShadow,
   paintPart,
   paintRock,
   pen,
@@ -149,10 +152,20 @@ export function paintPartsAt(
   const X = (lx: number, lz: number) => px(proj, x + lx * cos + lz * sin);
   const Z = (lx: number, lz: number) => proj.oy + (z + lz * cos - lx * sin) * s * kz;
   ctx.lineJoin = 'round';
+  const over: SoftAt[] = [];
   for (const p of orderParts(parts, cos, sin)) {
+    if (p.over) {
+      over.push({ p, x: x + p.x * cos + p.z * sin, y: y + p.y, z: z + p.z * cos - p.x * sin });
+      continue;
+    }
     const up = (y + p.y) * s * ky;
     const rise = p.h * s * ky;
-    if (p.s === 'cyl' || p.s === 'ball') {
+    if (p.s === 'limb') {
+      const [lx, lz] = p.lean ?? [0, 0];
+      paintLimb(ctx, [X(p.x, p.z), Z(p.x, p.z) - up], [X(p.x + lx, p.z + lz), Z(p.x + lx, p.z + lz) - up - rise], p, s, look);
+      continue;
+    }
+    if (p.s === 'cyl' || p.s === 'ball' || isSoft(p)) {
       paintPart(ctx, p, x + p.x * cos + p.z * sin, y + p.y, z + p.z * cos - p.x * sin, proj, look);
       continue;
     }
@@ -254,6 +267,7 @@ export function paintPartsAt(
       ctx.stroke();
     }
   }
+  if (over.length) paintCrown(ctx, parts, over, x, y, z, yaw, proj, look);
 }
 
 /** A soft shadow under something turned. */
@@ -278,7 +292,8 @@ export function paintObjectSpun(ctx: CanvasRenderingContext2D, o: OutdoorObject,
     ctx.fillStyle = 'rgba(32, 24, 30, 0.2)';
     ctx.fillRect(o.x - o.w / 2 + 0.2, o.z - o.d / 2, o.w + 0.5, o.d + 0.6);
     ctx.restore();
-  } else if (o.kind !== 'grass' && o.kind !== 'flowers') shadowAt(ctx, { ...o, w: Math.min(o.w, isTree(o) ? 1.6 : o.w) }, proj, sp);
+  } else if (isTree(o)) crownShadow(ctx, o, at, proj);
+  else if (o.kind !== 'grass' && o.kind !== 'flowers') shadowAt(ctx, o, proj, sp);
   paintPartsAt(ctx, o.parts, at.x, 0, at.z, sp.a, proj, look);
   const sign = o.label && o.kind === 'building' ? o.parts.find((p) => p.y === 2.78) : undefined;
   if (!sign) return;

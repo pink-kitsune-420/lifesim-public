@@ -8,6 +8,10 @@ Each mod also carries its own semver in its definition; breaking data changes sh
 
 ### Added
 
+- **Trees, grass and flowers that look like themselves.** Trees have trunks, boughs and leaves: limes, maples, wide oaks, birches in twos,
+  spruces in tiers and bare-trunked pines. They sway with the weather, turn in autumn and drop leaves on the ground, and stand bare in winter.
+  Grass grows wherever the ground is turf, in every view. Fifteen kinds of flower can be told apart, and which ones you meet depends on the
+  place and the season. In 3D and 2.5D, leaves open up when they hang between you and the camera. House plants are new too.
 - **Drones and rovers.** Gear shops in the modern packs and workshops in Farlight sell a camera drone, a carrying drone and a six-wheeled
   rover. Send one out and you stand still with the controller while the view follows it, in every mode; first person looks out of its nose. Take
   photos, or have it fetch something lying about and bring it to your bag. It climbs over buildings by itself, stops where the signal ends, and

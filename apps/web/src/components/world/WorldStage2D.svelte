@@ -35,6 +35,8 @@
   import ModHudOverlay from '../ModHudOverlay.svelte';
   import { applyWorldStyleFinish2D } from './world-backdrop-2d';
   import { hue, worldStyleOf } from '../../lib/world/world-style';
+  import { paintCover } from './paint-cover-2d';
+  import { breezeOver } from '../../lib/world/seasonal';
   import { buildProp, DEFAULT_PROP_COLORS, hexToRgb, turnParts, type PropPart } from '../../lib/world/prop-parts';
   import { glowOf, WALL_HEIGHT, type PlacedProp, type StairProp } from '../../lib/world/scene-plan';
   import { mouthOf, otherStorey, progress } from '../../lib/world/stairs';
@@ -1095,6 +1097,7 @@
         ink: activeRenderStyle.lineArt.lineArtAmount > 0.1 ? activeRenderStyle.lineArt.inkColor : null,
         daylight: lit,
         style: worldStyleOf(activeRenderStyle),
+        ...(outside && !reducedMotionNow() ? { wind: { t: animElapsed, force: breezeOver(session.game!.world) } } : {}),
       };
       const sky = { ...snap.sky, top: hue(look.style, snap.sky.top), horizon: hue(look.style, snap.sky.horizon) };
       const open = worldCtrl.getOpenWorld();
@@ -1231,6 +1234,7 @@
         const water: WaterView | null = worldCtrl.diving
           ? { open, proj, spin, turn, width: cw, height: ch, me, surface: underfoot, daylight: lit, seconds: animElapsed, style: look.style }
           : null;
+        if (!water) paintCover(ctx, open, { proj, width: cw, height: ch, turn, spin, from: zEnd, haze: (z) => ({ air, k: hazeOf(z) }) }, look);
         const cutAt = water && isCutOpen(proj) ? { y: waterlineOf(water), z: spun(spin, me.x, me.z).z } : null;
         if (water) {
           settling = true;

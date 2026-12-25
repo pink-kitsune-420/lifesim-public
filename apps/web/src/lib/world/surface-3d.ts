@@ -72,7 +72,7 @@ export function surfaceShader(style: WorldStyle | undefined): { key: string; app
       }
       shader.vertexShader = `varying vec3 vWorldAt;\n${shader.vertexShader}`.replace(
         '#include <begin_vertex>',
-        '#include <begin_vertex>\nvWorldAt = (modelMatrix * vec4(transformed, 1.0)).xyz;',
+        '#include <begin_vertex>\n#ifdef USE_INSTANCING\nvWorldAt = (modelMatrix * instanceMatrix * vec4(transformed, 1.0)).xyz;\n#else\nvWorldAt = (modelMatrix * vec4(transformed, 1.0)).xyz;\n#endif',
       );
       shader.fragmentShader = `uniform float uSurface;\nvarying vec3 vWorldAt;\n${NOISE}\n${shader.fragmentShader}`.replace(
         '#include <color_fragment>',

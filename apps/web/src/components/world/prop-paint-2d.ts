@@ -5,6 +5,8 @@ import { CHUNK_METRES, isTree, type OutdoorChunk, type OutdoorObject } from '../
 import { flagstones, floorKind, isPanelled, wallMarks } from '../../lib/world/room-themes';
 import { WALL_HEIGHT, type PlacedProp, type ScenePlan } from '../../lib/world/scene-plan';
 import { onFloor, paintGroundSpun, paintObjectSpun, paintPartsAt, spun, spunBox, type Spin } from './paint-spin-2d';
+import { leafyRing, paintCrown, paintLimb, paintSoft, type SoftAt } from './paint-plants-2d';
+import { isSoft, type Wind } from '../../lib/world/plants';
 import { hazeAt, sunkAt } from './view-2d';
 import { landView, paintLand } from './paint-land-2d';
 import { quarter, turnBounds, turnPoint, type QuarterTurn } from '../../lib/world/view-turn';
@@ -39,6 +41,8 @@ export interface PaintLook {
   daylight: number;
   /** What the art style makes of the world. Without one, things keep their own colours. */
   style?: WorldStyle;
+  /** What the air is doing to leaves and grass. Without it nothing stirs. */
+  wind?: Wind;
 }
 
 /** Take up the style's pen for a line round something of this colour. `s` is pixels per metre. */
@@ -131,7 +135,11 @@ export function paintParts(
   look: PaintLook,
 ): void {
   ctx.lineJoin = 'round';
-  for (const p of paintOrder(parts)) paintPart(ctx, p, x + p.x, y + p.y, z + p.z, proj, look, x, z);
+  const over: SoftAt[] = [];
+  for (const p of paintOrder(parts))
+    if (p.over) over.push({ p, x: x + p.x, y: y + p.y, z: z + p.z });
+    else paintPart(ctx, p, x + p.x, y + p.y, z + p.z, proj, look, x, z);
+  if (over.length) paintCrown(ctx, parts, over, x, y, z, 0, proj, look);
 }
 
 /** One part, square on, with its own centre at (x, base, z). Outlines in `pts` count from (ox, oz). */
@@ -147,6 +155,11 @@ export function paintPart(
   oz = z,
 ): void {
   const { s, ky, kz } = proj;
+  if (isSoft(p)) return paintSoft(ctx, [{ p, x, y: base, z }], proj, look);
+  if (p.s === 'limb') {
+    const [dx, dz] = p.lean ?? [0, 0];
+    return paintLimb(ctx, [px(proj, x), py(proj, base, z)], [px(proj, x + dx), py(proj, base + p.h, z + dz)], p, s, look);
+  }
   {
     const cx = px(proj, x);
     const zf = z + p.d / 2;
@@ -1077,6 +1090,18 @@ export function paintStreetGround(
     .sort((a, b) => a.z + a.d / 2 - (b.z + b.d / 2));
 }
 
+const shades = new WeakMap<readonly PropPart[], number>();
+/** The shade under a tree, as wide as what it carries. `at` is where this view has it. */
+export function crownShadow(ctx: CanvasRenderingContext2D, o: OutdoorObject, at: { x: number; z: number }, proj: Projection2D): void {
+  let wide = shades.get(o.parts);
+  if (wide === undefined) shades.set(o.parts, (wide = o.parts.reduce((m, p) => (p.s === 'leaves' ? Math.max(m, Math.abs(p.x) + p.w / 2) : m), 0.5)));
+  const [cx, cy, rx] = [px(proj, at.x), py(proj, 0, at.z), wide * proj.s];
+  ctx.fillStyle = 'rgba(32, 24, 44, 0.17)';
+  ctx.beginPath();
+  leafyRing(ctx, wide * 1000, cx + rx * 0.12, cy + rx * 0.04 * proj.kz, rx * 0.94, rx * 0.86 * proj.kz);
+  ctx.fill();
+}
+
 /** Whether something stands between the viewer and someone at `who`, both as the view has them before the spin. */
 /** Something that only hides your feet can stay as it is. */
 const KNEE = 0.5;
@@ -1250,7 +1275,7 @@ function paintSquareOn(ctx: CanvasRenderingContext2D, o: OutdoorObject, proj: Pr
       () => ctx.fillRect(px(proj, o.x - o.w / 2) + proj.s * 0.2, py(proj, 0, o.z - o.d / 2), (o.w + 0.5) * proj.s, (o.d + 0.6) * proj.s * proj.kz),
       0.6,
     );
-  } else if (o.kind !== 'grass' && o.kind !== 'flowers') groundShadow(ctx, o.x, o.z, Math.min(o.w, isTree(o) ? 1.6 : o.w), o.d, proj, look);
+  } else if (o.kind !== 'grass' && o.kind !== 'flowers') isTree(o) ? crownShadow(ctx, o, o, proj) : groundShadow(ctx, o.x, o.z, o.w, o.d, proj, look);
   paintParts(ctx, o.parts, o.x, 0, o.z, proj, look);
   if (o.label && o.kind === 'building') {
     const sign = o.parts.find((p) => p.y === 2.78);

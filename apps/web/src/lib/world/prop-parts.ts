@@ -4,6 +4,8 @@ import { buildRangeProp, isRangeProp, type RangeKind } from './range-props';
 import { buildStoreyProp, isStoreyProp, type StoreyKind } from './storey-props';
 import { futureVersion } from './future-props';
 import { buildRuined, isRuined, ruinedVersion, type RuinedKind } from './ruined-props';
+import { birchTree, bush, deadTree, fallenLog, fern, flowerPatch, grassTuft, oakTree, pineTree, pottedPlant, reeds, streetTree } from './plants';
+import type { BloomForm, LeafCut } from './plants';
 import { buildSpaceProp, isSpaceKind, otherworldVersion, type SpaceKind } from './space-props';
 import { buildMedieval, isMedieval, medievalVersion, type MedievalKind } from './medieval-props';
 
@@ -14,8 +16,11 @@ import { buildMedieval, isMedieval, medievalVersion, type MedievalKind } from '.
  */
 
 export interface PropPart {
-  /** gable is a pitched roof with its ridge along x; poly is a flat patch of ground; rock is an outline drawn up into a block. */
-  s: 'box' | 'cyl' | 'ball' | 'poly' | 'gable' | 'rock';
+  /**
+   * gable is a pitched roof with its ridge along x; poly is a flat patch of ground; rock is an outline drawn up into a
+   * block. What grows is a limb, a clump of leaves, blades out of one root, or one flower on its stem (see plants.ts).
+   */
+  s: 'box' | 'cyl' | 'ball' | 'poly' | 'gable' | 'rock' | 'limb' | 'leaves' | 'blades' | 'bloom';
   /** Centre x/z and base y. */
   x: number;
   y: number;
@@ -25,7 +30,7 @@ export interface PropPart {
   d: number;
   /** Hex colour. */
   c: string;
-  /** cyl and rock: top size relative to the base. */
+  /** cyl, rock and limb: top size relative to the base. */
   taper?: number;
   /** Lit from inside after dark (lamps, windows, signs). */
   glow?: boolean;
@@ -33,10 +38,23 @@ export interface PropPart {
   across?: boolean;
   /** poly: flat ground outline as [x, z] pairs. rock: its foot, rounded outward all the way, from its own centre. */
   pts?: [number, number][];
-  /** rock: colour of the top, for snow or grass. */
+  /** rock: colour of the top, for snow or grass. blades: the colour they end in. bloom: its middle. */
   cap?: string;
-  /** rock: how far the top is set over from the foot. */
+  /** rock and limb: how far the top is set over from the foot. */
   lean?: [number, number];
+  /** What grows: settles the shape of this one. */
+  seed?: number;
+  /** leaves: how their edge is cut. */
+  cut?: LeafCut;
+  /** blades: how many, and whether they are fronds that arch over. */
+  n?: number;
+  frond?: boolean;
+  /** bloom: what kind of flower it is. */
+  form?: BloomForm;
+  /** Ground that grass grows on. */
+  turf?: boolean;
+  /** Laid over everything else of the same thing, like a tree's leaves over its boughs. */
+  over?: boolean;
 }
 
 export type PropKind =
@@ -155,8 +173,6 @@ const METAL = '#a7b2bf';
 const DARK = '#2c333f';
 const STONE = '#e6dfd4';
 const LINEN = '#f3ece0';
-const LEAF = '#4f8d57';
-const LEAF_LIGHT = '#74b06c';
 const STONE_GREY = '#9a9d9c';
 const CAVE_STONE = '#7a7378';
 const h0 = (w: number) => w * 0.72;
@@ -325,15 +341,10 @@ export function buildProp(kind: PropKind, w: number, d: number, colors: PropColo
         box(w * 0.23, 0.48, -d / 2 + 0.36, w * 0.4, 0.13, 0.38, '#ffffff'),
         box(0, 0.5, -d / 2 + 0.55, 0.4, 0.16, 0.16, accent),
       ];
-    case 'plant':
-      return [
-        cyl(0, 0, 0, Math.min(w, d) * 0.52, 0.34, '#c07a55', 1.3),
-        cyl(0, 0.3, 0, Math.min(w, d) * 0.6, 0.03, '#4a3527'),
-        ball(0, 0.42, 0, 0.46, LEAF),
-        ball(-0.15, 0.62, 0.05, 0.36, LEAF_LIGHT),
-        ball(0.16, 0.66, -0.04, 0.34, LEAF),
-        ball(0.02, 0.84, 0.02, 0.32, LEAF_LIGHT),
-      ];
+    case 'plant': {
+      const m = Math.min(w, d);
+      return pottedPlant(rnd, m, [cyl(0, 0, 0, m * 0.52, 0.34, '#c07a55', 1.3), cyl(0, 0.3, 0, m * 0.6, 0.03, '#4a3527')], 0.32);
+    }
     case 'coffee-table':
       return [
         ...legs(w, d, 0.36, woodDark),
@@ -742,109 +753,35 @@ export function buildProp(kind: PropKind, w: number, d: number, colors: PropColo
         box(0.05, 0.92, d / 2 + 0.02, 0.03, 0.2, 0.02, METAL),
         box(0, 2, 0, w + 0.06, 0.06, d + 0.04, woodDark),
       ];
-    case 'tree': {
-      const h = 2 + rnd() * 1.3;
-      const r = 1.7 + rnd() * 0.9;
-      const tone = shade(LEAF, rnd() * 0.16 - 0.08);
-      return [
-        cyl(0, 0, 0, 0.34, h, '#6e4c34', 0.65),
-        ball(0, h - 0.5, 0, r * 1.15, tone, 0.9),
-        ball(-r * 0.36, h - 0.1, 0.2, r * 0.8, shade(tone, 0.12)),
-        ball(r * 0.38, h + 0.05, -0.1, r * 0.78, shade(tone, -0.06)),
-        ball(0.05, h + r * 0.34, 0, r * 0.82, shade(tone, 0.2)),
-      ];
-    }
-    case 'pine': {
-      const h = 4.6 + rnd() * 3;
-      const r = 1.9 + rnd() * 0.7;
-      const tone = shade('#3c7250', rnd() * 0.16 - 0.08);
-      return [
-        // Branches start above head height, and each tier's top hides under the next.
-        cyl(0, 0, 0, 0.34, 2.1, '#5d4331', 0.85),
-        cyl(0, 1.9, 0, r * 1.25, h * 0.31, shade(tone, -0.08), 0.5),
-        cyl(0, 1.9 + h * 0.31, 0, r * 0.98, h * 0.31, tone, 0.45),
-        cyl(0, 1.9 + h * 0.62, 0, r * 0.7, h * 0.4, shade(tone, 0.1), 0.03),
-      ];
-    }
-    case 'oak': {
-      const h = 2.7 + rnd() * 1.1;
-      const r = 2.5 + rnd() * 1.1;
-      const tone = shade('#5b8a48', rnd() * 0.18 - 0.09);
-      return [
-        cyl(0, 0, 0, 0.5, h, '#64482f', 0.7),
-        ball(-r * 0.16, h - 0.6, 0.1, r * 1.1, shade(tone, -0.05), 0.82),
-        ball(r * 0.22, h + 0.1, -0.1, r * 0.95, shade(tone, 0.13), 0.85),
-      ];
-    }
-    case 'birch': {
-      const h = 3 + rnd() * 1.2;
-      const tone = shade('#8fb35c', rnd() * 0.16 - 0.08);
-      return [
-        cyl(0, 0, 0, 0.2, h, '#ebe7dc', 0.7),
-        cyl(0, h * 0.3, 0, 0.2, 0.09, '#4c4a45'),
-        ball(0, h - 1.2, 0, 1.7, tone, 1.15),
-        ball(0.12, h + 0.1, 0, 1.2, shade(tone, 0.14), 1.1),
-      ];
-    }
+    case 'tree':
+      return streetTree(rnd);
+    case 'pine':
+      return pineTree(rnd);
+    case 'oak':
+      return oakTree(rnd);
+    case 'birch':
+      return birchTree(rnd);
     case 'rock':
       return [
         rock(0, 0, 0, w, h0(w) * (0.5 + rnd() * 0.3), d, shade(STONE_GREY, rnd() * 0.16 - 0.08), rnd, { taper: 0.62 }),
         rock(w * 0.42, 0, d * 0.3, w * 0.5, h0(w) * 0.32, d * 0.55, shade(STONE_GREY, 0.1), rnd, { taper: 0.6 }),
       ];
-    case 'dead-tree': {
-      const h = 2.6 + rnd() * 1.6;
-      const c = shade('#7d7468', rnd() * 0.14 - 0.07);
-      const limb = (y: number, long: number, tall: number, way: number) =>
-        rock(way * 0.1, y, 0, 0.16, tall, 0.14, c, rnd, { taper: 0.25, sides: 5, lean: [way * long, rnd() * 0.3 - 0.15] });
-      return [
-        cyl(0, 0, 0, 0.34, h * 0.62, c, 0.7),
-        rock(0, h * 0.6, 0, 0.25, h * 0.4, 0.25, c, rnd, { taper: 0.15, sides: 5, lean: [0.25, 0] }),
-        limb(h * 0.45, 0.8, 0.9, 1),
-        limb(h * 0.55, 0.7, 0.8, -1),
-      ];
-    }
+    case 'dead-tree':
+      return deadTree(rnd);
     case 'log':
-      return [
-        box(0, 0.02, 0, w, 0.36, 0.36, '#6e4f37'),
-        box(-w / 2 - 0.01, 0.06, 0, 0.03, 0.28, 0.28, '#c9a678'),
-        box(w / 2 + 0.01, 0.06, 0, 0.03, 0.28, 0.28, '#c9a678'),
-        box(w * 0.12, 0.38, 0, w * 0.4, 0.03, 0.22, '#7d9a55'),
-      ];
+      return fallenLog(w);
     case 'stump':
       return [cyl(0, 0, 0, 0.62, 0.36, '#6e4f37', 0.86), cyl(0, 0.36, 0, 0.5, 0.02, '#d0ae7f')];
     case 'reeds':
-      return [-0.36, -0.2, -0.05, 0.1, 0.24, 0.38].flatMap((f, i) => {
-        const [x, z, h] = [w * f, ((i * 7) % 5) * 0.09 - 0.18, 0.8 + rnd() * 0.6];
-        return [cyl(x, 0, z, 0.05, h, i % 2 ? '#6f9150' : '#86a55c'), ...(i % 2 ? [cyl(x, h - 0.08, z, 0.1, 0.26, '#7a5334')] : [])];
-      });
+      return reeds(rnd, w);
     case 'fern':
-      return [
-        ball(-0.14, -0.1, -0.06, 0.55, '#4f8a4d', 0.75),
-        ball(0.17, -0.1, 0.04, 0.5, '#5a9552', 0.7),
-        cyl(-0.26, 0, 0.12, 0.16, 0.5, '#67a158', 0.1),
-        cyl(0.02, 0, 0.18, 0.18, 0.62, '#74ad62', 0.1),
-        cyl(0.3, 0, 0.14, 0.16, 0.46, '#67a158', 0.1),
-      ];
+      return fern(rnd);
     case 'grass':
-      return [-0.34, -0.12, 0.08, 0.3].map((x, i) =>
-        cyl(x, 0, ((i * 5) % 3) * 0.12 - 0.12, 0.1, 0.22 + rnd() * 0.2, i % 2 ? '#6f9a58' : '#a3c07c', 0.1),
-      );
-    case 'flowers': {
-      const c = accent !== DEFAULT_PROP_COLORS.accent ? accent : ['#e6c84f', '#e08aa4', '#f2efe6', '#8f8ad6'][Math.floor(rnd() * 4)]!;
-      return [
-        [-0.3, 0.1],
-        [0.02, -0.14],
-        [0.28, 0.12],
-        [-0.08, 0.3],
-        [0.34, -0.2],
-      ].flatMap(([x, z]) => [cyl(x!, 0, z!, 0.03, 0.2, '#6d9a52'), ball(x!, 0.17, z!, 0.14, c, 0.8)]);
-    }
+      return grassTuft(rnd, w);
+    case 'flowers':
+      return flowerPatch((['daisy', 'poppy', 'buttercup', 'cornflower', 'clover'] as const)[Math.floor(rnd() * 5)]!, w, d, Math.floor(rnd() * 1e6));
     case 'bush':
-      return [
-        ball(-w * 0.22, 0, 0, w * 0.62, LEAF, 0.85),
-        ball(w * 0.24, 0, 0.03, w * 0.56, LEAF_LIGHT, 0.85),
-        ball(0, 0.12, -0.03, w * 0.6, shade(LEAF, 0.1), 0.9),
-      ];
+      return bush(rnd, w);
     case 'street-lamp':
       return [
         cyl(0, 0, 0, 0.26, 0.3, DARK),

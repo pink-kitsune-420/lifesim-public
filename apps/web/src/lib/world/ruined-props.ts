@@ -1,3 +1,4 @@
+import { blades, bloom, leaves } from './plants';
 import { ball, box, cyl, mix, shade, type PropColors, type PropKind, type PropPart } from './prop-parts';
 
 // What is left of an ordinary town after everybody stopped looking after it, and what people make do with since.
@@ -29,10 +30,15 @@ const KINDS = [
 export type RuinedKind = (typeof KINDS)[number];
 export const isRuined = (kind: string): kind is RuinedKind => (KINDS as readonly string[]).includes(kind);
 
+/** Ivy or weed on something: leaves that belong to a wall or a car, and are hidden by what stands before them. */
+const clump = (x: number, y: number, z: number, w: number, c: string, squash = 1): PropPart => {
+  const { over: _, ...p } = leaves(x, y, z, w, w * squash, c, Math.round(Math.abs(x * 977 + y * 131 + z * 313) * 100), 'small');
+  return p;
+};
 /** Green coming up through or over something: a few low clumps along x. */
 export const creeper = (w: number, y: number, z: number, n: number, rnd: () => number, c = WEED): PropPart[] =>
   Array.from({ length: n }, (_, i) =>
-    ball(((i + rnd()) / n - 0.5) * w, y, z + (rnd() - 0.5) * 0.12, 0.26 + rnd() * 0.3, shade(c, rnd() * 0.2 - 0.12), 0.62),
+    clump(((i + rnd()) / n - 0.5) * w, y, z + (rnd() - 0.5) * 0.12, 0.28 + rnd() * 0.3, shade(c, rnd() * 0.2 - 0.12), 0.62),
   );
 
 /** Things only such a world has. */
@@ -137,7 +143,7 @@ export function buildRuined(kind: RuinedKind, w: number, d: number, colors: Prop
         cyl(0, 0.3, 0, 0.11, 3.2, shade(TIN, -0.24)),
         box(0.12, 3.46, 0, 0.44, 0.09, 0.12, shade(TIN, -0.3)),
         ...Array.from({ length: 5 }, (_, i) =>
-          ball((rnd() - 0.5) * 0.14, i * 0.42, (rnd() - 0.5) * 0.14, 0.34 - i * 0.03, shade(WEED, rnd() * 0.16 - 0.1)),
+          clump((rnd() - 0.5) * 0.14, i * 0.42, (rnd() - 0.5) * 0.14, 0.36 - i * 0.03, shade(WEED, rnd() * 0.16 - 0.1)),
         ),
       ];
     case 'dead-car': {
@@ -172,9 +178,8 @@ export function buildRuined(kind: RuinedKind, w: number, d: number, colors: Prop
       for (let i = 0; i < 6; i++) {
         const [x, z, tall] = [(rnd() - 0.5) * w, (rnd() - 0.5) * d, 0.16 + rnd() * 0.3];
         const c = shade(WEED, rnd() * 0.24 - 0.14);
-        out.push(ball(x, 0, z, 0.2 + rnd() * 0.22, c, 0.5));
-        for (const lean of [-0.06, 0.05]) out.push(box(x + lean, 0, z, 0.035, tall, 0.035, shade(c, 0.1)));
-        if (i === 1) out.push(ball(x + 0.05, tall, z, 0.09, '#e6c65a'));
+        out.push(blades(x, z, 0.3 + rnd() * 0.16, tall, shade(c, -0.1), shade(c, 0.16), 6, Math.floor(rnd() * 999)));
+        if (i === 1) for (const k of [0, 1, 2]) out.push(bloom(x + k * 0.07 - 0.05, z, 0.1, tall + 0.05 + k * 0.03, '#f2c62e', '#dba018', 'puff', k));
       }
       return out;
     }
