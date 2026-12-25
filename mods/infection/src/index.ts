@@ -32,6 +32,7 @@ import {
   expose,
   holdsFor,
   isIllWith,
+  knownImmune,
   lostDown,
   lostOf,
   medicate,
@@ -41,7 +42,29 @@ import {
   test,
   type Case,
 } from './cases';
-import { cureFound, cureOf, MEDICINE, stepWorth, workOnCure, type CureWork } from './cure';
+import {
+  closeness,
+  CURE_PARTS,
+  cureFound,
+  cureMode,
+  cureOf,
+  isSet,
+  learnFromBlood,
+  likeliest,
+  MEDICINE,
+  nameOf,
+  notesAt,
+  partsOf,
+  readNotes,
+  setPart,
+  stillPossible,
+  tryMix,
+  upToIt,
+  worthLooking,
+  type CurePart,
+  type CureWork,
+  type Mix,
+} from './cure';
 import { amongOthers, BITES, breatheIn, closeIn, CLUTCHING, lostFoe, lostName, makeNoise, TEETH, wander, type Noise } from './lost';
 import { conditionOf, GRAVE_FEVER, STRAINS, strainOf, strains, type Strain } from './strains';
 
@@ -177,6 +200,36 @@ export const infection: ModDefinition = {
       ],
       description: 'How often people are caught when the lost are about.',
     });
+
+    api.worldOption({
+      id: 'infection.blood',
+      anytime: true,
+      label: 'Your blood',
+      type: 'select',
+      default: 'usual',
+      options: [
+        { value: 'usual', label: 'Like anyone’s' },
+        { value: 'resistant', label: 'Resistant: it takes hold half as often, and slower' },
+        { value: 'immune', label: 'Immune: it can’t have you' },
+        { value: 'unknown', label: 'Nobody knows yet' },
+      ],
+      description: 'What a bite means for you. If you turn out to be immune, your blood is worth something to a cure.',
+    });
+    api.worldOption({
+      id: 'infection.cure',
+      anytime: true,
+      label: 'The cure',
+      type: 'select',
+      default: 'work',
+      options: [
+        { value: 'work', label: 'Can be worked out, or pieced together' },
+        { value: 'notes', label: 'Only from the notes others left' },
+        { value: 'none', label: 'There isn’t one' },
+      ],
+      description: 'Working it out takes samples, a bench and a good head. Notes are hidden about the world.',
+    });
+    const parts = api.defineRegistry<CurePart>('cure-parts');
+    for (const p of CURE_PARTS) parts.add(p);
 
     const known = api.defineRegistry<Strain>('strains');
     for (const s of STRAINS) known.add(s);
@@ -395,24 +448,129 @@ export const infection: ModDefinition = {
         g.narrate(`You take what you need from ${called(ctx, it.id)}, quickly, and apologise, in case any of them is listening.`, 'info');
       },
     });
+    const working = (ctx: ActionCtx) => free(ctx) && bench(ctx) && cureMode(ctx.game) !== 'none' && !cureFound(ctx.game);
+    const canTry = (ctx: ActionCtx): string | true => {
+      const { game: g, actor } = ctx;
+      if (cureMode(g) === 'notes' && stillPossible(g).length > 1) return 'Nobody could guess this. You need the rest of the notes.';
+      if (!upToIt(g, actor.id)) return 'You don’t know enough medicine. Read up on it, or work beside somebody who does.';
+      if (!has(ctx, 'fever-sample')) return 'You need a sample from someone who has turned.';
+      return g.stat(actor.id, 'need.energy') >= 20 || 'You are too tired to see straight.';
+    };
+    const session = (ctx: ActionCtx, mix: Mix) => {
+      const { game: g, actor } = ctx;
+      g.give(actor.id, 'fever-sample', -1);
+      const text = tryMix(g, actor.id, mix);
+      g.addStats(actor.id, { [MEDICINE]: 2, 'need.energy': -12, 'need.fun': -4 });
+      g.narrate(text, cureFound(g) ? 'good' : 'info');
+      if (cureFound(g)) g.setFlag(actor.id, 'atBench', null);
+    };
+    const atBench = (g: Game, who: Id) => g.char(who).flags.atBench === g.char(who).location;
     api.action({
-      id: 'infection.research',
+      id: 'infection.bench',
       label: 'Work on a cure',
       category: 'Infection',
       primary: true,
-      description: 'Three hours at the bench. Uses up a sample.',
-      visible: (ctx) => free(ctx) && bench(ctx) && !cureFound(ctx.game),
+      description: 'Set out a mixture, and see what it does to a sample.',
+      visible: (ctx) => working(ctx) && !atBench(ctx.game, ctx.actor.id),
+      minutes: 0,
+      perform: (ctx) => ctx.game.setFlag(ctx.actor.id, 'atBench', ctx.place.id),
+    });
+    api.action({
+      id: 'infection.mix',
+      label: 'Set out a part of the mixture',
+      category: 'Infection',
+      listed: false,
+      visible: (ctx) => working(ctx) && atBench(ctx.game, ctx.actor.id),
+      variants: (ctx) =>
+        partsOf(ctx.game).flatMap((p) => p.choices.map((c) => ({ key: `${p.id}|${c.id}`, label: `${p.label}: ${c.label.toLowerCase()}` }))),
       available(ctx) {
-        if (!has(ctx, 'fever-sample')) return 'You need a sample from someone who has turned.';
-        return ctx.game.stat(ctx.actor.id, 'need.energy') >= 20 || 'You are too tired to see straight.';
+        const [part, choice] = ctx.variant!.key.split('|') as [Id, Id];
+        const { known, wrong } = cureOf(ctx.game);
+        return !(known[part] ? known[part] !== choice : wrong[part]?.includes(choice)) || 'You know it isn’t this.';
       },
+      minutes: 0,
+      perform(ctx) {
+        const [part, choice] = ctx.variant!.key.split('|') as [Id, Id];
+        setPart(ctx.game, part, choice);
+      },
+    });
+    api.action({
+      id: 'infection.try',
+      label: 'Try this mixture',
+      category: 'Infection',
+      listed: false,
+      description: 'Three hours. Uses up a sample.',
+      visible: (ctx) => working(ctx) && atBench(ctx.game, ctx.actor.id),
+      available: (ctx) => (isSet(ctx.game) ? canTry(ctx) : 'Choose every part of it first.'),
       minutes: 180,
+      perform: (ctx) => session(ctx, cureOf(ctx.game).mix),
+    });
+    api.action({
+      id: 'infection.research',
+      label: 'Let them work it out',
+      category: 'Infection',
+      listed: false,
+      description: 'Your character chooses what to try. The better they are at medicine, the better they choose.',
+      visible: (ctx) => working(ctx) && atBench(ctx.game, ctx.actor.id),
+      available: canTry,
+      minutes: 180,
+      perform: (ctx) => session(ctx, likeliest(ctx.game, ctx.actor.id)),
+    });
+    api.action({
+      id: 'infection.leave-bench',
+      label: 'Leave the bench',
+      category: 'Infection',
+      listed: false,
+      visible: (ctx) => !!ctx.actor.flags.atBench,
+      minutes: 0,
+      perform: (ctx) => ctx.game.setFlag(ctx.actor.id, 'atBench', null),
+    });
+    api.action({
+      id: 'infection.notes',
+      label: 'Look for somebody’s notes',
+      category: 'Infection',
+      description: 'Others worked on this before you. Some of them wrote things down.',
+      visible: (ctx) => free(ctx) && cureMode(ctx.game) !== 'none' && !cureFound(ctx.game) && worthLooking(ctx.game, ctx.place.id),
+      minutes: 60,
+      perform(ctx) {
+        const found = notesAt(ctx.game, ctx.place.id).length > 0;
+        ctx.game.narrate(readNotes(ctx.game, ctx.place.id), found ? 'good' : 'info');
+        learn(ctx.game, ctx.actor.id, 1);
+      },
+    });
+    api.action({
+      id: 'infection.study',
+      label: 'Read up on medicine',
+      category: 'Infection',
+      visible: (ctx) => free(ctx) && ctx.place.tags.some((t) => t === 'library' || t === 'clinic' || t === 'lab'),
+      available: (ctx) => ctx.game.stat(ctx.actor.id, MEDICINE) < 30 || 'You know what the books know. The rest is practice.',
+      minutes: 90,
+      perform(ctx) {
+        learn(ctx.game, ctx.actor.id, 2.5);
+        ctx.game.addStats(ctx.actor.id, { 'need.fun': -3 });
+        ctx.game.narrate('Long words for simple things, and one or two simple words for terrible ones. Some of it stays with you.', 'info');
+      },
+    });
+    api.action({
+      id: 'infection.blood',
+      label: 'Draw some of your own blood',
+      category: 'Infection',
+      description: 'It has met the fever and won. It works as a sample, and there is something to be learned from it.',
+      visible: (ctx) => free(ctx) && bench(ctx) && knownImmune(ctx.game, ctx.actor.id) && cureMode(ctx.game) !== 'none',
+      available(ctx) {
+        const last = Number(ctx.actor.flags.gaveBlood ?? -Infinity);
+        if (ctx.game.world.time - last < 2 * 1440) return 'Not again so soon.';
+        return bloodOf(ctx.game, ctx.actor.id) >= 80 || 'You have none to spare.';
+      },
+      minutes: 20,
       perform(ctx) {
         const { game: g, actor } = ctx;
-        g.give(actor.id, 'fever-sample', -1);
-        const text = workOnCure(g, actor.id);
-        g.addStats(actor.id, { [MEDICINE]: 2, 'need.energy': -12, 'need.fun': -4 });
-        g.narrate(`${text} (${cureOf(g).done}%)`, cureFound(g) ? 'good' : 'info');
+        const first = actor.flags.gaveBlood === undefined;
+        g.setFlag(actor.id, 'gaveBlood', g.world.time);
+        setBlood(g, actor.id, bloodOf(g, actor.id) - 6);
+        g.give(actor.id, 'fever-sample', 1);
+        const hint = first && !cureFound(g) ? learnFromBlood(g) : null;
+        g.narrate(hint ? `You hold the tube up to the light. ${hint}` : 'One more tube, labelled in your own hand.', 'good');
       },
     });
     api.action({
@@ -471,6 +629,57 @@ export const infection: ModDefinition = {
     });
 
     api.panel({
+      id: 'infection.at-bench',
+      slot: SLOTS.dialog,
+      open: (game, { viewer }) => atBench(game, viewer) && outbreak(game) && !cureFound(game) && cureMode(game) !== 'none',
+      render(game, { viewer }) {
+        if (!atBench(game, viewer) || !outbreak(game) || cureFound(game) || cureMode(game) === 'none') return null;
+        const w = cureOf(game);
+        const options = ['infection.mix', 'infection.try', 'infection.research', 'infection.leave-bench'].flatMap((action) =>
+          game.options(viewer, { action }),
+        );
+        const button = (o: (typeof options)[number], label = o.label) => ({
+          label,
+          key: o.key,
+          enabled: o.enabled,
+          ...(o.reason ? { reason: o.reason } : {}),
+          ...(o.minutes ? { minutes: o.minutes } : {}),
+        });
+        const samples = game.has(viewer, 'fever-sample');
+        const said = (part: Id) => (w.mix[part] ? nameOf(game, part, w.mix[part]!) : 'nothing yet');
+        const blocks: Panel['blocks'] = [
+          {
+            type: 'text',
+            text: `One right choice for each part. ${samples ? `You have ${samples} ${samples === 1 ? 'sample' : 'samples'}, and each try uses one.` : 'You have no samples left.'}`,
+          },
+          {
+            type: 'topics',
+            label: 'The mixture',
+            topics: partsOf(game).map((p) => ({
+              label: `${p.label}: ${said(p.id)}${w.known[p.id] ? ' (certain)' : ''}`,
+              actions: options.filter((o) => o.variant?.startsWith(`${p.id}|`)).map((o) => button(o, nameOf(game, p.id, o.variant!.split('|')[1]!))),
+            })),
+          },
+          { type: 'actions', actions: options.filter((o) => !o.variant).map((o) => button(o)) },
+        ];
+        if (w.trials.length)
+          blocks.push({
+            type: 'rows',
+            rows: w.trials
+              .slice(-8)
+              .reverse()
+              .map((t) => ({
+                label: partsOf(game)
+                  .map((p) => nameOf(game, p.id, t.mix[p.id]!))
+                  .join(', '),
+                value: `${t.right} of ${partsOf(game).length} right`,
+                ...(t.right ? { tone: 'good' as const } : {}),
+              })),
+          });
+        return { title: 'The bench', blocks };
+      },
+    });
+    api.panel({
       id: 'infection.you',
       slot: SLOTS.me,
       order: 42,
@@ -484,9 +693,11 @@ export const infection: ModDefinition = {
           if (c.stage === 0 && !c.takes) return { text: `A ${c.how}`, note: 'tested: clear' };
           return { text: `${s.label}: ${st.label.toLowerCase()}`, note: `${left(c.until - t)} until ${endOf(s, c)}` };
         });
-        const { done, found } = cureOf(game);
-        if (found !== undefined) items.push({ text: 'The cure', note: 'found' });
-        else if (done) items.push({ text: 'Work on a cure', note: `${done}%, ${stepWorth(game, ctx.viewer)}% a sample` });
+        if (knownImmune(game, ctx.viewer)) items.push({ text: 'Your blood', note: 'it can’t have you' });
+        const { trials, known } = cureOf(game);
+        if (cureFound(game)) items.push({ text: 'The cure', note: 'found' });
+        else if (cureMode(game) !== 'none' && (trials.length || Object.keys(known).length))
+          items.push({ text: 'Work on a cure', note: `${closeness(game)}% of the guessing is over` });
         if (!items.length) return null;
         const blocks: Panel['blocks'] = [{ type: 'list', items }];
         return { title: 'Infection', blocks };

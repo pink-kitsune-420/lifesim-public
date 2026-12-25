@@ -2,7 +2,27 @@ import { BUNDLED_MODS, characterRigPaletteOf, DEFAULT_MODS } from '@lifesim/bund
 import { boutOf, exchange, fallenOf, foesHere, isDead, isLost, knockOut, missing, startFight } from '@lifesim/mod-combat';
 import { Game, loadMods, type Id } from '@lifesim/engine';
 import { describe, expect, it } from 'vitest';
-import { ASH_COUGH, casesOf, caseOf, cureFound, cureOf, expose, GRAVE_FEVER, INFECTION_ITEMS, lostAt, makeNoise, MEDICINE, turn } from '../src';
+import {
+  ASH_COUGH,
+  casesOf,
+  caseOf,
+  closeness,
+  cureFound,
+  cureOf,
+  formulaOf,
+  knownImmune,
+  likeliest,
+  notesOf,
+  stillPossible,
+  tryMix,
+  expose,
+  GRAVE_FEVER,
+  INFECTION_ITEMS,
+  lostAt,
+  makeNoise,
+  MEDICINE,
+  turn,
+} from '../src';
 
 const { content } = loadMods(BUNDLED_MODS, DEFAULT_MODS);
 type Options = Record<string, string | boolean>;
@@ -20,6 +40,8 @@ const act = (g: Game, id: string) => {
   const o = can(g, id)[0];
   return g.perform(o?.key ?? id);
 };
+/** One of the buttons on the bench, which aren't in the main list. */
+const by = (g: Game, action: string) => g.options(g.player.id, { action })[0]!;
 const bite = (g: Game, who = g.player.id, takes = true, zone = 'forearms') => expose(g, who, GRAVE_FEVER, 'bite', { takes, zone });
 /** Hit, and step back for breath when there is none. */
 const fight = (g: Game) => {
@@ -203,18 +225,18 @@ describe('infection', () => {
     knockOut(g, who, 60 * 1440, 'a blow');
     expect(act(g, 'infection.sample').ok).toBe(true);
     expect(can(g, 'infection.sample')).toEqual([]);
+    g.setStats(g.player.id, { [MEDICINE]: 20 });
     let sessions = 0;
     while (!cureFound(g) && sessions < 40) {
       g.setStats(g.player.id, { 'need.energy': 90, 'need.food': 90 });
       if (!g.has(g.player.id, 'fever-sample')) g.give(g.player.id, 'fever-sample', 1);
       go(g, g.player.id, lab);
-      expect(act(g, 'infection.research').ok).toBe(true);
+      act(g, 'infection.bench');
+      expect(g.perform(by(g, 'infection.research').key).ok).toBe(true);
       sessions++;
     }
-    // A week or two of work, not an evening's.
-    expect(sessions).toBeGreaterThan(8);
-    expect(sessions).toBeLessThan(20);
-    expect(cureOf(g).done).toBe(100);
+    expect(sessions).toBeLessThan(25);
+    expect(closeness(g)).toBe(100);
     expect(g.stat(g.player.id, MEDICINE)).toBeGreaterThan(10);
     g.give(g.player.id, 'fever-sample', 1);
     g.give(g.player.id, 'suppressant', 1);
@@ -284,5 +306,130 @@ describe('infection', () => {
     hours(g, 60);
     expect(casesOf(g, g.player.id)[ASH_COUGH]).toBeUndefined();
     expect(INFECTION_ITEMS.some((i) => i.id === 'filter-mask')).toBe(true);
+  });
+
+  describe('the cure', () => {
+    const bench = (options: Options = {}, seed = 3) => {
+      const g = start(options, seed);
+      go(g, g.player.id, placeWith(g, 'clinic'));
+      g.give(g.player.id, 'fever-sample', 30);
+      return g;
+    };
+
+    it('is different from world to world, and a mixture tells how much of it was right', () => {
+      expect(new Set(Array.from({ length: 20 }, (_, i) => JSON.stringify(formulaOf(start({}, i + 1))))).size).toBeGreaterThan(12);
+      const g = bench();
+      const answer = formulaOf(g);
+      g.setStats(g.player.id, { [MEDICINE]: 12 });
+      act(g, 'infection.bench');
+      expect(by(g, 'infection.try').reason).toBe('Choose every part of it first.');
+      const set = (part: string, choice: string) =>
+        g.perform(g.options(g.player.id, { action: 'infection.mix' }).find((o) => o.variant === `${part}|${choice}`)!.key);
+      const other = answer.base === 'oil' ? 'milk' : 'oil';
+      for (const [part, choice] of Object.entries({ ...answer, base: other })) expect(set(part, choice).ok).toBe(true);
+      const panel = () => JSON.stringify(g.panels('dialog', { viewer: g.player.id }));
+      expect(panel()).toContain('The bench');
+      expect(g.perform(by(g, 'infection.try').key).ok).toBe(true);
+      expect(cureOf(g).trials).toMatchObject([{ right: 2 }]);
+      expect(panel()).toContain('2 of 3 right');
+      expect(stillPossible(g)).toContainEqual(answer);
+      expect(set('base', answer.base!).ok).toBe(true);
+      expect(g.perform(by(g, 'infection.try').key).ok).toBe(true);
+      expect(cureFound(g)).toBe(true);
+      expect(panel()).not.toContain('The bench');
+      same(g);
+    });
+
+    it('comes sooner to somebody who knows what they are looking at', () => {
+      const tries = (medicine: number, mind: number) => {
+        let n = 0;
+        for (let seed = 1; seed <= 25; seed++) {
+          const g = bench({}, seed);
+          g.setStats(g.player.id, { [MEDICINE]: medicine, 'attribute.intelligence': mind });
+          for (let i = 0; i < 80 && !cureFound(g); i++, n++) tryMix(g, g.player.id, likeliest(g, g.player.id));
+        }
+        return n / 25;
+      };
+      const [green, trained] = [tries(10, 40), tries(70, 75)];
+      expect(trained).toBeLessThan(6);
+      expect(green).toBeGreaterThan(trained * 1.4);
+      expect(green).toBeLessThan(25);
+    });
+
+    it('is beyond somebody with neither training nor help', () => {
+      const g = bench();
+      g.setStats(g.player.id, { [MEDICINE]: 0, 'attribute.intelligence': 40 });
+      for (const c of g.presentAt(g.player.location, g.player.id)) g.setStats(c.id, { [MEDICINE]: 0 });
+      act(g, 'infection.bench');
+      expect(by(g, 'infection.research').reason).toMatch(/don’t know enough/);
+      const helper = adults(g).find((c) => !isLost(c))!.id;
+      go(g, helper, g.player.location);
+      g.setStats(helper, { [MEDICINE]: 60 });
+      expect(by(g, 'infection.research').reason).toBeFalsy();
+      go(g, helper, Object.keys(g.world.places)[0]!);
+      expect(act(g, 'infection.study').ok).toBe(true);
+      expect(g.stat(g.player.id, MEDICINE)).toBeGreaterThan(2);
+    });
+
+    it('can be pieced together out of notes, and only that way where the world says so', () => {
+      const g = bench({ 'infection.cure': 'notes' });
+      g.setStats(g.player.id, { [MEDICINE]: 40 });
+      act(g, 'infection.bench');
+      expect(by(g, 'infection.research').reason).toMatch(/notes/);
+      for (const place of new Set(Object.values(notesOf(g)))) {
+        go(g, g.player.id, place);
+        expect(act(g, 'infection.notes').ok).toBe(true);
+        expect(can(g, 'infection.notes')).toEqual([]);
+      }
+      expect(stillPossible(g)).toEqual([formulaOf(g)]);
+      go(g, g.player.id, placeWith(g, 'clinic'));
+      g.setStats(g.player.id, { 'need.energy': 80 });
+      act(g, 'infection.bench');
+      expect(g.perform(by(g, 'infection.research').key).ok).toBe(true);
+      expect(cureFound(g)).toBe(true);
+    });
+
+    it('is not there to be found where there isn’t one', () => {
+      const g = bench({ 'infection.cure': 'none' });
+      for (const id of ['infection.bench', 'infection.notes', 'infection.make']) expect(can(g, id)).toEqual([]);
+    });
+  });
+
+  describe('your blood', () => {
+    it('keeps the fever out, and gives something away about the cure', () => {
+      const g = start({ 'infection.blood': 'immune' });
+      bite(g);
+      expect(caseOf(g, g.player.id, GRAVE_FEVER)!.takes).toBe(false);
+      hours(g, 11);
+      expect(casesOf(g, g.player.id)).toEqual({});
+      go(g, g.player.id, placeWith(g, 'clinic'));
+      expect(act(g, 'infection.blood').ok).toBe(true);
+      expect(g.has(g.player.id, 'fever-sample')).toBe(1);
+      expect(Object.keys(cureOf(g).known)).toHaveLength(1);
+      expect(can(g, 'infection.blood')[0]!.reason).toBe('Not again so soon.');
+      same(g);
+    });
+
+    it('is slower to lose where it is resistant', () => {
+      const until = (blood: string) => {
+        const g = start({ 'infection.blood': blood });
+        bite(g);
+        return caseOf(g, g.player.id, GRAVE_FEVER)!.until - g.world.time;
+      };
+      expect(until('resistant')).toBeCloseTo(until('usual') * 1.6, -1);
+    });
+
+    it('is only found out the hard way when nobody knows', () => {
+      const all = Array.from({ length: 30 }, (_, i) => start({ 'infection.blood': 'unknown' }, i + 1));
+      for (const g of all) {
+        expect(knownImmune(g, g.player.id)).toBe(false);
+        bite(g);
+      }
+      const spared = all.filter((g) => !caseOf(g, g.player.id, GRAVE_FEVER)!.takes);
+      expect(spared.length).toBeGreaterThan(3);
+      expect(spared.length).toBeLessThan(18);
+      hours(spared[0]!, 11);
+      expect(knownImmune(spared[0]!, spared[0]!.player.id)).toBe(true);
+    });
   });
 });

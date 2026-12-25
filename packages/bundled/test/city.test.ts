@@ -30,6 +30,7 @@ describe('bundled mods', () => {
       'city',
       'combat',
       'core-life',
+      'crafting',
       'diary',
       'drama',
       'farming',

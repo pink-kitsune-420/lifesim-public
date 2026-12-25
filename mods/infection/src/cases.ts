@@ -57,6 +57,17 @@ export const isIllWith = (c: Case | null): boolean => !!c && c.stage > 0;
 const immune = (game: Game, who: Id, strain: Id) =>
   Number((game.world.characters[who]?.flags.immuneTo as Record<Id, number> | undefined)?.[strain] ?? 0) > game.world.time;
 
+export type Blood = 'usual' | 'resistant' | 'immune' | 'unknown';
+/** What the fever finds in them. For `unknown` it is decided by the world, one life in three, and nobody is told. */
+export function bloodKind(game: Game, who: Id): Exclude<Blood, 'unknown'> {
+  if (!game.world.characters[who]?.isPlayer) return 'usual';
+  const o = game.option<Blood>('infection.blood');
+  return o === 'unknown' ? ((Math.imul(game.world.seed + who.length, 2654435761) >>> 0) % 3 === 0 ? 'immune' : 'usual') : o;
+}
+/** Immune, and has reason to know it. */
+export const knownImmune = (game: Game, who: Id): boolean =>
+  bloodKind(game, who) === 'immune' && (game.option<Blood>('infection.blood') === 'immune' || !!game.char(who).flags.knowsImmune);
+
 const setCase = (game: Game, who: Id, strain: Id, c: Case | null) => game.emit('infection.case', { who, strain, case: c as never });
 const cap = (s: string) => s[0]!.toUpperCase() + s.slice(1);
 
@@ -73,7 +84,9 @@ export function expose(game: Game, who: Id, strain: Id, how: Way, opts: { from?:
   const c = game.world.characters[who];
   if (!s || !c || !outbreak(game) || isDead(c) || isLost(c) || c.age < 18 || immune(game, who, strain)) return false;
   const now = game.world.time;
-  const takes = opts.takes ?? game.rng.next() < (s.catches[how] ?? 0);
+  const blood = s.ends === 'turns' ? bloodKind(game, who) : 'usual';
+  const chance = (s.catches[how] ?? 0) * (blood === 'resistant' ? 0.5 : 1);
+  const takes = (opts.takes ?? game.rng.next() < chance) && blood !== 'immune';
   const had = caseOf(game, who, strain);
   // Bitten again: it can only make things worse.
   if (had) {
@@ -84,7 +97,7 @@ export function expose(game: Game, who: Id, strain: Id, how: Way, opts: { from?:
   const fresh: Case = {
     stage: 0,
     since: now,
-    until: now + Math.round(s.stages[0]!.hours * HOUR * pace(game)),
+    until: now + Math.round(s.stages[0]!.hours * HOUR * pace(game) * (blood === 'resistant' ? 1.6 : 1)),
     how,
     takes,
     ...(opts.zone ? { zone: opts.zone } : {}),
@@ -157,12 +170,17 @@ function onward(game: Game, who: Id, s: Strain, c: Case): void {
   const now = game.world.time;
   if (c.stage === 0 && !c.takes) {
     clear(game, who, s.id);
-    if (me) game.narrate(`The ${c.how} is only a ${c.how}. It is going to heal, and so are you.`, 'good');
+    if (!me) return;
+    if (s.ends === 'turns' && c.how !== 'air' && bloodKind(game, who) === 'immune' && !game.char(who).flags.knowsImmune) {
+      game.setFlag(who, 'knowsImmune', true);
+      game.narrate('You wait for the shivering, and it doesn’t come. It should have. The skin round it is pink and warm. It can’t have you.', 'good');
+      game.remember(who, [], 'Was bitten, and the fever never came. It can’t have me.', { kind: 'life', salience: 10 });
+    } else game.narrate(`The ${c.how} is only a ${c.how}. It is going to heal, and so are you.`, 'good');
     return;
   }
   const next = s.stages[c.stage + 1];
   if (next) {
-    const until = now + Math.round(next.hours * HOUR * pace(game));
+    const until = now + Math.round(next.hours * HOUR * pace(game) * (s.ends === 'turns' && bloodKind(game, who) === 'resistant' ? 1.6 : 1));
     for (const st of s.stages) if (game.hasCondition(who, conditionOf(s.id, st.id))) game.addCondition(who, conditionOf(s.id, st.id), 0);
     setCase(game, who, s.id, { ...c, stage: c.stage + 1, since: now, until, known: true });
     game.addCondition(who, conditionOf(s.id, next.id), Math.ceil((until - now) / HOUR) + 1);

@@ -16,6 +16,7 @@
     "@lifesim/mod-bank": "*",
     "@lifesim/mod-city": "*",
     "@lifesim/mod-core-life": "*",
+    "@lifesim/mod-crafting": "*",
     "@lifesim/mod-diary": "*",
     "@lifesim/mod-drama": "*",
     "@lifesim/mod-health": "*",
