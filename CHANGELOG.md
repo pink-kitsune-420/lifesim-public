@@ -26,6 +26,11 @@ Each mod also carries its own semver in its definition; breaking data changes sh
   there: you drift until you brake or catch hold of the hull, on a 30-metre line that can reel you in from the far side of the ship or be let go
   of. The suit has a glass helmet, a pack and two hours of air. Knocks along the way cost fuel until somebody mends them, outside or in a
   harbour, and now and then something worth fetching drifts by. All of it is saved, and there is a Text version of each.
+- **Slippery ground.** Rain slowly fills puddles along the kerbs, in ruts and in low spots, street drains keep the road near them clear, and
+  sun dries them up again. Below zero they freeze. Wet roads, puddles, ice, snow and spilled liquids all take grip away: cars need longer to
+  stop and slide wide in a bend, bikes and scooters can go over, and running on ice or oil can end in a fall. Walking is always safe, shoes with
+  a tread help, and town traffic slows down for the weather. Puddles are the same for everyone, in every view, and take no room in a save.
+  **Slippery ground** in the world options turns the slipping off.
 - **Seasons.** Spring, summer, autumn and winter take turns, four weeks each unless a world says otherwise (a week, two weeks, three
   months, or one season for ever). Each has its own weather, with snow in winter and hot days in summer. In every view the grass turns,
   trees blossom, colour and lose their leaves, and snow settles on roofs, benches, cars and the road until something melts it. The top bar

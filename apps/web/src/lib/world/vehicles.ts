@@ -107,6 +107,8 @@ export interface RideState {
   yawRad: number;
   /** Metres per second along the nose; negative is reverse. */
   speed: number;
+  /** Metres per second sideways, when the wheels have let go. */
+  slide?: number;
 }
 
 /** On horseback, and on the bench of a cart. `seatY` is set so that a rider's hips are at the seat. */
@@ -157,6 +159,13 @@ export function rideLook(spec: RideSpec): PropPart[] {
   ];
 }
 
+/** How hard tyres can pull sideways on dry ground, in metres per second per second. */
+const HOLDS = 14;
+/** Two wheels, and nothing to hold them up but going straight. */
+export const tips = (spec: RideSpec): boolean => spec.w < 0.6 && !spec.animal && !spec.by;
+/** Sliding sideways faster than this, they are over. */
+export const TIPPED = 0.7;
+
 /** Advance a vehicle. `move` tests the next position and returns where it can actually go. */
 export function stepRide(
   s: RideState,
@@ -166,12 +175,14 @@ export function stepRide(
   dt: number,
   move: (x: number, z: number) => { x: number; z: number },
   hurry = true,
+  /** How well the ground holds, 1 when dry. */
+  hold = 1,
 ): RideState {
   const want = Math.max(-1, Math.min(1, throttle));
   let speed = s.speed;
   if (Math.abs(want) < 0.05) speed -= Math.sign(speed) * Math.min(Math.abs(speed), spec.accel * 0.45 * dt);
-  else if (want * speed < 0) speed += want * spec.brake * dt;
-  else speed += want * spec.accel * dt;
+  else if (want * speed < 0) speed += want * spec.brake * hold * dt;
+  else speed += want * spec.accel * Math.min(1, hold * 1.25) * dt;
   const top = Math.abs(want) > 1e-3 && !hurry && spec.easy ? spec.easy : spec.topSpeed;
   // Easing off from a gallop takes a moment.
   speed = Math.max(-spec.topSpeed * (spec.animal ? 0.1 : 0.3), Math.min(Math.max(top, Math.abs(s.speed) - spec.accel * 1.2 * dt), speed));
@@ -179,15 +190,23 @@ export function stepRide(
   // A boat answers to its oars or rudder with hardly any way on.
   const nimble = spec.motion === 'riding' || spec.by === 'boat' ? 1.1 : 0;
   const grip = Math.min(1, (Math.abs(speed) + nimble) / 2) / (1 + Math.abs(speed) / (spec.topSpeed * 1.4));
-  const yawRad = s.yawRad - Math.max(-1, Math.min(1, steer)) * spec.turn * grip * Math.sign(speed || 1) * dt;
-  const dx = Math.sin(yawRad) * speed * dt;
-  const dz = Math.cos(yawRad) * speed * dt;
+  const yawRad = s.yawRad - Math.max(-1, Math.min(1, steer)) * spec.turn * grip * (0.45 + 0.55 * hold) * Math.sign(speed || 1) * dt;
+  // What is moving wants to go on the way it was going. Tyres pull it round, as far as they hold.
+  const turned = yawRad - s.yawRad;
+  const drift = (s.slide ?? 0) * Math.cos(turned) - speed * Math.sin(turned);
+  const pull = HOLDS * hold * dt;
+  const slide = hold >= 1 || Math.abs(drift) <= pull ? 0 : drift - Math.sign(drift) * pull;
+  if (slide) speed *= Math.cos(turned);
+  const [sin, cos] = [Math.sin(yawRad), Math.cos(yawRad)];
+  const dx = (sin * speed + cos * slide) * dt;
+  const dz = (cos * speed - sin * slide) * dt;
   const next = move(s.x + dx, s.z + dz);
   const wanted = Math.hypot(dx, dz);
   const got = Math.hypot(next.x - s.x, next.z - s.z);
   // Running into something takes the speed off.
-  if (wanted > 1e-5 && got < wanted * 0.5) speed *= Math.max(0, 1 - 8 * dt);
-  return { ...next, yawRad, speed };
+  const stuck = wanted > 1e-5 && got < wanted * 0.5 ? Math.max(0, 1 - 8 * dt) : 1;
+  speed *= stuck;
+  return { ...next, yawRad, speed, ...(slide ? { slide: slide * stuck } : {}) };
 }
 
 export interface TripOption {

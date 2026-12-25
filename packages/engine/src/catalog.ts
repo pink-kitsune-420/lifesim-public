@@ -26,6 +26,8 @@ export interface GarmentDef {
   fits?: Record<string, number>;
   /** Weather types this garment shields against (e.g. ['rain', 'cold']). */
   weatherProtection?: ('rain' | 'cold')[];
+  /** How well it holds on ice and wet ground, 0 (like any other shoe) to 1. */
+  grip?: number;
   /** Physical pockets provided while worn (e.g. { count: 2, maxSize: 'small' }). */
   pockets?: { count: number; maxSize: 'tiny' | 'small' | 'medium' };
   /** How long it stands up to being worn, against ordinary cotton at 1. */

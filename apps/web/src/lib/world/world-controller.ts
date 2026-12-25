@@ -2,6 +2,7 @@ import type { Duel } from './duel';
 import { Angler, HAND, type CastSpot, type Tackle } from './angling';
 import { bedsAround } from './growing';
 import { scuffleStance, squaredUp } from './scuffle';
+import { Balance, FIRM, footingAt, SeenPuddles, underfoot, type Footing } from './grip';
 import { SeenStains } from './leave-marks';
 import type { ShownStain } from './stain-shapes';
 import { FightFx } from './fight-fx';
@@ -47,6 +48,7 @@ import {
   type Swim,
   type WorldKitId,
   type WorldPosition,
+  type Slip,
 } from '@lifesim/bundled';
 import type { Game, Place, RoomDef, RoomSpotDef } from '@lifesim/engine';
 import { garmentSpace, roomDimensions, type GarmentSpace } from '../garment-space';
@@ -68,7 +70,7 @@ import { SeaLife } from './sea-life';
 import { Wildlife, type Creature } from './wildlife';
 import type { Rod } from './fight-shoot';
 import { clearView, handsFrom, hullAt, lineOf, lockOf, Loose, outThere, REACH_M, SUIT_R, wayRound, type OutThere } from './open-space';
-import { RIDES, stepRide, type RideSpec, type RideState } from './vehicles';
+import { RIDES, stepRide, TIPPED, tips, type RideSpec, type RideState } from './vehicles';
 import { along, approachOf, flightIn, floorIn, guardsOf, mouthOf, progress, runBetween, shiftBetween, STRIP, type Flight } from './stairs';
 import type { WorldAABB, WorldPortal, ZoneProvider } from './world-interfaces';
 
@@ -721,9 +723,80 @@ export class WorldController {
     return [...rods, ...pts.slice(1).map((b, i): Rod => ({ a: pts[i]!, b, r: 0.012, c: i % 2 ? '#f2b56b' : '#e8873a' }))];
   }
   private readonly seenStains = new SeenStains();
-  /** What has been spilled round here. */
+  private readonly seenPuddles = new SeenPuddles();
+  private lying: { puddles: readonly ShownStain[]; stains: readonly ShownStain[]; all: readonly ShownStain[] } | null = null;
+  /** What has been spilled round here, and the puddles under it. */
   getStains(): readonly ShownStain[] {
-    return this.seenStains.of(this.game, this);
+    const stains = this.seenStains.of(this.game, this);
+    if (!this.outside.active || this.diving) return stains;
+    const puddles = this.seenPuddles.of(this.game, this.outside.open, this.player);
+    if (!puddles.length) return stains;
+    if (this.lying?.puddles !== puddles || this.lying.stains !== stains) this.lying = { puddles, stains, all: [...puddles, ...stains] };
+    return this.lying.all;
+  }
+
+  private readonly balance = new Balance();
+  /** Flat on the ground after a slip: for how much longer, and how fast they are still sliding. */
+  private floored: { left: number; vx: number; vz: number } | null = null;
+  private fell: Slip | null = null;
+  /** A slip the game has not heard about yet, once. */
+  takeSlip(): Slip | null {
+    const { fell } = this;
+    this.fell = null;
+    return fell;
+  }
+  /** How well the ground holds where the player is. */
+  getFooting(): Footing {
+    const street = this.outside.active;
+    if (this.height.aloft || this.swimming || this.diving || this.weightless || this.outside.ride?.spec.by) return FIRM;
+    if (street && this.outside.up > 0.05) return FIRM;
+    return footingAt(this.game, street ? this.outside.open : null, this.player.x, this.player.z, this.player.roomId);
+  }
+  private goDown(slip: Slip, vx: number, vz: number): void {
+    this.floored = { left: 1.7, vx, vz };
+    this.fell = slip;
+    this.walkWaypoints = [];
+    Object.assign(this.player, { posture: 'lie' as const, motion: 'fallen', locomotion: 'idle' as const });
+  }
+  /** Sliding to a stop, getting their breath back, getting up. True while they are down. */
+  private stepFloored(dt: number): boolean {
+    const { floored: f, player: me } = this;
+    if (!f) return false;
+    f.left -= dt;
+    if (f.left <= 0 || this.duel) {
+      this.floored = null;
+      if (me.motion === 'fallen' && !this.duel) Object.assign(me, { posture: 'stand' as const, motion: undefined });
+      return false;
+    }
+    const street = this.outside.active;
+    const [x, z] = [me.x + f.vx * dt, me.z + f.vz * dt];
+    const at = street ? this.outside.open.slide(me.x, me.z, x, z, 0.34) : this.zone.clampPosition(x, z);
+    Object.assign(me, {
+      x: at.x,
+      z: at.z,
+      vx: 0,
+      vz: 0,
+      speedMps: 0,
+      distanceDeltaM: 0,
+      forwardSpeedMps: 0,
+      strafeSpeedMps: 0,
+      angularVelRadPerSec: 0,
+    });
+    if (street) Object.assign(this.outside, { x: at.x, z: at.z });
+    const slow = Math.exp(-dt * 3.2);
+    f.vx *= slow;
+    f.vz *= slow;
+    return true;
+  }
+  private splashed = 0;
+  /** Water thrown up by whatever goes through a puddle. */
+  private stepPuddle(dt: number, metres: number, speed: number, wide: number): void {
+    this.splashed += metres;
+    if (this.splashed < (wide > 1 ? 0.9 : 0.6)) return;
+    this.splashed = 0;
+    const { x, z } = this.player;
+    if (speed > 2.4) this.fx.add('splash', { x, y: 0.05, z }, undefined, '#cfe3ee', Math.min(1.6, 0.35 + wide * 0.3 + speed * 0.05));
+    else if (dt > 0) this.fx.add('ripple', { x, y: 0.035, z }, undefined, '#eaf6fb', 0.5);
   }
   /** For the views where you choose: straight to within reach of something, off the line if it won't stretch. */
   goBeside(id: string): void {
@@ -1996,6 +2069,7 @@ export class WorldController {
     if (this.stepAct(dt)) return { moved: true, portalTriggered: null };
     this.stepAngling(dt, Math.hypot(input.moveX ?? 0, input.moveZ ?? 0) > 0.05);
     if (!this.angling && this.player.motion === 'fishing') this.player.motion = undefined;
+    if (this.stepFloored(dt)) return { moved: true, portalTriggered: null };
     const turning = this.stepTension(dt, Math.hypot(input.moveX ?? 0, input.moveZ ?? 0) > 0.05) || this.faceTalk(dt);
 
     if (this.tending && (Math.hypot(input.moveX ?? 0, input.moveZ ?? 0) > 0.05 || this.walkWaypoints.length)) this.tending.left = 0;
@@ -2080,7 +2154,11 @@ export class WorldController {
     // In the air there is nothing to push against, so it takes longer to get going and to stop.
     // On the ground a body has weight: about a step to get up to speed, and less to stop. Following a path it keeps closer.
     const onPath = this.walkWaypoints.length > 0;
-    const settle = (rate: number) => (dt > 0 ? 1 - Math.exp(-dt * rate) : 1);
+    const footing = this.getFooting();
+    // Too little to push against, and too little to stop with. On a path they mind where they put their feet.
+    const grip = Math.max(onPath ? 0.4 : 0.05, underfoot(this.game, this.player.id, footing));
+    const hold = grip > 0.9 ? 1 : grip;
+    const settle = (rate: number) => (dt > 0 ? 1 - Math.exp(-dt * rate * hold) : 1);
     const accelAlpha = settle(flying || afloat ? 3 : onPath ? 18 : street ? 8 : 11);
     const decelAlpha = settle(flying || afloat ? 2.4 : 12);
     const alpha = Math.hypot(desiredVx, desiredVz) > 0.05 ? accelAlpha : decelAlpha;
@@ -2157,13 +2235,21 @@ export class WorldController {
     }
     this.player.angularVelRadPerSec = dt > 1e-4 ? yawDelta / dt : 0;
 
+    if (!this.duel && footing.on && this.balance.step(grip, actualSpeed, distMoved)) {
+      this.goDown({ on: footing.on }, actualVx * 0.8, actualVz * 0.8);
+      return { moved: true, portalTriggered: null };
+    }
+    if (footing.puddle && moved) this.stepPuddle(dt, distMoved, actualSpeed, 0.5);
+
     // Decompose world velocity into character-local forward & lateral strafe speeds
     const sinY = Math.sin(this.player.yawRad);
     const cosY = Math.cos(this.player.yawRad);
     this.player.forwardSpeedMps = actualVx * sinY + actualVz * cosY;
     this.player.strafeSpeedMps = -(actualVx * cosY - actualVz * sinY);
 
-    if (!moved && manualMag <= 0.05 && this.walkWaypoints.length === 0) {
+    // Sliding is not walking.
+    const gliding = hold < 0.6 && Math.hypot(desiredVx, desiredVz) < 0.05;
+    if (gliding || (!moved && manualMag <= 0.05 && this.walkWaypoints.length === 0)) {
       this.player.locomotion = 'idle';
     } else if (!moved) {
       this.player.locomotion = 'idle';
@@ -2362,6 +2448,7 @@ export class WorldController {
       throttle = Math.min(1, mag) * (Math.abs(deltaRad) > 1 ? 0.5 : 1);
     }
     const from = ride.state;
+    const footing = this.getFooting();
     const next = stepRide(
       from,
       ride.spec,
@@ -2370,6 +2457,7 @@ export class WorldController {
       dt,
       (x, z) => this.outside.open.slide(from.x, from.z, x, z, ride.spec.radius, undefined, ride.spec.by),
       !!input.sprint,
+      footing.grip,
     );
     ride.state = next;
     const dist = Math.hypot(next.x - from.x, next.z - from.z);
@@ -2394,6 +2482,13 @@ export class WorldController {
     // Rentals charge for standing still as well.
     if (ride.spec.by !== 'boat' || dist > 0.05 * dt || ride.spec.mode === 'hired-boat') this.travelled(ride.spec.mode, dt, dist);
     if (ride.spec.by === 'boat') this.stepRipples(dt, dist);
+    if (footing.puddle && dist) this.stepPuddle(dt, dist, Math.abs(next.speed), ride.spec.w);
+    const slide = next.slide ?? 0;
+    if (footing.on && tips(ride.spec) && Math.abs(slide) > TIPPED && Math.abs(next.speed) > 2) {
+      const [sin, cos] = [Math.sin(next.yawRad), Math.cos(next.yawRad)];
+      if (this.dismount())
+        this.goDown({ on: footing.on, riding: true }, (sin * next.speed + cos * slide) * 0.6, (cos * next.speed - sin * slide) * 0.6);
+    }
     return { moved: dist > 1e-4 || next.yawRad !== from.yawRad, portalTriggered: null };
   }
 }

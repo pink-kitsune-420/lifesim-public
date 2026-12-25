@@ -238,6 +238,7 @@ export function readPackCatalog(json: Raw, ownId: OwnIdFn, unique: UniqueFn, err
       ...(str(raw.description) ? { description: str(raw.description) } : {}),
       ...(fits ? { fits } : {}),
       ...(num(raw.lasts, 0.2, 20) !== undefined ? { lasts: num(raw.lasts, 0.2, 20)! } : {}),
+      ...(num(raw.grip, 0, 1) !== undefined ? { grip: num(raw.grip, 0, 1)! } : {}),
       ...(weatherProtection ? { weatherProtection } : {}),
       ...(isObj(raw.pockets) && num(raw.pockets.count, 0, 12) !== undefined
         ? {

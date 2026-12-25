@@ -23,6 +23,8 @@ export interface LiquidDef {
   oily?: boolean;
   /** 0 to 1: how much of it stays in cloth that is washed after it has dried. */
   holds: number;
+  /** How slippery it makes the floor, 0 to 1. */
+  slick?: number;
   /** How bad it looks on somebody, 0 to 1. */
   alarming?: number;
   /** Whether this world wants to see it at all. */
@@ -30,17 +32,17 @@ export interface LiquidDef {
 }
 
 export const LIQUIDS: LiquidDef[] = [
-  { id: 'blood', label: 'blood', color: '#9c1c28', dried: '#5a2320', dries: 90, holds: 0.4, alarming: 1 },
-  { id: 'coolant', label: 'coolant', color: '#3cc6d4', dried: '#4f9aa3', dries: 240, holds: 0.3, alarming: 0.5 },
+  { id: 'blood', label: 'blood', color: '#9c1c28', dried: '#5a2320', dries: 90, holds: 0.4, slick: 0.35, alarming: 1 },
+  { id: 'coolant', label: 'coolant', color: '#3cc6d4', dried: '#4f9aa3', dries: 240, holds: 0.3, slick: 0.5, alarming: 0.5 },
   { id: 'sap', label: 'sap', color: '#b98a2e', dried: '#8a6424', dries: 180, holds: 0.6, alarming: 0.4 },
-  { id: 'gel', label: 'slime', color: '#6fc98a', dried: '#7ba88a', dries: 360, holds: 0.2, alarming: 0.4 },
-  { id: 'mud', label: 'mud', color: '#5b4630', dried: '#8a7355', dries: 120, holds: 0, alarming: 0.15 },
-  { id: 'water', label: 'water', color: '#7f97a6', dried: '#7f97a6', dries: 40, lasts: 0.7, holds: 0 },
-  { id: 'oil', label: 'oil', color: '#23211f', dried: '#34302b', dries: 2880, oily: true, holds: 0.75, alarming: 0.15 },
-  { id: 'paint', label: 'paint', color: '#3f74b5', dried: '#4a78b0', dries: 120, oily: true, holds: 0.85 },
-  { id: 'coffee', label: 'coffee', color: '#5a3a22', dried: '#7d5a3a', dries: 45, holds: 0.4 },
-  { id: 'wine', label: 'red wine', color: '#7c1f3c', dried: '#6f3346', dries: 45, holds: 0.6 },
-  { id: 'sauce', label: 'sauce', color: '#b8432a', dried: '#92442f', dries: 60, holds: 0.35 },
+  { id: 'gel', label: 'slime', color: '#6fc98a', dried: '#7ba88a', dries: 360, holds: 0.2, slick: 0.8, alarming: 0.4 },
+  { id: 'mud', label: 'mud', color: '#5b4630', dried: '#8a7355', dries: 120, holds: 0, slick: 0.45, alarming: 0.15 },
+  { id: 'water', label: 'water', color: '#7f97a6', dried: '#7f97a6', dries: 40, lasts: 0.7, holds: 0, slick: 0.4 },
+  { id: 'oil', label: 'oil', color: '#23211f', dried: '#34302b', dries: 2880, oily: true, holds: 0.75, slick: 0.86, alarming: 0.15 },
+  { id: 'paint', label: 'paint', color: '#3f74b5', dried: '#4a78b0', dries: 120, oily: true, holds: 0.85, slick: 0.4 },
+  { id: 'coffee', label: 'coffee', color: '#5a3a22', dried: '#7d5a3a', dries: 45, holds: 0.4, slick: 0.3 },
+  { id: 'wine', label: 'red wine', color: '#7c1f3c', dried: '#6f3346', dries: 45, holds: 0.6, slick: 0.3 },
+  { id: 'sauce', label: 'sauce', color: '#b8432a', dried: '#92442f', dries: 60, holds: 0.35, slick: 0.4 },
 ];
 
 /** Something people do that now and then ends up on them. */

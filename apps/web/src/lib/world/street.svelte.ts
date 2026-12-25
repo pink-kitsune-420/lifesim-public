@@ -35,6 +35,7 @@ import {
   TANK,
   whyNoWayOut,
   drip,
+  slipped,
 } from '@lifesim/bundled';
 import { AnglingState } from './angling.svelte';
 import { bedCare, bedWants, savedBed } from './growing';
@@ -208,6 +209,12 @@ export class StreetState {
     if (this.fight.view && this.magic) this.magic = null;
     if (this.magic && this.magicFor !== session.version) this.openSpells(this.magic.teacher);
 
+    const slip = ctrl.takeSlip();
+    if (slip)
+      session.mutate((g) => {
+        slipped(g, g.player.id, slip);
+        recordWorldPosition(g);
+      });
     const leaves = this.trail.due(game, ctrl);
     if (leaves) session.mutateLive(leaves);
 

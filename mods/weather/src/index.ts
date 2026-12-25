@@ -1,6 +1,10 @@
 import { hm, type Game, type ModDefinition } from '@lifesim/engine';
 import {
+  diceFor,
+  groundUnder,
   hasWeatherProtection,
+  isIcy,
+  isSlippery,
   isRainedOn,
   say,
   seasonOf,
@@ -8,6 +12,7 @@ import {
   type ChatTopicDef,
   type LineContextDef,
   type TravelData,
+  slipped,
   snowOn,
   type TravelMode,
   weatherOver,
@@ -55,7 +60,13 @@ function roll(game: Game, climate = 'mild'): void {
   let r = game.rng.next() * total;
   const pick = WEATHER.find((_w, i) => (r -= weights[i]!) < 0) ?? WEATHER[0]!;
   const lying = pick.id === 'snow' || (season === 'winter' && snowOn(game.world) && (pick.id === 'cold' || pick.id === 'cloudy'));
-  game.setFlag(undefined, 'weather', { id: pick.id, label: pick.label, line: pick.line, ...(lying ? { lying } : {}) });
+  game.setFlag(undefined, 'weather', {
+    id: pick.id,
+    label: pick.label,
+    line: pick.line,
+    ...(lying ? { lying } : {}),
+    ...groundUnder(game.world, lying),
+  });
 }
 
 /**
@@ -211,6 +222,9 @@ export const weather: ModDefinition = {
         const d = ctx.variant?.data as unknown as TravelData | undefined;
         const mode = d && modes.get(d.mode);
         if (!mode?.exposed || !w) return;
+        // On ice, one trip in eight or so ends on the ground.
+        if (ctx.actor.isPlayer && isSlippery(ctx.game) && isIcy(ctx.game.world) && diceFor(ctx.game, `ice|${ctx.game.world.time}`).next() < 0.12)
+          slipped(ctx.game, ctx.actor.id, { on: 'ice', riding: mode.id !== 'walk' });
         if (w.id === 'rain') {
           if (hasWeatherProtection(ctx.game, ctx.actor.id, 'rain')) {
             const lastDry = ctx.actor.flags.dryArrivedAt as number | undefined;

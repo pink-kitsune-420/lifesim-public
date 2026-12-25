@@ -42,6 +42,12 @@ On a phone the same things are buttons on the screen, and you pinch to zoom.
 
 Walk out of your front door and the town carries on into the country: hills, woods, lakes, rivers, mountains with caves, and the sea. Walking or riding somewhere is the journey, so there is no extra travel time when you arrive. Cars, bikes, scooters and horses stay where you leave them. Buildings have floors, cellars and sometimes a way onto the roof.
 
+### Rain and ice
+
+Rain fills puddles along the kerbs and in low spots, drains keep the road beside them clear, and dry weather empties them again. Below zero they
+turn to ice. On wet or icy ground, and on spilled oil, cars take longer to stop and slide wide in bends, bikes can slide away under you, and
+running can end in a fall. Walk, brake early, or wear shoes with a good tread. **Slippery ground** in the world options turns it off.
+
 ### By ship
 
 In Farlight no road leads from the station to the planet. Sit at the **Helm** of your ship and choose **Set a course**, or pick it under **Go**. Everyone who lives aboard comes along, and visitors have to get off first. Without the ship, take the shuttle from the Harbour Office or the Landing Hut.

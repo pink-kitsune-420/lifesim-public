@@ -1,3 +1,4 @@
+import { findPuddles, type Puddle } from './puddles';
 import { lookKey, lookOf, seasonalGround, seasonalParts, type Look } from './seasonal';
 import { AFLOAT, depthOf, stopsIn, type GoingBy } from './in-water';
 import { furnishWater, type SeaKind } from './sea-floor';
@@ -118,6 +119,8 @@ export interface OutdoorChunk {
   fields: OutdoorField[];
   /** Whether a point is on a road, a path or paving, give or take some metres. */
   onWay: (x: number, z: number, within: number) => boolean;
+  /** Hollows that fill up when it rains. */
+  puddles: Puddle[];
   /** The small wild things about here, by kind. */
   wild: readonly string[];
   /** Its hills, with the ground they lift as it lies in the world; null when it is flat. */
@@ -1496,6 +1499,21 @@ export function buildOutdoorChunk(chunk: WorldMapChunk, patch: LandPatch | null 
     return l.kind === 'park' ? [{ x, z, w: 5.4, d }, { x, z: z - d * 0.05, w, d: 5.4 }] : []; // prettier-ignore
   });
   if (patch) for (const o of kept) o.y = patch.at(o.x, o.z);
+  const dips =
+    deck || allWater
+      ? { puddles: [], drains: [] }
+      : findPuddles({
+          seed: chunk.seed,
+          runs: runs.map((r) => ({ ...r, half: carriageWidth(r.kind) / 2, drained: !!r.kind.city && !old && !ruined })),
+          origin: { x: ox, z: oz, size: CHUNK_METRES },
+          height: (x, z) => patch?.at(x, z) ?? 0,
+          free: (x, z, r) =>
+            !inWater(water, x, z, r + 0.4) &&
+            !bridges.some((b) => Math.abs(b.x - x) < b.half + r && inWater(water, x, z, 6)) &&
+            !kept.some((o) => o.solid && !isTree(o) && o.kind !== 'car' && Math.abs(o.x - x) < o.w / 2 + r && Math.abs(o.z - z) < o.d / 2 + r),
+        });
+  for (const g of dips.drains)
+    ground.push(slab(g.x, g.z, g.along === 'x' ? 0.7 : 0.4, g.along === 'x' ? 0.4 : 0.7, 0.026, '#4a4d52'), ...[-0.2, 0, 0.2].map((k) => slab(g.x + (g.along === 'x' ? k : 0), g.z + (g.along === 'x' ? 0 : k), g.along === 'x' ? 0.08 : 0.3, g.along === 'x' ? 0.3 : 0.08, 0.028, '#17181b'))); // prettier-ignore
   if (alien) for (const p of ground) p.c = otherGround(p.c, chunk.land);
 
   return {
@@ -1515,6 +1533,7 @@ export function buildOutdoorChunk(chunk: WorldMapChunk, patch: LandPatch | null 
     bridges,
     deck,
     fields,
+    puddles: dips.puddles,
     onWay: (px, pz, m) =>
       runs.some((r) => {
         const [along, across] = r.axis === 'x' ? [px, pz] : [pz, px];

@@ -373,6 +373,7 @@ export const style: ModDefinition = {
         price: 85,
         lasts: 2,
         description: 'Polished weather-resistant boots.',
+        grip: 0.5,
         fits: { interview: 0.06, date: 0.06 },
         weatherProtection: ['rain'],
       },

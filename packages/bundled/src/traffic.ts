@@ -2,6 +2,7 @@
 // at corners, stop at red and brake for anyone in front of them. It is scenery, not saved: one instance per running
 // game steps it, and every view of that game draws the same cars.
 
+import { roadPace } from '@lifesim/mod-core-life';
 import type { World } from '@lifesim/engine';
 import { CHUNK_METRES } from './land';
 import { lanesOf, laneYaw, onRoad, roadsOf, type Junction, type RoadKind, type RoadRun } from './roads';
@@ -118,6 +119,8 @@ const NO_ROADS: ReturnType<typeof roadsOf> = { runs: [], junctions: [] };
 export class Traffic {
   private readonly list: Car[] = [];
   private seconds = 0;
+  /** How fast people drive in this weather, against a dry day. */
+  private pace = 1;
   private nextId = 1;
   private rng: number;
   private seen: { x: number; z: number } | null = null;
@@ -333,7 +336,7 @@ export class Traffic {
   }
 
   private drive(car: Car, dt: number, others: readonly RoadUser[]): void {
-    let most = car.kind.speed * car.temper;
+    let most = car.kind.speed * car.temper * this.pace;
     if (car.arc && car.arc.exit.turn !== 'on') most = Math.min(most, car.arc.exit.turn === 'left' ? 5.5 : 4.2);
     const { gap, away } = this.clear(car, others);
     if (gap < Infinity) most = Math.min(most, Math.sqrt(away * away + 2 * BRAKE * Math.max(0, gap - 1.6)));
@@ -462,6 +465,7 @@ export class Traffic {
   step(dt: number, at: { x: number; z: number }, others: readonly RoadUser[], hour: number): void {
     const step = Math.min(0.1, Math.max(0, dt));
     this.seconds += step;
+    this.pace = roadPace(this.world);
     for (let i = this.list.length - 1; i >= 0; i--) {
       const c = this.list[i]!;
       const far = Math.hypot(c.x - at.x, c.z - at.z);

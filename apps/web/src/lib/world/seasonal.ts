@@ -1,4 +1,4 @@
-import { seasonOf, snowOn, type Season } from '@lifesim/bundled';
+import { seasonOf, snowOn, waterOnGround, type Season } from '@lifesim/bundled';
 import type { World } from '@lifesim/engine';
 import type { PropPart } from './prop-parts';
 
@@ -8,13 +8,17 @@ import type { PropPart } from './prop-parts';
 export interface Look {
   season: Season;
   snow: boolean;
+  /** Roads and paving dark with rain. */
+  wet?: boolean;
 }
 /** Null where there are no seasons. */
 export function lookOf(world: World): Look | null {
   const season = seasonOf(world);
-  return season && { season, snow: snowOn(world) };
+  if (!season) return null;
+  const snow = snowOn(world);
+  return { season, snow, wet: !snow && waterOnGround(world) > 0.05 };
 }
-export const lookKey = (l: Look | null): string => (l ? `${l.season}${l.snow ? '*' : ''}` : '');
+export const lookKey = (l: Look | null): string => (l ? `${l.season}${l.snow ? '*' : ''}${l.wet ? '~' : ''}` : '');
 
 const SNOW = '#eef3f7';
 const read = (c: string): [number, number, number] => [1, 3, 5].map((i) => parseInt(c.slice(i, i + 2), 16)) as [number, number, number];
@@ -88,6 +92,11 @@ export function seasonalGround(ground: PropPart[], look: Look): void {
     if (!plain(p.c)) continue;
     const green = growing(p.c);
     if (green && much) p.c = mix(p.c, to, much);
+    if (look.wet && !green) {
+      const [r, , b] = read(p.c);
+      // Pale paint stays pale.
+      if (b <= r * 1.35) p.c = mix(p.c, '#1f2833', light(p.c) > 0.85 ? 0.06 : 0.2);
+    }
     if (!look.snow) continue;
     // Deep on the grass, trodden and driven to slush where people go. Water is left as it is.
     const [r, , b] = read(p.c);

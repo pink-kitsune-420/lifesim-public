@@ -18,7 +18,7 @@ const noise = (seed: number, i: number): number => {
 };
 
 /** High enough to lie on top of a rug. */
-const ON_FLOOR = 0.032;
+export const ON_FLOOR = 0.032;
 
 type UV = [number, number];
 /** A round-ish outline, drawn out `long` times along `dir`. */
