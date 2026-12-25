@@ -19,6 +19,7 @@ import {
   stripsOf,
   worldMapChunkDb,
   type LandPatch,
+  type RoadKind,
   type TownLayout,
   type WorldMapChunk,
   caveId,
@@ -27,6 +28,7 @@ import type { World } from '@lifesim/engine';
 import { CAR_COLORS } from './street-traffic';
 import { hashText, DEFAULT_PROP_COLORS, buildProp, seededRandom, shade, turnParts, type PropKind, type PropPart } from './prop-parts';
 import { buildCaveMouth, buildCrag, buildRuinWall, buildStandingStone, CAVE, mountainGround, TREE_LINE, upMountain } from './wild-things';
+import { buildFutureBuilding, FUTURE_PLACES, FUTURE_SHOP } from './future-buildings';
 import { buildBarn, buildGateArch, buildMedievalHouse, buildMedievalPlace, buildTower, buildTownWall, GATE_OPENING } from './medieval-buildings';
 import type { ChunkCoord, ChunkStreamer, WorldAABB, WorldVec3 } from './world-interfaces';
 
@@ -114,6 +116,10 @@ export interface OutdoorChunk {
 
 const GRASS = '#86ae70';
 const GRASS_CITY = '#a9b89a';
+/** Between the towers nothing is left to grow. */
+const DECK = '#87939b';
+/** A road of the same shape, wet and dark, with its lines lit. */
+const laterRoad = (kind: RoadKind): RoadKind => ({ ...kind, surface: '#3d4653', side: '#76828f', ...(kind.line ? { line: '#46d3ff' } : {}) });
 const ZEBRA = '#f3efe4';
 /** Over how many metres a road draws in where it leaves town. */
 const TAPER = 24;
@@ -355,7 +361,8 @@ export function buildOutdoorChunk(chunk: WorldMapChunk, patch: LandPatch | null 
   // Layers lie about a centimetre apart, or they would flicker through each other in 3D.
   const [mx, mz] = at(256, 256);
   const old = chunk.kit === 'medieval';
-  ground.push(slab(mx, mz, CHUNK_METRES, CHUNK_METRES, -0.03, allWater ? WATER : chunk.curated && !old ? GRASS_CITY : GRASS));
+  const later = chunk.kit === 'sci-fi';
+  ground.push(slab(mx, mz, CHUNK_METRES, CHUNK_METRES, -0.03, allWater ? WATER : chunk.curated && !old ? (later ? DECK : GRASS_CITY) : GRASS));
 
   const put = (
     kind: PropKind,
@@ -370,7 +377,12 @@ export function buildOutdoorChunk(chunk: WorldMapChunk, patch: LandPatch | null 
         kind,
         w,
         d,
-        { ...DEFAULT_PROP_COLORS, ...(o.accent ? { accent: o.accent } : {}), ...(chunk.kit ? { kit: chunk.kit } : {}) },
+        {
+          ...DEFAULT_PROP_COLORS,
+          ...(o.accent ? { accent: o.accent } : {}),
+          ...(later ? { wood: '#cbd5dd', woodDark: '#57667a' } : {}),
+          ...(chunk.kit ? { kit: chunk.kit } : {}),
+        },
         chunk.seed + objects.length * 97,
       ),
       o.turns ?? 0,
@@ -699,7 +711,9 @@ export function buildOutdoorChunk(chunk: WorldMapChunk, patch: LandPatch | null 
   }
 
   // Roads: pavement or verge below, then the driven part, then paint.
-  const { runs, junctions } = roadsOf(chunk);
+  const { runs: laid, junctions } = roadsOf(chunk);
+  const runs = later ? laid.map((r) => ({ ...r, kind: laterRoad(r.kind) })) : laid;
+  const painted = later ? '#bdeeff' : ZEBRA;
   const strip = (r: (typeof runs)[number], from: number, to: number, off: number, width: number, y: number, c: string) => {
     const { x, z } = onRoad(r, (from + to) / 2, off);
     ground.push(r.axis === 'x' ? slab(x, z, to - from, width, y, c) : slab(x, z, width, to - from, y, c));
@@ -728,7 +742,7 @@ export function buildOutdoorChunk(chunk: WorldMapChunk, patch: LandPatch | null 
         const n = Math.max(1, Math.round((to - from) / 8));
         const pitch = (to - from) / n;
         for (let q = 0; q < n; q++)
-          strip(r, from + (q + 0.3) * pitch, from + (q + 0.7) * pitch, at, 0.13, 0.03, before.dir === s.dir ? ZEBRA : r.kind.line!);
+          strip(r, from + (q + 0.3) * pitch, from + (q + 0.7) * pitch, at, 0.13, 0.03, before.dir === s.dir ? painted : r.kind.line!);
       });
     }
   }
@@ -766,7 +780,7 @@ export function buildOutdoorChunk(chunk: WorldMapChunk, patch: LandPatch | null 
       const bars = Math.round(wide / 1.25);
       const put = (near: number, far: number, off: number, w: number) => {
         const { x, z } = onRoad({ axis, line }, box + (dir * (near + far)) / 2, off);
-        ground.push(axis === 'x' ? slab(x, z, far - near, w, 0.032, ZEBRA) : slab(x, z, w, far - near, 0.032, ZEBRA));
+        ground.push(axis === 'x' ? slab(x, z, far - near, w, 0.032, painted) : slab(x, z, w, far - near, 0.032, painted));
       };
       for (let i = 0; i < bars; i++) put(0.5, 2.7, ((i + 0.5) / bars - 0.5) * wide, 0.62);
       // Traffic coming up to the corner stops here.
@@ -807,8 +821,19 @@ export function buildOutdoorChunk(chunk: WorldMapChunk, patch: LandPatch | null 
     style: FacadeStyle,
     front: 'south' | 'north',
     named?: { placeId: string; label: string },
+    kind?: string,
   ) => {
-    standBuilding(id, x, z, w, d, buildFacade(w, d, style, chunk.seed + objects.length * 53, !!named), front, named);
+    const seed = chunk.seed + objects.length * 53;
+    const built = later
+      ? buildFutureBuilding(
+          w,
+          d,
+          { ...(FUTURE_PLACES[kind ?? ''] ?? (named ? FUTURE_SHOP : { floors: style.floors + 2 })), ...(style.floors === 1 ? { floors: 1 } : {}) },
+          seed,
+          !!named,
+        )
+      : buildFacade(w, d, style, seed, !!named);
+    standBuilding(id, x, z, w, d, built, front, named);
   };
   const standBuilding = (
     id: string,
@@ -928,7 +953,7 @@ export function buildOutdoorChunk(chunk: WorldMapChunk, patch: LandPatch | null 
         put('car', x + w * f, z + d * 0.24, 1.8, 4, { accent: ['#c65f5f', '#4f7ea8', '#e0c15c', '#7fa39a'][i] });
       doors[doors.length - 1]!.z = z - d * 0.25 + d * 0.21 + 0.95;
     } else if (pl.kind !== 'park') {
-      raise(`${chunk.key}:plot:${pl.placeId}`, x, z, w, d, FACADES[pl.kind] ?? SHOP, pl.front, { placeId: pl.placeId, label: pl.name });
+      raise(`${chunk.key}:plot:${pl.placeId}`, x, z, w, d, FACADES[pl.kind] ?? SHOP, pl.front, { placeId: pl.placeId, label: pl.name }, pl.kind);
       if (pl.kind === 'cafe') for (const f of [-0.32, 0.32]) put('table', x + w * f, z + sign * (d / 2 + 1.4), 0.7, 0.7);
       put('bush', x - w * 0.5 - 0.7, z + sign * d * 0.36, 1.1, 0.8, { solid: false });
     }

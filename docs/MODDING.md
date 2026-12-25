@@ -399,6 +399,9 @@ setting and back on when the player leaves it.
 
 A pack can be a setting too. Give it districts, places and at least one scenario, and say `"world": true`: it gets a card on the title
 screen, and picking it switches the other worlds off. Say `"world": false` for a scenario that only adds a start to another world.
+`"worldKit"` is what its towns and rooms are built from: `"medieval"` or `"sci-fi"`, or leave it out for a modern city. In a medieval
+world a district can name its plan with `"layout"`: `"walled-town"`, `"castle"` or `"village"`. `"conflicts"` lists modules the world has no
+place for, such as `["transport", "firearms"]`.
 
 ### Testing
 

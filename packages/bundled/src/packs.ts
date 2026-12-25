@@ -24,6 +24,7 @@ import { applyPlayerCustomizations, MONEY, pay, routineSpot, startingMoney, type
 import { registerSharedActivity, endTalk } from '@lifesim/mod-ai-dialogue';
 import { AXES, holdFor } from '@lifesim/mod-social';
 import type { JobDef } from '@lifesim/mod-work';
+import { WORLD_KITS, type WorldKitId } from './world-kits';
 
 import { parseBoard } from '@lifesim/mod-activities';
 import { boardFromPack, startBoard, type ChessSet, type BoardPack, type BoardRules } from '@lifesim/mod-activities';
@@ -58,8 +59,12 @@ export interface Pack {
   description?: string;
   author?: string;
   requires: Record<string, string>;
+  /** Modules this has no place for: a world without engines leaves out `transport`. */
+  conflicts: string[];
   /** A world of its own to pick on the title screen, rather than something added to another. */
   world: boolean;
+  /** What its towns, streets and rooms are built from. An ordinary modern city without one. */
+  worldKit?: WorldKitId;
   boards: BoardPack[];
   scenes: ScenePack[];
   chessSets: ChessSet[];
@@ -459,7 +464,8 @@ export function packToMod(json: unknown, settings: readonly string[] = []): Pack
     if (!dname) err(`${where}.name`, 'needs a district name');
     const x = num(raw.x, -100, 100) ?? i * 2;
     const y = num(raw.y, -100, 100) ?? 0;
-    return { id: did, name: dname, description: str(raw.description) ?? '', x, y };
+    const layout = str(raw.layout);
+    return { id: did, name: dname, description: str(raw.description) ?? '', x, y, ...(layout ? { layout } : {}) };
   });
   const lore: LoreEntry[] = list(json.lore, 'lore', err).map((raw, i) => {
     const where = `lore[${i}]`;
@@ -510,6 +516,10 @@ export function packToMod(json: unknown, settings: readonly string[] = []): Pack
   const alone = scenarios.length > 0 && scenarios.every((s) => own(s.startPlace) && own(s.homePlace));
   const world = typeof json.world === 'boolean' ? json.world : alone && !Object.keys(requires).some((k) => settings.includes(k));
   if (json.world === true && !scenarios.length) err('world', 'needs at least one scenario to begin with');
+  const conflicts = strings(json.conflicts, 'conflicts', err);
+  for (const c of conflicts) if (c in requires) err('conflicts', `"${c}" is also in requires`);
+  const worldKit = str(json.worldKit);
+  if (json.worldKit !== undefined && !(worldKit && worldKit in WORLD_KITS)) err('worldKit', `must be one of ${Object.keys(WORLD_KITS).join(', ')}`);
   const catalog = readPackCatalog(json, ownId, unique, err, requires);
   if (errors.length || !id) return { ok: false, errors };
   const pack: Pack = {
@@ -519,7 +529,9 @@ export function packToMod(json: unknown, settings: readonly string[] = []): Pack
     description: str(json.description),
     author: str(json.author),
     requires,
+    conflicts,
     world,
+    ...(worldKit ? { worldKit: worldKit as WorldKitId } : {}),
     boards,
     scenes,
     chessSets,
@@ -549,6 +561,7 @@ function modOf(pack: Pack): ModDefinition {
       `A content pack: ${[count(pack.places.length, 'place'), count(pack.people.length, 'person', 'people'), count(pack.actions.length, 'action')].join(', ')}.`,
     author: pack.author,
     requires: pack.requires,
+    ...(pack.conflicts.length ? { conflicts: pack.conflicts } : {}),
     loadAfter: Object.keys(pack.requires),
     tags: pack.world ? [...new Set(['pack', 'setting', ...pack.scenarios.flatMap((s) => s.tags ?? []).filter((t) => t !== 'custom')])] : ['pack'],
     setup(api) {
@@ -624,6 +637,7 @@ function modOf(pack: Pack): ModDefinition {
           ...(sc.views ? { views: sc.views } : {}),
           ...(sc.options ? { options: sc.options } : {}),
           setup({ game, player }) {
+            if (pack.worldKit) game.emit('flag.set', { key: 'worldKit', value: pack.worldKit });
             for (const d of pack.districts) {
               if (!game.world.districts[d.id]) game.emit('district.add', { district: structuredClone(d) });
             }

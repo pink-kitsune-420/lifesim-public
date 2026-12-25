@@ -301,6 +301,7 @@ export function draftWorldPackOffline(prompt: string): { pack: Record<string, un
         : 'Walkable streets, morning bakeries, and lively storefronts.',
     x: 0,
     y: 0,
+    ...(isFantasy ? { layout: 'walled-town' } : {}),
   };
   const d2 = {
     id: `${pid}-heights`,
@@ -312,6 +313,7 @@ export function draftWorldPackOffline(prompt: string): { pack: Record<string, un
         : 'Tree-lined paths, quiet workshops, and sunset views over town.',
     x: 2,
     y: 1,
+    ...(isFantasy ? { layout: 'village' } : {}),
   };
 
   const homeId = `${pid}.home`;
@@ -446,6 +448,7 @@ export function draftWorldPackOffline(prompt: string): { pack: Record<string, un
     version: '0.1.0',
     description: `${clean}. Modular standalone world pack with districts, venues, residents, currency, market tickers, websites, and lore.`,
     world: true,
+    ...(isSciFi ? { worldKit: 'sci-fi' } : isFantasy ? { worldKit: 'medieval', conflicts: ['transport', 'firearms'] } : {}),
     requires: { 'core-life': '^0.3.0', social: '^0.2.0', work: '^0.1.0', bank: '^0.1.0', internet: '^0.1.0' },
     districts: [d1, d2],
     places,

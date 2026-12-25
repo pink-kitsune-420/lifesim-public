@@ -774,16 +774,18 @@
     background: var(--line);
     margin: 0.1rem 0;
   }
-  @media (min-width: 861px) {
+  @media (min-width: 1121px) {
     .menu-sep,
     .mp-item {
       display: none;
     }
   }
 
+  /* Two warnings and a full purse need the room; Multiplayer is in the view menu from here down. */
   @media (max-width: 1120px) {
     .weather,
     .mood,
+    .mp-top-btn,
     .pin {
       display: none;
     }

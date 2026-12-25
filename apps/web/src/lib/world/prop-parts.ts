@@ -1,6 +1,7 @@
 import type { WorldKitId } from '@lifesim/bundled';
 import { buildRangeProp, isRangeProp, type RangeKind } from './range-props';
 import { buildStoreyProp, isStoreyProp, type StoreyKind } from './storey-props';
+import { futureVersion } from './future-props';
 import { buildMedieval, isMedieval, medievalVersion, type MedievalKind } from './medieval-props';
 
 /**
@@ -264,6 +265,10 @@ export function buildProp(kind: PropKind, w: number, d: number, colors: PropColo
   if (colors.kit === 'medieval') {
     const old = medievalVersion(kind, w, d, colors, rnd);
     if (old) return old;
+  }
+  if (colors.kit === 'sci-fi') {
+    const later = futureVersion(kind, w, d, colors, rnd);
+    if (later) return later;
   }
   switch (kind) {
     case 'sofa':

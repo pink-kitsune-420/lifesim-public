@@ -113,8 +113,15 @@ const THEME_COLORS: Partial<Record<RoomTemplateKind, Partial<PropColors>>> = {
 };
 
 export function propColorsFor(kind: RoomTemplateKind, kit?: WorldKitId | null): PropColors {
-  return { ...DEFAULT_PROP_COLORS, trim: roomTheme(kind, kit).trimHex, ...THEME_COLORS[kind], ...(kit ? { kit, room: kind, ...EARTHY[kind] } : {}) };
+  return {
+    ...DEFAULT_PROP_COLORS,
+    trim: roomTheme(kind, kit).trimHex,
+    ...THEME_COLORS[kind],
+    ...(kit ? { kit, room: kind, ...(kit === 'medieval' ? EARTHY[kind] : METAL) } : {}),
+  };
 }
+/** Brushed metal and moulded white where there would be wood. */
+const METAL: Partial<PropColors> = { wood: '#cbd5dd', woodDark: '#57667a' };
 /** Wool, linen and oak. */
 const EARTHY: Partial<Record<RoomTemplateKind, Partial<PropColors>>> = {
   living: { fabric: '#8a5a48', wood: '#8a6544', woodDark: '#4f3827' },
@@ -510,7 +517,7 @@ export function buildScenePlan(input: ScenePlanInput): ScenePlan {
     ] as const)
       fitNear('tomb', minX + W * fx, minZ + D * fz, 1.7, 0.72);
   } else if (templateKind === 'cellar') {
-    const cask: PropKind = kit ? 'barrels' : 'kegs';
+    const cask: PropKind = kit === 'medieval' ? 'barrels' : 'kegs';
     for (const f of [0.18, 0.46, 0.74]) back(cask, f, 1.2, 0.7);
     fitNear('chest', minX + W * 0.2, minZ + D * 0.66, 0.9, 0.5);
     side('crates', 'right', 0.36, 1.1, 0.7) ?? side('crates', 'left', 0.36, 1.1, 0.7);
@@ -519,7 +526,7 @@ export function buildScenePlan(input: ScenePlanInput): ScenePlan {
     back('chest', 0.24, 0.9, 0.5);
     back('barrels', 0.78, 1, 0.64);
   }
-  if (kit) furnishKit();
+  if (kit === 'medieval') furnishKit();
   if (place.kind === 'laundrette') for (const f of [0.2, 0.55, 0.85]) back('washer', f, 1.4, 0.6);
   if (place.kind === 'warehouse' || k === 'warehouse' || k === 'workshop') {
     back('crates', 0.2, 1.4, 0.8);

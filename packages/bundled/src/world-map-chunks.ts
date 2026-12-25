@@ -10,7 +10,7 @@ import { countryside, inMountains, type Countryside } from './countryside';
 import { METRES_PER_UNIT, WORLD_CHUNK_SIZE } from './land';
 import { addMoorings, addSunken } from './waterside';
 import { ROAD_KINDS, roadWidth, type RoadKindId } from './roads';
-import { settleDistrict, worldKitOf, type PlotSpace, type WorldKit, type WorldKitId } from './world-kits';
+import { isPlanned, settleDistrict, worldKitOf, type PlannedKit, type PlotSpace, type WorldKitId } from './world-kits';
 import { savedTownPlan, WILD_PLACE, type SavedPlot, type SavedTownPlan } from '@lifesim/mod-core-life';
 
 export { WORLD_CHUNK_SIZE };
@@ -142,8 +142,19 @@ export function visibleMapPlaces(world: World, currentPlaceId?: string): Place[]
   });
 }
 
+/** The kit that lays out this world's towns, if one does. */
+const plannedKitOf = (world: World): PlannedKit | null => {
+  const kit = worldKitOf(world);
+  return isPlanned(kit) ? kit : null;
+};
+/** What a tile of an ordinary city is built from. */
+const builtFrom = (world: World, chunk: WorldMapChunk): WorldMapChunk => {
+  const kit = worldKitOf(world);
+  return kit && !chunk.kit ? { ...chunk, kit: kit.id } : chunk;
+};
+
 export function detectWorldBiome(world: World): TownMapBiome {
-  if (worldKitOf(world)) return 'generic';
+  if (plannedKitOf(world)) return 'generic';
   const districts = Object.values(world.districts);
   const places = Object.values(world.places);
   const hay = `${world.scenario} ${districts.map((d) => `${d.id} ${d.name}`).join(' ')}`.toLowerCase();
@@ -473,7 +484,7 @@ function buildCityDistrictChunk(
 function buildKitDistrictChunk(
   world: World,
   worldId: string,
-  kit: WorldKit,
+  kit: PlannedKit,
   districtId: string,
   cx: number,
   cy: number,
@@ -519,12 +530,12 @@ function buildKitDistrictChunk(
     curated: true,
   };
 }
-const planOf = (kit: WorldKit, layout: string | undefined) => kit.plans[layout ?? kit.usual] ?? kit.plans[kit.usual]!;
+const planOf = (kit: PlannedKit, layout: string | undefined) => kit.plans[layout ?? kit.usual] ?? kit.plans[kit.usual]!;
 
 /** In a kit world, whether a road from the nearest district along this row or column comes through a country tile. */
 function roadComesBy(
   world: World,
-  kit: WorldKit,
+  kit: PlannedKit,
   cities: ReadonlyMap<string, { cx: number; cy: number }>,
   cx: number,
   cy: number,
@@ -556,7 +567,7 @@ function buildOuterFrontierChunk(
   isTown: (cx: number, cy: number) => boolean,
   cities: ReadonlyMap<string, { cx: number; cy: number }>,
 ): WorldMapChunk {
-  const kit = worldKitOf(world);
+  const kit = plannedKitOf(world);
   const seed = hash32(`${worldId}|outer|${cx}|${cy}|${townSeed(world)}`);
   const rnd = prng(seed);
 
@@ -711,7 +722,7 @@ export class WorldMapChunkDb {
     const worldId = this.worldIdOf(world);
     const biome = detectWorldBiome(world);
     const layout: TownLayout = { worldId, biome, chunks: new Map(), cities: new Map(), places: new Map() };
-    const kit = worldKitOf(world);
+    const kit = plannedKitOf(world);
     const districts = mapDistrictChunks(world);
     const towns = new Set([...districts.values()].map((d) => `${d.cx}:${d.cy}`));
     for (const [distId, coord] of districts) {
@@ -720,7 +731,7 @@ export class WorldMapChunkDb {
       const chunk = kit
         ? buildKitDistrictChunk(world, worldId, kit, distId, coord.cx, coord.cy, inDistrict)
         : buildCityDistrictChunk(world, worldId, biome, distId, coord.cx, coord.cy, inDistrict, (x, y) => towns.has(`${x}:${y}`));
-      layout.chunks.set(chunk.key, addSunken(addMoorings(chunk)));
+      layout.chunks.set(chunk.key, addSunken(addMoorings(builtFrom(world, chunk))));
       for (const plot of chunk.plots) {
         layout.places.set(plot.placeId, {
           cx: chunk.cx,
@@ -758,7 +769,12 @@ export class WorldMapChunkDb {
     if (hit) return hit;
 
     const generated = addSunken(
-      addMoorings(buildOuterFrontierChunk(world, worldId, biome, cx, cy, (x, y) => !!chunks.get(chunkKey(worldId, x, y))?.curated, cities)),
+      addMoorings(
+        builtFrom(
+          world,
+          buildOuterFrontierChunk(world, worldId, biome, cx, cy, (x, y) => !!chunks.get(chunkKey(worldId, x, y))?.curated, cities),
+        ),
+      ),
     );
     chunks.set(key, generated);
     return generated;

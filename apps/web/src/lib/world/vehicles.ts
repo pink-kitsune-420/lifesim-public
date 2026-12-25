@@ -1,3 +1,4 @@
+import type { WorldKitId } from '@lifesim/bundled';
 import type { Game } from '@lifesim/engine';
 import { buildBoat, THWART } from './boat-parts';
 import type { GoingBy } from './in-water';
@@ -5,6 +6,8 @@ import { box, buildProp, DEFAULT_PROP_COLORS, type PropKind, type PropPart } fro
 
 /** How a travel mode from the game handles on the street. */
 export interface RideSpec {
+  /** What the world it is from is built from. */
+  kit?: WorldKitId;
   mode: string;
   label: string;
   /** What it looks like; null when there is nothing but the animal. */
@@ -143,7 +146,7 @@ export const CART_RIDE: RideSpec = {
 export function rideLook(spec: RideSpec): PropPart[] {
   if (spec.by === 'boat') return buildBoat(spec.mode === 'sail' ? 'sail' : 'rowboat', spec.w, spec.d, undefined, false);
   if (!spec.prop) return [];
-  const parts = buildProp(spec.prop, spec.w, spec.d, { ...DEFAULT_PROP_COLORS, accent: '#d9803f' }, 7);
+  const parts = buildProp(spec.prop, spec.w, spec.d, { ...DEFAULT_PROP_COLORS, accent: '#d9803f', ...(spec.kit ? { kit: spec.kit } : {}) }, 7);
   if (spec.mode !== 'cart') return parts;
   // Unloaded, with a bench to sit on, and shafts that reach along the horse.
   const wood = '#6f4b30';

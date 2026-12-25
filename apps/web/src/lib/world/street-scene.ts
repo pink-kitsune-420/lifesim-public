@@ -18,6 +18,13 @@ interface BuiltChunk {
   signs: THREE.Mesh[];
 }
 
+/** Just clear of the board a building's name is written on, measured from the building. */
+export function signSpot(o: Pick<OutdoorObject, 'parts' | 'd'>, side: 1 | -1): { x: number; y: number; z: number } {
+  const board = o.parts.find((p) => p.y === 2.78);
+  if (!board) return { x: 0, y: 3.09, z: side * (o.d / 2 + 0.18) };
+  return { x: board.x, y: board.y + board.h / 2, z: board.z + side * (board.d / 2 + 0.02) };
+}
+
 function signMesh(o: OutdoorObject, chunk: OutdoorChunk): THREE.Mesh | null {
   if (!o.label || o.kind !== 'building' || typeof document === 'undefined') return null;
   const canvas = document.createElement('canvas');
@@ -36,8 +43,9 @@ function signMesh(o: OutdoorObject, chunk: OutdoorChunk): THREE.Mesh | null {
   const w = Math.min(o.w - 0.8, 5.6);
   const mesh = new THREE.Mesh(new THREE.PlaneGeometry(w, w * (52 / 512)), new THREE.MeshBasicMaterial({ map, transparent: true }));
   const door = chunk.doors.find((d) => d.placeId === o.placeId);
-  const side = door && door.z < o.z ? -1 : 1;
-  mesh.position.set(o.x, o.y + 3.09, o.z + side * (o.d / 2 + 0.18));
+  const side = door && door.z < o.z ? (-1 as const) : (1 as const);
+  const at = signSpot(o, side);
+  mesh.position.set(o.x + at.x, o.y + at.y, o.z + at.z);
   if (side < 0) mesh.rotation.y = Math.PI;
   return mesh;
 }

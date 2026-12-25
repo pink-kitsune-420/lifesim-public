@@ -395,18 +395,43 @@ const MEDIEVAL: Partial<Record<RoomTemplateKind, Look>> = {
   chapel: { ...MASONRY, wallHex: '#cfc9bb', trimHex: '#a09786' },
 };
 
+/** Pale panels, dark trim and a hard floor. */
+const PANELS: Look = {
+  wallHex: '#c6d0d9',
+  trimHex: '#46566b',
+  ceilingHex: '#8794a2',
+  floorHex: '#818d99',
+  floorAccentHex: '#6a7784',
+  floor: 'tiles',
+};
+const SCI_FI: Partial<Record<RoomTemplateKind, Look>> = {
+  living: { ...PANELS, rugHex: '#3f6f80' },
+  bedroom: { ...PANELS, wallHex: '#cdc9d8', rugHex: '#6a5f8c' },
+  cafe: { ...PANELS, wallHex: '#5b6680', trimHex: '#2c3446', floorHex: '#59636f', floorAccentHex: '#4a535f' },
+  bar: { ...PANELS, wallHex: '#4a5068', trimHex: '#262b3a', floorHex: '#4b5360', floorAccentHex: '#3d4450' },
+  study: { ...PANELS, wallHex: '#b9c3cf', rugHex: '#4c5f86' },
+  library: { ...PANELS, wallHex: '#b9c3cf', rugHex: '#4c5f86' },
+  gym: { ...PANELS, floor: 'rubber' },
+  dojo: { ...PANELS, floor: 'mats' },
+};
+const KIT_LOOKS: Record<WorldKitId, { rooms: Partial<Record<RoomTemplateKind, Look>>; usual: Look }> = {
+  medieval: { rooms: MEDIEVAL, usual: COTTAGE },
+  'sci-fi': { rooms: SCI_FI, usual: PANELS },
+};
+
 /** The colours and surfaces of a kind of room, as the world it is in would build it. */
 export function roomTheme(kind: RoomTemplateKind, kit?: WorldKitId | null): RoomThemePalette {
   const usual = ROOM_THEME_PRESETS[kind];
-  if (kit !== 'medieval' || usual.isOutdoor || usual.bare) return usual;
-  let made = medieval.get(kind);
+  if (!kit || usual.isOutdoor || usual.bare) return usual;
+  const key = `${kit}:${kind}`;
+  let made = kitRooms.get(key);
   if (!made) {
     const { rugHex: _rug, ...rest } = usual;
-    medieval.set(kind, (made = { ...rest, ...(MEDIEVAL[kind] ?? COTTAGE) }));
+    kitRooms.set(key, (made = { ...rest, ...(KIT_LOOKS[kit].rooms[kind] ?? KIT_LOOKS[kit].usual) }));
   }
   return made;
 }
-const medieval = new Map<RoomTemplateKind, RoomThemePalette>();
+const kitRooms = new Map<string, RoomThemePalette>();
 
 export function resolveRoomThemePalette(place: Place | undefined, room: RoomDef, kit?: WorldKitId | null): RoomThemePalette {
   return { ...roomTheme(resolveRoomTemplateKind(place, room), kit) };

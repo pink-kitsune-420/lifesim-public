@@ -7,9 +7,9 @@ export const isSetting = (m: ModDefinition): boolean => (m.tags ?? []).includes(
 /** The setting mods among `mods`, in their order. */
 export const settingsIn = (mods: ModDefinition[]): ModDefinition[] => mods.filter(isSetting);
 
-/** Tags to filter settings by (everything but 'setting' itself), sorted. */
+/** Tags to filter settings by (what they are like, not that they are settings or came in a pack), sorted. */
 export const settingTags = (mods: ModDefinition[]): string[] =>
-  [...new Set(settingsIn(mods).flatMap((m) => (m.tags ?? []).filter((t) => t !== 'setting')))].sort();
+  [...new Set(settingsIn(mods).flatMap((m) => (m.tags ?? []).filter((t) => t !== 'setting' && t !== 'pack')))].sort();
 
 /**
  * The enabled mod list with `settingId` on, and every other setting and whatever it can't be used with off. Other

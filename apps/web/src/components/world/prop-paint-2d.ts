@@ -648,7 +648,7 @@ export function paintRoomShell(
       g.addColorStop(1, sky.horizon);
       ctx.fillStyle = g;
       ctx.fillRect(gx, gy, gw, gh);
-      if (plan.kit) {
+      if (plan.kit === 'medieval') {
         ctx.fillStyle = 'rgba(96, 124, 104, 0.55)';
         ctx.beginPath();
         ctx.moveTo(gx, gy + gh);
@@ -660,7 +660,7 @@ export function paintRoomShell(
         for (const k of [0.27, 0.73]) ctx.fillRect(gx + gw * k - 1, gy, 2, gh);
         for (const k of [0.25, 0.73]) ctx.fillRect(gx, gy + gh * k - 1, gw, 2);
       } else ctx.fillStyle = 'rgba(70, 82, 110, 0.35)';
-      for (const [f, w, h] of plan.kit
+      for (const [f, w, h] of plan.kit === 'medieval'
         ? []
         : ([
             [0.02, 0.2, 0.3],

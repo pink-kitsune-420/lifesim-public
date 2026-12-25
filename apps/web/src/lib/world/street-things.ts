@@ -8,6 +8,7 @@ import {
   rideReason,
   vehicleDefs,
   vehiclesOf,
+  worldKitOf,
   animalsOf,
   type Animal,
   type OwnedVehicle,
@@ -51,7 +52,8 @@ const colours = (uid: string) => ({ ...DEFAULT_PROP_COLORS, accent: PAINTS[hashT
 export function rideSpecOf(game: Game, v: OwnedVehicle): RideSpec | null {
   const def = vehicleDefs(game).get(v.kind);
   const spec = def && RIDES[def.mode];
-  return spec ? { ...spec, label: def.label } : null;
+  const kit = worldKitOf(game.world)?.id;
+  return spec ? { ...spec, label: def.label, ...(kit ? { kit } : {}) } : null;
 }
 
 const animalsOn = (game: Game) => !!game.content.customRegistry('animal-kinds');
@@ -152,7 +154,11 @@ export function parkedVehicles(game: Game, open: OpenWorld): LooseThing[] {
       w: spec.w,
       d: spec.d,
       h: spec.by ? 0.5 : spec.mode === 'car' ? 1.5 : 1.1,
-      parts: spec.by ? boatLook(spec, colours(v.uid).accent) : spec.prop ? buildProp(spec.prop, spec.w, spec.d, colours(v.uid), 7) : [],
+      parts: spec.by
+        ? boatLook(spec, colours(v.uid).accent)
+        : spec.prop
+          ? buildProp(spec.prop, spec.w, spec.d, { ...colours(v.uid), ...(spec.kit ? { kit: spec.kit } : {}) }, 7)
+          : [],
       spec,
     });
   });

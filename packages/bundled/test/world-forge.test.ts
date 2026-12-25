@@ -15,7 +15,10 @@ import {
   fetchAvailableModels,
   loreCodexOf,
   isSetting,
+  modsForSetting,
   packToMod,
+  worldKitOf,
+  worldMapChunkDb,
   publishGeneratedSite,
   publishSiteArticle,
   resolveDiegeticWebPage,
@@ -181,5 +184,32 @@ describe('AI Provider Presets, Procedural Web Generator, World Architect & Live 
     const cyber404 = await resolveDiegeticWebPage(cyber, 'dragon wizard');
     expect(cyber404.ok).toBe(false);
     expect(Game.replay(cyberContent, cyber.log).world).toEqual(cyber.world);
+  });
+
+  it('builds what it makes from the kit of its age, and leaves out what that age has not got', () => {
+    const start = (prompt: string) => {
+      const built = packToMod(draftWorldPackOffline(prompt).pack);
+      if (!built.ok) throw new Error(built.errors.join(' '));
+      const all = [...BUNDLED_MODS, built.mod];
+      const { content } = loadMods(all, modsForSetting(all, built.mod.id, DEFAULT_MODS, DEFAULT_MODS));
+      expect(content.problems.filter((p) => p.severity === 'error')).toEqual([]);
+      const scenario = content.scenarios.all().find((s) => s.id.startsWith(built.mod.id))!;
+      const g = Game.create(content, scenario.id, { seed: 4, player: { name: 'Vex', pronouns: 'they', age: 26 } });
+      g.advance(60);
+      expect(Game.replay(content, g.log).world).toEqual(g.world);
+      return { g, mods: content.mods.map((m) => m.id), tiles: worldMapChunkDb.curatedChunks(g.world) };
+    };
+    const future = start('Rainy cyberpunk neon port with credits');
+    expect(worldKitOf(future.g.world)?.id).toBe('sci-fi');
+    // The streets of a city, built differently.
+    expect(future.tiles.every((t) => t.kit === 'sci-fi' && t.roads.some((r) => r.road === 'avenue'))).toBe(true);
+    expect(future.mods).toContain('transport');
+    const old = start('A fantasy kingdom of dragons and guilds');
+    expect(worldKitOf(old.g.world)?.id).toBe('medieval');
+    expect(old.tiles.some((t) => t.landmarks.some((l) => l.kind === 'town-wall'))).toBe(true);
+    expect(old.mods).not.toContain('transport');
+    expect(old.mods).not.toContain('firearms');
+    const plain = start('A quiet modern town with a bakery');
+    expect(worldKitOf(plain.g.world)).toBeNull();
   });
 });

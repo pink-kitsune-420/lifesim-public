@@ -1,16 +1,42 @@
 import { describe, expect, it } from 'vitest';
-import { BUNDLED_MODS, DEFAULT_MODS, METRES_PER_UNIT, WORLD_CHUNK_SIZE, roadKind, roadWidth, roomsOfPlace, worldMapChunkDb } from '@lifesim/bundled';
+import {
+  BUNDLED_MODS,
+  DEFAULT_MODS,
+  draftWorldPackOffline,
+  METRES_PER_UNIT,
+  modsForSetting,
+  packToMod,
+  WORLD_CHUNK_SIZE,
+  roadKind,
+  roadWidth,
+  roomsOfPlace,
+  worldMapChunkDb,
+} from '@lifesim/bundled';
 import { Game, loadMods } from '@lifesim/engine';
 import { paintOrder } from '../src/components/world/prop-paint-2d';
 import { CHUNK_METRES, OpenWorld, buildOutdoorChunk, samplePath } from '../src/lib/world/open-world';
 import { DEFAULT_PROP_COLORS, buildProp } from '../src/lib/world/prop-parts';
 import { RIDES, availableRides, stepRide, tripOptions, type RideState } from '../src/lib/world/vehicles';
+import { signSpot } from '../src/lib/world/street-scene';
 import { WorldController, streetPosition } from '../src/lib/world/world-controller';
 import { WORLD_VIEW_MODES, worldViewCapabilities } from '../src/lib/world/world-view-mode';
 
 const { content } = loadMods(BUNDLED_MODS, DEFAULT_MODS);
 const newGame = (scenario = 'city.new-in-town') => Game.create(content, scenario, { seed: 1, player: { name: 'Alex', pronouns: 'they', age: 25 } });
-const games = content.scenarios.all().map((s) => [s.id, newGame(s.id)] as const);
+/** One made from a sentence, as World Forge makes them. */
+const forged = (prompt: string) => {
+  const pack = packToMod(draftWorldPackOffline(prompt).pack);
+  if (!pack.ok) throw new Error(pack.errors.join(' '));
+  const mods = [...BUNDLED_MODS, pack.mod];
+  const made = loadMods(mods, modsForSetting(mods, pack.mod.id, DEFAULT_MODS, DEFAULT_MODS)).content;
+  const id = made.scenarios.all().find((s) => s.id.startsWith(pack.mod.id))!.id;
+  return [prompt, Game.create(made, id, { seed: 1, player: { name: 'Alex', pronouns: 'they', age: 25 } })] as const;
+};
+const games = [
+  ...content.scenarios.all().map((s) => [s.id, newGame(s.id)] as const),
+  forged('Rainy cyberpunk neon port with credits'),
+  forged('A fantasy kingdom of dragons and guilds'),
+];
 
 describe('map districts', () => {
   it.each(games)('%s: buildings stand clear of roads and each other', (_id, game) => {
@@ -35,13 +61,61 @@ describe('map districts', () => {
   });
 });
 
+describe('a world of the future', () => {
+  const [, game] = games.at(-2)!;
+  const built = worldMapChunkDb.curatedChunks(game.world).map((c) => new OpenWorld(game.world).chunk(c.cx, c.cy));
+
+  it('has towers with their names on, and nothing with wheels', () => {
+    const buildings = built.flatMap((c) => c.objects.filter((o) => o.kind === 'building'));
+    expect(buildings.length).toBeGreaterThan(20);
+    // Every view writes the name on the board at this height.
+    for (const b of buildings.filter((o) => o.label))
+      expect(
+        b.parts.filter((p) => p.y === 2.78),
+        b.label,
+      ).toHaveLength(1);
+    expect(buildings.every((b) => b.parts.some((p) => p.glow))).toBe(true);
+    const cars = built.flatMap((c) => c.objects.filter((o) => o.kind === 'car'));
+    expect(cars.length).toBeGreaterThan(3);
+    // A gap underneath, and no round parts to roll on.
+    expect(cars.every((c) => c.parts.every((p) => p.s === 'box' && p.y > 0.1))).toBe(true);
+  });
+
+  it('writes the name in front of its board, whatever the building', () => {
+    for (const [name, g] of games)
+      for (const c of worldMapChunkDb.curatedChunks(g.world))
+        for (const o of new OpenWorld(g.world).chunk(c.cx, c.cy).objects.filter((q) => q.kind === 'building' && q.label)) {
+          const board = o.parts.find((p) => p.y === 2.78)!;
+          const side = board.z < 0 ? -1 : 1;
+          const at = signSpot(o, side);
+          // Nothing of the building between the name and whoever reads it.
+          const over = o.parts.filter(
+            (p) =>
+              p.s === 'box' && p !== board && at.y > p.y && at.y < p.y + p.h && Math.abs(p.x - at.x) < p.w / 2 && side * p.z + p.d / 2 > side * at.z,
+          );
+          expect(over.length, `${name}: ${o.label}`).toBe(0);
+        }
+  });
+
+  it('leaves the tops of things where they are, for what is put on them', () => {
+    for (const kind of ['stove', 'table', 'desk', 'side-table'] as const) {
+      const top = (kit?: 'sci-fi') => {
+        const parts = buildProp(kind, 1, 0.7, { ...DEFAULT_PROP_COLORS, ...(kit ? { kit } : {}) });
+        return parts.some((p) => Math.abs(p.y + p.h - { stove: 0.92, table: 0.755, desk: 0.75, 'side-table': 0.56 }[kind]) < 0.001);
+      };
+      expect(top(), kind).toBe(true);
+      expect(top('sci-fi'), kind).toBe(true);
+    }
+  });
+});
+
 describe('open world', () => {
   it.each(games)('%s: every venue door can be walked to from every other', (_id, game) => {
     const open = new OpenWorld(game.world);
     const doors = Object.values(game.world.places)
       .map((p) => open.doorOf(p.id))
       .filter((d) => !!d);
-    expect(doors.length).toBeGreaterThan(5);
+    expect(doors.length).toBeGreaterThan(4);
     // Flood outward from the first door on a coarse grid, across chunk borders.
     const STEP = 1;
     const key = (x: number, z: number) => `${Math.round(x / STEP)}:${Math.round(z / STEP)}`;
@@ -105,7 +179,7 @@ describe('going outside', () => {
   it.each(games)('%s: open-air places can be stood in', (_id, game) => {
     const openAir = Object.values(game.world.places).filter((p) => roomsOfPlace(p).length === 0);
     for (const place of openAir) {
-      const g = newGame(_id);
+      const g = Game.load(game.content, game.save()).game;
       g.world.characters[g.player.id]!.location = place.id;
       const ctrl = new WorldController(g);
       const zone = ctrl.getZone();

@@ -8,7 +8,7 @@ import { METRES_PER_UNIT } from './land';
 import { ROAD_KINDS, roadWidth, type RoadKindId } from './roads';
 import type { ChunkInfillBuilding, ChunkLandmark, ChunkRoadSegment } from './world-map-chunks';
 
-export type WorldKitId = 'medieval';
+export type WorldKitId = 'medieval' | 'sci-fi';
 
 /** A line houses stand along: their fronts are at `base`, between the `spans`. */
 export interface BuildingRow {
@@ -40,11 +40,14 @@ export interface DistrictPlan {
 export interface WorldKit {
   id: WorldKitId;
   label: string;
+  /** Cars on the roads. */
+  traffic: boolean;
+}
+/** One that lays its towns out by plans of its own, instead of the usual grid of a city. */
+export interface PlannedKit extends WorldKit {
   /** What leads from town to town. */
   countryRoad: RoadKindId;
   roadName: string;
-  /** Cars on the roads. */
-  traffic: boolean;
   plans: Record<string, DistrictPlan>;
   /** Plan for districts that don't name one. */
   usual: string;
@@ -314,7 +317,7 @@ const village = (): DistrictPlan => ({
   house: { w: [25, 32], h: [18, 22], floors: [1, 1], gap: [12, 30], setback: 11 },
 });
 
-const MEDIEVAL: WorldKit = {
+const MEDIEVAL: PlannedKit = {
   id: 'medieval',
   label: 'Medieval',
   countryRoad: 'dirt-road',
@@ -323,7 +326,11 @@ const MEDIEVAL: WorldKit = {
   plans: { 'walled-town': walledTown(), castle: castle(), village: village() },
   usual: 'village',
 };
-export const WORLD_KITS: Record<WorldKitId, WorldKit> = { medieval: MEDIEVAL };
+/** A city as it might be later: the same grid of streets, with everything on it built differently. */
+const SCI_FI: WorldKit = { id: 'sci-fi', label: 'Science fiction', traffic: true };
+export const WORLD_KITS: Record<WorldKitId, WorldKit> = { medieval: MEDIEVAL, 'sci-fi': SCI_FI };
+
+export const isPlanned = (kit: WorldKit | null | undefined): kit is PlannedKit => !!kit && 'plans' in kit;
 
 /** The kit a world is built from, or null for a modern one. */
 export const worldKitOf = (world: World): WorldKit | null => WORLD_KITS[world.flags.worldKit as WorldKitId] ?? null;

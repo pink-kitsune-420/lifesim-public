@@ -1,4 +1,4 @@
-import { signalPosts, trafficOf, type Light, type Traffic } from '@lifesim/bundled';
+import { signalPosts, trafficOf, worldKitOf, type Light, type Traffic } from '@lifesim/bundled';
 import type { Game } from '@lifesim/engine';
 import type { OpenWorld } from './open-world';
 import { DEFAULT_PROP_COLORS, box, buildProp, cyl, type PropPart } from './prop-parts';
@@ -47,16 +47,17 @@ function lightParts(light: Light): PropPart[] {
 /** The cars and traffic lights around a point. */
 export function streetMovers(game: Game, open: OpenWorld, x: number, z: number): StreetMover[] {
   const traffic = trafficOf(game.world);
+  const kit = worldKitOf(game.world)?.id;
   const out: StreetMover[] = [];
   for (const c of traffic.cars) {
     if (Math.abs(c.x - x) > SEEN || Math.abs(c.z - z) > SEEN) continue;
-    const model = `car:${c.look % CAR_COLORS.length}:${Math.floor(c.look / 10) % 9}`;
+    const model = `car:${kit ?? ''}${c.look % CAR_COLORS.length}:${Math.floor(c.look / 10) % 9}`;
     const parts = modelOf(model, () =>
       buildProp(
         'car',
         c.w,
         c.d,
-        { ...DEFAULT_PROP_COLORS, accent: CAR_COLORS[c.look % CAR_COLORS.length]! },
+        { ...DEFAULT_PROP_COLORS, accent: CAR_COLORS[c.look % CAR_COLORS.length]!, ...(kit ? { kit } : {}) },
         1 + (Math.floor(c.look / 10) % 9) * 7919,
       ),
     );

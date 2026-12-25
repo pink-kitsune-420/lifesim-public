@@ -35,6 +35,10 @@ Each mod also carries its own semver in its definition; breaking data changes sh
   vented (**R** lets the heat out sooner). They burn instead of piercing, so the wounds don’t bleed; mirrorweave stops most of a
   bolt, a ballistic vest little. Power cells can be charged at home. Worlds of the future made in World Forge get a test range of
   their own. **Blasters** in World options brings them to any world that has a range, or takes them away.
+- **Cities of the future.** Worlds that World Forge makes from a science-fiction idea are built like one: dark towers with lit
+  edges and hanging signs, hover cars, wet black streets, metal and moulded white indoors, in every view. Fantasy ideas get the
+  walled town, village and clothes of Aldermere, and no engines or guns. A pack picks its look with `worldKit` and can leave
+  modules out with `conflicts`.
 - **Farms and gardens.** Dig, sow, water, weed and harvest beds at your cottage, on the farm at Withybrook and in the
   allotments at Riverside Park. Rain waters them and neglect shows; how well you kept a bed decides how much it gives. Wide
   fields of corn turn from ploughed earth to green, gold and stubble through the year, and you can help bring in the harvest.
@@ -252,6 +256,8 @@ Each mod also carries its own semver in its definition; breaking data changes sh
 - A world made in World Forge can be started again. It stopped with an error before the first day.
 - Worlds made in World Forge have a card of their own on the title screen and no longer bring Linden City along. A pack says it is
   a world with `"world": true`.
+- Names on shop signs in 3D stand in front of the board instead of half inside it.
+- The top bar no longer runs together on narrower windows: Multiplayer moves into the view menu.
 - Rifles and shotguns are held level in 3D, with the front hand under the barrel.
 - Modules added to the game and on by default now reach browsers that had chosen their modules before.
 - **Prepare pictures of every place** draws every place as it looks now before going on to other times and weathers.
