@@ -1,3 +1,4 @@
+import { castsShadow } from '../../lib/world/distant-figure';
 import * as THREE from 'three';
 import type { ArtStylePreset, MakeupConfig, RigPalette, SkeletonPose } from '@lifesim/bundled';
 import {
@@ -180,6 +181,38 @@ export function disposeFloorStage(
   });
 }
 
+/** Half the width of the lit square around a character, in metres: small, so a nose still has a shadow. */
+const SHADOW_REACH = 1.2;
+const SHADOW_CENTRE = 0.95;
+
+/** Points the key light's shadow at one standing character, without changing where the light comes from. */
+function aimSelfShadows(renderer: THREE.WebGLRenderer, key: THREE.DirectionalLight, on: boolean) {
+  renderer.shadowMap.enabled = on;
+  renderer.shadowMap.type = THREE.PCFShadowMap;
+  key.castShadow = on;
+  key.target.position.set(0, on ? SHADOW_CENTRE : 0, 0);
+  key.target.updateMatrixWorld();
+  if (!on) return;
+  key.position.y += SHADOW_CENTRE;
+  key.shadow.mapSize.set(2048, 2048);
+  key.shadow.bias = -0.0004;
+  key.shadow.normalBias = 0.004;
+  key.shadow.radius = 3;
+  const cam = key.shadow.camera;
+  cam.left = cam.bottom = -SHADOW_REACH;
+  cam.right = cam.top = SHADOW_REACH;
+  cam.near = 0.5;
+  cam.far = 7;
+  cam.updateProjectionMatrix();
+}
+
+/** Everything solid on a character blocks the key light and shows what others block. Only seen with `selfShadows`. */
+export function shadeCharacter(root: THREE.Object3D) {
+  root.traverse((o) => {
+    if (o instanceof THREE.Mesh) o.castShadow = o.receiveShadow = castsShadow(o);
+  });
+}
+
 export function applyStudioLightingPreset(
   targets: {
     renderer: THREE.WebGLRenderer | null;
@@ -194,6 +227,8 @@ export function applyStudioLightingPreset(
   if (!targets.renderer || !targets.scene) return;
   const preset = resolveStudioLighting(render);
   targets.renderer.toneMappingExposure = characterExposure(preset.exposure);
+  // A material's own envMapIntensity does nothing to the scene's environment, so the style's share is set here.
+  targets.scene.environmentIntensity = preset.selfShadows ? preset.envIntensity : 1;
   if (targets.hemiLight) {
     targets.hemiLight.color.set(preset.hemiSky);
     targets.hemiLight.groundColor.set(preset.hemiGround);
@@ -203,6 +238,7 @@ export function applyStudioLightingPreset(
     targets.keyLight.color.set(preset.keyColor);
     targets.keyLight.intensity = preset.keyIntensity;
     targets.keyLight.position.set(...preset.keyPos);
+    aimSelfShadows(targets.renderer, targets.keyLight, preset.selfShadows);
   }
   if (targets.rimLight) {
     targets.rimLight.color.set(preset.rimColor);
@@ -542,6 +578,7 @@ export function createStageRigController(deps: StageRigControllerDeps) {
     builtCustomSignature = customSig(pal);
     builtArtKey = artKeyOf(currentArt);
     builtImport = deps.getImportedBuffer();
+    shadeCharacter(nextRig.root);
     activeScene.add(nextRig.root);
     if (oldRig) {
       activeScene.remove(oldRig.root);

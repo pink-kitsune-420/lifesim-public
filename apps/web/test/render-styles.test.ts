@@ -130,7 +130,7 @@ describe('unified RenderStyle profile registry (Phase 6)', () => {
     expect(styledProportions(pal, illProfile)).toBe(pal);
   });
 
-  it('keeps Editorial Realism height, palette, lighting, shading, and line art unchanged', () => {
+  it('keeps Editorial Realism its own height and palette, lit so its shadows show, with no drawn shading or lines', () => {
     const edPreset = resolveArtStyle(renderStyleToArtSetting('editorial-realism'));
     const edProfile = resolveStyleProfile(edPreset.render);
     expect(edProfile.bodyShapeAmount).toBe(0);
@@ -140,9 +140,9 @@ describe('unified RenderStyle profile registry (Phase 6)', () => {
     expect(designedShadingAmount(edProfile)).toBe(0);
     expect(lineArtAmount(edProfile)).toBe(0);
     const lighting = resolveStudioLighting(edPreset.render);
-    expect(lighting.exposure).toBe(0.72);
+    expect(lighting.keyIntensity).toBeGreaterThan(lighting.hemiIntensity * 8);
     expect(lighting.backdrop).toBe('#0f1218');
-    expect(lighting.envIntensity).toBe(0.38);
+    expect(lighting.envIntensity).toBeLessThan(0.3);
 
     const pal = { headScale: 1, legLenScale: 1 };
     expect(styledProportions(pal, edProfile)).toBe(pal);

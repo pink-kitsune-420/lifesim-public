@@ -318,7 +318,8 @@ function attachUniversalSkinShader(
     shader.uniforms.uRealism = { value: realism };
     shader.uniforms.uPoreStrength = { value: poreStrength };
     shader.uniforms.uSkinBaseLum = { value: baseLum };
-    shader.uniforms.uRimStrength = { value: rimStrength };
+    // A drawn edge light ignores the shadows, so real skin leaves nearly all of it to the rim lamp.
+    shader.uniforms.uRimStrength = { value: rimStrength * (realism > 0.5 ? 0.25 : 1) };
     shader.uniforms.uFlushStrength = perfusionUniforms.uFlushStrength;
     shader.uniforms.uFlushColor = perfusionUniforms.uFlushColor;
     shader.uniforms.uPulseMod = perfusionUniforms.uPulseMod;
@@ -1200,7 +1201,9 @@ function attachUniversalSkinShader(
             vec3 darkHalf = normalize(darkKeyDir + vDir);
             float darkSpec = pow(max(dot(nView, darkHalf), 0.0), 14.0);
             vec3 darkLift = vec3(0.46, 0.34, 0.24) * (darkKey * 0.24 + darkSpec * 0.42 + wrapRim * 0.26) * darkSkin * rimMask;
-            gl_FragColor.rgb += darkLift;
+            // Only the skin itself: brows, moles and tattoos on it stay as dark as they are.
+            float ownTone = dot(diffuseColor.rgb, vec3(0.299, 0.587, 0.114)) / max(uSkinBaseLum, 0.01);
+            gl_FragColor.rgb += darkLift * mix(1.0, smoothstep(0.35, 0.8, ownTone), uRealism);
           }
           #endif
           // Flush concentrates where tension and contact are high (blood pushed to the edges of a press or a stretch).
@@ -1569,6 +1572,7 @@ export function paintUniversalEyeCanvas(
   const arch = resolveEffectiveFaceArchetype(faceArchetype, profile);
   const isCel = profile.theme === 'soft-anime-cel' || profile.theme === 'semi-realistic-anime' || arch === 'soft-moe' || arch === 'classic-90s';
   const isPainterly = profile.theme === 'painterly-cozy';
+  const realEye = arch === 'realistic';
 
   // 1. Creamy off-white sclera (or dark/iridescent sclera for genetic/chimera variants) + peripheral warmth
   const darkSclera = eyePattern === 'camera' || eyePattern === 'dark-sclera' || eyePattern === 'faceted-insect';
@@ -1606,7 +1610,10 @@ export function paintUniversalEyeCanvas(
     irisR *
     (shape === 'wide' ? 0.64 : shape === 'oval' ? 1.18 : shape === 'round' ? 1 : arch === 'classic-90s' ? 1.12 : arch === 'soft-moe' ? 1.05 : 1);
   const pupilR =
-    irisR * lerp(0.34, 0.42, profile.stylization) * (arch === 'sharp-cool' ? 0.88 : arch === 'soft-moe' ? 1.06 : 1.0) * clamp(pupilScale, 0.85, 1.24);
+    irisR *
+    (realEye ? 0.42 : lerp(0.34, 0.42, profile.stylization)) *
+    (arch === 'sharp-cool' ? 0.88 : arch === 'soft-moe' ? 1.06 : 1.0) *
+    clamp(pupilScale, 0.85, 1.24);
 
   // 2. Layered Iris
   ctx.save();
@@ -1751,21 +1758,24 @@ export function paintUniversalEyeCanvas(
     ctx.restore();
   }
   // Upper eyelid shadow arc
-  const lidAO = ctx.createLinearGradient(0, cy - maxR * 0.55, 0, cy + maxR * 0.1);
-  lidAO.addColorStop(0, isCel ? 'rgba(22, 16, 28, 0.50)' : 'rgba(22, 15, 20, 0.36)');
-  lidAO.addColorStop(0.45, 'rgba(24, 18, 24, 0.14)');
+  // A real lid stands well clear of the eye and shades the top third of it.
+  const lidAO = ctx.createLinearGradient(0, cy - maxR * (realEye ? 0.42 : 0.55), 0, cy + maxR * 0.1);
+  lidAO.addColorStop(0, isCel ? 'rgba(22, 16, 28, 0.50)' : realEye ? 'rgba(20, 12, 14, 0.78)' : 'rgba(22, 15, 20, 0.36)');
+  lidAO.addColorStop(0.45, realEye ? 'rgba(22, 14, 18, 0.34)' : 'rgba(24, 18, 24, 0.14)');
   lidAO.addColorStop(1, 'rgba(24, 18, 24, 0)');
   ctx.fillStyle = lidAO;
   ctx.fillRect(0, 0, S, S);
 
   // Archetype-specific anime catchlights
-  const catchAlpha = arch === 'soft-moe' || arch === 'classic-90s' ? 0.94 : isCel ? 0.84 : isPainterly ? 0.52 : 0.34;
+  const catchAlpha = arch === 'soft-moe' || arch === 'classic-90s' ? 0.94 : isCel ? 0.84 : isPainterly ? 0.52 : realEye ? 0.9 : 0.34;
   ctx.fillStyle = `rgba(255, 253, 250, ${catchAlpha})`;
   ctx.beginPath();
   if (arch === 'classic-90s') {
     ctx.ellipse(cx - irisRx * 0.32, cy - irisRy * 0.36, irisRx * 0.24, irisRy * 0.13, -0.15, 0, Math.PI * 2);
   } else if (arch === 'sharp-cool') {
     ctx.ellipse(cx - irisRx * 0.34, cy - irisRy * 0.32, irisRx * 0.16, irisRy * 0.08, -0.6, 0, Math.PI * 2);
+  } else if (realEye) {
+    ctx.ellipse(cx - irisRx * 0.26, cy - irisRy * 0.26, irisRx * 0.13, irisRy * 0.16, -0.2, 0, Math.PI * 2);
   } else {
     ctx.ellipse(cx - irisRx * 0.34, cy - irisRy * 0.34, irisRx * (isCel ? 0.21 : 0.11), irisRy * (isCel ? 0.17 : 0.08), -0.35, 0, Math.PI * 2);
   }

@@ -3,7 +3,7 @@ import type { Mesh } from 'three';
 import { resolveArtStyle, rigPaletteFromVisualSpec, type RigPalette } from '@lifesim/bundled';
 import { buildProceduralAnimeRig } from '../src/lib/rig3d';
 import { muzzleSpecOf } from '../src/lib/rig2d/animal-face-2d';
-import { resolveStyleProfile } from '../src/lib/rig3d/style-profile';
+import { resolveEffectiveFaceArchetype, resolveStudioLighting, resolveStyleProfile } from '../src/lib/rig3d/style-profile';
 import { resolveMorphWeights } from '../src/lib/rig3d/universal-human-data';
 
 const pal: RigPalette = {
@@ -107,5 +107,18 @@ describe('animal heads', () => {
     expect(none.ears).toBe(true);
     expect(none.drawn).toBeUndefined();
     expect(half.drawn).toBeLessThan(full.drawn!);
+  });
+
+  it('the realistic style never wears an anime face, whatever the character was given', () => {
+    const real = resolveStyleProfile(resolveArtStyle('editorial-realism').render);
+    const anime = resolveStyleProfile(resolveArtStyle('semi-realistic-anime').render);
+    for (const given of ['soft-moe', 'modern-anime', undefined]) expect(resolveEffectiveFaceArchetype(given, real)).toBe('realistic');
+    expect(resolveEffectiveFaceArchetype('soft-moe', anime)).toBe('soft-moe');
+  });
+
+  it('only styles without drawn shading cast real shadows on the body', () => {
+    const shadows = (id: string) => resolveStudioLighting(resolveArtStyle(id).render).selfShadows;
+    expect(shadows('editorial-realism')).toBe(true);
+    for (const id of ['semi-realistic-anime', 'soft-anime-cel', 'painterly-cozy', 'semi-realistic-illustrated']) expect(shadows(id), id).toBe(false);
   });
 });

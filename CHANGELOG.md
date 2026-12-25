@@ -24,6 +24,9 @@ Each mod also carries its own semver in its definition; breaking data changes sh
   teeth. Animal faces have a proper muzzle line instead of human lips, a pale muzzle on
   narrower cheeks, and no trace of human ears. A **Snout** slider in the character editor runs from the full snout to a human nose
   and mouth that keep the fur and ears.
+- **A realistic style that looks real.** In the Studio, hair, noses and chins now throw shadows, under light that no longer washes them
+  out. Skin has blood under it, brows are made of single hairs, and eyes sit in the shade of their lids with a glint in them. The
+  realistic style also stops giving people anime faces, which it did to most of them.
 - **Changed bodies.** Second Skin, a clinic on Farlight Station, fits built arms and legs in matt black, chrome or pale shell, and
   grows ears and tails, gills and wings that work. A built limb replaces one lost in a fight, and the hand or foot counts again.
   Everything can be put back. Characters with an android's body run on a **Charge** instead of Food, and plug in at home, a café or

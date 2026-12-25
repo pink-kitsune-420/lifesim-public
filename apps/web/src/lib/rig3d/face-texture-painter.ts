@@ -1,3 +1,4 @@
+import { masculineOf } from '../rig2d/anime-face-painters';
 import * as THREE from 'three';
 import {
   effectiveHairDensity,
@@ -253,6 +254,66 @@ function drawSoftOval(
   ctx.restore();
 }
 
+/** Whether this is bare human skin in a style with no drawing in it. */
+function isRealSkin(opts: FacePaintOptions, profile?: RigStyleProfile): boolean {
+  if (opts.paintedFace || !profile || opts.render.cel || (profile.painterlyStrength ?? 0) > 0.2) return false;
+  if (resolveEffectiveFaceArchetype(opts.pal.faceArchetype, profile) !== 'realistic') return false;
+  return mouthTreatmentOf(opts.pal, resolveBodyPlanDescriptor(opts.pal).headMorph) === 'human';
+}
+
+/** The same scatter every time, so a face doesn't change between paintings. */
+function scatter(seed: number): () => number {
+  let a = seed >>> 0;
+  return () => {
+    a = (a + 0x6d2b79f5) >>> 0;
+    let t = Math.imul(a ^ (a >>> 15), a | 1);
+    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+/**
+ * What stops skin looking like plastic: blood close under the cheeks, nose, chin and ears, a yellower forehead, thin
+ * bluish skin below the eyes, a cooler jaw where a beard would grow, and uneven patches over all of it.
+ */
+function paintRealSkinTones(
+  ctx: CanvasRenderingContext2D,
+  ramps: CharacterRamps,
+  at: Record<'lEye' | 'rEye' | 'lCheek' | 'rCheek' | 'nose' | 'mouth' | 'chin' | 'forehead', [number, number]>,
+  beard: number,
+) {
+  const soft = (x: number, y: number, rx: number, ry: number, col: string, a: number) => drawSoftOval(ctx, x, y, rx, ry, col, a, col + '00');
+  const blood = mixHex(ramps.skin.base, '#b8322f', 0.42);
+  const golden = mixHex(ramps.skin.base, '#d9a24e', 0.35);
+  const thin = mixHex(ramps.skin.base, '#6a4a70', 0.4);
+  const next = scatter(7);
+  for (const [cheek, side] of [
+    [at.lCheek, 1],
+    [at.rCheek, -1],
+  ] as const) {
+    soft(cheek[0] - side * 16, cheek[1] + 12, 74, 44, blood, 0.24);
+    soft(cheek[0] - side * 34, cheek[1] + 12, 40, 26, blood, 0.1);
+  }
+  soft(at.nose[0], at.nose[1], 62, 30, blood, 0.24);
+  soft(at.chin[0], at.chin[1] - 14, 34, 14, blood, 0.2);
+  soft(at.forehead[0], at.forehead[1] + 10, 130, 34, golden, 0.26);
+  for (const eye of [at.lEye, at.rEye]) {
+    soft(eye[0], eye[1] + 14, 30, 9, thin, 0.34);
+    soft(eye[0], eye[1] - 9, 32, 9, mixHex(blood, thin, 0.4), 0.3);
+  }
+  if (beard > 0) {
+    const cool = mixHex(ramps.skin.base, '#4c5866', 0.5);
+    soft(at.mouth[0], at.mouth[1] + 22, 100, 34, cool, 0.3 * beard);
+    soft(at.mouth[0], at.mouth[1] - 16, 46, 9, cool, 0.3 * beard);
+  }
+  const [cx, top, bottom] = [at.nose[0], at.forehead[1] - 30, at.chin[1] + 20];
+  for (let i = 0; i < 520; i++) {
+    const r = 3 + next() ** 2 * 15;
+    const col = [blood, golden, ramps.skin.highlight, ramps.skin.midShade][i % 4]!;
+    soft(cx + (next() - 0.5) * 440, top + next() * (bottom - top), r * 1.5, r, col, 0.05 + next() * 0.08);
+  }
+}
+
 /**
  * Paint a unified 1024x1024 sRGB skin atlas using exact landmark UV coordinates and full character context:
  * - Subtle anatomical planes (orbital recess, brow ridge, alar crease, nostril depth, philtrum, chin shadow)
@@ -267,12 +328,16 @@ export function paintUniversalHumanSkinCanvas(
 ): HTMLCanvasElement {
   const W = 1024;
   const H = 1024;
-  canvas.width = W;
-  canvas.height = H;
+  const { pal, ramps, render: R, exprOverride } = opts;
+  // Realistic skin is painted at twice the size: single brow hairs are thinner than a pixel otherwise.
+  const real = isRealSkin(opts, profile);
+  const fine = real ? 2 : 1;
+  canvas.width = W * fine;
+  canvas.height = H * fine;
   const ctx = canvas.getContext('2d');
   if (!ctx) return canvas;
+  ctx.scale(fine, fine);
 
-  const { pal, ramps, render: R, exprOverride } = opts;
   const phys = pal.physique ?? resolvePhysique({ spec: {}, age: pal.age ?? 26 });
   const expr = exprOverride ?? pal.expression ?? 'calm';
   const makeup = resolveMakeupConfig(pal, ramps);
@@ -449,6 +514,15 @@ export function paintUniversalHumanSkinCanvas(
   if (!opts.paintedFace) {
     drawSoftOval(ctx, W * 0.21, lEye[1] + 14, 24, 30, ramps.skin.blush, 0.18 + flushPct * 0.12);
     drawSoftOval(ctx, W * 0.79, rEye[1] + 14, 24, 30, ramps.skin.blush, 0.18 + flushPct * 0.12);
+  }
+
+  if (real) {
+    paintRealSkinTones(
+      ctx,
+      ramps,
+      { lEye, rEye, lCheek, rCheek, nose: noseTip, mouth: mouthC, chin: chinTip, forehead },
+      age >= 18 ? masculineOf(pal) : 0,
+    );
   }
 
   // Subtle cooler jaw & under-chin contour
@@ -645,7 +719,38 @@ export function paintUniversalHumanSkinCanvas(
     ctx.save();
     ctx.strokeStyle = browBase;
     ctx.lineCap = 'round';
-    if (isCleanAnime) {
+    if (real) {
+      // Hundreds of fine hairs over a faint shadow. They stand up by the nose, then lie over towards the temple, with
+      // the top row combed down and the bottom row up so they meet along the middle.
+      const next = scatter(side > 0 ? 11 : 29);
+      const along = (t: number): [number, number] => {
+        const mt = 1 - t;
+        return [mt * mt * pIn[0] + 2 * mt * t * pArch[0] + t * t * pOut[0], mt * mt * pIn[1] + 2 * mt * t * (pArch[1] + 2) + t * t * pOut[1] + 2];
+      };
+      const half = (t: number) => 5.4 * thick * Math.min(1, 0.55 + t * 2.4) * (1 - 0.72 * Math.max(0, (t - 0.35) / 0.65) ** 1.4);
+      for (let i = 0; i <= 14; i++) {
+        const t = i / 14;
+        const [x, y] = along(t);
+        drawSoftOval(ctx, x, y, 11, half(t) * 1.25, browBase, browFade * 0.13, browBase + '00');
+      }
+      for (let i = 0; i < 330; i++) {
+        const t = Math.min(1, next() ** 0.9);
+        const [x, y] = along(t);
+        const v = next() * 2 - 1;
+        const lie = Math.min(1, t * 2.6);
+        const len = (5 + 6 * lie) * (0.7 + next() * 0.5);
+        const lean = (1 - lie) * -5.5 + lie * v * 1.6 + (next() - 0.5) * 1.6;
+        const x0 = x + (next() - 0.5) * 3;
+        const y0 = y - v * half(t) * (0.75 + next() * 0.3);
+        ctx.strokeStyle = mixHex(browBase, i % 3 ? browDark : ramps.hair.base, next() * 0.7);
+        ctx.globalAlpha = browFade * (0.35 + next() * 0.4) * (t < 0.1 ? 0.45 + t * 5.5 : 1);
+        ctx.lineWidth = 0.55 + next() * 0.45;
+        ctx.beginPath();
+        ctx.moveTo(x0, y0);
+        ctx.quadraticCurveTo(x0 + side * len * 0.45, y0 + lean * 0.7, x0 + side * len, y0 + lean);
+        ctx.stroke();
+      }
+    } else if (isCleanAnime) {
       ctx.globalAlpha = browFade * 0.88;
       ctx.lineWidth = (faceArch === 'classic-90s' ? 4.4 : faceArch === 'sharp-cool' ? 5.8 : 5.2) * thick;
       ctx.beginPath();
@@ -700,10 +805,12 @@ export function paintUniversalHumanSkinCanvas(
           : mixHex(ramps.skin.midShade, '#2a1e1f', 0.72)
       : creatureMouth
         ? mixHex(ramps.skin.midShade, ramps.skin.base, 0.35)
-        : mixHex(ramps.skin.blush, '#a64d54', 0.46);
+        : real
+          ? mixHex(ramps.skin.base, '#9a3d42', 0.4)
+          : mixHex(ramps.skin.blush, '#a64d54', 0.46);
   // Natural (or no) makeup leaves a snout/beak/creature mouth its own colour; chosen lip colour still shows.
   const plainLips = (snout || creatureMouth) && (makeup.style === 'natural' || makeup.style === 'none');
-  const rawLip = mixHex(baseNaturalLip, makeup.lipColor, plainLips ? 0.06 : clamp01(0.2 + makeup.lipIntensity * 0.8));
+  const rawLip = mixHex(baseNaturalLip, makeup.lipColor, plainLips ? 0.06 : clamp01((real ? 0 : 0.2) + makeup.lipIntensity * 0.8));
   const lipColor = dryNorm > 0.1 ? mixHex(rawLip, ramps.skin.midShade, dryNorm * 0.18 * (1 - makeup.lipIntensity * 0.6)) : rawLip;
 
   const lipW = Math.abs(mouthL[0] - mouthR[0]) * 0.78;
@@ -744,8 +851,8 @@ export function paintUniversalHumanSkinCanvas(
       for (let band = 0; band < 7; band++) {
         ctx.beginPath();
         for (const [i, [x, y]] of border.entries()) {
-          const bx = mouthC[0] + (x - mouthC[0]) * (1 - band * (animeLips ? 0.022 : 0.006));
-          const by = slitY + (y - slitY) * (1 - band * 0.045);
+          const bx = mouthC[0] + (x - mouthC[0]) * (1 - band * (animeLips || real ? 0.022 : 0.006));
+          const by = slitY + (y - slitY) * (1 - band * (real ? 0.075 : 0.045));
           if (i === 0) ctx.moveTo(bx, by);
           else ctx.lineTo(bx, by);
         }

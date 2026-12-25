@@ -29,6 +29,7 @@ export interface StudioLightingPreset {
   fillIntensity: number;
   fillPos: [number, number, number];
   envIntensity: number;
+  selfShadows: boolean;
 }
 
 export interface RigStyleProfile {
@@ -127,6 +128,7 @@ export function resolveStudioLighting(render: ArtStyleRender): StudioLightingPre
     fillIntensity: L.fillIntensity,
     fillPos: [...L.fillPos] as [number, number, number],
     envIntensity: L.envIntensity,
+    selfShadows: !!L.selfShadows,
   };
 }
 
@@ -220,6 +222,8 @@ export type ResolvedFaceArchetype = 'modern-anime' | 'soft-moe' | 'sharp-cool' |
 
 /** Resolve explicit character face archetype override or infer a style-native default. */
 export function resolveEffectiveFaceArchetype(faceArchetype: string | undefined, profile: Pick<RigStyleProfile, 'theme'>): ResolvedFaceArchetype {
+  // Every named archetype is a way of drawing an anime face, and most characters were given one at random.
+  if (profile.theme === 'editorial-realism') return 'realistic';
   if (
     faceArchetype === 'modern-anime' ||
     faceArchetype === 'soft-moe' ||
@@ -236,8 +240,6 @@ export function resolveEffectiveFaceArchetype(faceArchetype: string | undefined,
       return 'manhwa';
     case 'painterly-cozy':
       return 'classic-90s';
-    case 'editorial-realism':
-      return 'realistic';
     default:
       return 'modern-anime';
   }

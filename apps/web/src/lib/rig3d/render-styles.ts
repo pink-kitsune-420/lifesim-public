@@ -43,6 +43,11 @@ export interface RenderStyleLighting {
   fillIntensity: number;
   fillPos: [number, number, number];
   envIntensity: number;
+  /**
+   * Hair, nose and chin throw real shadows on the body, and `envIntensity` sets how far the room's soft light fills them in.
+   * For styles without drawn shading; the others keep the full soft light they were drawn for.
+   */
+  selfShadows?: boolean;
 }
 
 export interface RenderStyleDesignedShading {
@@ -127,20 +132,21 @@ const ALL_RENDERERS: readonly RenderStyleRendererKind[] = ['3d', '2.5d', 'flat-2
 
 const LIGHTING_EDITORIAL: RenderStyleLighting = {
   backdrop: '#0f1218',
-  exposure: 0.72,
+  exposure: 1.05,
   hemiSky: '#cfe0ff',
   hemiGround: '#3d2c26',
   hemiIntensity: 0.3,
   keyColor: '#fff5ec',
-  keyIntensity: 1.48,
+  keyIntensity: 3.8,
   keyPos: [-1.85, 2.35, 2.15],
   rimColor: '#a8ceff',
-  rimIntensity: 1.05,
+  rimIntensity: 2,
   rimPos: [1.95, 1.7, -2.0],
   fillColor: '#f5e6dc',
-  fillIntensity: 0.08,
+  fillIntensity: 0.3,
   fillPos: [1.0, 1.0, 1.9],
-  envIntensity: 0.38,
+  envIntensity: 0.22,
+  selfShadows: true,
 };
 
 const LIGHTING_PAINTERLY: RenderStyleLighting = {
