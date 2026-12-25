@@ -385,8 +385,9 @@ export function pottedPlant(rnd: Rnd, size: number, pot: PropPart[], top: number
 
 /** A tree cut down or fallen, with moss along the top. */
 export const fallenLog = (w: number): PropPart[] => [
-  box(0, 0.02, 0, w, 0.36, 0.36, '#6e4f37'),
-  box(-w / 2 - 0.01, 0.06, 0, 0.03, 0.28, 0.28, '#c9a678'),
-  box(w / 2 + 0.01, 0.06, 0, 0.03, 0.28, 0.28, '#c9a678'),
+  limb(-w / 2, 0.19, 0, w, 0.012, 0, 0.38, '#6e4f37', 0.9),
+  limb(-w / 2 - 0.012, 0.19, 0, 0.024, 0.01, 0, 0.32, '#c9a678', 1),
+  limb(w / 2 - 0.012, 0.19, 0, 0.024, 0.01, 0, 0.29, '#c9a678', 1),
+  limb(w * 0.18, 0.3, 0.06, 0.12, 0.2, 0.1, 0.09, '#6e4f37', 0.7),
   { ...ball(w * 0.12, 0.3, 0, w * 0.4, '#7d9a55', 0.16), d: 0.3 },
 ];

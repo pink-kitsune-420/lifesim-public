@@ -1,7 +1,19 @@
 import * as THREE from 'three';
 import type { JointWorldMap } from '../rig3d/rig3d-types';
 import type { Blob } from './fight-fx';
-import { fist, outOf, SHIELD_COLORS, SHIELD_R, STAFF_BEHIND, STAFF_COLOR, swordColors, type FightBody, type Stance, type V3 } from './fight-body';
+import {
+  AXE_HAFT,
+  fist,
+  outOf,
+  SHIELD_COLORS,
+  SHIELD_R,
+  STAFF_BEHIND,
+  STAFF_COLOR,
+  swordColors,
+  type FightBody,
+  type Stance,
+  type V3,
+} from './fight-body';
 import { launcherRods, shootsWith, type Rod } from './fight-shoot';
 import { buildPartsMesh, disposeParts, type WorldMaterials } from './prop-mesh';
 import type { PropPart } from './prop-parts';
@@ -11,7 +23,16 @@ function swordParts({ weapon, hold }: Stance): PropPart[] {
   if (weapon.look === 'none' || shootsWith(hold)) return [];
   if (hold === 'staff') return [{ s: 'cyl', x: 0, y: -STAFF_BEHIND, z: 0, w: 0.034, h: STAFF_BEHIND + weapon.reach, d: 0.034, c: STAFF_COLOR }];
   const c = swordColors(weapon.look);
+  const r = weapon.reach;
   const box = (y: number, w: number, h: number, d: number, col: string): PropPart => ({ s: 'box', x: 0, y, z: 0, w, h, d, c: col });
+  // The edge leads the swing.
+  if (weapon.head === 'axe')
+    return [
+      { s: 'cyl', x: 0, y: -0.24, z: 0, w: 0.034, h: 0.24 + r, d: 0.034, c: AXE_HAFT },
+      box(r - 0.12, 0.05, 0.09, 0.05, c.blade),
+      { ...box(r - 0.125, 0.1, 0.1, 0.03, c.blade), x: 0.06 },
+      { ...box(r - 0.15, 0.05, 0.15, 0.016, c.blade), x: 0.12 },
+    ];
   // Room for both hands.
   const back = hold === 'two' ? 0.14 : 0;
   const wide = weapon.look === 'wood' ? 0.05 : 0.046;
@@ -122,6 +143,25 @@ export class Rods3D {
   }
 }
 
+/** Axes and saws, in 3D. */
+export class HandTools3D {
+  readonly group = new THREE.Group();
+  private rods: Rods3D | null = null;
+  private mats: WorldMaterials | null = null;
+  constructor() {
+    this.group.name = 'hand_tools';
+  }
+  update(rods: readonly Rod[], mats: WorldMaterials): void {
+    if (mats !== this.mats) this.clear();
+    this.mats = mats;
+    if (rods.length || this.rods) (this.rods ??= new Rods3D(this.group, mats)).show(rods);
+  }
+  clear(): void {
+    this.rods?.dispose();
+    this.rods = null;
+  }
+}
+
 /** Swords and shields in people's hands, in 3D. */
 export class FightGear3D {
   readonly group = new THREE.Group();
@@ -140,7 +180,7 @@ export class FightGear3D {
     for (const a of armed) {
       const { rElbow, rWrist, lElbow, lWrist } = a.joints;
       if (!rElbow || !rWrist || !lElbow || !lWrist) continue;
-      const key = `${a.stance.weapon.look}|${a.stance.weapon.reach}|${a.stance.hold}`;
+      const key = `${a.stance.weapon.look}|${a.stance.weapon.head}|${a.stance.weapon.reach}|${a.stance.hold}`;
       let g = this.held.get(a.id);
       if (g && g.key !== key) {
         this.drop(a.id);

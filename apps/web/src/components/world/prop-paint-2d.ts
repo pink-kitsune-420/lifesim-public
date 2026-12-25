@@ -1095,7 +1095,11 @@ const shades = new WeakMap<readonly PropPart[], number>();
 export function crownShadow(ctx: CanvasRenderingContext2D, o: OutdoorObject, at: { x: number; z: number }, proj: Projection2D): void {
   let wide = shades.get(o.parts);
   if (wide === undefined) shades.set(o.parts, (wide = o.parts.reduce((m, p) => (p.s === 'leaves' ? Math.max(m, Math.abs(p.x) + p.w / 2) : m), 0.5)));
-  const [cx, cy, rx] = [px(proj, at.x), py(proj, 0, at.z), wide * proj.s];
+  paintShade(ctx, wide, at, proj);
+}
+/** A round patch of leafy shade on ground at that height. */
+export function paintShade(ctx: CanvasRenderingContext2D, wide: number, at: { x: number; y?: number; z: number }, proj: Projection2D): void {
+  const [cx, cy, rx] = [px(proj, at.x), py(proj, at.y ?? 0, at.z), wide * proj.s];
   ctx.fillStyle = 'rgba(32, 24, 44, 0.17)';
   ctx.beginPath();
   leafyRing(ctx, wide * 1000, cx + rx * 0.12, cy + rx * 0.04 * proj.kz, rx * 0.94, rx * 0.86 * proj.kz);

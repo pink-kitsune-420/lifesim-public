@@ -25,6 +25,8 @@ export interface Stance {
   pace: number;
   weapon: {
     look: 'wood' | 'steel' | 'none';
+    /** What is on the end, if it isn't a blade all the way. */
+    head?: 'axe';
     reach: number;
     /** End to end, for something that shoots, whether its shot scatters, and what it shoots. */
     shoots?: { size: number; spreads?: number; heats?: number };
@@ -497,6 +499,7 @@ const WOOD = { blade: '#c79a5e', guard: '#7a5230', grip: '#4a3424', pommel: '#7a
 const STEEL = { blade: '#cfd6de', guard: '#8d7a4a', grip: '#3b2a22', pommel: '#8d7a4a' };
 export const swordColors = (look: Stance['weapon']['look']) => (look === 'wood' ? WOOD : STEEL);
 export const STAFF_COLOR = '#8a6238';
+export const AXE_HAFT = '#b98a55';
 /** How far a staff goes on behind the leading hand. */
 export const STAFF_BEHIND = 0.75;
 export const SHIELD_R = 0.31;

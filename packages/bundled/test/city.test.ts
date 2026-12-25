@@ -52,6 +52,7 @@ describe('bundled mods', () => {
       'spacecraft',
       'story',
       'style',
+      'timber',
       'transport',
       'weather',
       'work',

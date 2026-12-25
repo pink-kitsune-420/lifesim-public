@@ -1,3 +1,4 @@
+import { STROKE } from './hand-tools';
 import { BUILTIN_POSES, interpolatePose, type PoseId, type SkeletonPose } from '@lifesim/bundled';
 import type { BodyAnimationId } from '../rig3d/rig3d-types';
 import type { WorldPosture } from './world-controller';
@@ -163,6 +164,42 @@ const angling = (k: number) =>
     lKnee: at(0.525, 0.712),
     lAnkle: at(0.53, 0.92),
   });
+/** An axe up over the shoulder, and down into the wood. Seen from the side. */
+const chop = (k: number) =>
+  posed('sit-cafe-idle', {
+    nose: at(0.53 + k * 0.05, 0.165 + k * 0.035),
+    neck: at(0.5 + k * 0.035, 0.25 + k * 0.03),
+    rShoulder: at(0.47 + k * 0.04, 0.28 + k * 0.025),
+    lShoulder: at(0.53 + k * 0.035, 0.28 + k * 0.025),
+    rElbow: at(0.43 + k * 0.155, 0.225 + k * 0.165),
+    rWrist: at(0.5 + k * 0.19, 0.13 + k * 0.325),
+    lElbow: at(0.625 - k * 0.035, 0.245 + k * 0.165),
+    lWrist: at(0.585 - k * 0.02, 0.155 + k * 0.285),
+    rHip: at(0.46, 0.51),
+    lHip: at(0.49, 0.51),
+    rKnee: at(0.455, 0.715),
+    rAnkle: at(0.4, 0.92),
+    lKnee: at(0.545, 0.712),
+    lAnkle: at(0.56, 0.92),
+  });
+/** Bent to a saw, pushing and pulling. */
+const saw = (k: number) =>
+  posed('sit-cafe-idle', {
+    nose: at(0.595 + k * 0.015, 0.225),
+    neck: at(0.55 + k * 0.012, 0.295),
+    rShoulder: at(0.52 + k * 0.012, 0.32),
+    lShoulder: at(0.572 + k * 0.01, 0.32),
+    rElbow: at(0.5 + k * 0.06, 0.44),
+    rWrist: at(0.57 + k * 0.095, 0.535),
+    lElbow: at(0.6 + k * 0.035, 0.435),
+    lWrist: at(0.64 + k * 0.08, 0.515),
+    rHip: at(0.455, 0.52),
+    lHip: at(0.485, 0.52),
+    rKnee: at(0.46, 0.725),
+    rAnkle: at(0.395, 0.92),
+    lKnee: at(0.56, 0.712),
+    lAnkle: at(0.555, 0.92),
+  });
 const crouch = (hand: number) =>
   posed('sit-cafe-idle', {
     nose: at(0.575, 0.375),
@@ -198,6 +235,9 @@ const HELD: Record<string, readonly [from: SkeletonPose, to: SkeletonPose, secon
   fishing: [angling(0), angling(1), 3.4],
   'fishing-afloat': [rowing(0), rowing(0.3), 3.4],
   watering: [stroke(0.8), stroke(1.6), 1.8],
+  chopping: [chop(0), chop(1), STROKE.chopping!],
+  sawing: [saw(0), saw(1), STROKE.sawing!],
+  chainsawing: [saw(0.42), saw(0.5), STROKE.chainsawing!],
 };
 
 /** Two poses to go back and forth between, how many seconds a round takes, and how much of it is spent at the first. */

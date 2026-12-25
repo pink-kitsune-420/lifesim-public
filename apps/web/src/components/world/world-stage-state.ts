@@ -1,3 +1,4 @@
+import { hasTool } from '../../lib/world/hand-tools';
 import { isSwimming } from '../../lib/world/in-water';
 import {
   BUILTIN_POSES,
@@ -186,6 +187,9 @@ const HANDLING = new Set([
   'petting-low',
   'gardening',
   'watering',
+  'chopping',
+  'sawing',
+  'chainsawing',
   'fishing',
   'fishing-afloat',
 ]);
@@ -403,6 +407,7 @@ export function projectWorldStageSnapshot(params: {
       y: a.y,
       z: a.z,
       floorY: a.floorY ?? a.y,
+      ...(hasTool(a.motion) && a.locomotion === 'idle' ? { motion: a.motion } : {}),
       ...(a.water !== undefined || a.motion === 'drifting' ? { water: a.water, motion: a.motion, pitchRad: a.pitchRad } : {}),
       yawRad: a.yawRad,
       facing: yawToSideFacing(a.yawRad),

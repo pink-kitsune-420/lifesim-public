@@ -42,6 +42,9 @@ import {
   lineOf,
   ROD,
   waterId,
+  grownBack,
+  soilToken,
+  TREE_KINDS,
 } from '@lifesim/bundled';
 import { formatMoney, type Game, type Place, owns } from '@lifesim/engine';
 import { reachTo } from './surfaces';
@@ -49,6 +52,8 @@ import { castSpot, type CastSpot } from './angling';
 import { onDeckToWorld, worldToDeck } from './decks';
 import type { ActivityStation } from './activity-stations';
 import type { OutdoorDoor } from './open-world';
+import { hasTool } from './hand-tools';
+import { TREE_VERB, treeNear, treeSays } from './cut-trees';
 import { bedSays, bedWants, savedBed } from './growing';
 import { PUBLIC_BOAT, rideBlocked } from './street-things';
 import type { RideSpec } from './vehicles';
@@ -82,6 +87,7 @@ export interface Interactable {
     | 'sunken'
     | 'deck'
     | 'drone'
+    | 'tree'
     | 'adrift';
   label: string;
   detail?: string;
@@ -189,6 +195,52 @@ function fishingHere(game: Game, ctrl: WorldController, everything: boolean): In
 }
 
 /** Metres from somebody to the side of a long thing lying any way round. */
+/** A tree to cut or go on with, and open ground for a sapling. */
+function treesAbout(game: Game, ctrl: WorldController, reach: number): Interactable[] {
+  if (!game.content.isLoaded('timber')) return [];
+  const me = ctrl.getPlayer();
+  // Busy with one already.
+  if (me.posture !== 'stand' || hasTool(me.motion)) return [];
+  const open = ctrl.getOpenWorld();
+  const has = (tag: string) => Object.entries(game.player.inventory).some(([id, n]) => n > 0 && !!game.content.items.get(id)?.tags.includes(tag));
+  const sapling = has('sapling');
+  const t = treeNear(game, open, me, reach, has('tool:axe') || has('tool:saw'));
+  const out: Interactable[] = [];
+  // Not while it is still on its way down.
+  if (t && ctrl.isFalling(t.id)) return [];
+  const stump = t?.cut?.stage === 'stump' && grownBack(game.world, t.cut) === null;
+  if (t && (!stump || sapling)) {
+    const bare = t.token.split(':')[5] !== '0';
+    out.push({
+      id: `tree:${t.id}`,
+      kind: 'tree',
+      label: TREE_KINDS[t.kind]!.label,
+      detail: treeSays(t, bare),
+      verb: (t.cut && (stump || t.cut.stage !== 'stump') && TREE_VERB[t.cut.stage]) || 'Cut it down',
+      x: t.x,
+      z: t.z,
+      blocked: null,
+      target: `tree:${t.id}`,
+      beside: [t.token],
+    });
+  } else if (sapling) {
+    // A step ahead, where there is nothing yet.
+    const at = { x: me.x + Math.sin(me.yawRad) * 1.1, z: me.z + Math.cos(me.yawRad) * 1.1 };
+    if (!open.chunkAt(at.x, at.z).town && !open.inUse(at.x, at.z, 0.9) && !open.isVoid(at.x, at.z))
+      out.push({
+        id: 'soil',
+        kind: 'tree',
+        label: 'Open ground',
+        verb: 'Plant a sapling',
+        ...at,
+        blocked: null,
+        target: 'soil',
+        beside: [soilToken(at.x, at.z)],
+      });
+  }
+  return out;
+}
+
 function besideIt(t: { x: number; z: number; w: number; d: number; yawRad: number }, me: { x: number; z: number }): number {
   const at = worldToDeck(t, me);
   return Math.hypot(Math.max(0, Math.abs(at.x) - t.w / 2), Math.max(0, Math.abs(at.z) - t.d / 2));
@@ -473,6 +525,7 @@ function nearby(game: Game, ctrl: WorldController, everything: boolean): Interac
     }
   }
   if (outdoors) out.push(...fishingHere(game, ctrl, everything));
+  if (outdoors) out.push(...treesAbout(game, ctrl, reach(1.35)));
   const beds = ctrl.getLooseThings().filter((t) => t.kind === 'bed' && offBed(t, me) <= reach(REACH.bed));
   beds.sort((a, b) => offBed(a, me) - offBed(b, me));
   // Where you choose instead of walking, a garden is one thing.
@@ -516,7 +569,17 @@ function nearby(game: Game, ctrl: WorldController, everything: boolean): Interac
   }
   for (const t of ctrl.getLooseThings()) {
     if (t.kind === 'item' && far(t) <= reach(REACH.item))
-      out.push({ id: `item:${t.id}`, kind: 'item', label: t.label, verb: 'Pick up', x: t.x, z: t.z, blocked: null, target: t.id });
+      out.push({
+        id: `item:${t.id}`,
+        kind: 'item',
+        label: t.label,
+        verb: 'Pick up',
+        x: t.x,
+        z: t.z,
+        blocked: null,
+        target: t.id,
+        ...(game.options(game.player.id, { action: 'timber.split' }).length && /\blog\b/i.test(t.label) ? { more: 'Cut up…' } : {}),
+      });
     // Riding needs a view that moves.
     const open = t.id.startsWith(PUBLIC_BOAT);
     const gap = t.spec?.deck ? besideIt(t, me) : far(t) - t.d / 2;
@@ -634,6 +697,7 @@ function nearby(game: Game, ctrl: WorldController, everything: boolean): Interac
     hatch: 0,
     seat: 0,
     bed: 0,
+    tree: 3,
     fish: 2,
     vehicle: 0,
     door: 0,
@@ -642,7 +706,7 @@ function nearby(game: Game, ctrl: WorldController, everything: boolean): Interac
     item: 200,
   } as const;
   // The water is all along the bank: anything else in reach there is what you came for.
-  const walking: Partial<Record<Interactable['kind'], number>> = { door: -100, surface: 50, fish: 20 };
+  const walking: Partial<Record<Interactable['kind'], number>> = { door: -100, surface: 50, fish: 20, tree: 0.3 };
   const rank = (i: Interactable) => (everything ? order[i.kind] : (walking[i.kind] ?? 0)) + far(i);
   return out.sort((a, b) => rank(a) - rank(b));
 }

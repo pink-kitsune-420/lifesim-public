@@ -1,5 +1,6 @@
 import type { Blob } from '../../lib/world/fight-fx';
 import {
+  AXE_HAFT,
   fist,
   SHIELD_COLORS,
   SHIELD_R,
@@ -65,6 +66,24 @@ export function fightGear2D(
     const r = stance.weapon.reach;
     if (stance.hold === 'staff') {
       shape([at(-STAFF_BEHIND, -0.016), at(r, -0.016), at(r, 0.016), at(-STAFF_BEHIND, 0.016)], STAFF_COLOR);
+      ctx.restore();
+      return;
+    }
+    if (stance.weapon.head === 'axe') {
+      shape([at(-0.24, -0.017), at(r, -0.017), at(r, 0.017), at(-0.24, 0.017)], AXE_HAFT);
+      // Its edge is to the front, or down when it is held level.
+      const e = n.y > 0.2 || (n.y > -0.2 && n.x * sin >= 0) ? 1 : -1;
+      shape(
+        [
+          at(r - 0.12, -0.03 * e),
+          at(r - 0.12, 0.05 * e),
+          at(r - 0.16, 0.135 * e),
+          at(r + 0.02, 0.135 * e),
+          at(r - 0.02, 0.05 * e),
+          at(r - 0.02, -0.03 * e),
+        ],
+        c.blade,
+      );
       ctx.restore();
       return;
     }

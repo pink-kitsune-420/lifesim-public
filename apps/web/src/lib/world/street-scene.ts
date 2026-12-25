@@ -16,6 +16,8 @@ import { rideLook, type RideSpec, type RideState } from './vehicles';
 const DRAW_RANGE_M = 78;
 
 interface BuiltChunk {
+  /** What it was built from: another once a tree has been cut there. */
+  of: OutdoorChunk;
   group: THREE.Group;
   ground: THREE.Object3D;
   buildings: { o: OutdoorObject; mesh: THREE.Group }[];
@@ -90,7 +92,9 @@ export class StreetScene {
     }
     const near = world.near(x, z, DRAW_RANGE_M);
     for (const c of near) {
-      if (this.chunks.has(c.key)) continue;
+      const was = this.chunks.get(c.key);
+      if (was?.of === c) continue;
+      if (was) this.drop(was);
       this.build(c);
       changed = true;
       // One chunk per frame once there is something to stand on, so driving stays smooth.
@@ -159,7 +163,7 @@ export class StreetScene {
       n.updateMatrix();
     });
     this.group.add(group);
-    this.chunks.set(c.key, { group, ground, buildings, signs, light });
+    this.chunks.set(c.key, { of: c, group, ground, buildings, signs, light });
   }
 
   /** Hide buildings standing between the camera and the player. */

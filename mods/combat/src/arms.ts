@@ -30,6 +30,8 @@ export interface Weapon {
   verbs?: Partial<Record<Stroke, string>>;
   /** How a view draws it. */
   look: 'wood' | 'steel' | 'none';
+  /** What is on the end, if it isn't a blade all the way. */
+  head?: 'axe';
 }
 
 export interface Armour {

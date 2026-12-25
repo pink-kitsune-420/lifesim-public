@@ -1,5 +1,6 @@
 import type { Duel } from './duel';
 import { Angler, HAND, type CastSpot, type Tackle } from './angling';
+import { cutTreeParts, cutTreesAround, FALL_S } from './cut-trees';
 import { bedsAround } from './growing';
 import { scuffleStance, squaredUp } from './scuffle';
 import { deckBody, deckTop, keepOnDeck, onDeckToWorld, walkDeck, worldToDeck, type Aboard, type Deck } from './decks';
@@ -10,6 +11,7 @@ import { FightFx } from './fight-fx';
 import type { Stance } from './fight-body';
 import { AFLOAT, isSwimming, WADE, type GoingBy } from './in-water';
 import {
+  cutTrees,
   boatOf,
   droneKind,
   groundAt,
@@ -647,7 +649,7 @@ function walkSpace(zone: InteriorZone): GarmentSpace {
 const TALK_GAP = 1.15;
 
 /** What someone does with their hands while standing at an animal or a bed. */
-const TENDING = new Set(['petting', 'petting-low', 'gardening', 'watering']);
+const TENDING = new Set(['petting', 'petting-low', 'gardening', 'watering', 'chopping', 'sawing', 'chainsawing']);
 
 export class WorldController {
   readonly game: Game;
@@ -1261,9 +1263,47 @@ export class WorldController {
     Object.assign(this.outside, { x: player.x, z: player.z });
   }
 
-  /** Parked vehicles and dropped things around the player. */
+  /** Trees on their way down: for how many seconds each. */
+  private readonly coming = new Map<string, number>();
+  private stages: { of: unknown; all: Map<string, string> } | null = null;
+  private falls: { step: number; list: LooseThing[]; all: LooseThing[] } | null = null;
+  /** Notice a tree that was up a moment ago. */
+  private watchTrees(): void {
+    const now = cutTrees(this.game.world);
+    if (this.stages?.of === now) return;
+    const was = this.stages?.all;
+    const all = new Map(Object.values(now).map((t) => [t.id, t.stage]));
+    if (was) for (const [id, stage] of all) if (stage === 'down' && was.get(id) === 'notched') this.coming.set(id, 0);
+    this.stages = { of: now, all };
+  }
+  isFalling(tree: string): boolean {
+    return this.coming.has(tree);
+  }
+  private stepTrees(dt: number): void {
+    for (const [id, t] of this.coming) {
+      if (t + dt < FALL_S) this.coming.set(id, t + dt);
+      else {
+        this.coming.delete(id);
+        this.things = null;
+      }
+    }
+  }
+
+  /** Parked vehicles, dropped things, cut trees and so on around the player. */
   getLooseThings(): readonly LooseThing[] {
+    const list = this.lyingAbout();
+    if (!this.coming.size) return list;
+    const step = [...this.coming.values()].reduce((n, t) => n + Math.round(t * 30), 0);
+    if (this.falls?.list !== list || this.falls.step !== step) {
+      const cut = cutTrees(this.game.world);
+      const moving = [...this.coming].flatMap(([id, t]) => (cut[id] ? cutTreeParts(this.game, this.outside.open, cut[id], t).things : []));
+      this.falls = { step, list: list as LooseThing[], all: [...list, ...moving] };
+    }
+    return this.falls.all;
+  }
+  private lyingAbout(): readonly LooseThing[] {
     const { flags } = this.game.world;
+    this.watchTrees();
     const mine = this.outside.active ? vehiclesOf(this.game, this.game.player.id) : null;
     const key = [
       this.zone.zoneId,
@@ -1279,6 +1319,9 @@ export class WorldController {
       flags.hulls,
       flags.voyages,
       flags.driftersTaken,
+      flags.timber,
+      flags.timber ? Math.floor(this.game.world.time / 720) : 0,
+      this.coming.size,
       this.around(),
       ...this.tileNow(),
     ];
@@ -1287,8 +1330,12 @@ export class WorldController {
       open.parked = [];
       const vehicles = mine ? [...parkedVehicles(this.game, open), ...publicBoats(this.game, open, this.player.x, this.player.z)] : [];
       const beds = mine ? bedsAround(this.game, open, this.player.x, this.player.z) : [];
+      const cut = mine ? cutTreesAround(this.game, open, this.player.x, this.player.z, new Set(this.coming.keys())) : { things: [], solid: [] };
       const adrift = this.space ? (this.around()?.things ?? []) : this.getOutThere().map((t) => t.thing);
-      this.things = { key, list: [...vehicles, ...beds, ...adrift, ...thingsOnGround(this.game, open, this.zone), ...this.hatchOutside()] };
+      this.things = {
+        key,
+        list: [...vehicles, ...beds, ...cut.things, ...adrift, ...thingsOnGround(this.game, open, this.zone), ...this.hatchOutside()],
+      };
       const boxOf = (v: LooseThing) => {
         const along = Math.abs(Math.sin(v.yawRad)) > 0.7;
         const [w, d] = along ? [v.d, v.w] : [v.w, v.d];
@@ -1302,7 +1349,7 @@ export class WorldController {
         return [{ minX: mx - w / 2, maxX: mx + w / 2, minZ: mz - d / 2, maxZ: mz + d / 2, heightM: 0.95 }];
       };
       const solid = vehicles.filter((v) => v.w > 1 && !v.spec?.by);
-      open.parked = [...solid.map(boxOf), ...solid.flatMap(wingsOf), ...beds.map((b) => ({ ...boxOf(b), heightM: 0.45 }))];
+      open.parked = [...solid.map(boxOf), ...solid.flatMap(wingsOf), ...beds.map((b) => ({ ...boxOf(b), heightM: 0.45 })), ...cut.solid];
       open.afloat = vehicles.filter((v) => v.spec?.by === 'boat').map(boxOf);
     }
     return this.things.list;
@@ -1434,6 +1481,7 @@ export class WorldController {
       this.fish.step(dt, open, this.height.diving ? this.player : null);
       if (this.wild.list().length || this.height.diving || this.angling) this.animalsStir = true;
     }
+    this.stepTrees(dt);
     const patient = this.tending && this.herdNow.find((a) => a.id === this.tending!.id);
     if (patient && !ride) {
       // Close enough to touch, and no closer.
@@ -1479,7 +1527,7 @@ export class WorldController {
   }
 
   /** Turn to something on the ground and work at it. */
-  workAt(x: number, z: number, motion: 'gardening' | 'watering', seconds = 3.2): void {
+  workAt(x: number, z: number, motion: 'gardening' | 'watering' | 'chopping' | 'sawing' | 'chainsawing', seconds = 3.2): void {
     if (this.outside.ride) return;
     this.walkWaypoints = [];
     this.tending = { id: '', left: seconds };

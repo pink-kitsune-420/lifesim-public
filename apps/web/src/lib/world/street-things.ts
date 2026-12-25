@@ -18,7 +18,7 @@ import type { Game } from '@lifesim/engine';
 import { aircraftDeck } from './aircraft-parts';
 import { boatDeck, buildBoat } from './boat-parts';
 import { deckParts, deckTop } from './decks';
-import { itemLook } from './item-parts';
+import { itemLook, stacks } from './item-parts';
 import type { OpenWorld } from './open-world';
 import { DEFAULT_PROP_COLORS, buildProp, hashText, turnParts, type PropPart } from './prop-parts';
 import { surfaceAt } from './surfaces';
@@ -29,7 +29,7 @@ import type { InteriorZone } from './world-controller';
 export interface LooseThing {
   /** Changes whenever it has to be redrawn. */
   key: string;
-  kind: 'vehicle' | 'item' | 'hatch' | 'bed' | 'adrift';
+  kind: 'vehicle' | 'item' | 'hatch' | 'bed' | 'adrift' | 'tree';
   /** Vehicle uid, pile id or bed id. */
   id: string;
   label: string;
@@ -47,6 +47,8 @@ export interface LooseThing {
   h: number;
   /** Facing +z, unturned. */
   parts: PropPart[];
+  /** Leaves overhead, and how wide a shade they throw. */
+  crown?: { x: number; z: number; wide: number };
   spec?: RideSpec;
 }
 
@@ -234,11 +236,13 @@ export function thingsOnGround(game: Game, open: OpenWorld, zone: InteriorZone):
     const top = p.up && !outdoors ? surfaceAt(zone.plan, at.x, at.z) : null;
     // Against a wall it ends up in front of it.
     if (!top) at = outdoors ? open.nearestFree(at.x, at.z, 0.15) : zone.clampPosition(at.x, at.z, 0.2);
-    const only = p.items.length === 1 && p.items[0]!.qty === 1 ? p.items[0]!.id : null;
-    const look = only ? itemLook(game.content.items.get(only), only) : null;
+    const [first] = p.items;
+    // One thing by itself, or a stack of what is stacked.
+    const only = p.items.length === 1 && (first!.qty === 1 || stacks(game.content.items.get(first!.id))) ? first!.id : null;
+    const look = only ? itemLook(game.content.items.get(only), only, first!.qty) : null;
     return [
       {
-        key: `${p.id}:${only}:${at.x.toFixed(2)}:${at.z.toFixed(2)}:${top?.y ?? 0}`,
+        key: `${p.id}:${only}${look ? Math.min(9, first!.qty) : ''}:${at.x.toFixed(2)}:${at.z.toFixed(2)}:${top?.y ?? 0}`,
         kind: 'item' as const,
         id: p.id,
         label: p.items.map((i) => (i.qty > 1 ? `${i.label} ×${i.qty}` : i.label)).join(', ') || 'Something',

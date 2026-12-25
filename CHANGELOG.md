@@ -8,6 +8,12 @@ Each mod also carries its own semver in its definition; breaking data changes sh
 
 ### Added
 
+- **Woodcutting.** With an axe, a bow saw or a chainsaw, walk up to a tree outside town and cut it down the way it is really done: choose which
+  way it should go, cut the notch, fell it, trim the branches, saw the trunk into logs, and split those for firewood or cut planks for making
+  things. The tree falls where you aimed it, or a little to one side until you get better at it, and never toward a house, a road or somebody standing there.
+  The trunk lies in the way until it is sawn up. The stump stays and grows back as fast as you like, and saplings can be planted
+  anywhere there is room. Trees in town belong to the town. All of it is saved, and friends on a shared server see the same tree come down.
+- **Axes in a fight.** An axe is a way of fighting of its own: slow, heavy and hard to stop. Training yards lend a wooden one.
 - **Trees, grass and flowers that look like themselves.** Trees have trunks, boughs and leaves: limes, maples, wide oaks, birches in twos,
   spruces in tiers and bare-trunked pines. They sway with the weather, turn in autumn and drop leaves on the ground, and stand bare in winter.
   Grass grows wherever the ground is turf, in every view. Fifteen kinds of flower can be told apart, and which ones you meet depends on the

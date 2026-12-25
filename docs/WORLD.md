@@ -87,6 +87,7 @@ In Text mode, **Send out a drone** is under **Actions** when you are outdoors.
 
 - **Farm.** Dig, sow, water, weed and harvest. Rain helps and neglect shows. *How fast things grow* runs from a week or two to as long as it really takes.
 - **Keep animals.** Feed, brush and pet them, and they come to trust you. Cows give milk, sheep wool and hens eggs. A horse that trusts you can be ridden.
+- **Cut wood.** Carry an axe, a bow saw or a chainsaw and walk up to a tree outside town. Choose which way it should fall and cut the notch, then fell it, trim it and saw it up; every step is one press away when the last is done. Logs are too heavy to carry many of, so split them or cut planks where they lie. Plant a sapling on a bare stump or any open ground. *How fast felled trees grow back* is in the options. In Text mode, **Cut up a fallen tree outside town** is under **Actions**.
 - **Fish.** Cast from a bank, a beach or a boat. Strike when the float goes under, reel, and let the line run when the fish does.
 - **Swim, dive and take a boat out.** The sea has reefs, kelp, a wreck and drowned ruins. Watch your breath.
 - **Walk about on a boat under way.** A cabin boat or an old cog lies by the sea and on large lakes. Take the wheel to steer. Let go of it and she holds her course, and stops by herself before the shore. On a shared server, friends can come aboard.

@@ -31,6 +31,7 @@ import { wrenfield } from '@lifesim/mod-wrenfield';
 import { animals } from '@lifesim/mod-animals';
 import { farming } from '@lifesim/mod-farming';
 import { fishing } from '@lifesim/mod-fishing';
+import { timber } from '@lifesim/mod-timber';
 import { combat } from '@lifesim/mod-combat';
 import { drones } from '@lifesim/mod-drones';
 import { firearms } from '@lifesim/mod-firearms';
@@ -107,6 +108,7 @@ export const BUNDLED_MODS: ModDefinition[] = [
   animals,
   farming,
   fishing,
+  timber,
   combat,
   firearms,
   drones,
@@ -140,6 +142,7 @@ export const DEFAULT_MODS = [
   'animals',
   'farming',
   'fishing',
+  'timber',
   'combat',
   'firearms',
   'drones',
@@ -1258,3 +1261,17 @@ export {
   type Upkeep,
   type StudioGarmentPlan,
 } from '@lifesim/mod-style';
+export {
+  cutTrees,
+  girthOf,
+  grownBack,
+  heightNow,
+  KINDS as TREE_KINDS,
+  soilToken,
+  toolFor,
+  treeId,
+  treeToken,
+  wayOf as treeWay,
+  WORTH as WORTH_FELLING,
+  type CutTree,
+} from '@lifesim/mod-timber';

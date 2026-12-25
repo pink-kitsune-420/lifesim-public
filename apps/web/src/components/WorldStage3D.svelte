@@ -67,7 +67,9 @@
   import { companyHere, sharedRoomId, shareWhereabouts } from '../lib/world/company';
   import { actPanelInsets } from '../lib/world/act-panel';
   import { ActProps3D } from '../lib/world/act-props-3d';
-  import { FightFx3D, FightGear3D, secondHand, type Armed } from '../lib/world/fight-gear';
+  import { FightFx3D, FightGear3D, HandTools3D, secondHand, type Armed } from '../lib/world/fight-gear';
+  import { hasTool, otherHand, toolRods } from '../lib/world/hand-tools';
+  import type { Rod } from '../lib/world/fight-shoot';
   import { Stains3D } from '../lib/world/stain-shapes';
   import { leanOf, type Lean } from '../lib/world/gait-body';
   import { CloseShade, worldLights } from '../lib/world/close-shade';
@@ -670,10 +672,20 @@
         leftHand.set(touch!.x + cos * stroke, touch!.y + 0.02, touch!.z - sin * stroke);
       }
     }
-    rig.setHandIkTarget?.('left', stroking || holding || rod ? leftHand : null);
+    const tool = who && hasTool(who.motion) ? rig.getJointWorldPositions().rWrist : null;
+    const other = tool && otherHand(who!.motion!, t, tool, who!.yawRad);
+    if (other) leftHand.set(other.x, other.y, other.z);
+    rig.setHandIkTarget?.('left', stroking || holding || rod || other ? leftHand : null);
     rig.setHandIkTarget?.('right', holding || rod ? rightHand : null);
   }
   const fightGear = new FightGear3D();
+  const handTools = new HandTools3D();
+  let tooled: Rod[] = [];
+  /** The axe or saw somebody is at work with. */
+  function workWith(rig: Rig3DInstance, who: { motion?: string; yawRad: number }, t: number) {
+    const { rWrist } = hasTool(who.motion) ? rig.getJointWorldPositions() : {};
+    if (rWrist) tooled.push(...toolRods(who.motion!, t, rWrist, who.yawRad));
+  }
   const fightFx = new FightFx3D();
   const stains3D = new Stains3D();
   const rain = new Rain3D();
@@ -910,6 +922,7 @@
         setDown(entry.rig, act.pose, { x: entry.x, y: actor.y, z: entry.z, yawRad: entry.yawRad });
       else liftOntoSeat(entry.rig, act?.pose ? 'seated' : bodyLoop, actor.y);
       if (fighting) armed.push({ id: actor.id, at: actor, stance: actor.stance!, body: fighting, joints: entry.rig.getJointWorldPositions() });
+      else workWith(entry.rig, { motion: actor.motion, yawRad: entry.yawRad }, elapsed);
     }
   }
 
@@ -1630,6 +1643,7 @@
 
       syncPlayerRig();
       armed = [];
+      tooled = [];
       if (playerRig) {
         const vit = actorVitalityOf();
         playerRig.root.visible = !ride || ride.spec.seatY !== null;
@@ -1694,6 +1708,9 @@
       const farther = beyond ? worldCtrl.getPeopleBeyond(beyond) : [];
       fartherIds = new Set(farther.map((a) => a.id));
       syncSecondaryActors([...secondary, ...farther], animDt, animElapsed);
+      if (playerRig && !isFpv) workWith(playerRig, player, animElapsed);
+      if (worldMats) handTools.update(tooled, worldMats);
+      if (handTools.group.parent !== scene) scene.add(handTools.group);
       if (worldMats) fightGear.update(armed, worldMats);
       if (fightGear.group.parent !== scene) scene.add(fightGear.group);
       fightFx.update(worldCtrl.fx.blobs(), (x, z) => worldCtrl!.groundAt(x, z));
@@ -1964,6 +1981,7 @@
     animals3D.clear();
     actProps3D.clear();
     fightGear.clear();
+    handTools.clear();
     fightFx.dispose();
     stains3D.dispose();
     rain.dispose();

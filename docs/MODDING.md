@@ -489,6 +489,11 @@ api.item({ id: 'survey-drone', label: 'Survey drone', price: 400, size: 'medium'
 api.registry<DroneKind>('drone-kinds').add({ id: 'survey-drone', label: 'Survey drone', flies: true, range: 160, lasts: 600, speed: 14, camera: true, look: 'camera' });
 ```
 
+**Trees that can be cut** are the kinds in `KINDS` of the `timber` mod: `oak`, `tree`, `birch`, `pine` and `dead-tree`. What has happened to one is
+in `world.flags.timber`, by where it stands, and changes only through the `timber.tree` event; an untouched tree has no entry. Tools are found by tag: `tool:axe`,
+`tool:saw` and `tool:chainsaw`. An item with the tag `material:wood` works in recipes that take planks. Logs and firewood lying in a pile are
+drawn stacked when the item has `shape: 'log'` or `shape: 'firewood'`. A weapon with `head: 'axe'` is drawn as one.
+
 For **real orbits**, say how each ground with a port moves. Without it, that choice falls back to a cruise.
 
 ```ts

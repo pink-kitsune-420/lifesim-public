@@ -6,6 +6,8 @@ import { AFLOAT, depthOf, stopsIn, type GoingBy } from './in-water';
 import { furnishWater, type SeaKind } from './sea-floor';
 import { fishingBoat } from './boat-parts';
 import {
+  cutTrees,
+  treeId,
   CHUNK_METRES,
   distanceTo,
   landPatch,
@@ -1665,6 +1667,9 @@ function topOf(b: WorldAABB, x: number, z: number, ground: number): number {
 export class OpenWorld implements ChunkStreamer {
   readonly chunkSizeM = CHUNK_METRES;
   private readonly chunks = new Map<string, OutdoorChunk>();
+  /** The same, with every tree that has ever stood there. */
+  private readonly whole = new Map<string, OutdoorChunk>();
+  private timber: ReturnType<typeof cutTrees> | null = null;
   private layout: TownLayout | null = null;
   private look: Look | null = null;
   version = 0;
@@ -1695,16 +1700,51 @@ export class OpenWorld implements ChunkStreamer {
     if (lookKey(look) !== lookKey(this.look)) {
       // Another season: the same streets in other colours.
       this.look = look;
-      this.chunks.clear();
+      this.forget();
       this.version++;
     }
+    this.clearTrees();
     const layout = worldMapChunkDb.layout(this.world);
     if (layout === this.layout) return false;
     this.layout = layout;
     this.id = null;
-    this.chunks.clear();
+    this.forget();
     this.version++;
     return true;
+  }
+  private forget(): void {
+    this.chunks.clear();
+    this.whole.clear();
+  }
+
+  /** Somebody has cut a tree down, or one has grown back: only the land it stands on is another. */
+  private clearTrees(): void {
+    const now = cutTrees(this.world);
+    const was = this.timber;
+    if (now === was) return;
+    this.timber = now;
+    for (const id of new Set([...Object.keys(now), ...Object.keys(was ?? {})])) {
+      if (!!now[id] === !!was?.[id]) continue;
+      const [x, z] = id.split(':').map((v) => Number(v) / 10) as [number, number];
+      const key = this.key(Math.floor(x / CHUNK_METRES), Math.floor(z / CHUNK_METRES));
+      const c = this.whole.get(key);
+      if (c) this.chunks.set(key, this.asCut(c));
+    }
+  }
+  private asCut(c: OutdoorChunk): OutdoorChunk {
+    const cut = this.timber ?? {};
+    const gone = c.objects.filter((o) => isTree(o) && cut[treeId(o.x, o.z)]);
+    if (!gone.length) return c;
+    const trunk = (b: WorldAABB) => gone.some((o) => Math.abs((b.minX + b.maxX) / 2 - o.x) < 0.01 && Math.abs((b.minZ + b.maxZ) / 2 - o.z) < 0.01);
+    return { ...c, objects: c.objects.filter((o) => !gone.includes(o)), solids: c.solids.filter((b) => !trunk(b)) };
+  }
+  /** A tree as it stood before anybody touched it. */
+  untouched(id: string): OutdoorObject | undefined {
+    const [x, z] = id.split(':').map((v) => Number(v) / 10) as [number, number];
+    this.chunkAt(x, z);
+    return this.whole
+      .get(this.key(Math.floor(x / CHUNK_METRES), Math.floor(z / CHUNK_METRES)))
+      ?.objects.find((o) => isTree(o) && treeId(o.x, o.z) === id);
   }
 
   private key(cx: number, cy: number) {
@@ -1729,6 +1769,9 @@ export class OpenWorld implements ChunkStreamer {
           if (leaves) o.sheds = leaves;
         }
       }
+      this.whole.set(key, c);
+      this.timber ??= cutTrees(this.world);
+      c = this.asCut(c);
       this.chunks.set(key, c);
     }
     return c;
@@ -1876,6 +1919,17 @@ export class OpenWorld implements ChunkStreamer {
         inWater(c.water, x, z, within + 0.5) ||
         c.doors.some((d) => !d.openAir && Math.abs(d.x - x) < 1.6 + within && Math.abs(d.z - z) < 2 + within) ||
         c.objects.some((o) => Math.abs(o.x - x) < o.w / 2 + within && Math.abs(o.z - z) < o.d / 2 + within),
+    );
+  }
+  /** Whether something falling here would come down on a road, a house, or anything else that is not wild. */
+  wouldHit(x: number, z: number): boolean {
+    const over = (b: WorldAABB) => x > b.minX - 0.3 && x < b.maxX + 0.3 && z > b.minZ - 0.3 && z < b.maxZ + 0.3;
+    if (this.parked.some((b) => (b.heightM ?? 1) > 0.5 && over(b))) return true;
+    return this.near(x, z, 8).some(
+      (c) =>
+        c.onWay(x, z, 0) ||
+        inWater(c.water, x, z, 0.3) ||
+        c.objects.some((o) => o.solid && !isTree(o) && Math.abs(o.x - x) < o.w / 2 + 0.3 && Math.abs(o.z - z) < o.d / 2 + 0.3),
     );
   }
   /** Over the water on a bridge or a jetty. */
@@ -2108,10 +2162,11 @@ export class OpenWorld implements ChunkStreamer {
   unloadFar(pos: WorldVec3, keepRadiusChunks: number): void {
     const cx = Math.floor(pos.x / CHUNK_METRES);
     const cy = Math.floor(pos.z / CHUNK_METRES);
-    for (const [key, c] of this.chunks) if (Math.max(Math.abs(c.cx - cx), Math.abs(c.cy - cy)) > keepRadiusChunks) this.chunks.delete(key);
+    for (const [key, c] of this.chunks)
+      if (Math.max(Math.abs(c.cx - cx), Math.abs(c.cy - cy)) > keepRadiusChunks) (this.chunks.delete(key), this.whole.delete(key));
   }
 
   dispose(): void {
-    this.chunks.clear();
+    this.forget();
   }
 }

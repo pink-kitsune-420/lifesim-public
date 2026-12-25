@@ -55,6 +55,7 @@
   import { freshGait, gaitBody, stepGait, type Gait } from '../../lib/world/gait-body';
   import { NORMALS, paintStain } from '../../lib/world/stain-shapes';
   import { fightFx2D, fightGear2D, paintRods } from './paint-fight-2d';
+  import { hasTool, toolRods } from '../../lib/world/hand-tools';
   import type { JointWorldMap } from '../../lib/rig3d/rig3d-types';
   import { adriftBody } from '../../lib/world/fight-body';
   import { fallenJoints, fallsForward, lyingYawDeg } from '../../lib/world/fallen-pose';
@@ -74,6 +75,7 @@
     paintOutdoorObject,
     paintParts,
     paintProp,
+    paintShade,
     RoomShellCache,
     paintStreetGround,
     propScreenBox,
@@ -1429,13 +1431,32 @@
         // On furniture it is drawn right after it, and fades with it when it stands in front of you.
         const on = thing.on && turnBox(thing.on, turn);
         const under = on && spunBox(spin, on);
+        if (thing.crown) {
+          // Under everybody who stands in it.
+          const { wide } = thing.crown;
+          const c2 = turnBody({ ...thing.crown, yawRad: 0 }, turn);
+          const mid = spun(spin, c2.x, c2.z);
+          layers.push({
+            ...solid({ x: c2.x, z: c2.z, w: wide * 2, d: wide * 2 }, t.y - lift(t.x, t.z), 0.01),
+            z: c2.z - wide,
+            draw: () => paintShade(ctx, wide, { ...mid, y: t.y }, proj),
+          });
+        }
         const gone = under && t.y > 0.9 ? makeWay(t.key, under.z > me.z && Math.abs(under.x - me.x) < under.w / 2 + 0.2) : 0;
+        // A tree that has been worked on hides people as any other does.
+        const thinned =
+          thing.crown || (thing.kind === 'tree' && t.h > 1.2)
+            ? makeWay(
+                t.key.replace(/fall\d+/, 'fall'),
+                inTheWay({ ...t, kind: 'tree', id: t.key } as unknown as Parameters<typeof inTheWay>[0], cover, proj, spin),
+              )
+            : 0;
         layers.push({
           ...solid({ x: t.x, z: t.z, w: t.w, d: t.d }, t.y - lift(t.x, t.z), t.h),
           z: on ? on.z + on.d / 2 + 0.002 + (t.z - on.z) * 0.001 : thing.kind === 'hatch' ? overTops(t.x, t.z, t.y) - 0.005 : t.z + 0.01,
           draw: () => {
             ctx.save();
-            ctx.globalAlpha = (1 - gone * 0.55) * (1 - 0.8 * ((thing.of && cleared.get(thing.of)) || 0));
+            ctx.globalAlpha = (1 - gone * 0.55) * (1 - thinned * 0.72) * (1 - 0.8 * ((thing.of && cleared.get(thing.of)) || 0));
             overRidge({ x: at.x, y: t.y, front: at.z }, t.h, () =>
               paintPartsAt(ctx, inHaze(t.parts, air, hazeOf(at.z)), at.x, t.y, at.z, yaw, proj, look),
             );
@@ -1984,6 +2005,19 @@
             const lost = lostLimbs2D(frame, actor.palette, tall);
             lost?.behind(ctx);
             gear?.behind();
+            const tool = hasTool(actor.motion) && rWrist && waterline === null ? actor.motion : null;
+            const ppm = (figureH * (1 - 0.3 * chibi)) / 1.68;
+            const yawed = (yawDeg * Math.PI) / 180;
+            const swingTool = () =>
+              tool &&
+              paintRods(
+                ctx,
+                toolRods(tool, animElapsed, { x: rWrist!.x / ppm, y: -rWrist!.y / ppm, z: 0 }, yawed),
+                (p) => ({ x: p.x * ppm, y: -p.y * ppm }),
+                ppm,
+                Math.max(0.8, s * 0.007),
+              );
+            if (Math.cos(yawed) < -0.3) swingTool();
             paintRigActor(
               ctx,
               frame,
@@ -2002,6 +2036,7 @@
             );
             lost?.front(ctx);
             gear?.front();
+            if (Math.cos(yawed) >= -0.3) swingTool();
             if (waterline !== null) {
               ctx.restore();
               ctx.restore();

@@ -1,5 +1,7 @@
 import type { Game } from '@lifesim/engine';
 import {
+  cutTrees,
+  toolFor,
   ANIMAL_ACTIONS,
   animalCondition,
   animalFeeling,
@@ -49,6 +51,7 @@ import {
   leftBehind,
 } from '@lifesim/bundled';
 import { AnglingState } from './angling.svelte';
+import { treeCare } from './cut-trees';
 import { bedCare, bedWants, savedBed } from './growing';
 import { shortActorLabel } from '../../components/world/world-stage-state';
 import { Trail } from './leave-marks';
@@ -287,7 +290,7 @@ export class StreetState {
       }
       const water = ctrl.angling ? [waterId(ctrl.angling.spot)] : [];
       ctrl.noteBeside([...water, ...new Set(reach.flatMap((i) => i.beside ?? (i.kind === 'animal' ? [i.target!] : [])))]);
-      if (this.caring && !reach.some((i) => i.target === this.caring!.id)) this.caring = null;
+      if (this.caring && !reach.some((i) => i.target === this.caring!.id || `logs:${i.target}` === this.caring!.id)) this.caring = null;
       const there = this.wanted && reach.find((i) => i.id === this.wanted!.id);
       if (there) {
         const { use } = this.wanted!;
@@ -498,6 +501,7 @@ export class StreetState {
     } else if (i.kind === 'item') void this.pickUp(i.target!);
     else if (i.kind === 'animal') void this.tendAnimal(`animals.pet||${i.target}`, i.target!);
     else if (i.kind === 'bed') this.atBed(i.target!);
+    else if (i.kind === 'tree') this.care(i.target!);
     else if (i.kind === 'fish') void this.fish(i);
     else if (i.kind === 'spar') void this.spar(i.target!);
     else if (i.kind === 'foe') void this.spar(i.target!, 'combat.fight');
@@ -771,6 +775,7 @@ export class StreetState {
   /** The other thing to do about something in reach. */
   async more(i: Interactable): Promise<void> {
     if (i.kind === 'animal' || i.kind === 'bed') return this.care(i.target!);
+    if (i.kind === 'item') return this.care(`logs:${i.target}`);
     if (i.kind !== 'foe' || this.busy) return;
     this.busy = true;
     try {
@@ -865,6 +870,19 @@ export class StreetState {
   /** What can be done for an animal in reach. Greyed-out things say why. */
   care(id: string): void {
     const game = session.game;
+    if (game && /^(tree|soil|logs)\b/.test(id)) {
+      this.record();
+      this.caredFor = session.version;
+      const at = this.reach.find((i) => i.target === id);
+      const [, x, z] = id.split(':');
+      const cut = cutTrees(game.world)[`${x}:${z}`];
+      this.caring = treeCare(
+        game,
+        id,
+        id.startsWith('tree:') && at ? { kind: at.beside![0]!.split(':')[1]!, says: cut || at.detail ? at.detail! : '' } : null,
+      );
+      return;
+    }
     if (game && id.includes('#')) {
       this.record();
       this.caredFor = session.version;
@@ -928,6 +946,7 @@ export class StreetState {
   private atWork = false;
   /** Do something for an animal, or at a bed. */
   async tend(key: string, id: string): Promise<void> {
+    if (key.startsWith('timber.')) return this.cutWood(key);
     if (!id.includes('#')) return this.tendAnimal(key, id);
     if (!session.game || this.busy || session.timedActivity) return;
     this.busy = true;
@@ -938,6 +957,33 @@ export class StreetState {
       const at =
         beds.find((t) => t.id === id) ?? (me && beds.sort((a, b) => Math.hypot(a.x - me.x, a.z - me.z) - Math.hypot(b.x - me.x, b.z - me.z))[0]);
       if (at) this.ctrl?.workAt(at.x, at.z, key.startsWith('farming.water') ? 'watering' : 'gardening');
+      this.atWork = true;
+      const res = await session.perform(key);
+      if (!res.ok) this.notice = res.reason ?? 'That did not work.';
+    } finally {
+      this.busy = false;
+    }
+  }
+
+  /** At a tree or a log, with whatever tool it is done with. */
+  private async cutWood(key: string): Promise<void> {
+    const game = session.game;
+    if (!game || this.busy || session.timedActivity) return;
+    this.busy = true;
+    try {
+      this.record();
+      const me = this.ctrl?.getPlayer();
+      const at = this.reach.find((i) => i.id === this.caring?.id || i.target === this.caring?.id || `logs:${i.target}` === this.caring?.id);
+      const job = key.includes('.split') ? 'split' : key.includes('.limb') ? 'limb' : /buck|planks/.test(key) ? 'saw' : 'fell';
+      const by = toolFor(game, game.player.id, job)?.tool;
+      // Out of the way while they work; what comes next is offered when they are done.
+      this.caring = null;
+      if (me)
+        this.ctrl?.workAt(
+          at?.x ?? me.x + Math.sin(me.yawRad),
+          at?.z ?? me.z + Math.cos(me.yawRad),
+          key.includes('.plant') ? 'gardening' : by === 'axe' ? 'chopping' : by === 'chainsaw' ? 'chainsawing' : 'sawing',
+        );
       this.atWork = true;
       const res = await session.perform(key);
       if (!res.ok) this.notice = res.reason ?? 'That did not work.';

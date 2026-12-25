@@ -1,5 +1,6 @@
 import { footprintOf } from '@lifesim/bundled';
 import type { ItemDef } from '@lifesim/engine';
+import { limb } from './plants';
 import { ball, box, cyl, hashText, shade, type PropPart } from './prop-parts';
 
 // What things look like when they've been put down. An item may name its shape; otherwise its tags and size decide.
@@ -31,18 +32,49 @@ export interface ItemLook {
   h: number;
 }
 
+/** Metres from end to end. */
+const LENGTH: Record<string, number> = { log: 1.7, firewood: 0.42 };
+const STACKED = new Set(Object.keys(LENGTH));
+/** Whether several of it are drawn as a stack instead of a parcel. */
+export const stacks = (item: ItemDef | undefined): boolean => STACKED.has(item?.shape ?? '');
+
 const looks = new Map<string, ItemLook>();
 
-export function itemLook(item: ItemDef | undefined, id: string): ItemLook {
+export function itemLook(item: ItemDef | undefined, id: string, qty = 1): ItemLook {
   const size = footprintOf(item);
   const shape = shapeOf(item, size);
-  const key = `${id}|${shape}|${size}`;
+  const n = stacks(item) ? Math.min(9, qty) : 1;
+  const key = `${id}|${shape}|${size}|${n}`;
   const known = looks.get(key);
   if (known) return known;
-  const parts = build(shape, size * 0.94, TINTS[hashText(id) % TINTS.length]!);
-  const look = { parts, size, h: parts.reduce((m, p) => Math.max(m, p.y + p.h), 0) };
+  const parts = STACKED.has(shape) ? stack(shape, n) : build(shape, size * 0.94, TINTS[hashText(id) % TINTS.length]!);
+  const look = { parts, size: STACKED.has(shape) ? Math.max(size, LENGTH[shape]!) : size, h: parts.reduce((m, p) => Math.max(m, p.y + p.h), 0) };
   looks.set(key, look);
   return look;
+}
+
+/** Lengths of wood lying side by side, and the next row in the hollows between them. */
+function stack(shape: string, n: number): PropPart[] {
+  const long = LENGTH[shape]!;
+  const r = shape === 'log' ? 0.13 : 0.05;
+  const each = shape === 'log' ? 1 : 3;
+  const total = n * each;
+  const wide = total > 5 ? 4 : total > 2 ? 3 : total;
+  const parts: PropPart[] = [];
+  let [row, left] = [0, total];
+  while (left > 0) {
+    const inRow = Math.min(left, Math.max(1, wide - row));
+    for (let i = 0; i < inRow; i++) {
+      const z = (i - (inRow - 1) / 2) * r * 2.04;
+      const y = row * r * 1.76;
+      const bark = shade('#6e4c34', ((i * 7 + row * 3) % 5) * 0.05 - 0.1);
+      parts.push(limb(-long / 2, y + r, z, long, 0.01, 0, r * 2, bark, 0.94));
+      for (const side of [-1, 1]) parts.push(limb((side * long) / 2 - 0.006, y + r, z, 0.02, 0.01, 0, r * 1.7, '#e2c08f', 1));
+    }
+    left -= inRow;
+    if (++row >= wide) break;
+  }
+  return parts;
 }
 
 /** Facing +z, standing on y = 0, `s` metres across. */
