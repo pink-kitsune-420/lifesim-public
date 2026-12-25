@@ -1,7 +1,10 @@
 import {
   boatCheck,
+  isAircraft,
   isBoat,
   MONEY,
+  PILOTING,
+  pilotCheck,
   TOWN_GROWTH,
   round5,
   travelEnergyRate,
@@ -24,6 +27,8 @@ export interface VehicleDef {
   /** true: it stays where you leave it (bike, car). false: you carry it (skateboard). */
   parks: boolean;
   needsLicence?: boolean;
+  /** How far along they have to be in a skill before anyone sells them one. */
+  needsSkill?: { stat: string; level: number; reason: string };
   /** It floats: left at a mooring or a shore, never on a street. */
   afloat?: boolean;
   description: string;
@@ -105,6 +110,7 @@ export function parkVehicle(game: Game, who: Id, spot: { x: number; z: number; y
 /** What stops `who` from riding, wherever the vehicle is: true when nothing does. */
 export function rideCheck(game: Game, who: Id, mode: string): true | string {
   if (isBoat(mode)) return boatCheck(game, who, mode);
+  if (isAircraft(mode)) return pilotCheck(game, who);
   if (mode === 'car') {
     if (!game.char(who).flags[LICENCE_FLAG]) return "You don't have a driving licence.";
     if (game.hasCondition(who, TIPSY)) return "You've been drinking. Leave the car.";
@@ -144,7 +150,7 @@ export const transport: ModDefinition = {
   id: 'transport',
   name: 'Getting Around',
   version: '0.1.1',
-  description: 'Bikes, skateboards, rental e-scooters, cars, taxis and boats. Bikes, cars and boats stay where you leave them.',
+  description: 'Bikes, skateboards, rental e-scooters, cars, taxis, boats and aircraft. Bikes, cars, boats and aircraft stay where you leave them.',
   requires: { 'core-life': '^0.3.2' },
   migrations: [
     {
@@ -437,6 +443,36 @@ export const transport: ModDefinition = {
       description: 'A small cabin, a big engine, and a deck you can walk all the way round while she goes.',
     });
 
+    const hours = { stat: PILOTING, level: 8, reason: 'They want to see more hours in your logbook first. Hire one, or take lessons.' };
+    vehicles.add({
+      id: 'light-plane',
+      label: 'Light plane',
+      mode: 'plane',
+      price: 28500,
+      soldAt: 'aircraft',
+      parks: true,
+      needsSkill: hours,
+      speedKmh: 180,
+      rainProtected: true,
+      resaleRatio: 0.75,
+      cargo: { capacity: 24, maxSize: 'large' },
+      description: 'One propeller, low wings, eight seats and an aisle to walk down while she flies herself.',
+    });
+    vehicles.add({
+      id: 'helicopter',
+      label: 'Helicopter',
+      mode: 'helicopter',
+      price: 46000,
+      soldAt: 'aircraft',
+      parks: true,
+      needsSkill: hours,
+      speedKmh: 200,
+      rainProtected: true,
+      resaleRatio: 0.75,
+      cargo: { capacity: 14, maxSize: 'large' },
+      description: 'Lifts straight up, stands still in the air, and comes down anywhere flat.',
+    });
+
     // Buying: places tagged vehicles:<cat> sell vehicles whose soldAt is <cat>.
     api.action({
       id: 'transport.buy',
@@ -456,6 +492,7 @@ export const transport: ModDefinition = {
         if (!g.isOpen(ctx.place)) return 'Closed.';
         if (vehiclesOf(g, ctx.actor.id).some((v) => v.kind === def.id)) return 'You already have one.';
         if (def.needsLicence && !ctx.actor.flags[LICENCE_FLAG]) return 'You need a driving licence first.';
+        if (def.needsSkill && g.stat(ctx.actor.id, def.needsSkill.stat) < def.needsSkill.level) return def.needsSkill.reason;
         if (g.stat(ctx.actor.id, MONEY) < def.price) return "You can't afford it.";
         return true;
       },

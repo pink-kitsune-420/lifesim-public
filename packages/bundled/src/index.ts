@@ -1040,7 +1040,10 @@ export {
   boatOf,
   boatsAway,
   boatTakenBy,
+  isAircraft,
   isBoat,
+  AIRFIELD_PLACE,
+  PILOTING,
   leaveBoat,
   takeBoat,
   swimEffort,
@@ -1156,6 +1159,7 @@ export * from './piece-look';
 export * from './dental-state';
 export * from './art-style';
 export * from './world-map-chunks';
+export * from './airfields';
 export * from './caves';
 export * from './world-kits';
 export * from './garb';

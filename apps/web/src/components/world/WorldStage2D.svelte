@@ -42,7 +42,7 @@
   import { StreetState } from '../../lib/world/street.svelte';
   import type { LooseThing } from '../../lib/world/street-things';
   import { HIP_HEIGHT, rideLook, type RideSpec } from '../../lib/world/vehicles';
-  import { onDeckToWorld, type Deck } from '../../lib/world/decks';
+  import { onDeckToWorld, sideInTheWay, type Deck } from '../../lib/world/decks';
   import { trafficOf } from '../../lib/world/street-traffic';
   import { applyProjectedHandTargetsToRig2DFrame, worldChoreographySession } from '../../lib/rig3d/choreography';
   import { readyForWorldActivity, registerWorldChoreographyProbe, resolveWorldStage2DSideActors } from './world-choreography-bridge';
@@ -1514,11 +1514,15 @@
       }
 
       // The hull under everyone's feet, and each thing on it in its own place among them.
+      /** Decks in the air, and how much later than where they are they have to be drawn to be over what lies below. */
+      const carried: { x: number; z: number; r: number; later: number }[] = [];
       const layDeck = (
         id: string,
         deck: Deck,
         size: { w: number; d: number },
         { x, y, z, yawRad }: { x: number; y: number; z: number; yawRad: number },
+        /** For what flies: how fast its blades go, and whether we are about inside it. */
+        flies: { spin: number; inside: boolean } = { spin: 0, inside: false },
       ) => {
         const mid = spun(spin, x, z);
         const at = (parts: PropPart[]) => () => paintPartsAt(ctx, parts, mid.x, y, mid.z, yawRad + (spin?.a ?? 0), proj, look);
@@ -1527,7 +1531,59 @@
           return { w: w * c + d * n, d: d * c + w * n };
         };
         const all = across(size.w, size.d);
-        layers.push({ ...solid({ x, z, ...all }, y - 0.4, deck.y + 0.38), z: z - all.d / 2, draw: at(deck.hull) });
+        const [land, facing] = [lift(x, z), yawRad + (spin?.a ?? 0)];
+        const up = y - land;
+        let later = 0;
+        if (up > 0.3) {
+          for (const i of [-0.5, 0, 0.5])
+            for (const j of [-0.5, 0, 0.5]) later = Math.max(later, overTops(x + i * all.w, z + j * all.d, y) - (z - all.d / 2));
+          const r = size.d * 0.42 * (1 / (1 + up * 0.012));
+          layers.push({
+            ...solid({ x, z, w: 0.4, d: 0.05 }, 0, 0.02),
+            z: z - all.d / 2,
+            draw: () => {
+              ctx.fillStyle = 'rgba(20, 14, 18, 0.24)';
+              ctx.beginPath();
+              ctx.ellipse(projX(proj, mid.x), projY(proj, land, mid.z), r * s, r * s * kz, 0, 0, Math.PI * 2);
+              ctx.fill();
+            },
+          });
+        }
+        carried.push({ x, z, r: size.d, later });
+        layers.push({ ...solid({ x, z, ...all }, y - 0.4, deck.y + 0.38), z: z - all.d / 2 + later, draw: at(deck.hull) });
+        for (const side of deck.cabin?.sides ?? []) {
+          if (flies.inside && sideInTheWay(side, facing, { x: 0, z: 1 })) continue;
+          const p = onDeckToWorld({ x, z, yawRad }, side);
+          layers.push({ ...solid({ ...p, ...across(side.w, side.d) }, y + deck.y, side.h), z: p.z + later, draw: at(side.parts) });
+        }
+        const top = z + all.d / 2 + later;
+        if (deck.cabin && !flies.inside)
+          layers.push({ ...solid({ x, z, ...all }, y + deck.y + deck.cabin.h, 0.1), z: top + 0.02, draw: at(deck.cabin.roof) });
+        for (const rotor of deck.rotors ?? []) {
+          if (rotor.over && flies.inside) continue;
+          const p = onDeckToWorld({ x, z, yawRad }, rotor);
+          const hub = spun(spin, p.x, p.z);
+          const [angle, reach] = [animElapsed * 16.3, rotor.reach * s];
+          const whirl = Math.min(1, flies.spin * 1.4);
+          if (whirl && !reducedMotionNow()) settling = true;
+          layers.push({
+            ...solid({ ...p, w: 0.4, d: 0.4 }, y + rotor.y, 0.1),
+            z: rotor.over ? top + 0.04 : p.z + later + 0.01,
+            draw: () => {
+              const [px, py] = [projX(proj, hub.x), projY(proj, y + rotor.y, hub.z)];
+              // Going round, a blur; standing still, blades.
+              const wide = rotor.about === 'up' ? 1 : Math.max(0.07, Math.abs(rotor.about === 'ahead' ? Math.cos(facing) : Math.sin(facing)));
+              if (whirl) {
+                ctx.fillStyle = `rgba(52, 58, 66, ${0.2 * whirl})`;
+                ctx.beginPath();
+                ctx.ellipse(px, py, reach * wide, reach * (rotor.about === 'up' ? kz : Math.max(ky, 0.35)), 0, 0, Math.PI * 2);
+                ctx.fill();
+              }
+              if (rotor.about === 'up') paintPartsAt(ctx, rotor.parts, hub.x, y + rotor.y, hub.z, facing + 0.62 + angle * whirl, proj, look);
+              else if (whirl < 0.6) paintPartsAt(ctx, rotor.parts, hub.x, y + rotor.y, hub.z, facing, proj, look);
+            },
+          });
+        }
         deck.fixtures.forEach((f, i) => {
           const p = onDeckToWorld({ x, z, yawRad }, f);
           const [size, base] = [across(f.w, f.d), y + deck.y + f.y];
@@ -1546,7 +1602,7 @@
             paint();
             ctx.restore();
           };
-          layers.push({ ...solid({ ...p, ...size }, base, f.h), z: p.z, draw: gone ? draw : paint });
+          layers.push({ ...solid({ ...p, ...size }, base, f.h), z: p.z + later, draw: gone ? draw : paint });
         });
       };
       for (const mover of worldCtrl.getStreetMovers()) {
@@ -1560,7 +1616,7 @@
         const front = at.z + wide.d / 2;
         if (sunk(front, t.h)) continue;
         if (t.deck) {
-          layDeck(t.id, t.deck, t, t);
+          layDeck(t.id, t.deck, t, t, { spin: t.spin ?? 0, inside: false });
           continue;
         }
         layers.push({
@@ -1644,7 +1700,7 @@
       const deck = ride?.spec.deck;
       if (ride && riding && deck) {
         // The hull under everyone's feet, and each thing on it in its own place among them.
-        layDeck('ride', deck, ride.spec, { ...riding, y: underfoot });
+        layDeck('ride', deck, ride.spec, { ...riding, y: ride.state.y ?? underfoot }, { spin: ride.state.spin ?? 0, inside: !!ride.aboard });
       } else if (ride && riding) {
         const parts = rideParts(ride.spec);
         layers.push({
@@ -1783,6 +1839,7 @@
           : 0;
         const rim = hull ? projY(proj, (actor.isPlayer ? underfoot : lift(actor.x, actor.z)) + 0.4, at.z + broad) : null;
         const away = fartherIds.has(actor.id);
+        const aboardOf = actor.rides?.at && carried.find((q) => Math.hypot(q.x - actor.x, q.z - actor.z) < q.r);
         if (ax < -figureH || ax > cw + figureH || feet < -20 || feet > ch + figureH || (outside && landEnds && at.z < zEnd)) continue;
         const selected = actor.id === selectedNpcId;
         const facesDeg = figureYawDeg(tilted, actor.yawRad + (spin?.a ?? 0), !lean);
@@ -1844,7 +1901,13 @@
         (away ? farLayers : layers).push({
           ...solid({ x: actor.x, z: actor.z, w: 0.3, d: 0.3 }, rise, 1.7),
           // Over a roof, they are in front of the whole house and not just the part behind them.
-          z: away ? at.z - past!.z : rise > (outside ? 0.3 : 0.02) ? overTops(actor.x, actor.z, actor.y) : actor.z,
+          z: aboardOf
+            ? actor.z + aboardOf.later
+            : away
+              ? at.z - past!.z
+              : rise > (outside ? 0.3 : 0.02)
+                ? overTops(actor.x, actor.z, actor.y)
+                : actor.z,
           draw: () => {
             ctx.save();
             if (floorLine !== null || ceiling !== null) {

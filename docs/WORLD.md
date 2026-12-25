@@ -74,6 +74,7 @@ Small things hit a ship on its way: a pitted plate, a sprung panel, a weeping se
 - **Fish.** Cast from a bank, a beach or a boat. Strike when the float goes under, reel, and let the line run when the fish does.
 - **Swim, dive and take a boat out.** The sea has reefs, kelp, a wreck and drowned ruins. Watch your breath.
 - **Walk about on a boat under way.** A cabin boat or an old cog lies by the sea and on large lakes. Take the wheel to steer. Let go of it and she holds her course, and stops by herself before the shore. On a shared server, friends can come aboard.
+- **Fly a helicopter or a light plane.** Both are for hire at the airfield outside Linden City or Harrow Bay. Hold Space to go up and C to come down; a plane needs the runway first. Leave the controls to walk about in the cabin. You can’t get out until it is down and standing still.
 - **Make and mend.** Turn wood, cloth, metal and herbs into things you can use, at home or at a workbench. Take what you don’t need apart.
 - **Search empty places** in worlds that have them. Going carefully takes longer and makes less noise.
 - **Sell what you grow, gather and catch** at grocers and markets.

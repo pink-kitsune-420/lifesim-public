@@ -189,8 +189,16 @@ const ART_BIBLE: ArtBible = {
 export const town: ModDefinition = {
   id: 'town',
   name: 'Harrow Bay',
-  version: '0.1.3',
+  version: '0.1.4',
   migrations: [
+    {
+      to: '0.1.4',
+      describe: 'an airstrip opens above the cliffs',
+      run(world) {
+        const field = PLACES.find((p) => p.id === 'cliffs.airfield')!;
+        world.places[field.id] ??= structuredClone(field);
+      },
+    },
     {
       to: '0.1.3',
       describe: 'Add harbour landing landmarks to the market, cottage and boatyard.',

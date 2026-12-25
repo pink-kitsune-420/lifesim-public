@@ -105,11 +105,31 @@
       {:else if !street.outside}
         <button type="button" onclick={() => street.goOutside()}>Go outside</button>
       {:else if street.riding}
-        <span class="speed">{street.riding} · {street.speedKmh} km/h</span>
-        {#if street.aboard && !street.guest}
-          <button type="button" onclick={() => street.setCruise(!street.cruising)}>{street.cruising ? 'Stop her' : 'Sail on'}</button>
+        <span class="speed">
+          {street.riding} · {street.speedKmh} km/h{street.altitude === null ? '' : ` · ${street.altitude} m up`}
+        </span>
+        {#if street.craft && !street.aboard}
+          <span class="pair">
+            <button type="button" title="Hold to climb (Space)" {...held(1)}>Up</button>
+            <button type="button" title="Hold to come down (C)" {...held(-1)}>Down</button>
+          </span>
         {/if}
-        <button type="button" onclick={() => street.getOff()}>{street.afloat ? 'Get out' : 'Get off'}</button>
+        {#if street.aboard && !street.guest && (!street.craft || street.altitude !== null)}
+          <button type="button" onclick={() => street.setCruise(!street.cruising)}>
+            {street.craft
+              ? street.cruising
+                ? street.craft === 'plane'
+                  ? 'Circle here'
+                  : 'Hover here'
+                : 'Fly on'
+              : street.cruising
+                ? 'Stop her'
+                : 'Sail on'}
+          </button>
+        {/if}
+        {#if street.altitude === null}
+          <button type="button" onclick={() => street.getOff()}>{street.afloat || street.craft ? 'Get out' : 'Get off'}</button>
+        {/if}
       {:else}
         {#if street.air.fly}
           <button
@@ -241,6 +261,10 @@
     align-items: center;
     gap: 0.28rem;
     max-width: 30%;
+  }
+  .pair {
+    display: inline-flex;
+    gap: inherit;
   }
   button,
   .speed {

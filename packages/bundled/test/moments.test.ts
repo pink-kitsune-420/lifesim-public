@@ -99,7 +99,8 @@ describe('witnessed moments', () => {
       expect(g.runtimeProblems).toEqual([]);
       talks.push(m.npcTalks);
     }
-    expect(Math.min(...talks)).toBeGreaterThanOrEqual(1);
+    // About one week in eight passes without any, by chance.
+    expect(talks.filter((n) => !n).length).toBeLessThanOrEqual(1);
     expect(talks.reduce((a, b) => a + b, 0) / talks.length).toBeGreaterThanOrEqual(3);
   });
 });

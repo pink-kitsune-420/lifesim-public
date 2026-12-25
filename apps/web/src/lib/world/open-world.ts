@@ -1,3 +1,4 @@
+import { layAirfieldPaving } from './airfield-props';
 import { findPuddles, type Puddle } from './puddles';
 import { lookKey, lookOf, seasonalGround, seasonalParts, type Look } from './seasonal';
 import { AFLOAT, depthOf, stopsIn, type GoingBy } from './in-water';
@@ -245,6 +246,8 @@ const SEAM = '#7d5838';
 
 /** How much ground the things a town plan puts out take up. */
 const STANDING: Record<string, [number, number]> = {
+  hangar: [17, 15],
+  windsock: [0.3, 0.3],
   well: [1.8, 1.8],
   'market-cross': [2.2, 2.2],
   'market-stall': [2.8, 1.5],
@@ -666,7 +669,7 @@ export function buildOutdoorChunk(chunk: WorldMapChunk, patch: LandPatch | null 
         CHUNK_METRES,
         CHUNK_METRES,
         -0.03,
-        allWater ? WATER : chunk.curated && !old ? (later ? DECK : ruined ? '#8fa06f' : GRASS_CITY) : GRASS,
+        allWater ? WATER : chunk.curated && !old && !chunk.field ? (later ? DECK : ruined ? '#8fa06f' : GRASS_CITY) : GRASS,
       ),
     );
 
@@ -971,6 +974,8 @@ export function buildOutdoorChunk(chunk: WorldMapChunk, patch: LandPatch | null 
     } else if (lm.kind === 'paving') {
       const [w, d] = [(lm.w ?? 60) * U, (lm.h ?? 60) * U];
       if (lm.what === 'pad') layPad(ground, x, z, w, d);
+      else if (lm.what === 'runway' || lm.what === 'apron' || lm.what === 'helipad')
+        for (const [lx, lz] of layAirfieldPaving(ground, lm.what, x, z, w, d)) put('runway-light', lx, lz, 0.2, 0.2, { solid: false });
       else if (lm.what === 'earth') ground.push(slab(x, z, w, d, 0.0005, ruined ? '#a89f82' : '#a8a97f'));
       else if (lm.what === 'tarmac') ground.push(slab(x, z, w, d, 0.004, '#7f8084'));
       else if (lm.what === 'gravel') ground.push(slab(x, z, w, d, 0.004, '#bdb096'));
@@ -1375,6 +1380,17 @@ export function buildOutdoorChunk(chunk: WorldMapChunk, patch: LandPatch | null 
     );
   });
 
+  if (chunk.field) {
+    const paved = chunk.landmarks.filter((l) => l.kind === 'paving');
+    for (let i = 0; i < 210; i++) {
+      const [px, py] = [rnd() * 512, rnd() * 512];
+      if (paved.some((l) => Math.abs(l.x - px) < l.w! / 2 + 3 && Math.abs(l.y - py) < l.h! / 2 + 3)) continue;
+      // Trees only on the far side of the road, out of everybody's way.
+      const tree = py > 300 && i % 9 === 0;
+      if (tree) put(i % 2 ? 'oak' : 'birch', ...at(px, py), 0.7, 0.7);
+      else put(i % 5 ? 'grass' : 'flowers', ...at(px, py), 0.9, 0.5, { solid: false });
+    }
+  }
   // Street furniture along the avenues, kept off the crossings and doorways
   if (chunk.curated) {
     const free = (x: number, z: number) =>
@@ -1782,6 +1798,34 @@ export class OpenWorld implements ChunkStreamer {
         if (top > best && top <= feet + STEP_UP) best = top;
       }
     return best;
+  }
+
+  /** Somewhere on the apron kept for whoever has an aircraft of their own; the `nth` of them. */
+  bayNear(x: number, z: number, nth: number): { x: number; z: number } | null {
+    const bays = this.near(x, z, 120).flatMap((c) => c.moorings.filter((m) => m.what === 'bay'));
+    return bays[nth % (bays.length || 1)] ?? null;
+  }
+  /** The highest thing within `radius` of a point, whether anyone could stand on it or not. */
+  topOver(x: number, z: number, radius: number): number {
+    const ground = this.groundAt(x, z);
+    let best = ground;
+    const over = (b: WorldAABB) => {
+      if (x < b.minX - radius || x > b.maxX + radius || z < b.minZ - radius || z > b.maxZ + radius) return;
+      best = Math.max(best, topOf(b, Math.max(b.minX, Math.min(b.maxX, x)), Math.max(b.minZ, Math.min(b.maxZ, z)), ground));
+    };
+    this.parked.forEach(over);
+    this.traffic.forEach(over);
+    for (const c of this.near(x, z, radius + 0.1)) c.solids.forEach(over);
+    return best;
+  }
+  /** Why something `long` metres from end to end can't come down there, or null. */
+  noLanding(x: number, z: number, yawRad: number, radius: number, long: number): string | null {
+    if (this.overWater(x, z)) return 'Not on the water.';
+    if (this.isVoid(x, z)) return 'There is nothing to come down on.';
+    if (this.blocked(x, z, radius)) return "There isn't room to come down here.";
+    const [s, c] = [(Math.sin(yawRad) * long) / 2, (Math.cos(yawRad) * long) / 2];
+    const at = [this.groundAt(x + s, z + c), this.groundAt(x - s, z - c), this.groundAt(x + c, z - s), this.groundAt(x - c, z + s)];
+    return Math.max(...at) - Math.min(...at) > long * 0.22 ? 'Too steep to come down here.' : null;
   }
 
   /** Whether there is only water below: nowhere to come down. */

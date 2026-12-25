@@ -82,13 +82,17 @@ function monthOldSave() {
       day = Math.floor(g.world.time / 1440);
     }
   }
-  return Buffer.from(JSON.stringify(g.save()));
+  // A day in the past with something to remember in it; which ones have that depends on how this life went.
+  const remembered = g.memoriesOf(g.player.id).map((m) => Math.floor(m.t / 1440) + 1);
+  return { save: Buffer.from(JSON.stringify(g.save())), remembered: remembered.find((d) => d >= 3 && d < 28)! };
 }
 
 test('an imported month-old life supports large-text keyboard lookup and jumps', async ({ page }, info) => {
   await page.setViewportSize({ width: info.project.name === 'mobile' ? 320 : 390, height: info.project.name === 'mobile' ? 568 : 844 });
+  const { save, remembered } = monthOldSave();
+  expect(remembered).toBeDefined();
   await page.goto('/');
-  await page.getByLabel('Save file', { exact: true }).setInputFiles({ name: 'day-31.json', mimeType: 'application/json', buffer: monthOldSave() });
+  await page.getByLabel('Save file', { exact: true }).setInputFiles({ name: 'day-31.json', mimeType: 'application/json', buffer: save });
   await expect(page.getByRole('region', { name: 'Previously' }).getByText('Next commitment')).toBeVisible();
   const settings = await openView(page, 'settings');
   await settings.getByLabel('Text size').selectOption('larger');
@@ -101,8 +105,8 @@ test('an imported month-old life supports large-text keyboard lookup and jumps',
   const journal = await openView(page, 'journal');
   const query = journal.getByRole('searchbox');
   await query.focus();
-  await page.keyboard.type('Day 7');
-  await expect(journal.getByRole('heading', { name: 'Sunday, day 7', exact: true })).toBeVisible();
+  await page.keyboard.type(`Day ${remembered}`);
+  await expect(journal.getByRole('heading', { name: new RegExp(`, day ${remembered}$`) })).toBeVisible();
   await expect(journal.getByText(/day 31/i)).toHaveCount(0);
   await query.fill('Mara');
   await expect(journal.locator('.diary')).toContainText(/Mara/);

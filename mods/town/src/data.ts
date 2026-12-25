@@ -152,6 +152,18 @@ export const PLACES: Place[] = [
     public: true,
     description: 'Fishing boats knock gently against the quay. Coiled ropes dry on the stone.',
   },
+  {
+    id: 'cliffs.airfield',
+    name: 'Harrow Airstrip',
+    district: 'cliffs',
+    kind: 'airfield',
+    viewpoint: 'interior',
+    tags: ['airfield', 'vehicles:aircraft'],
+    hours: daily(hm(7), hm(21)),
+    public: true,
+    description: 'One runway above the cliffs, a clubhouse with sea wind in the gutters, and aircraft to hire by the minute.',
+    ambience: [{ from: hm(7), to: hm(21), text: 'The windsock snaps straight, drops, and snaps straight again.' }],
+  },
   ...['harbour', 'hightown'].map((d) => ({
     id: `${d}.homes`,
     name: `Homes in ${d}`,

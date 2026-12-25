@@ -1698,7 +1698,10 @@
       if (session.game) {
         syncWorldStage3DChoreography(session.game.player.id, playerRig, actorRigs, animDt, player.roomId);
       }
-      below.update([player, ...secondary]);
+      const flown = [...(ride ? [ride] : []), ...worldCtrl.getOthersRides()].flatMap(({ spec, state: { x, y, z } }) =>
+        spec.air && y !== undefined ? [{ x, y, z, floorY: worldCtrl!.getOpenWorld().groundAt(x, z), r: spec.d * 0.42 }] : [],
+      );
+      below.update([...flown, player, ...secondary]);
       if (below.mesh.parent !== scene) scene.add(below.mesh);
       if (worldMats && looseThings.update(worldCtrl.getLooseThings(), worldMats)) styleDirty = true;
       if (looseThings.group.parent !== scene) scene.add(looseThings.group);
@@ -1708,13 +1711,15 @@
       const fishing = worldCtrl.getTackle();
       tackle.update(fishing?.tackle ?? null, fishing?.ground ?? 0);
       if (tackle.group.parent !== scene) scene.add(tackle.group);
-      if (worldMats && movers3D.update(worldCtrl.getStreetMovers(), worldMats)) styleDirty = true;
+      if (worldMats && movers3D.update(worldCtrl.getStreetMovers(), worldMats, rawDt)) styleDirty = true;
       if (movers3D.group.parent !== scene) scene.add(movers3D.group);
       if (worldMats && animals3D.update([...worldCtrl.getAnimals(), ...lifted(worldCtrl)], worldMats)) styleDirty = true;
       if (animals3D.group.parent !== scene) scene.add(animals3D.group);
       if (streetScene) {
         if (streetScene.update(worldCtrl.getOpenWorld(), player.x, player.z)) styleDirty = true;
-        streetScene.setRide(ride, (x, z) => worldCtrl!.groundAt(x, z));
+        // Looking in from outside, the roof and the near side come off while somebody walks about in there.
+        const eye = ride?.aboard && cameraMode !== 'first-person' ? (cameraMode === 'isometric-25d' ? orthoCam : perspCam) : null;
+        if (streetScene.setRide(ride, (x, z) => worldCtrl!.groundAt(x, z), rawDt, eye?.position ?? null)) styleDirty = true;
         // Nobody rows with a rod in their hands.
         streetScene.setOars(worldCtrl.angling ? null : ride, animElapsed);
         streetScene.setDaylight(daylightNow);
@@ -1723,7 +1728,13 @@
         submerged = eyeIn ? Math.min(1, submerged + rawDt * 5) : Math.max(0, submerged - rawDt * 6);
         streetScene.setWater(worldCtrl.getOpenWorld(), player, worldCtrl.diving, submerged > 0.5, rawDt, animElapsed, daylightNow);
         if (scene.background instanceof THREE.Color)
-          streetScene.setHorizon(session.game!.world, player, scene.background, skyOver(session.game!.world));
+          // Round the eye, not the player: the camera may stand well back from them.
+          streetScene.setHorizon(
+            session.game!.world,
+            cameraMode !== 'isometric-25d' && perspCam ? perspCam.position : player,
+            scene.background,
+            skyOver(session.game!.world),
+          );
       }
       if (builtRoom) {
         builtRoom.updateProps(animDt, animElapsed);

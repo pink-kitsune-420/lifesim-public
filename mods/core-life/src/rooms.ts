@@ -457,6 +457,25 @@ export function roomsOfPlace(place: Place | undefined): RoomDef[] {
     ];
   }
 
+  if (place.kind === 'airfield') {
+    return [
+      {
+        id: 'desk',
+        name: 'Flight Desk',
+        kind: 'office',
+        description: 'A counter with a weather chart, a rack of headsets, and a window over the runway.',
+        tags: ['shop', 'vehicles:aircraft', 'work'],
+      },
+      {
+        id: 'lounge',
+        name: 'Clubroom',
+        kind: 'lounge',
+        description: 'Sagging sofas, model aeroplanes on strings, and a kettle that never quite cools down.',
+        tags: ['social'],
+      },
+    ];
+  }
+
   if (place.kind === 'car-lot') {
     return [
       {

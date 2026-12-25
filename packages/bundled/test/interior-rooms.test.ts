@@ -380,7 +380,7 @@ describe('Interior Rooms & Generated Room Assets', () => {
 
       // Chunked infinite-world map DB: curated city chunks + deterministic outer frontier chunks + per-chunk AI catalog
       const curated = worldMapChunkDb.curatedChunks(g.world);
-      expect(curated.length).toBe(scenarioId === 'city.new-in-town' ? 4 : 3);
+      expect(curated.length).toBe(scenarioId === 'city.new-in-town' ? 5 : 4);
       for (const ch of curated) {
         expect(ch.plots.some((p) => /Homes in /i.test(p.name))).toBe(false);
         expect(renderWorldChunkSvg(ch).startsWith('<svg ')).toBe(true);

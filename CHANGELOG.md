@@ -8,6 +8,11 @@ Each mod also carries its own semver in its definition; breaking data changes sh
 
 ### Added
 
+- **Planes and helicopters you can walk about in while they fly.** Linden City and Harrow Bay each have an airfield outside town, with a
+  runway, helipads and a clubhouse. Hire a helicopter or a light plane by the minute, take lessons to raise the new Piloting skill, or
+  buy one of your own. A helicopter lifts straight up and hovers. A plane needs a run at the runway and never stops in the air. Leave the
+  controls and it flies on, hovers or circles while you walk round the cabin or take a seat. Aircraft climb over whatever is in front of them,
+  land only where there is room, and never crash. A game saved in the air loads in the air, and friends on a shared server can come along.
 - **Boats you can walk about on while they sail.** A cabin boat lies at the jetties by the sea and on large lakes, hired by the minute in
   modern towns, and Aldermere's lakes have an old cog with a mast and a tiller. Go aboard and you are on deck. Take the wheel to
   steer; let go of it under way and she holds her course while you walk round the cabin, sit on the bench or look out from the bow. She

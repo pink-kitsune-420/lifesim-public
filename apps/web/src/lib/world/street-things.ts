@@ -14,8 +14,9 @@ import {
   type OwnedVehicle,
 } from '@lifesim/bundled';
 import type { Game } from '@lifesim/engine';
+import { aircraftDeck } from './aircraft-parts';
 import { boatDeck, buildBoat } from './boat-parts';
-import { deckParts } from './decks';
+import { deckParts, deckTop } from './decks';
 import { itemLook } from './item-parts';
 import type { OpenWorld } from './open-world';
 import { DEFAULT_PROP_COLORS, buildProp, hashText, turnParts, type PropPart } from './prop-parts';
@@ -56,7 +57,7 @@ export function rideSpecOf(game: Game, v: OwnedVehicle): RideSpec | null {
   const def = vehicleDefs(game).get(v.kind);
   const spec = def && RIDES[def.mode];
   const kit = worldKitOf(game.world)?.id;
-  const deck = spec?.deck && { deck: boatDeck(deckKind(spec), spec.w, spec.d, colours(v.uid).accent) };
+  const deck = spec?.deck && { deck: deckOf(spec, colours(v.uid).accent) };
   return spec ? { ...spec, label: def.label, ...(kit ? { kit } : {}), ...deck } : null;
 }
 
@@ -72,24 +73,25 @@ export function turnedParts(t: Pick<LooseThing, 'parts' | 'yawRad'>): PropPart[]
   return turnParts(t.parts, Math.round(t.yawRad / (Math.PI / 2)));
 }
 
-const deckKind = (spec: RideSpec) => (spec.mode === 'cog' ? 'cog' : 'cabin');
+const deckOf = (spec: RideSpec, paint: string) =>
+  spec.air ? aircraftDeck(spec.air.kind, paint) : boatDeck(spec.mode === 'cog' ? 'cog' : 'cabin', spec.w, spec.d, paint);
+/** How tall it is, standing there. */
+const tallOf = (spec: RideSpec) => (spec.air ? deckTop(spec.deck!) : spec.deck ? 2.2 : spec.by ? 0.5 : spec.mode === 'car' ? 1.5 : 1.1);
 const boatLook = (spec: RideSpec, paint: string) =>
-  spec.deck
-    ? deckParts(boatDeck(deckKind(spec), spec.w, spec.d, paint))
-    : buildBoat(spec.mode === 'sail' ? 'sail' : 'rowboat', spec.w, spec.d, paint);
+  spec.deck ? deckParts(deckOf(spec, paint)) : buildBoat(spec.mode === 'sail' ? 'sail' : 'rowboat', spec.w, spec.d, paint);
 
 /** What the id of a boat anyone may take out starts with, among the loose things. */
 export const PUBLIC_BOAT = 'boat:';
 
-/** Boats at the jetties around a point, or wherever they were last left. */
+/** Boats at the jetties and aircraft on the airfields around a point, or wherever they were last left. */
 export function publicBoats(game: Game, open: OpenWorld, x: number, z: number): LooseThing[] {
   const away = boatsAway(game.world);
   return open.near(x, z, 200).flatMap((c) =>
     c.moorings.flatMap((m): LooseThing[] => {
-      if (boatTakenBy(game, m.id)) return [];
+      if (m.what === 'bay' || boatTakenBy(game, m.id)) return [];
       const at = away[m.id] ?? m;
       const hired = c.town && !c.old;
-      const spec = RIDES[m.what === 'big-boat' ? (c.old || worldKitOf(game.world)?.id === 'medieval' ? 'cog' : hired ? 'hired-launch' : 'launch') : hired ? 'hired-boat' : 'rowboat']!; // prettier-ignore
+      const spec = RIDES[m.what === 'plane' || m.what === 'helicopter' ? `hired-${m.what}` : m.what === 'big-boat' ? (c.old || worldKitOf(game.world)?.id === 'medieval' ? 'cog' : hired ? 'hired-launch' : 'launch') : hired ? 'hired-boat' : 'rowboat']!; // prettier-ignore
       return [
         {
           key: `${m.id}:${at.x.toFixed(1)}:${at.z.toFixed(1)}`,
@@ -97,12 +99,12 @@ export function publicBoats(game: Game, open: OpenWorld, x: number, z: number): 
           id: `${PUBLIC_BOAT}${m.id}`,
           label: spec.label,
           x: at.x,
-          y: 0,
+          y: open.groundAt(at.x, at.z),
           z: at.z,
           yawRad: at.yaw,
           w: spec.w,
           d: spec.d,
-          h: spec.deck ? 2.2 : 0.5,
+          h: tallOf(spec),
           parts: boatLook(spec, DEFAULT_PROP_COLORS.accent),
           spec,
         },
@@ -144,10 +146,13 @@ export function parkedVehicles(game: Game, open: OpenWorld): LooseThing[] {
     if (!at) {
       const door = open.doorOf(v.at);
       if (!door) return;
-      const free = spec.by
-        ? // A new boat waits at the water nearest its place.
-          open.waterNear(door.x + (i % 3) * 3, door.z, 'boat', 60, spec.radius + 0.1)
-        : open.nearestFree(door.x + 3 + (i % 3) * 2.2, door.z + 1.2, spec.radius + 0.1);
+      const bay = spec.air && open.bayNear(door.x, door.z, i);
+      const free =
+        bay ||
+        (spec.by
+          ? // A new boat waits at the water nearest its place.
+            open.waterNear(door.x + (i % 3) * 3, door.z, 'boat', 60, spec.radius + 0.1)
+          : open.nearestFree(door.x + 3 + (i % 3) * 2.2, door.z + 1.2, spec.radius + 0.1));
       if (!free) return;
       at = { ...free, yaw: Math.PI / 2 };
     }
@@ -162,12 +167,13 @@ export function parkedVehicles(game: Game, open: OpenWorld): LooseThing[] {
       yawRad: at.yaw,
       w: spec.w,
       d: spec.d,
-      h: spec.deck ? 2.2 : spec.by ? 0.5 : spec.mode === 'car' ? 1.5 : 1.1,
-      parts: spec.by
-        ? boatLook(spec, colours(v.uid).accent)
-        : spec.prop
-          ? buildProp(spec.prop, spec.w, spec.d, { ...colours(v.uid), ...(spec.kit ? { kit: spec.kit } : {}) }, 7)
-          : [],
+      h: tallOf(spec),
+      parts:
+        spec.by || spec.air
+          ? boatLook(spec, colours(v.uid).accent)
+          : spec.prop
+            ? buildProp(spec.prop, spec.w, spec.d, { ...colours(v.uid), ...(spec.kit ? { kit: spec.kit } : {}) }, 7)
+            : [],
       spec,
     });
   });

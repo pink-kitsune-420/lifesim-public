@@ -362,8 +362,25 @@ export const PLACES: Place[] = [
       { from: hm(17), to: hm(20), text: 'Single shots, a long way apart. Everyone here is taking their time.' },
     ],
   },
+  {
+    id: 'eastfield.airfield',
+    name: 'Linden Airfield',
+    district: 'eastfield',
+    kind: 'airfield',
+    viewpoint: 'interior' as const,
+    tags: ['airfield', 'vehicles:aircraft'],
+    public: true,
+    hours: daily(hm(6), hm(22)),
+    description: 'A grass-edged runway east of town, with a clubhouse, a hangar, and a few aircraft to hire by the minute.',
+    ambience: [
+      { from: hm(6), to: hm(9), text: 'Dew on the wings. Somebody walks round a propeller with a torch, looking at every bolt.' },
+      { from: hm(12), to: hm(19), text: 'An engine coughs, catches, and settles into a hum that you feel in the window.' },
+    ],
+  },
 ];
 
+/** Places added in 0.7.3. */
+export const FLYING_PLACES = ['eastfield.airfield'];
 /** Places added after 0.2.0 (the 0.3.0 migration adds them to older saves). */
 export const HEALTH_PLACES = ['northgate.hospital', 'oldtown.pharmacy', 'northgate.gp'];
 /** Places added in 0.4.0. */

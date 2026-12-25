@@ -5,6 +5,7 @@
 import { owns } from '@lifesim/engine';
 import type { Game, Id, Place, World } from '@lifesim/engine';
 import { hash32 } from '@lifesim/images';
+import { AIRFIELD_KIND, airfieldLayout, airfieldTile, type Tile } from './airfields';
 import { caveId, cavePlace, wildTileOf } from './caves';
 import { countryside, inMountains, type Countryside } from './countryside';
 import { METRES_PER_UNIT, WORLD_CHUNK_SIZE } from './land';
@@ -38,7 +39,7 @@ export interface ChunkLandmark {
     | 'bridge'
     | 'grove'
     | 'pier'
-    /** Where a boat anyone may take out is tied up; `what` it is. */
+    /** Where a boat or an aircraft anyone may take out waits; `what` it is. A `bay` is empty, for one of your own. */
     | 'mooring'
     /** Something lying on the bottom; `what` it is: `wreck`, `ruin` or `boat`. */
     | 'sunken'
@@ -134,6 +135,8 @@ export interface WorldMapChunk {
   infill: ChunkInfillBuilding[];
   /** Curated city/town chunks vs. procedurally generated outer frontier chunks. */
   curated: boolean;
+  /** Laid out for one place in the open, with no streets or blocks. */
+  field?: true;
 }
 
 export function visibleMapPlaces(world: World, currentPlaceId?: string): Place[] {
@@ -746,6 +749,8 @@ export interface TownLayout {
   readonly chunks: Map<string, WorldMapChunk>;
   readonly cities: Map<string, { cx: number; cy: number }>;
   readonly places: Map<string, { x: number; y: number; cx: number; cy: number }>;
+  /** Places with a tile of their own outside town. */
+  readonly fields: Map<string, Tile>;
 }
 
 /** Every tile of an endless map, worked out when first asked for. */
@@ -767,12 +772,13 @@ export class WorldMapChunkDb {
 
     const worldId = this.worldIdOf(world);
     const biome = detectWorldBiome(world);
-    const layout: TownLayout = { worldId, biome, chunks: new Map(), cities: new Map(), places: new Map() };
+    const layout: TownLayout = { worldId, biome, chunks: new Map(), cities: new Map(), places: new Map(), fields: new Map() };
     const districts = mapDistrictChunks(world);
     const towns = new Set([...districts.values()].map((d) => `${d.cx}:${d.cy}`));
+    this.placeFields(world, layout, districts, places);
     for (const [distId, coord] of districts) {
       layout.cities.set(distId, { cx: coord.cx, cy: coord.cy });
-      const inDistrict = places.filter((p) => p.district === distId);
+      const inDistrict = places.filter((p) => p.district === distId && !layout.fields.has(p.id));
       const kit = planned(districtKitOf(world, distId));
       const chunk = kit
         ? buildKitDistrictChunk(world, worldId, kit, distId, coord.cx, coord.cy, inDistrict)
@@ -787,8 +793,66 @@ export class WorldMapChunkDb {
         });
       }
     }
+    for (const p of places) if (layout.fields.has(p.id)) this.buildField(world, layout, p);
     this.layouts.set(world, { signature, plan, layout });
     return layout;
+  }
+
+  /** Where the airfields go, each on level ground beside the district it belongs to. */
+  private placeFields(world: World, layout: TownLayout, districts: ReadonlyMap<string, Tile>, places: readonly Place[]): void {
+    const { worldId, biome } = layout;
+    const used = new Set([...districts.values()].map((d) => `${d.cx}:${d.cy}`));
+    const saved = savedTownPlan(world).districts;
+    for (const p of places) {
+      const home = p.kind === AIRFIELD_KIND && districts.get(p.district);
+      if (!home) continue;
+      const kit = planned(districtKitOf(world, p.district));
+      const ground = groundOfTile(world, home.cx);
+      const at =
+        saved[p.id] ??
+        airfieldTile(home, (cx, cy) => {
+          if (used.has(`${cx}:${cy}`) || ground?.adrift || groundOfTile(world, cx)?.id !== ground?.id) return null;
+          if (wilds(world, worldId, biome, () => false).closed(cx, cy) || (cy === 0 && biome !== 'generic')) return null;
+          // Better beside the road than across it.
+          return (!kit && (cx === 0 || cx === 1) ? 2 : 0) + (!kit && cy !== 0 && cy !== -1 ? 1 : 0);
+        });
+      if (!at) continue;
+      used.add(`${at.cx}:${at.cy}`);
+      layout.fields.set(p.id, { cx: at.cx, cy: at.cy });
+    }
+  }
+
+  /** One airfield, once the town it lies beside is there. */
+  private buildField(world: World, layout: TownLayout, p: Place): void {
+    const { worldId, biome } = layout;
+    const at = layout.fields.get(p.id)!;
+    const kit = planned(districtKitOf(world, p.district));
+    // The road goes on as it comes out of town.
+    const met = ([-1, 1] as const).flatMap((side) =>
+      (layout.chunks.get(chunkKey(worldId, at.cx + side, at.cy))?.roads ?? []).filter(
+        (r) => r.y1 === 256 && r.y2 === 256 && (r.x1 === (side < 0 ? 512 : 0) || r.x2 === (side < 0 ? 512 : 0)),
+      ),
+    )[0];
+    const road = met?.road ?? kit?.countryRoad ?? 'highway';
+    const { plot, landmarks } = airfieldLayout(p, road);
+    const key = chunkKey(worldId, at.cx, at.cy);
+    const chunk: WorldMapChunk = {
+      key,
+      worldId,
+      ...at,
+      kind: 'suburb',
+      biome,
+      title: p.name,
+      seed: hash32(`${worldId}|field|${p.id}`),
+      roads: [{ x1: 0, y1: 256, x2: 512, y2: 256, road, name: met?.name ?? kit?.roadName ?? 'Airfield Road' }],
+      landmarks,
+      plots: [plot],
+      infill: [],
+      curated: true,
+      field: true,
+    };
+    layout.chunks.set(key, builtFrom(world, chunk));
+    layout.places.set(p.id, { ...at, x: at.cx * WORLD_CHUNK_SIZE + plot.x, y: at.cy * WORLD_CHUNK_SIZE + plot.y });
   }
 
   /** Synchronize curated city/town districts & visible places into their `(cx, cy)` world chunks. */
@@ -829,8 +893,12 @@ export class WorldMapChunkDb {
 
   /** All the town tiles, sorted; only those on one piece of ground when it is given. */
   curatedChunks(world: World, ground?: Ground | null): WorldMapChunk[] {
-    const { worldId, cities, chunks } = this.layout(world);
+    const { worldId, cities, chunks, fields } = this.layout(world);
     const list: WorldMapChunk[] = [];
+    for (const [id, { cx, cy }] of fields) {
+      const ch = chunks.get(chunkKey(worldId, cx, cy));
+      if (ch && (!ground || world.districts[world.places[id]!.district]?.ground === ground.id)) list.push(ch);
+    }
     for (const [id, { cx, cy }] of cities) {
       if (ground && world.districts[id]?.ground !== ground.id) continue;
       const ch = chunks.get(chunkKey(worldId, cx, cy));
@@ -894,9 +962,9 @@ export function pinTownPlan(game: Game): void {
   const now = savedTownPlan(game.world);
   const layout = worldMapChunkDb.layout(game.world);
   const add: SavedTownPlan = { districts: {}, places: {} };
-  for (const [id, at] of layout.cities) if (!now.districts[id]) add.districts[id] = at;
+  for (const [id, at] of [...layout.cities, ...layout.fields]) if (!now.districts[id]) add.districts[id] = at;
   for (const chunk of layout.chunks.values())
-    for (const p of chunk.plots)
+    for (const p of chunk.field ? [] : chunk.plots)
       if (!now.places[p.placeId]) add.places[p.placeId] = { district: p.districtId, x: p.x, y: p.y, w: p.w, h: p.h, front: p.front };
   if (Object.keys(add.districts).length || Object.keys(add.places).length) game.emit('world.town-plan', add);
 }

@@ -4,6 +4,7 @@ import * as THREE from 'three';
 import { Heavens, type HeavenlySky } from './heavens';
 import { FarMountains } from './skyline';
 import { UnderWater } from './under-water-3d';
+import { CraftMesh } from './craft-3d';
 import { buildLandMesh } from './land-mesh';
 import type { OpenWorld, OutdoorChunk, OutdoorObject } from './open-world';
 import { buildPartsMesh, disposeParts, type WorldMaterials } from './prop-mesh';
@@ -56,6 +57,7 @@ export class StreetScene {
   readonly group = new THREE.Group();
   private readonly chunks = new Map<string, BuiltChunk>();
   private rideMesh: THREE.Group | null = null;
+  private craft: CraftMesh | null = null;
   private rideMode = '';
   private version = 0;
   private hidden: THREE.Object3D[] = [];
@@ -187,19 +189,39 @@ export class StreetScene {
     this.group.add(this.blades);
   }
 
-  setRide(ride: { spec: RideSpec; state: RideState } | null, ground: (x: number, z: number) => number): void {
+  /** `eye` is where it is looked at from while somebody is about inside it; null shows it closed. */
+  setRide(
+    ride: { spec: RideSpec; state: RideState } | null,
+    ground: (x: number, z: number) => number,
+    dt = 0,
+    eye: { x: number; z: number } | null = null,
+  ): boolean {
     if ((ride?.spec.mode ?? '') !== this.rideMode) {
       this.rideMode = ride?.spec.mode ?? '';
+      this.craft?.dispose();
+      this.craft = null;
       if (this.rideMesh) {
         this.group.remove(this.rideMesh);
         disposeParts(this.rideMesh);
         this.rideMesh = null;
       }
-      if (ride) {
+      if (ride?.spec.deck?.rotors) {
+        this.craft = new CraftMesh(ride.spec.deck, this.mats);
+        this.group.add(this.craft.group);
+      } else if (ride) {
         this.rideMesh = buildPartsMesh([{ parts: rideLook(ride.spec), x: 0, y: 0, z: 0 }], this.mats, { bevel: 0.03 });
         this.rideMesh.traverse((n) => (n.userData.skipFlat2D = true));
         this.group.add(this.rideMesh);
       }
+    }
+    if (ride && this.craft) {
+      const { x, z, yawRad, y, vy = 0, speed, bank = 0, spin = 0 } = ride.state;
+      const half = ride.spec.d / 2;
+      const [ahead, behind] = [1, -1].map((k) => ground(x + Math.sin(yawRad) * half * k, z + Math.cos(yawRad) * half * k)) as [number, number];
+      // People inside stand upright, so it leans only while they sit still.
+      const nose = y === undefined ? Math.atan2(behind - ahead, half * 2) : eye ? 0 : Math.max(-0.16, Math.min(0.16, -vy * 0.022 + (ride.spec.air?.kind === 'helicopter' ? speed * 0.007 : 0))); // prettier-ignore
+      this.craft.place({ x, y: y ?? ground(x, z), z, yawRad }, nose, eye ? 0 : bank, spin, dt);
+      return this.craft.look(eye);
     }
     if (ride && this.rideMesh) {
       const { x, z, yawRad } = ride.state;
@@ -209,6 +231,7 @@ export class StreetScene {
       // Nose up going uphill.
       this.rideMesh.rotation.set(Math.atan2(behind - ahead, half * 2), yawRad, 0, 'YXZ');
     }
+    return false;
   }
 
   setDaylight(daylight01: number): void {
@@ -226,6 +249,7 @@ export class StreetScene {
   }
 
   dispose(): void {
+    this.craft?.dispose();
     this.far.dispose();
     this.heavens.dispose();
     this.below.dispose();

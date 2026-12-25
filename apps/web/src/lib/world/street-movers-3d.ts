@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { CraftMesh } from './craft-3d';
 import { buildPartsMesh, disposeParts, type WorldMaterials } from './prop-mesh';
 import type { StreetMover } from './street-traffic';
 
@@ -7,25 +8,38 @@ export class StreetMovers3D {
   readonly group = new THREE.Group();
   private mats: WorldMaterials | null = null;
   private readonly models = new Map<string, THREE.Group>();
-  private readonly shown = new Map<string, { model: string; mesh: THREE.Object3D }>();
+  private readonly shown = new Map<string, { model: string; mesh: THREE.Object3D; craft?: CraftMesh }>();
 
   constructor() {
     this.group.name = 'world_traffic';
   }
 
   /** Returns whether anything moved, came or went. */
-  update(list: readonly StreetMover[], mats: WorldMaterials): boolean {
+  update(list: readonly StreetMover[], mats: WorldMaterials, dt = 0): boolean {
     if (mats !== this.mats) this.clear();
     this.mats = mats;
     let changed = false;
     const keep = new Map(list.map((m) => [m.id, m.model]));
     for (const [id, was] of this.shown) {
       if (keep.get(id) === was.model) continue;
-      this.group.remove(was.mesh);
+      if (was.craft) was.craft.dispose();
+      else this.group.remove(was.mesh);
       this.shown.delete(id);
       changed = true;
     }
     for (const m of list) {
+      if (m.deck?.rotors) {
+        // Its blades go round, so it isn't a copy of the others.
+        let craft = this.shown.get(m.id)?.craft;
+        if (!craft) {
+          craft = new CraftMesh(m.deck, mats);
+          this.group.add(craft.group);
+          this.shown.set(m.id, { model: m.model, mesh: craft.group, craft });
+        }
+        craft.place(m, 0, m.bank ?? 0, m.spin ?? 0, dt);
+        changed = true;
+        continue;
+      }
       let mesh = this.shown.get(m.id)?.mesh;
       if (!mesh) {
         let model = this.models.get(m.model);
@@ -47,6 +61,7 @@ export class StreetMovers3D {
   }
 
   clear(): void {
+    for (const { craft } of this.shown.values()) craft?.dispose();
     this.group.clear();
     this.shown.clear();
     for (const model of this.models.values()) disposeParts(model);

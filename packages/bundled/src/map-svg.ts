@@ -874,7 +874,7 @@ export function renderWorldChunkSvg(chunk: WorldMapChunk, opts: { structureOnly?
       .concat([[lines.at(-1)![0] + lines.at(-1)![1], 502]]);
   };
   const cityBlocks =
-    chunk.curated && !['medieval', 'ruined', 'station', 'otherworld'].includes(chunk.kit ?? '')
+    chunk.curated && !chunk.field && !['medieval', 'ruined', 'station', 'otherworld'].includes(chunk.kit ?? '')
       ? `<g opacity="0.72" fill="#1d2836" stroke="rgba(182,202,224,0.1)" stroke-width="1">` +
         cuts('y')
           .slice(0, 3)
@@ -970,6 +970,11 @@ export function renderWorldChunkSvg(chunk: WorldMapChunk, opts: { structureOnly?
         const h = lm.h ?? 14;
         return `<rect x="${lm.x - w / 2}" y="${lm.y - h / 2}" width="${w}" height="${h}" rx="2" fill="#70543a" stroke="#b08b63" stroke-width="1"/>`;
       }
+      if (lm.kind === 'mooring' && lm.what === 'bay') return '';
+      if (lm.kind === 'mooring' && (lm.what === 'plane' || lm.what === 'helicopter')) {
+        const wings = lm.what === 'plane' ? 'M 3 -15 h 5 v 30 h -5 Z' : 'M -8 -8 l 16 16 M 8 -8 l -16 16';
+        return `<g transform="translate(${lm.x} ${lm.y}) rotate(${(1 - (lm.turns ?? 0)) * 90})" fill="#eef0ee" stroke="#eef0ee" stroke-width="1.6"><path d="M -14 -1.5 H 9 q 4 1.5 0 3 H -14 Z"/><path d="${wings}"/></g>`;
+      }
       if (lm.kind === 'mooring' || lm.kind === 'ship') {
         const [long, broad] = lm.what === 'big-boat' ? [13, 5] : [4.6, 2.2];
         const [rx, ry] = lm.kind === 'ship' ? [14, 5] : (lm.turns ?? 0) % 2 ? [long, broad] : [broad, long];
@@ -983,6 +988,13 @@ export function renderWorldChunkSvg(chunk: WorldMapChunk, opts: { structureOnly?
       }
       if (lm.kind === 'paving') {
         const [w, h] = [lm.w ?? 60, lm.h ?? 60];
+        if (lm.what === 'helipad')
+          return `<circle cx="${lm.x}" cy="${lm.y}" r="${w / 2}" fill="none" stroke="#c9ced6" stroke-opacity="0.55" stroke-width="1.6"/>`;
+        if (lm.what === 'runway')
+          return (
+            `<rect x="${lm.x - w / 2}" y="${lm.y - h / 2}" width="${w}" height="${h}" rx="2" fill="#30353d" stroke="#8b93a0" stroke-width="1"/>` +
+            `<path d="M ${lm.x - w / 2 + 34} ${lm.y} H ${lm.x + w / 2 - 34}" stroke="#e8ecf2" stroke-opacity="0.7" stroke-width="2" stroke-dasharray="16 12"/>`
+          );
         return `<rect x="${lm.x - w / 2}" y="${lm.y - h / 2}" width="${w}" height="${h}" rx="3" fill="${lm.what === 'earth' ? '#474438' : '#5b5a58'}"${lm.what ? '' : ' stroke="#8b8577" stroke-width="1"'}/>`;
       }
       if (lm.kind === 'town-wall') {

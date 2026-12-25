@@ -71,6 +71,15 @@ export class FarMountains {
   readonly group = new THREE.Group();
   private readonly rock = new THREE.MeshBasicMaterial({ fog: false, side: THREE.DoubleSide });
   private readonly snow = new THREE.MeshBasicMaterial({ fog: false, side: THREE.DoubleSide });
+  /** From high up their feet show: they are lost in the haze there, as the land before them is. */
+  private readonly haze = new THREE.MeshBasicMaterial({
+    fog: false,
+    side: THREE.DoubleSide,
+    vertexColors: true,
+    toneMapped: false,
+    transparent: true,
+    depthWrite: false,
+  });
   private built: Summit[] | null = null;
 
   constructor(private readonly radius = 136) {
@@ -82,6 +91,7 @@ export class FarMountains {
     this.group.position.set(x, y, z);
     this.rock.color.copy(sky).lerp(new THREE.Color('#5d7488').multiplyScalar(0.35 + 0.65 * Math.max(sky.r, sky.g, sky.b)), 0.5);
     this.snow.color.copy(sky).lerp(new THREE.Color('#ffffff'), 0.45 * Math.max(sky.r, sky.g, sky.b));
+    this.haze.color.copy(sky);
     const summits = summitsFrom(world, x, z);
     if (summits === this.built) return;
     this.built = summits;
@@ -120,6 +130,28 @@ export class FarMountains {
       mesh.userData.skipFlat2D = true;
       this.group.add(mesh);
     }
+    if (rock.length) this.group.add(this.veil());
+  }
+
+  private veil(): THREE.Mesh {
+    const n = 72;
+    const [pos, col]: [number[], number[]] = [[], []];
+    const r = this.radius * 0.99;
+    for (let i = 0; i <= n; i++)
+      for (const [up, alpha] of [[0.055, 0], [0, 1], [-0.2, 1]] as const) {
+        const a = (i / n) * Math.PI * 2;
+        pos.push(Math.sin(a) * r, up * r, Math.cos(a) * r);
+        col.push(1, 1, 1, alpha);
+      } // prettier-ignore
+    const g = new THREE.BufferGeometry();
+    g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+    g.setAttribute('color', new THREE.Float32BufferAttribute(col, 4));
+    g.setIndex(Array.from({ length: n * 2 }, (_, k) => Math.floor(k / 2) * 3 + (k % 2)).flatMap((k) => [k, k + 3, k + 1, k + 1, k + 3, k + 4]));
+    const mesh = new THREE.Mesh(g, this.haze);
+    mesh.renderOrder = -1;
+    mesh.frustumCulled = false;
+    mesh.userData.skipFlat2D = true;
+    return mesh;
   }
 
   private clear(): void {
@@ -133,5 +165,6 @@ export class FarMountains {
     this.clear();
     this.rock.dispose();
     this.snow.dispose();
+    this.haze.dispose();
   }
 }

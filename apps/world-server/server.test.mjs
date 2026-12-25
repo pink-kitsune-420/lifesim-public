@@ -164,8 +164,12 @@ test('world-server enforces manifest, host isolation, 18+/host-trust gate, room-
     const ride = { mode: 'launch', x: 1210, z: -899, yaw: 1.5 };
     guest.ws.send(JSON.stringify({ ...afloat, ride, aboard: { of: '', x: 0.5, z: -1, yaw: 0 } }));
     const sailed = await host.nextMsg((m) => m.type === 'peer_transform' && m.peerId === guestWelcome.selfId && m.transform.ride);
-    assert.deepEqual(sailed.transform.ride, { mode: 'launch', xMm: 1210000, zMm: -899000, yawMrad: 1500 });
+    assert.deepEqual(sailed.transform.ride, { mode: 'launch', xMm: 1210000, zMm: -899000, yawMrad: 1500, yMm: null });
     assert.deepEqual(sailed.transform.aboard, { of: '', xMm: 500, zMm: -1000, yawMrad: 0 });
+    // And how high, when it flies
+    guest.ws.send(JSON.stringify({ ...afloat, ride: { ...ride, mode: 'plane', y: 24.5 } }));
+    const flown = await host.nextMsg((m) => m.type === 'peer_transform' && m.peerId === guestWelcome.selfId && m.transform.ride);
+    assert.equal(flown.transform.ride.yMm, 24500);
     guest.ws.send(JSON.stringify({ ...afloat, ride: { ...ride, mode: '<b>' }, aboard: { of: '"><i>', x: 1e9 } }));
     const plain = await host.nextMsg((m) => m.type === 'peer_transform' && m.peerId === guestWelcome.selfId);
     assert.equal(plain.transform.ride, null);

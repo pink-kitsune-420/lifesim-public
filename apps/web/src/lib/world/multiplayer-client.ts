@@ -130,7 +130,7 @@ export interface RemotePeerState {
   /** What they are busy with, if anything. */
   motion?: string;
   /** What they ride, and where it is. */
-  ride?: SharedPlace & { mode: string };
+  ride?: SharedPlace & { mode: string; /** In the air: how high. */ y?: number };
   /** Where on a deck they are: whose, by peer id, or '' for their own. */
   aboard?: SharedPlace & { of: string };
   wearMode: string;
@@ -146,12 +146,12 @@ interface PlaceSent {
   yawMrad: number;
 }
 interface RidingSent {
-  ride?: (PlaceSent & { mode: string }) | null;
+  ride?: (PlaceSent & { mode: string; yMm?: number | null }) | null;
   aboard?: (PlaceSent & { of: string }) | null;
 }
 const placeIn = (p: PlaceSent): SharedPlace => ({ x: p.xMm / 1000, z: p.zMm / 1000, yaw: p.yawMrad / 1000 });
 const ridingIn = ({ ride, aboard }: RidingSent): Pick<RemotePeerState, 'ride' | 'aboard'> => ({
-  ride: ride ? { mode: ride.mode, ...placeIn(ride) } : undefined,
+  ride: ride ? { mode: ride.mode, ...placeIn(ride), ...(typeof ride.yMm === 'number' ? { y: ride.yMm / 1000 } : {}) } : undefined,
   aboard: aboard ? { of: aboard.of, ...placeIn(aboard) } : undefined,
 });
 

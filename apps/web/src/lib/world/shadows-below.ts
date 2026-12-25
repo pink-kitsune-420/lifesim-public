@@ -15,11 +15,11 @@ export class ShadowsBelow {
     this.mesh.name = 'shadows-below';
   }
 
-  update(people: readonly { x: number; y: number; z: number; floorY?: number }[]): void {
+  update(people: readonly { x: number; y: number; z: number; floorY?: number; r?: number }[]): void {
     let n = 0;
     for (const p of people) {
       if (p.floorY === undefined || p.y - p.floorY < 0.05 || n >= 16) continue;
-      const small = 1 / (1 + (p.y - p.floorY) * 0.05);
+      const small = (p.r ? p.r / 0.34 : 1) / (1 + (p.y - p.floorY) * (p.r ? 0.012 : 0.05));
       this.at.makeScale(small, 1, small).setPosition(p.x, p.floorY + 0.04, p.z);
       this.mesh.setMatrixAt(n++, this.at);
     }

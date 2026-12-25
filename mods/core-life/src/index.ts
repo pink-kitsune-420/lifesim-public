@@ -16,6 +16,7 @@ import { moveResidents, registerLiving } from './living';
 import { registerTownsfolk } from './townsfolk';
 import { flyMode, registerAir } from './air';
 import { COLD_SLEEP, joined } from './grounds';
+import { aircraftModes, registerAircraft } from './aircraft';
 import { boatModes, registerBoats } from './boats';
 import { registerBreathing } from './breathing';
 import { diveMode, registerDiving } from './diving';
@@ -40,6 +41,7 @@ export * from './seasons';
 export * from './warmth';
 export * from './liquids';
 export * from './slippery';
+export * from './aircraft';
 export * from './boats';
 export * from './air';
 export * from './figure-types';
@@ -808,6 +810,7 @@ export const coreLife: ModDefinition = {
     registerTradeGoods(api);
     registerFigureTypes(api);
     registerBoats(api);
+    registerAircraft(api);
     registerLiving(api);
     registerTownsfolk(api);
     registerFoodHealthSystem(api);
@@ -1875,7 +1878,7 @@ export const coreLife: ModDefinition = {
         }),
     });
     modes.add(flyMode);
-    for (const mode of [swimMode, diveMode, ...boatModes]) modes.add(mode);
+    for (const mode of [swimMode, diveMode, ...boatModes, ...aircraftModes]) modes.add(mode);
     modes.add({
       id: 'bus',
       label: 'Bus',

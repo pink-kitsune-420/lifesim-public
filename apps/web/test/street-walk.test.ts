@@ -51,10 +51,15 @@ describe.each(worlds)('residents on the street (%s)', (scenario, content) => {
     let pairs = 0;
     for (const a of places)
       for (const b of places) {
-        if (a.id === b.id || a.district !== b.district) continue;
+        if (a.id === b.id || a.district !== b.district || a.kind === 'airfield' || b.kind === 'airfield') continue;
         pairs++;
         expect(streetPath(streetDoor(g.world, a.id, 'x')!, streetDoor(g.world, b.id, 'x')!), `${a.id} -> ${b.id}`).not.toBeNull();
       }
     expect(pairs).toBeGreaterThan(10);
+    // An airfield has a tile to itself: people come and go by its own stop, along its own pavement.
+    for (const p of places.filter((q) => q.kind === 'airfield')) {
+      const door = streetDoor(g.world, p.id, 'x')!;
+      expect(streetPath(door, { ...door, x: door.x + 12 })).not.toBeNull();
+    }
   });
 });

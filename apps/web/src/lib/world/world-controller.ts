@@ -2,7 +2,7 @@ import type { Duel } from './duel';
 import { Angler, HAND, type CastSpot, type Tackle } from './angling';
 import { bedsAround } from './growing';
 import { scuffleStance, squaredUp } from './scuffle';
-import { keepOnDeck, onDeckToWorld, walkDeck, worldToDeck, type Aboard, type Deck } from './decks';
+import { deckBody, deckTop, keepOnDeck, onDeckToWorld, walkDeck, worldToDeck, type Aboard, type Deck } from './decks';
 import { Balance, FIRM, footingAt, SeenPuddles, underfoot, type Footing } from './grip';
 import { SeenStains } from './leave-marks';
 import type { ShownStain } from './stain-shapes';
@@ -71,6 +71,7 @@ import { SeaLife } from './sea-life';
 import { Wildlife, type Creature } from './wildlife';
 import type { Rod } from './fight-shoot';
 import { clearView, handsFrom, hullAt, lineOf, lockOf, Loose, outThere, REACH_M, SUIT_R, wayRound, type OutThere } from './open-space';
+import { aloftRide, stepFlight, type Sky, type Stick } from './flying';
 import { rideLook, RIDES, stepRide, TIPPED, tips, type RideSpec, type RideState } from './vehicles';
 import { along, approachOf, flightIn, floorIn, guardsOf, mouthOf, progress, runBetween, shiftBetween, STRIP, type Flight } from './stairs';
 import type { WorldAABB, WorldPortal, ZoneProvider } from './world-interfaces';
@@ -157,6 +158,10 @@ export interface OthersRide {
   /** Whether anyone is there to be a guest of. */
   open: boolean;
 }
+/** How high it is: in the air where it flies, and otherwise on the ground there. */
+export const rideHeight = (state: RideState, ground: (x: number, z: number) => number): number => state.y ?? ground(state.x, state.z);
+/** What it goes by right now: a plane in the air is stopped by other things than one on its wheels. */
+const byOf = (ride: Riding): GoingBy | undefined => (aloftRide(ride.state) ? 'air' : ride.spec.by);
 interface OutsideState {
   open: OpenWorld;
   active: boolean;
@@ -249,10 +254,17 @@ function openOutside(game: Game): OutsideState {
     }
   }
   const by = spec ? spec.by : out.open.depthAt(saved.x, saved.z) > 0 ? 'swim' : 'foot';
-  const at = free ? { x: saved.x, z: saved.z } : out.open.nearestFree(saved.x, saved.z, spec ? spec.radius : 0.34, by);
+  const flown = spec?.air && saved.up ? saved.up : 0;
+  const at = free || flown ? { x: saved.x, z: saved.z } : out.open.nearestFree(saved.x, saved.z, spec ? spec.radius : 0.34, by);
   Object.assign(out, { active: true, ...at, yawRad: saved.yaw, up: free ? up : 0, flying: free && !!saved.flying });
   if (spec) {
     out.ride = { spec, state: { ...at, yawRad: saved.yaw, speed: 0 } };
+    if (flown) {
+      // Still up there, and going as it was: over whatever may have been built since.
+      const y = Math.max(out.open.groundAt(at.x, at.z) + flown, out.open.topOver(at.x, at.z, spec.radius) + 1);
+      Object.assign(out.ride.state, { y, vy: 0, spin: 1, speed: spec.air!.kind === 'plane' ? spec.easy! : 0 });
+      if (saved.aboard && spec.air!.kind === 'plane') out.ride.cruise = 1;
+    }
     if (spec.deck && saved.aboard) {
       const { x, z, yaw } = saved.aboard;
       out.ride.aboard = { ...keepOnDeck(spec.deck, { x, z }), yaw, vx: 0, vz: 0 };
@@ -301,9 +313,11 @@ export function recordWorldPosition(game: Game): void {
       ...(out.ride?.aboard ? { aboard: { x: round(out.ride.aboard.x), z: round(out.ride.aboard.z), yaw: round(out.ride.aboard.yaw) } } : {}),
       ...(loose
         ? { up: round(out.up), loose: true as const, line: out.line }
-        : !out.ride && out.up > 0.3
-          ? { up: round(out.up), ...(out.flying ? { flying: true } : {}) }
-          : {}),
+        : out.ride?.state.y !== undefined
+          ? { up: round(Math.max(0.1, out.ride.state.y - out.open.groundAt(out.x, out.z))) }
+          : !out.ride && out.up > 0.3
+            ? { up: round(out.up), ...(out.flying ? { flying: true } : {}) }
+            : {}),
       ...(out.beside.length ? { beside: out.beside } : {}),
       ...(!out.ride && !loose && out.up < 1 && out.open.waterNear(out.x, out.z, 'swim', 3) ? { shore: true as const } : {}),
       ...(boat ? { boat } : {}),
@@ -785,7 +799,7 @@ export class WorldController {
   /** How well the ground holds where the player is. */
   getFooting(): Footing {
     const street = this.outside.active;
-    if (this.height.aloft || this.swimming || this.diving || this.weightless || this.outside.ride?.spec.by) return FIRM;
+    if (this.height.aloft || this.swimming || this.diving || this.weightless || this.airborne || this.outside.ride?.spec.by) return FIRM;
     if (street && this.outside.up > 0.05) return FIRM;
     return footingAt(this.game, street ? this.outside.open : null, this.player.x, this.player.z, this.player.roomId);
   }
@@ -1171,7 +1185,14 @@ export class WorldController {
         return { minX: v.x - w / 2, maxX: v.x + w / 2, minZ: v.z - d / 2, maxZ: v.z + d / 2, heightM: v.h };
       };
       // Cars and beds are in the way; bikes lean against something.
-      open.parked = [...vehicles.filter((v) => v.w > 1 && !v.spec?.by).map(boxOf), ...beds.map((b) => ({ ...boxOf(b), heightM: 0.45 }))];
+      const wingsOf = ({ spec, x, z, yawRad }: LooseThing): WorldAABB[] => {
+        if (!spec?.wings) return [];
+        const { x: mx, z: mz } = onDeckToWorld({ x, z, yawRad }, { x: 0, z: spec.wings.z });
+        const [w, d] = Math.abs(Math.sin(yawRad)) > 0.7 ? [spec.wings.d, spec.wings.w] : [spec.wings.w, spec.wings.d];
+        return [{ minX: mx - w / 2, maxX: mx + w / 2, minZ: mz - d / 2, maxZ: mz + d / 2, heightM: 0.95 }];
+      };
+      const solid = vehicles.filter((v) => v.w > 1 && !v.spec?.by);
+      open.parked = [...solid.map(boxOf), ...solid.flatMap(wingsOf), ...beds.map((b) => ({ ...boxOf(b), heightM: 0.45 }))];
       open.afloat = vehicles.filter((v) => v.spec?.by === 'boat').map(boxOf);
     }
     return this.things.list;
@@ -1194,19 +1215,20 @@ export class WorldController {
         .filter((r) => r.id !== riding)
         .map(({ id, spec, state }): StreetMover => {
           const { x, z, yawRad } = state;
-          const h = spec.deck ? 2.2 : spec.by ? 0.5 : spec.mode === 'car' ? 1.5 : 1.1;
+          const h = spec.air ? deckTop(spec.deck!) : spec.deck ? 2.2 : spec.by ? 0.5 : spec.mode === 'car' ? 1.5 : 1.1;
           return {
             id: `ride:${id}`,
             model: `ride:${spec.mode}`,
             x,
-            y: this.groundAt(x, z),
+            y: rideHeight(state, (px, pz) => this.groundAt(px, pz)),
             z,
             yawRad,
             w: spec.w,
             d: spec.d,
             h,
-            parts: rideLook(spec),
+            parts: spec.deck?.rotors ? deckBody(spec.deck) : rideLook(spec),
             deck: spec.deck,
+            ...(spec.air ? { spin: state.spin ?? 0, bank: state.bank ?? 0 } : {}),
           };
         }),
     ];
@@ -1230,7 +1252,11 @@ export class WorldController {
     }
     // Whoever brought them here took the boat along, or is gone.
     mine.state = { ...mine.state, speed: 0 };
-    if (this.leaveBoat(mine, true)) this.height.notice = 'The boat is no longer there.';
+    if (mine.spec.air) {
+      const up = aloftRide(mine.state);
+      if (this.leaveAircraft(mine, true))
+        this.height.notice = up ? 'Your pilot is gone. You come down safely, somewhere below.' : 'It is no longer there.';
+    } else if (this.leaveBoat(mine, true)) this.height.notice = 'The boat is no longer there.';
   }
   /** Step onto somebody else's deck. */
   joinRide(id: string): boolean {
@@ -1418,9 +1444,10 @@ export class WorldController {
     if (!active) return;
     const { x, z, yawRad } = this.player;
     const you = ride ? { x, z, r: ride.spec.w / 2, d: ride.spec.d, yaw: ride.state.yawRad, speed: ride.state.speed } : { x, z, r: 0.35, yaw: yawRad };
+    const under = this.airborne ? [] : [you];
     const others = [...this.residents.list().map((n) => ({ x: n.x, z: n.z, r: 0.35 })), ...this.herdNow.map((a) => ({ x: a.x, z: a.z, r: a.w / 2 }))];
     const traffic = trafficOf(this.game.world);
-    traffic.step(dt, { x, z }, [you, ...others], (this.game.world.time / 60) % 24);
+    traffic.step(dt, { x, z }, [...under, ...others], (this.game.world.time / 60) % 24);
     open.traffic = carBoxes(traffic, x, z);
   }
 
@@ -1448,7 +1475,7 @@ export class WorldController {
 
   /** The nearest venue whose entrance is within reach. */
   getDoorInReach(): OutdoorDoor | null {
-    if (!this.outside.active) return null;
+    if (!this.outside.active || this.airborne) return null;
     const reach = this.outside.ride ? 5 : 2;
     return (
       this.outside.open
@@ -1681,8 +1708,9 @@ export class WorldController {
     if (!ride || !deck) return;
     const { state, aboard } = ride;
     const at = onDeckToWorld(state, aboard ?? deck.helm);
-    const y = this.groundAt(state.x, state.z) + deck.y;
+    const y = rideHeight(state, (x, z) => this.groundAt(x, z)) + deck.y;
     Object.assign(this.player, at, { y, floorY: y, yawRad: state.yawRad + (aboard?.yaw ?? 0), water: undefined });
+    if (!aboard && deck.helmSits) this.player.posture = 'sit';
   }
   /** Take the wheel. */
   takeHelm(): void {
@@ -1697,7 +1725,9 @@ export class WorldController {
   leaveHelm(): void {
     const ride = this.outside.ride;
     if (!ride?.spec.deck || ride.aboard) return;
-    ride.cruise = ride.state.speed > 0.8 ? 1 : 0;
+    const { air } = ride.spec;
+    ride.cruise = air && !aloftRide(ride.state) ? 0 : air?.kind === 'plane' || ride.state.speed > 0.8 ? 1 : 0;
+    this.player.posture = 'stand';
     ride.aboard = { ...ride.spec.deck.helm, yaw: 0, vx: 0, vz: 0 };
     this.player.motion = undefined;
     this.standAboard();
@@ -1706,12 +1736,37 @@ export class WorldController {
   setCruise(on: boolean): void {
     const ride = this.outside.ride;
     if (!ride?.aboard || ride.guestOf) return;
-    if (on && this.shoalAhead(ride, 3)) this.height.notice = "There isn't room to sail on from here. Take the wheel.";
+    if (on && ride.spec.air && !aloftRide(ride.state)) this.height.notice = 'Somebody has to take her up first.';
+    else if (on && !ride.spec.air && this.shoalAhead(ride, 3)) this.height.notice = "There isn't room to sail on from here. Take the wheel.";
     else ride.cruise = on ? 1 : 0;
   }
   get cruising(): boolean {
     return !!this.outside.ride?.cruise;
   }
+  /** In the air, in something they fly or are flown in. */
+  get airborne(): boolean {
+    const ride = this.getRide();
+    return !!ride && aloftRide(ride.state);
+  }
+  /** One step of an aircraft, saying whatever the pilot should hear. */
+  private stepAircraft(ride: Riding, stick: Stick, dt: number): RideState {
+    const { open } = this.outside;
+    const { spec, state: from } = ride;
+    const wide = Math.max(spec.radius, (spec.wings?.w ?? 0) * 0.28);
+    const sky: Sky = {
+      move: (x, z, feet) => open.slide(from.x, from.z, x, z, spec.radius, feet, feet === undefined ? undefined : 'air'),
+      ground: (x, z) => open.groundAt(x, z),
+      top: (x, z) => open.topOver(x, z, wide),
+      bars: (x, z, yaw) => open.noLanding(x, z, yaw, spec.radius, spec.d),
+    };
+    const { state, notice } = stepFlight(from, spec, stick, dt, sky);
+    if (!notice) this.barred = null;
+    else if (notice !== this.barred) this.height.notice = this.barred = notice;
+    return state;
+  }
+  /** What stands in the way of landing, as last said. */
+  private barred: string | null = null;
+
   /** Whether something stops her within so many metres of where she would come to rest. */
   private shoalAhead({ spec, state }: Riding, spare: number): boolean {
     const far = (state.speed * state.speed) / (2 * spec.brake) + spare;
@@ -1724,14 +1779,29 @@ export class WorldController {
   private stepAboard(ride: Riding, aboard: Aboard, input: WorldMoveInput, dt: number): { moved: boolean; portalTriggered: null } {
     const { spec, player: me } = { spec: ride.spec, player: this.player };
     const deck = spec.deck!;
-    if (ride.cruise && this.shoalAhead(ride, 5)) {
+    if (ride.cruise && !spec.air && this.shoalAhead(ride, 5)) {
       ride.cruise = 0;
       this.height.notice = 'She slows down by herself: there is something ahead.';
     }
     const from = ride.state;
     const slide = (x: number, z: number) => this.outside.open.slide(from.x, from.z, x, z, spec.radius, undefined, spec.by);
     // Somebody else's goes where they take it.
-    const next = ride.guestOf ? from : stepRide(from, spec, ride.cruise ? 0.9 : from.speed > 0.15 ? -1 : 0, 0, dt, slide, false);
+    const next = ride.guestOf
+      ? from
+      : spec.air
+        ? // A plane can't stand still: it goes round where it is instead.
+          this.stepAircraft(
+            ride,
+            {
+              throttle: ride.cruise || (aloftRide(from) && spec.air.kind === 'plane') ? 1 : 0,
+              steer: ride.cruise ? 0 : 0.5,
+              rise: 0,
+              hurry: false,
+              manned: false,
+            },
+            dt,
+          )
+        : stepRide(from, spec, ride.cruise ? 0.9 : from.speed > 0.15 ? -1 : 0, 0, dt, slide, false);
     if (!ride.guestOf) {
       if (!ride.cruise && next.speed < 0.15) next.speed = 0;
       ride.state = next;
@@ -1791,7 +1861,7 @@ export class WorldController {
     Object.assign(this.outside, { x: next.x, z: next.z, yawRad: next.yawRad });
     if (!ride.guestOf && (dist > 0.05 * dt || spec.mode.startsWith('hired'))) this.travelled(spec.mode, dt, dist);
     this.stepRipples(dt, dist);
-    return { moved: dist > 1e-4 || walked > 1e-4 || turned !== 0, portalTriggered: null };
+    return { moved: dist > 1e-4 || walked > 1e-4 || turned !== 0 || next.y !== from.y || next.spin !== from.spin, portalTriggered: null };
   }
 
   /** Off or out of what you ride. False when there is nowhere to step to. */
@@ -1799,6 +1869,7 @@ export class WorldController {
     const ride = this.outside.ride;
     if (!ride) return false;
     if (ride.spec.by === 'boat') return this.leaveBoat(ride);
+    if (ride.spec.air) return this.leaveAircraft(ride);
     this.outside.ride = null;
     this.outside.left = { x: round(ride.state.x), z: round(ride.state.z), yaw: round(ride.state.yawRad) };
     // Step off to the side
@@ -1809,6 +1880,27 @@ export class WorldController {
     );
     Object.assign(this.player, at, { y: this.groundAt(at.x, at.z), vx: 0, vz: 0, locomotion: 'idle' as const, motion: undefined, floorY: undefined });
     Object.assign(this.outside, at);
+    return true;
+  }
+
+  /** Down the step behind the wing, once it stands still. */
+  private leaveAircraft(ride: Riding, gone = false): boolean {
+    const { open } = this.outside;
+    const { state, spec } = ride;
+    if (!gone && (aloftRide(state) || Math.abs(state.speed) > 0.7)) {
+      this.height.notice = aloftRide(state) ? 'Not up here. Bring her down first.' : 'Not while she is rolling.';
+      return false;
+    }
+    this.outside.ride = null;
+    this.things = null;
+    if (!ride.guestOf) this.outside.left = { x: round(state.x), z: round(state.z), yaw: round(state.yawRad) };
+    const side = worldToDeck(state, this.player).x < 0 ? -1 : 1;
+    const step = onDeckToWorld(state, { x: side * (spec.w / 2 + 0.7), z: -1.7 });
+    const at = open.nearestFree(step.x, step.z, 0.34);
+    Object.assign(this.player, at, { vx: 0, vz: 0, posture: 'stand' as const, locomotion: 'idle' as const, motion: undefined, floorY: undefined });
+    Object.assign(this.outside, at);
+    this.height.place(this.restAt(at.x, at.z));
+    this.showHeight();
     return true;
   }
 
@@ -2206,8 +2298,8 @@ export class WorldController {
           out.ride ? out.x : this.player.x,
           out.ride ? out.z : this.player.z,
           0.3,
-          this.height.aloft || this.height.diving || out.up > 0.3 ? this.height.y : undefined,
-          out.ride?.spec.by ?? this.byNow(),
+          out.ride ? out.ride.state.y : this.height.aloft || this.height.diving || out.up > 0.3 ? this.height.y : undefined,
+          (out.ride && byOf(out.ride)) ?? this.byNow(),
         )
       )
         snap = true;
@@ -2721,16 +2813,18 @@ export class WorldController {
     }
     const from = ride.state;
     const footing = this.getFooting();
-    const next = stepRide(
-      from,
-      ride.spec,
-      throttle,
-      steer,
-      dt,
-      (x, z) => this.outside.open.slide(from.x, from.z, x, z, ride.spec.radius, undefined, ride.spec.by),
-      !!input.sprint,
-      footing.grip,
-    );
+    const next = ride.spec.air
+      ? this.stepAircraft(ride, { throttle, steer, rise: input.rise ?? 0, hurry: !!input.sprint, manned: true }, dt)
+      : stepRide(
+          from,
+          ride.spec,
+          throttle,
+          steer,
+          dt,
+          (x, z) => this.outside.open.slide(from.x, from.z, x, z, ride.spec.radius, undefined, ride.spec.by),
+          !!input.sprint,
+          footing.grip,
+        );
     ride.state = next;
     const dist = Math.hypot(next.x - from.x, next.z - from.z);
     Object.assign(this.player, {
@@ -2762,6 +2856,6 @@ export class WorldController {
       if (this.dismount())
         this.goDown({ on: footing.on, riding: true }, (sin * next.speed + cos * slide) * 0.6, (cos * next.speed - sin * slide) * 0.6);
     }
-    return { moved: dist > 1e-4 || next.yawRad !== from.yawRad, portalTriggered: null };
+    return { moved: dist > 1e-4 || next.yawRad !== from.yawRad || next.y !== from.y || next.spin !== from.spin, portalTriggered: null };
   }
 }

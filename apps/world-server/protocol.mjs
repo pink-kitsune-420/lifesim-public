@@ -125,7 +125,15 @@ export function quantizeTransform(input = {}) {
     locomotion,
     wearMode,
     motion,
-    ride: onRide ? { mode: ride.mode, xMm: mm(ride.x, limit), zMm: mm(ride.z, limit), yawMrad: mm(ride.yaw, 6284) } : null,
+    ride: onRide
+      ? {
+          mode: ride.mode,
+          xMm: mm(ride.x, limit),
+          zMm: mm(ride.z, limit),
+          yawMrad: mm(ride.yaw, 6284),
+          yMm: typeof ride.y === 'number' ? mm(ride.y, 400_000) : null,
+        }
+      : null,
     aboard: onDeck ? { of: aboard.of, xMm: mm(aboard.x, 100_000), zMm: mm(aboard.z, 100_000), yawMrad: mm(aboard.yaw, 6284) } : null,
   };
 }

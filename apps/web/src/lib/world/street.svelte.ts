@@ -116,6 +116,9 @@ export class StreetState {
   cruising = $state(false);
   /** On the deck of somebody else's. */
   guest = $state(false);
+  /** What they ride leaves the ground: which kind, and how high it is right now (null: it stands on the ground). */
+  craft = $state<'helicopter' | 'plane' | null>(null);
+  altitude = $state<number | null>(null);
   speedKmh = $state(0);
   busy = $state(false);
   notice = $state<string | null>(null);
@@ -200,6 +203,15 @@ export class StreetState {
     if (this.aboard !== !!ride?.aboard) this.aboard = !!ride?.aboard;
     if (this.guest !== !!ride?.guestOf) this.guest = !!ride?.guestOf;
     if (this.cruising !== ctrl.cruising) this.cruising = ctrl.cruising;
+    const craft = ride?.spec.air?.kind ?? null;
+    if (this.craft !== craft) this.craft = craft;
+    const altitude = ride?.state.y === undefined ? null : Math.max(0, Math.round(ride.state.y - ctrl.groundAt(ride.state.x, ride.state.z)));
+    if (this.altitude !== altitude) {
+      const landed = altitude === null || this.altitude === null;
+      this.altitude = altitude;
+      // Taking off and touching down are saved as they happen.
+      if (landed && craft && !ride?.guestOf) session.mutate((g) => recordWorldPosition(g));
+    }
     const kmh = ride ? Math.round(Math.abs(ride.state.speed) * 3.6) : 0;
     if (this.speedKmh !== kmh) this.speedKmh = kmh;
 
@@ -894,7 +906,11 @@ export class StreetState {
       if (choice.spec.animal) takeMount(game, game.player.id, choice.spec.animal);
       this.caring = null;
       recordWorldPosition(game);
-      this.notice = choice.spec.deck ? 'You step aboard. The wheel is yours to take.' : `${choice.spec.label}: steer with the movement keys.`;
+      this.notice = choice.spec.air
+        ? 'You climb in. Sit down at the controls to take her up.'
+        : choice.spec.deck
+          ? 'You step aboard. The wheel is yours to take.'
+          : `${choice.spec.label}: steer with the movement keys.`;
     });
   }
 
@@ -908,10 +924,23 @@ export class StreetState {
     if (id === 'deck:ashore') return this.getOff();
     if (id === 'deck:helm') {
       ctrl?.takeHelm();
-      this.notice = 'You take the wheel: steer with the movement keys.';
+      const kind = ctrl?.getRide()?.spec.air?.kind;
+      this.notice = !kind
+        ? 'You take the wheel: steer with the movement keys.'
+        : ctrl!.airborne
+          ? 'You have her. Space climbs, C sinks.'
+          : kind === 'plane'
+            ? 'Hold Space to run up and lift off. C brakes on the ground, and sinks in the air.'
+            : 'Hold Space to lift off, and C to come down.';
     } else {
       ctrl?.leaveHelm();
-      this.notice = ctrl?.cruising ? 'She holds her course. Walk about as you like.' : 'You let go of the wheel.';
+      this.notice = ctrl?.cruising
+        ? 'She holds her course. Walk about as you like.'
+        : ctrl?.airborne
+          ? 'She hovers where she is. Walk about as you like.'
+          : ctrl?.getRide()?.spec.air
+            ? 'You leave the controls.'
+            : 'You let go of the wheel.';
     }
     session.mutate((game) => recordWorldPosition(game));
   }

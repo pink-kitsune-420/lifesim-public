@@ -192,7 +192,10 @@ function onDeck(game: Game, ctrl: WorldController): Interactable[] {
   const me = ctrl.getPlayer();
   const on = ctrl.getDeck();
   const base = { kind: 'deck' as const, blocked: null };
-  if (!on) return [{ ...base, id: 'deck:leave', label: ctrl.getRide()!.spec.label, verb: 'Let go of the wheel', x: me.x, z: me.z }];
+  if (!on) {
+    const { spec } = ctrl.getRide()!;
+    return [{ ...base, id: 'deck:leave', label: spec.label, verb: spec.air ? 'Leave the controls' : 'Let go of the wheel', x: me.x, z: me.z }];
+  }
   const { deck, ride, aboard } = on;
   const out: Interactable[] = [];
   const gap = (p: { x: number; z: number }) => Math.hypot(p.x - aboard.x, p.z - aboard.z);
@@ -200,8 +203,8 @@ function onDeck(game: Game, ctrl: WorldController): Interactable[] {
     out.push({
       ...base,
       id: 'deck:helm',
-      label: ride.spec.mode === 'cog' ? 'The tiller' : 'The wheel',
-      verb: 'Take it',
+      label: ride.spec.air ? 'The controls' : ride.spec.mode === 'cog' ? 'The tiller' : 'The wheel',
+      verb: ride.spec.air ? 'Take them' : 'Take it',
       ...onDeckToWorld(ride.state, deck.helm),
     });
   const [seat] = [...deck.seats].sort((a, b) => gap(a) - gap(b));
@@ -209,12 +212,15 @@ function onDeck(game: Game, ctrl: WorldController): Interactable[] {
     out.push({
       kind: 'seat',
       id: 'deck:seat',
-      label: ride.spec.mode === 'cog' ? 'The hatch' : 'The bench',
+      label: ride.spec.air ? 'A seat' : ride.spec.mode === 'cog' ? 'The hatch' : 'The bench',
       verb: 'Sit down',
       blocked: null,
       ...onDeckToWorld(ride.state, seat),
     });
-  if (Math.abs(ride.state.speed) < 0.7) {
+  if (ride.spec.air) {
+    // Before the seats and the controls, or there would be no getting out for things to press.
+    if (!ctrl.airborne && Math.abs(ride.state.speed) < 0.7 && !aboard.sits) out.push({ ...base, id: 'deck:ashore', label: 'The door', verb: 'Step out', x: me.x, z: me.z }); // prettier-ignore
+  } else if (Math.abs(ride.state.speed) < 0.7) {
     const shore = ctrl.getOpenWorld().nearestFree(me.x, me.z, 0.34);
     if (Math.hypot(shore.x - me.x, shore.z - me.z) <= 2.6 && !ctrl.getOpenWorld().blocked(shore.x, shore.z, 0.3))
       out.push({ ...base, id: 'deck:ashore', label: 'The shore', verb: 'Step ashore', ...shore });
@@ -431,7 +437,8 @@ function nearby(game: Game, ctrl: WorldController, everything: boolean): Interac
         });
     }
   for (const { id, name, spec, state, open } of ctrl.getOthersRides()) {
-    if (!open || !spec.deck || Math.abs(state.speed) > 1.2 || besideIt({ ...state, w: spec.w, d: spec.d }, me) > 1.9) continue;
+    if (!open || !spec.deck || state.y !== undefined || Math.abs(state.speed) > 1.2 || besideIt({ ...state, w: spec.w, d: spec.d }, me) > 1.9)
+      continue;
     out.push({
       kind: 'deck',
       id: `deck:join:${id}`,

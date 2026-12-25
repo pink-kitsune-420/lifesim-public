@@ -29,7 +29,46 @@ export interface Deck {
   seats: readonly (Spot & { yaw: number })[];
   /** Everything below and round the floor. */
   hull: PropPart[];
+  /** Where it is closed in. Without this it is open to the sky. */
+  cabin?: Cabin;
+  rotors?: readonly Rotor[];
+  /** Whoever steers it sits. */
+  helmSits?: true;
+  /** There is a way through down the middle, between the seats. */
+  aisle?: true;
 }
+/** One side of a cabin, with openings for windows. `nx` and `nz` point outward. */
+export interface CabinSide extends Spot {
+  nx: number;
+  nz: number;
+  w: number;
+  d: number;
+  h: number;
+  parts: PropPart[];
+}
+export interface Cabin {
+  roof: PropPart[];
+  /** How high the ceiling is above the boards, and how much there is on top of it. */
+  h: number;
+  above: number;
+  sides: readonly CabinSide[];
+}
+/** Blades, drawn from their own middle, that go round while the engine runs: flat overhead, or upright on the nose. */
+export interface Rotor {
+  x: number;
+  y: number;
+  z: number;
+  about: 'up' | 'ahead' | 'side';
+  reach: number;
+  parts: PropPart[];
+  /** On top of the cabin, so it goes when the roof is taken off to look in. */
+  over?: true;
+}
+/** Whether one side of a cabin stands between whoever looks and the inside; `towards` points from the deck to them. */
+export const sideInTheWay = (side: Pick<CabinSide, 'nx' | 'nz'>, yawRad: number, towards: Spot): boolean => {
+  const [s, c] = [Math.sin(yawRad), Math.cos(yawRad)];
+  return (side.nx * c + side.nz * s) * towards.x + (side.nz * c - side.nx * s) * towards.z > 0.2;
+};
 interface Placed extends Spot {
   yawRad: number;
 }
@@ -81,10 +120,29 @@ export function keepOnDeck(deck: Deck, p: Spot): Spot {
 export function walkDeck(deck: Deck, from: Spot, to: Spot): Spot {
   const steps = Math.max(1, Math.ceil(Math.hypot(to.x - from.x, to.z - from.z) / 0.1));
   let at = from;
-  for (let i = 0; i < steps; i++) at = keepOnDeck(deck, { x: at.x + (to.x - from.x) / steps, z: at.z + (to.z - from.z) / steps });
+  const [dx, dz] = [(to.x - from.x) / steps, (to.z - from.z) / steps];
+  for (let i = 0; i < steps; i++) {
+    const was = at;
+    at = keepOnDeck(deck, { x: at.x + dx, z: at.z + dz });
+    // Up against a seat, round it by way of the aisle.
+    if (deck.aisle && Math.abs(dz) > Math.abs(dx) && Math.abs(at.z - was.z) < Math.abs(dz) * 0.3)
+      at = keepOnDeck(deck, { x: at.x - Math.sign(at.x) * Math.min(Math.abs(at.x), Math.abs(dz)), z: was.z });
+  }
   return at;
 }
-export const deckParts = (deck: Deck): PropPart[] => [...deck.hull, ...deck.fixtures.flatMap((f) => f.parts)];
+/** All of it but what goes round. */
+export const deckBody = (deck: Deck): PropPart[] => [
+  ...deck.hull,
+  ...deck.fixtures.flatMap((f) => f.parts),
+  ...(deck.cabin ? [...deck.cabin.sides.flatMap((q) => q.parts), ...deck.cabin.roof] : []),
+];
+/** The whole of it, standing still. */
+export const deckParts = (deck: Deck): PropPart[] => [
+  ...deckBody(deck),
+  ...(deck.rotors ?? []).flatMap((r) => r.parts.map((p) => ({ ...p, x: p.x + r.x, y: p.y + r.y, z: p.z + r.z }))),
+];
+/** How tall it stands, to walk past or to fly over. */
+export const deckTop = (deck: Deck): number => deck.y + (deck.cabin ? deck.cabin.h + deck.cabin.above : 1.6);
 
 /** Somebody on the deck of what they ride, and not at the wheel. */
 export interface Aboard extends Spot {

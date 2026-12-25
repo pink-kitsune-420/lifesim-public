@@ -55,6 +55,7 @@ import {
   DISTRICTS,
   HEALTH_PLACES,
   STYLE_PLACES,
+  FLYING_PLACES,
   ITEMS,
   JOBS,
   NPCS,
@@ -197,7 +198,7 @@ const ART_BIBLE: ArtBible = {
 export const city: ModDefinition = {
   id: 'city',
   name: 'Linden City',
-  version: '0.7.2',
+  version: '0.7.3',
   migrations: [
     {
       to: '0.2.0',
@@ -279,9 +280,16 @@ export const city: ModDefinition = {
         if (content.mods.some((m) => m.id === 'firearms')) world.places[RANGE_PLACE] ??= structuredClone(PLACES.find((p) => p.id === RANGE_PLACE)!);
       },
     },
+    {
+      to: '0.7.3',
+      describe: 'an airfield opens east of town',
+      run(world) {
+        for (const id of FLYING_PLACES) world.places[id] ??= structuredClone(PLACES.find((p) => p.id === id)!);
+      },
+    },
   ],
   description:
-    'A realistic small city: four districts, twenty-two places to go, ten residents with routines, five direct-entry jobs and weekly rent.',
+    'A realistic small city: four districts, twenty-three places to go, ten residents with routines, five direct-entry jobs and weekly rent.',
   requires: { 'core-life': '^0.3.0', social: '^0.2.0', work: '^0.1.0', home: '^0.1.0' },
   optional: {
     factions: '^0.1.0',
@@ -1019,4 +1027,11 @@ function registerBackgrounds(api: ModApi): void {
     maxAutoSites: 24,
   });
   shops.add({ id: 'city.shop-cars', tag: 'vehicles:cars', title: 'Used Cars', subtitle: 'Reliable commuters and hatchbacks', kind: 'vehicles' });
+  shops.add({
+    id: 'city.shop-aircraft',
+    tag: 'vehicles:aircraft',
+    title: 'Aircraft',
+    subtitle: 'For people with hours in their logbook',
+    kind: 'vehicles',
+  });
 }

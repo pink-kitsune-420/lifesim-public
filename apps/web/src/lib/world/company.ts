@@ -5,7 +5,7 @@ import { worldPositionOf } from '@lifesim/bundled';
 import { session } from '../session.svelte';
 import { onDeckToWorld } from './decks';
 import { RIDES } from './vehicles';
-import type { OthersRide, WorldActorState, WorldController } from './world-controller';
+import { rideHeight, type OthersRide, type WorldActorState, type WorldController } from './world-controller';
 
 /** The room other players know this spot by. Streets are shared by everyone whose town is the same. */
 export function sharedRoomId(ctrl: WorldController): string {
@@ -29,6 +29,8 @@ interface Followed {
   x: number;
   z: number;
   yaw: number;
+  /** How high, for what flies. */
+  y?: number;
 }
 /** Word of where something is comes a dozen times a second; between those it glides on. */
 const followed = new Map<string, Followed & { speed: number; heard: number }>();
@@ -42,6 +44,7 @@ function follow(key: string, to: Followed, dt: number, now: number) {
   const k = 1 - Math.exp(-dt * 9);
   const [dx, dz] = [(to.x - at.x) * k, (to.z - at.z) * k];
   const turn = Math.atan2(Math.sin(to.yaw - at.yaw), Math.cos(to.yaw - at.yaw)) * k;
+  at.y = to.y === undefined ? undefined : (at.y ?? to.y) + (to.y - (at.y ?? to.y)) * k;
   Object.assign(at, { x: at.x + dx, z: at.z + dz, yaw: at.yaw + turn, speed: dt > 0 ? Math.hypot(dx, dz) / dt : at.speed, heard: now });
   return at;
 }
@@ -55,8 +58,10 @@ function ridesHere(ctrl: WorldController, dt: number, now: number): OthersRide[]
   const add = (id: string, name: string, mode: string, to: Followed, open: boolean) => {
     const spec = RIDES[mode];
     if (!spec) return;
-    const { x, z, yaw, speed } = follow(`ride:${id}`, to, dt, now);
-    const ride = { id, name, spec, state: { x, z, yawRad: yaw, speed }, open };
+    const { x, z, y, yaw, speed } = follow(`ride:${id}`, to, dt, now);
+    // Its engine runs while somebody is aboard it.
+    const flies = spec.air ? { ...(y === undefined ? {} : { y }), spin: open || y !== undefined ? 1 : 0 } : {};
+    const ride = { id, name, spec, state: { x, z, yawRad: yaw, speed, ...flies }, open };
     out.push(ride);
     if (open) lost.set(id, ride);
   };
@@ -72,7 +77,8 @@ function ridesHere(ctrl: WorldController, dt: number, now: number): OthersRide[]
     if (now - (followed.get(`ride:${id}`)?.heard ?? 0) > GRACE_MS) lost.delete(id);
     else out.push({ ...ride, state: { ...ride.state, speed: 0 } });
   }
-  for (const { id, name, pos } of stillHere(ctrl)) if (pos.ride) add(id, name, pos.ride, pos, false);
+  for (const { id, name, pos } of stillHere(ctrl))
+    if (pos.ride) add(id, name, pos.ride, { ...pos, ...(pos.up ? { y: ctrl.groundAt(pos.x, pos.z) + pos.up } : {}) }, false);
   for (const [key, at] of followed) if (now - at.heard > 2 * GRACE_MS) followed.delete(key);
   return out;
 }
@@ -122,10 +128,10 @@ export function shareWhereabouts(ctrl: WorldController): void {
 function riding(ctrl: WorldController) {
   const ride = ctrl.getRide();
   if (!ride) return {};
-  const { x, z, yawRad } = ride.state;
+  const { x, y, z, yawRad } = ride.state;
   const at = ctrl.getPlayer().rides?.at;
   return {
-    ...(ride.guestOf ? {} : { ride: { mode: ride.spec.mode, x, z, yaw: yawRad % (Math.PI * 2) } }),
+    ...(ride.guestOf ? {} : { ride: { mode: ride.spec.mode, x, z, yaw: yawRad % (Math.PI * 2), ...(y === undefined ? {} : { y }) } }),
     ...(at ? { aboard: { of: ride.guestOf ?? '', x: at.x, z: at.z, yaw: at.yaw % (Math.PI * 2) } } : {}),
   };
 }
@@ -176,7 +182,7 @@ export function companyHere(ctrl: WorldController): WorldActorState[] {
     if (!ride) return who;
     const { spec, state } = ride;
     if (spec.seatY === null) return null;
-    const floorY = ctrl.groundAt(state.x, state.z) + (spec.deck?.y ?? 0);
+    const floorY = rideHeight(state, (x, z) => ctrl.groundAt(x, z)) + (spec.deck?.y ?? 0);
     if (!spec.deck || !aboard) {
       const { x, z, yawRad } = state;
       return { ...who, x, z, y: floorY + spec.seatY, floorY, yawRad, water: undefined, distanceDeltaM: 0, speedMps: 0, rides: { spec } };

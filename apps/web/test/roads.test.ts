@@ -46,7 +46,8 @@ describe('roads in town', () => {
     let cars = 0;
     for (const chunk of worldMapChunkDb.curatedChunks(game.world)) {
       const { runs, junctions } = roadsOf(chunk);
-      expect(junctions.length).toBeGreaterThan(3);
+      // An airfield has one road going by.
+      if (!chunk.field) expect(junctions.length).toBeGreaterThan(3);
       const lots = chunk.plots.filter((p) => p.kind === 'car-lot').length;
       const parked = open.chunk(chunk.cx, chunk.cy).objects.filter((o) => o.kind === 'car');
       cars += parked.length;

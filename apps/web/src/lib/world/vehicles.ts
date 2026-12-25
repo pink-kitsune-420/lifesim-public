@@ -1,7 +1,9 @@
 import type { WorldKitId } from '@lifesim/bundled';
 import type { Game } from '@lifesim/engine';
+import { aircraftDeck } from './aircraft-parts';
 import { boatDeck, buildBoat, THWART } from './boat-parts';
 import { deckParts, type Deck } from './decks';
+import type { Flies } from './flying';
 import type { GoingBy } from './in-water';
 import { box, buildProp, DEFAULT_PROP_COLORS, type PropKind, type PropPart } from './prop-parts';
 
@@ -35,6 +37,10 @@ export interface RideSpec {
   deck?: Deck;
   /** What it travels over; without it, dry land. */
   by?: GoingBy;
+  /** It leaves the ground. */
+  air?: Flies;
+  /** What sticks out on both sides, low enough to walk into: how far across, how deep, and how far forward its middle is. */
+  wings?: { w: number; d: number; z: number };
 }
 
 /** How high the hips are above the feet of someone standing. */
@@ -73,6 +79,40 @@ const LAUNCH: RideSpec = {
   motion: 'steering',
   by: 'boat',
   deck: boatDeck('cabin', 3.2, 9),
+};
+
+const HELICOPTER: RideSpec = {
+  mode: 'helicopter',
+  label: 'Helicopter',
+  prop: null,
+  w: 2.4,
+  d: 5.4,
+  topSpeed: 19,
+  easy: 11,
+  accel: 4.5,
+  brake: 7,
+  turn: 1.35,
+  radius: 1.7,
+  seatY: 0,
+  air: { kind: 'helicopter', climb: 4.5, lift: 0, ceiling: 45 },
+  deck: aircraftDeck('helicopter'),
+};
+const PLANE: RideSpec = {
+  mode: 'plane',
+  label: 'Light plane',
+  prop: null,
+  w: 2.4,
+  d: 7.6,
+  topSpeed: 26,
+  easy: 17,
+  accel: 4,
+  brake: 7,
+  turn: 0.62,
+  radius: 1.6,
+  seatY: 0,
+  air: { kind: 'plane', climb: 4.5, lift: 12, ceiling: 55 },
+  wings: { w: 12.2, d: 1.7, z: 0.25 },
+  deck: aircraftDeck('plane'),
 };
 
 export const RIDES: Readonly<Record<string, RideSpec>> = {
@@ -123,6 +163,10 @@ export const RIDES: Readonly<Record<string, RideSpec>> = {
     radius: 1.85,
     deck: boatDeck('cog', 3.8, 11),
   },
+  helicopter: HELICOPTER,
+  'hired-helicopter': { ...HELICOPTER, mode: 'hired-helicopter', label: 'Hired helicopter' },
+  plane: PLANE,
+  'hired-plane': { ...PLANE, mode: 'hired-plane', label: 'Hired light plane' },
   sail: {
     ...ROWING,
     mode: 'sail',
@@ -146,6 +190,12 @@ export interface RideState {
   speed: number;
   /** Metres per second sideways, when the wheels have let go. */
   slide?: number;
+  /** In the air: how high, and how fast up or down. On the ground there is neither. */
+  y?: number;
+  vy?: number;
+  /** How far its engine has run up, 0 to 1, and how far it leans into a turn. */
+  spin?: number;
+  bank?: number;
 }
 
 /** On horseback, and on the bench of a cart. `seatY` is set so that a rider's hips are at the seat. */

@@ -1,4 +1,5 @@
 import type { GroundLand, WorldKitId } from '@lifesim/bundled';
+import { buildAirfieldProp, isAirfieldProp, type AirfieldKind } from './airfield-props';
 import { buildRangeProp, isRangeProp, type RangeKind } from './range-props';
 import { buildStoreyProp, isStoreyProp, type StoreyKind } from './storey-props';
 import { futureVersion } from './future-props';
@@ -44,6 +45,7 @@ export type PropKind =
   | RuinedKind
   | SpaceKind
   | RangeKind
+  | AirfieldKind
   | 'sofa'
   | 'armchair'
   | 'bed'
@@ -271,6 +273,7 @@ export function buildProp(kind: PropKind, w: number, d: number, colors: PropColo
   const { wood, woodDark, fabric, accent, trim } = colors;
   const rnd = seededRandom(seed);
   if (isRangeProp(kind)) return buildRangeProp(kind, w, d);
+  if (isAirfieldProp(kind)) return buildAirfieldProp(kind, w, d);
   if (isStoreyProp(kind)) return buildStoreyProp(kind, w, d);
   if (isMedieval(kind)) return buildMedieval(kind, w, d, colors, rnd);
   if (isRuined(kind)) return buildRuined(kind, w, d, colors, rnd);
