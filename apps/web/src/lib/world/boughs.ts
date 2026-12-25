@@ -28,8 +28,7 @@ function growsFrom(p: PropPart, on: PropPart): boolean {
 export function boughsOf(parts: readonly PropPart[]): Grown[] {
   // A spruce has whorls of branches all round instead, a tier at a time, and keeps the top of itself.
   const tiers = parts.filter((p) => p.cut === 'needle');
-  if (tiers.length)
-    return tiers.slice(0, -3).map((p, n) => ({ n, y: p.y + 0.15, eighth: (n * 3) % 8, thick: 9, part: p, parts: new Set([p]) }));
+  if (tiers.length) return tiers.slice(0, -3).map((p, n) => ({ n, y: p.y + 0.15, eighth: (n * 3) % 8, thick: 9, part: p, parts: new Set([p]) }));
   const all: { part: PropPart; parts: Set<PropPart> }[] = [];
   for (const p of parts) {
     if (p.s !== 'limb' || p.y < 1 || p.w < LEAST) continue;

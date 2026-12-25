@@ -540,7 +540,11 @@ export const transport: ModDefinition = {
       variants: (ctx) =>
         vehiclesOf(ctx.game, ctx.actor.id)
           .filter((v) => v.broken && !v.stolen)
-          .map((v) => ({ key: v.uid, label: `Have your ${calledOf(ctx.game, v)} mended (${money(v.broken!.worth)})`, description: `${v.broken!.by} came down on it.` })),
+          .map((v) => ({
+            key: v.uid,
+            label: `Have your ${calledOf(ctx.game, v)} mended (${money(v.broken!.worth)})`,
+            description: `${v.broken!.by} came down on it.`,
+          })),
       available(ctx) {
         const v = vehiclesOf(ctx.game, ctx.actor.id).find((x) => x.uid === ctx.variant?.key);
         return !v?.broken || ctx.game.stat(ctx.actor.id, MONEY) >= v.broken.worth || "You can't afford it yet.";

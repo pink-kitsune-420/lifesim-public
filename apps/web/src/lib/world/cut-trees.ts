@@ -158,7 +158,12 @@ export function cutTreeParts(game: Game, open: OpenWorld, t: CutTree, fell: numb
     const whole = t.stage === 'down' ? standing(open, t, look) : pole(t);
     const rest = t.rest ?? Math.PI / 2;
     if (fell !== null)
-      add(`fall${Math.round(fell * 30)}`, tipped(whole, way, (fallAngle(fell) * rest) / (Math.PI / 2), thick), t.x + Math.sin(way) * 0.02, t.z + Math.cos(way) * 0.02);
+      add(
+        `fall${Math.round(fell * 30)}`,
+        tipped(whole, way, (fallAngle(fell) * rest) / (Math.PI / 2), thick),
+        t.x + Math.sin(way) * 0.02,
+        t.z + Math.cos(way) * 0.02,
+      );
     else {
       const lying = tipped(whole, way, rest, thick);
       // The butt, freshly cut.
@@ -168,7 +173,8 @@ export function cutTreeParts(game: Game, open: OpenWorld, t: CutTree, fell: numb
       for (const [i, s] of lengths(lying, way).entries()) add(`l${i}`, s.parts, t.x + s.x, t.z + s.z, 1.1);
       const long = t.h * (t.stage === 'down' ? 0.8 : 0.66) * Math.sin(rest);
       // Held up by something, there is room to walk under the far end.
-      for (let d = 0.5; d < long && (d * Math.cos(rest)) / Math.sin(rest) < 1.5; d += 0.55) block(t.x + Math.sin(way) * d, t.z + Math.cos(way) * d, Math.max(0.3, thick), Math.max(0.3, thick));
+      for (let d = 0.5; d < long && (d * Math.cos(rest)) / Math.sin(rest) < 1.5; d += 0.55)
+        block(t.x + Math.sin(way) * d, t.z + Math.cos(way) * d, Math.max(0.3, thick), Math.max(0.3, thick));
     }
   }
   if (grown !== null) {

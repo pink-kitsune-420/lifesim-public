@@ -74,7 +74,8 @@ export interface TreeSeen {
   hits?: readonly Hit[];
   boughs?: readonly Bough[];
 }
-const listed = (list: readonly (readonly (string | number)[])[] | undefined) => (list ?? []).map((v) => v.map((q) => encodeURIComponent(q)).join('~')).join('+');
+const listed = (list: readonly (readonly (string | number)[])[] | undefined) =>
+  (list ?? []).map((v) => v.map((q) => encodeURIComponent(q)).join('~')).join('+');
 /** Views say which trees someone stands beside by ids of this kind among the things in reach. */
 export const treeToken = (t: TreeSeen): string =>
   [
@@ -85,7 +86,18 @@ export const treeToken = (t: TreeSeen): string =>
     Math.round(t.h * 10),
     t.clear,
     t.standing,
-    listed(t.hits?.map((h) => [h.eighth, h.what, Math.round(h.x * 10), Math.round(h.z * 10), Math.round(h.far * 10), Math.round(h.up * 10), h.ref ?? '', h.place ?? ''])),
+    listed(
+      t.hits?.map((h) => [
+        h.eighth,
+        h.what,
+        Math.round(h.x * 10),
+        Math.round(h.z * 10),
+        Math.round(h.far * 10),
+        Math.round(h.up * 10),
+        h.ref ?? '',
+        h.place ?? '',
+      ]),
+    ),
     listed(t.boughs?.map((b) => [b.n, Math.round(b.y * 10), b.eighth, Math.round(b.thick)])),
   ].join(':');
 const unlisted = (text: string | undefined): string[][] => (text ? text.split('+').map((v) => v.split('~').map(decodeURIComponent)) : []);
@@ -169,7 +181,8 @@ export function grownBack(world: World, t: CutTree): number | null {
   return g < 0 ? null : Math.min(1, g);
 }
 /** Whether the boughs somebody cut off have grown again. */
-export const healed = (world: World, t: CutTree): boolean => t.stage === 'pruned' && (world.time - t.at) / MINUTES_PER_DAY > DAYS[paceOf(world)].reduce((a, b) => a + b);
+export const healed = (world: World, t: CutTree): boolean =>
+  t.stage === 'pruned' && (world.time - t.at) / MINUTES_PER_DAY > DAYS[paceOf(world)].reduce((a, b) => a + b);
 /** How tall something that far along stands. */
 export const heightNow = (t: CutTree, grown: number): number => t.full * (0.16 + 0.84 * grown);
 /** Tall enough to be worth an axe. */

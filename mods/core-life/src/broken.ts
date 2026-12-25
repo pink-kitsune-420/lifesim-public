@@ -70,7 +70,10 @@ const mine = (game: Game, who: Id, b: Broken): boolean => {
 };
 
 /** Break something. Returns what was written down. */
-export function breakThing(game: Game, it: { what: BrokenKind; name: string; x: number; z: number; place?: Id; way?: number; hit?: Broken['hit']; size?: number; by?: Id }): Broken {
+export function breakThing(
+  game: Game,
+  it: { what: BrokenKind; name: string; x: number; z: number; place?: Id; way?: number; hit?: Broken['hit']; size?: number; by?: Id },
+): Broken {
   const { size, ...rest } = it;
   const { world } = game;
   const worth = mendingCost(world, it.what, size);
@@ -129,7 +132,8 @@ export function registerBroken(api: ModApi): void {
           if (!taken) {
             const sum = Math.min(b.owed, Math.max(0, game.stat(b.by, MONEY)));
             if (sum) pay(game, b.by, -sum, { with: 'Damages', category: 'fees', note: b.name });
-            if (game.char(b.by).isPlayer) game.narrate(`Nobody waits for ever. What you owe for ${b.name} is taken out of your account: ${money(sum)}.`, 'warn');
+            if (game.char(b.by).isPlayer)
+              game.narrate(`Nobody waits for ever. What you owe for ${b.name} is taken out of your account: ${money(sum)}.`, 'warn');
           }
           game.emit('world.broken', { settled: b.id });
         }
@@ -202,7 +206,13 @@ export function registerBroken(api: ModApi): void {
       game.narrate(say(game, ctx.variant?.key === 'roofer' ? 'core-life.mend.roofer' : 'core-life.mend.self', {}, { who: actor.id }), 'good');
     },
   });
-  api.text('core-life.damages', ['You pay for {what}. Nobody shakes hands, but nobody shouts any more either.', 'The money goes over for {what}, and that is the end of it.']);
+  api.text('core-life.damages', [
+    'You pay for {what}. Nobody shakes hands, but nobody shouts any more either.',
+    'The money goes over for {what}, and that is the end of it.',
+  ]);
   api.text('core-life.mend.self', ['Up the ladder, down the ladder, and one thumb the worse for it. It will keep the rain out.']);
-  api.text('core-life.mend.roofer', ['Two people and a van are done before you have finished worrying about it.', 'They look at the hole, then at you, and get on with it.']);
+  api.text('core-life.mend.roofer', [
+    'Two people and a van are done before you have finished worrying about it.',
+    'They look at the hole, then at you, and get on with it.',
+  ]);
 }

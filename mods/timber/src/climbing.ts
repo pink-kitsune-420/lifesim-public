@@ -32,7 +32,9 @@ export function climbReason(game: Game, who: Id, t: TreeHere): string | null {
   if (game.stat(who, 'need.energy') < 15) return 'You are too tired to trust your arms.';
   const low = t.boughs.reduce((m, b) => Math.min(m, b.y), Infinity);
   if (low <= REACH_UP || carries(game, who, 'tool:spikes') || (low <= THROW && isRoped(game, who))) return null;
-  return low === Infinity ? 'There is nothing to hold on to. Climbing spikes would do it.' : 'The lowest bough is out of reach. A rope or climbing spikes would get you up.';
+  return low === Infinity
+    ? 'There is nothing to hold on to. Climbing spikes would do it.'
+    : 'The lowest bough is out of reach. A rope or climbing spikes would get you up.';
 }
 
 /** How likely somebody is to lose their hold in the next metre. */
@@ -48,7 +50,8 @@ export function slipChance(game: Game, who: Id, t: { kind: string }): number {
 /** Another metre up or down. True when they lose their hold. */
 export function climbed(game: Game, who: Id, t: { id: string; kind: string }): boolean {
   const skill = game.stat(who, CLIMBING);
-  const lost = diceFor(game, `climb|${who}|${t.id}|${skill.toFixed(3)}|${game.stat(who, 'need.energy').toFixed(3)}`).next() < slipChance(game, who, t);
+  const lost =
+    diceFor(game, `climb|${who}|${t.id}|${skill.toFixed(3)}|${game.stat(who, 'need.energy').toFixed(3)}`).next() < slipChance(game, who, t);
   game.addStats(who, { [CLIMBING]: Math.max(0.05, 0.45 - skill / 250), 'need.energy': -0.7, 'need.hygiene': -0.4, 'need.fun': 0.6 });
   return lost;
 }

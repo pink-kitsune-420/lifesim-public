@@ -394,7 +394,12 @@ export const combat: ModDefinition = {
       id: 'combat.keepers',
       press(game, who, it) {
         if (isDead(game.char(who)) || chargeOf(game, who)?.caught) return false;
-        layCharge(game, who, { what: `not paying for ${it.what}`, fine: Math.round((it.owed * 1.5) / 5) * 5, hours: 24 }, 'You were given three days to pay.');
+        layCharge(
+          game,
+          who,
+          { what: `not paying for ${it.what}`, fine: Math.round((it.owed * 1.5) / 5) * 5, hours: 24 },
+          'You were given three days to pay.',
+        );
         return true;
       },
     });

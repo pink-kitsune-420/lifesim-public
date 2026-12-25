@@ -29,7 +29,15 @@ const go = (g: Game, action: string, variant = '') => {
   expect(res.ok, res.reason).toBe(true);
   return o!;
 };
-const hit = (what: Hit['what'], more: Partial<Hit> = {}): Hit => ({ eighth: NORTH, what, x: 230, z: -65, far: 4, up: what === 'roof' ? 2.6 : what === 'car' ? 0.9 : 0, ...more });
+const hit = (what: Hit['what'], more: Partial<Hit> = {}): Hit => ({
+  eighth: NORTH,
+  what,
+  x: 230,
+  z: -65,
+  far: 4,
+  up: what === 'roof' ? 2.6 : what === 'car' ? 0.9 : 0,
+  ...more,
+});
 const fell = (g: Game, hits: Hit[], more: object = {}) => {
   g.give(g.player.id, 'axe', 1);
   stand(g, [treeToken({ ...OAK, hits, ...more })]);
