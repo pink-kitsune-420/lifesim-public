@@ -185,12 +185,31 @@ describe('an aircraft in the world', () => {
     ctrl.setCruise(false);
     run(ctrl, 6);
     ctrl.takeHelm();
+    // Clear of whatever stands on the apron: over to the runway.
+    run(ctrl, 6, { moveX: 0, moveZ: -1 }, () => ctrl.getRide()!.state.z < -155);
+    run(ctrl, 2);
     run(ctrl, 25, { rise: -1 }, () => !ctrl.airborne);
-    if (!ctrl.airborne) {
-      run(ctrl, 1);
-      expect(ctrl.dismount()).toBe(true);
-      expect(ctrl.getPlayer().posture).toBe('stand');
-    }
+    expect(ctrl.airborne, String(ctrl.takeNotice())).toBe(false);
+    run(ctrl, 1);
+    expect(ctrl.dismount()).toBe(true);
+    expect(ctrl.getPlayer().posture).toBe('stand');
+    const me2 = ctrl.getPlayer();
+    expect(ctrl.getOpenWorld().blocked(me2.x, me2.z, 0.3)).toBe(false);
+  });
+  it('of your own waits on the apron, clear of the ones for hire, and stays where you leave it', () => {
+    const { game, ctrl } = goUp('helicopter');
+    ctrl.dismount();
+    const field = Object.values(game.world.places).find((p) => p.kind === 'airfield')!;
+    game.setFlag(game.player.id, 'vehicles', [{ uid: 'mine', kind: 'light-plane', at: field.id }] as never);
+    const things = ctrl.getLooseThings();
+    const mine = things.find((t) => t.id === 'mine')!;
+    expect(mine.spec?.mode).toBe('plane');
+    for (const t of things) if (t.spec?.air && t !== mine) expect(Math.hypot(t.x - mine.x, t.z - mine.z)).toBeGreaterThan(8);
+    ctrl.goTo(mine.x, mine.z + 2.2);
+    expect(ctrl.mount(mine.spec!, mine)).toBe(true);
+    ctrl.takeHelm();
+    run(ctrl, 25, { rise: 1, moveX: 1, moveZ: 0 }, () => high(ctrl) > 5);
+    expect(high(ctrl)).toBeGreaterThan(5);
   });
   it('flies itself round in circles when nobody has the controls of a plane', () => {
     const { ctrl } = goUp('plane');
