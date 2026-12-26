@@ -166,6 +166,9 @@ Anywhere on open land out of town can be built on, wherever there is room. Three
    **Paint** (`Tab`), aim with the mouse, touch or movement, pick a floor (`[`/`]`), rotate (`R`), and act (`Enter`, `G` or click). Green outlines
    mark valid spots; red outlines explain why a piece can't go there. **Work** steps through each age's real construction steps, **Remove** warns if
    pieces above will fall and salvages half the material, and **Paint** switches between nine finishes. `Esc` closes build mode.
+6. **See inside.** Walk inside or behind a house you built in 2D Side, Top-Down, 2.5D or 3D: only the roof, upper floors above you and the near
+   wall between you and the camera make way. Your floor, back walls, side walls, windows, interior doorways, stairs, ladders and chimney stay solid.
+   Standing on top of the roof keeps the whole house intact underfoot.
 
 Or **hire builders**. They bring their own material, come six days a week from eight to five, not in storms, and are paid by the evening. When the money runs out,
 so do they. Nobody can be hired in Wrenfield.

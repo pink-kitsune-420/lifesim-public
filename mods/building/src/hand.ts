@@ -121,10 +121,26 @@ function stepToolIssue(game: Game, who: Id, method: BuildMethod, step: BuildStep
   return hasTag(game, who, [step.tool]) ? null : 'You need the right tool for that step.';
 }
 
+const singular = (n: number, label: string): string => {
+  if (n !== 1) return label;
+  return label
+    .replace(/^bales\b/, 'bale')
+    .replace(/^bundles\b/, 'bundle')
+    .replace(/^bags\b/, 'bag')
+    .replace(/^loads\b/, 'load')
+    .replace(/^packs\b/, 'pack')
+    .replace(/^panes\b/, 'pane')
+    .replace(/^metal sheets\b/, 'metal sheet')
+    .replace(/^hull panels\b/, 'hull panel')
+    .replace(/^planks\b/, 'plank')
+    .replace(/^beams\b/, 'beam')
+    .replace(/^logs\b/, 'log');
+};
+
 const needText = (needs: readonly PartNeed[]): string =>
   needs
     .slice(0, 4)
-    .map((n) => `${n.n} ${n.label}`)
+    .map((n) => `${n.n} ${singular(n.n, n.label)}`)
     .join(', ');
 
 export interface StepInfo {

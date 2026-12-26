@@ -67,6 +67,7 @@
   import { backShows, swimBody } from '../../lib/world/swim-body';
   import { clipToWater, isCutOpen, paintSeaBed, paintWaterline, seaThings, waterlineOf, type WaterView } from './paint-water-2d';
   import { oars, rowingPull } from '../../lib/world/boat-parts';
+  import { splitHouseCut } from '../../lib/world/house-parts';
   import { onFloor, orderFrom, paintPartsAt, paintRoomSpun, shadowAt, spinAbout, spun, spunBox, type Spin } from './paint-spin-2d';
   import {
     splayAt,
@@ -1351,6 +1352,38 @@
           if (cutAt && b.z + b.d / 2 > cutAt.z + 0.7) continue;
           if (o.kind === 'building') walls.push(o);
           tops.push({ x: o.x, z: o.z, w: o.w, d: o.d, top: o.y + o.h });
+          // Modular player-built house: per-piece cutaway (Step 4) — keep floor, back/side walls, stairs & ladders 100% solid.
+          if (o.houseFall !== undefined) {
+            const camDir = spin ? { x: -spin.sin, z: spin.cos } : { x: 0, z: 1 };
+            const cut = splitHouseCut(o, cover, camDir);
+            if (cut) {
+              const paintHalf = (parts: typeof o.parts) => () => {
+                if (cutAt) {
+                  ctx.save();
+                  ctx.beginPath();
+                  ctx.rect(0, 0, cw, Math.max(0, cutAt.y));
+                  ctx.clip();
+                }
+                overRidge({ x: b.x, y: o.y, front: b.z + b.d / 2 }, o.h, () => {
+                  paintOutdoorObject(ctx, { ...o, parts: inHaze(parts, air, hazeOf(b.z + b.d / 2)) }, proj, look, 0, spin);
+                });
+                if (cutAt) ctx.restore();
+              };
+              layers.push({
+                ...solid(o, 0, o.h),
+                z: o.z - o.d / 2 - 0.5,
+                draw: paintHalf(cut.behind),
+              });
+              if (cut.front.length) {
+                layers.push({
+                  ...solid(o, 0, o.h),
+                  z: o.z + o.d / 2 + 0.5,
+                  draw: paintHalf(cut.front),
+                });
+              }
+              continue;
+            }
+          }
           // Only what hides you makes way. The rest stays as it is, wherever it stands in the picture.
           const gone = makeWay(
             o.id,

@@ -19,7 +19,9 @@ Each mod also carries its own semver in its definition; breaking data changes sh
   hurt you. Adjacent floors, footings, walls, siding, railings, beams and partial roofs merge seamlessly into continuous surfaces. You can also **build
   by hand** directly in 3D, 2.5D, 2D Side and Top-Down (`H` or **Build by hand**): start an empty freehand plot, preview a snapped green/red piece
   outline (with exact reasons when blocked), rotate pieces, step through each world age’s `methods.ts` steps, take pieces out with collapse warnings and
-  half-material salvage, and paint walls in nine finishes — with matching choices in Text and VN. When it has a closed, covered room with a door, move in. The rooms inside follow the walls you built.
+  half-material salvage, and paint walls in nine finishes — with matching choices in Text and VN. Stepping inside or behind a modular house now
+  **cuts away only the roof, upper floors and near walls** in 2D Side, Top-Down, 2.5D and 3D — keeping your floor, back walls, side walls, windows,
+  doorways, stairs, ladders and chimney solid behind you (and leaving the roof intact when you stand on top). When it has a closed, covered room with a door, move in. The rooms inside follow the walls you built.
   **Settings → World** says how long it takes and what it costs.
 - **Water that comes from somewhere, and goes somewhere.** Linden City and Harrow Bay have a waterworks, a water tower and a sewage works out on the
   land, hydrants along the pavements and covers in the road. The pumps need electricity; when it fails, the tower lasts the night. Mains burst, and stand a fountain in the street

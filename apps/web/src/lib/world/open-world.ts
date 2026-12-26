@@ -96,6 +96,8 @@ export interface OutdoorObject {
   /** That bush with nothing on it. */
   bare?: PropPart[];
   solid: boolean;
+  /** Modular player-built house: plinth slope fall in metres, enabling per-piece cutaway in 2D and 3D. */
+  houseFall?: number;
   /** Shown on the sign of a venue. */
   label?: string;
   placeId?: string;

@@ -431,6 +431,9 @@ export function frameParts(frame: Frame, draft: Frame, l: HouseLook): PropPart[]
   const base = plinthOf(l.fall);
   const rnd = seededRandom(l.seed);
   const out: PropPart[] = [];
+  const push = (houseLayer: NonNullable<PropPart['houseLayer']>, ...ps: PropPart[]) => {
+    for (const p of ps) out.push({ ...p, houseLayer });
+  };
 
   const hasGround = (level: number, x: number, z: number) => !!all[`floor:${level}:${x}:${z}`] || (level === 0 && !!all[`footing:0:${x}:${z}`]);
   const builtAny = (kind: Placed['kind']) => Object.values(frame).some((p) => p.kind === kind);
@@ -468,7 +471,7 @@ export function frameParts(frame: Frame, draft: Frame, l: HouseLook): PropPart[]
         [-1, 1],
         [1, 1],
       ] as const)
-        out.push(cyl(px + a * 0.56, 0, pz + c * 0.56, 0.16, base - 0.1, look.c));
+        push({ level: 0, role: 'base' }, cyl(px + a * 0.56, 0, pz + c * 0.56, 0.16, base - 0.1, look.c));
       continue;
     }
     const covered = !!frame[`floor:0:${p.x}:${p.z}`];
@@ -481,7 +484,10 @@ export function frameParts(frame: Frame, draft: Frame, l: HouseLook): PropPart[]
     const look = lookOf({ kind: 'footing', level: 0, x: 0, z: 0, part: g.part, ...(g.c ? { c: g.c } : {}) }, l);
     const h = g.covered ? Math.max(0.05, base - 0.1) : base;
     for (const r of mergeRects(g.cells)) {
-      out.push(box(sx((r.x0 + r.x1) / 2), 0, sz((r.z0 + r.z1) / 2), (r.x1 - r.x0) * UNIT + 0.02, h, (r.z1 - r.z0) * UNIT + 0.02, look.c));
+      push(
+        { level: 0, role: 'base' },
+        box(sx((r.x0 + r.x1) / 2), 0, sz((r.z0 + r.z1) / 2), (r.x1 - r.x0) * UNIT + 0.02, h, (r.z1 - r.z0) * UNIT + 0.02, look.c),
+      );
     }
   }
 
@@ -498,7 +504,8 @@ export function frameParts(frame: Frame, draft: Frame, l: HouseLook): PropPart[]
     const look = lookOf({ kind: 'floor', level: g.level, x: 0, z: 0, part: g.part, ...(g.c ? { c: g.c } : {}) }, l);
     const thick = g.level ? 0.16 : 0.1;
     for (const r of mergeRects(g.cells)) {
-      out.push(
+      push(
+        { level: g.level, role: g.level === 0 ? 'base' : 'floor' },
         box(sx((r.x0 + r.x1) / 2), base + g.level * STOREY - thick, sz((r.z0 + r.z1) / 2), (r.x1 - r.x0) * UNIT, thick, (r.z1 - r.z0) * UNIT, look.c),
       );
     }
@@ -508,7 +515,7 @@ export function frameParts(frame: Frame, draft: Frame, l: HouseLook): PropPart[]
   for (const p of Object.values(frame)) {
     if (p.kind !== 'post') continue;
     const look = lookOf(p, l);
-    out.push(box(sx(p.x), base + p.level * STOREY, sz(p.z), 0.22, STOREY, 0.22, look.c));
+    push({ level: p.level, role: 'wall' }, box(sx(p.x), base + p.level * STOREY, sz(p.z), 0.22, STOREY, 0.22, look.c));
   }
 
   // Beams (merge contiguous co-linear runs).
@@ -529,7 +536,10 @@ export function frameParts(frame: Frame, draft: Frame, l: HouseLook): PropPart[]
       const len = (run.u1 - run.u0) * UNIT;
       const mid = (run.u0 + run.u1) / 2;
       const [cx, cz] = flat ? [sx(mid), sz(g.fixed)] : [sx(g.fixed), sz(mid)];
-      out.push(box(cx, base + g.level * STOREY + STOREY - 0.22, cz, flat ? len : 0.22, 0.22, flat ? 0.22 : len, look.c));
+      push(
+        { level: g.level, role: 'wall' },
+        box(cx, base + g.level * STOREY + STOREY - 0.22, cz, flat ? len : 0.22, 0.22, flat ? 0.22 : len, look.c),
+      );
     }
   }
 
@@ -574,6 +584,7 @@ export function frameParts(frame: Frame, draft: Frame, l: HouseLook): PropPart[]
     const thick = g.kind === 'low' ? 0.18 : g.extSide ? THICK : THIN;
     const inward = g.extSide ? ((g.extSide === 'n' || g.extSide === 'w' ? 1 : -1) * thick) / 2 : 0;
     const runs = contiguousRuns(g.items, (p) => (flat ? p.x : p.z));
+    const wLayer: NonNullable<PropPart['houseLayer']> = { level: g.level, role: 'wall', ext: !!g.extSide };
     if (g.kind === 'low') {
       for (const run of runs) {
         const len = (run.u1 - run.u0) * UNIT;
@@ -582,8 +593,11 @@ export function frameParts(frame: Frame, draft: Frame, l: HouseLook): PropPart[]
         const fz = flat ? sz(g.fixed) : sz(mid);
         const cx = flat ? fx : fx + inward;
         const cz = flat ? fz + inward : fz;
-        out.push(box(cx, y0, cz, flat ? len : thick, 1.0, flat ? thick : len, look.c));
-        out.push(box(cx, y0 + 1.0, cz, flat ? len + 0.04 : thick + 0.06, 0.08, flat ? thick + 0.06 : len + 0.04, look.trim ?? shade(look.c, -0.2)));
+        push(
+          wLayer,
+          box(cx, y0, cz, flat ? len : thick, 1.0, flat ? thick : len, look.c),
+          box(cx, y0 + 1.0, cz, flat ? len + 0.04 : thick + 0.06, 0.08, flat ? thick + 0.06 : len + 0.04, look.trim ?? shade(look.c, -0.2)),
+        );
       }
       continue;
     }
@@ -596,8 +610,8 @@ export function frameParts(frame: Frame, draft: Frame, l: HouseLook): PropPart[]
       const fz = flat ? sz(g.fixed) : mid - oz;
       const cx = flat ? fx : fx + inward;
       const cz = flat ? fz + inward : fz;
-      out.push(flat ? box(cx, y0, cz, len, wallH, thick, look.c) : box(cx, y0, cz, thick, wallH, len, look.c));
-      if (g.extSide) out.push(...skinSpan(fx, fz, y0, len, wallH, g.extSide, look, rnd));
+      push(wLayer, flat ? box(cx, y0, cz, len, wallH, thick, look.c) : box(cx, y0, cz, thick, wallH, len, look.c));
+      if (g.extSide) push(wLayer, ...skinSpan(fx, fz, y0, len, wallH, g.extSide, look, rnd));
     };
     for (const run of runs) {
       let cursor = run.u0 * UNIT;
@@ -613,11 +627,12 @@ export function frameParts(frame: Frame, draft: Frame, l: HouseLook): PropPart[]
         const fz = flat ? sz(p.z) : sz(p.z + 0.5);
         const cx = flat ? fx : fx + inward;
         const cz = flat ? fz + inward : fz;
-        out.push(...openingParts(cx, cz, fx, fz, y0, flat, thick, wallH, p, look, l, g.extSide, rnd));
+        push(wLayer, ...openingParts(cx, cz, fx, fz, y0, flat, thick, wallH, p, look, l, g.extSide, rnd));
         if (g.extSide && p.level === 0 && p.opening === 'door') {
           const at = wallPlacer(fx, fz, 0, g.extSide);
           const steps = Math.max(1, Math.ceil(base / 0.22) - 1);
-          for (let i = 0; i < steps; i++) out.push(at(0, 0, 1.35, (base * (steps - i)) / (steps + 1), 0.36 + i * 0.3, '#b9b2a6'));
+          for (let i = 0; i < steps; i++)
+            push({ level: 0, role: 'base' }, at(0, 0, 1.35, (base * (steps - i)) / (steps + 1), 0.36 + i * 0.3, '#b9b2a6'));
         }
         cursor = openB;
       }
@@ -632,7 +647,10 @@ export function frameParts(frame: Frame, draft: Frame, l: HouseLook): PropPart[]
     const hasZ = extEdges.has(`${level}:${gx}:${gz}:z`) || extEdges.has(`${level}:${gx}:${gz - 1}:z`);
     if (!hasX || !hasZ) continue;
     const baseLook = l.part(partId)?.look ?? FALLBACK_LOOK;
-    out.push(box(sx(gx), base + level * STOREY, sz(gz), 0.26, STOREY - 0.16, 0.26, baseLook.trim ?? shade(baseLook.c, -0.2)));
+    push(
+      { level, role: 'wall', ext: true },
+      box(sx(gx), base + level * STOREY, sz(gz), 0.26, STOREY - 0.16, 0.26, baseLook.trim ?? shade(baseLook.c, -0.2)),
+    );
   }
 
   // Stairs.
@@ -684,7 +702,8 @@ export function frameParts(frame: Frame, draft: Frame, l: HouseLook): PropPart[]
     const rise = riseOf(depth, over.style);
     const thick = over.style === 'thatch' ? 0.46 : 0.18;
     const across = g.along === 'z';
-    out.push({
+    const rLayer: NonNullable<PropPart['houseLayer']> = { level: g.level, role: 'roof' };
+    push(rLayer, {
       s: 'gable',
       x: cx,
       y: top - 0.05,
@@ -697,21 +716,23 @@ export function frameParts(frame: Frame, draft: Frame, l: HouseLook): PropPart[]
     });
     const wall = wallLookOn(g.level - 1);
     const endC = wall.style === 'stone' || wall.style === 'brick' || wall.style === 'panel' ? wall.c : shade(wall.c, -0.05);
+    // Offset end-wall triangles cleanly outside the roof prism end face to prevent coplanar z-fighting.
     for (const s of [-1, 1]) {
       if ((s === -1 && g.openA) || (s === 1 && g.openB)) continue;
-      out.push({
+      push(rLayer, {
         s: 'gable',
-        x: across ? cx : cx + s * (w / 2 + 0.06),
+        x: across ? cx : cx + s * (w / 2 + 0.135),
         y: top - 0.05,
-        z: across ? cz + s * (d / 2 + 0.06) : cz,
-        w: across ? w - 0.1 : 0.08,
-        h: Math.max(0.2, rise - 0.12),
-        d: across ? 0.08 : d - 0.1,
+        z: across ? cz + s * (d / 2 + 0.135) : cz,
+        w: across ? w - 0.1 : 0.06,
+        h: Math.max(0.2, rise - 0.08),
+        d: across ? 0.06 : d - 0.1,
         c: endC,
         ...(across ? { across: true } : {}),
       });
     }
-    out.push(
+    push(
+      rLayer,
       box(
         cx,
         top + rise + thick - 0.14,
@@ -730,8 +751,9 @@ export function frameParts(frame: Frame, draft: Frame, l: HouseLook): PropPart[]
     const look = lookOf(p, l);
     const top = base + p.level * STOREY;
     const [px, pz] = [sx(p.x + 0.5), sz(p.z + 0.5)];
+    const rLayer: NonNullable<PropPart['houseLayer']> = { level: p.level, role: 'roof' };
     if (p.step === undefined || !p.to) {
-      out.push(box(px, top - 0.06, pz, UNIT + 0.08, 0.2, UNIT + 0.08, look.c));
+      push(rLayer, box(px, top - 0.06, pz, UNIT + 0.08, 0.2, UNIT + 0.08, look.c));
       maxRoofTop = Math.max(maxRoofTop, top + 0.14);
       continue;
     }
@@ -739,14 +761,15 @@ export function frameParts(frame: Frame, draft: Frame, l: HouseLook): PropPart[]
     const yLow = top - 0.05 + p.step * slope;
     const rows = 4;
     const [dx, dz] = p.to === 'n' ? [0, -1] : p.to === 's' ? [0, 1] : p.to === 'e' ? [1, 0] : [-1, 0];
-    if (partialRoofs) out.push(limb(px - (dx * UNIT) / 2, yLow, pz - (dz * UNIT) / 2, dx * UNIT, slope, dz * UNIT, 0.1, '#b98d5e', 1));
+    if (partialRoofs) push(rLayer, limb(px - (dx * UNIT) / 2, yLow, pz - (dz * UNIT) / 2, dx * UNIT, slope, dz * UNIT, 0.1, '#b98d5e', 1));
     for (let i = 0; i < rows; i++) {
       const f = (i + 0.5) / rows - 0.5;
       const rx = px + dx * f * UNIT;
       const rz = pz + dz * f * UNIT;
       const ry = yLow + ((i + 0.5) / rows) * slope;
       const span = UNIT / rows + 0.05;
-      out.push(
+      push(
+        rLayer,
         box(
           rx,
           ry,
@@ -766,10 +789,14 @@ export function frameParts(frame: Frame, draft: Frame, l: HouseLook): PropPart[]
     const gc = l.part(l.fittings.gutter.part)?.look.c ?? '#5d666d';
     const [w, d] = [(b.x1 - b.x0) * UNIT, (b.z1 - b.z0) * UNIT];
     const eavesY = base + b.storeys * STOREY;
+    const gLayer: NonNullable<PropPart['houseLayer']> = { level: b.storeys, role: 'roof' };
     for (const s of [-1, 1]) {
-      out.push(box(0, eavesY - 0.14, s * (d / 2 + EAVES + 0.04), w + 0.3, 0.13, 0.14, gc));
-      out.push(box(w / 2 - 0.12, eavesY - 0.3, s * (d / 2 + EAVES / 2 + 0.05), 0.11, 0.11, EAVES + 0.1, gc));
-      out.push({ ...box(w / 2 - 0.12, 0.12, s * (d / 2 + 0.12), 0.11, Math.max(0.5, eavesY - 0.4), 0.11, gc), line: true });
+      push(
+        gLayer,
+        box(0, eavesY - 0.14, s * (d / 2 + EAVES + 0.04), w + 0.3, 0.13, 0.14, gc),
+        box(w / 2 - 0.12, eavesY - 0.3, s * (d / 2 + EAVES / 2 + 0.05), 0.11, 0.11, EAVES + 0.1, gc),
+        { ...box(w / 2 - 0.12, 0.12, s * (d / 2 + 0.12), 0.11, Math.max(0.5, eavesY - 0.4), 0.11, gc), line: true },
+      );
     }
   }
   if (l.fittings?.chimney?.done) {
@@ -1198,4 +1225,84 @@ export function draftOutlineParts(h: House, fall: number, activeId?: string): Pr
     out.push(...piecePreviewParts(p, fall, id === activeId ? '#fbbf24' : '#60a5fa'));
   }
   return out;
+}
+
+/**
+ * Per-piece cutaway for a modular house (Step 4 "See inside"):
+ * keeps the ground slab, active storey floor, stairs, ladders, back walls, and side walls 100% solid,
+ * while removing only roofs, upper floors, and near-side walls between the player and the camera.
+ * Returns `null` when the player is clear of the house (or standing on top of the roof).
+ */
+export function splitHouseCut(
+  o: { x: number; y: number; z: number; w: number; d: number; h: number; parts: PropPart[]; houseFall?: number },
+  who: { x: number; y: number; z: number },
+  camDir: { x: number; z: number },
+): { behind: PropPart[]; front: PropPart[]; level: number; key: string } | null {
+  const fall = o.houseFall ?? 0;
+  const base = plinthOf(fall);
+  const dx = who.x - o.x;
+  const dz = who.z - o.z;
+  const insideXZ = Math.abs(dx) < o.w / 2 - 0.05 && Math.abs(dz) < o.d / 2 - 0.05;
+  const roofParts = o.parts.filter((p) => p.houseLayer?.role === 'roof');
+  if (roofParts.length > 0) {
+    const maxRoofY = roofParts.reduce((m, p) => Math.max(m, o.y + p.y + p.h), o.y + base + STOREY);
+    // Standing on top of the roof: keep the whole house and roof 100% solid underneath.
+    if (insideXZ && who.y >= maxRoofY - 0.65) return null;
+  } else if (insideXZ && who.y >= o.y + o.h - 0.15) {
+    return null;
+  }
+  // Also skip if standing above a lower sloped roof edge directly underfoot.
+  if (
+    insideXZ &&
+    roofParts.some(
+      (p) =>
+        Math.abs(who.x - (o.x + p.x)) <= p.w / 2 + 0.15 &&
+        Math.abs(who.z - (o.z + p.z)) <= p.d / 2 + 0.15 &&
+        who.y >= o.y + p.y + (p.s === 'gable' ? 0.1 : -0.15) &&
+        who.y >= o.y + base + p.houseLayer!.level * STOREY - 0.1,
+    )
+  ) {
+    return null;
+  }
+
+  const len = Math.hypot(camDir.x, camDir.z) || 1;
+  const [nx, nz] = [camDir.x / len, camDir.z / len];
+  const behindWall =
+    !insideXZ &&
+    (() => {
+      for (let t = 0.2; t <= 16; t += 0.4) {
+        const px = who.x + nx * t;
+        const pz = who.z + nz * t;
+        if (Math.abs(px - o.x) < o.w / 2 && Math.abs(pz - o.z) < o.d / 2 && who.y < o.y + o.h - 0.5) return true;
+      }
+      return false;
+    })();
+  if (!insideXZ && !behindWall) return null;
+
+  const level = Math.max(0, Math.floor((who.y - o.y - base + 0.4) / STOREY));
+  const behind: PropPart[] = [];
+  const front: PropPart[] = [];
+
+  for (const p of o.parts) {
+    const layer = p.houseLayer;
+    if (layer) {
+      if (layer.role === 'roof') continue;
+      if (layer.role === 'floor' && layer.level > level) continue;
+      if (layer.role === 'wall' && layer.level > level) continue;
+      if (layer.role === 'wall' && layer.level === level) {
+        // Compute signed distance along camera direction from player to this wall part's plane.
+        const px = o.x + p.x;
+        const pz = o.z + p.z;
+        const along = (px - who.x) * nx + (pz - who.z) * nz;
+        const isWallFacingCam = (p.w > p.d && Math.abs(nz) > Math.abs(nx)) || (p.d > p.w && Math.abs(nx) > Math.abs(nz));
+        // Hide exterior/near walls standing between the player and the camera; keep side walls and back walls solid.
+        if (along > 0.2 && (layer.ext || isWallFacingCam)) continue;
+      }
+    }
+    const along = (o.x + p.x - who.x) * nx + (o.z + p.z - who.z) * nz;
+    if (!layer || layer.role === 'base' || layer.role === 'floor' || along <= 0.2) behind.push(p);
+    else front.push(p);
+  }
+  const key = `${level}:${Math.round(nx * 4)}:${Math.round(nz * 4)}:${behind.length}:${front.length}`;
+  return { behind, front, level, key };
 }

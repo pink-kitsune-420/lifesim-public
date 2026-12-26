@@ -25,7 +25,7 @@ import {
 import { Game, loadMods, type Content } from '@lifesim/engine';
 import { describe, expect, it } from 'vitest';
 import { crewHere } from '../src/lib/world/house-crew';
-import { draftOutlineParts, frameParts, piecePreviewParts, plinthOf } from '../src/lib/world/house-parts';
+import { draftOutlineParts, frameParts, piecePreviewParts, plinthOf, splitHouseCut } from '../src/lib/world/house-parts';
 import { bookOf, houseLook } from '../src/lib/world/house-scene';
 import { housesAbout } from '../src/lib/world/house-site';
 import { interactablesNear } from '../src/lib/world/interactables';
@@ -304,6 +304,53 @@ describe('walking inside, multi-storey headroom, stairs, ladders and falls', () 
     g.emit('building.house', { id: h.id, paint: { piece: wallId, c: '#5c728a' } });
     const after = houseLook(g.world, cx, cy);
     expect(after).not.toBe(before);
+  });
+});
+
+describe('seeing inside a modular house (Step 4)', () => {
+  it('cuts away only roofs, upper floors and near walls when standing inside, and leaves roof & clear views intact', () => {
+    const g = start();
+    const h = put(g, 'riverside', 0, 'two-storey');
+    const b = houseBox(h);
+    const { low, high } = lieOfHouse(g.world, h);
+    const fall = high - low;
+    const base = plinthOf(fall);
+    const parts = frameParts(h.frame, h.draft, { part: (id) => bookOf(g).part(id), fall, windows: 'glass', light: null, seed: 3 });
+    const obj = { x: b.cx, y: low, z: b.cz, w: b.w, d: b.d, h: parts.reduce((m, p) => Math.max(m, p.y + p.h), 0), parts, houseFall: fall };
+
+    // Outside in front of the house: nothing cut away.
+    expect(splitHouseCut(obj, { x: b.cx, y: low, z: b.maxZ + 3 }, { x: 0, z: 1 })).toBeNull();
+
+    // Standing inside on ground floor (level 0), camera looking from the south (+Z):
+    const groundCut = splitHouseCut(obj, { x: b.cx, y: low + base, z: b.cz }, { x: 0, z: 1 });
+    expect(groundCut).not.toBeNull();
+    const kept = [...groundCut!.behind, ...groundCut!.front];
+    expect(kept.some((p) => p.houseLayer?.role === 'roof')).toBe(false);
+    expect(kept.some((p) => p.houseLayer?.role === 'floor' && p.houseLayer.level >= 1)).toBe(false);
+    expect(kept.some((p) => p.houseLayer?.role === 'wall' && p.houseLayer.level >= 1)).toBe(false);
+    expect(kept.some((p) => p.houseLayer?.role === 'base')).toBe(true);
+    // Back (north) exterior walls remain visible behind the player.
+    expect(kept.some((p) => p.houseLayer?.role === 'wall' && p.houseLayer.level === 0 && p.z < -0.5)).toBe(true);
+
+    // Standing inside on upper floor (level 1): upper floor slab & level-1 back walls stay solid, roof removed.
+    const upperCut = splitHouseCut(obj, { x: b.cx, y: low + base + STOREY, z: b.cz }, { x: 0, z: 1 });
+    expect(upperCut).not.toBeNull();
+    const upperKept = [...upperCut!.behind, ...upperCut!.front];
+    expect(upperKept.some((p) => p.houseLayer?.role === 'roof')).toBe(false);
+    expect(upperKept.some((p) => p.houseLayer?.role === 'floor' && p.houseLayer.level === 1)).toBe(true);
+    expect(upperKept.some((p) => p.houseLayer?.role === 'wall' && p.houseLayer.level === 1 && p.z < -0.5)).toBe(true);
+
+    // Standing on top of the roof: whole house stays 100% intact.
+    expect(splitHouseCut(obj, { x: b.cx, y: low + obj.h + 0.1, z: b.cz }, { x: 0, z: 1 })).toBeNull();
+
+    // Gable end-wall triangles sit cleanly clear of roof prism end faces (no coplanar z-fighting).
+    const gables = parts.filter((p) => p.s === 'gable');
+    const mainRoof = gables.find((p) => p.w > 2 && p.d > 2);
+    const endTris = gables.filter((p) => p !== mainRoof);
+    if (mainRoof && endTris.length) {
+      const endX = mainRoof.w / 2;
+      for (const t of endTris) expect(Math.abs(t.x) - t.w / 2).toBeGreaterThan(endX - 0.001);
+    }
   });
 });
 

@@ -61,6 +61,8 @@ export interface PropPart {
   over?: boolean;
   /** Set into or laid on a roof: how far off the ridge is, as [x, up, z]. A flat drawing puts it on last, unless the ridge hides it. */
   laid?: [number, number, number];
+  /** Modular house layer metadata so cutaway views only hide roofs, upper floors and near walls. */
+  houseLayer?: { level: number; role: 'base' | 'floor' | 'wall' | 'roof'; ext?: boolean };
 }
 
 export type PropKind =

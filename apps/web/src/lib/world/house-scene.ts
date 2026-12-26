@@ -140,6 +140,7 @@ export function houseObjects(
       h: tall(parts),
       parts,
       solid: false,
+      houseFall: look.fall,
       ...(h.place ? { placeId: h.place } : {}),
     },
   ];

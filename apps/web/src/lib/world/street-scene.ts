@@ -5,6 +5,7 @@ import { GroundCover3D } from './ground-cover-3d';
 import { LampLight } from './lamp-light';
 import { Heavens, type HeavenlySky } from './heavens';
 import { FarMountains } from './skyline';
+import { splitHouseCut } from './house-parts';
 import { UnderWater } from './under-water-3d';
 import { CraftMesh } from './craft-3d';
 import { buildLandMesh } from './land-mesh';
@@ -67,6 +68,7 @@ export class StreetScene {
   private rideMode = '';
   private version = 0;
   private hidden: THREE.Object3D[] = [];
+  private readonly cutMeshes = new Map<string, { key: string; group: THREE.Group }>();
   private readonly far = new FarMountains();
   private readonly heavens = new Heavens();
   private readonly below: UnderWater;
@@ -170,10 +172,33 @@ export class StreetScene {
   revealPlayer(cam: THREE.Vector3, target: THREE.Vector3): void {
     for (const m of this.hidden) m.visible = true;
     this.hidden = [];
+    const activeCuts = new Set<string>();
+    const feet = { x: target.x, y: target.y - 1, z: target.z };
+    const camDir = { x: cam.x - target.x, z: cam.z - target.z };
     const p = new THREE.Vector3();
     for (const { buildings } of this.chunks.values())
       for (const { o, mesh } of buildings) {
         if (Math.abs(o.x - target.x) > 45 || Math.abs(o.z - target.z) > 45) continue;
+        if (o.houseFall !== undefined) {
+          const cut = splitHouseCut(o, feet, camDir);
+          if (!cut) continue;
+          activeCuts.add(o.id);
+          mesh.visible = false;
+          this.hidden.push(mesh);
+          const prev = this.cutMeshes.get(o.id);
+          if (prev?.key === cut.key) {
+            prev.group.visible = true;
+          } else {
+            if (prev) {
+              this.group.remove(prev.group);
+              disposeParts(prev.group);
+            }
+            const group = buildPartsMesh([{ ...o, parts: [...cut.behind, ...cut.front] }], this.mats);
+            this.group.add(group);
+            this.cutMeshes.set(o.id, { key: cut.key, group });
+          }
+          continue;
+        }
         for (let i = 1; i <= 20; i++) {
           p.lerpVectors(target, cam, i / 20);
           if (p.y > o.y + o.h + 0.5 || Math.abs(p.x - o.x) > o.w / 2 + 0.6 || Math.abs(p.z - o.z) > o.d / 2 + 0.6) continue;
@@ -182,6 +207,9 @@ export class StreetScene {
           break;
         }
       }
+    for (const [id, entry] of this.cutMeshes) {
+      if (!activeCuts.has(id)) entry.group.visible = false;
+    }
   }
 
   private readonly lamps = new LampLight();
@@ -271,10 +299,23 @@ export class StreetScene {
       m.map?.dispose();
       m.dispose();
     }
+    for (const b of built.buildings) {
+      const cut = this.cutMeshes.get(b.o.id);
+      if (cut) {
+        this.group.remove(cut.group);
+        disposeParts(cut.group);
+        this.cutMeshes.delete(b.o.id);
+      }
+    }
     disposeParts(built.group);
   }
 
   dispose(): void {
+    for (const cut of this.cutMeshes.values()) {
+      this.group.remove(cut.group);
+      disposeParts(cut.group);
+    }
+    this.cutMeshes.clear();
     this.craft?.dispose();
     this.far.dispose();
     this.heavens.dispose();
