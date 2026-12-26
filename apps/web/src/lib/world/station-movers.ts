@@ -301,3 +301,73 @@ export function hazardMovers(world: World, open: OpenWorld, x: number, z: number
   }
   return out;
 }
+
+const INDUSTRY_SEEN = 120;
+
+/** Live steam, refinery flare vapor, sawmill kiln puffs, and rocking pumpjack motion for active facilities. */
+export function industryMovers(world: World, open: OpenWorld, x: number, z: number, seconds: number): StreetMover[] {
+  const out: StreetMover[] = [];
+  const wind = Math.min(1.2, windOver(world));
+  for (const st of open.industrySitesNear(x, z, INDUSTRY_SEEN)) {
+    if (st.status !== 'active') continue;
+    const arcane = st.era === 'arcane';
+    if (st.kind === 'oil-refinery') {
+      // Animated pumpjack nodding head marker + rising distillation vapor/aether mist
+      const bob = Math.sin(seconds * 2.2) * 0.35;
+      const headCol = arcane ? '#67e8f9' : '#eab308';
+      out.push({
+        id: `ind-pump:${st.id}`,
+        model: `ind:pump:${st.era}`,
+        x: st.x + 1.15,
+        y: st.y + 2.45 + bob,
+        z: st.z + 1.8,
+        yawRad: 0,
+        w: 0.52,
+        d: 0.52,
+        h: 0.52,
+        parts: [arcane ? glowMote(0.52, headCol) : puff(0.52, headCol)],
+        roll: { turn: 0, up: 0, still: [arcane ? glowMote(1, headCol) : puff(1, headCol)], size: 0.52 },
+      });
+      for (let i = 0; i < 4; i++) {
+        const k = (seconds / 6.5 + i / 4) % 1;
+        const size = (0.38 + k * 1.1) * Math.min(1, (1 - k) / 0.25);
+        if (size < 0.14) continue;
+        const col = arcane ? '#a5f3fc' : '#e2e8f0';
+        out.push({
+          id: `ind-vapor:${st.id}:${i}`,
+          model: `puff:ind:${arcane ? 'aether' : 'steam'}`,
+          x: st.x + 2.05 + k ** 1.3 * (1.2 + 3.2 * wind),
+          y: st.y + 5.9 + k * 4.5,
+          z: st.z - 1.25 + Math.sin(i * 1.8) * k * 0.4,
+          yawRad: 0,
+          w: size,
+          d: size,
+          h: size,
+          parts: [arcane ? glowMote(size, col) : puff(size, col)],
+          roll: { turn: 0, up: 0, still: [arcane ? glowMote(1, col) : puff(1, col)], size },
+        });
+      }
+    } else if (st.kind === 'sawmill' || st.kind === 'factory') {
+      for (let i = 0; i < 4; i++) {
+        const k = (seconds / 7.0 + i / 4) % 1;
+        const size = (0.36 + k * 1.05) * Math.min(1, (1 - k) / 0.25);
+        if (size < 0.14) continue;
+        const col = st.kind === 'sawmill' ? '#f1f5f9' : '#cbd5e1';
+        out.push({
+          id: `ind-kiln:${st.id}:${i}`,
+          model: 'puff:ind:kiln',
+          x: st.x + 2.1 + k ** 1.3 * (1.4 + 3.5 * wind),
+          y: st.y + (st.kind === 'sawmill' ? 4.0 : 5.1) + k * 4.2,
+          z: st.z - 1.15 + Math.sin(i * 1.7) * k * 0.35,
+          yawRad: 0,
+          w: size,
+          d: size,
+          h: size,
+          parts: [puff(size, col)],
+          roll: { turn: 0, up: 0, still: [puff(1, col)], size },
+        });
+      }
+    }
+  }
+  return out;
+}

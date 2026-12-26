@@ -3,6 +3,7 @@ import { buildAirfieldProp, isAirfieldProp, type AirfieldKind } from './airfield
 import { buildClimateProp, isClimateProp, type ClimateKind } from './climate-props';
 import { buildGasProp, isGasProp, type GasKind } from './gas-props';
 import { buildPowerProp, isPowerProp, type PowerKind } from './power-props';
+import { palletRackParts } from './industry-props';
 import { buildWaterProp, isWaterProp, type WaterKind } from './water-props';
 import { buildRangeProp, isRangeProp, type RangeKind } from './range-props';
 import { buildStoreyProp, isStoreyProp, type StoreyKind } from './storey-props';
@@ -104,6 +105,7 @@ export type PropKind =
   | 'bar-counter'
   | 'shop-counter'
   | 'goods-shelf'
+  | 'pallet-rack'
   | 'clothes-rack'
   | 'toilet'
   | 'bath'
@@ -176,6 +178,8 @@ export interface PropColors {
   land?: GroundLand;
   /** Somebody has been through it: next to nothing left on the shelves. */
   picked?: boolean;
+  /** Live shop stockroom fullness ratio (0..1) scaling visible shelf & pallet boxes. */
+  stockRatio?: number;
   /** Whose banner it is. */
   flag?: { main: string; trim: string };
 }
@@ -406,16 +410,19 @@ export function buildProp(kind: PropKind, w: number, d: number, colors: PropColo
       return parts;
     }
     case 'goods-shelf': {
+      const ratio = colors.stockRatio ?? (colors.picked ? 0.14 : 1);
       const parts = [box(0, 0, 0, w, 0.12, d, shade(METAL, -0.2)), box(0, 0.12, 0, w, 1.42, 0.05, '#dfe5ea')];
       for (let i = 0; i < 3; i++) {
         const y = 0.16 + i * 0.47;
         parts.push(box(0, y - 0.03, 0, w, 0.03, d, METAL));
         const goods = shelfRow(w - 0.08, y, d * 0.24, 0.36, rnd, ['#e2725b', '#f2c14e', '#5fa8a0', '#8fb8de', '#f4efe6', '#9a6fb0']);
-        parts.push(...(colors.picked ? goods.filter(() => rnd() < 0.14) : goods));
+        parts.push(...(ratio < 0.99 ? goods.filter(() => rnd() < Math.max(0.05, ratio)) : goods));
       }
       parts.push(box(0, 1.54, 0, w, 0.12, 0.08, accent));
       return parts;
     }
+    case 'pallet-rack':
+      return palletRackParts(w, d, colors.stockRatio ?? (colors.picked ? 0.14 : 1));
     case 'desk':
       return [
         ...legs(w, d, 0.7, woodDark),

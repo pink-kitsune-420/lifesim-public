@@ -75,6 +75,7 @@ import {
   patchId,
   picked,
   plantToken,
+  recipesForFacility,
   unsureOf,
 } from '@lifesim/bundled';
 import { formatMoney, type Game, type Place, owns } from '@lifesim/engine';
@@ -125,6 +126,7 @@ export interface Interactable {
     | 'landmark'
     | 'civic'
     | 'hazard'
+    | 'industry'
     | 'isru'
     | 'hydro'
     | 'deck'
@@ -930,6 +932,36 @@ function nearby(game: Game, ctrl: WorldController, everything: boolean): Interac
         });
       }
     }
+    for (const st of ctrl.getOpenWorld().industrySitesNear(me.x, me.z, reach(6.5))) {
+      const recipes = recipesForFacility(st.kind, st.era);
+      const first = recipes[0];
+      if (first) {
+        out.push({
+          id: `industry:${st.id}:work`,
+          kind: 'industry',
+          label: st.label,
+          detail: `${first.label} (+${first.pay} pay)`,
+          verb: first.label,
+          x: st.x,
+          z: st.z,
+          blocked: st.status === 'no-power' ? `${st.label} has no power.` : st.status === 'damaged' ? `${st.label} halted by fire.` : null,
+          target: `industry.work-facility||${st.facilityId}~${first.id}`,
+          beside: [`industry:${st.facilityId}`],
+        });
+      }
+      out.push({
+        id: `industry:${st.id}:inspect`,
+        kind: 'industry',
+        label: `${st.label} yard`,
+        detail: `Status: ${st.status} — inspect stock levels`,
+        verb: 'Inspect stock',
+        x: st.x,
+        z: st.z,
+        blocked: null,
+        target: `industry.inspect-supply||fac:${st.facilityId}`,
+        beside: [`industry:${st.facilityId}`],
+      });
+    }
     for (const st of ctrl.getOpenWorld().isruNear(me.x, me.z, reach(4.8))) {
       out.push({
         id: `isru:${st.id}:harvest`,
@@ -1412,6 +1444,7 @@ function nearby(game: Game, ctrl: WorldController, everything: boolean): Interac
     landmark: 0.5,
     civic: 0.45,
     hazard: 0.1,
+    industry: 0.3,
     isru: 0.4,
     hydro: 0.35,
     adrift: 0,
@@ -1456,6 +1489,7 @@ function nearby(game: Game, ctrl: WorldController, everything: boolean): Interac
     landmark: 0.2,
     civic: 0.2,
     hazard: -10,
+    industry: 0.1,
     isru: 0.15,
     hydro: 0.15,
     land: 9,

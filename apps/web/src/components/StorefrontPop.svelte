@@ -26,9 +26,11 @@
     recipesOf,
     removeFromGroceryList,
     resolveItemAsset,
+    shopStockOf,
     shoppingPresetsForPlace,
     storeCatalogForPlace,
     suggestCartForGoal,
+    supplyStatusLabel,
     type CartSuggestion,
   } from '@lifesim/bundled';
   import type { ActionView } from '../lib/shortcuts';
@@ -192,6 +194,8 @@
       if (item && !item.tags.includes('served')) {
         const phys = itemPhysical(item);
         if (phys.size === 'bulky' || phys.size === 'large') badges.unshift(`${phys.label} (${phys.weightKg} kg)`);
+        const qty = shopStockOf(g, place.id, item);
+        if (qty !== null) badges.unshift(qty <= 0 ? 'Out of stock' : qty <= 3 ? `Low stock: ${qty}` : `In stock: ${qty}`);
       }
 
       const ownedCount = veh ? (ownedVehs.has(itemId) ? 1 : 0) : (me.inventory[itemId] ?? 0);
@@ -281,11 +285,12 @@
 
     const mktFactor = marketPriceFactor(g, place.id);
     const mktBadge = marketPriceLabel(mktFactor);
+    const stockBadge = supplyStatusLabel(g.world, place.id);
     return {
       placeId: place.id,
       open: g.isOpen(place),
       title: shopMeta?.title ?? place.name,
-      subtitle: `${place.name} · Checking ${money(checking)}${cashHand > 0 ? ` · Cash ${money(cashHand)}` : ''}${mktBadge ? ` · ${mktBadge}` : ''}`,
+      subtitle: `${place.name} · Checking ${money(checking)}${cashHand > 0 ? ` · Cash ${money(cashHand)}` : ''}${mktBadge ? ` · ${mktBadge}` : ''}${stockBadge ? ` · ${stockBadge}` : ''}`,
       mktBadge,
       cards,
       groups,

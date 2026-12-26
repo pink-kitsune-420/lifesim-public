@@ -16,11 +16,13 @@ import {
   homeContainerId,
   itemPhysical,
   kitchenStockOf,
+  notifyShopTrade,
   ownedAppliances,
   parkedBulkyVehicle,
   pay,
   recipesOf,
   resolveAutoCookScore,
+  shopStockBlock,
   syncEncumbrance,
   type FridgeIdea,
 } from '@lifesim/mod-core-life';
@@ -320,6 +322,15 @@ export function checkoutShoppingCart(
     };
   }
 
+  for (const [id, rawQty] of Object.entries(cart)) {
+    const qty = Math.max(0, Math.floor(rawQty));
+    if (!qty) continue;
+    const it = game.content.items.get(id);
+    if (!it || it.price === undefined) continue;
+    const block = shopStockBlock(game, placeId, it);
+    if (block) return { ok: false, message: `${it.label}: ${block}`, boughtCount: 0, total: fit.total };
+  }
+
   const me = game.char(who);
   const bulkyCar = fit.bulkyCount > 0 ? parkedBulkyVehicle(game, who, placeId) : undefined;
   const homeStash = me.homeId ? homeContainerId(me.homeId, 'general') : undefined;
@@ -339,6 +350,7 @@ export function checkoutShoppingCart(
     } else {
       game.give(who, id, qty);
     }
+    notifyShopTrade(game, placeId, id, -qty);
   }
 
   pay(game, who, -fit.total, {

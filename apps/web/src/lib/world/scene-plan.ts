@@ -101,6 +101,8 @@ export interface ScenePlanInput {
   owned?: readonly { id: string; slot: string; name: string; def?: { look?: { shape: string; w: number; d: number } } }[];
   /** The colours of the groups who meet here. */
   banners?: readonly { main: string; trim: string }[];
+  /** Live shop stockroom fullness (0..1) from the industry supply-chain module. */
+  stockRatio?: number;
 }
 
 const THEME_COLORS: Partial<Record<RoomTemplateKind, Partial<PropColors>>> = {
@@ -163,7 +165,7 @@ const partsHeight = (parts: readonly PropPart[]) => parts.reduce((m, p) => Math.
 /** What stands in the way of the water in a sewer, among what a room holds. */
 export const BLOCKAGE = 'sewer-blockage';
 export function buildScenePlan(input: ScenePlanInput): ScenePlan {
-  const { kit, place, room, bounds, flights = [], stations, fixtures, owned = [], banners = [] } = input;
+  const { kit, place, room, bounds, flights = [], stations, fixtures, owned = [], banners = [], stockRatio } = input;
   const portals = [
     ...input.portals.filter((p) => p.kind !== 'stairs'),
     // The way to the stairs stays clear too.
@@ -173,7 +175,11 @@ export function buildScenePlan(input: ScenePlanInput): ScenePlan {
   /** Nobody has looked after it for months. */
   const derelict = place.tags.includes('derelict');
   const theme = derelict ? derelictTheme(roomTheme(templateKind, kit)) : roomTheme(templateKind, kit);
-  const colors = { ...propColorsFor(templateKind, kit), ...(derelict ? { trim: theme.trimHex, picked: true } : {}) };
+  const colors = {
+    ...propColorsFor(templateKind, kit),
+    ...(derelict ? { trim: theme.trimHex, picked: true } : {}),
+    ...(stockRatio !== undefined ? { stockRatio } : {}),
+  };
   const below = templateKind === 'cellar' || templateKind === 'dungeon';
   /** Rooms with nothing in them but what they are for. */
   const special =
@@ -532,9 +538,16 @@ export function buildScenePlan(input: ScenePlanInput): ScenePlan {
     fit('armchair', minX + W * 0.76, minZ + D * 0.74, 0.9, 0.85, { turns: 3 });
   } else if (templateKind === 'store') {
     const kind: PropKind =
-      place.kind === 'clothes-shop' || k === 'fitting' ? 'clothes-rack' : k === 'laundry' ? 'washer' : k === 'warehouse' ? 'crates' : 'goods-shelf';
+      place.kind === 'clothes-shop' || k === 'fitting'
+        ? 'clothes-rack'
+        : k === 'laundry'
+          ? 'washer'
+          : k === 'warehouse'
+            ? 'pallet-rack'
+            : 'goods-shelf';
     back(kind, 0.18, 1.5, 0.42);
     back(kind, 0.82, 1.5, 0.42);
+    side('pallet-rack', 'right', 0.36, 1.4, 0.62);
     for (const [fx, fz] of [
       [0.24, 0.56],
       [0.76, 0.56],
@@ -567,8 +580,8 @@ export function buildScenePlan(input: ScenePlanInput): ScenePlan {
   if (kit === 'medieval') furnishKit();
   if (place.kind === 'laundrette') for (const f of [0.2, 0.55, 0.85]) back('washer', f, 1.4, 0.6);
   if (place.kind === 'warehouse' || k === 'warehouse' || k === 'workshop') {
-    back('crates', 0.2, 1.4, 0.8);
-    back('crates', 0.8, 1.4, 0.8);
+    back('pallet-rack', 0.2, 1.6, 0.8);
+    back('pallet-rack', 0.8, 1.6, 0.8);
     side('crates', 'left', 0.6, 1.2, 0.8);
   }
 

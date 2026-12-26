@@ -155,7 +155,7 @@ describe('trade skills, tools, realistic fitting techniques, hazards & inspectio
 describe('realistic construction for all building classes & utilities', () => {
   it('validates every multi-class blueprint structurally (mansion, castle, factory, skyscraper, power-plant, waterworks, sewage-works, launch-pad, habitat-dome, realm-portal)', () => {
     const { game } = makeGame();
-    expect(BUILDING_BLUEPRINTS.length).toBe(10);
+    expect(BUILDING_BLUEPRINTS.length).toBe(13);
     for (const bp of BUILDING_BLUEPRINTS) {
       const draft = bp.build(game);
       expect(wontDo(game, draft), bp.id).toBeNull();

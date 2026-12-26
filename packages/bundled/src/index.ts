@@ -408,6 +408,7 @@ export {
 } from '@lifesim/mod-spacecraft';
 import { scavenging } from '@lifesim/mod-scavenging';
 import { infection } from '@lifesim/mod-infection';
+import { industry } from '@lifesim/mod-industry';
 import { magic } from '@lifesim/mod-magic';
 
 import { MEDIEVAL_WARDROBE, type WardrobeDef } from './garb';
@@ -445,6 +446,7 @@ export const BUNDLED_MODS: ModDefinition[] = [
   power,
   water,
   building,
+  industry,
   crafting,
   scavenging,
   factions,
@@ -484,6 +486,7 @@ export const DEFAULT_MODS = [
   'power',
   'water',
   'building',
+  'industry',
   'crafting',
   'scavenging',
   'factions',
@@ -730,6 +733,37 @@ export {
 } from '@lifesim/mod-drones';
 export { blastersAllowed, gunsAllowed } from '@lifesim/mod-firearms';
 export { factionsOf, groupsWith, leaderOf, membersOf, rankOf, standingOf } from '@lifesim/mod-factions';
+export {
+  adjustShopStock,
+  ALL_FACILITY_KINDS,
+  computeShopFullness,
+  deliverPalletToShop,
+  ensureIndustryWorld,
+  facilitiesOf,
+  FACILITY_THEMES,
+  facilityOf,
+  INDUSTRY_ITEMS,
+  INDUSTRY_STATE,
+  industryOf,
+  inferIndustryEra,
+  PROCESS_RECIPES,
+  recipesForFacility,
+  runFacilityProcess,
+  shopFullnessOf,
+  shopStockStateOf,
+  stepIndustrySupply,
+  supplyModeOf,
+  supplyPriceFactor,
+  supplyStatusLabel,
+  type FacilityKind,
+  type FacilityState,
+  type FacilityTheme,
+  type IndustryEra,
+  type IndustryWorldState,
+  type ProcessRecipe,
+  type ShopStockState,
+  type SupplyMode,
+} from '@lifesim/mod-industry';
 export {
   AREA_DIPLOMACY,
   areasAt,
@@ -1695,9 +1729,13 @@ export {
   discoveredLandmarksOf,
   discoverLandmark,
   effectiveItemPrice,
+  notifyShopTrade,
+  shopStockBlock,
+  shopStockOf,
   surfaceLandmarksForGround,
   type DiscoveredLandmark,
   type PriceModifier,
+  type ShopStockHook,
   type SurfaceLandmarkKind,
   type SurfaceLandmarkSpec,
   airAround,

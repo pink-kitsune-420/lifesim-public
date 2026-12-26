@@ -1,5 +1,6 @@
 import { justFell } from './tipping';
 import { buildingHazardOverlays, brigadeRigParts } from './hazard-props';
+import { industryFacilityParts } from './industry-props';
 import { asPowered, highLines, powerLook, powerObject, relit, strungObject, underLine, type Strung } from './power-scene';
 import { GAS_SIZES, isGasProp } from './gas-props';
 import { asGassed, gasLook, gasStands, streetGas, type GasValveSpot } from './gas-scene';
@@ -26,9 +27,12 @@ import {
   civicStreetOf,
   cutTrees,
   exteriorDoor,
+  facilitiesOf,
   HOUSE_UNIT,
   incidentAt,
   type BrigadeStyle,
+  type FacilityKind,
+  type IndustryEra,
   patchId,
   picked,
   plantAt,
@@ -240,6 +244,20 @@ export interface OutdoorChunk {
   }[];
   /** Active building fire, damp/gutter, char, and dispatched brigade sites on this tile. */
   hazardSites?: HazardSite[];
+  /** Era-matched extraction, processing, manufacturing, and warehouse facilities on this tile. */
+  industrySites?: IndustrySite[];
+}
+
+export interface IndustrySite {
+  id: string;
+  facilityId: string;
+  kind: FacilityKind;
+  era: IndustryEra;
+  label: string;
+  status: string;
+  x: number;
+  y: number;
+  z: number;
 }
 
 export interface HazardSite {
@@ -2475,6 +2493,70 @@ export class OpenWorld implements ChunkStreamer {
       .filter((hs) => Math.hypot(hs.x - x, hs.z - z) <= rangeM)
       .sort((a, b) => Math.hypot(a.x - x, a.z - z) - Math.hypot(b.x - x, b.z - z));
   }
+  industrySitesNear(x: number, z: number, rangeM: number): IndustrySite[] {
+    return this.near(x, z, rangeM)
+      .flatMap((c) => c.industrySites ?? [])
+      .filter((st) => Math.hypot(st.x - x, st.z - z) <= rangeM)
+      .sort((a, b) => Math.hypot(a.x - x, a.z - z) - Math.hypot(b.x - x, b.z - z));
+  }
+  private withIndustrySites(c: OutdoorChunk): OutdoorChunk {
+    if (!c.district || !c.doors.length) return c;
+    const here = facilitiesOf(this.world).filter((f) => f.district === c.district);
+    if (!here.length) return c;
+    const added: OutdoorObject[] = [];
+    const addedSolids: WorldAABB[] = [];
+    const industrySites: IndustrySite[] = [...(c.industrySites ?? [])];
+    const gAt = (x: number, z: number) => c.land?.patch.at(x, z) ?? 0;
+
+    here.forEach((f, idx) => {
+      // Anchor beside a public work/warehouse/shop door, offset safely onto the outer yard apron clear of roads & civic props.
+      const door =
+        c.doors.find((d) => {
+          const tags = this.world.places[d.placeId]?.tags ?? [];
+          return (
+            tags.includes('warehouse') || tags.includes('factory') || tags.includes('workshop') || tags.includes('mill') || tags.includes('smithy')
+          );
+        }) ??
+        c.doors.find((d) => this.world.places[d.placeId]?.public) ??
+        c.doors[0]!;
+      const fx = door.x + 8.5 + idx * 8.2;
+      const fz = door.z - 4.2;
+      const fy = gAt(fx, fz);
+      const parts = industryFacilityParts(f.kind, f.era);
+      const h = parts.reduce((m, p) => Math.max(m, p.y + p.h), 3);
+      added.push({
+        id: `${c.key}:industry:${f.id}:${f.era}:${f.status}`,
+        kind: 'site',
+        x: fx,
+        y: fy,
+        z: fz,
+        w: 6.0,
+        d: 4.8,
+        h,
+        parts,
+        solid: true,
+      });
+      addedSolids.push({ minX: fx - 2.9, maxX: fx + 2.9, minZ: fz - 2.3, maxZ: fz + 2.3, baseM: fy, heightM: h });
+      industrySites.push({
+        id: `${c.key}:ind:${f.id}`,
+        facilityId: f.id,
+        kind: f.kind,
+        era: f.era,
+        label: f.name,
+        status: f.status,
+        x: fx,
+        y: fy,
+        z: fz,
+      });
+    });
+
+    return {
+      ...c,
+      objects: [...c.objects, ...added],
+      solids: [...c.solids, ...addedSolids],
+      industrySites,
+    };
+  }
   private withBuildingHazards(c: OutdoorChunk): OutdoorChunk {
     const hazardSites: HazardSite[] = [];
     const added: OutdoorObject[] = [];
@@ -2765,17 +2847,19 @@ export class OpenWorld implements ChunkStreamer {
   }
   private asCut(whole: OutdoorChunk): OutdoorChunk {
     const { look } = this;
-    const c = this.withBuildingHazards(
-      this.withCivicStreets(
-        this.withLaunchRockets(
-          withHouses(
-            this.world,
-            whole,
-            this.houseBook,
-            (o) => (look ? seasonalParts(o.kind, o.id, o.parts, look) : o.parts),
-            this.openedDoors,
-            this.getInteriorMode(),
-            this.insideHouses,
+    const c = this.withIndustrySites(
+      this.withBuildingHazards(
+        this.withCivicStreets(
+          this.withLaunchRockets(
+            withHouses(
+              this.world,
+              whole,
+              this.houseBook,
+              (o) => (look ? seasonalParts(o.kind, o.id, o.parts, look) : o.parts),
+              this.openedDoors,
+              this.getInteriorMode(),
+              this.insideHouses,
+            ),
           ),
         ),
       ),
@@ -2823,9 +2907,9 @@ export class OpenWorld implements ChunkStreamer {
   wetness = 0;
   /** The power, water or gas has gone or come back, somebody has lit a lamp, or a line is down: only the streets it shows in change. */
   private checkPower(): void {
-    const { mains, power, taps, water, gas, gasNet, civicStreets, buildingIncidents } = this.world.flags;
+    const { mains, power, taps, water, gas, gasNet, civicStreets, buildingIncidents, industry } = this.world.flags;
     // What burns until a certain time goes out by itself.
-    const now = [mains, power, taps, water, gas, gasNet, civicStreets, buildingIncidents, Math.floor(this.world.time / 15)];
+    const now = [mains, power, taps, water, gas, gasNet, civicStreets, buildingIncidents, industry, Math.floor(this.world.time / 15)];
     if (now.every((v, i) => v === this.electric[i])) return;
     this.electric = now;
     for (const [key, c] of this.whole) {
@@ -2850,7 +2934,13 @@ export class OpenWorld implements ChunkStreamer {
       })
       .filter(Boolean)
       .join(',');
-    return `${powerLook(this.world, c)}/${waterLook(this.world, c)}/${gasLook(this.world, c)}/${civicKey}/${incKey}`;
+    const indKey = c.district
+      ? facilitiesOf(this.world)
+          .filter((f) => f.district === c.district)
+          .map((f) => `${f.id}:${f.status}:${f.era}`)
+          .join(',')
+      : '';
+    return `${powerLook(this.world, c)}/${waterLook(this.world, c)}/${gasLook(this.world, c)}/${civicKey}/${incKey}/${indKey}`;
   };
   /** A tree as it stood before anybody touched it. */
   untouched(id: string): OutdoorObject | undefined {

@@ -8,6 +8,25 @@ Each mod also carries its own semver in its definition; breaking data changes sh
 
 ### Added
 
+- **Real supply chains, immersive shop stockrooms, warehouses, mining/oil/lumber processing, and persistent workers (`@lifesim/mod-industry`).**
+  Introduces a new setting-free workspace mod powering era-themed extraction, processing, warehousing, real backroom shop inventory, and visible supply-chain
+  facilities across medieval, industrial, modern, arcane, and sci-fi settings
+  (`mods/industry/src/{catalog,supply,index}.ts`, `mods/core-life/src/{index,trade-goods}.ts`, `mods/building/src/classes.ts`,
+  `packages/bundled/src/{index,shopping,pose-rig}.ts`, `apps/web/src/lib/world/{industry-props,prop-parts,scene-plan,open-world,station-movers,world-controller,interactables,street.svelte}.ts`,
+  `apps/web/src/components/StorefrontPop.svelte`):
+  - **Era-themed supply chains & 28 industrial items:** Adds mines/quarries (`raw-ore`, `coal-seam`, `limestone`, `raw-crystal` → `iron-ingot`, `steel-plate`,
+    `cement-bag`, `refined-crystal`), oil refineries / pitch works / aether distilleries (`crude-oil` → `refined-fuel`, `lubricant-oil`, `plastic-pellets`,
+    `bitumen`, `distilled-aether`), sawmills (`raw-timber` / `log` → `debarked-log` → `lumber-plank`, `structural-beam`, `wood-pulp`, `charcoal-sack`),
+    factories (`machine-parts`, `glass-pane`, `electronics-kit`, `packaged-goods`), and warehouses (`supply-pallet`).
+  - **Shop stock hook & `economy.supply` option (`living` / `strict` / `abundant`):** Adds the setting-free `shop-stock` registry in `core-life` wired into
+    `core-life.buy`, `core-life.sell-goods`, and `checkoutShoppingCart`; `living` applies dynamic `price-modifiers` shortage surges (`+8%` / `+18%` / `+25%`),
+    `strict` enforces hard stock-outs, and `abundant` keeps stock unlimited.
+  - **Persistent workers, power/fire coupling & player blueprints:** Spawns deterministic `industry.worker.*` NPCs via `Rng.fromSeed` (never touching `game.rng`)
+    with era-matched coveralls in `pose-rig.ts`, pauses modern/industrial/sci-fi facilities during district power cuts or active fires, adds player-buildable
+    `bp.sawmill`, `bp.refinery`, and `bp.warehouse` blueprints (`13` total), and preserves exact `SLOTS.me` panel IDs.
+  - **Outdoor facility props, live movers & dynamic shelf fullness:** Renders all 5×5 era facility props, rocking pumpjack / rising vapor / kiln-steam movers,
+    `pallet-rack` and `goods-shelf` fullness scaling with `stockRatio`, `[E]` operate/inspect prompts, and per-item stock badges inside `StorefrontPop.svelte`.
+
 - **Buildings as Real Structures — town building & house hazards, real ignition triggers, carryable fire tools, era-matched utility-coupled fire brigades, and live effects.**
   Extends structural wear, gutter dampness, fires, and repairs to both player-built `House`s and town venues (`world.places`) across modern, industrial,
   medieval, arcane, and sci-fi settings in 2D, 2.5D, 3D, Text, and VN

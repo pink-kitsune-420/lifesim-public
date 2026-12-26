@@ -8,9 +8,10 @@ import {
   parseLateralTag,
   sewerDistrict,
   sewerStreetOf,
+  shopFullnessOf,
 } from '@lifesim/bundled';
 import { LineClimb, type PoleSpec, type WireSpanSpec } from './line-climb';
-import { chimneyMovers, hazardMovers, launchMovers, stationMovers } from './station-movers';
+import { chimneyMovers, hazardMovers, industryMovers, launchMovers, stationMovers } from './station-movers';
 import { waterMovers } from './water-scene';
 import { reducedMotionNow } from '../display';
 import type { Duel } from './duel';
@@ -544,6 +545,8 @@ export function buildInteriorZone(
   kit?: WorldKitId | null,
   /** The colours of the groups who meet here. */
   banners: readonly { main: string; trim: string }[] = [],
+  /** Live shop stockroom fullness ratio (0..1). */
+  stockRatio?: number,
 ): InteriorZone {
   const spots = spotsOfRoom(room);
   const laid = spaceOf(room, fpRoom);
@@ -695,7 +698,7 @@ export function buildInteriorZone(
     clampPosition,
   };
   const stations = buildRoomActivityStations(place, room, base, kit);
-  const plan = buildScenePlan({ kit, place, room, bounds: inner, portals, flights, stations, fixtures: space.furniture, owned, banners });
+  const plan = buildScenePlan({ kit, place, room, bounds: inner, portals, flights, stations, fixtures: space.furniture, owned, banners, stockRatio });
   // From here on only what is really there is in the way.
   colliders.splice(0, colliders.length, ...plan.colliders);
   return { ...base, stations, plan };
@@ -1845,7 +1848,7 @@ export class WorldController {
     const seconds = typeof document !== 'undefined' && reducedMotionNow() ? 0 : performance.now() / 1000;
     return [
       ...streetMovers(this.game, this.outside.open, this.player.x, this.player.z),
-      ...[stationMovers, chimneyMovers, launchMovers, hazardMovers, waterMovers].flatMap((moving) =>
+      ...[stationMovers, chimneyMovers, launchMovers, hazardMovers, industryMovers, waterMovers].flatMap((moving) =>
         moving(this.game.world, this.outside.open, this.player.x, this.player.z, seconds),
       ),
       // The one we are on ourselves is drawn with us.
@@ -2986,7 +2989,7 @@ export class WorldController {
     const banners = bannersIn(this.game, place, room);
     const key = `${place.id}:${room.id}:${room.kind}:${place.name}:${owned.map((f) => f.id).join(',')}:${banners.map((b) => b.main).join(',')}`;
     if (key !== this.zoneKey) {
-      this.zone = buildInteriorZone(place, room, fpRoom, owned, kitId, banners);
+      this.zone = buildInteriorZone(place, room, fpRoom, owned, kitId, banners, shopFullnessOf(this.game.world, place.id));
       this.zoneKey = key;
       this.bare = null;
     }
@@ -3625,7 +3628,15 @@ export class WorldController {
         const room = fp?.rooms.find((r) => r.room.id === flight.to);
         if (!place || !room) return [];
         const owned = furniture.filter((f) => f.roomId === flight.to);
-        const zone = buildInteriorZone(place, room.room, room, owned, roomKitOf(this.game.world, place)?.id, bannersIn(this.game, place, room.room));
+        const zone = buildInteriorZone(
+          place,
+          room.room,
+          room,
+          owned,
+          roomKitOf(this.game.world, place)?.id,
+          bannersIn(this.game, place, room.room),
+          shopFullnessOf(this.game.world, place.id),
+        );
         const back = zone.flights.find((f) => f.to === this.zone.room.id);
         return back ? [{ zone, flight, back, at: shiftBetween(flight, back) }] : [];
       });

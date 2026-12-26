@@ -611,6 +611,44 @@ export function effectiveItemPrice(game: Game, place: Id, item: ItemDef): number
   return Math.round(base * clamped * 100) / 100;
 }
 
+/** Setting-free hook allowing mods (e.g. `@lifesim/mod-industry`) to track real shop stockrooms & shelves. */
+export interface ShopStockHook {
+  id: Id;
+  /** Current available units of `item` at `place`, or `null` when untracked / unlimited. */
+  stockOf(game: Game, place: Id, item: ItemDef): number | null;
+  /** Non-null message if purchase is blocked (e.g. strict mode out-of-stock). */
+  blockReason?(game: Game, place: Id, item: ItemDef): string | null;
+  /** Invoked after a purchase (`delta < 0`) or player sale (`delta > 0`). */
+  onTrade?(game: Game, place: Id, item: Id, delta: number): void;
+}
+
+/** Lowest tracked available stock across registered `shop-stock` hooks, or `null` if unlimited. */
+export function shopStockOf(game: Game, place: Id, item: ItemDef): number | null {
+  const hooks = game.content.customRegistry<ShopStockHook>('shop-stock')?.all() ?? [];
+  let min: number | null = null;
+  for (const h of hooks) {
+    const n = h.stockOf(game, place, item);
+    if (typeof n === 'number' && Number.isFinite(n)) min = min === null ? n : Math.min(min, n);
+  }
+  return min;
+}
+
+/** First non-null block reason from registered `shop-stock` hooks (e.g. strict out-of-stock). */
+export function shopStockBlock(game: Game, place: Id, item: ItemDef): string | null {
+  const hooks = game.content.customRegistry<ShopStockHook>('shop-stock')?.all() ?? [];
+  for (const h of hooks) {
+    const reason = h.blockReason?.(game, place, item);
+    if (reason) return reason;
+  }
+  return null;
+}
+
+/** Notify registered `shop-stock` hooks after a purchase (`delta < 0`) or sale (`delta > 0`). */
+export function notifyShopTrade(game: Game, place: Id, item: Id, delta: number): void {
+  const hooks = game.content.customRegistry<ShopStockHook>('shop-stock')?.all() ?? [];
+  for (const h of hooks) h.onTrade?.(game, place, item, delta);
+}
+
 /** What a bought thing counts as in the ledger: a drink at a bar, food, or shopping. */
 export function spendCategory(item: ItemDef): string {
   if (item.tags.includes('sold:bar')) return 'drink';
@@ -777,6 +815,7 @@ export const coreLife: ModDefinition = {
     api.defineRegistry<import('@lifesim/engine').CurrencyDef>('currencies');
     api.defineRegistry<import('@lifesim/engine').LoreEntry>('lore');
     api.defineRegistry<PriceModifier>('price-modifiers');
+    api.defineRegistry<ShopStockHook>('shop-stock');
     api.defineRegistry<import('@lifesim/engine').WorldRulesDef>('world-rules');
     api.event<{ entry: import('@lifesim/engine').LoreEntry }>({
       id: 'lore.add',
@@ -1841,6 +1880,8 @@ export const coreLife: ModDefinition = {
         if (isBulky && !bulkyCar && !canDeliver) return 'Too bulky to carry — you need a parked car or a flat for delivery.';
         if (account === MONEY && ctx.game.content.stats.has('bank.cash') && ctx.place.tags.includes('cash-only'))
           return 'This place takes cash only.';
+        const stockBlock = shopStockBlock(ctx.game, ctx.place.id, item);
+        if (stockBlock) return stockBlock;
         if (account !== MONEY && ctx.game.stat(ctx.actor.id, account) < totalCost) return 'You need more cash in hand.';
         if (ctx.game.stat(ctx.actor.id, account) < totalCost) return "You can't afford it.";
         return true;
@@ -1891,6 +1932,7 @@ export const coreLife: ModDefinition = {
           g.give(ctx.actor.id, item.id, 1);
           g.narrate(`You buy ${item.label.toLowerCase()}.`, 'info');
         }
+        notifyShopTrade(g, ctx.place.id, item.id, -1);
       },
     });
 

@@ -1597,6 +1597,22 @@ export function rigPaletteFromVisualSpec(
       ...(customBodyLayers?.length ? { customBodyLayers } : {}),
     };
   }
+  const industryWorker = opts.game?.world.characters[opts.actorId ?? '']?.flags?.industryWorker as
+    { uniformMain?: string; uniformTrim?: string } | undefined;
+  if (industryWorker?.uniformMain) {
+    return {
+      ...actorBase,
+      top: industryWorker.uniformMain,
+      topAccent: industryWorker.uniformTrim ?? '#facc15',
+      topStyle: 'button-up',
+      bottom: '#1f2937',
+      bottomShade: '#0f172a',
+      shoes: '#0f172a',
+      aura: industryWorker.uniformTrim ?? '#facc15',
+      outfitKind: 'work',
+      ...(customBodyLayers?.length ? { customBodyLayers } : {}),
+    };
+  }
   if (context === 'work') {
     return {
       ...actorBase,

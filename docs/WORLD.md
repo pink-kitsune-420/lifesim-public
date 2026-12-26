@@ -382,6 +382,14 @@ Everyone belongs somewhere: a guild, the watch, a union, a quiz team, people in 
 
 **Groups carry on without you** and **Votes** in Game options turn the parts you don't want off.
 
+## Supply chains, warehouses & shop stockrooms
+
+Every town runs a living, era-themed supply chain (**Supply chains & shop stock**: `Living` / `Strict` / `Abundant` in Game options) staffed by persistent workers in era-matched gear:
+
+- **Five linked facilities:** **Mine / Quarry** (iron ore, coal, limestone, crystal, iron/steel ingots, cement), **Oil Refinery / Pitch Works / Aether Distillery** (crude oil, refined fuel, lubricant, bitumen, polymers, distilled aether), **Sawmill / Sawpit** (debarking logs into kiln-dried planks, beams, wood pulp & charcoal — accepts felled `log`s too), **Factory / Foundry / Artificer Works** (machine parts, glass panes, electronics kits, packaged goods), and **Warehouse / Depot** (palletizing restock loads).
+- **Hands-on shifts & deliveries:** Walk up to any facility yard (`[E]`) to run extraction/processing shifts for wages, skills, and real materials, or carry a **Shop restock pallet** / **Wholesale boxed goods** into any shop to replenish its backroom for a delivery bonus. Power outages and active fires halt automated production in modern, industrial, and sci-fi facilities.
+- **Immersive shops:** Shelves and backroom pallet racks visibly thin as stock drops. `Storefront` cards show live `In stock` / `Low stock` / `Out of stock` badges plus supply pricing status (`+8%` low stock, `+18%`/`+25%` shortage). Selling goods to a shop replenishes its inventory directly.
+
 ## Building fires, dampness & fire brigades
 
 Both player-built houses and town buildings (shops, taverns, halls) react to weather and hazards — controlled by **Building wear** (`off` / `gentle` / `realistic`) and **Building fires** (`on` / `off`) in Game options, with sleep-grace protection so your home never silently catches fire while you sleep.

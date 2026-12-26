@@ -35,6 +35,7 @@
     "@lifesim/mod-governments": "*",
     "@lifesim/mod-health": "*",
     "@lifesim/mod-home": "*",
+    "@lifesim/mod-industry": "*",
     "@lifesim/mod-infection": "*",
     "@lifesim/mod-learning": "*",
     "@lifesim/mod-magic": "*",

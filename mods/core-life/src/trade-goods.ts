@@ -1,6 +1,7 @@
 // Selling what you grew, gathered or caught. A mod lists what it brings in the `trade-goods` registry, and which kinds
 // of place buy it; the price comes from the item.
 import { money, type ActionCtx, type Game, type Id, type ModApi, type Place } from '@lifesim/engine';
+import { notifyShopTrade } from './index';
 import { pay } from './ledger';
 
 export interface TradeGoods {
@@ -78,6 +79,7 @@ export function registerTradeGoods(api: ModApi): void {
         sum += qty * g.each;
         names.push(g.label.toLowerCase());
         game.give(actor.id, g.id, -qty);
+        notifyShopTrade(game, place.id, g.id, qty);
       }
       if (!n) return;
       const sold = game.world.flags.goodsSold as unknown as SoldToday | undefined;
