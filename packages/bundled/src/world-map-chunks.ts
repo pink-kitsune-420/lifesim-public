@@ -8,13 +8,14 @@ import { hash32 } from '@lifesim/images';
 import { AIRFIELD_KIND, airfieldLayout, airfieldTile, type Tile } from './airfields';
 import { caveId, cavePlace, wildTileOf } from './caves';
 import { countryside, inMountains, type Countryside } from './countryside';
-import { METRES_PER_UNIT, WORLD_CHUNK_SIZE } from './land';
+import { CHUNK_METRES, METRES_PER_UNIT, WORLD_CHUNK_SIZE } from './land';
 import { addMoorings, addSunken } from './waterside';
 import { ROAD_KINDS, roadWidth, type RoadKindId } from './roads';
 import { districtKitOf, isPlanned, settleDistrict, WORLD_KITS, type PlannedKit, type PlotSpace, type WorldKit, type WorldKitId } from './world-kits';
 import { OPEN_SPACE } from '@lifesim/mod-spacecraft';
 import { powerOf, type StationDef } from '@lifesim/mod-power';
 import { placeSites, powerMap, sitesOf, stationLayout, weirLayout, type PowerMap, type Site } from './power-lines';
+import { houseOfPlace, housesOf } from '@lifesim/mod-building';
 import { sewerDistrict, sewerPlace, waterOf } from '@lifesim/mod-water';
 import { waterMap, worksLayout, type WaterMap } from './water-lines';
 import { groundsOf, savedTownPlan, WILD_PLACE, type Ground, type GroundLand, type SavedPlot, type SavedTownPlan } from '@lifesim/mod-core-life';
@@ -858,6 +859,7 @@ export class WorldMapChunkDb {
     const home = [...cities.keys()][0];
     const ground = world.districts[home ?? '']?.ground;
     const last = Math.max(...[...cities.values()].map((c) => c.cx));
+    const lived = new Set(Object.values(housesOf(world)).map((h) => `${Math.floor(h.at.x / CHUNK_METRES)}:${Math.floor(h.at.z / CHUNK_METRES)}`));
     placeSites(
       sitesOf(world),
       cities,
@@ -865,6 +867,8 @@ export class WorldMapChunkDb {
       (cx, cy, s) => {
         const under = groundOfTile(world, cx);
         if (taken.has(`${cx}:${cy}`) || under?.adrift || under?.id !== ground || wild.closed(cx, cy)) return null;
+        // Somebody lives there.
+        if (lived.has(`${cx}:${cy}`)) return null;
         if (biome === 'river-city' && s.station?.kind === 'hydro') return cy === 0 ? (cx === 0 || cx === 1 ? 1 : 0) : null;
         // Water is taken from the river before the town, and given back after it.
         if (biome === 'river-city' && s.water && (s.water.what === 'sewage' || s.water.net.from.kind === 'river'))
@@ -1025,6 +1029,11 @@ export class WorldMapChunkDb {
     const plot = this.layout(world).places.get(placeId);
     const under = plot ? null : sewerDistrict(placeId);
     if (under) return this.districtWorldCoords(world, under);
+    const house = plot ? undefined : houseOfPlace(world, placeId);
+    if (house) {
+      const [x, y] = [house.at.x / METRES_PER_UNIT, house.at.z / METRES_PER_UNIT];
+      return { x, y, cx: Math.floor(x / WORLD_CHUNK_SIZE), cy: Math.floor(y / WORLD_CHUNK_SIZE) };
+    }
     const tile = plot ? null : wildTileOf(placeId);
     if (!tile) return plot;
     const cave = this.getChunk(world, tile.cx, tile.cy).landmarks.find((l) => l.kind === 'cave');

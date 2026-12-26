@@ -995,6 +995,38 @@ const H = 184;
 const pad = 10;
 const gap = 5;
 
+type RoomAt = NonNullable<RoomDef['at']>;
+/** Where two rooms touch along enough wall for a door, or null. */
+function sharedWall(a: RoomAt, b: RoomAt): { x: number; z: number; horizontal: boolean } | null {
+  const near = (p: number, q: number) => Math.abs(p - q) < 0.05;
+  const [x0, x1] = [Math.max(a.x, b.x), Math.min(a.x + a.w, b.x + b.w)];
+  const [z0, z1] = [Math.max(a.z, b.z), Math.min(a.z + a.d, b.z + b.d)];
+  if (x1 - x0 >= 1 && (near(a.z + a.d, b.z) || near(b.z + b.d, a.z))) return { x: (x0 + x1) / 2, z: z0, horizontal: true };
+  if (z1 - z0 >= 1 && (near(a.x + a.w, b.x) || near(b.x + b.w, a.x))) return { x: x0, z: (z0 + z1) / 2, horizontal: false };
+  return null;
+}
+/** One storey of a building that says where its rooms are: a door from every room to the first that leads to it. */
+function layOutAsBuilt(
+  rooms: readonly (RoomDef & { at: RoomAt })[],
+  make: (r: RoomDef, x: number, y: number, w: number, h: number, doors: FloorplanDoor[]) => FloorplanRoom,
+): FloorplanRoom[] {
+  const [wide, deep] = [Math.max(...rooms.map((r) => r.at.x + r.at.w)), Math.max(...rooms.map((r) => r.at.z + r.at.d))];
+  const [sx, sy] = [(W - pad * 2) / wide, (H - pad * 2) / deep];
+  const doors = new Map<string, FloorplanDoor[]>(rooms.map((r) => [r.id, []]));
+  const found = [rooms[0]!];
+  for (const from of found)
+    for (const to of rooms) {
+      const wall = found.includes(to) ? null : sharedWall(from.at, to.at);
+      if (!wall) continue;
+      found.push(to);
+      doors.get(from.id)!.push({ a: from.id, b: to.id, x: pad + wall.x * sx, y: pad + wall.z * sy, horizontal: wall.horizontal });
+    }
+  return rooms.map((r) => {
+    const { x, z, w, d } = r.at;
+    return { ...make(r, pad + x * sx + gap / 2, pad + z * sy + gap / 2, w * sx - gap, d * sy - gap, doors.get(r.id)!), aspect: w / d };
+  });
+}
+
 /** The rooms of one storey side by side, with the doorways between them. */
 function layOutStorey(rooms: readonly RoomDef[]): FloorplanRoom[] {
   const makeRoom = (room: RoomDef, x: number, y: number, w: number, h: number, doors: FloorplanDoor[]): FloorplanRoom => ({
@@ -1007,6 +1039,8 @@ function layOutStorey(rooms: readonly RoomDef[]): FloorplanRoom[] {
     spots: buildFloorplanSpots(room, x, y, w, h),
     aspect: w / Math.max(40, h),
   });
+
+  if (rooms.every((r): r is RoomDef & { at: RoomAt } => !!r.at)) return layOutAsBuilt(rooms, makeRoom);
 
   if (rooms.length === 1) return [makeRoom(rooms[0]!, pad, pad, W - pad * 2, H - pad * 2, [])];
 

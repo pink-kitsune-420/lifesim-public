@@ -66,6 +66,7 @@ import type { ActivityStation } from './activity-stations';
 import type { OutdoorDoor } from './open-world';
 import { hasTool } from './hand-tools';
 import { boughsOf } from './boughs';
+import { housesAbout, inYard } from './house-site';
 import { grownParts, TREE_VERB, treeNear, treeSays } from './cut-trees';
 import { bedSays, bedWants, plotAhead, savedBed } from './growing';
 import { PUBLIC_BOAT, rideBlocked } from './street-things';
@@ -104,6 +105,8 @@ export interface Interactable {
     | 'plant'
     | 'plot'
     | 'lamp'
+    | 'house'
+    | 'land'
     | 'well'
     | 'adrift';
   label: string;
@@ -392,7 +395,7 @@ function plantsAbout(game: Game, ctrl: WorldController, everything: boolean): In
   }
   const has = (tag: string) => Object.entries(game.player.inventory).some(([id, n]) => n > 0 && !!game.content.items.get(id)?.tags.includes(tag));
   const boards = has('garden');
-  if (game.content.isLoaded('farming') && (boards || has('tool:digging'))) {
+  if (game.content.isLoaded('farming') && (boards || has('tool:digging')) && !inYard(game, me)) {
     const beds = ctrl.getLooseThings().filter((t) => t.kind === 'bed');
     const plot = plotAhead(game, open, me, beds);
     if (plot && (boards || plot.token.includes(':soft')))
@@ -707,6 +710,7 @@ function nearby(game: Game, ctrl: WorldController, everything: boolean): Interac
       ...treesAbout(game, ctrl, reach(1.35)),
       ...plantsAbout(game, ctrl, everything),
       ...lampAbout(game, ctrl, reach(1.6)),
+      ...housesAbout(game, ctrl, everything),
       ...waterAbout(game, ctrl, reach(1.2)),
     );
   const beds = ctrl.getLooseThings().filter((t) => t.kind === 'bed' && offBed(t, me) <= reach(REACH.bed));
@@ -885,6 +889,8 @@ function nearby(game: Game, ctrl: WorldController, everything: boolean): Interac
     tree: 3,
     plant: 5,
     plot: 12,
+    house: 2,
+    land: 14,
     fish: 2,
     vehicle: 0,
     door: 0,
@@ -893,7 +899,16 @@ function nearby(game: Game, ctrl: WorldController, everything: boolean): Interac
     item: 200,
   } as const;
   // The water is all along the bank: anything else in reach there is what you came for.
-  const walking: Partial<Record<Interactable['kind'], number>> = { door: -100, surface: 50, fish: 20, tree: 0.3, plant: 1.2, plot: 6 };
+  const walking: Partial<Record<Interactable['kind'], number>> = {
+    door: -100,
+    surface: 50,
+    fish: 20,
+    tree: 0.3,
+    plant: 1.2,
+    plot: 6,
+    house: 1.5,
+    land: 9,
+  };
   const rank = (i: Interactable) => (everything ? order[i.kind] : (walking[i.kind] ?? 0)) + far(i);
   return out.sort((a, b) => rank(a) - rank(b));
 }

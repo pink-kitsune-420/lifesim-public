@@ -141,6 +141,26 @@ fills them, and whoever is down there when it starts gets wet. In Text, and in t
 
 **Settings → World** has **Trouble with the water** (never by itself, now and then, often) and **Carry water where there are no pipes**.
 
+## Building a house
+
+Anywhere on open land out of town can be built on, wherever there is room. Three things are needed: a drawing, a piece of land and what it is made of.
+
+1. **Draw it.** 📐 **Draw a House…** is among the actions at home, and at any piece of land. Pick a ready plan, or make your own: how wide and deep it
+   is, how many floors, which squares belong to which room, and what each part is made of. Click an outer wall to put a window or a door in it.
+   The picture shows what it will look like, and below it stands whether it would stand, how many hours it takes and what it costs.
+2. **Begin it.** With a drawing, or a spade on you, walk out of town until a **good piece of land** is offered. In Text and in the visual novel,
+   choose it from any place at the edge of town. In Wrenfield land costs nothing.
+3. **Put it up.** Have material delivered, or bring your own: planks sawn from trees you felled, stone and clay dug nearby, sheets and glass from
+   empty buildings. Then work on it for an hour or a whole day. It goes up in order: foundation, floors, walls, the roof, and last
+   gutters, wiring and plumbing. The better you get at **Building**, the faster it goes.
+
+Or **hire builders**. They bring their own material, come six days a week from eight to five, not in storms, and are paid by the evening. When the money runs out,
+so do they. Nobody can be hired in Wrenfield.
+
+With a roof, a door and a room to live in, you can **move in**, and rent is a thing of the past. A house without wiring has no electricity, and one without
+plumbing has its water carried in. You can change the drawing later and build on. **Settings → World** has **How long building takes** and **What
+building costs**.
+
 ## Things to do outdoors
 
 - **Farm.** Dig, sow, water, weed and harvest. Rain helps and neglect shows. *How fast things grow* runs from a week or two to as long as it really takes.

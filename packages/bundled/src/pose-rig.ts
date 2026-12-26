@@ -19,7 +19,19 @@ import { visibleMarks, type SkinMark } from './skin-marks';
 import { mixHex } from './character-model/shading-palette';
 import { ADULT_AGE, type Character, type Game, type Id } from '@lifesim/engine';
 import { armourOn } from '@lifesim/mod-combat';
-import { dressIn, isGown, mainLayer, outfitOf, plainLayer, wardrobeOf, wearOver, type Garb, type SuitLookDef, type WornLookDef } from './garb';
+import {
+  dressIn,
+  isGown,
+  mainLayer,
+  outfitOf,
+  plainLayer,
+  wardrobeOf,
+  wearOver,
+  type Garb,
+  type OutfitDef,
+  type SuitLookDef,
+  type WornLookDef,
+} from './garb';
 import {
   handlingProfile,
   type HeadwearProfile,
@@ -1847,6 +1859,25 @@ function goGrey(palette: RigPalette, much: number): void {
 }
 
 const LONG_HAIR = /shoulder|mid-back|waist-long|low-ponytail|twin-braids|half-up|top-bun/;
+function wearOutfit(palette: RigPalette, garb: Garb, outfit: OutfitDef): void {
+  const main = mainLayer(garb);
+  palette.top = main.color;
+  palette.topAccent = main.trim ?? garb.belt ?? palette.topAccent;
+  palette.bottom = garb.legs.color;
+  palette.topStyle = isGown(garb) ? 'dress' : 'sweater';
+  palette.bottomStyle = 'joggers';
+  palette.outfitKind = 'casual';
+  palette.shoeStyle = outfit.shoes?.style ?? 'loafers';
+  palette.shoes = outfit.shoes?.color ?? garb.legs.boots ?? '#5a4230';
+}
+/** Dresses somebody who is only passing through, and is nobody in particular, as people here dress. */
+export function dressStranger(game: Game, palette: RigPalette, id: Id): void {
+  const wardrobe = wardrobeOf(game);
+  const outfit = wardrobe && outfitOf(wardrobe, { id, pronouns: 'he', flags: {} });
+  if (!wardrobe || !outfit) return;
+  palette.garb = dressIn(wardrobe, outfit, id);
+  wearOutfit(palette, palette.garb, outfit);
+}
 /** Puts on what the world's wardrobe has for them and whatever armour they have on. */
 function wearGarb(game: Game, c: Character, palette: RigPalette): void {
   const air = airAround(game, c.id);
@@ -1885,15 +1916,7 @@ function wearGarb(game: Game, c: Character, palette: RigPalette): void {
   const garb = wearOver(clothes, looks);
   palette.garb = garb;
   if (!outfit) return;
-  const main = mainLayer(garb);
-  palette.top = main.color;
-  palette.topAccent = main.trim ?? garb.belt ?? palette.topAccent;
-  palette.bottom = garb.legs.color;
-  palette.topStyle = isGown(garb) ? 'dress' : 'sweater';
-  palette.bottomStyle = 'joggers';
-  palette.outfitKind = 'casual';
-  palette.shoeStyle = outfit.shoes?.style ?? 'loafers';
-  palette.shoes = outfit.shoes?.color ?? garb.legs.boots ?? '#5a4230';
+  wearOutfit(palette, garb, outfit);
 }
 
 export interface RigFeatureFlags {

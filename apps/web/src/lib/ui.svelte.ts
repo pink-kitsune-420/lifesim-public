@@ -20,7 +20,8 @@ export type PopKind =
   | 'state'
   | 'keys'
   | 'stats'
-  | 'layout';
+  | 'layout'
+  | 'house';
 
 export type HubKind = 'character' | 'settings';
 

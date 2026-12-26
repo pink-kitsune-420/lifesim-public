@@ -39,6 +39,7 @@ import {
   svgMarkupToDataUrl,
 } from './map-svg';
 import type { PowerMap } from './power-lines';
+import type { House } from '@lifesim/mod-building';
 import type { WaterMap } from './water-lines';
 import { worldMapChunkDb, type WorldMapChunk } from './world-map-chunks';
 import { BUILTIN_POSES, openPoseSvgDataUrl, POSE_CATALOG, renderOpenPosePng, type PoseId } from './pose-rig';
@@ -536,9 +537,12 @@ export function resolveChunkMapAsset(
   chunk: WorldMapChunk,
   power?: PowerMap,
   water?: WaterMap,
+  houses?: readonly House[],
 ): { url: string; generated: boolean; key: string; svgUrl: string } {
   const key = chunkMapSubjectKey(chunk.worldId, chunk.cx, chunk.cy);
-  const svgUrl = svgMarkupToDataUrl(renderWorldChunkSvg(chunk, { ...(power ? { power } : {}), ...(water ? { water } : {}) }));
+  const svgUrl = svgMarkupToDataUrl(
+    renderWorldChunkSvg(chunk, { ...(power ? { power } : {}), ...(water ? { water } : {}), ...(houses ? { houses } : {}) }),
+  );
   const stored = assetStore.get(key);
   if (stored) return { url: stored, generated: true, key, svgUrl };
   return { url: svgUrl, generated: false, key, svgUrl };

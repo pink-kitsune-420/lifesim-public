@@ -75,6 +75,7 @@ import type { Game, Place, RoomDef, RoomSpotDef } from '@lifesim/engine';
 import { garmentSpace, roomDimensions, type GarmentSpace } from '../garment-space';
 import { planCarryPath, roomObstacles } from '../garment-route';
 import { buildRoomActivityStations, type ActivityStation } from './activity-stations';
+import { bookOf } from './house-scene';
 import { CHUNK_METRES, OpenWorld, type OutdoorDoor } from './open-world';
 import { actPerch, type Perch } from './perches';
 import { roomForAct, type ActPlace } from './player-act';
@@ -231,7 +232,7 @@ function openOutside(game: Game): OutsideState {
   const known = outsideOf.get(game);
   if (known) return known;
   const out: OutsideState = {
-    open: new OpenWorld(game.world, game.content.customRegistry<WildPlant>('wild-plants')?.all()),
+    open: new OpenWorld(game.world, game.content.customRegistry<WildPlant>('wild-plants')?.all(), bookOf(game)),
     active: false,
     placeId: '',
     x: 0,
@@ -460,7 +461,8 @@ export function postureFromSpot(spot: RoomSpotDef | undefined): WorldPosture {
 /** The size of a room, and the furniture its layout allows for. */
 function spaceOf(room: RoomDef, fpRoom?: FloorplanRoom): GarmentSpace {
   const aspect = fpRoom ? clamp(fpRoom.aspect ?? fpRoom.w / Math.max(40, fpRoom.h), 0.85, 1.65) : 1.25;
-  const dims = roomDimensions(aspect);
+  // A room somebody has built is as big as they built it.
+  const dims = room.at ? { ...roomDimensions(aspect), width: room.at.w - 0.2, depth: room.at.d - 0.2 } : roomDimensions(aspect);
   const bare = room.kind === 'cave' || room.kind === 'sewer';
   if (bare) Object.assign(dims, { width: dims.width * 1.3, depth: dims.depth * 1.2 });
   const made = garmentSpace(room.name, room.kind, aspect, [], undefined, { width: Math.max(4.4, dims.width), depth: Math.max(3.8, dims.depth) }) ?? {
@@ -665,7 +667,7 @@ function walkSpace(zone: InteriorZone): GarmentSpace {
 const TALK_GAP = 1.15;
 
 /** What someone does with their hands while standing at an animal or a bed. */
-const TENDING = new Set(['petting', 'petting-low', 'gardening', 'watering', 'chopping', 'sawing', 'chainsawing']);
+const TENDING = new Set(['petting', 'petting-low', 'gardening', 'watering', 'chopping', 'sawing', 'chainsawing', 'hammering']);
 
 export class WorldController {
   readonly game: Game;
@@ -1666,7 +1668,7 @@ export class WorldController {
   }
 
   /** Turn to something on the ground and work at it. */
-  workAt(x: number, z: number, motion: 'gardening' | 'watering' | 'chopping' | 'sawing' | 'chainsawing', seconds = 3.2): void {
+  workAt(x: number, z: number, motion: 'gardening' | 'watering' | 'chopping' | 'sawing' | 'chainsawing' | 'hammering', seconds = 3.2): void {
     if (this.outside.ride) return;
     this.walkWaypoints = [];
     this.tending = { id: '', left: seconds };

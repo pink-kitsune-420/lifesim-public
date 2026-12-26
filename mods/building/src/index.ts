@@ -1,0 +1,602 @@
+// Building: a house of your own, piece by piece. Draw it or take a ready-made drawing, find a piece of land, and put it up with
+// your own hands or somebody else's. What it is made of depends on the world, and what holds what up is worked out, not guessed.
+import {
+  fmtDateTime,
+  money,
+  SLOTS,
+  type ActionCtx,
+  type ActionVariant,
+  type Game,
+  type Id,
+  type ItemDef,
+  type ModApi,
+  type ModDefinition,
+  type Panel,
+} from '@lifesim/engine';
+import {
+  isStormy,
+  MONEY,
+  pay,
+  registerActionCategory,
+  registerActionLauncher,
+  say,
+  useCharge,
+  workingTool,
+  worldPositionOf,
+} from '@lifesim/mod-core-life';
+import { moveHome } from '@lifesim/mod-home';
+import {
+  altered,
+  drawingOf,
+  estimate,
+  findLand,
+  goodsFor,
+  hoursLeft,
+  housesOf,
+  landPrice,
+  neededFor,
+  newHouse,
+  patchHouse,
+  READY,
+  readLand,
+  readyPlans,
+  registerHouses,
+  stageOf,
+  takeFrom,
+  toCome,
+  tradeIn,
+  worksOn,
+  type House,
+  type LandSpot,
+  type ReadyPlan,
+} from './house';
+import { GATHERED, kitOf, MATERIALS, partBook, PARTS, type BuildingPart, type PartNeed } from './parts';
+import { planFault, type HousePlan } from './plan';
+import { wontStand } from './structure';
+import { arrivalSays, arrivesAt, bookWork, BUILDING, crewDays, runSites, settleHouse, workOn } from './work';
+
+export * from './house';
+export * from './parts';
+export * from './plan';
+export * from './structure';
+export * from './work';
+
+const me = (ctx: ActionCtx) => ctx.actor.id;
+/** As the crafting mod reads it, where it is on. */
+interface Recipe {
+  id: Id;
+  label: string;
+  group: string;
+  description: string;
+  needs: { tag: string; label: string }[];
+  tools: { tag: string; label: string }[];
+  makes: { item: Id; n: number };
+  minutes: number;
+  says: string;
+}
+const list = (words: string[]) => (words.length > 1 ? `${words.slice(0, -1).join(', ')} and ${words.at(-1)}` : (words[0] ?? ''));
+const needSays = (needs: readonly PartNeed[], most = 4): string => {
+  const said = needs.slice(0, most).map((n) => `${n.n} ${n.label}`);
+  return needs.length > most ? `${said.join(', ')} and more` : list(said);
+};
+/** Out in the open, in a view that knows where. */
+const outside = (game: Game, who: Id) => {
+  const pos = worldPositionOf(game.world, who);
+  return pos?.room === null ? pos : null;
+};
+
+/** The houses somebody can do something about from where they are. */
+export function housesHere(game: Game, who: Id): House[] {
+  const pos = outside(game, who);
+  const all = Object.values(housesOf(game.world)).filter((h) => worksOn(game, who, h));
+  if (pos) return all.filter((h) => pos.beside?.includes(`house:${h.id}`));
+  const here = game.world.places[game.char(who).location];
+  // Where nobody says exactly where they stand, it is a short walk.
+  return all.filter((h) => (h.place && h.place === here?.id) || (here?.district === h.district && !here.rooms?.length));
+}
+/** Where somebody could start one: right in front of them, or the nearest land outside the district they are in. */
+export function landHere(game: Game, who: Id, w: number, d: number): LandSpot | null {
+  const pos = outside(game, who);
+  if (pos) {
+    const spot = pos.beside?.map(readLand).find((s) => !!s);
+    return spot ?? null;
+  }
+  const here = game.world.places[game.char(who).location];
+  return here && !here.rooms?.length ? findLand(game.world, here.district, w, d) : null;
+}
+const OWN = 'own';
+const planFrom = (game: Game, who: Id, key: string | undefined): HousePlan | null =>
+  key === OWN ? drawingOf(game, who) : (readyPlans(game).find((r) => r.ready.id === key)?.plan ?? null);
+/** Why a drawing can't be built in this world, or null. */
+export const wontDo = (game: Game, plan: HousePlan): string | null => planFault(plan) ?? wontStand(plan, partBook(game));
+
+const HAMMERS = ['tool:hammer', 'tool:fixing'];
+const holds = (game: Game, who: Id, tags: readonly string[]) =>
+  Object.entries(game.char(who).inventory).some(([id, n]) => n > 0 && game.content.items.get(id)?.tags.some((t) => tags.includes(t)));
+
+export const building: ModDefinition = {
+  id: 'building',
+  name: 'Building',
+  version: '0.1.0',
+  description: 'Houses of your own: draw one, find land, and build it piece by piece, or pay people to. Everything rests on something.',
+  requires: { 'core-life': '^0.3.2', home: '^0.1.0' },
+  loadAfter: ['crafting', 'timber', 'power', 'water', 'bank', 'phone', 'style'],
+  tags: ['world'],
+  setup(api: ModApi) {
+    const parts = api.defineRegistry<BuildingPart>('building-parts');
+    for (const p of PARTS) parts.add(p);
+    const plans = api.defineRegistry<ReadyPlan>('house-plans');
+    for (const p of READY) plans.add(p);
+    // Some of it is other mods' to make: only what nobody has yet.
+    const basics: ItemDef[] = [
+      { id: 'planks', label: 'Planks', price: 3, tags: ['material', 'material:wood'], description: 'Sawn boards, most of them straight.' },
+      { id: 'nails', label: 'Handful of nails', price: 1, tags: ['material', 'material:fastening'], description: 'Some of them have been used before.' },
+      { id: 'scrap-metal', label: 'Scrap metal', price: 2, tags: ['material', 'material:metal'], description: 'Bits of iron and tin that used to be something.' },
+      { id: 'spare-parts', label: 'Spare parts', price: 5, tags: ['material', 'material:parts'], description: 'Springs, switches, wire: the insides of things.' },
+      { id: 'log', label: 'Log', price: 9, size: 'bulky', weightKg: 26, tags: ['material', 'material:log'], description: 'Two metres of trunk.' },
+      { id: 'sticks', label: 'Bundle of sticks', price: 1, tags: ['material', 'material:stick'], description: 'Small branches, tied together.' },
+    ]; // prettier-ignore
+    for (const i of [...MATERIALS, ...basics]) if (!api.content.items.has(i.id)) api.item(i);
+    if (api.isLoaded('crafting'))
+      api.registry<Recipe>('crafting-recipes').add({
+        id: 'beam',
+        label: 'Beams',
+        group: 'Building',
+        description: 'A log, squared.',
+        needs: [{ tag: 'material:log', label: 'log' }],
+        tools: [{ tag: 'tool:cutting', label: 'something to cut with' }],
+        makes: { item: 'beam', n: 2 },
+        minutes: 40,
+        says: 'Four flat sides where there were none.',
+      });
+    api.stat({ id: BUILDING, label: 'Building', kind: 'skill', skill: { category: 'Creative' }, min: 0, max: 100, initial: 0, format: 'level' });
+    api.worldOption({
+      id: 'building.pace',
+      anytime: true,
+      label: 'How long building takes',
+      type: 'select',
+      default: 'usual',
+      description: 'A small house by yourself: two or three days, a week or two, or a summer.',
+      options: [
+        { value: 'quick', label: 'Quick' },
+        { value: 'usual', label: 'A good while' },
+        { value: 'real', label: 'As long as it really takes' },
+      ],
+    });
+    api.worldOption({
+      id: 'building.cost',
+      anytime: true,
+      label: 'What building costs',
+      type: 'select',
+      default: 'usual',
+      description: 'Land, material and hired builders.',
+      options: [
+        { value: 'usual', label: 'What it costs' },
+        { value: 'cheap', label: 'A third of that' },
+        { value: 'free', label: 'Nothing' },
+      ],
+    });
+    registerActionCategory(api, { id: 'Building', group: 'living', order: 126, description: 'A house of your own, from the ground up' });
+    registerHouses(api);
+    registerActionLauncher(api, {
+      id: 'building.board',
+      group: 'place-tool',
+      priority: 66,
+      surfaces: ['rail', 'act'],
+      resolve: ({ game, place }) =>
+        place.id === game.player.homeId || housesHere(game, game.player.id).length || landHere(game, game.player.id, 2, 2)
+          ? { label: 'Draw a House…', compactLabel: 'Draw…', subtitle: 'Rooms, walls and what they are made of', target: { kind: 'house' } }
+          : null,
+    });
+    api.system({ id: 'building.sites', every: 60, run: runSites });
+
+    const base = { category: 'Building' } as const;
+    const houses = (ctx: ActionCtx) => (ctx.actor.isPlayer ? housesHere(ctx.game, me(ctx)) : []);
+    /** One choice for each house, or for each house and way of doing it. */
+    const each = (
+      ctx: ActionCtx,
+      fits: (h: House) => boolean,
+      ways: (h: House) => { key: string; label: string; description?: string }[],
+    ): ActionVariant[] => {
+      const all = houses(ctx).filter(fits);
+      return all.flatMap((h) => ways(h).map((w) => ({ ...w, key: `${h.id}/${w.key}`, label: all.length > 1 ? `${w.label}: ${h.name}` : w.label })));
+    };
+    const chosen = (ctx: ActionCtx): { h: House; way: string } | null => {
+      const [id, way = ''] = (ctx.variant?.key ?? '').split('/');
+      const h = houses(ctx).find((q) => q.id === id);
+      return h ? { h, way } : null;
+    };
+    const open = (h: House) => h.todo.length > 0;
+
+    api.action({
+      ...base,
+      id: 'building.start',
+      label: 'Start a house here',
+      visible: (ctx) => !!ctx.actor.isPlayer && !!landHere(ctx.game, me(ctx), 2, 2),
+      variants(ctx) {
+        const mine = drawingOf(ctx.game, me(ctx));
+        const all = readyPlans(ctx.game).map(({ ready, plan }) => ({ key: ready.id, label: ready.label, text: ready.description, plan }));
+        if (mine) all.unshift({ key: OWN, label: 'Your own drawing', text: 'What you drew.', plan: mine });
+        const price = landPrice(ctx.game);
+        return all.map(({ key, label, text, plan }) => {
+          const e = estimate(ctx.game, newHouse(ctx.game, me(ctx), { x: 0, z: 0, district: '' }, plan));
+          const trade = tradeIn(ctx.game.world);
+          const cost = trade ? ` Material about ${money(e.goods)}, and ${money(e.hire)} more if others build it.` : '';
+          return {
+            key,
+            label: price ? `${label} (land ${money(price)})` : label,
+            description: `${text} About ${Math.round(e.hours)} hours of work.${cost}`,
+          };
+        });
+      },
+      available(ctx) {
+        const { game } = ctx;
+        const plan = planFrom(game, me(ctx), ctx.variant?.key);
+        if (!plan) return 'There is no drawing yet.';
+        const wrong = wontDo(game, plan);
+        if (wrong) return wrong;
+        const spot = landHere(game, me(ctx), plan.w, plan.d);
+        if (!spot || spot.w < plan.w || spot.d < plan.d) return 'There isn’t enough room for it here.';
+        if (Object.values(housesOf(game.world)).some((h) => h.own === me(ctx) && h.todo.length && !h.crew))
+          return 'Finish the one you have begun first.';
+        return game.stat(me(ctx), MONEY) >= landPrice(game) || 'You can’t afford the land.';
+      },
+      minutes: 30,
+      perform(ctx) {
+        const { game } = ctx;
+        const plan = planFrom(game, me(ctx), ctx.variant?.key);
+        const spot = plan && landHere(game, me(ctx), plan.w, plan.d);
+        if (!plan || !spot) return;
+        const price = landPrice(game);
+        if (price) pay(game, me(ctx), -price, { with: 'Land', category: 'housing', note: 'A piece of land' });
+        game.emit('building.house', { house: newHouse(game, me(ctx), spot, structuredClone(plan)) });
+        game.narrate(say(game, 'building.start', {}, { who: me(ctx) }), 'good');
+      },
+    });
+
+    api.action({
+      ...base,
+      id: 'building.work',
+      label: 'Work on the house',
+      primary: true,
+      visible: (ctx) => houses(ctx).some(open),
+      variants: (ctx) =>
+        each(ctx, open, (h) => {
+          const what = stageOf(toCome(ctx.game, h)[0]!);
+          const left = hoursLeft(ctx.game, h);
+          return [1, 2, 4, 8]
+            .filter((n) => n === 1 || left > n / 2)
+            .map((n) => ({ key: String(n), label: `Work on ${what} (${n} hour${n > 1 ? 's' : ''})` }));
+        }),
+      available(ctx) {
+        const { game } = ctx;
+        const c = chosen(ctx);
+        if (!c) return true;
+        const next = toCome(game, c.h)[0]!;
+        if (isStormy(game.world)) return 'Not in this weather.';
+        if (next.kind === 'footing' && kitOf(game.world) !== 'station' && !holds(game, me(ctx), ['tool:digging']))
+          return 'You need a spade for the foundation.';
+        if (next.kind !== 'footing' && !holds(game, me(ctx), HAMMERS)) return 'You need a hammer and a saw. A toolbox has both.';
+        if (game.stat(me(ctx), 'need.energy') < 12) return 'You are too tired to lift anything.';
+        if (c.h.into > 0) return true;
+        const { short } = takeFrom(game, c.h.stock, neededFor(game, c.h, [next]));
+        return !short.length || `There is no material left: it takes ${needSays(short)}.`;
+      },
+      minutes: (ctx) => 60 * Number(chosen(ctx)?.way || 1),
+      tick(ctx, m) {
+        ctx.game.addStats(me(ctx), {
+          'need.energy': (-9 * m) / 60,
+          'need.hygiene': (-9 * m) / 60,
+          'need.fun': (4 * m) / 60,
+          [BUILDING]: (Math.max(0.25, 2.2 - ctx.game.stat(me(ctx), BUILDING) / 40) * m) / 60,
+        });
+      },
+      perform(ctx) {
+        const { game } = ctx;
+        const c = chosen(ctx);
+        if (!c) return;
+        const hours = Number(c.way || 1);
+        const drill = workingTool(game, me(ctx), 'tool:power');
+        if (drill) useCharge(game, me(ctx), drill, hours * 15);
+        const work = workOn(game, c.h, hours * (drill ? 1.3 : 1), game.stat(me(ctx), BUILDING));
+        bookWork(game, c.h, work);
+        const now = housesOf(game.world)[c.h.id]!;
+        if (!now.todo.length) return void game.narrate(say(game, 'building.done', {}, { who: me(ctx) }), 'good');
+        const stopped = work.short.length ? ` Then you run out: it takes ${needSays(work.short)}.` : '';
+        game.narrate(`${say(game, 'building.work', { stage: work.stage ?? 'the house' }, { who: me(ctx) })}${stopped}`, stopped ? 'warn' : 'info');
+      },
+    });
+
+    /** What it still takes that isn't lying there or on its way. */
+    const missing = (game: Game, h: House, all: boolean): PartNeed[] => {
+      const left = toCome(game, h);
+      const kind = left[0]?.kind;
+      const level = left[0]?.level;
+      const heap = { ...h.stock };
+      for (const c of h.coming ?? []) for (const [id, n] of Object.entries(c.items)) heap[id] = (heap[id] ?? 0) + n;
+      return takeFrom(game, heap, neededFor(game, h, all ? left : left.filter((p) => p.kind === kind && p.level === level))).short;
+    };
+    const costs = (game: Game, needs: PartNeed[]) => Math.round(needs.reduce((n, k) => n + k.n * (goodsFor(game, k)?.price ?? 0), 0));
+    api.action({
+      ...base,
+      id: 'building.order',
+      label: 'Order material',
+      visible: (ctx) => !!tradeIn(ctx.world) && houses(ctx).some((h) => open(h) && missing(ctx.game, h, true).length > 0),
+      variants: (ctx) =>
+        each(ctx, (h) => open(h) && missing(ctx.game, h, true).length > 0, (h) => {
+          const next = missing(ctx.game, h, false);
+          const all = missing(ctx.game, h, true);
+          const what = stageOf(toCome(ctx.game, h)[0]!);
+          return [
+            ...(next.length ? [{ key: 'next', label: `Order material for ${what} (${money(costs(ctx.game, next))})`, description: `${needSays(next, 6)}. ${arrivalSays(ctx.world.time)}` }] : []),
+            { key: 'all', label: `Order material for everything left (${money(costs(ctx.game, all))})`, description: `${needSays(all, 6)}. ${arrivalSays(ctx.world.time)}` },
+          ];
+        }), // prettier-ignore
+      available(ctx) {
+        const c = chosen(ctx);
+        if (!c) return true;
+        return ctx.game.stat(me(ctx), MONEY) >= costs(ctx.game, missing(ctx.game, c.h, c.way === 'all')) || 'You can’t afford that much.';
+      },
+      minutes: 10,
+      perform(ctx) {
+        const { game } = ctx;
+        const c = chosen(ctx);
+        if (!c) return;
+        const needs = missing(game, c.h, c.way === 'all');
+        const items: Record<Id, number> = {};
+        for (const n of needs) {
+          const g = goodsFor(game, n);
+          if (g) items[g.item] = (items[g.item] ?? 0) + n.n;
+        }
+        const cost = costs(game, needs);
+        if (cost) pay(game, me(ctx), -cost, { with: 'Builders’ merchant', category: 'housing', note: 'Building material' });
+        patchHouse(game, c.h.id, { coming: [...(c.h.coming ?? []), { at: arrivesAt(game.world.time), items }] });
+        game.narrate(`${say(game, 'building.order', {}, { who: me(ctx) })} ${arrivalSays(game.world.time)}`, 'info');
+      },
+    });
+
+    /** What they carry that the house still has a use for. */
+    const useful = (game: Game, who: Id, h: House): Record<Id, number> =>
+      takeFrom(game, game.char(who).inventory, takeFrom(game, h.stock, neededFor(game, h, toCome(game, h))).short).use;
+    const heap = (items: Record<Id, number>, game: Game) =>
+      list(Object.entries(items).map(([id, n]) => `${n} × ${game.content.items.get(id)?.label.toLowerCase() ?? id}`));
+    api.action({
+      ...base,
+      id: 'building.unload',
+      label: 'Put down what you brought',
+      visible: (ctx) => houses(ctx).some((h) => open(h) && Object.keys(useful(ctx.game, me(ctx), h)).length > 0),
+      variants: (ctx) =>
+        each(ctx, (h) => open(h) && Object.keys(useful(ctx.game, me(ctx), h)).length > 0, (h) => [
+          { key: 'all', label: 'Put down what you brought', description: `${heap(useful(ctx.game, me(ctx), h), ctx.game)}.` },
+        ]), // prettier-ignore
+      minutes: 5,
+      perform(ctx) {
+        const { game } = ctx;
+        const c = chosen(ctx);
+        if (!c) return;
+        const items = useful(game, me(ctx), c.h);
+        const stock = { ...c.h.stock };
+        for (const [id, n] of Object.entries(items)) {
+          game.give(me(ctx), id, -n);
+          stock[id] = (stock[id] ?? 0) + n;
+        }
+        patchHouse(game, c.h.id, { stock });
+        game.narrate(`You stack it beside the house: ${heap(items, game)}.`, 'info');
+      },
+    });
+    const lacks = (game: Game, h: House, tag: string) =>
+      takeFrom(game, h.stock, neededFor(game, h, toCome(game, h))).short.some((n) => n.tag === tag);
+    api.action({
+      ...base,
+      id: 'building.gather',
+      label: 'Gather material',
+      visible: (ctx) =>
+        !['station', 'otherworld'].includes(kitOf(ctx.world)) && houses(ctx).some((h) => open(h) && GATHERED.some((g) => lacks(ctx.game, h, g.tag))),
+      variants: (ctx) =>
+        each(ctx, open, (h) =>
+          GATHERED.filter((g) => lacks(ctx.game, h, g.tag)).map((g) => ({
+            key: g.item,
+            label: `${g.label} (an hour)`,
+            description: `${g.n} × ${ctx.game.content.items.get(g.item)?.label.toLowerCase()}, from the land round about.`,
+          })),
+        ),
+      available(ctx) {
+        const g = GATHERED.find((q) => q.item === chosen(ctx)?.way);
+        if (g?.tool && !holds(ctx.game, me(ctx), [g.tool])) return g.lacks;
+        return ctx.game.stat(me(ctx), 'need.energy') >= 10 || 'You are too tired to carry anything.';
+      },
+      minutes: 60,
+      tick: (ctx, m) => ctx.game.addStats(me(ctx), { 'need.energy': (-10 * m) / 60, 'need.hygiene': (-10 * m) / 60 }),
+      perform(ctx) {
+        const c = chosen(ctx);
+        const g = GATHERED.find((q) => q.item === c?.way);
+        if (!c || !g) return;
+        patchHouse(ctx.game, c.h.id, { stock: { ...c.h.stock, [g.item]: (c.h.stock[g.item] ?? 0) + g.n } });
+        ctx.game.narrate(say(ctx.game, 'building.gather', {}, { who: me(ctx) }), 'info');
+      },
+    });
+    const spare = (h: House) => !h.todo.length && Object.values(h.stock).some((n) => n > 0);
+    api.action({
+      ...base,
+      id: 'building.leftovers',
+      label: 'Take what is left over',
+      visible: (ctx) => houses(ctx).some(spare),
+      variants: (ctx) => each(ctx, spare, (h) => [{ key: 'all', label: 'Take what is left over', description: `${heap(h.stock, ctx.game)}.` }]),
+      minutes: 10,
+      perform(ctx) {
+        const c = chosen(ctx);
+        if (!c) return;
+        for (const [id, n] of Object.entries(c.h.stock)) ctx.game.give(me(ctx), id, n);
+        patchHouse(ctx.game, c.h.id, { stock: {} });
+        ctx.game.narrate(`You take ${heap(c.h.stock, ctx.game)}.`, 'info');
+      },
+    });
+
+    api.action({
+      ...base,
+      id: 'building.hire',
+      label: 'Hire builders',
+      visible: (ctx) => !!tradeIn(ctx.world) && houses(ctx).some((h) => open(h) && !h.crew),
+      variants: (ctx) =>
+        each(ctx, (h) => open(h) && !h.crew, (h) => {
+          const e = estimate(ctx.game, h);
+          const days = crewDays(e.hours);
+          return [{ key: 'crew', label: `Hire builders (about ${money(e.hire + Math.round(e.goods * 1.15))}, ${days} working day${days > 1 ? 's' : ''})`, description: 'Three of them, from eight to five and never on a Sunday. They bring what is missing, and are paid every evening.' }];
+        }), // prettier-ignore
+      available: (ctx) => ctx.game.stat(me(ctx), MONEY) >= 100 * (tradeIn(ctx.world)?.goods ?? 1) || 'Nobody comes out for that little.',
+      minutes: 15,
+      perform(ctx) {
+        const c = chosen(ctx);
+        if (!c) return;
+        patchHouse(ctx.game, c.h.id, { crew: { since: ctx.world.time, bill: 0 } });
+        ctx.game.narrate(say(ctx.game, 'building.hire', {}, { who: me(ctx) }), 'good');
+      },
+    });
+    api.action({
+      ...base,
+      id: 'building.dismiss',
+      label: 'Send the builders home',
+      visible: (ctx) => houses(ctx).some((h) => !!h.crew),
+      variants: (ctx) => each(ctx, (h) => !!h.crew, () => [{ key: 'crew', label: 'Send the builders home' }]), // prettier-ignore
+      minutes: 5,
+      perform(ctx) {
+        const { game } = ctx;
+        const c = chosen(ctx);
+        if (!c?.h.crew) return;
+        const bill = Math.min(c.h.crew.bill, Math.max(0, game.stat(me(ctx), MONEY)));
+        if (bill) pay(game, me(ctx), -bill, { with: tradeIn(game.world)?.crew ?? 'Builders', category: 'housing', note: 'Work on the house' });
+        patchHouse(game, c.h.id, {}, ['crew']);
+        game.narrate('You settle up and shake three dusty hands. The rest is for you to do.', 'info');
+      },
+    });
+
+    api.action({
+      ...base,
+      id: 'building.move-in',
+      label: 'Move in',
+      visible: (ctx) => houses(ctx).some((h) => !!h.place && ctx.actor.homeId !== h.place),
+      variants: (ctx) =>
+        each(ctx, (h) => !!h.place && ctx.actor.homeId !== h.place, () => [
+          { key: 'in', label: 'Move in', description: 'You give up where you live now, and your furniture comes along.' },
+        ]), // prettier-ignore
+      minutes: 120,
+      perform(ctx) {
+        const c = chosen(ctx);
+        if (!c?.h.place) return;
+        moveHome(ctx.game, me(ctx), c.h.place);
+        ctx.game.narrate(say(ctx.game, 'building.move-in', {}, { who: me(ctx) }), 'good');
+        ctx.game.remember(me(ctx), [], 'Moved into the house I built.', { kind: 'life', salience: 8 });
+      },
+    });
+
+    api.action({
+      ...base,
+      id: 'building.alter',
+      label: 'Rebuild it by your drawing',
+      visible: (ctx) =>
+        !!drawingOf(ctx.game, me(ctx)) && houses(ctx).some((h) => altered(ctx.game, h, drawingOf(ctx.game, me(ctx))!).todo.length > h.todo.length),
+      variants: (ctx) =>
+        each(ctx, (h) => altered(ctx.game, h, drawingOf(ctx.game, me(ctx))!).todo.length > h.todo.length, (h) => {
+          const next = { ...h, ...altered(ctx.game, h, drawingOf(ctx.game, me(ctx))!) };
+          const e = estimate(ctx.game, next);
+          return [{ key: 'own', label: 'Rebuild it by your drawing', description: `${next.todo.length} pieces to put up, about ${Math.round(e.hours)} hours of work. What stays the same stays standing.` }];
+        }), // prettier-ignore
+      available(ctx) {
+        const plan = drawingOf(ctx.game, me(ctx));
+        const c = chosen(ctx);
+        if (!plan || !c) return true;
+        const wrong = wontDo(ctx.game, plan);
+        if (wrong) return wrong;
+        if (c.h.crew) return 'Send the builders home first.';
+        const grows = plan.w > c.h.plan.w || plan.d > c.h.plan.d;
+        const land = grows ? landHere(ctx.game, me(ctx), plan.w, plan.d) : null;
+        return !grows || (!!land && land.w >= plan.w && land.d >= plan.d) || 'There isn’t enough room beside it.';
+      },
+      minutes: 60,
+      perform(ctx) {
+        const plan = drawingOf(ctx.game, me(ctx));
+        const c = chosen(ctx);
+        if (!plan || !c) return;
+        patchHouse(ctx.game, c.h.id, altered(ctx.game, c.h, structuredClone(plan)));
+        settleHouse(ctx.game, c.h.id);
+        ctx.game.narrate(say(ctx.game, 'building.alter', {}, { who: me(ctx) }), 'info');
+      },
+    });
+    api.action({
+      ...base,
+      id: 'building.give-up',
+      label: 'Give up the building site',
+      visible: (ctx) => houses(ctx).some((h) => !h.place && h.own === me(ctx)),
+      variants: (ctx) =>
+        each(ctx, (h) => !h.place && h.own === me(ctx), () => [
+          { key: 'yes', label: 'Give up the building site', description: 'Everything on it is cleared away, and the land is no longer yours.' },
+        ]), // prettier-ignore
+      available: (ctx) => !chosen(ctx)?.h.crew || 'Send the builders home first.',
+      minutes: 60,
+      perform(ctx) {
+        const c = chosen(ctx);
+        if (!c) return;
+        ctx.game.emit('building.house', { gone: c.h.id });
+        ctx.game.narrate('You pull up the pegs and roll up the string. Grass will do the rest.', 'info');
+      },
+    });
+
+    api.panel({
+      id: 'building.house',
+      slot: SLOTS.me,
+      order: 24,
+      render(game, ctx) {
+        const mine = Object.values(housesOf(game.world)).filter((h) => worksOn(game, ctx.viewer, h));
+        if (!mine.length) return null;
+        const blocks: Panel['blocks'] = mine.flatMap((h): Panel['blocks'] => {
+          const left = toCome(game, h);
+          const where = game.world.districts[h.district]?.name ?? h.district;
+          if (!left.length) return [{ type: 'text', text: `${h.name}, outside ${where}: finished.` }];
+          const e = estimate(game, h);
+          const all = left.length;
+          const short = takeFrom(game, h.stock, e.needs).short;
+          const come = h.coming?.[0];
+          return [
+            { type: 'text', text: `${h.name}, outside ${where}: ${all} piece${all > 1 ? 's' : ''} to go, ${Math.max(1, Math.round(e.hours))} hours of work.`, strong: true },
+            { type: 'text', text: `Now: ${stageOf(left[0]!)}.${h.crew ? ' Builders are on it.' : ''}${h.place ? ' You can live in it already.' : ''}` },
+            ...(short.length ? [{ type: 'text' as const, text: `Still needed: ${needSays(short, 8)}.`, tone: 'muted' as const }] : []),
+            ...(come ? [{ type: 'text' as const, text: `Material arrives ${fmtDateTime(come.at)}.`, tone: 'muted' as const }] : []),
+          ];
+        }); // prettier-ignore
+        return { title: mine.length > 1 ? 'Your houses' : 'Your house', blocks };
+      },
+    });
+
+    api.text('building.start', [
+      'Four pegs, a ball of string, and grass in between. If you squint, there is a house.',
+      'You walk round the edge of it twice. This is where the front door goes.',
+    ]);
+    api.text('building.work', [
+      'You work on {stage} until your arms give notice.',
+      'Measure, cut, swear, measure again. {stage}: a little further.',
+      'You get on with {stage}. From the road, somebody waves.',
+    ]);
+    api.text('building.gather', [
+      'You go back and forth until the heap beside the house is worth looking at.',
+      'Bend, lift, carry, and again. The heap grows.',
+    ]);
+    api.text('building.delivered', ['A load of building material has been set down beside the house. None of it is where you would have put it.']);
+    api.text('building.order', ['You read out the list twice. They read it back wrong, and then right.', 'You put in the order.']);
+    api.text('building.hire', [
+      'Three people look at your drawing for a long time. One of them breathes in through their teeth. They start in the morning.',
+      'You shake on it. They have done this before, and one of them has even done it well.',
+    ]);
+    api.text('building.crew.done', ['The builders sweep up after themselves, more or less. The house is finished.']);
+    api.text('building.crew.unpaid', ['The builders have looked at what you can pay and at what is left to do. They pack up and go.']);
+    api.text('building.livable', [
+      'There is a roof, and a floor, and a door that shuts. You could live in it.',
+      'You close the front door behind you, from the inside, for the first time.',
+    ]);
+    api.text('building.done', ['You put the last of it in place, step back, and there is nothing left on the list. It is a house.']);
+    api.text('building.move-in', [
+      'Every box you carry in echoes, and then, slowly, it stops echoing.',
+      'You put the kettle on first. Now it is home.',
+    ]);
+    api.text('building.alter', ['You go round with chalk, marking what goes and what stays.']);
+  },
+};

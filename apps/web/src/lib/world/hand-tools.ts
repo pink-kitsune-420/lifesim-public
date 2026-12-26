@@ -3,10 +3,10 @@ import type { Rod } from './fight-shoot';
 type V = { x: number; y: number; z: number };
 
 /** What somebody works with, by what they are doing. */
-const TOOLS = new Set(['chopping', 'sawing', 'chainsawing']);
+const TOOLS = new Set(['chopping', 'sawing', 'chainsawing', 'hammering']);
 export const hasTool = (motion: string | undefined): motion is string => !!motion && TOOLS.has(motion);
 /** Seconds one stroke takes. */
-export const STROKE: Record<string, number> = { chopping: 1.5, sawing: 1.1, chainsawing: 0.24 };
+export const STROKE: Record<string, number> = { chopping: 1.5, sawing: 1.1, chainsawing: 0.24, hammering: 0.8 };
 
 const HAFT = '#b98a55';
 const STEEL = '#aeb8c2';
@@ -36,6 +36,16 @@ export function toolRods(motion: string, seconds: number, hand: V, yaw: number):
       { a: from(0.125, -0.075), b: from(0.125, 0.075), r: 0.008, c: EDGE },
     ];
   }
+  if (motion === 'hammering') {
+    // Up beside the ear, and down on the nail.
+    const a = 2.1 - 2 * strokeAt(motion, seconds);
+    const [ax, up] = [Math.cos(a), Math.sin(a)];
+    const head = at(ax * 0.27, up * 0.27);
+    return [
+      { a: at(-ax * 0.05, -up * 0.05), b: head, r: 0.013, c: HAFT },
+      { a: at(up * 0.07, -ax * 0.07, head), b: at(-up * 0.06, ax * 0.06, head), r: 0.022, c: STEEL },
+    ];
+  }
   if (motion === 'chainsawing')
     return [
       { a: at(-0.06, -0.02), b: at(0.2, -0.05), r: 0.075, c: '#d9652b' },
@@ -52,7 +62,7 @@ export function toolRods(motion: string, seconds: number, hand: V, yaw: number):
 }
 /** Where the left hand goes on it, or null for a tool that leaves it free. */
 export function otherHand(motion: string, seconds: number, hand: V, yaw: number): V | null {
-  if (motion === 'sawing') return null;
+  if (motion === 'sawing' || motion === 'hammering') return null;
   const [a, u] = motion === 'chopping' ? swung(strokeAt(motion, seconds)).map((v) => v * -0.27) : [0.12, 0.07];
   return { x: hand.x + Math.sin(yaw) * a!, y: hand.y + u!, z: hand.z + Math.cos(yaw) * a! };
 }

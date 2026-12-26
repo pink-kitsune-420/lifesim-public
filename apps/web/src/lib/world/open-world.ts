@@ -2,6 +2,7 @@ import { justFell } from './tipping';
 import { asPowered, highLines, powerLook, powerObject, relit, strungObject, underLine, type Strung } from './power-scene';
 import { isPowerProp, POWER_SIZES, wire } from './power-props';
 import { isWaterProp, WATER_SIZES } from './water-props';
+import { houseLook, usualBook, withHouses, type Book } from './house-scene';
 import { asPiped, streetWater, waterLook, waterStands, type UnderStreet } from './water-scene';
 import { layAirfieldPaving } from './airfield-props';
 import { findPuddles, type Puddle } from './puddles';
@@ -47,6 +48,7 @@ import {
   type WorldMapChunk,
   caveId,
   gridOf,
+  housesOf,
   lampsIn,
   mainsOf,
   waterNetOf,
@@ -76,7 +78,7 @@ export const isTree = (o: { kind: string }): boolean => TREES.has(o.kind);
 
 export interface OutdoorObject {
   id: string;
-  kind: PropKind | 'building' | 'boat' | 'lighthouse' | 'awning' | 'crag' | 'cave' | 'old-stone' | 'wire' | SeaKind;
+  kind: PropKind | 'building' | 'boat' | 'lighthouse' | 'awning' | 'crag' | 'cave' | 'old-stone' | 'wire' | 'site' | SeaKind;
   x: number;
   y: number;
   z: number;
@@ -1853,6 +1855,10 @@ export class OpenWorld implements ChunkStreamer {
   private gathered: ReturnType<typeof picked> | null = null;
   private broken: ReturnType<typeof brokenThings> | null = null;
   private electric: unknown[] = [];
+  private houses: unknown = null;
+  private homes = '';
+  /** What the houses people build look like on each tile. */
+  private readonly sites = new Map<string, string>();
   /** A tree is on its way down: nothing is broken before it lands. Whoever shows it falling clears this. */
   waits = false;
   private covered = new Set<string>();
@@ -1870,6 +1876,7 @@ export class OpenWorld implements ChunkStreamer {
   constructor(
     private readonly world: World,
     private readonly plants: readonly WildPlant[] = WILD_PLANTS,
+    private readonly houseBook: Book = usualBook,
   ) {}
 
   /** The same for everyone who has exactly this town, so people only meet where their streets agree. */
@@ -1902,6 +1909,7 @@ export class OpenWorld implements ChunkStreamer {
       this.lampsCounted = counted;
     }
     this.clearTrees();
+    this.checkHouses();
     this.checkPower();
     const layout = worldMapChunkDb.layout(this.world);
     if (layout === this.layout) return false;
@@ -1913,6 +1921,7 @@ export class OpenWorld implements ChunkStreamer {
   }
   private forget(): void {
     this.looks.clear();
+    this.sites.clear();
     this.chunks.clear();
     this.whole.clear();
   }
@@ -1942,7 +1951,23 @@ export class OpenWorld implements ChunkStreamer {
       if (c) this.chunks.set(key, this.asCut(c));
     }
   }
-  private asCut(c: OutdoorChunk): OutdoorChunk {
+  /** A house has gone up a little further, or somebody has moved into one: only the tile it stands on changes. */
+  private checkHouses(): void {
+    const now = housesOf(this.world);
+    const homes = Object.keys(now).length ? Object.values(this.world.characters).map((c) => c.homeId).join() : ''; // prettier-ignore
+    if (now === this.houses && homes === this.homes) return;
+    [this.houses, this.homes] = [now, homes];
+    for (const [key, c] of this.whole) {
+      const look = houseLook(this.world, c.cx, c.cy);
+      if (look === (this.sites.get(key) ?? '')) continue;
+      this.sites.set(key, look);
+      this.wetness++;
+      if (this.chunks.has(key)) this.chunks.set(key, this.asCut(c));
+    }
+  }
+  private asCut(whole: OutdoorChunk): OutdoorChunk {
+    const { look } = this;
+    const c = withHouses(this.world, whole, this.houseBook, (o) => (look ? seasonalParts(o.kind, o.id, o.parts, look) : o.parts));
     const cut = this.timber ?? {};
     const broken = this.broken ?? {};
     const hurt = (o: OutdoorObject) => (o.solid && !isTree(o) ? broken[spotId(o.x, o.z)] : undefined);
@@ -2050,6 +2075,7 @@ export class OpenWorld implements ChunkStreamer {
       }
       this.whole.set(key, c);
       this.looks.set(key, this.lookAt(c));
+      this.sites.set(key, houseLook(this.world, cx, cy));
       this.gathered ??= picked(this.world);
       this.timber ??= cutTrees(this.world);
       this.broken ??= brokenThings(this.world);

@@ -53,9 +53,11 @@ import {
   goAlong,
   leaveForSpace,
   leftBehind,
+  landToken,
 } from '@lifesim/bundled';
 import { AnglingState } from './angling.svelte';
 import { CLIMB, galeTrees, treeCare } from './cut-trees';
+import { DRAW, houseCare, landAhead, workMotion } from './house-site';
 import { bedCare, bedWants, groundCare, savedBed } from './growing';
 import { shortActorLabel } from '../../components/world/world-stage-state';
 import { Trail } from './leave-marks';
@@ -296,7 +298,13 @@ export class StreetState {
       }
       const water = ctrl.angling ? [waterId(ctrl.angling.spot)] : [];
       const gale = !this.everything && ctrl.isOutside && !ctrl.aloft && isStormy(game.world) ? galeTrees(game, ctrl.getOpenWorld(), me) : [];
-      ctrl.noteBeside([...water, ...gale, ...new Set(reach.flatMap((i) => i.beside ?? (i.kind === 'animal' ? [i.target!] : [])))]);
+      const land = this.everything || !ctrl.isOutside ? null : landAhead(game, ctrl);
+      ctrl.noteBeside([
+        ...(land ? [landToken(land)] : []),
+        ...water,
+        ...gale,
+        ...new Set(reach.flatMap((i) => i.beside ?? (i.kind === 'animal' ? [i.target!] : []))),
+      ]);
       if (this.caring && !reach.some((i) => i.target === this.caring!.id || `logs:${i.target}` === this.caring!.id)) this.caring = null;
       const there = this.wanted && reach.find((i) => i.id === this.wanted!.id);
       if (there) {
@@ -527,7 +535,7 @@ export class StreetState {
     else if (i.kind === 'animal') void this.tendAnimal(`animals.pet||${i.target}`, i.target!);
     else if (i.kind === 'bed') this.atBed(i.target!);
     else if (i.kind === 'tree') this.atTree(i);
-    else if (i.kind === 'plant' || i.kind === 'plot') this.care(i.target!);
+    else if (i.kind === 'plant' || i.kind === 'plot' || i.kind === 'house' || i.kind === 'land') this.care(i.target!);
     else if (i.kind === 'lamp' || i.kind === 'well') void this.light(i);
     else if (i.kind === 'fish') void this.fish(i);
     else if (i.kind === 'spar') void this.spar(i.target!);
@@ -911,6 +919,12 @@ export class StreetState {
       );
       return;
     }
+    if (game && /^(house|land):/.test(id)) {
+      this.record();
+      this.caredFor = session.version;
+      this.caring = houseCare(game, id);
+      return;
+    }
     if (game && /^(wild:|plot$)/.test(id)) {
       this.record();
       this.caredFor = session.version;
@@ -980,6 +994,11 @@ export class StreetState {
   private atWork = false;
   /** Do something for an animal, or at a bed. */
   async tend(key: string, id: string): Promise<void> {
+    if (key === DRAW) {
+      this.caring = null;
+      return ui.open('house');
+    }
+    if (key.startsWith('building.')) return this.build(key, id);
     if (key.startsWith('timber.') || /^(foraging\.pick|farming\.make)/.test(key)) return this.cutWood(key);
     if (!id.includes('#')) return this.tendAnimal(key, id);
     if (!session.game || this.busy || session.timedActivity) return;
@@ -992,6 +1011,28 @@ export class StreetState {
         beds.find((t) => t.id === id) ?? (me && beds.sort((a, b) => Math.hypot(a.x - me.x, a.z - me.z) - Math.hypot(b.x - me.x, b.z - me.z))[0]);
       if (at) this.ctrl?.workAt(at.x, at.z, key.startsWith('farming.water') ? 'watering' : 'gardening');
       this.atWork = true;
+      const res = await session.perform(key);
+      if (!res.ok) this.notice = res.reason ?? 'That did not work.';
+    } finally {
+      this.busy = false;
+    }
+  }
+
+  /** On a building site: an hour or two of work, or a word with whoever does it. */
+  private async build(key: string, id: string): Promise<void> {
+    const { ctrl } = this;
+    const game = session.game;
+    if (!game || !ctrl || this.busy || session.timedActivity) return;
+    this.busy = true;
+    try {
+      this.record();
+      const how = workMotion(game, key);
+      const at = this.reach.find((i) => i.target === id);
+      if (how && at) {
+        this.caring = null;
+        ctrl.workAt(at.x, at.z, how);
+        this.atWork = true;
+      }
       const res = await session.perform(key);
       if (!res.ok) this.notice = res.reason ?? 'That did not work.';
     } finally {

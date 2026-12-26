@@ -556,6 +556,27 @@ the drains are coming up, and `keptAt` how many litres stand in jugs. An action 
 is then refused, or takes from the jugs, by itself. `breakPipe(game, 'main:mill-end', 'worn')` bursts a main; `trunk:` and `pumps:` take a net's id,
 `sewer:` and `foul:` a district. `mendPipes(game, ids)` puts them right. Everything ends in a `water.change` or `world.taps` event.
 
+**Houses people build** are in `@lifesim/mod-building`. What they are made of is the registry `building-parts`:
+
+```ts
+if (api.isLoaded('building'))
+  api.registry<BuildingPart>('building-parts').add({
+    id: 'wall.cob', slot: 'wall', label: 'Cob', description: 'Clay and straw, two feet thick.', kits: ['medieval'],
+    needs: [{ tag: 'material:daub', n: 6, label: 'loads of clay' }], hours: 7,
+    weighs: 2400, bears: 12000, burns: 0.05, soaks: 0.6, keeps: 0.95, look: { style: 'timbered', c: '#d8c39a' },
+  });
+```
+
+A piece is one square of three by three metres, or a wall as long as that. `weighs` and `bears` are in kilograms and decide what stands on what; `spans`, on floors and roofs, is
+how many squares they reach from wall to wall. `burns`, `soaks` and `keeps` go from 0 to 1. `needs` takes an `item` or any item with a `tag`.
+`house-plans` holds the ready drawings: `{ id, label, description, kits?, plan, parts? }`, where a plan has a string for every row of squares,
+one letter for each room.
+
+A house is a record in the world flag `houses` (`housesOf(world)`), and everything that happens to it is a `building.house` event. Once it can be lived in,
+it becomes an ordinary place, `house.<id>`, tagged `own-house`, with `no-wiring` and `no-pipes` for as long as those are missing.
+Its rooms carry `at: { x, z, w, d }` in metres, which says where on the floor each one lies; a place of your own can use that too, on every room or on none.
+`beside` tokens for actions outdoors are `house:<id>` and `land:…`.
+
 **Lamps lit by hand** are `lamp-rounds` in `@lifesim/mod-work`: `{ id, lamps, job?, by }`, where `id` is the district and `lamps` is how many it has at
 most, 0 for none. With a `job`, the street is dark whenever the player who holds it doesn't do the round. `posts` on a job says how many can have it.
 An item tagged `tool:flame` lights a lamp.

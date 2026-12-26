@@ -36,7 +36,8 @@ export const tapsOf = (world: World): Taps => (world.flags.taps as unknown as Ta
 const districtOf = (world: World, place: Id): Id => world.places[place]?.district ?? '';
 
 /** Whether a place gets its water by the bucket. */
-export const carriedTo = (world: World, place: Id): string | null => tapsOf(world).carried[districtOf(world, place)] ?? null;
+export const carriedTo = (world: World, place: Id): string | null =>
+  tapsOf(world).carried[districtOf(world, place)] ?? (world.places[place]?.tags.includes('no-pipes') ? 'stream' : null);
 /** Why nothing comes out of the tap, or null when it does. */
 export function dryAt(world: World, place: Id): string | null {
   const t = tapsOf(world);

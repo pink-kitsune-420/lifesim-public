@@ -23,6 +23,7 @@ import {
   applyBackground,
   applyPlayerCustomizations,
   MONEY,
+  OWN_HOUSE,
   NEEDS,
   pickTraits,
   routineSpot,
@@ -307,7 +308,15 @@ export const town: ModDefinition = {
     for (const w of WANTS) wants.add(w);
     if (api.isLoaded('bank')) {
       // The cottage's rent goes to Ffion, as a weekly bill (with the bank's reminders and overdraft).
-      api.registry<BillDef>('bills').add({ id: 'cottage-rent', label: 'Cottage rent', payee: 'Ffion Pryce', amount: RENT, every: 7, first: 7 });
+      api.registry<BillDef>('bills').add({
+        id: 'cottage-rent',
+        label: 'Cottage rent',
+        payee: 'Ffion Pryce',
+        amount: RENT,
+        every: 7,
+        first: 7,
+        applies: (g) => !g.world.places[g.player.homeId ?? '']?.tags.includes(OWN_HOUSE),
+      });
     }
     registerBackgrounds(api);
     registerTownLines(api);

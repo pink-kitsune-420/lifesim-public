@@ -63,6 +63,8 @@ export interface RoomDef {
   level?: number;
   /** The room, one storey nearer the ground, that a flight of stairs leads here from. One room on each storey has stairs without asking. */
   stairs?: string;
+  /** Where it is on its storey, in metres from the back left corner of the building. Left out, rooms are laid out by themselves. */
+  at?: { x: number; z: number; w: number; d: number };
 }
 
 export interface Place {

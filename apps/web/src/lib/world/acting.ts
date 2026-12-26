@@ -237,6 +237,24 @@ const crouch = (hand: number) =>
     lKnee: at(0.69, 0.7),
     lAnkle: at(0.675, 0.915),
   });
+/** One hand holds the nail, the other the hammer. Seen from the side. */
+const hammer = (k: number) =>
+  posed('sit-cafe-idle', {
+    nose: at(0.56, 0.18),
+    neck: at(0.52, 0.262),
+    rShoulder: at(0.49, 0.29),
+    lShoulder: at(0.545, 0.29),
+    rElbow: at(0.485 + k * 0.05, 0.4 - k * 0.005),
+    rWrist: at(0.545 + k * 0.085, 0.285 + k * 0.095),
+    lElbow: at(0.6, 0.385),
+    lWrist: at(0.7, 0.385),
+    rHip: at(0.46, 0.51),
+    lHip: at(0.49, 0.51),
+    rKnee: at(0.455, 0.715),
+    rAnkle: at(0.4, 0.92),
+    lKnee: at(0.545, 0.712),
+    lAnkle: at(0.56, 0.92),
+  });
 /** Poses of our own, by motion. */
 const HELD: Record<string, readonly [from: SkeletonPose, to: SkeletonPose, seconds: number]> = {
   riding: [astride, astride, 1],
@@ -259,6 +277,7 @@ const HELD: Record<string, readonly [from: SkeletonPose, to: SkeletonPose, secon
   watering: [stroke(0.8), stroke(1.6), 1.8],
   chopping: [chop(0), chop(1), STROKE.chopping!],
   sawing: [saw(0), saw(1), STROKE.sawing!],
+  hammering: [hammer(0), hammer(1), STROKE.hammering!],
   chainsawing: [saw(0.42), saw(0.5), STROKE.chainsawing!],
 };
 

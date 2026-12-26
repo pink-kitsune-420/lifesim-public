@@ -1,0 +1,179 @@
+// The work itself: what gets done in an hour, by whoever does it, and with what is lying there.
+import { fmtDateTime, type Game } from '@lifesim/engine';
+import { diceFor, isStormy, MONEY, pay, say } from '@lifesim/mod-core-life';
+import {
+  goodsFor,
+  hoursFor,
+  housesOf,
+  livable,
+  patchHouse,
+  pieceNeeds,
+  placeOfHouse,
+  stageOf,
+  takeFrom,
+  toCome,
+  tradeIn,
+  costOf,
+  type House,
+  type Step,
+} from './house';
+import { partBook, partOf, type PartNeed } from './parts';
+
+export const BUILDING = 'skill.building';
+
+export interface WorkDone {
+  step: Step;
+  /** Hours that were of any use. */
+  spent: number;
+  /** What was missing when it stopped, if that is why. */
+  short: PartNeed[];
+  /** The last thing worked on. */
+  stage?: string;
+}
+
+/**
+ * As much of a house as `hours` are enough for. `skill` is that of whoever does it, 0 to 100; hired builders `buy` what isn't
+ * there, as long as `afford` says there is money for it.
+ */
+export function workOn(game: Game, h: House, hours: number, skill: number, buy?: { afford(cost: number): boolean }): WorkDone {
+  const book = partBook(game);
+  const stock = { ...h.stock };
+  const step: Step = { id: h.id, done: [], into: h.into, use: {} };
+  const dice = diceFor(game, `building|${h.id}`);
+  const speed = 0.6 + Math.min(100, skill) / 160;
+  let left = hours;
+  let bill = 0;
+  let short: PartNeed[] = [];
+  let stage: string | undefined;
+  for (const piece of toCome(game, h)) {
+    if (left <= 0.001) break;
+    if (step.into === 0) {
+      const needs = pieceNeeds(game, h, piece);
+      const got = takeFrom(game, stock, needs);
+      if (got.short.length) {
+        if (!buy) {
+          short = got.short;
+          break;
+        }
+        const goods = got.short.reduce((n, k) => n + k.n * (goodsFor(game, k)?.price ?? 0), 0) * 1.15;
+        const hire = (partOf(h.plan, piece, book)?.hours ?? 1) * (tradeIn(game.world)?.hire ?? 0) * costOf(game);
+        if (!buy.afford(bill + goods + hire)) {
+          short = got.short;
+          break;
+        }
+        bill += goods + hire;
+      } else if (buy) {
+        const hire = (partOf(h.plan, piece, book)?.hours ?? 1) * (tradeIn(game.world)?.hire ?? 0) * costOf(game);
+        if (!buy.afford(bill + hire)) {
+          short = needs;
+          break;
+        }
+        bill += hire;
+      }
+      for (const [id, n] of Object.entries(got.use)) {
+        stock[id] = stock[id]! - n;
+        step.use[id] = (step.use[id] ?? 0) + n;
+      }
+    }
+    stage = stageOf(piece);
+    const takes = hoursFor(game, h.plan, piece);
+    const doing = Math.min(left * speed, takes - step.into);
+    step.into = Math.round((step.into + doing) * 1000) / 1000;
+    left -= doing / speed;
+    if (step.into < takes - 0.002) break;
+    step.into = 0;
+    step.done.push(piece.id);
+    // A first wall is seldom a straight one, and it shows later.
+    const good = Math.round(Math.min(100, 64 + skill * 0.8 + dice.next() * 18));
+    if (good < 96) (step.worn ??= {})[piece.id] = good;
+  }
+  if (bill) step.bill = Math.round(bill * 100) / 100;
+  return { step, spent: hours - Math.max(0, left), short, ...(stage ? { stage } : {}) };
+}
+
+/** Write down what was done, and what the house has become by it. */
+export function bookWork(game: Game, was: House, work: WorkDone): void {
+  const { step } = work;
+  if (!step.done.length && step.into === was.into && !step.bill) return;
+  game.emit('building.house', step);
+  settleHouse(game, was.id);
+}
+/** Make a home of it once it is one, and keep that home in step with the house. */
+export function settleHouse(game: Game, id: string): void {
+  const h = housesOf(game.world)[id];
+  if (!h) return;
+  if (!h.place) {
+    if (!livable(game, h)) return;
+    const place = placeOfHouse(game, h);
+    game.emit('place.add', { place });
+    patchHouse(game, id, { place: place.id });
+    if (game.char(h.own).isPlayer) {
+      game.narrate(say(game, 'building.livable', {}, { who: h.own }), 'good');
+      game.remember(h.own, [], 'Built a house of my own.', { kind: 'life', salience: 9 });
+    }
+    return;
+  }
+  const old = game.world.places[h.place];
+  if (!old || (h.todo.length && !livable(game, h))) return;
+  const { rooms, tags, name } = placeOfHouse(game, h);
+  if (JSON.stringify([old.rooms, old.tags, old.name]) !== JSON.stringify([rooms, tags, name]))
+    game.emit('place.update', { id: h.place, patch: { rooms: rooms!, tags, name } });
+}
+
+const CREW = 3;
+const FROM = 8;
+const TO = 17;
+/** Whether hired people are at work now: weekdays and Saturdays, and not in a storm. */
+export const crewWorks = (game: Game): boolean => {
+  const t = game.world.time;
+  const hour = Math.floor((t % 1440) / 60);
+  return hour >= FROM && hour < TO && Math.floor(t / 1440) % 7 !== 6 && !isStormy(game.world);
+};
+/** Days a crew needs for what is left. */
+export const crewDays = (hours: number): number => Math.max(1, Math.ceil(hours / (CREW * (TO - FROM) * 1.2)));
+
+function payCrew(game: Game, h: House, leaves: boolean): void {
+  const bill = Math.min(h.crew?.bill ?? 0, Math.max(0, game.stat(h.own, MONEY)));
+  if (bill > 0) pay(game, h.own, -bill, { with: tradeIn(game.world)?.crew ?? 'Builders', category: 'housing', note: 'Work on the house' });
+  patchHouse(game, h.id, leaves ? {} : { crew: { ...h.crew!, bill: 0 } }, leaves ? ['crew'] : []);
+}
+
+/** Once an hour: lorries arrive, and hired people get on with it. */
+export function runSites(game: Game): void {
+  const t = game.world.time;
+  for (const { id } of Object.values(housesOf(game.world))) {
+    let h = housesOf(game.world)[id]!;
+    const mine = game.world.characters[h.own]?.isPlayer;
+    const come = h.coming?.filter((c) => c.at <= t) ?? [];
+    if (come.length) {
+      const stock = { ...h.stock };
+      for (const c of come) for (const [item, n] of Object.entries(c.items)) stock[item] = (stock[item] ?? 0) + n;
+      const rest = h.coming!.filter((c) => c.at > t);
+      patchHouse(game, id, { stock, ...(rest.length ? { coming: rest } : {}) }, rest.length ? [] : ['coming']);
+      if (mine) game.narrate(say(game, 'building.delivered', {}, { who: h.own }), 'info');
+      h = housesOf(game.world)[id]!;
+    }
+    if (!h.crew) continue;
+    if (crewWorks(game)) {
+      const purse = game.stat(h.own, MONEY) - h.crew.bill;
+      const work = workOn(game, h, CREW, 92, { afford: (cost) => cost <= purse });
+      bookWork(game, h, work);
+      h = housesOf(game.world)[id]!;
+      if (!h.todo.length) {
+        payCrew(game, h, true);
+        if (mine) game.narrate(say(game, 'building.crew.done', {}, { who: h.own }), 'good');
+        continue;
+      }
+      if (work.short.length) {
+        payCrew(game, h, true);
+        if (mine) game.narrate(say(game, 'building.crew.unpaid', {}, { who: h.own }), 'bad');
+        continue;
+      }
+    }
+    if ((t % 1440) / 60 >= TO && (h.crew?.bill ?? 0) > 0) payCrew(game, h, false);
+  }
+}
+
+/** When an order placed now arrives. */
+export const arrivesAt = (t: number): number => (Math.floor(t / 1440) + 1) * 1440 + FROM * 60;
+export const arrivalSays = (t: number): string => `It comes ${fmtDateTime(arrivesAt(t))}.`;

@@ -4,6 +4,7 @@ import {
   applyPlayerCustomizations,
   type BackgroundDef,
   MONEY,
+  OWN_HOUSE,
   NEEDS,
   pickTraits,
   routineSpot,
@@ -110,6 +111,8 @@ export const flatmateOf = (game: Game) => {
   const c = id ? game.world.characters[id] : undefined;
   return c && c.homeId === game.player.homeId ? c : null;
 };
+/** In a house of their own there is nobody to pay, unless something is still owed. */
+const noRent = (game: Game): boolean => !!game.world.places[game.player.homeId ?? '']?.tags.includes(OWN_HOUSE) && !rentOf(game).debt;
 const nextRent = (now: number) => {
   const first = 7 * 1440 + hm(9);
   return first + Math.max(0, Math.floor((now - first) / (7 * 1440)) + 1) * 7 * 1440;
@@ -431,7 +434,7 @@ export const city: ModDefinition = {
       api.registry<PaymentSource>('payment-schedules').add({
         id: 'city.rent',
         schedule(game) {
-          return game.world.flags.rent
+          return game.world.flags.rent && !noRent(game)
             ? { label: 'Rent', due: nextRent(game.world.time), every: 7, amount: weeklyRent(game), owed: rentOf(game).debt }
             : null;
         },
@@ -488,7 +491,7 @@ export const city: ModDefinition = {
       order: 30,
       render(game) {
         const rent = game.world.flags.rent as unknown as RentState | undefined;
-        if (!rent) return null;
+        if (!rent || noRent(game)) return null;
         const nextMonday = nextRent(game.world.time);
         const due = weeklyRent(game);
         const what = rent.hostel ? 'Hostel bed: ' : '';
@@ -512,7 +515,7 @@ export const city: ModDefinition = {
       order: 20,
       render(game) {
         const rent = game.world.flags.rent as unknown as RentState | undefined;
-        if (!rent) return null;
+        if (!rent || noRent(game)) return null;
         const nextMonday = nextRent(game.world.time);
         const left = nextMonday - game.world.time;
         if (rent.debt <= 0 && left > 3 * 1440) return null;
@@ -533,7 +536,7 @@ export const city: ModDefinition = {
       offset: hm(9),
       run(game) {
         const t = game.world.time;
-        if (weekdayOf(t) !== 0 || dayOf(t) === 0) return;
+        if (weekdayOf(t) !== 0 || dayOf(t) === 0 || noRent(game)) return;
         const rent = rentOf(game);
         const p = game.player;
         const due = weeklyRent(game) + rent.debt;

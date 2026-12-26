@@ -27,12 +27,17 @@ export interface Mains {
 const NONE: Mains = { cuts: {}, own: {} };
 export const mainsOf = (world: World): Mains => (world.flags.mains as unknown as Mains | undefined) ?? NONE;
 
+/** A house nobody has laid wires in yet. */
+const UNWIRED: PowerCut = { since: 0, why: 'there are no wires in the house yet' };
+
 /** The cut a district is in, or null. */
 export const cutIn = (world: World, district: Id | undefined): PowerCut | null => (district && mainsOf(world).cuts[district]) || null;
 /** The same for a place, unless it has power of its own. */
 export function powerCutAt(world: World, place: Id): PowerCut | null {
   if ((mainsOf(world).own[place] ?? -1) > world.time) return null;
-  return cutIn(world, world.places[place]?.district);
+  const p = world.places[place];
+  const cut = cutIn(world, p?.district);
+  return !cut && p?.tags.includes('no-wiring') ? UNWIRED : cut;
 }
 /** Whether what runs on electricity there runs. */
 export const hasPower = (world: World, place: Id): boolean => {

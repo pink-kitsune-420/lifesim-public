@@ -20,6 +20,7 @@
   import Dialog from './Dialog.svelte';
   import Dock from './Dock.svelte';
   import GameLauncherPop from './GameLauncherPop.svelte';
+  import HouseBoard from './HouseBoard.svelte';
   import LayoutPop from './LayoutPop.svelte';
   import LifeEnded from './LifeEnded.svelte';
   import NeedPop from './NeedPop.svelte';
@@ -259,6 +260,8 @@
     <KeysPop />
   {:else if ui.pop?.kind === 'stats'}
     <Pop title="Needs & Vitals"><Stats showStates showVitals /></Pop>
+  {:else if ui.pop?.kind === 'house'}
+    <HouseBoard />
   {:else if ui.pop?.kind === 'layout'}
     <LayoutPop />
   {/if}

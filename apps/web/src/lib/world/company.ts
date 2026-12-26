@@ -1,5 +1,6 @@
 import { AFLOAT, isSwimming, isUnder } from './in-water';
 import { spread } from './crowding';
+import { crewHere } from './house-crew';
 import { worldMultiplayer } from './multiplayer-client';
 import { droneKind, droneOf, spaceOf, worldPositionOf } from '@lifesim/bundled';
 import { session } from '../session.svelte';
@@ -193,9 +194,10 @@ function apart(ctrl: WorldController, others: WorldActorState[]): WorldActorStat
   return others;
 }
 
-/** Other players and the host's companions in the same room or on the same street. */
+/** Other players and the host's companions in the same room or on the same street, and whoever is at work on a house there. */
 export function companyHere(ctrl: WorldController): WorldActorState[] {
-  if (!worldMultiplayer.connected) return [];
+  const crew = crewHere(session.game, ctrl);
+  if (!worldMultiplayer.connected) return crew;
   const here = sharedRoomId(ctrl);
   const roomId = ctrl.getZone().room.id;
   const actor = (
@@ -260,6 +262,7 @@ export function companyHere(ctrl: WorldController): WorldActorState[] {
     return (pos.ride && seatedOn(who, id, aboard && { of: '', ...aboard })) || (pos.ride ? [] : who);
   });
   return apart(ctrl, [
+    ...crew,
     ...still,
     ...worldMultiplayer.companions.filter((c) => c.roomId === here).map((c) => actor('companion', c, { locomotion: 'walk', wearMode: 'clothed' })),
     ...[...worldMultiplayer.peers.values()]

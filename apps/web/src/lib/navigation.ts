@@ -59,6 +59,7 @@ const CATEGORY_LAUNCHER_IDS: Record<string, readonly string[]> = {
   Games: ['core.games'],
   Fitness: ['core.train'],
   Health: ['core.health'],
+  Building: ['building.board'],
 };
 
 /** Contextual launcher(s) to surface at the top of a drilled-in category branch in ActPop. */
@@ -104,6 +105,7 @@ const LAUNCHER_ICONS: Record<string, string> = {
   'core.storage': '📦',
   'core.furnish': '🛋️',
   'core.room-art': '🎨',
+  'building.board': '📐',
 };
 
 const TOOL_SUBTITLES: Record<string, string> = {

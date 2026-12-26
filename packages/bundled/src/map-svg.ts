@@ -6,6 +6,7 @@ import { owns } from '@lifesim/engine';
 import type { Place, World } from '@lifesim/engine';
 import { WILD_PLACE, type FloorplanLayout, type FloorplanRoom, type StairSide } from '@lifesim/mod-core-life';
 import type { PlacedFurnitureView } from '@lifesim/mod-home';
+import { CELL, type House } from '@lifesim/mod-building';
 import { METRES_PER_UNIT } from './land';
 import type { PowerMap } from './power-lines';
 import type { WaterMap } from './water-lines';
@@ -883,6 +884,20 @@ export function drawWater(chunk: Pick<WorldMapChunk, 'cx' | 'cy'>, map: WaterMap
     })
     .join(''); // prettier-ignore
 }
+/** Houses people have built for themselves, and the ones they are still at. */
+export function drawHouses(chunk: Pick<WorldMapChunk, 'cx' | 'cy'>, houses: readonly House[]): string {
+  const S = WORLD_CHUNK_SIZE;
+  return houses
+    .map((h) => ({ h, x: h.at.x / METRES_PER_UNIT - chunk.cx * S, y: h.at.z / METRES_PER_UNIT - chunk.cy * S }))
+    .filter((p) => p.x > -20 && p.x < S + 20 && p.y > -20 && p.y < S + 20)
+    .map(({ h, x, y }) => {
+      const [w, d] = [(h.plan.w * CELL) / METRES_PER_UNIT, (h.plan.d * CELL) / METRES_PER_UNIT];
+      const at = `x="${(x - w / 2).toFixed(1)}" y="${(y - d / 2).toFixed(1)}" width="${w.toFixed(1)}" height="${d.toFixed(1)}"`;
+      if (!h.place) return `<rect ${at} fill="none" stroke="#e8c65a" stroke-width="1.6" stroke-dasharray="5 3"/>`;
+      return `<rect ${at} rx="1.5" fill="#b8684f" stroke="#f3e6cf" stroke-width="1.6"/><path d="M ${(x - w / 2).toFixed(1)} ${y.toFixed(1)} h ${w.toFixed(1)}" stroke="#f3e6cf" stroke-width="1.2"/>`;
+    })
+    .join(''); // prettier-ignore
+}
 /** The high lines that cross a tile, and the substations on it. A mast by one is where the telephone gets its signal. */
 export function drawPower(chunk: Pick<WorldMapChunk, 'cx' | 'cy'>, map: PowerMap): string {
   const S = WORLD_CHUNK_SIZE;
@@ -902,7 +917,10 @@ export function drawPower(chunk: Pick<WorldMapChunk, 'cx' | 'cy'>, map: PowerMap
   return `<g class="power"><path d="${wires.join(' ')}" fill="none" stroke="#c9b26a" stroke-opacity="0.75" stroke-width="1.6" stroke-dasharray="9 4"/><g fill="#c9b26a">${feet.join('')}</g>${yards.join('')}</g>`;
 }
 
-export function renderWorldChunkSvg(chunk: WorldMapChunk, opts: { structureOnly?: boolean; power?: PowerMap; water?: WaterMap } = {}): string {
+export function renderWorldChunkSvg(
+  chunk: WorldMapChunk,
+  opts: { structureOnly?: boolean; power?: PowerMap; water?: WaterMap; houses?: readonly House[] } = {},
+): string {
   const S = WORLD_CHUNK_SIZE;
   const structureOnly = !!opts.structureOnly;
   const uid = `ch_${chunk.cx}_${chunk.cy}`.replace(/-/g, 'm');
@@ -1124,5 +1142,5 @@ export function renderWorldChunkSvg(chunk: WorldMapChunk, opts: { structureOnly?
     .join('');
   const plotsSvg = chunk.plots.map((pl) => drawPlotFootprint(pl.x, pl.y, pl.w, pl.h, pl.kind)).join('');
 
-  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${S} ${S}">${defs}${bg}${cityBlocks}${landmarksSvg}${roadsSvg}${infillSvg}${plotsSvg}${opts.power ? drawPower(chunk, opts.power) : ''}${opts.water ? drawWater(chunk, opts.water) : ''}</svg>`;
+  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${S} ${S}">${defs}${bg}${cityBlocks}${landmarksSvg}${roadsSvg}${infillSvg}${plotsSvg}${opts.power ? drawPower(chunk, opts.power) : ''}${opts.water ? drawWater(chunk, opts.water) : ''}${opts.houses?.length ? drawHouses(chunk, opts.houses) : ''}</svg>`;
 }

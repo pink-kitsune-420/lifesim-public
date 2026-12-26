@@ -28,6 +28,7 @@ describe('bundled mods', () => {
       'aspirations',
       'augments',
       'bank',
+      'building',
       'city',
       'combat',
       'core-life',

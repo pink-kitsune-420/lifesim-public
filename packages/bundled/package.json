@@ -17,6 +17,7 @@
     "@lifesim/mod-aspirations": "*",
     "@lifesim/mod-augments": "*",
     "@lifesim/mod-bank": "*",
+    "@lifesim/mod-building": "*",
     "@lifesim/mod-city": "*",
     "@lifesim/mod-combat": "*",
     "@lifesim/mod-core-life": "*",

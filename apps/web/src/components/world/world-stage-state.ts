@@ -1,4 +1,5 @@
 import { hasTool } from '../../lib/world/hand-tools';
+import { isCrew } from '../../lib/world/house-crew';
 import { isSwimming } from '../../lib/world/in-water';
 import {
   BUILTIN_POSES,
@@ -14,6 +15,7 @@ import {
   isLost,
   weatherOver,
   asWorn,
+  dressStranger,
 } from '@lifesim/bundled';
 import { ADULT_AGE, minuteOfDay, type Game } from '@lifesim/engine';
 import { resolveEffectiveCadencePolicy, type CadenceOverride, type MotionCadencePolicy } from '../../lib/presentation/motion-cadence';
@@ -190,6 +192,7 @@ const HANDLING = new Set([
   'chopping',
   'sawing',
   'chainsawing',
+  'hammering',
   'climbing',
   'perched',
   'fishing',
@@ -305,7 +308,7 @@ export function resolveActorPaletteForWorld(
     hairColor: sw.hair,
     hairStyle: sw.hairStyle,
   });
-  return {
+  const made = {
     ...pal,
     actorId: actor.id,
     displayName: actor.name,
@@ -314,6 +317,8 @@ export function resolveActorPaletteForWorld(
     top: sw.top,
     bottom: sw.bottom,
   };
+  if (game && isCrew(actor.id)) dressStranger(game, made, actor.id);
+  return made;
 }
 
 /** Cache key identifying when a rendered 3D/2D actor rig must be rebuilt. */

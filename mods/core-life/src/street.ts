@@ -20,6 +20,8 @@ export interface StreetLeg {
 
 /** Tag for places out in the country, such as caves: entered from where they lie, and never given a plot in town. */
 export const WILD_PLACE = 'wild-place';
+/** The tag of a home somebody owns outright: nobody asks rent for it. */
+export const OWN_HOUSE = 'own-house';
 
 export interface WorldPosition {
   place: Id;
