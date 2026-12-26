@@ -2,6 +2,7 @@ import {
   cutIn,
   diveOf,
   gasLeakIn,
+  indoorClimate,
   isGasShutOff,
   isStopcockOff,
   lateralBackedAt,
@@ -709,6 +710,56 @@ function nearby(game: Game, ctrl: WorldController, everything: boolean): Interac
       target: 'water.clear-lateral',
       beside: [lateralToken(placeId)],
     });
+  }
+  if (!outdoors) {
+    const placeId = game.player.location;
+    const st = indoorClimate(game.world, placeId);
+    const hearth = zone.plan?.props.find((p) => p.stationId === 'climate:hearth');
+    if (hearth && offBed(hearth, me) <= reach(2.4)) {
+      if (st.sootHigh) {
+        out.push({
+          id: 'climate:sweep',
+          kind: 'well',
+          label: `Chimney flue (${st.soot}% soot)`,
+          detail: st.sootBlocked ? 'Blocked — sweep before lighting' : 'Heavy soot buildup',
+          verb: 'Sweep chimney',
+          x: hearth.x,
+          z: hearth.z,
+          blocked: null,
+          target: 'climate.sweep-chimney',
+          beside: [],
+        });
+      } else {
+        const fuel = ['firewood', 'coal', 'sticks'].some((id) => (game.player.inventory[id] ?? 0) > 0);
+        out.push({
+          id: 'climate:hearth',
+          kind: 'well',
+          label: hearth.kind.startsWith('woodstove') ? 'Woodstove' : hearth.kind.startsWith('brazier') ? 'Brazier' : 'Fireplace',
+          detail: st.fireLit ? `Burning (${st.fireFuel ?? 'firewood'}, ${st.fireMinutesLeft} min left)` : `${st.tempC} °C indoors`,
+          verb: st.fireLit ? 'Stoke fire' : 'Light fire',
+          x: hearth.x,
+          z: hearth.z,
+          blocked: fuel ? null : 'You need firewood, coal, or sticks.',
+          target: 'climate.light-fire',
+          beside: [],
+        });
+      }
+    }
+    const tstat = zone.plan?.props.find((p) => p.stationId === 'climate:thermostat');
+    if (tstat && offBed(tstat, me) <= reach(2.3)) {
+      out.push({
+        id: 'climate:thermostat',
+        kind: 'well',
+        label: tstat.kind === 'env-climate' ? 'Climate control' : 'Thermostat',
+        detail: `${st.tempC} °C · target ${st.mode === 'off' ? 'off' : `${st.targetC} °C ${st.mode}`}${st.issue ? ` · ${st.issue}` : ''}`,
+        verb: 'Adjust',
+        x: tstat.x,
+        z: tstat.z,
+        blocked: null,
+        target: 'climate.thermostat',
+        beside: [],
+      });
+    }
   }
 
   if (outdoors) {

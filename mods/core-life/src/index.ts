@@ -26,6 +26,7 @@ import { registerWater, swimMode } from './water';
 import { registerWet } from './wet';
 import { registerSeasons } from './seasons';
 import { registerWarmth } from './warmth';
+import { registerClimate } from './climate';
 import { registerLiquids } from './liquids';
 import { registerSlippery } from './slippery';
 import { registerAges } from './ages';
@@ -46,6 +47,7 @@ export * from './wet';
 export * from './seasons';
 export * from './plant-look';
 export * from './warmth';
+export * from './climate';
 export * from './liquids';
 export * from './slippery';
 export * from './ages';
@@ -863,6 +865,7 @@ export const coreLife: ModDefinition = {
     registerMains(api);
     registerGas(api);
     registerTaps(api);
+    registerClimate(api);
     registerCharge(api);
 
     // ---- Physical carry, pockets, and modular storage events ----

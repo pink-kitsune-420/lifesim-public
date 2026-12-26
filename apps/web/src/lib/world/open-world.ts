@@ -4,6 +4,7 @@ import { GAS_SIZES, isGasProp } from './gas-props';
 import { asGassed, gasLook, gasStands, streetGas, type GasValveSpot } from './gas-scene';
 import { isPowerProp, POWER_SIZES, serviceDropParts } from './power-props';
 import type { PoleSpec, WireSpanSpec } from './line-climb';
+import { buildingClimateParts } from './climate-props';
 import { buildingDrainageParts, isWaterProp, WATER_SIZES } from './water-props';
 import { getInteriorDetail, type InteriorDetail } from '../display';
 import type { ActivityStation } from './activity-stations';
@@ -201,6 +202,8 @@ export interface OutdoorChunk {
   houseStations?: ActivityStation[];
   /** Closed rooms inside walked-in modular houses for live room detection. */
   houseRooms?: HouseRoomZone[];
+  /** Chimney pot world positions for gentle rising smoke puffs. */
+  chimneys?: { x: number; y: number; z: number; placeId?: string }[];
   /** Climbable street utility & telegraph poles. */
   poles?: PoleSpec[];
   /** Overhead wire spans connecting street poles (power, insulated cable/fibre, telegraph). */
@@ -881,6 +884,7 @@ export function buildOutdoorChunk(
   const ground: PropPart[] = [];
   const objects: OutdoorObject[] = [];
   const doors: OutdoorDoor[] = [];
+  const chimneys: { x: number; y: number; z: number; placeId?: string }[] = [];
   /** Paving that lies over the roads running into it. */
   const setts: PropPart[] = [];
   const allWater = chunk.kind === 'water';
@@ -1410,6 +1414,23 @@ export function buildOutdoorChunk(
             : buildFacade(w, d, style, seed, !!named);
     if (!later && !outpost && !alien && !old && !deck && !chunk.works) {
       built.push(...buildingDrainageParts(w, d, style.floors * 3.1, !!pipes?.net?.sewage));
+      const hasChimney = named ? kind === 'home' || ruined : style.floors <= 2 || !!ruined;
+      const hasAc = !ruined && !old && !!named && kind !== 'park' && kind !== 'quay';
+      const climate = buildingClimateParts(w, d, style.floors * 3.1, hasChimney, hasAc);
+      built.push(...climate.parts);
+      if (climate.chimneyTop) {
+        const flip = front === 'north' ? -1 : 1;
+        chimneys.push({
+          x: x + climate.chimneyTop.x * flip,
+          y: climate.chimneyTop.y,
+          z: z + climate.chimneyTop.z * flip,
+          ...(named?.placeId ? { placeId: named.placeId } : {}),
+        });
+      }
+    }
+    if (old && !deck && named && kind === 'home') {
+      const top = Math.max(4.5, ...built.map((p) => p.y + p.h));
+      chimneys.push({ x: x - w * 0.2, y: top, z, placeId: named.placeId });
     }
     standBuilding(id, x, z, w, d, built, front, named);
   };
@@ -1812,7 +1833,10 @@ export function buildOutdoorChunk(
     // The two walks across a park.
     return l.kind === 'park' ? [{ x, z, w: 5.4, d }, { x, z: z - d * 0.05, w, d: 5.4 }] : []; // prettier-ignore
   });
-  if (patch) for (const o of kept) o.y = patch.at(o.x, o.z);
+  if (patch) {
+    for (const o of kept) o.y = patch.at(o.x, o.z);
+    for (const ch of chimneys) ch.y += patch.at(ch.x, ch.z);
+  }
   kept.push(...strung);
   if (!deck && !later && !alien) for (const p of ground) if (growing(p.c)) p.turf = true;
   // What a wild flower is depends on where it stands.
@@ -1893,6 +1917,7 @@ export function buildOutdoorChunk(
     },
     wild: alien ? (chunk.land?.wild ?? ['flitter', 'skitter', 'drift']) : [old ? 'sparrow' : chunk.curated ? 'pigeon' : 'crow', 'squirrel'],
     land: patch && { patch, ground },
+    ...(chimneys.length ? { chimneys } : {}),
     ...(streetNet?.poles.length ? { poles: streetNet.poles } : {}),
     ...(streetNet?.wireSpans.length ? { wireSpans: streetNet.wireSpans } : {}),
     ...(gassed?.valves.length ? { gasValves: gassed.valves } : {}),

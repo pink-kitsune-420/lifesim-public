@@ -568,6 +568,12 @@ itself. `breakPipe(game, 'main:mill-end', 'worn')` bursts a main; `trunk:` and `
 defaults in worlds without a gas net). Trigger or resolve state with `breakGasMain`, `startGasLeak`, `shutOffGas`, `mendGasLines`, and
 `igniteGasLeak` (respects `gas.fireRisk`). Gas works tiles append after power and water in `sitesOf(world)` so existing coordinates never shift.
 
+**Climate & HVAC** lives in `@lifesim/mod-core-life` (`world.climate` event, `climateOf`, `climateToken`, `buildingClimateSpec`,
+`indoorClimate`, `indoorTemp`, `setThermostat`, `lightFire`, `bankFire`, `sweepChimney`, `toggleSpaceHeater`, `toggleWindowAc`,
+`chimneySmokeActive`, `acCondenserRunning`, plus the `coal` and `chimney-brush` items and `overheated` condition). Modular houses also support
+the `chimney.flue` fitting in `@lifesim/mod-building`. Indoors, `airTemp` in `seasons.ts` delegates directly to `indoorTemp(world, placeId)`
+(holding 20 °C automatically in modern buildings with working gas and power).
+
 **Houses people build** are in `@lifesim/mod-building`. What they are made of is the registry `building-parts`:
 
 ```ts

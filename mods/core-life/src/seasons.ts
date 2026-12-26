@@ -2,6 +2,7 @@
 // Ground of its own (another planet, a station) keeps no seasons.
 
 import { MINUTES_PER_DAY, minuteOfDay, type Game, type Id, type ModApi, type World } from '@lifesim/engine';
+import { indoorTemp } from './climate';
 import { groundAt, weatherOver } from './grounds';
 import { currentRoomOf } from './rooms';
 import { worldPositionOf } from './street';
@@ -53,7 +54,11 @@ export function outInTheOpen(game: Game, who: Id): boolean {
 }
 
 /** Degrees where somebody is. */
-export const airTemp = (game: Game, who: Id): number => (outInTheOpen(game, who) ? outdoorTemp(game.world) : INDOORS);
+export const airTemp = (game: Game, who: Id): number => {
+  if (outInTheOpen(game, who)) return outdoorTemp(game.world);
+  const loc = game.world.characters[who]?.location;
+  return loc ? indoorTemp(game.world, loc) : INDOORS;
+};
 
 export function registerSeasons(api: ModApi): void {
   api.worldOption({

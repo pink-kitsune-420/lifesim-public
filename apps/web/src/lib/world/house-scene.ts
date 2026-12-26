@@ -140,6 +140,7 @@ export function houseObjects(
   houseDoors: { key: string; x: number; z: number }[];
   houseStations: ActivityStation[];
   houseRooms: HouseRoomZone[];
+  chimneys: { x: number; y: number; z: number; placeId?: string }[];
 } {
   const anyDoorOpen = !!openDoors && [...openDoors].some((k) => k.startsWith(`${h.id}:`));
   const isLivable = !!h.place || homely(h.frame);
@@ -235,7 +236,13 @@ export function houseObjects(
     const parts = turnParts(cargoVehicleParts(dKind, { planks: 4, bricks: 2 }, book.tags), 3);
     beside('delivery', b.maxX + 4.8, b.maxZ + 4.8, 4.6, 2.2, parts, true);
   }
-  return { things, solids, ladders, houseDoors: geom.houseDoors, houseStations: furnished.stations, houseRooms: furnished.rooms };
+  const chimneys: { x: number; y: number; z: number; placeId?: string }[] = [];
+  if (h.fittings?.chimney?.done) {
+    const chX = h.at.x + frameBounds(h.frame).x0 * HOUSE_UNIT - 0.42;
+    const topY = y + tall(rawParts) - 0.05;
+    chimneys.push({ x: chX, y: topY, z: b.cz, ...(h.place ? { placeId: h.place } : {}) });
+  }
+  return { things, solids, ladders, houseDoors: geom.houseDoors, houseStations: furnished.stations, houseRooms: furnished.rooms, chimneys };
 }
 const EARTH = '#a58a62';
 /** A tile with the houses that stand on it: what grew there is gone, and the ground round a site is trodden bare. */
@@ -258,6 +265,7 @@ export function withHouses(
   const houseDoors: { key: string; x: number; z: number }[] = [];
   const houseStations: ActivityStation[] = [];
   const houseRooms: HouseRoomZone[] = [];
+  const chimneys = [...(c.chimneys ?? [])];
   const doors = [...c.doors];
   const cleared = (x: number, z: number, more: number) =>
     here.some((h) => {
@@ -284,6 +292,7 @@ export function withHouses(
     houseDoors.push(...made.houseDoors);
     houseStations.push(...made.houseStations);
     houseRooms.push(...made.houseRooms);
+    chimneys.push(...made.chimneys);
     for (const o of made.things)
       if (o.solid) solids.push({ minX: o.x - o.w / 2, maxX: o.x + o.w / 2, minZ: o.z - o.d / 2, maxZ: o.z + o.d / 2, baseM: o.y, heightM: o.h });
     const door = exteriorDoor(h.frame) ?? exteriorDoor(h.draft);
@@ -307,6 +316,7 @@ export function withHouses(
     houseDoors,
     houseStations,
     houseRooms,
+    ...(chimneys.length ? { chimneys } : {}),
     puddles: c.puddles.filter((p) => !cleared(p.x, p.z, 0)),
   };
 }

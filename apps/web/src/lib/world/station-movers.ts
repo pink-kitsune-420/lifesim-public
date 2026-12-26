@@ -1,4 +1,4 @@
-import { gridsOf, outputOf, powerOf, windOver, type StationDef } from '@lifesim/bundled';
+import { chimneySmokeActive, gridsOf, outputOf, powerOf, windOver, type StationDef } from '@lifesim/bundled';
 import type { World } from '@lifesim/engine';
 import type { OpenWorld } from './open-world';
 import { TURBINE, turbineBlades } from './power-props';
@@ -67,6 +67,42 @@ export function stationMovers(world: World, open: OpenWorld, x: number, z: numbe
           h: size,
           parts: [puff(size, from.c)],
           roll: { turn: 0, up: 0, still: [puff(1, from.c)], size },
+        });
+      }
+    }
+  }
+  return out;
+}
+
+const CHIMNEY_SEEN = 95;
+const CHIMNEY_PUFFS = 4;
+const CHIMNEY_LASTS = 14;
+/** Gentle drifting woodsmoke rising from active residential and modular-house chimneys, bending with the wind. */
+export function chimneyMovers(world: World, open: OpenWorld, x: number, z: number, seconds: number): StreetMover[] {
+  const out: StreetMover[] = [];
+  const wind = Math.min(1.2, windOver(world));
+  for (const c of open.near(x, z, CHIMNEY_SEEN)) {
+    for (const ch of c.chimneys ?? []) {
+      if (Math.hypot(ch.x - x, ch.z - z) > CHIMNEY_SEEN) continue;
+      if (!chimneySmokeActive(world, ch.placeId)) continue;
+      const phase = Math.abs(ch.x * 0.13 + ch.z * 0.07) % 1;
+      for (let i = 0; i < CHIMNEY_PUFFS; i++) {
+        const k = (seconds / CHIMNEY_LASTS + i / CHIMNEY_PUFFS + phase) % 1;
+        const size = (0.34 + k * 1.15) * Math.min(1, k * 6 + 0.35) * Math.min(1, (1 - k) / 0.28);
+        if (size < 0.12) continue;
+        const drift = k ** 1.45 * (1.4 + 4.8 * wind);
+        out.push({
+          id: `chsmoke:${Math.round(ch.x * 10)}:${Math.round(ch.z * 10)}:${i}`,
+          model: 'puff:smoke',
+          x: ch.x + drift,
+          y: ch.y + k * (5.2 - 1.4 * wind),
+          z: ch.z + Math.sin(i * 1.9 + phase * 6) * k * 0.55,
+          yawRad: 0,
+          w: size,
+          d: size,
+          h: size,
+          parts: [puff(size, '#cfd4d8')],
+          roll: { turn: 0, up: 0, still: [puff(1, '#cfd4d8')], size },
         });
       }
     }

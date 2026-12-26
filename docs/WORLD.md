@@ -168,6 +168,21 @@ there when it starts gets wet. In Text, and in the visual novel, climb down from
 
 **Settings → World** has **Trouble with the water** (never by itself, now and then, often) and **Carry water where there are no pipes**.
 
+## Chimneys, heating and air conditioning
+
+Every building keeps an indoor temperature shaped by the season, insulation and its era's heating and cooling. Modern cities run gas-central or
+electric HVAC (holding 20 °C automatically when power and gas are on), with pitched-roof brick chimneys, twin terracotta pots, side-mounted
+exterior **AC condensers**, indoor **radiators**, overhead **air ducts**, wall **thermostats**, plug-in **space heaters** and **window AC**
+units. Industrial worlds rely on coal boilers and radiators, **Aldermere** warms rooms with open hearths, **Wrenfield** uses cast-iron
+**woodstoves** with insulated metal stovepipe flues (`chimney.flue`), and **Farlight** ships and stations regulate climate with wall-mounted
+environmental control panels.
+
+Walk up to a hearth, woodstove or brazier to **light or stoke** it with **firewood**, **coal** or **sticks** — smoke drifts off the roof
+chimney outside, bending with the wind, and soot builds up over time. At heavy buildup (75%+) you'll get a warning, and at 95% the flue
+blocks until you **sweep the chimney** (quicker with a **chimney brush**). Overheated rooms (30 °C and up) leave you **Overheated** until
+you switch on cooling, open the thermostat to **Cool**, or step into the shade. Everything shows under **Actions → Climate** and as a
+**Climate** note whenever something is burning, running or out of order.
+
 ## Building a house
 
 Anywhere on open land out of town can be built on, wherever there is room. Three things are needed: a drawing, a piece of land and what it is made of.

@@ -823,14 +823,27 @@ export function frameParts(frame: Frame, draft: Frame, l: HouseLook): PropPart[]
     );
   }
   if (l.fittings?.chimney?.done) {
-    const look = l.part(l.fittings.chimney.part)?.look ?? { style: 'brick', c: '#a45c46', trim: '#7f4634' };
+    const partId = l.fittings.chimney.part;
+    const isFlue = partId === 'chimney.flue';
+    const look = l.part(partId)?.look ?? { style: 'brick', c: '#a45c46', trim: '#7f4634' };
     const x = sx(b.x0);
-    const high = maxRoofTop + 0.7;
-    out.push(
-      box(x - 0.45, 0, 0, 0.78, base + 1.4, 1.4, look.c),
-      box(x - 0.42, base + 1.4, 0, 0.64, Math.max(0.5, high - base - 1.4), 0.76, shade(look.c, 0.04)),
-      box(x - 0.42, high, 0, 0.82, 0.16, 0.94, look.trim ?? shade(look.c, -0.2)),
-    );
+    const high = maxRoofTop + (isFlue ? 0.9 : 0.75);
+    if (isFlue) {
+      out.push(
+        cyl(x - 0.36, Math.max(0.2, base + 0.5), 0, 0.2, Math.max(1.2, high - Math.max(0.2, base + 0.5)), '#3b4248'),
+        cyl(x - 0.36, maxRoofTop - 0.05, 0, 0.36, 0.14, '#50575e', 0.65),
+        cyl(x - 0.36, high, 0, 0.34, 0.09, '#2e3338', 0.45),
+      );
+    } else {
+      out.push(
+        box(x - 0.45, 0, 0, 0.78, base + 1.4, 1.4, look.c),
+        box(x - 0.42, base + 1.4, 0, 0.64, Math.max(0.5, high - base - 1.4), 0.76, shade(look.c, 0.04)),
+        box(x - 0.42, high, 0, 0.86, 0.16, 0.98, look.trim ?? shade(look.c, -0.2)),
+        // Twin terracotta chimney pots atop the masonry cap.
+        cyl(x - 0.42, high + 0.16, -0.22, 0.2, 0.34, '#b8684f', 0.82),
+        cyl(x - 0.42, high + 0.16, 0.22, 0.2, 0.34, '#b8684f', 0.82),
+      );
+    }
   }
   return out;
 }

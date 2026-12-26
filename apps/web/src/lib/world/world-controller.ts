@@ -1,6 +1,16 @@
-import { backedAt, blockedLateralsIn, blockedSewer, cutIn, hotWaterAt, parseLateralTag, sewerDistrict, sewerStreetOf } from '@lifesim/bundled';
+import {
+  backedAt,
+  blockedLateralsIn,
+  blockedSewer,
+  cutIn,
+  hotWaterAt,
+  indoorClimate,
+  parseLateralTag,
+  sewerDistrict,
+  sewerStreetOf,
+} from '@lifesim/bundled';
 import { LineClimb, type PoleSpec, type WireSpanSpec } from './line-climb';
-import { stationMovers } from './station-movers';
+import { chimneyMovers, stationMovers } from './station-movers';
 import { waterMovers } from './water-scene';
 import { reducedMotionNow } from '../display';
 import type { Duel } from './duel';
@@ -1825,7 +1835,9 @@ export class WorldController {
     const seconds = typeof document !== 'undefined' && reducedMotionNow() ? 0 : performance.now() / 1000;
     return [
       ...streetMovers(this.game, this.outside.open, this.player.x, this.player.z),
-      ...[stationMovers, waterMovers].flatMap((moving) => moving(this.game.world, this.outside.open, this.player.x, this.player.z, seconds)),
+      ...[stationMovers, chimneyMovers, waterMovers].flatMap((moving) =>
+        moving(this.game.world, this.outside.open, this.player.x, this.player.z, seconds),
+      ),
       // The one we are on ourselves is drawn with us.
       ...this.othersRides
         .filter((r) => r.id !== riding)
@@ -2943,6 +2955,7 @@ export class WorldController {
       kitId !== 'medieval' && !place.tags.includes('no-pipes') && (room.kind === 'kitchen' || room.kind === 'bathroom' || room.kind === 'laundry');
     const isBacked = pipedRoom && !!backedAt(this.game.world, place.id);
     const isCold = pipedRoom && !hotWaterAt(this.game.world, place.id).hot;
+    const climate = room.kind !== 'sewer' && room.kind !== 'cave' ? indoorClimate(this.game.world, place.id) : null;
     const owned = [
       ...roomFurniture(this.game, place.id).filter((f) => f.roomId === room.id),
       ...(stuck ? [{ id: BLOCKAGE, slot: BLOCKAGE, name: 'a blockage', roomId: room.id }] : []),
@@ -2954,6 +2967,11 @@ export class WorldController {
       })),
       ...(isBacked ? [{ id: 'drain-backup', slot: 'drain-backup', name: 'backed-up drain', roomId: room.id }] : []),
       ...(isCold ? [{ id: 'boiler-cold', slot: 'boiler-cold', name: 'cold boiler', roomId: room.id }] : []),
+      ...(climate?.fireLit ? [{ id: 'climate:fire-lit', slot: 'climate:fire-lit', name: 'lit fire', roomId: room.id }] : []),
+      ...(climate?.spaceHeaterOn ? [{ id: 'climate:space-heater', slot: 'climate:space-heater', name: 'space heater', roomId: room.id }] : []),
+      ...(climate?.windowAcOn ? [{ id: 'climate:window-ac', slot: 'climate:window-ac', name: 'window ac', roomId: room.id }] : []),
+      ...(climate?.heatingActive ? [{ id: 'climate:heat-active', slot: 'climate:heat-active', name: 'heating', roomId: room.id }] : []),
+      ...(climate?.coolingActive ? [{ id: 'climate:cool-active', slot: 'climate:cool-active', name: 'cooling', roomId: room.id }] : []),
     ];
     const banners = bannersIn(this.game, place, room);
     const key = `${place.id}:${room.id}:${room.kind}:${place.name}:${owned.map((f) => f.id).join(',')}:${banners.map((b) => b.main).join(',')}`;

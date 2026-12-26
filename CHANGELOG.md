@@ -8,6 +8,22 @@ Each mod also carries its own semver in its definition; breaking data changes sh
 
 ### Added
 
+- **Chimneys, drifting smoke, fireplaces, woodstoves, heating & air conditioning (HVAC).** Buildings and modular houses across every setting
+  now have era-appropriate indoor climate systems wired into seasons, power, gas, and enclosure (`mods/core-life/src/climate.ts`, `seasons.ts`,
+  `warmth.ts`, `mods/building/src/parts.ts`, `apps/web/src/lib/world/climate-props.ts`, `station-movers.ts`, `house-{parts,furnish,scene}.ts`,
+  `scene-plan.ts`, `open-world.ts`, `interactables.ts`):
+  - **Exteriors & smoke:** Modern, industrial, ruined, and medieval buildings add brick chimneys with crown caps and twin terracotta pots (plus
+    matte-black insulated `chimney.flue` stovepipes for modular houses) and side-mounted exterior AC condensers with copper refrigerant lines.
+    Active winter chimneys and lit home hearths emit drifting woodsmoke puffs bent by the wind (`chimneyMovers`).
+  - **Indoor climate props & prompts:** Classic interiors and livable modular houses place fireplaces/woodstoves/braziers (`fireplace-lit`,
+    `woodstove-lit`, `brazier-lit`), cast-iron ribbed radiators, overhead aluminium air-duct grilles, wall thermostats, plug-in space heaters,
+    window AC units, and glowing cyan `env-climate` panels in Farlight. Furniture clearance rules avoid sofas, bookcases, TVs, and stairs,
+    with direct `[E]` prompts for lighting/stoking fires, sweeping soot-choked chimneys, and adjusting the thermostat.
+  - **Simulation & actions:** Tracks per-place temperature (`indoorClimate` / `indoorTemp`, holding 20 °C on normal modern days with gas and
+    power so existing routines stay unaffected), fuel burning (`firewood`, `coal`, `sticks`), hourly soot buildup (warning at `>= 75`, blocking
+    at `>= 95`), `chimney-brush` item, `overheated` condition at `>= 30 °C`, `Climate` action category (`climate.light-fire`,
+    `climate.bank-fire`, `climate.sweep-chimney`, `climate.thermostat`, `climate.space-heater`, `climate.window-ac`), and quiet `climate.notes`
+    panel (hidden on normal 20 °C days).
 - **Connected building plumbing, roof drainage & street-mapped walkable sewers.** Buildings in piped cities now connect end-to-end to the
   water and sewer networks (`mods/core-life/src/taps.ts`, `mods/water/src/*`, `packages/bundled/src/water-lines.ts`,
   `apps/web/src/lib/world/water-{props,scene}.ts`, `house-{parts,furnish}.ts`, `scene-plan.ts`):

@@ -1,4 +1,15 @@
-import { besideEdge, frameBounds, homely, HOUSE_UNIT as UNIT, roomsIn, STOREY, underFlight, worldKitOf, type House } from '@lifesim/bundled';
+import {
+  besideEdge,
+  frameBounds,
+  homely,
+  HOUSE_UNIT as UNIT,
+  indoorClimate,
+  roomsIn,
+  STOREY,
+  underFlight,
+  worldKitOf,
+  type House,
+} from '@lifesim/bundled';
 import type { World } from '@lifesim/engine';
 import type { ActivityStation } from './activity-stations';
 import { plinthOf, type HouseLook } from './house-parts';
@@ -378,6 +389,38 @@ export function furnishHouse(
         const bx = r.minX + Math.min(rw * 0.25, 0.9);
         for (const p of boilerParts) {
           parts.push({ ...p, x: p.x + bx - hcx, y: p.y + yOff + 1.26, z: p.z + r.minZ + 0.2 - hcz, houseLayer: layer });
+        }
+      }
+    }
+    // Climate fixtures: fireplace/woodstove when chimney fitted, plus radiator & thermostat or env-climate when wired.
+    const climateStatus = h.place ? indoorClimate(world, h.place) : null;
+    if (h.fittings?.chimney?.done && r.level === 0 && (r.kind === 'living' || (r.kind === 'kitchen' && !rooms.some((o) => o.kind === 'living')))) {
+      const useStove = h.fittings.chimney.part === 'chimney.flue' || kit === 'ruined';
+      const hearthKind = useStove ? (climateStatus?.fireLit ? 'woodstove-lit' : 'woodstove') : climateStatus?.fireLit ? 'fireplace-lit' : 'fireplace';
+      const hw = useStove ? 0.68 : Math.min(1.35, rd - 0.8);
+      const hd = useStove ? 0.62 : 0.52;
+      const raw = buildProp(hearthKind, hw, hd, colors, hashText(`${h.id}:${r.roomId}:hearth`));
+      const turned = turnParts(raw, 1);
+      for (const p of turned) {
+        parts.push({ ...p, x: p.x + r.minX + hd / 2 + 0.04 - hcx, y: p.y + yOff, z: p.z + (r.minZ + r.maxZ) / 2 - hcz, houseLayer: layer });
+      }
+    }
+    if (wired && (r.kind === 'living' || r.kind === 'bedroom' || r.kind === 'study')) {
+      if (kit === 'sci-fi' || kit === 'station') {
+        const panel = buildProp('env-climate', 0.46, 0.1, colors, hashText(`${h.id}:${r.roomId}:env`));
+        for (const p of panel) {
+          parts.push({ ...p, x: p.x + r.maxX - 0.65 - hcx, y: p.y + yOff + 1.15, z: p.z + r.minZ + 0.1 - hcz, houseLayer: layer });
+        }
+      } else if (kit !== 'ruined') {
+        const rad = buildProp('radiator', Math.min(1.1, rw - 1.2), 0.16, colors, hashText(`${h.id}:${r.roomId}:rad`));
+        for (const p of rad) {
+          parts.push({ ...p, x: p.x + r.maxX - 0.9 - hcx, y: p.y + yOff + 0.14, z: p.z + r.minZ + 0.12 - hcz, houseLayer: layer });
+        }
+        if (r.kind === 'living') {
+          const tstat = buildProp('thermostat', 0.18, 0.06, colors, hashText(`${h.id}:${r.roomId}:tstat`));
+          for (const p of tstat) {
+            parts.push({ ...p, x: p.x + r.maxX - 0.4 - hcx, y: p.y + yOff + 1.38, z: p.z + r.minZ + 0.08 - hcz, houseLayer: layer });
+          }
         }
       }
     }

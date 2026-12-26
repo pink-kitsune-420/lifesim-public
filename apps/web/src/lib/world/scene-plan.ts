@@ -69,6 +69,11 @@ const PROP_GLOW: Partial<Record<PropKind, { r: number; c?: string; up?: number }
   altar: { r: 2, up: 0.8 },
   lantern: { r: 3.4, c: '255, 176, 96', up: 0.2 },
   'stained-glass': { r: 2.4, c: '214, 190, 232', up: 0.5 },
+  'fireplace-lit': { r: 3.6, c: '255, 162, 78', up: 0.35 },
+  'woodstove-lit': { r: 3.2, c: '255, 152, 68', up: 0.35 },
+  'brazier-lit': { r: 3.0, c: '255, 164, 80', up: 0.4 },
+  'space-heater-on': { r: 2.1, c: '255, 148, 84', up: 0.22 },
+  'env-climate': { r: 1.6, c: '104, 214, 240', up: 0.3 },
 };
 /** Fires and candles, where a modern room has none. */
 const FIRELIGHT: typeof PROP_GLOW = {
@@ -629,6 +634,114 @@ export function buildScenePlan(input: ScenePlanInput): ScenePlan {
       add('drain-backup', target ? target.x : 0, target ? Math.min(maxZ - 0.6, target.z + target.d / 2 + 0.45) : minZ + 1.2, 1.05, 0.72, {
         solid: false,
       });
+    }
+  }
+  // Indoor climate fixtures: fireplaces/woodstoves/braziers, radiators, air ducts, thermostats, space heaters, window AC & env panels.
+  if (templateKind !== 'sewer' && templateKind !== 'cave' && templateKind !== 'outdoors' && templateKind !== 'stable') {
+    const hasTag = (slot: string) => owned.some((o) => o.slot === slot);
+    const fireLit = hasTag('climate:fire-lit');
+    const clearWallX = (pref: number[], pad: number, checkFloor = true) =>
+      pref
+        .map((f) => minX + W * f)
+        .find(
+          (x) =>
+            x - pad * 0.6 >= minX &&
+            x + pad * 0.6 <= maxX &&
+            !doors.some((t) => t.wall === 'back' && Math.abs(t.x - x) < pad) &&
+            !props.some(
+              (p) =>
+                (p.kind === 'mirror' ||
+                  p.kind === 'water-boiler' ||
+                  p.kind === 'bookcase' ||
+                  (checkFloor && p.y < 1.2 && p.z - p.d / 2 < minZ + 0.85)) &&
+                Math.abs(p.x - x) < p.w / 2 + pad * 0.55,
+            ),
+        );
+    const clearSideZ = (wall: 'left' | 'right', pref: number[], pad: number) =>
+      pref
+        .map((f) => minZ + D * f)
+        .find(
+          (z) =>
+            z - pad * 0.6 >= minZ &&
+            z + pad * 0.6 <= maxZ &&
+            !doors.some((t) => t.wall === wall && Math.abs(t.z - z) < pad) &&
+            !props.some((p) => {
+              const near = wall === 'left' ? p.x - p.w / 2 < minX + 0.85 : p.x + p.w / 2 > maxX - 0.85;
+              return near && p.y < 1.4 && Math.abs(p.z - z) < p.d / 2 + pad * 0.55;
+            }),
+        );
+    const isSciFi = kit === 'sci-fi' || kit === 'station';
+    const isMedieval = kit === 'medieval';
+    const isRuined = kit === 'ruined';
+    const wantHearth =
+      !isSciFi &&
+      ((templateKind === 'living' && (place.kind === 'home' || isMedieval || isRuined)) ||
+        templateKind === 'hall' ||
+        (templateKind === 'kitchen' && isMedieval) ||
+        (templateKind === 'dungeon' && isMedieval));
+    if (wantHearth) {
+      const hKind: PropKind =
+        templateKind === 'dungeon'
+          ? fireLit
+            ? 'brazier-lit'
+            : 'brazier'
+          : isRuined
+            ? fireLit
+              ? 'woodstove-lit'
+              : 'woodstove'
+            : fireLit
+              ? 'fireplace-lit'
+              : 'fireplace';
+      const [hw, hd] = hKind.startsWith('woodstove') ? [0.68, 0.62] : hKind.startsWith('brazier') ? [0.58, 0.58] : [1.35, 0.56];
+      const hx = hKind.startsWith('woodstove')
+        ? clearWallX([0.65, 0.22, 0.78, 0.36, 0.64, 0.5, 0.14, 0.86], hw * 0.65)
+        : clearWallX([0.22, 0.78, 0.36, 0.64, 0.5, 0.14, 0.86], hw * 0.85);
+      if (hx !== undefined) {
+        add(hKind, hx, minZ + hd / 2 + 0.04, hw, hd, { solid: false, wall: 'back', stationId: 'climate:hearth' });
+      } else {
+        const lz = clearSideZ('left', [0.55, 0.35, 0.75, 0.25], hw * 0.8);
+        const rz = lz === undefined ? clearSideZ('right', [0.55, 0.35, 0.75, 0.25], hw * 0.8) : undefined;
+        if (lz !== undefined) add(hKind, minX + hd / 2 + 0.04, lz, hw, hd, { turns: 1, solid: false, wall: 'left', stationId: 'climate:hearth' });
+        else if (rz !== undefined)
+          add(hKind, maxX - hd / 2 - 0.04, rz, hw, hd, { turns: 3, solid: false, wall: 'right', stationId: 'climate:hearth' });
+        else {
+          const fx = minX + W * 0.18;
+          add(hKind, fx, minZ + hd / 2 + 0.04, hw, hd, { solid: false, wall: 'back', stationId: 'climate:hearth' });
+        }
+      }
+    }
+    if (isSciFi) {
+      const ex = clearWallX([0.84, 0.16, 0.72, 0.28, 0.5], 0.55);
+      if (ex !== undefined) add('env-climate', ex, minZ + 0.07, 0.46, 0.1, { y: 1.15, solid: false, wall: 'back', stationId: 'climate:thermostat' });
+      else {
+        const rx = minX + W * 0.86;
+        add('env-climate', rx, minZ + 0.07, 0.46, 0.1, { y: 1.15, solid: false, wall: 'back', stationId: 'climate:thermostat' });
+      }
+    } else if (!isMedieval && !isRuined && !place.tags.includes('no-pipes')) {
+      const rx = clearWallX([0.82, 0.18, 0.72, 0.28, 0.5], 0.7);
+      if (rx !== undefined && templateKind !== 'bathroom') {
+        add('radiator', rx, minZ + 0.1, Math.min(1.1, W * 0.24), 0.16, { y: 0.14, solid: false, wall: 'back' });
+      } else if (templateKind !== 'bathroom') {
+        const rz = clearSideZ('right', [0.5, 0.28, 0.72], 0.65);
+        const lz = rz === undefined ? clearSideZ('left', [0.72, 0.24, 0.5], 0.65) : undefined;
+        if (rz !== undefined) add('radiator', maxX - 0.1, rz, Math.min(1.1, D * 0.24), 0.16, { y: 0.14, turns: 3, solid: false, wall: 'right' });
+        else if (lz !== undefined) add('radiator', minX + 0.1, lz, Math.min(1.1, D * 0.24), 0.16, { y: 0.14, turns: 1, solid: false, wall: 'left' });
+      }
+      const dx = clearWallX([0.62, 0.38, 0.82, 0.18, 0.5], 0.4, false);
+      if (dx !== undefined) add('air-duct', dx, minZ + 0.05, 0.52, 0.06, { y: 2.15, solid: false, wall: 'back' });
+      if (templateKind === 'living' || templateKind === 'office' || templateKind === 'hall' || templateKind === 'store') {
+        const tx = clearWallX([0.86, 0.14, 0.74, 0.26, 0.65], 0.35, false);
+        if (tx !== undefined)
+          add('thermostat', tx, minZ + 0.05, 0.18, 0.06, { y: 1.38, solid: false, wall: 'back', stationId: 'climate:thermostat' });
+      }
+      if (hasTag('climate:window-ac')) {
+        const wx = clearWallX([0.16, 0.84], 0.55, false);
+        if (wx !== undefined) add('window-ac', wx, minZ + 0.2, 0.68, 0.42, { y: 1.25, solid: false, wall: 'back' });
+      }
+    }
+    if (hasTag('climate:space-heater')) {
+      fitNear('space-heater-on', minX + W * 0.72, minZ + D * 0.72, 0.42, 0.24) ??
+        add('space-heater-on', Math.max(minX + 0.5, maxX - 0.8), Math.min(maxZ - 0.5, minZ + 1.2), 0.42, 0.24, { solid: false });
     }
   }
   if (templateKind === 'cave') {

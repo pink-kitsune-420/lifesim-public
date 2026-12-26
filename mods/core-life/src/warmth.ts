@@ -67,6 +67,10 @@ function stepWarmth(game: Game): void {
   const next = Math.abs(target - now) < 0.05 ? target : now;
   if (Math.abs(next - was) >= 0.01) setCoreTemp(game, id, next);
 
+  const felt = feltTemp(game, id);
+  if (felt >= 30) game.addCondition(id, 'overheated', 1);
+  else if (felt < 28 && game.hasCondition(id, 'overheated')) game.removeCondition(id, 'overheated');
+
   const cold = next <= FREEZING ? 'freezing' : next <= CHILLED ? 'chilled' : null;
   for (const { id: c } of COLD_CONDITIONS) if (c !== cold) game.removeCondition(id, c);
   if (!cold) return;
