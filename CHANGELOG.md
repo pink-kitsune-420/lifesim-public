@@ -420,7 +420,7 @@ Each mod also carries its own semver in its definition; breaking data changes sh
 
 - Flying in the 2D views: the side view comes level with you once you are up, instead of showing a wall of stacked houses. The whole aircraft stays in the
   picture and clear of the buttons, its shadow has its own shape, and rotors turn as discs. The room buttons of the house you left are gone
-  while you ride. Flying low over a town is drawn about twice as fast.
+  while you ride. Flying low over a town takes about a third less time to draw.
 - Tilting the 2D camera from high up shows more land, not a horizon halfway up the picture.
 - In 2D, parked cars seen from a corner lost their cabins and their wheels were slivers; thin lines crossed the roads; and distant towers could be seen through.
 - Art styles in the world: painterly and watercolor no longer lay a brown or grey veil over every colour in the 2D views, and in 3D their
