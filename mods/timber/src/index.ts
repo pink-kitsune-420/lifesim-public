@@ -51,6 +51,22 @@ import {
 export * from './trees';
 export * from './climbing';
 
+/**
+ * Deterministic forest canopy regrowth density (0.4..1.2) from felled vs regrown/planted trees.
+ * Higher density boosts foraging & lumber sustainability.
+ */
+export function forestCanopyDensity(world: import('@lifesim/engine').World): number {
+  const trees = Object.values(cutTrees(world));
+  if (!trees.length) return 1.0;
+  let cutPenalty = 0;
+  let plantedBoost = 0;
+  for (const t of trees) {
+    if (t.planted) plantedBoost += 0.04;
+    else if (!isStanding(world, { cut: t })) cutPenalty += 0.05;
+  }
+  return Math.max(0.4, Math.min(1.2, Math.round((1.0 - cutPenalty + plantedBoost) * 100) / 100));
+}
+
 export const FELLING = 'skill.woodcutting';
 export const LOG = 'log';
 export const FIREWOOD = 'firewood';

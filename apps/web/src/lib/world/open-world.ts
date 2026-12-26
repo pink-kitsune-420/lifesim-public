@@ -5,6 +5,7 @@ import { gatheringParts } from './gathering-props';
 import { businessSignboardParts } from './business-props';
 import { justicePropParts } from './justice-props';
 import { ceremonyPropParts } from './ceremony-props';
+import { barnPaddockParts, caravanVehicleParts } from './caravan-props';
 import { industryFacilityParts } from './industry-props';
 import { asPowered, highLines, powerLook, powerObject, relit, strungObject, underLine, type Strung } from './power-scene';
 import { GAS_SIZES, isGasProp } from './gas-props';
@@ -28,6 +29,7 @@ import { furnishWater, type SeaKind } from './sea-floor';
 import { fishingBoat } from './boat-parts';
 import { brokenParts } from './broken-things';
 import {
+  activeCaravansOf,
   brokenThings,
   businessesOf,
   civicStreetOf,
@@ -40,6 +42,7 @@ import {
   inferCivicEraStyle,
   inferVehicleEra,
   JUSTICE_THEMES,
+  paddocksOf,
   sanitationAtDistrict,
   townLifeOf,
   WORKSHOP_THEME,
@@ -276,6 +279,35 @@ export interface OutdoorChunk {
   justiceSpots?: JusticeSpot[];
   /** Scheduled era-matched ceremony arches & celebratory banquet tables. */
   ceremonySpots?: CeremonySpot[];
+  /** Era-matched barns & livestock paddocks on this tile. */
+  barnSpots?: BarnSpot[];
+  /** Active visiting inter-district trade caravans / convoys on this tile. */
+  caravanSpots?: CaravanSpot[];
+}
+
+export interface BarnSpot {
+  id: string;
+  paddockId: string;
+  name: string;
+  era: IndustryEra;
+  district: string;
+  pastureQuality: number;
+  manureStored: number;
+  x: number;
+  y: number;
+  z: number;
+}
+
+export interface CaravanSpot {
+  id: string;
+  caravanId: string;
+  label: string;
+  era: IndustryEra;
+  toDistrict: string;
+  escortReward: number;
+  x: number;
+  y: number;
+  z: number;
 }
 
 export interface CeremonySpot {
@@ -2640,6 +2672,101 @@ export class OpenWorld implements ChunkStreamer {
       .filter((s) => Math.hypot(s.x - x, s.z - z) <= rangeM)
       .sort((a, b) => Math.hypot(a.x - x, a.z - z) - Math.hypot(b.x - x, b.z - z));
   }
+  barnsNear(x: number, z: number, rangeM: number): BarnSpot[] {
+    return this.near(x, z, rangeM)
+      .flatMap((c) => c.barnSpots ?? [])
+      .filter((s) => Math.hypot(s.x - x, s.z - z) <= rangeM)
+      .sort((a, b) => Math.hypot(a.x - x, a.z - z) - Math.hypot(b.x - x, b.z - z));
+  }
+  caravansNear(x: number, z: number, rangeM: number): CaravanSpot[] {
+    return this.near(x, z, rangeM)
+      .flatMap((c) => c.caravanSpots ?? [])
+      .filter((s) => Math.hypot(s.x - x, s.z - z) <= rangeM)
+      .sort((a, b) => Math.hypot(a.x - x, a.z - z) - Math.hypot(b.x - x, b.z - z));
+  }
+  private withBarnsAndCaravans(c: OutdoorChunk): OutdoorChunk {
+    if (!c.district || !c.doors.length) return c;
+    let objects = c.objects;
+    let solids = c.solids;
+    let barnSpots = c.barnSpots;
+    let caravanSpots = c.caravanSpots;
+
+    const pd = paddocksOf(this.world).find((p) => p.district === c.district);
+    if (pd) {
+      const door = c.doors.find((d) => d.placeId === pd.placeId) ?? c.doors[0]!;
+      const offsets: readonly [number, number][] = [
+        [-11.5, 8.5],
+        [11.5, 8.5],
+        [-12.5, -7.5],
+        [12.5, -7.5],
+        [0, -13.5],
+      ];
+      const solidFree = (x: number, z: number) => !solids.some((s) => s.maxX > x - 3.0 && s.minX < x + 3.0 && s.maxZ > z - 2.6 && s.minZ < z + 2.6);
+      const roadFree = (x: number, z: number) => c.wayAt(x, z) !== 'road';
+      const picked = offsets.find(([dx, dz]) => solidFree(door.x + dx, door.z + dz) && roadFree(door.x + dx, door.z + dz)) ?? [-11.5, 8.5];
+      const bx = door.x + picked[0];
+      const bz = door.z + picked[1];
+      const by = c.land?.patch.at(bx, bz) ?? 0;
+      const parts = barnPaddockParts(pd.era as IndustryEra, pd.pastureQuality);
+      const h = parts.reduce((m, p) => Math.max(m, p.y + p.h), 3.6);
+      const id = `${c.key}:barn:${pd.id}`;
+      objects = [...objects, { id, kind: 'site', x: bx, y: by, z: bz, w: 5.4, d: 4.2, h, parts, solid: true }];
+      solids = [...solids, { minX: bx - 2.7, maxX: bx + 2.7, minZ: bz - 2.1, maxZ: bz + 2.1, baseM: by, heightM: h }];
+      barnSpots = [
+        ...(barnSpots ?? []),
+        {
+          id,
+          paddockId: pd.id,
+          name: pd.name,
+          era: pd.era as IndustryEra,
+          district: c.district,
+          pastureQuality: pd.pastureQuality,
+          manureStored: pd.manureStored,
+          x: bx,
+          y: by,
+          z: bz,
+        },
+      ];
+    }
+
+    const cv = activeCaravansOf(this.world).find((v) => v.toDistrict === c.district && v.status !== 'docked');
+    if (cv) {
+      const door = c.doors.find((d) => d.placeId === cv.targetShopId) ?? c.doors[0]!;
+      const offsets: readonly [number, number][] = [
+        [6.5, 7.5],
+        [-6.5, 7.5],
+        [9.5, 2.5],
+        [-9.5, 2.5],
+      ];
+      const solidFree = (x: number, z: number) => !solids.some((s) => s.maxX > x - 2.0 && s.minX < x + 2.0 && s.maxZ > z - 2.4 && s.minZ < z + 2.4);
+      const picked = offsets.find(([dx, dz]) => solidFree(door.x + dx, door.z + dz)) ?? [6.5, 7.5];
+      const cx = door.x + picked[0];
+      const cz = door.z + picked[1];
+      const cy = c.land?.patch.at(cx, cz) ?? 0;
+      const parts = caravanVehicleParts(cv.era as IndustryEra);
+      const h = parts.reduce((m, p) => Math.max(m, p.y + p.h), 2.6);
+      const id = `${c.key}:caravan:${cv.id}`;
+      objects = [...objects, { id, kind: 'site', x: cx, y: cy, z: cz, w: 2.6, d: 4.6, h, parts, solid: true }];
+      solids = [...solids, { minX: cx - 1.3, maxX: cx + 1.3, minZ: cz - 2.3, maxZ: cz + 2.3, baseM: cy, heightM: h }];
+      caravanSpots = [
+        ...(caravanSpots ?? []),
+        {
+          id,
+          caravanId: cv.id,
+          label: cv.label,
+          era: cv.era as IndustryEra,
+          toDistrict: cv.toDistrict,
+          escortReward: cv.escortReward,
+          x: cx,
+          y: cy,
+          z: cz,
+        },
+      ];
+    }
+
+    if (objects === c.objects) return c;
+    return { ...c, objects, solids, ...(barnSpots ? { barnSpots } : {}), ...(caravanSpots ? { caravanSpots } : {}) };
+  }
   private withCeremonies(c: OutdoorChunk): OutdoorChunk {
     if (!c.district || !c.doors.length) return c;
     const all = Object.values(householdsStateOf(this.world).byHome).filter((h) => h.engagement?.active && h.engagement.ceremonyVenueId);
@@ -3300,24 +3427,26 @@ export class OpenWorld implements ChunkStreamer {
   }
   private asCut(whole: OutdoorChunk): OutdoorChunk {
     const { look } = this;
-    const c = this.withCeremonies(
-      this.withJusticeProps(
-        this.withOwnedBusinesses(
-          this.withTownGatherings(
-            this.withSanitationSites(
-              this.withVehicleWorkshops(
-                this.withIndustrySites(
-                  this.withBuildingHazards(
-                    this.withCivicStreets(
-                      this.withLaunchRockets(
-                        withHouses(
-                          this.world,
-                          whole,
-                          this.houseBook,
-                          (o) => (look ? seasonalParts(o.kind, o.id, o.parts, look) : o.parts),
-                          this.openedDoors,
-                          this.getInteriorMode(),
-                          this.insideHouses,
+    const c = this.withBarnsAndCaravans(
+      this.withCeremonies(
+        this.withJusticeProps(
+          this.withOwnedBusinesses(
+            this.withTownGatherings(
+              this.withSanitationSites(
+                this.withVehicleWorkshops(
+                  this.withIndustrySites(
+                    this.withBuildingHazards(
+                      this.withCivicStreets(
+                        this.withLaunchRockets(
+                          withHouses(
+                            this.world,
+                            whole,
+                            this.houseBook,
+                            (o) => (look ? seasonalParts(o.kind, o.id, o.parts, look) : o.parts),
+                            this.openedDoors,
+                            this.getInteriorMode(),
+                            this.insideHouses,
+                          ),
                         ),
                       ),
                     ),
@@ -3385,6 +3514,8 @@ export class OpenWorld implements ChunkStreamer {
       buildingIncidents,
       industry,
       businesses,
+      caravans,
+      husbandry,
       households,
       townLife,
     } = this.world.flags;
@@ -3402,6 +3533,8 @@ export class OpenWorld implements ChunkStreamer {
       buildingIncidents,
       industry,
       businesses,
+      caravans,
+      husbandry,
       households,
       townLife,
       Math.floor(this.world.time / 15),
@@ -3446,7 +3579,8 @@ export class OpenWorld implements ChunkStreamer {
       .filter((h) => h.engagement?.active && h.engagement.ceremonyVenueId)
       .map((h) => `${h.homeId}:${h.engagement!.ceremonyVenueId}:${h.engagement!.ceremonyDay ?? 0}`)
       .join(',');
-    return `${powerLook(this.world, c)}/${waterLook(this.world, c)}/${gasLook(this.world, c)}/${civicKey}/${incKey}/${indKey}/${gatherKey}/${bizKey}/${cerKey}`;
+    const ecoKey = `${paddocksOf(this.world).filter((p) => p.district === c.district).length}:${activeCaravansOf(this.world).filter((v) => v.toDistrict === c.district && v.status !== 'docked').length}`;
+    return `${powerLook(this.world, c)}/${waterLook(this.world, c)}/${gasLook(this.world, c)}/${civicKey}/${incKey}/${indKey}/${gatherKey}/${bizKey}/${cerKey}/${ecoKey}`;
   };
   /** A tree as it stood before anybody touched it. */
   untouched(id: string): OutdoorObject | undefined {

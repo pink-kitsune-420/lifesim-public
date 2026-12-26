@@ -49,6 +49,13 @@ template or from scratch: set the calendar year & era suffix, mix all nine techn
 with walkable planets, moons and orbital stations, simulate centuries of history, scrub to any **drop-in year**, and launch immediately or
 export the compiled `lifesim-pack` JSON file.
 
+## Living Economy, Civic Justice, Adult Households & Ecology
+
+- **Player-Owned Businesses (`Ownership → Businesses`):** Buy, lease, or finance era-matched storefronts, workshops, facilities, and farmsteads across all 5 eras. Hire adult (18+) residents, assign shifts and wages, set retail markup (`0.85×–1.35×`), sign wholesale supply contracts, work owner shifts, and track a rolling 14-day P&L ledger. Signboards and working shift staff appear outside owned venues (`[E] Manage business`).
+- **Civic Lawmaking & Courts:** During Thursday Town Council Debates, table motions on taxes, curfews, relief, public works, sanitation, or trade tariffs, deliver speeches to sway voters, and call deterministic votes. Visit era-matched courts (*Magistrate's Court*, *Alderman's Assize*, *Municipal Court*, *Arcane Conclave*, *Station Tribunal*) to check dockets, pay fines, contest hearings, or accept peacekeeping contracts.
+- **Adult Households & Ceremonies:** Adult (18+) partners can become engaged, schedule era-matched ceremonies (*Handfasting*, *Civic Betrothal*, *Civil Marriage*, *Ley-Binding*, *Star-Vow*) with floral/crystal arches and recurring calendar anniversaries, share a household budget pool & chore rotation, and designate adult heirs for clean estate succession. Sunday Market Days and Thursday Council Debates organically propagate rumors across attendees.
+- **Barns, Soil Ecology, Trade Caravans & Living Town Map:** Tend era-matched barns/paddocks, treat livestock health, turn barn manure into `farm-compost`, rotate crops for soil fertility bonuses, trade with or escort scheduled 5-era inter-district caravans, and inspect everything at a glance via filterable **Living World** pins and the **Town Ledger** drawer in `ExteriorMap`.
+
 ## Views
 
 Change view at any time from the button in the top bar. Everything is the same world: your spot, your things and the people around you stay as they are.

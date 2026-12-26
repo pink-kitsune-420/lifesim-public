@@ -19,6 +19,7 @@
   import type { ActionView } from '../lib/shortcuts';
   import { session } from '../lib/session.svelte';
   import { ui } from '../lib/ui.svelte';
+  import { collectLivingMapPins, LIVING_PIN_FILTERS, type LivingPinCategory } from '../lib/world/living-map-pois';
 
   let {
     view,
@@ -37,6 +38,8 @@
   let mapBusy = $state(false);
   let mapError = $state<string | null>(null);
   let expanded = $state(false);
+  let pinFilter = $state<LivingPinCategory>('all');
+  let ledgerOpen = $state(true);
 
   // Pannable / zoomable infinite-world camera state (in world units, where each chunk is 512×512)
   let vpEl = $state<HTMLDivElement | null>(null);
@@ -223,6 +226,11 @@
 
   const showAiMap = $derived(viewportData.centerArt.generated && preferAi);
   const invScale = $derived(Math.max(0.56, Math.min(1.85, 1 / zoom)));
+  const livingPins = $derived.by(() => {
+    session.version;
+    return collectLivingMapPins(worldMeta.g);
+  });
+  const filteredLivingPins = $derived(pinFilter === 'all' ? livingPins : livingPins.filter((p) => p.category === pinFilter));
 
   function zoomBy(factor: number, focalX = camX, focalY = camY) {
     const next = clampZoom(zoom * factor);
@@ -460,6 +468,34 @@
       <p class="ext-err" role="alert">{mapError}</p>
     {/if}
 
+    <div class="living-filter-bar" role="group" aria-label="Living world map filters">
+      {#each LIVING_PIN_FILTERS as f (f.id)}
+        <button
+          type="button"
+          class="map-chip"
+          class:active={pinFilter === f.id}
+          onclick={() => (pinFilter = f.id)}
+          style={pinFilter === f.id ? `border-color:${f.color}` : undefined}
+        >
+          {f.label}
+        </button>
+      {/each}
+      <button type="button" class="map-chip" onclick={() => (ledgerOpen = !ledgerOpen)}>
+        {ledgerOpen ? 'Hide Ledger' : `Town Ledger (${livingPins.length})`}
+      </button>
+    </div>
+
+    {#if ledgerOpen && filteredLivingPins.length}
+      <aside class="town-ledger-drawer" aria-label="Town Ledger" data-testid="town-ledger-drawer">
+        {#each filteredLivingPins.slice(0, 8) as lp (lp.id)}
+          <div class="ledger-row" class:urgent={lp.urgent}>
+            <span class="ledger-dot" style="background:{lp.color}">{lp.glyph}</span>
+            <span class="ledger-lbl"><strong>{lp.label}</strong> · {lp.detail}</span>
+          </div>
+        {/each}
+      </aside>
+    {/if}
+
     <div class="ext-viewport" class:dragging bind:this={vpEl}>
       <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
       <svg
@@ -513,6 +549,15 @@
               </text>
             </g>
           {/if}
+        {/each}
+
+        <!-- Live Filterable Living-World Pins -->
+        {#each filteredLivingPins as lp (lp.id)}
+          <g class="living-pin" class:urgent={lp.urgent} transform="translate({lp.wx}, {lp.wy}) scale({invScale})" pointer-events="none">
+            <circle cx="0" cy="0" r={lp.urgent ? 10.5 : 8} fill={lp.color} stroke="#0f172a" stroke-width="1.5" />
+            <text x="0" y="3.2" text-anchor="middle" fill="#0f172a" font-size="9" font-weight="700">{lp.glyph}</text>
+            <title>{lp.label} — {lp.detail}</title>
+          </g>
         {/each}
 
         <!-- Explorable Surface Landmarks & History Simulator Ruins -->
@@ -1016,6 +1061,42 @@
   }
   .lm-pin.done .lm-name {
     fill: #c6f5d9;
+  }
+  .living-filter-bar {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.25rem;
+    padding: 0.2rem 0;
+  }
+  .town-ledger-drawer {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(11rem, 1fr));
+    gap: 0.25rem;
+    padding: 0.35rem 0.5rem;
+    margin-bottom: 0.25rem;
+    border-radius: 6px;
+    border: 1px solid var(--line);
+    background: rgba(15, 23, 42, 0.88);
+    font-size: 0.72rem;
+  }
+  .ledger-row {
+    display: flex;
+    align-items: center;
+    gap: 0.35rem;
+  }
+  .ledger-row.urgent {
+    color: #fecaca;
+  }
+  .ledger-dot {
+    display: inline-grid;
+    place-items: center;
+    width: 1.15rem;
+    height: 1.15rem;
+    border-radius: 999px;
+    color: #0f172a;
+    font-weight: 700;
+    font-size: 0.65rem;
+    flex-shrink: 0;
   }
   @media (max-width: 860px) {
     .cam-btn {

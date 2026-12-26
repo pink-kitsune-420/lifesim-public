@@ -138,6 +138,8 @@ export interface Interactable {
     | 'business'
     | 'justice'
     | 'ceremony'
+    | 'barn'
+    | 'caravan'
     | 'isru'
     | 'hydro'
     | 'deck'
@@ -1109,6 +1111,34 @@ function nearby(game: Game, ctrl: WorldController, everything: boolean): Interac
         });
       }
     }
+    for (const barn of ctrl.getOpenWorld().barnsNear(me.x, me.z, reach(6.8))) {
+      out.push({
+        id: `barn:${barn.id}`,
+        kind: 'barn',
+        label: barn.name,
+        detail: `Pasture ${barn.pastureQuality}% · ${barn.manureStored} manure ready`,
+        verb: 'Tend barn & compost',
+        x: barn.x,
+        z: barn.z,
+        blocked: null,
+        target: `animals.barn-compost|${barn.paddockId}|`,
+        beside: [`barn:${barn.paddockId}`],
+      });
+    }
+    for (const cv of ctrl.getOpenWorld().caravansNear(me.x, me.z, reach(6.5))) {
+      out.push({
+        id: `caravan:${cv.id}`,
+        kind: 'caravan',
+        label: cv.label,
+        detail: `Wholesale cargo · Escort reward ${cv.escortReward}`,
+        verb: 'Trade with caravan',
+        x: cv.x,
+        z: cv.z,
+        blocked: null,
+        target: `industry.trade-caravan|${cv.caravanId}|`,
+        beside: [`caravan:${cv.caravanId}`],
+      });
+    }
     for (const cer of ctrl.getOpenWorld().ceremoniesNear(me.x, me.z, reach(6.5))) {
       out.push({
         id: `ceremony:${cer.id}`,
@@ -1640,6 +1670,8 @@ function nearby(game: Game, ctrl: WorldController, everything: boolean): Interac
     business: 0.26,
     justice: 0.25,
     ceremony: 0.28,
+    barn: 0.26,
+    caravan: 0.24,
     isru: 0.4,
     hydro: 0.35,
     adrift: 0,
@@ -1691,6 +1723,8 @@ function nearby(game: Game, ctrl: WorldController, everything: boolean): Interac
     business: 0.06,
     justice: 0.05,
     ceremony: 0.07,
+    barn: 0.05,
+    caravan: 0.04,
     isru: 0.15,
     hydro: 0.15,
     land: 9,

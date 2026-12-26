@@ -28,6 +28,10 @@ export interface Bed {
   raised?: true;
   /** Remaining days of compost/fertilizer boost (speed + yield). */
   fertilized?: number;
+  /** Soil fertility 0..100 (optional for backward compatibility; defaults to 75). */
+  fertility?: number;
+  /** Last crop family harvested from this bed (used for crop-rotation bonus). */
+  lastCropFamily?: string;
 }
 
 /** A place with beds anyone may work. Cottages and farms have some without being listed. */
@@ -191,7 +195,16 @@ export function yieldOf(game: Game, bed: Bed, who: Id): { item: Id; qty: number 
   const crop = cropOf(game, bed);
   if (!crop) return [];
   const skill = game.stat(who, 'skill.growing');
-  const care = (0.35 + 0.65 * (bed.health / 100)) * (1 - bed.weeds * 0.003) * (1 + skill * 0.005) * ((bed.fertilized ?? 0) > 0 ? 1.35 : 1);
+  const fertility = bed.fertility ?? 75;
+  const fertFactor = 0.85 + 0.3 * (Math.max(0, Math.min(100, fertility)) / 100);
+  const rotated = !!bed.lastCropFamily && bed.lastCropFamily !== crop.id ? 1.15 : 1;
+  const care =
+    (0.35 + 0.65 * (bed.health / 100)) *
+    (1 - bed.weeds * 0.003) *
+    (1 + skill * 0.005) *
+    ((bed.fertilized ?? 0) > 0 ? 1.35 : 1) *
+    fertFactor *
+    rotated;
   return crop.yields.filter((y) => game.content.items.has(y.item)).map((y) => ({ item: y.item, qty: Math.max(1, Math.round(y.qty * care)) }));
 }
 
@@ -200,5 +213,20 @@ export const saveBeds = (game: Game, beds: Bed[]): void => {
 };
 export const emptied = (bed: Bed): Bed => {
   const { own, at, home, raised } = bed;
-  return { ...fresh(bed.id), water: bed.water, weeds: 0, ...(own ? { own, at, ...(home ? { home } : {}), ...(raised ? { raised } : {}) } : {}) };
+  const prevFam = bed.crop ?? bed.lastCropFamily;
+  const prevFert = bed.fertility ?? 75;
+  const nextFert =
+    bed.crop && bed.lastCropFamily === bed.crop
+      ? Math.max(45, prevFert - 12)
+      : bed.crop && bed.lastCropFamily && bed.lastCropFamily !== bed.crop
+        ? Math.min(100, prevFert + 10)
+        : prevFert;
+  return {
+    ...fresh(bed.id),
+    water: bed.water,
+    weeds: 0,
+    fertility: nextFert,
+    ...(prevFam ? { lastCropFamily: prevFam } : {}),
+    ...(own ? { own, at, ...(home ? { home } : {}), ...(raised ? { raised } : {}) } : {}),
+  };
 };

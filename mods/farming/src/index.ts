@@ -324,7 +324,7 @@ export const farming: ModDefinition = {
         ctx.game.give(ctx.actor.id, fertId, -1);
         saveBeds(
           ctx.game,
-          beds.map((b) => ({ ...b, fertilized: 5 })),
+          beds.map((b) => ({ ...b, fertilized: 5, fertility: 100 })),
         );
         ctx.game.narrate(`You work rich compost fertilizer into ${beds.length === 1 ? 'the bed' : `${beds.length} beds`}.`, 'good');
       },

@@ -20,8 +20,18 @@ import {
   type Animal,
 } from './animals';
 import { ANIMAL_ITEMS, KINDS, type AnimalKind } from './kinds';
+import {
+  acquireLivestock,
+  collectManureCompost,
+  ensureHusbandrySites,
+  paddocksOf,
+  stepHusbandry,
+  treatAnimal,
+  type HusbandryWorldState,
+} from './husbandry';
 
 export * from './animals';
+export * from './husbandry';
 export type { AnimalKind } from './kinds';
 
 /** An animal that is in the world from the start, if its home is. */
@@ -183,9 +193,19 @@ export const animals: ModDefinition = {
         world.flags.animals = { ...animalsOf(world), [d.animal.id]: d.animal } as never;
       },
     });
+    api.event<{ state: HusbandryWorldState }>({
+      id: 'animals.husbandry',
+      reduce(world, d) {
+        world.flags.husbandry = structuredClone(d.state) as never;
+      },
+      describe: () => null,
+    });
     registerRiding(api);
 
-    api.on('player.set', (_ev, game) => settle(game));
+    api.on('player.set', (_ev, game) => {
+      settle(game);
+      ensureHusbandrySites(game);
+    });
     // A life begun before there were animals gets its own on the first new morning.
     api.system({
       id: 'animals.morning',
@@ -193,6 +213,7 @@ export const animals: ModDefinition = {
       offset: hm(6),
       run(game) {
         settle(game);
+        stepHusbandry(game);
         const here = new Set(game.players());
         for (const a of Object.values(animalsOf(game.world))) {
           const needs = needsOf(game, a);
@@ -226,6 +247,51 @@ export const animals: ModDefinition = {
       });
     const calm = (ctx: ActionCtx) => (theirs(ctx).ridden ? 'Get down first.' : true);
     const some = (ctx: ActionCtx) => !!ctx.actor.isPlayer && animalsHere(ctx.game, ctx.actor.id).length > 0;
+    api.action({
+      id: 'animals.treat',
+      label: 'Treat animal (vet care)',
+      category: 'Animals',
+      minutes: 20,
+      visible: some,
+      variants: (ctx) => each(ctx, (a) => `Treat ${a.name} (12)`),
+      perform(ctx) {
+        const id = ctx.variant?.key;
+        if (!id) return;
+        const r = treatAnimal(ctx.game, id, ctx.actor.id);
+        if (!r.ok) ctx.game.narrate(r.reason ?? 'Could not treat animal.', 'warn');
+      },
+    });
+    api.action({
+      id: 'animals.barn-compost',
+      label: 'Tend barn & collect compost',
+      category: 'Animals',
+      minutes: 20,
+      visible: (ctx) => !!ctx.actor.isPlayer && paddocksOf(ctx.game.world).length > 0,
+      variants: (ctx) => paddocksOf(ctx.game.world).map((pd) => ({ key: pd.id, label: `Collect compost at ${pd.name} (${pd.manureStored} manure)` })),
+      perform(ctx) {
+        const id = ctx.variant?.key ?? paddocksOf(ctx.game.world)[0]?.id;
+        if (!id) return;
+        const r = collectManureCompost(ctx.game, id, ctx.actor.id);
+        if (!r.ok) ctx.game.narrate(r.reason ?? 'No compost ready yet.', 'warn');
+      },
+    });
+    api.action({
+      id: 'animals.breed',
+      label: 'Acquire adult livestock',
+      category: 'Animals',
+      minutes: 30,
+      visible: (ctx) => !!ctx.actor.isPlayer && paddocksOf(ctx.game.world).length > 0,
+      variants: (ctx) =>
+        paddocksOf(ctx.game.world).flatMap((pd) => [
+          { key: `${pd.id}:cow`, label: `Add adult cow to ${pd.name}` },
+          { key: `${pd.id}:sheep`, label: `Add adult sheep to ${pd.name}` },
+        ]),
+      perform(ctx) {
+        const [pdId, kind] = (ctx.variant?.key ?? '').split(':');
+        if (!pdId || (kind !== 'cow' && kind !== 'sheep')) return;
+        acquireLivestock(ctx.game, ctx.actor.id, kind, pdId);
+      },
+    });
     const learn = (game: Game, who: Id, points: number) => {
       if (game.content.stats.has('skill.husbandry')) game.addStats(who, { 'skill.husbandry': points });
     };

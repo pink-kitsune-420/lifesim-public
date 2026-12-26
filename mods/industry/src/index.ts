@@ -28,6 +28,7 @@ import {
   type BusinessPolicyPatch,
   type BusinessStaff,
 } from './businesses';
+import { activeCaravansOf, escortCaravan, stepCaravans, tradeWithCaravan, type CaravansWorldState } from './caravans';
 import { INDUSTRY_ITEMS, recipesForFacility, type FacilityKind } from './catalog';
 import {
   adjustShopStock,
@@ -47,6 +48,7 @@ import {
 } from './supply';
 
 export * from './businesses';
+export * from './caravans';
 export * from './catalog';
 export * from './supply';
 
@@ -141,6 +143,13 @@ export const industry: ModDefinition = {
       },
       describe: () => null,
     });
+    api.event<{ state: CaravansWorldState }>({
+      id: 'industry.caravans',
+      reduce(world, d) {
+        world.flags.caravans = structuredClone(d.state) as unknown as Json;
+      },
+      describe: () => null,
+    });
     api.event<{ businessId: Id; member: BusinessStaff }>({
       id: 'business.hire',
       reduce(world, d) {
@@ -199,6 +208,7 @@ export const industry: ModDefinition = {
         ensureIndustryWorld(game);
         stepIndustrySupply(game);
         stepOwnedBusinesses(game);
+        stepCaravans(game);
       },
     });
 
@@ -334,6 +344,39 @@ export const industry: ModDefinition = {
         }
         const own = playerBusinessesOf(ctx.game, ctx.actor.id)[0];
         if (own) workOwnerShift(ctx.game, own.id, ctx.actor.id);
+      },
+    });
+
+    api.action({
+      id: 'industry.trade-caravan',
+      label: 'Trade with caravan',
+      category: 'Industry',
+      minutes: 15,
+      visible: (ctx) => !!ctx.actor.isPlayer && activeCaravansOf(ctx.game.world).length > 0,
+      variants: (ctx) => activeCaravansOf(ctx.game.world).map((c) => ({ key: c.id, label: `Buy wholesale bundle from ${c.label} (18)` })),
+      perform(ctx) {
+        const id = ctx.variant?.key ?? activeCaravansOf(ctx.game.world)[0]?.id;
+        if (!id) return;
+        const r = tradeWithCaravan(ctx.game, id, ctx.actor.id);
+        if (!r.ok) ctx.game.narrate(r.reason ?? 'Could not trade with caravan.', 'warn');
+      },
+    });
+
+    api.action({
+      id: 'industry.escort-caravan',
+      label: 'Escort trade caravan',
+      category: 'Industry',
+      minutes: 45,
+      visible: (ctx) => !!ctx.actor.isPlayer && activeCaravansOf(ctx.game.world).some((c) => c.escortOffered),
+      variants: (ctx) =>
+        activeCaravansOf(ctx.game.world)
+          .filter((c) => c.escortOffered)
+          .map((c) => ({ key: c.id, label: `Escort ${c.label} to ${c.toDistrict} (+${c.escortReward})` })),
+      perform(ctx) {
+        const id = ctx.variant?.key ?? activeCaravansOf(ctx.game.world).find((c) => c.escortOffered)?.id;
+        if (!id) return;
+        const r = escortCaravan(ctx.game, id, ctx.actor.id);
+        if (!r.ok) ctx.game.narrate(r.reason ?? 'No escort contract available.', 'warn');
       },
     });
 

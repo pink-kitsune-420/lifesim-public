@@ -618,6 +618,7 @@ export class StreetState {
     else if (i.kind === 'business') void this.useBusiness(i);
     else if (i.kind === 'justice') void this.useJustice(i);
     else if (i.kind === 'ceremony') void this.useCeremony(i);
+    else if (i.kind === 'barn' || i.kind === 'caravan') void this.useEcologyOrCaravan(i);
     else if (i.kind === 'isru' || i.kind === 'hydro') void this.useIsru(i);
     else if (i.kind === 'adrift') void this.atHull(i);
     else if (i.kind === 'way') this.usePortal(i.portal!, true);
@@ -827,6 +828,20 @@ export class StreetState {
       const res = await session.perform(i.target);
       if (!res.ok) this.notice = res.reason ?? 'Unable to begin ceremony right now.';
       else this.notice = `Celebrated ${i.label}!`;
+    } finally {
+      this.busy = false;
+    }
+  }
+
+  private async useEcologyOrCaravan(i: Interactable): Promise<void> {
+    if (this.busy || !i.target) return;
+    this.busy = true;
+    try {
+      this.ctrl?.noteBeside(i.beside ?? []);
+      session.mutate((g) => recordWorldPosition(g));
+      const res = await session.perform(i.target);
+      if (!res.ok) this.notice = res.reason ?? 'Unable to complete that action right now.';
+      else this.notice = `${i.verb}: ${i.label}.`;
     } finally {
       this.busy = false;
     }
