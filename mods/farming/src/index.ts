@@ -254,6 +254,31 @@ export const farming: ModDefinition = {
       },
     });
 
+    const fertilizable = (b: Bed) => !b.dead;
+    const findFertilizer = (game: Game, who: Id): Id | undefined =>
+      Object.entries(game.char(who).inventory).find(([id, n]) => n > 0 && game.content.items.get(id)?.tags.includes('fertilizer'))?.[0];
+    api.action({
+      ...base,
+      id: 'farming.fertilize',
+      label: 'Spread compost fertilizer',
+      description: 'Top-dress a bed with cured compost to speed growth (+35%) and boost harvest yield (+35%) for 5 days.',
+      visible: (ctx) => visible(ctx) && !!findFertilizer(ctx.game, ctx.actor.id) && mine(ctx).some(fertilizable),
+      variants: (ctx) => each(ctx, fertilizable, 'Fertilize', 'Fertilize everything'),
+      minutes: 12,
+      tick: (ctx, m) => work(ctx.game, ctx.actor.id, m, 9, 4),
+      perform(ctx) {
+        const fertId = findFertilizer(ctx.game, ctx.actor.id);
+        const beds = chosen(ctx, fertilizable);
+        if (!fertId || !beds.length) return;
+        ctx.game.give(ctx.actor.id, fertId, -1);
+        saveBeds(
+          ctx.game,
+          beds.map((b) => ({ ...b, fertilized: 5 })),
+        );
+        ctx.game.narrate(`You work rich compost fertilizer into ${beds.length === 1 ? 'the bed' : `${beds.length} beds`}.`, 'good');
+      },
+    });
+
     api.action({
       ...base,
       id: 'farming.clear',

@@ -79,6 +79,8 @@ import {
   picked,
   plantToken,
   recipesForFacility,
+  sanitationToken,
+  TREATMENT_STAGES,
   unsureOf,
 } from '@lifesim/bundled';
 import { formatMoney, type Game, type Place, owns } from '@lifesim/engine';
@@ -131,6 +133,7 @@ export interface Interactable {
     | 'hazard'
     | 'industry'
     | 'workshop'
+    | 'sanitation'
     | 'isru'
     | 'hydro'
     | 'deck'
@@ -1029,6 +1032,51 @@ function nearby(game: Game, ctrl: WorldController, everything: boolean): Interac
           });
         }
       }
+    if (game.content.isLoaded('water'))
+      for (const s of ctrl.getOpenWorld().sanitationNear(me.x, me.z, reach(6.5))) {
+        const beside = [sanitationToken(s.siteId)];
+        if (s.kind === 'privy-cesspit' || s.kind === 'septic-tank') {
+          out.push({
+            id: `sanitation:${s.id}:empty`,
+            kind: 'sanitation',
+            label: s.label,
+            detail: `${Math.round(s.fill)}% full${s.overflowing ? ' · overflowing!' : ` · odor ${s.odor}%`}`,
+            verb: s.kind === 'septic-tank' ? 'Pump septic' : 'Empty cesspit',
+            x: s.x,
+            z: s.z,
+            blocked: null,
+            target: `water.empty-cesspit||${s.siteId}`,
+            beside,
+          });
+        } else {
+          out.push({
+            id: `sanitation:${s.id}:operate`,
+            kind: 'sanitation',
+            label: s.label,
+            detail: `${TREATMENT_STAGES[s.stage]} (${Math.round(s.fill)}% load)`,
+            verb: 'Run treatment stage',
+            x: s.x,
+            z: s.z,
+            blocked: null,
+            target: `water.operate-treatment||${s.siteId}`,
+            beside,
+          });
+        }
+        if ((game.player.inventory['raw-sludge'] ?? 0) >= 1) {
+          out.push({
+            id: `sanitation:${s.id}:compost`,
+            kind: 'sanitation',
+            label: `${s.label} compost bin`,
+            detail: 'Cure raw sludge into farm fertilizer',
+            verb: 'Cure compost',
+            x: s.x,
+            z: s.z,
+            blocked: null,
+            target: 'water.compost-sludge||',
+            beside,
+          });
+        }
+      }
     for (const st of ctrl.getOpenWorld().isruNear(me.x, me.z, reach(4.8))) {
       out.push({
         id: `isru:${st.id}:harvest`,
@@ -1513,6 +1561,7 @@ function nearby(game: Game, ctrl: WorldController, everything: boolean): Interac
     hazard: 0.1,
     industry: 0.3,
     workshop: 0.25,
+    sanitation: 0.28,
     isru: 0.4,
     hydro: 0.35,
     adrift: 0,
@@ -1559,6 +1608,7 @@ function nearby(game: Game, ctrl: WorldController, everything: boolean): Interac
     hazard: -10,
     industry: 0.1,
     workshop: 0.05,
+    sanitation: 0.08,
     isru: 0.15,
     hydro: 0.15,
     land: 9,

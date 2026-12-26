@@ -5,6 +5,7 @@ import {
   lateralBackedAt,
   onRoad,
   roadWidth,
+  sanitationAtDistrict,
   sewerId,
   sewerRoomForRoad,
   spotId,
@@ -249,11 +250,14 @@ export function waterLook(world: World, c: OutdoorChunk): string {
     const off = isStopcockOff(world, p.placeId);
     return [...(lat ? [`lat:${p.placeId}@${lat.since}`] : []), ...(off ? [`off:${p.placeId}`] : [])];
   });
+  const san = sanitationAtDistrict(world, c.district);
+  const sanKey = san ? `san:${san.kind}:${Math.floor(san.fill / 10)}:${san.stage}:${san.overflowing ? 1 : 0}` : '';
   return [
     ...troubles.map((t) => `${t.id}@${t.at}`),
     c.district && backed[c.district] ? `backed${backed[c.district]!.since}` : '',
     c.district && tankerIn(world, c.district) ? `tanker${dry[c.district]!.since}` : '',
     ...local,
+    sanKey,
   ].join('|');
 }
 /** They send a tanker round once a district has been dry for a couple of hours. */
@@ -355,5 +359,102 @@ export function waterMovers(world: World, open: OpenWorld, x: number, z: number,
         });
       }
     }
+  return out;
+}
+
+const SANITATION_SEEN = 105;
+const sanMote = (r: number, c: string, glow = false): PropPart => ({
+  s: 'ball',
+  x: 0,
+  y: -r / 2,
+  z: 0,
+  w: r,
+  h: r,
+  d: r,
+  c,
+  ...(glow ? { glow: true } : {}),
+});
+
+/** Live aeration bubbles, biogas flare flicker, rune purification motes, and full-cesspit odor wisps. */
+export function sanitationMovers(_world: World, open: OpenWorld, x: number, z: number, seconds: number): StreetMover[] {
+  const out: StreetMover[] = [];
+  for (const s of open.sanitationNear(x, z, SANITATION_SEEN)) {
+    if (s.kind === 'treatment-works') {
+      // Rising aqua-white aeration bubbles over dual basins
+      for (let i = 0; i < 4; i++) {
+        const k = (seconds * 0.75 + i / 4) % 1;
+        const size = 0.16 + Math.sin(k * Math.PI) * 0.12;
+        out.push({
+          id: `san-bubble:${s.id}:${i}`,
+          model: 'puff:san:bubble',
+          x: s.x - 1.7 + (i % 2) * 1.15 + Math.sin(seconds * 2.1 + i) * 0.18,
+          y: s.y + 1.18 + k * 0.72,
+          z: s.z - 0.95 + Math.floor(i / 2) * 1.2,
+          yawRad: 0,
+          w: size,
+          d: size,
+          h: size,
+          parts: [sanMote(size, '#e0f7fa', true)],
+          roll: { turn: 0, up: 0, still: [sanMote(1, '#e0f7fa', true)], size },
+        });
+      }
+      // Flickering amber biogas flare tip
+      const fSize = 0.28 + Math.sin(seconds * 11) * 0.08;
+      out.push({
+        id: `san-flare:${s.id}`,
+        model: 'puff:san:flare',
+        x: s.x + 2.25,
+        y: s.y + 3.55 + Math.sin(seconds * 8) * 0.08,
+        z: s.z + 0.95,
+        yawRad: 0,
+        w: fSize,
+        d: fSize,
+        h: fSize,
+        parts: [sanMote(fSize, '#fdba74', true)],
+        roll: { turn: 0, up: 0, still: [sanMote(1, '#fdba74', true)], size: fSize },
+      });
+    } else if (s.kind === 'rune-cistern' || s.kind === 'bio-reclaimer') {
+      for (let i = 0; i < 4; i++) {
+        const a = seconds * 0.95 + (i / 4) * Math.PI * 2;
+        const k = (seconds * 0.45 + i / 4) % 1;
+        const col = i % 2 === 0 ? '#67e8f9' : '#34d399';
+        const size = 0.2 + Math.sin(k * Math.PI) * 0.1;
+        out.push({
+          id: `san-rune:${s.id}:${i}`,
+          model: `puff:san:rune:${i % 2}`,
+          x: s.x + Math.cos(a) * 1.45,
+          y: s.y + 1.15 + k * 1.35,
+          z: s.z + Math.sin(a) * 1.45,
+          yawRad: 0,
+          w: size,
+          d: size,
+          h: size,
+          parts: [sanMote(size, col, true)],
+          roll: { turn: 0, up: 0, still: [sanMote(1, col, true)], size },
+        });
+      }
+    }
+    if (s.kind === 'privy-cesspit' || s.kind === 'septic-tank' || s.fill >= 70 || s.overflowing) {
+      const count = s.overflowing ? 5 : s.fill >= 70 ? 4 : 2;
+      for (let i = 0; i < count; i++) {
+        const k = (seconds * 0.35 + i / count) % 1;
+        const size = (0.28 + k * 0.46) * Math.min(1, (1 - k) * 3);
+        if (size < 0.1) continue;
+        out.push({
+          id: `san-odor:${s.id}:${i}`,
+          model: 'puff:san:odor',
+          x: s.x + (s.kind === 'privy-cesspit' ? 0.85 : 0) + Math.sin(seconds + i * 2.1) * 0.38,
+          y: s.y + 0.72 + k * 1.9,
+          z: s.z - 0.15 + Math.cos(seconds * 0.8 + i * 1.9) * 0.3,
+          yawRad: 0,
+          w: size,
+          d: size,
+          h: size,
+          parts: [sanMote(size, s.overflowing ? '#84cc16' : '#8b9d6b')],
+          roll: { turn: 0, up: 0, still: [sanMote(1, s.overflowing ? '#84cc16' : '#8b9d6b')], size },
+        });
+      }
+    }
+  }
   return out;
 }

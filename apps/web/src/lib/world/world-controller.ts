@@ -12,7 +12,7 @@ import {
 } from '@lifesim/bundled';
 import { LineClimb, type PoleSpec, type WireSpanSpec } from './line-climb';
 import { chimneyMovers, hazardMovers, industryMovers, launchMovers, stationMovers, workshopMovers } from './station-movers';
-import { waterMovers } from './water-scene';
+import { sanitationMovers, waterMovers } from './water-scene';
 import { reducedMotionNow } from '../display';
 import type { Duel } from './duel';
 import { Angler, HAND, type CastSpot, type Tackle } from './angling';
@@ -1848,7 +1848,7 @@ export class WorldController {
     const seconds = typeof document !== 'undefined' && reducedMotionNow() ? 0 : performance.now() / 1000;
     return [
       ...streetMovers(this.game, this.outside.open, this.player.x, this.player.z),
-      ...[stationMovers, chimneyMovers, launchMovers, hazardMovers, industryMovers, workshopMovers, waterMovers].flatMap((moving) =>
+      ...[stationMovers, chimneyMovers, launchMovers, hazardMovers, industryMovers, workshopMovers, waterMovers, sanitationMovers].flatMap((moving) =>
         moving(this.game.world, this.outside.open, this.player.x, this.player.z, seconds),
       ),
       // The one we are on ourselves is drawn with us.

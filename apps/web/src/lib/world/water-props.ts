@@ -35,6 +35,10 @@ const KINDS = [
   'sewer-lateral-blocked',
   'drain-backup',
   'sewer-flow-arrow',
+  'privy-cesspit',
+  'septic-tank',
+  'aeration-basin',
+  'rune-cistern',
 ] as const;
 export type WaterKind = (typeof KINDS)[number];
 const known = new Set<string>(KINDS);
@@ -71,6 +75,10 @@ export const WATER_SIZES: Record<WaterKind, [number, number]> = {
   'sewer-lateral-blocked': [0.64, 0.48],
   'drain-backup': [1.05, 0.72],
   'sewer-flow-arrow': [0.9, 0.28],
+  'privy-cesspit': [4.6, 3.8],
+  'septic-tank': [5.2, 4.0],
+  'aeration-basin': [5.8, 4.6],
+  'rune-cistern': [5.2, 4.4],
 };
 
 const CONCRETE = '#b9b6ae';
@@ -363,6 +371,91 @@ export function buildWaterProp(kind: WaterKind, w: number, d: number): PropPart[
         box(0, 0, 0, w * 0.68, 0.025, 0.09, '#93b9c5'),
         box(w * 0.24, 0, -0.06, 0.22, 0.028, 0.07, '#cfe4ea'),
         box(w * 0.24, 0, 0.06, 0.22, 0.028, 0.07, '#cfe4ea'),
+      ];
+    case 'privy-cesspit':
+      return [
+        // Packed earth & stone pad
+        box(0, 0, 0, 4.6, 0.14, 3.8, '#877861'),
+        // Timber outhouse cabin with pitched roof & plank door
+        box(-1.0, 0.14, -0.45, 1.45, 2.25, 1.45, '#7c5333'),
+        { s: 'gable', x: -1.0, y: 2.39, z: -0.45, w: 1.72, h: 0.72, d: 1.75, c: '#5c3c24' },
+        box(-1.0, 0.2, 0.28, 0.78, 1.72, 0.08, '#91633d'),
+        box(-1.0, 1.56, 0.32, 0.22, 0.24, 0.04, '#1f2937'),
+        box(-0.7, 1.0, 0.34, 0.08, 0.14, 0.06, '#334155'),
+        // Stone-rimmed sunken cesspit vault with heavy timber/iron cover & lifting ring
+        cyl(0.85, 0.14, -0.25, 1.85, 0.36, '#78716c'),
+        cyl(0.85, 0.5, -0.25, 1.55, 0.1, '#57534e'),
+        box(0.85, 0.6, -0.25, 0.28, 0.08, 0.28, '#334155'),
+        // Wooden compost bin with dark humus
+        box(0.95, 0.14, 1.15, 1.35, 0.72, 0.9, '#6b4c32'),
+        box(0.95, 0.78, 1.15, 1.15, 0.12, 0.72, '#3b2f26'),
+        // Quicklime barrel & leaned wooden spade handle
+        cyl(-1.05, 0.14, 1.05, 0.64, 0.85, '#b8a98a', 0.94),
+        cyl(-1.05, 0.99, 1.05, 0.54, 0.04, '#f1f5f9'),
+        limb(-0.18, 0.14, 0.22, 0.08, 1.38, 0.08, 0.05, '#a16207', 1),
+      ];
+    case 'septic-tank':
+      return [
+        // Gravel leach bed apron
+        box(0, 0, 0, 5.2, 0.12, 4.0, '#9ca3af'),
+        // Sunken concrete septic vault slab
+        box(-0.35, 0.12, -0.15, 3.3, 0.32, 2.35, '#a8a29e'),
+        // Twin cast-iron inspection hatches
+        cyl(-1.1, 0.44, -0.15, 0.92, 0.09, '#3f4348'),
+        cyl(0.35, 0.44, -0.15, 0.92, 0.09, '#3f4348'),
+        // Tall iron vent stack with mushroom cap
+        cyl(-1.75, 0.44, -1.05, 0.22, 2.15, '#52525b'),
+        cyl(-1.75, 2.59, -1.05, 0.44, 0.16, '#3f3f46', 0.55),
+        // Cast-iron hand-pump stand, wheel & coiled suction hose
+        box(1.72, 0.12, 0.35, 0.92, 0.62, 0.92, '#475569'),
+        cyl(1.72, 0.74, 0.35, 0.32, 0.85, '#334155'),
+        cyl(1.72, 1.32, 0.84, 0.52, 0.12, '#ca8a04'),
+        box(1.72, 0.12, -0.85, 0.98, 0.38, 0.98, '#1e293b'),
+        box(1.72, 0.5, -0.85, 0.72, 0.22, 0.72, '#475569'),
+      ];
+    case 'aeration-basin':
+      return [
+        // Concrete treatment plant pad
+        box(0, 0, 0, 5.8, 0.16, 4.6, '#b8b5ad'),
+        // Dual aeration basin walls & churning aqua-olive water
+        ...[-1.05, 0.25].map((z) => box(-1.05, 0.16, z, 2.9, 1.05, 1.15, '#94a3b8')),
+        box(-1.05, 1.02, -1.05, 2.55, 0.22, 0.88, '#4e8ea3'),
+        box(-1.05, 1.02, 0.25, 2.55, 0.22, 0.88, '#5a998c'),
+        // Steel catwalk bridge & rotating clarifier arm
+        box(-1.05, 1.24, -0.4, 3.15, 0.12, 0.52, '#cbd5e1'),
+        box(-1.05, 1.65, -0.63, 3.15, 0.06, 0.06, '#e2e8f0'),
+        box(-1.05, 1.65, -0.17, 3.15, 0.06, 0.06, '#e2e8f0'),
+        box(-1.05, 1.24, 0.25, 2.2, 0.1, 0.16, '#334155'),
+        // Anaerobic biogas digester dome & tall flare pipe with amber pilot glow
+        cyl(1.65, 0.16, -0.75, 1.95, 2.15, '#7f9a86'),
+        cyl(1.65, 2.31, -0.75, 1.95, 0.72, '#94ae9a', 0.48),
+        cyl(2.25, 0.16, 0.95, 0.2, 3.2, '#eab308'),
+        { s: 'ball', x: 2.25, y: 3.42, z: 0.95, w: 0.34, h: 0.44, d: 0.34, c: '#fb923c', glow: true },
+        // Stacked green compost fertilizer sacks on pallet
+        box(-1.55, 0.16, 1.55, 1.25, 0.12, 0.85, '#926c44'),
+        box(-1.82, 0.28, 1.55, 0.52, 0.34, 0.65, '#15803d'),
+        box(-1.26, 0.28, 1.55, 0.52, 0.34, 0.65, '#16a34a'),
+      ];
+    case 'rune-cistern':
+      return [
+        // Carved stone/titanium ring basin pad
+        cyl(0, 0, 0, 4.9, 0.22, '#64748b'),
+        cyl(0, 0.22, 0, 4.0, 0.72, '#475569'),
+        cyl(0, 0.84, 0, 3.35, 0.14, '#22d3ee', 1),
+        // Glowing cyan-emerald purification core ring
+        { s: 'cyl', x: 0, y: 0.98, z: 0, w: 1.85, h: 0.12, d: 1.85, c: '#34d399', taper: 1, glow: true },
+        // Four corner brass/steel crystal purifier pylons
+        ...[-1.65, 1.65].flatMap((px) =>
+          [-1.45, 1.45].flatMap((pz): PropPart[] => [
+            cyl(px, 0.22, pz, 0.34, 1.85, '#ca8a04', 0.75),
+            { s: 'ball', x: px, y: 2.15, z: pz, w: 0.38, h: 0.5, d: 0.38, c: '#67e8f9', glow: true },
+          ]),
+        ),
+        // Reed bio-filter stalks / emerald purifier vanes around rear rim
+        ...[-0.9, -0.3, 0.3, 0.9].map((ox) => limb(ox, 0.9, -1.15, ox * 1.05, 1.15, -1.18, 0.08, '#10b981', 0.55)),
+        // Clean reclaimed-water draw trough & spigot
+        box(0, 0.22, 1.85, 1.75, 0.52, 0.68, '#94a3b8'),
+        box(0, 0.66, 1.85, 1.48, 0.1, 0.46, '#7dd3fc'),
       ];
   }
 }

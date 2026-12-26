@@ -8,6 +8,23 @@ Each mod also carries its own semver in its definition; breaking data changes sh
 
 ### Added
 
+- **Cesspits, privies, septic vaults, and realistic 4-stage sewage treatment chains (`@lifesim/mod-water`, `@lifesim/mod-farming`).**
+  Adds era-matched sanitation sites, composting, biogas recovery, reclaimed water storage, groundwater fouling links, and farm fertilizer boosts across
+  medieval, industrial, modern, arcane, and sci-fi settings
+  (`mods/water/src/{sanitation,index}.ts`, `mods/farming/src/{beds,index}.ts`, `packages/bundled/src/index.ts`,
+  `apps/web/src/lib/world/{water-props,water-scene,open-world,world-controller,interactables,street.svelte}.ts`):
+  - **Deterministic sanitation simulation & `water.sanitation` option (`gentle` / `realistic` / `off`):** Spawns one `san:<district>` site per non-void district
+    (including `highspire` and `farlight` grounds) via `water.sanitation` events without touching `game.rng`: `privy-cesspit`, `septic-tank`, `treatment-works`,
+    `rune-cistern`, or `bio-reclaimer`. Unemptied cesspits accumulate fill and odor; in `realistic` mode, overflows trigger `foul:<district>` groundwater boil-water notices.
+    Power cuts or backed sewers stall piped works until cleared.
+  - **5 items, 4-stage processing & farm compost loop:** Registers `raw-sludge`, `compost-fertilizer` (`fertilizer`), `reclaimed-water`, `biogas-canister`, and
+    `quicklime-sack`. Players can `Empty cesspit / pump septic` (quicklime cuts hygiene penalty and yields compost), `Compost sludge into fertilizer`,
+    `Run sewage treatment stage` across 4 stages (harvesting compost, reclaimed water, biogas & **Lore Codex** entries), pour `reclaimed-water` into home storage,
+    and spread fertilizer on beds (`farming.fertilize`: **+35%** growth & yield for 5 days).
+  - **Procedural 2D/2.5D/3D props, live movers & extended `water.net` panel:** Renders `privy-cesspit`, `septic-tank`, `aeration-basin`, and `rune-cistern`
+    on collision-/road-free outdoor aprons with rising aeration bubbles, amber biogas flares, orbiting rune purification motes, odor wisps, overflow foul puddles,
+    `[E]` prompts, and a new Sanitation status row inside the existing `water.net` panel (zero new `SLOTS.me` panels).
+
 - **Realistic vehicle mechanics, upgrades, custom paint, manufacturing, and era-matched workshops (`@lifesim/mod-transport`).**
   Extends owned vehicles with component wear, fuel/battery management, aftermarket tuning & visible hardware overlays, custom finishes, supply-chain vehicle assembly,
   and 5-era outdoor workshop bays across medieval, industrial, modern, arcane, and sci-fi settings

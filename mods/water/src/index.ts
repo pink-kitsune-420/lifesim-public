@@ -26,6 +26,7 @@ import {
   useWater,
   worldPositionOf,
   type PipeTrouble,
+  type TradeGoods,
 } from '@lifesim/mod-core-life';
 import { registerFurniture } from '@lifesim/mod-home';
 import { netOf, pumpsRun, towerNow, troublesOf, waterOf, type WaterDef } from './net';
@@ -43,7 +44,23 @@ import {
   unreportedLeaks,
 } from './state';
 
+import {
+  compostSludge,
+  emptyCesspit,
+  ensureSanitationWorld,
+  operateTreatmentStage,
+  registerSanitationEvents,
+  SANITATION_ITEMS,
+  SANITATION_MODE,
+  sanitationAtDistrict,
+  sanitationSitesOf,
+  stepSanitation,
+  TREATMENT_STAGES,
+  useReclaimedWater,
+} from './sanitation';
+
 export * from './net';
+export * from './sanitation';
 export * from './sewers';
 export * from './state';
 
@@ -168,15 +185,44 @@ export const water: ModDefinition = {
       default: true,
       description: 'In villages with a well, washing and cooking use up what you have fetched.',
     });
+    api.worldOption({
+      id: SANITATION_MODE,
+      anytime: true,
+      label: 'Cesspits, privies & sewage treatment',
+      type: 'select',
+      default: 'gentle',
+      description:
+        'Gentle: steady cesspit fill & 4-stage sewage processing. Realistic: faster fill and overflow contaminates groundwater. Off: disabled.',
+      options: [
+        { value: 'gentle', label: 'Gentle (balanced)' },
+        { value: 'realistic', label: 'Realistic (overflow risk)' },
+        { value: 'off', label: 'Off (disabled)' },
+      ],
+    });
+    for (const item of SANITATION_ITEMS) if (!api.content.items.has(item.id)) api.item(item);
+    const tradeGoods = api.registry<TradeGoods>('trade-goods');
+    for (const id of ['compost-fertilizer', 'biogas-canister']) {
+      tradeGoods.add({ id, buyers: ['shop:groceries', 'shop:hardware', 'shop:gear', 'market', 'warehouse', 'workshop'] });
+    }
     registerActionCategory(api, { id: 'Water', group: 'purpose', order: 29, description: 'Fetching it, saving it, and doing without' });
     registerWaterState(api);
+    registerSanitationEvents(api);
     registerSewers(api);
     api.on('player.set', (_ev, game) => {
       layPipes(game);
       settleWater(game);
+      ensureSanitationWorld(game);
     });
     api.system({ id: 'water.flow', every: 15, run: runWater });
     api.system({ id: 'water.sewers', every: 15, run: floodSewers });
+    api.system({
+      id: 'water.sanitation-tick',
+      every: 60,
+      run(game) {
+        ensureSanitationWorld(game);
+        stepSanitation(game);
+      },
+    });
     api.system({
       id: 'water.notice',
       each: 'player',
@@ -459,26 +505,138 @@ export const water: ModDefinition = {
         return lines.length ? { title: 'Water', blocks: [{ type: 'text', text: lines.join(' ') }] } : null;
       },
     });
+    api.action({
+      id: 'water.empty-cesspit',
+      label: 'Empty cesspit / pump septic',
+      category: 'Water',
+      description: 'Dredge sludge into haulage barrels. Carrying quicklime halves the mess and cures part of it into compost.',
+      minutes: 35,
+      visible(ctx) {
+        if (!ctx.actor.isPlayer) return false;
+        const tok = tokenPlace(ctx.game, ctx.actor.id, 'sanitation');
+        const byTok = tok ? sanitationSitesOf(ctx.game.world).find((s) => s.id === tok) : undefined;
+        if (byTok && (byTok.kind === 'privy-cesspit' || byTok.kind === 'septic-tank')) return true;
+        const here = sanitationAtDistrict(ctx.game.world, ctx.place.district);
+        return !!here && (here.kind === 'privy-cesspit' || here.kind === 'septic-tank') && here.fill >= 15;
+      },
+      variants: (ctx) =>
+        sanitationSitesOf(ctx.game.world)
+          .filter(
+            (s) =>
+              (s.kind === 'privy-cesspit' || s.kind === 'septic-tank') &&
+              (s.district === ctx.place.district || s.id === tokenPlace(ctx.game, ctx.actor.id, 'sanitation')),
+          )
+          .map((s) => ({
+            key: s.id,
+            label: `Empty ${s.label} (${Math.round(s.fill)}% full)`,
+            description: s.overflowing ? 'Overflowing! Clear urgently to prevent groundwater fouling.' : `Odor level ${s.odor}%.`,
+          })),
+      perform(ctx) {
+        const res = emptyCesspit(ctx.game, me(ctx), ctx.variant!.key);
+        if (!res.ok) ctx.game.narrate(res.reason ?? 'Could not empty cesspit.', 'warn');
+      },
+    });
+    api.action({
+      id: 'water.compost-sludge',
+      label: 'Compost sludge into fertilizer',
+      category: 'Water',
+      description: 'Cure 2× Cesspit Sludge (or 1× Sludge + 1× Quicklime Sack) into nutrient-rich Cured Compost Fertilizer.',
+      minutes: 25,
+      visible: (ctx) => !!ctx.actor.isPlayer && (ctx.actor.inventory['raw-sludge'] ?? 0) >= 1,
+      available(ctx) {
+        const inv = ctx.actor.inventory;
+        if ((inv['raw-sludge'] ?? 0) >= 2 || ((inv['raw-sludge'] ?? 0) >= 1 && (inv['quicklime-sack'] ?? 0) >= 1)) return true;
+        return 'Need 2× Cesspit Sludge (or 1× Sludge + 1× Quicklime Sack).';
+      },
+      perform(ctx) {
+        const res = compostSludge(ctx.game, me(ctx));
+        if (!res.ok) ctx.game.narrate(res.reason ?? 'Could not compost sludge.', 'warn');
+      },
+    });
+    api.action({
+      id: 'water.operate-treatment',
+      label: 'Run sewage treatment stage',
+      category: 'Water',
+      description: 'Advance bar-screening, settling, aeration, or anaerobic digestion to reclaim water, compost, and biogas.',
+      minutes: 30,
+      visible(ctx) {
+        if (!ctx.actor.isPlayer) return false;
+        const tok = tokenPlace(ctx.game, ctx.actor.id, 'sanitation');
+        const byTok = tok ? sanitationSitesOf(ctx.game.world).find((s) => s.id === tok) : undefined;
+        if (byTok && byTok.kind !== 'privy-cesspit' && byTok.kind !== 'septic-tank') return true;
+        const here = sanitationAtDistrict(ctx.game.world, ctx.place.district);
+        return !!here && here.kind !== 'privy-cesspit' && here.kind !== 'septic-tank';
+      },
+      variants: (ctx) =>
+        sanitationSitesOf(ctx.game.world)
+          .filter(
+            (s) =>
+              s.kind !== 'privy-cesspit' &&
+              s.kind !== 'septic-tank' &&
+              (s.district === ctx.place.district || s.id === tokenPlace(ctx.game, ctx.actor.id, 'sanitation')),
+          )
+          .map((s) => ({
+            key: s.id,
+            label: `${TREATMENT_STAGES[s.stage]} (${s.label})`,
+            description: `Load ${Math.round(s.fill)}% · ${s.treatedBatches} completed cycle${s.treatedBatches === 1 ? '' : 's'}.`,
+          })),
+      perform(ctx) {
+        const res = operateTreatmentStage(ctx.game, me(ctx), ctx.variant!.key);
+        if (!res.ok) ctx.game.narrate(res.reason ?? 'Could not operate treatment stage.', 'warn');
+      },
+    });
+    api.action({
+      id: 'water.use-reclaimed-water',
+      label: 'Pour reclaimed water into tank',
+      category: 'Water',
+      description: 'Add 25 litres of clarified non-potable water to household storage.',
+      minutes: 5,
+      visible: (ctx) => atHome(ctx) && (ctx.actor.inventory['reclaimed-water'] ?? 0) >= 1,
+      perform(ctx) {
+        const res = useReclaimedWater(ctx.game, me(ctx));
+        if (!res.ok) ctx.game.narrate(res.reason ?? 'Could not pour reclaimed water.', 'warn');
+      },
+    });
     api.panel({
       id: 'water.net',
       slot: SLOTS.me,
       order: 61,
       render(game, ctx) {
-        const net = netOf(game.world, ctx.viewer ? districtOf(game, ctx.viewer) : undefined);
-        if (!net?.districts.length) return null;
+        const dist = ctx.viewer ? districtOf(game, ctx.viewer) : undefined;
+        const net = netOf(game.world, dist);
+        const san = sanitationAtDistrict(game.world, dist);
+        if (!net?.districts.length && !san) return null;
         const { world } = game;
         const { troubles } = waterOf(world);
-        const names = (ids: Record<Id, unknown>) => net.districts.filter((d) => d in ids).map((d) => world.districts[d]?.name ?? d); // prettier-ignore
+        const names = (ids: Record<Id, unknown>) => (net ? net.districts.filter((d) => d in ids).map((d) => world.districts[d]?.name ?? d) : []); // prettier-ignore
         const t = tapsOf(world);
-        const works = troubles[`pumps:${net.id}`] ? 'the pumps have stopped' : troubles[`trunk:${net.id}`] ? 'the pipe to town has burst' : pumpsRun(world, net) ? (net.works.powered ? 'pumping' : 'running') : 'no power'; // prettier-ignore
+        const works = net
+          ? troubles[`pumps:${net.id}`]
+            ? 'the pumps have stopped'
+            : troubles[`trunk:${net.id}`]
+              ? 'the pipe to town has burst'
+              : pumpsRun(world, net)
+                ? net.works.powered
+                  ? 'pumping'
+                  : 'running'
+                : 'no power'
+          : '';
+        const sanNote = san
+          ? `${Math.round(san.fill)}% full · ${san.overflowing ? 'OVERFLOW' : san.kind === 'privy-cesspit' || san.kind === 'septic-tank' ? `odor ${san.odor}%` : TREATMENT_STAGES[san.stage]}`
+          : '';
         const items = [
-          { text: net.works.name, note: `from ${net.from.name}, ${works}` },
-          { text: net.tower.name, note: `${Math.round(towerNow(world, net) * 100)}% full` },
-          ...(net.sewage ? [{ text: net.sewage.name, note: waterOf(world).still[net.id] === undefined ? 'running' : 'no power' }] : []),
+          ...(net?.districts.length
+            ? [
+                { text: net.works.name, note: `from ${net.from.name}, ${works}` },
+                { text: net.tower.name, note: `${Math.round(towerNow(world, net) * 100)}% full` },
+                ...(net.sewage ? [{ text: net.sewage.name, note: waterOf(world).still[net.id] === undefined ? 'running' : 'no power' }] : []),
+              ]
+            : []),
+          ...(san ? [{ text: san.label, note: sanNote }] : []),
         ].map((i) => ({ ...i, text: i.text[0]!.toUpperCase() + i.text.slice(1) }));
         const wrong = ([['Dry', t.dry], ['Boil it first', t.foul], ['Drains blocked', t.backed]] as const).flatMap(([label, ids]) => (names(ids).length ? [`${label}: ${names(ids).join(', ')}.`] : [])); // prettier-ignore
         const blocks: Panel['blocks'] = [{ type: 'list', items }, ...(wrong.length ? [{ type: 'text' as const, text: wrong.join(' ') }] : [])];
-        return { title: net.name, blocks };
+        return { title: net?.name ?? 'Sanitation', blocks };
       },
     });
   },

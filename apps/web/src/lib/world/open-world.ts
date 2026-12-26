@@ -14,7 +14,7 @@ import type { ActivityStation } from './activity-stations';
 import type { HouseRoomZone } from './house-furnish';
 import { houseLook, usualBook, withHouses, type Book } from './house-scene';
 import type { LadderSpec } from './house-climb';
-import { asPiped, streetWater, waterLook, waterStands, type PlumbingSpot, type StreetManhole, type UnderStreet } from './water-scene';
+import { asPiped, streetWater, waterLook, waterObject, waterStands, type PlumbingSpot, type StreetManhole, type UnderStreet } from './water-scene';
 import { layAirfieldPaving } from './airfield-props';
 import { findPuddles, type Puddle } from './puddles';
 import { fruited, plantPatch, speck, type Left } from './plants';
@@ -32,10 +32,13 @@ import {
   HOUSE_UNIT,
   incidentAt,
   inferVehicleEra,
+  sanitationAtDistrict,
   WORKSHOP_THEME,
   type BrigadeStyle,
   type FacilityKind,
   type IndustryEra,
+  type SanitationEra,
+  type SanitationKind,
   type VehicleEra,
   patchId,
   picked,
@@ -252,6 +255,24 @@ export interface OutdoorChunk {
   industrySites?: IndustrySite[];
   /** Era-matched vehicle maintenance, tuning, and manufacturing workshops on this tile. */
   workshopSites?: WorkshopSite[];
+  /** Era-matched cesspits, privies, septic vaults, and sewage treatment works on this tile. */
+  sanitationSpots?: SanitationSpot[];
+}
+
+export interface SanitationSpot {
+  id: string;
+  siteId: string;
+  district: string;
+  era: SanitationEra;
+  kind: SanitationKind;
+  label: string;
+  fill: number;
+  stage: 0 | 1 | 2 | 3;
+  odor: number;
+  overflowing: boolean;
+  x: number;
+  y: number;
+  z: number;
 }
 
 export interface WorkshopSite {
@@ -2521,6 +2542,91 @@ export class OpenWorld implements ChunkStreamer {
       .filter((ws) => Math.hypot(ws.x - x, ws.z - z) <= rangeM)
       .sort((a, b) => Math.hypot(a.x - x, a.z - z) - Math.hypot(b.x - x, b.z - z));
   }
+  sanitationNear(x: number, z: number, rangeM: number): SanitationSpot[] {
+    return this.near(x, z, rangeM)
+      .flatMap((c) => c.sanitationSpots ?? [])
+      .filter((s) => Math.hypot(s.x - x, s.z - z) <= rangeM)
+      .sort((a, b) => Math.hypot(a.x - x, a.z - z) - Math.hypot(b.x - x, b.z - z));
+  }
+  private withSanitationSites(c: OutdoorChunk): OutdoorChunk {
+    if (!c.district || !c.doors.length) return c;
+    const site = sanitationAtDistrict(this.world, c.district);
+    if (!site) return c;
+    // Prefer a door separate from the vehicle workshop anchor when multiple doors exist on this chunk.
+    const ws = c.workshopSites?.[0];
+    const door =
+      (ws ? c.doors.find((d) => Math.hypot(d.x - ws.x, d.z - ws.z) > 16 && this.world.places[d.placeId]?.public) : undefined) ??
+      c.doors.find((d) => {
+        const tags = this.world.places[d.placeId]?.tags ?? [];
+        return tags.includes('sewer') || tags.includes('water') || tags.includes('farm') || tags.includes('smithy') || tags.includes('market');
+      }) ??
+      c.doors.find((d) => this.world.places[d.placeId]?.public) ??
+      c.doors[0];
+    if (!door) return c;
+    const candidates: readonly [number, number][] = [
+      [-12, -11],
+      [12, -11],
+      [-13, 6],
+      [13, 6],
+      [0, 14],
+      [0, -15],
+      [14, -4],
+      [-14, -4],
+      [-10.5, 4.5],
+      [10.5, 4.5],
+    ];
+    const solidFree = (x: number, z: number) => !c.solids.some((s) => s.maxX > x - 3.1 && s.minX < x + 3.1 && s.maxZ > z - 2.6 && s.minZ < z + 2.6);
+    const roadFree = (x: number, z: number) =>
+      ![
+        [0, 0],
+        [-2.5, 0],
+        [2.5, 0],
+        [0, -2.0],
+        [0, 2.0],
+      ].some(([ox, oz]) => c.wayAt(x + ox, z + oz) === 'road');
+    const picked = candidates.find(([dx, dz]) => solidFree(door.x + dx, door.z + dz) && roadFree(door.x + dx, door.z + dz)) ??
+      candidates.find(([dx, dz]) => solidFree(door.x + dx, door.z + dz)) ?? [-12, -11];
+    const sx = door.x + picked[0];
+    const sz = door.z + picked[1];
+    const sy = c.land?.patch.at(sx, sz) ?? 0;
+    const kind =
+      site.kind === 'privy-cesspit'
+        ? 'privy-cesspit'
+        : site.kind === 'septic-tank'
+          ? 'septic-tank'
+          : site.kind === 'treatment-works'
+            ? 'aeration-basin'
+            : 'rune-cistern';
+    const obj = waterObject(`${c.key}:san:${site.id}`, kind, sx, sy, sz, 0, true);
+    const spot: SanitationSpot = {
+      id: `${c.key}:san:${site.id}`,
+      siteId: site.id,
+      district: site.district,
+      era: site.era,
+      kind: site.kind,
+      label: site.label,
+      fill: site.fill,
+      stage: site.stage,
+      odor: site.odor,
+      overflowing: !!site.overflowing,
+      x: sx,
+      y: sy,
+      z: sz,
+    };
+    const overflowPuddles = site.overflowing
+      ? [
+          { n: 4801, x: sx + 1.8, z: sz + 1.9, r: 0.95, long: 1.5, dir: 0.4, from: 0, always: true as const, foul: true as const },
+          { n: 4802, x: sx - 1.4, z: sz + 2.2, r: 0.72, long: 1.3, dir: -0.3, from: 0, always: true as const, foul: true as const },
+        ]
+      : [];
+    return {
+      ...c,
+      objects: [...c.objects, obj],
+      solids: [...c.solids, { minX: sx - obj.w / 2, maxX: sx + obj.w / 2, minZ: sz - obj.d / 2, maxZ: sz + obj.d / 2, baseM: sy, heightM: obj.h }],
+      puddles: overflowPuddles.length ? [...c.puddles, ...overflowPuddles] : c.puddles,
+      sanitationSpots: [...(c.sanitationSpots ?? []), spot],
+    };
+  }
   private withVehicleWorkshops(c: OutdoorChunk): OutdoorChunk {
     if (!c.district || !c.doors.length) return c;
     const matchDoor =
@@ -2929,19 +3035,21 @@ export class OpenWorld implements ChunkStreamer {
   }
   private asCut(whole: OutdoorChunk): OutdoorChunk {
     const { look } = this;
-    const c = this.withVehicleWorkshops(
-      this.withIndustrySites(
-        this.withBuildingHazards(
-          this.withCivicStreets(
-            this.withLaunchRockets(
-              withHouses(
-                this.world,
-                whole,
-                this.houseBook,
-                (o) => (look ? seasonalParts(o.kind, o.id, o.parts, look) : o.parts),
-                this.openedDoors,
-                this.getInteriorMode(),
-                this.insideHouses,
+    const c = this.withSanitationSites(
+      this.withVehicleWorkshops(
+        this.withIndustrySites(
+          this.withBuildingHazards(
+            this.withCivicStreets(
+              this.withLaunchRockets(
+                withHouses(
+                  this.world,
+                  whole,
+                  this.houseBook,
+                  (o) => (look ? seasonalParts(o.kind, o.id, o.parts, look) : o.parts),
+                  this.openedDoors,
+                  this.getInteriorMode(),
+                  this.insideHouses,
+                ),
               ),
             ),
           ),
@@ -2991,9 +3099,9 @@ export class OpenWorld implements ChunkStreamer {
   wetness = 0;
   /** The power, water or gas has gone or come back, somebody has lit a lamp, or a line is down: only the streets it shows in change. */
   private checkPower(): void {
-    const { mains, power, taps, water, gas, gasNet, civicStreets, buildingIncidents, industry } = this.world.flags;
+    const { mains, power, taps, water, sanitation, gas, gasNet, civicStreets, buildingIncidents, industry } = this.world.flags;
     // What burns until a certain time goes out by itself.
-    const now = [mains, power, taps, water, gas, gasNet, civicStreets, buildingIncidents, industry, Math.floor(this.world.time / 15)];
+    const now = [mains, power, taps, water, sanitation, gas, gasNet, civicStreets, buildingIncidents, industry, Math.floor(this.world.time / 15)];
     if (now.every((v, i) => v === this.electric[i])) return;
     this.electric = now;
     for (const [key, c] of this.whole) {

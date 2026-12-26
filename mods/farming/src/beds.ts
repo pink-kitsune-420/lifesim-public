@@ -26,6 +26,8 @@ export interface Bed {
   home?: Id;
   /** Boards on top of the ground, to be taken up again. */
   raised?: true;
+  /** Remaining days of compost/fertilizer boost (speed + yield). */
+  fertilized?: number;
 }
 
 /** A place with beds anyone may work. Cottages and farms have some without being listed. */
@@ -163,20 +165,23 @@ export function dayOn(bed: Bed, crop: CropKind, weather: string | undefined, pac
   const wet = weather === 'rain' ? 100 : bed.water;
   const drink = Math.min(1, wet / 25);
   const crowded = 1 - bed.weeds * 0.006;
-  const step = (drink * crowded * (weather === 'cold' ? 0.6 : weather === 'snow' ? 0.35 : 1)) / (crop.days * pace);
+  const fert = (bed.fertilized ?? 0) > 0;
+  const step = ((drink * crowded * (weather === 'cold' ? 0.6 : weather === 'snow' ? 0.35 : 1)) / (crop.days * pace)) * (fert ? 1.35 : 1);
   const ripe = bed.growth >= 1 ? (bed.ripe ?? 0) + 1 : 0;
   const over = ripe > crop.keeps * Math.sqrt(pace);
   // A crop that takes longer is not more work: it dries out and weeds over more slowly too.
   const ease = Math.sqrt(pace);
   const hurt = (wet < 6 ? 17 : 0) + (bed.weeds > 75 ? 5 : 0) + (over ? 12 : 0);
-  const health = clamp(bed.health + (hurt ? -hurt / ease : wet > 25 ? 5 : 0));
+  const health = clamp(bed.health + (hurt ? -hurt / ease : wet > 25 ? (fert ? 8 : 5) : 0));
+  const { fertilized: _oldFert, ...rest } = bed;
   return {
-    ...bed,
+    ...rest,
     growth: tidy(Math.min(1, bed.growth + step), 1000),
     water: tidy(clamp(wet - (crop.thirst * (DRIES[weather ?? 'cloudy'] ?? 1)) / ease)),
     weeds: tidy(clamp(bed.weeds + (6 + bed.growth * 3) / ease)),
     health: tidy(health),
     ...(ripe ? { ripe } : {}),
+    ...(fert && bed.fertilized! > 1 ? { fertilized: bed.fertilized! - 1 } : {}),
     ...(health <= 0 ? { dead: true as const } : {}),
   };
 }
@@ -186,7 +191,7 @@ export function yieldOf(game: Game, bed: Bed, who: Id): { item: Id; qty: number 
   const crop = cropOf(game, bed);
   if (!crop) return [];
   const skill = game.stat(who, 'skill.growing');
-  const care = (0.35 + 0.65 * (bed.health / 100)) * (1 - bed.weeds * 0.003) * (1 + skill * 0.005);
+  const care = (0.35 + 0.65 * (bed.health / 100)) * (1 - bed.weeds * 0.003) * (1 + skill * 0.005) * ((bed.fertilized ?? 0) > 0 ? 1.35 : 1);
   return crop.yields.filter((y) => game.content.items.has(y.item)).map((y) => ({ item: y.item, qty: Math.max(1, Math.round(y.qty * care)) }));
 }
 
