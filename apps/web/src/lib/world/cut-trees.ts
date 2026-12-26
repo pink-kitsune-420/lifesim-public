@@ -1,5 +1,5 @@
 import { cutTrees, girthOf, grownBack, heightNow, treeId, treeToken, WORTH_FELLING, treeWay, TREE_KINDS, type CutTree } from '@lifesim/bundled';
-import { CUT_AT, isWholeTree, type TreeHit } from '@lifesim/bundled';
+import { CUT_AT, galeToken, isWholeTree, type TreeHit } from '@lifesim/bundled';
 import type { Game } from '@lifesim/engine';
 import { boughsOf, without } from './boughs';
 import { isTree, type OpenWorld } from './open-world';
@@ -11,7 +11,7 @@ import type { Care } from './street.svelte';
 import { fallAngle, STUMP, tipped } from './tipping';
 import type { WorldAABB } from './world-interfaces';
 
-export { fallAngle, FALL_S, tipped } from './tipping';
+export { fallAngle, FALL_S, justFell, tipped } from './tipping';
 
 /** Trees somebody has cut or planted, as things in the world: notched, falling, lying, trimmed, a stump, growing. */
 
@@ -247,6 +247,9 @@ export function waysDown(open: OpenWorld, t: { x: number; z: number; h: number }
     const [ux, uz] = [Math.sin(treeWay(e)), Math.cos(treeWay(e))];
     const found = new Map<string, TreeHit & { lean: number }>();
     let stop = false;
+    // Its crown catches any wire that hangs within reach of the way it falls.
+    const wire = t.h >= 3.5 ? open.wireAcross(t, { x: t.x + ux * t.h * 0.8, z: t.z + uz * t.h * 0.8 }) : null;
+    if (wire) found.set('line', { ...wire, what: 'line', eighth: e, up: 6, lean: Infinity });
     for (let d = 1; d <= t.h && !stop; d += 0.6)
       for (const side of [0, -0.8, 0.8]) {
         const on = open.landingOn(t.x + ux * d + uz * side, t.z + uz * d - ux * side);
@@ -303,6 +306,24 @@ export function treeNear(game: Game, open: OpenWorld, me: { x: number; z: number
   const up = !t.cut || isWholeTree(game.world, t);
   const boughs = up ? boughsOf(grownParts(game, open, t)).map(({ n, y, eighth, thick }) => ({ n, y, eighth, thick })) : [];
   return { ...t, h, token: treeToken({ kind: t.kind, x: t.x, z: t.z, h, ...waysDown(open, { ...t, h }), standing, boughs }) };
+}
+
+/** In a gale: the few trees round about that it might get hold of. Always the same ones for the same spot. */
+export function galeTrees(game: Game, open: OpenWorld, me: { x: number; z: number }): string[] {
+  const cut = cutTrees(game.world);
+  // Counted from the middle of a stretch of land, so that a step to one side does not change them.
+  const [mx, mz] = [Math.round(me.x / 20) * 20, Math.round(me.z / 20) * 20];
+  return open
+    .near(mx, mz, 40)
+    .flatMap((c) => c.objects.filter((o) => isTree(o) && TREE_KINDS[o.kind] && Math.hypot(o.x - mx, o.z - mz) < 40).map((o) => ({ o, town: !!c.town })))
+    .filter(({ o }) => !cut[treeId(o.x, o.z)] && heightOf(o.parts) > 2)
+    .sort((a, b) => hashText(treeId(a.o.x, a.o.z)) - hashText(treeId(b.o.x, b.o.z)))
+    .slice(0, 4)
+    .map(({ o, town }) => {
+      const at = { kind: o.kind, x: o.x, z: o.z, h: heightOf(o.parts) };
+      const boughs = boughsOf(o.parts).map(({ n, y, eighth, thick }) => ({ n, y, eighth, thick }));
+      return galeToken({ ...at, ...waysDown(open, at), standing: town ? 'town' : 'wild', boughs });
+    });
 }
 
 const SAYS: Record<string, string> = {

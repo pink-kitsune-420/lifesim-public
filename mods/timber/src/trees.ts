@@ -52,9 +52,9 @@ export interface Hit {
   eighth: number;
   /**
    * `mine` is a vehicle of whoever looks at the tree, and `ref` says which; for a `thing` it is what kind of thing, and
-   * for a `road` it says 'path' or 'pavement' when it is only that.
+   * for a `road` it says 'path' or 'pavement' when it is only that. A `line` is a wire overhead, and `ref` which one.
    */
-  what: 'road' | 'roof' | 'car' | 'mine' | 'thing';
+  what: 'road' | 'roof' | 'car' | 'mine' | 'thing' | 'line';
   x: number;
   z: number;
   /** Metres from the tree to where it lands on it, and how high that is. */
@@ -101,6 +101,8 @@ export const treeToken = (t: TreeSeen): string =>
     listed(t.boughs?.map((b) => [b.n, Math.round(b.y * 10), b.eighth, Math.round(b.thick)])),
   ].join(':');
 const unlisted = (text: string | undefined): string[][] => (text ? text.split('+').map((v) => v.split('~').map(decodeURIComponent)) : []);
+/** In a gale, the trees round about that it could bring down are told in the same way: the wind needs to know them too. */
+export const galeToken = (t: TreeSeen): string => `gale-${treeToken(t)}`;
 /** And that there is open ground in front of them to plant one in. */
 export const soilToken = (x: number, z: number): string => ['soil', Math.round(x * 10), Math.round(z * 10)].join(':');
 
@@ -110,11 +112,13 @@ const reach = (game: Game, who: Id): Id[] => {
 };
 /** The trees within reach, the ones nobody has touched included. */
 export type TreeHere = TreeSeen & { id: string; cut?: CutTree; hits: Hit[]; boughs: Bough[] };
-export function treesHere(game: Game, who: Id): TreeHere[] {
+export const treesHere = (game: Game, who: Id): TreeHere[] => told(game, who, 'tree');
+export const treesInGale = (game: Game, who: Id): TreeHere[] => told(game, who, 'gale-tree');
+function told(game: Game, who: Id, as: string): TreeHere[] {
   const cut = cutTrees(game.world);
   return reach(game, who).flatMap((b) => {
     const [what, kind, x, z, h, clear, standing, hit, bough] = b.split(':');
-    if (what !== 'tree' || !KINDS[kind!]) return [];
+    if (what !== as || !KINDS[kind!]) return [];
     const id = `${x}:${z}`;
     const seen = { id, kind: kind!, x: Number(x) / 10, z: Number(z) / 10, h: Number(h) / 10, clear: Number(clear), standing: standing as Standing };
     if (Object.values(seen).some((v) => Number.isNaN(v))) return [];
@@ -204,7 +208,7 @@ export const CUT_AT = 0.36;
 export function restOn(t: { h: number }, hits: readonly Hit[]): number {
   const long = t.h * 0.92;
   return hits.reduce((least, h) => {
-    if (h.what === 'road' || h.what === 'thing') return least;
+    if (h.what === 'road' || h.what === 'thing' || h.what === 'line') return least;
     const up = Math.max(0.05, h.up - CUT_AT);
     return Math.min(least, Math.hypot(h.far, up) < long ? Math.atan2(h.far, up) : Math.asin(Math.min(1, h.far / long)));
   }, Math.PI / 2);

@@ -1331,6 +1331,7 @@ export {
   climbReason,
   CUT_AT,
   fellFrom,
+  galeToken,
   isRoped,
   isWhole as isWholeTree,
   topOf as topOfTree,

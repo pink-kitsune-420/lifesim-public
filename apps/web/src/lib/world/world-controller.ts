@@ -2,7 +2,7 @@ import { stationMovers } from './station-movers';
 import { reducedMotionNow } from '../display';
 import type { Duel } from './duel';
 import { Angler, HAND, type CastSpot, type Tackle } from './angling';
-import { BOUGH_S, boughsFalling, cutTreeParts, cutTreesAround, FALL_S } from './cut-trees';
+import { BOUGH_S, boughsFalling, cutTreeParts, cutTreesAround, FALL_S, justFell } from './cut-trees';
 import { bedsAround } from './growing';
 import { scuffleStance, squaredUp } from './scuffle';
 import { deckBody, deckTop, keepOnDeck, onDeckToWorld, walkDeck, worldToDeck, type Aboard, type Deck } from './decks';
@@ -1397,7 +1397,7 @@ export class WorldController {
     if (this.stages?.of === now) return;
     const was = this.stages?.all;
     const all = new Map(Object.values(now).map((t) => [t.id, t.stage]));
-    if (was) for (const [id, stage] of all) if (stage === 'down' && was.get(id) === 'notched') this.coming.set(id, 0);
+    if (was) for (const t of Object.values(now)) if (justFell(t, was.get(t.id))) this.coming.set(t.id, 0);
     const lost = new Map(Object.values(now).map((t) => [t.id, t.stage === 'pruned' ? (t.lost ?? 0) : 0]));
     if (this.stages)
       for (const [id, bits] of lost) {

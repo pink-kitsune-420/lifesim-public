@@ -43,6 +43,7 @@ import {
   slipped,
   bringBack,
   dronesWith,
+  isStormy,
   letGo,
   sendDrone,
   stowDrone,
@@ -54,7 +55,7 @@ import {
   leftBehind,
 } from '@lifesim/bundled';
 import { AnglingState } from './angling.svelte';
-import { CLIMB, treeCare } from './cut-trees';
+import { CLIMB, galeTrees, treeCare } from './cut-trees';
 import { bedCare, bedWants, groundCare, savedBed } from './growing';
 import { shortActorLabel } from '../../components/world/world-stage-state';
 import { Trail } from './leave-marks';
@@ -294,7 +295,8 @@ export class StreetState {
         this.reach = reach;
       }
       const water = ctrl.angling ? [waterId(ctrl.angling.spot)] : [];
-      ctrl.noteBeside([...water, ...new Set(reach.flatMap((i) => i.beside ?? (i.kind === 'animal' ? [i.target!] : [])))]);
+      const gale = !this.everything && ctrl.isOutside && !ctrl.aloft && isStormy(game.world) ? galeTrees(game, ctrl.getOpenWorld(), me) : [];
+      ctrl.noteBeside([...water, ...gale, ...new Set(reach.flatMap((i) => i.beside ?? (i.kind === 'animal' ? [i.target!] : [])))]);
       if (this.caring && !reach.some((i) => i.target === this.caring!.id || `logs:${i.target}` === this.caring!.id)) this.caring = null;
       const there = this.wanted && reach.find((i) => i.id === this.wanted!.id);
       if (there) {

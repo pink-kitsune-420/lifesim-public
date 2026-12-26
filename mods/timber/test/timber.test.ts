@@ -2,8 +2,9 @@ import { describe, expect, it } from 'vitest';
 import { Game, loadMods, WorldHost, type Content } from '@lifesim/engine';
 import { BUNDLED_MODS, DEFAULT_MODS, modsForSetting } from '@lifesim/bundled';
 import { readyStyle, styleById, styleTrouble, weaponOf } from '@lifesim/mod-combat';
-import { groundPiles, setWorldPosition } from '@lifesim/mod-core-life';
-import { cutTrees, FELLING, girthOf, grownBack, logsIn, minutesOn, soilToken, treeToken, under, wayOf, type CutTree } from '../src/index';
+import { cutIn, groundPiles, owedBy, setWorldPosition } from '@lifesim/mod-core-life';
+import { faultsOf } from '@lifesim/mod-power';
+import { cutTrees, FELLING, galeToken, girthOf, grownBack, logsIn, minutesOn, soilToken, treeToken, under, wayOf, type CutTree } from '../src/index';
 
 const content = loadMods(BUNDLED_MODS, modsForSetting(BUNDLED_MODS, 'aldermere', DEFAULT_MODS, DEFAULT_MODS)).content;
 const life = (c: Content = content, scenario = 'aldermere.cottage', seed = 5) =>
@@ -215,5 +216,57 @@ describe('an axe in a fight', () => {
     expect(styleTrouble(g, me, style, true)).toBeNull();
     expect(readyStyle(g, me, true, style).weapon).toBe('axe');
     expect(weaponOf(g, readyStyle(g, me, false, style).weapon)!.practice).toBe(true);
+  });
+});
+
+describe('trees and power lines', () => {
+  const city = loadMods(BUNDLED_MODS, DEFAULT_MODS).content;
+  const born = (often = 'never', damage = true) =>
+    Game.create(city, 'city.new-in-town', {
+      seed: 5, player: { name: 'Alex', pronouns: 'they', age: 25 }, options: { 'power.cuts': often, 'timber.damage': damage },
+    }); // prettier-ignore
+  const LINE = { eighth: 4, what: 'line' as const, x: OAK.x, z: OAK.z - 3, far: 3, up: 6, ref: 'mains:riverside' };
+
+  it('brings the line down with the tree, puts the street in the dark and sends a bill', () => {
+    const g = born();
+    g.advance(30);
+    g.give(g.player.id, 'axe', 1);
+    stand(g, [treeToken({ ...OAK, clear: 0, hits: [LINE] })]);
+    expect(does(g, 'timber.notch', `${ID}/4`)!.label).toMatch(/power line/);
+    felledOnto(g);
+    expect(faultsOf(g.world)).toMatchObject([{ id: 'mains:riverside', cause: 'tree', by: g.player.id }]);
+    expect(cutIn(g.world, 'riverside')).toBeTruthy();
+    expect(owedBy(g, g.player.id).some((b) => /power line/.test(b.name))).toBe(true);
+  });
+  const felledOnto = (g: Game) => {
+    g.setStats(g.player.id, { [FELLING]: 100 });
+    go(g, 'timber.notch', `${ID}/4`);
+    go(g, 'timber.fell', ID);
+  };
+
+  const gale = (g: Game, hours: number, storm = true) => {
+    for (let i = 0; i < hours * 4; i++) {
+      g.setFlag(undefined, 'weather', { id: 'rain', label: 'Storm', line: '', ...(storm ? { storm } : {}) });
+      stand(g, [galeToken({ ...OAK, kind: 'dead-tree', clear: 1 << 2, hits: [LINE] })], { x: OAK.x + 30, z: OAK.z });
+      g.advance(15);
+    }
+  };
+  it('lets a gale do it too, and nobody is asked to pay', () => {
+    const g = born();
+    gale(g, 60);
+    const down = tree(g);
+    expect(down.stage).toBe('down');
+    expect(down.by).toBeUndefined();
+    expect([2, 4]).toContain(Math.round((down.way ?? 0) / (Math.PI / 4)));
+    expect(owedBy(g, g.player.id)).toEqual([]);
+    expect(Game.replay(city, g.log).world.flags.timber).toEqual(g.world.flags.timber);
+  });
+  it('needs a gale for that, and the setting', () => {
+    const calm = born();
+    gale(calm, 60, false);
+    expect(cutTrees(calm.world)).toEqual({});
+    const safe = born('never', false);
+    gale(safe, 60);
+    expect(cutTrees(safe.world)).toEqual({});
   });
 });

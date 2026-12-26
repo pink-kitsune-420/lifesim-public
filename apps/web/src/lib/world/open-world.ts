@@ -1,3 +1,4 @@
+import { justFell } from './tipping';
 import { asPowered, highLines, powerLook, powerObject, relit, strungObject, underLine, type Strung } from './power-scene';
 import { isPowerProp, POWER_SIZES, wire } from './power-props';
 import { layAirfieldPaving } from './airfield-props';
@@ -1870,7 +1871,7 @@ export class OpenWorld implements ChunkStreamer {
     const now = cutTrees(this.world);
     const [was, wasBroken, wasPicked] = [this.timber, this.broken, this.gathered];
     const gathered = picked(this.world);
-    if (was && now !== was && Object.values(now).some((t) => t.stage === 'down' && was[t.id]?.stage === 'notched')) this.waits = true;
+    if (was && now !== was && Object.values(now).some((t) => justFell(t, was[t.id]?.stage))) this.waits = true;
     const broken = this.waits ? (wasBroken ?? {}) : brokenThings(this.world);
     // Half a day on, somebody has covered the hole.
     const covered = new Set(Object.values(broken).filter((b) => this.world.time - b.at > 720).map((b) => b.id)); // prettier-ignore
@@ -2163,6 +2164,23 @@ export class OpenWorld implements ChunkStreamer {
         c.objects.some((o) => Math.abs(o.x - x) < o.w / 2 + within && Math.abs(o.z - z) < o.d / 2 + within),
     );
   }
+  /** The first street wire between two points, and where. */
+  wireAcross(a: { x: number; z: number }, b: { x: number; z: number }): { ref: string; x: number; z: number; far: number } | null {
+    const [dx, dz] = [b.x - a.x, b.z - a.z];
+    let best: { ref: string; x: number; z: number; far: number } | null = null;
+    for (const c of this.near(a.x, a.z, 24))
+      for (const { strung: s } of c.objects) {
+        if (s?.a.kind !== 'pole') continue;
+        const [ex, ez] = [s.b.x - s.a.x, s.b.z - s.a.z];
+        const turn = dx * ez - dz * ex;
+        if (Math.abs(turn) < 1e-6) continue;
+        const [k, along] = [((s.a.x - a.x) * ez - (s.a.z - a.z) * ex) / turn, ((s.a.x - a.x) * dz - (s.a.z - a.z) * dx) / turn];
+        if (k < 0 || k > 1 || along < 0 || along > 1) continue;
+        const far = k * Math.hypot(dx, dz);
+        if (!best || far < best.far) best = { ref: s.line, x: a.x + dx * k, z: a.z + dz * k, far };
+      }
+    return best;
+  }
   /** What something falling here would come down on: null for wild ground, and 'stop' for what no tree should land on. */
   landingOn(x: number, z: number): Pick<TreeHit, 'what' | 'x' | 'z' | 'ref' | 'place' | 'up'> | 'stop' | null {
     const over = (b: WorldAABB, by: number) => x > b.minX - by && x < b.maxX + by && z > b.minZ - by && z < b.maxZ + by;
@@ -2172,7 +2190,8 @@ export class OpenWorld implements ChunkStreamer {
     const chunks = this.near(x, z, 8);
     if (chunks.some((c) => inWater(c.water, x, z, 0.3))) return 'stop';
     const under = chunks.flatMap((c) =>
-      c.objects.filter((o) => o.solid && !isTree(o) && Math.abs(o.x - x) < o.w / 2 + 0.3 && Math.abs(o.z - z) < o.d / 2 + 0.3),
+      // A pole goes over with its wires.
+      c.objects.filter((o) => o.solid && !isTree(o) && o.kind !== 'power-pole' && Math.abs(o.x - x) < o.w / 2 + 0.3 && Math.abs(o.z - z) < o.d / 2 + 0.3),
     );
     if (under.some((o) => o.kind !== 'building' && o.kind !== 'car' && !THINGS.has(o.kind))) return 'stop';
     const house = under.find((o) => o.kind === 'building');

@@ -5,6 +5,7 @@ import {
   breakThing,
   containerItemCount,
   diceFor,
+  isStormy,
   nextPileId,
   pilesHere,
   registerActionCategory,
@@ -14,6 +15,7 @@ import {
   type TradeGoods,
 } from '@lifesim/mod-core-life';
 import type { FightingStyle, Weapon } from '@lifesim/mod-combat';
+import { breakLine, faultsOf } from '@lifesim/mod-power';
 import { breakVehicle, vehicleDefs, vehiclesOf } from '@lifesim/mod-transport';
 import { climbable, climbed, climbReason, fellFrom, isRoped, REACH_UP, registerClimbing, topOf } from './climbing';
 import {
@@ -31,6 +33,7 @@ import {
   sticksIn,
   treeId,
   treesHere,
+  treesInGale,
   under,
   wayOf,
   restOn,
@@ -122,7 +125,7 @@ export const timber: ModDefinition = {
   version: '0.1.0',
   description: 'Climb trees, cut boughs off them, fell them where you want them to fall, saw them up, split them or cut planks, and plant another.',
   requires: { 'core-life': '^0.3.2' },
-  optional: { crafting: '^0.1.0', combat: '^0.2.1', transport: '^0.1.1' },
+  optional: { crafting: '^0.1.0', combat: '^0.2.1', transport: '^0.1.1', power: '^0.1.0' },
   tags: ['countryside'],
   setup(api) {
     const items: ItemDef[] = [
@@ -252,12 +255,13 @@ export const timber: ModDefinition = {
       if (h.what === 'road') return `the ${h.ref ?? 'road'}`;
       if (h.what === 'roof') return !place ? 'a house' : game.char(who).homeId === place.id ? 'your own home' : place.name;
       if (h.what === 'car') return 'somebody’s car';
+      if (h.what === 'line') return 'a power line';
       if (h.what === 'thing') return THINGS[h.ref ?? '']?.[0] ?? 'something that isn’t yours';
       const v = vehiclesOf(game, who).find((q) => q.uid === h.ref);
       return `your ${(v && vehicleDefs(game).get(v.kind)?.label.toLowerCase()) || 'vehicle'}`;
     };
     /** "the road and your car", the worst first. */
-    const WORST: Hit['what'][] = ['roof', 'mine', 'car', 'thing', 'road'];
+    const WORST: Hit['what'][] = ['roof', 'mine', 'car', 'line', 'thing', 'road'];
     const onto = (ctx: ActionCtx, hits: readonly Hit[]): string => {
       const all = [...new Set([...hits].sort((a, b) => WORST.indexOf(a.what) - WORST.indexOf(b.what)).map((h) => calledOf(ctx.game, me(ctx), h)))];
       return all.length > 1 ? `${all.slice(0, 2).join(' and ')}` : (all[0] ?? '');
@@ -350,9 +354,8 @@ export const timber: ModDefinition = {
       trees(ctx).filter(which).map((t) => ({ key: t.id, label: label(t) })); // prettier-ignore
 
     /** What a tree does to whatever it comes down on, and who hears about it. */
-    const landOn = (ctx: ActionCtx, t: Here, way: number, hits: readonly Hit[]): void => {
-      const { game } = ctx;
-      const who = me(ctx);
+    const landOn = (game: Game, who: Id, t: Here, way: number, hits: readonly Hit[], wind = false): void => {
+      const by = wind ? {} : { by: who };
       const heavy = 0.6 + girthOf(t) / 70;
       const owed: string[] = [];
       for (const h of hits) {
@@ -361,7 +364,13 @@ export const timber: ModDefinition = {
         if (h.what === 'road') says('road');
         else if (h.what === 'mine') {
           says('car');
-          if (h.ref && game.content.isLoaded('transport')) breakVehicle(game, who, h.ref, `The ${name(t)} you felled`);
+          if (h.ref && game.content.isLoaded('transport')) breakVehicle(game, who, h.ref, wind ? 'The wind' : `The ${name(t)} you felled`);
+        } else if (h.what === 'line') {
+          says('line');
+          const at = { x: Math.round(h.x * 10) / 10, z: Math.round(h.z * 10) / 10 };
+          if (h.ref && game.content.isLoaded('power') && !faultsOf(game.world).some((f) => f.id === h.ref)) breakLine(game, h.ref, 'tree', { ...at, ...by });
+          if (wind) continue;
+          if (breakThing(game, { what: 'thing', name: 'the power line you brought down', ...at, size: 3, by: who }).owed) owed.push(it);
         } else {
           const size = h.what === 'thing' ? (THINGS[h.ref ?? '']?.[1] ?? 0.5) : heavy;
           // A house too tall to fall over is hit as high up as the tree is long.
@@ -379,14 +388,14 @@ export const timber: ModDefinition = {
             way,
             hit: landed,
             size,
-            by: who,
+            ...by,
             ...(h.place ? { place: h.place } : {}),
           });
           says(h.what);
           if (b.owed) owed.push(it);
         }
       }
-      if (towns(game, t)) {
+      if (!wind && towns(game, t)) {
         breakThing(game, { what: 'tree', name: 'one of the town’s trees', x: t.x, z: t.z, size: heavy, by: who });
         owed.push('the tree');
       }
@@ -395,6 +404,48 @@ export const timber: ModDefinition = {
         game.remember(c.id, [who], `Saw ${game.char(who).name} bring a tree down on ${owed[0]}.`, { kind: 'life', salience: 5 });
       game.narrate('It didn’t go unheard. You are asked for your name, and told what it will cost: you have three days to pay.', 'warn');
     };
+
+    // A gale does it too. It needs no permission, but it never takes anybody's head off.
+    api.system({
+      id: 'timber.gale',
+      every: 60,
+      offset: 30,
+      run(game) {
+        if (!isStormy(game.world) || !harm(game)) return;
+        const dice = diceFor(game, 'timber.gale');
+        const done = new Set<string>();
+        for (const c of Object.values(game.world.characters)) {
+          if (!c.isPlayer || isAway(game.world, c.id)) continue;
+          for (const t of treesInGale(game, c.id)) {
+            const [luck, turn, which] = [dice.next(), dice.next(), dice.next()];
+            if (done.has(t.id) || !isWhole(game.world, t)) continue;
+            done.add(t.id);
+            const people = Object.values(game.world.characters).flatMap((q) => {
+              const pos = q.isPlayer ? worldPositionOf(game.world, q.id) : undefined;
+              return pos?.room === null ? [pos] : [];
+            });
+            if (people.some((p) => p.tree === t.id)) continue;
+            if (luck < (t.kind === 'dead-tree' ? 0.16 : 0.05)) {
+              const ways = Array.from({ length: 8 }, (_, i) => (i + Math.floor(turn * 8)) % 8).filter(
+                (e) => (t.clear & (1 << e) || t.hits.some((h) => h.eighth === e)) && !people.some((p) => under(t, wayOf(e), p)),
+              );
+              if (!ways.length) continue;
+              const way = wayOf(ways[0]!);
+              const hits = hitsOf(game, t, way);
+              const rest = Math.round(restOn(t, hits) * 1000) / 1000;
+              const blocks = hits.some((h) => h.what !== 'thing' && h.what !== 'mine') || t.standing === 'town';
+              set(game, t, 'down', way, { by: undefined, ...(blocks ? { blocks: true } : {}), ...(rest < 1.5 ? { rest } : {}) });
+              game.narrate(say(game, 'timber.gale.tree', { tree: name(t) }, { who: c.id }), 'warn');
+              landOn(game, c.id, t, way, hits, true);
+            } else if (luck < 0.2 && t.boughs.length) {
+              const b = t.boughs[Math.floor(which * t.boughs.length)]!;
+              set(game, t, 'pruned', undefined, { by: undefined, lost: (t.cut?.lost ?? 0) | (1 << b.n) });
+              game.narrate(say(game, 'timber.gale.bough', { tree: name(t) }, { who: c.id }), 'info');
+            }
+          }
+        }
+      },
+    });
 
     api.action({
       ...base,
@@ -437,7 +488,7 @@ export const timber: ModDefinition = {
         });
         game.narrate(say(game, safe && Math.abs(went - meant) > 0.22 ? 'timber.askew' : 'timber.down', { tree: name(t) }, { who: me(ctx) }), 'good');
         game.addStats(me(ctx), { 'need.fun': 5 });
-        landOn(ctx, t, way, hits);
+        landOn(game, me(ctx), t, way, hits);
       },
     });
 
@@ -742,6 +793,15 @@ export const timber: ModDefinition = {
       'There is a bang, a great deal of glass, and {it} is a good deal lower than it was.',
       'It lands square on {it}. The alarm goes off, and then thinks better of it.',
     ]);
+    api.text('timber.hit.line', [
+      'It takes the wires with it. There is a blue flash, a bang, and every hum in the street stops.',
+      'The wires stretch, and stretch, and then a pole cracks. Something down the road goes dark.',
+    ]);
+    api.text('timber.gale.tree', [
+      'A crack like a shot, over the wind. A {tree} goes down not far from you.',
+      'The ground heaves, and a {tree} leans, and keeps leaning. The gale has it.',
+    ]);
+    api.text('timber.gale.bough', ['The wind tears a bough off a {tree}. It lands with a thud you feel.', 'Something big comes down out of a {tree}, leaves and all.']);
     api.text('timber.hit.thing', ['It takes {it} down with it.', 'On its way it flattens {it}.']);
     api.text('timber.prune', [
       'A cut from below first, so that it doesn’t tear, and then from above. It drops where you wanted it.',

@@ -5,6 +5,9 @@ import type { PropPart } from './prop-parts';
 
 /** Height of the cut: what is left standing. */
 export const STUMP = CUT_AT;
+/** Whether a tree has only now come down: it was cut, or a gale took it as it stood. */
+export const justFell = (t: { stage: string; by?: string }, was: string | undefined): boolean =>
+  t.stage === 'down' && (was === 'notched' || (!t.by && was !== 'down'));
 /** Seconds from the last cut until it lies still. */
 export const FALL_S = 2.6;
 

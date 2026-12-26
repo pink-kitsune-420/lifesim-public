@@ -10,6 +10,7 @@
     "@lifesim/engine": "*",
     "@lifesim/mod-combat": "*",
     "@lifesim/mod-core-life": "*",
+    "@lifesim/mod-power": "*",
     "@lifesim/mod-transport": "*"
   },
   "license": "Apache-2.0",
