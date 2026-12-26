@@ -172,6 +172,28 @@ function wireUtilityBuilding(game: Game, h: House): void {
     if (game.char(h.own).isPlayer) {
       game.narrate(`${h.name} pumps come online, easing load on the ${game.world.districts[h.district]?.name ?? h.district} sewers.`, 'good');
     }
+  } else if (cls === 'launch-pad' || cls === 'habitat-dome') {
+    const prevSites =
+      (game.world.flags.builtSpaceSites as unknown as
+        Record<Id, { id: Id; houseId: Id; placeId: Id; district: Id; name: string; kind: 'launch-pad' | 'habitat-dome' }> | undefined) ?? {};
+    const siteId = `site:${h.id}`;
+    const placeId = h.place ?? `house.${h.id}`;
+    game.emit('flag.set', {
+      key: 'builtSpaceSites',
+      value: {
+        ...prevSites,
+        [siteId]: { id: siteId, houseId: h.id, placeId, district: h.district, name: h.name, kind: cls },
+      } as never,
+    });
+    patchHouse(game, h.id, { utilityOnline: true });
+    if (game.char(h.own).isPlayer) {
+      game.narrate(
+        cls === 'launch-pad'
+          ? `${h.name} pad is certified for orbital launches (25% propellant discount in ${game.world.districts[h.district]?.name ?? h.district}).`
+          : `${h.name} pressure dome seals tight — breathable air and closed-loop water are online.`,
+        'good',
+      );
+    }
   }
 }
 

@@ -70,6 +70,15 @@ reported).
 | `magicTheme`, `magicLevel` | Optional custom `MagicTheme` object (registered when `magic` is loaded) and default rarity (`none`, `rare`, or `common`) |
 | `history` | Optional simulated `WorldHistoryChronicle` (`seed`, `startYear`, `dropInYear`, `endYear`, `eras[]`, `events[]`, `ruins[]`) stored in `world.flags.worldHistory` |
 
+### Rockets, dynamic ports & space-age buildings
+
+The `spacecraft` and `building` mods expose modular, replay-safe registries and world flags for orbital programs and off-world bases:
+
+- **`rocket-vehicles` registry:** Add custom staged chemical, nuclear, or arcane launch vehicles (`{ id, label, description, kind, minAge, magic?, reusable?, grantsAirWard?, crewCap, cost, stages[] }`).
+- **Dynamic ports & built space sites:** `world.flags.dynamicPorts` stores lazily bootstrapped `PortDef` records (`ensureLaunchSystem(game)`), and `world.flags.builtSpaceSites` tracks completed player-built `launch-pad` and `habitat-dome` structures (`builtSpaceSitesOf(world)`). `portsOf(game)` merges static registry ports, dynamic ports, and built space sites automatically.
+- **Mission actions & flags:** `spacecraft.{bootstrap-program,launch-prep,fuel-stage,launch-mission,advance-stage,survey-body,return-home,abort-mission}` persist state in `world.flags.{spaceMission,spaceSurveys,completedMissions}` and append surface discoveries via `lore.add`.
+- **Building classes & parts:** `launch-pad` (`bp.launch-pad`, `'launch-site'` tag, 25% propellant discount) and `habitat-dome` (`bp.habitat-dome`, `'pressurized'` tag, breathable indoors on airless worlds) use `footing.launch-pad`, `wall.pressure-hull`, `roof.pressure-dome`, `wiring.life-support`, and `plumbing.water-recycler`.
+
 ### Character actions in a pack
 
 An optional `actions` list adds choices for interacting with another character at the same place. Import the pack

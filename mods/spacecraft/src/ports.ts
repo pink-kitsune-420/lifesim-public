@@ -34,8 +34,56 @@ export const LONG = 12 * HOUR;
 /** Getting up and coming down again. */
 const LEAST = 90;
 
+/** World flag holding lazily bootstrapped or dynamic landing ports (e.g., Earth/LEO/Luna/Mars). */
+export const DYNAMIC_PORTS = 'dynamicPorts';
+/** World flag tracking player-built launchpads and pressurized habitat domes registered by `mods/building`. */
+export const BUILT_SPACE_SITES = 'builtSpaceSites';
+
+export interface BuiltSpaceSite {
+  id: Id;
+  houseId: Id;
+  placeId: Id;
+  district: Id;
+  name: string;
+  kind: 'launch-pad' | 'habitat-dome';
+}
+
+export const builtSpaceSitesOf = (world: World): Record<Id, BuiltSpaceSite> =>
+  (world.flags[BUILT_SPACE_SITES] as unknown as Record<Id, BuiltSpaceSite> | undefined) ?? {};
+
 export const shipsOf = (game: Game) => game.content.customRegistry<ShipDef>('ships');
-export const portsOf = (game: Game) => game.content.customRegistry<PortDef>('ports')?.all() ?? [];
+export const portsOf = (game: Game): PortDef[] => {
+  const base = game.content.customRegistry<PortDef>('ports')?.all() ?? [];
+  const dynamic = (game.world.flags[DYNAMIC_PORTS] as unknown as PortDef[] | undefined) ?? [];
+  const out: PortDef[] = [];
+  const seen = new Set<Id>();
+  const groundsWithPort = new Set<Id>();
+  for (const p of [...base, ...dynamic]) {
+    if (seen.has(p.id)) continue;
+    seen.add(p.id);
+    out.push(p);
+    const g = groundOfPort(game.world, p);
+    if (g) groundsWithPort.add(g.id);
+  }
+  for (const site of Object.values(builtSpaceSitesOf(game.world))) {
+    if (seen.has(site.id) || !game.world.districts[site.district]) continue;
+    const g = groundOfDistrict(game.world, site.district);
+    if (site.kind !== 'launch-pad' && g && groundsWithPort.has(g.id)) continue;
+    seen.add(site.id);
+    if (g) groundsWithPort.add(g.id);
+    out.push({
+      id: site.id,
+      label: site.name,
+      district: site.district,
+      stop: site.placeId,
+      arriving:
+        site.kind === 'launch-pad'
+          ? `Touchdown on ${site.name}. Blast deflectors cool beneath the pad.`
+          : `Docked beside ${site.name}. Airlock seals close and breathable air fills the bay.`,
+    });
+  }
+  return out;
+};
 /** The port on the ground a place is on. */
 export function portAt(game: Game, place: Place): PortDef | null {
   const ground = groundOfDistrict(game.world, place.district);

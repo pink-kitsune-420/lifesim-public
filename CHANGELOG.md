@@ -8,6 +8,26 @@ Each mod also carries its own semver in its definition; breaking data changes sh
 
 ### Added
 
+- **Kerbal-lite real rockets, launchpads, orbital missions & pressurized planetary base building.** Adds staged rocket and arcane
+  aether-vessel launches, lazy Sol solar-system bootstrapping, surface surveys into the Lore Codex, and buildable launch pads &
+  pressurized habitat domes (`mods/spacecraft/src/{rockets,ports,index}.ts`, `mods/building/src/{parts,methods,trades,classes,house,work}.ts`,
+  `mods/eras/src/oakridge.ts`, `packages/bundled/src/{index,universe-gen}.ts`, `apps/web/src/components/{SpaceChart,Scene}.svelte`,
+  `apps/web/src/lib/world/house-parts.ts`):
+  - **Staged rockets & arcane craft (`rocket-vehicles` registry):** Ships five vehicles gated by `transport` / `building` track eras and
+    magic level (`orbital-capsule`, `lunar-lander`, `reusable-shuttle`, `deep-cruiser`, and `aether-vessel` with an arcane vacuum air-ward
+    envelope). Computes realistic transfer Δv via `mods/spacecraft/src/orbits.ts` (including powered descent burns for airless moons).
+  - **Lazy Sol bootstrap & replay-safe mission lifecycle:** Single-ground worlds (`Oakridge 1978`, `Linden City`, etc.) can run
+    `spacecraft.bootstrap-program` to chart Earth, LEO Station, Luna, and Ares (Mars) on demand without altering existing saves or
+    `sitesOf(world)` ordering. Event-sourced mission state (`spaceMission`, `spaceSurveys`, `completedMissions`) supports
+    `launch-prep`, `fuel-stage` (issuing `vac-suit` or `aether-ward-charm`), `launch-mission`, `advance-stage`, `survey-body` (recording
+    `lore.add` codex entries & grants), `return-home`, and `abort-mission`.
+  - **Off-world construction:** Adds `footing.launch-pad`, `wall.pressure-hull`, `roof.pressure-dome`, `wiring.life-support`, and
+    `plumbing.water-recycler`, two `of`-scoped methods, fitting rough-ins, and `launch-pad` / `habitat-dome` building classes & blueprints
+    (`bp.launch-pad`, `bp.habitat-dome`). Completed sites register in `world.flags.builtSpaceSites` (`portsOf` integration, 25% local launch
+    fuel discount, breathable `'pressurized'` indoor habitat air) with geodesic dome and hazard-striped pad rendering in `house-parts.ts`.
+  - **Mission Control UI:** Extends `SpaceChart.svelte` with `systemPreviewOf` orbital previews, vehicle stack selector, destination Δv
+    budget bars, active stage telemetry log, and one-click mission controls. Enables optional `spacecraft` in **Oakridge 1978** and adds
+    `'launch-site'` / `'breathers'` tags to multi-planet compiled universes.
 - **Universal Universe & World Builder, deterministic History Simulator, procedural Star Systems & transport era-gating.** Lets players
   configure custom eras, calendars, all nine tech domain tracks, magic systems, multi-planet star systems, and centuries of simulated history,
   compiling directly into portable `lifesim-pack` JSON (`packages/bundled/src/packs.ts`, `universe-gen.ts`, `index.ts`,

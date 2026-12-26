@@ -7,7 +7,8 @@ import type { HouseDraft } from './house';
 import { kitOf } from './parts';
 import type { ExtraSlot, RoomUse } from './plan';
 
-export type BuildingClass = 'house' | 'mansion' | 'castle' | 'factory' | 'skyscraper' | 'power-plant' | 'waterworks' | 'sewage-works';
+export type BuildingClass =
+  'house' | 'mansion' | 'castle' | 'factory' | 'skyscraper' | 'power-plant' | 'waterworks' | 'sewage-works' | 'launch-pad' | 'habitat-dome';
 
 export interface BuildingClassDef extends FrameLimits {
   id: BuildingClass;
@@ -18,7 +19,7 @@ export interface BuildingClassDef extends FrameLimits {
   crewSize: number;
   placeKind: string;
   minAge?: Id;
-  utility?: 'power' | 'water' | 'sewage';
+  utility?: 'power' | 'water' | 'sewage' | 'spaceport' | 'habitat';
 }
 
 export const BUILDING_CLASSES: Record<BuildingClass, BuildingClassDef> = {
@@ -101,6 +102,28 @@ export const BUILDING_CLASSES: Record<BuildingClass, BuildingClassDef> = {
     placeKind: 'sewage-works',
     minAge: 'steam',
     utility: 'sewage',
+  },
+  'launch-pad': {
+    id: 'launch-pad',
+    label: 'Launch Pad',
+    description: 'Blast-trench concrete rocket pad and blockhouse granting a 25% local launch fuel discount and port access.',
+    reach: 24,
+    maxStoreys: 2,
+    crewSize: 10,
+    placeKind: 'launch-site',
+    minAge: 'digital',
+    utility: 'spaceport',
+  },
+  'habitat-dome': {
+    id: 'habitat-dome',
+    label: 'Pressurized Habitat Dome',
+    description: 'Airtight geodesic dome with life-support and closed-loop water recycling for off-world colonies.',
+    reach: 20,
+    maxStoreys: 2,
+    crewSize: 8,
+    placeKind: 'habitat',
+    minAge: 'digital',
+    utility: 'habitat',
   },
 };
 
@@ -397,6 +420,64 @@ function buildSkyscraper(): HouseDraft {
   };
 }
 
+function buildLaunchPad(): HouseDraft {
+  const frame: Record<string, Placed> = {};
+  const uses: Record<string, RoomUse> = {};
+  // Full 6x6 blast-trench concrete pad; control blockhouse occupies the west 4x6 edge with an open flame apron on the east.
+  rectSlab(frame, 'footing', 0, 0, 0, 6, 6, 'footing.launch-pad');
+  rectSlab(frame, 'floor', 0, 0, 0, 4, 6, 'floor.concrete');
+  rectWalls(frame, 0, 0, 0, 4, 6, 'wall.industrial', {
+    's:1': 'door',
+    'e:2': 'wide',
+    'e:3': 'window',
+    'n:1': 'window',
+    'w:2': 'window',
+  });
+  paintUses(uses, 0, 0, 0, 4, 3, 'study');
+  paintUses(uses, 0, 0, 3, 4, 3, 'workshop');
+  rectSlab(frame, 'roof', 1, 0, 0, 4, 6, 'roof.truss');
+  return {
+    frame,
+    uses,
+    fittings: { gutter: 'gutter.metal', wiring: 'wiring.industrial', plumbing: 'plumbing.mains' },
+    buildingClass: 'launch-pad',
+  };
+}
+
+function buildHabitatDome(kit: string): HouseDraft {
+  const frame: Record<string, Placed> = {};
+  const uses: Record<string, RoomUse> = {};
+  const offworld = kit === 'station' || kit === 'otherworld';
+  const footing = offworld ? 'footing.pad' : 'footing.concrete';
+  const floor = offworld ? 'floor.deck' : 'floor.concrete';
+  const inner = offworld ? 'inner.panel' : 'inner.studs';
+  const [W, D] = [6, 6];
+  rectSlab(frame, 'footing', 0, 0, 0, W, D, footing);
+  rectSlab(frame, 'floor', 0, 0, 0, W, D, floor);
+  rectWalls(frame, 0, 0, 0, W, D, 'wall.pressure-hull', {
+    's:2': 'door',
+    's:4': 'window',
+    'n:2': 'window',
+    'n:4': 'window',
+    'w:2': 'window',
+    'e:2': 'window',
+  });
+  for (let x = 0; x < W; x++) {
+    put(frame, { kind: 'wall', level: 0, x, z: 3, axis: 'x', part: inner, ...(x === 2 ? { opening: 'door' as const } : {}) });
+  }
+  paintUses(uses, 0, 0, 0, 3, 3, 'bedroom');
+  paintUses(uses, 0, 3, 0, 3, 3, 'kitchen');
+  paintUses(uses, 0, 0, 3, 3, 3, 'living');
+  paintUses(uses, 0, 3, 3, 3, 3, 'workshop');
+  rectSlab(frame, 'roof', 1, 0, 0, W, D, 'roof.pressure-dome');
+  return {
+    frame,
+    uses,
+    fittings: { wiring: 'wiring.life-support', plumbing: 'plumbing.water-recycler' },
+    buildingClass: 'habitat-dome',
+  };
+}
+
 export const BUILDING_BLUEPRINTS: readonly ReadyBlueprint[] = [
   {
     id: 'bp.mansion',
@@ -451,6 +532,22 @@ export const BUILDING_BLUEPRINTS: readonly ReadyBlueprint[] = [
     description: '12×9 m clarifier & pump station clearing district sewer backups once online.',
     minAge: 'steam',
     build: () => buildFactoryBay('sewage-works', 8, 6, 1),
+  },
+  {
+    id: 'bp.launch-pad',
+    buildingClass: 'launch-pad',
+    label: 'Rocket Launch Pad',
+    description: '9×9 m blast-trench concrete pad and control blockhouse unlocking local launches at 25% fuel discount.',
+    minAge: 'digital',
+    build: () => buildLaunchPad(),
+  },
+  {
+    id: 'bp.habitat-dome',
+    buildingClass: 'habitat-dome',
+    label: 'Habitat Dome',
+    description: '9×9 m pressurized geodesic dome with O₂ scrubbing and closed-loop water recycling for off-world living.',
+    minAge: 'digital',
+    build: (g) => buildHabitatDome(kitOf(g.world)),
   },
 ];
 

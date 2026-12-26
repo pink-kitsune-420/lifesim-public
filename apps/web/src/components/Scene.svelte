@@ -23,6 +23,7 @@
     walkToNpc,
     worldKitOf,
     chartOf,
+    missionControlAvailable,
     weatherOver,
     worldPositionOf,
   } from '@lifesim/bundled';
@@ -338,10 +339,10 @@
     return !!session.game && !!streetPosition(session.game);
   });
   const preferInterior = $derived(canShowFloorplan && v.place.viewpoint !== 'exterior' && !onStreet);
-  /** Where the planets move, there is a chart of them. */
+  /** Where the planets move or rockets can fly, there is a chart and mission control. */
   const stars = $derived.by(() => {
     void session.version;
-    return !!session.game && !!chartOf(session.game);
+    return !!session.game && (!!chartOf(session.game) || missionControlAvailable(session.game));
   });
   const activeMapView = $derived<'interior' | 'town' | 'stars'>(
     mapMode === 'stars' && stars

@@ -152,17 +152,43 @@ describe('trade skills, tools, realistic fitting techniques, hazards & inspectio
 });
 
 describe('realistic construction for all building classes & utilities', () => {
-  it('validates every multi-class blueprint structurally (mansion, castle, factory, skyscraper, power-plant, waterworks, sewage-works)', () => {
+  it('validates every multi-class blueprint structurally (mansion, castle, factory, skyscraper, power-plant, waterworks, sewage-works, launch-pad, habitat-dome)', () => {
     const { game } = makeGame();
-    expect(BUILDING_BLUEPRINTS.length).toBe(7);
+    expect(BUILDING_BLUEPRINTS.length).toBe(9);
     for (const bp of BUILDING_BLUEPRINTS) {
       const draft = bp.build(game);
       expect(wontDo(game, draft), bp.id).toBeNull();
     }
+    expect(fittingMethodFor(game, 'wiring', 'wiring.life-support').id).toBe('fit.wiring-life-support');
+    expect(fittingMethodFor(game, 'plumbing', 'plumbing.water-recycler').id).toBe('fit.plumbing-recycler');
     const tower = BUILDING_BLUEPRINTS.find((b) => b.id === 'bp.skyscraper')!.build(game);
     expect(classCaps('skyscraper').maxStoreys).toBe(10);
     expect(Object.values(tower.frame).some((p) => p.level === 5 && p.kind === 'wall')).toBe(true);
     expect(crewMachineKindsForWorld(game.world, { frame: {}, draft: tower.frame, buildingClass: 'skyscraper' })).toContain('tower-crane');
+  });
+
+  it('registers completed launch pads and pressurized habitat domes cleanly on replay', () => {
+    const { content, game } = makeGame();
+    const finish = (id: string, x: number) => {
+      const draft = BUILDING_BLUEPRINTS.find((b) => b.id === id)!.build(game);
+      const h = newHouse(game, game.player.id, { x, z: 60, district: 'oldtown' }, draft);
+      h.frame = { ...h.draft };
+      h.draft = {};
+      h.fittings = Object.fromEntries(Object.entries(h.fittings ?? {}).map(([k, v]) => [k, { ...v!, done: true }]));
+      game.emit('building.house', { house: h });
+      settleHouse(game, h.id);
+      return housesOf(game.world)[h.id]!;
+    };
+    const pad = finish('bp.launch-pad', 140);
+    const dome = finish('bp.habitat-dome', 190);
+    expect(pad.utilityOnline).toBe(true);
+    expect(dome.utilityOnline).toBe(true);
+    expect(game.world.places[pad.place!]?.tags).toContain('launch-site');
+    expect(game.world.places[dome.place!]?.tags).toContain('pressurized');
+    const sites = game.world.flags.builtSpaceSites as unknown as Record<string, { kind: string }>;
+    expect(sites[`site:${pad.id}`]?.kind).toBe('launch-pad');
+    expect(sites[`site:${dome.id}`]?.kind).toBe('habitat-dome');
+    expect(Game.replay(content, game.log).world).toEqual(game.world);
   });
 
   it('connects completed power stations, waterworks, and sewage works into the town utilities cleanly', () => {

@@ -34,11 +34,13 @@ import {
   type ShipDef,
   type Trip,
 } from './ports';
+import { registerRockets } from './rockets';
 import { registerSkiffs, spaceOf } from './skiff';
 import { callIn, hullDrag, registerSpacewalk, weatherHull } from './spacewalk';
 
 export * from './orbits';
 export * from './ports';
+export * from './rockets';
 export * from './skiff';
 export * from './spacewalk';
 
@@ -261,6 +263,7 @@ export const spacecraft: ModDefinition = {
       (game, place) => !!shipsOf(game)?.get(place),
     );
     registerSkiffs(api);
+    registerRockets(api);
     api.event<Voyage>({
       id: 'spacecraft.leave',
       reduce(world, d) {

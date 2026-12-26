@@ -281,7 +281,7 @@ export const oakridge: ModDefinition = {
   description:
     'Third Industrial Revolution mid-century town: CRT TVs, payphones, copper plumbing, drywall, window AC and natural-gas/electric mains.',
   requires: { 'core-life': '^0.3.2', social: '^0.2.0', work: '^0.1.0' },
-  optional: { power: '^0.1.0', water: '^0.1.0', bank: '^0.1.0', scenes: '^0.1.0' },
+  optional: { power: '^0.1.0', water: '^0.1.0', bank: '^0.1.0', scenes: '^0.1.0', spacecraft: '^0.1.0' },
   conflicts: [
     'city',
     'town',
@@ -294,7 +294,6 @@ export const oakridge: ModDefinition = {
     'brassworks',
     'internet',
     'drones',
-    'spacecraft',
     'magic',
   ],
   tags: ['setting', 'historical', 'industrial', 'age:digital'],

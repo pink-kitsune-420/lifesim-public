@@ -78,6 +78,15 @@ In Farlight no road leads from the station to the planet. Sit at the **Helm** of
 
 **Space travel** sets how long that takes, and you can change it under **Settings**: a **cruise** is a few hours living aboard, **lightspeed** gets you there in minutes, and with **real orbits** it depends on the day.
 
+### Rockets, Mission Control & off-world bases
+
+In **Oakridge 1978**, **Linden City**, **Farlight**, and any multi-planet or digital-era custom universe, open the **Star Chart** tab to access **Mission Control**:
+
+- **Establish Space Program:** On single-ground Earth worlds, initialize Earth, Low Earth Orbit Station, Luna, and Ares (Mars) in Keplerian orbits on demand.
+- **Staged vehicles & arcane craft:** Choose from **Orbital Capsule** (`10.2 km/s` Δv, LEO), **Heavy Lunar Stack** (`16.0 km/s`, Luna), **Reusable Orbital Shuttle** (`14.2 km/s`, Connected+), **Nuclear Thermal Cruiser** (`33.0 km/s`, Automated+), or the **Arcane Aether-Barque** (`19.5 km/s` equivalent with a breathable air-ward envelope when magic is enabled).
+- **Mission flow:** Compare required Δv vs. your vehicle stack, prepare the pad, load propellant (vacuum suits or air-ward charms are issued automatically for thin/no-air worlds), launch, execute each orbital/transfer/descent burn, **Survey Surface** to log discoveries into the **Lore Codex**, and **Return Home**.
+- **Build launch pads & habitat domes:** Open the Drawing board (**Build your own house**) in the digital age or later to construct a **Launch Pad** (`25%` local propellant discount and port access) or a **Pressurized Habitat Dome** (geodesic glazed canopy with life-support and water recycling for breathable shelter on airless moons and planets).
+
 With real orbits the planets circle their star, and ships follow the paths real ones would. A flight between planets takes days. Leaving on a
 good day costs a fraction of what a bad one does, and hurrying always costs more. On the map, **Star Chart** shows where everything is: move
 the slider to see the days ahead and what leaving then would take. **Plan to leave** has the helm tell you when the time comes, and **Go into

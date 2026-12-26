@@ -110,6 +110,9 @@ const MASONRY_PARTS = [
   'roof.truss',
   'roof.battlement',
   'roof.slate',
+  'footing.launch-pad',
+  'wall.pressure-hull',
+  'roof.pressure-dome',
 ];
 
 /** Map any structural piece or fitting to its primary trade skill. */
@@ -381,6 +384,32 @@ export const FITTING_METHODS: readonly FittingMethod[] = [
       { says: 'mounting the rooftop cistern & quartz filter', motion: 'raising', share: 2 },
       { says: 'brazing frost-warded brass risers', motion: 'laying', share: 2, tool: 'tool:plumbing', optionalTool: true },
       { says: 'testing ward pressure & taps', motion: 'guiding', share: 1, hazard: 'leak' },
+    ],
+  },
+  {
+    id: 'fit.wiring-life-support',
+    slot: 'wiring',
+    of: ['wiring.life-support'],
+    label: 'Life-support & O₂ loop rough-in',
+    about: 'Mount CO₂ scrubbers, run sensor harnesses, and verify redundant atmospheric alarms.',
+    from: 'digital',
+    steps: [
+      { says: 'mounting O₂ scrubber & thermal racks', motion: 'drilling', share: 2, tool: 'tool:drill' },
+      { says: 'wiring air-quality sensors & pressure relays', motion: 'laying', share: 2, tool: 'tool:electrical', optionalTool: true },
+      { says: 'testing cabin pressure & power backup', motion: 'guiding', share: 1, hazard: 'shock' },
+    ],
+  },
+  {
+    id: 'fit.plumbing-recycler',
+    slot: 'plumbing',
+    of: ['plumbing.water-recycler'],
+    label: 'Closed-loop water reclamation',
+    about: 'Fit stainless recovery headers, install membrane cartridges, and leak-test cabin loops.',
+    from: 'digital',
+    steps: [
+      { says: 'fitting stainless greywater recovery headers', motion: 'laying', share: 2, tool: 'tool:plumbing', optionalTool: true },
+      { says: 'seating membrane & UV filtration banks', motion: 'drilling', share: 2, tool: 'tool:drill' },
+      { says: 'pressure-testing reclamation loops', motion: 'guiding', share: 1, hazard: 'leak' },
     ],
   },
 ];

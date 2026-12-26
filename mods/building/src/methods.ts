@@ -137,6 +137,12 @@ export const METHODS: readonly BuildMethod[] = [
   { id: 'arcane.rune-bond', label: 'Rune-bonded masonry', about: 'Setting mortarless dressed blocks and keying silvered ward chalk into the joints.', kinds: ['wall', 'post', 'roof'], of: ['wall.rune-stone', 'post.crystal-pillar', 'roof.slate-spire'], from: 'medieval', timelines: ['arcane'], pace: 0.72,
     steps: [step('dressing and fitting ashlar seams', 'chiselling', 2, 'cutting'), step('inlaying resonance crystals and wards', 'laying', 2), step('sealing silvered rune mortar', 'daubing', 1)] },
 
+  // Space-age launchpad & pressurized habitat assembly (scoped strictly via `of`).
+  { id: 'ground.launch-pad', label: 'Blast-trench pad pour', about: 'Excavating flame trenches, tying rebar mats, and pouring refractory pad concrete.', kinds: ['footing'], of: ['footing.launch-pad'], from: 'digital', pace: 0.7,
+    steps: [step('grading the blast trench', 'digging', 2, 'digging'), step('tying heavy steel tie-down mats', 'laying', 2), step('pouring refractory concrete slab', 'daubing', 2)] },
+  { id: 'hull.pressure-dome', label: 'Pressure-seal dome assembly', about: 'Locking airtight alloy hull panels, sealing gaskets, and glazing geodesic dome bays.', kinds: ['wall', 'roof'], of: ['wall.pressure-hull', 'roof.pressure-dome'], from: 'digital', pace: 0.65,
+    steps: [step('bolting airtight hull segments', 'drilling', 2, 'drill'), step('installing dual vacuum gaskets', 'daubing', 1), step('locking dome struts and glazing', 'raising', 2)] },
+
   // Nobody lifts a finger.
   { id: 'bots.crew', label: 'Builder bots', about: 'Androids and crawlers that work through the night, and never put a screw down where they can’t find it.', kinds: ['footing', 'floor', 'post', 'wall', 'low', 'beam', 'stairs', 'ladder', 'roof'], from: 'automated', pace: 0.12, by: 'bot', machine: 'builder-bot',
     steps: [step('showing the bots where it goes', 'guiding', 1), step('watching them work', 'guiding', 2)] },
