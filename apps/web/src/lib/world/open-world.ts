@@ -1,5 +1,6 @@
 import { justFell } from './tipping';
 import { buildingHazardOverlays, brigadeRigParts } from './hazard-props';
+import { vehicleWorkshopParts } from './garage-props';
 import { industryFacilityParts } from './industry-props';
 import { asPowered, highLines, powerLook, powerObject, relit, strungObject, underLine, type Strung } from './power-scene';
 import { GAS_SIZES, isGasProp } from './gas-props';
@@ -30,9 +31,12 @@ import {
   facilitiesOf,
   HOUSE_UNIT,
   incidentAt,
+  inferVehicleEra,
+  WORKSHOP_THEME,
   type BrigadeStyle,
   type FacilityKind,
   type IndustryEra,
+  type VehicleEra,
   patchId,
   picked,
   plantAt,
@@ -246,6 +250,18 @@ export interface OutdoorChunk {
   hazardSites?: HazardSite[];
   /** Era-matched extraction, processing, manufacturing, and warehouse facilities on this tile. */
   industrySites?: IndustrySite[];
+  /** Era-matched vehicle maintenance, tuning, and manufacturing workshops on this tile. */
+  workshopSites?: WorkshopSite[];
+}
+
+export interface WorkshopSite {
+  id: string;
+  era: VehicleEra;
+  label: string;
+  district: string;
+  x: number;
+  y: number;
+  z: number;
 }
 
 export interface IndustrySite {
@@ -2499,6 +2515,72 @@ export class OpenWorld implements ChunkStreamer {
       .filter((st) => Math.hypot(st.x - x, st.z - z) <= rangeM)
       .sort((a, b) => Math.hypot(a.x - x, a.z - z) - Math.hypot(b.x - x, b.z - z));
   }
+  workshopsNear(x: number, z: number, rangeM: number): WorkshopSite[] {
+    return this.near(x, z, rangeM)
+      .flatMap((c) => c.workshopSites ?? [])
+      .filter((ws) => Math.hypot(ws.x - x, ws.z - z) <= rangeM)
+      .sort((a, b) => Math.hypot(a.x - x, a.z - z) - Math.hypot(b.x - x, b.z - z));
+  }
+  private withVehicleWorkshops(c: OutdoorChunk): OutdoorChunk {
+    if (!c.district || !c.doors.length) return c;
+    const matchDoor =
+      c.doors.find((d) => (this.world.places[d.placeId]?.tags ?? []).some((t) => t.startsWith('vehicles:'))) ??
+      c.doors.find((d) => (this.world.places[d.placeId]?.tags ?? []).some((t) => ['workshop', 'smithy', 'driving-school'].includes(t))) ??
+      c.doors.find((d) => (this.world.places[d.placeId]?.tags ?? []).includes('warehouse'));
+    const isHomeChunk = c.doors.some((d) => d.placeId === this.world.characters[this.world.playerId]?.homeId);
+    const door = matchDoor ?? (isHomeChunk ? (c.doors.find((d) => this.world.places[d.placeId]?.public) ?? c.doors[0]) : undefined);
+    if (!door) return c;
+    const era = inferVehicleEra(this.world, c.district);
+    const theme = WORKSHOP_THEME[era];
+    const candidates: readonly [number, number][] = [
+      [10.5, 4.5],
+      [-10.5, 4.5],
+      [12, 8],
+      [-12, 8],
+      [14, -4],
+      [-14, -4],
+      [0, -14.5],
+      [0, 13],
+      [-11, -13],
+      [11, -13],
+      [-8.8, -3.8],
+    ];
+    const solidFree = (x: number, z: number) => !c.solids.some((s) => s.maxX > x - 3.1 && s.minX < x + 3.1 && s.maxZ > z - 2.6 && s.minZ < z + 2.6);
+    const roadFree = (x: number, z: number) =>
+      ![
+        [0, 0],
+        [-2.5, 0],
+        [2.5, 0],
+        [0, -2.0],
+        [0, 2.0],
+      ].some(([ox, oz]) => c.wayAt(x + ox, z + oz) === 'road');
+    const picked = candidates.find(([dx, dz]) => solidFree(door.x + dx, door.z + dz) && roadFree(door.x + dx, door.z + dz)) ??
+      candidates.find(([dx, dz]) => solidFree(door.x + dx, door.z + dz)) ?? [-8.8, -3.8];
+    const wx = door.x + picked[0];
+    const wz = door.z + picked[1];
+    const wy = c.land?.patch.at(wx, wz) ?? 0;
+    const parts = vehicleWorkshopParts(era);
+    const h = parts.reduce((m, p) => Math.max(m, p.y + p.h), 3);
+    const obj: OutdoorObject = {
+      id: `${c.key}:workshop:${era}`,
+      kind: 'site',
+      x: wx,
+      y: wy,
+      z: wz,
+      w: 5.8,
+      d: 4.8,
+      h,
+      parts,
+      solid: true,
+    };
+    const ws: WorkshopSite = { id: `${c.key}:ws`, era, label: theme.label, district: c.district, x: wx, y: wy, z: wz };
+    return {
+      ...c,
+      objects: [...c.objects, obj],
+      solids: [...c.solids, { minX: wx - 2.8, maxX: wx + 2.8, minZ: wz - 2.3, maxZ: wz + 2.3, baseM: wy, heightM: h }],
+      workshopSites: [...(c.workshopSites ?? []), ws],
+    };
+  }
   private withIndustrySites(c: OutdoorChunk): OutdoorChunk {
     if (!c.district || !c.doors.length) return c;
     const here = facilitiesOf(this.world).filter((f) => f.district === c.district);
@@ -2847,18 +2929,20 @@ export class OpenWorld implements ChunkStreamer {
   }
   private asCut(whole: OutdoorChunk): OutdoorChunk {
     const { look } = this;
-    const c = this.withIndustrySites(
-      this.withBuildingHazards(
-        this.withCivicStreets(
-          this.withLaunchRockets(
-            withHouses(
-              this.world,
-              whole,
-              this.houseBook,
-              (o) => (look ? seasonalParts(o.kind, o.id, o.parts, look) : o.parts),
-              this.openedDoors,
-              this.getInteriorMode(),
-              this.insideHouses,
+    const c = this.withVehicleWorkshops(
+      this.withIndustrySites(
+        this.withBuildingHazards(
+          this.withCivicStreets(
+            this.withLaunchRockets(
+              withHouses(
+                this.world,
+                whole,
+                this.houseBook,
+                (o) => (look ? seasonalParts(o.kind, o.id, o.parts, look) : o.parts),
+                this.openedDoors,
+                this.getInteriorMode(),
+                this.insideHouses,
+              ),
             ),
           ),
         ),

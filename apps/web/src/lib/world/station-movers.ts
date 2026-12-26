@@ -1,6 +1,7 @@
 import { chimneySmokeActive, gridsOf, outputOf, powerOf, windOver, type StationDef } from '@lifesim/bundled';
 import type { World } from '@lifesim/engine';
 import { BRIGADE_SPRAY_COLOR } from './hazard-props';
+import { WORKSHOP_SPARK_COLOR } from './garage-props';
 import { launchAnim } from './launch-anim.svelte';
 import type { OpenWorld } from './open-world';
 import { TURBINE, turbineBlades } from './power-props';
@@ -367,6 +368,35 @@ export function industryMovers(world: World, open: OpenWorld, x: number, z: numb
           roll: { turn: 0, up: 0, still: [puff(1, col)], size },
         });
       }
+    }
+  }
+  return out;
+}
+
+const WORKSHOP_SEEN = 95;
+
+/** Live welding sparks, forge embers, and arcane glyph motes rising at era vehicle workshops. */
+export function workshopMovers(_world: World, open: OpenWorld, x: number, z: number, seconds: number): StreetMover[] {
+  const out: StreetMover[] = [];
+  for (const ws of open.workshopsNear(x, z, WORKSHOP_SEEN)) {
+    const col = WORKSHOP_SPARK_COLOR[ws.era];
+    for (let i = 0; i < 4; i++) {
+      const k = (seconds * 0.9 + i / 4) % 1;
+      const a = seconds * 1.4 + i * 1.7;
+      const size = 0.18 + Math.sin(k * Math.PI) * 0.14;
+      out.push({
+        id: `ws-spark:${ws.id}:${i}`,
+        model: `puff:ws:${ws.era}`,
+        x: ws.x + Math.cos(a) * (0.45 + k * 0.65),
+        y: ws.y + 1.15 + k * 1.85,
+        z: ws.z + Math.sin(a) * (0.45 + k * 0.65),
+        yawRad: 0,
+        w: size,
+        d: size,
+        h: size,
+        parts: [glowMote(size, col)],
+        roll: { turn: 0, up: 0, still: [glowMote(1, col)], size },
+      });
     }
   }
   return out;

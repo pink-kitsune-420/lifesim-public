@@ -14,7 +14,7 @@ import {
   pay,
   weatherOver,
 } from '@lifesim/mod-core-life';
-import { hm, minuteOfDay, money, SLOTS, type Game, type Id, type ModDefinition, type Panel, type Place, owns } from '@lifesim/engine';
+import { hm, minuteOfDay, money, SLOTS, type ActionCtx, type Game, type Id, type ModDefinition, type Panel, type Place, owns } from '@lifesim/engine';
 
 /** A kind of vehicle you can own. */
 export interface VehicleDef {
@@ -43,6 +43,25 @@ export interface VehicleDef {
   cargo?: { capacity: number; maxSize: 'medium' | 'large' | 'bulky' };
 }
 
+import {
+  applyTripWear,
+  installVehicleMod,
+  manufactureVehicle,
+  mechanicsModeOf,
+  paintVehicle,
+  refuelVehicle,
+  serviceVehicle,
+  VEHICLE_BLUEPRINTS,
+  VEHICLE_MODS,
+  VEHICLE_PAINTS,
+  vehicleHealthPct,
+  vehicleMechanicsOf,
+  type VehicleMechanics,
+  type VehicleModId,
+} from './mechanics';
+
+export * from './mechanics';
+
 /** One vehicle someone owns, saved in their flags.vehicles. */
 export interface OwnedVehicle {
   uid: string;
@@ -57,6 +76,14 @@ export interface OwnedVehicle {
   stolen?: boolean;
   /** Not to be driven until somebody has mended it: what happened to it, and what that costs. */
   broken?: { by: string; worth: number };
+  /** Component wear, fuel/battery, and odometer. */
+  mechanics?: VehicleMechanics;
+  /** Installed performance/utility upgrades. */
+  mods?: VehicleModId[];
+  /** Custom hex body paint. */
+  paint?: string;
+  /** Optional custom player name. */
+  customName?: string;
 }
 
 export const LICENCE_FLAG = 'drivingLicence';
@@ -66,7 +93,7 @@ export function vehiclesOf(game: Game, who: Id): OwnedVehicle[] {
   return (game.char(who).flags.vehicles as unknown as OwnedVehicle[] | undefined) ?? [];
 }
 
-function setVehicles(game: Game, who: Id, list: OwnedVehicle[]): void {
+export function setVehicles(game: Game, who: Id, list: OwnedVehicle[]): void {
   game.setFlag(who, 'vehicles', list as never);
 }
 
@@ -104,7 +131,7 @@ export function breakVehicle(game: Game, who: Id, uid: string, by: string, share
   });
 }
 
-function updateVehicle(game: Game, who: Id, uid: string, change: (v: OwnedVehicle) => OwnedVehicle): void {
+export function updateVehicle(game: Game, who: Id, uid: string, change: (v: OwnedVehicle) => OwnedVehicle): void {
   setVehicles(
     game,
     who,
@@ -131,6 +158,13 @@ export function rideCheck(game: Game, who: Id, mode: string): true | string {
   if (mode === 'car') {
     if (!game.char(who).flags[LICENCE_FLAG]) return "You don't have a driving licence.";
     if (game.hasCondition(who, TIPSY)) return "You've been drinking. Leave the car.";
+    if (mechanicsModeOf(game) !== 'off') {
+      const car = vehiclesOf(game, who).find((v) => vehicleDefs(game).get(v.kind)?.mode === 'car' && !v.stolen && !v.broken);
+      if (car?.mechanics) {
+        if (car.mechanics.fuel <= 0) return 'Out of fuel — refuel with a fuel drum or at a workshop.';
+        if (car.mechanics.engine <= 5) return 'Engine seized — service it with machine parts or at a workshop.';
+      }
+    }
     return true;
   }
   if (game.hasCondition(who, TIPSY)) return 'Not after drinks.';
@@ -142,9 +176,11 @@ export function rideCheck(game: Game, who: Id, mode: string): true | string {
 }
 
 /** After a trip: the vehicle used from `from` is now parked at `to` (carried ones stay with you). */
-function ride(game: Game, who: Id, mode: string, from: Place, to: Place): void {
+function ride(game: Game, who: Id, mode: string, from: Place, to: Place, km = 0): void {
   const found = vehicleFor(game, who, mode, from.id);
-  if (!found || typeof found === 'string' || !found.def.parks) return;
+  if (!found || typeof found === 'string') return;
+  if (km > 0) applyTripWear(game, who, found.vehicle.uid, km);
+  if (!found.def.parks) return;
   // Ridden to the door in person: it stands right there. After a trip from the menu it's simply by the entrance.
   const pos = who === game.world.playerId ? worldPositionOf(game.world) : null;
   const spot = pos?.room === null ? { x: pos.x, z: pos.z, yaw: pos.yaw } : undefined;
@@ -181,7 +217,31 @@ export const transport: ModDefinition = {
     },
   ],
   setup(api) {
+    api.worldOption({
+      id: 'transport.mechanics',
+      anytime: true,
+      label: 'Vehicle wear & fuel',
+      type: 'select',
+      default: 'gentle',
+      description: 'Gentle: gradual wear & fuel drain with early warnings. Realistic: faster wear. Off: unlimited fuel and no wear.',
+      options: [
+        { value: 'gentle', label: 'Gentle (balanced)' },
+        { value: 'realistic', label: 'Realistic (faster wear)' },
+        { value: 'off', label: 'Off (no wear/fuel)' },
+      ],
+    });
+    api.stat({
+      id: 'skill.mechanics',
+      label: 'Mechanics',
+      kind: 'skill',
+      skill: { category: 'Transport' },
+      min: 0,
+      max: 100,
+      initial: 0,
+      format: 'level',
+    });
     const vehicles = api.defineRegistry<VehicleDef>('vehicles');
+    for (const bp of VEHICLE_BLUEPRINTS) vehicles.add(bp);
     const modes = api.registry<TravelMode>('travel-modes');
 
     api.panel({
@@ -191,10 +251,22 @@ export const transport: ModDefinition = {
       render(game, ctx) {
         const me = game.char(ctx.viewer);
         // A stolen bike still shows as parked: you don't know yet.
-        const items = vehiclesOf(game, me.id).map((v) => ({
-          text: vehicles.get(v.kind)?.label ?? v.kind,
-          note: v.at === null ? 'with you' : v.at === me.location ? 'here' : `at ${game.world.places[v.at]?.name ?? '?'}`,
-        }));
+        const items = vehiclesOf(game, me.id).map((v) => {
+          const def = vehicles.get(v.kind);
+          const loc = v.at === null ? 'with you' : v.at === me.location ? 'here' : `at ${game.world.places[v.at]?.name ?? '?'}`;
+          const m = v.mechanics ? vehicleMechanicsOf(v) : null;
+          const extra: string[] = [];
+          if (m) {
+            extra.push(`${vehicleHealthPct(v)}% cond`);
+            if (def?.mode === 'car') extra.push(`${Math.round(m.fuel)}% fuel`);
+            if (m.odometerKm > 0) extra.push(`${m.odometerKm} km`);
+          }
+          if (v.mods?.length) extra.push(`${v.mods.length} mod${v.mods.length === 1 ? '' : 's'}`);
+          return {
+            text: v.customName ?? def?.label ?? v.kind,
+            note: [loc, ...extra].join(' · '),
+          };
+        });
         const blocks: Panel['blocks'] = items.length ? [{ type: 'list', items }] : [{ type: 'text', text: 'On foot for now.', tone: 'muted' }];
         blocks.push({ type: 'text', text: me.flags[LICENCE_FLAG] ? 'You have a driving licence.' : 'No driving licence yet.', tone: 'muted' });
         return { title: 'Getting around', blocks };
@@ -320,7 +392,7 @@ export const transport: ModDefinition = {
           'need.energy': (-travelEnergyRate(game, who, 12, true) * m) / 60,
           'need.fun': (2 * m) / 60,
         }),
-      arrive: (game, who, from, to) => ride(game, who, 'bike', from, to),
+      arrive: (game, who, from, to, km) => ride(game, who, 'bike', from, to, km),
     });
 
     modes.add({
@@ -340,7 +412,7 @@ export const transport: ModDefinition = {
           'need.energy': (-travelEnergyRate(game, who, 3.5, true) * m) / 60,
           'need.fun': (2.5 * m) / 60,
         }),
-      arrive: (game, who, from, to) => ride(game, who, 'ebike', from, to),
+      arrive: (game, who, from, to, km) => ride(game, who, 'ebike', from, to, km),
     });
 
     modes.add({
@@ -403,8 +475,8 @@ export const transport: ModDefinition = {
       available: ownedMode('car', (game, who) => rideCheck(game, who, 'car')),
       energyCost: (_game, _who, m) => Math.round((1 * m) / 60),
       tick: (game, who, m) => game.addStats(who, { 'skill.driving': (0.8 * m) / 60, 'need.energy': (-1 * m) / 60 }),
-      arrive(game, who, from, to) {
-        ride(game, who, 'car', from, to);
+      arrive(game, who, from, to, km) {
+        ride(game, who, 'car', from, to, km);
         const fee = parkingFee(to);
         if (fee) {
           pay(game, who, -fee, { with: `Parking, ${to.name}`, category: 'transport' });
@@ -601,6 +673,112 @@ export const transport: ModDefinition = {
         );
         if (refund > 0) pay(ctx.game, ctx.actor.id, refund, { with: ctx.place.name, category: 'sales', note: `Sold ${def?.label ?? v.kind}` });
         ctx.game.narrate(`You sell your ${(def?.label ?? v.kind).toLowerCase()} for ${money(refund)}.`, 'info');
+      },
+    });
+
+    const atWorkshop = (ctx: ActionCtx) =>
+      ctx.place.tags.some((t) => t.startsWith('vehicles:') || ['workshop', 'smithy', 'factory', 'warehouse', 'driving-school'].includes(t)) ||
+      (worldPositionOf(ctx.game.world, ctx.actor.id)?.beside ?? []).some((b) => b.startsWith('workshop:'));
+    api.action({
+      id: 'transport.service',
+      label: 'Service & repair vehicle',
+      category: 'Transport',
+      minutes: 45,
+      visible: (ctx) => !!ctx.actor.isPlayer && vehiclesOf(ctx.game, ctx.actor.id).some((v) => !v.stolen),
+      variants: (ctx) =>
+        vehiclesOf(ctx.game, ctx.actor.id)
+          .filter((v) => !v.stolen)
+          .map((v) => ({
+            key: v.uid,
+            label: `Service ${v.customName ?? calledOf(ctx.game, v)} (${vehicleHealthPct(v)}% cond)`,
+            description: 'Restore engine, chassis, brakes & tires. Carried machine parts discount the cost.',
+          })),
+      perform(ctx) {
+        const res = serviceVehicle(ctx.game, ctx.actor.id, ctx.variant!.key, true);
+        if (!res.ok) ctx.game.narrate(res.reason ?? 'Could not service vehicle.', 'warn');
+      },
+    });
+    api.action({
+      id: 'transport.refuel',
+      label: 'Refuel / recharge vehicle',
+      category: 'Transport',
+      minutes: 10,
+      visible: (ctx) => !!ctx.actor.isPlayer && vehiclesOf(ctx.game, ctx.actor.id).some((v) => !v.stolen),
+      variants: (ctx) =>
+        vehiclesOf(ctx.game, ctx.actor.id)
+          .filter((v) => !v.stolen)
+          .map((v) => ({
+            key: v.uid,
+            label: `Refuel ${v.customName ?? calledOf(ctx.game, v)}`,
+            description: 'Uses a carried fuel drum / aether flask if present, or pays pump rates.',
+          })),
+      perform(ctx) {
+        const res = refuelVehicle(ctx.game, ctx.actor.id, ctx.variant!.key);
+        if (!res.ok) ctx.game.narrate(res.reason ?? 'Could not refuel vehicle.', 'warn');
+      },
+    });
+    api.action({
+      id: 'transport.upgrade',
+      label: 'Modify / upgrade vehicle',
+      category: 'Transport',
+      minutes: 60,
+      visible: (ctx) => !!ctx.actor.isPlayer && vehiclesOf(ctx.game, ctx.actor.id).some((v) => !v.stolen) && atWorkshop(ctx),
+      variants: (ctx) =>
+        vehiclesOf(ctx.game, ctx.actor.id)
+          .filter((v) => !v.stolen)
+          .flatMap((v) =>
+            VEHICLE_MODS.filter((m) => !v.mods?.includes(m.id)).map((m) => ({
+              key: `${v.uid}~${m.id}`,
+              label: `${m.label} → ${v.customName ?? calledOf(ctx.game, v)}`,
+              description: `${m.description} (${money(m.cash)}, half with parts)`,
+            })),
+          ),
+      perform(ctx) {
+        const [uid, modId] = (ctx.variant?.key ?? '').split('~');
+        if (!uid || !modId) return;
+        const res = installVehicleMod(ctx.game, ctx.actor.id, uid, modId as VehicleModId);
+        if (!res.ok) ctx.game.narrate(res.reason ?? 'Could not install upgrade.', 'warn');
+      },
+    });
+    api.action({
+      id: 'transport.paint',
+      label: 'Repaint vehicle',
+      category: 'Transport',
+      minutes: 30,
+      visible: (ctx) => !!ctx.actor.isPlayer && vehiclesOf(ctx.game, ctx.actor.id).some((v) => !v.stolen) && atWorkshop(ctx),
+      variants: (ctx) =>
+        vehiclesOf(ctx.game, ctx.actor.id)
+          .filter((v) => !v.stolen)
+          .flatMap((v) =>
+            VEHICLE_PAINTS.map((p) => ({
+              key: `${v.uid}~${p.id}`,
+              label: `${p.label} → ${v.customName ?? calledOf(ctx.game, v)} (${money(p.price)})`,
+            })),
+          ),
+      perform(ctx) {
+        const [uid, paintId] = (ctx.variant?.key ?? '').split('~');
+        if (!uid || !paintId) return;
+        const res = paintVehicle(ctx.game, ctx.actor.id, uid, paintId);
+        if (!res.ok) ctx.game.narrate(res.reason ?? 'Could not repaint vehicle.', 'warn');
+      },
+    });
+    api.action({
+      id: 'transport.manufacture',
+      label: 'Build custom vehicle',
+      category: 'Transport',
+      minutes: 120,
+      visible: (ctx) => !!ctx.actor.isPlayer,
+      variants: () =>
+        VEHICLE_BLUEPRINTS.map((bp) => ({
+          key: bp.id,
+          label: `Build ${bp.label} (${bp.era})`,
+          description: `${bp.description} Parts: ${Object.entries(bp.parts)
+            .map(([id, n]) => `${n}× ${id.replace('-', ' ')}`)
+            .join(', ')}.`,
+        })),
+      perform(ctx) {
+        const res = manufactureVehicle(ctx.game, ctx.actor.id, ctx.variant!.key);
+        if (!res.ok) ctx.game.narrate(res.reason ?? 'Could not build vehicle.', 'warn');
       },
     });
 

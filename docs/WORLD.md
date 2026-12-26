@@ -390,6 +390,14 @@ Every town runs a living, era-themed supply chain (**Supply chains & shop stock*
 - **Hands-on shifts & deliveries:** Walk up to any facility yard (`[E]`) to run extraction/processing shifts for wages, skills, and real materials, or carry a **Shop restock pallet** / **Wholesale boxed goods** into any shop to replenish its backroom for a delivery bonus. Power outages and active fires halt automated production in modern, industrial, and sci-fi facilities.
 - **Immersive shops:** Shelves and backroom pallet racks visibly thin as stock drops. `Storefront` cards show live `In stock` / `Low stock` / `Out of stock` badges plus supply pricing status (`+8%` low stock, `+18%`/`+25%` shortage). Selling goods to a shop replenishes its inventory directly.
 
+## Vehicle mechanics, workshops & custom builds
+
+Vehicles track real wear and fuel (**Vehicle wear & fuel**: `Gentle` / `Realistic` / `Off` in Game options), backed by your **Mechanics** skill and era-matched workshops:
+
+- **Wear, service & fuel:** Distance traveled wears `engine`, `chassis`, `brakes`, and `tires` and drains fuel (cars) or battery (e-bikes). Running dry or seizing the engine blocks driving until you refuel (carried **Refined Fuel** / **Distilled Aether** canisters fill free before pump rates) or service the vehicle (carried `machine-parts`, `lubricant-oil`, or `steel-plate` discount labor).
+- **Upgrades & custom paint:** At any workshop bay (`[E]`) or tagged garage/smithy/dealer, install up to six modifications (**Turbo / Overdrive Tune**, **Heavy-Duty Brakes**, **Reinforced Chassis & Bullbar**, **All-Terrain Grip Treads**, **Heavy Cargo Rack**, **Fuel / Aether Efficiency Kit**) that boost real handling/speed/wear multipliers and attach visible roof racks, bullbars, scoops, exhausts, or heavy treads. Repaint rides in seven finishes (**Racing Red**, **Cobalt Blue**, **Emerald Green**, **Industrial Yellow**, **Matte Obsidian**, **Arcane Violet**, **Pearl White**).
+- **Custom manufacturing & 5-era bays:** Assemble six era-matched blueprints (**Timber Wagon**, **Steam Runabout**, **Custom Roadster**, **Utility Pickup**, **Arcane Ley-Glider**, **Hover Buggy**) directly from real supply-chain parts — each build logs a **Lore Codex** entry. Every district renders its matching outdoor workshop (**Wainwright Forge**, **Steam Coachworks**, **Auto Garage**, **Artificer Bay**, or **Rover Hangar**) with live embers, welding sparks, or rune motes. Check **You → Rides** (`transport.rides`) for live condition %, fuel %, odometer, and installed mod count.
+
 ## Building fires, dampness & fire brigades
 
 Both player-built houses and town buildings (shops, taverns, halls) react to weather and hazards — controlled by **Building wear** (`off` / `gentle` / `realistic`) and **Building fires** (`on` / `off`) in Game options, with sleep-grace protection so your home never silently catches fire while you sleep.

@@ -66,6 +66,9 @@ import {
   cargoOf,
   cargoWeightKg,
   containerContents,
+  VEHICLE_BLUEPRINTS,
+  VEHICLE_MODS,
+  vehicleHealthPct,
   vehiclesOf,
   wreckSays,
   calledBy,
@@ -127,6 +130,7 @@ export interface Interactable {
     | 'civic'
     | 'hazard'
     | 'industry'
+    | 'workshop'
     | 'isru'
     | 'hydro'
     | 'deck'
@@ -962,6 +966,69 @@ function nearby(game: Game, ctrl: WorldController, everything: boolean): Interac
         beside: [`industry:${st.facilityId}`],
       });
     }
+    if (game.content.isLoaded('transport'))
+      for (const ws of ctrl.getOpenWorld().workshopsNear(me.x, me.z, reach(6.5))) {
+        const mine = vehiclesOf(game, game.player.id).filter((v) => !v.stolen);
+        const v = mine[0];
+        const beside = [`workshop:${ws.id}`];
+        if (v) {
+          const name = v.customName ?? v.kind;
+          out.push({
+            id: `workshop:${ws.id}:service`,
+            kind: 'workshop',
+            label: ws.label,
+            detail: `Service ${name} (${vehicleHealthPct(v)}% cond)`,
+            verb: 'Service vehicle',
+            x: ws.x,
+            z: ws.z,
+            blocked: null,
+            target: `transport.service||${v.uid}`,
+            beside,
+          });
+          out.push({
+            id: `workshop:${ws.id}:refuel`,
+            kind: 'workshop',
+            label: ws.label,
+            detail: `Refuel or recharge ${name}`,
+            verb: 'Refuel vehicle',
+            x: ws.x,
+            z: ws.z,
+            blocked: null,
+            target: `transport.refuel||${v.uid}`,
+            beside,
+          });
+          const nextMod = VEHICLE_MODS.find((m) => !v.mods?.includes(m.id));
+          if (nextMod) {
+            out.push({
+              id: `workshop:${ws.id}:upgrade`,
+              kind: 'workshop',
+              label: ws.label,
+              detail: `${nextMod.label} for ${name}`,
+              verb: 'Upgrade vehicle',
+              x: ws.x,
+              z: ws.z,
+              blocked: null,
+              target: `transport.upgrade||${v.uid}~${nextMod.id}`,
+              beside,
+            });
+          }
+        }
+        const bp = VEHICLE_BLUEPRINTS.find((b) => b.era === ws.era) ?? VEHICLE_BLUEPRINTS[0];
+        if (bp) {
+          out.push({
+            id: `workshop:${ws.id}:build`,
+            kind: 'workshop',
+            label: `${ws.label} — ${bp.label}`,
+            detail: 'Assemble from supply-chain parts',
+            verb: 'Build custom vehicle',
+            x: ws.x,
+            z: ws.z,
+            blocked: null,
+            target: `transport.manufacture||${bp.id}`,
+            beside,
+          });
+        }
+      }
     for (const st of ctrl.getOpenWorld().isruNear(me.x, me.z, reach(4.8))) {
       out.push({
         id: `isru:${st.id}:harvest`,
@@ -1445,6 +1512,7 @@ function nearby(game: Game, ctrl: WorldController, everything: boolean): Interac
     civic: 0.45,
     hazard: 0.1,
     industry: 0.3,
+    workshop: 0.25,
     isru: 0.4,
     hydro: 0.35,
     adrift: 0,
@@ -1490,6 +1558,7 @@ function nearby(game: Game, ctrl: WorldController, everything: boolean): Interac
     civic: 0.2,
     hazard: -10,
     industry: 0.1,
+    workshop: 0.05,
     isru: 0.15,
     hydro: 0.15,
     land: 9,

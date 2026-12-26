@@ -8,6 +8,24 @@ Each mod also carries its own semver in its definition; breaking data changes sh
 
 ### Added
 
+- **Realistic vehicle mechanics, upgrades, custom paint, manufacturing, and era-matched workshops (`@lifesim/mod-transport`).**
+  Extends owned vehicles with component wear, fuel/battery management, aftermarket tuning & visible hardware overlays, custom finishes, supply-chain vehicle assembly,
+  and 5-era outdoor workshop bays across medieval, industrial, modern, arcane, and sci-fi settings
+  (`mods/transport/src/{mechanics,index}.ts`, `packages/bundled/src/index.ts`,
+  `apps/web/src/lib/world/{garage-props,open-world,station-movers,street-things,interactables,street.svelte,world-controller}.ts`):
+  - **Deterministic wear, fuel/battery & `transport.mechanics` option (`gentle` / `realistic` / `off`):** Registers `skill.mechanics` and tracks `engine`, `chassis`,
+    `brakes`, `tires`, `fuel`, `battery`, and `odometerKm` via `applyTripWear` (never touching `game.rng`). `rideCheck` blocks driving out-of-fuel or seized cars when
+    mechanics are enabled; `serviceVehicle` restores components (discounted by carried `machine-parts`, `lubricant-oil`, or `steel-plate`) and `refuelVehicle` prefers
+    carried `refined-fuel` / `distilled-aether` canisters over cash.
+  - **Upgrades, custom paint & supply-chain manufacturing:** Adds 6 `VEHICLE_MODS` (`turbo-tune`, `heavy-brakes`, `reinforced-chassis`, `offroad-tires`, `cargo-rack`,
+    `efficiency-kit`) feeding `vehiclePerformanceOf` multipliers and visible `vehicleModOverlayParts`, 7 `VEHICLE_PAINTS` hex finishes, and 6 era-matched
+    `VEHICLE_BLUEPRINTS` (`wooden-cart`, `steam-runabout`, `custom-roadster`, `utility-pickup`, `ley-glider`, `hover-buggy`) assembled from real `@lifesim/mod-industry`
+    parts with **Lore Codex** entries (`vehicle-built:<id>:<day>`).
+  - **5-era outdoor workshops, live movers & extended `transport.rides` panel:** Renders `Wainwright Forge`, `Steam Coachworks`, `Auto Garage`, `Artificer Bay`, and
+    `Rover Hangar` bays prioritizing `vehicles:*` / `workshop` / `smithy` / `driving-school` doors before `warehouse`, emits welding/forge/rune spark movers, wires `[E]`
+    `Service`, `Refuel`, `Upgrade`, and `Build custom vehicle` prompts (`workshop:` beside tokens unlock outdoor tuning/painting), and enriches the existing `transport.rides`
+    panel with condition %, fuel %, odometer, and mod count (zero new `SLOTS.me` panels).
+
 - **Real supply chains, immersive shop stockrooms, warehouses, mining/oil/lumber processing, and persistent workers (`@lifesim/mod-industry`).**
   Introduces a new setting-free workspace mod powering era-themed extraction, processing, warehousing, real backroom shop inventory, and visible supply-chain
   facilities across medieval, industrial, modern, arcane, and sci-fi settings

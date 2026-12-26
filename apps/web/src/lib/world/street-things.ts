@@ -17,6 +17,7 @@ import {
   roversOf,
   SKIFF,
   vehicleDefs,
+  vehiclePerformanceOf,
   vehiclesOf,
   worldKitOf,
   type Animal,
@@ -31,8 +32,9 @@ import { deckParts, deckTop } from './decks';
 import { itemLook, stacks } from './item-parts';
 import { brokenParts } from './broken-things';
 import { cargoVehicleParts } from './machine-parts';
+import { vehicleModOverlayParts } from './garage-props';
 import type { OpenWorld } from './open-world';
-import { DEFAULT_PROP_COLORS, buildProp, hashText, turnParts, type PropPart } from './prop-parts';
+import { DEFAULT_PROP_COLORS, buildProp, hashText, turnParts, type PropKind, type PropPart } from './prop-parts';
 import { surfaceAt } from './surfaces';
 import { CART_RIDE, HORSE_RIDE, RIDES, type RideSpec } from './vehicles';
 import type { InteriorZone } from './world-controller';
@@ -117,13 +119,36 @@ export function cargoRideSpec(game: Game, v: CargoVehicle): RideSpec | null {
   };
 }
 
+const CUSTOM_LOOK: Readonly<Record<string, { prop: PropKind; w: number; d: number }>> = {
+  'wooden-cart': { prop: 'cart', w: 1.45, d: 2.4 },
+  'steam-runabout': { prop: 'car', w: 1.75, d: 3.5 },
+  'custom-roadster': { prop: 'car', w: 1.85, d: 4.15 },
+  'utility-pickup': { prop: 'car', w: 2.0, d: 4.6 },
+  'ley-glider': { prop: 'bike', w: 0.72, d: 2.1 },
+  'hover-buggy': { prop: 'car', w: 2.05, d: 3.8 },
+};
+
 /** How an owned vehicle handles and what it's called. */
 export function rideSpecOf(game: Game, v: OwnedVehicle): RideSpec | null {
-  const def = vehicleDefs(game).get(v.kind);
-  const spec = def && RIDES[def.mode];
+  const defs = game.content.customRegistry<{ id: string; mode: string; label: string }>('vehicles');
+  const def = defs?.get(v.kind);
+  const base = def && RIDES[def.mode];
+  if (!base || !def) return null;
+  const look = CUSTOM_LOOK[v.kind];
+  const perf = vehiclePerformanceOf(v);
+  const spec: RideSpec = look ? { ...base, ...look } : base;
   const kit = worldKitOf(game.world)?.id;
-  const deck = spec?.deck && { deck: deckOf(spec, colours(v.uid).accent) };
-  return spec ? { ...spec, label: def.label, ...(kit ? { kit } : {}), ...deck } : null;
+  const paint = v.paint ?? colours(v.uid).accent;
+  const deck = spec.deck && { deck: deckOf(spec, paint) };
+  return {
+    ...spec,
+    label: v.customName ?? def.label,
+    topSpeed: Math.round(spec.topSpeed * perf.speedMult * 100) / 100,
+    accel: Math.round(spec.accel * perf.accelMult * 100) / 100,
+    brake: Math.round(spec.brake * perf.brakeMult * 100) / 100,
+    ...(kit ? { kit } : {}),
+    ...deck,
+  };
 }
 
 const animalsOn = (game: Game) => !!game.content.customRegistry('animal-kinds');
@@ -301,15 +326,19 @@ export function parkedVehicles(game: Game, open: OpenWorld): LooseThing[] {
       if (!free) return;
       at = { ...free, yaw: Math.PI / 2 };
     }
-    const whole =
+    const paint = v.paint ?? colours(v.uid).accent;
+    const h = tallOf(spec);
+    const baseParts =
       spec.by || spec.air
-        ? boatLook(spec, colours(v.uid).accent)
+        ? boatLook(spec, paint)
         : spec.prop
-          ? buildProp(spec.prop, spec.w, spec.d, { ...colours(v.uid), ...(spec.kit ? { kit: spec.kit } : {}) }, 7)
+          ? buildProp(spec.prop, spec.w, spec.d, { ...colours(v.uid), accent: paint, ...(spec.kit ? { kit: spec.kit } : {}) }, 7)
           : [];
+    const whole = spec.by || spec.air ? baseParts : [...baseParts, ...vehicleModOverlayParts(v.mods, spec.w, spec.d, h)];
     const wreck = v.broken && spec.prop ? { id: v.uid, what: 'car' as const, name: '', x: at.x, z: at.z, at: 0, worth: v.broken.worth } : null;
+    const modKey = (v.mods ?? []).join(',');
     out.push({
-      key: `${v.uid}:${at.x.toFixed(1)}:${at.z.toFixed(1)}${wreck ? ':broken' : ''}`,
+      key: `${v.uid}:${at.x.toFixed(1)}:${at.z.toFixed(1)}:${paint}:${modKey}${wreck ? ':broken' : ''}`,
       kind: 'vehicle',
       id: v.uid,
       label: spec.label,
@@ -319,7 +348,7 @@ export function parkedVehicles(game: Game, open: OpenWorld): LooseThing[] {
       yawRad: at.yaw,
       w: spec.w,
       d: spec.d,
-      h: tallOf(spec),
+      h,
       parts: wreck ? brokenParts('car', whole, wreck, at, false, false) : whole,
       spec,
     });
