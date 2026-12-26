@@ -49,8 +49,10 @@ import {
   houseOfPlace,
   lieOfHouse,
   parkCargoVehicle,
+  parkRover,
   parkVehicle,
   ridingCargo,
+  ridingRover,
   pinTownPlan,
   roomFurniture,
   groundPiles,
@@ -102,6 +104,7 @@ import { surfacesOf, tableGames } from './surfaces';
 import {
   cargoRideSpec,
   mountSpec,
+  roverRideSpec,
   parkedVehicles,
   PUBLIC_BOAT,
   publicBoats,
@@ -295,14 +298,17 @@ function openOutside(game: Game): OutsideState {
   }
   const mine = vehiclesOf(game, game.player.id).find((v) => v.riding);
   const cargoRidden = ridingCargo(game, game.player.id);
+  const roverRidden = ridingRover(game.world, game.player.id);
   const horse = saved.ride ? riddenBy(game, game.player.id) : null;
   const spec = horse
     ? mountSpec(game, horse)
-    : cargoRidden
-      ? cargoRideSpec(game, cargoRidden)
-      : saved.ride
-        ? ((mine && rideSpecOf(game, mine)) ?? RIDES[saved.ride] ?? null)
-        : null;
+    : roverRidden
+      ? roverRideSpec(game, roverRidden)
+      : cargoRidden
+        ? cargoRideSpec(game, cargoRidden)
+        : saved.ride
+          ? ((mine && rideSpecOf(game, mine)) ?? RIDES[saved.ride] ?? null)
+          : null;
   // If something stands there now, step aside.
   const up = spec ? 0 : (saved.up ?? 0);
   const free = up > 0 && !out.open.blocked(saved.x, saved.z, 0.3, out.open.groundAt(saved.x, saved.z) + up, saved.flying ? 'air' : 'foot');
@@ -449,6 +455,10 @@ export function recordWorldPosition(game: Game): void {
   if (ridingCargo(game, game.player.id)) {
     const spot = out.left ?? { x: round(out.x), z: round(out.z), yaw: round(out.yawRad) };
     parkCargoVehicle(game, game.player.id, spot, out.open.doorsNear(spot.x, spot.z, 60).find((d) => game.world.places[d.placeId])?.placeId);
+  }
+  if (ridingRover(game.world, game.player.id)) {
+    const spot = out.left ?? { x: round(out.x), z: round(out.z), yaw: round(out.yawRad) };
+    parkRover(game, game.player.id, spot, out.open.doorsNear(spot.x, spot.z, 60).find((d) => game.world.places[d.placeId])?.placeId);
   }
   out.left = null;
   // Back indoors, or off the ride: that journey is over.

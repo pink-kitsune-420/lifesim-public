@@ -327,6 +327,7 @@ const lunarOutpost = (): DistrictPlan => ({
     thing('solar-array', 366, 332),
     thing('solar-array', 400, 332),
     thing('cargo-stack', 146, 308),
+    thing('isru-refinery', 114, 294),
     thing('crater', 68, 86),
     thing('crater', 446, 76),
     thing('crater', 66, 444),
@@ -370,6 +371,7 @@ const martianOutpost = (): DistrictPlan => ({
     thing('solar-array', 366, 332),
     thing('solar-array', 400, 332),
     thing('cargo-stack', 146, 308),
+    thing('isru-refinery', 114, 294),
     thing('basalt-mesa', 64, 84),
     thing('basalt-mesa', 452, 74),
     thing('crater', 68, 444),
@@ -430,6 +432,7 @@ const feyGlade = (): DistrictPlan => ({
     thing('glow-pod', 284, 232),
     thing('glow-pod', 228, 282),
     thing('glow-pod', 284, 282),
+    thing('aether-crucible', 326, 276),
     ...(
       [
         [72, 82, 24],

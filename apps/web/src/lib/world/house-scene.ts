@@ -19,6 +19,7 @@ import {
   type BuildingPart,
   type ExtraSlot,
   type Fitting,
+  type GroundLand,
   type House,
   type HouseDraft,
 } from '@lifesim/bundled';
@@ -31,7 +32,7 @@ import { frameParts, heapsOf, houseGeometry, houseSeed, plinthOf, scaffold, scaf
 import { cargoVehicleParts, siteMachineParts } from './machine-parts';
 import { isTree, type OutdoorChunk, type OutdoorObject } from './open-world';
 import { padRocketSpecFor, rocketPadAssemblyParts } from './rocket-props';
-import { box, turnParts, type PropPart } from './prop-parts';
+import { box, buildProp, DEFAULT_PROP_COLORS, turnParts, type PropPart } from './prop-parts';
 import type { WorldAABB } from './world-interfaces';
 
 // Houses people build, where they stand in the open world: the house itself out of its standing 1.5 m pieces, and the site around it.
@@ -287,6 +288,27 @@ export function houseObjects(
   }
   if (padSpec) {
     beside('rocket-stack', b.maxX + 2.6, b.cz, 5.6, 5.6, rocketPadAssemblyParts(padSpec), true);
+  }
+  if (h.buildingClass === 'habitat-dome' && left === 0) {
+    const distGround = world.districts[h.district]?.ground;
+    const g = distGround ? (world.flags.grounds as Record<string, { kit?: string; land?: GroundLand }> | undefined)?.[distGround] : undefined;
+    const arcane = g?.kit === 'fey' || g?.land?.grows === 'crystals';
+    const kit = districtKitOf(world, h.district)?.id;
+    beside(
+      'isru',
+      b.minX - 2.6,
+      b.cz,
+      3.0,
+      2.4,
+      buildProp(
+        arcane ? 'aether-crucible' : 'isru-refinery',
+        3.0,
+        2.4,
+        { ...DEFAULT_PROP_COLORS, ...(kit ? { kit } : {}), ...(g?.land ? { land: g.land } : {}) },
+        look.seed,
+      ),
+      true,
+    );
   }
   const chimneys: { x: number; y: number; z: number; placeId?: string }[] = [];
   if (h.fittings?.chimney?.done) {

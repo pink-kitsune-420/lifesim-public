@@ -34,13 +34,19 @@ import {
   type ShipDef,
   type Trip,
 } from './ports';
+import { registerCrew } from './crew';
+import { registerIsru } from './isru';
 import { registerRockets } from './rockets';
+import { registerRovers, tickRoverCharge } from './rovers';
 import { registerSkiffs, spaceOf } from './skiff';
 import { callIn, hullDrag, registerSpacewalk, weatherHull } from './spacewalk';
 
+export * from './crew';
+export * from './isru';
 export * from './orbits';
 export * from './ports';
 export * from './rockets';
+export * from './rovers';
 export * from './skiff';
 export * from './spacewalk';
 
@@ -264,6 +270,10 @@ export const spacecraft: ModDefinition = {
     );
     registerSkiffs(api);
     registerRockets(api);
+    registerRovers(api);
+    registerCrew(api);
+    registerIsru(api);
+    api.system({ id: 'spacecraft.colony-tick', every: 60, run: tickRoverCharge });
     api.event<Voyage>({
       id: 'spacecraft.leave',
       reduce(world, d) {

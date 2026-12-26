@@ -120,6 +120,7 @@ export interface Interactable {
     | 'fish'
     | 'sunken'
     | 'landmark'
+    | 'isru'
     | 'deck'
     | 'drone'
     | 'tree'
@@ -786,9 +787,41 @@ function nearby(game: Game, ctrl: WorldController, everything: boolean): Interac
       const door = d && describeDoor(game, d, ctrl);
       if (door) out.push(door);
     }
-    // Everything else needs both hands free. A boat at rest leaves them so.
+    // Everything else needs both hands free. A boat at rest leaves them so, and a stopped rover lets you sample landmarks & operate ISRU.
     if (ride?.spec.deck) return [...out, ...onDeck(game, ctrl)];
-    if (ride) return ride.spec.by === 'boat' && Math.abs(ride.state.speed) < 0.7 ? [...out, ...fishingHere(game, ctrl, false)] : out;
+    const inSlowRover = !!ride && (ride.spec.mode === 'surface-rover' || ride.spec.mode === 'ley-carriage') && Math.abs(ride.state.speed) < 1.2;
+    if (ride && !inSlowRover) return ride.spec.by === 'boat' && Math.abs(ride.state.speed) < 0.7 ? [...out, ...fishingHere(game, ctrl, false)] : out;
+    if (inSlowRover) {
+      const doneLandmarks = discoveredLandmarksOf(game.world);
+      for (const lm of ctrl.getOpenWorld().surfaceLandmarksNear(me.x, me.z, reach(7.5))) {
+        const done = !!doneLandmarks[lm.id];
+        out.push({
+          id: `landmark:${lm.id}`,
+          kind: 'landmark',
+          label: lm.label,
+          detail: done ? 'Logged in Lore Codex' : 'Sample from rover cab',
+          verb: done ? 'Sampled' : 'Sample',
+          x: lm.x,
+          z: lm.z,
+          blocked: done ? 'Already explored and logged in the Lore Codex.' : null,
+          target: `core-life.explore-landmark||${lm.id}`,
+        });
+      }
+      for (const st of ctrl.getOpenWorld().isruNear(me.x, me.z, reach(5.5))) {
+        out.push({
+          id: `isru:${st.id}:harvest`,
+          kind: 'isru',
+          label: st.label,
+          detail: st.arcane ? 'Gather luminous aether dust' : 'Harvest regolith & water ice',
+          verb: st.arcane ? 'Gather dust' : 'Harvest ice',
+          x: st.x,
+          z: st.z,
+          blocked: null,
+          target: 'spacecraft.isru-harvest||',
+        });
+      }
+      return out;
+    }
     if (ctrl.weightless) return [...out, ...drifting(game, ctrl, everything)];
     // Under the water, only what is down there.
     if (ctrl.diving) {
@@ -822,6 +855,47 @@ function nearby(game: Game, ctrl: WorldController, everything: boolean): Interac
         blocked: done ? 'Already explored and logged in the Lore Codex.' : null,
         target: `core-life.explore-landmark||${lm.id}`,
       });
+    }
+    for (const st of ctrl.getOpenWorld().isruNear(me.x, me.z, reach(4.8))) {
+      out.push({
+        id: `isru:${st.id}:harvest`,
+        kind: 'isru',
+        label: st.label,
+        detail: st.arcane ? 'Gather luminous aether dust' : 'Harvest raw regolith & ice',
+        verb: st.arcane ? 'Gather dust' : 'Harvest ice',
+        x: st.x,
+        z: st.z,
+        blocked: null,
+        target: 'spacecraft.isru-harvest||',
+      });
+      const refineOpt = game.options(game.player.id, { action: 'spacecraft.isru-propellant' }).find((o) => o.enabled);
+      if (refineOpt) {
+        out.push({
+          id: `isru:${st.id}:refine`,
+          kind: 'isru',
+          label: refineOpt.label,
+          detail: st.arcane ? 'Distill into local Aether Charge credits' : 'Refine into local launch propellant credits',
+          verb: st.arcane ? 'Distill' : 'Refine',
+          x: st.x,
+          z: st.z,
+          blocked: null,
+          target: refineOpt.key,
+        });
+      }
+      const deployOpt = game.options(game.player.id, { action: 'spacecraft.deploy-rover' }).find((o) => o.enabled);
+      if (deployOpt) {
+        out.push({
+          id: `isru:${st.id}:rover`,
+          kind: 'isru',
+          label: deployOpt.label,
+          detail: st.arcane ? 'Summon pressurized Ley-Carriage' : 'Deploy pressurized Surface Rover',
+          verb: st.arcane ? 'Summon' : 'Deploy',
+          x: st.x,
+          z: st.z,
+          blocked: null,
+          target: deployOpt.key,
+        });
+      }
     }
   } else {
     for (const p of zone.portals) {
@@ -1228,6 +1302,7 @@ function nearby(game: Game, ctrl: WorldController, everything: boolean): Interac
     water: 4,
     sunken: 0,
     landmark: 0.5,
+    isru: 0.4,
     adrift: 0,
     person: 0,
     spar: 0.2,
@@ -1268,6 +1343,7 @@ function nearby(game: Game, ctrl: WorldController, everything: boolean): Interac
     plot: 6,
     house: 1.5,
     landmark: 0.2,
+    isru: 0.15,
     land: 9,
   };
   const rank = (i: Interactable) => (everything ? order[i.kind] : (walking[i.kind] ?? 0)) + far(i);

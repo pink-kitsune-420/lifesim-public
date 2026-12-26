@@ -216,6 +216,8 @@ export interface OutdoorChunk {
   gasValves?: GasValveSpot[];
   /** Explorable surface landmarks and projected History Simulator ruins on this tile. */
   surfaceLandmarks?: { id: string; label: string; kind: SurfaceLandmarkKind; x: number; z: number }[];
+  /** On-site ISRU refinery or Crystal-Aether Crucible stations on this tile. */
+  isruStations?: { id: string; label: string; arcane: boolean; x: number; z: number }[];
 }
 
 const GRASS = '#86ae70';
@@ -327,9 +329,9 @@ function layDeck(deck: NonNullable<OutdoorChunk['deck']>, ground: PropPart[], ob
 }
 /** Somewhere for a ship to come down: a dark plate with a ring of lights. */
 function layPad(ground: PropPart[], x: number, z: number, w: number, d: number): void {
-  ground.push(slab(x, z, w, d, 0.004, '#59636f'), slab(x, z, w - 0.8, d - 0.8, 0.006, '#c8743c'), slab(x, z, w - 1.4, d - 1.4, 0.008, '#4b5561'));
+  ground.push(slab(x, z, w, d, 0.02, '#59636f'), slab(x, z, w - 0.8, d - 0.8, 0.04, '#c8743c'), slab(x, z, w - 1.4, d - 1.4, 0.06, '#4b5561'));
   for (let i = 0; i < 6; i++)
-    for (const side of [-1, 1]) ground.push(slab(x + ((i + 0.5) / 6 - 0.5) * (w - 2), z + side * (d / 2 - 0.4), 0.5, 0.26, 0.012, '#dff6ff'));
+    for (const side of [-1, 1]) ground.push(slab(x + ((i + 0.5) / 6 - 0.5) * (w - 2), z + side * (d / 2 - 0.4), 0.5, 0.26, 0.08, '#dff6ff'));
 }
 /** Poles down one side of the streets that aren't the main one, the wires between them, and service drops to each house by a pole. */
 function streetLines(
@@ -482,6 +484,10 @@ const STANDING: Record<string, [number, number]> = {
   'ice-vent': [2.4, 2.4],
   'derelict-probe': [2.2, 2.2],
   'ruin-monolith': [2.8, 2.2],
+  'surface-rover': [2.1, 3.6],
+  'ley-carriage': [2.0, 3.5],
+  'isru-refinery': [3.0, 2.4],
+  'aether-crucible': [2.6, 2.6],
   barricade: [2.8, 0.9],
   'dead-bus': [2.5, 9.4],
   rubble: [2.8, 2.2],
@@ -917,6 +923,7 @@ export function buildOutdoorChunk(
   const barren = lunar || martian;
   const offworld = alien || station || barren || fey;
   const surfaceLandmarks: NonNullable<OutdoorChunk['surfaceLandmarks']> = [];
+  const isruStations: NonNullable<OutdoorChunk['isruStations']> = [];
   /** Where people from elsewhere came down and built the way they do at home. */
   const outpost = alien && chunk.landmarks.some((l) => l.what === 'pad');
   const deck = chunk.deck?.map((r) => ({ x: ox + r.x * U, z: oz + r.y * U, w: r.w * U, d: r.h * U })) ?? null;
@@ -1306,13 +1313,25 @@ export function buildOutdoorChunk(
       const [aw, ad] = lm.across ? [GATE_OPENING, d * 0.74] : [d * 0.74, GATE_OPENING];
       stand('old-stone', x, z, aw, ad, turnParts(ruined ? buildScrapGate(GATE_OPENING, d) : buildGateArch(d), lm.across ? 0 : 1), false);
     } else if (lm.kind === 'prop' && lm.what) {
-      const [w, d] = STANDING[lm.what] ?? [1, 1];
-      const walkable = lm.what === 'crater';
-      put(lm.what as PropKind, x, z, w, d, { turns: lm.turns ?? 0, ...(walkable ? { solid: false } : {}), ...(lm.label ? { label: lm.label } : {}) });
+      const crystalGround = chunk.land?.grows === 'crystals' || fey;
+      const what = lm.what === 'isru-refinery' && crystalGround ? 'aether-crucible' : lm.what;
+      const [w, d] = STANDING[what] ?? [1, 1];
+      const walkable = what === 'crater';
+      put(what as PropKind, x, z, w, d, { turns: lm.turns ?? 0, ...(walkable ? { solid: false } : {}), ...(lm.label ? { label: lm.label } : {}) });
+      if (what === 'isru-refinery' || what === 'aether-crucible') {
+        const arcane = what === 'aether-crucible';
+        isruStations.push({
+          id: lm.id,
+          label: arcane ? 'Aether Crucible' : 'ISRU Refinery',
+          arcane,
+          x,
+          z,
+        });
+      }
       if (lm.landmarkId) {
         surfaceLandmarks.push({
           id: lm.landmarkId,
-          label: lm.label ?? lm.what,
+          label: lm.label ?? what,
           kind: lm.landmarkKind ?? 'impact-crater',
           x,
           z,
@@ -2036,6 +2055,7 @@ export function buildOutdoorChunk(
     ...(streetNet?.wireSpans.length ? { wireSpans: streetNet.wireSpans } : {}),
     ...(gassed?.valves.length ? { gasValves: gassed.valves } : {}),
     ...(surfaceLandmarks.length ? { surfaceLandmarks } : {}),
+    ...(isruStations.length ? { isruStations } : {}),
     solids: kept
       .filter((o) => o.solid)
       .flatMap((o) => {
@@ -2380,6 +2400,12 @@ export class OpenWorld implements ChunkStreamer {
     return this.near(x, z, rangeM)
       .flatMap((c) => c.surfaceLandmarks ?? [])
       .filter((lm) => Math.hypot(lm.x - x, lm.z - z) <= rangeM)
+      .sort((a, b) => Math.hypot(a.x - x, a.z - z) - Math.hypot(b.x - x, b.z - z));
+  }
+  isruNear(x: number, z: number, rangeM: number): { id: string; label: string; arcane: boolean; x: number; z: number }[] {
+    return this.near(x, z, rangeM)
+      .flatMap((c) => c.isruStations ?? [])
+      .filter((st) => Math.hypot(st.x - x, st.z - z) <= rangeM)
       .sort((a, b) => Math.hypot(a.x - x, a.z - z) - Math.hypot(b.x - x, b.z - z));
   }
   private withLaunchRockets(c: OutdoorChunk): OutdoorChunk {

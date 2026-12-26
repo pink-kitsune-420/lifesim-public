@@ -8,6 +8,30 @@ Each mod also carries its own semver in its definition; breaking data changes sh
 
 ### Added
 
+- **Pressurized surface rovers & Arcane Ley-Carriages, crewed missions & off-world habitat colonists, and ISRU refineries / Crystal-Aether Crucibles.**
+  Turns off-world landings and realm crossings into a complete colony-exploration loop with full sci-fi and arcane parity across 2D, 2.5D, 3D, Text, and VN
+  (`mods/spacecraft/src/{rovers,crew,isru,rockets,index}.ts`, `mods/building/src/index.ts`, `packages/bundled/src/{index,space-kits}.ts`,
+  `apps/web/src/lib/world/{space-props,vehicles,street-things,open-world,house-scene,world-controller,street.svelte,interactables}.ts`,
+  `apps/web/src/components/SpaceChart.svelte`):
+  - **Pressurized Surface Rover & Arcane Ley-Carriage (`mods/spacecraft/src/rovers.ts`):** Self-contained off-world vehicles with `sealed: true` cabin air
+    (registered in `air-supplies`), solar/pad/ley hourly recharge (`spacecraft.colony-tick`), free deployment from matching lander bays or owned vehicles,
+    and procedural 2D/2.5D/3D geometry (`surface-rover`, `ley-carriage`) with `[E]` board/park and expanded landmark sampling reach (`7.5 m`) from the cab.
+  - **Crewed missions, portal companions & habitat colonists (`mods/spacecraft/src/crew.ts`, `rockets.ts`):** Invite eligible known NPCs up to `crewCap - 1`
+    via `spacecraft.crew-invite` (and `portalCrew` companions through `realm-portal` arches); crew automatically receive vacuum suits or air-ward charms,
+    record shared memories and bonds, and can be settled inside completed `habitat-dome` structures (`spacecraft.settle-colonist`) to persist across return
+    burns and boost local ISRU/survey yields (`+25%` per colonist, up to `+75%`).
+  - **ISRU Refinery & Crystal-Aether Crucible (`mods/spacecraft/src/isru.ts`):** Places visible `isru-refinery` (lunar/Martian) and `aether-crucible`
+    (fey/crystal-lunar) stations at outposts and beside completed `habitat-dome` structures with `[E]` prompts. Harvest `regolith-ore` / `aether-dust`,
+    refine feedstock or landmark samples into local `isruReserves` launch fuel credits (automatically applied in `fuel-stage` and restored on `abort-mission`),
+    synthesize `o2-canister` / `aether-ward-vial` (`air:none`), and sinter `hull-patch` / `crystal-seal` (`space:repair`, consumed by `building.patch-breach`).
+  - **`SpaceChart` Mission Control UI:** Adds toggleable Crew Roster (`1 + N / crewCap`), local ISRU/Aether Tank reserve chip, net ISRU-discounted fuel
+    breakdown, rover status/deploy button, and habitat colonist settle/display chips without adding any new panels to `SLOTS.me`.
+
+### Fixed
+
+- **Martian landing-pad z-fighting (`apps/web/src/lib/world/open-world.ts`):** Lifted `layPad` slab layers from `0.004–0.012 m` to `0.02–0.08 m` so grazing
+  2.5D/3D depth precision never bleeds the orange trim band diagonally across the pad interior.
+
 - **Per-ground planet & realm visual kits, explorable surface landmarks & history ruins, and visible staged rockets / Aether-Barques on launch pads.**
   Ensures every moon, alien world, orbital station, and magical realm renders and plays distinctly the moment a player lands or steps through a
   portal (`mods/core-life/src/{grounds,landmarks,ages,lines,climate,index}.ts`, `packages/bundled/src/{space-kits,world-kits,universe-gen,world-map-chunks,map-svg,index}.ts`,

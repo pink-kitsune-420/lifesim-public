@@ -8,10 +8,13 @@ import {
   cargoWeightKg,
   cartOf,
   containerContents,
+  districtKitOf,
   groundPiles,
   kindOf,
   rideCheck,
   rideReason,
+  ROVER_DEFS,
+  roversOf,
   SKIFF,
   vehicleDefs,
   vehiclesOf,
@@ -19,6 +22,7 @@ import {
   type Animal,
   type CargoVehicle,
   type OwnedVehicle,
+  type SurfaceRover,
 } from '@lifesim/bundled';
 import type { Game } from '@lifesim/engine';
 import { aircraftDeck } from './aircraft-parts';
@@ -65,6 +69,24 @@ const colours = (uid: string) => ({ ...DEFAULT_PROP_COLORS, accent: PAINTS[hashT
 
 /** Prefix for cargo vehicles among the loose things on the street. */
 export const CARGO_PREFIX = 'cargo:';
+/** Prefix for deployed surface rovers & arcane ley-carriages among loose things. */
+export const ROVER_PREFIX = 'rover:';
+
+/** How a deployed pressurized rover or ley-carriage handles and renders. */
+export function roverRideSpec(game: Game, rv: SurfaceRover): RideSpec | null {
+  const base = RIDES[rv.kind];
+  const def = ROVER_DEFS[rv.kind];
+  if (!base || !def) return null;
+  const dist = game.world.places[rv.at]?.district;
+  const kit = (dist ? districtKitOf(game.world, dist) : worldKitOf(game.world))?.id;
+  return {
+    ...base,
+    label: def.label,
+    ...(kit ? { kit } : {}),
+    sealed: true,
+    loadDrag: rv.charge < 10 ? 0.3 : 0,
+  };
+}
 
 const cargoContentsHash = (items: Record<string, number>): string =>
   Object.entries(items)
@@ -222,6 +244,40 @@ export function parkedVehicles(game: Game, open: OpenWorld): LooseThing[] {
         d: def.d,
         h: def.h,
         parts: spec.cargoParts ?? [],
+        spec,
+      });
+    });
+  }
+  // Deployed pressurized surface rovers & arcane ley-carriages (work in every setting).
+  if (game.content.isLoaded('spacecraft')) {
+    const playerGround = game.world.districts[game.world.places[game.player.location]?.district ?? '']?.ground ?? null;
+    Object.values(roversOf(game.world)).forEach((rv, i) => {
+      if (rv.rider) return;
+      if (playerGround && rv.groundId !== playerGround) return;
+      const spec = roverRideSpec(game, rv);
+      const def = ROVER_DEFS[rv.kind];
+      if (!spec || !def) return;
+      let at = rv.spot;
+      if (!at) {
+        const door = open.doorOf(rv.at);
+        if (!door) return;
+        const free = open.nearestFree(door.x + 3.6 + (i % 3) * 2.8, door.z + 2.2, spec.radius + 0.15);
+        if (!free) return;
+        at = { ...free, yaw: Math.PI / 2 };
+      }
+      out.push({
+        key: `${ROVER_PREFIX}${rv.uid}:${at.x.toFixed(1)}:${at.z.toFixed(1)}:${rv.charge}`,
+        kind: 'vehicle',
+        id: `${ROVER_PREFIX}${rv.uid}`,
+        label: def.label,
+        x: at.x,
+        y: open.groundAt(at.x, at.z),
+        z: at.z,
+        yawRad: at.yaw,
+        w: def.w,
+        d: def.d,
+        h: def.h,
+        parts: buildProp(rv.kind, def.w, def.d, { ...DEFAULT_PROP_COLORS, ...(spec.kit ? { kit: spec.kit } : {}) }, hashText(rv.uid)),
         spec,
       });
     });

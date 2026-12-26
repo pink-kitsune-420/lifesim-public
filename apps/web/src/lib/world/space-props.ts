@@ -30,6 +30,10 @@ const KINDS = [
   'ice-vent',
   'derelict-probe',
   'ruin-monolith',
+  'surface-rover',
+  'ley-carriage',
+  'isru-refinery',
+  'aether-crucible',
 ] as const;
 export type SpaceKind = (typeof KINDS)[number];
 export const isSpaceKind = (kind: string): kind is SpaceKind => (KINDS as readonly string[]).includes(kind);
@@ -232,6 +236,126 @@ export function buildSpaceProp(kind: SpaceKind, w: number, d: number, colors: Pr
         box(0.68, 0.32, 0.1, 0.58, 1.55, 0.56, shade(stone, 0.08)),
         box(-0.08, 2.45, -0.2, 1.55, 0.38, 0.54, shade(stone, -0.06)),
         box(0.18, 0.32, 0.45, 0.85, 0.46, 0.42, shade(stone, -0.12)),
+      ];
+    }
+    case 'surface-rover': {
+      // Six-wheeled pressurized exploration rover with gold-foil chassis, tinted canopy, LED headlights, solar roof & sample rack.
+      const wheel = (x: number, z: number): PropPart[] => [
+        box(x > 0 ? x - 0.18 : x + 0.18, 0.32, z, 0.24, 0.12, 0.12, STEEL),
+        box(x, 0.0, z, 0.28, 0.62, 0.62, INK),
+        box(x, 0.14, z, 0.32, 0.32, 0.32, '#697482'),
+      ];
+      return [
+        ...wheel(-1.0, -1.15),
+        ...wheel(1.0, -1.15),
+        ...wheel(-1.0, 0),
+        ...wheel(1.0, 0),
+        ...wheel(-1.0, 1.15),
+        ...wheel(1.0, 1.15),
+        // Chassis & gold foil thermal belly
+        box(0, 0.44, 0, 1.66, 0.24, 3.25, '#c99c3c'),
+        // Pressurized main cabin
+        box(0, 0.68, 0.08, 1.62, 0.96, 2.35, SHELL),
+        box(0, 1.64, 0.08, 1.48, 0.1, 2.1, '#bcc7d2'),
+        // Accent band
+        box(0, 0.88, 0.08, 1.66, 0.16, 2.38, '#d97832'),
+        // Front visor canopy + subtle cyan console glow
+        box(0, 1.0, 1.24, 1.38, 0.56, 0.14, '#182430'),
+        box(0, 1.06, 1.29, 1.24, 0.42, 0.06, '#3b647d'),
+        box(-0.34, 1.08, 1.32, 0.36, 0.14, 0.03, CYAN, true),
+        // Twin nose headlights
+        box(-0.56, 0.72, 1.64, 0.28, 0.16, 0.1, '#fff6d8', true),
+        box(0.56, 0.72, 1.64, 0.28, 0.16, 0.1, '#fff6d8', true),
+        // Roof solar array & comms mast
+        box(0, 1.78, -0.32, 1.56, 0.08, 1.25, '#1e3556'),
+        box(0, 1.84, -0.32, 1.44, 0.04, 0.06, '#a9c7df'),
+        cyl(0.54, 1.72, 0.68, 0.08, 0.68, STEEL),
+        ball(0.54, 2.4, 0.68, 0.14, '#ffae42', 1, true),
+        // Rear sample rack & O2 tank
+        box(0, 0.7, -1.36, 1.4, 0.56, 0.52, STEEL),
+        cyl(-0.36, 0.76, -1.36, 0.28, 0.62, '#c8d6e2'),
+        cyl(0.36, 0.76, -1.36, 0.28, 0.62, '#4a8ea8'),
+      ];
+    }
+    case 'ley-carriage': {
+      // Carved timber-and-brass carriage buoyed by crystal air-ward rings and a glowing prow lantern.
+      const brass = '#c9a04c';
+      const timber = '#5c4130';
+      const ward = colors.land?.lights?.[0] ?? '#7ef0dc';
+      const alt = colors.land?.lights?.[1] ?? '#b89cff';
+      return [
+        // Levitation runners / crystal pads
+        box(-0.88, 0.1, 0, 0.2, 0.14, 2.9, brass),
+        box(0.88, 0.1, 0, 0.2, 0.14, 2.9, brass),
+        box(-0.88, 0.02, -0.9, 0.26, 0.12, 0.52, ward, true),
+        box(0.88, 0.02, -0.9, 0.26, 0.12, 0.52, ward, true),
+        box(-0.88, 0.02, 0.9, 0.26, 0.12, 0.52, ward, true),
+        box(0.88, 0.02, 0.9, 0.26, 0.12, 0.52, ward, true),
+        // Timber hull & brass trim
+        box(0, 0.34, 0, 1.66, 0.68, 3.0, timber),
+        box(0, 0.98, 0, 1.74, 0.1, 3.08, brass),
+        // Side specimen panniers
+        box(-0.96, 0.44, -0.45, 0.26, 0.5, 0.92, '#4b362b'),
+        box(0.96, 0.44, -0.45, 0.26, 0.5, 0.92, '#4b362b'),
+        // Arched crystal air-ward canopy ribs
+        box(-0.74, 1.04, 0.42, 0.1, 0.78, 0.1, brass),
+        box(0.74, 1.04, 0.42, 0.1, 0.78, 0.1, brass),
+        box(-0.74, 1.04, -0.62, 0.1, 0.78, 0.1, brass),
+        box(0.74, 1.04, -0.62, 0.1, 0.78, 0.1, brass),
+        cyl(0, 1.72, -0.1, 1.54, 0.14, brass, 0.96),
+        cyl(0, 1.78, -0.1, 1.38, 0.16, ward, 0.9, true),
+        // Rear resonance crystal spire
+        cyl(0, 1.02, -1.25, 0.42, 1.05, alt, 0.24, true),
+        // Glowing prow rune lantern
+        cyl(0, 0.66, 1.58, 0.1, 0.52, brass),
+        ball(0, 1.24, 1.58, 0.26, ward, 1, true),
+      ];
+    }
+    case 'isru-refinery': {
+      // Twin electrolysis LOX/CH4 tanks, central Sabatier column, manifold piping, solar wings & green status beacon.
+      return [
+        box(0, 0, 0, 3.0, 0.26, 2.3, STEEL),
+        // Twin vertical insulated tanks
+        cyl(-0.85, 0.26, 0, 1.05, 2.25, SHELL, 0.96),
+        cyl(-0.85, 1.4, 0, 1.1, 0.18, CYAN, 1, true),
+        ball(-0.85, 2.38, 0, 0.98, '#cfd8e0', 0.55),
+        cyl(0.85, 0.26, 0, 1.05, 2.25, SHELL, 0.96),
+        cyl(0.85, 1.4, 0, 1.1, 0.18, AMBER, 1, true),
+        ball(0.85, 2.38, 0, 0.98, '#cfd8e0', 0.55),
+        // Central Sabatier reactor column & manifold bar
+        cyl(0, 0.26, 0.12, 0.56, 2.75, '#4c5968', 0.88),
+        box(0, 1.12, 0.22, 1.9, 0.16, 0.2, '#8b99a8'),
+        box(0, 0.68, 0.55, 1.35, 0.34, 0.42, '#2d3744'),
+        box(0, 0.78, 0.78, 0.86, 0.14, 0.06, '#5fe38e', true),
+        // Solar condenser wings behind tanks
+        box(-0.92, 0.85, -1.2, 1.25, 0.95, 0.1, '#1e3556'),
+        box(0.92, 0.85, -1.2, 1.25, 0.95, 0.1, '#1e3556'),
+        // Status mast
+        cyl(0, 3.0, 0.12, 0.08, 0.8, STEEL),
+        ball(0, 3.82, 0.12, 0.18, '#5fe38e', 1, true),
+      ];
+    }
+    case 'aether-crucible': {
+      // Stone dais, burnished brass alembic rings, luminous crystal distillation vat & floating resonance shard.
+      const brass = '#c9a04c';
+      const stone = colors.land?.walls?.[0] ?? '#6e6a8f';
+      const teal = colors.land?.lights?.[0] ?? '#7ef0dc';
+      const violet = colors.land?.lights?.[1] ?? '#c5a8ff';
+      return [
+        cyl(0, 0, 0, 2.55, 0.34, shade(stone, -0.18), 0.92),
+        cyl(0, 0.34, 0, 2.05, 0.2, brass, 0.95),
+        // Crystal distillation vat
+        cyl(0, 0.54, 0, 1.24, 1.48, teal, 0.88, true),
+        cyl(0, 1.15, 0, 1.42, 0.16, brass, 1),
+        cyl(0, 1.98, 0, 1.38, 0.18, brass, 1),
+        // Twin arcane conduit pillars
+        cyl(-1.05, 0.34, 0, 0.28, 2.25, stone, 0.8),
+        cyl(1.05, 0.34, 0, 0.28, 2.25, stone, 0.8),
+        ball(-1.05, 2.66, 0, 0.26, violet, 1, true),
+        ball(1.05, 2.66, 0, 0.26, violet, 1, true),
+        // Overhead alembic ring & hovering shard
+        cyl(0, 2.48, 0, 1.95, 0.14, brass, 1),
+        cyl(0, 2.82, 0, 0.52, 0.88, violet, 0.22, true),
       ];
     }
   }

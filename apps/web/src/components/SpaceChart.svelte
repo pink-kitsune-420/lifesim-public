@@ -4,16 +4,25 @@
     badAirOf,
     chartOf,
     chartRoutes,
+    colonistsOnGround,
     completedMissionsOf,
     departureOf,
+    eligibleCrewFor,
     flightFuel,
     flightTime,
     groundAt,
     groundsOf,
+    habitatDomesOnGround,
     hasLocalLaunchpad,
+    isArcaneIsruGround,
+    isruReserveOf,
     missionControlAvailable,
     missionOf,
     missionTargetsOf,
+    netMissionFuelCost,
+    roverDeployFee,
+    roverKindForGround,
+    roversOnGround,
     surveysOf,
     systemPreviewOf,
     totalDvOf,
@@ -30,6 +39,7 @@
   let ahead = $state(0);
   let picked = $state<string | null>(null);
   let pickedVehicle = $state<string | null>(null);
+  let selectedCrew = $state<string[]>([]);
   let busy = $state(false);
   let feedback = $state<string | null>(null);
 
@@ -94,6 +104,63 @@
   });
   const selectedVehicle = $derived(vehicles.find((v) => v.id === pickedVehicle) ?? vehicles[0] ?? null);
   const selectedVehicleDv = $derived(selectedVehicle ? totalDvOf(selectedVehicle) : 0);
+  const maxExtraCrew = $derived(Math.max(0, (selectedVehicle?.crewCap ?? 1) - 1));
+  const crewRoster = $derived.by(() => {
+    void session.version;
+    return game ? eligibleCrewFor(game, game.player.id) : [];
+  });
+  const activeCrew = $derived(selectedCrew.filter((id) => crewRoster.some((c) => c.id === id && c.eligible)).slice(0, maxExtraCrew));
+  const hereIsru = $derived.by(() => {
+    void session.version;
+    return game && hereGround ? isruReserveOf(game.world, hereGround.id) : 0;
+  });
+  const hereArcaneIsru = $derived.by(() => {
+    void session.version;
+    return !!game && isArcaneIsruGround(game, hereGround);
+  });
+  const hereRovers = $derived.by(() => {
+    void session.version;
+    return game && hereGround ? roversOnGround(game.world, hereGround.id, game.player.id) : [];
+  });
+  const preferredRoverKind = $derived.by(() => {
+    void session.version;
+    return game ? roverKindForGround(game, hereGround) : 'surface-rover';
+  });
+  const deployFee = $derived.by(() => {
+    void session.version;
+    return game ? roverDeployFee(game, hereGround, preferredRoverKind, game.player.id) : 0;
+  });
+  const hereDomes = $derived.by(() => {
+    void session.version;
+    return game && hereGround ? habitatDomesOnGround(game.world, hereGround.id) : [];
+  });
+  const hereColonists = $derived.by(() => {
+    void session.version;
+    return game && hereGround ? colonistsOnGround(game.world, hereGround.id) : [];
+  });
+  const fuelBreakdown = $derived.by(() => {
+    void session.version;
+    if (!game || !selectedVehicle) return null;
+    const gross = Math.round(totalFuelCostOf(selectedVehicle) * (padDiscount ? 0.75 : 1));
+    return netMissionFuelCost(game.world, hereGround?.id ?? 'earth', gross);
+  });
+  const activeFuelBreakdown = $derived.by(() => {
+    void session.version;
+    if (!game || !mission) return null;
+    return netMissionFuelCost(game.world, mission.originGround, mission.fuelCost);
+  });
+  const activeCrewNames = $derived.by(() => {
+    void session.version;
+    if (!game || !mission?.crewIds?.length) return [];
+    return mission.crewIds.map((id) => ({ id, name: game.world.characters[id]?.name ?? id }));
+  });
+  function toggleCrew(id: string) {
+    if (selectedCrew.includes(id)) {
+      selectedCrew = selectedCrew.filter((x) => x !== id);
+    } else if (selectedCrew.length < maxExtraCrew) {
+      selectedCrew = [...selectedCrew, id];
+    }
+  }
   const targets = $derived.by(() => {
     void session.version;
     return game ? missionTargetsOf(game, at) : [];
@@ -166,6 +233,25 @@
     try {
       const res = await session.perform(key);
       if (!res.ok) feedback = res.reason ?? 'Action unavailable right now.';
+    } finally {
+      busy = false;
+    }
+  }
+  async function prepareLaunch(vehicleId: string, targetGroundId: string) {
+    if (busy) return;
+    busy = true;
+    feedback = null;
+    try {
+      const res = await session.perform(`spacecraft.launch-prep||${vehicleId}~${targetGroundId}`);
+      if (!res.ok) {
+        feedback = res.reason ?? 'Action unavailable right now.';
+        return;
+      }
+      for (const cid of activeCrew) {
+        const cr = await session.perform(`spacecraft.crew-invite||${cid}`);
+        if (!cr.ok) feedback = cr.reason ?? 'Could not board a crew member.';
+      }
+      selectedCrew = [];
     } finally {
       busy = false;
     }
@@ -260,6 +346,16 @@
               </span>
             {/if}
             {#if padDiscount}<span class="chip ok">Pad −25% fuel</span>{/if}
+            {#if hereIsru > 0 || (hereGround && hereGround.id !== 'earth' && hereGround.id !== 'open-space')}
+              <span class="chip" class:ok={hereIsru > 0} data-testid="isru-reserve-chip">
+                {hereArcaneIsru ? 'Aether' : 'ISRU'} Tank: {money(hereIsru)}
+              </span>
+            {/if}
+            {#if hereRovers.length > 0}
+              <span class="chip ok" data-testid="rover-ready-chip">
+                {hereRovers[0]!.kind === 'ley-carriage' ? 'Ley-Carriage' : 'Rover'} ({hereRovers[0]!.charge}%)
+              </span>
+            {/if}
           </div>
         </header>
 
@@ -305,8 +401,22 @@
             <small class="muted">
               Δv budget: {mission.requiredDv.toFixed(1)} / {mission.vehicleDv.toFixed(1)} km/s · Propellant: {money(
                 mission.fuelCost,
-              )}{mission.fuelPaid ? ' (loaded)' : ''}
+              )}{mission.fuelPaid
+                ? mission.isruFuelUsed
+                  ? ` (loaded · ${money(mission.isruFuelUsed)} ISRU)`
+                  : ' (loaded)'
+                : activeFuelBreakdown?.isruCredit
+                  ? ` (${money(activeFuelBreakdown.isruCredit)} ISRU · ${money(activeFuelBreakdown.cash)} cash)`
+                  : ''}
             </small>
+            {#if activeCrewNames.length}
+              <div class="crew-strip" data-testid="active-crew-list">
+                <span class="sub-label">Crew</span>
+                {#each activeCrewNames as c (c.id)}
+                  <span class="chip ok">{c.name}</span>
+                {/each}
+              </div>
+            {/if}
             {#if mission.stageLog.length}
               <ol class="telemetry" aria-label="Mission telemetry log">
                 {#each mission.stageLog as line, i (`${i}:${line}`)}
@@ -317,7 +427,9 @@
             <div class="mc-actions">
               {#if mission.phase === 'prep'}
                 <button type="button" class="primary" disabled={busy} onclick={() => runAction('spacecraft.fuel-stage||')}>
-                  Fuel &amp; Check Stages ({money(mission.fuelCost)})
+                  Fuel &amp; Check Stages ({activeFuelBreakdown && activeFuelBreakdown.cash === 0
+                    ? '$0 · ISRU fueled'
+                    : money(activeFuelBreakdown?.cash ?? mission.fuelCost)})
                 </button>
                 <button type="button" disabled={busy} onclick={() => runAction('spacecraft.abort-mission||')}>Stand Down</button>
               {:else if mission.phase === 'fueled'}
@@ -335,11 +447,33 @@
                     Survey Surface
                   </button>
                 {/if}
+                {#if hereRovers.length === 0 && hereGround && !hereGround.adrift}
+                  <button type="button" disabled={busy} onclick={() => runAction(`spacecraft.deploy-rover||${preferredRoverKind}`)}>
+                    {preferredRoverKind === 'ley-carriage' ? 'Summon Ley-Carriage' : 'Deploy Surface Rover'} ({deployFee === 0
+                      ? 'Free'
+                      : money(deployFee)})
+                  </button>
+                {/if}
+                {#if hereDomes.length > 0}
+                  {#each activeCrewNames.filter((c) => !hereColonists.some((r) => r.charId === c.id)) as c (c.id)}
+                    <button type="button" disabled={busy} onclick={() => runAction(`spacecraft.settle-colonist||${c.id}~${hereDomes[0]!.id}`)}>
+                      Settle {c.name}
+                    </button>
+                  {/each}
+                {/if}
                 <button type="button" class:primary={hereSurveyed} disabled={busy} onclick={() => runAction('spacecraft.return-home||')}>
                   Return Home
                 </button>
               {/if}
             </div>
+            {#if hereColonists.length > 0 && game}
+              <div class="crew-strip" data-testid="colony-residents-list">
+                <span class="sub-label">Colonists</span>
+                {#each hereColonists as col (col.charId)}
+                  <span class="chip ok">{game.world.characters[col.charId]?.name ?? col.charId} · {col.role}</span>
+                {/each}
+              </div>
+            {/if}
           </div>
         {:else if targets.length}
           <div class="mc-card">
@@ -360,10 +494,35 @@
               {/each}
             </div>
 
-            {#if selectedVehicle}
+            {#if selectedVehicle && fuelBreakdown}
               <p class="v-desc">
-                {selectedVehicle.description} Fuel estimate: {money(Math.round(totalFuelCostOf(selectedVehicle) * (padDiscount ? 0.75 : 1)))}.
+                {selectedVehicle.description} Fuel: {money(fuelBreakdown.gross)}{#if fuelBreakdown.isruCredit > 0}
+                  · ISRU −{money(fuelBreakdown.isruCredit)} → <strong>{money(fuelBreakdown.cash)}</strong>{/if}.
               </p>
+              <div class="crew-roster" data-testid="crew-roster">
+                <div class="sub-label">Crew Roster ({1 + activeCrew.length} / {selectedVehicle.crewCap})</div>
+                <div class="chips">
+                  <span class="chip ok">You (Pilot)</span>
+                  {#each crewRoster.slice(0, 8) as cand (cand.id)}
+                    {@const pickedIt = activeCrew.includes(cand.id)}
+                    {@const full = !pickedIt && activeCrew.length >= maxExtraCrew}
+                    <button
+                      type="button"
+                      class="crew-chip"
+                      class:picked={pickedIt}
+                      disabled={!cand.eligible || full}
+                      title={cand.eligible
+                        ? full
+                          ? 'Crew bay full'
+                          : `Familiarity ${Math.round(cand.familiarity)}`
+                        : (cand.reason ?? 'Unavailable')}
+                      onclick={() => toggleCrew(cand.id)}
+                    >
+                      {pickedIt ? '✓ ' : ''}{cand.name}
+                    </button>
+                  {/each}
+                </div>
+              </div>
             {/if}
 
             <div class="sub-label">Destinations</div>
@@ -391,7 +550,7 @@
                       type="button"
                       class="prep-btn"
                       disabled={busy || !selectedVehicle || !canGo}
-                      onclick={() => selectedVehicle && runAction(`spacecraft.launch-prep||${selectedVehicle.id}~${t.ground.id}`)}
+                      onclick={() => selectedVehicle && prepareLaunch(selectedVehicle.id, t.ground.id)}
                     >
                       Prepare Launch
                     </button>
@@ -702,5 +861,30 @@
   .pad-status {
     color: #9be0f7;
     font-size: 0.72rem;
+  }
+  .crew-roster,
+  .crew-strip {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.28rem;
+  }
+  .crew-roster {
+    display: grid;
+    gap: 0.28rem;
+  }
+  .crew-chip {
+    font-size: 0.7rem;
+    padding: 0.14rem 0.44rem;
+    border-radius: 999px;
+    border: 1px solid var(--line);
+    background: var(--sunken);
+    color: var(--paper);
+    cursor: pointer;
+  }
+  .crew-chip.picked {
+    border-color: #4f9e6f;
+    background: color-mix(in srgb, #4f9e6f 22%, var(--sunken));
+    color: #d6f7e5;
   }
 </style>

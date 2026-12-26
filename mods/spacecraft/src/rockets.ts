@@ -18,7 +18,10 @@ import {
   type Star,
 } from '@lifesim/mod-core-life';
 import { choicesBetween, pathOf, planetAt } from './orbits';
+import { colonistBoostOf, colonyResidentsOf, portalCrewOf } from './crew';
+import { netMissionFuelCost } from './isru';
 import { builtSpaceSitesOf, DYNAMIC_PORTS, groundOfPort, portsOf, type PortDef } from './ports';
+import { ownsRoverKind, roverKindForGround, roversOnGround } from './rovers';
 
 export interface RocketStage {
   id: string;
@@ -154,6 +157,10 @@ export interface SpaceMission {
   startedAt: number;
   stageLog: string[];
   grantsAirWard?: boolean;
+  /** Accompanying NPC crew IDs riding aboard this mission (excluding the player pilot). */
+  crewIds?: Id[];
+  /** Local ISRU / Aether Charge credits applied when fueling this mission. */
+  isruFuelUsed?: number;
 }
 
 export interface SurfaceSurvey {
@@ -590,15 +597,32 @@ function finishArrival(game: Game, who: Id, m: SpaceMission): void {
   const g = groundsOf(game.world)[m.targetGround];
   game.emit('move', { who, to: m.targetPlace });
   if (who === game.world.playerId) setWorldPosition(game, null);
+  const crewNotes: string[] = [];
+  for (const cid of m.crewIds ?? []) {
+    if (!game.world.characters[cid]) continue;
+    game.emit('move', { who: cid, to: m.targetPlace });
+    if ((g?.air === 'none' || g?.air === 'thin') && !airSupplyOf(game, cid, g.air)) {
+      const itemId = m.grantsAirWard ? AETHER_WARD_CHARM : 'vac-suit';
+      if (game.content.items.has(itemId)) game.give(cid, itemId, 1);
+    }
+    game.relate(who, cid, { 'rel.familiarity': 6, 'rel.affection': 4 });
+    game.remember(cid, [who], `Landed on ${m.targetName} aboard ${m.vehicleLabel}.`, { kind: 'life', salience: 8 });
+    crewNotes.push(game.world.characters[cid]?.name ?? cid);
+  }
+  const preferredRover = roverKindForGround(game, g ?? null);
+  const roverBayNote =
+    g && ownsRoverKind(game.world, who, preferredRover) && roversOnGround(game.world, g.id, who).length === 0
+      ? ` Your ${preferredRover === 'ley-carriage' ? 'Ley-Carriage' : 'Surface Rover'} bay is ready to deploy.`
+      : '';
   const pullText = g?.pull !== undefined ? `${g.pull.toFixed(2)} g` : '1.00 g';
   const airText = g?.air === 'none' ? 'vacuum outside' : g?.air === 'thin' ? 'thin dusty air' : g?.air === 'kept' ? 'kept station air' : 'open air';
   game.as(who, () => {
     game.narrate(
-      `Touchdown at ${m.targetName} (${pullText}, ${airText}). ${m.grantsAirWard ? 'Your arcane air-ward shimmers steadily around you.' : 'Check your suit seals before stepping clear.'}`,
+      `Touchdown at ${m.targetName} (${pullText}, ${airText}).${crewNotes.length ? ` Crew aboard: ${crewNotes.join(', ')}.` : ''} ${m.grantsAirWard ? 'Your arcane air-ward shimmers steadily around you.' : 'Check your suit seals before stepping clear.'}${roverBayNote}`,
       'scene',
     );
     game.interrupt(`Landed at ${m.targetName}.`);
-    game.remember(who, [], `Landed on ${m.targetName} aboard ${m.vehicleLabel}.`, { kind: 'life', salience: 8 });
+    game.remember(who, m.crewIds ?? [], `Landed on ${m.targetName} aboard ${m.vehicleLabel}.`, { kind: 'life', salience: 8 });
   });
 }
 
@@ -741,36 +765,53 @@ export function registerRockets(api: ModApi): void {
     id: 'spacecraft.fuel-stage',
     label: 'Fuel & check stages',
     category: 'Travel',
-    description: 'Load propellant (or charge lift-sigils) and verify life-support gear before launch.',
+    description: 'Load propellant (applying local ISRU / Aether Charge credits first) and verify life-support gear before launch.',
     visible: (ctx) => !!ctx.actor.isPlayer && missionOf(ctx.world)?.phase === 'prep',
     available(ctx) {
       const m = missionOf(ctx.world);
       if (!m) return 'No active mission.';
-      return ctx.game.stat(ctx.actor.id, MONEY) >= m.fuelCost ? true : `Needs ${money(m.fuelCost)} for propellant.`;
+      const { cash } = netMissionFuelCost(ctx.world, m.originGround, m.fuelCost);
+      return ctx.game.stat(ctx.actor.id, MONEY) >= cash ? true : `Needs ${money(cash)} for remaining propellant.`;
     },
     minutes: 20,
     perform(ctx) {
       const m = missionOf(ctx.world);
       if (!m) return;
-      pay(ctx.game, ctx.actor.id, -m.fuelCost, { with: 'Launch Operations', category: 'transport', note: `${m.vehicleLabel} propellant` });
+      const { isruCredit, cash } = netMissionFuelCost(ctx.world, m.originGround, m.fuelCost);
+      if (isruCredit > 0) {
+        ctx.game.emit('spacecraft.isru-reserve', { groundId: m.originGround, delta: -isruCredit });
+      }
+      if (cash > 0) {
+        pay(ctx.game, ctx.actor.id, -cash, { with: 'Launch Operations', category: 'transport', note: `${m.vehicleLabel} propellant` });
+      }
       const targetAir = groundsOf(ctx.world)[m.targetGround]?.air;
       let kitNote = '';
-      if ((targetAir === 'none' || targetAir === 'thin') && !airSupplyOf(ctx.game, ctx.actor.id, targetAir)) {
+      const issueTo = [ctx.actor.id, ...(m.crewIds ?? [])];
+      if (targetAir === 'none' || targetAir === 'thin') {
         const itemId = m.grantsAirWard ? AETHER_WARD_CHARM : 'vac-suit';
-        if (ctx.game.content.items.has(itemId)) {
-          ctx.game.give(ctx.actor.id, itemId, 1);
-          kitNote = m.grantsAirWard ? ' Issued Aether Air-Ward Charm.' : ' Issued vacuum suit.';
+        let issued = 0;
+        for (const who of issueTo) {
+          if (!ctx.game.world.characters[who] || airSupplyOf(ctx.game, who, targetAir)) continue;
+          if (ctx.game.content.items.has(itemId)) {
+            ctx.game.give(who, itemId, 1);
+            issued++;
+          }
+        }
+        if (issued > 0) {
+          kitNote = m.grantsAirWard ? ` Issued ${issued}× Aether Air-Ward Charm.` : ` Issued ${issued}× vacuum suit.`;
         }
       }
+      const fuelText = isruCredit > 0 ? `ISRU covered ${money(isruCredit)}, cash ${money(cash)}` : money(m.fuelCost);
       ctx.game.emit('spacecraft.mission', {
         mission: {
           ...m,
           phase: 'fueled',
           fuelPaid: true,
-          stageLog: [...m.stageLog, `Propellant loaded (${money(m.fuelCost)}). All ${m.stageCount} stages green.${kitNote}`],
+          isruFuelUsed: isruCredit,
+          stageLog: [...m.stageLog, `Propellant loaded (${fuelText}). All ${m.stageCount} stages green.${kitNote}`],
         },
       });
-      ctx.game.narrate(`${m.vehicleLabel} is fueled, pressurized, and cleared for ignition.${kitNote}`, 'good');
+      ctx.game.narrate(`${m.vehicleLabel} is fueled (${fuelText}), pressurized, and cleared for ignition.${kitNote}`, 'good');
     },
   });
 
@@ -845,6 +886,11 @@ export function registerRockets(api: ModApi): void {
       const g = groundAt(ctx.world, ctx.place.id);
       if (!g) return;
       const spec = SAMPLE_BY_AIR[g.air ?? 'open'] ?? SAMPLE_BY_AIR.open!;
+      const colBoost = colonistBoostOf(ctx.world, g.id);
+      const hasRover = roversOnGround(ctx.world, g.id, ctx.actor.id).length > 0;
+      const m = missionOf(ctx.world);
+      const hasCrew = !!m && m.phase === 'landed' && m.targetGround === g.id && (m.crewIds?.length ?? 0) > 0;
+      const grant = Math.round(spec.grant * colBoost * (hasRover || hasCrew ? 1.15 : 1));
       const survey: SurfaceSurvey = {
         groundId: g.id,
         name: g.name,
@@ -861,9 +907,15 @@ export function registerRockets(api: ModApi): void {
         t: ctx.game.world.time,
       };
       ctx.game.emit('lore.add', { entry });
-      pay(ctx.game, ctx.actor.id, spec.grant, { with: 'Survey Archive', category: 'other', note: `${g.name} samples` });
+      pay(ctx.game, ctx.actor.id, grant, { with: 'Survey Archive', category: 'other', note: `${g.name} samples` });
       if (ctx.game.content.stats.has('skill.spacewalking')) ctx.game.addStats(ctx.actor.id, { 'skill.spacewalking': 6 });
-      ctx.game.narrate(`Logged ${spec.sample} from ${g.name} into the Lore Codex (+${money(spec.grant)} grant).`, 'good');
+      const bonusNote = [colBoost > 1 ? `×${colBoost.toFixed(2)} colony` : '', hasRover ? 'rover' : hasCrew ? 'crew' : '']
+        .filter(Boolean)
+        .join(' + ');
+      ctx.game.narrate(
+        `Logged ${spec.sample} from ${g.name} into the Lore Codex (+${money(grant)} grant${bonusNote ? `, ${bonusNote}` : ''}).`,
+        'good',
+      );
     },
   });
 
@@ -877,13 +929,24 @@ export function registerRockets(api: ModApi): void {
     perform(ctx) {
       const m = missionOf(ctx.world);
       if (!m) return;
+      const residents = colonyResidentsOf(ctx.world);
+      const returningCrew: string[] = [];
+      for (const cid of m.crewIds ?? []) {
+        if (!ctx.game.world.characters[cid]) continue;
+        if (residents[cid]?.groundId === m.targetGround) continue;
+        ctx.game.emit('move', { who: cid, to: m.originPlace });
+        returningCrew.push(ctx.game.world.characters[cid]?.name ?? cid);
+      }
       ctx.game.emit('move', { who: ctx.actor.id, to: m.originPlace });
       if (ctx.actor.id === ctx.game.world.playerId) setWorldPosition(ctx.game, null);
       ctx.game.emit('spacecraft.mission-complete', {
         record: { id: m.id, vehicleLabel: m.vehicleLabel, targetName: m.targetName, completedAt: ctx.game.world.time },
       });
       ctx.game.emit('spacecraft.mission', { mission: null });
-      ctx.game.narrate(`Return burn complete. ${m.vehicleLabel} brings you safely back from ${m.targetName}.`, 'good');
+      ctx.game.narrate(
+        `Return burn complete. ${m.vehicleLabel} brings you${returningCrew.length ? ` and ${returningCrew.join(', ')}` : ''} safely back from ${m.targetName}.`,
+        'good',
+      );
     },
   });
 
@@ -900,9 +963,17 @@ export function registerRockets(api: ModApi): void {
     perform(ctx) {
       const m = missionOf(ctx.world);
       if (!m) return;
-      if (m.fuelPaid) pay(ctx.game, ctx.actor.id, m.fuelCost, { with: 'Launch Operations', category: 'transport', note: 'Propellant refund' });
+      const isruRefund = m.isruFuelUsed ?? 0;
+      const cashRefund = Math.max(0, m.fuelCost - isruRefund);
+      if (m.fuelPaid) {
+        if (isruRefund > 0) ctx.game.emit('spacecraft.isru-reserve', { groundId: m.originGround, delta: isruRefund });
+        if (cashRefund > 0) pay(ctx.game, ctx.actor.id, cashRefund, { with: 'Launch Operations', category: 'transport', note: 'Propellant refund' });
+      }
       ctx.game.emit('spacecraft.mission', { mission: null });
-      ctx.game.narrate(`Mission to ${m.targetName} stood down.${m.fuelPaid ? ` Refunded ${money(m.fuelCost)}.` : ''}`, 'info');
+      ctx.game.narrate(
+        `Mission to ${m.targetName} stood down.${m.fuelPaid ? ` Refunded ${money(cashRefund)}${isruRefund > 0 ? ` and restored ${money(isruRefund)} ISRU reserve` : ''}.` : ''}`,
+        'info',
+      );
     },
   });
 
@@ -955,6 +1026,7 @@ export function registerRockets(api: ModApi): void {
       const port = portsOf(ctx.game).find((p) => p.id === ctx.variant?.key);
       if (!port) return;
       const g = groundOfPort(ctx.world, port);
+      const originGround = groundAt(ctx.world, ctx.place.id)?.id ?? null;
       let wardNote = '';
       if ((g?.air === 'none' || g?.air === 'thin') && !airSupplyOf(ctx.game, ctx.actor.id, g.air)) {
         if (ctx.game.content.items.has(AETHER_WARD_CHARM)) {
@@ -962,10 +1034,26 @@ export function registerRockets(api: ModApi): void {
           wardNote = ' A fresh air-ward charm chimes gently at your collar.';
         }
       }
+      const crossedNames: string[] = [];
+      for (const cid of portalCrewOf(ctx.world)) {
+        const ch = ctx.game.world.characters[cid];
+        if (!ch || ch.flags.dead) continue;
+        const cGround = groundAt(ctx.world, ch.location)?.id ?? null;
+        if (originGround && cGround && cGround !== originGround) continue;
+        ctx.game.emit('move', { who: cid, to: port.stop });
+        if ((g?.air === 'none' || g?.air === 'thin') && !airSupplyOf(ctx.game, cid, g.air) && ctx.game.content.items.has(AETHER_WARD_CHARM)) {
+          ctx.game.give(cid, AETHER_WARD_CHARM, 1);
+        }
+        ctx.game.remember(cid, [ctx.actor.id], `Crossed the Realm Portal to ${port.label}.`, { kind: 'life', salience: 7 });
+        crossedNames.push(ch.name);
+      }
       ctx.game.emit('move', { who: ctx.actor.id, to: port.stop });
       if (ctx.actor.id === ctx.game.world.playerId) setWorldPosition(ctx.game, null);
-      ctx.game.narrate(`${port.arriving ?? `You step through the luminous archway into ${port.label}.`}${wardNote}`, 'scene');
-      ctx.game.remember(ctx.actor.id, [], `Crossed the Realm Portal to ${port.label}.`, { kind: 'life', salience: 7 });
+      ctx.game.narrate(
+        `${port.arriving ?? `You step through the luminous archway into ${port.label}.`}${crossedNames.length ? ` (${crossedNames.join(', ')} step${crossedNames.length > 1 ? '' : 's'} through beside you.)` : ''}${wardNote}`,
+        'scene',
+      );
+      ctx.game.remember(ctx.actor.id, portalCrewOf(ctx.world), `Crossed the Realm Portal to ${port.label}.`, { kind: 'life', salience: 7 });
     },
   });
 }

@@ -362,6 +362,12 @@ Explore seeded **surface landmarks** (impact craters, ice vents, basalt ridges, 
 
 Completed player-built **launch pads** and static **spaceports** display the active mission's staged rocket stack or **Arcane Aether-Barque** beside a lattice umbilical gantry (or brass mooring masts), updating live as the mission progresses through **prep**, **fueled** (cryogenic venting / glowing sigil rings), **ascent / transfer** (lifted plume & smoke), and **landed** (touchdown struts at the destination).
 
+### Surface rovers, crewed colonies & ISRU refining
+
+- **Pressurized Surface Rover & Arcane Ley-Carriage:** Deploy a six-wheeled **Surface Rover** on `lunar`, `martian`, and `otherworld` grounds (or summon an **Arcane Ley-Carriage** on `fey` and crystal-lunar sanctums) from the landing pad, Mission Control, or the `[E]` prompt beside an outpost refinery. Both vehicles seal their own breathable cabin air, extend landmark sampling reach (`7.5 m`), and recharge hourly at pads, habitats, or in sunlight/ley-lines. Deployments are free when carried by a matching lander bay or after buying your own rover outright.
+- **Crewed missions, portal companions & habitat colonists:** Pick known NPCs up to your vehicle's crew capacity in **Mission Control → Crew Roster** (or invite companions to cross **Realm Portals** with you). Crew automatically suit up or receive Aether Air-Wards, share memories, and can be **settled** inside any completed **Habitat Dome** to stay on-world across return flights and boost local ISRU and survey yields (`+25%` per colonist, capped at `+75%`).
+- **ISRU Refinery & Crystal-Aether Crucible:** Outposts and completed **Habitat Domes** include a visible **ISRU Refinery** (or **Aether Crucible** on crystal/fey worlds). Harvest **raw regolith & ice** (or **luminous aether dust**), refine feedstock or landmark samples into local **propellant / Aether Charge credits** that automatically discount local launches (even down to `$0`), synthesize **O₂ Canisters / Air-Ward Vials**, and sinter **Hull Patches / Crystal Seals** to patch micrometeoroid habitat breaches.
+
 ## Groups, laws and votes
 
 Everyone belongs somewhere: a guild, the watch, a union, a quiz team, people in the woods. **You → Groups** shows the ones you know of and what they make of you.

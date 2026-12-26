@@ -29,6 +29,7 @@ import {
   takeBoat,
   takeCargoVehicle,
   takeMount,
+  takeRover,
   takeVehicle,
   thingsToPutOn,
   vehiclesOf,
@@ -74,7 +75,7 @@ import { Trail } from './leave-marks';
 import { session } from '../session.svelte';
 import { ui } from '../ui.svelte';
 import { caveBehind, describeDoor, interactablesNear, type Interactable, ALL_BEDS } from './interactables';
-import { CARGO_PREFIX, mountSpec, PUBLIC_BOAT, rideBlocked, rideSpecOf, type LooseThing } from './street-things';
+import { CARGO_PREFIX, mountSpec, PUBLIC_BOAT, rideBlocked, rideSpecOf, ROVER_PREFIX, type LooseThing } from './street-things';
 import { AirKeys } from './air-keys';
 import { pilotOf } from './company';
 import type { FxKind } from './fight-fx';
@@ -526,7 +527,7 @@ export class StreetState {
       }
     }
     for (const thing of parked.values()) {
-      if (!thing.id.startsWith(CARGO_PREFIX) || !thing.spec) continue;
+      if ((!thing.id.startsWith(CARGO_PREFIX) && !thing.id.startsWith(ROVER_PREFIX)) || !thing.spec) continue;
       const metres = Math.hypot(thing.x - me.x, thing.z - me.z);
       if (metres > 150) continue;
       const far = metres > FETCH_M + thing.spec.d / 2 ? `Your ${thing.spec.label.toLowerCase()} is ${Math.round(metres)} m away.` : null;
@@ -608,6 +609,7 @@ export class StreetState {
     else if (i.kind === 'water') void this.atWater(i);
     else if (i.kind === 'sunken') void this.searchSunken();
     else if (i.kind === 'landmark') void this.exploreLandmark(i);
+    else if (i.kind === 'isru') void this.useIsru(i);
     else if (i.kind === 'adrift') void this.atHull(i);
     else if (i.kind === 'way') this.usePortal(i.portal!, true);
     else if (i.kind === 'vehicle') {
@@ -747,6 +749,19 @@ export class StreetState {
       const res = await session.perform(i.target);
       if (!res.ok) this.notice = res.reason ?? 'Unable to explore landmark right now.';
       else this.notice = `Explored ${i.label}.`;
+    } finally {
+      this.busy = false;
+    }
+  }
+
+  private async useIsru(i: Interactable): Promise<void> {
+    if (this.busy || !i.target) return;
+    this.busy = true;
+    try {
+      session.mutate((g) => recordWorldPosition(g));
+      const res = await session.perform(i.target);
+      if (!res.ok) this.notice = res.reason ?? 'Unable to use refinery right now.';
+      else this.notice = `${i.verb}: ${i.label}.`;
     } finally {
       this.busy = false;
     }
@@ -1318,6 +1333,7 @@ export class StreetState {
         const taken = takeBoat(game, game.player.id, choice.uid.slice(PUBLIC_BOAT.length));
         if (taken) this.notice = taken;
       } else if (choice.uid?.startsWith(CARGO_PREFIX)) takeCargoVehicle(game, game.player.id, choice.uid.slice(CARGO_PREFIX.length));
+      else if (choice.uid?.startsWith(ROVER_PREFIX)) takeRover(game, game.player.id, choice.uid.slice(ROVER_PREFIX.length));
       else if (choice.uid) takeVehicle(game, game.player.id, choice.uid);
       if (choice.spec.animal) takeMount(game, game.player.id, choice.spec.animal);
       this.caring = null;

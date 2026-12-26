@@ -1381,7 +1381,17 @@ export const building: ModDefinition = {
       minutes: 20,
       perform(ctx) {
         const c = chosen(ctx);
-        if (c) patchHabitatBreach(ctx.game, c.h.id, me(ctx));
+        if (!c) return;
+        const inv = ctx.actor.inventory ?? {};
+        const patchId = Object.keys(inv).find((id) => (inv[id] ?? 0) > 0 && ctx.game.content.items.get(id)?.tags?.includes('space:repair'));
+        if (patchId) {
+          const patchLabel = ctx.game.content.items.get(patchId)?.label ?? patchId;
+          ctx.game.give(ctx.actor.id, patchId, -1);
+          patchHabitatBreach(ctx.game, c.h.id);
+          ctx.game.narrate(`You bond a ${patchLabel} across the hull breach at ${c.h.name}. Cabin pressure locks steady.`, 'good');
+          return;
+        }
+        patchHabitatBreach(ctx.game, c.h.id, me(ctx));
       },
     });
 
