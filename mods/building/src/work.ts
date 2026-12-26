@@ -24,6 +24,7 @@ import {
 import { activeMachinesOn } from './machines';
 import { type PartNeed } from './parts';
 import { effectiveTradeSkill, TRADE_SKILL_ID, tradeForItem } from './trades';
+import { stepBuildingIncidents } from './incidents';
 import { tickLivingStructures } from './living';
 
 export const BUILDING = 'skill.building';
@@ -296,6 +297,7 @@ export function runSites(game: Game): void {
     }
   }
   tickLivingStructures(game);
+  stepBuildingIncidents(game);
 }
 
 /** When an order placed now arrives. */

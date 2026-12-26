@@ -610,6 +610,7 @@ export class StreetState {
     else if (i.kind === 'sunken') void this.searchSunken();
     else if (i.kind === 'landmark') void this.exploreLandmark(i);
     else if (i.kind === 'civic') void this.readNotices(i);
+    else if (i.kind === 'hazard') void this.useHazard(i);
     else if (i.kind === 'isru' || i.kind === 'hydro') void this.useIsru(i);
     else if (i.kind === 'adrift') void this.atHull(i);
     else if (i.kind === 'way') this.usePortal(i.portal!, true);
@@ -736,6 +737,19 @@ export class StreetState {
       session.mutate((g) => recordWorldPosition(g));
       const res = await session.perform('core-life.search-sunken||');
       if (!res.ok) this.notice = res.reason ?? 'There is nothing here.';
+    } finally {
+      this.busy = false;
+    }
+  }
+
+  private async useHazard(i: Interactable): Promise<void> {
+    if (this.busy || !i.target) return;
+    this.busy = true;
+    try {
+      session.mutate((g) => recordWorldPosition(g));
+      const res = await session.perform(i.target);
+      if (!res.ok) this.notice = res.reason ?? 'Unable to act on building hazard right now.';
+      else this.notice = `${i.verb}: ${i.label}.`;
     } finally {
       this.busy = false;
     }

@@ -1,5 +1,6 @@
 import { chimneySmokeActive, gridsOf, outputOf, powerOf, windOver, type StationDef } from '@lifesim/bundled';
 import type { World } from '@lifesim/engine';
+import { BRIGADE_SPRAY_COLOR } from './hazard-props';
 import { launchAnim } from './launch-anim.svelte';
 import type { OpenWorld } from './open-world';
 import { TURBINE, turbineBlades } from './power-props';
@@ -197,6 +198,103 @@ export function launchMovers(_world: World, open: OpenWorld, x: number, z: numbe
           h: size,
           parts: [part],
           roll: { turn: 0, up: 0, still: [arcane ? glowMote(1, col) : puff(1, col)], size },
+        });
+      }
+    }
+  }
+  return out;
+}
+
+const HAZARD_SEEN = 110;
+
+/** Live flames, rising wind-bent smoke plumes, overflowing gutter drips, and brigade spray arcs. */
+export function hazardMovers(world: World, open: OpenWorld, x: number, z: number, seconds: number): StreetMover[] {
+  const out: StreetMover[] = [];
+  const wind = Math.min(1.2, windOver(world));
+  for (const hs of open.hazardsNear(x, z, HAZARD_SEEN)) {
+    if (hs.fire > 0) {
+      // Flickering flame tongues
+      for (let i = 0; i < 3; i++) {
+        const flicker = 0.8 + 0.32 * Math.sin(seconds * 9 + i * 2.1);
+        const col = i === 1 ? '#fde047' : '#f97316';
+        const size = (0.55 + (hs.fire / 100) * 0.5) * flicker;
+        out.push({
+          id: `hz-flame:${hs.id}:${i}`,
+          model: `puff:flame:${i % 2}`,
+          x: hs.x + (i - 1) * 0.65,
+          y: hs.y + hs.h - 0.15 + (i === 1 ? 0.55 : 0.2),
+          z: hs.z - 0.4 + (i - 1) * 0.2,
+          yawRad: 0,
+          w: size,
+          d: size,
+          h: size * 1.4,
+          parts: [glowMote(size, col)],
+          roll: { turn: 0, up: 0, still: [glowMote(1, col)], size },
+        });
+      }
+      // Rising dark charcoal smoke plumes
+      for (let i = 0; i < 6; i++) {
+        const k = (seconds / 7.5 + i / 6) % 1;
+        const size = (0.65 + k * 1.75) * Math.min(1, k * 6 + 0.3) * Math.min(1, (1 - k) / 0.25);
+        if (size < 0.18) continue;
+        const col = i % 2 === 0 ? '#3f3e3b' : '#57534e';
+        out.push({
+          id: `hz-smoke:${hs.id}:${i}`,
+          model: `puff:hzsmoke:${i % 2}`,
+          x: hs.x + k ** 1.4 * (2.2 + 5.2 * wind),
+          y: hs.y + hs.h + 0.9 + k * 6.5,
+          z: hs.z - 0.3 + Math.sin(i * 1.8) * k * 0.9,
+          yawRad: 0,
+          w: size,
+          d: size,
+          h: size,
+          parts: [puff(size, col)],
+          roll: { turn: 0, up: 0, still: [puff(1, col)], size },
+        });
+      }
+    }
+
+    if (hs.gutterBlocked || hs.damp >= 25) {
+      for (let i = 0; i < 4; i++) {
+        const k = (seconds * 1.4 + i / 4) % 1;
+        const col = '#93c5fd';
+        out.push({
+          id: `hz-drip:${hs.id}:${i}`,
+          model: 'puff:drip',
+          x: hs.x - 1.2 + i * 0.8,
+          y: hs.y + Math.max(2.2, hs.h * 0.68) * (1 - k),
+          z: hs.z + 0.15,
+          yawRad: 0,
+          w: 0.18,
+          d: 0.18,
+          h: 0.32,
+          parts: [glowMote(0.22, col)],
+          roll: { turn: 0, up: 0, still: [glowMote(1, col)], size: 0.22 },
+        });
+      }
+    }
+
+    if (hs.brigade?.spraying) {
+      const col = BRIGADE_SPRAY_COLOR[hs.brigade.style];
+      const tx = hs.x;
+      const ty = hs.y + hs.h * 0.72;
+      const tz = hs.z - 0.3;
+      for (let i = 0; i < 8; i++) {
+        const k = (seconds * 1.85 + i / 8) % 1;
+        const arcY = (1 - k) * (hs.y + 1.9) + k * ty + Math.sin(k * Math.PI) * 2.4;
+        const size = 0.28 + k * 0.22;
+        out.push({
+          id: `hz-spray:${hs.id}:${i}`,
+          model: `puff:spray:${hs.brigade.style}`,
+          x: hs.brigade.rx + (tx - hs.brigade.rx) * k,
+          y: arcY,
+          z: hs.brigade.rz + (tz - hs.brigade.rz) * k,
+          yawRad: 0,
+          w: size,
+          d: size,
+          h: size,
+          parts: [glowMote(size, col)],
+          roll: { turn: 0, up: 0, still: [glowMote(1, col)], size },
         });
       }
     }

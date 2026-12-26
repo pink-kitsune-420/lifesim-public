@@ -1,4 +1,5 @@
 import { justFell } from './tipping';
+import { buildingHazardOverlays, brigadeRigParts } from './hazard-props';
 import { asPowered, highLines, powerLook, powerObject, relit, strungObject, underLine, type Strung } from './power-scene';
 import { GAS_SIZES, isGasProp } from './gas-props';
 import { asGassed, gasLook, gasStands, streetGas, type GasValveSpot } from './gas-scene';
@@ -24,6 +25,10 @@ import {
   brokenThings,
   civicStreetOf,
   cutTrees,
+  exteriorDoor,
+  HOUSE_UNIT,
+  incidentAt,
+  type BrigadeStyle,
   patchId,
   picked,
   plantAt,
@@ -233,6 +238,25 @@ export interface OutdoorChunk {
     x: number;
     z: number;
   }[];
+  /** Active building fire, damp/gutter, char, and dispatched brigade sites on this tile. */
+  hazardSites?: HazardSite[];
+}
+
+export interface HazardSite {
+  id: string;
+  kind: 'place' | 'house';
+  placeId?: string;
+  houseId?: string;
+  label: string;
+  x: number;
+  y: number;
+  z: number;
+  h: number;
+  fire: number;
+  damp: number;
+  gutterBlocked: boolean;
+  charred: number;
+  brigade?: { style: BrigadeStyle; rx: number; rz: number; spraying: boolean };
 }
 
 const GRASS = '#86ae70';
@@ -2445,6 +2469,119 @@ export class OpenWorld implements ChunkStreamer {
       .filter((p) => Math.hypot(p.x - x, p.z - z) <= rangeM)
       .sort((a, b) => Math.hypot(a.x - x, a.z - z) - Math.hypot(b.x - x, b.z - z));
   }
+  hazardsNear(x: number, z: number, rangeM: number): HazardSite[] {
+    return this.near(x, z, rangeM)
+      .flatMap((c) => c.hazardSites ?? [])
+      .filter((hs) => Math.hypot(hs.x - x, hs.z - z) <= rangeM)
+      .sort((a, b) => Math.hypot(a.x - x, a.z - z) - Math.hypot(b.x - x, b.z - z));
+  }
+  private withBuildingHazards(c: OutdoorChunk): OutdoorChunk {
+    const hazardSites: HazardSite[] = [];
+    const added: OutdoorObject[] = [];
+    const addedSolids: WorldAABB[] = [];
+    const gAt = (x: number, z: number) => c.land?.patch.at(x, z) ?? 0;
+
+    const objects = c.objects.map((o) => {
+      if (o.kind !== 'building' || !o.placeId || o.id.startsWith('house:')) return o;
+      const inc = incidentAt(this.world, o.placeId);
+      if (!inc) return o;
+      const ov = buildingHazardOverlays(o.w, o.d, o.h, {
+        ...(inc.fire ? { fire: inc.fire } : {}),
+        ...(inc.charred ? { charred: inc.charred } : {}),
+        ...(inc.damp ? { damp: inc.damp } : {}),
+        ...(inc.gutterBlocked ? { gutterBlocked: true } : {}),
+      });
+      const door = c.doors.find((d) => d.placeId === o.placeId);
+      let brigInfo: HazardSite['brigade'];
+      if (inc.brigade) {
+        const rx = (door?.x ?? o.x) + 3.6;
+        const rz = (door?.z ?? o.z + o.d / 2) + 2.8;
+        const ry = gAt(rx, rz);
+        const rigParts = brigadeRigParts(inc.brigade.style);
+        const rigH = rigParts.reduce((m, p) => Math.max(m, p.y + p.h), 2.5);
+        added.push({
+          id: `${c.key}:brigade:${inc.placeId}:${inc.brigade.style}`,
+          kind: 'site',
+          x: rx,
+          y: ry,
+          z: rz,
+          w: 2.2,
+          d: 4.4,
+          h: rigH,
+          parts: rigParts,
+          solid: true,
+        });
+        addedSolids.push({ minX: rx - 1.1, maxX: rx + 1.1, minZ: rz - 2.2, maxZ: rz + 2.2, baseM: ry, heightM: rigH });
+        brigInfo = {
+          style: inc.brigade.style,
+          rx,
+          rz,
+          spraying: !!inc.fire && this.world.time >= inc.brigade.arrivesAt,
+        };
+      }
+      hazardSites.push({
+        id: `place:${inc.placeId}`,
+        kind: 'place',
+        placeId: inc.placeId,
+        label: inc.name,
+        x: door?.x ?? o.x,
+        y: o.y,
+        z: door?.z ?? o.z + o.d / 2,
+        h: o.h,
+        fire: inc.fire ?? 0,
+        damp: inc.damp ?? 0,
+        gutterBlocked: !!inc.gutterBlocked,
+        charred: inc.charred ?? 0,
+        ...(brigInfo ? { brigade: brigInfo } : {}),
+      });
+      return { ...o, id: `${o.id}!hz`, parts: [...o.parts, ...ov] };
+    });
+
+    for (const h of Object.values(housesOf(this.world))) {
+      const b = houseBox(h);
+      if (Math.floor(b.cx / CHUNK_METRES) !== c.cx || Math.floor(b.cz / CHUNK_METRES) !== c.cy) continue;
+      const fireMax = Object.values(h.fire ?? {}).reduce((m, v) => Math.max(m, v), 0);
+      const dampMax = Object.values(h.damp ?? {}).reduce((m, v) => Math.max(m, v), 0);
+      const worst = Object.values(h.worn ?? {}).reduce((m, v) => Math.min(m, v), 100);
+      if (!fireMax && dampMax < 25 && !h.gutterBlocked && worst >= 75 && !h.brigade) continue;
+      const door = exteriorDoor(h.frame) ?? exteriorDoor(h.draft);
+      const hx = door ? h.at.x + (door.x + (door.axis === 'x' ? 0.5 : 0)) * HOUSE_UNIT : b.cx;
+      const hz = door ? h.at.z + (door.z + (door.axis === 'z' ? 0.5 : 0)) * HOUSE_UNIT : b.maxZ;
+      hazardSites.push({
+        id: `house:${h.id}`,
+        kind: 'house',
+        houseId: h.id,
+        ...(h.place ? { placeId: h.place } : {}),
+        label: h.name,
+        x: hx,
+        y: gAt(hx, hz),
+        z: hz,
+        h: 4.2,
+        fire: fireMax,
+        damp: dampMax,
+        gutterBlocked: !!h.gutterBlocked,
+        charred: worst < 75 ? 100 - worst : 0,
+        ...(h.brigade
+          ? {
+              brigade: {
+                style: h.brigade.style,
+                rx: hx + 3.4,
+                rz: hz + 2.8,
+                spraying: fireMax > 0 && this.world.time >= h.brigade.arrivesAt,
+              },
+            }
+          : {}),
+      });
+    }
+
+    if (!hazardSites.length && !added.length) return c;
+    return {
+      ...c,
+      objects: [...objects, ...added],
+      solids: [...c.solids, ...addedSolids],
+      hazardSites,
+    };
+  }
   private withCivicStreets(c: OutdoorChunk): OutdoorChunk {
     const snap = civicStreetOf(this.world, c.district);
     if (!snap || !c.doors.length) return c;
@@ -2628,16 +2765,18 @@ export class OpenWorld implements ChunkStreamer {
   }
   private asCut(whole: OutdoorChunk): OutdoorChunk {
     const { look } = this;
-    const c = this.withCivicStreets(
-      this.withLaunchRockets(
-        withHouses(
-          this.world,
-          whole,
-          this.houseBook,
-          (o) => (look ? seasonalParts(o.kind, o.id, o.parts, look) : o.parts),
-          this.openedDoors,
-          this.getInteriorMode(),
-          this.insideHouses,
+    const c = this.withBuildingHazards(
+      this.withCivicStreets(
+        this.withLaunchRockets(
+          withHouses(
+            this.world,
+            whole,
+            this.houseBook,
+            (o) => (look ? seasonalParts(o.kind, o.id, o.parts, look) : o.parts),
+            this.openedDoors,
+            this.getInteriorMode(),
+            this.insideHouses,
+          ),
         ),
       ),
     );
@@ -2684,9 +2823,9 @@ export class OpenWorld implements ChunkStreamer {
   wetness = 0;
   /** The power, water or gas has gone or come back, somebody has lit a lamp, or a line is down: only the streets it shows in change. */
   private checkPower(): void {
-    const { mains, power, taps, water, gas, gasNet, civicStreets } = this.world.flags;
+    const { mains, power, taps, water, gas, gasNet, civicStreets, buildingIncidents } = this.world.flags;
     // What burns until a certain time goes out by itself.
-    const now = [mains, power, taps, water, gas, gasNet, civicStreets, Math.floor(this.world.time / 15)];
+    const now = [mains, power, taps, water, gas, gasNet, civicStreets, buildingIncidents, Math.floor(this.world.time / 15)];
     if (now.every((v, i) => v === this.electric[i])) return;
     this.electric = now;
     for (const [key, c] of this.whole) {
@@ -2702,7 +2841,16 @@ export class OpenWorld implements ChunkStreamer {
     const tod = this.world.time % 1440;
     const curfewLit = snap?.curfew === 'night' && (tod < 300 || tod >= 1350) ? 'lit' : 'dim';
     const civicKey = snap ? `${snap.works}:${snap.curfew}:${curfewLit}:${snap.tradePacts}:${snap.factionColor?.main ?? ''}` : '';
-    return `${powerLook(this.world, c)}/${waterLook(this.world, c)}/${gasLook(this.world, c)}/${civicKey}`;
+    const incKey = c.doors
+      .map((d) => {
+        const inc = incidentAt(this.world, d.placeId);
+        return inc
+          ? `${d.placeId}:${inc.fire ?? 0}:${inc.charred ?? 0}:${inc.damp ?? 0}:${inc.gutterBlocked ? 1 : 0}:${inc.brigade ? (this.world.time >= inc.brigade.arrivesAt ? 's' : 'e') : ''}`
+          : '';
+      })
+      .filter(Boolean)
+      .join(',');
+    return `${powerLook(this.world, c)}/${waterLook(this.world, c)}/${gasLook(this.world, c)}/${civicKey}/${incKey}`;
   };
   /** A tree as it stood before anybody touched it. */
   untouched(id: string): OutdoorObject | undefined {

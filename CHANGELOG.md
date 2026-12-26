@@ -8,6 +8,23 @@ Each mod also carries its own semver in its definition; breaking data changes sh
 
 ### Added
 
+- **Buildings as Real Structures — town building & house hazards, real ignition triggers, carryable fire tools, era-matched utility-coupled fire brigades, and live effects.**
+  Extends structural wear, gutter dampness, fires, and repairs to both player-built `House`s and town venues (`world.places`) across modern, industrial,
+  medieval, arcane, and sci-fi settings in 2D, 2.5D, 3D, Text, and VN
+  (`mods/building/src/{incidents,house,index,work}.ts`, `packages/bundled/src/index.ts`,
+  `apps/web/src/lib/world/{hazard-props,house-scene,open-world,station-movers,world-controller,interactables,street.svelte}.ts`):
+  - **Unified building incidents & real ignition triggers (`mods/building/src/incidents.ts`):** Tracks `fire`, `cause`, `damp`, `gutterBlocked`, `charred`,
+    and dispatched `brigade` state on `world.flags.buildingIncidents` via replay-safe `building.incident` events using `diceFor` (never perturbing `game.rng`).
+    Wires storm lightning, soot-clogged lit hearths, active gas leaks, electrical trade faults, and stove flare-ups — strictly gated by `building.fire` /
+    `building.wear` with sleep-grace protection so a player's home never silently ignites while asleep.
+  - **Carryable fire tools & era-matched utility-coupled brigades:** Registers `fire-extinguisher`, `water-bucket`, `frost-ward-vial`, and `halon-suppressor`
+    (`fire:douse`), plus `brigadeStyleFor` (`fire-engine`, `steam-pumper`, `bucket-cart`, `arcane-ward`, `foam-rover`) checking `worldKit`, `techAge`,
+    `techTimeline`, and `magicLevel`. Modern/industrial brigade ETA & fee couple directly to `mods/water` mains (`dryAt` tank fallback vs live hydrants) and
+    `works = 'well'` street maintenance; logs major rescues to the **Lore Codex** (`fire-rescue:<placeId>:<day>`).
+  - **Procedural brigade rigs, hazard overlays & live movers (`hazard-props.ts`, `house-scene.ts`, `open-world.ts`, `station-movers.ts`):** Renders parked
+    5-era brigade rigs, flickering roof flames, charred scorch patches, damp wall stains, overflowing gutter water streaks/drips, wind-bent smoke plumes, and
+    parabolic water/foam/frost-ward spray arcs in 2D/2.5D/3D with live `[E]` `Douse fire`, `Call brigade`, `Clear clogged gutter`, and `Repair damage` prompts.
+
 - **Living towns, persistent patrol guards, inter-area trade diplomacy, and reactive civic streets.**
   Turns governance, law choices, and diplomacy into visible street atmosphere, persistent patrol NPCs, and dynamic market prices across modern, industrial,
   medieval, arcane, and sci-fi settings in 2D, 2.5D, 3D, Text, and VN

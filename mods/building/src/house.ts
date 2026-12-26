@@ -82,6 +82,14 @@ export interface House {
   gutterBlocked?: boolean;
   /** Actively burning standing pieces keyed by frameId -> intensity (1 to 100). */
   fire?: Record<string, number>;
+  /** Active dispatched fire brigade responding to a fire at this house. */
+  brigade?: {
+    style: 'fire-engine' | 'steam-pumper' | 'bucket-cart' | 'arcane-ward' | 'foam-rover';
+    calledAt: number;
+    arrivesAt: number;
+    hydrant: boolean;
+    clearsAt: number;
+  };
   /** Active off-world pressure breach affecting a pressurized habitat dome. */
   breach?: { pieceId: string; cause: 'micrometeoroid' | 'thermal' | 'seal'; severity: number; at: number };
   /** Pieces that aren't as good as new, 0 to 100. */

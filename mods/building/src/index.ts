@@ -101,6 +101,7 @@ import {
   unloadCargoToBag,
   unloadCargoToSite,
 } from './cargo';
+import { BRIGADE_LABEL, brigadeQuote, dispatchBrigadeToHouse, registerBuildingIncidents } from './incidents';
 import { clearBlockedGutter, extinguishHouseFire, houseHealthSummary, patchHabitatBreach, repairDamagedPieces, restoreAllPieces } from './living';
 import { machineDef, machineHireCost, machinesFor, registerMachines } from './machines';
 import { METHODS, type BuildMethod } from './methods';
@@ -113,6 +114,7 @@ export * from './classes';
 export * from './frame';
 export * from './hand';
 export * from './house';
+export * from './incidents';
 export * from './living';
 export * from './machines';
 export * from './methods';
@@ -319,6 +321,7 @@ export const building: ModDefinition = {
     registerHouses(api);
     registerMachines(api);
     registerCargo(api);
+    registerBuildingIncidents(api);
     const travelModes = api.registry<TravelMode>('travel-modes');
     for (const def of CARGO_VEHICLES) {
       if (def.machineRole) continue;
@@ -1346,23 +1349,33 @@ export const building: ModDefinition = {
       ...base,
       id: 'building.call-brigade',
       label: 'Call fire brigade',
-      visible: (ctx) => knowsTrack(ctx.game, 'comms', 'electric') && houses(ctx).some((h) => h.fire && Object.keys(h.fire).length > 0),
-      variants: (ctx) => {
-        const fee = Math.round(35 * costOf(ctx.game));
-        return each(
+      visible: (ctx) => houses(ctx).some((h) => h.fire && Object.keys(h.fire).length > 0 && !h.brigade),
+      variants: (ctx) =>
+        each(
           ctx,
-          (h) => !!h.fire && Object.keys(h.fire).length > 0,
-          () => [{ key: 'brigade', label: `Call fire brigade (${money(fee)})`, description: 'Dispatch emergency crews to suppress the fire.' }],
-        );
+          (h) => !!h.fire && Object.keys(h.fire).length > 0 && !h.brigade,
+          (h) => {
+            const q = brigadeQuote(ctx.game, h.place ?? h.id, h.district, false);
+            return [
+              {
+                key: 'brigade',
+                label: `${BRIGADE_LABEL[q.style]}${q.fee > 0 ? ` (${money(q.fee)})` : ''}`,
+                description: `ETA ${q.eta} min. ${q.note}`,
+              },
+            ];
+          },
+        ),
+      available: (ctx) => {
+        const c = chosen(ctx);
+        if (!c) return false;
+        const q = brigadeQuote(ctx.game, c.h.place ?? c.h.id, c.h.district, false);
+        return ctx.game.stat(me(ctx), MONEY) >= q.fee ? true : 'You can’t afford the emergency fee.';
       },
-      available: (ctx) => (ctx.game.stat(me(ctx), MONEY) >= Math.round(35 * costOf(ctx.game)) ? true : 'You can’t afford the emergency fee.'),
       minutes: 10,
       perform(ctx) {
         const c = chosen(ctx);
         if (!c) return;
-        const fee = Math.round(35 * costOf(ctx.game));
-        if (fee > 0) pay(ctx.game, me(ctx), -fee, { with: 'Fire Brigade', category: 'housing', note: 'Fire response' });
-        extinguishHouseFire(ctx.game, c.h.id, me(ctx));
+        dispatchBrigadeToHouse(ctx.game, c.h.id, me(ctx));
       },
     });
 

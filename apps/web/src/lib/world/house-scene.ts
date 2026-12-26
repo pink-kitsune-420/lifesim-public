@@ -16,6 +16,7 @@ import {
   missionOf,
   workRemaining,
   worldKitOf,
+  type BrigadeStyle,
   type BuildingPart,
   type ExtraSlot,
   type Fitting,
@@ -31,6 +32,7 @@ import { furnishHouse, type FurnitureDefLite, type HouseRoomZone } from './house
 import { frameParts, heapsOf, houseGeometry, houseSeed, plinthOf, scaffold, scaffoldGeometry, trestles, type HouseLook } from './house-parts';
 import { cargoVehicleParts, siteMachineParts } from './machine-parts';
 import { isTree, type OutdoorChunk, type OutdoorObject } from './open-world';
+import { buildingHazardOverlays, brigadeRigParts } from './hazard-props';
 import { launchAnim } from './launch-anim.svelte';
 import { padRocketSpecFor, rocketPadAssemblyParts, type RocketPadSpec } from './rocket-props';
 import { box, buildProp, DEFAULT_PROP_COLORS, turnParts, type PropPart } from './prop-parts';
@@ -70,6 +72,7 @@ export const houseLook = (world: World, cx: number, cy: number, interiorMode: In
         JSON.stringify(h.fittings ?? {}),
         h.gutterBlocked ? 1 : 0,
         h.breach?.pieceId ?? '',
+        h.brigade ? `${h.brigade.style}:${h.brigade.arrivesAt}` : '',
         Object.keys(h.fire ?? {}).length,
         Object.values(h.damp ?? {}).filter((d) => d >= 10).length,
         Object.values(h.worn ?? {}).filter((w) => w < 95).length,
@@ -204,6 +207,17 @@ export function houseObjects(
       );
     }
   }
+  const dampCount = Object.values(h.damp ?? {}).filter((d) => d >= 10).length;
+  const worstWorn = Object.values(h.worn ?? {}).reduce((m, w) => Math.min(m, w), 100);
+  if (h.gutterBlocked || dampCount > 0 || worstWorn < 75) {
+    overlays.push(
+      ...buildingHazardOverlays(b.w, b.d, roofTop, {
+        ...(worstWorn < 75 ? { charred: 100 - worstWorn } : {}),
+        ...(dampCount > 0 ? { damp: 50 } : {}),
+        ...(h.gutterBlocked ? { gutterBlocked: true } : {}),
+      }),
+    );
+  }
   const parts = [...rawParts, ...furnished.parts, ...overlays];
   const geom = houseGeometry(h, look, y);
   const key = `house:${h.id}`;
@@ -222,7 +236,7 @@ export function houseObjects(
     .join(',');
   const furnCount = furnished.parts.length;
   const machineStamp = machineKinds.length ? houseSeed(machineKinds.join(',')) % 997 : 0;
-  const hazardStamp = `${h.gutterBlocked ? 1 : 0}.${h.breach?.pieceId ?? ''}.${Object.keys(h.fire ?? {}).length}`;
+  const hazardStamp = `${h.gutterBlocked ? 1 : 0}.${h.breach?.pieceId ?? ''}.${Object.keys(h.fire ?? {}).length}.${Object.values(h.damp ?? {}).filter((d) => d >= 10).length}.${h.brigade ? h.brigade.style : ''}`;
   const padSpec = h.buildingClass === 'launch-pad' && left === 0 ? padRocketSpecFor(world, h.district, h.place, true) : null;
   const padAnim = padSpec ? launchAnim.isAnimatingVehicle(padSpec.vehicleId) : false;
   const padStamp = padSpec ? `${padSpec.vehicleId}:${padSpec.phase}:${padSpec.role}:${padAnim ? 'a' : 's'}` : '';
@@ -251,6 +265,13 @@ export function houseObjects(
   heapsOf(h.stock, book.tags, look.seed).forEach((made, i) => {
     beside(`heap${i}`, b.maxX + 1.7 + Math.floor(i / row) * ROWS_APART, b.minZ + 0.8 + (i % row) * 1.8, 1.8, 1.1, made);
   });
+  const door = exteriorDoor(h.frame) ?? exteriorDoor(h.draft);
+  const dx = door ? h.at.x + (door.x + (door.axis === 'x' ? 0.5 : 0)) * HOUSE_UNIT : b.cx;
+  const dz = door ? h.at.z + (door.z + (door.axis === 'z' ? 0.5 : 0)) * HOUSE_UNIT : b.maxZ;
+  if (h.brigade) {
+    const rigParts = brigadeRigParts(h.brigade.style as BrigadeStyle);
+    beside('brigade', dx + 3.4, dz + 2.8, 2.2, 4.4, rigParts, true);
+  }
   const anyBuilt = Object.keys(h.frame).length > 0;
   const builtWall = Object.values(h.frame).some((p) => p.kind === 'wall');
   const draftRoof = Object.values(h.draft).some((p) => p.kind === 'roof');

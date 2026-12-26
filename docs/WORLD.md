@@ -382,6 +382,14 @@ Everyone belongs somewhere: a guild, the watch, a union, a quiz team, people in 
 
 **Groups carry on without you** and **Votes** in Game options turn the parts you don't want off.
 
+## Building fires, dampness & fire brigades
+
+Both player-built houses and town buildings (shops, taverns, halls) react to weather and hazards — controlled by **Building wear** (`off` / `gentle` / `realistic`) and **Building fires** (`on` / `off`) in Game options, with sleep-grace protection so your home never silently catches fire while you sleep.
+
+- **Causes & weather wear:** Rain and storms can clog gutters and leave damp wall stains or overflowing water streaks; soot-clogged lit chimneys, active gas leaks, electrical trade faults, rare stove flare-ups, and storm lightning can spark fires.
+- **Tools & in-world prompts:** Carry a **Fire extinguisher**, **Water bucket** (reusable), **Arcane frost-ward vial** (consumable), or **Halon foam suppressor** (`fire:douse`), and use `[E]` outside affected buildings to **Douse fire**, **Call brigade**, **Clear clogged gutter**, or **Repair damage**.
+- **Era-matched, utility-coupled brigades:** Dispatch sends a visible rig matching the setting — **Fire Engine** (modern), **Steam Pumper** (industrial), **Bucket Brigade** (medieval), **Arcane Ward-Cart** (arcane/fey), or **Foam Suppression Rig** (sci-fi/space). In modern cities, live water mains/hydrants and well-kept streets (`works = 'well'`) cut arrival time and fees; dry mains force an onboard water-tank fallback with a slower response. Major rescues are logged in the **Lore Codex**.
+
 ## With other people
 
 Friends can live in the same world as you, each in the view they like. See [hosting a world](HOSTING.md).

@@ -124,6 +124,7 @@ export interface Interactable {
     | 'sunken'
     | 'landmark'
     | 'civic'
+    | 'hazard'
     | 'isru'
     | 'hydro'
     | 'deck'
@@ -875,6 +876,60 @@ function nearby(game: Game, ctrl: WorldController, everything: boolean): Interac
         target: 'governments.read-notices||',
       });
     }
+    for (const hs of ctrl.getOpenWorld().hazardsNear(me.x, me.z, reach(6.5))) {
+      if (hs.fire > 0) {
+        out.push({
+          id: `hazard:${hs.id}:douse`,
+          kind: 'hazard',
+          label: hs.label,
+          detail: 'Active fire — douse flames before they spread',
+          verb: 'Douse fire',
+          x: hs.x,
+          z: hs.z,
+          blocked: null,
+          target: hs.kind === 'house' && hs.houseId ? `building.extinguish||${hs.houseId}/douse` : 'building.douse-town-fire||',
+        });
+        if (!hs.brigade) {
+          out.push({
+            id: `hazard:${hs.id}:brigade`,
+            kind: 'hazard',
+            label: `${hs.label} — emergency`,
+            detail: 'Dispatch era-matched fire brigade',
+            verb: 'Call brigade',
+            x: hs.x,
+            z: hs.z,
+            blocked: null,
+            target: hs.kind === 'house' && hs.houseId ? `building.call-brigade||${hs.houseId}/brigade` : 'building.call-town-brigade||',
+          });
+        }
+      }
+      if (hs.gutterBlocked) {
+        out.push({
+          id: `hazard:${hs.id}:gutter`,
+          kind: 'hazard',
+          label: `${hs.label} gutters`,
+          detail: 'Overflowing debris soaking the walls',
+          verb: 'Clear clogged gutter',
+          x: hs.x,
+          z: hs.z,
+          blocked: null,
+          target: hs.kind === 'house' && hs.houseId ? `building.clear-gutter||${hs.houseId}/clear` : 'building.clear-town-gutter||',
+        });
+      }
+      if (hs.charred > 0 || hs.damp >= 25) {
+        out.push({
+          id: `hazard:${hs.id}:repair`,
+          kind: 'hazard',
+          label: `${hs.label} damage`,
+          detail: hs.charred > 0 ? 'Charred siding and roof damage' : 'Damp water stains along wall',
+          verb: 'Repair damage',
+          x: hs.x,
+          z: hs.z,
+          blocked: null,
+          target: hs.kind === 'house' && hs.houseId ? `building.repair-piece||${hs.houseId}/repair` : 'building.repair-town-damage||',
+        });
+      }
+    }
     for (const st of ctrl.getOpenWorld().isruNear(me.x, me.z, reach(4.8))) {
       out.push({
         id: `isru:${st.id}:harvest`,
@@ -1356,6 +1411,7 @@ function nearby(game: Game, ctrl: WorldController, everything: boolean): Interac
     sunken: 0,
     landmark: 0.5,
     civic: 0.45,
+    hazard: 0.1,
     isru: 0.4,
     hydro: 0.35,
     adrift: 0,
@@ -1399,6 +1455,7 @@ function nearby(game: Game, ctrl: WorldController, everything: boolean): Interac
     house: 1.5,
     landmark: 0.2,
     civic: 0.2,
+    hazard: -10,
     isru: 0.15,
     hydro: 0.15,
     land: 9,
