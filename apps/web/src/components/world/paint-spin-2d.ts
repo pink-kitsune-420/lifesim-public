@@ -102,8 +102,35 @@ export function orderFrom<T extends Solid>(items: readonly T[], sx: number, sz: 
   const depth = items.map((p) => sx * p.x + sz * p.z + p.y * 0.01);
   const done = new Uint8Array(n);
   const out: T[] = [];
+  /** What is left to paint before `i`, however indirectly. */
+  let ahead: number[][] | null = null;
+  const before = (i: number): Set<number> => {
+    if (!ahead) {
+      ahead = Array.from({ length: n }, () => []);
+      for (const [a, list] of after.entries()) for (const b of list) ahead[b]!.push(a);
+    }
+    const seen = new Set<number>();
+    const todo = [i];
+    while (todo.length)
+      for (const j of ahead[todo.pop()!]!)
+        if (!done[j] && !seen.has(j)) {
+          seen.add(j);
+          todo.push(j);
+        }
+    return seen;
+  };
+  /** Three things can each be in front of the next. Such a knot is undone by itself, before anything that waits for it. */
+  const untie = (from: number): number => {
+    let knot = before(from);
+    for (let tries = 0; tries < 8; tries++) {
+      const outer = [...knot].find((j) => !before(j).has(from));
+      if (outer === undefined) break;
+      [from, knot] = [outer, before(outer)];
+    }
+    return [...knot].reduce((a, b) => (depth[b]! < depth[a]! ? b : a), from);
+  };
   while (out.length < n) {
-    // The furthest with nothing left behind it. In a knot, simply the furthest.
+    // The furthest with nothing left behind it.
     let pick = -1;
     let free = false;
     for (let i = 0; i < n; i++) {
@@ -111,6 +138,7 @@ export function orderFrom<T extends Solid>(items: readonly T[], sx: number, sz: 
       const ready = waits[i] === 0;
       if (pick < 0 || (ready && !free) || (ready === free && depth[i]! < depth[pick]!)) [pick, free] = [i, ready];
     }
+    if (!free) pick = untie(pick);
     done[pick] = 1;
     out.push(items[pick]!);
     for (const j of after[pick]!) waits[j]!--;
@@ -166,7 +194,9 @@ export function paintPartsAt(
       continue;
     }
     if (p.s === 'cyl' || p.s === 'ball' || isSoft(p)) {
-      paintPart(ctx, p, x + p.x * cos + p.z * sin, y + p.y, z + p.z * cos - p.x * sin, proj, look);
+      // A wheel is a wide circle from its side and a sliver from the front.
+      const round = p.s === 'ball' && p.w !== p.d ? { ...p, w: Math.hypot(p.w * cos, p.d * sin), d: Math.hypot(p.d * cos, p.w * sin) } : p;
+      paintPart(ctx, round, x + p.x * cos + p.z * sin, y + p.y, z + p.z * cos - p.x * sin, proj, look);
       continue;
     }
     const main = hue(look.style, p.c);

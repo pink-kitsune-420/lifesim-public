@@ -105,10 +105,13 @@ export function reducedMotionNow(root: { dataset: DOMStringMap } = document.docu
   return set === 'reduce' || ((!set || set === 'system') && devicePrefersReducedMotion());
 }
 
+let motionQuery: { matches: boolean } | null = null;
+let askedOf: unknown = null;
 function devicePrefersReducedMotion(): boolean {
   try {
-    const mm = (globalThis as { matchMedia?: (q: string) => { matches: boolean } }).matchMedia;
-    return !!mm && mm('(prefers-reduced-motion: reduce)').matches;
+    // One lasting query: the views ask this many times in every picture.
+    if (askedOf !== globalThis.matchMedia) [motionQuery, askedOf] = [matchMedia('(prefers-reduced-motion: reduce)'), globalThis.matchMedia];
+    return motionQuery?.matches ?? false;
   } catch {
     return false;
   }

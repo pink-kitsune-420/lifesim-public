@@ -45,7 +45,7 @@
   import { StreetState } from '../../lib/world/street.svelte';
   import type { LooseThing } from '../../lib/world/street-things';
   import { HIP_HEIGHT, rideLook, type RideSpec } from '../../lib/world/vehicles';
-  import { onDeckToWorld, sideInTheWay, type Deck } from '../../lib/world/decks';
+  import { footprint, onDeckToWorld, reachOf, sideInTheWay, type Deck } from '../../lib/world/decks';
   import { trafficOf } from '../../lib/world/street-traffic';
   import { applyProjectedHandTargetsToRig2DFrame, worldChoreographySession } from '../../lib/rig3d/choreography';
   import { readyForWorldActivity, registerWorldChoreographyProbe, resolveWorldStage2DSideActors } from './world-choreography-bridge';
@@ -85,6 +85,8 @@
     py as projY,
     unproject,
     airOf,
+    fromAfar,
+    withoutBack,
     inHaze,
     type PaintLook,
     type Projection2D,
@@ -97,6 +99,13 @@
     glide,
     nextEighth,
     capLead,
+    fitCraft,
+    gazeAt,
+    LOOK_UP,
+    frameCraft,
+    levelAt,
+    levelled,
+    stepBack,
     hazeAt,
     horizonDepth,
     skyOpens,
@@ -202,12 +211,14 @@
   let tilt = $state(untrack(() => VIEWS_2D[view].tilt));
   let tilted = untrack(() => tilt);
   let tiltSpeed = 0;
+  let outdoors = $state(false);
   $effect(() => {
     tilt = preset.tilt;
     dirty = true;
   });
   function setTilt(next: number) {
-    tilt = Math.max(0, Math.min(1, next));
+    // Under a roof there is no sky to look up at.
+    tilt = Math.max(worldCtrl?.isOutside ? LOOK_UP : 0, Math.min(1, next));
     dirty = true;
   }
 
@@ -540,6 +551,8 @@
 
   /** How far the picture has risen after someone flying. */
   let cameraUp = 0;
+  /** How high they are flying, eased. */
+  let airborne = 0;
 
   function clearHeldKeys() {
     keysHeld.forward = false;
@@ -750,6 +763,8 @@
         lastTarget = null;
         camera = null;
         pan = null;
+        outdoors = zone.kind === 'exterior';
+        if (!outdoors) [tilt, tilted] = [Math.max(0, tilt), Math.max(0, tilted)];
         // Rooms are laid out to be seen from the front.
         if (zone.kind !== 'exterior') [turn, lean] = [0, 0];
         swing = null;
@@ -893,7 +908,21 @@
       /** The room as it lies on screen. */
       const lies = spunBox(spin, { x: (b.minX + b.maxX) / 2, z: (b.minZ + b.maxZ) / 2, w: b.maxX - b.minX, d: b.maxZ - b.minZ });
       const seen = turn === 0 ? zone : { ...zone, bounds: b, space: { ...zone.space, width: b.maxX - b.minX, depth: b.maxZ - b.minZ } };
-      const cfg = framingAt(tilted);
+      const aloft =
+        zone.kind === 'exterior' &&
+        !worldCtrl.diving &&
+        !worldCtrl.weightless &&
+        !worldCtrl.space &&
+        (!!rides?.spec.air || street.flying || !!worldCtrl.getFocus());
+      const upNow = aloft ? Math.max(0, hub.y - worldCtrl.groundAt(hub.x, hub.z)) : 0;
+      // Land that drops away under a craft, or stepping out of one, doesn't tip the picture over.
+      airborne = Math.abs(upNow - airborne) < 0.02 || reducedMotionNow() ? upNow : airborne + (upNow - airborne) * (1 - Math.exp(-rawDt * 4));
+      if (airborne !== upNow) dirty = true;
+      // Nobody walks on with their head in the stars.
+      if (stepRes.moved && tilt < 0 && !rides) setTilt(0);
+      const gaze = zone.kind === 'exterior' && !worldCtrl.diving && !worldCtrl.weightless && !worldCtrl.space ? gazeAt(Math.min(0, tilted)) : 0;
+      const level = levelAt(tilted, airborne);
+      let cfg = levelled(framingAt(tilted), level);
 
       const cw = Math.max(240, canvasEl.clientWidth);
       const ch = Math.max(220, canvasEl.clientHeight);
@@ -973,7 +1002,9 @@
       const rode = worldCtrl.getRide()?.state;
       const riding = rode && turnBody(rode, turn);
       const wide = sense.wide;
-      let s = outside ? frameScale(cw, ch, cfg.streetM, cfg.streetWideM, zoom, wide) : frameScale(cw, ch, cfg.roomM, cfg.roomWideM, zoom, wide);
+      let s = outside
+        ? stepBack(frameScale(cw, ch, cfg.streetM, cfg.streetWideM, zoom, wide), level, airborne, ch)
+        : frameScale(cw, ch, cfg.roomM, cfg.roomWideM, zoom, wide);
       // The room up or down the nearest stairs, and how much of it shows.
       const beyond = worldCtrl
         .getBeyond()
@@ -1010,9 +1041,31 @@
       if (other)
         nearer = Math.min(nearer, Math.max(0.3, (vw - 110) / ((Math.abs(spun(spin, other.x, other.z).x - spun(spin, me.x, me.z).x) + 1.6) * s)));
       s *= 1 + closeUp * (nearer - 1);
+      const craftDeck = outside && rides?.spec.air ? rides.spec.deck : undefined;
+      s *= 1 - (craftDeck ? 0.25 : 0.6) * gaze;
+      // All of what they fly fits in, clear of the controls, however it is turned.
+      let craft: ReturnType<typeof frameCraft> | null = null;
+      if (riding && craftDeck) {
+        const r = reachOf(craftDeck, riding.yawRad + off);
+        const mid = spun(spinAbout(off, 0, 0), riding.x - me.x, riding.z - me.z);
+        const extent = () => ({
+          left: (r.left - mid.x) * s,
+          right: (r.right + mid.x) * s,
+          above: (r.tall * ky + (r.far - mid.z) * kz) * s,
+          below: (r.near + mid.z) * kz * s,
+        });
+        s *= fitCraft(extent(), cw, vh);
+        craft = frameCraft(extent(), cw, vh, cfg.streetAt);
+        cfg = { ...cfg, streetAt: craft.parked };
+      }
       const going = turnPoint(sense.lead.x, sense.lead.z, turn);
       const ahead = spun(spinAbout(off, 0, 0), going.x, going.z);
       const capped = capLead(ahead, cw / s, ch / (s * kz));
+      if (craft) {
+        const { left, right, down, up } = craft.aside;
+        capped.x = Math.max(-left / s, Math.min(right / s, capped.x));
+        capped.z = Math.max(-down / (s * kz), Math.min(up / (s * kz), capped.z));
+      }
       const lead = unspun(capped.x, capped.z);
       const aside = pan ? turnPoint(pan.x, pan.z, turn) : { x: 0, z: 0 };
       // Between the two of you while you talk.
@@ -1022,6 +1075,8 @@
       const before = camera;
       camera = { x: camera.x + (want.x - camera.x) * ease, z: camera.z + (want.z - camera.z) * ease };
       cameraMoving = Math.hypot(camera.x - before.x, camera.z - before.z) * s > 0.2;
+      /** How far looking up has slid the ground down. */
+      const gazePx = gaze * vh * (craft ? 0.3 : 1.2);
       const eye = spun(spin, camera.x, camera.z);
       /** How high the ground is at a spot as the view has it. */
       const lift = (x: number, z: number) => {
@@ -1035,7 +1090,7 @@
         worldCtrl.diving || worldCtrl.weightless || worldCtrl.space
           ? me.y - underfoot + 0.65 - ((cfg.streetAt - 0.5) * vh) / (s * ky)
           : outside
-            ? Math.max(0, me.y - underfoot - Math.max(2.2, (vh * (cfg.streetAt - 0.4)) / (s * ky)))
+            ? Math.max(0, me.y - underfoot - Math.max(craft ? 0 : 2.2, (vh * (cfg.streetAt - (craft ? craft.flown : 0.4))) / (s * ky)))
             : 0;
       if (Math.abs(wantUp - cameraUp) > 0.01) {
         cameraUp += (wantUp - cameraUp) * (1 - Math.exp(-rawDt * 6));
@@ -1064,7 +1119,7 @@
       const ours = framed(lies, 0);
       const theirs = lies2 ? framed(lies2, beyond!.at.y) : ours;
       proj = outside
-        ? { s, kz, ky, ox: vw / 2 - eye.x * s, oy: vh * cfg.streetAt - eye.z * s * kz + (lift(camera.x, camera.z) + cameraUp) * s * ky }
+        ? { s, kz, ky, ox: vw / 2 - eye.x * s, oy: vh * cfg.streetAt + gazePx - eye.z * s * kz + (lift(camera.x, camera.z) + cameraUp) * s * ky }
         : {
             s,
             kz,
@@ -1110,7 +1165,7 @@
       const eyeY = vh * cfg.streetAt + cameraUp * s * ky;
       // The sky shows only where the ground ends: what is there from where the horizon would be to well past it?
       const yonder: { water: boolean; below: number }[] = [];
-      const nearest = horizonDepth(tilted, ch, eyeY, s, kz, 1);
+      const nearest = horizonDepth(tilted, ch, eyeY, s, kz, 1, level);
       if (outside && projY(proj, underfoot, eye.z - nearest) > 0)
         for (const far of [0, 18, 40, 70])
           for (const across of [-0.5, -0.25, 0, 0.25, 0.5]) {
@@ -1118,13 +1173,14 @@
             const p = unturnPoint(v.x, v.z, turn);
             yonder.push({ water: open.overWater(p.x, p.z), below: underfoot - open.groundAt(p.x, p.z) });
           }
-      const skyWant = outside ? skyOpens(me.y - underfoot, yonder, sky01) : 0;
+      const skyWant = outside ? Math.max(Math.min(1, gaze * 5), skyOpens(me.y - underfoot, yonder, sky01)) : 0;
+      if (gaze > 0.3 && (snap.sky.stars ?? 0) > 0.5 && !reducedMotionNow()) settling = true;
       if (Math.abs(skyWant - sky01) > 0.004) {
         sky01 = reducedMotionNow() || !skySeen ? skyWant : sky01 + (skyWant - sky01) * (1 - Math.exp(-drawDt * 2.5));
         settling = true;
       } else sky01 = skyWant;
       skySeen = true;
-      let depth = horizonDepth(tilted, ch, eyeY, s, kz, sky01);
+      let depth = horizonDepth(tilted, ch, eyeY, s, kz, sky01, level);
       const air = airOf(snap.sky);
       /** Where the land ends, and whether that is in the picture. */
       let zEnd = eye.z - depth;
@@ -1236,6 +1292,7 @@
           skylineAt(session.game!.world, focus.x, focus.z),
           landEnds,
           yonder.length > 0 && yonder.every((y) => y.water),
+          { seconds: reducedMotionNow() ? 0 : animElapsed, aloft: airborne > 4, falling: gaze > 0.3 && !reducedMotionNow() },
         );
         const water: WaterView | null = worldCtrl.diving
           ? { open, proj, spin, turn, width: cw, height: ch, me, surface: underfoot, daylight: lit, seconds: animElapsed, style: look.style }
@@ -1278,7 +1335,7 @@
             inTheWay(o, cover, proj, spin) || (!!facing && Math.hypot(o.x - facing.x, o.z - facing.z) > 0.3 && inTheWay(o, facing, proj, spin)),
           );
           const front = b.z + b.d / 2;
-          const seenAs = { ...o, parts: inHaze(o.parts, air, hazeOf(front)) };
+          const seenAs = { ...o, parts: inHaze(fromAfar(o.kind === 'building' ? withoutBack(o.parts, !spin) : o.parts, s), air, hazeOf(front)) };
           // Turned, a house at the edge of the land has corners beyond it: they stand on a rise.
           const rise = spin && landEnds && o.kind === 'building' && b.z - b.d / 2 < zEnd;
           layers.push({
@@ -1581,21 +1638,31 @@
         const [land, facing] = [lift(x, z), yawRad + (spin?.a ?? 0)];
         const up = y - land;
         let later = 0;
+        const flier = !!deck.rotors && !worldCtrl!.space;
         if (up > 0.3) {
           for (const i of [-0.5, 0, 0.5])
             for (const j of [-0.5, 0, 0.5]) later = Math.max(later, overTops(x + i * all.w, z + j * all.d, y) - (z - all.d / 2));
-          const r = size.d * 0.42 * (1 / (1 + up * 0.012));
+        }
+        // Its own shape on the ground straight below, fainter the higher it is.
+        if (flier)
           layers.push({
             ...solid({ x, z, w: 0.4, d: 0.05 }, 0, 0.02),
             z: z - all.d / 2,
             draw: () => {
-              ctx.fillStyle = 'rgba(20, 14, 18, 0.24)';
+              const [sin, cos] = [Math.sin(facing), Math.cos(facing)];
+              ctx.fillStyle = `rgba(20, 14, 18, ${0.26 / (1 + up * 0.012)})`;
               ctx.beginPath();
-              ctx.ellipse(projX(proj, mid.x), projY(proj, land, mid.z), r * s, r * s * kz, 0, 0, Math.PI * 2);
+              for (const shape of footprint(deck)) {
+                shape.forEach(([a, b], i) => {
+                  const [px, py] = [projX(proj, mid.x + a * cos + b * sin), projY(proj, land, mid.z + b * cos - a * sin)];
+                  if (i) ctx.lineTo(px, py);
+                  else ctx.moveTo(px, py);
+                });
+                ctx.closePath();
+              }
               ctx.fill();
             },
           });
-        }
         carried.push({ x, z, r: size.d, later });
         layers.push({ ...solid({ x, z, ...all }, y - 0.4, deck.y + 0.38), z: z - all.d / 2 + later, draw: at(deck.hull) });
         for (const side of deck.cabin?.sides ?? []) {
@@ -1610,21 +1677,31 @@
           if (rotor.over && flies.inside) continue;
           const p = onDeckToWorld({ x, z, yawRad }, rotor);
           const hub = spun(spin, p.x, p.z);
-          const [angle, reach] = [animElapsed * 16.3, rotor.reach * s];
+          const angle = animElapsed * 16.3;
           const whirl = Math.min(1, flies.spin * 1.4);
           if (whirl && !reducedMotionNow()) settling = true;
           layers.push({
             ...solid({ ...p, w: 0.4, d: 0.4 }, y + rotor.y, 0.1),
             z: rotor.over ? top + 0.04 : p.z + later + 0.01,
             draw: () => {
-              const [px, py] = [projX(proj, hub.x), projY(proj, y + rotor.y, hub.z)];
               // Going round, a blur; standing still, blades.
-              const wide = rotor.about === 'up' ? 1 : Math.max(0.07, Math.abs(rotor.about === 'ahead' ? Math.cos(facing) : Math.sin(facing)));
               if (whirl) {
+                const [sin, cos] = [Math.sin(facing), Math.cos(facing)];
                 ctx.fillStyle = `rgba(52, 58, 66, ${0.2 * whirl})`;
+                ctx.strokeStyle = `rgba(52, 58, 66, ${0.3 * whirl})`;
+                ctx.lineWidth = Math.max(1, s * 0.05);
                 ctx.beginPath();
-                ctx.ellipse(px, py, reach * wide, reach * (rotor.about === 'up' ? kz : Math.max(ky, 0.35)), 0, 0, Math.PI * 2);
+                for (let i = 0; i < 28; i++) {
+                  // The circle the tips draw, in its own plane, as this view sees it.
+                  const [a, b] = [Math.cos((i * Math.PI) / 14) * rotor.reach, Math.sin((i * Math.PI) / 14) * rotor.reach];
+                  const [right, up, ahead] = rotor.about === 'up' ? [a, 0, b] : rotor.about === 'ahead' ? [a, b, 0] : [0, b, a];
+                  const [px, py] = [projX(proj, hub.x + right * cos + ahead * sin), projY(proj, y + rotor.y + up, hub.z + ahead * cos - right * sin)];
+                  if (i) ctx.lineTo(px, py);
+                  else ctx.moveTo(px, py);
+                }
+                ctx.closePath();
                 ctx.fill();
+                if (rotor.about !== 'up') ctx.stroke();
               }
               if (rotor.about === 'up') paintPartsAt(ctx, rotor.parts, hub.x, y + rotor.y, hub.z, facing + angle * whirl, proj, look);
               else if (whirl < 0.6) paintPartsAt(ctx, rotor.parts, hub.x, y + rotor.y, hub.z, facing, proj, look);
@@ -2001,7 +2078,7 @@
               );
               ctx.fill();
               ctx.globalAlpha = 1;
-              const ring = selected ? 1 : actor.isPlayer ? Math.max(0, Math.min(1, (tilted - 0.2) * 5)) : 0;
+              const ring = selected ? 1 : actor.isPlayer && !on?.air ? Math.max(0, Math.min(1, (tilted - 0.2) * 5)) : 0;
               if (ring > 0) {
                 ctx.globalAlpha = ring;
                 ctx.strokeStyle = actor.isPlayer ? '#f59e0b' : '#fde68a';
@@ -2146,7 +2223,7 @@
       if (darkness > 0) lamps.push({ x: projX(proj, me.x), y: projY(proj, me.y + 0.9, me.z), r: 4.4 * s });
       if (rain) paintRain(ctx, rain.drops, wetAt, Math.max(0.8, s * 0.011), lit);
       if (flakes) paintSnow(ctx, flakes, wetAt, s, lit);
-      if (darkness < 1) paintNight(ctx, cw, ch, lit, (outside ? 0.55 : 0.2) * (1 - darkness), lamps);
+      if (darkness < 1) paintNight(ctx, cw, ch, lit, (outside ? 0.55 * (1 - 0.8 * gaze) : 0.2) * (1 - darkness), lamps);
       if (darkness > 0) paintDark(ctx, cw, ch, lamps, darkness);
 
       applyWorldStyleFinish2D(canvasEl, snap.renderStyle.surface.overlayPass, cw, ch, chibi > 0.5 ? 'chibi' : 'auto');
@@ -2286,12 +2363,14 @@
         <input
           class="tilt"
           type="range"
-          min="0"
+          min={outdoors ? LOOK_UP : 0}
           max="1"
           step="0.05"
           value={tilt}
           aria-label="Tilt"
-          title="Tilt: along the street, or down on it (Page Up, Page Down)"
+          title={outdoors
+            ? 'Tilt: up at the sky, along the street, or down on it (Page Up, Page Down)'
+            : 'Tilt: along the room, or down on it (Page Up, Page Down)'}
           oninput={(e) => setTilt(e.currentTarget.valueAsNumber)}
         />
       </div>

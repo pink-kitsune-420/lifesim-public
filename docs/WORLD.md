@@ -33,7 +33,7 @@ Change view at any time from the button in the top bar. Everything is the same w
 | **Space** | Jump. Twice to take off, if you can fly; hold to climb |
 | **C** | Sink while flying, or dive while swimming |
 | **T** | Chat with the people near you |
-| **Q**, **R** | Turn the 2D view. **Page Up** and **Page Down** tilt it |
+| **Q**, **R** | Turn the 2D view. **Page Up** and **Page Down** tilt it; past level, from the side, you look up at the sky |
 | Mouse wheel, **+**, **−** | Zoom. **0** resets the camera |
 | **F** | Everything you can do, with search |
 | **?** | The full list of keys |

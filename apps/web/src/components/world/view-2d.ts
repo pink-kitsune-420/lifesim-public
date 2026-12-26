@@ -25,6 +25,11 @@ export function framingAt(tilt: number): Framing2D {
   return Object.fromEntries(Object.entries(SIDE).map(([k, v]) => [k, v + (TOP[k as keyof Framing2D] - v) * t])) as unknown as Framing2D;
 }
 
+/** How far below the side view the tilt goes on: looking up, until nothing but sky is left. */
+export const LOOK_UP = -0.6;
+/** How far they are looking up, 0 to 1. */
+export const gazeAt = (tilt: number): number => smooth(0, 1, tilt / LOOK_UP);
+
 /** Where each view starts. Tilting from there is up to the player. */
 export const VIEWS_2D: Record<View2D, { tilt: number; label: string }> = {
   'side-2d': { tilt: 0, label: 'Interactive 2D Side World' },
@@ -36,6 +41,49 @@ const smooth = (from: number, to: number, v: number) => {
   const t = Math.max(0, Math.min(1, (v - from) / (to - from)));
   return t * t * (3 - 2 * t);
 };
+
+/**
+ * How far the side view has come level with something in the air, 0 to 1. On foot it looks down a little, so the street
+ * climbs up the picture; keep that up high and a plane flies along a wall of houses instead of over their roofs.
+ */
+export const levelAt = (tilt: number, up: number): number => smooth(2, 18, up) * (1 - smooth(0.01, 0.14, tilt));
+export const levelled = (f: Framing2D, level: number): Framing2D => (level > 0 ? { ...f, kz: f.kz * (1 - 0.7 * level) } : f);
+
+/** Up in the air, step back until the ground below comes into the picture, but not so far that the craft is a speck. */
+export function stepBack(s: number, level: number, up: number, height: number): number {
+  return s * (1 - level * (1 - Math.max(0.55, Math.min(1, (height * 0.52) / (Math.max(1, up) * s)))));
+}
+
+/** How far something reaches past whoever steers it, in pixels, each way. */
+export interface Extent2D {
+  left: number;
+  right: number;
+  above: number;
+  below: number;
+}
+/** The controls lie over the top and the bottom of the picture. */
+const [TOP_BAR, BOTTOM_BAR] = [70, 104];
+/** What to shrink the picture by so that all of a craft fits between the controls. */
+export function fitCraft(e: Extent2D, width: number, height: number): number {
+  return Math.min(1, (width * 0.84) / (e.left + e.right), Math.max(90, height - TOP_BAR - BOTTOM_BAR) / (e.above + e.below));
+}
+/** Where on the way down the picture its pilot goes, on the ground and in the air, and how far aside they may be. */
+export function frameCraft(e: Extent2D, width: number, height: number, streetAt: number) {
+  const lowest = (height - BOTTOM_BAR - e.below) / height;
+  const highest = (TOP_BAR + e.above) / height;
+  const parked = Math.max(Math.min(streetAt, lowest), Math.min(highest, streetAt));
+  const flown = Math.min(parked, Math.max(0.4, highest));
+  return {
+    parked,
+    flown,
+    aside: {
+      left: Math.max(0, width / 2 - 10 - e.right),
+      right: Math.max(0, width / 2 - 10 - e.left),
+      down: Math.max(0, (lowest - parked) * height),
+      up: Math.max(0, (flown - highest) * height),
+    },
+  };
+}
 
 /**
  * How big-headed characters are drawn, 0 to 1. Seen from above, a big head is what you can recognise; from the side
@@ -84,11 +132,13 @@ export function frameScale(width: number, height: number, tallM: number, wideM: 
  * houses off short: the ground fills the picture. `open` (0 to 1, see `skyOpens`) lets the sky in at the top of it, but
  * not when looking down more steeply.
  */
-export function horizonDepth(tilt: number, height: number, eyeY: number, s: number, kz: number, open = 0): number {
-  const square = height * (0.2 - 0.9 * Math.max(0, tilt - 0.02));
+export function horizonDepth(tilt: number, height: number, eyeY: number, s: number, kz: number, open = 0, level = 0): number {
+  const square = height * Math.max(-0.1, 0.2 - 2.2 * Math.max(0, tilt - 0.02));
   const horizonY = square + (Math.min(square, -0.1 * height) - square) * (1 - open);
-  // Beyond this, houses would be specks and the streets around them would take too long to draw.
-  return Math.max(12, Math.min(220 - 70 * open, (eyeY - horizonY) / (s * kz)));
+  // Beyond this, houses would be specks and the streets around them would take too long to draw. Looking down from high
+  // up takes more of it to reach the top of the picture.
+  const most = 220 - 70 * open - 60 * level + 180 * open * smooth(0, 0.1, tilt);
+  return Math.max(12, Math.min(most, (eyeY - horizonY) / (s * kz)));
 }
 
 /** Keep a look-ahead short enough that whoever it is for stays well inside the picture. */

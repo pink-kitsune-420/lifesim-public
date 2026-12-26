@@ -1,14 +1,30 @@
 import type { Projection2D } from '../src/components/world/prop-paint-2d';
 import { describe, expect, it } from 'vitest';
-import { airOf, coversSomeone, inHaze, inTheWay, nightfall, paintOrder, unnested } from '../src/components/world/prop-paint-2d';
-import type { PropPart } from '../src/lib/world/prop-parts';
+import {
+  airOf,
+  coversSomeone,
+  fromAfar,
+  withoutBack,
+  inHaze,
+  inTheWay,
+  nightfall,
+  paintOrder,
+  unnested,
+} from '../src/components/world/prop-paint-2d';
+import { buildProp, turnParts, type PropPart } from '../src/lib/world/prop-parts';
 import { orderFrom, spinAbout, spun, spunBox } from '../src/components/world/paint-spin-2d';
 import {
   chibiAt,
   EIGHTH,
   figureYawDeg,
+  fitCraft,
+  frameCraft,
   frameScale,
   framingAt,
+  gazeAt,
+  levelAt,
+  levelled,
+  LOOK_UP,
   glide,
   nextEighth,
   capLead,
@@ -183,6 +199,79 @@ describe('moving the camera', () => {
     }
     // Things on a table after the table.
     expect(orderFrom([at('cup', 0.2, 0.2, 0.1, 0.1, 1, 0.1), at('table', 0, 0)], 1, 1).map((o) => o.id)).toEqual(['table', 'cup']);
+  });
+
+  it('puts the cabin of a car on top of its body from every corner', () => {
+    // Its wheels, hubs and sills are each in front of the next: a knot that must not pull the cabin down with it.
+    for (const seed of [1, 2, 3, 4, 5, 6])
+      for (const turns of [0, 1, 2, 3] as const)
+        for (const sx of [1, -1]) {
+          const order = orderFrom(unnested(turnParts(buildProp('car', 1.8, 4.2, undefined, seed), turns)), sx, 1);
+          const at = (y: number, area: number) => order.findIndex((p) => Math.abs(p.y - y) < 0.01 && p.w * p.d > area);
+          expect(at(0.54, 5), `body of ${seed}`).toBeGreaterThanOrEqual(0);
+          expect(at(0.84, 1.5), `cabin of ${seed} turned ${turns}`).toBeGreaterThan(at(0.54, 5));
+        }
+  });
+
+  it('leaves out what is on the back of a house, and bars too thin to see from far off', () => {
+    const style = { wall: '#c98', trim: '#fff', roof: '#654', door: '#432', floors: 3 } as never;
+    const parts = buildFacade(12, 9, style, 7, false);
+    const front = withoutBack(parts, true);
+    expect(front.length).toBeLessThan(parts.length * 0.85);
+    const windows = (list: PropPart[], side: 1 | -1) => list.filter((p) => p.d < 0.3 && p.w > 0.5 && p.h > 0.5 && p.z * side > 4).length;
+    expect(windows(front, 1)).toBe(windows(parts, 1));
+    expect(windows(front, -1)).toBe(0);
+    expect(fromAfar(parts, 80)).toBe(parts);
+    expect(fromAfar(parts, 7).length).toBeLessThan(parts.length);
+    expect(fromAfar(parts, 7)).toBe(fromAfar(parts, 7));
+  });
+
+  it('comes level with a plane in the side view, and lets the land fill the picture as soon as it tilts', () => {
+    expect(levelAt(0, 0)).toBe(0);
+    expect(levelAt(0, 25)).toBe(1);
+    expect(levelAt(0.5, 25)).toBe(0);
+    expect(framingAt(0).kz).toBeGreaterThan(levelled(framingAt(0), 1).kz * 2);
+    // Where the land ends on the picture, for someone `up` in the air with the sky open.
+    const top = (tilt: number, up: number) => {
+      const level = levelAt(tilt, up);
+      const f = levelled(framingAt(tilt), level);
+      const s = 10;
+      const eye = 600 * 0.4 + up * s * f.ky;
+      return eye - horizonDepth(tilt, 600, eye, s, f.kz, 1, level) * s * f.kz;
+    };
+    for (const up of [20, 45, 75]) {
+      expect(top(0, up)).toBeGreaterThan(200);
+      for (const tilt of [0.15, 0.2, 0.3, 0.5, 1]) expect(top(tilt, up), `${up} m up, tilted ${tilt}`).toBeLessThan(1);
+    }
+  });
+
+  it('keeps all of a craft between the controls, parked and flying', () => {
+    for (const [w, h] of [
+      [1000, 555],
+      [1280, 740],
+      [390, 682],
+    ] as const)
+      for (const size of [40, 120, 260]) {
+        const raw = { left: size, right: size * 0.7, above: size * 0.8, below: size * 0.5 };
+        const k = fitCraft(raw, w, h);
+        const e = { left: raw.left * k, right: raw.right * k, above: raw.above * k, below: raw.below * k };
+        for (const streetAt of [0.8, 0.58]) {
+          const { parked, flown, aside } = frameCraft(e, w, h, streetAt);
+          for (const at of [parked, flown]) {
+            expect(at * h - e.above).toBeGreaterThan(60);
+            expect(at * h + e.below).toBeLessThan(h - 90);
+          }
+          expect(w / 2 - aside.right - e.left).toBeGreaterThanOrEqual(0);
+          expect(w / 2 + aside.left + e.right).toBeLessThanOrEqual(w);
+        }
+      }
+  });
+
+  it('looks up from the side view and no other', () => {
+    expect(gazeAt(0)).toBe(0);
+    expect(gazeAt(0.5)).toBe(0);
+    expect(gazeAt(LOOK_UP / 2)).toBeCloseTo(0.5);
+    expect(gazeAt(LOOK_UP)).toBe(1);
   });
 
   it('clears a building only while it really stands in front of you, all the way round', () => {

@@ -5,7 +5,7 @@ import { seededRandom, shade } from './prop-parts';
 // Stars, moons and planets: the same ones in every view, always in the same direction.
 
 type Globe = NonNullable<Sky['globes']>[number];
-export type HeavenlySky = Pick<Sky, 'top' | 'horizon' | 'stars' | 'globes'>;
+export type HeavenlySky = Pick<Sky, 'top' | 'horizon' | 'stars' | 'globes' | 'clouds'>;
 
 interface Star {
   /** Direction and height, in radians; `up` below 0 only shows where there is no ground. */
@@ -18,15 +18,145 @@ let field: Star[] | null = null;
 function starField(): Star[] {
   if (field) return field;
   const rnd = seededRandom(4711);
-  return (field = Array.from({ length: 900 }, () => {
+  const colour = () => ['#ffffff', '#dfe9ff', '#fff0d8', '#cfe0ff'][Math.floor(rnd() * 4)]!;
+  field = Array.from({ length: 900 }, () => {
     const bright = rnd() ** 5;
+    return { way: rnd() * Math.PI * 2, up: Math.asin(rnd() * 2 - 1), size: 0.6 + bright * 1.7, c: colour() };
+  });
+  // Fainter ones, most of them along a band right round the sky.
+  for (let i = 0; i < 1500; i++) {
+    const [round, off] = [rnd() * Math.PI * 2, (rnd() + rnd() + rnd() - 1.5) * (i % 4 ? 0.34 : 2)];
+    const [x, y, z] = [Math.cos(round) * Math.cos(off), Math.sin(off), Math.sin(round) * Math.cos(off)];
+    // Tipped over, so that it rises steeply out of the horizon.
+    const [a, b] = [x * 0.42 - y * 0.91, x * 0.91 + y * 0.42];
+    field.push({ way: Math.atan2(a, z), up: Math.asin(Math.max(-1, Math.min(1, b))), size: 0.4 + rnd() * 0.45, c: colour() });
+  }
+  return field;
+}
+
+/** The moon of an ordinary night: grey seas, and as much of it lit as the time of the month allows. */
+function paintMoon(ctx: CanvasRenderingContext2D, x: number, y: number, r: number, phase: number): void {
+  ctx.save();
+  ctx.translate(x, y);
+  const halo = ctx.createRadialGradient(0, 0, r * 0.9, 0, 0, r * 3.2);
+  halo.addColorStop(0, 'rgba(226, 232, 255, 0.24)');
+  halo.addColorStop(1, 'rgba(226, 232, 255, 0)');
+  ctx.fillStyle = halo;
+  ctx.fillRect(-r * 3.2, -r * 3.2, r * 6.4, r * 6.4);
+  ctx.beginPath();
+  ctx.arc(0, 0, r, 0, Math.PI * 2);
+  ctx.clip();
+  ctx.fillStyle = '#ece8dc';
+  ctx.fillRect(-r, -r, r * 2, r * 2);
+  ctx.fillStyle = 'rgba(150, 152, 160, 0.42)';
+  for (const [a, b, c, d] of [
+    [-0.3, -0.35, 0.34, 0.27],
+    [0.2, -0.42, 0.22, 0.18],
+    [0.36, -0.02, 0.24, 0.2],
+    [-0.42, 0.16, 0.26, 0.32],
+    [0.06, 0.42, 0.2, 0.12],
+  ] as const) {
+    ctx.beginPath();
+    ctx.ellipse(a * r, b * r, c * r, d * r, 0.3, 0, Math.PI * 2);
+    ctx.fill();
+  }
+  // 0 new, half a full moon: the shadow's edge is an ellipse through both poles.
+  const lit = Math.cos(phase * Math.PI * 2);
+  const side = phase < 0.5 ? -1 : 1;
+  ctx.fillStyle = 'rgba(20, 26, 52, 0.86)';
+  ctx.beginPath();
+  ctx.arc(0, 0, r * 1.02, -Math.PI / 2, Math.PI / 2, side < 0);
+  ctx.ellipse(0, 0, Math.abs(lit) * r * 1.02, r * 1.02, 0, Math.PI / 2, -Math.PI / 2, lit > 0 === side > 0);
+  ctx.fill();
+  ctx.restore();
+}
+
+interface Cloud {
+  way: number;
+  up: number;
+  size: number;
+  puffs: [x: number, y: number, r: number][];
+}
+let sheep: Cloud[] | null = null;
+function cloudField(): Cloud[] {
+  if (sheep) return sheep;
+  const rnd = seededRandom(977);
+  return (sheep = Array.from({ length: 46 }, () => {
+    const many = 3 + Math.floor(rnd() * 4);
     return {
       way: rnd() * Math.PI * 2,
-      up: Math.asin(rnd() * 2 - 1),
-      size: 0.6 + bright * 1.7,
-      c: ['#ffffff', '#dfe9ff', '#fff0d8', '#cfe0ff'][Math.floor(rnd() * 4)]!,
+      up: 0.1 + rnd() ** 1.4 * 1.05,
+      size: 0.6 + rnd() * 0.9,
+      puffs: Array.from({ length: many }, (_, i): [number, number, number] => {
+        const at = many > 1 ? i / (many - 1) - 0.5 : 0;
+        return [at * many * 0.62, -(0.5 - Math.abs(at)) * (0.5 + rnd() * 0.5), 0.42 + (0.5 - Math.abs(at)) * 0.55 + rnd() * 0.14];
+      }),
     };
   }));
+}
+function paintCloud(ctx: CanvasRenderingContext2D, x: number, y: number, r: number, cloud: Cloud, light: string, shadow: string): void {
+  const shape = (dy: number, k: number) => {
+    ctx.beginPath();
+    for (const [a, b, c] of cloud.puffs) {
+      ctx.moveTo(x + (a + c * k) * r, y + (b + dy) * r);
+      ctx.arc(x + a * r, y + (b + dy) * r, c * k * r, 0, Math.PI * 2);
+    }
+    ctx.fill();
+  };
+  ctx.save();
+  // Flat underneath, as if they all lay on the same pane of glass.
+  ctx.beginPath();
+  ctx.rect(x - r * 4, y - r * 3, r * 8, r * 3.2);
+  ctx.clip();
+  ctx.fillStyle = shadow;
+  shape(0, 1);
+  ctx.fillStyle = light;
+  shape(-0.13, 0.93);
+  ctx.restore();
+}
+
+/**
+ * Clouds over an ordinary sky: as many as the weather brings, drifting with the wind. `near` places a few at a height
+ * of their own that whoever is flying passes by: `at(x, up)` says where on the picture that is.
+ */
+export function paintClouds(
+  ctx: CanvasRenderingContext2D,
+  sky: HeavenlySky,
+  width: number,
+  height: number,
+  view: { way: number; horizon: number; seconds: number; near?: { s: number; along: number; at: (up: number) => number } },
+): void {
+  const much = sky.clouds ?? 0;
+  if (much <= 0) return;
+  const rgb = (c: string) => (c.match(/\d+/g) ?? ['200', '210', '220']).slice(0, 3).map(Number);
+  const [top, low] = [rgb(sky.top), rgb(sky.horizon)];
+  const day = Math.max(...low) / 255;
+  const mix = (a: number[], b: number[], k: number) => `rgb(${a.map((v, i) => Math.round(v + (b[i]! - v) * k)).join(', ')})`;
+  const [light, shadow] = [mix(low, [255, 255, 255], 0.75 * day * (1.1 - much * 0.45)), mix(low, top, 0.35)];
+  const reach = Math.max(width, height) * 0.8;
+  const field = cloudField();
+  ctx.save();
+  ctx.globalAlpha = 0.25 + 0.65 * day;
+  for (const c of field.slice(0, Math.round(field.length * much))) {
+    const off = wrap(view.way - c.way - view.seconds * 0.0016 * c.size);
+    if (Math.abs(off) > 1.1) continue;
+    const [x, y] = [width / 2 + Math.tan(off) * reach, view.horizon - Math.tan(c.up) * reach * 0.8];
+    const r = reach * 0.075 * c.size * (0.5 + c.up);
+    if (y > -r * 2 && y < height + r * 2) paintCloud(ctx, x, y, r, c, light, shadow);
+  }
+  if (view.near) {
+    const { s, along, at } = view.near;
+    // They come round again after a while; nobody remembers a cloud.
+    const span = Math.max(260, (width / s) * 1.6);
+    field.slice(0, 5 + Math.round(6 * much)).forEach((c, i) => {
+      const from = (c.way / (Math.PI * 2)) * span - along * (0.45 + 0.3 * c.size) + view.seconds * 0.5;
+      const x = ((((from % span) + span) % span) - span / 2) * s + width / 2;
+      const r = 3.4 * c.size * s;
+      const y = at(30 + ((i * 37) % 80));
+      if (y > -r * 2 && y < height + r && Math.abs(x - width / 2) < width / 2 + r * 4) paintCloud(ctx, x, y, r, c, light, shadow);
+    });
+  }
+  ctx.restore();
 }
 
 /** A planet or a moon: banded, lit from one side, with its ring if it has one. */
@@ -88,7 +218,7 @@ export function paintHeavens(
   sky: HeavenlySky,
   width: number,
   height: number,
-  view: { way: number; horizon: number } | { drift: { x: number; y: number } },
+  view: { way: number; horizon: number; /** Lets one fall now and then. */ seconds?: number } | { drift: { x: number; y: number } },
 ): void {
   const clear = sky.stars ?? 0;
   const down = 'drift' in view;
@@ -110,7 +240,32 @@ export function paintHeavens(
         if (y < -4) continue;
       }
       ctx.fillStyle = s.c;
-      ctx.fillRect(x - s.size / 2, y - s.size / 2, s.size, s.size);
+      const wide = s.size * (down ? 1 : 1.35);
+      if (wide > 2) {
+        // The brightest are round, with a glint.
+        ctx.beginPath();
+        ctx.arc(x, y, wide * 0.62, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.fillRect(x - wide * 1.5, y - 0.35, wide * 3, 0.7);
+        ctx.fillRect(x - 0.35, y - wide * 1.5, 0.7, wide * 3);
+      } else ctx.fillRect(x - wide / 2, y - wide / 2, wide, wide);
+    }
+    if (!down && view.seconds !== undefined && clear > 0.5) {
+      const [n, t] = [Math.floor(view.seconds / 9), (view.seconds % 9) / 0.7];
+      if (t < 1 && n > 0) {
+        const rnd = seededRandom(n * 131 + 7);
+        const [x, y, way] = [(0.1 + rnd() * 0.8) * width, rnd() * 0.45 * Math.min(height, Math.max(60, view.horizon)), rnd() < 0.5 ? -1 : 1];
+        const [hx, hy, long] = [x + way * t * width * 0.2, y + t * height * 0.12, (1 - t) * width * 0.09];
+        const trail = ctx.createLinearGradient(hx, hy, hx - way * long, hy - long * 0.45);
+        trail.addColorStop(0, 'rgba(255, 255, 255, 0.95)');
+        trail.addColorStop(1, 'rgba(255, 255, 255, 0)');
+        ctx.strokeStyle = trail;
+        ctx.lineWidth = 1.8;
+        ctx.beginPath();
+        ctx.moveTo(hx, hy);
+        ctx.lineTo(hx - way * long, hy - long * 0.45);
+        ctx.stroke();
+      }
     }
     ctx.restore();
   }
@@ -126,7 +281,9 @@ export function paintHeavens(
     ctx.save();
     // By day they are pale, like our own moon.
     ctx.globalAlpha = 0.35 + 0.65 * clear;
-    paintGlobe(ctx, width / 2 + Math.tan(off) * width * 0.8, view.horizon - Math.tan(g.up) * width * 0.6, r, g);
+    const [x, y] = [width / 2 + Math.tan(off) * width * 0.8, view.horizon - Math.tan(g.up) * width * 0.6];
+    if (g.phase === undefined) paintGlobe(ctx, x, y, r, g);
+    else paintMoon(ctx, x, y, r, g.phase);
     ctx.restore();
   });
 }
@@ -220,7 +377,8 @@ export class Heavens {
         canvas.width = canvas.height = 512;
         const ctx = canvas.getContext('2d');
         if (!ctx) continue;
-        paintGlobe(ctx, 256, 256, 130, g);
+        if (g.phase === undefined) paintGlobe(ctx, 256, 256, 130, g);
+        else paintMoon(ctx, 256, 256, 130, g.phase);
         const map = new THREE.CanvasTexture(canvas);
         map.colorSpace = THREE.SRGBColorSpace;
         const disc = new THREE.Sprite(new THREE.SpriteMaterial({ map, ...BEHIND, fog: false, toneMapped: false }));

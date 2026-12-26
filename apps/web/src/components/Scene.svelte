@@ -24,6 +24,7 @@
     worldKitOf,
     chartOf,
     weatherOver,
+    worldPositionOf,
   } from '@lifesim/bundled';
   import { eventPicture, placePicture, previewAvatar, previewBackdrop } from '../lib/hosted-art';
   import { fmtClock, fmtDuration, fmtHours, inWindow, minuteOfDay, WEEKDAYS, owns } from '@lifesim/engine';
@@ -127,6 +128,12 @@
     return worldTalk(g.panels(SLOTS.dialog, { viewer: g.world.playerId }), ui.worldViewMode);
   });
 
+  /** Rooms are no use to someone who has just taken off. */
+  const outRiding = $derived.by(() => {
+    session.version;
+    const at = session.game && worldPositionOf(session.game.world);
+    return !!at && at.room === null && !!at.ride;
+  });
   const v = $derived.by(() => {
     session.version;
     assetTick;
@@ -782,7 +789,7 @@
             </div>
           </div>
         {/if}
-        {#if v.rooms.length > 1}
+        {#if v.rooms.length > 1 && !outRiding}
           <nav class="room-bar" aria-label="Interior rooms">
             <div class="room-pills">
               {#each v.rooms as room (room.id)}

@@ -54,7 +54,9 @@ export function skylineAt(world: World, x: number, z: number): (way: number) => 
   return (way) => {
     let best = 0;
     for (const s of summits) {
-      const off = Math.abs(Math.atan2(Math.sin(way - s.way), Math.cos(way - s.way))) / s.half;
+      // Asked for every few pixels of every picture, so no trigonometry here.
+      const apart = way - s.way;
+      const off = Math.abs(apart - Math.PI * 2 * Math.round(apart / (Math.PI * 2))) / s.half;
       if (off < 1) best = Math.max(best, s.up * (1 - off) ** 0.9);
     }
     // Broken up, so no slope runs straight.

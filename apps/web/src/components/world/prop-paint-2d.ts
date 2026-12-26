@@ -1,4 +1,4 @@
-import { paintHeavens, paintWindowSky, type HeavenlySky } from '../../lib/world/heavens';
+import { paintClouds, paintHeavens, paintWindowSky, type HeavenlySky } from '../../lib/world/heavens';
 import { SNOW_FROM } from '../../lib/world/skyline';
 import { rockFaces, shade, type PropPart } from '../../lib/world/prop-parts';
 import { CHUNK_METRES, isTree, type OutdoorChunk, type OutdoorObject } from '../../lib/world/open-world';
@@ -927,6 +927,8 @@ export function paintStreetGround(
   past = false,
   /** Nothing but water that way: no hills or rooftops stand behind it. */
   sea = false,
+  /** For what moves in the sky; `aloft` when somebody is up among the clouds. */
+  air: { seconds: number; aloft: boolean; falling: boolean } = { seconds: 0, aloft: false, falling: false },
 ): OutdoorObject[] {
   const { x: x0, z: zTop } = unproject(proj, 0, 0);
   const { x: x1, z: zBottom } = unproject(proj, width, height);
@@ -963,25 +965,34 @@ export function paintStreetGround(
     ctx.fillStyle = g;
     ctx.fillRect(0, 0, width, horizon + 1);
     skyDots(ctx, look.style, width, horizon);
-    paintHeavens(ctx, sky, width, height, { way, horizon });
-    if (far && !sea) paintFarMountains(ctx, far, horizon, proj.s, width, under(focus.x, focus.z), under(focus.x, focus.z - 1), sky.horizon);
+    paintHeavens(ctx, sky, width, height, { way, horizon, ...(air.falling ? { seconds: air.seconds } : {}) });
+    const near = air.aloft ? { s: proj.s, along: scroll, at: (up: number) => py(proj, up, focus.z) } : undefined;
+    paintClouds(ctx, sky, width, height, { way, horizon, seconds: air.seconds, near });
+    // What lies beyond the land is as big however close you look at what is near.
+    const afar = Math.min(proj.s, 26);
+    if (far && !sea) paintFarMountains(ctx, far, horizon, afar, width, under(focus.x, focus.z), under(focus.x, focus.z - 1), sky.horizon);
     if (here?.town && !here.old && !sea) {
       // Distant rooftops slide by more slowly than the street
       for (const [rate, tall, alpha] of [
-        [0.25, 7, 0.16],
-        [0.45, 4.6, 0.26],
+        [0.25, 7, 0.22],
+        [0.45, 4.6, 0.38],
       ] as const) {
-        ctx.fillStyle = `rgba(58, 72, 104, ${alpha})`;
-        const step = 5.2 * proj.s;
-        const shift = (scroll * rate * proj.s) % step;
-        const first = Math.floor((scroll * rate * proj.s) / step);
+        // Solid, or the hills behind would show through them.
+        ctx.fillStyle = `rgb(${airOf(sky)
+          .map((v, i) => Math.round(v + ([58, 72, 104][i]! - v) * alpha))
+          .join(', ')})`;
+        const step = 5.2 * afar;
+        const shift = (scroll * rate * afar) % step;
+        const first = Math.floor((scroll * rate * afar) / step);
         for (let i = -1; i * step < width + step; i++) {
-          const h = (0.55 + (((((first + i) * 7919) % 11) + 11) % 11) / 20) * tall * proj.s;
+          const h = (0.55 + (((((first + i) * 7919) % 11) + 11) % 11) / 20) * tall * afar;
           ctx.fillRect(i * step - shift, horizon - h, step * 0.8, h + 1);
         }
       }
     } else if (!sea) {
-      // Out in the country: far hills, the nearer ones wooded.
+      // Out in the country: far hills, the nearer ones wooded. After dark they are the colour of the night air.
+      const air = airOf(sky);
+      const dusk = 0.85 * Math.max(0, Math.min(1, 1.25 - (air[0]! + air[1]! + air[2]!) / 440));
       for (const [rate, tall, long, c] of [
         [0.12, 2.9, 34, '#93a9b4'],
         [0.3, 1.5, 21, '#7d9a86'],
@@ -990,28 +1001,33 @@ export function paintStreetGround(
         ctx.beginPath();
         ctx.moveTo(0, horizon + 60);
         for (let x = 0; x <= width + 12; x += 12) {
-          const at = (x / proj.s + scroll * rate) / long;
+          const at = (x / afar + scroll * rate) / long;
           ctx.lineTo(
             x,
-            horizon -
-              (0.62 + 0.3 * Math.sin(at * 6.1) + 0.22 * Math.sin(at * 14.7 + 2) + (rate > 0.2 ? 0.05 * Math.sin(at * 95) : 0)) * tall * proj.s,
+            horizon - (0.62 + 0.3 * Math.sin(at * 6.1) + 0.22 * Math.sin(at * 14.7 + 2) + (rate > 0.2 ? 0.05 * Math.sin(at * 95) : 0)) * tall * afar,
           );
         }
         ctx.lineTo(width + 12, horizon + 60);
         ctx.fill();
+        if (dusk > 0.02) {
+          ctx.fillStyle = `rgba(${air.join(', ')}, ${dusk.toFixed(2)})`;
+          ctx.fill();
+        }
       }
       if (here?.old === 'walls') {
         // Gables and chimneys of the streets behind, with a spire among them.
-        const step = 6.4 * proj.s;
-        const slide = scroll * 0.42 * proj.s;
+        const step = 6.4 * afar;
+        const slide = scroll * 0.42 * afar;
         const first = Math.floor(slide / step);
-        ctx.fillStyle = 'rgba(92, 88, 108, 0.5)';
+        ctx.fillStyle = `rgb(${airOf(sky)
+          .map((v, i) => Math.round(v + ([92, 88, 108][i]! - v) * 0.5))
+          .join(', ')})`;
         ctx.beginPath();
         for (let i = -1; i * step < width + step; i++) {
           const n = ((((first + i) * 7919) % 11) + 11) % 11;
-          const [x, eave] = [i * step - (slide % step), horizon - (1.5 + (n % 4) * 0.35) * proj.s];
-          const peak = eave - (n === 5 ? 6 : 1.6 + (n % 3) * 0.3) * proj.s;
-          const [w, mid] = [step * (n === 5 ? 0.5 : 0.98), x + step * 0.49];
+          const [x, eave] = [i * step - (slide % step), horizon - (1.5 + (n % 4) * 0.35) * afar];
+          const peak = eave - (n === 5 ? 6 : 1.6 + (n % 3) * 0.3) * afar;
+          const [w, mid] = [step * (n === 5 ? 0.5 : 1.02), x + step * 0.49];
           for (const [k, [a, b]] of (
             [
               [mid - w / 2, horizon + 2],
@@ -1036,6 +1052,8 @@ export function paintStreetGround(
   }
   const flat = hilly.length ? chunks.filter((c) => !c.land) : chunks;
   for (const c of hilly) paintLand(ctx, c.land!, 0, view, proj.s, width, height, look.style);
+  const dots = ctx.getTransform().a || 1;
+  const whole = (v: number) => Math.round(v * dots) / dots;
   if (spin) paintGroundSpun(ctx, flat, proj, spin, look);
   else
     for (const layer of [0, 1])
@@ -1050,7 +1068,11 @@ export function paintStreetGround(
             return;
           }
           if (p.x + p.w / 2 < x0 || p.x - p.w / 2 > x1 || p.z + p.d / 2 < Math.max(zTop, zFar) || p.z - p.d / 2 > zBottom) return;
-          ctx.fillRect(px(proj, p.x - p.w / 2), py(proj, 0, p.z - p.d / 2), p.w * proj.s + 0.6, p.d * proj.s * proj.kz + 0.6);
+          const [left, top] = [px(proj, p.x - p.w / 2), py(proj, 0, p.z - p.d / 2)];
+          const [wide, deep] = [p.w * proj.s, p.d * proj.s * proj.kz];
+          // Whole pixels, so that one tile's pavement doesn't show as a line across the road that goes on in the next.
+          if (p.w > 1.5 && p.d > 1.5) ctx.fillRect(whole(left), whole(top), whole(left + wide) - whole(left), whole(top + deep) - whole(top));
+          else ctx.fillRect(left, top, wide + 0.6, deep + 0.6);
         });
   for (const layer of [1, 2] as const) for (const c of hilly) paintLand(ctx, c.land!, layer, view, proj.s, width, height, look.style);
   // The strokes or the pigment of the ground itself, in the world's own metres so that it stays put.
@@ -1237,6 +1259,40 @@ function alone(p: PropPart): PropPart[] {
 
 /** How strong the air's tint is, in steps, so that a whole street shares a few colours. */
 const HAZE_STEPS = 16;
+const fronts = new WeakMap<readonly PropPart[], PropPart[][]>();
+/**
+ * A house without what is on the back of it: its own walls and roof would be painted over that. `square` also leaves
+ * out what lies flat on its side walls, which only shows from an angle.
+ */
+export function withoutBack(parts: PropPart[], square: boolean): PropPart[] {
+  let kept = fronts.get(parts);
+  if (!kept) {
+    const body = parts.reduce<PropPart | null>((m, p) => (p.s === 'box' && (!m || p.w * p.h * p.d > m.w * m.h * m.d) ? p : m), null);
+    const some = body
+      ? parts.filter(
+          (p) =>
+            p === body || p.z + p.d / 2 > body.z - body.d / 2 + 0.12 || p.y + p.h > body.y + body.h || Math.abs(p.x - body.x) + p.w / 2 > body.w / 2,
+        )
+      : parts;
+    const flat = body
+      ? some.filter((p) => p === body || p.w > 0.12 || Math.abs(p.x - body.x) < body.w / 2 || Math.abs(p.z - body.z) + p.d / 2 > body.d / 2 + 0.05)
+      : some;
+    fronts.set(parts, (kept = [some, flat]));
+  }
+  return kept[square ? 1 : 0]!;
+}
+const plain = new WeakMap<readonly PropPart[], Map<number, PropPart[]>>();
+/** What there is to make out of something from far off: without the bars and trims thinner than a pixel or so. */
+export function fromAfar(parts: PropPart[], s: number): PropPart[] {
+  const least = s < 8 ? 0.26 : s < 12 ? 0.18 : s < 24 ? 0.13 : 0;
+  if (!least || parts.length < 12) return parts;
+  let kept = plain.get(parts);
+  if (!kept) plain.set(parts, (kept = new Map()));
+  let some = kept.get(least);
+  // Thin two ways round is a line; thin one way is still a pane or a board.
+  if (!some) kept.set(least, (some = parts.filter((p) => p.glow || [p.w, p.h, p.d].sort((a, b) => b - a)[1]! >= least)));
+  return some;
+}
 /** Kept per strength, since lamps and cars at different distances share one set of parts. */
 const hazy = new WeakMap<object, Map<string, unknown>>();
 const mixed = new Map<string, string>();

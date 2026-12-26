@@ -8,6 +8,9 @@ Each mod also carries its own semver in its definition; breaking data changes sh
 
 ### Added
 
+- **Look up at the sky in 2D.** From the side view the tilt slider now goes further down than level, and the view rises over the rooftops to the
+  clouds, the stars and the moon, which crosses the sky by night and changes shape through the month. Now and then a star falls. Ordinary
+  towns have the same moon, stars and clouds in 3D and 2.5D.
 - **Wild herbs, flowers, berries and mushrooms.** What grows in the world can now be picked: thirty-five kinds, each in its own places and
   seasons, from bluebells and wild garlic in the spring woods to brambles, hazelnuts and mushrooms in autumn. Take a little and it is back in days;
   take all of it and it stays bare for longer, for everyone. Some have a poisonous double that looks the same until you know better: have what you picked
@@ -415,6 +418,11 @@ Each mod also carries its own semver in its definition; breaking data changes sh
 
 ### Fixed
 
+- Flying in the 2D views: the side view comes level with you once you are up, instead of showing a wall of stacked houses. The whole aircraft stays in the
+  picture and clear of the buttons, its shadow has its own shape, and rotors turn as discs. The room buttons of the house you left are gone
+  while you ride. Flying low over a town is drawn about twice as fast.
+- Tilting the 2D camera from high up shows more land, not a horizon halfway up the picture.
+- In 2D, parked cars seen from a corner lost their cabins and their wheels were slivers; thin lines crossed the roads; and distant towers could be seen through.
 - Art styles in the world: painterly and watercolor no longer lay a brown or grey veil over every colour in the 2D views, and in 3D their
   tinted lamps no longer turn grey roads brown and white walls tan.
 - Nights in 3D are dark now, as they already were in the drawn views, and street lamps light the ground under them in 3D and 2.5D.

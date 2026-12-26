@@ -154,3 +154,36 @@ export interface Aboard extends Spot {
   /** Where they are walking to by themselves. */
   to?: Spot | null;
 }
+
+const footprints = new WeakMap<Deck, [number, number][][]>();
+/** How far it reaches each way from its middle when it faces `yaw`, blades and all, in metres. */
+export function reachOf(deck: Deck, yaw: number): { left: number; right: number; far: number; near: number; tall: number } {
+  const [sin, cos] = [Math.sin(yaw), Math.cos(yaw)];
+  const out = { left: 0, right: 0, far: 0, near: 0, tall: deck.y + (deck.cabin ? deck.cabin.h + deck.cabin.above : 1.8) };
+  const take = (a: number, b: number, r = 0) => {
+    const [x, z] = [a * cos + b * sin, b * cos - a * sin];
+    out.left = Math.max(out.left, r - x);
+    out.right = Math.max(out.right, x + r);
+    out.far = Math.max(out.far, r - z);
+    out.near = Math.max(out.near, z + r);
+  };
+  for (const shape of footprint(deck)) for (const [a, b] of shape) take(a, b);
+  for (const r of deck.rotors ?? []) if (r.about === 'up') take(r.x, r.z, r.reach);
+  return out;
+}
+/** What all of it covers seen from straight above, piece by piece, for its shadow: every outline goes round the same way. */
+export function footprint(deck: Deck): [number, number][][] {
+  let out = footprints.get(deck);
+  if (out) return out;
+  const parts = [...deck.hull, ...deck.fixtures.flatMap((f) => f.parts), ...(deck.cabin?.roof ?? [])].filter((p) => p.w * p.d > 0.12);
+  out = parts.map((p) => {
+    const [w, d] = [p.w / 2, p.d / 2];
+    // Something that widens upward covers what its top does.
+    const [k, lean] = (p.taper ?? 1) > 1.2 ? [p.taper!, p.lean ?? [0, 0]] : [1, [0, 0]];
+    const pts = (p.pts ?? [[-w, -d], [w, -d], [w, d], [-w, d]]).map(([x, z]): [number, number] => [p.x + x * k + lean[0]!, p.z + z * k + lean[1]!]); // prettier-ignore
+    const area = pts.reduce((sum, [x, z], i) => sum + x * pts[(i + 1) % pts.length]![1] - pts[(i + 1) % pts.length]![0] * z, 0);
+    return area < 0 ? pts.reverse() : pts;
+  });
+  footprints.set(deck, out);
+  return out;
+}

@@ -33,7 +33,16 @@ export interface Sky {
   /** How clearly the stars are out, on ground where that is part of the view. */
   stars?: number;
   /** Moons and planets hanging in it. */
-  globes?: readonly { color: string; size: number; way: number; up: number; ring?: string }[];
+  globes?: readonly {
+    color: string;
+    size: number;
+    way: number;
+    up: number;
+    ring?: string;
+    /** A moon like ours, and the time of the month: 0 new, half full. */ phase?: number;
+  }[];
+  /** How much of it is clouded over, 0 to 1. */
+  clouds?: number;
 }
 
 export function skyAt(minuteOfDay: number, weather?: string): Sky {
@@ -64,12 +73,29 @@ export function daylightOver(world: World): number {
   return light + (sunAt(minuteOfDay(world.time)) - light) * day;
 }
 
+/** Stars, the moon and the clouds over any place with a sky like ours. */
+function ordinaryHeavens(time: number, weather: string | undefined): Pick<Sky, 'stars' | 'globes' | 'clouds'> {
+  const minute = minuteOfDay(time);
+  const clouds = !weather || weather === 'clear' || weather === 'sunny' ? 0.3 : weather === 'cloudy' ? 0.85 : 1;
+  const stars = Math.max(0, 1 - ((sunAt(minute) - 0.18) / 0.82) * 2.4) * (clouds < 0.5 ? 1 : clouds < 0.9 ? 0.4 : 0);
+  // Up from dusk to dawn, moving on every half hour.
+  const night = (Math.floor(((minute + 420) % 1440) / 30) * 30) / 780;
+  if (!stars || night > 1) return { clouds, stars };
+  const phase = (Math.floor((time + 720) / 1440) % 28) / 28;
+  return {
+    clouds,
+    stars,
+    globes: [{ color: '#ece8dc', size: 0.075, way: Math.PI * (0.5 + night), up: 0.16 + 0.4 * Math.sin(Math.PI * night), phase: (phase + 0.3) % 1 }],
+  };
+}
+
 /** The sky over the ground the player is on. */
 export function skyOver(world: World): Sky {
   const minute = minuteOfDay(world.time);
-  const usual = skyAt(minute, (weatherOver(world) as { id?: string } | undefined)?.id);
+  const weather = (weatherOver(world) as { id?: string } | undefined)?.id;
+  const usual = skyAt(minute, weather);
   const own = groundAt(world)?.sky;
-  if (!own) return usual;
+  if (!own) return { ...usual, ...ordinaryHeavens(world.time, weather) };
   const globes = sightsAboard(world) ?? own.globes;
   const day = own.day ?? 1;
   const sun = (sunAt(minute) - 0.18) / 0.82;
