@@ -226,8 +226,8 @@ export function houseObjects(
     const raw = siteMachineParts(kind);
     const parts = turnParts(raw, spot.turns);
     const swapped = spot.turns % 2 === 1;
-    const w = swapped ? (def?.d ?? 2.4) : (def?.w ?? 2.4);
-    const d = swapped ? (def?.w ?? 2.4) : (def?.d ?? 2.4);
+    const w = kind === 'tower-crane' ? 3.2 : swapped ? (def?.d ?? 2.4) : (def?.w ?? 2.4);
+    const d = kind === 'tower-crane' ? 3.2 : swapped ? (def?.w ?? 2.4) : (def?.d ?? 2.4);
     beside(`machine-${kind}-${i}`, spot.x, spot.z, w, d, parts, kind !== 'builder-bot');
   });
   // Briefly show the era delivery vehicle loaded with supplies right after a delivery arrives (or as it pulls up).

@@ -2,6 +2,7 @@
 import { fmtDateTime, type Game, type Id } from '@lifesim/engine';
 import { diceFor, inflictLocalizedInjury, isStormy, MONEY, pay, say } from '@lifesim/mod-core-life';
 import { cargoDef, deliveryVehicleKind } from './cargo';
+import { classCaps } from './classes';
 import {
   costOf,
   goodsFor,
@@ -22,6 +23,7 @@ import {
 } from './house';
 import { activeMachinesOn } from './machines';
 import { type PartNeed } from './parts';
+import { effectiveTradeSkill, TRADE_SKILL_ID, tradeForItem } from './trades';
 
 export const BUILDING = 'skill.building';
 
@@ -33,18 +35,21 @@ export interface WorkDone {
   short: PartNeed[];
   /** The last thing worked on. */
   stage?: string;
+  /** Share of hours spent on each trade skill so callers can award trade XP. */
+  tradeHours?: Partial<Record<'carpentry' | 'masonry' | 'electrical' | 'plumbing', number>>;
 }
 
 /**
  * As much of a house as `hours` are enough for. `skill` is that of whoever does it, 0 to 100; hired builders `buy` what isn't
  * there, as long as `afford` says there is money for it.
  */
-export function workOn(game: Game, h: House, hours: number, skill: number, buy?: { afford(cost: number): boolean }): WorkDone {
+export function workOn(game: Game, h: House, hours: number, skill: number, buy?: { afford(cost: number): boolean }, who?: Id): WorkDone {
   const stock = { ...h.stock };
   const step: Step = { id: h.id, done: [], into: h.into, ...(h.working ? { working: h.working } : {}), use: {} };
   const dice = diceFor(game, `building|${h.id}`);
   const machines = activeMachinesOn(game, h);
-  const speed = 0.6 + Math.min(100, skill) / 160;
+  const crewSize = classCaps(h.buildingClass).crewSize;
+  const tradeHours: Partial<Record<'carpentry' | 'masonry' | 'electrical' | 'plumbing', number>> = {};
   let left = hours;
   let bill = 0;
   let short: PartNeed[] = [];
@@ -81,11 +86,16 @@ export function workOn(game: Game, h: House, hours: number, skill: number, buy?:
         step.use[id] = (step.use[id] ?? 0) + n;
       }
     }
+    const trade = tradeForItem(item);
+    const effSkill = who && !buy ? effectiveTradeSkill(game, who, trade, skill) : skill;
+    const speed = 0.6 + Math.min(100, effSkill) / 160;
     stage = stageOf(item);
-    const takes = itemHours(game, item, { crew: !!buy, people: buy ? CREW : 1, machines });
+    const takes = itemHours(game, item, { crew: !!buy, people: buy ? crewSize : 1, machines });
     const doing = Math.min(left * speed, takes - step.into);
+    const spentHere = doing / speed;
+    tradeHours[trade] = (tradeHours[trade] ?? 0) + spentHere;
     step.into = Math.round((step.into + doing) * 1000) / 1000;
-    left -= doing / speed;
+    left -= spentHere;
     if (step.into < takes - 0.002) {
       step.working = item.id;
       break;
@@ -94,11 +104,75 @@ export function workOn(game: Game, h: House, hours: number, skill: number, buy?:
     delete step.working;
     step.done.push(item.id);
     // A first wall is seldom a straight one, and it shows later.
-    const good = Math.round(Math.min(100, 64 + skill * 0.8 + dice.next() * 18));
+    const good = Math.round(Math.min(100, 64 + effSkill * 0.8 + dice.next() * 18));
     if (good < 96) (step.worn ??= {})[item.id] = good;
   }
   if (bill) step.bill = Math.round(bill * 100) / 100;
-  return { step, spent: hours - Math.max(0, left), short, ...(stage ? { stage } : {}) };
+  return { step, spent: hours - Math.max(0, left), short, ...(stage ? { stage } : {}), tradeHours };
+}
+
+/** Award dedicated trade skill XP proportional to hours worked on each trade. */
+export function awardTradeXp(game: Game, who: Id, tradeHours: WorkDone['tradeHours']): void {
+  if (!tradeHours) return;
+  const delta: Record<Id, number> = {};
+  for (const [trade, hrs] of Object.entries(tradeHours)) {
+    if (!hrs || hrs <= 0) continue;
+    const statId = TRADE_SKILL_ID[trade as keyof typeof TRADE_SKILL_ID];
+    delta[statId] = Math.max(0.4, 2.8 - game.stat(who, statId) / 40) * hrs;
+  }
+  if (Object.keys(delta).length) game.addStats(who, delta);
+}
+
+/** Wire a completed utility building (power station, waterworks, or sewage works) into the town's grid/water net once. */
+function wireUtilityBuilding(game: Game, h: House): void {
+  if (h.utilityOnline || workRemaining(h) > 0) return;
+  const cls = h.buildingClass;
+  if (cls === 'power-plant' && game.content.isLoaded('power') && game.world.flags.power) {
+    const power = game.world.flags.power as {
+      grids?: Record<Id, { id: Id; districts: Id[]; dead?: true; stations: { id: Id; name: string; kind: Id; mw: number; to?: Id }[] }>;
+    };
+    const grids = power.grids;
+    if (grids) {
+      const target = Object.values(grids).find((g) => g.districts.includes(h.district)) ?? Object.values(grids)[0];
+      if (target) {
+        const stationId = `built:${h.id}`;
+        const nextStations = target.stations.some((s) => s.id === stationId)
+          ? target.stations
+          : [...target.stations, { id: stationId, name: h.name, kind: 'coal', mw: 20, to: h.district }];
+        const nextGrid = { ...target, stations: nextStations };
+        if (nextGrid.dead) delete nextGrid.dead;
+        game.emit('power.change', { grids: { ...grids, [target.id]: nextGrid } });
+        patchHouse(game, h.id, { utilityOnline: true });
+        if (game.char(h.own).isPlayer) {
+          game.narrate(`${h.name} connects to the grid, adding 20 MW for ${game.world.districts[h.district]?.name ?? h.district}.`, 'good');
+        }
+      }
+    }
+  } else if (cls === 'waterworks' && game.content.isLoaded('water') && game.world.flags.water) {
+    const water = game.world.flags.water as {
+      nets?: Record<Id, { id: Id; districts: Id[]; towerHours: number }>;
+      tanks?: Record<Id, { level: number; at: number }>;
+    };
+    const net = Object.values(water.nets ?? {}).find((n) => n.districts.includes(h.district));
+    if (net) {
+      game.emit('water.change', {
+        nets: { ...(water.nets ?? {}), [net.id]: { ...net, towerHours: net.towerHours + 4 } },
+        tank: { [net.id]: { level: 1, at: game.world.time } },
+      });
+      patchHouse(game, h.id, { utilityOnline: true });
+      if (game.char(h.own).isPlayer) {
+        game.narrate(`${h.name} comes online, topping up the district water tower and adding 4 hours of reserve.`, 'good');
+      }
+    }
+  } else if (cls === 'sewage-works' && game.content.isLoaded('water') && game.world.flags.water) {
+    const water = game.world.flags.water as { troubles?: Record<string, { id: string }> };
+    const clear = Object.keys(water.troubles ?? {}).filter((id) => id === `sewer:${h.district}` || id === `foul:${h.district}`);
+    if (clear.length) game.emit('water.change', { mended: clear });
+    patchHouse(game, h.id, { utilityOnline: true });
+    if (game.char(h.own).isPlayer) {
+      game.narrate(`${h.name} pumps come online, easing load on the ${game.world.districts[h.district]?.name ?? h.district} sewers.`, 'good');
+    }
+  }
 }
 
 /** Write down what was done, and what the house has become by it. */
@@ -119,15 +193,17 @@ export function settleHouse(game: Game, id: string): void {
     patchHouse(game, id, { place: place.id });
     if (game.char(h.own).isPlayer) {
       game.narrate(say(game, 'building.livable', {}, { who: h.own }), 'good');
-      game.remember(h.own, [], 'Built a house of my own.', { kind: 'life', salience: 9 });
+      game.remember(h.own, [], `Built a ${classCaps(h.buildingClass).label.toLowerCase()} of my own.`, { kind: 'life', salience: 9 });
     }
+    wireUtilityBuilding(game, housesOf(game.world)[id]!);
     return;
   }
   const old = game.world.places[h.place];
   if (!old || (workRemaining(h) > 0 && !livable(h))) return;
-  const { rooms, tags, name } = placeOfHouse(game, h);
-  if (JSON.stringify([old.rooms, old.tags, old.name]) !== JSON.stringify([rooms, tags, name]))
-    game.emit('place.update', { id: h.place, patch: { rooms: rooms!, tags, name } });
+  const { rooms, tags, name, kind } = placeOfHouse(game, h);
+  if (JSON.stringify([old.rooms, old.tags, old.name, old.kind]) !== JSON.stringify([rooms, tags, name, kind]))
+    game.emit('place.update', { id: h.place, patch: { rooms: rooms!, tags, name, kind } });
+  wireUtilityBuilding(game, housesOf(game.world)[id]!);
 }
 
 const CREW = 3;
@@ -169,7 +245,8 @@ export function runSites(game: Game): void {
     if (h.crew) {
       if (crewWorks(game)) {
         const purse = game.stat(h.own, MONEY) - h.crew.bill;
-        const work = workOn(game, h, CREW, 92, { afford: (cost) => cost <= purse });
+        const crewSize = classCaps(h.buildingClass).crewSize;
+        const work = workOn(game, h, crewSize, 92, { afford: (cost) => cost <= purse });
         bookWork(game, h, work);
         h = housesOf(game.world)[id]!;
         if (!workRemaining(h)) {

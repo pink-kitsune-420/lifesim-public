@@ -410,6 +410,53 @@ export function siteMachineParts(kind: string): PropPart[] {
         box(0, 4.5, 5.02, 0.36, 0.08, 0.28, IRON_DARK),
         box(0, 4.2, 5.02, 0.14, 0.18, 0.1, STEEL),
       ];
+    case 'tower-crane': {
+      // High-rise lattice tower crane with concrete ballast base, operator cab, counter-jib, trolley & hook.
+      const out: PropPart[] = [box(0, 0, 0, 3.0, 0.55, 3.0, '#8f9296'), box(0, 0.55, 0, 2.2, 0.4, 2.2, IRON_DARK)];
+      // Four vertical lattice corner legs up to 19.6 m.
+      for (const sx of [-0.62, 0.62]) {
+        for (const sz of [-0.62, 0.62]) {
+          out.push(box(sx, 0.95, sz, 0.16, 18.65, 0.16, YELLOW));
+        }
+      }
+      // Cross-bracing rings & diagonals every 2.8 m.
+      for (let y = 1.6; y < 19.2; y += 2.8) {
+        out.push(
+          box(0, y, -0.62, 1.4, 0.12, 0.12, YELLOW_DARK),
+          box(0, y, 0.62, 1.4, 0.12, 0.12, YELLOW_DARK),
+          box(-0.62, y, 0, 0.12, 0.12, 1.4, YELLOW_DARK),
+          box(0.62, y, 0, 0.12, 0.12, 1.4, YELLOW_DARK),
+          limb(-0.6, y, 0.6, 1.2, 2.6, 0, 0.08, YELLOW_DARK, 1),
+          limb(0.6, y, -0.6, -1.2, 2.6, 0, 0.08, YELLOW_DARK, 1),
+        );
+      }
+      // Slewing ring, operator cab & aviation beacon.
+      out.push(
+        box(0, 19.55, 0, 1.65, 0.45, 1.65, IRON_DARK),
+        box(1.05, 19.4, 0.45, 0.95, 1.6, 1.25, YELLOW),
+        box(1.08, 19.75, 1.06, 0.82, 0.95, 0.06, GLASS),
+        // Apex A-frame spire & warning beacon.
+        limb(-0.55, 20.0, 0, 0.55, 2.9, 0, 0.14, YELLOW, 0.85),
+        limb(0.55, 20.0, 0, -0.55, 2.9, 0, 0.14, YELLOW, 0.85),
+        box(0, 22.9, 0, 0.24, 0.24, 0.24, AMBER_GLOW, true),
+        // Counter-jib & concrete counterweight blocks (-z side).
+        box(0, 20.05, -2.9, 1.15, 0.42, 5.4, YELLOW),
+        box(0, 20.47, -4.65, 1.55, 1.25, 1.85, '#9d9fa2'),
+        limb(0, 22.8, 0, 0, -2.4, -4.9, 0.065, STEEL, 1),
+        // Main horizontal lattice jib reaching over building (+z side).
+        box(-0.52, 20.05, 6.4, 0.14, 0.95, 13.0, YELLOW),
+        box(0.52, 20.05, 6.4, 0.14, 0.95, 13.0, YELLOW),
+        box(0, 20.92, 6.4, 1.16, 0.14, 13.0, YELLOW_DARK),
+        limb(0, 22.8, 0, 0, -1.9, 9.6, 0.065, STEEL, 1),
+        // Trolley, wire cable & hook block suspended above the site.
+        box(0, 19.72, 9.2, 0.92, 0.34, 0.85, IRON_DARK),
+        limb(0, 19.72, 9.2, 0, -7.8, 0, 0.06, IRON_DARK, 1),
+        box(0, 11.4, 9.2, 0.44, 0.56, 0.34, YELLOW),
+        box(0, 11.62, 9.2, 0.46, 0.1, 0.36, IRON_DARK),
+        box(0, 11.15, 9.2, 0.18, 0.25, 0.12, STEEL),
+      );
+      return out;
+    }
     case 'concrete-lorry':
       return [
         box(0, 0.46, -0.1, 1.72, 0.3, 5.1, IRON_DARK),

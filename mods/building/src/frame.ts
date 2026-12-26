@@ -153,10 +153,17 @@ function hangs(f: Frame, p: Placed, side: Side): boolean {
   return !further && !f[id('wall', p.level - 1, e.x, e.z, e.axis)] && !f[id('beam', p.level - 1, e.x, e.z, e.axis)];
 }
 
+export interface FrameLimits {
+  reach?: number;
+  storeys?: number;
+}
+
 /** Why a piece can't go there, in words, or null. */
-export function cantPlace(f: Frame, p: Placed, reach: ReachOf): string | null {
+export function cantPlace(f: Frame, p: Placed, reach: ReachOf, limits?: FrameLimits): string | null {
   const roof = p.kind === 'roof';
-  if (Math.max(Math.abs(p.x), Math.abs(p.z)) > REACH || p.level < 0 || p.level >= STOREYS + (roof ? 1 : 0)) return 'That is too far out.';
+  const maxReach = limits?.reach ?? REACH;
+  const maxStoreys = limits?.storeys ?? STOREYS;
+  if (Math.max(Math.abs(p.x), Math.abs(p.z)) > maxReach || p.level < 0 || p.level >= maxStoreys + (roof ? 1 : 0)) return 'That is too far out.';
   if (p.kind === 'footing' && p.level) return 'A foundation goes in the ground.';
   if (roof && !p.level) return 'A roof needs something under it.';
   if (f[frameId(p)]) return 'There is something there already.';
@@ -237,7 +244,7 @@ export function roomsIn(f: Frame): FoundRoom[] {
       const over = f[id('floor', level + 1, x, z)] ?? f[id('roof', level + 1, x, z)];
       // Stairs leave the floor above them open, and the storey they lead to covers them.
       const flight = Object.values(f).some((s) => s.kind === 'stairs' && s.level === level && underFlight(s).some(([a, b]) => a === x && b === z));
-      if (!over && !(flight && f[id('roof', level + 2, x, z)])) room.covered = false;
+      if (!over && !(flight && (f[id('floor', level + 2, x, z)] ?? f[id('roof', level + 2, x, z)]))) room.covered = false;
       for (const side of ['n', 'e', 's', 'w'] as const) {
         const e = edgeOf(x, z, side);
         const wall = f[id('wall', level, e.x, e.z, e.axis)];

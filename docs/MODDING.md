@@ -618,6 +618,14 @@ becomes an ordinary place, `house.<id>`, tagged `own-house`, with `no-wiring` an
 derived from `roomsIn(h.frame)` with `at: { x, z, w, d }` in metres relative to the frame bounds. `beside` tokens for actions outdoors are
 `house:<id>` and `land:…`.
 
+**Trade skills & all building classes** extend `@lifesim/mod-building`: `trades.ts` defines `CARPENTRY`, `MASONRY`, `ELECTRICAL`, and `PLUMBING`,
+`TRADE_TOOLS`, `FITTING_METHODS`, `tradeForItem`, `effectiveTradeSkill`, `fittingMethodFor`, `checkElectricalHazard`, and `checkPlumbingPressure`,
+paired with `fittingStepInfoFor`, `workFittingStep`, `repairTradeFault`, and `inspectBuilding` in `hand.ts` (actions `building.work-fitting`,
+`building.repair-trade`, `building.inspect`). `classes.ts` defines `BUILDING_CLASSES` (`house`, `mansion`, `castle`, `factory`, `skyscraper`,
+`power-plant`, `waterworks`, `sewage-works`), `classCaps`, `classesFor`, `BUILDING_BLUEPRINTS`, and `readyBlueprints`. Structural limits pass
+through `cantPlace(..., limits)` / `wontStand(..., limits)`; completed utility buildings wire themselves into `world.flags.power` (`built:<id>`,
+excluded from wilderness `sitesOf`) or `world.flags.water` via `wireUtilityBuilding` in `work.ts`.
+
 **Lamps lit by hand** are `lamp-rounds` in `@lifesim/mod-work`: `{ id, lamps, job?, by }`, where `id` is the district and `lamps` is how many it has at
 most, 0 for none. With a `job`, the street is dark whenever the player who holds it doesn't do the round. `posts` on a job says how many can have it.
 An item tagged `tool:flame` lights a lamp.

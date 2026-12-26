@@ -1,10 +1,15 @@
 <script lang="ts">
   import {
     BUILDING,
+    BUILDING_CLASSES,
+    CARPENTRY,
+    classCaps,
+    classesFor,
     draftFromPlan,
     draftOfHouse,
     drawingOf,
     edgeOf,
+    ELECTRICAL,
     estimate,
     frameBounds,
     frameId,
@@ -12,17 +17,19 @@
     HOUSE_EXTRAS,
     HOUSE_UNIT,
     housesHere,
+    MASONRY,
     newHouse,
     partBook,
     partsFor,
-    REACH,
+    PLUMBING,
+    readyBlueprints,
     readyPlans,
     standing,
-    STOREYS,
     USE_NAMES,
     usualParts,
     wontDo,
     type Axis,
+    type BuildingClass,
     type ExtraSlot,
     type Frame,
     type HouseDraft,
@@ -52,6 +59,8 @@
   const game = session.game!;
   const who = game.player.id;
   const ready = readyPlans(game);
+  const classList = classesFor(game);
+  const blueprints = readyBlueprints(game);
   const here = housesHere(game, who)[0];
   const copy = (d: HouseDraft): HouseDraft => structuredClone($state.snapshot(d) as HouseDraft);
 
@@ -61,6 +70,7 @@
   let roomUse = $state<RoomUse>('living');
   let from = $state<{ x: number; z: number } | null>(null);
   let over = $state<{ x: number; z: number } | null>(null);
+  const caps = $derived(classCaps(draft.buildingClass));
 
   const STRUCT_SLOTS: readonly HouseSlot[] = ['footing', 'floor', 'wall', 'post', 'beam', 'roof', 'stairs', 'ladder'];
   const NAMES: Record<HouseSlot, string> = {
@@ -98,10 +108,10 @@
 
   const bounds = $derived(frameBounds(draft.frame));
   const storeys = $derived(bounds.storeys);
-  const gx0 = $derived(Math.max(-REACH, bounds.x0 - 1));
-  const gx1 = $derived(Math.min(REACH, bounds.x1 + 1));
-  const gz0 = $derived(Math.max(-REACH, bounds.z0 - 1));
-  const gz1 = $derived(Math.min(REACH, bounds.z1 + 1));
+  const gx0 = $derived(Math.max(-caps.reach, bounds.x0 - 1));
+  const gx1 = $derived(Math.min(caps.reach, bounds.x1 + 1));
+  const gz0 = $derived(Math.max(-caps.reach, bounds.z0 - 1));
+  const gz1 = $derived(Math.min(caps.reach, bounds.z1 + 1));
   const gw = $derived(Math.max(2, gx1 - gx0));
   const gd = $derived(Math.max(2, gz1 - gz0));
 
@@ -141,6 +151,15 @@
       nextPal[slot] ??= p.part;
     }
     palette = nextPal;
+  }
+
+  function pickClass(cls: BuildingClass) {
+    const bp = blueprints.find((b) => b.buildingClass === cls);
+    if (bp) {
+      start(bp.build(game));
+    } else {
+      draft = { ...copy(draft), buildingClass: cls };
+    }
   }
 
   const pieceAt = (f: Frame, kind: Placed['kind'], lvl: number, x: number, z: number, axis?: Axis) => f[frameId({ kind, level: lvl, x, z, axis })];
@@ -247,7 +266,7 @@
   }
 
   function addStorey() {
-    if (storeys >= STOREYS) return;
+    if (storeys >= caps.maxStoreys) return;
     const next = copy(draft);
     const f: Record<string, Placed> = {};
     const srcLevel = storeys - 1;
@@ -353,9 +372,19 @@
 
 <Pop title="Drawing board" sub="Every piece on a 1.5 m grid" wide>
   <div class="board" data-testid="house-board">
+    <div class="row" role="group" aria-label="Building class">
+      {#each classList as c (c.id)}
+        <button type="button" title={c.description} aria-pressed={(draft.buildingClass ?? 'house') === c.id} onclick={() => pickClass(c.id)}>
+          {c.label}
+        </button>
+      {/each}
+    </div>
     <div class="row" role="group" aria-label="Start from">
       {#each ready as r (r.ready.id)}
         <button type="button" title={r.ready.description} onclick={() => start(r.draft)}>{r.ready.label}</button>
+      {/each}
+      {#each blueprints as bp (bp.id)}
+        <button type="button" title={bp.description} onclick={() => start(bp.build(game))}>{bp.label}</button>
       {/each}
       {#if here}<button type="button" onclick={() => start(draftOfHouse(here))}>{here.name}</button>{/if}
     </div>
@@ -368,7 +397,7 @@
               {l === 0 ? 'Ground' : `Floor ${l + 1}`}
             </button>
           {/each}
-          {#if storeys < STOREYS}<button type="button" onclick={addStorey}>Add floor</button>{/if}
+          {#if storeys < caps.maxStoreys}<button type="button" onclick={addStorey}>Add floor</button>{/if}
           {#if storeys > 1}<button type="button" onclick={dropStorey}>Drop top</button>{/if}
           <button type="button" onclick={autoRoof}>Auto-roof</button>
         </div>
@@ -542,6 +571,13 @@
             ? `, and ${money(sums.hire)} more to have it built`
             : ''}.
           {#if game.stat(who, BUILDING) < 15}Your first walls won’t be your best.{/if}
+        </p>
+        <p class="trades" role="note">
+          Class: <b>{BUILDING_CLASSES[draft.buildingClass ?? 'house'].label}</b> (up to {caps.maxStoreys} floors, crew of {caps.crewSize}) · Carpentry {Math.floor(
+            game.stat(who, CARPENTRY),
+          )} · Masonry {Math.floor(game.stat(who, MASONRY))} · Electrical {Math.floor(game.stat(who, ELECTRICAL))} · Plumbing {Math.floor(
+            game.stat(who, PLUMBING),
+          )}
         </p>
       {/if}
       <span class="row">

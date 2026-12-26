@@ -1,6 +1,6 @@
 // What holds what up on a house of single pieces. Weight goes from the roof down through whatever stands under it; a piece with
 // nothing left to rest on comes down, and one that carries more than it can bear gives way.
-import { cantPlace, holdsUp, inOrder, stillUp, type Frame, type FrameKind, type Placed } from './frame';
+import { cantPlace, holdsUp, inOrder, stillUp, type Frame, type FrameKind, type FrameLimits, type Placed } from './frame';
 import { pieceScale, reachOf, type PartBook } from './parts';
 
 /** How a piece is, 0 to 100; one that isn't listed is as good as new. A piece that has come down is at 0. */
@@ -76,7 +76,7 @@ export function comesDown(frame: Frame, book: PartBook, health: Health, extra = 
 }
 
 /** Why a frame would not stand if it were built, in words, or null. */
-export function wontStand(frame: Frame, book: PartBook): string | null {
+export function wontStand(frame: Frame, book: PartBook, limits?: FrameLimits): string | null {
   const entries = Object.entries(frame);
   if (!entries.length) return 'There is nothing drawn yet.';
   const reach = reachOf(book);
@@ -85,7 +85,7 @@ export function wontStand(frame: Frame, book: PartBook): string | null {
     if (p.kind === 'roof') return 'The roof can’t reach that far. Put a wall in between, or choose a roof that spans more.';
     if (p.kind === 'floor' && p.level > 0) return 'The upper floor can’t reach that far. It needs a wall under it, or a stronger floor.';
     const { [id]: _self, ...rest } = frame;
-    return cantPlace(rest, p, reach) ?? 'Part of it has nothing to stand on.';
+    return cantPlace(rest, p, reach, limits) ?? 'Part of it has nothing to stand on.';
   }
   const s = standing(frame, book);
   if (s.up.size < entries.length) return 'Part of it has nothing to stand on.';

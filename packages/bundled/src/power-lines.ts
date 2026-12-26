@@ -337,7 +337,11 @@ export interface Site {
 /** Every one there should be. Power comes first, then water, then gas so older saved tiles never shift. */
 export const sitesOf = (world: World): Site[] => [
   ...gridsOf(world).flatMap((g) =>
-    g.inside ? [] : g.stations.map((s): Site => ({ id: s.id, name: s.name, beside: comesInAt(g, s), far: s.far, station: s })),
+    g.inside
+      ? []
+      : g.stations
+          .filter((s) => !s.id.startsWith('built:'))
+          .map((s): Site => ({ id: s.id, name: s.name, beside: comesInAt(g, s), far: s.far, station: s })),
   ),
   ...waterSites(world),
   ...gasSites(world),

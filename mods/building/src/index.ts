@@ -63,8 +63,12 @@ import {
   type LandSpot,
   type ReadyPlan,
 } from './house';
+import { classCaps } from './classes';
+import { CARPENTRY, ELECTRICAL, MASONRY, PLUMBING, TRADE_TOOLS } from './trades';
 import {
+  fittingStepInfoFor,
   handPlaceCandidates,
+  inspectBuilding,
   newEmptyHouse,
   PAINT_SWATCHES,
   paintPieceByHand,
@@ -72,7 +76,9 @@ import {
   placePieceByHand,
   previewRemove,
   removePieceByHand,
+  repairTradeFault,
   stepInfoFor,
+  workFittingStep,
   workPieceStep,
 } from './hand';
 import { GATHERED, kitOf, MATERIALS, partBook, PARTS, type BuildingPart, type PartNeed } from './parts';
@@ -97,9 +103,10 @@ import { machineDef, machineHireCost, machinesFor, registerMachines } from './ma
 import { METHODS, type BuildMethod } from './methods';
 import { CELL } from './plan';
 import { wontStand } from './structure';
-import { arrivalSays, arrivesAt, bookWork, BUILDING, crewDays, runSites, settleHouse, workOn } from './work';
+import { arrivalSays, arrivesAt, awardTradeXp, bookWork, BUILDING, crewDays, runSites, settleHouse, workOn } from './work';
 
 export * from './cargo';
+export * from './classes';
 export * from './frame';
 export * from './hand';
 export * from './house';
@@ -108,6 +115,7 @@ export * from './methods';
 export * from './parts';
 export * from './plan';
 export * from './structure';
+export * from './trades';
 export * from './work';
 
 const me = (ctx: ActionCtx) => ctx.actor.id;
@@ -175,7 +183,7 @@ function once<T>(game: Game, what: string, draft: HouseDraft, find: () => T): T 
 /** Why a drawing can't be built in this world, or null. */
 export const wontDo = (game: Game, draft: HouseDraft): string | null =>
   once(game, 'fault', draft, () => {
-    const fault = wontStand(draft.frame, partBook(game));
+    const fault = wontStand(draft.frame, partBook(game), classCaps(draft.buildingClass));
     if (fault) return fault;
     if (!exteriorDoor(draft.frame)) return 'It needs a front door on the ground floor.';
     if (!homely(draft.frame)) return 'Close in at least one room with walls, a roof and a door.';
@@ -225,7 +233,7 @@ export const building: ModDefinition = {
       { id: 'log', label: 'Log', price: 9, size: 'bulky', weightKg: 26, tags: ['material', 'material:log'], description: 'Two metres of trunk.' },
       { id: 'sticks', label: 'Bundle of sticks', price: 1, tags: ['material', 'material:stick'], description: 'Small branches, tied together.' },
     ]; // prettier-ignore
-    for (const i of [...MATERIALS, ...basics]) if (!api.content.items.has(i.id)) api.item(i);
+    for (const i of [...MATERIALS, ...TRADE_TOOLS, ...basics]) if (!api.content.items.has(i.id)) api.item(i);
     if (api.isLoaded('crafting'))
       api.registry<Recipe>('crafting-recipes').add({
         id: 'beam',
@@ -239,6 +247,19 @@ export const building: ModDefinition = {
         says: 'Four flat sides where there were none.',
       });
     api.stat({ id: BUILDING, label: 'Building', kind: 'skill', skill: { category: 'Creative' }, min: 0, max: 100, initial: 0, format: 'level' });
+    api.stat({ id: CARPENTRY, label: 'Carpentry', kind: 'skill', skill: { category: 'Creative' }, min: 0, max: 100, initial: 0, format: 'level' });
+    api.stat({
+      id: MASONRY,
+      label: 'Masonry & steel',
+      kind: 'skill',
+      skill: { category: 'Creative' },
+      min: 0,
+      max: 100,
+      initial: 0,
+      format: 'level',
+    });
+    api.stat({ id: ELECTRICAL, label: 'Electrical', kind: 'skill', skill: { category: 'Creative' }, min: 0, max: 100, initial: 0, format: 'level' });
+    api.stat({ id: PLUMBING, label: 'Plumbing', kind: 'skill', skill: { category: 'Creative' }, min: 0, max: 100, initial: 0, format: 'level' });
     api.worldOption({
       id: 'building.pace',
       anytime: true,
@@ -452,7 +473,8 @@ export const building: ModDefinition = {
         const hours = Number(c.way || 1);
         const drill = workingTool(game, me(ctx), 'tool:power');
         if (drill) useCharge(game, me(ctx), drill, hours * 15);
-        const work = workOn(game, c.h, hours * (drill ? 1.3 : 1), game.stat(me(ctx), BUILDING));
+        const work = workOn(game, c.h, hours * (drill ? 1.3 : 1), game.stat(me(ctx), BUILDING), undefined, me(ctx));
+        awardTradeXp(game, me(ctx), work.tradeHours);
         bookWork(game, c.h, work);
         const now = housesOf(game.world)[c.h.id]!;
         if (!workRemaining(now)) return void game.narrate(say(game, 'building.done', {}, { who: me(ctx) }), 'good');
@@ -811,6 +833,79 @@ export const building: ModDefinition = {
         const [pieceId, swatchId] = c.way.split('>');
         const swatch = PAINT_SWATCHES.find((s) => s.id === swatchId);
         if (pieceId) paintPieceByHand(ctx.game, me(ctx), c.h.id, pieceId, swatch?.c);
+      },
+    });
+    api.action({
+      ...base,
+      id: 'building.work-fitting',
+      label: 'Install a fitting step by step',
+      visible: (ctx) => houses(ctx).some((h) => Object.values(h.fittings ?? {}).some((f) => f && !f.done)),
+      variants: (ctx) =>
+        each(
+          ctx,
+          (h) => Object.values(h.fittings ?? {}).some((f) => f && !f.done),
+          (h) =>
+            (['gutter', 'chimney', 'wiring', 'plumbing'] as const).flatMap((slot) => {
+              const info = fittingStepInfoFor(ctx.game, h, slot, me(ctx));
+              if (!info) return [];
+              return [
+                {
+                  key: slot,
+                  label: `${info.method.label}: ${info.step.says} (${slot})`,
+                  description: `Step ${info.stepIndex + 1} of ${info.totalSteps} · about ${Math.max(4, Math.round(info.stepHours * 60))} min.`,
+                },
+              ];
+            }),
+        ),
+      available(ctx) {
+        const c = chosen(ctx);
+        if (!c) return true;
+        return fittingStepInfoFor(ctx.game, c.h, c.way as 'gutter' | 'chimney' | 'wiring' | 'plumbing', me(ctx))?.blocked ?? true;
+      },
+      minutes: 0,
+      perform(ctx) {
+        const c = chosen(ctx);
+        if (!c) return;
+        workFittingStep(ctx.game, me(ctx), c.h.id, c.way as 'gutter' | 'chimney' | 'wiring' | 'plumbing');
+      },
+    });
+    api.action({
+      ...base,
+      id: 'building.repair-trade',
+      label: 'Fix a trade fault',
+      visible: (ctx) => houses(ctx).some((h) => !!h.tradeFaults?.electrical || !!h.tradeFaults?.plumbing),
+      variants: (ctx) =>
+        each(
+          ctx,
+          (h) => !!h.tradeFaults?.electrical || !!h.tradeFaults?.plumbing,
+          (h) => [
+            ...(h.tradeFaults?.plumbing ? [{ key: 'plumbing', label: 'Fix leaking pipe joint', description: h.tradeFaults.plumbing }] : []),
+            ...(h.tradeFaults?.electrical ? [{ key: 'electrical', label: 'Fix electrical fault', description: h.tradeFaults.electrical }] : []),
+          ],
+        ),
+      minutes: 0,
+      perform(ctx) {
+        const c = chosen(ctx);
+        if (!c) return;
+        repairTradeFault(ctx.game, me(ctx), c.h.id, c.way as 'electrical' | 'plumbing');
+      },
+    });
+    api.action({
+      ...base,
+      id: 'building.inspect',
+      label: 'Run code inspection',
+      visible: (ctx) => houses(ctx).some((h) => !h.inspected && Object.keys(h.frame).length > 0),
+      variants: (ctx) =>
+        each(
+          ctx,
+          (h) => !h.inspected && Object.keys(h.frame).length > 0,
+          () => [{ key: 'check', label: 'Inspect structure & trade work', description: 'Checks frame stability, egress, fittings, and faults.' }],
+        ),
+      minutes: 10,
+      perform(ctx) {
+        const c = chosen(ctx);
+        if (!c) return;
+        inspectBuilding(ctx.game, me(ctx), c.h.id);
       },
     });
 

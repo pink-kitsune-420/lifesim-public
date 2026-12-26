@@ -56,6 +56,8 @@ export const METHODS: readonly BuildMethod[] = [
     steps: [step('digging out with the mini digger', 'guiding', 2), step('laying the steel and forms', 'laying', 1), step('levelling it off', 'laying', 1)] },
   { id: 'ground.pumped', label: 'Digger and concrete lorry', about: 'A small digger, steel mesh, and concrete poured straight from the mixer lorry.', kinds: ['footing'], from: 'digital', until: 'connected', pace: 0.5, by: 'machine', machines: ['digger', 'concrete-lorry'],
     steps: [step('digging it out with the machine', 'guiding', 2), step('laying the mesh', 'laying', 1), step('guiding the chute', 'guiding', 1), step('smoothing it off', 'laying', 1)] },
+  { id: 'ground.caisson', label: 'Deep caisson piles', about: 'Drilled shafts, rebar cages, and pumped structural concrete for towers and heavy works.', kinds: ['footing'], of: ['footing.caisson'], from: 'electric', pace: 0.65, by: 'machine', machines: ['digger', 'concrete-lorry'],
+    steps: [step('drilling deep pile shafts', 'guiding', 2), step('lowering rebar cages', 'raising', 1), step('pumping structural concrete', 'guiding', 2), step('curing pile caps', 'laying', 1)] },
 
   // Frames, walls and floors of wood.
   { id: 'wood.lashed', label: 'Poles and cord', about: 'Forked poles set in the ground, and everything else tied to them.', kinds: ['post', 'beam', 'wall', 'low', 'floor', 'roof', 'stairs', 'ladder'], from: 'primitive', until: 'primitive', pace: 1.4,
@@ -75,6 +77,14 @@ export const METHODS: readonly BuildMethod[] = [
     steps: [step('cutting the notches', 'chiselling', 3, 'cutting'), step('rolling the log up', 'raising', 1, undefined, 2), step('stuffing the gaps with moss', 'daubing', 1)] },
   { id: 'steel.riveted', label: 'Riveted steel', about: 'Red-hot rivets, thrown, caught in a bucket and hammered flat.', kinds: ['post', 'beam'], from: 'electric', until: 'electric', pace: 1.1,
     steps: [step('hoisting it with the crane', 'guiding', 1, undefined, 2), step('hammering in hot rivets', 'hammering', 3, 'hammer', 2)] },
+  { id: 'steel.bolted', label: 'High-strength bolted steel', about: 'Craned into position, gusseted, and torqued with high-strength structural bolts.', kinds: ['post', 'beam', 'roof'], of: ['post.steel', 'post.core', 'beam.steel', 'beam.truss', 'roof.truss'], from: 'digital', until: 'connected', pace: 0.55, by: 'machine', machine: 'crane',
+    steps: [step('hoisting the steel member with the crane', 'guiding', 1), step('aligning gusset plates', 'laying', 1), step('torquing high-strength bolts', 'drilling', 2, 'drill')] },
+  { id: 'wall.curtain-hung', label: 'Unitized curtain wall', about: 'Pre-glazed mullion panels swung up by tower crane and anchored to slab edges.', kinds: ['wall'], of: ['wall.curtain'], from: 'electric', pace: 0.45, by: 'machine', machine: 'tower-crane',
+    steps: [step('hoisting glazed mullions', 'guiding', 2), step('bolting slab anchors', 'drilling', 1, 'drill'), step('sealing weather gaskets', 'daubing', 1)] },
+  { id: 'wall.ashlar', label: 'Ashlar castle masonry', about: 'Dressed blocks laid tight in lime mortar and crowned with merlons.', kinds: ['wall', 'low', 'roof'], of: ['wall.battlement', 'roof.battlement'], from: 'ancient', pace: 1.1,
+    steps: [step('dressing ashlar blocks', 'chiselling', 2, 'cutting'), step('mixing lime mortar', 'digging', 1), step('setting courses and merlons', 'laying', 3), step('pointing the battlements', 'daubing', 1)] },
+  { id: 'wall.cladding', label: 'Industrial bay cladding', about: 'Brick dado courses beneath steel wall girts, ribbed sheets, and clerestory glass.', kinds: ['wall'], of: ['wall.industrial'], from: 'steam', pace: 0.85,
+    steps: [step('laying brick dado courses', 'laying', 2), step('bolting steel wall girts', 'drilling', 1, 'drill'), step('fastening ribbed cladding and clerestory glazing', 'hammering', 2, 'hammer')] },
 
   // Hoisted with cranes.
   { id: 'lift.hand-crane', label: 'Treadwheel crane', about: 'A timber A-frame and wooden hoist wheel let one person lift heavy stone and beams.', kinds: ['post', 'beam', 'wall', 'floor', 'roof'], of: ['wall.stone', 'wall.logs', 'wall.brick', 'beam.', 'post.', 'floor.', 'roof.'], from: 'ancient', until: 'medieval', pace: 0.72, by: 'machine', machine: 'hand-crane',

@@ -119,8 +119,8 @@ export function landAround(world: World, x: number, z: number, own?: string): La
   let spot: LandSpot | null = null;
   if (district && houseFits(world, at.x, at.z, LEAST, LEAST, own)) {
     let [w, d] = [LEAST, LEAST];
-    while (w < WIDEST && houseFits(world, at.x, at.z, w + 1, d, own)) w++;
-    while (d < DEEPEST && houseFits(world, at.x, at.z, w, d + 1, own)) d++;
+    while (w < Math.max(WIDEST, 8) && houseFits(world, at.x, at.z, w + 1, d, own)) w++;
+    while (d < Math.max(DEEPEST, 8) && houseFits(world, at.x, at.z, w, d + 1, own)) d++;
     spot = { ...at, w, d, district };
   }
   last = { key, world, spot };

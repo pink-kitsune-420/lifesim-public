@@ -8,6 +8,29 @@ Each mod also carries its own semver in its definition; breaking data changes sh
 
 ### Added
 
+- **Realistic trade skills, techniques & construction for all building classes.** Expands `@lifesim/mod-building`, `@lifesim/bundled`, and
+  `apps/web` so players can design, build, wire, plumb, and inspect houses, mansions, castles, factories, skyscrapers, and working utility
+  stations on the same piece-by-piece `Frame` engine (`mods/building/src/trades.ts`, `classes.ts`, `frame.ts`, `structure.ts`, `parts.ts`,
+  `machines.ts`, `methods.ts`, `house.ts`, `hand.ts`, `work.ts`, `apps/web/src/lib/world/house-parts.ts`, `machine-parts.ts`,
+  `room-themes.ts`, `HouseBoard.svelte`):
+  - **Trade skills, tools & techniques:** Adds dedicated `Carpentry`, `Masonry & steel`, `Electrical`, and `Plumbing` skills alongside
+    `Building`, five trade tools (`pipe-wrench`, `solder-torch`, `voltage-tester`, `trowel`, `spirit-level`), and realistic step-by-step
+    fitting methods (`FITTING_METHODS`) for electrical conduit/panel rough-in, wiped-lead / sweated-copper / PEX-manifold / flanged-mains
+    plumbing, masonry chimneys & insulated stovepipe flues, and sloped eaves gutters. Installing live wiring without a `voltage-tester`
+    carries shock risk; novice plumbing pressure tests can weep until repaired (`building.repair-trade`); final `building.inspect` checks
+    completion, load strain, and faults.
+  - **All building classes & machinery:** Adds `BUILDING_CLASSES` (`house`, `mansion`, `castle`, `factory`, `skyscraper`, `power-plant`,
+    `waterworks`, `sewage-works`) lifting `REACH`/`STOREYS` caps and hired crew sizes per class, seven ready blueprints (`bp.mansion`,
+    `bp.castle`, `bp.factory`, `bp.skyscraper` 6-storey curtain-wall tower, `bp.power-plant`, `bp.waterworks`, `bp.sewage-works`), heavy
+    structural parts (`footing.caisson`, `post.core`, `beam.truss`, `wall.curtain`, `wall.battlement`, `wall.industrial`, `roof.truss`,
+    `roof.battlement`, `wiring.industrial`, `plumbing.lead`, `plumbing.pex`, `plumbing.mains`), five steel/masonry/cladding methods, and
+    a 22 m lattice **tower crane** (`tower-crane`). Completed power stations feed `+20 MW` into the town grid without shifting wilderness
+    works tiles (`built:` filter in `sitesOf`), completed waterworks add `+4 h` reserve & refill the tower, and completed sewage works clear
+    active district sewer backups.
+  - **Drawing board & visual upgrades:** Adds Building Class and multi-class blueprint selectors, dynamic floor tabs up to `maxStoreys`,
+    trade skill readouts in `HouseBoard.svelte`, curtain-wall mullions, crenellated ashlar battlements, brick-dado industrial walls, sawtooth
+    skylight truss roofs, and multi-storey stairwell coverage in `roomsIn`. Also fixes `roomTheme('workshop', kit)` crashing modular castles,
+    factories, and workshops by falling back safely when a preset key is absent.
 - **Chimneys, drifting smoke, fireplaces, woodstoves, heating & air conditioning (HVAC).** Buildings and modular houses across every setting
   now have era-appropriate indoor climate systems wired into seasons, power, gas, and enclosure (`mods/core-life/src/climate.ts`, `seasons.ts`,
   `warmth.ts`, `mods/building/src/parts.ts`, `apps/web/src/lib/world/climate-props.ts`, `station-movers.ts`, `house-{parts,furnish,scene}.ts`,

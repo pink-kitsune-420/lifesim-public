@@ -21,6 +21,8 @@ import {
 } from './frame';
 import { hoursBy, methodNeedsMachines, methodsFor, type BuildMethod } from './methods';
 import type { SiteMachine } from './machines';
+import { classCaps, type BuildingClass } from './classes';
+import type { TradeFaults } from './trades';
 import { fittingNeeds, kitOf, partBook, partsFor, placedHours, placedNeeds, reachOf, SOLD, type PartBook, type PartNeed } from './parts';
 import { CELL, EXTRAS, SLOTS_ALL, type ExtraSlot, type HousePlan, type RoomUse, type Slot } from './plan';
 
@@ -35,6 +37,8 @@ export interface HouseDraft {
   fittings?: Partial<Record<ExtraSlot, Id>>;
   /** Room use by 1.5 m square `${level}:${x}:${z}`. */
   uses?: Record<string, RoomUse>;
+  /** Structural class controlling reach/storey/crew limits and completed utility hooks. */
+  buildingClass?: BuildingClass;
 }
 
 export interface House {
@@ -44,6 +48,8 @@ export interface House {
   /** World position of grid corner (0, 0) (the peg). East is +x, south is +z. */
   at: { x: number; z: number };
   district: Id;
+  /** Structural class (defaults to `house`). */
+  buildingClass?: BuildingClass;
   /** Pieces standing right now. */
   frame: Frame;
   /** Blueprint pieces still to be built. */
@@ -64,6 +70,12 @@ export interface House {
   machines?: SiteMachine[];
   /** Last game time a material delivery arrived (shows the delivery vehicle briefly). */
   deliveredAt?: number;
+  /** Active electrical or plumbing faults discovered on inspection/pressure-test. */
+  tradeFaults?: TradeFaults;
+  /** Passed final structural & trade code inspection. */
+  inspected?: boolean;
+  /** True once a completed utility building has wired itself into the town grid/water net. */
+  utilityOnline?: boolean;
   /** Pieces that aren't as good as new, 0 to 100. */
   worn: Record<string, number>;
   at0: number;
@@ -121,13 +133,14 @@ export function draftFromPlan(plan: HousePlan): HouseDraft {
   };
 }
 
-export function draftOfHouse(h: Pick<House, 'frame' | 'draft' | 'fittings' | 'uses'>): HouseDraft {
+export function draftOfHouse(h: Pick<House, 'frame' | 'draft' | 'fittings' | 'uses' | 'buildingClass'>): HouseDraft {
   const fittings: Partial<Record<ExtraSlot, Id>> = {};
   for (const slot of EXTRAS) if (h.fittings?.[slot]) fittings[slot] = h.fittings[slot]!.part;
   return {
     frame: structuredClone(wholeFrame(h)),
     ...(Object.keys(fittings).length ? { fittings } : {}),
     ...(h.uses ? { uses: { ...h.uses } } : {}),
+    ...(h.buildingClass ? { buildingClass: h.buildingClass } : {}),
   };
 }
 
@@ -384,17 +397,20 @@ export function placeOfHouse(game: Game, h: House): Place {
   const kit = kitOf(game.world);
   const wired = kit !== 'medieval';
   const fitDone = (slot: ExtraSlot) => !!h.fittings?.[slot]?.done;
+  const cls = classCaps(h.buildingClass);
+  const classTag = h.buildingClass && h.buildingClass !== 'house' ? [cls.placeKind, h.buildingClass] : [];
   return {
     id: `house.${h.id}`,
     name: h.name,
     district: h.district,
-    kind: 'home',
+    kind: cls.placeKind,
     viewpoint: 'interior',
     tags: [
       WILD_PLACE,
       OWN_HOUSE,
       'home',
       'cottage',
+      ...classTag,
       ...(uses.has('kitchen') ? ['kitchen'] : []),
       ...(uses.has('bedroom') || uses.has('living') ? ['bed'] : []),
       ...(uses.has('bathroom') ? ['shower'] : []),
@@ -402,7 +418,7 @@ export function placeOfHouse(game: Game, h: House): Place {
       ...(wired && fitDone('wiring') ? ['tv'] : wired ? ['no-wiring'] : []),
       ...(wired && !fitDone('plumbing') ? ['no-pipes'] : []),
     ],
-    description: 'A house of your own, and you were there for every bit of it.',
+    description: 'A building of your own, and you were there for every bit of it.',
     public: false,
     owner: h.own,
     rooms,
@@ -723,9 +739,10 @@ export function newHouse(game: Game, who: Id, spot: { x: number; z: number; dist
   return {
     id: `${Math.round(spot.x * 10)}.${Math.round(spot.z * 10)}`,
     own: who,
-    name: `${first}${first.endsWith('s') ? '’' : '’s'} house`,
+    name: `${first}${first.endsWith('s') ? '’' : '’s'} ${draft.buildingClass && draft.buildingClass !== 'house' ? classCaps(draft.buildingClass).label.toLowerCase() : 'house'}`,
     at,
     district: spot.district,
+    ...(draft.buildingClass ? { buildingClass: draft.buildingClass } : {}),
     frame: {},
     draft: structuredClone(draft.frame),
     ...(Object.keys(fittings).length ? { fittings } : {}),
@@ -741,7 +758,11 @@ const samePiece = (a: Placed, b: Placed): boolean =>
   a.kind === b.kind && a.part === b.part && a.opening === b.opening && a.to === b.to && a.step === b.step && a.c === b.c;
 
 /** The same house by another draft: standing pieces that stay unchanged stay up, and the rest becomes blueprint work. */
-export function altered(game: Game, h: House, next: HouseDraft): Pick<House, 'frame' | 'draft' | 'fittings' | 'uses' | 'into' | 'worn'> {
+export function altered(
+  game: Game,
+  h: House,
+  next: HouseDraft,
+): Pick<House, 'frame' | 'draft' | 'fittings' | 'uses' | 'into' | 'worn' | 'buildingClass'> {
   const kept: Record<string, Placed> = {};
   for (const [id, p] of Object.entries(next.frame)) {
     const old = h.frame[id];
@@ -761,9 +782,11 @@ export function altered(game: Game, h: House, next: HouseDraft): Pick<House, 'fr
     const prev = h.fittings?.[slot];
     fittings[slot] = { part, done: !!prev && prev.done && prev.part === part };
   }
+  const cls = next.buildingClass ?? h.buildingClass;
   return {
     frame,
     draft,
+    ...(cls ? { buildingClass: cls } : {}),
     ...(Object.keys(fittings).length ? { fittings } : {}),
     ...(next.uses ? { uses: { ...next.uses } } : {}),
     into: 0,

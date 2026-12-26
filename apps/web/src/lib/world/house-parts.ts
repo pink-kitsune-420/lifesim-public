@@ -210,6 +210,51 @@ function skinSpan(
     }
     return out;
   }
+  if (style === 'curtain') {
+    // Unitized skyscraper glazing with dark anodized aluminum vertical mullions & horizontal spandrel bands.
+    out.push(at(0, 0, spanLen, Math.min(0.46, spanH), 0.05, trim));
+    if (spanH > 2.2) out.push(at(0, spanH - 0.36, spanLen, 0.36, 0.05, trim));
+    if (spanH > 1.3) out.push(at(0, 1.15, spanLen, 0.08, 0.045, trim));
+    const bays = Math.max(1, Math.round(spanLen / 1.5));
+    for (let i = 0; i <= bays; i++) {
+      const u = -spanLen / 2 + (i * spanLen) / bays;
+      out.push(at(u, 0, 0.085, spanH, 0.06, trim));
+    }
+    return out;
+  }
+  if (style === 'battlement') {
+    // Heavy dressed ashlar stone courses with projecting parapet stringcourse.
+    const count = Math.max(1, Math.round(6 * area));
+    const usableW = Math.max(0.1, spanLen - 0.36);
+    for (let i = 0; i < count; i++) {
+      const y = 0.08 + rnd() * Math.max(0.1, spanH - 0.38);
+      out.push(
+        at((rnd() - 0.5) * usableW, y, Math.min(spanLen, 0.42 + rnd() * 0.28), Math.min(0.3, spanH - y), 0.04, shade(c, (rnd() - 0.5) * 0.18)),
+      );
+    }
+    out.push(at(0, Math.max(0.1, spanH - 0.18), spanLen, 0.16, 0.08, trim));
+    return out;
+  }
+  if (style === 'industrial') {
+    // Warm brick dado lower wall, corrugated steel upper siding & high clerestory window band.
+    const dado = Math.min(1.08, spanH);
+    out.push(at(0, 0, spanLen, dado, 0.05, c));
+    if (spanH > dado + 0.12) {
+      out.push(at(0, dado, spanLen, 0.08, 0.07, '#bfc4c9'));
+      out.push(at(0, dado + 0.08, spanLen, spanH - dado - 0.08, 0.035, trim));
+      const ribs = Math.max(1, Math.floor(spanLen / 0.42));
+      for (let i = 0; i < ribs; i++) {
+        const u = -spanLen / 2 + ((i + 0.5) * spanLen) / ribs;
+        out.push(at(u, dado + 0.1, 0.06, spanH - dado - 0.12, 0.048, shade(trim, -0.15)));
+      }
+    }
+    if (spanH > 2.65) out.push(at(0, 2.08, Math.max(0.2, spanLen - 0.16), 0.48, 0.06, '#a5cde0'));
+    return out;
+  }
+  if (style === 'caisson') {
+    out.push(at(0, 0, spanLen, Math.min(0.22, spanH), 0.055, trim));
+    return out;
+  }
   return [];
 }
 
@@ -759,7 +804,40 @@ export function frameParts(frame: Frame, draft: Frame, l: HouseLook): PropPart[]
     const rLayer: NonNullable<PropPart['houseLayer']> = { level: p.level, role: 'roof' };
     if (p.step === undefined || !p.to) {
       push(rLayer, box(px, top - 0.06, pz, UNIT + 0.08, 0.2, UNIT + 0.08, look.c));
-      maxRoofTop = Math.max(maxRoofTop, top + 0.14);
+      if (look.style === 'truss') {
+        // Wide-span industrial sawtooth skylight ridge with angled glazing strip.
+        push(
+          rLayer,
+          { s: 'gable', x: px, y: top + 0.14, z: pz, w: UNIT, h: 0.72, d: UNIT, c: look.c },
+          box(px, top + 0.22, pz + UNIT * 0.26, UNIT - 0.08, 0.34, 0.06, look.trim ?? '#9ab6c9'),
+        );
+        maxRoofTop = Math.max(maxRoofTop, top + 0.88);
+      } else if (look.style === 'battlement') {
+        // Castle flat parapet merlons along exposed exterior roof edges.
+        const isOpen = (nx: number, nz: number) => !frame[`roof:${p.level}:${nx}:${nz}`];
+        const merlonC = shade(look.c, -0.06);
+        if (isOpen(p.x, p.z - 1)) {
+          push(rLayer, box(px, top + 0.14, pz - UNIT / 2 + 0.14, UNIT, 0.36, 0.26, merlonC));
+          push(rLayer, box(px - 0.38, top + 0.5, pz - UNIT / 2 + 0.14, 0.56, 0.54, 0.28, look.c));
+          push(rLayer, box(px + 0.38, top + 0.5, pz - UNIT / 2 + 0.14, 0.56, 0.54, 0.28, look.c));
+        }
+        if (isOpen(p.x, p.z + 1)) {
+          push(rLayer, box(px, top + 0.14, pz + UNIT / 2 - 0.14, UNIT, 0.36, 0.26, merlonC));
+          push(rLayer, box(px - 0.38, top + 0.5, pz + UNIT / 2 - 0.14, 0.56, 0.54, 0.28, look.c));
+          push(rLayer, box(px + 0.38, top + 0.5, pz + UNIT / 2 - 0.14, 0.56, 0.54, 0.28, look.c));
+        }
+        if (isOpen(p.x - 1, p.z)) {
+          push(rLayer, box(px - UNIT / 2 + 0.14, top + 0.14, pz, 0.26, 0.36, UNIT, merlonC));
+          push(rLayer, box(px - UNIT / 2 + 0.14, top + 0.5, pz, 0.28, 0.54, 0.58, look.c));
+        }
+        if (isOpen(p.x + 1, p.z)) {
+          push(rLayer, box(px + UNIT / 2 - 0.14, top + 0.14, pz, 0.26, 0.36, UNIT, merlonC));
+          push(rLayer, box(px + UNIT / 2 - 0.14, top + 0.5, pz, 0.28, 0.54, 0.58, look.c));
+        }
+        maxRoofTop = Math.max(maxRoofTop, top + 1.05);
+      } else {
+        maxRoofTop = Math.max(maxRoofTop, top + 0.14);
+      }
       continue;
     }
     const slope = Math.min(0.65, look.style === 'thatch' ? 0.62 : look.style === 'panel' ? 0.18 : look.style === 'sheet' ? 0.34 : 0.48);

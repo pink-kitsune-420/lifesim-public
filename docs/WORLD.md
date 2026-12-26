@@ -221,6 +221,13 @@ Anywhere on open land out of town can be built on, wherever there is room. Three
    bed, bath, desk and any owned furniture you place — styled for your world (modern, medieval, ruined or sci-fi) with live interactive stations right
    inside the open world. Under **Settings → Display → Building interiors**, choose **High** (see-through windows and walk straight in), **Medium**
    (load the interior dynamically when a door opens), or **Low** (classic separate room when entering, fastest).
+9. **Trade skills, inspections & all building classes.** Building work trains **Carpentry**, **Masonry & steel**, **Electrical**, and **Plumbing**
+   alongside general **Building**. Dedicated trade tools (**pipe wrench**, **soldering torch**, **voltage tester**, **brick trowel**, **spirit level**)
+   and step-by-step fitting techniques guide wiring, plumbing (lead, copper, PEX or flanged mains), chimneys and gutters. Testing live wiring without a
+   voltage tester risks a shock; novice plumbing pressure tests can weep until fixed (`Fix a trade fault`); run **Run code inspection** when finished.
+   The drawing board also supports **Mansions**, **Castles / Keeps** (crenellated stone battlements & watchtowers), **Factories** (steel trusses &
+   sawtooth skylights), **Skyscrapers** (up to 10 floors on deep caisson piles with glass curtain walls & a 22 m **tower crane**), **Power Stations**
+   (adds `+20 MW` to the district grid), **Waterworks** (`+4 h` tower reserve & refill), and **Sewage Works** (clears active district sewer backups).
 
 Or **hire builders**. They bring their own material, come six days a week from eight to five, not in storms, and are paid by the evening. When the money runs out,
 so do they. Nobody can be hired in Wrenfield.

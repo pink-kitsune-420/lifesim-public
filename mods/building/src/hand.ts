@@ -24,6 +24,21 @@ import { activeMachinesOn } from './machines';
 import type { BuildMethod, BuildMotion, BuildStep } from './methods';
 import { kitOf, partBook, partsFor, reachOf, type PartNeed } from './parts';
 import type { Side } from './plan';
+import { classCaps } from './classes';
+import type { ExtraSlot } from './plan';
+import {
+  checkElectricalHazard,
+  checkPlumbingPressure,
+  effectiveTradeSkill,
+  fittingMethodFor,
+  TRADE_LABELS,
+  TRADE_SKILL_ID,
+  tradeForItem,
+  type FittingMethod,
+  type FittingStep,
+  type TradeFaults,
+  type TradeKind,
+} from './trades';
 import { wontStand } from './structure';
 import { BUILDING, settleHouse } from './work';
 
@@ -87,12 +102,13 @@ export function newEmptyHouse(game: Game, who: Id, spot: { x: number; z: number;
 }
 
 /** Why `piece` cannot be placed onto `h` (checking both `cantPlace` rules and structural stability), or null if valid. */
-export function canPlaceAt(game: Game, h: Pick<House, 'frame' | 'draft'>, piece: Placed): string | null {
+export function canPlaceAt(game: Game, h: Pick<House, 'frame' | 'draft' | 'buildingClass'>, piece: Placed): string | null {
   const book = partBook(game);
   const all = wholeFrame(h);
-  const why = cantPlace(all, piece, reachOf(book));
+  const limits = classCaps(h.buildingClass);
+  const why = cantPlace(all, piece, reachOf(book), limits);
   if (why) return why;
-  return wontStand({ ...all, [frameId(piece)]: piece }, book);
+  return wontStand({ ...all, [frameId(piece)]: piece }, book, limits);
 }
 
 const hasTag = (game: Game, who: Id, tags: readonly string[]): boolean =>
@@ -284,7 +300,9 @@ export function workPieceStep(
     Object.assign(use, taken.use);
   }
 
-  const skill = game.stat(who, BUILDING);
+  const trade = tradeForItem({ kind: 'piece', piece: info.piece });
+  const baseSkill = game.stat(who, BUILDING);
+  const skill = effectiveTradeSkill(game, who, trade, baseSkill);
   const speed = 0.6 + Math.min(100, skill) / 160;
   const power = info.method.by === 'bot' ? null : workingTool(game, who, 'tool:power');
   const pace = info.method.by === 'bot' ? 1 : speed * (power ? 1.3 : 1);
@@ -294,14 +312,16 @@ export function workPieceStep(
   game.advance(minutes);
   if (info.method.by !== 'bot') {
     const drain = info.method.by === 'machine' ? 0.55 : 1;
+    const tradeXp = (Math.max(0.4, 2.8 - game.stat(who, TRADE_SKILL_ID[trade]) / 40) * minutes) / 60;
     game.addStats(who, {
       'need.energy': (-7 * drain * minutes) / 60,
       'need.hygiene': (-7 * drain * minutes) / 60,
       'need.fun': (3 * minutes) / 60,
-      [BUILDING]: (Math.max(0.25, 2.2 - skill / 40) * minutes) / 60,
+      [BUILDING]: (Math.max(0.25, 2.2 - baseSkill / 40) * minutes) / 60,
+      [TRADE_SKILL_ID[trade]]: tradeXp,
     });
   } else {
-    game.addStats(who, { [BUILDING]: (0.5 * minutes) / 60 });
+    game.addStats(who, { [BUILDING]: (0.5 * minutes) / 60, [TRADE_SKILL_ID[trade]]: (0.5 * minutes) / 60 });
   }
 
   const finished = info.stepIndex >= info.totalSteps - 1;
@@ -528,6 +548,222 @@ export function handPlaceCandidates(game: Game, h: House, limit = 8): { key: str
     piece: c.piece,
     reason: canPlaceAt(game, h, c.piece),
   }));
+}
+
+export interface FittingStepInfo {
+  slot: ExtraSlot;
+  part: Id;
+  trade: TradeKind;
+  method: FittingMethod;
+  step: FittingStep;
+  nextStep: FittingStep | null;
+  stepIndex: number;
+  totalSteps: number;
+  progress: number;
+  hoursLeft: number;
+  stepHours: number;
+  toolMissing: string | null;
+  materialShort: PartNeed[];
+  fromBag: Record<Id, number>;
+  blocked: string | null;
+}
+
+const fittingToolIssue = (game: Game, who: Id, step: FittingStep): string | null => {
+  if (!step.tool || step.optionalTool) return null;
+  if (step.tool === 'tool:drill') {
+    return workingTool(game, who, 'tool:drill') || hasTag(game, who, ['tool:fixing', 'tool:hammer']) ? null : 'You need a cordless drill or toolbox.';
+  }
+  if (step.tool === 'tool:saw') {
+    return hasTag(game, who, ['tool:saw', 'tool:cutting']) || workingTool(game, who, 'tool:power') ? null : 'You need a saw or toolbox.';
+  }
+  if (step.tool === 'tool:fixing' || step.tool === 'tool:hammer') {
+    return hasTag(game, who, ['tool:hammer', 'tool:fixing']) ? null : 'You need a hammer or toolbox.';
+  }
+  return hasTag(game, who, [step.tool]) ? null : 'You need the right trade tool for that step.';
+};
+
+/** Describe the current realistic trade step for an unfinished house fitting (`gutter`, `chimney`, `wiring`, `plumbing`). */
+export function fittingStepInfoFor(game: Game, h: House, slot: ExtraSlot, who: Id = h.own): FittingStepInfo | null {
+  const fit = h.fittings?.[slot];
+  if (!fit || fit.done) return null;
+  const itemId = `fit:${slot}`;
+  const method = fittingMethodFor(game, slot, fit.part);
+  const steps = method.steps;
+  const takes = Math.max(0.05, itemHours(game, { id: itemId, kind: 'fitting', slot, part: fit.part }));
+  const doneHours = h.working === itemId ? Math.max(0, h.into) : 0;
+  const totalShare = steps.reduce((s, x) => s + x.share, 0) || 1;
+  let cum = 0;
+  let stepIndex = steps.length - 1;
+  let stepEnd = takes;
+  for (let i = 0; i < steps.length; i++) {
+    cum += steps[i]!.share;
+    const end = (takes * cum) / totalShare;
+    if (doneHours < end - 0.001 || i === steps.length - 1) {
+      stepIndex = i;
+      stepEnd = end;
+      break;
+    }
+  }
+  const step = steps[stepIndex]!;
+  const toolMissing = fittingToolIssue(game, who, step);
+  let materialShort: PartNeed[] = [];
+  const fromBag: Record<Id, number> = {};
+  if (doneHours <= 0.001) {
+    const needs = itemNeeds(game, { id: itemId, kind: 'fitting', slot, part: fit.part });
+    const fromStock = takeFrom(game, h.stock, needs);
+    if (fromStock.short.length) {
+      const bagTake = takeFrom(game, game.char(who).inventory, fromStock.short);
+      Object.assign(fromBag, bagTake.use);
+      materialShort = bagTake.short;
+    }
+  }
+  let blocked: string | null = null;
+  if (isStormy(game.world) && slot === 'gutter') blocked = 'Not in this weather.';
+  else if (!worksOn(game, who, h)) blocked = 'This isn’t your building to work on.';
+  else if (game.stat(who, 'need.energy') < 6) blocked = 'You are too tired to work.';
+  else if (toolMissing) blocked = toolMissing;
+  else if (materialShort.length) blocked = `Needs ${needText(materialShort)}.`;
+
+  return {
+    slot,
+    part: fit.part,
+    trade: tradeForItem({ kind: 'fitting', slot }),
+    method,
+    step,
+    nextStep: steps[stepIndex + 1] ?? null,
+    stepIndex,
+    totalSteps: steps.length,
+    progress: Math.min(1, doneHours / takes),
+    hoursLeft: Math.max(0, takes - doneHours),
+    stepHours: Math.max(0.01, stepEnd - doneHours),
+    toolMissing,
+    materialShort,
+    fromBag,
+    blocked,
+  };
+}
+
+/** Perform one realistic trade step on a house-wide fitting (`gutter`, `chimney`, `wiring`, `plumbing`). */
+export function workFittingStep(
+  game: Game,
+  who: Id,
+  houseId: string,
+  slot: ExtraSlot,
+): { ok: true; finished: boolean; shocked: boolean; leak: boolean; step: FittingStep; message: string } | { ok: false; reason: string } {
+  const h = housesOf(game.world)[houseId];
+  if (!h) return { ok: false, reason: 'That building isn’t here.' };
+  const info = fittingStepInfoFor(game, h, slot, who);
+  if (!info) return { ok: false, reason: 'That fitting is already finished or not planned.' };
+  if (info.blocked) return { ok: false, reason: info.blocked };
+
+  const itemId = `fit:${slot}`;
+  const starting = h.working !== itemId || h.into <= 0.001;
+  const use: Record<Id, number> = {};
+  if (starting) {
+    const needs = itemNeeds(game, { id: itemId, kind: 'fitting', slot, part: info.part });
+    const stock = { ...h.stock };
+    const moved: Record<Id, number> = {};
+    for (const [id, n] of Object.entries(info.fromBag)) {
+      if (n <= 0) continue;
+      game.give(who, id, -n);
+      stock[id] = (stock[id] ?? 0) + n;
+      moved[id] = n;
+    }
+    if (Object.keys(moved).length) patchHouse(game, houseId, { stock });
+    const taken = takeFrom(game, stock, needs);
+    if (taken.short.length) return { ok: false, reason: `Needs ${needText(taken.short)}.` };
+    Object.assign(use, taken.use);
+  }
+
+  const baseSkill = game.stat(who, BUILDING);
+  const effSkill = effectiveTradeSkill(game, who, info.trade, baseSkill);
+  const speed = 0.6 + Math.min(100, effSkill) / 160;
+  const minutes = Math.max(4, Math.round((info.stepHours / speed) * 60));
+  game.advance(minutes);
+  game.addStats(who, {
+    'need.energy': (-6 * minutes) / 60,
+    'need.hygiene': (-6 * minutes) / 60,
+    'need.fun': (2 * minutes) / 60,
+    [BUILDING]: (Math.max(0.25, 1.8 - baseSkill / 45) * minutes) / 60,
+    [TRADE_SKILL_ID[info.trade]]: (Math.max(0.5, 3.0 - game.stat(who, TRADE_SKILL_ID[info.trade]) / 40) * minutes) / 60,
+  });
+
+  const finished = info.stepIndex >= info.totalSteps - 1;
+  const doneHours = h.working === itemId ? Math.max(0, h.into) : 0;
+  const nextInto = finished ? 0 : Math.round((doneHours + info.stepHours) * 1000) / 1000;
+  const salt = `${houseId}|${slot}|${info.stepIndex}|${game.world.time}`;
+  const shocked = info.step.hazard === 'shock' ? checkElectricalHazard(game, who, h.place ?? houseId, salt, effSkill).shocked : false;
+  const leakRes = info.step.hazard === 'leak' && finished ? checkPlumbingPressure(game, salt, effSkill) : { leak: false };
+
+  game.emit('building.house', {
+    id: houseId,
+    done: finished ? [itemId] : [],
+    into: nextInto,
+    ...(finished ? {} : { working: itemId }),
+    use,
+  });
+  if (leakRes.leak && leakRes.reason) {
+    const nextFaults: TradeFaults = { ...(housesOf(game.world)[houseId]?.tradeFaults ?? {}), plumbing: leakRes.reason };
+    patchHouse(game, houseId, { tradeFaults: nextFaults });
+  }
+  if (finished) settleHouse(game, houseId);
+
+  const label = TRADE_LABELS[info.trade];
+  const message = finished
+    ? leakRes.leak
+      ? `${label} finished, though the pressure test found a leak: ${leakRes.reason}`
+      : `${label} complete: ${info.method.label} passed its test.`
+    : `${info.method.label}: ${info.step.says} done (${info.stepIndex + 1}/${info.totalSteps}).`;
+  game.narrate(message, leakRes.leak ? 'warn' : finished ? 'good' : 'info');
+  return { ok: true, finished, shocked, leak: leakRes.leak, step: info.step, message };
+}
+
+/** Repair an electrical or plumbing trade fault discovered during testing or inspection. */
+export function repairTradeFault(game: Game, who: Id, houseId: string, kind: 'electrical' | 'plumbing'): { ok: boolean; message: string } {
+  const h = housesOf(game.world)[houseId];
+  if (!h?.tradeFaults?.[kind]) return { ok: false, message: 'No active fault of that kind.' };
+  if (!worksOn(game, who, h)) return { ok: false, message: 'This isn’t your building to repair.' };
+  const trade: TradeKind = kind === 'electrical' ? 'electrical' : 'plumbing';
+  game.advance(25);
+  game.addStats(who, {
+    'need.energy': -5,
+    [TRADE_SKILL_ID[trade]]: 2.5,
+    [BUILDING]: 1,
+  });
+  const rest: TradeFaults = { ...h.tradeFaults };
+  delete rest[kind];
+  if (Object.keys(rest).length) patchHouse(game, houseId, { tradeFaults: rest });
+  else patchHouse(game, houseId, {}, ['tradeFaults']);
+  const message =
+    kind === 'plumbing' ? 'You re-make the weeping joint and hold pressure cleanly.' : 'You tighten the loose terminal and clear the fault.';
+  game.narrate(message, 'good');
+  return { ok: true, message };
+}
+
+/** Final building & trade code inspection checking completion, load strain, egress, and trade faults. */
+export function inspectBuilding(game: Game, who: Id, houseId: string): { ok: boolean; issues: string[] } {
+  const h = housesOf(game.world)[houseId];
+  if (!h) return { ok: false, issues: ['That building isn’t here.'] };
+  const issues: string[] = [];
+  const book = partBook(game);
+  const limits = classCaps(h.buildingClass);
+  if (Object.keys(h.draft).length > 0) issues.push('Structural work is not yet finished.');
+  const unfinishedFits = Object.entries(h.fittings ?? {})
+    .filter(([, f]) => f && !f.done)
+    .map(([s]) => s);
+  if (unfinishedFits.length) issues.push(`Unfinished fittings: ${unfinishedFits.join(', ')}.`);
+  const fault = wontStand(h.frame, book, limits);
+  if (fault) issues.push(fault);
+  if (h.tradeFaults?.electrical) issues.push(`Electrical fault: ${h.tradeFaults.electrical}`);
+  if (h.tradeFaults?.plumbing) issues.push(`Plumbing fault: ${h.tradeFaults.plumbing}`);
+  if (!issues.length) {
+    patchHouse(game, houseId, { inspected: true });
+    game.addStats(who, { 'need.fun': 4, [BUILDING]: 2 });
+    game.narrate(`${h.name} passes structural and trade inspection.`, 'good');
+    return { ok: true, issues: [] };
+  }
+  game.narrate(`Inspection failed for ${h.name}: ${issues.join(' ')}`, 'warn');
+  return { ok: false, issues };
 }
 
 export { STOREYS };

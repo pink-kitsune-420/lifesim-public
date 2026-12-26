@@ -6,7 +6,7 @@ import { cargoDef, cargoOf } from './cargo';
 import { frameBounds, UNIT, type Frame } from './frame';
 import { kitOf, type PartNeed } from './parts';
 
-export type MachineKind = 'hand-crane' | 'steam-shovel' | 'steam-crane' | 'digger' | 'crane' | 'concrete-lorry' | 'builder-bot';
+export type MachineKind = 'hand-crane' | 'steam-shovel' | 'steam-crane' | 'digger' | 'crane' | 'tower-crane' | 'concrete-lorry' | 'builder-bot';
 export type MachineRole = 'digger' | 'crane' | 'mixer' | 'bot';
 
 export interface MachineDef {
@@ -99,6 +99,18 @@ export const MACHINES: readonly MachineDef[] = [
     h: 8.2,
   },
   {
+    id: 'tower-crane',
+    label: 'Tower crane',
+    about: 'A tall lattice tower crane with slewing jib and counter-weights for skyscrapers, factories and major works.',
+    role: 'crane',
+    from: 'electric',
+    until: 'connected',
+    hirePrice: 460,
+    w: 3.0,
+    d: 3.0,
+    h: 22,
+  },
+  {
     id: 'concrete-lorry',
     label: 'Concrete lorry',
     about: 'A rotating drum mixer lorry that pours footings straight down the chute.',
@@ -166,16 +178,21 @@ export function activeMachinesOn(game: Game, h: { at: { x: number; z: number }; 
 }
 
 /** Machines a hired crew brings automatically for this world's age and the current stage of the house. */
-export function crewMachineKindsForWorld(world: World, h: { frame: Frame; draft: Frame }): Id[] {
+export function crewMachineKindsForWorld(world: World, h: { frame: Frame; draft: Frame; buildingClass?: string }): Id[] {
   const ord = currentOrder(world);
+  const all = Object.values({ ...h.draft, ...h.frame });
   const hasDraftFooting = Object.values(h.draft).some((p) => p.kind === 'footing');
   const hasDraftAbove = Object.values(h.draft).some((p) => p.kind !== 'footing');
+  const maxLevel = all.reduce((m, p) => Math.max(m, p.level), 0);
+  const needsTowerCrane = maxLevel >= 3 || h.buildingClass === 'skyscraper' || h.buildingClass === 'factory' || h.buildingClass === 'power-plant';
   if (ord >= ageOrder('automated', 70)) return ['builder-bot'];
   if (ord >= ageOrder('digital', 50)) {
-    if (hasDraftFooting) return hasDraftAbove ? ['digger', 'concrete-lorry', 'crane'] : ['digger', 'concrete-lorry'];
-    return ['crane'];
+    const hoist = needsTowerCrane ? 'tower-crane' : 'crane';
+    if (hasDraftFooting) return hasDraftAbove ? ['digger', 'concrete-lorry', hoist] : ['digger', 'concrete-lorry'];
+    return [hoist];
   }
   if (ord >= ageOrder('steam', 30)) {
+    if (needsTowerCrane && ord >= ageOrder('electric', 40)) return hasDraftFooting ? ['steam-shovel', 'tower-crane'] : ['tower-crane'];
     if (hasDraftFooting) return hasDraftAbove ? ['steam-shovel', 'steam-crane'] : ['steam-shovel'];
     return ['steam-crane'];
   }

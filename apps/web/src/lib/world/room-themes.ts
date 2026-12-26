@@ -477,7 +477,7 @@ const KIT_LOOKS: Record<WorldKitId, { rooms: Partial<Record<RoomTemplateKind, Lo
 
 /** The colours and surfaces of a kind of room, as the world it is in would build it. */
 export function roomTheme(kind: RoomTemplateKind, kit?: WorldKitId | null): RoomThemePalette {
-  const usual = ROOM_THEME_PRESETS[kind];
+  const usual = ROOM_THEME_PRESETS[kind] ?? ROOM_THEME_PRESETS.living;
   if (!kit || usual.isOutdoor || usual.bare) return usual;
   const key = `${kit}:${kind}`;
   let made = kitRooms.get(key);
