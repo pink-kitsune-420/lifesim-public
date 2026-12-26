@@ -145,4 +145,75 @@ export function onEditionChange(fn: () => void): () => void {
   return () => EDITION_LISTENERS.delete(fn);
 }
 
+export interface EditionControlContext {
+  game: unknown;
+  mutate: (fn: (game: unknown) => void) => void;
+}
+
+export interface EditionControlField {
+  key: string;
+  label: string;
+  hint?: string;
+  kind: 'toggle' | 'select' | 'text' | 'action';
+  options?: readonly { value: string; label: string }[];
+  getValue?: (ctx: EditionControlContext) => unknown;
+  setValue?: (ctx: EditionControlContext, value: unknown) => string | void;
+  onAction?: (ctx: EditionControlContext) => string | void;
+}
+
+export interface EditionControlPreset {
+  id: string;
+  label: string;
+  hint?: string;
+  apply: (ctx: EditionControlContext) => string | void;
+}
+
+export interface EditionControlSection {
+  id: string;
+  addonId: string;
+  title: string;
+  subtitle?: string;
+  order?: number;
+  adultOnly?: boolean;
+  badge?: (ctx: EditionControlContext) => string | null;
+  presets?: readonly EditionControlPreset[];
+  fields: (ctx: EditionControlContext) => readonly EditionControlField[];
+}
+
+const EDITION_CONTROL_SECTIONS = new Map<string, EditionControlSection>();
+const EDITION_CONTROL_LISTENERS = new Set<() => void>();
+
+function emitControlsChange() {
+  for (const fn of EDITION_CONTROL_LISTENERS) {
+    try {
+      fn();
+    } catch {
+      // Never break edition control subscribers.
+    }
+  }
+}
+
+export function registerEditionControlSection(section: EditionControlSection): void {
+  if (!section?.id || !section.addonId) return;
+  EDITION_CONTROL_SECTIONS.set(section.id, section);
+  emitControlsChange();
+}
+
+export function unregisterEditionControlSection(id: string): boolean {
+  const removed = EDITION_CONTROL_SECTIONS.delete(id);
+  if (removed) emitControlsChange();
+  return removed;
+}
+
+export function editionControlSectionsOf(actorAge?: number): EditionControlSection[] {
+  return [...EDITION_CONTROL_SECTIONS.values()]
+    .filter((s) => isEditionAddonEnabled(s.addonId) && (!s.adultOnly || isAdultHooksAllowed(actorAge)))
+    .sort((a, b) => (a.order ?? 100) - (b.order ?? 100) || a.id.localeCompare(b.id));
+}
+
+export function onEditionControlsChange(fn: () => void): () => void {
+  EDITION_CONTROL_LISTENERS.add(fn);
+  return () => EDITION_CONTROL_LISTENERS.delete(fn);
+}
+
 setAdultHooksGate((age) => isAdultHooksAllowed(age));

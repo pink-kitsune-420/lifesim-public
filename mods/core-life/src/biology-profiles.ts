@@ -2,7 +2,8 @@
 // Governs metabolic substrate, thermoregulation, muscle hypertrophy vs synthetic servo calibration,
 // slime gel mass reform, and ectothermic warmth stamina curves cleanly via deterministic game events.
 
-import type { Game, Id, Json, ModApi } from '@lifesim/engine';
+import { ADULT_AGE, type Game, type Id, type Json, type ModApi } from '@lifesim/engine';
+import { adultHooksGateAllowed } from './mind-body-identity';
 import { speciesCapabilitiesFor } from './species-registry';
 
 export type BiologyPresetId =
@@ -344,6 +345,32 @@ export interface DivergentResourceMetric {
   pct: number;
 }
 
+export interface DivergentNeedHook {
+  id: string;
+  adultOnly?: boolean;
+  metricsFor: (game: Game, who: Id, profile: BiologyProfile, state: DivergentBiologyState) => DivergentResourceMetric[];
+}
+
+const DIVERGENT_NEED_HOOKS = new Map<string, DivergentNeedHook>();
+
+/** Register a composable divergent physiology metric hook (e.g. from species/content packs). */
+export function registerDivergentNeedHook(hook: DivergentNeedHook): void {
+  if (!hook?.id || typeof hook.metricsFor !== 'function') return;
+  DIVERGENT_NEED_HOOKS.set(hook.id, hook);
+}
+
+export function unregisterDivergentNeedHook(id: string): boolean {
+  return DIVERGENT_NEED_HOOKS.delete(id);
+}
+
+export function divergentNeedHooksOf(actorAge?: number): DivergentNeedHook[] {
+  return [...DIVERGENT_NEED_HOOKS.values()].filter((hook) => {
+    if (!hook.adultOnly) return true;
+    if (actorAge !== undefined && actorAge < ADULT_AGE) return false;
+    return adultHooksGateAllowed(actorAge ?? ADULT_AGE);
+  });
+}
+
 export function divergentNeedSummaryOf(
   game: Game,
   who: Id,
@@ -396,6 +423,15 @@ export function divergentNeedSummaryOf(
       valueText: `${Math.round(state.thermalWarmthPct)}%`,
       pct: state.thermalWarmthPct,
     });
+  }
+  const actorAge = game.world.characters[who]?.age;
+  for (const hook of divergentNeedHooksOf(actorAge)) {
+    try {
+      const extra = hook.metricsFor(game, who, profile, state);
+      if (Array.isArray(extra) && extra.length) metrics.push(...extra);
+    } catch {
+      // Isolate optional divergent need hook errors.
+    }
   }
   return { profile, state, organicHypertrophyEnabled, metrics };
 }

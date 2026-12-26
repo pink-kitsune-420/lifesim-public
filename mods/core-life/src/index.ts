@@ -2080,3 +2080,4 @@ export { worldRulesOf } from './world-rules';
 export * from './grounds';
 export * from './landmarks';
 export * from './town-life';
+export * from './bio-extensions';

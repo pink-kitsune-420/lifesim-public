@@ -273,13 +273,298 @@ export function ingestPortion(game: Game, who: Id, portion: Partial<Portion>) {
   }
   if (s.ingested !== current.ingested) save(game, who, s);
 }
-export function useBathroom(game: Game, who: Id) {
+export interface WasteDischargeEvent {
+  who: Id;
+  placeId: Id;
+  district?: Id;
+  urineGrams: number;
+  solidGrams: number;
+  totalGrams: number;
+  source: 'player' | 'npc' | 'household';
+}
+export type WasteDischargeSink = (game: Game, ev: WasteDischargeEvent) => void;
+const WASTE_SINKS = new Map<string, WasteDischargeSink>();
+
+/** Register a downstream sink (such as municipal/district sanitation) invoked when waste is discharged. */
+export function registerWasteDischargeSink(id: string, sink: WasteDischargeSink): void {
+  if (!id || typeof sink !== 'function') return;
+  WASTE_SINKS.set(id, sink);
+}
+
+export function unregisterWasteDischargeSink(id: string): boolean {
+  return WASTE_SINKS.delete(id);
+}
+
+export function useBathroom(game: Game, who: Id): { ok: boolean; urineGrams: number; solidGrams: number; totalGrams: number } {
   const current = digestionOf(game, who);
-  if (!current?.enabled || !(current.bladder + current.bowel > 0)) return;
+  if (!current?.enabled || !(current.bladder + current.bowel > 0)) {
+    return { ok: false, urineGrams: 0, solidGrams: 0, totalGrams: 0 };
+  }
   const s = structuredClone(current) as DigestiveState;
+  const urineGrams = Math.round(s.bladder * 100) / 100;
+  const solidGrams = Math.round(s.bowel * 100) / 100;
+  const totalGrams = Math.round((s.bladder + s.bowel) * 100) / 100;
   s.discharged += s.bladder + s.bowel;
   s.bladder = s.bowel = 0;
   save(game, who, s);
+  const ch = game.world.characters[who];
+  if (ch && totalGrams > 0) {
+    const placeId = ch.location;
+    const ev: WasteDischargeEvent = {
+      who,
+      placeId,
+      district: game.world.places[placeId]?.district,
+      urineGrams,
+      solidGrams,
+      totalGrams,
+      source: ch.isPlayer ? 'player' : 'npc',
+    };
+    for (const sink of WASTE_SINKS.values()) {
+      try {
+        sink(game, ev);
+      } catch {
+        // Isolate downstream waste sink errors from character transit saves.
+      }
+    }
+  }
+  return { ok: true, urineGrams, solidGrams, totalGrams };
+}
+
+export function bathroomUrgencyOf(game: Game, who: Id): { bladderPct: number; bowelPct: number; urgency: 'none' | 'mild' | 'urgent' | 'critical' } {
+  const s = digestionOf(game, who);
+  if (!s?.enabled) return { bladderPct: 0, bowelPct: 0, urgency: 'none' };
+  const bladderPct = Math.min(100, Math.round((s.bladder / 450) * 1000) / 10);
+  const bowelPct = Math.min(100, Math.round(((s.bowel + portionMass(s.colon)) / 400) * 1000) / 10);
+  const peak = Math.max(bladderPct, bowelPct);
+  const urgency = peak >= 92 ? 'critical' : peak >= 75 ? 'urgent' : peak >= 50 ? 'mild' : 'none';
+  return { bladderPct, bowelPct, urgency };
+}
+
+/** Apply gentle or realistic comfort pressure when bladder/bowel urgency is high. */
+export function stepDigestionNeeds(game: Game, who: Id, mode: 'off' | 'gentle' | 'realistic' = 'gentle'): void {
+  if (mode === 'off') return;
+  const { urgency } = bathroomUrgencyOf(game, who);
+  if (urgency !== 'urgent' && urgency !== 'critical') return;
+  if (!game.content.stats.has('need.fun')) return;
+  const base = mode === 'realistic' ? -3.5 : -1.5;
+  const delta = urgency === 'critical' ? base - 1.5 : base;
+  game.addStats(who, { 'need.fun': delta });
+}
+
+export type ColonInfusionSolution = 'warm-water' | 'saline' | 'herbal' | 'mineral-oil' | 'arcane-tonic' | 'synth-flush';
+
+export interface ColonPrepState {
+  activeSolution: ColonInfusionSolution | null;
+  retainedMl: number;
+  retentionUntil: number;
+  lastCleansedAt: number;
+  cleanliness01: number;
+  cleanUntil: number;
+}
+
+const prepKey = 'colonPrepV1';
+const EMPTY_PREP: ColonPrepState = {
+  activeSolution: null,
+  retainedMl: 0,
+  retentionUntil: -1,
+  lastCleansedAt: -1,
+  cleanliness01: 0,
+  cleanUntil: -1,
+};
+
+const SOLUTION_MOBILIZE: Record<ColonInfusionSolution, number> = {
+  'warm-water': 0.55,
+  saline: 0.72,
+  herbal: 0.62,
+  'mineral-oil': 0.78,
+  'arcane-tonic': 0.85,
+  'synth-flush': 0.88,
+};
+
+function readPrep(game: Game, who: Id): ColonPrepState {
+  const raw = game.world.characters[who]?.flags[prepKey] as unknown as Partial<ColonPrepState> | undefined;
+  if (!raw || typeof raw !== 'object') return EMPTY_PREP;
+  return {
+    activeSolution: raw.activeSolution && raw.activeSolution in SOLUTION_MOBILIZE ? raw.activeSolution : null,
+    retainedMl: Number.isFinite(raw.retainedMl) ? Math.max(0, Number(raw.retainedMl)) : 0,
+    retentionUntil: Number.isFinite(raw.retentionUntil) ? Number(raw.retentionUntil) : -1,
+    lastCleansedAt: Number.isFinite(raw.lastCleansedAt) ? Number(raw.lastCleansedAt) : -1,
+    cleanliness01: Number.isFinite(raw.cleanliness01) ? Math.max(0, Math.min(1, Number(raw.cleanliness01))) : 0,
+    cleanUntil: Number.isFinite(raw.cleanUntil) ? Number(raw.cleanUntil) : -1,
+  };
+}
+
+/** Read current colon cleansing/prep status without mutating state or `game.rng`. */
+export function colonCleanlinessOf(
+  game: Game,
+  who: Id,
+): {
+  cleanliness01: number;
+  retainedMl: number;
+  retentionMinutesLeft: number;
+  activeSolution: ColonInfusionSolution | null;
+  cleanHoursLeft: number;
+} {
+  const prep = readPrep(game, who);
+  const now = game.world.time;
+  const retentionMinutesLeft = prep.retainedMl > 0 && prep.retentionUntil > now ? Math.ceil(prep.retentionUntil - now) : 0;
+  let cleanliness01 = 0;
+  let cleanHoursLeft = 0;
+  if (prep.cleanUntil > now && prep.cleanliness01 > 0) {
+    cleanHoursLeft = Math.round(((prep.cleanUntil - now) / 60) * 10) / 10;
+    const totalWindow = Math.max(60, prep.cleanUntil - Math.max(0, prep.lastCleansedAt));
+    const timeFactor = Math.max(0.15, Math.min(1, (prep.cleanUntil - now) / totalWindow));
+    cleanliness01 = prep.cleanliness01 * timeFactor;
+    const d = digestionOf(game, who);
+    if (d?.enabled) {
+      const load = d.bowel + portionMass(d.colon);
+      if (load > 120) cleanliness01 *= Math.max(0.15, 1 - (load - 120) / 360);
+    }
+    cleanliness01 = Math.max(0, Math.min(1, Math.round(cleanliness01 * 100) / 100));
+  }
+  return {
+    cleanliness01,
+    retainedMl: Math.round(prep.retainedMl),
+    retentionMinutesLeft,
+    activeSolution: prep.activeSolution,
+    cleanHoursLeft,
+  };
+}
+
+/**
+ * Infuse a measured cleansing fluid into the lower tract (mass-conserving; requires digestion enabled).
+ * Softens and mobilizes colon contents into the bowel ready for `flushBowel`.
+ */
+export function infuseColonFluid(
+  game: Game,
+  who: Id,
+  opts: { volumeMl: number; retentionMinutes?: number; solution?: ColonInfusionSolution },
+): { ok: boolean; infusedGrams: number; colonFill01: number; bowelGrams: number; retentionUntil: number } {
+  const current = digestionOf(game, who);
+  if (!current?.enabled) {
+    return { ok: false, infusedGrams: 0, colonFill01: 0, bowelGrams: 0, retentionUntil: -1 };
+  }
+  const volumeMl = Math.max(50, Math.min(2000, Math.round(Number(opts.volumeMl) || 0)));
+  const solution: ColonInfusionSolution = opts.solution && opts.solution in SOLUTION_MOBILIZE ? opts.solution : 'warm-water';
+  const defaultRetention = Math.round(4 + (volumeMl / 2000) * 10);
+  const retentionMinutes = Math.max(2, Math.min(30, Math.round(Number(opts.retentionMinutes ?? defaultRetention))));
+  const s = structuredClone(current) as DigestiveState;
+
+  // Mass conservation: infused fluid enters both colon.water and ingested.
+  s.colon.water += volumeMl;
+  s.ingested += volumeMl;
+
+  const mobilizeFrac = Math.min(0.96, SOLUTION_MOBILIZE[solution] * Math.min(1, 0.45 + volumeMl / 1400));
+  const movedSolids = s.colon.solids * mobilizeFrac;
+  const movedFiber = s.colon.fiber * mobilizeFrac;
+  s.colon.solids -= movedSolids;
+  s.colon.fiber -= movedFiber;
+  s.bowel += movedSolids + movedFiber;
+  save(game, who, s);
+
+  const prev = readPrep(game, who);
+  const retainedMl = Math.min(2200, prev.retainedMl + volumeMl);
+  const retentionUntil = game.world.time + retentionMinutes;
+  const nextPrep: ColonPrepState = {
+    ...prev,
+    activeSolution: solution,
+    retainedMl,
+    retentionUntil,
+  };
+  game.setFlag(who, prepKey, nextPrep as unknown as Json);
+
+  return {
+    ok: true,
+    infusedGrams: volumeMl,
+    colonFill01: Math.min(1, portionMass(s.colon) / 900),
+    bowelGrams: Math.round(s.bowel * 100) / 100,
+    retentionUntil,
+  };
+}
+
+/**
+ * Flush retained cleansing fluid and mobilized bowel contents into discharged mass and district waste sinks.
+ * Preserves exact mass conservation and computes resulting cleanliness window.
+ */
+export function flushBowel(
+  game: Game,
+  who: Id,
+): { ok: boolean; urineGrams: number; solidGrams: number; fluidGrams: number; totalGrams: number; cleanliness01: number } {
+  const current = digestionOf(game, who);
+  if (!current?.enabled) {
+    return { ok: false, urineGrams: 0, solidGrams: 0, fluidGrams: 0, totalGrams: 0, cleanliness01: 0 };
+  }
+  const prep = readPrep(game, who);
+  const retentionFactor = prep.retainedMl > 0 ? (game.world.time >= prep.retentionUntil ? 1.0 : 0.78) : 0.5;
+  const s = structuredClone(current) as DigestiveState;
+
+  let solidGrams = s.bowel;
+  s.bowel = 0;
+
+  const fluidGrams = Math.min(s.colon.water, Math.max(prep.retainedMl, s.colon.water * 0.85));
+  s.colon.water -= fluidGrams;
+
+  if (prep.retainedMl >= 200) {
+    const clearFrac = 0.65 * retentionFactor;
+    const cs = s.colon.solids * clearFrac;
+    const cf = s.colon.fiber * clearFrac;
+    s.colon.solids -= cs;
+    s.colon.fiber -= cf;
+    solidGrams += cs + cf;
+  }
+
+  const totalGrams = solidGrams + fluidGrams;
+  if (totalGrams <= 0) {
+    return { ok: false, urineGrams: 0, solidGrams: 0, fluidGrams: 0, totalGrams: 0, cleanliness01: colonCleanlinessOf(game, who).cleanliness01 };
+  }
+
+  s.discharged += totalGrams;
+  save(game, who, s);
+
+  const cleanliness01 =
+    prep.retainedMl >= 200
+      ? Math.min(1, Math.round((0.72 + Math.min(0.28, (prep.retainedMl / 1200) * 0.28) * retentionFactor) * 100) / 100)
+      : Math.min(0.65, prep.cleanliness01);
+  const cleanHours = prep.retainedMl >= 800 ? 12 : prep.retainedMl >= 350 ? 8 : prep.retainedMl >= 200 ? 5 : 0;
+  const nextPrep: ColonPrepState = {
+    activeSolution: null,
+    retainedMl: 0,
+    retentionUntil: -1,
+    lastCleansedAt: game.world.time,
+    cleanliness01,
+    cleanUntil: cleanHours > 0 ? game.world.time + cleanHours * 60 : -1,
+  };
+  game.setFlag(who, prepKey, nextPrep as unknown as Json);
+
+  const ch = game.world.characters[who];
+  if (ch) {
+    const placeId = ch.location;
+    const ev: WasteDischargeEvent = {
+      who,
+      placeId,
+      district: game.world.places[placeId]?.district,
+      urineGrams: 0,
+      solidGrams: Math.round(solidGrams * 100) / 100,
+      totalGrams: Math.round(totalGrams * 100) / 100,
+      source: ch.isPlayer ? 'player' : 'npc',
+    };
+    for (const sink of WASTE_SINKS.values()) {
+      try {
+        sink(game, ev);
+      } catch {
+        // Isolate downstream waste sink errors from character transit saves.
+      }
+    }
+  }
+
+  return {
+    ok: true,
+    urineGrams: 0,
+    solidGrams: Math.round(solidGrams * 100) / 100,
+    fluidGrams: Math.round(fluidGrams * 100) / 100,
+    totalGrams: Math.round(totalGrams * 100) / 100,
+    cleanliness01,
+  };
 }
 export function chargeOrgans(game: Game, who: Id) {
   if (!digestionOf(game, who)?.enabled) return;

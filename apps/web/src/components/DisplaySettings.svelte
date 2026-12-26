@@ -14,6 +14,7 @@
   import { applyDisplay, loadDisplay, saveDisplay, type Display } from '../lib/display';
   import MinigameCustomizer from './MinigameCustomizer.svelte';
   import ArtStylePicker from './ArtStylePicker.svelte';
+  import EditionControlDrawer from './EditionControlDrawer.svelte';
 
   // T-1802: text size, contrast and motion, for every game in this browser; a change shows at once.
   let d = $state<Display>(loadDisplay());
@@ -309,6 +310,7 @@
       {/if}
     </div>
   {/each}
+  <EditionControlDrawer />
 </section>
 
 <style>

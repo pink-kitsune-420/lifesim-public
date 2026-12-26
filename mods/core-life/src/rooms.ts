@@ -3,6 +3,7 @@
 // on contextual actions, and full Pack v2 extensibility — without inflating travel maps or breaking schedules.
 
 import { type Game, type World, type Id, type ModApi, type Place, type RoomDef, type RoomSpotDef, type RoomSpotPosture, owns } from '@lifesim/engine';
+import { externalFurnitureById } from './bio-extensions';
 import { residentDoing } from './living';
 
 /** Resolve the natural default room inside `place` for a furniture/appliance slot. */
@@ -36,15 +37,16 @@ export function roomFurniture<T extends { id: string; slot: string; name: string
   const validRooms = new Set(rooms.map((r) => r.id));
   const roomMap = ((game.world.flags.furnitureRooms as Record<string, Record<string, string>> | undefined) ?? {})[placeId] ?? {};
   const reg = game.content.customRegistry<T>('furniture');
-  if (!reg) return [];
+  const playerAge = game.world.characters[game.world.playerId]?.age;
 
   const out: { id: string; name: string; label: string; slot: string; roomId: string; def: T }[] = [];
   for (const id of ((game.world.flags.furniture as Record<string, string[]> | undefined) ?? {})[placeId] ?? []) {
-    const def = reg.get(id);
+    const ext = externalFurnitureById(id, playerAge);
+    const def = reg?.get(id) ?? (ext?.def as unknown as T | undefined);
     if (!def) continue;
     const assigned = roomMap[id];
     const roomId = assigned && validRooms.has(assigned) ? assigned : defaultRoomForFurniture(place, def);
-    const label = game.content.items.get(id)?.label ?? def.name;
+    const label = game.content.items.get(id)?.label ?? ext?.label ?? def.name;
     out.push({ id, label, name: def.name, slot: def.slot, roomId, def });
   }
   return out;

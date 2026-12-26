@@ -5,7 +5,11 @@
 import { money, SLOTS, type Game, type Id, type ItemSize, type ModApi, type ModDefinition, owns } from '@lifesim/engine';
 import {
   defaultRoomForFurniture,
+  externalFurnitureById,
+  externalFurnitureOf,
+  registerExternalFurniture,
   roomFurniture,
+  unregisterExternalFurniture,
   containerContents,
   containerItemCount,
   homeContainerId,
@@ -14,6 +18,8 @@ import {
   vehicleCargoSummary,
   type ImpressionDef,
 } from '@lifesim/mod-core-life';
+
+export { externalFurnitureById, externalFurnitureOf, registerExternalFurniture, unregisterExternalFurniture };
 
 export interface FurnitureDef {
   /** Also the item id. */
@@ -52,10 +58,20 @@ const DORM_SLEEP = 0.75;
 const defs = (game: Game) => game.content.customRegistry<FurnitureDef>('furniture')!;
 export const furnitureAt = (game: Game, place: Id): string[] =>
   ((game.world.flags.furniture as Record<string, string[]> | undefined) ?? {})[place] ?? [];
-const pieces = (game: Game, place: Id) =>
-  furnitureAt(game, place)
-    .map((id) => defs(game).get(id))
+const pieces = (game: Game, place: Id) => {
+  const playerAge = game.world.characters[game.world.playerId]?.age;
+  return furnitureAt(game, place)
+    .map((id) => defs(game)?.get(id) ?? (externalFurnitureById(id, playerAge)?.def as FurnitureDef | undefined))
     .filter((d): d is FurnitureDef => !!d);
+};
+
+function canFurnishPlace(game: Game, who: Id, placeId: Id): boolean {
+  const place = game.world.places[placeId];
+  if (!place || place.tags.includes('dorm')) return false;
+  if (owns(place, who)) return true;
+  const bizMap = (game.world.flags.businesses as { businesses?: Record<string, { placeId?: Id; ownerId?: Id }> } | undefined)?.businesses ?? {};
+  return Object.values(bizMap).some((b) => b.placeId === placeId && (!b.ownerId || b.ownerId === who));
+}
 export const decorOf = (game: Game, place: Id) => pieces(game, place).reduce((s, d) => s + (d.decor ?? 0), 0);
 export const homeMealBonus = (game: Game, place: Id) => Math.max(1, ...pieces(game, place).map((d) => d.mealBonus ?? 1));
 export const homeSkillBonus = (game: Game, place: Id, skillId: string) => pieces(game, place).reduce((m, d) => m * (d.skillBonus?.[skillId] ?? 1), 1);
@@ -108,11 +124,11 @@ export function moveFurnitureToRoom(game: Game, placeId: Id, itemId: string, roo
 /** Place an owned furniture piece (from bag, home stash, or parked vehicle) straight into `roomId` (event-sourced). */
 export function placeFurnitureInRoom(game: Game, who: Id, placeId: Id, itemId: string, roomId?: string): { ok: boolean; message: string } {
   const place = game.world.places[placeId];
-  if (!place || !owns(place, who) || place.tags.includes('dorm')) {
+  if (!place || !canFurnishPlace(game, who, placeId)) {
     return { ok: false, message: "You can't place furniture here." };
   }
   const reg = game.content.customRegistry<FurnitureDef>('furniture');
-  const d = reg?.get(itemId);
+  const d = reg?.get(itemId) ?? (externalFurnitureById(itemId, game.world.characters[who]?.age)?.def as FurnitureDef | undefined);
   if (!d) return { ok: false, message: 'Not a placeable furniture item.' };
   const here = pieces(game, placeId);
   if (d.slot !== 'decor' && here.some((p) => p.slot === d.slot && p.id === d.id)) {
@@ -146,6 +162,37 @@ export function placeFurnitureInRoom(game: Game, who: Id, placeId: Id, itemId: s
     ok: true,
     message: existing ? `Replaced ${existing.name} with ${d.name} in ${rName} (old one moved to Home Stash).` : `Placed ${d.name} in ${rName}.`,
   };
+}
+
+/** Purchase and place a registered external furniture item directly into a home or owned business room (event-sourced). */
+export function acquireAndPlaceExternalFurniture(
+  game: Game,
+  who: Id,
+  placeId: Id,
+  itemId: string,
+  roomId?: string,
+): { ok: boolean; message: string } {
+  const place = game.world.places[placeId];
+  if (!place || !canFurnishPlace(game, who, placeId)) {
+    return { ok: false, message: "You can't furnish this place." };
+  }
+  const spec = externalFurnitureById(itemId, game.world.characters[who]?.age);
+  if (!spec) return { ok: false, message: 'Furniture item is not available.' };
+  if (furnitureAt(game, placeId).includes(itemId)) {
+    return { ok: false, message: `${spec.label} is already placed here.` };
+  }
+  const cash = game.content.stats.has('money') ? game.stat(who, 'money') : spec.price;
+  if (cash < spec.price) {
+    return { ok: false, message: `Need ${money(spec.price)} to buy ${spec.label}.` };
+  }
+  if (spec.price > 0) {
+    pay(game, who, -spec.price, { with: place.name, category: 'home', note: `Bought ${spec.label}` });
+  }
+  const targetRoom = roomId && roomsOfPlace(place).some((r) => r.id === roomId) ? roomId : defaultRoomForFurniture(place, spec.def);
+  game.emit('home.furnish', { place: placeId, item: itemId });
+  game.emit('home.placeInRoom', { place: placeId, item: itemId, room: targetRoom });
+  const rName = roomsOfPlace(place).find((r) => r.id === targetRoom)?.name ?? targetRoom;
+  return { ok: true, message: `Purchased and placed ${spec.label} in ${rName}.` };
 }
 
 /** Pack up a placed furniture piece back into Home Stash (event-sourced). */

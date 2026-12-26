@@ -13,6 +13,8 @@
     applyElectrolysisSession,
     applyLaserHairReduction,
     bodyHairOf,
+    externalFurnitureById,
+    furnitureInPlace,
     hairVisualStage,
     hairZoneLabel,
     isAdultHooksAllowed,
@@ -588,14 +590,20 @@
 
   function roomFor(place: Place, zone: InteriorZone, mats: WorldMaterials): BuiltArchitecturalRoom {
     const game = session.game!;
+    const age = game.player.age ?? ADULT_AGE;
+    const placedPropIds = furnitureInPlace(game, place.id)
+      .filter((row) => row.roomId === zone.room.id)
+      .map((row) => externalFurnitureById(row.id, age)?.roomPropId)
+      .filter((id): id is string => !!id);
+    const mergedPropIds = placedPropIds.length ? [...new Set([...enabledRoomPropIds, ...placedPropIds])] : enabledRoomPropIds;
     const made = buildArchitecturalRoom({
       game,
       place,
       zone,
       cameraMode,
-      actorAge: game.player.age ?? ADULT_AGE,
+      actorAge: age,
       allowAdultProps: adultAllowed && activeWear === 'uncensored',
-      enabledPropIds: enabledRoomPropIds,
+      enabledPropIds: mergedPropIds,
       minute: minuteOfDay(game.world.time),
       mats,
     });

@@ -1,11 +1,13 @@
 <script lang="ts">
   import {
+    bathroomUrgencyOf,
     digestiveDefaults,
     DIGESTIVE_MODULES,
     configureDigestion,
     chargeOrgans,
     digestionOf,
     portionMass,
+    sanitationAtDistrict,
     useBathroom,
     type DigestiveSettings,
     type DigestiveModule,
@@ -21,6 +23,17 @@
     session.version;
     const g = session.game!;
     return digestiveDefaults(g, g.player.id);
+  });
+  const urgency = $derived.by(() => {
+    session.version;
+    const g = session.game!;
+    return bathroomUrgencyOf(g, g.player.id);
+  });
+  const districtSanitation = $derived.by(() => {
+    session.version;
+    const g = session.game!;
+    const dist = g.world.places[g.player.location]?.district;
+    return sanitationAtDistrict(g.world, dist);
   });
   function choose(patch: DigestiveSettings) {
     session.mutate((g) => configureDigestion(g, g.player.id, patch));
@@ -106,6 +119,12 @@
         <small>
           Estimated serving mass · {grams(state.absorbed)} absorbed · {grams(state.recovered)} reclaimed · {grams(state.discharged)} discharged
         </small>
+        {#if urgency.urgency !== 'none'}
+          <small>Restroom urgency: {urgency.urgency} (bladder {Math.round(urgency.bladderPct)}%, bowel {Math.round(urgency.bowelPct)}%)</small>
+        {/if}
+        {#if districtSanitation}
+          <small>Routes to: {districtSanitation.label} ({Math.round(districtSanitation.fill)}% full)</small>
+        {/if}
         <button type="button" disabled={state.bladder + state.bowel < 0.01} onclick={() => session.mutate((g) => useBathroom(g, g.player.id))}>
           Use bathroom
         </button>

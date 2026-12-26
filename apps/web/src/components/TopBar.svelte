@@ -1,9 +1,21 @@
 <script lang="ts">
+  import { onDestroy } from 'svelte';
   import { observer } from '../lib/observer.svelte';
   import { visibleNeeds } from '../lib/needs';
   import { workspace } from '../lib/workspace.svelte';
   import { fmtClock, money, WEEKDAYS, dayOf, weekdayOf, minuteOfDay } from '@lifesim/engine';
-  import { carrySummary, pocketDeviceReport, outdoorTemp, SEASON_LABEL, seasonOf, weatherOver } from '@lifesim/bundled';
+  import {
+    activeEditionAddon,
+    carrySummary,
+    editionControlSectionsOf,
+    onEditionChange,
+    onEditionControlsChange,
+    outdoorTemp,
+    pocketDeviceReport,
+    SEASON_LABEL,
+    seasonOf,
+    weatherOver,
+  } from '@lifesim/bundled';
   import { resolvePins } from '../lib/pins';
   import { LOOK_ICONS, pauseNotes } from '../lib/pause';
   import { session } from '../lib/session.svelte';
@@ -11,14 +23,33 @@
   import { WORLD_VIEW_MODES, isMultiplayerSupportedMode, isTurnFriendlyWorldMode, ui } from '../lib/ui.svelte';
   import { worldMultiplayer } from '../lib/world/multiplayer-client';
   import { DAY_LENGTH_PRESETS, TIME_RATE_PRESETS, formatDayLengthLabel } from '../lib/world/world-clock';
+  import EditionControlDrawer from './EditionControlDrawer.svelte';
   import type { ActionView } from '../lib/shortcuts';
 
   let { view }: { view: ActionView } = $props();
 
   let mpTick = $state(0);
+  let edTick = $state(0);
+  let editionDrawerOpen = $state(false);
   let clockOpen = $state(false);
   let viewMenuOpen = $state(false);
   let headerEl: HTMLElement | undefined = $state();
+  const offEd = onEditionChange(() => edTick++);
+  const offEdCtrl = onEditionControlsChange(() => edTick++);
+  onDestroy(() => {
+    offEd();
+    offEdCtrl();
+  });
+  const editionControlSections = $derived.by(() => {
+    edTick;
+    session.version;
+    return editionControlSectionsOf(session.game?.player.age);
+  });
+  const activeAddon = $derived.by(() => {
+    edTick;
+    session.version;
+    return activeEditionAddon(session.game?.player.age);
+  });
 
   $effect(() => {
     return worldMultiplayer.onChange(() => {
@@ -422,6 +453,31 @@
         {#if v.unseen}<span class="badge" aria-hidden="true">{v.unseen}</span>{/if}
       </button>
     {/if}
+    {#if editionControlSections.length > 0}
+      <button
+        type="button"
+        class="pause"
+        data-edition-controls-btn
+        aria-label="Add-on World & Extension Controls"
+        title="Add-on World & Extension Controls"
+        onclick={() => (editionDrawerOpen = true)}
+      >
+        <svg
+          width="17"
+          height="17"
+          viewBox="0 0 24 24"
+          fill="none"
+          stroke="currentColor"
+          stroke-width="2"
+          stroke-linecap="round"
+          stroke-linejoin="round"
+          aria-hidden="true"
+        >
+          <path d="M12 3l2.6 5.3L20 9.1l-4 3.9.9 5.5L12 15.9 7.1 18.5 8 13 4 9.1l5.4-.8L12 3z" />
+        </svg>
+        <span class="pause-label">Add-on</span>
+      </button>
+    {/if}
     <button
       type="button"
       class="pause"
@@ -447,6 +503,26 @@
     </button>
   </div>
 </header>
+
+{#if editionDrawerOpen && editionControlSections.length > 0}
+  <div
+    class="ed-modal-backdrop"
+    role="presentation"
+    onclick={(e) => {
+      if (e.target === e.currentTarget) editionDrawerOpen = false;
+    }}
+  >
+    <div class="ed-modal" role="dialog" aria-modal="true" aria-label={activeAddon?.label ?? 'Add-on Controls'}>
+      <div class="ed-modal-head">
+        <strong>{activeAddon?.label ?? 'Add-on'} Controls</strong>
+        <button type="button" class="ed-modal-close" aria-label="Close add-on controls" onclick={() => (editionDrawerOpen = false)}>Close</button>
+      </div>
+      <div class="ed-modal-body">
+        <EditionControlDrawer />
+      </div>
+    </div>
+  </div>
+{/if}
 
 <style>
   .top {
@@ -945,5 +1021,45 @@
       max-height: calc(100dvh - 3.4rem);
       overflow-y: auto;
     }
+  }
+  .ed-modal-backdrop {
+    position: fixed;
+    inset: 0;
+    z-index: 1200;
+    background: rgba(8, 10, 14, 0.62);
+    display: grid;
+    place-items: center;
+    padding: 1rem;
+  }
+  .ed-modal {
+    width: min(44rem, 100%);
+    max-height: min(85dvh, 48rem);
+    display: flex;
+    flex-direction: column;
+    background: var(--bg, #151922);
+    color: var(--ink, #f4efe8);
+    border: 1px solid var(--line);
+    border-radius: 12px;
+    box-shadow: 0 18px 48px rgba(0, 0, 0, 0.45);
+    overflow: hidden;
+  }
+  .ed-modal-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 0.75rem 1rem;
+    border-bottom: 1px solid var(--line);
+  }
+  .ed-modal-close {
+    border: 1px solid var(--line);
+    border-radius: 8px;
+    background: transparent;
+    color: inherit;
+    padding: 0.28rem 0.65rem;
+    cursor: pointer;
+  }
+  .ed-modal-body {
+    padding: 0.35rem 1rem 1rem;
+    overflow-y: auto;
   }
 </style>

@@ -848,7 +848,7 @@
             {#if data.loanOffer}<span class="tag">Loan offer: {money(data.loanOffer.principal)} @ {Math.round(data.loanOffer.rate * 100)}%</span>{/if}
           </div>
           <div class="list-grid">
-            {#each data.businessListings.slice(0, 8) as lst (lst.id)}
+            {#each data.businessListings as lst (lst.id)}
               <div class="card">
                 <div class="card-head">
                   <strong>{lst.name}</strong>

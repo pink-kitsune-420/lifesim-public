@@ -8,6 +8,7 @@ import {
   carriedTo,
   contractAcuteAilment,
   diceFor,
+  digestionOf,
   dryAt,
   foulAt,
   fromJugs,
@@ -21,8 +22,11 @@ import {
   outdoorTemp,
   isStormy,
   registerActionCategory,
+  registerWasteDischargeSink,
   say,
+  stepDigestionNeeds,
   tapsOf,
+  useBathroom,
   useWater,
   worldPositionOf,
   type PipeTrouble,
@@ -49,10 +53,12 @@ import {
   emptyCesspit,
   ensureSanitationWorld,
   operateTreatmentStage,
+  receiveWasteAtDistrict,
   registerSanitationEvents,
   SANITATION_ITEMS,
   SANITATION_MODE,
   sanitationAtDistrict,
+  sanitationModeOf,
   sanitationSitesOf,
   stepSanitation,
   TREATMENT_STAGES,
@@ -207,6 +213,9 @@ export const water: ModDefinition = {
     registerActionCategory(api, { id: 'Water', group: 'purpose', order: 29, description: 'Fetching it, saving it, and doing without' });
     registerWaterState(api);
     registerSanitationEvents(api);
+    registerWasteDischargeSink('water.sanitation-sink', (game, ev) => {
+      receiveWasteAtDistrict(game, ev.district, ev);
+    });
     registerSewers(api);
     api.on('player.set', (_ev, game) => {
       layPipes(game);
@@ -221,6 +230,9 @@ export const water: ModDefinition = {
       run(game) {
         ensureSanitationWorld(game);
         stepSanitation(game);
+        if (game.world.characters[game.world.playerId]) {
+          stepDigestionNeeds(game, game.world.playerId, sanitationModeOf(game));
+        }
       },
     });
     api.system({
@@ -332,6 +344,30 @@ export const water: ModDefinition = {
       perform(ctx) {
         keepWater(ctx.game, ctx.place.id, 80);
         ctx.game.narrate('The bath, the big pan, two jugs and a vase. Let it come.', 'info');
+      },
+    });
+    api.action({
+      id: 'water.use-bathroom',
+      label: 'Use restroom / privy',
+      category: 'Water',
+      minutes: 4,
+      visible(ctx) {
+        const d = digestionOf(ctx.game, ctx.actor.id);
+        if (!d?.enabled || d.bladder + d.bowel < 1) return false;
+        const okTag = ctx.place.tags.some((t) =>
+          ['home', 'cafe', 'pub', 'shop', 'clinic', 'hospital', 'office', 'civic', 'park', 'spa', 'hotel', 'inn'].includes(t),
+        );
+        return okTag || !!sanitationAtDistrict(ctx.game.world, ctx.place.district);
+      },
+      perform(ctx) {
+        const res = useBathroom(ctx.game, ctx.actor.id);
+        if (!res.ok) return;
+        if (ctx.game.content.stats.has('need.fun')) ctx.game.addStats(ctx.actor.id, { 'need.fun': 3 });
+        const site = sanitationAtDistrict(ctx.game.world, ctx.place.district);
+        ctx.game.narrate(
+          `You freshen up and use the facilities (${Math.round(res.totalGrams)} g routed to ${site?.label ?? 'local drains'}).`,
+          'good',
+        );
       },
     });
     api.action({

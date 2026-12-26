@@ -2,10 +2,10 @@
 // Fines, Hearings, Smuggling Tension, and Lawful Peacekeeping Bounties.
 // 100% deterministic & replay-safe (FNV-1a — NEVER mutates `game.rng`).
 import { dayOf, money, type Game, type Id, type Json, type LoreEntry, type World } from '@lifesim/engine';
-import { MONEY, pay } from '@lifesim/mod-core-life';
+import { civicLawExtensionsOf, MONEY, pay } from '@lifesim/mod-core-life';
 import { fillPurse, groupsWith, standingOf } from '@lifesim/mod-factions';
 import { addFact, AXES } from '@lifesim/mod-social';
-import { areaOf, areasAt, areasOf, governmentOf, lawIn, lawsOf, livingIn } from './areas';
+import { areaOf, areasAt, areasOf, governmentOf, lawIn, lawsOf, livingIn, type LawDef } from './areas';
 import { diplomacyOf, inferCivicEraStyle, syncCivicStreets, type CivicEraStyle } from './diplomacy';
 
 export const CIVIC_JUSTICE_STATE = 'civicJustice';
@@ -181,10 +181,26 @@ export function canTableCouncilMotion(game: Game, areaId?: Id): boolean {
   return day % 7 === 3;
 }
 
-/** Table a live motion on tax, curfew, relief, works, sanitation, or trade tariffs. */
+function councilLawsFor(game: Game, actorAge?: number): LawDef[] {
+  const base = [...lawsOf(game)];
+  const ids = new Set(base.map((l) => l.id));
+  for (const ext of civicLawExtensionsOf(actorAge)) {
+    if (ids.has(ext.id)) continue;
+    base.push({
+      id: ext.id,
+      label: ext.label,
+      about: ext.about,
+      usual: ext.usual,
+      choices: ext.choices.map((c) => ({ id: c.id, label: c.label, liked: 0, says: c.says })),
+    });
+  }
+  return base;
+}
+
+/** Table a live motion on tax, curfew, relief, works, sanitation, trade tariffs, or registered council law extensions. */
 export function tableCouncilMotion(game: Game, areaId: Id, lawId: Id, choiceId: Id, proposerId: Id): JusticeOpResult & { motion?: CouncilMotion } {
   const area = areaOf(game, areaId);
-  const law = lawsOf(game).find((l) => l.id === lawId);
+  const law = councilLawsFor(game, game.world.characters[proposerId]?.age).find((l) => l.id === lawId);
   const choice = law?.choices.find((c) => c.id === choiceId);
   if (!area || !law || !choice) return { ok: false, reason: 'Area, law, or choice not found.' };
   if (lawIn(game, area, law).id === choiceId) return { ok: false, reason: `${law.label} is already set to ${choice.label}.` };
@@ -257,7 +273,7 @@ export function resolveCouncilMotion(game: Game, motionId: Id): JusticeOpResult 
   if (!motion || motion.status !== 'open') return { ok: false, reason: 'Motion is already resolved or missing.' };
 
   const area = areaOf(game, motion.areaId);
-  const law = lawsOf(game).find((l) => l.id === motion.lawId);
+  const law = councilLawsFor(game, game.world.characters[motion.proposerId]?.age).find((l) => l.id === motion.lawId);
   const choice = law?.choices.find((c) => c.id === motion.choiceId);
   if (!area || !law || !choice) return { ok: false, reason: 'Invalid motion definition.' };
 

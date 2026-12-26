@@ -22,6 +22,9 @@ export interface SanitationSiteState {
   lastEmptied: number;
   overflowing?: boolean;
   keeperId?: Id;
+  biologicalInputKg?: number;
+  bioReclaimCredit?: number;
+  lastDischargeAt?: number;
 }
 
 export interface SanitationWorldState {
@@ -242,6 +245,38 @@ export function stepSanitation(game: Game): void {
   }
 }
 
+export function receiveWasteAtDistrict(
+  game: Game,
+  district: Id | undefined,
+  input: { urineGrams: number; solidGrams: number; source?: string },
+): { ok: boolean; siteId?: Id; fillDelta: number; newFill?: number } {
+  const mode = sanitationModeOf(game);
+  if (mode === 'off' || !district) return { ok: false, fillDelta: 0 };
+  if (!sanitationAtDistrict(game.world, district)) ensureSanitationWorld(game);
+  const cur = sanitationOf(game.world);
+  const site = cur.sites[`san:${district}`];
+  if (!site) return { ok: false, fillDelta: 0 };
+  const totalGrams = Math.max(0, (Number(input.urineGrams) || 0) + (Number(input.solidGrams) || 0));
+  if (totalGrams <= 0) return { ok: false, fillDelta: 0 };
+  const kg = totalGrams / 1000;
+  const scale = mode === 'realistic' ? 2.4 : 1.15;
+  const fillDelta = Math.max(0.05, Math.min(8, Math.round(kg * scale * 100) / 100));
+  const fill = clampPct(site.fill + fillDelta);
+  const odor = fill >= 70 ? Math.min(100, Math.round((fill - 55) * 2)) : site.odor;
+  const overflowing = fill >= 95;
+  const nextSite: SanitationSiteState = {
+    ...site,
+    fill,
+    odor,
+    overflowing,
+    biologicalInputKg: Math.round(((site.biologicalInputKg ?? 0) + kg) * 1000) / 1000,
+    bioReclaimCredit: Math.round(((site.bioReclaimCredit ?? 0) + kg * 0.5) * 1000) / 1000,
+    lastDischargeAt: game.world.time,
+  };
+  game.emit('water.sanitation', { state: { sites: { ...cur.sites, [site.id]: nextSite }, lastTick: game.world.time } });
+  return { ok: true, siteId: site.id, fillDelta, newFill: fill };
+}
+
 export function emptyCesspit(game: Game, who: Id, siteId: Id): { ok: boolean; reason?: string; usedLime: boolean; wage: number } {
   const cur = sanitationOf(game.world);
   const site = cur.sites[siteId];
@@ -318,8 +353,11 @@ export function operateTreatmentStage(game: Game, who: Id, siteId: Id): { ok: bo
   pay(game, who, wage, { with: site.label, category: 'work', note: TREATMENT_STAGES[prevStage]! });
   game.addStats(who, { 'need.energy': -8, 'need.hygiene': -6 });
 
+  let bioReclaimCredit = site.bioReclaimCredit ?? 0;
   if (completedCycle) {
-    game.give(who, 'compost-fertilizer', 2);
+    const bonusCompost = bioReclaimCredit >= 1 ? Math.floor(bioReclaimCredit) : 0;
+    bioReclaimCredit = Math.max(0, Math.round((bioReclaimCredit - bonusCompost) * 1000) / 1000);
+    game.give(who, 'compost-fertilizer', 2 + (bonusCompost > 0 ? 1 : 0));
     game.give(who, 'reclaimed-water', 1);
     if (site.era === 'industrial' || site.era === 'modern' || site.era === 'scifi') {
       game.give(who, 'biogas-canister', 1);
@@ -338,7 +376,7 @@ export function operateTreatmentStage(game: Game, who: Id, siteId: Id): { ok: bo
 
   const nextSites = {
     ...cur.sites,
-    [siteId]: { ...site, stage: nextStage, fill, odor, overflowing, treatedBatches },
+    [siteId]: { ...site, stage: nextStage, fill, odor, overflowing, treatedBatches, bioReclaimCredit },
   };
   game.emit('water.sanitation', { state: { sites: nextSites, lastTick: game.world.time } });
 
