@@ -34,14 +34,21 @@ import { fishing } from '@lifesim/mod-fishing';
 import { foraging } from '@lifesim/mod-foraging';
 import { power } from '@lifesim/mod-power';
 export {
+  blockedSewer,
   breakPipe,
   mendPipes,
+  noFetching,
   netOf as waterNetOf,
   netsOf as waterNetsOf,
+  openSewer,
   pumpsRun,
+  sewerDistrict,
+  sewerId,
+  sewerPlace,
   towerNow,
   troublesOf,
   waterOf,
+  waterToken,
   type Trouble,
   type WaterDef,
 } from '@lifesim/mod-water';
@@ -1278,6 +1285,7 @@ export * from './piece-look';
 export * from './dental-state';
 export * from './art-style';
 export * from './power-lines';
+export * from './water-lines';
 export * from './world-map-chunks';
 export * from './airfields';
 export * from './caves';

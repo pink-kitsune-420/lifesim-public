@@ -37,7 +37,8 @@ import {
   lessonsHere,
   type Surface,
   unfitToFight,
-  wildTileOf,
+  noFetching,
+  waterToken,
   worldMapChunkDb,
   lineOf,
   ROD,
@@ -103,6 +104,7 @@ export interface Interactable {
     | 'plant'
     | 'plot'
     | 'lamp'
+    | 'well'
     | 'adrift';
   label: string;
   detail?: string;
@@ -139,10 +141,9 @@ export function stationBlocked(game: Game, st: ActivityStation): string | null {
   return place?.hours && !game.isOpen(place) ? 'Closed right now.' : null;
 }
 
-/** The cave behind a door nobody has been through yet. */
+/** The cave or sewer behind a way in that nobody has been through yet. */
 export function caveBehind(game: Game, door: Pick<OutdoorDoor, 'placeId'>): Place | null {
-  const tile = wildTileOf(door.placeId);
-  return tile && worldMapChunkDb.caveAt(game.world, tile.cx, tile.cy);
+  return worldMapChunkDb.wildPlace(game.world, door.placeId);
 }
 
 export function describeDoor(game: Game, door: OutdoorDoor, ctrl: WorldController): Interactable | null {
@@ -150,7 +151,15 @@ export function describeDoor(game: Game, door: OutdoorDoor, ctrl: WorldControlle
   if (!place) return null;
   const high = ctrl.flying || ctrl.getPlayer().y - ctrl.groundAt(ctrl.getPlayer().x, ctrl.getPlayer().z) > 1;
   const label = door.wild && game.world.places[door.placeId] ? place.name : door.label;
-  const base = { id: `door:${door.placeId}`, kind: 'door' as const, label, verb: 'Enter', x: door.x, z: door.z, target: door.placeId };
+  const base = {
+    id: `door:${door.placeId}`,
+    kind: 'door' as const,
+    label,
+    verb: place.tags.includes('sewer') ? 'Climb down' : 'Enter',
+    x: door.x,
+    z: door.z,
+    target: door.placeId,
+  };
   if (ctrl.weightless) return { ...base, label: 'The lock', detail: 'Go back inside', blocked: null };
   if (high && !door.openAir) return { ...base, detail: 'Come down first.', blocked: 'Come down first.' };
   if (door.placeId === game.player.location) return roomsOfPlace(place).length ? { ...base, detail: 'Go back inside', blocked: null } : null;
@@ -305,6 +314,40 @@ function lampAbout(game: Game, ctrl: WorldController, reach: number): Interactab
   return [
     { id: `lamp:${spotId(o.x, o.z)}`, kind: 'lamp', label: 'Street lamp', detail: 'Not lit', verb: 'Light it', x: o.x, z: o.z, blocked: null, target: 'work.light-lamp', beside },
   ]; // prettier-ignore
+}
+
+const DRAWN: Record<string, { label: string; by: string; reach: number }> = {
+  well: { label: 'Well', by: 'well', reach: 0 },
+  'hand-pump': { label: 'Hand pump', by: 'pump', reach: 0.5 },
+  'water-tanker': { label: 'Water tanker', by: 'tanker', reach: 0 },
+};
+/** Somewhere to draw water. */
+function waterAbout(game: Game, ctrl: WorldController, reach: number): Interactable[] {
+  const me = ctrl.getPlayer();
+  if (!game.content.isLoaded('water') || me.posture !== 'stand' || hasTool(me.motion) || ctrl.swimming || ctrl.aloft || ctrl.getRide()) return [];
+  const best = ctrl
+    .getOpenWorld()
+    .near(me.x, me.z, reach + 5)
+    .flatMap((c) => (c.district ? c.objects.flatMap((o) => (DRAWN[o.kind] && offBed(o, me) <= reach + DRAWN[o.kind]!.reach ? [{ o, c }] : [])) : []))
+    .sort((a, b) => offBed(a.o, me) - offBed(b.o, me))[0];
+  if (!best) return [];
+  const { o, c } = best;
+  const { label, by } = DRAWN[o.kind]!;
+  const blocked = noFetching(game, game.player.id, c.district!);
+  return [
+    {
+      id: `well:${spotId(o.x, o.z)}`,
+      kind: 'well',
+      label,
+      detail: blocked ? 'For a drink' : 'Fill your buckets and carry them home',
+      verb: blocked ? 'Drink' : 'Fetch water',
+      x: o.x,
+      z: o.z,
+      blocked: null,
+      target: blocked ? 'water.sip' : 'water.fetch',
+      beside: [waterToken(by, c.district!)],
+    },
+  ];
 }
 
 /** Wild plants to pick, nearest first, and room for a bed of your own. */
@@ -518,6 +561,10 @@ function nearby(game: Game, ctrl: WorldController, everything: boolean): Interac
   const reach = (metres: number) => (everything ? (outdoors ? 30 : Infinity) : metres);
   const out: Interactable[] = [];
 
+  const stuck = zone.plan?.props.find((p) => p.kind === 'sewer-blockage');
+  if (stuck && offBed(stuck, me) <= reach(1.3))
+    out.push({ id: 'blockage', kind: 'well', label: 'The blockage', detail: 'Half the street is behind it', verb: 'Clear it', x: stuck.x, z: stuck.z, blocked: null, target: 'water.unblock', beside: [] }); // prettier-ignore
+
   if (outdoors) {
     const ride = ctrl.getRide();
     for (const d of everything ? ctrl.getOpenWorld().doorsNear(me.x, me.z, 60) : [ctrl.getDoorInReach()]) {
@@ -654,7 +701,13 @@ function nearby(game: Game, ctrl: WorldController, everything: boolean): Interac
     }
   }
   if (outdoors) out.push(...fishingHere(game, ctrl, everything));
-  if (outdoors) out.push(...treesAbout(game, ctrl, reach(1.35)), ...plantsAbout(game, ctrl, everything), ...lampAbout(game, ctrl, reach(1.6)));
+  if (outdoors)
+    out.push(
+      ...treesAbout(game, ctrl, reach(1.35)),
+      ...plantsAbout(game, ctrl, everything),
+      ...lampAbout(game, ctrl, reach(1.6)),
+      ...waterAbout(game, ctrl, reach(1.2)),
+    );
   const beds = ctrl.getLooseThings().filter((t) => t.kind === 'bed' && offBed(t, me) <= reach(REACH.bed));
   beds.sort((a, b) => offBed(a, me) - offBed(b, me));
   // Where you choose instead of walking, a garden is one thing.
@@ -827,6 +880,7 @@ function nearby(game: Game, ctrl: WorldController, everything: boolean): Interac
     seat: 0,
     bed: 0,
     lamp: 1,
+    well: 1,
     tree: 3,
     plant: 5,
     plot: 12,

@@ -14,7 +14,9 @@ import { ROAD_KINDS, roadWidth, type RoadKindId } from './roads';
 import { districtKitOf, isPlanned, settleDistrict, WORLD_KITS, type PlannedKit, type PlotSpace, type WorldKit, type WorldKitId } from './world-kits';
 import { OPEN_SPACE } from '@lifesim/mod-spacecraft';
 import { powerOf, type StationDef } from '@lifesim/mod-power';
-import { placeStations, powerMap, stationLayout, weirLayout, type PowerMap } from './power-lines';
+import { placeSites, powerMap, sitesOf, stationLayout, weirLayout, type PowerMap, type Site } from './power-lines';
+import { sewerDistrict, sewerPlace, waterOf } from '@lifesim/mod-water';
+import { waterMap, worksLayout, type WaterMap } from './water-lines';
 import { groundsOf, savedTownPlan, WILD_PLACE, type Ground, type GroundLand, type SavedPlot, type SavedTownPlan } from '@lifesim/mod-core-life';
 
 export { WORLD_CHUNK_SIZE };
@@ -140,7 +142,7 @@ export interface WorldMapChunk {
   curated: boolean;
   /** Laid out for one place in the open, with no streets or blocks. */
   field?: true;
-  /** The power station that stands here. */
+  /** The power station, waterworks or sewage works that stands here. */
   works?: string;
 }
 
@@ -761,14 +763,14 @@ export interface TownLayout {
   readonly places: Map<string, { x: number; y: number; cx: number; cy: number }>;
   /** Places with a tile of their own outside town. */
   readonly fields: Map<string, Tile>;
-  /** Power stations, and the tile each has. */
+  /** Power stations and waterworks, and the tile each has. */
   readonly works: Map<string, Tile>;
 }
 
 /** Every tile of an endless map, worked out when first asked for. */
 export class WorldMapChunkDb {
   // Kept per life, not per seed: two lives from the same seed can have different places in them.
-  private readonly layouts = new WeakMap<World, { signature: string; plan: unknown; grids: unknown; layout: TownLayout }>();
+  private readonly layouts = new WeakMap<World, { signature: string; plan: unknown; grids: unknown; nets: unknown; layout: TownLayout }>();
 
   private worldIdOf(world: World): string {
     return `${world.scenario || 'world'}:${townSeed(world)}`;
@@ -780,8 +782,9 @@ export class WorldMapChunkDb {
     const signature = `${this.worldIdOf(world)}|${world.characters[world.playerId]?.homeId}|${Object.values(world.districts).map((d) => `${d.id}@${d.ground ?? ''}`)}|${places.map((p) => `${p.id}:${p.name}:${p.kind}:${p.district}`)}`;
     const plan = world.flags.townPlan;
     const { grids } = powerOf(world);
+    const { nets } = waterOf(world);
     const known = this.layouts.get(world);
-    if (known?.signature === signature && known.plan === plan && known.grids === grids) return known.layout;
+    if (known?.signature === signature && known.plan === plan && known.grids === grids && known.nets === nets) return known.layout;
 
     const worldId = this.worldIdOf(world);
     const biome = detectWorldBiome(world);
@@ -808,7 +811,7 @@ export class WorldMapChunkDb {
     }
     for (const p of places) if (layout.fields.has(p.id)) this.buildField(world, layout, p);
     this.buildWorks(world, layout, towns);
-    this.layouts.set(world, { signature, plan, grids, layout });
+    this.layouts.set(world, { signature, plan, grids, nets, layout });
     return layout;
   }
 
@@ -836,7 +839,7 @@ export class WorldMapChunkDb {
     }
   }
 
-  /** The power stations, on land of their own a little way out, beside a road where there is one. */
+  /** The power stations and the waterworks, on land of their own a little way out, beside a road where there is one. */
   private buildWorks(world: World, layout: TownLayout, towns: ReadonlySet<string>): void {
     const { worldId, biome, cities } = layout;
     const taken = new Set([...layout.chunks.values()].map((c) => `${c.cx}:${c.cy}`));
@@ -851,34 +854,46 @@ export class WorldMapChunkDb {
         (x, y) => towns.has(`${x}:${y}`) || !!layout.chunks.get(chunkKey(worldId, x, y))?.works,
         cities,
       );
-    const sites: { id: Id; at: { cx: number; cy: number }; s: StationDef }[] = [];
+    const sites: { at: Tile; s: Site }[] = [];
     const home = [...cities.keys()][0];
     const ground = world.districts[home ?? '']?.ground;
-    placeStations(
-      world,
+    const last = Math.max(...[...cities.values()].map((c) => c.cx));
+    placeSites(
+      sitesOf(world),
       cities,
       savedTownPlan(world).districts,
       (cx, cy, s) => {
         const under = groundOfTile(world, cx);
         if (taken.has(`${cx}:${cy}`) || under?.adrift || under?.id !== ground || wild.closed(cx, cy)) return null;
-        if (biome === 'river-city' && s.kind === 'hydro') return cy === 0 ? (cx === 0 || cx === 1 ? 1 : 0) : null;
+        if (biome === 'river-city' && s.station?.kind === 'hydro') return cy === 0 ? (cx === 0 || cx === 1 ? 1 : 0) : null;
+        // Water is taken from the river before the town, and given back after it.
+        if (biome === 'river-city' && s.water && (s.water.what === 'sewage' || s.water.net.from.kind === 'river'))
+          return cy === 0 && (s.water.what === 'sewage' ? cx > last : cx < 0) ? 0 : null;
+        if (biome === 'harbour-town' && s.water?.what === 'sewage') return cy === 0 ? 0 : null;
         if (cy === 0 && biome !== 'generic') return null;
         return outer(cx, cy).roads.length === 1 ? 0 : 3;
       },
-      (id, at, s) => {
-        layout.works.set(id, at);
-        sites.push({ id, at, s });
+      (s, at) => {
+        layout.works.set(s.id, at);
+        sites.push({ at, s });
       },
     );
     // One on the river keeps its paths, so it comes last: none of them may lead into another station.
-    const byRiver = (x: (typeof sites)[number]) => Number(biome === 'river-city' && x.at.cy === 0);
-    for (const { id, at, s } of sites.sort((a, b) => byRiver(a) - byRiver(b))) {
+    const byRiver = (x: (typeof sites)[number]) => Number(biome === 'river-city' && x.at.cy === 0 && !!x.s.station);
+    for (const { at, s } of sites.sort((a, b) => byRiver(a) - byRiver(b))) {
       const { cx, cy } = at;
       const was = outer(cx, cy);
-      const river = biome === 'river-city' && cy === 0 ? was.landmarks.find((l) => l.kind === 'water-body')?.path : undefined;
+      const { id } = s;
+      const shore = cy === 0 && biome !== 'generic' ? was.landmarks.find((l) => l.kind === 'water-body') : undefined;
+      const river = biome === 'river-city' && s.station ? shore?.path : undefined;
       const chunk: WorldMapChunk = river
         ? // The river and the country round it stay as they were, less whatever stood where the hall does.
-          { ...was, works: id, title: s.name, landmarks: [...was.landmarks.filter((l) => l.path || l.kind === 'bridge'), ...weirLayout(s, river)] }
+          {
+            ...was,
+            works: id,
+            title: s.name,
+            landmarks: [...was.landmarks.filter((l) => l.path || l.kind === 'bridge'), ...weirLayout(s.station!, river)],
+          }
         : {
             ...was,
             works: id,
@@ -887,7 +902,7 @@ export class WorldMapChunkDb {
             nature: undefined,
             field: true,
             curated: true,
-            landmarks: stationLayout(s, was.roads),
+            landmarks: s.station ? stationLayout(s.station, was.roads) : [...(shore ? [shore] : []), ...worksLayout(s, was.roads, shore?.path)],
           };
       layout.chunks.set(chunk.key, builtFrom(world, chunk));
     }
@@ -896,6 +911,11 @@ export class WorldMapChunkDb {
   /** The high lines, their pylons and the substations outside town. */
   power(world: World): PowerMap {
     return powerMap(world, this.layout(world), (cx, cy) => this.getChunk(world, cx, cy));
+  }
+
+  /** The water towers, and whatever else of the water stands at the edge of town. */
+  water(world: World): WaterMap {
+    return waterMap(world, this.layout(world), this.power(world), (cx, cy) => this.getChunk(world, cx, cy));
   }
 
   /** One airfield, once the town it lies beside is there. */
@@ -1003,10 +1023,20 @@ export class WorldMapChunkDb {
   /** Lookup world `(x, y)` center of any visible place. */
   placeWorldCoords(world: World, placeId: string): { x: number; y: number; cx: number; cy: number } | undefined {
     const plot = this.layout(world).places.get(placeId);
+    const under = plot ? null : sewerDistrict(placeId);
+    if (under) return this.districtWorldCoords(world, under);
     const tile = plot ? null : wildTileOf(placeId);
     if (!tile) return plot;
     const cave = this.getChunk(world, tile.cx, tile.cy).landmarks.find((l) => l.kind === 'cave');
     return cave && { ...tile, x: tile.cx * WORLD_CHUNK_SIZE + cave.x, y: tile.cy * WORLD_CHUNK_SIZE + cave.y };
+  }
+
+  /** What is behind a way in out of doors that nobody has used yet: a cave, or the sewers. */
+  wildPlace(world: World, placeId: Id): Place | null {
+    const under = sewerDistrict(placeId);
+    if (under) return world.places[placeId] ?? sewerPlace(world, under);
+    const tile = wildTileOf(placeId);
+    return tile && this.caveAt(world, tile.cx, tile.cy);
   }
 
   /** The cave that opens on a tile, if one does. It is the saved place once someone has been in. */

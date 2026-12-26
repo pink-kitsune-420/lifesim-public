@@ -14,7 +14,7 @@ export interface WaterDef {
   /** Where it is cleaned and pumped. `powered` is the district whose electricity turns the pumps; without one it runs downhill. */
   works: { name: string; powered?: Id };
   /** What it stands in, and for how many hours that lasts with the pumps stopped. */
-  tower: { name: string; hours: number };
+  tower: { name: string; hours: number; /** The district it stands beside; the first one when nobody says. */ at?: Id };
   /** Where the sewers go, and whose electricity lifts it there. Without one there are none. */
   sewage?: { name: string; powered?: Id };
   /** Nothing to see out of doors: it all runs inside the walls. */

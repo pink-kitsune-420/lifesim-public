@@ -276,7 +276,7 @@ export const town: ModDefinition = {
         districts: ['harbour', 'hightown', 'cliffs'],
         from: { kind: 'springs', name: 'the springs behind the Cliffs' },
         works: { name: 'the filter beds', powered: 'cliffs' },
-        tower: { name: 'the Hightown water tower', hours: 14 },
+        tower: { name: 'the Hightown water tower', hours: 14, at: 'hightown' },
         sewage: { name: 'the works at the point', powered: 'harbour' },
       });
     if (api.isLoaded('factions')) for (const f of GROUPS) api.registry<FactionDef>('factions').add(f);

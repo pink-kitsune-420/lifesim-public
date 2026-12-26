@@ -152,6 +152,8 @@ const overlap = (ax: number, az: number, aw: number, ad: number, bx: number, bz:
 const partsHeight = (parts: readonly PropPart[]) => parts.reduce((m, p) => Math.max(m, p.y + p.h), 0);
 
 /** Furnish one room. Pure and deterministic: every view asks for the same plan and gets the same room. */
+/** What stands in the way of the water in a sewer, among what a room holds. */
+export const BLOCKAGE = 'sewer-blockage';
 export function buildScenePlan(input: ScenePlanInput): ScenePlan {
   const { kit, place, room, bounds, flights = [], stations, fixtures, owned = [], banners = [] } = input;
   const portals = [
@@ -229,8 +231,9 @@ export function buildScenePlan(input: ScenePlanInput): ScenePlan {
     const x = wall === 'left' ? minX : wall === 'right' ? maxX : Math.max(minX + 0.6, Math.min(maxX - 0.6, p.x));
     const z = wall === 'back' ? minZ : wall === 'front' ? maxZ : Math.max(minZ + 0.6, Math.min(maxZ - 0.6, p.z));
     doors.push({ x, z, wall });
-    const kind: PropKind = templateKind !== 'cave' ? 'door' : p.kind === 'exit' ? 'cave-exit' : 'cave-opening';
-    add(kind, x, z, kind === 'door' ? 0.92 : 1.5, kind === 'door' ? 0.1 : 0.24, {
+    const [way, out] = ({ cave: ['cave-opening', 'cave-exit'], sewer: ['sewer-arch', 'sewer-ladder'] } as Partial<Record<string, [PropKind, PropKind]>>)[templateKind] ?? ['door', 'door']; // prettier-ignore
+    const kind: PropKind = p.kind === 'exit' ? out : way;
+    add(kind, x, z, kind === 'door' ? 0.92 : kind === 'sewer-ladder' ? 0.62 : 1.5, kind === 'door' ? 0.1 : 0.24, {
       turns: { back: 0, left: 1, front: 2, right: 3 }[wall],
       solid: false,
       wall,
@@ -353,7 +356,7 @@ export function buildScenePlan(input: ScenePlanInput): ScenePlan {
         break;
       case 'couch':
         if (theme.bare) {
-          add('flat-rock', s.x, s.z - 0.1, 1.2, 0.75, { ...o, solid: false });
+          add(templateKind === 'sewer' ? 'sewer-ledge' : 'flat-rock', s.x, s.z - 0.1, 1.2, 0.75, { ...o, solid: false });
           break;
         }
         if (below) for (const f of [0.32, 0.68]) add('lantern', minX + W * f, minZ, 0.24, 0.3, { y: 1.45, solid: false, wall: 'back' });
@@ -561,6 +564,25 @@ export function buildScenePlan(input: ScenePlanInput): ScenePlan {
     side('crates', 'left', 0.6, 1.2, 0.8);
   }
 
+  if (templateKind === 'sewer') {
+    const has = (f: string) => !!room.tags?.includes(f);
+    // The channel runs through every one of them, low down along the back, and the walkway beside it.
+    const deep = has('overflow') ? D * 0.46 : Math.min(1.5, D * 0.3);
+    const mid = minZ + 0.7 + deep / 2;
+    add('sewer-channel', 0, mid, W, deep, { solid: false });
+    if (owned.some((o) => o.slot === BLOCKAGE)) add('sewer-blockage', minX + W * 0.4, mid, Math.min(2, W * 0.4), deep * 0.9);
+    const clearOf = (x: number, by: number) => !doors.some((t) => t.wall === 'back' && Math.abs(t.x - x) < by);
+    if (has('pipes') || has('tunnel'))
+      for (const f of has('pipes') ? [0.17, 0.5, 0.83] : [0.24]) {
+        const x = minX + W * f;
+        if (clearOf(x, W / 6 + 0.8)) add('sewer-pipes', x, minZ + 0.18, W / 3.02, 0.3, { solid: false, wall: 'back' });
+      }
+    for (const f of [0.3, 0.72]) {
+      const x = minX + W * f;
+      if (clearOf(x, 1)) add('sewer-lamp', x, minZ + 0.06, 0.26, 0.16, { y: 2, solid: false, wall: 'back' });
+    }
+    if (has('overflow')) for (const [fx, fz] of [[0.14, 0.8], [0.86, 0.82]] as const) fit('barrels', minX + W * fx, minZ + D * fz, 0.8, 0.6); // prettier-ignore
+  }
   if (templateKind === 'cave') {
     // Rough stone all round, but not across a way out.
     for (const [wall, long] of [
@@ -661,7 +683,7 @@ export function buildScenePlan(input: ScenePlanInput): ScenePlan {
 
   // Other things the player bought: always shown, in the first free stretch of wall.
   for (const item of owned) {
-    if (item.def?.look && isOwnableShape(item.def.look.shape)) continue;
+    if ((item.def?.look && isOwnableShape(item.def.look.shape)) || item.slot === BLOCKAGE) continue;
     const t = `${item.slot} ${item.name}`.toLowerCase();
     const kind: PropKind = /bed|mattress/.test(t)
       ? 'bed'

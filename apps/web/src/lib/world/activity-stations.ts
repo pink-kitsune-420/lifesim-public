@@ -349,7 +349,7 @@ export function buildRoomActivityStations(place: Place, room: RoomDef, zone: Int
       tableId: `${place.id}:${room.id}:board`,
       seats: 2,
     });
-  } else if (kind === 'cave' || kind === 'chapel' || kind === 'hall') {
+  } else if (kind === 'cave' || kind === 'sewer' || kind === 'chapel' || kind === 'hall') {
     const rest = room.spots?.find((s) => s.posture === 'sit');
     add({
       id: `${room.id}:rest`,

@@ -8,6 +8,7 @@ import { WILD_PLACE, type FloorplanLayout, type FloorplanRoom, type StairSide } 
 import type { PlacedFurnitureView } from '@lifesim/mod-home';
 import { METRES_PER_UNIT } from './land';
 import type { PowerMap } from './power-lines';
+import type { WaterMap } from './water-lines';
 import { carriageWidth, roadKind, roadWidth } from './roads';
 import { detectWorldBiome, WORLD_CHUNK_SIZE, type TownMapBiome, type WorldMapChunk } from './world-map-chunks';
 
@@ -852,9 +853,35 @@ function drawWorks(lm: WorldMapChunk['landmarks'][number]): string {
       return slab(40, 29, 'rgba(120,128,126,0.55)', '#aab4b2');
     case 'weir':
       return slab(7, 24, '#8d918f', '#d5dad8');
+    case 'filter-bed':
+      return slab(42, 28, '#4f8ba3', '#c9d6da');
+    case 'settling-tank':
+      return ring(22, '#5d6856', '#c4c1b8') + ring(3, '#c4c1b8', '#c4c1b8');
+    case 'water-tank-round':
+      return ring(13, '#a9b7be', '#dfe7ea');
+    case 'digester':
+      return ring(13, '#6d8a76', '#bcd0c2');
+    case 'pump-house':
+      return slab(42, 24, '#8d5c49', '#d3b3a4');
+    case 'water-intake':
+    case 'outfall':
+      return slab(13, 11, '#8d918f', '#d5dad8');
     default:
       return '';
   }
+}
+/** Water towers and cisterns on a tile. */
+export function drawWater(chunk: Pick<WorldMapChunk, 'cx' | 'cy'>, map: WaterMap): string {
+  const S = WORLD_CHUNK_SIZE;
+  return map.things
+    .map((p) => ({ what: p.what, x: p.x / METRES_PER_UNIT - chunk.cx * S, y: p.z / METRES_PER_UNIT - chunk.cy * S }))
+    .filter((p) => p.x > -20 && p.x < S + 20 && p.y > -20 && p.y < S + 20)
+    .map(({ what, x, y }) => {
+      const drop = `<path d="M ${x.toFixed(1)} ${(y - 7).toFixed(1)} c 7 8 6 13 0 13 c -6 0 -7 -5 0 -13 Z" fill="#7fc3de"/>`;
+      if (what === 'conduit-house') return `<rect x="${(x - 6).toFixed(1)}" y="${(y - 5).toFixed(1)}" width="12" height="10" fill="#8d867a" stroke="#d8d0c2" stroke-width="1.4"/>`;
+      return `<circle cx="${x.toFixed(1)}" cy="${y.toFixed(1)}" r="13" fill="#33505e" stroke="#a8d4e6" stroke-width="1.8"/>${drop}`;
+    })
+    .join(''); // prettier-ignore
 }
 /** The high lines that cross a tile, and the substations on it. A mast by one is where the telephone gets its signal. */
 export function drawPower(chunk: Pick<WorldMapChunk, 'cx' | 'cy'>, map: PowerMap): string {
@@ -875,7 +902,7 @@ export function drawPower(chunk: Pick<WorldMapChunk, 'cx' | 'cy'>, map: PowerMap
   return `<g class="power"><path d="${wires.join(' ')}" fill="none" stroke="#c9b26a" stroke-opacity="0.75" stroke-width="1.6" stroke-dasharray="9 4"/><g fill="#c9b26a">${feet.join('')}</g>${yards.join('')}</g>`;
 }
 
-export function renderWorldChunkSvg(chunk: WorldMapChunk, opts: { structureOnly?: boolean; power?: PowerMap } = {}): string {
+export function renderWorldChunkSvg(chunk: WorldMapChunk, opts: { structureOnly?: boolean; power?: PowerMap; water?: WaterMap } = {}): string {
   const S = WORLD_CHUNK_SIZE;
   const structureOnly = !!opts.structureOnly;
   const uid = `ch_${chunk.cx}_${chunk.cy}`.replace(/-/g, 'm');
@@ -1097,5 +1124,5 @@ export function renderWorldChunkSvg(chunk: WorldMapChunk, opts: { structureOnly?
     .join('');
   const plotsSvg = chunk.plots.map((pl) => drawPlotFootprint(pl.x, pl.y, pl.w, pl.h, pl.kind)).join('');
 
-  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${S} ${S}">${defs}${bg}${cityBlocks}${landmarksSvg}${roadsSvg}${infillSvg}${plotsSvg}${opts.power ? drawPower(chunk, opts.power) : ''}</svg>`;
+  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${S} ${S}">${defs}${bg}${cityBlocks}${landmarksSvg}${roadsSvg}${infillSvg}${plotsSvg}${opts.power ? drawPower(chunk, opts.power) : ''}${opts.water ? drawWater(chunk, opts.water) : ''}</svg>`;
 }

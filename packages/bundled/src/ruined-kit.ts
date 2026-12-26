@@ -88,6 +88,7 @@ const holdfast = (): DistrictPlan => ({
     ...wallOfScrap(FOLD, 256),
     thing('water-tank', 128, 150),
     thing('water-tank', 142, 150),
+    thing('hand-pump', 238, 170),
     thing('planter', 186, 158),
     thing('planter', 206, 158),
     thing('planter', 226, 158),

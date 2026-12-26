@@ -3,6 +3,7 @@
 // asks core-life whether the taps run, so in a world without this mod they always do.
 import { SLOTS, fmtDateTime, type ActionCtx, type Game, type Id, type ModApi, type ModDefinition, type Panel } from '@lifesim/engine';
 import {
+  absorbNutrients,
   backedAt,
   carriedTo,
   contractAcuteAilment,
@@ -20,13 +21,16 @@ import {
   say,
   tapsOf,
   useWater,
+  worldPositionOf,
   type PipeTrouble,
 } from '@lifesim/mod-core-life';
 import { registerFurniture } from '@lifesim/mod-home';
 import { netOf, pumpsRun, towerNow, troublesOf, waterOf, type WaterDef } from './net';
+import { floodSewers, registerSewers } from './sewers';
 import { CARRY, DRIPPING, layPipes, registerWaterState, runWater, settleWater, TROUBLE, unreportedLeaks } from './state';
 
 export * from './net';
+export * from './sewers';
 export * from './state';
 
 const me = (ctx: ActionCtx) => ctx.actor.id;
@@ -49,6 +53,30 @@ function sourceFor(game: Game, home: Id): keyof typeof SOURCES | null {
   const cut = tapsOf(game.world).dry[game.world.places[home]!.district];
   // They send one round once it has gone on for a while.
   return cut && game.world.time - cut.since >= 120 ? 'tanker' : null;
+}
+/** Views say what somebody stands at by an id of this kind among the things in reach, and whose it is. */
+export const waterToken = (by: string, district: Id): string => `water:${by}:${encodeURIComponent(district)}`;
+/** The well, pump or tanker they stand at out in the street, or null. */
+function standsAt(game: Game, who: Id): { by: string; district: Id } | null {
+  const pos = worldPositionOf(game.world, who);
+  if (pos?.room !== null) return null;
+  const [, by, district] = pos.beside?.find((b) => b.startsWith('water:'))?.split(':') ?? [];
+  return by && district && by in SOURCES ? { by, district: decodeURIComponent(district) } : null;
+}
+/** Why somebody at a well in a district has no use for buckets, or null. */
+export function noFetching(game: Game, who: Id, district: Id): string | null {
+  const home = game.char(who).homeId;
+  if (!home || game.world.places[home]?.district !== district) return 'It is too far to carry it home from here.';
+  if (!carriedTo(game.world, home) && !dryAt(game.world, home)) return 'The taps at home are running.';
+  return keptAt(game.world, home) > KEPT_MOST - BUCKETS / 2 ? 'Everything that holds water is full.' : null;
+}
+/** Where they are fetching it from now, and which home it is for. */
+function fetching(ctx: ActionCtx): { from: (typeof SOURCES)[string]; home: Id } | null {
+  const at = standsAt(ctx.game, me(ctx));
+  const home = ctx.actor.homeId;
+  if (at) return home ? { from: SOURCES[at.by]!, home } : null;
+  const by = atHome(ctx) ? sourceFor(ctx.game, ctx.place.id) : null;
+  return by ? { from: SOURCES[by]!, home: ctx.place.id } : null;
 }
 /** Whether somebody sensible would fill the bath now. */
 const looksBad = (game: Game, net: WaterDef): boolean =>
@@ -95,11 +123,13 @@ export const water: ModDefinition = {
     });
     registerActionCategory(api, { id: 'Water', group: 'purpose', order: 29, description: 'Fetching it, saving it, and doing without' });
     registerWaterState(api);
+    registerSewers(api);
     api.on('player.set', (_ev, game) => {
       layPipes(game);
       settleWater(game);
     });
     api.system({ id: 'water.flow', every: 15, run: runWater });
+    api.system({ id: 'water.sewers', every: 15, run: floodSewers });
     api.system({
       id: 'water.notice',
       each: 'player',
@@ -159,21 +189,37 @@ export const water: ModDefinition = {
 
     api.action({
       id: 'water.fetch',
-      label: (ctx) => SOURCES[sourceFor(ctx.game, ctx.place.id) ?? 'well']!.label,
+      label: (ctx) => (fetching(ctx)?.from ?? SOURCES.well!).label,
       category: 'Water',
       primary: true,
-      visible: (ctx) => atHome(ctx) && !!sourceFor(ctx.game, ctx.place.id),
+      visible: (ctx) => !!fetching(ctx),
       available: (ctx) => {
-        if (keptAt(ctx.game.world, ctx.place.id) > KEPT_MOST - BUCKETS / 2) return 'Everything that holds water is full.';
+        const at = standsAt(ctx.game, me(ctx));
+        const no = at && noFetching(ctx.game, me(ctx), at.district);
+        if (no) return no;
+        if (keptAt(ctx.game.world, fetching(ctx)!.home) > KEPT_MOST - BUCKETS / 2) return 'Everything that holds water is full.';
         return ctx.game.stat(me(ctx), 'need.energy') < 8 ? 'You are too tired to carry it.' : true;
       },
-      note: (ctx) => `${Math.floor(keptAt(ctx.game.world, ctx.place.id))} litres in the house`,
-      minutes: (ctx) => SOURCES[sourceFor(ctx.game, ctx.place.id) ?? 'well']!.minutes,
+      note: (ctx) => `${Math.floor(keptAt(ctx.game.world, fetching(ctx)!.home))} litres in the house`,
+      minutes: (ctx) => fetching(ctx)?.from.minutes ?? 15,
       perform(ctx) {
-        const from = SOURCES[sourceFor(ctx.game, ctx.place.id) ?? 'well']!;
-        keepWater(ctx.game, ctx.place.id, keptAt(ctx.game.world, ctx.place.id) + BUCKETS);
+        const { from, home } = fetching(ctx)!;
+        keepWater(ctx.game, home, keptAt(ctx.game.world, home) + BUCKETS);
         ctx.game.addStats(me(ctx), { 'need.energy': -3, 'need.social': from.text === 'water.fetch.stream' ? 0 : 2 });
-        ctx.game.narrate(say(ctx.game, from.text, {}, { who: me(ctx), at: ctx.place.id }), 'info');
+        ctx.game.narrate(say(ctx.game, from.text, {}, { who: me(ctx), at: home }), 'info');
+      },
+    });
+    api.action({
+      id: 'water.sip',
+      label: 'Have a drink of water',
+      category: 'Water',
+      visible: (ctx) => !!standsAt(ctx.game, me(ctx)),
+      minutes: 2,
+      perform(ctx) {
+        absorbNutrients(ctx.game, me(ctx), { hydration: 24 }, { carbsGrams: 0 });
+        ctx.game.addStats(me(ctx), { 'need.energy': 2 });
+        const { by } = standsAt(ctx.game, me(ctx))!;
+        ctx.game.narrate(by === 'tanker' ? 'A paper cup of it, lukewarm, from a man with a clipboard.' : 'Cold enough to hurt your teeth. You drink out of your hands.', 'info'); // prettier-ignore
       },
     });
     api.action({

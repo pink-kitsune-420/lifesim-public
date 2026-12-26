@@ -118,6 +118,7 @@ const THINGS: Record<string, [name: string, size: number]> = {
   signpost: ['a signpost', 0.5],
   bench: ['a bench', 0.75],
   fence: ['a fence', 0.35],
+  hydrant: ['a fire hydrant', 1.6],
 };
 /** Hours until somebody comes and clears a road. */
 const ROAD_HOURS = 6;

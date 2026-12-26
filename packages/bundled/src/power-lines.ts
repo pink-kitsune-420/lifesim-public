@@ -2,9 +2,11 @@
 // and the high lines between them. All of it follows from the grid and the town plan, so every view and the map agree.
 
 import type { Id, World } from '@lifesim/engine';
+import type { WaterDef } from '@lifesim/mod-water';
 import { comesInAt, gridsOf, linesOf, powerOf, type GridDef, type StationDef } from '@lifesim/mod-power';
 import { CHUNK_METRES, METRES_PER_UNIT, distanceTo, samplePath } from './land';
 import { ROAD_KINDS, roadWidth, type RoadKindId } from './roads';
+import { waterSites } from './water-lines';
 import type { ChunkLandmark, ChunkRoadSegment, TownLayout, WorldMapChunk } from './world-map-chunks';
 
 export interface PowerSpot {
@@ -37,14 +39,14 @@ const OUTSIDE = 27;
 const APART = 46;
 const NONE: PowerMap = { spans: [], pylons: [], substations: [] };
 
-interface Box {
+export interface TownBox {
   x0: number;
   z0: number;
   x1: number;
   z1: number;
 }
 /** A point on the outline of a box as a distance round it, clockwise from the north-west corner, and back. */
-const round = (b: Box) => {
+export const outlineOf = (b: TownBox) => {
   const [w, d] = [b.x1 - b.x0, b.z1 - b.z0];
   const long = 2 * (w + d);
   return {
@@ -81,8 +83,10 @@ const round = (b: Box) => {
   };
 };
 
+/** What takes up more ground than most. */
+const WIDE = new Set(['filter-bed', 'settling-tank']);
 /** Whether nothing should stand on a spot out of town: a road, water, a rock or somebody's field of runway. */
-function standsClear(chunk: WorldMapChunk, p: PowerSpot): 'clear' | 'shift' | 'under' {
+export function standsClear(chunk: WorldMapChunk, p: PowerSpot): 'clear' | 'shift' | 'under' {
   if (chunk.kind === 'water' || (chunk.curated && !chunk.works)) return 'under';
   const [x, y] = [(p.x - chunk.cx * CHUNK_METRES) / METRES_PER_UNIT, (p.z - chunk.cy * CHUNK_METRES) / METRES_PER_UNIT];
   const M = 1 / METRES_PER_UNIT;
@@ -98,7 +102,7 @@ function standsClear(chunk: WorldMapChunk, p: PowerSpot): 'clear' | 'shift' | 'u
     } else if (l.kind === 'path' && l.path) {
       if (distanceTo(samplePath(l.path), x, y, false) < 4 * M) return 'shift';
     } else if (l.kind === 'prop') {
-      if (Math.hypot(l.x - x, l.y - y) < 11 * M) return 'shift';
+      if (Math.hypot(l.x - x, l.y - y) < (WIDE.has(l.what ?? '') ? 19 : 11) * M) return 'shift';
     } else if (['crag', 'cave', 'stones', 'ruin', 'lighthouse'].includes(l.kind)) {
       if (Math.hypot(l.x - x, l.y - y) < Math.max(l.w ?? 24, l.h ?? 24) / 2 + 5 * M) return 'shift';
     }
@@ -124,13 +128,13 @@ export function powerMap(world: World, layout: TownLayout, chunkAt: (cx: number,
 
 function layGrid(grid: GridDef, layout: TownLayout, chunkAt: (cx: number, cy: number) => WorldMapChunk, map: PowerMap): void {
   const tiles = grid.districts.map((d) => layout.cities.get(d)!);
-  const box: Box = {
+  const box: TownBox = {
     x0: Math.min(...tiles.map((t) => t.cx)) * CHUNK_METRES - OUTSIDE,
     x1: (Math.max(...tiles.map((t) => t.cx)) + 1) * CHUNK_METRES + OUTSIDE,
     z0: Math.min(...tiles.map((t) => t.cy)) * CHUNK_METRES - OUTSIDE,
     z1: (Math.max(...tiles.map((t) => t.cy)) + 1) * CHUNK_METRES + OUTSIDE,
   };
-  const ring = round(box);
+  const ring = outlineOf(box);
   const tileOf = (p: PowerSpot) => chunkAt(Math.floor(p.x / CHUNK_METRES), Math.floor(p.z / CHUNK_METRES));
   const test = (p: PowerSpot) => standsClear(tileOf(p), p);
   const subs = new Map<Id, { s: number; at: PowerSpot }>();
@@ -210,7 +214,7 @@ function layGrid(grid: GridDef, layout: TownLayout, chunkAt: (cx: number, cy: nu
       const from = tile ? yardOf(chunkAt(tile.cx, tile.cy)) : { x: box.x0 - CHUNK_METRES * 1.5, z: ring.at(subs.get(grid.districts[0]!)!.s).z };
       if (!tile && st) continue;
       const out = 11 + 9 * (st ? grid.stations.indexOf(st) : grid.stations.length);
-      const wide = round({ x0: box.x0 - out, z0: box.z0 - out, x1: box.x1 + out, z1: box.z1 + out });
+      const wide = outlineOf({ x0: box.x0 - out, z0: box.z0 - out, x1: box.x1 + out, z1: box.z1 + out });
       const way = wide.way(wide.nearest(from), wide.nearest(to.at));
       const [first, end] = [way[0]!, way.at(-1)!];
       // Square to the ring, then on to the yard.
@@ -316,40 +320,56 @@ export function weirLayout(station: StationDef, river: string): ChunkLandmark[] 
   ];
 }
 
-/** Which tile each station stands on. `fit` says how good a tile is, or null when it is no use. */
-export function placeStations(
-  world: World,
+/** Something with a tile of its own out of town: a power station, a waterworks, a sewage works. */
+export interface Site {
+  id: Id;
+  name: string;
+  /** The district it belongs beside. */
+  beside: Id;
+  /** Tiles out of town, or 2. */
+  far?: number;
+  station?: StationDef;
+  water?: { net: WaterDef; what: 'works' | 'sewage' };
+}
+/** Every one there should be. Power comes first, so that a world from before there was water keeps its stations where they are. */
+export const sitesOf = (world: World): Site[] => [
+  ...gridsOf(world).flatMap((g) =>
+    g.inside ? [] : g.stations.map((s): Site => ({ id: s.id, name: s.name, beside: comesInAt(g, s), far: s.far, station: s })),
+  ),
+  ...waterSites(world),
+];
+
+/** Which tile each stands on. `fit` says how good a tile is, or null when it is no use. */
+export function placeSites(
+  sites: readonly Site[],
   cities: ReadonlyMap<string, { cx: number; cy: number }>,
   saved: Readonly<Record<string, { cx: number; cy: number }>>,
-  fit: (cx: number, cy: number, station: StationDef) => number | null,
-  take: (id: Id, at: { cx: number; cy: number }, station: StationDef) => void,
+  fit: (cx: number, cy: number, site: Site) => number | null,
+  take: (site: Site, at: { cx: number; cy: number }) => void,
 ): void {
   const used = new Set<string>();
   const towns = [...cities.values()];
-  for (const grid of gridsOf(world)) {
-    if (grid.inside) continue;
-    for (const s of grid.stations) {
-      const home = cities.get(comesInAt(grid, s));
-      if (!home) continue;
-      let best: { at: { cx: number; cy: number }; cost: number } | null = null;
-      const had = saved[s.id];
-      const want = s.far ?? 2;
-      if (had && !used.has(`${had.cx}:${had.cy}`) && fit(had.cx, had.cy, s) !== null) best = { at: had, cost: 0 };
-      else
-        for (let dy = -6; dy <= 6; dy++)
-          for (let dx = -6; dx <= 6; dx++) {
-            const at = { cx: home.cx + dx, cy: home.cy + dy };
-            if (used.has(`${at.cx}:${at.cy}`)) continue;
-            const off = Math.min(...towns.map((t) => Math.max(Math.abs(t.cx - at.cx), Math.abs(t.cy - at.cy))));
-            if (off < 1) continue;
-            const worse = fit(at.cx, at.cy, s);
-            if (worse === null) continue;
-            const cost = worse * 100 + Math.abs(off - want) * 12 + Math.hypot(dx, dy) + (dx > 0 ? 0 : 0.1) + (dy < 0 ? 0 : 0.05);
-            if (!best || cost < best.cost) best = { at, cost };
-          }
-      if (!best) continue;
-      used.add(`${best.at.cx}:${best.at.cy}`);
-      take(s.id, best.at, s);
-    }
+  for (const s of sites) {
+    const home = cities.get(s.beside);
+    if (!home) continue;
+    let best: { at: { cx: number; cy: number }; cost: number } | null = null;
+    const had = saved[s.id];
+    const want = s.far ?? 2;
+    if (had && !used.has(`${had.cx}:${had.cy}`) && fit(had.cx, had.cy, s) !== null) best = { at: had, cost: 0 };
+    else
+      for (let dy = -6; dy <= 6; dy++)
+        for (let dx = -6; dx <= 6; dx++) {
+          const at = { cx: home.cx + dx, cy: home.cy + dy };
+          if (used.has(`${at.cx}:${at.cy}`)) continue;
+          const off = Math.min(...towns.map((t) => Math.max(Math.abs(t.cx - at.cx), Math.abs(t.cy - at.cy))));
+          if (off < 1) continue;
+          const worse = fit(at.cx, at.cy, s);
+          if (worse === null) continue;
+          const cost = worse * 100 + Math.abs(off - want) * 12 + Math.hypot(dx, dy) + (dx > 0 ? 0 : 0.1) + (dy < 0 ? 0 : 0.05);
+          if (!best || cost < best.cost) best = { at, cost };
+        }
+    if (!best) continue;
+    used.add(`${best.at.cx}:${best.at.cy}`);
+    take(s, best.at);
   }
 }

@@ -162,7 +162,7 @@
     for (const ch of curated) byKey.set(ch.key, ch);
 
     const renderedChunks = [...byKey.values()].map((ch) => {
-      const art = resolveChunkMapAsset(ch, worldMapChunkDb.power(g.world));
+      const art = resolveChunkMapAsset(ch, worldMapChunkDb.power(g.world), worldMapChunkDb.water(g.world));
       const wx = ch.cx * WORLD_CHUNK_SIZE;
       const wy = ch.cy * WORLD_CHUNK_SIZE;
       const pins = ch.plots.map((pl) => {
@@ -193,7 +193,7 @@
     const centerCx = Math.floor(camX / WORLD_CHUNK_SIZE);
     const centerCy = Math.floor(camY / WORLD_CHUNK_SIZE);
     const centerChunk = worldMapChunkDb.getChunk(g.world, centerCx, centerCy);
-    const centerArt = resolveChunkMapAsset(centerChunk, worldMapChunkDb.power(g.world));
+    const centerArt = resolveChunkMapAsset(centerChunk, worldMapChunkDb.power(g.world), worldMapChunkDb.water(g.world));
 
     return {
       renderedChunks,

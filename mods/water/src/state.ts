@@ -131,9 +131,9 @@ export function settleWater(game: Game): void {
         dry[d] = { since: was.dry[d]?.since ?? world.time, why: whyDry(world, net, d), ...(main ? { until: main.until } : {}) };
       if (bad) foul[d] = { since: bad.at, why: bad.cause === 'storm' ? 'the storm has washed mud into the works' : 'the pipes have been open and need flushing', until: bad.until }; // prettier-ignore
       if (sewer)
-        backed[d] = { since: sewer.at, why: sewer.cause === 'storm' ? 'more rain came down than the sewers can carry' : 'something the size of a sofa is stuck in the sewer', until: sewer.until }; // prettier-ignore
+        backed[d] = { since: sewer.at, why: sewer.cause === 'storm' ? 'more rain came down than the sewers can carry' : 'something the size of a sofa is stuck in the sewer', until: sewer.until, ...(sewer.cause === 'storm' ? { full: true as const } : {}) }; // prettier-ignore
       else if (net.sewage && full)
-        backed[d] = { since: was.backed[d]?.since ?? world.time, why: `there is no power to lift it to ${net.sewage.name}` };
+        backed[d] = { since: was.backed[d]?.since ?? world.time, why: `there is no power to lift it to ${net.sewage.name}`, full: true };
     }
   }
   const now = { dry, foul, backed, carried };

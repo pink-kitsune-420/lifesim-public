@@ -3,12 +3,16 @@
 // anything about, taps run and drains drain.
 
 import { playerIds, type Game, type Id, type ModApi, type World } from '@lifesim/engine';
+import { isStormy } from './grounds';
+import { waterOnGround } from './slippery';
 
 export interface PipeTrouble {
   since: number;
   /** Why, as it reads after "There is no water: ". */
   why: string;
   until?: number;
+  /** The sewers under it are full to the top, not just stuck somewhere. */
+  full?: true;
 }
 export interface Taps {
   /** Districts with nothing in the pipes. */
@@ -42,6 +46,11 @@ export function dryAt(world: World, place: Id): string | null {
 }
 export const foulAt = (world: World, place: Id): PipeTrouble | null => tapsOf(world).foul[districtOf(world, place)] ?? null;
 export const backedAt = (world: World, place: Id): PipeTrouble | null => tapsOf(world).backed[districtOf(world, place)] ?? null;
+/** Why nobody should go down into the sewers under a district now, or null. */
+export function sewersFull(world: World, district: Id): string | null {
+  if (tapsOf(world).backed[district]?.full) return 'It is full to the top rung down there.';
+  return isStormy(world) && waterOnGround(world) >= 0.4 ? 'With this rain, it is a river down there.' : null;
+}
 export const keptAt = (world: World, place: Id): number => tapsOf(world).kept[place] ?? 0;
 
 /** Whether what is used there comes out of a jug: carried in, or put by while the taps are dry. */

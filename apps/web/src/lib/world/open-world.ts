@@ -1,6 +1,8 @@
 import { justFell } from './tipping';
 import { asPowered, highLines, powerLook, powerObject, relit, strungObject, underLine, type Strung } from './power-scene';
 import { isPowerProp, POWER_SIZES, wire } from './power-props';
+import { isWaterProp, WATER_SIZES } from './water-props';
+import { asPiped, streetWater, waterLook, waterStands, type UnderStreet } from './water-scene';
 import { layAirfieldPaving } from './airfield-props';
 import { findPuddles, type Puddle } from './puddles';
 import { fruited, plantPatch, speck, type Left } from './plants';
@@ -47,6 +49,9 @@ import {
   gridOf,
   lampsIn,
   mainsOf,
+  waterNetOf,
+  type WaterDef,
+  type WaterMap,
 } from '@lifesim/bundled';
 import type { World } from '@lifesim/engine';
 import { CAR_COLORS } from './street-traffic';
@@ -65,7 +70,7 @@ import type { ChunkCoord, ChunkStreamer, WorldAABB, WorldVec3 } from './world-in
 export { CHUNK_METRES, METRES_PER_UNIT, RIVER_HALF_WIDTH, samplePath };
 
 /** Small things that a tree flattens or takes down with it. */
-const THINGS = new Set<string>(['street-lamp', 'signpost', 'bench', 'fence']);
+const THINGS = new Set<string>(['street-lamp', 'signpost', 'bench', 'fence', 'hydrant']);
 const TREES = new Set<string>(['tree', 'pine', 'oak', 'birch', 'dead-tree']);
 export const isTree = (o: { kind: string }): boolean => TREES.has(o.kind);
 
@@ -132,8 +137,10 @@ export interface OutdoorChunk {
   title: string;
   /** The part of town it is. */
   district?: string;
-  /** The power station that stands on it. */
+  /** The power station or waterworks that stands on it. */
   works?: string;
+  /** What its streets have under them. */
+  under?: UnderStreet;
   /** Part of the town, with streets and houses. */
   town: boolean;
   /** An old town or village rather than a modern one, and whether it has walls. */
@@ -345,6 +352,7 @@ const SEAM = '#7d5838';
 /** How much ground the things a town plan puts out take up. */
 const STANDING: Record<string, [number, number]> = {
   ...POWER_SIZES,
+  ...WATER_SIZES,
   hangar: [17, 15],
   windsock: [0.3, 0.3],
   well: [1.8, 1.8],
@@ -766,6 +774,8 @@ export function buildOutdoorChunk(
   lines: { map: PowerMap; overhead: boolean; masts: boolean; height: (x: number, z: number) => number } | null = null,
   /** The most street lamps there are, where the town has only so many. */
   lamps?: number,
+  /** What stands about of the water, and the net under this district's streets. */
+  pipes: { map: WaterMap; net: WaterDef | null; height: (x: number, z: number) => number } | null = null,
 ): OutdoorChunk {
   const U = METRES_PER_UNIT;
   const ox = chunk.cx * CHUNK_METRES;
@@ -1657,6 +1667,7 @@ export function buildOutdoorChunk(
           : []),
       ]
     : [];
+  if (pipes) strung.push(...waterStands(chunk.key, pipes.map, { x0: ox, z0: oz, size: CHUNK_METRES }, pipes.height));
   const wires = strung.filter((o) => o.strung);
   const standing = strung.filter((o) => o.solid);
   /** Kept clear for the lines: nothing tall under the high ones, and nothing at all where a mast stands. */
@@ -1666,11 +1677,22 @@ export function buildOutdoorChunk(
       (standing.some((q) => Math.abs(q.x - o.x) < q.w / 2 + 0.4 && Math.abs(q.z - o.z) < q.d / 2 + 0.4) ||
         (!!chunk.works &&
           objects.some(
-            (q) => q.solid && isPowerProp(q.kind as PropKind) && Math.abs(q.x - o.x) < q.w / 2 + 0.6 && Math.abs(q.z - o.z) < q.d / 2 + 0.6,
+            (q) =>
+              q.solid &&
+              (isPowerProp(q.kind as PropKind) || isWaterProp(q.kind as PropKind)) &&
+              Math.abs(q.x - o.x) < q.w / 2 + 0.6 &&
+              Math.abs(q.z - o.z) < q.d / 2 + 0.6,
           ))));
   const squares = chunk.plots.filter((p) => OPEN_AIR.has(p.kind)).map((p) => at(p.x, p.y));
   const spare = lamps === undefined ? null : sparedLamps(objects, doors, squares, lamps);
   const kept = objects.filter((o) => !inTheWay(o) && !(strung.length && cleared(o)) && !spare?.has(o));
+  const piped =
+    pipes?.net && chunk.curated && chunk.districtId ? streetWater(chunk.key, pipes.net, chunk.districtId, runs, [...kept, ...strung], doors) : null;
+  if (piped) {
+    kept.push(...piped.objects);
+    ground.push(...piped.ground);
+    if (piped.door) doors.push(piped.door);
+  }
   const paved = chunk.landmarks.flatMap((l) => {
     const [x, z] = at(l.x, l.y);
     const [w, d] = [(l.w ?? 0) * U, (l.h ?? 0) * U];
@@ -1713,6 +1735,7 @@ export function buildOutdoorChunk(
     title: chunk.title,
     ...(chunk.districtId ? { district: chunk.districtId } : {}),
     ...(chunk.works ? { works: chunk.works } : {}),
+    ...(piped ? { under: piped.under } : {}),
     town: chunk.curated,
     ...(old ? { old: chunk.landmarks.some((l) => l.what === 'earth') ? ('walls' as const) : ('open' as const) } : {}),
     ground,
@@ -1954,24 +1977,28 @@ export class OpenWorld implements ChunkStreamer {
   }
   /** With the lights that are on and the wires that are up. */
   private wired(c: OutdoorChunk): OutdoorChunk {
-    return asPowered(this.world, relit(c, this.world));
+    return asPiped(this.world, asPowered(this.world, relit(c, this.world)));
   }
   private lampsCounted: string | null = null;
   private readonly looks = new Map<string, string>();
-  /** The power has gone or come back, somebody has lit a lamp, or a line is down: only the streets it shows in change. */
+  /** Goes up whenever the water under the streets does something they show. */
+  wetness = 0;
+  /** The power or the water has gone or come back, somebody has lit a lamp, or a line is down: only the streets it shows in change. */
   private checkPower(): void {
-    const { mains, power } = this.world.flags;
+    const { mains, power, taps, water } = this.world.flags;
     // What burns until a certain time goes out by itself.
-    const now = [mains, power, Math.floor(this.world.time / 15)];
+    const now = [mains, power, taps, water, Math.floor(this.world.time / 15)];
     if (now.every((v, i) => v === this.electric[i])) return;
     this.electric = now;
     for (const [key, c] of this.whole) {
-      const look = powerLook(this.world, c);
+      const look = this.lookAt(c);
       if (look === this.looks.get(key)) continue;
       this.looks.set(key, look);
+      this.wetness++;
       if (this.chunks.has(key)) this.chunks.set(key, this.asCut(c));
     }
   }
+  private lookAt = (c: OutdoorChunk) => `${powerLook(this.world, c)}/${waterLook(this.world, c)}`;
   /** A tree as it stood before anybody touched it. */
   untouched(id: string): OutdoorObject | undefined {
     const [x, z] = id.split(':').map((v) => Number(v) / 10) as [number, number];
@@ -1991,7 +2018,13 @@ export class OpenWorld implements ChunkStreamer {
     if (!c) {
       const map = (x: number, y: number) => worldMapChunkDb.getChunk(this.world, x, y);
       const patch = landPatch(cx, cy, map);
-      c = buildOutdoorChunk(map(cx, cy), patch, this.linesOn(map(cx, cy), patch, map), lampsIn(this.world, map(cx, cy).districtId));
+      c = buildOutdoorChunk(
+        map(cx, cy),
+        patch,
+        this.linesOn(map(cx, cy), patch, map),
+        lampsIn(this.world, map(cx, cy).districtId),
+        this.pipesOn(map(cx, cy), patch, map),
+      );
       if (this.look) {
         const { look } = this;
         c.season = look.season;
@@ -2016,7 +2049,7 @@ export class OpenWorld implements ChunkStreamer {
         if (!plant.bush) o.h = plant.look.h;
       }
       this.whole.set(key, c);
-      this.looks.set(key, powerLook(this.world, c));
+      this.looks.set(key, this.lookAt(c));
       this.gathered ??= picked(this.world);
       this.timber ??= cutTrees(this.world);
       this.broken ??= brokenThings(this.world);
@@ -2026,22 +2059,33 @@ export class OpenWorld implements ChunkStreamer {
     return c;
   }
 
+  private pipesOn(chunk: WorldMapChunk, patch: LandPatch | null, map: (x: number, y: number) => WorldMapChunk) {
+    const net = waterNetOf(this.world, chunk.districtId);
+    const water = worldMapChunkDb.water(this.world);
+    if (!net && !water.things.length) return null;
+    // Only modern streets have anything let into them.
+    const street = net && !net.inside && net.works.powered && net.districts.includes(chunk.districtId!);
+    return { map: water, net: street ? net : null, height: this.heights(chunk, patch, map) };
+  }
   private linesOn(chunk: WorldMapChunk, patch: LandPatch | null, map: (x: number, y: number) => WorldMapChunk) {
     const grid = gridOf(this.world, chunk.districtId);
     const power = worldMapChunkDb.power(this.world);
     if (!grid && !power.pylons.length) return null;
-    const patches = new Map([[this.key(chunk.cx, chunk.cy), patch]]);
     return {
       map: power,
       masts: this.world.mods.some((m) => m.id === 'phone'),
       overhead: !!grid && !grid.inside && !grid.buried?.includes(chunk.districtId!),
-      // The far end of a wire may stand on the next tile.
-      height: (x: number, z: number) => {
-        const [cx, cy] = [Math.floor(x / CHUNK_METRES), Math.floor(z / CHUNK_METRES)];
-        const key = this.key(cx, cy);
-        if (!patches.has(key)) patches.set(key, landPatch(cx, cy, map));
-        return patches.get(key)?.at(x, z) ?? 0;
-      },
+      height: this.heights(chunk, patch, map),
+    };
+  }
+  /** How high the ground is about a tile. The far end of a wire may stand on the next one. */
+  private heights(chunk: WorldMapChunk, patch: LandPatch | null, map: (x: number, y: number) => WorldMapChunk) {
+    const patches = new Map([[this.key(chunk.cx, chunk.cy), patch]]);
+    return (x: number, z: number) => {
+      const [cx, cy] = [Math.floor(x / CHUNK_METRES), Math.floor(z / CHUNK_METRES)];
+      const key = this.key(cx, cy);
+      if (!patches.has(key)) patches.set(key, landPatch(cx, cy, map));
+      return patches.get(key)?.at(x, z) ?? 0;
     };
   }
 

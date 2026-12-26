@@ -3,7 +3,7 @@ import { Game, loadMods } from '@lifesim/engine';
 import { BUNDLED_MODS, DEFAULT_MODS, modsForSetting } from '@lifesim/bundled';
 import { breakLine, mendLines } from '@lifesim/mod-power';
 import { backedAt, dryAt, foulAt, keepWater, keptAt, KEPT_MOST, tapsOf, waterStops } from '@lifesim/mod-core-life';
-import { breakPipe, mendPipes, netOf, netsOf, pumpsRun, towerNow, troublesOf, unreportedLeaks } from '../src/index';
+import { breakPipe, mendPipes, netOf, netsOf, pumpsRun, towerNow, troublesOf, sewerId, unreportedLeaks } from '../src/index';
 
 const player = { name: 'Wren', pronouns: 'she' as const, age: 27 };
 const { content } = loadMods(BUNDLED_MODS, DEFAULT_MODS);
@@ -171,5 +171,43 @@ describe('water without pipes', () => {
     ship.advance(30);
     expect(netsOf(ship.world).every((n) => n.inside)).toBe(true);
     expect(ship.runtimeProblems).toEqual([]);
+  });
+});
+
+describe('the sewers', () => {
+  const down = () => {
+    const g = start();
+    const park = Object.values(g.world.places).find((p) => p.viewpoint === 'exterior' && netOf(g.world, p.district))!;
+    g.emit('move', { who: g.player.id, to: park.id });
+    expect(g.perform('water.climb-down||').ok).toBe(true);
+    return { g, district: park.district };
+  };
+  it('can be climbed into, and dug clear by hand', () => {
+    const { g, district } = down();
+    expect(g.player.location).toBe(sewerId(district));
+    expect(option(g, 'water.unblock')).toBeUndefined();
+    breakPipe(g, `sewer:${district}`, 'blocked', { hours: 9 });
+    const before = g.stat(g.player.id, 'need.hygiene');
+    g.setStats(g.player.id, { 'need.energy': 90 });
+    expect(g.perform('water.unblock||').ok).toBe(true);
+    expect(troublesOf(g.world)).toEqual([]);
+    expect(tapsOf(g.world).backed).toEqual({});
+    expect(g.stat(g.player.id, 'need.hygiene')).toBeLessThan(before);
+    expect(Game.replay(content, g.log).world).toEqual(g.world);
+  });
+  it('are no place to be when a storm comes', () => {
+    const { g, district } = down();
+    breakPipe(g, `sewer:${district}`, 'storm', { hours: 4 });
+    g.advance(15);
+    expect(g.player.flags.sewerFull).toBe(true);
+    const park = Object.values(g.world.places).find((p) => p.viewpoint === 'exterior' && p.district === district)!;
+    g.emit('move', { who: g.player.id, to: park.id });
+    expect(option(g, 'water.climb-down')).toMatchObject({ enabled: false, reason: expect.stringMatching(/top rung/) });
+  });
+  it('are not there where there are none', () => {
+    const g = Game.create(place('aldermere'), 'aldermere.cottage', { seed: 5, player, options: { 'water.trouble': 'never' } });
+    const out = Object.values(g.world.places).find((p) => p.viewpoint === 'exterior')!;
+    g.emit('move', { who: g.player.id, to: out.id });
+    expect(option(g, 'water.climb-down')).toBeUndefined();
   });
 });

@@ -111,6 +111,36 @@ A mast without power goes on for four hours. What people send you meanwhile arri
 
 Electric tools work the same way: they run off their battery, or from the socket at home.
 
+## Water and sewers
+
+Water has a way to go before it reaches a tap. In Linden City it is taken from the river upstream of the town, cleaned in filter beds at the
+waterworks, pumped up into a water tower at the edge of Northgate, and runs down from there through a main under every district. What goes down the
+drain runs through sewers to a sewage works downstream. Harrow Bay is the same, from the springs behind the Cliffs to the works by the sea. They all
+stand on the land, and on the map. **Me** shows how full the tower is and what is wrong.
+
+- **The pumps need electricity.** When their district has none, the town lives off the tower, for ten hours in Linden and fourteen in Harrow Bay.
+  Six hours after the sewage works loses its power, the drains start coming up.
+- **A main bursts** now and then, more often in hard frost. Water stands up out of the road, and in frost that turns to ice. The district is dry until it is
+  mended. Ring up and they come sooner, and shut it off while they look. After two hours a tanker parks in the main street. Water may need
+  boiling for a while afterwards, or you may take your chances with it.
+- **Heavy storms** wash mud into the works and fill the sewers. **Blockages** happen in any weather.
+- **At home**, taps, showers, washing, cooking and the washing machine all need water, and some of them a drain. Fill the bath and the jugs before the tower is empty; what is in
+  them is used first. In hard frost, leave a tap dripping, or thaw the pipes when they have frozen. A rain barrel fills itself.
+- **Hydrants** spout when a tree comes down on them.
+
+In Aldermere only the Market Ward has pipes, laid from a conduit house on the hill to a stone cistern. In Withybrook and on Castle Hill you
+fetch water from the well, twenty litres at a time, and use it up at home. In Wrenfield it comes from the hand pump on the Row. Walk up to a well, a pump or a
+tanker to fetch water home, or only for a drink. Farlight's ships clean theirs and use it again.
+
+### Down in the sewers
+
+In a side street of every district with sewers, close to the kerb, is a square cover with a yellow edge. It opens. Below it are brick
+tunnels: the main sewer, a storm overflow, a gallery of pipes, or a stretch far older than the rest. When the district's sewer is blocked, whatever
+blocks it is lying in the main sewer, and you can clear it, quicker with a spade. You will want a shower. Nobody can go down while a storm
+fills them, and whoever is down there when it starts gets wet. In Text, and in the visual novel, climb down from any place outdoors.
+
+**Settings → World** has **Trouble with the water** (never by itself, now and then, often) and **Carry water where there are no pipes**.
+
 ## Things to do outdoors
 
 - **Farm.** Dig, sow, water, weed and harvest. Rain helps and neglect shows. *How fast things grow* runs from a week or two to as long as it really takes.

@@ -16,6 +16,10 @@ export interface Puddle {
   from: number;
   /** On bare earth or grass: brown. */
   muddy?: boolean;
+  /** Fed from below, whatever the weather. */
+  always?: boolean;
+  /** Out of a drain rather than into one. */
+  foul?: boolean;
 }
 export interface Drain {
   x: number;
@@ -36,7 +40,8 @@ interface Run {
 const DRAINS = 26;
 
 /** How wide a puddle is with so much water about; 0 when there is none in it. */
-export const puddleNow = (p: Puddle, water: number): number => (water <= p.from ? 0 : p.r * Math.sqrt((water - p.from) / (1 - p.from)));
+export const puddleNow = (p: Puddle, water: number): number =>
+  p.always ? p.r : water <= p.from ? 0 : p.r * Math.sqrt((water - p.from) / (1 - p.from));
 
 /** A point as the puddle has it: along it and across it, where 1 is its edge when it is `r` wide. */
 export function within(p: Puddle, x: number, z: number, r: number): number {

@@ -528,7 +528,7 @@ export class StreetState {
     else if (i.kind === 'bed') this.atBed(i.target!);
     else if (i.kind === 'tree') this.atTree(i);
     else if (i.kind === 'plant' || i.kind === 'plot') this.care(i.target!);
-    else if (i.kind === 'lamp') void this.light(i);
+    else if (i.kind === 'lamp' || i.kind === 'well') void this.light(i);
     else if (i.kind === 'fish') void this.fish(i);
     else if (i.kind === 'spar') void this.spar(i.target!);
     else if (i.kind === 'foe') void this.spar(i.target!, 'combat.fight');

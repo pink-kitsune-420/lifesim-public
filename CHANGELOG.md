@@ -8,6 +8,14 @@ Each mod also carries its own semver in its definition; breaking data changes sh
 
 ### Added
 
+- **Water that comes from somewhere, and goes somewhere.** Linden City and Harrow Bay have a waterworks, a water tower and a sewage works out on the
+  land, hydrants along the pavements and covers in the road. The pumps need electricity; when it fails, the tower lasts the night. Mains burst, and stand a fountain in the street
+  until they are found; pipes freeze; storms put mud in the water and fill the drains. Taps, showers and cooking stop with it. Fill the bath
+  while you can, boil what comes out brown, ring up, or queue at the tanker. Aldermere has a conduit house and wells, Wrenfield a hand pump, and
+  there water is carried home by the bucket. Farlight's ships use theirs again. **Settings → World** says how often it goes wrong, and whether water has to be
+  carried at all.
+- **Sewers you can climb down into.** Every district with sewers has one cover that opens. Under it are brick tunnels with rooms of their own, saved like any other
+  place. A sewer that is blocked can be dug clear by hand, which ends the trouble for the whole street. Not in a storm.
 - **Electricity that comes from somewhere.** Linden City and Harrow Bay run on real power stations out in the country: wind, solar, water, coal
   and nuclear in Linden, each giving what the hour and the weather allow. High lines on pylons bring it to a substation by every district, and
   poles carry it down the streets, or cables under them in the old centres. Homes, shops, street lamps and traffic lights all run off it. When a

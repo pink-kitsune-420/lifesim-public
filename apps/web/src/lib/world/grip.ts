@@ -49,7 +49,7 @@ export function footingAt(game: Game, open: OpenWorld | null, x: number, z: numb
     if (snowOn(game.world)) worse(paved ? SNOW_ROAD : SNOW_GRASS, 'snow');
     else if (frozen && water >= 0.15) worse(paved ? FROSTY : 0.8, 'ice');
     else if (water) worse(1 - water * (paved ? WET_ROAD : WET_GRASS), 'water');
-    if (water && puddleAt(chunk.puddles, x, z, water)) worse(frozen ? ICE : PUDDLE, frozen ? 'ice' : 'water', !frozen);
+    if (puddleAt(chunk.puddles, x, z, water)) worse(frozen ? ICE : PUDDLE, frozen ? 'ice' : 'water', !frozen);
   }
   for (const s of stainsOf(game.world)) {
     if (open ? s.room !== null : s.room !== room || s.place !== game.player.location) continue;
@@ -98,9 +98,8 @@ export class SeenPuddles {
 
   of(game: Game, open: OpenWorld, at: { x: number; z: number }): readonly ShownStain[] {
     const water = waterOnGround(game.world);
-    if (!water) return this.seen.length ? (this.seen = []) : this.seen;
     const [frozen, snow] = [isFrozen(game.world), snowOn(game.world)];
-    const key = `${water}|${frozen}|${snow}|${open.version}|${Math.round(at.x / 15)},${Math.round(at.z / 15)}`;
+    const key = `${water}|${frozen}|${snow}|${open.version}|${open.wetness}|${Math.round(at.x / 15)},${Math.round(at.z / 15)}`;
     if (key === this.key) return this.seen;
     this.key = key;
     this.seen = open.near(at.x, at.z, SEEN).flatMap((c) =>
@@ -130,8 +129,8 @@ export class SeenPuddles {
         // A dark rim, the sky in it, and a glint or two.
         return [
           piece('#26303a', 0.3, edgeOf(p, r, 1.05)),
-          piece(p.muddy ? '#8d8068' : '#7f9bad', 0.62, edgeOf(p, r, 0.97)),
-          piece(p.muddy ? '#c4baa2' : '#c6dae6', 0.55, glint(-0.42, 0.4, 0.045), glint(0.3, 0.3, 0.035)),
+          piece(p.foul ? '#5d5238' : p.muddy ? '#8d8068' : '#7f9bad', p.foul ? 0.85 : 0.62, edgeOf(p, r, 0.97)),
+          piece(p.foul ? '#8d8260' : p.muddy ? '#c4baa2' : '#c6dae6', 0.55, glint(-0.42, 0.4, 0.045), glint(0.3, 0.3, 0.035)),
         ];
       }),
     );

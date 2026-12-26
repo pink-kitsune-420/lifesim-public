@@ -73,7 +73,7 @@ export const POLE_WIRES = [-0.75, 0, 0.75].map((out) => ({ out, y: 7.55 }));
 
 const WINDOW = '#ffe1a0';
 /** A long shed with a shallow roof and a row of high windows. */
-function hall(w: number, d: number, h: number, wall: string, roof: string): PropPart[] {
+export function hall(w: number, d: number, h: number, wall: string, roof: string): PropPart[] {
   const n = Math.max(3, Math.round(w / 4));
   return [
     box(0, 0, 0, w, h, d, wall),

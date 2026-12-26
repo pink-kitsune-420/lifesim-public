@@ -8,6 +8,7 @@ import { transferStorageItem } from './carry';
 import { joined } from './grounds';
 import { MONEY, pay } from './ledger';
 import { currentRoomOf, roomsOfPlace } from './rooms';
+import { sewersFull } from './taps';
 
 /** Movement since time, fares and tiredness were last settled, by travel mode. */
 export interface StreetLeg {
@@ -121,6 +122,7 @@ export function settleStreet(game: Game, timeToo = true): void {
 
 /** Why the door of `p` won't open right now, or null. */
 export function doorClosed(game: Game, who: Id, p: Place): string | null {
+  if (p.tags.includes('sewer')) return sewersFull(game.world, p.district);
   if (!p.hours || owns(p, who) || game.isOpen(p)) return null;
   const job = game.char(who).flags.job as { id?: string } | undefined;
   // Staff can get in before opening.

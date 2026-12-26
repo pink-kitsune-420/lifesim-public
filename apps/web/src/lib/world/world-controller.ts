@@ -1,4 +1,6 @@
+import { blockedSewer, sewerDistrict } from '@lifesim/bundled';
 import { stationMovers } from './station-movers';
+import { waterMovers } from './water-scene';
 import { reducedMotionNow } from '../display';
 import type { Duel } from './duel';
 import { Angler, HAND, type CastSpot, type Tackle } from './angling';
@@ -78,7 +80,7 @@ import { actPerch, type Perch } from './perches';
 import { roomForAct, type ActPlace } from './player-act';
 import { Residents } from './residents';
 import { resolveRoomTemplateKind, roomTheme } from './room-themes';
-import { buildScenePlan, propColorsFor, type ScenePlan } from './scene-plan';
+import { BLOCKAGE, buildScenePlan, propColorsFor, type ScenePlan } from './scene-plan';
 import { surfacesOf, tableGames } from './surfaces';
 import { mountSpec, parkedVehicles, PUBLIC_BOAT, publicBoats, rideSpecOf, roofHatch, thingsOnGround, type LooseThing } from './street-things';
 import { Height, type AirInput } from './leaving-ground';
@@ -459,7 +461,7 @@ export function postureFromSpot(spot: RoomSpotDef | undefined): WorldPosture {
 function spaceOf(room: RoomDef, fpRoom?: FloorplanRoom): GarmentSpace {
   const aspect = fpRoom ? clamp(fpRoom.aspect ?? fpRoom.w / Math.max(40, fpRoom.h), 0.85, 1.65) : 1.25;
   const dims = roomDimensions(aspect);
-  const bare = room.kind === 'cave';
+  const bare = room.kind === 'cave' || room.kind === 'sewer';
   if (bare) Object.assign(dims, { width: dims.width * 1.3, depth: dims.depth * 1.2 });
   const made = garmentSpace(room.name, room.kind, aspect, [], undefined, { width: Math.max(4.4, dims.width), depth: Math.max(3.8, dims.depth) }) ?? {
     name: room.name,
@@ -1500,15 +1502,10 @@ export class WorldController {
   getStreetMovers(): StreetMover[] {
     if (!this.outside.active) return [];
     const riding = this.outside.ride?.guestOf;
+    const seconds = typeof document !== 'undefined' && reducedMotionNow() ? 0 : performance.now() / 1000;
     return [
       ...streetMovers(this.game, this.outside.open, this.player.x, this.player.z),
-      ...stationMovers(
-        this.game.world,
-        this.outside.open,
-        this.player.x,
-        this.player.z,
-        typeof document !== 'undefined' && reducedMotionNow() ? 0 : performance.now() / 1000,
-      ),
+      ...[stationMovers, waterMovers].flatMap((moving) => moving(this.game.world, this.outside.open, this.player.x, this.player.z, seconds)),
       // The one we are on ourselves is drawn with us.
       ...this.othersRides
         .filter((r) => r.id !== riding)
@@ -2589,7 +2586,11 @@ export class WorldController {
     const fpRoom = fp?.rooms.find((r) => r.room.id === room.id);
     const roomChanged = !this.zone || this.zone.zoneId !== `${place.id}:${room.id}`;
     // Called every frame, so only rebuild when the room or its furniture changed.
-    const owned = roomFurniture(this.game, place.id).filter((f) => f.roomId === room.id);
+    const stuck = room.tags?.includes('tunnel') && blockedSewer(this.game.world, sewerDistrict(place.id) ?? '');
+    const owned = [
+      ...roomFurniture(this.game, place.id).filter((f) => f.roomId === room.id),
+      ...(stuck ? [{ id: BLOCKAGE, slot: BLOCKAGE, name: 'a blockage', roomId: room.id }] : []),
+    ];
     const banners = bannersIn(this.game, place, room);
     const key = `${place.id}:${room.id}:${room.kind}:${place.name}:${owned.map((f) => f.id).join(',')}:${banners.map((b) => b.main).join(',')}`;
     if (key !== this.zoneKey) {

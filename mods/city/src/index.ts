@@ -336,7 +336,7 @@ export const city: ModDefinition = {
         districts: ['oldtown', 'northgate', 'eastfield', 'riverside'],
         from: { kind: 'river', name: 'the river, upstream of everybody' },
         works: { name: 'Linden waterworks', powered: 'oldtown' },
-        tower: { name: 'the Northgate water tower', hours: 10 },
+        tower: { name: 'the Northgate water tower', hours: 10, at: 'northgate' },
         sewage: { name: 'Riverside sewage works', powered: 'riverside' },
       });
     if (api.isLoaded('factions')) for (const f of GROUPS) api.registry<FactionDef>('factions').add(f);

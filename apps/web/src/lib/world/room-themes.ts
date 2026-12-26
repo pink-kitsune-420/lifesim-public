@@ -17,6 +17,7 @@ export type RoomTemplateKind =
   | 'library'
   | 'store'
   | 'cave'
+  | 'sewer'
   | 'smithy'
   | 'hall'
   | 'chapel'
@@ -259,6 +260,20 @@ export const ROOM_THEME_PRESETS: Record<RoomTemplateKind, RoomThemePalette> = {
     dark: true,
     bare: true,
   },
+  sewer: {
+    templateKind: 'sewer',
+    floorHex: '#77705f',
+    floorAccentHex: '#625c4f',
+    wallHex: '#8a6656',
+    trimHex: '#5e463c',
+    ceilingHex: '#5a473f',
+    hasWindow: false,
+    isOutdoor: false,
+    dark: true,
+    bare: true,
+    finish: 'stone',
+    floor: 'flags',
+  },
   smithy: {
     templateKind: 'smithy',
     floorHex: '#a39c90',
@@ -497,7 +512,7 @@ export function resolveRoomTemplateKind(place: Place | undefined, room: RoomDef)
   // The room's own kind wins over the place name: the kitchen of a "Two-bed flat" is still a kitchen.
   const own = `${room.id} ${room.kind}`.toLowerCase();
   if (room.kind === 'cave' || room.kind === 'smithy' || room.kind === 'hall' || room.kind === 'chapel' || room.kind === 'stable') return room.kind;
-  if (room.kind === 'cellar' || room.kind === 'dungeon' || room.kind === 'loft') return room.kind;
+  if (room.kind === 'sewer' || room.kind === 'cellar' || room.kind === 'dungeon' || room.kind === 'loft') return room.kind;
   if (room.kind === 'crypt') return 'cellar';
   if (/\bkitchen\b/.test(own)) return 'kitchen';
   if (/\b(bathroom|locker)\b/.test(own)) return 'bathroom';

@@ -46,6 +46,12 @@ export function dryOff(game: Game, who: Id): void {
   for (const id of Object.keys(WET)) game.removeCondition(who, id);
 }
 
+/** Soaked to the skin, for this many hours. */
+export function getWet(game: Game, who: Id, hours: number): void {
+  const left = ((game.world.characters[who]?.conditions.soaked ?? 0) - game.world.time) / 60;
+  if (left < hours) game.addCondition(who, 'soaked', hours);
+}
+
 /** Put off by `minutes` when they will be dry. */
 export function stayWet(game: Game, who: Id, minutes: number): void {
   const { time } = game.world;
