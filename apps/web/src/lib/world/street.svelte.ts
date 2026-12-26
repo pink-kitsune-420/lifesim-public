@@ -5,7 +5,9 @@ import {
   climbed,
   fellFrom,
   fellFromBuilding,
+  isGasShutOff,
   poleHazard,
+  shutOffGas,
   ANIMAL_ACTIONS,
   animalCondition,
   animalFeeling,
@@ -624,6 +626,13 @@ export class StreetState {
       else if (i.target === 'drop') this.ctrl?.leaveLineClimb(true);
       else if (i.target === 'cross' && i.spanId) this.ctrl?.crossWire(i.spanId);
       else if (i.pole) this.ctrl?.climbPole(i.pole);
+    } else if (i.kind === 'gas-valve' && i.gasValve) {
+      const v = i.gasValve;
+      session.mutate((g) => {
+        const closed = !isGasShutOff(g.world, v.id);
+        shutOffGas(g, v.id, closed);
+        this.notice = closed ? `${v.label} shut off.` : `${v.label} opened.`;
+      });
     } else if (i.kind === 'lamp' || i.kind === 'well') void this.light(i);
     else if (i.kind === 'fish') void this.fish(i);
     else if (i.kind === 'spar') void this.spar(i.target!);

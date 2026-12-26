@@ -332,6 +332,19 @@ export const city: ModDefinition = {
         ],
         tie: { name: 'the national grid', mw: 14 },
       });
+    api
+      .registry<{
+        id: string;
+        name: string;
+        districts: string[];
+        source: { kind: 'gasworks' | 'regulator'; name: string; at?: string; far?: number };
+      }>('gas-nets')
+      .add({
+        id: 'linden-gas',
+        name: 'Linden Gas',
+        districts: ['oldtown', 'northgate', 'eastfield', 'riverside'],
+        source: { kind: 'regulator', name: 'Eastfield gas regulator station', at: 'eastfield' },
+      });
     if (api.isLoaded('water'))
       api.registry<WaterDef>('water-nets').add({
         id: 'linden',

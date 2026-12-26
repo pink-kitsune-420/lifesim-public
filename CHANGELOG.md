@@ -8,6 +8,15 @@ Each mod also carries its own semver in its definition; breaking data changes sh
 
 ### Added
 
+- **Piped gas networks, valves, leaks & Victorian gasworks.** Linden City and Harrow Bay now have piped gas mains built on the shared
+  `networks.ts` flow solver (`mods/core-life/src/gas.ts`, `mods/power/src/gas.ts`, `packages/bundled/src/gas-lines.ts`), with dedicated
+  works tiles appended after power & water so existing coordinates never shift. Modern (`digital`+) worlds show **natural-gas regulator
+  stations**, yellow district governor kiosks, yellow pavement **GAS shutoff valves**, and exterior wall-mounted **gas meters** (riser,
+  quarter-turn red shutoff cock, regulator dome, dual-dial box); industrial (`steam`/`electric`) worlds show **coal-gas works** with brick
+  retort houses, towering iron-frame telescoping **gasometers** (`gas-holder`), and ornate Victorian **gas street lamps** that extinguish
+  during outages. Active leaks smell of rotten eggs, raise street hazard barriers & vapor plumes, block lighting the stove (`core-life.cook`),
+  and risk flare-up injuries when **Gas fire hazard** (`gas.fireRisk`) is on; walk up to any street valve or exterior meter (or use **Gas
+  shutoff valve** / **Ring up about the gas**) to isolate leaks and speed up repairs.
 - **Service-drop hardware, climbable utility poles & lines, cable/fibre TV & internet, and industrial telegraph.** Street power poles now
   include climbing pegs, cross-arm braces, lower-rack insulated cable/fibre brackets with splice closures, pole-mounted transformer drums,
   and realistic exterior building service drops (galvanized service mast, weatherhead, porcelain strain insulator, vertical conduit,

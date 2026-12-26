@@ -2,10 +2,12 @@
 // and the high lines between them. All of it follows from the grid and the town plan, so every view and the map agree.
 
 import type { Id, World } from '@lifesim/engine';
+import type { GasDef } from '@lifesim/mod-power';
 import type { WaterDef } from '@lifesim/mod-water';
 import { comesInAt, gridsOf, linesOf, powerOf, type GridDef, type StationDef } from '@lifesim/mod-power';
 import { CHUNK_METRES, METRES_PER_UNIT, distanceTo, samplePath } from './land';
 import { ROAD_KINDS, roadWidth, type RoadKindId } from './roads';
+import { gasSites } from './gas-lines';
 import { waterSites } from './water-lines';
 import type { ChunkLandmark, ChunkRoadSegment, TownLayout, WorldMapChunk } from './world-map-chunks';
 
@@ -330,13 +332,15 @@ export interface Site {
   far?: number;
   station?: StationDef;
   water?: { net: WaterDef; what: 'works' | 'sewage' };
+  gas?: { net: GasDef };
 }
-/** Every one there should be. Power comes first, so that a world from before there was water keeps its stations where they are. */
+/** Every one there should be. Power comes first, then water, then gas so older saved tiles never shift. */
 export const sitesOf = (world: World): Site[] => [
   ...gridsOf(world).flatMap((g) =>
     g.inside ? [] : g.stations.map((s): Site => ({ id: s.id, name: s.name, beside: comesInAt(g, s), far: s.far, station: s })),
   ),
   ...waterSites(world),
+  ...gasSites(world),
 ];
 
 /** Which tile each stands on. `fit` says how good a tile is, or null when it is no use. */

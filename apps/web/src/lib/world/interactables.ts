@@ -1,6 +1,8 @@
 import {
   cutIn,
   diveOf,
+  gasLeakIn,
+  isGasShutOff,
   searchedSunken,
   animalCondition,
   animalFeeling,
@@ -74,6 +76,7 @@ import { hasTool } from './hand-tools';
 import { boughsOf } from './boughs';
 import { housesAbout, inYard } from './house-site';
 import type { LadderSpec } from './house-climb';
+import type { GasValveSpot } from './gas-scene';
 import type { PoleSpec } from './line-climb';
 import { grownParts, TREE_VERB, treeNear, treeSays } from './cut-trees';
 import { bedSays, bedWants, plotAhead, savedBed } from './growing';
@@ -116,6 +119,7 @@ export interface Interactable {
     | 'house'
     | 'ladder'
     | 'pole'
+    | 'gas-valve'
     | 'land'
     | 'well'
     | 'adrift';
@@ -131,6 +135,7 @@ export interface Interactable {
   target?: string;
   ladder?: LadderSpec;
   pole?: PoleSpec;
+  gasValve?: GasValveSpot;
   spanId?: string;
   station?: ActivityStation;
   portal?: WorldPortal;
@@ -850,6 +855,26 @@ function nearby(game: Game, ctrl: WorldController, everything: boolean): Interac
               pole: p,
             }))
         : []),
+      ...(!everything
+        ? ctrl
+            .getOpenWorld()
+            .gasValvesNear(me.x, me.z, 1.6)
+            .map((v): Interactable => {
+              const closed = isGasShutOff(game.world, v.id);
+              const leak = !closed && !!gasLeakIn(game.world, v.district);
+              return {
+                id: `gas-valve:${v.kind}:${v.id}`,
+                kind: 'gas-valve',
+                label: leak ? `Gas leak — ${v.label}` : v.label,
+                detail: leak ? 'Shut off the valve immediately!' : closed ? 'Gas is currently shut off' : 'Quarter-turn shutoff valve',
+                verb: closed ? 'Turn gas valve on' : leak ? 'Shut off gas!' : 'Shut off gas valve',
+                x: v.x,
+                z: v.z,
+                blocked: null,
+                gasValve: v,
+              };
+            })
+        : []),
       ...waterAbout(game, ctrl, reach(1.2)),
     );
   const beds = ctrl.getLooseThings().filter((t) => t.kind === 'bed' && offBed(t, me) <= reach(REACH.bed));
@@ -1061,6 +1086,7 @@ function nearby(game: Game, ctrl: WorldController, everything: boolean): Interac
     house: 2,
     ladder: 1,
     pole: 1,
+    'gas-valve': 1,
     land: 14,
     fish: 2,
     vehicle: 0,

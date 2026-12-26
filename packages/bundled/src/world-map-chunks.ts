@@ -17,6 +17,7 @@ import { powerOf, type StationDef } from '@lifesim/mod-power';
 import { placeSites, powerMap, sitesOf, stationLayout, weirLayout, type PowerMap, type Site } from './power-lines';
 import { houseBox, houseOfPlace, housesOf } from '@lifesim/mod-building';
 import { sewerDistrict, sewerPlace, waterOf } from '@lifesim/mod-water';
+import { gasLayout, gasMap, type GasMap } from './gas-lines';
 import { waterMap, worksLayout, type WaterMap } from './water-lines';
 import { groundsOf, savedTownPlan, WILD_PLACE, type Ground, type GroundLand, type SavedPlot, type SavedTownPlan } from '@lifesim/mod-core-life';
 
@@ -911,7 +912,11 @@ export class WorldMapChunkDb {
             nature: undefined,
             field: true,
             curated: true,
-            landmarks: s.station ? stationLayout(s.station, was.roads) : [...(shore ? [shore] : []), ...worksLayout(s, was.roads, shore?.path)],
+            landmarks: s.station
+              ? stationLayout(s.station, was.roads)
+              : s.gas
+                ? gasLayout(s, was.roads, world)
+                : [...(shore ? [shore] : []), ...worksLayout(s, was.roads, shore?.path)],
           };
       layout.chunks.set(chunk.key, builtFrom(world, chunk));
     }
@@ -925,6 +930,11 @@ export class WorldMapChunkDb {
   /** The water towers, and whatever else of the water stands at the edge of town. */
   water(world: World): WaterMap {
     return waterMap(world, this.layout(world), this.power(world), (cx, cy) => this.getChunk(world, cx, cy));
+  }
+
+  /** District gas-governor kiosks at the edge of town. */
+  gas(world: World): GasMap {
+    return gasMap(world, this.layout(world), this.power(world), this.water(world), (cx, cy) => this.getChunk(world, cx, cy));
   }
 
   /** One airfield, once the town it lies beside is there. */

@@ -1,5 +1,6 @@
 import { WILD_PLANTS, type GroundLand, type PlantForm, type WorldKitId } from '@lifesim/bundled';
 import { buildAirfieldProp, isAirfieldProp, type AirfieldKind } from './airfield-props';
+import { buildGasProp, isGasProp, type GasKind } from './gas-props';
 import { buildPowerProp, isPowerProp, type PowerKind } from './power-props';
 import { buildWaterProp, isWaterProp, type WaterKind } from './water-props';
 import { buildRangeProp, isRangeProp, type RangeKind } from './range-props';
@@ -74,6 +75,7 @@ export type PropKind =
   | SpaceKind
   | RangeKind
   | AirfieldKind
+  | GasKind
   | PowerKind
   | WaterKind
   | 'sofa'
@@ -303,6 +305,7 @@ export function buildProp(kind: PropKind, w: number, d: number, colors: PropColo
   if (isRangeProp(kind)) return buildRangeProp(kind, w, d);
   if (isAirfieldProp(kind)) return buildAirfieldProp(kind, w, d);
   if (isPowerProp(kind)) return buildPowerProp(kind, w, d);
+  if (isGasProp(kind)) return buildGasProp(kind, w, d);
   if (isWaterProp(kind)) return buildWaterProp(kind, w, d);
   if (isStoreyProp(kind)) return buildStoreyProp(kind, w, d);
   if (isMedieval(kind)) return buildMedieval(kind, w, d, colors, rnd);

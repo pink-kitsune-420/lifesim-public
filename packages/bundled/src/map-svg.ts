@@ -8,6 +8,7 @@ import { WILD_PLACE, type FloorplanLayout, type FloorplanRoom, type StairSide } 
 import type { PlacedFurnitureView } from '@lifesim/mod-home';
 import { houseBox, UNIT, wholeFrame, type House } from '@lifesim/mod-building';
 import { METRES_PER_UNIT } from './land';
+import type { GasMap } from './gas-lines';
 import type { PowerMap } from './power-lines';
 import type { WaterMap } from './water-lines';
 import { carriageWidth, roadKind, roadWidth } from './roads';
@@ -937,9 +938,23 @@ export function drawPower(chunk: Pick<WorldMapChunk, 'cx' | 'cy'>, map: PowerMap
   return `<g class="power"><path d="${wires.join(' ')}" fill="none" stroke="#c9b26a" stroke-opacity="0.75" stroke-width="1.6" stroke-dasharray="9 4"/><g fill="#c9b26a">${feet.join('')}</g>${yards.join('')}</g>`;
 }
 
+/** Gas regulator / governor stations on a tile. */
+export function drawGas(chunk: Pick<WorldMapChunk, 'cx' | 'cy'>, map: GasMap): string {
+  const S = WORLD_CHUNK_SIZE;
+  return map.things
+    .map((p) => ({ x: p.x / METRES_PER_UNIT - chunk.cx * S, y: p.z / METRES_PER_UNIT - chunk.cy * S }))
+    .filter((p) => p.x > -20 && p.x < S + 20 && p.y > -20 && p.y < S + 20)
+    .map(
+      ({ x, y }) =>
+        `<rect x="${(x - 7).toFixed(1)}" y="${(y - 6).toFixed(1)}" width="14" height="12" rx="2" fill="#4f4324" stroke="#e6be38" stroke-width="1.6"/>` +
+        `<path d="M ${x.toFixed(1)} ${(y - 3.5).toFixed(1)} c 3.2 3.8 2.8 7 0 7 c -2.8 0 -3.2 -3.2 0 -7 Z" fill="#ffd98a"/>`,
+    )
+    .join('');
+}
+
 export function renderWorldChunkSvg(
   chunk: WorldMapChunk,
-  opts: { structureOnly?: boolean; power?: PowerMap; water?: WaterMap; houses?: readonly House[] } = {},
+  opts: { structureOnly?: boolean; power?: PowerMap; water?: WaterMap; gas?: GasMap; houses?: readonly House[] } = {},
 ): string {
   const S = WORLD_CHUNK_SIZE;
   const structureOnly = !!opts.structureOnly;
@@ -1162,5 +1177,5 @@ export function renderWorldChunkSvg(
     .join('');
   const plotsSvg = chunk.plots.map((pl) => drawPlotFootprint(pl.x, pl.y, pl.w, pl.h, pl.kind)).join('');
 
-  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${S} ${S}">${defs}${bg}${cityBlocks}${landmarksSvg}${roadsSvg}${infillSvg}${plotsSvg}${opts.power ? drawPower(chunk, opts.power) : ''}${opts.water ? drawWater(chunk, opts.water) : ''}${opts.houses?.length ? drawHouses(chunk, opts.houses) : ''}</svg>`;
+  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${S} ${S}">${defs}${bg}${cityBlocks}${landmarksSvg}${roadsSvg}${infillSvg}${plotsSvg}${opts.power ? drawPower(chunk, opts.power) : ''}${opts.water ? drawWater(chunk, opts.water) : ''}${opts.gas ? drawGas(chunk, opts.gas) : ''}${opts.houses?.length ? drawHouses(chunk, opts.houses) : ''}</svg>`;
 }

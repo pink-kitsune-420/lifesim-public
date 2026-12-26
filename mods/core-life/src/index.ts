@@ -32,6 +32,7 @@ import { registerAges } from './ages';
 import { registerBroken } from './broken';
 import { registerCharge } from './charge';
 import { hasPower, registerMains } from './mains';
+import { registerGas } from './gas';
 import { registerTaps, useWater, waterStops } from './taps';
 import { registerBetweenPlayers } from './between-players';
 import { registerStreet, TOWN_GROWTH, type GroundItem, type WorldPosition } from './street';
@@ -50,6 +51,7 @@ export * from './slippery';
 export * from './ages';
 export * from './broken';
 export * from './mains';
+export * from './gas';
 export * from './taps';
 export * from './charge';
 export * from './networks';
@@ -859,6 +861,7 @@ export const coreLife: ModDefinition = {
     registerAges(api);
     registerBroken(api);
     registerMains(api);
+    registerGas(api);
     registerTaps(api);
     registerCharge(api);
 

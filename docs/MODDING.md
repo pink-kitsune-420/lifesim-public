@@ -559,6 +559,11 @@ the drains are coming up, and `keptAt` how many litres stand in jugs. An action 
 is then refused, or takes from the jugs, by itself. `breakPipe(game, 'main:mill-end', 'worn')` bursts a main; `trunk:` and `pumps:` take a net's id,
 `sewer:` and `foul:` a district. `mendPipes(game, ids)` puts them right. Everything ends in a `water.change` or `world.taps` event.
 
+**Piped gas** lives in `@lifesim/mod-power` (`gas-nets` registry) and `@lifesim/mod-core-life` (`world.gas` event). Ask `gasEraOf(world)`,
+`gasCutIn`/`gasCutAt`, `hasGas(world, place)`, `gasLeakIn`/`gasLeakAt`, `isGasShutOff`, and `gasLampLit` from `core-life` (all return healthy
+defaults in worlds without a gas net). Trigger or resolve state with `breakGasMain`, `startGasLeak`, `shutOffGas`, `mendGasLines`, and
+`igniteGasLeak` (respects `gas.fireRisk`). Gas works tiles append after power and water in `sitesOf(world)` so existing coordinates never shift.
+
 **Houses people build** are in `@lifesim/mod-building`. What they are made of is the registry `building-parts`:
 
 ```ts

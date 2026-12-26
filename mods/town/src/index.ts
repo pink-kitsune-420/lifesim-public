@@ -270,6 +270,19 @@ export const town: ModDefinition = {
         // One cable, along the sea bed.
         tie: { name: 'the cable to the mainland', mw: 10 },
       });
+    api
+      .registry<{
+        id: string;
+        name: string;
+        districts: string[];
+        source: { kind: 'gasworks' | 'regulator'; name: string; at?: string; far?: number };
+      }>('gas-nets')
+      .add({
+        id: 'harrow-gas',
+        name: 'Harrow Bay Gas',
+        districts: ['harbour', 'hightown', 'cliffs'],
+        source: { kind: 'regulator', name: 'Cliffs gas regulator station', at: 'cliffs' },
+      });
     if (api.isLoaded('water'))
       api.registry<WaterDef>('water-nets').add({
         id: 'harrow',

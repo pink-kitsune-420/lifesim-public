@@ -21,8 +21,10 @@ import { startStory } from '@lifesim/mod-story';
 import { gridOf, outputOf, powerOf, type GridDef, type StationDef } from './grid';
 import { breakLine, CUTS, howOften, layGrids, registerPowerState, runPower, settle, unreported } from './state';
 import { drawnAt, STATIONS, type StationKind } from './stations';
+import { setupGas } from './gas';
 import { telecomEraOf, unreportedCable, type Telegram } from './telecom';
 
+export * from './gas';
 export * from './grid';
 export * from './state';
 export * from './stations';
@@ -117,6 +119,7 @@ export const power: ModDefinition = {
     });
     registerActionCategory(api, { id: 'Power', group: 'purpose', order: 28, description: 'Electricity, and doing without it' });
     registerPowerState(api);
+    setupGas(api);
     api.event<Telegram>({
       id: 'power.telegram',
       noise: true,

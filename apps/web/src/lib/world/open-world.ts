@@ -1,5 +1,7 @@
 import { justFell } from './tipping';
 import { asPowered, highLines, powerLook, powerObject, relit, strungObject, underLine, type Strung } from './power-scene';
+import { GAS_SIZES, isGasProp } from './gas-props';
+import { asGassed, gasLook, gasStands, streetGas, type GasValveSpot } from './gas-scene';
 import { isPowerProp, POWER_SIZES, serviceDropParts } from './power-props';
 import type { PoleSpec, WireSpanSpec } from './line-climb';
 import { isWaterProp, WATER_SIZES } from './water-props';
@@ -56,9 +58,14 @@ import {
   housesOf,
   houseBox,
   lampsIn,
+  gasEraOf,
+  gasNetOf,
   mainsOf,
   telecomEraOf,
   waterNetOf,
+  type GasDef,
+  type GasEra,
+  type GasMap,
   type WaterDef,
   type WaterMap,
 } from '@lifesim/bundled';
@@ -198,6 +205,8 @@ export interface OutdoorChunk {
   poles?: PoleSpec[];
   /** Overhead wire spans connecting street poles (power, insulated cable/fibre, telegraph). */
   wireSpans?: WireSpanSpec[];
+  /** Street gas shutoff valves and exterior building gas meters. */
+  gasValves?: GasValveSpot[];
 }
 
 const GRASS = '#86ae70';
@@ -431,6 +440,7 @@ const SEAM = '#7d5838';
 const STANDING: Record<string, [number, number]> = {
   ...POWER_SIZES,
   ...WATER_SIZES,
+  ...GAS_SIZES,
   hangar: [17, 15],
   windsock: [0.3, 0.3],
   well: [1.8, 1.8],
@@ -860,6 +870,8 @@ export function buildOutdoorChunk(
   lamps?: number,
   /** What stands about of the water, and the net under this district's streets. */
   pipes: { map: WaterMap; net: WaterDef | null; height: (x: number, z: number) => number } | null = null,
+  /** What stands about of piped gas, and the net under this district's streets. */
+  gas: { map: GasMap; net: GasDef | null; era: GasEra; height: (x: number, z: number) => number } | null = null,
 ): OutdoorChunk {
   const U = METRES_PER_UNIT;
   const ox = chunk.cx * CHUNK_METRES;
@@ -1752,6 +1764,7 @@ export function buildOutdoorChunk(
     ? [...highLines(chunk.key, lines.map, { x0: ox, z0: oz, size: CHUNK_METRES }, lines.height, lines.masts), ...(streetNet?.objects ?? [])]
     : [];
   if (pipes) strung.push(...waterStands(chunk.key, pipes.map, { x0: ox, z0: oz, size: CHUNK_METRES }, pipes.height));
+  if (gas) strung.push(...gasStands(chunk.key, gas.map, { x0: ox, z0: oz, size: CHUNK_METRES }, gas.height));
   const wires = strung.filter((o) => o.strung);
   const standing = strung.filter((o) => o.solid);
   /** Kept clear for the lines: nothing tall under the high ones, and nothing at all where a mast stands. */
@@ -1763,7 +1776,7 @@ export function buildOutdoorChunk(
           objects.some(
             (q) =>
               q.solid &&
-              (isPowerProp(q.kind as PropKind) || isWaterProp(q.kind as PropKind)) &&
+              (isPowerProp(q.kind as PropKind) || isWaterProp(q.kind as PropKind) || isGasProp(q.kind as PropKind)) &&
               Math.abs(q.x - o.x) < q.w / 2 + 0.6 &&
               Math.abs(q.z - o.z) < q.d / 2 + 0.6,
           ))));
@@ -1777,6 +1790,11 @@ export function buildOutdoorChunk(
     ground.push(...piped.ground);
     if (piped.door) doors.push(piped.door);
   }
+  const gassed =
+    gas?.net && chunk.curated && chunk.districtId
+      ? streetGas(chunk.key, gas.net, chunk.districtId, runs, [...kept, ...strung], doors, gas.era)
+      : null;
+  if (gassed) kept.push(...gassed.objects);
   const paved = chunk.landmarks.flatMap((l) => {
     const [x, z] = at(l.x, l.y);
     const [w, d] = [(l.w ?? 0) * U, (l.h ?? 0) * U];
@@ -1857,6 +1875,7 @@ export function buildOutdoorChunk(
     land: patch && { patch, ground },
     ...(streetNet?.poles.length ? { poles: streetNet.poles } : {}),
     ...(streetNet?.wireSpans.length ? { wireSpans: streetNet.wireSpans } : {}),
+    ...(gassed?.valves.length ? { gasValves: gassed.valves } : {}),
     solids: kept
       .filter((o) => o.solid)
       .flatMap((o) => {
@@ -2155,6 +2174,12 @@ export class OpenWorld implements ChunkStreamer {
       .filter((p) => !p.down && Math.hypot(p.x - x, p.z - z) <= rangeM)
       .sort((a, b) => Math.hypot(a.x - x, a.z - z) - Math.hypot(b.x - x, b.z - z));
   }
+  gasValvesNear(x: number, z: number, rangeM: number): GasValveSpot[] {
+    return this.near(x, z, rangeM)
+      .flatMap((c) => c.gasValves ?? [])
+      .filter((v) => Math.hypot(v.x - x, v.z - z) <= rangeM)
+      .sort((a, b) => Math.hypot(a.x - x, a.z - z) - Math.hypot(b.x - x, b.z - z));
+  }
   wireSpansForPole(poleId: string): WireSpanSpec[] {
     const out: WireSpanSpec[] = [];
     for (const c of this.chunks.values()) {
@@ -2212,20 +2237,20 @@ export class OpenWorld implements ChunkStreamer {
       solids: c.solids.filter((b) => !trunk(b)),
     });
   }
-  /** With the lights that are on and the wires that are up. */
+  /** With the lights that are on, the wires that are up, and the gas valves/leaks. */
   private wired(c: OutdoorChunk): OutdoorChunk {
-    return asPiped(this.world, asPowered(this.world, relit(c, this.world)));
+    return asGassed(this.world, asPiped(this.world, asPowered(this.world, relit(c, this.world))));
   }
   private lampsCounted: string | null = null;
   private lampsMainsRef: unknown = undefined;
   private readonly looks = new Map<string, string>();
   /** Goes up whenever the water under the streets does something they show. */
   wetness = 0;
-  /** The power or the water has gone or come back, somebody has lit a lamp, or a line is down: only the streets it shows in change. */
+  /** The power, water or gas has gone or come back, somebody has lit a lamp, or a line is down: only the streets it shows in change. */
   private checkPower(): void {
-    const { mains, power, taps, water } = this.world.flags;
+    const { mains, power, taps, water, gas, gasNet } = this.world.flags;
     // What burns until a certain time goes out by itself.
-    const now = [mains, power, taps, water, Math.floor(this.world.time / 15)];
+    const now = [mains, power, taps, water, gas, gasNet, Math.floor(this.world.time / 15)];
     if (now.every((v, i) => v === this.electric[i])) return;
     this.electric = now;
     for (const [key, c] of this.whole) {
@@ -2236,7 +2261,7 @@ export class OpenWorld implements ChunkStreamer {
       if (this.chunks.has(key)) this.chunks.set(key, this.asCut(c));
     }
   }
-  private lookAt = (c: OutdoorChunk) => `${powerLook(this.world, c)}/${waterLook(this.world, c)}`;
+  private lookAt = (c: OutdoorChunk) => `${powerLook(this.world, c)}/${waterLook(this.world, c)}/${gasLook(this.world, c)}`;
   /** A tree as it stood before anybody touched it. */
   untouched(id: string): OutdoorObject | undefined {
     const [x, z] = id.split(':').map((v) => Number(v) / 10) as [number, number];
@@ -2262,6 +2287,7 @@ export class OpenWorld implements ChunkStreamer {
         this.linesOn(map(cx, cy), patch, map),
         lampsIn(this.world, map(cx, cy).districtId),
         this.pipesOn(map(cx, cy), patch, map),
+        this.gasOn(map(cx, cy), patch, map),
       );
       if (this.look) {
         const { look } = this;
@@ -2298,6 +2324,14 @@ export class OpenWorld implements ChunkStreamer {
     return c;
   }
 
+  private gasOn(chunk: WorldMapChunk, patch: LandPatch | null, map: (x: number, y: number) => WorldMapChunk) {
+    const era = gasEraOf(this.world);
+    const net = gasNetOf(this.world, chunk.districtId);
+    const gas = worldMapChunkDb.gas(this.world);
+    if (!net && !gas.things.length && era !== 'coal-gas') return null;
+    const street = net && !net.inside && net.districts.includes(chunk.districtId!);
+    return { map: gas, net: street ? net : null, era, height: this.heights(chunk, patch, map) };
+  }
   private pipesOn(chunk: WorldMapChunk, patch: LandPatch | null, map: (x: number, y: number) => WorldMapChunk) {
     const net = waterNetOf(this.world, chunk.districtId);
     const water = worldMapChunkDb.water(this.world);

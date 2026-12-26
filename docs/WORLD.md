@@ -118,6 +118,19 @@ A mast without power goes on for four hours. What people send you meanwhile arri
 
 Electric tools work the same way: they run off their battery, or from the socket at home.
 
+## Piped gas
+
+Linden City and Harrow Bay also run piped gas networks to every district, shown on the map with amber icons and on dedicated works tiles out of
+town. In modern ages (`digital` and later) that means a **natural-gas regulator station** with yellow manifold piping, district governor kiosks,
+yellow pavement **GAS** shutoff boxes, and exterior wall-mounted **gas meters** beside each building. Worlds in the `steam` or `electric` ages
+run **coal-gas works** with a brick retort house, a towering lattice-framed **gasometer**, and ornate cast-iron **gas street lamps** that go dark
+if the gas is shut off.
+
+Mains can crack in hard frost or leak, filling the street with a rotten-egg smell and raising safety barriers and a vapor plume at the kerb
+valve. While a leak is active — or the gas is shut off — the stove (`core-life.cook`) won't light. Walk up to any street valve or exterior meter
+to **shut off or reopen** the gas, or use **Ring up about the gas** to bring the crew sooner. **Gas outages & leaks** and **Gas fire hazard**
+are both configurable world options.
+
 ## Water and sewers
 
 Water has a way to go before it reaches a tap. In Linden City it is taken from the river upstream of the town, cleaned in filter beds at the
