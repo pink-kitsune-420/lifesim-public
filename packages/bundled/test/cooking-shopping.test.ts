@@ -186,8 +186,11 @@ describe('Modular Cooking, Dishwashing, Specific Groceries & Smart Shopping', ()
     g.setStats('player', { 'need.food': 25, 'need.hygiene': 70 });
 
     // 1. Starter recipes known; advanced recipes hidden until discovered/studied
-    // and so are the plain dishes farming and fishing bring.
-    const plain = ['garden-pottage', 'pumpkin-soup', 'peas-and-beans', 'fried-fish', 'fishermans-stew'].map((id) => `recipe.${id}`);
+    // and so are the plain dishes farming, fishing and foraging bring.
+    const plain = [
+      ...['garden-pottage', 'pumpkin-soup', 'peas-and-beans', 'fried-fish', 'fishermans-stew'],
+      ...['nettle-soup', 'field-mushrooms', 'woodland-supper', 'wild-garlic-potatoes'],
+    ].map((id) => `recipe.${id}`);
     expect([...knownRecipeIds(g, 'player')]).toEqual(expect.arrayContaining(plain));
     expect(knownRecipeIds(g, 'player').size).toBe(5 + plain.length);
     expect(isRecipeKnown(g, 'player', 'recipe.tomato-basil-pasta')).toBe(true);

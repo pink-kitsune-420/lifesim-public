@@ -52,6 +52,7 @@ import {
   patchId,
   picked,
   plantToken,
+  unsureOf,
 } from '@lifesim/bundled';
 import { formatMoney, type Game, type Place, owns } from '@lifesim/engine';
 import { reachTo } from './surfaces';
@@ -311,7 +312,8 @@ function plantsAbout(game: Game, ctrl: WorldController, everything: boolean): In
         kind: 'plant',
         label: called[0]!.toUpperCase() + called.slice(1),
         ...(taken ? { detail: was!.all ? 'Picked bare' : 'Picked over' } : {}),
-        verb: taken ? 'Look' : plant.bush ? 'Pick from' : 'Pick',
+        // What you know to be poisonous is only there to be looked at.
+        verb: taken || (plant.poison && !unsureOf(game, who, plant)) ? 'Look' : plant.bush ? 'Pick from' : 'Pick',
         x: o.x,
         z: o.z,
         blocked: null,

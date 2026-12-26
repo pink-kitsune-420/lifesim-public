@@ -195,7 +195,7 @@ export function bedParts(bed: Bed, crop: CropKind | undefined, wet: number): Pro
       ];
   // Drills, where nothing covers them yet.
   if (!crop || bed.growth < 0.4)
-    for (const x of [-0.35, 0, 0.35]) out.push(box(x, Y - (dug ? 0.01 : 0), 0, 0.13, 0.035, d - 0.24, shade(soil, crop ? -0.12 : 0.08)));
+    for (const x of [-0.35, 0, 0.35]) out.push(box(x, Y - (dug ? 0.01 : 0), 0, 0.13, 0.035, d - 0.24, shade(soil, crop || dug ? -0.12 : 0.08)));
   if (crop) out.push(...plants(bed, crop, rnd, Y));
   const weeds = Math.round(bed.weeds / 12);
   for (let i = 0; i < weeds * 2; i++) {

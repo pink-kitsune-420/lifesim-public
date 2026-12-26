@@ -231,6 +231,7 @@ export {
   plantToken,
   patchId,
   plantOf,
+  unsureOf,
   WILD_PLANTS,
   type Habitat,
   type Picked,
