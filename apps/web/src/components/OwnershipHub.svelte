@@ -3,18 +3,32 @@
   import { onDestroy, type Component } from 'svelte';
   import { money, type EquipmentDef, type GarmentDef, type SavedOutfit, type WardrobeSlotDef } from '@lifesim/engine';
   import {
+    acquireBusiness,
+    addSupplyContract,
     assetStore,
+    availableBusinessListings,
+    businessLoanOffer,
+    businessSupplyOptions,
     carrySummary,
     containerContents,
+    eligibleBusinessCandidates,
+    fireBusinessStaff,
+    hireBusinessStaff,
     homeContainerId,
     homeStorageSummary,
+    playerBusinessesOf,
     resolveItemAsset,
+    setBusinessPolicy,
     setEquippedBag,
+    takeBusinessLoan,
     transferStorageItem,
+    workOwnerShift,
     clothesOn,
     upkeepOf,
     upkeepWords,
     vehicleCargoSummary,
+    type BusinessShift,
+    type BusinessStaffRole,
   } from '@lifesim/bundled';
   import { session } from '../lib/session.svelte';
   let LookStudioComp = $state<Component<{ onClose: () => void }> | null>(null);
@@ -46,7 +60,13 @@
     cargo?: { capacity: number; maxSize: 'medium' | 'large' | 'bulky' };
   }
 
-  let tab = $state<'wardrobe' | 'carry' | 'equipment' | 'home' | 'rides'>('wardrobe');
+  let tab = $state<'wardrobe' | 'carry' | 'equipment' | 'home' | 'rides' | 'businesses'>('wardrobe');
+  let hireNpcId = $state('');
+  let hireRole = $state<BusinessStaffRole>('clerk');
+  let hireShift = $state<BusinessShift>('day');
+  let hireWage = $state(26);
+  let contractFacId = $state('');
+  let contractItemId = $state('');
   let lookStudioOpen = $state(false);
   let outfitName = $state('');
   let busy = $state(false);
@@ -126,6 +146,14 @@
     const upkeep = new Map(clothesOn(g, me.id).map((c) => [c.id, upkeepWords(g, upkeepOf(g, me.id, c))]));
     const everyday = !(worn.top && worn.bottom) ? upkeep.values().next().value : '';
 
+    const hasIndustry = g.content.isLoaded('industry');
+    const hasBank = g.content.isLoaded('bank');
+    const ownedBusinesses = hasIndustry ? playerBusinessesOf(g, me.id) : [];
+    const businessListings = hasIndustry ? availableBusinessListings(g) : [];
+    const hireCandidates = hasIndustry ? eligibleBusinessCandidates(g, ownedBusinesses[0]?.id) : [];
+    const supplyOpts = hasIndustry ? businessSupplyOptions(g) : [];
+    const loanOffer = hasBank ? businessLoanOffer(g) : null;
+
     return {
       slots,
       garments,
@@ -151,8 +179,53 @@
       homeStorage,
       vehicleCargo,
       parkedHereCargo,
+      hasIndustry,
+      ownedBusinesses,
+      businessListings,
+      hireCandidates,
+      supplyOpts,
+      loanOffer,
     };
   });
+
+  function bizAcquire(listingId: string, tenure: 'owned' | 'leased', finance = false) {
+    session.mutate((g) => {
+      const listing = availableBusinessListings(g).find((l) => l.id === listingId);
+      if (!listing) return;
+      if (finance && g.content.isLoaded('bank')) {
+        const loan = takeBusinessLoan(g, listing.name);
+        if (!loan.ok) {
+          note = loan.message;
+          return;
+        }
+        const r = acquireBusiness(g, g.player.id, listingId, 'owned', { loanBillId: loan.billId, dailyLoanShare: loan.dailyShare });
+        note = r.ok ? `Financed & acquired ${listing.name}!` : (r.reason ?? 'Could not acquire business.');
+      } else {
+        const r = acquireBusiness(g, g.player.id, listingId, tenure);
+        note = r.ok ? `${tenure === 'owned' ? 'Bought' : 'Leased'} ${listing.name}.` : (r.reason ?? 'Could not acquire business.');
+      }
+    });
+  }
+
+  function bizHire(businessId: string) {
+    const npcId = hireNpcId || data.hireCandidates[0]?.id;
+    if (!npcId) return;
+    session.mutate((g) => {
+      const r = hireBusinessStaff(g, businessId, npcId, hireRole, hireShift, hireWage);
+      note = r.ok ? `Hired staff onto roster.` : (r.reason ?? 'Could not hire.');
+      if (r.ok) hireNpcId = '';
+    });
+  }
+
+  function bizAddContract(businessId: string) {
+    const fac = data.supplyOpts.find((f) => f.facilityId === contractFacId) ?? data.supplyOpts[0];
+    const itemId = contractItemId || fac?.items[0]?.id;
+    if (!fac || !itemId) return;
+    session.mutate((g) => {
+      const r = addSupplyContract(g, businessId, fac.facilityId, itemId, 3);
+      note = r.ok ? `Added wholesale contract from ${fac.facilityName}.` : (r.reason ?? 'Could not add contract.');
+    });
+  }
 
   function moveItem(from: string, to: string, itemId: string, qty = 1) {
     session.mutate((g) => {
@@ -211,6 +284,12 @@
       Rides{#if data.ownedVehicles.length}
         · {data.ownedVehicles.length}{/if}
     </button>
+    {#if data.hasIndustry}
+      <button type="button" role="tab" aria-selected={tab === 'businesses'} onclick={() => (tab = 'businesses')}>
+        Businesses{#if data.ownedBusinesses.length}
+          · {data.ownedBusinesses.length}{/if}
+      </button>
+    {/if}
   </div>
 
   {#if note}<p class="note" role="status">{note}</p>{/if}
@@ -547,6 +626,203 @@
         </div>
       {/if}
     </div>
+  {:else if tab === 'businesses'}
+    <div class="pane" data-testid="businesses-tab">
+      {#if data.ownedBusinesses.length}
+        {#each data.ownedBusinesses as biz (biz.id)}
+          {@const lastRow = biz.ledger[biz.ledger.length - 1]}
+          {@const net14 = biz.ledger.reduce((s, r) => s + r.netProfit, 0)}
+          <div class="card">
+            <div class="card-head">
+              <strong>{biz.name}</strong>
+              <span class="tag">{biz.era} · {biz.tenure} · {biz.open ? 'Open' : 'Closed'}</span>
+            </div>
+            <div class="btn-wrap">
+              <button
+                type="button"
+                class="mini"
+                class:on={biz.open}
+                onclick={() => session.mutate((g) => setBusinessPolicy(g, biz.id, { open: !biz.open }))}
+              >
+                {biz.open ? 'Close doors' : 'Open doors'}
+              </button>
+              <button
+                type="button"
+                class="mini"
+                onclick={() =>
+                  session.mutate((g) => {
+                    const r = workOwnerShift(g, biz.id, g.player.id);
+                    note = r.ok ? `Worked owner shift (+${money(r.earned)}).` : (r.reason ?? 'Could not run shift.');
+                  })}
+              >
+                Work owner shift
+              </button>
+              <span class="tag">Markup {biz.markup.toFixed(2)}×</span>
+              <button type="button" class="mini" onclick={() => session.mutate((g) => setBusinessPolicy(g, biz.id, { markup: biz.markup - 0.05 }))}>
+                −5%
+              </button>
+              <button type="button" class="mini" onclick={() => session.mutate((g) => setBusinessPolicy(g, biz.id, { markup: biz.markup + 0.05 }))}>
+                +5%
+              </button>
+            </div>
+            <div class="biz-summary">
+              <span class="tag">Cumulative {money(biz.totalProfit)}</span>
+              <span class="tag">14-day net {money(net14)}</span>
+              {#if lastRow}
+                <span class="tag">
+                  Last day: Rev {money(lastRow.revenue)} · COGS {money(lastRow.cogs)} · Payroll {money(lastRow.payroll)}
+                  {#if lastRow.rent > 0}· Rent {money(lastRow.rent)}{/if}
+                  {#if lastRow.loanPayment > 0}· Loan {money(lastRow.loanPayment)}{/if}
+                </span>
+              {/if}
+            </div>
+            {#if biz.ledger.length}
+              <div class="biz-ledger">
+                <table aria-label="14-day P&amp;L ledger">
+                  <thead>
+                    <tr>
+                      <th>Day</th>
+                      <th>Rev</th>
+                      <th>COGS</th>
+                      <th>Pay</th>
+                      <th>Net</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {#each biz.ledger.slice(-6).reverse() as row (row.day)}
+                      <tr>
+                        <td>D{row.day + 1}</td>
+                        <td>{money(row.revenue)}</td>
+                        <td>{money(row.cogs)}</td>
+                        <td>{money(row.payroll)}</td>
+                        <td>{money(row.netProfit)}</td>
+                      </tr>
+                    {/each}
+                  </tbody>
+                </table>
+              </div>
+            {/if}
+            <div class="biz-sub">
+              <strong>Staff Roster ({biz.staff.length})</strong>
+              {#if biz.staff.length}
+                <div class="btn-wrap">
+                  {#each biz.staff as st (st.npcId)}
+                    {@const nm = session.game?.world.characters[st.npcId]?.name ?? st.npcId}
+                    <span class="tag">
+                      {nm} · {st.role} ({st.shift}, {money(st.dailyWage)}/d)
+                      <button
+                        type="button"
+                        class="mini"
+                        onclick={() =>
+                          session.mutate((g) =>
+                            setBusinessPolicy(g, biz.id, { shiftAdjust: { npcId: st.npcId, shift: st.shift === 'day' ? 'evening' : 'day' } }),
+                          )}
+                      >
+                        Shift
+                      </button>
+                      <button type="button" class="mini danger" onclick={() => session.mutate((g) => fireBusinessStaff(g, biz.id, st.npcId))}>
+                        Dismiss
+                      </button>
+                    </span>
+                  {/each}
+                </div>
+              {/if}
+              {#if data.hireCandidates.length}
+                <div class="biz-form">
+                  <select bind:value={hireNpcId} aria-label="Hire resident">
+                    {#each data.hireCandidates.slice(0, 12) as c (c.id)}
+                      <option value={c.id}>{c.name} ({c.age})</option>
+                    {/each}
+                  </select>
+                  <select bind:value={hireRole} aria-label="Staff role">
+                    <option value="clerk">Clerk</option>
+                    <option value="craftsman">Craftsman</option>
+                    <option value="manager">Manager</option>
+                    <option value="handler">Handler</option>
+                  </select>
+                  <select bind:value={hireShift} aria-label="Shift">
+                    <option value="day">Day</option>
+                    <option value="evening">Evening</option>
+                  </select>
+                  <input type="number" min="10" max="200" bind:value={hireWage} aria-label="Daily wage" />
+                  <button type="button" class="mini" onclick={() => bizHire(biz.id)}>Hire</button>
+                </div>
+              {/if}
+            </div>
+            <div class="biz-sub">
+              <strong>Supply Contracts ({biz.contracts.length})</strong>
+              {#if biz.contracts.length}
+                <div class="btn-wrap">
+                  {#each biz.contracts as ct (ct.id)}
+                    <span class="tag">
+                      {ct.itemId} ×{ct.qtyPerDay}/d ({ct.active ? 'Active' : 'Paused'})
+                      <button
+                        type="button"
+                        class="mini"
+                        onclick={() => session.mutate((g) => setBusinessPolicy(g, biz.id, { toggleContractId: ct.id }))}
+                      >
+                        {ct.active ? 'Pause' : 'Resume'}
+                      </button>
+                      <button
+                        type="button"
+                        class="mini danger"
+                        onclick={() => session.mutate((g) => setBusinessPolicy(g, biz.id, { removeContractId: ct.id }))}
+                      >
+                        ×
+                      </button>
+                    </span>
+                  {/each}
+                </div>
+              {/if}
+              {#if data.supplyOpts.length}
+                {@const activeFac = data.supplyOpts.find((f) => f.facilityId === contractFacId) ?? data.supplyOpts[0]}
+                <div class="biz-form">
+                  <select bind:value={contractFacId} aria-label="Source facility">
+                    {#each data.supplyOpts as f (f.facilityId)}
+                      <option value={f.facilityId}>{f.facilityName}</option>
+                    {/each}
+                  </select>
+                  <select bind:value={contractItemId} aria-label="Contract item">
+                    {#each activeFac?.items ?? [] as it (it.id)}
+                      <option value={it.id}>{it.label}</option>
+                    {/each}
+                  </select>
+                  <button type="button" class="mini" onclick={() => bizAddContract(biz.id)}>Add contract</button>
+                </div>
+              {/if}
+            </div>
+          </div>
+        {/each}
+      {:else}
+        <p class="muted">You do not own or lease any businesses yet. Pick an era-matched listing below to start earning.</p>
+      {/if}
+
+      {#if data.businessListings.length}
+        <div class="card">
+          <div class="card-head">
+            <strong>Available Listings ({data.businessListings.length})</strong>
+            {#if data.loanOffer}<span class="tag">Loan offer: {money(data.loanOffer.principal)} @ {Math.round(data.loanOffer.rate * 100)}%</span>{/if}
+          </div>
+          <div class="list-grid">
+            {#each data.businessListings.slice(0, 8) as lst (lst.id)}
+              <div class="card">
+                <div class="card-head">
+                  <strong>{lst.name}</strong>
+                  <span class="tag">{lst.era} · {lst.kind}</span>
+                </div>
+                <div class="btn-wrap">
+                  <button type="button" class="mini" onclick={() => bizAcquire(lst.id, 'leased')}>Lease {money(lst.leaseDaily)}/d</button>
+                  <button type="button" class="mini" onclick={() => bizAcquire(lst.id, 'owned')}>Buy {money(lst.buyPrice)}</button>
+                  {#if data.loanOffer}
+                    <button type="button" class="mini" onclick={() => bizAcquire(lst.id, 'owned', true)}>Finance w/ Loan</button>
+                  {/if}
+                </div>
+              </div>
+            {/each}
+          </div>
+        </div>
+      {/if}
+    </div>
   {:else}
     <div class="pane">
       {#if data.ownedVehicles.length}
@@ -612,8 +888,43 @@
   }
   .own-tabs {
     display: grid;
-    grid-template-columns: repeat(4, minmax(0, 1fr));
+    grid-template-columns: repeat(auto-fit, minmax(5.2rem, 1fr));
     gap: 0.3rem;
+  }
+  .biz-summary,
+  .biz-sub {
+    display: grid;
+    gap: 0.3rem;
+    margin-top: 0.35rem;
+  }
+  .biz-ledger table {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: var(--t-xs);
+    margin-top: 0.25rem;
+  }
+  .biz-ledger th,
+  .biz-ledger td {
+    text-align: left;
+    padding: 0.15rem 0.3rem;
+    border-bottom: 1px solid var(--line);
+  }
+  .biz-form {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.3rem;
+    align-items: center;
+  }
+  .biz-form select,
+  .biz-form input {
+    min-height: 1.9rem;
+    padding: 0.15rem 0.35rem;
+    background: var(--asphalt);
+    color: var(--paper);
+    border: 1px solid var(--line);
+    border-radius: var(--r-sm);
+    font: inherit;
+    font-size: var(--t-xs);
   }
   .own-tabs button {
     min-height: 2.2rem;

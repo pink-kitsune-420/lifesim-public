@@ -135,6 +135,7 @@ export interface Interactable {
     | 'workshop'
     | 'sanitation'
     | 'gathering'
+    | 'business'
     | 'isru'
     | 'hydro'
     | 'deck'
@@ -1092,6 +1093,20 @@ function nearby(game: Game, ctrl: WorldController, everything: boolean): Interac
         beside: [`gathering:${g.kind}`],
       });
     }
+    for (const b of ctrl.getOpenWorld().businessesNear(me.x, me.z, reach(5.8))) {
+      out.push({
+        id: `business:${b.businessId}:${b.id}`,
+        kind: 'business',
+        label: b.name,
+        detail: `${b.open ? 'Open' : 'Closed'} · ${b.staffCount} staff on roster`,
+        verb: 'Manage business',
+        x: b.x,
+        z: b.z,
+        blocked: null,
+        target: `industry.manage-business|shift:${b.businessId}|`,
+        beside: [`business:${b.businessId}`],
+      });
+    }
     for (const st of ctrl.getOpenWorld().isruNear(me.x, me.z, reach(4.8))) {
       out.push({
         id: `isru:${st.id}:harvest`,
@@ -1578,6 +1593,7 @@ function nearby(game: Game, ctrl: WorldController, everything: boolean): Interac
     workshop: 0.25,
     sanitation: 0.28,
     gathering: 0.22,
+    business: 0.26,
     isru: 0.4,
     hydro: 0.35,
     adrift: 0,
@@ -1626,6 +1642,7 @@ function nearby(game: Game, ctrl: WorldController, everything: boolean): Interac
     workshop: 0.05,
     sanitation: 0.08,
     gathering: 0.04,
+    business: 0.06,
     isru: 0.15,
     hydro: 0.15,
     land: 9,

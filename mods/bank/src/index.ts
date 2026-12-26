@@ -20,7 +20,7 @@ import {
 import { ledgerOf, MONEY, moveMoney, pay, type MoneyMeta, type OutOfOrder } from '@lifesim/mod-core-life';
 import { phoneText } from '@lifesim/mod-phone';
 
-import { creditOffer, creditHistory, recordPayment } from './credit';
+import { businessLoanOffer, creditOffer, creditHistory, recordPayment } from './credit';
 export * from './credit';
 import { MONTH_DAYS, monthlyBudget, upcomingPayments, type PaymentSource } from './budget';
 export * from './budget';
@@ -241,6 +241,52 @@ function escalate(game: Game, id: string, b: BillState): void {
     game.narrate(`A letter from a debt collection agency: ${b.payee} has sold them your debt. ${money(owed)}, with their fee.`, 'bad');
     game.remember(game.world.playerId, [], `My ${lower(b.label)} went to debt collectors (${money(owed)}).`, { kind: 'money', salience: 7 });
   } else if (b.stage >= 2 && b.cuts === 'power') power(game, false);
+}
+
+/** Take out a business expansion loan backed by `creditOffer(game)` and credit history. */
+export function takeBusinessLoan(
+  game: Game,
+  businessName: string,
+  payee = 'Commercial Bank',
+): { ok: boolean; billId?: string; principal: number; dailyShare: number; message: string } {
+  const c = game.world.flags.collections as number | undefined;
+  if (c !== undefined && game.world.time - c < 60 * DAY) {
+    return { ok: false, principal: 0, dailyShare: 0, message: "The bank won't extend business credit after a debt collection." };
+  }
+  const offer = businessLoanOffer(game);
+  const billId = `biz-loan:${dayOf(game.world.time)}:${businessName
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '-')
+    .slice(0, 24)}`;
+  if (billsOf(game)[billId]) {
+    return { ok: false, principal: 0, dailyShare: 0, message: 'A business expansion loan is already active for that venture today.' };
+  }
+  const who = game.world.playerId;
+  pay(game, who, offer.principal, { with: payee, category: 'loans', note: `Business loan: ${businessName}` });
+  setBill(game, billId, {
+    label: `Business loan (${businessName})`,
+    payee,
+    amount: offer.payment,
+    principal: offer.principal,
+    rate: offer.rate,
+    every: 7,
+    cuts: null,
+    due: atDay(dayOf(game.world.time) + 7),
+    owed: 0,
+    stage: 0,
+    left: offer.weeks,
+  });
+  game.narrate(
+    `Business expansion loan approved: ${money(offer.principal)} deposited (${money(offer.payment)}/week for ${offer.weeks} weeks).`,
+    'good',
+  );
+  return {
+    ok: true,
+    billId,
+    principal: offer.principal,
+    dailyShare: offer.dailyShare,
+    message: `Approved ${money(offer.principal)} business loan (${money(offer.payment)}/wk × ${offer.weeks}).`,
+  };
 }
 
 /** At a bank counter it's "Bank"; anywhere else it's the banking app, which needs the phone. */
@@ -592,6 +638,27 @@ export const bank: ModDefinition = {
       perform(ctx) {
         const loan = billsOf(ctx.game).loan;
         if (loan?.principal) ctx.game.remember(ctx.actor.id, [], `Took out a ${money(loan.principal)} loan.`, { kind: 'money', salience: 5 });
+      },
+    });
+
+    api.action({
+      id: 'bank.business-loan',
+      label(ctx) {
+        const offer = businessLoanOffer(ctx.game);
+        return `Business loan: ${money(offer.principal)} · ${Math.round(offer.rate * 100)}% · ${money(offer.payment)}/wk × ${offer.weeks}w`;
+      },
+      category: 'Bank',
+      visible: (ctx) => ctx.place.tags.includes('bank') && ctx.actor.isPlayer === true,
+      available(ctx) {
+        if (!ctx.game.isOpen(ctx.place)) return 'The bank is closed.';
+        const c = ctx.game.world.flags.collections as number | undefined;
+        if (c !== undefined && ctx.game.world.time - c < 60 * DAY) return "The bank won't extend business credit after a debt collection.";
+        return true;
+      },
+      minutes: 30,
+      perform(ctx) {
+        const res = takeBusinessLoan(ctx.game, 'Enterprise Expansion', ctx.place.name);
+        if (!res.ok) ctx.game.narrate(res.message, 'warn');
       },
     });
 

@@ -45,6 +45,15 @@ import {
   registerSpeciesOrigin,
   unregisterSpeciesOrigin,
   listSpeciesOrigins,
+  registerBusinessTemplate,
+  unregisterBusinessTemplate,
+  businessTemplatesOf,
+  registerExternalShopStock,
+  unregisterExternalShopStock,
+  registerExternalPriceModifier,
+  unregisterExternalPriceModifier,
+  townMoodNotes,
+  businessesOf,
 } from '@lifesim/bundled';
 import { session } from './lib/session.svelte';
 import App from './App.svelte';
@@ -225,6 +234,36 @@ const modApi = {
     const who = actorId || g.player.id;
     if (!g.world.characters[who]) return null;
     return divergentNeedSummaryOf(g, who);
+  },
+  // Additive (Living Economy & World Extensions): neutral runtime extension registries for packs & add-ons.
+  registerBusinessTemplate,
+  unregisterBusinessTemplate,
+  businessTemplatesOf,
+  registerExternalShopStock,
+  unregisterExternalShopStock,
+  registerExternalPriceModifier,
+  unregisterExternalPriceModifier,
+  townMoodNotes,
+  getLivingWorldSnapshot(district?: string) {
+    const g = session.game;
+    if (!g) return null;
+    const loc = g.world.places[g.player.location];
+    const dist = district ?? loc?.district;
+    return {
+      district: dist ?? null,
+      moodNotes: townMoodNotes(g, dist),
+      businesses: businessesOf(g.world).map((b) => ({
+        id: b.id,
+        name: b.name,
+        kind: b.kind,
+        era: b.era,
+        district: b.district,
+        open: b.open,
+        staffCount: b.staff.length,
+      })),
+      household: (g.world.flags.households as Record<string, unknown> | undefined) ?? null,
+      townLife: (g.world.flags.townLife as Record<string, unknown> | undefined) ?? null,
+    };
   },
   getActorSensoryProfile(actorId?: string) {
     const g = session.game;

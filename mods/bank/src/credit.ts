@@ -18,3 +18,14 @@ export function creditOffer(game: Game) {
   const weeks = 6;
   return { limit, principal, rate, weeks, payment: Math.round((principal * (1 + rate) * 100) / weeks) / 100 };
 }
+
+/** Business expansion loan offer scaled directly off `creditOffer(game)` and credit history. */
+export function businessLoanOffer(game: Game) {
+  const base = creditOffer(game);
+  const principal = Math.round(base.principal * 4);
+  const rate = Math.max(0.06, Math.round((base.rate - 0.01) * 100) / 100);
+  const weeks = base.rate <= 0.08 ? 12 : base.rate <= 0.1 ? 10 : 8;
+  const payment = Math.round((principal * (1 + rate) * 100) / weeks) / 100;
+  const dailyShare = Math.round((payment / 7) * 100) / 100;
+  return { principal, rate, weeks, payment, dailyShare };
+}

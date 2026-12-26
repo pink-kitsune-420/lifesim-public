@@ -10,6 +10,24 @@ import {
   type ShopStockHook,
   type TradeGoods,
 } from '@lifesim/mod-core-life';
+import {
+  acquireBusiness,
+  availableBusinessListings,
+  businessAt,
+  businessById,
+  businessMarkupFactor,
+  businessesStateOf,
+  externalShopStockOf,
+  playerBusinessesOf,
+  reduceBusinessFire,
+  reduceBusinessHire,
+  reduceBusinessPolicy,
+  stepOwnedBusinesses,
+  workOwnerShift,
+  type BusinessesWorldState,
+  type BusinessPolicyPatch,
+  type BusinessStaff,
+} from './businesses';
 import { INDUSTRY_ITEMS, recipesForFacility, type FacilityKind } from './catalog';
 import {
   adjustShopStock,
@@ -28,6 +46,7 @@ import {
   type ShopStockState,
 } from './supply';
 
+export * from './businesses';
 export * from './catalog';
 export * from './supply';
 
@@ -115,22 +134,54 @@ export const industry: ModDefinition = {
       },
       describe: () => null,
     });
+    api.event<{ state: BusinessesWorldState }>({
+      id: 'industry.businesses',
+      reduce(world, d) {
+        world.flags.businesses = structuredClone(d.state) as unknown as Json;
+      },
+      describe: () => null,
+    });
+    api.event<{ businessId: Id; member: BusinessStaff }>({
+      id: 'business.hire',
+      reduce(world, d) {
+        reduceBusinessHire(world, d.businessId, d.member);
+      },
+      describe: () => null,
+    });
+    api.event<{ businessId: Id; npcId: Id }>({
+      id: 'business.fire',
+      reduce(world, d) {
+        reduceBusinessFire(world, d.businessId, d.npcId);
+      },
+      describe: () => null,
+    });
+    api.event<{ businessId: Id; patch: BusinessPolicyPatch }>({
+      id: 'business.set-policy',
+      reduce(world, d) {
+        reduceBusinessPolicy(world, d.businessId, d.patch);
+      },
+      describe: () => null,
+    });
 
     api.registry<PriceModifier>('price-modifiers').add({
       id: 'industry.supply',
-      factor: (game, place) => supplyPriceFactor(game, place),
+      factor: (game, place) => Math.round(supplyPriceFactor(game, place) * businessMarkupFactor(game, place) * 1000) / 1000,
     });
 
     api.registry<ShopStockHook>('shop-stock').add({
       id: 'industry.stock',
       stockOf(game, place, item) {
         if (supplyModeOf(game) === 'abundant') return null;
+        const ext = externalShopStockOf(game, place, item.id);
+        if (ext !== null) return ext;
         const s = shopStockStateOf(game.world, place);
         if (!s || !(item.id in s.items)) return null;
         return s.items[item.id]!;
       },
       blockReason(game, place, item) {
         if (supplyModeOf(game) !== 'strict') return null;
+        const ext = externalShopStockOf(game, place, item.id);
+        if (ext !== null) return ext <= 0 ? 'Out of stock.' : null;
         const s = shopStockStateOf(game.world, place);
         if (!s || !(item.id in s.items)) return null;
         return s.items[item.id]! <= 0 ? 'Out of stock — wait for warehouse delivery or sell one here.' : null;
@@ -147,6 +198,7 @@ export const industry: ModDefinition = {
       run(game) {
         ensureIndustryWorld(game);
         stepIndustrySupply(game);
+        stepOwnedBusinesses(game);
       },
     });
 
@@ -235,12 +287,85 @@ export const industry: ModDefinition = {
       },
     });
 
+    api.action({
+      id: 'industry.manage-business',
+      label: 'Manage business',
+      category: 'Industry',
+      minutes: 15,
+      visible: (ctx) =>
+        !!ctx.actor.isPlayer &&
+        (!!businessAt(ctx.game.world, ctx.place.id) ||
+          availableBusinessListings(ctx.game).some((l) => l.placeId === ctx.place.id) ||
+          (worldPositionOf(ctx.game.world, ctx.actor.id)?.beside ?? []).some((b) => b.startsWith('business:'))),
+      variants: (ctx) => {
+        const out: { key: string; label: string; description?: string }[] = [];
+        const tokens = (worldPositionOf(ctx.game.world, ctx.actor.id)?.beside ?? []).filter((b) => b.startsWith('business:')).map((b) => b.slice(9));
+        const biz = businessAt(ctx.game.world, ctx.place.id) ?? tokens.map((id) => businessById(ctx.game.world, id)).find((b) => !!b);
+        if (biz) {
+          out.push({
+            key: `shift:${biz.id}`,
+            label: `Work owner shift at ${biz.name}`,
+            description: 'Boost shelf stock and earn immediate revenue.',
+          });
+          return out;
+        }
+        const listing = availableBusinessListings(ctx.game).find((l) => l.placeId === ctx.place.id);
+        if (listing) {
+          out.push({ key: `lease:${listing.id}`, label: `Lease ${listing.name} (${listing.leaseDaily}/day)` });
+          out.push({ key: `buy:${listing.id}`, label: `Buy ${listing.name} (${listing.buyPrice})` });
+        }
+        return out;
+      },
+      perform(ctx) {
+        const key = ctx.variant?.key ?? '';
+        if (key.startsWith('shift:')) {
+          workOwnerShift(ctx.game, key.slice(6), ctx.actor.id);
+          return;
+        }
+        if (key.startsWith('lease:')) {
+          const r = acquireBusiness(ctx.game, ctx.actor.id, key.slice(6), 'leased');
+          if (!r.ok) ctx.game.narrate(r.reason ?? 'Could not lease business.', 'warn');
+          return;
+        }
+        if (key.startsWith('buy:')) {
+          const r = acquireBusiness(ctx.game, ctx.actor.id, key.slice(4), 'owned');
+          if (!r.ok) ctx.game.narrate(r.reason ?? 'Could not purchase business.', 'warn');
+          return;
+        }
+        const own = playerBusinessesOf(ctx.game, ctx.actor.id)[0];
+        if (own) workOwnerShift(ctx.game, own.id, ctx.actor.id);
+      },
+    });
+
+    api.action({
+      id: 'industry.owner-shift',
+      label: 'Run owner shift',
+      category: 'Industry',
+      minutes: 45,
+      visible: (ctx) => !!ctx.actor.isPlayer && !!businessAt(ctx.game.world, ctx.place.id),
+      available: (ctx) => {
+        const biz = businessAt(ctx.game.world, ctx.place.id);
+        if (!biz) return false;
+        return biz.ownerId === ctx.actor.id || 'Only the owner can run a manager shift.';
+      },
+      perform(ctx) {
+        const biz = businessAt(ctx.game.world, ctx.place.id);
+        if (biz) workOwnerShift(ctx.game, biz.id, ctx.actor.id);
+      },
+    });
+
     registerDialogueContextHook({
       id: 'industry',
       resolve({ game, speakerId }) {
         if (!game.content.isLoaded('industry')) return null;
         const c = game.world.characters[speakerId];
         if (!c) return null;
+        const staff = c.flags.businessStaff as { businessId?: Id; businessName?: string; role?: string; shift?: string } | undefined;
+        if (staff?.businessId) {
+          const biz = businessById(game.world, staff.businessId) ?? businessesStateOf(game.world).businesses[staff.businessId];
+          const bName = biz?.name ?? staff.businessName ?? 'a local business';
+          return { sceneNotes: [`You work the ${staff.shift ?? 'day'} shift as a ${staff.role ?? 'clerk'} at ${bName}.`] };
+        }
         const worker = c.flags.industryWorker as { facilityId?: Id; role?: string } | undefined;
         if (worker?.facilityId) {
           const f = facilityOf(game.world, worker.facilityId);

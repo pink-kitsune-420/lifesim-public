@@ -222,6 +222,15 @@ export class Residents {
     for (const c of this.others()) {
       const paused = pausedTripOf(c, world.time)?.paused;
       const walking = c.location === STREET ? residentOnStreet(world, c.id, this.now) : null;
+      const staffMeta = c.flags.businessStaff as
+        { businessId?: string; businessName?: string; placeId?: string; role?: string; shift?: 'day' | 'evening' } | undefined;
+      const onStaffShift =
+        !!staffMeta?.placeId &&
+        staffMeta.placeId === placeId &&
+        !stormy &&
+        !hasFire &&
+        !isLost(c) &&
+        (staffMeta.shift === 'evening' ? tod >= 960 && tod < 1380 : tod >= 480 && tod < 1020);
       let at: (Point & { yaw: number }) | null = null;
       let motion = 'idle';
       let doing = 'on the way somewhere';
@@ -234,6 +243,20 @@ export class Residents {
       } else if (walking) {
         at = walking;
         if (stormy) doing = 'hurrying out of the storm';
+      } else if (onStaffShift && anchor) {
+        const bSpot =
+          open.businessesNear(anchor.x, anchor.z, 24).find((b) => b.businessId === staffMeta!.businessId) ??
+          open.businessesNear(anchor.x, anchor.z, 24)[0];
+        const base = bSpot ?? anchor;
+        const h = hashText(c.id);
+        const offsetX = bSpot ? 1.4 + (h % 3) * 0.55 : 2.1;
+        const offsetZ = bSpot ? 1.1 : 1.5;
+        const pt = open.nearestFree(base.x + offsetX, base.z + offsetZ, 0.35);
+        at = { ...pt, yaw: Math.atan2(base.x - pt.x, base.z - pt.z) };
+        posture = 'stand';
+        motion = 'working';
+        doing = `working ${staffMeta!.shift ?? 'day'} shift at ${staffMeta!.businessName ?? 'shop'}`;
+        gatheredAtSpot = true;
       } else if (anchor && c.location === placeId) {
         const h = hashText(c.id);
         const attendeeIndex = gatheringHere && gathering ? gathering.attendees.indexOf(c.id) : -1;

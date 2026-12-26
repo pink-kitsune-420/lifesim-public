@@ -615,6 +615,7 @@ export class StreetState {
     else if (i.kind === 'workshop') void this.useWorkshop(i);
     else if (i.kind === 'sanitation') void this.useSanitation(i);
     else if (i.kind === 'gathering') void this.useGathering(i);
+    else if (i.kind === 'business') void this.useBusiness(i);
     else if (i.kind === 'isru' || i.kind === 'hydro') void this.useIsru(i);
     else if (i.kind === 'adrift') void this.atHull(i);
     else if (i.kind === 'way') this.usePortal(i.portal!, true);
@@ -782,6 +783,20 @@ export class StreetState {
       const res = await session.perform(i.target);
       if (!res.ok) this.notice = res.reason ?? 'Unable to join gathering right now.';
       else this.notice = `${i.verb}: ${i.label}.`;
+    } finally {
+      this.busy = false;
+    }
+  }
+
+  private async useBusiness(i: Interactable): Promise<void> {
+    if (this.busy || !i.target) return;
+    this.busy = true;
+    try {
+      this.ctrl?.noteBeside(i.beside ?? []);
+      session.mutate((g) => recordWorldPosition(g));
+      const res = await session.perform(i.target);
+      if (!res.ok) this.notice = res.reason ?? 'Open Ownership → Businesses to manage this venue.';
+      else this.notice = `${i.label}: shift worked — manage roster & P&L in Ownership → Businesses.`;
     } finally {
       this.busy = false;
     }
