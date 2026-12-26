@@ -112,6 +112,32 @@ export function buildAiContinuityContext(game: Game, opts: AiContinuityOptions):
   ];
   if (env.crowd) surroundings.push(`${env.crowd} other${env.crowd === 1 ? '' : 's'} here`);
   for (const note of townMoodNotes(game, place?.district).slice(0, 3)) surroundings.push(note);
+  const hhState = game.world.flags.households as
+    | {
+        byHome?: Record<
+          string,
+          {
+            members?: { npcId: string; role: string }[];
+            heirId?: string;
+            engagement?: { marriedDay?: number; ceremonyKind?: string; partnerId?: string };
+          }
+        >;
+      }
+    | undefined;
+  const myHh = me.homeId ? hhState?.byHome?.[me.homeId] : undefined;
+  if (myHh) {
+    if (myHh.engagement?.marriedDay !== undefined && myHh.engagement.partnerId) {
+      const pn = game.world.characters[myHh.engagement.partnerId]?.name;
+      if (pn) surroundings.push(`celebrated ${myHh.engagement.ceremonyKind ?? 'ceremony'} with ${pn}`);
+    }
+    if (myHh.heirId) {
+      const hn = game.world.characters[myHh.heirId]?.name;
+      if (hn) surroundings.push(`designated adult heir: ${hn}`);
+    }
+  }
+  const factList = game.world.flags.facts as { text?: string; juicy?: number }[] | undefined;
+  const topRumor = Array.isArray(factList) ? factList.filter((f) => (f?.juicy ?? 0) >= 3 && typeof f.text === 'string').at(-1) : undefined;
+  if (topRumor?.text) surroundings.push(`rumor: ${topRumor.text.slice(0, 80)}`);
 
   const feeling: string[] = [];
   if (game.content.derived.get('mood')) {

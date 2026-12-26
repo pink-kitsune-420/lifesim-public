@@ -16,6 +16,7 @@ export type TownAlertKind =
   | 'storm'
   | 'market-day'
   | 'council-debate'
+  | 'ceremony'
   | 'court-ruling'
   | 'smuggling'
   | 'supply-shortage'
@@ -76,6 +77,11 @@ const CHATTER_LINES: Readonly<Record<TownAlertKind, readonly string[]>> = {
     'The Council should hear from the whole ward tonight.',
     'Let us see how the motion on upkeep goes.',
     'Good turnout at the forum this Thursday.',
+  ],
+  ceremony: [
+    'What a lovely day for a ceremony and a toast!',
+    'Raise a glass to the happy couple!',
+    'The floral arch looks wonderful out on the green.',
   ],
   'court-ruling': [
     'Did you hear the latest ruling posted at the docket?',
@@ -149,6 +155,7 @@ interface DuckSignals {
   openMotions: number;
   smugglingHigh: boolean;
   recentRuling: boolean;
+  activeCeremony: string | null;
 }
 
 function readWorldSignals(world: World, district?: string): DuckSignals {
@@ -226,7 +233,19 @@ function readWorldSignals(world: World, district?: string): DuckSignals {
     recentRuling = Object.values(justice.cases ?? {}).some((c) => c?.status === 'contested-won' || c?.status === 'contested-lost');
   }
 
-  return { fires, storm: isStormy(world), shortages, sanitationIssues, curfews, openMotions, smugglingHigh, recentRuling };
+  let activeCeremony: string | null = null;
+  const hh = flags.households as
+    { byHome?: Record<string, { engagement?: { active?: boolean; ceremonyKind?: string; ceremonyVenueId?: string } }> } | undefined;
+  if (hh?.byHome) {
+    for (const h of Object.values(hh.byHome)) {
+      if (h?.engagement?.active && h.engagement.ceremonyVenueId) {
+        activeCeremony = h.engagement.ceremonyKind ?? 'Celebration';
+        break;
+      }
+    }
+  }
+
+  return { fires, storm: isStormy(world), shortages, sanitationIssues, curfews, openMotions, smugglingHigh, recentRuling, activeCeremony };
 }
 
 /** Concise town mood observations for AI dialogue continuity and narration hooks. Pure and circular-import free. */
@@ -238,6 +257,9 @@ export function townMoodNotes(game: Game, district?: string): string[] {
   }
   if (sig.storm) {
     notes.push('a storm is moving across town, making streets hurried and tense');
+  }
+  if (sig.activeCeremony) {
+    notes.push(`a joyful ${sig.activeCeremony} celebration is bringing neighbors together`);
   }
   const gathering = townLifeOf(game.world).activeGathering;
   if (gathering && (!district || gathering.district === district)) {
@@ -375,23 +397,25 @@ export function stepTownLife(game: Game): boolean {
     ? 'fire'
     : sig.storm
       ? 'storm'
-      : activeGathering?.kind === 'market-day'
-        ? 'market-day'
-        : activeGathering?.kind === 'council-debate'
-          ? 'council-debate'
-          : sig.smugglingHigh
-            ? 'smuggling'
-            : sig.recentRuling
-              ? 'court-ruling'
-              : sig.shortages.length
-                ? 'supply-shortage'
-                : sig.sanitationIssues.length
-                  ? 'sanitation'
-                  : tod >= 420 && tod <= 1140
-                    ? bucket % 2 === 0
-                      ? 'garden'
-                      : 'forage'
-                    : 'daily';
+      : sig.activeCeremony
+        ? 'ceremony'
+        : activeGathering?.kind === 'market-day'
+          ? 'market-day'
+          : activeGathering?.kind === 'council-debate'
+            ? 'council-debate'
+            : sig.smugglingHigh
+              ? 'smuggling'
+              : sig.recentRuling
+                ? 'court-ruling'
+                : sig.shortages.length
+                  ? 'supply-shortage'
+                  : sig.sanitationIssues.length
+                    ? 'sanitation'
+                    : tod >= 420 && tod <= 1140
+                      ? bucket % 2 === 0
+                        ? 'garden'
+                        : 'forage'
+                      : 'daily';
 
   const speakersPool = Object.values(game.world.characters)
     .filter((c) => !c.isPlayer && !c.flags.fallen && !c.flags.lost)

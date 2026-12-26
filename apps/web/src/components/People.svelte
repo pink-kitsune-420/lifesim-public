@@ -38,10 +38,25 @@
       })
       .sort((a, b) => (a.lastTalk ?? 1e9) - (b.lastTalk ?? 1e9));
   });
+  const rumors = $derived.by(() => {
+    session.version;
+    const g = session.game!;
+    const facts = (g.world.flags.facts as { text?: string; juicy?: number }[] | undefined) ?? [];
+    return facts
+      .filter((f) => (f?.juicy ?? 0) >= 3 && typeof f.text === 'string')
+      .slice(-3)
+      .reverse();
+  });
 </script>
 
 <div class="people scroll">
   <h3 id="phone-people" tabindex="-1">People you know</h3>
+  {#if rumors.length}
+    <div class="rumor-digest" aria-label="Town rumor digest">
+      <strong>Around town</strong>
+      {#each rumors as r, idx (idx)}<p class="bio">• {r.text}</p>{/each}
+    </div>
+  {/if}
   {#if v.length}<label>Find a resident <input type="search" bind:value={query} /></label>{/if}
   {#if v.length === 0}
     <p class="empty">You don't know anyone yet. Introduce yourself to someone; people turn up in different places at different hours.</p>

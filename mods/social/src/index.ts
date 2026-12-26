@@ -11,9 +11,25 @@ import { registerWantScenes } from './wantscene';
 import { registerLifeScenes } from './lifescenes';
 import { registerFeed } from './feed';
 import { contactOf, phoneText } from '@lifesim/mod-phone';
-import { addFact, learnedFrom, learnFact, registerGossip } from './gossip';
+import { addFact, learnedFrom, learnFact, propagateGatheringRumors, registerGossip } from './gossip';
 import { noteBeat, registerHistory } from './history';
+import {
+  addHouseholdMember,
+  CEREMONY_THEMES,
+  designateAdultHeir,
+  householdForHome,
+  performCeremony,
+  playerHouseholdOf,
+  proposeEngagement,
+  scheduleCeremony,
+  stepHouseholds,
+  succeedToHeir,
+  type HouseholdsWorldState,
+} from './households';
 import { registerPromises } from './promises';
+
+export * from './households';
+export { propagateGatheringRumors };
 import {
   fmtDuration,
   hm,
@@ -876,5 +892,76 @@ export const social: ModDefinition = {
     registerReachOut(api);
     registerStages(api);
     registerFeed(api);
+
+    api.event<{ state: HouseholdsWorldState }>({
+      id: 'social.households',
+      reduce(world, d) {
+        world.flags.households = structuredClone(d.state) as never;
+      },
+      describe: () => null,
+    });
+    api.system({
+      id: 'social.households-tick',
+      every: 60,
+      run(game) {
+        stepHouseholds(game);
+      },
+    });
+    api.action({
+      id: 'social.propose-engagement',
+      label: 'Propose engagement',
+      category: 'Romance',
+      target: 'character',
+      minutes: 20,
+      visible: (ctx) =>
+        !!ctx.actor.isPlayer &&
+        !!ctx.target &&
+        !ctx.target.isPlayer &&
+        ctx.target.age >= 18 &&
+        ctx.actor.age >= 18 &&
+        !playerHouseholdOf(ctx.game)?.engagement,
+      perform(ctx) {
+        const r = proposeEngagement(ctx.game, ctx.actor.id, ctx.target!.id);
+        if (!r.ok) ctx.game.narrate(r.reason ?? 'Could not propose.', 'warn');
+      },
+    });
+    api.action({
+      id: 'social.perform-ceremony',
+      label: 'Begin ceremony & toast guests',
+      category: 'Social',
+      minutes: 60,
+      visible: (ctx) => !!ctx.actor.isPlayer && !!playerHouseholdOf(ctx.game)?.engagement?.active,
+      perform(ctx) {
+        const r = performCeremony(ctx.game, ctx.actor.id);
+        if (!r.ok) ctx.game.narrate(r.reason ?? 'Could not hold ceremony.', 'warn');
+      },
+    });
+    api.action({
+      id: 'social.designate-heir',
+      label: 'Designate adult heir (18+)',
+      category: 'Social',
+      target: 'character',
+      minutes: 15,
+      visible: (ctx) => !!ctx.actor.isPlayer && !!ctx.target && !ctx.target.isPlayer && ctx.target.age >= 18 && ctx.actor.age >= 18,
+      perform(ctx) {
+        const r = designateAdultHeir(ctx.game, ctx.actor.id, ctx.target!.id);
+        if (!r.ok) ctx.game.narrate(r.reason ?? 'Could not designate heir.', 'warn');
+      },
+    });
+    api.action({
+      id: 'social.succeed-heir',
+      label: 'Pass estate to adult heir',
+      category: 'Social',
+      minutes: 30,
+      visible: (ctx) => !!ctx.actor.isPlayer && !!playerHouseholdOf(ctx.game)?.heirId,
+      perform(ctx) {
+        const r = succeedToHeir(ctx.game, ctx.actor.id);
+        if (!r.ok) ctx.game.narrate(r.reason ?? 'Could not complete succession.', 'warn');
+      },
+    });
+    void addHouseholdMember;
+    void CEREMONY_THEMES;
+    void householdForHome;
+    void scheduleCeremony;
   },
 };

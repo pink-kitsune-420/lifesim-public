@@ -215,6 +215,7 @@ export class Residents {
     const calmDaytime = !stormy && !hasFire && tod >= 420 && tod <= 1020;
     const anchor = openAir ?? (hasFire ? open.doorOf(placeId) : null);
     const gSpot = gatheringHere && anchor ? open.gatheringsNear(anchor.x, anchor.z, 28)[0] : undefined;
+    const cerSpot = anchor ? open.ceremoniesNear(anchor.x, anchor.z, 28)[0] : undefined;
     const benches: Point[] = [];
     if (anchor && !hasFire)
       for (const o of open.near(anchor.x, anchor.z, 20).flatMap((c) => c.objects))
@@ -256,6 +257,15 @@ export class Residents {
         posture = 'stand';
         motion = 'working';
         doing = `working ${staffMeta!.shift ?? 'day'} shift at ${staffMeta!.businessName ?? 'shop'}`;
+        gatheredAtSpot = true;
+      } else if (cerSpot && !hasFire && !isLost(c) && (cerSpot.guests.includes(c.id) || c.location === cerSpot.venueId)) {
+        const gIdx = Math.max(0, cerSpot.guests.indexOf(c.id));
+        const spread = (gIdx - 1) * 0.6;
+        const pt = open.nearestFree(cerSpot.x + Math.sin(spread) * 2.8, cerSpot.z + 2.2 + Math.cos(spread) * 0.7, 0.35);
+        at = { ...pt, yaw: Math.atan2(cerSpot.x - pt.x, cerSpot.z - pt.z) };
+        posture = 'stand';
+        motion = 'talking';
+        doing = `celebrating ${cerSpot.label}`;
         gatheredAtSpot = true;
       } else if (anchor && c.location === placeId) {
         const h = hashText(c.id);

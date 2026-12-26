@@ -17,6 +17,7 @@
     homeContainerId,
     homeStorageSummary,
     playerBusinessesOf,
+    playerHouseholdOf,
     resolveItemAsset,
     setBusinessPolicy,
     setEquippedBag,
@@ -153,6 +154,11 @@
     const hireCandidates = hasIndustry ? eligibleBusinessCandidates(g, ownedBusinesses[0]?.id) : [];
     const supplyOpts = hasIndustry ? businessSupplyOptions(g) : [];
     const loanOffer = hasBank ? businessLoanOffer(g) : null;
+    const household = g.content.isLoaded('social') ? playerHouseholdOf(g, me.id) : null;
+    const rumorDigest = ((g.world.flags.facts as { text?: string; juicy?: number }[] | undefined) ?? [])
+      .filter((f) => (f?.juicy ?? 0) >= 3 && typeof f.text === 'string')
+      .slice(-3)
+      .reverse();
 
     return {
       slots,
@@ -185,6 +191,8 @@
       hireCandidates,
       supplyOpts,
       loanOffer,
+      household,
+      rumorDigest,
     };
   });
 
@@ -569,6 +577,42 @@
     </div>
   {:else if tab === 'home'}
     <div class="pane">
+      {#if data.household}
+        <div class="card" data-testid="household-summary">
+          <div class="card-head">
+            <strong>Shared Household · Harmony {data.household.harmony}%</strong>
+            <span class="tag">Pool {money(data.household.poolBalance)} · Ch. {data.household.chapterCount}</span>
+          </div>
+          <div class="btn-wrap">
+            <span class="tag">{data.household.members.length + 1} adults (18+)</span>
+            {#if data.household.engagement}
+              <span class="tag">
+                {data.household.engagement.ceremonyKind}: {data.household.engagement.marriedDay !== undefined ? 'Celebrated' : 'Planned'}
+              </span>
+            {/if}
+            {#if data.household.heirId}
+              <span class="tag">Heir: {session.game?.world.characters[data.household.heirId]?.name ?? data.household.heirId}</span>
+            {/if}
+          </div>
+          {#if data.household.chores.length}
+            <div class="btn-wrap">
+              {#each data.household.chores as ch (ch.npcId)}
+                <span class="tag">{session.game?.world.characters[ch.npcId]?.name ?? ch.npcId}: {ch.task}</span>
+              {/each}
+            </div>
+          {/if}
+        </div>
+      {/if}
+      {#if data.rumorDigest.length}
+        <div class="card">
+          <div class="card-head"><strong>Town Rumor Digest</strong></div>
+          <div class="biz-summary">
+            {#each data.rumorDigest as rm, idx (idx)}
+              <small class="muted">• {rm.text}</small>
+            {/each}
+          </div>
+        </div>
+      {/if}
       {#if data.placedFurn.length}
         <div class="list-grid">
           {#each data.placedFurn as f, i (f.id + '-' + i)}

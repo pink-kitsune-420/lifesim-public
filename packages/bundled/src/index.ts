@@ -6,6 +6,34 @@ import type { ModDefinition } from '@lifesim/engine';
 import { coreLife } from '@lifesim/mod-core-life';
 import { activities } from '@lifesim/mod-activities';
 import { social } from '@lifesim/mod-social';
+export {
+  addHouseholdMember,
+  assignHouseholdChore,
+  CEREMONY_THEMES,
+  contributeHouseholdPool,
+  designateAdultHeir,
+  householdForHome,
+  HOUSEHOLDS_STATE,
+  householdsStateOf,
+  inferCeremonyEra,
+  performCeremony,
+  playerHouseholdOf,
+  propagateGatheringRumors,
+  proposeEngagement,
+  scheduleCeremony,
+  stepHouseholds,
+  succeedToHeir,
+  type CeremonyEra,
+  type CeremonyTheme,
+  type ChoreAssignment,
+  type EngagementState,
+  type HouseholdChoreTask,
+  type HouseholdMember,
+  type HouseholdMemberRole,
+  type HouseholdOpResult,
+  type HouseholdState,
+  type HouseholdsWorldState,
+} from '@lifesim/mod-social';
 import { weather } from '@lifesim/mod-weather';
 import { work } from '@lifesim/mod-work';
 import { transport } from '@lifesim/mod-transport';

@@ -137,6 +137,7 @@ export interface Interactable {
     | 'gathering'
     | 'business'
     | 'justice'
+    | 'ceremony'
     | 'isru'
     | 'hydro'
     | 'deck'
@@ -1108,6 +1109,20 @@ function nearby(game: Game, ctrl: WorldController, everything: boolean): Interac
         });
       }
     }
+    for (const cer of ctrl.getOpenWorld().ceremoniesNear(me.x, me.z, reach(6.5))) {
+      out.push({
+        id: `ceremony:${cer.id}`,
+        kind: 'ceremony',
+        label: `${cer.label} Arch`,
+        detail: `${cer.guests.length} invited adult guest${cer.guests.length === 1 ? '' : 's'}`,
+        verb: 'Begin ceremony / Toast guests',
+        x: cer.x,
+        z: cer.z,
+        blocked: null,
+        target: 'social.perform-ceremony||',
+        beside: [`ceremony:${cer.id}`],
+      });
+    }
     for (const j of ctrl.getOpenWorld().justiceNear(me.x, me.z, reach(6.8))) {
       out.push({
         id: `justice:${j.id}`,
@@ -1624,6 +1639,7 @@ function nearby(game: Game, ctrl: WorldController, everything: boolean): Interac
     gathering: 0.22,
     business: 0.26,
     justice: 0.25,
+    ceremony: 0.28,
     isru: 0.4,
     hydro: 0.35,
     adrift: 0,
@@ -1674,6 +1690,7 @@ function nearby(game: Game, ctrl: WorldController, everything: boolean): Interac
     gathering: 0.04,
     business: 0.06,
     justice: 0.05,
+    ceremony: 0.07,
     isru: 0.15,
     hydro: 0.15,
     land: 9,

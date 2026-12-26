@@ -235,6 +235,10 @@ export function registerGossip(api: ModApi): void {
     id: 'social.gossip',
     every: 60,
     run(game) {
+      const tl = game.world.flags.townLife as { activeGathering?: { kind: string; attendees: Id[] } } | undefined;
+      if (tl?.activeGathering?.attendees?.length) {
+        propagateGatheringRumors(game, tl.activeGathering);
+      }
       const w = game.world;
       const t = w.time;
       const hour = minuteOfDay(t) / 60;
@@ -337,4 +341,27 @@ export function learnedFrom(ctx: ActionCtx, about: Id, text: string, juicy = 3):
   const g = ctx.game;
   const f = addFact(g, { id: `personal:${about}:${text}`, about: [about], text, kind: 'personal', juicy }, [about]);
   learnFact(g, f, ctx.actor.id, about, 'told');
+}
+
+/** Deterministic gathering-driven rumor propagation (zero `game.rng` mutations). */
+export function propagateGatheringRumors(game: Game, gathering: { kind: string; attendees: readonly Id[] }): number {
+  const attendees = gathering.attendees.filter((id) => !!game.world.characters[id] && !game.world.characters[id]!.isPlayer);
+  if (attendees.length < 2) return 0;
+  let spread = 0;
+  const t = game.world.time;
+  const fresh = allFacts(game)
+    .filter((f) => t - f.t <= FRESH && f.juicy >= 3)
+    .slice(-12);
+  for (const f of fresh) {
+    const known = new Set(f.known.map((k) => k.who));
+    const teller = attendees.find((id) => known.has(id) && !(f.kind === 'personal' && f.about.includes(id)));
+    if (!teller) continue;
+    for (const listener of attendees) {
+      if (listener === teller || known.has(listener)) continue;
+      learnFact(game, f, listener, teller, 'told');
+      known.add(listener);
+      spread++;
+    }
+  }
+  return spread;
 }

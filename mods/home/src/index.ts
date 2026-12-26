@@ -591,10 +591,26 @@ export const home: ModDefinition = {
         const place = game.world.places[me.homeId ?? ''];
         if (!place) return null;
         const items = pieces(game, place.id).map((d) => ({ text: d.name.replace(/^an? /, '').replace(/^./, (c) => c.toUpperCase()) }));
-        const blocks: { type: 'text'; text: string; tone?: 'muted' }[] = [{ type: 'text', text: place.name }];
+        const blocks: ({ type: 'text'; text: string; tone?: 'muted' } | { type: 'list'; items: { text: string }[] })[] = [
+          { type: 'text', text: place.name },
+        ];
         if (!items.length)
           blocks.push({ type: 'text', text: place.tags.includes('dorm') ? 'A bunk in a shared dorm.' : 'Bare walls for now.', tone: 'muted' });
-        return { title: 'Home', blocks: items.length ? [...blocks, { type: 'list', items }] : blocks };
+        else blocks.push({ type: 'list', items });
+        const hh = (
+          game.world.flags.households as
+            | { byHome?: Record<string, { members?: { npcId: string; role: string }[]; poolBalance?: number; harmony?: number; heirId?: string }> }
+            | undefined
+        )?.byHome?.[place.id];
+        if (hh) {
+          const heirName = hh.heirId ? (game.world.characters[hh.heirId]?.name ?? hh.heirId) : 'None';
+          blocks.push({
+            type: 'text',
+            text: `Household: ${(hh.members?.length ?? 0) + 1} adults · Harmony ${hh.harmony ?? 0}% · Pool ${money(hh.poolBalance ?? 0)} · Heir: ${heirName}`,
+            tone: 'muted',
+          });
+        }
+        return { title: 'Home', blocks };
       },
     });
   },
