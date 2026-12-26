@@ -58,6 +58,18 @@ import {
   type LandSpot,
   type ReadyPlan,
 } from './house';
+import {
+  handPlaceCandidates,
+  newEmptyHouse,
+  PAINT_SWATCHES,
+  paintPieceByHand,
+  pieceLabel,
+  placePieceByHand,
+  previewRemove,
+  removePieceByHand,
+  stepInfoFor,
+  workPieceStep,
+} from './hand';
 import { GATHERED, kitOf, MATERIALS, partBook, PARTS, type BuildingPart, type PartNeed } from './parts';
 import { METHODS, type BuildMethod } from './methods';
 import { CELL } from './plan';
@@ -65,6 +77,7 @@ import { wontStand } from './structure';
 import { arrivalSays, arrivesAt, bookWork, BUILDING, crewDays, runSites, settleHouse, workOn } from './work';
 
 export * from './frame';
+export * from './hand';
 export * from './house';
 export * from './methods';
 export * from './parts';
@@ -269,7 +282,7 @@ export const building: ModDefinition = {
         const all = readyPlans(ctx.game).map(({ ready, draft }) => ({ key: ready.id, label: ready.label, text: ready.description, draft }));
         if (mine) all.unshift({ key: OWN, label: 'Your own drawing', text: 'What you drew.', draft: mine });
         const price = landPrice(ctx.game);
-        return all.map(({ key, label, text, draft }) => {
+        const rows = all.map(({ key, label, text, draft }) => {
           const e = costOfDraft(ctx.game, draft);
           const trade = tradeIn(ctx.game.world);
           const cost = trade ? ` Material about ${money(e.goods)}, and ${money(e.hire)} more if others build it.` : '';
@@ -279,9 +292,22 @@ export const building: ModDefinition = {
             description: `${text} About ${Math.round(e.hours)} hours of work.${cost}`,
           };
         });
+        rows.push({
+          key: 'freehand',
+          label: price ? `Empty plot — build by hand (land ${money(price)})` : 'Empty plot — build by hand',
+          description: 'Start with a single footing peg and place every piece yourself.',
+        });
+        return rows;
       },
       available(ctx) {
         const { game } = ctx;
+        if (ctx.variant?.key === 'freehand') {
+          const spot = landHere(game, me(ctx), 2, 2);
+          if (!spot) return 'There isn’t enough room for it here.';
+          if (Object.values(housesOf(game.world)).some((h) => h.own === me(ctx) && workRemaining(h) > 0 && !h.crew))
+            return 'Finish the one you have begun first.';
+          return game.stat(me(ctx), MONEY) >= landPrice(game) || 'You can’t afford the land.';
+        }
         const draft = draftFrom(game, me(ctx), ctx.variant?.key);
         if (!draft) return 'There is no drawing yet.';
         const wrong = wontDo(game, draft);
@@ -296,6 +322,15 @@ export const building: ModDefinition = {
       minutes: 30,
       perform(ctx) {
         const { game } = ctx;
+        if (ctx.variant?.key === 'freehand') {
+          const spot = landHere(game, me(ctx), 2, 2);
+          if (!spot) return;
+          const price = landPrice(game);
+          if (price) pay(game, me(ctx), -price, { with: 'Land', category: 'housing', note: 'A piece of land' });
+          game.emit('building.house', { house: newEmptyHouse(game, me(ctx), spot) });
+          game.narrate(say(game, 'building.start', {}, { who: me(ctx) }), 'good');
+          return;
+        }
         const draft = draftFrom(game, me(ctx), ctx.variant?.key);
         const size = draft && cellsOf(draft);
         const spot = size && landHere(game, me(ctx), size.w, size.d);
@@ -588,6 +623,135 @@ export const building: ModDefinition = {
         ctx.game.narrate(say(ctx.game, 'building.alter', {}, { who: me(ctx) }), 'info');
       },
     });
+    api.action({
+      ...base,
+      id: 'building.hand-step',
+      label: 'Work a step by hand',
+      visible: (ctx) => houses(ctx).some((h) => Object.keys(h.draft).length > 0),
+      variants: (ctx) =>
+        each(
+          ctx,
+          (h) => Object.keys(h.draft).length > 0,
+          (h) => {
+            const next = toCome(ctx.game, h).find((i) => i.kind === 'piece');
+            const info = next ? stepInfoFor(ctx.game, h, next.id, me(ctx)) : null;
+            if (!info) return [];
+            return [
+              {
+                key: info.pieceId,
+                label: `${info.method.label}: ${info.step.says} (${pieceLabel(info.piece)})`,
+                description: `Step ${info.stepIndex + 1} of ${info.totalSteps} · about ${Math.max(2, Math.round(info.stepHours * 60))} min.`,
+              },
+            ];
+          },
+        ),
+      available(ctx) {
+        const c = chosen(ctx);
+        if (!c) return true;
+        return stepInfoFor(ctx.game, c.h, c.way, me(ctx))?.blocked ?? true;
+      },
+      minutes: 0,
+      perform(ctx) {
+        const c = chosen(ctx);
+        if (!c) return;
+        workPieceStep(ctx.game, me(ctx), c.h.id, c.way);
+      },
+    });
+    api.action({
+      ...base,
+      id: 'building.hand-place',
+      label: 'Place a piece by hand',
+      visible: (ctx) => houses(ctx).length > 0,
+      variants: (ctx) =>
+        each(
+          ctx,
+          () => true,
+          (h) =>
+            handPlaceCandidates(ctx.game, h, 8).map((cand) => ({
+              key: cand.key,
+              label: `Place ${cand.label.toLowerCase()}`,
+              description: cand.reason ? `Blocked: ${cand.reason}` : 'Add to the blueprint on the site.',
+            })),
+        ),
+      available(ctx) {
+        const c = chosen(ctx);
+        if (!c) return true;
+        const cand = handPlaceCandidates(ctx.game, c.h, 8).find((x) => x.key === c.way);
+        if (!cand) return 'That spot is no longer open.';
+        return cand.reason ?? true;
+      },
+      minutes: 0,
+      perform(ctx) {
+        const c = chosen(ctx);
+        if (!c) return;
+        const cand = handPlaceCandidates(ctx.game, c.h, 8).find((x) => x.key === c.way);
+        if (!cand) return;
+        const res = placePieceByHand(ctx.game, me(ctx), c.h.id, cand.piece);
+        if (res.ok) ctx.game.narrate(`You mark out a ${pieceLabel(cand.piece)} on the frame.`, 'info');
+      },
+    });
+    api.action({
+      ...base,
+      id: 'building.hand-remove',
+      label: 'Take out a piece',
+      visible: (ctx) => houses(ctx).some((h) => Object.keys(h.frame).length + Object.keys(h.draft).length > 0),
+      variants: (ctx) =>
+        each(
+          ctx,
+          (h) => Object.keys(h.frame).length + Object.keys(h.draft).length > 0,
+          (h) => {
+            const all = [
+              ...Object.entries(h.draft).map(([id, p]) => ({ id, p, built: false })),
+              ...Object.entries(h.frame)
+                .reverse()
+                .map(([id, p]) => ({ id, p, built: true })),
+            ].slice(0, 6);
+            return all.map(({ id, p, built }) => {
+              const prev = previewRemove(ctx.game, h, id);
+              const warn = prev?.falls.length ? ` (${prev.falls.length} above will fall!)` : '';
+              return {
+                key: id,
+                label: `Remove ${pieceLabel(p)} (${p.level},${p.x},${p.z})${built ? '' : ' [plan]'}`,
+                description: built ? `Salvages half the material.${warn}` : 'Removes the blueprint outline.',
+              };
+            });
+          },
+        ),
+      minutes: 0,
+      perform(ctx) {
+        const c = chosen(ctx);
+        if (!c) return;
+        removePieceByHand(ctx.game, me(ctx), c.h.id, c.way);
+      },
+    });
+    api.action({
+      ...base,
+      id: 'building.hand-paint',
+      label: 'Paint a piece',
+      visible: (ctx) => houses(ctx).some((h) => Object.values(h.frame).some((p) => p.kind === 'wall' || p.kind === 'low')),
+      variants: (ctx) =>
+        each(
+          ctx,
+          (h) => Object.values(h.frame).some((p) => p.kind === 'wall' || p.kind === 'low'),
+          (h) => {
+            const target = Object.entries(h.frame).find(([, p]) => p.kind === 'wall' || p.kind === 'low');
+            if (!target) return [];
+            return PAINT_SWATCHES.map((s) => ({
+              key: `${target[0]}>${s.id}`,
+              label: `Paint ${pieceLabel(target[1])} ${s.label.toLowerCase()}`,
+            }));
+          },
+        ),
+      minutes: 0,
+      perform(ctx) {
+        const c = chosen(ctx);
+        if (!c) return;
+        const [pieceId, swatchId] = c.way.split('>');
+        const swatch = PAINT_SWATCHES.find((s) => s.id === swatchId);
+        if (pieceId) paintPieceByHand(ctx.game, me(ctx), c.h.id, pieceId, swatch?.c);
+      },
+    });
+
     api.action({
       ...base,
       id: 'building.give-up',

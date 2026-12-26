@@ -1069,3 +1069,133 @@ export const trestles = (): PropPart[] => {
   ];
 }; // prettier-ignore
 export const houseSeed = (id: string): number => hashText(`house|${id}`);
+
+/** Local-to-`h.at` outline geometry for a single placed/hovered piece in build mode (valid green, blocked red, active gold, draft blue). */
+export function piecePreviewParts(piece: Placed, fall: number, color: string): PropPart[] {
+  const base = plinthOf(fall);
+  const edgeC = shade(color, -0.25);
+  const y0 = base + piece.level * STOREY;
+  const gx = (x: number) => x * UNIT;
+  const gz = (z: number) => z * UNIT;
+  const out: PropPart[] = [];
+  const rail = (x: number, y: number, z: number, w: number, h: number, d: number) => out.push({ ...box(x, y, z, w, h, d, edgeC), line: true });
+
+  switch (piece.kind) {
+    case 'footing':
+      out.push(box(gx(piece.x + 0.5), 0.02, gz(piece.z + 0.5), UNIT, Math.max(0.18, base - 0.02), UNIT, color));
+      rail(gx(piece.x + 0.5), Math.max(0.18, base - 0.02), gz(piece.z + 0.5), UNIT, 0.04, 0.04);
+      break;
+    case 'floor':
+      out.push(box(gx(piece.x + 0.5), y0 - 0.12, gz(piece.z + 0.5), UNIT, 0.14, UNIT, color));
+      rail(gx(piece.x + 0.5), y0 + 0.02, gz(piece.z), UNIT, 0.04, 0.04);
+      rail(gx(piece.x + 0.5), y0 + 0.02, gz(piece.z + 1), UNIT, 0.04, 0.04);
+      break;
+    case 'post':
+      out.push(box(gx(piece.x), y0, gz(piece.z), 0.28, STOREY, 0.28, color));
+      rail(gx(piece.x), y0 + STOREY - 0.04, gz(piece.z), 0.34, 0.06, 0.34);
+      break;
+    case 'beam': {
+      const flat = (piece.axis ?? 'x') === 'x';
+      const [cx, cz] = flat ? [gx(piece.x + 0.5), gz(piece.z)] : [gx(piece.x), gz(piece.z + 0.5)];
+      out.push(box(cx, y0 + STOREY - 0.26, cz, flat ? UNIT : 0.26, 0.26, flat ? 0.26 : UNIT, color));
+      break;
+    }
+    case 'low': {
+      const flat = (piece.axis ?? 'x') === 'x';
+      const [cx, cz] = flat ? [gx(piece.x + 0.5), gz(piece.z)] : [gx(piece.x), gz(piece.z + 0.5)];
+      out.push(box(cx, y0, cz, flat ? UNIT : 0.22, 1.06, flat ? 0.22 : UNIT, color));
+      rail(cx, y0 + 1.06, cz, flat ? UNIT : 0.26, 0.06, flat ? 0.26 : UNIT);
+      break;
+    }
+    case 'wall': {
+      const flat = (piece.axis ?? 'x') === 'x';
+      const [cx, cz] = flat ? [gx(piece.x + 0.5), gz(piece.z)] : [gx(piece.x), gz(piece.z + 0.5)];
+      const wallH = STOREY - 0.16;
+      const thick = 0.22;
+      if (!piece.opening) {
+        out.push(box(cx, y0, cz, flat ? UNIT : thick, wallH, flat ? thick : UNIT, color));
+      } else {
+        const openW = piece.opening === 'door' ? 1.02 : piece.opening === 'wide' ? 1.24 : 0.96;
+        const pier = (UNIT - openW) / 2;
+        const seg = (u: number, v: number, len: number, h: number) =>
+          out.push(flat ? box(cx + u, y0 + v, cz, len, h, thick, color) : box(cx, y0 + v, cz + u, thick, h, len, color));
+        seg(-(openW + pier) / 2, 0, pier, wallH);
+        seg((openW + pier) / 2, 0, pier, wallH);
+        if (piece.opening === 'door') seg(0, 2.14, openW, wallH - 2.14);
+        else {
+          seg(0, 0, openW, 0.88);
+          seg(0, 2.12, openW, wallH - 2.12);
+        }
+      }
+      rail(cx, y0 + wallH, cz, flat ? UNIT : thick + 0.04, 0.05, flat ? thick + 0.04 : UNIT);
+      break;
+    }
+    case 'stairs': {
+      const to = piece.to ?? 'n';
+      const [dx, dz] = to === 'n' ? [0, -1] : to === 's' ? [0, 1] : to === 'e' ? [1, 0] : [-1, 0];
+      const steps = 6;
+      const run = FLIGHT * UNIT;
+      const tread = run / steps;
+      const rise = STOREY / steps;
+      const sx0 = gx(piece.x + 0.5) - dx * (UNIT / 2);
+      const sz0 = gz(piece.z + 0.5) - dz * (UNIT / 2);
+      for (let i = 0; i < steps; i++) {
+        out.push(
+          box(
+            sx0 + dx * (i + 0.5) * tread,
+            y0 + i * rise,
+            sz0 + dz * (i + 0.5) * tread,
+            dx ? tread : UNIT - 0.2,
+            rise,
+            dz ? tread : UNIT - 0.2,
+            color,
+          ),
+        );
+      }
+      break;
+    }
+    case 'ladder': {
+      const flat = (piece.axis ?? 'x') === 'x';
+      const [cx, cz] = flat ? [gx(piece.x + 0.5), gz(piece.z)] : [gx(piece.x), gz(piece.z + 0.5)];
+      for (const s of [-0.24, 0.24]) out.push(box(flat ? cx + s : cx, y0, flat ? cz : cz + s, 0.07, STOREY + 0.15, 0.07, color));
+      for (let i = 0; i < 6; i++) out.push(box(cx, y0 + 0.35 + i * 0.45, cz, flat ? 0.56 : 0.06, 0.05, flat ? 0.06 : 0.56, edgeC));
+      break;
+    }
+    case 'roof': {
+      const cx = gx(piece.x + 0.5);
+      const cz = gz(piece.z + 0.5);
+      if (piece.step === undefined || !piece.to) {
+        out.push(box(cx, y0 - 0.04, cz, UNIT, 0.18, UNIT, color));
+      } else {
+        const slope = 0.48;
+        const yLow = y0 - 0.05 + piece.step * slope;
+        const [dx, dz] = piece.to === 'n' ? [0, -1] : piece.to === 's' ? [0, 1] : piece.to === 'e' ? [1, 0] : [-1, 0];
+        for (let i = 0; i < 3; i++) {
+          const f = (i + 0.5) / 3 - 0.5;
+          out.push(
+            box(
+              cx + dx * f * UNIT,
+              yLow + ((i + 0.5) / 3) * slope,
+              cz + dz * f * UNIT,
+              dx ? UNIT / 3 + 0.04 : UNIT,
+              0.16,
+              dz ? UNIT / 3 + 0.04 : UNIT,
+              color,
+            ),
+          );
+        }
+      }
+      break;
+    }
+  }
+  return out;
+}
+
+/** Blueprint outlines for every unbuilt piece waiting in `h.draft` (gold for the active target, blue for the rest). */
+export function draftOutlineParts(h: House, fall: number, activeId?: string): PropPart[] {
+  const out: PropPart[] = [];
+  for (const [id, p] of Object.entries(h.draft)) {
+    out.push(...piecePreviewParts(p, fall, id === activeId ? '#fbbf24' : '#60a5fa'));
+  }
+  return out;
+}

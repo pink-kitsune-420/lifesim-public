@@ -26,22 +26,29 @@ import type { WorldAABB } from './world-interfaces';
 const heapRow = (d: number) => Math.floor(d / 1.8) + 1;
 const ROWS_APART = 2.9;
 
-/** What a tile looks different for as its houses go up. */
+/** What a tile looks different for as its houses go up, change, or are painted. */
 export const houseLook = (world: World, cx: number, cy: number): string =>
   Object.values(housesOf(world))
     .filter((h) => onTile(h, cx, cy))
-    .map((h) =>
-      [
+    .map((h) => {
+      const paint = Object.values(h.frame)
+        .map((p) => p.c ?? '')
+        .filter(Boolean)
+        .join(',');
+      return [
         h.id,
         Object.keys(h.frame).length,
         workRemaining(h),
+        h.working ?? '',
+        Math.round(h.into * 10),
+        paint,
         !!h.crew,
         h.place,
         JSON.stringify(h.stock),
         JSON.stringify(h.fittings ?? {}),
         lived(world, h),
-      ].join('/'),
-    )
+      ].join('/');
+    })
     .join('|');
 const onTile = (h: House, cx: number, cy: number) => {
   const b = houseBox(h);
@@ -116,7 +123,11 @@ export function houseObjects(
   const key = `house:${h.id}`;
   const left = workRemaining(h);
   const openStamp = openDoors ? [...openDoors].filter((k) => k.startsWith(`${h.id}:`)).length : 0;
-  const stamp = `${Object.keys(h.frame).length}.${left}.${look.light ?? ''}.${openStamp}`;
+  const paintHash = Object.entries(h.frame)
+    .filter(([, p]) => p.c)
+    .map(([k, p]) => `${k}=${p.c}`)
+    .join(',');
+  const stamp = `${Object.keys(h.frame).length}.${left}.${look.light ?? ''}.${openStamp}.${paintHash ? houseSeed(paintHash) % 997 : 0}`;
   const things: OutdoorObject[] = [
     {
       id: `${key}!${stamp}`,

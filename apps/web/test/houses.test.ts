@@ -1,5 +1,6 @@
 import {
   BUNDLED_MODS,
+  CHUNK_METRES,
   DEFAULT_MODS,
   drawHouses,
   exteriorDoor,
@@ -24,8 +25,8 @@ import {
 import { Game, loadMods, type Content } from '@lifesim/engine';
 import { describe, expect, it } from 'vitest';
 import { crewHere } from '../src/lib/world/house-crew';
-import { frameParts, plinthOf } from '../src/lib/world/house-parts';
-import { bookOf } from '../src/lib/world/house-scene';
+import { draftOutlineParts, frameParts, piecePreviewParts, plinthOf } from '../src/lib/world/house-parts';
+import { bookOf, houseLook } from '../src/lib/world/house-scene';
 import { housesAbout } from '../src/lib/world/house-site';
 import { interactablesNear } from '../src/lib/world/interactables';
 import { OpenWorld } from '../src/lib/world/open-world';
@@ -285,6 +286,24 @@ describe('walking inside, multi-storey headroom, stairs, ladders and falls', () 
     // Both continuous spans flanking the 0.96 m window measure 1.77 m (1.5 + 0.27).
     const flankingSpans = parts.filter((p) => p.s === 'box' && p.h > 2.5 && Math.abs(p.w - 1.77) < 0.02);
     expect(flankingSpans).toHaveLength(2);
+  });
+
+  it('builds hand-build preview/draft outlines and invalidates chunk look key when painted', () => {
+    const g = start();
+    const h = put(g, 'riverside', 6, 'cottage');
+    const preview = piecePreviewParts({ kind: 'wall', level: 0, x: 0, z: 0, axis: 'x', opening: 'door', part: 'wall.frame' }, 0, '#22c55e');
+    expect(preview.length).toBeGreaterThanOrEqual(3);
+    const outlines = draftOutlineParts(h, 0);
+    expect(outlines.length).toBeGreaterThan(0);
+
+    const b = houseBox(h);
+    const cx = Math.floor(b.cx / CHUNK_METRES);
+    const cy = Math.floor(b.cz / CHUNK_METRES);
+    const before = houseLook(g.world, cx, cy);
+    const wallId = Object.keys(h.frame).find((k) => k.startsWith('wall:'))!;
+    g.emit('building.house', { id: h.id, paint: { piece: wallId, c: '#5c728a' } });
+    const after = houseLook(g.world, cx, cy);
+    expect(after).not.toBe(before);
   });
 });
 

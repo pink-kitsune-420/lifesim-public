@@ -58,7 +58,8 @@ import {
 } from '@lifesim/bundled';
 import { AnglingState } from './angling.svelte';
 import { CLIMB, galeTrees, treeCare } from './cut-trees';
-import { DRAW, houseCare, landAhead, workMotion } from './house-site';
+import { BUILD_HAND, DRAW, houseCare, landAhead, workMotion } from './house-site';
+import { HouseBuildState } from './house-build.svelte';
 import { bedCare, bedWants, groundCare, savedBed } from './growing';
 import { shortActorLabel } from '../../components/world/world-stage-state';
 import { Trail } from './leave-marks';
@@ -232,6 +233,7 @@ export class StreetState {
     }
     if (this.caring && this.caredFor !== session.version) this.care(this.caring.id);
     if (this.outside !== ctrl.isOutside) this.outside = ctrl.isOutside;
+    this.build.update(ctrl);
     const me = ctrl.getPlayer();
     const area = ctrl.isOutside ? (ctrl.getOpenAirHere()?.label ?? ctrl.getOpenWorld().areaAt(me.x, me.z)) : null;
     if (this.area !== area) this.area = area;
@@ -771,7 +773,17 @@ export class StreetState {
   /** X held near someone, and the numbers when there is something to decide. True when the key was one of these. */
   press(e: KeyboardEvent): boolean {
     if (this.fight.view) return false;
+    if (this.build.press(e, this.ctrl ?? undefined)) return true;
     const k = e.key.toLowerCase();
+    if (k === 'h' && !e.repeat && this.ctrl?.isOutside) {
+      const h = this.reach.find((i) => i.kind === 'house');
+      if (h) {
+        e.preventDefault();
+        this.caring = null;
+        this.build.open(h.id.slice('house:'.length), undefined, this.ctrl);
+        return true;
+      }
+    }
     if (this.tense && /^[1-9]$/.test(k)) {
       const c = this.tense.choices[Number(k) - 1];
       if (!c) return false;
@@ -816,6 +828,10 @@ export class StreetState {
 
   /** The other thing to do about something in reach. */
   async more(i: Interactable): Promise<void> {
+    if (i.kind === 'house') {
+      this.caring = null;
+      return this.build.open(i.id.slice('house:'.length), undefined, this.ctrl ?? undefined);
+    }
     if (i.kind === 'animal' || i.kind === 'bed') return this.care(i.target!);
     if (i.kind === 'item') return this.care(`logs:${i.target}`);
     if (i.kind !== 'foe' || this.busy) return;
@@ -975,6 +991,7 @@ export class StreetState {
   }
 
   readonly angling = new AnglingState();
+  readonly build = new HouseBuildState();
   /** Cast a line; or, where that is chosen and not played, do the next thing about it. */
   private async fish(i: Interactable): Promise<void> {
     if (this.busy || !this.ctrl) return;
@@ -1001,11 +1018,15 @@ export class StreetState {
   private atWork = false;
   /** Do something for an animal, or at a bed. */
   async tend(key: string, id: string): Promise<void> {
+    if (key === BUILD_HAND) {
+      this.caring = null;
+      return this.build.open(id.slice('house:'.length), undefined, this.ctrl ?? undefined);
+    }
     if (key === DRAW) {
       this.caring = null;
       return ui.open('house');
     }
-    if (key.startsWith('building.')) return this.build(key, id);
+    if (key.startsWith('building.')) return this.runBuild(key, id);
     if (key.startsWith('timber.') || /^(foraging\.pick|farming\.make)/.test(key)) return this.cutWood(key);
     if (!id.includes('#')) return this.tendAnimal(key, id);
     if (!session.game || this.busy || session.timedActivity) return;
@@ -1026,7 +1047,7 @@ export class StreetState {
   }
 
   /** On a building site: an hour or two of work, or a word with whoever does it. */
-  private async build(key: string, id: string): Promise<void> {
+  private async runBuild(key: string, id: string): Promise<void> {
     const { ctrl } = this;
     const game = session.game;
     if (!game || !ctrl || this.busy || session.timedActivity) return;

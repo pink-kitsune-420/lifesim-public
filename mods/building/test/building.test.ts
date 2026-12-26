@@ -14,17 +14,25 @@ import {
   housesOf,
   landToken,
   modsForSetting,
+  newEmptyHouse,
+  PAINT_SWATCHES,
+  paintPieceByHand,
   partBook,
   partsFor,
   placeOfHouse,
+  placePieceByHand,
+  previewRemove,
   readyPlans,
+  removePieceByHand,
   roomsIn,
   roomsOfPlace,
   setWorldPosition,
   standing,
+  stepInfoFor,
   toCome,
   totalPieces,
   wontDo,
+  workPieceStep,
   workRemaining,
   type Frame,
   type House,
@@ -343,5 +351,119 @@ describe('building one', () => {
     expect(['landed', 'hurt']).toContain(res);
     expect(g.stat(g.player.id, 'need.energy')).toBeLessThan(100);
     expect(Game.replay(CITY, g.log).world.characters[g.player.id]!.stats).toEqual(g.world.characters[g.player.id]!.stats);
+  });
+});
+
+describe('building by hand (Step 3)', () => {
+  it('starts an empty plot, enforces cantPlace, steps through methods, removes with collapse/salvage, paints, and replays cleanly', () => {
+    const g = start();
+    const empty = newEmptyHouse(g, g.player.id, { x: 200, z: 200, district: 'riverside' });
+    g.emit('building.house', { house: empty });
+    expect(Object.keys(empty.frame)).toHaveLength(0);
+    expect(Object.keys(empty.draft)).toEqual(['footing:0:0:0']);
+
+    // Refuse a wall where there is no footing under it.
+    const badWall = placePieceByHand(g, g.player.id, empty.id, { kind: 'wall', level: 0, x: 3, z: 3, axis: 'x', part: 'wall.frame' });
+    expect(badWall.ok).toBe(false);
+    if (!badWall.ok) expect(badWall.reason).toMatch(/foundation/i);
+
+    // Refuse a roof with nothing under it.
+    const badRoof = placePieceByHand(g, g.player.id, empty.id, { kind: 'roof', level: 1, x: 0, z: 0, part: 'roof.tiles' });
+    expect(badRoof.ok).toBe(false);
+
+    // Step through the starter footing with a spade and concrete/stone materials.
+    g.give(g.player.id, 'spade', 1);
+    g.give(g.player.id, 'toolbox', 1);
+    g.give(g.player.id, 'mortar', 6);
+    g.give(g.player.id, 'nails', 10);
+    g.give(g.player.id, 'beam', 6);
+    g.give(g.player.id, 'planks', 20);
+    g.give(g.player.id, 'bricks', 12);
+    g.setStats(g.player.id, { 'need.energy': 100 });
+    let info = stepInfoFor(g, housesOf(g.world)[empty.id]!, 'footing:0:0:0', g.player.id)!;
+    expect(info.totalSteps).toBeGreaterThanOrEqual(2);
+    for (let i = 0; i < 6 && housesOf(g.world)[empty.id]!.draft['footing:0:0:0']; i++) {
+      const step = workPieceStep(g, g.player.id, empty.id, 'footing:0:0:0');
+      expect(step.ok).toBe(true);
+    }
+    expect(housesOf(g.world)[empty.id]!.frame['footing:0:0:0']).toBeTruthy();
+
+    // Place a floor and a wall, build both, paint the wall, then remove the footing and verify collapse + salvage.
+    expect(placePieceByHand(g, g.player.id, empty.id, { kind: 'floor', level: 0, x: 0, z: 0, part: 'floor.boards' }).ok).toBe(true);
+    expect(placePieceByHand(g, g.player.id, empty.id, { kind: 'wall', level: 0, x: 0, z: 0, axis: 'x', part: 'wall.frame' }).ok).toBe(true);
+    for (const id of ['floor:0:0:0', 'wall:0:0:0:x']) {
+      for (let i = 0; i < 6 && housesOf(g.world)[empty.id]!.draft[id]; i++) {
+        g.setStats(g.player.id, { 'need.energy': 100 });
+        expect(workPieceStep(g, g.player.id, empty.id, id).ok).toBe(true);
+      }
+      expect(housesOf(g.world)[empty.id]!.frame[id]).toBeTruthy();
+    }
+
+    const slate = PAINT_SWATCHES.find((s) => s.id === 'slate')!.c!;
+    expect(paintPieceByHand(g, g.player.id, empty.id, 'wall:0:0:0:x', slate).ok).toBe(true);
+    expect(housesOf(g.world)[empty.id]!.frame['wall:0:0:0:x']!.c).toBe(slate);
+
+    const prev = previewRemove(g, housesOf(g.world)[empty.id]!, 'footing:0:0:0')!;
+    expect(prev.falls).toContain('floor:0:0:0');
+    expect(prev.falls).toContain('wall:0:0:0:x');
+    const rem = removePieceByHand(g, g.player.id, empty.id, 'footing:0:0:0');
+    expect(rem.ok).toBe(true);
+    if (rem.ok) {
+      expect(rem.removed).toContain('wall:0:0:0:x');
+      expect(Object.keys(housesOf(g.world)[empty.id]!.frame)).toHaveLength(0);
+    }
+
+    // Replay matches live state identically.
+    expect(Game.replay(CITY, g.log).world.flags.houses).toEqual(g.world.flags.houses);
+  });
+
+  it('uses each world setting’s building methods (medieval, ruined, and farlight bots without hand tools)', () => {
+    for (const [setting, scenario] of [
+      ['aldermere', 'aldermere.cottage'],
+      ['wrenfield', 'wrenfield.the-row'],
+      ['farlight', 'farlight.marigold'],
+    ] as const) {
+      const c = content(setting);
+      const g = start(c, scenario);
+      const h = newEmptyHouse(g, g.player.id, { x: 200, z: 200, district: Object.keys(g.world.districts)[0]! });
+      g.emit('building.house', { house: h });
+      if (setting !== 'farlight') g.give(g.player.id, 'spade', 1);
+      g.give(g.player.id, 'building-stone', 8);
+      g.give(g.player.id, 'clay', 8);
+      g.give(g.player.id, 'scrap-metal', 8);
+      g.give(g.player.id, 'hull-panel', 8);
+      g.give(g.player.id, 'mortar', 8);
+      const info = stepInfoFor(g, housesOf(g.world)[h.id]!, 'footing:0:0:0', g.player.id)!;
+      expect(info, setting).toBeTruthy();
+      if (setting === 'farlight') {
+        expect(info.toolMissing).toBeNull();
+        expect(info.method.by).toBe('bot');
+      }
+      expect(info.method.steps.length).toBeGreaterThanOrEqual(1);
+    }
+  });
+
+  it('exposes Text and VN hand-build actions (freehand start, place, step, paint, remove)', () => {
+    const g = start();
+    standAt(g);
+    g.setStats(g.player.id, { money: 10000, 'need.energy': 100 });
+    g.give(g.player.id, 'spade', 1);
+    g.give(g.player.id, 'toolbox', 1);
+    g.give(g.player.id, 'mortar', 8);
+    g.give(g.player.id, 'nails', 10);
+    g.give(g.player.id, 'beam', 6);
+    g.give(g.player.id, 'planks', 16);
+    expect(g.perform('building.start||freehand').ok).toBe(true);
+    const h = mine(g);
+    standAt(g, `house:${h.id}`);
+    const stepOpt = g.options(g.player.id, { action: 'building.hand-step' }).find((o) => o.enabled);
+    expect(stepOpt).toBeTruthy();
+    expect(g.perform(stepOpt!.key).ok).toBe(true);
+    const placeOpt = g.options(g.player.id, { action: 'building.hand-place' }).find((o) => o.enabled);
+    expect(placeOpt).toBeTruthy();
+    expect(g.perform(placeOpt!.key).ok).toBe(true);
+    const remOpt = g.options(g.player.id, { action: 'building.hand-remove' }).find((o) => o.enabled);
+    expect(remOpt).toBeTruthy();
+    expect(g.perform(remOpt!.key).ok).toBe(true);
   });
 });

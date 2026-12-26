@@ -59,7 +59,7 @@
   import { buildArchitecturalRoom, type BuiltArchitecturalRoom } from '../lib/world/room-architect';
   import { buildChibiRig, seatLift } from '../lib/world/chibi-figure';
   import { mouthOf, otherStorey, spanOf } from '../lib/world/stairs';
-  import { createWorldMaterials, type WorldLook, type WorldMaterials } from '../lib/world/prop-mesh';
+  import { buildPartsMesh, createWorldMaterials, type WorldLook, type WorldMaterials } from '../lib/world/prop-mesh';
   import { hue, worldStyleOf } from '../lib/world/world-style';
   import { breezeOver } from '../lib/world/seasonal';
   import { PinchTracker } from '../lib/world/pinch';
@@ -1102,6 +1102,14 @@
     const clickX = e.clientX - rect.left;
     const clickY = e.clientY - rect.top;
     const activeCam = cameraMode === 'isometric-25d' ? orthoCam : perspCam;
+    if (street.build.active && street.build.cursor) {
+      const ndcX = (clickX / Math.max(1, rect.width)) * 2 - 1;
+      const ndcY = -(clickY / Math.max(1, rect.height)) * 2 + 1;
+      const hit = raycastFloorTarget(ndcX, ndcY, activeCam, street.build.cursor.worldY);
+      if (hit) street.build.setPointer(hit.x, hit.z);
+      street.build.act();
+      return;
+    }
     const picked = pickWorldTarget(clickX, clickY, rect, activeCam);
     const player = worldCtrl.getPlayer();
     street.forget();
@@ -1747,6 +1755,8 @@
       if (movers3D.group.parent !== scene) scene.add(movers3D.group);
       if (worldMats && animals3D.update([...worldCtrl.getAnimals(), ...lifted(worldCtrl)], worldMats)) styleDirty = true;
       if (animals3D.group.parent !== scene) scene.add(animals3D.group);
+      if (buildPreviewGroup.parent !== scene) scene.add(buildPreviewGroup);
+      syncBuildPreview();
       if (streetScene) {
         if (streetScene.update(worldCtrl.getOpenWorld(), hub.x, hub.z)) styleDirty = true;
         // Looking in from outside, the roof and the near side come off while somebody walks about in there.
@@ -1970,7 +1980,59 @@
     rafId = requestAnimationFrame(loop);
   });
 
+  const buildPreviewGroup = new THREE.Group();
+  let buildPreviewKey = '';
+  function clearBuildPreview(): void {
+    while (buildPreviewGroup.children.length) {
+      const child = buildPreviewGroup.children.pop()!;
+      child.traverse((n) => {
+        if ((n as THREE.Mesh).isMesh) {
+          const m = n as THREE.Mesh;
+          m.geometry.dispose();
+          const mat = m.material;
+          if (Array.isArray(mat)) mat.forEach((x) => x.dispose());
+          else mat?.dispose();
+        }
+      });
+    }
+    buildPreviewKey = '';
+  }
+  function syncBuildPreview(): void {
+    const cur = street.build.active && worldCtrl?.isOutside ? street.build.cursor : null;
+    if (!cur || !worldMats) {
+      buildPreviewGroup.visible = false;
+      return;
+    }
+    buildPreviewGroup.visible = true;
+    buildPreviewGroup.position.set(cur.at.x, cur.at.groundY, cur.at.z);
+    if (buildPreviewKey === cur.previewKey) return;
+    clearBuildPreview();
+    buildPreviewKey = cur.previewKey;
+    const addGhost = (parts: typeof cur.previewParts, opacity: number) => {
+      if (!parts.length || !worldMats) return;
+      const obj = buildPartsMesh([{ parts, x: 0, y: 0, z: 0 }], worldMats, { shadows: false, ink: false });
+      obj.traverse((n) => {
+        if ((n as THREE.Mesh).isMesh) {
+          const m = n as THREE.Mesh;
+          const base = m.material;
+          const clone = (x: THREE.Material) => {
+            const c = x.clone();
+            c.transparent = true;
+            c.opacity = opacity;
+            c.depthWrite = false;
+            return c;
+          };
+          m.material = Array.isArray(base) ? base.map(clone) : clone(base);
+        }
+      });
+      buildPreviewGroup.add(obj);
+    };
+    addGhost(cur.draftParts, 0.36);
+    addGhost(cur.previewParts, 0.64);
+  }
+
   onDestroy(() => {
+    clearBuildPreview();
     unsubChoreo?.();
     unregChoreoProbe?.();
     cancelAnimationFrame(rafId);
@@ -2117,6 +2179,14 @@
             const px = e.clientX - rect.left;
             const py = e.clientY - rect.top;
             const activeCam = cameraMode === 'isometric-25d' ? orthoCam : perspCam;
+            if (street.build.active && street.build.cursor) {
+              const ndcX = (px / Math.max(1, rect.width)) * 2 - 1;
+              const ndcY = -(py / Math.max(1, rect.height)) * 2 + 1;
+              const hit = raycastFloorTarget(ndcX, ndcY, activeCam, street.build.cursor.worldY);
+              if (hit) street.build.setPointer(hit.x, hit.z);
+              hoveredTarget = null;
+              return;
+            }
             const picked = pickWorldTarget(px, py, rect, activeCam);
             hoveredTarget = picked ? { label: picked.label, x: px, y: py } : null;
           }

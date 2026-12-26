@@ -23,6 +23,8 @@ import type { WorldController } from './world-controller';
 
 /** Opens the drawing board. */
 export const DRAW = 'draw';
+/** Enters hands-on world build mode. */
+export const BUILD_HAND = 'build-hand';
 /** How far from a wall you can stand and still be at it: further off while its yard is a building site. */
 const reachOf = (h: House) => (workRemaining(h) ? 4.2 : 2.6);
 
@@ -69,6 +71,7 @@ export function housesAbout(game: Game, ctrl: WorldController, everything: boole
       label: h.name,
       detail: howFar(game, h),
       verb: left ? 'Build' : 'See to',
+      more: 'Build by hand',
       x: at.x,
       z: at.z,
       blocked: null,
@@ -132,7 +135,11 @@ export function houseCare(game: Game, id: string): Care | null {
     name: h?.name ?? 'A good piece of land',
     feeling: h ? howFar(game, h) : 'What will it be?',
     needs: left ? [{ label: 'Built', value: ((all - left) / all) * 100 }] : [],
-    choices: [...choices, { key: DRAW, label: h ? 'Change the drawing…' : 'Draw your own…', reason: null }],
+    choices: [
+      ...(h ? [{ key: BUILD_HAND, label: 'Build by hand (place, work, paint)…', reason: null }] : []),
+      ...choices,
+      { key: DRAW, label: h ? 'Change the drawing…' : 'Draw your own…', reason: null },
+    ],
   };
 }
 /** What somebody looks like doing it. Talk and paperwork look like nothing. */

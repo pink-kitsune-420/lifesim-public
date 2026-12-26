@@ -579,7 +579,9 @@ method ids from other ages).
 
 A house in `world.flags.houses` (`housesOf(world)`) stores its peg position `at`, standing pieces `frame`, blueprint pieces still to build `draft`,
 optional `fittings` (`{ part, done }`), and room `uses` keyed by `level:x:z`. Everything that happens to it is a `building.house` event (creating,
-patching, work steps, and direct `{ put, built? }`, `{ remove }`, and `{ paint }` piece edits). `building` `0.2.0` migrates `0.1.0` drawing-based
+patching, work steps, and direct `{ put, built? }`, `{ remove }`, and `{ paint }` piece edits). Hands-on piece building uses `building.start` (`freehand`)
+plus `building.hand-place`, `building.hand-step`, `building.hand-remove`, and `building.hand-paint` (backed by `placePieceByHand`, `workPieceStep`,
+`removePieceByHand`, and `paintPieceByHand` in `hand.ts`, with `PAINT_SWATCHES` finishes and exact `cantPlace` / `wontStand` reasons). `building` `0.2.0` migrates `0.1.0` drawing-based
 houses and `houseDrawing` flags automatically via `migrateHouses`. Once `homely(h.frame)` holds (at least one closed, covered room with a door), it
 becomes an ordinary place, `house.<id>`, tagged `own-house`, with `no-wiring` and `no-pipes` for as long as those fittings are missing. Rooms are
 derived from `roomsIn(h.frame)` with `at: { x, z, w, d }` in metres relative to the frame bounds. `beside` tokens for actions outdoors are

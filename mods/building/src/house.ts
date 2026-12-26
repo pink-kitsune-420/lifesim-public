@@ -7,6 +7,7 @@ import {
   frameBounds,
   frameBox,
   framed,
+  frameId,
   holdsUp,
   homely,
   inOrder,
@@ -608,7 +609,7 @@ export function registerHouses(api: ModApi): void {
           for (const k of d.drop ?? []) delete next[k];
           all[d.id] = next;
         } else if ('put' in d) {
-          const fid = `${d.put.kind === 'low' ? 'wall' : d.put.kind}:${d.put.level}:${d.put.x}:${d.put.z}${d.put.axis ? `:${d.put.axis}` : ''}`;
+          const fid = frameId(d.put);
           const frame = { ...h.frame };
           const draft = { ...h.draft };
           if (d.built) {

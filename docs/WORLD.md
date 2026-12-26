@@ -161,6 +161,11 @@ Anywhere on open land out of town can be built on, wherever there is room. Three
    you can step straight inside, with real headroom under upper floors and lintels. Walk up stairs to upper storeys, climb placed ladders or the
    access ladder on a house's scaffold to step off onto the planks, and stand on pitched or flat roofs. Falling 2.2 m or more off a scaffold, ladder
    or roof can sprain an ankle, wrist or back.
+5. **Build by hand.** Beside your house, press `H` (or choose **Build by hand**) in 3D, 2.5D, 2D Side or Top-Down — or use the matching choices in
+   Text and VN. You can also start an **Empty plot — build by hand** with a single footing peg. Switch between **Place**, **Work**, **Remove** and
+   **Paint** (`Tab`), aim with the mouse, touch or movement, pick a floor (`[`/`]`), rotate (`R`), and act (`Enter`, `G` or click). Green outlines
+   mark valid spots; red outlines explain why a piece can't go there. **Work** steps through each age's real construction steps, **Remove** warns if
+   pieces above will fall and salvages half the material, and **Paint** switches between nine finishes. `Esc` closes build mode.
 
 Or **hire builders**. They bring their own material, come six days a week from eight to five, not in storms, and are paid by the evening. When the money runs out,
 so do they. Nobody can be hired in Wrenfield.

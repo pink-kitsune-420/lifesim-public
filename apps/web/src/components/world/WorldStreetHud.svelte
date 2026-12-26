@@ -1,5 +1,6 @@
 <script lang="ts">
   import AnimalCare from './AnimalCare.svelte';
+  import BuildHud from './BuildHud.svelte';
   import FightHud from './FightHud.svelte';
   import FishingHud from './FishingHud.svelte';
   import HoldButton from './HoldButton.svelte';
@@ -192,12 +193,12 @@
     </div>
   {/if}
   <FishingHud angling={street.angling} />
-  {#if street.fight.view}<FightHud fight={street.fight} />{:else if street.tense}<TensePanel {street} />{:else if street.magic}<SpellBook
+  {#if street.fight.view}<FightHud fight={street.fight} />{:else if street.build.active}<BuildHud {street} />{:else if street.tense}<TensePanel
       {street}
-    />{:else if street.putting}<PutPicker {street} />{:else if street.caring}<AnimalCare {street} />{/if}
+    />{:else if street.magic}<SpellBook {street} />{:else if street.putting}<PutPicker {street} />{:else if street.caring}<AnimalCare {street} />{/if}
   <div class="prompts">
     {#if notice}<div class="notice" role="status">{notice}</div>{/if}
-    {#each street.putting || street.caring || street.magic || street.fight.view || street.tense || street.angling.view ? [] : prompts as thing (thing.id)}
+    {#each street.build.active || street.putting || street.caring || street.magic || street.fight.view || street.tense || street.angling.view ? [] : prompts as thing (thing.id)}
       <div class="prompt" data-testid={thing.kind === 'door' || thing.kind === 'station' ? `world-${thing.kind}-prompt` : 'world-prompt'}>
         <span>
           <strong>{thing.label}</strong>

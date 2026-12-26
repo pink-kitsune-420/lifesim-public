@@ -16,7 +16,10 @@ Each mod also carries its own semver in its definition; breaking data changes sh
   what rests on them down to the ground, and wide spans need support. Houses saved with the earlier 3 m drawing format (`0.1.0`) migrate automatically
   to single pieces (`0.2.0`) when loaded. Every wall, floor, stair, ladder, scaffold plank and roof is now solid on its own, with real doorways that
   swing open as you approach, headroom under ceilings, climbable stairs, ladders and scaffolds, walkable pitched roofs, and falls from height that can
-  hurt you. When it has a closed, covered room with a door, move in. The rooms inside follow the walls you built.
+  hurt you. Adjacent floors, footings, walls, siding, railings, beams and partial roofs merge seamlessly into continuous surfaces. You can also **build
+  by hand** directly in 3D, 2.5D, 2D Side and Top-Down (`H` or **Build by hand**): start an empty freehand plot, preview a snapped green/red piece
+  outline (with exact reasons when blocked), rotate pieces, step through each world age’s `methods.ts` steps, take pieces out with collapse warnings and
+  half-material salvage, and paint walls in nine finishes — with matching choices in Text and VN. When it has a closed, covered room with a door, move in. The rooms inside follow the walls you built.
   **Settings → World** says how long it takes and what it costs.
 - **Water that comes from somewhere, and goes somewhere.** Linden City and Harrow Bay have a waterworks, a water tower and a sewage works out on the
   land, hydrants along the pavements and covers in the road. The pumps need electricity; when it fails, the tower lasts the night. Mains burst, and stand a fountain in the street

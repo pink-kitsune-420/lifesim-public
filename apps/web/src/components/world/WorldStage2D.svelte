@@ -456,11 +456,24 @@
     street.notice = null;
   });
 
+  function under(px: number, py: number, height: number) {
+    const seen = unproject(proj, px, py + height * proj.s * proj.ky);
+    const at = spun(spinNow && { ...spinNow, sin: -spinNow.sin }, seen.x, seen.z);
+    return unturnPoint(at.x, at.z, turn);
+  }
+
   function handlePointerMove(e: PointerEvent) {
     if (!canvasEl || pinch(e) || moveDrag(e)) return;
     const rect = canvasEl.getBoundingClientRect();
     const px = e.clientX - rect.left;
     const py = e.clientY - rect.top;
+    if (street.build.active && street.build.cursor) {
+      const p = under(px, py, street.build.cursor.worldY);
+      street.build.setPointer(p.x, p.z);
+      hoveredAny = true;
+      dirty = true;
+      return;
+    }
     const overNpc = hitTestWorldActor2D(px, py, actorHits)?.kind === 'npc';
     const st = overNpc ? null : boxAt(stationHits, px, py);
     const portal = overNpc || st ? null : boxAt(portalHits, px, py);
@@ -483,6 +496,13 @@
     const rect = canvasEl.getBoundingClientRect();
     const px = e.clientX - rect.left;
     const py = e.clientY - rect.top;
+    if (street.build.active && street.build.cursor) {
+      const p = under(px, py, street.build.cursor.worldY);
+      street.build.setPointer(p.x, p.z);
+      street.build.act();
+      dirty = true;
+      return;
+    }
     const player = worldCtrl.getPlayer();
     pendingStationId = null;
     pendingPortalId = null;
@@ -524,20 +544,15 @@
       }
       return;
     }
-    const under = (height: number) => {
-      const seen = unproject(proj, px, py + height * proj.s * proj.ky);
-      const at = spun(spinNow && { ...spinNow, sin: -spinNow.sin }, seen.x, seen.z);
-      return unturnPoint(at.x, at.z, turn);
-    };
     // On a slope: the height at which the line of sight meets the ground.
     let [lo, hi] = [-1, worldCtrl.isOutside ? 40 : -1];
     for (let i = 0; i < 14 && hi > lo; i++) {
       const mid = (lo + hi) / 2;
-      const p = under(mid);
+      const p = under(px, py, mid);
       if (worldCtrl.groundAt(p.x, p.z) > mid) lo = mid;
       else hi = mid;
     }
-    const m = under(worldCtrl.isOutside ? (lo + hi) / 2 : 0);
+    const m = under(px, py, worldCtrl.isOutside ? (lo + hi) / 2 : 0);
     const { bounds } = worldCtrl.getZone();
     walkTo(Math.max(bounds.minX, Math.min(bounds.maxX, m.x)), Math.max(bounds.minZ, Math.min(bounds.maxZ, m.z)));
   }
@@ -2225,6 +2240,22 @@
         for (const l of [...layers, ...corn].sort((p, q) => p.z - q.z)) l.draw();
       }
       if (cleared.size > 1500) cleared.clear();
+      if (street.build.active && street.build.cursor && outside) {
+        const cur = street.build.cursor;
+        const flat = turnPoint(cur.at.x, cur.at.z, turn);
+        const at = spun(spin, flat.x, flat.z);
+        const yaw = spin?.a ?? 0;
+        ctx.save();
+        if (cur.draftParts.length) {
+          ctx.globalAlpha = 0.45;
+          paintPartsAt(ctx, cur.draftParts, at.x, cur.at.groundY, at.z, yaw, proj, look);
+        }
+        if (cur.previewParts.length) {
+          ctx.globalAlpha = 0.72;
+          paintPartsAt(ctx, cur.previewParts, at.x, cur.at.groundY, at.z, yaw, proj, look);
+        }
+        ctx.restore();
+      }
       const dark = !!seen.plan?.theme.dark;
       const darkness = (dark ? 1 - over : 0) + (beyond?.zone.plan?.theme.dark ? over : 0);
       // In a cave you see by the light you carry.
