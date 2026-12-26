@@ -64,6 +64,7 @@ export const STATIONS: StationKind[] = [
   { id: 'hydro', label: 'Hydroelectric station', about: 'A weir, a gate and a turbine. More in a wet spring than a dry summer.', restart: 3, gives: (w) => riverOver(w) },
   { id: 'coal', label: 'Coal power station', about: 'Turned up when everything else isn’t enough. It smokes.', smokes: true, restart: 14, gives: () => 0.95 },
   { id: 'reactor', label: 'Reactor', about: 'Small, quiet and looked at very often.', first: true, restart: 1, gives: () => 1 },
+  { id: 'ley-spire', label: 'Ley-line crystal spire', about: 'Draws steady arcane current from deep ley conduits day and night.', first: true, restart: 1, gives: () => 0.96 },
 ]; // prettier-ignore
 
 /** How much people draw at this hour, against the busiest there is. */

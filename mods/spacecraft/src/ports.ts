@@ -45,7 +45,7 @@ export interface BuiltSpaceSite {
   placeId: Id;
   district: Id;
   name: string;
-  kind: 'launch-pad' | 'habitat-dome';
+  kind: 'launch-pad' | 'habitat-dome' | 'realm-portal';
 }
 
 export const builtSpaceSitesOf = (world: World): Record<Id, BuiltSpaceSite> =>
@@ -79,7 +79,9 @@ export const portsOf = (game: Game): PortDef[] => {
       arriving:
         site.kind === 'launch-pad'
           ? `Touchdown on ${site.name}. Blast deflectors cool beneath the pad.`
-          : `Docked beside ${site.name}. Airlock seals close and breathable air fills the bay.`,
+          : site.kind === 'realm-portal'
+            ? `Silver mist parts inside ${site.name} as the runed arch settles back to a low hum.`
+            : `Docked beside ${site.name}. Airlock seals close and breathable air fills the bay.`,
     });
   }
   return out;

@@ -142,6 +142,8 @@ export const METHODS: readonly BuildMethod[] = [
     steps: [step('grading the blast trench', 'digging', 2, 'digging'), step('tying heavy steel tie-down mats', 'laying', 2), step('pouring refractory concrete slab', 'daubing', 2)] },
   { id: 'hull.pressure-dome', label: 'Pressure-seal dome assembly', about: 'Locking airtight alloy hull panels, sealing gaskets, and glazing geodesic dome bays.', kinds: ['wall', 'roof'], of: ['wall.pressure-hull', 'roof.pressure-dome'], from: 'digital', pace: 0.65,
     steps: [step('bolting airtight hull segments', 'drilling', 2, 'drill'), step('installing dual vacuum gaskets', 'daubing', 1), step('locking dome struts and glazing', 'raising', 2)] },
+  { id: 'arcane.portal-rite', label: 'Ley-ring portal masonry', about: 'Setting dressed stone rings, binding brass conduits, and tuning crystal resonance arches.', kinds: ['footing', 'wall'], of: ['footing.ley-ring', 'wall.portal-arch'], from: 'medieval', pace: 0.85,
+    steps: [step('dressing and fitting ley-ring stones', 'chiselling', 2, 'cutting'), step('inlaying brass bands and quartz foci', 'laying', 2), step('sealing silvered rune mortar', 'daubing', 1)] },
 
   // Nobody lifts a finger.
   { id: 'bots.crew', label: 'Builder bots', about: 'Androids and crawlers that work through the night, and never put a screw down where they can’t find it.', kinds: ['footing', 'floor', 'post', 'wall', 'low', 'beam', 'stairs', 'ladder', 'roof'], from: 'automated', pace: 0.12, by: 'bot', machine: 'builder-bot',

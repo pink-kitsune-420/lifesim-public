@@ -7,6 +7,7 @@ import {
   checkElectricalHazard,
   checkPlumbingPressure,
   classCaps,
+  classesFor,
   crewMachineKindsForWorld,
   ELECTRICAL,
   effectiveTradeSkill,
@@ -152,9 +153,9 @@ describe('trade skills, tools, realistic fitting techniques, hazards & inspectio
 });
 
 describe('realistic construction for all building classes & utilities', () => {
-  it('validates every multi-class blueprint structurally (mansion, castle, factory, skyscraper, power-plant, waterworks, sewage-works, launch-pad, habitat-dome)', () => {
+  it('validates every multi-class blueprint structurally (mansion, castle, factory, skyscraper, power-plant, waterworks, sewage-works, launch-pad, habitat-dome, realm-portal)', () => {
     const { game } = makeGame();
-    expect(BUILDING_BLUEPRINTS.length).toBe(9);
+    expect(BUILDING_BLUEPRINTS.length).toBe(10);
     for (const bp of BUILDING_BLUEPRINTS) {
       const draft = bp.build(game);
       expect(wontDo(game, draft), bp.id).toBeNull();
@@ -188,6 +189,28 @@ describe('realistic construction for all building classes & utilities', () => {
     const sites = game.world.flags.builtSpaceSites as unknown as Record<string, { kind: string }>;
     expect(sites[`site:${pad.id}`]?.kind).toBe('launch-pad');
     expect(sites[`site:${dome.id}`]?.kind).toBe('habitat-dome');
+    expect(Game.replay(content, game.log).world).toEqual(game.world);
+  });
+
+  it('gates Realm Portal on magic availability and registers built portals cleanly on replay', () => {
+    const { content, game } = makeGame();
+    expect(classesFor(game).some((c) => c.id === 'realm-portal')).toBe(false);
+    game.emit('flag.set', { key: 'magicLevel', value: 'common' });
+    expect(classesFor(game).some((c) => c.id === 'realm-portal')).toBe(true);
+
+    const draft = BUILDING_BLUEPRINTS.find((b) => b.id === 'bp.realm-portal')!.build(game);
+    expect(wontDo(game, draft)).toBeNull();
+    const h = newHouse(game, game.player.id, { x: 240, z: 60, district: 'oldtown' }, draft);
+    h.frame = { ...h.draft };
+    h.draft = {};
+    h.fittings = Object.fromEntries(Object.entries(h.fittings ?? {}).map(([k, v]) => [k, { ...v!, done: true }]));
+    game.emit('building.house', { house: h });
+    settleHouse(game, h.id);
+    const settled = housesOf(game.world)[h.id]!;
+    expect(settled.utilityOnline).toBe(true);
+    expect(game.world.places[settled.place!]?.tags).toContain('realm-portal');
+    const sites = game.world.flags.builtSpaceSites as unknown as Record<string, { kind: string }>;
+    expect(sites[`site:${settled.id}`]?.kind).toBe('realm-portal');
     expect(Game.replay(content, game.log).world).toEqual(game.world);
   });
 

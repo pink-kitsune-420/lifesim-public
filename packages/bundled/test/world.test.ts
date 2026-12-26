@@ -75,13 +75,16 @@ describe('the world picker', () => {
       'new-foundry',
       'oakridge',
       'brassworks',
+      'highspire',
+      'sunreach',
+      'glimmerfell',
       'zz-village',
     ]);
     expect(settingsByGenre(ALL).map((g) => [g.genre.id, g.settings.map((m) => m.id)])).toEqual([
       ['modern', ['city', 'town']],
       ['historical', ['stone-hearth', 'ironbridge', 'new-foundry', 'oakridge']],
-      ['alternate', ['brassworks']],
-      ['fantasy', ['aldermere']],
+      ['alternate', ['brassworks', 'highspire', 'sunreach']],
+      ['fantasy', ['aldermere', 'glimmerfell']],
       ['ruined', ['wrenfield']],
       ['space', ['farlight']],
       ['other', ['zz-village']],

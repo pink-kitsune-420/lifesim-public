@@ -654,7 +654,16 @@ export { blastersAllowed, gunsAllowed } from '@lifesim/mod-firearms';
 export { factionsOf, groupsWith, leaderOf, membersOf, rankOf, standingOf } from '@lifesim/mod-factions';
 export { areasAt, headOf, lawAt } from '@lifesim/mod-governments';
 export { doomed, inDanger, outbreak } from '@lifesim/mod-infection';
-export { cursesOn, focusOf, spellHere, lessonsHere, rarityOf as magicRarity, spellsOf, themeOf as magicThemeOf } from '@lifesim/mod-magic';
+export {
+  AIR_WARDED,
+  cursesOn,
+  focusOf,
+  spellHere,
+  lessonsHere,
+  rarityOf as magicRarity,
+  spellsOf,
+  themeOf as magicThemeOf,
+} from '@lifesim/mod-magic';
 export { activeStory, storylets } from '@lifesim/mod-story';
 export {
   activeTalk,

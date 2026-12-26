@@ -311,6 +311,19 @@ function skinSpan(
     }
     return out;
   }
+  if (style === 'portal') {
+    out.push(at(0, 0, spanLen, Math.min(0.28, spanH), 0.055, shade(c, -0.22)));
+    const pilasters = Math.max(1, Math.round(spanLen / 1.5));
+    for (let i = 0; i <= pilasters; i++) {
+      const u = -spanLen / 2 + (i * spanLen) / pilasters;
+      out.push(at(u, 0.2, 0.14, Math.max(0.2, spanH - 0.32), 0.07, '#c89b4b'));
+    }
+    if (spanH > 1.3) {
+      out.push(at(0, spanH * 0.42, Math.max(0.2, spanLen - 0.28), 0.09, 0.06, trim, true));
+      out.push(at(0, spanH * 0.72, Math.max(0.2, spanLen - 0.36), 0.08, 0.06, '#a884f5', true));
+    }
+    return out;
+  }
   return [];
 }
 

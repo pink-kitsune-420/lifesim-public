@@ -113,6 +113,8 @@ const MASONRY_PARTS = [
   'footing.launch-pad',
   'wall.pressure-hull',
   'roof.pressure-dome',
+  'footing.ley-ring',
+  'wall.portal-arch',
 ];
 
 /** Map any structural piece or fitting to its primary trade skill. */

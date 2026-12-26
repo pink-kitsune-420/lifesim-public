@@ -1,6 +1,6 @@
 import { Game, loadMods, type Id } from '@lifesim/engine';
 import { BUNDLED_MODS, DEFAULT_MODS, modsForSetting } from '@lifesim/bundled';
-import { MONEY } from '@lifesim/mod-core-life';
+import { airSupplyOf, MONEY } from '@lifesim/mod-core-life';
 import {
   bleeding,
   bloodOf,
@@ -17,6 +17,7 @@ import {
 } from '@lifesim/mod-combat';
 import { describe, expect, it } from 'vitest';
 import {
+  AIR_WARDED,
   cast,
   conditionOf,
   cursesOn,
@@ -248,5 +249,29 @@ describe('spells in a fight', () => {
     const g = fight('nettie');
     for (const move of ['trick:spell:ember', 'high', 'trick:spell:ward', 'side']) if (boutOf(g.world)) g.perform(`combat.move||${move}`);
     expect(Game.replay(content, g.log).world).toEqual(g.world);
+  });
+});
+
+describe('air ward and built-in arcane themes', () => {
+  it('grants breathable air in vacuum after casting air-ward and replays identically', () => {
+    const g = start({ 'magic.level': 'common' });
+    master(g);
+    learn(g, g.player.id, 'air-ward');
+    expect(airSupplyOf(g, g.player.id, 'none')).toBeNull();
+    surely(g, 'air-ward', g.player.id);
+    expect(g.hasCondition(g.player.id, AIR_WARDED)).toBe(true);
+    expect(airSupplyOf(g, g.player.id, 'none')?.id).toBe('air-ward-spell');
+    expect(Game.replay(content, g.log).world).toEqual(g.world);
+  });
+
+  it('registers arcane-guild and high-fey themes with custom spell labels', () => {
+    const g = start({ 'magic.level': 'common' });
+    g.setFlag(undefined, 'magicTheme', 'arcane-guild');
+    expect(themeOf(g).label).toBe('Guild Arcana');
+    expect(spellHere(g, 'air-ward')?.label).toBe('Aether envelope');
+    g.setFlag(undefined, 'magicTheme', 'high-fey');
+    expect(themeOf(g).label).toBe('High Arcana');
+    expect(spellHere(g, 'air-ward')?.label).toBe('Astral breath');
+    expect(spellHere(g, 'great-mend')?.label).toBe('Grand restoration');
   });
 });

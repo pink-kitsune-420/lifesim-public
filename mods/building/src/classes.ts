@@ -8,7 +8,17 @@ import { kitOf } from './parts';
 import type { ExtraSlot, RoomUse } from './plan';
 
 export type BuildingClass =
-  'house' | 'mansion' | 'castle' | 'factory' | 'skyscraper' | 'power-plant' | 'waterworks' | 'sewage-works' | 'launch-pad' | 'habitat-dome';
+  | 'house'
+  | 'mansion'
+  | 'castle'
+  | 'factory'
+  | 'skyscraper'
+  | 'power-plant'
+  | 'waterworks'
+  | 'sewage-works'
+  | 'launch-pad'
+  | 'habitat-dome'
+  | 'realm-portal';
 
 export interface BuildingClassDef extends FrameLimits {
   id: BuildingClass;
@@ -19,7 +29,8 @@ export interface BuildingClassDef extends FrameLimits {
   crewSize: number;
   placeKind: string;
   minAge?: Id;
-  utility?: 'power' | 'water' | 'sewage' | 'spaceport' | 'habitat';
+  requiresMagic?: boolean;
+  utility?: 'power' | 'water' | 'sewage' | 'spaceport' | 'habitat' | 'portal';
 }
 
 export const BUILDING_CLASSES: Record<BuildingClass, BuildingClassDef> = {
@@ -125,14 +136,39 @@ export const BUILDING_CLASSES: Record<BuildingClass, BuildingClassDef> = {
     minAge: 'digital',
     utility: 'habitat',
   },
+  'realm-portal': {
+    id: 'realm-portal',
+    label: 'Realm Portal',
+    description: 'Runed stone archway and ley-ring gate opening instant crossings to linked worlds when magic is present.',
+    reach: 16,
+    maxStoreys: 2,
+    crewSize: 6,
+    placeKind: 'realm-portal',
+    minAge: 'medieval',
+    requiresMagic: true,
+    utility: 'portal',
+  },
 };
+
+export function magicAvailableForBuilding(game: Game): boolean {
+  const flag = game.world.flags.magicLevel;
+  if (flag === 'rare' || flag === 'common') return true;
+  if (!game.content.isLoaded('magic') || !game.content.worldOptions.has('magic.level')) return false;
+  const chosen = game.option<string>('magic.level');
+  if (chosen === 'rare' || chosen === 'common') return true;
+  if (chosen === 'none') return false;
+  const themeId = typeof game.world.flags.magicTheme === 'string' ? game.world.flags.magicTheme : undefined;
+  const theme = themeId ? game.content.customRegistry<{ id: string; rarity: string }>('magic-themes')?.get(themeId) : undefined;
+  return !!theme && theme.rarity !== 'none';
+}
 
 export const classCaps = (cls?: BuildingClass): BuildingClassDef => (cls ? BUILDING_CLASSES[cls] : BUILDING_CLASSES.house);
 
 export function classesFor(game: Game): BuildingClassDef[] {
   const now = trackAgeOf(game.world, 'building', game).order;
+  const magic = magicAvailableForBuilding(game);
   const ord = (id: Id | undefined) => (id ? (ageNamed(game, id)?.order ?? 0) : 0);
-  return Object.values(BUILDING_CLASSES).filter((c) => !c.minAge || ord(c.minAge) <= now);
+  return Object.values(BUILDING_CLASSES).filter((c) => (!c.minAge || ord(c.minAge) <= now) && (!c.requiresMagic || magic));
 }
 
 export interface ReadyBlueprint {
@@ -142,6 +178,7 @@ export interface ReadyBlueprint {
   description: string;
   kits?: readonly string[];
   minAge?: Id;
+  requiresMagic?: boolean;
   build(game: Game): HouseDraft;
 }
 
@@ -478,6 +515,29 @@ function buildHabitatDome(kit: string): HouseDraft {
   };
 }
 
+function buildRealmPortal(): HouseDraft {
+  const frame: Record<string, Placed> = {};
+  const uses: Record<string, RoomUse> = {};
+  const [W, D] = [4, 4];
+  rectSlab(frame, 'footing', 0, 0, 0, W, D, 'footing.ley-ring');
+  rectSlab(frame, 'floor', 0, 0, 0, W, D, 'floor.vault');
+  rectWalls(frame, 0, 0, 0, W, D, 'wall.portal-arch', {
+    's:1': 'door',
+    'n:1': 'wide',
+    'w:1': 'window',
+    'e:1': 'window',
+  });
+  paintUses(uses, 0, 0, 0, 2, D, 'hall');
+  paintUses(uses, 0, 2, 0, 2, D, 'study');
+  rectSlab(frame, 'roof', 1, 0, 0, W, D, 'roof.battlement');
+  return {
+    frame,
+    uses,
+    fittings: { wiring: 'wiring.crystal-conduit' },
+    buildingClass: 'realm-portal',
+  };
+}
+
 export const BUILDING_BLUEPRINTS: readonly ReadyBlueprint[] = [
   {
     id: 'bp.mansion',
@@ -549,10 +609,22 @@ export const BUILDING_BLUEPRINTS: readonly ReadyBlueprint[] = [
     minAge: 'digital',
     build: (g) => buildHabitatDome(kitOf(g.world)),
   },
+  {
+    id: 'bp.realm-portal',
+    buildingClass: 'realm-portal',
+    label: 'Realm Portal',
+    description: '6×6 m ley-inscribed stone gatehouse linking worlds when magic is enabled.',
+    minAge: 'medieval',
+    requiresMagic: true,
+    build: () => buildRealmPortal(),
+  },
 ];
 
 export function readyBlueprints(game: Game): ReadyBlueprint[] {
   const now = trackAgeOf(game.world, 'building', game).order;
+  const magic = magicAvailableForBuilding(game);
   const ord = (id: Id | undefined) => (id ? (ageNamed(game, id)?.order ?? 0) : 0);
-  return BUILDING_BLUEPRINTS.filter((b) => (!b.minAge || ord(b.minAge) <= now) && (!b.kits || b.kits.includes(kitOf(game.world))));
+  return BUILDING_BLUEPRINTS.filter(
+    (b) => (!b.minAge || ord(b.minAge) <= now) && (!b.requiresMagic || magic) && (!b.kits || b.kits.includes(kitOf(game.world))),
+  );
 }

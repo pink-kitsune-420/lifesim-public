@@ -8,6 +8,23 @@ Each mod also carries its own semver in its definition; breaking data changes sh
 
 ### Added
 
+- **Magical, Arcane-Industrial & Solarpunk realm packs (`Highspire`, `Sunreach`, `Glimmerfell`), ley-line crystal spires, Air Ward spell &
+  buildable Realm Portals.** Ships three playable realms with clean/arcane power, inter-realm crossings, and custom magic themes
+  (`mods/magic/src/{spells,effects,index,themes}.ts`, `mods/power/src/stations.ts`, `packages/bundled/src/{index,power-lines}.ts`,
+  `apps/web/src/lib/world/{power-props,house-parts}.ts`, `mods/building/src/{parts,methods,trades,classes,house,work}.ts`,
+  `mods/spacecraft/src/{ports,rockets}.ts`, `mods/eras/src/{helpers,highspire,sunreach,glimmerfell,index}.ts`):
+  - **Air Ward spell & built-in arcane themes (`mods/magic`):** Adds the `air-ward` spell, `AIR_WARDED` condition registered in
+    `air-supplies` (`copes: 'none'`), and two built-in themes: **`arcane-guild`** (`Guild Arcana`) and **`high-fey`** (`High Arcana`).
+    Re-exports `AIR_WARDED` from `@lifesim/bundled`.
+  - **Ley-line crystal spire station:** Adds `ley-spire` to `mods/power`'s `STATIONS` registry, `power-lines.ts`, and `power-props.ts`
+    (stepped stone plinth, obsidian spire, brass stabilizer rings, glowing cyan-violet veins and crown crystal).
+  - **Buildable Realm Portals:** Adds `footing.ley-ring`, `wall.portal-arch`, `arcane.portal-rite`, `bp.realm-portal` (10th blueprint,
+    magic-gated via `requiresMagic`), `'portal'` wall skin rendering in `house-parts.ts`, `builtSpaceSites` registration, and the
+    `spacecraft.realm-gate` action allowing instant crossings between linked realms or worlds (with automatic air-ward charm issuance).
+  - **Three playable realm packs (`mods/eras`):** **Highspire** (Renaissance · Arcane-Industrial, ley-spire grid, Archmage Vespera,
+    `Aether-Gate Terrace` & `Aether-Barque` access to **Aurelia Moon-Sanctum**), **Sunreach** (Fourth Industrial · Solarpunk, 100%
+    solar/wind/hydro microgrid, mass timber & living roofs), and **Glimmerfell** (Medieval · High Fantasy, common High Arcana, Arch-Sage
+    Elara, `The Star-Arch` crossing to **Feyspire Glade**).
 - **Kerbal-lite real rockets, launchpads, orbital missions & pressurized planetary base building.** Adds staged rocket and arcane
   aether-vessel launches, lazy Sol solar-system bootstrapping, surface surveys into the Lore Codex, and buildable launch pads &
   pressurized habitat domes (`mods/spacecraft/src/{rockets,ports,index}.ts`, `mods/building/src/{parts,methods,trades,classes,house,work}.ts`,

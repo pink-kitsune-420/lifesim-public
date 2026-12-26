@@ -305,6 +305,14 @@ export function stationLayout(station: StationDef, roads: readonly ChunkRoadSegm
       ];
     case 'hydro':
       return [yard, thing('turbine-hall', spot(20, 34))];
+    case 'ley-spire':
+      return [
+        ground('apron', 0, 36, 92, 52),
+        yard,
+        thing('ley-spire', spot(0, 38)),
+        thing('ley-spire', spot(-28, 32)),
+        thing('ley-spire', spot(28, 32)),
+      ];
     default:
       return [ground('apron', 0, 34, 70, 44), drive, yard, thing('turbine-hall', spot(-4, 34))];
   }

@@ -278,4 +278,18 @@ export const SPELLS: readonly SpellDef[] = [
     look: 'smoke',
     tint: '#b0506e',
   },
+  {
+    id: 'air-ward',
+    label: 'Air ward',
+    description: 'Seals a shimmer of fresh, breathable air around you — even on thin-air worlds or in open vacuum.',
+    school: 'warding',
+    aims: ['self', 'other'],
+    parts: [{ does: 'air-ward', amount: 6 }],
+    cost: 34,
+    seconds: 0,
+    minutes: 5,
+    level: 15,
+    look: 'shell',
+    tint: '#7ee6f2',
+  },
 ];

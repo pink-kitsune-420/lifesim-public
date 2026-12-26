@@ -172,10 +172,11 @@ function wireUtilityBuilding(game: Game, h: House): void {
     if (game.char(h.own).isPlayer) {
       game.narrate(`${h.name} pumps come online, easing load on the ${game.world.districts[h.district]?.name ?? h.district} sewers.`, 'good');
     }
-  } else if (cls === 'launch-pad' || cls === 'habitat-dome') {
+  } else if (cls === 'launch-pad' || cls === 'habitat-dome' || cls === 'realm-portal') {
     const prevSites =
       (game.world.flags.builtSpaceSites as unknown as
-        Record<Id, { id: Id; houseId: Id; placeId: Id; district: Id; name: string; kind: 'launch-pad' | 'habitat-dome' }> | undefined) ?? {};
+        | Record<Id, { id: Id; houseId: Id; placeId: Id; district: Id; name: string; kind: 'launch-pad' | 'habitat-dome' | 'realm-portal' }>
+        | undefined) ?? {};
     const siteId = `site:${h.id}`;
     const placeId = h.place ?? `house.${h.id}`;
     game.emit('flag.set', {
@@ -190,7 +191,9 @@ function wireUtilityBuilding(game: Game, h: House): void {
       game.narrate(
         cls === 'launch-pad'
           ? `${h.name} pad is certified for orbital launches (25% propellant discount in ${game.world.districts[h.district]?.name ?? h.district}).`
-          : `${h.name} pressure dome seals tight — breathable air and closed-loop water are online.`,
+          : cls === 'realm-portal'
+            ? `${h.name} ley-rings flare cyan — the Realm Portal now resonates with paths between worlds.`
+            : `${h.name} pressure dome seals tight — breathable air and closed-loop water are online.`,
         'good',
       );
     }

@@ -413,6 +413,7 @@ export function placeOfHouse(game: Game, h: House): Place {
       ...classTag,
       ...(h.buildingClass === 'habitat-dome' ? ['pressurized', 'safe-house', 'breathers'] : []),
       ...(h.buildingClass === 'launch-pad' ? ['launch-site', 'safe-house', 'breathers'] : []),
+      ...(h.buildingClass === 'realm-portal' ? ['realm-portal', 'launch-site', 'safe-house', 'breathers'] : []),
       ...(uses.has('kitchen') ? ['kitchen'] : []),
       ...(uses.has('bedroom') || uses.has('living') ? ['bed'] : []),
       ...(uses.has('bathroom') ? ['shower'] : []),

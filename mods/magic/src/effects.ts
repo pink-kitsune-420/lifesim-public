@@ -22,6 +22,8 @@ import {
 import { conditionOf, curseById, cursesOn } from './curses';
 import type { SpellDef, SpellPart } from './spells';
 
+export const AIR_WARDED = 'air-warded';
+
 export interface CastCtx {
   game: Game;
   by: Id;
@@ -181,6 +183,15 @@ export const EFFECTS: readonly SpellEffect[] = [
       if (!limb) return null;
       giveLimb(ctx.game, ctx.on, limb);
       return `where there was nothing there is a ${LIMB_NAMES[limb]}, new and pink and whole`;
+    },
+  },
+  {
+    id: 'air-ward',
+    useful: (game, on) => person(game, on) && !game.hasCondition(on, AIR_WARDED),
+    apply(ctx, part) {
+      if (!person(ctx.game, ctx.on)) return null;
+      ctx.game.addCondition(ctx.on, AIR_WARDED, Math.max(2, Math.round(of(ctx, part))));
+      return 'cool, bright air gathers around them like a bell';
     },
   },
 ];

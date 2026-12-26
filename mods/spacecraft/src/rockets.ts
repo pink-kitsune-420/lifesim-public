@@ -11,6 +11,7 @@ import {
   knowsTrack,
   MONEY,
   pay,
+  setWorldPosition,
   trackAgeOf,
   type AirSupply,
   type Ground,
@@ -580,6 +581,7 @@ function advanceMission(game: Game, who: Id, m: SpaceMission): void {
 function finishArrival(game: Game, who: Id, m: SpaceMission): void {
   const g = groundsOf(game.world)[m.targetGround];
   game.emit('move', { who, to: m.targetPlace });
+  if (who === game.world.playerId) setWorldPosition(game, null);
   const pullText = g?.pull !== undefined ? `${g.pull.toFixed(2)} g` : '1.00 g';
   const airText = g?.air === 'none' ? 'vacuum outside' : g?.air === 'thin' ? 'thin dusty air' : g?.air === 'kept' ? 'kept station air' : 'open air';
   game.as(who, () => {
@@ -868,6 +870,7 @@ export function registerRockets(api: ModApi): void {
       const m = missionOf(ctx.world);
       if (!m) return;
       ctx.game.emit('move', { who: ctx.actor.id, to: m.originPlace });
+      if (ctx.actor.id === ctx.game.world.playerId) setWorldPosition(ctx.game, null);
       ctx.game.emit('spacecraft.mission-complete', {
         record: { id: m.id, vehicleLabel: m.vehicleLabel, targetName: m.targetName, completedAt: ctx.game.world.time },
       });
@@ -892,6 +895,69 @@ export function registerRockets(api: ModApi): void {
       if (m.fuelPaid) pay(ctx.game, ctx.actor.id, m.fuelCost, { with: 'Launch Operations', category: 'transport', note: 'Propellant refund' });
       ctx.game.emit('spacecraft.mission', { mission: null });
       ctx.game.narrate(`Mission to ${m.targetName} stood down.${m.fuelPaid ? ` Refunded ${money(m.fuelCost)}.` : ''}`, 'info');
+    },
+  });
+
+  api.action({
+    id: 'spacecraft.realm-gate',
+    label: 'Step through Realm Portal',
+    category: 'Travel',
+    primary: true,
+    description: 'Cross through the resonant stone archway to another linked realm or world.',
+    visible: (ctx) => !!ctx.actor.isPlayer && ctx.place.tags.includes('realm-portal') && isMagicSpaceEnabled(ctx.game),
+    variants(ctx) {
+      if (Object.keys(groundsOf(ctx.world)).length < 2) {
+        return [
+          {
+            key: 'bootstrap',
+            label: 'Attune portal to distant worlds',
+            description: 'Link the gateway across Sol and off-world landing grounds.',
+          },
+        ];
+      }
+      const here = groundAt(ctx.world, ctx.place.id)?.id;
+      const seen = new Set<Id>();
+      return portsOf(ctx.game)
+        .filter((p) => {
+          const g = groundOfPort(ctx.world, p);
+          if (!g || g.id === here || g.id === 'open-space' || seen.has(g.id)) return false;
+          seen.add(g.id);
+          return true;
+        })
+        .map((p) => ({
+          key: p.id,
+          label: `Step through to ${p.label}`,
+          description: p.arriving ?? `Instant arcane crossing to ${p.label}.`,
+        }));
+    },
+    available(ctx) {
+      if (!ctx.variant?.key) return 'Choose a destination through the arch.';
+      if (ctx.variant.key === 'bootstrap') return true;
+      return portsOf(ctx.game).some((p) => p.id === ctx.variant?.key) ? true : 'That gateway link is quiet.';
+    },
+    minutes: 5,
+    perform(ctx) {
+      if (ctx.variant?.key === 'bootstrap') {
+        const added = ensureLaunchSystem(ctx.game);
+        if (added) {
+          ctx.game.narrate('The ley-rings brighten and lock onto distant shores — Earth, LEO, Luna, and Ares (Mars) now answer the arch.', 'good');
+        }
+        return;
+      }
+      const port = portsOf(ctx.game).find((p) => p.id === ctx.variant?.key);
+      if (!port) return;
+      const g = groundOfPort(ctx.world, port);
+      let wardNote = '';
+      if ((g?.air === 'none' || g?.air === 'thin') && !airSupplyOf(ctx.game, ctx.actor.id, g.air)) {
+        if (ctx.game.content.items.has(AETHER_WARD_CHARM)) {
+          ctx.game.give(ctx.actor.id, AETHER_WARD_CHARM, 1);
+          wardNote = ' A fresh air-ward charm chimes gently at your collar.';
+        }
+      }
+      ctx.game.emit('move', { who: ctx.actor.id, to: port.stop });
+      if (ctx.actor.id === ctx.game.world.playerId) setWorldPosition(ctx.game, null);
+      ctx.game.narrate(`${port.arriving ?? `You step through the luminous archway into ${port.label}.`}${wardNote}`, 'scene');
+      ctx.game.remember(ctx.actor.id, [], `Crossed the Realm Portal to ${port.label}.`, { kind: 'life', salience: 7 });
     },
   });
 }

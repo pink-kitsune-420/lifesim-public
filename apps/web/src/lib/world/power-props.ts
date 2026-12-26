@@ -18,6 +18,7 @@ const KINDS = [
   'coal-heap',
   'conveyor',
   'reactor-dome',
+  'ley-spire',
   'turbine-hall',
   'turbine-house',
   'weir',
@@ -43,6 +44,7 @@ export const POWER_SIZES: Record<PowerKind, [number, number]> = {
   'coal-heap': [15, 10],
   conveyor: [17, 1.8],
   'reactor-dome': [21, 21],
+  'ley-spire': [10, 10],
   'turbine-hall': [32, 15],
   'turbine-house': [13, 7],
   weir: [2.4, 8.4],
@@ -291,6 +293,20 @@ export function buildPowerProp(kind: PowerKind, w: number, d: number): PropPart[
         box(w * 0.5, 7, w * 0.2, 7.3, 0.4, 8.3, '#8d9094'),
         box(-w * 0.28, 0, w * 0.44, 3.4, 4.2, 1.6, '#8d9094'),
         { s: 'ball', x: 0, y: 21, z: 0, w: 0.5, h: 0.5, d: 0.5, c: '#ff5a4a', glow: true },
+      ];
+    case 'ley-spire':
+      return [
+        cyl(0, 0, 0, w, 1.4, '#7c798a', 0.9),
+        cyl(0, 1.4, 0, w * 0.72, 1.1, '#686478', 0.85),
+        cyl(0, 2.5, 0, 3.2, 14.5, '#464459', 0.42),
+        cyl(0, 5.2, 0, 3.4, 0.35, '#c89b4b'),
+        cyl(0, 9.8, 0, 2.6, 0.32, '#c89b4b'),
+        cyl(0, 14.2, 0, 1.9, 0.28, '#c89b4b'),
+        box(0, 3.8, 1.1, 0.28, 9.5, 0.22, '#7ae8ff', true),
+        box(0, 3.8, -1.1, 0.28, 9.5, 0.22, '#7ae8ff', true),
+        box(1.1, 3.8, 0, 0.22, 9.5, 0.28, '#9f7ee8', true),
+        box(-1.1, 3.8, 0, 0.22, 9.5, 0.28, '#9f7ee8', true),
+        { s: 'ball', x: 0, y: 18.6, z: 0, w: 2.1, h: 2.6, d: 2.1, c: '#7ae8ff', glow: true },
       ];
     case 'turbine-hall':
       return [

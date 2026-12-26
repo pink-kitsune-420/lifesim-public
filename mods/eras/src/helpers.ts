@@ -16,12 +16,14 @@ import {
   appearanceDescriptor,
   applyBackground,
   applyPlayerCustomizations,
+  GROUNDS,
   MONEY,
   NEEDS,
   pickTraits,
   routineSpot,
   type BackgroundDef,
   type Budget,
+  type Ground,
   type VoiceSheet,
 } from '@lifesim/mod-core-life';
 import { AXES, initialAgendas, type WantDef } from '@lifesim/mod-social';
@@ -67,6 +69,15 @@ export interface EraPackBootstrap {
   intro: string;
   memory: string;
   hasPhone?: boolean;
+  /** Optional magic configuration (`magicTheme` id and `magicLevel` default). */
+  magicTheme?: string;
+  magicLevel?: 'none' | 'rare' | 'common';
+  /** Optional multi-body walkable celestial grounds / realms. */
+  grounds?: readonly Ground[];
+  /** Optional landing ports registered only when `api.isLoaded('spacecraft')`. */
+  ports?: readonly { id: string; label: string; district: string; stop: string; arriving?: string }[];
+  /** Optional spell teachers / books registered only when `api.isLoaded('magic')`. */
+  spellTeachers?: readonly { id: string; who?: string; place?: string; label?: string; spells: readonly string[]; fee: number; says?: string }[];
   /** Gas network registered only when `api.isLoaded('power')`. */
   gasNet?: {
     id: string;
@@ -122,6 +133,22 @@ export function registerEraCore(api: ModApi, spec: EraPackBootstrap): void {
       }>('gas-nets')
       .add(spec.gasNet);
   }
+  if (spec.ports?.length && api.isLoaded('spacecraft')) {
+    const portReg = api.registry<{ id: string; label: string; district: string; stop: string; arriving?: string }>('ports');
+    for (const p of spec.ports) portReg.add(structuredClone(p));
+  }
+  if (spec.spellTeachers?.length && api.isLoaded('magic')) {
+    const teachReg = api.registry<{
+      id: string;
+      who?: string;
+      place?: string;
+      label?: string;
+      spells: readonly string[];
+      fee: number;
+      says?: string;
+    }>('spell-teachers');
+    for (const t of spec.spellTeachers) teachReg.add(structuredClone(t));
+  }
   for (const s of spec.skills ?? []) {
     api.stat({ id: s.id, label: s.label, kind: 'skill', skill: { category: 'Professional' }, min: 0, max: 100, initial: 0, format: 'level' });
   }
@@ -148,6 +175,11 @@ export function setupEraWorld(spec: EraPackBootstrap) {
     game.emit('flag.set', { key: 'techAge', value: spec.techAge });
     if (spec.techTimeline) game.emit('flag.set', { key: 'techTimeline', value: spec.techTimeline });
     if (spec.techTracks) game.emit('flag.set', { key: 'techTracks', value: structuredClone(spec.techTracks) });
+    if (spec.magicTheme) game.emit('flag.set', { key: 'magicTheme', value: spec.magicTheme });
+    if (spec.magicLevel) game.emit('flag.set', { key: 'magicLevel', value: spec.magicLevel });
+    if (spec.grounds?.length) {
+      game.emit('flag.set', { key: GROUNDS, value: Object.fromEntries(spec.grounds.map((g) => [g.id, structuredClone(g)])) as never });
+    }
     for (const d of spec.districts) game.emit('district.add', { district: structuredClone(d) });
     for (const p of spec.places) game.emit('place.add', { place: structuredClone(p) });
 

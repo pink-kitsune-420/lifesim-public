@@ -15,6 +15,9 @@ Pick one on the title screen.
 | **New Foundry** | Second industrial steel city: riveted towers, early electric grid, coal-gas works, streetcars and telephone exchange |
 | **Oakridge 1978** | Third industrial mid-century town: CRT TVs, payphones, drywall ranch homes, copper plumbing, window AC and natural gas |
 | **Brassworks** | Alternate-history Steampunk city: brass clockwork frames, coal-gas globes, telegraph keys and dirigible mooring docks — no silicon |
+| **Highspire** | Arcane-Industrial guild city: Renaissance masonry, ley-line crystal spires, Guild Arcana air-wards, Aether-Barques and portal access to Aurelia Moon-Sanctum |
+| **Sunreach** | Solarpunk eco-city: 100% solar, wind and hydro microgrid, cross-laminated mass timber, living sedum roofs and zero fossil fuel |
+| **Glimmerfell** | High-fantasy twin realms: common High Arcana magic, Silverleaf Sanctum spells and the Star-Arch gateway into Feyspire Glade |
 | **Aldermere** | A medieval market town with a castle and a farming village. You pay in silver, ride horses, and there is a little magic |
 | **Wrenfield** | One walled street and eight survivors, eleven weeks after an outbreak, and a ruined town outside to search. It has frightening and sad moments |
 | **Farlight** | A space station, a planet with people of its own, and a small ship to live in and fly between them |

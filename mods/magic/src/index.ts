@@ -1,11 +1,11 @@
 // Spells, healing and curses. Setting-free: a theme (see themes.ts) says how much magic a world has and what it is
 // called there, and a setting lists who teaches it in the `spell-teachers` registry.
 import { money, SLOTS, type ActionCtx, type ActionVariant, type Game, type Id, type ModDefinition, type Panel } from '@lifesim/engine';
-import { MONEY, registerActionCategory } from '@lifesim/mod-core-life';
+import { MONEY, registerActionCategory, type AirSupply } from '@lifesim/mod-core-life';
 import { boutOf, foeName, foeOf, other, STRAW, violenceOf, type FightEffect, type Trick, type TrickSource } from '@lifesim/mod-combat';
 import { canAim, cantCast, cast, chanceOf, focusOf, knows, learn, MAGIC, magicSkill, spellHere, spellsHere, spellsOf } from './cast';
 import { CURSED_FIGHTER, CURSES, cursesOn, registerCurse, type CurseDef } from './curses';
-import { registerEffects, wouldHelp } from './effects';
+import { AIR_WARDED, registerEffects, wouldHelp } from './effects';
 import { SPELLS, type SpellDef } from './spells';
 import { rarityOf, registerThemes, themeOf } from './themes';
 
@@ -167,6 +167,19 @@ export const magic: ModDefinition = {
     for (const c of CURSES) registerCurse(api, c);
     registerEffects(api);
     registerThemes(api);
+    api.condition({
+      id: AIR_WARDED,
+      label: 'Air-warded',
+      description: 'A woven envelope of fresh air holds steady against thin atmospheres and vacuum.',
+      tone: 'good',
+      category: 'physical',
+    });
+    api.registry<AirSupply>('air-supplies').add({
+      id: 'air-ward-spell',
+      label: 'Air ward',
+      copes: 'none',
+      has: (game, who) => game.hasCondition(who, AIR_WARDED),
+    });
     api.registry<FightEffect>('fight-effects').add(CURSED_FIGHTER);
     api.registry<TrickSource>('fight-tricks').add(SPELLWORK);
     registerActionCategory(api, { id: 'Magic', group: 'living', order: 125, description: 'Spells, healing and curses' });
