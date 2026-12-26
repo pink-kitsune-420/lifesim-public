@@ -562,7 +562,8 @@ function nearby(game: Game, ctrl: WorldController, everything: boolean): Interac
   const out: Interactable[] = [];
 
   const stuck = zone.plan?.props.find((p) => p.kind === 'sewer-blockage');
-  if (stuck && offBed(stuck, me) <= reach(1.3))
+  // From the walkway beside it.
+  if (stuck && offBed(stuck, me) <= reach(2.3))
     out.push({ id: 'blockage', kind: 'well', label: 'The blockage', detail: 'Half the street is behind it', verb: 'Clear it', x: stuck.x, z: stuck.z, blocked: null, target: 'water.unblock', beside: [] }); // prettier-ignore
 
   if (outdoors) {

@@ -4,8 +4,9 @@ import {
   breakPipe, BUNDLED_MODS, CHUNK_METRES, DEFAULT_MODS, discoverPlace, mendPipes, modsForSetting, waterNetsOf, renderWorldChunkSvg, setWorldPosition, sewerId, waterToken, worldMapChunkDb,
 } from '@lifesim/bundled'; // prettier-ignore
 import { footingAt } from '../src/lib/world/grip';
+import { interactablesNear } from '../src/lib/world/interactables';
 import { OpenWorld } from '../src/lib/world/open-world';
-import { buildInteriorZone } from '../src/lib/world/world-controller';
+import { buildInteriorZone, WorldController } from '../src/lib/world/world-controller';
 import { spoutsOn } from '../src/lib/world/water-scene';
 
 const setting = (name?: string) => loadMods(BUNDLED_MODS, name ? modsForSetting(BUNDLED_MODS, name, DEFAULT_MODS, DEFAULT_MODS) : DEFAULT_MODS).content; // prettier-ignore
@@ -155,6 +156,24 @@ describe('down below', () => {
     const loaded = Game.load(CITY, g.save()).game;
     expect(loaded.world.places[id]).toEqual(place);
     expect(CHUNK_METRES).toBeGreaterThan(0);
+  });
+
+  it('offers to clear the blockage from the walkway beside it, and then it is gone', () => {
+    const { g } = start();
+    breakPipe(g, 'sewer:riverside', 'blocked');
+    g.emit('move', { who: g.player.id, to: 'riverside.park' });
+    g.perform(g.options(g.player.id, { action: 'water.climb-down' })[0]!.key);
+    const ctrl = new WorldController(g);
+    ctrl.enterRoomById('tunnel');
+    const offered = () => interactablesNear(g, ctrl).some((i) => i.target === 'water.unblock');
+    expect(offered()).toBe(true);
+    const z = ctrl.getPlayer().z;
+    while (ctrl.getPlayer().z < z + 0.5) ctrl.step(0.05, { moveZ: 1 });
+    expect(offered()).toBe(true);
+    g.perform(g.options(g.player.id, { action: 'water.unblock' })[0]!.key);
+    g.advance(75);
+    ctrl.syncFromGame();
+    expect(offered()).toBe(false);
   });
 
   it('lets somebody out in the street fetch water from what they stand at', () => {
