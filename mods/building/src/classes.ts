@@ -1,7 +1,7 @@
 // Structural classes and ready multi-class blueprints for houses, mansions, castles, factories,
 // skyscrapers, power stations, waterworks, and sewage works — all built on the same `Frame` engine.
 import type { Game, Id } from '@lifesim/engine';
-import { ageNamed, ageOf } from '@lifesim/mod-core-life';
+import { ageNamed, trackAgeOf } from '@lifesim/mod-core-life';
 import { frameId, gableOver, type FrameLimits, type Placed } from './frame';
 import type { HouseDraft } from './house';
 import { kitOf } from './parts';
@@ -107,7 +107,7 @@ export const BUILDING_CLASSES: Record<BuildingClass, BuildingClassDef> = {
 export const classCaps = (cls?: BuildingClass): BuildingClassDef => (cls ? BUILDING_CLASSES[cls] : BUILDING_CLASSES.house);
 
 export function classesFor(game: Game): BuildingClassDef[] {
-  const now = ageOf(game).order;
+  const now = trackAgeOf(game.world, 'building', game).order;
   const ord = (id: Id | undefined) => (id ? (ageNamed(game, id)?.order ?? 0) : 0);
   return Object.values(BUILDING_CLASSES).filter((c) => !c.minAge || ord(c.minAge) <= now);
 }
@@ -455,7 +455,7 @@ export const BUILDING_BLUEPRINTS: readonly ReadyBlueprint[] = [
 ];
 
 export function readyBlueprints(game: Game): ReadyBlueprint[] {
-  const now = ageOf(game).order;
+  const now = trackAgeOf(game.world, 'building', game).order;
   const ord = (id: Id | undefined) => (id ? (ageNamed(game, id)?.order ?? 0) : 0);
   return BUILDING_BLUEPRINTS.filter((b) => (!b.minAge || ord(b.minAge) <= now) && (!b.kits || b.kits.includes(kitOf(game.world))));
 }

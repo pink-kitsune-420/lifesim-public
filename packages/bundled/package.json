@@ -25,6 +25,7 @@
     "@lifesim/mod-diary": "*",
     "@lifesim/mod-drama": "*",
     "@lifesim/mod-drones": "*",
+    "@lifesim/mod-eras": "*",
     "@lifesim/mod-factions": "*",
     "@lifesim/mod-farlight": "*",
     "@lifesim/mod-farming": "*",

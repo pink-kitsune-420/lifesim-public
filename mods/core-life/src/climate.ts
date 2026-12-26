@@ -4,7 +4,7 @@
 // whenever their heating/cooling utilities are running.
 
 import { SLOTS, type ActionCtx, type ConditionDef, type Game, type Id, type ModApi, type Panel, type World } from '@lifesim/engine';
-import { ageIdOf } from './ages';
+import { trackAgeIdOf } from './timelines';
 import { gasEraOf, hasGas } from './gas';
 import { hasPower } from './mains';
 import { registerActionCategory } from './navigation';
@@ -96,7 +96,7 @@ function insulationFromHouse(h: HouseLite): number {
 export function buildingClimateSpec(world: World, placeId: Id): BuildingClimateSpec {
   const place = world.places[placeId];
   const kit = world.flags.worldKit;
-  const age = ageIdOf(world);
+  const age = trackAgeIdOf(world, 'building');
 
   if (placeId.startsWith('house.')) {
     const houses = (world.flags.houses as Record<string, HouseLite> | undefined) ?? {};
@@ -122,7 +122,7 @@ export function buildingClimateSpec(world: World, placeId: Id): BuildingClimateS
   if (kit === 'sci-fi' || kit === 'station' || age === 'automated' || age === 'starfaring') {
     return { heating: 'env-control', cooling: 'env-control', hasChimney: false, hasThermostat: true, insulation: 0.95 };
   }
-  if (kit === 'medieval' || age === 'primitive' || age === 'ancient' || age === 'medieval') {
+  if (kit === 'medieval' || age === 'primitive' || age === 'ancient' || age === 'medieval' || age === 'renaissance') {
     return { heating: 'hearth', cooling: 'none', hasChimney: true, hasThermostat: false, insulation: 0.72 };
   }
   if (kit === 'ruined') {

@@ -2,14 +2,14 @@
 // world setting without requiring `mods/transport`. They store real weighted items in `cargo:<uid>` containers via `storage.transfer`.
 import type { Game, Id, ItemDef, ModApi, World } from '@lifesim/engine';
 import {
-  ageIdOf,
   ageNamed,
-  ageOf,
   containerContents,
   containerItemCount,
   itemPhysical,
   pilesHere,
   TECH_AGES,
+  trackAgeIdOf,
+  trackAgeOf,
   transferStorageItem,
   worldPositionOf,
 } from '@lifesim/mod-core-life';
@@ -179,7 +179,7 @@ const allCargo = (game: Game): readonly CargoVehicleDef[] => game.content.custom
 export const cargoDef = (game: Game, kind: Id): CargoVehicleDef | undefined => allCargo(game).find((c) => c.id === kind);
 
 export function cargoFor(game: Game): CargoVehicleDef[] {
-  const now = ageOf(game).order;
+  const now = trackAgeOf(game.world, 'transport', game).order;
   const order = (id: Id | undefined, otherwise: number) => (id ? (ageNamed(game, id)?.order ?? otherwise) : otherwise);
   const kit = kitOf(game.world);
   const ruined = kit === 'ruined';
@@ -249,7 +249,7 @@ const ageOrder = (id: Id | undefined, otherwise: number) => TECH_AGES.find((a) =
 
 export function deliveryVehicleKindForWorld(world: World): CargoKind {
   if (kitOf(world) === 'ruined') return 'handcart';
-  const ord = ageOrder(ageIdOf(world), 60);
+  const ord = ageOrder(trackAgeIdOf(world, 'transport'), 60);
   if (ord >= ageOrder('automated', 70)) return 'hauler';
   if (ord >= ageOrder('electric', 40)) return 'lorry';
   if (ord >= ageOrder('steam', 30)) return 'steam-wagon';

@@ -8,6 +8,26 @@ Each mod also carries its own semver in its definition; breaking data changes sh
 
 ### Added
 
+- **Modular alternate-history technology timelines, historical construction eras & five playable era game packs.** Decouples visual kit
+  (`worldKit`), base era (`techAge`), magic, and domain tracks so worlds can follow Earth history or alternate timelines (`mods/core-life/src/ages.ts`,
+  `timelines.ts`, `gas.ts`, `climate.ts`, `mods/power/src/telecom.ts`, `mods/building/src/*`, `mods/eras/*`, `packages/bundled/src/*`,
+  `apps/web/src/components/Title.svelte`, `HouseBoard.svelte`, `apps/web/src/lib/world/house-parts.ts`):
+  - **Technology timelines & world option:** Adds `renaissance` (order `25`) to `TECH_AGES` without shifting existing orders, registers
+    `tech-timelines` with `standard`, `steampunk`, `solarpunk`, `arcane-industrial`, and `salvage`, adds nine independent domain tracks
+    (`power`, `water`, `gas`, `comms`, `materials`, `transport`, `building`, `medicine`, `automation`), exports `timelineIdOf`, `timelineOf`,
+    `timelineTagsOf`, `trackAgeIdOf`, `trackAgeOf`, `knowsTrack`, and `timelineSummary` from `@lifesim/bundled`, and adds the replay-safe
+    `core-life.tech-timeline` world option plus JSON pack support (`techAge`, `techTimeline`, `techTracks`, `techAges`, `techTimelines`).
+  - **Historical & alternate-history construction:** Adds authentic parts, build methods, fitting techniques, and visual wall/roof skins across
+    Primitive/Neolithic (rammed earth, mudbrick/adobe, lashed hide, stone firepit), Ancient (pozzolana concrete, hypocaust floors, aqueducts),
+    Medieval/Renaissance (ashlar vaults, half-timbered jettied frames, limewash plaster, slate roofs, treadwheel crane extended to Renaissance),
+    1st–4th Industrial (cast/wrought iron, mill brick, boiler stacks, reinforced concrete, knob-and-tube wiring, prefab concrete panels, drywall,
+    PVC plumbing, SIP panels, solar roofs), and alt-history timelines (brass-riveted frames, clockwork stanchions, copper roofs, pneumatic conduit;
+    mass timber, glulam, living roofs, DC microgrid; rune-bonded stone, crystal pillars/conduits, alchemy cisterns).
+  - **Five playable era packs & picker badges:** Adds `mods/eras` (`@lifesim/mod-eras`) shipping **Stone & Hearth** (`primitive`), **Ironbridge**
+    (`steam`, coal-gas works & telegraph), **New Foundry** (`electric`, steel towers, electric grid & gasworks), **Oakridge 1978** (`digital`,
+    mid-century ranch, CRT TV, payphone, natural gas), and **Brassworks** (`steam` + `steampunk`, brass clockwork, coal-gas & dirigibles), all
+    guarding `'gas-nets'` on `api.isLoaded('power')`. Groups packs into **Historical & industrial** and **Alternate history** on the title
+    screen with **Age** and **Timeline** badges, hover tooltips, and era subtitles, plus a live era/timeline pill in `HouseBoard.svelte`.
 - **Realistic trade skills, techniques & construction for all building classes.** Expands `@lifesim/mod-building`, `@lifesim/bundled`, and
   `apps/web` so players can design, build, wire, plumb, and inspect houses, mansions, castles, factories, skyscrapers, and working utility
   stations on the same piece-by-piece `Frame` engine (`mods/building/src/trades.ts`, `classes.ts`, `frame.ts`, `structure.ts`, `parts.ts`,

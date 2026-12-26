@@ -21,7 +21,18 @@ import {
   type ScenarioLook,
   type SettingValue,
 } from '@lifesim/engine';
-import { applyPlayerCustomizations, MONEY, pay, routineSpot, startingMoney, type Budget } from '@lifesim/mod-core-life';
+import {
+  applyPlayerCustomizations,
+  MONEY,
+  pay,
+  routineSpot,
+  startingMoney,
+  TECH_TRACKS,
+  type Budget,
+  type TechAge,
+  type TechTimeline,
+  type TechTrack,
+} from '@lifesim/mod-core-life';
 import { registerSharedActivity, endTalk } from '@lifesim/mod-ai-dialogue';
 import { AXES, holdFor } from '@lifesim/mod-social';
 import type { JobDef } from '@lifesim/mod-work';
@@ -74,6 +85,16 @@ export interface Pack {
   world: boolean;
   /** What its towns, streets and rooms are built from. An ordinary modern city without one. */
   worldKit?: WorldKitId;
+  /** Default technology age id for scenarios in this pack (e.g. `primitive`, `steam`, `electric`, `digital`). */
+  techAge?: string;
+  /** Optional alternate-history timeline id (e.g. `steampunk`, `solarpunk`, `arcane-industrial`, `salvage`). */
+  techTimeline?: string;
+  /** Per-domain tech age overrides (`power`, `water`, `gas`, `comms`, `materials`, `transport`, `building`, `medicine`, `automation`). */
+  techTracks?: Partial<Record<TechTrack, string>>;
+  /** Custom technology ages registered by this pack into the `tech-ages` registry. */
+  techAges?: TechAge[];
+  /** Custom technology timelines registered by this pack into the `tech-timelines` registry. */
+  techTimelines?: TechTimeline[];
   boards: BoardPack[];
   scenes: ScenePack[];
   chessSets: ChessSet[];
@@ -550,6 +571,67 @@ export function packToMod(json: unknown, settings: readonly string[] = []): Pack
   for (const c of conflicts) if (c in requires) err('conflicts', `"${c}" is also in requires`);
   const worldKit = str(json.worldKit);
   if (json.worldKit !== undefined && !(worldKit && worldKit in WORLD_KITS)) err('worldKit', `must be one of ${Object.keys(WORLD_KITS).join(', ')}`);
+  const techAge = str(json.techAge);
+  if (json.techAge !== undefined && (!techAge || !ID.test(techAge))) err('techAge', 'must be a lowercase age id like "steam" or "renaissance"');
+  const techTimeline = str(json.techTimeline);
+  if (json.techTimeline !== undefined && (!techTimeline || !ID.test(techTimeline)))
+    err('techTimeline', 'must be a lowercase timeline id like "steampunk" or "solarpunk"');
+  let techTracks: Pack['techTracks'];
+  if (json.techTracks !== undefined) {
+    if (!isObj(json.techTracks)) err('techTracks', 'must be an object mapping domain tracks to age ids');
+    else {
+      const parsed: Partial<Record<TechTrack, string>> = {};
+      for (const [k, v] of Object.entries(json.techTracks)) {
+        if (!(TECH_TRACKS as readonly string[]).includes(k)) err(`techTracks.${k}`, `must be one of ${TECH_TRACKS.join(', ')}`);
+        else if (!str(v) || !ID.test(str(v)!)) err(`techTracks.${k}`, 'must be a lowercase age id');
+        else parsed[k as TechTrack] = str(v)!;
+      }
+      if (Object.keys(parsed).length) techTracks = parsed;
+    }
+  }
+  const techAges: TechAge[] = list(json.techAges, 'techAges', err).flatMap((raw, i) => {
+    const where = `techAges[${i}]`;
+    const aid = str(raw.id);
+    const label = str(raw.label);
+    const order = num(raw.order, -100, 1000);
+    if (!aid || !ID.test(aid)) err(`${where}.id`, 'must be a lowercase age id');
+    if (!label) err(`${where}.label`, 'is required');
+    if (order === undefined) err(`${where}.order`, 'must be a number from -100 to 1000');
+    if (!aid || !label || order === undefined) return [];
+    return [{ id: aid, label, order, years: str(raw.years) ?? 'custom', about: str(raw.about) ?? '' }];
+  });
+  const techTimelines: TechTimeline[] = list(json.techTimelines, 'techTimelines', err).flatMap((raw, i) => {
+    const where = `techTimelines[${i}]`;
+    const tid = str(raw.id);
+    const label = str(raw.label);
+    if (!tid || !ID.test(tid)) err(`${where}.id`, 'must be a lowercase timeline id');
+    if (!label) err(`${where}.label`, 'is required');
+    const tracks: Partial<Record<TechTrack, string>> = {};
+    if (raw.tracks !== undefined) {
+      if (!isObj(raw.tracks)) err(`${where}.tracks`, 'must map track names to age ids');
+      else
+        for (const [k, v] of Object.entries(raw.tracks)) {
+          if (!(TECH_TRACKS as readonly string[]).includes(k)) err(`${where}.tracks.${k}`, `must be one of ${TECH_TRACKS.join(', ')}`);
+          else if (!str(v) || !ID.test(str(v)!)) err(`${where}.tracks.${k}`, 'must be a lowercase age id');
+          else tracks[k as TechTrack] = str(v)!;
+        }
+    }
+    const tags = raw.tags !== undefined ? strings(raw.tags, `${where}.tags`, err) : undefined;
+    if (!tid || !label) return [];
+    return [
+      {
+        id: tid,
+        label,
+        ...(str(raw.badge) ? { badge: str(raw.badge)! } : {}),
+        about: str(raw.about) ?? '',
+        ...(str(raw.defaultKit) ? { defaultKit: str(raw.defaultKit)! } : {}),
+        ...(str(raw.defaultAge) ? { defaultAge: str(raw.defaultAge)! } : {}),
+        ...(raw.magic === 'none' || raw.magic === 'low' || raw.magic === 'high' ? { magic: raw.magic } : {}),
+        tracks,
+        ...(tags?.length ? { tags } : {}),
+      },
+    ];
+  });
   const making = readPackMaking(
     list(json.crafting, 'crafting', err),
     list(json.salvage, 'salvage', err),
@@ -588,6 +670,11 @@ export function packToMod(json: unknown, settings: readonly string[] = []): Pack
     conflicts,
     world,
     ...(worldKit ? { worldKit: worldKit as WorldKitId } : {}),
+    ...(techAge ? { techAge } : {}),
+    ...(techTimeline ? { techTimeline } : {}),
+    ...(techTracks ? { techTracks } : {}),
+    ...(techAges.length ? { techAges } : {}),
+    ...(techTimelines.length ? { techTimelines } : {}),
     boards,
     scenes,
     chessSets,
@@ -624,8 +711,20 @@ function modOf(pack: Pack): ModDefinition {
     requires: pack.requires,
     ...(pack.conflicts.length ? { conflicts: pack.conflicts } : {}),
     loadAfter: Object.keys(pack.requires),
-    tags: pack.world ? [...new Set(['pack', 'setting', ...pack.scenarios.flatMap((s) => s.tags ?? []).filter((t) => t !== 'custom')])] : ['pack'],
+    tags: pack.world
+      ? [
+          ...new Set([
+            'pack',
+            'setting',
+            ...(pack.techAge ? [`age:${pack.techAge}`] : []),
+            ...(pack.techTimeline && pack.techTimeline !== 'standard' ? [`timeline:${pack.techTimeline}`] : []),
+            ...pack.scenarios.flatMap((s) => s.tags ?? []).filter((t) => t !== 'custom'),
+          ]),
+        ]
+      : ['pack'],
     setup(api) {
+      for (const a of pack.techAges ?? []) api.registry<TechAge>('tech-ages').add(a);
+      for (const tl of pack.techTimelines ?? []) api.registry<TechTimeline>('tech-timelines').add(tl);
       for (const set of pack.chessSets) api.registry<ChessSet>('chess-sets').add(set);
       for (const scene of pack.scenes) registerScene(api, scene);
       for (const board of pack.boards) {
@@ -704,6 +803,9 @@ function modOf(pack: Pack): ModDefinition {
           ...(sc.look ? { look: sc.look } : {}),
           setup({ game, player }) {
             if (pack.worldKit) game.emit('flag.set', { key: 'worldKit', value: pack.worldKit });
+            if (pack.techAge) game.emit('flag.set', { key: 'techAge', value: pack.techAge });
+            if (pack.techTimeline) game.emit('flag.set', { key: 'techTimeline', value: pack.techTimeline });
+            if (pack.techTracks) game.emit('flag.set', { key: 'techTracks', value: structuredClone(pack.techTracks) });
             if (pack.outbreak) game.emit('flag.set', { key: 'outbreak', value: true });
             for (const d of pack.districts) {
               if (!game.world.districts[d.id]) game.emit('district.add', { district: structuredClone(d) });

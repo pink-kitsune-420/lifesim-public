@@ -10,9 +10,26 @@ Pick one on the title screen.
 | --- | --- |
 | **Linden City** | A modern city: jobs, rent, cafés, a gym, a library and a phone |
 | **Harrow Bay** | A small harbour town with a fish market, boats and people who know each other |
+| **Stone & Hearth** | Primitive Neolithic river camp: mudbrick huts, lashed hide roofs, foraging and open fires, with no grid or pipes |
+| **Ironbridge** | First industrial mill town: brick foundries, coal-gas works & gasometers, gas street lamps, telegraph office and steam cranes |
+| **New Foundry** | Second industrial steel city: riveted towers, early electric grid, coal-gas works, streetcars and telephone exchange |
+| **Oakridge 1978** | Third industrial mid-century town: CRT TVs, payphones, drywall ranch homes, copper plumbing, window AC and natural gas |
+| **Brassworks** | Alternate-history Steampunk city: brass clockwork frames, coal-gas globes, telegraph keys and dirigible mooring docks — no silicon |
 | **Aldermere** | A medieval market town with a castle and a farming village. You pay in silver, ride horses, and there is a little magic |
 | **Wrenfield** | One walled street and eight survivors, eleven weeks after an outbreak, and a ruined town outside to search. It has frightening and sad moments |
 | **Farlight** | A space station, a planet with people of its own, and a small ship to live in and fly between them |
+
+Each pack card shows its **Technology Age** badge (and a **Timeline** badge for alternate histories) with a brief summary of available tools and utilities.
+
+### Technology ages & alternate timelines
+
+A world’s **look** (`worldKit`), **era** (`techAge`), **magic**, and individual **domain tracks** (`power`, `water`, `gas`, `comms`, `materials`, `transport`, `building`, `medicine`, `automation`) are independent. When starting a life, choose **Technology timeline** in Game options to keep the pack default or switch to:
+
+- **Standard history** — Earth progression from `Primitive` through `Ancient`, `Medieval`, `Renaissance`, First–Fourth Industrial, `Automated`, and `Starfaring`.
+- **Steampunk (Brass & Steam)** — High steam, coal gas, brass clockwork, telegraph lines and airships, with no digital electronics.
+- **Solarpunk (Bio-Industrial)** — Clean solar microgrids, local mesh comms, mass timber and living roofs with low heavy industry.
+- **Arcane-Industrial** — Medieval/Renaissance masonry paired with crystal-conduit lighting, rune-warmed hearths and guild lifts.
+- **Salvage & Regression** — Mixed remnants of higher-era power and electronics maintained with low-era tools and handcraft.
 
 ## Views
 

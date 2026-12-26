@@ -10,6 +10,7 @@
     editionAddonsOf,
     isEditionAddonEnabled,
     onEditionChange,
+    packEraOf,
     setEditionAddonEnabled,
     settingScenarios,
     settingsIn,
@@ -255,9 +256,19 @@
             <h3 id="genre-{genre.id}">{genre.label} <small>{genre.about}</small></h3>
             <div class="world-strip">
               {#each worlds as m (m.id)}
-                <label class="world-card" class:on={setting === m.id}>
+                {@const era = packEraOf(m)}
+                <label class="world-card" class:on={setting === m.id} title="{era.ageLabel} ({era.years}): {era.summary}">
                   <input type="radio" name="setting" value={m.id} checked={setting === m.id} onchange={() => pickSetting(m.id)} />
-                  <strong>{m.name}</strong>
+                  <div class="world-head">
+                    <strong>{m.name}</strong>
+                    <span class="era-badges">
+                      <span class="era-badge">{era.ageLabel}</span>
+                      {#if era.isAlternate && era.timelineBadge}
+                        <span class="era-badge alt">{era.timelineBadge}</span>
+                      {/if}
+                    </span>
+                  </div>
+                  <small class="era-sub">{era.summary}</small>
                 </label>
               {/each}
             </div>
@@ -703,6 +714,41 @@
   .world-card strong {
     display: block;
     font-size: var(--t-md);
+  }
+  .world-head {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.25rem 0.45rem;
+  }
+  .era-badges {
+    display: inline-flex;
+    flex-wrap: wrap;
+    gap: 0.25rem;
+  }
+  .era-badge {
+    font-size: 0.68rem;
+    font-weight: 700;
+    line-height: 1.1;
+    padding: 0.16rem 0.4rem;
+    border-radius: 999px;
+    border: 1px solid var(--line);
+    background: var(--raised);
+    color: var(--muted);
+    white-space: nowrap;
+  }
+  .era-badge.alt {
+    border-color: var(--sodium);
+    background: color-mix(in srgb, var(--sodium) 22%, transparent);
+    color: var(--paper);
+  }
+  .era-sub {
+    display: block;
+    margin-top: 0.22rem;
+    font-size: 0.72rem;
+    line-height: 1.25;
+    color: var(--muted);
   }
   .secondary {
     background: var(--raised);

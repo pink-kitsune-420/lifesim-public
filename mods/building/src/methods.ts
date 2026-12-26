@@ -1,7 +1,7 @@
 // How a piece is put up, step by step: with a digging stick, a chisel, a nail gun or a machine that does it by itself. Which ways
 // are open depends on what people in a world know, and a world can allow others besides. What the pieces are is in `frame.ts`.
 import type { Game, Id } from '@lifesim/engine';
-import { ageOf, ageNamed } from '@lifesim/mod-core-life';
+import { ageNamed, timelineTagsOf, trackAgeOf } from '@lifesim/mod-core-life';
 import type { FrameKind } from './frame';
 
 export type BuildMotion = 'digging' | 'laying' | 'hammering' | 'sawing' | 'chiselling' | 'raising' | 'daubing' | 'drilling' | 'guiding';
@@ -26,6 +26,8 @@ export interface BuildMethod {
   /** The first age that has it, and the last that still does it as a matter of course. */
   from: Id;
   until?: Id;
+  /** Optional alternate-history timeline tags required unless listed in `world.flags.buildingMethods`. */
+  timelines?: readonly string[];
   /** Time it takes, against the hours of the part itself. */
   pace: number;
   /** Who does it, where that isn't a person: somebody only has to be there and mind it. */
@@ -87,7 +89,7 @@ export const METHODS: readonly BuildMethod[] = [
     steps: [step('laying brick dado courses', 'laying', 2), step('bolting steel wall girts', 'drilling', 1, 'drill'), step('fastening ribbed cladding and clerestory glazing', 'hammering', 2, 'hammer')] },
 
   // Hoisted with cranes.
-  { id: 'lift.hand-crane', label: 'Treadwheel crane', about: 'A timber A-frame and wooden hoist wheel let one person lift heavy stone and beams.', kinds: ['post', 'beam', 'wall', 'floor', 'roof'], of: ['wall.stone', 'wall.logs', 'wall.brick', 'beam.', 'post.', 'floor.', 'roof.'], from: 'ancient', until: 'medieval', pace: 0.72, by: 'machine', machine: 'hand-crane',
+  { id: 'lift.hand-crane', label: 'Treadwheel crane', about: 'A timber A-frame and wooden hoist wheel let one person lift heavy stone and beams.', kinds: ['post', 'beam', 'wall', 'floor', 'roof'], of: ['wall.stone', 'wall.logs', 'wall.brick', 'beam.', 'post.', 'floor.', 'roof.'], from: 'ancient', until: 'renaissance', pace: 0.72, by: 'machine', machine: 'hand-crane',
     steps: [step('slinging the load', 'laying', 1), step('turning the treadwheel hoist', 'guiding', 2), step('guiding it into place', 'raising', 1)] },
   { id: 'lift.steam-crane', label: 'Steam crane', about: 'A puffing iron jib swings heavy walls and rafters straight up to the top.', kinds: ['post', 'beam', 'wall', 'floor', 'roof'], from: 'steam', until: 'electric', pace: 0.52, by: 'machine', machine: 'steam-crane',
     steps: [step('hooking on', 'laying', 1), step('swinging the steam jib', 'guiding', 2), step('fixing it into place', 'hammering', 1, 'hammer')] },
@@ -95,6 +97,45 @@ export const METHODS: readonly BuildMethod[] = [
     steps: [step('slinging on the crane hook', 'laying', 1), step('guiding it into place', 'guiding', 2), step('fixing it fast', 'drilling', 1, 'drill')] },
   { id: 'panel.lifted', label: 'Ready-made panels', about: 'The wall comes from a factory with its windows in, and a crane sets it down on the bolts.', kinds: ['wall', 'floor', 'roof'], of: ['wall.frame', 'wall.hull', 'floor.', 'roof.'], from: 'digital', until: 'connected', pace: 0.3, by: 'machine', machine: 'crane',
     steps: [step('guiding it in under the crane', 'guiding', 2, undefined, 2), step('bolting it down', 'drilling', 1, 'drill')] },
+
+  // Historical era & alternate-history techniques (scoped strictly via `of`).
+  { id: 'ground.rammed-earth', label: 'Rammed earth footing', about: 'Clay and gravel packed in thin lifts inside timber boards.', kinds: ['footing'], of: ['footing.rammed-earth'], from: 'primitive', until: 'ancient', pace: 1.15,
+    steps: [step('setting earth forms', 'laying', 1), step('shovelling damp clay', 'digging', 2), step('ramming layers solid', 'raising', 3)] },
+  { id: 'wall.adobe', label: 'Sun-dried mudbrick', about: 'Laying thick adobe bricks with wet clay slip and hand-smoothing.', kinds: ['wall', 'low'], of: ['wall.adobe'], from: 'primitive', until: 'medieval', pace: 1.05,
+    steps: [step('mixing clay and chopped straw', 'digging', 2), step('laying mudbrick courses', 'laying', 4), step('smoothing the plaster coat', 'daubing', 2)] },
+  { id: 'roof.hide-thatch', label: 'Lashed hide & thatch', about: 'Binding saplings into rafters and tying cured hides or bundles of reed overhead.', kinds: ['roof'], of: ['roof.hide', 'roof.thatch'], from: 'primitive', until: 'medieval', pace: 1.0,
+    steps: [step('lashing ridge poles and rafters', 'raising', 2), step('stretching hides and reed bundles', 'laying', 3), step('pegging and tying down the eaves', 'hammering', 1)] },
+  { id: 'wall.pozzolana', label: 'Pozzolana lime concrete', about: 'Setting brick formwork and pouring volcanic lime-ash concrete into arches and vaults.', kinds: ['wall', 'footing'], of: ['wall.roman-concrete', 'footing.roman-concrete'], from: 'ancient', until: 'medieval', pace: 1.05,
+    steps: [step('building brick facing forms', 'laying', 2), step('slaking lime and pozzolana ash', 'digging', 2), step('ramming concrete rubble cores', 'raising', 3)] },
+  { id: 'floor.hypocaust', label: 'Hypocaust tile floor', about: 'Standing brick pilae stacks under suspended terracotta tiles for underfloor heat.', kinds: ['floor'], of: ['floor.hypocaust'], from: 'ancient', until: 'medieval', pace: 1.1,
+    steps: [step('setting brick pilae pillars', 'laying', 3), step('laying bridging tiles', 'laying', 2), step('sealing mortar joints', 'daubing', 1)] },
+  { id: 'wall.half-timbered', label: 'Jettied half-timbering', about: 'Pegged oak framing with brick or plaster nogging set flush inside the bays.', kinds: ['wall'], of: ['wall.half-timber'], from: 'medieval', until: 'steam', pace: 1.05,
+    steps: [step('cutting mortise joints and jetties', 'chiselling', 3, 'cutting'), step('raising the oak bents', 'raising', 2, undefined, 2), step('filling bays with lime plaster', 'daubing', 2)] },
+  { id: 'floor.stone-vault', label: 'Ashlar stone vaulting', about: 'Dressed voussoirs wedged over timber centering to lock a masonry vault.', kinds: ['floor'], of: ['floor.vault'], from: 'medieval', until: 'renaissance', pace: 1.25,
+    steps: [step('setting timber arch centering', 'raising', 2), step('dressing and laying voussoirs', 'chiselling', 3, 'cutting'), step('locking the keystone and pointing', 'laying', 2)] },
+  { id: 'roof.slated', label: 'Dressed slate roofing', about: 'Splitting and overlapping blue-grey slates hung from oak battens with copper nails.', kinds: ['roof'], of: ['roof.slate'], from: 'renaissance', until: 'electric', pace: 0.95,
+    steps: [step('nailing roof battens', 'hammering', 1, 'hammer'), step('hoisting dressed slates', 'raising', 1), step('laying overlapping slate courses', 'laying', 3)] },
+  { id: 'iron.cast-wrought', label: 'Cast & wrought ironwork', about: 'Bolting fluted cast-iron columns beneath riveted wrought-iron mill girders.', kinds: ['post', 'beam'], of: ['post.cast-iron', 'beam.wrought-iron'], from: 'steam', until: 'electric', pace: 0.95,
+    steps: [step('plumbing cast-iron columns', 'raising', 2, undefined, 2), step('hoisting wrought-iron girders', 'guiding', 1), step('driving hot iron rivets', 'hammering', 3, 'hammer', 2)] },
+  { id: 'wall.mill-masonry', label: 'Heavy brick mill bond', about: 'Thick Flemish-bond brickwork tied with iron wall plates and stone lintels.', kinds: ['wall'], of: ['wall.mill-brick'], from: 'steam', until: 'electric', pace: 1.0,
+    steps: [step('laying Flemish-bond brick courses', 'laying', 4), step('setting iron tie plates and arches', 'hammering', 1, 'hammer'), step('pointing lime-sand mortar', 'daubing', 1)] },
+  { id: 'concrete.reinforced', label: 'Reinforced concrete pour', about: 'Tying steel rebar mats inside shuttering and pouring vibrating concrete lifts.', kinds: ['wall', 'floor'], of: ['wall.reinforced-concrete', 'floor.concrete'], from: 'electric', until: 'connected', pace: 0.85,
+    steps: [step('tying steel rebar cages', 'laying', 2), step('bracing panel shuttering', 'hammering', 1, 'hammer'), step('pouring and consolidating concrete', 'daubing', 3)] },
+  { id: 'panel.prefab-concrete', label: 'Prefab panel crane lift', about: 'Swinging factory-cast concrete wall panels straight off the flatbed onto anchor bolts.', kinds: ['wall'], of: ['wall.prefab'], from: 'digital', until: 'connected', pace: 0.35, by: 'machine', machine: 'crane',
+    steps: [step('slinging the precast panel', 'laying', 1), step('craning it onto the anchor pins', 'guiding', 2), step('welding plates and caulking joints', 'drilling', 1, 'drill')] },
+  { id: 'inner.drywall-hang', label: 'Drywall hanging & taping', about: 'Screwing gypsum boards over light studs, then taping and feathering joint mud.', kinds: ['wall'], of: ['inner.drywall'], from: 'digital', until: 'connected', pace: 0.75,
+    steps: [step('snapping chalk lines and cutting boards', 'sawing', 1, 'saw'), step('screwing sheets to the studs', 'drilling', 2, 'drill'), step('taping and mudding seams', 'daubing', 1)] },
+  { id: 'panel.sip-smart', label: 'Smart SIP assembly', about: 'Airtight pre-insulated panels with sensor chases swung into place and locked fast.', kinds: ['wall', 'roof'], of: ['wall.sip', 'roof.solar'], from: 'connected', pace: 0.3, by: 'machine', machine: 'crane',
+    steps: [step('lifting the insulated module', 'guiding', 2), step('locking spline connectors and seals', 'drilling', 1, 'drill'), step('plugging in solar and sensor leads', 'laying', 1)] },
+
+  { id: 'steampunk.brass-rivet', label: 'Steam-hoisted brass riveting', about: 'Hoisting brass-clad iron plates by steam jib and riveting pressure seams tight.', kinds: ['wall', 'post', 'beam', 'roof'], of: ['wall.brass-riveted', 'post.brass-clockwork', 'beam.brass-truss', 'roof.copper-dome'], from: 'steam', timelines: ['steampunk'], pace: 0.55, by: 'machine', machine: 'steam-crane',
+    steps: [step('swinging brass frames with the steam jib', 'guiding', 2), step('driving hot brass rivets', 'hammering', 2, 'hammer'), step('seaming copper joints and gauges', 'daubing', 1)] },
+  { id: 'steampunk.clockwork-frame', label: 'Clockwork brass assembly', about: 'Bolting geared brass trusses and iron cladding by hand with wrenches and rivets.', kinds: ['wall', 'post', 'beam', 'roof'], of: ['wall.brass-riveted', 'post.brass-clockwork', 'beam.brass-truss', 'roof.copper-dome'], from: 'steam', timelines: ['steampunk'], pace: 0.85,
+    steps: [step('aligning brass gear brackets', 'laying', 2), step('riveting iron and brass plates', 'hammering', 3, 'hammer'), step('sealing copper standing seams', 'daubing', 1)] },
+  { id: 'solarpunk.mass-timber', label: 'Mass-timber & living roof', about: 'Craning laminated spruce panels and rolling out deep sedum meadow mats.', kinds: ['wall', 'post', 'beam', 'roof'], of: ['wall.mass-timber', 'post.glulam', 'beam.glulam', 'roof.living'], from: 'connected', timelines: ['solarpunk'], pace: 0.48,
+    steps: [step('positioning glulam bays and panels', 'raising', 2), step('fastening concealed timber pegs', 'drilling', 2, 'drill'), step('laying waterproof membrane and living turf', 'laying', 2)] },
+  { id: 'arcane.rune-bond', label: 'Rune-bonded masonry', about: 'Setting mortarless dressed blocks and keying silvered ward chalk into the joints.', kinds: ['wall', 'post', 'roof'], of: ['wall.rune-stone', 'post.crystal-pillar', 'roof.slate-spire'], from: 'medieval', timelines: ['arcane'], pace: 0.72,
+    steps: [step('dressing and fitting ashlar seams', 'chiselling', 2, 'cutting'), step('inlaying resonance crystals and wards', 'laying', 2), step('sealing silvered rune mortar', 'daubing', 1)] },
 
   // Nobody lifts a finger.
   { id: 'bots.crew', label: 'Builder bots', about: 'Androids and crawlers that work through the night, and never put a screw down where they can’t find it.', kinds: ['footing', 'floor', 'post', 'wall', 'low', 'beam', 'stairs', 'ladder', 'roof'], from: 'automated', pace: 0.12, by: 'bot', machine: 'builder-bot',
@@ -108,13 +149,19 @@ export const METHODS: readonly BuildMethod[] = [
  * their ids: a colony that has lost its machines, or a village somebody left a fabricator in.
  */
 export function methodsFor(game: Game, p: { kind: FrameKind; part: Id }): BuildMethod[] {
-  const now = ageOf(game).order;
+  const tags = timelineTagsOf(game.world, game);
   const order = (id: Id | undefined, otherwise: number) => (id ? (ageNamed(game, id)?.order ?? otherwise) : otherwise);
   const extra = game.world.flags.buildingMethods;
   const also: readonly unknown[] = Array.isArray(extra) ? extra : [];
   const all = (game.content.customRegistry<BuildMethod>('building-methods')?.all() ?? METHODS).filter((m) => m.kinds.includes(p.kind));
   const suits = (m: BuildMethod) => !m.of || m.of.some((o) => p.part.startsWith(o));
-  const here = all.filter((m) => suits(m) && (also.includes(m.id) || (order(m.from, Infinity) <= now && now <= order(m.until, Infinity))));
+  const here = all.filter((m) => {
+    if (!suits(m)) return false;
+    if (also.includes(m.id)) return true;
+    if (m.timelines && !m.timelines.some((t) => tags.includes(t))) return false;
+    const now = trackAgeOf(game.world, m.by === 'bot' ? 'automation' : 'building', game).order;
+    return order(m.from, Infinity) <= now && now <= order(m.until, Infinity);
+  });
   // Brick is laid and logs are notched, whatever else is done with a wall by hand.
   const own = here.filter((m) => m.of && !m.by);
   return (own.length ? here.filter((m) => m.of || m.by || also.includes(m.id)) : here).sort((a, b) => a.pace - b.pace);

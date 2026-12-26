@@ -255,6 +255,38 @@ function skinSpan(
     out.push(at(0, 0, spanLen, Math.min(0.22, spanH), 0.055, trim));
     return out;
   }
+  if (style === 'adobe') {
+    out.push(at(0, 0, spanLen, Math.min(0.28, spanH), 0.045, trim));
+    const courses = Math.max(1, Math.round(spanH / 0.45));
+    for (let i = 1; i < courses; i++) {
+      out.push(at(0, (i * spanH) / courses, spanLen, 0.03, 0.025, shade(c, -0.14)));
+    }
+    return out;
+  }
+  if (style === 'brass') {
+    out.push(at(0, 0, spanLen, Math.min(0.24, spanH), 0.05, trim));
+    if (spanH > 1.2) out.push(at(0, spanH * 0.52, spanLen, 0.08, 0.05, trim));
+    const seams = Math.max(1, Math.floor(spanLen / 1.1));
+    for (let i = 0; i <= seams; i++) {
+      const u = -spanLen / 2 + (i * spanLen) / seams;
+      out.push(at(u, 0, 0.075, spanH, 0.055, trim));
+      if (spanH > 1.6) {
+        out.push(at(u, 0.5, 0.11, 0.06, 0.065, shade(c, 0.2)));
+        out.push(at(u, spanH - 0.5, 0.11, 0.06, 0.065, shade(c, 0.2)));
+      }
+    }
+    return out;
+  }
+  if (style === 'rune') {
+    out.push(at(0, 0, spanLen, Math.min(0.24, spanH), 0.05, shade(c, -0.2)));
+    if (spanH > 1.4) out.push(at(0, spanH * 0.48, Math.max(0.2, spanLen - 0.16), 0.055, 0.045, trim, true));
+    const pillars = Math.max(1, Math.round(spanLen / 1.8));
+    for (let i = 1; i < pillars; i++) {
+      const u = -spanLen / 2 + (i * spanLen) / pillars;
+      out.push(at(u, 0.24, 0.08, Math.max(0.2, spanH - 0.48), 0.05, shade(c, -0.18)));
+    }
+    return out;
+  }
   return [];
 }
 
@@ -835,6 +867,33 @@ export function frameParts(frame: Frame, draft: Frame, l: HouseLook): PropPart[]
           push(rLayer, box(px + UNIT / 2 - 0.14, top + 0.5, pz, 0.28, 0.54, 0.58, look.c));
         }
         maxRoofTop = Math.max(maxRoofTop, top + 1.05);
+      } else if (look.style === 'solar') {
+        push(
+          rLayer,
+          box(px, top + 0.14, pz, UNIT - 0.16, 0.08, UNIT - 0.16, look.c),
+          box(px, top + 0.18, pz, UNIT - 0.14, 0.03, 0.04, look.trim ?? '#89a3bd'),
+          box(px, top + 0.18, pz - 0.35, UNIT - 0.14, 0.03, 0.03, look.trim ?? '#89a3bd'),
+          box(px, top + 0.18, pz + 0.35, UNIT - 0.14, 0.03, 0.03, look.trim ?? '#89a3bd'),
+        );
+        maxRoofTop = Math.max(maxRoofTop, top + 0.24);
+      } else if (look.style === 'living') {
+        push(
+          rLayer,
+          box(px, top + 0.14, pz, UNIT - 0.08, 0.14, UNIT - 0.08, look.trim ?? '#826444'),
+          box(px, top + 0.24, pz, UNIT - 0.2, 0.1, UNIT - 0.2, look.c),
+          box(px + 0.25, top + 0.32, pz - 0.2, 0.36, 0.12, 0.36, shade(look.c, 0.18)),
+        );
+        maxRoofTop = Math.max(maxRoofTop, top + 0.44);
+      } else if (look.style === 'slate') {
+        push(rLayer, box(px, top + 0.14, pz, UNIT + 0.04, 0.06, UNIT + 0.04, look.trim ?? shade(look.c, -0.2)));
+        maxRoofTop = Math.max(maxRoofTop, top + 0.22);
+      } else if (look.style === 'brass') {
+        push(
+          rLayer,
+          box(px, top + 0.14, pz, UNIT + 0.04, 0.08, UNIT + 0.04, look.c),
+          box(px, top + 0.22, pz, 0.12, 0.06, UNIT + 0.02, look.trim ?? '#b8893e'),
+        );
+        maxRoofTop = Math.max(maxRoofTop, top + 0.28);
       } else {
         maxRoofTop = Math.max(maxRoofTop, top + 0.14);
       }

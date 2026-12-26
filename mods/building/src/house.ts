@@ -1,7 +1,7 @@
 // A house somebody is having built or has built: where its peg sits, the pieces standing right now, the blueprint pieces still
 // to come, and optional house-wide fittings. Everything (structure, cost, work, rooms, maps and views) reads these same pieces.
 import { type Content, type Game, type Id, type ModApi, type Place, type RoomDef, type World } from '@lifesim/engine';
-import { OWN_HOUSE, WILD_PLACE } from '@lifesim/mod-core-life';
+import { OWN_HOUSE, timelineTagsOf, trackAgeIdOf, WILD_PLACE } from '@lifesim/mod-core-life';
 import {
   besideEdge,
   frameBounds,
@@ -464,13 +464,38 @@ export const READY: readonly ReadyPlan[] = [
 /** What people here would usually build it of: the first of every kind, unless the drawing says otherwise. */
 export function usualParts(game: Game, asked: Partial<Record<Slot, Id>> = {}): HousePlan['parts'] {
   const kit = kitOf(game.world);
+  const age = trackAgeIdOf(game.world, 'building', game);
+  const tags = timelineTagsOf(game.world, game);
+  const preferred: Partial<Record<Slot, Id>> = {
+    ...(USUAL[kit] ?? {}),
+    ...(age === 'primitive'
+      ? { footing: 'footing.rammed-earth', wall: 'wall.adobe', roof: 'roof.hide', chimney: 'chimney.firepit' }
+      : age === 'steam'
+        ? { wall: 'wall.mill-brick', post: 'post.cast-iron', beam: 'beam.wrought-iron', chimney: 'chimney.boiler' }
+        : age === 'electric'
+          ? { wall: 'wall.reinforced-concrete', wiring: 'wiring.knob-tube' }
+          : {}),
+    ...(tags.includes('steampunk')
+      ? { wall: 'wall.brass-riveted', post: 'post.brass-clockwork', beam: 'beam.brass-truss', roof: 'roof.copper-dome', wiring: 'wiring.pneumatic' }
+      : tags.includes('solarpunk')
+        ? { wall: 'wall.mass-timber', post: 'post.glulam', beam: 'beam.glulam', roof: 'roof.living', wiring: 'wiring.microgrid' }
+        : tags.includes('arcane')
+          ? {
+              wall: 'wall.rune-stone',
+              post: 'post.crystal-pillar',
+              roof: 'roof.slate-spire',
+              wiring: 'wiring.crystal-conduit',
+              plumbing: 'plumbing.alchemy-cistern',
+            }
+          : {}),
+  };
   const out: HousePlan['parts'] = {};
   for (const slot of SLOTS_ALL) {
     const all = partsFor(game, slot);
-    const usual = all.find((p) => p.id === asked[slot]) ?? all.find((p) => p.id === USUAL[kit]?.[slot]) ?? all[0];
+    const usual = all.find((p) => p.id === asked[slot]) ?? all.find((p) => p.id === preferred[slot]) ?? all[0];
     if (usual) out[slot] = usual.id;
   }
-  if (kit === 'medieval') delete out.gutter;
+  if (kit === 'medieval' || age === 'primitive') delete out.gutter;
   return out;
 }
 const USUAL: Record<string, Partial<Record<Slot, Id>>> = {

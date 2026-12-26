@@ -28,6 +28,7 @@ import { scenes } from '@lifesim/mod-scenes';
 import { town } from '@lifesim/mod-town';
 import { aldermere } from '@lifesim/mod-aldermere';
 import { wrenfield } from '@lifesim/mod-wrenfield';
+import { ERA_PACKS } from '@lifesim/mod-eras';
 import { animals } from '@lifesim/mod-animals';
 import { farming } from '@lifesim/mod-farming';
 import { fishing } from '@lifesim/mod-fishing';
@@ -350,6 +351,7 @@ export const BUNDLED_MODS: ModDefinition[] = [
   aldermere,
   wrenfield,
   farlight,
+  ...ERA_PACKS,
   drama,
   health,
   style,
@@ -1018,6 +1020,25 @@ export {
   computedClinicalVitals,
   configureHrt,
   ageIdOf,
+  ageNamed,
+  ageOf,
+  ageOrderOf,
+  agesOf,
+  knows,
+  knowsTrack,
+  TECH_AGES,
+  TECH_TIMELINES,
+  TECH_TRACKS,
+  timelineIdOf,
+  timelineOf,
+  timelineSummary,
+  timelineTagsOf,
+  trackAgeIdOf,
+  trackAgeOf,
+  type TechAge,
+  type TechTimeline,
+  type TechTrack,
+  type TimelineSummary,
   containerContents,
   containerItemCount,
   currentRoomOf,

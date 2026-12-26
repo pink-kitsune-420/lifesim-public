@@ -3,16 +3,16 @@
 // nowhere else. In a world without a gas net, everything defaults to working normally.
 
 import type { Id, ModApi, World } from '@lifesim/engine';
-import { ageIdOf } from './ages';
+import { trackAgeIdOf } from './timelines';
 
 export type GasEra = 'none' | 'coal-gas' | 'natural-gas';
 
 const COAL_GAS_AGES = new Set<Id>(['steam', 'electric']);
 const NATURAL_GAS_AGES = new Set<Id>(['digital', 'connected', 'automated', 'starfaring']);
 
-/** Which piped gas era this world's technology age uses. */
+/** Which piped gas era this world's gas technology track uses. */
 export function gasEraOf(world: World): GasEra {
-  const age = ageIdOf(world);
+  const age = trackAgeIdOf(world, 'gas');
   if (COAL_GAS_AGES.has(age)) return 'coal-gas';
   if (NATURAL_GAS_AGES.has(age)) return 'natural-gas';
   return 'none';

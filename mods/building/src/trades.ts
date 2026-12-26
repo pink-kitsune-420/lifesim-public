@@ -1,7 +1,7 @@
 // Dedicated trade skills, tools, step-by-step fitting techniques (electrical, plumbing, chimney, gutters),
 // live-power shock and pressure-test leak hazards, and final building code inspection.
 import type { Game, Id, ItemDef } from '@lifesim/engine';
-import { ageNamed, ageOf, diceFor, hasPower, inflictLocalizedInjury } from '@lifesim/mod-core-life';
+import { ageNamed, diceFor, hasPower, inflictLocalizedInjury, timelineTagsOf, trackAgeOf } from '@lifesim/mod-core-life';
 import type { FrameKind } from './frame';
 import type { BuildMotion } from './methods';
 import type { ExtraSlot } from './plan';
@@ -82,18 +82,34 @@ export const TRADE_TOOLS: readonly ItemDef[] = [
 
 const MASONRY_PARTS = [
   'wall.brick',
+  'wall.mill-brick',
   'wall.stone',
+  'wall.adobe',
+  'wall.roman-concrete',
+  'wall.reinforced-concrete',
+  'wall.prefab',
   'wall.battlement',
   'wall.curtain',
   'wall.industrial',
+  'wall.brass-riveted',
+  'wall.rune-stone',
   'inner.brick',
+  'inner.limewash',
   'floor.concrete',
+  'floor.hypocaust',
+  'floor.vault',
   'post.steel',
+  'post.cast-iron',
   'post.core',
+  'post.brass-clockwork',
+  'post.crystal-pillar',
   'beam.steel',
+  'beam.wrought-iron',
   'beam.truss',
+  'beam.brass-truss',
   'roof.truss',
   'roof.battlement',
+  'roof.slate',
 ];
 
 /** Map any structural piece or fitting to its primary trade skill. */
@@ -132,6 +148,7 @@ export interface FittingMethod {
   about: string;
   from: Id;
   until?: Id;
+  timelines?: readonly string[];
   steps: readonly FittingStep[];
 }
 
@@ -241,16 +258,146 @@ export const FITTING_METHODS: readonly FittingMethod[] = [
       { says: 'sealing the hopper & testing flow', motion: 'laying', share: 1 },
     ],
   },
+  {
+    id: 'fit.chimney-firepit',
+    slot: 'chimney',
+    of: ['chimney.firepit'],
+    label: 'Stone firepit hearth',
+    about: 'Dig a shallow fire bowl, ring it with river stones, and cut a smoke vent under the ridge.',
+    from: 'primitive',
+    until: 'ancient',
+    steps: [
+      { says: 'scooping the hearth pit & lining it with clay', motion: 'digging', share: 2 },
+      { says: 'ringing the firepit with river stones', motion: 'laying', share: 2 },
+      { says: 'opening the roof smoke vent', motion: 'raising', share: 1 },
+    ],
+  },
+  {
+    id: 'fit.chimney-boiler',
+    slot: 'chimney',
+    of: ['chimney.boiler'],
+    label: 'Riveted boiler smokestack',
+    about: 'Brick a firebox flue base, hoist riveted iron stack drums, and tension guy wires.',
+    from: 'steam',
+    until: 'electric',
+    steps: [
+      { says: 'laying the brick boiler flue base', motion: 'laying', share: 2, tool: 'tool:masonry', optionalTool: true },
+      { says: 'hoisting & riveting iron stack drums', motion: 'hammering', share: 2, tool: 'tool:hammer' },
+      { says: 'anchoring guy wires & spark cap', motion: 'raising', share: 1 },
+    ],
+  },
+  {
+    id: 'fit.plumbing-aqueduct',
+    slot: 'plumbing',
+    of: ['plumbing.aqueduct'],
+    label: 'Aqueduct channel & lead trough',
+    about: 'Grade stone troughs to a gentle slope, seal lime mortar, and fit soldered lead spouts.',
+    from: 'ancient',
+    until: 'renaissance',
+    steps: [
+      { says: 'grading stone aqueduct troughs', motion: 'laying', share: 2 },
+      { says: 'sealing channels with lime pozzolana', motion: 'daubing', share: 2 },
+      { says: 'testing gravity flow & lead spouts', motion: 'guiding', share: 1, hazard: 'leak' },
+    ],
+  },
+  {
+    id: 'fit.plumbing-pvc',
+    slot: 'plumbing',
+    of: ['plumbing.pvc'],
+    label: 'Copper & solvent-welded PVC',
+    about: 'Run copper hot/cold risers, glue PVC waste stacks, and pressure-test every trap.',
+    from: 'digital',
+    steps: [
+      { says: 'solvent-welding PVC waste lines', motion: 'laying', share: 2, tool: 'tool:plumbing', optionalTool: true },
+      { says: 'running & soldering copper supply risers', motion: 'chiselling', share: 2, tool: 'tool:solder', optionalTool: true },
+      { says: 'pressure-testing lines & P-traps', motion: 'guiding', share: 1, hazard: 'leak' },
+    ],
+  },
+  {
+    id: 'fit.wiring-knob-tube',
+    slot: 'wiring',
+    of: ['wiring.knob-tube'],
+    label: 'Knob-and-tube porcelain run',
+    about: 'Mount porcelain knobs along joists, loom cloth-insulated copper, and wire glass fuses.',
+    from: 'electric',
+    until: 'digital',
+    steps: [
+      { says: 'drilling joists & setting porcelain tubes', motion: 'drilling', share: 2 },
+      { says: 'stringing cloth copper across knobs', motion: 'laying', share: 2, tool: 'tool:electrical', optionalTool: true },
+      { says: 'testing the glass fuse block', motion: 'guiding', share: 1, hazard: 'shock' },
+    ],
+  },
+  {
+    id: 'fit.wiring-pneumatic',
+    slot: 'wiring',
+    of: ['wiring.pneumatic'],
+    label: 'Brass pneumatic & gas lines',
+    about: 'Braze polished brass air tubes, set pressure valves, and test whistles and lamps.',
+    from: 'steam',
+    timelines: ['steampunk'],
+    steps: [
+      { says: 'bending & mounting brass conduit tubes', motion: 'laying', share: 2, tool: 'tool:plumbing', optionalTool: true },
+      { says: 'fitting governor valves & pressure dials', motion: 'hammering', share: 2, tool: 'tool:fixing' },
+      { says: 'pressurizing air bells & lamps', motion: 'guiding', share: 1, hazard: 'leak' },
+    ],
+  },
+  {
+    id: 'fit.wiring-microgrid',
+    slot: 'wiring',
+    of: ['wiring.microgrid'],
+    label: 'DC microgrid & mesh bus',
+    about: 'Link solar shingles, solid-state storage cells, and low-voltage mesh sensors.',
+    from: 'connected',
+    timelines: ['solarpunk'],
+    steps: [
+      { says: 'mounting the smart inverter & battery bus', motion: 'drilling', share: 2, tool: 'tool:drill' },
+      { says: 'snapping low-voltage DC distribution loops', motion: 'laying', share: 2, tool: 'tool:electrical', optionalTool: true },
+      { says: 'balancing solar array & mesh nodes', motion: 'guiding', share: 1 },
+    ],
+  },
+  {
+    id: 'fit.wiring-crystal',
+    slot: 'wiring',
+    of: ['wiring.crystal-conduit'],
+    label: 'Crystal conduit inlay',
+    about: 'Chisel narrow channels into stone, seat quartz resonators, and seal with brass.',
+    from: 'medieval',
+    timelines: ['arcane'],
+    steps: [
+      { says: 'chiselling brass conduit grooves', motion: 'chiselling', share: 2, tool: 'tool:cutting' },
+      { says: 'seating quartz focus crystals', motion: 'laying', share: 2 },
+      { says: 'tuning the ward lamp circuit', motion: 'guiding', share: 1 },
+    ],
+  },
+  {
+    id: 'fit.plumbing-alchemy',
+    slot: 'plumbing',
+    of: ['plumbing.alchemy-cistern'],
+    label: 'Ward-filtered brass cistern',
+    about: 'Hoist the cistern tank, run frost-warded brass risers, and seal with filter quartz.',
+    from: 'medieval',
+    timelines: ['arcane'],
+    steps: [
+      { says: 'mounting the rooftop cistern & quartz filter', motion: 'raising', share: 2 },
+      { says: 'brazing frost-warded brass risers', motion: 'laying', share: 2, tool: 'tool:plumbing', optionalTool: true },
+      { says: 'testing ward pressure & taps', motion: 'guiding', share: 1, hazard: 'leak' },
+    ],
+  },
 ];
 
-/** Pick the fitting installation method matching `slot`, `partId`, and the current tech age. */
+/** Pick the fitting installation method matching `slot`, `partId`, and the current domain track age & timeline. */
 export function fittingMethodFor(game: Game, slot: ExtraSlot, partId: Id): FittingMethod {
-  const now = ageOf(game).order;
+  const track = slot === 'wiring' ? 'power' : slot === 'plumbing' || slot === 'gutter' ? 'water' : 'building';
+  const now = trackAgeOf(game.world, track, game).order;
+  const tags = timelineTagsOf(game.world, game);
   const ord = (id: Id | undefined, fallback: number) => (id ? (ageNamed(game, id)?.order ?? fallback) : fallback);
   const all = FITTING_METHODS.filter((m) => m.slot === slot);
   const exact = all.filter((m) => !m.of || m.of.some((o) => partId.startsWith(o)));
   const pool = exact.length ? exact : all;
-  return pool.find((m) => ord(m.from, 0) <= now && now <= ord(m.until, Infinity)) ?? pool[0]!;
+  return (
+    pool.find((m) => (!m.timelines || m.timelines.some((t) => tags.includes(t))) && ord(m.from, 0) <= now && now <= ord(m.until, Infinity)) ??
+    pool[0]!
+  );
 }
 
 const hasToolTag = (game: Game, who: Id, tag: string): boolean =>

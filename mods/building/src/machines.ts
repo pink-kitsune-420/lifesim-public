@@ -1,7 +1,7 @@
 // Construction machines parked on a building site, by technological age. They unlock `by: 'machine'` methods in `methods.ts`
 // and builder bots can even advance work on their own every hour.
 import type { Game, Id, ModApi, World } from '@lifesim/engine';
-import { ageIdOf, ageNamed, ageOf, TECH_AGES } from '@lifesim/mod-core-life';
+import { ageNamed, TECH_AGES, trackAgeIdOf, trackAgeOf } from '@lifesim/mod-core-life';
 import { cargoDef, cargoOf } from './cargo';
 import { frameBounds, UNIT, type Frame } from './frame';
 import { kitOf, type PartNeed } from './parts';
@@ -39,7 +39,7 @@ export const MACHINES: readonly MachineDef[] = [
     about: 'A timber A-frame hoist turned by hand or foot. Lifts stone blocks, logs and beams cleanly onto the walls.',
     role: 'crane',
     from: 'ancient',
-    until: 'medieval',
+    until: 'renaissance',
     hirePrice: 18,
     buildNeeds: [
       { tag: 'material:beam', n: 4, label: 'beams' },
@@ -136,18 +136,20 @@ export const MACHINES: readonly MachineDef[] = [
 ];
 
 const ageOrder = (id: Id | undefined, otherwise: number) => TECH_AGES.find((a) => a.id === id)?.order ?? otherwise;
-const currentOrder = (world: World) => ageOrder(ageIdOf(world), 60);
+const currentOrder = (world: World) => ageOrder(trackAgeIdOf(world, 'building'), 60);
 
 const allMachines = (game: Game): readonly MachineDef[] => game.content.customRegistry<MachineDef>('building-machines')?.all() ?? MACHINES;
 
 export const machineDef = (game: Game, id: Id): MachineDef | undefined => allMachines(game).find((m) => m.id === id);
 
-/** Construction machines available in this world's age (always allowing a hand-built treadwheel crane in ruined worlds). */
+/** Construction machines available in this world's building/automation tracks (always allowing a hand-built treadwheel crane in ruined worlds). */
 export function machinesFor(game: Game): MachineDef[] {
-  const now = ageOf(game).order;
   const order = (id: Id | undefined, otherwise: number) => (id ? (ageNamed(game, id)?.order ?? otherwise) : otherwise);
   const ruined = kitOf(game.world) === 'ruined';
-  return allMachines(game).filter((m) => (order(m.from, Infinity) <= now && now <= order(m.until, Infinity)) || (ruined && m.id === 'hand-crane'));
+  return allMachines(game).filter((m) => {
+    const now = trackAgeOf(game.world, m.role === 'bot' ? 'automation' : 'building', game).order;
+    return (order(m.from, Infinity) <= now && now <= order(m.until, Infinity)) || (ruined && m.id === 'hand-crane');
+  });
 }
 
 /** Local hire price scaled to the world's economy and `building.cost`. */
@@ -185,7 +187,7 @@ export function crewMachineKindsForWorld(world: World, h: { frame: Frame; draft:
   const hasDraftAbove = Object.values(h.draft).some((p) => p.kind !== 'footing');
   const maxLevel = all.reduce((m, p) => Math.max(m, p.level), 0);
   const needsTowerCrane = maxLevel >= 3 || h.buildingClass === 'skyscraper' || h.buildingClass === 'factory' || h.buildingClass === 'power-plant';
-  if (ord >= ageOrder('automated', 70)) return ['builder-bot'];
+  if (ageOrder(trackAgeIdOf(world, 'automation'), 60) >= ageOrder('automated', 70)) return ['builder-bot'];
   if (ord >= ageOrder('digital', 50)) {
     const hoist = needsTowerCrane ? 'tower-crane' : 'crane';
     if (hasDraftFooting) return hasDraftAbove ? ['digger', 'concrete-lorry', hoist] : ['digger', 'concrete-lorry'];

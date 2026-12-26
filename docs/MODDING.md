@@ -62,6 +62,9 @@ reported).
 | `faceTypes[]` | Faces: `id`, `label`, `description`, `like` (the built-in one it starts from: `modern-anime`, `soft-moe`, `sharp-cool`, `classic-90s`, `manhwa` or `realistic`), `shape` (numbers from -1 to 1 that take the place of that face's: `eyesSize`, `eyesWidth`, `eyesHeight`, `eyesTilt`, `noseWidth`, `noseBridge`, `noseLength`, `chinWidth`, `chinHeight`, `jawWidth`, `cheekbones`, `browsHeight`, `browsAngle`, `lipsWidth`, `lipsFull`) |
 | `ties[]` | `a`, `b`, `familiarity` (0–100), `affection` (−100–100): people who already know each other |
 | `jobs[]` | `id`, `title`, `place`, `wage` (per hour), `shifts: [{ days, from, to }]`, `skill`, `hiring` (0–1), `description` |
+| `techAge`, `techTimeline` | Optional lowercase ids setting the scenario’s starting technology age (e.g. `primitive`, `renaissance`, `steam`, `electric`, `digital`, `connected`) and alternate-history timeline (e.g. `standard`, `steampunk`, `solarpunk`, `arcane-industrial`, `salvage`) |
+| `techTracks` | Optional object overriding individual domain tracks (`power`, `water`, `gas`, `comms`, `materials`, `transport`, `building`, `medicine`, `automation`) to age ids |
+| `techAges[]`, `techTimelines[]` | Register custom technology ages (`{ id, label, order, years, about }`) into `tech-ages` and custom alternate-history timelines (`{ id, label, badge?, about, defaultKit?, defaultAge?, magic?, tracks, tags? }`) into `tech-timelines` without changing engine code |
 
 ### Character actions in a pack
 

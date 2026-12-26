@@ -25,6 +25,7 @@
     readyBlueprints,
     readyPlans,
     standing,
+    timelineSummary,
     USE_NAMES,
     usualParts,
     wontDo,
@@ -71,6 +72,7 @@
   let from = $state<{ x: number; z: number } | null>(null);
   let over = $state<{ x: number; z: number } | null>(null);
   const caps = $derived(classCaps(draft.buildingClass));
+  const era = timelineSummary(game.world, game);
 
   const STRUCT_SLOTS: readonly HouseSlot[] = ['footing', 'floor', 'wall', 'post', 'beam', 'roof', 'stairs', 'ladder'];
   const NAMES: Record<HouseSlot, string> = {
@@ -370,8 +372,11 @@
   });
 </script>
 
-<Pop title="Drawing board" sub="Every piece on a 1.5 m grid" wide>
+<Pop title="Drawing board" sub="Every piece on a 1.5 m grid · {era.label}" wide>
   <div class="board" data-testid="house-board">
+    {#if era.isAlternate}
+      <p class="hint" data-testid="house-board-timeline"><strong>{era.label}:</strong> {era.detail}</p>
+    {/if}
     <div class="row" role="group" aria-label="Building class">
       {#each classList as c (c.id)}
         <button type="button" title={c.description} aria-pressed={(draft.buildingClass ?? 'house') === c.id} onclick={() => pickClass(c.id)}>

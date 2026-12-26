@@ -2,7 +2,7 @@
 // plus event-driven pole/wire shock and fall hazards.
 
 import type { Game, Id, World } from '@lifesim/engine';
-import { ageIdOf, diceFor, inflictLocalizedInjury } from '@lifesim/mod-core-life';
+import { diceFor, inflictLocalizedInjury, trackAgeIdOf } from '@lifesim/mod-core-life';
 import { faultsOf, type Fault, type FaultCause } from './grid';
 import { breakLine } from './state';
 
@@ -11,9 +11,9 @@ export type TelecomEra = 'none' | 'telegraph' | 'cable';
 const TELEGRAPH_AGES = new Set<Id>(['steam', 'electric']);
 const CABLE_AGES = new Set<Id>(['digital', 'connected', 'automated', 'starfaring']);
 
-/** Which overhead communications system runs on street poles in this world's technology age. */
+/** Which overhead communications system runs on street poles in this world's comms technology track. */
 export function telecomEraOf(world: World): TelecomEra {
-  const age = ageIdOf(world);
+  const age = trackAgeIdOf(world, 'comms');
   if (TELEGRAPH_AGES.has(age)) return 'telegraph';
   if (CABLE_AGES.has(age)) return 'cable';
   return 'none';

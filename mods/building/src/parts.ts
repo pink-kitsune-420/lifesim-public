@@ -1,6 +1,7 @@
 // What houses are made of: a wall of brick, of logs, of wattle and daub or of whatever was lying about. Any mod can add a part;
 // everything else asks how heavy it is, how much it bears, and what the weather and a fire do to it.
 import type { Game, Id, ItemDef, World } from '@lifesim/engine';
+import { timelineTagsOf, trackAgeOf, type TechTrack } from '@lifesim/mod-core-life';
 import type { FrameKind, Placed, ReachOf } from './frame';
 import type { HousePlan, Opening, Piece, Slot } from './plan';
 
@@ -20,6 +21,11 @@ export interface BuildingPart {
   description: string;
   /** World kits it belongs in (`worldKit`; `modern` for ordinary towns); all of them when left out. */
   kits?: readonly string[];
+  /** Optional technology-age window on the relevant domain track (building, power, or water). */
+  from?: Id;
+  until?: Id;
+  /** Optional alternate-history timeline tags required (matches `timelineTagsOf`). */
+  timelines?: readonly string[];
   /** For one piece: a square of floor or roof, a square's length of wall. */
   needs: readonly PartNeed[];
   /** Hours for one person who knows what they are doing. */
@@ -115,6 +121,56 @@ export const PARTS: readonly BuildingPart[] = [
   { id: 'plumbing.lead', slot: 'plumbing', label: 'Lead & cast-iron pipes', description: 'Wiped lead supply joints with heavy cast-iron drains and traps.', kits: [...OLD, ...NOW, ...LEFT], needs: [need('metal', 6, 'pipe')], hours: 12, weighs: 95, bears: 0, burns: 0, soaks: 0, keeps: 1, look: { style: 'none', c: '#6e7378' } },
   { id: 'plumbing.pex', slot: 'plumbing', label: 'PEX manifold plumbing', description: 'Colour-coded flexible lines crimped straight to a central manifold.', kits: [...NOW, ...FAR], needs: [need('metal', 3, 'pipe'), need('parts', 3, 'fittings')], hours: 7, weighs: 32, bears: 0, burns: 0.1, soaks: 0, keeps: 1, look: { style: 'none', c: '#3b82b8' } },
   { id: 'plumbing.mains', slot: 'plumbing', label: 'Pressurized utility mains', description: 'Flanged steel headers, pump manifolds and backflow preventers.', kits: [...NOW, ...FAR], needs: [need('metal', 8, 'steel pipe'), need('parts', 4, 'valves')], hours: 16, weighs: 180, bears: 0, burns: 0, soaks: 0, keeps: 1, look: { style: 'none', c: '#486d8a' } },
+
+  // Historical era parts (Primitive/Neolithic through 4th Industrial).
+  { id: 'footing.rammed-earth', slot: 'footing', label: 'Rammed earth base', description: 'Packed clay and gravel stamped hard inside timber boards.', from: 'primitive', until: 'ancient', needs: [need('daub', 3, 'loads of clay')], hours: 4, weighs: 3200, bears: 28000, burns: 0, soaks: 0.45, keeps: 0.8, look: { style: 'earth', c: '#9f7f56' } },
+  { id: 'wall.adobe', slot: 'wall', label: 'Mudbrick / adobe', description: 'Sun-dried clay and straw bricks laid thick to hold the day’s warmth.', from: 'primitive', until: 'medieval', needs: [need('daub', 4, 'loads of clay'), need('straw', 2, 'bales of straw')], hours: 5, weighs: 2200, bears: 14000, burns: 0, soaks: 0.7, keeps: 0.88, look: { style: 'adobe', c: '#c69a6b', trim: '#8f6742' } },
+  { id: 'roof.hide', slot: 'roof', label: 'Lashed hide & bark', description: 'Cured hides stretched over lashed saplings and tied down against wind.', from: 'primitive', until: 'primitive', needs: [need('stick', 4, 'bundles of sticks'), need('straw', 2, 'bales of straw')], hours: 3, weighs: 140, bears: 900, spans: 2, burns: 0.85, soaks: 0.3, keeps: 0.82, look: { style: 'thatch', c: '#7c5c43' } },
+  { id: 'chimney.firepit', slot: 'chimney', label: 'Stone firepit hearth', description: 'A ring of river stones around a sunken hearth, vented under the ridge.', from: 'primitive', until: 'ancient', needs: [stone(2)], hours: 2.5, weighs: 600, bears: 0, burns: 0, soaks: 0.1, keeps: 0.7, look: { style: 'stone', c: '#7b7770' } },
+
+  { id: 'footing.roman-concrete', slot: 'footing', label: 'Pozzolana concrete footing', description: 'Volcanic ash, lime and rubble poured into trench forms that harden like stone.', from: 'ancient', until: 'medieval', needs: [stone(3), cement(2)], hours: 6, weighs: 4600, bears: 80000, burns: 0, soaks: 0.08, keeps: 1, look: { style: 'stone', c: '#a29c8e' } },
+  { id: 'wall.roman-concrete', slot: 'wall', label: 'Roman pozzolana arch wall', description: 'Brick-faced lime-pozzolana concrete strong enough for wide vaults and arches.', from: 'ancient', until: 'medieval', needs: [stone(4), bricks(2), cement(2)], hours: 9, weighs: 4100, bears: 52000, burns: 0, soaks: 0.12, keeps: 0.98, look: { style: 'stone', c: '#b89f82', trim: '#8c694f' } },
+  { id: 'floor.hypocaust', slot: 'floor', label: 'Hypocaust raised floor', description: 'Tiled floor resting on short brick pillars so warm smoke drifts beneath your feet.', from: 'ancient', until: 'medieval', needs: [bricks(4), cement(2)], hours: 6, weighs: 2200, bears: 5200, spans: 2, burns: 0, soaks: 0.15, keeps: 1, look: { style: 'brick', c: '#ba775a' } },
+  { id: 'plumbing.aqueduct', slot: 'plumbing', label: 'Aqueduct & lead channel', description: 'Gravity-fed stone troughs and soldered lead conduits running down from the hill.', from: 'ancient', until: 'renaissance', needs: [stone(3), need('metal', 3, 'lead pipe')], hours: 11, weighs: 160, bears: 0, burns: 0, soaks: 0, keeps: 1, look: { style: 'none', c: '#7d838a' } },
+
+  { id: 'floor.vault', slot: 'floor', label: 'Ashlar stone vault', description: 'Ribbed stone arches bearing heavy halls and towers without a single timber.', from: 'medieval', until: 'renaissance', needs: [stone(6), cement(2)], hours: 9, weighs: 3800, bears: 14000, spans: 3, burns: 0, soaks: 0.15, keeps: 1, look: { style: 'stone', c: '#9e978b' } },
+  { id: 'wall.half-timber', slot: 'wall', label: 'Half-timbered jettied frame', description: 'Squared oak framing cantilevered over the lane with lime-plastered bays.', from: 'medieval', until: 'steam', needs: [beams(3), need('daub', 3, 'loads of clay'), cement(1)], hours: 7, weighs: 1100, bears: 18000, burns: 0.45, soaks: 0.4, keeps: 0.94, look: { style: 'timbered', c: '#efe7d6', trim: '#4b3726' } },
+  { id: 'inner.limewash', slot: 'inner', label: 'Limewash plaster wall', description: 'Bright mineral-lime plaster over lath — cool, breathable and easy to scrub.', from: 'medieval', until: 'steam', needs: [planks(4), cement(1)], hours: 3, weighs: 340, bears: 5500, burns: 0.2, soaks: 0.45, keeps: 0.4, look: { style: 'plaster', c: '#f2ece0' } },
+  { id: 'roof.slate', slot: 'roof', label: 'Dressed slate roof', description: 'Overlapping blue-grey slates nailed to battens that shed rain for a century.', from: 'renaissance', until: 'electric', needs: [stone(4), beams(2), nails()], hours: 6, weighs: 820, bears: 2800, spans: 4, burns: 0, soaks: 0.05, keeps: 1, look: { style: 'slate', c: '#4c5763', trim: '#2e363f' } },
+
+  { id: 'post.cast-iron', slot: 'post', label: 'Cast-iron column', description: 'Fluted foundry-cast iron column supporting multi-storey mill floors.', from: 'steam', until: 'electric', needs: [need('metal', 3, 'cast iron')], hours: 2.5, weighs: 220, bears: 64000, burns: 0, soaks: 0, keeps: 1, look: { style: 'slab', c: '#3f454c' } },
+  { id: 'beam.wrought-iron', slot: 'beam', label: 'Wrought-iron beam', description: 'Riveted iron girder spanning looms, boilers and brick mill arches.', from: 'steam', until: 'electric', needs: [need('metal', 3, 'iron')], hours: 3, weighs: 180, bears: 28000, spans: 4, burns: 0, soaks: 0, keeps: 1, look: { style: 'slab', c: '#4b5158' } },
+  { id: 'wall.mill-brick', slot: 'wall', label: 'Heavy brick mill wall', description: 'Thick Flemish-bond soot-darkened brick pierced by arched foundry windows.', from: 'steam', until: 'electric', needs: [bricks(7), cement(2)], hours: 9, weighs: 4400, bears: 72000, burns: 0, soaks: 0.2, keeps: 1, look: { style: 'brick', c: '#8c4738', trim: '#3e3a36' } },
+  { id: 'chimney.boiler', slot: 'chimney', label: 'Riveted boiler stack', description: 'Tall brick-and-iron smokestack pulling coal smoke well above the mill roofs.', from: 'steam', until: 'electric', needs: [bricks(5), need('metal', 4, 'iron sheet')], hours: 9, weighs: 2600, bears: 4000, burns: 0, soaks: 0.1, keeps: 1, look: { style: 'metal', c: '#3d3c3a' } },
+
+  { id: 'wall.reinforced-concrete', slot: 'wall', label: 'Reinforced concrete wall', description: 'Steel-rebar concrete poured into timber shuttering for towers and bridges.', from: 'electric', until: 'connected', needs: [cement(6), need('metal', 3, 'steel')], hours: 8, weighs: 4800, bears: 140000, burns: 0, soaks: 0.08, keeps: 1, look: { style: 'slab', c: '#9da1a4', trim: '#63696e' } },
+  { id: 'wiring.knob-tube', slot: 'wiring', label: 'Knob-and-tube wiring', description: 'Cloth-insulated copper strung on porcelain knobs and early glass fuse blocks.', from: 'electric', until: 'digital', needs: [need('parts', 2, 'porcelain fittings')], hours: 9, weighs: 18, bears: 0, burns: 0.45, soaks: 0, keeps: 1, look: { style: 'none', c: '#d8c593' } },
+
+  { id: 'wall.prefab', slot: 'wall', label: 'Prefabricated concrete panel', description: 'Factory-cast wall slabs craned straight onto the frame and bolted tight.', from: 'digital', until: 'connected', needs: [cement(4), need('metal', 2, 'steel')], hours: 4, weighs: 2800, bears: 75000, burns: 0, soaks: 0.08, keeps: 1, look: { style: 'panel', c: '#c9c7bf', trim: '#8b8a84' } },
+  { id: 'inner.drywall', slot: 'inner', label: 'Plywood & drywall framing', description: 'Gypsum board screwed over light stud frames — quick, flat and repaintable.', from: 'digital', until: 'connected', needs: [planks(4), nails()], hours: 1.5, weighs: 180, bears: 4200, burns: 0.35, soaks: 0.75, keeps: 0.3, look: { style: 'plaster', c: '#f0eee9' } },
+  { id: 'plumbing.pvc', slot: 'plumbing', label: 'Copper & PVC plumbing', description: 'Solvent-welded PVC drains paired with neat copper supply lines.', from: 'digital', needs: [need('metal', 3, 'copper pipe'), need('parts', 2, 'PVC fittings')], hours: 7, weighs: 36, bears: 0, burns: 0.15, soaks: 0, keeps: 1, look: { style: 'none', c: '#8aa0b2' } },
+
+  { id: 'wall.sip', slot: 'wall', label: 'Smart SIP modular panel', description: 'Structural insulated panels pre-wired for sensors and sealed airtight.', from: 'connected', needs: [planks(3), need('parts', 2, 'smart fittings')], hours: 2.5, weighs: 280, bears: 28000, burns: 0.15, soaks: 0.05, keeps: 1, look: { style: 'panel', c: '#dde3e6', trim: '#4e6778' } },
+  { id: 'roof.solar', slot: 'roof', label: 'Integrated solar roof', description: 'Dark photovoltaic glass shingles feeding clean power directly into the house.', from: 'connected', needs: [need('glass', 3, 'solar panes'), need('parts', 2, 'inverters')], hours: 4, weighs: 360, bears: 3200, spans: 4, burns: 0.05, soaks: 0, keeps: 1, look: { style: 'solar', c: '#233349', trim: '#89a3bd' } },
+
+  // Alternate-history timeline parts.
+  { id: 'wall.brass-riveted', slot: 'wall', label: 'Brass-riveted iron frame', description: 'Burnished brass plates riveted over dark boiler iron with pressure gauges.', from: 'steam', timelines: ['steampunk'], needs: [sheets(3), need('metal', 3, 'brass')], hours: 7, weighs: 1800, bears: 86000, burns: 0, soaks: 0.05, keeps: 1, look: { style: 'brass', c: '#b8893e', trim: '#3f352b' } },
+  { id: 'post.brass-clockwork', slot: 'post', label: 'Clockwork brass stanchion', description: 'Geared brass column engineered to carry galleries and overhead drive shafts.', from: 'steam', timelines: ['steampunk'], needs: [need('metal', 3, 'brass'), need('parts', 1, 'gears')], hours: 3, weighs: 190, bears: 58000, burns: 0, soaks: 0, keeps: 1, look: { style: 'brass', c: '#c89b4b', trim: '#4b3b24' } },
+  { id: 'beam.brass-truss', slot: 'beam', label: 'Brass-riveted truss', description: 'Open latticework beam of copper-brass alloy spanning airship sheds and halls.', from: 'steam', timelines: ['steampunk'], needs: [need('metal', 3, 'brass')], hours: 3, weighs: 160, bears: 38000, spans: 5, burns: 0, soaks: 0, keeps: 1, look: { style: 'brass', c: '#b58436', trim: '#443627' } },
+  { id: 'roof.copper-dome', slot: 'roof', label: 'Seamed copper roof', description: 'Standing-seam copper sheathing that weathers from bright bronze to verdigris.', from: 'steam', timelines: ['steampunk'], needs: [sheets(3), need('metal', 2, 'copper')], hours: 5, weighs: 420, bears: 4600, spans: 5, burns: 0, soaks: 0, keeps: 1, look: { style: 'brass', c: '#5d9b84', trim: '#b8893e' } },
+  { id: 'wiring.pneumatic', slot: 'wiring', label: 'Pneumatic & gas conduit', description: 'Polished brass air tubes and valve switches running gauges, bells and lamps.', from: 'steam', timelines: ['steampunk'], needs: [need('metal', 4, 'brass pipe'), need('parts', 2, 'valves')], hours: 10, weighs: 48, bears: 0, burns: 0.1, soaks: 0, keeps: 1, look: { style: 'none', c: '#c79a46' } },
+
+  { id: 'wall.mass-timber', slot: 'wall', label: 'Cross-laminated mass timber', description: 'Carbon-storing laminated spruce walls milled tight and wrapped in rainscreens.', from: 'connected', timelines: ['solarpunk'], needs: [beams(3), planks(4)], hours: 4, weighs: 640, bears: 46000, burns: 0.2, soaks: 0.15, keeps: 1, look: { style: 'boards', c: '#c79e69', trim: '#597852' } },
+  { id: 'post.glulam', slot: 'post', label: 'Glulam timber column', description: 'Engineered laminated wood post rivaling steel at a fraction of its footprint.', from: 'connected', timelines: ['solarpunk'], needs: [beams(2)], hours: 2, weighs: 80, bears: 42000, burns: 0.25, soaks: 0.15, keeps: 1, look: { style: 'boards', c: '#b88e58' } },
+  { id: 'beam.glulam', slot: 'beam', label: 'Glulam arch beam', description: 'Curved laminated timber spanning greenhouses, ateliers and solar pavilions.', from: 'connected', timelines: ['solarpunk'], needs: [beams(2)], hours: 2, weighs: 85, bears: 30000, spans: 5, burns: 0.25, soaks: 0.15, keeps: 1, look: { style: 'boards', c: '#b38a55' } },
+  { id: 'roof.living', slot: 'roof', label: 'Living sedum roof', description: 'Waterproof membrane, drainage mat and deep meadow soil alive with pollinators.', from: 'connected', timelines: ['solarpunk'], needs: [beams(2), need('daub', 3, 'loads of soil'), need('straw', 2, 'mats of turf')], hours: 5, weighs: 920, bears: 3800, spans: 4, burns: 0.05, soaks: 0.1, keeps: 1, look: { style: 'living', c: '#5b8a4b', trim: '#826444' } },
+  { id: 'wiring.microgrid', slot: 'wiring', label: 'DC solar microgrid bus', description: 'Low-voltage local bus linking rooftop solar, storage cells and mesh sensors.', from: 'connected', timelines: ['solarpunk'], needs: [need('parts', 3, 'microgrid parts')], hours: 6, weighs: 18, bears: 0, burns: 0.05, soaks: 0, keeps: 1, look: { style: 'none', c: '#4ea876' } },
+
+  { id: 'wall.rune-stone', slot: 'wall', label: 'Rune-bonded ashlar stone', description: 'Mortarless dressed blocks inlaid with silvered wards that hum softly at dusk.', from: 'medieval', timelines: ['arcane'], needs: [stone(6), need('parts', 1, 'rune chalk')], hours: 10, weighs: 3600, bears: 190000, burns: 0, soaks: 0.05, keeps: 1, look: { style: 'rune', c: '#868394', trim: '#7fd1e6' } },
+  { id: 'post.crystal-pillar', slot: 'post', label: 'Resonance crystal pillar', description: 'Fluted stone column holding a warm lantern crystal that steadies upper vaults.', from: 'medieval', timelines: ['arcane'], needs: [stone(3), need('glass', 1, 'focus crystal')], hours: 4, weighs: 320, bears: 92000, burns: 0, soaks: 0, keeps: 1, look: { style: 'rune', c: '#7c7b8f', trim: '#6ad9f2' } },
+  { id: 'roof.slate-spire', slot: 'roof', label: 'Gilded slate spire roof', description: 'Steep blue slate inlaid with brass lightning runes and weather vanes.', from: 'medieval', timelines: ['arcane'], needs: [stone(4), beams(2), need('metal', 1, 'brass')], hours: 7, weighs: 820, bears: 4200, spans: 4, burns: 0, soaks: 0.05, keeps: 1, look: { style: 'slate', c: '#3f4663', trim: '#d1a854' } },
+  { id: 'wiring.crystal-conduit', slot: 'wiring', label: 'Crystal conduit lines', description: 'Inlaid brass-and-quartz channels distributing steady arcane light and heat.', from: 'medieval', timelines: ['arcane'], needs: [need('glass', 2, 'quartz'), need('metal', 2, 'brass')], hours: 9, weighs: 28, bears: 0, burns: 0.05, soaks: 0, keeps: 1, look: { style: 'none', c: '#6bd8f0' } },
+  { id: 'plumbing.alchemy-cistern', slot: 'plumbing', label: 'Ward-purified cistern pipes', description: 'Brass mains fed by a rune-filtered rooftop cistern that never freezes.', from: 'medieval', timelines: ['arcane'], needs: [need('metal', 4, 'brass pipe'), need('glass', 1, 'filter crystal')], hours: 10, weighs: 52, bears: 0, burns: 0, soaks: 0, keeps: 1, look: { style: 'none', c: '#5ab6cc' } },
 ]; // prettier-ignore
 
 /** What an opening takes besides the wall it is in. When `perUnit` is true, a wide window is priced per 1.5 m half. */
@@ -179,9 +235,23 @@ export const SOLD: Record<string, Id> = {
 
 export const partsFor = (game: Game, slot?: Slot): BuildingPart[] => {
   const kit = kitOf(game.world);
-  return (game.content.customRegistry<BuildingPart>('building-parts')?.all() ?? []).filter(
-    (p) => (!slot || p.slot === slot) && (!p.kits || p.kits.includes(kit)),
-  );
+  const tags = timelineTagsOf(game.world, game);
+  const ages = game.content.customRegistry<{ id: Id; order: number }>('tech-ages')?.all() ?? [];
+  const ord = (id: Id | undefined, fallback: number) => (id ? (ages.find((a) => a.id === id)?.order ?? fallback) : fallback);
+  const trackFor = (s: Slot): TechTrack => (s === 'wiring' ? 'power' : s === 'plumbing' || s === 'gutter' ? 'water' : 'building');
+  return (game.content.customRegistry<BuildingPart>('building-parts')?.all() ?? []).filter((p) => {
+    if (slot && p.slot !== slot) return false;
+    if (p.timelines) {
+      if (!p.timelines.some((t) => tags.includes(t))) return false;
+    } else if (p.kits && !p.kits.includes(kit)) {
+      return false;
+    }
+    if (p.from || p.until) {
+      const now = trackAgeOf(game.world, trackFor(p.slot), game).order;
+      if (ord(p.from, -Infinity) > now || now > ord(p.until, Infinity)) return false;
+    }
+    return true;
+  });
 };
 export type PartBook = (id: Id | undefined) => BuildingPart | undefined;
 export const partBook =
