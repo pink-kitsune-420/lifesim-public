@@ -142,7 +142,7 @@ export class StreetScene {
       this.mats,
     );
     group.add(ground, loose);
-    const light = this.lamps.over(c.objects.filter((o) => o.kind === 'street-lamp'));
+    const light = this.lamps.over(c.objects.filter((o) => o.kind === 'street-lamp' && !o.unlit));
     if (light) group.add(light);
     const buildings: BuiltChunk['buildings'] = [];
     const signs: THREE.Mesh[] = [];

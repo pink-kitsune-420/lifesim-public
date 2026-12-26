@@ -44,7 +44,7 @@ export class StreetMovers3D {
       if (!mesh) {
         let model = this.models.get(m.model);
         if (!model) {
-          model = buildPartsMesh([{ parts: m.parts, x: 0, y: 0, z: 0 }], mats, { bevel: 0.05 });
+          model = buildPartsMesh([{ parts: m.roll?.still ?? m.parts, x: 0, y: 0, z: 0 }], mats, { bevel: 0.05 });
           model.traverse((n) => (n.userData.skipFlat2D = true));
           this.models.set(m.model, model);
         }
@@ -52,9 +52,12 @@ export class StreetMovers3D {
         this.group.add(mesh);
         this.shown.set(m.id, { model: m.model, mesh });
         changed = true;
-      } else if (mesh.position.x === m.x && mesh.position.y === m.y && mesh.position.z === m.z && mesh.rotation.y === m.yawRad) continue;
-      mesh.position.set(m.x, m.y, m.z);
-      mesh.rotation.y = m.yawRad;
+      } else if (!m.roll && mesh.position.x === m.x && mesh.position.y === m.y && mesh.position.z === m.z && mesh.rotation.y === m.yawRad) continue;
+      mesh.position.set(m.x, m.y + (m.roll?.up ?? 0), m.z);
+      if (m.roll) {
+        mesh.rotation.set(0, m.yawRad, -m.roll.turn, 'YXZ');
+        mesh.scale.setScalar(m.roll.size ?? 1);
+      } else mesh.rotation.y = m.yawRad;
       changed = true;
     }
     return changed;

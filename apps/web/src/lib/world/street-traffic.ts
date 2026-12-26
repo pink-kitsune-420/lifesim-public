@@ -1,5 +1,5 @@
 import type { Deck } from './decks';
-import { signalPosts, trafficOf, worldKitOf, type Light, type Traffic } from '@lifesim/bundled';
+import { cutIn, signalPosts, trafficOf, worldKitOf, type Light, type Traffic } from '@lifesim/bundled';
 import type { Game } from '@lifesim/engine';
 import type { OpenWorld } from './open-world';
 import { DEFAULT_PROP_COLORS, box, buildProp, cyl, type PropPart } from './prop-parts';
@@ -25,6 +25,8 @@ export interface StreetMover {
   /** An aircraft's: how fast its blades go, 0 to 1, and how far it leans. */
   spin?: number;
   bank?: number;
+  /** Turned about a point `up` metres above its foot, or grown: the 3D views do that to one mesh made of `still`. */
+  roll?: { turn: number; up: number; still: PropPart[]; size?: number };
 }
 
 export const CAR_COLORS = ['#c65f5f', '#4f7ea8', '#e8e2d6', '#5d8a66', '#39424f', '#8b9097', '#d9b45a', '#7d5a78', '#f2f1ec', '#2f4a63'];
@@ -69,10 +71,12 @@ export function streetMovers(game: Game, open: OpenWorld, x: number, z: number):
     );
     out.push({ id: `car:${c.id}`, model, x: c.x, y: open.groundAt(c.x, c.z), z: c.z, yawRad: c.yaw, w: c.w, d: c.d, h: 1.6, parts });
   }
-  for (const s of traffic.signals(x, z, SEEN))
+  for (const s of traffic.signals(x, z, SEEN)) {
+    // Nothing to run them on, after the end or in a power cut.
+    const unpowered = kit === 'ruined' || !!cutIn(game.world, open.chunkAt(s.x, s.z).district);
     out.push({
       id: `light:${s.key}`,
-      model: `light:${kit === 'ruined' ? 'out' : s.light}`,
+      model: `light:${unpowered ? 'out' : s.light}`,
       x: s.x,
       y: 0,
       z: s.z,
@@ -80,9 +84,9 @@ export function streetMovers(game: Game, open: OpenWorld, x: number, z: number):
       w: 0.34,
       d: 0.3,
       h: 3.3,
-      // Nothing to run them on, after the end.
-      parts: kit === 'ruined' ? modelOf('light:out', () => lightParts(null)) : modelOf(`light:${s.light}`, () => lightParts(s.light)),
+      parts: unpowered ? modelOf('light:out', () => lightParts(null)) : modelOf(`light:${s.light}`, () => lightParts(s.light)),
     });
+  }
   return out;
 }
 

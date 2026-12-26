@@ -17,6 +17,8 @@ export interface Mains {
   cuts: Record<Id, PowerCut>;
   /** Places with some of their own, and until when. */
   own: Record<Id, number>;
+  /** Districts whose street lamps somebody has to light: until when they burn, and which are lit before all of them are. */
+  lamps?: Record<Id, { until: number; some?: string[] }>;
 }
 
 const NONE: Mains = { cuts: {}, own: {} };
@@ -37,13 +39,26 @@ export const hasPower = (world: World, place: Id): boolean => {
 /** Whether any light shows in its windows after dark from the mains. */
 export const lightsWork = (world: World, place: Id): boolean => !powerCutAt(world, place);
 
+/** Whether the street lamps of a district are oil or tallow, and lit by hand. */
+export const lampsByHand = (world: World, district: Id): boolean => !!mainsOf(world).lamps?.[district];
+/** Whether a street lamp burns after dark: any of them, or the one at a spot (see `spotId`). */
+export function lampLit(world: World, district: Id, spot?: string): boolean {
+  const hand = mainsOf(world).lamps?.[district];
+  if (!hand) return !cutIn(world, district);
+  return hand.until > world.time && (!hand.some || (!!spot && hand.some.includes(spot)));
+}
+
 export function registerMains(api: ModApi): void {
-  api.event<{ cuts?: Record<Id, PowerCut>; own?: Record<Id, number> }>({
+  api.event<{ cuts?: Record<Id, PowerCut>; own?: Record<Id, number>; lamps?: Mains['lamps'] }>({
     id: 'world.mains',
     noise: true,
     reduce(world, d) {
       const was = mainsOf(world);
-      world.flags.mains = { cuts: d.cuts ?? was.cuts, own: { ...was.own, ...d.own } } as never;
+      world.flags.mains = {
+        cuts: d.cuts ?? was.cuts,
+        own: { ...was.own, ...d.own },
+        ...(was.lamps || d.lamps ? { lamps: { ...was.lamps, ...d.lamps } } : {}),
+      } as never;
     },
   });
 }

@@ -154,7 +154,7 @@ export function paintVnBackdrop(
         z: o.z,
         draw: () => {
           paintOutdoorObject(ctx, o, proj, look);
-          if (o.kind === 'street-lamp') lamps.push({ x: px(proj, o.x), y: py(proj, o.y + o.h * 0.9, o.z), r: 3.2 * s });
+          if (o.kind === 'street-lamp' && !o.unlit) lamps.push({ x: px(proj, o.x), y: py(proj, o.y + o.h * 0.9, o.z), r: 3.2 * s });
         },
       })),
       // Whatever stands nearer than the speakers is moved behind them, so it can be seen.

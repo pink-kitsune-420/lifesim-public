@@ -1,3 +1,5 @@
+import { stationMovers } from './station-movers';
+import { reducedMotionNow } from '../display';
 import type { Duel } from './duel';
 import { Angler, HAND, type CastSpot, type Tackle } from './angling';
 import { BOUGH_S, boughsFalling, cutTreeParts, cutTreesAround, FALL_S } from './cut-trees';
@@ -1500,6 +1502,13 @@ export class WorldController {
     const riding = this.outside.ride?.guestOf;
     return [
       ...streetMovers(this.game, this.outside.open, this.player.x, this.player.z),
+      ...stationMovers(
+        this.game.world,
+        this.outside.open,
+        this.player.x,
+        this.player.z,
+        typeof document !== 'undefined' && reducedMotionNow() ? 0 : performance.now() / 1000,
+      ),
       // The one we are on ourselves is drawn with us.
       ...this.othersRides
         .filter((r) => r.id !== riding)

@@ -13,6 +13,8 @@ import { addMoorings, addSunken } from './waterside';
 import { ROAD_KINDS, roadWidth, type RoadKindId } from './roads';
 import { districtKitOf, isPlanned, settleDistrict, WORLD_KITS, type PlannedKit, type PlotSpace, type WorldKit, type WorldKitId } from './world-kits';
 import { OPEN_SPACE } from '@lifesim/mod-spacecraft';
+import { powerOf } from '@lifesim/mod-power';
+import { placeStations, powerMap, stationLayout, weirLayout, type PowerMap } from './power-lines';
 import { groundsOf, savedTownPlan, WILD_PLACE, type Ground, type GroundLand, type SavedPlot, type SavedTownPlan } from '@lifesim/mod-core-life';
 
 export { WORLD_CHUNK_SIZE };
@@ -138,6 +140,8 @@ export interface WorldMapChunk {
   curated: boolean;
   /** Laid out for one place in the open, with no streets or blocks. */
   field?: true;
+  /** The power station that stands here. */
+  works?: string;
 }
 
 export function visibleMapPlaces(world: World, currentPlaceId?: string): Place[] {
@@ -757,12 +761,14 @@ export interface TownLayout {
   readonly places: Map<string, { x: number; y: number; cx: number; cy: number }>;
   /** Places with a tile of their own outside town. */
   readonly fields: Map<string, Tile>;
+  /** Power stations, and the tile each has. */
+  readonly works: Map<string, Tile>;
 }
 
 /** Every tile of an endless map, worked out when first asked for. */
 export class WorldMapChunkDb {
   // Kept per life, not per seed: two lives from the same seed can have different places in them.
-  private readonly layouts = new WeakMap<World, { signature: string; plan: unknown; layout: TownLayout }>();
+  private readonly layouts = new WeakMap<World, { signature: string; plan: unknown; grids: unknown; layout: TownLayout }>();
 
   private worldIdOf(world: World): string {
     return `${world.scenario || 'world'}:${townSeed(world)}`;
@@ -773,12 +779,13 @@ export class WorldMapChunkDb {
     const places = visibleMapPlaces(world);
     const signature = `${this.worldIdOf(world)}|${world.characters[world.playerId]?.homeId}|${Object.values(world.districts).map((d) => `${d.id}@${d.ground ?? ''}`)}|${places.map((p) => `${p.id}:${p.name}:${p.kind}:${p.district}`)}`;
     const plan = world.flags.townPlan;
+    const { grids } = powerOf(world);
     const known = this.layouts.get(world);
-    if (known?.signature === signature && known.plan === plan) return known.layout;
+    if (known?.signature === signature && known.plan === plan && known.grids === grids) return known.layout;
 
     const worldId = this.worldIdOf(world);
     const biome = detectWorldBiome(world);
-    const layout: TownLayout = { worldId, biome, chunks: new Map(), cities: new Map(), places: new Map(), fields: new Map() };
+    const layout: TownLayout = { worldId, biome, chunks: new Map(), cities: new Map(), places: new Map(), fields: new Map(), works: new Map() };
     const districts = mapDistrictChunks(world);
     const towns = new Set([...districts.values()].map((d) => `${d.cx}:${d.cy}`));
     this.placeFields(world, layout, districts, places);
@@ -800,7 +807,8 @@ export class WorldMapChunkDb {
       }
     }
     for (const p of places) if (layout.fields.has(p.id)) this.buildField(world, layout, p);
-    this.layouts.set(world, { signature, plan, layout });
+    this.buildWorks(world, layout, towns);
+    this.layouts.set(world, { signature, plan, grids, layout });
     return layout;
   }
 
@@ -826,6 +834,52 @@ export class WorldMapChunkDb {
       used.add(`${at.cx}:${at.cy}`);
       layout.fields.set(p.id, { cx: at.cx, cy: at.cy });
     }
+  }
+
+  /** The power stations, on land of their own a little way out, beside a road where there is one. */
+  private buildWorks(world: World, layout: TownLayout, towns: ReadonlySet<string>): void {
+    const { worldId, biome, cities } = layout;
+    const taken = new Set([...layout.chunks.values()].map((c) => `${c.cx}:${c.cy}`));
+    const wild = wilds(world, worldId, biome, (x, y) => taken.has(`${x}:${y}`));
+    const outer = (cx: number, cy: number) => buildOuterFrontierChunk(world, worldId, biome, cx, cy, (x, y) => towns.has(`${x}:${y}`), cities);
+    const home = [...cities.keys()][0];
+    const ground = world.districts[home ?? '']?.ground;
+    placeStations(
+      world,
+      cities,
+      savedTownPlan(world).districts,
+      (cx, cy, s) => {
+        const under = groundOfTile(world, cx);
+        if (taken.has(`${cx}:${cy}`) || under?.adrift || under?.id !== ground || wild.closed(cx, cy)) return null;
+        if (biome === 'river-city' && s.kind === 'hydro') return cy === 0 ? (cx === 0 || cx === 1 ? 1 : 0) : null;
+        if (cy === 0 && biome !== 'generic') return null;
+        return outer(cx, cy).roads.length === 1 ? 0 : 3;
+      },
+      (id, { cx, cy }, s) => {
+        layout.works.set(id, { cx, cy });
+        const was = outer(cx, cy);
+        const river = biome === 'river-city' && cy === 0 ? was.landmarks.find((l) => l.kind === 'water-body')?.path : undefined;
+        const chunk: WorldMapChunk = river
+          ? // The river and the country round it stay as they were, less whatever stood where the hall does.
+            { ...was, works: id, title: s.name, landmarks: [...was.landmarks.filter((l) => l.path || l.kind === 'bridge'), ...weirLayout(s, river)] }
+          : {
+              ...was,
+              works: id,
+              title: s.name,
+              kind: 'suburb',
+              nature: undefined,
+              field: true,
+              curated: true,
+              landmarks: stationLayout(s, was.roads),
+            };
+        layout.chunks.set(chunk.key, builtFrom(world, chunk));
+      },
+    );
+  }
+
+  /** The high lines, their pylons and the substations outside town. */
+  power(world: World): PowerMap {
+    return powerMap(world, this.layout(world), (cx, cy) => this.getChunk(world, cx, cy));
   }
 
   /** One airfield, once the town it lies beside is there. */
@@ -968,7 +1022,7 @@ export function pinTownPlan(game: Game): void {
   const now = savedTownPlan(game.world);
   const layout = worldMapChunkDb.layout(game.world);
   const add: SavedTownPlan = { districts: {}, places: {} };
-  for (const [id, at] of [...layout.cities, ...layout.fields]) if (!now.districts[id]) add.districts[id] = at;
+  for (const [id, at] of [...layout.cities, ...layout.fields, ...layout.works]) if (!now.districts[id]) add.districts[id] = at;
   for (const chunk of layout.chunks.values())
     for (const p of chunk.field ? [] : chunk.plots)
       if (!now.places[p.placeId]) add.places[p.placeId] = { district: p.districtId, x: p.x, y: p.y, w: p.w, h: p.h, front: p.front };

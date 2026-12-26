@@ -1290,7 +1290,7 @@ export function fromAfar(parts: PropPart[], s: number): PropPart[] {
   if (!kept) plain.set(parts, (kept = new Map()));
   let some = kept.get(least);
   // Thin two ways round is a line; thin one way is still a pane or a board.
-  if (!some) kept.set(least, (some = parts.filter((p) => p.glow || [p.w, p.h, p.d].sort((a, b) => b - a)[1]! >= least)));
+  if (!some) kept.set(least, (some = parts.filter((p) => p.glow || p.line || [p.w, p.h, p.d].sort((a, b) => b - a)[1]! >= least)));
   return some;
 }
 /** Kept per strength, since lamps and cars at different distances share one set of parts. */

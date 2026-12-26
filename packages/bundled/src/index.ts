@@ -1190,6 +1190,8 @@ export {
   cutIn,
   hasPower,
   isStormy,
+  lampLit,
+  lampsByHand,
   lightsWork,
   mainsOf,
   powerCutAt,
@@ -1243,6 +1245,7 @@ export * from './garment-actions';
 export * from './piece-look';
 export * from './dental-state';
 export * from './art-style';
+export * from './power-lines';
 export * from './world-map-chunks';
 export * from './airfields';
 export * from './caves';

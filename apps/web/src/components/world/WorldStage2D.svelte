@@ -1339,14 +1339,15 @@
           // Only what hides you makes way. The rest stays as it is, wherever it stands in the picture.
           const gone = makeWay(
             o.id,
-            inTheWay(o, cover, proj, spin) || (!!facing && Math.hypot(o.x - facing.x, o.z - facing.z) > 0.3 && inTheWay(o, facing, proj, spin)),
+            !o.strung &&
+              (inTheWay(o, cover, proj, spin) || (!!facing && Math.hypot(o.x - facing.x, o.z - facing.z) > 0.3 && inTheWay(o, facing, proj, spin))),
           );
           const front = b.z + b.d / 2;
           const seenAs = { ...o, parts: inHaze(fromAfar(o.kind === 'building' ? withoutBack(o.parts, !spin) : o.parts, s), air, hazeOf(front)) };
           // Turned, a house at the edge of the land has corners beyond it: they stand on a rise.
           const rise = spin && landEnds && o.kind === 'building' && b.z - b.d / 2 < zEnd;
           layers.push({
-            ...solid(o, 0, o.h),
+            ...solid(o, o.strung ? Math.min(...o.parts.map((p) => p.y)) : 0, o.h),
             z: o.z + o.d / 2,
             draw: () => {
               if (cutAt) {
@@ -1374,7 +1375,7 @@
               if (cutAt) ctx.restore();
             },
           });
-          if (o.kind === 'street-lamp' && front > zEnd) {
+          if (o.kind === 'street-lamp' && !o.unlit && front > zEnd) {
             // The flame itself, and the ground it lights.
             lamps.push({ x: projX(proj, b.x), y: projY(proj, o.y + o.h * 0.9, b.z), r: 0.9 * s });
             lamps.push({ x: projX(proj, b.x), y: projY(proj, o.y, b.z), r: 4.2 * s, lies: Math.max(0.2, kz) });
