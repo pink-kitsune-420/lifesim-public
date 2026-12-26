@@ -2,22 +2,24 @@
 import { fmtDateTime, type Game } from '@lifesim/engine';
 import { diceFor, isStormy, MONEY, pay, say } from '@lifesim/mod-core-life';
 import {
+  costOf,
   goodsFor,
-  hoursFor,
   housesOf,
+  itemBaseHours,
+  itemHours,
+  itemNeeds,
   livable,
   patchHouse,
-  pieceNeeds,
   placeOfHouse,
   stageOf,
   takeFrom,
   toCome,
   tradeIn,
-  costOf,
+  workRemaining,
   type House,
   type Step,
 } from './house';
-import { partBook, partOf, type PartNeed } from './parts';
+import { type PartNeed } from './parts';
 
 export const BUILDING = 'skill.building';
 
@@ -36,34 +38,35 @@ export interface WorkDone {
  * there, as long as `afford` says there is money for it.
  */
 export function workOn(game: Game, h: House, hours: number, skill: number, buy?: { afford(cost: number): boolean }): WorkDone {
-  const book = partBook(game);
   const stock = { ...h.stock };
-  const step: Step = { id: h.id, done: [], into: h.into, use: {} };
+  const step: Step = { id: h.id, done: [], into: h.into, ...(h.working ? { working: h.working } : {}), use: {} };
   const dice = diceFor(game, `building|${h.id}`);
   const speed = 0.6 + Math.min(100, skill) / 160;
   let left = hours;
   let bill = 0;
   let short: PartNeed[] = [];
   let stage: string | undefined;
-  for (const piece of toCome(game, h)) {
+  const items = toCome(game, h);
+  for (const [idx, item] of items.entries()) {
     if (left <= 0.001) break;
-    if (step.into === 0) {
-      const needs = pieceNeeds(game, h, piece);
+    const resuming = idx === 0 && step.into > 0 && (!h.working || h.working === item.id);
+    if (!resuming) {
+      step.into = 0;
+      const needs = itemNeeds(game, item);
       const got = takeFrom(game, stock, needs);
+      const hire = itemBaseHours(game, item) * (tradeIn(game.world)?.hire ?? 0) * costOf(game);
       if (got.short.length) {
         if (!buy) {
           short = got.short;
           break;
         }
         const goods = got.short.reduce((n, k) => n + k.n * (goodsFor(game, k)?.price ?? 0), 0) * 1.15;
-        const hire = (partOf(h.plan, piece, book)?.hours ?? 1) * (tradeIn(game.world)?.hire ?? 0) * costOf(game);
         if (!buy.afford(bill + goods + hire)) {
           short = got.short;
           break;
         }
         bill += goods + hire;
       } else if (buy) {
-        const hire = (partOf(h.plan, piece, book)?.hours ?? 1) * (tradeIn(game.world)?.hire ?? 0) * costOf(game);
         if (!buy.afford(bill + hire)) {
           short = needs;
           break;
@@ -75,17 +78,21 @@ export function workOn(game: Game, h: House, hours: number, skill: number, buy?:
         step.use[id] = (step.use[id] ?? 0) + n;
       }
     }
-    stage = stageOf(piece);
-    const takes = hoursFor(game, h.plan, piece);
+    stage = stageOf(item);
+    const takes = itemHours(game, item, { crew: !!buy, people: buy ? CREW : 1 });
     const doing = Math.min(left * speed, takes - step.into);
     step.into = Math.round((step.into + doing) * 1000) / 1000;
     left -= doing / speed;
-    if (step.into < takes - 0.002) break;
+    if (step.into < takes - 0.002) {
+      step.working = item.id;
+      break;
+    }
     step.into = 0;
-    step.done.push(piece.id);
+    delete step.working;
+    step.done.push(item.id);
     // A first wall is seldom a straight one, and it shows later.
     const good = Math.round(Math.min(100, 64 + skill * 0.8 + dice.next() * 18));
-    if (good < 96) (step.worn ??= {})[piece.id] = good;
+    if (good < 96) (step.worn ??= {})[item.id] = good;
   }
   if (bill) step.bill = Math.round(bill * 100) / 100;
   return { step, spent: hours - Math.max(0, left), short, ...(stage ? { stage } : {}) };
@@ -94,7 +101,7 @@ export function workOn(game: Game, h: House, hours: number, skill: number, buy?:
 /** Write down what was done, and what the house has become by it. */
 export function bookWork(game: Game, was: House, work: WorkDone): void {
   const { step } = work;
-  if (!step.done.length && step.into === was.into && !step.bill) return;
+  if (!step.done.length && step.into === was.into && step.working === was.working && !step.bill) return;
   game.emit('building.house', step);
   settleHouse(game, was.id);
 }
@@ -103,7 +110,7 @@ export function settleHouse(game: Game, id: string): void {
   const h = housesOf(game.world)[id];
   if (!h) return;
   if (!h.place) {
-    if (!livable(game, h)) return;
+    if (!livable(h)) return;
     const place = placeOfHouse(game, h);
     game.emit('place.add', { place });
     patchHouse(game, id, { place: place.id });
@@ -114,7 +121,7 @@ export function settleHouse(game: Game, id: string): void {
     return;
   }
   const old = game.world.places[h.place];
-  if (!old || (h.todo.length && !livable(game, h))) return;
+  if (!old || (workRemaining(h) > 0 && !livable(h))) return;
   const { rooms, tags, name } = placeOfHouse(game, h);
   if (JSON.stringify([old.rooms, old.tags, old.name]) !== JSON.stringify([rooms, tags, name]))
     game.emit('place.update', { id: h.place, patch: { rooms: rooms!, tags, name } });
@@ -159,7 +166,7 @@ export function runSites(game: Game): void {
       const work = workOn(game, h, CREW, 92, { afford: (cost) => cost <= purse });
       bookWork(game, h, work);
       h = housesOf(game.world)[id]!;
-      if (!h.todo.length) {
+      if (!workRemaining(h)) {
         payCrew(game, h, true);
         if (mine) game.narrate(say(game, 'building.crew.done', {}, { who: h.own }), 'good');
         continue;

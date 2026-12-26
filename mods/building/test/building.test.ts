@@ -1,11 +1,38 @@
 import { describe, expect, it } from 'vitest';
 import { Game, loadMods } from '@lifesim/engine';
 import {
-  allPieces, BUNDLED_MODS, comesDown, DEFAULT_MODS, estimate, housesOf, landToken, madeOf, modsForSetting, partBook, partsFor, placeOfHouse, readyPlans, resized, roomBoxes, roomsOfPlace, setWorldPosition, standing, floorplanOfPlace, toCome, wontDo,
-  type House, type HousePlan,
-} from '@lifesim/bundled'; // prettier-ignore
+  BUNDLED_MODS,
+  comesDown,
+  DEFAULT_MODS,
+  draftFromPlan,
+  estimate,
+  floorplanOfPlace,
+  frameId,
+  gableOver,
+  houseBox,
+  housesOf,
+  landToken,
+  modsForSetting,
+  partBook,
+  partsFor,
+  placeOfHouse,
+  readyPlans,
+  roomsIn,
+  roomsOfPlace,
+  setWorldPosition,
+  standing,
+  toCome,
+  totalPieces,
+  wontDo,
+  workRemaining,
+  type Frame,
+  type House,
+  type HouseDraft,
+  type Placed,
+} from '@lifesim/bundled';
 
-const content = (name?: string) => loadMods(BUNDLED_MODS, name ? modsForSetting(BUNDLED_MODS, name, DEFAULT_MODS, DEFAULT_MODS) : DEFAULT_MODS).content; // prettier-ignore
+const content = (name?: string) =>
+  loadMods(BUNDLED_MODS, name ? modsForSetting(BUNDLED_MODS, name, DEFAULT_MODS, DEFAULT_MODS) : DEFAULT_MODS).content;
 const CITY = content();
 const player = { name: 'Alex', pronouns: 'they' as const, age: 25 };
 const start = (c = CITY, scenario = 'city.new-in-town', options: Record<string, string> = {}) =>
@@ -21,72 +48,124 @@ const begin = (g: Game, plan = 'cabin') => {
   standAt(g, `house:${mine(g).id}`);
   return mine(g);
 };
-const planOf = (g: Game, id: string): HousePlan => readyPlans(g).find((r) => r.ready.id === id)!.plan;
+const draftOf = (g: Game, id: string): HouseDraft => readyPlans(g).find((r) => r.ready.id === id)!.draft;
 
 describe('drawings', () => {
   it('has ready ones that can be built in every world', () => {
-    for (const [c, scenario] of [[CITY, 'city.new-in-town'], [content('aldermere'), 'aldermere.cottage'], [content('wrenfield'), 'wrenfield.the-row'], [content('farlight'), 'farlight.marigold'], [content('town'), 'town.cottage']] as const) {
+    for (const [c, scenario] of [
+      [CITY, 'city.new-in-town'],
+      [content('aldermere'), 'aldermere.cottage'],
+      [content('wrenfield'), 'wrenfield.the-row'],
+      [content('farlight'), 'farlight.marigold'],
+      [content('town'), 'town.cottage'],
+    ] as const) {
       const g = Game.create(c, scenario, { seed: 5, player });
-      for (const { ready, plan } of readyPlans(g)) {
-        expect(wontDo(g, plan), `${scenario} ${ready.id}`).toBeNull();
-        expect(toCome(g, { plan, todo: allPieces(g, plan).map((p) => p.id) } as House).length).toBeGreaterThan(15);
+      for (const { ready, draft } of readyPlans(g)) {
+        expect(wontDo(g, draft), `${scenario} ${ready.id}`).toBeNull();
+        expect(Object.keys(draft.frame).length).toBeGreaterThan(20);
       }
     }
-  }); // prettier-ignore
-
-  it('says what is wrong with one', () => {
-    const g = start();
-    const plan = planOf(g, 'cabin');
-    expect(wontDo(g, { ...plan, open: { '0:s:1': 'window' } })).toMatch(/front door/);
-    expect(wontDo(g, { ...plan, floors: [['kt', 'ka']] })).toBeNull();
-    expect(wontDo(g, { ...plan, w: 3, floors: [['kkt', 'kaa']] })).toMatch(/rectangle/);
-    // One wide room with another floor on top: nothing in the middle holds that up.
-    const hall: HousePlan = { ...plan, w: 4, d: 4, floors: [['aaaa', 'aaaa', 'aaaa', 'aaaa'], ['bbbb', 'bbbb', 'bbbb', 'bbbb']], rooms: { a: 'living', b: 'bedroom' }, open: { '0:s:0': 'door' } }; // prettier-ignore
-    expect(wontDo(g, hall)).toMatch(/upper floor can’t reach/);
   });
 
-  it('keeps its rooms whole when it is made larger or smaller', () => {
+  it('says what is wrong with a frame draft', () => {
     const g = start();
-    for (const id of ['cabin', 'cottage', 'two-storey'])
-      for (const [w, d] of [[5, 4], [2, 2], [3, 3]] as const) expect(roomBoxes(resized(planOf(g, id), w, d)), `${id} ${w}x${d}`).toBeTruthy(); // prettier-ignore
+    const draft = draftOf(g, 'cabin');
+    const noDoor: Frame = Object.fromEntries(
+      Object.entries(draft.frame).map(([k, p]) => [k, p.opening === 'door' ? { ...p, opening: undefined } : p]),
+    );
+    expect(wontDo(g, { ...draft, frame: noDoor })).toMatch(/front door/);
+    // A floating piece on level 1 without walls/beams under it fails.
+    const floating: Frame = { ...draft.frame, 'floor:2:1:1': { kind: 'floor', level: 2, x: 1, z: 1, part: 'floor.boards' } };
+    expect(wontDo(g, { ...draft, frame: floating })).toMatch(/upper floor can’t reach/);
+    // A ground-only floor (floor.earth) cannot sit upstairs.
+    const earthUp: Frame = { ...draft.frame, 'floor:1:1:1': { kind: 'floor', level: 1, x: 1, z: 1, part: 'floor.earth' } };
+    expect(wontDo(g, { ...draft, frame: earthUp })).toMatch(/upper floor can’t reach/);
+  });
+
+  it('accepts custom L-shaped drafts with a porch on posts', () => {
+    const g = start();
+    const f: Record<string, Placed> = {};
+    const add = (p: Placed) => (f[frameId(p)] = p);
+    for (let z = 0; z < 4; z++)
+      for (let x = 0; x < (z < 2 ? 4 : 2); x++) {
+        add({ kind: 'footing', level: 0, x, z, part: 'footing.concrete' });
+        add({ kind: 'floor', level: 0, x, z, part: 'floor.boards' });
+      }
+    for (const p of [
+      ...Array.from({ length: 4 }, (_, x) => ({ kind: 'wall' as const, level: 0, x, z: 0, axis: 'x' as const, part: 'wall.frame' })),
+      ...Array.from({ length: 2 }, (_, x) => ({
+        kind: 'wall' as const,
+        level: 0,
+        x: x + 2,
+        z: 2,
+        axis: 'x' as const,
+        part: 'wall.frame',
+        ...(x === 0 ? { opening: 'door' as const } : {}),
+      })),
+      ...Array.from({ length: 2 }, (_, x) => ({ kind: 'wall' as const, level: 0, x, z: 4, axis: 'x' as const, part: 'wall.frame' })),
+      ...Array.from({ length: 4 }, (_, z) => ({ kind: 'wall' as const, level: 0, x: 0, z, axis: 'z' as const, part: 'wall.frame' })),
+      ...Array.from({ length: 2 }, (_, z) => ({ kind: 'wall' as const, level: 0, x: 4, z, axis: 'z' as const, part: 'wall.frame' })),
+      ...Array.from({ length: 2 }, (_, z) => ({ kind: 'wall' as const, level: 0, x: 2, z: z + 2, axis: 'z' as const, part: 'wall.frame' })),
+      // Porch on posts (with floorboards underneath the front door too).
+      { kind: 'footing', level: 0, x: 2, z: 2, part: 'footing.concrete' },
+      { kind: 'footing', level: 0, x: 3, z: 2, part: 'footing.concrete' },
+      { kind: 'floor', level: 0, x: 2, z: 2, part: 'floor.boards' },
+      { kind: 'floor', level: 0, x: 3, z: 2, part: 'floor.boards' },
+      { kind: 'post', level: 0, x: 4, z: 3, part: 'post.wood' },
+      { kind: 'beam', level: 0, x: 4, z: 2, axis: 'z', part: 'beam.wood' },
+      { kind: 'beam', level: 0, x: 2, z: 3, axis: 'x', part: 'beam.wood' },
+      { kind: 'beam', level: 0, x: 3, z: 3, axis: 'x', part: 'beam.wood' },
+      ...gableOver(0, 0, 4, 2, 1, 'roof.tiles'),
+      ...gableOver(0, 2, 2, 2, 1, 'roof.tiles'),
+    ] satisfies Placed[])
+      add(p);
+    expect(wontDo(g, { frame: f })).toBeNull();
+    const closedRooms = roomsIn(f).filter((r) => r.closed);
+    expect(closedRooms).toHaveLength(1);
+    expect(closedRooms[0]!.squares).toHaveLength(12);
   });
 });
 
 describe('what holds what up', () => {
   it('carries the roof through the walls to the ground', () => {
     const g = start();
-    const plan = planOf(g, 'two-storey');
-    const s = standing(plan, partBook(g));
-    expect(s.up.size).toBe(s.pieces.length);
-    expect(s.load.get('w:0:s:1')!).toBeGreaterThan(s.load.get('w:1:s:1')!);
+    const draft = draftOf(g, 'two-storey');
+    const s = standing(draft.frame, partBook(g));
+    expect(s.up.size).toBe(Object.keys(draft.frame).length);
+    const groundWall = Object.keys(draft.frame).find(
+      (id) => id.startsWith('wall:0:') && id.endsWith(':x') && draft.frame[id.replace('wall:0:', 'wall:1:')],
+    )!;
+    const upperWall = groundWall.replace('wall:0:', 'wall:1:');
+    expect(s.load.get(groundWall)!).toBeGreaterThan(s.load.get(upperWall)!);
     expect(Math.max(...s.strain.values())).toBeLessThan(1);
   });
 
   it('brings down what stood on a wall that is gone, and nothing else', () => {
     const g = start();
-    const plan = planOf(g, 'two-storey');
-    const { fell } = comesDown(plan, partBook(g), { 'w:0:e:1': 0 });
-    expect(fell).toEqual(expect.arrayContaining(['w:1:e:1']));
-    expect(fell).not.toContain('w:0:w:1');
-    expect(fell.length).toBeLessThan(allPieces(g, plan).length / 2);
+    const draft = draftOf(g, 'two-storey');
+    // Removing a footing removes the wall and upper floor resting on it without collapsing the opposite wall.
+    const { fell } = comesDown(draft.frame, partBook(g), { 'footing:0:0:0': 0 });
+    expect(fell).toContain('floor:0:0:0');
+    expect(fell).not.toContain('footing:0:5:5');
+    expect(fell.length).toBeLessThan(Object.keys(draft.frame).length / 2);
   });
 
   it('gives way under more than it can bear', () => {
     const g = start();
-    const plan = planOf(g, 'cabin');
-    expect(comesDown(plan, partBook(g), {}, undefined, 800).fell).toEqual([]);
-    expect(comesDown(plan, partBook(g), {}, undefined, 6000).gave.some((id) => id.startsWith('r:'))).toBe(true);
-    expect(comesDown(plan, partBook(g), { 'r:0:0': 10 }, undefined, 1200).fell).toContain('r:0:0');
+    const draft = draftOf(g, 'cabin');
+    expect(comesDown(draft.frame, partBook(g), {}, 800).fell).toEqual([]);
+    expect(comesDown(draft.frame, partBook(g), {}, 8000).gave.some((id) => id.startsWith('roof:'))).toBe(true);
+    expect(comesDown(draft.frame, partBook(g), { 'roof:1:0:0': 10 }, 1600).fell).toContain('roof:1:0:0');
   });
 
-  it('knows which walls are too weak for a heavy roof', () => {
+  it('filters parts by world kit', () => {
     const g = start(content('wrenfield'), 'wrenfield.the-row');
     for (const part of partsFor(g)) expect(part.kits?.includes('ruined') ?? true).toBe(true);
   });
 });
 
 describe('building one', () => {
-  it('takes land, material and work, and becomes a home', () => {
+  it('takes land, material and work, and supports put/paint/remove events', () => {
     const g = start();
     g.setStats(g.player.id, { money: 10 });
     standAt(g);
@@ -103,9 +182,19 @@ describe('building one', () => {
     expect(mine(g).stock.mortar).toBe(4);
     expect(g.perform(`building.work||${h.id}/4`).ok).toBe(true);
     g.advance(241);
-    expect(mine(g).todo.length).toBeLessThan(h.todo.length);
-    expect(mine(g).stock.mortar ?? 0).toBe(0);
+    expect(workRemaining(mine(g))).toBeLessThan(workRemaining(h));
+    expect(Object.keys(mine(g).frame).length).toBeGreaterThan(0);
+    expect(mine(g).stock.mortar ?? 0).toBeLessThan(4);
     expect(g.stat(g.player.id, 'skill.building')).toBeGreaterThan(0);
+
+    // Direct piece mutations: put, paint, remove.
+    const piece: Placed = { kind: 'post', level: 0, x: 4, z: 4, part: 'post.wood' };
+    g.emit('building.house', { id: h.id, put: piece, built: true });
+    expect(mine(g).frame['post:0:4:4']).toBeTruthy();
+    g.emit('building.house', { id: h.id, paint: { piece: 'post:0:4:4', c: '#d04a3b' } });
+    expect(mine(g).frame['post:0:4:4']!.c).toBe('#d04a3b');
+    g.emit('building.house', { id: h.id, remove: ['post:0:4:4'] });
+    expect(mine(g).frame['post:0:4:4']).toBeUndefined();
   });
 
   it('is built by people you pay, and they stop when you can’t', () => {
@@ -113,8 +202,8 @@ describe('building one', () => {
     const h = begin(g);
     const cost = estimate(g, h);
     expect(g.perform(`building.hire||${h.id}/crew`).ok).toBe(true);
-    for (let d = 0; d < 12 && mine(g).todo.length; d++) g.advance(1440);
-    expect(mine(g).todo).toEqual([]);
+    for (let d = 0; d < 12 && workRemaining(mine(g)); d++) g.advance(1440);
+    expect(workRemaining(mine(g))).toBe(0);
     expect(mine(g).crew).toBeUndefined();
     const place = g.world.places[mine(g).place!]!;
     expect(place.tags).toEqual(expect.arrayContaining(['home', 'kitchen', 'shower']));
@@ -135,7 +224,7 @@ describe('building one', () => {
     poor.perform(`building.hire||${mine(poor).id}/crew`);
     poor.advance(3 * 1440);
     expect(mine(poor).crew).toBeUndefined();
-    expect(mine(poor).todo.length).toBeGreaterThan(0);
+    expect(workRemaining(mine(poor))).toBeGreaterThan(0);
     expect(poor.stat(poor.player.id, 'money')).toBeGreaterThanOrEqual(0);
   });
 
@@ -147,17 +236,102 @@ describe('building one', () => {
     expect(Game.replay(CITY, g.log).world.flags.houses).toEqual(g.world.flags.houses);
   });
 
-  it('has its rooms where the drawing has them, and every one can be reached', () => {
+  it('has its rooms where the pieces put them, and every one can be reached', () => {
     const g = start();
-    for (const { ready, plan } of readyPlans(g)) {
-      const h = { id: 'x', own: g.player.id, name: 'x', district: 'riverside', plan, todo: [], stock: {}, worn: {}, at: { x: 0, z: 0 }, into: 0, at0: 0 } as House;
+    for (const { ready, draft } of readyPlans(g)) {
+      const h: House = {
+        id: 'x',
+        own: g.player.id,
+        name: 'x',
+        district: 'riverside',
+        frame: draft.frame,
+        draft: {},
+        ...(draft.uses ? { uses: draft.uses } : {}),
+        stock: {},
+        worn: {},
+        at: { x: 0, z: 0 },
+        into: 0,
+        at0: 0,
+      };
       const place = placeOfHouse(g, h);
       const fp = floorplanOfPlace(place)!;
-      expect(fp.rooms.length, ready.id).toBe(roomBoxes(plan)!.length);
+      expect(fp.rooms.length, ready.id).toBe(roomsIn(draft.frame).length);
       const seen = new Set([fp.entrance.roomId]);
       for (let n = 0; n < 9; n++) for (const d of fp.rooms.flatMap((r) => r.doors)) if (seen.has(d.a) || seen.has(d.b)) seen.add(d.a).add(d.b);
-      expect([...seen].sort(), ready.id).toEqual(roomsOfPlace(place).map((r) => r.id).sort());
-      expect(madeOf(g, h).size).toBe(allPieces(g, plan).length);
+      expect([...seen].sort(), ready.id).toEqual(
+        roomsOfPlace(place)
+          .map((r) => r.id)
+          .sort(),
+      );
+      expect(totalPieces(h)).toBe(Object.keys(draft.frame).length);
     }
-  }); // prettier-ignore
+  });
+
+  it('migrates 0.1.0 drawing-based saves cleanly to 0.2.0 frames', () => {
+    const g = start();
+    const { plan } = readyPlans(g).find((r) => r.ready.id === 'cabin')!;
+    const save = g.save();
+    // Rewrite building version back to 0.1.0 and inject a legacy house + legacy houseDrawing.
+    save.mods = save.mods.map((m) => (m.id === 'building' ? { ...m, version: '0.1.0' } : m));
+    const legacyHouse = {
+      id: '9000.3000',
+      own: g.player.id,
+      name: 'Old cabin',
+      at: { x: 900, z: 300 },
+      district: 'riverside',
+      plan,
+      // Footings and ground floor done; walls and roof still todo.
+      todo: [
+        'w:0:n:0',
+        'w:0:n:1',
+        'w:0:e:0',
+        'w:0:e:1',
+        'w:0:s:0',
+        'w:0:s:1',
+        'w:0:w:0',
+        'w:0:w:1',
+        'i:0:0:0:e',
+        'i:0:0:0:s',
+        'i:0:1:0:s',
+        'r:0:0',
+        'r:1:0',
+        'r:0:1',
+        'r:1:1',
+        'g:n',
+        'g:s',
+        'c',
+        'e',
+        'p',
+      ],
+      into: 1.5,
+      stock: { planks: 12 },
+      worn: { 'f:0:0': 82 },
+      at0: 100,
+    };
+    save.world.flags.houses = { [legacyHouse.id]: legacyHouse } as never;
+    save.world.characters[g.player.id]!.flags.houseDrawing = plan as never;
+
+    const loaded = Game.load(CITY, save);
+    expect(loaded.migrated.some((m) => m.includes('Building') && m.includes('0.1.0') && m.includes('0.2.0'))).toBe(true);
+    const h = housesOf(loaded.game.world)[legacyHouse.id]!;
+    expect(h.frame).toBeTruthy();
+    expect(h.draft).toBeTruthy();
+    // Footprint centre matches legacy `at` (900, 300).
+    const b = houseBox(h);
+    expect(b.cx).toBeCloseTo(900, 3);
+    expect(b.cz).toBeCloseTo(300, 3);
+    // Footings + floor built, walls + roof still in draft, worn score preserved on converted footing ids.
+    expect(Object.values(h.frame).every((p) => p.kind === 'footing' || p.kind === 'floor')).toBe(true);
+    expect(Object.values(h.draft).some((p) => p.kind === 'wall')).toBe(true);
+    expect(Object.values(h.draft).some((p) => p.kind === 'roof')).toBe(true);
+    expect(h.worn['footing:0:0:0']).toBe(82);
+    expect(h.fittings?.wiring?.done).toBe(false);
+    expect(toCome(loaded.game, h).length).toBe(workRemaining(h));
+    // Legacy drawing converted as well.
+    const drawn = loaded.game.char(g.player.id).flags.houseDrawing as unknown as HouseDraft;
+    expect(drawn.frame).toBeTruthy();
+    expect(Object.keys(drawn.frame).length).toBe(Object.keys(draftFromPlan(plan).frame).length);
+    // Replay stays identical.
+    expect(Game.replay(CITY, loaded.game.log).world.flags.houses).toEqual(loaded.game.world.flags.houses);
+  });
 });

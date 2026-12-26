@@ -1,22 +1,52 @@
-import { HOUSE_PARTS, housesOf, lieOf, piecesOf, spansOf, CHUNK_METRES, type BuildingPart, type House, type HousePlan } from '@lifesim/bundled';
+import {
+  CHUNK_METRES,
+  exteriorDoor,
+  frameBounds,
+  HOUSE_PARTS,
+  HOUSE_UNIT,
+  houseBox,
+  housesOf,
+  lieOfHouse,
+  STOREY,
+  workRemaining,
+  type BuildingPart,
+  type ExtraSlot,
+  type Fitting,
+  type House,
+  type HouseDraft,
+} from '@lifesim/bundled';
 import type { Game, World } from '@lifesim/engine';
-import { heapsOf, houseParts, houseSeed, houseSize, plinthOf, riseOf, scaffold, trestles, type HouseLook } from './house-parts';
+import { frameParts, heapsOf, houseSeed, plinthOf, riseOf, scaffold, trestles, type HouseLook } from './house-parts';
 import { isTree, type OutdoorChunk, type OutdoorObject } from './open-world';
 import { box, type PropPart } from './prop-parts';
 import type { WorldAABB } from './world-interfaces';
 
-// Houses people build, where they stand in the open world: the house itself as far as it has got, and the site around it.
+// Houses people build, where they stand in the open world: the house itself out of its standing 1.5 m pieces, and the site around it.
 
-/** How many heaps of material lie one behind the other, and how far apart the rows are. */
 const heapRow = (d: number) => Math.floor(d / 1.8) + 1;
 const ROWS_APART = 2.9;
+
 /** What a tile looks different for as its houses go up. */
 export const houseLook = (world: World, cx: number, cy: number): string =>
   Object.values(housesOf(world))
     .filter((h) => onTile(h, cx, cy))
-    .map((h) => [h.id, h.todo.length, !!h.crew, h.place, JSON.stringify(h.stock), JSON.stringify(h.plan), lived(world, h)].join('/'))
+    .map((h) =>
+      [
+        h.id,
+        Object.keys(h.frame).length,
+        workRemaining(h),
+        !!h.crew,
+        h.place,
+        JSON.stringify(h.stock),
+        JSON.stringify(h.fittings ?? {}),
+        lived(world, h),
+      ].join('/'),
+    )
     .join('|');
-const onTile = (h: House, cx: number, cy: number) => Math.floor(h.at.x / CHUNK_METRES) === cx && Math.floor(h.at.z / CHUNK_METRES) === cy;
+const onTile = (h: House, cx: number, cy: number) => {
+  const b = houseBox(h);
+  return Math.floor(b.cx / CHUNK_METRES) === cx && Math.floor(b.cz / CHUNK_METRES) === cy;
+};
 const lived = (world: World, h: House): boolean => !!h.place && Object.values(world.characters).some((c) => c.homeId === h.place);
 
 /** What a house can be made of, and what lies beside it, as the game has them. */
@@ -34,36 +64,37 @@ export const bookOf = (game: Game): Book => ({
 const windowsIn = (world: World): HouseLook['windows'] =>
   world.flags.worldKit === 'medieval' ? 'shutters' : world.flags.worldKit === 'ruined' ? 'boards' : 'glass';
 function lookOfHouse(world: World, h: House, book: Book): HouseLook {
-  const pieces = piecesOf(h.plan, spansOf(h.plan, book.part));
-  const todo = new Set(h.todo);
-  const wired = !!h.plan.parts.wiring && !pieces.some((p) => p.kind === 'wiring' && todo.has(p.id));
-  const { low, high } = lieOf(world, h.at.x, h.at.z, h.plan.w, h.plan.d);
+  const { low, high } = lieOfHouse(world, h);
   return {
-    pieces,
-    up: new Set(pieces.map((p) => p.id).filter((id) => !todo.has(id))),
-    part: (p) => book.part(h.plan.parts[p.kind]),
+    part: (id) => book.part(id),
+    ...(h.fittings ? { fittings: h.fittings } : {}),
     fall: high - low,
     windows: windowsIn(world),
-    light: !lived(world, h) ? null : wired ? 'lamp' : 'candle',
+    light: !lived(world, h) ? null : h.fittings?.wiring?.done ? 'lamp' : 'candle',
     seed: houseSeed(h.id),
   };
 }
 
 const tall = (parts: readonly PropPart[]) => parts.reduce((m, p) => Math.max(m, p.y + p.h), 0);
-/** A finished house as it would look, standing by itself. */
-export function drawnHouse(game: Game, plan: HousePlan, seed: number): OutdoorObject {
+/** A finished house draft as it would look, standing by itself. */
+export function drawnHouse(game: Game, draft: HouseDraft, seed: number): OutdoorObject {
   const book = bookOf(game);
-  const pieces = piecesOf(plan, spansOf(plan, book.part));
-  const parts = houseParts(plan, {
-    pieces,
-    up: new Set(pieces.map((p) => p.id)),
-    part: (p) => book.part(plan.parts[p.kind]),
-    fall: 0,
-    windows: windowsIn(game.world),
-    light: null,
-    seed,
-  });
-  const { w, d } = houseSize(plan);
+  const fittings: Partial<Record<ExtraSlot, Fitting>> = {};
+  for (const [k, part] of Object.entries(draft.fittings ?? {})) if (part) fittings[k as ExtraSlot] = { part, done: true };
+  const parts = frameParts(
+    draft.frame,
+    {},
+    {
+      part: (id) => book.part(id),
+      ...(Object.keys(fittings).length ? { fittings } : {}),
+      fall: 0,
+      windows: windowsIn(game.world),
+      light: null,
+      seed,
+    },
+  );
+  const b = frameBounds(draft.frame);
+  const [w, d] = [(b.x1 - b.x0) * HOUSE_UNIT, (b.z1 - b.z0) * HOUSE_UNIT];
   return { id: 'drawn', kind: 'building', x: 0, y: 0, z: 0, w, d, h: tall(parts), parts, solid: true };
 }
 /** A house and what stands about it, as things in the world. */
@@ -74,20 +105,21 @@ export function houseObjects(
   groundAt: (x: number, z: number) => number,
 ): { things: OutdoorObject[]; solid: WorldAABB | null } {
   const look = lookOfHouse(world, h, book);
-  const { w, d } = houseSize(h.plan);
-  const y = lieOf(world, h.at.x, h.at.z, h.plan.w, h.plan.d).low;
-  const parts = houseParts(h.plan, look);
+  const b = houseBox(h);
+  const y = lieOfHouse(world, h).low;
+  const parts = frameParts(h.frame, h.draft, look);
   const key = `house:${h.id}`;
-  const stamp = `${h.todo.length}.${look.light ?? ''}`;
+  const left = workRemaining(h);
+  const stamp = `${Object.keys(h.frame).length}.${left}.${look.light ?? ''}`;
   const things: OutdoorObject[] = [
     {
       id: `${key}!${stamp}`,
       kind: 'building',
-      x: h.at.x,
+      x: b.cx,
       y,
-      z: h.at.z,
-      w,
-      d,
+      z: b.cz,
+      w: b.w,
+      d: b.d,
       h: tall(parts),
       parts,
       solid: false,
@@ -96,30 +128,32 @@ export function houseObjects(
   ];
   const beside = (id: string, x: number, z: number, wide: number, deep: number, made: PropPart[], solid = true) =>
     things.push({ id: `${key}:${id}!${stamp}`, kind: 'site', x, y: groundAt(x, z), z, w: wide, d: deep, h: tall(made), parts: made, solid });
-  const kinds = (kind: string) => look.pieces.filter((p) => p.kind === kind);
-  const up = (list: typeof look.pieces) => list.length > 0 && list.every((p) => look.up.has(p.id));
-  const row = heapRow(d);
+  const row = heapRow(b.d);
   heapsOf(h.stock, book.tags, look.seed).forEach((made, i) => {
-    beside(`heap${i}`, h.at.x + w / 2 + 1.7 + Math.floor(i / row) * ROWS_APART, h.at.z - d / 2 + 0.8 + (i % row) * 1.8, 1.8, 1.1, made);
+    beside(`heap${i}`, b.maxX + 1.7 + Math.floor(i / row) * ROWS_APART, b.minZ + 0.8 + (i % row) * 1.8, 1.8, 1.1, made);
   });
-  if (h.todo.length && look.up.size) {
-    if (kinds('wall').some((p) => look.up.has(p.id)) && !up(kinds('roof')))
-      beside('scaffold', h.at.x - w / 2 - 0.85, h.at.z, 1, d, scaffold(h.plan, look.fall));
-    beside('trestles', h.at.x - w / 2 + 1, h.at.z + d / 2 + 2.6, 2.3, 0.8, trestles());
+  const anyBuilt = Object.keys(h.frame).length > 0;
+  const builtWall = Object.values(h.frame).some((p) => p.kind === 'wall');
+  const draftRoof = Object.values(h.draft).some((p) => p.kind === 'roof');
+  if (left && anyBuilt) {
+    if (builtWall && draftRoof) beside('scaffold', b.minX - 0.85, b.cz, 1, b.d, scaffold({ d: b.d, storeys: b.storeys }, look.fall));
+    beside('trestles', b.minX + 1, b.maxZ + 2.6, 2.3, 0.8, trestles());
   }
-  if (!look.pieces.some((p) => p.kind === 'footing' && look.up.has(p.id))) return { things, solid: null };
-  const closed = up(kinds('wall')) && up(kinds('roof'));
-  const eaves = plinthOf(look.fall) + h.plan.floors.length * 2.9;
-  const rise = riseOf(h.plan.d, book.part(h.plan.parts.roof)?.look.style ?? '');
+  if (!Object.values(h.frame).some((p) => p.kind === 'footing')) return { things, solid: null };
+  const draftWall = Object.values(h.draft).some((p) => p.kind === 'wall');
+  const closed = builtWall && !draftWall && !draftRoof && Object.values(h.frame).some((p) => p.kind === 'roof');
+  const eaves = plinthOf(look.fall) + b.storeys * STOREY;
+  const roofSample = Object.values(h.frame).find((p) => p.kind === 'roof');
+  const rise = roofSample?.step !== undefined ? riseOf(b.d, book.part(roofSample.part)?.look.style ?? '') : 0.2;
   const solid: WorldAABB = {
-    minX: h.at.x - w / 2,
-    maxX: h.at.x + w / 2,
-    minZ: h.at.z - d / 2,
-    maxZ: h.at.z + d / 2,
+    minX: b.minX,
+    maxX: b.maxX,
+    minZ: b.minZ,
+    maxZ: b.maxZ,
     baseM: y,
-    // Until there is a door to go in by, it is somebody's building site.
+    // Step 2 will split solids per piece so you walk straight inside.
     heightM: closed ? eaves + rise : Math.max(1.4, Math.min(eaves, tall(parts))),
-    ...(closed ? { roof: { from: eaves, rise, across: false } } : {}),
+    ...(closed && roofSample?.step !== undefined ? { roof: { from: eaves, rise, across: roofSample.to === 'e' || roofSample.to === 'w' } } : {}),
   };
   return { things, solid };
 }
@@ -135,24 +169,25 @@ export function withHouses(world: World, c: OutdoorChunk, book: Book, season: (o
   const doors = [...c.doors];
   const cleared = (x: number, z: number, more: number) =>
     here.some((h) => {
-      const { w, d } = houseSize(h.plan);
+      const b = houseBox(h);
       const heaps = Object.keys(h.stock).length;
-      const yard = heaps ? 0.5 + ROWS_APART * Math.ceil(heaps / heapRow(d)) : 0.6;
-      return x > h.at.x - w / 2 - 1.6 - more && x < h.at.x + w / 2 + yard + more && z > h.at.z - d / 2 - 1 - more && z < h.at.z + d / 2 + 2.6 + more;
+      const yard = heaps ? 0.5 + ROWS_APART * Math.ceil(heaps / heapRow(b.d)) : 0.6;
+      return x > b.minX - 1.6 - more && x < b.maxX + yard + more && z > b.minZ - 1 - more && z < b.maxZ + 2.6 + more;
     });
   for (const h of here) {
-    const { w, d } = houseSize(h.plan);
-    const front = h.at.z + d / 2;
-    if (h.todo.length) ground.push({ ...box(h.at.x + 0.6, 0.012, h.at.z + 0.7, w + 3.4, 0.01, d + 3.2, EARTH) });
+    const b = houseBox(h);
+    const left = workRemaining(h);
+    if (left) ground.push({ ...box(b.cx + 0.6, 0.012, b.cz + 0.7, b.w + 3.4, 0.01, b.d + 3.2, EARTH) });
     const made = houseObjects(world, h, book, groundAt);
     for (const o of made.things) objects.push({ ...o, parts: season(o) });
     if (made.solid) solids.push(made.solid);
     for (const o of made.things)
       if (o.solid) solids.push({ minX: o.x - o.w / 2, maxX: o.x + o.w / 2, minZ: o.z - o.d / 2, maxZ: o.z + o.d / 2, baseM: o.y, heightM: o.h });
-    const at = Object.entries(h.plan.open).find(([k, o]) => o === 'door' && k.startsWith('0:s:'))?.[0];
-    const x = h.at.x + (Number(at?.split(':')[2] ?? 0) + 0.5 - h.plan.w / 2) * 3;
-    if (!h.todo.length) ground.push(box(x, 0.012, front + 1.5, 1.5, 0.01, 3, '#b7ab95'));
-    if (h.place) doors.push({ placeId: h.place, label: h.name, x, z: front + 0.9, openAir: false });
+    const door = exteriorDoor(h.frame) ?? exteriorDoor(h.draft);
+    const dx = door ? h.at.x + (door.x + (door.axis === 'x' ? 0.5 : 0)) * HOUSE_UNIT : b.cx;
+    const dz = door ? h.at.z + (door.z + (door.axis === 'z' ? 0.5 : 0)) * HOUSE_UNIT : b.maxZ;
+    if (!left) ground.push(box(dx, 0.012, dz + 1.5, 1.5, 0.01, 3, '#b7ab95'));
+    if (h.place) doors.push({ placeId: h.place, label: h.name, x: dx, z: dz + 0.9, openAir: false });
   }
   const gone = c.objects.filter(
     (o) => (isTree(o) || !o.solid || o.kind === 'rock' || o.kind === 'bush') && !o.strung && cleared(o.x, o.z, isTree(o) ? 1.2 : 0.3),

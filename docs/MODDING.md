@@ -567,15 +567,23 @@ if (api.isLoaded('building'))
   });
 ```
 
-A piece is one square of three by three metres, or a wall as long as that. `weighs` and `bears` are in kilograms and decide what stands on what; `spans`, on floors and roofs, is
-how many squares they reach from wall to wall. `burns`, `soaks` and `keeps` go from 0 to 1. `needs` takes an `item` or any item with a `tag`.
-`house-plans` holds the ready drawings: `{ id, label, description, kits?, plan, parts? }`, where a plan has a string for every row of squares,
-one letter for each room.
+The `building-parts` registry covers structural slots (`footing`, `floor`, `post`, `beam`, `wall`, `inner`, `roof`, `stairs`, `ladder`) and optional
+house-wide fittings (`gutter`, `chimney`, `wiring`, `plumbing`). `weighs` and `bears` are in kilograms and decide what stands on what (scaled per 1.5 m
+piece via `pieceScale`); `spans`, on floors, beams and roofs, is how far they reach between supports. `burns`, `soaks` and `keeps` go from 0 to 1.
+`needs` takes an `item` or any item with a `tag`. `house-plans` holds the ready starting drawings: `{ id, label, description, kits?, plan, parts? }`,
+where `framed(plan)` / `draftFromPlan(plan)` convert the 3 m plan into 1.5 m `Frame` pieces (`Placed`).
 
-A house is a record in the world flag `houses` (`housesOf(world)`), and everything that happens to it is a `building.house` event. Once it can be lived in,
-it becomes an ordinary place, `house.<id>`, tagged `own-house`, with `no-wiring` and `no-pipes` for as long as those are missing.
-Its rooms carry `at: { x, z, w, d }` in metres, which says where on the floor each one lies; a place of your own can use that too, on every room or on none.
-`beside` tokens for actions outdoors are `house:<id>` and `land:…`.
+The `building-methods` registry defines step-by-step construction methods (`{ id, label, about, kinds, of?, from, until?, pace, by?, steps }`) gated by
+the world's technology age (`tech-ages` registry and `world.flags.techAge` in `@lifesim/mod-core-life`; `world.flags.buildingMethods` allows extra
+method ids from other ages).
+
+A house in `world.flags.houses` (`housesOf(world)`) stores its peg position `at`, standing pieces `frame`, blueprint pieces still to build `draft`,
+optional `fittings` (`{ part, done }`), and room `uses` keyed by `level:x:z`. Everything that happens to it is a `building.house` event (creating,
+patching, work steps, and direct `{ put, built? }`, `{ remove }`, and `{ paint }` piece edits). `building` `0.2.0` migrates `0.1.0` drawing-based
+houses and `houseDrawing` flags automatically via `migrateHouses`. Once `homely(h.frame)` holds (at least one closed, covered room with a door), it
+becomes an ordinary place, `house.<id>`, tagged `own-house`, with `no-wiring` and `no-pipes` for as long as those fittings are missing. Rooms are
+derived from `roomsIn(h.frame)` with `at: { x, z, w, d }` in metres relative to the frame bounds. `beside` tokens for actions outdoors are
+`house:<id>` and `land:…`.
 
 **Lamps lit by hand** are `lamp-rounds` in `@lifesim/mod-work`: `{ id, lamps, job?, by }`, where `id` is the district and `lamps` is how many it has at
 most, 0 for none. With a `job`, the street is dark whenever the player who holds it doesn't do the round. `posts` on a job says how many can have it.

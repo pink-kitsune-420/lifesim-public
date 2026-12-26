@@ -1,13 +1,15 @@
 import {
-  allPieces,
   findLand,
+  HOUSE_CELL,
+  houseBox,
   housesOf,
   houseToken,
-  HOUSE_CELL,
   landAround,
   landToken,
   stageOf,
   toCome,
+  totalPieces,
+  workRemaining,
   worksOn,
   type House,
   type LandSpot,
@@ -22,11 +24,11 @@ import type { WorldController } from './world-controller';
 /** Opens the drawing board. */
 export const DRAW = 'draw';
 /** How far from a wall you can stand and still be at it: further off while its yard is a building site. */
-const reachOf = (h: House) => (h.todo.length ? 4.2 : 2.6);
+const reachOf = (h: House) => (workRemaining(h) ? 4.2 : 2.6);
 
 const wallOf = (h: House, me: { x: number; z: number }) => {
-  const [hw, hd] = [(h.plan.w * HOUSE_CELL) / 2, (h.plan.d * HOUSE_CELL) / 2];
-  const at = { x: Math.max(h.at.x - hw, Math.min(h.at.x + hw, me.x)), z: Math.max(h.at.z - hd, Math.min(h.at.z + hd, me.z)) };
+  const b = houseBox(h);
+  const at = { x: Math.max(b.minX, Math.min(b.maxX, me.x)), z: Math.max(b.minZ, Math.min(b.maxZ, me.z)) };
   return { ...at, far: Math.hypot(at.x - me.x, at.z - me.z) };
 };
 /** The yard of a house nobody lives in yet is no garden. */
@@ -35,7 +37,7 @@ export const inYard = (game: Game, me: { x: number; z: number }): boolean =>
 export const howFar = (game: Game, h: House): string => {
   const left = toCome(game, h);
   if (!left.length) return h.place ? 'Finished' : 'All of it is up';
-  const all = allPieces(game, h.plan).length;
+  const all = Math.max(1, totalPieces(h));
   return `${Math.floor(((all - left.length) / all) * 100)}% built · next: ${stageOf(left[0]!)}${h.crew ? ' · builders at it' : ''}`;
 };
 
@@ -55,16 +57,18 @@ export function housesAbout(game: Game, ctrl: WorldController, everything: boole
     const at = wallOf(h, me);
     // Where you choose instead of walking, it is a short way out of town.
     if (everything ? h.district !== here?.district : at.far > reachOf(h)) continue;
+    const left = workRemaining(h);
     // Nothing left to do but live in it: the door says that.
-    const done = !h.todo.length && game.player.homeId === h.place && !Object.keys(h.stock).length && !game.player.flags.houseDrawing;
+    const done = !left && game.player.homeId === h.place && !Object.keys(h.stock).length && !game.player.flags.houseDrawing;
     if (done) continue;
-    const more = landAround(game.world, h.at.x, h.at.z, h.id);
+    const b = houseBox(h);
+    const more = landAround(game.world, b.cx, b.cz, h.id);
     out.push({
       id: `house:${h.id}`,
       kind: 'house',
       label: h.name,
       detail: howFar(game, h),
-      verb: h.todo.length ? 'Build' : 'See to',
+      verb: left ? 'Build' : 'See to',
       x: at.x,
       z: at.z,
       blocked: null,
@@ -121,12 +125,13 @@ export function houseCare(game: Game, id: string): Care | null {
       return false;
     })
     .map((o) => ({ key: o.key, label: o.label, reason: o.enabled ? null : (o.reason ?? 'Not now.') }));
-  const all = h ? allPieces(game, h.plan).length : 0;
+  const all = h ? Math.max(1, totalPieces(h)) : 0;
+  const left = h ? workRemaining(h) : 0;
   return {
     id,
     name: h?.name ?? 'A good piece of land',
     feeling: h ? howFar(game, h) : 'What will it be?',
-    needs: h?.todo.length ? [{ label: 'Built', value: ((all - h.todo.length) / all) * 100 }] : [],
+    needs: left ? [{ label: 'Built', value: ((all - left) / all) * 100 }] : [],
     choices: [...choices, { key: DRAW, label: h ? 'Change the drawing…' : 'Draw your own…', reason: null }],
   };
 }
@@ -136,5 +141,6 @@ export function workMotion(game: Game, key: string): 'gardening' | 'hammering' |
   if (!key.startsWith('building.work')) return null;
   const h = housesOf(game.world)[key.split('|')[2]!.split('/')[0]!];
   const next = h && toCome(game, h)[0];
-  return next?.kind === 'footing' ? 'gardening' : next?.kind === 'floor' ? 'sawing' : 'hammering';
+  if (!next || next.kind !== 'piece') return 'hammering';
+  return next.piece.kind === 'footing' ? 'gardening' : next.piece.kind === 'floor' ? 'sawing' : 'hammering';
 }

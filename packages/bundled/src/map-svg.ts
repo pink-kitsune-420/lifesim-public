@@ -6,7 +6,7 @@ import { owns } from '@lifesim/engine';
 import type { Place, World } from '@lifesim/engine';
 import { WILD_PLACE, type FloorplanLayout, type FloorplanRoom, type StairSide } from '@lifesim/mod-core-life';
 import type { PlacedFurnitureView } from '@lifesim/mod-home';
-import { CELL, type House } from '@lifesim/mod-building';
+import { houseBox, UNIT, wholeFrame, type House } from '@lifesim/mod-building';
 import { METRES_PER_UNIT } from './land';
 import type { PowerMap } from './power-lines';
 import type { WaterMap } from './water-lines';
@@ -887,16 +887,36 @@ export function drawWater(chunk: Pick<WorldMapChunk, 'cx' | 'cy'>, map: WaterMap
 /** Houses people have built for themselves, and the ones they are still at. */
 export function drawHouses(chunk: Pick<WorldMapChunk, 'cx' | 'cy'>, houses: readonly House[]): string {
   const S = WORLD_CHUNK_SIZE;
+  const sz = (UNIT / METRES_PER_UNIT).toFixed(1);
   return houses
-    .map((h) => ({ h, x: h.at.x / METRES_PER_UNIT - chunk.cx * S, y: h.at.z / METRES_PER_UNIT - chunk.cy * S }))
-    .filter((p) => p.x > -20 && p.x < S + 20 && p.y > -20 && p.y < S + 20)
-    .map(({ h, x, y }) => {
-      const [w, d] = [(h.plan.w * CELL) / METRES_PER_UNIT, (h.plan.d * CELL) / METRES_PER_UNIT];
-      const at = `x="${(x - w / 2).toFixed(1)}" y="${(y - d / 2).toFixed(1)}" width="${w.toFixed(1)}" height="${d.toFixed(1)}"`;
-      if (!h.place) return `<rect ${at} fill="none" stroke="#e8c65a" stroke-width="1.6" stroke-dasharray="5 3"/>`;
-      return `<rect ${at} rx="1.5" fill="#b8684f" stroke="#f3e6cf" stroke-width="1.6"/><path d="M ${(x - w / 2).toFixed(1)} ${y.toFixed(1)} h ${w.toFixed(1)}" stroke="#f3e6cf" stroke-width="1.2"/>`;
+    .filter((h) => {
+      const b = houseBox(h);
+      const x = b.cx / METRES_PER_UNIT - chunk.cx * S;
+      const y = b.cz / METRES_PER_UNIT - chunk.cy * S;
+      return x > -24 && x < S + 24 && y > -24 && y < S + 24;
     })
-    .join(''); // prettier-ignore
+    .map((h) => {
+      const all = wholeFrame(h);
+      const cells = new Map<string, { x: number; z: number; roofed: boolean; built: boolean }>();
+      for (const p of Object.values(all)) {
+        if (p.kind !== 'footing' && p.kind !== 'floor' && p.kind !== 'roof') continue;
+        const k = `${p.x}:${p.z}`;
+        const prev = cells.get(k) ?? { x: p.x, z: p.z, roofed: false, built: false };
+        const id = `${p.kind}:${p.level}:${p.x}:${p.z}`;
+        const isUp = !!h.frame[id];
+        if (isUp) prev.built = true;
+        if (p.kind === 'roof' && isUp) prev.roofed = true;
+        cells.set(k, prev);
+      }
+      const rects = [...cells.values()].map((c) => {
+        const rx = ((h.at.x + c.x * UNIT) / METRES_PER_UNIT - chunk.cx * S).toFixed(1);
+        const ry = ((h.at.z + c.z * UNIT) / METRES_PER_UNIT - chunk.cy * S).toFixed(1);
+        if (h.place || c.roofed) return `<rect x="${rx}" y="${ry}" width="${sz}" height="${sz}" fill="#b8684f" stroke="#f3e6cf" stroke-width="0.9"/>`;
+        return `<rect x="${rx}" y="${ry}" width="${sz}" height="${sz}" fill="${c.built ? 'rgba(232,198,90,0.22)' : 'none'}" stroke="#e8c65a" stroke-width="1.2" stroke-dasharray="3 2"/>`;
+      });
+      return rects.join('');
+    })
+    .join('');
 }
 /** The high lines that cross a tile, and the substations on it. A mast by one is where the telephone gets its signal. */
 export function drawPower(chunk: Pick<WorldMapChunk, 'cx' | 'cy'>, map: PowerMap): string {

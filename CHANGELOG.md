@@ -8,11 +8,14 @@ Each mod also carries its own semver in its definition; breaking data changes sh
 
 ### Added
 
-- **Build your own house.** Draw it on the drawing board: rooms on a floor plan, doors and windows in its walls, one storey or two, and what each part is
-  made of. Or take one of the ready plans. Find a piece of land out of town, and put it up piece by piece with your own hands, or hire builders and watch them at
-  it. Every setting builds in its own way: brick and boards in Linden City and Harrow Bay, timber, daub and thatch in Aldermere, whatever can be
-  found in Wrenfield, hull panels in the Farlight. A plan that couldn't stand is not built: walls carry the floors and the roof above them, and
-  wide rooms need a wall in the middle. When it has a roof, a door and somewhere to live, move in. The rooms inside are the ones you drew. **Settings → World** says how long it takes and what it costs.
+- **Build your own house.** Draw it on the drawing board as individual 1.5 m pieces: footings, floors, posts, beams, walls (with real door and window
+  openings, low walls and paint colours), stairs, ladders and pitched or flat roofs, up to three storeys and in any shape you like, including L-shaped
+  plans and porches on posts. Or start from one of the ready plans. Find a piece of land out of town, and put it up piece by piece with your own hands,
+  or hire builders and watch them at it. Every setting builds in its own way and age: brick and boards in Linden City and Harrow Bay, timber, daub and
+  thatch in Aldermere, whatever can be found in Wrenfield, hull panels in the Farlight. A house that couldn't stand is refused: walls and beams carry
+  what rests on them down to the ground, and wide spans need support. Houses saved with the earlier 3 m drawing format (`0.1.0`) migrate automatically
+  to single pieces (`0.2.0`) when loaded. When it has a closed, covered room with a door, move in. The rooms inside follow the walls you built.
+  **Settings → World** says how long it takes and what it costs.
 - **Water that comes from somewhere, and goes somewhere.** Linden City and Harrow Bay have a waterworks, a water tower and a sewage works out on the
   land, hydrants along the pavements and covers in the road. The pumps need electricity; when it fails, the tower lasts the night. Mains burst, and stand a fountain in the street
   until they are found; pipes freeze; storms put mud in the water and fill the drains. Taps, showers and cooking stop with it. Fill the bath

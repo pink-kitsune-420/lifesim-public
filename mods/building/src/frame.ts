@@ -1,7 +1,7 @@
 // A house as the pieces somebody put there, one by one. Nothing is drawn up beforehand: what holds a piece up, where the rooms
 // are and whether it keeps the rain out all follow from what stands. A drawing is only a frame with pieces that aren't up yet.
 import type { Id } from '@lifesim/engine';
-import { CELL, sideLength, type HousePlan, type Opening, type Side } from './plan';
+import { CELL, sideLength, type HousePlan, type Opening, type RoomUse, type Side } from './plan';
 
 /** Metres along one square of the grid: the width of a door with its frame, and as long as any piece is. */
 export const UNIT = 1.5;
@@ -45,12 +45,12 @@ const id = (kind: FrameKind, level: number, x: number, z: number, axis?: Axis) =
 
 export const WAY: Record<Side, readonly [number, number]> = { n: [0, -1], e: [1, 0], s: [0, 1], w: [-1, 0] };
 /** The edge on one side of a square. */
-const edgeOf = (x: number, z: number, side: Side): { x: number; z: number; axis: Axis } =>
+export const edgeOf = (x: number, z: number, side: Side): { x: number; z: number; axis: Axis } =>
   side === 'n' ? { x, z, axis: 'x' } : side === 's' ? { x, z: z + 1, axis: 'x' } : side === 'w' ? { x, z, axis: 'z' } : { x: x + 1, z, axis: 'z' };
 /** The two squares an edge runs between. */
-const besideEdge = (x: number, z: number, axis: Axis): [number, number][] => (axis === 'x' ? [[x, z - 1], [x, z]] : [[x - 1, z], [x, z]]); // prettier-ignore
-const endsOf = (x: number, z: number, axis: Axis): [number, number][] => (axis === 'x' ? [[x, z], [x + 1, z]] : [[x, z], [x, z + 1]]); // prettier-ignore
-const aroundCorner = (x: number, z: number): [number, number][] => [[x - 1, z - 1], [x, z - 1], [x - 1, z], [x, z]]; // prettier-ignore
+export const besideEdge = (x: number, z: number, axis: Axis): [number, number][] => (axis === 'x' ? [[x, z - 1], [x, z]] : [[x - 1, z], [x, z]]); // prettier-ignore
+export const endsOf = (x: number, z: number, axis: Axis): [number, number][] => (axis === 'x' ? [[x, z], [x + 1, z]] : [[x, z], [x, z + 1]]); // prettier-ignore
+export const aroundCorner = (x: number, z: number): [number, number][] => [[x - 1, z - 1], [x, z - 1], [x - 1, z], [x, z]]; // prettier-ignore
 /** The squares a flight of stairs lies over, foot first. */
 export const underFlight = (p: Pick<Placed, 'x' | 'z' | 'to'>): [number, number][] =>
   Array.from({ length: FLIGHT }, (_, i) => [p.x + WAY[p.to ?? 'n'][0] * i, p.z + WAY[p.to ?? 'n'][1] * i]);
@@ -78,7 +78,8 @@ export function holdsUp(f: Frame, p: Placed, reach: ReachOf): string[][] {
     case 'roof': {
       if (p.kind === 'floor' && l === 0) return one([there('footing', 0, x, z)]);
       const out: string[][] = [];
-      const far = Math.max(1, reach(p));
+      const far = reach(p);
+      if (far <= 0) return out;
       // Joists and rafters lie across from one side to the other.
       for (const [a, b] of [
         ['w', 'e'],
@@ -116,7 +117,8 @@ export function holdsUp(f: Frame, p: Placed, reach: ReachOf): string[][] {
         : one([there('post', l - 1, x, z), ...edgesAt(x, z).map((e) => bearer(l - 1, e.x, e.z, e.axis)), ...aroundCorner(x, z).map(([a, b]) => there('floor', l, a, b))]); // prettier-ignore
     case 'beam': {
       // From post to post, or into the end of a wall.
-      const far = Math.max(1, reach(p));
+      const far = reach(p);
+      if (far <= 0) return [];
       const [dx, dz] = p.axis === 'x' ? [1, 0] : [0, 1];
       const held = (cx: number, cz: number) =>
         there('post', l, cx, cz) ?? edgesAt(cx, cz).map((e) => there('wall', l, e.x, e.z, e.axis)).find((w) => w && f[w]!.kind === 'wall') ?? null; // prettier-ignore
@@ -307,6 +309,45 @@ function flightIn(p: HousePlan, level: number): { x: number; z: number; to: Side
         if (!best || good > best.good) best = { x, z, to, good };
       }
   return best && { x: best.x, z: best.z, to: best.to };
+}
+
+/** Bounds of a frame in `UNIT` squares, or null when it is empty. */
+export function frameBox(f: Frame): { x0: number; x1: number; z0: number; z1: number; storeys: number } | null {
+  const pieces = Object.values(f);
+  if (!pieces.length) return null;
+  let [x0, x1, z0, z1, top] = [Infinity, -Infinity, Infinity, -Infinity, 0];
+  const take = (ax: number, bx: number, az: number, bz: number) => {
+    x0 = Math.min(x0, ax);
+    x1 = Math.max(x1, bx);
+    z0 = Math.min(z0, az);
+    z1 = Math.max(z1, bz);
+  };
+  for (const p of pieces) {
+    if (p.kind !== 'roof') top = Math.max(top, p.level);
+    if (p.kind === 'stairs') for (const [sx, sz] of underFlight(p)) take(sx, sx + 1, sz, sz + 1);
+    else if (SQUARES.has(p.kind)) take(p.x, p.x + 1, p.z, p.z + 1);
+    else if (isEdge(p.kind)) take(p.x, p.x + (p.axis === 'x' ? 1 : 0), p.z, p.z + (p.axis === 'z' ? 1 : 0));
+    else take(p.x, p.x, p.z, p.z);
+  }
+  return { x0, x1, z0, z1, storeys: Math.max(1, top + 1) };
+}
+export const frameBounds = (f: Frame): { x0: number; x1: number; z0: number; z1: number; storeys: number } =>
+  frameBox(f) ?? { x0: 0, x1: 4, z0: 0, z1: 4, storeys: 1 };
+
+/** The room use of every 1.5 m square in a legacy drawing, keyed `level:x:z`. */
+export function planUses(p: HousePlan): Record<string, RoomUse> {
+  const per = CELL / UNIT;
+  const out: Record<string, RoomUse> = {};
+  p.floors.forEach((rows, level) =>
+    rows.forEach((row, rz) =>
+      [...row].forEach((key, rx) => {
+        const use = p.rooms[key];
+        if (!use) return;
+        for (let dz = 0; dz < per; dz++) for (let dx = 0; dx < per; dx++) out[`${level}:${rx * per + dx}:${rz * per + dz}`] = use;
+      }),
+    ),
+  );
+  return out;
 }
 
 /** A drawing on squares of three metres, as the pieces it takes. */

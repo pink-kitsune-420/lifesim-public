@@ -1,6 +1,7 @@
 // What houses are made of: a wall of brick, of logs, of wattle and daub or of whatever was lying about. Any mod can add a part;
 // everything else asks how heavy it is, how much it bears, and what the weather and a fire do to it.
 import type { Game, Id, ItemDef, World } from '@lifesim/engine';
+import type { FrameKind, Placed, ReachOf } from './frame';
 import type { HousePlan, Opening, Piece, Slot } from './plan';
 
 export interface PartNeed {
@@ -64,6 +65,14 @@ export const PARTS: readonly BuildingPart[] = [
   { id: 'floor.earth', slot: 'floor', label: 'Beaten earth', description: 'Clay, stamped flat. Only good for the ground floor.', kits: OLD, needs: [need('daub', 2, 'loads of clay')], hours: 2, weighs: 900, bears: 60000, spans: 0, burns: 0, soaks: 0.5, keeps: 0.6, look: { style: 'earth', c: '#9b7c57' } },
   { id: 'floor.deck', slot: 'floor', label: 'Deck plates', description: 'They ring a little under your boots.', kits: FAR, needs: [panels(1)], hours: 2, weighs: 180, bears: 5000, spans: 3, burns: 0.05, soaks: 0, keeps: 1, look: { style: 'slab', c: '#9aa3aa' } },
 
+  { id: 'post.wood', slot: 'post', label: 'Timber post', description: 'A squared upright to carry a beam or a porch roof.', kits: [...NOW, ...OLD, ...LEFT], needs: [beams(1)], hours: 1.5, weighs: 55, bears: 12000, burns: 0.7, soaks: 0.5, keeps: 0.5, look: { style: 'boards', c: '#8d6844' } },
+  { id: 'post.steel', slot: 'post', label: 'Steel column', description: 'Thin, stiff, and carries more than you will ever stack on it.', kits: NOW, needs: [need('metal', 2, 'steel')], hours: 2, weighs: 90, bears: 36000, burns: 0, soaks: 0, keeps: 1, look: { style: 'slab', c: '#7d868d' } },
+  { id: 'post.hull', slot: 'post', label: 'Alloy stanchion', description: 'Light enough for one person, strong enough for a deck.', kits: ['sci-fi', ...FAR], needs: [panels(1)], hours: 1, weighs: 60, bears: 32000, burns: 0, soaks: 0, keeps: 1, look: { style: 'panel', c: '#9aa3aa' } },
+
+  { id: 'beam.wood', slot: 'beam', label: 'Timber beam', description: 'Carries an upper floor or a roof across an open gap.', kits: [...NOW, ...OLD, ...LEFT], needs: [beams(1), nails()], hours: 1.5, weighs: 60, bears: 8000, spans: 2, burns: 0.7, soaks: 0.5, keeps: 0.5, look: { style: 'boards', c: '#9b744b' } },
+  { id: 'beam.steel', slot: 'beam', label: 'Steel girder', description: 'Wide openings with nothing in between.', kits: NOW, needs: [need('metal', 2, 'steel')], hours: 2.5, weighs: 110, bears: 24000, spans: 3, burns: 0, soaks: 0, keeps: 1, look: { style: 'slab', c: '#707980' } },
+  { id: 'beam.hull', slot: 'beam', label: 'Alloy beam', description: 'Long clear spans with hardly any weight.', kits: ['sci-fi', ...FAR], needs: [panels(1)], hours: 1, weighs: 70, bears: 22000, spans: 4, burns: 0, soaks: 0, keeps: 1, look: { style: 'panel', c: '#9aa3aa' } },
+
   { id: 'wall.brick', slot: 'wall', label: 'Brick', description: 'Slow, dear, and there when your grandchildren are old.', kits: NOW, needs: [bricks(5), cement(1)], hours: 8, weighs: 3600, bears: 26000, burns: 0.02, soaks: 0.25, keeps: 1, look: { style: 'brick', c: '#b8684f', trim: '#efe6d8' } },
   { id: 'wall.frame', slot: 'wall', label: 'Timber frame and boards', description: 'A frame of beams with boards outside and wool between.', kits: [...NOW, ...LEFT], needs: [beams(3), planks(6), nails(2)], hours: 5, weighs: 420, bears: 9000, burns: 0.8, soaks: 0.6, keeps: 0.9, look: { style: 'boards', c: '#d9d2c2', trim: '#f7f3ea' } },
   { id: 'wall.logs', slot: 'wall', label: 'Logs', description: 'Whole trunks, notched at the corners, with moss in the gaps.', kits: [...NOW, ...OLD, ...LEFT], needs: [need('log', 6, 'logs')], hours: 6, weighs: 900, bears: 12000, burns: 0.5, soaks: 0.5, keeps: 0.95, look: { style: 'logs', c: '#8d6844', trim: '#6b4d31' } },
@@ -87,19 +96,21 @@ export const PARTS: readonly BuildingPart[] = [
   { id: 'gutter.wood', slot: 'gutter', label: 'Wooden gutters', description: 'A hollowed trunk along the eaves and a barrel at the end.', kits: OLD, needs: [planks(4)], hours: 3, weighs: 50, bears: 60, burns: 0.5, soaks: 0.5, keeps: 0.8, look: { style: 'gutter', c: '#6b4d31' } },
   { id: 'stairs.wood', slot: 'stairs', label: 'Wooden stairs', description: 'Thirteen steps. Everybody counts them.', kits: [...NOW, ...OLD, ...LEFT], needs: [planks(8), beams(2), nails()], hours: 8, weighs: 200, bears: 800, burns: 0.8, soaks: 0.4, keeps: 1, look: { style: 'boards', c: '#a97c50' } },
   { id: 'stairs.metal', slot: 'stairs', label: 'Ladderway', description: 'Steep, and quick once you trust it.', kits: ['sci-fi', ...FAR], needs: [panels(1)], hours: 2, weighs: 120, bears: 1200, burns: 0, soaks: 0, keeps: 1, look: { style: 'slab', c: '#8f979d' } },
+  { id: 'ladder.wood', slot: 'ladder', label: 'Wooden ladder', description: 'Two rails and ten rungs. Fast to set up, careful on the way down.', kits: [...NOW, ...OLD, ...LEFT], needs: [planks(4), nails()], hours: 1.5, weighs: 25, bears: 400, burns: 0.8, soaks: 0.4, keeps: 0, look: { style: 'boards', c: '#b98d5e' } },
+  { id: 'ladder.metal', slot: 'ladder', label: 'Metal ladder', description: 'Bolted tight, never warps in the rain.', kits: [...NOW, ...LEFT, ...FAR], needs: [need('metal', 2, 'metal')], hours: 1, weighs: 30, bears: 800, burns: 0, soaks: 0, keeps: 0, look: { style: 'slab', c: '#8f979d' } },
   { id: 'chimney.brick', slot: 'chimney', label: 'Brick chimney', description: 'A proper fire, and somewhere for the smoke to go.', kits: NOW, needs: [bricks(6), cement(1)], hours: 10, weighs: 2200, bears: 4000, burns: 0, soaks: 0.2, keeps: 1, look: { style: 'brick', c: '#a45c46' } },
   { id: 'chimney.stone', slot: 'chimney', label: 'Stone chimney', description: 'A hearth at the bottom and a jackdaw at the top.', kits: [...OLD, ...LEFT], needs: [stone(6), cement(1)], hours: 12, weighs: 3000, bears: 4000, burns: 0, soaks: 0.2, keeps: 1, look: { style: 'stone', c: '#8f8a80' } },
   { id: 'wiring.copper', slot: 'wiring', label: 'Wiring', description: 'Sockets, switches and a box of fuses.', kits: [...NOW, ...LEFT, ...FAR], needs: [need('parts', 3, 'electrical parts')], hours: 8, weighs: 20, bears: 0, burns: 0.3, soaks: 0, keeps: 1, look: { style: 'none', c: '#d6b25a' } },
   { id: 'plumbing.copper', slot: 'plumbing', label: 'Pipes and drains', description: 'In at one end, out at the other.', kits: [...NOW, ...LEFT, ...FAR], needs: [need('metal', 5, 'pipe'), need('parts', 1, 'fittings')], hours: 10, weighs: 60, bears: 0, burns: 0, soaks: 0, keeps: 1, look: { style: 'none', c: '#b87a4b' } },
 ]; // prettier-ignore
 
-/** What an opening takes besides the wall it is in. */
-export function openingNeeds(opening: Opening | undefined, kit: string): readonly PartNeed[] {
+/** What an opening takes besides the wall it is in. When `perUnit` is true, a wide window is priced per 1.5 m half. */
+export function openingNeeds(opening: Opening | undefined, kit: string, perUnit = false): readonly PartNeed[] {
   if (!opening) return [];
   if (opening === 'door') return FAR.includes(kit) ? [panels(1)] : [planks(4), nails()];
   // Nobody in a village has glass to spare: shutters do.
   const glazed = NOW.includes(kit) || FAR.includes(kit);
-  const n = opening === 'wide' ? 2 : 1;
+  const n = opening === 'wide' && !perUnit ? 2 : 1;
   return [glazed ? need('glass', n, n > 1 ? 'panes of glass' : 'pane of glass') : planks(2 * n)];
 }
 
@@ -179,3 +190,46 @@ export function needsOf(plan: HousePlan, piece: Piece, book: PartBook, kit: stri
   }
   return out;
 }
+
+/** How big a single 1.5 m frame piece is relative to the legacy 3 m part definition. */
+export function pieceScale(kind: FrameKind, partId?: Id, book?: PartBook): number {
+  if (kind === 'footing' || kind === 'floor' || kind === 'roof') return 0.25;
+  if (kind === 'wall') return 0.5;
+  if (kind === 'low') return 0.25;
+  if (kind === 'post') {
+    const slot = book?.(partId)?.slot;
+    return slot === 'wall' || slot === 'inner' ? 0.25 : 1;
+  }
+  return 1;
+}
+
+/** How far each frame piece reaches between supports, in 1.5 m squares. */
+export const reachOf =
+  (book: PartBook): ReachOf =>
+  (p) => {
+    const part = book(p.part);
+    if (p.kind === 'beam') return part?.spans ?? 2;
+    if (p.kind === 'floor') return (part?.spans ?? 2) * 2;
+    if (p.kind === 'roof') return (part?.spans ?? 3) * 2;
+    return 2;
+  };
+
+/** Everything one 1.5 m placed piece takes in materials. */
+export function placedNeeds(p: Placed, book: PartBook, kit: string): PartNeed[] {
+  const scale = pieceScale(p.kind, p.part, book);
+  const raw = (book(p.part)?.needs ?? []).map((n) => ({ ...n, n: Math.max(1, Math.round(n.n * scale)) }));
+  const out: PartNeed[] = [];
+  for (const n of [...raw, ...openingNeeds(p.opening, kit, true)]) {
+    const same = out.find((o) => o.tag === n.tag && o.item === n.item);
+    if (same) Object.assign(same, { n: same.n + n.n });
+    else out.push({ ...n });
+  }
+  return out;
+}
+
+/** Materials for a house-wide optional fitting (gutter, chimney, wiring, plumbing). */
+export const fittingNeeds = (partId: Id, book: PartBook): PartNeed[] => (book(partId)?.needs ?? []).map((n) => ({ ...n }));
+
+/** Unscaled base hours for one 1.5 m placed piece. */
+export const placedHours = (p: Placed, book: PartBook): number =>
+  (book(p.part)?.hours ?? 1) * pieceScale(p.kind, p.part, book) + (p.opening ? (p.opening === 'wide' ? 0.75 : 1.5) : 0);

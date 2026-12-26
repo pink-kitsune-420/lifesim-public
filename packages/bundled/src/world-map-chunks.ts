@@ -15,7 +15,7 @@ import { districtKitOf, isPlanned, settleDistrict, WORLD_KITS, type PlannedKit, 
 import { OPEN_SPACE } from '@lifesim/mod-spacecraft';
 import { powerOf, type StationDef } from '@lifesim/mod-power';
 import { placeSites, powerMap, sitesOf, stationLayout, weirLayout, type PowerMap, type Site } from './power-lines';
-import { houseOfPlace, housesOf } from '@lifesim/mod-building';
+import { houseBox, houseOfPlace, housesOf } from '@lifesim/mod-building';
 import { sewerDistrict, sewerPlace, waterOf } from '@lifesim/mod-water';
 import { waterMap, worksLayout, type WaterMap } from './water-lines';
 import { groundsOf, savedTownPlan, WILD_PLACE, type Ground, type GroundLand, type SavedPlot, type SavedTownPlan } from '@lifesim/mod-core-life';
@@ -859,7 +859,12 @@ export class WorldMapChunkDb {
     const home = [...cities.keys()][0];
     const ground = world.districts[home ?? '']?.ground;
     const last = Math.max(...[...cities.values()].map((c) => c.cx));
-    const lived = new Set(Object.values(housesOf(world)).map((h) => `${Math.floor(h.at.x / CHUNK_METRES)}:${Math.floor(h.at.z / CHUNK_METRES)}`));
+    const lived = new Set(
+      Object.values(housesOf(world)).map((h) => {
+        const b = houseBox(h);
+        return `${Math.floor(b.cx / CHUNK_METRES)}:${Math.floor(b.cz / CHUNK_METRES)}`;
+      }),
+    );
     placeSites(
       sitesOf(world),
       cities,

@@ -1,4 +1,4 @@
-import { crewWorks, housesOf, HOUSE_CELL, stageOf, toCome, tradeIn, type House } from '@lifesim/bundled';
+import { crewWorks, houseBox, housesOf, stageOf, toCome, tradeIn, type House } from '@lifesim/bundled';
 import type { Game } from '@lifesim/engine';
 import type { WorldActorState, WorldController } from './world-controller';
 
@@ -20,18 +20,16 @@ interface Post {
 export function postsOf(game: Game, h: House): Post[] {
   const next = toCome(game, h)[0];
   if (!next) return [];
-  const [w, d] = [h.plan.w * HOUSE_CELL, h.plan.d * HOUSE_CELL];
-  const digs = next.kind === 'footing';
+  const b = houseBox(h);
+  const digs = next.kind === 'piece' && next.piece.kind === 'footing';
   const work = digs ? 'gardening' : 'hammering';
   const turn = Math.floor(game.world.time / 60);
   // A step along the wall every hour, never past its ends.
-  const along = (n: number, long: number) => ((((turn + n) % 3) - 1) * (long - 2)) / 3;
+  const along = (n: number, long: number) => ((((turn + n) % 3) - 1) * Math.max(0.5, long - 2)) / 3;
   return [
-    digs
-      ? { x: h.at.x - w / 4, z: h.at.z + d / 2 + 0.9, yaw: Math.PI, motion: work }
-      : { x: h.at.x - w / 2 + 1, z: h.at.z + d / 2 + 3.3, yaw: Math.PI, motion: 'sawing' },
-    { x: h.at.x + w / 4 + along(0, w / 2), z: h.at.z + d / 2 + 0.8, yaw: Math.PI, motion: work },
-    { x: h.at.x + w / 2 + 0.8, z: h.at.z + along(1, d), yaw: -Math.PI / 2, motion: work },
+    digs ? { x: b.cx - b.w / 4, z: b.maxZ + 0.9, yaw: Math.PI, motion: work } : { x: b.minX + 1, z: b.maxZ + 3.3, yaw: Math.PI, motion: 'sawing' },
+    { x: b.cx + b.w / 4 + along(0, b.w / 2), z: b.maxZ + 0.8, yaw: Math.PI, motion: work },
+    { x: b.maxX + 0.8, z: b.cz + along(1, b.d), yaw: -Math.PI / 2, motion: work },
   ];
 }
 export function crewHere(game: Game | null | undefined, ctrl: WorldController): WorldActorState[] {
@@ -39,9 +37,15 @@ export function crewHere(game: Game | null | undefined, ctrl: WorldController): 
   const me = ctrl.getPlayer();
   const roomId = ctrl.getZone().room.id;
   return Object.values(housesOf(game.world))
-    .filter((h) => h.crew && Math.hypot(h.at.x - me.x, h.at.z - me.z) < SIGHT)
+    .filter((h) => {
+      if (!h.crew) return false;
+      const b = houseBox(h);
+      return Math.hypot(b.cx - me.x, b.cz - me.z) < SIGHT;
+    })
     .flatMap((h) => {
-      const doing = `working on ${stageOf(toCome(game, h)[0]!)}`;
+      const next = toCome(game, h)[0];
+      if (!next) return [];
+      const doing = `working on ${stageOf(next)}`;
       return postsOf(game, h).map(({ x, z, yaw, motion }, i) => ({
         id: `${MARK}${h.id}:${i}`,
         name: tradeIn(game.world)?.hand ?? 'Builder',

@@ -1,127 +1,316 @@
 <script lang="ts">
   import {
     BUILDING,
-    DEEPEST,
+    draftFromPlan,
+    draftOfHouse,
     drawingOf,
+    edgeOf,
     estimate,
-    HOUSE_CELL,
+    frameBounds,
+    frameId,
+    gableOver,
     HOUSE_EXTRAS,
-    HOUSE_SLOTS,
+    HOUSE_UNIT,
     housesHere,
-    LEAST,
-    MOST_FLOORS,
     newHouse,
     partBook,
     partsFor,
+    REACH,
     readyPlans,
-    resized,
-    sideLength,
     standing,
-    tidyPlan,
+    STOREYS,
     USE_NAMES,
-    WIDEST,
+    usualParts,
     wontDo,
-    type HousePlan,
+    type Axis,
+    type ExtraSlot,
+    type Frame,
+    type HouseDraft,
     type HouseSide,
     type HouseSlot,
     type Opening,
+    type Placed,
     type RoomUse,
   } from '@lifesim/bundled';
   import { money } from '@lifesim/engine';
-  import { untrack } from 'svelte';
   import { currentArtStyle } from '../lib/art-style.svelte';
   import { resolveRenderStyleFromRender } from '../lib/rig3d/render-styles';
   import { session } from '../lib/session.svelte';
-  import { worldStyleOf } from '../lib/world/world-style';
   import { ui } from '../lib/ui.svelte';
   import { drawnHouse } from '../lib/world/house-scene';
   import { hashText } from '../lib/world/prop-parts';
+  import { worldStyleOf } from '../lib/world/world-style';
   import Pop from './Pop.svelte';
-  import { paintOutdoorObject } from './world/prop-paint-2d';
   import { spinAbout } from './world/paint-spin-2d';
+  import { paintOutdoorObject } from './world/prop-paint-2d';
 
-  // The drawing board: squares of ground with rooms on them, openings in the walls round the outside, what each part is
-  // made of, and at once what it would look like, whether it would stand, and what it comes to.
+  // The drawing board: edits the house directly as 1.5 m pieces (`HouseDraft`), showing at once whether it stands, what it
+  // costs and how it looks from every angle.
+
+  type Tool = 'floor' | 'erase' | 'wall' | 'frame' | 'stairs';
 
   const game = session.game!;
   const who = game.player.id;
   const ready = readyPlans(game);
   const here = housesHere(game, who)[0];
-  const copy = (p: HousePlan): HousePlan => structuredClone($state.snapshot(p) as HousePlan);
-  let plan = $state<HousePlan>(copy(drawingOf(game, who) ?? here?.plan ?? ready[0]!.plan));
+  const copy = (d: HouseDraft): HouseDraft => structuredClone($state.snapshot(d) as HouseDraft);
+
+  let draft = $state<HouseDraft>(copy(drawingOf(game, who) ?? (here ? draftOfHouse(here) : draftFromPlan(ready[0]!.plan))));
   let level = $state(0);
-  let brush = $state(untrack(() => plan.floors[0]![0]![0]!));
+  let tool = $state<Tool>('floor');
+  let roomUse = $state<RoomUse>('living');
   let from = $state<{ x: number; z: number } | null>(null);
   let over = $state<{ x: number; z: number } | null>(null);
 
-  const NAMES: Record<HouseSlot, string> = { footing: 'Foundation', floor: 'Floors', wall: 'Outer walls', inner: 'Inner walls', roof: 'Roof', gutter: 'Gutters', stairs: 'Stairs', chimney: 'Chimney', wiring: 'Wiring', plumbing: 'Pipes' }; // prettier-ignore
-  const TINT: Record<RoomUse, string> = { living: '#d9a45f', kitchen: '#7fa66a', bedroom: '#7c8fc4', bathroom: '#63a9b8', study: '#a884b8', workshop: '#b5735a', hall: '#9a9a8c' }; // prettier-ignore
+  const STRUCT_SLOTS: readonly HouseSlot[] = ['footing', 'floor', 'wall', 'post', 'beam', 'roof', 'stairs', 'ladder'];
+  const NAMES: Record<HouseSlot, string> = {
+    footing: 'Foundation',
+    floor: 'Floors',
+    wall: 'Walls',
+    inner: 'Inner walls',
+    post: 'Posts',
+    beam: 'Beams',
+    roof: 'Roof',
+    stairs: 'Stairs',
+    ladder: 'Ladders',
+    gutter: 'Gutters',
+    chimney: 'Chimney',
+    wiring: 'Wiring',
+    plumbing: 'Pipes',
+  };
+  const TINT: Record<RoomUse, string> = {
+    living: '#d9a45f',
+    kitchen: '#7fa66a',
+    bedroom: '#7c8fc4',
+    bathroom: '#63a9b8',
+    study: '#a884b8',
+    workshop: '#b5735a',
+    hall: '#9a9a8c',
+  };
   const USES = Object.keys(USE_NAMES) as RoomUse[];
-  const CELLS = $derived(plan.floors[level]!.flatMap((row, z) => [...row].map((key, x) => ({ key, x, z }))));
-  const letters = $derived([...new Set(plan.floors[level]!.join(''))]);
-  const fault = $derived(wontDo(game, plan));
-  const sums = $derived(fault ? null : estimate(game, newHouse(game, who, { x: 0, z: 0, district: '' }, copy(plan))));
-  const strain = $derived(fault ? 0 : Math.max(...standing(plan, partBook(game)).strain.values()));
+
+  const defaults = usualParts(game);
+  let palette = $state<Partial<Record<HouseSlot, string>>>({ ...defaults });
+  const partFor = (slot: HouseSlot): string => {
+    const inDraft = Object.values(draft.frame).find((p) => (p.kind === 'low' ? 'wall' : p.kind) === slot)?.part;
+    return palette[slot] ?? inDraft ?? defaults[slot] ?? partsFor(game, slot)[0]?.id ?? slot;
+  };
+
+  const bounds = $derived(frameBounds(draft.frame));
+  const storeys = $derived(bounds.storeys);
+  const gx0 = $derived(Math.max(-REACH, bounds.x0 - 1));
+  const gx1 = $derived(Math.min(REACH, bounds.x1 + 1));
+  const gz0 = $derived(Math.max(-REACH, bounds.z0 - 1));
+  const gz1 = $derived(Math.min(REACH, bounds.z1 + 1));
+  const gw = $derived(Math.max(2, gx1 - gx0));
+  const gd = $derived(Math.max(2, gz1 - gz0));
+
+  const cells = $derived.by(() => {
+    const out: { x: number; z: number }[] = [];
+    for (let z = gz0; z < gz1; z++) for (let x = gx0; x < gx1; x++) out.push({ x, z });
+    return out;
+  });
+  const edges = $derived.by(() => {
+    const out: { x: number; z: number; axis: Axis; key: string }[] = [];
+    for (let z = gz0; z <= gz1; z++) for (let x = gx0; x < gx1; x++) out.push({ x, z, axis: 'x', key: `x:${x}:${z}` });
+    for (let z = gz0; z < gz1; z++) for (let x = gx0; x <= gx1; x++) out.push({ x, z, axis: 'z', key: `z:${x}:${z}` });
+    return out;
+  });
+  const corners = $derived.by(() => {
+    const out: { x: number; z: number; key: string }[] = [];
+    for (let z = gz0; z <= gz1; z++) for (let x = gx0; x <= gx1; x++) out.push({ x, z, key: `${x}:${z}` });
+    return out;
+  });
+
+  const fault = $derived(wontDo(game, draft));
+  const sums = $derived(fault ? null : estimate(game, newHouse(game, who, { x: 0, z: 0, district: '' }, copy(draft))));
+  const strain = $derived(fault ? 0 : Math.max(0, ...standing(draft.frame, partBook(game)).strain.values()));
   const saved = $derived.by(() => {
     session.version;
-    return JSON.stringify(drawingOf(game, who)) === JSON.stringify(plan);
+    return JSON.stringify(drawingOf(game, who)) === JSON.stringify(draft);
   });
-  const slots = $derived(HOUSE_SLOTS.filter((s) => partsFor(game, s).length && (s !== 'stairs' || plan.floors.length > 1)));
+  const structSlots = $derived(STRUCT_SLOTS.filter((s) => partsFor(game, s).length));
+  const extraSlots = $derived(HOUSE_EXTRAS.filter((s) => partsFor(game, s).length));
 
-  const nameOf = (key: string) => {
-    const use = plan.rooms[key]!;
-    const same = Object.keys(plan.rooms).filter((k) => plan.rooms[k] === use);
-    return same.length > 1 ? `${USE_NAMES[use]} ${same.indexOf(key) + 1}` : USE_NAMES[use];
-  };
-  function set(next: HousePlan) {
-    plan = tidyPlan(next);
-    level = Math.min(level, plan.floors.length - 1);
-    if (!plan.floors[level]!.join('').includes(brush) && !plan.rooms[brush]) brush = plan.floors[level]![0]![0]!;
-  }
-  const spare = (taken: Iterable<string>): string => {
-    const used = new Set(taken);
-    return [...'abcdefghijklmnopqrstuvwxyz'].find((k) => !used.has(k))!;
-  };
-  function start(p: HousePlan) {
+  function start(d: HouseDraft) {
     level = 0;
-    plan = copy(p);
-    brush = plan.floors[0]![0]![0]!;
-  }
-  function size(w: number, d: number) {
-    set(resized(copy(plan), w, d));
-  }
-  function floors(n: number) {
-    const next = copy(plan);
-    if (n < next.floors.length) {
-      next.floors.length = n;
-      next.open = Object.fromEntries(Object.entries(next.open).filter(([k]) => Number(k[0]) < n)) as HousePlan['open'];
-    } else {
-      // The same rooms again, so that every wall upstairs has one under it.
-      const as = new Map<string, string>();
-      const rows = next.floors[0]!.map((row) =>
-        [...row]
-          .map((key) => {
-            if (!as.has(key)) {
-              const to = spare([...Object.keys(next.rooms)]);
-              as.set(key, to);
-              next.rooms[to] = 'bedroom';
-            }
-            return as.get(key)!;
-          })
-          .join(''),
-      );
-      next.floors.push(rows);
-      for (const [k, o] of Object.entries(next.open)) if (k.startsWith('0:') && o !== 'door') next.open[`1${k.slice(1)}`] = o;
+    draft = copy(d);
+    const nextPal = { ...defaults };
+    for (const p of Object.values(draft.frame)) {
+      const slot: HouseSlot = p.kind === 'low' ? 'wall' : p.kind;
+      nextPal[slot] ??= p.part;
     }
-    set(next);
-    if (n > 1) level = n - 1;
-    brush = plan.floors[level]![0]![0]!;
+    palette = nextPal;
   }
-  function addRoom() {
-    const key = spare(Object.keys(plan.rooms));
-    plan.rooms[key] = 'bedroom';
-    brush = key;
+
+  const pieceAt = (f: Frame, kind: Placed['kind'], lvl: number, x: number, z: number, axis?: Axis) => f[frameId({ kind, level: lvl, x, z, axis })];
+
+  function paintRect(target: { x: number; z: number }[], erase: boolean) {
+    const next = copy(draft);
+    const f: Record<string, Placed> = { ...next.frame };
+    const uses: Record<string, RoomUse> = { ...(next.uses ?? {}) };
+    for (const c of target) {
+      if (erase) {
+        delete f[frameId({ kind: 'floor', level, x: c.x, z: c.z })];
+        if (level === 0) delete f[frameId({ kind: 'footing', level: 0, x: c.x, z: c.z })];
+        delete uses[`${level}:${c.x}:${c.z}`];
+      } else {
+        if (level === 0) {
+          const fid = frameId({ kind: 'footing', level: 0, x: c.x, z: c.z });
+          f[fid] ??= { kind: 'footing', level: 0, x: c.x, z: c.z, part: partFor('footing') };
+        }
+        const did = frameId({ kind: 'floor', level, x: c.x, z: c.z });
+        f[did] = { kind: 'floor', level, x: c.x, z: c.z, part: partFor('floor') };
+        uses[`${level}:${c.x}:${c.z}`] = roomUse;
+      }
+    }
+    // Auto-place perimeter walls when painting new squares so rooms close naturally.
+    if (!erase) {
+      for (const c of target) {
+        for (const side of ['n', 'e', 's', 'w'] as HouseSide[]) {
+          const [nx, nz] = side === 'n' ? [c.x, c.z - 1] : side === 's' ? [c.x, c.z + 1] : side === 'w' ? [c.x - 1, c.z] : [c.x + 1, c.z];
+          const e = edgeOf(c.x, c.z, side);
+          const wid = frameId({ kind: 'wall', level, x: e.x, z: e.z, axis: e.axis });
+          const hasNeighbor = !!f[frameId({ kind: 'floor', level, x: nx, z: nz })];
+          if (!hasNeighbor && !f[wid]) f[wid] = { kind: 'wall', level, x: e.x, z: e.z, axis: e.axis, part: partFor('wall') };
+          else if (hasNeighbor && uses[`${level}:${nx}:${nz}`] && uses[`${level}:${nx}:${nz}`] !== roomUse && !f[wid])
+            f[wid] = { kind: 'wall', level, x: e.x, z: e.z, axis: e.axis, part: partFor('inner') };
+        }
+      }
+    }
+    next.frame = f;
+    next.uses = uses;
+    draft = next;
   }
+
+  function cycleEdge(x: number, z: number, axis: Axis) {
+    const next = copy(draft);
+    const f: Record<string, Placed> = { ...next.frame };
+    if (tool === 'frame') {
+      const bid = frameId({ kind: 'beam', level, x, z, axis });
+      if (f[bid]) delete f[bid];
+      else f[bid] = { kind: 'beam', level, x, z, axis, part: partFor('beam') };
+      next.frame = f;
+      draft = next;
+      return;
+    }
+    const wid = frameId({ kind: 'wall', level, x, z, axis });
+    const cur = f[wid];
+    const state = !cur ? 'none' : cur.kind === 'low' ? 'low' : (cur.opening ?? 'wall');
+    const order = ['none', 'wall', 'window', 'wide', 'door', 'low'] as const;
+    const nxt = order[(order.indexOf(state) + 1) % order.length]!;
+    if (nxt === 'none') delete f[wid];
+    else if (nxt === 'low') f[wid] = { kind: 'low', level, x, z, axis, part: partFor('wall') };
+    else if (nxt === 'wall') f[wid] = { kind: 'wall', level, x, z, axis, part: cur?.part ?? partFor('wall') };
+    else f[wid] = { kind: 'wall', level, x, z, axis, part: cur?.part ?? partFor('wall'), opening: nxt as Opening };
+    next.frame = f;
+    draft = next;
+  }
+
+  function togglePost(x: number, z: number) {
+    const next = copy(draft);
+    const f: Record<string, Placed> = { ...next.frame };
+    const pid = frameId({ kind: 'post', level, x, z });
+    if (f[pid]) delete f[pid];
+    else f[pid] = { kind: 'post', level, x, z, part: partFor('post') };
+    next.frame = f;
+    draft = next;
+  }
+
+  function cycleStairs(x: number, z: number) {
+    const next = copy(draft);
+    const f: Record<string, Placed> = { ...next.frame };
+    const sid = frameId({ kind: 'stairs', level, x, z });
+    const cur = f[sid];
+    const dirs: (HouseSide | null)[] = ['n', 'e', 's', 'w', null];
+    const nxt = cur ? dirs[(dirs.indexOf(cur.to ?? 'n') + 1) % dirs.length]! : 'n';
+    if (!nxt) delete f[sid];
+    else f[sid] = { kind: 'stairs', level, x, z, to: nxt, part: partFor('stairs') };
+    next.frame = f;
+    draft = next;
+  }
+
+  function autoRoof() {
+    const next = copy(draft);
+    const f: Record<string, Placed> = {};
+    for (const [id, p] of Object.entries(next.frame)) if (p.kind !== 'roof') f[id] = p;
+    const topFloors = Object.values(f).filter((p) => p.kind === 'floor');
+    if (topFloors.length) {
+      const top = Math.max(...topFloors.map((p) => p.level));
+      const squares = topFloors.filter((p) => p.level === top);
+      const [x0, x1] = [Math.min(...squares.map((p) => p.x)), Math.max(...squares.map((p) => p.x)) + 1];
+      const [z0, z1] = [Math.min(...squares.map((p) => p.z)), Math.max(...squares.map((p) => p.z)) + 1];
+      for (const r of gableOver(x0, z0, x1 - x0, z1 - z0, top + 1, partFor('roof'))) f[frameId(r)] = r;
+    }
+    next.frame = f;
+    draft = next;
+  }
+
+  function addStorey() {
+    if (storeys >= STOREYS) return;
+    const next = copy(draft);
+    const f: Record<string, Placed> = {};
+    const srcLevel = storeys - 1;
+    for (const [id, p] of Object.entries(next.frame)) if (p.kind !== 'roof') f[id] = p;
+    const uses: Record<string, RoomUse> = { ...(next.uses ?? {}) };
+    for (const p of Object.values(next.frame)) {
+      if (p.level !== srcLevel) continue;
+      if (p.kind === 'floor') {
+        const up: Placed = { ...p, level: srcLevel + 1 };
+        f[frameId(up)] = up;
+        uses[`${srcLevel + 1}:${p.x}:${p.z}`] = 'bedroom';
+      } else if (p.kind === 'wall' && p.opening !== 'door') {
+        const up: Placed = { ...p, level: srcLevel + 1 };
+        f[frameId(up)] = up;
+      }
+    }
+    next.frame = f;
+    next.uses = uses;
+    draft = next;
+    level = srcLevel + 1;
+    autoRoof();
+  }
+
+  function dropStorey() {
+    if (storeys <= 1) return;
+    const top = storeys - 1;
+    const next = copy(draft);
+    const f: Record<string, Placed> = {};
+    for (const [id, p] of Object.entries(next.frame)) {
+      if (p.kind === 'roof' || p.level < top) f[id] = p;
+    }
+    const uses: Record<string, RoomUse> = {};
+    for (const [k, v] of Object.entries(next.uses ?? {})) if (Number(k.split(':')[0]) < top) uses[k] = v;
+    next.frame = f;
+    next.uses = uses;
+    draft = next;
+    level = Math.min(level, top - 1);
+    autoRoof();
+  }
+
+  function make(slot: HouseSlot, id: string) {
+    palette = { ...palette, [slot]: id };
+    const next = copy(draft);
+    if (HOUSE_EXTRAS.includes(slot as ExtraSlot)) {
+      const fittings = { ...(next.fittings ?? {}) };
+      if (id) fittings[slot as ExtraSlot] = id;
+      else delete fittings[slot as ExtraSlot];
+      next.fittings = fittings;
+    } else if (id) {
+      const f: Record<string, Placed> = {};
+      for (const [k, p] of Object.entries(next.frame)) {
+        const matches = p.kind === slot || (slot === 'wall' && p.kind === 'low');
+        f[k] = matches ? { ...p, part: id } : p;
+      }
+      next.frame = f;
+    }
+    draft = next;
+  }
+
+  function keep() {
+    session.mutate((g) => g.emit('building.drawing', { who, draft: copy(draft) }));
+  }
+
   const within = (c: { x: number; z: number }) =>
     !!from &&
     !!over &&
@@ -129,56 +318,14 @@
     c.x <= Math.max(from.x, over.x) &&
     c.z >= Math.min(from.z, over.z) &&
     c.z <= Math.max(from.z, over.z);
-  function paint(cells: { x: number; z: number }[]) {
-    const next = copy(plan);
-    const used = next.rooms[brush];
-    if (!used) return;
-    next.floors[level] = next.floors[level]!.map((row, z) =>
-      [...row].map((key, x) => (cells.some((c) => c.x === x && c.z === z) ? brush : key)).join(''),
-    );
-    // The same room can't be upstairs as well.
-    next.floors = next.floors.map((rows, l) =>
-      l === level ? rows : rows.map((r) => r.replaceAll(brush, rows.join('').replaceAll(brush, '')[0] ?? brush)),
-    );
-    set(next);
-  }
   function drop() {
-    if (from && over) paint(CELLS.filter(within));
+    if (from && over && (tool === 'floor' || tool === 'erase')) paintRect(cells.filter(within), tool === 'erase');
     from = over = null;
   }
-  const ORDER: (Opening | null)[] = [null, 'window', 'wide', 'door'];
-  function openUp(key: string) {
-    const next = copy(plan);
-    const may = level ? ORDER.slice(0, 3) : ORDER;
-    const now = may[(may.indexOf(next.open[key] ?? null) + 1) % may.length];
-    if (now) next.open[key] = now;
-    else delete next.open[key];
-    set(next);
-  }
-  function make(slot: HouseSlot, id: string) {
-    const next = copy(plan);
-    if (id) next.parts[slot] = id;
-    else delete next.parts[slot];
-    set(next);
-  }
-  function keep() {
-    session.mutate((g) => g.emit('building.drawing', { who, plan: copy(plan) }));
-  }
 
-  /** One square on the board. */
-  const U = 40;
-  const walls = $derived(
-    (['n', 'e', 's', 'w'] as HouseSide[]).flatMap((side) =>
-      Array.from({ length: sideLength(plan, side) }, (_, i) => {
-        const flat = side === 'n' || side === 's';
-        const [x, y] = [flat ? i * U : side === 'w' ? 0 : plan.w * U, flat ? (side === 'n' ? 0 : plan.d * U) : i * U];
-        const key = `${level}:${side}:${i}`;
-        return { key, flat, x, y, is: plan.open[key] ?? null, side, i };
-      }),
-    ),
-  );
-  const SIDES = { n: 'Back', e: 'East', s: 'Front', w: 'West' };
-  const SAYS = { window: 'a window', wide: 'a wide window', door: 'a door' };
+  const U = 26;
+  const px = (x: number) => (x - gx0) * U;
+  const py = (z: number) => (z - gz0) * U;
 
   let canvas = $state<HTMLCanvasElement>();
   let turn = $state(-0.5);
@@ -188,10 +335,11 @@
     if (!canvas || !ctx) return;
     const [w, h] = [canvas.clientWidth * devicePixelRatio, canvas.clientHeight * devicePixelRatio];
     Object.assign(canvas, { width: w, height: h });
-    const o = drawnHouse(game, copy(plan), hashText('board'));
-    const s = Math.min(w / (Math.hypot(o.w, o.d) + 1.6), h / (o.h * 0.95 + Math.hypot(o.w, o.d) * 0.36 + 0.8));
+    const o = drawnHouse(game, copy(draft), hashText('board'));
+    const span = Math.max(2, Math.hypot(o.w, o.d));
+    const s = Math.min(w / (span + 1.8), h / (o.h * 0.95 + span * 0.36 + 0.8));
     ctx.clearRect(0, 0, w, h);
-    const proj = { s, ox: w / 2, oy: h - (Math.hypot(o.w, o.d) * 0.17 + 0.5) * s, kz: 0.34, ky: 0.94 };
+    const proj = { s, ox: w / 2, oy: h - (span * 0.17 + 0.5) * s, kz: 0.34, ky: 0.94 };
     paintOutdoorObject(
       ctx,
       o,
@@ -203,136 +351,176 @@
   });
 </script>
 
-<Pop title="Drawing board" sub="A house, on paper first" wide>
+<Pop title="Drawing board" sub="Every piece on a 1.5 m grid" wide>
   <div class="board" data-testid="house-board">
     <div class="row" role="group" aria-label="Start from">
       {#each ready as r (r.ready.id)}
-        <button type="button" title={r.ready.description} onclick={() => start(r.plan)}>{r.ready.label}</button>
+        <button type="button" title={r.ready.description} onclick={() => start(r.draft)}>{r.ready.label}</button>
       {/each}
-      {#if here}<button type="button" onclick={() => start(here.plan)}>{here.name}</button>{/if}
+      {#if here}<button type="button" onclick={() => start(draftOfHouse(here))}>{here.name}</button>{/if}
     </div>
 
     <div class="cols">
       <section aria-label="Plan">
         <div class="row">
-          {#each [['wide', plan.w, LEAST, WIDEST, (n: number) => size(n, plan.d)], ['deep', plan.d, LEAST, DEEPEST, (n: number) => size(plan.w, n)]] as const as [what, n, least, most, go] (what)}
-            <span class="step">
-              <button type="button" aria-label="Less {what}" disabled={n <= least} onclick={() => go(n - 1)}>−</button>
-              <b>{n * HOUSE_CELL} m {what}</b>
-              <button type="button" aria-label="More {what}" disabled={n >= most} onclick={() => go(n + 1)}>+</button>
-            </span>
-          {/each}
-          {#each plan.floors as _, l (l)}
-            <button type="button" aria-pressed={level === l} onclick={() => ((level = l), (brush = plan.floors[l]![0]![0]!))}>
-              {l ? 'Upstairs' : 'Ground floor'}
+          {#each Array.from({ length: storeys }, (_, l) => l) as l (l)}
+            <button type="button" aria-pressed={level === l} onclick={() => (level = l)}>
+              {l === 0 ? 'Ground' : `Floor ${l + 1}`}
             </button>
           {/each}
-          {#if plan.floors.length < MOST_FLOORS}<button type="button" onclick={() => floors(plan.floors.length + 1)}>Add a floor</button>
-          {:else}<button type="button" onclick={() => floors(plan.floors.length - 1)}>Take it off again</button>{/if}
+          {#if storeys < STOREYS}<button type="button" onclick={addStorey}>Add floor</button>{/if}
+          {#if storeys > 1}<button type="button" onclick={dropStorey}>Drop top</button>{/if}
+          <button type="button" onclick={autoRoof}>Auto-roof</button>
         </div>
-        <svg viewBox="-12 -12 {plan.w * U + 24} {plan.d * U + 34}" role="group" aria-label="Floor plan" onpointerup={drop} onpointerleave={drop}>
-          {#each CELLS as c (`${c.x}:${c.z}`)}
+
+        <div class="row tools" role="group" aria-label="Drawing tool">
+          {#each [['floor', 'Floor'], ['erase', 'Erase'], ['wall', 'Walls & doors'], ['frame', 'Posts & beams'], ['stairs', 'Stairs']] as const as [id, label] (id)}
+            <button type="button" aria-pressed={tool === id} onclick={() => (tool = id)}>{label}</button>
+          {/each}
+        </div>
+
+        <svg viewBox="-14 -14 {gw * U + 28} {gd * U + 38}" role="group" aria-label="Piece grid" onpointerup={drop} onpointerleave={drop}>
+          {#each cells as c (`${c.x}:${c.z}`)}
+            {@const hasFloor = !!pieceAt(draft.frame, 'floor', level, c.x, c.z)}
             {@const lit = within(c)}
+            {@const use = draft.uses?.[`${level}:${c.x}:${c.z}`] ?? 'living'}
+            {@const st = pieceAt(draft.frame, 'stairs', level, c.x, c.z)}
             <rect
               class="cell"
+              class:empty={!hasFloor}
               role="button"
               tabindex="0"
-              aria-label="Square {c.x + 1}, {c.z + 1}: {nameOf(c.key)}"
-              x={c.x * U}
-              y={c.z * U}
+              aria-label="Square {c.x}, {c.z}"
+              x={px(c.x)}
+              y={py(c.z)}
               width={U}
               height={U}
-              fill={TINT[plan.rooms[lit ? brush : c.key] ?? 'hall']}
-              fill-opacity={lit ? 0.95 : 0.7}
+              fill={lit ? (tool === 'erase' ? '#d46a6a' : TINT[roomUse]) : hasFloor ? TINT[use] : 'transparent'}
+              fill-opacity={lit ? 0.85 : hasFloor ? 0.65 : 1}
               onpointerdown={(e) => {
                 (e.target as Element).releasePointerCapture?.(e.pointerId);
-                from = over = { x: c.x, z: c.z };
+                if (tool === 'floor' || tool === 'erase') from = over = { x: c.x, z: c.z };
+                else if (tool === 'stairs') cycleStairs(c.x, c.z);
               }}
-              onpointerenter={() => from && (over = { x: c.x, z: c.z })}
-              onkeydown={(e) => (e.key === 'Enter' || e.key === ' ') && (e.preventDefault(), paint([c]))}
+              onpointerenter={() => from && (tool === 'floor' || tool === 'erase') && (over = { x: c.x, z: c.z })}
+              onkeydown={(e) => {
+                if (e.key !== 'Enter' && e.key !== ' ') return;
+                e.preventDefault();
+                if (tool === 'floor' || tool === 'erase') paintRect([c], tool === 'erase');
+                else if (tool === 'stairs') cycleStairs(c.x, c.z);
+              }}
             />
-            {#if plan.floors[level]![c.z]![c.x + 1] !== undefined && plan.floors[level]![c.z]![c.x + 1] !== c.key}<line
-                class="inner"
-                x1={(c.x + 1) * U}
-                x2={(c.x + 1) * U}
-                y1={c.z * U}
-                y2={(c.z + 1) * U}
-              />{/if}
-            {#if plan.floors[level]![c.z + 1] && plan.floors[level]![c.z + 1]![c.x] !== c.key}<line
-                class="inner"
-                x1={c.x * U}
-                x2={(c.x + 1) * U}
-                y1={(c.z + 1) * U}
-                y2={(c.z + 1) * U}
-              />{/if}
+            {#if st}
+              <text class="stairs" x={px(c.x) + U / 2} y={py(c.z) + U / 2 + 3}>
+                {{ n: '↑', s: '↓', e: '→', w: '←' }[st.to ?? 'n']}
+              </text>
+            {/if}
           {/each}
-          {#each letters as key (key)}
-            {@const mine = CELLS.filter((c) => c.key === key)}
-            {@const x = (mine.reduce((n, c) => n + c.x + 0.5, 0) / mine.length) * U}
-            {@const y = (mine.reduce((n, c) => n + c.z + 0.5, 0) / mine.length) * U}
-            <text {x} y={y + 2}>{nameOf(key)}</text>
+
+          {#each edges as e (e.key)}
+            {@const flat = e.axis === 'x'}
+            {@const w = pieceAt(draft.frame, 'wall', level, e.x, e.z, e.axis)}
+            {@const bm = pieceAt(draft.frame, 'beam', level, e.x, e.z, e.axis)}
+            {#if w}
+              <rect
+                class={w.kind === 'low' ? 'low' : (w.opening ?? 'solid')}
+                x={flat ? px(e.x) : px(e.x) - 2}
+                y={flat ? py(e.z) - 2 : py(e.z)}
+                width={flat ? U : 4}
+                height={flat ? 4 : U}
+              />
+            {/if}
+            {#if bm}
+              <rect class="beam" x={flat ? px(e.x) : px(e.x) - 1.5} y={flat ? py(e.z) - 1.5 : py(e.z)} width={flat ? U : 3} height={flat ? 3 : U} />
+            {/if}
+            {#if tool === 'wall' || tool === 'frame'}
+              <rect
+                class="grab"
+                role="button"
+                tabindex="0"
+                aria-label="{tool === 'frame' ? 'Beam' : 'Wall'} {e.x}, {e.z} {e.axis}"
+                x={flat ? px(e.x) + 3 : px(e.x) - 6}
+                y={flat ? py(e.z) - 6 : py(e.z) + 3}
+                width={flat ? U - 6 : 12}
+                height={flat ? 12 : U - 6}
+                onclick={() => cycleEdge(e.x, e.z, e.axis)}
+                onkeydown={(ev) => (ev.key === 'Enter' || ev.key === ' ') && (ev.preventDefault(), cycleEdge(e.x, e.z, e.axis))}
+              />
+            {/if}
           {/each}
-          {#each walls as w (w.key)}
-            <g
-              class="wall"
-              role="button"
-              tabindex="0"
-              aria-label="{SIDES[w.side]} wall, part {w.i + 1}: {w.is ? SAYS[w.is] : 'closed'}"
-              onclick={() => openUp(w.key)}
-              onkeydown={(e) => (e.key === 'Enter' || e.key === ' ') && (e.preventDefault(), openUp(w.key))}
-            >
-              <rect class="grab" x={w.x - (w.flat ? 0 : 8)} y={w.y - (w.flat ? 8 : 0)} width={w.flat ? U : 16} height={w.flat ? 16 : U} />
-              <rect class="solid" x={w.x - (w.flat ? 0 : 2.5)} y={w.y - (w.flat ? 2.5 : 0)} width={w.flat ? U : 5} height={w.flat ? 5 : U} />
-              {#if w.is}
-                {@const long = w.is === 'wide' ? 28 : w.is === 'door' ? 14 : 16}
-                <rect
-                  class={w.is}
-                  x={w.flat ? w.x + (U - long) / 2 : w.x - 3.5}
-                  y={w.flat ? w.y - 3.5 : w.y + (U - long) / 2}
-                  width={w.flat ? long : 7}
-                  height={w.flat ? 7 : long}
-                />
-              {/if}
-            </g>
+
+          {#each corners as co (co.key)}
+            {@const post = pieceAt(draft.frame, 'post', level, co.x, co.z)}
+            {#if post}<circle class="post" cx={px(co.x)} cy={py(co.z)} r="3.5" />{/if}
+            {#if tool === 'frame'}
+              <circle
+                class="grab-post"
+                role="button"
+                tabindex="0"
+                aria-label="Post {co.x}, {co.z}"
+                cx={px(co.x)}
+                cy={py(co.z)}
+                r="6"
+                onclick={() => togglePost(co.x, co.z)}
+                onkeydown={(ev) => (ev.key === 'Enter' || ev.key === ' ') && (ev.preventDefault(), togglePost(co.x, co.z))}
+              />
+            {/if}
           {/each}
-          <text class="front" x={(plan.w * U) / 2} y={plan.d * U + 18}>Front</text>
+
+          <text class="front" x={(gw * U) / 2} y={gd * U + 20}>
+            Front ({bounds.x1 - bounds.x0} × {bounds.z1 - bounds.z0} squares · {((bounds.x1 - bounds.x0) * HOUSE_UNIT).toFixed(1)} × {(
+              (bounds.z1 - bounds.z0) *
+              HOUSE_UNIT
+            ).toFixed(1)} m)
+          </text>
         </svg>
-        <p class="hint">Pick a room, then drag over the squares it should have. Click an outer wall to open it: window, wide window, door.</p>
-        <ul class="rooms">
-          {#each [...letters, ...(letters.includes(brush) ? [] : [brush])] as key (key)}
-            <li class:on={brush === key}>
-              <button
-                type="button"
-                aria-pressed={brush === key}
-                aria-label="Draw {nameOf(key)}"
-                style:background={TINT[plan.rooms[key]!]}
-                onclick={() => (brush = key)}
-              ></button>
-              <select
-                aria-label="What {nameOf(key)} is"
-                value={plan.rooms[key]}
-                onchange={(e) => ((plan.rooms[key] = e.currentTarget.value as RoomUse), (brush = key))}
-              >
-                {#each USES as u (u)}<option value={u}>{USE_NAMES[u]}</option>{/each}
-              </select>
-            </li>
-          {/each}
-          <li><button type="button" class="add" onclick={addRoom}>Another room</button></li>
-        </ul>
+
+        {#if tool === 'floor'}
+          <div class="row uses" role="group" aria-label="Room type">
+            {#each USES as u (u)}
+              <button type="button" class="chip" aria-pressed={roomUse === u} onclick={() => (roomUse = u)}>
+                <i style:background={TINT[u]}></i>{USE_NAMES[u]}
+              </button>
+            {/each}
+          </div>
+        {/if}
+
+        <p class="hint">
+          {#if tool === 'floor'}Pick a room type and drag squares to add floors (and footings on the ground).
+          {:else if tool === 'erase'}Drag over squares to take them out.
+          {:else if tool === 'wall'}Click any edge to cycle: empty → wall → window → wide → door → low wall.
+          {:else if tool === 'frame'}Click corners for posts, edges for beams.
+          {:else}Click a floor square to place stairs or turn them.{/if}
+        </p>
       </section>
 
       <section aria-label="What it becomes">
         <canvas bind:this={canvas} aria-label="The finished house"></canvas>
         <label class="turn">Walk round it <input type="range" min="-3.14" max="3.14" step="0.05" bind:value={turn} /></label>
         <ul class="parts">
-          {#each slots as slot (slot)}
+          {#each structSlots as slot (slot)}
             {@const choices = partsFor(game, slot)}
-            {@const now = choices.find((p) => p.id === plan.parts[slot])}
+            {@const selected = partFor(slot)}
+            {@const now = choices.find((p) => p.id === selected)}
             <li>
               <label>
                 <span>{NAMES[slot]}</span>
-                <select value={plan.parts[slot] ?? ''} onchange={(e) => make(slot, e.currentTarget.value)}>
-                  {#if HOUSE_EXTRAS.includes(slot)}<option value="">None</option>{/if}
+                <select value={selected} onchange={(e) => make(slot, e.currentTarget.value)}>
+                  {#each choices as p (p.id)}<option value={p.id}>{p.label}</option>{/each}
+                </select>
+              </label>
+              <small>{now?.description ?? ''}</small>
+            </li>
+          {/each}
+          {#each extraSlots as slot (slot)}
+            {@const choices = partsFor(game, slot)}
+            {@const selected = draft.fittings?.[slot as ExtraSlot] ?? ''}
+            {@const now = choices.find((p) => p.id === selected)}
+            <li>
+              <label>
+                <span>{NAMES[slot]}</span>
+                <select value={selected} onchange={(e) => make(slot, e.currentTarget.value)}>
+                  <option value="">None</option>
                   {#each choices as p (p.id)}<option value={p.id}>{p.label}</option>{/each}
                 </select>
               </label>
@@ -347,8 +535,12 @@
       {#if fault}<p class="bad" role="status">{fault}</p>
       {:else if sums}
         <p role="status">
-          <b>It will stand.</b> The hardest worked part carries {Math.round(strain * 100)}% of what it could. About {Math.round(sums.hours)} hours of work
-          for one person{sums.goods ? `, ${money(sums.goods)} of material` : ''}{sums.hire ? `, and ${money(sums.hire)} more to have it built` : ''}.
+          <b>It will stand.</b>
+          {Object.keys(draft.frame).length} pieces. Hardest-worked part carries {Math.round(strain * 100)}% of what it could. About {Math.round(
+            sums.hours,
+          )} hours of work{sums.goods ? `, ${money(sums.goods)} of material` : ''}{sums.hire
+            ? `, and ${money(sums.hire)} more to have it built`
+            : ''}.
           {#if game.stat(who, BUILDING) < 15}Your first walls won’t be your best.{/if}
         </p>
       {/if}
@@ -376,7 +568,13 @@
     display: flex;
     flex-wrap: wrap;
     align-items: center;
-    gap: 0.4rem;
+    gap: 0.35rem;
+  }
+  .tools {
+    margin-top: 0.35rem;
+  }
+  .uses {
+    margin-top: 0.35rem;
   }
   button,
   select {
@@ -386,6 +584,17 @@
     background: var(--sunken);
     color: inherit;
     font: inherit;
+  }
+  button.chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.3rem;
+    font-size: 0.78rem;
+  }
+  button.chip i {
+    width: 0.7rem;
+    height: 0.7rem;
+    border-radius: 3px;
   }
   button:not(:disabled) {
     cursor: pointer;
@@ -397,66 +606,80 @@
   button:disabled {
     opacity: 0.55;
   }
-  .step {
-    display: inline-flex;
-    align-items: center;
-    gap: 0.35rem;
-  }
   svg {
     display: block;
     width: 100%;
-    max-height: 21rem;
-    margin-top: 0.5rem;
+    max-height: 22rem;
+    margin-top: 0.45rem;
     touch-action: none;
     user-select: none;
   }
   .cell {
     cursor: crosshair;
-    stroke: rgba(255, 255, 255, 0.14);
+    stroke: rgba(255, 255, 255, 0.16);
     stroke-width: 0.6;
   }
-  .cell:focus-visible,
-  .wall:focus-visible .solid {
-    outline: none;
-    stroke: var(--sodium);
-    stroke-width: 2;
-  }
-  .inner {
-    stroke: #2b2521;
-    stroke-width: 2.4;
-    pointer-events: none;
-  }
-  .wall {
-    cursor: pointer;
-  }
-  .grab {
-    fill: transparent;
+  .cell.empty {
+    stroke: rgba(255, 255, 255, 0.08);
+    stroke-dasharray: 2 2;
   }
   .solid {
     fill: #2b2521;
+    pointer-events: none;
   }
-  .wall:hover .solid {
-    fill: var(--sodium);
+  .low {
+    fill: #7f6c58;
+    pointer-events: none;
+  }
+  .beam {
+    fill: #b8844c;
+    pointer-events: none;
+  }
+  .post {
+    fill: #8d6844;
+    stroke: #2b2521;
+    stroke-width: 0.8;
+    pointer-events: none;
   }
   .window,
   .wide {
     fill: #a9d6ec;
     stroke: #2b2521;
+    stroke-width: 0.7;
+    pointer-events: none;
   }
   .door {
     fill: #c9824b;
     stroke: #2b2521;
+    stroke-width: 0.7;
+    pointer-events: none;
   }
-  svg text {
+  .grab {
+    fill: transparent;
+    cursor: pointer;
+  }
+  .grab:hover {
+    fill: rgba(240, 192, 100, 0.35);
+  }
+  .grab-post {
+    fill: transparent;
+    cursor: pointer;
+  }
+  .grab-post:hover {
+    fill: rgba(240, 192, 100, 0.5);
+  }
+  svg .stairs {
     fill: #17120f;
-    font-size: 7px;
-    font-weight: 600;
+    font-size: 11px;
+    font-weight: 700;
     text-anchor: middle;
     pointer-events: none;
   }
   svg .front {
     fill: var(--muted);
-    font-weight: 400;
+    font-size: 8px;
+    text-anchor: middle;
+    pointer-events: none;
   }
   .hint,
   small {
@@ -467,27 +690,6 @@
     margin: 0;
     padding: 0;
     list-style: none;
-  }
-  .rooms {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 0.4rem;
-  }
-  .rooms li {
-    display: flex;
-    align-items: center;
-    gap: 0.25rem;
-    padding: 0.15rem;
-    border: 1px solid transparent;
-    border-radius: 9px;
-  }
-  .rooms li.on {
-    border-color: var(--sodium);
-  }
-  .rooms li > button:not(.add) {
-    width: 1.7rem;
-    height: 1.7rem;
-    padding: 0;
   }
   canvas {
     display: block;
@@ -508,11 +710,13 @@
   }
   .parts {
     display: grid;
-    gap: 0.4rem;
+    gap: 0.35rem;
+    max-height: 17rem;
+    overflow-y: auto;
   }
   .parts label {
     display: grid;
-    grid-template-columns: 6.5rem 1fr;
+    grid-template-columns: 6rem 1fr;
     align-items: center;
     gap: 0.4rem;
   }
@@ -540,10 +744,6 @@
     button,
     select {
       min-height: 44px;
-    }
-    .rooms li > button:not(.add) {
-      width: 44px;
-      height: 44px;
     }
   }
 </style>

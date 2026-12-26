@@ -6,10 +6,26 @@ import type { Id } from '@lifesim/engine';
 export const CELL = 3;
 export const STOREY = 2.9;
 
-export type Slot = 'footing' | 'floor' | 'wall' | 'inner' | 'roof' | 'gutter' | 'stairs' | 'chimney' | 'wiring' | 'plumbing';
-export const SLOTS_ALL: readonly Slot[] = ['footing', 'floor', 'wall', 'inner', 'roof', 'gutter', 'stairs', 'chimney', 'wiring', 'plumbing'];
+export type ExtraSlot = 'gutter' | 'chimney' | 'wiring' | 'plumbing';
+export type Slot =
+  'footing' | 'floor' | 'post' | 'beam' | 'wall' | 'inner' | 'roof' | 'gutter' | 'stairs' | 'ladder' | 'chimney' | 'wiring' | 'plumbing';
+export const SLOTS_ALL: readonly Slot[] = [
+  'footing',
+  'floor',
+  'post',
+  'beam',
+  'wall',
+  'inner',
+  'roof',
+  'gutter',
+  'stairs',
+  'ladder',
+  'chimney',
+  'wiring',
+  'plumbing',
+];
 /** What a house can do without. */
-export const EXTRAS: readonly Slot[] = ['gutter', 'chimney', 'wiring', 'plumbing'];
+export const EXTRAS: readonly ExtraSlot[] = ['gutter', 'chimney', 'wiring', 'plumbing'];
 export type Opening = 'door' | 'window' | 'wide';
 export type Side = 'n' | 'e' | 's' | 'w';
 export type RoomUse = 'living' | 'kitchen' | 'bedroom' | 'bathroom' | 'study' | 'workshop' | 'hall';

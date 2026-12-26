@@ -19,22 +19,27 @@ import {
   pay,
   registerActionCategory,
   registerActionLauncher,
+  roomsOfPlace,
   say,
   useCharge,
   workingTool,
   worldPositionOf,
-  roomsOfPlace,
 } from '@lifesim/mod-core-life';
 import { moveHome } from '@lifesim/mod-home';
+import { frameBounds, homely, UNIT } from './frame';
 import {
   altered,
   drawingOf,
   estimate,
+  exteriorDoor,
   findLand,
   goodsFor,
   hoursLeft,
+  houseBox,
   housesOf,
   landPrice,
+  methodForItem,
+  migrateHouses,
   neededFor,
   newHouse,
   patchHouse,
@@ -46,17 +51,20 @@ import {
   takeFrom,
   toCome,
   tradeIn,
+  workRemaining,
   worksOn,
   type House,
+  type HouseDraft,
   type LandSpot,
   type ReadyPlan,
 } from './house';
 import { GATHERED, kitOf, MATERIALS, partBook, PARTS, type BuildingPart, type PartNeed } from './parts';
 import { METHODS, type BuildMethod } from './methods';
-import { planFault, type HousePlan } from './plan';
+import { CELL } from './plan';
 import { wontStand } from './structure';
 import { arrivalSays, arrivesAt, bookWork, BUILDING, crewDays, runSites, settleHouse, workOn } from './work';
 
+export * from './frame';
 export * from './house';
 export * from './methods';
 export * from './parts';
@@ -108,22 +116,39 @@ export function landHere(game: Game, who: Id, w: number, d: number): LandSpot | 
   return here && !roomsOfPlace(here).length ? findLand(game.world, here.district, w, d) : null;
 }
 const OWN = 'own';
-const planFrom = (game: Game, who: Id, key: string | undefined): HousePlan | null =>
-  key === OWN ? drawingOf(game, who) : (readyPlans(game).find((r) => r.ready.id === key)?.plan ?? null);
+const draftFrom = (game: Game, who: Id, key: string | undefined): HouseDraft | null =>
+  key === OWN ? drawingOf(game, who) : (readyPlans(game).find((r) => r.ready.id === key)?.draft ?? null);
 /** What was worked out for a drawing before: this is asked for whenever somebody looks at what they could do. */
 const worked = new WeakMap<object, Map<string, unknown>>();
-function once<T>(game: Game, what: string, plan: HousePlan, find: () => T): T {
+function once<T>(game: Game, what: string, draft: HouseDraft, find: () => T): T {
   let known = worked.get(game.content);
   if (!known || known.size > 60) worked.set(game.content, (known = new Map()));
-  const key = [what, kitOf(game.world), game.option('building.pace'), game.option('building.cost'), JSON.stringify(plan)].join('|');
+  const key = [
+    what,
+    kitOf(game.world),
+    String(game.world.flags.techAge ?? ''),
+    game.option('building.pace'),
+    game.option('building.cost'),
+    JSON.stringify(draft),
+  ].join('|');
   if (!known.has(key)) known.set(key, find());
   return known.get(key) as T;
 }
 /** Why a drawing can't be built in this world, or null. */
-export const wontDo = (game: Game, plan: HousePlan): string | null =>
-  once(game, 'fault', plan, () => planFault(plan) ?? wontStand(plan, partBook(game)));
-const costOfPlan = (game: Game, plan: HousePlan) =>
-  once(game, 'cost', plan, () => estimate(game, newHouse(game, game.player.id, { x: 0, z: 0, district: '' }, plan)));
+export const wontDo = (game: Game, draft: HouseDraft): string | null =>
+  once(game, 'fault', draft, () => {
+    const fault = wontStand(draft.frame, partBook(game));
+    if (fault) return fault;
+    if (!exteriorDoor(draft.frame)) return 'It needs a front door on the ground floor.';
+    if (!homely(draft.frame)) return 'Close in at least one room with walls, a roof and a door.';
+    return null;
+  });
+const costOfDraft = (game: Game, draft: HouseDraft) =>
+  once(game, 'cost', draft, () => estimate(game, newHouse(game, game.player.id, { x: 0, z: 0, district: '' }, draft)));
+const cellsOf = (draft: HouseDraft) => {
+  const b = frameBounds(draft.frame);
+  return { w: Math.max(1, Math.ceil(((b.x1 - b.x0) * UNIT) / CELL)), d: Math.max(1, Math.ceil(((b.z1 - b.z0) * UNIT) / CELL)) };
+};
 
 const HAMMERS = ['tool:hammer', 'tool:fixing'];
 const holds = (game: Game, who: Id, tags: readonly string[]) =>
@@ -132,7 +157,16 @@ const holds = (game: Game, who: Id, tags: readonly string[]) =>
 export const building: ModDefinition = {
   id: 'building',
   name: 'Building',
-  version: '0.1.0',
+  version: '0.2.0',
+  migrations: [
+    {
+      to: '0.2.0',
+      describe: 'Convert saved houses and drawings from square plans to individual pieces.',
+      run(world, { content }) {
+        migrateHouses(world, content);
+      },
+    },
+  ],
   description: 'Houses of your own: draw one, find land, and build it piece by piece, or pay people to. Everything rests on something.',
   requires: { 'core-life': '^0.3.2', home: '^0.1.0' },
   loadAfter: ['crafting', 'timber', 'power', 'water', 'bank', 'phone', 'style'],
@@ -202,7 +236,7 @@ export const building: ModDefinition = {
       surfaces: ['rail', 'act'],
       resolve: ({ game, place }) =>
         place.id === game.player.homeId || housesHere(game, game.player.id).length || landHere(game, game.player.id, 2, 2)
-          ? { label: 'Draw a House…', compactLabel: 'Draw…', subtitle: 'Rooms, walls and what they are made of', target: { kind: 'house' } }
+          ? { label: 'Draw a House…', compactLabel: 'Draw…', subtitle: 'Pieces, rooms, walls and what they are made of', target: { kind: 'house' } }
           : null,
     });
     api.system({ id: 'building.sites', every: 60, run: runSites });
@@ -223,7 +257,7 @@ export const building: ModDefinition = {
       const h = houses(ctx).find((q) => q.id === id);
       return h ? { h, way } : null;
     };
-    const open = (h: House) => h.todo.length > 0;
+    const open = (h: House) => workRemaining(h) > 0;
 
     api.action({
       ...base,
@@ -232,11 +266,11 @@ export const building: ModDefinition = {
       visible: (ctx) => !!ctx.actor.isPlayer && !!landHere(ctx.game, me(ctx), 2, 2),
       variants(ctx) {
         const mine = drawingOf(ctx.game, me(ctx));
-        const all = readyPlans(ctx.game).map(({ ready, plan }) => ({ key: ready.id, label: ready.label, text: ready.description, plan }));
-        if (mine) all.unshift({ key: OWN, label: 'Your own drawing', text: 'What you drew.', plan: mine });
+        const all = readyPlans(ctx.game).map(({ ready, draft }) => ({ key: ready.id, label: ready.label, text: ready.description, draft }));
+        if (mine) all.unshift({ key: OWN, label: 'Your own drawing', text: 'What you drew.', draft: mine });
         const price = landPrice(ctx.game);
-        return all.map(({ key, label, text, plan }) => {
-          const e = costOfPlan(ctx.game, plan);
+        return all.map(({ key, label, text, draft }) => {
+          const e = costOfDraft(ctx.game, draft);
           const trade = tradeIn(ctx.game.world);
           const cost = trade ? ` Material about ${money(e.goods)}, and ${money(e.hire)} more if others build it.` : '';
           return {
@@ -248,25 +282,27 @@ export const building: ModDefinition = {
       },
       available(ctx) {
         const { game } = ctx;
-        const plan = planFrom(game, me(ctx), ctx.variant?.key);
-        if (!plan) return 'There is no drawing yet.';
-        const wrong = wontDo(game, plan);
+        const draft = draftFrom(game, me(ctx), ctx.variant?.key);
+        if (!draft) return 'There is no drawing yet.';
+        const wrong = wontDo(game, draft);
         if (wrong) return wrong;
-        const spot = landHere(game, me(ctx), plan.w, plan.d);
-        if (!spot || spot.w < plan.w || spot.d < plan.d) return 'There isn’t enough room for it here.';
-        if (Object.values(housesOf(game.world)).some((h) => h.own === me(ctx) && h.todo.length && !h.crew))
+        const { w, d } = cellsOf(draft);
+        const spot = landHere(game, me(ctx), w, d);
+        if (!spot || spot.w < w || spot.d < d) return 'There isn’t enough room for it here.';
+        if (Object.values(housesOf(game.world)).some((h) => h.own === me(ctx) && workRemaining(h) > 0 && !h.crew))
           return 'Finish the one you have begun first.';
         return game.stat(me(ctx), MONEY) >= landPrice(game) || 'You can’t afford the land.';
       },
       minutes: 30,
       perform(ctx) {
         const { game } = ctx;
-        const plan = planFrom(game, me(ctx), ctx.variant?.key);
-        const spot = plan && landHere(game, me(ctx), plan.w, plan.d);
-        if (!plan || !spot) return;
+        const draft = draftFrom(game, me(ctx), ctx.variant?.key);
+        const size = draft && cellsOf(draft);
+        const spot = size && landHere(game, me(ctx), size.w, size.d);
+        if (!draft || !spot) return;
         const price = landPrice(game);
         if (price) pay(game, me(ctx), -price, { with: 'Land', category: 'housing', note: 'A piece of land' });
-        game.emit('building.house', { house: newHouse(game, me(ctx), spot, structuredClone(plan)) });
+        game.emit('building.house', { house: newHouse(game, me(ctx), spot, structuredClone(draft)) });
         game.narrate(say(game, 'building.start', {}, { who: me(ctx) }), 'good');
       },
     });
@@ -291,11 +327,15 @@ export const building: ModDefinition = {
         if (!c) return true;
         const next = toCome(game, c.h)[0]!;
         if (isStormy(game.world)) return 'Not in this weather.';
-        if (next.kind === 'footing' && kitOf(game.world) !== 'station' && !holds(game, me(ctx), ['tool:digging']))
-          return 'You need a spade for the foundation.';
-        if (next.kind !== 'footing' && !holds(game, me(ctx), HAMMERS)) return 'You need a hammer and a saw. A toolbox has both.';
+        const byBot = next.kind === 'piece' && methodForItem(game, next.piece)?.by === 'bot';
+        if (!byBot) {
+          if (next.kind === 'piece' && next.piece.kind === 'footing' && kitOf(game.world) !== 'station' && !holds(game, me(ctx), ['tool:digging']))
+            return 'You need a spade for the foundation.';
+          if ((next.kind !== 'piece' || next.piece.kind !== 'footing') && !holds(game, me(ctx), HAMMERS))
+            return 'You need a hammer and a saw. A toolbox has both.';
+        }
         if (game.stat(me(ctx), 'need.energy') < 12) return 'You are too tired to lift anything.';
-        if (c.h.into > 0) return true;
+        if (c.h.into > 0 && (!c.h.working || c.h.working === next.id)) return true;
         const { short } = takeFrom(game, c.h.stock, neededFor(game, c.h, [next]));
         return !short.length || `There is no material left: it takes ${needSays(short)}.`;
       },
@@ -318,7 +358,7 @@ export const building: ModDefinition = {
         const work = workOn(game, c.h, hours * (drill ? 1.3 : 1), game.stat(me(ctx), BUILDING));
         bookWork(game, c.h, work);
         const now = housesOf(game.world)[c.h.id]!;
-        if (!now.todo.length) return void game.narrate(say(game, 'building.done', {}, { who: me(ctx) }), 'good');
+        if (!workRemaining(now)) return void game.narrate(say(game, 'building.done', {}, { who: me(ctx) }), 'good');
         const stopped = work.short.length ? ` Then you run out: it takes ${needSays(work.short)}.` : '';
         game.narrate(`${say(game, 'building.work', { stage: work.stage ?? 'the house' }, { who: me(ctx) })}${stopped}`, stopped ? 'warn' : 'info');
       },
@@ -327,11 +367,16 @@ export const building: ModDefinition = {
     /** What it still takes that isn't lying there or on its way. */
     const missing = (game: Game, h: House, all: boolean): PartNeed[] => {
       const left = toCome(game, h);
-      const kind = left[0]?.kind;
-      const level = left[0]?.level;
+      const first = left[0];
       const heap = { ...h.stock };
       for (const c of h.coming ?? []) for (const [id, n] of Object.entries(c.items)) heap[id] = (heap[id] ?? 0) + n;
-      return takeFrom(game, heap, neededFor(game, h, all ? left : left.filter((p) => p.kind === kind && p.level === level))).short;
+      const scope =
+        all || !first
+          ? left
+          : first.kind === 'piece'
+            ? left.filter((i) => i.kind === 'piece' && i.piece.kind === first.piece.kind && i.piece.level === first.piece.level)
+            : [first];
+      return takeFrom(game, heap, neededFor(game, h, scope)).short;
     };
     const costs = (game: Game, needs: PartNeed[]) => Math.round(needs.reduce((n, k) => n + k.n * (goodsFor(game, k)?.price ?? 0), 0));
     api.action({
@@ -432,7 +477,7 @@ export const building: ModDefinition = {
         ctx.game.narrate(say(ctx.game, 'building.gather', {}, { who: me(ctx) }), 'info');
       },
     });
-    const spare = (h: House) => !h.todo.length && Object.values(h.stock).some((n) => n > 0);
+    const spare = (h: House) => !workRemaining(h) && Object.values(h.stock).some((n) => n > 0);
     api.action({
       ...base,
       id: 'building.leftovers',
@@ -511,30 +556,34 @@ export const building: ModDefinition = {
       id: 'building.alter',
       label: 'Rebuild it by your drawing',
       visible: (ctx) =>
-        !!drawingOf(ctx.game, me(ctx)) && houses(ctx).some((h) => altered(ctx.game, h, drawingOf(ctx.game, me(ctx))!).todo.length > h.todo.length),
+        !!drawingOf(ctx.game, me(ctx)) &&
+        houses(ctx).some((h) => workRemaining(altered(ctx.game, h, drawingOf(ctx.game, me(ctx))!)) > workRemaining(h)),
       variants: (ctx) =>
-        each(ctx, (h) => altered(ctx.game, h, drawingOf(ctx.game, me(ctx))!).todo.length > h.todo.length, (h) => {
+        each(ctx, (h) => workRemaining(altered(ctx.game, h, drawingOf(ctx.game, me(ctx))!)) > workRemaining(h), (h) => {
           const next = { ...h, ...altered(ctx.game, h, drawingOf(ctx.game, me(ctx))!) };
           const e = estimate(ctx.game, next);
-          return [{ key: 'own', label: 'Rebuild it by your drawing', description: `${next.todo.length} pieces to put up, about ${Math.round(e.hours)} hours of work. What stays the same stays standing.` }];
+          const count = workRemaining(next);
+          return [{ key: 'own', label: 'Rebuild it by your drawing', description: `${count} piece${count > 1 ? 's' : ''} to put up, about ${Math.round(e.hours)} hours of work. What stays the same stays standing.` }];
         }), // prettier-ignore
       available(ctx) {
-        const plan = drawingOf(ctx.game, me(ctx));
+        const draft = drawingOf(ctx.game, me(ctx));
         const c = chosen(ctx);
-        if (!plan || !c) return true;
-        const wrong = wontDo(ctx.game, plan);
+        if (!draft || !c) return true;
+        const wrong = wontDo(ctx.game, draft);
         if (wrong) return wrong;
         if (c.h.crew) return 'Send the builders home first.';
-        const grows = plan.w > c.h.plan.w || plan.d > c.h.plan.d;
-        const land = grows ? landHere(ctx.game, me(ctx), plan.w, plan.d) : null;
-        return !grows || (!!land && land.w >= plan.w && land.d >= plan.d) || 'There isn’t enough room beside it.';
+        const wasBox = houseBox(c.h);
+        const nextSize = cellsOf(draft);
+        const grows = nextSize.w * CELL > wasBox.w + 0.01 || nextSize.d * CELL > wasBox.d + 0.01;
+        const land = grows ? landHere(ctx.game, me(ctx), nextSize.w, nextSize.d) : null;
+        return !grows || (!!land && land.w >= nextSize.w && land.d >= nextSize.d) || 'There isn’t enough room beside it.';
       },
       minutes: 60,
       perform(ctx) {
-        const plan = drawingOf(ctx.game, me(ctx));
+        const draft = drawingOf(ctx.game, me(ctx));
         const c = chosen(ctx);
-        if (!plan || !c) return;
-        patchHouse(ctx.game, c.h.id, altered(ctx.game, c.h, structuredClone(plan)));
+        if (!draft || !c) return;
+        patchHouse(ctx.game, c.h.id, altered(ctx.game, c.h, structuredClone(draft)), ['working']);
         settleHouse(ctx.game, c.h.id);
         ctx.game.narrate(say(ctx.game, 'building.alter', {}, { who: me(ctx) }), 'info');
       },

@@ -56,6 +56,7 @@ describe('a house as pieces', () => {
     expect(cantPlace(f, P('floor', 1, 6, 6), reach)).toMatch(/Nothing would hold it/);
     expect(cantPlace(f, P('wall', 0, 0, 0, { axis: 'x' }), reach)).toMatch(/already/);
     expect(cantPlace(f, P('beam', 0, 1, 2, { axis: 'x' }), () => 1)).toMatch(/both ends/);
+    expect(cantPlace(f, P('floor', 1, 1, 1), () => 0)).toMatch(/Nothing would hold it/);
   });
 
   it('can have a porch on posts, a balcony and a low wall round it', () => {

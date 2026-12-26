@@ -1,19 +1,57 @@
-// A house somebody is having built or has built: where it stands, what it is meant to be, and how far it has got.
-import { type Game, type Id, type ModApi, type Place, type RoomDef, type World } from '@lifesim/engine';
+// A house somebody is having built or has built: where its peg sits, the pieces standing right now, the blueprint pieces still
+// to come, and optional house-wide fittings. Everything (structure, cost, work, rooms, maps and views) reads these same pieces.
+import { type Content, type Game, type Id, type ModApi, type Place, type RoomDef, type World } from '@lifesim/engine';
 import { OWN_HOUSE, WILD_PLACE } from '@lifesim/mod-core-life';
-import { kitOf, needsOf, partBook, partOf, partsFor, SOLD, spansOf, type PartNeed } from './parts';
-import { CELL, entryRoom, NEEDED, piecesOf, roomBoxes, type HousePlan, type Piece, type RoomUse, type Slot } from './plan';
+import {
+  besideEdge,
+  frameBounds,
+  frameBox,
+  framed,
+  holdsUp,
+  homely,
+  inOrder,
+  planUses,
+  roomsIn,
+  stillUp,
+  UNIT,
+  type Frame,
+  type FrameKind,
+  type Placed,
+} from './frame';
+import { hoursBy, methodsFor, type BuildMethod } from './methods';
+import { fittingNeeds, kitOf, partBook, partsFor, placedHours, placedNeeds, reachOf, SOLD, type PartBook, type PartNeed } from './parts';
+import { CELL, EXTRAS, SLOTS_ALL, type ExtraSlot, type HousePlan, type RoomUse, type Slot } from './plan';
+
+export interface Fitting {
+  part: Id;
+  done: boolean;
+}
+
+/** A house before it is started, or while being edited on the drawing board. */
+export interface HouseDraft {
+  frame: Frame;
+  fittings?: Partial<Record<ExtraSlot, Id>>;
+  /** Room use by 1.5 m square `${level}:${x}:${z}`. */
+  uses?: Record<string, RoomUse>;
+}
 
 export interface House {
   id: string;
   own: Id;
   name: string;
-  /** The middle of it. Its front looks south. */
+  /** World position of grid corner (0, 0) (the peg). East is +x, south is +z. */
   at: { x: number; z: number };
   district: Id;
-  plan: HousePlan;
-  /** Pieces still to come, in the order they are built, and the hours that have gone into the first of them. */
-  todo: string[];
+  /** Pieces standing right now. */
+  frame: Frame;
+  /** Blueprint pieces still to be built. */
+  draft: Frame;
+  /** Optional house-wide fittings (gutters, chimney, wiring, plumbing). */
+  fittings?: Partial<Record<ExtraSlot, Fitting>>;
+  /** Room uses by 1.5 m square `${level}:${x}:${z}`. */
+  uses?: Record<string, RoomUse>;
+  /** Active work item (`frameId` or `fit:<slot>`) and hours already put into it. */
+  working?: string;
   into: number;
   /** Building material lying beside it. */
   stock: Record<Id, number>;
@@ -27,6 +65,8 @@ export interface House {
   place?: Id;
 }
 
+export type WorkItem = { id: string; kind: 'piece'; piece: Placed } | { id: string; kind: 'fitting'; slot: ExtraSlot; part: Id };
+
 export const housesOf = (world: World): Record<string, House> => (world.flags.houses as unknown as Record<string, House> | undefined) ?? {};
 export const houseOfPlace = (world: World, place: Id): House | undefined =>
   place.startsWith('house.') ? Object.values(housesOf(world)).find((h) => h.place === place) : undefined;
@@ -38,7 +78,7 @@ export const landToken = (s: LandSpot): string => ['land', Math.round(s.x * 10),
 export interface LandSpot {
   x: number;
   z: number;
-  /** The most squares there is room for. */
+  /** The most 3 m squares there is room for. */
   w: number;
   d: number;
   district: Id;
@@ -55,21 +95,41 @@ let finder: LandFinder | null = null;
 export const setLandFinder = (f: LandFinder): void => void (finder = f);
 export const findLand: LandFinder = (world, district, w, d) => finder?.(world, district, w, d) ?? null;
 
-export const allPieces = (game: Game, plan: HousePlan): Piece[] => piecesOf(plan, spansOf(plan, partBook(game)));
-/** The pieces that are up. */
-export function madeOf(game: Game, h: House): Set<string> {
-  const todo = new Set(h.todo);
-  return new Set(
-    allPieces(game, h.plan)
-      .map((p) => p.id)
-      .filter((id) => !todo.has(id)),
-  );
+export const wholeFrame = (h: Pick<House, 'frame' | 'draft'>): Frame => ({ ...h.draft, ...h.frame });
+
+export function houseBox(h: Pick<House, 'at' | 'frame' | 'draft'>) {
+  const b = frameBounds(wholeFrame(h));
+  const [minX, maxX] = [h.at.x + b.x0 * UNIT, h.at.x + b.x1 * UNIT];
+  const [minZ, maxZ] = [h.at.z + b.z0 * UNIT, h.at.z + b.z1 * UNIT];
+  return { ...b, minX, maxX, minZ, maxZ, cx: (minX + maxX) / 2, cz: (minZ + maxZ) / 2, w: maxX - minX, d: maxZ - minZ };
 }
-/** Whether it keeps the rain out and has a door: somebody could live in it. */
-export const livable = (game: Game, h: House): boolean => {
-  const kinds = new Map(allPieces(game, h.plan).map((p) => [p.id, p.kind]));
-  return !h.todo.some((id) => NEEDED.has(kinds.get(id)!));
-};
+
+/** A legacy 3 m drawing turned into a 1.5 m piece draft. */
+export function draftFromPlan(plan: HousePlan): HouseDraft {
+  const fittings: Partial<Record<ExtraSlot, Id>> = {};
+  for (const slot of EXTRAS) if (plan.parts[slot]) fittings[slot] = plan.parts[slot]!;
+  return {
+    frame: framed(plan),
+    ...(Object.keys(fittings).length ? { fittings } : {}),
+    uses: planUses(plan),
+  };
+}
+
+export function draftOfHouse(h: Pick<House, 'frame' | 'draft' | 'fittings' | 'uses'>): HouseDraft {
+  const fittings: Partial<Record<ExtraSlot, Id>> = {};
+  for (const slot of EXTRAS) if (h.fittings?.[slot]) fittings[slot] = h.fittings[slot]!.part;
+  return {
+    frame: structuredClone(wholeFrame(h)),
+    ...(Object.keys(fittings).length ? { fittings } : {}),
+    ...(h.uses ? { uses: { ...h.uses } } : {}),
+  };
+}
+
+export const workRemaining = (h: Pick<House, 'draft' | 'fittings'>): number =>
+  Object.keys(h.draft).length + EXTRAS.filter((s) => h.fittings?.[s] && !h.fittings[s]!.done).length;
+export const totalPieces = (h: Pick<House, 'frame' | 'draft' | 'fittings'>): number => Object.keys(h.frame).length + workRemaining(h);
+/** Whether it has a closed, covered room with a door: somebody could live in it. */
+export const livable = (h: Pick<House, 'frame'>): boolean => homely(h.frame);
 
 /** How much work goes into a house, against the real thing. */
 export const PACES: Record<string, number> = { quick: 0.12, usual: 0.35, real: 1 };
@@ -107,7 +167,9 @@ export function goodsFor(game: Game, n: PartNeed): { item: Id; price: number } |
   return def ? { item: def.id, price: (def.price ?? 1) * (tradeIn(game.world)?.goods ?? 1) * costOf(game) } : null;
 }
 
-export const pieceNeeds = (game: Game, h: Pick<House, 'plan'>, p: Piece): PartNeed[] => needsOf(h.plan, p, partBook(game), kitOf(game.world));
+export const itemNeeds = (game: Game, item: WorkItem): PartNeed[] =>
+  item.kind === 'piece' ? placedNeeds(item.piece, partBook(game), kitOf(game.world)) : fittingNeeds(item.part, partBook(game));
+
 const sumNeeds = (lists: PartNeed[][]): PartNeed[] => {
   const all = new Map<string, PartNeed>();
   for (const n of lists.flat()) {
@@ -117,13 +179,52 @@ const sumNeeds = (lists: PartNeed[][]): PartNeed[] => {
   }
   return [...all.values()];
 };
-/** The pieces still to come, first to last. The first has its material already once work on it has begun. */
-export function toCome(game: Game, h: House): Piece[] {
-  const by = new Map(allPieces(game, h.plan).map((p) => [p.id, p]));
-  return h.todo.flatMap((id) => by.get(id) ?? []);
+
+/** The pieces and fittings still to come, in build order respecting structural support. */
+export function toCome(game: Game, h: Pick<House, 'frame' | 'draft' | 'fittings' | 'working'>): WorkItem[] {
+  const reach = reachOf(partBook(game));
+  const sim: Record<string, Placed> = { ...h.frame };
+  let left = inOrder(h.draft);
+  const out: WorkItem[] = [];
+  if (h.working && h.draft[h.working] && holdsUp(sim, h.draft[h.working]!, reach).length) {
+    const first = h.draft[h.working]!;
+    out.push({ id: h.working, kind: 'piece', piece: first });
+    sim[h.working] = first;
+    left = left.filter(([id]) => id !== h.working);
+  }
+  while (left.length) {
+    const next: [string, Placed][] = [];
+    let progressed = false;
+    for (const entry of left) {
+      const [id, p] = entry;
+      if (holdsUp(sim, p, reach).length) {
+        out.push({ id, kind: 'piece', piece: p });
+        sim[id] = p;
+        progressed = true;
+      } else next.push(entry);
+    }
+    if (!progressed) {
+      for (const [id, p] of next) out.push({ id, kind: 'piece', piece: p });
+      break;
+    }
+    left = next;
+  }
+  for (const slot of EXTRAS) {
+    const fit = h.fittings?.[slot];
+    if (fit && !fit.done) out.push({ id: `fit:${slot}`, kind: 'fitting', slot, part: fit.part });
+  }
+  if (h.working?.startsWith('fit:')) {
+    const idx = out.findIndex((i) => i.id === h.working);
+    if (idx > 0 && !out.slice(0, idx).some((i) => i.kind === 'piece')) {
+      const [picked] = out.splice(idx, 1);
+      out.unshift(picked!);
+    }
+  }
+  return out;
 }
-export const neededFor = (game: Game, h: House, pieces: readonly Piece[]): PartNeed[] =>
-  sumNeeds(pieces.filter((p) => !(p.id === h.todo[0] && h.into > 0)).map((p) => pieceNeeds(game, h, p)));
+
+export const neededFor = (game: Game, h: Pick<House, 'into' | 'working'>, items: readonly WorkItem[]): PartNeed[] =>
+  sumNeeds(items.filter((item, i) => !(i === 0 && h.into > 0 && (!h.working || h.working === item.id))).map((item) => itemNeeds(game, item)));
 
 const answers = (game: Game, id: Id, n: PartNeed): boolean => (n.item ? id === n.item : !!game.content.items.get(id)?.tags.includes(n.tag!));
 export const heldFor = (game: Game, from: Readonly<Record<Id, number>>, n: PartNeed): number =>
@@ -145,12 +246,30 @@ export function takeFrom(game: Game, from: Readonly<Record<Id, number>>, needs: 
   return { use, short };
 }
 
-/** Hours one piece takes in this world, for somebody who knows how. */
-export const hoursFor = (game: Game, plan: HousePlan, p: Piece): number => {
-  const hours = (partOf(plan, p, partBook(game))?.hours ?? 1) + (p.opening ? 1.5 : 0);
-  return Math.round(hours * paceOf(game) * 100) / 100;
-};
-export const hoursLeft = (game: Game, h: House): number => Math.max(0, toCome(game, h).reduce((n, p) => n + hoursFor(game, h.plan, p), 0) - h.into);
+/** The method used to put up a piece in this world: hand methods unless a crew brings machines (Step 5 adds player machines). */
+export function methodForItem(game: Game, p: Placed, crew = false): BuildMethod | undefined {
+  const all = methodsFor(game, p);
+  return crew ? all[0] : (all.find((m) => m.by !== 'machine') ?? all[0]);
+}
+
+/** Unscaled base hours of a piece or fitting (used for hire billing). */
+export const itemBaseHours = (game: Game, item: WorkItem): number =>
+  item.kind === 'piece' ? placedHours(item.piece, partBook(game)) : (partBook(game)(item.part)?.hours ?? 4);
+
+/** Hours one work item takes in this world, for somebody who knows how (or a crew). */
+export function itemHours(game: Game, item: WorkItem, opts?: { crew?: boolean; people?: number }): number {
+  const base = itemBaseHours(game, item);
+  const byMethod =
+    item.kind === 'piece'
+      ? (() => {
+          const m = methodForItem(game, item.piece, opts?.crew);
+          return m ? hoursBy(m, base, opts?.people ?? 1) : base;
+        })()
+      : base;
+  return Math.max(0.02, Math.round(byMethod * paceOf(game) * 100) / 100);
+}
+
+export const hoursLeft = (game: Game, h: House): number => Math.max(0, toCome(game, h).reduce((n, item) => n + itemHours(game, item), 0) - h.into);
 
 export interface Estimate {
   /** Of one person's work. */
@@ -164,24 +283,29 @@ export function estimate(game: Game, h: House): Estimate {
   const left = toCome(game, h);
   const needs = neededFor(game, h, left);
   const goods = needs.reduce((n, k) => n + k.n * (goodsFor(game, k)?.price ?? 0), 0);
-  const real = left.reduce((n, p) => n + (partOf(h.plan, p, partBook(game))?.hours ?? 1), 0);
+  const real = left.reduce((n, item) => n + itemBaseHours(game, item), 0);
   return { hours: hoursLeft(game, h), goods: round(goods), hire: round(real * (tradeIn(game.world)?.hire ?? 0) * costOf(game)), needs };
 }
 
 /** The stages people talk about. */
-const STAGE: Record<Slot, string> = {
+const STAGE_FRAME: Record<FrameKind, string> = {
   footing: 'the foundation',
   floor: 'the floors',
+  post: 'the posts',
   wall: 'the walls',
-  inner: 'the inner walls',
+  low: 'the low walls',
+  beam: 'the beams',
   stairs: 'the stairs',
+  ladder: 'the ladders',
   roof: 'the roof',
+};
+const STAGE_FIT: Record<ExtraSlot, string> = {
   gutter: 'the gutters',
   chimney: 'the chimney',
   wiring: 'the wiring',
   plumbing: 'the plumbing',
 };
-export const stageOf = (p: Pick<Piece, 'kind'>): string => STAGE[p.kind];
+export const stageOf = (item: WorkItem): string => (item.kind === 'piece' ? STAGE_FRAME[item.piece.kind] : STAGE_FIT[item.slot]);
 
 const USES: Record<RoomUse, { name: string; kind: string; tags: string[]; text: string }> = {
   living: { name: 'Living room', kind: 'living', tags: ['relax', 'social'], text: 'You know what is behind every wall of it.' },
@@ -194,29 +318,62 @@ const USES: Record<RoomUse, { name: string; kind: string; tags: string[]; text: 
 };
 export const USE_NAMES = Object.fromEntries(Object.entries(USES).map(([k, v]) => [k, v.name])) as Record<RoomUse, string>;
 
-/** The home a finished house is: its rooms where the plan has them, the one behind the front door first. */
+/** A ground-floor exterior door (between a closed room and outdoors or an open porch), preferring one facing south. */
+export function exteriorDoor(f: Frame): Placed | null {
+  const closed = new Set<string>();
+  for (const r of roomsIn(f)) if (r.level === 0 && r.closed) for (const [x, z] of r.squares) closed.add(`${x}:${z}`);
+  const inside = (x: number, z: number) => (closed.size ? closed.has(`${x}:${z}`) : !!f[`floor:0:${x}:${z}`] || !!f[`footing:0:${x}:${z}`]);
+  const doors = Object.values(f).filter((p) => {
+    if (p.kind !== 'wall' || p.level !== 0 || p.opening !== 'door') return false;
+    const [[ax, az], [bx, bz]] = besideEdge(p.x, p.z, p.axis ?? 'x') as [[number, number], [number, number]];
+    return inside(ax, az) !== inside(bx, bz);
+  });
+  if (!doors.length) return null;
+  const south = doors.find((p) => p.axis === 'x' && inside(p.x, p.z - 1) && !inside(p.x, p.z));
+  return south ?? doors[0]!;
+}
+
+/** The home a finished house is: rooms found from its walls, the one behind the front door first. */
 export function placeOfHouse(game: Game, h: House): Place {
-  const first = entryRoom(h.plan);
-  const boxes = [...(roomBoxes(h.plan) ?? [])].sort((a, b) => a.level - b.level || Number(b.key === first) - Number(a.key === first));
+  const found = roomsIn(h.frame).filter((r) => r.closed && r.covered);
+  const b = frameBounds(h.frame);
+  const door = exteriorDoor(h.frame);
+  const doorSides = door ? besideEdge(door.x, door.z, door.axis ?? 'x') : [];
+  const isEntry = (r: (typeof found)[number]) =>
+    r.level === 0 && (doorSides.some(([dx, dz]) => r.squares.some(([x, z]) => x === dx && z === dz)) || r.doors > 0);
+  const firstIdx = Math.max(0, found.findIndex(isEntry));
+  const sorted = [...found].sort((a, c) => {
+    const aFirst = a === found[firstIdx] ? 1 : 0;
+    const cFirst = c === found[firstIdx] ? 1 : 0;
+    return a.level - c.level || cFirst - aFirst;
+  });
   const count: Partial<Record<RoomUse, number>> = {};
-  const rooms: RoomDef[] = boxes.map((b) => {
-    const u = USES[b.use];
-    const n = (count[b.use] = (count[b.use] ?? 0) + 1);
+  const rooms: RoomDef[] = sorted.map((r) => {
+    const tally = new Map<RoomUse, number>();
+    for (const [x, z] of r.squares) {
+      const use = h.uses?.[`${r.level}:${x}:${z}`];
+      if (use) tally.set(use, (tally.get(use) ?? 0) + 1);
+    }
+    const use: RoomUse = [...tally.entries()].sort((a, c) => c[1] - a[1])[0]?.[0] ?? (r.level ? 'bedroom' : 'living');
+    const u = USES[use];
+    const n = (count[use] = (count[use] ?? 0) + 1);
+    const xs = r.squares.map(([x]) => x);
+    const zs = r.squares.map(([, z]) => z);
+    const [rx0, rx1, rz0, rz1] = [Math.min(...xs), Math.max(...xs) + 1, Math.min(...zs), Math.max(...zs) + 1];
     return {
-      id: n > 1 ? `${b.use}-${n}` : b.use,
+      id: n > 1 ? `${use}-${n}` : use,
       name: n > 1 ? `${u.name} ${n}` : u.name,
       kind: u.kind,
       description: u.text,
       tags: u.tags,
-      ...(b.level ? { level: b.level } : {}),
-      at: { x: b.x * CELL, z: b.z * CELL, w: b.w * CELL, d: b.d * CELL },
+      ...(r.level ? { level: r.level } : {}),
+      at: { x: (rx0 - b.x0) * UNIT, z: (rz0 - b.z0) * UNIT, w: (rx1 - rx0) * UNIT, d: (rz1 - rz0) * UNIT },
     };
   });
-  const uses = new Set(boxes.map((b) => b.use));
-  const { parts } = h.plan;
-  const done = (slot: Slot) => !!parts[slot] && !toCome(game, h).some((p) => p.kind === slot);
+  const uses = new Set(rooms.map((r) => r.kind as RoomUse));
   const kit = kitOf(game.world);
   const wired = kit !== 'medieval';
+  const fitDone = (slot: ExtraSlot) => !!h.fittings?.[slot]?.done;
   return {
     id: `house.${h.id}`,
     name: h.name,
@@ -232,8 +389,8 @@ export function placeOfHouse(game: Game, h: House): Place {
       ...(uses.has('bedroom') || uses.has('living') ? ['bed'] : []),
       ...(uses.has('bathroom') ? ['shower'] : []),
       ...(uses.has('workshop') ? ['workshop'] : []),
-      ...(wired && done('wiring') ? ['tv'] : wired ? ['no-wiring'] : []),
-      ...(wired && !done('plumbing') ? ['no-pipes'] : []),
+      ...(wired && fitDone('wiring') ? ['tv'] : wired ? ['no-wiring'] : []),
+      ...(wired && !fitDone('plumbing') ? ['no-pipes'] : []),
     ],
     description: 'A house of your own, and you were there for every bit of it.',
     public: false,
@@ -282,7 +439,7 @@ export const READY: readonly ReadyPlan[] = [
 export function usualParts(game: Game, asked: Partial<Record<Slot, Id>> = {}): HousePlan['parts'] {
   const kit = kitOf(game.world);
   const out: HousePlan['parts'] = {};
-  for (const slot of ['footing', 'floor', 'wall', 'inner', 'roof', 'gutter', 'stairs', 'chimney', 'wiring', 'plumbing'] as const) {
+  for (const slot of SLOTS_ALL) {
     const all = partsFor(game, slot);
     const usual = all.find((p) => p.id === asked[slot]) ?? all.find((p) => p.id === USUAL[kit]?.[slot]) ?? all[0];
     if (usual) out[slot] = usual.id;
@@ -291,21 +448,146 @@ export function usualParts(game: Game, asked: Partial<Record<Slot, Id>> = {}): H
   return out;
 }
 const USUAL: Record<string, Partial<Record<Slot, Id>>> = {
-  modern: { wall: 'wall.frame', roof: 'roof.tiles' },
-  medieval: { footing: 'footing.stone', wall: 'wall.wattle', roof: 'roof.thatch', inner: 'inner.boards' },
-  ruined: { footing: 'footing.posts', wall: 'wall.salvage', roof: 'roof.sheet', inner: 'inner.boards' },
+  modern: { wall: 'wall.frame', roof: 'roof.tiles', post: 'post.wood', beam: 'beam.wood', ladder: 'ladder.wood' },
+  medieval: {
+    footing: 'footing.stone',
+    wall: 'wall.wattle',
+    roof: 'roof.thatch',
+    inner: 'inner.boards',
+    post: 'post.wood',
+    beam: 'beam.wood',
+    ladder: 'ladder.wood',
+  },
+  ruined: {
+    footing: 'footing.posts',
+    wall: 'wall.salvage',
+    roof: 'roof.sheet',
+    inner: 'inner.boards',
+    post: 'post.wood',
+    beam: 'beam.wood',
+    ladder: 'ladder.wood',
+  },
+  'sci-fi': { post: 'post.hull', beam: 'beam.hull', ladder: 'ladder.metal' },
+  station: { post: 'post.hull', beam: 'beam.hull', ladder: 'ladder.metal' },
+  otherworld: { post: 'post.hull', beam: 'beam.hull', ladder: 'ladder.metal' },
 };
-export const readyPlans = (game: Game): { ready: ReadyPlan; plan: HousePlan }[] =>
+export const readyPlans = (game: Game): { ready: ReadyPlan; plan: HousePlan; draft: HouseDraft }[] =>
   (game.content.customRegistry<ReadyPlan>('house-plans')?.all() ?? [])
     .filter((r) => !r.kits || r.kits.includes(kitOf(game.world)))
-    .map((ready) => ({ ready, plan: { ...structuredClone(ready.plan), parts: usualParts(game, ready.parts) } }));
+    .map((ready) => {
+      const plan: HousePlan = { ...structuredClone(ready.plan), parts: usualParts(game, ready.parts) };
+      return { ready, plan, draft: draftFromPlan(plan) };
+    });
 
-type Saved = { house: House } | { gone: string } | { id: string; patch: Partial<House>; drop?: (keyof House)[] } | Step;
-/** Work that was done: which pieces are finished, how far the next one is, and what was used up. */
+/** Maps a 1.5 m framed piece back to its legacy 3 m piece id for `0.1.0 -> 0.2.0` migration. */
+function legacyIdOf(p: Placed, plan: HousePlan): string | null {
+  const [W, D] = [plan.w * (CELL / UNIT), plan.d * (CELL / UNIT)];
+  if (p.kind === 'footing') return `f:${Math.floor(p.x / 2)}:${Math.floor(p.z / 2)}`;
+  if (p.kind === 'floor') return `d:${p.level}:${Math.floor(p.x / 2)}:${Math.floor(p.z / 2)}`;
+  if (p.kind === 'roof') return `r:${Math.floor(p.x / 2)}:${Math.floor(p.z / 2)}`;
+  if (p.kind === 'stairs') return `s:${p.level + 1}`;
+  if (p.kind === 'wall') {
+    if (p.axis === 'x' && p.z === 0) return `w:${p.level}:n:${Math.floor(p.x / 2)}`;
+    if (p.axis === 'x' && p.z === D) return `w:${p.level}:s:${Math.floor(p.x / 2)}`;
+    if (p.axis === 'z' && p.x === 0) return `w:${p.level}:w:${Math.floor(p.z / 2)}`;
+    if (p.axis === 'z' && p.x === W) return `w:${p.level}:e:${Math.floor(p.z / 2)}`;
+    if (p.axis === 'x') return `i:${p.level}:${Math.floor(p.x / 2)}:${Math.floor((p.z - 1) / 2)}:s`;
+    return `i:${p.level}:${Math.floor((p.x - 1) / 2)}:${Math.floor(p.z / 2)}:e`;
+  }
+  return null;
+}
+
+const isLegacyHouse = (raw: unknown): raw is Record<string, unknown> & { plan: HousePlan; todo?: string[]; at: { x: number; z: number } } =>
+  !!raw && typeof raw === 'object' && 'plan' in raw && !('frame' in raw);
+
+/** Convert a `0.1.0` drawing-based house into a `0.2.0` piece-based house. Idempotent for already-migrated houses. */
+export function migrateHouse(raw: unknown, book: PartBook): House {
+  if (!isLegacyHouse(raw)) return raw as House;
+  const plan = raw.plan;
+  const todo = new Set<string>(Array.isArray(raw.todo) ? raw.todo : []);
+  const all = framed(plan);
+  const frame: Record<string, Placed> = {};
+  const draft: Record<string, Placed> = {};
+  const oldWorn = (raw.worn as Record<string, number> | undefined) ?? {};
+  const worn: Record<string, number> = {};
+  for (const [id, piece] of Object.entries(all)) {
+    const oldId = legacyIdOf(piece, plan);
+    if (oldId && !todo.has(oldId)) {
+      frame[id] = piece;
+      if (oldWorn[oldId] !== undefined) worn[id] = oldWorn[oldId]!;
+    } else draft[id] = piece;
+  }
+  // Ensure the built frame is self-supporting.
+  const up = stillUp(frame, reachOf(book));
+  for (const [id, piece] of Object.entries(frame)) {
+    if (!up.has(id)) {
+      delete frame[id];
+      draft[id] = piece;
+      delete worn[id];
+    }
+  }
+  const fittings: Partial<Record<ExtraSlot, Fitting>> = {};
+  const fitId: Record<ExtraSlot, string> = { gutter: 'g:n', chimney: 'c', wiring: 'e', plumbing: 'p' };
+  for (const slot of EXTRAS) {
+    const part = plan.parts[slot];
+    if (!part) continue;
+    const done = slot === 'gutter' ? !todo.has('g:n') && !todo.has('g:s') : !todo.has(fitId[slot]);
+    fittings[slot] = { part, done };
+  }
+  const out: House = {
+    id: String(raw.id),
+    own: String(raw.own),
+    name: String(raw.name),
+    at: { x: raw.at.x - (plan.w * CELL) / 2, z: raw.at.z - (plan.d * CELL) / 2 },
+    district: String(raw.district),
+    frame,
+    draft,
+    ...(Object.keys(fittings).length ? { fittings } : {}),
+    uses: planUses(plan),
+    into: 0,
+    stock: structuredClone((raw.stock as Record<Id, number> | undefined) ?? {}),
+    ...(raw.coming ? { coming: structuredClone(raw.coming as House['coming']) } : {}),
+    ...(raw.crew ? { crew: structuredClone(raw.crew as House['crew']) } : {}),
+    worn,
+    at0: Number(raw.at0 ?? 0),
+    ...(raw.place ? { place: String(raw.place) } : {}),
+  };
+  return out;
+}
+
+/** Migrate all saved `0.1.0` houses and drawings in a world. */
+export function migrateHouses(world: World, content: Content): void {
+  const reg = content.customRegistry<{ id: Id; spans?: number; slot: Slot }>('building-parts');
+  const book: PartBook = (id) => (id ? (reg?.get(id) as ReturnType<PartBook>) : undefined);
+  const rawHouses = world.flags.houses as unknown as Record<string, unknown> | undefined;
+  if (rawHouses && typeof rawHouses === 'object') {
+    const next: Record<string, House> = {};
+    for (const [id, h] of Object.entries(rawHouses)) next[id] = migrateHouse(h, book);
+    world.flags.houses = next as never;
+  }
+  for (const ch of Object.values(world.characters)) {
+    const drawn = ch.flags.houseDrawing as unknown;
+    if (drawn && typeof drawn === 'object' && 'floors' in drawn && !('frame' in drawn)) {
+      ch.flags.houseDrawing = draftFromPlan(drawn as HousePlan) as never;
+    }
+  }
+}
+
+type Saved =
+  | { house: House }
+  | { gone: string }
+  | { id: string; patch: Partial<House>; drop?: (keyof House)[] }
+  | { id: string; put: Placed; built?: boolean }
+  | { id: string; remove: string[] }
+  | { id: string; paint: { piece: string; c?: string } }
+  | Step;
+
+/** Work that was done: which pieces/fittings are finished, how far the next one is, and what was used up. */
 export interface Step {
   id: string;
   done: string[];
   into: number;
+  working?: string;
   use: Record<Id, number>;
   worn?: Record<string, number>;
   bill?: number;
@@ -325,48 +607,119 @@ export function registerHouses(api: ModApi): void {
           const next = { ...h, ...structuredClone(d.patch) };
           for (const k of d.drop ?? []) delete next[k];
           all[d.id] = next;
+        } else if ('put' in d) {
+          const fid = `${d.put.kind === 'low' ? 'wall' : d.put.kind}:${d.put.level}:${d.put.x}:${d.put.z}${d.put.axis ? `:${d.put.axis}` : ''}`;
+          const frame = { ...h.frame };
+          const draft = { ...h.draft };
+          if (d.built) {
+            frame[fid] = structuredClone(d.put);
+            delete draft[fid];
+          } else {
+            draft[fid] = structuredClone(d.put);
+            delete frame[fid];
+          }
+          all[d.id] = { ...h, frame, draft };
+        } else if ('remove' in d) {
+          const frame = { ...h.frame };
+          const draft = { ...h.draft };
+          const worn = { ...h.worn };
+          let { working, into } = h;
+          for (const rid of d.remove) {
+            delete frame[rid];
+            delete draft[rid];
+            delete worn[rid];
+            if (working === rid) {
+              working = undefined;
+              into = 0;
+            }
+          }
+          const next: House = { ...h, frame, draft, worn, into };
+          if (working) next.working = working;
+          else delete next.working;
+          all[d.id] = next;
+        } else if ('paint' in d) {
+          const { piece, c } = d.paint;
+          const apply = (src: Frame): Frame => {
+            const p = src[piece];
+            if (!p) return src;
+            const copy: Placed = { ...p };
+            if (c) copy.c = c;
+            else delete copy.c;
+            return { ...src, [piece]: copy };
+          };
+          all[d.id] = { ...h, frame: apply(h.frame), draft: apply(h.draft) };
         } else {
-          const done = new Set(d.done);
+          const frame = { ...h.frame };
+          const draft = { ...h.draft };
+          const fittings = h.fittings ? { ...h.fittings } : undefined;
+          for (const doneId of d.done) {
+            if (doneId.startsWith('fit:') && fittings) {
+              const slot = doneId.slice(4) as ExtraSlot;
+              if (fittings[slot]) fittings[slot] = { ...fittings[slot]!, done: true };
+            } else if (draft[doneId]) {
+              frame[doneId] = draft[doneId]!;
+              delete draft[doneId];
+            }
+          }
           const stock = { ...h.stock };
           for (const [id, n] of Object.entries(d.use)) if ((stock[id] = (stock[id] ?? 0) - n) <= 0) delete stock[id];
-          all[d.id] = {
+          const next: House = {
             ...h,
-            todo: h.todo.filter((id) => !done.has(id)),
+            frame,
+            draft,
+            ...(fittings ? { fittings } : {}),
             into: d.into,
             stock,
             worn: { ...h.worn, ...d.worn },
             ...(h.crew && d.bill ? { crew: { ...h.crew, bill: h.crew.bill + d.bill } } : {}),
           };
+          if (d.into > 0 && d.working) next.working = d.working;
+          else delete next.working;
+          all[d.id] = next;
         }
       }
       world.flags.houses = all as never;
     },
   });
-  /** The drawing somebody has on their table. */
-  api.event<{ who: Id; plan: HousePlan }>({
+  /** The drawing somebody has on their table. Accepts legacy `{ plan }` so old logs still replay. */
+  api.event<{ who: Id; draft?: HouseDraft; plan?: HousePlan }>({
     id: 'building.drawing',
     noise: true,
     reduce(world, d) {
       const c = world.characters[d.who];
-      if (c) c.flags.houseDrawing = structuredClone(d.plan) as never;
+      if (!c) return;
+      const saved = d.draft ? structuredClone(d.draft) : d.plan ? draftFromPlan(d.plan) : undefined;
+      if (saved) c.flags.houseDrawing = saved as never;
     },
   });
 }
 export const patchHouse = (game: Game, id: string, patch: Partial<House>, drop: (keyof House)[] = []): void => {
   game.emit('building.house', { id, patch, ...(drop.length ? { drop } : {}) });
 };
-export const drawingOf = (game: Game, who: Id): HousePlan | null => (game.char(who).flags.houseDrawing as unknown as HousePlan | undefined) ?? null;
+export const drawingOf = (game: Game, who: Id): HouseDraft | null => {
+  const raw = game.char(who).flags.houseDrawing as unknown;
+  if (!raw || typeof raw !== 'object') return null;
+  if ('frame' in raw) return raw as HouseDraft;
+  if ('floors' in raw) return draftFromPlan(raw as HousePlan);
+  return null;
+};
 
-export function newHouse(game: Game, who: Id, spot: { x: number; z: number; district: Id }, plan: HousePlan): House {
+export function newHouse(game: Game, who: Id, spot: { x: number; z: number; district: Id }, draft: HouseDraft): House {
   const first = game.char(who).name.split(' ')[0]!;
+  const b = frameBounds(draft.frame);
+  const at = { x: spot.x - ((b.x0 + b.x1) * UNIT) / 2, z: spot.z - ((b.z0 + b.z1) * UNIT) / 2 };
+  const fittings: Partial<Record<ExtraSlot, Fitting>> = {};
+  for (const slot of EXTRAS) if (draft.fittings?.[slot]) fittings[slot] = { part: draft.fittings[slot]!, done: false };
   return {
     id: `${Math.round(spot.x * 10)}.${Math.round(spot.z * 10)}`,
     own: who,
     name: `${first}${first.endsWith('s') ? '’' : '’s'} house`,
-    at: { x: spot.x, z: spot.z },
+    at,
     district: spot.district,
-    plan,
-    todo: allPieces(game, plan).map((p) => p.id),
+    frame: {},
+    draft: structuredClone(draft.frame),
+    ...(Object.keys(fittings).length ? { fittings } : {}),
+    ...(draft.uses ? { uses: { ...draft.uses } } : {}),
     into: 0,
     stock: {},
     worn: {},
@@ -374,22 +727,36 @@ export function newHouse(game: Game, who: Id, spot: { x: number; z: number; dist
   };
 }
 
-/** The same house by another drawing: what stays as it was stays up, and the rest is work. West wall and front stay where they are. */
-export function altered(game: Game, h: House, plan: HousePlan): Pick<House, 'plan' | 'todo' | 'into' | 'at' | 'worn'> {
-  const was = new Map(allPieces(game, h.plan).map((p) => [p.id, p]));
-  const up = madeOf(game, h);
-  const next = allPieces(game, plan);
-  const same = (p: Piece) => {
-    const old = was.get(p.id);
-    return !!old && up.has(p.id) && old.opening === p.opening && h.plan.parts[p.kind] === plan.parts[p.kind];
-  };
-  const todo = next.filter((p) => !same(p)).map((p) => p.id);
-  const ids = new Set(next.map((p) => p.id));
+const samePiece = (a: Placed, b: Placed): boolean =>
+  a.kind === b.kind && a.part === b.part && a.opening === b.opening && a.to === b.to && a.step === b.step && a.c === b.c;
+
+/** The same house by another draft: standing pieces that stay unchanged stay up, and the rest becomes blueprint work. */
+export function altered(game: Game, h: House, next: HouseDraft): Pick<House, 'frame' | 'draft' | 'fittings' | 'uses' | 'into' | 'worn'> {
+  const kept: Record<string, Placed> = {};
+  for (const [id, p] of Object.entries(next.frame)) {
+    const old = h.frame[id];
+    if (old && samePiece(old, p)) kept[id] = old;
+  }
+  const up = stillUp(kept, reachOf(partBook(game)));
+  const frame: Record<string, Placed> = {};
+  const draft: Record<string, Placed> = {};
+  for (const [id, p] of Object.entries(next.frame)) {
+    if (up.has(id)) frame[id] = kept[id]!;
+    else draft[id] = structuredClone(p);
+  }
+  const fittings: Partial<Record<ExtraSlot, Fitting>> = {};
+  for (const slot of EXTRAS) {
+    const part = next.fittings?.[slot];
+    if (!part) continue;
+    const prev = h.fittings?.[slot];
+    fittings[slot] = { part, done: !!prev && prev.done && prev.part === part };
+  }
   return {
-    plan,
-    todo,
+    frame,
+    draft,
+    ...(Object.keys(fittings).length ? { fittings } : {}),
+    ...(next.uses ? { uses: { ...next.uses } } : {}),
     into: 0,
-    at: { x: h.at.x + ((plan.w - h.plan.w) * CELL) / 2, z: h.at.z - ((plan.d - h.plan.d) * CELL) / 2 },
-    worn: Object.fromEntries(Object.entries(h.worn).filter(([id]) => ids.has(id) && !todo.includes(id))),
+    worn: Object.fromEntries(Object.entries(h.worn).filter(([id]) => id in frame)),
   };
 }

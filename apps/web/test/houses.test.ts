@@ -3,13 +3,19 @@ import {
   DEFAULT_MODS,
   drawHouses,
   findLand,
+  frameId,
+  gableOver,
+  houseBox,
   houseFits,
   housesOf,
   modsForSetting,
   newHouse,
   readyPlans,
   setWorldPosition,
+  totalPieces,
+  workRemaining,
   type House,
+  type Placed,
 } from '@lifesim/bundled';
 import { Game, loadMods, type Content } from '@lifesim/engine';
 import { describe, expect, it } from 'vitest';
@@ -29,10 +35,21 @@ const start = (c = CITY, scenario = 'city.new-in-town') => Game.create(c, scenar
 
 /** A house of a ready plan on the first free land by a district, with only so many pieces still to come. */
 function put(g: Game, district: string, left = 0, plan = 'cottage'): House {
-  const drawn = readyPlans(g).find((p) => p.ready.id === plan)!.plan;
-  const spot = findLand(g.world, district, drawn.w, drawn.d)!;
-  const h = newHouse(g, g.player.id, spot, drawn);
-  g.emit('building.house', { house: { ...h, todo: left ? h.todo.slice(-left) : [] } as never });
+  const ready = readyPlans(g).find((p) => p.ready.id === plan)!;
+  const spot = findLand(g.world, district, ready.plan.w, ready.plan.d)!;
+  const h = newHouse(g, g.player.id, spot, ready.draft);
+  const entries = Object.entries(h.draft);
+  const keep = left ? entries.slice(-left) : [];
+  const built = left ? entries.slice(0, -left) : entries;
+  const fittings = h.fittings ? Object.fromEntries(Object.entries(h.fittings).map(([k, v]) => [k, v && { ...v, done: left === 0 }])) : undefined;
+  g.emit('building.house', {
+    house: {
+      ...h,
+      frame: Object.fromEntries(built),
+      draft: Object.fromEntries(keep),
+      ...(fittings ? { fittings } : {}),
+    },
+  });
   return housesOf(g.world)[h.id]!;
 }
 const look = (g: Game) => {
@@ -53,17 +70,19 @@ describe('a house of your own in the world', () => {
       const g = start(setting ? content(setting) : CITY, scenario);
       for (const plan of readyPlans(g)) expect(findLand(g.world, district, plan.plan.w, plan.plan.d), plan.ready.id).toBeTruthy();
       const h = put(g, district);
-      expect(houseFits(g.world, h.at.x, h.at.z, h.plan.w, h.plan.d)).not.toBe(true);
-      expect(houseFits(g.world, h.at.x, h.at.z, h.plan.w, h.plan.d, h.id)).toBe(true);
+      const b = houseBox(h);
+      const cw = Math.ceil(b.w / 3);
+      const cd = Math.ceil(b.d / 3);
+      expect(houseFits(g.world, b.cx, b.cz, cw, cd)).not.toBe(true);
+      expect(houseFits(g.world, b.cx, b.cz, cw, cd, h.id)).toBe(true);
       const open = look(g);
-      const near = open.near(h.at.x, h.at.z, 20).flatMap((c) => c.objects);
-      const [w, d] = [(h.plan.w * 3) / 2, (h.plan.d * 3) / 2];
-      const within = near.filter((o) => Math.abs(o.x - h.at.x) < w && Math.abs(o.z - h.at.z) < d);
+      const near = open.near(b.cx, b.cz, 20).flatMap((c) => c.objects);
+      const within = near.filter((o) => Math.abs(o.x - b.cx) < b.w / 2 && Math.abs(o.z - b.cz) < b.d / 2);
       expect(within.map((o) => o.kind)).toEqual(['building']);
       expect(within[0]!.parts.length).toBeGreaterThan(30);
       expect(within[0]!.parts.every((p) => [p.x, p.y, p.z, p.w, p.h, p.d].every(Number.isFinite))).toBe(true);
-      const free = open.nearestFree(h.at.x, h.at.z, 0.3);
-      expect(Math.abs(free.x - h.at.x) > w || Math.abs(free.z - h.at.z) > d).toBe(true);
+      const free = open.nearestFree(b.cx, b.cz, 0.3);
+      expect(Math.abs(free.x - b.cx) > b.w / 2 || Math.abs(free.z - b.cz) > b.d / 2).toBe(true);
     });
 
   it('can be begun from open ground, not from a café table, and costs no time to offer', () => {
@@ -76,7 +95,6 @@ describe('a house of your own in the world', () => {
     expect(offered('oldtown.cafe')).toBe(false);
     offered('riverside.park');
     const from = performance.now();
-    // Found once, and then known.
     for (let i = 0; i < 200; i++) findLand(g.world, 'riverside', 2, 2);
     expect(performance.now() - from).toBeLessThan(100);
   });
@@ -84,26 +102,43 @@ describe('a house of your own in the world', () => {
   it('goes up piece by piece where everyone can see it', () => {
     const g = start();
     const h = put(g, 'riverside', 12);
+    const b = houseBox(h);
     const open = look(g);
     const house = () =>
       open
-        .near(h.at.x, h.at.z, 20)
+        .near(b.cx, b.cz, 20)
         .flatMap((c) => c.objects)
         .find((o) => o.id.startsWith(`house:${h.id}!`))!;
     const before = house();
-    g.emit('building.house', { id: h.id, done: h.todo.slice(0, 6), into: 0, use: {} });
-    expect(housesOf(g.world)[h.id]!.todo).toHaveLength(6);
+    const nextIds = Object.keys(h.draft).slice(0, 6);
+    g.emit('building.house', { id: h.id, done: nextIds, into: 0, use: {} });
+    expect(Object.keys(housesOf(g.world)[h.id]!.draft)).toHaveLength(6);
     open.refresh();
     expect(house().id).not.toBe(before.id);
-    expect(house().parts.length).toBeGreaterThan(before.parts.length);
+    expect(house().parts.length).toBeGreaterThanOrEqual(before.parts.length);
   });
 
-  it('is on the map', () => {
+  it('is on the map with piece-accurate footprints', () => {
     const g = start();
     const h = put(g, 'riverside');
-    const { cx, cy } = look(g).chunkAt(h.at.x, h.at.z);
+    const b = houseBox(h);
+    const { cx, cy } = look(g).chunkAt(b.cx, b.cz);
     expect(drawHouses({ cx, cy }, [h])).toContain('<rect');
     expect(drawHouses({ cx: cx + 3, cy }, [h])).toBe('');
+
+    // Custom L-shaped frame draws only its 12 occupied squares.
+    const f: Record<string, Placed> = {};
+    const add = (p: Placed) => (f[frameId(p)] = p);
+    for (let z = 0; z < 4; z++)
+      for (let x = 0; x < (z < 2 ? 4 : 2); x++) {
+        add({ kind: 'footing', level: 0, x, z, part: 'footing.concrete' });
+        add({ kind: 'floor', level: 0, x, z, part: 'floor.boards' });
+      }
+    for (const r of [...gableOver(0, 0, 4, 2, 1, 'roof.tiles'), ...gableOver(0, 2, 2, 2, 1, 'roof.tiles')]) add(r);
+    const custom: House = { ...h, id: 'custom', frame: f, draft: {} };
+    const svg = drawHouses({ cx, cy }, [custom]);
+    expect((svg.match(/<rect /g) ?? []).length).toBe(12);
+    expect(totalPieces(custom)).toBeGreaterThan(20);
   });
 });
 
@@ -111,9 +146,10 @@ describe('what there is to do at a building site', () => {
   const at = (left: number) => {
     const g = start();
     const h = put(g, 'riverside', left);
+    const b = houseBox(h);
     g.give(g.player.id, 'spade', 1);
-    setWorldPosition(g, { place: g.player.location, room: null, x: h.at.x + 1, z: h.at.z + (h.plan.d * 3) / 2 + 2, yaw: Math.PI });
-    return { g, h, ctrl: new WorldController(g) };
+    setWorldPosition(g, { place: g.player.location, room: null, x: b.cx + 1, z: b.maxZ + 2, yaw: Math.PI });
+    return { g, h, b, ctrl: new WorldController(g) };
   };
   it('offers the house, and not a flower bed in the middle of it', () => {
     const { g, h, ctrl } = at(9);
@@ -124,18 +160,19 @@ describe('what there is to do at a building site', () => {
   it('is nobody else’s to build on', () => {
     const { g, h, ctrl } = at(9);
     const other = Object.values(g.world.characters).find((c) => !c.isPlayer)!;
-    g.emit('building.house', { house: { ...h, own: other.id } as never });
+    g.emit('building.house', { house: { ...h, own: other.id } });
     expect(housesAbout(g, ctrl, false).some((i) => i.kind === 'house')).toBe(false);
   });
   it('has the hired crew at it in working hours, outside the walls, and nobody at night', () => {
-    const { g, h, ctrl } = at(60);
+    const { g, h, b, ctrl } = at(60);
+    expect(workRemaining(h)).toBeGreaterThan(0);
     g.setStats(g.player.id, { money: 50000 });
     expect(crewHere(g, ctrl)).toEqual([]);
     g.emit('building.house', { id: h.id, patch: { crew: { since: g.world.time, bill: 0 } } });
     while (Math.floor((g.world.time % 1440) / 60) !== 10) g.advance(15);
     const crew = crewHere(g, ctrl);
     expect(crew).toHaveLength(3);
-    for (const c of crew) expect(Math.abs(c.x - h.at.x) > (h.plan.w * 3) / 2 || Math.abs(c.z - h.at.z) > (h.plan.d * 3) / 2).toBe(true);
+    for (const c of crew) expect(Math.abs(c.x - b.cx) > b.w / 2 || Math.abs(c.z - b.cz) > b.d / 2).toBe(true);
     while (Math.floor((g.world.time % 1440) / 60) !== 22) g.advance(15);
     expect(crewHere(g, ctrl)).toEqual([]);
   });

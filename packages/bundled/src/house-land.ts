@@ -1,7 +1,7 @@
 // Where a house could stand: open country beside a town, level and dry, clear of roads, wires, works and other houses. One rule
 // for everybody, whether they walk about looking for a spot or ask for one.
 import { spotId } from '@lifesim/mod-core-life';
-import { CELL, DEEPEST, housesOf, LEAST, setLandFinder, WIDEST, type LandSpot } from '@lifesim/mod-building';
+import { CELL, DEEPEST, houseBox, housesOf, LEAST, setLandFinder, WIDEST, type House, type LandSpot } from '@lifesim/mod-building';
 import type { Id, World } from '@lifesim/engine';
 import { CHUNK_METRES, landPatch, METRES_PER_UNIT, type LandPatch } from './land';
 import { standsClear } from './power-lines';
@@ -21,13 +21,25 @@ function heightAt(world: World, x: number, z: number): number {
   if (patch === undefined) patches.set(chunk, (patch = landPatch(cx, cy, (a, b) => worldMapChunkDb.getChunk(world, a, b))));
   return patch?.at(x, z) ?? 0;
 }
-/** How high the ground under a house lies: at its lowest and at its highest. */
-export function lieOf(world: World, x: number, z: number, w: number, d: number): { low: number; high: number } {
-  const hs = [-0.5, 0, 0.5].flatMap((a) => [-0.5, 0, 0.5].map((b) => heightAt(world, x + a * w * CELL, z + b * d * CELL)));
+/** How high the ground under a world rectangle lies: at its lowest and at its highest. */
+export function lieOfBox(world: World, minX: number, maxX: number, minZ: number, maxZ: number): { low: number; high: number } {
+  const xs = [minX, (minX + maxX) / 2, maxX];
+  const zs = [minZ, (minZ + maxZ) / 2, maxZ];
+  const hs = xs.flatMap((x) => zs.map((z) => heightAt(world, x, z)));
   return { low: Math.min(...hs), high: Math.max(...hs) };
 }
+/** How high the ground under a house lies: at its lowest and at its highest. */
+export function lieOfHouse(world: World, h: Pick<House, 'at' | 'frame' | 'draft'>): { low: number; high: number } {
+  const b = houseBox(h);
+  return lieOfBox(world, b.minX, b.maxX, b.minZ, b.maxZ);
+}
+/** How high the ground under a house of `w × d` 3 m squares centred at `(x, z)` lies. */
+export function lieOf(world: World, x: number, z: number, w: number, d: number): { low: number; high: number } {
+  const [hw, hd] = [(w * CELL) / 2, (d * CELL) / 2];
+  return lieOfBox(world, x - hw, x + hw, z - hd, z + hd);
+}
 
-/** Whether a house of so many squares could stand around a point. `but` is one that may be in the way: itself. */
+/** Whether a house of so many 3 m squares could stand around a point. `but` is one that may be in the way: itself. */
 export function houseFits(world: World, x: number, z: number, w: number, d: number, but?: string): boolean {
   const [hw, hd] = [(w * CELL) / 2, (d * CELL) / 2];
   const [cx, cy] = [Math.floor(x / CHUNK_METRES), Math.floor(z / CHUNK_METRES)];
@@ -58,9 +70,11 @@ export function houseFits(world: World, x: number, z: number, w: number, d: numb
     })
   )
     return false;
-  for (const h of Object.values(housesOf(world)))
-    if (h.id !== but && Math.abs(h.at.x - x) < hw + (h.plan.w * CELL) / 2 + APART && Math.abs(h.at.z - z) < hd + (h.plan.d * CELL) / 2 + APART)
-      return false;
+  for (const h of Object.values(housesOf(world))) {
+    if (h.id === but) continue;
+    const b = houseBox(h);
+    if (Math.abs(b.cx - x) < hw + b.w / 2 + APART && Math.abs(b.cz - z) < hd + b.d / 2 + APART) return false;
+  }
   const { low, high } = lieOf(world, x, z, w, d);
   return high - low <= SLOPE;
 }
@@ -77,12 +91,20 @@ function townBy(world: World, cx: number, cy: number): Id | null {
   return best && best.far <= 4.5 ? best.id : null;
 }
 
+const houseKey = (world: World): string =>
+  Object.values(housesOf(world))
+    .map((h) => {
+      const b = houseBox(h);
+      return `${h.id}/${b.w}/${b.d}`;
+    })
+    .join('|');
+
 const tidy = (n: number) => Math.round(n * 2) / 2;
 let last: { key: string; world: World; spot: LandSpot | null } | null = null;
 /** The largest house there is room for around a point, or null. `own` is one that stands there and is to be made larger. */
 export function landAround(world: World, x: number, z: number, own?: string): LandSpot | null {
   const at = { x: tidy(x), z: tidy(z) };
-  const key = `${spotId(at.x, at.z)}|${own ?? ''}|${Object.values(housesOf(world)).map((h) => `${h.id}${h.plan.w}${h.plan.d}`).join()}|${world.flags.townPlan ? 1 : 0}`; // prettier-ignore
+  const key = `${spotId(at.x, at.z)}|${own ?? ''}|${houseKey(world)}|${world.flags.townPlan ? 1 : 0}`;
   if (last?.key === key && last.world === world) return last.spot;
   const district = townBy(world, Math.floor(at.x / CHUNK_METRES), Math.floor(at.z / CHUNK_METRES));
   let spot: LandSpot | null = null;
@@ -103,8 +125,7 @@ export function landOutside(world: World, district: Id, w: number, d: number): L
   const layout = worldMapChunkDb.layout(world);
   let known = found.get(layout);
   if (!known) found.set(layout, (known = new Map()));
-  const houses = Object.values(housesOf(world)).map((h) => `${h.id}/${h.plan.w}/${h.plan.d}`);
-  const key = [district, w, d, ...houses].join('|');
+  const key = [district, w, d, houseKey(world)].join('|');
   let spot = known.get(key);
   if (spot === undefined) known.set(key, (spot = searchOutside(world, district, w, d)));
   return spot && { ...spot };
