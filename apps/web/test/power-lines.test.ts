@@ -22,8 +22,8 @@ describe('the grid on the land', () => {
     const { g } = start();
     const works = (game: Game) => [...worldMapChunkDb.layout(game.world).works];
     const all = works(g);
-    // And one each for the waterworks and the sewage works.
-    expect(all.length).toBe(gridsOf(g.world).flatMap((q) => q.stations).length + 2);
+    // And one each for the waterworks, sewage works, and gas regulator station.
+    expect(all.length).toBe(gridsOf(g.world).flatMap((q) => q.stations).length + 3);
     expect(new Set(all.map(([, w]) => JSON.stringify(w))).size).toBe(all.length);
     expect(works(Game.load(CITY, g.save()).game)).toEqual(all);
   });
@@ -65,7 +65,7 @@ describe('a line that is down', () => {
   it('has each station go by its own name', () => {
     const { g, open } = start();
     const { works } = worldMapChunkDb.layout(g.world);
-    expect(works.size).toBe(7);
+    expect(works.size).toBe(8);
     for (const { cx, cy } of works.values())
       expect(open.areaAt(cx * CHUNK_METRES + 9, cy * CHUNK_METRES + 9)).toBe(worldMapChunkDb.getChunk(g.world, cx, cy).title);
   });

@@ -19,6 +19,7 @@ describe('mod panels in UI slots', () => {
       'crafting.you',
       'style.looks',
       'power.grid',
+      'gas.net',
       'water.net',
     ]);
     expect(ids(g, SLOTS.goals)).toEqual(['aspirations.goals', 'aspirations.choose']);
