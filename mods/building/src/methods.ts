@@ -30,8 +30,15 @@ export interface BuildMethod {
   pace: number;
   /** Who does it, where that isn't a person: somebody only has to be there and mind it. */
   by?: 'machine' | 'bot';
+  /** Single construction machine required on site (or visual hint for bots). */
+  machine?: Id;
+  /** Multiple construction machines required on site together. */
+  machines?: readonly Id[];
   steps: readonly BuildStep[];
 }
+
+/** Machine IDs required on site for a build method. */
+export const methodNeedsMachines = (m: BuildMethod): readonly Id[] => m.machines ?? (m.machine ? [m.machine] : []);
 
 const step = (says: string, motion: BuildMotion, share = 1, tool?: string, hands?: number): BuildStep => ({ says, motion, share, ...(tool ? { tool: `tool:${tool}` } : {}), ...(hands ? { hands } : {}) }); // prettier-ignore
 
@@ -41,10 +48,14 @@ export const METHODS: readonly BuildMethod[] = [
     steps: [step('loosening the earth with a stick', 'digging', 3), step('carrying stones', 'laying', 2), step('stamping it all firm', 'raising', 1)] },
   { id: 'ground.trench', label: 'Trench and rubble', about: 'A trench down to firm ground, filled with rammed stone.', kinds: ['footing'], from: 'ancient', until: 'steam', pace: 1.2,
     steps: [step('digging the trench', 'digging', 3, 'digging'), step('laying rubble in it', 'laying', 2), step('ramming it down', 'raising', 1)] },
-  { id: 'ground.poured', label: 'Poured by hand', about: 'Boards to hold it, cement mixed on the spot, and a long plank to level it.', kinds: ['footing'], from: 'electric', until: 'digital', pace: 1,
+  { id: 'ground.steam-shovel', label: 'Steam shovel', about: 'A coal-fired scoop digs the trench while the ground shakes.', kinds: ['footing'], from: 'steam', until: 'electric', pace: 0.72, by: 'machine', machine: 'steam-shovel',
+    steps: [step('guiding the steam scoop', 'guiding', 2), step('clearing the trench', 'digging', 1), step('setting the bed', 'laying', 1)] },
+  { id: 'ground.poured', label: 'Poured by hand', about: 'Boards to hold it, cement mixed on the spot, and a long plank to level it.', kinds: ['footing'], from: 'electric', until: 'connected', pace: 1,
     steps: [step('digging it out', 'digging', 2, 'digging'), step('nailing up the boards', 'hammering', 1, 'hammer'), step('mixing and pouring', 'laying', 2), step('drawing it level', 'laying', 1)] },
-  { id: 'ground.pumped', label: 'Digger and pump', about: 'A small digger, steel mesh, and concrete that comes by lorry.', kinds: ['footing'], from: 'connected', until: 'connected', pace: 0.6, by: 'machine',
-    steps: [step('digging it out with the machine', 'guiding', 2), step('laying the mesh', 'laying', 1), step('guiding the hose', 'guiding', 1), step('smoothing it off', 'laying', 1)] },
+  { id: 'ground.digger', label: 'Mini digger', about: 'A rubber-tracked digger cuts the trench cleanly in half the time.', kinds: ['footing'], from: 'digital', until: 'connected', pace: 0.72, by: 'machine', machine: 'digger',
+    steps: [step('digging out with the mini digger', 'guiding', 2), step('laying the steel and forms', 'laying', 1), step('levelling it off', 'laying', 1)] },
+  { id: 'ground.pumped', label: 'Digger and concrete lorry', about: 'A small digger, steel mesh, and concrete poured straight from the mixer lorry.', kinds: ['footing'], from: 'digital', until: 'connected', pace: 0.5, by: 'machine', machines: ['digger', 'concrete-lorry'],
+    steps: [step('digging it out with the machine', 'guiding', 2), step('laying the mesh', 'laying', 1), step('guiding the chute', 'guiding', 1), step('smoothing it off', 'laying', 1)] },
 
   // Frames, walls and floors of wood.
   { id: 'wood.lashed', label: 'Poles and cord', about: 'Forked poles set in the ground, and everything else tied to them.', kinds: ['post', 'beam', 'wall', 'low', 'floor', 'roof', 'stairs', 'ladder'], from: 'primitive', until: 'primitive', pace: 1.4,
@@ -64,13 +75,21 @@ export const METHODS: readonly BuildMethod[] = [
     steps: [step('cutting the notches', 'chiselling', 3, 'cutting'), step('rolling the log up', 'raising', 1, undefined, 2), step('stuffing the gaps with moss', 'daubing', 1)] },
   { id: 'steel.riveted', label: 'Riveted steel', about: 'Red-hot rivets, thrown, caught in a bucket and hammered flat.', kinds: ['post', 'beam'], from: 'electric', until: 'electric', pace: 1.1,
     steps: [step('hoisting it with the crane', 'guiding', 1, undefined, 2), step('hammering in hot rivets', 'hammering', 3, 'hammer', 2)] },
-  { id: 'panel.lifted', label: 'Ready-made panels', about: 'The wall comes from a factory with its windows in, and a crane sets it down on the bolts.', kinds: ['wall', 'floor', 'roof'], of: ['wall.frame', 'wall.hull', 'floor.', 'roof.'], from: 'connected', until: 'connected', pace: 0.3, by: 'machine',
+
+  // Hoisted with cranes.
+  { id: 'lift.hand-crane', label: 'Treadwheel crane', about: 'A timber A-frame and wooden hoist wheel let one person lift heavy stone and beams.', kinds: ['post', 'beam', 'wall', 'floor', 'roof'], of: ['wall.stone', 'wall.logs', 'wall.brick', 'beam.', 'post.', 'floor.', 'roof.'], from: 'ancient', until: 'medieval', pace: 0.72, by: 'machine', machine: 'hand-crane',
+    steps: [step('slinging the load', 'laying', 1), step('turning the treadwheel hoist', 'guiding', 2), step('guiding it into place', 'raising', 1)] },
+  { id: 'lift.steam-crane', label: 'Steam crane', about: 'A puffing iron jib swings heavy walls and rafters straight up to the top.', kinds: ['post', 'beam', 'wall', 'floor', 'roof'], from: 'steam', until: 'electric', pace: 0.52, by: 'machine', machine: 'steam-crane',
+    steps: [step('hooking on', 'laying', 1), step('swinging the steam jib', 'guiding', 2), step('fixing it into place', 'hammering', 1, 'hammer')] },
+  { id: 'lift.crane', label: 'Mobile crane', about: 'A telescoping boom lifts heavy pieces onto the frame with pinpoint control.', kinds: ['post', 'beam', 'wall', 'floor', 'roof'], from: 'digital', until: 'connected', pace: 0.45, by: 'machine', machine: 'crane',
+    steps: [step('slinging on the crane hook', 'laying', 1), step('guiding it into place', 'guiding', 2), step('fixing it fast', 'drilling', 1, 'drill')] },
+  { id: 'panel.lifted', label: 'Ready-made panels', about: 'The wall comes from a factory with its windows in, and a crane sets it down on the bolts.', kinds: ['wall', 'floor', 'roof'], of: ['wall.frame', 'wall.hull', 'floor.', 'roof.'], from: 'digital', until: 'connected', pace: 0.3, by: 'machine', machine: 'crane',
     steps: [step('guiding it in under the crane', 'guiding', 2, undefined, 2), step('bolting it down', 'drilling', 1, 'drill')] },
 
   // Nobody lifts a finger.
-  { id: 'bots.crew', label: 'Builder bots', about: 'Androids and crawlers that work through the night, and never put a screw down where they can’t find it.', kinds: ['footing', 'floor', 'post', 'wall', 'low', 'beam', 'stairs', 'ladder', 'roof'], from: 'automated', pace: 0.12, by: 'bot',
+  { id: 'bots.crew', label: 'Builder bots', about: 'Androids and crawlers that work through the night, and never put a screw down where they can’t find it.', kinds: ['footing', 'floor', 'post', 'wall', 'low', 'beam', 'stairs', 'ladder', 'roof'], from: 'automated', pace: 0.12, by: 'bot', machine: 'builder-bot',
     steps: [step('showing the bots where it goes', 'guiding', 1), step('watching them work', 'guiding', 2)] },
-  { id: 'field.formed', label: 'Matter forming', about: 'The outline lights up, hums, and is a wall.', kinds: ['footing', 'floor', 'post', 'wall', 'low', 'beam', 'stairs', 'ladder', 'roof'], from: 'starfaring', pace: 0.03, by: 'bot',
+  { id: 'field.formed', label: 'Matter forming', about: 'The outline lights up, hums, and is a wall.', kinds: ['footing', 'floor', 'post', 'wall', 'low', 'beam', 'stairs', 'ladder', 'roof'], from: 'starfaring', pace: 0.03, by: 'bot', machine: 'builder-bot',
     steps: [step('holding the projector steady', 'guiding', 1)] },
 ]; // prettier-ignore
 

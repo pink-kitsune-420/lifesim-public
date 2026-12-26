@@ -38,12 +38,14 @@ describe('how things are built', () => {
   });
   it('is the way of its own time', () => {
     const g = begin();
-    const best = (age: string, part = 'wall.frame') => methodsFor(inAge(g, age), { kind: 'wall', part })[0]!.id;
+    const best = (age: string, part = 'wall.frame') => methodsFor(inAge(g, age), { kind: 'wall', part }).find((m) => m.by !== 'machine')!.id;
     expect(best('primitive')).toBe('wood.lashed');
     expect(best('medieval')).toBe('wood.pegged');
     expect(best('medieval', 'wall.wattle')).toBe('wall.woven');
     expect(best('steam')).toBe('wood.nailed');
+    expect(methodsFor(inAge(g, 'steam'), { kind: 'wall', part: 'wall.frame' }).some((m) => m.id === 'lift.steam-crane')).toBe(true);
     expect(best('digital')).toBe('wood.cordless');
+    expect(methodsFor(inAge(g, 'digital'), { kind: 'wall', part: 'wall.frame' }).some((m) => m.id === 'lift.crane')).toBe(true);
     expect(best('automated')).toBe('bots.crew');
     expect(best('starfaring')).toBe('field.formed');
     // Brick stays brick, however late it gets.

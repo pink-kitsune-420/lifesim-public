@@ -1,7 +1,7 @@
 // Physical item sizes, garment pockets, carry bags, modular Home Storage (Closet/Pantry/Stash),
 // Vehicle Trunks/Baskets, and carry-load fatigue calculations. Setting-free and 100% event-sourced.
 
-import { pilesHere } from './street';
+import { pilesHere, worldPositionOf } from './street';
 import type { Content, Character, EquipmentDef, Game, GarmentDef, Id, ItemDef, ItemSize } from '@lifesim/engine';
 import { bodyConditioningPerks } from './body-conditioning';
 import { isPerishableItem } from './food-health';
@@ -187,9 +187,43 @@ export interface VehicleCargoInfo {
   containerId: string;
   capacity: number;
   maxSize: 'medium' | 'large' | 'bulky';
+  maxKg?: number;
+  weightKg?: number;
   usedSlots: number;
   items: { id: Id; label: string; qty: number; size: ItemSize; slots: number; weightKg: number }[];
 }
+
+interface WorldCargoEntry {
+  uid: string;
+  kind: string;
+  own: Id;
+  at: Id | null;
+  spot?: { x: number; z: number; yaw: number };
+  rider?: Id;
+}
+
+interface WorldCargoDefMeta {
+  id: string;
+  label: string;
+  capacity: number;
+  maxSize: 'large' | 'bulky';
+  maxKg?: number;
+}
+
+const cargoItemsOf = (game: Game, containerId: string) => {
+  const contents = containerContents(game, containerId);
+  let weightKg = 0;
+  const items = Object.entries(contents)
+    .filter(([, q]) => q > 0)
+    .map(([id, qty]) => {
+      const item = game.content.items.get(id);
+      const phys = item ? itemPhysical(item) : { size: 'small' as ItemSize, slots: 1, weightKg: 0.5 };
+      weightKg += phys.weightKg * qty;
+      return { id, label: item?.label ?? id, qty, size: phys.size, slots: phys.slots, weightKg: phys.weightKg };
+    })
+    .sort((a, b) => a.label.localeCompare(b.label));
+  return { items, weightKg: Math.round(weightKg * 10) / 10 };
+};
 
 export function vehicleCargoSummary(game: Game, who: Id): VehicleCargoInfo[] {
   const me = game.char(who);
@@ -200,15 +234,7 @@ export function vehicleCargoSummary(game: Game, who: Id): VehicleCargoInfo[] {
     const def = vehReg?.get(v.kind);
     if (!def?.cargo || def.cargo.capacity <= 0) continue;
     const containerId = vehicleContainerId(v.uid);
-    const contents = containerContents(game, containerId);
-    const items = Object.entries(contents)
-      .filter(([, q]) => q > 0)
-      .map(([id, qty]) => {
-        const item = game.content.items.get(id);
-        const phys = item ? itemPhysical(item) : { size: 'small' as ItemSize, slots: 1, weightKg: 0.5 };
-        return { id, label: item?.label ?? id, qty, size: phys.size, slots: phys.slots, weightKg: phys.weightKg };
-      })
-      .sort((a, b) => a.label.localeCompare(b.label));
+    const { items, weightKg } = cargoItemsOf(game, containerId);
     out.push({
       uid: v.uid,
       kind: v.kind,
@@ -218,6 +244,35 @@ export function vehicleCargoSummary(game: Game, who: Id): VehicleCargoInfo[] {
       containerId,
       capacity: def.cargo.capacity,
       maxSize: def.cargo.maxSize,
+      weightKg,
+      usedSlots: containerUsedSlots(game, containerId),
+      items,
+    });
+  }
+  const cargoMap = (game.world.flags.cargo as unknown as Record<string, WorldCargoEntry> | undefined) ?? {};
+  const cargoReg = game.content.customRegistry<WorldCargoDefMeta>('cargo-vehicles');
+  const pos = worldPositionOf(game.world, who);
+  for (const cv of Object.values(cargoMap)) {
+    if (cv.own !== who) continue;
+    const def = cargoReg?.get(cv.kind);
+    if (!def || def.capacity <= 0) continue;
+    const containerId = `cargo:${cv.uid}`;
+    const { items, weightKg } = cargoItemsOf(game, containerId);
+    const here =
+      cv.rider === who ||
+      cv.at === null ||
+      (pos?.room === null && cv.spot ? Math.hypot(cv.spot.x - pos.x, cv.spot.z - pos.z) <= 20 : cv.at === me.location);
+    out.push({
+      uid: cv.uid,
+      kind: cv.kind,
+      label: def.label,
+      at: cv.at,
+      here,
+      containerId,
+      capacity: def.capacity,
+      maxSize: def.maxSize,
+      ...(def.maxKg !== undefined ? { maxKg: def.maxKg } : {}),
+      weightKg,
       usedSlots: containerUsedSlots(game, containerId),
       items,
     });
@@ -480,8 +535,15 @@ export function transferStorageItem(game: Game, who: Id, rawFrom: string, rawTo:
     }
     if (cid.startsWith('vehicle:')) {
       const uid = cid.slice('vehicle:'.length);
-      const veh = vehicleCargoSummary(game, who).find((v) => v.uid === uid);
+      const veh = vehicleCargoSummary(game, who).find((v) => v.uid === uid && v.containerId === cid);
       if (!veh) return 'Vehicle not found.';
+      if (!veh.here) return `Your ${veh.label.toLowerCase()} is parked somewhere else.`;
+      return undefined;
+    }
+    if (cid.startsWith('cargo:')) {
+      const uid = cid.slice('cargo:'.length);
+      const veh = vehicleCargoSummary(game, who).find((v) => v.uid === uid && v.containerId === cid);
+      if (!veh) return 'Cargo vehicle not found.';
       if (!veh.here) return `Your ${veh.label.toLowerCase()} is parked somewhere else.`;
       return undefined;
     }
@@ -511,15 +573,21 @@ export function transferStorageItem(game: Game, who: Id, rawFrom: string, rawTo:
         message: `${info.label} is full (${info.usedSlots}/${info.capacity}). Add storage furniture like a wardrobe or bookshelf!`,
       };
     }
-  } else if (to.startsWith('vehicle:')) {
-    const uid = to.slice('vehicle:'.length);
-    const veh = vehicleCargoSummary(game, who).find((v) => v.uid === uid);
+  } else if (to.startsWith('vehicle:') || to.startsWith('cargo:')) {
+    const uid = to.slice(to.indexOf(':') + 1);
+    const veh = vehicleCargoSummary(game, who).find((v) => v.uid === uid && v.containerId === to);
     if (!veh) return { ok: false, message: 'Vehicle not found.' };
     if (SIZE_RANK[phys.size] > SIZE_RANK[veh.maxSize]) {
       return { ok: false, message: `${label} (${phys.label}) is too large for your ${veh.label.toLowerCase()} (max ${SIZE_LABELS[veh.maxSize]}).` };
     }
     if (veh.usedSlots + phys.slots * n > veh.capacity + 0.001) {
       return { ok: false, message: `Your ${veh.label.toLowerCase()} cargo is full (${veh.usedSlots}/${veh.capacity}).` };
+    }
+    if (veh.maxKg !== undefined && (veh.weightKg ?? 0) + phys.weightKg * n > veh.maxKg + 0.001) {
+      return {
+        ok: false,
+        message: `Too heavy for your ${veh.label.toLowerCase()} (${Math.round((veh.weightKg ?? 0) + phys.weightKg * n)} / ${veh.maxKg} kg).`,
+      };
     }
   }
 

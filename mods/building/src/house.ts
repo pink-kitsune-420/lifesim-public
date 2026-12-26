@@ -19,7 +19,8 @@ import {
   type FrameKind,
   type Placed,
 } from './frame';
-import { hoursBy, methodsFor, type BuildMethod } from './methods';
+import { hoursBy, methodNeedsMachines, methodsFor, type BuildMethod } from './methods';
+import type { SiteMachine } from './machines';
 import { fittingNeeds, kitOf, partBook, partsFor, placedHours, placedNeeds, reachOf, SOLD, type PartBook, type PartNeed } from './parts';
 import { CELL, EXTRAS, SLOTS_ALL, type ExtraSlot, type HousePlan, type RoomUse, type Slot } from './plan';
 
@@ -59,6 +60,10 @@ export interface House {
   coming?: { at: number; items: Record<Id, number> }[];
   /** Hired builders, and what they have not been paid yet. */
   crew?: { since: number; bill: number };
+  /** Construction machines currently parked on the site. */
+  machines?: SiteMachine[];
+  /** Last game time a material delivery arrived (shows the delivery vehicle briefly). */
+  deliveredAt?: number;
   /** Pieces that aren't as good as new, 0 to 100. */
   worn: Record<string, number>;
   at0: number;
@@ -247,23 +252,27 @@ export function takeFrom(game: Game, from: Readonly<Record<Id, number>>, needs: 
   return { use, short };
 }
 
-/** The method used to put up a piece in this world: hand methods unless a crew brings machines (Step 5 adds player machines). */
-export function methodForItem(game: Game, p: Placed, crew = false): BuildMethod | undefined {
+/** The fastest eligible method for a piece: crew brings era machines, otherwise machine methods need matching site machines. */
+export function methodForItem(game: Game, p: Placed, opts: boolean | { crew?: boolean; machines?: readonly Id[] } = false): BuildMethod | undefined {
   const all = methodsFor(game, p);
-  return crew ? all[0] : (all.find((m) => m.by !== 'machine') ?? all[0]);
+  const crew = typeof opts === 'boolean' ? opts : !!opts.crew;
+  if (crew) return all[0];
+  const have = new Set(typeof opts === 'boolean' ? [] : (opts.machines ?? []));
+  const eligible = all.filter((m) => m.by !== 'machine' || methodNeedsMachines(m).every((id) => have.has(id)));
+  return eligible[0] ?? all.find((m) => m.by !== 'machine') ?? all[0];
 }
 
 /** Unscaled base hours of a piece or fitting (used for hire billing). */
 export const itemBaseHours = (game: Game, item: WorkItem): number =>
   item.kind === 'piece' ? placedHours(item.piece, partBook(game)) : (partBook(game)(item.part)?.hours ?? 4);
 
-/** Hours one work item takes in this world, for somebody who knows how (or a crew). */
-export function itemHours(game: Game, item: WorkItem, opts?: { crew?: boolean; people?: number }): number {
+/** Hours one work item takes in this world, for somebody who knows how (or a crew, or with site machines). */
+export function itemHours(game: Game, item: WorkItem, opts?: { crew?: boolean; people?: number; machines?: readonly Id[] }): number {
   const base = itemBaseHours(game, item);
   const byMethod =
     item.kind === 'piece'
       ? (() => {
-          const m = methodForItem(game, item.piece, opts?.crew);
+          const m = methodForItem(game, item.piece, { crew: opts?.crew, machines: opts?.machines });
           return m ? hoursBy(m, base, opts?.people ?? 1) : base;
         })()
       : base;

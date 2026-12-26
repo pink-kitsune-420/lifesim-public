@@ -1,5 +1,7 @@
 import {
   CHUNK_METRES,
+  crewMachineKindsForWorld,
+  deliveryVehicleKindForWorld,
   exteriorDoor,
   frameBounds,
   HOUSE_PARTS,
@@ -7,6 +9,7 @@ import {
   houseBox,
   housesOf,
   lieOfHouse,
+  MACHINES,
   workRemaining,
   type BuildingPart,
   type ExtraSlot,
@@ -17,8 +20,9 @@ import {
 import type { Game, World } from '@lifesim/engine';
 import type { LadderSpec } from './house-climb';
 import { frameParts, heapsOf, houseGeometry, houseSeed, scaffold, scaffoldGeometry, trestles, type HouseLook } from './house-parts';
+import { cargoVehicleParts, siteMachineParts } from './machine-parts';
 import { isTree, type OutdoorChunk, type OutdoorObject } from './open-world';
-import { box, type PropPart } from './prop-parts';
+import { box, turnParts, type PropPart } from './prop-parts';
 import type { WorldAABB } from './world-interfaces';
 
 // Houses people build, where they stand in the open world: the house itself out of its standing 1.5 m pieces, and the site around it.
@@ -44,6 +48,8 @@ export const houseLook = (world: World, cx: number, cy: number): string =>
         paint,
         !!h.crew,
         h.place,
+        JSON.stringify(h.machines ?? []),
+        h.deliveredAt ?? 0,
         JSON.stringify(h.stock),
         JSON.stringify(h.fittings ?? {}),
         lived(world, h),
@@ -123,11 +129,19 @@ export function houseObjects(
   const key = `house:${h.id}`;
   const left = workRemaining(h);
   const openStamp = openDoors ? [...openDoors].filter((k) => k.startsWith(`${h.id}:`)).length : 0;
+  const machineKinds: string[] = (h.machines ?? []).map((m) => m.kind);
+  if (h.crew && left) {
+    for (const k of crewMachineKindsForWorld(world, h)) if (!machineKinds.includes(k)) machineKinds.push(k);
+  }
+  const delivering =
+    (h.deliveredAt !== undefined && world.time - h.deliveredAt >= 0 && world.time - h.deliveredAt <= 120) ||
+    !!h.coming?.some((c) => c.at - world.time >= 0 && c.at - world.time <= 120);
   const paintHash = Object.entries(h.frame)
     .filter(([, p]) => p.c)
     .map(([k, p]) => `${k}=${p.c}`)
     .join(',');
-  const stamp = `${Object.keys(h.frame).length}.${left}.${look.light ?? ''}.${openStamp}.${paintHash ? houseSeed(paintHash) % 997 : 0}`;
+  const machineStamp = machineKinds.length ? houseSeed(machineKinds.join(',')) % 997 : 0;
+  const stamp = `${Object.keys(h.frame).length}.${left}.${look.light ?? ''}.${openStamp}.${paintHash ? houseSeed(paintHash) % 997 : 0}.${machineStamp}.${delivering ? 1 : 0}`;
   const things: OutdoorObject[] = [
     {
       id: `${key}!${stamp}`,
@@ -166,6 +180,34 @@ export function houseObjects(
     }
     beside('trestles', b.minX + 1, b.maxZ + 2.6, 2.3, 0.8, trestles());
   }
+  // Parked construction machines (explicitly hired/built, plus era crew machines while a crew is working).
+  const machineSpots: { x: number; z: number; turns: number }[] = [
+    { x: b.minX - 3.6, z: b.cz + 1.2, turns: 1 },
+    { x: b.maxX + 4.4, z: b.maxZ - 0.6, turns: 3 },
+    { x: b.cx - 2.6, z: b.maxZ + 4.2, turns: 2 },
+    { x: b.cx + 2.8, z: b.maxZ + 4.2, turns: 2 },
+  ];
+  machineKinds.slice(0, machineSpots.length).forEach((kind, i) => {
+    const def = MACHINES.find((m) => m.id === kind);
+    const spot =
+      kind === 'builder-bot'
+        ? { x: b.minX + 1.8, z: b.maxZ + 2.1, turns: 2 }
+        : kind === 'concrete-lorry'
+          ? { ...machineSpots[i]!, turns: (machineSpots[i]!.turns + 2) % 4 }
+          : machineSpots[i]!;
+    const raw = siteMachineParts(kind);
+    const parts = turnParts(raw, spot.turns);
+    const swapped = spot.turns % 2 === 1;
+    const w = swapped ? (def?.d ?? 2.4) : (def?.w ?? 2.4);
+    const d = swapped ? (def?.w ?? 2.4) : (def?.d ?? 2.4);
+    beside(`machine-${kind}-${i}`, spot.x, spot.z, w, d, parts, kind !== 'builder-bot');
+  });
+  // Briefly show the era delivery vehicle loaded with supplies right after a delivery arrives (or as it pulls up).
+  if (delivering) {
+    const dKind = deliveryVehicleKindForWorld(world);
+    const parts = turnParts(cargoVehicleParts(dKind, { planks: 4, bricks: 2 }, book.tags), 3);
+    beside('delivery', b.maxX + 4.8, b.maxZ + 4.8, 4.6, 2.2, parts, true);
+  }
   return { things, solids, ladders, houseDoors: geom.houseDoors };
 }
 const EARTH = '#a58a62';
@@ -190,8 +232,15 @@ export function withHouses(
     here.some((h) => {
       const b = houseBox(h);
       const heaps = Object.keys(h.stock).length;
-      const yard = heaps ? 0.5 + ROWS_APART * Math.ceil(heaps / heapRow(b.d)) : 0.6;
-      return x > b.minX - 1.6 - more && x < b.maxX + yard + more && z > b.minZ - 1 - more && z < b.maxZ + 2.6 + more;
+      const hasPlant =
+        !!h.machines?.length ||
+        (!!h.crew && workRemaining(h) > 0) ||
+        (h.deliveredAt !== undefined && world.time - h.deliveredAt >= 0 && world.time - h.deliveredAt <= 120) ||
+        !!h.coming?.some((c) => c.at - world.time >= 0 && c.at - world.time <= 120);
+      const west = hasPlant ? 6.0 : 1.6;
+      const east = hasPlant ? 7.0 : heaps ? 0.5 + ROWS_APART * Math.ceil(heaps / heapRow(b.d)) : 0.6;
+      const south = hasPlant ? 6.8 : 2.6;
+      return x > b.minX - west - more && x < b.maxX + east + more && z > b.minZ - 1 - more && z < b.maxZ + south + more;
     });
   for (const h of here) {
     const b = houseBox(h);

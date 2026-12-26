@@ -169,6 +169,12 @@ Anywhere on open land out of town can be built on, wherever there is room. Three
 6. **See inside.** Walk inside or behind a house you built in 2D Side, Top-Down, 2.5D or 3D: only the roof, upper floors above you and the near
    wall between you and the camera make way. Your floor, back walls, side walls, windows, interior doorways, stairs, ladders and chimney stay solid.
    Standing on top of the roof keeps the whole house intact underfoot.
+7. **Machines and cargo.** Hire age-appropriate construction machines onto your site (or build a **treadwheel crane** by hand in older and ruined
+   worlds): **steam shovel** and **steam crane** in steam/industrial ages, **mini digger**, **mobile crane** and **concrete lorry** in modern cities,
+   and autonomous **builder bots** in automated/starfaring worlds (which keep building every hour while stock lasts). Machine methods run faster and
+   take less effort. **Cargo vehicles** — **handcart** (craftable anywhere), **ox cart**, **steam wagon**, **flatbed lorry**, **hover hauler**, and
+   drivable **mini digger** — haul real weighted building materials, felled logs straight from ground piles, and farm harvests. Their beds visibly fill
+   with what you load, heavier loads slow them down, and you can unload materials straight onto a building site or drive/pull them in every view.
 
 Or **hire builders**. They bring their own material, come six days a week from eight to five, not in storms, and are paid by the evening. When the money runs out,
 so do they. Nobody can be hired in Wrenfield.

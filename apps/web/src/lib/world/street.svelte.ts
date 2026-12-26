@@ -20,6 +20,7 @@ import {
   STREET,
   stopResident,
   takeBoat,
+  takeCargoVehicle,
   takeMount,
   takeVehicle,
   thingsToPutOn,
@@ -58,7 +59,7 @@ import {
 } from '@lifesim/bundled';
 import { AnglingState } from './angling.svelte';
 import { CLIMB, galeTrees, treeCare } from './cut-trees';
-import { BUILD_HAND, DRAW, houseCare, landAhead, workMotion } from './house-site';
+import { BUILD_HAND, cargoCare, DRAW, houseCare, landAhead, workMotion } from './house-site';
 import { HouseBuildState } from './house-build.svelte';
 import { bedCare, bedWants, groundCare, savedBed } from './growing';
 import { shortActorLabel } from '../../components/world/world-stage-state';
@@ -66,7 +67,7 @@ import { Trail } from './leave-marks';
 import { session } from '../session.svelte';
 import { ui } from '../ui.svelte';
 import { caveBehind, describeDoor, interactablesNear, type Interactable, ALL_BEDS } from './interactables';
-import { mountSpec, PUBLIC_BOAT, rideBlocked, rideSpecOf, type LooseThing } from './street-things';
+import { CARGO_PREFIX, mountSpec, PUBLIC_BOAT, rideBlocked, rideSpecOf, type LooseThing } from './street-things';
 import { AirKeys } from './air-keys';
 import { pilotOf } from './company';
 import type { FxKind } from './fight-fx';
@@ -485,6 +486,14 @@ export class StreetState {
         out.push({ spec, thing, uid: v.uid, reason: far ?? (v.broken ? wreckSays(game, v) : rideBlocked(game, spec)) });
       }
     }
+    for (const thing of parked.values()) {
+      if (!thing.id.startsWith(CARGO_PREFIX) || !thing.spec) continue;
+      const metres = Math.hypot(thing.x - me.x, thing.z - me.z);
+      if (metres > 150) continue;
+      const far = metres > FETCH_M + thing.spec.d / 2 ? `Your ${thing.spec.label.toLowerCase()} is ${Math.round(metres)} m away.` : null;
+      out.push({ spec: thing.spec, thing, uid: thing.id, reason: far });
+      owned.add(thing.spec.mode);
+    }
     for (const a of ctrl.getAnimals()) {
       const animal = Math.hypot(a.x - me.x, a.z - me.z) < FETCH_M ? animalsOf(game.world)[a.id] : undefined;
       const spec = animal?.owner === game.player.id ? mountSpec(game, animal) : null;
@@ -833,6 +842,7 @@ export class StreetState {
       return this.build.open(i.id.slice('house:'.length), undefined, this.ctrl ?? undefined);
     }
     if (i.kind === 'animal' || i.kind === 'bed') return this.care(i.target!);
+    if (i.kind === 'vehicle' && i.target?.startsWith(CARGO_PREFIX)) return this.care(i.target);
     if (i.kind === 'item') return this.care(`logs:${i.target}`);
     if (i.kind !== 'foe' || this.busy) return;
     this.busy = true;
@@ -940,6 +950,12 @@ export class StreetState {
         id.startsWith('tree:') && at ? { kind: at.beside![0]!.split(':')[1]!, says: cut || at.detail ? at.detail! : '' } : null,
         this.ctrl?.inTree ?? null,
       );
+      return;
+    }
+    if (game && id.startsWith(CARGO_PREFIX)) {
+      this.record();
+      this.caredFor = session.version;
+      this.caring = cargoCare(game, id);
       return;
     }
     if (game && /^(house|land):/.test(id)) {
@@ -1183,7 +1199,8 @@ export class StreetState {
       if (choice.uid?.startsWith(PUBLIC_BOAT)) {
         const taken = takeBoat(game, game.player.id, choice.uid.slice(PUBLIC_BOAT.length));
         if (taken) this.notice = taken;
-      } else if (choice.uid) takeVehicle(game, game.player.id, choice.uid);
+      } else if (choice.uid?.startsWith(CARGO_PREFIX)) takeCargoVehicle(game, game.player.id, choice.uid.slice(CARGO_PREFIX.length));
+      else if (choice.uid) takeVehicle(game, game.player.id, choice.uid);
       if (choice.spec.animal) takeMount(game, game.player.id, choice.spec.animal);
       this.caring = null;
       recordWorldPosition(game);

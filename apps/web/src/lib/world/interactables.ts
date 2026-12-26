@@ -50,6 +50,11 @@ import {
   lampToken,
   TREE_KINDS,
   isWholeTree,
+  cargoContainerId,
+  cargoDef,
+  cargoOf,
+  cargoWeightKg,
+  containerContents,
   vehiclesOf,
   wreckSays,
   calledBy,
@@ -818,20 +823,50 @@ function nearby(game: Game, ctrl: WorldController, everything: boolean): Interac
       });
     // Riding needs a view that moves.
     const open = t.id.startsWith(PUBLIC_BOAT);
+    const isCargo = t.id.startsWith('cargo:');
     const gap = t.spec?.deck ? besideIt(t, me) : far(t) - t.d / 2;
-    if (t.kind === 'vehicle' && t.spec && !everything && gap <= (t.spec.deck ? 1.9 : 1.4))
+    if (t.kind === 'vehicle' && t.spec && !everything && gap <= (t.spec.deck ? 1.9 : 1.4)) {
+      const cargoDetail = isCargo
+        ? (() => {
+            const uid = t.id.slice('cargo:'.length);
+            const cv = cargoOf(game.world)[uid];
+            const def = cv && cargoDef(game, cv.kind);
+            if (!def) return undefined;
+            const kg = cargoWeightKg(game, uid);
+            const items = Object.entries(containerContents(game, cargoContainerId(uid))).filter(([, n]) => n > 0);
+            const list = items
+              .slice(0, 2)
+              .map(([id, n]) => `${n} ${game.content.items.get(id)?.label.toLowerCase() ?? id}`)
+              .join(', ');
+            return items.length ? `${kg} / ${def.maxKg} kg · ${list}` : `Empty · holds ${def.maxKg} kg`;
+          })()
+        : undefined;
       out.push({
         id: `vehicle:${t.id}`,
         kind: 'vehicle',
-        label: open ? t.label : `Your ${t.label.toLowerCase()}`,
-        ...(t.spec.mode.startsWith('hired') ? { detail: 'Hired by the minute' } : {}),
-        verb: t.spec.deck ? 'Go aboard' : t.spec.by ? 'Get in' : t.spec.mode === 'car' ? 'Drive' : 'Ride',
+        label: open || isCargo ? t.label : `Your ${t.label.toLowerCase()}`,
+        ...(isCargo && cargoDetail
+          ? { detail: cargoDetail, more: 'Cargo…' }
+          : t.spec.mode.startsWith('hired')
+            ? { detail: 'Hired by the minute' }
+            : {}),
+        verb:
+          isCargo && t.spec.mode === 'handcart'
+            ? 'Pull'
+            : t.spec.deck
+              ? 'Go aboard'
+              : t.spec.by
+                ? 'Get in'
+                : ['car', 'lorry', 'steam-wagon', 'hauler', 'digger', 'ox-cart'].includes(t.spec.mode)
+                  ? 'Drive'
+                  : 'Ride',
         x: t.x,
         z: t.z,
-        blocked: wreckOf(game, t.id) ?? rideBlocked(game, t.spec),
+        blocked: isCargo ? null : (wreckOf(game, t.id) ?? rideBlocked(game, t.spec)),
         target: t.id,
         spec: t.spec,
       });
+    }
   }
   for (const a of ctrl.getAnimals()) {
     // Beside it counts, all along its length.

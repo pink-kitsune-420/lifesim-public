@@ -12,6 +12,7 @@ import {
   houseFits,
   housesOf,
   lieOfHouse,
+  loadCargoFromBag,
   modsForSetting,
   newHouse,
   readyPlans,
@@ -26,10 +27,11 @@ import { Game, loadMods, type Content } from '@lifesim/engine';
 import { describe, expect, it } from 'vitest';
 import { crewHere } from '../src/lib/world/house-crew';
 import { draftOutlineParts, frameParts, piecePreviewParts, plinthOf, splitHouseCut } from '../src/lib/world/house-parts';
-import { bookOf, houseLook } from '../src/lib/world/house-scene';
+import { bookOf, houseLook, houseObjects } from '../src/lib/world/house-scene';
 import { housesAbout } from '../src/lib/world/house-site';
 import { interactablesNear } from '../src/lib/world/interactables';
 import { OpenWorld } from '../src/lib/world/open-world';
+import { CARGO_PREFIX, parkedVehicles } from '../src/lib/world/street-things';
 import { recordWorldPosition, WorldController } from '../src/lib/world/world-controller';
 
 const content = (setting?: string): Content =>
@@ -387,5 +389,56 @@ describe('what there is to do at a building site', () => {
     for (const c of crew) expect(Math.abs(c.x - b.cx) > b.w / 2 || Math.abs(c.z - b.cz) > b.d / 2).toBe(true);
     while (Math.floor((g.world.time % 1440) / 60) !== 22) g.advance(15);
     expect(crewHere(g, ctrl)).toEqual([]);
+  });
+
+  it('draws construction machines on site and updates cargo vehicle beds visually across all settings', () => {
+    for (const [setting, scenario, district, machineKind, cargoKind] of [
+      [undefined, 'city.new-in-town', 'riverside', 'crane', 'lorry'],
+      ['aldermere', 'aldermere.cottage', 'withybrook', 'hand-crane', 'ox-cart'],
+      ['wrenfield', 'wrenfield.the-row', 'the-row', 'hand-crane', 'handcart'],
+      ['farlight', 'farlight.marigold', 'landing', 'builder-bot', 'hauler'],
+    ] as const) {
+      const g = start(setting ? content(setting) : CITY, scenario);
+      const h = put(g, district, 12, 'cabin');
+      const b = houseBox(h);
+      g.emit('building.house', {
+        id: h.id,
+        patch: {
+          machines: [{ id: `m-${machineKind}`, kind: machineKind, since: g.world.time }],
+          deliveredAt: g.world.time,
+        },
+      });
+      const built = houseObjects(g.world, housesOf(g.world)[h.id]!, bookOf(g), () => 0);
+      expect(
+        built.things.some((t) => t.id.includes(`machine-${machineKind}`)),
+        `${scenario} machine`,
+      ).toBe(true);
+      expect(
+        built.things.some((t) => t.id.includes(':delivery!')),
+        `${scenario} delivery`,
+      ).toBe(true);
+
+      g.emit('building.cargo', {
+        put: {
+          uid: `cv-${setting ?? 'city'}`,
+          kind: cargoKind,
+          own: g.player.id,
+          at: g.player.location,
+          spot: { x: b.cx + 2, z: b.maxZ + 3, yaw: 0 },
+          since: g.world.time,
+        },
+      });
+      setWorldPosition(g, { place: g.player.location, room: null, x: b.cx + 2, z: b.maxZ + 3, yaw: 0 });
+      const open = look(g);
+      const emptyThing = parkedVehicles(g, open).find((t) => t.id === `${CARGO_PREFIX}cv-${setting ?? 'city'}`)!;
+      expect(emptyThing, `${scenario} cargo vehicle`).toBeTruthy();
+      g.give(g.player.id, 'log', 1);
+      g.give(g.player.id, 'bricks', 1);
+      expect(loadCargoFromBag(g, g.player.id, `cv-${setting ?? 'city'}`, 'log', 1).ok).toBe(true);
+      expect(loadCargoFromBag(g, g.player.id, `cv-${setting ?? 'city'}`, 'bricks', 1).ok).toBe(true);
+      const loadedThing = parkedVehicles(g, open).find((t) => t.id === `${CARGO_PREFIX}cv-${setting ?? 'city'}`)!;
+      expect(loadedThing.parts.length).toBeGreaterThan(emptyThing.parts.length);
+      expect(loadedThing.key).not.toBe(emptyThing.key);
+    }
   });
 });

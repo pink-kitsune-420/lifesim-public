@@ -20,6 +20,7 @@ import {
   type Placed,
 } from './frame';
 import { goodsFor, housesOf, itemHours, itemNeeds, methodForItem, patchHouse, stageOf, takeFrom, wholeFrame, worksOn, type House } from './house';
+import { activeMachinesOn } from './machines';
 import type { BuildMethod, BuildMotion, BuildStep } from './methods';
 import { kitOf, partBook, partsFor, reachOf, type PartNeed } from './parts';
 import type { Side } from './plan';
@@ -99,7 +100,7 @@ const hasTag = (game: Game, who: Id, tags: readonly string[]): boolean =>
 
 /** Whether `who` carries a tool matching a `methods.ts` step requirement (handling toolbox & rechargeable power tools). */
 function stepToolIssue(game: Game, who: Id, method: BuildMethod, step: BuildStep): string | null {
-  if (method.by === 'bot' || !step.tool) return null;
+  if (method.by === 'bot' || (method.by === 'machine' && step.motion === 'guiding') || !step.tool) return null;
   if (step.tool === 'tool:digging') {
     if (kitOf(game.world) === 'station') return null;
     return hasTag(game, who, ['tool:digging']) ? null : 'You need a spade.';
@@ -169,7 +170,8 @@ export interface StepInfo {
 export function stepInfoFor(game: Game, h: House, pieceId: string, who: Id = h.own): StepInfo | null {
   const piece = h.draft[pieceId];
   if (!piece) return null;
-  const method = methodForItem(game, piece, false) ?? {
+  const machines = activeMachinesOn(game, h);
+  const method = methodForItem(game, piece, { machines }) ?? {
     id: 'hand.basic',
     label: 'By hand',
     about: 'Set it up by hand.',
@@ -179,7 +181,7 @@ export function stepInfoFor(game: Game, h: House, pieceId: string, who: Id = h.o
     steps: [{ says: 'putting it in place', motion: 'hammering' as const, share: 1 }],
   };
   const steps = method.steps.length ? method.steps : [{ says: 'putting it in place', motion: 'hammering' as const, share: 1 }];
-  const takes = Math.max(0.05, itemHours(game, { id: pieceId, kind: 'piece', piece }));
+  const takes = Math.max(0.05, itemHours(game, { id: pieceId, kind: 'piece', piece }, { machines }));
   const doneHours = h.working === pieceId ? Math.max(0, h.into) : 0;
   const progress = Math.min(1, doneHours / takes);
   const totalShare = steps.reduce((sum, s) => sum + s.share, 0) || 1;
@@ -291,9 +293,10 @@ export function workPieceStep(
 
   game.advance(minutes);
   if (info.method.by !== 'bot') {
+    const drain = info.method.by === 'machine' ? 0.55 : 1;
     game.addStats(who, {
-      'need.energy': (-7 * minutes) / 60,
-      'need.hygiene': (-7 * minutes) / 60,
+      'need.energy': (-7 * drain * minutes) / 60,
+      'need.hygiene': (-7 * drain * minutes) / 60,
       'need.fun': (3 * minutes) / 60,
       [BUILDING]: (Math.max(0.25, 2.2 - skill / 40) * minutes) / 60,
     });

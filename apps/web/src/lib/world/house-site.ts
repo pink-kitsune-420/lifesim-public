@@ -1,4 +1,9 @@
 import {
+  cargoContainerId,
+  cargoDef,
+  cargoOf,
+  cargoWeightKg,
+  containerContents,
   findLand,
   HOUSE_CELL,
   houseBox,
@@ -142,6 +147,32 @@ export function houseCare(game: Game, id: string): Care | null {
     ],
   };
 }
+export function cargoCare(game: Game, target: string): Care | null {
+  const uid = target.startsWith('cargo:') ? target.slice('cargo:'.length) : target;
+  const cv = cargoOf(game.world)[uid];
+  const def = cv && cargoDef(game, cv.kind);
+  if (!cv || !def) return null;
+  const items = Object.entries(containerContents(game, cargoContainerId(uid))).filter(([, n]) => n > 0);
+  const weightKg = cargoWeightKg(game, uid);
+  const summary = items.length
+    ? items.map(([id, n]) => `${n}× ${game.content.items.get(id)?.label.toLowerCase() ?? id}`).join(', ')
+    : 'Empty cargo bed';
+  const choices = game
+    .options(game.player.id)
+    .filter(
+      (o) => o.actionId.startsWith('building.cargo-') && (o.variant?.startsWith(`${uid}|`) || o.variant === uid || o.variant?.endsWith(`/${uid}`)),
+    )
+    .map((o) => ({ key: o.key, label: o.label, reason: o.enabled ? null : (o.reason ?? 'Not now.') }));
+  return {
+    id: `cargo:${uid}`,
+    name: def.label,
+    feeling: `${weightKg} / ${def.maxKg} kg · ${summary}`,
+    needs: [{ label: 'Load', value: def.maxKg > 0 ? Math.min(100, (weightKg / def.maxKg) * 100) : 0 }],
+    choices,
+    ...(choices.length ? {} : { none: 'Nothing to load or unload here yet.' }),
+  };
+}
+
 /** What somebody looks like doing it. Talk and paperwork look like nothing. */
 export function workMotion(game: Game, key: string): 'gardening' | 'hammering' | 'sawing' | null {
   if (key.startsWith('building.gather')) return 'gardening';

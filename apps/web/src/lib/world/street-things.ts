@@ -1,17 +1,23 @@
 import {
+  animalsOf,
   boatsAway,
   boatTakenBy,
+  cargoContainerId,
+  cargoDef,
+  cargoOf,
+  cargoWeightKg,
   cartOf,
+  containerContents,
   groundPiles,
   kindOf,
   rideCheck,
-  SKIFF,
   rideReason,
+  SKIFF,
   vehicleDefs,
   vehiclesOf,
   worldKitOf,
-  animalsOf,
   type Animal,
+  type CargoVehicle,
   type OwnedVehicle,
 } from '@lifesim/bundled';
 import type { Game } from '@lifesim/engine';
@@ -20,6 +26,7 @@ import { boatDeck, buildBoat } from './boat-parts';
 import { deckParts, deckTop } from './decks';
 import { itemLook, stacks } from './item-parts';
 import { brokenParts } from './broken-things';
+import { cargoVehicleParts } from './machine-parts';
 import type { OpenWorld } from './open-world';
 import { DEFAULT_PROP_COLORS, buildProp, hashText, turnParts, type PropPart } from './prop-parts';
 import { surfaceAt } from './surfaces';
@@ -55,6 +62,38 @@ export interface LooseThing {
 
 const PAINTS = ['#4f7ea8', '#c65f5f', '#e0c15c', '#7fa39a'];
 const colours = (uid: string) => ({ ...DEFAULT_PROP_COLORS, accent: PAINTS[hashText(uid) % PAINTS.length]! });
+
+/** Prefix for cargo vehicles among the loose things on the street. */
+export const CARGO_PREFIX = 'cargo:';
+
+const cargoContentsHash = (items: Record<string, number>): string =>
+  Object.entries(items)
+    .filter(([, q]) => q > 0)
+    .sort(([a], [b]) => a.localeCompare(b))
+    .map(([id, q]) => `${id}=${q}`)
+    .join(',');
+
+/** How a cargo vehicle handles and what its live loaded bed looks like. */
+export function cargoRideSpec(game: Game, v: CargoVehicle): RideSpec | null {
+  const base = RIDES[v.kind];
+  const def = cargoDef(game, v.kind);
+  if (!base || !def) return null;
+  const items = containerContents(game, cargoContainerId(v.uid));
+  const tags = (id: string) => game.content.items.get(id)?.tags ?? [];
+  const loadKg = cargoWeightKg(game, v.uid);
+  const ratio = def.maxKg > 0 ? Math.min(1, loadKg / def.maxKg) : 0;
+  const kit = worldKitOf(game.world)?.id;
+  const cargoKey = cargoContentsHash(items);
+  return {
+    ...base,
+    label: def.label,
+    ...(kit ? { kit } : {}),
+    cargoKind: v.kind,
+    cargoKey,
+    cargoParts: cargoVehicleParts(v.kind, items, tags, v.kind === 'lorry' ? colours(v.uid).accent : undefined),
+    loadDrag: Math.round(ratio * 28) / 100,
+  };
+}
 
 /** How an owned vehicle handles and what it's called. */
 export function rideSpecOf(game: Game, v: OwnedVehicle): RideSpec | null {
@@ -155,6 +194,38 @@ export function parkedVehicles(game: Game, open: OpenWorld): LooseThing[] {
       });
   }
   const defs = game.content.customRegistry('vehicles') ? vehicleDefs(game) : null;
+  // Cargo vehicles (handcart, ox cart, steam wagon, flatbed lorry, hover hauler, mini digger) work in every setting.
+  if (game.content.isLoaded('building')) {
+    Object.values(cargoOf(game.world)).forEach((cv, i) => {
+      if (cv.rider) return;
+      const spec = cargoRideSpec(game, cv);
+      const def = cargoDef(game, cv.kind);
+      if (!spec || !def) return;
+      let at = cv.spot;
+      if (!at) {
+        const door = cv.at ? open.doorOf(cv.at) : null;
+        if (!door) return;
+        const free = open.nearestFree(door.x + 2.8 + (i % 3) * 2.4, door.z + 1.8, spec.radius + 0.1);
+        if (!free) return;
+        at = { ...free, yaw: Math.PI / 2 };
+      }
+      out.push({
+        key: `${CARGO_PREFIX}${cv.uid}:${at.x.toFixed(1)}:${at.z.toFixed(1)}:${spec.cargoKey ?? ''}`,
+        kind: 'vehicle',
+        id: `${CARGO_PREFIX}${cv.uid}`,
+        label: def.label,
+        x: at.x,
+        y: open.groundAt(at.x, at.z),
+        z: at.z,
+        yawRad: at.yaw,
+        w: def.w,
+        d: def.d,
+        h: def.h,
+        parts: spec.cargoParts ?? [],
+        spec,
+      });
+    });
+  }
   if (!defs) return out;
   vehiclesOf(game, game.player.id).forEach((v, i) => {
     const spec = rideSpecOf(game, v);

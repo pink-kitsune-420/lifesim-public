@@ -1,4 +1,4 @@
-import { crewWorks, houseBox, housesOf, stageOf, toCome, tradeIn, type House } from '@lifesim/bundled';
+import { ageIdOf, crewWorks, houseBox, housesOf, stageOf, toCome, tradeIn, type House } from '@lifesim/bundled';
 import type { Game } from '@lifesim/engine';
 import type { WorldActorState, WorldController } from './world-controller';
 
@@ -24,6 +24,10 @@ export function postsOf(game: Game, h: House): Post[] {
   const digs = next.kind === 'piece' && next.piece.kind === 'footing';
   const work = digs ? 'gardening' : 'hammering';
   const turn = Math.floor(game.world.time / 60);
+  const age = ageIdOf(game.world);
+  if (age === 'automated' || age === 'starfaring') {
+    return [{ x: b.cx - 1.2, z: b.maxZ + 2.4, yaw: Math.PI, motion: 'hammering' }];
+  }
   // A step along the wall every hour, never past its ends.
   const along = (n: number, long: number) => ((((turn + n) % 3) - 1) * Math.max(0.5, long - 2)) / 3;
   return [

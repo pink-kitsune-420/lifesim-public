@@ -1,6 +1,7 @@
 // The work itself: what gets done in an hour, by whoever does it, and with what is lying there.
 import { fmtDateTime, type Game, type Id } from '@lifesim/engine';
 import { diceFor, inflictLocalizedInjury, isStormy, MONEY, pay, say } from '@lifesim/mod-core-life';
+import { cargoDef, deliveryVehicleKind } from './cargo';
 import {
   costOf,
   goodsFor,
@@ -19,6 +20,7 @@ import {
   type House,
   type Step,
 } from './house';
+import { activeMachinesOn } from './machines';
 import { type PartNeed } from './parts';
 
 export const BUILDING = 'skill.building';
@@ -41,6 +43,7 @@ export function workOn(game: Game, h: House, hours: number, skill: number, buy?:
   const stock = { ...h.stock };
   const step: Step = { id: h.id, done: [], into: h.into, ...(h.working ? { working: h.working } : {}), use: {} };
   const dice = diceFor(game, `building|${h.id}`);
+  const machines = activeMachinesOn(game, h);
   const speed = 0.6 + Math.min(100, skill) / 160;
   let left = hours;
   let bill = 0;
@@ -79,7 +82,7 @@ export function workOn(game: Game, h: House, hours: number, skill: number, buy?:
       }
     }
     stage = stageOf(item);
-    const takes = itemHours(game, item, { crew: !!buy, people: buy ? CREW : 1 });
+    const takes = itemHours(game, item, { crew: !!buy, people: buy ? CREW : 1, machines });
     const doing = Math.min(left * speed, takes - step.into);
     step.into = Math.round((step.into + doing) * 1000) / 1000;
     left -= doing / speed;
@@ -145,7 +148,7 @@ function payCrew(game: Game, h: House, leaves: boolean): void {
   patchHouse(game, h.id, leaves ? {} : { crew: { ...h.crew!, bill: 0 } }, leaves ? ['crew'] : []);
 }
 
-/** Once an hour: lorries arrive, and hired people get on with it. */
+/** Once an hour: deliveries arrive, hired crews work, and builder bots keep going on their own. */
 export function runSites(game: Game): void {
   const t = game.world.time;
   for (const { id } of Object.values(housesOf(game.world))) {
@@ -156,28 +159,38 @@ export function runSites(game: Game): void {
       const stock = { ...h.stock };
       for (const c of come) for (const [item, n] of Object.entries(c.items)) stock[item] = (stock[item] ?? 0) + n;
       const rest = h.coming!.filter((c) => c.at > t);
-      patchHouse(game, id, { stock, ...(rest.length ? { coming: rest } : {}) }, rest.length ? [] : ['coming']);
-      if (mine) game.narrate(say(game, 'building.delivered', {}, { who: h.own }), 'info');
+      patchHouse(game, id, { stock, deliveredAt: t, ...(rest.length ? { coming: rest } : {}) }, rest.length ? [] : ['coming']);
+      if (mine) {
+        const veh = cargoDef(game, deliveryVehicleKind(game))?.label.toLowerCase() ?? 'lorry';
+        game.narrate(`A ${veh} drops off your building material beside the house.`, 'info');
+      }
       h = housesOf(game.world)[id]!;
     }
-    if (!h.crew) continue;
-    if (crewWorks(game)) {
-      const purse = game.stat(h.own, MONEY) - h.crew.bill;
-      const work = workOn(game, h, CREW, 92, { afford: (cost) => cost <= purse });
+    if (h.crew) {
+      if (crewWorks(game)) {
+        const purse = game.stat(h.own, MONEY) - h.crew.bill;
+        const work = workOn(game, h, CREW, 92, { afford: (cost) => cost <= purse });
+        bookWork(game, h, work);
+        h = housesOf(game.world)[id]!;
+        if (!workRemaining(h)) {
+          payCrew(game, h, true);
+          if (mine) game.narrate(say(game, 'building.crew.done', {}, { who: h.own }), 'good');
+        } else if (work.short.length) {
+          payCrew(game, h, true);
+          if (mine) game.narrate(say(game, 'building.crew.unpaid', {}, { who: h.own }), 'bad');
+        }
+      }
+      if (h.crew && (t % 1440) / 60 >= TO && (h.crew?.bill ?? 0) > 0) payCrew(game, h, false);
+    } else if (h.machines?.some((m) => m.kind === 'builder-bot') && workRemaining(h) > 0) {
+      const work = workOn(game, h, 1.5, 96);
       bookWork(game, h, work);
       h = housesOf(game.world)[id]!;
-      if (!workRemaining(h)) {
-        payCrew(game, h, true);
-        if (mine) game.narrate(say(game, 'building.crew.done', {}, { who: h.own }), 'good');
-        continue;
-      }
-      if (work.short.length) {
-        payCrew(game, h, true);
-        if (mine) game.narrate(say(game, 'building.crew.unpaid', {}, { who: h.own }), 'bad');
-        continue;
-      }
+      if (!workRemaining(h) && mine) game.narrate('The builder bots finish the last piece and power down neatly by the door.', 'good');
     }
-    if ((t % 1440) / 60 >= TO && (h.crew?.bill ?? 0) > 0) payCrew(game, h, false);
+    if (!workRemaining(h) && h.machines?.some((m) => m.hired)) {
+      const kept = h.machines.filter((m) => !m.hired);
+      patchHouse(game, id, kept.length ? { machines: kept } : {}, kept.length ? [] : ['machines']);
+    }
   }
 }
 

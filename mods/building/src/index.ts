@@ -14,16 +14,21 @@ import {
   type Panel,
 } from '@lifesim/engine';
 import {
+  containerContents,
   isStormy,
   MONEY,
   pay,
+  pilesHere,
   registerActionCategory,
   registerActionLauncher,
   roomsOfPlace,
+  round5,
   say,
+  travelEnergyRate,
   useCharge,
   workingTool,
   worldPositionOf,
+  type TravelMode,
 } from '@lifesim/mod-core-life';
 import { moveHome } from '@lifesim/mod-home';
 import { frameBounds, homely, UNIT } from './frame';
@@ -71,14 +76,34 @@ import {
   workPieceStep,
 } from './hand';
 import { GATHERED, kitOf, MATERIALS, partBook, PARTS, type BuildingPart, type PartNeed } from './parts';
+import {
+  CARGO_VEHICLES,
+  cargoContainerId,
+  cargoDef,
+  cargoFor,
+  cargoNear,
+  cargoOf,
+  cargoPrice,
+  cargoWeightKg,
+  isCargoItem,
+  loadCargoFromBag,
+  loadCargoFromPile,
+  registerCargo,
+  ridingCargo,
+  unloadCargoToBag,
+  unloadCargoToSite,
+} from './cargo';
+import { machineDef, machineHireCost, machinesFor, registerMachines } from './machines';
 import { METHODS, type BuildMethod } from './methods';
 import { CELL } from './plan';
 import { wontStand } from './structure';
 import { arrivalSays, arrivesAt, bookWork, BUILDING, crewDays, runSites, settleHouse, workOn } from './work';
 
+export * from './cargo';
 export * from './frame';
 export * from './hand';
 export * from './house';
+export * from './machines';
 export * from './methods';
 export * from './parts';
 export * from './plan';
@@ -242,6 +267,43 @@ export const building: ModDefinition = {
     });
     registerActionCategory(api, { id: 'Building', group: 'living', order: 126, description: 'A house of your own, from the ground up' });
     registerHouses(api);
+    registerMachines(api);
+    registerCargo(api);
+    const travelModes = api.registry<TravelMode>('travel-modes');
+    for (const def of CARGO_VEHICLES) {
+      if (def.machineRole) continue;
+      travelModes.add({
+        id: def.id,
+        label: def.label,
+        verb: def.id === 'handcart' ? 'Pull the handcart' : `Drive the ${def.label.toLowerCase()}`,
+        order: def.id === 'handcart' ? 14 : def.id === 'ox-cart' ? 16 : 48,
+        exposed: true,
+        minutes: (km) => round5(km * def.minutesPerKm + 3),
+        available(game, who) {
+          const mine = Object.values(cargoOf(game.world)).filter((v) => v.own === who && v.kind === def.id);
+          if (!mine.length) return false;
+          const here = mine.find((v) => v.rider === who || v.at === null || v.at === game.char(who).location);
+          if (!here) return `Your ${def.label.toLowerCase()} is at ${game.world.places[mine[0]!.at!]?.name ?? 'somewhere else'}.`;
+          if (def.id === 'handcart' && game.stat(who, 'need.energy') < 12) return 'You are too tired to pull a loaded handcart.';
+          return true;
+        },
+        energyCost: (game, who, m) => Math.round((travelEnergyRate(game, who, def.energyPerHour, false) * m) / 60),
+        tick: (game, who, m) => game.addStats(who, { 'need.energy': (-travelEnergyRate(game, who, def.energyPerHour, false) * m) / 60 }),
+        arrive(game, who, from, to) {
+          const v = Object.values(cargoOf(game.world)).find(
+            (x) => x.own === who && x.kind === def.id && (x.rider === who || x.at === null || x.at === from.id),
+          );
+          if (!v || v.at === null) return;
+          const pos = who === game.world.playerId ? worldPositionOf(game.world) : null;
+          const spot = pos?.room === null ? { x: pos.x, z: pos.z, yaw: pos.yaw } : undefined;
+          game.emit('building.cargo', {
+            uid: v.uid,
+            patch: { at: to.id, ...(spot ? { spot } : {}) },
+            drop: spot ? ['rider'] : ['rider', 'spot'],
+          });
+        },
+      });
+    }
     registerActionLauncher(api, {
       id: 'building.board',
       group: 'place-tool',
@@ -754,6 +816,371 @@ export const building: ModDefinition = {
 
     api.action({
       ...base,
+      id: 'building.machine-hire',
+      label: 'Hire a building machine',
+      visible: (ctx) => !!tradeIn(ctx.world) && houses(ctx).some(open),
+      variants: (ctx) =>
+        each(ctx, open, (h) =>
+          machinesFor(ctx.game)
+            .filter((m) => !(h.machines ?? []).some((have) => have.kind === m.id))
+            .map((m) => ({
+              key: m.id,
+              label: `Hire ${m.label.toLowerCase()} (${money(machineHireCost(ctx.game, m))})`,
+              description: m.about,
+            })),
+        ),
+      available(ctx) {
+        const c = chosen(ctx);
+        if (!c) return true;
+        const def = machineDef(ctx.game, c.way);
+        if (!def) return 'That machine isn’t available here.';
+        return ctx.game.stat(me(ctx), MONEY) >= machineHireCost(ctx.game, def) || 'You can’t afford to hire that.';
+      },
+      minutes: 15,
+      perform(ctx) {
+        const { game } = ctx;
+        const c = chosen(ctx);
+        const def = c && machineDef(game, c.way);
+        if (!c || !def) return;
+        const price = machineHireCost(game, def);
+        if (price) pay(game, me(ctx), -price, { with: tradeIn(game.world)?.crew ?? 'Plant hire', category: 'housing', note: def.label });
+        const next = [...(c.h.machines ?? []), { id: `${def.id}-${game.world.time}`, kind: def.id, since: game.world.time, hired: true }];
+        patchHouse(game, c.h.id, { machines: next });
+        game.narrate(`A ${def.label.toLowerCase()} arrives at ${c.h.name}.`, 'good');
+      },
+    });
+
+    api.action({
+      ...base,
+      id: 'building.machine-build',
+      label: 'Build a treadwheel crane',
+      visible: (ctx) =>
+        houses(ctx).some((h) => open(h) && !(h.machines ?? []).some((m) => m.kind === 'hand-crane')) &&
+        machinesFor(ctx.game).some((m) => m.id === 'hand-crane' && !!m.buildNeeds),
+      variants: (ctx) =>
+        each(
+          ctx,
+          (h) => open(h) && !(h.machines ?? []).some((m) => m.kind === 'hand-crane'),
+          () => {
+            const def = machineDef(ctx.game, 'hand-crane')!;
+            return [
+              { key: 'hand-crane', label: `Build a ${def.label.toLowerCase()}`, description: `${needSays(def.buildNeeds ?? [])}. ${def.about}` },
+            ];
+          },
+        ),
+      available(ctx) {
+        const c = chosen(ctx);
+        if (!c) return true;
+        const def = machineDef(ctx.game, 'hand-crane');
+        if (!def?.buildNeeds) return true;
+        const heap = { ...c.h.stock };
+        for (const [id, n] of Object.entries(ctx.game.char(me(ctx)).inventory)) heap[id] = (heap[id] ?? 0) + n;
+        const { short } = takeFrom(ctx.game, heap, def.buildNeeds);
+        if (short.length) return `Needs ${needSays(short)}.`;
+        return ctx.game.stat(me(ctx), 'need.energy') >= 10 || 'You are too tired to build that.';
+      },
+      minutes: 60,
+      tick: (ctx, m) => ctx.game.addStats(me(ctx), { 'need.energy': (-8 * m) / 60, [BUILDING]: (1.2 * m) / 60 }),
+      perform(ctx) {
+        const { game } = ctx;
+        const c = chosen(ctx);
+        const def = c && machineDef(game, 'hand-crane');
+        if (!c || !def?.buildNeeds) return;
+        const fromStock = takeFrom(game, c.h.stock, def.buildNeeds);
+        const stock = { ...c.h.stock };
+        for (const [id, n] of Object.entries(fromStock.use)) if ((stock[id] = (stock[id] ?? 0) - n) <= 0) delete stock[id];
+        if (fromStock.short.length) {
+          const fromBag = takeFrom(game, game.char(me(ctx)).inventory, fromStock.short);
+          if (fromBag.short.length) return;
+          for (const [id, n] of Object.entries(fromBag.use)) game.give(me(ctx), id, -n);
+        }
+        const next = [...(c.h.machines ?? []), { id: `hand-crane-${game.world.time}`, kind: 'hand-crane', since: game.world.time, built: true }];
+        patchHouse(game, c.h.id, { stock, machines: next });
+        game.narrate(`You rig up a ${def.label.toLowerCase()} beside ${c.h.name}.`, 'good');
+      },
+    });
+
+    api.action({
+      ...base,
+      id: 'building.machine-dismiss',
+      label: 'Remove a building machine',
+      visible: (ctx) => houses(ctx).some((h) => (h.machines ?? []).length > 0),
+      variants: (ctx) =>
+        each(
+          ctx,
+          (h) => (h.machines ?? []).length > 0,
+          (h) =>
+            (h.machines ?? []).map((m) => ({
+              key: m.id,
+              label: `${m.hired ? 'Send back' : 'Dismantle'} ${machineDef(ctx.game, m.kind)?.label.toLowerCase() ?? m.kind}`,
+            })),
+        ),
+      minutes: 10,
+      perform(ctx) {
+        const { game } = ctx;
+        const c = chosen(ctx);
+        if (!c) return;
+        const gone = (c.h.machines ?? []).find((m) => m.id === c.way);
+        if (!gone) return;
+        const kept = (c.h.machines ?? []).filter((m) => m.id !== c.way);
+        patchHouse(game, c.h.id, kept.length ? { machines: kept } : {}, kept.length ? [] : ['machines']);
+        game.narrate(`The ${machineDef(game, gone.kind)?.label.toLowerCase() ?? gone.kind} leaves the site.`, 'info');
+      },
+    });
+
+    api.action({
+      ...base,
+      id: 'building.cargo-get',
+      label: 'Get a cargo vehicle',
+      visible: (ctx) =>
+        !!ctx.actor.isPlayer &&
+        (houses(ctx).length > 0 ||
+          !!landHere(ctx.game, me(ctx), 2, 2) ||
+          ctx.place.tags.some((t) => t.startsWith('shop:') || t.startsWith('vehicles:') || t === 'market' || t === 'quay' || t === 'outdoors')),
+      variants(ctx) {
+        const { game } = ctx;
+        const canTrade = !!tradeIn(game.world);
+        const out: ActionVariant[] = [];
+        for (const def of cargoFor(game)) {
+          if (def.craftNeeds) {
+            out.push({
+              key: `craft:${def.id}`,
+              label: `Build a ${def.label.toLowerCase()}`,
+              description: `${needSays(def.craftNeeds)}. Holds ${def.maxKg} kg. ${def.about}`,
+            });
+          }
+          if (canTrade) {
+            out.push({
+              key: `buy:${def.id}`,
+              label: `Buy a ${def.label.toLowerCase()} (${money(cargoPrice(game, def, false))})`,
+              description: `Holds ${def.maxKg} kg (${def.capacity} slots). ${def.about}`,
+            });
+            out.push({
+              key: `hire:${def.id}`,
+              label: `Hire a ${def.label.toLowerCase()} (${money(cargoPrice(game, def, true))})`,
+              description: `Temporary haulage, holds ${def.maxKg} kg. ${def.about}`,
+            });
+          }
+        }
+        return out;
+      },
+      available(ctx) {
+        const [mode, kind] = (ctx.variant?.key ?? '').split(':');
+        const def = kind ? cargoDef(ctx.game, kind) : undefined;
+        if (!def) return 'That vehicle isn’t available here.';
+        if (mode === 'craft' && def.craftNeeds) {
+          const { short } = takeFrom(ctx.game, ctx.game.char(me(ctx)).inventory, def.craftNeeds);
+          return !short.length || `Needs ${needSays(short)}.`;
+        }
+        const price = cargoPrice(ctx.game, def, mode === 'hire');
+        return ctx.game.stat(me(ctx), MONEY) >= price || 'You can’t afford that.';
+      },
+      minutes: (ctx) => (ctx.variant?.key.startsWith('craft:') ? 45 : 15),
+      perform(ctx) {
+        const { game } = ctx;
+        const [mode, kind] = (ctx.variant?.key ?? '').split(':');
+        const def = kind ? cargoDef(game, kind) : undefined;
+        if (!def) return;
+        if (mode === 'craft' && def.craftNeeds) {
+          const taken = takeFrom(game, game.char(me(ctx)).inventory, def.craftNeeds);
+          if (taken.short.length) return;
+          for (const [id, n] of Object.entries(taken.use)) game.give(me(ctx), id, -n);
+        } else {
+          const price = cargoPrice(game, def, mode === 'hire');
+          if (price) pay(game, me(ctx), -price, { with: tradeIn(game.world)?.crew ?? 'Haulage', category: 'transport', note: def.label });
+        }
+        const pos = outside(game, me(ctx));
+        const spot = pos ? { x: Math.round((pos.x + 2.2) * 10) / 10, z: Math.round((pos.z + 1.2) * 10) / 10, yaw: pos.yaw } : undefined;
+        const uid = `${def.id}-${game.world.time}-${Object.keys(cargoOf(game.world)).length}`;
+        game.emit('building.cargo', {
+          put: {
+            uid,
+            kind: def.id,
+            own: me(ctx),
+            at: game.char(me(ctx)).location,
+            ...(spot ? { spot } : {}),
+            ...(mode === 'hire' ? { hired: true } : {}),
+            since: game.world.time,
+          },
+        });
+        game.narrate(
+          mode === 'craft'
+            ? `You knock together a sturdy ${def.label.toLowerCase()}. It is ready to load.`
+            : `Your ${def.label.toLowerCase()} is parked nearby, ready to load.`,
+          'good',
+        );
+      },
+    });
+
+    api.action({
+      ...base,
+      id: 'building.cargo-load',
+      label: 'Load onto cargo vehicle',
+      visible: (ctx) =>
+        cargoNear(ctx.game, me(ctx)).length > 0 &&
+        Object.entries(ctx.game.char(me(ctx)).inventory).some(([id, n]) => {
+          if (n <= 0) return false;
+          const def = ctx.game.content.items.get(id);
+          return !!def && isCargoItem(def);
+        }),
+      variants(ctx) {
+        const { game } = ctx;
+        const near = cargoNear(game, me(ctx));
+        return near.flatMap((cv) => {
+          const vlabel = cargoDef(game, cv.kind)?.label.toLowerCase() ?? cv.kind;
+          return Object.entries(game.char(me(ctx)).inventory)
+            .filter(([id, n]) => {
+              const def = game.content.items.get(id);
+              return n > 0 && !!def && isCargoItem(def);
+            })
+            .slice(0, 12)
+            .map(([id, n]) => ({
+              key: `${cv.uid}|${id}`,
+              label: `Load ${game.content.items.get(id)?.label ?? id} ×${n}${near.length > 1 ? ` into ${vlabel}` : ''}`,
+              description: `${cargoWeightKg(game, cv.uid)} / ${cargoDef(game, cv.kind)?.maxKg ?? 0} kg loaded.`,
+            }));
+        });
+      },
+      minutes: 5,
+      perform(ctx) {
+        const [uid, itemId] = (ctx.variant?.key ?? '').split('|');
+        if (!uid || !itemId) return;
+        const qty = ctx.game.has(me(ctx), itemId);
+        let moved = 0;
+        for (let i = 0; i < qty; i++) {
+          const r = loadCargoFromBag(ctx.game, me(ctx), uid, itemId, 1);
+          if (!r.ok) {
+            if (!moved) ctx.game.narrate(r.message, 'warn');
+            break;
+          }
+          moved++;
+        }
+        if (moved)
+          ctx.game.narrate(
+            `Loaded ${moved} × ${ctx.game.content.items.get(itemId)?.label.toLowerCase() ?? itemId} onto the ${cargoDef(ctx.game, cargoOf(ctx.game.world)[uid]?.kind ?? '')?.label.toLowerCase() ?? 'cart'}.`,
+            'info',
+          );
+      },
+    });
+
+    api.action({
+      ...base,
+      id: 'building.cargo-load-pile',
+      label: 'Load ground pile onto cargo',
+      visible: (ctx) => cargoNear(ctx.game, me(ctx)).length > 0 && pilesHere(ctx.game).length > 0,
+      variants(ctx) {
+        const { game } = ctx;
+        const near = cargoNear(game, me(ctx));
+        return near.flatMap((cv) =>
+          pilesHere(game).flatMap((p) =>
+            p.items.map((it) => ({
+              key: `${cv.uid}|${p.id}|${it.id}`,
+              label: `Load ${it.label} ×${it.qty} from ground`,
+              description: `Into ${cargoDef(game, cv.kind)?.label.toLowerCase() ?? cv.kind}.`,
+            })),
+          ),
+        );
+      },
+      minutes: 5,
+      perform(ctx) {
+        const [uid, pileId, itemId] = (ctx.variant?.key ?? '').split('|');
+        if (!uid || !pileId || !itemId) return;
+        const pile = pilesHere(ctx.game).find((p) => p.id === pileId);
+        const qty = pile?.items.find((i) => i.id === itemId)?.qty ?? 0;
+        let moved = 0;
+        for (let i = 0; i < qty; i++) {
+          const r = loadCargoFromPile(ctx.game, me(ctx), uid, pileId, itemId, 1);
+          if (!r.ok) {
+            if (!moved) ctx.game.narrate(r.message, 'warn');
+            break;
+          }
+          moved++;
+        }
+        if (moved)
+          ctx.game.narrate(`Loaded ${moved} × ${ctx.game.content.items.get(itemId)?.label.toLowerCase() ?? itemId} from the ground.`, 'info');
+      },
+    });
+
+    api.action({
+      ...base,
+      id: 'building.cargo-to-site',
+      label: 'Unload cargo onto building site',
+      visible: (ctx) =>
+        houses(ctx).some(open) &&
+        cargoNear(ctx.game, me(ctx)).some((cv) =>
+          Object.keys(containerContents(ctx.game, cargoContainerId(cv.uid))).some((id) => {
+            const def = ctx.game.content.items.get(id);
+            return !!def?.tags.some((t) => t === 'material' || t === 'building-material' || t.startsWith('material:'));
+          }),
+        ),
+      variants: (ctx) =>
+        each(ctx, open, (h) =>
+          cargoNear(ctx.game, me(ctx)).map((cv) => ({
+            key: cv.uid,
+            label: `Unload ${cargoDef(ctx.game, cv.kind)?.label.toLowerCase() ?? cv.kind} onto ${h.name}`,
+          })),
+        ),
+      minutes: 10,
+      perform(ctx) {
+        const c = chosen(ctx);
+        if (!c) return;
+        const res = unloadCargoToSite(ctx.game, me(ctx), c.way, c.h.id);
+        ctx.game.narrate(res.message, res.ok ? 'good' : 'warn');
+      },
+    });
+
+    api.action({
+      ...base,
+      id: 'building.cargo-unload',
+      label: 'Take item from cargo vehicle',
+      visible: (ctx) => cargoNear(ctx.game, me(ctx)).some((cv) => Object.keys(containerContents(ctx.game, cargoContainerId(cv.uid))).length > 0),
+      variants(ctx) {
+        return cargoNear(ctx.game, me(ctx)).flatMap((cv) =>
+          Object.entries(containerContents(ctx.game, cargoContainerId(cv.uid)))
+            .filter(([, n]) => n > 0)
+            .map(([id, n]) => ({
+              key: `${cv.uid}|${id}`,
+              label: `Take ${ctx.game.content.items.get(id)?.label ?? id} (${n} in bed)`,
+            })),
+        );
+      },
+      minutes: 2,
+      perform(ctx) {
+        const [uid, itemId] = (ctx.variant?.key ?? '').split('|');
+        if (!uid || !itemId) return;
+        const r = unloadCargoToBag(ctx.game, me(ctx), uid, itemId, 1);
+        ctx.game.narrate(r.message, r.ok ? 'info' : 'warn');
+      },
+    });
+
+    api.action({
+      ...base,
+      id: 'building.cargo-dismiss',
+      label: 'Return hired cargo vehicle',
+      visible: (ctx) => cargoNear(ctx.game, me(ctx)).some((cv) => !!cv.hired),
+      variants: (ctx) =>
+        cargoNear(ctx.game, me(ctx))
+          .filter((cv) => !!cv.hired)
+          .map((cv) => ({ key: cv.uid, label: `Return ${cargoDef(ctx.game, cv.kind)?.label.toLowerCase() ?? cv.kind}` })),
+      available(ctx) {
+        const uid = ctx.variant?.key ?? '';
+        const items = Object.values(containerContents(ctx.game, cargoContainerId(uid))).filter((n) => n > 0);
+        if (items.length) return 'Empty the cargo bed first.';
+        if (ridingCargo(ctx.game, me(ctx))?.uid === uid) return 'Step off it first.';
+        return true;
+      },
+      minutes: 5,
+      perform(ctx) {
+        const uid = ctx.variant?.key ?? '';
+        const cv = cargoOf(ctx.game.world)[uid];
+        if (!cv) return;
+        ctx.game.emit('building.cargo', { gone: uid });
+        ctx.game.narrate(`The hired ${cargoDef(ctx.game, cv.kind)?.label.toLowerCase() ?? cv.kind} goes back.`, 'info');
+      },
+    });
+
+    api.action({
+      ...base,
       id: 'building.give-up',
       label: 'Give up the building site',
       visible: (ctx) => houses(ctx).some((h) => !h.place && h.own === me(ctx)),
@@ -777,7 +1204,8 @@ export const building: ModDefinition = {
       order: 24,
       render(game, ctx) {
         const mine = Object.values(housesOf(game.world)).filter((h) => worksOn(game, ctx.viewer, h));
-        if (!mine.length) return null;
+        const carts = Object.values(cargoOf(game.world)).filter((cv) => cv.own === ctx.viewer);
+        if (!mine.length && !carts.length) return null;
         const blocks: Panel['blocks'] = mine.flatMap((h): Panel['blocks'] => {
           const left = toCome(game, h);
           const where = game.world.districts[h.district]?.name ?? h.district;
@@ -789,11 +1217,32 @@ export const building: ModDefinition = {
           return [
             { type: 'text', text: `${h.name}, outside ${where}: ${all} piece${all > 1 ? 's' : ''} to go, ${Math.max(1, Math.round(e.hours))} hours of work.`, strong: true },
             { type: 'text', text: `Now: ${stageOf(left[0]!)}.${h.crew ? ' Builders are on it.' : ''}${h.place ? ' You can live in it already.' : ''}` },
+            ...(h.machines?.length
+              ? [
+                  {
+                    type: 'text' as const,
+                    text: `Machines on site: ${h.machines.map((m) => machineDef(game, m.kind)?.label.toLowerCase() ?? m.kind).join(', ')}.`,
+                    tone: 'muted' as const,
+                  },
+                ]
+              : []),
             ...(short.length ? [{ type: 'text' as const, text: `Still needed: ${needSays(short, 8)}.`, tone: 'muted' as const }] : []),
             ...(come ? [{ type: 'text' as const, text: `Material arrives ${fmtDateTime(come.at)}.`, tone: 'muted' as const }] : []),
           ];
         }); // prettier-ignore
-        return { title: mine.length > 1 ? 'Your houses' : 'Your house', blocks };
+        if (carts.length) {
+          blocks.push({
+            type: 'text',
+            text: `Cargo vehicles: ${carts
+              .map((cv) => {
+                const def = cargoDef(game, cv.kind);
+                return `${def?.label ?? cv.kind} (${cargoWeightKg(game, cv.uid)} / ${def?.maxKg ?? 0} kg)`;
+              })
+              .join(', ')}.`,
+            tone: 'muted',
+          });
+        }
+        return { title: mine.length > 1 ? 'Your houses' : mine.length ? 'Your house' : 'Your cargo', blocks };
       },
     });
 

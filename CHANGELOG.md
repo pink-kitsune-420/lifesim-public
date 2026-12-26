@@ -21,7 +21,13 @@ Each mod also carries its own semver in its definition; breaking data changes sh
   outline (with exact reasons when blocked), rotate pieces, step through each world age’s `methods.ts` steps, take pieces out with collapse warnings and
   half-material salvage, and paint walls in nine finishes — with matching choices in Text and VN. Stepping inside or behind a modular house now
   **cuts away only the roof, upper floors and near walls** in 2D Side, Top-Down, 2.5D and 3D — keeping your floor, back walls, side walls, windows,
-  doorways, stairs, ladders and chimney solid behind you (and leaving the roof intact when you stand on top). When it has a closed, covered room with a door, move in. The rooms inside follow the walls you built.
+  doorways, stairs, ladders and chimney solid behind you (and leaving the roof intact when you stand on top). **Machines and cargo vehicles** now
+  match each world's technology age: hire or build a **treadwheel crane** (`ancient`–`medieval` and `ruined`), **steam shovel / steam crane**
+  (`steam`–`electric`), **mini digger, mobile crane & concrete mixer lorry** (`digital`–`connected`), or autonomous **builder bots** (`automated`–`starfaring`)
+  to unlock faster `by: 'machine'` methods and cut effort (with builder bots advancing work every hour while stock lasts). Universal **cargo vehicles**
+  (**handcart**, **ox cart**, **steam wagon**, **flatbed lorry**, **hover hauler**, and drivable **mini digger**) carry real weighted loads of building
+  materials, felled logs from ground piles, and farm harvests across every setting — visibly stacked inside the cargo bed in 3D, 2.5D, 2D Side and
+  Top-Down, with `loadDrag` handling and direct unloading into building site stock. When it has a closed, covered room with a door, move in. The rooms inside follow the walls you built.
   **Settings → World** says how long it takes and what it costs.
 - **Water that comes from somewhere, and goes somewhere.** Linden City and Harrow Bay have a waterworks, a water tower and a sewage works out on the
   land, hydrants along the pavements and covers in the road. The pumps need electricity; when it fails, the tower lasts the night. Mains burst, and stand a fountain in the street

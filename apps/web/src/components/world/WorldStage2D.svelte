@@ -701,8 +701,11 @@
   const solid = (b: { x: number; z: number; w: number; d: number }, y: number, h: number): Pick<Layer, 'solid'> => ({
     solid: { x: b.x, y, z: b.z, w: b.w, h, d: b.d },
   });
-  let rideBuilt: { spec: RideSpec; parts: PropPart[] } | null = null;
-  const rideParts = (spec: RideSpec) => (rideBuilt?.spec === spec ? rideBuilt : (rideBuilt = { spec, parts: rideLook(spec) })).parts;
+  let rideBuilt: { key: string; parts: PropPart[] } | null = null;
+  const rideParts = (spec: RideSpec) => {
+    const key = `${spec.mode}|${spec.cargoKey ?? ''}`;
+    return rideBuilt?.key === key ? rideBuilt.parts : (rideBuilt = { key, parts: rideLook(spec) }).parts;
+  };
 
   let shell = new RoomShellCache();
   /** The same for the storey the stairs lead to. */

@@ -245,8 +245,9 @@ export class StreetScene {
     dt = 0,
     eye: { x: number; z: number } | null = null,
   ): boolean {
-    if ((ride?.spec.mode ?? '') !== this.rideMode) {
-      this.rideMode = ride?.spec.mode ?? '';
+    const nextKey = ride ? `${ride.spec.mode}|${ride.spec.cargoKey ?? ''}` : '';
+    if (nextKey !== this.rideMode) {
+      this.rideMode = nextKey;
       this.craft?.dispose();
       this.craft = null;
       if (this.rideMesh) {

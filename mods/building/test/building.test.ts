@@ -1,9 +1,17 @@
 import { describe, expect, it } from 'vitest';
 import { Game, loadMods } from '@lifesim/engine';
 import {
+  activeMachinesOn,
   BUNDLED_MODS,
+  cargoContainerId,
+  cargoDef,
+  cargoFor,
+  cargoOf,
+  cargoWeightKg,
   comesDown,
+  containerContents,
   DEFAULT_MODS,
+  deliveryVehicleKind,
   draftFromPlan,
   estimate,
   fellFromBuilding,
@@ -13,10 +21,15 @@ import {
   houseBox,
   housesOf,
   landToken,
+  loadCargoFromBag,
+  loadCargoFromPile,
+  machinesFor,
+  methodForItem,
   modsForSetting,
   newEmptyHouse,
   PAINT_SWATCHES,
   paintPieceByHand,
+  parkCargoVehicle,
   partBook,
   partsFor,
   placeOfHouse,
@@ -24,13 +37,17 @@ import {
   previewRemove,
   readyPlans,
   removePieceByHand,
+  ridingCargo,
   roomsIn,
   roomsOfPlace,
   setWorldPosition,
   standing,
   stepInfoFor,
+  takeCargoVehicle,
   toCome,
   totalPieces,
+  unloadCargoToBag,
+  unloadCargoToSite,
   wontDo,
   workPieceStep,
   workRemaining,
@@ -465,5 +482,175 @@ describe('building by hand (Step 3)', () => {
     const remOpt = g.options(g.player.id, { action: 'building.hand-remove' }).find((o) => o.enabled);
     expect(remOpt).toBeTruthy();
     expect(g.perform(remOpt!.key).ok).toBe(true);
+  });
+});
+
+describe('Step 5: construction machines and cargo vehicles', () => {
+  it('filters machines and cargo vehicles by tech age across medieval, steam, modern, ruined, and farlight', () => {
+    const alder = start(content('aldermere'), 'aldermere.cottage');
+    expect(machinesFor(alder).map((m) => m.id)).toEqual(['hand-crane']);
+    expect(cargoFor(alder).map((c) => c.id)).toEqual(expect.arrayContaining(['handcart', 'ox-cart']));
+    expect(deliveryVehicleKind(alder)).toBe('ox-cart');
+
+    const steam = start(CITY, 'city.new-in-town');
+    steam.world.flags.techAge = 'steam';
+    expect(machinesFor(steam).map((m) => m.id)).toEqual(expect.arrayContaining(['steam-shovel', 'steam-crane']));
+    expect(cargoFor(steam).map((c) => c.id)).toEqual(expect.arrayContaining(['steam-wagon', 'ox-cart']));
+    expect(deliveryVehicleKind(steam)).toBe('steam-wagon');
+
+    const city = start();
+    expect(machinesFor(city).map((m) => m.id)).toEqual(expect.arrayContaining(['digger', 'crane', 'concrete-lorry']));
+    expect(cargoFor(city).map((c) => c.id)).toEqual(expect.arrayContaining(['handcart', 'lorry', 'digger']));
+    expect(deliveryVehicleKind(city)).toBe('lorry');
+
+    const wren = start(content('wrenfield'), 'wrenfield.the-row');
+    expect(machinesFor(wren).map((m) => m.id)).toContain('hand-crane');
+    expect(cargoFor(wren).map((c) => c.id)).toContain('handcart');
+    expect(deliveryVehicleKind(wren)).toBe('handcart');
+
+    const far = start(content('farlight'), 'farlight.marigold');
+    expect(machinesFor(far).map((m) => m.id)).toContain('builder-bot');
+    expect(cargoFor(far).map((c) => c.id)).toContain('hauler');
+    expect(deliveryVehicleKind(far)).toBe('hauler');
+  });
+
+  it('unlocks faster by:machine methods only when the matching machine is on site (or a digger is parked nearby)', () => {
+    const g = start();
+    const h = begin(g, 'cabin');
+    const footing = h.draft['footing:0:0:0']!;
+    expect(methodForItem(g, footing, { machines: [] })?.by).not.toBe('machine');
+    expect(methodForItem(g, footing, { machines: ['digger'] })?.id).toBe('ground.digger');
+    expect(methodForItem(g, footing, { machines: ['digger', 'concrete-lorry'] })?.id).toBe('ground.pumped');
+
+    const infoNoMachine = stepInfoFor(g, h, 'footing:0:0:0', g.player.id)!;
+    // Hiring a digger speeds up the footing step and skips hand spade requirement during guiding.
+    expect(g.perform(`building.machine-hire||${h.id}/digger`).ok).toBe(true);
+    const infoDigger = stepInfoFor(g, housesOf(g.world)[h.id]!, 'footing:0:0:0', g.player.id)!;
+    expect(infoDigger.method.id).toBe('ground.digger');
+    expect(infoDigger.toolMissing).toBeNull();
+    expect(infoDigger.hoursLeft).toBeLessThan(infoNoMachine.hoursLeft);
+
+    // A parked drivable mini digger within 18 m also satisfies the site machine role.
+    const b = houseBox(h);
+    g.emit('building.house', { id: h.id, patch: {}, drop: ['machines'] });
+    g.emit('building.cargo', {
+      put: {
+        uid: 'dig-1',
+        kind: 'digger',
+        own: g.player.id,
+        at: g.player.location,
+        spot: { x: b.cx + 4, z: b.maxZ + 3, yaw: 0 },
+        since: g.world.time,
+      },
+    });
+    expect(activeMachinesOn(g, housesOf(g.world)[h.id]!)).toContain('digger');
+    expect(stepInfoFor(g, housesOf(g.world)[h.id]!, 'footing:0:0:0', g.player.id)!.method.id).toBe('ground.digger');
+  });
+
+  it('crafts a handcart and treadwheel crane in a ruined world with zero trade', () => {
+    const g = start(content('wrenfield'), 'wrenfield.the-row');
+    const h = newEmptyHouse(g, g.player.id, { x: 200, z: 200, district: Object.keys(g.world.districts)[0]! });
+    g.emit('building.house', { house: h });
+    setWorldPosition(g, { place: g.player.location, room: null, x: 200, z: 200, yaw: 0, beside: [`house:${h.id}`] });
+    g.setStats(g.player.id, { 'need.energy': 100 });
+    g.give(g.player.id, 'planks', 8);
+    g.give(g.player.id, 'beam', 6);
+    expect(g.perform('building.cargo-get||craft:handcart').ok).toBe(true);
+    expect(Object.values(cargoOf(g.world)).some((v) => v.kind === 'handcart')).toBe(true);
+    expect(g.perform(`building.machine-build||${h.id}/hand-crane`).ok).toBe(true);
+    expect(housesOf(g.world)[h.id]!.machines?.some((m) => m.kind === 'hand-crane')).toBe(true);
+  });
+
+  it('runs builder bots autonomously every hour until stock runs out', () => {
+    const g = start(content('farlight'), 'farlight.marigold');
+    const h = newEmptyHouse(g, g.player.id, { x: 100, z: 100, district: Object.keys(g.world.districts)[0]! });
+    g.emit('building.house', {
+      house: { ...h, stock: { 'hull-panel': 4 }, machines: [{ id: 'bot-1', kind: 'builder-bot', since: g.world.time }] },
+    });
+    expect(workRemaining(housesOf(g.world)[h.id]!)).toBe(1);
+    g.advance(60);
+    expect(workRemaining(housesOf(g.world)[h.id]!)).toBe(0);
+  });
+
+  it('loads materials, felled logs, and farm harvests into cargo vehicles, enforces maxKg, unloads to site, and replays deterministically', () => {
+    const g = start();
+    const h = begin(g, 'cabin');
+    const b = houseBox(h);
+    setWorldPosition(g, { place: g.player.location, room: null, x: b.cx, z: b.maxZ + 2, yaw: 0, beside: [`house:${h.id}`] });
+    g.emit('building.cargo', {
+      put: {
+        uid: 'cart-1',
+        kind: 'handcart',
+        own: g.player.id,
+        at: g.player.location,
+        spot: { x: b.cx + 1.5, z: b.maxZ + 2, yaw: 0 },
+        since: g.world.time,
+      },
+    });
+    // Weight limit check: handcart maxKg is 220 kg; stone is 60 kg (6 slots) so 3 = 180 kg fits, 4th = 240 kg is refused by weight.
+    g.give(g.player.id, 'building-stone', 4);
+    for (let i = 0; i < 3; i++) expect(loadCargoFromBag(g, g.player.id, 'cart-1', 'building-stone', 1).ok).toBe(true);
+    const overweight = loadCargoFromBag(g, g.player.id, 'cart-1', 'building-stone', 1);
+    expect(overweight.ok).toBe(false);
+    expect(overweight.message).toMatch(/Too heavy/);
+    expect(cargoWeightKg(g, 'cart-1')).toBe(180);
+
+    // Load a felled log straight from a ground pile (180 + 26 = 206 kg, 24/24 slots).
+    g.emit('world.ground.add', { id: 'pile-log', place: g.player.location, room: null, x: b.cx + 1, z: b.maxZ + 2 });
+    g.give(g.player.id, 'log', 1);
+    g.emit('storage.transfer', { who: g.player.id, from: 'person', to: 'ground:pile-log', item: 'log', qty: 1 });
+    expect(loadCargoFromPile(g, g.player.id, 'cart-1', 'pile-log', 'log', 1).ok).toBe(true);
+    expect(cargoWeightKg(g, 'cart-1')).toBe(206);
+
+    // Load farm harvest produce (carrot) into a lorry and check capacity.
+    g.emit('building.cargo', {
+      put: {
+        uid: 'lorry-1',
+        kind: 'lorry',
+        own: g.player.id,
+        at: g.player.location,
+        spot: { x: b.cx - 2, z: b.maxZ + 3, yaw: 0 },
+        since: g.world.time,
+      },
+    });
+    expect(cargoDef(g, 'lorry')?.maxKg).toBe(3000);
+    g.give(g.player.id, 'carrot', 3);
+    expect(loadCargoFromBag(g, g.player.id, 'lorry-1', 'carrot', 3).ok).toBe(true);
+    expect(unloadCargoToBag(g, g.player.id, 'lorry-1', 'carrot', 1).ok).toBe(true);
+
+    // Unload materials straight into h.stock without leaving anything stuck in inventory.
+    const beforeStone = g.has(g.player.id, 'building-stone');
+    const unloaded = unloadCargoToSite(g, g.player.id, 'cart-1', h.id);
+    expect(unloaded.ok).toBe(true);
+    expect(housesOf(g.world)[h.id]!.stock['building-stone']).toBe(3);
+    expect(housesOf(g.world)[h.id]!.stock.log).toBe(1);
+    expect(g.has(g.player.id, 'building-stone')).toBe(beforeStone);
+    expect(containerContents(g, cargoContainerId('cart-1'))).toEqual({});
+
+    // Take & park cargo vehicle.
+    takeCargoVehicle(g, g.player.id, 'cart-1');
+    expect(ridingCargo(g, g.player.id)?.uid).toBe('cart-1');
+    parkCargoVehicle(g, g.player.id, { x: b.cx + 3, z: b.maxZ + 4, yaw: 1.2 });
+    expect(ridingCargo(g, g.player.id)).toBeNull();
+    expect(cargoOf(g.world)['cart-1']?.spot?.x).toBe(b.cx + 3);
+
+    // Deterministic replay matches live state.
+    const replayed = Game.replay(CITY, g.log);
+    expect(replayed.world.flags.cargo).toEqual(g.world.flags.cargo);
+    expect(replayed.world.flags.houses).toEqual(g.world.flags.houses);
+    expect(replayed.world.flags.containers).toEqual(g.world.flags.containers);
+  });
+
+  it('loads pre-Step-5 houses without machines or cargo safely', () => {
+    const g = start();
+    const h = begin(g, 'cabin');
+    const raw = JSON.parse(JSON.stringify(h)) as Record<string, unknown>;
+    delete raw.machines;
+    delete raw.deliveredAt;
+    g.emit('building.house', { house: raw as unknown as House });
+    delete g.world.flags.cargo;
+    expect(activeMachinesOn(g, housesOf(g.world)[h.id]!)).toEqual([]);
+    expect(cargoOf(g.world)).toEqual({});
+    expect(workRemaining(housesOf(g.world)[h.id]!)).toBeGreaterThan(0);
   });
 });

@@ -35,7 +35,9 @@ import {
   enterRoom,
   enterSpot,
   floorplanOfPlace,
+  parkCargoVehicle,
   parkVehicle,
+  ridingCargo,
   pinTownPlan,
   roomFurniture,
   groundPiles,
@@ -83,7 +85,17 @@ import { Residents } from './residents';
 import { resolveRoomTemplateKind, roomTheme } from './room-themes';
 import { BLOCKAGE, buildScenePlan, propColorsFor, type ScenePlan } from './scene-plan';
 import { surfacesOf, tableGames } from './surfaces';
-import { mountSpec, parkedVehicles, PUBLIC_BOAT, publicBoats, rideSpecOf, roofHatch, thingsOnGround, type LooseThing } from './street-things';
+import {
+  cargoRideSpec,
+  mountSpec,
+  parkedVehicles,
+  PUBLIC_BOAT,
+  publicBoats,
+  rideSpecOf,
+  roofHatch,
+  thingsOnGround,
+  type LooseThing,
+} from './street-things';
 import { Height, type AirInput } from './leaving-ground';
 import { carBoxes, streetMovers, trafficOf, type StreetMover } from './street-traffic';
 import { coatNear } from './animal-body';
@@ -268,8 +280,15 @@ function openOutside(game: Game): OutsideState {
     return out;
   }
   const mine = vehiclesOf(game, game.player.id).find((v) => v.riding);
+  const cargoRidden = ridingCargo(game, game.player.id);
   const horse = saved.ride ? riddenBy(game, game.player.id) : null;
-  const spec = horse ? mountSpec(game, horse) : saved.ride ? ((mine && rideSpecOf(game, mine)) ?? RIDES[saved.ride] ?? null) : null;
+  const spec = horse
+    ? mountSpec(game, horse)
+    : cargoRidden
+      ? cargoRideSpec(game, cargoRidden)
+      : saved.ride
+        ? ((mine && rideSpecOf(game, mine)) ?? RIDES[saved.ride] ?? null)
+        : null;
   // If something stands there now, step aside.
   const up = spec ? 0 : (saved.up ?? 0);
   const free = up > 0 && !out.open.blocked(saved.x, saved.z, 0.3, out.open.groundAt(saved.x, saved.z) + up, saved.flying ? 'air' : 'foot');
@@ -412,6 +431,10 @@ export function recordWorldPosition(game: Game): void {
     const spot = out.left ?? { x: round(out.x), z: round(out.z), yaw: round(out.yawRad) };
     // It counts as parked at whatever it stands in front of.
     parkVehicle(game, game.player.id, spot, out.open.doorsNear(spot.x, spot.z, 60).find((d) => game.world.places[d.placeId])?.placeId);
+  }
+  if (ridingCargo(game, game.player.id)) {
+    const spot = out.left ?? { x: round(out.x), z: round(out.z), yaw: round(out.yawRad) };
+    parkCargoVehicle(game, game.player.id, spot, out.open.doorsNear(spot.x, spot.z, 60).find((d) => game.world.places[d.placeId])?.placeId);
   }
   out.left = null;
   // Back indoors, or off the ride: that journey is over.

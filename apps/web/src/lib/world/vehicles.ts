@@ -1,10 +1,11 @@
-import { SKIFF, type WorldKitId } from '@lifesim/bundled';
+import { SKIFF, type CargoKind, type WorldKitId } from '@lifesim/bundled';
 import type { Game } from '@lifesim/engine';
 import { aircraftDeck } from './aircraft-parts';
 import { boatDeck, buildBoat, THWART } from './boat-parts';
 import { deckParts, type Deck } from './decks';
 import type { Flies } from './flying';
 import type { GoingBy } from './in-water';
+import { cargoVehicleParts } from './machine-parts';
 import { box, buildProp, DEFAULT_PROP_COLORS, type PropKind, type PropPart } from './prop-parts';
 
 /** How a travel mode from the game handles on the street. */
@@ -43,6 +44,12 @@ export interface RideSpec {
   wings?: { w: number; d: number; z: number };
   /** It keeps its own air in. */
   sealed?: true;
+  /** Cargo vehicle shape & live loaded bed parts. */
+  cargoKind?: CargoKind;
+  cargoParts?: PropPart[];
+  cargoKey?: string;
+  /** Load drag ratio 0..1 reducing acceleration and top speed when heavily laden. */
+  loadDrag?: number;
 }
 
 /** How high the hips are above the feet of someone standing. */
@@ -138,6 +145,95 @@ const SKIFF_RIDE: RideSpec = {
 
 export const RIDES: Readonly<Record<string, RideSpec>> = {
   car: { mode: 'car', label: 'Car', prop: 'car', w: 1.8, d: 4, topSpeed: 15, accel: 6, brake: 13, turn: 1.5, radius: 1.05, seatY: null },
+  handcart: {
+    mode: 'handcart',
+    label: 'Handcart',
+    prop: null,
+    cargoKind: 'handcart',
+    w: 1.0,
+    d: 1.7,
+    topSpeed: 3.1,
+    accel: 2.8,
+    brake: 7,
+    turn: 2.2,
+    radius: 0.65,
+    seatY: 0.12,
+    motion: 'driving',
+  },
+  'ox-cart': {
+    mode: 'ox-cart',
+    label: 'Ox cart',
+    prop: null,
+    cargoKind: 'ox-cart',
+    w: 1.7,
+    d: 3.0,
+    topSpeed: 4.2,
+    easy: 2.1,
+    accel: 1.5,
+    brake: 5,
+    turn: 1.1,
+    radius: 1.05,
+    seatY: 0.35,
+    motion: 'driving',
+  },
+  'steam-wagon': {
+    mode: 'steam-wagon',
+    label: 'Steam wagon',
+    prop: null,
+    cargoKind: 'steam-wagon',
+    w: 2.0,
+    d: 4.2,
+    topSpeed: 8.5,
+    accel: 2.4,
+    brake: 6,
+    turn: 0.95,
+    radius: 1.2,
+    seatY: 0.52,
+    motion: 'driving',
+  },
+  lorry: {
+    mode: 'lorry',
+    label: 'Flatbed lorry',
+    prop: null,
+    cargoKind: 'lorry',
+    w: 2.2,
+    d: 5.2,
+    topSpeed: 12.5,
+    accel: 3.8,
+    brake: 9.5,
+    turn: 1.1,
+    radius: 1.35,
+    seatY: null,
+  },
+  hauler: {
+    mode: 'hauler',
+    label: 'Hover hauler',
+    prop: null,
+    cargoKind: 'hauler',
+    w: 2.3,
+    d: 4.8,
+    topSpeed: 16,
+    accel: 6.2,
+    brake: 12,
+    turn: 1.45,
+    radius: 1.3,
+    seatY: null,
+  },
+  digger: {
+    mode: 'digger',
+    label: 'Mini digger',
+    prop: null,
+    cargoKind: 'digger',
+    w: 1.6,
+    d: 3.2,
+    topSpeed: 4.8,
+    accel: 2.2,
+    brake: 8,
+    turn: 1.8,
+    radius: 1.0,
+    seatY: 0.48,
+    motion: 'driving',
+  },
   bike: { mode: 'bike', label: 'Bike', prop: 'bike', w: 0.55, d: 1.7, topSpeed: 6, accel: 3.2, brake: 8, turn: 2.4, radius: 0.45, seatY: 0.36 },
   ebike: { mode: 'ebike', label: 'E-Bike', prop: 'bike', w: 0.55, d: 1.7, topSpeed: 8, accel: 4.4, brake: 8, turn: 2.3, radius: 0.45, seatY: 0.36 },
   scooter: {
@@ -255,6 +351,8 @@ export const CART_RIDE: RideSpec = {
 
 /** What a ride looks like while someone is on it. */
 export function rideLook(spec: RideSpec): PropPart[] {
+  if (spec.cargoParts) return spec.cargoParts;
+  if (spec.cargoKind) return cargoVehicleParts(spec.cargoKind);
   if (spec.deck) return deckParts(spec.deck);
   if (spec.by === 'boat') return buildBoat(spec.mode === 'sail' ? 'sail' : 'rowboat', spec.w, spec.d, undefined, false);
   if (!spec.prop) return [];
@@ -289,17 +387,20 @@ export function stepRide(
   hold = 1,
 ): RideState {
   const want = Math.max(-1, Math.min(1, throttle));
+  const drag = 1 - Math.min(0.3, Math.max(0, spec.loadDrag ?? 0));
+  const effTop = spec.topSpeed * drag;
+  const effAccel = spec.accel * (1 - Math.min(0.35, (spec.loadDrag ?? 0) * 1.15));
   let speed = s.speed;
-  if (Math.abs(want) < 0.05) speed -= Math.sign(speed) * Math.min(Math.abs(speed), spec.accel * 0.45 * dt);
+  if (Math.abs(want) < 0.05) speed -= Math.sign(speed) * Math.min(Math.abs(speed), effAccel * 0.45 * dt);
   else if (want * speed < 0) speed += want * spec.brake * hold * dt;
-  else speed += want * spec.accel * Math.min(1, hold * 1.25) * dt;
-  const top = Math.abs(want) > 1e-3 && !hurry && spec.easy ? spec.easy : spec.topSpeed;
+  else speed += want * effAccel * Math.min(1, hold * 1.25) * dt;
+  const top = Math.abs(want) > 1e-3 && !hurry && spec.easy ? spec.easy * drag : effTop;
   // Easing off from a gallop takes a moment.
-  speed = Math.max(-spec.topSpeed * (spec.animal ? 0.1 : 0.3), Math.min(Math.max(top, Math.abs(s.speed) - spec.accel * 1.2 * dt), speed));
+  speed = Math.max(-effTop * (spec.animal ? 0.1 : 0.3), Math.min(Math.max(top, Math.abs(s.speed) - effAccel * 1.2 * dt), speed));
   // Wheels only turn you while rolling, and less sharply at speed.
   // A boat answers to its oars or rudder with hardly any way on.
   const nimble = spec.motion === 'riding' || spec.by === 'boat' ? 1.1 : 0;
-  const grip = Math.min(1, (Math.abs(speed) + nimble) / 2) / (1 + Math.abs(speed) / (spec.topSpeed * 1.4));
+  const grip = Math.min(1, (Math.abs(speed) + nimble) / 2) / (1 + Math.abs(speed) / (effTop * 1.4));
   const yawRad = s.yawRad - Math.max(-1, Math.min(1, steer)) * spec.turn * grip * (0.45 + 0.55 * hold) * Math.sign(speed || 1) * dt;
   // What is moving wants to go on the way it was going. Tyres pull it round, as far as they hold.
   const turned = yawRad - s.yawRad;

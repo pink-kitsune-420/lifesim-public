@@ -573,9 +573,17 @@ piece via `pieceScale`); `spans`, on floors, beams and roofs, is how far they re
 `needs` takes an `item` or any item with a `tag`. `house-plans` holds the ready starting drawings: `{ id, label, description, kits?, plan, parts? }`,
 where `framed(plan)` / `draftFromPlan(plan)` convert the 3 m plan into 1.5 m `Frame` pieces (`Placed`).
 
-The `building-methods` registry defines step-by-step construction methods (`{ id, label, about, kinds, of?, from, until?, pace, by?, steps }`) gated by
-the world's technology age (`tech-ages` registry and `world.flags.techAge` in `@lifesim/mod-core-life`; `world.flags.buildingMethods` allows extra
-method ids from other ages).
+The `building-methods` registry defines step-by-step construction methods (`{ id, label, about, kinds, of?, from, until?, pace, by?, machine?, machines?, steps }`)
+gated by the world's technology age (`tech-ages` registry and `world.flags.techAge` in `@lifesim/mod-core-life`; `world.flags.buildingMethods` allows
+extra method ids from other ages). Methods marked `by: 'machine'` require matching site machines (via `methodNeedsMachines`) from the
+`building-machines` registry (`hand-crane`, `steam-shovel`, `steam-crane`, `digger`, `crane`, `concrete-lorry`, `builder-bot`), stored on
+`House.machines` or supplied by a parked cargo vehicle carrying `machineRole` within 18 m.
+
+Universal cargo vehicles live in the `cargo-vehicles` registry (`handcart`, `ox-cart`, `steam-wagon`, `lorry`, `hauler`, `digger`) and are stored in
+`world.flags.cargo` (`cargoOf(world)`) via the `building.cargo` event. Each holds weighted items inside a `cargo:<uid>` container routed through
+`storage.transfer` (enforcing slot capacity, item size, and `maxKg` weight limit), with `loadCargoFromBag`, `loadCargoFromPile`, `unloadCargoToBag`,
+and `unloadCargoToSite`, plus matching `travel-modes` for Text/VN travel. Setting packs can add custom machines and cargo vehicles without requiring
+`@lifesim/mod-transport`.
 
 A house in `world.flags.houses` (`housesOf(world)`) stores its peg position `at`, standing pieces `frame`, blueprint pieces still to build `draft`,
 optional `fittings` (`{ part, done }`), and room `uses` keyed by `level:x:z`. Everything that happens to it is a `building.house` event (creating,
