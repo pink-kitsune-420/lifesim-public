@@ -152,6 +152,8 @@ describe('other worlds', () => {
   });
   it('have lost it, and can get it back', () => {
     const g = Game.create(setting('wrenfield'), 'wrenfield.the-row', { seed: 5, player });
+    // Dark from the first moment, not from the first tick.
+    expect(cutIn(g.world, 'the-row')?.gone).toBe(true);
     g.advance(15);
     const shop = Object.values(g.world.places).find((p) => p.tags.includes('workshop'))!;
     // Nobody there needs any: they have done without for weeks.

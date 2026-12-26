@@ -63,6 +63,8 @@ export function layGrids(game: Game): void {
   if (game.world.flags.power) return;
   const all = plannedGrids(game.world, game.content);
   if (all.length) game.emit('power.change', { grids: Object.fromEntries(all.map((g) => [g.id, g])) });
+  // One that stopped long ago is off from the first moment.
+  if (all.some((g) => g.dead)) settle(game);
 }
 
 /** Something on the grid stops working until somebody has been to see to it. */

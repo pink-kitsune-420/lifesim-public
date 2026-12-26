@@ -20,7 +20,7 @@ export interface Rechargeable {
 }
 const kinds = (game: Game): readonly Rechargeable[] => game.content.customRegistry<Rechargeable>('rechargeables')?.all() ?? [];
 const kindOf = (game: Game, id: Id): Rechargeable | undefined => game.content.customRegistry<Rechargeable>('rechargeables')?.get(id);
-const levels = (game: Game, who: Id) => (game.char(who).flags.charge as Record<Id, number> | undefined) ?? {};
+const levels = (game: Game, who: Id) => (game.char(who).flags.batteries as Record<Id, number> | undefined) ?? {};
 export const carriesTag = (game: Game, who: Id, tag: string): boolean =>
   Object.entries(game.char(who).inventory).some(([id, n]) => n > 0 && !!game.content.items.get(id)?.tags.includes(tag));
 
@@ -28,7 +28,7 @@ export const carriesTag = (game: Game, who: Id, tag: string): boolean =>
 export const chargeOf = (game: Game, who: Id, id: Id): number => levels(game, who)[id] ?? 100;
 export function setCharge(game: Game, who: Id, id: Id, level: number): void {
   const next = Math.round(Math.max(0, Math.min(100, level)) * 10) / 10;
-  if (next !== chargeOf(game, who, id)) game.setFlag(who, 'charge', { ...levels(game, who), [id]: next } as never);
+  if (next !== chargeOf(game, who, id)) game.setFlag(who, 'batteries', { ...levels(game, who), [id]: next } as never);
 }
 /** Whether they are indoors at home, where there is a socket with power in it. */
 export function atSocket(game: Game, who: Id): boolean {
@@ -64,7 +64,7 @@ export function registerCharge(api: ModApi): void {
     every: 60,
     run(game) {
       for (const c of game.people()) {
-        if (!c.isPlayer || !c.flags.charge || !atSocket(game, c.id)) continue;
+        if (!c.isPlayer || !c.flags.batteries || !atSocket(game, c.id)) continue;
         for (const k of low(game, c.id)) setCharge(game, c.id, k.id, chargeOf(game, c.id, k.id) + 100 / k.hours);
       }
     },

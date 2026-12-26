@@ -34,7 +34,15 @@ describe('the battery', () => {
     setWorldPosition(g, null);
     g.advance(120);
     expect(batteryOf(g, me)).toBeGreaterThan(90);
-    expect(Game.replay(content, g.log).world.characters[me]!.flags.charge).toEqual(g.player.flags.charge);
+    expect(Game.replay(content, g.log).world.characters[me]!.flags.batteries).toEqual(g.player.flags.batteries);
+  });
+  it('is not a criminal charge: owning a phone keeps nobody out of a job or a licence', () => {
+    const g = life();
+    out(g, 400, 100);
+    g.advance(300);
+    expect(batteryOf(g, g.player.id)).toBeLessThan(100);
+    // `charge` is where what somebody has to answer for is kept.
+    expect(g.player.flags.charge ?? null).toBeNull();
   });
   it('never runs out for those who would rather not think about it', () => {
     const g = life({ 'phone.battery': 'never' });

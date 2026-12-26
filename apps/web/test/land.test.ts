@@ -141,9 +141,11 @@ describe('the land', () => {
         for (const [colour, at] of tops) if (colour !== p.c) expect(Math.abs(at - top), `${colour} and ${p.c}`).toBeGreaterThan(3);
         tops.set(p.c, top);
       }
-      expect(open.areaAt(c.cx * CHUNK_METRES + 5, c.cy * CHUNK_METRES + 5)).toMatch(
-        /^[A-Z][a-z]+ (Woods|Lakes|Fields|Hills|Mountains|Moor|Marsh|Meadows)$/,
-      );
+      // A power station goes by its own name.
+      if (!worldMapChunkDb.getChunk(worlds[0]![1], cx, cy).works)
+        expect(open.areaAt(c.cx * CHUNK_METRES + 5, c.cy * CHUNK_METRES + 5)).toMatch(
+          /^[A-Z][a-z]+ (Woods|Lakes|Fields|Hills|Mountains|Moor|Marsh|Meadows)$/,
+        );
     }
     expect(open.areaAt(10, 10)).toBeNull();
   });

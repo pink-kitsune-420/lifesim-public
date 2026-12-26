@@ -13,7 +13,7 @@ import { addMoorings, addSunken } from './waterside';
 import { ROAD_KINDS, roadWidth, type RoadKindId } from './roads';
 import { districtKitOf, isPlanned, settleDistrict, WORLD_KITS, type PlannedKit, type PlotSpace, type WorldKit, type WorldKitId } from './world-kits';
 import { OPEN_SPACE } from '@lifesim/mod-spacecraft';
-import { powerOf } from '@lifesim/mod-power';
+import { powerOf, type StationDef } from '@lifesim/mod-power';
 import { placeStations, powerMap, stationLayout, weirLayout, type PowerMap } from './power-lines';
 import { groundsOf, savedTownPlan, WILD_PLACE, type Ground, type GroundLand, type SavedPlot, type SavedTownPlan } from '@lifesim/mod-core-life';
 
@@ -841,7 +841,17 @@ export class WorldMapChunkDb {
     const { worldId, biome, cities } = layout;
     const taken = new Set([...layout.chunks.values()].map((c) => `${c.cx}:${c.cy}`));
     const wild = wilds(world, worldId, biome, (x, y) => taken.has(`${x}:${y}`));
-    const outer = (cx: number, cy: number) => buildOuterFrontierChunk(world, worldId, biome, cx, cy, (x, y) => towns.has(`${x}:${y}`), cities);
+    const outer = (cx: number, cy: number) =>
+      buildOuterFrontierChunk(
+        world,
+        worldId,
+        biome,
+        cx,
+        cy,
+        (x, y) => towns.has(`${x}:${y}`) || !!layout.chunks.get(chunkKey(worldId, x, y))?.works,
+        cities,
+      );
+    const sites: { id: Id; at: { cx: number; cy: number }; s: StationDef }[] = [];
     const home = [...cities.keys()][0];
     const ground = world.districts[home ?? '']?.ground;
     placeStations(
@@ -855,26 +865,32 @@ export class WorldMapChunkDb {
         if (cy === 0 && biome !== 'generic') return null;
         return outer(cx, cy).roads.length === 1 ? 0 : 3;
       },
-      (id, { cx, cy }, s) => {
-        layout.works.set(id, { cx, cy });
-        const was = outer(cx, cy);
-        const river = biome === 'river-city' && cy === 0 ? was.landmarks.find((l) => l.kind === 'water-body')?.path : undefined;
-        const chunk: WorldMapChunk = river
-          ? // The river and the country round it stay as they were, less whatever stood where the hall does.
-            { ...was, works: id, title: s.name, landmarks: [...was.landmarks.filter((l) => l.path || l.kind === 'bridge'), ...weirLayout(s, river)] }
-          : {
-              ...was,
-              works: id,
-              title: s.name,
-              kind: 'suburb',
-              nature: undefined,
-              field: true,
-              curated: true,
-              landmarks: stationLayout(s, was.roads),
-            };
-        layout.chunks.set(chunk.key, builtFrom(world, chunk));
+      (id, at, s) => {
+        layout.works.set(id, at);
+        sites.push({ id, at, s });
       },
     );
+    // One on the river keeps its paths, so it comes last: none of them may lead into another station.
+    const byRiver = (x: (typeof sites)[number]) => Number(biome === 'river-city' && x.at.cy === 0);
+    for (const { id, at, s } of sites.sort((a, b) => byRiver(a) - byRiver(b))) {
+      const { cx, cy } = at;
+      const was = outer(cx, cy);
+      const river = biome === 'river-city' && cy === 0 ? was.landmarks.find((l) => l.kind === 'water-body')?.path : undefined;
+      const chunk: WorldMapChunk = river
+        ? // The river and the country round it stay as they were, less whatever stood where the hall does.
+          { ...was, works: id, title: s.name, landmarks: [...was.landmarks.filter((l) => l.path || l.kind === 'bridge'), ...weirLayout(s, river)] }
+        : {
+            ...was,
+            works: id,
+            title: s.name,
+            kind: 'suburb',
+            nature: undefined,
+            field: true,
+            curated: true,
+            landmarks: stationLayout(s, was.roads),
+          };
+      layout.chunks.set(chunk.key, builtFrom(world, chunk));
+    }
   }
 
   /** The high lines, their pylons and the substations outside town. */
