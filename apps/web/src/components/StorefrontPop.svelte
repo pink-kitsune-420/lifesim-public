@@ -14,10 +14,13 @@
     assetStore,
     checkoutShoppingCart,
     clearGroceryList,
+    effectiveItemPrice,
     evaluateCartFit,
     groceryListOf,
     itemPhysical,
     knownRecipeIds,
+    marketPriceFactor,
+    marketPriceLabel,
     missingForRecipe,
     providerFor,
     recipesOf,
@@ -199,7 +202,7 @@
         label,
         thumb: resolveItemAsset({ id: itemId, label, category: group, slot: gar?.slot ?? eq?.slot ?? furn?.slot ?? veh?.soldAt, tags: item?.tags })
           .url,
-        price: item?.price ?? veh?.price,
+        price: item ? effectiveItemPrice(g, place.id, item) : veh?.price,
         group,
         description: item?.description ?? veh?.description ?? opt.description,
         badges,
@@ -276,11 +279,14 @@
       });
     const groceryListTotal = Math.round(groceryListEntries.reduce((s, e) => s + (e.available ? e.price * e.qty : 0), 0) * 100) / 100;
 
+    const mktFactor = marketPriceFactor(g, place.id);
+    const mktBadge = marketPriceLabel(mktFactor);
     return {
       placeId: place.id,
       open: g.isOpen(place),
       title: shopMeta?.title ?? place.name,
-      subtitle: `${place.name} · Checking ${money(checking)}${cashHand > 0 ? ` · Cash ${money(cashHand)}` : ''}`,
+      subtitle: `${place.name} · Checking ${money(checking)}${cashHand > 0 ? ` · Cash ${money(cashHand)}` : ''}${mktBadge ? ` · ${mktBadge}` : ''}`,
+      mktBadge,
       cards,
       groups,
       sellOpts,

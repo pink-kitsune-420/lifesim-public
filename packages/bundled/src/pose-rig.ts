@@ -1581,6 +1581,22 @@ export function rigPaletteFromVisualSpec(
       ...(customBodyLayers?.length ? { customBodyLayers } : {}),
     };
   }
+  const patrolGuard = opts.game?.world.characters[opts.actorId ?? '']?.flags?.patrolGuard as
+    { uniformMain?: string; uniformTrim?: string } | undefined;
+  if (patrolGuard?.uniformMain) {
+    return {
+      ...actorBase,
+      top: patrolGuard.uniformMain,
+      topAccent: patrolGuard.uniformTrim ?? '#f8fafc',
+      topStyle: 'jacket',
+      bottom: '#1e293b',
+      bottomShade: '#0f172a',
+      shoes: '#0f172a',
+      aura: patrolGuard.uniformTrim ?? '#38bdf8',
+      outfitKind: 'work',
+      ...(customBodyLayers?.length ? { customBodyLayers } : {}),
+    };
+  }
   if (context === 'work') {
     return {
       ...actorBase,

@@ -3,9 +3,7 @@
 // lists its areas in the `areas` registry, and any mod can add a law to `laws` and ask what it comes to with `lawAt`.
 import {
   dayOf,
-  hm,
   MINUTES_PER_DAY,
-  minuteOfDay,
   money,
   SLOTS,
   type ActionCtx,
@@ -16,9 +14,9 @@ import {
   type PanelBlock,
   type World,
 } from '@lifesim/engine';
-import { chargeOf, isDead, layCharge, type Justice } from '@lifesim/mod-combat';
+import { type Justice } from '@lifesim/mod-combat';
 import { MONEY, pay, registerActionCategory, registerDialogueContextHook } from '@lifesim/mod-core-life';
-import { Called, called, changeStanding, factionsOf, fillPurse, groupsWith, purseOf, rankOf, ranksOf, standingOf } from '@lifesim/mod-factions';
+import { Called, called, changeStanding, factionsOf, fillPurse, purseOf, rankOf, ranksOf, standingOf } from '@lifesim/mod-factions';
 import { addFact, AXES } from '@lifesim/mod-social';
 import type { WageTax } from '@lifesim/mod-work';
 import {
@@ -45,11 +43,15 @@ import {
   type Candidate,
   type LawDef,
 } from './areas';
+import { marketPriceFactor, marketPriceLabel, registerDiplomacy, syncCivicStreets, TREATY_LABEL, treatiesForArea } from './diplomacy';
 import { LAWS } from './laws';
+import { checkPatrolEncounter, ensurePatrolGuards, patrolGuardsInArea, patrolMetaOf, registerPatrols } from './patrols';
 import { changeable, count, namesFor, nextAfter, standingFor, takeOffice } from './votes';
 
 export * from './areas';
+export * from './diplomacy';
 export { LAWS } from './laws';
+export * from './patrols';
 export * from './votes';
 
 const WEEK = 7 * MINUTES_PER_DAY;
@@ -65,6 +67,7 @@ export function setLaw(game: Game, a: AreaDef, law: Id, choice: Id, by?: Id): vo
   if (!def || !now || keptBy(game, a, law) || lawIn(game, a, def).id === choice) return;
   const was = lawIn(game, a, def);
   game.emit('government.law', { area: a.id, law, choice, day: today(game) });
+  syncCivicStreets(game);
   const text = `In ${a.name}, ${now.says}.`;
   for (const id of livingIn(game, a)) if (game.world.characters[id]!.isPlayer) game.as(id, () => game.narrate(text, 'info'));
   addFact(
@@ -221,6 +224,9 @@ export const governments: ModDefinition = {
       reduce: (w, d) => change(w, d.area, (s) => ({ ...s, [d.what]: { ...s[d.what], [d.who]: d.day } })),
     });
 
+    registerDiplomacy(api);
+    registerPatrols(api);
+
     // ---- what the laws do
     api.registry<WageTax>('wage-taxes').add({
       id: 'governments',
@@ -237,22 +243,19 @@ export const governments: ModDefinition = {
       scale: (game, place, it) => (lawAt(game, place, 'order')?.value ?? 1) * (it.armed ? (lawAt(game, place, 'arms')?.value ?? 1) : 1),
     });
     api.system({
+      id: 'governments.patrols',
+      every: 30,
+      run(game) {
+        ensurePatrolGuards(game);
+        syncCivicStreets(game);
+      },
+    });
+    api.system({
       id: 'governments.curfew',
       each: 'player',
       every: 30,
       run(game) {
-        const me = game.player;
-        const at = minuteOfDay(game.world.time);
-        const law = lawAt(game, me.location, 'curfew');
-        if (!law?.value || isDead(me)) return;
-        const place = game.place(me.location);
-        if (at === hm(22, 30)) return game.narrate('Half an hour to curfew.', 'warn');
-        if (at >= hm(5) && at < hm(23)) return;
-        if (!place.public || place.id === me.homeId || chargeOf(game, me.id)) return;
-        // Those who walk the rounds are out because somebody has to be.
-        if (groupsWith(game, me.id).some((f) => f.kind === 'watch')) return;
-        if (game.rng.next() < 0.3)
-          layCharge(game, me.id, { what: 'being out after curfew', fine: law.value, hours: 5 }, 'A lantern, or a torch, finds your face.');
+        checkPatrolEncounter(game, game.player.id);
       },
     });
     api.system({
@@ -475,6 +478,13 @@ export const governments: ModDefinition = {
           const days = on === null ? 0 : on - today(game);
           const standing = standingFor(game, a);
           const own = lawsOf(game).filter((l) => (f ? !keptBy(game, a, l.id) : a.keeps?.includes(l.id)));
+          const guards = patrolGuardsInArea(game.world, a.id);
+          const guardLine = guards.length ? guards.map((g) => `${g.name} (${patrolMetaOf(g)?.role ?? 'Patrol'})`).join(', ') : 'None posted';
+          const samplePlace = Object.values(game.world.places).find((p) => a.districts?.includes(p.district));
+          const mktFactor = samplePlace ? marketPriceFactor(game, samplePlace.id) : 1;
+          const mktText = marketPriceLabel(mktFactor) ?? 'Standard (100%)';
+          const treaties = treatiesForArea(game.world, a.id);
+          const treatyText = treaties.length ? treaties.map((t) => `${t.bName}: ${TREATY_LABEL[t.status]}`).join(', ') : 'None';
           return [
             { type: 'text', text: `${a.name} · ${a.level}`, strong: true },
             { type: 'text', text: a.silent ?? a.about },
@@ -496,6 +506,9 @@ export const governments: ModDefinition = {
                         ? [{ label: 'Next vote', value: days <= 0 ? 'This evening' : days === 1 ? 'Tomorrow' : `In ${days} days` }]
                         : []),
                       ...(standing.length ? [{ label: 'Standing', value: standing.map((c) => name(c.who)).join(', ') }] : []),
+                      { label: 'Patrols', value: guardLine },
+                      { label: 'Market', value: mktText },
+                      { label: 'Treaties', value: treatyText },
                       ...own.map((l) => ({ label: l.label, value: lawIn(game, a, l).label })),
                     ],
                   },

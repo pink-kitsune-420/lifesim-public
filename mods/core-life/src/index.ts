@@ -590,6 +590,27 @@ export interface TravelData {
   opening?: string;
 }
 
+/** Setting-free hook allowing mods (e.g. diplomacy treaties, scarcity, tariffs) to scale shop prices. */
+export interface PriceModifier {
+  id: Id;
+  /** Multiplicative factor applied to item base price at `place` (1 = unchanged). */
+  factor(game: Game, place: Id, item: ItemDef): number;
+}
+
+/** Effective shop price after all registered `price-modifiers` (clamped 0.4..2.5, rounded to cents). */
+export function effectiveItemPrice(game: Game, place: Id, item: ItemDef): number {
+  const base = item.price ?? 0;
+  if (base <= 0) return 0;
+  const mods = game.content.customRegistry<PriceModifier>('price-modifiers')?.all() ?? [];
+  let mult = 1;
+  for (const m of mods) {
+    const f = m.factor(game, place, item);
+    if (Number.isFinite(f) && f > 0) mult *= f;
+  }
+  const clamped = Math.max(0.4, Math.min(2.5, mult));
+  return Math.round(base * clamped * 100) / 100;
+}
+
 /** What a bought thing counts as in the ledger: a drink at a bar, food, or shopping. */
 export function spendCategory(item: ItemDef): string {
   if (item.tags.includes('sold:bar')) return 'drink';
@@ -755,6 +776,7 @@ export const coreLife: ModDefinition = {
     api.defineRegistry<CharacterPresetDef>('character-presets');
     api.defineRegistry<import('@lifesim/engine').CurrencyDef>('currencies');
     api.defineRegistry<import('@lifesim/engine').LoreEntry>('lore');
+    api.defineRegistry<PriceModifier>('price-modifiers');
     api.defineRegistry<import('@lifesim/engine').WorldRulesDef>('world-rules');
     api.event<{ entry: import('@lifesim/engine').LoreEntry }>({
       id: 'lore.add',
@@ -1797,7 +1819,7 @@ export const coreLife: ModDefinition = {
               : '';
             return tenders.map((tender) => ({
               key: tender === 'cash' ? 'cash:' + it.id : it.id,
-              label: `${it.tags.includes('served') ? 'Order' : 'Buy'} ${it.label.toLowerCase()} (${money(it.price!)})${tenders.length > 1 ? ` · ${tender}` : ''}`,
+              label: `${it.tags.includes('served') ? 'Order' : 'Buy'} ${it.label.toLowerCase()} (${money(effectiveItemPrice(ctx.game, ctx.place.id, it))})${tenders.length > 1 ? ` · ${tender}` : ''}`,
               category: it.tags.includes('served') ? 'Order' : 'Shop',
               description: `${it.description ?? ''}${logistics}`.trim(),
             }));
@@ -1811,7 +1833,8 @@ export const coreLife: ModDefinition = {
         const homePlace = ctx.actor.homeId ? ctx.game.world.places[ctx.actor.homeId] : undefined;
         const canDeliver = !!homePlace && !homePlace.tags.includes('dorm');
         const deliveryFee = isBulky && !bulkyCar && canDeliver && !ctx.actor.flags.sandbox ? BULKY_DELIVERY_FEE : 0;
-        const totalCost = item.price! + deliveryFee;
+        const unitPrice = effectiveItemPrice(ctx.game, ctx.place.id, item);
+        const totalCost = unitPrice + deliveryFee;
 
         const storedAtHome = isBulky && ctx.actor.homeId ? containerItemCount(ctx.game, homeContainerId(ctx.actor.homeId, 'general'), item.id) : 0;
         if (ctx.game.has(ctx.actor.id, item.id) + storedAtHome >= carryLimit(item)) return "You can't carry any more.";
@@ -1845,10 +1868,11 @@ export const coreLife: ModDefinition = {
         const homePlace = ctx.actor.homeId ? g.world.places[ctx.actor.homeId] : undefined;
         const canDeliver = !!homePlace && !homePlace.tags.includes('dorm');
         const deliveryFee = isBulky && !bulkyCar && canDeliver && !ctx.actor.flags.sandbox ? BULKY_DELIVERY_FEE : 0;
+        const unitPrice = effectiveItemPrice(g, ctx.place.id, item);
         moveMoney(
           g,
           ctx.actor.id,
-          { [account]: -(item.price! + deliveryFee) },
+          { [account]: -(unitPrice + deliveryFee) },
           { with: ctx.place.name, category: spendCategory(item), note: deliveryFee ? `${item.label} + delivery` : item.label },
         );
         if (item.tags.includes('served')) {

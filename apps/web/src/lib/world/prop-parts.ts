@@ -152,6 +152,9 @@ export type PropKind =
   | 'bike'
   | 'scooter'
   | 'signpost'
+  | 'notice-board'
+  | 'law-post'
+  | 'trade-stall'
   | 'picture'
   | 'mirror'
   | 'menu-board'
@@ -923,6 +926,55 @@ export function buildProp(kind: PropKind, w: number, d: number, colors: PropColo
     }
     case 'signpost':
       return [cyl(0, 0, 0, 0.12, 2.1, woodDark), box(0, 1.5, 0.06, w, 0.4, 0.05, wood), box(0, 1.66, 0.09, w * 0.7, 0.05, 0.01, trim)];
+    case 'notice-board':
+      return [
+        cyl(-w * 0.42, 0, 0, 0.09, 2.05, woodDark),
+        cyl(w * 0.42, 0, 0, 0.09, 2.05, woodDark),
+        box(0, 0.92, 0, w, 1.05, 0.09, woodDark),
+        box(0, 0.98, 0.05, w - 0.14, 0.88, 0.02, '#7c6248'),
+        box(-w * 0.24, 1.38, 0.068, w * 0.28, 0.34, 0.01, '#f4eedb'),
+        box(w * 0.08, 1.44, 0.068, w * 0.24, 0.28, 0.01, '#ede4c8'),
+        box(w * 0.28, 1.12, 0.068, w * 0.22, 0.3, 0.01, '#f8f5ea'),
+        box(-w * 0.12, 1.04, 0.068, w * 0.26, 0.22, 0.01, colors.flag?.main ?? accent),
+        { s: 'gable', x: 0, y: 1.98, z: 0.04, w: w + 0.26, h: 0.28, d: 0.52, c: woodDark },
+      ];
+    case 'law-post': {
+      const beacon = colors.flag?.trim ?? '#f59e0b';
+      const band = colors.flag?.main ?? '#b91c1c';
+      return [
+        cyl(0, 0, 0, 0.22, 0.24, STONE_GREY, 0.8),
+        cyl(0, 0.24, 0, 0.09, 2.35, DARK, 0.78),
+        cyl(0, 1.45, 0, 0.115, 0.26, band),
+        box(0, 2.52, 0, 0.34, 0.12, 0.34, DARK),
+        box(0, 2.64, 0, 0.26, 0.34, 0.26, beacon, true),
+        { s: 'gable', x: 0, y: 2.98, z: 0, w: 0.42, h: 0.16, d: 0.42, c: DARK },
+      ];
+    }
+    case 'trade-stall': {
+      const canopyMain = colors.flag?.main ?? accent;
+      const canopyTrim = colors.flag?.trim ?? trim;
+      const cw = Math.max(2.2, w);
+      const cd = Math.max(1.3, d);
+      return [
+        // Four corner posts
+        cyl(-cw / 2 + 0.08, 0, -cd / 2 + 0.08, 0.065, 2.35, woodDark),
+        cyl(cw / 2 - 0.08, 0, -cd / 2 + 0.08, 0.065, 2.35, woodDark),
+        cyl(-cw / 2 + 0.08, 0, cd / 2 - 0.08, 0.065, 2.1, woodDark),
+        cyl(cw / 2 - 0.08, 0, cd / 2 - 0.08, 0.065, 2.1, woodDark),
+        // Counter and apron
+        box(0, 0, cd * 0.12, cw - 0.14, 0.86, cd * 0.56, wood),
+        box(0, 0.86, cd * 0.12, cw - 0.04, 0.07, cd * 0.64, woodDark),
+        // Goods crates
+        box(-cw * 0.28, 0.93, cd * 0.12, 0.46, 0.28, 0.38, '#c29b61'),
+        box(cw * 0.02, 0.93, cd * 0.1, 0.44, 0.22, 0.36, '#d97706'),
+        box(cw * 0.3, 0.93, cd * 0.14, 0.4, 0.3, 0.34, '#65a30d'),
+        // Striped faction-tinted awning
+        box(0, 2.22, 0, cw + 0.24, 0.12, cd + 0.36, canopyMain),
+        box(-cw * 0.28, 2.29, 0, cw * 0.22, 0.04, cd + 0.38, canopyTrim),
+        box(cw * 0.28, 2.29, 0, cw * 0.22, 0.04, cd + 0.38, canopyTrim),
+        box(0, 2.08, cd / 2 + 0.16, cw + 0.24, 0.18, 0.04, canopyTrim),
+      ];
+    }
     case 'picture':
       return [
         box(0, 0, 0, w, w * 0.72, 0.04, woodDark),

@@ -1,4 +1,5 @@
 import {
+  civicStreetOf,
   cutIn,
   faultsOf,
   lampLit,
@@ -139,7 +140,8 @@ export function powerLook(world: World, c: OutdoorChunk): string {
   const own = cut ? c.objects.filter((o) => o.placeId && lightsWork(world, o.placeId)).map((o) => o.placeId) : [];
   const hand = lampsByHand(world, c.district);
   const lit = hand ? (lampLit(world, c.district) ? 'all' : (mainsOf(world).lamps?.[c.district]?.some ?? []).join()) : '';
-  return [cut ? (cut.gone ? 'gone' : 'cut') : '', own.join(), hand ? `hand${lit}` : '', silent, ...faults, ...commFaults].join('|');
+  const neglect = civicStreetOf(world, c.district)?.works === 'none' ? 'neglect' : '';
+  return [cut ? (cut.gone ? 'gone' : 'cut') : '', own.join(), hand ? `hand${lit}` : '', silent, neglect, ...faults, ...commFaults].join('|');
 }
 /** Which stretch of wire is on the ground for a fault: where it happened, or as far along as nobody saw. */
 function downHere(c: OutdoorChunk, f: Fault): OutdoorObject | undefined {
@@ -178,7 +180,8 @@ export function asPowered(world: World, c: OutdoorChunk): OutdoorChunk {
     if (o.kind === 'cell-mast' && !mastWorks(world, mastOf(o)))
       return { ...o, id: `${o.id}!out`, parts: o.parts.map((p) => (p.glow ? { ...p, glow: false, c: '#6b4340' } : p)) };
     if (o.kind === 'street-lamp') {
-      const lit = hand ? lampLit(world, c.district!, spotId(o.x, o.z)) : !cut;
+      const neglectDim = civicStreetOf(world, c.district)?.works === 'none' && Math.abs(Math.round(o.x * 7 + o.z * 13)) % 5 < 3;
+      const lit = !neglectDim && (hand ? lampLit(world, c.district!, spotId(o.x, o.z)) : !cut);
       return lit ? o : { ...o, id: `${o.id}!out`, unlit: true, parts: o.parts.map((p) => (p.glow ? { ...p, glow: false, c: UNLIT } : p)) };
     }
     if (!cut || o.kind !== 'building' || (o.placeId && lightsWork(world, o.placeId))) return o;

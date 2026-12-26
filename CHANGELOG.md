@@ -8,6 +8,28 @@ Each mod also carries its own semver in its definition; breaking data changes sh
 
 ### Added
 
+- **Living towns, persistent patrol guards, inter-area trade diplomacy, and reactive civic streets.**
+  Turns governance, law choices, and diplomacy into visible street atmosphere, persistent patrol NPCs, and dynamic market prices across modern, industrial,
+  medieval, arcane, and sci-fi settings in 2D, 2.5D, 3D, Text, and VN
+  (`mods/core-life/src/index.ts`, `mods/governments/src/{diplomacy,patrols,index}.ts`, `packages/bundled/src/{index,pose-rig}.ts`,
+  `apps/web/src/lib/world/{prop-parts,power-scene,open-world,interactables,street.svelte}.ts`, `apps/web/src/components/StorefrontPop.svelte`):
+  - **Persistent era-matched patrol guards (`mods/governments/src/patrols.ts`, `pose-rig.ts`):** Spawns deterministic `Character` NPCs (`patrol.<area>.<slot>`)
+    per governed area using `Rng.fromSeed` (never perturbing `game.rng`) — 1 guard normally, 2 under `order = 'strict'` — with safe split overnight routines
+    (`00:00–05:00` and `23:00–23:55`), faction-tinted uniforms (`Town Watch`, `Constable`, `Arcane Warden`, `Station Security`, `Patrol Officer`),
+    and actions `governments.ask-patrol`, `governments.report-trouble`, and `governments.read-notices`.
+  - **Warn-first curfew, arms & brawl encounters:** Upgrades `governments.curfew` from random blind citations to `checkPatrolEncounter` with a first-warning
+    grace window (escalating to citation after 30 min if lingering), friendly passes for befriended officers (`familiarity >= 40 && affection >= 25`),
+    warn-first `arms = 'banned'` checks, and brawl intervention narration.
+  - **Inter-area diplomacy & dynamic shop pricing (`mods/governments/src/diplomacy.ts`, `mods/core-life/src/index.ts`, `StorefrontPop.svelte`):**
+    Adds the setting-free `price-modifiers` registry + `effectiveItemPrice(game, place, item)` (clamped `0.4..2.5`), wires `governments.diplomacy`
+    (`trade-pact` `0.85×`, `neutral` `1.0×`, `tariff` `1.20×`, `embargo` `1.35×`, with canonical neighboring partners for single-area packs), logs
+    `treaty:<pairKey>` entries in the **Lore Codex**, and displays active treaty pricing badges inside `StorefrontPop.svelte`.
+  - **Visible civic street props & `works = 'none'` neglect (`prop-parts.ts`, `power-scene.ts`, `open-world.ts`, `interactables.ts`, `street.svelte.ts`):**
+    Adds `notice-board` (`[E] Read town notices`), faction-tinted `banner-pole`, glowing curfew `law-post` beacons, `trade-stall` canopies under active
+    Trade Pacts, and cracked neglect slabs + deterministic ~60% street-lamp dimming when `works = 'none'`. Anchors civic props on `civic`/`government`/`town-hall`/`council`/`square`/`plaza`/`market`/`hall`
+    doors without touching `sitesOf` ordering.
+  - **Extended `governments.here` panel (`SLOTS.me`):** Adds **Patrols**, **Market**, and **Treaties** rows in place with zero new `SLOTS.me` panel IDs.
+
 - **Animated rocket & Aether-Barque liftoffs / retro-touchdowns, built-in dome hydroponic grow bays & moonlit ley-terrariums, and autonomous daily colony loop.**
   Adds live launch spectacle and self-sustaining off-world colonies with sci-fi and arcane parity across 2D, 2.5D, 3D, Text, and VN
   (`mods/spacecraft/src/{colonies,index}.ts`, `packages/bundled/src/index.ts`,

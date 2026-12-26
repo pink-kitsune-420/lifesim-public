@@ -123,6 +123,7 @@ export interface Interactable {
     | 'fish'
     | 'sunken'
     | 'landmark'
+    | 'civic'
     | 'isru'
     | 'hydro'
     | 'deck'
@@ -860,6 +861,20 @@ function nearby(game: Game, ctrl: WorldController, everything: boolean): Interac
         target: `core-life.explore-landmark||${lm.id}`,
       });
     }
+    for (const cp of ctrl.getOpenWorld().civicPropsNear(me.x, me.z, reach(4.2))) {
+      if (cp.kind !== 'notice-board') continue;
+      out.push({
+        id: `civic:${cp.id}`,
+        kind: 'civic',
+        label: cp.label,
+        detail: `Laws, treaties & market rates in ${cp.areaName}`,
+        verb: 'Read town notices',
+        x: cp.x,
+        z: cp.z,
+        blocked: null,
+        target: 'governments.read-notices||',
+      });
+    }
     for (const st of ctrl.getOpenWorld().isruNear(me.x, me.z, reach(4.8))) {
       out.push({
         id: `isru:${st.id}:harvest`,
@@ -1340,6 +1355,7 @@ function nearby(game: Game, ctrl: WorldController, everything: boolean): Interac
     water: 4,
     sunken: 0,
     landmark: 0.5,
+    civic: 0.45,
     isru: 0.4,
     hydro: 0.35,
     adrift: 0,
@@ -1382,6 +1398,7 @@ function nearby(game: Game, ctrl: WorldController, everything: boolean): Interac
     plot: 6,
     house: 1.5,
     landmark: 0.2,
+    civic: 0.2,
     isru: 0.15,
     hydro: 0.15,
     land: 9,

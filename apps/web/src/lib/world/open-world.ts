@@ -22,6 +22,7 @@ import { fishingBoat } from './boat-parts';
 import { brokenParts } from './broken-things';
 import {
   brokenThings,
+  civicStreetOf,
   cutTrees,
   patchId,
   picked,
@@ -223,6 +224,15 @@ export interface OutdoorChunk {
   hydroBays?: { id: string; label: string; arcane: boolean; x: number; z: number }[];
   /** Active static or player-built launch pads carrying rocket stacks or Aether-Barques. */
   launchPads?: { id: string; x: number; y: number; z: number; spec: RocketPadSpec }[];
+  /** Interactive civic props (notice boards, curfew beacons, trade stalls, faction banners). */
+  civicProps?: {
+    id: string;
+    kind: 'notice-board' | 'law-post' | 'trade-stall' | 'banner-pole';
+    label: string;
+    areaName: string;
+    x: number;
+    z: number;
+  }[];
 }
 
 const GRASS = '#86ae70';
@@ -2425,6 +2435,168 @@ export class OpenWorld implements ChunkStreamer {
       .filter((p) => Math.hypot(p.x - x, p.z - z) <= rangeM)
       .sort((a, b) => Math.hypot(a.x - x, a.z - z) - Math.hypot(b.x - x, b.z - z));
   }
+  civicPropsNear(
+    x: number,
+    z: number,
+    rangeM: number,
+  ): { id: string; kind: 'notice-board' | 'law-post' | 'trade-stall' | 'banner-pole'; label: string; areaName: string; x: number; z: number }[] {
+    return this.near(x, z, rangeM)
+      .flatMap((c) => c.civicProps ?? [])
+      .filter((p) => Math.hypot(p.x - x, p.z - z) <= rangeM)
+      .sort((a, b) => Math.hypot(a.x - x, a.z - z) - Math.hypot(b.x - x, b.z - z));
+  }
+  private withCivicStreets(c: OutdoorChunk): OutdoorChunk {
+    const snap = civicStreetOf(this.world, c.district);
+    if (!snap || !c.doors.length) return c;
+    const isCivic = (placeId: string) => {
+      const p = this.world.places[placeId];
+      return !!p && p.tags.some((t) => ['civic', 'government', 'town-hall', 'council', 'square', 'plaza', 'market', 'hall'].includes(t));
+    };
+    const anchor = c.doors.find((d) => isCivic(d.placeId)) ?? c.doors.find((d) => this.world.places[d.placeId]?.public) ?? c.doors[0]!;
+    const added: OutdoorObject[] = [];
+    const addedSolids: WorldAABB[] = [];
+    const civicList: NonNullable<OutdoorChunk['civicProps']> = [...(c.civicProps ?? [])];
+    const flag = snap.factionColor;
+    const groundAt = (x: number, z: number) => c.land?.patch.at(x, z) ?? 0;
+
+    // 1. Notice board
+    const nbx = anchor.x - 2.6;
+    const nbz = anchor.z + 1.8;
+    const nby = groundAt(nbx, nbz);
+    const nbParts = buildProp('notice-board', 1.6, 0.5, { ...DEFAULT_PROP_COLORS, ...(flag ? { flag } : {}) }, 1);
+    added.push({
+      id: `${c.key}:civic:notice-board:${snap.areaId}`,
+      kind: 'notice-board',
+      x: nbx,
+      y: nby,
+      z: nbz,
+      w: 1.6,
+      d: 0.5,
+      h: 2.26,
+      parts: nbParts,
+      solid: true,
+    });
+    addedSolids.push({ minX: nbx - 0.8, maxX: nbx + 0.8, minZ: nbz - 0.3, maxZ: nbz + 0.3, baseM: nby, heightM: 2.26 });
+    civicList.push({
+      id: `${c.key}:notice-board`,
+      kind: 'notice-board',
+      label: `${snap.areaName} notice board`,
+      areaName: snap.areaName,
+      x: nbx,
+      z: nbz,
+    });
+
+    // 2. Ruling faction banner pole
+    if (flag || snap.factionName) {
+      const bpx = anchor.x + 2.6;
+      const bpz = anchor.z + 1.8;
+      const bpy = groundAt(bpx, bpz);
+      const bpParts = buildProp('banner-pole', 0.8, 0.8, { ...DEFAULT_PROP_COLORS, ...(flag ? { flag } : {}) }, 1);
+      added.push({
+        id: `${c.key}:civic:banner:${snap.factionId ?? snap.areaId}`,
+        kind: 'banner-pole',
+        x: bpx,
+        y: bpy,
+        z: bpz,
+        w: 0.8,
+        d: 0.8,
+        h: 4.5,
+        parts: bpParts,
+        solid: false,
+      });
+      civicList.push({
+        id: `${c.key}:banner-pole`,
+        kind: 'banner-pole',
+        label: snap.factionName ? `${snap.factionName} banner` : `${snap.areaName} banner`,
+        areaName: snap.areaName,
+        x: bpx,
+        z: bpz,
+      });
+    }
+
+    // 3. Curfew beacon post
+    if (snap.curfew === 'night') {
+      const lpx = anchor.x + 3.8;
+      const lpz = anchor.z + 1.2;
+      const lpy = groundAt(lpx, lpz);
+      const tod = this.world.time % 1440;
+      const lit = tod < 300 || tod >= 1350;
+      const lpParts = buildProp('law-post', 0.5, 0.5, { ...DEFAULT_PROP_COLORS, ...(flag ? { flag } : {}) }, 1).map((p) =>
+        p.glow && !lit ? { ...p, glow: false, c: '#78716c' } : p,
+      );
+      added.push({
+        id: `${c.key}:civic:law-post:${lit ? 'lit' : 'dim'}`,
+        kind: 'law-post',
+        x: lpx,
+        y: lpy,
+        z: lpz,
+        w: 0.5,
+        d: 0.5,
+        h: 3.14,
+        parts: lpParts,
+        solid: true,
+        ...(lit ? {} : { unlit: true as const }),
+      });
+      addedSolids.push({ minX: lpx - 0.25, maxX: lpx + 0.25, minZ: lpz - 0.25, maxZ: lpz + 0.25, baseM: lpy, heightM: 3.14 });
+      civicList.push({ id: `${c.key}:law-post`, kind: 'law-post', label: `${snap.areaName} curfew beacon`, areaName: snap.areaName, x: lpx, z: lpz });
+    }
+
+    // 4. Trade Pact market stall canopy
+    if (snap.tradePacts > 0) {
+      const tsx = anchor.x - 5.2;
+      const tsz = anchor.z + 2.2;
+      const tsy = groundAt(tsx, tsz);
+      const tsParts = buildProp('trade-stall', 2.6, 1.4, { ...DEFAULT_PROP_COLORS, ...(flag ? { flag } : {}) }, 1);
+      added.push({
+        id: `${c.key}:civic:trade-stall:${snap.tradePacts}`,
+        kind: 'trade-stall',
+        x: tsx,
+        y: tsy,
+        z: tsz,
+        w: 2.6,
+        d: 1.4,
+        h: 2.45,
+        parts: tsParts,
+        solid: true,
+      });
+      addedSolids.push({ minX: tsx - 1.3, maxX: tsx + 1.3, minZ: tsz - 0.7, maxZ: tsz + 0.7, baseM: tsy, heightM: 2.45 });
+      civicList.push({ id: `${c.key}:trade-stall`, kind: 'trade-stall', label: 'Trade pact market stall', areaName: snap.areaName, x: tsx, z: tsz });
+    }
+
+    // 5. Neglected street slabs when works = 'none'
+    if (snap.works === 'none') {
+      const slabs: [number, number, number, number][] = [
+        [anchor.x - 1.2, anchor.z + 3.0, 1.4, 0.9],
+        [anchor.x + 1.6, anchor.z + 3.4, 1.1, 0.8],
+        [anchor.x - 3.6, anchor.z + 2.8, 1.2, 0.7],
+      ];
+      slabs.forEach(([sx, sz, sw, sd], idx) => {
+        const sy = groundAt(sx, sz);
+        added.push({
+          id: `${c.key}:civic:neglect:${idx}`,
+          kind: 'site',
+          x: sx,
+          y: sy,
+          z: sz,
+          w: sw,
+          d: sd,
+          h: 0.04,
+          parts: [
+            { s: 'box', x: 0, y: 0.01, z: 0, w: sw, h: 0.03, d: sd, c: '#4b5563' },
+            { s: 'box', x: sw * 0.16, y: 0.025, z: 0.06, w: sw * 0.42, h: 0.02, d: sd * 0.35, c: '#374151' },
+          ],
+          solid: false,
+        });
+      });
+    }
+
+    return {
+      ...c,
+      objects: [...c.objects, ...added],
+      solids: [...c.solids, ...addedSolids],
+      civicProps: civicList,
+    };
+  }
   private withLaunchRockets(c: OutdoorChunk): OutdoorChunk {
     const hasBuiltPad = Object.values(housesOf(this.world)).some((h) => {
       if (h.buildingClass !== 'launch-pad') return false;
@@ -2456,15 +2628,17 @@ export class OpenWorld implements ChunkStreamer {
   }
   private asCut(whole: OutdoorChunk): OutdoorChunk {
     const { look } = this;
-    const c = this.withLaunchRockets(
-      withHouses(
-        this.world,
-        whole,
-        this.houseBook,
-        (o) => (look ? seasonalParts(o.kind, o.id, o.parts, look) : o.parts),
-        this.openedDoors,
-        this.getInteriorMode(),
-        this.insideHouses,
+    const c = this.withCivicStreets(
+      this.withLaunchRockets(
+        withHouses(
+          this.world,
+          whole,
+          this.houseBook,
+          (o) => (look ? seasonalParts(o.kind, o.id, o.parts, look) : o.parts),
+          this.openedDoors,
+          this.getInteriorMode(),
+          this.insideHouses,
+        ),
       ),
     );
     const cut = this.timber ?? {};
@@ -2510,9 +2684,9 @@ export class OpenWorld implements ChunkStreamer {
   wetness = 0;
   /** The power, water or gas has gone or come back, somebody has lit a lamp, or a line is down: only the streets it shows in change. */
   private checkPower(): void {
-    const { mains, power, taps, water, gas, gasNet } = this.world.flags;
+    const { mains, power, taps, water, gas, gasNet, civicStreets } = this.world.flags;
     // What burns until a certain time goes out by itself.
-    const now = [mains, power, taps, water, gas, gasNet, Math.floor(this.world.time / 15)];
+    const now = [mains, power, taps, water, gas, gasNet, civicStreets, Math.floor(this.world.time / 15)];
     if (now.every((v, i) => v === this.electric[i])) return;
     this.electric = now;
     for (const [key, c] of this.whole) {
@@ -2523,7 +2697,13 @@ export class OpenWorld implements ChunkStreamer {
       if (this.chunks.has(key)) this.chunks.set(key, this.asCut(c));
     }
   }
-  private lookAt = (c: OutdoorChunk) => `${powerLook(this.world, c)}/${waterLook(this.world, c)}/${gasLook(this.world, c)}`;
+  private lookAt = (c: OutdoorChunk) => {
+    const snap = civicStreetOf(this.world, c.district);
+    const tod = this.world.time % 1440;
+    const curfewLit = snap?.curfew === 'night' && (tod < 300 || tod >= 1350) ? 'lit' : 'dim';
+    const civicKey = snap ? `${snap.works}:${snap.curfew}:${curfewLit}:${snap.tradePacts}:${snap.factionColor?.main ?? ''}` : '';
+    return `${powerLook(this.world, c)}/${waterLook(this.world, c)}/${gasLook(this.world, c)}/${civicKey}`;
+  };
   /** A tree as it stood before anybody touched it. */
   untouched(id: string): OutdoorObject | undefined {
     const [x, z] = id.split(':').map((v) => Number(v) / 10) as [number, number];
