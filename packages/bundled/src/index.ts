@@ -682,6 +682,7 @@ export { addPlayerDiaryNote, diaryEntries, playerDiaryNotesOf, type PlayerDiaryN
 export { extensionMod, readExtension, type Extension } from '@lifesim/mod-activities';
 export * from './worlds';
 export * from './packs';
+export * from './universe-gen';
 export * from './character-wizard';
 export * from './pack-studio';
 export * from './sim';

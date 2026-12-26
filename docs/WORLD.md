@@ -31,6 +31,13 @@ A world’s **look** (`worldKit`), **era** (`techAge`), **magic**, and individua
 - **Arcane-Industrial** — Medieval/Renaissance masonry paired with crystal-conduit lighting, rune-warmed hearths and guild lifts.
 - **Salvage & Regression** — Mixed remnants of higher-era power and electronics maintained with low-era tools and handcraft.
 
+### Create your own universe
+
+Click **Create Universe** on the title screen (or open **Universe Builder** inside **World & Content Studio**) to build a custom world from a
+template or from scratch: set the calendar year & era suffix, mix all nine technology tracks and magic rules, generate a multi-body star system
+with walkable planets, moons and orbital stations, simulate centuries of history, scrub to any **drop-in year**, and launch immediately or
+export the compiled `lifesim-pack` JSON file.
+
 ## Views
 
 Change view at any time from the button in the top bar. Everything is the same world: your spot, your things and the people around you stay as they are.

@@ -3,6 +3,7 @@
   import { cycleDialogTab } from '../lib/dialog-tab';
   import { session } from '../lib/session.svelte';
   import PackStudio from './PackStudio.svelte';
+  import UniverseBuilder from './UniverseBuilder.svelte';
   import WorldForgePanel from './WorldForgePanel.svelte';
 
   let {
@@ -16,6 +17,7 @@
   } = $props();
 
   let activeTab = $state<'live' | 'packs'>(untrack(() => initialTab));
+  let showUniverse = $state(false);
   $effect(() => {
     if (!session.game && activeTab === 'live') {
       activeTab = 'packs';
@@ -45,6 +47,7 @@
     >
       Portable Packs
     </button>
+    <button type="button" class="wcs-cta-link" data-testid="wcs-open-universe" onclick={() => (showUniverse = true)}>Universe Builder</button>
   </div>
 
   <div class="wcs-body">
@@ -93,12 +96,27 @@
   </div>
 {/if}
 
+{#if showUniverse}
+  <UniverseBuilder onClose={() => (showUniverse = false)} />
+{/if}
+
 <style>
   .wcs-embedded {
     display: flex;
     flex-direction: column;
     gap: 0.75rem;
     min-width: 0;
+  }
+  .wcs-cta-link {
+    margin-inline-start: auto;
+    border: 1px solid var(--sodium);
+    background: color-mix(in srgb, var(--sodium) 14%, transparent);
+    color: var(--paper);
+    border-radius: var(--r-sm);
+    padding: 0.35rem 0.65rem;
+    font-size: var(--t-xs);
+    font-weight: 700;
+    cursor: pointer;
   }
   .wcs-backdrop {
     position: fixed;

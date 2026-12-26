@@ -27,6 +27,7 @@
   import PhoneAccess from './PhoneAccess.svelte';
   import ModelSetupWizard from './ModelSetupWizard.svelte';
   import WorldContentStudio from './WorldContentStudio.svelte';
+  import UniverseBuilder from './UniverseBuilder.svelte';
   let CharacterWizardComp = $state<Component<Record<string, unknown>> | null>(null);
   let wizardLoadError = $state<string | null>(null);
 
@@ -36,6 +37,7 @@
   let showMods = $state(false);
   let showCreatorTools = $state(false);
   let showWorldStudio = $state(false);
+  let showUniverse = $state(false);
   let showWizard = $state(false);
   $effect(() => {
     if (showWizard && !CharacterWizardComp) {
@@ -296,6 +298,7 @@
         >
           Customize Character
         </button>
+        <button type="button" class="secondary" data-testid="title-create-universe" onclick={() => (showUniverse = true)}>Create Universe</button>
       </div>
       {#if scenarios[0]}
         <p class="quick-note">
@@ -602,6 +605,9 @@
 
 {#if showWorldStudio}
   <WorldContentStudio initialTab="packs" onClose={() => (showWorldStudio = false)} />
+{/if}
+{#if showUniverse}
+  <UniverseBuilder onClose={() => (showUniverse = false)} />
 {/if}
 
 <style>

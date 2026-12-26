@@ -65,6 +65,10 @@ reported).
 | `techAge`, `techTimeline` | Optional lowercase ids setting the scenario’s starting technology age (e.g. `primitive`, `renaissance`, `steam`, `electric`, `digital`, `connected`) and alternate-history timeline (e.g. `standard`, `steampunk`, `solarpunk`, `arcane-industrial`, `salvage`) |
 | `techTracks` | Optional object overriding individual domain tracks (`power`, `water`, `gas`, `comms`, `materials`, `transport`, `building`, `medicine`, `automation`) to age ids |
 | `techAges[]`, `techTimelines[]` | Register custom technology ages (`{ id, label, order, years, about }`) into `tech-ages` and custom alternate-history timelines (`{ id, label, badge?, about, defaultKit?, defaultAge?, magic?, tracks, tags? }`) into `tech-timelines` without changing engine code |
+| `calendar` | Optional custom calendar metadata: `{ startYear, eraSuffix?, label? }` |
+| `grounds[]`, `ports[]`, `ships[]` | Optional multi-body walkable celestial bodies/realms (`Ground` definitions referenced by `districts[].ground`), landing ports, and player-accessible ships (`ports`/`ships` register when `spacecraft` is loaded) |
+| `magicTheme`, `magicLevel` | Optional custom `MagicTheme` object (registered when `magic` is loaded) and default rarity (`none`, `rare`, or `common`) |
+| `history` | Optional simulated `WorldHistoryChronicle` (`seed`, `startYear`, `dropInYear`, `endYear`, `eras[]`, `events[]`, `ruins[]`) stored in `world.flags.worldHistory` |
 
 ### Character actions in a pack
 

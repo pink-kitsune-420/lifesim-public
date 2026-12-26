@@ -8,6 +8,21 @@ Each mod also carries its own semver in its definition; breaking data changes sh
 
 ### Added
 
+- **Universal Universe & World Builder, deterministic History Simulator, procedural Star Systems & transport era-gating.** Lets players
+  configure custom eras, calendars, all nine tech domain tracks, magic systems, multi-planet star systems, and centuries of simulated history,
+  compiling directly into portable `lifesim-pack` JSON (`packages/bundled/src/packs.ts`, `universe-gen.ts`, `index.ts`,
+  `apps/web/src/components/UniverseBuilder.svelte`, `Title.svelte`, `WorldContentStudio.svelte`, `mods/transport/src/index.ts`):
+  - **Extended `lifesim-pack` schema:** Adds validated `calendar`, `grounds[]` (with `District.ground`), `ports[]`/`ships[]` (guarded on
+    `spacecraft`), `magicTheme`/`magicLevel` (guarded on `magic`), and `history` chronicle fields.
+  - **Deterministic generators (`universe-gen.ts`):** Adds six one-click `UNIVERSE_TEMPLATES` (`Space Race 1969`, `Aetherium Realms`,
+    `Solaria 2140`, `Cradle of Bronze`, `Cinderfall Frontier`, `Kepler Reach`), seeded `generateStarSystem` creating real walkable `Ground`
+    planets/moons/stations with Keplerian orbits, `simulateHistory` / `snapshotHistoryAt` (epochs, factions, rivalries, inventions, treaties,
+    ruins & library chronicle entries at any drop-in year), and `compileUniversePack` outputting `packToMod`-valid packs.
+  - **First-class `UniverseBuilder.svelte` UI:** Adds a **Create Universe** button right beside **Play Now** on the title screen (and a
+    shortcut inside **World & Content Studio**) with 5 guided steps: World & Calendar, Tech & Magic (9-track mixer + custom magic themes),
+    Star System (interactive SVG orbital diagram), History & Drop-In year scrubber, and Launch/Save/Export JSON.
+  - **Period-authentic transport gating:** Gates rental `scooter` and `ebike` modes on `knowsTrack(game, 'transport', 'connected')` and
+    `taxi` on `electric`, keeping `Ironbridge`, `New Foundry`, and `Oakridge 1978` free of anachronistic vehicles.
 - **Modular alternate-history technology timelines, historical construction eras & five playable era game packs.** Decouples visual kit
   (`worldKit`), base era (`techAge`), magic, and domain tracks so worlds can follow Earth history or alternate timelines (`mods/core-life/src/ages.ts`,
   `timelines.ts`, `gas.ts`, `climate.ts`, `mods/power/src/telecom.ts`, `mods/building/src/*`, `mods/eras/*`, `packages/bundled/src/*`,

@@ -23,16 +23,20 @@ import {
 } from '@lifesim/engine';
 import {
   applyPlayerCustomizations,
+  GROUNDS,
   MONEY,
   pay,
   routineSpot,
   startingMoney,
   TECH_TRACKS,
   type Budget,
+  type Ground,
   type TechAge,
   type TechTimeline,
   type TechTrack,
 } from '@lifesim/mod-core-life';
+import type { MagicTheme } from '@lifesim/mod-magic';
+import type { PortDef, ShipDef } from '@lifesim/mod-spacecraft';
 import { registerSharedActivity, endTalk } from '@lifesim/mod-ai-dialogue';
 import { AXES, holdFor } from '@lifesim/mod-social';
 import type { JobDef } from '@lifesim/mod-work';
@@ -71,6 +75,50 @@ export interface PackScenario {
   intro: string;
 }
 
+export interface PackCalendar {
+  startYear: number;
+  eraSuffix?: string;
+  label?: string;
+}
+
+export interface WorldHistoryEra {
+  id: string;
+  label: string;
+  fromYear: number;
+  toYear: number;
+  summary: string;
+}
+
+export interface WorldHistoryEvent {
+  id: string;
+  year: number;
+  era: string;
+  kind: string;
+  title: string;
+  summary: string;
+  factionId?: string;
+  bodyId?: string;
+}
+
+export interface WorldHistoryRuin {
+  id: string;
+  name: string;
+  formerFaction: string;
+  fellYear: number;
+  bodyId: string;
+  summary: string;
+}
+
+export interface WorldHistoryChronicle {
+  seed: number;
+  startYear: number;
+  dropInYear: number;
+  endYear: number;
+  eras: WorldHistoryEra[];
+  events: WorldHistoryEvent[];
+  ruins: WorldHistoryRuin[];
+}
+
 /** A pack after checking: times in minutes, days as numbers. */
 export interface Pack {
   id: string;
@@ -95,6 +143,20 @@ export interface Pack {
   techAges?: TechAge[];
   /** Custom technology timelines registered by this pack into the `tech-timelines` registry. */
   techTimelines?: TechTimeline[];
+  /** Custom calendar metadata (starting year, era suffix, label). */
+  calendar?: PackCalendar;
+  /** Separate walkable celestial bodies, realms, or orbital stations (`Ground` definitions). */
+  grounds?: Ground[];
+  /** Landing ports on generated/custom grounds (registered when `spacecraft` is loaded). */
+  ports?: PortDef[];
+  /** Player-accessible ships crossing between grounds (registered when `spacecraft` is loaded). */
+  ships?: ShipDef[];
+  /** Optional custom magic theme registered when `magic` is loaded. */
+  magicTheme?: MagicTheme;
+  /** Optional default magic level (`none`, `rare`, `common`). */
+  magicLevel?: 'none' | 'rare' | 'common';
+  /** Optional simulated world history chronicle stored in `world.flags.worldHistory`. */
+  history?: WorldHistoryChronicle;
   boards: BoardPack[];
   scenes: ScenePack[];
   chessSets: ChessSet[];
@@ -512,7 +574,16 @@ export function packToMod(json: unknown, settings: readonly string[] = []): Pack
     const x = num(raw.x, -100, 100) ?? i * 2;
     const y = num(raw.y, -100, 100) ?? 0;
     const layout = str(raw.layout);
-    return { id: did, name: dname, description: str(raw.description) ?? '', x, y, ...(layout ? { layout } : {}) };
+    const ground = str(raw.ground);
+    return {
+      id: did,
+      name: dname,
+      description: str(raw.description) ?? '',
+      x,
+      y,
+      ...(layout ? { layout } : {}),
+      ...(ground ? { ground } : {}),
+    };
   });
   const lore: LoreEntry[] = list(json.lore, 'lore', err).map((raw, i) => {
     const where = `lore[${i}]`;
@@ -658,6 +729,151 @@ export function packToMod(json: unknown, settings: readonly string[] = []): Pack
   const outbreak = json.outbreak === true;
   if (people.some((p) => p.lost !== undefined) && !outbreak) err('people', '"lost" needs "outbreak": true');
   if (outbreak) requires.infection ??= '^0.1.0';
+  let calendar: PackCalendar | undefined;
+  if (json.calendar !== undefined) {
+    if (!isObj(json.calendar) || typeof json.calendar.startYear !== 'number' || !Number.isFinite(json.calendar.startYear)) {
+      err('calendar', 'must be an object with a numeric "startYear"');
+    } else {
+      calendar = {
+        startYear: Math.round(json.calendar.startYear),
+        ...(str(json.calendar.eraSuffix) ? { eraSuffix: str(json.calendar.eraSuffix)! } : {}),
+        ...(str(json.calendar.label) ? { label: str(json.calendar.label)! } : {}),
+      };
+    }
+  }
+  const grounds: Ground[] = list(json.grounds, 'grounds', err).flatMap((raw, i) => {
+    const where = `grounds[${i}]`;
+    const gid = str(raw.id);
+    const gname = str(raw.name);
+    if (!gid || !ID.test(gid)) err(`${where}.id`, 'must be a lowercase ground id');
+    if (!gname) err(`${where}.name`, 'is required');
+    if (!gid || !gname) return [];
+    const air = raw.air === 'open' || raw.air === 'kept' || raw.air === 'thin' || raw.air === 'none' ? raw.air : undefined;
+    const pull = num(raw.pull, 0.05, 5);
+    const size = num(raw.size, 0.1, 200_000);
+    const g: Ground = {
+      id: gid,
+      name: gname,
+      about: str(raw.about) ?? '',
+      ...(str(raw.kit) ? { kit: str(raw.kit)! } : {}),
+      ...(air ? { air } : {}),
+      ...(Array.isArray(raw.natives) ? { natives: raw.natives.filter((x): x is string => typeof x === 'string') } : {}),
+      ...(isObj(raw.land) ? { land: structuredClone(raw.land) as Ground['land'] } : {}),
+      ...(raw.adrift === true ? { adrift: true } : {}),
+      ...(pull !== undefined ? { pull } : {}),
+      ...(isObj(raw.sky) ? { sky: structuredClone(raw.sky) as Ground['sky'] } : {}),
+      ...(isObj(raw.at) && typeof raw.at.x === 'number' && typeof raw.at.y === 'number' ? { at: { x: raw.at.x, y: raw.at.y } } : {}),
+      ...(isObj(raw.orbit) && typeof raw.orbit.far === 'number' && (typeof raw.orbit.around === 'string' || isObj(raw.orbit.around))
+        ? { orbit: structuredClone(raw.orbit) as unknown as Ground['orbit'] }
+        : {}),
+      ...(size !== undefined ? { size } : {}),
+      ...(isObj(raw.seen) && typeof raw.seen.color === 'string'
+        ? { seen: { color: raw.seen.color, ...(typeof raw.seen.ring === 'string' ? { ring: raw.seen.ring } : {}) } }
+        : {}),
+    };
+    return [g];
+  });
+  const ports: PortDef[] = list(json.ports, 'ports', err).flatMap((raw, i) => {
+    const where = `ports[${i}]`;
+    const pid = str(raw.id);
+    const label = str(raw.label);
+    const district = str(raw.district);
+    const stop = str(raw.stop);
+    if (!pid || !label || !district || !stop) {
+      err(where, 'needs "id", "label", "district", and "stop"');
+      return [];
+    }
+    return [{ id: pid, label, district, stop, ...(str(raw.arriving) ? { arriving: str(raw.arriving)! } : {}) }];
+  });
+  const ships: ShipDef[] = list(json.ships, 'ships', err).flatMap((raw, i) => {
+    const where = `ships[${i}]`;
+    const sid = str(raw.id);
+    const passage = str(raw.passage);
+    const helm = str(raw.helm);
+    if (!sid || !passage || !helm) {
+      err(where, 'needs "id", "passage", and "helm"');
+      return [];
+    }
+    const speed = num(raw.speed, 0.1, 20);
+    return [{ id: sid, passage, helm, ...(speed !== undefined ? { speed } : {}) }];
+  });
+  let magicTheme: MagicTheme | undefined;
+  if (json.magicTheme !== undefined) {
+    if (!isObj(json.magicTheme)) err('magicTheme', 'must be an object defining a magic theme');
+    else {
+      const m = json.magicTheme;
+      const mid = str(m.id);
+      const mlabel = str(m.label);
+      const rarity = m.rarity === 'none' || m.rarity === 'rare' || m.rarity === 'common' ? m.rarity : undefined;
+      if (!mid || !ID.test(mid)) err('magicTheme.id', 'must be a lowercase id');
+      if (!mlabel) err('magicTheme.label', 'is required');
+      if (!rarity) err('magicTheme.rarity', 'must be "none", "rare", or "common"');
+      if (!isObj(m.schools)) err('magicTheme.schools', 'must map mending, warding, elements, shadow to labels');
+      if (mid && mlabel && rarity && isObj(m.schools)) {
+        magicTheme = {
+          id: mid,
+          label: mlabel,
+          ...(Array.isArray(m.kits) ? { kits: m.kits.filter((x): x is string => typeof x === 'string') } : {}),
+          rarity,
+          energy: str(m.energy) ?? 'mana',
+          craft: str(m.craft) ?? 'Magic',
+          schools: {
+            mending: str(m.schools.mending) ?? 'Mending',
+            warding: str(m.schools.warding) ?? 'Warding',
+            elements: str(m.schools.elements) ?? 'Elements',
+            shadow: str(m.schools.shadow) ?? 'Shadow',
+          },
+          ...(isObj(m.names) ? { names: structuredClone(m.names) as MagicTheme['names'] } : {}),
+          ...(Array.isArray(m.without) ? { without: m.without.filter((x): x is string => typeof x === 'string') } : {}),
+          ...(isObj(m.tints) ? { tints: structuredClone(m.tints) as MagicTheme['tints'] } : {}),
+        };
+      }
+    }
+  }
+  const magicLevel =
+    json.magicLevel === undefined
+      ? undefined
+      : json.magicLevel === 'none' || json.magicLevel === 'rare' || json.magicLevel === 'common'
+        ? json.magicLevel
+        : (err('magicLevel', 'must be "none", "rare", or "common"'), undefined);
+  let history: WorldHistoryChronicle | undefined;
+  if (json.history !== undefined) {
+    if (!isObj(json.history) || typeof json.history.startYear !== 'number' || typeof json.history.endYear !== 'number') {
+      err('history', 'must be an object with numeric "startYear" and "endYear"');
+    } else {
+      history = {
+        seed: typeof json.history.seed === 'number' ? json.history.seed : 1,
+        startYear: Math.round(json.history.startYear),
+        dropInYear: typeof json.history.dropInYear === 'number' ? Math.round(json.history.dropInYear) : Math.round(json.history.endYear),
+        endYear: Math.round(json.history.endYear),
+        eras: list(json.history.eras, 'history.eras', err).map((e) => ({
+          id: str(e.id) ?? '',
+          label: str(e.label) ?? '',
+          fromYear: typeof e.fromYear === 'number' ? Math.round(e.fromYear) : 0,
+          toYear: typeof e.toYear === 'number' ? Math.round(e.toYear) : 0,
+          summary: str(e.summary) ?? '',
+        })),
+        events: list(json.history.events, 'history.events', err).map((e) => ({
+          id: str(e.id) ?? '',
+          year: typeof e.year === 'number' ? Math.round(e.year) : 0,
+          era: str(e.era) ?? '',
+          kind: str(e.kind) ?? 'event',
+          title: str(e.title) ?? '',
+          summary: str(e.summary) ?? '',
+          ...(str(e.factionId) ? { factionId: str(e.factionId)! } : {}),
+          ...(str(e.bodyId) ? { bodyId: str(e.bodyId)! } : {}),
+        })),
+        ruins: list(json.history.ruins, 'history.ruins', err).map((r) => ({
+          id: str(r.id) ?? '',
+          name: str(r.name) ?? '',
+          formerFaction: str(r.formerFaction) ?? '',
+          fellYear: typeof r.fellYear === 'number' ? Math.round(r.fellYear) : 0,
+          bodyId: str(r.bodyId) ?? '',
+          summary: str(r.summary) ?? '',
+        })),
+      };
+    }
+  }
   const catalog = readPackCatalog(json, ownId, unique, err, requires);
   if (errors.length || !id) return { ok: false, errors };
   const pack: Pack = {
@@ -675,6 +891,13 @@ export function packToMod(json: unknown, settings: readonly string[] = []): Pack
     ...(techTracks ? { techTracks } : {}),
     ...(techAges.length ? { techAges } : {}),
     ...(techTimelines.length ? { techTimelines } : {}),
+    ...(calendar ? { calendar } : {}),
+    ...(grounds.length ? { grounds } : {}),
+    ...(ports.length ? { ports } : {}),
+    ...(ships.length ? { ships } : {}),
+    ...(magicTheme ? { magicTheme } : {}),
+    ...(magicLevel ? { magicLevel } : {}),
+    ...(history ? { history } : {}),
     boards,
     scenes,
     chessSets,
@@ -725,6 +948,14 @@ function modOf(pack: Pack): ModDefinition {
     setup(api) {
       for (const a of pack.techAges ?? []) api.registry<TechAge>('tech-ages').add(a);
       for (const tl of pack.techTimelines ?? []) api.registry<TechTimeline>('tech-timelines').add(tl);
+      if (pack.magicTheme && api.isLoaded('magic')) {
+        const themes = api.registry<MagicTheme>('magic-themes');
+        if (!themes.get(pack.magicTheme.id)) themes.add(pack.magicTheme);
+      }
+      if (api.isLoaded('spacecraft')) {
+        for (const p of pack.ports ?? []) api.registry<PortDef>('ports').add(p);
+        for (const sh of pack.ships ?? []) api.registry<ShipDef>('ships').add(sh);
+      }
       for (const set of pack.chessSets) api.registry<ChessSet>('chess-sets').add(set);
       for (const scene of pack.scenes) registerScene(api, scene);
       for (const board of pack.boards) {
@@ -793,19 +1024,30 @@ function modOf(pack: Pack): ModDefinition {
         for (const j of pack.jobs) jobs.add(j);
       }
       for (const sc of pack.scenarios) {
+        const scOptions: Record<string, SettingValue> = {
+          ...(sc.options ?? {}),
+          ...(pack.magicLevel ? { 'magic.level': pack.magicLevel } : {}),
+        };
         api.scenario({
           id: sc.id,
           label: sc.label,
           description: sc.description,
           tags: sc.tags ?? ['custom'],
           ...(sc.views ? { views: sc.views } : {}),
-          ...(sc.options ? { options: sc.options } : {}),
+          ...(Object.keys(scOptions).length ? { options: scOptions } : {}),
           ...(sc.look ? { look: sc.look } : {}),
           setup({ game, player }) {
             if (pack.worldKit) game.emit('flag.set', { key: 'worldKit', value: pack.worldKit });
             if (pack.techAge) game.emit('flag.set', { key: 'techAge', value: pack.techAge });
             if (pack.techTimeline) game.emit('flag.set', { key: 'techTimeline', value: pack.techTimeline });
             if (pack.techTracks) game.emit('flag.set', { key: 'techTracks', value: structuredClone(pack.techTracks) });
+            if (pack.calendar) game.emit('flag.set', { key: 'worldCalendar', value: structuredClone(pack.calendar) });
+            if (pack.magicTheme) game.emit('flag.set', { key: 'magicTheme', value: pack.magicTheme.id });
+            if (pack.history) game.emit('flag.set', { key: 'worldHistory', value: structuredClone(pack.history) });
+            if (pack.grounds?.length) {
+              const map = Object.fromEntries(pack.grounds.map((g) => [g.id, structuredClone(g)]));
+              game.emit('flag.set', { key: GROUNDS, value: map as never });
+            }
             if (pack.outbreak) game.emit('flag.set', { key: 'outbreak', value: true });
             for (const d of pack.districts) {
               if (!game.world.districts[d.id]) game.emit('district.add', { district: structuredClone(d) });

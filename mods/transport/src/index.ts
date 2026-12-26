@@ -2,6 +2,7 @@ import {
   boatCheck,
   isAircraft,
   isBoat,
+  knowsTrack,
   MONEY,
   PILOTING,
   pilotCheck,
@@ -329,7 +330,9 @@ export const transport: ModDefinition = {
       order: 12,
       exposed: true,
       minutes: (km) => round5(km * 2.8 + 2),
-      available: ownedMode('ebike', (game, who) => (game.hasCondition(who, TIPSY) ? false : rideCheck(game, who, 'ebike'))),
+      available: ownedMode('ebike', (game, who) =>
+        !knowsTrack(game, 'transport', 'connected') ? false : game.hasCondition(who, TIPSY) ? false : rideCheck(game, who, 'ebike'),
+      ),
       energyCost: (game, who, m) => Math.round((travelEnergyRate(game, who, 3.5, true) * m) / 60),
       tick: (game, who, m) =>
         game.addStats(who, {
@@ -371,7 +374,7 @@ export const transport: ModDefinition = {
       },
     });
 
-    // Rental e-scooters: unlock with the app wherever you are, pay by the minute.
+    // Rental e-scooters: unlock with the app wherever you are, pay by the minute (only once connected-era transport exists).
     modes.add({
       id: 'scooter',
       label: 'E-scooter',
@@ -381,6 +384,7 @@ export const transport: ModDefinition = {
       minutes: (km) => round5(km * 3.3 + 4),
       cost: (_g, _w, _km, minutes) => 1 + 0.22 * minutes,
       available(game, who, _from, _to, km) {
+        if (!knowsTrack(game, 'transport', 'connected')) return false;
         if (km < 0.5) return false;
         if (game.hasCondition(who, TIPSY)) return 'The app makes you confirm you haven’t been drinking. You have.';
         const m = minuteOfDay(game.world.time);
@@ -415,7 +419,7 @@ export const transport: ModDefinition = {
       order: 60,
       minutes: (km) => round5(km * 2.2 + 8),
       cost: (_g, _w, km) => 3.6 + 1.9 * km,
-      available: (_g, _w, _f, _t, km) => km >= 0.5,
+      available: (game, _w, _f, _t, km) => knowsTrack(game, 'transport', 'electric') && km >= 0.5,
     });
 
     vehicles.add({
