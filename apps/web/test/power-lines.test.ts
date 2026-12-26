@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { Game, loadMods } from '@lifesim/engine';
-import { breakLine, BUNDLED_MODS, DEFAULT_MODS, gridsOf, modsForSetting, worldMapChunkDb } from '@lifesim/bundled';
+import { breakLine, BUNDLED_MODS, DEFAULT_MODS, gridsOf, CHUNK_METRES, modsForSetting, worldMapChunkDb } from '@lifesim/bundled';
 import { galeTrees, waysDown } from '../src/lib/world/cut-trees';
 import { isTree, OpenWorld } from '../src/lib/world/open-world';
 
@@ -59,6 +59,14 @@ describe('a line that is down', () => {
     expect(lamps().every(({ o }) => o.unlit && !o.parts.some((p) => p.glow))).toBe(true);
     expect(around(open).some(({ o }) => o.strung && o.id.endsWith('!down'))).toBe(true);
     expect(open.chunkAt(72, 219)).toBe(far);
+  });
+
+  it('has each station go by its own name', () => {
+    const { g, open } = start();
+    const { works } = worldMapChunkDb.layout(g.world);
+    expect(works.size).toBe(5);
+    for (const { cx, cy } of works.values())
+      expect(open.areaAt(cx * CHUNK_METRES + 9, cy * CHUNK_METRES + 9)).toBe(worldMapChunkDb.getChunk(g.world, cx, cy).title);
   });
 
   it('is found by a tree that would fall across it', () => {

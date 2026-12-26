@@ -2062,7 +2062,8 @@ export class OpenWorld implements ChunkStreamer {
   /** What the countryside at a point is called; null among the streets. */
   areaAt(x: number, z: number): string | null {
     const c = this.chunkAt(x, z);
-    return c.town ? null : c.title.replace(/ · Hwy.*$| \(.*\)$/, '');
+    // A power station is laid out like a street, but it isn't part of town.
+    return c.town && !c.works ? null : c.title.replace(/ · Hwy.*$| \(.*\)$/, '');
   }
 
   /** Where a line of sight meets the ground, if it does within `reach` metres. */
