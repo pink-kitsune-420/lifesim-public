@@ -103,10 +103,9 @@
     gazeAt,
     LOOK_UP,
     frameCraft,
-    levelAt,
-    levelled,
     stepBack,
     hazeAt,
+    farthest,
     horizonDepth,
     skyOpens,
     sunkAt,
@@ -921,8 +920,7 @@
       // Nobody walks on with their head in the stars.
       if (stepRes.moved && tilt < 0 && !rides) setTilt(0);
       const gaze = zone.kind === 'exterior' && !worldCtrl.diving && !worldCtrl.weightless && !worldCtrl.space ? gazeAt(Math.min(0, tilted)) : 0;
-      const level = levelAt(tilted, airborne);
-      let cfg = levelled(framingAt(tilted), level);
+      let cfg = framingAt(tilted);
 
       const cw = Math.max(240, canvasEl.clientWidth);
       const ch = Math.max(220, canvasEl.clientHeight);
@@ -1003,7 +1001,7 @@
       const riding = rode && turnBody(rode, turn);
       const wide = sense.wide;
       let s = outside
-        ? stepBack(frameScale(cw, ch, cfg.streetM, cfg.streetWideM, zoom, wide), level, airborne, ch)
+        ? stepBack(frameScale(cw, ch, cfg.streetM, cfg.streetWideM, zoom, wide), tilted, airborne, ch)
         : frameScale(cw, ch, cfg.roomM, cfg.roomWideM, zoom, wide);
       // The room up or down the nearest stairs, and how much of it shows.
       const beyond = worldCtrl
@@ -1165,7 +1163,9 @@
       const eyeY = vh * cfg.streetAt + cameraUp * s * ky;
       // The sky shows only where the ground ends: what is there from where the horizon would be to well past it?
       const yonder: { water: boolean; below: number }[] = [];
-      const nearest = horizonDepth(tilted, ch, eyeY, s, kz, 1, level);
+      /** Being up in the air puts the ground underfoot this much lower in the picture, in metres of land. */
+      const heightAway = (Math.max(0, cameraUp) * ky) / kz;
+      const nearest = horizonDepth(tilted, ch, eyeY, s, kz, 1, heightAway);
       if (outside && projY(proj, underfoot, eye.z - nearest) > 0)
         for (const far of [0, 18, 40, 70])
           for (const across of [-0.5, -0.25, 0, 0.25, 0.5]) {
@@ -1180,7 +1180,7 @@
         settling = true;
       } else sky01 = skyWant;
       skySeen = true;
-      let depth = horizonDepth(tilted, ch, eyeY, s, kz, sky01, level);
+      let depth = horizonDepth(tilted, ch, eyeY, s, kz, sky01, heightAway);
       const air = airOf(snap.sky);
       /** Where the land ends, and whether that is in the picture. */
       let zEnd = eye.z - depth;
@@ -1193,13 +1193,15 @@
       for (let i = 0; i < 3 && outside && sky01 < 1; i++) {
         const short = lowestRidge() + 60;
         if (short <= 0) break;
-        depth = Math.min(220, depth + (short / (s * kz)) * (1 - sky01));
+        depth = Math.min(farthest(heightAway), depth + (short / (s * kz)) * (1 - sky01));
         zEnd = eye.z - depth;
       }
       const landEnds = outside && lowestRidge() > -40;
       let ridge: [number, number][] | null = null;
+      /** From high up, the nearest land in the picture is already some way off. */
+      const unseen = Math.max(0, (eyeY + gazePx - ch) / (s * kz));
       /** How much the air tints something whose near side is at `front`. */
-      const hazeOf = (front: number) => (outside ? hazeAt(eye.z - front, depth) : 0);
+      const hazeOf = (front: number) => (outside ? hazeAt(eye.z - front - unseen, depth - unseen) : 0);
       /** Whether something is so far past the edge of the land that none of it shows. */
       const sunk = (front: number, tall: number) => outside && zEnd - front > (landEnds ? sunkAt(tall) : 2);
       /**
@@ -1221,10 +1223,10 @@
         ctx.restore();
       };
       // Far enough for the corners of the picture whichever way it is turned, and for what stands just below it.
-      const reach = Math.max(
-        Math.hypot(cw / s / 2, Math.min(depth + (landEnds ? 20 : 0), ch / (s * kz) + (cameraUp * ky) / kz)),
-        (ch * (1 - cfg.streetAt)) / (s * kz) + 14,
-      );
+      const farEdge = Math.min(depth + (landEnds ? 20 : 0), ch / (s * kz) + heightAway);
+      // Nothing nearer than this comes into the picture, not even the top of a tall house.
+      const closest = Math.max(0, Math.min(farEdge - 20, unseen - 70));
+      const reach = Math.max(Math.hypot(cw / s / 2, (farEdge - closest) / (closest ? 2 : 1)), (ch * (1 - cfg.streetAt)) / (s * kz) + 14);
       const lamps: { x: number; y: number; r: number; c?: string; lies?: number }[] = [];
       /** Everything standing on the floor, far to near, with characters in between. */
       const layers: Layer[] = [];
@@ -1266,8 +1268,14 @@
 
       if (outside) {
         const focus = unturnPoint(camera.x, camera.z, turn);
-        open.warm(focus.x, focus.z, reach + 60);
-        const chunks = open.near(focus.x, focus.z, reach).map((c) => turnChunk(c, turn));
+        /** The middle of the land in the picture, which from high up is not where you are. */
+        const amid = closest ? unspun(eye.x, eye.z - (closest + farEdge) / 2) : camera;
+        const middle = unturnPoint(amid.x, amid.z, turn);
+        open.warm(middle.x, middle.z, reach + 60);
+        const near = open.near(middle.x, middle.z, reach);
+        const under = open.chunkAt(focus.x, focus.z);
+        if (under && !near.includes(under)) near.push(under);
+        const chunks = near.map((c) => turnChunk(c, turn));
         // Turning sweeps the skyline past.
         const round = turn * (Math.PI / 2) + off;
         const scroll = focus.x * Math.cos(round) + focus.z * Math.sin(round) - Math.sin(round) * 40;
@@ -1275,7 +1283,6 @@
           const p = unturnPoint(x, z, turn);
           return open.chunkAt(p.x, p.z)?.ground[0]?.c ?? '#86ae70';
         };
-        const near = open.near(focus.x, focus.z, reach);
         const objects = paintStreetGround(
           ctx,
           chunks,
@@ -2318,7 +2325,7 @@
       <h1 class="stage-title">
         <button type="button" class="title-btn" onclick={(e) => ui.open('place', e.currentTarget)}>{placeName}</button>
       </h1>
-      {#if roomsInPlace.length > 1 && !street.area}
+      {#if roomsInPlace.length > 1 && !street.area && !street.riding}
         <div class="pill-row" role="group" aria-label="Rooms">
           {#each roomsInPlace as r (r.id)}
             <button

@@ -22,9 +22,8 @@ import {
   frameScale,
   framingAt,
   gazeAt,
-  levelAt,
-  levelled,
   LOOK_UP,
+  stepBack,
   glide,
   nextEighth,
   capLead,
@@ -73,7 +72,9 @@ describe('2D framing', () => {
     ];
     expect(skyOpens(0, [land, land])).toBe(0);
     expect(skyOpens(1.2, [land, land])).toBe(0);
-    expect(skyOpens(30, [land, land])).toBe(1);
+    // Looking down on it from a plane there is only land, or only sea.
+    expect(skyOpens(30, [land, land])).toBe(0);
+    expect(skyOpens(30, [sea, sea])).toBe(0);
     expect(skyOpens(0, [sea, sea, chasm])).toBe(1);
     // One bank or street in the way is enough to keep the ground going.
     expect(skyOpens(0, [sea, sea, land])).toBe(0);
@@ -226,23 +227,21 @@ describe('moving the camera', () => {
     expect(fromAfar(parts, 7)).toBe(fromAfar(parts, 7));
   });
 
-  it('comes level with a plane in the side view, and lets the land fill the picture as soon as it tilts', () => {
-    expect(levelAt(0, 0)).toBe(0);
-    expect(levelAt(0, 25)).toBe(1);
-    expect(levelAt(0.5, 25)).toBe(0);
-    expect(framingAt(0).kz).toBeGreaterThan(levelled(framingAt(0), 1).kz * 2);
-    // Where the land ends on the picture, for someone `up` in the air with the sky open.
-    const top = (tilt: number, up: number) => {
-      const level = levelAt(tilt, up);
-      const f = levelled(framingAt(tilt), level);
-      const s = 10;
-      const eye = 600 * 0.4 + up * s * f.ky;
-      return eye - horizonDepth(tilt, 600, eye, s, f.kz, 1, level) * s * f.kz;
-    };
-    for (const up of [20, 45, 75]) {
-      expect(top(0, up)).toBeGreaterThan(200);
-      for (const tilt of [0.15, 0.2, 0.3, 0.5, 1]) expect(top(tilt, up), `${up} m up, tilted ${tilt}`).toBeLessThan(1);
-    }
+  it('fills the picture with land from a plane too, at the angle it has on the ground', () => {
+    for (const [w, h] of [
+      [1280, 740],
+      [390, 682],
+    ] as const)
+      for (const tilt of [0, 0.15, 0.3, 0.5, 1])
+        for (const up of [0, 5, 12, 25, 45, 75]) {
+          const f = framingAt(tilt);
+          const s = stepBack(frameScale(w, h, f.streetM, f.streetWideM, 1, 2.4), tilt, up, h);
+          const eye = h * 0.4 + up * s * f.ky;
+          const below = (up * f.ky) / f.kz;
+          expect(eye - horizonDepth(tilt, h, eye, s, f.kz, 0, below) * s * f.kz, `${up} m up, tilted ${tilt}`).toBeLessThan(1);
+        }
+    expect(stepBack(20, 0, 0, 740)).toBe(20);
+    expect(stepBack(20, 0, 45, 740)).toBeLessThan(20);
   });
 
   it('keeps all of a craft between the controls, parked and flying', () => {

@@ -43,15 +43,12 @@ const smooth = (from: number, to: number, v: number) => {
 };
 
 /**
- * How far the side view has come level with something in the air, 0 to 1. On foot it looks down a little, so the street
- * climbs up the picture; keep that up high and a plane flies along a wall of houses instead of over their roofs.
+ * Up in the air, step back until the ground below comes into the picture, but not so far that the craft is a speck. The
+ * angle stays the same however high you are: were it to flatten, the land would seem to curve away underneath.
  */
-export const levelAt = (tilt: number, up: number): number => smooth(2, 18, up) * (1 - smooth(0.01, 0.14, tilt));
-export const levelled = (f: Framing2D, level: number): Framing2D => (level > 0 ? { ...f, kz: f.kz * (1 - 0.7 * level) } : f);
-
-/** Up in the air, step back until the ground below comes into the picture, but not so far that the craft is a speck. */
-export function stepBack(s: number, level: number, up: number, height: number): number {
-  return s * (1 - level * (1 - Math.max(0.55, Math.min(1, (height * 0.52) / (Math.max(1, up) * s)))));
+export function stepBack(s: number, tilt: number, up: number, height: number): number {
+  const by = smooth(2, 18, up) * (1 - smooth(0.01, 0.5, tilt));
+  return s * (1 - by * (1 - Math.max(0.5, Math.min(1, (height * 0.52) / (Math.max(1, up) * s)))));
 }
 
 /** How far something reaches past whoever steers it, in pixels, each way. */
@@ -127,17 +124,19 @@ export function frameScale(width: number, height: number, tallM: number, wideM: 
   return (Math.min(height / tallM, width / wideM) * zoom) / wide;
 }
 
+/** The furthest any land is drawn, seen from so far above that the ground underfoot is `below` metres nearer the viewer. */
+export const farthest = (below = 0): number => 220 + below;
+
 /**
  * How far off the ground goes on in an outdoor view. These views have no perspective, so a horizon would cut streets and
  * houses off short: the ground fills the picture. `open` (0 to 1, see `skyOpens`) lets the sky in at the top of it, but
- * not when looking down more steeply.
+ * not when looking down more steeply. `below` is how much further the land at your feet lies because you are up in the air.
  */
-export function horizonDepth(tilt: number, height: number, eyeY: number, s: number, kz: number, open = 0, level = 0): number {
+export function horizonDepth(tilt: number, height: number, eyeY: number, s: number, kz: number, open = 0, below = 0): number {
   const square = height * Math.max(-0.1, 0.2 - 2.2 * Math.max(0, tilt - 0.02));
   const horizonY = square + (Math.min(square, -0.1 * height) - square) * (1 - open);
-  // Beyond this, houses would be specks and the streets around them would take too long to draw. Looking down from high
-  // up takes more of it to reach the top of the picture.
-  const most = 220 - 70 * open - 60 * level + 180 * open * smooth(0, 0.1, tilt);
+  // Beyond this, houses would be specks and the streets around them would take too long to draw.
+  const most = farthest(below) - 70 * open;
   return Math.max(12, Math.min(most, (eyeY - horizonY) / (s * kz)));
 }
 
@@ -175,19 +174,15 @@ export function hazeAt(away: number, depth: number): number {
 /** Metres past the edge of the land at which something `tall` has sunk out of sight behind it. */
 export const sunkAt = (tall: number) => Math.max(2.5, Math.min(24, tall / 0.35));
 
-/** Metres up in the air at which the sky starts to show, and at which it shows in full. */
-const SKY_FROM = 7;
-const SKY_FULL = 16;
 /** How far the ground has to fall away for there to be nothing in front of you but air. */
 const DROP = 9;
 
 /**
- * How much of the sky an outdoor view shows, 0 to 1: only when the ground really ends. That is high up in the air, or
- * where all that lies ahead is open water or land far below. `ahead` is what lies at the far side of the picture;
+ * How much of the sky an outdoor view shows, 0 to 1: only when the ground really ends, where all that lies ahead is open
+ * water or land far below. From up in the air these views look down on it all, so there is no horizon to see. `ahead` is what lies at the far side of the picture;
  * `was` keeps it from coming and going at the water's edge.
  */
 export function skyOpens(up: number, ahead: readonly { water: boolean; below: number }[], was = 0): number {
-  const high = Math.max(0, Math.min(1, (up - SKY_FROM) / (SKY_FULL - SKY_FROM)));
   const clear = ahead.filter((a) => a.water || a.below > DROP).length;
-  return ahead.length && clear >= ahead.length * (was > 0.5 ? 0.85 : 1) ? 1 : high;
+  return ahead.length && clear >= ahead.length * (was > 0.5 ? 0.85 : 1) ? 1 - smooth(3, 14, up) : 0;
 }

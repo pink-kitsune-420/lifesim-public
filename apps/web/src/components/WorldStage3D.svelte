@@ -2164,7 +2164,7 @@
             {placeName}
           </button>
         </h1>
-        {#if roomsInPlace.length > 1 && !street.area}
+        {#if roomsInPlace.length > 1 && !street.area && !street.riding}
           <div class="pill-group" role="group" aria-label="Rooms">
             {#each roomsInPlace as r (r.id)}
               <button

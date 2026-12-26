@@ -424,7 +424,7 @@
         <h1 class="stage-title">
           <button type="button" class="title-btn" onclick={(e) => ui.open('place', e.currentTarget)}>{placeName}</button>
         </h1>
-        {#if roomsInPlace.length > 1 && !street.area}
+        {#if roomsInPlace.length > 1 && !street.area && !street.riding}
           <div class="pill-row" role="group" aria-label="Rooms">
             {#each roomsInPlace as r (r.id)}
               <button
