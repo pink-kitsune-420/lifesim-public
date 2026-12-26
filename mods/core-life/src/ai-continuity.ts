@@ -10,6 +10,7 @@ import { environmentOf } from './environment';
 import { chronicHealthReport } from './health-conditions';
 import { microNeedsEnabled, microNeedsReport } from './micro-needs';
 import { storyDirectorConfigOf, STORY_GENRE_PRESETS } from './story-director';
+import { townMoodNotes } from './town-life';
 
 export type AiContinuityPurpose = 'dialogue' | 'narration' | 'story' | 'world' | 'creation' | 'shopping' | 'web' | 'art';
 
@@ -110,6 +111,7 @@ export function buildAiContinuityContext(game: Game, opts: AiContinuityOptions):
     env.light,
   ];
   if (env.crowd) surroundings.push(`${env.crowd} other${env.crowd === 1 ? '' : 's'} here`);
+  for (const note of townMoodNotes(game, place?.district).slice(0, 3)) surroundings.push(note);
 
   const feeling: string[] = [];
   if (game.content.derived.get('mood')) {

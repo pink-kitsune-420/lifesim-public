@@ -1,6 +1,7 @@
 import { justFell } from './tipping';
 import { buildingHazardOverlays, brigadeRigParts } from './hazard-props';
 import { vehicleWorkshopParts } from './garage-props';
+import { gatheringParts } from './gathering-props';
 import { industryFacilityParts } from './industry-props';
 import { asPowered, highLines, powerLook, powerObject, relit, strungObject, underLine, type Strung } from './power-scene';
 import { GAS_SIZES, isGasProp } from './gas-props';
@@ -33,6 +34,7 @@ import {
   incidentAt,
   inferVehicleEra,
   sanitationAtDistrict,
+  townLifeOf,
   WORKSHOP_THEME,
   type BrigadeStyle,
   type FacilityKind,
@@ -257,6 +259,19 @@ export interface OutdoorChunk {
   workshopSites?: WorkshopSite[];
   /** Era-matched cesspits, privies, septic vaults, and sewage treatment works on this tile. */
   sanitationSpots?: SanitationSpot[];
+  /** Scheduled Sunday Market Day stalls and Thursday Council Debate podiums on this tile. */
+  gatheringSpots?: GatheringSpot[];
+}
+
+export interface GatheringSpot {
+  id: string;
+  kind: 'market-day' | 'council-debate';
+  label: string;
+  venueId: string;
+  district: string;
+  x: number;
+  y: number;
+  z: number;
 }
 
 export interface SanitationSpot {
@@ -2548,6 +2563,55 @@ export class OpenWorld implements ChunkStreamer {
       .filter((s) => Math.hypot(s.x - x, s.z - z) <= rangeM)
       .sort((a, b) => Math.hypot(a.x - x, a.z - z) - Math.hypot(b.x - x, b.z - z));
   }
+  gatheringsNear(x: number, z: number, rangeM: number): GatheringSpot[] {
+    return this.near(x, z, rangeM)
+      .flatMap((c) => c.gatheringSpots ?? [])
+      .filter((g) => Math.hypot(g.x - x, g.z - z) <= rangeM)
+      .sort((a, b) => Math.hypot(a.x - x, a.z - z) - Math.hypot(b.x - x, b.z - z));
+  }
+  private withTownGatherings(c: OutdoorChunk): OutdoorChunk {
+    const g = townLifeOf(this.world).activeGathering;
+    if (!g || !c.district || c.district !== g.district || !c.doors.length) return c;
+    const door = c.doors.find((d) => d.placeId === g.venueId) ?? c.doors.find((d) => this.world.places[d.placeId]?.public) ?? c.doors[0];
+    if (!door) return c;
+    const candidates: readonly [number, number][] = [
+      [8.5, 9.5],
+      [-8.5, 9.5],
+      [0, 11.5],
+      [11.5, -6.5],
+      [-11.5, -6.5],
+      [14.5, 2],
+      [-14.5, 2],
+      [0, -12.5],
+      [9, -11],
+      [-9, -11],
+    ];
+    const solidFree = (x: number, z: number) => !c.solids.some((s) => s.maxX > x - 2.9 && s.minX < x + 2.9 && s.maxZ > z - 2.4 && s.minZ < z + 2.4);
+    const roadFree = (x: number, z: number) =>
+      ![
+        [0, 0],
+        [-2.2, 0],
+        [2.2, 0],
+        [0, -1.8],
+        [0, 1.8],
+      ].some(([ox, oz]) => c.wayAt(x + ox, z + oz) === 'road');
+    const picked = candidates.find(([dx, dz]) => solidFree(door.x + dx, door.z + dz) && roadFree(door.x + dx, door.z + dz)) ??
+      candidates.find(([dx, dz]) => solidFree(door.x + dx, door.z + dz)) ?? [8.5, 9.5];
+    const gx = door.x + picked[0];
+    const gz = door.z + picked[1];
+    const gy = c.land?.patch.at(gx, gz) ?? 0;
+    const parts = gatheringParts(g.kind);
+    const h = parts.reduce((m, p) => Math.max(m, p.y + p.h), 2.8);
+    const id = `${c.key}:gathering:${g.kind}:${g.day}`;
+    const obj: OutdoorObject = { id, kind: 'site', x: gx, y: gy, z: gz, w: 4.8, d: 4.2, h, parts, solid: true };
+    const spot: GatheringSpot = { id, kind: g.kind, label: g.label, venueId: g.venueId, district: g.district, x: gx, y: gy, z: gz };
+    return {
+      ...c,
+      objects: [...c.objects, obj],
+      solids: [...c.solids, { minX: gx - obj.w / 2, maxX: gx + obj.w / 2, minZ: gz - obj.d / 2, maxZ: gz + obj.d / 2, baseM: gy, heightM: obj.h }],
+      gatheringSpots: [...(c.gatheringSpots ?? []), spot],
+    };
+  }
   private withSanitationSites(c: OutdoorChunk): OutdoorChunk {
     if (!c.district || !c.doors.length) return c;
     const site = sanitationAtDistrict(this.world, c.district);
@@ -3035,20 +3099,22 @@ export class OpenWorld implements ChunkStreamer {
   }
   private asCut(whole: OutdoorChunk): OutdoorChunk {
     const { look } = this;
-    const c = this.withSanitationSites(
-      this.withVehicleWorkshops(
-        this.withIndustrySites(
-          this.withBuildingHazards(
-            this.withCivicStreets(
-              this.withLaunchRockets(
-                withHouses(
-                  this.world,
-                  whole,
-                  this.houseBook,
-                  (o) => (look ? seasonalParts(o.kind, o.id, o.parts, look) : o.parts),
-                  this.openedDoors,
-                  this.getInteriorMode(),
-                  this.insideHouses,
+    const c = this.withTownGatherings(
+      this.withSanitationSites(
+        this.withVehicleWorkshops(
+          this.withIndustrySites(
+            this.withBuildingHazards(
+              this.withCivicStreets(
+                this.withLaunchRockets(
+                  withHouses(
+                    this.world,
+                    whole,
+                    this.houseBook,
+                    (o) => (look ? seasonalParts(o.kind, o.id, o.parts, look) : o.parts),
+                    this.openedDoors,
+                    this.getInteriorMode(),
+                    this.insideHouses,
+                  ),
                 ),
               ),
             ),
@@ -3099,9 +3165,22 @@ export class OpenWorld implements ChunkStreamer {
   wetness = 0;
   /** The power, water or gas has gone or come back, somebody has lit a lamp, or a line is down: only the streets it shows in change. */
   private checkPower(): void {
-    const { mains, power, taps, water, sanitation, gas, gasNet, civicStreets, buildingIncidents, industry } = this.world.flags;
+    const { mains, power, taps, water, sanitation, gas, gasNet, civicStreets, buildingIncidents, industry, townLife } = this.world.flags;
     // What burns until a certain time goes out by itself.
-    const now = [mains, power, taps, water, sanitation, gas, gasNet, civicStreets, buildingIncidents, industry, Math.floor(this.world.time / 15)];
+    const now = [
+      mains,
+      power,
+      taps,
+      water,
+      sanitation,
+      gas,
+      gasNet,
+      civicStreets,
+      buildingIncidents,
+      industry,
+      townLife,
+      Math.floor(this.world.time / 15),
+    ];
     if (now.every((v, i) => v === this.electric[i])) return;
     this.electric = now;
     for (const [key, c] of this.whole) {
@@ -3132,7 +3211,9 @@ export class OpenWorld implements ChunkStreamer {
           .map((f) => `${f.id}:${f.status}:${f.era}`)
           .join(',')
       : '';
-    return `${powerLook(this.world, c)}/${waterLook(this.world, c)}/${gasLook(this.world, c)}/${civicKey}/${incKey}/${indKey}`;
+    const g = townLifeOf(this.world).activeGathering;
+    const gatherKey = g && g.district === c.district ? `${g.kind}:${g.day}` : '';
+    return `${powerLook(this.world, c)}/${waterLook(this.world, c)}/${gasLook(this.world, c)}/${civicKey}/${incKey}/${indKey}/${gatherKey}`;
   };
   /** A tree as it stood before anybody touched it. */
   untouched(id: string): OutdoorObject | undefined {

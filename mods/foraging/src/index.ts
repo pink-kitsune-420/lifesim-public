@@ -1,6 +1,7 @@
 // Foraging: wild herbs, flowers, berries and mushrooms by place and season, learning to tell them apart, and what to do
 // with them. Setting-free: what grows is data, and who knows about plants is up to the places a setting has.
 import {
+  minuteOfDay,
   MINUTES_PER_DAY,
   SLOTS,
   type RecipeDef,
@@ -15,10 +16,12 @@ import {
   contractAcuteAilment,
   diceFor,
   groundAt,
+  isStormy,
   registerActionCategory,
   say,
   seasonOf,
   worldPositionOf,
+  type LivingActDef,
   type TradeGoods,
 } from '@lifesim/mod-core-life';
 import { mend } from '@lifesim/mod-combat';
@@ -46,6 +49,29 @@ import { FIELD_GUIDE, MADE_ITEMS, pairOf, plantAt, WILD_ITEMS, WILD_PLANTS, type
 export * from './crops';
 export * from './patches';
 export * from './plants';
+
+/**
+ * Calm daytime ambient gathering: picks an awake resident via `diceFor` and gives them 1 seasonal edible wild plant
+ * without depleting `world.flags.foraged` or mutating `game.rng`.
+ */
+export function npcForageTick(game: Game): { who: Id; item: Id } | null {
+  const tod = minuteOfDay(game.world.time);
+  if (tod < 480 || tod > 960 || isStormy(game.world)) return null;
+  const season = seasonOf(game.world) ?? 'summer';
+  const eligibleNpcs = Object.values(game.world.characters)
+    .filter((c) => !c.isPlayer && !c.flags.fallen && !c.flags.lost)
+    .sort((a, b) => (a.id < b.id ? -1 : 1));
+  if (!eligibleNpcs.length) return null;
+  const edible = plantsOf(game).filter(
+    (p) => !p.poison && !!p.gives && game.content.items.has(p.gives.item) && Object.values(p.grows).some((ss) => ss?.includes(season)),
+  );
+  if (!edible.length) return null;
+  const dice = diceFor(game, `npc-forage|${Math.floor(game.world.time / 360)}`);
+  const who = eligibleNpcs[Math.floor(dice.next() * eligibleNpcs.length)]!;
+  const plant = edible[Math.floor(dice.next() * edible.length)]!;
+  game.give(who.id, plant.gives!.item, 1);
+  return { who: who.id, item: plant.gives!.item };
+}
 
 const SKILL = 'skill.foraging';
 const WILD: readonly Habitat[] = ['meadow', 'wood', 'hill', 'marsh', 'moor'];
@@ -176,6 +202,27 @@ export const foraging: ModDefinition = {
           (p) => (game.world.time - p.at) / MINUTES_PER_DAY >= backAfter(plantOf(game, p.kind), !!p.all),
         );
         if (gone.length) game.emit('foraging.patch', { gone: gone.map((p) => p.id) });
+      },
+    });
+    api.registry<LivingActDef>('living-acts').add({
+      id: 'foraging.npc-gather',
+      label: 'gathering wild herbs',
+      tags: ['garden', 'yard', 'relax', 'social'],
+      motion: 'gardening',
+      weight: (c) =>
+        !c.who.isPlayer &&
+        c.minute >= 480 &&
+        c.minute <= 960 &&
+        !isStormy(c.game.world) &&
+        c.place.tags.some((t) => t === 'park' || t === 'farm' || t === 'cottage' || t === 'wood' || t === 'meadow')
+          ? 2.5
+          : 0,
+    });
+    api.system({
+      id: 'foraging.npc-gather-tick',
+      every: 360,
+      run(game) {
+        npcForageTick(game);
       },
     });
 

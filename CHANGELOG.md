@@ -8,6 +8,19 @@ Each mod also carries its own semver in its definition; breaking data changes sh
 
 ### Added
 
+- **Living residents, scheduled town gatherings, ambient chatter, dialogue context & NPC gardening/foraging (`@lifesim/mod-core-life`, `@lifesim/mod-farming`, `@lifesim/mod-foraging`).**
+  Brings towns to life with deterministic weekly gatherings, prioritized street chatter bubbles, live dialogue continuity notes, fire/storm reactions, and non-destructive NPC tending/foraging
+  (`mods/core-life/src/{town-life,world-calendar,ai-continuity,index}.ts`, `mods/farming/src/index.ts`, `mods/foraging/src/index.ts`, `packages/bundled/src/index.ts`,
+  `apps/web/src/lib/world/{gathering-props,open-world,residents,interactables,street.svelte}.ts`, `apps/web/src/components/world/SpeechBubbles.svelte`):
+  - **Scheduled gatherings & `core-life.town-life` option (`living` / `quiet` / `off`):** Schedules **Sunday Market Day** (`08:00–15:00`) and **Thursday Town Council Debate** (`16:00–20:00`,
+    also added to `BUILTIN_CALENDAR_EVENTS` as `cal.council-debate`) deterministically without mutating `game.rng`. Joining (`core-life.join-town-gathering` or `[E] Join Market Day` /
+    `[E] Join Council Debate`) boosts social/fun, adds familiarity with attending neighbors, gifts `ing.berries` on Market Day, and logs unique **Lore Codex** entries.
+  - **Ambient chatter, dialogue mood notes & fire/storm reactions:** Prioritizes `fire → storm → market-day → council-debate → supply-shortage → sanitation → garden/forage/daily` lines in
+    `world.flags.townLife` (20-min TTL, max 6 entries; 2 new per 15 min in `living`, 1 in `quiet`). Renders subtle `.bubble.ambient` speech bubbles with a 7.5 s readability floor in `SpeechBubbles.svelte`,
+    appends up to 3 `townMoodNotes` into `buildAiContinuityContext` surroundings, gathers attendees around spawned stall/podium props, and steps residents outside burning non-open-air buildings (`watching the fire nervously`).
+  - **NPC gardening & foraging:** Adds `farming.npc-garden` / `farming.npc-tend` (`npcTendPublicBeds`) tending dry or weedy unowned public farm beds while strictly sparing player-owned homes, places, and beds,
+    and `foraging.npc-gather` / `foraging.npc-gather-tick` (`npcForageTick`) using `diceFor` to grant 1 seasonal edible wild plant during calm daytime without depleting `world.flags.foraged`.
+
 - **Cesspits, privies, septic vaults, and realistic 4-stage sewage treatment chains (`@lifesim/mod-water`, `@lifesim/mod-farming`).**
   Adds era-matched sanitation sites, composting, biogas recovery, reclaimed water storage, groundwater fouling links, and farm fertilizer boosts across
   medieval, industrial, modern, arcane, and sci-fi settings

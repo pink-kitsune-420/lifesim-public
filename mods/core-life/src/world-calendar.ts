@@ -49,6 +49,18 @@ export const BUILTIN_CALENDAR_EVENTS: readonly WorldCalendarEventSpec[] = [
     socialDelta: 12,
   },
   {
+    id: 'cal.council-debate',
+    title: 'Thursday Town Council Debate',
+    kind: 'community',
+    summary: 'Open civic forum where neighbors weigh in on upkeep, trade, and neighborhood priorities.',
+    weekday: 3, // Thursday
+    venueTag: 'civic',
+    sensoryFriendly: false,
+    durationMinutes: 45,
+    funDelta: 12,
+    socialDelta: 18,
+  },
+  {
     id: 'cal.street-music-night',
     title: 'Friday Twilight Music & Food Night',
     kind: 'community',

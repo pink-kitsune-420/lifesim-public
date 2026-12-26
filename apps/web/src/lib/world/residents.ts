@@ -3,11 +3,14 @@ import {
   floorplanOfPlace,
   fallenOf,
   foeName,
+  incidentAt,
   isLost,
+  isStormy,
   pausedTripOf,
   residentDoing,
   residentOnStreet,
   STREET,
+  townLifeOf,
 } from '@lifesim/bundled';
 import type { Character, Game } from '@lifesim/engine';
 import type { OpenWorld } from './open-world';
@@ -204,10 +207,18 @@ export class Residents {
     this.enterZone(zoneId);
     const { world } = this.game;
     const seen = new Set<string>();
+    const stormy = isStormy(world);
+    const hasFire = !!incidentAt(world, placeId)?.fire;
+    const gathering = townLifeOf(world).activeGathering;
+    const gatheringHere = !!gathering && (gathering.venueId === placeId || gathering.district === world.places[placeId]?.district);
+    const tod = world.time % 1440;
+    const calmDaytime = !stormy && !hasFire && tod >= 420 && tod <= 1020;
+    const anchor = openAir ?? (hasFire ? open.doorOf(placeId) : null);
+    const gSpot = gatheringHere && anchor ? open.gatheringsNear(anchor.x, anchor.z, 28)[0] : undefined;
     const benches: Point[] = [];
-    if (openAir)
-      for (const o of open.near(openAir.x, openAir.z, 20).flatMap((c) => c.objects))
-        if (o.kind === 'bench' && Math.hypot(o.x - openAir.x, o.z - openAir.z) < 14) benches.push({ x: o.x, z: o.z });
+    if (anchor && !hasFire)
+      for (const o of open.near(anchor.x, anchor.z, 20).flatMap((c) => c.objects))
+        if (o.kind === 'bench' && Math.hypot(o.x - anchor.x, o.z - anchor.z) < 14) benches.push({ x: o.x, z: o.z });
     for (const c of this.others()) {
       const paused = pausedTripOf(c, world.time)?.paused;
       const walking = c.location === STREET ? residentOnStreet(world, c.id, this.now) : null;
@@ -215,25 +226,45 @@ export class Residents {
       let motion = 'idle';
       let doing = 'on the way somewhere';
       let posture: WorldActorState['posture'] = 'stand';
+      let gatheredAtSpot = false;
       if (paused && paused.x !== undefined && paused.z !== undefined) {
         at = { x: paused.x, z: paused.z, yaw: Math.atan2(me.x - paused.x, me.z - paused.z) };
         motion = 'talking';
         doing = 'stopping for a word';
-      } else if (walking) at = walking;
-      else if (openAir && c.location === placeId) {
+      } else if (walking) {
+        at = walking;
+        if (stormy) doing = 'hurrying out of the storm';
+      } else if (anchor && c.location === placeId) {
         const h = hashText(c.id);
-        // The first few find a bench; the rest stand about.
-        const bench = h % 3 !== 0 && !isLost(c) ? benches.shift() : undefined;
+        const attendeeIndex = gatheringHere && gathering ? gathering.attendees.indexOf(c.id) : -1;
+        const attending = attendeeIndex >= 0;
+        const gardenSpot =
+          calmDaytime &&
+          !attending &&
+          (world.places[placeId]?.tags.some((t) => t === 'farm' || t === 'park' || t === 'cottage') ? h % 2 === 0 : h % 5 === 0);
+        // The first few find a bench; the rest stand about (skipping benches during fires, gatherings, or gardening).
+        const bench = !hasFire && !attending && !gardenSpot && h % 3 !== 0 && !isLost(c) ? benches.shift() : undefined;
         if (bench) {
           at = { x: bench.x, z: bench.z, yaw: 0 };
           posture = 'sit';
           motion = h % 2 ? 'reading' : 'lounging';
+        } else if (attending && gSpot && !hasFire && !isLost(c)) {
+          gatheredAtSpot = true;
+          const known = this.people.get(c.id);
+          if (known?.goalKey === 'gathering') {
+            at = known.goal;
+          } else {
+            const count = Math.max(1, gathering!.attendees.length);
+            const spread = count === 1 ? 0 : (attendeeIndex / (count - 1) - 0.5) * Math.PI * 0.72;
+            const r = 2.9 + (attendeeIndex % 2) * 0.55;
+            const pt = open.nearestFree(gSpot.x + Math.sin(spread) * r, gSpot.z + Math.cos(spread) * r, 0.4);
+            at = { ...pt, yaw: Math.atan2(gSpot.x - pt.x, gSpot.z - pt.z) };
+          }
         } else {
           const a = ((h % 360) * Math.PI) / 180;
           const r = 2.4 + ((h >>> 9) % 30) / 10;
           const known = this.people.get(c.id);
-          at =
-            known?.goalKey === 'about' ? known.goal : { ...open.nearestFree(openAir.x + Math.sin(a) * r, openAir.z + Math.cos(a) * r, 0.4), yaw: a };
+          at = known?.goalKey === 'about' ? known.goal : { ...open.nearestFree(anchor.x + Math.sin(a) * r, anchor.z + Math.cos(a) * r, 0.4), yaw: a };
           motion = (['stretching', 'talking', 'idle'] as const)[h % 3]!;
         }
         if (isLost(c)) {
@@ -241,6 +272,20 @@ export class Residents {
           posture = 'stand';
           motion = 'adrift';
           doing = 'swaying on their feet';
+        } else if (hasFire) {
+          posture = 'stand';
+          motion = 'idle';
+          doing = 'watching the fire nervously';
+        } else if (attending) {
+          posture = 'stand';
+          motion = gathering!.kind === 'council-debate' ? 'talking' : 'reaching';
+          doing = gathering!.kind === 'council-debate' ? 'debating at the Council Forum' : 'browsing Market Day stalls';
+        } else if (stormy) {
+          doing = 'sheltering from the storm';
+        } else if (gardenSpot) {
+          posture = 'stand';
+          motion = 'gardening';
+          doing = 'tending herbs & flowers';
         } else doing = 'here for a while';
       }
       const down = c.location === placeId ? fallenOf(c) : null;
@@ -254,7 +299,7 @@ export class Residents {
       }
       if (!at || Math.hypot(at.x - me.x, at.z - me.z) > SIGHT) continue;
       seen.add(c.id);
-      const goalKey = walking ? 'walking' : paused ? 'paused' : posture === 'sit' ? 'bench' : 'about';
+      const goalKey = walking ? 'walking' : paused ? 'paused' : gatheredAtSpot ? 'gathering' : posture === 'sit' ? 'bench' : 'about';
       let r = this.people.get(c.id);
       if (!r) this.people.set(c.id, (r = { actor: this.actorFor(c, zoneId, at), goal: { ...at, posture }, goalKey, way: [], leaving: false }));
       Object.assign(r, { goal: { x: at.x, z: at.z, yaw: at.yaw, posture }, goalKey });

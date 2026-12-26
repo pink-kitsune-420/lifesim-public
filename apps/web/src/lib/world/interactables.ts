@@ -134,6 +134,7 @@ export interface Interactable {
     | 'industry'
     | 'workshop'
     | 'sanitation'
+    | 'gathering'
     | 'isru'
     | 'hydro'
     | 'deck'
@@ -1077,6 +1078,20 @@ function nearby(game: Game, ctrl: WorldController, everything: boolean): Interac
           });
         }
       }
+    for (const g of ctrl.getOpenWorld().gatheringsNear(me.x, me.z, reach(6.5))) {
+      out.push({
+        id: `gathering:${g.kind}:${g.id}`,
+        kind: 'gathering',
+        label: g.label,
+        detail: g.kind === 'market-day' ? 'Fresh stalls & neighborly gossip' : 'Open ward debate & civic updates',
+        verb: g.kind === 'market-day' ? 'Join Market Day' : 'Join Council Debate',
+        x: g.x,
+        z: g.z,
+        blocked: null,
+        target: 'core-life.join-town-gathering||',
+        beside: [`gathering:${g.kind}`],
+      });
+    }
     for (const st of ctrl.getOpenWorld().isruNear(me.x, me.z, reach(4.8))) {
       out.push({
         id: `isru:${st.id}:harvest`,
@@ -1562,6 +1577,7 @@ function nearby(game: Game, ctrl: WorldController, everything: boolean): Interac
     industry: 0.3,
     workshop: 0.25,
     sanitation: 0.28,
+    gathering: 0.22,
     isru: 0.4,
     hydro: 0.35,
     adrift: 0,
@@ -1609,6 +1625,7 @@ function nearby(game: Game, ctrl: WorldController, everything: boolean): Interac
     industry: 0.1,
     workshop: 0.05,
     sanitation: 0.08,
+    gathering: 0.04,
     isru: 0.15,
     hydro: 0.15,
     land: 9,

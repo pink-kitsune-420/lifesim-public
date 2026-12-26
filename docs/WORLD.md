@@ -406,6 +406,15 @@ Every district runs an era-matched sanitation site (**Cesspits, privies & sewage
 - **Fill, odor & groundwater:** Unemptied cesspits fill steadily and emit visible odor wisps past 70%. In `Realistic` mode, overflowing pits foul local groundwater (`boil-water` notice) and pool foul puddles beside the pit. Power cuts or sewer blockages stall piped treatment works until cleared.
 - **Hands-on loop & farm compost:** Walk up (`[E]`) to **Empty cesspit / Pump septic** (carrying a **Quicklime Sack** cuts the mess and yields cured compost directly), **Cure compost** from **Cesspit Sludge**, or **Run treatment stage** through _Bar-Screen & Grit Removal → Primary Settling Clarifier → Biological Aeration Basin → Anaerobic Digester Harvest_ to reclaim **Cured Compost Fertilizer**, **Reclaimed Water Jugs** (+25 L home tank storage), and **Biogas Cylinders**. First completed cycles log a **Lore Codex** entry, and spreading compost on garden beds boosts crop growth and harvest yield by **+35%** for 5 days. Live load and active stages show inside **You → Profile** (`water.net`).
 
+## Living residents, gatherings & street reactions
+
+Towns respond dynamically to the calendar, weather, hazards, and utility state (**Living town pulse**: `Living` / `Quiet` / `Off` in Game options):
+
+- **Scheduled gatherings:** On **Sundays (`08:00–15:00`)** a striped **Sunday Market Day** stall with baskets, lanterns, and a chalkboard spawns in a local park or square; on **Thursdays (`16:00–20:00`)** a **Thursday Town Council Debate** raises a stone-and-timber dais with a speaker's podium, blue-gold banners, and benches. Attending neighbors gather right around the prop; press **`[E] Join Market Day`** or **`[E] Join Council Debate`** to chat, boost social/fun/familiarity, pick up fresh berries on Market Day, and record a **Lore Codex** entry.
+- **Ambient street chatter & dialogue context:** Nearby residents display short overhead speech bubbles reacting to active fires, storms, gatherings, shop shortages, overflowing drains, or calm gardening and foraging. The same world cues feed directly into AI dialogue continuity so conversations stay grounded in what is happening outside.
+- **Fire & storm reactions:** During storms, walkers hurry along the pavements and residents outdoors shelter. When a town building catches fire, residents step outside the doorway watching nervously and calling for the brigade until the flames are doused.
+- **NPC gardening & foraging:** During calm daytime, villagers tend herbs and flowers around parks, cottages, and farms, watering and weeding **unowned public crop beds** while strictly leaving player-owned homes, plots, and player-sown beds untouched, and gathering wild seasonal plants without depleting pickable patches for the player.
+
 ## Building fires, dampness & fire brigades
 
 Both player-built houses and town buildings (shops, taverns, halls) react to weather and hazards — controlled by **Building wear** (`off` / `gentle` / `realistic`) and **Building fires** (`on` / `off`) in Game options, with sleep-grace protection so your home never silently catches fire while you sleep.

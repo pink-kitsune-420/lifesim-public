@@ -11,8 +11,9 @@ import {
   type Panel,
   type RecipeDef,
 } from '@lifesim/engine';
-import { pay, registerActionCategory, say, worldPositionOf, type TradeGoods, MONEY } from '@lifesim/mod-core-life';
+import { pay, registerActionCategory, say, worldPositionOf, type LivingActDef, type TradeGoods, MONEY } from '@lifesim/mod-core-life';
 import {
+  bedsAt,
   bedsHere,
   bedState,
   cropOf,
@@ -40,6 +41,40 @@ import { fieldNow, fieldWork } from './fields';
 export * from './beds';
 export * from './crops';
 export * from './fields';
+
+/**
+ * Residents tend public, unowned crop beds once per morning. Player-owned homes, places, and beds
+ * (`bed.own`, `bed.home`, or `bed.by` belonging to a player) are strictly skipped. Never touches `game.rng`.
+ */
+export function npcTendPublicBeds(game: Game): number {
+  const playerIds = new Set(
+    Object.values(game.world.characters)
+      .filter((c) => c.isPlayer)
+      .map((c) => c.id),
+  );
+  const playerHomes = new Set(
+    Object.values(game.world.characters)
+      .filter((c) => c.isPlayer && c.homeId)
+      .map((c) => c.homeId!),
+  );
+  const updates: Bed[] = [];
+  for (const place of Object.values(game.world.places)) {
+    if (!place.public || place.tags.includes('home') || playerHomes.has(place.id)) continue;
+    if (place.owner && playerIds.has(place.owner)) continue;
+    for (const bed of bedsAt(game, place.id)) {
+      if (!bed.crop || bed.dead) continue;
+      if (bed.own || bed.home || (bed.by && playerIds.has(bed.by))) continue;
+      if (bed.water >= 60 && bed.weeds < 25) continue;
+      updates.push({
+        ...bed,
+        water: Math.max(bed.water, 85),
+        weeds: Math.max(0, bed.weeds - 30),
+      });
+    }
+  }
+  saveBeds(game, updates);
+  return updates.length;
+}
 
 const RECIPES: readonly RecipeDef[] = [
   { id: 'recipe.garden-pottage', label: 'Garden Pottage', category: 'Dinner', description: 'Barley, cabbage and carrots, cooked until they agree with each other.', ingredients: { 'barley-sheaf': 1, cabbage: 1, carrot: 2 }, appliance: 'appliance:stovetop', minutes: 40, difficulty: 12, food: 58, fun: 7, energy: 6, portions: 2, dishes: 1 },
@@ -127,6 +162,22 @@ export const farming: ModDefinition = {
           if (lost.length) game.narrate(`Lost to neglect: ${names(lost)}.`, 'warn');
           if (dry.length) game.narrate(`The soil is bone dry: ${names(dry)}.`, 'warn');
         });
+      },
+    });
+    api.registry<LivingActDef>('living-acts').add({
+      id: 'farming.npc-garden',
+      label: 'tending herbs & flowers',
+      tags: ['garden', 'yard', 'relax', 'social'],
+      motion: 'gardening',
+      weight: (c) =>
+        !c.who.isPlayer && c.minute >= 420 && c.minute <= 1020 && c.place.tags.some((t) => t === 'farm' || t === 'cottage' || t === 'park') ? 3 : 0,
+    });
+    api.system({
+      id: 'farming.npc-tend',
+      every: 1440,
+      offset: 480,
+      run(game) {
+        npcTendPublicBeds(game);
       },
     });
 

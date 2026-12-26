@@ -842,3 +842,12 @@ A `Ground` definition can specify its own `kit` (`medieval`, `sci-fi`, `ruined`,
 - `craters`: `boolean`
 
 Off-world grounds and `world.flags.worldHistory.ruins[]` automatically project deterministic, replay-safe explorable landmarks via `surfaceLandmarksForGround(world, groundId)` (`mods/core-life/src/landmarks.ts`), persisted in `world.flags.discoveredLandmarks` through the `core-life.landmark-discover` event and paired with unique `lore.add` codex entries. Multi-district worlds keep each separate `Ground` isolated on its own `GROUND_SPAN` chunk band in `world-map-chunks.ts`.
+
+### Living residents & town life (`mods/core-life/src/town-life.ts`)
+
+- **Option & event:** `TOWN_LIFE_MODE` (`'core-life.town-life'`, values `'living' | 'quiet' | 'off'`, default `'living'`) controls scheduled gatherings and ambient street chatter stored in `world.flags.townLife` (`TOWN_LIFE_STATE`) via the `noise: true` event `core-life.town-life` without mutating `game.rng`.
+- **Pure readers & helpers (re-exported from `@lifesim/bundled`):** `townLifeModeOf(game)`, `townLifeOf(world)`, `ambientChatterOf(world, placeId?)`, `townMoodNotes(game, district?)` (reads duck-typed `buildingIncidents`, `houses`, `isStormy`, `activeGathering`, `industry.shops`, `sanitation.sites`, and `civicStreets` with zero cross-mod imports; fed into `buildAiContinuityContext`), and `stepTownLife(game)`.
+- **Actions & calendar:** `core-life.join-town-gathering` (`Social`, 30 min, logs `town-gathering:<kind>:<day>` via `lore.add`) and built-in calendar entry `cal.council-debate` (`weekday: 3`, Thursday).
+- **NPC `living-acts` & background ticks:**
+  - `mods/farming/src/index.ts` registers `farming.npc-garden` (`motion: 'gardening'`) and exports `npcTendPublicBeds(game)` (`farming.npc-tend`, daily), strictly skipping player-owned homes, places, and beds (`bed.own`, `bed.home`, or `bed.by` matching a player).
+  - `mods/foraging/src/index.ts` registers `foraging.npc-gather` (`motion: 'gardening'`) and exports `npcForageTick(game)` (`foraging.npc-gather-tick`, every 360 min during calm daytime), using `diceFor` to grant 1 edible seasonal item without modifying `world.flags.foraged`.

@@ -1,6 +1,6 @@
 <script lang="ts">
   import { onMount, untrack } from 'svelte';
-  import { activeTalk, pastTalks } from '@lifesim/bundled';
+  import { activeTalk, ambientChatterOf, pastTalks } from '@lifesim/bundled';
   import { session } from '../../lib/session.svelte';
   import { worldMultiplayer } from '../../lib/world/multiplayer-client';
   import { talkPartnerOf } from '../../lib/world/world-talk';
@@ -13,6 +13,7 @@
     parts: SpeechPart[];
     /** When it goes away; a line still waiting for an answer stays. */
     until: number;
+    ambient?: boolean;
   }
 
   let layer = $state<HTMLElement | null>(null);
@@ -49,6 +50,17 @@
         if (!seen.has(key)) show(key, l.by, l.text, l.source === 'template' && l.by !== me, !!talk && l.by !== me);
       }
       if (!talk) for (const b of bubbles) if (b.until === Infinity) b.until = performance.now() + 2500;
+      const inTalk = new Set(talk ? [me, talk.with] : []);
+      const now = performance.now();
+      for (const e of ambientChatterOf(g.world)) {
+        if (e.who === me || inTalk.has(e.who)) continue;
+        const key = `amb:${e.id}`;
+        if (seen.has(key)) continue;
+        if (bubbles.some((b) => b.who === e.who && !b.ambient && b.until > now)) continue;
+        const rest = bubbles.filter((b) => b.who !== e.who);
+        bubbles = [...rest, { key, who: e.who, parts: speechParts(e.text, false), until: now + Math.max(7500, readingMs(e.text)), ambient: true }];
+        seen.add(key);
+      }
     });
   });
 
@@ -98,7 +110,7 @@
     <div class="bubble dots" data-who={thinking}><i></i><i></i><i></i></div>
   {/if}
   {#each bubbles.filter((b) => b.who !== thinking) as b (b.key)}
-    <div class="bubble" class:me={b.who === session.game?.world.playerId} data-who={b.who}>
+    <div class="bubble" class:me={b.who === session.game?.world.playerId} class:ambient={b.ambient} data-who={b.who}>
       {#each b.parts as p, i (i)}{#if p.act}<em>{p.text}</em>{:else}<span>{p.text}</span>{/if}{' '}{/each}
     </div>
   {/each}
@@ -142,6 +154,11 @@
   }
   .bubble.me {
     background: #ffe9bd;
+  }
+  .bubble.ambient {
+    background: rgb(252 249 239 / 0.94);
+    font-size: 0.78rem;
+    border: 1px solid rgb(29 26 34 / 0.14);
   }
   em {
     color: #5b5364;
