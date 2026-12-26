@@ -533,7 +533,10 @@ The kinds are `wind`, `solar`, `hydro`, `coal`, `nuclear` and `reactor`; add you
 `buried` districts have their cables under the street, `inside` is for a grid with nothing out of doors, and `dead` for one that no longer works,
 which `power-revivals` can bring back in stages. Nothing else has to know about grids: ask `hasPower(world, place)`, `lightsWork(world, place)` or
 `cutIn(world, district)` from `core-life`, which say yes to everything in a world without one. An action that can't be done without power goes in
-`needs-power`. `breakLine(game, line, cause)` cuts a line; everything ends in a `power.change` or `world.mains` event.
+`needs-power`. `breakLine(game, line, cause)` cuts a line; everything ends in a `power.change` or `world.mains` event. Lower-rack communications
+follow `telecomEraOf(world)` (`'none'`, `'telegraph'` for `steam`/`electric`, `'cable'` for `digital`+): check `hasCable`/`cableCutIn` or
+`hasTelegraph`/`telegraphCutIn` from `core-life`, cut lines with `breakCableLine`/`breakTelegraphLine`, send wire messages via `power.telegram`
+(`telegramsOf`), and apply event-driven shock/fall injuries with `poleHazard(game, who, 'shock' | 'fall', metres)`.
 
 **Water** is in `@lifesim/mod-water`, and works the same way. The works, the tower, the covers in the road, the sewers under them and the panels all follow
 from one entry:

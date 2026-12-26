@@ -5,6 +5,7 @@ import {
   climbed,
   fellFrom,
   fellFromBuilding,
+  poleHazard,
   ANIMAL_ACTIONS,
   animalCondition,
   animalFeeling,
@@ -379,6 +380,12 @@ export class StreetState {
     if (metre) this.testHold(ctrl, metre);
     const drop = ctrl.takeFall();
     if (drop !== null) session.mutate((g) => fellFromBuilding(g, g.player.id, drop));
+    const hazard = ctrl.takeLineHazard();
+    if (hazard)
+      session.mutate((g) => {
+        poleHazard(g, g.player.id, hazard.kind, hazard.metres);
+        recordWorldPosition(g);
+      });
     if (this.airFor === session.version) return;
     this.airFor = session.version;
     ctrl.pace = legsLeft(game, game.player.id);
@@ -609,6 +616,14 @@ export class StreetState {
       if (i.target === 'up') this.ctrl?.climbLadderBy(1.5);
       else if (i.target === 'down') this.ctrl?.climbLadderBy(-Infinity);
       else if (i.ladder) this.ctrl?.climbLadder(i.ladder);
+    } else if (i.kind === 'pole') {
+      if (i.target === 'up') this.ctrl?.climbPoleBy(1.5);
+      else if (i.target === 'down') this.ctrl?.climbPoleBy(-Infinity);
+      else if (i.target === 'wire-fwd') this.ctrl?.climbPoleBy(1);
+      else if (i.target === 'wire-back') this.ctrl?.climbPoleBy(-1);
+      else if (i.target === 'drop') this.ctrl?.leaveLineClimb(true);
+      else if (i.target === 'cross' && i.spanId) this.ctrl?.crossWire(i.spanId);
+      else if (i.pole) this.ctrl?.climbPole(i.pole);
     } else if (i.kind === 'lamp' || i.kind === 'well') void this.light(i);
     else if (i.kind === 'fish') void this.fish(i);
     else if (i.kind === 'spar') void this.spar(i.target!);

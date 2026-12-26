@@ -2,17 +2,31 @@
 // sun; lines come down in storms and are put back up; a home can have some of its own. Everything else only ever asks
 // core-life whether there is power somewhere, so a world without this mod has it everywhere.
 import { SLOTS, fmtDateTime, playerIds, type ActionCtx, type Game, type Id, type ModApi, type ModDefinition, type Panel } from '@lifesim/engine';
-import { cutIn, hasPower, lightsWork, powerCutAt, registerActionCategory, say, type PowerCut } from '@lifesim/mod-core-life';
+import {
+  cableCutAt,
+  cableCutIn,
+  cutIn,
+  hasPower,
+  hasTelegraph,
+  lightsWork,
+  powerCutAt,
+  registerActionCategory,
+  say,
+  telegraphCutIn,
+  type PowerCut,
+} from '@lifesim/mod-core-life';
 import type { DramaDef } from '@lifesim/mod-drama';
 import { registerFurniture, type FurnitureDef } from '@lifesim/mod-home';
 import { startStory } from '@lifesim/mod-story';
 import { gridOf, outputOf, powerOf, type GridDef, type StationDef } from './grid';
 import { breakLine, CUTS, howOften, layGrids, registerPowerState, runPower, settle, unreported } from './state';
 import { drawnAt, STATIONS, type StationKind } from './stations';
+import { telecomEraOf, unreportedCable, type Telegram } from './telecom';
 
 export * from './grid';
 export * from './state';
 export * from './stations';
+export * from './telecom';
 
 /** Something that can't be done without electricity: an action, or every action in a category. */
 export interface NeedsPower {
@@ -103,6 +117,14 @@ export const power: ModDefinition = {
     });
     registerActionCategory(api, { id: 'Power', group: 'purpose', order: 28, description: 'Electricity, and doing without it' });
     registerPowerState(api);
+    api.event<Telegram>({
+      id: 'power.telegram',
+      noise: true,
+      reduce(world, d) {
+        const list = (world.flags.telegrams as unknown as Telegram[] | undefined) ?? [];
+        world.flags.telegrams = [...list, d] as never;
+      },
+    });
 
     api.on('player.set', (_ev, game) => layGrids(game));
     api.system({ id: 'power.flow', every: 15, run: runPower });
@@ -148,6 +170,93 @@ export const power: ModDefinition = {
         return (needs.get(o.actionId) ?? (o.category ? needs.get(`category:${o.category}`) : undefined))?.reason ?? true;
       },
     });
+    api.gate({
+      id: 'power.cable-needed',
+      check(ctx, o) {
+        if (telecomEraOf(ctx.game.world) !== 'cable') return true;
+        const cut = cableCutAt(ctx.game.world, ctx.place.id);
+        if (!cut || cut.gone) return true;
+        if (o.actionId === 'core-life.tv') return `The cable line is out (${cut.why}), so the TV has nothing but static.`;
+        if (o.category === 'Online') return `The cable internet line is down (${cut.why}).`;
+        return true;
+      },
+    });
+
+    api.action({
+      id: 'power.report-cable',
+      label: 'Ring up about the cable',
+      category: 'Power',
+      description: 'Report a downed cable TV or internet line so the crew comes sooner.',
+      visible: (ctx) => {
+        const at = districtOf(ctx.game, me(ctx));
+        return (
+          !!ctx.actor.isPlayer &&
+          api.isLoaded('phone') &&
+          telecomEraOf(ctx.game.world) === 'cable' &&
+          !!at &&
+          !!cableCutIn(ctx.game.world, at) &&
+          !cableCutIn(ctx.game.world, at)!.gone
+        );
+      },
+      available: (ctx) => (unreportedCable(ctx.game, districtOf(ctx.game, me(ctx))!).length ? true : 'They already have the line fault logged.'),
+      minutes: 5,
+      perform(ctx) {
+        const at = districtOf(ctx.game, me(ctx))!;
+        const told = unreportedCable(ctx.game, at).map((f) => f.id);
+        ctx.game.emit('power.change', { told, sooner: 0.6 });
+        settle(ctx.game);
+        const cut = cableCutIn(ctx.game.world, at);
+        ctx.game.narrate(`The cable operator logs the outage on your street. ${cut ? back(cut) : ''}`, 'info');
+      },
+    });
+
+    api.action({
+      id: 'power.telegraph',
+      label: 'Use the telegraph',
+      category: 'Power',
+      description: 'Send a wire message or read the latest bulletin over the overhead telegraph lines.',
+      visible: (ctx) => !!ctx.actor.isPlayer && telecomEraOf(ctx.game.world) === 'telegraph',
+      variants: (ctx) => {
+        const known = Object.values(ctx.game.world.characters)
+          .filter((c) => !c.isPlayer && c.age >= 18 && !c.flags.dead)
+          .slice(0, 4);
+        return [
+          { key: 'bulletin', label: 'Read the wire bulletin', description: 'Check today’s news coming in off the wire (1).' },
+          ...known.map((c) => ({ key: `send:${c.id}`, label: `Send a telegram to ${c.name}`, description: 'Send a quick wire (3).' })),
+        ];
+      },
+      available(ctx) {
+        const at = districtOf(ctx.game, me(ctx));
+        if (!hasTelegraph(ctx.game.world, at)) {
+          const cut = telegraphCutIn(ctx.game.world, at);
+          return `The telegraph wire is down: ${cut?.why ?? 'no signal on the line'}.`;
+        }
+        const cost = ctx.variant?.key === 'bulletin' ? 1 : 3;
+        return ctx.game.stat(me(ctx), 'money') >= cost ? true : `A telegram costs ${cost}.`;
+      },
+      minutes: 10,
+      perform(ctx) {
+        const { game } = ctx;
+        const who = me(ctx);
+        const at = districtOf(game, who) ?? 'town';
+        const key = ctx.variant?.key ?? 'bulletin';
+        if (key === 'bulletin') {
+          game.addStats(who, { money: -1, 'need.fun': 6 });
+          const text = 'Market prices steady, trains running on time, and a storm moving east along the ridge.';
+          game.emit('power.telegram', { id: `tg-${game.world.time}-bulletin`, at: game.world.time, from: who, district: at, text });
+          game.narrate(`The sounder clacks out the wire bulletin: "${text}"`, 'info');
+          return;
+        }
+        const toId = key.slice('send:'.length);
+        const target = game.world.characters[toId];
+        if (!target) return;
+        game.addStats(who, { money: -3, 'need.fun': 3 });
+        const text = `Brief wire sent from ${game.world.places[ctx.place.id]?.name ?? 'the office'}.`;
+        game.emit('power.telegram', { id: `tg-${game.world.time}-${toId}`, at: game.world.time, from: who, to: toId, district: at, text });
+        game.narrate(`The clerk taps out your telegram to ${target.name} and hands you the stamped receipt.`, 'good');
+        game.remember(who, [toId], `Sent a telegram to ${target.name}.`, { kind: 'social', salience: 3 });
+      },
+    });
 
     api.action({
       id: 'power.report',
@@ -171,7 +280,10 @@ export const power: ModDefinition = {
       },
     });
 
-    if (api.isLoaded('phone')) api.registry<{ id: string }>('needs-phone').add({ id: 'power.report' });
+    if (api.isLoaded('phone')) {
+      api.registry<{ id: string }>('needs-phone').add({ id: 'power.report' });
+      api.registry<{ id: string }>('needs-phone').add({ id: 'power.report-cable' });
+    }
     if (api.isLoaded('home')) {
       for (const [def, label, price, about] of HOME_KIT) registerFurniture(api, def, label, price, about);
       api.item({ id: 'petrol-can', label: 'Can of petrol', price: 14, size: 'medium', weightKg: 7.5, tags: ['fuel', 'sold:gear', 'scavenge:tools'], description: 'Ten litres. Keep it away from the candles.' }); // prettier-ignore
@@ -269,8 +381,21 @@ export const power: ModDefinition = {
       render(game, ctx) {
         const at = ctx.viewer && districtOf(game, ctx.viewer);
         const cut = at ? cutIn(game.world, at) : null;
-        if (!cut || cut.gone) return null;
-        return { title: 'The power is out', blocks: [{ type: 'text', text: `${cut.why[0]!.toUpperCase()}${cut.why.slice(1)}. ${back(cut)}` }] };
+        if (cut && !cut.gone) {
+          return { title: 'The power is out', blocks: [{ type: 'text', text: `${cut.why[0]!.toUpperCase()}${cut.why.slice(1)}. ${back(cut)}` }] };
+        }
+        const cCut = at ? cableCutIn(game.world, at) : null;
+        if (cCut && !cCut.gone && telecomEraOf(game.world) === 'cable') {
+          return { title: 'Cable is out', blocks: [{ type: 'text', text: `Cable TV and internet are down: ${cCut.why}. ${back(cCut)}` }] };
+        }
+        const tCut = at ? telegraphCutIn(game.world, at) : null;
+        if (tCut && !tCut.gone && telecomEraOf(game.world) === 'telegraph') {
+          return {
+            title: 'Telegraph wire down',
+            blocks: [{ type: 'text', text: `${tCut.why[0]!.toUpperCase()}${tCut.why.slice(1)}. ${back(tCut)}` }],
+          };
+        }
+        return null;
       },
     });
     api.panel({

@@ -8,6 +8,7 @@ const KINDS = [
   'pylon',
   'line-end',
   'power-pole',
+  'telegraph-pole',
   'switchyard',
   'wind-turbine',
   'solar-row',
@@ -32,6 +33,7 @@ export const POWER_SIZES: Record<PowerKind, [number, number]> = {
   pylon: [2.8, 2.8],
   'line-end': [2.2, 2.2],
   'power-pole': [0.3, 0.3],
+  'telegraph-pole': [0.28, 0.28],
   switchyard: [15, 11],
   'wind-turbine': [2, 2],
   'solar-row': [18, 3.6],
@@ -70,6 +72,10 @@ export const PYLON_WIRES = PYLON_ARMS.flatMap(([y, out]) => [-out, out].map((o) 
 export const YARD_WIRES = PYLON_WIRES.map((_, i) => ({ out: (i - 2.5) * 1.05, y: 6.2 }));
 /** The wires of a pole in the street. */
 export const POLE_WIRES = [-0.75, 0, 0.75].map((out) => ({ out, y: 7.55 }));
+/** Lower-rack insulated cable/fibre communications lines sharing modern street poles. */
+export const COMM_WIRES = [-0.28, 0.28].map((out) => ({ out, y: 5.5 }));
+/** Two-tier glass-insulator lines on industrial telegraph poles. */
+export const TELEGRAPH_WIRES = [-0.65, -0.22, 0.22, 0.65].map((out, i) => ({ out, y: i % 2 ? 6.65 : 5.95 }));
 
 const WINDOW = '#ffe1a0';
 /** A long shed with a shallow roof and a row of high windows. */
@@ -145,12 +151,48 @@ export function buildPowerProp(kind: PowerKind, w: number, d: number): PropPart[
       ];
     case 'power-pole': {
       const wood = '#7a6048';
-      return [
+      const out: PropPart[] = [
         { ...cyl(0, 0, 0, 0.27, 8, wood, 0.72), line: true },
         { ...box(0, 7.25, 0, 0.12, 0.14, 1.75, '#66503c'), line: true },
+        // Diagonal steel cross-arm braces.
+        bar(0, 6.72, 0, 0, 0.54, -0.52, 0.04, STEEL_DARK, 1),
+        bar(0, 6.72, 0, 0, 0.54, 0.52, 0.04, STEEL_DARK, 1),
         ...POLE_WIRES.map((p) => cyl(0, 7.38, p.out, 0.09, 0.2, '#d9dcd8')),
+        // Lower-rack insulated cable / fibre communications bracket and splice closure.
+        box(0, 5.4, 0, 0.1, 0.1, 0.74, STEEL_DARK),
+        ...COMM_WIRES.map((p) => cyl(0, 5.42, p.out, 0.07, 0.12, '#2d333a')),
+        box(0.14, 5.18, 0.26, 0.12, 0.22, 0.34, '#39414a'),
+        // High-voltage warning tag.
         box(0, 1.5, 0.14, 0.22, 0.3, 0.02, '#f0c93f'),
       ];
+      // Alternating galvanized iron climbing pegs along the pole.
+      for (let i = 0; i < 11; i++) {
+        const py = 2.0 + i * 0.45;
+        const side = i % 2 === 0 ? 1 : -1;
+        out.push(box(0, py, side * 0.18, 0.04, 0.04, 0.2, STEEL));
+      }
+      return out;
+    }
+    case 'telegraph-pole': {
+      const wood = '#65503e';
+      const arm = '#574434';
+      const glassGreen = '#6bb5aa';
+      const out: PropPart[] = [
+        { ...cyl(0, 0, 0, 0.24, 7.2, wood, 0.74), line: true },
+        { ...box(0, 6.42, 0, 0.1, 0.12, 1.48, arm), line: true },
+        { ...box(0, 5.72, 0, 0.1, 0.12, 1.48, arm), line: true },
+        bar(0, 6.02, 0, 0, 0.4, -0.44, 0.035, STEEL_DARK, 1),
+        bar(0, 6.02, 0, 0, 0.4, 0.44, 0.035, STEEL_DARK, 1),
+        bar(0, 5.32, 0, 0, 0.4, -0.44, 0.035, STEEL_DARK, 1),
+        bar(0, 5.32, 0, 0, 0.4, 0.44, 0.035, STEEL_DARK, 1),
+        ...TELEGRAPH_WIRES.map((p) => cyl(0, p.y - 0.14, p.out, 0.08, 0.16, glassGreen, 0.75)),
+      ];
+      for (let i = 0; i < 10; i++) {
+        const py = 1.8 + i * 0.45;
+        const side = i % 2 === 0 ? 1 : -1;
+        out.push(box(0, py, side * 0.16, 0.035, 0.035, 0.18, STEEL));
+      }
+      return out;
     }
     case 'switchyard': {
       const out: PropPart[] = [box(0, 0, 0, w, 0.06, d, '#a8a59d')];
@@ -298,14 +340,139 @@ export interface WirePoint {
 }
 const WIRE = '#33383d';
 const PIECES = 6;
+/** Exact point along a sagging catenary wire at normalized progress `k` in [0, 1]. */
+export function wirePointAt(a: WirePoint, b: WirePoint, sag: number, k: number): WirePoint {
+  return {
+    x: a.x + (b.x - a.x) * k,
+    y: a.y + (b.y - a.y) * k - sag * 4 * k * (1 - k),
+    z: a.z + (b.z - a.z) * k,
+  };
+}
 /** One wire between two points, hanging `sag` metres in the middle. */
-export function wire(a: WirePoint, b: WirePoint, sag: number, thick = 0.05, pieces = PIECES): PropPart[] {
-  const at = (k: number): WirePoint => ({ x: a.x + (b.x - a.x) * k, y: a.y + (b.y - a.y) * k - sag * 4 * k * (1 - k), z: a.z + (b.z - a.z) * k });
+export function wire(a: WirePoint, b: WirePoint, sag: number, thick = 0.05, pieces = PIECES, color = WIRE): PropPart[] {
   return Array.from({ length: pieces }, (_, i) => {
-    const [p, q] = [at(i / pieces), at((i + 1) / pieces)];
+    const [p, q] = [wirePointAt(a, b, sag, i / pieces), wirePointAt(a, b, sag, (i + 1) / pieces)];
     const [lo, hi] = p.y <= q.y ? [p, q] : [q, p];
-    return bar(lo.x, lo.y, lo.z, hi.x - lo.x, Math.max(0.004, hi.y - lo.y), hi.z - lo.z, thick, WIRE, 1);
+    return bar(lo.x, lo.y, lo.z, hi.x - lo.x, Math.max(0.004, hi.y - lo.y), hi.z - lo.z, thick, color, 1);
   });
+}
+
+/** Pole-mounted distribution transformer drum facing toward `(towardX, towardZ)` in pole-local coordinates. */
+export function poleTransformerParts(towardX: number, towardZ: number): PropPart[] {
+  const len = Math.hypot(towardX, towardZ) || 1;
+  const [nx, nz] = [towardX / len, towardZ / len];
+  const [tx, tz] = [nx * 0.34, nz * 0.34];
+  return [
+    // Mounting brackets joining drum to pole.
+    bar(0, 6.02, 0, tx, 0.01, tz, 0.08, STEEL_DARK, 1),
+    bar(0, 6.46, 0, tx, 0.01, tz, 0.08, STEEL_DARK, 1),
+    // Cylindrical gray drum and cooling fins.
+    cyl(tx, 5.85, tz, 0.42, 0.78, '#7c848c'),
+    cyl(tx, 6.62, tz, 0.45, 0.05, STEEL_DARK),
+    box(tx - nz * 0.21, 5.95, tz + nx * 0.21, 0.08, 0.56, 0.08, '#666e76'),
+    box(tx + nz * 0.21, 5.95, tz - nx * 0.21, 0.08, 0.56, 0.08, '#666e76'),
+    // Twin porcelain top bushings & primary tap risers up to the cross-arm.
+    cyl(tx - nz * 0.09, 6.67, tz + nx * 0.09, 0.07, 0.22, '#d9dcd8'),
+    cyl(tx + nz * 0.09, 6.67, tz - nx * 0.09, 0.07, 0.22, '#d9dcd8'),
+    bar(tx - nz * 0.09, 6.86, tz + nx * 0.09, -tx + nz * 0.09, 0.5, -tz - nx * 0.09, 0.025, WIRE, 1),
+    bar(tx + nz * 0.09, 6.86, tz - nx * 0.09, -tx - nz * 0.09, 0.5, -tz + nx * 0.09, 0.025, WIRE, 1),
+  ];
+}
+
+/**
+ * Exterior service-drop hardware connecting a street pole to the nearest clear wall of a building
+ * (returns parts in pole-local coordinates). Replaces bare mid-wall wire hooks.
+ */
+export function serviceDropParts(
+  pole: { x: number; y: number; z: number },
+  house: { x: number; y: number; z: number; w: number; d: number; h: number },
+  era: 'cable' | 'telegraph',
+): PropPart[] {
+  const hw = house.w / 2;
+  const hd = house.d / 2;
+  const marginX = Math.min(0.5, Math.max(0.1, hw - 0.15));
+  const marginZ = Math.min(0.5, Math.max(0.1, hd - 0.15));
+  const minX = house.x - hw;
+  const maxX = house.x + hw;
+  const minZ = house.z - hd;
+  const maxZ = house.z + hd;
+  const clampedX = Math.max(minX + marginX, Math.min(maxX - marginX, pole.x));
+  const clampedZ = Math.max(minZ + marginZ, Math.min(maxZ - marginZ, pole.z));
+  // True point-to-segment distance from the pole to each of the 4 exterior walls.
+  const faces = [
+    { d: Math.hypot(pole.x - minX, pole.z - clampedZ), wallX: minX, wallZ: clampedZ, nx: -1, nz: 0 },
+    { d: Math.hypot(pole.x - maxX, pole.z - clampedZ), wallX: maxX, wallZ: clampedZ, nx: 1, nz: 0 },
+    { d: Math.hypot(pole.x - clampedX, pole.z - minZ), wallX: clampedX, wallZ: minZ, nx: 0, nz: -1 },
+    { d: Math.hypot(pole.x - clampedX, pole.z - maxZ), wallX: clampedX, wallZ: maxZ, nx: 0, nz: 1 },
+  ];
+  const { wallX, wallZ, nx, nz } = faces.reduce((a, b) => (b.d < a.d ? b : a));
+  const [tx, tz] = [-nz, nx]; // Tangent along the wall face.
+  const lx = wallX + nx * 0.08 - pole.x;
+  const lz = wallZ + nz * 0.08 - pole.z;
+  const groundLocal = house.y - pole.y;
+  const eaveY = Math.max(3.0, Math.min(house.y + house.h - 0.35, 6.2)) - pole.y;
+
+  if (era === 'telegraph') {
+    const bracketY = eaveY;
+    const out: PropPart[] = [
+      // Twin iron wall brackets with aqua-green glass insulators.
+      ...[-0.18, 0.18].flatMap((off) => [
+        box(lx + tx * off - nx * 0.04, bracketY - 0.04, lz + tz * off - nz * 0.04, 0.1, 0.08, 0.1, STEEL_DARK),
+        cyl(lx + tx * off, bracketY, lz + tz * off, 0.075, 0.14, '#6bb5aa', 0.75),
+        ...wire(
+          { x: tx * off * 0.7, y: 6.48, z: tz * off * 0.7 },
+          { x: lx + tx * off, y: bracketY + 0.08, z: lz + tz * off },
+          0.3,
+          0.025,
+          3,
+          '#5b4230',
+        ),
+        // Lead-in wire straight down the wall to wooden telegraph junction box.
+        bar(lx + tx * off, groundLocal + 1.65, lz + tz * off, 0, Math.max(0.2, bracketY - (groundLocal + 1.65)), 0, 0.02, '#5b4230', 1),
+      ]),
+      box(lx, groundLocal + 1.35, lz, Math.abs(tx) * 0.32 + 0.16, 0.36, Math.abs(tz) * 0.32 + 0.16, '#6e5238'),
+    ];
+    return out;
+  }
+
+  // Modern 'cable' era: pole transformer, service mast + weatherhead, conduit, meter box, lower-rack cable drop & NID.
+  const out: PropPart[] = [...poleTransformerParts(lx, lz)];
+  const mastTopY = eaveY + 0.55;
+  const mastBotY = Math.max(groundLocal + 1.75, eaveY - 0.4);
+  const meterY = groundLocal + 1.45;
+  const nidOff = 0.45;
+  const nidX = lx + tx * nidOff;
+  const nidZ = lz + tz * nidOff;
+  const nidHookY = eaveY - 0.35;
+  const nidY = groundLocal + 1.25;
+
+  // Service mast, weatherhead cap & porcelain strain insulator bracket.
+  out.push(
+    cyl(lx, mastBotY, lz, 0.09, Math.max(0.2, mastTopY - mastBotY), '#8e969e'),
+    box(lx, mastTopY, lz, 0.16, 0.14, 0.16, '#8e969e'),
+    cyl(lx - nx * 0.03, eaveY + 0.1, lz - nz * 0.03, 0.09, 0.12, '#d9dcd8'),
+    // Twisted triplex power drop from transformer drum to weatherhead.
+    ...wire(
+      { x: (lx / (Math.hypot(lx, lz) || 1)) * 0.34, y: 6.45, z: (lz / (Math.hypot(lx, lz) || 1)) * 0.34 },
+      { x: lx, y: mastTopY, z: lz },
+      0.28,
+      0.045,
+      3,
+    ),
+    // Vertical galvanized conduit down to the wall-mounted electric meter box.
+    cyl(lx, meterY + 0.28, lz, 0.065, Math.max(0.1, mastBotY - (meterY + 0.28)), '#949ca4'),
+    box(lx, meterY - 0.16, lz, Math.abs(tx) * 0.34 + 0.14, 0.46, Math.abs(tz) * 0.34 + 0.14, '#a8b0b6'),
+    box(lx + nx * 0.08, meterY, lz + nz * 0.08, Math.abs(tx) * 0.2 + 0.12, 0.2, Math.abs(tz) * 0.2 + 0.12, '#c7dde6'),
+    // Breaker disconnect box underneath & copper ground wire straight into earth.
+    box(lx, meterY - 0.44, lz, Math.abs(tx) * 0.22 + 0.12, 0.24, Math.abs(tz) * 0.22 + 0.12, '#8b939a'),
+    cyl(lx + tx * 0.08, groundLocal, lz + tz * 0.08, 0.02, Math.max(0.2, meterY - 0.44 - groundLocal), '#b87333'),
+    // Lower-rack insulated cable / fibre drop to eave P-hook, wall run & NID demarcation box.
+    box(nidX, nidHookY, nidZ, 0.07, 0.07, 0.07, STEEL_DARK),
+    ...wire({ x: 0, y: 5.45, z: 0 }, { x: nidX, y: nidHookY, z: nidZ }, 0.32, 0.032, 3, '#1f242a'),
+    cyl(nidX, nidY + 0.18, nidZ, 0.025, Math.max(0.1, nidHookY - (nidY + 0.18)), '#1f242a'),
+    box(nidX, nidY - 0.14, nidZ, Math.abs(tx) * 0.26 + 0.11, 0.3, Math.abs(tz) * 0.26 + 0.11, '#8c949c'),
+  );
+  return out;
 }
 /** The same come down: still fixed at one end, and lying along the ground from there. */
 export function fallenWire(a: WirePoint, b: WirePoint, ground: number, bend: number): PropPart[] {

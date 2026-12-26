@@ -1,6 +1,7 @@
 import { justFell } from './tipping';
 import { asPowered, highLines, powerLook, powerObject, relit, strungObject, underLine, type Strung } from './power-scene';
-import { isPowerProp, POWER_SIZES, wire } from './power-props';
+import { isPowerProp, POWER_SIZES, serviceDropParts } from './power-props';
+import type { PoleSpec, WireSpanSpec } from './line-climb';
 import { isWaterProp, WATER_SIZES } from './water-props';
 import { getInteriorDetail, type InteriorDetail } from '../display';
 import type { ActivityStation } from './activity-stations';
@@ -56,6 +57,7 @@ import {
   houseBox,
   lampsIn,
   mainsOf,
+  telecomEraOf,
   waterNetOf,
   type WaterDef,
   type WaterMap,
@@ -192,6 +194,10 @@ export interface OutdoorChunk {
   houseStations?: ActivityStation[];
   /** Closed rooms inside walked-in modular houses for live room detection. */
   houseRooms?: HouseRoomZone[];
+  /** Climbable street utility & telegraph poles. */
+  poles?: PoleSpec[];
+  /** Overhead wire spans connecting street poles (power, insulated cable/fibre, telegraph). */
+  wireSpans?: WireSpanSpec[];
 }
 
 const GRASS = '#86ae70';
@@ -307,16 +313,22 @@ function layPad(ground: PropPart[], x: number, z: number, w: number, d: number):
   for (let i = 0; i < 6; i++)
     for (const side of [-1, 1]) ground.push(slab(x + ((i + 0.5) / 6 - 0.5) * (w - 2), z + side * (d / 2 - 0.4), 0.5, 0.26, 0.012, '#dff6ff'));
 }
-/** Poles down one side of the streets that aren't the main one, the wires between them, and one to each house by a pole. */
+/** Poles down one side of the streets that aren't the main one, the wires between them, and service drops to each house by a pole. */
 function streetLines(
   chunk: WorldMapChunk,
   runs: ReturnType<typeof roadsOf>['runs'],
   objects: readonly OutdoorObject[],
   doors: readonly OutdoorDoor[],
   ruined: boolean,
-): OutdoorObject[] {
+  era: 'cable' | 'telegraph',
+): { objects: OutdoorObject[]; poles: PoleSpec[]; wireSpans: WireSpanSpec[] } {
   const out: OutdoorObject[] = [];
-  const line = `mains:${chunk.districtId}`;
+  const polesOut: PoleSpec[] = [];
+  const spansOut: WireSpanSpec[] = [];
+  const district = chunk.districtId ?? '';
+  const line = era === 'telegraph' ? `telegraph:${district}` : `mains:${district}`;
+  const poleKind = era === 'telegraph' ? ('telegraph-pole' as const) : ('power-pole' as const);
+  const strungKind = era === 'telegraph' ? ('telegraph' as const) : ('pole' as const);
   const free = (x: number, z: number) =>
     !objects.some((o) => o.solid && Math.abs(o.x - x) < o.w / 2 + 0.35 && Math.abs(o.z - z) < o.d / 2 + 0.35) &&
     !doors.some((q) => !q.openAir && Math.abs(q.x - x) < 1.5 && Math.abs(q.z - z) < 2);
@@ -324,7 +336,7 @@ function streetLines(
     if (!r.kind.city || r.kind.main) continue;
     const alongX = r.axis === 'x';
     const side = roadWidth(r.kind) / 2 - 0.32;
-    const poles: { x: number; z: number; at: number }[] = [];
+    const poles: { id: string; x: number; z: number; at: number }[] = [];
     for (const span of r.spans) {
       const long = span.to - span.from;
       if (long < 12) continue;
@@ -335,17 +347,70 @@ function streetLines(
           const p = onRoad(r, q, side);
           return q > span.from + 1 && q < span.to - 1 && free(p.x, p.z);
         }); // prettier-ignore
-        if (at !== undefined) poles.push({ ...onRoad(r, at, side), at });
+        if (at !== undefined) {
+          const pos = onRoad(r, at, side);
+          poles.push({ id: `${chunk.key}:pole:${polesOut.length + poles.length}`, ...pos, at });
+        }
       }
     }
     poles.forEach((p, i) => {
       const n = out.length;
-      out.push(powerObject(`${chunk.key}:pole:${n}`, 'power-pole', p.x, 0, p.z, alongX ? 0 : 1));
+      out.push(powerObject(p.id, poleKind, p.x, 0, p.z, alongX ? 0 : 1));
+      polesOut.push({
+        id: p.id,
+        x: p.x,
+        y: 0,
+        z: p.z,
+        topY: era === 'telegraph' ? 6.65 : 7.55,
+        ...(era === 'cable' ? { commY: 5.5, powerY: 7.55 } : { commY: 6.65 }),
+        kind: era === 'telegraph' ? 'telegraph' : 'power',
+        district,
+        alongX,
+      });
       const next = poles[i + 1];
       // After the end some have come down for good.
       if (!next || next.at - p.at > 46 || (ruined && (n * 7) % 5 < 2)) return;
-      const end = (q: { x: number; z: number }) => ({ x: q.x, z: q.z, y: 0, alongX, kind: 'pole' as const });
+      const end = (q: { x: number; z: number }) => ({ x: q.x, z: q.z, y: 0, alongX, kind: strungKind });
       out.push(strungObject(`${chunk.key}:wire:${n}`, { line, from: 0, to: 0, a: end(p), b: end(next) }));
+      const dist = Math.hypot(next.x - p.x, next.z - p.z);
+      if (era === 'telegraph') {
+        spansOut.push({
+          id: `${chunk.key}:span:tele:${n}`,
+          line,
+          kind: 'telegraph',
+          poleAId: p.id,
+          poleBId: next.id,
+          a: { x: p.x, y: 6.65, z: p.z },
+          b: { x: next.x, y: 6.65, z: next.z },
+          sag: dist * 0.03,
+          district,
+        });
+      } else {
+        spansOut.push(
+          {
+            id: `${chunk.key}:span:cable:${n}`,
+            line: `cable:${district}`,
+            kind: 'cable',
+            poleAId: p.id,
+            poleBId: next.id,
+            a: { x: p.x, y: 5.5, z: p.z },
+            b: { x: next.x, y: 5.5, z: next.z },
+            sag: dist * 0.034,
+            district,
+          },
+          {
+            id: `${chunk.key}:span:power:${n}`,
+            line,
+            kind: 'power',
+            poleAId: p.id,
+            poleBId: next.id,
+            a: { x: p.x, y: 7.55, z: p.z },
+            b: { x: next.x, y: 7.55, z: next.z },
+            sag: dist * 0.028,
+            district,
+          },
+        );
+      }
     });
     if (ruined) continue;
     for (const p of poles) {
@@ -353,15 +418,11 @@ function streetLines(
         .filter((o) => o.kind === 'building' && o.h > 3.2 && Math.abs(o.x - p.x) < o.w / 2 + 5 && Math.abs(o.z - p.z) < o.d / 2 + 9)
         .sort((a, b) => Math.hypot(a.x - p.x, a.z - p.z) - Math.hypot(b.x - p.x, b.z - p.z))[0];
       if (!house) continue;
-      const at = {
-        x: Math.max(house.x - house.w / 2 + 0.6, Math.min(house.x + house.w / 2 - 0.6, p.x)),
-        z: Math.max(house.z - house.d / 2, Math.min(house.z + house.d / 2, p.z)),
-      };
-      const parts = wire({ x: 0, y: 7.2, z: 0 }, { x: at.x - p.x, y: Math.min(6.2, house.y + house.h * 0.62), z: at.z - p.z }, 0.35, 0.04, 3);
-      out[out.findIndex((o) => o.kind === 'power-pole' && o.x === p.x && o.z === p.z)]!.parts.push(...parts);
+      const parts = serviceDropParts({ x: p.x, y: 0, z: p.z }, house, era);
+      out.find((o) => o.id === p.id)?.parts.push(...parts);
     }
   }
-  return out;
+  return { objects: out, poles: polesOut, wireSpans: spansOut };
 }
 const PLANKS = '#a07a52';
 const SEAM = '#7d5838';
@@ -788,7 +849,13 @@ const grownAs = (o: OutdoorObject, left: Left): PropPart[] => {
 export function buildOutdoorChunk(
   chunk: WorldMapChunk,
   patch: LandPatch | null = null,
-  lines: { map: PowerMap; overhead: boolean; masts: boolean; height: (x: number, z: number) => number } | null = null,
+  lines: {
+    map: PowerMap;
+    overhead: boolean;
+    masts: boolean;
+    era?: 'none' | 'telegraph' | 'cable';
+    height: (x: number, z: number) => number;
+  } | null = null,
   /** The most street lamps there are, where the town has only so many. */
   lamps?: number,
   /** What stands about of the water, and the net under this district's streets. */
@@ -1670,19 +1737,19 @@ export function buildOutdoorChunk(
       }) ||
       (o.kind !== 'reeds' && inWater(water, o.x, o.z, o.kind === 'rock' ? -0.6 : 0.8)) ||
       paths.some((p) => distanceTo(p.pts, o.x, o.z) < p.half + (isTree(o) ? 1.2 : 0.5)));
+  const streetNet =
+    lines && lines.overhead && chunk.curated && chunk.districtId
+      ? streetLines(
+          chunk,
+          runs,
+          objects.filter((o) => !inTheWay(o)),
+          doors,
+          ruined,
+          lines.era === 'telegraph' ? 'telegraph' : 'cable',
+        )
+      : null;
   const strung: OutdoorObject[] = lines
-    ? [
-        ...highLines(chunk.key, lines.map, { x0: ox, z0: oz, size: CHUNK_METRES }, lines.height, lines.masts),
-        ...(lines.overhead && chunk.curated && chunk.districtId
-          ? streetLines(
-              chunk,
-              runs,
-              objects.filter((o) => !inTheWay(o)),
-              doors,
-              ruined,
-            )
-          : []),
-      ]
+    ? [...highLines(chunk.key, lines.map, { x0: ox, z0: oz, size: CHUNK_METRES }, lines.height, lines.masts), ...(streetNet?.objects ?? [])]
     : [];
   if (pipes) strung.push(...waterStands(chunk.key, pipes.map, { x0: ox, z0: oz, size: CHUNK_METRES }, pipes.height));
   const wires = strung.filter((o) => o.strung);
@@ -1788,6 +1855,8 @@ export function buildOutdoorChunk(
     },
     wild: alien ? (chunk.land?.wild ?? ['flitter', 'skitter', 'drift']) : [old ? 'sparrow' : chunk.curated ? 'pigeon' : 'crow', 'squirrel'],
     land: patch && { patch, ground },
+    ...(streetNet?.poles.length ? { poles: streetNet.poles } : {}),
+    ...(streetNet?.wireSpans.length ? { wireSpans: streetNet.wireSpans } : {}),
     solids: kept
       .filter((o) => o.solid)
       .flatMap((o) => {
@@ -2080,6 +2149,21 @@ export class OpenWorld implements ChunkStreamer {
       .filter((l) => Math.hypot(l.x - x, l.z - z) <= rangeM)
       .sort((a, b) => Math.hypot(a.x - x, a.z - z) - Math.hypot(b.x - x, b.z - z));
   }
+  polesNear(x: number, z: number, rangeM: number): PoleSpec[] {
+    return this.near(x, z, rangeM)
+      .flatMap((c) => c.poles ?? [])
+      .filter((p) => !p.down && Math.hypot(p.x - x, p.z - z) <= rangeM)
+      .sort((a, b) => Math.hypot(a.x - x, a.z - z) - Math.hypot(b.x - x, b.z - z));
+  }
+  wireSpansForPole(poleId: string): WireSpanSpec[] {
+    const out: WireSpanSpec[] = [];
+    for (const c of this.chunks.values()) {
+      for (const ws of c.wireSpans ?? []) {
+        if (!ws.down && (ws.poleAId === poleId || ws.poleBId === poleId)) out.push(ws);
+      }
+    }
+    return out;
+  }
   houseDoorsNear(x: number, z: number, rangeM: number): { key: string; x: number; z: number }[] {
     return this.near(x, z, rangeM)
       .flatMap((c) => c.houseDoors ?? [])
@@ -2225,11 +2309,14 @@ export class OpenWorld implements ChunkStreamer {
   private linesOn(chunk: WorldMapChunk, patch: LandPatch | null, map: (x: number, y: number) => WorldMapChunk) {
     const grid = gridOf(this.world, chunk.districtId);
     const power = worldMapChunkDb.power(this.world);
-    if (!grid && !power.pylons.length) return null;
+    const era = telecomEraOf(this.world);
+    const overheadPower = !!grid && !grid.inside && !grid.buried?.includes(chunk.districtId!);
+    if (!grid && !power.pylons.length && era !== 'telegraph') return null;
     return {
       map: power,
-      masts: this.world.mods.some((m) => m.id === 'phone'),
-      overhead: !!grid && !grid.inside && !grid.buried?.includes(chunk.districtId!),
+      masts: this.world.mods.some((m) => m.id === 'phone') && era !== 'telegraph',
+      overhead: overheadPower || (era === 'telegraph' && chunk.curated),
+      era,
       height: this.heights(chunk, patch, map),
     };
   }

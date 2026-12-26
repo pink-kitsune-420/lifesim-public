@@ -8,6 +8,16 @@ Each mod also carries its own semver in its definition; breaking data changes sh
 
 ### Added
 
+- **Service-drop hardware, climbable utility poles & lines, cable/fibre TV & internet, and industrial telegraph.** Street power poles now
+  include climbing pegs, cross-arm braces, lower-rack insulated cable/fibre brackets with splice closures, pole-mounted transformer drums,
+  and realistic exterior building service drops (galvanized service mast, weatherhead, porcelain strain insulator, vertical conduit,
+  wall-mounted electric meter with glass dome, disconnect & copper ground wire, plus separate insulated cable drop and NID box — replacing
+  the bare mid-wall wire hook). In `steam` and `electric` ages, streets string two-tier **telegraph poles** with aqua-green glass
+  insulators and twin lead-in junction boxes, unlocking **Use the telegraph** (`power.telegraph`) for wire bulletins and telegrams. Lower-rack
+  **cable/fibre lines** supply home TV (`core-life.tv`) and `Online` actions; storms and fallen poles cut cable independently or alongside
+  power (`power.report-cable` speeds up repair). Walk up to any street pole to climb its iron pegs and cross overhead spans: insulated
+  cable and telegraph lines are safe to cross, live upper power lines cause electric shock (`poleHazard`) unless the district power is out,
+  and dropping from height risks fall injuries.
 - **Build your own house.** Draw it on the drawing board as individual 1.5 m pieces: footings, floors, posts, beams, walls (with real door and window
   openings, low walls and paint colours), stairs, ladders and pitched or flat roofs, up to three storeys and in any shape you like, including L-shaped
   plans and porches on posts. Or start from one of the ready plans. Find a piece of land out of town, and put it up piece by piece with your own hands,

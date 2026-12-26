@@ -88,9 +88,16 @@ In Text mode, **Send out a drone** is under **Actions** when you are outdoors.
 In Linden City and Harrow Bay the power comes from stations outside town, and you can go and look at them. Wind turbines turn with the wind, solar
 panels sleep at night, and the river drives the weir. **Me** lists what each one gives (under **City Power** in Linden). The town map draws the lines.
 
-High lines run round the town on pylons to a substation by every district. From there poles carry the wires down the streets; in the oldest districts
-they run underground, where no storm can reach them. When something fails, that district loses its lamps, windows, traffic lights, cookers and
-televisions. **Ring up about the power** and it is mended sooner. A tree that falls across a street line brings it down.
+High lines run round the town on pylons to a substation by every district. From there poles carry the wires down the streets, with pole-mounted
+transformers, lower-rack cable/fibre lines, and exterior service masts, weatherheads, electric meters and cable NID boxes mounted flush on each
+building wall; in the oldest districts they run underground, where no storm can reach them. When something fails, that district loses its lamps,
+windows, traffic lights, cookers and televisions. Storms and fallen poles can also knock out cable TV and internet on the lower rack (ring up
+with **Ring up about the cable**), while worlds set in the `steam` or `electric` ages string **telegraph poles** with glass insulators for
+sending telegrams and reading wire bulletins. **Ring up about the power** and it is mended sooner. A tree that falls across a street line brings it down.
+
+You can also walk up to any street utility or telegraph pole to **climb its iron pegs** and cross overhead spans between poles. Lower-rack
+insulated cable lines and telegraph wires are safe to cross; grabbing the upper **power line** while a district is live shocks you off the
+cross-arm (unless the power is out), and dropping from height can injure you.
 
 At home, solar panels help by day, a battery lasts eight hours, and a generator runs on petrol. How often the power fails by itself is a world
 setting: never, now and then, or often.

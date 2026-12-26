@@ -1,4 +1,5 @@
 import {
+  cutIn,
   diveOf,
   searchedSunken,
   animalCondition,
@@ -73,6 +74,7 @@ import { hasTool } from './hand-tools';
 import { boughsOf } from './boughs';
 import { housesAbout, inYard } from './house-site';
 import type { LadderSpec } from './house-climb';
+import type { PoleSpec } from './line-climb';
 import { grownParts, TREE_VERB, treeNear, treeSays } from './cut-trees';
 import { bedSays, bedWants, plotAhead, savedBed } from './growing';
 import { PUBLIC_BOAT, rideBlocked } from './street-things';
@@ -113,6 +115,7 @@ export interface Interactable {
     | 'lamp'
     | 'house'
     | 'ladder'
+    | 'pole'
     | 'land'
     | 'well'
     | 'adrift';
@@ -127,6 +130,8 @@ export interface Interactable {
   /** The person, vehicle, pile or place it is about. */
   target?: string;
   ladder?: LadderSpec;
+  pole?: PoleSpec;
+  spanId?: string;
   station?: ActivityStation;
   portal?: WorldPortal;
   spec?: RideSpec;
@@ -583,6 +588,70 @@ export function interactablesNear(game: Game, ctrl: WorldController, everything 
     });
     return out;
   }
+  if (ctrl.onPoleOrLine) {
+    const lc = ctrl.onPoleOrLine;
+    const me = ctrl.getPlayer();
+    if (lc.mode === 'wire' && lc.span) {
+      const label = lc.span.kind === 'cable' ? 'Insulated cable line' : lc.span.kind === 'telegraph' ? 'Telegraph wire' : 'Overhead power line';
+      return [
+        { id: 'pole:wire-fwd', kind: 'pole', label, verb: 'Keep crossing', x: me.x, z: me.z, blocked: null, target: 'wire-fwd' },
+        { id: 'pole:wire-back', kind: 'pole', label, verb: 'Turn back', x: me.x, z: me.z, blocked: null, target: 'wire-back' },
+        { id: 'pole:drop', kind: 'pole', label, verb: 'Drop down', x: me.x, z: me.z, blocked: null, target: 'drop' },
+      ];
+    }
+    const label = lc.pole.kind === 'telegraph' ? 'Telegraph pole' : 'Utility pole';
+    const out: Interactable[] = [];
+    if (lc.up < lc.top - 0.1) out.push({ id: 'pole:up', kind: 'pole', label, verb: 'Climb up', x: me.x, z: me.z, blocked: null, target: 'up' });
+    out.push({ id: 'pole:down', kind: 'pole', label, verb: 'Climb down', x: me.x, z: me.z, blocked: null, target: 'down' });
+    const commY = lc.pole.commY ?? lc.pole.topY;
+    const spans = ctrl.getOpenWorld().wireSpansForPole(lc.pole.id);
+    for (const s of spans) {
+      const reachY = s.kind === 'power' ? (lc.pole.powerY ?? lc.pole.topY) : commY;
+      if (lc.pole.y + lc.up < reachY - 1.35) continue;
+      if (s.kind === 'cable') {
+        out.push({
+          id: `pole:span:${s.id}`,
+          kind: 'pole',
+          label: 'Lower-rack cable line',
+          detail: 'Insulated — safe to cross',
+          verb: 'Cross cable line',
+          x: me.x,
+          z: me.z,
+          blocked: null,
+          target: 'cross',
+          spanId: s.id,
+        });
+      } else if (s.kind === 'telegraph') {
+        out.push({
+          id: `pole:span:${s.id}`,
+          kind: 'pole',
+          label: 'Telegraph wire',
+          detail: 'Low-voltage line',
+          verb: 'Cross telegraph line',
+          x: me.x,
+          z: me.z,
+          blocked: null,
+          target: 'cross',
+          spanId: s.id,
+        });
+      } else {
+        const dead = !!cutIn(game.world, s.district);
+        out.push({
+          id: `pole:span:${s.id}`,
+          kind: 'pole',
+          label: dead ? 'Power line (dead)' : 'Power line (LIVE)',
+          detail: dead ? 'District power is out' : 'Shock hazard!',
+          verb: dead ? 'Cross power line (dead)' : 'Cross power line (LIVE — shock hazard!)',
+          x: me.x,
+          z: me.z,
+          blocked: null,
+          target: 'cross',
+          spanId: s.id,
+        });
+      }
+    }
+    return out;
+  }
   const hatch = ctrl.getHatch();
   const me = ctrl.getPlayer();
   const list = nearby(game, ctrl, everything);
@@ -763,6 +832,22 @@ function nearby(game: Game, ctrl: WorldController, everything: boolean): Interac
               z: l.z,
               blocked: null,
               ladder: l,
+            }))
+        : []),
+      ...(!everything
+        ? ctrl
+            .getOpenWorld()
+            .polesNear(me.x, me.z, 1.6)
+            .map((p): Interactable => ({
+              id: `pole:${p.id}`,
+              kind: 'pole',
+              label: p.kind === 'telegraph' ? 'Telegraph pole' : 'Utility pole',
+              detail: p.kind === 'telegraph' ? 'Iron climbing steps' : 'Steps to cable & power lines',
+              verb: p.kind === 'telegraph' ? 'Climb telegraph pole' : 'Climb utility pole',
+              x: p.x,
+              z: p.z,
+              blocked: null,
+              pole: p,
             }))
         : []),
       ...waterAbout(game, ctrl, reach(1.2)),
@@ -975,6 +1060,7 @@ function nearby(game: Game, ctrl: WorldController, everything: boolean): Interac
     plot: 12,
     house: 2,
     ladder: 1,
+    pole: 1,
     land: 14,
     fish: 2,
     vehicle: 0,

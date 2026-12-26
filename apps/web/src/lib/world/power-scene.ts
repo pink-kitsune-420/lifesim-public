@@ -14,7 +14,19 @@ import {
 } from '@lifesim/bundled';
 import type { World } from '@lifesim/engine';
 import type { OutdoorChunk, OutdoorObject } from './open-world';
-import { fallenWire, PYLON_WIRES, POLE_WIRES, buildPowerProp, POWER_SIZES, wire, YARD_WIRES, type PowerKind, type WirePoint } from './power-props';
+import {
+  COMM_WIRES,
+  fallenWire,
+  PYLON_WIRES,
+  POLE_WIRES,
+  TELEGRAPH_WIRES,
+  buildPowerProp,
+  POWER_SIZES,
+  wire,
+  YARD_WIRES,
+  type PowerKind,
+  type WirePoint,
+} from './power-props';
 import { buildProp, DEFAULT_PROP_COLORS, turnParts, type PropPart } from './prop-parts';
 import { tipped } from './tipping';
 
@@ -25,30 +37,42 @@ export interface Strung {
   line: string;
   from: number;
   to: number;
-  a: { x: number; z: number; y: number; alongX: boolean; kind: Pylon['kind'] | 'pole' };
-  b: { x: number; z: number; y: number; alongX: boolean; kind: Pylon['kind'] | 'pole' };
+  a: { x: number; z: number; y: number; alongX: boolean; kind: Pylon['kind'] | 'pole' | 'telegraph' };
+  b: { x: number; z: number; y: number; alongX: boolean; kind: Pylon['kind'] | 'pole' | 'telegraph' };
 }
 
-const fixings = (kind: Strung['a']['kind']) => (kind === 'pylon' ? PYLON_WIRES : kind === 'pole' ? POLE_WIRES : YARD_WIRES);
+const fixings = (kind: Strung['a']['kind']) =>
+  kind === 'pylon' ? PYLON_WIRES : kind === 'pole' ? POLE_WIRES : kind === 'telegraph' ? TELEGRAPH_WIRES : YARD_WIRES;
 /** Where the wires are held at one end, in the world. */
-function heldAt(p: Strung['a'], i: number, flip: boolean): WirePoint {
-  const f = fixings(p.kind)[i]!;
+function heldAt(p: Strung['a'], i: number, flip: boolean, list = fixings(p.kind)): WirePoint {
+  const f = list[i]!;
   // Going round a corner they keep to the same side.
   const out = f.out * (flip ? -1 : 1);
   return p.alongX ? { x: p.x, y: p.y + f.y, z: p.z + out } : { x: p.x + out, y: p.y + f.y, z: p.z };
 }
 export function strungParts(s: Strung, down = false, seed = 0): PropPart[] {
+  const isTele = s.a.kind === 'telegraph' || s.b.kind === 'telegraph';
+  const isPole = s.a.kind === 'pole' && s.b.kind === 'pole';
   const n = Math.min(fixings(s.a.kind).length, fixings(s.b.kind).length);
-  const high = n > POLE_WIRES.length;
+  const high = !isTele && !isPole && n > POLE_WIRES.length;
   const [dx, dz] = [s.b.x - s.a.x, s.b.z - s.a.z];
   // At a turn, the outside wire stays the outside wire.
   const flip = s.a.alongX !== s.b.alongX && dx * dz < 0;
   const long = Math.hypot(dx, dz);
-  const sag = high ? long * 0.045 : long * 0.028;
-  return Array.from({ length: n }, (_, i) => {
+  const sag = high ? long * 0.045 : isTele ? long * 0.03 : long * 0.028;
+  const color = isTele ? '#3b3f44' : undefined;
+  const thick = high ? 0.06 : isTele ? 0.028 : 0.045;
+  const main = Array.from({ length: n }, (_, i) => {
     const [a, b] = [heldAt(s.a, i, false), heldAt(s.b, i, flip)];
-    return down ? fallenWire(a, b, Math.min(s.a.y, s.b.y), i * 1.3 + seed) : wire(a, b, sag, high ? 0.06 : 0.045, high ? 6 : 4);
+    return down ? fallenWire(a, b, Math.min(s.a.y, s.b.y), i * 1.3 + seed) : wire(a, b, sag, thick, high ? 6 : 4, color);
   }).flat();
+  if (!isPole) return main;
+  // Lower-rack insulated cable/fibre communications bundle on modern street poles.
+  const comm = COMM_WIRES.flatMap((_, i) => {
+    const [a, b] = [heldAt(s.a, i, false, COMM_WIRES), heldAt(s.b, i, flip, COMM_WIRES)];
+    return down ? fallenWire(a, b, Math.min(s.a.y, s.b.y), 4 + i * 1.3 + seed) : wire(a, b, long * 0.034, 0.034, 4, '#1f242a');
+  });
+  return [...main, ...comm];
 }
 
 export function strungObject(id: string, s: Strung, down = false): OutdoorObject {
@@ -107,13 +131,15 @@ const mastOf = (o: OutdoorObject): string => o.id.split(':mast:')[1]!.split('!')
 /** What of the electricity a tile looks different for. Tiles only change when this does. */
 export function powerLook(world: World, c: OutdoorChunk): string {
   const silent = c.objects.some((o) => o.kind === 'cell-mast' && !mastWorks(world, mastOf(o))) ? 'silent' : '';
-  const faults = c.objects.some((o) => o.strung) ? faultsOf(world).filter((f) => downHere(c, f)).map((f) => `${f.id}@${f.at}`) : []; // prettier-ignore
+  const allFaults = faultsOf(world);
+  const faults = c.objects.some((o) => o.strung) ? allFaults.filter((f) => downHere(c, f)).map((f) => `${f.id}@${f.at}`) : [];
   if (!c.district) return [silent, ...faults].join('|');
+  const commFaults = allFaults.filter((f) => f.id === `cable:${c.district}` || f.id === `telegraph:${c.district}`).map((f) => `${f.id}@${f.at}`);
   const cut = cutIn(world, c.district);
   const own = cut ? c.objects.filter((o) => o.placeId && lightsWork(world, o.placeId)).map((o) => o.placeId) : [];
   const hand = lampsByHand(world, c.district);
   const lit = hand ? (lampLit(world, c.district) ? 'all' : (mainsOf(world).lamps?.[c.district]?.some ?? []).join()) : '';
-  return [cut ? (cut.gone ? 'gone' : 'cut') : '', own.join(), hand ? `hand${lit}` : '', silent, ...faults].join('|');
+  return [cut ? (cut.gone ? 'gone' : 'cut') : '', own.join(), hand ? `hand${lit}` : '', silent, ...faults, ...commFaults].join('|');
 }
 /** Which stretch of wire is on the ground for a fault: where it happened, or as far along as nobody saw. */
 function downHere(c: OutdoorChunk, f: Fault): OutdoorObject | undefined {
@@ -140,11 +166,12 @@ export function asPowered(world: World, c: OutdoorChunk): OutdoorChunk {
   const cut = c.district ? cutIn(world, c.district) : null;
   const hand = !!c.district && lampsByHand(world, c.district);
   const down = new Set(faultsOf(world).flatMap((f) => downHere(c, f) ?? []));
-  const poles = new Set([...down].flatMap(({ strung: s }) => (s!.a.kind === 'pole' ? [spotId(s!.b.x, s!.b.z)] : [])));
+  const poles = new Set([...down].flatMap(({ strung: s }) => (s!.a.kind === 'pole' || s!.a.kind === 'telegraph' ? [spotId(s!.b.x, s!.b.z)] : [])));
+  const downSpanLines = new Set([...down].map((o) => o.strung!.line));
   let seen = 0;
   const objects = c.objects.map((o): OutdoorObject => {
     if (down.has(o)) return strungObject(`${o.id}!down`, o.strung!, true);
-    if (o.kind === 'power-pole' && poles.has(spotId(o.x, o.z))) {
+    if ((o.kind === 'power-pole' || o.kind === 'telegraph-pole') && poles.has(spotId(o.x, o.z))) {
       const parts = tipped(o.parts, 0.9, 1.15, 0.27);
       return { ...o, id: `${o.id}!down`, parts, solid: false };
     }
@@ -162,7 +189,16 @@ export function asPowered(world: World, c: OutdoorChunk): OutdoorChunk {
     });
     return { ...o, id: `${o.id}!${cut.gone ? 'dark' : 'cut'}`, parts };
   });
-  return { ...c, objects };
+  return {
+    ...c,
+    objects,
+    ...(c.poles ? { poles: c.poles.map((p) => (poles.has(spotId(p.x, p.z)) ? { ...p, down: true } : p)) } : {}),
+    ...(c.wireSpans
+      ? {
+          wireSpans: c.wireSpans.map((ws) => (downSpanLines.has(ws.line) || poles.has(spotId(ws.b.x, ws.b.z)) ? { ...ws, down: true } : ws)),
+        }
+      : {}),
+  };
 }
 /** Lamps that nobody has had power for in months come back on with it. */
 export const relit = (c: OutdoorChunk, world: World): OutdoorChunk => {

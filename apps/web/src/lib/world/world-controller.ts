@@ -1,4 +1,5 @@
-import { blockedSewer, sewerDistrict } from '@lifesim/bundled';
+import { blockedSewer, cutIn, sewerDistrict } from '@lifesim/bundled';
+import { LineClimb, type PoleSpec, type WireSpanSpec } from './line-climb';
 import { stationMovers } from './station-movers';
 import { waterMovers } from './water-scene';
 import { reducedMotionNow } from '../display';
@@ -1117,6 +1118,9 @@ export class WorldController {
   private climbing: TreeClimb | null = null;
   private ladder: FrameClimb | null = null;
   private ladderGoal: number | null = null;
+  private lineClimb: LineClimb | null = null;
+  private lineClimbGoal: number | null = null;
+  private pendingLineHazard: { kind: 'shock' | 'fall'; metres: number } | null = null;
   private pendingFall: number | null = null;
   /** Lost their hold, and not landed yet. */
   private tumbling = false;
@@ -1214,6 +1218,172 @@ export class WorldController {
     const drop = this.pendingFall;
     this.pendingFall = null;
     return drop;
+  }
+  /** Shock or fall hazard from a utility pole or live wire, returned once. */
+  takeLineHazard(): { kind: 'shock' | 'fall'; metres: number } | null {
+    const h = this.pendingLineHazard;
+    this.pendingLineHazard = null;
+    return h;
+  }
+  /** Current state when climbing a utility/telegraph pole or crossing an overhead wire, or null. */
+  get onPoleOrLine(): {
+    mode: 'pole' | 'wire';
+    pole: PoleSpec;
+    span: WireSpanSpec | null;
+    up: number;
+    top: number;
+    t: number;
+  } | null {
+    const lc = this.lineClimb;
+    return lc && { mode: lc.mode, pole: lc.pole, span: lc.span, up: lc.up, top: lc.top, t: lc.t };
+  }
+  climbPole(spec: PoleSpec): boolean {
+    const { outside, player } = this;
+    if (!outside.active || outside.ride || this.duel || this.swimming || this.climbing || this.ladder || spec.down) return false;
+    this.lineClimb = LineClimb.onPole(spec, this.height.y);
+    this.lineClimbGoal = null;
+    this.walkWaypoints = [];
+    this.tending = null;
+    Object.assign(player, { posture: 'stand' as const, locomotion: 'idle' as const, vx: 0, vz: 0, speedMps: 0 });
+    this.putOnLineClimb(this.lineClimb);
+    return true;
+  }
+  climbPoleBy(metres: number): void {
+    const lc = this.lineClimb;
+    if (!lc) return;
+    if (lc.mode === 'wire') {
+      this.lineClimbGoal = metres === 0 ? 0.5 : metres > 0 ? 1 : 0;
+      return;
+    }
+    this.lineClimbGoal = Math.max(0, Math.min(lc.top, metres === -Infinity ? 0 : metres === Infinity ? lc.top : lc.up + metres));
+  }
+  crossWire(spanId: string): boolean {
+    const lc = this.lineClimb;
+    if (!lc || lc.mode !== 'pole') return false;
+    const span = this.outside.open.wireSpansForPole(lc.pole.id).find((s) => s.id === spanId);
+    if (!span || span.down) return false;
+    if (span.kind === 'power' && !cutIn(this.game.world, span.district)) {
+      const metres = Math.max(3, this.player.y - this.groundAt(this.player.x, this.player.z));
+      this.pendingLineHazard = { kind: 'shock', metres };
+      this.leaveLineClimb(false);
+      return false;
+    }
+    lc.enterSpan(span, lc.pole.id);
+    this.lineClimbGoal = null;
+    this.putOnLineClimb(lc);
+    return true;
+  }
+  leaveLineClimb(drop = false): void {
+    const lc = this.lineClimb;
+    if (!lc) return;
+    const at = lc.body();
+    const gY = this.groundAt(at.x, at.z);
+    const heightAbove = Math.max(0, at.y - gY);
+    this.lineClimb = null;
+    this.lineClimbGoal = null;
+    const landX = lc.mode === 'wire' ? at.x : lc.pole.x;
+    const landZ = lc.mode === 'wire' ? at.z : lc.pole.z;
+    const free = this.outside.open.nearestFree(landX, landZ, 0.36);
+    Object.assign(this.player, free);
+    Object.assign(this.outside, free);
+    this.height.place(drop ? gY : gY);
+    if (drop && heightAbove > 2.2) {
+      this.pendingLineHazard = { kind: 'fall', metres: heightAbove };
+    }
+    if (this.player.motion === 'climbing' || this.player.motion === 'perched') this.player.motion = undefined;
+    this.showHeight();
+  }
+  private putOnLineClimb(lc: LineClimb): void {
+    const { player, outside } = this;
+    const at = lc.body();
+    this.height.place(at.y);
+    Object.assign(player, at, { floorY: this.groundAt(at.x, at.z), water: undefined, pitchRad: undefined });
+    player.motion = lc.going ? 'climbing' : 'perched';
+    Object.assign(outside, { x: at.x, z: at.z, yawRad: at.yawRad, up: at.y - this.groundAt(at.x, at.z), flying: false, deep: 0 });
+    this.stepped = { zone: this.zone.zoneId, x: at.x, z: at.z };
+  }
+  private stepLineClimb(dt: number, input: WorldMoveInput): { moved: boolean } | null {
+    const lc = this.lineClimb;
+    if (!lc) return null;
+    if (!this.outside.active || this.outside.ride) {
+      this.leaveLineClimb(false);
+      return null;
+    }
+    if (lc.mode === 'pole') {
+      const pressed = clamp(input.rise || (Math.abs(input.ahead ?? 0) > 0.25 ? input.ahead! : 0), -1, 1);
+      if (pressed) this.lineClimbGoal = null;
+      let go = pressed;
+      if (!go && this.lineClimbGoal !== null) {
+        const left = this.lineClimbGoal - lc.up;
+        if (Math.abs(left) < 0.04) this.lineClimbGoal = null;
+        else go = Math.sign(left);
+      }
+      const was = lc.up;
+      const end = lc.stepPole(dt, go);
+      if (end === 'bottom') {
+        this.leaveLineClimb(false);
+        return { moved: true };
+      }
+      Object.assign(this.player, {
+        locomotion: 'idle' as const,
+        vx: 0,
+        vz: 0,
+        speedMps: 0,
+        distanceDeltaM: Math.abs(lc.up - was),
+        forwardSpeedMps: 0,
+        strafeSpeedMps: 0,
+        angularVelRadPerSec: 0,
+      });
+      this.putOnLineClimb(lc);
+      return { moved: lc.going };
+    }
+    // Traversing an overhead wire span.
+    if (input.jump || (input.rise ?? 0) > 0.5) {
+      this.leaveLineClimb(true);
+      return { moved: true };
+    }
+    const s = lc.span!;
+    const dx = s.b.x - s.a.x;
+    const dz = s.b.z - s.a.z;
+    const len = Math.max(1, Math.hypot(dx, dz));
+    const tx = dx / len;
+    const tz = dz / len;
+    const proj = (input.moveX ?? 0) * tx + (input.moveZ ?? 0) * tz;
+    const pressed = clamp(Math.abs(proj) > 0.15 ? proj : Math.abs(input.ahead ?? 0) > 0.25 ? input.ahead! : 0, -1, 1);
+    if (pressed) this.lineClimbGoal = null;
+    let along = pressed;
+    if (!along && this.lineClimbGoal !== null) {
+      const left = this.lineClimbGoal - lc.t;
+      if (Math.abs(left) < 0.015) this.lineClimbGoal = null;
+      else along = Math.sign(left);
+    }
+    const wasT = lc.t;
+    const arrived = lc.stepWire(dt, along);
+    if (arrived) {
+      const targetPole = this.outside.open
+        .polesNear(s.poleAId === arrived.arrivedPoleId ? s.a.x : s.b.x, s.poleAId === arrived.arrivedPoleId ? s.a.z : s.b.z, 3)
+        .find((p) => p.id === arrived.arrivedPoleId);
+      if (targetPole) {
+        lc.arriveAtPole(targetPole);
+        this.lineClimbGoal = null;
+        this.putOnLineClimb(lc);
+      } else {
+        this.leaveLineClimb(false);
+      }
+      return { moved: true };
+    }
+    Object.assign(this.player, {
+      locomotion: 'idle' as const,
+      vx: 0,
+      vz: 0,
+      speedMps: 0,
+      distanceDeltaM: Math.abs(lc.t - wasT) * len,
+      forwardSpeedMps: 0,
+      strafeSpeedMps: 0,
+      angularVelRadPerSec: 0,
+    });
+    this.putOnLineClimb(lc);
+    return { moved: lc.going };
   }
   /** The tree they are up in, and how high their feet are; null on the ground. */
   get inTree(): { id: string; kind: string; up: number; top: number; busy: boolean } | null {
@@ -3037,7 +3207,7 @@ export class WorldController {
     }
     if (this.weightless) return this.stepAdrift(dt, input);
     if (this.outside.active && this.outside.ride) return this.stepVehicle(this.outside.ride, input, dt);
-    const up = this.stepClimb(dt, input) ?? this.stepLadder(dt, input);
+    const up = this.stepClimb(dt, input) ?? this.stepLadder(dt, input) ?? this.stepLineClimb(dt, input);
     if (up) return { ...up, portalTriggered: null };
     const street = this.outside.active;
     if (this.swimming && !this.height.diving && (input.rise ?? 0) < 0) this.goUnder();

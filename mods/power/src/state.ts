@@ -19,6 +19,7 @@ import {
   type PowerState,
 } from './grid';
 import { STATIONS, sunOver, type StationKind } from './stations';
+import { telecomEraOf } from './telecom';
 
 export const CUTS = 'power.cuts';
 export type HowOften = 'never' | 'some' | 'often';
@@ -71,15 +72,33 @@ export function layGrids(game: Game): void {
 export function breakLine(game: Game, id: string, cause: FaultCause, at: { x?: number; z?: number; by?: Id; hours?: number } = {}): Fault {
   const { hours, ...rest } = at;
   const { time } = game.world;
+  const durationH = hours ?? hoursFor(game.world, id, cause);
   const fault: Fault = {
     id,
     cause,
     at: time,
-    until: time + Math.round((hours ?? hoursFor(game.world, id, cause)) * 60),
+    until: time + Math.round(durationH * 60),
     along: Math.round(diceFor(game, `along|${id}`).next() * 100) / 100,
     ...rest,
   };
   game.emit('power.change', { fault });
+  // A storm or fallen tree taking down a street pole also severs the lower-rack cable line in modern ages.
+  if (id.startsWith('mains:') && (cause === 'storm' || cause === 'tree') && telecomEraOf(game.world) === 'cable') {
+    const district = id.slice('mains:'.length);
+    const cableId = `cable:${district}`;
+    if (!powerOf(game.world).faults[cableId]) {
+      game.emit('power.change', {
+        fault: {
+          id: cableId,
+          cause,
+          at: time,
+          until: time + Math.round(durationH * 60),
+          along: fault.along,
+          ...rest,
+        },
+      });
+    }
+  }
   settle(game);
   return fault;
 }
@@ -120,25 +139,58 @@ function ownPower(game: Game, cuts: Record<Id, PowerCut>): void {
 /** Work out who has power now, and write it down if that has changed. */
 export function settle(game: Game): void {
   const { world } = game;
-  const was = mainsOf(world).cuts;
+  const mains = mainsOf(world);
+  const was = mains.cuts;
+  const wasCable = mains.cableCuts ?? {};
+  const wasTelegraph = mains.telegraphCuts ?? {};
   const cuts: Record<Id, PowerCut> = {};
+  const cableCuts: Record<Id, PowerCut> = {};
+  const telegraphCuts: Record<Id, PowerCut> = {};
+  const era = telecomEraOf(world);
+  const allFaults = powerOf(world).faults;
+  const whyFault = (f: Fault): string =>
+    f.cause === 'storm' ? 'a storm brought a line down' : f.cause === 'tree' ? 'a fallen tree severed the line' : 'a cable fault in the street';
   for (const grid of gridsOf(world)) {
     if (grid.dead) {
       for (const d of grid.districts)
-        if (!grid.dead.back.includes(d)) cuts[d] = was[d] ?? { since: world.time, why: 'nobody has made any for a long time', gone: true };
+        if (!grid.dead.back.includes(d)) {
+          cuts[d] = was[d] ?? { since: world.time, why: 'nobody has made any for a long time', gone: true };
+          if (era === 'cable')
+            cableCuts[d] = wasCable[d] ?? { since: world.time, why: 'nobody has maintained the lines for a long time', gone: true };
+        }
       continue;
     }
     const { fed } = flowNow(world, grid, kindsOf(game));
     for (const d of grid.districts) {
       const how = fed[`town:${d}`];
-      if (!how || how === 'yes') continue;
-      // Without cuts there is always somebody to buy it from.
-      if (how === 'short' && howOften(game) === 'never') continue;
-      const until = powerOf(world).faults[`mains:${d}`]?.until ?? (how === 'cut' ? firstBack(game, grid) : undefined);
-      cuts[d] = { since: was[d]?.since ?? world.time, why: whyOut(world, grid, d, how), ...(until === undefined ? {} : { until }) };
+      if (how && how !== 'yes' && !(how === 'short' && howOften(game) === 'never')) {
+        const until = allFaults[`mains:${d}`]?.until ?? (how === 'cut' ? firstBack(game, grid) : undefined);
+        cuts[d] = { since: was[d]?.since ?? world.time, why: whyOut(world, grid, d, how), ...(until === undefined ? {} : { until }) };
+      }
+      if (era === 'cable') {
+        const cf = allFaults[`cable:${d}`];
+        if (cf) {
+          cableCuts[d] = { since: wasCable[d]?.since ?? cf.at, why: whyFault(cf), until: cf.until };
+        }
+      }
     }
   }
-  if (JSON.stringify(cuts) !== JSON.stringify(was)) game.emit('world.mains', { cuts });
+  if (era === 'telegraph') {
+    for (const d of Object.keys(world.districts)) {
+      const tf = allFaults[`telegraph:${d}`];
+      if (tf) telegraphCuts[d] = { since: wasTelegraph[d]?.since ?? tf.at, why: whyFault(tf), until: tf.until };
+    }
+  }
+  const cutsChanged = JSON.stringify(cuts) !== JSON.stringify(was);
+  const cableChanged = JSON.stringify(cableCuts) !== JSON.stringify(wasCable);
+  const telegraphChanged = JSON.stringify(telegraphCuts) !== JSON.stringify(wasTelegraph);
+  if (cutsChanged || cableChanged || telegraphChanged) {
+    game.emit('world.mains', {
+      cuts,
+      ...(era === 'cable' || Object.keys(wasCable).length ? { cableCuts } : {}),
+      ...(era === 'telegraph' || Object.keys(wasTelegraph).length ? { telegraphCuts } : {}),
+    });
+  }
   if (Object.keys(cuts).length) ownPower(game, cuts);
 }
 const firstBack = (game: Game, grid: GridDef): number | undefined => {
@@ -154,6 +206,7 @@ function trouble(game: Game): void {
   if (!much) return;
   const { world } = game;
   const storm = isStormy(world);
+  const era = telecomEraOf(world);
   for (const grid of gridsOf(world)) {
     if (grid.dead) continue;
     const dice = diceFor(game, `power|${grid.id}`);
@@ -164,10 +217,32 @@ function trouble(game: Game): void {
       const blown = storm && !buried ? (l.what === 'mains' ? 0.035 : 0.008) : 0;
       const worn = l.what === 'mains' ? 0.0011 : 0.0003;
       if (roll < (blown + worn) * much) breakLine(game, l.id, roll < blown * much ? 'storm' : 'worn');
+      // Independent cable/fibre line fault on overhead streets in modern ages.
+      if (era === 'cable' && l.what === 'mains' && !buried) {
+        const d = l.a.slice(4);
+        const cableId = `cable:${d}`;
+        if (!powerOf(world).faults[cableId]) {
+          const cRoll = dice.next();
+          const cBlown = storm ? 0.015 : 0;
+          const cWorn = 0.0008;
+          if (cRoll < (cBlown + cWorn) * much) breakLine(game, cableId, cRoll < cBlown * much ? 'storm' : 'worn');
+        }
+      }
     }
     for (const s of grid.stations) {
       if (dice.next() >= 0.0009 * much || powerOf(world).faults[s.id]) continue;
       breakLine(game, s.id, 'trip', { hours: kindsOf(game).find((k) => k.id === s.kind)?.restart ?? 6 });
+    }
+  }
+  if (era === 'telegraph') {
+    const dice = diceFor(game, 'telegraph');
+    for (const d of Object.keys(world.districts)) {
+      const tid = `telegraph:${d}`;
+      if (powerOf(world).faults[tid]) continue;
+      const roll = dice.next();
+      const blown = storm ? 0.025 : 0;
+      const worn = 0.0009;
+      if (roll < (blown + worn) * much) breakLine(game, tid, roll < blown * much ? 'storm' : 'worn');
     }
   }
 }
