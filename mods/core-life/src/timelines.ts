@@ -4,6 +4,7 @@
 // `world.flags.techTracks` without touching engine code.
 import type { Game, Id, ModApi, World } from '@lifesim/engine';
 import { ageIdOf, ageNamed, agesOf, TECH_AGES, type TechAge } from './ages';
+import { registerEraProgression } from './era-progression';
 
 export const TECH_TRACKS = ['power', 'water', 'gas', 'comms', 'materials', 'transport', 'building', 'medicine', 'automation'] as const;
 export type TechTrack = (typeof TECH_TRACKS)[number];
@@ -207,4 +208,5 @@ export function registerTimelines(api: ModApi): void {
       game.emit('flag.set', { key: 'techTimeline', value: chosen });
     }
   });
+  registerEraProgression(api);
 }

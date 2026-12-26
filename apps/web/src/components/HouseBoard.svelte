@@ -10,13 +10,17 @@
     drawingOf,
     edgeOf,
     ELECTRICAL,
+    eraProgressionMode,
+    eraProgressOf,
     estimate,
     frameBounds,
     frameId,
     gableOver,
     HOUSE_EXTRAS,
     HOUSE_UNIT,
+    houseHealthSummary,
     housesHere,
+    housesOf,
     MASONRY,
     newHouse,
     partBook,
@@ -73,6 +77,9 @@
   let over = $state<{ x: number; z: number } | null>(null);
   const caps = $derived(classCaps(draft.buildingClass));
   const era = timelineSummary(game.world, game);
+  const eraMode = eraProgressionMode(game);
+  const eraProg = eraMode !== 'off' ? eraProgressOf(game.world, game) : null;
+  const ownedStructures = Object.values(housesOf(game.world)).filter((h) => h.own === who && Object.keys(h.frame).length > 0);
 
   const STRUCT_SLOTS: readonly HouseSlot[] = ['footing', 'floor', 'wall', 'post', 'beam', 'roof', 'stairs', 'ladder'];
   const NAMES: Record<HouseSlot, string> = {
@@ -377,6 +384,32 @@
     {#if era.isAlternate}
       <p class="hint" data-testid="house-board-timeline"><strong>{era.label}:</strong> {era.detail}</p>
     {/if}
+    {#if eraProg?.nextAge}
+      <div class="era-prog" data-testid="era-progress-pill" role="status">
+        <span>Next era: <strong>{eraProg.nextAge.label}</strong> · {eraProg.pct}% ({eraProg.points}/{eraProg.target})</span>
+        <div class="era-bar" aria-hidden="true"><div class="era-fill" style:width="{eraProg.pct}%"></div></div>
+      </div>
+    {/if}
+    {#if ownedStructures.length}
+      <div class="row health-strip" data-testid="structure-health-strip" aria-label="Owned structures health">
+        {#each ownedStructures as sh (sh.id)}
+          {@const hs = houseHealthSummary(game, sh)}
+          <span class="h-chip {hs.status}">
+            {sh.name}: {hs.status === 'sound'
+              ? 'Sound'
+              : hs.status === 'burning'
+                ? `Burning (${hs.burningCount})`
+                : hs.status === 'breached'
+                  ? 'Breached'
+                  : hs.status === 'damaged'
+                    ? `Worn (${hs.damagedCount})`
+                    : hs.gutterBlocked
+                      ? 'Gutters blocked'
+                      : `Damp (${hs.dampCount})`}
+          </span>
+        {/each}
+      </div>
+    {/if}
     <div class="row" role="group" aria-label="Building class">
       {#each classList as c (c.id)}
         <button type="button" title={c.description} aria-pressed={(draft.buildingClass ?? 'house') === c.id} onclick={() => pickClass(c.id)}>
@@ -599,6 +632,50 @@
     display: grid;
     gap: 0.8rem;
     font-size: 0.85rem;
+  }
+  .era-prog {
+    display: grid;
+    gap: 0.25rem;
+    padding: 0.4rem 0.65rem;
+    border-radius: 7px;
+    border: 1px solid var(--line);
+    background: var(--sunken);
+    font-size: 0.78rem;
+  }
+  .era-bar {
+    height: 6px;
+    border-radius: 999px;
+    background: rgba(255, 255, 255, 0.1);
+    overflow: hidden;
+  }
+  .era-fill {
+    height: 100%;
+    border-radius: 999px;
+    background: var(--sodium);
+  }
+  .health-strip {
+    gap: 0.35rem;
+  }
+  .h-chip {
+    font-size: 0.72rem;
+    padding: 0.14rem 0.5rem;
+    border-radius: 999px;
+    border: 1px solid var(--line);
+    background: var(--sunken);
+  }
+  .h-chip.sound {
+    border-color: #4f9e6f;
+    color: #b7ebd0;
+  }
+  .h-chip.damp,
+  .h-chip.damaged {
+    border-color: #b88a42;
+    color: #ffe2ad;
+  }
+  .h-chip.burning,
+  .h-chip.breached {
+    border-color: #c7534a;
+    color: #ffc5bf;
   }
   .cols {
     display: grid;

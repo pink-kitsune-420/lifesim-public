@@ -16,6 +16,7 @@ import {
 import {
   containerContents,
   isStormy,
+  knowsTrack,
   MONEY,
   pay,
   pilesHere,
@@ -34,6 +35,7 @@ import { moveHome } from '@lifesim/mod-home';
 import { frameBounds, homely, UNIT } from './frame';
 import {
   altered,
+  costOf,
   drawingOf,
   estimate,
   exteriorDoor,
@@ -99,6 +101,7 @@ import {
   unloadCargoToBag,
   unloadCargoToSite,
 } from './cargo';
+import { clearBlockedGutter, extinguishHouseFire, houseHealthSummary, patchHabitatBreach, repairDamagedPieces, restoreAllPieces } from './living';
 import { machineDef, machineHireCost, machinesFor, registerMachines } from './machines';
 import { METHODS, type BuildMethod } from './methods';
 import { CELL } from './plan';
@@ -110,6 +113,7 @@ export * from './classes';
 export * from './frame';
 export * from './hand';
 export * from './house';
+export * from './living';
 export * from './machines';
 export * from './methods';
 export * from './parts';
@@ -284,6 +288,31 @@ export const building: ModDefinition = {
         { value: 'usual', label: 'What it costs' },
         { value: 'cheap', label: 'A third of that' },
         { value: 'free', label: 'Nothing' },
+      ],
+    });
+    api.worldOption({
+      id: 'building.wear',
+      anytime: true,
+      label: 'Building wear & breaches',
+      type: 'select',
+      default: 'gentle',
+      description: 'How quickly rain, blocked gutters, rot and micrometeoroid breaches affect built structures.',
+      options: [
+        { value: 'off', label: 'Off' },
+        { value: 'gentle', label: 'Gentle' },
+        { value: 'realistic', label: 'Realistic' },
+      ],
+    });
+    api.worldOption({
+      id: 'building.fire',
+      anytime: true,
+      label: 'Building fires',
+      type: 'select',
+      default: 'on',
+      description: 'Whether sparks and hazards can ignite and spread across flammable pieces.',
+      options: [
+        { value: 'on', label: 'On' },
+        { value: 'off', label: 'Off' },
       ],
     });
     registerActionCategory(api, { id: 'Building', group: 'living', order: 126, description: 'A house of your own, from the ground up' });
@@ -1290,6 +1319,175 @@ export const building: ModDefinition = {
         if (!c) return;
         ctx.game.emit('building.house', { gone: c.h.id });
         ctx.game.narrate('You pull up the pegs and roll up the string. Grass will do the rest.', 'info');
+      },
+    });
+
+    api.action({
+      ...base,
+      id: 'building.extinguish',
+      label: 'Put out fire',
+      primary: true,
+      visible: (ctx) => houses(ctx).some((h) => h.fire && Object.keys(h.fire).length > 0),
+      variants: (ctx) =>
+        each(
+          ctx,
+          (h) => !!h.fire && Object.keys(h.fire).length > 0,
+          () => [{ key: 'douse', label: 'Douse the flames', description: 'Put out active fires before they spread or weaken the frame.' }],
+        ),
+      minutes: 15,
+      perform(ctx) {
+        const c = chosen(ctx);
+        if (c) extinguishHouseFire(ctx.game, c.h.id, me(ctx));
+      },
+    });
+
+    api.action({
+      ...base,
+      id: 'building.call-brigade',
+      label: 'Call fire brigade',
+      visible: (ctx) => knowsTrack(ctx.game, 'comms', 'electric') && houses(ctx).some((h) => h.fire && Object.keys(h.fire).length > 0),
+      variants: (ctx) => {
+        const fee = Math.round(35 * costOf(ctx.game));
+        return each(
+          ctx,
+          (h) => !!h.fire && Object.keys(h.fire).length > 0,
+          () => [{ key: 'brigade', label: `Call fire brigade (${money(fee)})`, description: 'Dispatch emergency crews to suppress the fire.' }],
+        );
+      },
+      available: (ctx) => (ctx.game.stat(me(ctx), MONEY) >= Math.round(35 * costOf(ctx.game)) ? true : 'You can’t afford the emergency fee.'),
+      minutes: 10,
+      perform(ctx) {
+        const c = chosen(ctx);
+        if (!c) return;
+        const fee = Math.round(35 * costOf(ctx.game));
+        if (fee > 0) pay(ctx.game, me(ctx), -fee, { with: 'Fire Brigade', category: 'housing', note: 'Fire response' });
+        extinguishHouseFire(ctx.game, c.h.id, me(ctx));
+      },
+    });
+
+    api.action({
+      ...base,
+      id: 'building.patch-breach',
+      label: 'Seal pressure breach',
+      primary: true,
+      visible: (ctx) => houses(ctx).some((h) => !!h.breach),
+      variants: (ctx) =>
+        each(
+          ctx,
+          (h) => !!h.breach,
+          (h) => [{ key: 'seal', label: 'Seal pressure breach', description: `Patch ${h.breach!.cause} breach and restore cabin pressure.` }],
+        ),
+      minutes: 20,
+      perform(ctx) {
+        const c = chosen(ctx);
+        if (c) patchHabitatBreach(ctx.game, c.h.id, me(ctx));
+      },
+    });
+
+    api.action({
+      ...base,
+      id: 'building.clear-gutter',
+      label: 'Clear blocked gutters',
+      visible: (ctx) => houses(ctx).some((h) => !!h.gutterBlocked),
+      variants: (ctx) =>
+        each(
+          ctx,
+          (h) => !!h.gutterBlocked,
+          () => [{ key: 'clear', label: 'Clear blocked gutters', description: 'Flush leaves and grit so rainwater stops soaking the walls.' }],
+        ),
+      minutes: 20,
+      perform(ctx) {
+        const c = chosen(ctx);
+        if (!c) return;
+        if (clearBlockedGutter(ctx.game, c.h.id)) {
+          ctx.game.narrate(`You clear the gutters along ${c.h.name} so rain drains cleanly away.`, 'good');
+        }
+      },
+    });
+
+    api.action({
+      ...base,
+      id: 'building.repair-piece',
+      label: 'Repair worn or damp pieces',
+      visible: (ctx) =>
+        houses(ctx).some((h) => {
+          const sum = houseHealthSummary(ctx.game, h);
+          return sum.damagedCount > 0 || sum.dampCount > 0;
+        }),
+      variants: (ctx) =>
+        each(
+          ctx,
+          (h) => {
+            const sum = houseHealthSummary(ctx.game, h);
+            return sum.damagedCount > 0 || sum.dampCount > 0;
+          },
+          (h) => {
+            const sum = houseHealthSummary(ctx.game, h);
+            return [
+              {
+                key: 'mend',
+                label: 'Repair up to 3 pieces',
+                description: `${sum.damagedCount} worn, ${sum.dampCount} damp. Restores condition and awards trade XP.`,
+              },
+            ];
+          },
+        ),
+      minutes: 30,
+      perform(ctx) {
+        const c = chosen(ctx);
+        if (!c) return;
+        const res = repairDamagedPieces(ctx.game, c.h.id, me(ctx), 3);
+        if (res.repaired.length) {
+          ctx.game.narrate(`You dry and mend ${res.repaired.length} piece${res.repaired.length > 1 ? 's' : ''} at ${c.h.name}.`, 'good');
+        }
+      },
+    });
+
+    api.action({
+      ...base,
+      id: 'building.hire-repair',
+      label: 'Hire contractors to restore building',
+      visible: (ctx) =>
+        !!tradeIn(ctx.world) &&
+        houses(ctx).some((h) => {
+          const sum = houseHealthSummary(ctx.game, h);
+          return sum.damagedCount > 0 || sum.dampCount > 0 || sum.gutterBlocked;
+        }),
+      variants: (ctx) =>
+        each(
+          ctx,
+          (h) => {
+            const sum = houseHealthSummary(ctx.game, h);
+            return sum.damagedCount > 0 || sum.dampCount > 0 || sum.gutterBlocked;
+          },
+          (h) => {
+            const sum = houseHealthSummary(ctx.game, h);
+            const fee = Math.round(Math.max(1, sum.damagedCount + (sum.gutterBlocked ? 1 : 0)) * 18 * costOf(ctx.game));
+            return [
+              {
+                key: 'restore',
+                label: `Hire restoration crew (${money(fee)})`,
+                description: 'Restore every worn or damp piece and clear blocked gutters.',
+              },
+            ];
+          },
+        ),
+      available(ctx) {
+        const c = chosen(ctx);
+        if (!c) return 'Nothing to repair.';
+        const sum = houseHealthSummary(ctx.game, c.h);
+        const fee = Math.round(Math.max(1, sum.damagedCount + (sum.gutterBlocked ? 1 : 0)) * 18 * costOf(ctx.game));
+        return ctx.game.stat(me(ctx), MONEY) >= fee ? true : `Needs ${money(fee)}.`;
+      },
+      minutes: 10,
+      perform(ctx) {
+        const c = chosen(ctx);
+        if (!c) return;
+        const sum = houseHealthSummary(ctx.game, c.h);
+        const fee = Math.round(Math.max(1, sum.damagedCount + (sum.gutterBlocked ? 1 : 0)) * 18 * costOf(ctx.game));
+        if (fee > 0) pay(ctx.game, me(ctx), -fee, { with: tradeIn(ctx.world)?.crew ?? 'Builders', category: 'housing', note: 'Repairs' });
+        restoreAllPieces(ctx.game, c.h.id);
+        ctx.game.narrate(`The restoration crew leaves ${c.h.name} dry, sound, and freshly patched.`, 'good');
       },
     });
 

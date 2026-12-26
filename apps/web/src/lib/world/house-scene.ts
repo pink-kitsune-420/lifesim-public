@@ -7,6 +7,7 @@ import {
   homely,
   HOUSE_PARTS,
   HOUSE_UNIT,
+  STOREY,
   houseBox,
   housesOf,
   lieOfHouse,
@@ -23,7 +24,7 @@ import type { InteriorDetail } from '../display';
 import type { ActivityStation } from './activity-stations';
 import type { LadderSpec } from './house-climb';
 import { furnishHouse, type FurnitureDefLite, type HouseRoomZone } from './house-furnish';
-import { frameParts, heapsOf, houseGeometry, houseSeed, scaffold, scaffoldGeometry, trestles, type HouseLook } from './house-parts';
+import { frameParts, heapsOf, houseGeometry, houseSeed, plinthOf, scaffold, scaffoldGeometry, trestles, type HouseLook } from './house-parts';
 import { cargoVehicleParts, siteMachineParts } from './machine-parts';
 import { isTree, type OutdoorChunk, type OutdoorObject } from './open-world';
 import { box, turnParts, type PropPart } from './prop-parts';
@@ -61,6 +62,11 @@ export const houseLook = (world: World, cx: number, cy: number, interiorMode: In
         h.deliveredAt ?? 0,
         JSON.stringify(h.stock),
         JSON.stringify(h.fittings ?? {}),
+        h.gutterBlocked ? 1 : 0,
+        h.breach?.pieceId ?? '',
+        Object.keys(h.fire ?? {}).length,
+        Object.values(h.damp ?? {}).filter((d) => d >= 10).length,
+        Object.values(h.worn ?? {}).filter((w) => w < 95).length,
         lived(world, h),
       ].join('/');
     })
@@ -151,7 +157,35 @@ export function houseObjects(
   const y = lieOfHouse(world, h).low;
   const rawParts = frameParts(h.frame, h.draft, look);
   const furnished = showInterior ? furnishHouse(world, h, look, y, book.furniture) : { parts: [], solids: [], stations: [], rooms: [] };
-  const parts = furnished.parts.length ? [...rawParts, ...furnished.parts] : rawParts;
+  const plinth = plinthOf(look.fall);
+  const roofTop = tall(rawParts);
+  const overlays: PropPart[] = [];
+  for (const fid of Object.keys(h.fire ?? {})) {
+    const p = h.frame[fid];
+    if (!p) continue;
+    const lx = h.at.x + (p.x + 0.5) * HOUSE_UNIT - b.cx;
+    const lz = h.at.z + (p.z + 0.5) * HOUSE_UNIT - b.cz;
+    const ly = p.kind === 'roof' ? Math.max(plinth + p.level * STOREY + 0.35, roofTop - 0.55) : plinth + p.level * STOREY + 1.1;
+    overlays.push(
+      { s: 'ball', x: lx, y: ly + 0.4, z: lz, w: 0.72, h: 0.95, d: 0.72, c: '#ff7a29', glow: true },
+      { s: 'ball', x: lx, y: ly + 0.85, z: lz, w: 0.42, h: 0.65, d: 0.42, c: '#ffd659', glow: true },
+      { s: 'ball', x: lx + 0.12, y: ly + 1.8, z: lz - 0.1, w: 0.85, h: 0.75, d: 0.85, c: '#3d3c3a' },
+      { s: 'ball', x: lx - 0.18, y: ly + 2.6, z: lz + 0.12, w: 1.05, h: 0.85, d: 1.05, c: '#4d4c49' },
+    );
+  }
+  if (h.breach) {
+    const p = h.frame[h.breach.pieceId];
+    if (p) {
+      const lx = h.at.x + (p.x + 0.5) * HOUSE_UNIT - b.cx;
+      const lz = h.at.z + (p.z + 0.5) * HOUSE_UNIT - b.cz;
+      const ly = p.kind === 'roof' ? Math.max(plinth + p.level * STOREY + 0.35, roofTop - 0.45) : plinth + p.level * STOREY + 1.3;
+      overlays.push(
+        { s: 'cyl', x: lx, y: ly, z: lz, w: 1.15, h: 0.16, d: 1.15, c: '#e05252', glow: true },
+        { s: 'ball', x: lx, y: ly + 0.65, z: lz, w: 0.45, h: 0.65, d: 0.45, c: '#bfefff', glow: true },
+      );
+    }
+  }
+  const parts = [...rawParts, ...furnished.parts, ...overlays];
   const geom = houseGeometry(h, look, y);
   const key = `house:${h.id}`;
   const left = workRemaining(h);
@@ -169,7 +203,8 @@ export function houseObjects(
     .join(',');
   const furnCount = furnished.parts.length;
   const machineStamp = machineKinds.length ? houseSeed(machineKinds.join(',')) % 997 : 0;
-  const stamp = `${Object.keys(h.frame).length}.${left}.${look.light ?? ''}.${openStamp}.${paintHash ? houseSeed(paintHash) % 997 : 0}.${machineStamp}.${delivering ? 1 : 0}.${showInterior ? `i${furnCount}` : 'x'}.${interiorMode}`;
+  const hazardStamp = `${h.gutterBlocked ? 1 : 0}.${h.breach?.pieceId ?? ''}.${Object.keys(h.fire ?? {}).length}`;
+  const stamp = `${Object.keys(h.frame).length}.${left}.${look.light ?? ''}.${openStamp}.${paintHash ? houseSeed(paintHash) % 997 : 0}.${machineStamp}.${delivering ? 1 : 0}.${showInterior ? `i${furnCount}` : 'x'}.${interiorMode}.${hazardStamp}`;
   const things: OutdoorObject[] = [
     {
       id: `${key}!${stamp}`,

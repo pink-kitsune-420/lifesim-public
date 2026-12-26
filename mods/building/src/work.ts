@@ -24,6 +24,7 @@ import {
 import { activeMachinesOn } from './machines';
 import { type PartNeed } from './parts';
 import { effectiveTradeSkill, TRADE_SKILL_ID, tradeForItem } from './trades';
+import { tickLivingStructures } from './living';
 
 export const BUILDING = 'skill.building';
 
@@ -294,6 +295,7 @@ export function runSites(game: Game): void {
       patchHouse(game, id, kept.length ? { machines: kept } : {}, kept.length ? [] : ['machines']);
     }
   }
+  tickLivingStructures(game);
 }
 
 /** When an order placed now arrives. */

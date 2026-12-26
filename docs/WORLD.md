@@ -34,6 +34,14 @@ A world’s **look** (`worldKit`), **era** (`techAge`), **magic**, and individua
 - **Arcane-Industrial** — Medieval/Renaissance masonry paired with crystal-conduit lighting, rune-warmed hearths and guild lifts.
 - **Salvage & Regression** — Mixed remnants of higher-era power and electronics maintained with low-era tools and handcraft.
 
+**Live era progression** (`Settings → World`, off by default) lets a world advance into newer technology ages during play:
+
+- **Off (fixed era)** — Keeps the pack's starting era for the whole life.
+- **Milestone breakthroughs** — Use **Research era breakthrough** (under **Progress**) and build skills or complete off-world surveys to earn points toward the next era.
+- **Accelerated (every few days)** — Automatically pushes progress forward each day as well as through research.
+
+When the threshold is reached, the world advances live, unlocks the next era's building parts, and logs a **History** entry in the **Lore Codex**.
+
 ### Create your own universe
 
 Click **Create Universe** on the title screen (or open **Universe Builder** inside **World & Content Studio**) to build a custom world from a
@@ -264,6 +272,13 @@ Anywhere on open land out of town can be built on, wherever there is room. Three
    The drawing board also supports **Mansions**, **Castles / Keeps** (crenellated stone battlements & watchtowers), **Factories** (steel trusses &
    sawtooth skylights), **Skyscrapers** (up to 10 floors on deep caisson piles with glass curtain walls & a 22 m **tower crane**), **Power Stations**
    (adds `+20 MW` to the district grid), **Waterworks** (`+4 h` tower reserve & refill), and **Sewage Works** (clears active district sewer backups).
+10. **Living structures, hazards & repairs.** Built structures react to weather and damage over time: rain soaks exposed absorbent pieces (worse
+    when gutters clog), drying in fair weather and wearing down soggy parts; fires ignite and spread across flammable pieces (slowed by rain, sped
+    up in storms) and can collapse weakened sections; completed **Habitat Domes** on thin/no-air worlds risk micrometeoroid pressure breaches that
+    depressurize the interior until sealed. Put out flames yourself or **Call fire brigade**, **Clear blocked gutters**, **Seal pressure breach**,
+    **Repair up to 3 pieces** (earning trade XP), or **Hire restoration crew**. Owned-structure health chips appear at the top of the **Drawing
+    board** (`Sound`, `Damp`, `Gutters blocked`, `Worn`, `Burning`, `Breached`), and burning or breached structures show flames, smoke, or hazard
+    plumes in 2.5D/3D. **Settings → World** provides **Building wear & breaches** (`Off`, `Gentle`, `Realistic`) and **Building fires** (`On`, `Off`).
 
 Or **hire builders**. They bring their own material, come six days a week from eight to five, not in storms, and are paid by the evening. When the money runs out,
 so do they. Nobody can be hired in Wrenfield.

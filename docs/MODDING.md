@@ -80,6 +80,13 @@ The `spacecraft` and `building` mods expose modular, replay-safe registries and 
 - **Building classes & parts:** `launch-pad` (`bp.launch-pad`, `'launch-site'` tag, 25% propellant discount), `habitat-dome` (`bp.habitat-dome`, `'pressurized'` tag, breathable indoors on airless worlds), and magic-gated `realm-portal` (`bp.realm-portal`, `'realm-portal'` tag, `spacecraft.realm-gate` crossings) use `footing.launch-pad`, `wall.pressure-hull`, `roof.pressure-dome`, `wiring.life-support`, `plumbing.water-recycler`, `footing.ley-ring`, and `wall.portal-arch`.
 - **Ley-line power, air-wards & realm themes:** `ley-spire` is registered in `power-stations` for clean arcane grids. `mods/magic` adds `air-ward` (`AIR_WARDED` in `air-supplies`) plus built-in themes `arcane-guild` and `high-fey`.
 
+### Living structures & live era progression
+
+- **`House` health fields (`mods/building/src/house.ts`, `living.ts`):** Optional event-sourced fields track `damp` (piece → 0–100 moisture), `gutterBlocked`, `fire` (piece → intensity), and `breach` (`{ pieceId, cause, severity, at }`). Completed `habitat-dome` places toggle between `'pressurized'` and `'depressurized'` based on `h.breach`, and `outOfDoors` in `mods/core-life/src/breathing.ts` treats `'depressurized'` interiors as exposed.
+- **Helpers & world options:** Re-exported from `@lifesim/bundled`: `buildingWearMode`, `buildingFireEnabled`, `houseHealthSummary`, `ignitePiece`, `extinguishHouseFire`, `triggerHabitatBreach`, `patchHabitatBreach`, `clearBlockedGutter`, `repairDamagedPieces`, `restoreAllPieces`, and `tickLivingStructures`. Controlled by `building.wear` (`'off' | 'gentle' | 'realistic'`, default `'gentle'`) and `building.fire` (`'on' | 'off'`, default `'on'`).
+- **Repair & emergency actions:** `building.{extinguish,call-brigade,patch-breach,clear-gutter,repair-piece,hire-repair}` operate on the active owned structure.
+- **Live era progression (`mods/core-life/src/era-progression.ts`):** Controlled by `core-life.era-progression` (`'off' | 'milestone' | 'accelerated'`, default `'off'`). Persists `{ points, lastDay, breakthroughs, unlockedAges }` in `world.flags.eraProgress` via the `core-life.era-progress` event, advances via `core-life.research-era`, daily `core-life.era-tick`, or `recordEraBreakthrough(game, id, label, points)`, and logs `era-advance:<ageId>` entries via `lore.add`.
+
 ### Character actions in a pack
 
 An optional `actions` list adds choices for interacting with another character at the same place. Import the pack

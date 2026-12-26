@@ -8,6 +8,25 @@ Each mod also carries its own semver in its definition; breaking data changes sh
 
 ### Added
 
+- **Living structures (damp, rot, fire, habitat pressure breaches & repairs) & optional live era progression.** Makes player-built
+  houses and off-world habitats react continuously to weather, hazards, and maintenance, and adds an opt-in progression mode for advancing
+  a world's technology age during play (`mods/building/src/{living,house,work,index}.ts`, `mods/core-life/src/{breathing,era-progression,ages,timelines}.ts`,
+  `packages/bundled/src/index.ts`, `apps/web/src/lib/world/house-scene.ts`, `apps/web/src/components/HouseBoard.svelte`):
+  - **Rain, blocked gutters, damp & rot (`mods/building/src/living.ts`):** Tracks per-piece `damp`, `gutterBlocked`, `fire`, and `breach`
+    state on `House` via replay-safe hourly ticks (`tickLivingStructures`). Rain soaks absorbent exposed pieces (accelerated by clogged
+    gutters), dries in fair weather, and slowly weakens damp timber/plaster. Configurable via `building.wear` (`off`, `gentle` default,
+    `realistic`) and `building.fire` (`on` default, `off`).
+  - **Fire spread, collapse & emergency actions:** Flammable pieces can ignite (`ignitePiece`), spread flames to adjacent pieces (slowed
+    by rain, accelerated by storms), and trigger structural collapse via `comesDown` when weakened to `0`. Adds `building.extinguish`,
+    `building.call-brigade`, `building.clear-gutter`, `building.repair-piece` (awarding trade XP), and `building.hire-repair`.
+  - **Off-world pressure breaches & overlays:** Completed `habitat-dome` structures on thin/no-air worlds risk micrometeoroid breaches
+    (`triggerHabitatBreach`) that swap the interior place tag from `'pressurized'` to `'depressurized'` (enforced by `outOfDoors` in
+    `mods/core-life/src/breathing.ts`) until sealed with `building.patch-breach`. Adds flame, smoke, and hazard-ring/steam overlays in
+    `house-scene.ts` positioned above pitched, flat, and dome roofs using `plinthOf`.
+  - **Optional live era progression (`mods/core-life/src/era-progression.ts`):** Adds `core-life.era-progression` (default `'off'`,
+    plus `'milestone'` and `'accelerated'`), the `Progress` action category with `core-life.research-era`, daily `core-life.era-tick`
+    advancement, `eraProgress` event-sourced state, and `lore.add` codex entries upon unlocking a new era. Surfaces a live
+    `era-progress-pill` bar and owned-structure health chips (`structure-health-strip`) in `HouseBoard.svelte`.
 - **Magical, Arcane-Industrial & Solarpunk realm packs (`Highspire`, `Sunreach`, `Glimmerfell`), ley-line crystal spires, Air Ward spell &
   buildable Realm Portals.** Ships three playable realms with clean/arcane power, inter-realm crossings, and custom magic themes
   (`mods/magic/src/{spells,effects,index,themes}.ts`, `mods/power/src/stations.ts`, `packages/bundled/src/{index,power-lines}.ts`,

@@ -76,6 +76,14 @@ export interface House {
   inspected?: boolean;
   /** True once a completed utility building has wired itself into the town grid/water net. */
   utilityOnline?: boolean;
+  /** Per-piece dampness (0 to 100) accumulated during rain when soakable or gutters are blocked. */
+  damp?: Record<string, number>;
+  /** True when debris has blocked the building's gutters during rain/storms. */
+  gutterBlocked?: boolean;
+  /** Actively burning standing pieces keyed by frameId -> intensity (1 to 100). */
+  fire?: Record<string, number>;
+  /** Active off-world pressure breach affecting a pressurized habitat dome. */
+  breach?: { pieceId: string; cause: 'micrometeoroid' | 'thermal' | 'seal'; severity: number; at: number };
   /** Pieces that aren't as good as new, 0 to 100. */
   worn: Record<string, number>;
   at0: number;
@@ -411,7 +419,7 @@ export function placeOfHouse(game: Game, h: House): Place {
       'home',
       'cottage',
       ...classTag,
-      ...(h.buildingClass === 'habitat-dome' ? ['pressurized', 'safe-house', 'breathers'] : []),
+      ...(h.buildingClass === 'habitat-dome' ? [h.breach ? 'depressurized' : 'pressurized', 'safe-house', 'breathers'] : []),
       ...(h.buildingClass === 'launch-pad' ? ['launch-site', 'safe-house', 'breathers'] : []),
       ...(h.buildingClass === 'realm-portal' ? ['realm-portal', 'launch-site', 'safe-house', 'breathers'] : []),
       ...(uses.has('kitchen') ? ['kitchen'] : []),

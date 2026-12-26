@@ -44,4 +44,5 @@ export function registerAges(api: ModApi): void {
   registerTimelines(api);
 }
 
+export * from './era-progression';
 export * from './timelines';
