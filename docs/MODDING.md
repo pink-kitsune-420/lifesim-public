@@ -519,6 +519,30 @@ To have a say in what happens when nobody pays, add to the `claims` registry. Th
 api.registry<Claim>('claims').add({ id: 'my-mod.bailiffs', press: (game, who, { what, owed }) => sendBailiffs(game, who, what, owed) });
 ```
 
+**Electricity** is in `@lifesim/mod-power`. A setting says what its grid is made of, and the land, the wires, the faults and the panels follow:
+
+```ts
+if (api.isLoaded('power'))
+  api.registry<GridDef>('power-grids').add({
+    id: 'hollow', name: 'Hollow Valley Power', districts: ['old-hollow', 'mill-end'], buried: ['old-hollow'],
+    stations: [{ id: 'hollow.wind', kind: 'wind', name: 'The Ridge', mw: 12 }, { id: 'hollow.weir', kind: 'hydro', name: 'Mill Weir', mw: 8 }],
+  });
+```
+
+The kinds are `wind`, `solar`, `hydro`, `coal`, `nuclear` and `reactor`; add your own to `power-stations` with a `gives(world, salt)` from 0 to 1.
+`buried` districts have their cables under the street, `inside` is for a grid with nothing out of doors, and `dead` for one that no longer works,
+which `power-revivals` can bring back in stages. Nothing else has to know about grids: ask `hasPower(world, place)`, `lightsWork(world, place)` or
+`cutIn(world, district)` from `core-life`, which say yes to everything in a world without one. An action that can't be done without power goes in
+`needs-power`. `breakLine(game, line, cause)` cuts a line; everything ends in a `power.change` or `world.mains` event.
+
+**Lamps lit by hand** are `lamp-rounds` in `@lifesim/mod-work`: `{ id, lamps, job?, by }`, where `id` is the district and `lamps` is how many it has at
+most, 0 for none. With a `job`, the street is dark whenever the player who holds it doesn't do the round. `posts` on a job says how many can have it.
+An item tagged `tool:flame` lights a lamp.
+
+**Things with a battery** are `rechargeables` in `core-life`: `{ id, label, hours, runs? }`, where `id` is the item, `hours` is how long it takes to fill
+and `runs` how many minutes it works. `workingTool(game, who, tag)` finds the best tool that runs now, and `useCharge` takes the minutes off. Tag an
+item `charger` or `power-bank` to join in. Actions listed under **Phone** need a phone with battery and signal; add others to `needs-phone`.
+
 For **real orbits**, say how each ground with a port moves. Without it, that choice falls back to a cruise.
 
 ```ts

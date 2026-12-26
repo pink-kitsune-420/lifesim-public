@@ -84,7 +84,7 @@ export function highLines(key: string, map: PowerMap, box: { x0: number; z0: num
   map.pylons.filter(here).forEach((p, i) => out.push(powerObject(`${key}:pylon:${i}`, p.kind === 'end' ? 'line-end' : 'pylon', p.x, height(p.x, p.z), p.z, p.alongX ? 0 : 1)));
   map.substations.filter(here).forEach((s) => out.push(powerObject(`${key}:substation:${s.district}`, 'switchyard', s.x, height(s.x, s.z), s.z)));
   // The telephone people put theirs next door: the power is already there.
-  if (masts) map.substations.filter(here).forEach((s) => out.push(powerObject(`${key}:mast:${s.district}`, 'cell-mast', s.x + 5, height(s.x + 5, s.z - 8), s.z - 8)));
+  if (masts) map.substations.filter(here).forEach((s) => out.push(powerObject(`${key}:mast:${s.district}`, 'cell-mast', s.x + 12, height(s.x + 12, s.z + 2), s.z + 2)));
   map.spans.filter((s) => here(s.a)).forEach((s, i) => {
     const end = (p: Pylon) => ({ x: p.x, z: p.z, y: height(p.x, p.z), alongX: p.alongX, kind: p.kind });
     out.push(strungObject(`${key}:wire:${i}`, { line: s.line, from: s.from, to: s.to, a: end(s.a), b: end(s.b) }));

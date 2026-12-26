@@ -38,6 +38,7 @@ import {
   renderWorldChunkSvg,
   svgMarkupToDataUrl,
 } from './map-svg';
+import type { PowerMap } from './power-lines';
 import { worldMapChunkDb, type WorldMapChunk } from './world-map-chunks';
 import { BUILTIN_POSES, openPoseSvgDataUrl, POSE_CATALOG, renderOpenPosePng, type PoseId } from './pose-rig';
 import { bodyDiagramSvg, itemArtSvg, recipeDishSvg, skillEmblemSvg, stationBackdropSvg, websiteBannerSvg, type ItemArtInput } from './procedural-art';
@@ -530,9 +531,9 @@ export function resolveTownMapAsset(game: Game): { url: string; generated: boole
 }
 
 /** Resolve an AI-generated or procedural SVG City-Atlas tile for one `(cx, cy)` world map chunk. */
-export function resolveChunkMapAsset(chunk: WorldMapChunk): { url: string; generated: boolean; key: string; svgUrl: string } {
+export function resolveChunkMapAsset(chunk: WorldMapChunk, power?: PowerMap): { url: string; generated: boolean; key: string; svgUrl: string } {
   const key = chunkMapSubjectKey(chunk.worldId, chunk.cx, chunk.cy);
-  const svgUrl = svgMarkupToDataUrl(renderWorldChunkSvg(chunk));
+  const svgUrl = svgMarkupToDataUrl(renderWorldChunkSvg(chunk, power ? { power } : {}));
   const stored = assetStore.get(key);
   if (stored) return { url: stored, generated: true, key, svgUrl };
   return { url: svgUrl, generated: false, key, svgUrl };

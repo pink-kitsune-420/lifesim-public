@@ -8,6 +8,19 @@ Each mod also carries its own semver in its definition; breaking data changes sh
 
 ### Added
 
+- **Electricity that comes from somewhere.** Linden City and Harrow Bay run on real power stations out in the country: wind, solar, water, coal
+  and nuclear in Linden, each giving what the hour and the weather allow. High lines on pylons bring it to a substation by every district, and
+  poles carry it down the streets, or cables under them in the old centres. Homes, shops, street lamps and traffic lights all run off it. When a
+  line fails, that part of town goes dark until somebody has mended it; ring up and they come sooner. At home, solar panels, a battery or a
+  petrol generator keep your own lights on. Wrenfield's grid is dead, and can be brought back in three steps. Farlight has its reactors.
+- **Trees and storms take lines down.** A tree felled across the wires cuts the street off, and you are sent the bill. Storms bring lines, boughs
+  and whole trees down by themselves. **Settings → World** says how often the power fails.
+- **Street lamps lit by hand.** In Aldermere they do not light themselves. The Market Ward has one lamplighter, and the post is open: take it, and
+  go round with a flame every evening, or the ward stays dark. Withybrook has a single lantern. Anyone with a tinderbox can light a lamp.
+- **A phone with a battery and a signal.** It charges at home by itself, in a café with a charger, or from a power bank. Every district has a mast,
+  which goes on for four hours when the power is out. Far out, in caves and under water there is no service, and messages wait until there is.
+  Settings can make the battery last longer or for ever, and the signal good everywhere.
+- **Power tools.** An electric chainsaw, a cordless drill and a circular saw do the work faster until their battery is empty.
 - **Look up at the sky in 2D.** From the side view the tilt slider now goes further down than level, and the view rises over the rooftops to the
   clouds, the stars and the moon, which crosses the sky by night and changes shape through the month. Now and then a star falls. Ordinary
   towns have the same moon, stars and clouds in 3D and 2.5D.

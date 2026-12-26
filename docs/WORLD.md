@@ -83,6 +83,34 @@ Buy a **camera drone**, a **carrying drone** or a **rover** where gear is sold (
 
 In Text mode, **Send out a drone** is under **Actions** when you are outdoors.
 
+## Electricity
+
+In Linden City and Harrow Bay the power comes from stations outside town, and you can go and look at them. Wind turbines turn with the wind, solar
+panels sleep at night, and the river drives the weir. **Me** lists what each one gives (under **City Power** in Linden). The town map draws the lines.
+
+High lines run round the town on pylons to a substation by every district. From there poles carry the wires down the streets; in the oldest districts
+they run underground, where no storm can reach them. When something fails, that district loses its lamps, windows, traffic lights, cookers and
+televisions. **Ring up about the power** and it is mended sooner. A tree that falls across a street line brings it down.
+
+At home, solar panels help by day, a battery lasts eight hours, and a generator runs on petrol. How often the power fails by itself is a world
+setting: never, now and then, or often.
+
+Wrenfield has had no power for years. With enough parts it can be brought back, a stage at a time.
+
+### Lamps lit by hand
+
+In Aldermere somebody has to light the street lamps. The Market Ward has one lamplighter's post: ask for it on the square. Your round is from six to
+nine in the evening, except Sundays. Walk up to a lamp and light it, or work the whole shift at once from **Actions**. What you leave dark stays dark.
+Without the job you can still light a lamp if you carry a tinderbox.
+
+### Phone, signal and batteries
+
+A full phone lasts about a day and a half and charges by itself at home while there is power. Elsewhere, use a charger in a café or library, or a
+power bank. Each district has a mast; the bars on the phone fall with distance, in cellars and in storms, and there is none in caves or under water.
+A mast without power goes on for four hours. What people send you meanwhile arrives when you are back in reach.
+
+Electric tools work the same way: they run off their battery, or from the socket at home.
+
 ## Things to do outdoors
 
 - **Farm.** Dig, sow, water, weed and harvest. Rain helps and neglect shows. *How fast things grow* runs from a week or two to as long as it really takes.

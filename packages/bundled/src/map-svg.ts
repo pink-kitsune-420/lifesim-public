@@ -7,6 +7,7 @@ import type { Place, World } from '@lifesim/engine';
 import { WILD_PLACE, type FloorplanLayout, type FloorplanRoom, type StairSide } from '@lifesim/mod-core-life';
 import type { PlacedFurnitureView } from '@lifesim/mod-home';
 import { METRES_PER_UNIT } from './land';
+import type { PowerMap } from './power-lines';
 import { carriageWidth, roadKind, roadWidth } from './roads';
 import { detectWorldBiome, WORLD_CHUNK_SIZE, type TownMapBiome, type WorldMapChunk } from './world-map-chunks';
 
@@ -820,7 +821,61 @@ function drawPlotFootprint(x: number, y: number, w: number, h: number, kind: str
  * Render one 512×512 seamless City-Atlas SVG map tile for a `(cx, cy)` chunk in the infinite world DB.
  * Pass `structureOnly: true` for clean img2img / ControlNet AI painting without street text labels.
  */
-export function renderWorldChunkSvg(chunk: WorldMapChunk, opts: { structureOnly?: boolean } = {}): string {
+/** A power station from above: what it is made of, in outline. */
+function drawWorks(lm: WorldMapChunk['landmarks'][number]): string {
+  const { x, y } = lm;
+  const ring = (r: number, fill: string, stroke: string) =>
+    `<circle cx="${x}" cy="${y}" r="${r}" fill="${fill}" stroke="${stroke}" stroke-width="1.6"/>`;
+  const slab = (w: number, h: number, fill: string, stroke: string) => {
+    const [a, b] = (lm.turns ?? 0) % 2 ? [h, w] : [w, h];
+    return `<rect x="${x - a / 2}" y="${y - b / 2}" width="${a}" height="${b}" rx="2" fill="${fill}" stroke="${stroke}" stroke-width="1.2"/>`;
+  };
+  switch (lm.what) {
+    case 'wind-turbine':
+      return `<g transform="translate(${x} ${y})" stroke="#e6ebee" stroke-width="2.4" stroke-linecap="round"><path d="M0 0 V-17 M0 0 L14.7 8.5 M0 0 L-14.7 8.5"/><circle r="2.6" fill="#e6ebee"/></g>`;
+    case 'solar-row':
+      return slab(48, 9, '#1f4468', '#7fb0d8');
+    case 'cooling-tower':
+      return ring(30, '#8d8a82', '#d8d5cc') + ring(17, '#3d3f42', '#a9a69e');
+    case 'chimney':
+      return ring(6, '#8a6a58', '#d9b8a2');
+    case 'reactor-dome':
+      return ring(27, '#9aa2a6', '#e2e7ea') + ring(12, 'none', '#e2e7ea');
+    case 'coal-heap':
+      return `<ellipse cx="${x}" cy="${y}" rx="19" ry="12" fill="#17181a" stroke="#4a4b50" stroke-width="1.2"/>`;
+    case 'boiler-house':
+    case 'turbine-hall':
+      return slab(82, 42, '#5b4c45', '#b59a88');
+    case 'turbine-house':
+      return slab(35, 19, '#6a5a4c', '#c2a88c');
+    case 'switchyard':
+      return slab(40, 29, 'rgba(120,128,126,0.55)', '#aab4b2');
+    case 'weir':
+      return slab(7, 24, '#8d918f', '#d5dad8');
+    default:
+      return '';
+  }
+}
+/** The high lines that cross a tile, and the substations on it. A mast by one is where the telephone gets its signal. */
+export function drawPower(chunk: Pick<WorldMapChunk, 'cx' | 'cy'>, map: PowerMap): string {
+  const S = WORLD_CHUNK_SIZE;
+  const at = (p: { x: number; z: number }): [number, number] => [p.x / METRES_PER_UNIT - chunk.cx * S, p.z / METRES_PER_UNIT - chunk.cy * S];
+  const near = ([x, y]: [number, number]) => x > -130 && x < S + 130 && y > -130 && y < S + 130;
+  const f = (n: number) => n.toFixed(1);
+  const wires = map.spans
+    .map((s) => [at(s.a), at(s.b)] as const)
+    .filter(([a, b]) => near(a) || near(b))
+    .map(([a, b]) => `M ${f(a[0])} ${f(a[1])} L ${f(b[0])} ${f(b[1])}`);
+  const feet = map.pylons.map(at).filter(near).map(([x, y]) => `<rect x="${f(x - 3)}" y="${f(y - 3)}" width="6" height="6"/>`); // prettier-ignore
+  const yards = map.substations
+    .map(at)
+    .filter(near)
+    .map(([x, y]) => `<rect x="${f(x - 20)}" y="${f(y - 14)}" width="40" height="28" rx="2" fill="#4c5553" stroke="#e8c65a" stroke-width="1.4"/><path d="M ${f(x + 3)} ${f(y - 10)} l -9 12 h 6 l -3 9 l 9 -12 h -6 Z" fill="#e8c65a"/>`); // prettier-ignore
+  if (!wires.length && !yards.length) return '';
+  return `<g class="power"><path d="${wires.join(' ')}" fill="none" stroke="#c9b26a" stroke-opacity="0.75" stroke-width="1.6" stroke-dasharray="9 4"/><g fill="#c9b26a">${feet.join('')}</g>${yards.join('')}</g>`;
+}
+
+export function renderWorldChunkSvg(chunk: WorldMapChunk, opts: { structureOnly?: boolean; power?: PowerMap } = {}): string {
   const S = WORLD_CHUNK_SIZE;
   const structureOnly = !!opts.structureOnly;
   const uid = `ch_${chunk.cx}_${chunk.cy}`.replace(/-/g, 'm');
@@ -886,6 +941,7 @@ export function renderWorldChunkSvg(chunk: WorldMapChunk, opts: { structureOnly?
   // Landmarks (waterways, parks, bridges, countryside groves, hills, lighthouses, coast piers)
   const landmarksSvg = chunk.landmarks
     .map((lm) => {
+      if (lm.kind === 'prop') return chunk.works ? drawWorks(lm) : '';
       if (lm.kind === 'water-body') {
         if (lm.path) {
           if (chunk.biome === 'harbour-town') {
@@ -1041,5 +1097,5 @@ export function renderWorldChunkSvg(chunk: WorldMapChunk, opts: { structureOnly?
     .join('');
   const plotsSvg = chunk.plots.map((pl) => drawPlotFootprint(pl.x, pl.y, pl.w, pl.h, pl.kind)).join('');
 
-  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${S} ${S}">${defs}${bg}${cityBlocks}${landmarksSvg}${roadsSvg}${infillSvg}${plotsSvg}</svg>`;
+  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${S} ${S}">${defs}${bg}${cityBlocks}${landmarksSvg}${roadsSvg}${infillSvg}${plotsSvg}${opts.power ? drawPower(chunk, opts.power) : ''}</svg>`;
 }
