@@ -44,12 +44,31 @@ import {
   type LawDef,
 } from './areas';
 import { marketPriceFactor, marketPriceLabel, registerDiplomacy, syncCivicStreets, TREATY_LABEL, treatiesForArea } from './diplomacy';
+import {
+  canTableCouncilMotion,
+  claimBountyContract,
+  completeBountyContract,
+  contestCourtCase,
+  courtThemeForArea,
+  openBountiesOf,
+  openCasesOf,
+  openMotionsOf,
+  payCourtFine,
+  primaryJusticeAreaAt,
+  resolveCouncilMotion,
+  smugglingRiskOf,
+  speakOnMotion,
+  stepCivicJustice,
+  tableCouncilMotion,
+  type CivicJusticeState,
+} from './justice';
 import { LAWS } from './laws';
 import { checkPatrolEncounter, ensurePatrolGuards, patrolGuardsInArea, patrolMetaOf, registerPatrols } from './patrols';
 import { changeable, count, namesFor, nextAfter, standingFor, takeOffice } from './votes';
 
 export * from './areas';
 export * from './diplomacy';
+export * from './justice';
 export { LAWS } from './laws';
 export * from './patrols';
 export * from './votes';
@@ -223,6 +242,13 @@ export const governments: ModDefinition = {
       id: 'government.did',
       reduce: (w, d) => change(w, d.area, (s) => ({ ...s, [d.what]: { ...s[d.what], [d.who]: d.day } })),
     });
+    api.event<{ state: CivicJusticeState }>({
+      id: 'government.justice',
+      reduce: (w, d) => {
+        w.flags.civicJustice = structuredClone(d.state) as never;
+      },
+      describe: () => null,
+    });
 
     registerDiplomacy(api);
     registerPatrols(api);
@@ -248,6 +274,7 @@ export const governments: ModDefinition = {
       run(game) {
         ensurePatrolGuards(game);
         syncCivicStreets(game);
+        stepCivicJustice(game);
       },
     });
     api.system({
@@ -461,6 +488,121 @@ export const governments: ModDefinition = {
       },
     });
 
+    api.action({
+      id: 'governments.table-motion',
+      label: 'Table council motion',
+      category: 'Government',
+      minutes: 15,
+      visible: (ctx) => !!ctx.actor.isPlayer && canTableCouncilMotion(ctx.game, primaryJusticeAreaAt(ctx.game, ctx.place.id) ?? undefined),
+      variants: (ctx) => {
+        const areaId = primaryJusticeAreaAt(ctx.game, ctx.place.id);
+        const area = areaId ? areaOf(ctx.game, areaId) : undefined;
+        if (!area) return [];
+        return changeable(ctx.game, area)
+          .slice(0, 8)
+          .map(({ law, choice }) => ({
+            key: `${area.id}:${law.id}:${choice.id}`,
+            label: `Motion: ${law.label} → ${choice.label}`,
+            description: law.about,
+          }));
+      },
+      perform(ctx) {
+        const [areaId, lawId, choiceId] = (ctx.variant?.key ?? '').split(':');
+        if (!areaId || !lawId || !choiceId) return;
+        const r = tableCouncilMotion(ctx.game, areaId, lawId, choiceId, ctx.actor.id);
+        if (!r.ok) ctx.game.narrate(r.reason ?? 'Could not table motion.', 'warn');
+      },
+    });
+
+    api.action({
+      id: 'governments.council-speech',
+      label: 'Speak on council motion',
+      category: 'Government',
+      minutes: 15,
+      visible: (ctx) => !!ctx.actor.isPlayer && openMotionsOf(ctx.game.world).length > 0,
+      variants: (ctx) =>
+        openMotionsOf(ctx.game.world).flatMap((m) => [
+          { key: `support:${m.id}`, label: `Back: ${m.label}` },
+          { key: `oppose:${m.id}`, label: `Oppose: ${m.label}` },
+        ]),
+      perform(ctx) {
+        const [stance, ...rest] = (ctx.variant?.key ?? '').split(':');
+        const motionId = rest.join(':');
+        if (!motionId) return;
+        const r = speakOnMotion(ctx.game, motionId, ctx.actor.id, stance === 'oppose' ? 'oppose' : 'support');
+        if (!r.ok) ctx.game.narrate(r.reason ?? 'Could not speak on motion.', 'warn');
+      },
+    });
+
+    api.action({
+      id: 'governments.resolve-motion',
+      label: 'Call council vote',
+      category: 'Government',
+      minutes: 10,
+      visible: (ctx) => !!ctx.actor.isPlayer && openMotionsOf(ctx.game.world).length > 0,
+      variants: (ctx) => openMotionsOf(ctx.game.world).map((m) => ({ key: m.id, label: `Vote on: ${m.label}` })),
+      perform(ctx) {
+        const motionId = ctx.variant?.key ?? '';
+        const r = resolveCouncilMotion(ctx.game, motionId);
+        if (!r.ok) ctx.game.narrate(r.reason ?? 'Could not call vote.', 'warn');
+      },
+    });
+
+    api.action({
+      id: 'governments.court-docket',
+      label: 'Check court docket',
+      category: 'Government',
+      minutes: 15,
+      visible: (ctx) => !!ctx.actor.isPlayer && !!primaryJusticeAreaAt(ctx.game, ctx.place.id),
+      variants: (ctx) => {
+        const areaId = primaryJusticeAreaAt(ctx.game, ctx.place.id);
+        const cases = openCasesOf(ctx.game.world, areaId ?? undefined);
+        const out = cases.flatMap((c) => [
+          { key: `pay:${c.id}`, label: `Pay fine (${money(c.fine)}): ${c.summary}` },
+          { key: `contest:${c.id}`, label: `Contest hearing: ${c.summary}` },
+        ]);
+        if (!out.length) return [{ key: 'inspect', label: 'Inspect empty docket' }];
+        return out;
+      },
+      perform(ctx) {
+        const key = ctx.variant?.key ?? 'inspect';
+        if (key === 'inspect') {
+          const areaId = primaryJusticeAreaAt(ctx.game, ctx.place.id);
+          const theme = areaId ? courtThemeForArea(ctx.game, areaId) : null;
+          ctx.game.narrate(`${theme?.courtName ?? 'Court'} docket is clear today.`, 'info');
+          return;
+        }
+        const [op, ...rest] = key.split(':');
+        const caseId = rest.join(':');
+        if (op === 'pay') {
+          const r = payCourtFine(ctx.game, caseId, ctx.actor.id);
+          if (!r.ok) ctx.game.narrate(r.reason ?? 'Could not pay fine.', 'warn');
+        } else {
+          const r = contestCourtCase(ctx.game, caseId, ctx.actor.id, 'advocate');
+          if (!r.ok) ctx.game.narrate(r.reason ?? 'Could not contest case.', 'warn');
+        }
+      },
+    });
+
+    api.action({
+      id: 'governments.bounty',
+      label: 'Civic peacekeeping contract',
+      category: 'Government',
+      minutes: 30,
+      visible: (ctx) => !!ctx.actor.isPlayer && openBountiesOf(ctx.game.world).length > 0,
+      variants: (ctx) =>
+        openBountiesOf(ctx.game.world).map((b) => ({
+          key: `${b.status === 'claimed' ? 'complete' : 'claim'}:${b.id}`,
+          label: `${b.status === 'claimed' ? 'Complete' : 'Claim'}: ${b.title} (${money(b.reward)})`,
+        })),
+      perform(ctx) {
+        const [op, ...rest] = (ctx.variant?.key ?? '').split(':');
+        const id = rest.join(':');
+        if (op === 'complete') completeBountyContract(ctx.game, id, ctx.actor.id);
+        else claimBountyContract(ctx.game, id, ctx.actor.id);
+      },
+    });
+
     // ---- what you see
     api.panel({
       id: 'governments.here',
@@ -509,6 +651,22 @@ export const governments: ModDefinition = {
                       { label: 'Patrols', value: guardLine },
                       { label: 'Market', value: mktText },
                       { label: 'Treaties', value: treatyText },
+                      { label: 'Court', value: `${courtThemeForArea(game, a.id).courtName} (${openCasesOf(game.world, a.id).length} open)` },
+                      {
+                        label: 'Council motions',
+                        value:
+                          openMotionsOf(game.world, a.id)
+                            .map((m) => m.label)
+                            .join('; ') || 'None open',
+                      },
+                      { label: 'Smuggling risk', value: `${smugglingRiskOf(game.world, a.id)}%` },
+                      {
+                        label: 'Bounties',
+                        value:
+                          openBountiesOf(game.world, a.id)
+                            .map((b) => `${b.title} (${money(b.reward)})`)
+                            .join('; ') || 'None',
+                      },
                       ...own.map((l) => ({ label: l.label, value: lawIn(game, a, l).label })),
                     ],
                   },

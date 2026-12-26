@@ -11,7 +11,18 @@ export type TownLifeMode = 'living' | 'quiet' | 'off';
 export const TOWN_LIFE_MODE = 'core-life.town-life';
 export const TOWN_LIFE_STATE = 'townLife';
 
-export type TownAlertKind = 'fire' | 'storm' | 'market-day' | 'council-debate' | 'supply-shortage' | 'sanitation' | 'garden' | 'forage' | 'daily';
+export type TownAlertKind =
+  | 'fire'
+  | 'storm'
+  | 'market-day'
+  | 'council-debate'
+  | 'court-ruling'
+  | 'smuggling'
+  | 'supply-shortage'
+  | 'sanitation'
+  | 'garden'
+  | 'forage'
+  | 'daily';
 
 export interface TownGathering {
   kind: 'market-day' | 'council-debate';
@@ -65,6 +76,16 @@ const CHATTER_LINES: Readonly<Record<TownAlertKind, readonly string[]>> = {
     'The Council should hear from the whole ward tonight.',
     'Let us see how the motion on upkeep goes.',
     'Good turnout at the forum this Thursday.',
+  ],
+  'court-ruling': [
+    'Did you hear the latest ruling posted at the docket?',
+    'The magistrate kept a firm hand on today’s hearing.',
+    'Folks are still debating that court verdict down the lane.',
+  ],
+  smuggling: [
+    'Strict tariffs have rumor mills buzzing about unstamped freight.',
+    'Watch patrols are checking every cart after dusk.',
+    'Keep your paperwork tidy with these duties on.',
   ],
   'supply-shortage': [
     'Shelves looked awfully bare at the shop earlier.',
@@ -125,6 +146,9 @@ interface DuckSignals {
   shortages: { placeId: string; district?: string }[];
   sanitationIssues: { district: string; overflowing: boolean; fill: number }[];
   curfews: string[];
+  openMotions: number;
+  smugglingHigh: boolean;
+  recentRuling: boolean;
 }
 
 function readWorldSignals(world: World, district?: string): DuckSignals {
@@ -186,7 +210,23 @@ function readWorldSignals(world: World, district?: string): DuckSignals {
     }
   }
 
-  return { fires, storm: isStormy(world), shortages, sanitationIssues, curfews };
+  let openMotions = 0;
+  let smugglingHigh = false;
+  let recentRuling = false;
+  const justice = flags.civicJustice as
+    | {
+        motions?: Record<string, { status?: string }>;
+        cases?: Record<string, { status?: string }>;
+        smugglingRisk?: Record<string, number>;
+      }
+    | undefined;
+  if (justice && typeof justice === 'object') {
+    openMotions = Object.values(justice.motions ?? {}).filter((m) => m?.status === 'open').length;
+    smugglingHigh = Object.values(justice.smugglingRisk ?? {}).some((v) => (v ?? 0) >= 45);
+    recentRuling = Object.values(justice.cases ?? {}).some((c) => c?.status === 'contested-won' || c?.status === 'contested-lost');
+  }
+
+  return { fires, storm: isStormy(world), shortages, sanitationIssues, curfews, openMotions, smugglingHigh, recentRuling };
 }
 
 /** Concise town mood observations for AI dialogue continuity and narration hooks. Pure and circular-import free. */
@@ -202,6 +242,15 @@ export function townMoodNotes(game: Game, district?: string): string[] {
   const gathering = townLifeOf(game.world).activeGathering;
   if (gathering && (!district || gathering.district === district)) {
     notes.push(`${gathering.label} is underway at ${gathering.venueName}`);
+  }
+  if (sig.openMotions > 0) {
+    notes.push(`${sig.openMotions} live Council motion${sig.openMotions === 1 ? ' is' : 's are'} under debate`);
+  }
+  if (sig.smugglingHigh) {
+    notes.push('strict tariffs or curfews have sparked smuggling rumors around town');
+  }
+  if (sig.recentRuling) {
+    notes.push('a recent court ruling is still the talk of the district');
   }
   if (sig.shortages.length) {
     notes.push('local shops are feeling a supply shortage');
@@ -330,15 +379,19 @@ export function stepTownLife(game: Game): boolean {
         ? 'market-day'
         : activeGathering?.kind === 'council-debate'
           ? 'council-debate'
-          : sig.shortages.length
-            ? 'supply-shortage'
-            : sig.sanitationIssues.length
-              ? 'sanitation'
-              : tod >= 420 && tod <= 1140
-                ? bucket % 2 === 0
-                  ? 'garden'
-                  : 'forage'
-                : 'daily';
+          : sig.smugglingHigh
+            ? 'smuggling'
+            : sig.recentRuling
+              ? 'court-ruling'
+              : sig.shortages.length
+                ? 'supply-shortage'
+                : sig.sanitationIssues.length
+                  ? 'sanitation'
+                  : tod >= 420 && tod <= 1140
+                    ? bucket % 2 === 0
+                      ? 'garden'
+                      : 'forage'
+                    : 'daily';
 
   const speakersPool = Object.values(game.world.characters)
     .filter((c) => !c.isPlayer && !c.flags.fallen && !c.flags.lost)

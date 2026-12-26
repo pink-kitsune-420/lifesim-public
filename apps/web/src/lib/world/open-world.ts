@@ -3,6 +3,7 @@ import { buildingHazardOverlays, brigadeRigParts } from './hazard-props';
 import { vehicleWorkshopParts } from './garage-props';
 import { gatheringParts } from './gathering-props';
 import { businessSignboardParts } from './business-props';
+import { justicePropParts } from './justice-props';
 import { industryFacilityParts } from './industry-props';
 import { asPowered, highLines, powerLook, powerObject, relit, strungObject, underLine, type Strung } from './power-scene';
 import { GAS_SIZES, isGasProp } from './gas-props';
@@ -34,12 +35,15 @@ import {
   facilitiesOf,
   HOUSE_UNIT,
   incidentAt,
+  inferCivicEraStyle,
   inferVehicleEra,
+  JUSTICE_THEMES,
   sanitationAtDistrict,
   townLifeOf,
   WORKSHOP_THEME,
   type BrigadeStyle,
   type BusinessKind,
+  type CivicEraStyle,
   type FacilityKind,
   type IndustryEra,
   type SanitationEra,
@@ -266,6 +270,19 @@ export interface OutdoorChunk {
   gatheringSpots?: GatheringSpot[];
   /** Player-owned or leased business signboards and staff shift anchors on this tile. */
   businessSpots?: BusinessSpot[];
+  /** Era-matched courts, magistrate notice pillars, constable desks, ward obelisks, and tribunal kiosks. */
+  justiceSpots?: JusticeSpot[];
+}
+
+export interface JusticeSpot {
+  id: string;
+  era: CivicEraStyle;
+  label: string;
+  district: string;
+  placeId: string;
+  x: number;
+  y: number;
+  z: number;
 }
 
 export interface BusinessSpot {
@@ -2595,6 +2612,58 @@ export class OpenWorld implements ChunkStreamer {
       .filter((b) => Math.hypot(b.x - x, b.z - z) <= rangeM)
       .sort((a, b) => Math.hypot(a.x - x, a.z - z) - Math.hypot(b.x - x, b.z - z));
   }
+  justiceNear(x: number, z: number, rangeM: number): JusticeSpot[] {
+    return this.near(x, z, rangeM)
+      .flatMap((c) => c.justiceSpots ?? [])
+      .filter((j) => Math.hypot(j.x - x, j.z - z) <= rangeM)
+      .sort((a, b) => Math.hypot(a.x - x, a.z - z) - Math.hypot(b.x - x, b.z - z));
+  }
+  private withJusticeProps(c: OutdoorChunk): OutdoorChunk {
+    if (!c.district || !c.doors.length) return c;
+    const civic = civicStreetOf(this.world, c.district);
+    const door =
+      c.doors.find((d) => this.world.places[d.placeId]?.tags.some((t) => /civic|hall|government|court|square|park/.test(t))) ??
+      c.doors.find((d) => this.world.places[d.placeId]?.public) ??
+      c.doors[0];
+    if (!door) return c;
+    const offsets: readonly [number, number][] = [
+      [-6.5, 6.5],
+      [6.5, 6.5],
+      [-7.5, -5.5],
+      [7.5, -5.5],
+      [-10.5, 0],
+      [10.5, 0],
+      [0, -9.5],
+      [0, 10.5],
+    ];
+    const solidFree = (x: number, z: number) => !c.solids.some((s) => s.maxX > x - 2.3 && s.minX < x + 2.3 && s.maxZ > z - 1.9 && s.minZ < z + 1.9);
+    const roadFree = (x: number, z: number) =>
+      ![
+        [0, 0],
+        [-2.2, 0],
+        [2.2, 0],
+        [0, -1.8],
+        [0, 1.8],
+      ].some(([ox, oz]) => c.wayAt(x + ox, z + oz) === 'road');
+    const picked = offsets.find(([dx, dz]) => solidFree(door.x + dx, door.z + dz) && roadFree(door.x + dx, door.z + dz)) ??
+      offsets.find(([dx, dz]) => solidFree(door.x + dx, door.z + dz)) ?? [-6.5, 6.5];
+    const jx = door.x + picked[0];
+    const jz = door.z + picked[1];
+    const jy = c.land?.patch.at(jx, jz) ?? 0;
+    const era = civic?.eraStyle ?? inferCivicEraStyle(this.world, c.district);
+    const theme = JUSTICE_THEMES[era];
+    const parts = justicePropParts(era);
+    const h = parts.reduce((m, p) => Math.max(m, p.y + p.h), 3.0);
+    const id = `${c.key}:justice:${c.district}`;
+    const obj: OutdoorObject = { id, kind: 'site', x: jx, y: jy, z: jz, w: 4.0, d: 3.0, h, parts, solid: true };
+    const spot: JusticeSpot = { id, era, label: theme.courtName, district: c.district, placeId: door.placeId, x: jx, y: jy, z: jz };
+    return {
+      ...c,
+      objects: [...c.objects, obj],
+      solids: [...c.solids, { minX: jx - 2.0, maxX: jx + 2.0, minZ: jz - 1.5, maxZ: jz + 1.5, baseM: jy, heightM: h }],
+      justiceSpots: [...(c.justiceSpots ?? []), spot],
+    };
+  }
   private withOwnedBusinesses(c: OutdoorChunk): OutdoorChunk {
     const list = businessesOf(this.world).filter((b) => b.district === c.district);
     if (!list.length || !c.doors.length) return c;
@@ -3171,22 +3240,24 @@ export class OpenWorld implements ChunkStreamer {
   }
   private asCut(whole: OutdoorChunk): OutdoorChunk {
     const { look } = this;
-    const c = this.withOwnedBusinesses(
-      this.withTownGatherings(
-        this.withSanitationSites(
-          this.withVehicleWorkshops(
-            this.withIndustrySites(
-              this.withBuildingHazards(
-                this.withCivicStreets(
-                  this.withLaunchRockets(
-                    withHouses(
-                      this.world,
-                      whole,
-                      this.houseBook,
-                      (o) => (look ? seasonalParts(o.kind, o.id, o.parts, look) : o.parts),
-                      this.openedDoors,
-                      this.getInteriorMode(),
-                      this.insideHouses,
+    const c = this.withJusticeProps(
+      this.withOwnedBusinesses(
+        this.withTownGatherings(
+          this.withSanitationSites(
+            this.withVehicleWorkshops(
+              this.withIndustrySites(
+                this.withBuildingHazards(
+                  this.withCivicStreets(
+                    this.withLaunchRockets(
+                      withHouses(
+                        this.world,
+                        whole,
+                        this.houseBook,
+                        (o) => (look ? seasonalParts(o.kind, o.id, o.parts, look) : o.parts),
+                        this.openedDoors,
+                        this.getInteriorMode(),
+                        this.insideHouses,
+                      ),
                     ),
                   ),
                 ),
@@ -3239,7 +3310,8 @@ export class OpenWorld implements ChunkStreamer {
   wetness = 0;
   /** The power, water or gas has gone or come back, somebody has lit a lamp, or a line is down: only the streets it shows in change. */
   private checkPower(): void {
-    const { mains, power, taps, water, sanitation, gas, gasNet, civicStreets, buildingIncidents, industry, businesses, townLife } = this.world.flags;
+    const { mains, power, taps, water, sanitation, gas, gasNet, civicStreets, civicJustice, buildingIncidents, industry, businesses, townLife } =
+      this.world.flags;
     // What burns until a certain time goes out by itself.
     const now = [
       mains,
@@ -3250,6 +3322,7 @@ export class OpenWorld implements ChunkStreamer {
       gas,
       gasNet,
       civicStreets,
+      civicJustice,
       buildingIncidents,
       industry,
       businesses,

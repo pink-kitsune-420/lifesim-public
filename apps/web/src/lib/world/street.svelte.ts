@@ -616,6 +616,7 @@ export class StreetState {
     else if (i.kind === 'sanitation') void this.useSanitation(i);
     else if (i.kind === 'gathering') void this.useGathering(i);
     else if (i.kind === 'business') void this.useBusiness(i);
+    else if (i.kind === 'justice') void this.useJustice(i);
     else if (i.kind === 'isru' || i.kind === 'hydro') void this.useIsru(i);
     else if (i.kind === 'adrift') void this.atHull(i);
     else if (i.kind === 'way') this.usePortal(i.portal!, true);
@@ -797,6 +798,20 @@ export class StreetState {
       const res = await session.perform(i.target);
       if (!res.ok) this.notice = res.reason ?? 'Open Ownership → Businesses to manage this venue.';
       else this.notice = `${i.label}: shift worked — manage roster & P&L in Ownership → Businesses.`;
+    } finally {
+      this.busy = false;
+    }
+  }
+
+  private async useJustice(i: Interactable): Promise<void> {
+    if (this.busy || !i.target) return;
+    this.busy = true;
+    try {
+      this.ctrl?.noteBeside(i.beside ?? []);
+      session.mutate((g) => recordWorldPosition(g));
+      const res = await session.perform(i.target);
+      if (!res.ok) this.notice = res.reason ?? 'Check Me → Where you live for active council motions & court docket.';
+      else this.notice = `${i.verb}: ${i.label}.`;
     } finally {
       this.busy = false;
     }

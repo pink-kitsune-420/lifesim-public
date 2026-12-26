@@ -7,6 +7,7 @@ import { groupsWith } from '@lifesim/mod-factions';
 import { AXES } from '@lifesim/mod-social';
 import { areasAt, areasOf, governmentOf, lawAt, lawIn, lawsOf, type AreaDef } from './areas';
 import { inferCivicEraStyle, marketPriceFactor, marketPriceLabel, TREATY_LABEL, treatiesForArea, type CivicEraStyle } from './diplomacy';
+import { fileCourtCase } from './justice';
 
 export const PATROL_WARNINGS = 'patrolWarnings';
 
@@ -239,6 +240,7 @@ export function checkPatrolEncounter(game: Game, playerId: Id): void {
       if (prevWarn && prevWarn.reason === 'curfew' && prevWarn.areaId === area.id) {
         const elapsed = game.world.time - prevWarn.at;
         if (elapsed >= 30 && elapsed < 90) {
+          fileCourtCase(game, area.id, playerId, 'curfew', 'Curfew violation citation', curfewLaw.value);
           layCharge(
             game,
             playerId,

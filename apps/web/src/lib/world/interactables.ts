@@ -136,6 +136,7 @@ export interface Interactable {
     | 'sanitation'
     | 'gathering'
     | 'business'
+    | 'justice'
     | 'isru'
     | 'hydro'
     | 'deck'
@@ -1092,6 +1093,34 @@ function nearby(game: Game, ctrl: WorldController, everything: boolean): Interac
         target: 'core-life.join-town-gathering||',
         beside: [`gathering:${g.kind}`],
       });
+      if (g.kind === 'council-debate') {
+        out.push({
+          id: `justice:council-motion:${g.id}`,
+          kind: 'justice',
+          label: `${g.label} Podium`,
+          detail: 'Table or debate a live civic law motion',
+          verb: 'Debate Council Motion',
+          x: g.x,
+          z: g.z,
+          blocked: null,
+          target: 'governments.table-motion||',
+          beside: ['gathering:council-debate'],
+        });
+      }
+    }
+    for (const j of ctrl.getOpenWorld().justiceNear(me.x, me.z, reach(6.8))) {
+      out.push({
+        id: `justice:${j.id}`,
+        kind: 'justice',
+        label: j.label,
+        detail: 'Court docket, fines, hearings & civic bounties',
+        verb: 'Attend hearing / Check docket',
+        x: j.x,
+        z: j.z,
+        blocked: null,
+        target: 'governments.court-docket|inspect|',
+        beside: [`justice:${j.district}`],
+      });
     }
     for (const b of ctrl.getOpenWorld().businessesNear(me.x, me.z, reach(5.8))) {
       out.push({
@@ -1594,6 +1623,7 @@ function nearby(game: Game, ctrl: WorldController, everything: boolean): Interac
     sanitation: 0.28,
     gathering: 0.22,
     business: 0.26,
+    justice: 0.25,
     isru: 0.4,
     hydro: 0.35,
     adrift: 0,
@@ -1643,6 +1673,7 @@ function nearby(game: Game, ctrl: WorldController, everything: boolean): Interac
     sanitation: 0.08,
     gathering: 0.04,
     business: 0.06,
+    justice: 0.05,
     isru: 0.15,
     hydro: 0.15,
     land: 9,
