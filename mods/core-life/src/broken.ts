@@ -3,6 +3,7 @@
 // somebody else's, whoever did it has to answer for it.
 
 import { MINUTES_PER_DAY, money, owns, type ActionCtx, type Game, type Id, type ModApi, type World } from '@lifesim/engine';
+import { useCharge, workingTool } from './charge';
 import { MONEY, pay } from './ledger';
 import { say } from './lines';
 import { registerActionCategory } from './navigation';
@@ -188,7 +189,7 @@ export function registerBroken(api: ModApi): void {
       if (!boards(game, actor.id)) return `It takes ${BOARDS} planks.`;
       return game.stat(actor.id, 'need.energy') >= 20 || 'You are too tired to be up on a roof.';
     },
-    minutes: (ctx) => (ctx.variant?.key === 'roofer' ? 20 : 240),
+    minutes: (ctx) => (ctx.variant?.key === 'roofer' ? 20 : workingTool(ctx.game, ctx.actor.id, 'tool:power') ? 150 : 240),
     tick(ctx, m) {
       if (ctx.variant?.key === 'self') ctx.game.addStats(ctx.actor.id, { 'need.energy': (-10 * m) / 60, 'need.hygiene': (-8 * m) / 60 });
     },
@@ -201,6 +202,8 @@ export function registerBroken(api: ModApi): void {
         const wood = boards(game, actor.id);
         if (!wood) return;
         game.give(actor.id, wood, -BOARDS);
+        const drill = workingTool(game, actor.id, 'tool:power');
+        if (drill) useCharge(game, actor.id, drill, 40);
       }
       mendThing(game, b.id);
       game.narrate(say(game, ctx.variant?.key === 'roofer' ? 'core-life.mend.roofer' : 'core-life.mend.self', {}, { who: actor.id }), 'good');

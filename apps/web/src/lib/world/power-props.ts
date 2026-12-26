@@ -21,6 +21,7 @@ const KINDS = [
   'turbine-house',
   'weir',
   'power-cabinet',
+  'cell-mast',
 ] as const;
 export type PowerKind = (typeof KINDS)[number];
 const known = new Set<string>(KINDS);
@@ -44,6 +45,7 @@ export const POWER_SIZES: Record<PowerKind, [number, number]> = {
   'turbine-house': [13, 7],
   weir: [2.4, 8.4],
   'power-cabinet': [1.2, 0.5],
+  'cell-mast': [2, 2],
 };
 
 const STEEL = '#8f989f';
@@ -89,6 +91,23 @@ function hall(w: number, d: number, h: number, wall: string, roof: string): Prop
 
 export function buildPowerProp(kind: PowerKind, w: number, d: number): PropPart[] {
   switch (kind) {
+    case 'cell-mast': {
+      // A steel pole with three sides of aerials at the top, a dish, a lamp for aircraft and a cabinet at the foot.
+      const out: PropPart[] = [
+        cyl(0, 0, 0, 1.5, 0.25, CONCRETE),
+        { ...cyl(0, 0.25, 0, 0.62, 19.5, STEEL, 0.55), line: true },
+        cyl(0, 16.4, 0, 1.5, 0.08, STEEL_DARK),
+        cyl(0, 19.2, 0, 1.5, 0.08, STEEL_DARK),
+        cyl(0.44, 14.6, 0.2, 0.62, 0.5, '#dfe3e6'),
+        cyl(0, 19.75, 0, 0.1, 1.6, STEEL_DARK),
+        { ...box(0, 21.35, 0, 0.24, 0.24, 0.24, '#ff5148', true), line: true },
+        box(0.95, 0, 0.55, 0.8, 1.5, 0.5, '#9aa39c'),
+        box(0.95, 1.5, 0.55, 0.88, 0.07, 0.58, '#7f8882'),
+      ];
+      for (const a of [0.5, 0.5 + (Math.PI * 2) / 3, 0.5 + (Math.PI * 4) / 3])
+        for (const y of [15.9, 18.2]) out.push({ ...box(Math.cos(a) * 0.78, y, Math.sin(a) * 0.78, 0.3, 1.7, 0.3, '#e6e9ea'), line: true });
+      return out;
+    }
     case 'pylon': {
       // Four legs drawing together, and crossed bars between them. Built for a line running along x.
       const [foot, neck, top] = [1.4, 0.36, 11.6];

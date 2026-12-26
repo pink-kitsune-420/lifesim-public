@@ -1,6 +1,7 @@
 // Making a thing: what is missing, how likely it is to come out, and what is left when it doesn't.
 import type { ActionCtx, Game, Id } from '@lifesim/engine';
-import { MAKING, type CraftingRecipe, type Need, type RecipeSource, type SalvageDef } from './recipes';
+import { runsNow, useCharge } from '@lifesim/mod-core-life';
+import { MAKING, POWER_TOOLS, type CraftingRecipe, type Need, type RecipeSource, type SalvageDef } from './recipes';
 
 const all = <T extends { id: string }>(game: Game, registry: string): readonly T[] => game.content.customRegistry<T>(registry)?.all() ?? [];
 export const recipesOf = (game: Game) => all<CraftingRecipe>(game, 'crafting-recipes');
@@ -81,13 +82,21 @@ export function spoilChance(game: Game, who: Id, r: CraftingRecipe): number {
   const gap = Math.max(0, (r.hard ?? 0) - game.stat(who, skillOf(r)));
   return Math.min(0.75, (gap / 100) * (rules(game) === 'exacting' ? 1.6 : 1));
 }
+/** The power tools they would use for it: on wood and metal, whichever ones still run. */
+const powerTools = (game: Game, who: Id, r: CraftingRecipe): Id[] =>
+  r.needs.some((n) => n.tag === 'material:wood' || n.tag === 'material:metal')
+    ? POWER_TOOLS.filter((t) => (game.char(who).inventory[t.id] ?? 0) > 0 && runsNow(game, who, t.id)).map((t) => t.id)
+    : [];
 export const minutesFor = (game: Game, who: Id, r: CraftingRecipe): number =>
-  Math.max(5, Math.round((r.minutes * (1.15 - Math.min(100, game.stat(who, skillOf(r))) / 220)) / 5) * 5);
+  Math.max(5, Math.round((r.minutes * 0.65 ** powerTools(game, who, r).length * (1.15 - Math.min(100, game.stat(who, skillOf(r))) / 220)) / 5) * 5);
 
 /** Sit down and do it. True if there is something to show for it. */
 export function make(game: Game, who: Id, r: CraftingRecipe): boolean {
   const use = wouldUse(game, who, r.needs);
   if (!use) return false;
+  // They run for a part of the time; the rest is measuring.
+  const minutes = minutesFor(game, who, r);
+  for (const id of powerTools(game, who, r)) useCharge(game, who, id, minutes * 0.4);
   const spoiled = game.rng.next() < spoilChance(game, who, r);
   // A spoiled piece wastes about half of what went in, and teaches more.
   for (const [id, n] of Object.entries(use)) {

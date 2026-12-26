@@ -763,7 +763,7 @@ const grownAs = (o: OutdoorObject, left: Left): PropPart[] => {
 export function buildOutdoorChunk(
   chunk: WorldMapChunk,
   patch: LandPatch | null = null,
-  lines: { map: PowerMap; overhead: boolean; height: (x: number, z: number) => number } | null = null,
+  lines: { map: PowerMap; overhead: boolean; masts: boolean; height: (x: number, z: number) => number } | null = null,
   /** The most street lamps there are, where the town has only so many. */
   lamps?: number,
 ): OutdoorChunk {
@@ -1645,7 +1645,7 @@ export function buildOutdoorChunk(
       paths.some((p) => distanceTo(p.pts, o.x, o.z) < p.half + (isTree(o) ? 1.2 : 0.5)));
   const strung: OutdoorObject[] = lines
     ? [
-        ...highLines(chunk.key, lines.map, { x0: ox, z0: oz, size: CHUNK_METRES }, lines.height),
+        ...highLines(chunk.key, lines.map, { x0: ox, z0: oz, size: CHUNK_METRES }, lines.height, lines.masts),
         ...(lines.overhead && chunk.curated && chunk.districtId
           ? streetLines(
               chunk,
@@ -2033,6 +2033,7 @@ export class OpenWorld implements ChunkStreamer {
     const patches = new Map([[this.key(chunk.cx, chunk.cy), patch]]);
     return {
       map: power,
+      masts: this.world.mods.some((m) => m.id === 'phone'),
       overhead: !!grid && !grid.inside && !grid.buried?.includes(chunk.districtId!),
       // The far end of a wire may stand on the next tile.
       height: (x: number, z: number) => {

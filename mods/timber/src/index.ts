@@ -11,6 +11,9 @@ import {
   registerActionCategory,
   say,
   transferStorageItem,
+  useCharge,
+  workingTool,
+  type Rechargeable,
   worldPositionOf,
   type TradeGoods,
 } from '@lifesim/mod-core-life';
@@ -57,6 +60,7 @@ const wares: readonly ItemDef[] = [
   { id: 'axe', label: 'Felling axe', price: 34, size: 'large', weightKg: 2.4, tags: ['tool', 'tool:axe', 'sold:gear', 'sold:smith', 'scavenge:tools'], description: 'A long ash handle and a head that wants keeping sharp.' },
   { id: 'bow-saw', label: 'Bow saw', price: 22, size: 'medium', weightKg: 1.1, tags: ['tool', 'tool:saw', 'sold:gear', 'sold:smith', 'scavenge:tools'], description: 'A thin blade held tight in a frame. Slow, quiet and tidy.' },
   { id: 'chainsaw', label: 'Chainsaw', price: 260, size: 'large', weightKg: 5.6, tags: ['tool', 'tool:saw', 'tool:chainsaw', 'sold:gear'], description: 'Does in a minute what an axe does in ten, and lets the whole valley know.' },
+  { id: 'electric-chainsaw', label: 'Electric chainsaw', price: 190, size: 'large', weightKg: 4.1, tags: ['tool', 'tool:saw', 'tool:chainsaw', 'sold:gear'], description: 'Quieter than petrol, and good for three quarters of an hour. Then it wants a socket.' },
   { id: LOG, label: 'Log', price: 9, size: 'bulky', weightKg: 26, shape: 'log', tags: ['material', 'material:log', 'sold:none'], description: 'Two metres of trunk, still wet inside. One is plenty to carry.' },
   { id: FIREWOOD, label: 'Firewood', price: 2, size: 'small', weightKg: 1.6, shape: 'firewood', tags: ['material', 'material:firewood', 'fuel', 'sold:gear', 'sold:smith'], description: 'Split down the grain and ready to stack.' },
   { id: 'sticks', label: 'Bundle of sticks', price: 1, size: 'small', weightKg: 0.8, shape: 'firewood', tags: ['material', 'material:stick', 'fuel'], description: 'Small branches, tied up with one of their own.' },
@@ -82,14 +86,14 @@ const AXE_FIGHTING: FightingStyle = {
 /** What can be planted, and the tree it becomes. */
 const SAPLINGS = { 'sapling-oak': 'oak', 'sapling-lime': 'tree', 'sapling-birch': 'birch', 'sapling-pine': 'pine' } as const;
 
-const tagged = (game: Game, who: Id, tag: string): boolean =>
-  Object.entries(game.char(who).inventory).some(([id, n]) => n > 0 && game.content.items.get(id)?.tags.includes(tag));
+const tagged = (game: Game, who: Id, tag: string): boolean => !!workingTool(game, who, tag);
 
 export type Job = 'fell' | 'limb' | 'saw' | 'split';
 /** The best thing they carry for a job, and how long it takes with it; null without anything. */
 export function toolFor(game: Game, who: Id, job: Job): { tool: 'axe' | 'saw' | 'chainsaw'; pace: number } | null {
   const [axe, saw, chain] = ['tool:axe', 'tool:saw', 'tool:chainsaw'].map((t) => tagged(game, who, t));
   if (chain && job !== 'split') return { tool: 'chainsaw', pace: 0.25 };
+  // An electric one with nothing in it cuts nothing.
   if (saw && job === 'saw') return { tool: 'saw', pace: 1 };
   if (axe && job !== 'saw') return { tool: 'axe', pace: 1 };
   if (saw && job !== 'split') return { tool: 'saw', pace: 1.35 };
@@ -144,6 +148,7 @@ export const timber: ModDefinition = {
     for (const i of items) if (!api.content.items.has(i.id)) api.item(i);
     if (!api.content.items.has(PLANKS))
       api.item({ id: PLANKS, label: 'Planks', price: 3, tags: ['material', 'material:wood'], description: 'Sawn boards, most of them straight.' });
+    api.registry<Rechargeable>('rechargeables').add({ id: 'electric-chainsaw', label: 'the electric chainsaw', hours: 1.5, runs: 45 });
     const goods = api.registry<TradeGoods>('trade-goods');
     for (const id of [LOG, FIREWOOD, PLANKS, 'sticks']) goods.add({ id, buyers: ['shop:gear', 'shop:smith', 'market'] });
     if (api.isLoaded('combat')) {
@@ -272,13 +277,16 @@ export const timber: ModDefinition = {
     const name = (t: { kind: string }) => (KINDS[t.kind] as TreeKind).label.toLowerCase();
     const tired = (ctx: ActionCtx) => ctx.game.stat(me(ctx), 'need.energy') < 10 && 'You are too tired to swing anything sharp.';
     const ready = (ctx: ActionCtx, job: Job): string | true => (toolFor(ctx.game, me(ctx), job) ? tired(ctx) || true : NEEDS[job]);
-    const work = (ctx: ActionCtx, m: number) =>
+    const work = (ctx: ActionCtx, m: number, byHand = false) => {
+      const chain = workingTool(ctx.game, me(ctx), 'tool:chainsaw');
+      if (chain && !byHand) useCharge(ctx.game, me(ctx), chain, m);
       ctx.game.addStats(me(ctx), {
         'need.energy': (-20 * m) / 60,
         'need.hygiene': (-14 * m) / 60,
         'need.fun': (2 * m) / 60,
         [FELLING]: (Math.max(0.5, 5 - ctx.game.stat(me(ctx), FELLING) / 25) * m) / 60,
       });
+    };
     const set = (game: Game, t: Here, stage: CutTree['stage'], way?: number, more: Partial<CutTree> = {}) => {
       const was = t.cut;
       const full = was?.full ?? t.h;
@@ -685,7 +693,7 @@ export const timber: ModDefinition = {
         variants: (ctx) => many(ctx, one, all),
         available: (ctx) => ready(ctx, job),
         minutes: (ctx) => minutesOn(ctx.game, me(ctx), job, each * count(ctx)),
-        tick: work,
+        tick: (ctx, m) => work(ctx, m, job === 'split'),
         perform(ctx) {
           const got = useUp(ctx, count(ctx)) * n;
           if (!got) return;

@@ -2,9 +2,23 @@ import { describe, expect, it } from 'vitest';
 import { Game, loadMods, WorldHost, type Content } from '@lifesim/engine';
 import { BUNDLED_MODS, DEFAULT_MODS, modsForSetting } from '@lifesim/bundled';
 import { readyStyle, styleById, styleTrouble, weaponOf } from '@lifesim/mod-combat';
-import { cutIn, groundPiles, owedBy, setWorldPosition } from '@lifesim/mod-core-life';
+import { chargeOf, cutIn, groundPiles, owedBy, setCharge, setWorldPosition } from '@lifesim/mod-core-life';
 import { faultsOf } from '@lifesim/mod-power';
-import { cutTrees, FELLING, galeToken, girthOf, grownBack, logsIn, minutesOn, soilToken, treeToken, under, wayOf, type CutTree } from '../src/index';
+import {
+  cutTrees,
+  FELLING,
+  galeToken,
+  girthOf,
+  grownBack,
+  logsIn,
+  minutesOn,
+  soilToken,
+  toolFor,
+  treeToken,
+  under,
+  wayOf,
+  type CutTree,
+} from '../src/index';
 
 const content = loadMods(BUNDLED_MODS, modsForSetting(BUNDLED_MODS, 'aldermere', DEFAULT_MODS, DEFAULT_MODS)).content;
 const life = (c: Content = content, scenario = 'aldermere.cottage', seed = 5) =>
@@ -268,5 +282,21 @@ describe('trees and power lines', () => {
     const safe = born('never', false);
     gale(safe, 60);
     expect(cutTrees(safe.world)).toEqual({});
+  });
+});
+
+describe('an electric chainsaw', () => {
+  it('is as quick as petrol until the battery is empty', () => {
+    const g = life();
+    const me = g.player.id;
+    g.give(me, 'electric-chainsaw', 1);
+    stand(g, [treeToken(OAK)]);
+    expect(toolFor(g, me, 'fell')).toMatchObject({ tool: 'chainsaw' });
+    go(g, 'timber.notch', `${ID}/4`);
+    expect(chargeOf(g, me, 'electric-chainsaw')).toBeLessThan(100);
+    setCharge(g, me, 'electric-chainsaw', 0);
+    expect(toolFor(g, me, 'fell')).toBeNull();
+    g.give(me, 'chainsaw', 1);
+    expect(toolFor(g, me, 'fell')).toMatchObject({ tool: 'chainsaw' });
   });
 });

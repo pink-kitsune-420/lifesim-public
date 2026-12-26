@@ -7,7 +7,8 @@
     ".": "./src/index.ts"
   },
   "dependencies": {
-    "@lifesim/engine": "*"
+    "@lifesim/engine": "*",
+    "@lifesim/mod-core-life": "*"
   },
   "license": "Apache-2.0",
   "scripts": {

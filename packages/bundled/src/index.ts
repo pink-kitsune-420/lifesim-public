@@ -416,7 +416,7 @@ export {
   pokerNames,
   type BoardRules,
 } from '@lifesim/mod-activities';
-export { inviteContactByPhone, phoneOf, placeQuickCall, sendInteractiveText, snapDevicePhoto, type PhoneState } from '@lifesim/mod-phone';
+export { barsFor, inviteContactByPhone, mastWorks, phoneOf, phoneStatus, placeQuickCall, sendInteractiveText, snapDevicePhoto, type PhoneState } from '@lifesim/mod-phone';
 export { addPlayerDiaryNote, diaryEntries, playerDiaryNotesOf, type PlayerDiaryNote } from '@lifesim/mod-diary';
 export { extensionMod, readExtension, type Extension } from '@lifesim/mod-activities';
 export * from './worlds';

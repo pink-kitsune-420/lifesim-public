@@ -1,4 +1,17 @@
-import { cutIn, faultsOf, lampLit, lampsByHand, lightsWork, mainsOf, powerOf, spotId, type Fault, type PowerMap, type Pylon } from '@lifesim/bundled';
+import {
+  cutIn,
+  faultsOf,
+  lampLit,
+  lampsByHand,
+  lightsWork,
+  mainsOf,
+  mastWorks,
+  powerOf,
+  spotId,
+  type Fault,
+  type PowerMap,
+  type Pylon,
+} from '@lifesim/bundled';
 import type { World } from '@lifesim/engine';
 import type { OutdoorChunk, OutdoorObject } from './open-world';
 import { fallenWire, PYLON_WIRES, POLE_WIRES, buildPowerProp, POWER_SIZES, wire, YARD_WIRES, type PowerKind, type WirePoint } from './power-props';
@@ -65,11 +78,13 @@ export function powerObject(id: string, kind: PowerKind, x: number, y: number, z
 }
 
 /** Pylons, substations and the wires that start on one tile. */
-export function highLines(key: string, map: PowerMap, box: { x0: number; z0: number; size: number }, height: (x: number, z: number) => number): OutdoorObject[] {
+export function highLines(key: string, map: PowerMap, box: { x0: number; z0: number; size: number }, height: (x: number, z: number) => number, masts = false): OutdoorObject[] {
   const here = (p: { x: number; z: number }) => p.x >= box.x0 && p.x < box.x0 + box.size && p.z >= box.z0 && p.z < box.z0 + box.size;
   const out: OutdoorObject[] = [];
   map.pylons.filter(here).forEach((p, i) => out.push(powerObject(`${key}:pylon:${i}`, p.kind === 'end' ? 'line-end' : 'pylon', p.x, height(p.x, p.z), p.z, p.alongX ? 0 : 1)));
   map.substations.filter(here).forEach((s) => out.push(powerObject(`${key}:substation:${s.district}`, 'switchyard', s.x, height(s.x, s.z), s.z)));
+  // The telephone people put theirs next door: the power is already there.
+  if (masts) map.substations.filter(here).forEach((s) => out.push(powerObject(`${key}:mast:${s.district}`, 'cell-mast', s.x + 5, height(s.x + 5, s.z - 8), s.z - 8)));
   map.spans.filter((s) => here(s.a)).forEach((s, i) => {
     const end = (p: Pylon) => ({ x: p.x, z: p.z, y: height(p.x, p.z), alongX: p.alongX, kind: p.kind });
     out.push(strungObject(`${key}:wire:${i}`, { line: s.line, from: s.from, to: s.to, a: end(s.a), b: end(s.b) }));
@@ -87,15 +102,18 @@ export const underLine = (wires: readonly OutdoorObject[], x: number, z: number,
     return Math.hypot(x - a.x - dx * k, z - a.z - dz * k) < by;
   });
 
+/** Which district a mast stands for. */
+const mastOf = (o: OutdoorObject): string => o.id.split(':mast:')[1]!.split('!')[0]!;
 /** What of the electricity a tile looks different for. Tiles only change when this does. */
 export function powerLook(world: World, c: OutdoorChunk): string {
+  const silent = c.objects.some((o) => o.kind === 'cell-mast' && !mastWorks(world, mastOf(o))) ? 'silent' : '';
   const faults = c.objects.some((o) => o.strung) ? faultsOf(world).filter((f) => downHere(c, f)).map((f) => `${f.id}@${f.at}`) : []; // prettier-ignore
-  if (!c.district) return faults.join();
+  if (!c.district) return [silent, ...faults].join('|');
   const cut = cutIn(world, c.district);
   const own = cut ? c.objects.filter((o) => o.placeId && lightsWork(world, o.placeId)).map((o) => o.placeId) : [];
   const hand = lampsByHand(world, c.district);
   const lit = hand ? (lampLit(world, c.district) ? 'all' : (mainsOf(world).lamps?.[c.district]?.some ?? []).join()) : '';
-  return [cut ? (cut.gone ? 'gone' : 'cut') : '', own.join(), hand ? `hand${lit}` : '', ...faults].join('|');
+  return [cut ? (cut.gone ? 'gone' : 'cut') : '', own.join(), hand ? `hand${lit}` : '', silent, ...faults].join('|');
 }
 /** Which stretch of wire is on the ground for a fault: where it happened, or as far along as nobody saw. */
 function downHere(c: OutdoorChunk, f: Fault): OutdoorObject | undefined {
@@ -130,6 +148,8 @@ export function asPowered(world: World, c: OutdoorChunk): OutdoorChunk {
       const parts = tipped(o.parts, 0.9, 1.15, 0.27);
       return { ...o, id: `${o.id}!down`, parts, solid: false };
     }
+    if (o.kind === 'cell-mast' && !mastWorks(world, mastOf(o)))
+      return { ...o, id: `${o.id}!out`, parts: o.parts.map((p) => (p.glow ? { ...p, glow: false, c: '#6b4340' } : p)) };
     if (o.kind === 'street-lamp') {
       const lit = hand ? lampLit(world, c.district!, spotId(o.x, o.z)) : !cut;
       return lit ? o : { ...o, id: `${o.id}!out`, unlit: true, parts: o.parts.map((p) => (p.glow ? { ...p, glow: false, c: UNLIT } : p)) };

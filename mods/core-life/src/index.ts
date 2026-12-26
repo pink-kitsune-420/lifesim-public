@@ -29,6 +29,7 @@ import { registerWarmth } from './warmth';
 import { registerLiquids } from './liquids';
 import { registerSlippery } from './slippery';
 import { registerBroken } from './broken';
+import { registerCharge } from './charge';
 import { hasPower, registerMains } from './mains';
 import { registerBetweenPlayers } from './between-players';
 import { registerStreet, TOWN_GROWTH, type GroundItem, type WorldPosition } from './street';
@@ -46,6 +47,7 @@ export * from './liquids';
 export * from './slippery';
 export * from './broken';
 export * from './mains';
+export * from './charge';
 export * from './networks';
 export * from './aircraft';
 export * from './boats';
@@ -846,6 +848,7 @@ export const coreLife: ModDefinition = {
     registerNavigationSystem(api);
     registerBroken(api);
     registerMains(api);
+    registerCharge(api);
 
     // ---- Physical carry, pockets, and modular storage events ----
     api.condition({

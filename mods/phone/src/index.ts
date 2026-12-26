@@ -18,6 +18,8 @@ import {
   flagsOf,
   playerIds,
 } from '@lifesim/engine';
+import { batteryOf, phoneStatus, registerService, usePhone, waitingFor } from './service';
+export { barsFor, batteryOf, mastWorks, phoneStatus, type PhoneStatus } from './service';
 export { allWebsitesOf, DEFAULT_WEBSITES, internet, isInternetAvailable } from './internet';
 
 export interface Contact {
@@ -49,6 +51,8 @@ export interface PhoneState {
   threads: Record<string, { name: string; msgs: Message[] }>;
   calls: Call[];
   posts: Post[];
+  /** Sent to you while your phone was dead or out of reach. */
+  waiting?: { contact: Contact; msg: Message }[];
 }
 
 const PER_THREAD = 40;
@@ -60,17 +64,21 @@ export const phoneOf = (game: Game): PhoneState => {
   return { threads: p?.threads ?? {}, calls: p?.calls ?? [], posts: p?.posts ?? [] };
 };
 const on = (game: Game) => game.world.mods.some((m) => m.id === 'phone');
-type Add = { thread?: { contact: Contact; msg: Message }; call?: Call; post?: Post };
+type Add = { thread?: { contact: Contact; msg: Message; late?: true }; call?: Call; post?: Post; arrived?: true };
 
 /** A text in the thread with `contact`; `me`: the player sent it. */
 export function phoneText(game: Game, contact: Contact, me: boolean, text: string): void {
   if (!on(game)) return;
-  game.emit('phone.add', { thread: { contact, msg: { t: game.world.time, me, text } } } satisfies Add as unknown as Json);
+  const late = !me && !!phoneStatus(game, game.player.id).why;
+  game.emit('phone.add', { thread: { contact, msg: { t: game.world.time, me, text }, ...(late ? { late } : {}) } } satisfies Add as unknown as Json);
+  if (me) usePhone(game, game.player.id, 0.2);
+  if (late) return;
   // A text ends a "wait until something happens" (T-1203).
   if (!me) game.interrupt(`A text from ${contact.name}.`);
 }
 /** A call in the log. */
 export function phoneCall(game: Game, contact: Contact, dir: 'in' | 'out', note: string): void {
+  if (on(game) && dir === 'out') usePhone(game, game.player.id, 1);
   if (on(game))
     game.emit('phone.add', { call: { t: game.world.time, key: contact.key, name: contact.name, dir, note } } satisfies Add as unknown as Json);
 }
@@ -105,6 +113,8 @@ export function sendInteractiveText(game: Game, targetId: Id, customText?: strin
   if (!rel.flags.hasNumber && !existingThread) {
     return { ok: false, message: `You don't have ${target.name}'s number yet.` };
   }
+  const { why } = phoneStatus(game, me.id);
+  if (why) return { ok: false, message: why };
   const text = (customText ?? '').trim() || "Hey! How's your day going?";
   phoneText(game, contactOf(game, targetId), true, text);
   game.setRelFlag(me.id, targetId, 'lastTalk', game.world.time);
@@ -142,6 +152,8 @@ export function placeQuickCall(game: Game, targetId: Id): { ok: boolean; message
   if (!rel.flags.hasNumber && !phoneOf(game).threads[targetId]) {
     return { ok: false, message: `You don't have ${target.name}'s number yet.` };
   }
+  const { why } = phoneStatus(game, me.id);
+  if (why) return { ok: false, message: why };
   game.advance(5);
   const m = minuteOfDay(game.world.time);
   const asleep = m >= 23 * 60 || m < 7 * 60;
@@ -174,6 +186,8 @@ export function inviteContactByPhone(game: Game, targetId: Id): { ok: boolean; a
     return { ok: false, accepted: false, message: `You don't have ${target.name}'s number yet.` };
   }
 
+  const { why } = phoneStatus(game, me.id);
+  if (why) return { ok: false, accepted: false, message: why };
   const place = game.place(me.location);
   phoneText(game, contactOf(game, targetId), true, `Want to meet up at ${place.name}?`);
   game.advance(3);
@@ -211,6 +225,8 @@ export function inviteContactByPhone(game: Game, targetId: Id): { ok: boolean; a
 /** Snap a quick candid photo at your current place using a camera-capable pocket device. */
 export function snapDevicePhoto(game: Game): { ok: boolean; message: string } {
   const me = game.player;
+  if (!batteryOf(game, me.id)) return { ok: false, message: phoneStatus(game, me.id).why! };
+  usePhone(game, me.id, 0.5);
   const place = game.place(me.location);
   const weather = (game.world.flags.weather as { label?: string } | undefined)?.label?.toLowerCase();
   const weatherNote = weather ? ` in the ${weather}` : '';
@@ -234,9 +250,11 @@ export const phone: ModDefinition = {
   name: 'Phone',
   version: '0.1.0',
   description: 'Your phone: message threads, a call log, and (with the social mod) a feed of what people you know post.',
+  requires: { 'core-life': '^0.3.2' },
   setup(api) {
     // Each player has their own (see seats.ts).
     api.personal('phone');
+    registerService(api);
     api.event<Add>({
       id: 'phone.add',
       reduce(world, d) {
@@ -249,12 +267,16 @@ export const phone: ModDefinition = {
           }
         const p = structuredClone((world.flags.phone as unknown as Partial<PhoneState> | undefined) ?? {});
         const s: PhoneState = { threads: p.threads ?? {}, calls: p.calls ?? [], posts: p.posts ?? [] };
-        if (d.thread) {
-          const th = s.threads[d.thread.contact.key] ?? { name: d.thread.contact.name, msgs: [] };
-          th.name = d.thread.contact.name;
-          th.msgs = [...th.msgs, d.thread.msg].slice(-PER_THREAD);
-          s.threads[d.thread.contact.key] = th;
+        const waiting = waitingFor(p);
+        const read = d.arrived ? waiting : d.thread && !d.thread.late ? [d.thread] : [];
+        for (const { contact, msg } of read) {
+          const th = s.threads[contact.key] ?? { name: contact.name, msgs: [] };
+          th.name = contact.name;
+          th.msgs = [...th.msgs, msg].slice(-PER_THREAD);
+          s.threads[contact.key] = th;
         }
+        if (d.thread?.late) s.waiting = [...waiting, { contact: d.thread.contact, msg: d.thread.msg }].slice(-PER_THREAD);
+        else if (!d.arrived && waiting.length) s.waiting = waiting;
         if (d.call) s.calls = [...s.calls, d.call].slice(-CALLS);
         if (d.post) s.posts = [...s.posts, d.post].slice(-POSTS);
         world.flags.phone = s as unknown as Json;

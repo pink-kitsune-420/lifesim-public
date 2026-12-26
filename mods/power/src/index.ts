@@ -171,6 +171,7 @@ export const power: ModDefinition = {
       },
     });
 
+    if (api.isLoaded('phone')) api.registry<{ id: string }>('needs-phone').add({ id: 'power.report' });
     if (api.isLoaded('home')) {
       for (const [def, label, price, about] of HOME_KIT) registerFurniture(api, def, label, price, about);
       api.item({ id: 'petrol-can', label: 'Can of petrol', price: 14, size: 'medium', weightKg: 7.5, tags: ['fuel', 'sold:gear', 'scavenge:tools'], description: 'Ten litres. Keep it away from the candles.' }); // prettier-ignore

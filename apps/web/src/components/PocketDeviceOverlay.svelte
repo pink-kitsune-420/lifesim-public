@@ -6,6 +6,7 @@
     DEVICE_CAPABILITY_LABELS,
     inviteContactByPhone,
     phoneOf,
+    phoneStatus,
     placeQuickCall,
     playerDiaryNotesOf,
     playerVoiceProfileOf,
@@ -81,6 +82,7 @@
     const shortLabel = active?.shortLabel ?? g.look().look.title ?? 'Device';
     const deviceLabel = active?.label ?? shortLabel;
     const phoneState = phoneOf(g);
+    const status = g.content.isLoaded('phone') ? phoneStatus(g, me.id) : { battery: 100, bars: 4, why: null };
     const place = g.place(me.location);
     const weather = weatherOver(g.world) as { id: string; label: string } | undefined;
 
@@ -161,6 +163,8 @@
       diaryCount,
       urgentHint,
       quickTexts,
+      status,
+      unreachable: frame === 'smartphone' ? status.why : null,
       slot: (s: string) => g.panels(s, { viewer: me.id }),
     };
   });
@@ -282,7 +286,10 @@
       <span>{v.frame === 'ledger' ? v.day : v.clockShort}</span>
       <span class="speaker-pill"></span>
       <span>
-        {#if v.frame === 'smartphone'}5G · 92%{:else if v.frame === 'grimoire'}Arcane · Linked{:else if v.frame === 'commlink'}NET · SYNC{:else}{v.money}{/if}
+        {#if v.frame === 'smartphone'}{#if v.status.bars}<span class="bars">
+              {#each [1, 2, 3, 4] as n (n)}<i class:on={n <= v.status.bars} style:height="{n * 25}%"></i>{/each}
+            </span>{:else}No service{/if} · {Math.round(v.status.battery)}%{:else if v.frame === 'grimoire'}Arcane · Linked{:else if v.frame === 'commlink'}NET
+          · SYNC{:else}{v.money}{/if}
       </span>
     </div>
 
@@ -306,6 +313,9 @@
 
     <!-- Scrollable viewport -->
     <div class="dev-body">
+      {#if v.unreachable && app !== 'camera'}
+        <p class="dev-toast" role="status">{v.unreachable}</p>
+      {/if}
       {#if actionNote}
         <p class="dev-toast" role="status">{actionNote}</p>
       {/if}
@@ -690,6 +700,20 @@
     color: var(--d-muted);
     background: var(--d-bezel);
     font-variant-numeric: tabular-nums;
+  }
+  .bars {
+    display: inline-flex;
+    align-items: flex-end;
+    gap: 1px;
+    height: 0.62rem;
+  }
+  .bars i {
+    width: 3px;
+    background: currentColor;
+    opacity: 0.25;
+  }
+  .bars i.on {
+    opacity: 1;
   }
   .speaker-pill {
     width: 3.2rem;

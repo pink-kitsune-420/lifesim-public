@@ -1,7 +1,7 @@
 // Crafting: making things out of other things, and taking them apart again. Setting-free: worlds and other mods add
 // their own recipes, materials, salvage and teachers through registries, and every part of it is only data.
 import { SLOTS, type ActionCtx, type Game, type Id, type ModDefinition, type Panel } from '@lifesim/engine';
-import { registerActionCategory } from '@lifesim/mod-core-life';
+import { registerActionCategory, type Rechargeable } from '@lifesim/mod-core-life';
 import {
   belongs,
   comesApart,
@@ -17,7 +17,19 @@ import {
   spoilChance,
   teachRecipe,
 } from './make';
-import { MADE, MAKING, MATERIALS, RECIPES, SALVAGE, TOOLS, type CraftingRecipe, type Need, type RecipeSource, type SalvageDef } from './recipes';
+import {
+  MADE,
+  MAKING,
+  MATERIALS,
+  POWER_TOOLS,
+  RECIPES,
+  SALVAGE,
+  TOOLS,
+  type CraftingRecipe,
+  type Need,
+  type RecipeSource,
+  type SalvageDef,
+} from './recipes';
 
 export * from './make';
 export * from './recipes';
@@ -69,6 +81,10 @@ export const crafting: ModDefinition = {
     for (const s of SALVAGE) salvage.add(s);
     api.defineRegistry<RecipeSource>('recipe-sources');
     for (const i of [...MATERIALS, ...TOOLS, ...MADE]) if (!api.content.items.has(i.id)) api.item(i);
+    for (const { runs, hours, ...item } of POWER_TOOLS) {
+      api.item(item);
+      api.registry<Rechargeable>('rechargeables').add({ id: item.id, label: `the ${item.label.toLowerCase()}`, runs, hours });
+    }
     registerActionCategory(api, { id: 'Crafting', group: 'living', order: 95, description: 'Making things, and taking them apart' });
     api.stat({ id: MAKING, label: 'Making things', kind: 'skill', skill: { category: 'Creative' }, min: 0, max: 100, initial: 0, format: 'level' });
 
