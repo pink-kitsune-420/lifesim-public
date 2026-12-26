@@ -27,7 +27,12 @@ Each mod also carries its own semver in its definition; breaking data changes sh
   to unlock faster `by: 'machine'` methods and cut effort (with builder bots advancing work every hour while stock lasts). Universal **cargo vehicles**
   (**handcart**, **ox cart**, **steam wagon**, **flatbed lorry**, **hover hauler**, and drivable **mini digger**) carry real weighted loads of building
   materials, felled logs from ground piles, and farm harvests across every setting — visibly stacked inside the cargo bed in 3D, 2.5D, 2D Side and
-  Top-Down, with `loadDrag` handling and direct unloading into building site stock. When it has a closed, covered room with a door, move in. The rooms inside follow the walls you built.
+  Top-Down, with `loadDrag` handling and direct unloading into building site stock. **Live in what you built & dynamic walk-in interiors:** finished
+  houses are now furnished directly inside the open world with era-styled room furniture, owned items placed via `home.furnish`/`home.placeInRoom`, solid
+  colliders clear of doorways and stairs, and live interactive stations (stove, sink, bed, sofa, desk) — with translucent see-through windows so you can
+  look straight in and walk through the front door without loading a separate indoor room. A new **Settings → Display → Building interiors** option lets
+  you choose **High** (see-through windows & walk straight in), **Medium** (load interior when the door opens), or **Low** (separate room on enter).
+  When it has a closed, covered room with a door, move in. The rooms inside follow the walls you built.
   **Settings → World** says how long it takes and what it costs.
 - **Water that comes from somewhere, and goes somewhere.** Linden City and Harrow Bay have a waterworks, a water tower and a sewage works out on the
   land, hydrants along the pavements and covers in the road. The pumps need electricity; when it fails, the tower lasts the night. Mains burst, and stand a fountain in the street

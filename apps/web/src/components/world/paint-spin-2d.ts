@@ -259,6 +259,8 @@ export function paintPartsAt(
       continue;
     }
     const glow = p.glow && look.daylight < 0.5;
+    if (p.glass) ctx.save();
+    if (p.glass) ctx.globalAlpha *= 0.28;
     if (rise > 0.4) {
       // Up to two sides face the viewer.
       for (const [i, j, n] of [
@@ -271,12 +273,13 @@ export function paintPartsAt(
           fill(
             [corner[i]!, corner[j]!, lift(corner[j]!), lift(corner[i]!)],
             glow ? main : sideTone(look, main, step(-0.05 - 0.13 * (1 - n))),
-            n < 0.6,
+            !p.glass && n < 0.6,
           );
     }
     const top = corner.map(lift);
     if (p.d * s * kz > 0.4) fill(top, glow || p.h < 0.02 ? main : sideTone(look, main, 0.14));
-    if (inked) {
+    if (p.glass) ctx.restore();
+    if (inked && !p.glass) {
       const by = (k: 0 | 1, sign: number) => corner.reduce((m, c) => ((c[k] - m[k]) * sign > 0 ? c : m));
       const [l, r, f, n] = [by(0, -1), by(0, 1), by(1, -1), by(1, 1)];
       pen(ctx, look, main, s);

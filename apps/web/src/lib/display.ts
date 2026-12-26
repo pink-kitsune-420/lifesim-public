@@ -10,6 +10,8 @@ import {
 } from './rig3d/anatomy-detail';
 import { setSoftTissueMotionPreference } from './rig3d/soft-tissue';
 
+export type InteriorDetail = 'high' | 'medium' | 'low';
+
 export interface Display {
   text: 'normal' | 'large' | 'larger';
   contrast: 'normal' | 'high';
@@ -23,6 +25,8 @@ export interface Display {
   anatomyDetailAdvanced: AnatomyDetailOverrides;
   /** 3D secondary motion (T-2520): soft-tissue jiggle. Reduced motion turns it off regardless. */
   secondaryMotion: 'on' | 'off';
+  /** Modular building interiors: see-through walk-in (high), load on door open (medium), separate room (low). */
+  interiorDetail: InteriorDetail;
 }
 
 export const DISPLAY_KEY = 'lifesim.display.v1';
@@ -34,7 +38,25 @@ export const DISPLAY_DEFAULT: Display = {
   anatomyDetail: 'auto',
   anatomyDetailAdvanced: {},
   secondaryMotion: 'on',
+  interiorDetail: 'high',
 };
+
+let currentInteriorDetail: InteriorDetail = 'high';
+const interiorDetailListeners = new Set<(mode: InteriorDetail) => void>();
+export function getInteriorDetail(): InteriorDetail {
+  return currentInteriorDetail;
+}
+export function setInteriorDetail(mode: InteriorDetail): void {
+  if (mode === currentInteriorDetail) return;
+  currentInteriorDetail = mode;
+  for (const fn of interiorDetailListeners) fn(mode);
+}
+export function onInteriorDetailChange(fn: (mode: InteriorDetail) => void): () => void {
+  interiorDetailListeners.add(fn);
+  return () => {
+    interiorDetailListeners.delete(fn);
+  };
+}
 
 function readAnatomyOverrides(raw: unknown): AnatomyDetailOverrides {
   if (!raw || typeof raw !== 'object') return {};
@@ -66,6 +88,7 @@ export function readDisplay(raw: string | null): Display {
     anatomyDetail: isAnatomyDetailSetting(v.anatomyDetail) ? v.anatomyDetail : DISPLAY_DEFAULT.anatomyDetail,
     anatomyDetailAdvanced: readAnatomyOverrides(v.anatomyDetailAdvanced),
     secondaryMotion: pick('secondaryMotion', ['on', 'off']),
+    interiorDetail: pick('interiorDetail', ['high', 'medium', 'low']),
   };
 }
 
@@ -97,6 +120,7 @@ export function applyDisplay(d: Display, root: { dataset: DOMStringMap } = docum
     secondaryMotion: d.secondaryMotion !== 'off',
     reducedMotion: d.motion === 'reduce' || (d.motion === 'system' && devicePrefersReducedMotion()),
   });
+  setInteriorDetail(d.interiorDetail ?? 'high');
 }
 
 /** Whether to skip movement that is only for show, by the setting or the device's. */

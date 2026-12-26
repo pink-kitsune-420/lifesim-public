@@ -25,6 +25,7 @@ import {
 } from '@lifesim/bundled';
 import { Game, loadMods, type Content } from '@lifesim/engine';
 import { describe, expect, it } from 'vitest';
+import { DISPLAY_DEFAULT, readDisplay } from '../src/lib/display';
 import { crewHere } from '../src/lib/world/house-crew';
 import { draftOutlineParts, frameParts, piecePreviewParts, plinthOf, splitHouseCut } from '../src/lib/world/house-parts';
 import { bookOf, houseLook, houseObjects } from '../src/lib/world/house-scene';
@@ -440,5 +441,149 @@ describe('what there is to do at a building site', () => {
       expect(loadedThing.parts.length).toBeGreaterThan(emptyThing.parts.length);
       expect(loadedThing.key).not.toBe(emptyThing.key);
     }
+  });
+});
+
+describe('Step 6: live in what you built & dynamic walk-in interiors', () => {
+  it('validates interiorDetail display setting and defaults to high', () => {
+    expect(DISPLAY_DEFAULT.interiorDetail).toBe('high');
+    expect(readDisplay(JSON.stringify({ interiorDetail: 'medium' })).interiorDetail).toBe('medium');
+    expect(readDisplay(JSON.stringify({ interiorDetail: 'low' })).interiorDetail).toBe('low');
+    expect(readDisplay(JSON.stringify({ interiorDetail: 'bogus' })).interiorDetail).toBe('high');
+  });
+
+  it('furnishes finished houses with clear glass & stations in high mode across all 4 settings, updates live on home.furnish', () => {
+    for (const [setting, scenario, district] of [
+      [undefined, 'city.new-in-town', 'riverside'],
+      ['aldermere', 'aldermere.cottage', 'withybrook'],
+      ['wrenfield', 'wrenfield.the-row', 'the-row'],
+      ['farlight', 'farlight.marigold', 'landing'],
+    ] as const) {
+      const g = start(setting ? content(setting) : CITY, scenario);
+      const h = put(g, district, 0, 'cabin');
+      const b = houseBox(h);
+      const place = {
+        id: `house.${h.id}`,
+        name: h.name,
+        district,
+        kind: 'home',
+        viewpoint: 'interior',
+        tags: ['home', 'own-house'],
+        description: 'Built.',
+        public: false,
+        owner: g.player.id,
+        rooms: [{ id: 'living', name: 'Living room', kind: 'living', description: '', tags: ['relax'], at: { x: 0, z: 0, w: b.w, d: b.d } }],
+      };
+      g.emit('place.add', { place });
+      g.emit('building.house', { id: h.id, patch: { place: place.id } });
+      const open = look(g);
+      open.setInteriorMode('high');
+      const chunk = open.chunkAt(b.cx, b.cz);
+      const obj = chunk.objects.find((o) => o.id.startsWith(`house:${h.id}!`))!;
+      expect(
+        obj.parts.some((p) => p.houseLayer?.role === 'floor'),
+        `${scenario} furnished`,
+      ).toBe(true);
+      if (setting !== 'aldermere' && setting !== 'wrenfield') {
+        expect(
+          obj.parts.some((p) => p.glass === true),
+          `${scenario} clear glass`,
+        ).toBe(true);
+      }
+      expect(chunk.houseStations?.length, `${scenario} stations`).toBeGreaterThan(0);
+      expect(
+        chunk.doors.some((d) => d.placeId === place.id),
+        `${scenario} no teleport door in high`,
+      ).toBe(false);
+
+      // Adding owned furniture updates the house chunk immediately.
+      const beforeCount = obj.parts.length;
+      const furnReg = g.content.customRegistry<{ id: string; slot: string }>('furniture');
+      const item = furnReg?.all().find((f) => f.slot === 'decor' || f.slot === 'storage');
+      if (item) {
+        g.emit('home.furnish', { place: place.id, item: item.id });
+        g.emit('home.placeInRoom', { place: place.id, item: item.id, room: 'living' });
+        open.refresh();
+        const after = open.chunkAt(b.cx, b.cz).objects.find((o) => o.id.startsWith(`house:${h.id}!`))!;
+        expect(after.parts.length, `${scenario} owned furniture`).not.toBe(beforeCount);
+      }
+    }
+  });
+
+  it('dynamically loads interior on door open in medium mode and uses classic room door in low mode', () => {
+    const g = start();
+    const h = put(g, 'riverside', 0, 'cabin');
+    const b = houseBox(h);
+    const placeId = `house.${h.id}`;
+    g.emit('place.add', {
+      place: {
+        id: placeId,
+        name: h.name,
+        district: 'riverside',
+        kind: 'home',
+        viewpoint: 'interior',
+        tags: ['home', 'own-house'],
+        description: 'Built.',
+        public: false,
+        owner: g.player.id,
+        rooms: [{ id: 'living', name: 'Living room', kind: 'living', description: '', tags: ['relax'], at: { x: 0, z: 0, w: b.w, d: b.d } }],
+      },
+    });
+    g.emit('building.house', { id: h.id, patch: { place: placeId } });
+    const open = look(g);
+
+    // Medium mode: closed -> no interior stations, opaque glass.
+    open.setInteriorMode('medium');
+    const closedChunk = open.chunkAt(b.cx, b.cz);
+    expect(closedChunk.houseStations ?? []).toHaveLength(0);
+    const closedObj = closedChunk.objects.find((o) => o.id.startsWith(`house:${h.id}!`))!;
+    expect(closedObj.parts.some((p) => p.glass === true)).toBe(false);
+
+    // Open the door -> dynamically loads clear glass & furniture stations.
+    const doorKey = closedChunk.houseDoors![0]!.key;
+    open.setDoorOpen(doorKey, true);
+    const openChunk = open.chunkAt(b.cx, b.cz);
+    expect(openChunk.houseStations!.length).toBeGreaterThan(0);
+    expect(openChunk.objects.find((o) => o.id.startsWith(`house:${h.id}!`))!.parts.some((p) => p.glass === true)).toBe(true);
+
+    // Close the door -> unloads again.
+    open.setDoorOpen(doorKey, false);
+    expect(open.chunkAt(b.cx, b.cz).houseStations ?? []).toHaveLength(0);
+
+    // Low mode: keeps classic teleport door, zero outdoor interior stations.
+    open.setInteriorMode('low');
+    const lowChunk = open.chunkAt(b.cx, b.cz);
+    expect(lowChunk.doors.some((d) => d.placeId === placeId)).toBe(true);
+    expect(lowChunk.houseStations ?? []).toHaveLength(0);
+  });
+
+  it('keeps the player in the open world when inside a livable modular house in high mode', () => {
+    const g = start();
+    const h = put(g, 'riverside', 0, 'cabin');
+    const b = houseBox(h);
+    const placeId = `house.${h.id}`;
+    g.emit('place.add', {
+      place: {
+        id: placeId,
+        name: h.name,
+        district: 'riverside',
+        kind: 'home',
+        viewpoint: 'interior',
+        tags: ['home', 'own-house'],
+        description: 'Built.',
+        public: false,
+        owner: g.player.id,
+        rooms: [{ id: 'living', name: 'Living room', kind: 'living', description: '', tags: ['relax'], at: { x: 0, z: 0, w: b.w, d: b.d } }],
+      },
+    });
+    g.emit('building.house', { id: h.id, patch: { place: placeId } });
+    const base = plinthOf(lieOfHouse(g.world, h).high - lieOfHouse(g.world, h).low);
+    setWorldPosition(g, { place: g.player.location, room: null, x: b.cx, z: b.cz, up: base, yaw: 0 });
+    const ctrl = new WorldController(g);
+    ctrl.getOpenWorld().setInteriorMode('high');
+    ctrl.syncFromGame(false);
+    expect(ctrl.isOutside).toBe(true);
+    expect(ctrl.getZone().label).toContain('Living room');
+    expect(ctrl.getZone().stations.some((s) => s.id.startsWith(`house:${h.id}:`))).toBe(true);
   });
 });

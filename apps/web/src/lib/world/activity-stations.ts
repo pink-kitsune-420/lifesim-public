@@ -26,6 +26,8 @@ export interface ActivityStation {
   kind: ActivityStationKind;
   furnitureType: StationFurnitureType;
   x: number;
+  /** Optional floor height in metres for multi-storey walk-in houses. */
+  y?: number;
   z: number;
   radiusM: number;
   posture: WorldPosture;

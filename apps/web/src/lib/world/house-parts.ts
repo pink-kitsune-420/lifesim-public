@@ -46,6 +46,8 @@ export interface HouseLook {
   /** House id and open door keys (`${houseId}:${frameId}`) so doors swing open visually when walked through. */
   houseId?: string;
   unfinished?: boolean;
+  /** Render glass window panes translucent so furnished interiors show straight through. */
+  clearGlass?: boolean;
   openDoors?: ReadonlySet<string>;
 }
 
@@ -275,15 +277,18 @@ function openingParts(
   const openH = 1.24;
   const parts: PropPart[] = [seg(0, openW, sill), seg(sill + openH, openW, Math.max(0.1, high - sill - openH))];
   if (extSide) parts.push(...skinSpan(fx, fz, y0, openW, sill, extSide, look, rnd));
-  const glassC = lit ?? (l.windows === 'glass' ? GLASS : '#3b3129');
+  const seeThrough = !!l.clearGlass && l.windows === 'glass';
+  const glassC = seeThrough ? (lit ? '#ffe8b0' : '#7ea8c4') : (lit ?? (l.windows === 'glass' ? GLASS : '#3b3129'));
   if (extSide && l.windows === 'boards') {
     const at = wallPlacer(fx, fz, y0, extSide);
     parts.push(...[0, 1, 2].map((i) => at(0, sill + 0.1 + i * 0.4, openW + 0.18, 0.24, 0.05, shade('#9c7a52', i * 0.07 - 0.07))));
   } else {
+    const pane = flat
+      ? box(cx, y0 + sill, cz, openW, openH, 0.045, glassC, seeThrough ? undefined : !!lit || undefined)
+      : box(cx, y0 + sill, cz, 0.045, openH, openW, glassC, seeThrough ? undefined : !!lit || undefined);
+    if (seeThrough) pane.glass = true;
     parts.push(
-      flat
-        ? box(cx, y0 + sill, cz, openW, openH, 0.045, glassC, !!lit || undefined)
-        : box(cx, y0 + sill, cz, 0.045, openH, openW, glassC, !!lit || undefined),
+      pane,
       flat ? box(cx, y0 + sill + openH / 2, cz, openW, 0.045, 0.08, trim) : box(cx, y0 + sill + openH / 2, cz, 0.08, 0.045, openW, trim),
       flat
         ? box(cx, y0 + sill - 0.04, cz, openW + 0.16, 0.07, thick + 0.1, shade(trim, -0.06))

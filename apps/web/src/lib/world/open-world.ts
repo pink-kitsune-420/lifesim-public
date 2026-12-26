@@ -2,6 +2,9 @@ import { justFell } from './tipping';
 import { asPowered, highLines, powerLook, powerObject, relit, strungObject, underLine, type Strung } from './power-scene';
 import { isPowerProp, POWER_SIZES, wire } from './power-props';
 import { isWaterProp, WATER_SIZES } from './water-props';
+import { getInteriorDetail, type InteriorDetail } from '../display';
+import type { ActivityStation } from './activity-stations';
+import type { HouseRoomZone } from './house-furnish';
 import { houseLook, usualBook, withHouses, type Book } from './house-scene';
 import type { LadderSpec } from './house-climb';
 import { asPiped, streetWater, waterLook, waterStands, type UnderStreet } from './water-scene';
@@ -50,6 +53,7 @@ import {
   caveId,
   gridOf,
   housesOf,
+  houseBox,
   lampsIn,
   mainsOf,
   waterNetOf,
@@ -184,6 +188,10 @@ export interface OutdoorChunk {
   ladders?: LadderSpec[];
   /** Exterior doors on player-built houses (swung open when walked through). */
   houseDoors?: { key: string; x: number; z: number }[];
+  /** Interactive furniture stations inside walked-in modular houses. */
+  houseStations?: ActivityStation[];
+  /** Closed rooms inside walked-in modular houses for live room detection. */
+  houseRooms?: HouseRoomZone[];
 }
 
 const GRASS = '#86ae70';
@@ -1883,6 +1891,11 @@ export class OpenWorld implements ChunkStreamer {
   private readonly sites = new Map<string, string>();
   /** Exterior house doors currently swung open (`${houseId}:${frameId}`). */
   private readonly openedDoors = new Set<string>();
+  /** Modular houses the player is currently standing inside (used by `medium` interior detail mode). */
+  private readonly insideHouses = new Set<string>();
+  /** Optional explicit override for graphics interior detail mode (defaults to global `display.ts` setting). */
+  private interiorModeOverride: InteriorDetail | null = null;
+  private lastInteriorMode: InteriorDetail = getInteriorDetail();
   /** A tree is on its way down: nothing is broken before it lands. Whoever shows it falling clears this. */
   waits = false;
   private covered = new Set<string>();
@@ -1975,19 +1988,74 @@ export class OpenWorld implements ChunkStreamer {
       if (c) this.chunks.set(key, this.asCut(c));
     }
   }
-  /** A house has gone up a little further, or somebody has moved into one: only the tile it stands on changes. */
+  /** A house has gone up a little further, been furnished, changed interior mode, or been moved into: only its tile changes. */
   private checkHouses(): void {
     const now = housesOf(this.world);
     const homes = Object.keys(now).length ? Object.values(this.world.characters).map((c) => c.homeId).join() : ''; // prettier-ignore
-    if (now === this.houses && homes === this.homes) return;
-    [this.houses, this.homes] = [now, homes];
+    const furn = this.world.flags.furniture;
+    const furnRoom = this.world.flags.furnitureRoom;
+    const mode = this.getInteriorMode();
+    const keyNow = `${homes}|${mode}|${Object.keys(now).length ? `${JSON.stringify(furn ?? {})}|${JSON.stringify(furnRoom ?? {})}` : ''}`;
+    if (now === this.houses && keyNow === this.homes) return;
+    [this.houses, this.homes] = [now, keyNow];
+    this.lastInteriorMode = mode;
     for (const [key, c] of this.whole) {
-      const look = houseLook(this.world, c.cx, c.cy);
+      const look = houseLook(this.world, c.cx, c.cy, mode);
       if (look === (this.sites.get(key) ?? '')) continue;
       this.sites.set(key, look);
       this.wetness++;
       if (this.chunks.has(key)) this.chunks.set(key, this.asCut(c));
     }
+  }
+  getInteriorMode(): InteriorDetail {
+    return this.interiorModeOverride ?? getInteriorDetail();
+  }
+  setInteriorMode(mode: InteriorDetail | null): boolean {
+    const prev = this.getInteriorMode();
+    this.interiorModeOverride = mode;
+    const next = this.getInteriorMode();
+    if (prev === next && next === this.lastInteriorMode) return false;
+    this.lastInteriorMode = next;
+    for (const [ck, c] of this.whole) {
+      if (!this.chunks.has(ck)) continue;
+      if (houseLook(this.world, c.cx, c.cy, next) !== (this.sites.get(ck) ?? '')) {
+        this.sites.set(ck, houseLook(this.world, c.cx, c.cy, next));
+        this.chunks.set(ck, this.asCut(c));
+      }
+    }
+    this.version++;
+    return true;
+  }
+  setInsideHouse(houseId: string | null): boolean {
+    const had = houseId ? this.insideHouses.has(houseId) : this.insideHouses.size === 0;
+    if (houseId && had && this.insideHouses.size === 1) return false;
+    if (!houseId && had) return false;
+    const prev = [...this.insideHouses];
+    this.insideHouses.clear();
+    if (houseId) this.insideHouses.add(houseId);
+    if (this.getInteriorMode() !== 'medium') return false;
+    const changedIds = new Set([...prev, ...(houseId ? [houseId] : [])]);
+    for (const [ck, c] of this.whole) {
+      if (!this.chunks.has(ck)) continue;
+      const hit = Object.values(housesOf(this.world)).some(
+        (h) => changedIds.has(h.id) && Math.floor(houseBox(h).cx / CHUNK_METRES) === c.cx && Math.floor(houseBox(h).cz / CHUNK_METRES) === c.cy,
+      );
+      if (hit) this.chunks.set(ck, this.asCut(c));
+    }
+    return true;
+  }
+  houseAt(x: number, z: number, y: number): HouseRoomZone | null {
+    for (const c of this.near(x, z, 24)) {
+      for (const r of c.houseRooms ?? []) {
+        if (x >= r.minX && x <= r.maxX && z >= r.minZ && z <= r.maxZ && Math.abs(y - r.floorY) < 1.8) return r;
+      }
+    }
+    return null;
+  }
+  houseStationsNear(x: number, z: number, y: number, rangeM = 45): ActivityStation[] {
+    return this.near(x, z, rangeM)
+      .flatMap((c) => c.houseStations ?? [])
+      .filter((s) => Math.hypot(s.x - x, s.z - z) <= rangeM && (s.y === undefined || Math.abs(y - s.y) < 3.6));
   }
   isDoorOpen(key: string): boolean {
     return this.openedDoors.has(key);
@@ -2016,7 +2084,15 @@ export class OpenWorld implements ChunkStreamer {
   }
   private asCut(whole: OutdoorChunk): OutdoorChunk {
     const { look } = this;
-    const c = withHouses(this.world, whole, this.houseBook, (o) => (look ? seasonalParts(o.kind, o.id, o.parts, look) : o.parts), this.openedDoors);
+    const c = withHouses(
+      this.world,
+      whole,
+      this.houseBook,
+      (o) => (look ? seasonalParts(o.kind, o.id, o.parts, look) : o.parts),
+      this.openedDoors,
+      this.getInteriorMode(),
+      this.insideHouses,
+    );
     const cut = this.timber ?? {};
     const broken = this.broken ?? {};
     const hurt = (o: OutdoorObject) => (o.solid && !isTree(o) ? broken[spotId(o.x, o.z)] : undefined);

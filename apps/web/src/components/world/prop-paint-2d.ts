@@ -186,14 +186,17 @@ export function paintPart(
       const face = (y: number, h: number) => {
         const draw = () => ctx.fillRect(cx - w / 2, y, w, h + 0.3);
         draw();
-        if (!glow && w > SHOWS_PAINT && h > SHOWS_PAINT) overSurface(ctx, look.style, cx - w / 2, bottom, s, draw);
+        if (!glow && !p.glass && w > SHOWS_PAINT && h > SHOWS_PAINT) overSurface(ctx, look.style, cx - w / 2, bottom, s, draw);
       };
+      if (p.glass) ctx.save();
+      if (p.glass) ctx.globalAlpha *= 0.28;
       if (rise > 0.4) face(bottom - rise, rise);
       if (deep > 0.4) {
         ctx.fillStyle = glow ? main : p.h < 0.02 ? main : sideTone(look, main, 0.14);
         face(bottom - rise - deep, deep);
       }
-      if (outline) {
+      if (p.glass) ctx.restore();
+      if (outline && !p.glass) {
         pen(ctx, look, main, s);
         ctx.strokeRect(cx - w / 2, bottom - rise - deep, w, rise + deep);
       }

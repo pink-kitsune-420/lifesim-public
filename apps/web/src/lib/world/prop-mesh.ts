@@ -227,6 +227,8 @@ class PartWriter {
 export interface WorldMaterials {
   solid: THREE.Material;
   glow: THREE.MeshBasicMaterial;
+  /** Translucent see-through window glass. */
+  glass: THREE.MeshStandardMaterial;
   /** Leaves, blades and flowers. */
   leaf: THREE.Material;
   ink: THREE.LineBasicMaterial | null;
@@ -280,6 +282,14 @@ export function createWorldMaterials(look: WorldLook): WorldMaterials {
     leaf = lift(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.9, metalness: 0, side: THREE.DoubleSide }), true, true);
   }
   const glow = new THREE.MeshBasicMaterial({ vertexColors: true });
+  const glass = new THREE.MeshStandardMaterial({
+    vertexColors: true,
+    transparent: true,
+    opacity: 0.18,
+    roughness: 0.06,
+    metalness: 0.05,
+    depthWrite: false,
+  });
   // Lines are always one pixel wide here, so a heavy pen is a dark one.
   const press = Math.max(0.55, Math.min(1.7, style?.pen ? 0.4 + style.pen.width * 0.6 : 1));
   const ink = look.ink ? new THREE.LineBasicMaterial({ color: look.ink, transparent: true, opacity: 0.55 }) : null;
@@ -289,6 +299,7 @@ export function createWorldMaterials(look: WorldLook): WorldMaterials {
     solid,
     leaf,
     glow,
+    glass,
     ink,
     lift,
     style,
@@ -319,6 +330,7 @@ export function createWorldMaterials(look: WorldLook): WorldMaterials {
       solid.dispose();
       leaf.dispose();
       glow.dispose();
+      glass.dispose();
       ink?.dispose();
       ramp?.dispose();
       for (const m of surfaces.values()) {
@@ -339,6 +351,7 @@ export function buildPartsMesh(
   const { bevel = 0, shadows = true, ink = true } = opts;
   const solid = new PartWriter();
   const glow = new PartWriter();
+  const glass = new PartWriter();
   const colors = new Map<string, THREE.Color>();
   const lines = ink && !!mats.ink;
   const soft: PlacedSoft[] = [];
@@ -348,7 +361,7 @@ export function buildPartsMesh(
         soft.push({ p, x: item.x, y: item.y, z: item.z });
         continue;
       }
-      const out = p.glow ? glow : solid;
+      const out = p.glass ? glass : p.glow ? glow : solid;
       out.color(mats.hue(p.c), colors);
       const x = item.x + p.x;
       const y = item.y + p.y;
@@ -370,6 +383,12 @@ export function buildPartsMesh(
   }
   if (soft.length) for (const m of buildSoft(soft, mats.leaf, mats.hue, shadows)) group.add(m);
   if (glow.pos.length) group.add(new THREE.Mesh(glow.geometry(), mats.glow));
+  if (glass.pos.length) {
+    const gm = new THREE.Mesh(glass.geometry(), mats.glass);
+    gm.castShadow = false;
+    gm.receiveShadow = false;
+    group.add(gm);
+  }
   const strokes = [...solid.lines, ...glow.lines];
   if (lines && strokes.length) {
     const g = new THREE.BufferGeometry();

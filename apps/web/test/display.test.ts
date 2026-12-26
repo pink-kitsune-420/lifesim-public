@@ -16,6 +16,7 @@ describe('display preferences (T-1802)', () => {
       anatomyDetail: 'auto',
       anatomyDetailAdvanced: {},
       secondaryMotion: 'on',
+      interiorDetail: 'high',
     });
     expect(readDisplay(JSON.stringify({ secondaryMotion: 'off' })).secondaryMotion).toBe('off');
     expect(readDisplay(JSON.stringify({ secondaryMotion: 'wobbly' })).secondaryMotion).toBe('on');
@@ -41,6 +42,7 @@ describe('display preferences (T-1802)', () => {
         anatomyDetail: 'low',
         anatomyDetailAdvanced: {},
         secondaryMotion: 'on',
+        interiorDetail: 'high',
       },
       root,
     );

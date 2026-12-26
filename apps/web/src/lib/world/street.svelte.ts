@@ -13,6 +13,7 @@ import {
   bondOf,
   brawlOf,
   discoverPlace,
+  enterRoom,
   flightOf,
   jumpOf,
   legsLeft,
@@ -326,7 +327,10 @@ export class StreetState {
       this.ridesFor = ridesFor;
       this.rides = this.ridesFrom(ctrl);
     }
-    if (!this.everything) this.visitOpenGround(ctrl, now);
+    if (!this.everything) {
+      this.visitOpenGround(ctrl, now);
+      this.visitWalkInHouse(ctrl);
+    }
   }
 
   private readonly trail = new Trail();
@@ -519,6 +523,34 @@ export class StreetState {
     const door = describeDoor(game, here, ctrl);
     if (door?.blocked) this.notice = `${here.label}: ${door.blocked}`;
     else if (door) void this.enter(here.placeId);
+  }
+
+  /** Walking straight into a modular house updates your active location & room without leaving the open world. */
+  private visitWalkInHouse(ctrl: WorldController): void {
+    const game = session.game;
+    if (!game || !ctrl.isOutside || ctrl.getRide() || ctrl.aloft || this.busy || session.timedActivity) return;
+    if (ctrl.getOpenWorld().getInteriorMode() === 'low') return;
+    const me = ctrl.getPlayer();
+    const roomHere = ctrl.getOpenWorld().houseAt(me.x, me.z, me.y);
+    if (!roomHere?.placeId) return;
+    const place = game.world.places[roomHere.placeId];
+    if (!place) return;
+    if (game.player.location !== place.id) {
+      if (place.owner === game.player.id || place.public) {
+        session.mutate((g) => {
+          g.emit('move', { who: g.player.id, to: place.id });
+          enterRoom(g, place.id, roomHere.roomId);
+          recordWorldPosition(g);
+        });
+      }
+      return;
+    }
+    const curRoom = (game.player.flags.rooms as Record<string, string> | undefined)?.[place.id];
+    if (curRoom !== roomHere.roomId) {
+      session.mutate((g) => {
+        enterRoom(g, place.id, roomHere.roomId);
+      });
+    }
   }
 
   /** Walk up to something first, then use it. */

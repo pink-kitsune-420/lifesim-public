@@ -1,0 +1,454 @@
+import { besideEdge, frameBounds, homely, HOUSE_UNIT as UNIT, roomsIn, STOREY, underFlight, worldKitOf, type House } from '@lifesim/bundled';
+import type { World } from '@lifesim/engine';
+import type { ActivityStation } from './activity-stations';
+import { plinthOf, type HouseLook } from './house-parts';
+import { box, buildProp, hashText, turnParts, type PropKind, type PropPart } from './prop-parts';
+import { roomTheme, type RoomTemplateKind } from './room-themes';
+import { propColorsFor } from './scene-plan';
+import type { WorldAABB } from './world-interfaces';
+
+// Deterministically furnishes closed, covered rooms of a modular house directly in the open world so players can see furniture
+// through clear windows and walk straight inside to live without loading a separate indoor room scene.
+
+export interface FurnitureDefLite {
+  id: string;
+  slot: string;
+  name: string;
+  look?: { shape: string; w: number; d: number };
+}
+
+export interface HouseRoomZone {
+  houseId: string;
+  placeId?: string;
+  roomId: string;
+  roomName: string;
+  kind: string;
+  level: number;
+  minX: number;
+  maxX: number;
+  minZ: number;
+  maxZ: number;
+  floorY: number;
+}
+
+export interface HouseFurnished {
+  parts: PropPart[];
+  solids: WorldAABB[];
+  stations: ActivityStation[];
+  rooms: HouseRoomZone[];
+}
+
+const USE_LABEL: Record<string, string> = {
+  living: 'Living room',
+  kitchen: 'Kitchen',
+  bedroom: 'Bedroom',
+  bathroom: 'Bathroom',
+  study: 'Study',
+  workshop: 'Workshop',
+  hall: 'Hall',
+};
+
+/** Resolve closed, covered rooms of a modular house in world metres (matching `placeOfHouse` when a place exists). */
+export function roomListOfHouse(world: World, h: House, groundLowY: number, fall: number): HouseRoomZone[] {
+  const b = frameBounds(h.frame);
+  if (!Number.isFinite(b.x0)) return [];
+  const baseY = groundLowY + plinthOf(fall);
+  const place = h.place ? world.places[h.place] : undefined;
+  if (place?.rooms?.length) {
+    return place.rooms.flatMap((r): HouseRoomZone[] => {
+      if (!r.at) return [];
+      const level = r.level ?? 0;
+      const minX = h.at.x + b.x0 * UNIT + r.at.x;
+      const minZ = h.at.z + b.z0 * UNIT + r.at.z;
+      return [
+        {
+          houseId: h.id,
+          placeId: place.id,
+          roomId: r.id,
+          roomName: r.name,
+          kind: r.kind,
+          level,
+          minX,
+          maxX: minX + r.at.w,
+          minZ,
+          maxZ: minZ + r.at.d,
+          floorY: baseY + level * STOREY,
+        },
+      ];
+    });
+  }
+  if (!homely(h.frame)) return [];
+  const found = roomsIn(h.frame).filter((r) => r.closed && r.covered);
+  const count: Record<string, number> = {};
+  return found.map((r) => {
+    const tally = new Map<string, number>();
+    for (const [x, z] of r.squares) {
+      const use = h.uses?.[`${r.level}:${x}:${z}`];
+      if (use) tally.set(use, (tally.get(use) ?? 0) + 1);
+    }
+    const kind = [...tally.entries()].sort((a, c) => c[1] - a[1])[0]?.[0] ?? (r.level ? 'bedroom' : 'living');
+    const n = (count[kind] = (count[kind] ?? 0) + 1);
+    const xs = r.squares.map(([x]) => x);
+    const zs = r.squares.map(([, z]) => z);
+    const [rx0, rx1, rz0, rz1] = [Math.min(...xs), Math.max(...xs) + 1, Math.min(...zs), Math.max(...zs) + 1];
+    return {
+      houseId: h.id,
+      ...(h.place ? { placeId: h.place } : {}),
+      roomId: n > 1 ? `${kind}-${n}` : kind,
+      roomName: n > 1 ? `${USE_LABEL[kind] ?? kind} ${n}` : (USE_LABEL[kind] ?? kind),
+      kind,
+      level: r.level,
+      minX: h.at.x + rx0 * UNIT,
+      maxX: h.at.x + rx1 * UNIT,
+      minZ: h.at.z + rz0 * UNIT,
+      maxZ: h.at.z + rz1 * UNIT,
+      floorY: baseY + r.level * STOREY,
+    };
+  });
+}
+
+interface ClearBox {
+  level: number;
+  minX: number;
+  maxX: number;
+  minZ: number;
+  maxZ: number;
+}
+
+const overlaps = (
+  a: { minX: number; maxX: number; minZ: number; maxZ: number },
+  b: { minX: number; maxX: number; minZ: number; maxZ: number },
+  pad = 0,
+) => a.minX < b.maxX + pad && a.maxX > b.minX - pad && a.minZ < b.maxZ + pad && a.maxZ > b.minZ - pad;
+
+/** Clearance boxes around every doorway, stair flight, and ladder so furniture never blocks movement. */
+function clearancesOf(h: House): ClearBox[] {
+  const out: ClearBox[] = [];
+  for (const p of Object.values(h.frame)) {
+    if (p.kind === 'wall' && p.opening === 'door') {
+      const axis = p.axis ?? 'x';
+      const wx = h.at.x + (p.x + (axis === 'x' ? 0.5 : 0)) * UNIT;
+      const wz = h.at.z + (p.z + (axis === 'z' ? 0.5 : 0)) * UNIT;
+      const rx = axis === 'x' ? 0.72 : 1.05;
+      const rz = axis === 'x' ? 1.05 : 0.72;
+      out.push({ level: p.level, minX: wx - rx, maxX: wx + rx, minZ: wz - rz, maxZ: wz + rz });
+    } else if (p.kind === 'stairs') {
+      for (const [sx, sz] of underFlight(p)) {
+        const minX = h.at.x + sx * UNIT - 0.2;
+        const minZ = h.at.z + sz * UNIT - 0.2;
+        out.push({ level: p.level, minX, maxX: minX + UNIT + 0.4, minZ, maxZ: minZ + UNIT + 0.4 });
+        out.push({ level: p.level + 1, minX, maxX: minX + UNIT + 0.4, minZ, maxZ: minZ + UNIT + 0.4 });
+      }
+    } else if (p.kind === 'ladder') {
+      const axis = p.axis ?? 'x';
+      const wx = h.at.x + (p.x + (axis === 'x' ? 0.5 : 0)) * UNIT;
+      const wz = h.at.z + (p.z + (axis === 'z' ? 0.5 : 0)) * UNIT;
+      out.push({ level: p.level, minX: wx - 0.65, maxX: wx + 0.65, minZ: wz - 0.65, maxZ: wz + 0.65 });
+      out.push({ level: p.level + 1, minX: wx - 0.65, maxX: wx + 0.65, minZ: wz - 0.65, maxZ: wz + 0.65 });
+    }
+  }
+  return out;
+}
+
+const DEFAULT_SHAPES: Record<string, { shape: PropKind; w: number; d: number }> = {
+  bed: { shape: 'bed', w: 1.5, d: 1.95 },
+  seat: { shape: 'sofa', w: 1.85, d: 0.84 },
+  seating: { shape: 'sofa', w: 1.85, d: 0.84 },
+  desk: { shape: 'desk', w: 1.2, d: 0.66 },
+  kitchen: { shape: 'kitchen-unit', w: 1.0, d: 0.62 },
+  storage: { shape: 'bookcase', w: 1.05, d: 0.42 },
+  lighting: { shape: 'floor-lamp', w: 0.45, d: 0.45 },
+  decor: { shape: 'plant', w: 0.45, d: 0.45 },
+};
+
+const guessShape = (def: FurnitureDefLite): { shape: PropKind; w: number; d: number } => {
+  if (def.look) return { shape: def.look.shape as PropKind, w: def.look.w, d: def.look.d };
+  const n = def.name.toLowerCase();
+  if (/wardrobe|closet|dresser/.test(n)) return { shape: 'wardrobe', w: 1.1, d: 0.58 };
+  if (/fridge/.test(n)) return { shape: 'fridge', w: 0.72, d: 0.7 };
+  if (/stove|oven|cooker/.test(n)) return { shape: 'stove', w: 0.82, d: 0.68 };
+  if (/chair/.test(n)) return { shape: 'armchair', w: 0.8, d: 0.8 };
+  if (/lamp|light/.test(n)) return { shape: 'floor-lamp', w: 0.45, d: 0.45 };
+  if (/table/.test(n)) return { shape: 'table', w: 1.2, d: 0.75 };
+  if (/tv|screen/.test(n)) return { shape: 'tv', w: 1.1, d: 0.4 };
+  return DEFAULT_SHAPES[def.slot] ?? { shape: 'side-table', w: 0.75, d: 0.45 };
+};
+
+interface Spec {
+  id: string;
+  shape: PropKind;
+  w: number;
+  d: number;
+  slot: string;
+  solid?: boolean;
+  wall?: 'n' | 'w' | 'e' | 's' | 'center';
+  station?: {
+    label: string;
+    kind: ActivityStation['kind'];
+    furnitureType: ActivityStation['furnitureType'];
+    posture: ActivityStation['posture'];
+  };
+}
+
+const roomKindToTemplate = (k: string): RoomTemplateKind => {
+  const valid: readonly string[] = ['living', 'kitchen', 'bedroom', 'bathroom', 'study', 'workshop', 'hall'];
+  return (valid.includes(k) ? k : 'living') as RoomTemplateKind;
+};
+
+/** Safe standing point just inside the front door of a livable modular house (used for fast-travel / load). */
+export function houseEntrySpot(world: World, h: House, groundLowY: number, fall: number): { x: number; z: number; y: number } | null {
+  const baseY = groundLowY + plinthOf(fall);
+  const closed = new Set<string>();
+  for (const r of roomsIn(h.frame)) if (r.level === 0 && r.closed) for (const [x, z] of r.squares) closed.add(`${x}:${z}`);
+  const door = Object.values(h.frame).find((p) => {
+    if (p.kind !== 'wall' || p.level !== 0 || p.opening !== 'door') return false;
+    const [[ax, az], [bx, bz]] = besideEdge(p.x, p.z, p.axis ?? 'x') as [[number, number], [number, number]];
+    return closed.has(`${ax}:${az}`) !== closed.has(`${bx}:${bz}`);
+  });
+  if (door) {
+    const [[ax, az], [bx, bz]] = besideEdge(door.x, door.z, door.axis ?? 'x') as [[number, number], [number, number]];
+    const [ix, iz] = closed.has(`${ax}:${az}`) ? [ax, az] : [bx, bz];
+    return { x: h.at.x + (ix + 0.5) * UNIT, z: h.at.z + (iz + 0.5) * UNIT, y: baseY };
+  }
+  const rooms = roomListOfHouse(world, h, groundLowY, fall);
+  const first = rooms[0];
+  return first ? { x: (first.minX + first.maxX) / 2, z: (first.minZ + first.maxZ) / 2, y: first.floorY } : null;
+}
+
+/** Generate furniture parts, solid colliders, and interactive stations for every closed room of a livable modular house. */
+export function furnishHouse(
+  world: World,
+  h: House,
+  look: HouseLook,
+  groundLowY: number,
+  lookupFurniture?: (id: string) => FurnitureDefLite | undefined,
+): HouseFurnished {
+  const b = frameBounds(h.frame);
+  if (!Number.isFinite(b.x0)) return { parts: [], solids: [], stations: [], rooms: [] };
+  const hcx = h.at.x + ((b.x0 + b.x1) * UNIT) / 2;
+  const hcz = h.at.z + ((b.z0 + b.z1) * UNIT) / 2;
+  const rooms = roomListOfHouse(world, h, groundLowY, look.fall);
+  if (!rooms.length) return { parts: [], solids: [], stations: [], rooms: [] };
+
+  const kit = worldKitOf(world)?.id;
+  const wired = kit !== 'medieval' && !!h.fittings?.wiring?.done;
+  const clears = clearancesOf(h);
+  const placedIds = h.place ? (((world.flags.furniture as Record<string, string[]> | undefined) ?? {})[h.place] ?? []) : [];
+  const roomMap = h.place ? (((world.flags.furnitureRoom as Record<string, Record<string, string>> | undefined) ?? {})[h.place] ?? {}) : {};
+
+  const parts: PropPart[] = [];
+  const solids: WorldAABB[] = [];
+  const stations: ActivityStation[] = [];
+
+  for (const r of rooms) {
+    const rw = r.maxX - r.minX;
+    const rd = r.maxZ - r.minZ;
+    if (rw < 1.2 || rd < 1.2) continue;
+    const tmpl = roomKindToTemplate(r.kind);
+    const colors = propColorsFor(tmpl, kit);
+    const theme = roomTheme(tmpl, kit);
+    const rClears = clears.filter((c) => c.level === r.level);
+    const taken: { minX: number; maxX: number; minZ: number; maxZ: number }[] = [];
+    const pad = 0.24;
+    const yOff = r.floorY - groundLowY;
+    const layer = { level: r.level, role: 'floor' as const };
+
+    // Soft area rug in living rooms & bedrooms (non-solid, sits just above the floor slab).
+    if ((r.kind === 'living' || r.kind === 'bedroom') && rw >= 2.6 && rd >= 2.6) {
+      const rugW = Math.min(2.6, rw - 1.1);
+      const rugD = Math.min(1.8, rd - 1.1);
+      const rug = box((r.minX + r.maxX) / 2 - hcx, yOff + 0.008, (r.minZ + r.maxZ) / 2 - hcz, rugW, 0.014, rugD, theme.trimHex);
+      rug.houseLayer = layer;
+      parts.push(rug);
+    }
+
+    const ownedHere: Spec[] = [];
+    const coveredSlots = new Set<string>();
+    for (const fid of placedIds) {
+      const assigned = roomMap[fid];
+      if (assigned && assigned !== r.roomId) continue;
+      if (!assigned && rooms[0] !== r) continue;
+      const def = lookupFurniture?.(fid);
+      if (!def) continue;
+      const shape = guessShape(def);
+      coveredSlots.add(def.slot === 'seat' ? 'seating' : def.slot);
+      ownedHere.push({
+        id: `own:${fid}`,
+        shape: shape.shape,
+        w: Math.min(shape.w, rw - 0.6),
+        d: Math.min(shape.d, rd - 0.6),
+        slot: def.slot,
+      });
+    }
+
+    const defaults: Spec[] = [];
+    if (r.kind === 'bedroom') {
+      if (!coveredSlots.has('bed'))
+        defaults.push({
+          id: 'bed',
+          shape: 'bed',
+          w: 1.5,
+          d: 1.9,
+          slot: 'bed',
+          wall: 'n',
+          station: { label: 'Rest on bed', kind: 'minigame', furnitureType: 'bed', posture: 'lie' },
+        });
+      defaults.push({ id: 'nightstand', shape: 'nightstand', w: 0.5, d: 0.45, slot: 'side', wall: 'n' });
+      if (!coveredSlots.has('storage')) defaults.push({ id: 'wardrobe', shape: 'wardrobe', w: 1.05, d: 0.55, slot: 'storage', wall: 'w' });
+    } else if (r.kind === 'kitchen') {
+      defaults.push({
+        id: 'stove',
+        shape: 'stove',
+        w: 0.84,
+        d: 0.66,
+        slot: 'stove',
+        wall: 'n',
+        station: { label: kit === 'medieval' ? 'Cook at hearth' : 'Cook at stove', kind: 'cooking', furnitureType: 'stove', posture: 'stand' },
+      });
+      defaults.push({
+        id: 'sink',
+        shape: 'sink',
+        w: 0.82,
+        d: 0.62,
+        slot: 'sink',
+        wall: 'n',
+        station: { label: 'Wash dishes', kind: 'dishwash', furnitureType: 'sink', posture: 'stand' },
+      });
+      defaults.push({ id: 'unit', shape: 'kitchen-unit', w: 0.95, d: 0.6, slot: 'kitchen', wall: 'w' });
+      if (wired && kit !== 'ruined') defaults.push({ id: 'fridge', shape: 'fridge', w: 0.7, d: 0.66, slot: 'fridge', wall: 'e' });
+    } else if (r.kind === 'bathroom') {
+      defaults.push({ id: 'bath', shape: kit === 'medieval' ? 'bath' : 'shower', w: 1.05, d: 0.76, slot: 'bath', wall: 'n' });
+      defaults.push({
+        id: 'sink',
+        shape: 'sink',
+        w: 0.72,
+        d: 0.54,
+        slot: 'sink',
+        wall: 'w',
+        station: { label: 'Sink & grooming', kind: 'grooming', furnitureType: 'sink', posture: 'stand' },
+      });
+      if (kit !== 'medieval') defaults.push({ id: 'toilet', shape: 'toilet', w: 0.52, d: 0.64, slot: 'toilet', wall: 'e' });
+    } else if (r.kind === 'study') {
+      if (!coveredSlots.has('desk'))
+        defaults.push({
+          id: 'desk',
+          shape: 'desk',
+          w: 1.2,
+          d: 0.64,
+          slot: 'desk',
+          wall: 'n',
+          station: { label: 'Study desk', kind: 'minigame', furnitureType: 'desk', posture: 'sit' },
+        });
+      defaults.push({ id: 'bookcase', shape: 'bookcase', w: 1.0, d: 0.4, slot: 'storage', wall: 'w' });
+      if (look.light) defaults.push({ id: 'lamp', shape: 'floor-lamp', w: 0.42, d: 0.42, slot: 'lighting', wall: 'e' });
+    } else if (r.kind === 'workshop') {
+      defaults.push({ id: 'bench', shape: 'table', w: 1.35, d: 0.72, slot: 'desk', wall: 'n' });
+      defaults.push({ id: 'crates', shape: 'crates', w: 0.75, d: 0.6, slot: 'storage', wall: 'w' });
+      defaults.push({ id: 'stool', shape: 'stool', w: 0.4, d: 0.4, slot: 'seat', wall: 'center' });
+    } else if (r.kind === 'hall') {
+      defaults.push({ id: 'side', shape: 'side-table', w: 0.75, d: 0.42, slot: 'table', wall: 'w' });
+      defaults.push({ id: 'plant', shape: 'plant', w: 0.42, d: 0.42, slot: 'decor', wall: 'e' });
+    } else {
+      // living room
+      if (!coveredSlots.has('seating'))
+        defaults.push({
+          id: 'sofa',
+          shape: 'sofa',
+          w: 1.85,
+          d: 0.82,
+          slot: 'seating',
+          wall: 'n',
+          station: { label: 'Relax on sofa', kind: 'minigame', furnitureType: 'couch', posture: 'sit' },
+        });
+      defaults.push({ id: 'coffee', shape: 'coffee-table', w: 0.96, d: 0.56, slot: 'table', wall: 'center' });
+      if (wired && !coveredSlots.has('tv')) defaults.push({ id: 'tv', shape: 'tv', w: 1.05, d: 0.38, slot: 'tv', wall: 'e' });
+      if (look.light && !coveredSlots.has('lighting'))
+        defaults.push({ id: 'lamp', shape: 'floor-lamp', w: 0.42, d: 0.42, slot: 'lighting', wall: 'w' });
+    }
+
+    const specs = [...ownedHere, ...defaults];
+    const tryPlace = (spec: Spec): { x: number; z: number; turns: number; fw: number; fd: number } | null => {
+      const order: ('n' | 'w' | 'e' | 's' | 'center')[] = spec.wall ? [spec.wall, 'n', 'w', 'e', 's', 'center'] : ['n', 'w', 'e', 's', 'center'];
+      const seen = new Set<string>();
+      for (const wall of order) {
+        if (seen.has(wall)) continue;
+        seen.add(wall);
+        const turns = wall === 'n' ? 0 : wall === 'e' ? 3 : wall === 's' ? 2 : wall === 'w' ? 1 : 0;
+        const swapped = turns % 2 === 1;
+        const fw = swapped ? spec.d : spec.w;
+        const fd = swapped ? spec.w : spec.d;
+        if (fw > rw - pad * 2 || fd > rd - pad * 2) continue;
+        const candidates: [number, number][] = [];
+        if (wall === 'n') {
+          const z = r.minZ + pad + fd / 2;
+          for (const frac of [0.5, 0.28, 0.72, 0.2, 0.8]) candidates.push([r.minX + rw * frac, z]);
+        } else if (wall === 's') {
+          const z = r.maxZ - pad - fd / 2;
+          for (const frac of [0.5, 0.28, 0.72]) candidates.push([r.minX + rw * frac, z]);
+        } else if (wall === 'w') {
+          const x = r.minX + pad + fw / 2;
+          for (const frac of [0.5, 0.3, 0.7]) candidates.push([x, r.minZ + rd * frac]);
+        } else if (wall === 'e') {
+          const x = r.maxX - pad - fw / 2;
+          for (const frac of [0.5, 0.3, 0.7]) candidates.push([x, r.minZ + rd * frac]);
+        } else {
+          candidates.push([(r.minX + r.maxX) / 2, (r.minZ + r.maxZ) / 2]);
+        }
+        for (const [cx, cz] of candidates) {
+          const x = Math.max(r.minX + pad + fw / 2, Math.min(r.maxX - pad - fw / 2, cx));
+          const z = Math.max(r.minZ + pad + fd / 2, Math.min(r.maxZ - pad - fd / 2, cz));
+          const box2d = { minX: x - fw / 2, maxX: x + fw / 2, minZ: z - fd / 2, maxZ: z + fd / 2 };
+          if (rClears.some((c) => overlaps(box2d, c, 0.04))) continue;
+          if (taken.some((t) => overlaps(box2d, t, 0.14))) continue;
+          return { x, z, turns, fw, fd };
+        }
+      }
+      return null;
+    };
+
+    for (const spec of specs) {
+      const slot = tryPlace(spec);
+      if (!slot) continue;
+      taken.push({ minX: slot.x - slot.fw / 2, maxX: slot.x + slot.fw / 2, minZ: slot.z - slot.fd / 2, maxZ: slot.z + slot.fd / 2 });
+      const raw = buildProp(spec.shape, spec.w, spec.d, colors, hashText(`${h.id}:${r.roomId}:${spec.id}`));
+      const turned = turnParts(raw, slot.turns);
+      let topH = 0;
+      for (const p of turned) {
+        topH = Math.max(topH, p.y + p.h);
+        parts.push({ ...p, x: p.x + slot.x - hcx, y: p.y + yOff, z: p.z + slot.z - hcz, houseLayer: layer });
+      }
+      if (spec.solid !== false) {
+        solids.push({
+          minX: slot.x - slot.fw / 2,
+          maxX: slot.x + slot.fw / 2,
+          minZ: slot.z - slot.fd / 2,
+          maxZ: slot.z + slot.fd / 2,
+          baseM: r.floorY,
+          heightM: Math.max(0.4, topH),
+        });
+      }
+      if (spec.station) {
+        const fx = slot.turns === 1 ? 1 : slot.turns === 3 ? -1 : 0;
+        const fz = slot.turns === 0 ? 1 : slot.turns === 2 ? -1 : 0;
+        const sx = slot.x + fx * (slot.fw / 2 + 0.55);
+        const sz = slot.z + fz * (slot.fd / 2 + 0.55);
+        stations.push({
+          id: `house:${h.id}:${r.roomId}:${spec.id}`,
+          roomId: r.roomId,
+          label: spec.station.label,
+          kind: spec.station.kind,
+          furnitureType: spec.station.furnitureType,
+          x: sx,
+          y: r.floorY,
+          z: sz,
+          radiusM: 1.4,
+          posture: spec.station.posture,
+          seats: 1,
+          yaw: Math.atan2(-fx, -fz),
+        });
+      }
+    }
+  }
+
+  return { parts, solids, stations, rooms };
+}

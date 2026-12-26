@@ -35,6 +35,8 @@ import {
   enterRoom,
   enterSpot,
   floorplanOfPlace,
+  houseOfPlace,
+  lieOfHouse,
   parkCargoVehicle,
   parkVehicle,
   ridingCargo,
@@ -77,6 +79,7 @@ import type { Game, Place, RoomDef, RoomSpotDef } from '@lifesim/engine';
 import { garmentSpace, roomDimensions, type GarmentSpace } from '../garment-space';
 import { planCarryPath, roomObstacles } from '../garment-route';
 import { buildRoomActivityStations, type ActivityStation } from './activity-stations';
+import { houseEntrySpot } from './house-furnish';
 import { bookOf } from './house-scene';
 import { CHUNK_METRES, OpenWorld, type OutdoorDoor } from './open-world';
 import { actPerch, type Perch } from './perches';
@@ -2690,18 +2693,31 @@ export class WorldController {
     if (!place) return;
     const room = currentRoomOf(this.game, place.id) ?? roomsOfPlace(place)[0];
     const out = this.outside;
+    const modHouse = place.id.startsWith('house.') ? houseOfPlace(this.game.world, place.id) : undefined;
+    const walkInHouse = !!modHouse && out.open.getInteriorMode() !== 'low';
     if (out.placeId !== place.id) {
-      // The game moved us: arrive inside, or at the entrance of somewhere open-air.
+      // The game moved us: arrive inside a walk-in modular house, inside a classic room, or at an open-air entrance.
       const door = room ? null : out.open.doorOf(place.id);
+      const lie = walkInHouse && modHouse ? lieOfHouse(this.game.world, modHouse) : null;
+      const entry = walkInHouse && modHouse && lie ? houseEntrySpot(this.game.world, modHouse, lie.low, lie.high - lie.low) : null;
       const nearDoor = door && out.active && Math.hypot(door.x - out.x, door.z - out.z) < 20;
-      const at = door ? (nearDoor ? { x: out.x, z: out.z } : out.open.nearestFree(door.x, door.z, 0.4)) : { x: 0, z: 0 };
-      // Walked into a park: carry on from the same step.
-      const walkedIn = !room && worldPositionOf(this.game.world)?.room === null && out.active;
-      Object.assign(out, { placeId: place.id, active: !room, inside: null }, walkedIn ? {} : { x: at.x, z: at.z, legs: {}, owed: 0 });
+      const walkedIn = (!room || walkInHouse) && worldPositionOf(this.game.world)?.room === null && out.active;
+      const at = entry
+        ? { x: entry.x, z: entry.z }
+        : door
+          ? nearDoor
+            ? { x: out.x, z: out.z }
+            : out.open.nearestFree(door.x, door.z, 0.4)
+          : { x: 0, z: 0 };
+      Object.assign(
+        out,
+        { placeId: place.id, active: !room || walkInHouse, inside: null },
+        walkedIn ? {} : { x: at.x, z: at.z, up: entry ? Math.max(0, entry.y - out.open.groundAt(entry.x, entry.z)) : 0, legs: {}, owed: 0 },
+      );
       out.ride = null;
       snapPlayerToSpot = true;
     }
-    if (!room || out.active) {
+    if (!room || out.active || walkInHouse) {
       out.active = true;
       this.syncOutside(place, snapPlayerToSpot);
       return;
@@ -2800,11 +2816,19 @@ export class WorldController {
     this.player.roomId = room.id;
     const prev = this.zone?.zoneId === room.id ? this.zone : null;
     const openAir = roomsOfPlace(place).length === 0;
+    const roomHere = out.open.houseAt(x, z, this.player.y);
+    if (out.open.setInsideHouse(roomHere?.houseId ?? null)) this.things = null;
+    const houseStations = out.open.getInteriorMode() !== 'low' ? out.open.houseStationsNear(x, z, this.player.y, 45) : [];
+    const baseLabel = roomHere
+      ? `${place.id === roomHere.placeId ? place.name : (this.game.world.places[roomHere.placeId ?? '']?.name ?? 'Your house')} · ${roomHere.roomName}`
+      : openAir
+        ? place.name
+        : `Outside ${place.name}`;
     this.residents.syncStreet(place.id, room.id, { x, z }, out.open, openAir ? out.open.doorOf(place.id) : null);
     const base: InteriorZone = {
       kind: 'exterior',
       zoneId: room.id,
-      label: openAir ? place.name : `Outside ${place.name}`,
+      label: baseLabel,
       room,
       space: { name: room.name, kind: room.kind, width: RANGE * 2, depth: RANGE * 2, anchors: [], furniture: [] },
       bounds,
@@ -2819,7 +2843,9 @@ export class WorldController {
         targetPlaceId: d.placeId,
       })),
       spots: [],
-      stations: prev?.stations ?? [],
+      stations: houseStations.length
+        ? [...(prev?.stations.filter((s) => !s.id.startsWith('house:')) ?? []), ...houseStations]
+        : (prev?.stations.filter((s) => !s.id.startsWith('house:')) ?? []),
       plan: null,
       flights: [],
       clampPosition: (px, pz, r = 0.34) => out.open.nearestFree(px, pz, r),
@@ -2844,7 +2870,7 @@ export class WorldController {
           z: bench.z + 0.75,
         }));
     }
-    this.zone = { ...base, stations };
+    this.zone = { ...base, stations: [...stations, ...houseStations] };
   }
 
   /** Set a click/tap-to-walk destination in room meters using visibility-graph A* when available. */
@@ -3152,11 +3178,13 @@ export class WorldController {
         Object.assign(this.player, { posture: 'lie' as const, motion: 'fallen', locomotion: 'idle' as const });
       }
     }
-    // Auto-open exterior house doors as the player walks up to them.
+    // Auto-open exterior house doors as the player walks up to them, and load/unload interiors in `medium` mode.
     if (street && !this.outside.ride) {
       for (const d of this.outside.open.houseDoorsNear(this.player.x, this.player.z, 1.6)) {
         if (!this.outside.open.isDoorOpen(d.key)) this.outside.open.setDoorOpen(d.key, true);
       }
+      const inRoom = this.outside.open.houseAt(this.player.x, this.player.z, this.player.y);
+      if (this.outside.open.setInsideHouse(inRoom?.houseId ?? null)) this.things = null;
     }
     if (this.height.aloft || this.swimming) this.player.locomotion = 'idle';
     if (street) {

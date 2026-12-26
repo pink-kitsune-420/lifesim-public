@@ -649,7 +649,7 @@ function nearby(game: Game, ctrl: WorldController, everything: boolean): Interac
     }
   }
   for (const st of zone.stations)
-    if (far(st) <= reach(REACH.station))
+    if (far(st) <= reach(REACH.station) && (st.y === undefined || Math.abs(me.y - st.y) < 1.6))
       out.push({
         id: `station:${st.id}`,
         kind: 'station',

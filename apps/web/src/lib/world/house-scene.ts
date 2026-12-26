@@ -4,6 +4,7 @@ import {
   deliveryVehicleKindForWorld,
   exteriorDoor,
   frameBounds,
+  homely,
   HOUSE_PARTS,
   HOUSE_UNIT,
   houseBox,
@@ -18,7 +19,10 @@ import {
   type HouseDraft,
 } from '@lifesim/bundled';
 import type { Game, World } from '@lifesim/engine';
+import type { InteriorDetail } from '../display';
+import type { ActivityStation } from './activity-stations';
 import type { LadderSpec } from './house-climb';
+import { furnishHouse, type FurnitureDefLite, type HouseRoomZone } from './house-furnish';
 import { frameParts, heapsOf, houseGeometry, houseSeed, scaffold, scaffoldGeometry, trestles, type HouseLook } from './house-parts';
 import { cargoVehicleParts, siteMachineParts } from './machine-parts';
 import { isTree, type OutdoorChunk, type OutdoorObject } from './open-world';
@@ -30,8 +34,8 @@ import type { WorldAABB } from './world-interfaces';
 const heapRow = (d: number) => Math.floor(d / 1.8) + 1;
 const ROWS_APART = 2.9;
 
-/** What a tile looks different for as its houses go up, change, or are painted. */
-export const houseLook = (world: World, cx: number, cy: number): string =>
+/** What a tile looks different for as its houses go up, change, are painted, or are furnished. */
+export const houseLook = (world: World, cx: number, cy: number, interiorMode: InteriorDetail = 'high'): string =>
   Object.values(housesOf(world))
     .filter((h) => onTile(h, cx, cy))
     .map((h) => {
@@ -39,6 +43,8 @@ export const houseLook = (world: World, cx: number, cy: number): string =>
         .map((p) => p.c ?? '')
         .filter(Boolean)
         .join(',');
+      const furn = h.place ? ((world.flags.furniture as Record<string, string[]> | undefined) ?? {})[h.place] : undefined;
+      const furnRoom = h.place ? ((world.flags.furnitureRoom as Record<string, Record<string, string>> | undefined) ?? {})[h.place] : undefined;
       return [
         h.id,
         Object.keys(h.frame).length,
@@ -48,6 +54,9 @@ export const houseLook = (world: World, cx: number, cy: number): string =>
         paint,
         !!h.crew,
         h.place,
+        interiorMode,
+        JSON.stringify(furn ?? []),
+        JSON.stringify(furnRoom ?? {}),
         JSON.stringify(h.machines ?? []),
         h.deliveredAt ?? 0,
         JSON.stringify(h.stock),
@@ -66,12 +75,14 @@ const lived = (world: World, h: House): boolean => !!h.place && Object.values(wo
 export interface Book {
   part(id: string | undefined): BuildingPart | undefined;
   tags(item: string): readonly string[];
+  furniture?(id: string): FurnitureDefLite | undefined;
 }
 const usual = new Map(HOUSE_PARTS.map((p) => [p.id, p]));
 export const usualBook: Book = { part: (id) => usual.get(id ?? ''), tags: () => [] };
 export const bookOf = (game: Game): Book => ({
   part: (id) => game.content.customRegistry<BuildingPart>('building-parts')?.get(id ?? ''),
   tags: (item) => game.content.items.get(item)?.tags ?? [],
+  furniture: (id) => game.content.customRegistry<FurnitureDefLite>('furniture')?.get(id),
 });
 
 const windowsIn = (world: World): HouseLook['windows'] =>
@@ -113,18 +124,33 @@ export function drawnHouse(game: Game, draft: HouseDraft, seed: number): Outdoor
   const [w, d] = [(b.x1 - b.x0) * HOUSE_UNIT, (b.z1 - b.z0) * HOUSE_UNIT];
   return { id: 'drawn', kind: 'building', x: 0, y: 0, z: 0, w, d, h: tall(parts), parts, solid: true };
 }
-/** A house and what stands about it, as individual solid pieces, climbable ladders, and props in the world. */
+/** A house and what stands about it, as individual solid pieces, climbable ladders, furniture, stations, and props in the world. */
 export function houseObjects(
   world: World,
   h: House,
   book: Book,
   groundAt: (x: number, z: number) => number,
   openDoors?: ReadonlySet<string>,
-): { things: OutdoorObject[]; solids: WorldAABB[]; ladders: LadderSpec[]; houseDoors: { key: string; x: number; z: number }[] } {
-  const look = lookOfHouse(world, h, book, openDoors);
+  interiorMode: InteriorDetail = 'high',
+  insideHouses?: ReadonlySet<string>,
+): {
+  things: OutdoorObject[];
+  solids: WorldAABB[];
+  ladders: LadderSpec[];
+  houseDoors: { key: string; x: number; z: number }[];
+  houseStations: ActivityStation[];
+  houseRooms: HouseRoomZone[];
+} {
+  const anyDoorOpen = !!openDoors && [...openDoors].some((k) => k.startsWith(`${h.id}:`));
+  const isLivable = !!h.place || homely(h.frame);
+  const showInterior =
+    interiorMode === 'high' ? isLivable : interiorMode === 'medium' ? isLivable && (anyDoorOpen || !!insideHouses?.has(h.id)) : false;
+  const look: HouseLook = { ...lookOfHouse(world, h, book, openDoors), ...(showInterior ? { clearGlass: true } : {}) };
   const b = houseBox(h);
   const y = lieOfHouse(world, h).low;
-  const parts = frameParts(h.frame, h.draft, look);
+  const rawParts = frameParts(h.frame, h.draft, look);
+  const furnished = showInterior ? furnishHouse(world, h, look, y, book.furniture) : { parts: [], solids: [], stations: [], rooms: [] };
+  const parts = furnished.parts.length ? [...rawParts, ...furnished.parts] : rawParts;
   const geom = houseGeometry(h, look, y);
   const key = `house:${h.id}`;
   const left = workRemaining(h);
@@ -140,8 +166,9 @@ export function houseObjects(
     .filter(([, p]) => p.c)
     .map(([k, p]) => `${k}=${p.c}`)
     .join(',');
+  const furnCount = furnished.parts.length;
   const machineStamp = machineKinds.length ? houseSeed(machineKinds.join(',')) % 997 : 0;
-  const stamp = `${Object.keys(h.frame).length}.${left}.${look.light ?? ''}.${openStamp}.${paintHash ? houseSeed(paintHash) % 997 : 0}.${machineStamp}.${delivering ? 1 : 0}`;
+  const stamp = `${Object.keys(h.frame).length}.${left}.${look.light ?? ''}.${openStamp}.${paintHash ? houseSeed(paintHash) % 997 : 0}.${machineStamp}.${delivering ? 1 : 0}.${showInterior ? `i${furnCount}` : 'x'}.${interiorMode}`;
   const things: OutdoorObject[] = [
     {
       id: `${key}!${stamp}`,
@@ -158,7 +185,7 @@ export function houseObjects(
       ...(h.place ? { placeId: h.place } : {}),
     },
   ];
-  const solids: WorldAABB[] = [...geom.solids];
+  const solids: WorldAABB[] = [...geom.solids, ...furnished.solids];
   const ladders: LadderSpec[] = [...geom.ladders];
   const beside = (id: string, x: number, z: number, wide: number, deep: number, made: PropPart[], solid = true) =>
     things.push({ id: `${key}:${id}!${stamp}`, kind: 'site', x, y: groundAt(x, z), z, w: wide, d: deep, h: tall(made), parts: made, solid });
@@ -208,7 +235,7 @@ export function houseObjects(
     const parts = turnParts(cargoVehicleParts(dKind, { planks: 4, bricks: 2 }, book.tags), 3);
     beside('delivery', b.maxX + 4.8, b.maxZ + 4.8, 4.6, 2.2, parts, true);
   }
-  return { things, solids, ladders, houseDoors: geom.houseDoors };
+  return { things, solids, ladders, houseDoors: geom.houseDoors, houseStations: furnished.stations, houseRooms: furnished.rooms };
 }
 const EARTH = '#a58a62';
 /** A tile with the houses that stand on it: what grew there is gone, and the ground round a site is trodden bare. */
@@ -218,6 +245,8 @@ export function withHouses(
   book: Book,
   season: (o: OutdoorObject) => PropPart[],
   openDoors?: ReadonlySet<string>,
+  interiorMode: InteriorDetail = 'high',
+  insideHouses?: ReadonlySet<string>,
 ): OutdoorChunk {
   const here = Object.values(housesOf(world)).filter((h) => onTile(h, c.cx, c.cy));
   if (!here.length) return c;
@@ -227,6 +256,8 @@ export function withHouses(
   const solids: WorldAABB[] = [];
   const ladders: LadderSpec[] = [];
   const houseDoors: { key: string; x: number; z: number }[] = [];
+  const houseStations: ActivityStation[] = [];
+  const houseRooms: HouseRoomZone[] = [];
   const doors = [...c.doors];
   const cleared = (x: number, z: number, more: number) =>
     here.some((h) => {
@@ -246,18 +277,20 @@ export function withHouses(
     const b = houseBox(h);
     const left = workRemaining(h);
     if (left) ground.push({ ...box(b.cx + 0.6, 0.012, b.cz + 0.7, b.w + 3.4, 0.01, b.d + 3.2, EARTH) });
-    const made = houseObjects(world, h, book, groundAt, openDoors);
+    const made = houseObjects(world, h, book, groundAt, openDoors, interiorMode, insideHouses);
     for (const o of made.things) objects.push({ ...o, parts: season(o) });
     solids.push(...made.solids);
     ladders.push(...made.ladders);
     houseDoors.push(...made.houseDoors);
+    houseStations.push(...made.houseStations);
+    houseRooms.push(...made.houseRooms);
     for (const o of made.things)
       if (o.solid) solids.push({ minX: o.x - o.w / 2, maxX: o.x + o.w / 2, minZ: o.z - o.d / 2, maxZ: o.z + o.d / 2, baseM: o.y, heightM: o.h });
     const door = exteriorDoor(h.frame) ?? exteriorDoor(h.draft);
     const dx = door ? h.at.x + (door.x + (door.axis === 'x' ? 0.5 : 0)) * HOUSE_UNIT : b.cx;
     const dz = door ? h.at.z + (door.z + (door.axis === 'z' ? 0.5 : 0)) * HOUSE_UNIT : b.maxZ;
     if (!left) ground.push(box(dx, 0.012, dz + 1.5, 1.5, 0.01, 3, '#b7ab95'));
-    if (h.place) doors.push({ placeId: h.place, label: h.name, x: dx, z: dz + 0.9, openAir: false });
+    if (h.place && interiorMode === 'low') doors.push({ placeId: h.place, label: h.name, x: dx, z: dz + 0.9, openAir: false });
   }
   const gone = c.objects.filter(
     (o) => (isTree(o) || !o.solid || o.kind === 'rock' || o.kind === 'bush') && !o.strung && cleared(o.x, o.z, isTree(o) ? 1.2 : 0.3),
@@ -272,6 +305,8 @@ export function withHouses(
     doors,
     ladders,
     houseDoors,
+    houseStations,
+    houseRooms,
     puddles: c.puddles.filter((p) => !cleared(p.x, p.z, 0)),
   };
 }

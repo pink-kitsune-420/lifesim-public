@@ -585,6 +585,11 @@ Universal cargo vehicles live in the `cargo-vehicles` registry (`handcart`, `ox-
 and `unloadCargoToSite`, plus matching `travel-modes` for Text/VN travel. Setting packs can add custom machines and cargo vehicles without requiring
 `@lifesim/mod-transport`.
 
+Finished modular houses are furnished directly in the open world by `house-furnish.ts` (`roomListOfHouse`, `furnishHouse`, `houseEntrySpot`), reading
+owned pieces from `world.flags.furniture` / `world.flags.furnitureRoom` alongside era-styled room defaults, keeping doorway/stair/ladder clearances,
+and registering `ActivityStation` entries with `y` for multi-storey support. Window panes can opt into translucent see-through rendering via
+`PropPart.glass`, controlled by the **Building interiors** display setting (`interiorDetail`: `'high' | 'medium' | 'low'`).
+
 A house in `world.flags.houses` (`housesOf(world)`) stores its peg position `at`, standing pieces `frame`, blueprint pieces still to build `draft`,
 optional `fittings` (`{ part, done }`), and room `uses` keyed by `level:x:z`. Everything that happens to it is a `building.house` event (creating,
 patching, work steps, and direct `{ put, built? }`, `{ remove }`, and `{ paint }` piece edits). Hands-on piece building uses `building.start` (`freehand`)

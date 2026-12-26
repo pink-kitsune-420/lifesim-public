@@ -175,6 +175,10 @@ Anywhere on open land out of town can be built on, wherever there is room. Three
    take less effort. **Cargo vehicles** — **handcart** (craftable anywhere), **ox cart**, **steam wagon**, **flatbed lorry**, **hover hauler**, and
    drivable **mini digger** — haul real weighted building materials, felled logs straight from ground piles, and farm harvests. Their beds visibly fill
    with what you load, heavier loads slow them down, and you can unload materials straight onto a building site or drive/pull them in every view.
+8. **Live in what you built.** Walk straight through the front door of a finished house into real furnished rooms — stove, sink, fridge, sofa, table,
+   bed, bath, desk and any owned furniture you place — styled for your world (modern, medieval, ruined or sci-fi) with live interactive stations right
+   inside the open world. Under **Settings → Display → Building interiors**, choose **High** (see-through windows and walk straight in), **Medium**
+   (load the interior dynamically when a door opens), or **Low** (classic separate room when entering, fastest).
 
 Or **hire builders**. They bring their own material, come six days a week from eight to five, not in storms, and are paid by the evening. When the money runs out,
 so do they. Nobody can be hired in Wrenfield.

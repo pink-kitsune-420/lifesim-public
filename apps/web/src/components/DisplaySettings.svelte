@@ -123,6 +123,18 @@
       <option value="off">Off</option>
     </select>
   </label>
+  <label>
+    <span>Building interiors</span>
+    <select
+      value={d.interiorDetail}
+      onchange={(e) => set('interiorDetail', e.currentTarget.value as Display['interiorDetail'])}
+      data-testid="interior-detail"
+    >
+      <option value="high">High: see-through windows &amp; walk straight in</option>
+      <option value="medium">Medium: load interior when door opens</option>
+      <option value="low">Low: separate room on enter (fastest)</option>
+    </select>
+  </label>
   <details class="anatomy-advanced">
     <summary>Anatomy detail: advanced</summary>
     <label>
