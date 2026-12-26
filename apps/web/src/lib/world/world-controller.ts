@@ -1,4 +1,4 @@
-import { blockedSewer, cutIn, sewerDistrict } from '@lifesim/bundled';
+import { backedAt, blockedLateralsIn, blockedSewer, cutIn, hotWaterAt, parseLateralTag, sewerDistrict, sewerStreetOf } from '@lifesim/bundled';
 import { LineClimb, type PoleSpec, type WireSpanSpec } from './line-climb';
 import { stationMovers } from './station-movers';
 import { waterMovers } from './water-scene';
@@ -595,13 +595,23 @@ export function buildInteriorZone(
       const rz = sourceFp ? clamp((fp.entrance.y - sourceFp.y) / Math.max(1, sourceFp.h), 0.1, 0.96) : 0.92;
       portals.push({
         id: `exit:${place.id}`,
-        label: 'Step Outside',
+        label: place.kind === 'sewer' ? `Climb up to ${sewerStreetOf(room) ?? 'the street'}` : 'Step Outside',
         kind: 'exit',
         x: (rx - 0.5) * (space.width - 0.6),
         z: (rz - 0.5) * (space.depth - 0.5),
         radiusM: 0.72,
       });
     }
+  }
+  if (place.kind === 'sewer' && room.tags?.includes('manhole') && !portals.some((p) => p.kind === 'exit')) {
+    portals.push({
+      id: `exit:${place.id}:${room.id}`,
+      label: `Climb up to ${sewerStreetOf(room) ?? 'the street'}`,
+      kind: 'exit',
+      x: inner.maxX - 1.1,
+      z: inner.minZ + 0.35,
+      radiusM: 0.72,
+    });
   }
 
   // Nothing stands at the foot of the stairs, or at the top.
@@ -2272,6 +2282,20 @@ export class WorldController {
   stepOutside(): boolean {
     const placeId = this.game.player.location;
     if (whyNoWayOut(this.game, this.game.player.id, placeId)) return false;
+    const sewerDist = sewerDistrict(placeId);
+    if (sewerDist) {
+      const m = this.outside.open.manholeForRoom(sewerDist, this.zone.room.id);
+      const fallback = this.outside.open.doorOf(placeId);
+      const spot = m ?? fallback;
+      if (spot) {
+        const at = this.outside.open.nearestFree(spot.x, spot.z + 0.5, 0.34);
+        Object.assign(this.outside, { active: true, placeId, x: at.x, z: at.z, yawRad: 0, ride: null, up: 0, flying: false });
+        this.syncFromGame(true);
+        this.height.place(this.outside.open.groundAt(at.x, at.z));
+        this.showHeight();
+        return true;
+      }
+    }
     const door = this.outside.open.doorOf(placeId);
     if (!door) return false;
     const lock = overNothing(this.game.world, placeId) && lockOf(this.outside.open, placeId);
@@ -2908,16 +2932,33 @@ export class WorldController {
     const fp = floorplanOfPlace(place);
     const fpRoom = fp?.rooms.find((r) => r.room.id === room.id);
     const roomChanged = !this.zone || this.zone.zoneId !== `${place.id}:${room.id}`;
-    // Called every frame, so only rebuild when the room or its furniture changed.
+    // Called every frame, so only rebuild when the room, its furniture, or plumbing state changed.
     const stuck = room.tags?.includes('tunnel') && blockedSewer(this.game.world, sewerDistrict(place.id) ?? '');
+    const sewerDist = sewerDistrict(place.id);
+    const roomLats = sewerDist
+      ? blockedLateralsIn(this.game.world, sewerDist).filter((b) => (room.tags ?? []).some((t) => parseLateralTag(t)?.placeId === b.placeId))
+      : [];
+    const kitId = roomKitOf(this.game.world, place)?.id;
+    const pipedRoom =
+      kitId !== 'medieval' && !place.tags.includes('no-pipes') && (room.kind === 'kitchen' || room.kind === 'bathroom' || room.kind === 'laundry');
+    const isBacked = pipedRoom && !!backedAt(this.game.world, place.id);
+    const isCold = pipedRoom && !hotWaterAt(this.game.world, place.id).hot;
     const owned = [
       ...roomFurniture(this.game, place.id).filter((f) => f.roomId === room.id),
       ...(stuck ? [{ id: BLOCKAGE, slot: BLOCKAGE, name: 'a blockage', roomId: room.id }] : []),
+      ...roomLats.map((b) => ({
+        id: `sewer-lateral-blocked:${b.placeId}`,
+        slot: `sewer-lateral-blocked:${b.placeId}`,
+        name: b.placeName,
+        roomId: room.id,
+      })),
+      ...(isBacked ? [{ id: 'drain-backup', slot: 'drain-backup', name: 'backed-up drain', roomId: room.id }] : []),
+      ...(isCold ? [{ id: 'boiler-cold', slot: 'boiler-cold', name: 'cold boiler', roomId: room.id }] : []),
     ];
     const banners = bannersIn(this.game, place, room);
     const key = `${place.id}:${room.id}:${room.kind}:${place.name}:${owned.map((f) => f.id).join(',')}:${banners.map((b) => b.main).join(',')}`;
     if (key !== this.zoneKey) {
-      this.zone = buildInteriorZone(place, room, fpRoom, owned, roomKitOf(this.game.world, place)?.id, banners);
+      this.zone = buildInteriorZone(place, room, fpRoom, owned, kitId, banners);
       this.zoneKey = key;
       this.bare = null;
     }

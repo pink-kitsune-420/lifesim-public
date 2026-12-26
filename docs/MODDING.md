@@ -554,10 +554,14 @@ if (api.isLoaded('water'))
 `sewage` and there are no sewers. `carried` lists districts without pipes, and `by` says what people there fetch it from: `well`, `pump` or `stream`.
 Put a `well` or `hand-pump` in the district's plan, so there is one to walk up to. `inside` is for water that never goes out of doors.
 
-Anything else asks `core-life`: `dryAt(world, place)` gives the reason there is no water or null, `foulAt` and `backedAt` say whether it must be boiled or
-the drains are coming up, and `keptAt` how many litres stand in jugs. An action that needs water goes in `uses-water` as `{ id, litres, drains? }`, and
-is then refused, or takes from the jugs, by itself. `breakPipe(game, 'main:mill-end', 'worn')` bursts a main; `trunk:` and `pumps:` take a net's id,
-`sewer:` and `foul:` a district. `mendPipes(game, ids)` puts them right. Everything ends in a `water.change` or `world.taps` event.
+Anything else asks `core-life`: `dryAt(world, place)` gives the reason there is no water or null (checking building stopcocks, frozen pipes, local
+`placeDry`, then district mains), `foulAt`, `backedAt` (local `placeBacked` lateral blockage or district sewer backup), `lateralBackedAt`,
+`isStopcockOff`, `hotWaterAt(world, place)`, and `keptAt` say whether it must be boiled, the drains are coming up, hot water is available, or how many
+litres stand in jugs. An action that needs water goes in `uses-water` as `{ id, litres, drains? }`, and is then refused, or takes from the jugs, by
+itself. `breakPipe(game, 'main:mill-end', 'worn')` bursts a main; `trunk:` and `pumps:` take a net's id, `sewer:` and `foul:` a district, and
+`lateral:<placeId>` / `riser:<placeId>` target a single building (`blockLateral`, `clearLateral`, `toggleStopcock`, `blockedLateralsIn`).
+`mendPipes(game, ids)` puts them right. Street-mapped sewer places use `sewerMapForDistrict` and `sewerRoomForRoad` from `@lifesim/bundled`
+(`lateralTag` / `parseLateralTag`, `sewerStreetOf`, `sewerFlowOf`). Everything ends in a `water.change` or `world.taps` event.
 
 **Piped gas** lives in `@lifesim/mod-power` (`gas-nets` registry) and `@lifesim/mod-core-life` (`world.gas` event). Ask `gasEraOf(world)`,
 `gasCutIn`/`gasCutAt`, `hasGas(world, place)`, `gasLeakIn`/`gasLeakAt`, `isGasShutOff`, and `gasLampLit` from `core-life` (all return healthy

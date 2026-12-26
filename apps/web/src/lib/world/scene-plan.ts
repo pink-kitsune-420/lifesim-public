@@ -1,4 +1,4 @@
-import type { WorldKitId } from '@lifesim/bundled';
+import { parseLateralTag, sewerFlowOf, type WorldKitId } from '@lifesim/bundled';
 import type { Place, RoomDef } from '@lifesim/engine';
 import type { ActivityStation } from './activity-stations';
 import {
@@ -570,8 +570,25 @@ export function buildScenePlan(input: ScenePlanInput): ScenePlan {
     const deep = has('overflow') ? D * 0.46 : Math.min(1.5, D * 0.3);
     const mid = minZ + 0.7 + deep / 2;
     add('sewer-channel', 0, mid, W, deep, { solid: false });
+    const flow = sewerFlowOf(room);
+    const flowTurns = flow === 'east' ? 0 : flow === 'south' ? 1 : flow === 'west' ? 2 : 3;
+    add('sewer-flow-arrow', 0, mid, 0.9, 0.28, { y: 0.032, turns: flowTurns, solid: false });
     if (owned.some((o) => o.slot === BLOCKAGE)) add('sewer-blockage', minX + W * 0.4, mid, Math.min(2, W * 0.4), deep * 0.9);
     const clearOf = (x: number, by: number) => !doors.some((t) => t.wall === 'back' && Math.abs(t.x - x) < by);
+    // Connected building lateral pipes visibly entering the brick tunnel wall above the channel.
+    for (const tag of room.tags ?? []) {
+      const lat = parseLateralTag(tag);
+      if (!lat) continue;
+      const lx = Math.max(minX + 0.75, Math.min(maxX - 0.75, minX + W * lat.along));
+      if (!clearOf(lx, 0.8)) continue;
+      const isBlocked = owned.some((o) => o.slot === `sewer-lateral-blocked:${lat.placeId}`);
+      add(isBlocked ? 'sewer-lateral-blocked' : 'sewer-lateral', lx, minZ + 0.22, isBlocked ? 0.64 : 0.46, isBlocked ? 0.48 : 0.36, {
+        y: 0.72,
+        solid: false,
+        wall: 'back',
+        stationId: `lateral:${lat.placeId}`,
+      });
+    }
     if (has('pipes') || has('tunnel'))
       for (const f of has('pipes') ? [0.17, 0.5, 0.83] : [0.24]) {
         const x = minX + W * f;
@@ -582,6 +599,37 @@ export function buildScenePlan(input: ScenePlanInput): ScenePlan {
       if (clearOf(x, 1)) add('sewer-lamp', x, minZ + 0.06, 0.26, 0.16, { y: 2, solid: false, wall: 'back' });
     }
     if (has('overflow')) for (const [fx, fz] of [[0.14, 0.8], [0.86, 0.82]] as const) fit('barrels', minX + W * fx, minZ + D * fz, 0.8, 0.6); // prettier-ignore
+  }
+  // Connected indoor water supply headers (cold/hot copper), combi-boiler, and drain-backup marker.
+  if (
+    kit !== 'medieval' &&
+    !place.tags.includes('no-pipes') &&
+    (templateKind === 'kitchen' || templateKind === 'bathroom' || room.kind === 'laundry')
+  ) {
+    const runW = Math.min(2.6, Math.max(1.4, W * 0.52));
+    const px = Math.max(minX + runW / 2 + 0.2, Math.min(maxX - runW / 2 - 0.2, 0));
+    add('pipe-run', px, minZ + 0.08, runW, 0.14, { y: 0.96, solid: false, wall: 'back' });
+    const hasKitchen = !!place.rooms?.some((r) => r.kind === 'kitchen');
+    if (templateKind === 'kitchen' || (templateKind === 'bathroom' && !hasKitchen)) {
+      const bx = [0.2, 0.8, 0.5]
+        .map((f) => minX + W * f)
+        .find(
+          (x) =>
+            !doors.some((t) => t.wall === 'back' && Math.abs(t.x - x) < 0.9) && !props.some((p) => p.kind === 'mirror' && Math.abs(p.x - x) < 0.8),
+        );
+      if (bx !== undefined) {
+        const boiler = add('water-boiler', bx, minZ + 0.18, 0.54, 0.34, { y: 1.26, solid: false, wall: 'back' });
+        if (owned.some((o) => o.slot === 'boiler-cold')) {
+          boiler.parts = boiler.parts.map((pt) => (pt.glow ? { ...pt, glow: false, c: '#50575e' } : pt));
+        }
+      }
+    }
+    if (owned.some((o) => o.slot === 'drain-backup')) {
+      const target = props.find((p) => p.kind === 'sink' || p.kind === 'vanity' || p.kind === 'shower');
+      add('drain-backup', target ? target.x : 0, target ? Math.min(maxZ - 0.6, target.z + target.d / 2 + 0.45) : minZ + 1.2, 1.05, 0.72, {
+        solid: false,
+      });
+    }
   }
   if (templateKind === 'cave') {
     // Rough stone all round, but not across a way out.

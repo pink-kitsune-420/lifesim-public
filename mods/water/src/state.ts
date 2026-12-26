@@ -82,7 +82,7 @@ export function layPipes(game: Game): void {
   if (all.length) game.emit('water.change', { nets: Object.fromEntries(all.map((n) => [n.id, n])) });
 }
 
-const HOURS: Record<string, number> = { main: 5, trunk: 7, pumps: 6, sewer: 7, foul: 22 };
+const HOURS: Record<string, number> = { main: 5, trunk: 7, pumps: 6, sewer: 7, foul: 22, lateral: 8, riser: 6 };
 /** Something goes wrong under the street, until somebody has been to see to it. */
 export function breakPipe(game: Game, id: string, cause: TroubleCause, at: { x?: number; z?: number; hours?: number } = {}): Trouble {
   const { hours, ...rest } = at;
@@ -95,6 +95,30 @@ export function breakPipe(game: Game, id: string, cause: TroubleCause, at: { x?:
   settleWater(game);
   return trouble;
 }
+/** Block one building's sewer lateral, backing up only that connected building. */
+export const blockLateral = (
+  game: Game,
+  placeId: Id,
+  cause: TroubleCause = 'blocked',
+  at: { x?: number; z?: number; hours?: number } = {},
+): Trouble => breakPipe(game, `lateral:${placeId}`, cause, at);
+/** Clear a single building's blocked sewer lateral. */
+export const clearLateral = (game: Game, placeId: Id): void => mendPipes(game, [`lateral:${placeId}`]);
+/** Shut off or reopen a building's water stopcock. Returns the new shut-off state (`true` = off). */
+export function toggleStopcock(game: Game, placeId: Id, off?: boolean): boolean {
+  const nowOff = !!tapsOf(game.world).stopcockOff?.[placeId];
+  const next = off ?? !nowOff;
+  if (next !== nowOff) game.emit('world.taps', { stopcockOff: { [placeId]: next ? true : null } });
+  return next;
+}
+/** Active blocked sewer laterals belonging to buildings in a district. */
+export const blockedLateralsIn = (world: World, district: Id): { placeId: Id; placeName: string; trouble: Trouble }[] =>
+  troublesOf(world).flatMap((t) => {
+    if (!t.id.startsWith('lateral:')) return [];
+    const placeId = t.id.slice(8);
+    const place = world.places[placeId];
+    return place?.district === district ? [{ placeId, placeName: place.name, trouble: t }] : [];
+  });
 /** Put things right. A main that has been open to the ground is not to be trusted until it has been flushed. */
 export function mendPipes(game: Game, ids: string[]): void {
   if (!ids.length) return;
@@ -110,6 +134,8 @@ export function settleWater(game: Game): void {
   const { world } = game;
   const was = tapsOf(world);
   const [dry, foul, backed]: Record<Id, PipeTrouble>[] = [{}, {}, {}];
+  const placeDry: Record<Id, PipeTrouble> = {};
+  const placeBacked: Record<Id, PipeTrouble> = {};
   const carried: Record<Id, string> = {};
   for (const net of netsOf(world)) {
     if (isCarried(game)) for (const d of net.carried ?? []) carried[d] = net.by ?? 'well';
@@ -136,9 +162,38 @@ export function settleWater(game: Game): void {
         backed[d] = { since: was.backed[d]?.since ?? world.time, why: `there is no power to lift it to ${net.sewage.name}`, full: true };
     }
   }
+  for (const t of troublesOf(world)) {
+    if (t.id.startsWith('lateral:')) {
+      placeBacked[t.id.slice(8)] = {
+        since: t.at,
+        why: t.cause === 'blocked' ? 'the building sewer lateral is blocked' : 'tree roots have choked the drain lateral',
+        until: t.until,
+      };
+    } else if (t.id.startsWith('riser:')) {
+      placeDry[t.id.slice(6)] = {
+        since: t.at,
+        why: 'the building supply pipe has sprung a leak',
+        until: t.until,
+      };
+    }
+  }
+  const diffNullable = (next: Record<Id, PipeTrouble>, prev: Record<Id, PipeTrouble> = {}): Record<Id, PipeTrouble | null> => {
+    const out: Record<Id, PipeTrouble | null> = {};
+    for (const [k, v] of Object.entries(next)) out[k] = v;
+    for (const k of Object.keys(prev)) if (!(k in next)) out[k] = null;
+    return out;
+  };
   const now = { dry, foul, backed, carried };
-  if (JSON.stringify(now) !== JSON.stringify({ dry: was.dry, foul: was.foul, backed: was.backed, carried: was.carried }))
-    game.emit('world.taps', now);
+  const changed =
+    JSON.stringify(now) !== JSON.stringify({ dry: was.dry, foul: was.foul, backed: was.backed, carried: was.carried }) ||
+    JSON.stringify(placeDry) !== JSON.stringify(was.placeDry ?? {}) ||
+    JSON.stringify(placeBacked) !== JSON.stringify(was.placeBacked ?? {});
+  if (changed)
+    game.emit('world.taps', {
+      ...now,
+      placeDry: diffNullable(placeDry, was.placeDry),
+      placeBacked: diffNullable(placeBacked, was.placeBacked),
+    });
 }
 /** Hours the sewers can fill up for before it shows. */
 const SUMP_HOURS = 6;
@@ -163,6 +218,10 @@ function trouble(game: Game): void {
       roll(`main:${d}`, cold ? 0.006 : 0.0008, cold ? 'frost' : 'worn');
       if (net.sewage) roll(`sewer:${d}`, soaked && !net.inside ? 0.02 : 0.0006, soaked && !net.inside ? 'storm' : 'blocked');
     }
+    if (net.sewage)
+      for (const home of homesOf(game)) {
+        if (net.districts.includes(world.places[home]?.district ?? '')) roll(`lateral:${home}`, 0.0005, 'blocked');
+      }
     roll(`trunk:${net.id}`, 0.0002, 'worn');
     if (net.works.powered) roll(`pumps:${net.id}`, 0.0004, 'trip');
     if (storm && !net.inside && dice.next() < 0.006 * much) for (const d of net.districts) breakPipe(game, `foul:${d}`, 'storm', { hours: 20 });
@@ -196,8 +255,8 @@ function households(game: Game): void {
 /** Nothing broken, nothing dry, and every pump turning: no tap can have changed since it was last looked at. */
 function allRunning(world: World): boolean {
   const { troubles, tanks, still } = waterOf(world);
-  const { dry, foul, backed } = tapsOf(world);
-  if ([troubles, still, dry, foul, backed].some((o) => Object.keys(o).length > 0)) return false;
+  const { dry, foul, backed, placeDry, placeBacked } = tapsOf(world);
+  if ([troubles, still, dry, foul, backed, placeDry ?? {}, placeBacked ?? {}].some((o) => Object.keys(o).length > 0)) return false;
   return netsOf(world).every((n) => (tanks[n.id]?.pumping ?? true) && pumpsRun(world, n) && !(n.sewage?.powered && cutIn(world, n.sewage.powered)));
 }
 
@@ -217,5 +276,11 @@ export function unreportedLeaks(game: Game, district: Id): Trouble[] {
   const net = netsOf(game.world).find((n) => n.districts.includes(district));
   if (!net) return [];
   const ids = new Set([`main:${district}`, `sewer:${district}`, `trunk:${net.id}`, `pumps:${net.id}`]);
-  return troublesOf(game.world).filter((t) => ids.has(t.id) && !t.told);
+  return troublesOf(game.world).filter((t) => {
+    if (t.told) return false;
+    if (ids.has(t.id)) return true;
+    if (t.id.startsWith('lateral:')) return game.world.places[t.id.slice(8)]?.district === district;
+    if (t.id.startsWith('riser:')) return game.world.places[t.id.slice(6)]?.district === district;
+    return false;
+  });
 }

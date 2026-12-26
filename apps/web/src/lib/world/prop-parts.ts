@@ -515,6 +515,10 @@ export function buildProp(kind: PropKind, w: number, d: number, colors: PropColo
         box(0, 0.905, 0.02, w * 0.56, 0.014, d * 0.48, '#5f7688'),
         cyl(0, 0.91, -d * 0.36, 0.04, 0.26, METAL),
         box(0, 1.14, -d * 0.24, 0.035, 0.035, 0.18, METAL),
+        // Cold/hot supply tails & waste riser connecting cleanly to the back wall.
+        cyl(-0.08, 0.16, -d / 2 + 0.03, 0.028, 0.5, '#3b82b8'),
+        cyl(0.08, 0.16, -d / 2 + 0.03, 0.028, 0.5, '#c94e3b'),
+        cyl(0, 0.28, -d / 2 + 0.04, 0.048, 0.46, '#6d747a'),
       ];
     case 'fridge':
       return [
@@ -571,6 +575,8 @@ export function buildProp(kind: PropKind, w: number, d: number, colors: PropColo
         box(0, 0.36, -d / 2 + 0.1, w * 0.92, 0.42, 0.18, '#ffffff'),
         cyl(0, 0, 0.04, w * 0.6, 0.36, '#f4f7f9', 1.4),
         cyl(0, 0.36, 0.05, w * 0.92, 0.05, '#ffffff'),
+        cyl(-w * 0.32, 0, -d / 2 + 0.04, 0.03, 0.38, '#3b82b8'),
+        cyl(0, 0.08, -d / 2 + 0.02, 0.09, 0.16, '#5f676e'),
       ];
     case 'bath':
       return [
@@ -596,6 +602,9 @@ export function buildProp(kind: PropKind, w: number, d: number, colors: PropColo
         cyl(0, 0.83, 0.02, Math.min(0.42, d * 0.8), 0.08, '#f4f7f9', 1.2),
         cyl(0, 0.83, -d * 0.36, 0.035, 0.22, METAL),
         cyl(w * 0.36, 0.83, 0, 0.07, 0.15, accent),
+        cyl(-0.08, 0.18, -d / 2 + 0.03, 0.028, 0.48, '#3b82b8'),
+        cyl(0.08, 0.18, -d / 2 + 0.03, 0.028, 0.48, '#c94e3b'),
+        cyl(0, 0.24, -d / 2 + 0.04, 0.048, 0.42, '#6d747a'),
       ];
     case 'weights': {
       const parts = [box(-w / 2 + 0.05, 0, 0, 0.08, 1, d, DARK), box(w / 2 - 0.05, 0, 0, 0.08, 1, d, DARK)];

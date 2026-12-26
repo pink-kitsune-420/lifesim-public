@@ -6,8 +6,11 @@ import {
   fellFrom,
   fellFromBuilding,
   isGasShutOff,
+  lateralBackedAt,
   poleHazard,
+  sewerId,
   shutOffGas,
+  toggleStopcock,
   ANIMAL_ACTIONS,
   animalCondition,
   animalFeeling,
@@ -633,6 +636,19 @@ export class StreetState {
         shutOffGas(g, v.id, closed);
         this.notice = closed ? `${v.label} shut off.` : `${v.label} opened.`;
       });
+    } else if (i.kind === 'manhole' && i.manhole) {
+      void this.enter(sewerId(i.manhole.district), i.manhole.roomId);
+    } else if (i.kind === 'plumbing' && i.plumbing) {
+      const p = i.plumbing;
+      if (lateralBackedAt(session.game!.world, p.placeId)) {
+        void this.light(i);
+      } else {
+        session.mutate((g) => {
+          const closed = toggleStopcock(g, p.placeId);
+          recordWorldPosition(g);
+          this.notice = closed ? `${p.label} water stopcock turned off.` : `${p.label} water stopcock turned on.`;
+        });
+      }
     } else if (i.kind === 'lamp' || i.kind === 'well') void this.light(i);
     else if (i.kind === 'fish') void this.fish(i);
     else if (i.kind === 'spar') void this.spar(i.target!);
@@ -760,14 +776,14 @@ export class StreetState {
     ui.open('act', null, { path: ['Go'] });
   }
 
-  /** Go in at a door. Getting here was the trip, so there is no travel time; the game still decides who gets in. */
-  async enter(placeId: string | undefined = this.door?.target): Promise<void> {
+  /** Go in at a door (or manhole directly into a specific sewer tunnel room). */
+  async enter(placeId: string | undefined = this.door?.target, roomId?: string): Promise<void> {
     const ctrl = this.ctrl;
     const game = session.game;
     if (!placeId || !ctrl || !game || this.busy || session.timedActivity) return;
     if (placeId === game.player.location) {
       session.mutate((g) => {
-        ctrl.goInside();
+        ctrl.goInside(roomId);
         recordWorldPosition(g);
       });
       return;
@@ -776,7 +792,15 @@ export class StreetState {
     try {
       if (!game.world.places[placeId]) session.mutate((g) => discoverPlace(g, caveBehind(g, { placeId })));
       const res = await session.perform(`core-life.arrive||${placeId}`);
-      if (!res.ok) this.notice = res.reason ?? 'That did not work.';
+      if (!res.ok) {
+        this.notice = res.reason ?? 'That did not work.';
+      } else if (roomId) {
+        session.mutate((g) => {
+          enterRoom(g, placeId, roomId);
+          ctrl.goInside(roomId);
+          recordWorldPosition(g);
+        });
+      }
     } finally {
       this.busy = false;
     }

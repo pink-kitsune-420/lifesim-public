@@ -801,8 +801,26 @@ export function frameParts(frame: Frame, draft: Frame, l: HouseLook): PropPart[]
         box(0, eavesY - 0.14, s * (d / 2 + EAVES + 0.04), w + 0.3, 0.13, 0.14, gc),
         box(w / 2 - 0.12, eavesY - 0.3, s * (d / 2 + EAVES / 2 + 0.05), 0.11, 0.11, EAVES + 0.1, gc),
         { ...box(w / 2 - 0.12, 0.12, s * (d / 2 + 0.12), 0.11, Math.max(0.5, eavesY - 0.4), 0.11, gc), line: true },
+        // Angled discharge shoe & ground storm drain grate at the foot of the downpipe.
+        box(w / 2 - 0.12, 0.07, s * (d / 2 + 0.22), 0.12, 0.09, 0.22, gc),
+        box(w / 2 - 0.12, 0.01, s * (d / 2 + 0.28), 0.28, 0.03, 0.26, '#363b40'),
       );
     }
+  }
+  if (l.fittings?.plumbing?.done) {
+    const [w] = [(b.x1 - b.x0) * UNIT];
+    const stackX = w / 2 + 0.12;
+    const eavesY = base + b.storeys * STOREY;
+    out.push(
+      // Exterior cast-iron soil & vent stack with cleanout tee, gully hopper, collars & roof vent cowl.
+      { ...box(stackX, 0.05, -0.3, 0.12, eavesY + 0.35, 0.12, '#3d4349'), line: true },
+      box(stackX, 0.01, -0.3, 0.26, 0.06, 0.26, '#5a5f64'),
+      box(stackX + 0.06, 0.52, -0.3, 0.11, 0.12, 0.12, '#4f565d'),
+      box(stackX, eavesY + 0.38, -0.3, 0.18, 0.09, 0.18, '#555d64'),
+      // Water supply riser & blue-lidded kerb stopcock box beside the plinth.
+      box(stackX, 0.01, 0.55, 0.38, 0.04, 0.38, '#4a4e54'),
+      box(stackX, 0.04, 0.55, 0.28, 0.03, 0.28, '#2b6da8'),
+    );
   }
   if (l.fittings?.chimney?.done) {
     const look = l.part(l.fittings.chimney.part)?.look ?? { style: 'brick', c: '#a45c46', trim: '#7f4634' };

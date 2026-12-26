@@ -3,7 +3,9 @@
 // anything about, taps run and drains drain.
 
 import { playerIds, type Game, type Id, type ModApi, type World } from '@lifesim/engine';
+import { gasEraOf, hasGas } from './gas';
 import { isStormy } from './grounds';
+import { hasPower } from './mains';
 import { waterOnGround } from './slippery';
 
 export interface PipeTrouble {
@@ -13,6 +15,11 @@ export interface PipeTrouble {
   until?: number;
   /** The sewers under it are full to the top, not just stuck somewhere. */
   full?: true;
+}
+export interface HotWaterInfo {
+  hot: boolean;
+  source: 'gas-boiler' | 'electric-heater' | 'wood-range' | 'none';
+  why?: string;
 }
 export interface Taps {
   /** Districts with nothing in the pipes. */
@@ -27,6 +34,14 @@ export interface Taps {
   kept: Record<Id, number>;
   /** Districts with no pipes at all, and where the water comes from there: `well`, `pump`, `stream`. */
   carried: Record<Id, string>;
+  /** Individual buildings whose supply pipe/riser is burst or cut off. */
+  placeDry?: Record<Id, PipeTrouble>;
+  /** Individual buildings whose sewer lateral is blocked (backs up only that building). */
+  placeBacked?: Record<Id, PipeTrouble>;
+  /** Individual buildings with a hot water / boiler outage. */
+  hotOff?: Record<Id, PipeTrouble>;
+  /** Individual buildings whose water stopcock has been shut off by hand. */
+  stopcockOff?: Record<Id, true>;
 }
 /** The most a home has room for. */
 export const KEPT_MOST = 120;
@@ -38,15 +53,43 @@ const districtOf = (world: World, place: Id): Id => world.places[place]?.distric
 /** Whether a place gets its water by the bucket. */
 export const carriedTo = (world: World, place: Id): string | null =>
   tapsOf(world).carried[districtOf(world, place)] ?? (world.places[place]?.tags.includes('no-pipes') ? 'stream' : null);
+/** Whether a building's own water stopcock is turned off. */
+export const isStopcockOff = (world: World, place: Id): boolean => !!tapsOf(world).stopcockOff?.[place];
 /** Why nothing comes out of the tap, or null when it does. */
 export function dryAt(world: World, place: Id): string | null {
   const t = tapsOf(world);
+  if (t.stopcockOff?.[place]) return 'The building stopcock is turned off.';
   if (place in t.frozen) return 'The pipes have frozen.';
+  const local = t.placeDry?.[place];
+  if (local) return `The taps are dry: ${local.why}.`;
   const cut = t.dry[districtOf(world, place)];
   return cut ? `The taps are dry: ${cut.why}.` : null;
 }
 export const foulAt = (world: World, place: Id): PipeTrouble | null => tapsOf(world).foul[districtOf(world, place)] ?? null;
-export const backedAt = (world: World, place: Id): PipeTrouble | null => tapsOf(world).backed[districtOf(world, place)] ?? null;
+export const lateralBackedAt = (world: World, place: Id): PipeTrouble | null => tapsOf(world).placeBacked?.[place] ?? null;
+export const backedAt = (world: World, place: Id): PipeTrouble | null =>
+  tapsOf(world).placeBacked?.[place] ?? tapsOf(world).backed[districtOf(world, place)] ?? null;
+/** Hot water status for a building: gas boiler (if served by a gas net), electric heater, or wood range. */
+export function hotWaterAt(world: World, place: Id): HotWaterInfo {
+  const p = world.places[place];
+  if (p?.tags.includes('no-pipes')) return { hot: false, source: 'none', why: 'No plumbing installed.' };
+  if (carriedTo(world, place)) return { hot: false, source: 'wood-range', why: 'Water must be heated over the hearth.' };
+  const dry = dryAt(world, place);
+  if (dry) return { hot: false, source: 'none', why: dry };
+  const localHotOff = tapsOf(world).hotOff?.[place];
+  if (localHotOff) return { hot: false, source: 'gas-boiler', why: localHotOff.why };
+  const district = districtOf(world, place);
+  const gasNet = world.flags.gasNet as { nets?: Record<Id, { districts?: Id[]; inside?: true }> } | undefined;
+  const hasGasNet = !!district && Object.values(gasNet?.nets ?? {}).some((n) => !!n.districts?.includes(district));
+  if (hasGasNet) {
+    if (!hasGas(world, place)) return { hot: false, source: 'gas-boiler', why: 'The gas boiler has no gas.' };
+    if (gasEraOf(world) !== 'coal-gas' && !hasPower(world, place))
+      return { hot: false, source: 'gas-boiler', why: 'The boiler has no power for ignition.' };
+    return { hot: true, source: 'gas-boiler' };
+  }
+  if (!hasPower(world, place)) return { hot: false, source: 'electric-heater', why: 'The water heater has no power.' };
+  return { hot: true, source: 'electric-heater' };
+}
 /** Why nobody should go down into the sewers under a district now, or null. */
 export function sewersFull(world: World, district: Id): string | null {
   if (tapsOf(world).backed[district]?.full) return 'It is full to the top rung down there.';
@@ -103,16 +146,32 @@ export function waterStops(game: Game, action: Id, place: Id): string | null {
 export function registerTaps(api: ModApi): void {
   const uses = api.defineRegistry<UsesWater>('uses-water');
   for (const u of USES_WATER) uses.add(u);
-  api.event<Partial<Omit<Taps, 'frozen'>> & { frozen?: Record<Id, number | null> }>({
+  api.event<
+    Partial<Omit<Taps, 'frozen' | 'placeDry' | 'placeBacked' | 'hotOff' | 'stopcockOff'>> & {
+      frozen?: Record<Id, number | null>;
+      placeDry?: Record<Id, PipeTrouble | null>;
+      placeBacked?: Record<Id, PipeTrouble | null>;
+      hotOff?: Record<Id, PipeTrouble | null>;
+      stopcockOff?: Record<Id, true | null>;
+    }
+  >({
     id: 'world.taps',
     noise: true,
     reduce(world, d) {
       const was = tapsOf(world);
-      const frozen = { ...was.frozen };
-      for (const [id, at] of Object.entries(d.frozen ?? {})) {
-        if (at === null) delete frozen[id];
-        else frozen[id] = at;
-      }
+      const mergeNullable = <T>(base: Record<Id, T> | undefined, patch: Record<Id, T | null> | undefined): Record<Id, T> => {
+        const next = { ...(base ?? {}) };
+        for (const [id, val] of Object.entries(patch ?? {})) {
+          if (val === null) delete next[id];
+          else next[id] = val;
+        }
+        return next;
+      };
+      const frozen = mergeNullable(was.frozen, d.frozen);
+      const placeDry = d.placeDry ? mergeNullable(was.placeDry, d.placeDry) : was.placeDry;
+      const placeBacked = d.placeBacked ? mergeNullable(was.placeBacked, d.placeBacked) : was.placeBacked;
+      const hotOff = d.hotOff ? mergeNullable(was.hotOff, d.hotOff) : was.hotOff;
+      const stopcockOff = d.stopcockOff ? mergeNullable(was.stopcockOff, d.stopcockOff) : was.stopcockOff;
       world.flags.taps = {
         dry: d.dry ?? was.dry,
         foul: d.foul ?? was.foul,
@@ -120,6 +179,10 @@ export function registerTaps(api: ModApi): void {
         carried: d.carried ?? was.carried,
         kept: { ...was.kept, ...d.kept },
         frozen,
+        ...(placeDry && Object.keys(placeDry).length ? { placeDry } : {}),
+        ...(placeBacked && Object.keys(placeBacked).length ? { placeBacked } : {}),
+        ...(hotOff && Object.keys(hotOff).length ? { hotOff } : {}),
+        ...(stopcockOff && Object.keys(stopcockOff).length ? { stopcockOff } : {}),
       } as never;
     },
   });

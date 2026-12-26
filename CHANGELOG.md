@@ -8,6 +8,24 @@ Each mod also carries its own semver in its definition; breaking data changes sh
 
 ### Added
 
+- **Connected building plumbing, roof drainage & street-mapped walkable sewers.** Buildings in piped cities now connect end-to-end to the
+  water and sewer networks (`mods/core-life/src/taps.ts`, `mods/water/src/*`, `packages/bundled/src/water-lines.ts`,
+  `apps/web/src/lib/world/water-{props,scene}.ts`, `house-{parts,furnish}.ts`, `scene-plan.ts`):
+  - **Exterior drainage & service shutoffs:** City buildings carry eaves gutters, corner downpipes with discharge shoes into storm drain
+    hoppers (plus rain-only downpipe splash puddles), exterior cast-iron soil/waste stacks with cleanout tees and roof vent cowls, and
+    interactive blue-lidded kerb **WATER stopcock boxes** (`water.stopcock` / `toggleStopcock`) that isolate a single building's water
+    without affecting neighbours. Plumbed modular houses mount matching exterior stacks, downpipe shoes, and stopcocks.
+  - **Indoor plumbing & hot water:** Piped kitchens, bathrooms, and laundries (plus plumbed modular houses) mount wall-mounted white
+    **combi-boilers** (`water-boiler`, pilot dimmed when cold), cold/hot copper **supply pipe headers** (`pipe-run`) above counters, and
+    under-fixture supply tails & waste risers behind sinks, vanities, and toilets. `hotWaterAt` tracks hot water from gas boilers (needs
+    gas and ignition power in modern ages), electric heaters, or wood ranges without blocking cold showers.
+  - **Street-mapped walkable sewers & building laterals:** Every piped district maps its sewer tunnels directly under the real roads above
+    (`shaft`, `tunnel`, `north-street`, `south-street`, `cross-main`, plus historic overflow/old-sewer chamber). Openable yellow-edged kerb
+    manholes drop straight into the matching tunnel room below that road, and climbing out emerges at that road's manhole above. Real
+    buildings and modular houses visibly appear as brick-collared **sewer lateral pipes** (`sewer-lateral`) emptying into the channel with
+    directional flow markers toward the sewage works. Blocking one building's lateral (`blockLateral` / `lateral:<placeId>`) backs up
+    **only** that connected building (indoor `drain-backup` marker, outdoor foul puddle, disabled draining actions) and can be cleared
+    either at home or directly inside its tunnel room (`water.clear-lateral`).
 - **Piped gas networks, valves, leaks & Victorian gasworks.** Linden City and Harrow Bay now have piped gas mains built on the shared
   `networks.ts` flow solver (`mods/core-life/src/gas.ts`, `mods/power/src/gas.ts`, `packages/bundled/src/gas-lines.ts`), with dedicated
   works tiles appended after power & water so existing coordinates never shift. Modern (`digital`+) worlds show **natural-gas regulator

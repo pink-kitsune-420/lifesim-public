@@ -2,10 +2,19 @@
 // conduit house and a cistern where it runs downhill by itself. Like the high lines, all of it follows from the plan.
 
 import type { Id, World } from '@lifesim/engine';
-import { netsOf as waterNetsOf, waterOf, type WaterDef } from '@lifesim/mod-water';
-import { distanceTo, CHUNK_METRES, METRES_PER_UNIT, samplePath } from './land';
+import { houseBox, housesOf } from '@lifesim/mod-building';
+import {
+  netOf as waterNetOf,
+  netsOf as waterNetsOf,
+  waterOf,
+  type SewerFlowDir,
+  type SewerLateral,
+  type SewerStreetMap,
+  type WaterDef,
+} from '@lifesim/mod-water';
+import { distanceTo, CHUNK_METRES, METRES_PER_UNIT, samplePath, WORLD_CHUNK_SIZE } from './land';
 import { outlineOf, standsClear, type PowerMap, type PowerSpot, type Site } from './power-lines';
-import { ROAD_KINDS, roadWidth, type RoadKindId } from './roads';
+import { ROAD_KINDS, roadWidth, type RoadKindId, type RoadRun } from './roads';
 import type { ChunkLandmark, ChunkRoadSegment, TownLayout, WorldMapChunk } from './world-map-chunks';
 
 export interface WaterThing extends PowerSpot {
@@ -133,4 +142,86 @@ export function worksLayout(site: Site, roads: readonly ChunkRoadSegment[], shor
     ...[0, 1].map((i) => thing('settling-tank', -48 + i * 21, 35)),
     ...(shore ? [thing('outfall', 8, bank(8) - 1.2)] : []),
   ];
+}
+
+const SKIP_LATERAL = new Set(['park', 'quay', 'yard', 'pasture', 'camp']);
+const clampAlong = (v: number) => Math.max(0.14, Math.min(0.86, Math.round(v * 100) / 100));
+
+/** Maps any straight street road run in a district tile to its corresponding walkable sewer tunnel room. */
+export function sewerRoomForRoad(
+  r: Pick<RoadRun, 'axis' | 'line'>,
+  chunkCx: number,
+  chunkCy: number,
+  names: { aveName?: string; northName?: string; southName?: string; crossName?: string } = {},
+): { roomId: Id; street: string } {
+  const aveName = names.aveName ?? 'Main Avenue';
+  const northName = names.northName ?? 'North Street';
+  const southName = names.southName ?? 'South Street';
+  const crossName = names.crossName ?? 'Cross Avenue';
+  if (r.axis === 'x') {
+    const localY = r.line / METRES_PER_UNIT - chunkCy * WORLD_CHUNK_SIZE;
+    if (Math.abs(localY - 120) < 40) return { roomId: 'north-street', street: northName };
+    if (Math.abs(localY - 382) < 40) return { roomId: 'south-street', street: southName };
+    return { roomId: 'tunnel', street: aveName };
+  }
+  const localX = r.line / METRES_PER_UNIT - chunkCx * WORLD_CHUNK_SIZE;
+  if (Math.abs(localX - 256) < 40) return { roomId: 'cross-main', street: crossName };
+  return { roomId: 'cross-main', street: crossName };
+}
+
+/** Build the street-to-sewer mapping for a piped district, connecting real buildings and modular houses to their fronting street tunnel. */
+export function sewerMapForDistrict(world: World, chunk: WorldMapChunk, layout: TownLayout): SewerStreetMap | null {
+  const district = chunk.districtId;
+  if (!district) return null;
+  const net = waterNetOf(world, district);
+  if (!net?.sewage || net.inside || !net.districts.includes(district)) return null;
+  const here = layout.cities.get(district);
+  const works = layout.works.get(sewageId(net.id));
+  let flowDir: SewerFlowDir = 'east';
+  if (here && works) {
+    const dx = works.cx - here.cx;
+    const dz = works.cy - here.cy;
+    if (dx !== 0 || dz !== 0) flowDir = Math.abs(dx) >= Math.abs(dz) ? (dx > 0 ? 'east' : 'west') : dz > 0 ? 'south' : 'north';
+  }
+  const aveRoad = chunk.roads.find((r) => r.y1 === 256 && r.y2 === 256);
+  const aveName = aveRoad?.name ?? `${chunk.title} Ave`;
+  const northName = 'North Street';
+  const southName = 'South Street';
+  const crossName = 'Cross Avenue';
+  const laterals: SewerLateral[] = [];
+  const addFor = (placeId: Id, label: string, localX: number, localY: number, front?: 'south' | 'north') => {
+    const dNorth = Math.abs(localY - 120);
+    const dAve = Math.abs(localY - 256);
+    const dSouth = Math.abs(localY - 382);
+    const [roomId, lineY] =
+      dNorth <= dAve && dNorth <= dSouth ? ['north-street', 120] : dSouth < dAve && dSouth < dNorth ? ['south-street', 382] : ['tunnel', 256];
+    const side: 'back' | 'front' = front ? (front === 'south' ? 'back' : 'front') : localY <= lineY ? 'back' : 'front';
+    laterals.push({
+      placeId,
+      label,
+      roomId,
+      side,
+      along: clampAlong(localX / WORLD_CHUNK_SIZE),
+    });
+  };
+  for (const plot of chunk.plots) {
+    if (SKIP_LATERAL.has(plot.kind)) continue;
+    addFor(plot.placeId, plot.shortName || plot.name, plot.x, plot.y, plot.front);
+  }
+  for (const h of Object.values(housesOf(world))) {
+    if (h.district !== district || !h.place) continue;
+    const b = houseBox(h);
+    const localX = b.cx / METRES_PER_UNIT - chunk.cx * WORLD_CHUNK_SIZE;
+    const localY = b.cz / METRES_PER_UNIT - chunk.cy * WORLD_CHUNK_SIZE;
+    addFor(h.place, h.name, localX, localY);
+  }
+  // Spread laterals slightly when two buildings on the same wall round to identical fractions.
+  const used = new Map<string, number>();
+  for (const lat of laterals) {
+    const key = `${lat.roomId}:${lat.side}:${Math.round(lat.along * 10)}`;
+    const count = used.get(key) ?? 0;
+    used.set(key, count + 1);
+    if (count > 0) lat.along = clampAlong(lat.along + (count % 2 ? 0.08 : -0.08) * Math.ceil(count / 2));
+  }
+  return { district, flowDir, aveName, northName, southName, crossName, laterals };
 }

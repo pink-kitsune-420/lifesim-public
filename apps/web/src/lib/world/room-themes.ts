@@ -507,13 +507,14 @@ export function resolveRoomThemePalette(place: Place | undefined, room: RoomDef,
 }
 
 export function resolveRoomTemplateKind(place: Place | undefined, room: RoomDef): RoomTemplateKind {
+  // Explicit underground/special room kinds win before place/tag regexes (e.g. street-mapped sewers carry `street:*` tags).
+  if (room.kind === 'cave' || room.kind === 'smithy' || room.kind === 'hall' || room.kind === 'chapel' || room.kind === 'stable') return room.kind;
+  if (room.kind === 'sewer' || room.kind === 'cellar' || room.kind === 'dungeon' || room.kind === 'loft') return room.kind;
+  if (room.kind === 'crypt') return 'cellar';
   const token = `${room.id} ${room.kind} ${(room.tags ?? []).join(' ')} ${place?.kind ?? ''} ${place?.name ?? ''}`.toLowerCase();
   if (place?.viewpoint === 'exterior' || /\b(park|plaza|outdoor|street|garden)\b/.test(token)) return 'outdoors';
   // The room's own kind wins over the place name: the kitchen of a "Two-bed flat" is still a kitchen.
   const own = `${room.id} ${room.kind}`.toLowerCase();
-  if (room.kind === 'cave' || room.kind === 'smithy' || room.kind === 'hall' || room.kind === 'chapel' || room.kind === 'stable') return room.kind;
-  if (room.kind === 'sewer' || room.kind === 'cellar' || room.kind === 'dungeon' || room.kind === 'loft') return room.kind;
-  if (room.kind === 'crypt') return 'cellar';
   if (/\bkitchen\b/.test(own)) return 'kitchen';
   if (/\b(bathroom|locker)\b/.test(own)) return 'bathroom';
   if (/\bstudy\b/.test(own)) return 'study';

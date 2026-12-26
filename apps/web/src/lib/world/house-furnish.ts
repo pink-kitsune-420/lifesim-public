@@ -366,6 +366,22 @@ export function furnishHouse(
         defaults.push({ id: 'lamp', shape: 'floor-lamp', w: 0.42, d: 0.42, slot: 'lighting', wall: 'w' });
     }
 
+    // Wall-mounted copper supply headers and combi-boiler on the north wall (never takes floor slots).
+    if (h.fittings?.plumbing?.done && kit !== 'medieval' && (r.kind === 'kitchen' || r.kind === 'bathroom')) {
+      const pipeW = Math.min(2.2, Math.max(1.2, rw - 1.0));
+      const pipeParts = buildProp('pipe-run', pipeW, 0.14, colors, hashText(`${h.id}:${r.roomId}:pipes`));
+      for (const p of pipeParts) {
+        parts.push({ ...p, x: p.x + (r.minX + r.maxX) / 2 - hcx, y: p.y + yOff + 0.96, z: p.z + r.minZ + 0.12 - hcz, houseLayer: layer });
+      }
+      if (r.kind === 'kitchen' || !rooms.some((o) => o.kind === 'kitchen')) {
+        const boilerParts = buildProp('water-boiler', 0.54, 0.34, colors, hashText(`${h.id}:${r.roomId}:boiler`));
+        const bx = r.minX + Math.min(rw * 0.25, 0.9);
+        for (const p of boilerParts) {
+          parts.push({ ...p, x: p.x + bx - hcx, y: p.y + yOff + 1.26, z: p.z + r.minZ + 0.2 - hcz, houseLayer: layer });
+        }
+      }
+    }
+
     const specs = [...ownedHere, ...defaults];
     const tryPlace = (spec: Spec): { x: number; z: number; turns: number; fw: number; fd: number } | null => {
       const order: ('n' | 'w' | 'e' | 's' | 'center')[] = spec.wall ? [spec.wall, 'n', 'w', 'e', 's', 'center'] : ['n', 'w', 'e', 's', 'center'];

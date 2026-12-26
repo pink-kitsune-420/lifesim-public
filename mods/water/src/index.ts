@@ -12,9 +12,12 @@ import {
   foulAt,
   fromJugs,
   hasPower,
+  hotWaterAt,
+  isStopcockOff,
   keepWater,
   keptAt,
   KEPT_MOST,
+  lateralBackedAt,
   outdoorTemp,
   isStormy,
   registerActionCategory,
@@ -26,8 +29,19 @@ import {
 } from '@lifesim/mod-core-life';
 import { registerFurniture } from '@lifesim/mod-home';
 import { netOf, pumpsRun, towerNow, troublesOf, waterOf, type WaterDef } from './net';
-import { floodSewers, registerSewers } from './sewers';
-import { CARRY, DRIPPING, layPipes, registerWaterState, runWater, settleWater, TROUBLE, unreportedLeaks } from './state';
+import { floodSewers, parseLateralTag, registerSewers } from './sewers';
+import {
+  CARRY,
+  clearLateral,
+  DRIPPING,
+  layPipes,
+  registerWaterState,
+  runWater,
+  settleWater,
+  toggleStopcock,
+  TROUBLE,
+  unreportedLeaks,
+} from './state';
 
 export * from './net';
 export * from './sewers';
@@ -56,6 +70,39 @@ function sourceFor(game: Game, home: Id): keyof typeof SOURCES | null {
 }
 /** Views say what somebody stands at by an id of this kind among the things in reach, and whose it is. */
 export const waterToken = (by: string, district: Id): string => `water:${by}:${encodeURIComponent(district)}`;
+export const stopcockToken = (placeId: Id): string => `stopcock:${encodeURIComponent(placeId)}`;
+export const lateralToken = (placeId: Id): string => `lateral:${encodeURIComponent(placeId)}`;
+const tokenPlace = (game: Game, who: Id, prefix: string): Id | null => {
+  const pos = worldPositionOf(game.world, who);
+  const found = pos?.beside?.find((b) => b.startsWith(`${prefix}:`));
+  return found ? decodeURIComponent(found.slice(prefix.length + 1)) : null;
+};
+const blockedLateralInRoom = (ctx: Pick<ActionCtx, 'game' | 'place' | 'actor'>): Id | null => {
+  const beside = tokenPlace(ctx.game, ctx.actor.id, 'lateral');
+  if (beside && lateralBackedAt(ctx.game.world, beside)) return beside;
+  if (lateralBackedAt(ctx.game.world, ctx.place.id)) return ctx.place.id;
+  if (ctx.place.kind === 'sewer') {
+    const roomId = (ctx.actor.flags.rooms as Record<string, string> | undefined)?.[ctx.place.id];
+    const room = ctx.place.rooms?.find((r) => r.id === roomId) ?? ctx.place.rooms?.[0];
+    for (const tag of room?.tags ?? []) {
+      const parsed = parseLateralTag(tag);
+      if (parsed && lateralBackedAt(ctx.game.world, parsed.placeId)) return parsed.placeId;
+    }
+  }
+  return null;
+};
+const stopcockTarget = (ctx: Pick<ActionCtx, 'game' | 'place' | 'actor'>): Id | null => {
+  const beside = tokenPlace(ctx.game, ctx.actor.id, 'stopcock');
+  if (beside && ctx.game.world.places[beside]) return beside;
+  if (atHome(ctx) && !ctx.place.tags.includes('no-pipes') && !carriedTo(ctx.game.world, ctx.place.id)) return ctx.place.id;
+  return null;
+};
+const hasClearingTool = (ctx: ActionCtx) =>
+  Object.entries(ctx.actor.inventory).some(([id, n]) => {
+    if (n <= 0) return false;
+    const tags = ctx.game.content.items.get(id)?.tags ?? [];
+    return tags.includes('tool:digging') || tags.includes('tool:wrench') || tags.includes('tool:plumbing');
+  });
 /** The well, pump or tanker they stand at out in the street, or null. */
 function standsAt(game: Game, who: Id): { by: string; district: Id } | null {
   const pos = worldPositionOf(game.world, who);
@@ -293,6 +340,46 @@ export const water: ModDefinition = {
       },
     });
     api.action({
+      id: 'water.stopcock',
+      label: (ctx) => {
+        const id = stopcockTarget(ctx);
+        return id && isStopcockOff(ctx.game.world, id) ? 'Turn on the water stopcock' : 'Shut off the water stopcock';
+      },
+      category: 'Water',
+      description: 'Turns off or restores the water supply pipe for this building.',
+      visible: (ctx) => !!stopcockTarget(ctx),
+      minutes: 2,
+      perform(ctx) {
+        const target = stopcockTarget(ctx)!;
+        const name = ctx.game.world.places[target]?.name ?? 'the building';
+        const off = toggleStopcock(ctx.game, target);
+        ctx.game.narrate(
+          off
+            ? `You crank the stopcock shut at ${name}. The pipes stop humming.`
+            : `You open the stopcock at ${name}. Cold water rushes back up the riser.`,
+          'info',
+        );
+      },
+    });
+    api.action({
+      id: 'water.clear-lateral',
+      label: 'Clear the blocked drain lateral',
+      category: 'Water',
+      primary: true,
+      description: 'Unblock the pipe connecting this building to the street sewer main.',
+      note: (ctx) => (hasClearingTool(ctx) ? 'with your tool' : 'a spade or wrench makes it quicker'),
+      visible: (ctx) => !!blockedLateralInRoom(ctx),
+      available: (ctx) => ctx.game.stat(me(ctx), 'need.energy') >= 12 || 'You are too tired to wrestle with a choked drain.',
+      minutes: (ctx) => (hasClearingTool(ctx) ? 25 : 45),
+      perform(ctx) {
+        const target = blockedLateralInRoom(ctx)!;
+        const name = ctx.game.world.places[target]?.name ?? 'the building';
+        clearLateral(ctx.game, target);
+        ctx.game.addStats(me(ctx), { 'need.energy': hasClearingTool(ctx) ? -8 : -14, 'need.hygiene': -28, 'need.fun': 3 });
+        ctx.game.narrate(`With a heavy rush the blockage in ${name}’s drain lateral breaks loose and shoots down into the main sewer.`, 'good');
+      },
+    });
+    api.action({
       id: 'water.report',
       label: 'Ring up about the water',
       category: 'Water',
@@ -355,8 +442,16 @@ export const water: ModDefinition = {
         const home = ctx.viewer && game.char(ctx.viewer).homeId;
         if (!home || !game.world.places[home]) return null;
         const [dry, foul, backed] = [dryAt(game.world, home), foulAt(game.world, home), backedAt(game.world, home)];
+        const hot = hotWaterAt(game.world, home);
         const lines = [
-          ...(dry ? [`${dry} ${home in tapsOf(game.world).frozen ? 'Thaw them, or wait for milder weather.' : back(tapsOf(game.world).dry[game.world.places[home]!.district])}`] : []),
+          ...(dry
+            ? [
+                isStopcockOff(game.world, home)
+                  ? `${dry} Open the stopcock when you want water again.`
+                  : `${dry} ${home in tapsOf(game.world).frozen ? 'Thaw them, or wait for milder weather.' : back(tapsOf(game.world).placeDry?.[home] ?? tapsOf(game.world).dry[game.world.places[home]!.district])}`,
+              ]
+            : []),
+          ...(!dry && !hot.hot && hot.source !== 'none' && hot.source !== 'wood-range' ? [`Cold water only: ${hot.why}`] : []),
           ...(foul ? [`Boil the water first: ${foul.why}. ${back(foul)}`] : []),
           ...(backed ? [`The drains are coming up: ${backed.why}. ${back(backed)}`] : []),
           ...(fromJugs(game.world, home) ? [`${Math.floor(keptAt(game.world, home))} litres of water in the house.`] : []),

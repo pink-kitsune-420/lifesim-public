@@ -18,7 +18,7 @@ import { placeSites, powerMap, sitesOf, stationLayout, weirLayout, type PowerMap
 import { houseBox, houseOfPlace, housesOf } from '@lifesim/mod-building';
 import { sewerDistrict, sewerPlace, waterOf } from '@lifesim/mod-water';
 import { gasLayout, gasMap, type GasMap } from './gas-lines';
-import { waterMap, worksLayout, type WaterMap } from './water-lines';
+import { sewerMapForDistrict, waterMap, worksLayout, type WaterMap } from './water-lines';
 import { groundsOf, savedTownPlan, WILD_PLACE, type Ground, type GroundLand, type SavedPlot, type SavedTownPlan } from '@lifesim/mod-core-life';
 
 export { WORLD_CHUNK_SIZE };
@@ -1058,7 +1058,13 @@ export class WorldMapChunkDb {
   /** What is behind a way in out of doors that nobody has used yet: a cave, or the sewers. */
   wildPlace(world: World, placeId: Id): Place | null {
     const under = sewerDistrict(placeId);
-    if (under) return world.places[placeId] ?? sewerPlace(world, under);
+    if (under) {
+      if (world.places[placeId]) return world.places[placeId]!;
+      const layout = this.layout(world);
+      const tile = layout.cities.get(under);
+      const map = tile ? sewerMapForDistrict(world, this.getChunk(world, tile.cx, tile.cy), layout) : null;
+      return sewerPlace(world, under, map ?? undefined);
+    }
     const tile = wildTileOf(placeId);
     return tile && this.caveAt(world, tile.cx, tile.cy);
   }

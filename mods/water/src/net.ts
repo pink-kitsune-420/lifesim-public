@@ -27,7 +27,7 @@ export interface WaterDef {
 
 export type TroubleCause = 'worn' | 'frost' | 'storm' | 'blocked' | 'trip' | 'mended';
 export interface Trouble {
-  /** `main:<district>`, `trunk:<net>`, `pumps:<net>`, `sewer:<district>`, `foul:<district>`. */
+  /** `main:<district>`, `trunk:<net>`, `pumps:<net>`, `sewer:<district>`, `foul:<district>`, `lateral:<placeId>`, `riser:<placeId>`. */
   id: string;
   cause: TroubleCause;
   at: number;

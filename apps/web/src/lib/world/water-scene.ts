@@ -1,9 +1,12 @@
 import {
   brokenThings,
   carriageWidth,
+  isStopcockOff,
+  lateralBackedAt,
   onRoad,
   roadWidth,
   sewerId,
+  sewerRoomForRoad,
   spotId,
   tapsOf,
   towerNow,
@@ -31,9 +34,29 @@ export interface Cover {
   z: number;
   axis: 'x' | 'z';
 }
+export interface StreetManhole {
+  id: string;
+  x: number;
+  z: number;
+  axis: 'x' | 'z';
+  roomId: string;
+  street: string;
+  primary?: boolean;
+}
+export interface PlumbingSpot {
+  id: string;
+  x: number;
+  z: number;
+  district: string;
+  placeId: string;
+  label: string;
+  kind: 'stopcock' | 'cleanout';
+}
 /** What a street has under it. */
 export interface UnderStreet {
   covers: Cover[];
+  manholes: StreetManhole[];
+  plumbing: PlumbingSpot[];
   /** A place at the kerb where a tanker can stand. */
   bay?: { x: number; z: number; turns: number };
 }
@@ -61,8 +84,11 @@ export function streetWater(
   runs: readonly RoadRun[],
   objects: readonly OutdoorObject[],
   doors: readonly OutdoorDoor[],
+  meta: { cx?: number; cy?: number; aveName?: string } = {},
 ): { under: UnderStreet; objects: OutdoorObject[]; ground: PropPart[]; door: OutdoorDoor | null } {
   const covers: Cover[] = [];
+  const manholes: StreetManhole[] = [];
+  const plumbing: PlumbingSpot[] = [];
   const out: OutdoorObject[] = [];
   const ground: PropPart[] = [];
   let bay: UnderStreet['bay'];
@@ -70,11 +96,16 @@ export function streetWater(
   const free = (x: number, z: number, w = 0.3, d = w) =>
     !objects.some((o) => o.solid && Math.abs(o.x - x) < o.w / 2 + w && Math.abs(o.z - z) < o.d / 2 + d) &&
     !doors.some((q) => Math.abs(q.x - x) < 1.4 + w && Math.abs(q.z - z) < 1.8 + d);
-  const mid = { x: (Math.floor((runs[0]?.from ?? 0) / CHUNK_METRES) + 0.5) * CHUNK_METRES, z: 0 };
-  const ways: { x: number; z: number; far: number }[] = [];
+  const cx = meta.cx ?? Math.floor((runs[0]?.from ?? 0) / CHUNK_METRES);
+  const cy = meta.cy ?? Math.floor((runs[0]?.line ?? 0) / CHUNK_METRES);
+  const mid = { x: (cx + 0.5) * CHUNK_METRES, z: 0 };
+  const ways: { x: number; z: number; far: number; axis: 'x' | 'z' }[] = [];
+  const mappedRooms = new Set<string>();
+  const roadNames = { aveName: meta.aveName ?? 'Main Avenue', northName: 'North Street', southName: 'South Street', crossName: 'Cross Avenue' };
   for (const r of runs) {
     if (!r.kind.city) continue;
     const half = carriageWidth(r.kind) / 2;
+    const mapped = sewerRoomForRoad(r, cx, cy, roadNames);
     for (const span of r.spans) {
       const long = span.to - span.from;
       if (long < 14) continue;
@@ -85,12 +116,29 @@ export function streetWater(
           covers.push({ ...p, axis: r.axis });
           ground.push(...manhole(p.x, p.z));
         }
+      // Openable street-mapped manhole per distinct sewer tunnel room, close to the kerb for safe entry.
+      if (net.sewage && !mappedRooms.has(mapped.roomId)) {
+        const candidates = [0.48, 0.3, 0.7].flatMap((f) => [1, -1].map((side) => onRoad(r, span.from + long * f, side * (half - 0.95))));
+        const spot = candidates.find((p) => free(p.x, p.z, 0.65));
+        if (spot) {
+          mappedRooms.add(mapped.roomId);
+          ground.push(...manhole(spot.x, spot.z, true));
+          manholes.push({
+            id: `${key}:manhole:${mapped.roomId}`,
+            x: spot.x,
+            z: spot.z,
+            axis: r.axis,
+            roomId: mapped.roomId,
+            street: mapped.street,
+          });
+        }
+      }
       // Off the main road, close in to the kerb, where somebody can lift a cover without being run over.
       if (net.sewage && !r.kind.main)
         for (const at of [span.from + long * 0.32, span.from + long * 0.68])
           for (const side of [-1, 1]) {
             const p = onRoad(r, at, side * (half - 0.95));
-            if (free(p.x, p.z, 0.7)) ways.push({ ...p, far: Math.abs(p.x - mid.x) + Math.abs(p.z - r.line) * 0.01 });
+            if (free(p.x, p.z, 0.7)) ways.push({ ...p, axis: r.axis, far: Math.abs(p.x - mid.x) + Math.abs(p.z - r.line) * 0.01 });
           }
       const m = Math.floor(long / HYDRANTS_APART + 0.6);
       for (let i = 0; i < m; i++) {
@@ -111,9 +159,69 @@ export function streetWater(
   const way = ways.sort((a, b) => a.far - b.far)[0];
   if (way) {
     ground.push(...manhole(way.x, way.z, true));
+    manholes.push({
+      id: `${key}:manhole:shaft`,
+      x: way.x,
+      z: way.z,
+      axis: way.axis,
+      roomId: 'shaft',
+      street: 'North Street',
+      primary: true,
+    });
     door = { placeId: sewerId(district), label: 'Way down to the sewers', x: way.x, z: way.z, openAir: false, wild: true };
   }
-  return { under: { covers, ...(bay ? { bay } : {}) }, objects: out, ground, door };
+  // Exterior building water stopcock kerb boxes placed flush off the nearest wall face (clear of doors).
+  const ptSegDist = (px: number, pz: number, x1: number, z1: number, x2: number, z2: number) => {
+    const dx = x2 - x1;
+    const dz = z2 - z1;
+    const len2 = dx * dx + dz * dz || 1;
+    const t = Math.max(0, Math.min(1, ((px - x1) * dx + (pz - z1) * dz) / len2));
+    return Math.hypot(px - (x1 + t * dx), pz - (z1 + t * dz));
+  };
+  for (const b of objects) {
+    if (b.kind !== 'building' || !b.placeId || b.h < 2.6) continue;
+    const hw = b.w / 2;
+    const hd = b.d / 2;
+    const bDoor = doors.find((d) => d.placeId === b.placeId);
+    const rx = bDoor ? bDoor.x : b.x;
+    const rz = bDoor ? bDoor.z : b.z + hd + 1;
+    const faces = [
+      {
+        d: ptSegDist(rx, rz, b.x - hw, b.z - hd, b.x - hw, b.z + hd),
+        sx: b.x - hw - 0.55,
+        sz: b.z + Math.max(-hd + 0.6, Math.min(hd - 0.6, rz - b.z + 1.6)),
+      },
+      {
+        d: ptSegDist(rx, rz, b.x + hw, b.z - hd, b.x + hw, b.z + hd),
+        sx: b.x + hw + 0.55,
+        sz: b.z + Math.max(-hd + 0.6, Math.min(hd - 0.6, rz - b.z + 1.6)),
+      },
+      {
+        d: ptSegDist(rx, rz, b.x - hw, b.z - hd, b.x + hw, b.z - hd),
+        sx: b.x + Math.max(-hw + 0.6, Math.min(hw - 0.6, rx - b.x + 1.9)),
+        sz: b.z - hd - 0.55,
+      },
+      {
+        d: ptSegDist(rx, rz, b.x - hw, b.z + hd, b.x + hw, b.z + hd),
+        sx: b.x + Math.max(-hw + 0.6, Math.min(hw - 0.6, rx - b.x + 1.9)),
+        sz: b.z + hd + 0.55,
+      },
+    ];
+    const best = faces.reduce((a, c) => (c.d < a.d ? c : a));
+    if (bDoor && Math.hypot(best.sx - bDoor.x, best.sz - bDoor.z) < 0.9) continue;
+    if (!free(best.sx, best.sz, 0.28)) continue;
+    out.push(waterObject(`${key}:stopcock:${b.placeId}`, 'water-stopcock', best.sx, 0, best.sz, 0, false));
+    plumbing.push({
+      id: `${key}:stopcock:${b.placeId}`,
+      x: best.sx,
+      z: best.sz,
+      district,
+      placeId: b.placeId,
+      label: b.label ?? b.placeId,
+      kind: 'stopcock',
+    });
+  }
+  return { under: { covers, manholes, plumbing, ...(bay ? { bay } : {}) }, objects: out, ground, door };
 }
 
 /** Where on a tile a pipe has gone, or null when it is somewhere else. */
@@ -136,10 +244,16 @@ export function waterLook(world: World, c: OutdoorChunk): string {
   if (!c.under && !c.works) return '';
   const troubles = troublesOf(world).filter((t) => t.id === `main:${c.district}` || (t.id.startsWith('trunk:') && c.works === worksId(t.id.slice(6)))); // prettier-ignore
   const { dry, backed } = tapsOf(world);
+  const local = (c.under?.plumbing ?? []).flatMap((p) => {
+    const lat = lateralBackedAt(world, p.placeId);
+    const off = isStopcockOff(world, p.placeId);
+    return [...(lat ? [`lat:${p.placeId}@${lat.since}`] : []), ...(off ? [`off:${p.placeId}`] : [])];
+  });
   return [
     ...troubles.map((t) => `${t.id}@${t.at}`),
     c.district && backed[c.district] ? `backed${backed[c.district]!.since}` : '',
     c.district && tankerIn(world, c.district) ? `tanker${dry[c.district]!.since}` : '',
+    ...local,
   ].join('|');
 }
 /** They send a tanker round once a district has been dry for a couple of hours. */
@@ -175,6 +289,9 @@ export function asPiped(world: World, c: OutdoorChunk): OutdoorChunk {
   if (c.district && tapsOf(world).backed[c.district])
     for (const [i, m] of (c.under?.covers ?? []).entries())
       if (i % 3 === 0) puddles.push(pool(4100 + i, m.x, m.z, 0.95 + (i % 2) * 0.3, m.axis, { foul: true, long: 1.4 }));
+  for (const [i, p] of (c.under?.plumbing ?? []).entries()) {
+    if (lateralBackedAt(world, p.placeId)) puddles.push(pool(4200 + i, p.x, p.z, 0.72, 'x', { foul: true, long: 1.25 }));
+  }
   if (c.district && c.under?.bay && tankerIn(world, c.district)) {
     const { x, z, turns } = c.under.bay;
     objects.push(waterObject(`${c.key}:tanker`, 'water-tanker', x, 0, z, turns));

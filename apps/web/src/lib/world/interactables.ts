@@ -3,7 +3,13 @@ import {
   diveOf,
   gasLeakIn,
   isGasShutOff,
+  isStopcockOff,
+  lateralBackedAt,
+  lateralToken,
   searchedSunken,
+  sewerId,
+  sewersFull,
+  stopcockToken,
   animalCondition,
   animalFeeling,
   animalNeeds,
@@ -78,6 +84,7 @@ import { housesAbout, inYard } from './house-site';
 import type { LadderSpec } from './house-climb';
 import type { GasValveSpot } from './gas-scene';
 import type { PoleSpec } from './line-climb';
+import type { PlumbingSpot, StreetManhole } from './water-scene';
 import { grownParts, TREE_VERB, treeNear, treeSays } from './cut-trees';
 import { bedSays, bedWants, plotAhead, savedBed } from './growing';
 import { PUBLIC_BOAT, rideBlocked } from './street-things';
@@ -120,6 +127,8 @@ export interface Interactable {
     | 'ladder'
     | 'pole'
     | 'gas-valve'
+    | 'manhole'
+    | 'plumbing'
     | 'land'
     | 'well'
     | 'adrift';
@@ -136,6 +145,8 @@ export interface Interactable {
   ladder?: LadderSpec;
   pole?: PoleSpec;
   gasValve?: GasValveSpot;
+  manhole?: StreetManhole & { district: string };
+  plumbing?: PlumbingSpot;
   spanId?: string;
   station?: ActivityStation;
   portal?: WorldPortal;
@@ -183,6 +194,10 @@ export function describeDoor(game: Game, door: OutdoorDoor, ctrl: WorldControlle
   };
   if (ctrl.weightless) return { ...base, label: 'The lock', detail: 'Go back inside', blocked: null };
   if (high && !door.openAir) return { ...base, detail: 'Come down first.', blocked: 'Come down first.' };
+  if (place.tags.includes('sewer')) {
+    const full = sewersFull(game.world, place.district);
+    if (full) return { ...base, detail: full, blocked: full };
+  }
   if (door.placeId === game.player.location) return roomsOfPlace(place).length ? { ...base, detail: 'Go back inside', blocked: null } : null;
   if (!place.public && !owns(place, game.player.id)) return { ...base, detail: "You can't go in here.", blocked: "You can't go in here." };
   const closed = doorClosed(game, game.player.id, place);
@@ -677,6 +692,24 @@ function nearby(game: Game, ctrl: WorldController, everything: boolean): Interac
   // From the walkway beside it.
   if (stuck && offBed(stuck, me) <= reach(2.3))
     out.push({ id: 'blockage', kind: 'well', label: 'The blockage', detail: 'Half the street is behind it', verb: 'Clear it', x: stuck.x, z: stuck.z, blocked: null, target: 'water.unblock', beside: [] }); // prettier-ignore
+  for (const latProp of zone.plan?.props ?? []) {
+    if (latProp.kind !== 'sewer-lateral-blocked' || !latProp.stationId?.startsWith('lateral:')) continue;
+    if (offBed(latProp, me) > reach(2.5)) continue;
+    const placeId = latProp.stationId.slice(8);
+    const placeName = game.world.places[placeId]?.name ?? placeId;
+    out.push({
+      id: `lateral:${placeId}`,
+      kind: 'well',
+      label: `Blocked lateral (${placeName})`,
+      detail: 'Drainage is backing up into the building above',
+      verb: 'Clear lateral',
+      x: latProp.x,
+      z: latProp.z,
+      blocked: null,
+      target: 'water.clear-lateral',
+      beside: [lateralToken(placeId)],
+    });
+  }
 
   if (outdoors) {
     const ride = ctrl.getRide();
@@ -872,6 +905,49 @@ function nearby(game: Game, ctrl: WorldController, everything: boolean): Interac
                 z: v.z,
                 blocked: null,
                 gasValve: v,
+              };
+            })
+        : []),
+      ...(!everything
+        ? ctrl
+            .getOpenWorld()
+            .manholesNear(me.x, me.z, reach(2.4))
+            .filter((m) => !m.primary)
+            .map((m): Interactable => {
+              const full = sewersFull(game.world, m.district);
+              return {
+                id: `manhole:${m.id}`,
+                kind: 'manhole',
+                label: `${m.street} sewer manhole`,
+                detail: full ?? `Drops straight under ${m.street}`,
+                verb: 'Climb down',
+                x: m.x,
+                z: m.z,
+                blocked: full,
+                target: sewerId(m.district),
+                manhole: m,
+              };
+            })
+        : []),
+      ...(!everything
+        ? ctrl
+            .getOpenWorld()
+            .plumbingNear(me.x, me.z, reach(2.2))
+            .map((p): Interactable => {
+              const off = isStopcockOff(game.world, p.placeId);
+              const backed = lateralBackedAt(game.world, p.placeId);
+              return {
+                id: `plumbing:${p.id}`,
+                kind: 'plumbing',
+                label: backed ? `Backed-up drain — ${p.label}` : `${p.label} water stopcock`,
+                detail: backed ? 'Building sewer lateral is blocked' : off ? 'Building water supply is shut off' : 'Mains water service stopcock',
+                verb: backed ? 'Clear drain' : off ? 'Turn on water' : 'Shut off water',
+                x: p.x,
+                z: p.z,
+                blocked: null,
+                target: backed ? 'water.clear-lateral' : 'water.stopcock',
+                plumbing: p,
+                beside: [stopcockToken(p.placeId), lateralToken(p.placeId)],
               };
             })
         : []),
@@ -1087,6 +1163,8 @@ function nearby(game: Game, ctrl: WorldController, everything: boolean): Interac
     ladder: 1,
     pole: 1,
     'gas-valve': 1,
+    manhole: 1,
+    plumbing: 1,
     land: 14,
     fish: 2,
     vehicle: 0,

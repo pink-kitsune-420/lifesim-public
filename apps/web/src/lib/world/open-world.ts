@@ -4,13 +4,13 @@ import { GAS_SIZES, isGasProp } from './gas-props';
 import { asGassed, gasLook, gasStands, streetGas, type GasValveSpot } from './gas-scene';
 import { isPowerProp, POWER_SIZES, serviceDropParts } from './power-props';
 import type { PoleSpec, WireSpanSpec } from './line-climb';
-import { isWaterProp, WATER_SIZES } from './water-props';
+import { buildingDrainageParts, isWaterProp, WATER_SIZES } from './water-props';
 import { getInteriorDetail, type InteriorDetail } from '../display';
 import type { ActivityStation } from './activity-stations';
 import type { HouseRoomZone } from './house-furnish';
 import { houseLook, usualBook, withHouses, type Book } from './house-scene';
 import type { LadderSpec } from './house-climb';
-import { asPiped, streetWater, waterLook, waterStands, type UnderStreet } from './water-scene';
+import { asPiped, streetWater, waterLook, waterStands, type PlumbingSpot, type StreetManhole, type UnderStreet } from './water-scene';
 import { layAirfieldPaving } from './airfield-props';
 import { findPuddles, type Puddle } from './puddles';
 import { fruited, plantPatch, speck, type Left } from './plants';
@@ -1408,6 +1408,9 @@ export function buildOutdoorChunk(
           : alien
             ? buildGrownHouse(w, d, Math.min(2, style.floors), seededRandom(seed), !!named, shop, chunk.land)
             : buildFacade(w, d, style, seed, !!named);
+    if (!later && !outpost && !alien && !old && !deck && !chunk.works) {
+      built.push(...buildingDrainageParts(w, d, style.floors * 3.1, !!pipes?.net?.sewage));
+    }
     standBuilding(id, x, z, w, d, built, front, named);
   };
   const standBuilding = (
@@ -1783,8 +1786,15 @@ export function buildOutdoorChunk(
   const squares = chunk.plots.filter((p) => OPEN_AIR.has(p.kind)).map((p) => at(p.x, p.y));
   const spare = lamps === undefined ? null : sparedLamps(objects, doors, squares, lamps);
   const kept = objects.filter((o) => !inTheWay(o) && !(strung.length && cleared(o)) && !spare?.has(o));
+  const aveName = chunk.roads.find((r) => r.y1 === 256 && r.y2 === 256)?.name;
   const piped =
-    pipes?.net && chunk.curated && chunk.districtId ? streetWater(chunk.key, pipes.net, chunk.districtId, runs, [...kept, ...strung], doors) : null;
+    pipes?.net && chunk.curated && chunk.districtId
+      ? streetWater(chunk.key, pipes.net, chunk.districtId, runs, [...kept, ...strung], doors, {
+          cx: chunk.cx,
+          cy: chunk.cy,
+          ...(aveName ? { aveName } : {}),
+        })
+      : null;
   if (piped) {
     kept.push(...piped.objects);
     ground.push(...piped.ground);
@@ -1828,6 +1838,16 @@ export function buildOutdoorChunk(
         });
   for (const g of dips.drains)
     ground.push(slab(g.x, g.z, g.along === 'x' ? 0.7 : 0.4, g.along === 'x' ? 0.4 : 0.7, 0.026, '#4a4d52'), ...[-0.2, 0, 0.2].map((k) => slab(g.x + (g.along === 'x' ? k : 0), g.z + (g.along === 'x' ? 0 : k), g.along === 'x' ? 0.08 : 0.3, g.along === 'x' ? 0.3 : 0.08, 0.028, '#17181b'))); // prettier-ignore
+  // Downpipe splash puddles fill during moderate-to-heavy rain (never in dry weather).
+  if (!old && !deck && !allWater && !later) {
+    let dn = 0;
+    for (const o of kept) {
+      if (o.kind !== 'building' || !o.placeId || dn >= 16) continue;
+      const dx = o.x + o.w / 2 - 0.14;
+      const dz = o.z + o.d / 2 + 0.36;
+      dips.puddles.push({ n: 5100 + dn++, x: dx, z: dz, r: 0.48, long: 1.25, dir: 0, from: 0.42 });
+    }
+  }
   if (alien) for (const p of ground) p.c = otherGround(p.c, chunk.land);
 
   return {
@@ -2178,6 +2198,24 @@ export class OpenWorld implements ChunkStreamer {
     return this.near(x, z, rangeM)
       .flatMap((c) => c.gasValves ?? [])
       .filter((v) => Math.hypot(v.x - x, v.z - z) <= rangeM)
+      .sort((a, b) => Math.hypot(a.x - x, a.z - z) - Math.hypot(b.x - x, b.z - z));
+  }
+  manholesNear(x: number, z: number, rangeM: number): (StreetManhole & { district: string })[] {
+    return this.near(x, z, rangeM)
+      .flatMap((c) => (c.district ? (c.under?.manholes ?? []).map((m) => ({ ...m, district: c.district! })) : []))
+      .filter((m) => Math.hypot(m.x - x, m.z - z) <= rangeM)
+      .sort((a, b) => Math.hypot(a.x - x, a.z - z) - Math.hypot(b.x - x, b.z - z));
+  }
+  manholeForRoom(district: string, roomId: string): StreetManhole | null {
+    const tile = worldMapChunkDb.layout(this.world).cities.get(district);
+    if (!tile) return null;
+    const list = this.chunk(tile.cx, tile.cy).under?.manholes ?? [];
+    return list.find((m) => m.roomId === roomId) ?? list.find((m) => m.primary) ?? list[0] ?? null;
+  }
+  plumbingNear(x: number, z: number, rangeM: number): PlumbingSpot[] {
+    return this.near(x, z, rangeM)
+      .flatMap((c) => c.under?.plumbing ?? [])
+      .filter((p) => Math.hypot(p.x - x, p.z - z) <= rangeM)
       .sort((a, b) => Math.hypot(a.x - x, a.z - z) - Math.hypot(b.x - x, b.z - z));
   }
   wireSpansForPole(poleId: string): WireSpanSpec[] {

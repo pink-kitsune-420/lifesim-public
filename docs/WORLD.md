@@ -146,6 +146,10 @@ stand on the land, and on the map. **Me** shows how full the tower is and what i
 - **Heavy storms** wash mud into the works and fill the sewers. **Blockages** happen in any weather.
 - **At home**, taps, showers, washing, cooking and the washing machine all need water, and some of them a drain. Fill the bath and the jugs before the tower is empty; what is in
   them is used first. In hard frost, leave a tap dripping, or thaw the pipes when they have frozen. A rain barrel fills itself.
+- **Connected plumbing & hot water.** Modern buildings carry eaves gutters, corner downpipes leading to storm drain hoppers (which splash puddles in heavy rain),
+  an exterior cast-iron soil stack with a cleanout tee and roof vent, and a blue kerb **water stopcock** box you can turn off or reopen to isolate just that building.
+  Inside piped kitchens and bathrooms, cold and hot copper supply headers run above the counters beneath a wall-mounted **combi-boiler**; hot water depends on gas
+  (plus ignition power in modern ages) or electricity, though cold showers still run when the boiler is cold.
 - **Hydrants** spout when a tree comes down on them.
 
 In Aldermere only the Market Ward has pipes, laid from a conduit house on the hill to a stone cistern. In Withybrook and on Castle Hill you
@@ -154,10 +158,13 @@ tanker to fetch water home, or only for a drink. Farlight's ships clean theirs a
 
 ### Down in the sewers
 
-In a side street of every district with sewers, close to the kerb, is a square cover with a yellow edge. It opens. Below it are brick
-tunnels: the main sewer, a storm overflow, a gallery of pipes, or a stretch far older than the rest. When the district's sewer is blocked, whatever
-blocks it is lying in the main sewer, and you can clear it, quicker with a spade. You will want a shower. Nobody can go down while a storm
-fills them, and whoever is down there when it starts gets wet. In Text, and in the visual novel, climb down from any place outdoors.
+Every piped street has yellow-edged openable manhole covers near the kerb that drop straight into the brick tunnel mapped beneath **that exact road**
+(main avenue, North Street, South Street, Cross Avenue collector & pipe gallery, plus an older chamber or storm overflow); climbing back up any tunnel's
+ladder brings you out at the manhole above it. Brick-collared **building lateral pipes** enter the tunnel walls from the real shops, flats and modular
+houses fronting each street, with flow markers pointing toward the sewage works. A blocked lateral backs up **only that connected building** (showing
+a foul puddle outside and a drain backup inside) and can be cleared either at home or down in the tunnel beside the choked pipe. A district-wide sewer
+blockage lies in the main sewer, quicker to shift with a spade. You will want a shower. Nobody can go down while a storm fills them, and whoever is down
+there when it starts gets wet. In Text, and in the visual novel, climb down from any place outdoors.
 
 **Settings → World** has **Trouble with the water** (never by itself, now and then, often) and **Carry water where there are no pipes**.
 

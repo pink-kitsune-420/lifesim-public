@@ -27,6 +27,14 @@ const KINDS = [
   'sewer-lamp',
   'sewer-blockage',
   'sewer-ledge',
+  'water-stopcock',
+  'soil-stack',
+  'water-boiler',
+  'pipe-run',
+  'sewer-lateral',
+  'sewer-lateral-blocked',
+  'drain-backup',
+  'sewer-flow-arrow',
 ] as const;
 export type WaterKind = (typeof KINDS)[number];
 const known = new Set<string>(KINDS);
@@ -55,6 +63,14 @@ export const WATER_SIZES: Record<WaterKind, [number, number]> = {
   'sewer-lamp': [0.24, 0.16],
   'sewer-blockage': [1.7, 1.1],
   'sewer-ledge': [1.2, 0.6],
+  'water-stopcock': [0.42, 0.42],
+  'soil-stack': [0.24, 0.24],
+  'water-boiler': [0.54, 0.34],
+  'pipe-run': [2.2, 0.14],
+  'sewer-lateral': [0.46, 0.36],
+  'sewer-lateral-blocked': [0.64, 0.48],
+  'drain-backup': [1.05, 0.72],
+  'sewer-flow-arrow': [0.9, 0.28],
 };
 
 const CONCRETE = '#b9b6ae';
@@ -277,7 +293,113 @@ export function buildWaterProp(kind: WaterKind, w: number, d: number): PropPart[
         limb(w * 0.1, 0.2, 0.1, w * 0.36, 0.42, -0.06, 0.07, '#7d6248', 1),
         box(w * 0.16, 0.3, d * 0.3, 0.26, 0.2, 0.2, '#3f6f86'),
       ];
+    case 'water-stopcock':
+      return [
+        box(0, 0, 0, w, 0.04, d, '#4a4e54'),
+        box(0, 0.036, 0, w * 0.72, 0.03, d * 0.72, '#2b6da8'),
+        box(0, 0.066, 0, 0.16, 0.012, 0.04, '#e2e9ef'),
+        cyl(0, 0.064, 0.09, 0.06, 0.018, '#c9a64c'),
+      ];
+    case 'soil-stack':
+      return [
+        box(0, 0, 0, 0.22, 0.05, 0.22, '#5a5f64'),
+        cyl(0, 0.05, 0, 0.13, 3.3, '#3d4349'),
+        ...[0.55, 1.5, 2.5].map((y) => cyl(0, y, 0, 0.18, 0.07, '#2d3236')),
+        box(0, 0.52, 0.09, 0.11, 0.12, 0.11, '#4c5359'),
+        cyl(0, 3.35, 0, 0.19, 0.14, '#50575e', 0.55),
+      ];
+    case 'water-boiler':
+      return [
+        // White enamelled combi-boiler body, top flue, gauge dial, pilot light, and cold/hot/gas copper tails.
+        box(0, 0.16, 0, w, 0.72, d, '#e7ecee'),
+        box(0, 0.84, 0, w + 0.02, 0.05, d + 0.02, '#cdd5da'),
+        box(0, 0.2, d / 2 + 0.01, w * 0.62, 0.16, 0.02, '#3a4248'),
+        box(-0.08, 0.26, d / 2 + 0.022, 0.11, 0.07, 0.01, '#cfe4ea'),
+        box(0.11, 0.27, d / 2 + 0.022, 0.04, 0.04, 0.012, '#ffb347', true),
+        cyl(0, 0.88, -0.02, 0.11, 0.62, '#50575d'),
+        cyl(-0.14, 0, -0.02, 0.04, 0.18, '#b87a4b'),
+        cyl(-0.14, 0.09, -0.02, 0.06, 0.03, '#3b82b8'),
+        cyl(0, 0, -0.02, 0.04, 0.18, '#b87a4b'),
+        cyl(0, 0.09, -0.02, 0.06, 0.03, '#c94e3b'),
+        cyl(0.14, 0, -0.02, 0.04, 0.18, '#e0b83a'),
+      ];
+    case 'pipe-run':
+      return [
+        // Cold (blue collar) & hot (red collar) horizontal copper headers plus vertical waste stack drop.
+        box(0, 0.18, 0, w, 0.04, 0.04, '#b87a4b'),
+        box(-w * 0.3, 0.175, 0, 0.1, 0.055, 0.055, '#3b82b8'),
+        box(0, 0.3, 0, w, 0.04, 0.04, '#b87a4b'),
+        box(-w * 0.3, 0.295, 0, 0.1, 0.055, 0.055, '#c94e3b'),
+        ...[-0.4, 0, 0.4].map((f) => box(w * f, 0.16, -0.02, 0.04, 0.2, 0.06, '#c9a64c')),
+        cyl(w * 0.38, -0.45, 0.02, 0.09, 0.85, '#4b5258'),
+        cyl(w * 0.38, 0.1, 0.02, 0.12, 0.05, '#393f44'),
+      ];
+    case 'sewer-lateral':
+      return [
+        box(0, 0, -0.06, w, 0.48, 0.14, BRICK_LIT),
+        cyl(0, 0.08, 0.04, 0.28, 0.26, '#3b4046'),
+        box(0, 0.14, 0.12, 0.24, 0.22, 0.16, '#181a1c'),
+        box(0, -0.7, 0.14, 0.12, 0.86, 0.08, '#7fa5b3'),
+      ];
+    case 'sewer-lateral-blocked':
+      return [
+        box(0, 0, -0.06, w, 0.56, 0.16, BRICK_LIT),
+        cyl(0, 0.08, 0.06, 0.32, 0.3, '#3b4046'),
+        box(0, 0.14, 0.14, 0.32, 0.28, 0.2, '#7d735d'),
+        box(0.06, 0.22, 0.22, 0.2, 0.1, 0.12, '#cfccc2'),
+        box(-0.08, 0.1, 0.24, 0.18, 0.09, 0.1, '#9c8f73'),
+        box(0, -0.7, 0.2, 0.16, 0.82, 0.1, '#686b51'),
+        box(0, -0.72, 0.26, 0.9, 0.02, 0.62, '#4e4f3d'),
+      ];
+    case 'drain-backup':
+      return [
+        box(0, 0.006, 0, w, 0.012, d, '#595744'),
+        box(0, 0.01, 0, w * 0.72, 0.012, d * 0.7, '#706c56'),
+        box(0, 0.014, 0, 0.24, 0.012, 0.24, '#3e4348'),
+        ...[-0.06, 0, 0.06].map((o) => box(o, 0.018, 0, 0.025, 0.01, 0.18, '#1a1c1e')),
+      ];
+    case 'sewer-flow-arrow':
+      return [
+        box(0, 0, 0, w * 0.68, 0.025, 0.09, '#93b9c5'),
+        box(w * 0.24, 0, -0.06, 0.22, 0.028, 0.07, '#cfe4ea'),
+        box(w * 0.24, 0, 0.06, 0.22, 0.028, 0.07, '#cfe4ea'),
+      ];
   }
+}
+
+/**
+ * Lightweight building drainage attached directly to street building geometry (zero extra draw calls when batched):
+ * front & rear eaves gutters, corner downpipes with discharge shoes into storm drain hoppers, and an optional exterior
+ * cast-iron soil/waste stack with roof vent cowl & cleanout tee.
+ */
+export function buildingDrainageParts(w: number, d: number, roofH: number, hasSewer: boolean): PropPart[] {
+  if (roofH < 2.4 || w < 2.5 || d < 2.5) return [];
+  const GUTTER = '#555e66';
+  const PIPE = '#3d4349';
+  const eavesY = roofH - 0.08;
+  const out: PropPart[] = [
+    // Front & back eaves gutters.
+    box(0, eavesY, d / 2 + 0.08, w + 0.16, 0.1, 0.11, GUTTER),
+    box(0, eavesY, -d / 2 - 0.08, w + 0.16, 0.1, 0.11, GUTTER),
+    // Front-right corner downpipe + shoe + storm drain hopper.
+    { ...box(w / 2 - 0.14, 0.14, d / 2 + 0.09, 0.09, Math.max(0.5, eavesY - 0.14), 0.09, PIPE), line: true },
+    box(w / 2 - 0.14, 0.07, d / 2 + 0.18, 0.1, 0.08, 0.2, PIPE),
+    box(w / 2 - 0.14, 0.01, d / 2 + 0.24, 0.26, 0.03, 0.24, '#363b40'),
+    // Rear-left corner downpipe + shoe.
+    { ...box(-w / 2 + 0.14, 0.14, -d / 2 - 0.09, 0.09, Math.max(0.5, eavesY - 0.14), 0.09, PIPE), line: true },
+    box(-w / 2 + 0.14, 0.07, -d / 2 - 0.18, 0.1, 0.08, 0.2, PIPE),
+  ];
+  if (hasSewer) {
+    const sx = w / 2 + 0.08;
+    const sz = d * 0.18;
+    out.push(
+      { ...box(sx, 0.05, sz, 0.12, roofH + 0.3, 0.12, PIPE), line: true },
+      box(sx + 0.06, 0.55, sz, 0.1, 0.11, 0.12, '#4f565d'),
+      box(sx, 0.01, sz, 0.24, 0.06, 0.24, '#5a5f64'),
+      box(sx, roofH + 0.34, sz, 0.18, 0.08, 0.18, '#555d64'),
+    );
+  }
+  return out;
 }
 
 /** A cover in the road, flat. `x` and `z` are where it lies. The one that opens is square and has yellow round it. */

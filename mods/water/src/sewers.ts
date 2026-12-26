@@ -12,6 +12,53 @@ export const sewerDistrict = (place: Id): Id | null => (place.startsWith('wild.s
 /** Whether something is stuck in it that hands could shift. */
 export const blockedSewer = (world: World, district: Id): boolean => waterOf(world).troubles[`sewer:${district}`]?.cause === 'blocked';
 
+export type SewerFlowDir = 'east' | 'west' | 'north' | 'south';
+export interface SewerLateral {
+  placeId: Id;
+  label: string;
+  /** Sewer room id this building drains into: 'tunnel' | 'north-street' | 'south-street' | 'cross-main'. */
+  roomId: Id;
+  /** Tunnel wall the lateral pipe enters from: 'back' (north/west side) or 'front' (south/east side). */
+  side: 'back' | 'front';
+  /** Fractional position 0.14..0.86 along that tunnel wall. */
+  along: number;
+}
+export interface SewerStreetMap {
+  district: Id;
+  flowDir: SewerFlowDir;
+  aveName: string;
+  northName: string;
+  southName: string;
+  crossName: string;
+  laterals: SewerLateral[];
+}
+
+export const lateralTag = (placeId: Id, label: string, side: 'back' | 'front', along: number): string =>
+  `lat:${encodeURIComponent(placeId)}:${side}:${Math.round(Math.max(0.14, Math.min(0.86, along)) * 100)}:${encodeURIComponent(label)}`;
+
+export function parseLateralTag(tag: string): { placeId: Id; side: 'back' | 'front'; along: number; label: string } | null {
+  if (!tag.startsWith('lat:')) return null;
+  const parts = tag.slice(4).split(':');
+  if (parts.length < 4) return null;
+  const placeId = decodeURIComponent(parts[0]!);
+  const side = parts[1] === 'front' ? 'front' : 'back';
+  const pct = Number(parts[2]);
+  const label = decodeURIComponent(parts.slice(3).join(':'));
+  if (!placeId || !Number.isFinite(pct)) return null;
+  return { placeId, side, along: Math.max(0.14, Math.min(0.86, pct / 100)), label };
+}
+
+export function sewerStreetOf(room: Pick<RoomDef, 'tags' | 'name'>): string | null {
+  const tag = room.tags?.find((t) => t.startsWith('street:'));
+  return tag ? tag.slice(7) : null;
+}
+
+export function sewerFlowOf(room: Pick<RoomDef, 'tags'>): SewerFlowDir {
+  const tag = room.tags?.find((t) => t.startsWith('flow:'));
+  const dir = tag?.slice(5);
+  return dir === 'west' || dir === 'north' || dir === 'south' ? dir : 'east';
+}
+
 const HALLS: readonly Omit<RoomDef, 'spots'>[] = [
   {
     id: 'overflow',
@@ -27,26 +74,53 @@ const HALLS: readonly Omit<RoomDef, 'spots'>[] = [
     description: 'Older brick, laid by lantern light. Somebody signed the last one, with a date nobody would believe.',
     tags: ['sewer', 'old-brick'],
   },
-  {
-    id: 'pipe-gallery',
-    name: 'Pipe gallery',
-    kind: 'sewer',
-    description: 'Water mains as thick as you are run along both walls, sweating. Under the hum you can hear a town turning its taps.',
-    tags: ['sewer', 'pipes'],
-  },
 ];
 const spots = (x: number): RoomDef['spots'] => [
   { id: 'walkway', name: 'Walkway', posture: 'stand', rx: 0.5, ry: 0.72, capacity: 3, tags: ['entry'] },
   { id: 'ledge', name: 'Ledge', posture: 'sit', rx: x, ry: 0.8, capacity: 1, tags: ['rest'] },
 ];
 
+function fallbackStreetMap(world: World, district: Id): SewerStreetMap {
+  const above = world.districts[district];
+  const aveName = above ? `${above.name} Ave` : 'Main Avenue';
+  const places = Object.values(world.places).filter(
+    (p) => p.district === district && p.viewpoint !== 'exterior' && p.kind !== 'park' && p.kind !== 'quay' && p.kind !== 'sewer',
+  );
+  const rooms: Id[] = ['tunnel', 'north-street', 'south-street'];
+  const laterals: SewerLateral[] = places.map((p, i) => ({
+    placeId: p.id,
+    label: p.name,
+    roomId: rooms[i % rooms.length]!,
+    side: i % 2 === 0 ? 'back' : 'front',
+    along: Math.max(0.14, Math.min(0.86, 0.2 + (Math.floor(i / 3) % 4) * 0.2)),
+  }));
+  return {
+    district,
+    flowDir: 'east',
+    aveName,
+    northName: 'North Street',
+    southName: 'South Street',
+    crossName: 'Cross Avenue',
+    laterals,
+  };
+}
+
 /** What is under a district: the same in the same world, whoever goes down first. */
-export function sewerPlace(world: World, district: Id): Place | null {
+export function sewerPlace(world: World, district: Id, streetMap?: SewerStreetMap): Place | null {
   const net = netOf(world, district);
   const above = world.districts[district];
   if (!above || !net?.sewage || net.inside || !net.districts.includes(district)) return null;
+  const map = streetMap ?? fallbackStreetMap(world, district);
   const nth = net.districts.indexOf(district);
-  const halls = [HALLS[nth % HALLS.length]!, ...(nth % 2 ? [HALLS[(nth + 1) % HALLS.length]!] : [])];
+  const extra = HALLS[nth % HALLS.length]!;
+  const tagsFor = (roomId: Id) => map.laterals.filter((l) => l.roomId === roomId).map((l) => lateralTag(l.placeId, l.label, l.side, l.along));
+  const noteFor = (roomId: Id, street: string) => {
+    const names = map.laterals.filter((l) => l.roomId === roomId).map((l) => l.label);
+    const drains = names.length
+      ? ` Laterals enter from ${names.slice(0, 4).join(', ')}${names.length > 4 ? ` and ${names.length - 4} more` : ''}.`
+      : '';
+    return `Brick tunnel directly beneath ${street}. Flow runs ${map.flowDir} toward ${net.sewage!.name}.${drains}`;
+  };
   return {
     id: sewerId(district),
     name: `Sewers under ${above.name.replace(/^The /, 'the ')}`,
@@ -54,7 +128,7 @@ export function sewerPlace(world: World, district: Id): Place | null {
     kind: 'sewer',
     viewpoint: 'interior',
     tags: [WILD_PLACE, 'sewer', 'quiet'],
-    description: `Brick tunnels under the street, on their way to ${net.sewage.name}.`,
+    description: `Brick tunnels mapped directly under the streets of ${above.name}, draining ${map.flowDir} to ${net.sewage.name}.`,
     public: true,
     hidden: true,
     ambience: [
@@ -65,21 +139,45 @@ export function sewerPlace(world: World, district: Id): Place | null {
     rooms: [
       {
         id: 'shaft',
-        name: 'Foot of the ladder',
+        name: `Foot of the ladder (${map.northName})`,
         kind: 'sewer',
-        description: 'Iron rungs, a disc of daylight, and a smell with some history to it.',
-        tags: ['sewer', 'shaft'],
+        description: `Iron rungs beneath ${map.northName}, a disc of daylight, and a smell with some history to it.`,
+        tags: ['sewer', 'shaft', 'manhole', `street:${map.northName}`, `flow:${map.flowDir}`],
         spots: spots(0.8),
       },
       {
         id: 'tunnel',
-        name: 'Main sewer',
+        name: `Main sewer under ${map.aveName}`,
         kind: 'sewer',
-        description: 'A brick tunnel with a walkway down one side, and what the street has finished with going by on the other.',
-        tags: ['sewer', 'tunnel'],
+        description: noteFor('tunnel', map.aveName),
+        tags: ['sewer', 'tunnel', 'manhole', `street:${map.aveName}`, `flow:${map.flowDir}`, ...tagsFor('tunnel')],
         spots: spots(0.2),
       },
-      ...halls.map((h, i) => ({ ...h, spots: spots(i ? 0.2 : 0.8) })),
+      {
+        id: 'north-street',
+        name: `${map.northName} sewer`,
+        kind: 'sewer',
+        description: noteFor('north-street', map.northName),
+        tags: ['sewer', 'tunnel', 'manhole', `street:${map.northName}`, `flow:${map.flowDir}`, ...tagsFor('north-street')],
+        spots: spots(0.8),
+      },
+      {
+        id: 'south-street',
+        name: `${map.southName} sewer`,
+        kind: 'sewer',
+        description: noteFor('south-street', map.southName),
+        tags: ['sewer', 'tunnel', 'manhole', `street:${map.southName}`, `flow:${map.flowDir}`, ...tagsFor('south-street')],
+        spots: spots(0.2),
+      },
+      {
+        id: 'cross-main',
+        name: `${map.crossName} collector & pipe gallery`,
+        kind: 'sewer',
+        description: `Water mains as thick as you are run along the wall above the ${map.crossName} collector. Flow runs ${map.flowDir} toward ${net.sewage.name}.`,
+        tags: ['sewer', 'pipes', 'manhole', `street:${map.crossName}`, `flow:${map.flowDir}`, ...tagsFor('cross-main')],
+        spots: spots(0.8),
+      },
+      { ...extra, tags: [...(extra.tags ?? []), `flow:${map.flowDir}`], spots: spots(nth % 2 ? 0.2 : 0.8) },
     ],
   };
 }
