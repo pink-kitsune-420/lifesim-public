@@ -368,7 +368,8 @@ export const timber: ModDefinition = {
         } else if (h.what === 'line') {
           says('line');
           const at = { x: Math.round(h.x * 10) / 10, z: Math.round(h.z * 10) / 10 };
-          if (h.ref && game.content.isLoaded('power') && !faultsOf(game.world).some((f) => f.id === h.ref)) breakLine(game, h.ref, 'tree', { ...at, ...by });
+          if (h.ref && game.content.isLoaded('power') && !faultsOf(game.world).some((f) => f.id === h.ref))
+            breakLine(game, h.ref, 'tree', { ...at, ...by });
           if (wind) continue;
           if (breakThing(game, { what: 'thing', name: 'the power line you brought down', ...at, size: 3, by: who }).owed) owed.push(it);
         } else {
@@ -801,7 +802,10 @@ export const timber: ModDefinition = {
       'A crack like a shot, over the wind. A {tree} goes down not far from you.',
       'The ground heaves, and a {tree} leans, and keeps leaning. The gale has it.',
     ]);
-    api.text('timber.gale.bough', ['The wind tears a bough off a {tree}. It lands with a thud you feel.', 'Something big comes down out of a {tree}, leaves and all.']);
+    api.text('timber.gale.bough', [
+      'The wind tears a bough off a {tree}. It lands with a thud you feel.',
+      'Something big comes down out of a {tree}, leaves and all.',
+    ]);
     api.text('timber.hit.thing', ['It takes {it} down with it.', 'On its way it flattens {it}.']);
     api.text('timber.prune', [
       'A cut from below first, so that it doesn’t tear, and then from above. It drops where you wanted it.',

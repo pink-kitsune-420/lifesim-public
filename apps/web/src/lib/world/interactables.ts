@@ -44,6 +44,9 @@ import {
   waterId,
   grownBack,
   soilToken,
+  spotId,
+  lampsByHand,
+  lampToken,
   TREE_KINDS,
   isWholeTree,
   vehiclesOf,
@@ -99,6 +102,7 @@ export interface Interactable {
     | 'tree'
     | 'plant'
     | 'plot'
+    | 'lamp'
     | 'adrift';
   label: string;
   detail?: string;
@@ -280,6 +284,27 @@ function treesAbout(game: Game, ctrl: WorldController, reach: number): Interacta
       });
   }
   return out;
+}
+
+/** A street lamp that nobody has lit yet, for whoever may light it. */
+function lampAbout(game: Game, ctrl: WorldController, reach: number): Interactable[] {
+  const me = ctrl.getPlayer();
+  if (me.posture !== 'stand' || ctrl.swimming || ctrl.aloft || ctrl.getRide()) return [];
+  const open = ctrl.getOpenWorld();
+  const off = (o: { x: number; z: number }) => Math.hypot(o.x - me.x, o.z - me.z);
+  const best = open
+    .near(me.x, me.z, reach + 1)
+    .flatMap((c) => (c.district && lampsByHand(game.world, c.district) ? c.objects.map((o) => ({ o, c })) : []))
+    .filter(({ o }) => o.kind === 'street-lamp' && o.unlit && off(o) <= reach)
+    .sort((a, b) => off(a.o) - off(b.o))[0];
+  if (!best) return [];
+  const { o, c } = best;
+  const beside = [lampToken(c.district!, o.x, o.z, c.objects.filter((q) => q.kind === 'street-lamp').length)];
+  const hour = (game.world.time % 1440) / 60;
+  if (hour > 6 && hour < 17.5) return [];
+  return [
+    { id: `lamp:${spotId(o.x, o.z)}`, kind: 'lamp', label: 'Street lamp', detail: 'Not lit', verb: 'Light it', x: o.x, z: o.z, blocked: null, target: 'work.light-lamp', beside },
+  ]; // prettier-ignore
 }
 
 /** Wild plants to pick, nearest first, and room for a bed of your own. */
@@ -629,7 +654,7 @@ function nearby(game: Game, ctrl: WorldController, everything: boolean): Interac
     }
   }
   if (outdoors) out.push(...fishingHere(game, ctrl, everything));
-  if (outdoors) out.push(...treesAbout(game, ctrl, reach(1.35)), ...plantsAbout(game, ctrl, everything));
+  if (outdoors) out.push(...treesAbout(game, ctrl, reach(1.35)), ...plantsAbout(game, ctrl, everything), ...lampAbout(game, ctrl, reach(1.6)));
   const beds = ctrl.getLooseThings().filter((t) => t.kind === 'bed' && offBed(t, me) <= reach(REACH.bed));
   beds.sort((a, b) => offBed(a, me) - offBed(b, me));
   // Where you choose instead of walking, a garden is one thing.
@@ -801,6 +826,7 @@ function nearby(game: Game, ctrl: WorldController, everything: boolean): Interac
     hatch: 0,
     seat: 0,
     bed: 0,
+    lamp: 1,
     tree: 3,
     plant: 5,
     plot: 12,

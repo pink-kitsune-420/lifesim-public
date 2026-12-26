@@ -17,8 +17,11 @@ export interface Mains {
   cuts: Record<Id, PowerCut>;
   /** Places with some of their own, and until when. */
   own: Record<Id, number>;
-  /** Districts whose street lamps somebody has to light: until when they burn, and which are lit before all of them are. */
-  lamps?: Record<Id, { until: number; some?: string[] }>;
+  /**
+   * Districts whose street lamps somebody has to light: until when they burn, which are lit before all of them are, and
+   * how many there are at most.
+   */
+  lamps?: Record<Id, { until: number; some?: string[]; most?: number }>;
 }
 
 const NONE: Mains = { cuts: {}, own: {} };
@@ -41,6 +44,9 @@ export const lightsWork = (world: World, place: Id): boolean => !powerCutAt(worl
 
 /** Whether the street lamps of a district are oil or tallow, and lit by hand. */
 export const lampsByHand = (world: World, district: Id): boolean => !!mainsOf(world).lamps?.[district];
+/** The most street lamps a district has, or undefined where every street has its own. */
+export const lampsIn = (world: World, district: Id | undefined): number | undefined =>
+  district ? mainsOf(world).lamps?.[district]?.most : undefined;
 /** Whether a street lamp burns after dark: any of them, or the one at a spot (see `spotId`). */
 export function lampLit(world: World, district: Id, spot?: string): boolean {
   const hand = mainsOf(world).lamps?.[district];

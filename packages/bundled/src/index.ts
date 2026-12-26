@@ -1191,6 +1191,7 @@ export {
   hasPower,
   isStormy,
   lampLit,
+  lampsIn,
   lampsByHand,
   lightsWork,
   mainsOf,
@@ -1314,6 +1315,7 @@ export {
   type Upkeep,
   type StudioGarmentPlan,
 } from '@lifesim/mod-style';
+export { lampToken } from '@lifesim/mod-work';
 export {
   cutTrees,
   girthOf,

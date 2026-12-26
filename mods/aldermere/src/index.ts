@@ -39,7 +39,7 @@ import type { Foe, Keeper, SparringPartner } from '@lifesim/mod-combat';
 import type { SpellTeacher } from '@lifesim/mod-magic';
 import type { ArtBible } from '@lifesim/mod-scenes';
 import { AXES, initialAgendas, type WantDef } from '@lifesim/mod-social';
-import type { JobDef, PayrollRule } from '@lifesim/mod-work';
+import type { JobDef, LampRound, PayrollRule } from '@lifesim/mod-work';
 import {
   ANIMALS,
   COUPLES,
@@ -47,6 +47,7 @@ import {
   HOME,
   ITEMS,
   JOBS,
+  LAMP_ROUNDS,
   PLACES,
   CASTLE_GUARD,
   OUTLAWS,
@@ -244,7 +245,7 @@ export const aldermere: ModDefinition = {
   name: 'Aldermere',
   version: '0.1.0',
   description:
-    'A walled medieval market town, its castle and the village beside it: nine residents, two outlaws, four jobs and a thatched cottage. Little magic.',
+    'A walled medieval market town, its castle and the village beside it: nine residents, two outlaws, five jobs and a thatched cottage. Little magic.',
   requires: { 'core-life': '^0.3.2', social: '^0.2.0', work: '^0.1.0' },
   optional: {
     factions: '^0.1.0',
@@ -291,6 +292,7 @@ export const aldermere: ModDefinition = {
     api.registry<PayrollRule>('payroll').add({ id: 'weekly', weekday: 4, hour: 17, allowance: 100, rate: 0.1 });
     const jobs = api.registry<JobDef>('jobs');
     for (const job of JOBS) jobs.add(job);
+    for (const r of LAMP_ROUNDS) api.registry<LampRound>('lamp-rounds').add(r);
     const wants = api.registry<WantDef>('agendas');
     for (const w of WANTS) wants.add(w);
     registerBackgrounds(api);

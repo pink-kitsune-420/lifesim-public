@@ -315,7 +315,9 @@ export function galeTrees(game: Game, open: OpenWorld, me: { x: number; z: numbe
   const [mx, mz] = [Math.round(me.x / 20) * 20, Math.round(me.z / 20) * 20];
   return open
     .near(mx, mz, 40)
-    .flatMap((c) => c.objects.filter((o) => isTree(o) && TREE_KINDS[o.kind] && Math.hypot(o.x - mx, o.z - mz) < 40).map((o) => ({ o, town: !!c.town })))
+    .flatMap((c) =>
+      c.objects.filter((o) => isTree(o) && TREE_KINDS[o.kind] && Math.hypot(o.x - mx, o.z - mz) < 40).map((o) => ({ o, town: !!c.town })),
+    )
     .filter(({ o }) => !cut[treeId(o.x, o.z)] && heightOf(o.parts) > 2)
     .sort((a, b) => hashText(treeId(a.o.x, a.o.z)) - hashText(treeId(b.o.x, b.o.z)))
     .slice(0, 4)

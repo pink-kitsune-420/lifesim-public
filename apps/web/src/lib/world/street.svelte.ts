@@ -528,6 +528,7 @@ export class StreetState {
     else if (i.kind === 'bed') this.atBed(i.target!);
     else if (i.kind === 'tree') this.atTree(i);
     else if (i.kind === 'plant' || i.kind === 'plot') this.care(i.target!);
+    else if (i.kind === 'lamp') void this.light(i);
     else if (i.kind === 'fish') void this.fish(i);
     else if (i.kind === 'spar') void this.spar(i.target!);
     else if (i.kind === 'foe') void this.spar(i.target!, 'combat.fight');
@@ -1057,6 +1058,21 @@ export class StreetState {
       if (/\.(pet|feed|brush|gather|adopt|hitch|unhitch)\b/.test(key)) this.ctrl?.tendTo(id);
       else if (key.startsWith('animals.fetch')) this.ctrl?.throwStick(id);
       const res = await session.perform(key);
+      if (!res.ok) this.notice = res.reason ?? 'That did not work.';
+    } finally {
+      this.busy = false;
+    }
+  }
+
+  /** Reach up and light a street lamp. */
+  private async light(i: Interactable): Promise<void> {
+    if (!session.game || this.busy || session.timedActivity) return;
+    this.busy = true;
+    try {
+      this.ctrl?.noteBeside(i.beside!);
+      this.record();
+      const o = session.game.options(session.game.player.id, { action: i.target! })[0];
+      const res = o?.enabled ? await session.perform(o.key) : { ok: false, reason: o?.reason };
       if (!res.ok) this.notice = res.reason ?? 'That did not work.';
     } finally {
       this.busy = false;

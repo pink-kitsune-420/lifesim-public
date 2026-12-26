@@ -6,7 +6,7 @@ import type { Foe, Keeper, SparringPartner } from '@lifesim/mod-combat';
 import type { SpellTeacher } from '@lifesim/mod-magic';
 import type { VoiceSheet } from '@lifesim/mod-core-life';
 import type { WantDef } from '@lifesim/mod-social';
-import type { JobDef } from '@lifesim/mod-work';
+import type { JobDef, LampRound } from '@lifesim/mod-work';
 
 export const HOME = 'withybrook.cottage';
 const daily = (open: number, close: number) => ({ open, close });
@@ -431,6 +431,13 @@ export const SPELL_TEACHERS: SpellTeacher[] = [
   },
 ];
 
+/** Which streets have lamps at all, and who lights them. Out in the villages people carry their own light. */
+export const LAMP_ROUNDS: LampRound[] = [
+  { id: 'market-ward', lamps: 24, job: 'aldermere.lamplighter', by: 'old Tam' },
+  { id: 'castle-hill', lamps: 8, by: 'the castle guard' },
+  { id: 'withybrook', lamps: 1, by: 'whoever goes home last' },
+];
+
 export const JOBS: JobDef[] = [
   {
     id: 'aldermere.pot-hand',
@@ -472,6 +479,17 @@ export const JOBS: JobDef[] = [
     requires: [{ stat: 'skill.letters', min: 20, label: 'Letters 20' }],
     hiring: 0.5,
     description: 'Copy what is in front of you, exactly, including the mistakes. Piers will show you which ones are holy.',
+  },
+  {
+    id: 'aldermere.lamplighter',
+    title: 'Lamplighter',
+    placeId: 'market.square',
+    wagePerHour: 7,
+    shifts: [{ days: MON_SAT, from: hm(18), to: hm(21) }],
+    hiring: 0.4,
+    posts: 1,
+    description:
+      'There is one, for the whole ward: a ladder, a can of oil and every street lamp lit by nine. Old Tam’s knees are done with the ladder, and the council is looking.',
   },
 ];
 
@@ -529,7 +547,13 @@ export const ITEMS: ItemDef[] = [
     tags: ['keepsake', 'sold:smith'],
     description: 'Hang it points up, or the luck runs out. Osric is quite serious about this.',
   },
-  { id: 'tinderbox', label: 'Tinderbox', price: 6, tags: ['tool', 'sold:smith'], description: 'Flint, steel and dry moss in a little iron box.' },
+  {
+    id: 'tinderbox',
+    label: 'Tinderbox',
+    price: 6,
+    tags: ['tool', 'tool:flame', 'sold:smith'],
+    description: 'Flint, steel and dry moss in a little iron box.',
+  },
 ];
 
 export const SERVED_TEXT: Record<string, string[]> = {

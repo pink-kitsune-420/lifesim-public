@@ -45,6 +45,8 @@ import {
   type WorldMapChunk,
   caveId,
   gridOf,
+  lampsIn,
+  mainsOf,
 } from '@lifesim/bundled';
 import type { World } from '@lifesim/engine';
 import { CAR_COLORS } from './street-traffic';
@@ -507,6 +509,19 @@ export function buildFacade(w: number, d: number, style: FacadeStyle, seed: numb
 const OPEN_AIR = new Set(['park', 'quay', 'yard', 'farm', 'pasture', 'market-square', 'camp', 'range']);
 
 /** Torches and clutter along the streets of an old town, and gardens, trees and long grass behind the houses. */
+/** Where a town has only so many street lamps, they stand by its square and its doors. Those are the ones it does not have. */
+function sparedLamps(
+  objects: readonly OutdoorObject[],
+  doors: readonly OutdoorDoor[],
+  squares: readonly (readonly [number, number])[],
+  most: number,
+): Set<OutdoorObject> {
+  const spots = [...squares, ...doors.filter((d) => !d.openAir).map((d) => [d.x, d.z] as const)];
+  const far = (o: OutdoorObject) =>
+    Math.min(Infinity, ...squares.map(([x, z]) => Math.hypot(o.x - x, o.z - z) * 0.5), ...spots.map(([x, z]) => Math.hypot(o.x - x, o.z - z)));
+  const all = objects.filter((o) => o.kind === 'street-lamp').map((o) => ({ o, far: far(o) }));
+  return new Set(all.sort((a, b) => a.far - b.far).slice(most).map((q) => q.o)); // prettier-ignore
+}
 function dressOldStreets(
   chunk: WorldMapChunk,
   runs: ReturnType<typeof roadsOf>['runs'],
@@ -749,6 +764,8 @@ export function buildOutdoorChunk(
   chunk: WorldMapChunk,
   patch: LandPatch | null = null,
   lines: { map: PowerMap; overhead: boolean; height: (x: number, z: number) => number } | null = null,
+  /** The most street lamps there are, where the town has only so many. */
+  lamps?: number,
 ): OutdoorChunk {
   const U = METRES_PER_UNIT;
   const ox = chunk.cx * CHUNK_METRES;
@@ -1651,7 +1668,9 @@ export function buildOutdoorChunk(
           objects.some(
             (q) => q.solid && isPowerProp(q.kind as PropKind) && Math.abs(q.x - o.x) < q.w / 2 + 0.6 && Math.abs(q.z - o.z) < q.d / 2 + 0.6,
           ))));
-  const kept = objects.filter((o) => !inTheWay(o) && !(strung.length && cleared(o)));
+  const squares = chunk.plots.filter((p) => OPEN_AIR.has(p.kind)).map((p) => at(p.x, p.y));
+  const spare = lamps === undefined ? null : sparedLamps(objects, doors, squares, lamps);
+  const kept = objects.filter((o) => !inTheWay(o) && !(strung.length && cleared(o)) && !spare?.has(o));
   const paved = chunk.landmarks.flatMap((l) => {
     const [x, z] = at(l.x, l.y);
     const [w, d] = [(l.w ?? 0) * U, (l.h ?? 0) * U];
@@ -1850,6 +1869,15 @@ export class OpenWorld implements ChunkStreamer {
       this.forget();
       this.version++;
     }
+    const counted = JSON.stringify(Object.values(mainsOf(this.world).lamps ?? {}).map((l) => l.most));
+    if (counted !== this.lampsCounted) {
+      // The streets of a town have as many lamps as it says.
+      if (this.lampsCounted !== null) {
+        this.forget();
+        this.version++;
+      }
+      this.lampsCounted = counted;
+    }
     this.clearTrees();
     this.checkPower();
     const layout = worldMapChunkDb.layout(this.world);
@@ -1928,6 +1956,7 @@ export class OpenWorld implements ChunkStreamer {
   private wired(c: OutdoorChunk): OutdoorChunk {
     return asPowered(this.world, relit(c, this.world));
   }
+  private lampsCounted: string | null = null;
   private readonly looks = new Map<string, string>();
   /** The power has gone or come back, somebody has lit a lamp, or a line is down: only the streets it shows in change. */
   private checkPower(): void {
@@ -1962,7 +1991,7 @@ export class OpenWorld implements ChunkStreamer {
     if (!c) {
       const map = (x: number, y: number) => worldMapChunkDb.getChunk(this.world, x, y);
       const patch = landPatch(cx, cy, map);
-      c = buildOutdoorChunk(map(cx, cy), patch, this.linesOn(map(cx, cy), patch, map));
+      c = buildOutdoorChunk(map(cx, cy), patch, this.linesOn(map(cx, cy), patch, map), lampsIn(this.world, map(cx, cy).districtId));
       if (this.look) {
         const { look } = this;
         c.season = look.season;
@@ -2191,7 +2220,9 @@ export class OpenWorld implements ChunkStreamer {
     if (chunks.some((c) => inWater(c.water, x, z, 0.3))) return 'stop';
     const under = chunks.flatMap((c) =>
       // A pole goes over with its wires.
-      c.objects.filter((o) => o.solid && !isTree(o) && o.kind !== 'power-pole' && Math.abs(o.x - x) < o.w / 2 + 0.3 && Math.abs(o.z - z) < o.d / 2 + 0.3),
+      c.objects.filter(
+        (o) => o.solid && !isTree(o) && o.kind !== 'power-pole' && Math.abs(o.x - x) < o.w / 2 + 0.3 && Math.abs(o.z - z) < o.d / 2 + 0.3,
+      ),
     );
     if (under.some((o) => o.kind !== 'building' && o.kind !== 'car' && !THINGS.has(o.kind))) return 'stop';
     const house = under.find((o) => o.kind === 'building');

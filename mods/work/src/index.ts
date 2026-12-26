@@ -19,6 +19,10 @@ import {
   type ModDefinition,
 } from '@lifesim/engine';
 
+import { registerLamps, roundDone } from './lamps';
+
+export { lampToken, type LampRound } from './lamps';
+
 export interface Shift {
   /** 0 = Monday. */
   days: number[];
@@ -43,6 +47,8 @@ export interface JobDef {
   hiring?: number;
   /** false: reached only by promotion, never offered under Apply. */
   hireable?: boolean;
+  /** How many can have it at once. Left out: there is always room for one more. */
+  posts?: number;
   /** The next rung (T-601): checked at the weekly review. */
   promotion?: { to: string; days: number; performance: number; skill?: { stat: string; min: number; label: string } };
 }
@@ -421,6 +427,9 @@ export const work: ModDefinition = {
         const current = getJob(g, ctx.actor.id);
         if (current?.id === j.id) return 'You already work here.';
         if (current) return `You already have a job (${job(current.id).title}). Quit first.`;
+        const taken = g.people().filter((c) => c.id !== ctx.actor.id && getJob(g, c.id)?.id === j.id);
+        if (j.posts !== undefined && taken.length >= j.posts)
+          return `${taken[0]!.name} has the post, and there is only ${j.posts === 1 ? 'the one' : j.posts}.`;
         if (!g.isOpen(ctx.place)) return 'Closed. Come back during opening hours.';
         const rejected = ctx.actor.flags[`rejected:${j.id}`] as number | undefined;
         if (rejected !== undefined && g.world.time - rejected < 3 * 1440) return 'They turned you down recently. Try again in a few days.';
@@ -448,6 +457,31 @@ export const work: ModDefinition = {
           g.narrate(`"We'll keep your details on file." It doesn't sound promising.${why}`, 'warn');
         }
       },
+    });
+
+    /** Pay, practice and standing for a shift, or for as much of one as was worked. */
+    const finishShift = (g: Game, a: Id, s: ShiftAt | null, hours: number, share: number): void => {
+      const st = getJob(g, a)!;
+      const j = job(st.id);
+      const paid = Math.round(hours * wageOf(j, st) * 100) / 100;
+      const skill = j.skill ? g.stat(a, j.skill) : 0;
+      const tired = g.stat(a, 'need.energy') < 20 || g.derived(a, 'mood') < 30;
+      const perfDelta = Math.round(((tired ? -3 : 3) + Math.round(skill / 30)) * share);
+      if (j.skill) g.addStats(a, { [j.skill]: Math.max(0.5, 3 - skill / 35) * share });
+      setJob(g, a, {
+        ...st,
+        performance: Math.max(0, Math.min(100, st.performance + perfDelta)),
+        minutesWorked: (st.minutesWorked ?? 0) + Math.round(hours * 60),
+        unrecordedHours: st.unrecordedHours || (st.minutesWorked === undefined && st.owed > 0),
+        owed: Math.round((st.owed + paid) * 100) / 100,
+        done: [...st.done.slice(-20), ...(s ? [s.key] : [])],
+      });
+      g.narrate(g.content.texts.has(`work.shift.${j.id}`) ? g.text(`work.shift.${j.id}`) : `You finish your shift as ${j.title.toLowerCase()}.`);
+      if (tired) g.narrate(g.text('work.shift.tired'), 'warn');
+      g.narrate(`${money(paid)} added to ${WEEKDAYS[payrollRule(g).weekday]}'s pay.`, 'info');
+    };
+    registerLamps(api, {
+      finish: (g, who, s, share) => finishShift(g, who, s, ((s.end - s.start) / 60) * share, share),
     });
 
     api.action({
@@ -501,28 +535,13 @@ export const work: ModDefinition = {
           g.setFlag(a, 'shiftStart', null);
           return;
         }
-        const j = job(st.id);
-        const s = currentShift(j, g.world.time - 1);
+        const s = currentShift(job(st.id), g.world.time - 1);
         const began = (ctx.actor.flags.shiftStart as number | undefined) ?? g.world.time;
         const hours = Math.max(0, (g.world.time - Math.max(began, s?.start ?? began)) / 60);
-        const paid = Math.round(hours * wageOf(j, st) * 100) / 100;
-        const skill = j.skill ? g.stat(a, j.skill) : 0;
-        const tired = g.stat(a, 'need.energy') < 20 || g.derived(a, 'mood') < 30;
-        const share = s ? Math.min(1, (hours * 60) / (s.end - s.start)) : 0;
-        const perfDelta = Math.round(((tired ? -3 : 3) + Math.round(skill / 30)) * share);
-        if (j.skill) g.addStats(a, { [j.skill]: Math.max(0.5, 3 - skill / 35) * share });
         g.setFlag(a, 'shiftStart', null);
-        setJob(g, a, {
-          ...st,
-          performance: Math.max(0, Math.min(100, st.performance + perfDelta)),
-          minutesWorked: (st.minutesWorked ?? 0) + Math.round(hours * 60),
-          unrecordedHours: st.unrecordedHours || (st.minutesWorked === undefined && st.owed > 0),
-          owed: Math.round((st.owed + paid) * 100) / 100,
-          done: [...st.done.slice(-20), ...(s ? [s.key] : [])],
-        });
-        g.narrate(g.content.texts.has(`work.shift.${j.id}`) ? g.text(`work.shift.${j.id}`) : `You finish your shift as ${j.title.toLowerCase()}.`);
-        if (tired) g.narrate(g.text('work.shift.tired'), 'warn');
-        g.narrate(`${money(paid)} added to ${WEEKDAYS[payrollRule(g).weekday]}'s pay.`, 'info');
+        const share = s ? Math.min(1, (hours * 60) / (s.end - s.start)) : 0;
+        finishShift(g, a, s, hours, share);
+        roundDone(g, st.id, share);
       },
     });
 
@@ -554,7 +573,7 @@ export const work: ModDefinition = {
           const s = j && currentShift(j, game.world.time);
           if (!st || !j || !s || game.world.time !== s.start + 60) continue;
           game.as(c.id, () => {
-            if (st.done.includes(s.key) || c.activity?.action === 'work.shift') return;
+            if (st.done.includes(s.key) || c.activity?.action === 'work.shift' || c.flags.lampRound) return;
             // Excused (called in sick, signed off): neither worked nor missed, and not paid.
             if (((c.flags.excusedUntil as number | undefined) ?? -1) > s.start) {
               setJob(game, c.id, { ...st, done: [...st.done.slice(-20), s.key] });
