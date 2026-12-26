@@ -2,17 +2,22 @@ import {
   besideEdge,
   FLIGHT,
   frameBounds,
+  frameId,
   HOUSE_UNIT as UNIT,
   STOREY,
+  underFlight,
   type BuildingPart,
   type ExtraSlot,
   type Fitting,
   type Frame,
+  type House,
   type HouseSide,
   type Placed,
 } from '@lifesim/bundled';
+import type { LadderSpec } from './house-climb';
 import { limb } from './plants';
 import { box, cyl, hashText, seededRandom, shade, type PropPart } from './prop-parts';
+import type { WorldAABB } from './world-interfaces';
 
 // A house drawn straight from its standing 1.5 m pieces: footings, floors, posts, beams, walls (with real openings), low walls,
 // stairs, ladders, flat and pitched roofs, gutters and chimneys. Paint (`p.c`) overrides the material colour on any piece.
@@ -38,6 +43,10 @@ export interface HouseLook {
   /** Somebody lives there: a light in the windows, or a candle where there are no wires. */
   light: 'lamp' | 'candle' | null;
   seed: number;
+  /** House id and open door keys (`${houseId}:${frameId}`) so doors swing open visually when walked through. */
+  houseId?: string;
+  unfinished?: boolean;
+  openDoors?: ReadonlySet<string>;
 }
 
 /** How high the ground floor lies over the lowest ground under it. */
@@ -61,50 +70,152 @@ function wallPlacer(fx: number, fz: number, y0: number, side: HouseSide) {
   };
 }
 
-/** Exterior wall siding/texture across one 1.5 m segment, anchored at its outer face `(fx, fz)`. */
-function skin(fx: number, fz: number, y0: number, side: HouseSide, p: Placed, look: BuildingPart['look'], rnd: () => number): PropPart[] {
-  if (p.opening) return [];
+/** Greedily merge integer grid cells `(x, z)` into maximal axis-aligned rectangles (`x1`/`z1` exclusive). */
+function mergeRects(cells: readonly { x: number; z: number }[]): { x0: number; x1: number; z0: number; z1: number }[] {
+  const key = (x: number, z: number) => `${x}:${z}`;
+  const left = new Set(cells.map((c) => key(c.x, c.z)));
+  const sorted = [...cells].sort((a, b) => a.z - b.z || a.x - b.x);
+  const out: { x0: number; x1: number; z0: number; z1: number }[] = [];
+  for (const c of sorted) {
+    if (!left.has(key(c.x, c.z))) continue;
+    let x1 = c.x + 1;
+    while (left.has(key(x1, c.z))) x1++;
+    let z1 = c.z + 1;
+    outer: for (; ; z1++) {
+      for (let x = c.x; x < x1; x++) {
+        if (!left.has(key(x, z1))) break outer;
+      }
+    }
+    for (let z = c.z; z < z1; z++) for (let x = c.x; x < x1; x++) left.delete(key(x, z));
+    out.push({ x0: c.x, x1, z0: c.z, z1 });
+  }
+  return out;
+}
+
+/** Group sorted numbers into contiguous integer runs `[start, endExclusive)`. */
+function contiguousRuns<T>(items: readonly T[], posOf: (item: T) => number): { u0: number; u1: number; items: T[] }[] {
+  const sorted = [...items].sort((a, b) => posOf(a) - posOf(b));
+  const runs: { u0: number; u1: number; items: T[] }[] = [];
+  for (const item of sorted) {
+    const u = posOf(item);
+    const prev = runs.at(-1);
+    if (prev && u === prev.u1) {
+      prev.u1 = u + 1;
+      prev.items.push(item);
+    } else {
+      runs.push({ u0: u, u1: u + 1, items: [item] });
+    }
+  }
+  return runs;
+}
+
+/** Exterior wall siding/texture across a continuous span of length `spanLen` and height `spanH`, anchored at outer face center `(fx, fz)`. */
+function skinSpan(
+  fx: number,
+  fz: number,
+  y0: number,
+  spanLen: number,
+  spanH: number,
+  side: HouseSide,
+  look: BuildingPart['look'],
+  rnd: () => number,
+): PropPart[] {
+  if (spanLen < 0.04 || spanH < 0.08) return [];
   const at = wallPlacer(fx, fz, y0, side);
   const { style, c, trim = shade(c, -0.25) } = look;
-  const many = (n: number, f: (i: number) => PropPart) => Array.from({ length: n }, (_, i) => f(i));
-  if (style === 'boards') return many(5, (i) => at(0, 0.46 + i * 0.48, UNIT, 0.035, 0.03, shade(c, -0.16)));
-  if (style === 'logs') return many(7, (i) => at(0, 0.02 + i * 0.41, UNIT, 0.32, 0.08, shade(c, ((i * 7) % 3) * 0.05 - 0.05)));
-  if (style === 'brick')
-    return [
-      at(0, 0, UNIT, 0.32, 0.045, shade(c, -0.22)),
-      ...many(5, () => at((rnd() - 0.5) * 1.15, 0.42 + Math.floor(rnd() * 14) * 0.16, 0.28, 0.095, 0.025, shade(c, rnd() < 0.5 ? -0.12 : 0.12))),
-    ];
-  if (style === 'stone')
-    return many(5, (i) =>
-      at((rnd() - 0.5) * 1.0, 0.05 + ((i % 6) + rnd() * 0.4) * 0.42, 0.36 + rnd() * 0.24, 0.26, 0.035, shade(c, (rnd() - 0.6) * 0.24)),
-    );
+  const out: PropPart[] = [];
+  const area = (spanLen * spanH) / (UNIT * STOREY);
+  if (style === 'boards') {
+    for (let i = 0; i < 6; i++) {
+      const y = 0.46 + i * 0.48;
+      if (y < spanH - 0.05) out.push(at(0, y, spanLen, 0.035, 0.03, shade(c, -0.16)));
+    }
+    return out;
+  }
+  if (style === 'logs') {
+    for (let i = 0; i < 7; i++) {
+      const y = 0.02 + i * 0.41;
+      if (y < spanH - 0.15) out.push(at(0, y, spanLen, 0.32, 0.08, shade(c, ((i * 7) % 3) * 0.05 - 0.05)));
+    }
+    return out;
+  }
+  if (style === 'brick') {
+    out.push(at(0, 0, spanLen, Math.min(0.32, spanH), 0.045, shade(c, -0.22)));
+    const count = Math.max(0, Math.round(5 * area));
+    const usableW = Math.max(0, spanLen - 0.32);
+    const maxRow = Math.floor(Math.max(0, spanH - 0.52) / 0.16);
+    if (usableW > 0.05 && maxRow >= 0) {
+      for (let i = 0; i < count; i++) {
+        out.push(
+          at((rnd() - 0.5) * usableW, 0.42 + Math.floor(rnd() * (maxRow + 1)) * 0.16, 0.28, 0.095, 0.025, shade(c, rnd() < 0.5 ? -0.12 : 0.12)),
+        );
+      }
+    }
+    return out;
+  }
+  if (style === 'stone') {
+    const count = Math.max(0, Math.round(5 * area));
+    const usableW = Math.max(0, spanLen - 0.42);
+    if (usableW > 0.05) {
+      for (let i = 0; i < count; i++) {
+        const y = 0.05 + rnd() * Math.max(0, spanH - 0.34);
+        out.push(
+          at((rnd() - 0.5) * usableW, y, Math.min(spanLen, 0.36 + rnd() * 0.24), Math.min(0.26, spanH - y), 0.035, shade(c, (rnd() - 0.6) * 0.24)),
+        );
+      }
+    }
+    return out;
+  }
   if (style === 'timbered') {
     const flat = side === 'n' || side === 's';
-    const out = side === 'n' || side === 'w' ? -0.035 : 0.035;
-    const way = rnd() < 0.5 ? 1 : -1;
-    const brace = flat
-      ? limb(fx - way * 0.6, y0 + 0.15, fz + out, way * 0.55, 1.15, 0, 0.11, trim, 1)
-      : limb(fx + out, y0 + 0.15, fz - way * 0.6, 0, 1.15, way * 0.55, 0.11, trim, 1);
-    return [
-      at(0, 0, UNIT, 0.14, 0.06, trim),
-      at(0, 1.34, UNIT, 0.11, 0.055, trim),
-      at(0, STOREY - 0.18, UNIT, 0.16, 0.06, trim),
-      at(-UNIT / 2 + 0.06, 0, 0.11, STOREY - 0.16, 0.07, trim),
-      brace,
-    ];
+    const outOff = side === 'n' || side === 'w' ? -0.035 : 0.035;
+    out.push(at(0, 0, spanLen, Math.min(0.14, spanH), 0.06, trim));
+    if (spanH > 1.46) out.push(at(0, 1.34, spanLen, 0.11, 0.055, trim));
+    if (spanH > STOREY - 0.32) out.push(at(0, STOREY - 0.18, spanLen, 0.16, 0.06, trim));
+    const posts = Math.floor(spanLen / UNIT);
+    for (let i = 1; i <= posts; i++) {
+      const u = -spanLen / 2 + i * UNIT;
+      if (u < spanLen / 2 - 0.18) out.push(at(u, 0, 0.11, spanH, 0.07, trim));
+    }
+    if (spanH > 2.2 && spanLen >= 1.2) {
+      const way = rnd() < 0.5 ? 1 : -1;
+      out.push(
+        flat
+          ? limb(fx - way * 0.45, y0 + 0.15, fz + outOff, way * 0.45, 1.15, 0, 0.11, trim, 1)
+          : limb(fx + outOff, y0 + 0.15, fz - way * 0.45, 0, 1.15, way * 0.45, 0.11, trim, 1),
+      );
+    }
+    return out;
   }
-  if (style === 'sheet')
-    return [
-      ...many(4, (i) => at(-0.56 + i * 0.375, 0, 0.08, STOREY - 0.16, 0.03, shade(c, -0.14))),
-      at((rnd() - 0.5) * 0.7, rnd() * 1.0, 0.55 + rnd() * 0.3, 0.9 + rnd() * 0.4, 0.04, rnd() < 0.5 ? trim : shade(c, 0.14)),
-    ];
-  if (style === 'panel')
-    return [at(0, 0.86, UNIT, 0.11, 0.03, trim), at(-UNIT / 2 + 0.03, 0, 0.045, STOREY - 0.16, 0.03, shade(c, -0.24)), at(0, 1.9, UNIT, 0.04, 0.025, shade(c, -0.18))]; // prettier-ignore
+  if (style === 'sheet') {
+    const ribs = Math.max(1, Math.floor(spanLen / 0.375));
+    const startU = -((ribs - 1) * 0.375) / 2;
+    for (let i = 0; i < ribs; i++) out.push(at(startU + i * 0.375, 0, 0.08, spanH, 0.03, shade(c, -0.14)));
+    if (spanH > 1.6 && spanLen > 0.9) {
+      const pw = Math.min(spanLen - 0.1, 0.55 + rnd() * 0.3);
+      const ph = Math.min(spanH - 0.2, 0.9 + rnd() * 0.4);
+      out.push(at((rnd() - 0.5) * Math.max(0, spanLen - pw), rnd() * Math.max(0, spanH - ph), pw, ph, 0.04, rnd() < 0.5 ? trim : shade(c, 0.14)));
+    }
+    return out;
+  }
+  if (style === 'panel') {
+    if (spanH > 0.98) out.push(at(0, 0.86, spanLen, 0.11, 0.03, trim));
+    if (spanH > 1.98) out.push(at(0, 1.9, spanLen, 0.04, 0.025, shade(c, -0.18)));
+    const seams = Math.floor(spanLen / UNIT);
+    for (let i = 1; i <= seams; i++) {
+      const u = -spanLen / 2 + i * UNIT;
+      if (u < spanLen / 2 - 0.15) out.push(at(u, 0, 0.045, spanH, 0.03, shade(c, -0.24)));
+    }
+    return out;
+  }
   return [];
 }
 
-/** Draw a wall segment (solid, or framed around a real door/window opening). */
-function wallSegment(
+/** Width of an opening inside a 1.5 m wall segment. */
+const openingWidth = (opening: NonNullable<Placed['opening']>): number => (opening === 'door' ? 1.02 : opening === 'wide' ? 1.24 : 0.96);
+
+/** Draw only the opening region (lintel, sill, trim, glass/shutters/boards, door leaf, steps). Side piers merge into adjacent walls. */
+function openingParts(
   cx: number,
   cz: number,
   fx: number,
@@ -117,21 +228,17 @@ function wallSegment(
   look: BuildingPart['look'],
   l: HouseLook,
   extSide: HouseSide | null,
+  rnd: () => number,
 ): PropPart[] {
-  const seg = (u: number, v: number, len: number, h: number, c = look.c): PropPart =>
-    flat ? box(cx + u, y0 + v, cz, len, h, thick, c) : box(cx, y0 + v, cz + u, thick, h, len, c);
-  if (!p.opening) return [seg(0, 0, UNIT, high)];
-
+  const seg = (v: number, len: number, h: number, c = look.c): PropPart =>
+    flat ? box(cx, y0 + v, cz, len, h, thick, c) : box(cx, y0 + v, cz, thick, h, len, c);
+  const openW = openingWidth(p.opening!);
   const trim = look.trim ?? shade(look.c, 0.25);
   const lit = l.light === 'lamp' ? LIT : l.light === 'candle' ? CANDLE : null;
   if (p.opening === 'door') {
-    const openW = 1.02;
     const openH = Math.min(2.14, high - 0.2);
-    const pier = (UNIT - openW) / 2;
     const parts: PropPart[] = [
-      seg(-(openW + pier) / 2, 0, pier, high),
-      seg((openW + pier) / 2, 0, pier, high),
-      seg(0, openH, openW, high - openH),
+      seg(openH, openW, high - openH),
       // Door jambs and lintel.
       flat
         ? box(cx - openW / 2 - 0.03, y0, cz, 0.06, openH, thick + 0.05, trim)
@@ -143,25 +250,31 @@ function wallSegment(
     ];
     if (extSide) {
       const leaf = ['#7a4632', '#4d6b57', '#5a6f8a', '#8d6844'][Math.floor(l.seed % 4)]!;
-      const at = wallPlacer(fx, fz, y0, extSide);
-      parts.push(
-        flat ? box(cx, y0 + 0.02, cz, openW - 0.04, openH - 0.04, 0.06, leaf) : box(cx, y0 + 0.02, cz, 0.06, openH - 0.04, openW - 0.04, leaf),
-        at(0.36, 1.0, 0.07, 0.07, 0.05, '#d6b25a'),
-      );
+      const doorKey = l.houseId ? `${l.houseId}:${frameId(p)}` : '';
+      const isOpen = !!l.unfinished || (!!doorKey && !!l.openDoors?.has(doorKey));
+      if (isOpen) {
+        // Swing the door leaf inward on its left jamb so the doorway is visibly open to walk through.
+        const inward = extSide === 'n' || extSide === 'w' ? 1 : -1;
+        parts.push(
+          flat
+            ? box(cx - openW / 2 + 0.05, y0 + 0.02, cz + inward * (openW / 2 - 0.04), 0.06, openH - 0.04, openW - 0.08, leaf)
+            : box(cx + inward * (openW / 2 - 0.04), y0 + 0.02, cz - openW / 2 + 0.05, openW - 0.08, openH - 0.04, 0.06, leaf),
+        );
+      } else {
+        const at = wallPlacer(fx, fz, y0, extSide);
+        parts.push(
+          flat ? box(cx, y0 + 0.02, cz, openW - 0.04, openH - 0.04, 0.06, leaf) : box(cx, y0 + 0.02, cz, 0.06, openH - 0.04, openW - 0.04, leaf),
+          at(0.36, 1.0, 0.07, 0.07, 0.05, '#d6b25a'),
+        );
+      }
     }
     return parts;
   }
 
-  const openW = p.opening === 'wide' ? 1.24 : 0.96;
   const sill = 0.88;
   const openH = 1.24;
-  const pier = (UNIT - openW) / 2;
-  const parts: PropPart[] = [
-    seg(0, 0, UNIT, sill),
-    seg(-(openW + pier) / 2, sill, pier, openH),
-    seg((openW + pier) / 2, sill, pier, openH),
-    seg(0, sill + openH, UNIT, Math.max(0.1, high - sill - openH)),
-  ];
+  const parts: PropPart[] = [seg(0, openW, sill), seg(sill + openH, openW, Math.max(0.1, high - sill - openH))];
+  if (extSide) parts.push(...skinSpan(fx, fz, y0, openW, sill, extSide, look, rnd));
   const glassC = lit ?? (l.windows === 'glass' ? GLASS : '#3b3129');
   if (extSide && l.windows === 'boards') {
     const at = wallPlacer(fx, fz, y0, extSide);
@@ -187,39 +300,122 @@ function wallSegment(
   return parts;
 }
 
-/** Detect clean rectangular gable blocks that are fully built so they draw as smooth gable prisms. */
+/** Merge built rectangular gable slices (including half-built roofs) into smooth gable prisms. */
 function completeGables(
   frame: Frame,
   all: Frame,
-): { used: Set<string>; blocks: { level: number; x0: number; x1: number; z0: number; z1: number; along: 'x' | 'z'; part: string; c?: string }[] } {
+): {
+  used: Set<string>;
+  blocks: {
+    level: number;
+    x0: number;
+    x1: number;
+    z0: number;
+    z1: number;
+    along: 'x' | 'z';
+    part: string;
+    c?: string;
+    openA?: boolean;
+    openB?: boolean;
+  }[];
+} {
   const used = new Set<string>();
-  const blocks: { level: number; x0: number; x1: number; z0: number; z1: number; along: 'x' | 'z'; part: string; c?: string }[] = [];
-  const roofs = Object.entries(frame).filter(([, p]) => p.kind === 'roof' && p.step !== undefined);
+  const blocks: {
+    level: number;
+    x0: number;
+    x1: number;
+    z0: number;
+    z1: number;
+    along: 'x' | 'z';
+    part: string;
+    c?: string;
+    openA?: boolean;
+    openB?: boolean;
+  }[] = [];
+  const allRoofs = Object.entries(all).filter(([, p]) => p.kind === 'roof' && p.step !== undefined);
   const byLevel = new Map<number, [string, Placed][]>();
-  for (const e of roofs) {
+  for (const e of allRoofs) {
     const list = byLevel.get(e[1].level) ?? [];
     list.push(e);
     byLevel.set(e[1].level, list);
   }
-  for (const [level, list] of byLevel) {
-    const allAt = Object.entries(all).filter(([, p]) => p.kind === 'roof' && p.level === level && p.step !== undefined);
-    if (list.length !== allAt.length || !list.length) continue;
-    const xs = list.map(([, p]) => p.x);
-    const zs = list.map(([, p]) => p.z);
-    const [x0, x1, z0, z1] = [Math.min(...xs), Math.max(...xs) + 1, Math.min(...zs), Math.max(...zs) + 1];
-    if (list.length !== (x1 - x0) * (z1 - z0)) continue;
-    const along: 'x' | 'z' = list.every(([, p]) => p.to === 'n' || p.to === 's')
+  for (const [level, allList] of byLevel) {
+    if (!allList.length) continue;
+    const along: 'x' | 'z' = allList.every(([, p]) => p.to === 'n' || p.to === 's')
       ? 'x'
-      : list.every(([, p]) => p.to === 'e' || p.to === 'w')
+      : allList.every(([, p]) => p.to === 'e' || p.to === 'w')
         ? 'z'
         : 'x';
-    const ok = list.every(([, p]) => (along === 'x' ? p.to === 'n' || p.to === 's' : p.to === 'e' || p.to === 'w'));
-    if (!ok) continue;
-    const first = list[0]![1];
-    const uniform = list.every(([, p]) => p.part === first.part && p.c === first.c);
-    if (!uniform) continue;
-    blocks.push({ level, x0, x1, z0, z1, along, part: first.part, ...(first.c ? { c: first.c } : {}) });
-    for (const [id] of list) used.add(id);
+    if (!allList.every(([, p]) => (along === 'x' ? p.to === 'n' || p.to === 's' : p.to === 'e' || p.to === 'w'))) continue;
+    const bySlice = new Map<number, [string, Placed][]>();
+    for (const e of allList) {
+      const s = along === 'x' ? e[1].x : e[1].z;
+      const list = bySlice.get(s) ?? [];
+      list.push(e);
+      bySlice.set(s, list);
+    }
+    const sliceCoords = [...bySlice.keys()].sort((a, b) => a - b);
+    const sliceSet = new Set(sliceCoords);
+    interface CompleteSlice {
+      s: number;
+      c0: number;
+      c1: number;
+      part: string;
+      c?: string;
+      ids: string[];
+    }
+    const complete: CompleteSlice[] = [];
+    for (const s of sliceCoords) {
+      const entries = bySlice.get(s)!;
+      if (entries.length < 2) continue;
+      const cs = entries.map(([, p]) => (along === 'x' ? p.z : p.x)).sort((a, b) => a - b);
+      const [c0, c1] = [cs[0]!, cs.at(-1)! + 1];
+      if (c1 - c0 !== entries.length) continue;
+      const firstBuilt = frame[entries[0]![0]];
+      if (!firstBuilt) continue;
+      const ok = entries.every(([id]) => {
+        const bp = frame[id];
+        return bp && bp.part === firstBuilt.part && bp.c === firstBuilt.c;
+      });
+      if (!ok) continue;
+      complete.push({
+        s,
+        c0,
+        c1,
+        part: firstBuilt.part,
+        ...(firstBuilt.c ? { c: firstBuilt.c } : {}),
+        ids: entries.map(([id]) => id),
+      });
+    }
+    const merged: CompleteSlice[][] = [];
+    for (const sl of complete) {
+      const prev = merged.at(-1);
+      const last = prev?.at(-1);
+      if (prev && last && sl.s === last.s + 1 && sl.c0 === last.c0 && sl.c1 === last.c1 && sl.part === last.part && sl.c === last.c) {
+        prev.push(sl);
+      } else {
+        merged.push([sl]);
+      }
+    }
+    for (const run of merged) {
+      const first = run[0]!;
+      const last = run.at(-1)!;
+      const s0 = first.s;
+      const s1 = last.s + 1;
+      blocks.push({
+        level,
+        x0: along === 'x' ? s0 : first.c0,
+        x1: along === 'x' ? s1 : first.c1,
+        z0: along === 'x' ? first.c0 : s0,
+        z1: along === 'x' ? first.c1 : s1,
+        along,
+        part: first.part,
+        ...(first.c ? { c: first.c } : {}),
+        openA: sliceSet.has(s0 - 1),
+        openB: sliceSet.has(s1),
+      });
+      for (const sl of run) for (const id of sl.ids) used.add(id);
+    }
   }
   return { used, blocks };
 }
@@ -258,12 +454,14 @@ export function frameParts(frame: Frame, draft: Frame, l: HouseLook): PropPart[]
     out.push(line(0, -d / 2, w, 0.03), line(0, d / 2, w, 0.03), line(-w / 2, 0, 0.03, d), line(w / 2, 0, 0.03, d));
   }
 
-  // Footings.
+  // Footings (merge solid slabs into continuous plinth rectangles; keep pier posts individual).
+  // Lower covered footings by the ground-floor thickness so wood floorboards never z-fight the plinth.
+  const footingGroups = new Map<string, { part: string; c?: string; covered: boolean; cells: { x: number; z: number }[] }>();
   for (const p of Object.values(frame)) {
     if (p.kind !== 'footing') continue;
     const look = lookOf(p, l);
-    const [px, pz] = [sx(p.x + 0.5), sz(p.z + 0.5)];
     if (look.style === 'posts') {
+      const [px, pz] = [sx(p.x + 0.5), sz(p.z + 0.5)];
       for (const [a, c] of [
         [-1, -1],
         [1, -1],
@@ -271,17 +469,39 @@ export function frameParts(frame: Frame, draft: Frame, l: HouseLook): PropPart[]
         [1, 1],
       ] as const)
         out.push(cyl(px + a * 0.56, 0, pz + c * 0.56, 0.16, base - 0.1, look.c));
-    } else {
-      out.push(box(px, 0, pz, UNIT + 0.02, base, UNIT + 0.02, look.c));
+      continue;
+    }
+    const covered = !!frame[`floor:0:${p.x}:${p.z}`];
+    const key = `${p.part}|${p.c ?? ''}|${covered ? 1 : 0}`;
+    const g = footingGroups.get(key) ?? { part: p.part, ...(p.c ? { c: p.c } : {}), covered, cells: [] };
+    g.cells.push({ x: p.x, z: p.z });
+    footingGroups.set(key, g);
+  }
+  for (const g of footingGroups.values()) {
+    const look = lookOf({ kind: 'footing', level: 0, x: 0, z: 0, part: g.part, ...(g.c ? { c: g.c } : {}) }, l);
+    const h = g.covered ? Math.max(0.05, base - 0.1) : base;
+    for (const r of mergeRects(g.cells)) {
+      out.push(box(sx((r.x0 + r.x1) / 2), 0, sz((r.z0 + r.z1) / 2), (r.x1 - r.x0) * UNIT + 0.02, h, (r.z1 - r.z0) * UNIT + 0.02, look.c));
     }
   }
 
-  // Floors.
+  // Floors (merge same-level, same-material, same-paint rectangles to remove 1.5 m seams).
+  const floorGroups = new Map<string, { level: number; part: string; c?: string; cells: { x: number; z: number }[] }>();
   for (const p of Object.values(frame)) {
     if (p.kind !== 'floor') continue;
-    const look = lookOf(p, l);
-    const thick = p.level ? 0.16 : 0.1;
-    out.push(box(sx(p.x + 0.5), base + p.level * STOREY - thick, sz(p.z + 0.5), UNIT, thick, UNIT, look.c));
+    const key = `${p.level}|${p.part}|${p.c ?? ''}`;
+    const g = floorGroups.get(key) ?? { level: p.level, part: p.part, ...(p.c ? { c: p.c } : {}), cells: [] };
+    g.cells.push({ x: p.x, z: p.z });
+    floorGroups.set(key, g);
+  }
+  for (const g of floorGroups.values()) {
+    const look = lookOf({ kind: 'floor', level: g.level, x: 0, z: 0, part: g.part, ...(g.c ? { c: g.c } : {}) }, l);
+    const thick = g.level ? 0.16 : 0.1;
+    for (const r of mergeRects(g.cells)) {
+      out.push(
+        box(sx((r.x0 + r.x1) / 2), base + g.level * STOREY - thick, sz((r.z0 + r.z1) / 2), (r.x1 - r.x0) * UNIT, thick, (r.z1 - r.z0) * UNIT, look.c),
+      );
+    }
   }
 
   // Posts.
@@ -291,51 +511,117 @@ export function frameParts(frame: Frame, draft: Frame, l: HouseLook): PropPart[]
     out.push(box(sx(p.x), base + p.level * STOREY, sz(p.z), 0.22, STOREY, 0.22, look.c));
   }
 
-  // Beams.
+  // Beams (merge contiguous co-linear runs).
+  const beamGroups = new Map<string, { level: number; axis: 'x' | 'z'; fixed: number; part: string; c?: string; items: Placed[] }>();
   for (const p of Object.values(frame)) {
     if (p.kind !== 'beam') continue;
-    const look = lookOf(p, l);
-    const flat = p.axis === 'x';
-    const [cx, cz] = flat ? [sx(p.x + 0.5), sz(p.z)] : [sx(p.x), sz(p.z + 0.5)];
-    out.push(box(cx, base + p.level * STOREY + STOREY - 0.22, cz, flat ? UNIT : 0.22, 0.22, flat ? 0.22 : UNIT, look.c));
+    const axis = p.axis ?? 'x';
+    const fixed = axis === 'x' ? p.z : p.x;
+    const key = `${p.level}|${axis}|${fixed}|${p.part}|${p.c ?? ''}`;
+    const g = beamGroups.get(key) ?? { level: p.level, axis, fixed, part: p.part, ...(p.c ? { c: p.c } : {}), items: [] };
+    g.items.push(p);
+    beamGroups.set(key, g);
+  }
+  for (const g of beamGroups.values()) {
+    const flat = g.axis === 'x';
+    const look = lookOf(g.items[0]!, l);
+    for (const run of contiguousRuns(g.items, (p) => (flat ? p.x : p.z))) {
+      const len = (run.u1 - run.u0) * UNIT;
+      const mid = (run.u0 + run.u1) / 2;
+      const [cx, cz] = flat ? [sx(mid), sz(g.fixed)] : [sx(g.fixed), sz(mid)];
+      out.push(box(cx, base + g.level * STOREY + STOREY - 0.22, cz, flat ? len : 0.22, 0.22, flat ? 0.22 : len, look.c));
+    }
   }
 
-  // Walls and low walls.
+  // Walls and low walls (merge contiguous co-linear spans seamlessly across solid runs and opening piers).
   const extEdges = new Set<string>();
   const exteriorCorners = new Set<string>();
+  interface EdgeGroup {
+    kind: 'wall' | 'low';
+    level: number;
+    axis: 'x' | 'z';
+    fixed: number;
+    extSide: HouseSide | null;
+    part: string;
+    c?: string;
+    items: Placed[];
+  }
+  const edgeGroups = new Map<string, EdgeGroup>();
   for (const p of Object.values(frame)) {
     if (p.kind !== 'wall' && p.kind !== 'low') continue;
-    const look = lookOf(p, l);
-    const flat = p.axis === 'x';
-    const y0 = base + p.level * STOREY;
-    const [[ax, az], [bx, bz]] = besideEdge(p.x, p.z, p.axis ?? 'x') as [[number, number], [number, number]];
+    const axis = p.axis ?? 'x';
+    const flat = axis === 'x';
+    const [[ax, az], [bx, bz]] = besideEdge(p.x, p.z, axis) as [[number, number], [number, number]];
     const aIn = hasGround(p.level, ax, az);
     const bIn = hasGround(p.level, bx, bz);
     const isExt = aIn !== bIn;
     const extSide: HouseSide | null = !isExt ? null : flat ? (aIn ? 's' : 'n') : aIn ? 'e' : 'w';
-    const thick = p.kind === 'low' ? 0.18 : isExt ? THICK : THIN;
-    const inward = extSide ? ((extSide === 'n' || extSide === 'w' ? 1 : -1) * thick) / 2 : 0;
-    const fx = flat ? sx(p.x + 0.5) : sx(p.x);
-    const fz = flat ? sz(p.z) : sz(p.z + 0.5);
-    const cx = flat ? fx : fx + inward;
-    const cz = flat ? fz + inward : fz;
-    if (p.kind === 'low') {
-      out.push(box(cx, y0, cz, flat ? UNIT : thick, 1.0, flat ? thick : UNIT, look.c));
-      out.push(box(cx, y0 + 1.0, cz, flat ? UNIT + 0.04 : thick + 0.06, 0.08, flat ? thick + 0.06 : UNIT + 0.04, look.trim ?? shade(look.c, -0.2)));
+    const fixed = flat ? p.z : p.x;
+    const key = `${p.kind}|${p.level}|${axis}|${fixed}|${extSide ?? ''}|${p.part}|${p.c ?? ''}`;
+    const g = edgeGroups.get(key) ?? { kind: p.kind, level: p.level, axis, fixed, extSide, part: p.part, ...(p.c ? { c: p.c } : {}), items: [] };
+    g.items.push(p);
+    edgeGroups.set(key, g);
+    if (p.kind === 'wall' && extSide) {
+      extEdges.add(`${p.level}:${p.x}:${p.z}:${axis}`);
+      exteriorCorners.add(`${p.level}:${p.x}:${p.z}:${p.part}`);
+      exteriorCorners.add(`${p.level}:${p.x + (flat ? 1 : 0)}:${p.z + (flat ? 0 : 1)}:${p.part}`);
+    }
+  }
+  for (const g of edgeGroups.values()) {
+    const flat = g.axis === 'x';
+    const y0 = base + g.level * STOREY;
+    const look = lookOf(g.items[0]!, l);
+    const thick = g.kind === 'low' ? 0.18 : g.extSide ? THICK : THIN;
+    const inward = g.extSide ? ((g.extSide === 'n' || g.extSide === 'w' ? 1 : -1) * thick) / 2 : 0;
+    const runs = contiguousRuns(g.items, (p) => (flat ? p.x : p.z));
+    if (g.kind === 'low') {
+      for (const run of runs) {
+        const len = (run.u1 - run.u0) * UNIT;
+        const mid = (run.u0 + run.u1) / 2;
+        const fx = flat ? sx(mid) : sx(g.fixed);
+        const fz = flat ? sz(g.fixed) : sz(mid);
+        const cx = flat ? fx : fx + inward;
+        const cz = flat ? fz + inward : fz;
+        out.push(box(cx, y0, cz, flat ? len : thick, 1.0, flat ? thick : len, look.c));
+        out.push(box(cx, y0 + 1.0, cz, flat ? len + 0.04 : thick + 0.06, 0.08, flat ? thick + 0.06 : len + 0.04, look.trim ?? shade(look.c, -0.2)));
+      }
       continue;
     }
     const wallH = STOREY - 0.16;
-    out.push(...wallSegment(cx, cz, fx, fz, y0, flat, thick, wallH, p, look, l, extSide));
-    if (extSide) {
-      out.push(...skin(fx, fz, y0, extSide, p, look, rnd));
-      extEdges.add(`${p.level}:${p.x}:${p.z}:${p.axis}`);
-      exteriorCorners.add(`${p.level}:${p.x}:${p.z}:${p.part}`);
-      exteriorCorners.add(`${p.level}:${p.x + (flat ? 1 : 0)}:${p.z + (flat ? 0 : 1)}:${p.part}`);
-      if (p.level === 0 && p.opening === 'door') {
-        const at = wallPlacer(fx, fz, 0, extSide);
-        const steps = Math.max(1, Math.ceil(base / 0.22) - 1);
-        for (let i = 0; i < steps; i++) out.push(at(0, 0, 1.35, (base * (steps - i)) / (steps + 1), 0.36 + i * 0.3, '#b9b2a6'));
+    const flushSpan = (a: number, b: number) => {
+      const len = b - a;
+      if (len <= 0.01) return;
+      const mid = (a + b) / 2;
+      const fx = flat ? mid - ox : sx(g.fixed);
+      const fz = flat ? sz(g.fixed) : mid - oz;
+      const cx = flat ? fx : fx + inward;
+      const cz = flat ? fz + inward : fz;
+      out.push(flat ? box(cx, y0, cz, len, wallH, thick, look.c) : box(cx, y0, cz, thick, wallH, len, look.c));
+      if (g.extSide) out.push(...skinSpan(fx, fz, y0, len, wallH, g.extSide, look, rnd));
+    };
+    for (const run of runs) {
+      let cursor = run.u0 * UNIT;
+      for (const p of run.items) {
+        if (!p.opening) continue;
+        const u = flat ? p.x : p.z;
+        const openW = openingWidth(p.opening);
+        const pier = (UNIT - openW) / 2;
+        const openA = u * UNIT + pier;
+        const openB = (u + 1) * UNIT - pier;
+        flushSpan(cursor, openA);
+        const fx = flat ? sx(p.x + 0.5) : sx(p.x);
+        const fz = flat ? sz(p.z) : sz(p.z + 0.5);
+        const cx = flat ? fx : fx + inward;
+        const cz = flat ? fz + inward : fz;
+        out.push(...openingParts(cx, cz, fx, fz, y0, flat, thick, wallH, p, look, l, g.extSide, rnd));
+        if (g.extSide && p.level === 0 && p.opening === 'door') {
+          const at = wallPlacer(fx, fz, 0, g.extSide);
+          const steps = Math.max(1, Math.ceil(base / 0.22) - 1);
+          for (let i = 0; i < steps; i++) out.push(at(0, 0, 1.35, (base * (steps - i)) / (steps + 1), 0.36 + i * 0.3, '#b9b2a6'));
+        }
+        cursor = openB;
       }
+      flushSpan(cursor, run.u1 * UNIT);
     }
   }
   // Subtle trim caps only at real outer corners where two perpendicular exterior walls meet.
@@ -412,6 +698,7 @@ export function frameParts(frame: Frame, draft: Frame, l: HouseLook): PropPart[]
     const wall = wallLookOn(g.level - 1);
     const endC = wall.style === 'stone' || wall.style === 'brick' || wall.style === 'panel' ? wall.c : shade(wall.c, -0.05);
     for (const s of [-1, 1]) {
+      if ((s === -1 && g.openA) || (s === 1 && g.openB)) continue;
       out.push({
         s: 'gable',
         x: across ? cx : cx + s * (w / 2 + 0.06),
@@ -536,16 +823,240 @@ export function heapsOf(stock: Readonly<Record<string, number>>, tagsOf: (item: 
   });
 }
 
-/** Poles and planks along the west side while the walls and the roof go up. */
+/** Poles, planks and a climbable ladder along the west side while the walls and the roof go up. */
 export function scaffold(size: { d: number; storeys: number }, fall: number): PropPart[] {
   const D = size.d;
-  const [pole, plank] = ['#9aa1a7', '#c9a56f'];
+  const [pole, plank, rung] = ['#9aa1a7', '#c9a56f', '#b98d5e'];
   const high = plinthOf(fall) + size.storeys * STOREY;
   const out: PropPart[] = [];
   const n = Math.max(1, Math.round(D / 3));
   for (let i = 0; i <= n; i++) for (const x of [-0.5, 0.5]) out.push({ ...cyl(x, 0, -D / 2 + (i * D) / n, 0.08, high + 0.9, pole), line: true });
-  for (let y = 1.7; y < high; y += 2.1) out.push(box(0, y, 0, 0.95, 0.07, D + 0.2, plank), { ...box(-0.5, y + 0.95, 0, 0.05, 0.05, D, pole), line: true }); // prettier-ignore
+  for (let y = 1.7; y < high; y += 2.1)
+    out.push(box(0, y, 0, 0.95, 0.07, D + 0.2, plank), { ...box(-0.5, y + 0.95, 0, 0.05, 0.05, D, pole), line: true });
+  // Access ladder at the south end of the scaffold.
+  const lz = D / 2 + 0.14;
+  for (const x of [-0.24, 0.24]) out.push({ ...box(x, 0, lz, 0.06, high + 0.4, 0.06, shade(rung, -0.15)), line: true });
+  for (let y = 0.28; y < high; y += 0.34) out.push(box(0, y, lz, 0.52, 0.045, 0.05, rung));
   return out;
+}
+
+/** Per-piece colliders, climbable ladders and exterior door markers for a house. */
+export function houseGeometry(
+  h: House,
+  l: HouseLook,
+  y: number,
+): { solids: WorldAABB[]; ladders: LadderSpec[]; houseDoors: { key: string; x: number; z: number }[] } {
+  const all: Frame = { ...h.draft, ...h.frame };
+  const base = plinthOf(l.fall);
+  const solids: WorldAABB[] = [];
+  const houseDoors: { key: string; x: number; z: number }[] = [];
+  const wx = (gx: number) => h.at.x + gx * UNIT;
+  const wz = (gz: number) => h.at.z + gz * UNIT;
+  const hasGround = (level: number, x: number, z: number) => !!all[`floor:${level}:${x}:${z}`] || (level === 0 && !!all[`footing:0:${x}:${z}`]);
+
+  for (const p of Object.values(h.frame)) {
+    if (p.kind === 'footing') {
+      solids.push({ minX: wx(p.x), maxX: wx(p.x + 1), minZ: wz(p.z), maxZ: wz(p.z + 1), baseM: y, heightM: base });
+    } else if (p.kind === 'floor') {
+      const thick = p.level ? 0.16 : 0.1;
+      solids.push({ minX: wx(p.x), maxX: wx(p.x + 1), minZ: wz(p.z), maxZ: wz(p.z + 1), baseM: y + base + p.level * STOREY - thick, heightM: thick });
+    } else if (p.kind === 'post') {
+      const [px, pz] = [wx(p.x), wz(p.z)];
+      solids.push({ minX: px - 0.11, maxX: px + 0.11, minZ: pz - 0.11, maxZ: pz + 0.11, baseM: y + base + p.level * STOREY, heightM: STOREY });
+    } else if (p.kind === 'beam') {
+      const flat = p.axis === 'x';
+      const [cx, cz] = flat ? [wx(p.x + 0.5), wz(p.z)] : [wx(p.x), wz(p.z + 0.5)];
+      const [hw, hd] = flat ? [UNIT / 2, 0.11] : [0.11, UNIT / 2];
+      solids.push({ minX: cx - hw, maxX: cx + hw, minZ: cz - hd, maxZ: cz + hd, baseM: y + base + p.level * STOREY + STOREY - 0.22, heightM: 0.22 });
+    } else if (p.kind === 'wall' || p.kind === 'low') {
+      const flat = p.axis === 'x';
+      const y0 = y + base + p.level * STOREY;
+      const [[ax, az], [bx, bz]] = besideEdge(p.x, p.z, p.axis ?? 'x') as [[number, number], [number, number]];
+      const aIn = hasGround(p.level, ax, az);
+      const bIn = hasGround(p.level, bx, bz);
+      const isExt = aIn !== bIn;
+      const extSide: HouseSide | null = !isExt ? null : flat ? (aIn ? 's' : 'n') : aIn ? 'e' : 'w';
+      const thick = p.kind === 'low' ? 0.18 : isExt ? THICK : THIN;
+      const inward = extSide ? ((extSide === 'n' || extSide === 'w' ? 1 : -1) * thick) / 2 : 0;
+      const cx = flat ? wx(p.x + 0.5) : wx(p.x) + inward;
+      const cz = flat ? wz(p.z) + inward : wz(p.z + 0.5);
+      const [hw, hd] = flat ? [UNIT / 2, thick / 2] : [thick / 2, UNIT / 2];
+      if (p.kind === 'low') {
+        solids.push({ minX: cx - hw, maxX: cx + hw, minZ: cz - hd, maxZ: cz + hd, baseM: y0, heightM: 1.08 });
+        continue;
+      }
+      const wallH = STOREY - 0.16;
+      if (p.opening === 'door') {
+        // Leave a 1.14 m × 2.14 m walkable doorway between two piers and under the lintel.
+        const pier = 0.18;
+        if (flat) {
+          solids.push(
+            { minX: cx - UNIT / 2, maxX: cx - UNIT / 2 + pier, minZ: cz - hd, maxZ: cz + hd, baseM: y0, heightM: wallH },
+            { minX: cx + UNIT / 2 - pier, maxX: cx + UNIT / 2, minZ: cz - hd, maxZ: cz + hd, baseM: y0, heightM: wallH },
+            { minX: cx - UNIT / 2 + pier, maxX: cx + UNIT / 2 - pier, minZ: cz - hd, maxZ: cz + hd, baseM: y0 + 2.14, heightM: wallH - 2.14 },
+          );
+        } else {
+          solids.push(
+            { minX: cx - hw, maxX: cx + hw, minZ: cz - UNIT / 2, maxZ: cz - UNIT / 2 + pier, baseM: y0, heightM: wallH },
+            { minX: cx - hw, maxX: cx + hw, minZ: cz + UNIT / 2 - pier, maxZ: cz + UNIT / 2, baseM: y0, heightM: wallH },
+            { minX: cx - hw, maxX: cx + hw, minZ: cz - UNIT / 2 + pier, maxZ: cz + UNIT / 2 - pier, baseM: y0 + 2.14, heightM: wallH - 2.14 },
+          );
+        }
+        if (extSide) {
+          const fx = flat ? wx(p.x + 0.5) : wx(p.x);
+          const fz = flat ? wz(p.z) : wz(p.z + 0.5);
+          houseDoors.push({ key: `${h.id}:${frameId(p)}`, x: fx, z: fz });
+          if (p.level === 0) {
+            const [outX, outZ] = extSide === 'n' ? [0, -1] : extSide === 's' ? [0, 1] : extSide === 'w' ? [-1, 0] : [1, 0];
+            const steps = Math.max(1, Math.ceil(base / 0.22) - 1);
+            for (let i = 0; i < steps; i++) {
+              const sh = (base * (steps - i)) / (steps + 1);
+              const sd = 0.36 + i * 0.3;
+              const sx = fx + (outX * sd) / 2;
+              const sz = fz + (outZ * sd) / 2;
+              solids.push({
+                minX: sx - (flat ? 0.68 : sd / 2),
+                maxX: sx + (flat ? 0.68 : sd / 2),
+                minZ: sz - (flat ? sd / 2 : 0.68),
+                maxZ: sz + (flat ? sd / 2 : 0.68),
+                baseM: y,
+                heightM: sh,
+              });
+            }
+          }
+        }
+      } else {
+        solids.push({ minX: cx - hw, maxX: cx + hw, minZ: cz - hd, maxZ: cz + hd, baseM: y0, heightM: wallH });
+      }
+    } else if (p.kind === 'stairs') {
+      const cells = underFlight(p);
+      const xs = cells.map(([x]) => x);
+      const zs = cells.map(([, z]) => z);
+      const [minX, maxX, minZ, maxZ] = [wx(Math.min(...xs)), wx(Math.max(...xs) + 1), wz(Math.min(...zs)), wz(Math.max(...zs) + 1)];
+      const to = p.to ?? 'n';
+      const pad = 0.08;
+      solids.push({
+        minX: minX + (to === 'n' || to === 's' ? pad : 0),
+        maxX: maxX - (to === 'n' || to === 's' ? pad : 0),
+        minZ: minZ + (to === 'e' || to === 'w' ? pad : 0),
+        maxZ: maxZ - (to === 'e' || to === 'w' ? pad : 0),
+        baseM: y + base + p.level * STOREY,
+        heightM: STOREY,
+        ramp: { to, low: 0, high: STOREY },
+      });
+    }
+  }
+
+  // Roofs (matching gable prisms and single-square slopes).
+  const { used, blocks } = completeGables(h.frame, all);
+  for (const g of blocks) {
+    const over = l.part(g.part)?.look ?? FALLBACK_LOOK;
+    const depth = g.along === 'x' ? (g.z1 - g.z0) * UNIT : (g.x1 - g.x0) * UNIT;
+    const rise = riseOf(depth, over.style);
+    const thick = over.style === 'thatch' ? 0.46 : 0.18;
+    solids.push({
+      minX: wx(g.x0),
+      maxX: wx(g.x1),
+      minZ: wz(g.z0),
+      maxZ: wz(g.z1),
+      baseM: y + base + g.level * STOREY - 0.05,
+      heightM: rise + thick,
+      roof: { from: thick, rise, across: g.along === 'z' },
+    });
+  }
+  for (const [id, p] of Object.entries(h.frame)) {
+    if (p.kind !== 'roof' || used.has(id)) continue;
+    const look = lookOf(p, l);
+    const top = y + base + p.level * STOREY;
+    if (p.step === undefined || !p.to) {
+      solids.push({ minX: wx(p.x), maxX: wx(p.x + 1), minZ: wz(p.z), maxZ: wz(p.z + 1), baseM: top - 0.06, heightM: 0.2 });
+      continue;
+    }
+    const slope = Math.min(0.65, look.style === 'thatch' ? 0.62 : look.style === 'panel' ? 0.18 : look.style === 'sheet' ? 0.34 : 0.48);
+    const yLow = top - 0.05 + p.step * slope;
+    solids.push({
+      minX: wx(p.x),
+      maxX: wx(p.x + 1),
+      minZ: wz(p.z),
+      maxZ: wz(p.z + 1),
+      baseM: yLow,
+      heightM: slope + 0.15,
+      ramp: { to: p.to, low: 0.15, high: slope + 0.15 },
+    });
+  }
+
+  // Group vertically stacked ladders at the same (x, z, axis) into single continuous climbs.
+  const ladderGroups = new Map<string, Placed[]>();
+  for (const p of Object.values(h.frame)) {
+    if (p.kind !== 'ladder') continue;
+    const key = `${p.x}:${p.z}:${p.axis ?? 'x'}`;
+    const list = ladderGroups.get(key) ?? [];
+    list.push(p);
+    ladderGroups.set(key, list);
+  }
+  const ladders: LadderSpec[] = [];
+  for (const [key, list] of ladderGroups) {
+    list.sort((a, b) => a.level - b.level);
+    const first = list[0]!;
+    const last = list.at(-1)!;
+    const flat = first.axis === 'x';
+    const [[ax, az], [bx, bz]] = besideEdge(first.x, first.z, first.axis ?? 'x') as [[number, number], [number, number]];
+    const topHasA = !!all[`floor:${last.level + 1}:${ax}:${az}`] || !!all[`roof:${last.level + 1}:${ax}:${az}`];
+    const topHasB = !!all[`floor:${last.level + 1}:${bx}:${bz}`] || !!all[`roof:${last.level + 1}:${bx}:${bz}`];
+    // Step off onto whichever side has a floor/roof at the top.
+    const stepSide: HouseSide = flat ? (topHasA ? 'n' : topHasB ? 's' : 'n') : topHasA ? 'w' : topHasB ? 'e' : 'w';
+    const [dx, dz] = stepSide === 'n' ? [0, -1] : stepSide === 's' ? [0, 1] : stepSide === 'w' ? [-1, 0] : [1, 0];
+    const [lx, lz] = flat ? [wx(first.x + 0.5), wz(first.z)] : [wx(first.x), wz(first.z + 0.5)];
+    const y0 = y + base + first.level * STOREY;
+    const y1 = y + base + (last.level + 1) * STOREY;
+    ladders.push({
+      id: `ladder:${h.id}:${key}`,
+      houseId: h.id,
+      kind: 'ladder',
+      x: lx,
+      z: lz,
+      faceYaw: Math.atan2(dx, dz),
+      y0,
+      y1,
+      topAt: { x: lx + dx * 0.55, z: lz + dz * 0.55, y: y1 },
+      bottomAt: { x: lx - dx * 0.55, z: lz - dz * 0.55, y: y0 },
+    });
+  }
+
+  return { solids, ladders, houseDoors };
+}
+
+/** Walkable plank colliders and climbable access ladder for an active scaffold on the west side of a house. */
+export function scaffoldGeometry(
+  houseId: string,
+  x: number,
+  z: number,
+  groundY: number,
+  size: { d: number; storeys: number },
+  fall: number,
+): { solids: WorldAABB[]; ladder: LadderSpec } {
+  const high = plinthOf(fall) + size.storeys * STOREY;
+  const solids: WorldAABB[] = [];
+  const decks: number[] = [];
+  for (let py = 1.7; py < high; py += 2.1) {
+    solids.push({ minX: x - 0.5, maxX: x + 0.5, minZ: z - size.d / 2 - 0.1, maxZ: z + size.d / 2 + 0.1, baseM: groundY + py, heightM: 0.08 });
+    decks.push(groundY + py + 0.08);
+  }
+  const lz = z + size.d / 2 + 0.18;
+  const ladder: LadderSpec = {
+    id: `scaffold:${houseId}`,
+    houseId,
+    kind: 'scaffold',
+    x,
+    z: lz,
+    faceYaw: Math.PI,
+    y0: groundY,
+    y1: groundY + high,
+    decks,
+    topAt: { x, z: z + size.d / 2 - 0.45, y: decks.at(-1) ?? groundY + high },
+    bottomAt: { x, z: lz + 0.6, y: groundY },
+  };
+  return { solids, ladder };
 }
 /** A plank across two trestles, with a saw left lying on it. */
 export const trestles = (): PropPart[] => {

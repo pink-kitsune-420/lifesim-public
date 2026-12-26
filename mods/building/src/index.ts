@@ -664,5 +664,13 @@ export const building: ModDefinition = {
       'You put the kettle on first. Now it is home.',
     ]);
     api.text('building.alter', ['You go round with chalk, marking what goes and what stays.']);
+    api.text('building.fall.soft', [
+      'Your foot finds nothing there, and then the ground catches you all at once. Bruised, mostly.',
+      'You drop harder than you meant to and lie still a moment, glad nothing snapped.',
+    ]);
+    api.text('building.fall.hurt', [
+      'You step off into air and hit the ground hard. Something does not feel right.',
+      'A long drop, a sharp stop, and a reminder to mind the edge next time.',
+    ]);
   },
 };

@@ -33,6 +33,9 @@ export class Height {
   /** Something to tell the player, until it is read. */
   notice: string | null = null;
   private checked = 0;
+  /** Peak height reached since leaving ground, and any hard fall (>= 2.2 m) waiting to be reported. */
+  private peakY = 0;
+  private fallenDrop: number | null = null;
   /** Whether the water is somewhere to come down. */
   swims = true;
 
@@ -56,6 +59,8 @@ export class Height {
   place(ground: number, up = 0, flying = false): void {
     this.y = ground + up;
     this.vy = 0;
+    this.peakY = this.y;
+    this.fallenDrop = null;
     this.state = flying ? 'fly' : 'ground';
   }
 
@@ -76,6 +81,7 @@ export class Height {
       if (jump.reason) this.notice = jump.reason;
       else {
         this.state = 'leap';
+        this.peakY = this.y;
         this.vy = Math.sqrt(2 * GRAVITY * jump.metres);
       }
     } else if (input.jump && this.state === 'leap' && flightOf(this.game, who)) this.takeOff(outdoors);
@@ -128,6 +134,13 @@ export class Height {
     if (why) this.notice = why;
   }
 
+  /** Returns and clears the drop height (in metres) from the most recent hard landing (>= 2.2 m). */
+  takeFall(): number | null {
+    const drop = this.fallenDrop;
+    this.fallenDrop = null;
+    return drop;
+  }
+
   /**
    * One step at (x, z), after moving there. `open` is null indoors. `flown` is the game minutes in the air not yet
    * charged, and `indoors` how high the floor of a room is there. Returns true when they have come down in water.
@@ -139,6 +152,7 @@ export class Height {
       // Down a slope or a kerb you walk; off an edge you drop.
       if (this.y - floor > 0.5) {
         this.state = 'leap';
+        this.peakY = this.y;
         this.vy = 0;
       } else if (floor - this.y > 0.35 && open) {
         // Hauling yourself out onto a jetty takes a moment.
@@ -146,6 +160,7 @@ export class Height {
       } else this.y = floor;
       return false;
     }
+    if (this.state === 'leap') this.peakY = Math.max(this.peakY, this.y);
     const wet = floor < ground;
     // Nobody who can't swim comes down in the water.
     const barred = wet && !this.swims;
@@ -174,7 +189,10 @@ export class Height {
     this.vy = Math.max(soft ? -4 : -16, this.vy - GRAVITY * dt);
     this.y += this.vy * dt;
     if (this.vy > 0 || this.y > floor) return false;
+    const drop = this.peakY - floor;
+    if (!wet && !soft && drop >= 2.2) this.fallenDrop = drop;
     this.y = floor;
+    this.peakY = floor;
     this.vy = 0;
     this.state = 'ground';
     return wet;

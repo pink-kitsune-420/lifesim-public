@@ -67,6 +67,7 @@ import type { OutdoorDoor } from './open-world';
 import { hasTool } from './hand-tools';
 import { boughsOf } from './boughs';
 import { housesAbout, inYard } from './house-site';
+import type { LadderSpec } from './house-climb';
 import { grownParts, TREE_VERB, treeNear, treeSays } from './cut-trees';
 import { bedSays, bedWants, plotAhead, savedBed } from './growing';
 import { PUBLIC_BOAT, rideBlocked } from './street-things';
@@ -106,6 +107,7 @@ export interface Interactable {
     | 'plot'
     | 'lamp'
     | 'house'
+    | 'ladder'
     | 'land'
     | 'well'
     | 'adrift';
@@ -119,6 +121,7 @@ export interface Interactable {
   blocked: string | null;
   /** The person, vehicle, pile or place it is about. */
   target?: string;
+  ladder?: LadderSpec;
   station?: ActivityStation;
   portal?: WorldPortal;
   spec?: RideSpec;
@@ -548,6 +551,33 @@ export function interactablesNear(game: Game, ctrl: WorldController, everything 
   if (ctrl.getDrone()) return byDrone(game, ctrl);
   // Up in a tree there is only the tree.
   if (ctrl.inTree) return treesAbout(game, ctrl, 0);
+  if (ctrl.onLadder) {
+    const l = ctrl.onLadder;
+    const me = ctrl.getPlayer();
+    const out: Interactable[] = [];
+    if (l.up < l.top - 0.1)
+      out.push({
+        id: 'ladder:up',
+        kind: 'ladder',
+        label: l.kind === 'scaffold' ? 'Scaffold' : 'Ladder',
+        verb: 'Climb up',
+        x: me.x,
+        z: me.z,
+        blocked: null,
+        target: 'up',
+      });
+    out.push({
+      id: 'ladder:down',
+      kind: 'ladder',
+      label: l.kind === 'scaffold' ? 'Scaffold' : 'Ladder',
+      verb: 'Climb down',
+      x: me.x,
+      z: me.z,
+      blocked: null,
+      target: 'down',
+    });
+    return out;
+  }
   const hatch = ctrl.getHatch();
   const me = ctrl.getPlayer();
   const list = nearby(game, ctrl, everything);
@@ -711,6 +741,25 @@ function nearby(game: Game, ctrl: WorldController, everything: boolean): Interac
       ...plantsAbout(game, ctrl, everything),
       ...lampAbout(game, ctrl, reach(1.6)),
       ...housesAbout(game, ctrl, everything),
+      ...(!everything
+        ? ctrl
+            .getOpenWorld()
+            .laddersNear(me.x, me.z, 1.5)
+            .filter((l) => {
+              const py = me.y;
+              return Math.abs(py - l.y0) < 1.2 || Math.abs(py - l.y1) < 1.2 || !!l.decks?.some((dy) => Math.abs(py - dy) < 1.2);
+            })
+            .map((l): Interactable => ({
+              id: l.id,
+              kind: 'ladder',
+              label: l.kind === 'scaffold' ? 'Scaffold ladder' : 'Ladder',
+              verb: 'Climb',
+              x: l.x,
+              z: l.z,
+              blocked: null,
+              ladder: l,
+            }))
+        : []),
       ...waterAbout(game, ctrl, reach(1.2)),
     );
   const beds = ctrl.getLooseThings().filter((t) => t.kind === 'bed' && offBed(t, me) <= reach(REACH.bed));
@@ -890,6 +939,7 @@ function nearby(game: Game, ctrl: WorldController, everything: boolean): Interac
     plant: 5,
     plot: 12,
     house: 2,
+    ladder: 1,
     land: 14,
     fish: 2,
     vehicle: 0,

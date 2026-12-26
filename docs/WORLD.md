@@ -157,6 +157,10 @@ Anywhere on open land out of town can be built on, wherever there is room. Three
    empty buildings. Then work on it for an hour or a whole day. Pieces go up in structural order (foundations, floors, posts, walls, beams, stairs,
    ladders, roof), followed by fittings (gutters, chimney, wiring, pipes). How fast each piece goes up depends on the world's technology age and
    your **Building** skill; builder bots in automated or starfaring worlds need no hand tools.
+4. **Walk in and climb.** Every wall, floor, stair, ladder, scaffold plank and roof is solid on its own. Exterior doors swing open as you walk up so
+   you can step straight inside, with real headroom under upper floors and lintels. Walk up stairs to upper storeys, climb placed ladders or the
+   access ladder on a house's scaffold to step off onto the planks, and stand on pitched or flat roofs. Falling 2.2 m or more off a scaffold, ladder
+   or roof can sprain an ankle, wrist or back.
 
 Or **hire builders**. They bring their own material, come six days a week from eight to five, not in storms, and are paid by the evening. When the money runs out,
 so do they. Nobody can be hired in Wrenfield.

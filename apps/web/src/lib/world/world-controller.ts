@@ -92,6 +92,7 @@ import { SeaLife } from './sea-life';
 import { Wildlife, type Creature } from './wildlife';
 import type { Rod } from './fight-shoot';
 import { TreeClimb } from './in-a-tree';
+import { FrameClimb, type LadderSpec } from './house-climb';
 import { DroneFlight, droneMover, type SeenDrone } from './drones';
 import { COMES_OUT, HOOK_M, spaceAround, spaceMiddle, type SpaceAround } from './space-around';
 import { clearView, handsFrom, hullAt, lineOf, lockOf, Loose, outThere, REACH_M, SUIT_R, wayRound, type OutThere } from './open-space';
@@ -1076,8 +1077,106 @@ export class WorldController {
   }
 
   private climbing: TreeClimb | null = null;
+  private ladder: FrameClimb | null = null;
+  private ladderGoal: number | null = null;
+  private pendingFall: number | null = null;
   /** Lost their hold, and not landed yet. */
   private tumbling = false;
+  /** The ladder or scaffold the player is climbing, or null. */
+  get onLadder(): { id: string; kind: 'ladder' | 'scaffold'; up: number; top: number } | null {
+    const l = this.ladder;
+    return l && { id: l.spec.id, kind: l.spec.kind, up: l.up, top: l.top };
+  }
+  climbLadder(spec: LadderSpec): boolean {
+    const { outside, player } = this;
+    if (!outside.active || outside.ride || this.duel || this.swimming || this.climbing) return false;
+    this.ladder = FrameClimb.on(spec, this.height.y);
+    this.ladderGoal = null;
+    this.walkWaypoints = [];
+    this.tending = null;
+    Object.assign(player, { posture: 'stand' as const, locomotion: 'idle' as const, vx: 0, vz: 0, speedMps: 0 });
+    this.putOnLadder(this.ladder);
+    return true;
+  }
+  climbLadderBy(metres: number): void {
+    const l = this.ladder;
+    if (l) this.ladderGoal = Math.max(0, Math.min(l.top, metres === -Infinity ? 0 : metres === Infinity ? l.top : l.up + metres));
+  }
+  leaveLadder(to?: { x: number; z: number; y: number }): void {
+    const l = this.ladder;
+    if (!l) return;
+    this.ladder = null;
+    this.ladderGoal = null;
+    const at = to ?? { x: l.spec.x, z: l.spec.z, y: l.spec.y0 + l.up };
+    const free = this.outside.open.nearestFree(at.x, at.z, 0.34);
+    const land = this.outside.open.blocked(at.x, at.z, 0.34, at.y, 'foot') ? free : { x: at.x, z: at.z };
+    Object.assign(this.player, land);
+    Object.assign(this.outside, land);
+    this.height.place(at.y);
+    if (this.player.motion === 'climbing' || this.player.motion === 'perched') this.player.motion = undefined;
+    this.showHeight();
+  }
+  private putOnLadder(l: FrameClimb): void {
+    const { player, outside } = this;
+    const at = l.body();
+    this.height.place(at.y);
+    Object.assign(player, at, { floorY: this.groundAt(at.x, at.z), water: undefined, pitchRad: undefined });
+    player.motion = l.going ? 'climbing' : 'perched';
+    Object.assign(outside, { x: at.x, z: at.z, yawRad: at.yawRad, up: at.y - this.groundAt(at.x, at.z), flying: false, deep: 0 });
+    this.stepped = { zone: this.zone.zoneId, x: at.x, z: at.z };
+  }
+  private stepLadder(dt: number, input: WorldMoveInput): { moved: boolean } | null {
+    const l = this.ladder;
+    if (!l) return null;
+    if (!this.outside.active || this.outside.ride) {
+      this.leaveLadder();
+      return null;
+    }
+    const side = Math.abs((input.moveX ?? 0) * Math.cos(l.spec.faceYaw) - (input.moveZ ?? 0) * Math.sin(l.spec.faceYaw));
+    if (side > 0.35) {
+      const deck = l.deckNear();
+      if (deck) {
+        this.leaveLadder(deck);
+        return { moved: true };
+      }
+    }
+    const pressed = clamp(input.rise || (Math.abs(input.ahead ?? 0) > 0.25 ? input.ahead! : 0), -1, 1);
+    if (pressed) this.ladderGoal = null;
+    let go = pressed;
+    if (!go && this.ladderGoal !== null) {
+      const left = this.ladderGoal - l.up;
+      if (Math.abs(left) < 0.04) this.ladderGoal = null;
+      else go = Math.sign(left);
+    }
+    const was = l.up;
+    const end = l.step(dt, go);
+    if (end === 'top') {
+      this.leaveLadder(l.spec.topAt);
+      return { moved: true };
+    }
+    if (end === 'bottom') {
+      this.leaveLadder(l.spec.bottomAt);
+      return { moved: true };
+    }
+    Object.assign(this.player, {
+      locomotion: 'idle' as const,
+      vx: 0,
+      vz: 0,
+      speedMps: 0,
+      distanceDeltaM: Math.abs(l.up - was),
+      forwardSpeedMps: 0,
+      strafeSpeedMps: 0,
+      angularVelRadPerSec: 0,
+    });
+    this.putOnLadder(l);
+    return { moved: l.going };
+  }
+  /** Drop height (metres) from a hard building fall, returned once. */
+  takeFall(): number | null {
+    const drop = this.pendingFall;
+    this.pendingFall = null;
+    return drop;
+  }
   /** The tree they are up in, and how high their feet are; null on the ground. */
   get inTree(): { id: string; kind: string; up: number; top: number; busy: boolean } | null {
     const c = this.climbing;
@@ -2843,7 +2942,7 @@ export class WorldController {
     }
     if (this.weightless) return this.stepAdrift(dt, input);
     if (this.outside.active && this.outside.ride) return this.stepVehicle(this.outside.ride, input, dt);
-    const up = this.stepClimb(dt, input);
+    const up = this.stepClimb(dt, input) ?? this.stepLadder(dt, input);
     if (up) return { ...up, portalTriggered: null };
     const street = this.outside.active;
     if (this.swimming && !this.height.diving && (input.rise ?? 0) < 0) this.goUnder();
@@ -2938,15 +3037,7 @@ export class WorldController {
 
     if (Math.hypot(nextVx, nextVz) > 0.02) {
       let next = street
-        ? this.outside.open.slide(
-            prevX,
-            prevZ,
-            prevX + nextVx * dt,
-            prevZ + nextVz * dt,
-            0.34,
-            this.height.aloft || this.height.diving || this.outside.up > 0.05 ? this.height.y : undefined,
-            by,
-          )
+        ? this.outside.open.slide(prevX, prevZ, prevX + nextVx * dt, prevZ + nextVz * dt, 0.34, this.height.y, by)
         : this.zone.clampPosition(prevX + nextVx * dt, prevZ + nextVz * dt);
       // Walking at the end of a banister leads round it, onto the stairs.
       if (!street && Math.abs(desiredVz) > Math.abs(desiredVx) && Math.abs(next.z - prevZ) < Math.abs(nextVz) * dt * 0.3)
@@ -3024,11 +3115,24 @@ export class WorldController {
     }
 
     const lifted = this.stepHeight(dt, input, distMoved);
-    if (this.tumbling && !this.height.aloft) {
+    const landedFromTree = this.tumbling && !this.height.aloft;
+    const hardDrop = street ? this.height.takeFall() : null;
+    if (hardDrop !== null && !landedFromTree && !this.tumbling && !this.swimming) {
+      this.pendingFall = hardDrop;
+      this.floored = { left: 1.8, vx: 0, vz: 0 };
+      Object.assign(this.player, { posture: 'lie' as const, motion: 'fallen', locomotion: 'idle' as const });
+    }
+    if (landedFromTree) {
       this.tumbling = false;
       if (!this.swimming) {
         this.floored = { left: 2.4, vx: 0, vz: 0 };
         Object.assign(this.player, { posture: 'lie' as const, motion: 'fallen', locomotion: 'idle' as const });
+      }
+    }
+    // Auto-open exterior house doors as the player walks up to them.
+    if (street && !this.outside.ride) {
+      for (const d of this.outside.open.houseDoorsNear(this.player.x, this.player.z, 1.6)) {
+        if (!this.outside.open.isDoorOpen(d.key)) this.outside.open.setDoorOpen(d.key, true);
       }
     }
     if (this.height.aloft || this.swimming) this.player.locomotion = 'idle';

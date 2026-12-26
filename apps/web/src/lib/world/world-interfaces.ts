@@ -21,6 +21,8 @@ export interface WorldAABB {
   ref?: string;
   /** A pitched roof: where it starts, how much it rises to the ridge, and whether that runs along z. */
   roof?: { from: number; rise: number; across: boolean };
+  /** A stair flight or single sloped roof square: rises linearly from `low` to `high` above `baseM` along `to`. */
+  ramp?: { to: 'n' | 'e' | 's' | 'w'; low: number; high: number };
 }
 
 export interface WorldPortal {

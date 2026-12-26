@@ -6,6 +6,7 @@ import {
   DEFAULT_MODS,
   draftFromPlan,
   estimate,
+  fellFromBuilding,
   floorplanOfPlace,
   frameId,
   gableOver,
@@ -333,5 +334,14 @@ describe('building one', () => {
     expect(Object.keys(drawn.frame).length).toBe(Object.keys(draftFromPlan(plan).frame).length);
     // Replay stays identical.
     expect(Game.replay(CITY, loaded.game.log).world.flags.houses).toEqual(loaded.game.world.flags.houses);
+  });
+
+  it('records falls from buildings deterministically for replay', () => {
+    const g = start();
+    g.setStats(g.player.id, { 'need.energy': 100 });
+    const res = fellFromBuilding(g, g.player.id, 3.6);
+    expect(['landed', 'hurt']).toContain(res);
+    expect(g.stat(g.player.id, 'need.energy')).toBeLessThan(100);
+    expect(Game.replay(CITY, g.log).world.characters[g.player.id]!.stats).toEqual(g.world.characters[g.player.id]!.stats);
   });
 });

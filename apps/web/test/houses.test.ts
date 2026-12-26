@@ -2,16 +2,20 @@ import {
   BUNDLED_MODS,
   DEFAULT_MODS,
   drawHouses,
+  exteriorDoor,
   findLand,
   frameId,
   gableOver,
+  HOUSE_UNIT,
   houseBox,
   houseFits,
   housesOf,
+  lieOfHouse,
   modsForSetting,
   newHouse,
   readyPlans,
   setWorldPosition,
+  STOREY,
   totalPieces,
   workRemaining,
   type House,
@@ -20,11 +24,12 @@ import {
 import { Game, loadMods, type Content } from '@lifesim/engine';
 import { describe, expect, it } from 'vitest';
 import { crewHere } from '../src/lib/world/house-crew';
+import { frameParts, plinthOf } from '../src/lib/world/house-parts';
 import { bookOf } from '../src/lib/world/house-scene';
 import { housesAbout } from '../src/lib/world/house-site';
 import { interactablesNear } from '../src/lib/world/interactables';
 import { OpenWorld } from '../src/lib/world/open-world';
-import { WorldController } from '../src/lib/world/world-controller';
+import { recordWorldPosition, WorldController } from '../src/lib/world/world-controller';
 
 const content = (setting?: string): Content =>
   loadMods(BUNDLED_MODS, setting ? modsForSetting(BUNDLED_MODS, setting, DEFAULT_MODS, DEFAULT_MODS) : DEFAULT_MODS).content;
@@ -66,7 +71,7 @@ describe('a house of your own in the world', () => {
     ['wrenfield', 'wrenfield.the-row', 'the-row'],
     ['farlight', 'farlight.marigold', 'landing'],
   ] as const)
-    it(`${scenario}: stands on open land, whole, solid and with nothing growing in it`, () => {
+    it(`${scenario}: stands on open land, whole, with solid walls and open doorway`, () => {
       const g = start(setting ? content(setting) : CITY, scenario);
       for (const plan of readyPlans(g)) expect(findLand(g.world, district, plan.plan.w, plan.plan.d), plan.ready.id).toBeTruthy();
       const h = put(g, district);
@@ -81,8 +86,15 @@ describe('a house of your own in the world', () => {
       expect(within.map((o) => o.kind)).toEqual(['building']);
       expect(within[0]!.parts.length).toBeGreaterThan(30);
       expect(within[0]!.parts.every((p) => [p.x, p.y, p.z, p.w, p.h, p.d].every(Number.isFinite))).toBe(true);
-      const free = open.nearestFree(b.cx, b.cz, 0.3);
-      expect(Math.abs(free.x - b.cx) > b.w / 2 || Math.abs(free.z - b.cz) > b.d / 2).toBe(true);
+      // Solid exterior north wall blocks walking through it.
+      const base = plinthOf(lieOfHouse(g.world, h).high - lieOfHouse(g.world, h).low);
+      const groundFloorY = lieOfHouse(g.world, h).low + base;
+      expect(open.blocked(b.cx, b.minZ, 0.34, groundFloorY, 'foot')).toBe(true);
+      // Open front doorway lets the player walk straight through.
+      const door = exteriorDoor(h.frame)!;
+      const dx = h.at.x + (door.x + 0.5) * HOUSE_UNIT;
+      const dz = h.at.z + door.z * HOUSE_UNIT;
+      expect(open.blocked(dx, dz, 0.34, groundFloorY, 'foot')).toBe(false);
     });
 
   it('can be begun from open ground, not from a café table, and costs no time to offer', () => {
@@ -126,7 +138,6 @@ describe('a house of your own in the world', () => {
     expect(drawHouses({ cx, cy }, [h])).toContain('<rect');
     expect(drawHouses({ cx: cx + 3, cy }, [h])).toBe('');
 
-    // Custom L-shaped frame draws only its 12 occupied squares.
     const f: Record<string, Placed> = {};
     const add = (p: Placed) => (f[frameId(p)] = p);
     for (let z = 0; z < 4; z++)
@@ -139,6 +150,141 @@ describe('a house of your own in the world', () => {
     const svg = drawHouses({ cx, cy }, [custom]);
     expect((svg.match(/<rect /g) ?? []).length).toBe(12);
     expect(totalPieces(custom)).toBeGreaterThan(20);
+  });
+});
+
+describe('walking inside, multi-storey headroom, stairs, ladders and falls', () => {
+  it('allows standing under upper floors, on upper floors, on the roof, and walking up stairs', () => {
+    const g = start();
+    const h = put(g, 'riverside', 0, 'two-storey');
+    const open = look(g);
+    const { low, high } = lieOfHouse(g.world, h);
+    const base = plinthOf(high - low);
+    const y0 = low + base;
+    const y1 = y0 + STOREY;
+
+    // Pick an open ground-floor square that also has an upper floor directly overhead.
+    const sq =
+      Object.values(h.frame).find(
+        (p) =>
+          p.kind === 'floor' &&
+          p.level === 0 &&
+          h.frame[`floor:1:${p.x}:${p.z}`] &&
+          !Object.values(h.frame).some(
+            (w) =>
+              (w.kind === 'wall' || w.kind === 'low') &&
+              w.level === 0 &&
+              ((w.axis === 'x' && w.x === p.x && (w.z === p.z || w.z === p.z + 1)) ||
+                (w.axis === 'z' && w.z === p.z && (w.x === p.x || w.x === p.x + 1))),
+          ),
+      ) ?? Object.values(h.frame).find((p) => p.kind === 'floor' && p.level === 0 && h.frame[`floor:1:${p.x}:${p.z}`])!;
+    const sx = h.at.x + (sq.x + 0.5) * HOUSE_UNIT;
+    const sz = h.at.z + (sq.z + 0.5) * HOUSE_UNIT;
+
+    // Ground floor under upper floor has full headroom and picks level 0 height.
+    expect(open.blocked(sx, sz, 0.25, y0, 'foot')).toBe(false);
+    expect(open.floorAt(sx, sz, y0)).toBeCloseTo(y0, 2);
+    // Upper floor at the exact same (x, z) picks level 1 height.
+    expect(open.floorAt(sx, sz, y1)).toBeCloseTo(y1, 2);
+    // Roof above level 1 is higher still.
+    expect(open.floorAt(sx, sz, y1 + STOREY + 4)).toBeGreaterThan(y1 + STOREY - 0.1);
+
+    // Stairs rise smoothly from level 0 to level 1 without blocking.
+    const flight = Object.values(h.frame).find((p) => p.kind === 'stairs')!;
+    const [dx, dz] = flight.to === 'n' ? [0, -1] : flight.to === 's' ? [0, 1] : flight.to === 'e' ? [1, 0] : [-1, 0];
+    const fx0 = h.at.x + (flight.x + 0.5) * HOUSE_UNIT - dx * (HOUSE_UNIT / 2);
+    const fz0 = h.at.z + (flight.z + 0.5) * HOUSE_UNIT - dz * (HOUSE_UNIT / 2);
+    let fy = y0;
+    for (let i = 1; i <= 20; i++) {
+      const dist = (i / 20) * 2.95;
+      const px = fx0 + dx * dist;
+      const pz = fz0 + dz * dist;
+      expect(open.blocked(px, pz, 0.34, fy, 'foot')).toBe(false);
+      const nextY = open.floorAt(px, pz, fy + 0.42);
+      expect(nextY).toBeGreaterThanOrEqual(fy - 0.05);
+      fy = nextY;
+    }
+    expect(fy).toBeGreaterThan(y0 + STOREY * 0.75);
+  });
+
+  it('provides climbable scaffold and placed ladders, detects hard falls, and restores upper-storey saves', () => {
+    const g = start();
+    const h = put(g, 'riverside', 12, 'cottage');
+    const b = houseBox(h);
+    const ladder: Placed = { kind: 'ladder', level: 0, x: 0, z: 0, axis: 'x', part: 'ladder.wood' };
+    g.emit('building.house', { id: h.id, put: ladder, built: true });
+    setWorldPosition(g, { place: g.player.location, room: null, x: b.minX - 0.85, z: b.maxZ + 0.8, yaw: Math.PI });
+    const ctrl = new WorldController(g);
+    const open = ctrl.getOpenWorld();
+    const ladders = open.laddersNear(b.cx, b.cz, 12);
+    expect(ladders.some((l) => l.kind === 'scaffold')).toBe(true);
+    expect(ladders.some((l) => l.kind === 'ladder')).toBe(true);
+
+    // Climb the scaffold ladder to the top and step off onto the deck.
+    const scaf = ladders.find((l) => l.kind === 'scaffold')!;
+    expect(ctrl.climbLadder(scaf)).toBe(true);
+    expect(ctrl.onLadder?.kind).toBe('scaffold');
+    for (let i = 0; i < 40 && ctrl.onLadder; i++) ctrl.step(0.1, { moveX: 0, moveZ: 0, rise: 1, ahead: 1 });
+    expect(ctrl.onLadder).toBeNull();
+    expect(ctrl.getPlayer().y).toBeGreaterThan(scaf.y0 + 1.5);
+
+    // Stepping off high ground triggers a hard fall (`takeFall`).
+    const gFall = start();
+    setWorldPosition(gFall, { place: gFall.player.location, room: null, x: b.maxX + 6, z: b.maxZ + 6, yaw: 0, up: 3.5 });
+    const fallCtrl = new WorldController(gFall);
+    let drop: number | null = null;
+    for (let i = 0; i < 40 && drop === null; i++) {
+      fallCtrl.step(0.05, { moveX: 0, moveZ: 0 });
+      drop = fallCtrl.takeFall();
+    }
+    expect(drop).not.toBeNull();
+    expect(drop!).toBeGreaterThan(2.8);
+
+    // Saving while standing on an upper storey restores height on reload.
+    const g2 = start();
+    const h2 = put(g2, 'riverside', 0, 'two-storey');
+    const sq2 = Object.values(h2.frame).find((p) => p.kind === 'floor' && p.level === 1)!;
+    const ux = h2.at.x + (sq2.x + 0.5) * HOUSE_UNIT;
+    const uz = h2.at.z + (sq2.z + 0.5) * HOUSE_UNIT;
+    const { low, high } = lieOfHouse(g2.world, h2);
+    const upM = low + plinthOf(high - low) + STOREY - new OpenWorld(g2.world, undefined, bookOf(g2)).groundAt(ux, uz);
+    setWorldPosition(g2, { place: g2.player.location, room: null, x: ux, z: uz, yaw: 0, up: upM });
+    recordWorldPosition(g2);
+    const loaded = Game.load(CITY, g2.save()).game;
+    const restoredCtrl = new WorldController(loaded);
+    expect(restoredCtrl.getPlayer().y).toBeGreaterThan(low + STOREY * 0.8);
+  });
+
+  it('merges adjacent floors and solid walls into seamless continuous slabs and wall spans', () => {
+    const g = start();
+    const book = bookOf(g);
+    const frame: Record<string, Placed> = {};
+    for (let x = 0; x < 4; x++) {
+      for (let z = 0; z < 4; z++) {
+        frame[`footing:0:${x}:${z}`] = { kind: 'footing', level: 0, x, z, part: 'footing.concrete' };
+        frame[`floor:0:${x}:${z}`] = { kind: 'floor', level: 0, x, z, part: 'floor.boards' };
+      }
+    }
+    // 3 solid north walls, plus a window wall on the south side surrounded by 2 solid walls.
+    frame['wall:0:0:0:x'] = { kind: 'wall', level: 0, x: 0, z: 0, axis: 'x', part: 'wall.frame' };
+    frame['wall:0:1:0:x'] = { kind: 'wall', level: 0, x: 1, z: 0, axis: 'x', part: 'wall.frame' };
+    frame['wall:0:2:0:x'] = { kind: 'wall', level: 0, x: 2, z: 0, axis: 'x', part: 'wall.frame' };
+    frame['wall:0:0:4:x'] = { kind: 'wall', level: 0, x: 0, z: 4, axis: 'x', part: 'wall.frame' };
+    frame['wall:0:1:4:x'] = { kind: 'wall', level: 0, x: 1, z: 4, axis: 'x', part: 'wall.frame', opening: 'window' };
+    frame['wall:0:2:4:x'] = { kind: 'wall', level: 0, x: 2, z: 4, axis: 'x', part: 'wall.frame' };
+    const parts = frameParts(frame, {}, { part: (id) => book.part(id), fall: 0, windows: 'glass', light: null, seed: 7 });
+    // 4x4 floors merge into 1 continuous slab (6 m x 6 m x 0.1 m).
+    const floorSlabs = parts.filter((p) => p.s === 'box' && Math.abs(p.h - 0.1) < 0.001 && p.w >= 5.9 && p.d >= 5.9);
+    expect(floorSlabs).toHaveLength(1);
+    // 3 contiguous solid north walls merge into 1 full-length wall body (4.5 m).
+    const longWall = parts.filter((p) => p.s === 'box' && p.h > 2.5 && Math.abs(p.w - 4.5) < 0.01);
+    expect(longWall).toHaveLength(1);
+    // South wall merges its opening piers directly into the neighbouring solid walls (no 0.27 m pier slivers).
+    const pierSlivers = parts.filter((p) => p.s === 'box' && p.h > 2.5 && p.w > 0.2 && p.w < 0.35 && p.d > 0.15);
+    expect(pierSlivers).toHaveLength(0);
+    // Both continuous spans flanking the 0.96 m window measure 1.77 m (1.5 + 0.27).
+    const flankingSpans = parts.filter((p) => p.s === 'box' && p.h > 2.5 && Math.abs(p.w - 1.77) < 0.02);
+    expect(flankingSpans).toHaveLength(2);
   });
 });
 

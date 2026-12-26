@@ -72,6 +72,7 @@ export {
   exteriorDoor,
   EXTRAS as HOUSE_EXTRAS,
   fallsWith,
+  fellFromBuilding,
   findLand,
   FLIGHT,
   frameBounds,

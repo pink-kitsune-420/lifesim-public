@@ -14,7 +14,9 @@ Each mod also carries its own semver in its definition; breaking data changes sh
   or hire builders and watch them at it. Every setting builds in its own way and age: brick and boards in Linden City and Harrow Bay, timber, daub and
   thatch in Aldermere, whatever can be found in Wrenfield, hull panels in the Farlight. A house that couldn't stand is refused: walls and beams carry
   what rests on them down to the ground, and wide spans need support. Houses saved with the earlier 3 m drawing format (`0.1.0`) migrate automatically
-  to single pieces (`0.2.0`) when loaded. When it has a closed, covered room with a door, move in. The rooms inside follow the walls you built.
+  to single pieces (`0.2.0`) when loaded. Every wall, floor, stair, ladder, scaffold plank and roof is now solid on its own, with real doorways that
+  swing open as you approach, headroom under ceilings, climbable stairs, ladders and scaffolds, walkable pitched roofs, and falls from height that can
+  hurt you. When it has a closed, covered room with a door, move in. The rooms inside follow the walls you built.
   **Settings → World** says how long it takes and what it costs.
 - **Water that comes from somewhere, and goes somewhere.** Linden City and Harrow Bay have a waterworks, a water tower and a sewage works out on the
   land, hydrants along the pavements and covers in the road. The pumps need electricity; when it fails, the tower lasts the night. Mains burst, and stand a fountain in the street

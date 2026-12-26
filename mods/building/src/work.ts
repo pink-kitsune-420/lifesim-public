@@ -1,6 +1,6 @@
 // The work itself: what gets done in an hour, by whoever does it, and with what is lying there.
-import { fmtDateTime, type Game } from '@lifesim/engine';
-import { diceFor, isStormy, MONEY, pay, say } from '@lifesim/mod-core-life';
+import { fmtDateTime, type Game, type Id } from '@lifesim/engine';
+import { diceFor, inflictLocalizedInjury, isStormy, MONEY, pay, say } from '@lifesim/mod-core-life';
 import {
   costOf,
   goodsFor,
@@ -184,3 +184,19 @@ export function runSites(game: Game): void {
 /** When an order placed now arrives. */
 export const arrivesAt = (t: number): number => (Math.floor(t / 1440) + 1) * 1440 + FROM * 60;
 export const arrivalSays = (t: number): string => `It comes ${fmtDateTime(arrivesAt(t))}.`;
+
+/** Somebody fell `metres` off an upper floor, scaffold, ladder or roof. Purely event-driven so replay stays identical. */
+export function fellFromBuilding(game: Game, who: Id, metres: number): 'landed' | 'hurt' {
+  const dice = diceFor(game, `building-fall|${who}|${metres.toFixed(2)}`);
+  const cause = 'a fall from a building';
+  const bad = metres > 4.2 ? 3 : metres > 2.8 ? 2 : 1;
+  const hurt = dice.next() < Math.min(0.95, 0.12 + (metres - 1.5) * 0.24);
+  const parts = ['inj.ankle-sprain', 'inj.wrist-sprain'];
+  if (dice.next() < 0.5) parts.reverse();
+  if (bad === 3) parts.push('inj.lower-back-strain');
+  const did = hurt ? parts.slice(0, bad).filter((p) => inflictLocalizedInjury(game, who, p, { severity: bad, cause, silent: true }).ok) : [];
+  game.addStats(who, { 'need.energy': -4 * bad, 'need.fun': -5 });
+  game.narrate(say(game, did.length ? 'building.fall.hurt' : 'building.fall.soft', {}, { who }), did.length ? 'bad' : 'warn');
+  if (did.length) game.remember(who, [], 'Fell off a building.', { kind: 'life', salience: 4 });
+  return did.length ? 'hurt' : 'landed';
+}

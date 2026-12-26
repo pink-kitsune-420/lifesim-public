@@ -3,6 +3,7 @@ import { asPowered, highLines, powerLook, powerObject, relit, strungObject, unde
 import { isPowerProp, POWER_SIZES, wire } from './power-props';
 import { isWaterProp, WATER_SIZES } from './water-props';
 import { houseLook, usualBook, withHouses, type Book } from './house-scene';
+import type { LadderSpec } from './house-climb';
 import { asPiped, streetWater, waterLook, waterStands, type UnderStreet } from './water-scene';
 import { layAirfieldPaving } from './airfield-props';
 import { findPuddles, type Puddle } from './puddles';
@@ -177,6 +178,10 @@ export interface OutdoorChunk {
   wild: readonly string[];
   /** Its hills, with the ground they lift as it lies in the world; null when it is flat. */
   land: { patch: LandPatch; ground: PropPart[] } | null;
+  /** Climbable ladders and scaffolds on player-built houses. */
+  ladders?: LadderSpec[];
+  /** Exterior doors on player-built houses (swung open when walked through). */
+  houseDoors?: { key: string; x: number; z: number }[];
 }
 
 const GRASS = '#86ae70';
@@ -1834,13 +1839,28 @@ function inWater(water: OutdoorChunk['water'], x: number, z: number, radius: num
   return false;
 }
 
-/** What feet can step up onto without a jump. */
-const STEP_UP = 0.3;
-/** How high the top of something is over a point. */
+/** What feet can step up onto without a jump, and how tall a clear standing gap must be. */
+const STEP_UP = 0.42;
+const HEADROOM = 1.72;
+const bottomOf = (b: WorldAABB, ground: number): number => b.baseM ?? ground;
+/** How high the top of something is over a point (clamped to its footprint). */
 function topOf(b: WorldAABB, x: number, z: number, ground: number): number {
-  const base = b.baseM ?? ground;
+  const base = bottomOf(b, ground);
+  const cx = Math.max(b.minX, Math.min(b.maxX, x));
+  const cz = Math.max(b.minZ, Math.min(b.maxZ, z));
+  if (b.ramp) {
+    const t =
+      b.ramp.to === 'n'
+        ? (b.maxZ - cz) / (b.maxZ - b.minZ || 1)
+        : b.ramp.to === 's'
+          ? (cz - b.minZ) / (b.maxZ - b.minZ || 1)
+          : b.ramp.to === 'e'
+            ? (cx - b.minX) / (b.maxX - b.minX || 1)
+            : (b.maxX - cx) / (b.maxX - b.minX || 1);
+    return base + b.ramp.low + (b.ramp.high - b.ramp.low) * Math.max(0, Math.min(1, t));
+  }
   if (!b.roof) return base + (b.heightM ?? 1.7);
-  const [at, lo, hi] = b.roof.across ? [x, b.minX, b.maxX] : [z, b.minZ, b.maxZ];
+  const [at, lo, hi] = b.roof.across ? [cx, b.minX, b.maxX] : [cz, b.minZ, b.maxZ];
   const out = Math.min(1, Math.abs(at - (lo + hi) / 2) / ((hi - lo) / 2 || 1));
   return base + b.roof.from + b.roof.rise * (1 - out);
 }
@@ -1859,6 +1879,8 @@ export class OpenWorld implements ChunkStreamer {
   private homes = '';
   /** What the houses people build look like on each tile. */
   private readonly sites = new Map<string, string>();
+  /** Exterior house doors currently swung open (`${houseId}:${frameId}`). */
+  private readonly openedDoors = new Set<string>();
   /** A tree is on its way down: nothing is broken before it lands. Whoever shows it falling clears this. */
   waits = false;
   private covered = new Set<string>();
@@ -1965,9 +1987,34 @@ export class OpenWorld implements ChunkStreamer {
       if (this.chunks.has(key)) this.chunks.set(key, this.asCut(c));
     }
   }
+  isDoorOpen(key: string): boolean {
+    return this.openedDoors.has(key);
+  }
+  setDoorOpen(key: string, open: boolean): void {
+    if (this.openedDoors.has(key) === open) return;
+    if (open) this.openedDoors.add(key);
+    else this.openedDoors.delete(key);
+    const houseId = key.split(':')[0];
+    for (const [ck, c] of this.whole) {
+      if (!this.chunks.has(ck)) continue;
+      if (!c.houseDoors?.length && !this.chunks.get(ck)?.houseDoors?.some((d) => d.key.startsWith(`${houseId}:`))) continue;
+      this.chunks.set(ck, this.asCut(c));
+    }
+  }
+  laddersNear(x: number, z: number, rangeM: number): LadderSpec[] {
+    return this.near(x, z, rangeM)
+      .flatMap((c) => c.ladders ?? [])
+      .filter((l) => Math.hypot(l.x - x, l.z - z) <= rangeM)
+      .sort((a, b) => Math.hypot(a.x - x, a.z - z) - Math.hypot(b.x - x, b.z - z));
+  }
+  houseDoorsNear(x: number, z: number, rangeM: number): { key: string; x: number; z: number }[] {
+    return this.near(x, z, rangeM)
+      .flatMap((c) => c.houseDoors ?? [])
+      .filter((d) => Math.hypot(d.x - x, d.z - z) <= rangeM);
+  }
   private asCut(whole: OutdoorChunk): OutdoorChunk {
     const { look } = this;
-    const c = withHouses(this.world, whole, this.houseBook, (o) => (look ? seasonalParts(o.kind, o.id, o.parts, look) : o.parts));
+    const c = withHouses(this.world, whole, this.houseBook, (o) => (look ? seasonalParts(o.kind, o.id, o.parts, look) : o.parts), this.openedDoors);
     const cut = this.timber ?? {};
     const broken = this.broken ?? {};
     const hurt = (o: OutdoorObject) => (o.solid && !isTree(o) ? broken[spotId(o.x, o.z)] : undefined);
@@ -2453,12 +2500,13 @@ export class OpenWorld implements ChunkStreamer {
     const ground = feet === undefined ? 0 : this.groundAt(x, z);
     // The field that keeps the air in lets a ship through.
     if (by !== 'craft' && this.adrift(x, z, radius)) return true;
-    const inside = (b: WorldAABB) =>
-      x > b.minX - radius &&
-      x < b.maxX + radius &&
-      z > b.minZ - radius &&
-      z < b.maxZ + radius &&
-      (feet === undefined || topOf(b, x, z, ground) > feet + STEP_UP);
+    const inside = (b: WorldAABB) => {
+      if (x <= b.minX - radius || x >= b.maxX + radius || z <= b.minZ - radius || z >= b.maxZ + radius) return false;
+      const top = topOf(b, x, z, ground);
+      const bot = bottomOf(b, ground);
+      if (feet === undefined) return bot < ground + HEADROOM && top > ground + STEP_UP;
+      return top > feet + STEP_UP && bot < feet + HEADROOM;
+    };
     if (this.parked.some(inside) || this.traffic.some(inside)) return true;
     for (const c of this.near(x, z, radius + 0.1)) {
       if (c.solids.some(inside)) return true;
@@ -2480,14 +2528,21 @@ export class OpenWorld implements ChunkStreamer {
   /** Whether a point in the air is inside the ground, a building or another solid thing. */
   solidAt(x: number, height: number, z: number, under = false): boolean {
     if (this.isVoid(x, z)) return this.blocked(x, z, 0.15, height - 0.9, 'float');
-    const y = height - this.groundAt(x, z);
+    const ground = this.groundAt(x, z);
+    const y = height - ground;
     if (under && y < 0.3) {
       const deep = this.depthAt(x, z);
       if (deep > 0) return y < 0.2 - deep;
     }
     if (y < 0.15) return true;
     return this.chunkAt(x, z).solids.some(
-      (b) => y < (b.heightM ?? 0) && x > b.minX - 0.15 && x < b.maxX + 0.15 && z > b.minZ - 0.15 && z < b.maxZ + 0.15,
+      (b) =>
+        x > b.minX - 0.15 &&
+        x < b.maxX + 0.15 &&
+        z > b.minZ - 0.15 &&
+        z < b.maxZ + 0.15 &&
+        height >= bottomOf(b, ground) &&
+        height <= topOf(b, x, z, ground),
     );
   }
 

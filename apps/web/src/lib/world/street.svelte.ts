@@ -4,6 +4,7 @@ import {
   toolFor,
   climbed,
   fellFrom,
+  fellFromBuilding,
   ANIMAL_ACTIONS,
   animalCondition,
   animalFeeling,
@@ -369,6 +370,8 @@ export class StreetState {
     }
     const metre = ctrl.takeClimbed();
     if (metre) this.testHold(ctrl, metre);
+    const drop = ctrl.takeFall();
+    if (drop !== null) session.mutate((g) => fellFromBuilding(g, g.player.id, drop));
     if (this.airFor === session.version) return;
     this.airFor = session.version;
     ctrl.pace = legsLeft(game, game.player.id);
@@ -536,7 +539,11 @@ export class StreetState {
     else if (i.kind === 'bed') this.atBed(i.target!);
     else if (i.kind === 'tree') this.atTree(i);
     else if (i.kind === 'plant' || i.kind === 'plot' || i.kind === 'house' || i.kind === 'land') this.care(i.target!);
-    else if (i.kind === 'lamp' || i.kind === 'well') void this.light(i);
+    else if (i.kind === 'ladder') {
+      if (i.target === 'up') this.ctrl?.climbLadderBy(1.5);
+      else if (i.target === 'down') this.ctrl?.climbLadderBy(-Infinity);
+      else if (i.ladder) this.ctrl?.climbLadder(i.ladder);
+    } else if (i.kind === 'lamp' || i.kind === 'well') void this.light(i);
     else if (i.kind === 'fish') void this.fish(i);
     else if (i.kind === 'spar') void this.spar(i.target!);
     else if (i.kind === 'foe') void this.spar(i.target!, 'combat.fight');
