@@ -258,7 +258,7 @@ export const aldermere: ModDefinition = {
     scenes: '^0.1.0',
   },
   // One world at a time, and nothing that needs a telephone, a bank or an engine.
-  conflicts: ['city', 'town', 'phone', 'internet', 'bank', 'transport', 'drama', 'learning', 'firearms', 'drones'],
+  conflicts: ['city', 'town', 'phone', 'internet', 'bank', 'transport', 'drama', 'learning', 'firearms', 'drones', 'power'],
   tags: ['setting', 'medieval', 'small-town', 'countryside'],
   setup(api) {
     if (api.isLoaded('scenes')) api.registry<ArtBible>('art-bibles').add(ART_BIBLE);

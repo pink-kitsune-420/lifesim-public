@@ -1,4 +1,4 @@
-import { seasonOf, snowOn, waterOnGround, weatherOver, type Season } from '@lifesim/bundled';
+import { isStormy, seasonOf, snowOn, waterOnGround, weatherOver, type Season } from '@lifesim/bundled';
 import type { World } from '@lifesim/engine';
 import { limb, speck } from './plants';
 import type { PropPart } from './prop-parts';
@@ -23,7 +23,8 @@ export const lookKey = (l: Look | null): string => (l ? `${l.season}${l.snow ? '
 
 /** How hard it blows: 0 is still, 1 a fresh breeze. */
 const BLOWS: Record<string, number> = { sunny: 0.55, cloudy: 0.8, rain: 1.15, cold: 1.2, snow: 0.45, hot: 0.2 };
-export const breezeOver = (world: World): number => BLOWS[(weatherOver(world) as { id?: string } | undefined)?.id ?? ''] ?? 0.55;
+export const breezeOver = (world: World): number =>
+  isStormy(world) ? 2 : (BLOWS[(weatherOver(world) as { id?: string } | undefined)?.id ?? ''] ?? 0.55);
 
 const SNOW = '#eef3f7';
 const read = (c: string): [number, number, number] => [1, 3, 5].map((i) => parseInt(c.slice(i, i + 2), 16)) as [number, number, number];

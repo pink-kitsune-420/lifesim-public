@@ -12,6 +12,7 @@ import {
   type Sleep,
   pay,
 } from '@lifesim/mod-core-life';
+import type { GridDef } from '@lifesim/mod-power';
 import type { FactionDef } from '@lifesim/mod-factions';
 import type { AreaDef } from '@lifesim/mod-governments';
 import { AREAS } from './areas';
@@ -298,6 +299,7 @@ export const city: ModDefinition = {
     farming: '^0.1.0',
     fishing: '^0.1.0',
     firearms: '^0.1.0',
+    power: '^0.1.0',
     weather: '^0.2.0',
     transport: '^0.1.0',
     bank: '^0.1.0',
@@ -308,6 +310,23 @@ export const city: ModDefinition = {
   setup(api) {
     // Each player has their own (see seats.ts).
     api.personal('rent', 'evictionNotice', 'flatmate', 'flatmateAd');
+    if (api.isLoaded('power'))
+      api.registry<GridDef>('power-grids').add({
+        id: 'linden',
+        name: 'City Power',
+        districts: ['oldtown', 'northgate', 'eastfield', 'riverside'],
+        // The old streets have had their cables underground since before anybody can remember where.
+        buried: ['oldtown', 'northgate'],
+        each: 10,
+        stations: [
+          { id: 'linden.wind', kind: 'wind', name: 'Harrow Hill wind farm', mw: 9, to: 'northgate' },
+          { id: 'linden.solar', kind: 'solar', name: 'Eastfield solar field', mw: 8, to: 'eastfield' },
+          { id: 'linden.nuclear', kind: 'nuclear', name: 'Marsh Point nuclear power station', mw: 16, to: 'northgate', far: 4 },
+          { id: 'linden.hydro', kind: 'hydro', name: 'Linden Weir', mw: 6, to: 'riverside' },
+          { id: 'linden.coal', kind: 'coal', name: 'Eastfield coal power station', mw: 16, to: 'eastfield' },
+        ],
+        tie: { name: 'the national grid', mw: 14 },
+      });
     if (api.isLoaded('factions')) for (const f of GROUPS) api.registry<FactionDef>('factions').add(f);
     if (api.isLoaded('governments')) for (const a of AREAS) api.registry<AreaDef>('areas').add(a);
     if (api.isLoaded('animals')) {

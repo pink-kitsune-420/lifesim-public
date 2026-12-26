@@ -1,6 +1,7 @@
 // Wrenfield: a small town eleven weeks after an outbreak, built only from mods. One walled street with eight people on
 // it, and round that a town to go through for what they need. The infection, crafting and scavenging mods do the
 // work; this says who is here, what is where and how it sounds. Without the infection mod it is only a ruined town.
+import type { GridDef, Revival } from '@lifesim/mod-power';
 import type { FactionDef } from '@lifesim/mod-factions';
 import type { AreaDef } from '@lifesim/mod-governments';
 import { AREAS } from './areas';
@@ -308,6 +309,7 @@ export const wrenfield: ModDefinition = {
     fishing: '^0.1.0',
     infection: '^0.1.0',
     scavenging: '^0.1.0',
+    power: '^0.1.0',
     weather: '^0.2.0',
     health: '^0.1.0',
     scenes: '^0.1.0',
@@ -317,6 +319,26 @@ export const wrenfield: ModDefinition = {
   tags: ['setting', 'post-apocalyptic', 'small-town', 'survival'],
   setup(api) {
     if (api.isLoaded('scenes')) api.registry<ArtBible>('art-bibles').add(ART_BIBLE);
+    if (api.isLoaded('power')) {
+      api.registry<GridDef>('power-grids').add({
+        id: 'wrenfield',
+        name: 'What is left of the electricity',
+        districts: DISTRICTS.map((d) => d.id),
+        stations: [{ id: 'wrenfield.coal', kind: 'coal', name: 'Wrenfield power station', mw: 20, to: 'old-town' }],
+        dead: { back: [] },
+      });
+      api.registry<Revival>('power-revivals').add({
+        id: 'wrenfield.row',
+        district: 'the-row',
+        at: ['workshop'],
+        stages: [
+          { label: 'Get old solar panels going', needs: { parts: 4, metal: 2 }, minutes: 180, says: 'Eleven panels off the garage roofs, seven that still do something. You carry the needle on the meter around in your head for the rest of the day.' },
+          { label: 'Make a battery out of car batteries', needs: { parts: 5, metal: 3 }, minutes: 210, says: 'Twenty-two car batteries on a shelf, wired in rows. You check it four times, and then you check it again.' },
+          { label: 'Run the wire down the Row', needs: { parts: 4, cord: 2, fastening: 3 }, minutes: 240, says: 'House to house along the wall, a clip every arm’s length, and a switch at the end that you made somebody promise not to touch.' },
+        ],
+        done: 'You throw the switch. One after another, all the way down Kestrel Row, the windows light up. Nobody says anything for a while.',
+      }); // prettier-ignore
+    }
     if (api.isLoaded('factions')) for (const f of GROUPS) api.registry<FactionDef>('factions').add(f);
     if (api.isLoaded('governments')) for (const a of AREAS) api.registry<AreaDef>('areas').add(a);
     for (const p of SPARRING) api.registry<SparringPartner>('sparring-partners').add(p);

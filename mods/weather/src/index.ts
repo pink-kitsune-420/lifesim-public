@@ -59,11 +59,16 @@ function roll(game: Game, climate = 'mild'): void {
   const total = weights.reduce((s, w) => s + w, 0);
   let r = game.rng.next() * total;
   const pick = WEATHER.find((_w, i) => (r -= weights[i]!) < 0) ?? WEATHER[0]!;
+  // Now and then it means it: more often late in the year, and in the heat of summer.
+  const storm =
+    (pick.id === 'rain' || pick.id === 'snow') &&
+    diceFor(game, `storm|${game.world.time}`).next() < { spring: 0.12, summer: 0.2, autumn: 0.24, winter: 0.2 }[season];
   const lying = pick.id === 'snow' || (season === 'winter' && snowOn(game.world) && (pick.id === 'cold' || pick.id === 'cloudy'));
   game.setFlag(undefined, 'weather', {
     id: pick.id,
-    label: pick.label,
-    line: pick.line,
+    label: storm ? (pick.id === 'snow' ? 'Blizzard' : 'Storm') : pick.label,
+    line: storm ? 'A gale, and everything it can carry.' : pick.line,
+    ...(storm ? { storm } : {}),
     ...(lying ? { lying } : {}),
     ...groundUnder(game.world, lying),
   });

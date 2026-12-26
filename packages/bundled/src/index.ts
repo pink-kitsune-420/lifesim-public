@@ -32,6 +32,7 @@ import { animals } from '@lifesim/mod-animals';
 import { farming } from '@lifesim/mod-farming';
 import { fishing } from '@lifesim/mod-fishing';
 import { foraging } from '@lifesim/mod-foraging';
+import { power } from '@lifesim/mod-power';
 import { timber } from '@lifesim/mod-timber';
 import { combat } from '@lifesim/mod-combat';
 import { drones } from '@lifesim/mod-drones';
@@ -114,6 +115,7 @@ export const BUNDLED_MODS: ModDefinition[] = [
   combat,
   firearms,
   drones,
+  power,
   crafting,
   scavenging,
   factions,
@@ -149,6 +151,7 @@ export const DEFAULT_MODS = [
   'combat',
   'firearms',
   'drones',
+  'power',
   'crafting',
   'scavenging',
   'factions',
@@ -170,6 +173,22 @@ export const DEFAULT_MODS = [
   'ai',
   'ai-dialogue',
 ];
+export {
+  breakLine,
+  comesInAt,
+  faultsOf,
+  gridOf,
+  gridsOf,
+  linesOf as powerLinesOf,
+  mendLines,
+  outputOf,
+  powerOf,
+  STATIONS as POWER_STATIONS,
+  windOver,
+  type Fault,
+  type GridDef,
+  type StationDef,
+} from '@lifesim/mod-power';
 export {
   AI_PROVIDER_PRESETS,
   checkModel,
@@ -1168,6 +1187,12 @@ export {
   pullAt,
   overNothing,
   whyNoWayOut,
+  cutIn,
+  hasPower,
+  isStormy,
+  lightsWork,
+  mainsOf,
+  powerCutAt,
   weatherOver,
   type Ground,
   type GroundSky,

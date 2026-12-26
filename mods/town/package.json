@@ -8,13 +8,14 @@
   },
   "dependencies": {
     "@lifesim/engine": "*",
-    "@lifesim/mod-factions": "*",
-    "@lifesim/mod-governments": "*",
     "@lifesim/mod-bank": "*",
     "@lifesim/mod-core-life": "*",
+    "@lifesim/mod-factions": "*",
+    "@lifesim/mod-governments": "*",
+    "@lifesim/mod-power": "*",
+    "@lifesim/mod-scenes": "*",
     "@lifesim/mod-social": "*",
-    "@lifesim/mod-work": "*",
-    "@lifesim/mod-scenes": "*"
+    "@lifesim/mod-work": "*"
   },
   "license": "Apache-2.0",
   "scripts": {

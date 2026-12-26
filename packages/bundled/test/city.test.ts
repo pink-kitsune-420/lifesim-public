@@ -48,6 +48,7 @@ describe('bundled mods', () => {
       'learning',
       'magic',
       'phone',
+      'power',
       'scavenging',
       'social',
       'spacecraft',

@@ -29,6 +29,7 @@ import { registerWarmth } from './warmth';
 import { registerLiquids } from './liquids';
 import { registerSlippery } from './slippery';
 import { registerBroken } from './broken';
+import { hasPower, registerMains } from './mains';
 import { registerBetweenPlayers } from './between-players';
 import { registerStreet, TOWN_GROWTH, type GroundItem, type WorldPosition } from './street';
 export * from './rooms';
@@ -44,6 +45,8 @@ export * from './warmth';
 export * from './liquids';
 export * from './slippery';
 export * from './broken';
+export * from './mains';
+export * from './networks';
 export * from './aircraft';
 export * from './boats';
 export * from './air';
@@ -442,14 +445,21 @@ const HYGIENE_IMPRESSION: ImpressionDef = {
  */
 export type OutOfOrder = Record<string, Record<string, number>>;
 export const outOfOrder = (game: Game, placeId: string, tag: string): boolean =>
-  ((game.world.flags.outOfOrder as OutOfOrder | undefined)?.[placeId]?.[tag] ?? -1) > game.world.time;
+  ((game.world.flags.outOfOrder as OutOfOrder | undefined)?.[placeId]?.[tag] ?? -1) > game.world.time ||
+  (tag in UNPOWERED && !hasPower(game.world, placeId));
+/** What stops with the power, and what to say about it. */
+const UNPOWERED: Record<string, string> = { kitchen: 'The power is out, and the cooker with it.', tv: "There's no power for the TV." };
 const BROKEN_LABEL: Record<string, string> = {
   shower: 'The shower is out of order.',
   kitchen: 'The kitchen is out of order.',
   tv: "There's no power for the TV.",
 };
 const broken = (ctx: { game: Game; place: { id: string } }, tag: string): string | null =>
-  outOfOrder(ctx.game, ctx.place.id, tag) ? BROKEN_LABEL[tag]! : null;
+  !outOfOrder(ctx.game, ctx.place.id, tag)
+    ? null
+    : hasPower(ctx.game.world, ctx.place.id)
+      ? BROKEN_LABEL[tag]!
+      : (UNPOWERED[tag] ?? BROKEN_LABEL[tag]!);
 /**
  * How many of an item one person holds at most (B-008). Served things are used on the spot (no limit); a
  * `carry:N` tag sets it; furniture is one at a time; anything else up to CARRY_DEFAULT.
@@ -835,6 +845,7 @@ export const coreLife: ModDefinition = {
     registerExerciseSystem(api);
     registerNavigationSystem(api);
     registerBroken(api);
+    registerMains(api);
 
     // ---- Physical carry, pockets, and modular storage events ----
     api.condition({

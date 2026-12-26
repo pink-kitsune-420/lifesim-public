@@ -11,6 +11,7 @@ import {
   type ShopDef,
   type WorldRulesDef,
 } from '@lifesim/engine';
+import type { GridDef } from '@lifesim/mod-power';
 import type { AnimalKind, AnimalSeed } from '@lifesim/mod-animals';
 import type { SparringPartner } from '@lifesim/mod-combat';
 import {
@@ -174,6 +175,7 @@ export const farlight: ModDefinition = {
     crafting: '^0.1.0',
     firearms: '^0.1.0',
     fishing: '^0.1.0',
+    power: '^0.1.0',
     weather: '^0.2.0',
     health: '^0.1.0',
     scenes: '^0.1.0',
@@ -196,6 +198,14 @@ export const farlight: ModDefinition = {
   tags: ['setting', 'sci-fi', 'space', 'aliens'],
   setup(api) {
     if (api.isLoaded('scenes')) api.registry<ArtBible>('art-bibles').add(ART_BIBLE);
+    if (api.isLoaded('power')) {
+      const grids = api.registry<GridDef>('power-grids');
+      const inside = (id: string, name: string, districts: string[], station: string, mw: number) =>
+        grids.add({ id, name, districts, inside: true, each: 2, stations: [{ id: `${id}.reactor`, kind: 'reactor', name: station, mw }] });
+      inside('farlight', 'Station Power', ['promenade', 'docks'], 'The reactor under the Docks', 8);
+      inside('oriel', 'Landing Power', ['landing', 'tessel'], 'The reactor at Landing', 6);
+      inside('nacre', 'Shelf Power', ['shelf', 'lull'], 'The reactor on the Shelf', 6);
+    }
     if (api.isLoaded('factions')) for (const f of GROUPS) api.registry<FactionDef>('factions').add(f);
     if (api.isLoaded('governments')) for (const a of AREAS) api.registry<AreaDef>('areas').add(a);
     if (api.isLoaded('animals')) {

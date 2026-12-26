@@ -102,6 +102,9 @@ export const joined = (world: World, a: Place, b: Place): boolean => world.distr
 export const weatherOver = (world: World): { id?: string; label?: string; line?: string } | undefined =>
   groundAt(world)?.adrift ? undefined : (world.flags.weather as { id?: string; label?: string; line?: string } | undefined);
 
+/** Whether it is blowing hard enough to bring branches down: a storm is rain or snow with more behind it. */
+export const isStormy = (world: World): boolean => !!(weatherOver(world) as { storm?: boolean } | undefined)?.storm;
+
 /** Whether snow is lying where the player is. */
 export const snowOn = (world: World): boolean => !groundAt(world) && !!(world.flags.weather as { lying?: boolean } | undefined)?.lying;
 
