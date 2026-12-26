@@ -1,7 +1,7 @@
 // Keeping the water running, and what happens when it doesn't. Every change is an event; which districts are dry, told to
 // boil it or have their drains coming up is worked out from the plan and written down for everything else to read (`tapsOf`).
 
-import { playerIds, type Game, type Id, type ModApi } from '@lifesim/engine';
+import { playerIds, type Game, type Id, type ModApi, type World } from '@lifesim/engine';
 import {
   carriedTo,
   cutIn,
@@ -193,13 +193,22 @@ function households(game: Game): void {
   }
 }
 
+/** Nothing broken, nothing dry, and every pump turning: no tap can have changed since it was last looked at. */
+function allRunning(world: World): boolean {
+  const { troubles, tanks, still } = waterOf(world);
+  const { dry, foul, backed } = tapsOf(world);
+  if ([troubles, still, dry, foul, backed].some((o) => Object.keys(o).length > 0)) return false;
+  return netsOf(world).every((n) => (tanks[n.id]?.pumping ?? true) && pumpsRun(world, n) && !(n.sewage?.powered && cutIn(world, n.sewage.powered)));
+}
+
 export function runWater(game: Game): void {
   layPipes(game);
   const { world } = game;
   if (!netsOf(world).length) return;
   mendPipes(game, troublesOf(world).filter((t) => t.until <= world.time).map((t) => t.id)); // prettier-ignore
   if (world.time % 60 === 0) trouble(game);
-  settleWater(game);
+  // On most days there is nothing to work out.
+  if (world.time % 60 === 0 || !allRunning(world)) settleWater(game);
   households(game);
 }
 

@@ -535,6 +535,27 @@ which `power-revivals` can bring back in stages. Nothing else has to know about 
 `cutIn(world, district)` from `core-life`, which say yes to everything in a world without one. An action that can't be done without power goes in
 `needs-power`. `breakLine(game, line, cause)` cuts a line; everything ends in a `power.change` or `world.mains` event.
 
+**Water** is in `@lifesim/mod-water`, and works the same way. The works, the tower, the covers in the road, the sewers under them and the panels all follow
+from one entry:
+
+```ts
+if (api.isLoaded('water'))
+  api.registry<WaterDef>('water-nets').add({
+    id: 'hollow', name: 'Hollow Valley Water', districts: ['old-hollow', 'mill-end'],
+    from: { kind: 'river', name: 'the mill race' }, works: { name: 'the filter house', powered: 'mill-end' },
+    tower: { name: 'the tower on the green', hours: 12, at: 'old-hollow' }, sewage: { name: 'the reed beds', powered: 'mill-end' },
+  });
+```
+
+`powered` is the district whose electricity turns the pumps. Leave it out, and the water runs downhill by itself from a conduit house into a cistern. Leave out
+`sewage` and there are no sewers. `carried` lists districts without pipes, and `by` says what people there fetch it from: `well`, `pump` or `stream`.
+Put a `well` or `hand-pump` in the district's plan, so there is one to walk up to. `inside` is for water that never goes out of doors.
+
+Anything else asks `core-life`: `dryAt(world, place)` gives the reason there is no water or null, `foulAt` and `backedAt` say whether it must be boiled or
+the drains are coming up, and `keptAt` how many litres stand in jugs. An action that needs water goes in `uses-water` as `{ id, litres, drains? }`, and
+is then refused, or takes from the jugs, by itself. `breakPipe(game, 'main:mill-end', 'worn')` bursts a main; `trunk:` and `pumps:` take a net's id,
+`sewer:` and `foul:` a district. `mendPipes(game, ids)` puts them right. Everything ends in a `water.change` or `world.taps` event.
+
 **Lamps lit by hand** are `lamp-rounds` in `@lifesim/mod-work`: `{ id, lamps, job?, by }`, where `id` is the district and `lamps` is how many it has at
 most, 0 for none. With a `job`, the street is dark whenever the player who holds it doesn't do the round. `posts` on a job says how many can have it.
 An item tagged `tool:flame` lights a lamp.
