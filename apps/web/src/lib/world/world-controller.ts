@@ -10,7 +10,7 @@ import {
   sewerStreetOf,
 } from '@lifesim/bundled';
 import { LineClimb, type PoleSpec, type WireSpanSpec } from './line-climb';
-import { chimneyMovers, stationMovers } from './station-movers';
+import { chimneyMovers, launchMovers, stationMovers } from './station-movers';
 import { waterMovers } from './water-scene';
 import { reducedMotionNow } from '../display';
 import type { Duel } from './duel';
@@ -1845,7 +1845,7 @@ export class WorldController {
     const seconds = typeof document !== 'undefined' && reducedMotionNow() ? 0 : performance.now() / 1000;
     return [
       ...streetMovers(this.game, this.outside.open, this.player.x, this.player.z),
-      ...[stationMovers, chimneyMovers, waterMovers].flatMap((moving) =>
+      ...[stationMovers, chimneyMovers, launchMovers, waterMovers].flatMap((moving) =>
         moving(this.game.world, this.outside.open, this.player.x, this.player.z, seconds),
       ),
       // The one we are on ourselves is drawn with us.

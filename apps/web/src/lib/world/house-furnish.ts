@@ -48,6 +48,7 @@ export interface HouseFurnished {
   solids: WorldAABB[];
   stations: ActivityStation[];
   rooms: HouseRoomZone[];
+  hydroSpots: { id: string; label: string; arcane: boolean; x: number; z: number }[];
 }
 
 const USE_LABEL: Record<string, string> = {
@@ -236,11 +237,11 @@ export function furnishHouse(
   lookupFurniture?: (id: string) => FurnitureDefLite | undefined,
 ): HouseFurnished {
   const b = frameBounds(h.frame);
-  if (!Number.isFinite(b.x0)) return { parts: [], solids: [], stations: [], rooms: [] };
+  if (!Number.isFinite(b.x0)) return { parts: [], solids: [], stations: [], rooms: [], hydroSpots: [] };
   const hcx = h.at.x + ((b.x0 + b.x1) * UNIT) / 2;
   const hcz = h.at.z + ((b.z0 + b.z1) * UNIT) / 2;
   const rooms = roomListOfHouse(world, h, groundLowY, look.fall);
-  if (!rooms.length) return { parts: [], solids: [], stations: [], rooms: [] };
+  if (!rooms.length) return { parts: [], solids: [], stations: [], rooms: [], hydroSpots: [] };
 
   const kit = districtKitOf(world, h.district)?.id ?? worldKitOf(world)?.id;
   const wired = kit !== 'medieval' && !!h.fittings?.wiring?.done;
@@ -251,6 +252,13 @@ export function furnishHouse(
   const parts: PropPart[] = [];
   const solids: WorldAABB[] = [];
   const stations: ActivityStation[] = [];
+  const hydroSpots: HouseFurnished['hydroSpots'] = [];
+  let hydroPlaced = false;
+  const distGround = world.districts[h.district]?.ground;
+  const domeGround = distGround
+    ? (world.flags.grounds as Record<string, { kit?: string; land?: { grows?: string } }> | undefined)?.[distGround]
+    : undefined;
+  const arcaneDome = domeGround?.kit === 'fey' || domeGround?.land?.grows === 'crystals';
 
   for (const r of rooms) {
     const rw = r.maxX - r.minX;
@@ -294,6 +302,17 @@ export function furnishHouse(
     }
 
     const defaults: Spec[] = [];
+    if (h.buildingClass === 'habitat-dome' && r.level === 0 && !hydroPlaced) {
+      hydroPlaced = true;
+      defaults.push({
+        id: arcaneDome ? 'ley-garden' : 'hydro-bay',
+        shape: arcaneDome ? 'ley-garden' : 'hydro-bay',
+        w: 2.0,
+        d: arcaneDome ? 1.2 : 1.1,
+        slot: 'hydro',
+        wall: 'n',
+      });
+    }
     if (r.kind === 'bedroom') {
       if (!coveredSlots.has('bed'))
         defaults.push({
@@ -469,6 +488,16 @@ export function furnishHouse(
     for (const spec of specs) {
       const slot = tryPlace(spec);
       if (!slot) continue;
+      if (spec.shape === 'hydro-bay' || spec.shape === 'ley-garden') {
+        const arcane = spec.shape === 'ley-garden';
+        hydroSpots.push({
+          id: `${h.id}:${r.roomId}:${spec.id}`,
+          label: arcane ? 'Moonlit Ley-Terrarium' : 'Hydroponic Grow Bay',
+          arcane,
+          x: slot.x,
+          z: slot.z,
+        });
+      }
       taken.push({ minX: slot.x - slot.fw / 2, maxX: slot.x + slot.fw / 2, minZ: slot.z - slot.fd / 2, maxZ: slot.z + slot.fd / 2 });
       const raw = buildProp(spec.shape, spec.w, spec.d, colors, hashText(`${h.id}:${r.roomId}:${spec.id}`));
       const turned = turnParts(raw, slot.turns);
@@ -510,5 +539,5 @@ export function furnishHouse(
     }
   }
 
-  return { parts, solids, stations, rooms };
+  return { parts, solids, stations, rooms, hydroSpots };
 }

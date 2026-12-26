@@ -1,4 +1,5 @@
 import { actionView } from './shortcuts';
+import { launchAnim } from './world/launch-anim.svelte';
 import { withNewMods } from './mod-list';
 import { observer } from './observer.svelte';
 import { extensionMod, readExtension, type Extension } from '@lifesim/bundled';
@@ -1149,6 +1150,7 @@ export const session = new Session();
 // `tree()`: every leaf of the Act tree with the branch labels above it, so specs can walk to it (T-1404).
 Object.assign(((globalThis as { lifesim?: object }).lifesim ??= {}), {
   session,
+  launchAnim,
   Game,
   tree: () => {
     const g = session.game;

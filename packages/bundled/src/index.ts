@@ -371,6 +371,20 @@ export {
   type RoverDef,
   type RoverKind,
   type SurfaceRover,
+  COLONY_LAST_DAY,
+  COLONY_PANTRY,
+  COLONY_REPORTS,
+  HYDRO_HARVESTS,
+  canHarvestHydroponics,
+  colonyDigestsOf,
+  colonyPantriesOf,
+  colonyPantryOf,
+  colonyReportsOf,
+  hydroCropForGround,
+  tickColonies,
+  type ColonyDigest,
+  type ColonyPantry,
+  type ColonyReport,
 } from '@lifesim/mod-spacecraft';
 import { scavenging } from '@lifesim/mod-scavenging';
 import { infection } from '@lifesim/mod-infection';

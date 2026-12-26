@@ -69,6 +69,9 @@ import {
   vehiclesOf,
   wreckSays,
   calledBy,
+  canHarvestHydroponics,
+  colonyPantryOf,
+  groundAt,
   patchId,
   picked,
   plantToken,
@@ -121,6 +124,7 @@ export interface Interactable {
     | 'sunken'
     | 'landmark'
     | 'isru'
+    | 'hydro'
     | 'deck'
     | 'drone'
     | 'tree'
@@ -897,6 +901,40 @@ function nearby(game: Game, ctrl: WorldController, everything: boolean): Interac
         });
       }
     }
+    const hereGId = groundAt(game.world, game.player.location)?.id ?? null;
+    for (const hb of ctrl.getOpenWorld().hydroBaysNear(me.x, me.z, reach(4.2))) {
+      const ready = canHarvestHydroponics(game, hereGId);
+      out.push({
+        id: `hydro:${hb.id}:harvest`,
+        kind: 'hydro',
+        label: hb.label,
+        detail: ready
+          ? hb.arcane
+            ? 'Tend crystal planters & harvest moonberries / starlight herb'
+            : 'Tend grow trays & harvest fresh off-world crops'
+          : 'Crops regrowing until tomorrow',
+        verb: ready ? 'Harvest' : 'Regrowing',
+        x: hb.x,
+        z: hb.z,
+        blocked: ready ? null : 'Crops need until tomorrow to regrow.',
+        target: 'spacecraft.harvest-hydroponics||',
+      });
+      const pantry = colonyPantryOf(game.world, hereGId);
+      const hasCrops = Object.entries(pantry).some(([id, qty]) => qty > 0 && id !== 'hull-patch' && id !== 'crystal-seal');
+      if (hasCrops) {
+        out.push({
+          id: `hydro:${hb.id}:pantry`,
+          kind: 'hydro',
+          label: 'Colony Pantry',
+          detail: 'Collect fresh crops harvested by settled colonists',
+          verb: 'Collect',
+          x: hb.x,
+          z: hb.z,
+          blocked: null,
+          target: 'spacecraft.collect-pantry||',
+        });
+      }
+    }
   } else {
     for (const p of zone.portals) {
       // Walking through a doorway is enough in the views where you walk.
@@ -1303,6 +1341,7 @@ function nearby(game: Game, ctrl: WorldController, everything: boolean): Interac
     sunken: 0,
     landmark: 0.5,
     isru: 0.4,
+    hydro: 0.35,
     adrift: 0,
     person: 0,
     spar: 0.2,
@@ -1344,6 +1383,7 @@ function nearby(game: Game, ctrl: WorldController, everything: boolean): Interac
     house: 1.5,
     landmark: 0.2,
     isru: 0.15,
+    hydro: 0.15,
     land: 9,
   };
   const rank = (i: Interactable) => (everything ? order[i.kind] : (walking[i.kind] ?? 0)) + far(i);

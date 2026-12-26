@@ -294,14 +294,34 @@ export function rocketPhaseEffectParts(vehicleId: Id, phase: PadVisualPhase): Pr
   return [];
 }
 
-/** Combined blast apron, gantry/mooring masts, staged vehicle, and live mission FX. */
-export function rocketPadAssemblyParts(spec: RocketPadSpec): PropPart[] {
-  const parts: PropPart[] = [
-    // Concrete launch ring & flame deflector apron
-    cyl(0, 0, 0, 4.8, 0.16, '#6f757e', 1),
-    cyl(0, 0.16, 0, 3.1, 0.1, '#474c54', 1),
-  ];
+/** Concrete launch ring, flame deflector apron, and gantry/mooring masts without the vehicle stack. */
+export function rocketPadBaseParts(spec: RocketPadSpec): PropPart[] {
+  const parts: PropPart[] = [cyl(0, 0, 0, 4.8, 0.16, '#6f757e', 1), cyl(0, 0.16, 0, 3.1, 0.1, '#474c54', 1)];
   if (spec.withGantry) parts.push(...rocketGantryParts(spec.vehicleId, spec.phase));
+  return parts;
+}
+
+/** Dynamic exhaust plume or arcane lift-sigil wake rings anchored beneath y=0 on a moving launch vehicle. */
+export function rocketFlightPlumeParts(vehicleId: Id, plumeScale: number): PropPart[] {
+  if (plumeScale <= 0.05) return [];
+  const len = 3.6 * plumeScale;
+  if (vehicleId === 'aether-vessel') {
+    return [
+      cyl(0, -0.35, 0, 4.4 * Math.min(1.2, 0.7 + plumeScale * 0.4), 0.18, CYAN, 1, true),
+      cyl(0, -1.1 * plumeScale, 0, 3.4, 0.14, VIOLET, 1, true),
+      ball(0, -0.45 * plumeScale, 0, 1.8 * plumeScale, '#b8f7ff', 0.42, true),
+    ];
+  }
+  return [
+    cyl(0, -len, 0, 1.55 * Math.max(0.5, plumeScale), len, FLAME_CORE, 0.72, true),
+    cyl(0, -len * 1.15, 0, 2.45 * Math.max(0.5, plumeScale), len * 0.92, FLAME_OUT, 0.56, true),
+  ];
+}
+
+/** Combined blast apron, gantry/mooring masts, staged vehicle, and live mission FX. */
+export function rocketPadAssemblyParts(spec: RocketPadSpec, omitVehicle = false): PropPart[] {
+  const parts = rocketPadBaseParts(spec);
+  if (omitVehicle) return parts;
   const liftY = spec.phase === 'ascent' ? 3.2 : spec.phase === 'transfer' ? 5.6 : 0;
   if (spec.phase !== 'empty' && spec.phase !== 'orbit') {
     parts.push(...shiftY(rocketVehicleParts(spec.vehicleId, spec.phase, spec.role), liftY + 0.16));

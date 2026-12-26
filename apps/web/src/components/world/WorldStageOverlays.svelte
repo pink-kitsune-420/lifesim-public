@@ -14,6 +14,7 @@
   import { money } from '@lifesim/engine';
   import { cycleDialogTab } from '../../lib/dialog-tab';
   import { session } from '../../lib/session.svelte';
+  import { launchAnim } from '../../lib/world/launch-anim.svelte';
   import { worldMultiplayer, type RemotePeerState } from '../../lib/world/multiplayer-client';
 
   interface PendingPrompt {
@@ -42,7 +43,35 @@
 
   /** Living in the same world, people are around all day: their list waits until it is wanted. */
   let peersOpen = $state(!session.shared);
+  let launchTick = $state(0);
+  $effect(() => {
+    const unsub = launchAnim.subscribe(() => {
+      launchTick++;
+    });
+    const id = setInterval(() => {
+      if (launchAnim.active && launchAnim.active.previewProgress === undefined) launchTick++;
+    }, 80);
+    return () => {
+      unsub();
+      clearInterval(id);
+    };
+  });
+  const launchFrame = $derived.by(() => {
+    void launchTick;
+    return launchAnim.current();
+  });
 </script>
+
+{#if launchFrame}
+  <div class="launch-banner" role="status" aria-live="polite" data-testid="launch-telemetry-banner">
+    <span class="lb-dot"></span>
+    <strong>{launchFrame.vehicleId === 'aether-vessel' ? 'Aether-Barque' : launchFrame.vehicleId.replace(/-/g, ' ')}</strong>
+    <span>T+{launchFrame.elapsedSec.toFixed(1)}s</span>
+    <span>ALT {Math.round(launchFrame.altitudeM)} m</span>
+    <span class="lb-stage">{launchFrame.stageText}</span>
+    <button type="button" class="lb-skip" onclick={() => launchAnim.skip()}>Skip</button>
+  </div>
+{/if}
 
 {#if hairStationModal && session.game}
   {@const gHair = bodyHairOf(session.game, session.game.player.id)}
@@ -315,5 +344,45 @@
     button {
       min-height: var(--touch-min, 44px);
     }
+  }
+  .lb-dot {
+    width: 8px;
+    height: 8px;
+    border-radius: 999px;
+    background: #ff9c42;
+    box-shadow: 0 0 8px #ff9c42;
+  }
+  .launch-banner {
+    position: absolute;
+    top: 6.2rem;
+    left: 50%;
+    transform: translateX(-50%);
+    z-index: 35;
+    display: flex;
+    align-items: center;
+    gap: 0.6rem;
+    padding: 0.35rem 0.7rem;
+    border-radius: 999px;
+    border: 1px solid rgba(255, 196, 120, 0.55);
+    background: rgba(14, 18, 28, 0.88);
+    color: #f4eee0;
+    font-size: 0.76rem;
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
+    pointer-events: auto;
+    box-shadow: 0 6px 20px rgba(0, 0, 0, 0.35);
+  }
+  .lb-stage {
+    color: #9cecff;
+    font-weight: 600;
+  }
+  .lb-skip {
+    padding: 0.14rem 0.48rem;
+    border-radius: 999px;
+    border: 1px solid rgba(255, 255, 255, 0.32);
+    background: rgba(255, 255, 255, 0.1);
+    color: #fff;
+    font-size: 0.68rem;
+    cursor: pointer;
   }
 </style>

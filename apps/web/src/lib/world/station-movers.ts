@@ -1,8 +1,10 @@
 import { chimneySmokeActive, gridsOf, outputOf, powerOf, windOver, type StationDef } from '@lifesim/bundled';
 import type { World } from '@lifesim/engine';
+import { launchAnim } from './launch-anim.svelte';
 import type { OpenWorld } from './open-world';
 import { TURBINE, turbineBlades } from './power-props';
 import type { PropPart } from './prop-parts';
+import { rocketFlightPlumeParts, rocketVehicleParts } from './rocket-props';
 import type { StreetMover } from './street-traffic';
 
 // What moves at a power station: the blades of the turbines, and what comes out of the chimneys and the cooling towers.
@@ -103,6 +105,98 @@ export function chimneyMovers(world: World, open: OpenWorld, x: number, z: numbe
           h: size,
           parts: [puff(size, '#cfd4d8')],
           roll: { turn: 0, up: 0, still: [puff(1, '#cfd4d8')], size },
+        });
+      }
+    }
+  }
+  return out;
+}
+
+const LAUNCH_SEEN = 180;
+const glowMote = (r: number, c: string): PropPart => ({ s: 'ball', x: 0, y: -r / 2, z: 0, w: r, h: r, d: r, c, glow: true });
+
+/** Ambient fueled venting / sigil motes plus live animated liftoff & retro-touchdown rocket/barque movers. */
+export function launchMovers(_world: World, open: OpenWorld, x: number, z: number, seconds: number): StreetMover[] {
+  const out: StreetMover[] = [];
+  const active = launchAnim.current();
+  for (const pad of open.launchPadsNear(x, z, LAUNCH_SEEN)) {
+    const { spec } = pad;
+    const arcane = spec.vehicleId === 'aether-vessel';
+    const isThisAnim = !!active && active.vehicleId === spec.vehicleId;
+    const isStaticAscent = !isThisAnim && (spec.phase === 'ascent' || spec.phase === 'transfer');
+
+    if (isThisAnim || isStaticAscent) {
+      const mode = isThisAnim ? active!.mode : 'liftoff';
+      const altitudeM = isThisAnim ? active!.altitudeM : 3.2 + (spec.phase === 'transfer' ? 2.4 : 0) + Math.sin(seconds * 1.8) * 0.25;
+      const shudderX = isThisAnim ? active!.shudderX : 0;
+      const shudderZ = isThisAnim ? active!.shudderZ : 0;
+      const plumeScale = isThisAnim ? active!.plumeScale : 0.95;
+      const smokeIntensity = isThisAnim ? active!.smokeIntensity : 0.85;
+      const vParts = rocketVehicleParts(spec.vehicleId, mode === 'touchdown' ? 'landed' : 'ascent', mode === 'touchdown' ? 'destination' : 'origin');
+      const pParts = rocketFlightPlumeParts(spec.vehicleId, plumeScale);
+      const allParts = [...vParts, ...pParts];
+      const tall = allParts.reduce((m, p) => Math.max(m, p.y + p.h), 6);
+      out.push({
+        id: `launch-veh:${pad.id}`,
+        model: `launch:${spec.vehicleId}:${mode}:${plumeScale > 0.1 ? 'burn' : 'idle'}`,
+        x: pad.x + shudderX,
+        y: pad.y + 0.16 + altitudeM,
+        z: pad.z + shudderZ,
+        yawRad: 0,
+        w: 5.0,
+        d: 5.0,
+        h: tall,
+        parts: allParts,
+      });
+
+      // Rolling flame-trench smoke ring (or luminous arcane mist) around the pad apron.
+      const puffs = 7;
+      for (let i = 0; i < puffs; i++) {
+        const a = (i / puffs) * Math.PI * 2 + seconds * 0.45;
+        const k = (seconds * 0.55 + i / puffs) % 1;
+        const rad = 1.6 + k * 4.4;
+        const size = (1.1 + k * 1.45) * smokeIntensity * (1 - k * 0.35);
+        if (size < 0.25) continue;
+        const col = arcane ? (i % 2 === 0 ? '#7ae8ff' : '#d2b4ff') : i % 2 === 0 ? '#dfe3e8' : '#b8bfc9';
+        const part = arcane ? glowMote(size, col) : puff(size, col);
+        out.push({
+          id: `launch-smoke:${pad.id}:${i}`,
+          model: `puff:${arcane ? 'sigil' : 'launch'}:${i % 2}`,
+          x: pad.x + Math.cos(a) * rad,
+          y: pad.y + 0.35 + k * (arcane ? 2.6 : 1.4),
+          z: pad.z + Math.sin(a) * rad,
+          yawRad: 0,
+          w: size,
+          d: size,
+          h: size,
+          parts: [part],
+          roll: { turn: 0, up: 0, still: [arcane ? glowMote(1, col) : puff(1, col)], size },
+        });
+      }
+      continue;
+    }
+
+    if (spec.phase === 'fueled') {
+      const puffs = 5;
+      for (let i = 0; i < puffs; i++) {
+        const k = (seconds / (arcane ? 4.2 : 5.0) + i / puffs) % 1;
+        const a = seconds * 0.8 + (i / puffs) * Math.PI * 2;
+        const size = arcane ? 0.3 + Math.sin(k * Math.PI) * 0.22 : (0.55 + k * 0.9) * Math.min(1, (1 - k) * 3);
+        if (size < 0.14) continue;
+        const col = arcane ? (i % 2 === 0 ? '#6be6ff' : '#c5a8ff') : '#e6f6ff';
+        const part = arcane ? glowMote(size, col) : puff(size, col);
+        out.push({
+          id: `vent:${pad.id}:${i}`,
+          model: `puff:${arcane ? 'mote' : 'cryo'}:${i % 2}`,
+          x: pad.x + (arcane ? Math.cos(a) * 2.5 : -1.2 - k * 2.2),
+          y: pad.y + (arcane ? 1.0 + k * 5.2 : 2.8 + k * 3.0),
+          z: pad.z + (arcane ? Math.sin(a) * 2.5 : 0.4 + Math.sin(i * 2.0) * 0.5),
+          yawRad: 0,
+          w: size,
+          d: size,
+          h: size,
+          parts: [part],
+          roll: { turn: 0, up: 0, still: [arcane ? glowMote(1, col) : puff(1, col)], size },
         });
       }
     }

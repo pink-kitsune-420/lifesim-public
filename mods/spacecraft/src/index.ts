@@ -34,6 +34,7 @@ import {
   type ShipDef,
   type Trip,
 } from './ports';
+import { registerColonies, tickColonies } from './colonies';
 import { registerCrew } from './crew';
 import { registerIsru } from './isru';
 import { registerRockets } from './rockets';
@@ -41,6 +42,7 @@ import { registerRovers, tickRoverCharge } from './rovers';
 import { registerSkiffs, spaceOf } from './skiff';
 import { callIn, hullDrag, registerSpacewalk, weatherHull } from './spacewalk';
 
+export * from './colonies';
 export * from './crew';
 export * from './isru';
 export * from './orbits';
@@ -273,7 +275,15 @@ export const spacecraft: ModDefinition = {
     registerRovers(api);
     registerCrew(api);
     registerIsru(api);
-    api.system({ id: 'spacecraft.colony-tick', every: 60, run: tickRoverCharge });
+    registerColonies(api);
+    api.system({
+      id: 'spacecraft.colony-tick',
+      every: 60,
+      run(game) {
+        tickRoverCharge(game);
+        tickColonies(game);
+      },
+    });
     api.event<Voyage>({
       id: 'spacecraft.leave',
       reduce(world, d) {

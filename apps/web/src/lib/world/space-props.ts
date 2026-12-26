@@ -34,6 +34,8 @@ const KINDS = [
   'ley-carriage',
   'isru-refinery',
   'aether-crucible',
+  'hydro-bay',
+  'ley-garden',
 ] as const;
 export type SpaceKind = (typeof KINDS)[number];
 export const isSpaceKind = (kind: string): kind is SpaceKind => (KINDS as readonly string[]).includes(kind);
@@ -356,6 +358,55 @@ export function buildSpaceProp(kind: SpaceKind, w: number, d: number, colors: Pr
         // Overhead alembic ring & hovering shard
         cyl(0, 2.48, 0, 1.95, 0.14, brass, 1),
         cyl(0, 2.82, 0, 0.52, 0.88, violet, 0.22, true),
+      ];
+    }
+    case 'hydro-bay': {
+      // Brushed steel tiered LED grow bay with 3 lush hydroponic trays and reservoir tank.
+      const tray = (y: number): PropPart[] => [
+        box(0, y, 0, 1.88, 0.12, 0.96, '#394652'),
+        box(0, y + 0.12, 0, 1.72, 0.16, 0.82, '#44a85a'),
+        box(-0.48, y + 0.24, 0.08, 0.56, 0.16, 0.56, '#62c96f'),
+        box(0.24, y + 0.24, -0.06, 0.72, 0.18, 0.62, '#53ba64'),
+        // Overhead LED grow bar
+        box(0, y + 0.52, 0, 1.76, 0.06, 0.22, '#e4f6ff', true),
+        box(0, y + 0.56, 0.08, 1.66, 0.03, 0.06, '#f0c4ff', true),
+      ];
+      return [
+        // Base nutrient reservoir
+        box(0, 0, 0, 1.92, 0.34, 1.0, STEEL),
+        box(0, 0.08, 0.44, 1.5, 0.18, 0.08, CYAN, true),
+        // Vertical frame uprights
+        box(-0.92, 0, -0.44, 0.1, 2.12, 0.1, STEEL),
+        box(0.92, 0, -0.44, 0.1, 2.12, 0.1, STEEL),
+        box(-0.92, 0, 0.44, 0.1, 2.12, 0.1, STEEL),
+        box(0.92, 0, 0.44, 0.1, 2.12, 0.1, STEEL),
+        box(0, 2.04, 0, 1.94, 0.1, 1.0, '#4c5968'),
+        ...tray(0.36),
+        ...tray(0.96),
+        ...tray(1.48),
+      ];
+    }
+    case 'ley-garden': {
+      // Carved stone-and-brass moonlit terrarium with glowing moss, starlight herbs, and floating crystal orbs.
+      const brass = '#c9a04c';
+      const stone = colors.land?.walls?.[0] ?? '#5c5875';
+      const teal = colors.land?.lights?.[0] ?? '#7ef0dc';
+      const violet = colors.land?.lights?.[1] ?? '#c5a8ff';
+      return [
+        box(0, 0, 0, 1.96, 0.46, 1.12, shade(stone, -0.18)),
+        box(0, 0.46, 0, 2.04, 0.1, 1.2, brass),
+        // Luminous moss & starlight herb bed
+        box(0, 0.56, 0, 1.76, 0.14, 0.92, '#3a8f85'),
+        ball(-0.48, 0.78, 0.06, 0.42, '#57c9b6', 0.8),
+        ball(0.18, 0.82, -0.08, 0.48, '#47b8a8', 0.85),
+        ball(0.58, 0.74, 0.12, 0.36, '#7ef0dc', 0.75, true),
+        // Arched brass trellis & glowing crystal orbs
+        cyl(-0.82, 0.56, -0.34, 0.1, 1.38, brass),
+        cyl(0.82, 0.56, -0.34, 0.1, 1.38, brass),
+        box(0, 1.9, -0.34, 1.76, 0.1, 0.12, brass),
+        ball(-0.42, 1.56, -0.22, 0.22, teal, 1, true),
+        ball(0.02, 1.68, -0.2, 0.26, violet, 1, true),
+        ball(0.46, 1.54, -0.22, 0.22, teal, 1, true),
       ];
     }
   }

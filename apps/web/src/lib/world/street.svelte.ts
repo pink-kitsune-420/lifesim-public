@@ -609,7 +609,7 @@ export class StreetState {
     else if (i.kind === 'water') void this.atWater(i);
     else if (i.kind === 'sunken') void this.searchSunken();
     else if (i.kind === 'landmark') void this.exploreLandmark(i);
-    else if (i.kind === 'isru') void this.useIsru(i);
+    else if (i.kind === 'isru' || i.kind === 'hydro') void this.useIsru(i);
     else if (i.kind === 'adrift') void this.atHull(i);
     else if (i.kind === 'way') this.usePortal(i.portal!, true);
     else if (i.kind === 'vehicle') {

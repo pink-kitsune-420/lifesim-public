@@ -2,8 +2,10 @@
   import {
     airSupplyOf,
     badAirOf,
+    canHarvestHydroponics,
     chartOf,
     chartRoutes,
+    colonyDigestsOf,
     colonistsOnGround,
     completedMissionsOf,
     departureOf,
@@ -32,6 +34,7 @@
   } from '@lifesim/bundled';
   import { fmtClock, fmtDay, money } from '@lifesim/engine';
   import { session } from '../lib/session.svelte';
+  import { launchAnim } from '../lib/world/launch-anim.svelte';
 
   // The planets where they really are, what it takes to fly to them, and Mission Control for staged rockets and arcane craft.
 
@@ -154,6 +157,14 @@
     if (!game || !mission?.crewIds?.length) return [];
     return mission.crewIds.map((id) => ({ id, name: game.world.characters[id]?.name ?? id }));
   });
+  const colonies = $derived.by(() => {
+    void session.version;
+    return game ? colonyDigestsOf(game) : [];
+  });
+  const canHarvestHere = $derived.by(() => {
+    void session.version;
+    return !!game && !!hereGround && canHarvestHydroponics(game, hereGround.id);
+  });
   function toggleCrew(id: string) {
     if (selectedCrew.includes(id)) {
       selectedCrew = selectedCrew.filter((x) => x !== id);
@@ -231,8 +242,18 @@
     busy = true;
     feedback = null;
     try {
+      const before = game ? missionOf(game.world) : null;
       const res = await session.perform(key);
-      if (!res.ok) feedback = res.reason ?? 'Action unavailable right now.';
+      if (!res.ok) {
+        feedback = res.reason ?? 'Action unavailable right now.';
+        return;
+      }
+      const after = game ? missionOf(game.world) : null;
+      if (key === 'spacecraft.launch-mission||' && after) {
+        launchAnim.start('liftoff', after.vehicleId, after.originGround);
+      } else if (key === 'spacecraft.advance-stage||' && before?.phase !== 'landed' && after?.phase === 'landed') {
+        launchAnim.start('touchdown', after.vehicleId, after.targetGround);
+      }
     } finally {
       busy = false;
     }
@@ -436,10 +457,24 @@
                 <button type="button" class="primary" disabled={busy} onclick={() => runAction('spacecraft.launch-mission||')}>
                   Ignite &amp; Launch
                 </button>
+                <button
+                  type="button"
+                  data-testid="watch-liftoff-btn"
+                  onclick={() => launchAnim.start('liftoff', mission.vehicleId, mission.originGround)}
+                >
+                  Watch Liftoff
+                </button>
                 <button type="button" disabled={busy} onclick={() => runAction('spacecraft.abort-mission||')}>Stand Down</button>
               {:else if mission.phase === 'ascent' || mission.phase === 'orbit' || mission.phase === 'transfer'}
                 <button type="button" class="primary" disabled={busy} onclick={() => runAction('spacecraft.advance-stage||')}>
                   Execute Next Stage
+                </button>
+                <button
+                  type="button"
+                  data-testid="watch-liftoff-btn"
+                  onclick={() => launchAnim.start('liftoff', mission.vehicleId, mission.originGround)}
+                >
+                  Watch Liftoff
                 </button>
               {:else if mission.phase === 'landed'}
                 {#if !hereSurveyed}
@@ -555,6 +590,52 @@
                       Prepare Launch
                     </button>
                   </div>
+                </li>
+              {/each}
+            </ul>
+          </div>
+        {/if}
+
+        {#if colonies.length > 0}
+          <div class="mc-card" data-testid="colony-digest">
+            <div class="sub-label">Active Colonies</div>
+            <ul class="targets">
+              {#each colonies as col (col.groundId)}
+                {@const isHere = hereGround?.id === col.groundId}
+                <li class="target">
+                  <div class="row-top">
+                    <strong>{col.groundName}</strong>
+                    <span class="chip ok">{col.colonistCount} colonist{col.colonistCount === 1 ? '' : 's'}</span>
+                  </div>
+                  <div class="row-sub">
+                    <span>+{money(col.dailyIsru)}/day {col.arcane ? 'Aether' : 'ISRU'}</span>
+                    <span>
+                      Pantry: {col.totalCrops} crop{col.totalCrops === 1 ? '' : 's'} · {col.stockedPatches} patch{col.stockedPatches === 1
+                        ? ''
+                        : 'es'}
+                    </span>
+                  </div>
+                  {#if col.lastReport}
+                    <small class="muted">{col.lastReport.summary}</small>
+                  {/if}
+                  {#if isHere}
+                    <div class="mc-actions">
+                      <button
+                        type="button"
+                        disabled={busy || !canHarvestHere}
+                        title={canHarvestHere ? 'Tend dome grow bay' : 'Crops regrowing until tomorrow'}
+                        onclick={() => runAction('spacecraft.harvest-hydroponics||')}
+                      >
+                        {col.arcane ? 'Harvest Ley-Garden' : 'Harvest Hydroponics'}
+                      </button>
+                      {#if col.totalCrops > 0}
+                        <button type="button" disabled={busy} onclick={() => runAction('spacecraft.collect-pantry||')}>Collect Pantry</button>
+                      {/if}
+                      {#if game && ((game.player.inventory?.['hull-patch'] ?? 0) > 0 || (game.player.inventory?.['crystal-seal'] ?? 0) > 0)}
+                        <button type="button" disabled={busy} onclick={() => runAction('spacecraft.stock-pantry-patch||')}>Stock Patch</button>
+                      {/if}
+                    </div>
+                  {/if}
                 </li>
               {/each}
             </ul>

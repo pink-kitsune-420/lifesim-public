@@ -31,7 +31,8 @@ import { furnishHouse, type FurnitureDefLite, type HouseRoomZone } from './house
 import { frameParts, heapsOf, houseGeometry, houseSeed, plinthOf, scaffold, scaffoldGeometry, trestles, type HouseLook } from './house-parts';
 import { cargoVehicleParts, siteMachineParts } from './machine-parts';
 import { isTree, type OutdoorChunk, type OutdoorObject } from './open-world';
-import { padRocketSpecFor, rocketPadAssemblyParts } from './rocket-props';
+import { launchAnim } from './launch-anim.svelte';
+import { padRocketSpecFor, rocketPadAssemblyParts, type RocketPadSpec } from './rocket-props';
 import { box, buildProp, DEFAULT_PROP_COLORS, turnParts, type PropPart } from './prop-parts';
 import type { WorldAABB } from './world-interfaces';
 
@@ -76,7 +77,8 @@ export const houseLook = (world: World, cx: number, cy: number, interiorMode: In
         ...(h.buildingClass === 'launch-pad'
           ? (() => {
               const m = missionOf(world);
-              return [m ? `${m.id}:${m.vehicleId}:${m.phase}:${m.stageIndex}:${m.originGround}:${m.targetGround}` : 'none'];
+              const anim = launchAnim.active ? `${launchAnim.active.vehicleId}:${launchAnim.active.mode}` : 'idle';
+              return [m ? `${m.id}:${m.vehicleId}:${m.phase}:${m.stageIndex}:${m.originGround}:${m.targetGround}:${anim}` : `none:${anim}`];
             })()
           : []),
       ].join('/');
@@ -160,6 +162,8 @@ export function houseObjects(
   houseStations: ActivityStation[];
   houseRooms: HouseRoomZone[];
   chimneys: { x: number; y: number; z: number; placeId?: string }[];
+  hydroBays: { id: string; label: string; arcane: boolean; x: number; z: number }[];
+  launchPads: { id: string; x: number; y: number; z: number; spec: RocketPadSpec }[];
 } {
   const anyDoorOpen = !!openDoors && [...openDoors].some((k) => k.startsWith(`${h.id}:`));
   const isLivable = !!h.place || homely(h.frame);
@@ -169,7 +173,9 @@ export function houseObjects(
   const b = houseBox(h);
   const y = lieOfHouse(world, h).low;
   const rawParts = frameParts(h.frame, h.draft, look);
-  const furnished = showInterior ? furnishHouse(world, h, look, y, book.furniture) : { parts: [], solids: [], stations: [], rooms: [] };
+  const furnished = showInterior
+    ? furnishHouse(world, h, look, y, book.furniture)
+    : { parts: [], solids: [], stations: [], rooms: [], hydroSpots: [] };
   const plinth = plinthOf(look.fall);
   const roofTop = tall(rawParts);
   const overlays: PropPart[] = [];
@@ -218,7 +224,8 @@ export function houseObjects(
   const machineStamp = machineKinds.length ? houseSeed(machineKinds.join(',')) % 997 : 0;
   const hazardStamp = `${h.gutterBlocked ? 1 : 0}.${h.breach?.pieceId ?? ''}.${Object.keys(h.fire ?? {}).length}`;
   const padSpec = h.buildingClass === 'launch-pad' && left === 0 ? padRocketSpecFor(world, h.district, h.place, true) : null;
-  const padStamp = padSpec ? `${padSpec.vehicleId}:${padSpec.phase}:${padSpec.role}` : '';
+  const padAnim = padSpec ? launchAnim.isAnimatingVehicle(padSpec.vehicleId) : false;
+  const padStamp = padSpec ? `${padSpec.vehicleId}:${padSpec.phase}:${padSpec.role}:${padAnim ? 'a' : 's'}` : '';
   const stamp = `${Object.keys(h.frame).length}.${left}.${look.light ?? ''}.${openStamp}.${paintHash ? houseSeed(paintHash) % 997 : 0}.${machineStamp}.${delivering ? 1 : 0}.${showInterior ? `i${furnCount}` : 'x'}.${interiorMode}.${hazardStamp}.${padStamp}`;
   const things: OutdoorObject[] = [
     {
@@ -286,8 +293,21 @@ export function houseObjects(
     const parts = turnParts(cargoVehicleParts(dKind, { planks: 4, bricks: 2 }, book.tags), 3);
     beside('delivery', b.maxX + 4.8, b.maxZ + 4.8, 4.6, 2.2, parts, true);
   }
+  const launchPads: { id: string; x: number; y: number; z: number; spec: RocketPadSpec }[] = [];
   if (padSpec) {
-    beside('rocket-stack', b.maxX + 2.6, b.cz, 5.6, 5.6, rocketPadAssemblyParts(padSpec), true);
+    const px = b.maxX + 2.6;
+    const pz = b.cz;
+    const py = groundAt(px, pz);
+    beside(
+      'rocket-stack',
+      px,
+      pz,
+      5.6,
+      5.6,
+      rocketPadAssemblyParts(padSpec, padAnim || padSpec.phase === 'ascent' || padSpec.phase === 'transfer'),
+      true,
+    );
+    launchPads.push({ id: `pad:${h.id}`, x: px, y: py, z: pz, spec: padSpec });
   }
   if (h.buildingClass === 'habitat-dome' && left === 0) {
     const distGround = world.districts[h.district]?.ground;
@@ -316,7 +336,17 @@ export function houseObjects(
     const topY = y + tall(rawParts) - 0.05;
     chimneys.push({ x: chX, y: topY, z: b.cz, ...(h.place ? { placeId: h.place } : {}) });
   }
-  return { things, solids, ladders, houseDoors: geom.houseDoors, houseStations: furnished.stations, houseRooms: furnished.rooms, chimneys };
+  return {
+    things,
+    solids,
+    ladders,
+    houseDoors: geom.houseDoors,
+    houseStations: furnished.stations,
+    houseRooms: furnished.rooms,
+    chimneys,
+    hydroBays: furnished.hydroSpots,
+    launchPads,
+  };
 }
 const EARTH = '#a58a62';
 /** A tile with the houses that stand on it: what grew there is gone, and the ground round a site is trodden bare. */
@@ -340,6 +370,8 @@ export function withHouses(
   const houseStations: ActivityStation[] = [];
   const houseRooms: HouseRoomZone[] = [];
   const chimneys = [...(c.chimneys ?? [])];
+  const hydroBays = [...(c.hydroBays ?? [])];
+  const launchPads = [...(c.launchPads ?? [])];
   const doors = [...c.doors];
   const cleared = (x: number, z: number, more: number) =>
     here.some((h) => {
@@ -371,6 +403,8 @@ export function withHouses(
     houseStations.push(...made.houseStations);
     houseRooms.push(...made.houseRooms);
     chimneys.push(...made.chimneys);
+    hydroBays.push(...made.hydroBays);
+    launchPads.push(...made.launchPads);
     for (const o of made.things)
       if (o.solid) solids.push({ minX: o.x - o.w / 2, maxX: o.x + o.w / 2, minZ: o.z - o.d / 2, maxZ: o.z + o.d / 2, baseM: o.y, heightM: o.h });
     const door = exteriorDoor(h.frame) ?? exteriorDoor(h.draft);
@@ -395,6 +429,8 @@ export function withHouses(
     houseStations,
     houseRooms,
     ...(chimneys.length ? { chimneys } : {}),
+    ...(hydroBays.length ? { hydroBays } : {}),
+    ...(launchPads.length ? { launchPads } : {}),
     puddles: c.puddles.filter((p) => !cleared(p.x, p.z, 0)),
   };
 }

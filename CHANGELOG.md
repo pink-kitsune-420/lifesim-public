@@ -8,6 +8,24 @@ Each mod also carries its own semver in its definition; breaking data changes sh
 
 ### Added
 
+- **Animated rocket & Aether-Barque liftoffs / retro-touchdowns, built-in dome hydroponic grow bays & moonlit ley-terrariums, and autonomous daily colony loop.**
+  Adds live launch spectacle and self-sustaining off-world colonies with sci-fi and arcane parity across 2D, 2.5D, 3D, Text, and VN
+  (`mods/spacecraft/src/{colonies,index}.ts`, `packages/bundled/src/index.ts`,
+  `apps/web/src/lib/world/{launch-anim.svelte,rocket-props,station-movers,space-props,house-furnish,house-scene,open-world,world-controller,interactables,street.svelte}.ts`,
+  `apps/web/src/lib/session.svelte.ts`, `apps/web/src/components/world/WorldStageOverlays.svelte`, `apps/web/src/components/SpaceChart.svelte`):
+  - **Unified animated launches, venting & retro-touchdowns (`launch-anim.svelte.ts`, `station-movers.ts`, `rocket-props.ts`):** Adds rune-free deterministic
+    liftoff (`6 s`) and retro-touchdown (`4 s`) curves driving `launchMovers` in 2D/2.5D/3D with ambient cryogenic venting / arcane sigil motes on fueled pads,
+    dynamic exhaust plumes / lift-sigil wake rings, rolling flame-trench smoke rings, and a non-blocking telemetry banner (`[Skip]`) inside `WorldStageOverlays.svelte`.
+    `house-scene.ts` and `open-world.ts` pass `omitVehicle = true` during active liftoff/ascent so there is zero double-rocket overlap.
+  - **Hydroponic Grow Bays & Moonlit Ley-Terrariums (`space-props.ts`, `house-furnish.ts`, `colonies.ts`):** Automatically furnishes completed sci-fi
+    `habitat-dome`s with a 3-tier LED `hydro-bay` and arcane/crystal domes with a `ley-garden`. Adds edible off-world crops (`hydro-greens`, `martian-tubers`,
+    `starlight-herb`, `moonberry`) and daily `spacecraft.harvest-hydroponics` (`[E]` in-world or from `SpaceChart`).
+  - **Autonomous daily colonist loop & Colony Pantry (`mods/spacecraft/src/colonies.ts`):** Daily replay-safe tick trickles `+15` ISRU/Aether Charge credits
+    and `+1` crop per settled colonist into `world.flags.colonyPantry` (initialized on first settle day so no instant day-0 double payout), registers colony
+    `living-acts`, and lets `engineer` / `arcanist` colonists auto-seal `habitat-dome` pressure breaches using stocked `hull-patch` / `crystal-seal` items.
+    Adds `SpaceChart.svelte` **Active Colonies** digest (daily rate, pantry crops, patches, Harvest/Collect/Stock buttons) and a **Watch Liftoff** replay button
+    with zero new `SLOTS.me` panels.
+
 - **Pressurized surface rovers & Arcane Ley-Carriages, crewed missions & off-world habitat colonists, and ISRU refineries / Crystal-Aether Crucibles.**
   Turns off-world landings and realm crossings into a complete colony-exploration loop with full sci-fi and arcane parity across 2D, 2.5D, 3D, Text, and VN
   (`mods/spacecraft/src/{rovers,crew,isru,rockets,index}.ts`, `mods/building/src/index.ts`, `packages/bundled/src/{index,space-kits}.ts`,

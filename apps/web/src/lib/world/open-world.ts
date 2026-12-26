@@ -78,7 +78,8 @@ import { CAR_COLORS } from './street-traffic';
 import { hashText, DEFAULT_PROP_COLORS, buildProp, seededRandom, shade, turnParts, type PropKind, type PropPart } from './prop-parts';
 import { buildCaveMouth, buildCrag, buildRuinWall, buildStandingStone, CAVE, mountainGround, TREE_LINE, upMountain } from './wild-things';
 import { buildCraft, buildCrystalSpire, buildGrownHouse, buildOutpostDome } from './space-props';
-import { padRocketSpecFor, rocketPadAssemblyParts } from './rocket-props';
+import { launchAnim } from './launch-anim.svelte';
+import { padRocketSpecFor, rocketPadAssemblyParts, type RocketPadSpec } from './rocket-props';
 import { buildScrapGate, buildScrapWall, buildWatchtower, buildWornBuilding } from './ruined-buildings';
 import { buildFutureBuilding, FUTURE_PLACES, FUTURE_SHOP } from './future-buildings';
 import { buildBarn, buildGateArch, buildMedievalHouse, buildMedievalPlace, buildTower, buildTownWall, GATE_OPENING } from './medieval-buildings';
@@ -218,6 +219,10 @@ export interface OutdoorChunk {
   surfaceLandmarks?: { id: string; label: string; kind: SurfaceLandmarkKind; x: number; z: number }[];
   /** On-site ISRU refinery or Crystal-Aether Crucible stations on this tile. */
   isruStations?: { id: string; label: string; arcane: boolean; x: number; z: number }[];
+  /** Built-in hydroponic grow bays or moonlit ley-terrariums inside completed habitat domes. */
+  hydroBays?: { id: string; label: string; arcane: boolean; x: number; z: number }[];
+  /** Active static or player-built launch pads carrying rocket stacks or Aether-Barques. */
+  launchPads?: { id: string; x: number; y: number; z: number; spec: RocketPadSpec }[];
 }
 
 const GRASS = '#86ae70';
@@ -2408,6 +2413,18 @@ export class OpenWorld implements ChunkStreamer {
       .filter((st) => Math.hypot(st.x - x, st.z - z) <= rangeM)
       .sort((a, b) => Math.hypot(a.x - x, a.z - z) - Math.hypot(b.x - x, b.z - z));
   }
+  hydroBaysNear(x: number, z: number, rangeM: number): { id: string; label: string; arcane: boolean; x: number; z: number }[] {
+    return this.near(x, z, rangeM)
+      .flatMap((c) => c.hydroBays ?? [])
+      .filter((st) => Math.hypot(st.x - x, st.z - z) <= rangeM)
+      .sort((a, b) => Math.hypot(a.x - x, a.z - z) - Math.hypot(b.x - x, b.z - z));
+  }
+  launchPadsNear(x: number, z: number, rangeM: number): { id: string; x: number; y: number; z: number; spec: RocketPadSpec }[] {
+    return this.near(x, z, rangeM)
+      .flatMap((c) => c.launchPads ?? [])
+      .filter((p) => Math.hypot(p.x - x, p.z - z) <= rangeM)
+      .sort((a, b) => Math.hypot(a.x - x, a.z - z) - Math.hypot(b.x - x, b.z - z));
+  }
   private withLaunchRockets(c: OutdoorChunk): OutdoorChunk {
     const hasBuiltPad = Object.values(housesOf(this.world)).some((h) => {
       if (h.buildingClass !== 'launch-pad') return false;
@@ -2422,13 +2439,20 @@ export class OpenWorld implements ChunkStreamer {
     const rx = launchDoor.x + 5.0;
     const rz = launchDoor.z - 2.6;
     const ry = c.land?.patch.at(rx, rz) ?? 0;
-    const parts = rocketPadAssemblyParts(spec);
+    const animating = launchAnim.isAnimatingVehicle(spec.vehicleId);
+    const parts = rocketPadAssemblyParts(spec, animating || spec.phase === 'ascent' || spec.phase === 'transfer');
     const h = parts.reduce((m, p) => Math.max(m, p.y + p.h), 0);
     const m = missionOf(this.world);
-    const id = `${c.key}:launch-rocket:${spec.vehicleId}:${spec.phase}:${spec.role}:${m?.stageIndex ?? 0}`;
+    const id = `${c.key}:launch-rocket:${spec.vehicleId}:${spec.phase}:${spec.role}:${m?.stageIndex ?? 0}:${animating ? 'a' : 's'}`;
     const rocketObj: OutdoorObject = { id, kind: 'site', x: rx, y: ry, z: rz, w: 5.6, d: 5.6, h, parts, solid: true };
     const boxAabb: WorldAABB = { minX: rx - 2.6, maxX: rx + 2.6, minZ: rz - 2.6, maxZ: rz + 2.6, baseM: ry, heightM: h };
-    return { ...c, objects: [...c.objects, rocketObj], solids: [...c.solids, boxAabb] };
+    const padEntry = { id: `${c.key}:pad`, x: rx, y: ry, z: rz, spec };
+    return {
+      ...c,
+      objects: [...c.objects, rocketObj],
+      solids: [...c.solids, boxAabb],
+      launchPads: [...(c.launchPads ?? []), padEntry],
+    };
   }
   private asCut(whole: OutdoorChunk): OutdoorChunk {
     const { look } = this;

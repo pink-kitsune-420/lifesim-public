@@ -82,6 +82,11 @@ The `spacecraft` and `building` mods expose modular, replay-safe registries and 
   - Actions: `spacecraft.{deploy-rover,buy-rover,board-rover,park-rover}` (plus `rover-cabin` in `air-supplies` and `surface-rover`/`ley-carriage` in `travel-modes`), `spacecraft.{crew-invite,crew-remove,portal-invite,portal-dismiss,settle-colonist,recall-colonist}`, and `spacecraft.{isru-harvest,isru-propellant,isru-air,isru-patch}`.
   - Items: `regolith-ore`, `aether-dust`, `o2-canister` / `aether-ward-vial` (`air:none`), and `hull-patch` / `crystal-seal` (`space:repair`, automatically consumed when present by `building.patch-breach` with zero cross-mod imports).
   - Hourly system: `spacecraft.colony-tick` recharges parked rovers (`+25%` at bases/fey glades, `+15%` elsewhere).
+- **Hydroponics, Colony Pantry & daily autonomy (`mods/spacecraft/src/colonies.ts`):**
+  - World flags: `colonyPantry`, `colonyReports`, `hydroHarvests`, and `colonyLastDay` (updated via `spacecraft.{pantry-delta,colony-report,hydro-harvest}`).
+  - Crop items (`space:crop`): `hydro-greens`, `martian-tubers`, `starlight-herb`, and `moonberry`.
+  - Actions: `spacecraft.{harvest-hydroponics,collect-pantry,stock-pantry-patch}` and colony `living-acts` (`colony.{hydro,isru,seals,terrarium}`).
+  - `tickColonies(game)` (run from `spacecraft.colony-tick`) initializes `colonyLastDay` on first settle, then runs once per game day for `+15` ISRU credits + `+1` crop per colonist and auto-seals breached `habitat-dome`s when an `engineer`/`arcanist` has a stocked `hull-patch`/`crystal-seal`.
 - **Building classes & parts:** `launch-pad` (`bp.launch-pad`, `'launch-site'` tag, 25% propellant discount), `habitat-dome` (`bp.habitat-dome`, `'pressurized'` tag, breathable indoors on airless worlds), and magic-gated `realm-portal` (`bp.realm-portal`, `'realm-portal'` tag, `spacecraft.realm-gate` crossings) use `footing.launch-pad`, `wall.pressure-hull`, `roof.pressure-dome`, `wiring.life-support`, `plumbing.water-recycler`, `footing.ley-ring`, and `wall.portal-arch`.
 - **Ley-line power, air-wards & realm themes:** `ley-spire` is registered in `power-stations` for clean arcane grids. `mods/magic` adds `air-ward` (`AIR_WARDED` in `air-supplies`) plus built-in themes `arcane-guild` and `high-fey`.
 
