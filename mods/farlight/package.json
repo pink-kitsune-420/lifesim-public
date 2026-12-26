@@ -18,6 +18,7 @@
     "@lifesim/mod-scenes": "*",
     "@lifesim/mod-social": "*",
     "@lifesim/mod-spacecraft": "*",
+    "@lifesim/mod-water": "*",
     "@lifesim/mod-work": "*"
   },
   "license": "Apache-2.0",

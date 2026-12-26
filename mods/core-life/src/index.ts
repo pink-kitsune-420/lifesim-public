@@ -31,6 +31,7 @@ import { registerSlippery } from './slippery';
 import { registerBroken } from './broken';
 import { registerCharge } from './charge';
 import { hasPower, registerMains } from './mains';
+import { registerTaps, useWater, waterStops } from './taps';
 import { registerBetweenPlayers } from './between-players';
 import { registerStreet, TOWN_GROWTH, type GroundItem, type WorldPosition } from './street';
 export * from './rooms';
@@ -47,6 +48,7 @@ export * from './liquids';
 export * from './slippery';
 export * from './broken';
 export * from './mains';
+export * from './taps';
 export * from './charge';
 export * from './networks';
 export * from './aircraft';
@@ -619,7 +621,7 @@ function evening(ctx: ActionCtx): void {
   const g = ctx.game;
   const me = ctx.actor.id;
   const did: string[] = [];
-  const kitchen = ctx.place.tags.includes('kitchen') && !broken(ctx, 'kitchen');
+  const kitchen = ctx.place.tags.includes('kitchen') && !broken(ctx, 'kitchen') && !waterStops(g, 'core-life.cook', ctx.place.id);
   const eveningPlan = kitchen && g.stat(me, 'need.food') < 75 ? planSmartAutoCook(g, me) : null;
   if (eveningPlan) {
     if (eveningPlan.recipe) {
@@ -638,8 +640,14 @@ function evening(ctx: ActionCtx): void {
       did.push('eat');
     }
   }
-  if (ctx.place.tags.includes('shower') && !broken(ctx, 'shower') && g.stat(me, 'need.hygiene') < 60) {
+  if (
+    ctx.place.tags.includes('shower') &&
+    !broken(ctx, 'shower') &&
+    !waterStops(g, 'core-life.shower', ctx.place.id) &&
+    g.stat(me, 'need.hygiene') < 60
+  ) {
     shower(g, me);
+    useWater(g, ctx.place.id, 12);
     did.push('shower');
   }
   // Through the line contexts (T-1803): a setting can add its own evenings.
@@ -848,6 +856,7 @@ export const coreLife: ModDefinition = {
     registerNavigationSystem(api);
     registerBroken(api);
     registerMains(api);
+    registerTaps(api);
     registerCharge(api);
 
     // ---- Physical carry, pockets, and modular storage events ----

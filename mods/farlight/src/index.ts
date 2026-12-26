@@ -12,6 +12,7 @@ import {
   type WorldRulesDef,
 } from '@lifesim/engine';
 import type { GridDef } from '@lifesim/mod-power';
+import type { WaterDef } from '@lifesim/mod-water';
 import type { AnimalKind, AnimalSeed } from '@lifesim/mod-animals';
 import type { SparringPartner } from '@lifesim/mod-combat';
 import {
@@ -176,6 +177,7 @@ export const farlight: ModDefinition = {
     firearms: '^0.1.0',
     fishing: '^0.1.0',
     power: '^0.1.0',
+    water: '^0.1.0',
     weather: '^0.2.0',
     health: '^0.1.0',
     scenes: '^0.1.0',
@@ -205,6 +207,23 @@ export const farlight: ModDefinition = {
       inside('farlight', 'Station Power', ['promenade', 'docks'], 'The reactor under the Docks', 8);
       inside('oriel', 'Landing Power', ['landing', 'tessel'], 'The reactor at Landing', 6);
       inside('nacre', 'Shelf Power', ['shelf', 'lull'], 'The reactor on the Shelf', 6);
+    }
+    if (api.isLoaded('water')) {
+      const nets = api.registry<WaterDef>('water-nets');
+      const around = (id: string, name: string, districts: string[], from: WaterDef['from'], works: string) =>
+        nets.add({
+          id,
+          name,
+          districts,
+          inside: true,
+          from,
+          works: { name: works, powered: districts[0]! },
+          tower: { name: 'the main tank', hours: 12 },
+          sewage: { name: 'the reclaimer', powered: districts[0]! },
+        });
+      around('farlight', 'Station Water', ['docks', 'promenade'], { kind: 'recycled', name: 'everybody, over and over' }, 'the recyclers');
+      around('oriel', 'Landing Water', ['landing', 'tessel'], { kind: 'springs', name: 'the ice under the ridge' }, 'the melt house');
+      around('nacre', 'Shelf Water', ['shelf', 'lull'], { kind: 'sea', name: 'the sea outside' }, 'the desalters');
     }
     if (api.isLoaded('factions')) for (const f of GROUPS) api.registry<FactionDef>('factions').add(f);
     if (api.isLoaded('governments')) for (const a of AREAS) api.registry<AreaDef>('areas').add(a);

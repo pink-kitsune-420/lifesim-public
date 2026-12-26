@@ -61,6 +61,7 @@ import {
   syncEncumbrance,
   type ImpressionContext,
   type ImpressionDef,
+  type UsesWater,
   pay,
 } from '@lifesim/mod-core-life';
 
@@ -510,6 +511,8 @@ export const style: ModDefinition = {
       },
     });
 
+    api.registry<UsesWater>('uses-water').add({ id: 'style.laundry', litres: 40, drains: true });
+    api.registry<UsesWater>('uses-water').add({ id: 'style.handwash', litres: 20, drains: true });
     api.action({
       id: 'style.laundry',
       label: 'Do your laundry',

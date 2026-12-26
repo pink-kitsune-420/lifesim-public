@@ -17,6 +17,7 @@
     "@lifesim/mod-core-life": "*",
     "@lifesim/mod-scenes": "*",
     "@lifesim/mod-social": "*",
+    "@lifesim/mod-water": "*",
     "@lifesim/mod-work": "*"
   },
   "license": "Apache-2.0",

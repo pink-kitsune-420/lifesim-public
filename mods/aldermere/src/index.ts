@@ -39,6 +39,7 @@ import type { Foe, Keeper, SparringPartner } from '@lifesim/mod-combat';
 import type { SpellTeacher } from '@lifesim/mod-magic';
 import type { ArtBible } from '@lifesim/mod-scenes';
 import { AXES, initialAgendas, type WantDef } from '@lifesim/mod-social';
+import type { WaterDef } from '@lifesim/mod-water';
 import type { JobDef, LampRound, PayrollRule } from '@lifesim/mod-work';
 import {
   ANIMALS,
@@ -254,6 +255,7 @@ export const aldermere: ModDefinition = {
     farming: '^0.1.0',
     combat: '^0.2.0',
     magic: '^0.1.0',
+    water: '^0.1.0',
     weather: '^0.2.0',
     health: '^0.1.0',
     scenes: '^0.1.0',
@@ -292,6 +294,18 @@ export const aldermere: ModDefinition = {
     api.registry<PayrollRule>('payroll').add({ id: 'weekly', weekday: 4, hour: 17, allowance: 100, rate: 0.1 });
     const jobs = api.registry<JobDef>('jobs');
     for (const job of JOBS) jobs.add(job);
+    if (api.isLoaded('water'))
+      api.registry<WaterDef>('water-nets').add({
+        id: 'aldermere',
+        name: 'The Conduit Wardens',
+        // Lead pipes from the hill, laid by monks. The ward is proud of them, and everybody else walks to the well.
+        districts: ['market-ward'],
+        from: { kind: 'springs', name: 'the hill springs' },
+        works: { name: 'the conduit house' },
+        tower: { name: 'the stone cistern', hours: 8 },
+        carried: ['withybrook', 'castle-hill'],
+        by: 'well',
+      });
     for (const r of LAMP_ROUNDS) api.registry<LampRound>('lamp-rounds').add(r);
     const wants = api.registry<WantDef>('agendas');
     for (const w of WANTS) wants.add(w);

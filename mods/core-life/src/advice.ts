@@ -1,5 +1,6 @@
 import { money, type ActionOption, type Found, type Game } from '@lifesim/engine';
 import { carryLimit, outOfOrder, type TravelData } from './index';
+import { waterStops } from './taps';
 import { playerNeedTick } from './lives';
 
 /** Inspect enabled choices. Browsing advice never performs an action or consumes random numbers. */
@@ -49,7 +50,8 @@ export function needRemedies(g: Game, stat: string, options = g.options()): Foun
     let purpose = '';
     if (p.id === g.player.homeId) {
       if (stat === 'need.energy' && p.tags.includes('bed')) purpose = 'rest at home';
-      if (stat === 'need.hygiene' && p.tags.includes('shower') && !outOfOrder(g, p.id, 'shower')) purpose = 'shower at home';
+      if (stat === 'need.hygiene' && p.tags.includes('shower') && !outOfOrder(g, p.id, 'shower') && !waterStops(g, 'core-life.shower', p.id))
+        purpose = 'shower at home';
       if (
         stat === 'need.food' &&
         p.tags.includes('kitchen') &&

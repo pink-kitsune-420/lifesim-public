@@ -13,6 +13,7 @@ import {
   pay,
 } from '@lifesim/mod-core-life';
 import type { GridDef } from '@lifesim/mod-power';
+import type { WaterDef } from '@lifesim/mod-water';
 import type { FactionDef } from '@lifesim/mod-factions';
 import type { AreaDef } from '@lifesim/mod-governments';
 import { AREAS } from './areas';
@@ -300,6 +301,7 @@ export const city: ModDefinition = {
     fishing: '^0.1.0',
     firearms: '^0.1.0',
     power: '^0.1.0',
+    water: '^0.1.0',
     weather: '^0.2.0',
     transport: '^0.1.0',
     bank: '^0.1.0',
@@ -326,6 +328,16 @@ export const city: ModDefinition = {
           { id: 'linden.coal', kind: 'coal', name: 'Eastfield coal power station', mw: 16, to: 'eastfield' },
         ],
         tie: { name: 'the national grid', mw: 14 },
+      });
+    if (api.isLoaded('water'))
+      api.registry<WaterDef>('water-nets').add({
+        id: 'linden',
+        name: 'Linden Water',
+        districts: ['oldtown', 'northgate', 'eastfield', 'riverside'],
+        from: { kind: 'river', name: 'the river, upstream of everybody' },
+        works: { name: 'Linden waterworks', powered: 'oldtown' },
+        tower: { name: 'the Northgate water tower', hours: 10 },
+        sewage: { name: 'Riverside sewage works', powered: 'riverside' },
       });
     if (api.isLoaded('factions')) for (const f of GROUPS) api.registry<FactionDef>('factions').add(f);
     if (api.isLoaded('governments')) for (const a of AREAS) api.registry<AreaDef>('areas').add(a);

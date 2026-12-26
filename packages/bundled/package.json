@@ -49,6 +49,7 @@
     "@lifesim/mod-timber": "*",
     "@lifesim/mod-town": "*",
     "@lifesim/mod-transport": "*",
+    "@lifesim/mod-water": "*",
     "@lifesim/mod-weather": "*",
     "@lifesim/mod-work": "*",
     "@lifesim/mod-wrenfield": "*"

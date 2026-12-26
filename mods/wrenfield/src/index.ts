@@ -2,6 +2,7 @@
 // it, and round that a town to go through for what they need. The infection, crafting and scavenging mods do the
 // work; this says who is here, what is where and how it sounds. Without the infection mod it is only a ruined town.
 import type { GridDef, Revival } from '@lifesim/mod-power';
+import type { WaterDef } from '@lifesim/mod-water';
 import type { FactionDef } from '@lifesim/mod-factions';
 import type { AreaDef } from '@lifesim/mod-governments';
 import { AREAS } from './areas';
@@ -310,6 +311,7 @@ export const wrenfield: ModDefinition = {
     infection: '^0.1.0',
     scavenging: '^0.1.0',
     power: '^0.1.0',
+    water: '^0.1.0',
     weather: '^0.2.0',
     health: '^0.1.0',
     scenes: '^0.1.0',
@@ -319,6 +321,18 @@ export const wrenfield: ModDefinition = {
   tags: ['setting', 'post-apocalyptic', 'small-town', 'survival'],
   setup(api) {
     if (api.isLoaded('scenes')) api.registry<ArtBible>('art-bibles').add(ART_BIBLE);
+    // Nothing has come out of a tap since the pumps stopped. There is a hand pump at the end of the Row.
+    if (api.isLoaded('water'))
+      api.registry<WaterDef>('water-nets').add({
+        id: 'wrenfield',
+        name: 'The pump on the Row',
+        districts: [],
+        from: { kind: 'springs', name: 'the bore under the Row' },
+        works: { name: 'the hand pump' },
+        tower: { name: 'the tank on the roof', hours: 1 },
+        carried: DISTRICTS.map((d) => d.id),
+        by: 'pump',
+      });
     if (api.isLoaded('power')) {
       api.registry<GridDef>('power-grids').add({
         id: 'wrenfield',

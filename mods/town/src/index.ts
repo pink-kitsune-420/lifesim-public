@@ -1,6 +1,7 @@
 // Harrow Bay (T-704): a second setting, built only from mods. A fishing harbour with six residents, three jobs and
 // a cottage. It uses the same actions as Linden City through place tags; the engine knows nothing about either.
 import type { GridDef } from '@lifesim/mod-power';
+import type { WaterDef } from '@lifesim/mod-water';
 import type { FactionDef } from '@lifesim/mod-factions';
 import type { AreaDef } from '@lifesim/mod-governments';
 import { AREAS } from './areas';
@@ -239,7 +240,16 @@ export const town: ModDefinition = {
   ],
   description: 'A small fishing harbour: three parts of town, eleven places, six residents, three jobs and a cottage by the boats.',
   requires: { 'core-life': '^0.3.0', social: '^0.2.0', work: '^0.1.0' },
-  optional: { factions: '^0.1.0', governments: '^0.1.0', bank: '^0.1.0', power: '^0.1.0', weather: '^0.2.0', transport: '^0.1.0', scenes: '^0.1.0' },
+  optional: {
+    factions: '^0.1.0',
+    governments: '^0.1.0',
+    bank: '^0.1.0',
+    power: '^0.1.0',
+    water: '^0.1.0',
+    weather: '^0.2.0',
+    transport: '^0.1.0',
+    scenes: '^0.1.0',
+  },
   // Two settings define the same skills and shop items; pick one world at a time.
   conflicts: ['city'],
   tags: ['setting', 'modern', 'small-town', 'coastal'],
@@ -258,6 +268,16 @@ export const town: ModDefinition = {
         ],
         // One cable, along the sea bed.
         tie: { name: 'the cable to the mainland', mw: 10 },
+      });
+    if (api.isLoaded('water'))
+      api.registry<WaterDef>('water-nets').add({
+        id: 'harrow',
+        name: 'Harrow Bay Water',
+        districts: ['harbour', 'hightown', 'cliffs'],
+        from: { kind: 'springs', name: 'the springs behind the Cliffs' },
+        works: { name: 'the filter beds', powered: 'cliffs' },
+        tower: { name: 'the Hightown water tower', hours: 14 },
+        sewage: { name: 'the works at the point', powered: 'harbour' },
       });
     if (api.isLoaded('factions')) for (const f of GROUPS) api.registry<FactionDef>('factions').add(f);
     if (api.isLoaded('governments')) for (const a of AREAS) api.registry<AreaDef>('areas').add(a);

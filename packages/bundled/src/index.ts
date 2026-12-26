@@ -33,6 +33,19 @@ import { farming } from '@lifesim/mod-farming';
 import { fishing } from '@lifesim/mod-fishing';
 import { foraging } from '@lifesim/mod-foraging';
 import { power } from '@lifesim/mod-power';
+export {
+  breakPipe,
+  mendPipes,
+  netOf as waterNetOf,
+  netsOf as waterNetsOf,
+  pumpsRun,
+  towerNow,
+  troublesOf,
+  waterOf,
+  type Trouble,
+  type WaterDef,
+} from '@lifesim/mod-water';
+import { water } from '@lifesim/mod-water';
 import { timber } from '@lifesim/mod-timber';
 import { combat } from '@lifesim/mod-combat';
 import { drones } from '@lifesim/mod-drones';
@@ -116,6 +129,7 @@ export const BUNDLED_MODS: ModDefinition[] = [
   firearms,
   drones,
   power,
+  water,
   crafting,
   scavenging,
   factions,
@@ -152,6 +166,7 @@ export const DEFAULT_MODS = [
   'firearms',
   'drones',
   'power',
+  'water',
   'crafting',
   'scavenging',
   'factions',
@@ -1206,6 +1221,12 @@ export {
   lightsWork,
   mainsOf,
   powerCutAt,
+  backedAt,
+  carriedTo,
+  dryAt,
+  foulAt,
+  keptAt,
+  tapsOf,
   weatherOver,
   type Ground,
   type GroundSky,

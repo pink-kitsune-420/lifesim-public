@@ -56,6 +56,7 @@ describe('bundled mods', () => {
       'style',
       'timber',
       'transport',
+      'water',
       'weather',
       'work',
     ]);
