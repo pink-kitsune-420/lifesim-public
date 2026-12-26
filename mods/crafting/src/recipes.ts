@@ -104,7 +104,7 @@ export const TOOLS: readonly ItemDef[] = [
 ];
 /** They do the same as doing it by hand, only sooner, for as long as there is something in the battery. */
 export const POWER_TOOLS: readonly (ItemDef & { runs: number; hours: number })[] = [
-  { id: 'cordless-drill', label: 'Cordless drill', price: 65, tags: ['tool', 'tool:power', 'sold:gear', 'scavenge:tools'], description: 'Drives a screw in the time it takes to find the screwdriver.', runs: 60, hours: 1 },
+  { id: 'cordless-drill', label: 'Cordless drill', price: 65, tags: ['tool', 'tool:power', 'tool:drill', 'sold:gear', 'scavenge:tools'], description: 'Drives a screw in the time it takes to find the screwdriver.', runs: 60, hours: 1 },
   { id: 'circular-saw', label: 'Circular saw', price: 95, tags: ['tool', 'tool:power', 'sold:gear', 'scavenge:tools'], description: 'Straight cuts, all day, or for forty minutes at a time.', runs: 40, hours: 1.5 },
 ]; // prettier-ignore
 export const MADE: readonly ItemDef[] = [

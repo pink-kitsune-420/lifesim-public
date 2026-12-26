@@ -1,0 +1,102 @@
+// How a piece is put up, step by step: with a digging stick, a chisel, a nail gun or a machine that does it by itself. Which ways
+// are open depends on what people in a world know, and a world can allow others besides. What the pieces are is in `frame.ts`.
+import type { Game, Id } from '@lifesim/engine';
+import { ageOf, ageNamed } from '@lifesim/mod-core-life';
+import type { FrameKind } from './frame';
+
+export type BuildMotion = 'digging' | 'laying' | 'hammering' | 'sawing' | 'chiselling' | 'raising' | 'daubing' | 'drilling' | 'guiding';
+export interface BuildStep {
+  /** What you are doing, as it follows "You are". */
+  says: string;
+  motion: BuildMotion;
+  /** How much of the work it is; the steps of a method are weighed against each other. */
+  share: number;
+  /** An item with this tag, where bare hands won't do. */
+  tool?: string;
+  /** People it takes. Alone, somebody needs longer, props and ropes. */
+  hands?: number;
+}
+export interface BuildMethod {
+  id: Id;
+  label: string;
+  about: string;
+  kinds: readonly FrameKind[];
+  /** What a piece can be made of for it: the start of a part's id. Any part, when left out. */
+  of?: readonly string[];
+  /** The first age that has it, and the last that still does it as a matter of course. */
+  from: Id;
+  until?: Id;
+  /** Time it takes, against the hours of the part itself. */
+  pace: number;
+  /** Who does it, where that isn't a person: somebody only has to be there and mind it. */
+  by?: 'machine' | 'bot';
+  steps: readonly BuildStep[];
+}
+
+const step = (says: string, motion: BuildMotion, share = 1, tool?: string, hands?: number): BuildStep => ({ says, motion, share, ...(tool ? { tool: `tool:${tool}` } : {}), ...(hands ? { hands } : {}) }); // prettier-ignore
+
+export const METHODS: readonly BuildMethod[] = [
+  // In the ground.
+  { id: 'ground.stick', label: 'Digging stick', about: 'Loosen the earth with a pointed stick, scoop it out by hand, and ram stones in.', kinds: ['footing'], from: 'primitive', until: 'primitive', pace: 1.7,
+    steps: [step('loosening the earth with a stick', 'digging', 3), step('carrying stones', 'laying', 2), step('stamping it all firm', 'raising', 1)] },
+  { id: 'ground.trench', label: 'Trench and rubble', about: 'A trench down to firm ground, filled with rammed stone.', kinds: ['footing'], from: 'ancient', until: 'steam', pace: 1.2,
+    steps: [step('digging the trench', 'digging', 3, 'digging'), step('laying rubble in it', 'laying', 2), step('ramming it down', 'raising', 1)] },
+  { id: 'ground.poured', label: 'Poured by hand', about: 'Boards to hold it, cement mixed on the spot, and a long plank to level it.', kinds: ['footing'], from: 'electric', until: 'digital', pace: 1,
+    steps: [step('digging it out', 'digging', 2, 'digging'), step('nailing up the boards', 'hammering', 1, 'hammer'), step('mixing and pouring', 'laying', 2), step('drawing it level', 'laying', 1)] },
+  { id: 'ground.pumped', label: 'Digger and pump', about: 'A small digger, steel mesh, and concrete that comes by lorry.', kinds: ['footing'], from: 'connected', until: 'connected', pace: 0.6, by: 'machine',
+    steps: [step('digging it out with the machine', 'guiding', 2), step('laying the mesh', 'laying', 1), step('guiding the hose', 'guiding', 1), step('smoothing it off', 'laying', 1)] },
+
+  // Frames, walls and floors of wood.
+  { id: 'wood.lashed', label: 'Poles and cord', about: 'Forked poles set in the ground, and everything else tied to them.', kinds: ['post', 'beam', 'wall', 'low', 'floor', 'roof', 'stairs', 'ladder'], from: 'primitive', until: 'primitive', pace: 1.4,
+    steps: [step('trimming poles', 'sawing', 2, 'cutting'), step('setting them up', 'raising', 1), step('binding the joints', 'laying', 2)] },
+  { id: 'wood.pegged', label: 'Mortise and tenon', about: 'Joints cut on the ground, the frame raised by many hands, and oak pegs driven in. No nails.', kinds: ['post', 'beam', 'wall', 'low', 'floor', 'roof', 'stairs', 'ladder'], from: 'ancient', until: 'steam', pace: 1.3,
+    steps: [step('sawing it to length', 'sawing', 2, 'saw'), step('chiselling out the joint', 'chiselling', 3, 'cutting'), step('raising it into place', 'raising', 1, undefined, 3), step('driving in the pegs', 'hammering', 1, 'hammer')] },
+  { id: 'wood.nailed', label: 'Nailed frame', about: 'Thin sawn timber and cheap factory nails: two people can do what took a village.', kinds: ['post', 'beam', 'wall', 'low', 'floor', 'roof', 'stairs', 'ladder'], from: 'steam', until: 'digital', pace: 1,
+    steps: [step('measuring and sawing', 'sawing', 2, 'saw'), step('nailing the frame together', 'hammering', 3, 'hammer'), step('standing it up and bracing it', 'raising', 1, undefined, 2)] },
+  { id: 'wood.cordless', label: 'Cordless tools', about: 'A laser line on the wall, a saw that stops itself, and screws by the boxful.', kinds: ['post', 'beam', 'wall', 'low', 'floor', 'roof', 'stairs', 'ladder'], from: 'digital', until: 'connected', pace: 0.65,
+    steps: [step('cutting it with the power saw', 'sawing', 1, 'saw'), step('screwing it together', 'drilling', 2, 'drill'), step('standing it up and checking the level', 'raising', 1)] },
+
+  { id: 'wall.woven', label: 'Woven and daubed', about: 'Split sticks woven between the posts, then clay thrown on from both sides at once.', kinds: ['wall', 'low'], of: ['wall.wattle'], from: 'primitive', until: 'medieval', pace: 1,
+    steps: [step('weaving sticks between the posts', 'laying', 3), step('treading straw into the clay', 'digging', 1), step('daubing it on', 'daubing', 3)] },
+  { id: 'wall.courses', label: 'Laid in courses', about: 'A line, a level, and one on top of two, all the way up.', kinds: ['wall', 'low', 'post'], of: ['wall.brick', 'wall.stone', 'inner.brick'], from: 'ancient', pace: 1,
+    steps: [step('mixing mortar', 'digging', 1), step('laying the courses to a line', 'laying', 5), step('pointing the joints', 'daubing', 1)] },
+  { id: 'wall.notched', label: 'Notched logs', about: 'Each trunk is hollowed underneath to sit on the last, and they lock at the corners.', kinds: ['wall', 'low'], of: ['wall.logs'], from: 'ancient', pace: 1,
+    steps: [step('cutting the notches', 'chiselling', 3, 'cutting'), step('rolling the log up', 'raising', 1, undefined, 2), step('stuffing the gaps with moss', 'daubing', 1)] },
+  { id: 'steel.riveted', label: 'Riveted steel', about: 'Red-hot rivets, thrown, caught in a bucket and hammered flat.', kinds: ['post', 'beam'], from: 'electric', until: 'electric', pace: 1.1,
+    steps: [step('hoisting it with the crane', 'guiding', 1, undefined, 2), step('hammering in hot rivets', 'hammering', 3, 'hammer', 2)] },
+  { id: 'panel.lifted', label: 'Ready-made panels', about: 'The wall comes from a factory with its windows in, and a crane sets it down on the bolts.', kinds: ['wall', 'floor', 'roof'], of: ['wall.frame', 'wall.hull', 'floor.', 'roof.'], from: 'connected', until: 'connected', pace: 0.3, by: 'machine',
+    steps: [step('guiding it in under the crane', 'guiding', 2, undefined, 2), step('bolting it down', 'drilling', 1, 'drill')] },
+
+  // Nobody lifts a finger.
+  { id: 'bots.crew', label: 'Builder bots', about: 'Androids and crawlers that work through the night, and never put a screw down where they can’t find it.', kinds: ['footing', 'floor', 'post', 'wall', 'low', 'beam', 'stairs', 'ladder', 'roof'], from: 'automated', pace: 0.12, by: 'bot',
+    steps: [step('showing the bots where it goes', 'guiding', 1), step('watching them work', 'guiding', 2)] },
+  { id: 'field.formed', label: 'Matter forming', about: 'The outline lights up, hums, and is a wall.', kinds: ['footing', 'floor', 'post', 'wall', 'low', 'beam', 'stairs', 'ladder', 'roof'], from: 'starfaring', pace: 0.03, by: 'bot',
+    steps: [step('holding the projector steady', 'guiding', 1)] },
+]; // prettier-ignore
+
+/**
+ * The ways a piece can be put up in a world, the quickest first. The flag `buildingMethods` lets a world have others besides, by
+ * their ids: a colony that has lost its machines, or a village somebody left a fabricator in.
+ */
+export function methodsFor(game: Game, p: { kind: FrameKind; part: Id }): BuildMethod[] {
+  const now = ageOf(game).order;
+  const order = (id: Id | undefined, otherwise: number) => (id ? (ageNamed(game, id)?.order ?? otherwise) : otherwise);
+  const extra = game.world.flags.buildingMethods;
+  const also: readonly unknown[] = Array.isArray(extra) ? extra : [];
+  const all = (game.content.customRegistry<BuildMethod>('building-methods')?.all() ?? METHODS).filter((m) => m.kinds.includes(p.kind));
+  const suits = (m: BuildMethod) => !m.of || m.of.some((o) => p.part.startsWith(o));
+  const here = all.filter((m) => suits(m) && (also.includes(m.id) || (order(m.from, Infinity) <= now && now <= order(m.until, Infinity))));
+  // Brick is laid and logs are notched, whatever else is done with a wall by hand.
+  const own = here.filter((m) => m.of && !m.by);
+  return (own.length ? here.filter((m) => m.of || m.by || also.includes(m.id)) : here).sort((a, b) => a.pace - b.pace);
+}
+/** Hours for a piece that takes one person `hours`, done this way by so many people who know what they are about. */
+export function hoursBy(m: BuildMethod, hours: number, people = 1): number {
+  const all = m.steps.reduce((n, s) => n + s.share, 0);
+  // Too few for a lift is slow going; more than are needed get in each other's way.
+  const spent = m.steps.reduce(
+    (n, s) => n + (s.share / all) * (people < (s.hands ?? 1) ? 1.6 : m.by === 'bot' ? 1 : 1 / (1 + (Math.min(people, 6) - 1) * 0.7)),
+    0,
+  );
+  return hours * m.pace * spent;
+}

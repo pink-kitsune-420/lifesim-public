@@ -43,7 +43,9 @@ export function toolRods(motion: string, seconds: number, hand: V, yaw: number):
     const head = at(ax * 0.27, up * 0.27);
     return [
       { a: at(-ax * 0.05, -up * 0.05), b: head, r: 0.013, c: HAFT },
-      { a: at(up * 0.07, -ax * 0.07, head), b: at(-up * 0.06, ax * 0.06, head), r: 0.022, c: STEEL },
+      { a: at(up * 0.05, -ax * 0.05, head), b: at(-up * 0.05, ax * 0.05, head), r: 0.018, c: STEEL },
+      // The face it strikes with.
+      { a: at(up * 0.05, -ax * 0.05, head), b: at(up * 0.08, -ax * 0.08, head), r: 0.026, c: EDGE },
     ];
   }
   if (motion === 'chainsawing')

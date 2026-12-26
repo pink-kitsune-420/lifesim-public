@@ -96,8 +96,20 @@ export function landAround(world: World, x: number, z: number, own?: string): La
   return spot;
 }
 
+/** What was found for a town as it is laid out now. Asked for every time somebody looks at what they could do. */
+const found = new WeakMap<object, Map<string, LandSpot | null>>();
 /** Somewhere outside a district for a house of so many squares, as near to it and to a road as there is. */
 export function landOutside(world: World, district: Id, w: number, d: number): LandSpot | null {
+  const layout = worldMapChunkDb.layout(world);
+  let known = found.get(layout);
+  if (!known) found.set(layout, (known = new Map()));
+  const houses = Object.values(housesOf(world)).map((h) => `${h.id}/${h.plan.w}/${h.plan.d}`);
+  const key = [district, w, d, ...houses].join('|');
+  let spot = known.get(key);
+  if (spot === undefined) known.set(key, (spot = searchOutside(world, district, w, d)));
+  return spot && { ...spot };
+}
+function searchOutside(world: World, district: Id, w: number, d: number): LandSpot | null {
   const home = worldMapChunkDb.layout(world).cities.get(district);
   if (!home) return null;
   const tiles: { cx: number; cy: number; far: number }[] = [];

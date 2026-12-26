@@ -23,6 +23,7 @@ import {
   useCharge,
   workingTool,
   worldPositionOf,
+  roomsOfPlace,
 } from '@lifesim/mod-core-life';
 import { moveHome } from '@lifesim/mod-home';
 import {
@@ -51,11 +52,13 @@ import {
   type ReadyPlan,
 } from './house';
 import { GATHERED, kitOf, MATERIALS, partBook, PARTS, type BuildingPart, type PartNeed } from './parts';
+import { METHODS, type BuildMethod } from './methods';
 import { planFault, type HousePlan } from './plan';
 import { wontStand } from './structure';
 import { arrivalSays, arrivesAt, bookWork, BUILDING, crewDays, runSites, settleHouse, workOn } from './work';
 
 export * from './house';
+export * from './methods';
 export * from './parts';
 export * from './plan';
 export * from './structure';
@@ -92,7 +95,7 @@ export function housesHere(game: Game, who: Id): House[] {
   if (pos) return all.filter((h) => pos.beside?.includes(`house:${h.id}`));
   const here = game.world.places[game.char(who).location];
   // Where nobody says exactly where they stand, it is a short walk.
-  return all.filter((h) => (h.place && h.place === here?.id) || (here?.district === h.district && !here.rooms?.length));
+  return all.filter((h) => (h.place && h.place === here?.id) || (!!here && here.district === h.district && !roomsOfPlace(here).length));
 }
 /** Where somebody could start one: right in front of them, or the nearest land outside the district they are in. */
 export function landHere(game: Game, who: Id, w: number, d: number): LandSpot | null {
@@ -102,13 +105,25 @@ export function landHere(game: Game, who: Id, w: number, d: number): LandSpot | 
     return spot ?? null;
   }
   const here = game.world.places[game.char(who).location];
-  return here && !here.rooms?.length ? findLand(game.world, here.district, w, d) : null;
+  return here && !roomsOfPlace(here).length ? findLand(game.world, here.district, w, d) : null;
 }
 const OWN = 'own';
 const planFrom = (game: Game, who: Id, key: string | undefined): HousePlan | null =>
   key === OWN ? drawingOf(game, who) : (readyPlans(game).find((r) => r.ready.id === key)?.plan ?? null);
+/** What was worked out for a drawing before: this is asked for whenever somebody looks at what they could do. */
+const worked = new WeakMap<object, Map<string, unknown>>();
+function once<T>(game: Game, what: string, plan: HousePlan, find: () => T): T {
+  let known = worked.get(game.content);
+  if (!known || known.size > 60) worked.set(game.content, (known = new Map()));
+  const key = [what, kitOf(game.world), game.option('building.pace'), game.option('building.cost'), JSON.stringify(plan)].join('|');
+  if (!known.has(key)) known.set(key, find());
+  return known.get(key) as T;
+}
 /** Why a drawing can't be built in this world, or null. */
-export const wontDo = (game: Game, plan: HousePlan): string | null => planFault(plan) ?? wontStand(plan, partBook(game));
+export const wontDo = (game: Game, plan: HousePlan): string | null =>
+  once(game, 'fault', plan, () => planFault(plan) ?? wontStand(plan, partBook(game)));
+const costOfPlan = (game: Game, plan: HousePlan) =>
+  once(game, 'cost', plan, () => estimate(game, newHouse(game, game.player.id, { x: 0, z: 0, district: '' }, plan)));
 
 const HAMMERS = ['tool:hammer', 'tool:fixing'];
 const holds = (game: Game, who: Id, tags: readonly string[]) =>
@@ -125,6 +140,8 @@ export const building: ModDefinition = {
   setup(api: ModApi) {
     const parts = api.defineRegistry<BuildingPart>('building-parts');
     for (const p of PARTS) parts.add(p);
+    const methods = api.defineRegistry<BuildMethod>('building-methods');
+    for (const m of METHODS) methods.add(m);
     const plans = api.defineRegistry<ReadyPlan>('house-plans');
     for (const p of READY) plans.add(p);
     // Some of it is other mods' to make: only what nobody has yet.
@@ -219,7 +236,7 @@ export const building: ModDefinition = {
         if (mine) all.unshift({ key: OWN, label: 'Your own drawing', text: 'What you drew.', plan: mine });
         const price = landPrice(ctx.game);
         return all.map(({ key, label, text, plan }) => {
-          const e = estimate(ctx.game, newHouse(ctx.game, me(ctx), { x: 0, z: 0, district: '' }, plan));
+          const e = costOfPlan(ctx.game, plan);
           const trade = tradeIn(ctx.game.world);
           const cost = trade ? ` Material about ${money(e.goods)}, and ${money(e.hire)} more if others build it.` : '';
           return {

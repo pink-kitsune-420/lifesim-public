@@ -66,6 +66,21 @@ describe('a house of your own in the world', () => {
       expect(Math.abs(free.x - h.at.x) > w || Math.abs(free.z - h.at.z) > d).toBe(true);
     });
 
+  it('can be begun from open ground, not from a café table, and costs no time to offer', () => {
+    const g = start();
+    const offered = (place: string) => {
+      g.emit('move', { who: g.player.id, to: place });
+      return g.options(g.player.id).some((o) => o.actionId === 'building.start');
+    };
+    expect(offered('riverside.park')).toBe(true);
+    expect(offered('oldtown.cafe')).toBe(false);
+    offered('riverside.park');
+    const from = performance.now();
+    // Found once, and then known.
+    for (let i = 0; i < 200; i++) findLand(g.world, 'riverside', 2, 2);
+    expect(performance.now() - from).toBeLessThan(100);
+  });
+
   it('goes up piece by piece where everyone can see it', () => {
     const g = start();
     const h = put(g, 'riverside', 12);
