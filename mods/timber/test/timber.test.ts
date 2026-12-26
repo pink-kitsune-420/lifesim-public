@@ -248,7 +248,10 @@ describe('trees and power lines', () => {
     stand(g, [treeToken({ ...OAK, clear: 0, hits: [LINE] })]);
     expect(does(g, 'timber.notch', `${ID}/4`)!.label).toMatch(/power line/);
     felledOnto(g);
-    expect(faultsOf(g.world)).toMatchObject([{ id: 'mains:riverside', cause: 'tree', by: g.player.id }]);
+    expect(faultsOf(g.world)).toMatchObject([
+      { id: 'mains:riverside', cause: 'tree', by: g.player.id },
+      { id: 'cable:riverside', cause: 'tree', by: g.player.id },
+    ]);
     expect(cutIn(g.world, 'riverside')).toBeTruthy();
     expect(owedBy(g, g.player.id).some((b) => /power line/.test(b.name))).toBe(true);
   });
