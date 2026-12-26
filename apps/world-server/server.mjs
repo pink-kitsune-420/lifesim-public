@@ -1,6 +1,6 @@
 import { createServer } from 'node:http';
-import { randomUUID } from 'node:crypto';
-import { existsSync, readFileSync, statSync } from 'node:fs';
+import { createHash, randomUUID } from 'node:crypto';
+import { createReadStream, existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import {
@@ -26,6 +26,54 @@ const MIME = {
   '.png': 'image/png',
   '.woff2': 'font/woff2',
 };
+
+const MEDIA_MIME = {
+  '.mp4': 'video/mp4',
+  '.m4v': 'video/mp4',
+  '.webm': 'video/webm',
+  '.ogv': 'video/ogg',
+};
+
+function mediaIdFor(relPath) {
+  return createHash('sha256').update(relPath, 'utf8').digest('hex').slice(0, 16);
+}
+
+function scanMediaDir(mediaDir, includeAdult) {
+  if (!mediaDir) return [];
+  const rootDir = path.resolve(mediaDir);
+  if (!existsSync(rootDir) || !statSync(rootDir).isDirectory()) return [];
+  const entries = [];
+  const buckets = [
+    { relBase: '', adultOnly: false },
+    { relBase: 'uploads', adultOnly: false },
+    ...(includeAdult ? [{ relBase: 'adult', adultOnly: true }] : []),
+  ];
+  for (const bucket of buckets) {
+    const dir = bucket.relBase ? path.join(rootDir, bucket.relBase) : rootDir;
+    if (!existsSync(dir) || !statSync(dir).isDirectory()) continue;
+    for (const dirent of readdirSync(dir, { withFileTypes: true })) {
+      if (!dirent.isFile()) continue;
+      const ext = path.extname(dirent.name).toLowerCase();
+      if (!(ext in MEDIA_MIME)) continue;
+      const rel = bucket.relBase ? `${bucket.relBase}/${dirent.name}` : dirent.name;
+      const full = path.resolve(rootDir, rel);
+      if (!full.startsWith(rootDir + path.sep)) continue;
+      const st = statSync(full);
+      const id = mediaIdFor(rel);
+      entries.push({
+        id,
+        title: path.basename(dirent.name, ext).replace(/[-_]+/g, ' '),
+        filename: dirent.name,
+        mime: MEDIA_MIME[ext],
+        sizeBytes: st.size,
+        adultOnly: bucket.adultOnly,
+        url: `/api/media/file/${id}${bucket.adultOnly ? '?adult=1' : ''}`,
+        _fullPath: full,
+      });
+    }
+  }
+  return entries.sort((a, b) => a.title.localeCompare(b.title) || a.id.localeCompare(b.id));
+}
 
 /** Safe inside a double-quoted attribute. */
 const attribute = (s) => String(s).replace(/[&"<>]/g, (c) => `&#${c.charCodeAt(0)};`);
@@ -71,11 +119,144 @@ export function createWorldServer(userConfig = {}) {
     }
 
     res.setHeader('Access-Control-Allow-Origin', '*');
-    res.setHeader('Access-Control-Allow-Methods', 'GET, OPTIONS');
-    res.setHeader('Access-Control-Allow-Headers', 'Content-Type');
+    res.setHeader('Access-Control-Allow-Methods', 'GET, POST, OPTIONS');
+    res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Range, X-Media-Name, X-Media-Adult');
+    res.setHeader('Access-Control-Expose-Headers', 'Accept-Ranges, Content-Range, Content-Length');
     if (req.method === 'OPTIONS') {
       res.writeHead(204);
       res.end();
+      return;
+    }
+
+    const reqUrl = new URL(req.url || '/', 'http://world.invalid');
+
+    if (req.method === 'GET' && pathname === '/api/media/list') {
+      const wantAdult = reqUrl.searchParams.get('adult') === '1' && config.adultEnabled;
+      const items = scanMediaDir(config.mediaDir, wantAdult).map(({ _fullPath, ...pub }) => pub);
+      res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' });
+      res.end(
+        JSON.stringify({
+          enabled: Boolean(config.mediaDir),
+          allowUpload: Boolean(config.mediaDir && config.allowMediaUpload),
+          items,
+        }),
+      );
+      return;
+    }
+
+    const mediaFileMatch = /^\/api\/media\/file\/([a-f0-9]{16})$/.exec(pathname);
+    if (req.method === 'GET' && mediaFileMatch) {
+      if (!config.mediaDir) {
+        res.writeHead(404, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ error: 'Media library disabled' }));
+        return;
+      }
+      const allowAdult = reqUrl.searchParams.get('adult') === '1' && config.adultEnabled;
+      const hit = scanMediaDir(config.mediaDir, allowAdult).find((m) => m.id === mediaFileMatch[1]);
+      if (!hit) {
+        res.writeHead(404, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ error: 'Media file not found' }));
+        return;
+      }
+      const total = hit.sizeBytes;
+      const range = req.headers.range;
+      res.setHeader('Accept-Ranges', 'bytes');
+      res.setHeader('Content-Type', hit.mime);
+      if (range) {
+        const m = /^bytes=(\d*)-(\d*)$/.exec(String(range).trim());
+        if (!m) {
+          res.writeHead(416, { 'Content-Range': `bytes */${total}` }).end();
+          return;
+        }
+        const start = m[1] ? Number(m[1]) : 0;
+        const end = m[2] ? Math.min(total - 1, Number(m[2])) : total - 1;
+        if (!Number.isInteger(start) || !Number.isInteger(end) || start < 0 || start > end || start >= total) {
+          res.writeHead(416, { 'Content-Range': `bytes */${total}` }).end();
+          return;
+        }
+        res.writeHead(206, {
+          'Content-Range': `bytes ${start}-${end}/${total}`,
+          'Content-Length': end - start + 1,
+        });
+        createReadStream(hit._fullPath, { start, end }).pipe(res);
+      } else {
+        res.writeHead(200, { 'Content-Length': total });
+        createReadStream(hit._fullPath).pipe(res);
+      }
+      return;
+    }
+
+    if (req.method === 'POST' && pathname === '/api/media/upload') {
+      if (!config.mediaDir || !config.allowMediaUpload) {
+        res.writeHead(403, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ error: 'Media uploads are disabled on this server.' }));
+        return;
+      }
+      const rawName = String(req.headers['x-media-name'] || 'movie.webm');
+      const base = path
+        .basename(rawName)
+        .replace(/[^a-zA-Z0-9._-]/g, '_')
+        .slice(0, 80);
+      const ext = path.extname(base).toLowerCase();
+      if (!(ext in MEDIA_MIME)) {
+        res.writeHead(400, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ error: 'Unsupported media extension. Use .webm, .mp4, .ogv, or .m4v.' }));
+        return;
+      }
+      const isAdult = String(req.headers['x-media-adult'] || '') === '1';
+      if (isAdult && !config.adultEnabled) {
+        res.writeHead(403, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ error: 'Adult media uploads are disabled on this server.' }));
+        return;
+      }
+      const maxBytes = Math.max(1, Number(config.mediaMaxUploadMb) || 40) * 1024 * 1024;
+      const chunks = [];
+      let total = 0;
+      let aborted = false;
+      req.on('data', (chunk) => {
+        if (aborted) return;
+        total += chunk.length;
+        if (total > maxBytes) {
+          aborted = true;
+          res.writeHead(413, { 'Content-Type': 'application/json' });
+          res.end(JSON.stringify({ error: 'Upload exceeds server limit.' }));
+          req.destroy();
+          return;
+        }
+        chunks.push(chunk);
+      });
+      req.on('end', () => {
+        if (aborted) return;
+        const rootDir = path.resolve(config.mediaDir);
+        const subDir = isAdult ? 'adult' : 'uploads';
+        const targetDir = path.join(rootDir, subDir);
+        mkdirSync(targetDir, { recursive: true });
+        const safeFile = `${Date.now()}_${base}`;
+        const full = path.resolve(targetDir, safeFile);
+        if (!full.startsWith(rootDir + path.sep)) {
+          res.writeHead(400, { 'Content-Type': 'application/json' });
+          res.end(JSON.stringify({ error: 'Invalid upload path.' }));
+          return;
+        }
+        writeFileSync(full, Buffer.concat(chunks));
+        const rel = `${subDir}/${safeFile}`;
+        const id = mediaIdFor(rel);
+        res.writeHead(201, { 'Content-Type': 'application/json; charset=utf-8' });
+        res.end(
+          JSON.stringify({
+            ok: true,
+            item: {
+              id,
+              title: path.basename(base, ext).replace(/[-_]+/g, ' '),
+              filename: safeFile,
+              mime: MEDIA_MIME[ext],
+              sizeBytes: total,
+              adultOnly: isAdult,
+              url: `/api/media/file/${id}${isAdult ? '?adult=1' : ''}`,
+            },
+          }),
+        );
+      });
       return;
     }
 
@@ -103,6 +284,9 @@ export function createWorldServer(userConfig = {}) {
           dayLengthMinutes: clock.dayLengthMinutes,
           skipVotePolicy: clock.skipVotePolicy,
           afkTimeoutSec: config.afkTimeoutSec,
+          mediaLibraryEnabled: Boolean(config.mediaDir),
+          allowMediaUpload: Boolean(config.mediaDir && config.allowMediaUpload),
+          screenRemotePolicy: config.screenRemotePolicy,
           ...(life ? { life: life.info() } : {}),
         }),
       );

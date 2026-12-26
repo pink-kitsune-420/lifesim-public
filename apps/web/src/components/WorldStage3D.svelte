@@ -56,6 +56,8 @@
   import { ui } from '../lib/ui.svelte';
   import type { ActivityStation } from '../lib/world/activity-stations';
   import { worldMultiplayer } from '../lib/world/multiplayer-client';
+  import { screenPlayer } from '../lib/world/screen-player';
+  import ScreenTheaterModal from './ScreenTheaterModal.svelte';
   import type { WorldPortal } from '../lib/world/world-interfaces';
   import { WorldController, type InteriorZone, type WorldActorState, type WorldPosture } from '../lib/world/world-controller';
   import { buildArchitecturalRoom, type BuiltArchitecturalRoom } from '../lib/world/room-architect';
@@ -179,6 +181,7 @@
   let statusNotice = $state<string | null>(null);
   let mpRevision = $state(0);
   let directorOpen = $state(false);
+  let tvStudioOpen = $state(false);
   let directorBodyLoop = $state<string>('auto');
   let directorModAnim = $state<string>('');
   let directorIntensity = $state(1.0);
@@ -1814,6 +1817,11 @@
       }
       if (builtRoom) {
         builtRoom.updateProps(animDt, animElapsed);
+        if (builtRoom.hasTvScreen) {
+          screenPlayer.setRoom(activeRoomId || 'living');
+          screenPlayer.tick(animDt);
+          builtRoom.applyScreenTexture(screenPlayer.getTexture());
+        }
         if (session.game) builtRoom.updateTimeOfDay(minuteOfDay(session.game.world.time));
       }
 
@@ -2374,6 +2382,7 @@
             End: {choreoActiveLabel}
           </button>
         {/if}
+        <button type="button" class="hud-btn" onclick={() => (tvStudioOpen = true)} data-testid="world-tv-studio-btn">TV / Studio</button>
         <button type="button" class="hud-btn" onclick={() => (directorOpen = !directorOpen)} data-testid="world-director-toggle">
           {directorOpen ? 'Close Director' : 'Director'}
         </button>
@@ -2382,6 +2391,10 @@
         </button>
       </div>
     </div>
+
+    {#if tvStudioOpen}
+      <ScreenTheaterModal onClose={() => (tvStudioOpen = false)} />
+    {/if}
 
     {#if directorOpen}
       <div class="director-drawer" data-testid="world-quick-director">

@@ -8,6 +8,7 @@ export function createWorldRoomManager(config, sendFn, life = null) {
   const bannedIps = new Set();
   const bannedPeerIds = new Set();
   const tables = new Map(); // tableId -> { id, kind, hostId, seats: string[], revision, state }
+  const roomScreens = new Map(); // roomId -> SyncedScreen
   const pendingConsents = new Map(); // reqId -> { id, fromId, toId, actionLabel, createdAt }
   let worldTime = 9 * 60; // Monotonic total minutes since Day 1 00:00
   let weather = 'clear';
@@ -121,6 +122,23 @@ export function createWorldRoomManager(config, sendFn, life = null) {
   const effectivePeerWear = (viewer, target) => {
     if (!config.adultEnabled || !viewer.adultOptIn) return 'clothed';
     return target.transform.wearMode;
+  };
+
+  const effectiveScreenForViewer = (viewer, screen) => {
+    if (!screen) return null;
+    if (screen.adultOnly && (!config.adultEnabled || !viewer.adultOptIn)) {
+      return {
+        ...screen,
+        sourceKind: 'channel',
+        mediaId: 'standby',
+        title: 'Standby Screen',
+        url: '',
+        reel: null,
+        playing: false,
+        adultFiltered: true,
+      };
+    }
+    return screen;
   };
 
   const publicPeerSummary = (viewer, target) => ({
@@ -332,6 +350,8 @@ export function createWorldRoomManager(config, sendFn, life = null) {
       if (known) enterLife(peer, known);
       else if (life) sendFn(socket, { type: 'life_needed' });
       sendFn(socket, companionsPayload());
+      const initScreen = roomScreens.get(peer.transform.roomId);
+      if (initScreen) sendFn(socket, { type: 'media_sync', screen: effectiveScreenForViewer(peer, initScreen) });
       broadcastAll(clock);
       broadcastAll(roomDirectoryPayload());
       broadcastSameRoom(peer.transform.roomId, (viewer) => ({ type: 'peer_join', peer: publicPeerSummary(viewer, peer) }), id);
@@ -411,6 +431,8 @@ export function createWorldRoomManager(config, sendFn, life = null) {
             }
           }
           sendFn(peer.socket, { type: 'room_peers', roomId: next.roomId, peers: peersInNewRoom });
+          const nextScreen = roomScreens.get(next.roomId);
+          if (nextScreen) sendFn(peer.socket, { type: 'media_sync', screen: effectiveScreenForViewer(peer, nextScreen) });
           broadcastSameRoom(next.roomId, (viewer) => ({ type: 'peer_join', peer: publicPeerSummary(viewer, peer) }), id);
           broadcastAll(roomDirectoryPayload());
         } else {
@@ -487,6 +509,38 @@ export function createWorldRoomManager(config, sendFn, life = null) {
         t.seats = t.seats.filter((s) => s !== id);
         t.revision++;
         broadcastSameRoom(peer.transform.roomId, { type: 'table_state', table: t });
+      } else if (msg.type === 'media_sync') {
+        if (config.screenRemotePolicy === 'host-only' && !peer.isHost) {
+          sendFn(peer.socket, { type: 'error', code: 'REMOTE_HOST_ONLY', message: 'Only the host can control shared screens.' });
+          return;
+        }
+        const adultOnly = Boolean(msg.adultOnly);
+        if (adultOnly && (!config.adultEnabled || !peer.adultOptIn)) {
+          sendFn(peer.socket, {
+            type: 'error',
+            code: 'ADULT_SCREEN_DISABLED',
+            message: 'Adult screen playback requires an adult-enabled server and 18+ opt-in.',
+          });
+          return;
+        }
+        const roomId = peer.transform.roomId;
+        const sourceKind = ['channel', 'reel', 'video', 'local'].includes(msg.sourceKind) ? msg.sourceKind : 'channel';
+        const state = {
+          roomId,
+          screenId: String(msg.screenId || 'main-tv').slice(0, 64),
+          sourceKind,
+          mediaId: String(msg.mediaId || 'linden-news').slice(0, 128),
+          title: String(msg.title || 'Screen Broadcast').slice(0, 96),
+          url: typeof msg.url === 'string' && /^(\/api\/media\/file\/[a-f0-9]{16}|https?:\/\/)/.test(msg.url) ? msg.url.slice(0, 512) : '',
+          reel: sourceKind === 'reel' && msg.reel && typeof msg.reel === 'object' ? msg.reel : null,
+          playing: Boolean(msg.playing),
+          positionSec: Number.isFinite(msg.positionSec) ? Math.max(0, Number(msg.positionSec)) : 0,
+          updatedAtMs: Date.now(),
+          adultOnly,
+          updatedBy: peer.name,
+        };
+        roomScreens.set(roomId, state);
+        broadcastSameRoom(roomId, (viewer) => ({ type: 'media_sync', screen: effectiveScreenForViewer(viewer, state) }));
       } else if (msg.type === 'consent_request') {
         const target = peers.get(String(msg.toId || ''));
         if (!target || target.id === id || target.transform.roomId !== peer.transform.roomId) return;

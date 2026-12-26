@@ -30,6 +30,8 @@ export interface BuiltArchitecturalRoom {
   updateTimeOfDay: (minute: number) => void;
   /** Paint what is outside into the windows, where that is worth looking at: from a station, or on another world. */
   showSky: (sky: HeavenlySky) => void;
+  hasTvScreen: boolean;
+  applyScreenTexture: (tex: THREE.Texture | null) => void;
   updateProps: (dt: number, elapsed: number) => void;
   dispose: () => void;
 }
@@ -338,6 +340,35 @@ export function buildArchitecturalRoom(opts: {
     });
   group.add(buildPartsMesh(soft, mats, { bevel: 0.025 }));
 
+  // Mount live VideoTexture / CanvasTexture screen quads flush onto placed TV furniture.
+  const tvScreenMeshes: THREE.Mesh[] = [];
+  const tvScreenMat = new THREE.MeshBasicMaterial({ color: '#1b2638', toneMapped: false });
+  const tvScreenGeomList: THREE.PlaneGeometry[] = [];
+  for (const p of props.filter((q) => q.kind === 'tv')) {
+    const sw = Math.max(0.55, Math.min(p.w * 0.86, 1.15) - 0.06);
+    const sh = 0.56;
+    const geom = new THREE.PlaneGeometry(sw, sh);
+    tvScreenGeomList.push(geom);
+    const mesh = new THREE.Mesh(geom, tvScreenMat);
+    const yaw = (p.turns ?? 0) * (Math.PI / 2);
+    const fwdX = Math.sin(yaw);
+    const fwdZ = Math.cos(yaw);
+    mesh.position.set(p.x + fwdX * 0.042, p.y + 0.83, p.z + fwdZ * 0.042);
+    mesh.rotation.y = yaw;
+    mesh.name = 'world_tv_screen_live';
+    mesh.userData.skipFlat2D = true;
+    tvScreenMeshes.push(mesh);
+    group.add(mesh);
+  }
+  let currentScreenMap: THREE.Texture | null = null;
+  const applyScreenTexture = (tex: THREE.Texture | null) => {
+    if (!tvScreenMeshes.length || tex === currentScreenMap) return;
+    currentScreenMap = tex;
+    tvScreenMat.map = tex;
+    tvScreenMat.color.set(tex ? '#ffffff' : '#1b2638');
+    tvScreenMat.needsUpdate = true;
+  };
+
   // Neutral mod room prop hooks (gated cleanly by adult/room rules inside hook registry)
   const mountedProps: RoomPropInstance[] = [];
   if (enabledPropIds.length > 0) {
@@ -388,11 +419,15 @@ export function buildArchitecturalRoom(opts: {
     },
     updateTimeOfDay,
     showSky,
+    hasTvScreen: tvScreenMeshes.length > 0,
+    applyScreenTexture,
     updateProps: (dt, elapsed) => {
       for (const mp of mountedProps) mp.update?.(dt, elapsed);
     },
     dispose: () => {
       for (const mp of mountedProps) mp.dispose();
+      for (const g of tvScreenGeomList) g.dispose();
+      tvScreenMat.dispose();
       view?.map.dispose();
       view?.material.dispose();
       disposeParts(group);

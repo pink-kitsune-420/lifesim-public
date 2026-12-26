@@ -197,6 +197,32 @@ export interface HostCompanionSnapshot {
   posture: WorldPosture;
 }
 
+export interface SyncedScreenState {
+  roomId: string;
+  screenId: string;
+  sourceKind: 'channel' | 'reel' | 'video' | 'local';
+  mediaId: string;
+  title: string;
+  url: string;
+  reel?: unknown;
+  playing: boolean;
+  positionSec: number;
+  updatedAtMs: number;
+  adultOnly: boolean;
+  updatedBy: string;
+  adultFiltered?: boolean;
+}
+
+export interface ServerMediaItem {
+  id: string;
+  title: string;
+  filename: string;
+  mime: string;
+  sizeBytes: number;
+  adultOnly: boolean;
+  url: string;
+}
+
 export interface ConnectWorldOptions {
   serverUrl: string;
   inviteCode?: string;
@@ -267,6 +293,8 @@ export class WorldMultiplayerClient {
   companions: HostCompanionSnapshot[] = [];
   chat: WorldChatMessage[] = [];
   tables = new Map<string, SyncedTableState>();
+  roomScreens = new Map<string, SyncedScreenState>();
+  private serverHttpBase = '';
   pendingPrompt: ConsentPromptRequest | null = null;
   lastConsentNotice: string | null = null;
   roomDirectory: Record<string, { id: string; name: string; posture: string }[]> = {};
@@ -352,6 +380,7 @@ export class WorldMultiplayerClient {
     this.clothedFallbackActive = !this.adultOptIn;
     this.notify();
 
+    this.serverHttpBase = normalizeServerHttpUrl(opts.serverUrl);
     const ws = new WebSocket(toWebSocketUrl(opts.serverUrl));
     this.ws = ws;
 
@@ -582,6 +611,9 @@ export class WorldMultiplayerClient {
     } else if (type === 'table_state' && msg.table) {
       const t = msg.table as SyncedTableState;
       this.tables.set(t.id, t);
+    } else if (type === 'media_sync' && msg.screen) {
+      const scr = msg.screen as SyncedScreenState;
+      this.roomScreens.set(scr.roomId, scr);
     } else if (type === 'consent_prompt' && msg.request) {
       const req = msg.request as ConsentPromptRequest;
       const sender = this.peers.get(req.fromId);
@@ -741,6 +773,63 @@ export class WorldMultiplayerClient {
     });
   }
 
+  getScreenForRoom(roomId: string): SyncedScreenState | undefined {
+    return this.roomScreens.get(roomId);
+  }
+
+  resolveMediaUrl(relOrAbs: string): string {
+    if (!relOrAbs) return '';
+    if (/^https?:\/\//i.test(relOrAbs) || /^blob:/i.test(relOrAbs)) return relOrAbs;
+    return this.serverHttpBase ? `${this.serverHttpBase}${relOrAbs}` : relOrAbs;
+  }
+
+  sendMediaSync(payload: {
+    roomId: string;
+    screenId: string;
+    sourceKind: 'channel' | 'reel' | 'video' | 'local';
+    mediaId: string;
+    title: string;
+    url: string;
+    reel?: unknown;
+    playing: boolean;
+    positionSec: number;
+    adultOnly: boolean;
+  }): void {
+    this.send({ type: 'media_sync', ...payload });
+  }
+
+  async fetchServerMediaList(includeAdult: boolean): Promise<{ enabled: boolean; allowUpload: boolean; items: ServerMediaItem[] }> {
+    if (!this.serverHttpBase) return { enabled: false, allowUpload: false, items: [] };
+    try {
+      const q = includeAdult ? '?adult=1' : '';
+      const res = await fetch(`${this.serverHttpBase}/api/media/list${q}`, { cache: 'no-store' });
+      if (!res.ok) return { enabled: false, allowUpload: false, items: [] };
+      const data = (await res.json()) as { enabled?: boolean; allowUpload?: boolean; items?: ServerMediaItem[] };
+      return { enabled: Boolean(data.enabled), allowUpload: Boolean(data.allowUpload), items: Array.isArray(data.items) ? data.items : [] };
+    } catch {
+      return { enabled: false, allowUpload: false, items: [] };
+    }
+  }
+
+  async uploadServerMedia(filename: string, blob: Blob, adultOnly = false): Promise<{ ok: boolean; item?: ServerMediaItem; error?: string }> {
+    if (!this.serverHttpBase) return { ok: false, error: 'Not connected to a world server.' };
+    try {
+      const res = await fetch(`${this.serverHttpBase}/api/media/upload`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': blob.type || 'video/webm',
+          'X-Media-Name': filename,
+          ...(adultOnly ? { 'X-Media-Adult': '1' } : {}),
+        },
+        body: blob,
+      });
+      const data = (await res.json()) as { ok?: boolean; item?: ServerMediaItem; error?: string };
+      return res.ok && data.ok ? { ok: true, item: data.item } : { ok: false, error: data.error || `HTTP ${res.status}` };
+    } catch (err) {
+      return { ok: false, error: String(err instanceof Error ? err.message : err) };
+    }
+  }
+
   /** Leave. `because`: why, when it wasn't the player's wish. */
   disconnect(because?: string): void {
     const ws = this.ws;
@@ -756,6 +845,7 @@ export class WorldMultiplayerClient {
     this.fastForwardActive = false;
     this.skipStatus = { activeCount: 0, skippableCount: 0, required: 0, earliestEnd: null, peers: [] };
     this.peers.clear();
+    this.roomScreens.clear();
     this.companions = [];
     this.pendingPrompt = null;
     if (ws && (ws.readyState === WebSocket.OPEN || ws.readyState === WebSocket.CONNECTING)) {

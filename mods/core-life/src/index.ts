@@ -2081,3 +2081,4 @@ export * from './grounds';
 export * from './landmarks';
 export * from './town-life';
 export * from './bio-extensions';
+export * from './media-studio';

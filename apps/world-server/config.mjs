@@ -27,6 +27,11 @@ export const DEFAULT_WORLD_CONFIG = Object.freeze({
   serverNotice: 'Respect room boundaries, mutual consent, and host guidelines.',
   savePath: '',
   serveWebDir: '',
+  /** Optional directory for HTTP Range byte-streamed videos (never enabled unless explicitly configured). */
+  mediaDir: '',
+  allowMediaUpload: false,
+  mediaMaxUploadMb: 40,
+  screenRemotePolicy: 'open', // 'open' | 'host-only'
   /** Which world to host a life in (play.ts): a setting, or one of its scenarios. */
   world: '',
 });
@@ -100,6 +105,10 @@ export function loadWorldConfig(argv = process.argv.slice(2), env = process.env)
     else if (arg === '--save' && argv[i + 1]) cfg.savePath = String(argv[++i]);
     else if (arg === '--world' && argv[i + 1]) cfg.world = String(argv[++i]);
     else if (arg === '--day-length' && argv[i + 1]) cfg.dayLengthMinutes = Number(argv[++i]);
+    else if (arg === '--media-dir' && argv[i + 1]) cfg.mediaDir = String(argv[++i]);
+    else if (arg === '--allow-media-upload') cfg.allowMediaUpload = true;
+    else if (arg === '--media-max-upload-mb' && argv[i + 1]) cfg.mediaMaxUploadMb = Number(argv[++i]);
+    else if (arg === '--screen-remote' && argv[i + 1]) cfg.screenRemotePolicy = String(argv[++i]);
   }
 
   if (env.WORLD_PORT !== undefined) cfg.port = Number(env.WORLD_PORT);
@@ -110,6 +119,11 @@ export function loadWorldConfig(argv = process.argv.slice(2), env = process.env)
   if (env.WORLD_SERVE_WEB) cfg.serveWebDir = env.WORLD_SERVE_WEB;
   if (env.WORLD_SAVE_PATH) cfg.savePath = env.WORLD_SAVE_PATH;
   if (env.WORLD_WORLD) cfg.world = env.WORLD_WORLD;
+  if (env.WORLD_MEDIA_DIR) cfg.mediaDir = env.WORLD_MEDIA_DIR;
+  if (env.WORLD_ALLOW_MEDIA_UPLOAD !== undefined)
+    cfg.allowMediaUpload = env.WORLD_ALLOW_MEDIA_UPLOAD === '1' || env.WORLD_ALLOW_MEDIA_UPLOAD === 'true';
+  if (env.WORLD_MEDIA_MAX_UPLOAD_MB !== undefined) cfg.mediaMaxUploadMb = Number(env.WORLD_MEDIA_MAX_UPLOAD_MB);
+  if (env.WORLD_SCREEN_REMOTE) cfg.screenRemotePolicy = env.WORLD_SCREEN_REMOTE;
   if (env.WORLD_DAY_LENGTH_MINUTES !== undefined) cfg.dayLengthMinutes = Number(env.WORLD_DAY_LENGTH_MINUTES);
   if (env.WORLD_SKIP_VOTE_POLICY) cfg.skipVotePolicy = env.WORLD_SKIP_VOTE_POLICY;
   if (env.WORLD_AFK_TIMEOUT_SEC !== undefined) cfg.afkTimeoutSec = Number(env.WORLD_AFK_TIMEOUT_SEC);
@@ -123,6 +137,8 @@ export function loadWorldConfig(argv = process.argv.slice(2), env = process.env)
   cfg.skipVotePolicy = cfg.skipVotePolicy === 'majority' ? 'majority' : 'all';
   cfg.afkTimeoutSec = Math.max(15, Math.min(3600, Math.round(Number(cfg.afkTimeoutSec) || 120)));
   cfg.fastForwardRateMinPerSec = Math.max(5, Math.min(240, Number(cfg.fastForwardRateMinPerSec) || 60));
+  cfg.mediaMaxUploadMb = Math.max(1, Math.min(256, Math.round(Number(cfg.mediaMaxUploadMb) || 40)));
+  cfg.screenRemotePolicy = cfg.screenRemotePolicy === 'host-only' ? 'host-only' : 'open';
   if (!['local', 'lan', 'dedicated'].includes(cfg.bindMode)) cfg.bindMode = 'local';
   if (!['base-only', 'adult-opt-in-clothed-fallback'].includes(cfg.editionPolicy)) {
     cfg.editionPolicy = cfg.adultEnabled ? 'adult-opt-in-clothed-fallback' : 'base-only';

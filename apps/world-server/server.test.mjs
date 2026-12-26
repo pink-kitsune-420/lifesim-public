@@ -320,3 +320,102 @@ test('world-server synchronizes canonical worldTime and consensus auto-skip fast
     await srv.close();
   }
 });
+
+test('media library supports HTTP Range 206 streaming, upload, adult filtering, and room media_sync watch-party', async () => {
+  const { mkdtempSync, mkdirSync, writeFileSync, rmSync } = await import('node:fs');
+  const { tmpdir } = await import('node:os');
+  const path = (await import('node:path')).default;
+  const dir = mkdtempSync(path.join(tmpdir(), 'lifesim-media-'));
+  try {
+    mkdirSync(path.join(dir, 'adult'), { recursive: true });
+    writeFileSync(path.join(dir, 'demo-clip.webm'), Buffer.from('0123456789abcdefWEBMDATA'));
+    writeFileSync(path.join(dir, 'adult', 'private-clip.webm'), Buffer.from('ADULTCONTENTBYTES'));
+
+    const srv = createWorldServer({
+      port: 0,
+      bindMode: 'local',
+      mediaDir: dir,
+      allowMediaUpload: true,
+      adultEnabled: true,
+      screenRemotePolicy: 'host-only',
+    });
+    const port = await srv.listen(0, '127.0.0.1');
+    const base = `http://127.0.0.1:${port}`;
+    try {
+      const listPub = await (await fetch(`${base}/api/media/list`)).json();
+      assert.equal(listPub.enabled, true);
+      assert.equal(listPub.allowUpload, true);
+      assert.equal(listPub.items.length, 1);
+      assert.equal(listPub.items[0].adultOnly, false);
+
+      const listAdult = await (await fetch(`${base}/api/media/list?adult=1`)).json();
+      assert.equal(listAdult.items.length, 2);
+
+      // HTTP Range 206 partial content
+      const rRes = await fetch(`${base}${listPub.items[0].url}`, { headers: { Range: 'bytes=0-9' } });
+      assert.equal(rRes.status, 206);
+      assert.equal(rRes.headers.get('accept-ranges'), 'bytes');
+      assert.equal(await rRes.text(), '0123456789');
+
+      // Upload sanitized webm
+      const upRes = await fetch(`${base}/api/media/upload`, {
+        method: 'POST',
+        headers: { 'X-Media-Name': '../my-movie.webm' },
+        body: Buffer.from('UPLOADEDWEBM'),
+      });
+      assert.equal(upRes.status, 201);
+      const upJson = await upRes.json();
+      assert.equal(upJson.ok, true);
+      assert.ok(upJson.item.url.startsWith('/api/media/file/'));
+
+      // WebSocket room media_sync + host-only + adult filtering
+      const wsUrl = `ws://127.0.0.1:${port}/ws`;
+      const host = await openWs(wsUrl);
+      host.ws.send(
+        JSON.stringify({
+          type: 'hello',
+          confirmedAdult18: true,
+          confirmedHostTrust: true,
+          claimHost: true,
+          adultOptIn: true,
+          card: { name: 'Host' },
+        }),
+      );
+      await host.nextMsg((m) => m.type === 'welcome');
+
+      const guest = await openWs(wsUrl);
+      guest.ws.send(
+        JSON.stringify({
+          type: 'hello',
+          confirmedAdult18: true,
+          confirmedHostTrust: true,
+          adultOptIn: false,
+          card: { name: 'Guest' },
+        }),
+      );
+      await guest.nextMsg((m) => m.type === 'welcome');
+
+      // Non-host blocked in host-only mode
+      guest.ws.send(JSON.stringify({ type: 'media_sync', sourceKind: 'channel', mediaId: 'arcade-live', title: 'Arcade', playing: true }));
+      const err = await guest.nextMsg((m) => m.type === 'error' && m.code === 'REMOTE_HOST_ONLY');
+      assert.equal(err.code, 'REMOTE_HOST_ONLY');
+
+      // Host broadcasts adult-only screen -> guest without adultOptIn receives Standby Screen filter
+      host.ws.send(
+        JSON.stringify({ type: 'media_sync', sourceKind: 'channel', mediaId: 'adult-ch', title: 'Late Night', playing: true, adultOnly: true }),
+      );
+      const hostSync = await host.nextMsg((m) => m.type === 'media_sync');
+      const guestSync = await guest.nextMsg((m) => m.type === 'media_sync');
+      assert.equal(hostSync.screen.mediaId, 'adult-ch');
+      assert.equal(guestSync.screen.adultFiltered, true);
+      assert.equal(guestSync.screen.title, 'Standby Screen');
+
+      host.ws.close();
+      guest.ws.close();
+    } finally {
+      await srv.close();
+    }
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
