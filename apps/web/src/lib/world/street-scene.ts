@@ -16,13 +16,36 @@ import { rideLook, type RideSpec, type RideState } from './vehicles';
 /** How far around the player the street is built. */
 const DRAW_RANGE_M = 78;
 
+/** How far around the player building name signs stay visible. */
+const SIGN_RANGE_M = 55;
+
+interface QuadBatch {
+  items: OutdoorObject[];
+  minX: number;
+  maxX: number;
+  minZ: number;
+  maxZ: number;
+  batch: THREE.Group;
+  individuals: { o: OutdoorObject; mesh: THREE.Group }[] | null;
+  individualsGroup: THREE.Group | null;
+  split: boolean;
+}
+
+interface SignEntry {
+  o: OutdoorObject;
+  mesh: THREE.Mesh;
+  visibleByDist: boolean;
+}
+
 interface BuiltChunk {
   /** What it was built from: another once a tree has been cut there. */
   of: OutdoorChunk;
   group: THREE.Group;
   ground: THREE.Object3D;
-  buildings: { o: OutdoorObject; mesh: THREE.Group }[];
-  signs: THREE.Mesh[];
+  quads: QuadBatch[];
+  modular: { o: OutdoorObject; mesh: THREE.Group }[];
+  signs: SignEntry[];
+  signById: Map<string, SignEntry>;
   /** What its lamps throw on the ground. */
   light: THREE.InstancedMesh | null;
 }
@@ -37,20 +60,20 @@ export function signSpot(o: Pick<OutdoorObject, 'parts' | 'd'>, side: 1 | -1): {
 function signMesh(o: OutdoorObject, chunk: OutdoorChunk): THREE.Mesh | null {
   if (!o.label || o.kind !== 'building' || typeof document === 'undefined') return null;
   const canvas = document.createElement('canvas');
-  canvas.width = 512;
-  canvas.height = 52;
+  canvas.width = 256;
+  canvas.height = 32;
   const ctx = canvas.getContext('2d');
   if (!ctx) return null;
   ctx.fillStyle = '#fff3d6';
-  ctx.font = '700 38px Georgia, serif';
+  ctx.font = '700 22px Georgia, serif';
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
-  ctx.fillText(o.label, 256, 28, 490);
+  ctx.fillText(o.label, 128, 17, 244);
   const map = new THREE.CanvasTexture(canvas);
   map.colorSpace = THREE.SRGBColorSpace;
   map.anisotropy = 4;
   const w = Math.min(o.w - 0.8, 5.6);
-  const mesh = new THREE.Mesh(new THREE.PlaneGeometry(w, w * (52 / 512)), new THREE.MeshBasicMaterial({ map, transparent: true }));
+  const mesh = new THREE.Mesh(new THREE.PlaneGeometry(w, w * (32 / 256)), new THREE.MeshBasicMaterial({ map, transparent: true }));
   const door = chunk.doors.find((d) => d.placeId === o.placeId);
   const side = door && door.z < o.z ? (-1 as const) : (1 as const);
   const at = signSpot(o, side);
@@ -67,7 +90,12 @@ export class StreetScene {
   private craft: CraftMesh | null = null;
   private rideMode = '';
   private version = 0;
+  private chunksVersion = 0;
+  private lastSignAt: { x: number; z: number } | null = null;
+  private lastReveal: { cx: number; cy: number; cz: number; tx: number; ty: number; tz: number; v: number } | null = null;
   private hidden: THREE.Object3D[] = [];
+  private hiddenSigns: SignEntry[] = [];
+  private splitQuads: QuadBatch[] = [];
   private readonly cutMeshes = new Map<string, { key: string; group: THREE.Group }>();
   private readonly far = new FarMountains();
   private readonly heavens = new Heavens();
@@ -109,7 +137,21 @@ export class StreetScene {
       this.chunks.delete(key);
       changed = true;
     }
-    if (changed) world.unloadFar({ x, y: 0, z }, 3);
+    if (changed) {
+      this.chunksVersion++;
+      this.lastSignAt = null;
+      world.unloadFar({ x, y: 0, z }, 3);
+    }
+    if (!this.lastSignAt || Math.hypot(x - this.lastSignAt.x, z - this.lastSignAt.z) > 4) {
+      this.lastSignAt = { x, z };
+      for (const built of this.chunks.values()) {
+        for (const s of built.signs) {
+          const vis = Math.abs(s.o.x - x) <= SIGN_RANGE_M && Math.abs(s.o.z - z) <= SIGN_RANGE_M;
+          s.visibleByDist = vis;
+          if (!this.hiddenSigns.includes(s)) s.mesh.visible = vis;
+        }
+      }
+    }
     return changed;
   }
 
@@ -146,18 +188,47 @@ export class StreetScene {
     group.add(ground, loose);
     const light = this.lamps.over(c.objects.filter((o) => o.kind === 'street-lamp' && !o.unlit));
     if (light) group.add(light);
-    const buildings: BuiltChunk['buildings'] = [];
-    const signs: THREE.Mesh[] = [];
+    const quads: QuadBatch[] = [];
+    const modular: BuiltChunk['modular'] = [];
+    const signs: SignEntry[] = [];
+    const signById = new Map<string, SignEntry>();
+    const quadBuckets = new Map<string, OutdoorObject[]>();
     for (const o of c.objects) {
       if (o.kind !== 'building') continue;
-      const mesh = buildPartsMesh([o], this.mats);
       const sign = signMesh(o, c);
       if (sign) {
-        mesh.add(sign);
-        signs.push(sign);
+        const entry: SignEntry = { o, mesh: sign, visibleByDist: true };
+        signs.push(entry);
+        signById.set(o.id, entry);
+        group.add(sign);
       }
-      buildings.push({ o, mesh });
-      group.add(mesh);
+      if (o.houseFall !== undefined) {
+        const mesh = buildPartsMesh([o], this.mats);
+        modular.push({ o, mesh });
+        group.add(mesh);
+      } else {
+        const qx = Math.floor(o.x / 96);
+        const qz = Math.floor(o.z / 96);
+        const qk = `${qx}:${qz}`;
+        let list = quadBuckets.get(qk);
+        if (!list) quadBuckets.set(qk, (list = []));
+        list.push(o);
+      }
+    }
+    for (const items of quadBuckets.values()) {
+      let minX = Infinity;
+      let maxX = -Infinity;
+      let minZ = Infinity;
+      let maxZ = -Infinity;
+      for (const o of items) {
+        minX = Math.min(minX, o.x - o.w / 2);
+        maxX = Math.max(maxX, o.x + o.w / 2);
+        minZ = Math.min(minZ, o.z - o.d / 2);
+        maxZ = Math.max(maxZ, o.z + o.d / 2);
+      }
+      const batch = buildPartsMesh(items, this.mats);
+      group.add(batch);
+      quads.push({ items, minX, maxX, minZ, maxZ, batch, individuals: null, individualsGroup: null, split: false });
     }
     group.traverse((n) => {
       n.userData.skipFlat2D = true;
@@ -165,48 +236,120 @@ export class StreetScene {
       n.updateMatrix();
     });
     this.group.add(group);
-    this.chunks.set(c.key, { of: c, group, ground, buildings, signs, light });
+    this.chunks.set(c.key, { of: c, group, ground, quads, modular, signs, signById, light });
   }
 
   /** Hide buildings standing between the camera and the player. */
   revealPlayer(cam: THREE.Vector3, target: THREE.Vector3): void {
+    const lr = this.lastReveal;
+    if (
+      lr &&
+      lr.v === this.chunksVersion &&
+      Math.abs(cam.x - lr.cx) < 0.05 &&
+      Math.abs(cam.y - lr.cy) < 0.05 &&
+      Math.abs(cam.z - lr.cz) < 0.05 &&
+      Math.abs(target.x - lr.tx) < 0.05 &&
+      Math.abs(target.y - lr.ty) < 0.05 &&
+      Math.abs(target.z - lr.tz) < 0.05
+    )
+      return;
+    this.lastReveal = { cx: cam.x, cy: cam.y, cz: cam.z, tx: target.x, ty: target.y, tz: target.z, v: this.chunksVersion };
+
     for (const m of this.hidden) m.visible = true;
     this.hidden = [];
+    for (const s of this.hiddenSigns) s.mesh.visible = s.visibleByDist;
+    this.hiddenSigns = [];
+    const activeSplit = new Set<QuadBatch>();
     const activeCuts = new Set<string>();
     const feet = { x: target.x, y: target.y - 1, z: target.z };
     const camDir = { x: cam.x - target.x, z: cam.z - target.z };
     const p = new THREE.Vector3();
-    for (const { buildings } of this.chunks.values())
-      for (const { o, mesh } of buildings) {
+    const blocks = (o: OutdoorObject): boolean => {
+      for (let i = 1; i <= 20; i++) {
+        p.lerpVectors(target, cam, i / 20);
+        if (p.y > o.y + o.h + 0.5 || Math.abs(p.x - o.x) > o.w / 2 + 0.6 || Math.abs(p.z - o.z) > o.d / 2 + 0.6) continue;
+        return true;
+      }
+      return false;
+    };
+    for (const { quads, modular, signById, group } of this.chunks.values()) {
+      for (const { o, mesh } of modular) {
         if (Math.abs(o.x - target.x) > 45 || Math.abs(o.z - target.z) > 45) continue;
-        if (o.houseFall !== undefined) {
-          const cut = splitHouseCut(o, feet, camDir);
-          if (!cut) continue;
-          activeCuts.add(o.id);
-          mesh.visible = false;
-          this.hidden.push(mesh);
-          const prev = this.cutMeshes.get(o.id);
-          if (prev?.key === cut.key) {
-            prev.group.visible = true;
-          } else {
-            if (prev) {
-              this.group.remove(prev.group);
-              disposeParts(prev.group);
-            }
-            const group = buildPartsMesh([{ ...o, parts: [...cut.behind, ...cut.front] }], this.mats);
-            this.group.add(group);
-            this.cutMeshes.set(o.id, { key: cut.key, group });
-          }
-          continue;
+        const cut = splitHouseCut(o, feet, camDir);
+        if (!cut) continue;
+        activeCuts.add(o.id);
+        mesh.visible = false;
+        this.hidden.push(mesh);
+        const s = signById.get(o.id);
+        if (s) {
+          s.mesh.visible = false;
+          this.hiddenSigns.push(s);
         }
-        for (let i = 1; i <= 20; i++) {
-          p.lerpVectors(target, cam, i / 20);
-          if (p.y > o.y + o.h + 0.5 || Math.abs(p.x - o.x) > o.w / 2 + 0.6 || Math.abs(p.z - o.z) > o.d / 2 + 0.6) continue;
-          mesh.visible = false;
-          this.hidden.push(mesh);
-          break;
+        const prev = this.cutMeshes.get(o.id);
+        if (prev?.key === cut.key) {
+          prev.group.visible = true;
+        } else {
+          if (prev) {
+            this.group.remove(prev.group);
+            disposeParts(prev.group);
+          }
+          const cutGroup = buildPartsMesh([{ ...o, parts: [...cut.behind, ...cut.front] }], this.mats);
+          this.group.add(cutGroup);
+          this.cutMeshes.set(o.id, { key: cut.key, group: cutGroup });
         }
       }
+      for (const q of quads) {
+        if (q.maxX < target.x - 45 || q.minX > target.x + 45 || q.maxZ < target.z - 45 || q.minZ > target.z + 45) continue;
+        let blockedIds: Set<string> | null = null;
+        for (const o of q.items) {
+          if (Math.abs(o.x - target.x) > 45 || Math.abs(o.z - target.z) > 45) continue;
+          if (!blocks(o)) continue;
+          if (!blockedIds) blockedIds = new Set();
+          blockedIds.add(o.id);
+        }
+        if (!blockedIds) continue;
+        activeSplit.add(q);
+        if (!q.individuals || !q.individualsGroup) {
+          const ig = new THREE.Group();
+          const inds: { o: OutdoorObject; mesh: THREE.Group }[] = [];
+          for (const o of q.items) {
+            const mesh = buildPartsMesh([o], this.mats);
+            inds.push({ o, mesh });
+            ig.add(mesh);
+          }
+          ig.traverse((n) => {
+            n.userData.skipFlat2D = true;
+            n.matrixAutoUpdate = false;
+            n.updateMatrix();
+          });
+          group.add(ig);
+          q.individuals = inds;
+          q.individualsGroup = ig;
+        }
+        if (!q.split) {
+          q.batch.visible = false;
+          q.individualsGroup.visible = true;
+          q.split = true;
+        }
+        for (const ind of q.individuals) {
+          if (!blockedIds.has(ind.o.id)) continue;
+          ind.mesh.visible = false;
+          this.hidden.push(ind.mesh);
+          const s = signById.get(ind.o.id);
+          if (s) {
+            s.mesh.visible = false;
+            this.hiddenSigns.push(s);
+          }
+        }
+      }
+    }
+    for (const q of this.splitQuads) {
+      if (activeSplit.has(q)) continue;
+      q.batch.visible = true;
+      if (q.individualsGroup) q.individualsGroup.visible = false;
+      q.split = false;
+    }
+    this.splitQuads = [...activeSplit];
     for (const [id, entry] of this.cutMeshes) {
       if (!activeCuts.has(id)) entry.group.visible = false;
     }
@@ -296,11 +439,11 @@ export class StreetScene {
       this.lamps.drop(built.light);
     }
     for (const s of built.signs) {
-      const m = s.material as THREE.MeshBasicMaterial;
+      const m = s.mesh.material as THREE.MeshBasicMaterial;
       m.map?.dispose();
       m.dispose();
     }
-    for (const b of built.buildings) {
+    for (const b of built.modular) {
       const cut = this.cutMeshes.get(b.o.id);
       if (cut) {
         this.group.remove(cut.group);
@@ -308,7 +451,10 @@ export class StreetScene {
         this.cutMeshes.delete(b.o.id);
       }
     }
+    this.splitQuads = this.splitQuads.filter((q) => !built.quads.includes(q));
+    this.hiddenSigns = this.hiddenSigns.filter((s) => !built.signs.includes(s));
     disposeParts(built.group);
+    this.lastReveal = null;
   }
 
   dispose(): void {

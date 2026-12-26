@@ -4,7 +4,7 @@
   import { skylineAt } from '../../lib/world/skyline';
   import { talkPartnerOf } from '../../lib/world/world-talk';
   import { onDestroy, onMount, untrack } from 'svelte';
-  import { isTree } from '../../lib/world/open-world';
+  import { isTree, type OutdoorObject } from '../../lib/world/open-world';
   import { figureKeyOf, isAdultHooksAllowed, roomsOfPlace, treeId } from '@lifesim/bundled';
   import { ADULT_AGE } from '@lifesim/engine';
   import { currentArtStyle } from '../../lib/art-style.svelte';
@@ -734,6 +734,8 @@
     let animElapsed = 0;
     let lastDrawMs = 0;
     let lastCostMs = 0;
+    let lastTrafficDrawMs = 0;
+    const cutCache = new WeakMap<OutdoorObject, { key: string; cut: ReturnType<typeof splitHouseCut> }>();
     let cameraMoving = false;
     /** Something is still turning round or fading. */
     let settling = false;
@@ -761,7 +763,7 @@
       }
       if (!worldCtrl) return;
       worldCtrl.setWearMode(activeWear);
-      worldCtrl.syncFromGame(false);
+      worldCtrl.syncFromGame(false, session.version);
       const zone = worldCtrl.getZone();
       if (zone.zoneId !== builtZoneId && worldCtrl.climbed.count !== climbs) {
         // Up or down the stairs: the same step seen the same way, with the other room round it.
@@ -911,9 +913,13 @@
       );
       if (
         senseMoves ||
-        (zone.kind === 'exterior' && trafficOf(session.game!.world).cars.some((c) => c.speed > 0 && Math.hypot(c.x - player.x, c.z - player.z) < 90))
-      )
+        (zone.kind === 'exterior' &&
+          nowMs - lastTrafficDrawMs >= 33 &&
+          trafficOf(session.game!.world).cars.some((c) => c.speed > 0 && Math.hypot(c.x - player.x, c.z - player.z) < 65))
+      ) {
+        lastTrafficDrawMs = nowMs;
         dirty = true;
+      }
       wasAt = { x: hub.x, z: hub.z };
       // The player and their surroundings, as the view sees them.
       const me = turnBody(hub, turn);
@@ -1358,7 +1364,13 @@
           // Modular player-built house: per-piece cutaway (Step 4) — keep floor, back/side walls, stairs & ladders 100% solid.
           if (o.houseFall !== undefined) {
             const camDir = spin ? { x: -spin.sin, z: spin.cos } : { x: 0, z: 1 };
-            const cut = splitHouseCut(o, cover, camDir);
+            const cutKey = `${Math.round(cover.x * 4)},${Math.round(cover.y * 4)},${Math.round(cover.z * 4)}|${Math.round(camDir.x * 20)},${Math.round(camDir.z * 20)}`;
+            let cached = cutCache.get(o);
+            if (!cached || cached.key !== cutKey) {
+              cached = { key: cutKey, cut: splitHouseCut(o, cover, camDir) };
+              cutCache.set(o, cached);
+            }
+            const cut = cached.cut;
             if (cut) {
               const paintHalf = (parts: typeof o.parts) => () => {
                 if (cutAt) {

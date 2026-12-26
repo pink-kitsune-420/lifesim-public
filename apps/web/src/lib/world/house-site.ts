@@ -101,11 +101,29 @@ export function housesAbout(game: Game, ctrl: WorldController, everything: boole
     });
   return out;
 }
+let lastLandAhead: { gx: number; gz: number; houses: unknown; townPlan: unknown; world: unknown; spot: LandSpot | null } | null = null;
 /** Land right in front of whoever is walking about. */
 export function landAhead(game: Game, ctrl: WorldController): LandSpot | null {
   const me = ctrl.getPlayer();
   if (!game.content.isLoaded('building') || ctrl.getOpenWorld().chunkAt(me.x, me.z).town) return null;
-  return landAround(game.world, me.x + Math.sin(me.yawRad) * 5, me.z + Math.cos(me.yawRad) * 5);
+  const tx = me.x + Math.sin(me.yawRad) * 5;
+  const tz = me.z + Math.cos(me.yawRad) * 5;
+  const gx = Math.round(tx / 2);
+  const gz = Math.round(tz / 2);
+  const houses = game.world.flags.houses;
+  const townPlan = game.world.flags.townPlan;
+  if (
+    lastLandAhead &&
+    lastLandAhead.world === game.world &&
+    lastLandAhead.gx === gx &&
+    lastLandAhead.gz === gz &&
+    lastLandAhead.houses === houses &&
+    lastLandAhead.townPlan === townPlan
+  )
+    return lastLandAhead.spot;
+  const spot = landAround(game.world, tx, tz);
+  lastLandAhead = { gx, gz, houses, townPlan, world: game.world, spot };
+  return spot;
 }
 let nearby: { key: string; spot: LandSpot | null } | null = null;
 function roomNear(game: Game, district: string | undefined): LandSpot | null {

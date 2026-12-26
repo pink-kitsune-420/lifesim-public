@@ -91,13 +91,22 @@ function townBy(world: World, cx: number, cy: number): Id | null {
   return best && best.far <= 4.5 ? best.id : null;
 }
 
-const houseKey = (world: World): string =>
-  Object.values(housesOf(world))
-    .map((h) => {
-      const b = houseBox(h);
-      return `${h.id}/${b.w}/${b.d}`;
-    })
-    .join('|');
+const houseKeyCache = new WeakMap<object, string>();
+const houseKey = (world: World): string => {
+  const raw = world.flags.houses as unknown as object | undefined;
+  if (!raw || typeof raw !== 'object') return '';
+  let cached = houseKeyCache.get(raw);
+  if (cached === undefined) {
+    cached = Object.values(housesOf(world))
+      .map((h) => {
+        const b = houseBox(h);
+        return `${h.id}/${b.w}/${b.d}`;
+      })
+      .join('|');
+    houseKeyCache.set(raw, cached);
+  }
+  return cached;
+};
 
 const tidy = (n: number) => Math.round(n * 2) / 2;
 let last: { key: string; world: World; spot: LandSpot | null } | null = null;

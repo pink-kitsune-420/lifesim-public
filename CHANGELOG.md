@@ -359,6 +359,14 @@ Each mod also carries its own semver in its definition; breaking data changes sh
 
 ### Changed
 
+- **Smoother streets and fewer draw calls.** Non-modular buildings in 3D/2.5D are now batched into 96 m quadrants (splitting lazily only
+  when `revealPlayer` needs to hide a blocking building), building name signs use smaller distance-culled textures (55 m), and
+  `revealPlayer` caches its last camera/target check. Per-frame `open.refresh()`, `syncOutside()` zone/door/station/resident rescans,
+  `landAhead`, `houseKey`, `splitHouseCut`, and HUD status comparisons (`updateAdrift`/`updateDrone`) are now gated or cached instead of
+  re-running 60×/sec, cutting Linden City 3D idle draw calls by **~31%** (307.7 → 212.7) and SwiftShader p50 frame time by **~41%**
+  (339.1 → 198.4 ms). Also fixed `open-world.ts` initial `houseLook` site cache mode and added `flags.cargo` to `lyingAbout()` cache
+  invalidation, hoisted per-frame Three.js scratch objects, tightened adaptive shadow downscaling, and throttled idle 2D traffic redraws
+  to 30 fps within 65 m.
 - What you start a life in is called a game pack now, so that "world" can mean a planet or place inside one. Game packs on the title screen are grouped by what they are like: Modern living, Medieval fantasy, Post-apocalyptic, Space, and your own.
 - **People move better in 3D.** Walking and running take longer strides, with feet that stay where they land. In a fight the
   whole body turns into a blow, steps, staggers, kneels and falls.

@@ -721,6 +721,18 @@ export class WorldController {
   /** Game minutes per second of movement, and whether the game's own clock is counting them. */
   private clock = { minutesPerSecond: 0.2, running: true };
   private things: { key: unknown[]; list: LooseThing[] } | null = null;
+  private lastSyncVersion: number | undefined = undefined;
+  private lastSyncInteriorMode: string = '';
+  private lastRefreshMs = -Infinity;
+  private lastOutsideScan: {
+    x: number;
+    y: number;
+    z: number;
+    atMs: number;
+    zoneId: string;
+    version: number;
+    interiorMode: string;
+  } | null = null;
   private readonly height: Height;
   /** Whether they can go out of their depth, looked up now and then, and what was last said about it. */
   private swim: { can: Swim; dive: Dive; age: number; hushed: number; warned: boolean; gasping: boolean } = {
@@ -1577,6 +1589,7 @@ export class WorldController {
       this.outside.open.version,
       this.game.player.location,
       flags.boats,
+      flags.cargo,
       flags.beds,
       flags.weather,
       flags.hulls,
@@ -2688,7 +2701,7 @@ export class WorldController {
   }
 
   /** Synchronize the active Place, RoomDef, Spot, and live NPC positions from `session.game`. */
-  syncFromGame(snapPlayerToSpot = false): void {
+  syncFromGame(snapPlayerToSpot = false, gameVersion?: number): void {
     const place = this.game.world.places[this.game.player.location];
     if (!place) return;
     const room = currentRoomOf(this.game, place.id) ?? roomsOfPlace(place)[0];
@@ -2719,7 +2732,7 @@ export class WorldController {
     }
     if (!room || out.active || walkInHouse) {
       out.active = true;
-      this.syncOutside(place, snapPlayerToSpot);
+      this.syncOutside(place, snapPlayerToSpot, gameVersion);
       return;
     }
     const fp = floorplanOfPlace(place);
@@ -2777,20 +2790,35 @@ export class WorldController {
   }
 
   /** The street around the player, shaped like a room so every stage can use it the same way. */
-  private syncOutside(place: Place, snap: boolean): void {
+  private syncOutside(place: Place, snap: boolean, gameVersion?: number): void {
     const out = this.outside;
-    if (out.open.refresh()) {
-      this.things = null;
-      if (
-        out.open.blocked(
-          out.ride ? out.x : this.player.x,
-          out.ride ? out.z : this.player.z,
-          0.3,
-          out.ride ? out.ride.state.y : this.height.aloft || this.height.diving || out.up > 0.3 ? this.height.y : undefined,
-          (out.ride && byOf(out.ride)) ?? this.byNow(),
+    const nowMs = typeof performance !== 'undefined' ? performance.now() : Date.now();
+    const interiorMode = out.open.getInteriorMode();
+    let refreshed = false;
+    if (
+      snap ||
+      gameVersion === undefined ||
+      gameVersion !== this.lastSyncVersion ||
+      interiorMode !== this.lastSyncInteriorMode ||
+      nowMs - this.lastRefreshMs > 1000
+    ) {
+      this.lastSyncVersion = gameVersion;
+      this.lastSyncInteriorMode = interiorMode;
+      this.lastRefreshMs = nowMs;
+      refreshed = true;
+      if (out.open.refresh()) {
+        this.things = null;
+        if (
+          out.open.blocked(
+            out.ride ? out.x : this.player.x,
+            out.ride ? out.z : this.player.z,
+            0.3,
+            out.ride ? out.ride.state.y : this.height.aloft || this.height.diving || out.up > 0.3 ? this.height.y : undefined,
+            (out.ride && byOf(out.ride)) ?? this.byNow(),
+          )
         )
-      )
-        snap = true;
+          snap = true;
+      }
     }
     this.zoneKey = '';
     this.bare = null;
@@ -2810,9 +2838,27 @@ export class WorldController {
       if (out.ride?.spec.deck) this.standAboard();
     }
     const { x, z } = this.player;
+    const zoneId = `outside:${place.id}`;
+    const scan = this.lastOutsideScan;
+    if (
+      !snap &&
+      !refreshed &&
+      this.zone?.kind === 'exterior' &&
+      this.zone.zoneId === zoneId &&
+      gameVersion !== undefined &&
+      scan &&
+      gameVersion === scan.version &&
+      interiorMode === scan.interiorMode &&
+      Math.hypot(x - scan.x, z - scan.z) <= 0.35 &&
+      Math.abs(this.player.y - scan.y) <= 0.35 &&
+      nowMs - scan.atMs <= 250
+    ) {
+      return;
+    }
+    this.lastOutsideScan = { x, y: this.player.y, z, atMs: nowMs, zoneId, version: gameVersion ?? -1, interiorMode };
     const RANGE = 60;
     const bounds: WorldAABB = { minX: x - RANGE, maxX: x + RANGE, minZ: z - RANGE, maxZ: z + RANGE, heightM: 60 };
-    const room: RoomDef = { id: `outside:${place.id}`, name: 'Outside', kind: 'outdoors', description: 'Out on the street.' };
+    const room: RoomDef = { id: zoneId, name: 'Outside', kind: 'outdoors', description: 'Out on the street.' };
     this.player.roomId = room.id;
     const prev = this.zone?.zoneId === room.id ? this.zone : null;
     const openAir = roomsOfPlace(place).length === 0;

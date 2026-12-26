@@ -1230,6 +1230,13 @@
 
   let bubbles = $state<ReturnType<typeof SpeechBubbles> | null>(null);
   const headAt = new THREE.Vector3();
+  const tmpVecA = new THREE.Vector3();
+  const tmpVecB = new THREE.Vector3();
+  const tmpColorA = new THREE.Color();
+  const tmpColorLantern = new THREE.Color('#ffdcb0');
+  const tmpColorGloom = new THREE.Color('#131118');
+  const tmpQuat = new THREE.Quaternion();
+  const tmpMat4 = new THREE.Matrix4();
   const talkingWith = $derived.by(() => {
     session.version;
     return talkPartnerOf(session.game);
@@ -1408,7 +1415,7 @@
         styleDirty = true;
       }
       worldCtrl.setWearMode(activeWear);
-      worldCtrl.syncFromGame(false);
+      worldCtrl.syncFromGame(false, session.version);
       const rs = activeRenderStyle;
       const studioLights = worldLights(resolveStudioLighting(art.render), worldCtrl.isOutside ? 'outside' : 'inside');
       if (rs.id !== lastStyleId) {
@@ -1447,15 +1454,15 @@
         for (const light of [keyLight, rimLight]) light.intensity *= 1 - 0.8 * gloom;
         // What the lantern throws on people and stone, from the side you are seen from.
         const from = camCtrl.getOptions().yawRad;
-        fillLight.position.set(0, 2, 4).lerp(new THREE.Vector3(Math.sin(from) * 4, 2.4, Math.cos(from) * 4), gloom);
-        fillLight.color.lerp(new THREE.Color('#ffdcb0'), gloom);
+        fillLight.position.set(0, 2, 4).lerp(tmpVecA.set(Math.sin(from) * 4, 2.4, Math.cos(from) * 4), gloom);
+        fillLight.color.lerp(tmpColorLantern, gloom);
         fillLight.intensity += (2.1 - fillLight.intensity) * gloom;
         if (ceilingLamp && !worldCtrl.isOutside) ceilingLamp.intensity = 1.1 + 3.9 * gloom;
         if (scene.background instanceof THREE.Color) {
           scene.background
             .set(hue(worldMats?.style, sky.horizon).replace(/ /g, ','))
-            .lerp(new THREE.Color(studioLights.backdrop), worldCtrl.isOutside ? 0.08 : 0.72);
-          scene.background.lerp(new THREE.Color('#131118'), gloom);
+            .lerp(tmpColorA.set(studioLights.backdrop), worldCtrl.isOutside ? 0.08 : 0.72);
+          scene.background.lerp(tmpColorGloom, gloom);
         }
       }
       const zone = worldCtrl.getZone();
@@ -1472,7 +1479,7 @@
             // Under the water it is what you look through that you see: blue, and darker the deeper you go.
             const { y } = worldCtrl.getPlayer();
             const [r, g, b] = waterTint(daylightNow * Math.max(0.25, 1 + (y + 2) * 0.035));
-            scene.background.lerp(new THREE.Color().setRGB(r / 255, g / 255, b / 255, THREE.SRGBColorSpace), submerged);
+            scene.background.lerp(tmpColorA.setRGB(r / 255, g / 255, b / 255, THREE.SRGBColorSpace), submerged);
             scene.fog.near = 45 + (1 - 45) * submerged;
             scene.fog.far = 105 + (Math.max(20, 40 + y * 0.6) - 105) * submerged;
             hemiLight.color.lerp(scene.background, 0.5 * submerged);
@@ -1833,8 +1840,8 @@
         const cam = camRes.activeCamera;
         const lower = Math.max(player.y + 1.1, Math.min(cam.position.y, top - 0.45, player.y + 2.6));
         cam.position.y += (lower - cam.position.y) * deep;
-        const look = new THREE.Vector3(player.x, player.y + 0.85, player.z);
-        cam.quaternion.slerp(new THREE.Quaternion().setFromRotationMatrix(new THREE.Matrix4().lookAt(cam.position, look, cam.up)), deep);
+        tmpVecA.set(player.x, player.y + 0.85, player.z);
+        cam.quaternion.slerp(tmpQuat.setFromRotationMatrix(tmpMat4.lookAt(cam.position, tmpVecA, cam.up)), deep);
         cam.updateMatrixWorld(true);
       }
       const near = act || facing ? 1 : 0;
@@ -1881,7 +1888,7 @@
       const hangLamp = (o: { x: number; y: number; z: number }) =>
         ceilingLamp?.position
           .set(o.x, o.y + 2.45, o.z)
-          .lerp(new THREE.Vector3(player.x + Math.sin(viewYaw) * 1.7, (climbing ? o.y : player.y) + 1.7, player.z + Math.cos(viewYaw) * 1.7), gloom);
+          .lerp(tmpVecA.set(player.x + Math.sin(viewYaw) * 1.7, (climbing ? o.y : player.y) + 1.7, player.z + Math.cos(viewYaw) * 1.7), gloom);
       const over = beyond?.over ?? 0;
       hangLamp(beyond ? { x: beyond.at.x * over, y: beyond.at.y * over, z: beyond.at.z * over } : { x: 0, y: 0, z: 0 });
       /** On the stairs the picture is cut across: the upper storey above the line, the lower one below it. */
@@ -1907,7 +1914,7 @@
         showPeople(true, false);
       };
       if (streetScene && !camRes.isFirstPerson && cameraMode !== 'third-person')
-        streetScene.revealPlayer(camRes.activeCamera.position, new THREE.Vector3(hub.x, hub.y + (focus ? 0.2 : 1), hub.z));
+        streetScene.revealPlayer(camRes.activeCamera.position, tmpVecB.set(hub.x, hub.y + (focus ? 0.2 : 1), hub.z));
       // Leaves open up in front of you; the world behind you stays as it is.
       worldMats?.seeThrough(
         camRes.activeCamera,
@@ -1921,7 +1928,7 @@
       }
 
       const useFlat2D = mode === '2.5d' || camRes.isOrtho25D;
-      if (keyLight) closeShade.aim(keyLight, new THREE.Vector3(hub.x, hub.y + 1, hub.z), useFlat2D);
+      if (keyLight) closeShade.aim(keyLight, tmpVecA.set(hub.x, hub.y + 1, hub.z), useFlat2D);
       applyCharacterToneMapping(renderer, useFlat2D ? studioLights.exposure * 0.92 : studioLights.exposure, useFlat2D ? 'flat' : 'shaded');
       updateWorldAiSpriteBillboard({ useFlat2D, activeCam: camRes.activeCamera, player, elapsed: animElapsed });
       if (useFlat2D && hemiLight && keyLight && rimLight && fillLight) {
@@ -1972,8 +1979,8 @@
         if (workMs > 0 && workMs < 250) {
           steadyFrameMs = steadyDrawnSamples === 0 ? workMs : steadyFrameMs + 0.15 * (workMs - steadyFrameMs);
           steadyDrawnSamples++;
-          if (!slowGpuMode && steadyDrawnSamples >= 20 && steadyFrameMs > 44) setSlowMode(true);
-          else if (slowGpuMode && steadyFrameMs < 28) setSlowMode(false);
+          if (!slowGpuMode && steadyDrawnSamples >= 12 && steadyFrameMs > 28) setSlowMode(true);
+          else if (slowGpuMode && steadyFrameMs < 18) setSlowMode(false);
         }
       }
     };

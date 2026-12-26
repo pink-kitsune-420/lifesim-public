@@ -400,7 +400,13 @@ export class StreetState {
     const air = ctrl.airLeft;
     const adrift =
       lock === null ? null : { metres: Math.round(lock), air: air === null ? null : Math.ceil((air / TANK) * 100) / 100, line: ctrl.loose.line };
-    if (JSON.stringify(adrift) !== JSON.stringify(this.adrift)) this.adrift = adrift;
+    const prev = this.adrift;
+    if (
+      prev === null && adrift === null
+        ? false
+        : prev === null || adrift === null || prev.metres !== adrift.metres || prev.air !== adrift.air || prev.line !== adrift.line
+    )
+      this.adrift = adrift;
     if (ctrl.hauledIn) {
       ctrl.hauledIn = false;
       void session.perform('spacecraft.hauled-in||');
@@ -425,7 +431,19 @@ export class StreetState {
       flies: d.kind.flies,
       homing: d.homing,
     };
-    if (JSON.stringify(now) !== JSON.stringify(this.drone)) this.drone = now;
+    const prevDrone = this.drone;
+    if (
+      prevDrone === null && now === null
+        ? false
+        : prevDrone === null ||
+          now === null ||
+          prevDrone.label !== now.label ||
+          prevDrone.metres !== now.metres ||
+          prevDrone.charge !== now.charge ||
+          prevDrone.flies !== now.flies ||
+          prevDrone.homing !== now.homing
+    )
+      this.drone = now;
     // What is charging gets a little further every minute.
     const free =
       ctrl.isOutside && !d && !ctrl.getRide() && !ctrl.swimming && !ctrl.diving && !ctrl.weightless && !ctrl.space && !ctrl.angling && !ctrl.duel;
@@ -433,7 +451,12 @@ export class StreetState {
     if (at === this.dronesFor) return;
     this.dronesFor = at;
     const list = free ? dronesWith(game, game.player.id).map(({ kind, reason }) => ({ id: kind.id, label: kind.label, reason })) : [];
-    if (JSON.stringify(list) !== JSON.stringify(this.drones)) this.drones = list;
+    const prevList = this.drones;
+    if (
+      list.length !== prevList.length ||
+      list.some((item, i) => item.id !== prevList[i]!.id || item.label !== prevList[i]!.label || item.reason !== prevList[i]!.reason)
+    )
+      this.drones = list;
   }
   /** Off it goes, from just in front of them. */
   sendOut(id: string): void {

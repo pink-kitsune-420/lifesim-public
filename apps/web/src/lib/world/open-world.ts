@@ -1936,14 +1936,17 @@ export class OpenWorld implements ChunkStreamer {
       this.forget();
       this.version++;
     }
-    const counted = JSON.stringify(Object.values(mainsOf(this.world).lamps ?? {}).map((l) => l.most));
-    if (counted !== this.lampsCounted) {
-      // The streets of a town have as many lamps as it says.
-      if (this.lampsCounted !== null) {
-        this.forget();
-        this.version++;
+    if (this.world.flags.mains !== this.lampsMainsRef || this.lampsCounted === null) {
+      this.lampsMainsRef = this.world.flags.mains;
+      const counted = JSON.stringify(Object.values(mainsOf(this.world).lamps ?? {}).map((l) => l.most));
+      if (counted !== this.lampsCounted) {
+        // The streets of a town have as many lamps as it says.
+        if (this.lampsCounted !== null) {
+          this.forget();
+          this.version++;
+        }
+        this.lampsCounted = counted;
       }
-      this.lampsCounted = counted;
     }
     this.clearTrees();
     this.checkHouses();
@@ -2130,6 +2133,7 @@ export class OpenWorld implements ChunkStreamer {
     return asPiped(this.world, asPowered(this.world, relit(c, this.world)));
   }
   private lampsCounted: string | null = null;
+  private lampsMainsRef: unknown = undefined;
   private readonly looks = new Map<string, string>();
   /** Goes up whenever the water under the streets does something they show. */
   wetness = 0;
@@ -2200,7 +2204,7 @@ export class OpenWorld implements ChunkStreamer {
       }
       this.whole.set(key, c);
       this.looks.set(key, this.lookAt(c));
-      this.sites.set(key, houseLook(this.world, cx, cy));
+      this.sites.set(key, houseLook(this.world, cx, cy, this.getInteriorMode()));
       this.gathered ??= picked(this.world);
       this.timber ??= cutTrees(this.world);
       this.broken ??= brokenThings(this.world);
