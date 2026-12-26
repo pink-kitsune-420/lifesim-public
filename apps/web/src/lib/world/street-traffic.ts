@@ -54,8 +54,10 @@ function lightParts(light: Light | null): PropPart[] {
 
 /** The cars and traffic lights around a point. */
 export function streetMovers(game: Game, open: OpenWorld, x: number, z: number): StreetMover[] {
+  const kitDef = worldKitOf(game.world);
+  if (kitDef?.traffic === false) return [];
   const traffic = trafficOf(game.world);
-  const kit = worldKitOf(game.world)?.id;
+  const kit = kitDef?.id;
   const out: StreetMover[] = [];
   for (const c of traffic.cars) {
     if (Math.abs(c.x - x) > SEEN || Math.abs(c.z - z) > SEEN) continue;

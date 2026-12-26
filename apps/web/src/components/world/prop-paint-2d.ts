@@ -676,7 +676,7 @@ export function paintRoomShell(
         ctx.fillStyle = '#3d4046';
         for (const k of [0.27, 0.73]) ctx.fillRect(gx + gw * k - 1, gy, 2, gh);
         for (const k of [0.25, 0.73]) ctx.fillRect(gx, gy + gh * k - 1, gw, 2);
-      } else if (plan.kit === 'station' || plan.kit === 'otherworld') {
+      } else if (plan.kit === 'station' || plan.kit === 'otherworld' || plan.kit === 'lunar' || plan.kit === 'martian' || plan.kit === 'fey') {
         paintWindowSky(ctx, sky, { x: gx, y: gy, w: gw, h: gh, aside: p.x });
       } else ctx.fillStyle = plan.kit === 'ruined' ? 'rgba(84, 88, 78, 0.45)' : 'rgba(70, 82, 110, 0.35)';
       for (const [f, w, h] of plan.kit && plan.kit !== 'sci-fi' && plan.kit !== 'ruined'

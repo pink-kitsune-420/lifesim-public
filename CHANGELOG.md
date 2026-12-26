@@ -8,6 +8,28 @@ Each mod also carries its own semver in its definition; breaking data changes sh
 
 ### Added
 
+- **Per-ground planet & realm visual kits, explorable surface landmarks & history ruins, and visible staged rockets / Aether-Barques on launch pads.**
+  Ensures every moon, alien world, orbital station, and magical realm renders and plays distinctly the moment a player lands or steps through a
+  portal (`mods/core-life/src/{grounds,landmarks,ages,lines,climate,index}.ts`, `packages/bundled/src/{space-kits,world-kits,universe-gen,world-map-chunks,map-svg,index}.ts`,
+  `mods/spacecraft/src/rockets.ts`, `mods/eras/src/{highspire,glimmerfell}.ts`, `mods/building/src/{parts,house,classes,index}.ts`,
+  `apps/web/src/lib/world/{rocket-props,space-props,prop-parts,open-world,house-scene,house-furnish,room-themes,scene-plan,room-architect,street-traffic,interactables,street.svelte}.ts`,
+  `apps/web/src/components/{ExteriorMap,SpaceChart,UniverseBuilder}.svelte`):
+  - **Distinct `lunar`, `martian`, and `fey` kits & `GroundLand` extensions:** Extends `WorldKitId` / `WORLD_KITS` with `lunar`, `martian`, and `fey`
+    planned kits and extends `GroundLand` backward-compatibly with `grows?: 'shelves' | 'caps' | 'none' | 'crystals'`, `builds?: 'drums' | 'shells' | 'domes' | 'spires'`,
+    and `craters?: boolean`. Wires matching kits onto `Luna`, `Ares (Mars)`, `Aurelia Moon-Sanctum`, `Feyspire Glade`, and `generateStarSystem` bodies.
+    Fixes `mapDistrictChunks` so unplaced districts stay isolated inside their own `GROUND_SPAN` chunk band per ground. Audited `apps/web/src/lib/world/*`
+    so mixed-ground worlds resolve per-district kits via `districtKitOf` / `worldKitOf`, eliminating modern streetlamps, cars, suburban houses, and Earth
+    foliage from airless moons and twilight glades across 2D, 2.5D, and 3D views.
+  - **Explorable surface landmarks & projected History Simulator ruins:** Adds `mods/core-life/src/landmarks.ts` with deterministic perimeter placement for
+    impact craters, ice vents, basalt ridges, crystal monoliths, ley-stones, derelict probes, and projected `worldHistory.ruins[]` sites. Adds replay-safe
+    `core-life.landmark-discover` and `core-life.explore-landmark` (plus `[E]` proximity and rover sensor reach), granting biome-appropriate sample items,
+    science grants, skill XP, and unique `lore.add` codex entries. Displays `✦` / `✓` landmark pins on `ExteriorMap.svelte` and cartographic markers in `map-svg.ts`.
+  - **Visible staged rockets & Aether-Barques on launch pads:** Adds procedural `PropPart[]` geometry in `apps/web/src/lib/world/rocket-props.ts` for all five
+    `ROCKET_VEHICLES` (`orbital-capsule`, `lunar-lander`, `reusable-shuttle`, `deep-cruiser`, `aether-vessel`) with lattice umbilical gantries or brass mooring masts,
+    venting cryogenic frost / glowing sigil rings (`fueled`), lifted ignition plumes & smoke (`ascent`/`transfer`), and destination touchdown landers (`landed`).
+    Renders live on completed player-built `launch-pad` structures and static `launch-site` spaceports with `houseLook` / `OpenWorld` cache invalidation and a live
+    pad status line inside `SpaceChart.svelte`.
+
 - **Living structures (damp, rot, fire, habitat pressure breaches & repairs) & optional live era progression.** Makes player-built
   houses and off-world habitats react continuously to weather, hazards, and maintenance, and adds an opt-in progression mode for advancing
   a world's technology age during play (`mods/building/src/{living,house,work,index}.ts`, `mods/core-life/src/{breathing,era-progression,ages,timelines}.ts`,

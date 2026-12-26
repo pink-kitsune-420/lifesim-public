@@ -4,6 +4,7 @@
 // whenever their heating/cooling utilities are running.
 
 import { SLOTS, type ActionCtx, type ConditionDef, type Game, type Id, type ModApi, type Panel, type World } from '@lifesim/engine';
+import { groundAt } from './grounds';
 import { trackAgeIdOf } from './timelines';
 import { gasEraOf, hasGas } from './gas';
 import { hasPower } from './mains';
@@ -95,7 +96,7 @@ function insulationFromHouse(h: HouseLite): number {
 /** Determine the era-appropriate heating, cooling, chimney, thermostat, and insulation profile for a building. */
 export function buildingClimateSpec(world: World, placeId: Id): BuildingClimateSpec {
   const place = world.places[placeId];
-  const kit = world.flags.worldKit;
+  const kit = groundAt(world, placeId)?.kit ?? world.flags.worldKit;
   const age = trackAgeIdOf(world, 'building');
 
   if (placeId.startsWith('house.')) {
@@ -104,8 +105,8 @@ export function buildingClimateSpec(world: World, placeId: Id): BuildingClimateS
     if (h) {
       const hasChimney = !!h.fittings?.chimney?.done;
       const wired = !!h.fittings?.wiring?.done;
-      const isSciFi = kit === 'sci-fi' || kit === 'station' || age === 'automated' || age === 'starfaring';
-      const isModern = !isSciFi && kit !== 'medieval' && kit !== 'ruined';
+      const isSciFi = kit === 'sci-fi' || kit === 'station' || kit === 'lunar' || kit === 'martian' || age === 'automated' || age === 'starfaring';
+      const isModern = !isSciFi && kit !== 'medieval' && kit !== 'fey' && kit !== 'ruined';
       const heating: HeatingKind =
         isSciFi && wired ? 'env-control' : isModern && wired ? 'electric-hvac' : hasChimney ? (kit === 'medieval' ? 'hearth' : 'woodstove') : 'none';
       const cooling: CoolingKind = isSciFi && wired ? 'env-control' : isModern && wired ? 'window-ac' : 'none';
@@ -119,10 +120,10 @@ export function buildingClimateSpec(world: World, placeId: Id): BuildingClimateS
     }
   }
 
-  if (kit === 'sci-fi' || kit === 'station' || age === 'automated' || age === 'starfaring') {
+  if (kit === 'sci-fi' || kit === 'station' || kit === 'lunar' || kit === 'martian' || age === 'automated' || age === 'starfaring') {
     return { heating: 'env-control', cooling: 'env-control', hasChimney: false, hasThermostat: true, insulation: 0.95 };
   }
-  if (kit === 'medieval' || age === 'primitive' || age === 'ancient' || age === 'medieval' || age === 'renaissance') {
+  if (kit === 'medieval' || kit === 'fey' || age === 'primitive' || age === 'ancient' || age === 'medieval' || age === 'renaissance') {
     return { heating: 'hearth', cooling: 'none', hasChimney: true, hasThermostat: false, insulation: 0.72 };
   }
   if (kit === 'ruined') {

@@ -209,6 +209,9 @@
                 <option value="sci-fi">Sci-fi</option>
                 <option value="station">Orbital station</option>
                 <option value="otherworld">Alien frontier</option>
+                <option value="lunar">Lunar outpost</option>
+                <option value="martian">Martian outpost</option>
+                <option value="fey">Fey twilight glade</option>
               </select>
             </label>
             <label>

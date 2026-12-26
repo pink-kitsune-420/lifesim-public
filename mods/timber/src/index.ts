@@ -5,6 +5,7 @@ import {
   breakThing,
   containerItemCount,
   diceFor,
+  groundAt,
   isStormy,
   nextPileId,
   pilesHere,
@@ -757,7 +758,9 @@ export const timber: ModDefinition = {
       visible: (ctx) =>
         !!ctx.actor.isPlayer &&
         (!ctx.place.rooms?.length || worldPositionOf(ctx.game.world, me(ctx))?.room === null) &&
-        !['station', 'otherworld'].includes(String(ctx.game.world.flags.worldKit)) &&
+        !['station', 'otherworld', 'lunar', 'martian'].includes(
+          String(groundAt(ctx.game.world, ctx.place.id)?.kit ?? ctx.game.world.flags.worldKit),
+        ) &&
         !!toolFor(ctx.game, me(ctx), 'saw'),
       available: (ctx) => (ctx.actor.flags.windfall === today(ctx.game) ? 'You have had what the wind brought down today.' : tired(ctx) || true),
       minutes: (ctx) => minutesOn(ctx.game, me(ctx), 'saw', 90),

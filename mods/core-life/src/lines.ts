@@ -5,6 +5,7 @@
 // the game's shared dice.
 
 import { freshPick, partOfDay, Rng, type Game, type Id, type LineGuard } from '@lifesim/engine';
+import { groundAt } from './grounds';
 
 /** Who and where a line is about, for context tags. */
 export interface LineAbout {
@@ -83,7 +84,10 @@ export const LINE_GUARDS: LineGuard[] = [
   {
     id: 'screens',
     words: /\b(telly|television|tv|laptop|e-?mails?)\b/i,
-    here: (game) => !['medieval', 'ruined', 'station', 'otherworld'].includes(String(game.world.flags.worldKit ?? '')),
+    here: (game) =>
+      !['medieval', 'ruined', 'station', 'otherworld', 'lunar', 'martian', 'fey'].includes(
+        String(groundAt(game.world)?.kit ?? game.world.flags.worldKit ?? ''),
+      ),
   },
 ];
 

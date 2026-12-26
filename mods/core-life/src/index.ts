@@ -30,6 +30,7 @@ import { registerClimate } from './climate';
 import { registerLiquids } from './liquids';
 import { registerSlippery } from './slippery';
 import { registerAges } from './ages';
+import { registerLandmarks } from './landmarks';
 import { registerBroken } from './broken';
 import { registerCharge } from './charge';
 import { hasPower, registerMains } from './mains';
@@ -861,6 +862,7 @@ export const coreLife: ModDefinition = {
     registerExerciseSystem(api);
     registerNavigationSystem(api);
     registerAges(api);
+    registerLandmarks(api);
     registerBroken(api);
     registerMains(api);
     registerGas(api);
@@ -2008,3 +2010,4 @@ export { needRemedies } from './advice';
 
 export { worldRulesOf } from './world-rules';
 export * from './grounds';
+export * from './landmarks';

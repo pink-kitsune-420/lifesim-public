@@ -26,10 +26,12 @@ export interface GroundLand {
   copper?: string;
   /** Things that shine by themselves. */
   lights?: readonly string[];
-  /** The shape of what stands where trees would: shelves of leaf, or caps on stalks among blades of glass. */
-  grows?: 'shelves' | 'caps';
-  /** How people build: a drum under a leaf, or a coil of shells. */
-  builds?: 'drums' | 'shells';
+  /** The shape of what stands where trees would: shelves of leaf, caps on stalks, crystals, or nothing. */
+  grows?: 'shelves' | 'caps' | 'none' | 'crystals';
+  /** How people build: a drum under a leaf, a coil of shells, pressurized domes, or arcane spires. */
+  builds?: 'drums' | 'shells' | 'domes' | 'spires';
+  /** Impact craters scattered across barren planetary/lunar surfaces. */
+  craters?: boolean;
   walls?: readonly string[];
   /** Small wild creatures, by the names the views know: flitter, skitter, drift, dustwing, shellback. */
   wild?: readonly string[];

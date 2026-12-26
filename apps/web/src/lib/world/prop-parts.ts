@@ -10,7 +10,7 @@ import { futureVersion } from './future-props';
 import { buildRuined, isRuined, ruinedVersion, type RuinedKind } from './ruined-props';
 import { birchTree, bush, deadTree, fallenLog, fern, plantPatch, grassTuft, oakTree, pineTree, pottedPlant, reeds, streetTree } from './plants';
 import type { LeafCut } from './plants';
-import { buildSpaceProp, isSpaceKind, otherworldVersion, type SpaceKind } from './space-props';
+import { barrenVersion, buildSpaceProp, feyVersion, isSpaceKind, otherworldVersion, type SpaceKind } from './space-props';
 import { buildMedieval, isMedieval, medievalVersion, type MedievalKind } from './medieval-props';
 
 /**
@@ -322,11 +322,19 @@ export function buildProp(kind: PropKind, w: number, d: number, colors: PropColo
     const old = medievalVersion(kind, w, d, colors, rnd);
     if (old) return old;
   }
+  if (colors.kit === 'lunar' || colors.kit === 'martian') {
+    const bare = barrenVersion(kind, w, d, colors, rnd);
+    if (bare) return bare;
+  }
+  if (colors.kit === 'fey') {
+    const fey = feyVersion(kind, w, d, colors, rnd);
+    if (fey) return fey;
+  }
   if (colors.kit === 'otherworld') {
     const grown = otherworldVersion(kind, w, d, colors, rnd);
     if (grown) return grown;
   }
-  if (colors.kit === 'sci-fi' || colors.kit === 'station' || colors.kit === 'otherworld') {
+  if (colors.kit === 'sci-fi' || colors.kit === 'station' || colors.kit === 'otherworld' || colors.kit === 'lunar' || colors.kit === 'martian') {
     const later = futureVersion(kind, w, d, colors, rnd);
     if (later) return later;
   }

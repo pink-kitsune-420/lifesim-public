@@ -1,5 +1,6 @@
 import {
   besideEdge,
+  districtKitOf,
   frameBounds,
   homely,
   HOUSE_UNIT as UNIT,
@@ -241,7 +242,7 @@ export function furnishHouse(
   const rooms = roomListOfHouse(world, h, groundLowY, look.fall);
   if (!rooms.length) return { parts: [], solids: [], stations: [], rooms: [] };
 
-  const kit = worldKitOf(world)?.id;
+  const kit = districtKitOf(world, h.district)?.id ?? worldKitOf(world)?.id;
   const wired = kit !== 'medieval' && !!h.fittings?.wiring?.done;
   const clears = clearancesOf(h);
   const placedIds = h.place ? (((world.flags.furniture as Record<string, string[]> | undefined) ?? {})[h.place] ?? []) : [];

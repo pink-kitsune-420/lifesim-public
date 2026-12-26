@@ -11,7 +11,26 @@ const INK = '#232b38';
 const CYAN = '#46d3ff';
 const AMBER = '#ffb14a';
 
-const KINDS = ['field-post', 'cargo-stack', 'dish', 'shuttle', 'spire', 'glow-pod', 'console', 'space-rock'] as const;
+const KINDS = [
+  'field-post',
+  'cargo-stack',
+  'dish',
+  'shuttle',
+  'spire',
+  'glow-pod',
+  'console',
+  'space-rock',
+  'crater',
+  'floodlight',
+  'antenna-tower',
+  'solar-array',
+  'basalt-mesa',
+  'standing-crystal',
+  'ley-stone',
+  'ice-vent',
+  'derelict-probe',
+  'ruin-monolith',
+] as const;
 export type SpaceKind = (typeof KINDS)[number];
 export const isSpaceKind = (kind: string): kind is SpaceKind => (KINDS as readonly string[]).includes(kind);
 
@@ -107,6 +126,217 @@ export function buildSpaceProp(kind: SpaceKind, w: number, d: number, colors: Pr
         cyl(0, h + 0.62, 0, 0.5, 0.22, shade(colors.accent, -0.2), 0.2),
       ];
     }
+    case 'crater': {
+      const base = colors.land?.grass ?? '#7c818a';
+      const rim = shade(base, 0.16);
+      const pit = shade(base, -0.32);
+      const wide = Math.max(2.8, w);
+      return [
+        cyl(0, 0, 0, wide, 0.18, rim, 0.94),
+        cyl(0, 0.14, 0, wide * 0.74, 0.12, shade(base, -0.14), 0.9),
+        cyl(0, 0.18, 0, wide * 0.56, 0.08, pit, 1),
+        ball(-wide * 0.36, 0.18, wide * 0.18, 0.45, shade(base, -0.1), 0.75),
+        ball(wide * 0.32, 0.18, -wide * 0.22, 0.38, rim, 0.72),
+      ];
+    }
+    case 'floodlight':
+      return [
+        cyl(0, 0, 0, 0.62, 0.35, STEEL, 0.85),
+        cyl(0, 0.35, 0, 0.18, 4.4, SHELL, 0.78),
+        box(0, 4.7, 0, 0.95, 0.22, 0.32, STEEL),
+        box(-0.28, 4.68, 0.18, 0.32, 0.24, 0.08, '#fff7dc', true),
+        box(0.28, 4.68, 0.18, 0.32, 0.24, 0.08, '#fff7dc', true),
+      ];
+    case 'antenna-tower':
+      return [
+        box(0, 0, 0, 1.8, 0.36, 1.8, STEEL),
+        box(-0.55, 0.36, -0.55, 0.14, 7.2, 0.14, SHELL),
+        box(0.55, 0.36, -0.55, 0.14, 7.2, 0.14, SHELL),
+        box(-0.55, 0.36, 0.55, 0.14, 7.2, 0.14, SHELL),
+        box(0.55, 0.36, 0.55, 0.14, 7.2, 0.14, SHELL),
+        ...[2.2, 4.4, 6.4].map((y) => box(0, y, 0, 1.25, 0.12, 1.25, '#8c99a6')),
+        cyl(0, 7.55, 0, 0.14, 2.2, SHELL, 0.4),
+        ball(0, 9.75, 0, 0.28, '#ff5a4a', 1, true),
+        cyl(0.75, 5.1, 0, 1.4, 0.12, '#cfd8e0', 0.65),
+      ];
+    case 'solar-array':
+      return [
+        box(0, 0, 0, 0.42, 1.0, 0.42, STEEL),
+        box(0, 0.95, 0, Math.max(2.6, w), 0.12, Math.max(1.8, d), '#1e3556'),
+        box(-0.65, 1.02, 0, 0.06, 0.08, Math.max(1.8, d) - 0.1, '#a9c7df'),
+        box(0.65, 1.02, 0, 0.06, 0.08, Math.max(1.8, d) - 0.1, '#a9c7df'),
+        box(0, 1.02, 0, Math.max(2.6, w) - 0.1, 0.08, 0.06, '#a9c7df'),
+      ];
+    case 'basalt-mesa': {
+      const rock = colors.land?.grass ? shade(colors.land.grass, -0.22) : '#6d4332';
+      const top = colors.land?.grass ? shade(colors.land.grass, 0.06) : '#a86446';
+      const mw = Math.max(2.6, w);
+      const md = Math.max(2.2, d);
+      return [
+        cyl(0, 0, 0, mw, 1.6, rock, 0.84),
+        cyl(0.25, 1.6, -0.1, mw * 0.82, 1.4, shade(rock, 0.08), 0.86),
+        cyl(0.3, 3.0, -0.15, mw * 0.68, 0.45, top, 0.96),
+        ball(-mw * 0.42, 0.25, md * 0.3, 0.95, shade(rock, -0.06), 0.65),
+        ball(mw * 0.38, 0.2, -md * 0.26, 0.72, top, 0.68),
+      ];
+    }
+    case 'standing-crystal': {
+      const lights = colors.land?.lights ?? ['#7ef0dc', '#b89cff'];
+      const main = lights[Math.floor(rnd() * lights.length)]!;
+      const alt = lights[(Math.floor(rnd() * lights.length) + 1) % lights.length]!;
+      return [
+        cyl(0, 0, 0, 1.45, 0.42, '#49526b', 0.82),
+        cyl(0, 0.4, 0, 0.68, 3.2 + rnd() * 1.1, main, 0.22, true),
+        cyl(-0.46, 0.35, 0.18, 0.42, 1.85 + rnd() * 0.6, alt, 0.25, true),
+        cyl(0.42, 0.35, -0.16, 0.36, 1.45 + rnd() * 0.5, shade(main, 0.14), 0.24, true),
+      ];
+    }
+    case 'ley-stone': {
+      const stone = colors.land?.walls?.[0] ?? '#6e768f';
+      const glow = colors.land?.lights?.[0] ?? '#7ef0dc';
+      return [
+        cyl(0, 0, 0, 1.8, 0.24, shade(stone, -0.2), 0.9),
+        box(0, 0.24, 0, 0.95, 2.55, 0.48, stone),
+        box(0, 1.45, 0.25, 0.52, 0.68, 0.06, glow, true),
+        cyl(0, 2.75, 0, 0.95, 0.42, shade(stone, 0.08), 0.45),
+        ball(0, 3.15, 0, 0.28, glow, 1, true),
+      ];
+    }
+    case 'ice-vent': {
+      const base = colors.land?.grass ? shade(colors.land.grass, -0.15) : '#6b7280';
+      return [
+        cyl(0, 0, 0, 2.2, 0.42, base, 0.72),
+        cyl(0, 0.38, 0, 1.25, 0.32, '#a7d9ec', 0.8),
+        cyl(0, 0.68, 0, 0.58, 0.12, '#dff6ff', 1, true),
+        ball(0.12, 1.35, -0.05, 0.72, '#e2f4ff', 0.85),
+        ball(-0.18, 2.05, 0.08, 0.54, '#eaf8ff', 0.78),
+      ];
+    }
+    case 'derelict-probe':
+      return [
+        // Gold-foil scout body tilted slightly on splayed legs
+        cyl(0, 0.65, 0, 1.3, 0.85, '#c99c3c', 0.92),
+        box(-0.72, 0.02, 0.55, 0.12, 0.95, 0.12, STEEL),
+        box(0.72, 0.02, 0.55, 0.12, 0.95, 0.12, STEEL),
+        box(-0.72, 0.02, -0.55, 0.12, 0.95, 0.12, STEEL),
+        box(0.72, 0.02, -0.55, 0.12, 0.95, 0.12, STEEL),
+        cyl(0, 1.5, 0, 1.15, 0.16, '#cfd6de', 0.5),
+        cyl(0.28, 1.62, -0.1, 0.1, 1.25, SHELL, 0.6),
+        ball(0.28, 2.86, -0.1, 0.22, '#ffae42', 1, true),
+      ];
+    case 'ruin-monolith': {
+      const stone = '#968773';
+      return [
+        box(0, 0, 0, 2.4, 0.32, 1.9, shade(stone, -0.18)),
+        box(-0.72, 0.32, -0.2, 0.62, 2.25, 0.58, stone),
+        box(0.68, 0.32, 0.1, 0.58, 1.55, 0.56, shade(stone, 0.08)),
+        box(-0.08, 2.45, -0.2, 1.55, 0.38, 0.54, shade(stone, -0.06)),
+        box(0.18, 0.32, 0.45, 0.85, 0.46, 0.42, shade(stone, -0.12)),
+      ];
+    }
+  }
+}
+
+/** Pressurized lunar/Martian habitat dome with airlock vestibule and viewport ring. */
+export function buildOutpostDome(w: number, d: number, rnd: () => number, named = false, land?: GroundLand): PropPart[] {
+  const hull = shade(land?.walls?.[0] ?? '#cfd6de', rnd() * 0.06 - 0.03);
+  const rim = shade(land?.walls?.[1] ?? '#5e6b78', -0.14);
+  const dia = Math.min(w, d);
+  const parts: PropPart[] = [
+    cyl(0, 0, 0, dia * 0.96, 0.55, rim, 0.96),
+    cyl(0, 0.55, 0, dia * 0.9, 1.4, hull, 0.94),
+    ball(0, 1.25, 0, dia * 0.9, shade(hull, 0.08), 0.62),
+    // Ribbed structural dome bands & amber/cyan habitat glow
+    cyl(0, 1.75, 0, dia * 0.92, 0.18, rim, 1),
+    cyl(0, 1.95, 0, dia * 0.88, 0.22, '#9cecff', 1, true),
+    // Front airlock vestibule
+    box(0, 0, d * 0.34, Math.min(3.4, w * 0.42), 2.3, d * 0.34, shade(hull, -0.06)),
+    box(0, 2.3, d * 0.34, Math.min(3.6, w * 0.45), 0.18, d * 0.36, rim),
+    box(0, 0.05, d * 0.51, 1.5, 2.05, 0.12, '#2d3744'),
+    box(0, 0.35, d * 0.53, 0.95, 1.4, 0.08, '#9cecff', true),
+  ];
+  if (named) parts.push(box(0, 2.55, d * 0.5, Math.min(w - 0.8, 5.2), 0.58, 0.18, '#26303d'));
+  return parts;
+}
+
+/** Arcane crystal-spired sanctum or fey twilight dwelling. */
+export function buildCrystalSpire(w: number, d: number, floors: number, rnd: () => number, named = false, land?: GroundLand): PropPart[] {
+  const stone = shade(land?.walls?.[0] ?? '#6e6a8f', rnd() * 0.06 - 0.03);
+  const dark = shade(land?.walls?.[1] ?? '#43405c', -0.1);
+  const glow = (land?.lights ?? ['#7ae8ff', '#d4a6ff'])[Math.floor(rnd() * (land?.lights?.length ?? 2))]!;
+  const dia = Math.min(w, d);
+  const h = 2.8 + floors * 1.4;
+  const parts: PropPart[] = [
+    cyl(0, 0, 0, dia * 0.92, 0.55, dark, 0.94),
+    cyl(0, 0.55, 0, dia * 0.8, h, stone, 0.72),
+    cyl(0, h + 0.5, 0, dia * 0.64, 2.2, shade(dark, 0.08), 0.2),
+    ball(0, h + 2.65, 0, 0.65, glow, 1.1, true),
+    // Glowing rune bands
+    cyl(0, h * 0.45, 0, dia * 0.74, 0.18, glow, 1, true),
+    cyl(0, h * 0.85, 0, dia * 0.62, 0.16, glow, 1, true),
+    // Arched doorway
+    box(0, 0, d * 0.36, 1.75, 2.35, 0.36, dark),
+    box(0, 0.1, d * 0.55, 1.25, 2.05, 0.08, glow, true),
+  ];
+  if (named) parts.push(box(0, 2.65, d * 0.48, Math.min(w - 0.6, 5.2), 0.58, 0.18, '#2d2842'));
+  return parts;
+}
+
+/** Barren lunar/Martian props — suppresses Earth foliage completely. */
+export function barrenVersion(kind: PropKind, w: number, _d: number, { land }: PropColors, rnd: () => number): PropPart[] | null {
+  switch (kind) {
+    case 'tree':
+    case 'oak':
+    case 'pine':
+    case 'birch':
+    case 'dead-tree':
+      return buildSpaceProp(
+        'space-rock',
+        Math.max(0.9, w),
+        Math.max(0.9, w),
+        { wood: '', woodDark: '', fabric: '', accent: '', trim: '', land },
+        rnd,
+      );
+    case 'bush':
+    case 'fern':
+    case 'grass':
+    case 'flowers':
+    case 'reeds':
+      return [ball(0, 0, 0, 0.45 + rnd() * 0.35, shade(land?.grass ?? '#8b909a', -0.14), 0.65)];
+    default:
+      return null;
+  }
+}
+
+/** Fey twilight grove flora — glowing teal/violet canopies & mossy rune stones. */
+export function feyVersion(kind: PropKind, w: number, d: number, colors: PropColors, rnd: () => number): PropPart[] | null {
+  const leaves = colors.land?.leaves ?? ['#47b8a8', '#83c2ff', '#a88cf0'];
+  const lights = colors.land?.lights ?? ['#7ef0dc', '#b89cff'];
+  const leaf = shade(leaves[Math.floor(rnd() * leaves.length)]!, rnd() * 0.14 - 0.07);
+  const glow = lights[Math.floor(rnd() * lights.length)]!;
+  switch (kind) {
+    case 'tree':
+    case 'oak':
+    case 'pine':
+    case 'birch':
+      return [
+        cyl(0, 0, 0, 0.5, 3.8 + rnd() * 1.4, colors.land?.stem ?? '#2f3d4f', 0.45),
+        clump(0, 3.6, 0, 2.5 + rnd() * 0.8, 1.8, leaf, Math.floor(rnd() * 999), 'small'),
+        ball(0.45, 3.3, 0.4, 0.36, glow, 1, true),
+        ball(-0.5, 4.1, -0.25, 0.28, glow, 1, true),
+      ];
+    case 'street-lamp':
+      return buildSpaceProp('glow-pod', w, d, colors, rnd);
+    case 'flowers':
+      return [
+        [-0.25, 0.08],
+        [0.05, -0.12],
+        [0.28, 0.1],
+      ].flatMap(([x, z]) => [cyl(x!, 0, z!, 0.04, 0.32, '#3a6b68'), ball(x!, 0.38, z!, 0.14, glow, 1, true)]);
+    case 'grass':
+      return grassTuft(rnd, 0.85, '#3b736f', '#6fd8c6');
+    default:
+      return null;
   }
 }
 

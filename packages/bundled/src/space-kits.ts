@@ -302,3 +302,155 @@ export const OTHERWORLD: PlannedKit = {
   plans: { landing: landing(), 'grown-town': grown(), hollow: hollow() },
   usual: 'grown-town',
 };
+
+const lunarOutpost = (): DistrictPlan => ({
+  open: { n: false, e: true, s: false, w: false },
+  roads: [ew('trail', 256, 76, 512, 'Rover Track')],
+  rows: [north('trail', 256, [[118, 360]])],
+  kept: {
+    park: { x: 224, y: 294, w: 74, h: 52, front: 'north' },
+    ship: { x: 332, y: 294, ...BERTH, front: 'north' },
+  },
+  clear: [
+    { x: 294, y: 256, w: 440, h: 2 * T + 4 },
+    { x: 224, y: 294, w: 94, h: 74 },
+    { x: 332, y: 294, w: BERTH.w + 18, h: BERTH.h + 18 },
+  ],
+  landmarks: [
+    pad(224, 294, 80, 56),
+    thing('floodlight', 184, 266),
+    thing('floodlight', 264, 266),
+    thing('floodlight', 184, 322),
+    thing('floodlight', 264, 322),
+    thing('dish', 148, 212),
+    thing('antenna-tower', 352, 204),
+    thing('solar-array', 366, 332),
+    thing('solar-array', 400, 332),
+    thing('cargo-stack', 146, 308),
+    thing('crater', 68, 86),
+    thing('crater', 446, 76),
+    thing('crater', 66, 444),
+    thing('crater', 448, 446),
+  ],
+  venue: { w: 34, h: 24 },
+  house: { w: [24, 30], h: [18, 22], floors: [1, 1], gap: [24, 46], setback: 10 },
+});
+
+export const LUNAR: PlannedKit = {
+  id: 'lunar',
+  label: 'Lunar outpost',
+  countryRoad: 'trail',
+  roadName: 'Rover track',
+  traffic: false,
+  plans: { outpost: lunarOutpost() },
+  usual: 'outpost',
+};
+
+const martianOutpost = (): DistrictPlan => ({
+  open: { n: false, e: true, s: false, w: false },
+  roads: [ew('trail', 256, 76, 512, 'Dust Track')],
+  rows: [north('trail', 256, [[118, 360]])],
+  kept: {
+    park: { x: 224, y: 294, w: 74, h: 52, front: 'north' },
+    ship: { x: 332, y: 294, ...BERTH, front: 'north' },
+  },
+  clear: [
+    { x: 294, y: 256, w: 440, h: 2 * T + 4 },
+    { x: 224, y: 294, w: 94, h: 74 },
+    { x: 332, y: 294, w: BERTH.w + 18, h: BERTH.h + 18 },
+  ],
+  landmarks: [
+    pad(224, 294, 80, 56),
+    thing('floodlight', 184, 266),
+    thing('floodlight', 264, 266),
+    thing('floodlight', 184, 322),
+    thing('floodlight', 264, 322),
+    thing('dish', 148, 212),
+    thing('antenna-tower', 352, 204),
+    thing('solar-array', 366, 332),
+    thing('solar-array', 400, 332),
+    thing('cargo-stack', 146, 308),
+    thing('basalt-mesa', 64, 84),
+    thing('basalt-mesa', 452, 74),
+    thing('crater', 68, 444),
+    thing('basalt-mesa', 446, 448),
+  ],
+  venue: { w: 34, h: 24 },
+  house: { w: [24, 30], h: [18, 22], floors: [1, 1], gap: [24, 46], setback: 10 },
+});
+
+export const MARTIAN: PlannedKit = {
+  id: 'martian',
+  label: 'Martian outpost',
+  countryRoad: 'trail',
+  roadName: 'Dust track',
+  traffic: false,
+  plans: { outpost: martianOutpost() },
+  usual: 'outpost',
+};
+
+const feyGlade = (): DistrictPlan => ({
+  open: { n: true, e: true, s: true, w: true },
+  roads: [ew('trail', 256, 0, 512, 'Moss Trail'), ns('trail', 256, 0, 512)],
+  rows: [
+    north('trail', 256, [
+      [88, 200],
+      [312, 424],
+    ]),
+    south('trail', 256, [
+      [88, 200],
+      [312, 424],
+    ]),
+  ],
+  kept: {
+    park: { x: 256, y: 256, w: 84, h: 72, front: 'north' },
+  },
+  clear: [
+    { x: 256, y: 256, w: 512, h: 2 * T + 2 },
+    { x: 256, y: 256, w: 2 * T + 2, h: 512 },
+    { x: 256, y: 256, w: 94, h: 82 },
+    { x: 154, y: 174, w: 66, h: 66 },
+  ],
+  landmarks: [
+    {
+      id: 'moon-pool',
+      kind: 'lake',
+      x: 154,
+      y: 174,
+      r: 22,
+      path: 'M 132 174 Q 132 154 154 152 Q 176 154 176 174 Q 176 194 154 196 Q 132 194 132 174 Z',
+    },
+    thing('standing-crystal', 202, 212),
+    thing('standing-crystal', 312, 210),
+    thing('standing-crystal', 204, 304),
+    thing('standing-crystal', 310, 306),
+    thing('ley-stone', 184, 152),
+    thing('ley-stone', 332, 336),
+    thing('glow-pod', 228, 232),
+    thing('glow-pod', 284, 232),
+    thing('glow-pod', 228, 282),
+    thing('glow-pod', 284, 282),
+    ...(
+      [
+        [72, 82, 24],
+        [438, 88, 26],
+        [78, 434, 26],
+        [436, 428, 24],
+        [152, 74, 20],
+        [360, 440, 20],
+      ] as const
+    ).map(([x, y, r]) => ({ id: `fey-grove-${x}-${y}`, kind: 'grove' as const, x, y, r })),
+  ],
+  venue: { w: 32, h: 24 },
+  house: { w: [20, 26], h: [18, 22], floors: [1, 1], gap: [28, 52], setback: 10 },
+});
+
+export const FEY: PlannedKit = {
+  id: 'fey',
+  label: 'Fey twilight glade',
+  countryRoad: 'trail',
+  roadName: 'Moss trail',
+  traffic: false,
+  plans: { glade: feyGlade() },
+  usual: 'glade',
+};

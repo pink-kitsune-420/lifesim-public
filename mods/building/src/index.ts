@@ -601,7 +601,8 @@ export const building: ModDefinition = {
       id: 'building.gather',
       label: 'Gather material',
       visible: (ctx) =>
-        !['station', 'otherworld'].includes(kitOf(ctx.world)) && houses(ctx).some((h) => open(h) && GATHERED.some((g) => lacks(ctx.game, h, g.tag))),
+        !['station', 'otherworld', 'lunar', 'martian'].includes(kitOf(ctx.world)) &&
+        houses(ctx).some((h) => open(h) && GATHERED.some((g) => lacks(ctx.game, h, g.tag))),
       variants: (ctx) =>
         each(ctx, open, (h) =>
           GATHERED.filter((g) => lacks(ctx.game, h, g.tag)).map((g) => ({

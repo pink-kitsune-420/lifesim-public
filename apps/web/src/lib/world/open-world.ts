@@ -34,9 +34,11 @@ import {
   type TreeHit,
   CHUNK_METRES,
   distanceTo,
+  districtKitOf,
   landPatch,
   lineAt,
   METRES_PER_UNIT,
+  missionOf,
   RIVER_HALF_WIDTH,
   carriageWidth,
   drivenBands,
@@ -51,6 +53,7 @@ import {
   type GroundLand,
   type LandPatch,
   type RoadKind,
+  type SurfaceLandmarkKind,
   type TownLayout,
   type PowerMap,
   type WorldMapChunk,
@@ -74,7 +77,8 @@ import type { World } from '@lifesim/engine';
 import { CAR_COLORS } from './street-traffic';
 import { hashText, DEFAULT_PROP_COLORS, buildProp, seededRandom, shade, turnParts, type PropKind, type PropPart } from './prop-parts';
 import { buildCaveMouth, buildCrag, buildRuinWall, buildStandingStone, CAVE, mountainGround, TREE_LINE, upMountain } from './wild-things';
-import { buildCraft, buildGrownHouse } from './space-props';
+import { buildCraft, buildCrystalSpire, buildGrownHouse, buildOutpostDome } from './space-props';
+import { padRocketSpecFor, rocketPadAssemblyParts } from './rocket-props';
 import { buildScrapGate, buildScrapWall, buildWatchtower, buildWornBuilding } from './ruined-buildings';
 import { buildFutureBuilding, FUTURE_PLACES, FUTURE_SHOP } from './future-buildings';
 import { buildBarn, buildGateArch, buildMedievalHouse, buildMedievalPlace, buildTower, buildTownWall, GATE_OPENING } from './medieval-buildings';
@@ -210,6 +214,8 @@ export interface OutdoorChunk {
   wireSpans?: WireSpanSpec[];
   /** Street gas shutoff valves and exterior building gas meters. */
   gasValves?: GasValveSpot[];
+  /** Explorable surface landmarks and projected History Simulator ruins on this tile. */
+  surfaceLandmarks?: { id: string; label: string; kind: SurfaceLandmarkKind; x: number; z: number }[];
 }
 
 const GRASS = '#86ae70';
@@ -466,6 +472,16 @@ const STANDING: Record<string, [number, number]> = {
   shuttle: [20, 11],
   spire: [2.2, 2.2],
   'glow-pod': [0.6, 0.6],
+  crater: [6.4, 6.4],
+  floodlight: [0.9, 0.9],
+  'antenna-tower': [2.2, 2.2],
+  'solar-array': [3.4, 2.4],
+  'basalt-mesa': [5.2, 4.4],
+  'standing-crystal': [1.8, 1.8],
+  'ley-stone': [1.9, 1.9],
+  'ice-vent': [2.4, 2.4],
+  'derelict-probe': [2.2, 2.2],
+  'ruin-monolith': [2.8, 2.2],
   barricade: [2.8, 0.9],
   'dead-bus': [2.5, 9.4],
   rubble: [2.8, 2.2],
@@ -895,6 +911,12 @@ export function buildOutdoorChunk(
   const station = chunk.kit === 'station';
   const later = chunk.kit === 'sci-fi' || station;
   const alien = chunk.kit === 'otherworld';
+  const lunar = chunk.kit === 'lunar';
+  const martian = chunk.kit === 'martian';
+  const fey = chunk.kit === 'fey';
+  const barren = lunar || martian;
+  const offworld = alien || station || barren || fey;
+  const surfaceLandmarks: NonNullable<OutdoorChunk['surfaceLandmarks']> = [];
   /** Where people from elsewhere came down and built the way they do at home. */
   const outpost = alien && chunk.landmarks.some((l) => l.what === 'pad');
   const deck = chunk.deck?.map((r) => ({ x: ox + r.x * U, z: oz + r.y * U, w: r.w * U, d: r.h * U })) ?? null;
@@ -912,7 +934,21 @@ export function buildOutdoorChunk(
         CHUNK_METRES,
         CHUNK_METRES,
         -0.03,
-        allWater ? WATER : chunk.curated && !old && !chunk.field ? (later ? DECK : ruined ? '#8fa06f' : GRASS_CITY) : GRASS,
+        allWater
+          ? WATER
+          : lunar
+            ? (chunk.land?.grass ?? '#8b909a')
+            : martian
+              ? (chunk.land?.grass ?? '#a95b3c')
+              : fey
+                ? (chunk.land?.grass ?? '#355c58')
+                : chunk.curated && !old && !chunk.field
+                  ? later
+                    ? DECK
+                    : ruined
+                      ? '#8fa06f'
+                      : GRASS_CITY
+                  : GRASS,
       ),
     );
 
@@ -1010,7 +1046,7 @@ export function buildOutdoorChunk(
     '#7ea868',
     '#9dbb74',
   ];
-  if (!chunk.curated && !allWater && patches.length)
+  if (!chunk.curated && !allWater && patches.length && !offworld)
     for (let i = 0; i < (chunk.nature === 'moor' ? 24 : 13); i++) {
       const r = 7 + rnd() * 11;
       const span = CHUNK_METRES - 2 * r;
@@ -1271,7 +1307,17 @@ export function buildOutdoorChunk(
       stand('old-stone', x, z, aw, ad, turnParts(ruined ? buildScrapGate(GATE_OPENING, d) : buildGateArch(d), lm.across ? 0 : 1), false);
     } else if (lm.kind === 'prop' && lm.what) {
       const [w, d] = STANDING[lm.what] ?? [1, 1];
-      put(lm.what as PropKind, x, z, w, d, { turns: lm.turns ?? 0 });
+      const walkable = lm.what === 'crater';
+      put(lm.what as PropKind, x, z, w, d, { turns: lm.turns ?? 0, ...(walkable ? { solid: false } : {}), ...(lm.label ? { label: lm.label } : {}) });
+      if (lm.landmarkId) {
+        surfaceLandmarks.push({
+          id: lm.landmarkId,
+          label: lm.label ?? lm.what,
+          kind: lm.landmarkKind ?? 'impact-crater',
+          x,
+          z,
+        });
+      }
     } else if (lm.kind === 'signpost' && !chunk.curated) {
       put('signpost', x + 5, z - 2, 1.8, 0.3, { label: lm.label });
     }
@@ -1395,24 +1441,28 @@ export function buildOutdoorChunk(
     const seed = chunk.seed + objects.length * 53;
     const shop = !!named && !!FUTURE_PLACES[kind ?? '']?.shopfront;
     const built =
-      later || outpost
-        ? buildFutureBuilding(
-            w,
-            d,
-            {
-              ...(FUTURE_PLACES[kind ?? ''] ?? (named ? FUTURE_SHOP : { floors: style.floors + 2 })),
-              ...(style.floors === 1 || outpost ? { floors: 1 } : station ? { floors: Math.min(3, style.floors) } : {}),
-              ...(station || outpost ? { shell: shade(STATION_SHELLS[seed % 3]!, 0) } : {}),
-            },
-            seed,
-            !!named,
-          )
-        : ruined
-          ? buildWornBuilding(w, d, style, seed, !!named, tended)
-          : alien
-            ? buildGrownHouse(w, d, Math.min(2, style.floors), seededRandom(seed), !!named, shop, chunk.land)
-            : buildFacade(w, d, style, seed, !!named);
-    if (!later && !outpost && !alien && !old && !deck && !chunk.works) {
+      chunk.land?.builds === 'spires'
+        ? buildCrystalSpire(w, d, Math.min(2, style.floors), seededRandom(seed), !!named, chunk.land)
+        : barren || chunk.land?.builds === 'domes'
+          ? buildOutpostDome(w, d, seededRandom(seed), !!named, chunk.land)
+          : later || outpost
+            ? buildFutureBuilding(
+                w,
+                d,
+                {
+                  ...(FUTURE_PLACES[kind ?? ''] ?? (named ? FUTURE_SHOP : { floors: style.floors + 2 })),
+                  ...(style.floors === 1 || outpost ? { floors: 1 } : station ? { floors: Math.min(3, style.floors) } : {}),
+                  ...(station || outpost ? { shell: shade(STATION_SHELLS[seed % 3]!, 0) } : {}),
+                },
+                seed,
+                !!named,
+              )
+            : ruined
+              ? buildWornBuilding(w, d, style, seed, !!named, tended)
+              : alien
+                ? buildGrownHouse(w, d, Math.min(2, style.floors), seededRandom(seed), !!named, shop, chunk.land)
+                : buildFacade(w, d, style, seed, !!named);
+    if (!later && !outpost && !offworld && !old && !deck && !chunk.works) {
       built.push(...buildingDrainageParts(w, d, style.floors * 3.1, !!pipes?.net?.sewage));
       const hasChimney = named ? kind === 'home' || ruined : style.floors <= 2 || !!ruined;
       const hasAc = !ruined && !old && !!named && kind !== 'park' && kind !== 'quay';
@@ -1531,6 +1581,42 @@ export function buildOutdoorChunk(
       }
       for (const side of [-1, 1])
         for (let i = 0; i < 8; i++) put('fence', x + side * (w / 2 - 0.2), z + ((i + 0.5) / 8 - 0.5) * d, d / 8, 0.14, { turns: 1 });
+    } else if (barren && pl.kind === 'park') {
+      // Landing pad / crystal circle on lunar & Martian grounds — zero Earth grass, trees, benches, bins, or streetlamps.
+      if (chunk.land?.grows === 'crystals') {
+        ground.push(slab(x, z, w * 0.92, d * 0.92, 0.008, shade(chunk.land.grass ?? '#9e97b8', 0.14)));
+        for (const [fx, fz] of [
+          [-0.36, -0.32],
+          [0.36, -0.32],
+          [-0.36, 0.32],
+          [0.36, 0.32],
+        ] as const)
+          put('standing-crystal', x + w * fx, z + d * fz, 1.8, 1.8);
+      } else {
+        const hasPadHere = chunk.landmarks.some((l) => l.kind === 'paving' && l.what === 'pad' && Math.hypot(l.x - pl.x, l.y - pl.y) < 12);
+        if (!hasPadHere) {
+          layPad(ground, x, z, w * 0.96, d * 0.94);
+          for (const [fx, fz] of [
+            [-0.44, -0.4],
+            [0.44, -0.4],
+            [-0.44, 0.4],
+            [0.44, 0.4],
+          ] as const)
+            put('floodlight', x + w * fx, z + d * fz, 0.9, 0.9);
+        }
+      }
+    } else if (fey && pl.kind === 'park') {
+      ground.push(slab(x, z, w, d, 0.006, '#366662'));
+      for (const [fx, fz] of [
+        [-0.38, -0.34],
+        [0.38, -0.34],
+        [-0.38, 0.34],
+        [0.38, 0.34],
+      ] as const)
+        put('standing-crystal', x + w * fx, z + d * fz, 1.8, 1.8);
+      put('ley-stone', x - w * 0.18, z - d * 0.1, 1.8, 1.8);
+      put('glow-pod', x + w * 0.2, z + d * 0.12, 0.6, 0.6);
+      for (let i = 0; i < 10; i++) put('flowers', x + (rnd() - 0.5) * w * 0.85, z + (rnd() - 0.5) * d * 0.8, 0.8, 0.7, { solid: false });
     } else if (alien && chunk.land?.grows === 'caps' && pl.kind === 'park') {
       // Glass on either side of a path through the middle, taller toward the edges.
       ground.push(slab(x, z, w, d, 0.004, '#8fba74'), slab(x, z, 2.4, d, 0.012, '#c9c1cf'), slab(x, z, w * 0.94, 2, 0.013, '#c9c1cf'));
@@ -1664,7 +1750,24 @@ export function buildOutdoorChunk(
       !doors.some((q) => !q.openAir && Math.abs(q.x - x) < 1.6 && Math.abs(q.z - z) < 1.8);
     if (old) dressOldStreets(chunk, runs, water, doors, at, put, free, rnd);
     else if (ruined) dressRuinedStreets(chunk, runs, doors, at, put, free, rnd, tendedAt, ground);
-    else
+    else if (barren) {
+      // Sparse regolith rocks & shallow craters outside the landing pad — zero modern street furniture.
+      for (let i = 0; i < 14; i++) {
+        const [rx, rz] = at(28 + rnd() * 456, 28 + rnd() * 456);
+        if (!free(rx, rz)) continue;
+        if (i % 5 === 0) put('crater', rx, rz, 5.2 + rnd() * 2.8, 5.2 + rnd() * 2.8, { solid: false });
+        else put('space-rock', rx, rz, 0.9 + rnd() * 1.1, 0.9 + rnd() * 1.1);
+      }
+    } else if (fey) {
+      // Luminous twilight flora & mossy stones — zero modern lamps, bins, benches, or cars.
+      for (let i = 0; i < 24; i++) {
+        const [fx, fz] = at(28 + rnd() * 456, 28 + rnd() * 456);
+        if (!free(fx, fz)) continue;
+        if (i % 6 === 0) put('glow-pod', fx, fz, 0.6, 0.6);
+        else if (i % 3 === 0) put('flowers', fx, fz, 0.8, 0.7, { solid: false });
+        else put('grass', fx, fz, 0.9, 0.5, { solid: false });
+      }
+    } else if (!station && !alien)
       for (const r of runs)
         for (const span of r.spans) {
           if (!r.kind.city) continue;
@@ -1696,6 +1799,13 @@ export function buildOutdoorChunk(
             }
           }
         }
+  } else if (!allWater && !deck && barren) {
+    for (let i = 0; i < 28; i++) {
+      const [rx, rz] = [ox + 6 + rnd() * (CHUNK_METRES - 12), oz + 6 + rnd() * (CHUNK_METRES - 12)];
+      if (i % 6 === 0) put('crater', rx, rz, 5.8 + rnd() * 4, 5.8 + rnd() * 4, { solid: false });
+      else if (martian && i % 4 === 0) put('basalt-mesa', rx, rz, 4.2 + rnd() * 2.4, 3.6 + rnd() * 2);
+      else put('space-rock', rx, rz, 0.8 + rnd() * 1.8, 0.8 + rnd() * 1.8);
+    }
   } else if (!allWater && !deck) {
     const n = chunk.nature;
     const anywhere = (): [number, number] => [ox + rnd() * CHUNK_METRES, oz + rnd() * CHUNK_METRES];
@@ -1838,17 +1948,17 @@ export function buildOutdoorChunk(
     for (const ch of chimneys) ch.y += patch.at(ch.x, ch.z);
   }
   kept.push(...strung);
-  if (!deck && !later && !alien) for (const p of ground) if (growing(p.c)) p.turf = true;
+  if (!deck && !later && !offworld) for (const p of ground) if (growing(p.c)) p.turf = true;
   // What a wild flower is depends on where it stands.
   const woods = chunk.landmarks
     .filter((l) => l.kind === 'forest')
     .map((l) => ({ c: at(l.x, l.y), rx: ((l.w ?? 200) * U) / 2, rz: ((l.h ?? 200) * U) / 2 }));
-  if (!later && !alien)
+  if (!later && !offworld)
     for (const o of kept)
       if (o.kind === 'flowers' || o.kind === 'bush')
         o.habitat = woods.some((f) => Math.hypot((o.x - f.c[0]) / f.rx, (o.z - f.c[1]) / f.rz) < 1) ? 'wood' : habitatOf(chunk);
   const dips =
-    deck || allWater
+    deck || allWater || barren
       ? { puddles: [], drains: [] }
       : findPuddles({
           seed: chunk.seed,
@@ -1872,7 +1982,7 @@ export function buildOutdoorChunk(
       dips.puddles.push({ n: 5100 + dn++, x: dx, z: dz, r: 0.48, long: 1.25, dir: 0, from: 0.42 });
     }
   }
-  if (alien) for (const p of ground) p.c = otherGround(p.c, chunk.land);
+  if (alien || fey) for (const p of ground) p.c = otherGround(p.c, chunk.land);
 
   return {
     key: chunk.key,
@@ -1915,12 +2025,17 @@ export function buildOutdoorChunk(
         paths.some((p) => distanceTo(p.pts, px, pz) < p.half) || paved.some((q) => Math.abs(q.x - px) < q.w / 2 && Math.abs(q.z - pz) < q.d / 2);
       return path ? 'path' : null;
     },
-    wild: alien ? (chunk.land?.wild ?? ['flitter', 'skitter', 'drift']) : [old ? 'sparrow' : chunk.curated ? 'pigeon' : 'crow', 'squirrel'],
+    wild: barren
+      ? []
+      : alien || fey
+        ? (chunk.land?.wild ?? ['flitter', 'skitter', 'drift'])
+        : [old ? 'sparrow' : chunk.curated ? 'pigeon' : 'crow', 'squirrel'],
     land: patch && { patch, ground },
     ...(chimneys.length ? { chimneys } : {}),
     ...(streetNet?.poles.length ? { poles: streetNet.poles } : {}),
     ...(streetNet?.wireSpans.length ? { wireSpans: streetNet.wireSpans } : {}),
     ...(gassed?.valves.length ? { gasValves: gassed.valves } : {}),
+    ...(surfaceLandmarks.length ? { surfaceLandmarks } : {}),
     solids: kept
       .filter((o) => o.solid)
       .flatMap((o) => {
@@ -2020,6 +2135,7 @@ export class OpenWorld implements ChunkStreamer {
   private electric: unknown[] = [];
   private houses: unknown = null;
   private homes = '';
+  private missionRef: unknown = undefined;
   /** What the houses people build look like on each tile. */
   private readonly sites = new Map<string, string>();
   /** Exterior house doors currently swung open (`${houseId}:${frameId}`). */
@@ -2130,14 +2246,17 @@ export class OpenWorld implements ChunkStreamer {
     const homes = Object.keys(now).length ? Object.values(this.world.characters).map((c) => c.homeId).join() : ''; // prettier-ignore
     const furn = this.world.flags.furniture;
     const furnRoom = this.world.flags.furnitureRoom;
+    const mission = this.world.flags.spaceMission;
     const mode = this.getInteriorMode();
-    const keyNow = `${homes}|${mode}|${Object.keys(now).length ? `${JSON.stringify(furn ?? {})}|${JSON.stringify(furnRoom ?? {})}` : ''}`;
-    if (now === this.houses && keyNow === this.homes) return;
-    [this.houses, this.homes] = [now, keyNow];
+    const keyNow = `${homes}|${mode}|${Object.keys(now).length ? `${JSON.stringify(furn ?? {})}|${JSON.stringify(furnRoom ?? {})}` : ''}|${mission ? JSON.stringify(mission) : ''}`;
+    if (now === this.houses && keyNow === this.homes && mission === this.missionRef) return;
+    const missionChanged = mission !== this.missionRef;
+    [this.houses, this.homes, this.missionRef] = [now, keyNow, mission];
     this.lastInteriorMode = mode;
     for (const [key, c] of this.whole) {
       const look = houseLook(this.world, c.cx, c.cy, mode);
-      if (look === (this.sites.get(key) ?? '')) continue;
+      const hasStaticLaunch = missionChanged && c.doors.some((d) => this.world.places[d.placeId]?.tags.includes('launch-site'));
+      if (look === (this.sites.get(key) ?? '') && !hasStaticLaunch) continue;
       this.sites.set(key, look);
       this.wetness++;
       if (this.chunks.has(key)) this.chunks.set(key, this.asCut(c));
@@ -2257,16 +2376,46 @@ export class OpenWorld implements ChunkStreamer {
       .flatMap((c) => c.houseDoors ?? [])
       .filter((d) => Math.hypot(d.x - x, d.z - z) <= rangeM);
   }
+  surfaceLandmarksNear(x: number, z: number, rangeM: number): { id: string; label: string; kind: SurfaceLandmarkKind; x: number; z: number }[] {
+    return this.near(x, z, rangeM)
+      .flatMap((c) => c.surfaceLandmarks ?? [])
+      .filter((lm) => Math.hypot(lm.x - x, lm.z - z) <= rangeM)
+      .sort((a, b) => Math.hypot(a.x - x, a.z - z) - Math.hypot(b.x - x, b.z - z));
+  }
+  private withLaunchRockets(c: OutdoorChunk): OutdoorChunk {
+    const hasBuiltPad = Object.values(housesOf(this.world)).some((h) => {
+      if (h.buildingClass !== 'launch-pad') return false;
+      const b = houseBox(h);
+      return Math.floor(b.cx / CHUNK_METRES) === c.cx && Math.floor(b.cz / CHUNK_METRES) === c.cy;
+    });
+    if (hasBuiltPad) return c;
+    const launchDoor = c.doors.find((d) => this.world.places[d.placeId]?.tags.includes('launch-site'));
+    if (!launchDoor) return c;
+    const spec = padRocketSpecFor(this.world, c.district, launchDoor.placeId, false);
+    if (!spec) return c;
+    const rx = launchDoor.x + 5.0;
+    const rz = launchDoor.z - 2.6;
+    const ry = c.land?.patch.at(rx, rz) ?? 0;
+    const parts = rocketPadAssemblyParts(spec);
+    const h = parts.reduce((m, p) => Math.max(m, p.y + p.h), 0);
+    const m = missionOf(this.world);
+    const id = `${c.key}:launch-rocket:${spec.vehicleId}:${spec.phase}:${spec.role}:${m?.stageIndex ?? 0}`;
+    const rocketObj: OutdoorObject = { id, kind: 'site', x: rx, y: ry, z: rz, w: 5.6, d: 5.6, h, parts, solid: true };
+    const boxAabb: WorldAABB = { minX: rx - 2.6, maxX: rx + 2.6, minZ: rz - 2.6, maxZ: rz + 2.6, baseM: ry, heightM: h };
+    return { ...c, objects: [...c.objects, rocketObj], solids: [...c.solids, boxAabb] };
+  }
   private asCut(whole: OutdoorChunk): OutdoorChunk {
     const { look } = this;
-    const c = withHouses(
-      this.world,
-      whole,
-      this.houseBook,
-      (o) => (look ? seasonalParts(o.kind, o.id, o.parts, look) : o.parts),
-      this.openedDoors,
-      this.getInteriorMode(),
-      this.insideHouses,
+    const c = this.withLaunchRockets(
+      withHouses(
+        this.world,
+        whole,
+        this.houseBook,
+        (o) => (look ? seasonalParts(o.kind, o.id, o.parts, look) : o.parts),
+        this.openedDoors,
+        this.getInteriorMode(),
+        this.insideHouses,
+      ),
     );
     const cut = this.timber ?? {};
     const broken = this.broken ?? {};
@@ -2278,7 +2427,7 @@ export class OpenWorld implements ChunkStreamer {
       return p && p.kind === o.plant!.id ? p : undefined;
     };
     if (!gone.length && !c.objects.some((o) => hurt(o) || lost(o))) return this.wired(c);
-    const old = this.world.flags.worldKit === 'medieval';
+    const old = districtKitOf(this.world, c.district)?.id === 'medieval';
     const broke = (o: OutdoorObject): OutdoorObject => {
       const p = lost(o);
       if (p) return { ...o, id: `${o.id}!${p.at}`, parts: grownAs(o, p.all ? 0 : 0.5) };
@@ -2344,15 +2493,17 @@ export class OpenWorld implements ChunkStreamer {
     if (!c) {
       const map = (x: number, y: number) => worldMapChunkDb.getChunk(this.world, x, y);
       const patch = landPatch(cx, cy, map);
+      const chunkData = map(cx, cy);
+      const isOffworldChunk = ['lunar', 'martian', 'fey', 'station', 'otherworld'].includes(chunkData.kit ?? '');
       c = buildOutdoorChunk(
-        map(cx, cy),
+        chunkData,
         patch,
-        this.linesOn(map(cx, cy), patch, map),
-        lampsIn(this.world, map(cx, cy).districtId),
-        this.pipesOn(map(cx, cy), patch, map),
-        this.gasOn(map(cx, cy), patch, map),
+        this.linesOn(chunkData, patch, map),
+        lampsIn(this.world, chunkData.districtId),
+        this.pipesOn(chunkData, patch, map),
+        this.gasOn(chunkData, patch, map),
       );
-      if (this.look) {
+      if (this.look && !isOffworldChunk) {
         const { look } = this;
         c.season = look.season;
         seasonalGround(c.ground, look);

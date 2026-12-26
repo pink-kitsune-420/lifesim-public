@@ -813,3 +813,15 @@ A pack can add a reserve and link it to a chronic condition. Only characters wit
   }]
 }
 ```
+
+### Per-ground visual kits, `GroundLand`, and surface landmarks
+
+A `Ground` definition can specify its own `kit` (`medieval`, `sci-fi`, `ruined`, `station`, `otherworld`, `lunar`, `martian`, or `fey`), overriding the world's default `worldKit` for every district on that ground. Views resolve kits per district with `districtKitOf(world, district)` and `worldKitOf(world)`.
+
+`GroundLand` supports optional terrain and architecture hints while remaining backward-compatible with older saves:
+
+- `grows`: `'shelves' | 'caps' | 'none' | 'crystals'`
+- `builds`: `'drums' | 'shells' | 'domes' | 'spires'`
+- `craters`: `boolean`
+
+Off-world grounds and `world.flags.worldHistory.ruins[]` automatically project deterministic, replay-safe explorable landmarks via `surfaceLandmarksForGround(world, groundId)` (`mods/core-life/src/landmarks.ts`), persisted in `world.flags.discoveredLandmarks` through the `core-life.landmark-discover` event and paired with unique `lore.add` codex entries. Multi-district worlds keep each separate `Ground` isolated on its own `GROUND_SPAN` chunk band in `world-map-chunks.ts`.

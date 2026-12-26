@@ -963,13 +963,19 @@ export function renderWorldChunkSvg(
   const isWater = chunk.kind === 'water';
   const baseFill = isWater
     ? '#143345'
-    : chunk.kit === 'otherworld'
-      ? '#2b2438'
-      : chunk.curated
-        ? '#161f2b'
-        : chunk.kind === 'highway'
-          ? '#151d27'
-          : '#141e22';
+    : chunk.kit === 'lunar'
+      ? '#252830'
+      : chunk.kit === 'martian'
+        ? '#3b241c'
+        : chunk.kit === 'fey'
+          ? '#192438'
+          : chunk.kit === 'otherworld'
+            ? '#2b2438'
+            : chunk.curated
+              ? '#161f2b'
+              : chunk.kind === 'highway'
+                ? '#151d27'
+                : '#141e22';
 
   const defs =
     `<defs>` +
@@ -1009,7 +1015,7 @@ export function renderWorldChunkSvg(
       .concat([[lines.at(-1)![0] + lines.at(-1)![1], 502]]);
   };
   const cityBlocks =
-    chunk.curated && !chunk.field && !['medieval', 'ruined', 'station', 'otherworld'].includes(chunk.kit ?? '')
+    chunk.curated && !chunk.field && !['medieval', 'ruined', 'station', 'otherworld', 'lunar', 'martian', 'fey'].includes(chunk.kit ?? '')
       ? `<g opacity="0.72" fill="#1d2836" stroke="rgba(182,202,224,0.1)" stroke-width="1">` +
         cuts('y')
           .slice(0, 3)
@@ -1021,7 +1027,18 @@ export function renderWorldChunkSvg(
   // Landmarks (waterways, parks, bridges, countryside groves, hills, lighthouses, coast piers)
   const landmarksSvg = chunk.landmarks
     .map((lm) => {
-      if (lm.kind === 'prop') return chunk.works ? drawWorks(lm) : '';
+      if (lm.kind === 'prop') {
+        if (lm.landmarkId) {
+          if (lm.what === 'crater')
+            return `<circle cx="${lm.x}" cy="${lm.y}" r="11" fill="rgba(28,32,40,0.65)" stroke="#9da3b0" stroke-width="1.6"/>`;
+          if (lm.what === 'standing-crystal' || lm.what === 'ley-stone')
+            return `<polygon points="${lm.x},${lm.y - 10} ${lm.x + 8},${lm.y} ${lm.x},${lm.y + 10} ${lm.x - 8},${lm.y}" fill="#5ee0f5" fill-opacity="0.72" stroke="#dffbff" stroke-width="1.2"/>`;
+          if (lm.what === 'ruin-monolith')
+            return `<rect x="${lm.x - 7}" y="${lm.y - 7}" width="14" height="14" rx="2" fill="#7d6e5c" stroke="#e2c898" stroke-width="1.4"/>`;
+          return `<circle cx="${lm.x}" cy="${lm.y}" r="7.5" fill="#d99a4a" fill-opacity="0.78" stroke="#fff2d6" stroke-width="1.2"/>`;
+        }
+        return chunk.works ? drawWorks(lm) : '';
+      }
       if (lm.kind === 'water-body') {
         if (lm.path) {
           if (chunk.biome === 'harbour-town') {

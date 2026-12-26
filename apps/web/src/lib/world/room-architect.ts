@@ -259,7 +259,13 @@ export function buildArchitecturalRoom(opts: {
     group.add(walls[id]);
   }
 
-  const panes = zone.plan?.kit === 'station' || zone.plan?.kit === 'otherworld' ? props.filter((p) => p.kind === 'window' && p.wall === 'back') : [];
+  const offworld =
+    zone.plan?.kit === 'station' ||
+    zone.plan?.kit === 'otherworld' ||
+    zone.plan?.kit === 'lunar' ||
+    zone.plan?.kit === 'martian' ||
+    zone.plan?.kit === 'fey';
+  const panes = offworld ? props.filter((p) => p.kind === 'window' && p.wall === 'back') : [];
   let view: { ctx: CanvasRenderingContext2D; map: THREE.CanvasTexture; material: THREE.Material; key: string } | null = null;
   const showSky = (sky: HeavenlySky) => {
     if (!panes.length) return;

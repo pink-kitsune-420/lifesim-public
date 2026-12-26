@@ -376,15 +376,19 @@ export function generateStarSystem(bp: UniverseBlueprint): GeneratedStarSystem {
     const kit =
       kind === 'station'
         ? 'station'
-        : kind === 'arcane-sphere'
-          ? 'medieval'
-          : kind === 'homeworld' || isStart
-            ? bp.worldKit === 'modern'
-              ? undefined
-              : bp.worldKit
-            : bp.worldKit === 'medieval'
-              ? 'medieval'
-              : 'otherworld';
+        : kind === 'lunar'
+          ? 'lunar'
+          : kind === 'arid'
+            ? 'martian'
+            : kind === 'ice'
+              ? 'lunar'
+              : kind === 'arcane-sphere'
+                ? 'fey'
+                : kind === 'homeworld' || isStart
+                  ? bp.worldKit === 'modern'
+                    ? undefined
+                    : bp.worldKit
+                  : 'otherworld';
 
     const homeId = bodies[0]?.id;
     const isMoonOrStation = i > 0 && (kind === 'lunar' || kind === 'station') && !!homeId;
@@ -399,6 +403,30 @@ export function generateStarSystem(bp: UniverseBlueprint): GeneratedStarSystem {
           ? [{ color: bodies[0].ground.seen?.color ?? '#4c88b8', size: 2.2, way: 0.48, up: 0.38 }]
           : undefined;
 
+    const land: Ground['land'] | undefined =
+      kind === 'lunar'
+        ? { grass: '#8e929b', walls: ['#cfd5dc', '#9ca4ae'], grows: 'none', builds: 'domes', craters: true, wild: [] }
+        : kind === 'arid'
+          ? { grass: spec.grass ?? '#b37a58', walls: ['#c88864', '#9a6045'], grows: 'none', builds: 'domes', craters: true, wild: [] }
+          : kind === 'ice'
+            ? { grass: spec.grass ?? '#c0d4de', walls: ['#d8e6ef', '#a8c0cf'], grows: 'crystals', builds: 'domes', craters: true, wild: [] }
+            : kind === 'arcane-sphere'
+              ? {
+                  grass: spec.grass ?? '#5a4e8c',
+                  leaves: ['#82c8e8', '#b88cf0'],
+                  lights: ['#7ef0dc', '#d4a6ff'],
+                  grows: 'crystals',
+                  builds: 'spires',
+                  wild: ['flitter', 'drift'],
+                }
+              : spec.grass
+                ? {
+                    grass: spec.grass,
+                    leaves: kind === 'garden' ? ['#58a68e', '#92cf9f'] : ['#a87d59', '#c4996e'],
+                    wild: kind === 'garden' ? ['flitter', 'drift'] : ['dustwing'],
+                  }
+                : undefined;
+
     const ground: Ground = {
       id,
       name,
@@ -407,15 +435,7 @@ export function generateStarSystem(bp: UniverseBlueprint): GeneratedStarSystem {
       air,
       pull,
       ...(kind === 'station' ? { adrift: true } : {}),
-      ...(spec.grass
-        ? {
-            land: {
-              grass: spec.grass,
-              leaves: kind === 'arcane-sphere' ? ['#82c8e8', '#b88cf0'] : kind === 'garden' ? ['#58a68e', '#92cf9f'] : ['#a87d59', '#c4996e'],
-              wild: kind === 'garden' ? ['flitter', 'drift'] : kind === 'ice' ? ['skitter'] : ['dustwing'],
-            },
-          }
-        : {}),
+      ...(land ? { land } : {}),
       sky: {
         top: spec.skyTop,
         low: spec.skyLow,

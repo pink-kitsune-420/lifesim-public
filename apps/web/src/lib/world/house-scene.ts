@@ -2,6 +2,7 @@ import {
   CHUNK_METRES,
   crewMachineKindsForWorld,
   deliveryVehicleKindForWorld,
+  districtKitOf,
   exteriorDoor,
   frameBounds,
   homely,
@@ -12,7 +13,9 @@ import {
   housesOf,
   lieOfHouse,
   MACHINES,
+  missionOf,
   workRemaining,
+  worldKitOf,
   type BuildingPart,
   type ExtraSlot,
   type Fitting,
@@ -27,6 +30,7 @@ import { furnishHouse, type FurnitureDefLite, type HouseRoomZone } from './house
 import { frameParts, heapsOf, houseGeometry, houseSeed, plinthOf, scaffold, scaffoldGeometry, trestles, type HouseLook } from './house-parts';
 import { cargoVehicleParts, siteMachineParts } from './machine-parts';
 import { isTree, type OutdoorChunk, type OutdoorObject } from './open-world';
+import { padRocketSpecFor, rocketPadAssemblyParts } from './rocket-props';
 import { box, turnParts, type PropPart } from './prop-parts';
 import type { WorldAABB } from './world-interfaces';
 
@@ -68,6 +72,12 @@ export const houseLook = (world: World, cx: number, cy: number, interiorMode: In
         Object.values(h.damp ?? {}).filter((d) => d >= 10).length,
         Object.values(h.worn ?? {}).filter((w) => w < 95).length,
         lived(world, h),
+        ...(h.buildingClass === 'launch-pad'
+          ? (() => {
+              const m = missionOf(world);
+              return [m ? `${m.id}:${m.vehicleId}:${m.phase}:${m.stageIndex}:${m.originGround}:${m.targetGround}` : 'none'];
+            })()
+          : []),
       ].join('/');
     })
     .join('|');
@@ -91,15 +101,17 @@ export const bookOf = (game: Game): Book => ({
   furniture: (id) => game.content.customRegistry<FurnitureDefLite>('furniture')?.get(id),
 });
 
-const windowsIn = (world: World): HouseLook['windows'] =>
-  world.flags.worldKit === 'medieval' ? 'shutters' : world.flags.worldKit === 'ruined' ? 'boards' : 'glass';
+const windowsIn = (world: World, district?: string): HouseLook['windows'] => {
+  const kit = (district ? districtKitOf(world, district) : worldKitOf(world))?.id;
+  return kit === 'medieval' || kit === 'fey' ? 'shutters' : kit === 'ruined' ? 'boards' : 'glass';
+};
 function lookOfHouse(world: World, h: House, book: Book, openDoors?: ReadonlySet<string>): HouseLook {
   const { low, high } = lieOfHouse(world, h);
   return {
     part: (id) => book.part(id),
     ...(h.fittings ? { fittings: h.fittings } : {}),
     fall: high - low,
-    windows: windowsIn(world),
+    windows: windowsIn(world, h.district),
     light: !lived(world, h) ? null : h.fittings?.wiring?.done ? 'lamp' : 'candle',
     seed: houseSeed(h.id),
     houseId: h.id,
@@ -204,7 +216,9 @@ export function houseObjects(
   const furnCount = furnished.parts.length;
   const machineStamp = machineKinds.length ? houseSeed(machineKinds.join(',')) % 997 : 0;
   const hazardStamp = `${h.gutterBlocked ? 1 : 0}.${h.breach?.pieceId ?? ''}.${Object.keys(h.fire ?? {}).length}`;
-  const stamp = `${Object.keys(h.frame).length}.${left}.${look.light ?? ''}.${openStamp}.${paintHash ? houseSeed(paintHash) % 997 : 0}.${machineStamp}.${delivering ? 1 : 0}.${showInterior ? `i${furnCount}` : 'x'}.${interiorMode}.${hazardStamp}`;
+  const padSpec = h.buildingClass === 'launch-pad' && left === 0 ? padRocketSpecFor(world, h.district, h.place, true) : null;
+  const padStamp = padSpec ? `${padSpec.vehicleId}:${padSpec.phase}:${padSpec.role}` : '';
+  const stamp = `${Object.keys(h.frame).length}.${left}.${look.light ?? ''}.${openStamp}.${paintHash ? houseSeed(paintHash) % 997 : 0}.${machineStamp}.${delivering ? 1 : 0}.${showInterior ? `i${furnCount}` : 'x'}.${interiorMode}.${hazardStamp}.${padStamp}`;
   const things: OutdoorObject[] = [
     {
       id: `${key}!${stamp}`,
@@ -271,6 +285,9 @@ export function houseObjects(
     const parts = turnParts(cargoVehicleParts(dKind, { planks: 4, bricks: 2 }, book.tags), 3);
     beside('delivery', b.maxX + 4.8, b.maxZ + 4.8, 4.6, 2.2, parts, true);
   }
+  if (padSpec) {
+    beside('rocket-stack', b.maxX + 2.6, b.cz, 5.6, 5.6, rocketPadAssemblyParts(padSpec), true);
+  }
   const chimneys: { x: number; y: number; z: number; placeId?: string }[] = [];
   if (h.fittings?.chimney?.done) {
     const chX = h.at.x + frameBounds(h.frame).x0 * HOUSE_UNIT - 0.42;
@@ -311,8 +328,9 @@ export function withHouses(
         (!!h.crew && workRemaining(h) > 0) ||
         (h.deliveredAt !== undefined && world.time - h.deliveredAt >= 0 && world.time - h.deliveredAt <= 120) ||
         !!h.coming?.some((c) => c.at - world.time >= 0 && c.at - world.time <= 120);
+      const hasPadRocket = h.buildingClass === 'launch-pad' && workRemaining(h) === 0;
       const west = hasPlant ? 6.0 : 1.6;
-      const east = hasPlant ? 7.0 : heaps ? 0.5 + ROWS_APART * Math.ceil(heaps / heapRow(b.d)) : 0.6;
+      const east = hasPadRocket ? 7.2 : hasPlant ? 7.0 : heaps ? 0.5 + ROWS_APART * Math.ceil(heaps / heapRow(b.d)) : 0.6;
       const south = hasPlant ? 6.8 : 2.6;
       return x > b.minX - west - more && x < b.maxX + east + more && z > b.minZ - 1 - more && z < b.maxZ + south + more;
     });
@@ -320,6 +338,9 @@ export function withHouses(
     const b = houseBox(h);
     const left = workRemaining(h);
     if (left) ground.push({ ...box(b.cx + 0.6, 0.012, b.cz + 0.7, b.w + 3.4, 0.01, b.d + 3.2, EARTH) });
+    else if (h.buildingClass === 'launch-pad') {
+      ground.push({ ...box(b.maxX + 2.6, 0.014, b.cz, 7.6, 0.012, 7.6, '#6d737c') });
+    }
     const made = houseObjects(world, h, book, groundAt, openDoors, interiorMode, insideHouses);
     for (const o of made.things) objects.push({ ...o, parts: season(o) });
     solids.push(...made.solids);

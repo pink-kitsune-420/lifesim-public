@@ -8,10 +8,10 @@ import { groundOfDistrict } from '@lifesim/mod-core-life';
 import { METRES_PER_UNIT } from './land';
 import { ROAD_KINDS, roadWidth, type RoadKindId } from './roads';
 import { RUINED } from './ruined-kit';
-import { OTHERWORLD, STATION } from './space-kits';
+import { FEY, LUNAR, MARTIAN, OTHERWORLD, STATION } from './space-kits';
 import type { ChunkInfillBuilding, ChunkLandmark, ChunkRoadSegment } from './world-map-chunks';
 
-export type WorldKitId = 'medieval' | 'sci-fi' | 'ruined' | 'station' | 'otherworld';
+export type WorldKitId = 'medieval' | 'sci-fi' | 'ruined' | 'station' | 'otherworld' | 'lunar' | 'martian' | 'fey';
 
 /** A line houses stand along: their fronts are at `base`, between the `spans`. */
 export interface BuildingRow {
@@ -343,6 +343,9 @@ export const WORLD_KITS: Record<WorldKitId, WorldKit> = {
   ruined: RUINED,
   station: STATION,
   otherworld: OTHERWORLD,
+  lunar: LUNAR,
+  martian: MARTIAN,
+  fey: FEY,
 };
 
 export const isPlanned = (kit: WorldKit | null | undefined): kit is PlannedKit => !!kit && 'plans' in kit;

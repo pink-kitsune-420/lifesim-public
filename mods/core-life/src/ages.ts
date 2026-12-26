@@ -28,7 +28,15 @@ export const TECH_AGES: readonly TechAge[] = [
 ]; // prettier-ignore
 
 /** The age of a world that doesn't say, by what it is built from. */
-const BY_KIT: Record<string, Id> = { medieval: 'medieval', 'sci-fi': 'automated', station: 'starfaring', otherworld: 'starfaring' };
+const BY_KIT: Record<string, Id> = {
+  medieval: 'medieval',
+  fey: 'medieval',
+  'sci-fi': 'automated',
+  station: 'starfaring',
+  otherworld: 'starfaring',
+  lunar: 'digital',
+  martian: 'digital',
+};
 /** Which age a world is in: its flag `techAge`, or what its kit suggests, or the present day. */
 export const ageIdOf = (world: World): Id => String(world.flags.techAge ?? BY_KIT[String(world.flags.worldKit)] ?? 'connected');
 export const agesOf = (game?: Game): readonly TechAge[] => game?.content.customRegistry<TechAge>('tech-ages')?.all() ?? TECH_AGES;

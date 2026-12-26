@@ -8,6 +8,7 @@
     activeImageSource,
     assetStore,
     buildAssetCatalog,
+    discoveredLandmarksOf,
     generateSingleAsset,
     groundAt,
     housesOf,
@@ -184,7 +185,18 @@
           options,
         };
       });
-      return { chunk: ch, wx, wy, art, pins };
+      const discovered = discoveredLandmarksOf(g.world);
+      const landmarkPins = ch.landmarks
+        .filter((lm) => !!lm.landmarkId)
+        .map((lm) => ({
+          id: lm.landmarkId!,
+          label: lm.label ?? lm.landmarkId!,
+          kind: lm.landmarkKind ?? 'impact-crater',
+          wx: wx + lm.x,
+          wy: wy + lm.y,
+          discovered: !!discovered[lm.landmarkId!],
+        }));
+      return { chunk: ch, wx, wy, art, pins, landmarkPins };
     });
 
     const allPins = renderedChunks.flatMap((c) => c.pins).filter((p) => !!p.place);
@@ -501,6 +513,19 @@
               </text>
             </g>
           {/if}
+        {/each}
+
+        <!-- Explorable Surface Landmarks & History Simulator Ruins -->
+        {#each viewportData.renderedChunks as item (item.chunk.key + ':landmarks')}
+          {#each item.landmarkPins as lm (lm.id)}
+            {@const pillW = Math.min(180, Math.max(76, lm.label.length * 6.8 + 24))}
+            <g class="lm-pin" class:done={lm.discovered} transform="translate({lm.wx}, {lm.wy}) scale({invScale})" pointer-events="none">
+              <circle cx="0" cy="0" r="8.5" class="lm-halo" />
+              <text x="0" y="3.5" text-anchor="middle" class="lm-glyph">{lm.discovered ? '✓' : '✦'}</text>
+              <rect x={-pillW / 2} y="11" width={pillW} height="15" rx="5" class="lm-pill-bg" />
+              <text x="0" y="21.5" text-anchor="middle" class="lm-name">{lm.label}</text>
+            </g>
+          {/each}
         {/each}
 
         <!-- Interactive Curated Venue Pins & Readable Scale-Adaptive Badges -->
@@ -959,6 +984,38 @@
   }
   .all-dest-btn {
     color: var(--muted);
+  }
+  .lm-halo {
+    fill: rgba(24, 34, 52, 0.9);
+    stroke: #7ee8ff;
+    stroke-width: 1.5;
+  }
+  .lm-pin.done .lm-halo {
+    stroke: #6ce09f;
+  }
+  .lm-glyph {
+    fill: #a8f4ff;
+    font-size: 9px;
+    font-weight: 700;
+  }
+  .lm-pin.done .lm-glyph {
+    fill: #8ff0b8;
+  }
+  .lm-pill-bg {
+    fill: rgba(11, 18, 30, 0.88);
+    stroke: rgba(126, 232, 255, 0.45);
+    stroke-width: 0.9;
+  }
+  .lm-pin.done .lm-pill-bg {
+    stroke: rgba(108, 224, 159, 0.45);
+  }
+  .lm-name {
+    fill: #ddf6ff;
+    font-size: 8.2px;
+    font-weight: 600;
+  }
+  .lm-pin.done .lm-name {
+    fill: #c6f5d9;
   }
   @media (max-width: 860px) {
     .cam-btn {

@@ -56,9 +56,9 @@ const sheets = (n: number) => need('sheet', n, 'metal sheets');
 const panels = (n: number) => need('hull', n, 'hull panels');
 
 const NOW = ['modern', 'sci-fi'];
-const OLD = ['medieval'];
+const OLD = ['medieval', 'fey'];
 const LEFT = ['ruined'];
-const FAR = ['station', 'otherworld'];
+const FAR = ['station', 'otherworld', 'lunar', 'martian'];
 
 export const PARTS: readonly BuildingPart[] = [
   { id: 'footing.concrete', slot: 'footing', label: 'Concrete slab', description: 'Dug out, filled and poured. It will outlast you.', kits: NOW, needs: [cement(4)], hours: 5, weighs: 4000, bears: 60000, burns: 0, soaks: 0.1, keeps: 1, look: { style: 'slab', c: '#b3b2ad' } },

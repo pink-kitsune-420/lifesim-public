@@ -182,6 +182,9 @@ const TRADES: Record<string, Trade> = {
   medieval: { land: 40, hire: 1.5, goods: 0.35, crew: 'Carpenters and masons', hand: 'Carpenter' },
   station: { land: 900, hire: 26, goods: 1, crew: 'A dock crew', hand: 'Dock hand' },
   otherworld: { land: 600, hire: 26, goods: 1, crew: 'A settlement crew', hand: 'Settler' },
+  lunar: { land: 750, hire: 28, goods: 1.2, crew: 'An outpost crew', hand: 'Engineer' },
+  martian: { land: 750, hire: 28, goods: 1.2, crew: 'An outpost crew', hand: 'Engineer' },
+  fey: { land: 60, hire: 2, goods: 0.4, crew: 'Glade artisans', hand: 'Artisan' },
 };
 export const tradeIn = (world: World): Trade | null => (kitOf(world) === 'ruined' ? null : (TRADES[kitOf(world)] ?? TRADES.modern!));
 const round = (n: number) => (n < 50 ? Math.round(n) : Math.round(n / 5) * 5);
@@ -532,6 +535,9 @@ const USUAL: Record<string, Partial<Record<Slot, Id>>> = {
   'sci-fi': { post: 'post.hull', beam: 'beam.hull', ladder: 'ladder.metal' },
   station: { post: 'post.hull', beam: 'beam.hull', ladder: 'ladder.metal' },
   otherworld: { post: 'post.hull', beam: 'beam.hull', ladder: 'ladder.metal' },
+  lunar: { post: 'post.hull', beam: 'beam.hull', ladder: 'ladder.metal' },
+  martian: { post: 'post.hull', beam: 'beam.hull', ladder: 'ladder.metal' },
+  fey: { post: 'post.wood', beam: 'beam.wood', ladder: 'ladder.wood' },
 };
 export const readyPlans = (game: Game): { ready: ReadyPlan; plan: HousePlan; draft: HouseDraft }[] =>
   (game.content.customRegistry<ReadyPlan>('house-plans')?.all() ?? [])

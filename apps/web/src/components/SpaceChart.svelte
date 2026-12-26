@@ -144,6 +144,20 @@
             : p === 'transfer'
               ? 'In transfer'
               : 'Landed';
+  const padVisualLabel = (p: string, kind: string) =>
+    p === 'prep'
+      ? kind === 'arcane'
+        ? 'On berth — brass mooring masts'
+        : 'On pad — vertical stack & gantry'
+      : p === 'fueled'
+        ? kind === 'arcane'
+          ? 'Sigil charge rings glowing'
+          : 'Cryogenic venting puffs active'
+        : p === 'ascent' || p === 'transfer'
+          ? 'Ignition plume & liftoff'
+          : p === 'landed'
+            ? 'Touchdown struts deployed'
+            : 'In parking orbit';
 
   async function runAction(key: string) {
     if (busy) return;
@@ -277,6 +291,7 @@
               <span>{phaseLabel(mission.phase)}</span>
               <span>Stage {mission.stageIndex} / {mission.stageCount}</span>
             </div>
+            <small class="pad-status" data-testid="pad-visual-status">{padVisualLabel(mission.phase, mission.kind)}</small>
             <div
               class="dv-bar"
               role="progressbar"
@@ -683,5 +698,9 @@
     margin: 0;
     font-size: var(--t-xs);
     color: #ffb8a2;
+  }
+  .pad-status {
+    color: #9be0f7;
+    font-size: 0.72rem;
   }
 </style>

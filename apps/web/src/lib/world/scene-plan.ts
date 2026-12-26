@@ -149,6 +149,9 @@ const KIT_COLORS: Record<WorldKitId, (kind: RoomTemplateKind) => Partial<PropCol
   ruined: (kind) => ({ wood: '#957250', woodDark: '#5d4736', ...SALVAGED[kind] }),
   station: () => METAL,
   otherworld: () => ({ wood: '#b08a78', woodDark: '#6b4f66', fabric: '#3f8f8c' }),
+  lunar: () => METAL,
+  martian: () => ({ wood: '#b98d73', woodDark: '#6e4535', fabric: '#9c5a40' }),
+  fey: () => ({ wood: '#6e8c88', woodDark: '#3f525e', fabric: '#47b8a8' }),
 };
 
 const overlap = (ax: number, az: number, aw: number, ad: number, bx: number, bz: number, bw: number, bd: number, gap = 0) =>

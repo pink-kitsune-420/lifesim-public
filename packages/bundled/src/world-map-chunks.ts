@@ -19,7 +19,17 @@ import { houseBox, houseOfPlace, housesOf } from '@lifesim/mod-building';
 import { sewerDistrict, sewerPlace, waterOf } from '@lifesim/mod-water';
 import { gasLayout, gasMap, type GasMap } from './gas-lines';
 import { sewerMapForDistrict, waterMap, worksLayout, type WaterMap } from './water-lines';
-import { groundsOf, savedTownPlan, WILD_PLACE, type Ground, type GroundLand, type SavedPlot, type SavedTownPlan } from '@lifesim/mod-core-life';
+import {
+  groundsOf,
+  savedTownPlan,
+  surfaceLandmarksForGround,
+  WILD_PLACE,
+  type Ground,
+  type GroundLand,
+  type SavedPlot,
+  type SavedTownPlan,
+  type SurfaceLandmarkKind,
+} from '@lifesim/mod-core-life';
 
 export { WORLD_CHUNK_SIZE };
 
@@ -87,6 +97,10 @@ export interface ChunkLandmark {
   turns?: number;
   /** A gatehouse in a wall that runs east-west. */
   across?: boolean;
+  /** Explorable surface landmark / History Simulator ruin identifier. */
+  landmarkId?: string;
+  landmarkKind?: SurfaceLandmarkKind;
+  discovered?: boolean;
 }
 
 export interface ChunkBuildingPlot {
@@ -256,24 +270,34 @@ function mapDistrictChunks(world: World): Map<string, { districtId: string; cx: 
     }
   }
 
-  // Fallback for any custom / World Forge / Pack v2 districts: normalize (d.x, -d.y) into collision-free grid
+  // Fallback for any custom / World Forge / Pack v2 districts: keep each ground in its own GROUND_SPAN band
   const unplaced = raw.filter((d) => !out.has(d.id));
   if (unplaced.length) {
-    unplaced.sort((a, b) => (Math.abs(b.y - a.y) > 0.5 ? b.y - a.y : a.x - b.x));
-    const cols = Math.max(1, Math.min(3, Math.ceil(Math.sqrt(unplaced.length))));
-    unplaced.forEach((d, i) => {
-      let cx = i % cols;
-      let cy = -Math.floor(i / cols);
-      while (used.has(`${cx}:${cy}`)) {
-        cx++;
-        if (cx >= cols + 2) {
-          cx = 0;
-          cy--;
+    const byGround = new Map<string, typeof unplaced>();
+    for (const d of unplaced) {
+      const k = d.ground ?? '';
+      const list = byGround.get(k) ?? [];
+      list.push(d);
+      byGround.set(k, list);
+    }
+    for (const [gKey, list] of byGround) {
+      const baseX = groundOffset(world, gKey || undefined);
+      list.sort((a, b) => (Math.abs(b.y - a.y) > 0.5 ? b.y - a.y : a.x - b.x));
+      const cols = Math.max(1, Math.min(3, Math.ceil(Math.sqrt(list.length))));
+      list.forEach((d, i) => {
+        let cx = baseX + (i % cols);
+        let cy = -Math.floor(i / cols);
+        while (used.has(`${cx}:${cy}`)) {
+          cx++;
+          if (cx >= baseX + cols + 2) {
+            cx = baseX;
+            cy--;
+          }
         }
-      }
-      used.add(`${cx}:${cy}`);
-      out.set(d.id, { districtId: d.id, cx, cy });
-    });
+        used.add(`${cx}:${cy}`);
+        out.set(d.id, { districtId: d.id, cx, cy });
+      });
+    }
   }
   return out;
 }
@@ -499,6 +523,24 @@ function buildCityDistrictChunk(
   for (const plot of plots)
     if (plot.kind === 'park') landmarks.push({ id: `park-${plot.placeId}`, kind: 'park', x: plot.x, y: plot.y, w: plot.w, h: plot.h });
 
+  const isPrimaryGroundDistrict = !dist?.ground || Object.values(world.districts).find((d) => d.ground === dist.ground)?.id === districtId;
+  if (isPrimaryGroundDistrict && (dist?.ground || (world.flags.worldHistory as { ruins?: unknown[] } | undefined)?.ruins?.length)) {
+    for (const lm of surfaceLandmarksForGround(world, dist?.ground ?? null)) {
+      if (lm.kind === 'history-ruin' || dist?.ground) {
+        landmarks.push({
+          id: lm.id,
+          kind: 'prop',
+          what: lm.prop,
+          x: lm.x,
+          y: lm.y,
+          label: lm.name,
+          landmarkId: lm.id,
+          landmarkKind: lm.kind,
+        });
+      }
+    }
+  }
+
   return {
     key: chunkKey(worldId, cx, cy),
     worldId,
@@ -542,6 +584,22 @@ function buildKitDistrictChunk(
     .filter(([id, s]) => s.district === districtId && !standing[id])
     .map(([, s]) => ({ x: s.x, y: s.y, w: s.w, h: s.h, front: s.front }));
   const { plots, infill } = settleDistrict(plan, here, standing, reserved, prng(seed));
+  const landmarks: ChunkLandmark[] = structuredClone(plan.landmarks);
+  const isPrimaryGroundDistrict = !dist?.ground || Object.values(world.districts).find((d) => d.ground === dist.ground)?.id === districtId;
+  if (isPrimaryGroundDistrict) {
+    for (const lm of surfaceLandmarksForGround(world, dist?.ground ?? null)) {
+      landmarks.push({
+        id: lm.id,
+        kind: 'prop',
+        what: lm.prop,
+        x: lm.x,
+        y: lm.y,
+        label: lm.name,
+        landmarkId: lm.id,
+        landmarkKind: lm.kind,
+      });
+    }
+  }
   return {
     key: chunkKey(worldId, cx, cy),
     worldId,
@@ -557,7 +615,7 @@ function buildKitDistrictChunk(
     title: dist?.name ?? districtId,
     seed,
     roads: structuredClone(plan.roads),
-    landmarks: structuredClone(plan.landmarks),
+    landmarks,
     plots: plots.map(({ place, at }) => ({
       placeId: place.id,
       name: place.name,
@@ -707,6 +765,40 @@ function buildOuterFrontierChunk(
     });
   }
 
+  if (kit?.id === 'lunar' || kit?.id === 'martian') {
+    const isMars = kit.id === 'martian';
+    const count = 3 + Math.floor(rnd() * 3);
+    for (let i = 0; i < count; i++) {
+      const lx = Math.round(64 + rnd() * 384);
+      const ly = Math.round(64 + rnd() * 384);
+      if ((onNsAxis && Math.abs(lx - 256) < 36) || (onEwAxis && Math.abs(ly - 256) < 36)) continue;
+      if (isMars && i % 2 === 0) {
+        landmarks.push({ id: `mesa-${cx}-${cy}-${i}`, kind: 'prop', what: 'basalt-mesa', x: lx, y: ly });
+      } else {
+        landmarks.push({ id: `crater-${cx}-${cy}-${i}`, kind: 'prop', what: 'crater', x: lx, y: ly });
+      }
+    }
+    const title = isMars ? `Red Basin (${cx}, ${cy})` : `Regolith Flats (${cx}, ${cy})`;
+    return {
+      key: chunkKey(worldId, cx, cy),
+      worldId,
+      cx,
+      cy,
+      kind: 'countryside',
+      nature: 'hills',
+      biome,
+      kit: kit.id,
+      ...landOf(world, cx),
+      title,
+      seed,
+      roads,
+      landmarks,
+      plots: [],
+      infill: [],
+      curated: false,
+    };
+  }
+
   const wild = countryside(
     {
       cx,
@@ -717,6 +809,54 @@ function buildOuterFrontierChunk(
     },
     rnd,
   );
+  const isFey = kit?.id === 'fey';
+  if (isFey) {
+    for (const lm of wild.landmarks) {
+      if (lm.kind === 'field' || lm.kind === 'signpost') continue;
+      landmarks.push(lm);
+    }
+    const crystalCount = 2 + Math.floor(rnd() * 2);
+    for (let i = 0; i < crystalCount; i++) {
+      const lx = Math.round(72 + rnd() * 368);
+      const ly = Math.round(72 + rnd() * 368);
+      if ((onNsAxis && Math.abs(lx - 256) < 36) || (onEwAxis && Math.abs(ly - 256) < 36)) continue;
+      landmarks.push({
+        id: `fey-crystal-${cx}-${cy}-${i}`,
+        kind: 'prop',
+        what: i % 2 === 0 ? 'standing-crystal' : 'ley-stone',
+        x: lx,
+        y: ly,
+      });
+    }
+    const treeCount = 3 + Math.floor(rnd() * 2);
+    for (let i = 0; i < treeCount; i++) {
+      landmarks.push({
+        id: `fey-grove-${cx}-${cy}-${i}`,
+        kind: 'grove',
+        x: Math.round(64 + rnd() * 384),
+        y: Math.round(64 + rnd() * 384),
+        r: Math.round(18 + rnd() * 20),
+      });
+    }
+    return {
+      key: chunkKey(worldId, cx, cy),
+      worldId,
+      cx,
+      cy,
+      kind: 'countryside',
+      nature: 'forest',
+      biome,
+      kit: kit.id,
+      ...landOf(world, cx),
+      title: `Twilight Grove (${cx}, ${cy})`,
+      seed,
+      roads,
+      landmarks,
+      plots: [],
+      infill: [],
+      curated: false,
+    };
+  }
   landmarks.push(...wild.landmarks);
   const isHighway = roads.length > 0;
   const kind: MapChunkKind =

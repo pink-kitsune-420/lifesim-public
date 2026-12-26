@@ -484,7 +484,7 @@ function buildLaunchPad(): HouseDraft {
 function buildHabitatDome(kit: string): HouseDraft {
   const frame: Record<string, Placed> = {};
   const uses: Record<string, RoomUse> = {};
-  const offworld = kit === 'station' || kit === 'otherworld';
+  const offworld = kit === 'station' || kit === 'otherworld' || kit === 'lunar' || kit === 'martian';
   const footing = offworld ? 'footing.pad' : 'footing.concrete';
   const floor = offworld ? 'floor.deck' : 'floor.concrete';
   const inner = offworld ? 'inner.panel' : 'inner.studs';

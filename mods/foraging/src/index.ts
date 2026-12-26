@@ -11,7 +11,16 @@ import {
   type ModDefinition,
   type Panel,
 } from '@lifesim/engine';
-import { contractAcuteAilment, diceFor, registerActionCategory, say, seasonOf, worldPositionOf, type TradeGoods } from '@lifesim/mod-core-life';
+import {
+  contractAcuteAilment,
+  diceFor,
+  groundAt,
+  registerActionCategory,
+  say,
+  seasonOf,
+  worldPositionOf,
+  type TradeGoods,
+} from '@lifesim/mod-core-life';
 import { mend } from '@lifesim/mod-combat';
 import type { CraftingRecipe } from '@lifesim/mod-crafting';
 import { seedItem, seedOf, type CropKind } from '@lifesim/mod-farming';
@@ -291,7 +300,7 @@ export const foraging: ModDefinition = {
       visible: (ctx) =>
         !!ctx.actor.isPlayer &&
         (!ctx.place.rooms?.length || worldPositionOf(ctx.game.world, me(ctx))?.room === null) &&
-        !['station', 'otherworld'].includes(String(ctx.game.world.flags.worldKit)),
+        !['station', 'otherworld', 'lunar', 'martian'].includes(String(groundAt(ctx.game.world, ctx.place.id)?.kit ?? ctx.game.world.flags.worldKit)),
       available(ctx) {
         if (ctx.game.stat(me(ctx), 'need.energy') < 12) return 'You are too tired to go far.';
         return ctx.actor.flags.foraged === today(ctx.game) ? 'You have been over the near fields today.' : true;

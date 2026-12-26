@@ -467,12 +467,39 @@ const GROWN_ROOMS: Partial<Record<RoomTemplateKind, Look>> = {
   clinic: { ...GROWN, wallHex: '#cfdcd2', trimHex: '#4c8d85', floor: 'tiles', floorHex: '#a9bcb4', floorAccentHex: '#8fa59c' },
   library: { ...GROWN, wallHex: '#cdbfd6', rugHex: '#4c7f9c' },
 };
+const LUNAR_LOOK: Look = {
+  wallHex: '#c6cdd6',
+  trimHex: '#4f5a68',
+  ceilingHex: '#9aa4b2',
+  floorHex: '#6c7480',
+  floorAccentHex: '#565d68',
+  floor: 'tiles',
+};
+const MARTIAN_LOOK: Look = {
+  wallHex: '#d4b4a2',
+  trimHex: '#6e4535',
+  ceilingHex: '#ab8774',
+  floorHex: '#7d5240',
+  floorAccentHex: '#634032',
+  floor: 'tiles',
+};
+const FEY_LOOK: Look = {
+  wallHex: '#c6d6dc',
+  trimHex: '#3f5a68',
+  ceilingHex: '#6c8596',
+  floorHex: '#4b6666',
+  floorAccentHex: '#395050',
+  floor: 'boards',
+};
 const KIT_LOOKS: Record<WorldKitId, { rooms: Partial<Record<RoomTemplateKind, Look>>; usual: Look }> = {
   medieval: { rooms: MEDIEVAL, usual: COTTAGE },
   'sci-fi': { rooms: SCI_FI, usual: PANELS },
   ruined: { rooms: RUINED, usual: PATCHED },
   station: { rooms: SCI_FI, usual: PANELS },
   otherworld: { rooms: GROWN_ROOMS, usual: GROWN },
+  lunar: { rooms: SCI_FI, usual: LUNAR_LOOK },
+  martian: { rooms: GROWN_ROOMS, usual: MARTIAN_LOOK },
+  fey: { rooms: GROWN_ROOMS, usual: FEY_LOOK },
 };
 
 /** The colours and surfaces of a kind of room, as the world it is in would build it. */

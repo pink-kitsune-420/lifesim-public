@@ -607,6 +607,7 @@ export class StreetState {
     else if (i.kind === 'drone') this.withDrone(i.id);
     else if (i.kind === 'water') void this.atWater(i);
     else if (i.kind === 'sunken') void this.searchSunken();
+    else if (i.kind === 'landmark') void this.exploreLandmark(i);
     else if (i.kind === 'adrift') void this.atHull(i);
     else if (i.kind === 'way') this.usePortal(i.portal!, true);
     else if (i.kind === 'vehicle') {
@@ -732,6 +733,20 @@ export class StreetState {
       session.mutate((g) => recordWorldPosition(g));
       const res = await session.perform('core-life.search-sunken||');
       if (!res.ok) this.notice = res.reason ?? 'There is nothing here.';
+    } finally {
+      this.busy = false;
+    }
+  }
+
+  /** Explore and sample a surface landmark or History Simulator ruin. */
+  private async exploreLandmark(i: Interactable): Promise<void> {
+    if (this.busy || !i.target) return;
+    this.busy = true;
+    try {
+      session.mutate((g) => recordWorldPosition(g));
+      const res = await session.perform(i.target);
+      if (!res.ok) this.notice = res.reason ?? 'Unable to explore landmark right now.';
+      else this.notice = `Explored ${i.label}.`;
     } finally {
       this.busy = false;
     }

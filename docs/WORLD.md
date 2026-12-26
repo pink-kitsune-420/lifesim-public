@@ -350,6 +350,18 @@ At **Second Skin**, on the Promenade at Farlight, choose **Have something change
 
 Someone with an android's body has a **Charge** where others have Food. **Plug in and charge** at home, or in a café, a library or an office.
 
+### Planet kits, surface landmarks and staged launch pads
+
+Each ground in a multi-world game uses its own visual kit (`lunar`, `martian`, `fey`, `station`, `otherworld`, `medieval`, `sci-fi`, `ruined`, or modern):
+
+- **Luna & barren moons (`lunar`)**: grey cratered regolith, black star-filled skies, pressurized habitat domes, floodlights, antenna towers, solar arrays, and rover tracks — no trees, grass, cars, or suburban houses.
+- **Mars & arid frontiers (`martian`)**: iron-oxide red dust, basalt rock mesas, pressurized domes, dust-tinted horizons, and zero traffic or Earth foliage.
+- **Feyspire Glade & arcane spheres (`fey`)**: twilight mossy trails, luminous standing crystals, ley-stones, glowing canopies, and moonlit pools without modern street props.
+
+Explore seeded **surface landmarks** (impact craters, ice vents, basalt ridges, crystal monoliths, ley-stones, derelict probes) and projected **History Simulator ruins** on foot (`[E]`) or with a deployed **rover** — or from the **Explore** action menu — to collect samples, claim field grants, and log unique **Lore Codex** entries. Undiscovered (`✦`) and explored (`✓`) pins appear directly on the exterior map.
+
+Completed player-built **launch pads** and static **spaceports** display the active mission's staged rocket stack or **Arcane Aether-Barque** beside a lattice umbilical gantry (or brass mooring masts), updating live as the mission progresses through **prep**, **fueled** (cryogenic venting / glowing sigil rings), **ascent / transfer** (lifted plume & smoke), and **landed** (touchdown struts at the destination).
+
 ## Groups, laws and votes
 
 Everyone belongs somewhere: a guild, the watch, a union, a quiz team, people in the woods. **You → Groups** shows the ones you know of and what they make of you.

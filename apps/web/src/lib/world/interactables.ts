@@ -1,5 +1,6 @@
 import {
   cutIn,
+  discoveredLandmarksOf,
   diveOf,
   gasLeakIn,
   indoorClimate,
@@ -118,6 +119,7 @@ export interface Interactable {
     | 'bed'
     | 'fish'
     | 'sunken'
+    | 'landmark'
     | 'deck'
     | 'drone'
     | 'tree'
@@ -461,7 +463,23 @@ function byDrone(game: Game, ctrl: WorldController): Interactable[] {
   const what = (id: string) => game.content.items.get(id)?.label ?? id;
   const now = drone.saved(sent, ctrl.getOpenWorld());
   const pile = inItsReach(game, game.player.id, now);
+  const done = discoveredLandmarksOf(game.world);
+  const roverLandmarks = ctrl
+    .getOpenWorld()
+    .surfaceLandmarksNear(drone.x, drone.z, 6.5)
+    .map((lm): Interactable => ({
+      id: `landmark:${lm.id}`,
+      kind: 'landmark',
+      label: lm.label,
+      detail: done[lm.id] ? 'Logged in Lore Codex' : 'Rover sensor range — sample & log',
+      verb: done[lm.id] ? 'Sampled' : 'Explore & sample',
+      x: lm.x,
+      z: lm.z,
+      blocked: done[lm.id] ? 'Already explored and logged in the Lore Codex.' : null,
+      target: `core-life.explore-landmark||${lm.id}`,
+    }));
   return [
+    ...roverLandmarks,
     ...(pile ? [{ ...base, id: `drone:take:${pile.id}`, label: what(pile.items[0]!.id), verb: 'Take hold of it' }] : []),
     ...(drone.homing ? [] : [{ ...base, id: 'drone:home', label: drone.kind.label, verb: 'Bring it back' }]),
     ...(drone.kind.camera ? [{ ...base, id: 'drone:photo', label: 'Camera', verb: 'Take a photo' }] : []),
@@ -790,6 +808,21 @@ function nearby(game: Game, ctrl: WorldController, everything: boolean): Interac
     }
     // From the air or a rooftop, what is on the ground is out of reach.
     if (!everything && me.y - ctrl.groundAt(me.x, me.z) > 1.2) return out;
+    const doneLandmarks = discoveredLandmarksOf(game.world);
+    for (const lm of ctrl.getOpenWorld().surfaceLandmarksNear(me.x, me.z, reach(5.5))) {
+      const done = !!doneLandmarks[lm.id];
+      out.push({
+        id: `landmark:${lm.id}`,
+        kind: 'landmark',
+        label: lm.label,
+        detail: done ? 'Logged in Lore Codex' : 'Surface landmark — sample & log',
+        verb: done ? 'Sampled' : 'Explore & sample',
+        x: lm.x,
+        z: lm.z,
+        blocked: done ? 'Already explored and logged in the Lore Codex.' : null,
+        target: `core-life.explore-landmark||${lm.id}`,
+      });
+    }
   } else {
     for (const p of zone.portals) {
       // Walking through a doorway is enough in the views where you walk.
@@ -1194,6 +1227,7 @@ function nearby(game: Game, ctrl: WorldController, everything: boolean): Interac
     station: 0,
     water: 4,
     sunken: 0,
+    landmark: 0.5,
     adrift: 0,
     person: 0,
     spar: 0.2,
@@ -1233,6 +1267,7 @@ function nearby(game: Game, ctrl: WorldController, everything: boolean): Interac
     plant: 1.2,
     plot: 6,
     house: 1.5,
+    landmark: 0.2,
     land: 9,
   };
   const rank = (i: Interactable) => (everything ? order[i.kind] : (walking[i.kind] ?? 0)) + far(i);
