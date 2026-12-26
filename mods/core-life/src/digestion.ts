@@ -279,6 +279,7 @@ export interface WasteDischargeEvent {
   district?: Id;
   urineGrams: number;
   solidGrams: number;
+  fluidGrams?: number;
   totalGrams: number;
   source: 'player' | 'npc' | 'household';
 }
@@ -316,6 +317,7 @@ export function useBathroom(game: Game, who: Id): { ok: boolean; urineGrams: num
       district: game.world.places[placeId]?.district,
       urineGrams,
       solidGrams,
+      fluidGrams: 0,
       totalGrams,
       source: ch.isPlayer ? 'player' : 'npc',
     };
@@ -545,6 +547,7 @@ export function flushBowel(
       district: game.world.places[placeId]?.district,
       urineGrams: 0,
       solidGrams: Math.round(solidGrams * 100) / 100,
+      fluidGrams: Math.round(fluidGrams * 100) / 100,
       totalGrams: Math.round(totalGrams * 100) / 100,
       source: ch.isPlayer ? 'player' : 'npc',
     };

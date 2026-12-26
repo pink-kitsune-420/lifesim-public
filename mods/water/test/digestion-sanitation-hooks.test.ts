@@ -249,4 +249,20 @@ describe('Slice A — digestion-to-sanitation loop and neutral extension registr
     const replayed = Game.replay(content, g.log);
     expect(replayed.world).toEqual(g.world);
   });
+
+  it('routes fluid-only enema flushes (solidGrams === 0) into district sanitation', () => {
+    const { g } = boot('gentle');
+    const pid = g.player.id;
+    const dist = g.world.places[g.player.location]!.district;
+    const siteBefore = sanitationAtDistrict(g.world, dist)!;
+    configureDigestion(g, pid, { enabled: true });
+    infuseColonFluid(g, pid, { volumeMl: 600, retentionMinutes: 6, solution: 'saline' });
+    const flush = flushBowel(g, pid);
+    expect(flush.ok).toBe(true);
+    expect(flush.solidGrams).toBe(0);
+    expect(flush.fluidGrams).toBe(600);
+    const siteAfter = sanitationAtDistrict(g.world, dist)!;
+    expect(siteAfter.fill).toBeGreaterThan(siteBefore.fill);
+    expect(siteAfter.biologicalInputKg ?? 0).toBeCloseTo(0.6, 3);
+  });
 });

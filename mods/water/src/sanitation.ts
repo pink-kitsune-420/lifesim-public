@@ -248,7 +248,7 @@ export function stepSanitation(game: Game): void {
 export function receiveWasteAtDistrict(
   game: Game,
   district: Id | undefined,
-  input: { urineGrams: number; solidGrams: number; source?: string },
+  input: { urineGrams: number; solidGrams: number; fluidGrams?: number; totalGrams?: number; source?: string },
 ): { ok: boolean; siteId?: Id; fillDelta: number; newFill?: number } {
   const mode = sanitationModeOf(game);
   if (mode === 'off' || !district) return { ok: false, fillDelta: 0 };
@@ -256,7 +256,10 @@ export function receiveWasteAtDistrict(
   const cur = sanitationOf(game.world);
   const site = cur.sites[`san:${district}`];
   if (!site) return { ok: false, fillDelta: 0 };
-  const totalGrams = Math.max(0, (Number(input.urineGrams) || 0) + (Number(input.solidGrams) || 0));
+  const totalGrams = Math.max(
+    0,
+    Number(input.totalGrams) || (Number(input.urineGrams) || 0) + (Number(input.solidGrams) || 0) + (Number(input.fluidGrams) || 0),
+  );
   if (totalGrams <= 0) return { ok: false, fillDelta: 0 };
   const kg = totalGrams / 1000;
   const scale = mode === 'realistic' ? 2.4 : 1.15;

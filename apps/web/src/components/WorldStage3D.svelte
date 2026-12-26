@@ -526,6 +526,23 @@
     });
   });
 
+  let lastPropSignature = '';
+  $effect(() => {
+    session.version;
+    const g = session.game;
+    if (!g) return;
+    const sig = `${adultAllowed ? 1 : 0}|${activeWear}|${g.player.location}|${furnitureInPlace(g, g.player.location)
+      .map((r) => `${r.roomId}:${r.id}`)
+      .join(',')}`;
+    if (sig !== lastPropSignature) {
+      const hadPrev = lastPropSignature !== '';
+      lastPropSignature = sig;
+      if (hadPrev && scene && worldCtrl && builtRoom) {
+        rebuildRoomGeometry();
+      }
+    }
+  });
+
   function rebuildRoomGeometry() {
     if (!scene || !worldCtrl || !session.game) return;
     const zone = worldCtrl.getZone();
@@ -602,7 +619,7 @@
       zone,
       cameraMode,
       actorAge: age,
-      allowAdultProps: adultAllowed && activeWear === 'uncensored',
+      allowAdultProps: adultAllowed && (activeWear === 'uncensored' || placedPropIds.length > 0),
       enabledPropIds: mergedPropIds,
       minute: minuteOfDay(game.world.time),
       mats,
