@@ -8,6 +8,7 @@
     activeEditionAddon,
     activeSetting,
     editionAddonsOf,
+    eraStarterVisualLook,
     isEditionAddonEnabled,
     onEditionChange,
     packEraOf,
@@ -122,6 +123,8 @@
   let nameInput: HTMLInputElement;
   function startDefaults(scenario = scenarios[0]) {
     if (!scenario || cannotStart) return;
+    const owner = session.preview.content.scenarios.ownerOf(scenario.id);
+    const starterLook = eraStarterVisualLook(owner, 'they', 1);
     session.newGame(scenario.id, {
       name: 'Alex',
       pronouns: 'they',
@@ -129,6 +132,7 @@
       background: backgrounds[0]?.id,
       traits: [],
       appearance: looks.length ? Object.fromEntries(looks.map((l) => [l.id, l.options[0]?.value ?? ''])) : undefined,
+      ...(Object.keys(starterLook).length ? { visualLook: starterLook } : {}),
     });
   }
   function start(e?: Event) {
@@ -136,6 +140,8 @@
     if (!chosen || !name.trim()) return;
     const options = Object.fromEntries(Object.entries(optionValues).filter(([id]) => worldOptions.some((o) => o.id === id)));
     const look = Object.fromEntries(looks.map((l) => [l.id, appearance[l.id] ?? l.options[0]?.value ?? '']));
+    const owner = session.preview.content.scenarios.ownerOf(chosen.id);
+    const starterLook = eraStarterVisualLook(owner, pronouns, 2);
     session.newGame(
       chosen.id,
       {
@@ -145,6 +151,7 @@
         background: background?.id,
         traits: traits.filter((t) => traitDefs.some((d) => d.id === t)),
         appearance: looks.length ? look : undefined,
+        ...(Object.keys(starterLook).length ? { visualLook: starterLook } : {}),
       },
       undefined,
       options,

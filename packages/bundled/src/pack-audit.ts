@@ -5,7 +5,11 @@
 
 import { ADULT_AGE, Game, loadMods, type ModDefinition, type World } from '@lifesim/engine';
 import { resolveWorldProfile, type WorldEraFamily } from '@lifesim/mod-core-life';
+import { wardrobeOf } from './garb';
+import { characterRigPaletteOf } from './pose-rig';
+import { carriageWidth, roadsOf, roadWidth } from './roads';
 import { trafficModeOf, type TrafficMode, type WorldKitId } from './world-kits';
+import { worldMapChunkDb } from './world-map-chunks';
 
 export interface PackAuditIssue {
   packId: string;
@@ -142,6 +146,79 @@ export function auditBuiltinPacks(mods: readonly ModDefinition[]): BuiltinPackAu
               message: `Character "${ch.id}" in "${mod.id}" has age ${ch.age} (< ${ADULT_AGE}).`,
             });
           }
+        }
+
+        // Era starter wardrobe check (non-modern kits must resolve a WardrobeDef and forbid modern sneakers/jeans)
+        const nonModernKit = !!worldKit && worldKit !== 'ruined';
+        if (nonModernKit || worldKit === 'ruined') {
+          const wDef = wardrobeOf(game);
+          if (!wDef) {
+            issues.push({
+              packId: mod.id,
+              severity: 'error',
+              code: 'missing-era-wardrobe',
+              message: `Non-modern pack "${mod.id}" (kit="${worldKit}") has no registered era WardrobeDef.`,
+            });
+          } else {
+            const strictHistoric =
+              worldKit === 'primitive' || worldKit === 'medieval' || worldKit === 'industrial' || worldKit === 'steampunk' || worldKit === 'arcane';
+            for (const ch of chars) {
+              const pal = characterRigPaletteOf(game, ch.id);
+              if (!pal.garb) {
+                issues.push({
+                  packId: mod.id,
+                  severity: 'error',
+                  code: 'missing-character-garb',
+                  message: `Character "${ch.id}" in "${mod.id}" is missing era garb.`,
+                });
+              }
+              if (strictHistoric && pal.shoeStyle === 'sneakers') {
+                issues.push({
+                  packId: mod.id,
+                  severity: 'error',
+                  code: 'modern-shoes-leak',
+                  message: `Character "${ch.id}" in "${mod.id}" wears modern sneakers.`,
+                });
+              }
+            }
+          }
+        }
+
+        // Starting chunk plot-vs-carriageway overlap check
+        const startPlace = world.places[game.player.location];
+        if (startPlace?.district) {
+          const dCoords = worldMapChunkDb.districtWorldCoords(world, startPlace.district);
+          if (dCoords) {
+            const chunk = worldMapChunkDb.getChunk(world, Math.floor(dCoords.x / 192), Math.floor(dCoords.y / 192));
+            const { runs } = roadsOf(chunk);
+            for (const p of chunk.plots) {
+              const px = (chunk.cx * 512 + p.x) * (192 / 512);
+              const pz = (chunk.cy * 512 + p.y) * (192 / 512);
+              for (const r of runs) {
+                const [along, across] = r.axis === 'x' ? [px, pz] : [pz, px];
+                if (along > r.from && along < r.to && Math.abs(across - r.line) < Math.min(carriageWidth(r.kind), roadWidth(r.kind)) / 2) {
+                  issues.push({
+                    packId: mod.id,
+                    severity: 'error',
+                    code: 'plot-on-road',
+                    message: `Plot "${p.name}" in "${mod.id}" overlaps carriageway "${r.kind.id}".`,
+                  });
+                }
+              }
+            }
+          }
+        }
+
+        // Deterministic 1-day sim + replay parity check
+        game.advance(1440);
+        const replayed = Game.replay(content, game.log);
+        if (JSON.stringify(replayed.world) !== JSON.stringify(world)) {
+          issues.push({
+            packId: mod.id,
+            severity: 'error',
+            code: 'replay-mismatch',
+            message: `1-day replay parity failed for "${mod.id}".`,
+          });
         }
 
         // Era-to-kit & traffic checks

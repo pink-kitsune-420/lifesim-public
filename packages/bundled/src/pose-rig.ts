@@ -1937,7 +1937,9 @@ function wearGarb(game: Game, c: Character, palette: RigPalette): void {
   }
   const wardrobe = wardrobeOf(game);
   const looks = armourOn(game, c.id).flatMap((id) => game.content.customRegistry<WornLookDef>('worn-looks')?.get(id) ?? []);
-  const outfit = wardrobe && outfitOf(wardrobe, c);
+  const crossEraCustom =
+    !!game.world.flags.crossEraSandbox && !!c.isPlayer && !!(c.flags.visualLook as { customOutfit?: boolean } | undefined)?.customOutfit;
+  const outfit = crossEraCustom ? undefined : wardrobe && outfitOf(wardrobe, c);
   if (!outfit && !looks.length) return;
   // A colour somebody picked stays theirs.
   const picked = (c.flags.visualLook as { outfitColor?: string } | undefined)?.outfitColor ? palette.top : undefined;

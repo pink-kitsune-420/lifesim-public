@@ -140,6 +140,38 @@ export const ROAD_KINDS = {
     city: true,
   },
   trail: { id: 'trail', label: 'Footpath', strips: [{ use: 'lane', w: 1.9 }], surface: '#c2a77c', side: '#c2a77c', speed: 0 },
+  alley: {
+    id: 'alley',
+    label: 'Pedestrian alley',
+    strips: [{ use: 'pavement', w: 2.6 }],
+    surface: '#9c9286',
+    side: '#b5aa9d',
+    speed: 0,
+  },
+  promenade: {
+    id: 'promenade',
+    label: 'Civic promenade',
+    strips: [
+      { use: 'verge', w: 0.6 },
+      { use: 'pavement', w: 3.6 },
+      { use: 'verge', w: 0.6 },
+    ],
+    surface: '#c4b8a6',
+    side: '#7fa16d',
+    speed: 0,
+  },
+  greenway: {
+    id: 'greenway',
+    label: 'Greenway path',
+    strips: [
+      { use: 'verge', w: 0.9 },
+      { use: 'pavement', w: 2.2 },
+      { use: 'verge', w: 0.9 },
+    ],
+    surface: '#c2a882',
+    side: '#6d9b58',
+    speed: 0,
+  },
 } as const satisfies Record<string, RoadKind>;
 export type RoadKindId = keyof typeof ROAD_KINDS;
 export const roadKind = (id: RoadKindId): RoadKind => ROAD_KINDS[id];

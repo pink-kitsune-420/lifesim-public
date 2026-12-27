@@ -2658,6 +2658,107 @@ export function buildOutdoorChunk(
       label: `${st.label} (${st.route})`,
     });
   }
+  // Wave 5 Slice 5A: Deterministic era-matched organic civic plaza / market square / greenway clearing
+  // placed strictly clear of buildings, road carriageways, water, and rail corridors.
+  if (chunk.curated && !allWater && !deck && !offworld) {
+    const kitId = chunk.kit ?? 'modern';
+    const pw = kitId === 'primitive' ? 11 : 12;
+    const pd = kitId === 'primitive' ? 10 : 10;
+    const plazaCandidates: [number, number][] = [
+      [ox + 96, oz + 122],
+      [ox + 44, oz + 122],
+      [ox + 148, oz + 122],
+      [ox + 96, oz + 68],
+      [ox + 148, oz + 68],
+    ];
+    const plazaFree = (px: number, pz: number) => {
+      if (inWater(water, px, pz, Math.max(pw, pd) / 2 + 1.5)) return false;
+      if (railCorridor && Math.abs(pz - railCorridor.z) < pd / 2 + 4.5) return false;
+      if (
+        runs.some((r) => {
+          const [along, across] = r.axis === 'x' ? [px, pz] : [pz, px];
+          const [halfAlong, halfAcross] = r.axis === 'x' ? [pw / 2, pd / 2] : [pd / 2, pw / 2];
+          return along > r.from - halfAlong && along < r.to + halfAlong && Math.abs(across - r.line) < roadWidth(r.kind) / 2 + halfAcross + 0.6;
+        })
+      ) {
+        return false;
+      }
+      return !kept.some(
+        (o) =>
+          (o.kind === 'building' || o.kind === 'bench') && Math.abs(o.x - px) < o.w / 2 + pw / 2 + 1.0 && Math.abs(o.z - pz) < o.d / 2 + pd / 2 + 1.0,
+      );
+    };
+    const chosen = plazaCandidates.find(([px, pz]) => plazaFree(px, pz));
+    if (chosen) {
+      const [px, pz] = chosen;
+      paved.push({ x: px, z: pz, w: pw, d: pd });
+      const surfColor =
+        kitId === 'primitive'
+          ? '#a8906b'
+          : kitId === 'medieval' || kitId === 'fey'
+            ? '#a89e8e'
+            : kitId === 'industrial' || kitId === 'steampunk'
+              ? '#7a7268'
+              : kitId === 'solarpunk'
+                ? '#c8d6c4'
+                : kitId === 'arcane'
+                  ? '#cdc6d6'
+                  : kitId === 'ruined'
+                    ? '#837b73'
+                    : '#cfc6ba';
+      const borderColor = kitId === 'solarpunk' ? '#4d8c4a' : kitId === 'arcane' ? '#ca8a04' : kitId === 'primitive' ? '#7a6346' : '#8c867c';
+      ground.push(slab(px, pz, pw, pd, 0.015, surfColor));
+      ground.push(slab(px, pz, pw + 0.7, pd + 0.7, 0.011, borderColor));
+      // Remove any trees/bushes that happened to land inside the plaza footprint
+      for (let i = kept.length - 1; i >= 0; i--) {
+        const o = kept[i]!;
+        if (o.kind !== 'building' && o.kind !== 'bench' && Math.abs(o.x - px) < pw / 2 + 0.6 && Math.abs(o.z - pz) < pd / 2 + 0.6) {
+          kept.splice(i, 1);
+        }
+      }
+      // Era-matched plaza centerpiece
+      const centerParts: PropPart[] =
+        kitId === 'primitive'
+          ? [cyl(0, 0, 0, 0.9, 0.28, '#6e6459', 0.9), cyl(0, 0.28, 0, 0.55, 0.45, '#f97316', 0.25, true)]
+          : kitId === 'arcane'
+            ? [cyl(0, 0, 0, 1.0, 0.4, '#d9d4c7', 0.9), cyl(0, 0.4, 0, 0.42, 2.2, '#38bdf8', 0.2, true)]
+            : kitId === 'solarpunk'
+              ? [cyl(0, 0, 0, 1.35, 0.36, '#92623a', 1), box(0, 0.36, 0, 2.6, 0.14, 2.6, '#2d7a42'), box(0, 2.4, 0, 2.9, 0.14, 2.9, '#1e3a5f')]
+              : kitId === 'medieval' || kitId === 'fey'
+                ? [cyl(0, 0, 0, 0.95, 0.85, '#8c8376', 0.95), cyl(0, 0.85, 0, 0.72, 0.18, '#38bdf8', 1)]
+                : kitId === 'industrial' || kitId === 'steampunk'
+                  ? [
+                      box(0, 0, 0, 1.8, 0.55, 1.8, '#5c5349'),
+                      cyl(0, 0.55, 0, 0.22, 2.1, '#27272a', 0.75),
+                      cyl(0, 2.65, 0, 0.3, 0.38, '#fde68a', 0.9, true),
+                    ]
+                  : [cyl(0, 0, 0, 1.45, 0.42, '#94a3b8', 1), cyl(0, 0.42, 0, 1.15, 0.2, '#38bdf8', 1), cyl(0, 0.42, 0, 0.28, 1.35, '#cbd5e1', 0.7)];
+      kept.push({
+        id: `${chunk.key}:civic-plaza`,
+        kind: 'bench',
+        x: px,
+        y: 0,
+        z: pz,
+        w: 2.2,
+        d: 2.2,
+        h: 2.6,
+        parts: centerParts,
+        solid: true,
+        label:
+          kitId === 'primitive'
+            ? 'Hearth Clearing'
+            : kitId === 'medieval' || kitId === 'fey'
+              ? 'Market Well'
+              : kitId === 'industrial' || kitId === 'steampunk'
+                ? 'Loading Yard Lantern'
+                : kitId === 'solarpunk'
+                  ? 'Solar Commons Arbor'
+                  : kitId === 'arcane'
+                    ? 'Ley-Crystal Obelisk'
+                    : 'Civic Plaza Fountain',
+      });
+    }
+  }
   if (alien || fey) for (const p of ground) p.c = otherGround(p.c, chunk.land);
 
   return {
