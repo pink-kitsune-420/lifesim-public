@@ -1410,11 +1410,13 @@ export function tieredBowlWedgeParts(opts: {
     }
     return p;
   };
-  // Open-center turf/arena pitch slab
-  const pitch = cyl(cx, y0, cz, Math.min(rx, rz) * innerRatio * 1.98, 0.08, pitchColor, 1);
+  // Flush concrete concourse apron beneath the seating bowl (leaves south entrance gate visually open!).
+  out.push(baseTag(cyl(cx, y0, cz, Math.min(rx, rz) * 1.98, 0.16, shade(wallColor, -0.08), 1), 'base'));
+  // Open-center turf/arena pitch slab laid cleanly on top of the concourse apron so green turf shows through!
+  const pitch = cyl(cx, y0 + 0.16, cz, Math.min(rx, rz) * innerRatio * 1.98, 0.04, pitchColor, 1);
   out.push(baseTag(pitch, 'base'));
   // Inner chalk/marking ring
-  out.push(baseTag(cyl(cx, y0 + 0.08, cz, Math.min(rx, rz) * innerRatio * 0.55, 0.02, '#e2e8f0', 1), 'base'));
+  out.push(baseTag(cyl(cx, y0 + 0.2, cz, Math.min(rx, rz) * innerRatio * 0.55, 0.02, '#e2e8f0', 1), 'base'));
   const angleDiff = (a: number, b: number) => {
     let d = (a - b) % (Math.PI * 2);
     if (d > Math.PI) d -= Math.PI * 2;
@@ -1422,8 +1424,6 @@ export function tieredBowlWedgeParts(opts: {
     return Math.abs(d);
   };
   const stepRatio = (1 - innerRatio) / Math.max(1, tiers);
-  // Flush concrete concourse apron beneath the seating bowl (leaves south entrance gate visually open!).
-  out.push(baseTag(cyl(cx, y0, cz, Math.min(rx, rz) * 1.98, 0.16, shade(wallColor, -0.08), 1), 'base'));
   for (let t = 0; t < tiers; t++) {
     const rIn = innerRatio + t * stepRatio;
     const rOut = innerRatio + (t + 1) * stepRatio;
