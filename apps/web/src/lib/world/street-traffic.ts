@@ -162,8 +162,8 @@ export function streetMovers(game: Game, open: OpenWorld, x: number, z: number):
     let parts: PropPart[];
     let h = 1.6;
     if (mode === 'steam-carriage' || mode === 'steampunk') {
-      const isSteam = c.look % 3 === 0;
       const steampunk = mode === 'steampunk';
+      const isSteam = steampunk ? c.look % 2 === 0 : c.look % 7 === 0;
       model = isSteam ? `steam:${mode}` : `carriage:${mode}:${c.look % 4}`;
       parts = modelOf(model, () =>
         isSteam ? steamWagonParts(steampunk) : horseCarriageParts(['#5c4028', '#3f3f46', '#7c2d12', '#1e3a5f'][c.look % 4]!, steampunk),

@@ -18,6 +18,8 @@ const KINDS = [
   'conduit-house',
   'hydrant',
   'hand-pump',
+  'eco-standpipe',
+  'arcane-cistern',
   'water-tanker',
   'street-barrier',
   'sewer-channel',
@@ -58,6 +60,8 @@ export const WATER_SIZES: Record<WaterKind, [number, number]> = {
   'conduit-house': [4.4, 4],
   hydrant: [0.42, 0.42],
   'hand-pump': [0.9, 0.7],
+  'eco-standpipe': [0.48, 0.48],
+  'arcane-cistern': [0.56, 0.56],
   'water-tanker': [7.4, 2.4],
   'street-barrier': [1.6, 0.4],
   'sewer-channel': [4, 1.2],
@@ -214,6 +218,22 @@ export function buildWaterProp(kind: WaterKind, w: number, d: number): PropPart[
         cyl(0, 0.68, 0, 0.22, 0.14, '#c8412f', 0.45),
         box(0, 0.4, 0, 0.42, 0.13, 0.13, '#d8c36a'),
         box(0, 0.4, 0.13, 0.15, 0.15, 0.1, '#d8c36a'),
+      ];
+    case 'eco-standpipe':
+      return [
+        box(0, 0, 0, 0.48, 0.08, 0.48, '#52796f'),
+        box(0, 0.08, 0, 0.24, 0.82, 0.24, '#92623a'),
+        cyl(0, 0.9, 0, 0.2, 0.14, '#10b981', 0.78),
+        box(0, 0.52, 0.16, 0.16, 0.1, 0.12, '#cbd5e1'),
+        cyl(0, 1.04, 0, 0.12, 0.08, '#34d399', 0.9),
+      ];
+    case 'arcane-cistern':
+      return [
+        cyl(0, 0, 0, 0.36, 0.12, '#8e8a7f'),
+        cyl(0, 0.12, 0, 0.24, 0.76, '#d9d4c7', 0.88),
+        cyl(0, 0.88, 0, 0.28, 0.1, '#ca8a04', 0.95),
+        cyl(0, 0.98, 0, 0.14, 0.28, '#38bdf8', 0.25),
+        cyl(0, 0.48, 0.2, 0.12, 0.08, '#ca8a04', 0.9),
       ];
     case 'hand-pump':
       return [

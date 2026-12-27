@@ -31,6 +31,7 @@ describe('Era-gated vehicles across world kits', () => {
     expect(transportEraOf(city)).toBe('modern');
 
     expect(vehicleAllowedInEra(iron, { eras: ['industrial', 'steampunk'] })).toBe(true);
+    expect(vehicleAllowedInEra(iron, { eras: ['steampunk', 'vintage', 'modern', 'solarpunk'] })).toBe(false);
     expect(vehicleAllowedInEra(iron, { eras: ['vintage', 'modern'] })).toBe(false);
     expect(vehicleAllowedInEra(sun, { eras: ['solarpunk', 'scifi'] })).toBe(true);
     expect(vehicleAllowedInEra(sun, { eras: ['vintage', 'modern'] })).toBe(false);

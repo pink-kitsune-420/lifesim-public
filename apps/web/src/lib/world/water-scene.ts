@@ -85,7 +85,7 @@ export function streetWater(
   runs: readonly RoadRun[],
   objects: readonly OutdoorObject[],
   doors: readonly OutdoorDoor[],
-  meta: { cx?: number; cy?: number; aveName?: string } = {},
+  meta: { cx?: number; cy?: number; aveName?: string; kitId?: string } = {},
 ): { under: UnderStreet; objects: OutdoorObject[]; ground: PropPart[]; door: OutdoorDoor | null } {
   const covers: Cover[] = [];
   const manholes: StreetManhole[] = [];
@@ -141,11 +141,20 @@ export function streetWater(
             const p = onRoad(r, at, side * (half - 0.95));
             if (free(p.x, p.z, 0.7)) ways.push({ ...p, axis: r.axis, far: Math.abs(p.x - mid.x) + Math.abs(p.z - r.line) * 0.01 });
           }
+      const kitId = meta.kitId;
+      const standpipeKind: WaterKind =
+        kitId === 'industrial' || kitId === 'steampunk'
+          ? 'hand-pump'
+          : kitId === 'solarpunk'
+            ? 'eco-standpipe'
+            : kitId === 'arcane'
+              ? 'arcane-cistern'
+              : 'hydrant';
       const m = Math.floor(long / HYDRANTS_APART + 0.6);
       for (let i = 0; i < m; i++) {
         const at = [0, 2, -2, 4, -4, 6].map((o) => onRoad(r, span.from + ((i + 0.5) * long) / m + o, -(roadWidth(r.kind) / 2 - 0.4)));
         const p = at.find((q) => free(q.x, q.z, 0.35));
-        if (p) out.push(waterObject(`${key}:hydrant:${out.length}`, 'hydrant', p.x, 0, p.z, r.axis === 'x' ? 0 : 1));
+        if (p) out.push(waterObject(`${key}:hydrant:${out.length}`, standpipeKind, p.x, 0, p.z, r.axis === 'x' ? 0 : 1));
       }
       if (!bay && r.kind.main && long > 24)
         for (const k of [0.5, 0.35, 0.65, 0.25, 0.75]) {

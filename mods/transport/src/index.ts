@@ -321,6 +321,18 @@ export const transport: ModDefinition = {
     api.condition({ id: 'scraped', label: 'Scraped', description: 'Grazed palms and a bruised ego.', tone: 'bad', mood: -4 });
 
     vehicles.add({
+      id: 'draisine',
+      label: 'Wooden Draisine (1817 Velocipede)',
+      mode: 'bike',
+      price: 95,
+      soldAt: 'bikes',
+      parks: true,
+      speedKmh: 13,
+      resaleRatio: 0.55,
+      eras: ['industrial', 'steampunk'],
+      description: 'An early pedal-less wooden running machine steered by a brass bar and iron-rimmed wheels.',
+    });
+    vehicles.add({
       id: 'bike',
       label: 'Bike',
       mode: 'bike',
@@ -329,7 +341,7 @@ export const transport: ModDefinition = {
       parks: true,
       speedKmh: 16,
       resaleRatio: 0.6,
-      eras: ['industrial', 'steampunk', 'vintage', 'modern', 'solarpunk'],
+      eras: ['steampunk', 'vintage', 'modern', 'solarpunk'],
       cargo: { capacity: 4, maxSize: 'medium' },
       description: 'A sturdy bicycle with a rear rack basket, lock, and bell.',
     });

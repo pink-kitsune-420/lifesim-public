@@ -421,9 +421,15 @@ const GRASS_CITY = '#a9b89a';
 const DECK = '#87939b';
 /** A road of the same shape, wet and dark, with its lines lit. */
 const laterRoad = (kind: RoadKind): RoadKind => ({ ...kind, surface: '#3d4653', side: '#76828f', ...(kind.line ? { line: '#46d3ff' } : {}) });
-const industrialRoad = (kind: RoadKind): RoadKind => ({ ...kind, surface: '#524b45', side: '#7b7167', ...(kind.line ? { line: '#8e857a' } : {}) });
+const industrialRoad = (kind: RoadKind): RoadKind => {
+  const { line: _line, ...rest } = kind;
+  return { ...rest, surface: '#5c534a', side: '#83786d' };
+};
 const solarpunkRoad = (kind: RoadKind): RoadKind => ({ ...kind, surface: '#5a6b65', side: '#b8cbb0', ...(kind.line ? { line: '#f0fdf4' } : {}) });
-const arcaneRoad = (kind: RoadKind): RoadKind => ({ ...kind, surface: '#8f8b9c', side: '#cbc5b8', ...(kind.line ? { line: '#67e8f9' } : {}) });
+const arcaneRoad = (kind: RoadKind): RoadKind => {
+  const { line: _line, ...rest } = kind;
+  return { ...rest, surface: '#9b968a', side: '#d2ccbe' };
+};
 /** One nobody has mended for months: pale, cracked, its lines worn off. */
 const wornRoad = (kind: RoadKind): RoadKind => ({ ...kind, surface: '#74757a', side: '#a5a294', ...(kind.line ? { line: '#a19d8e' } : {}) });
 const ZEBRA = '#f3efe4';
@@ -1576,7 +1582,63 @@ export function buildOutdoorChunk(
       for (const span of r.spans)
         for (const side of [-1, 1]) strip(r, span.from, span.to, side * (carriageWidth(r.kind) / 2 + 0.09), 0.18, 0.012, shade(r.kind.side, 0.22));
   for (const r of runs) for (const [a, b] of drivenBands(r.kind)) strip(r, r.from, r.to, (a + b) / 2, b - a, 0.018, r.kind.surface);
+  // Era road surfacing: cobblestone setts (industrial/steampunk), ashlar flagstones (arcane), or crisp green bike lanes (solarpunk).
+  if (industrial || steampunk) {
+    const cobbles = steampunk ? ['#6e5c4a', '#594b3e', '#7c6853'] : ['#695f56', '#4f4842', '#776d63'];
+    for (const r of runs) {
+      const half = carriageWidth(r.kind) / 2 - 0.35;
+      for (const span of r.spans) {
+        const long = span.to - span.from;
+        const rows = Math.min(48, Math.max(4, Math.floor(long / 2.2)));
+        for (let i = 0; i < rows; i++) {
+          const along = span.from + ((i + 0.5) / rows) * long;
+          for (let j = -2; j <= 2; j++) {
+            const off = (j / 2.5) * half + ((i % 2) * 0.25 - 0.12);
+            const p = onRoad(r, along, off);
+            const sw = 1.45 + rnd() * 0.55;
+            const sd = 0.85 + rnd() * 0.35;
+            const c = cobbles[Math.floor(rnd() * cobbles.length)]!;
+            ground.push(r.axis === 'x' ? slab(p.x, p.z, sw, sd, 0.023, c) : slab(p.x, p.z, sd, sw, 0.023, c));
+          }
+        }
+      }
+    }
+  } else if (arcaneKit) {
+    const flags = ['#c7c1b2', '#b3ada0', '#d4cec0'];
+    for (const r of runs) {
+      const half = carriageWidth(r.kind) / 2 - 0.25;
+      for (const span of r.spans) {
+        const long = span.to - span.from;
+        const rows = Math.min(36, Math.max(4, Math.floor(long / 3.0)));
+        for (let i = 0; i < rows; i++) {
+          const along = span.from + ((i + 0.5) / rows) * long;
+          for (const side of [-0.55, 0, 0.55]) {
+            const p = onRoad(r, along, side * half);
+            const c = flags[(i + Math.round(side * 2 + 2)) % flags.length]!;
+            ground.push(r.axis === 'x' ? slab(p.x, p.z, 2.5, half * 0.58, 0.023, c) : slab(p.x, p.z, half * 0.58, 2.5, 0.023, c));
+          }
+          // Subtle glowing cyan ley-seam down avenue centre
+          if (r.kind.main && i % 2 === 0) {
+            const cPos = onRoad(r, along, 0);
+            ground.push(r.axis === 'x' ? slab(cPos.x, cPos.z, 1.3, 0.14, 0.027, '#67e8f9') : slab(cPos.x, cPos.z, 0.14, 1.3, 0.027, '#67e8f9'));
+          }
+        }
+      }
+    }
+  } else if (solarpunk) {
+    for (const r of runs) {
+      if (!r.kind.city) continue;
+      for (const span of r.spans) {
+        const laneOff = carriageWidth(r.kind) / 2 - 0.8;
+        for (const side of [-1, 1]) {
+          strip(r, span.from, span.to, side * laneOff, 1.45, 0.025, '#2f9e66');
+          strip(r, span.from, span.to, side * (laneOff - 0.72), 0.1, 0.029, '#f0fdf4');
+        }
+      }
+    }
+  }
   for (const r of runs) {
+    if (industrial || steampunk || arcaneKit) break;
     const strips = stripsOf(r.kind);
     const lanes = strips.filter((s) => s.use === 'lane');
     for (const span of r.spans) {
@@ -2045,11 +2107,6 @@ export function buildOutdoorChunk(
         for (const span of r.spans) {
           if (!r.kind.city) continue;
           const kerb = carriageWidth(r.kind) / 2 + 0.5;
-          // Solarpunk dedicated green-painted bicycle lanes along both kerbs.
-          if (solarpunk) {
-            const laneOff = carriageWidth(r.kind) / 2 - 0.85;
-            for (const side of [-1, 1]) strip(r, span.from, span.to, side * laneOff, 1.25, 0.013, '#2f9e66');
-          }
           // Lamps and trees stand opposite each other all the way down, with a bench or bin now and then.
           const n = Math.floor((span.to - span.from - 9) / 8);
           for (let i = 0; i <= n; i++)
@@ -2281,6 +2338,7 @@ export function buildOutdoorChunk(
           cx: chunk.cx,
           cy: chunk.cy,
           ...(aveName ? { aveName } : {}),
+          ...(chunk.kit ? { kitId: chunk.kit } : {}),
         })
       : null;
   if (piped) {
