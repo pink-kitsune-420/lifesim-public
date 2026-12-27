@@ -13,6 +13,7 @@
     perfPresets,
     type GroundCoverDensity,
     type MeshDetailLevel,
+    type NpcLodMode,
     type PerfOverrides,
     type PerformancePreset,
     type ShadowQuality,
@@ -295,6 +296,19 @@
         <option value="8">8</option>
         <option value="12">12</option>
         <option value="18">18</option>
+      </select>
+    </label>
+    <label>
+      <span>NPC distance LOD (3D)</span>
+      <select
+        value={perfOverrides.npcLod ?? 'preset'}
+        onchange={(e) => setPerfOverride('npcLod', e.currentTarget.value, (v) => v as NpcLodMode)}
+        data-testid="perf-override-npclod"
+      >
+        <option value="preset">From preset</option>
+        <option value="off">Off (always full rigs)</option>
+        <option value="balanced">Balanced (LOD + distant proxies)</option>
+        <option value="aggressive">Aggressive (fastest crowds)</option>
       </select>
     </label>
     <label>

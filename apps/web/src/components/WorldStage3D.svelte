@@ -81,7 +81,7 @@
   import { Stains3D } from '../lib/world/stain-shapes';
   import { leanOf, type Lean } from '../lib/world/gait-body';
   import { CloseShade, worldLights } from '../lib/world/close-shade';
-  import { DistantFigure } from '../lib/world/distant-figure';
+  import { DistantFigure, FarPuppet3D } from '../lib/world/distant-figure';
   import { fallenJoints, fallsForward } from '../lib/world/fallen-pose';
   import { FigurePool } from '../lib/world/figure-pool';
   import { adriftBody, fightBody, outOf, type FightBody } from '../lib/world/fight-body';
@@ -325,6 +325,7 @@
   let builtLook = '';
   let worldMats: WorldMaterials | null = null;
   let playerRig: Rig3DInstance | null = null;
+  let playerBody: DistantFigure | null = null;
   let playerRigKey = '';
   let playerPalette = $state.raw<RigPalette | null>(null);
   let playerNameForPolish = $state('');
@@ -483,6 +484,7 @@
     owed?: [number, number];
   } & Lean;
   const actorRigs = new Map<string, Someone>();
+  const farPuppets = new Map<string, { key: string; puppet: FarPuppet3D; usingProxy: boolean; x: number; z: number; yawRad: number }>();
   const figures = new FigurePool<Someone>();
   /** The most other people drawn at once, the nearest first. */
   const MOST_PEOPLE = 12;
@@ -869,6 +871,7 @@
     playerPalette = pal;
     playerNameForPolish = p.name;
     playerRig = buildFigure(pal);
+    playerBody = chibiOn ? null : new DistantFigure(playerRig.root);
     playerRig.applyPose(BUILTIN_POSES['studio-stand'] ?? Object.values(BUILTIN_POSES)[0]!);
     dressForLight(playerRig);
     playerRigKey = key;
@@ -885,10 +888,10 @@
     const [ready] = readyForWorldActivity([me], me.roomId);
     return [ready!.posture, ready!.locomotion];
   };
-  /** Pixels from head to foot for someone standing there. */
+  /** CSS pixels from head to foot for someone standing there (DPR-independent for consistent LOD thresholds). */
   function tallOnScreen(x: number, y: number, z: number): number {
     const cam = cameraMode === 'isometric-25d' ? orthoCam : perspCam;
-    const high = canvasEl?.height ?? 0;
+    const high = canvasEl?.clientHeight ?? 0;
     if (!cam || !high) return Infinity;
     if (cam instanceof THREE.OrthographicCamera) return ((1.75 * cam.zoom) / Math.max(0.1, cam.top - cam.bottom)) * high;
     const far = Math.hypot(cam.position.x - x, cam.position.y - y - 1, cam.position.z - z);
@@ -916,6 +919,14 @@
         figures.leave(id, entry);
       }
     }
+    for (const [id, fp] of farPuppets.entries()) {
+      if (!activeIds.has(id)) {
+        scene.remove(fp.puppet.root);
+        fp.puppet.dispose();
+        farPuppets.delete(id);
+      }
+    }
+    const npcLod = perfPresets.profile.npcLod;
     if (cam) {
       actorFrustumMat.multiplyMatrices(cam.projectionMatrix, cam.matrixWorldInverse);
       actorFrustum.setFromProjectionMatrix(actorFrustumMat);
@@ -937,6 +948,69 @@
       }
       const pal = palCached.pal;
       const key = figureKey(actor, pal);
+      const actorDist = gap(actor);
+      const screenPx = tallOnScreen(actor.x, actor.y, actor.z);
+      const eligibleProxy =
+        npcLod !== 'off' && !actor.stance && !actor.motion && !isAloft(actor) && !isSwimming(actor) && !actor.rides && !fartherIds.has(actor.id);
+      const prevProxy = farPuppets.get(actor.id);
+      const wasProxy = !!prevProxy?.usingProxy;
+      const enterDist = npcLod === 'aggressive' ? 13 : 20;
+      const exitDist = npcLod === 'aggressive' ? 10.5 : 17;
+      const enterPx = npcLod === 'aggressive' ? 85 : 62;
+      const exitPx = npcLod === 'aggressive' ? 96 : 72;
+      const wantProxy = eligibleProxy && (wasProxy ? actorDist > exitDist || screenPx < exitPx : actorDist > enterDist || screenPx < enterPx);
+
+      if (wantProxy) {
+        let entry = actorRigs.get(actor.id);
+        if (entry) entry.rig.root.visible = false;
+        let fp = prevProxy;
+        if (!fp || fp.key !== key) {
+          if (fp) {
+            scene.remove(fp.puppet.root);
+            fp.puppet.dispose();
+          }
+          const puppet = new FarPuppet3D(
+            {
+              skin: pal.skin,
+              hair: pal.hair,
+              top: pal.top,
+              bottom: pal.bottom,
+              shoes: pal.shoes,
+              heightM: (pal.heightScale ?? 1) * 1.68,
+              wearMode: actor.wearMode,
+            },
+            actor.id.charCodeAt(actor.id.length - 1),
+          );
+          fp = { key, puppet, usingProxy: true, x: actor.x, z: actor.z, yawRad: actor.yawRad };
+          farPuppets.set(actor.id, fp);
+          scene.add(puppet.root);
+        }
+        fp.usingProxy = true;
+        if (cam) {
+          actorSphere.center.set(actor.x, actor.y + 0.9, actor.z);
+          const inView = actorFrustum.intersectsSphere(actorSphere);
+          fp.puppet.root.visible = inView;
+          if (!inView) {
+            cullCount++;
+            continue;
+          }
+        } else {
+          fp.puppet.root.visible = true;
+        }
+        visCount++;
+        const speedMps = actor.speedMps ?? (dt > 1e-4 ? Math.hypot(actor.x - fp.x, actor.z - fp.z) / dt : 0);
+        fp.x = actor.x;
+        fp.z = actor.z;
+        fp.yawRad = actor.yawRad;
+        fp.puppet.update(actor.x, actor.y, actor.z, actor.yawRad, speedMps, elapsed, actor.posture);
+        continue;
+      }
+
+      if (prevProxy) {
+        prevProxy.usingProxy = false;
+        prevProxy.puppet.root.visible = false;
+      }
+
       let entry = actorRigs.get(actor.id);
       if (!entry || entry.key !== key) {
         const made: Someone | null =
@@ -962,7 +1036,19 @@
       }
       if (!entry) continue;
       entry.rig.setWet?.(pal.wet ?? 0, pal);
-      if (entry.rig.root.visible && entry.body.look(tallOnScreen(entry.x, actor.y, entry.z))) styleDirty = true;
+      if (npcLod === 'off') {
+        if (entry.body.look(999, { forceOff: true })) styleDirty = true;
+      } else if (entry.rig.root.visible) {
+        const stripOutlines = npcLod === 'aggressive' || actorDist > 12 || screenPx < 120;
+        if (entry.body.look(screenPx, { stripOutlines })) styleDirty = true;
+      }
+      const allowNpcShadow = actorDist <= 14;
+      if (entry.rig.root.userData.npcShadow !== allowNpcShadow) {
+        entry.rig.root.userData.npcShadow = allowNpcShadow;
+        entry.rig.root.traverse((o) => {
+          if (o instanceof THREE.Mesh && !/_outline$/i.test(o.name)) o.castShadow = allowNpcShadow;
+        });
+      }
       let rx = actor.x;
       let rz = actor.z;
       // Residents already stand where the furniture wants them.
@@ -1015,7 +1101,6 @@
       }
       visCount++;
       // Throttle distant on-screen NPCs (>22m) to ~20 Hz while keeping smooth root placement.
-      const actorDist = gap(actor);
       const plain =
         (entry.body.far || actorDist > 22) &&
         !actor.stance &&
@@ -1877,6 +1962,14 @@
       fartherIds = new Set(farther.map((a) => a.id));
       const tRigs0 = perfProfiler.begin('3d.rigs');
       const activeCamForCull = cameraMode === 'isometric-25d' ? orthoCam : perspCam;
+      if (playerRig && playerBody) {
+        if (perfPresets.profile.npcLod === 'off') {
+          if (playerBody.look(999, { forceOff: true })) styleDirty = true;
+        } else {
+          const pPx = tallOnScreen(player.x, player.y, player.z);
+          if (playerBody.look(pPx, { stripOutlines: perfPresets.profile.npcLod === 'aggressive' || pPx < 115 })) styleDirty = true;
+        }
+      }
       syncSecondaryActors([...secondary, ...farther], animDt, animElapsed, activeCamForCull);
       perfProfiler.end('3d.rigs', tRigs0);
       if (playerRig && !isFpv) workWith(playerRig, player, animElapsed);
@@ -2320,6 +2413,11 @@
       entry.rig.dispose();
     }
     actorRigs.clear();
+    for (const fp of farPuppets.values()) {
+      scene?.remove(fp.puppet.root);
+      fp.puppet.dispose();
+    }
+    farPuppets.clear();
     figures.dispose();
     if (renderer) {
       try {

@@ -7,6 +7,7 @@ export type MeshDetailLevel = 'low' | 'balanced' | 'high';
 export type ShadowQuality = 'off' | 'low' | 'medium' | 'high';
 export type GroundCoverDensity = 'off' | 'reduced' | 'full';
 export type SurfaceTextureMode = 'off' | 'near' | 'full';
+export type NpcLodMode = 'off' | 'balanced' | 'aggressive';
 
 export interface PerfProfile {
   id: PerformancePreset;
@@ -21,6 +22,7 @@ export interface PerfProfile {
   surfaceTextures2D: SurfaceTextureMode;
   cache2DBuildings: boolean;
   maxPeople: number;
+  npcLod: NpcLodMode;
   weatherScale: number;
   cacheIdle2DActors: boolean;
 }
@@ -51,6 +53,7 @@ export const PERF_PROFILES: Record<Exclude<PerformancePreset, 'auto'>, PerfProfi
     surfaceTextures2D: 'full',
     cache2DBuildings: true,
     maxPeople: 18,
+    npcLod: 'balanced',
     weatherScale: 1.0,
     cacheIdle2DActors: true,
   },
@@ -67,6 +70,7 @@ export const PERF_PROFILES: Record<Exclude<PerformancePreset, 'auto'>, PerfProfi
     surfaceTextures2D: 'near',
     cache2DBuildings: true,
     maxPeople: 12,
+    npcLod: 'balanced',
     weatherScale: 0.7,
     cacheIdle2DActors: true,
   },
@@ -83,6 +87,7 @@ export const PERF_PROFILES: Record<Exclude<PerformancePreset, 'auto'>, PerfProfi
     surfaceTextures2D: 'off',
     cache2DBuildings: true,
     maxPeople: 6,
+    npcLod: 'aggressive',
     weatherScale: 0.35,
     cacheIdle2DActors: true,
   },
@@ -143,6 +148,7 @@ export function loadPerfOverrides(): PerfOverrides {
     }
     if (typeof obj.cache2DBuildings === 'boolean') out.cache2DBuildings = obj.cache2DBuildings;
     if (typeof obj.maxPeople === 'number' && Number.isFinite(obj.maxPeople)) out.maxPeople = Math.max(1, Math.min(24, Math.round(obj.maxPeople)));
+    if (obj.npcLod === 'off' || obj.npcLod === 'balanced' || obj.npcLod === 'aggressive') out.npcLod = obj.npcLod;
     if (typeof obj.weatherScale === 'number' && Number.isFinite(obj.weatherScale)) out.weatherScale = Math.max(0, Math.min(1, obj.weatherScale));
     if (typeof obj.cacheIdle2DActors === 'boolean') out.cacheIdle2DActors = obj.cacheIdle2DActors;
     return out;

@@ -157,8 +157,7 @@ export function buildModernFacadeParts(bp: BuildingBlueprint, named: boolean): P
     };
     if (op.kind === 'door' || op.kind === 'wide-door') {
       const dh = Math.min(op.h, floorH - 0.16);
-      emit(op.offset, 0, op.w + 0.14, dh + 0.08, 0.07, trim);
-      emit(op.offset, 0.02, op.w, dh - 0.02, 0.11, named ? '#8a4b34' : shade(wall, -0.45));
+      emit(op.offset, 0.02, op.w, dh - 0.02, 0.1, named ? '#8a4b34' : shade(wall, -0.45));
       emit(op.offset, Math.min(1.2, dh * 0.55), Math.min(0.66, op.w * 0.6), Math.min(0.75, dh * 0.35), 0.13, paneC);
       if (op.storey === 0 && op.side === 's') {
         parts.push(box(op.offset, 0, d / 2 + 0.22, op.w + 0.5, PLINTH_H - 0.08, 0.44, '#b9b2a6'));
@@ -167,10 +166,9 @@ export function buildModernFacadeParts(bp: BuildingBlueprint, named: boolean): P
     }
     const sill = op.kind === 'shopfront' ? 0.38 : 0.9;
     const wh = Math.min(op.h, floorH - sill - 0.18);
-    emit(op.offset, sill - 0.04, op.w + 0.12, 0.07, 0.08, trim);
-    emit(op.offset, sill + wh, op.w + 0.12, 0.06, 0.07, trim);
-    emit(op.offset, sill, op.w, wh, 0.045, paneC);
-    if (op.w > 0.7) emit(op.offset, sill, 0.05, wh, 0.065, trim);
+    // Single recessed frame slab behind pane cuts mid window part count in half while matching near's sill/lintel silhouette.
+    emit(op.offset, sill - 0.04, op.w + 0.12, wh + 0.1, 0.04, trim);
+    emit(op.offset, sill, op.w, wh, 0.075, paneC);
     if (op.kind === 'shopfront' && op.side === 's' && op.storey === 0) {
       emit(op.offset, sill + wh + 0.08, op.w, 0.08, 0.14, bp.stylePack.glowColor, true);
     }
