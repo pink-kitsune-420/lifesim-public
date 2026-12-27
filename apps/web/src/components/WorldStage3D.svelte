@@ -1120,8 +1120,7 @@
         !actor.motion &&
         !isAloft(actor) &&
         !isSwimming(actor);
-      const throttleHit =
-        actorDist > 22 ? activeActorFrame % 3 !== idHash % 3 : actorDist > 10 ? (activeActorFrame + idHash) % 2 !== 0 : !entry.owed;
+      const throttleHit = actorDist > 22 ? activeActorFrame % 3 !== idHash % 3 : actorDist > 10 ? (activeActorFrame + idHash) % 2 !== 0 : !entry.owed;
       if (plain && throttleHit) {
         entry.owed = [dt + (entry.owed?.[0] ?? 0), distDelta + (entry.owed?.[1] ?? 0)];
         continue;
