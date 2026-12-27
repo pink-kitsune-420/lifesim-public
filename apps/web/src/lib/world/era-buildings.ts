@@ -12,13 +12,23 @@ function coneOrTaper(x: number, y: number, z: number, rBot: number, rTop: number
   return cyl(x, y, z, rBot, h, c, rBot > 0 ? rTop / rBot : 0);
 }
 
-/** Shared Neolithic ridge poles poking above a conical lashed-hide/thatch roof. */
-export function primitiveRidgePoles(cx: number, cz: number, y: number, rx: number, rz: number, h: number, timber = '#5a3d24'): PropPart[] {
-  const rad = Math.min(rx, rz);
-  const out: PropPart[] = [cyl(cx, y + h * 0.9, cz, 0.14, 0.55, timber, 0.5)];
+/** Lashed ridge poles that cross under the peak of a conical hide or thatch roof (`h` tall, foot at `y`) and flare out of the top. */
+export function primitiveRidgePoles(cx: number, cz: number, y: number, h: number, timber = '#5a3d24'): PropPart[] {
+  const out: PropPart[] = [cyl(cx, y + h * 0.9, cz, 0.24, 0.3, timber, 0.8)];
   for (let i = 0; i < 4; i++) {
     const a = (i / 4) * Math.PI * 2 + 0.35;
-    out.push(box(cx + Math.cos(a) * rad * 0.58, y + h * 0.38, cz + Math.sin(a) * rad * 0.58, 0.1, h * 0.72, 0.1, timber));
+    out.push({
+      s: 'limb',
+      x: cx - Math.cos(a) * 0.06,
+      y: y + h * 0.88,
+      z: cz - Math.sin(a) * 0.06,
+      w: 0.1,
+      h: h * 0.12 + 0.55 + (i % 2) * 0.12,
+      d: 0.1,
+      c: timber,
+      taper: 0.7,
+      lean: [Math.cos(a) * 0.36, Math.sin(a) * 0.36],
+    });
   }
   return out;
 }
@@ -53,11 +63,7 @@ export function buildPrimitiveHut(w: number, d: number, seed: number, isVenue: b
   // Conical lashed-hide / thatch roof + timber ridge poles poking above apex
   const roofH = isVenue ? 2.35 : 1.85;
   parts.push(coneOrTaper(0, wallH + 0.04, 0, rad * 1.18, 0.08, roofH, thatch));
-  parts.push(cyl(0, wallH + roofH * 0.92, 0, 0.14, 0.55, timber, 0.5));
-  for (let i = 0; i < 4; i++) {
-    const a = (i / 4) * Math.PI * 2 + 0.35;
-    parts.push(box(Math.cos(a) * rad * 0.58, wallH + roofH * 0.4, Math.sin(a) * rad * 0.58, 0.1, roofH * 0.72, 0.1, timber));
-  }
+  parts.push(...primitiveRidgePoles(0, 0, wallH + 0.04, roofH, timber));
 
   // Low open doorway facing +Z (south/front)
   parts.push(box(0, 0.08, rad * 0.92, Math.min(1.15, rad * 0.6), Math.min(1.3, wallH * 0.78), 0.32, '#2d1f14'));

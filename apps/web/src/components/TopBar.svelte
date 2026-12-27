@@ -919,6 +919,13 @@
     }
   }
 
+  /* Two warnings already say how you feel, and leave no room for the words as well. */
+  @media (max-width: 1400px) {
+    .state:has(.chip + .chip) .mood {
+      display: none;
+    }
+  }
+
   /* Two warnings and a full purse need the room; Multiplayer is in the view menu from here down. */
   @media (max-width: 1120px) {
     .weather,

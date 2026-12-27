@@ -54,7 +54,7 @@
 
 <div class="reach">
   {#if !street.fight.view}
-    <div class="street-bar" class:above={street.craft || street.drone} role="group" aria-label="Getting around">
+    <div class="street-bar" data-over-stage class:above={street.craft || street.drone} role="group" aria-label="Getting around">
       {#if street.under && street.under.breath !== null}
         {@const left = Math.round(street.under.breath * 100)}
         <span class="breath" class:low={left < 30} role="meter" aria-label="Breath" aria-valuemin="0" aria-valuemax="100" aria-valuenow={left}>
@@ -203,7 +203,7 @@
   {#if street.fight.view}<FightHud fight={street.fight} />{:else if street.build.active}<BuildHud {street} />{:else if street.tense}<TensePanel
       {street}
     />{:else if street.magic}<SpellBook {street} />{:else if street.putting}<PutPicker {street} />{:else if street.caring}<AnimalCare {street} />{/if}
-  <div class="prompts">
+  <div class="prompts" data-over-stage>
     {#if notice}<div class="notice" role="status">{notice}</div>{/if}
     {#each street.build.active || street.putting || street.caring || street.magic || street.fight.view || street.tense || street.angling.view ? [] : prompts as thing (thing.id)}
       <div class="prompt" data-testid={thing.kind === 'door' || thing.kind === 'station' ? `world-${thing.kind}-prompt` : 'world-prompt'}>

@@ -10,7 +10,7 @@ import { UnderWater } from './under-water-3d';
 import { CraftMesh } from './craft-3d';
 import { buildLandMesh } from './land-mesh';
 import { modularDoorSpecs, type ModularDoorSpec } from './modular-building';
-import type { OpenWorld, OutdoorChunk, OutdoorObject } from './open-world';
+import { isTree, type OpenWorld, type OutdoorChunk, type OutdoorObject } from './open-world';
 import { buildPartsMesh, disposeParts, type WorldMaterials } from './prop-mesh';
 import { buildDoorLeafParts, type PropPart } from './prop-parts';
 import type { GroundCoverDensity, MeshDetailLevel } from '../perf-presets';
@@ -66,6 +66,13 @@ interface SignEntry {
   visibleByDist: boolean;
 }
 
+/** Loose props of one 64 m cell, drawn as one mesh; its trees come apart from the rest while a house near them is cut open. */
+interface PlantCell {
+  items: OutdoorObject[];
+  mesh: THREE.Group;
+  apart: { rest: THREE.Group; trees: { o: OutdoorObject; mesh: THREE.Group }[] } | null;
+}
+
 interface BuiltChunk {
   /** What it was built from: another once a tree has been cut there. */
   of: OutdoorChunk;
@@ -77,8 +84,42 @@ interface BuiltChunk {
   signById: Map<string, SignEntry>;
   /** Exterior poles, wires, lamps, and attached gas meters hidden cleanly when overlapping an active cutaway. */
   cutHideProps: { o: OutdoorObject; mesh: THREE.Group }[];
+  /** Cells with trees in them, which can stand between the camera and an opened house. */
+  plantCells: PlantCell[];
   /** What its lamps throw on the ground. */
   light: THREE.InstancedMesh | null;
+}
+
+/** How near an opened house a tree has to be before it is worth drawing on its own. */
+const TREE_NEAR_HOUSE_M = 22;
+
+/** Whether a tree outside stands in front of an opened house, seen along `cam` (from what is looked at toward the camera). */
+export function treeCoversHouse(
+  tree: Pick<OutdoorObject, 'x' | 'z' | 'h'>,
+  house: Pick<OutdoorObject, 'x' | 'z' | 'w' | 'd'>,
+  cam: { x: number; y: number; z: number },
+): boolean {
+  const flat = Math.hypot(cam.x, cam.z);
+  if (flat < 1e-3) return false;
+  // Its crown hides whatever lies this far behind it at floor height.
+  const reach = Math.min(TREE_NEAR_HOUSE_M, (tree.h * flat) / Math.max(0.05, cam.y));
+  const crown = Math.min(2, tree.h * 0.32);
+  const [dx, dz] = [(-cam.x / flat) * reach, (-cam.z / flat) * reach];
+  let [from, to] = [0, 1];
+  for (const [at, step, half] of [
+    [tree.x - house.x, dx, house.w / 2 + crown],
+    [tree.z - house.z, dz, house.d / 2 + crown],
+  ] as const) {
+    if (Math.abs(step) < 1e-6) {
+      if (Math.abs(at) > half) return false;
+      continue;
+    }
+    const [a, b] = [(-half - at) / step, (half - at) / step];
+    from = Math.max(from, Math.min(a, b));
+    to = Math.min(to, Math.max(a, b));
+  }
+  // Beside or behind the house its shadow line only grazes the near edge.
+  return from < to;
 }
 
 /** Just clear of the board a building's name is written on, measured from the building. */
@@ -321,6 +362,7 @@ export class StreetScene {
     // Spatial 64m sub-bucketing for loose props so camera & shadow frustum culling drop off-screen cells.
     const looseCells = new Map<string, { shadowed: OutdoorObject[]; unshadowed: OutdoorObject[] }>();
     const cutHideProps: { o: OutdoorObject; mesh: THREE.Group }[] = [];
+    const plantCells: PlantCell[] = [];
     for (const o of c.objects) {
       if (o.kind === 'building') continue;
       if (o.kind === 'gas-meter' || o.kind === 'power-pole' || o.kind === 'telegraph-pole' || o.kind === 'street-lamp' || !!o.strung) {
@@ -336,7 +378,11 @@ export class StreetScene {
       else cell.shadowed.push(o);
     }
     for (const cell of looseCells.values()) {
-      if (cell.shadowed.length) group.add(buildPartsMesh(cell.shadowed, this.mats, { detail: this.meshDetail }));
+      if (cell.shadowed.length) {
+        const mesh = buildPartsMesh(cell.shadowed, this.mats, { detail: this.meshDetail });
+        group.add(mesh);
+        if (cell.shadowed.some(isTree)) plantCells.push({ items: cell.shadowed, mesh, apart: null });
+      }
       if (cell.unshadowed.length) group.add(buildPartsMesh(cell.unshadowed, this.mats, { shadows: false, detail: this.meshDetail }));
     }
     const light = this.lamps.over(c.objects.filter((o) => o.kind === 'street-lamp' && !o.unlit));
@@ -400,7 +446,7 @@ export class StreetScene {
       n.updateMatrix();
     });
     this.group.add(group);
-    this.chunks.set(c.key, { of: c, group, ground, quads, modular, signs, signById, cutHideProps, light });
+    this.chunks.set(c.key, { of: c, group, ground, quads, modular, signs, signById, cutHideProps, plantCells, light });
   }
 
   /** Hide buildings standing between the camera and the player, and promote nearby modular buildings to real shells/interiors. Returns true if more near promotions remain queued. */
@@ -707,6 +753,7 @@ export class StreetScene {
         }
       }
     }
+    this.clearTrees(activeCutObjs, { x: dxRay, y: dyRay, z: dzRay });
     for (const [id, entry] of this.cutMeshes) {
       if (!activeCuts.has(id)) {
         entry.group.visible = false;
@@ -837,6 +884,40 @@ export class StreetScene {
         }
       }
     }
+  }
+
+  /** Take away the trees that stand in front of an opened house, and put cells back together once no house near them is open. */
+  private clearTrees(open: readonly OutdoorObject[], cam: { x: number; y: number; z: number }): void {
+    const close = (o: OutdoorObject) =>
+      isTree(o) && open.some((h) => Math.abs(o.x - h.x) < h.w / 2 + TREE_NEAR_HOUSE_M && Math.abs(o.z - h.z) < h.d / 2 + TREE_NEAR_HOUSE_M);
+    for (const { plantCells, group } of this.chunks.values())
+      for (const cell of plantCells) {
+        if (!open.length || !cell.items.some(close)) {
+          if (cell.apart) {
+            for (const m of [cell.apart.rest, ...cell.apart.trees.map((t) => t.mesh)]) {
+              group.remove(m);
+              disposeParts(m);
+            }
+            cell.apart = null;
+            cell.mesh.visible = true;
+          }
+          continue;
+        }
+        if (!cell.apart) {
+          const draw = (items: OutdoorObject[]) => {
+            const mesh = buildPartsMesh(items, this.mats, { detail: this.meshDetail });
+            mesh.traverse((n) => (n.userData.skipFlat2D = true));
+            group.add(mesh);
+            return mesh;
+          };
+          cell.apart = {
+            rest: draw(cell.items.filter((o) => !isTree(o))),
+            trees: cell.items.filter(isTree).map((o) => ({ o, mesh: draw([o]) })),
+          };
+          cell.mesh.visible = false;
+        }
+        for (const t of cell.apart.trees) t.mesh.visible = !open.some((h) => treeCoversHouse(t.o, h, cam));
+      }
   }
 
   private drop(built: BuiltChunk): void {

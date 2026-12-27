@@ -142,8 +142,31 @@ class PartWriter {
     }
   }
 
+  /** An upright disc, `thick` through its axle, which runs along x or z. */
+  private disc(mid: V3, r: number, thick: number, axleX: boolean, detail: MeshDetailLevel) {
+    const n = detail === 'high' ? 20 : detail === 'low' ? 9 : 14;
+    const spoke = (i: number): V3 => {
+      const a = (i / n) * Math.PI * 2;
+      return axleX ? [0, Math.sin(a), Math.cos(a)] : [Math.cos(a), Math.sin(a), 0];
+    };
+    const at = (i: number, side: number): V3 => {
+      const [x, y, z] = spoke(i);
+      const o = (side * thick) / 2;
+      return [mid[0] + x * r + (axleX ? o : 0), mid[1] + y * r, mid[2] + z * r + (axleX ? 0 : o)];
+    };
+    for (let i = 0; i < n; i++) {
+      const [a, b] = [spoke(i), spoke(i + 1)];
+      this.tri(at(i, -1), at(i + 1, -1), at(i + 1, 1), mid, [a, b, b]);
+      this.tri(at(i, -1), at(i + 1, 1), at(i, 1), mid, [a, b, a]);
+      if (i > 0 && i < n - 1) for (const s of [-1, 1]) this.tri(at(0, s), at(i, s), at(i + 1, s), mid);
+    }
+  }
+
   ball(x: number, y: number, z: number, w: number, h: number, d: number, detail: MeshDetailLevel = 'balanced') {
     const mid: V3 = [x, y + h / 2, z];
+    // A wheel: a ball flattened sideways. As a disc it gets a rounder rim for no more triangles.
+    const across = Math.max(w, d);
+    if (h > 0.12 && Math.min(w, d) < h * 0.4 && Math.abs(across - h) < h * 0.05) return this.disc(mid, h / 2, Math.min(w, d), w < d, detail);
     const rows = detail === 'high' ? (w > 0.8 ? 8 : 6) : detail === 'low' ? (w > 0.8 ? 5 : 3) : w > 0.8 ? 6 : 4;
     const cols = detail === 'high' ? (w > 0.8 ? 12 : 9) : detail === 'low' ? (w > 0.8 ? 8 : 5) : w > 0.8 ? 10 : 6;
     const n = (r: number, c: number): V3 => {

@@ -118,7 +118,14 @@ import { padRocketSpecFor, rocketPadAssemblyParts, type RocketPadSpec } from './
 import { buildScrapGate, buildScrapWall, buildWatchtower, buildWornBuilding } from './ruined-buildings';
 import { buildFutureBuilding, FUTURE_PLACES, FUTURE_SHOP } from './future-buildings';
 import { buildArcaneBuilding, buildIndustrialBuilding, buildPrimitiveHut, buildSolarpunkBuilding } from './era-buildings';
-import { buildRailDepotCanopyAccents, buildRailTrackSlabs, RAIL_CORRIDOR_Z_OFFSET, railEraForKit, type RailEra } from './rail-props';
+import {
+  buildRailDepotCanopyAccents,
+  buildRailTrackSlabs,
+  RAIL_CORRIDOR_Z_OFFSET,
+  RAIL_DEPOT_SETBACK,
+  railEraForKit,
+  type RailEra,
+} from './rail-props';
 import { buildTransitStopParts, buildTransitStopsForMapChunk, transitModeForKit, type TransitStop } from './transit-lines';
 import { buildBarn, buildGateArch, buildMedievalHouse, buildMedievalPlace, buildTower, buildTownWall, GATE_OPENING } from './medieval-buildings';
 import {
@@ -2562,7 +2569,7 @@ export function buildOutdoorChunk(
   // East-west era railway corridor + station depot placed strictly clear of roads/avenues and existing buildings.
   let depotSolids: WorldAABB[] = [];
   const railEra = chunk.curated && !allWater && !deck && !chunk.field ? railEraForKit(chunk.kit, techAge) : null;
-  const depotZ = oz + RAIL_CORRIDOR_Z_OFFSET - 3.4;
+  const depotZ = oz + RAIL_CORRIDOR_Z_OFFSET - RAIL_DEPOT_SETBACK;
   const railRoadHit = (px: number, pz: number, hw: number, hd: number) =>
     runs.some((r) => {
       const [along, across] = r.axis === 'x' ? [px, pz] : [pz, px];

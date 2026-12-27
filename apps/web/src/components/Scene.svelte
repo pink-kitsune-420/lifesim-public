@@ -888,6 +888,7 @@
       {#if ui.worldViewMode !== 'text'}
         <div
           class="visual-mode-utilities"
+          data-over-stage
           class:vn-pos={ui.worldViewMode === 'vn'}
           role="toolbar"
           aria-label="World utilities"

@@ -6,6 +6,15 @@ Each mod also carries its own semver in its definition; breaking data changes sh
 
 ## [Unreleased]
 
+### Fixed
+
+- Railway depots stand clear of the track, so trains no longer run through the platform, canopy and name sign.
+- Hut ridge poles cross at the peak of the roof instead of sticking out through its slope.
+- Train and road vehicle wheels have round rims.
+- Street trees standing in front of an opened house step aside, so they no longer cover its rooms (3D, 2.5D and 2D).
+- Speech bubbles stay clear of the buttons, and small talk from people out of view no longer piles up at the edge.
+- Money no longer overlaps the Multiplayer button when two needs are low.
+
 ## [0.10.0-alpha.8.1] - 2026-12-27
 
 ### Added

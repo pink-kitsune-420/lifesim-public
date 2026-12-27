@@ -9,6 +9,9 @@ export type RailEra = 'industrial' | 'steampunk' | 'vintage' | 'modern' | 'solar
 /** East-west rail corridor offset inside a curated chunk (clear of main central avenue at z = oz + 96). */
 export const RAIL_CORRIDOR_Z_OFFSET = 18;
 
+/** How far north of the track the middle of the depot stands, so its canopy, sign and platform clear a passing train. */
+export const RAIL_DEPOT_SETBACK = 5.4;
+
 /** Return the railway era matching a chunk's WorldKit and techAge, or null when no railway belongs there. */
 export function railEraForKit(kit?: string | null, techAge?: string | null): RailEra | null {
   if (!kit) return techAge === 'digital' ? 'vintage' : 'modern';

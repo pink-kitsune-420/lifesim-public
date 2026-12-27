@@ -4,7 +4,7 @@
   import { session } from '../../lib/session.svelte';
   import { worldMultiplayer } from '../../lib/world/multiplayer-client';
   import { talkPartnerOf } from '../../lib/world/world-talk';
-  import { placeBubbles, readingMs, speechParts, type SpeechPart } from '../../lib/world/speech';
+  import { placeBubbles, readingMs, speechParts, type BubbleBox, type SpeechPart } from '../../lib/world/speech';
 
   // What people say, over their heads: residents and other players alike. The stage calls `place` as it draws.
   interface Bubble {
@@ -86,17 +86,34 @@
     };
   });
 
+  // The buttons along the bottom, measured now and then: they come and go with what is in reach.
+  let buttons: BubbleBox[] = [];
+  let measured = 0;
+  function measureButtons(on: HTMLElement) {
+    const now = performance.now();
+    if (now - measured < 250) return;
+    measured = now;
+    const view = on.getBoundingClientRect();
+    buttons = [...document.querySelectorAll('[data-over-stage]')].flatMap((el) => {
+      const r = el.getBoundingClientRect();
+      return r.width && r.height ? [{ x: r.left - view.left, y: r.top - view.top, w: r.width, h: r.height }] : [];
+    });
+  }
+
   /** Put each bubble over its speaker; `at` gives the top of someone's head in the view, or null when they can't be seen. */
   export function place(at: (who: string) => { x: number; y: number } | null, width: number, height: number) {
     if (!layer?.children.length) return;
+    measureButtons(layer);
     const shown: { el: HTMLElement; x: number; y: number; w: number; h: number }[] = [];
     for (const el of layer.children as unknown as Iterable<HTMLElement>) {
-      const head = at(el.dataset.who!);
+      let head = at(el.dataset.who!);
+      // Small talk from someone out of view would only pile up along the edge.
+      if (head && el.classList.contains('ambient') && (head.x < 0 || head.x > width || head.y < 0 || head.y > height)) head = null;
       el.style.visibility = head ? 'visible' : 'hidden';
       if (head) shown.push({ el, ...head, w: el.offsetWidth, h: el.offsetHeight });
     }
     const faces = [...new Set([session.game?.world.playerId, talkPartnerOf(session.game)])].flatMap((who) => (who && at(who)) || []);
-    placeBubbles(shown, width, height, faces).forEach((p, i) => {
+    placeBubbles(shown, width, height, faces, 6, buttons).forEach((p, i) => {
       const s = shown[i]!;
       s.el.style.transform = `translate(${p.x.toFixed(1)}px, ${p.y.toFixed(1)}px)`;
       s.el.style.setProperty('--tail', `${Math.max(12, Math.min(s.w - 12, s.x - p.x)).toFixed(1)}px`);

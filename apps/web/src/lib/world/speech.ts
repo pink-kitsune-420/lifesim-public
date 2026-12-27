@@ -42,13 +42,14 @@ export interface BubbleBox {
 /** How far below the top of a head the face reaches. */
 const FACE = 46;
 
-/** Top left corners for bubbles, inside the view, clear of each other and of `faces`. The first ones get the best places. */
+/** Top left corners for bubbles, inside the view, clear of each other, of `faces` and of the buttons in `keepOut`. The first ones get the best places. */
 export function placeBubbles(
   boxes: readonly BubbleBox[],
   width: number,
   height: number,
   faces: readonly { x: number; y: number }[] = [],
   gap = 6,
+  keepOut: readonly BubbleBox[] = [],
 ): { x: number; y: number }[] {
   const placed: { x: number; y: number; w: number; h: number }[] = [];
   return boxes.map(({ x, y, w, h }) => {
@@ -63,7 +64,7 @@ export function placeBubbles(
       left = beside.find((at) => !covers(at)) ?? left;
     }
     // Move up past whatever is in the way.
-    for (const p of [...placed].sort((a, b) => b.y - a.y))
+    for (const p of [...placed, ...keepOut].sort((a, b) => b.y - a.y))
       if (left < p.x + p.w && left + w > p.x && top < p.y + p.h + gap && top + h + gap > p.y) top = p.y - h - gap;
     if (top < gap) {
       top = gap;

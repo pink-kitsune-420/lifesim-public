@@ -122,7 +122,7 @@ function eraVolumeAccents(bp: BuildingBlueprint, vol: MassingVolume, topY: numbe
   const rz = vol.d / 2;
   if (bp.kit === 'primitive' && vol.kind === 'drum') {
     const roofH = Math.max(1.5, Math.min(3.4, Math.min(vol.w, vol.d) * 0.44));
-    out.push(...primitiveRidgePoles(vol.x, vol.z, topY, rx, rz, roofH));
+    out.push(...primitiveRidgePoles(vol.x, vol.z, topY, roofH));
     out.push(...primitiveHearthAccents(rx, rz, bp.seed));
   } else if (bp.archetype === 'windmill' && vol.kind === 'drum') {
     const hubY = topY + 0.5;
