@@ -334,6 +334,7 @@ export const sunreach: ModDefinition = {
         id: 'sunreach',
         name: 'Sunreach Renewable Microgrid',
         districts: ['canopy', 'greenbelt'],
+        buried: ['canopy', 'greenbelt'],
         each: 6,
         stations: [
           { id: 'sunreach.solar', kind: 'solar', name: 'Terrace Solar Field', mw: 14, to: 'canopy' },

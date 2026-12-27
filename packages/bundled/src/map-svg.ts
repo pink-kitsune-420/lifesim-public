@@ -1204,5 +1204,15 @@ export function renderWorldChunkSvg(
     .join('');
   const plotsSvg = chunk.plots.map((pl) => drawPlotFootprint(pl.x, pl.y, pl.w, pl.h, pl.kind)).join('');
 
-  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${S} ${S}">${defs}${bg}${cityBlocks}${landmarksSvg}${roadsSvg}${infillSvg}${plotsSvg}${opts.power ? drawPower(chunk, opts.power) : ''}${opts.water ? drawWater(chunk, opts.water) : ''}${opts.gas ? drawGas(chunk, opts.gas) : ''}${opts.houses?.length ? drawHouses(chunk, opts.houses) : ''}</svg>`;
+  // Subtle east-west railway line along y = 48 (18m / 0.375m) on rail-era curated chunks.
+  const railSvg =
+    chunk.curated &&
+    !isWater &&
+    !chunk.deck &&
+    !['primitive', 'medieval', 'ruined', 'station', 'lunar', 'martian', 'fey', 'otherworld'].includes(chunk.kit ?? '')
+      ? `<line x1="0" y1="48" x2="${S}" y2="48" stroke="${chunk.kit === 'arcane' ? '#38bdf8' : chunk.kit === 'solarpunk' ? '#34d399' : '#d6b48c'}" stroke-width="2.4" stroke-opacity="0.72" stroke-dasharray="6 4"/>` +
+        `<rect x="${S / 2 - 14}" y="41" width="28" height="6" rx="1" fill="#334155" stroke="${chunk.kit === 'arcane' ? '#38bdf8' : '#e2e8f0'}" stroke-width="0.8"/>`
+      : '';
+
+  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${S} ${S}">${defs}${bg}${cityBlocks}${landmarksSvg}${roadsSvg}${railSvg}${infillSvg}${plotsSvg}${opts.power ? drawPower(chunk, opts.power) : ''}${opts.water ? drawWater(chunk, opts.water) : ''}${opts.gas ? drawGas(chunk, opts.gas) : ''}${opts.houses?.length ? drawHouses(chunk, opts.houses) : ''}</svg>`;
 }

@@ -36,5 +36,15 @@ describe('Era-gated vehicles across world kits', () => {
     expect(vehicleAllowedInEra(sun, { eras: ['solarpunk', 'scifi'] })).toBe(true);
     expect(vehicleAllowedInEra(sun, { eras: ['vintage', 'modern'] })).toBe(false);
     expect(vehicleAllowedInEra(city, { eras: ['industrial', 'steampunk'] })).toBe(false);
+
+    // Playable `train` travel mode is enabled on rail-era packs and unavailable in primitive/medieval worlds.
+    const railEras = ['industrial', 'steampunk', 'vintage', 'modern', 'solarpunk', 'arcane'];
+    expect(railEras.includes(transportEraOf(iron))).toBe(true);
+    expect(railEras.includes(transportEraOf(brass))).toBe(true);
+    expect(railEras.includes(transportEraOf(sun))).toBe(true);
+    expect(railEras.includes(transportEraOf(foundry))).toBe(true);
+    expect(railEras.includes(transportEraOf(city))).toBe(true);
+    expect(railEras.includes(transportEraOf(bootSetting('stone-hearth')))).toBe(false);
+    expect(railEras.includes(transportEraOf(bootSetting('aldermere')))).toBe(false);
   });
 });

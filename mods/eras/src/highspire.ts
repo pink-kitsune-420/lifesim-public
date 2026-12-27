@@ -428,6 +428,7 @@ export const highspire: ModDefinition = {
         id: 'highspire',
         name: 'Highspire Ley-Line Relay',
         districts: ['spireward', 'foundry-arch'],
+        buried: ['spireward', 'foundry-arch'],
         each: 6,
         stations: [{ id: 'highspire.ley', kind: 'ley-spire', name: 'Crown Ley-Line Spire', mw: 18, to: 'spireward' }],
       });

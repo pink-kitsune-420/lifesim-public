@@ -75,61 +75,104 @@ function lightParts(light: Light | null, mode: TrafficMode): PropPart[] {
   ];
 }
 
-function horseCarriageParts(accent: string, steampunk: boolean): PropPart[] {
-  const wood = steampunk ? '#6b3e26' : '#5c4028';
-  const metal = steampunk ? '#d97706' : '#27272a';
-  const horse = '#6b4c35';
+/** True upright vertical wheel facing along X axis (flattened spheroid outer rim + wooden spokes + brass hub). */
+function uprightWheel(x: number, z: number, diam: number, rimColor: string, spokeColor: string, hubColor: string, width = 0.14): PropPart[] {
+  const r = diam / 2;
   return [
-    // Carriage wheels & cabin
-    ...[-0.68, 0.68].map((wx) => cyl(wx, 0, -0.5, 0.44, 0.12, metal, 1)),
-    ...[-0.62, 0.62].map((wx) => cyl(wx, 0, -1.65, 0.5, 0.12, metal, 1)),
-    box(0, 0.44, -1.05, 1.32, 0.36, 1.9, wood),
-    box(0, 0.8, -1.15, 1.26, 0.96, 1.45, steampunk ? '#7c3f2c' : accent),
-    box(0, 1.72, -1.15, 1.38, 0.16, 1.56, metal),
-    // Shafts & harnessed horse silhouette (front +Z)
-    box(-0.34, 0.66, 0.45, 0.08, 0.08, 1.3, wood),
-    box(0.34, 0.66, 0.45, 0.08, 0.08, 1.3, wood),
-    box(0, 0.82, 1.35, 0.56, 0.58, 1.15, horse),
-    box(0, 0.1, 1.72, 0.16, 0.78, 0.16, horse),
-    box(0, 0.1, 0.98, 0.16, 0.78, 0.16, horse),
-    box(0, 1.22, 1.92, 0.3, 0.52, 0.34, horse),
-    box(0, 1.56, 2.08, 0.28, 0.28, 0.5, '#4a3322'),
+    { s: 'ball', x, y: 0, z, w: width, h: diam, d: diam, c: rimColor },
+    { s: 'ball', x, y: r * 0.14, z, w: width + 0.02, h: diam * 0.72, d: diam * 0.72, c: spokeColor },
+    { s: 'ball', x, y: r * 0.36, z, w: width + 0.04, h: diam * 0.28, d: diam * 0.28, c: hubColor },
+  ];
+}
+
+function horseCarriageParts(accent: string, steampunk: boolean): PropPart[] {
+  const wood = steampunk ? '#6b3e26' : '#4a3220';
+  const metal = steampunk ? '#d97706' : '#232326';
+  const horse = steampunk ? '#734a31' : '#6e4a30';
+  const horseDark = '#3a2618';
+  const bodyColor = steampunk ? '#7c3f2c' : accent;
+  return [
+    // Upright spoked carriage wheels (front smaller, rear taller)
+    ...[-0.74, 0.74].flatMap((wx) => uprightWheel(wx, -0.35, 0.78, '#1f232a', '#6b472d', metal)),
+    ...[-0.74, 0.74].flatMap((wx) => uprightWheel(wx, -1.62, 0.96, '#1f232a', '#6b472d', metal)),
+    // Undercarriage & axles
+    box(0, 0.38, -0.35, 1.46, 0.08, 0.08, metal),
+    box(0, 0.46, -1.62, 1.46, 0.08, 0.08, metal),
+    box(0, 0.46, -1.0, 1.24, 0.18, 1.72, wood),
+    // Victorian paneled coach cabin & gently crowned roof
+    box(0, 0.64, -1.25, 1.32, 0.98, 1.28, bodyColor),
+    box(0, 1.05, -1.25, 1.36, 0.42, 0.82, '#334155'), // side windows band
+    box(0, 1.62, -1.25, 1.4, 0.14, 1.4, '#1f232a'),
+    box(0, 1.76, -1.25, 1.18, 0.08, 1.18, '#2d2d30'),
+    // Twin brass carriage lanterns
+    box(-0.69, 1.32, -0.62, 0.12, 0.18, 0.12, '#fde68a', true),
+    box(0.69, 1.32, -0.62, 0.12, 0.18, 0.12, '#fde68a', true),
+    // Front coachman box + seated driver with coat & top hat
+    box(0, 0.64, -0.45, 1.24, 0.48, 0.46, wood),
+    box(0, 1.12, -0.45, 0.36, 0.44, 0.24, '#27272a'),
+    { s: 'ball', x: 0, y: 1.56, z: -0.45, w: 0.24, h: 0.24, d: 0.24, c: '#e5b89a' },
+    cyl(0, 1.76, -0.45, 0.14, 0.18, '#18181b', 0.9),
+    // Twin wooden shafts connecting coach to harness
+    box(-0.34, 0.62, 0.35, 0.07, 0.07, 1.45, wood),
+    box(0.34, 0.62, 0.35, 0.07, 0.07, 1.45, wood),
+    // Sculpted 4-legged harnessed horse (facing +Z)
+    box(-0.18, 0.0, 0.9, 0.12, 0.72, 0.12, horse),
+    box(0.18, 0.0, 0.9, 0.12, 0.72, 0.12, horse),
+    box(-0.18, 0.0, 1.62, 0.12, 0.72, 0.12, horse),
+    box(0.18, 0.0, 1.62, 0.12, 0.72, 0.12, horse),
+    box(-0.18, 0.0, 0.9, 0.13, 0.09, 0.14, horseDark),
+    box(0.18, 0.0, 0.9, 0.13, 0.09, 0.14, horseDark),
+    box(-0.18, 0.0, 1.62, 0.13, 0.09, 0.14, horseDark),
+    box(0.18, 0.0, 1.62, 0.13, 0.09, 0.14, horseDark),
+    { s: 'ball', x: 0, y: 0.66, z: 1.26, w: 0.56, h: 0.54, d: 1.18, c: horse }, // barrel torso
+    box(0, 0.72, 1.45, 0.6, 0.42, 0.14, '#27272a'), // leather collar/harness
+    box(0, 0.96, 1.72, 0.28, 0.48, 0.34, horse), // raised sloped neck
+    box(0, 1.12, 1.56, 0.09, 0.42, 0.12, horseDark), // mane
+    { s: 'ball', x: 0, y: 1.24, z: 1.98, w: 0.24, h: 0.26, d: 0.44, c: horse }, // head & muzzle
+    box(-0.08, 1.46, 1.88, 0.06, 0.13, 0.07, horseDark), // left ear
+    box(0.08, 1.46, 1.88, 0.06, 0.13, 0.07, horseDark), // right ear
+    box(0, 0.62, 0.64, 0.1, 0.46, 0.12, horseDark), // tail
   ];
 }
 
 function steamWagonParts(steampunk: boolean): PropPart[] {
   const brass = steampunk ? '#d97706' : '#92400e';
   return [
-    ...[-0.78, 0.78].map((wx) => cyl(wx, 0, -1.05, 0.48, 0.18, '#27272a', 1)),
-    ...[-0.7, 0.7].map((wx) => cyl(wx, 0, 1.05, 0.38, 0.16, '#27272a', 1)),
-    box(0, 0.45, -0.2, 1.55, 0.32, 3.2, '#44403c'),
-    box(0, 0.77, -0.78, 1.48, 0.62, 1.85, '#6b4730'),
-    // Cast-iron boiler & smokestack funnel
-    cyl(0, 0.85, 0.75, 0.46, 1.05, steampunk ? '#b45309' : '#18181b', 0.96),
-    cyl(0, 1.88, 1.02, 0.16, 0.85, brass, 1.15),
-    box(0, 1.15, 1.32, 0.24, 0.24, 0.14, '#fde68a', true),
+    // Upright spoked iron traction wheels
+    ...[-0.82, 0.82].flatMap((wx) => uprightWheel(wx, -1.0, 1.02, '#1f232a', '#44403c', brass, 0.2)),
+    ...[-0.78, 0.78].flatMap((wx) => uprightWheel(wx, 1.05, 0.78, '#1f232a', '#44403c', brass, 0.18)),
+    // Chassis & timber cargo bed
+    box(0, 0.48, -0.15, 1.52, 0.24, 3.1, '#27272a'),
+    box(0, 0.72, -0.82, 1.46, 0.56, 1.72, '#6b4730'),
+    // Cast-iron / brass boiler & tall smokestack funnel
+    cyl(0, 0.78, 0.68, 0.44, 0.92, steampunk ? '#b45309' : '#18181b', 0.95),
+    cyl(0, 1.7, 0.95, 0.14, 0.95, brass, 1.15),
+    box(0, 1.1, 1.18, 0.24, 0.24, 0.14, '#fde68a', true),
+    // Operator cab awning
+    box(0, 1.28, -0.12, 1.38, 0.82, 0.78, steampunk ? '#7c3f2c' : '#3f3f46'),
+    box(0, 2.08, -0.12, 1.46, 0.1, 0.92, brass),
   ];
 }
 
 function cyclistParts(shirt: string): PropPart[] {
   return [
-    // Frame & wheels
-    box(0, 0, 0.52, 0.08, 0.62, 0.62, '#1e293b'),
-    box(0, 0, -0.52, 0.08, 0.62, 0.62, '#1e293b'),
+    // Frame & upright wheels
+    ...uprightWheel(0, 0.56, 0.64, '#1e293b', '#64748b', '#94a3b8', 0.08),
+    ...uprightWheel(0, -0.56, 0.64, '#1e293b', '#64748b', '#94a3b8', 0.08),
     box(0, 0.48, 0, 0.08, 0.08, 0.95, '#059669'),
     box(0, 0.86, 0.42, 0.52, 0.06, 0.08, '#cbd5e1'),
     // Rider figure
     box(0, 0.56, -0.1, 0.24, 0.34, 0.22, '#334155'),
     box(0, 0.9, -0.02, 0.32, 0.48, 0.2, shirt),
-    cyl(0, 1.42, 0.05, 0.14, 0.26, '#e5b89a', 0.95),
-    cyl(0, 1.6, 0.04, 0.15, 0.1, '#10b981', 0.8),
+    { s: 'ball', x: 0, y: 1.42, z: 0.05, w: 0.26, h: 0.26, d: 0.26, c: '#e5b89a' },
+    { s: 'ball', x: 0, y: 1.56, z: 0.04, w: 0.29, h: 0.16, d: 0.29, c: '#10b981' },
   ];
 }
 
 function solarPodParts(accent: string): PropPart[] {
   return [
-    ...[-0.68, 0.68].map((wx) => cyl(wx, 0, 0.9, 0.28, 0.14, '#1e293b', 1)),
-    ...[-0.68, 0.68].map((wx) => cyl(wx, 0, -0.9, 0.28, 0.14, '#1e293b', 1)),
+    ...[-0.7, 0.7].flatMap((wx) => uprightWheel(wx, 0.88, 0.54, '#1e293b', '#94a3b8', accent, 0.14)),
+    ...[-0.7, 0.7].flatMap((wx) => uprightWheel(wx, -0.88, 0.54, '#1e293b', '#94a3b8', accent, 0.14)),
     box(0, 0.28, 0, 1.48, 0.54, 2.8, '#f0fdf4'),
     box(0, 0.3, 0, 1.52, 0.14, 2.4, accent),
     // Glass canopy + dark-blue integrated photovoltaic roof panel

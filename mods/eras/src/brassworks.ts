@@ -339,6 +339,7 @@ export const brassworks: ModDefinition = {
         id: 'brassworks',
         name: 'Clockward Steam & Pneumatic',
         districts: ['clockward', 'airdock'],
+        buried: ['clockward', 'airdock'],
         each: 5,
         stations: [{ id: 'brassworks.coal', kind: 'coal', name: 'Grand Steam Condenser', mw: 14, to: 'clockward' }],
       });

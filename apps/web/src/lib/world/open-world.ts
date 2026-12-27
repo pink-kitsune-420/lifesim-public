@@ -114,6 +114,7 @@ import { padRocketSpecFor, rocketPadAssemblyParts, type RocketPadSpec } from './
 import { buildScrapGate, buildScrapWall, buildWatchtower, buildWornBuilding } from './ruined-buildings';
 import { buildFutureBuilding, FUTURE_PLACES, FUTURE_SHOP } from './future-buildings';
 import { buildArcaneBuilding, buildIndustrialBuilding, buildPrimitiveHut, buildSolarpunkBuilding } from './era-buildings';
+import { buildRailDepotParts, buildRailTrackSlabs, RAIL_CORRIDOR_Z_OFFSET, railEraForKit, type RailEra } from './rail-props';
 import { buildBarn, buildGateArch, buildMedievalHouse, buildMedievalPlace, buildTower, buildTownWall, GATE_OPENING } from './medieval-buildings';
 import type { ChunkCoord, ChunkStreamer, WorldAABB, WorldVec3 } from './world-interfaces';
 
@@ -199,6 +200,8 @@ export interface OutdoorChunk {
   under?: UnderStreet;
   /** Part of the town, with streets and houses. */
   town: boolean;
+  /** Optional east-west railway corridor & station depot for rail-era chunks. */
+  railCorridor?: { era: RailEra; ox: number; z: number; depotX: number; depotZ: number };
   /** An old town or village rather than a modern one, and whether it has walls. */
   old?: 'walls' | 'open';
   /** The time of year it is dressed for, where there are seasons. */
@@ -2311,7 +2314,7 @@ export function buildOutdoorChunk(
   const strung: OutdoorObject[] = lines
     ? [...highLines(chunk.key, lines.map, { x0: ox, z0: oz, size: CHUNK_METRES }, lines.height, lines.masts), ...(streetNet?.objects ?? [])]
     : [];
-  if (pipes) strung.push(...waterStands(chunk.key, pipes.map, { x0: ox, z0: oz, size: CHUNK_METRES }, pipes.height));
+  if (pipes) strung.push(...waterStands(chunk.key, pipes.map, { x0: ox, z0: oz, size: CHUNK_METRES }, pipes.height, chunk.kit));
   if (gas) strung.push(...gasStands(chunk.key, gas.map, { x0: ox, z0: oz, size: CHUNK_METRES }, gas.height));
   const wires = strung.filter((o) => o.strung);
   const standing = strung.filter((o) => o.solid);
@@ -2397,6 +2400,28 @@ export function buildOutdoorChunk(
       dips.puddles.push({ n: 5100 + dn++, x: dx, z: dz, r: 0.48, long: 1.25, dir: 0, from: 0.42 });
     }
   }
+  // East-west era railway corridor + station depot (clear of central avenue at z = oz + 96).
+  const railEra = chunk.curated && !allWater && !deck && !chunk.field ? railEraForKit(chunk.kit, chunk.works ? undefined : undefined) : null;
+  const railCorridor = railEra
+    ? { era: railEra, ox, z: oz + RAIL_CORRIDOR_Z_OFFSET, depotX: ox + CHUNK_METRES / 2, depotZ: oz + RAIL_CORRIDOR_Z_OFFSET - 2.6 }
+    : undefined;
+  if (railEra && railCorridor) {
+    ground.push(...buildRailTrackSlabs(ox, oz, railEra));
+    const dParts = buildRailDepotParts(railEra);
+    objects.push({
+      id: `${chunk.key}:rail-depot`,
+      kind: 'building',
+      x: railCorridor.depotX,
+      y: 0,
+      z: railCorridor.depotZ,
+      w: 10.6,
+      d: 3.0,
+      h: dParts.reduce((m, p) => Math.max(m, p.y + p.h), 0),
+      parts: dParts,
+      solid: true,
+      label: `${railEra === 'solarpunk' ? 'Solar Rail' : railEra === 'arcane' ? 'Ley-Rail' : railEra === 'steampunk' ? 'Steam Arcade' : 'Railway'} Depot`,
+    });
+  }
   if (alien || fey) for (const p of ground) p.c = otherGround(p.c, chunk.land);
 
   return {
@@ -2408,6 +2433,7 @@ export function buildOutdoorChunk(
     ...(chunk.works ? { works: chunk.works } : {}),
     ...(piped ? { under: piped.under } : {}),
     town: chunk.curated,
+    ...(railCorridor ? { railCorridor } : {}),
     ...(old ? { old: chunk.landmarks.some((l) => l.what === 'earth') ? ('walls' as const) : ('open' as const) } : {}),
     ground,
     objects: kept,

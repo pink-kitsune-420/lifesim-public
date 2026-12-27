@@ -102,7 +102,7 @@ const SPEC: EraPackBootstrap = {
     eraFamily: 'industrial',
     label: 'First Industrial Revolution',
     packId: 'ironbridge',
-    capabilities: { screens: 'magic-lantern', comms: 'telegraph' },
+    capabilities: { screens: 'magic-lantern', comms: 'telegraph', gridPower: false },
     atmosphere: {
       soundscape: 'steam-foundry',
       ambientTintHex: '#dfd3c3',
@@ -331,24 +331,15 @@ export const ironbridge: ModDefinition = {
   tags: ['setting', 'industrial', 'historical', 'age:steam'],
   setup(api) {
     if (api.isLoaded('scenes')) api.registry<ArtBible>('art-bibles').add(ART_BIBLE);
-    if (api.isLoaded('power')) {
-      api.registry<GridDef>('power-grids').add({
-        id: 'ironbridge',
-        name: 'Ironbridge Steam & Telegraph',
-        districts: ['millgate', 'wharfside'],
-        each: 4,
-        stations: [{ id: 'ironbridge.coal', kind: 'coal', name: 'Ironbridge Boiler House', mw: 12, to: 'millgate' }],
-      });
-    }
     if (api.isLoaded('water')) {
       api.registry<WaterDef>('water-nets').add({
         id: 'ironbridge',
         name: 'Ironbridge Pumping Works',
         districts: ['millgate', 'wharfside'],
         from: { kind: 'river', name: 'the canal basin' },
-        works: { name: 'the steam pumping station', powered: 'millgate' },
-        tower: { name: 'the cast-iron water tank', hours: 9, at: 'millgate' },
-        sewage: { name: 'the brick canal outfall', powered: 'wharfside' },
+        works: { name: 'the steam pumping station' },
+        tower: { name: 'the cast-iron brick water tank', hours: 9, at: 'millgate' },
+        sewage: { name: 'the brick canal outfall' },
       });
     }
     registerEraCore(api, SPEC);

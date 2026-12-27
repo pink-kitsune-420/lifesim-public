@@ -11,6 +11,10 @@ const KINDS = [
   'water-tank-round',
   'water-intake',
   'water-tower',
+  'brick-water-tower',
+  'brass-water-tower',
+  'timber-water-tower',
+  'arcane-water-tower',
   'settling-tank',
   'digester',
   'outfall',
@@ -53,6 +57,10 @@ export const WATER_SIZES: Record<WaterKind, [number, number]> = {
   'water-tank-round': [10, 10],
   'water-intake': [5, 4.4],
   'water-tower': [8.4, 8.4],
+  'brick-water-tower': [6.4, 6.4],
+  'brass-water-tower': [6.6, 6.6],
+  'timber-water-tower': [6.8, 6.8],
+  'arcane-water-tower': [6.4, 6.4],
   'settling-tank': [17, 17],
   digester: [10, 10],
   outfall: [4.4, 3.4],
@@ -166,6 +174,42 @@ export function buildWaterProp(kind: WaterKind, w: number, d: number): PropPart[
       );
       return out;
     }
+    case 'brick-water-tower':
+      return [
+        box(0, 0, 0, w * 0.88, 0.6, d * 0.88, '#44403c'),
+        box(0, 0.6, 0, w * 0.78, 10.6, d * 0.78, '#7c4234'),
+        box(0, 0.6, d * 0.39 + 0.04, 1.5, 2.4, 0.14, '#27272a'),
+        box(0, 11.1, 0, w * 0.9, 0.45, d * 0.9, '#3f3f46'),
+        box(0, 11.55, 0, w * 0.84, 3.8, d * 0.84, '#27272a'),
+        box(0, 15.35, 0, w * 0.9, 0.28, d * 0.9, '#18181b'),
+      ];
+    case 'brass-water-tower':
+      return [
+        box(0, 0, 0, w * 0.86, 0.6, d * 0.86, '#44403c'),
+        cyl(0, 0.6, 0, w * 0.38, 10.2, '#6b4735', 0.94),
+        cyl(0, 10.8, 0, w * 0.44, 0.38, '#d97706'),
+        cyl(0, 11.18, 0, w * 0.42, 3.2, '#b45309'),
+        cyl(0, 14.38, 0, w * 0.45, 2.2, '#4d8b7b', 0.22),
+        cyl(0, 16.58, 0, 0.22, 1.1, '#f59e0b', 0.4),
+      ];
+    case 'timber-water-tower':
+      return [
+        box(-w * 0.32, 0, -d * 0.32, 0.45, 10.5, 0.45, '#92623a'),
+        box(w * 0.32, 0, -d * 0.32, 0.45, 10.5, 0.45, '#92623a'),
+        box(-w * 0.32, 0, d * 0.32, 0.45, 10.5, 0.45, '#92623a'),
+        box(w * 0.32, 0, d * 0.32, 0.45, 10.5, 0.45, '#92623a'),
+        box(-w * 0.32, 2.2, 0, 0.32, 5.5, 0.32, '#2d7a42'),
+        cyl(0, 10.5, 0, w * 0.42, 3.4, '#b48352'),
+        cyl(0, 13.9, 0, w * 0.44, 0.22, '#3f8c4f'),
+        box(0, 14.25, 0, w * 0.72, 0.14, d * 0.56, '#1e3a5f'),
+      ];
+    case 'arcane-water-tower':
+      return [
+        cyl(0, 0, 0, w * 0.42, 11.2, '#d9d4c7', 0.9),
+        cyl(0, 11.2, 0, w * 0.44, 0.42, '#ca8a04'),
+        cyl(0, 11.62, 0, w * 0.4, 2.8, '#312e81'),
+        cyl(0, 14.42, 0, w * 0.36, 2.1, '#38bdf8', 0.18),
+      ];
     case 'settling-tank':
       return [
         cyl(0, 0, 0, w, 1.2, CONCRETE),

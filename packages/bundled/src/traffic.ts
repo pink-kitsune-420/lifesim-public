@@ -6,7 +6,7 @@ import { roadPace } from '@lifesim/mod-core-life';
 import type { World } from '@lifesim/engine';
 import { CHUNK_METRES } from './land';
 import { lanesOf, laneYaw, onRoad, roadsOf, type Junction, type RoadKind, type RoadRun } from './roads';
-import { worldKitOf } from './world-kits';
+import { trafficModeOf, worldKitOf } from './world-kits';
 import { worldMapChunkDb } from './world-map-chunks';
 
 type Axis = 'x' | 'z';
@@ -359,6 +359,11 @@ export class Traffic {
         // Too close to stop at amber: carry on.
         a.go = toStop > -1.5 && this.mayGo(car);
         if (car.speed < 0.5) car.waited += dt;
+        // Anti-deadlock release: if a mover waits over 9s at a blocked intersection, let it clear gently when no opposing mover sits inside the box.
+        if (!a.go && car.waited > 9 && a.exit) {
+          const boxBusy = this.list.some((o) => o !== car && o.arc && Math.hypot(o.x - a.j.x, o.z - a.j.z) < Math.max(a.j.hx, a.j.hz) + 2);
+          if (!boxBusy) a.go = true;
+        }
       }
       if (!a.go) most = Math.min(most, Math.sqrt(2 * BRAKE * Math.max(0, toStop)));
       else if (a.exit!.turn !== 'on') most = Math.min(most, Math.sqrt((a.exit!.turn === 'left' ? 30 : 17) + 2 * BRAKE * Math.max(0, toBox)));
@@ -419,7 +424,7 @@ export class Traffic {
     }
   }
 
-  private spawn(x: number, z: number, nearest: number): void {
+  private spawn(x: number, z: number, nearest: number, minGap = 13): void {
     const span = CHUNK_METRES;
     const runs: RoadRun[] = [];
     for (let cz = Math.floor((z - FAR) / span); cz <= Math.floor((z + FAR) / span); cz++)
@@ -436,7 +441,7 @@ export class Traffic {
     const at = onRoad(run, s, lane.at);
     const far = Math.hypot(at.x - x, at.z - z);
     if (far < nearest || far > FAR || !this.scan(run.axis, run.line, lane.dir, s).leads) return;
-    if (this.list.some((o) => Math.hypot(o.x - at.x, o.z - at.z) < 13)) return;
+    if (this.list.some((o) => Math.hypot(o.x - at.x, o.z - at.z) < minGap)) return;
     const car: Car = {
       id: this.nextId++,
       ...at,
@@ -471,11 +476,14 @@ export class Traffic {
       const far = Math.hypot(c.x - at.x, c.z - at.z);
       if (far > GONE || (far > 60 && !c.arc && !this.runAt(c.axis, c.line, c.s))) this.list.splice(i, 1);
     }
-    const want = Math.round(MOST * busyness(hour));
+    const mode = trafficModeOf(this.world);
+    const cap = mode === 'steam-carriage' || mode === 'steampunk' || mode === 'arcane' ? 9 : mode === 'solarpunk' ? 18 : MOST;
+    const minGap = mode === 'steam-carriage' || mode === 'steampunk' || mode === 'arcane' ? 22 : mode === 'solarpunk' ? 16 : 13;
+    const want = Math.round(cap * busyness(hour));
     // Arriving somewhere, the roads are already busy; after that, cars only ever drive in from out of sight.
     const arrived = !this.seen || Math.hypot(this.seen.x - at.x, this.seen.z - at.z) > 60;
     this.seen = { x: at.x, z: at.z };
-    for (let i = 0; i < (arrived ? want * 8 : 4) && this.list.length < want; i++) this.spawn(at.x, at.z, arrived ? 14 : NEAR);
+    for (let i = 0; i < (arrived ? want * 8 : 4) && this.list.length < want; i++) this.spawn(at.x, at.z, arrived ? 14 : NEAR, minGap);
     if (this.list.length > want + 2) {
       const i = this.list.findIndex((c) => Math.hypot(c.x - at.x, c.z - at.z) > NEAR);
       if (i >= 0) this.list.splice(i, 1);

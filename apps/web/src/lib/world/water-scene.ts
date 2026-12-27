@@ -69,11 +69,31 @@ export function waterObject(id: string, kind: WaterKind, x: number, y: number, z
   return { id, kind, x, y, z, w: swap ? d : w, d: swap ? w : d, h: parts.reduce((m, p) => Math.max(m, p.y + p.h), 0), parts, solid };
 }
 
-/** Towers and cisterns that stand on one tile. */
-export const waterStands = (key: string, map: WaterMap, box: { x0: number; z0: number; size: number }, height: (x: number, z: number) => number): OutdoorObject[] =>
+/** Towers and cisterns that stand on one tile, styled to match the world kit when applicable. */
+export const waterStands = (
+  key: string,
+  map: WaterMap,
+  box: { x0: number; z0: number; size: number },
+  height: (x: number, z: number) => number,
+  kitId?: string,
+): OutdoorObject[] =>
   map.things
     .filter((p) => p.x >= box.x0 && p.x < box.x0 + box.size && p.z >= box.z0 && p.z < box.z0 + box.size)
-    .map((p) => waterObject(`${key}:${p.what}:${p.net.id}`, p.what, p.x, height(p.x, p.z), p.z)); // prettier-ignore
+    .map((p) => {
+      const kind: WaterKind =
+        p.what === 'water-tower'
+          ? kitId === 'industrial'
+            ? 'brick-water-tower'
+            : kitId === 'steampunk'
+              ? 'brass-water-tower'
+              : kitId === 'solarpunk'
+                ? 'timber-water-tower'
+                : kitId === 'arcane'
+                  ? 'arcane-water-tower'
+                  : 'water-tower'
+          : p.what;
+      return waterObject(`${key}:${p.what}:${p.net.id}`, kind, p.x, height(p.x, p.z), p.z);
+    });
 
 const COVERS_APART = 44;
 const HYDRANTS_APART = 58;

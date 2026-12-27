@@ -586,6 +586,18 @@ export const transport: ModDefinition = {
     });
 
     modes.add({
+      id: 'train',
+      label: 'Train',
+      verb: 'Take the train',
+      order: 45,
+      exposed: false,
+      minutes: (km) => round5(km * 1.9 + 5),
+      cost: (_g, _w, km) => Math.max(2, Math.round(1.5 + 0.65 * km)),
+      available: (game, _w, _f, _t, km) =>
+        km >= 0.4 && ['industrial', 'steampunk', 'vintage', 'modern', 'solarpunk', 'arcane'].includes(transportEraOf(game)),
+    });
+
+    modes.add({
       id: 'car',
       label: 'Car',
       verb: 'Drive',

@@ -7,6 +7,7 @@ import type { OpenWorld } from './open-world';
 import { TURBINE, turbineBlades } from './power-props';
 import type { PropPart } from './prop-parts';
 import { rocketFlightPlumeParts, rocketVehicleParts } from './rocket-props';
+import { buildTrainConsistParts } from './rail-props';
 import type { StreetMover } from './street-traffic';
 
 // What moves at a power station: the blades of the turbines, and what comes out of the chimneys and the cooling towers.
@@ -23,8 +24,72 @@ const FROM: Partial<Record<string, { up: number; out: number; c: string; model: 
 };
 const puff = (r: number, c: string): PropPart => ({ s: 'ball', x: 0, y: -r / 2, z: 0, w: r, h: r, d: r, c });
 
-export function stationMovers(world: World, open: OpenWorld, x: number, z: number, seconds: number): StreetMover[] {
+const TRAIN_MODEL_CACHE = new Map<string, PropPart[]>();
+const RAIL_CYCLE_S = 42;
+const RAIL_STOP_S = 5;
+
+function railMovers(open: OpenWorld, x: number, z: number, seconds: number): StreetMover[] {
   const out: StreetMover[] = [];
+  for (const c of open.built()) {
+    const rc = c.railCorridor;
+    if (!rc) continue;
+    const t = seconds % RAIL_CYCLE_S;
+    const startX = rc.ox - 24;
+    const endX = rc.ox + 192 + 24;
+    const midX = rc.depotX;
+    const legS = (RAIL_CYCLE_S - RAIL_STOP_S) / 2;
+    let tx = midX;
+    if (t < legS) {
+      const u = t / legS;
+      tx = startX + (midX - startX) * (1 - (1 - u) * (1 - u));
+    } else if (t < legS + RAIL_STOP_S) {
+      tx = midX;
+    } else {
+      const u = (t - legS - RAIL_STOP_S) / legS;
+      tx = midX + (endX - midX) * (u * u);
+    }
+    if (Math.hypot(tx - x, rc.z - z) > SEEN) continue;
+    let parts = TRAIN_MODEL_CACHE.get(rc.era);
+    if (!parts) TRAIN_MODEL_CACHE.set(rc.era, (parts = buildTrainConsistParts(rc.era)));
+    out.push({
+      id: `train:${c.key}`,
+      model: `train:${rc.era}`,
+      x: tx,
+      y: open.groundAt(tx, rc.z),
+      z: rc.z,
+      yawRad: 0,
+      w: 26,
+      d: 2.3,
+      h: 3.4,
+      parts,
+    });
+    // Rising white steam puffs above the locomotive chimney for industrial & steampunk trains
+    if (rc.era === 'industrial' || rc.era === 'steampunk') {
+      const stackX = tx + 11.35;
+      for (let i = 0; i < 4; i++) {
+        const k = (seconds * 0.55 + i / 4) % 1;
+        const size = (0.42 + k * 1.45) * Math.min(1, k * 6 + 0.35) * Math.min(1, (1 - k) / 0.25);
+        out.push({
+          id: `train-steam:${c.key}:${i}`,
+          model: 'puff:steam',
+          x: stackX - k * 4.5,
+          y: 3.6 + k * 4.8,
+          z: rc.z + Math.sin(i * 2.1 + seconds) * k * 0.45,
+          yawRad: 0,
+          w: size,
+          d: size,
+          h: size,
+          parts: [puff(size, '#f1f4f5')],
+          roll: { turn: 0, up: 0, still: [puff(1, '#f1f4f5')], size },
+        });
+      }
+    }
+  }
+  return out;
+}
+
+export function stationMovers(world: World, open: OpenWorld, x: number, z: number, seconds: number): StreetMover[] {
+  const out: StreetMover[] = [...railMovers(open, x, z, seconds)];
   let stations: Map<string, StationDef> | null = null;
   const wind = Math.min(1.2, windOver(world));
   for (const c of open.built()) {
