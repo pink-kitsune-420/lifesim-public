@@ -938,6 +938,7 @@
       box-shadow: 0 2px 10px rgb(0 0 0 / 0.16);
     }
     .day,
+    .speed-pill,
     .weather,
     .mood,
     .pin,

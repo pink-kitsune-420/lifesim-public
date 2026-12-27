@@ -2702,7 +2702,9 @@ export function buildOutdoorChunk(
       }
       return !kept.some(
         (o) =>
-          (o.kind === 'building' || o.kind === 'bench') && Math.abs(o.x - px) < o.w / 2 + pw / 2 + 1.0 && Math.abs(o.z - pz) < o.d / 2 + pd / 2 + 1.0,
+          (o.kind === 'building' || o.kind === 'bench' || o.kind === 'well' || o.kind === 'market-cross' || isWaterProp(o.kind)) &&
+          Math.abs(o.x - px) < o.w / 2 + pw / 2 + 1.0 &&
+          Math.abs(o.z - pz) < o.d / 2 + pd / 2 + 1.0,
       );
     };
     const chosen = plazaCandidates.find(([px, pz]) => plazaFree(px, pz));
@@ -2726,10 +2728,14 @@ export function buildOutdoorChunk(
       const borderColor = kitId === 'solarpunk' ? '#4d8c4a' : kitId === 'arcane' ? '#ca8a04' : kitId === 'primitive' ? '#7a6346' : '#8c867c';
       ground.push(slab(px, pz, pw, pd, 0.015, surfColor));
       ground.push(slab(px, pz, pw + 0.7, pd + 0.7, 0.011, borderColor));
-      // Remove any trees/bushes that happened to land inside the plaza footprint
+      // Remove only flora that happened to land inside the plaza footprint; preserve curated landmarks and water props.
       for (let i = kept.length - 1; i >= 0; i--) {
         const o = kept[i]!;
-        if (o.kind !== 'building' && o.kind !== 'bench' && Math.abs(o.x - px) < pw / 2 + 0.6 && Math.abs(o.z - pz) < pd / 2 + 0.6) {
+        if (
+          (isTree(o) || o.kind === 'bush' || o.kind === 'grass' || o.kind === 'flowers') &&
+          Math.abs(o.x - px) < pw / 2 + 0.6 &&
+          Math.abs(o.z - pz) < pd / 2 + 0.6
+        ) {
           kept.splice(i, 1);
         }
       }

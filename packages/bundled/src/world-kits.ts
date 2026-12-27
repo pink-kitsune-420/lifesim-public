@@ -334,7 +334,7 @@ const village = (): DistrictPlan => ({
     { id: 'strips-se', kind: 'field', x: 440, y: 452, w: 116, h: 92 },
     { id: 'strips-e', kind: 'field', x: 476, y: 190, w: 58, h: 88 },
     { id: 'strips-s', kind: 'field', x: 318, y: 464, w: 92, h: 60 },
-    prop('well', 284, 236),
+    prop('well', 284, 286),
     prop('hay-rick', 398, 418),
     prop('hay-rick', 206, 100),
     prop('cart', 470, 246, { turns: 1 }),

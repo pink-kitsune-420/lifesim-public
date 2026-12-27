@@ -413,9 +413,13 @@ export function stepBuildingIncidents(game: Game): void {
         }
         changed = true;
       } else if (fireOn) {
-        next.fire = Math.min(100, next.fire + 8);
-        next.charred = Math.min(90, Math.max(next.charred ?? 0, Math.round(next.fire * 0.65)));
-        changed = true;
+        const nextFire = Math.min(100, next.fire + 8);
+        const nextCharred = Math.min(90, Math.max(next.charred ?? 0, Math.round(nextFire * 0.65)));
+        if (nextFire !== next.fire || nextCharred !== next.charred) {
+          next.fire = nextFire;
+          next.charred = nextCharred;
+          changed = true;
+        }
       }
     }
 

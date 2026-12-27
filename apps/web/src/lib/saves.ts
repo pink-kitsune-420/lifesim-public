@@ -210,8 +210,13 @@ export class SaveStore {
     if (!meta || !state) throw new Error('That save slot is empty or damaged.');
     const parts = await Promise.all(Array.from({ length: meta.chunks }, (_, n) => this.kv.get<GameEvent[]>(chunkKey(id, n))));
     if (parts.some((p) => !p)) throw new Error('Part of this save is missing; it cannot be loaded.');
-    const log = parts.flatMap((p) => p!);
-    if (log.length !== meta.events) throw new Error('This save is incomplete; it cannot be loaded.');
+    const log = new Array<GameEvent>(meta.events);
+    let offset = 0;
+    for (let i = 0; i < parts.length; i++) {
+      const chunk = parts[i]!;
+      for (let j = 0; j < chunk.length; j++) log[offset++] = chunk[j]!;
+    }
+    if (offset !== meta.events) throw new Error('This save is incomplete; it cannot be loaded.');
     return { ...state, log };
   }
 
