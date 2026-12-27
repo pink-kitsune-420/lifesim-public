@@ -479,7 +479,12 @@ function buildComposableMidParts(bp: BuildingBlueprint, named: boolean): PropPar
     }
   }
   if (named) {
-    out.push(box(0, 2.78, bp.footprint.d / 2 + 0.16, Math.min(bp.footprint.w - 0.8, 5.2), 0.56, 0.12, shade(bp.trimColor, -0.35)));
+    const signW = Math.min(bp.footprint.w - 0.8, 5.2);
+    const maxFrontZ = out.reduce(
+      (mz, p) => (p.s === 'box' && 2.78 > p.y && 2.78 < p.y + p.h && Math.abs(p.x) < signW / 2 ? Math.max(mz, p.z + p.d / 2) : mz),
+      bp.footprint.d / 2 + 0.08,
+    );
+    out.push(box(0, 2.78, maxFrontZ + 0.08, signW, 0.56, 0.12, shade(bp.trimColor, -0.35)));
   }
   if (bp.stylePack.hasNeon) {
     const first = bp.massing.volumes.find((v) => !v.isVoid && v.kind !== 'courtyard') ?? bp.massing.volumes[0]!;
@@ -722,8 +727,9 @@ export function maxStairStoreyOf(bp: BuildingBlueprint): number {
   return bp.rooms.length ? Math.min(bp.storeys - 1, Math.max(0, ...bp.rooms.map((r) => r.storey))) : bp.storeys - 1;
 }
 
-/** Deterministic stair flight & upper-storey stairwell opening placement for multi-storey modular buildings. */
+/** Deterministic stair flight & upper-storey stairwell opening placement for legacy straight-stair modular buildings. */
 export function modularStairSpec(bp: BuildingBlueprint): ModularStairSpec | null {
+  if (isComposableArchetype(bp)) return null;
   const { w, d } = bp.footprint;
   if (maxStairStoreyOf(bp) <= 0 || w < 4.5 || d < 5.0) return null;
   const stairW = 1.08;
@@ -1132,7 +1138,12 @@ function buildComposableNearShell(bp: BuildingBlueprint, named?: { placeId: stri
   }
 
   if (named) {
-    const sign = box(0, 2.78, bp.footprint.d / 2 + 0.08, Math.min(bp.footprint.w - 0.6, 5.8), 0.62, 0.16, shade(bp.trimColor, -0.45));
+    const signW = Math.min(bp.footprint.w - 0.6, 5.8);
+    const maxFrontZ = parts.reduce(
+      (mz, p) => (p.s === 'box' && 2.78 > p.y && 2.78 < p.y + p.h && Math.abs(p.x) < signW / 2 ? Math.max(mz, p.z + p.d / 2) : mz),
+      bp.footprint.d / 2,
+    );
+    const sign = box(0, 2.78, maxFrontZ + 0.08, signW, 0.62, 0.16, shade(bp.trimColor, -0.45));
     sign.houseLayer = { level: 0, role: 'wall', ext: true, facadeOnly: true };
     parts.push(sign);
   }
@@ -2868,6 +2879,11 @@ function composableWallSolids(bp: BuildingBlueprint, worldX: number, worldZ: num
       } else if (!vol.doubleHeight) {
         pushBox(vol.x - vol.w / 2 + WALL_T, vol.x + vol.w / 2 - WALL_T, vol.z - vol.d / 2 + WALL_T, vol.z + vol.d / 2 - WALL_T, y0 - 0.1, 0.1);
       }
+    }
+    // Walkable roof slab for keep/curtain/gatehouse and flat/crenellated/green/sawtooth roofs.
+    if (vol.roof && vol.roof !== 'open') {
+      const roofCapH = vol.roof === 'crenellated' ? 0.26 : vol.roof === 'flat' || vol.roof === 'green' || vol.roof === 'sawtooth' ? 0.24 : 0.1;
+      pushBox(vol.x - vol.w / 2, vol.x + vol.w / 2, vol.z - vol.d / 2, vol.z + vol.d / 2, baseY + vh, roofCapH);
     }
     // Walkable grand stair ramp inside double-height halls
     if (

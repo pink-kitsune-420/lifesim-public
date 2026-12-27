@@ -363,10 +363,12 @@ function settled(p: Place, s: SavedPlot, taken: readonly Slot[]): Slot {
   const gap = (row: number) => (FRONTAGES[row]![0] - s.y) * (s.front === 'south' ? 1 : -1);
   const row = [0, 1, 2].filter((r) => gap(r) > 0).sort((a, b) => gap(a) - gap(b))[0] ?? 0;
   if (isOpen(p)) return parkSlot(row, [...BLOCKS].sort((a, b) => Math.abs(a - s.x) - Math.abs(b - s.x))[0]!);
-  const near = SLOTS.filter((o) => o.front === s.front).sort((a, b) => far(a) - far(b));
+  const lmSize = LANDMARK_SIZES[p.kind.toLowerCase()];
   function far(o: Slot) {
     return Math.abs(o.y - slotAt(row, 0, s.front).y) * 4 + Math.abs(o.x - s.x);
   }
+  const pool = lmSize ? [...SLOT_ORDER.map(([r, b]) => slotAt(r, BLOCKS[b]!, s.front, lmSize)), ...SLOTS] : SLOTS;
+  const near = pool.filter((o) => o.front === s.front).sort((a, b) => far(a) - far(b));
   return [...near, ...SLOTS].find((o) => !taken.some((t) => overlaps(o, t, 3))) ?? near[0]!;
 }
 const parkSlot = (row: number, x: number): Slot => slotAt(row, x, 'south', { w: 84, h: 72 });
