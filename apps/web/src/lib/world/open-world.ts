@@ -1,12 +1,8 @@
 import { justFell } from './tipping';
 import { buildingHazardOverlays, brigadeRigParts } from './hazard-props';
-import { vehicleWorkshopParts } from './garage-props';
 import { gatheringParts } from './gathering-props';
-import { businessSignboardParts } from './business-props';
-import { justicePropParts } from './justice-props';
 import { ceremonyPropParts } from './ceremony-props';
-import { barnPaddockParts, caravanVehicleParts } from './caravan-props';
-import { industryFacilityParts } from './industry-props';
+import { caravanVehicleParts } from './caravan-props';
 import { asPowered, highLines, powerLook, powerObject, relit, strungObject, underLine, type Strung } from './power-scene';
 import { GAS_SIZES, isGasProp } from './gas-props';
 import { asGassed, gasLook, gasStands, streetGas, type GasValveSpot } from './gas-scene';
@@ -54,6 +50,11 @@ import {
   type SanitationEra,
   type SanitationKind,
   type VehicleEra,
+  blueprintFor,
+  externalBuildingExtensionsOf,
+  inferBuildingCategory,
+  type BuildingBlueprint,
+  type BuildingCategory,
   patchId,
   picked,
   plantAt,
@@ -116,6 +117,14 @@ import { buildFutureBuilding, FUTURE_PLACES, FUTURE_SHOP } from './future-buildi
 import { buildArcaneBuilding, buildIndustrialBuilding, buildPrimitiveHut, buildSolarpunkBuilding } from './era-buildings';
 import { buildRailDepotParts, buildRailTrackSlabs, RAIL_CORRIDOR_Z_OFFSET, railEraForKit, type RailEra } from './rail-props';
 import { buildBarn, buildGateArch, buildMedievalHouse, buildMedievalPlace, buildTower, buildTownWall, GATE_OPENING } from './medieval-buildings';
+import {
+  buildFarHull,
+  buildMidFacade,
+  buildModularInterior,
+  buildNearModularShell,
+  perimeterWallSolids,
+  type ModularInteriorResult,
+} from './modular-building';
 import type { ChunkCoord, ChunkStreamer, WorldAABB, WorldVec3 } from './world-interfaces';
 
 /**
@@ -150,6 +159,15 @@ export interface OutdoorObject {
   solid: boolean;
   /** Modular player-built house: plinth slope fall in metres, enabling per-piece cutaway in 2D and 3D. */
   houseFall?: number;
+  /** Unified modular building blueprint backing exterior shell, LOD, and interior room layout. */
+  blueprint?: BuildingBlueprint;
+  /** 3-tier LOD & lazy interior builders for modular buildings. */
+  lod?: {
+    far: PropPart[];
+    mid: PropPart[];
+    nearBuilder?: () => PropPart[];
+    interiorBuilder?: () => ModularInteriorResult;
+  };
   /** Shown on the sign of a venue. */
   label?: string;
   placeId?: string;
@@ -1749,6 +1767,55 @@ export function buildOutdoorChunk(
         });
     }
 
+  const makeModularObject = (
+    id: string,
+    x: number,
+    z: number,
+    w: number,
+    d: number,
+    front: 'south' | 'north',
+    bp: BuildingBlueprint,
+    midParts: PropPart[],
+    named?: { placeId: string; label: string },
+  ): OutdoorObject => {
+    const far = buildFarHull(bp);
+    return {
+      id,
+      kind: 'building',
+      x,
+      y: 0,
+      z,
+      w,
+      d,
+      h: midParts.reduce((m, p) => Math.max(m, p.y + p.h), 0),
+      parts: midParts,
+      solid: true,
+      houseFall: 0,
+      blueprint: bp,
+      lod: {
+        far,
+        mid: midParts,
+        nearBuilder: () => buildNearModularShell(bp, named),
+        interiorBuilder: () => buildModularInterior(bp, x, z, 0),
+      },
+      ...(named ? { label: named.label, placeId: named.placeId } : {}),
+      ...(deck && !deck.length ? { afloat: true as const } : {}),
+    };
+  };
+  const resolveExternalRooms = (placeId: string | undefined, placeKind: string, storeys: number) => {
+    const exts = externalBuildingExtensionsOf();
+    if (!exts.length) return undefined;
+    for (const ext of exts) {
+      const rooms = ext.resolveRooms?.({
+        ...(placeId ? { placeId } : {}),
+        placeKind,
+        kit: chunk.kit ?? 'modern',
+        storeys,
+      });
+      if (rooms?.length) return rooms;
+    }
+    return undefined;
+  };
   const raise = (
     id: string,
     x: number,
@@ -1762,49 +1829,41 @@ export function buildOutdoorChunk(
     tended = false,
   ) => {
     const seed = chunk.seed + objects.length * 53;
-    const shop = !!named && !!FUTURE_PLACES[kind ?? '']?.shopfront;
-    const built =
-      chunk.land?.builds === 'spires'
-        ? buildCrystalSpire(w, d, Math.min(2, style.floors), seededRandom(seed), !!named, chunk.land)
-        : barren || chunk.land?.builds === 'domes'
-          ? buildOutpostDome(w, d, seededRandom(seed), !!named, chunk.land)
-          : primitive
-            ? buildPrimitiveHut(w, d, seed, !!named)
-            : industrial || steampunk
-              ? buildIndustrialBuilding(w, d, style.floors, seed, steampunk ? 'steampunk' : 'industrial', !!named)
-              : solarpunk
-                ? buildSolarpunkBuilding(w, d, style.floors, seed, !!named)
-                : arcaneKit
-                  ? buildArcaneBuilding(w, d, style.floors, seed, !!named)
-                  : later || outpost
-                    ? buildFutureBuilding(
-                        w,
-                        d,
-                        {
-                          ...(FUTURE_PLACES[kind ?? ''] ?? (named ? FUTURE_SHOP : { floors: style.floors + 2 })),
-                          ...(style.floors === 1 || outpost ? { floors: 1 } : station ? { floors: Math.min(3, style.floors) } : {}),
-                          ...(station || outpost ? { shell: shade(STATION_SHELLS[seed % 3]!, 0) } : {}),
-                        },
-                        seed,
-                        !!named,
-                      )
-                    : ruined
-                      ? buildWornBuilding(w, d, style, seed, !!named, tended)
-                      : alien
-                        ? buildGrownHouse(w, d, Math.min(2, style.floors), seededRandom(seed), !!named, shop, chunk.land)
-                        : buildFacade(w, d, style, seed, !!named);
+    const placeKind = kind ?? (named ? 'venue' : 'infill');
+    const extRooms = named?.placeId ? resolveExternalRooms(named.placeId, placeKind, style.floors) : undefined;
+    const bp = blueprintFor({
+      id,
+      ...(named?.placeId ? { placeId: named.placeId } : {}),
+      category: named ? inferBuildingCategory(placeKind) : 'infill',
+      placeKind,
+      kit: chunk.kit ?? 'modern',
+      w,
+      d,
+      storeys: outpost || style.floors === 1 ? 1 : station ? Math.min(3, style.floors) : style.floors,
+      front,
+      ...(ruined || !chunk.kit ? { wallColor: style.wall, roofColor: style.roof, trimColor: style.trim } : {}),
+      ...(style.awning ? { awning: style.awning } : {}),
+      ...(style.pitched !== undefined ? { pitched: style.pitched } : {}),
+      ...(style.shopfront !== undefined ? { shopfront: style.shopfront } : {}),
+      ...(ruined ? { tended } : {}),
+      ...(extRooms ? { externalRooms: extRooms } : {}),
+      seed,
+    });
+    const built = buildMidFacade(bp, { named: !!named, land: chunk.land });
+    const flip = front === 'north' ? 2 : 0;
+    const unflippedExtra: PropPart[] = [];
     if (!later && !outpost && !offworld && !old && !primitive && !solarpunk && !arcaneKit && !deck && !chunk.works) {
-      built.push(...buildingDrainageParts(w, d, style.floors * 3.1, !!pipes?.net?.sewage));
+      unflippedExtra.push(...buildingDrainageParts(w, d, style.floors * 3.1, !!pipes?.net?.sewage));
       const hasChimney = named ? kind === 'home' || ruined : style.floors <= 2 || !!ruined;
       const hasAc = !ruined && !old && !industrial && !steampunk && !!named && kind !== 'park' && kind !== 'quay';
       const climate = buildingClimateParts(w, d, style.floors * 3.1, hasChimney, hasAc);
-      built.push(...climate.parts);
+      unflippedExtra.push(...climate.parts);
       if (climate.chimneyTop) {
-        const flip = front === 'north' ? -1 : 1;
+        const signF = front === 'north' ? -1 : 1;
         chimneys.push({
-          x: x + climate.chimneyTop.x * flip,
+          x: x + climate.chimneyTop.x * signF,
           y: climate.chimneyTop.y,
-          z: z + climate.chimneyTop.z * flip,
+          z: z + climate.chimneyTop.z * signF,
           ...(named?.placeId ? { placeId: named.placeId } : {}),
         });
       }
@@ -1813,7 +1872,8 @@ export function buildOutdoorChunk(
       const top = Math.max(4.5, ...built.map((p) => p.y + p.h));
       chimneys.push({ x: x - w * 0.2, y: top, z, placeId: named.placeId });
     }
-    standBuilding(id, x, z, w, d, built, front, named);
+    const mid = unflippedExtra.length ? [...built, ...turnParts(unflippedExtra, flip)] : built;
+    objects.push(makeModularObject(id, x, z, w, d, front, bp, mid, named));
   };
   const standBuilding = (
     id: string,
@@ -1824,8 +1884,13 @@ export function buildOutdoorChunk(
     built: PropPart[],
     front: 'south' | 'north',
     named?: { placeId: string; label: string },
+    bp?: BuildingBlueprint,
   ) => {
     const parts = turnParts(built, front === 'north' ? 2 : 0);
+    if (bp) {
+      objects.push(makeModularObject(id, x, z, w, d, front, bp, parts, named));
+      return;
+    }
     objects.push({
       id,
       kind: 'building',
@@ -1858,10 +1923,21 @@ export function buildOutdoorChunk(
     if (old || primitive) {
       const named = { placeId: pl.placeId, label: pl.name };
       if (!openAir) {
-        const built = primitive
-          ? buildPrimitiveHut(w, d, chunk.seed + objects.length * 53, true)
-          : buildMedievalPlace(pl.kind, w, d, chunk.seed + objects.length * 53);
-        standBuilding(`${chunk.key}:plot:${pl.placeId}`, x, z, w, d, built, pl.front, named);
+        const seed = chunk.seed + objects.length * 53;
+        const bp = blueprintFor({
+          id: `${chunk.key}:plot:${pl.placeId}`,
+          placeId: pl.placeId,
+          category: inferBuildingCategory(pl.kind),
+          placeKind: pl.kind,
+          kit: primitive ? 'primitive' : 'medieval',
+          w,
+          d,
+          storeys: pl.kind === 'pub' || pl.kind === 'library' || pl.kind === 'shop' ? 2 : 1,
+          front: pl.front,
+          seed,
+        });
+        const built = primitive ? buildPrimitiveHut(w, d, seed, true) : buildMedievalPlace(pl.kind, w, d, seed);
+        standBuilding(`${chunk.key}:plot:${pl.placeId}`, x, z, w, d, built, pl.front, named, bp);
         if (primitive) put('wood-pile', x + w * 0.36, z + sign * (d / 2 + 0.8), 1.4, 0.6);
         else if (pl.kind === 'pub') put('barrels', x - w * 0.36, z + sign * (d / 2 + 0.9), 1.1, 0.7);
         else if (pl.kind === 'mill') put('cart', x - w * 0.5 - 1.6, z + d * 0.2, 1.6, 3);
@@ -1881,7 +1957,19 @@ export function buildOutdoorChunk(
       } else if (pl.kind === 'farm') {
         ground.push(slab(x, z, w, d, 0.004, '#b7a276'), slab(x + w * 0.2, z + d * 0.16, w * 0.52, d * 0.54, 0.012, '#94723f'));
         doors[doors.length - 1]!.garden = { x: x + w * 0.2, z: z + d * 0.16 };
-        standBuilding(`${chunk.key}:barn:${pl.placeId}`, x - w * 0.3, z + d * 0.1, 12, 9, buildBarn(12, 9, chunk.seed), pl.front);
+        const barnBp = blueprintFor({
+          id: `${chunk.key}:barn:${pl.placeId}`,
+          placeId: pl.placeId,
+          category: 'barn',
+          placeKind: 'barn',
+          kit: 'medieval',
+          w: 12,
+          d: 9,
+          storeys: 1,
+          front: pl.front,
+          seed: chunk.seed,
+        });
+        standBuilding(`${chunk.key}:barn:${pl.placeId}`, x - w * 0.3, z + d * 0.1, 12, 9, buildBarn(12, 9, chunk.seed), pl.front, undefined, barnBp);
         put('hay-rick', x - w * 0.3, z + d * 0.39, 3.2, 3.2);
         put('cart', x - w * 0.09, z - d * 0.24, 1.6, 3, { turns: 1 });
         put('scarecrow', x + w * 0.42, z + d * 0.38, 0.7, 0.4);
@@ -2053,14 +2141,28 @@ export function buildOutdoorChunk(
     const [x, z] = at(b.x, b.y);
     if (old || primitive) {
       const [w, d] = [b.w * U, b.h * U];
+      const seed = chunk.seed + i * 53;
+      const bp = blueprintFor({
+        id: `${chunk.key}:infill:${i}`,
+        category: 'infill',
+        placeKind: 'infill',
+        kit: primitive ? 'primitive' : 'medieval',
+        w,
+        d,
+        storeys: b.floors,
+        front: b.front,
+        seed,
+      });
       standBuilding(
         `${chunk.key}:infill:${i}`,
         x,
         z,
         w,
         d,
-        primitive ? buildPrimitiveHut(w, d, chunk.seed + i * 53, false) : buildMedievalHouse(w, d, b.floors, chunk.seed + i * 53),
+        primitive ? buildPrimitiveHut(w, d, seed, false) : buildMedievalHouse(w, d, b.floors, seed),
         b.front,
+        undefined,
+        bp,
       );
       return;
     }
@@ -2778,6 +2880,14 @@ export class OpenWorld implements ChunkStreamer {
       for (const r of c.houseRooms ?? []) {
         if (x >= r.minX && x <= r.maxX && z >= r.minZ && z <= r.maxZ && Math.abs(y - r.floorY) < 1.8) return r;
       }
+      for (const o of c.objects) {
+        if (o.kind !== 'building' || !o.blueprint || !o.lod?.interiorBuilder) continue;
+        if (Math.abs(x - o.x) > o.w / 2 || Math.abs(z - o.z) > o.d / 2) continue;
+        const rooms = o.lod.interiorBuilder().rooms;
+        for (const r of rooms) {
+          if (x >= r.minX && x <= r.maxX && z >= r.minZ && z <= r.maxZ && Math.abs(y - (o.y + r.floorY)) < 2.1) return r;
+        }
+      }
     }
     return null;
   }
@@ -2982,7 +3092,7 @@ export class OpenWorld implements ChunkStreamer {
     if (
       objects.some(
         (o) =>
-          (o.solid || isTree(o) || o.kind === 'bench' || o.kind === 'street-lamp') &&
+          (o.solid || o.kind === 'building' || isTree(o) || o.kind === 'bench' || o.kind === 'street-lamp') &&
           Math.abs(o.x - x) < o.w / 2 + hw &&
           Math.abs(o.z - z) < o.d / 2 + hd,
       )
@@ -3002,6 +3112,140 @@ export class OpenWorld implements ChunkStreamer {
     }
     return true;
   }
+  private findWorkLot(
+    c: OutdoorChunk,
+    solids: readonly WorldAABB[],
+    objects: readonly OutdoorObject[],
+    anchorX: number,
+    anchorZ: number,
+    w: number,
+    d: number,
+  ): { x: number; z: number } | null {
+    const hw = w / 2 + 0.6;
+    const hd = d / 2 + 0.6;
+    const ox = c.cx * CHUNK_METRES;
+    const oz = c.cy * CHUNK_METRES;
+    // Keep building footprints inside the chunk bounds so streaming/cutaway stays consistent.
+    const inChunk = (cx: number, cz: number) =>
+      cx - hw >= ox + 4 && cx + hw <= ox + CHUNK_METRES - 4 && cz - hd >= oz + 4 && cz + hd <= oz + CHUNK_METRES - 4;
+    const rings = [14, 22, 30, 38, 48, 58, 70];
+    const yardHw = Math.min(hw, 3.0);
+    const yardHd = 1.8;
+    const isYardClear = (yx: number, yz: number) =>
+      !this.inOpenGreenArea(c, yx, yz, Math.max(yardHw, yardHd)) &&
+      !solids.some((s) => s.maxX > yx - yardHw && s.minX < yx + yardHw && s.maxZ > yz - yardHd && s.minZ < yz + yardHd) &&
+      !objects.some(
+        (o) =>
+          (o.solid || o.kind === 'building' || isTree(o) || o.kind === 'bench' || o.kind === 'street-lamp') &&
+          Math.abs(o.x - yx) < o.w / 2 + yardHw &&
+          Math.abs(o.z - yz) < o.d / 2 + yardHd,
+      );
+    // First pass: prefer lots with a clear front-door entry yard (or street/pavement) on the south (+z) side.
+    for (const r of rings) {
+      const dirs: readonly [number, number][] = [
+        [r, 0],
+        [-r, 0],
+        [0, r],
+        [0, -r],
+        [r * 0.72, r * 0.72],
+        [-r * 0.72, r * 0.72],
+        [r * 0.72, -r * 0.72],
+        [-r * 0.72, -r * 0.72],
+      ];
+      for (const [dx, dz] of dirs) {
+        const cx = anchorX + dx;
+        const cz = anchorZ + dz;
+        if (!inChunk(cx, cz)) continue;
+        if (this.isLotClear(c, solids, objects, cx, cz, hw, hd) && isYardClear(cx, cz + hd + yardHd)) {
+          return { x: cx, z: cz };
+        }
+      }
+    }
+    // Second pass: deterministic coarse grid scan across the chunk for the closest lot with a clear front entry yard.
+    let best: { x: number; z: number; dist: number } | null = null;
+    for (let gx = ox + 12; gx <= ox + CHUNK_METRES - 12; gx += 8) {
+      for (let gz = oz + 12; gz <= oz + CHUNK_METRES - 12; gz += 8) {
+        if (!inChunk(gx, gz)) continue;
+        const dist = Math.hypot(gx - anchorX, gz - anchorZ);
+        if (best && dist >= best.dist) continue;
+        if (this.isLotClear(c, solids, objects, gx, gz, hw, hd) && isYardClear(gx, gz + hd + yardHd)) {
+          best = { x: gx, z: gz, dist };
+        }
+      }
+    }
+    if (best) return { x: best.x, z: best.z };
+    // Fallback for dense chunks: allow footprint-only clear lot so no work building is lost.
+    for (const r of rings) {
+      const dirs: readonly [number, number][] = [
+        [r, 0],
+        [-r, 0],
+        [0, r],
+        [0, -r],
+        [r * 0.72, r * 0.72],
+        [-r * 0.72, r * 0.72],
+        [r * 0.72, -r * 0.72],
+        [-r * 0.72, -r * 0.72],
+      ];
+      for (const [dx, dz] of dirs) {
+        const cx = anchorX + dx;
+        const cz = anchorZ + dz;
+        if (!inChunk(cx, cz)) continue;
+        if (this.isLotClear(c, solids, objects, cx, cz, hw, hd)) return { x: cx, z: cz };
+      }
+    }
+    return null;
+  }
+  private buildWorkBuilding(
+    c: OutdoorChunk,
+    id: string,
+    x: number,
+    z: number,
+    y: number,
+    category: BuildingCategory,
+    placeKind: string,
+    label: string,
+    w: number,
+    d: number,
+    storeys: number,
+    extraParts: PropPart[] = [],
+  ): { obj: OutdoorObject; solids: WorldAABB[]; doorX: number; doorZ: number } {
+    const kit = districtKitOf(this.world, c.district)?.id ?? 'modern';
+    const bp = blueprintFor({
+      id,
+      category,
+      placeKind,
+      kit,
+      w,
+      d,
+      storeys,
+      front: 'south',
+    });
+    const far = buildFarHull(bp);
+    const mid = [...buildMidFacade(bp, { named: true }), ...extraParts];
+    const obj: OutdoorObject = {
+      id,
+      kind: 'building',
+      x,
+      y,
+      z,
+      w,
+      d,
+      h: mid.reduce((m, p) => Math.max(m, p.y + p.h), storeys * bp.storeyH),
+      parts: mid,
+      solid: false,
+      houseFall: 0,
+      blueprint: bp,
+      label,
+      lod: {
+        far,
+        mid,
+        nearBuilder: () => buildNearModularShell(bp, { placeId: id, label }),
+        interiorBuilder: () => buildModularInterior(bp, x, z, y),
+      },
+    };
+    const solids = perimeterWallSolids(bp, x, z, y);
+    return { obj, solids, doorX: x, doorZ: z + d / 2 + 1.0 };
+  }
   private withBarnsAndCaravans(c: OutdoorChunk): OutdoorChunk {
     if (!c.district || !c.doors.length) return c;
     let objects = c.objects;
@@ -3016,26 +3260,29 @@ export class OpenWorld implements ChunkStreamer {
         nonParkDoors.find((d) => d.placeId === pd.placeId) ??
         nonParkDoors.find((d) => (this.world.places[d.placeId]?.tags ?? []).some((t) => /farm|stable|pasture|market|warehouse/.test(t))) ??
         nonParkDoors[0]!;
-      const offsets: readonly [number, number][] = [
-        [-11.5, 8.5],
-        [11.5, 8.5],
-        [-12.5, -7.5],
-        [12.5, -7.5],
-        [-16.5, 0],
-        [16.5, 0],
-        [0, -14.5],
-        [0, 14.5],
-      ];
-      const picked = offsets.find(([dx, dz]) => this.isLotClear(c, solids, objects, door.x + dx, door.z + dz, 3.0, 2.5));
-      if (picked) {
-        const bx = door.x + picked[0];
-        const bz = door.z + picked[1];
+      const lot = this.findWorkLot(c, solids, objects, door.x, door.z, 10.5, 11.5);
+      if (lot) {
+        const bx = lot.x;
+        const bz = lot.z - 2.0;
         const by = c.land?.patch.at(bx, bz) ?? 0;
-        const parts = barnPaddockParts(pd.era as IndustryEra, pd.pastureQuality);
-        const h = parts.reduce((m, p) => Math.max(m, p.y + p.h), 3.6);
         const id = `${c.key}:barn:${pd.id}`;
-        objects = [...objects, { id, kind: 'site', x: bx, y: by, z: bz, w: 5.4, d: 4.2, h, parts, solid: true }];
-        solids = [...solids, { minX: bx - 2.7, maxX: bx + 2.7, minZ: bz - 2.1, maxZ: bz + 2.1, baseM: by, heightM: h }];
+        const grass = pd.pastureQuality >= 70 ? '#4d7c0f' : pd.pastureQuality >= 40 ? '#84a92c' : '#a18842';
+        const paddockParts: PropPart[] = [
+          box(0, 0, 5.75, 10.5, 0.08, 4.0, grass),
+          box(-5.1, 0.08, 7.65, 0.16, 1.05, 0.16, '#6b4226'),
+          box(5.1, 0.08, 7.65, 0.16, 1.05, 0.16, '#6b4226'),
+          box(-5.1, 0.72, 5.75, 0.1, 0.1, 3.8, '#6b4226'),
+          box(5.1, 0.72, 5.75, 0.1, 0.1, 3.8, '#6b4226'),
+          // Open center gate so players & farmhands walk straight through the paddock into the barn door
+          box(-3.45, 0.72, 7.65, 3.3, 0.1, 0.1, '#6b4226'),
+          box(3.45, 0.72, 7.65, 3.3, 0.1, 0.1, '#6b4226'),
+          cyl(-3.1, 0.08, 5.6, 0.85, 0.65, '#eab308', 0.98),
+          box(3.0, 0.08, 5.8, 1.6, 0.48, 0.64, '#475569'),
+          box(3.0, 0.48, 5.8, 1.4, 0.1, 0.48, '#38bdf8'),
+        ];
+        const built = this.buildWorkBuilding(c, id, bx, bz, by, 'barn', 'barn', pd.name, 10.5, 7.5, 2, paddockParts);
+        objects = [...objects, built.obj];
+        solids = [...solids, ...built.solids];
         barnSpots = [
           ...(barnSpots ?? []),
           {
@@ -3046,9 +3293,9 @@ export class OpenWorld implements ChunkStreamer {
             district: c.district,
             pastureQuality: pd.pastureQuality,
             manureStored: pd.manureStored,
-            x: bx,
+            x: built.doorX,
             y: by,
-            z: bz,
+            z: built.doorZ,
           },
         ];
       }
@@ -3145,32 +3392,26 @@ export class OpenWorld implements ChunkStreamer {
       nonParkDoors.find((d) => this.world.places[d.placeId]?.public) ??
       nonParkDoors[0];
     if (!door) return c;
-    const offsets: readonly [number, number][] = [
-      [-6.5, 6.5],
-      [6.5, 6.5],
-      [-7.5, -5.5],
-      [7.5, -5.5],
-      [-10.5, 0],
-      [10.5, 0],
-      [0, -9.5],
-      [0, 10.5],
-    ];
-    const picked = offsets.find(([dx, dz]) => this.isLotClear(c, c.solids, c.objects, door.x + dx, door.z + dz, 2.3, 1.9));
-    if (!picked) return c;
-    const jx = door.x + picked[0];
-    const jz = door.z + picked[1];
+    const lot = this.findWorkLot(c, c.solids, c.objects, door.x, door.z, 10.5, 8.5);
+    if (!lot) return c;
+    const jx = lot.x;
+    const jz = lot.z;
     const jy = c.land?.patch.at(jx, jz) ?? 0;
     const era = civic?.eraStyle ?? inferCivicEraStyle(this.world, c.district);
     const theme = JUSTICE_THEMES[era];
-    const parts = justicePropParts(era);
-    const h = parts.reduce((m, p) => Math.max(m, p.y + p.h), 3.0);
+    // Era notice pillar & scales placed right beside the courthouse front steps
+    const pillarParts: PropPart[] = [
+      box(-2.4, 0, 4.45, 0.56, 2.2, 0.56, theme.primary),
+      box(-2.4, 2.2, 4.45, 0.72, 0.2, 0.72, theme.trim),
+      box(-2.4, 1.3, 4.75, 0.36, 0.5, 0.04, '#fef3c7'),
+    ];
     const id = `${c.key}:justice:${c.district}`;
-    const obj: OutdoorObject = { id, kind: 'site', x: jx, y: jy, z: jz, w: 4.0, d: 3.0, h, parts, solid: true };
-    const spot: JusticeSpot = { id, era, label: theme.courtName, district: c.district, placeId: door.placeId, x: jx, y: jy, z: jz };
+    const built = this.buildWorkBuilding(c, id, jx, jz, jy, 'courthouse', 'courthouse', theme.courtName, 10.5, 7.5, 2, pillarParts);
+    const spot: JusticeSpot = { id, era, label: theme.courtName, district: c.district, placeId: door.placeId, x: built.doorX, y: jy, z: built.doorZ };
     return {
       ...c,
-      objects: [...c.objects, obj],
-      solids: [...c.solids, { minX: jx - 2.0, maxX: jx + 2.0, minZ: jz - 1.5, maxZ: jz + 1.5, baseM: jy, heightM: h }],
+      objects: [...c.objects, built.obj],
+      solids: [...c.solids, ...built.solids],
       justiceSpots: [...(c.justiceSpots ?? []), spot],
     };
   }
@@ -3180,29 +3421,33 @@ export class OpenWorld implements ChunkStreamer {
     const objects = [...c.objects];
     const solids = [...c.solids];
     const businessSpots = [...(c.businessSpots ?? [])];
-    const offsets: readonly [number, number][] = [
-      [3.2, 2.4],
-      [-3.2, 2.4],
-      [4.5, 3.6],
-      [-4.5, 3.6],
-      [2.8, 5.2],
-      [-2.8, 5.2],
-    ];
     for (const biz of list) {
       const door = c.doors.find((d) => d.placeId === biz.placeId);
       if (!door) continue;
-      const solidFree = (x: number, z: number) => !solids.some((s) => s.maxX > x - 1.1 && s.minX < x + 1.1 && s.maxZ > z - 0.8 && s.minZ < z + 0.8);
-      const roadFree = (x: number, z: number) => c.wayAt(x, z) !== 'road';
-      const picked = offsets.find(([dx, dz]) => solidFree(door.x + dx, door.z + dz) && roadFree(door.x + dx, door.z + dz)) ??
-        offsets.find(([dx, dz]) => solidFree(door.x + dx, door.z + dz)) ?? [3.2, 2.4];
-      const bx = door.x + picked[0];
-      const bz = door.z + picked[1];
-      const by = c.land?.patch.at(bx, bz) ?? 0;
-      const parts = businessSignboardParts(biz.era, biz.kind, biz.open, biz.staff.length > 0);
-      const h = parts.reduce((m, p) => Math.max(m, p.y + p.h), 2.9);
+      // Attach the era signboard directly to the real storefront building matching `biz.placeId` (no free-standing site prop).
+      const idx = objects.findIndex((o) => o.kind === 'building' && o.placeId === biz.placeId);
       const id = `${c.key}:biz:${biz.id}`;
-      objects.push({ id, kind: 'site', x: bx, y: by, z: bz, w: 1.8, d: 1.2, h, parts, solid: true });
-      solids.push({ minX: bx - 0.85, maxX: bx + 0.85, minZ: bz - 0.55, maxZ: bz + 0.55, baseM: by, heightM: h });
+      let sx = door.x;
+      let sz = door.z;
+      let sy = c.land?.patch.at(sx, sz) ?? 0;
+      if (idx >= 0) {
+        const b = objects[idx]!;
+        const flip = b.blueprint?.front === 'north' ? -1 : 1;
+        const signColor = biz.open ? (biz.staff.length > 0 ? '#15803d' : '#d97706') : '#64748b';
+        const attached: PropPart[] = [
+          box(b.w * 0.34 * flip, 2.35, (b.d / 2 + 0.32) * flip, 0.92, 0.62, 0.1, signColor, biz.open),
+          box(b.w * 0.34 * flip, 2.97, (b.d / 2 + 0.22) * flip, 0.12, 0.08, 0.44, '#334155'),
+        ];
+        const nextParts = [...b.parts, ...attached];
+        objects[idx] = {
+          ...b,
+          parts: nextParts,
+          ...(b.lod ? { lod: { ...b.lod, mid: [...b.lod.mid, ...attached] } } : {}),
+        };
+        sx = b.x;
+        sz = b.z + flip * (b.d / 2 + 1.0);
+        sy = b.y;
+      }
       businessSpots.push({
         id,
         businessId: biz.id,
@@ -3213,9 +3458,9 @@ export class OpenWorld implements ChunkStreamer {
         era: biz.era,
         open: biz.open,
         staffCount: biz.staff.length,
-        x: bx,
-        y: by,
-        z: bz,
+        x: sx,
+        y: sy,
+        z: sz,
       });
     }
     return businessSpots.length === (c.businessSpots?.length ?? 0) ? c : { ...c, objects, solids, businessSpots };
@@ -3281,34 +3526,16 @@ export class OpenWorld implements ChunkStreamer {
       c.doors.find((d) => !this.isParkPlace(d.placeId) && this.world.places[d.placeId]?.public) ??
       c.doors.find((d) => !this.isParkPlace(d.placeId));
     if (!door) return c;
-    const candidates: readonly [number, number][] = [
-      [-12, -11],
-      [12, -11],
-      [-13, 6],
-      [13, 6],
-      [0, 14],
-      [0, -15],
-      [14, -4],
-      [-14, -4],
-      [-10.5, 4.5],
-      [10.5, 4.5],
-    ];
-    const picked = candidates.find(([dx, dz]) => this.isLotClear(c, c.solids, c.objects, door.x + dx, door.z + dz, 3.1, 2.6));
-    if (!picked) return c;
-    const sx = door.x + picked[0];
-    const sz = door.z + picked[1];
+    const lot = this.findWorkLot(c, c.solids, c.objects, door.x, door.z, 9.0, 6.0);
+    if (!lot) return c;
+    const sx = lot.x;
+    const sz = lot.z;
     const sy = c.land?.patch.at(sx, sz) ?? 0;
-    const kind =
-      site.kind === 'privy-cesspit'
-        ? 'privy-cesspit'
-        : site.kind === 'septic-tank'
-          ? 'septic-tank'
-          : site.kind === 'treatment-works'
-            ? 'aeration-basin'
-            : 'rune-cistern';
-    const obj = waterObject(`${c.key}:san:${site.id}`, kind, sx, sy, sz, 0, true);
+    const id = `${c.key}:san:${site.id}`;
+    const tankParts: PropPart[] = [cyl(3.1, 0, -1.6, 1.35, 2.2, site.era === 'arcane' ? '#67e8f9' : '#64748b', 0.96, site.era === 'arcane')];
+    const built = this.buildWorkBuilding(c, id, sx, sz, sy, 'sanitation', site.kind, site.label, 9.0, 6.0, 1, tankParts);
     const spot: SanitationSpot = {
-      id: `${c.key}:san:${site.id}`,
+      id,
       siteId: site.id,
       district: site.district,
       era: site.era,
@@ -3318,20 +3545,20 @@ export class OpenWorld implements ChunkStreamer {
       stage: site.stage,
       odor: site.odor,
       overflowing: !!site.overflowing,
-      x: sx,
+      x: built.doorX,
       y: sy,
-      z: sz,
+      z: built.doorZ,
     };
     const overflowPuddles = site.overflowing
       ? [
-          { n: 4801, x: sx + 1.8, z: sz + 1.9, r: 0.95, long: 1.5, dir: 0.4, from: 0, always: true as const, foul: true as const },
-          { n: 4802, x: sx - 1.4, z: sz + 2.2, r: 0.72, long: 1.3, dir: -0.3, from: 0, always: true as const, foul: true as const },
+          { n: 4801, x: built.doorX + 1.8, z: built.doorZ + 1.4, r: 0.95, long: 1.5, dir: 0.4, from: 0, always: true as const, foul: true as const },
+          { n: 4802, x: built.doorX - 1.4, z: built.doorZ + 1.8, r: 0.72, long: 1.3, dir: -0.3, from: 0, always: true as const, foul: true as const },
         ]
       : [];
     return {
       ...c,
-      objects: [...c.objects, obj],
-      solids: [...c.solids, { minX: sx - obj.w / 2, maxX: sx + obj.w / 2, minZ: sz - obj.d / 2, maxZ: sz + obj.d / 2, baseM: sy, heightM: obj.h }],
+      objects: [...c.objects, built.obj],
+      solids: [...c.solids, ...built.solids],
       puddles: overflowPuddles.length ? [...c.puddles, ...overflowPuddles] : c.puddles,
       sanitationSpots: [...(c.sanitationSpots ?? []), spot],
     };
@@ -3348,43 +3575,18 @@ export class OpenWorld implements ChunkStreamer {
     if (!door) return c;
     const era = inferVehicleEra(this.world, c.district);
     const theme = WORKSHOP_THEME[era];
-    const candidates: readonly [number, number][] = [
-      [10.5, 4.5],
-      [-10.5, 4.5],
-      [12, 8],
-      [-12, 8],
-      [14, -4],
-      [-14, -4],
-      [0, -14.5],
-      [0, 13],
-      [-11, -13],
-      [11, -13],
-      [-8.8, -3.8],
-    ];
-    const picked = candidates.find(([dx, dz]) => this.isLotClear(c, c.solids, c.objects, door.x + dx, door.z + dz, 3.1, 2.6));
-    if (!picked) return c;
-    const wx = door.x + picked[0];
-    const wz = door.z + picked[1];
+    const lot = this.findWorkLot(c, c.solids, c.objects, door.x, door.z, 10.5, 7.5);
+    if (!lot) return c;
+    const wx = lot.x;
+    const wz = lot.z;
     const wy = c.land?.patch.at(wx, wz) ?? 0;
-    const parts = vehicleWorkshopParts(era);
-    const h = parts.reduce((m, p) => Math.max(m, p.y + p.h), 3);
-    const obj: OutdoorObject = {
-      id: `${c.key}:workshop:${era}`,
-      kind: 'site',
-      x: wx,
-      y: wy,
-      z: wz,
-      w: 5.8,
-      d: 4.8,
-      h,
-      parts,
-      solid: true,
-    };
-    const ws: WorkshopSite = { id: `${c.key}:ws`, era, label: theme.label, district: c.district, x: wx, y: wy, z: wz };
+    const id = `${c.key}:workshop:${era}`;
+    const built = this.buildWorkBuilding(c, id, wx, wz, wy, 'workshop', era === 'medieval' ? 'smithy' : 'garage', theme.label, 10.5, 7.5, 1);
+    const ws: WorkshopSite = { id: `${c.key}:ws`, era, label: theme.label, district: c.district, x: built.doorX, y: wy, z: built.doorZ };
     return {
       ...c,
-      objects: [...c.objects, obj],
-      solids: [...c.solids, { minX: wx - 2.8, maxX: wx + 2.8, minZ: wz - 2.3, maxZ: wz + 2.3, baseM: wy, heightM: h }],
+      objects: [...c.objects, built.obj],
+      solids: [...c.solids, ...built.solids],
       workshopSites: [...(c.workshopSites ?? []), ws],
     };
   }
@@ -3402,7 +3604,7 @@ export class OpenWorld implements ChunkStreamer {
     const allSolids = [...c.solids];
     const allObjects = [...c.objects];
 
-    here.forEach((f, idx) => {
+    here.forEach((f) => {
       // Anchor beside a non-park work/warehouse/shop door, strictly clear of roads, trees, parks & existing solids.
       const door =
         nonParkDoors.find((d) => {
@@ -3413,40 +3615,26 @@ export class OpenWorld implements ChunkStreamer {
         }) ??
         nonParkDoors.find((d) => this.world.places[d.placeId]?.public) ??
         nonParkDoors[0]!;
-      const candidates: readonly [number, number][] = [
-        [10.5 + idx * 7.5, -4.5],
-        [-10.5 - idx * 7.5, -4.5],
-        [10.5, 8.5 + idx * 6.5],
-        [-10.5, 8.5 + idx * 6.5],
-        [14.5, 2.5],
-        [-14.5, 2.5],
-        [0, -14.5 - idx * 5.0],
-        [0, 14.5 + idx * 5.0],
-      ];
-      const picked = candidates.find(([dx, dz]) => this.isLotClear(c, allSolids, allObjects, door.x + dx, door.z + dz, 3.2, 2.6));
-      if (!picked) return;
-      const fx = door.x + picked[0];
-      const fz = door.z + picked[1];
+      const bw = f.kind === 'factory' || f.kind === 'warehouse' ? 12.0 : 10.5;
+      const bd = f.kind === 'factory' || f.kind === 'warehouse' ? 9.0 : 7.5;
+      const lot = this.findWorkLot(c, allSolids, allObjects, door.x, door.z, bw, bd);
+      if (!lot) return;
+      const fx = lot.x;
+      const fz = lot.z;
       const fy = gAt(fx, fz);
-      const parts = industryFacilityParts(f.kind, f.era);
-      const h = parts.reduce((m, p) => Math.max(m, p.y + p.h), 3);
-      const obj: OutdoorObject = {
-        id: `${c.key}:industry:${f.id}:${f.era}:${f.status}`,
-        kind: 'site',
-        x: fx,
-        y: fy,
-        z: fz,
-        w: 6.0,
-        d: 4.8,
-        h,
-        parts,
-        solid: true,
-      };
-      const solid: WorldAABB = { minX: fx - 2.9, maxX: fx + 2.9, minZ: fz - 2.3, maxZ: fz + 2.3, baseM: fy, heightM: h };
-      added.push(obj);
-      addedSolids.push(solid);
-      allObjects.push(obj);
-      allSolids.push(solid);
+      const id = `${c.key}:industry:${f.id}:${f.era}:${f.status}`;
+      const storeys = f.kind === 'factory' ? 2 : 1;
+      const yardParts: PropPart[] =
+        f.kind === 'factory' || f.kind === 'oil-refinery'
+          ? [cyl(bw * 0.34, 0, -bd * 0.25, 0.85, storeys * 3.1 + 4.8, '#3f3f46', 0.72)]
+          : f.kind === 'warehouse'
+            ? [box(0, 0, bd / 2 + 0.5, bw * 0.65, 0.42, 1.0, '#94a3b8')]
+            : [];
+      const built = this.buildWorkBuilding(c, id, fx, fz, fy, 'industry', f.kind, f.name, bw, bd, storeys, yardParts);
+      added.push(built.obj);
+      addedSolids.push(...built.solids);
+      allObjects.push(built.obj);
+      allSolids.push(...built.solids);
       industrySites.push({
         id: `${c.key}:ind:${f.id}`,
         facilityId: f.id,
@@ -3454,9 +3642,9 @@ export class OpenWorld implements ChunkStreamer {
         era: f.era,
         label: f.name,
         status: f.status,
-        x: fx,
+        x: built.doorX,
         y: fy,
-        z: fz,
+        z: built.doorZ,
       });
     });
 

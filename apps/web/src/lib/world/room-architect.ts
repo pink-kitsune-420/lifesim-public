@@ -10,6 +10,7 @@ import { flagstones, floorKind, isPanelled, resolveRoomTemplateKind, roomTheme, 
 import { paintWindowSky, type HeavenlySky } from './heavens';
 import { createEraAtmosphereParticles } from './atmosphere-particles';
 import { createRoomOccupancy, findOpenFloorSlots, findWallSlot } from './room-slot-solver';
+import { externalBuildingExtensionsOf } from '@lifesim/bundled';
 import { WALL_HEIGHT } from './scene-plan';
 import { around, openingOf, STOREY } from './stairs';
 export { resolveRoomTemplateKind, resolveRoomThemePalette, type RoomTemplateKind, type RoomThemePalette } from './room-themes';
@@ -551,14 +552,26 @@ export function buildArchitecturalRoom(opts: {
     group.add(guestGroup);
   }
 
-  // Neutral mod room prop hooks placed into verified collision-free wall slots (never hardcoded overlapping coords).
+  // Neutral mod room prop hooks placed into verified collision-free wall slots using exact declared footprints.
   const mountedProps: RoomPropInstance[] = [];
-  if (enabledPropIds.length > 0) {
+  const extPropIds = new Set<string>(enabledPropIds);
+  for (const ext of externalBuildingExtensionsOf(actorAge)) {
+    const extra = ext.resolveRoomProps?.({
+      game: opts.game ?? undefined,
+      placeId: place.id,
+      roomId: zone.room.id,
+      roomKind: theme.templateKind,
+    });
+    if (extra) for (const id of extra) extPropIds.add(id);
+  }
+  if (extPropIds.size > 0) {
     const hooks = roomPropHooksOf({ roomKind: theme.templateKind, actorAge, includeAdult: allowAdultProps });
     for (const hook of hooks) {
-      if (!enabledPropIds.includes(hook.id)) continue;
+      if (!extPropIds.has(hook.id)) continue;
       try {
-        const slot = findWallSlot(occupancy, hook.id, 1.15, 0.95, { preferWalls: ['right', 'left', 'back', 'front'], pad: 0.1 });
+        const fw = Math.max(0.25, hook.footprint?.w ?? 1.15);
+        const fd = Math.max(0.25, hook.footprint?.d ?? 0.95);
+        const slot = findWallSlot(occupancy, hook.id, fw, fd, { preferWalls: ['right', 'left', 'back', 'front'], pad: 0.1 });
         const inst = hook.build({
           THREE,
           roomId: zone.room.id,

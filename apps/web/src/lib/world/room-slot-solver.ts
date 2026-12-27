@@ -128,13 +128,31 @@ export function findWallSlot(
     return chosen;
   }
 
-  // Fallback: open-floor grid search inside the room if every wall segment is already occupied.
-  const floorSlots = findOpenFloorSlots(occ, 1, Math.max(w, d) / 2, { pad: 0.04 });
-  if (floorSlots.length > 0) {
-    const fs = floorSlots[0]!;
-    const aabb = makeAABB(id, fs.x, fs.z, w, d);
-    occ.obstacles.push(aabb);
-    return { x: fs.x, z: fs.z, yaw: 0, w, d, wall: 'center', aabb };
+  // Fallback: open-floor grid search testing full rectangular `w × d` (and rotated `d × w`) footprint so large pieces never clip.
+  const bW = b.maxX - b.minX;
+  const bD = b.maxZ - b.minZ;
+  for (const yaw of [0, Math.PI / 2] as const) {
+    const { rw, rd } = rotatedDims(w, d, yaw);
+    if (rw > bW - 0.16 || rd > bD - 0.16) continue;
+    let best: PlacedRoomSlot | null = null;
+    let bestDist = Infinity;
+    const cx = (b.minX + b.maxX) / 2;
+    const cz = (b.minZ + b.maxZ) / 2;
+    for (let x = b.minX + rw / 2 + 0.12; x <= b.maxX - rw / 2 - 0.12; x += step) {
+      for (let z = b.minZ + rd / 2 + 0.12; z <= b.maxZ - rd / 2 - 0.12; z += step) {
+        const aabb = makeAABB(id, x, z, rw, rd);
+        if (!isSlotClear(occ, aabb, Math.min(pad, 0.04))) continue;
+        const dist = Math.hypot(x - cx, z - cz);
+        if (dist < bestDist) {
+          bestDist = dist;
+          best = { x, z, yaw, w: rw, d: rd, wall: 'center', aabb };
+        }
+      }
+    }
+    if (best) {
+      occ.obstacles.push(best.aabb);
+      return best;
+    }
   }
 
   // Last resort: room center (never NaN / out-of-bounds).
@@ -192,4 +210,60 @@ export function findOverlappingPairs(aabbs: readonly RoomAABB2D[], eps = 0.005):
     }
   }
   return hits;
+}
+
+/**
+ * Coarse grid BFS reachability check verifying that an unobstructed walking path exists
+ * from at least one doorway to the floor cell adjacent to `target`.
+ */
+export function hasClearPathToDoor(occ: RoomOccupancy, target: RoomAABB2D, doors: readonly { x: number; z: number }[], step = 0.35): boolean {
+  if (!doors.length) return true;
+  const b = occ.bounds;
+  const nx = Math.max(1, Math.floor((b.maxX - b.minX) / step));
+  const nz = Math.max(1, Math.floor((b.maxZ - b.minZ) / step));
+  const cellOf = (x: number, z: number): [number, number] => [
+    Math.max(0, Math.min(nx - 1, Math.floor((x - b.minX) / step))),
+    Math.max(0, Math.min(nz - 1, Math.floor((z - b.minZ) / step))),
+  ];
+  const isFree = (ix: number, iz: number) => {
+    const x = b.minX + (ix + 0.5) * step;
+    const z = b.minZ + (iz + 0.5) * step;
+    const probe = makeAABB('p', x, z, 0.22, 0.22);
+    return !occ.obstacles.some((o) => o.id !== target.id && overlaps2D(probe, o, 0.0));
+  };
+  const key = (ix: number, iz: number) => iz * nx + ix;
+  const queue: [number, number][] = [];
+  const visited = new Set<number>();
+  for (const d of doors) {
+    const [ix, iz] = cellOf(d.x, d.z);
+    const k = key(ix, iz);
+    if (!visited.has(k)) {
+      visited.add(k);
+      queue.push([ix, iz]);
+    }
+  }
+  // Accept reaching any free cell touching the target's perimeter within 0.65m.
+  while (queue.length > 0) {
+    const [ix, iz] = queue.shift()!;
+    const cx = b.minX + (ix + 0.5) * step;
+    const cz = b.minZ + (iz + 0.5) * step;
+    if (cx >= target.minX - 0.65 && cx <= target.maxX + 0.65 && cz >= target.minZ - 0.65 && cz <= target.maxZ + 0.65) {
+      return true;
+    }
+    for (const [dx, dz] of [
+      [1, 0],
+      [-1, 0],
+      [0, 1],
+      [0, -1],
+    ] as const) {
+      const nix = ix + dx;
+      const niz = iz + dz;
+      if (nix < 0 || nix >= nx || niz < 0 || niz >= nz) continue;
+      const nk = key(nix, niz);
+      if (visited.has(nk) || !isFree(nix, niz)) continue;
+      visited.add(nk);
+      queue.push([nix, niz]);
+    }
+  }
+  return false;
 }

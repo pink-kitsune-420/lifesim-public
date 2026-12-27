@@ -1,0 +1,766 @@
+// Unified modular building geometry generator driven by `BuildingBlueprint`.
+// Produces 3 LOD tiers from a single blueprint:
+//   - far: ultra-low-poly hull (plinth + mass + roof + optional accent) for distant chunks
+//   - mid: era-authentic facade detail (preserving every kit's silhouette, materials, chimneys, signage)
+//   - near: full piece-by-piece modular shell with `houseLayer` metadata (split around real doors/windows,
+//           interior partition walls matching `bp.rooms`, stairs between storeys)
+// Plus lazy `buildModularInterior()` running all furniture/work machines through `RoomSlotSolver`.
+// Pure TS, zero `game.rng` mutation.
+
+import { type BlueprintOpening, type BlueprintRoom, type BuildingBlueprint, type GroundLand } from '@lifesim/bundled';
+import type { ActivityStation } from './activity-stations';
+import { buildArcaneBuilding, buildIndustrialBuilding, buildPrimitiveHut, buildSolarpunkBuilding } from './era-buildings';
+import { buildFutureBuilding, FUTURE_PLACES, FUTURE_SHOP } from './future-buildings';
+import type { HouseRoomZone } from './house-furnish';
+import { palletRackParts } from './industry-props';
+import { buildBarn, buildMedievalHouse, buildMedievalPlace } from './medieval-buildings';
+import { box, buildProp, cyl, hashText, seededRandom, shade, turnParts, type PropKind, type PropPart } from './prop-parts';
+import { createRoomOccupancy, findOpenFloorSlots, findWallSlot } from './room-slot-solver';
+import { buildWornBuilding } from './ruined-buildings';
+import { propColorsFor } from './scene-plan';
+import { buildCrystalSpire, buildGrownHouse, buildOutpostDome } from './space-props';
+import type { WorldAABB } from './world-interfaces';
+
+export interface ModularInteriorResult {
+  parts: PropPart[];
+  solids: WorldAABB[];
+  stations: ActivityStation[];
+  rooms: HouseRoomZone[];
+  placedAABBs: { roomId: string; id: string; minX: number; maxX: number; minZ: number; maxZ: number }[];
+  doorsByRoom: Map<string, { x: number; z: number }[]>;
+}
+
+const WALL_T = 0.22;
+const INNER_WALL_T = 0.14;
+const PLINTH_H = 0.3;
+const GLASS_TINT = '#9bc4da';
+
+function tag(parts: PropPart[], houseLayer: NonNullable<PropPart['houseLayer']>): PropPart[] {
+  for (const p of parts) p.houseLayer = houseLayer;
+  return parts;
+}
+
+/** Ultra-low-poly distant hull (~4–7 parts per building). */
+export function buildFarHull(bp: BuildingBlueprint): PropPart[] {
+  const { w, d } = bp.footprint;
+  const totalH = bp.storeys * bp.storeyH;
+  const out: PropPart[] = [box(0, 0, 0, w + 0.1, PLINTH_H, d + 0.1, bp.stylePack.plinthColor), box(0, PLINTH_H, 0, w, totalH, d, bp.wallColor)];
+  const topY = PLINTH_H + totalH;
+  if (bp.roof === 'conical') {
+    out.push(cyl(0, topY, 0, Math.min(w, d) * 1.06, 2.2, bp.roofColor, 0.08));
+  } else if (bp.roof === 'dome') {
+    out.push(cyl(0, topY, 0, Math.min(w, d) * 0.72, 1.8, bp.roofColor, 0.35));
+  } else if (bp.roof === 'spire') {
+    out.push(box(0, topY, 0, w, 0.65, d, bp.roofColor));
+    out.push(cyl(0, topY + 0.65, 0, 0.6, 2.6, bp.accentColor, 0.18, true));
+  } else if (bp.roof === 'gable' || bp.roof === 'sawtooth') {
+    out.push({ s: 'gable', x: 0, y: topY, z: 0, w: w + 0.3, h: Math.min(2.6, d * 0.28), d: d + 0.3, c: bp.roofColor });
+  } else {
+    out.push(box(0, topY, 0, w + 0.2, 0.32, d + 0.2, bp.roofColor));
+  }
+  if (bp.hasSmokestack) {
+    out.push(cyl(w * 0.32, topY, -d * 0.24, 0.75, 4.6, bp.trimColor, 0.72));
+  } else if (bp.stylePack.hasNeon) {
+    out.push(box(0, topY - 0.18, d / 2 + 0.05, w * 0.85, 0.14, 0.1, bp.accentColor, true));
+  }
+  return turnParts(out, bp.front === 'north' ? 2 : 0);
+}
+
+/** Era-authentic modern facade builder (moved out of open-world.ts to drive the modern style pack). */
+export function buildModernFacadeParts(bp: BuildingBlueprint, named: boolean): PropPart[] {
+  const { w, d } = bp.footprint;
+  const rnd = seededRandom(bp.seed);
+  const floorH = bp.storeyH;
+  const h = bp.storeys * floorH;
+  const wall = bp.wallColor;
+  const trim = bp.trimColor;
+  const parts: PropPart[] = [box(0, 0, 0, w, h, d, wall)];
+  const band = (y: number, bh: number, out: number, c: string) => {
+    for (const side of [1, -1]) parts.push(box(0, y, side * (d / 2 + out / 2), w + out * 2, bh, out, c));
+    for (const side of [1, -1]) parts.push(box(side * (w / 2 + out / 2), y, 0, out, bh, d, c));
+  };
+  band(0, 0.45, 0.06, shade(wall, -0.28));
+  const face = (x: number, y: number, ww: number, hh: number, out: number, c: string, glow = false): PropPart =>
+    box(x, y, d / 2 + out / 2, ww, hh, out, c, glow || undefined);
+  const glass = () => (rnd() > 0.45 ? '#ffd98f' : '#8fb6cc');
+  const bays = Math.max(2, Math.floor(w / 2.7));
+  const bay = (i: number) => -w / 2 + (i + 0.5) * (w / bays);
+  for (let f = 0; f < bp.storeys; f++) {
+    const y = f * floorH + 1;
+    for (let i = 0; i < bays; i++) {
+      const x = bay(i);
+      if (f === 0 && (bp.hasShopfront || Math.abs(x) < 1.5)) continue;
+      const lit = glass();
+      parts.push(face(x, y - 0.08, 1.34, 1.62, 0.07, trim), face(x, y, 1.14, 1.42, 0.09, lit, lit === '#ffd98f'));
+      parts.push(face(x, y, 0.05, 1.42, 0.11, trim), face(x, y - 0.16, 1.5, 0.09, 0.2, shade(trim, -0.1)));
+    }
+    if (f > 0) band(f * floorH - 0.08, 0.14, 0.04, shade(wall, 0.16));
+    const sideBays = Math.max(1, Math.floor(d / 3.6));
+    for (const side of [-1, 1]) {
+      for (let i = 0; i < sideBays; i++) {
+        const lit = glass();
+        parts.push(box(side * (w / 2 + 0.02), y, -d / 2 + (i + 0.5) * (d / sideBays), 0.06, 1.4, 1.1, lit, lit === '#ffd98f' || undefined));
+      }
+    }
+    for (let i = 0; i < bays; i += 2) {
+      const lit = glass();
+      parts.push(box(bay(i), y, -d / 2 - 0.02, 1.1, 1.4, 0.06, lit, lit === '#ffd98f' || undefined));
+    }
+  }
+  if (bp.hasShopfront) {
+    for (const side of [-1, 1]) {
+      const sw = Math.max(0.8, w / 2 - 1.2);
+      parts.push(
+        face(side * (0.85 + sw / 2), 0.5, sw, 1.95, 0.08, trim),
+        face(side * (0.85 + sw / 2), 0.62, Math.max(0.4, sw - 0.24), 1.7, 0.11, '#ffe2a6', true),
+        face(side * (0.85 + sw / 2), 0.62, 0.07, 1.7, 0.13, trim),
+      );
+    }
+  }
+  if (bp.hasAwning) {
+    const n = Math.max(4, Math.round(w / 0.9));
+    for (let i = 0; i < n; i++) {
+      parts.push(box(-w / 2 + (i + 0.5) * (w / n), 2.55, d / 2 + 0.55, w / n, 0.14, 1.1, i % 2 ? '#fbf3e2' : bp.accentColor));
+    }
+  }
+  const doorW = bp.doors[0]?.w ?? 1.08;
+  parts.push(
+    face(0, 0, doorW + 0.26, 2.36, 0.09, trim),
+    face(0, 0.05, doorW, 2.16, 0.13, named ? '#8a4b34' : shade(wall, -0.45)),
+    face(0, 1.2, Math.min(0.72, doorW * 0.65), 0.8, 0.15, '#ffe2a6', true),
+    box(0, 0, d / 2 + 0.45, doorW + 0.72, 0.08, 0.9, '#b9b2a6'),
+  );
+  if (named) parts.push(face(0, 2.78, Math.min(w - 0.6, 6), 0.62, 0.16, shade(trim, -0.62)));
+  if (bp.roof === 'gable') {
+    parts.push({ s: 'gable', x: 0, y: h, z: 0, w: w + 0.7, h: Math.min(2.8, d * 0.32), d: d + 0.9, c: bp.roofColor });
+    parts.push(box(w * 0.3, h + 0.5, -d * 0.14, 0.7, 2.5, 0.7, shade(wall, -0.3)));
+  } else if (bp.roof === 'sawtooth') {
+    parts.push(box(0, h, 0, w + 0.3, 0.32, d + 0.3, trim));
+    const baysR = Math.max(2, Math.round(w / 3.4));
+    for (let i = 0; i < baysR; i++) {
+      const rx = -w / 2 + ((i + 0.5) * w) / baysR;
+      parts.push({ s: 'gable', x: rx, y: h + 0.32, z: 0, w: w / baysR - 0.15, h: 1.35, d: d - 0.4, c: bp.roofColor, across: true });
+    }
+  } else {
+    parts.push(box(0, h, 0, w + 0.3, 0.35, d + 0.3, trim), box(0, h + 0.35, 0, w - 0.1, 0.05, d - 0.1, bp.roofColor));
+    parts.push(box(-w * 0.24, h + 0.4, -d * 0.16, 1.5, 0.9, 1.2, '#9aa5ad'));
+  }
+  return parts;
+}
+
+/** Era-authentic mid-detail facade preserving all existing style builders. */
+export function buildMidFacade(bp: BuildingBlueprint, opts?: { named?: boolean; land?: GroundLand | null; extraShell?: PropPart[] }): PropPart[] {
+  const { w, d } = bp.footprint;
+  const named = !!opts?.named;
+  const land = opts?.land ?? undefined;
+  let built: PropPart[];
+  switch (bp.kit) {
+    case 'primitive':
+      built = buildPrimitiveHut(w, d, bp.seed, named);
+      break;
+    case 'medieval':
+      if (bp.category === 'barn') built = buildBarn(w, d, bp.seed);
+      else if (bp.category === 'infill') built = buildMedievalHouse(w, d, bp.storeys, bp.seed);
+      else built = buildMedievalPlace(bp.placeKind, w, d, bp.seed);
+      break;
+    case 'industrial':
+      built = buildIndustrialBuilding(w, d, bp.storeys, bp.seed, 'industrial', named);
+      break;
+    case 'steampunk':
+      built = buildIndustrialBuilding(w, d, bp.storeys, bp.seed, 'steampunk', named);
+      break;
+    case 'solarpunk':
+      built = buildSolarpunkBuilding(w, d, bp.storeys, bp.seed, named);
+      break;
+    case 'arcane':
+      built = buildArcaneBuilding(w, d, bp.storeys, bp.seed, named);
+      break;
+    case 'sci-fi':
+    case 'station': {
+      const fStyle = FUTURE_PLACES[bp.placeKind] ?? (named ? FUTURE_SHOP : { floors: Math.max(1, bp.storeys) });
+      built = buildFutureBuilding(
+        w,
+        d,
+        {
+          ...fStyle,
+          floors: bp.kit === 'station' ? Math.min(3, bp.storeys) : bp.storeys,
+          ...(bp.kit === 'station' ? { shell: bp.wallColor } : {}),
+        },
+        bp.seed,
+        named,
+      );
+      break;
+    }
+    case 'ruined':
+      built = buildWornBuilding(
+        w,
+        d,
+        { wall: bp.wallColor, roof: bp.roofColor, trim: bp.trimColor, floors: bp.storeys, pitched: bp.roof === 'gable', shopfront: bp.hasShopfront },
+        bp.seed,
+        named,
+        !!bp.tended,
+      );
+      break;
+    case 'lunar':
+    case 'martian':
+      built = buildOutpostDome(w, d, seededRandom(bp.seed), named, land);
+      break;
+    case 'fey':
+      built = buildCrystalSpire(w, d, Math.min(2, bp.storeys), seededRandom(bp.seed), named, land);
+      break;
+    case 'otherworld':
+      built =
+        land?.builds === 'spires'
+          ? buildCrystalSpire(w, d, Math.min(2, bp.storeys), seededRandom(bp.seed), named, land)
+          : land?.builds === 'domes'
+            ? buildOutpostDome(w, d, seededRandom(bp.seed), named, land)
+            : buildGrownHouse(w, d, Math.min(2, bp.storeys), seededRandom(bp.seed), named, bp.hasShopfront, land);
+      break;
+    default:
+      built = buildModernFacadeParts(bp, named);
+      break;
+  }
+  // Ensure work buildings & named venues carry a clear era-matched roof/sign accent.
+  if (named && !built.some((p) => p.y === 2.78)) {
+    built.push(box(0, 2.78, d / 2 + 0.16, Math.min(w - 0.8, 5.2), 0.56, 0.12, shade(bp.trimColor, -0.35)));
+  }
+  if (bp.hasSmokestack && bp.kit === 'modern' && bp.category === 'industry') {
+    built.push(cyl(w * 0.34, bp.storeys * bp.storeyH, -d * 0.25, 0.65, 4.4, bp.trimColor, 0.72));
+  }
+  if (opts?.extraShell?.length) built.push(...opts.extraShell);
+  return turnParts(built, bp.front === 'north' ? 2 : 0);
+}
+
+/** Build one exterior wall segment split cleanly around its real door & window openings. */
+function buildSplitWall(
+  side: 'n' | 's' | 'e' | 'w',
+  span: number,
+  fixedCoord: number,
+  y0: number,
+  h: number,
+  wallColor: string,
+  trimColor: string,
+  glowColor: string,
+  openings: readonly BlueprintOpening[],
+  storey: number,
+  levelLayer: NonNullable<PropPart['houseLayer']>,
+): PropPart[] {
+  const flat = side === 'n' || side === 's';
+  const sign = side === 's' || side === 'e' ? 1 : -1;
+  const out: PropPart[] = [];
+  const wallBox = (u: number, v: number, len: number, bh: number, thick: number, c: string, glow?: boolean, glass?: boolean): PropPart => {
+    const p: PropPart = flat
+      ? box(u, y0 + v, fixedCoord, len, bh, thick, c, glow || undefined)
+      : box(fixedCoord, y0 + v, u, thick, bh, len, c, glow || undefined);
+    if (glass) p.glass = true;
+    p.houseLayer = levelLayer;
+    return p;
+  };
+  const sorted = [...openings].sort((a, b) => a.offset - b.offset);
+  let cursor = -span / 2;
+  for (const op of sorted) {
+    const a = Math.max(-span / 2, op.offset - op.w / 2);
+    const b = Math.min(span / 2, op.offset + op.w / 2);
+    if (a > cursor + 0.04) out.push(wallBox((cursor + a) / 2, 0, a - cursor, h, WALL_T, wallColor));
+    if (op.kind === 'door' || op.kind === 'wide-door') {
+      const dh = Math.min(op.h, h - 0.16);
+      out.push(wallBox(op.offset, dh, b - a, Math.max(0.1, h - dh), WALL_T, wallColor));
+      // Door jambs & lintel (leaf omitted on primary front door so interior is visibly open/walkable on cutaway).
+      out.push(wallBox(a - 0.03, 0, 0.07, dh, WALL_T + 0.06, trimColor));
+      out.push(wallBox(b + 0.03, 0, 0.07, dh, WALL_T + 0.06, trimColor));
+      out.push(wallBox(op.offset, dh, b - a + 0.14, 0.08, WALL_T + 0.07, trimColor));
+      if (storey === 0 && side === 's') {
+        out.push(wallBox(op.offset, -PLINTH_H, b - a + 0.5, PLINTH_H, 0.55, '#b9b2a6'));
+      }
+    } else {
+      const sill = op.kind === 'shopfront' ? 0.38 : 0.9;
+      const wh = Math.min(op.h, h - sill - 0.18);
+      out.push(wallBox(op.offset, 0, b - a, sill, WALL_T, wallColor));
+      out.push(wallBox(op.offset, sill + wh, b - a, Math.max(0.1, h - sill - wh), WALL_T, wallColor));
+      // Translucent clear glass pane so furnished interior shows straight through!
+      out.push(wallBox(op.offset, sill, b - a, wh, 0.045, GLASS_TINT, false, true));
+      out.push(wallBox(op.offset, sill - 0.04, b - a + 0.12, 0.07, WALL_T + 0.08, trimColor));
+      out.push(wallBox(op.offset, sill + wh, b - a + 0.12, 0.06, WALL_T + 0.06, trimColor));
+      // Subtle exterior mullion bar for architectural detail
+      if (b - a > 0.7) out.push(wallBox(op.offset, sill, 0.05, wh, 0.08, trimColor));
+      if (op.kind === 'shopfront' && sign > 0 && storey === 0) {
+        out.push(wallBox(op.offset, sill + wh + 0.08, b - a, 0.08, 0.22, glowColor, true));
+      }
+    }
+    cursor = Math.max(cursor, b);
+  }
+  if (span / 2 > cursor + 0.04) out.push(wallBox((cursor + span / 2) / 2, 0, span / 2 - cursor, h, WALL_T, wallColor));
+  return out;
+}
+
+/** Build the full modular shell (with `houseLayer` metadata on every slab, wall, partition, stair, and roof). */
+export function buildNearModularShell(bp: BuildingBlueprint, named?: { placeId: string; label: string }): PropPart[] {
+  const { w, d } = bp.footprint;
+  const fH = bp.storeyH;
+  const parts: PropPart[] = [];
+
+  // Ground plinth
+  tag(parts, { level: 0, role: 'base' });
+  const plinth = box(0, 0, 0, w + 0.08, PLINTH_H, d + 0.08, bp.stylePack.plinthColor);
+  plinth.houseLayer = { level: 0, role: 'base' };
+  parts.push(plinth);
+
+  const floorTone = shade(bp.wallColor, -0.35);
+  const innerWallColor = shade(bp.wallColor, 0.12);
+
+  for (let lv = 0; lv < bp.storeys; lv++) {
+    const y0 = PLINTH_H + lv * fH;
+    const floorLayer: NonNullable<PropPart['houseLayer']> = { level: lv, role: lv === 0 ? 'base' : 'floor' };
+    const wallLayer: NonNullable<PropPart['houseLayer']> = { level: lv, role: 'wall', ext: true };
+    const innerLayer: NonNullable<PropPart['houseLayer']> = { level: lv, role: 'wall', ext: false };
+
+    // Continuous floor slab per storey
+    const slab = box(0, y0 - 0.1, 0, w - 0.08, 0.1, d - 0.08, lv === 0 ? floorTone : shade(floorTone, 0.06));
+    slab.houseLayer = floorLayer;
+    parts.push(slab);
+
+    // 4 exterior walls split around real openings
+    const openingsOn = (s: 'n' | 's' | 'e' | 'w') => [...bp.doors, ...bp.windows].filter((o) => o.storey === lv && o.side === s);
+    parts.push(
+      ...buildSplitWall('s', w, d / 2 - WALL_T / 2, y0, fH, bp.wallColor, bp.trimColor, bp.stylePack.glowColor, openingsOn('s'), lv, wallLayer),
+      ...buildSplitWall('n', w, -d / 2 + WALL_T / 2, y0, fH, bp.wallColor, bp.trimColor, bp.stylePack.glowColor, openingsOn('n'), lv, wallLayer),
+      ...buildSplitWall('e', d, w / 2 - WALL_T / 2, y0, fH, bp.wallColor, bp.trimColor, bp.stylePack.glowColor, openingsOn('e'), lv, wallLayer),
+      ...buildSplitWall('w', d, -w / 2 + WALL_T / 2, y0, fH, bp.wallColor, bp.trimColor, bp.stylePack.glowColor, openingsOn('w'), lv, wallLayer),
+    );
+
+    // Corner trim pilasters
+    for (const sx of [-1, 1]) {
+      for (const sz of [-1, 1]) {
+        const post = box(sx * (w / 2 - 0.12), y0, sz * (d / 2 - 0.12), 0.26, fH, 0.26, bp.trimColor);
+        post.houseLayer = wallLayer;
+        parts.push(post);
+      }
+    }
+
+    // Interior partition walls between rooms on this storey (leaving a 1.1 m doorway gap in the middle)
+    const storeyRooms = bp.rooms.filter((r) => r.storey === lv);
+    if (storeyRooms.length > 1) {
+      const seenEdges = new Set<string>();
+      for (const rm of storeyRooms) {
+        const xRight = rm.rect.x + rm.rect.w / 2;
+        const zBack = rm.rect.z - rm.rect.d / 2;
+        if (xRight < w / 2 - 0.55) {
+          const ek = `v:${xRight.toFixed(1)}:${rm.rect.z.toFixed(1)}`;
+          if (!seenEdges.has(ek)) {
+            seenEdges.add(ek);
+            const segLen = Math.max(0.2, (rm.rect.d - 1.15) / 2);
+            const a = box(xRight, y0, rm.rect.z - rm.rect.d / 2 + segLen / 2, INNER_WALL_T, fH - 0.12, segLen, innerWallColor);
+            const b = box(xRight, y0, rm.rect.z + rm.rect.d / 2 - segLen / 2, INNER_WALL_T, fH - 0.12, segLen, innerWallColor);
+            a.houseLayer = innerLayer;
+            b.houseLayer = innerLayer;
+            parts.push(a, b);
+          }
+        }
+        if (zBack > -d / 2 + 0.55) {
+          const ek = `h:${zBack.toFixed(1)}:${rm.rect.x.toFixed(1)}`;
+          if (!seenEdges.has(ek)) {
+            seenEdges.add(ek);
+            const segLen = Math.max(0.2, (rm.rect.w - 1.15) / 2);
+            const a = box(rm.rect.x - rm.rect.w / 2 + segLen / 2, y0, zBack, segLen, fH - 0.12, INNER_WALL_T, innerWallColor);
+            const b = box(rm.rect.x + rm.rect.w / 2 - segLen / 2, y0, zBack, segLen, fH - 0.12, INNER_WALL_T, innerWallColor);
+            a.houseLayer = innerLayer;
+            b.houseLayer = innerLayer;
+            parts.push(a, b);
+          }
+        }
+      }
+    }
+
+    // Simple internal wooden stair flight connecting multi-storey buildings
+    if (lv < bp.storeys - 1) {
+      const steps = 8;
+      const sx = -w / 2 + 1.05;
+      const sz0 = d / 2 - 1.4;
+      for (let i = 0; i < steps; i++) {
+        const tread = box(sx, y0 + (i * fH) / steps, sz0 - i * 0.3, 0.9, fH / steps, 0.32, shade(bp.trimColor, i % 2 ? -0.05 : 0.05));
+        tread.houseLayer = { level: lv, role: 'floor' };
+        parts.push(tread);
+      }
+    }
+  }
+
+  // Named signboard on front wall (level 0 exterior wall layer so cutaway hides it with the front wall)
+  if (named) {
+    const sign = box(0, 2.78, d / 2 + 0.16, Math.min(w - 0.6, 5.4), 0.56, 0.12, shade(bp.trimColor, -0.45));
+    sign.houseLayer = { level: 0, role: 'wall', ext: true };
+    parts.push(sign);
+  }
+
+  // Awning over modern/venue shopfronts
+  if (bp.hasAwning) {
+    const n = Math.max(4, Math.round(w / 0.9));
+    for (let i = 0; i < n; i++) {
+      const aw = box(-w / 2 + (i + 0.5) * (w / n), 2.55, d / 2 + 0.55, w / n, 0.14, 1.1, i % 2 ? '#fbf3e2' : bp.accentColor);
+      aw.houseLayer = { level: 0, role: 'wall', ext: true };
+      parts.push(aw);
+    }
+  }
+
+  // Roof layer (always tagged `role: 'roof'` so `splitHouseCut` lifts it cleanly when player enters/occludes)
+  const roofY = PLINTH_H + bp.storeys * fH;
+  const roofLayer: NonNullable<PropPart['houseLayer']> = { level: bp.storeys, role: 'roof' };
+  const addRoof = (...ps: PropPart[]) => parts.push(...tag(ps, roofLayer));
+  if (bp.roof === 'conical') {
+    addRoof(cyl(0, roofY, 0, Math.min(w, d) * 1.08, 2.2, bp.roofColor, 0.08));
+  } else if (bp.roof === 'dome') {
+    addRoof(box(0, roofY, 0, w + 0.16, 0.28, d + 0.16, bp.trimColor));
+    addRoof(cyl(0, roofY + 0.28, 0, Math.min(w, d) * 0.72, 1.9, bp.roofColor, 0.34));
+  } else if (bp.roof === 'spire') {
+    addRoof(box(0, roofY, 0, w + 0.18, 0.72, d + 0.18, bp.roofColor));
+    addRoof(cyl(0, roofY + 0.72, 0, 0.62, 2.8, bp.accentColor, 0.16, true));
+  } else if (bp.roof === 'sawtooth') {
+    addRoof(box(0, roofY, 0, w + 0.24, 0.28, d + 0.24, bp.trimColor));
+    const bays = Math.max(2, Math.round(w / 3.4));
+    for (let i = 0; i < bays; i++) {
+      const rx = -w / 2 + ((i + 0.5) * w) / bays;
+      addRoof({ s: 'gable', x: rx, y: roofY + 0.28, z: 0, w: w / bays - 0.12, h: 1.35, d: d - 0.2, c: bp.roofColor, across: true });
+    }
+  } else if (bp.roof === 'gable') {
+    addRoof({ s: 'gable', x: 0, y: roofY, z: 0, w: w + 0.5, h: Math.min(2.8, d * 0.32), d: d + 0.7, c: bp.roofColor });
+  } else if (bp.roof === 'green') {
+    addRoof(box(0, roofY, 0, w + 0.2, 0.22, d + 0.2, bp.roofColor));
+    addRoof(box(-w * 0.2, roofY + 0.28, 0, 1.9, 0.08, 1.2, '#1e3a5f'));
+    addRoof(box(w * 0.2, roofY + 0.28, 0, 1.9, 0.08, 1.2, '#1e3a5f'));
+  } else {
+    addRoof(box(0, roofY, 0, w + 0.22, 0.26, d + 0.22, bp.trimColor));
+    addRoof(box(0, roofY + 0.26, 0, w - 0.1, 0.06, d - 0.1, bp.roofColor));
+  }
+  if (bp.hasChimney) {
+    addRoof(box(w * 0.3, roofY + 0.3, -d * 0.16, 0.75, 2.2, 0.75, shade(bp.wallColor, -0.3)));
+  }
+  if (bp.hasSmokestack) {
+    addRoof(cyl(w * 0.34, roofY, -d * 0.24, 0.72, 4.6, bp.trimColor, 0.72));
+  }
+
+  return turnParts(parts, bp.front === 'north' ? 2 : 0);
+}
+
+interface FurnSpec {
+  id: string;
+  shape: PropKind | 'pallet-rack' | 'machine-bench' | 'court-bench' | 'cell-bars' | 'pump-unit';
+  w: number;
+  d: number;
+  preferWalls?: readonly ('back' | 'left' | 'right' | 'front')[];
+  station?: {
+    label: string;
+    kind: ActivityStation['kind'];
+    furnitureType: ActivityStation['furnitureType'];
+    posture: ActivityStation['posture'];
+  };
+}
+
+function specsForBlueprintRoom(rm: BlueprintRoom, bp: BuildingBlueprint): FurnSpec[] {
+  const k = rm.kind.toLowerCase();
+  if (bp.category === 'industry') {
+    if (k === 'workshop' || rm.purposeTags.includes('industry')) {
+      return [
+        { id: 'rack-1', shape: 'pallet-rack', w: 2.0, d: 0.75, preferWalls: ['back', 'left'] },
+        { id: 'bench-1', shape: 'machine-bench', w: 1.8, d: 0.85, preferWalls: ['right', 'back'] },
+        { id: 'crates-1', shape: 'crates', w: 0.9, d: 0.7, preferWalls: ['left', 'front'] },
+      ];
+    }
+    if (k === 'office') {
+      return [
+        { id: 'desk', shape: 'desk', w: 1.25, d: 0.65, preferWalls: ['back', 'right'] },
+        { id: 'shelf', shape: 'bookcase', w: 1.0, d: 0.42, preferWalls: ['left', 'back'] },
+      ];
+    }
+    return [
+      { id: 'sofa', shape: 'sofa', w: 1.65, d: 0.78, preferWalls: ['back', 'left'] },
+      { id: 'table', shape: 'coffee-table', w: 0.9, d: 0.55, preferWalls: ['right', 'front'] },
+    ];
+  }
+  if (bp.category === 'workshop') {
+    if (k === 'workshop') {
+      return [
+        { id: 'bench', shape: 'machine-bench', w: 1.85, d: 0.85, preferWalls: ['back', 'left'] },
+        { id: 'rack', shape: 'pallet-rack', w: 1.8, d: 0.72, preferWalls: ['right', 'back'] },
+        { id: 'crates', shape: 'crates', w: 0.85, d: 0.65, preferWalls: ['left', 'right'] },
+      ];
+    }
+    return [
+      { id: 'desk', shape: 'desk', w: 1.2, d: 0.64, preferWalls: ['back', 'right'] },
+      { id: 'shelf', shape: 'bookcase', w: 0.95, d: 0.4, preferWalls: ['left', 'back'] },
+    ];
+  }
+  if (bp.category === 'barn') {
+    if (k === 'stable') {
+      return [
+        { id: 'stall-a', shape: 'crates', w: 1.35, d: 0.95, preferWalls: ['back', 'left'] },
+        { id: 'stall-b', shape: 'crates', w: 1.35, d: 0.95, preferWalls: ['right', 'back'] },
+      ];
+    }
+    return [{ id: 'tack', shape: 'table', w: 1.25, d: 0.65, preferWalls: ['back', 'left'] }];
+  }
+  if (bp.category === 'courthouse') {
+    if (k === 'hall') {
+      return [
+        { id: 'judge-bench', shape: 'court-bench', w: 2.2, d: 0.85, preferWalls: ['back'] },
+        { id: 'pew-1', shape: 'table', w: 1.4, d: 0.6, preferWalls: ['left', 'right'] },
+      ];
+    }
+    if (k === 'cellar' || rm.purposeTags.includes('cells')) {
+      return [{ id: 'cell-1', shape: 'cell-bars', w: 1.7, d: 0.55, preferWalls: ['back', 'right'] }];
+    }
+    return [
+      { id: 'desk', shape: 'desk', w: 1.25, d: 0.65, preferWalls: ['back', 'left'] },
+      { id: 'records', shape: 'bookcase', w: 1.05, d: 0.42, preferWalls: ['right', 'back'] },
+    ];
+  }
+  if (bp.category === 'sanitation') {
+    if (k === 'workshop') {
+      return [
+        { id: 'pump-1', shape: 'pump-unit', w: 1.45, d: 1.05, preferWalls: ['back', 'left'] },
+        { id: 'crates', shape: 'crates', w: 0.8, d: 0.6, preferWalls: ['right', 'back'] },
+      ];
+    }
+    return [{ id: 'desk', shape: 'desk', w: 1.1, d: 0.6, preferWalls: ['back', 'right'] }];
+  }
+  // Standard homes, infill, venues, civic halls
+  if (k === 'bedroom' || k === 'suite') {
+    return [
+      { id: 'bed', shape: 'bed', w: 1.5, d: 1.9, preferWalls: ['back', 'left'] },
+      { id: 'wardrobe', shape: 'wardrobe', w: 1.05, d: 0.52, preferWalls: ['right', 'left'] },
+    ];
+  }
+  if (k === 'kitchen') {
+    return [
+      { id: 'stove', shape: 'stove', w: 0.84, d: 0.64, preferWalls: ['back'] },
+      { id: 'sink', shape: 'sink', w: 0.8, d: 0.6, preferWalls: ['back', 'left'] },
+    ];
+  }
+  if (k === 'bathroom' || k === 'spa') {
+    return [
+      { id: 'bath', shape: bp.kit === 'medieval' || bp.kit === 'primitive' ? 'bath' : 'shower', w: 1.05, d: 0.78, preferWalls: ['back', 'left'] },
+      { id: 'sink', shape: 'sink', w: 0.72, d: 0.52, preferWalls: ['right', 'left'] },
+    ];
+  }
+  if (k === 'cafe' || k === 'bar' || k === 'cabaret' || k === 'lounge') {
+    return [
+      { id: 'counter', shape: 'bar-counter', w: 1.9, d: 0.72, preferWalls: ['back'] },
+      { id: 'table-1', shape: 'table', w: 1.05, d: 0.72, preferWalls: ['left', 'right'] },
+    ];
+  }
+  if (k === 'clinic' || k === 'medbay') {
+    return [
+      { id: 'desk', shape: 'desk', w: 1.15, d: 0.6, preferWalls: ['back'] },
+      { id: 'shelf', shape: 'bookcase', w: 0.95, d: 0.42, preferWalls: ['right', 'left'] },
+    ];
+  }
+  if (k === 'library' || k === 'study') {
+    return [
+      { id: 'bookcase', shape: 'bookcase', w: 1.2, d: 0.44, preferWalls: ['back', 'left'] },
+      { id: 'desk', shape: 'desk', w: 1.15, d: 0.62, preferWalls: ['right', 'back'] },
+    ];
+  }
+  if (k === 'office' || k === 'store' || k === 'hall' || k === 'sanctum') {
+    return [
+      { id: 'desk', shape: 'desk', w: 1.25, d: 0.65, preferWalls: ['back', 'right'] },
+      { id: 'shelf', shape: 'bookcase', w: 1.05, d: 0.42, preferWalls: ['left', 'back'] },
+    ];
+  }
+  if (k === 'workshop') {
+    return [
+      { id: 'bench', shape: 'table', w: 1.3, d: 0.7, preferWalls: ['back', 'left'] },
+      { id: 'crates', shape: 'crates', w: 0.8, d: 0.6, preferWalls: ['right', 'left'] },
+    ];
+  }
+  return [
+    { id: 'sofa', shape: 'sofa', w: 1.7, d: 0.8, preferWalls: ['back', 'left'] },
+    { id: 'table', shape: 'coffee-table', w: 0.9, d: 0.54, preferWalls: ['right', 'front'] },
+  ];
+}
+
+function buildCustomWorkProp(shape: FurnSpec['shape'], w: number, d: number, bp: BuildingBlueprint): PropPart[] {
+  const pal = bp.stylePack;
+  if (shape === 'pallet-rack') return palletRackParts(w, d, 0.8);
+  if (shape === 'machine-bench') {
+    return [
+      box(0, 0, 0, w, 0.86, d, pal.trimColor),
+      box(0, 0.86, 0, w + 0.04, 0.08, d + 0.04, shade(pal.trimColor, 0.2)),
+      box(-w * 0.26, 0.94, 0, 0.48, 0.36, 0.4, pal.accentColor),
+      cyl(w * 0.26, 0.94, 0, 0.28, 0.42, pal.glowColor, 0.85, bp.kit === 'arcane' || bp.kit === 'sci-fi'),
+    ];
+  }
+  if (shape === 'court-bench') {
+    return [
+      box(0, 0, 0, w, 0.16, d, shade(pal.trimColor, -0.2)),
+      box(0, 0.16, 0, w - 0.1, 1.02, d - 0.08, pal.trimColor),
+      box(0, 1.18, 0, w, 0.08, d + 0.06, shade(pal.trimColor, 0.25)),
+      cyl(w * 0.32, 1.26, 0, 0.14, 0.18, pal.accentColor, 0.7),
+    ];
+  }
+  if (shape === 'cell-bars') {
+    const out: PropPart[] = [box(0, 0, 0, w, 0.12, 0.24, '#334155'), box(0, 2.1, 0, w, 0.12, 0.24, '#334155')];
+    const bars = Math.max(4, Math.floor(w / 0.26));
+    for (let i = 0; i < bars; i++) {
+      out.push(cyl(-w / 2 + ((i + 0.5) * w) / bars, 0.12, 0, 0.055, 1.98, '#475569'));
+    }
+    return out;
+  }
+  if (shape === 'pump-unit') {
+    return [
+      box(0, 0, 0, w, 0.2, d, '#475569'),
+      cyl(-w * 0.22, 0.2, 0, Math.min(0.68, d * 0.65), 1.35, pal.accentColor, 0.94),
+      cyl(w * 0.26, 0.2, 0, Math.min(0.54, d * 0.55), 0.95, pal.trimColor, 0.92),
+      box(0, 1.05, 0, w * 0.55, 0.14, 0.14, '#94a3b8'),
+    ];
+  }
+  return buildProp(shape, w, d, propColorsFor('living', bp.kit === 'modern' ? undefined : bp.kit), hashText(`${bp.id}:${shape}`));
+}
+
+/**
+ * Lazily furnish every room of a `BuildingBlueprint` using `RoomSlotSolver` (`findWallSlot` / `findOpenFloorSlots`)
+ * guaranteeing zero overlap, zero wall/door clipping, and complete room-rect alignment.
+ */
+export function buildModularInterior(bp: BuildingBlueprint, worldX = 0, worldZ = 0, groundY = 0): ModularInteriorResult {
+  const parts: PropPart[] = [];
+  const solids: WorldAABB[] = [];
+  const stations: ActivityStation[] = [];
+  const rooms: HouseRoomZone[] = [];
+  const placedAABBs: ModularInteriorResult['placedAABBs'] = [];
+  const doorsByRoom = new Map<string, { x: number; z: number }[]>();
+  const flip = bp.front === 'north' ? 2 : 0;
+
+  for (const rm of bp.rooms) {
+    const rw = rm.rect.w;
+    const rd = rm.rect.d;
+    const minX = rm.rect.x - rw / 2;
+    const maxX = rm.rect.x + rw / 2;
+    const minZ = rm.rect.z - rd / 2;
+    const maxZ = rm.rect.z + rd / 2;
+    const yOff = PLINTH_H + rm.storey * bp.storeyH;
+
+    // Room zone in world metres
+    const wCx = worldX + (flip ? -rm.rect.x : rm.rect.x);
+    const wCz = worldZ + (flip ? -rm.rect.z : rm.rect.z);
+    rooms.push({
+      houseId: bp.id,
+      ...(bp.placeId ? { placeId: bp.placeId } : {}),
+      roomId: rm.id,
+      roomName: rm.name,
+      kind: rm.kind,
+      level: rm.storey,
+      minX: wCx - rw / 2,
+      maxX: wCx + rw / 2,
+      minZ: wCz - rd / 2,
+      maxZ: wCz + rd / 2,
+      floorY: groundY + yOff,
+    });
+
+    if (rw < 1.6 || rd < 1.6) continue;
+
+    // Reserve doorway clearance on the room's entry side
+    const doorPt =
+      rm.doorSide === 's'
+        ? { x: rm.rect.x, z: maxZ - 0.1 }
+        : rm.doorSide === 'n'
+          ? { x: rm.rect.x, z: minZ + 0.1 }
+          : rm.doorSide === 'e'
+            ? { x: maxX - 0.1, z: rm.rect.z }
+            : { x: minX + 0.1, z: rm.rect.z };
+    doorsByRoom.set(rm.id, [doorPt]);
+
+    const occ = createRoomOccupancy({ minX, maxX, minZ, maxZ }, [], [{ id: `${rm.id}:door`, x: doorPt.x, z: doorPt.z }], 0.72);
+    const specs = specsForBlueprintRoom(rm, bp);
+    const layer: NonNullable<PropPart['houseLayer']> = { level: rm.storey, role: 'floor' };
+
+    for (const sp of specs) {
+      const sw = Math.min(sp.w, Math.max(0.45, rw - 0.55));
+      const sd = Math.min(sp.d, Math.max(0.45, rd - 0.55));
+      const slot = findWallSlot(occ, `${rm.id}:${sp.id}`, sw, sd, {
+        ...(sp.preferWalls ? { preferWalls: sp.preferWalls } : {}),
+        wallInset: 0.12,
+        pad: 0.08,
+      });
+      // Skip if even the fallback collided with doorway or exceeded room bounds
+      if (slot.aabb.minX < minX + 0.02 || slot.aabb.maxX > maxX - 0.02 || slot.aabb.minZ < minZ + 0.02 || slot.aabb.maxZ > maxZ - 0.02) {
+        continue;
+      }
+      placedAABBs.push({ roomId: rm.id, id: sp.id, minX: slot.aabb.minX, maxX: slot.aabb.maxX, minZ: slot.aabb.minZ, maxZ: slot.aabb.maxZ });
+      const turns = (((Math.round(slot.yaw / (Math.PI / 2)) % 4) + 4) % 4) as 0 | 1 | 2 | 3;
+      const raw = buildCustomWorkProp(sp.shape, sw, sd, bp);
+      const turned = turnParts(raw, turns);
+      let topH = 0;
+      for (const p of turned) {
+        topH = Math.max(topH, p.y + p.h);
+        const placed: PropPart = { ...p, x: p.x + slot.x, y: p.y + yOff, z: p.z + slot.z, houseLayer: layer };
+        parts.push(placed);
+      }
+      const wMinX = worldX + (flip ? -slot.aabb.maxX : slot.aabb.minX);
+      const wMaxX = worldX + (flip ? -slot.aabb.minX : slot.aabb.maxX);
+      const wMinZ = worldZ + (flip ? -slot.aabb.maxZ : slot.aabb.minZ);
+      const wMaxZ = worldZ + (flip ? -slot.aabb.minZ : slot.aabb.maxZ);
+      solids.push({ minX: wMinX, maxX: wMaxX, minZ: wMinZ, maxZ: wMaxZ, baseM: groundY + yOff, heightM: Math.max(0.5, topH) });
+      if (sp.station) {
+        stations.push({
+          id: `bldg:${bp.id}:${rm.id}:${sp.id}`,
+          roomId: rm.id,
+          label: sp.station.label,
+          kind: sp.station.kind,
+          furnitureType: sp.station.furnitureType,
+          x: worldX + (flip ? -slot.x : slot.x),
+          y: groundY + yOff,
+          z: worldZ + (flip ? -slot.z : slot.z),
+          radiusM: 1.4,
+          posture: sp.station.posture,
+          seats: 1,
+          yaw: slot.yaw,
+        });
+      }
+    }
+
+    // Reserve an open standing spot inside each room for quick sanity check / NPC placement
+    findOpenFloorSlots(occ, 1, 0.28, { pad: 0.06 });
+  }
+
+  return {
+    parts: turnParts(parts, flip),
+    solids,
+    stations,
+    rooms,
+    placedAABBs,
+    doorsByRoom,
+  };
+}
+
+/**
+ * Emit 4 exterior perimeter wall colliders split around real street-side (and optional rear) doorways,
+ * allowing the player and NPCs to walk straight into full-sized modular work buildings and trigger cutaway.
+ */
+export function perimeterWallSolids(bp: BuildingBlueprint, worldX: number, worldZ: number, groundY = 0): WorldAABB[] {
+  const { w, d } = bp.footprint;
+  const h = bp.storeys * bp.storeyH + PLINTH_H;
+  const flip = bp.front === 'north';
+  const solids: WorldAABB[] = [];
+  const pushBox = (lx0: number, lx1: number, lz0: number, lz1: number) => {
+    if (lx1 - lx0 < 0.08 || lz1 - lz0 < 0.08) return;
+    const minX = flip ? worldX - lx1 : worldX + lx0;
+    const maxX = flip ? worldX - lx0 : worldX + lx1;
+    const minZ = flip ? worldZ - lz1 : worldZ + lz0;
+    const maxZ = flip ? worldZ - lz0 : worldZ + lz1;
+    solids.push({ minX, maxX, minZ, maxZ, baseM: groundY, heightM: h });
+  };
+  const splitEW = (side: 's' | 'n', z0: number, z1: number) => {
+    const ops = bp.doors.filter((o) => o.storey === 0 && o.side === side).sort((a, b) => a.offset - b.offset);
+    let cursor = -w / 2;
+    for (const op of ops) {
+      const gapHalf = Math.max(0.65, op.w / 2);
+      const a = Math.max(-w / 2, op.offset - gapHalf);
+      const b = Math.min(w / 2, op.offset + gapHalf);
+      pushBox(cursor, a, z0, z1);
+      cursor = Math.max(cursor, b);
+    }
+    pushBox(cursor, w / 2, z0, z1);
+  };
+  splitEW('s', d / 2 - WALL_T, d / 2);
+  splitEW('n', -d / 2, -d / 2 + WALL_T);
+  pushBox(-w / 2, -w / 2 + WALL_T, -d / 2, d / 2);
+  pushBox(w / 2 - WALL_T, w / 2, -d / 2, d / 2);
+  return solids;
+}

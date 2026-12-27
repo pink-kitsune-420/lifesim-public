@@ -1754,9 +1754,21 @@ function nearby(game: Game, ctrl: WorldController, everything: boolean): Interac
   const currentPlace = game.world.places[game.player.location];
   if (currentPlace) {
     const furnIds = furnitureInPlace(game, currentPlace.id).map((f) => f.id);
+    const outside = ctrl.isOutside;
+    const activeHouseRoom = outside ? ctrl.getOpenWorld().houseAt(me.x, me.z, me.y) : null;
+    const isOutdoors = outside && !activeHouseRoom;
+    const roomId = activeHouseRoom ? activeHouseRoom.roomId : outside ? null : (ctrl.getZone()?.room.id ?? null);
+    const roomKind = activeHouseRoom
+      ? activeHouseRoom.kind
+      : outside
+        ? null
+        : (ctrl.getZone()?.plan?.templateKind ?? ctrl.getZone()?.room.kind ?? null);
     const extList = externalInteractablesOf({
       game,
       placeId: currentPlace.id,
+      roomId,
+      roomKind,
+      isOutdoors,
       actorId: game.player.id,
       placeTags: currentPlace.tags,
       furnitureIds: furnIds,

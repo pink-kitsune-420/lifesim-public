@@ -133,6 +133,8 @@ export interface ExternalInteractableContext {
   placeId: Id;
   roomId?: string | null;
   roomKind?: string | null;
+  /** True when the player is standing outdoors on the street or open ground (not inside a building/room). */
+  isOutdoors?: boolean;
   actorId: Id;
   placeTags: readonly string[];
   furnitureIds: readonly string[];
@@ -145,6 +147,8 @@ export interface ExternalInteractableExtension {
   verb?: string;
   roleTags?: readonly string[];
   roomKinds?: readonly string[];
+  /** When true, never show this prompt while the player is outdoors. */
+  indoorOnly?: boolean;
   furnitureId?: string;
   adultOnly?: boolean;
   isAvailable?: (ctx: ExternalInteractableContext) => boolean;
@@ -167,6 +171,7 @@ export function externalInteractablesOf(ctx?: {
   placeId?: Id;
   roomId?: string | null;
   roomKind?: string | null;
+  isOutdoors?: boolean;
   actorId?: Id;
   placeTags?: readonly string[];
   furnitureIds?: readonly string[];
@@ -176,11 +181,17 @@ export function externalInteractablesOf(ctx?: {
   return [...EXTERNAL_INTERACTABLES.values()].filter((e) => {
     if (!canUse(e, age)) return false;
     if (!ctx?.game || !ctx.placeId || !ctx.actorId) return true;
+    if (e.indoorOnly && ctx.isOutdoors === true) return false;
     if (e.roleTags?.length) {
       const tags = (ctx.placeTags ?? []).map((t) => t.toLowerCase());
       if (!e.roleTags.some((rt) => tags.includes(rt.toLowerCase()))) return false;
     }
-    if (e.roomKinds?.length && ctx.roomKind && !e.roomKinds.includes(ctx.roomKind)) return false;
+    if (e.roomKinds?.length) {
+      if (ctx.isOutdoors === true) return false;
+      const rk = ctx.roomKind?.toLowerCase();
+      if (rk && !e.roomKinds.some((k) => k.toLowerCase() === rk)) return false;
+      if (!rk && ctx.isOutdoors === false) return false;
+    }
     if (e.furnitureId && !(ctx.furnitureIds ?? []).includes(e.furnitureId)) return false;
     if (e.isAvailable) {
       try {
@@ -189,6 +200,7 @@ export function externalInteractablesOf(ctx?: {
           placeId: ctx.placeId,
           roomId: ctx.roomId,
           roomKind: ctx.roomKind,
+          isOutdoors: ctx.isOutdoors,
           actorId: ctx.actorId,
           placeTags: ctx.placeTags ?? [],
           furnitureIds: ctx.furnitureIds ?? [],
@@ -199,4 +211,50 @@ export function externalInteractablesOf(ctx?: {
     }
     return true;
   });
+}
+
+// Source-neutral modular building / room-template extension hook allowing optional add-ons
+// to define custom venue rooms, wings, and room-prop hints without modifying Base Edition.
+export interface ExternalBlueprintRoomSpec {
+  id: string;
+  name: string;
+  kind: string;
+  storey?: number;
+  purposeTags?: readonly string[];
+  propIds?: readonly string[];
+}
+
+export interface ExternalBuildingExtensionContext {
+  game?: Game;
+  placeId?: Id;
+  placeKind: string;
+  placeTags?: readonly string[];
+  businessTemplateId?: string;
+  kit?: string;
+  storeys: number;
+}
+
+export interface ExternalBuildingExtension {
+  id: Id;
+  label: string;
+  roleTags?: readonly string[];
+  businessTemplateIds?: readonly string[];
+  adultOnly?: boolean;
+  resolveRooms?: (ctx: ExternalBuildingExtensionContext) => readonly ExternalBlueprintRoomSpec[] | null;
+  resolveRoomProps?: (ctx: { game?: Game; placeId?: Id; roomId: string; roomKind: string }) => readonly string[];
+}
+
+const EXTERNAL_BUILDING_EXTENSIONS = new Map<Id, ExternalBuildingExtension>();
+
+export function registerExternalBuildingExtension(ext: ExternalBuildingExtension): void {
+  if (!ext?.id) return;
+  EXTERNAL_BUILDING_EXTENSIONS.set(ext.id, ext);
+}
+
+export function unregisterExternalBuildingExtension(id: Id): boolean {
+  return EXTERNAL_BUILDING_EXTENSIONS.delete(id);
+}
+
+export function externalBuildingExtensionsOf(actorAge?: number): ExternalBuildingExtension[] {
+  return [...EXTERNAL_BUILDING_EXTENSIONS.values()].filter((e) => canUse(e, actorAge));
 }

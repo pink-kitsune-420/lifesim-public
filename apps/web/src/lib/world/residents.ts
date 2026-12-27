@@ -267,6 +267,33 @@ export class Residents {
         motion = 'talking';
         doing = `celebrating ${cerSpot.label}`;
         gatheredAtSpot = true;
+      } else if (calmDaytime && !hasFire && !isLost(c) && (typeof c.flags.job === 'string' || typeof c.flags.role === 'string')) {
+        // Assign shift workers, guards/constables, and farmhands to nearby modular work buildings during daytime.
+        const h = hashText(c.id);
+        const roleTag = `${typeof c.flags.job === 'string' ? c.flags.job : ''} ${String(c.flags.role ?? '')}`.toLowerCase();
+        const workAnchors = [
+          ...(/farm|barn|stable|herd/.test(roleTag)
+            ? open.barnsNear(me.x, me.z, SIGHT).map((b) => ({ x: b.x, z: b.z - 2.0, label: `tending ${b.name}` }))
+            : []),
+          ...(/guard|watch|constable|judge|clerk|law|magistrate/.test(roleTag)
+            ? open.justiceNear(me.x, me.z, SIGHT).map((j) => ({ x: j.x, z: j.z - 2.0, label: `on duty at ${j.label}` }))
+            : []),
+          ...(/mechanic|smith|forge|garage|engineer|wright/.test(roleTag)
+            ? open.workshopsNear(me.x, me.z, SIGHT).map((w) => ({ x: w.x, z: w.z - 2.0, label: `working at ${w.label}` }))
+            : []),
+          ...(/factory|mill|mine|worker|foreman|warehouse|industry/.test(roleTag)
+            ? open.industrySitesNear(me.x, me.z, SIGHT).map((f) => ({ x: f.x, z: f.z - 2.0, label: `working shift at ${f.label}` }))
+            : []),
+        ];
+        if (workAnchors.length) {
+          const wa = workAnchors[h % workAnchors.length]!;
+          const pt = open.nearestFree(wa.x + ((h % 5) - 2) * 0.7, wa.z + (((h >>> 4) % 3) - 1) * 0.7, 0.35);
+          at = { ...pt, yaw: Math.atan2(wa.x - pt.x, wa.z - pt.z) };
+          posture = 'stand';
+          motion = 'working';
+          doing = wa.label;
+          gatheredAtSpot = true;
+        }
       } else if (anchor && c.location === placeId) {
         const h = hashText(c.id);
         const attendeeIndex = gatheringHere && gathering ? gathering.attendees.indexOf(c.id) : -1;

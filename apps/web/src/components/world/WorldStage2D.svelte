@@ -736,6 +736,7 @@
     let lastCostMs = 0;
     let lastTrafficDrawMs = 0;
     const cutCache = new WeakMap<OutdoorObject, { key: string; cut: ReturnType<typeof splitHouseCut> }>();
+    const nearPartsCache = new WeakMap<OutdoorObject, PropPart[]>();
     let cameraMoving = false;
     /** Something is still turning round or fading. */
     let settling = false;
@@ -1364,10 +1365,22 @@
           // Modular player-built house: per-piece cutaway (Step 4) — keep floor, back/side walls, stairs & ladders 100% solid.
           if (o.houseFall !== undefined) {
             const camDir = spin ? { x: -spin.sin, z: spin.cos } : { x: 0, z: 1 };
+            const nearDist = Math.hypot(o.x - cover.x, o.z - cover.z);
             const cutKey = `${Math.round(cover.x * 4)},${Math.round(cover.y * 4)},${Math.round(cover.z * 4)}|${Math.round(camDir.x * 20)},${Math.round(camDir.z * 20)}`;
             let cached = cutCache.get(o);
             if (!cached || cached.key !== cutKey) {
-              cached = { key: cutKey, cut: splitHouseCut(o, cover, camDir) };
+              let cutSource = o;
+              if (o.lod?.nearBuilder && nearDist <= 34) {
+                let np = nearPartsCache.get(o);
+                if (!np) {
+                  const shell = o.lod.nearBuilder();
+                  const furn = o.lod.interiorBuilder ? o.lod.interiorBuilder().parts : [];
+                  np = furn.length ? [...shell, ...furn] : shell;
+                  nearPartsCache.set(o, np);
+                }
+                cutSource = { ...o, parts: np };
+              }
+              cached = { key: cutKey, cut: splitHouseCut(cutSource, cover, camDir) };
               cutCache.set(o, cached);
             }
             const cut = cached.cut;

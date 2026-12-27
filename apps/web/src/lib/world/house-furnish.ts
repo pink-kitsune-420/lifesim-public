@@ -15,6 +15,7 @@ import type { World } from '@lifesim/engine';
 import type { ActivityStation } from './activity-stations';
 import { plinthOf, type HouseLook } from './house-parts';
 import { box, buildProp, hashText, turnParts, type PropKind, type PropPart } from './prop-parts';
+import { createRoomOccupancy, findWallSlot, overlaps2D, type RoomAABB2D } from './room-slot-solver';
 import { roomTheme, type RoomTemplateKind } from './room-themes';
 import { propColorsFor } from './scene-plan';
 import type { WorldAABB } from './world-interfaces';
@@ -418,6 +419,11 @@ export function furnishHouse(
         }
       }
     }
+    const occBounds = { minX: r.minX + 0.12, maxX: r.maxX - 0.12, minZ: r.minZ + 0.12, maxZ: r.maxZ - 0.12 };
+    const occ = createRoomOccupancy(occBounds, [], [], 0.72);
+    for (const c of rClears) {
+      occ.doorZones.push({ id: `clear:${r.roomId}:${occ.doorZones.length}`, minX: c.minX, maxX: c.maxX, minZ: c.minZ, maxZ: c.maxZ });
+    }
     // Climate fixtures: fireplace/woodstove when chimney fitted, plus radiator & thermostat or env-climate when wired.
     const climateStatus = h.place ? indoorClimate(world, h.place) : null;
     if (h.fittings?.chimney?.done && r.level === 0 && (r.kind === 'living' || (r.kind === 'kitchen' && !rooms.some((o) => o.kind === 'living')))) {
@@ -427,9 +433,19 @@ export function furnishHouse(
       const hd = useStove ? 0.62 : 0.52;
       const raw = buildProp(hearthKind, hw, hd, colors, hashText(`${h.id}:${r.roomId}:hearth`));
       const turned = turnParts(raw, 1);
+      const hz = (r.minZ + r.maxZ) / 2;
+      const hx = r.minX + hd / 2 + 0.04;
       for (const p of turned) {
-        parts.push({ ...p, x: p.x + r.minX + hd / 2 + 0.04 - hcx, y: p.y + yOff, z: p.z + (r.minZ + r.maxZ) / 2 - hcz, houseLayer: layer });
+        parts.push({ ...p, x: p.x + hx - hcx, y: p.y + yOff, z: p.z + hz - hcz, houseLayer: layer });
       }
+      // Register fireplace footprint into RoomSlotSolver so furniture never clips the hearth.
+      occ.obstacles.push({
+        id: `hearth:${r.roomId}`,
+        minX: r.minX + 0.04,
+        maxX: r.minX + hd + 0.14,
+        minZ: hz - hw / 2 - 0.1,
+        maxZ: hz + hw / 2 + 0.1,
+      });
     }
     if (wired && (r.kind === 'living' || r.kind === 'bedroom' || r.kind === 'study')) {
       if (kit === 'sci-fi' || kit === 'station') {
@@ -452,43 +468,31 @@ export function furnishHouse(
     }
 
     const specs = [...ownedHere, ...defaults];
-    const tryPlace = (spec: Spec): { x: number; z: number; turns: number; fw: number; fd: number } | null => {
-      const order: ('n' | 'w' | 'e' | 's' | 'center')[] = spec.wall ? [spec.wall, 'n', 'w', 'e', 's', 'center'] : ['n', 'w', 'e', 's', 'center'];
-      const seen = new Set<string>();
-      for (const wall of order) {
-        if (seen.has(wall)) continue;
-        seen.add(wall);
-        const turns = wall === 'n' ? 0 : wall === 'e' ? 3 : wall === 's' ? 2 : wall === 'w' ? 1 : 0;
-        const swapped = turns % 2 === 1;
-        const fw = swapped ? spec.d : spec.w;
-        const fd = swapped ? spec.w : spec.d;
-        if (fw > rw - pad * 2 || fd > rd - pad * 2) continue;
-        const candidates: [number, number][] = [];
-        if (wall === 'n') {
-          const z = r.minZ + pad + fd / 2;
-          for (const frac of [0.5, 0.28, 0.72, 0.2, 0.8]) candidates.push([r.minX + rw * frac, z]);
-        } else if (wall === 's') {
-          const z = r.maxZ - pad - fd / 2;
-          for (const frac of [0.5, 0.28, 0.72]) candidates.push([r.minX + rw * frac, z]);
-        } else if (wall === 'w') {
-          const x = r.minX + pad + fw / 2;
-          for (const frac of [0.5, 0.3, 0.7]) candidates.push([x, r.minZ + rd * frac]);
-        } else if (wall === 'e') {
-          const x = r.maxX - pad - fw / 2;
-          for (const frac of [0.5, 0.3, 0.7]) candidates.push([x, r.minZ + rd * frac]);
-        } else {
-          candidates.push([(r.minX + r.maxX) / 2, (r.minZ + r.maxZ) / 2]);
-        }
-        for (const [cx, cz] of candidates) {
-          const x = Math.max(r.minX + pad + fw / 2, Math.min(r.maxX - pad - fw / 2, cx));
-          const z = Math.max(r.minZ + pad + fd / 2, Math.min(r.maxZ - pad - fd / 2, cz));
-          const box2d = { minX: x - fw / 2, maxX: x + fw / 2, minZ: z - fd / 2, maxZ: z + fd / 2 };
-          if (rClears.some((c) => overlaps(box2d, c, 0.04))) continue;
-          if (taken.some((t) => overlaps(box2d, t, 0.14))) continue;
-          return { x, z, turns, fw, fd };
-        }
+    const tryPlace = (spec: Spec): { x: number; z: number; turns: number; fw: number; fd: number; aabb: RoomAABB2D } | null => {
+      if (spec.w > rw - pad * 2 && spec.d > rw - pad * 2) return null;
+      const wallMap: Record<string, 'back' | 'left' | 'right' | 'front'> = { n: 'back', w: 'left', e: 'right', s: 'front' };
+      const preferWalls: ('back' | 'left' | 'right' | 'front')[] =
+        spec.wall && spec.wall !== 'center' ? [wallMap[spec.wall]!, 'back', 'left', 'right', 'front'] : ['back', 'left', 'right', 'front'];
+      const before = occ.obstacles.length;
+      const slot = findWallSlot(occ, `${r.roomId}:${spec.id}`, spec.w, spec.d, {
+        preferWalls: [...new Set(preferWalls)],
+        wallInset: 0.12,
+        pad: 0.12,
+      });
+      // Reject fallback if it collided with any obstacle, door clearance, or room bound.
+      const collides =
+        slot.aabb.minX < r.minX + 0.06 ||
+        slot.aabb.maxX > r.maxX - 0.06 ||
+        slot.aabb.minZ < r.minZ + 0.06 ||
+        slot.aabb.maxZ > r.maxZ - 0.06 ||
+        occ.doorZones.some((d) => overlaps2D(slot.aabb, d, 0.02)) ||
+        occ.obstacles.slice(0, before).some((o) => overlaps2D(slot.aabb, o, 0.02));
+      if (collides) {
+        occ.obstacles.length = before;
+        return null;
       }
-      return null;
+      const turns = (((Math.round(slot.yaw / (Math.PI / 2)) % 4) + 4) % 4) as 0 | 1 | 2 | 3;
+      return { x: slot.x, z: slot.z, turns, fw: slot.w, fd: slot.d, aabb: slot.aabb };
     };
 
     for (const spec of specs) {

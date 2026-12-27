@@ -393,6 +393,8 @@ export interface RoomPropHook {
   id: string;
   label: string;
   roomKinds: readonly string[];
+  /** Optional physical footprint in metres (width × depth) used by RoomSlotSolver to avoid clipping. */
+  footprint?: { w: number; d: number };
   adultOnly?: boolean;
   build: (ctx: RoomPropBuildContext) => RoomPropInstance | null;
 }

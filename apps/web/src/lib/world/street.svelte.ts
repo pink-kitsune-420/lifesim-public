@@ -21,6 +21,7 @@ import {
   discoverPlace,
   enterRoom,
   externalInteractablesOf,
+  furnitureInPlace,
   flightOf,
   jumpOf,
   legsLeft,
@@ -799,11 +800,26 @@ export class StreetState {
     if (!g || !i.target) return;
     const place = g.world.places[g.player.location];
     if (!place) return;
+    const furnIds = furnitureInPlace(g, place.id).map((f) => f.id);
+    const me = this.ctrl?.getPlayer();
+    const outside = !!this.ctrl?.isOutside;
+    const activeHouseRoom = outside && me ? this.ctrl!.getOpenWorld().houseAt(me.x, me.z, me.y) : null;
+    const isOutdoors = outside && !activeHouseRoom;
+    const roomId = activeHouseRoom ? activeHouseRoom.roomId : outside ? null : (this.ctrl?.getZone()?.room.id ?? null);
+    const roomKind = activeHouseRoom
+      ? activeHouseRoom.kind
+      : outside
+        ? null
+        : (this.ctrl?.getZone()?.plan?.templateKind ?? this.ctrl?.getZone()?.room.kind ?? null);
     const ext = externalInteractablesOf({
       game: g,
       placeId: place.id,
+      roomId,
+      roomKind,
+      isOutdoors,
       actorId: g.player.id,
       placeTags: place.tags,
+      furnitureIds: furnIds,
       actorAge: g.player.age,
     }).find((e) => e.id === i.target);
     if (!ext) return;
@@ -812,9 +828,12 @@ export class StreetState {
       const res = ext.onUse({
         game,
         placeId: place.id,
+        roomId,
+        roomKind,
+        isOutdoors,
         actorId: game.player.id,
         placeTags: place.tags,
-        furnitureIds: [],
+        furnitureIds: furnIds,
       });
       if (typeof res === 'string') msg = res;
       else if (res && typeof res.message === 'string') msg = res.message;

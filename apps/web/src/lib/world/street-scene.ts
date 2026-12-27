@@ -11,6 +11,7 @@ import { CraftMesh } from './craft-3d';
 import { buildLandMesh } from './land-mesh';
 import type { OpenWorld, OutdoorChunk, OutdoorObject } from './open-world';
 import { buildPartsMesh, disposeParts, type WorldMaterials } from './prop-mesh';
+import type { PropPart } from './prop-parts';
 import { rideLook, type RideSpec, type RideState } from './vehicles';
 
 /** How far around the player the street is built. */
@@ -19,6 +20,11 @@ const DRAW_RANGE_M = 78;
 /** How far around the player building name signs stay visible. */
 const SIGN_RANGE_M = 55;
 
+/** Distance LOD thresholds for modular buildings (metres). */
+export const LOD_NEAR_M = 30;
+export const LOD_DISPOSE_M = 35;
+export const LOD_FAR_M = 55;
+
 interface QuadBatch {
   items: OutdoorObject[];
   minX: number;
@@ -26,9 +32,11 @@ interface QuadBatch {
   minZ: number;
   maxZ: number;
   batch: THREE.Group;
+  farBatch: THREE.Group | null;
   individuals: { o: OutdoorObject; mesh: THREE.Group }[] | null;
   individualsGroup: THREE.Group | null;
   split: boolean;
+  isFar: boolean;
 }
 
 interface SignEntry {
@@ -97,6 +105,7 @@ export class StreetScene {
   private hiddenSigns: SignEntry[] = [];
   private splitQuads: QuadBatch[] = [];
   private readonly cutMeshes = new Map<string, { key: string; group: THREE.Group }>();
+  private readonly nearMeshes = new Map<string, { o: OutdoorObject; parts: PropPart[]; group: THREE.Group }>();
   private readonly far = new FarMountains();
   private readonly heavens = new Heavens();
   private readonly below: UnderWater;
@@ -202,7 +211,7 @@ export class StreetScene {
         signById.set(o.id, entry);
         group.add(sign);
       }
-      if (o.houseFall !== undefined) {
+      if (o.houseFall !== undefined && !o.lod) {
         const mesh = buildPartsMesh([o], this.mats);
         modular.push({ o, mesh });
         group.add(mesh);
@@ -227,8 +236,19 @@ export class StreetScene {
         maxZ = Math.max(maxZ, o.z + o.d / 2);
       }
       const batch = buildPartsMesh(items, this.mats);
+      const hasFar = items.some((o) => !!o.lod?.far.length);
+      const farBatch = hasFar
+        ? buildPartsMesh(
+            items.map((o) => (o.lod?.far.length ? { ...o, parts: o.lod.far } : o)),
+            this.mats,
+          )
+        : null;
+      if (farBatch) {
+        farBatch.visible = false;
+        group.add(farBatch);
+      }
       group.add(batch);
-      quads.push({ items, minX, maxX, minZ, maxZ, batch, individuals: null, individualsGroup: null, split: false });
+      quads.push({ items, minX, maxX, minZ, maxZ, batch, farBatch, individuals: null, individualsGroup: null, split: false, isFar: false });
     }
     group.traverse((n) => {
       n.userData.skipFlat2D = true;
@@ -261,6 +281,7 @@ export class StreetScene {
     this.hiddenSigns = [];
     const activeSplit = new Set<QuadBatch>();
     const activeCuts = new Set<string>();
+    const keepNear = new Set<string>();
     const feet = { x: target.x, y: target.y - 1, z: target.z };
     const camDir = { x: cam.x - target.x, z: cam.z - target.z };
     const p = new THREE.Vector3();
@@ -271,6 +292,21 @@ export class StreetScene {
         return true;
       }
       return false;
+    };
+    const ensureNearParts = (o: OutdoorObject): { o: OutdoorObject; parts: PropPart[]; group: THREE.Group } | null => {
+      if (!o.lod?.nearBuilder) return null;
+      let entry = this.nearMeshes.get(o.id);
+      if (!entry) {
+        const shell = o.lod.nearBuilder();
+        const interior = o.lod.interiorBuilder ? o.lod.interiorBuilder().parts : [];
+        const parts = interior.length ? [...shell, ...interior] : shell;
+        const group = buildPartsMesh([{ ...o, parts }], this.mats);
+        group.visible = false;
+        this.group.add(group);
+        entry = { o, parts, group };
+        this.nearMeshes.set(o.id, entry);
+      }
+      return entry;
     };
     for (const { quads, modular, signById, group } of this.chunks.values()) {
       for (const { o, mesh } of modular) {
@@ -299,15 +335,48 @@ export class StreetScene {
         }
       }
       for (const q of quads) {
-        if (q.maxX < target.x - 45 || q.minX > target.x + 45 || q.maxZ < target.z - 45 || q.minZ > target.z + 45) continue;
-        let blockedIds: Set<string> | null = null;
-        for (const o of q.items) {
-          if (Math.abs(o.x - target.x) > 45 || Math.abs(o.z - target.z) > 45) continue;
-          if (!blocks(o)) continue;
-          if (!blockedIds) blockedIds = new Set();
-          blockedIds.add(o.id);
+        const qcx = (q.minX + q.maxX) / 2;
+        const qcz = (q.minZ + q.maxZ) / 2;
+        const qDist = Math.hypot(qcx - target.x, qcz - target.z);
+        const farNow =
+          !!q.farBatch && qDist > LOD_FAR_M && Math.max(q.minX - target.x, target.x - q.maxX, q.minZ - target.z, target.z - q.maxZ) > LOD_FAR_M * 0.6;
+        q.isFar = farNow;
+        const nearIds = new Set<string>();
+        const blockedIds = new Set<string>();
+        const checkRange = Math.max(45, LOD_NEAR_M + 16);
+        if (
+          q.maxX >= target.x - checkRange &&
+          q.minX <= target.x + checkRange &&
+          q.maxZ >= target.z - checkRange &&
+          q.minZ <= target.z + checkRange
+        ) {
+          for (const o of q.items) {
+            const dx = Math.abs(o.x - target.x);
+            const dz = Math.abs(o.z - target.z);
+            const dist = Math.hypot(dx, dz);
+            const insideXZ = dx < o.w / 2 - 0.05 && dz < o.d / 2 - 0.05;
+            const isBlocked = dx <= 45 && dz <= 45 && blocks(o);
+            const isNear = !!o.lod?.nearBuilder && dist <= LOD_NEAR_M;
+            const keepExistingNear = !!o.lod?.nearBuilder && this.nearMeshes.has(o.id) && dist <= LOD_DISPOSE_M;
+            if (isBlocked && o.solid && !insideXZ) {
+              // Hide solid exterior occluders cleanly instead of peeling open non-walkable interiors.
+              blockedIds.add(o.id);
+              if (keepExistingNear) keepNear.add(o.id);
+            } else if (isNear || keepExistingNear || (isBlocked && !!o.lod?.nearBuilder)) {
+              nearIds.add(o.id);
+              keepNear.add(o.id);
+            } else if (isBlocked) {
+              blockedIds.add(o.id);
+            }
+          }
         }
-        if (!blockedIds) continue;
+        if (nearIds.size === 0 && blockedIds.size === 0) {
+          if (q.farBatch) {
+            q.farBatch.visible = farNow;
+            q.batch.visible = !farNow;
+          }
+          continue;
+        }
         activeSplit.add(q);
         if (!q.individuals || !q.individualsGroup) {
           const ig = new THREE.Group();
@@ -328,30 +397,82 @@ export class StreetScene {
         }
         if (!q.split) {
           q.batch.visible = false;
+          if (q.farBatch) q.farBatch.visible = false;
           q.individualsGroup.visible = true;
           q.split = true;
         }
         for (const ind of q.individuals) {
-          if (!blockedIds.has(ind.o.id)) continue;
+          if (blockedIds.has(ind.o.id)) {
+            ind.mesh.visible = false;
+            this.hidden.push(ind.mesh);
+            const s = signById.get(ind.o.id);
+            if (s) {
+              s.mesh.visible = false;
+              this.hiddenSigns.push(s);
+            }
+            continue;
+          }
+          if (!nearIds.has(ind.o.id)) continue;
+          const near = ensureNearParts(ind.o);
+          if (!near) continue;
           ind.mesh.visible = false;
           this.hidden.push(ind.mesh);
-          const s = signById.get(ind.o.id);
-          if (s) {
-            s.mesh.visible = false;
-            this.hiddenSigns.push(s);
+          const cut = splitHouseCut({ ...ind.o, parts: near.parts }, feet, camDir);
+          if (cut) {
+            near.group.visible = false;
+            activeCuts.add(ind.o.id);
+            const s = signById.get(ind.o.id);
+            if (s) {
+              s.mesh.visible = false;
+              this.hiddenSigns.push(s);
+            }
+            const prev = this.cutMeshes.get(ind.o.id);
+            if (prev?.key === cut.key) {
+              prev.group.visible = true;
+            } else {
+              if (prev) {
+                this.group.remove(prev.group);
+                disposeParts(prev.group);
+              }
+              const cutGroup = buildPartsMesh([{ ...ind.o, parts: [...cut.behind, ...cut.front] }], this.mats);
+              this.group.add(cutGroup);
+              this.cutMeshes.set(ind.o.id, { key: cut.key, group: cutGroup });
+            }
+          } else {
+            near.group.visible = true;
           }
         }
       }
     }
     for (const q of this.splitQuads) {
       if (activeSplit.has(q)) continue;
-      q.batch.visible = true;
+      if (q.farBatch) {
+        q.farBatch.visible = q.isFar;
+        q.batch.visible = !q.isFar;
+      } else {
+        q.batch.visible = true;
+      }
       if (q.individualsGroup) q.individualsGroup.visible = false;
       q.split = false;
     }
     this.splitQuads = [...activeSplit];
     for (const [id, entry] of this.cutMeshes) {
-      if (!activeCuts.has(id)) entry.group.visible = false;
+      if (!activeCuts.has(id)) {
+        entry.group.visible = false;
+      }
+    }
+    // Dispose lazy near+interior meshes once player leaves the hysteresis radius (LOD_DISPOSE_M).
+    for (const [id, entry] of this.nearMeshes) {
+      if (keepNear.has(id)) continue;
+      this.group.remove(entry.group);
+      disposeParts(entry.group);
+      this.nearMeshes.delete(id);
+      const cut = this.cutMeshes.get(id);
+      if (cut) {
+        this.group.remove(cut.group);
+        disposeParts(cut.group);
+        this.cutMeshes.delete(id);
+      }
     }
   }
 
@@ -451,6 +572,22 @@ export class StreetScene {
         this.cutMeshes.delete(b.o.id);
       }
     }
+    for (const q of built.quads) {
+      for (const o of q.items) {
+        const near = this.nearMeshes.get(o.id);
+        if (near) {
+          this.group.remove(near.group);
+          disposeParts(near.group);
+          this.nearMeshes.delete(o.id);
+        }
+        const cut = this.cutMeshes.get(o.id);
+        if (cut) {
+          this.group.remove(cut.group);
+          disposeParts(cut.group);
+          this.cutMeshes.delete(o.id);
+        }
+      }
+    }
     this.splitQuads = this.splitQuads.filter((q) => !built.quads.includes(q));
     this.hiddenSigns = this.hiddenSigns.filter((s) => !built.signs.includes(s));
     disposeParts(built.group);
@@ -458,6 +595,11 @@ export class StreetScene {
   }
 
   dispose(): void {
+    for (const near of this.nearMeshes.values()) {
+      this.group.remove(near.group);
+      disposeParts(near.group);
+    }
+    this.nearMeshes.clear();
     for (const cut of this.cutMeshes.values()) {
       this.group.remove(cut.group);
       disposeParts(cut.group);

@@ -1454,18 +1454,32 @@ export function draftOutlineParts(h: House, fall: number, activeId?: string): Pr
  * Returns `null` when the player is clear of the house (or standing on top of the roof).
  */
 export function splitHouseCut(
-  o: { x: number; y: number; z: number; w: number; d: number; h: number; parts: PropPart[]; houseFall?: number },
+  o: {
+    x: number;
+    y: number;
+    z: number;
+    w: number;
+    d: number;
+    h: number;
+    parts: PropPart[];
+    solid?: boolean;
+    houseFall?: number;
+    blueprint?: { storeyH: number };
+  },
   who: { x: number; y: number; z: number },
   camDir: { x: number; z: number },
 ): { behind: PropPart[]; front: PropPart[]; level: number; key: string } | null {
   const fall = o.houseFall ?? 0;
   const base = plinthOf(fall);
+  const storeyH = o.blueprint?.storeyH ?? STOREY;
   const dx = who.x - o.x;
   const dz = who.z - o.z;
   const insideXZ = Math.abs(dx) < o.w / 2 - 0.05 && Math.abs(dz) < o.d / 2 - 0.05;
+  // Solid non-walkable exterior buildings (e.g., infill houses) never peel open into interior furniture dioramas outdoors.
+  if (o.solid && !insideXZ) return null;
   const roofParts = o.parts.filter((p) => p.houseLayer?.role === 'roof');
   if (roofParts.length > 0) {
-    const maxRoofY = roofParts.reduce((m, p) => Math.max(m, o.y + p.y + p.h), o.y + base + STOREY);
+    const maxRoofY = roofParts.reduce((m, p) => Math.max(m, o.y + p.y + p.h), o.y + base + storeyH);
     // Standing on top of the roof: keep the whole house and roof 100% solid underneath.
     if (insideXZ && who.y >= maxRoofY - 0.65) return null;
   } else if (insideXZ && who.y >= o.y + o.h - 0.15) {
@@ -1479,7 +1493,7 @@ export function splitHouseCut(
         Math.abs(who.x - (o.x + p.x)) <= p.w / 2 + 0.15 &&
         Math.abs(who.z - (o.z + p.z)) <= p.d / 2 + 0.15 &&
         who.y >= o.y + p.y + (p.s === 'gable' ? 0.1 : -0.15) &&
-        who.y >= o.y + base + p.houseLayer!.level * STOREY - 0.1,
+        who.y >= o.y + base + p.houseLayer!.level * storeyH - 0.1,
     )
   ) {
     return null;
@@ -1499,7 +1513,7 @@ export function splitHouseCut(
     })();
   if (!insideXZ && !behindWall) return null;
 
-  const level = Math.max(0, Math.floor((who.y - o.y - base + 0.4) / STOREY));
+  const level = Math.max(0, Math.floor((who.y - o.y - base + 0.4) / storeyH));
   const behind: PropPart[] = [];
   const front: PropPart[] = [];
 
@@ -1510,13 +1524,31 @@ export function splitHouseCut(
       if (layer.role === 'floor' && layer.level > level) continue;
       if (layer.role === 'wall' && layer.level > level) continue;
       if (layer.role === 'wall' && layer.level === level) {
-        // Compute signed distance along camera direction from player to this wall part's plane.
         const px = o.x + p.x;
         const pz = o.z + p.z;
         const along = (px - who.x) * nx + (pz - who.z) * nz;
         const isWallFacingCam = (p.w > p.d && Math.abs(nz) > Math.abs(nx)) || (p.d > p.w && Math.abs(nx) > Math.abs(nz));
-        // Hide exterior/near walls standing between the player and the camera; keep side walls and back walls solid.
-        if (along > 0.2 && (layer.ext || isWallFacingCam)) continue;
+        if (layer.ext) {
+          const onSouth = p.z > o.d / 2 - 0.65;
+          const onNorth = p.z < -o.d / 2 + 0.65;
+          const onEast = p.x > o.w / 2 - 0.65;
+          const onWest = p.x < -o.w / 2 + 0.65;
+          const onCorner = (onSouth || onNorth) && (onEast || onWest);
+          const horizFace = (onSouth && nz > 0.15) || (onNorth && nz < -0.15);
+          const vertFace = (onEast && nx > 0.15) || (onWest && nx < -0.15);
+          if (onCorner) {
+            const straight = Math.abs(nx) < 0.25 || Math.abs(nz) < 0.25;
+            if (straight ? horizFace || vertFace : horizFace && vertFace) continue;
+          } else if (onSouth || onNorth || onEast || onWest) {
+            // Cull whole exterior faces pointing toward the camera so far/back walls never half-strip.
+            if (horizFace || vertFace) continue;
+          } else if (along > 0.2 && isWallFacingCam) {
+            // Fallback for interior-offset exterior walls on irregular player-built footprints.
+            continue;
+          }
+        } else if (along > 0.6 && isWallFacingCam) {
+          continue;
+        }
       }
     }
     const along = (o.x + p.x - who.x) * nx + (o.z + p.z - who.z) * nz;
