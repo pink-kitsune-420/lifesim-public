@@ -61,6 +61,7 @@ interface NearEntry {
 
 interface SignEntry {
   o: OutdoorObject;
+  label: string;
   mesh: THREE.Mesh;
   visibleByDist: boolean;
 }
@@ -85,34 +86,12 @@ export function signSpot(o: Pick<OutdoorObject, 'parts' | 'd'>, side: 1 | -1): {
   return { x: board.x, y: board.y + board.h / 2, z: board.z + side * (board.d / 2 + 0.03) };
 }
 
-function signMesh(o: OutdoorObject, chunk: OutdoorChunk): THREE.Mesh | null {
-  if (!o.label || o.kind !== 'building' || typeof document === 'undefined') return null;
-  const canvas = document.createElement('canvas');
-  canvas.width = 256;
-  canvas.height = 32;
-  const ctx = canvas.getContext('2d');
-  if (!ctx) return null;
-  ctx.fillStyle = '#fff3d6';
-  ctx.font = '700 22px Georgia, serif';
-  ctx.textAlign = 'center';
-  ctx.textBaseline = 'middle';
-  ctx.fillText(o.label, 128, 17, 244);
-  const map = new THREE.CanvasTexture(canvas);
-  map.colorSpace = THREE.SRGBColorSpace;
-  map.anisotropy = 4;
-  const w = Math.min(o.w - 0.8, 5.6);
-  const mesh = new THREE.Mesh(new THREE.PlaneGeometry(w, w * (32 / 256)), new THREE.MeshBasicMaterial({ map, transparent: true }));
-  const door = chunk.doors.find((d) => d.placeId === o.placeId);
-  const side = door && door.z < o.z ? (-1 as const) : (1 as const);
-  const at = signSpot(o, side);
-  mesh.position.set(o.x + at.x, o.y + at.y, o.z + at.z);
-  if (side < 0) mesh.rotation.y = Math.PI;
-  return mesh;
-}
-
 /** The 3D street: builds chunks as the player nears them and drops the ones left behind. */
 export class StreetScene {
   readonly group = new THREE.Group();
+  private readonly signsGroup = new THREE.Group();
+  private readonly signGeo = new THREE.PlaneGeometry(1, 1);
+  private readonly signMatPool = new Map<string, { mat: THREE.MeshBasicMaterial; tex: THREE.CanvasTexture; refs: number }>();
   private readonly chunks = new Map<string, BuiltChunk>();
   private rideMesh: THREE.Group | null = null;
   private craft: CraftMesh | null = null;
@@ -189,12 +168,68 @@ export class StreetScene {
     return { chunks: this.chunks.size, nearMeshes: this.nearMeshes.size, splitQuads: this.splitQuads.length };
   }
 
+  getSignPoolStats(): { uniqueMaterials: number; activeSigns: number } {
+    let activeSigns = 0;
+    for (const p of this.signMatPool.values()) activeSigns += p.refs;
+    return { uniqueMaterials: this.signMatPool.size, activeSigns };
+  }
+
+  private acquireSignMesh(o: OutdoorObject, chunk: OutdoorChunk): THREE.Mesh | null {
+    if (!o.label || o.kind !== 'building' || typeof document === 'undefined') return null;
+    let pooled = this.signMatPool.get(o.label);
+    if (!pooled) {
+      const canvas = document.createElement('canvas');
+      canvas.width = 256;
+      canvas.height = 32;
+      const ctx = canvas.getContext('2d');
+      if (!ctx) return null;
+      ctx.fillStyle = '#fff3d6';
+      ctx.font = '700 22px Georgia, serif';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(o.label, 128, 17, 244);
+      const tex = new THREE.CanvasTexture(canvas);
+      tex.colorSpace = THREE.SRGBColorSpace;
+      tex.anisotropy = 4;
+      const mat = new THREE.MeshBasicMaterial({ map: tex, transparent: true });
+      pooled = { mat, tex, refs: 0 };
+      this.signMatPool.set(o.label, pooled);
+    }
+    pooled.refs++;
+    const w = Math.min(o.w - 0.8, 5.6);
+    const mesh = new THREE.Mesh(this.signGeo, pooled.mat);
+    mesh.scale.set(w, w * (32 / 256), 1);
+    const door = chunk.doors.find((d) => d.placeId === o.placeId);
+    const side = door && door.z < o.z ? (-1 as const) : (1 as const);
+    const at = signSpot(o, side);
+    mesh.position.set(o.x + at.x, o.y + at.y, o.z + at.z);
+    if (side < 0) mesh.rotation.y = Math.PI;
+    mesh.userData.skipFlat2D = true;
+    mesh.matrixAutoUpdate = false;
+    mesh.updateMatrix();
+    this.signsGroup.add(mesh);
+    return mesh;
+  }
+
+  private releaseSignMesh(entry: SignEntry): void {
+    this.signsGroup.remove(entry.mesh);
+    const pooled = this.signMatPool.get(entry.label);
+    if (!pooled) return;
+    pooled.refs--;
+    if (pooled.refs <= 0) {
+      pooled.tex.dispose();
+      pooled.mat.dispose();
+      this.signMatPool.delete(entry.label);
+    }
+  }
+
   /** The materials are shared with the rooms; whoever made them disposes them. */
   constructor(private readonly mats: WorldMaterials) {
     this.group.name = 'world_street';
+    this.signsGroup.name = 'street_signs';
     this.below = new UnderWater(mats);
     this.cover = new GroundCover3D(mats);
-    this.group.add(this.cover.group, this.far.group, this.heavens.group, this.below.group);
+    this.group.add(this.signsGroup, this.cover.group, this.far.group, this.heavens.group, this.below.group);
   }
 
   /** Bring the streets around a point up to date. Returns true when something was added or removed. */
@@ -292,12 +327,11 @@ export class StreetScene {
     const quadBuckets = new Map<string, OutdoorObject[]>();
     for (const o of c.objects) {
       if (o.kind !== 'building') continue;
-      const sign = signMesh(o, c);
+      const sign = this.acquireSignMesh(o, c);
       if (sign) {
-        const entry: SignEntry = { o, mesh: sign, visibleByDist: true };
+        const entry: SignEntry = { o, label: o.label!, mesh: sign, visibleByDist: true };
         signs.push(entry);
         signById.set(o.id, entry);
-        group.add(sign);
       }
       if (o.houseFall !== undefined && !o.lod) {
         const mesh = buildPartsMesh([o], this.mats, { detail: this.meshDetail });
@@ -773,11 +807,7 @@ export class StreetScene {
       built.group.remove(built.light);
       this.lamps.drop(built.light);
     }
-    for (const s of built.signs) {
-      const m = s.mesh.material as THREE.MeshBasicMaterial;
-      m.map?.dispose();
-      m.dispose();
-    }
+    for (const s of built.signs) this.releaseSignMesh(s);
     for (const b of built.modular) {
       const cut = this.cutMeshes.get(b.o.id);
       if (cut) {
@@ -835,6 +865,12 @@ export class StreetScene {
     this.below.dispose();
     for (const b of this.chunks.values()) this.drop(b);
     this.chunks.clear();
+    for (const pooled of this.signMatPool.values()) {
+      pooled.tex.dispose();
+      pooled.mat.dispose();
+    }
+    this.signMatPool.clear();
+    this.signGeo.dispose();
     if (this.rideMesh) disposeParts(this.rideMesh);
   }
 }

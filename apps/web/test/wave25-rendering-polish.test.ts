@@ -156,10 +156,15 @@ describe('Wave 2.5 rendering & walk-in polish regressions', () => {
     for (const front of ['south', 'north'] as const) {
       const bp = blueprintFor({ id: `door-${front}`, category: 'home', placeKind: 'home', kit: 'modern', w: 9, d: 7, storeys: 1, front });
       const specs = modularDoorSpecs({ id: `b-${front}`, x: 0, y: 0, z: 0, blueprint: bp });
-      for (const ds of specs) {
+      const extSpecs = specs.filter((ds) => !ds.interior);
+      expect(extSpecs.length).toBeGreaterThanOrEqual(1);
+      for (const ds of extSpecs) {
         const tipX = ds.hingeX + ds.w * Math.cos(ds.openYaw);
         const tipZ = ds.hingeZ - ds.w * Math.sin(ds.openYaw);
         expect(Math.hypot(tipX, tipZ)).toBeLessThan(Math.hypot(ds.x, ds.z));
+      }
+      for (const ds of specs.filter((d) => d.interior)) {
+        expect(Math.abs(ds.openYaw - ds.closedYaw)).toBeGreaterThan(1.0);
       }
     }
   });
@@ -226,7 +231,7 @@ describe('Wave 2.5 rendering & walk-in polish regressions', () => {
     expect(interior.placedAABBs.some((a) => a.id.startsWith('folding'))).toBe(true);
   });
 
-  it('culls level-0 interior partitions and camera-facing exterior walls on level-1 cutaway', () => {
+  it('culls level-0 interior partitions and level-1 camera-facing exterior walls while keeping level-0 shell solid', () => {
     const bp = blueprintFor({
       id: 'home-cut-lv1',
       placeId: 'home',
@@ -248,8 +253,12 @@ describe('Wave 2.5 rendering & walk-in polish regressions', () => {
     expect(cut!.level).toBe(1);
     const kept = [...cut!.behind, ...cut!.front];
     expect(kept.some((p) => p.houseLayer?.role === 'wall' && !p.houseLayer.ext && p.houseLayer.level === 0)).toBe(false);
-    expect(kept.some((p) => p.houseLayer?.role === 'wall' && p.houseLayer.ext && p.houseLayer.level === 0 && p.z > bp.footprint.d / 2 - 0.65)).toBe(
+    // Active level (1) camera-facing south wall is cut away; lower level (0) exterior shell stays solid (21be438).
+    expect(kept.some((p) => p.houseLayer?.role === 'wall' && p.houseLayer.ext && p.houseLayer.level === 1 && p.z > bp.footprint.d / 2 - 0.65)).toBe(
       false,
+    );
+    expect(kept.some((p) => p.houseLayer?.role === 'wall' && p.houseLayer.ext && p.houseLayer.level === 0 && p.z > bp.footprint.d / 2 - 0.65)).toBe(
+      true,
     );
   });
 });

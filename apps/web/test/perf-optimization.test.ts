@@ -14,7 +14,10 @@ import { buildProceduralAnimeRig } from '../src/lib/rig3d';
 import { orderFrom, orderParts } from '../src/components/world/paint-spin-2d';
 import { inHaze, paintOrder } from '../src/components/world/prop-paint-2d';
 import { perfProfiler } from '../src/lib/perf-profiler';
-import { resolvePerfProfile } from '../src/lib/perf-presets';
+import { resolvePerfProfile, shadowIntervalMs } from '../src/lib/perf-presets';
+import { isWorldClothedFastPath } from '../src/components/world/world-stage-state';
+import { ANATOMY_DETAIL_PRESETS } from '../src/lib/rig3d/anatomy-detail';
+import { Traffic } from '@lifesim/bundled';
 import type { WorldAABB } from '../src/lib/world/world-interfaces';
 
 function makeRng(seed: number): () => number {
@@ -494,5 +497,97 @@ describe('perf optimization parity & profiler', () => {
     expect(puppet.root.position.x).toBeCloseTo(2, 5);
     puppet.update(2, 0, 4, 0.5, 0, 1.2, 'sit');
     puppet.dispose();
+  });
+
+  it('enforces isWorldClothedFastPath strictly and skips organs/morphs on worldClothed rigs', () => {
+    const base = rigPaletteFromVisualSpec(
+      { topStyle: 'hoodie', bottomStyle: 'jeans', shoeStyle: 'sneakers' },
+      { actorId: 'wc-1', age: 27, dressState: 'clothed' },
+    );
+    expect(isWorldClothedFastPath(base, false)).toBe(true);
+    expect(isWorldClothedFastPath({ ...base, dressState: 'basewear' }, false)).toBe(false);
+    expect(isWorldClothedFastPath({ ...base, dressState: 'uncensored' }, true)).toBe(false);
+    expect(isWorldClothedFastPath({ ...base, topStyle: 'none' }, false)).toBe(false);
+    expect(isWorldClothedFastPath({ ...base, topStyle: 'lingerie-lace' }, true)).toBe(false);
+    expect(isWorldClothedFastPath({ ...base, bottomStyle: 'bikini' }, false)).toBe(false);
+    expect(isWorldClothedFastPath({ ...base, bottomStyle: 'underwear' }, false)).toBe(false);
+    expect(isWorldClothedFastPath({ ...base, topStyle: 'topless' }, true)).toBe(false);
+    expect(isWorldClothedFastPath({ ...base, bottomStyle: 'bottomless' }, true)).toBe(false);
+    expect(isWorldClothedFastPath({ ...base, surfaceMedium: 'translucent-gel' }, false)).toBe(false);
+    expect(isWorldClothedFastPath({ ...base, ...({ inspectOrgans: true } as object) }, false)).toBe(false);
+    expect(isWorldClothedFastPath({ ...base, ...({ skeletal: true } as object) }, false)).toBe(false);
+
+    const rig = buildProceduralAnimeRig(base, undefined, { detailPreset: ANATOMY_DETAIL_PRESETS.low, worldClothed: true });
+    let organs = 0;
+    rig.root.traverse((o) => {
+      if ((o as THREE.Mesh).isMesh && /^organ_/i.test(o.name)) organs++;
+    });
+    expect(organs).toBe(0);
+    const stats = rig.getAnatomyFrameStats?.();
+    expect(stats?.morphTargets ?? 0).toBe(0);
+    expect(stats?.morphBytes ?? 0).toBe(0);
+    for (let i = 0; i < 6; i++) rig.update?.(0.016, i * 0.016);
+    rig.dispose();
+  });
+
+  it('resolves shadowCadence preset defaults, intervals, and overrides cleanly', () => {
+    expect(resolvePerfProfile('high').shadowCadence).toBe('60');
+    expect(resolvePerfProfile('balanced').shadowCadence).toBe('30');
+    expect(resolvePerfProfile('low').shadowCadence).toBe('15');
+    expect(resolvePerfProfile('balanced', { shadowCadence: 'idle' }).shadowCadence).toBe('idle');
+    expect(shadowIntervalMs('60', 'balanced')).toBe(0);
+    expect(shadowIntervalMs('30', 'balanced')).toBe(33);
+    expect(shadowIntervalMs('15', 'balanced')).toBe(66);
+    expect(shadowIntervalMs('idle', 'balanced')).toBe(100);
+    expect(shadowIntervalMs('auto', 'high')).toBe(0);
+    expect(shadowIntervalMs('auto', 'balanced')).toBe(33);
+    expect(shadowIntervalMs('auto', 'low')).toBe(66);
+  });
+
+  it('keeps Traffic.step deterministic with corridor culling and zero game.rng drift', () => {
+    const { game: g1 } = makeCity();
+    const { game: g2 } = makeCity();
+    const t1 = new Traffic(g1.world, 42);
+    const t2 = new Traffic(g2.world, 42);
+    for (let i = 0; i < 40; i++) {
+      t1.step(0.05, { x: 0, z: 0 }, [{ x: 2, z: 2, r: 0.4 }], 9);
+      t2.step(0.05, { x: 0, z: 0 }, [{ x: 2, z: 2, r: 0.4 }], 9);
+    }
+    expect(t1.cars.length).toBeGreaterThan(5);
+    expect(t1.cars.map((c) => [c.id, +c.x.toFixed(4), +c.z.toFixed(4), +c.speed.toFixed(4)])).toEqual(
+      t2.cars.map((c) => [c.id, +c.x.toFixed(4), +c.z.toFixed(4), +c.speed.toFixed(4)]),
+    );
+    expect(g1.world.seed).toBe(g2.world.seed);
+  });
+
+  it('runs cold orderFrom across 40 Linden City buildings in under 45 ms', () => {
+    const { open, ctrl } = makeCity();
+    const p = ctrl.getPlayer();
+    const bldgs = open
+      .near(p.x, p.z, 78)
+      .flatMap((c) => c.objects)
+      .filter((o) => o.kind === 'building')
+      .slice(0, 40);
+    expect(bldgs.length).toBeGreaterThanOrEqual(20);
+    const t0 = performance.now();
+    for (const b of bldgs) orderFrom(b.parts, 1, 1);
+    const ms = performance.now() - t0;
+    expect(ms).toBeLessThan(45);
+  });
+
+  it('pools StreetScene building sign materials/geometry and cleans up on dispose', () => {
+    const { open, ctrl } = makeCity();
+    const p = ctrl.getPlayer();
+    const mats = createWorldMaterials({ cel: false, ink: '#24242c' });
+    const street = new StreetScene(mats);
+    const stats0 = street.getSignPoolStats();
+    expect(stats0.uniqueMaterials).toBe(0);
+    expect(stats0.activeSigns).toBe(0);
+    street.update(open, p.x, p.z);
+    street.dispose();
+    const statsAfter = street.getSignPoolStats();
+    expect(statsAfter.uniqueMaterials).toBe(0);
+    expect(statsAfter.activeSigns).toBe(0);
+    mats.dispose();
   });
 });
