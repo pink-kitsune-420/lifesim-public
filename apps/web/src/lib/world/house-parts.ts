@@ -1470,7 +1470,13 @@ export function splitHouseCut(
     parts: PropPart[];
     solid?: boolean;
     houseFall?: number;
-    blueprint?: { storeyH: number };
+    blueprint?: {
+      storeyH: number;
+      massing?: {
+        hasCourtyard?: boolean;
+        volumes: readonly { id: string; kind: string; x: number; z: number; w: number; d: number; isVoid?: boolean }[];
+      };
+    };
   },
   who: { x: number; y: number; z: number },
   camDir: { x: number; z: number },
@@ -1523,10 +1529,32 @@ export function splitHouseCut(
   const behind: PropPart[] = [];
   const front: PropPart[] = [];
 
+  // Per-wing cutaway roof culling for multi-volume buildings (castles, courtyard mansions, courthouses, rail depots).
+  const volumes = o.blueprint?.massing?.volumes;
+  const multiVolume = !!volumes && volumes.length > 1;
+  const culledRoofVols = new Set<string>();
+  if (multiVolume && volumes) {
+    const localX = who.x - o.x;
+    const localZ = who.z - o.z;
+    for (const v of volumes) {
+      if (v.isVoid || v.kind === 'courtyard') continue;
+      const insideVol = Math.abs(localX - v.x) <= v.w / 2 + 0.35 && Math.abs(localZ - v.z) <= v.d / 2 + 0.35;
+      // Cull roof of the wing containing the player OR any wing lying between the player and the camera.
+      const toVolX = v.x - localX;
+      const toVolZ = v.z - localZ;
+      const alongVol = toVolX * nx + toVolZ * nz;
+      const perpVol = Math.abs(toVolX * -nz + toVolZ * nx);
+      const blocksCam = alongVol > -0.5 && alongVol < Math.max(o.w, o.d) && perpVol < Math.max(v.w, v.d) * 0.65;
+      if (insideVol || blocksCam) culledRoofVols.add(v.id);
+    }
+  }
+
   for (const p of o.parts) {
     const layer = p.houseLayer;
     if (layer) {
-      if (layer.role === 'roof') continue;
+      if (layer.role === 'roof') {
+        if (!multiVolume || !layer.volumeId || culledRoofVols.has(layer.volumeId)) continue;
+      }
       if (layer.facadeOnly && insideXZ) continue;
       if (layer.role === 'stair' && layer.level > level) continue;
       if (layer.role === 'floor' && layer.level > level) continue;
@@ -1538,21 +1566,26 @@ export function splitHouseCut(
         const along = (px - who.x) * nx + (pz - who.z) * nz;
         const isWallFacingCam = (p.w > p.d && Math.abs(nz) > Math.abs(nx)) || (p.d > p.w && Math.abs(nx) > Math.abs(nz));
         if (layer.ext && layer.level === level) {
-          const onSouth = p.z > o.d / 2 - 0.65;
-          const onNorth = p.z < -o.d / 2 + 0.65;
-          const onEast = p.x > o.w / 2 - 0.65;
-          const onWest = p.x < -o.w / 2 + 0.65;
-          const onCorner = (onSouth || onNorth) && (onEast || onWest);
-          const horizFace = (onSouth && nz > 0.15) || (onNorth && nz < -0.15);
-          const vertFace = (onEast && nx > 0.15) || (onWest && nx < -0.15);
-          if (onCorner) {
-            if (horizFace || vertFace) continue;
-          } else if (onSouth || onNorth || onEast || onWest) {
-            // Cull whole exterior faces pointing toward the camera so far/back walls never half-strip.
-            if (horizFace || vertFace) continue;
-          } else if (along > 0.2 && (isWallFacingCam || Math.max(p.w, p.d) <= 0.36)) {
-            // Fallback for interior-offset exterior walls and narrow trim/jamb/mullion pieces on culled walls.
-            continue;
+          if (layer.outNx !== undefined && layer.outNz !== undefined) {
+            // Radial / per-wing outward-normal cutaway: hides camera-facing arcs while preserving back arcs 100%.
+            if (layer.outNx * nx + layer.outNz * nz > 0.18) continue;
+          } else {
+            const onSouth = p.z > o.d / 2 - 0.65;
+            const onNorth = p.z < -o.d / 2 + 0.65;
+            const onEast = p.x > o.w / 2 - 0.65;
+            const onWest = p.x < -o.w / 2 + 0.65;
+            const onCorner = (onSouth || onNorth) && (onEast || onWest);
+            const horizFace = (onSouth && nz > 0.15) || (onNorth && nz < -0.15);
+            const vertFace = (onEast && nx > 0.15) || (onWest && nx < -0.15);
+            if (onCorner) {
+              if (horizFace || vertFace) continue;
+            } else if (onSouth || onNorth || onEast || onWest) {
+              // Cull whole exterior faces pointing toward the camera so far/back walls never half-strip.
+              if (horizFace || vertFace) continue;
+            } else if (along > 0.2 && (isWallFacingCam || Math.max(p.w, p.d) <= 0.36)) {
+              // Fallback for interior-offset exterior walls and narrow trim/jamb/mullion pieces on culled walls.
+              continue;
+            }
           }
         }
       }

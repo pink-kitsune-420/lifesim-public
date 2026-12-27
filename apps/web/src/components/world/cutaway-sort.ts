@@ -2,7 +2,7 @@ import type { PropPart } from '../../lib/world/prop-parts';
 
 export const WALL_SHELL_T = 0.22;
 
-export type WallSide = 'n' | 's' | 'w' | 'e' | 'other';
+export type WallSide = 'n' | 's' | 'w' | 'e' | 'radial' | 'other';
 
 export interface SolidBox {
   x: number;
@@ -24,6 +24,7 @@ export interface CutawayPartGroup {
 export interface CutawayWallGroup extends CutawayPartGroup {
   side: WallSide;
   level: number;
+  volumeId?: string;
 }
 
 export interface DecomposedCutaway {
@@ -87,16 +88,22 @@ export function decomposeCutawayLayers(
   const allParts = [...cut.behind, ...cut.front];
   const floorParts: PropPart[] = [];
   const upperFloorGroups: CutawayPartGroup[] = [];
-  const wallBuckets = new Map<string, { level: number; side: WallSide; parts: PropPart[] }>();
+  const wallBuckets = new Map<string, { level: number; side: WallSide; volumeId?: string; octant?: number; parts: PropPart[] }>();
   const partitionParts: PropPart[] = [];
   const stairParts: PropPart[] = [];
   const interiorParts: PropPart[] = [];
 
-  const pushWall = (level: number, side: WallSide, p: PropPart) => {
-    const key = `${level}:${side}`;
+  const pushWall = (level: number, side: WallSide, p: PropPart, volumeId?: string, octant?: number) => {
+    const key = octant !== undefined ? `${level}:rad:${octant}:${volumeId ?? 'main'}` : volumeId && volumeId !== 'main' ? `${level}:${side}:${volumeId}` : `${level}:${side}`;
     let entry = wallBuckets.get(key);
     if (!entry) {
-      entry = { level, side, parts: [] };
+      entry = {
+        level,
+        side,
+        ...(volumeId ? { volumeId } : {}),
+        ...(octant !== undefined ? { octant } : {}),
+        parts: [],
+      };
       wallBuckets.set(key, entry);
     }
     entry.parts.push(p);
@@ -148,12 +155,18 @@ export function decomposeCutawayLayers(
     } else if (hl?.role === 'floor' && lv === 0 && p.h <= 0.03 && p.y <= floorTopY + 0.03) {
       floorParts.push(p);
     } else if (hl?.role === 'wall' && hl.ext) {
-      let side: WallSide = 'other';
-      if (p.z < -o.d / 2 + 0.65) side = 'n';
-      else if (p.z > o.d / 2 - 0.65) side = 's';
-      else if (p.x < -o.w / 2 + 0.65) side = 'w';
-      else if (p.x > o.w / 2 - 0.65) side = 'e';
-      pushWall(lv, side, p);
+      if (hl.outNx !== undefined || hl.outNz !== undefined) {
+        const ang = Math.atan2(hl.outNz ?? 0, hl.outNx ?? 0);
+        const oct = ((Math.round((ang / (Math.PI * 2)) * 8) % 8) + 8) % 8;
+        pushWall(lv, 'radial', p, hl.volumeId, oct);
+      } else {
+        let side: WallSide = 'other';
+        if (p.z < -o.d / 2 + 0.65) side = 'n';
+        else if (p.z > o.d / 2 - 0.65) side = 's';
+        else if (p.x < -o.w / 2 + 0.65) side = 'w';
+        else if (p.x > o.w / 2 - 0.65) side = 'e';
+        pushWall(lv, side, p, hl.volumeId);
+      }
     } else if (hl?.role === 'wall' && !hl.ext) {
       partitionParts.push(p);
     } else if (hl?.role === 'stair') {
@@ -165,15 +178,15 @@ export function decomposeCutawayLayers(
     }
   }
 
-  // Clamp each exterior wall bucket strictly to its storey band and exterior perimeter shell
-  // so window sills, pilasters, and trims never overlap interior furniture/stair AABBs or upper slabs in `orderFrom`.
+  // Clamp legacy single-box cardinal exterior wall buckets strictly to their storey band and outer shell.
+  // Radial/per-wing buckets keep their tight `groupBounds` so courtyard & curved walls sort accurately.
   const wallGroups: CutawayWallGroup[] = [];
-  const sides: readonly WallSide[] = ['n', 's', 'w', 'e', 'other'];
-  for (let lv = 0; lv <= cut.level; lv++) {
-    for (const side of sides) {
-      const entry = wallBuckets.get(`${lv}:${side}`);
-      if (!entry || !entry.parts.length) continue;
-      let { minX, maxX, minY, maxY, minZ, maxZ } = groupBounds(o, entry.parts, underfoot);
+  for (const entry of wallBuckets.values()) {
+    if (!entry.parts.length) continue;
+    const { level: lv, side, volumeId } = entry;
+    const isPerWing = side === 'radial' || (volumeId !== undefined && volumeId !== 'main');
+    let { minX, maxX, minY, maxY, minZ, maxZ } = groupBounds(o, entry.parts, underfoot);
+    if (!isPerWing) {
       if (side === 'n') {
         minZ = o.z - o.d / 2;
         maxZ = o.z - o.d / 2 + WALL_SHELL_T;
@@ -187,27 +200,28 @@ export function decomposeCutawayLayers(
         minX = o.x + o.w / 2 - WALL_SHELL_T;
         maxX = o.x + o.w / 2;
       }
-      if (o.blueprint) {
-        minY = Math.max(minY, o.y + 0.3 + lv * storeyH);
-        if (lv < cut.level) {
-          maxY = Math.min(maxY, o.y + 0.3 + (lv + 1) * storeyH - 0.1);
-        }
-      }
-      wallGroups.push({
-        side,
-        level: lv,
-        parts: entry.parts,
-        solid: {
-          x: (minX + maxX) / 2,
-          y: minY - underfoot,
-          z: (minZ + maxZ) / 2,
-          w: Math.max(0.05, maxX - minX),
-          h: Math.max(0.05, maxY - minY),
-          d: Math.max(0.05, maxZ - minZ),
-        },
-        z: lv < cut.level ? -5e4 + lv * 1000 + maxZ : maxZ,
-      });
     }
+    if (o.blueprint) {
+      minY = Math.max(minY, o.y + 0.3 + lv * storeyH);
+      if (lv < cut.level) {
+        maxY = Math.min(maxY, o.y + 0.3 + (lv + 1) * storeyH - 0.1);
+      }
+    }
+    wallGroups.push({
+      side,
+      level: lv,
+      ...(volumeId ? { volumeId } : {}),
+      parts: entry.parts,
+      solid: {
+        x: (minX + maxX) / 2,
+        y: minY - underfoot,
+        z: (minZ + maxZ) / 2,
+        w: Math.max(0.05, maxX - minX),
+        h: Math.max(0.05, maxY - minY),
+        d: Math.max(0.05, maxZ - minZ),
+      },
+      z: lv < cut.level ? -5e4 + lv * 1000 + maxZ : maxZ,
+    });
   }
 
   // Group each stair tread with its matching support pillar by footprint center (without chaining adjacent steps).

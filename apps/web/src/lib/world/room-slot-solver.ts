@@ -11,11 +11,17 @@ export interface RoomAABB2D {
   maxZ: number;
 }
 
+export type RoomShape =
+  | { kind: 'circle'; cx: number; cz: number; radius: number }
+  | { kind: 'polygon'; points: readonly [number, number][] };
+
 export interface RoomBounds2D {
   minX: number;
   maxX: number;
   minZ: number;
   maxZ: number;
+  /** Optional circular or polygonal containment shape for radial/angled rooms. */
+  shape?: RoomShape;
 }
 
 export type RoomWallSide = 'back' | 'left' | 'right' | 'front';
@@ -26,7 +32,9 @@ export interface PlacedRoomSlot {
   yaw: number;
   w: number;
   d: number;
-  wall: RoomWallSide | 'center';
+  wall: RoomWallSide | 'center' | 'radial';
+  /** Inward-facing unit normal for radial/angled wall slots. */
+  normal?: { x: number; z: number };
   aabb: RoomAABB2D;
 }
 
@@ -41,8 +49,47 @@ export function overlaps2D(a: RoomAABB2D, b: RoomAABB2D, pad = 0): boolean {
   return a.minX - pad < b.maxX && a.maxX + pad > b.minX && a.minZ - pad < b.maxZ && a.maxZ + pad > b.minZ;
 }
 
+/** Ray-casting point-in-polygon check (XZ plane). */
+export function pointInPolygon(x: number, z: number, points: readonly [number, number][]): boolean {
+  let inside = false;
+  for (let i = 0, j = points.length - 1; i < points.length; j = i++) {
+    const [xi, zi] = points[i]!;
+    const [xj, zj] = points[j]!;
+    const intersect = zi > z !== zj > z && x < ((xj - xi) * (z - zi)) / (zj - zi + 1e-12) + xi;
+    if (intersect) inside = !inside;
+  }
+  return inside;
+}
+
+/** Check whether an AABB lies completely inside both rectangular bounds and any circular/polygonal `shape`. */
+export function insideRoomShape(a: RoomAABB2D, b: RoomBounds2D, margin = 0.08): boolean {
+  if (!(a.minX >= b.minX + margin && a.maxX <= b.maxX - margin && a.minZ >= b.minZ + margin && a.maxZ <= b.maxZ - margin)) {
+    return false;
+  }
+  const shape = b.shape;
+  if (!shape) return true;
+  const corners: readonly [number, number][] = [
+    [a.minX, a.minZ],
+    [a.maxX, a.minZ],
+    [a.maxX, a.maxZ],
+    [a.minX, a.maxZ],
+  ];
+  if (shape.kind === 'circle') {
+    const maxR = Math.max(0.1, shape.radius - margin);
+    return corners.every(([cx, cz]) => Math.hypot(cx - shape.cx, cz - shape.cz) <= maxR);
+  }
+  const pCx = shape.points.reduce((s, p) => s + p[0], 0) / Math.max(1, shape.points.length);
+  const pCz = shape.points.reduce((s, p) => s + p[1], 0) / Math.max(1, shape.points.length);
+  return corners.every(([cx, cz]) => {
+    const dx = cx - pCx;
+    const dz = cz - pCz;
+    const len = Math.hypot(dx, dz) || 1;
+    return pointInPolygon(cx + (dx / len) * margin, cz + (dz / len) * margin, shape.points);
+  });
+}
+
 export function insideBounds(a: RoomAABB2D, b: RoomBounds2D, margin = 0.08): boolean {
-  return a.minX >= b.minX + margin && a.maxX <= b.maxX - margin && a.minZ >= b.minZ + margin && a.maxZ <= b.maxZ - margin;
+  return insideRoomShape(a, b, margin);
 }
 
 export function makeAABB(id: string, x: number, z: number, w: number, d: number): RoomAABB2D {
@@ -84,6 +131,108 @@ export function isSlotClear(occ: RoomOccupancy, aabb: RoomAABB2D, pad = 0.08, ex
 }
 
 /**
+ * Find a deterministic collision-free wall-snapped slot along a circular or polygonal room perimeter,
+ * returning exact inward angular normal `(nx, nz)` and `yaw = atan2(nx, nz)`.
+ */
+export function tryFindRadialWallSlot(
+  occ: RoomOccupancy,
+  id: string,
+  w: number,
+  d: number,
+  opts?: {
+    wallInset?: number;
+    skipCount?: number;
+    pad?: number;
+    extraBlocked?: readonly RoomAABB2D[];
+    samples?: number;
+  },
+): PlacedRoomSlot | null {
+  const b = occ.bounds;
+  const shape = b.shape;
+  if (!shape) return null;
+  const inset = opts?.wallInset ?? 0.14;
+  const pad = opts?.pad ?? 0.12;
+  const extraBlocked = opts?.extraBlocked;
+  const samples = Math.max(12, opts?.samples ?? 24);
+  const candidates: PlacedRoomSlot[] = [];
+
+  if (shape.kind === 'circle') {
+    const halfExt = Math.hypot(w / 2, d / 2);
+    const maxCenterR = shape.radius - inset - Math.min(halfExt, Math.max(w, d) * 0.56);
+    if (maxCenterR <= 0.1) return null;
+    for (let i = 0; i < samples; i++) {
+      // Scan from north (-PI/2) outward around east/west, leaving south door (+PI/2) last.
+      const offsetIdx = i === 0 ? 0 : i % 2 === 1 ? Math.ceil(i / 2) : -Math.ceil(i / 2);
+      const ang = -Math.PI / 2 + (offsetIdx / samples) * Math.PI * 2;
+      const nx = -Math.cos(ang);
+      const nz = -Math.sin(ang);
+      const yaw = Math.atan2(nx, nz);
+      const { rw, rd } = rotatedDims(w, d, yaw);
+      const placeX = shape.cx + Math.cos(ang) * maxCenterR;
+      const placeZ = shape.cz + Math.sin(ang) * maxCenterR;
+      const aabb = makeAABB(id, placeX, placeZ, rw, rd);
+      if (!isSlotClear(occ, aabb, pad, extraBlocked)) continue;
+      candidates.push({
+        x: placeX,
+        z: placeZ,
+        yaw,
+        w: rw,
+        d: rd,
+        wall: 'radial',
+        normal: { x: Math.round(nx * 1000) / 1000, z: Math.round(nz * 1000) / 1000 },
+        aabb,
+      });
+    }
+  } else {
+    const pts = shape.points;
+    for (let i = 0; i < pts.length; i++) {
+      const [ax, az] = pts[i]!;
+      const [bx, bz] = pts[(i + 1) % pts.length]!;
+      const ex = bx - ax;
+      const ez = bz - az;
+      const elen = Math.hypot(ex, ez);
+      if (elen < 0.3) continue;
+      // Candidate inward normals (pick the one pointing toward polygon centroid)
+      const pCx = pts.reduce((s, p) => s + p[0], 0) / pts.length;
+      const pCz = pts.reduce((s, p) => s + p[1], 0) / pts.length;
+      const mx = (ax + bx) / 2;
+      const mz = (az + bz) / 2;
+      let nx = -ez / elen;
+      let nz = ex / elen;
+      if (nx * (pCx - mx) + nz * (pCz - mz) < 0) {
+        nx = -nx;
+        nz = -nz;
+      }
+      const yaw = Math.atan2(nx, nz);
+      const { rw, rd } = rotatedDims(w, d, yaw);
+      const push = inset + Math.max(w, d) * 0.45;
+      for (const t of [0.5, 0.32, 0.68]) {
+        const px = ax + ex * t + nx * push;
+        const pz = az + ez * t + nz * push;
+        const aabb = makeAABB(id, px, pz, rw, rd);
+        if (!isSlotClear(occ, aabb, pad, extraBlocked)) continue;
+        candidates.push({
+          x: px,
+          z: pz,
+          yaw,
+          w: rw,
+          d: rd,
+          wall: 'radial',
+          normal: { x: Math.round(nx * 1000) / 1000, z: Math.round(nz * 1000) / 1000 },
+          aabb,
+        });
+      }
+    }
+  }
+
+  if (candidates.length === 0) return null;
+  const idx = Math.max(0, opts?.skipCount ?? 0) % candidates.length;
+  const chosen = candidates[idx]!;
+  occ.obstacles.push(chosen.aabb);
+  return chosen;
+}
+
+/**
  * Find the best collision-free wall-snapped slot facing inward toward the room center,
  * returning `null` if no conflict-free slot exists (never falls back to blocking a door/window).
  */
@@ -101,6 +250,10 @@ export function tryFindWallSlot(
     noFloorFallback?: boolean;
   },
 ): PlacedRoomSlot | null {
+  if (occ.bounds.shape) {
+    const radial = tryFindRadialWallSlot(occ, id, w, d, opts);
+    if (radial) return radial;
+  }
   const b = occ.bounds;
   const inset = opts?.wallInset ?? 0.08;
   const pad = opts?.pad ?? 0.08;
