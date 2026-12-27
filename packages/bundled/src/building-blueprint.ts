@@ -586,10 +586,7 @@ function partitionRooms(innerW: number, innerD: number, specs: readonly RoomTemp
           },
         );
       } else {
-        const leftW =
-          storey === 0
-            ? round2(Math.min(innerW - 2.1, Math.max(innerW * 0.62, innerW / 2 + 1.25)))
-            : round2(innerW * 0.6);
+        const leftW = storey === 0 ? round2(Math.min(innerW - 2.1, Math.max(innerW * 0.62, innerW / 2 + 1.25))) : round2(innerW * 0.6);
         const rightW = round2(innerW - leftW);
         out.push(
           {

@@ -99,7 +99,9 @@ export function checkQueueSafetyStop(game: Game): string | null {
  */
 export function buildWorkLoopTasks(options: readonly ActionOption[]): Omit<QueuedTask, 'id'>[] {
   const enabled = options.filter((o) => o.enabled);
-  const work = enabled.find((o) => /^work\.(shift|clock-in|work)(\b|$)/i.test(o.actionId) || /\b(shift|work|forage|gather|smith|craft)\b/i.test(o.label));
+  const work = enabled.find(
+    (o) => /^work\.(shift|clock-in|work)(\b|$)/i.test(o.actionId) || /\b(shift|work|forage|gather|smith|craft)\b/i.test(o.label),
+  );
   const eat = enabled.find((o) => /^core-life\.(eat|cook|meal)/i.test(o.actionId) || /\b(eat|meal|snack|cook|dine)\b/i.test(o.label));
   const rest = enabled.find((o) => /^core-life\.(sleep|rest|nap)/i.test(o.actionId) || /\b(sleep|nap|rest)\b/i.test(o.label));
 

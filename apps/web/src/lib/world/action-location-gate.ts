@@ -30,9 +30,7 @@ export interface LocationGateContext {
   nearWorkshop?: boolean;
 }
 
-export type LocationGateTravelTarget =
-  | { kind: 'room'; roomId: string; roomName: string }
-  | { kind: 'place'; placeId: string; placeName: string };
+export type LocationGateTravelTarget = { kind: 'room'; roomId: string; roomName: string } | { kind: 'place'; placeId: string; placeName: string };
 
 export interface LocationGateResult {
   allowed: boolean;

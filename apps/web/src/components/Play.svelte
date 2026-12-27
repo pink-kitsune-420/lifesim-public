@@ -262,7 +262,13 @@
               <span class="q-item">
                 <span>{idx + 1}. {item.label}</span>
                 {#if item.meta}<small>{item.meta}</small>{/if}
-                <button type="button" class="q-act" aria-label={`Move ${item.label} up`} disabled={idx === 0} onclick={() => session.moveQueuedTask(item.id, -1)}>
+                <button
+                  type="button"
+                  class="q-act"
+                  aria-label={`Move ${item.label} up`}
+                  disabled={idx === 0}
+                  onclick={() => session.moveQueuedTask(item.id, -1)}
+                >
                   ↑
                 </button>
                 <button

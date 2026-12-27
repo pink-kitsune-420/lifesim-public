@@ -25,7 +25,11 @@ const PLAYER = { name: 'Wren', pronouns: 'she' as const, age: 27 };
 const RADIUS = 0.34;
 const STEP = 0.3;
 
-function doorWorldPos(o: { x: number; z: number; blueprint: { front: 'south' | 'north'; footprint: { w: number; d: number }; doors: { offset: number; side: 'n' | 's' | 'e' | 'w' }[] } }) {
+function doorWorldPos(o: {
+  x: number;
+  z: number;
+  blueprint: { front: 'south' | 'north'; footprint: { w: number; d: number }; doors: { offset: number; side: 'n' | 's' | 'e' | 'w' }[] };
+}) {
   const bp = o.blueprint;
   const d0 = bp.doors[0];
   if (!d0) return null;
