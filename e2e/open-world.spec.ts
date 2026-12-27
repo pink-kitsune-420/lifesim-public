@@ -43,7 +43,8 @@ test('the front door leads to a street you can walk, ride and see on the map', a
   await side.getByRole('button', { name: 'Get off' }).click();
   await expect(side.getByRole('button', { name: 'E-scooter', exact: true })).toBeVisible();
 
-  // Choosing a room takes you back in.
+  // Returning through the door restores indoor room pills.
+  await page.getByTestId('world-door-prompt').getByRole('button').click();
   await side.getByRole('group', { name: 'Rooms' }).getByRole('button', { name: 'Kitchen' }).click();
   await expect(side.getByRole('button', { name: 'Go outside', exact: true })).toBeVisible();
   expect(errors).toEqual([]);

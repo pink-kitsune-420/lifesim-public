@@ -511,6 +511,7 @@ export function registerBuildingIncidents(api: ModApi): void {
 
   api.event<{ placeId: Id; incident: BuildingIncident | null }>({
     id: 'building.incident',
+    noise: true,
     reduce(world, d) {
       const prev = { ...buildingIncidentsOf(world) };
       if (d.incident) prev[d.placeId] = structuredClone(d.incident);

@@ -1585,6 +1585,7 @@ export function registerFoodHealthSystem(api: ModApi): void {
 
   api.event<{ who: Id; vitals: Json }>({
     id: 'vitals.update',
+    noise: true,
     reduce(world, d) {
       const c = world.characters[d.who];
       if (c) c.flags.vitals = structuredClone(d.vitals);

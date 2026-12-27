@@ -237,6 +237,7 @@
   let sky01 = 0;
   let skySeen = false;
   let wasInCutaway = false;
+  let prevInsideBuilding = false;
   /** How far the picture is off the quarter turn right now. */
   const offSquare = () => lean + (swing ? swing.by * swingLeft(performance.now() - swing.since, SWING_MS) : 0);
   const heading = () => turn * (Math.PI / 2) + lean;
@@ -868,6 +869,8 @@
       if (Math.abs(closeUp - near) > 0.004) dirty = true;
       else closeUp = near;
       const inIndoorCut = street.insideBuilding || wasInCutaway;
+      if (street.insideBuilding && !prevInsideBuilding) lookFrom(0, false);
+      prevInsideBuilding = street.insideBuilding;
       if (inIndoorCut && (tilt < 0 || tilted < 0)) {
         tilt = Math.max(0, tilt);
         tilted = Math.max(0, tilted);

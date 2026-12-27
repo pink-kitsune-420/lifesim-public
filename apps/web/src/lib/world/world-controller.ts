@@ -258,6 +258,17 @@ export function streetPosition(game: Game): { x: number; z: number; yawRad: numb
   return o.active && o.placeId === game.player.location ? { x: o.x, z: o.z, yawRad: o.yawRad, riding: o.ride?.spec.label ?? null } : null;
 }
 
+/** True when the player is on the open street (not inside a walkable building on foot). */
+export function isOnStreet(game: Game): boolean {
+  const o = outsideOf.get(game);
+  if (!o) {
+    const saved = worldPositionOf(game.world);
+    return !!saved && saved.room === null;
+  }
+  if (!o.active || o.placeId !== game.player.location) return false;
+  return !!o.ride || !o.open.houseAt(o.x, o.z, o.open.groundAt(o.x, o.z) + o.up);
+}
+
 /** Pick up the saved spot, the first time anything asks where this life is standing. */
 function openOutside(game: Game): OutsideState {
   const known = outsideOf.get(game);
@@ -397,9 +408,9 @@ export function recordWorldPosition(game: Game): void {
   // A guest on somebody else's deck is saved as being there, and not as having a boat.
   const guest = kept?.ride?.guestOf && kept.ride.spec.deck ? onDeckToWorld(kept.ride.state, kept.ride.aboard ?? kept.ride.spec.deck.helm) : null;
   const out = kept && guest ? { ...kept, ...guest, ride: null } : kept;
-  pinTownPlan(game);
   // Never seen in a view, or the game moved the player and no view has caught up: nothing known to write.
   if (!out || out.placeId !== game.player.location) return;
+  pinTownPlan(game);
   const was = worldPositionOf(game.world);
   let next: WorldPosition;
   const loose = out.active && !kept?.ride && out.open.isVoid(out.x, out.z);
@@ -3334,8 +3345,11 @@ export class WorldController {
       })),
       spots: [],
       stations: houseStations.length
-        ? [...(prev?.stations.filter((s) => !s.id.startsWith('house:') && !s.id.startsWith('set:')) ?? []), ...houseStations]
-        : (prev?.stations.filter((s) => !s.id.startsWith('house:') && !s.id.startsWith('set:')) ?? []),
+        ? [
+            ...(prev?.stations.filter((s) => !s.id.startsWith('house:') && !s.id.startsWith('bldg:') && !s.id.startsWith('set:')) ?? []),
+            ...houseStations,
+          ]
+        : (prev?.stations.filter((s) => !s.id.startsWith('house:') && !s.id.startsWith('bldg:') && !s.id.startsWith('set:')) ?? []),
       plan: null,
       flights: [],
       clampPosition: (px, pz, r = 0.34) => out.open.nearestFree(px, pz, r),

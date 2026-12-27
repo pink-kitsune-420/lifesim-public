@@ -816,8 +816,16 @@ function nearby(game: Game, ctrl: WorldController, everything: boolean): Interac
     for (const d of everything ? ow.doorsNear(me.x, me.z, 60) : [ctrl.getDoorInReach()]) {
       const door = d && describeDoor(game, d, ctrl);
       if (!door) continue;
-      // Suppress redundant [Enter] teleport prompt when standing at an open, walkable modular front door.
-      if (!everything && !d!.openAir && !ctrl.weightless && !ride && !door.blocked && ow.getInteriorMode() !== 'low') {
+      // Suppress redundant [Enter] teleport prompt when standing at another open, walkable modular front door.
+      if (
+        !everything &&
+        !d!.openAir &&
+        d!.placeId !== game.player.location &&
+        !ctrl.weightless &&
+        !ride &&
+        !door.blocked &&
+        ow.getInteriorMode() !== 'low'
+      ) {
         const b = ow.buildingOf(d!.placeId);
         if (b && !b.solid && ow.modularDoorsNear(me.x, me.z, 2.6).some((md) => md.buildingId === b.id)) continue;
       }

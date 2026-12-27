@@ -15,9 +15,13 @@
   // What you can do right here: use what's in reach, go through a door, get about. The same in every walkable view.
   let { street, notice = null, onUse }: { street: StreetState; notice?: string | null; onUse: (thing: Interactable) => void } = $props();
   // Room for three; putting something down stays on offer beside a table full of things.
-  const top = $derived(street.reach.find((i) => i.kind === 'surface'));
+  const uniqueReach = $derived.by(() => {
+    const seen = new Set<string>();
+    return street.reach.filter((i) => (seen.has(i.id) ? false : (seen.add(i.id), true)));
+  });
+  const top = $derived(uniqueReach.find((i) => i.kind === 'surface'));
   const prompts = $derived(
-    top ? [...street.reach.filter((i) => i !== top).slice(0, 2), top] : street.reach.slice(0, street.space ? 5 : street.drone ? 4 : 3),
+    top ? [...uniqueReach.filter((i) => i !== top).slice(0, 2), top] : uniqueReach.slice(0, street.space ? 5 : street.drone ? 4 : 3),
   );
   /** The one X is for. */
   const holds = $derived(street.keyed('x') ? null : street.reach.find((i) => i.hold));

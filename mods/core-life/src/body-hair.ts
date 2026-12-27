@@ -549,6 +549,7 @@ export function applyCharacterBodyHairSpec(game: Game, who: Id, spec: PlayerSpec
 export function registerBodyHairSystem(api: ModApi): void {
   api.event<{ who: Id; profile: Json }>({
     id: 'body.hair.update',
+    noise: true,
     reduce(world, d) {
       const c = world.characters[d.who];
       if (c) c.flags.bodyHair = structuredClone(d.profile);
@@ -558,6 +559,7 @@ export function registerBodyHairSystem(api: ModApi): void {
 
   api.event<{ updates: Record<Id, Json> }>({
     id: 'body.hair.batch',
+    noise: true,
     reduce(world, d) {
       for (const [who, profile] of Object.entries(d.updates)) {
         const c = world.characters[who];

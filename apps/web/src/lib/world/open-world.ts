@@ -2998,7 +2998,7 @@ export class OpenWorld implements ChunkStreamer {
       }
       for (const o of c.objects) {
         if (o.kind !== 'building' || o.solid || !o.blueprint || !o.lod?.interiorBuilder) continue;
-        if (Math.hypot(o.x - x, o.z - z) > rangeM + Math.max(o.w, o.d)) continue;
+        if (Math.abs(x - o.x) > o.w / 2 + 1 || Math.abs(z - o.z) > o.d / 2 + 1) continue;
         for (const s of o.lod.interiorBuilder().stations) {
           if (Math.hypot(s.x - x, s.z - z) <= rangeM && (s.y === undefined || Math.abs(y - s.y) < 3.6)) out.push(s);
         }

@@ -1533,6 +1533,7 @@ export function registerMedicalSimSystem(api: ModApi): void {
 
   api.event<{ who: Id; state: Json }>({
     id: 'medical.update',
+    noise: true,
     reduce(world, d) {
       const c = world.characters[d.who];
       if (c) c.flags.medicalState = structuredClone(d.state);

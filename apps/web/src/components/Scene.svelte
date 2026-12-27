@@ -62,7 +62,7 @@
       import('./WorldStage3D.svelte').then((m) => (WorldStage3DComp = m.default)).catch(() => (world3dError = 'Could not load 3D stage.'));
     }
   });
-  import { streetPosition } from '../lib/world/world-controller';
+  import { isOnStreet } from '../lib/world/world-controller';
   import WorldStage2D from './world/WorldStage2D.svelte';
   import WorldStageVN from './world/WorldStageVN.svelte';
 
@@ -336,7 +336,7 @@
     void session.version;
     void ui.worldViewMode;
     void ui.stageDrawer;
-    return !!session.game && !!streetPosition(session.game);
+    return !!session.game && isOnStreet(session.game);
   });
   const preferInterior = $derived(canShowFloorplan && v.place.viewpoint !== 'exterior' && !onStreet);
   /** Where the planets move or rockets can fly, there is a chart and mission control. */
