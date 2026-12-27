@@ -4,7 +4,7 @@ import { rockFaces, shade, type PropPart } from '../../lib/world/prop-parts';
 import { CHUNK_METRES, isTree, type OutdoorChunk, type OutdoorObject } from '../../lib/world/open-world';
 import { flagstones, floorKind, isPanelled, wallMarks } from '../../lib/world/room-themes';
 import { WALL_HEIGHT, type PlacedProp, type ScenePlan } from '../../lib/world/scene-plan';
-import { onFloor, paintGroundSpun, paintObjectSpun, paintPartsAt, spun, spunBox, type Spin } from './paint-spin-2d';
+import { onFloor, paintGroundSpun, paintObjectSpun, paintPartsAt, registerHazeClone, spun, spunBox, type Spin } from './paint-spin-2d';
 import { leafyRing, paintCrown, paintLimb, paintSoft, type SoftAt } from './paint-plants-2d';
 import { isSoft, type Wind } from '../../lib/world/plants';
 import { hazeAt, sunkAt } from './view-2d';
@@ -1332,6 +1332,7 @@ export function inHaze<T extends object>(thing: T, air: readonly number[], k: nu
   const was = kept.get(key);
   if (was) return was as T;
   const it = recolour(thing, (c) => mixIn(c, air, step)) as T;
+  registerHazeClone(thing, it);
   if (kept.size >= HAZE_STEPS * 2) kept.clear();
   kept.set(key, it);
   return it;

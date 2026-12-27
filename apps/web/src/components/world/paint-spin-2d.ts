@@ -58,37 +58,127 @@ export function onFloor(ctx: CanvasRenderingContext2D, p: Projection2D, sp: Spin
   ctx.transform(s * cos, -s * kz * sin, s * sin, s * kz * cos, p.ox + s * (x - x * cos - z * sin), p.oy + s * kz * (z - z * cos + x * sin));
 }
 
+import { perfProfiler } from '../../lib/perf-profiler';
+
 type Solid = Pick<PropPart, 'x' | 'y' | 'z' | 'w' | 'h' | 'd'>;
 
+/** Binary min-heap of item indices ordered by ascending `depth[idx]` (tie-break: lower index). */
+class ReadyHeap {
+  private data: Int32Array;
+  size = 0;
+  constructor(cap: number, private readonly depth: Float64Array) {
+    this.data = new Int32Array(cap);
+  }
+  push(idx: number): void {
+    let i = this.size++;
+    const d = this.depth;
+    const di = d[idx]!;
+    while (i > 0) {
+      const p = (i - 1) >> 1;
+      const pv = this.data[p]!;
+      const dp = d[pv]!;
+      if (dp < di || (dp === di && pv < idx)) break;
+      this.data[i] = pv;
+      i = p;
+    }
+    this.data[i] = idx;
+  }
+  pop(): number {
+    const top = this.data[0]!;
+    const last = this.data[--this.size]!;
+    if (this.size > 0) {
+      let i = 0;
+      const d = this.depth;
+      const dl = d[last]!;
+      const half = this.size >> 1;
+      while (i < half) {
+        let c = (i << 1) + 1;
+        let cv = this.data[c]!;
+        let dc = d[cv]!;
+        const r = c + 1;
+        if (r < this.size) {
+          const rv = this.data[r]!;
+          const dr = d[rv]!;
+          if (dr < dc || (dr === dc && rv < cv)) {
+            c = r;
+            cv = rv;
+            dc = dr;
+          }
+        }
+        if (dl < dc || (dl === dc && last < cv)) break;
+        this.data[i] = cv;
+        i = c;
+      }
+      this.data[i] = last;
+    }
+    return top;
+  }
+}
+
 /**
- * Far to near for a viewer on the `sx`, `sz` side and above: what lies wholly behind or under something else comes
- * first. Only the side matters, not the exact angle, so an order holds for a whole quarter turn.
+ * Compute topological painter's order indices for `items` from viewer side `(sx, sz)`.
+ * Uses flat Float64Arrays + binary min-heap for zero tuple garbage and O(N log N) selection.
  */
-export function orderFrom<T extends Solid>(items: readonly T[], sx: number, sz: number, gap = 0.012): T[] {
+function orderIndices(items: readonly Solid[], sx: number, sz: number, gap = 0.012): Int32Array {
   const n = items.length;
-  // How far each reaches toward and away from the viewer, per axis.
-  const far = items.map((p) => [sx * p.x - p.w / 2, p.y, sz * p.z - p.d / 2] as const);
-  const near = items.map((p) => [sx * p.x + p.w / 2, p.y + p.h, sz * p.z + p.d / 2] as const);
+  const result = new Int32Array(n);
+  if (n <= 1) {
+    if (n === 1) result[0] = 0;
+    return result;
+  }
+  const fx = new Float64Array(n);
+  const fy = new Float64Array(n);
+  const fz = new Float64Array(n);
+  const nx = new Float64Array(n);
+  const ny = new Float64Array(n);
+  const nz = new Float64Array(n);
+  const depth = new Float64Array(n);
+  for (let i = 0; i < n; i++) {
+    const p = items[i]!;
+    const hw = p.w * 0.5;
+    const hd = p.d * 0.5;
+    const cx = sx * p.x;
+    const cz = sz * p.z;
+    fx[i] = cx - hw;
+    nx[i] = cx + hw;
+    fy[i] = p.y;
+    ny[i] = p.y + p.h;
+    fz[i] = cz - hd;
+    nz[i] = cz + hd;
+    depth[i] = cx + cz + p.y * 0.01;
+  }
+
   const waits = new Int32Array(n);
   const after: number[][] = Array.from({ length: n }, () => []);
-  for (let i = 0; i < n; i++)
+  for (let i = 0; i < n; i++) {
+    const fxi = fx[i]!;
+    const fyi = fy[i]!;
+    const fzi = fz[i]!;
+    const nxi = nx[i]!;
+    const nyi = ny[i]!;
+    const nzi = nz[i]!;
     for (let j = i + 1; j < n; j++) {
+      const fxj = fx[j]!;
+      const fyj = fy[j]!;
+      const fzj = fz[j]!;
+      const nxj = nx[j]!;
+      const nyj = ny[j]!;
+      const nzj = nz[j]!;
       let first = 0;
       let last = 0;
-      for (let k = 0; k < 3; k++) {
-        if (near[i]![k]! <= far[j]![k]! + gap) first++;
-        if (near[j]![k]! <= far[i]![k]! + gap) last++;
-      }
+      if (nxi <= fxj + gap) first++;
+      if (nxj <= fxi + gap) last++;
+      if (nyi <= fyj + gap) first++;
+      if (nyj <= fyi + gap) last++;
+      if (nzi <= fzj + gap) first++;
+      if (nzj <= fzi + gap) last++;
       let way = first && !last ? 1 : last && !first ? -1 : 0;
       if (!first && !last) {
         // One is set into the other, like glass in a frame: across the thin of the two together, whichever sticks out further is on top.
-        let thin = 0;
-        let least = Infinity;
-        for (let k = 0; k < 3; k++) {
-          const t = Math.max(near[i]![k]!, near[j]![k]!) - Math.min(far[i]![k]!, far[j]![k]!);
-          if (t < least) [least, thin] = [t, k];
-        }
-        const by = near[j]![thin]! - near[i]![thin]!;
+        const tx = (nxi > nxj ? nxi : nxj) - (fxi < fxj ? fxi : fxj);
+        const ty = (nyi > nyj ? nyi : nyj) - (fyi < fyj ? fyi : fyj);
+        const tz = (nzi > nzj ? nzi : nzj) - (fzi < fzj ? fzi : fzj);
+        const by = tx <= ty && tx <= tz ? nxj - nxi : ty <= tz ? nyj - nyi : nzj - nzi;
         way = by > 1e-4 ? 1 : by < -1e-4 ? -1 : 0;
       }
       if (way > 0) {
@@ -99,9 +189,12 @@ export function orderFrom<T extends Solid>(items: readonly T[], sx: number, sz: 
         waits[i]!++;
       }
     }
-  const depth = items.map((p) => sx * p.x + sz * p.z + p.y * 0.01);
+  }
+
   const done = new Uint8Array(n);
-  const out: T[] = [];
+  const heap = new ReadyHeap(n, depth);
+  for (let i = 0; i < n; i++) if (waits[i] === 0) heap.push(i);
+
   /** What is left to paint before `i`, however indirectly. */
   let ahead: number[][] | null = null;
   const before = (i: number): Set<number> => {
@@ -127,35 +220,127 @@ export function orderFrom<T extends Solid>(items: readonly T[], sx: number, sz: 
       if (outer === undefined) break;
       [from, knot] = [outer, before(outer)];
     }
-    return [...knot].reduce((a, b) => (depth[b]! < depth[a]! ? b : a), from);
+    let best = from;
+    for (const j of knot) if (depth[j]! < depth[best]!) best = j;
+    return best;
   };
-  while (out.length < n) {
-    // The furthest with nothing left behind it.
+
+  let outCount = 0;
+  while (outCount < n) {
     let pick = -1;
-    let free = false;
-    for (let i = 0; i < n; i++) {
-      if (done[i]) continue;
-      const ready = waits[i] === 0;
-      if (pick < 0 || (ready && !free) || (ready === free && depth[i]! < depth[pick]!)) [pick, free] = [i, ready];
+    if (heap.size > 0) {
+      pick = heap.pop();
+    } else {
+      for (let i = 0; i < n; i++) {
+        if (done[i]) continue;
+        if (pick < 0 || depth[i]! < depth[pick]!) pick = i;
+      }
+      pick = untie(pick);
     }
-    if (!free) pick = untie(pick);
+    if (done[pick]) continue;
     done[pick] = 1;
-    out.push(items[pick]!);
-    for (const j of after[pick]!) waits[j]!--;
+    result[outCount++] = pick;
+    const adj = after[pick]!;
+    for (let k = 0; k < adj.length; k++) {
+      const j = adj[k]!;
+      if (--waits[j] === 0 && !done[j]) heap.push(j);
+    }
   }
+  return result;
+}
+
+/**
+ * Far to near for a viewer on the `sx`, `sz` side and above: what lies wholly behind or under something else comes
+ * first. Only the side matters, not the exact angle, so an order holds for a whole quarter turn.
+ */
+export function orderFrom<T extends Solid>(items: readonly T[], sx: number, sz: number, gap = 0.012): T[] {
+  const perm = orderIndices(items, sx, sz, gap);
+  const out = new Array<T>(items.length);
+  for (let i = 0; i < perm.length; i++) out[i] = items[perm[i]!]!;
   return out;
 }
 
 const orders = new WeakMap<readonly PropPart[], Map<string, PropPart[]>>();
+const orderPerms = new WeakMap<readonly PropPart[], Map<string, Int32Array>>();
+const hazeOrigins = new WeakMap<object, object>();
+const orderedQuad = new WeakMap<readonly PropPart[], string>();
+
+/** Link a haze-recoloured array back to its canonical pre-haze geometry so sorting never thrashes WeakMaps. */
+export function registerHazeClone(origin: object, clone: object): void {
+  const root = hazeOrigins.get(origin) ?? origin;
+  hazeOrigins.set(clone, root);
+  if (Array.isArray(origin) && Array.isArray(clone)) {
+    const q = orderedQuad.get(origin);
+    if (q) orderedQuad.set(clone, q);
+  }
+}
+
 function orderParts(parts: readonly PropPart[], cos: number, sin: number): PropPart[] {
   const [sx, sz] = [sin > 0 ? -1 : 1, cos < 0 ? -1 : 1];
   const key = `${sx}${sz}`;
+  if (orderedQuad.get(parts) === key) {
+    perfProfiler.count('orderCacheHits', 1);
+    return parts as PropPart[];
+  }
+  const canonical = (hazeOrigins.get(parts) as readonly PropPart[] | undefined) ?? parts;
+  if (canonical === parts) {
+    let byside = orders.get(parts);
+    if (!byside) orders.set(parts, (byside = new Map()));
+    let list = byside.get(key);
+    if (list) {
+      perfProfiler.count('orderCacheHits', 1);
+      return list;
+    }
+    perfProfiler.count('orderCacheMisses', 1);
+    const small = parts.every((p) => Math.abs(p.x) + p.w / 2 < 0.31 && Math.abs(p.z) + p.d / 2 < 0.31);
+    const flat = unnested(parts);
+    const perm = orderIndices(flat, sx, sz, small ? 0.0005 : 0.012);
+    list = new Array<PropPart>(perm.length);
+    for (let i = 0; i < perm.length; i++) list[i] = flat[perm[i]!]!;
+    orderedQuad.set(list, key);
+    byside.set(key, list);
+    if (flat.length === parts.length) {
+      let pMap = orderPerms.get(parts);
+      if (!pMap) orderPerms.set(parts, (pMap = new Map()));
+      pMap.set(key, perm);
+    }
+    return list;
+  }
+  // Haze-tinted clone: reuse canonical permutation in O(P) instead of re-sorting O(P^2)!
+  let pMap = orderPerms.get(canonical);
+  let perm = pMap?.get(key);
+  if (!perm) {
+    const small = canonical.every((p) => Math.abs(p.x) + p.w / 2 < 0.31 && Math.abs(p.z) + p.d / 2 < 0.31);
+    const flat = unnested(canonical);
+    perm = orderIndices(flat, sx, sz, small ? 0.0005 : 0.012);
+    if (flat.length === canonical.length) {
+      if (!pMap) orderPerms.set(canonical, (pMap = new Map()));
+      pMap.set(key, perm);
+    }
+    perfProfiler.count('orderCacheMisses', 1);
+  } else {
+    perfProfiler.count('orderCacheHits', 1);
+  }
+  if (perm.length === parts.length) {
+    let byside = orders.get(parts);
+    if (!byside) orders.set(parts, (byside = new Map()));
+    let list = byside.get(key);
+    if (!list) {
+      list = new Array<PropPart>(perm.length);
+      for (let i = 0; i < perm.length; i++) list[i] = parts[perm[i]!]!;
+      orderedQuad.set(list, key);
+      byside.set(key, list);
+    }
+    return list;
+  }
   let byside = orders.get(parts);
   if (!byside) orders.set(parts, (byside = new Map()));
   let list = byside.get(key);
   if (!list) {
     const small = parts.every((p) => Math.abs(p.x) + p.w / 2 < 0.31 && Math.abs(p.z) + p.d / 2 < 0.31);
-    byside.set(key, (list = orderFrom(unnested(parts), sx, sz, small ? 0.0005 : 0.012)));
+    list = orderFrom(unnested(parts), sx, sz, small ? 0.0005 : 0.012);
+    orderedQuad.set(list, key);
+    byside.set(key, list);
   }
   return list;
 }

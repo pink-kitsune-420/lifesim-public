@@ -28,6 +28,7 @@
   import { typingIn } from '../../lib/keys';
   import { session } from '../../lib/session.svelte';
   import { perfProfiler } from '../../lib/perf-profiler';
+  import { perfPresets } from '../../lib/perf-presets';
   import { ui } from '../../lib/ui.svelte';
   import type { ActivityStation } from '../../lib/world/activity-stations';
   import { companyHere, shareWhereabouts } from '../../lib/world/company';
@@ -408,6 +409,7 @@
   let hoveredPortalId = $state<string | null>(null);
   let hoveredAny = $state(false);
   let rafId = 0;
+  let clearNpcSprites: (() => void) | null = null;
   let dirty = true;
   let lastSig = '';
 
@@ -744,8 +746,31 @@
     let lastDrawMs = 0;
     let lastCostMs = 0;
     let lastTrafficDrawMs = 0;
-    const cutCache = new WeakMap<OutdoorObject, { key: string; cut: ReturnType<typeof splitHouseCut> }>();
+    const cutCache = new WeakMap<
+      OutdoorObject,
+      {
+        key: string;
+        cut: ReturnType<typeof splitHouseCut>;
+        decompKey?: string;
+        decomp?: ReturnType<typeof decomposeCutawayLayers>;
+        doorSpecs?: ReturnType<typeof modularDoorSpecs>;
+      }
+    >();
     const nearPartsCache = new WeakMap<OutdoorObject, { turn: number; parts: PropPart[] }>();
+    const doorLeafCache = new Map<string, PropPart[]>();
+    const getDoorLeafParts = (w: number, h: number, era: Parameters<typeof buildDoorLeafParts>[2], accent: string, trim: string): PropPart[] => {
+      const k = `${w.toFixed(2)}|${h.toFixed(2)}|${era}|${accent}|${trim}`;
+      let list = doorLeafCache.get(k);
+      if (!list) {
+        if (doorLeafCache.size >= 128) doorLeafCache.clear();
+        list = buildDoorLeafParts(w, h, era, accent, trim);
+        doorLeafCache.set(k, list);
+      }
+      return list;
+    };
+    const npcSpriteCache = new Map<string, { canvas: HTMLCanvasElement; w: number; h: number; ox: number; oy: number }>();
+    let lastSpriteStyleKey = '';
+    clearNpcSprites = () => npcSpriteCache.clear();
     let cameraMoving = false;
     /** Something is still turning round or fading. */
     let settling = false;
@@ -1412,8 +1437,22 @@
             activeCutScreenBoxes.push({ x0: sc.x, y0: sc.y, x1: sc.x + sc.w, y1: sc.y + sc.h });
           }
         }
+        const tCut0 = perfProfiler.begin('2d.cutaway');
         for (const o of objects) {
           const b = spunBox(spin, o);
+          // Early viewport frustum cull before cutaway/inTheWay/haze/layer allocation.
+          const objSB = propScreenBox({ ...b, y: o.y, h: o.h }, proj);
+          const isCutCandidate = o.houseFall !== undefined;
+          const marginX = o.kind === 'street-lamp' ? 5 * s : 48;
+          const marginY = o.kind === 'street-lamp' ? 5 * s : 48;
+          if (
+            !isCutCandidate &&
+            (objSB.x > cw + marginX || objSB.x + objSB.w < -marginX || objSB.y > ch + marginY || objSB.y + objSB.h < -marginY)
+          ) {
+            perfProfiler.count('objectsCulled', 1);
+            continue;
+          }
+          perfProfiler.count('objectsDrawn', 1);
           // Where the water is cut open, whatever stands nearer is not in the picture.
           if (cutAt && b.z + b.d / 2 > cutAt.z + 0.7) continue;
           if (o.kind === 'building') walls.push(o);
@@ -1472,11 +1511,13 @@
               // Decompose cutaway into strictly typed, tight-AABB layer groups and render as ONE composite layer
               // so outdoor buildings behind this house never draw on top of its floors, while keeping indoor actors depth-sorted.
               const storeyH = o.blueprint?.storeyH ?? 2.8;
-              const { floorParts, upperFloorGroups, wallGroups, partitionParts, stairGroups, interiorGroups } = decomposeCutawayLayers(
-                o,
-                cut,
-                underfoot,
-              );
+              const decompKey = `${Math.round(underfoot * 20)}`;
+              if (!cached.decomp || cached.decompKey !== decompKey) {
+                cached.decomp = decomposeCutawayLayers(o, cut, underfoot);
+                cached.decompKey = decompKey;
+                cached.doorSpecs = o.blueprint ? modularDoorSpecs({ ...o, x: 0, z: 0 }) : [];
+              }
+              const { floorParts, upperFloorGroups, wallGroups, partitionParts, stairGroups, interiorGroups } = cached.decomp;
               const indoorActors: Layer[] = [];
               cutawayEntries.push({ o, cutLevel: cut.level, storeyH, indoorActors });
               // Build interior partition layers (fade any segment standing between camera and player)
@@ -1521,7 +1562,7 @@
                 const culled = { s: cnzP > 0.15, n: cnzP < -0.15, e: cnxP > 0.15, w: cnxP < -0.15 };
                 const SIDES = ['s', 'e', 'n', 'w'] as const;
                 const turnYaw = turn * (Math.PI / 2);
-                for (const ds of modularDoorSpecs({ ...o, x: 0, z: 0 })) {
+                for (const ds of cached.doorSpecs ?? []) {
                   const dLv = ds.storey ?? 0;
                   if (dLv > cut.level) continue;
                   const side = SIDES[(SIDES.indexOf(ds.side) + turn) % 4]!;
@@ -1544,7 +1585,7 @@
                     !!ds.interior && dLv === cut.level && (runsX ? Math.abs(cnzP) > Math.abs(cnxP) : Math.abs(cnxP) > Math.abs(cnzP));
                   const drawH = isCulledExt || isBroadsideInt ? 0.55 : ds.h;
                   const drawAlpha = isCulledExt ? 0.85 : 1;
-                  const leafParts = buildDoorLeafParts(ds.w, drawH, ds.era, ds.accent, ds.trim);
+                  const leafParts = getDoorLeafParts(ds.w, drawH, ds.era, ds.accent, ds.trim);
                   doorLayers.push({
                     level: dLv,
                     ...solid({ x: cx, z: cz, w: rw, d: rd }, ds.y - underfoot, drawH),
@@ -1613,9 +1654,8 @@
             }
           }
           // Only what hides you or overlaps an active cutaway makes way. The rest stays solid wherever it stands in the picture.
-          const objSB = activeCutScreenBoxes.length ? propScreenBox({ ...b, y: o.y, h: o.h }, proj) : null;
           const overlapsCutScreen =
-            !!objSB &&
+            activeCutScreenBoxes.length > 0 &&
             activeCutScreenBoxes.some((sc) => objSB.x < sc.x1 && objSB.x + objSB.w > sc.x0 && objSB.y < sc.y1 && objSB.y + objSB.h > sc.y0);
           const isWireKind = !!o.strung || o.kind === 'power-pole' || o.kind === 'telegraph-pole';
           const isCutWireOrPole =
@@ -1689,6 +1729,7 @@
             lamps.push({ x: projX(proj, b.x), y: projY(proj, o.y, b.z), r: 4.2 * s, lies: Math.max(0.2, kz) });
           }
         }
+        perfProfiler.end('2d.cutaway', tCut0);
         // Standing corn, row by row, so that people walk in it and not on it.
         wasInCutaway = activeCutWorldBoxes.length > 0;
         if (!cutAt)
@@ -2477,22 +2518,105 @@
                 Math.max(0.8, s * 0.007),
               );
             if (Math.cos(yawed) < -0.3) swingTool();
-            paintRigActor(
-              ctx,
-              frame,
-              {
-                actorId: actor.id,
-                label: actor.shortName,
-                pose: actor.pose,
-                palette: actor.palette,
-                actorAge: actor.age,
-                yawDeg,
-                illustration,
-                animationState: { bodyLoop },
-              },
-              art,
-              1,
-            );
+            const spriteStyleKey = `${art.render.theme ?? ''}|${chibi > 0.5 ? 1 : 0}|${dpr.toFixed(1)}`;
+            if (spriteStyleKey !== lastSpriteStyleKey) {
+              npcSpriteCache.clear();
+              lastSpriteStyleKey = spriteStyleKey;
+            }
+            const canCacheSprite =
+              perfPresets.profile.cacheIdle2DActors &&
+              !actor.isPlayer &&
+              actor.locomotion === 'idle' &&
+              !projected &&
+              !actor.fight &&
+              !tool &&
+              waterline === null &&
+              !lost &&
+              !under &&
+              !loose &&
+              !actor.fallen &&
+              typeof document !== 'undefined';
+            if (canCacheSprite) {
+              const sk = `${actor.id}|${actor.pose}|${Math.round(yawDeg / 15)}|${Math.round(figureH / 4)}|${bodyLoop}|${actor.age ?? 0}|${actor.palette.skin ?? ''}|${actor.palette.hair ?? ''}|${actor.palette.top ?? ''}|${actor.palette.bottom ?? ''}`;
+              let cachedSprite = npcSpriteCache.get(sk);
+              if (cachedSprite) {
+                npcSpriteCache.delete(sk);
+                npcSpriteCache.set(sk, cachedSprite);
+                perfProfiler.count('actorCacheHits', 1);
+                ctx.drawImage(cachedSprite.canvas, ax - cachedSprite.ox, feet - cachedSprite.oy, cachedSprite.w, cachedSprite.h);
+              } else {
+                perfProfiler.count('actorCacheMisses', 1);
+                const sw = Math.max(48, Math.ceil(figureH * 1.45));
+                const sh = Math.max(64, Math.ceil(figureH * 1.45));
+                const ox = sw * 0.5;
+                const oy = sh * 0.88;
+                const offC = document.createElement('canvas');
+                offC.width = Math.ceil(sw * dpr);
+                offC.height = Math.ceil(sh * dpr);
+                const offCtx = offC.getContext('2d');
+                if (offCtx) {
+                  offCtx.setTransform(dpr, 0, 0, dpr, 0, 0);
+                  offCtx.translate(ox - ax, oy - feet);
+                  paintRigActor(
+                    offCtx,
+                    frame,
+                    {
+                      actorId: actor.id,
+                      label: actor.shortName,
+                      pose: actor.pose,
+                      palette: actor.palette,
+                      actorAge: actor.age,
+                      yawDeg,
+                      illustration,
+                      animationState: { bodyLoop },
+                    },
+                    art,
+                    1,
+                  );
+                  cachedSprite = { canvas: offC, w: sw, h: sh, ox, oy };
+                  if (npcSpriteCache.size >= 32) {
+                    const oldest = npcSpriteCache.keys().next().value;
+                    if (oldest !== undefined) npcSpriteCache.delete(oldest);
+                  }
+                  npcSpriteCache.set(sk, cachedSprite);
+                  ctx.drawImage(offC, ax - ox, feet - oy, sw, sh);
+                } else {
+                  paintRigActor(
+                    ctx,
+                    frame,
+                    {
+                      actorId: actor.id,
+                      label: actor.shortName,
+                      pose: actor.pose,
+                      palette: actor.palette,
+                      actorAge: actor.age,
+                      yawDeg,
+                      illustration,
+                      animationState: { bodyLoop },
+                    },
+                    art,
+                    1,
+                  );
+                }
+              }
+            } else {
+              paintRigActor(
+                ctx,
+                frame,
+                {
+                  actorId: actor.id,
+                  label: actor.shortName,
+                  pose: actor.pose,
+                  palette: actor.palette,
+                  actorAge: actor.age,
+                  yawDeg,
+                  illustration,
+                  animationState: { bodyLoop },
+                },
+                art,
+                1,
+              );
+            }
             lost?.front(ctx);
             gear?.front();
             if (Math.cos(yawed) >= -0.3) swingTool();
@@ -2659,6 +2783,7 @@
     cancelAnimationFrame(rafId);
     shell.free();
     shellBeyond.free();
+    clearNpcSprites?.();
     street.record();
   });
 </script>
