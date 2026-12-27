@@ -83,6 +83,7 @@
     paintParts,
     paintProp,
     paintShade,
+    GroundLayerCache2D,
     RoomShellCache,
     paintStreetGround,
     propScreenBox,
@@ -723,6 +724,7 @@
   let shell = new RoomShellCache();
   /** The same for the storey the stairs lead to. */
   let shellBeyond = new RoomShellCache();
+  const groundCache = new GroundLayerCache2D();
   let choreoActiveLabel = $state<string | null>(null);
   let unsubChoreo: (() => void) | null = null;
   let unregChoreoProbe: (() => void) | null = null;
@@ -1415,6 +1417,7 @@
           landEnds,
           yonder.length > 0 && yonder.every((y) => y.water),
           { seconds: reducedMotionNow() ? 0 : animElapsed, aloft: airborne > 4, falling: gaze > 0.3 && !reducedMotionNow() },
+          groundCache,
         );
         perfProfiler.end('2d.ground', tGnd0);
         perfProfiler.setCounter('chunksLoaded', near.length);
@@ -2894,6 +2897,7 @@
     cancelAnimationFrame(rafId);
     shell.free();
     shellBeyond.free();
+    groundCache.dispose();
     clearNpcSprites?.();
     clearBldgSprites?.();
     street.record();

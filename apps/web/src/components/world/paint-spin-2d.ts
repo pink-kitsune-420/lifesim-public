@@ -199,33 +199,109 @@ function orderIndices(items: readonly Solid[], sx: number, sz: number, gap = 0.0
   const heap = new ReadyHeap(n, depth);
   for (let i = 0; i < n; i++) if (waits[i] === 0) heap.push(i);
 
-  /** What is left to paint before `i`, however indirectly. */
+  /** Three things can each be in front of the next. Such a knot is undone by itself, before anything that waits for it. */
   let ahead: number[][] | null = null;
-  const before = (i: number): Set<number> => {
+  let visit: Uint32Array | null = null;
+  let stack: Int32Array | null = null;
+  let knotBuf: Int32Array | null = null;
+  let stamp = 0;
+
+  const ensureAhead = (): number[][] => {
     if (!ahead) {
       ahead = Array.from({ length: n }, () => []);
-      for (const [a, list] of after.entries()) for (const b of list) ahead[b]!.push(a);
+      for (let a = 0; a < n; a++) {
+        const list = after[a]!;
+        for (let k = 0; k < list.length; k++) ahead[list[k]!]!.push(a);
+      }
+      visit = new Uint32Array(n);
+      stack = new Int32Array(n);
+      knotBuf = new Int32Array(n);
     }
-    const seen = new Set<number>();
-    const todo = [i];
-    while (todo.length)
-      for (const j of ahead[todo.pop()!]!)
-        if (!done[j] && !seen.has(j)) {
-          seen.add(j);
-          todo.push(j);
-        }
-    return seen;
+    return ahead;
   };
-  /** Three things can each be in front of the next. Such a knot is undone by itself, before anything that waits for it. */
+
+  const nextStamp = (): number => {
+    if (++stamp >= 0xffffff00) {
+      visit!.fill(0);
+      stamp = 1;
+    }
+    return stamp;
+  };
+
+  /** Fill `knotBuf[0..len)` with un-done nodes reachable backwards from `start`. */
+  const collectBefore = (start: number): number => {
+    const rev = ensureAhead();
+    const mark = nextStamp();
+    const vis = visit!;
+    const stk = stack!;
+    const out = knotBuf!;
+    let sp = 0;
+    let len = 0;
+    stk[sp++] = start;
+    while (sp > 0) {
+      const cur = stk[--sp]!;
+      const list = rev[cur]!;
+      for (let k = 0; k < list.length; k++) {
+        const j = list[k]!;
+        if (!done[j] && vis[j] !== mark) {
+          vis[j] = mark;
+          out[len++] = j;
+          stk[sp++] = j;
+        }
+      }
+    }
+    return len;
+  };
+
+  /** Early-exit check: is `target` reachable backwards from `src` through un-done nodes? */
+  const canReach = (src: number, target: number): boolean => {
+    const rev = ahead!;
+    const mark = nextStamp();
+    const vis = visit!;
+    const stk = stack!;
+    let sp = 0;
+    stk[sp++] = src;
+    while (sp > 0) {
+      const cur = stk[--sp]!;
+      const list = rev[cur]!;
+      for (let k = 0; k < list.length; k++) {
+        const j = list[k]!;
+        if (done[j] || vis[j] === mark) continue;
+        if (j === target) return true;
+        vis[j] = mark;
+        stk[sp++] = j;
+      }
+    }
+    return false;
+  };
+
   const untie = (from: number): number => {
-    let knot = before(from);
+    let knotLen = collectBefore(from);
+    const out = knotBuf!;
     for (let tries = 0; tries < 8; tries++) {
-      const outer = [...knot].find((j) => !before(j).has(from));
-      if (outer === undefined) break;
-      [from, knot] = [outer, before(outer)];
+      // Snapshot current knot slice? Only if we find an outer candidate, we stop scanning immediately.
+      let outer = -1;
+      for (let i = 0; i < knotLen; i++) {
+        const j = out[i]!;
+        if (!canReach(j, from)) {
+          outer = j;
+          break;
+        }
+      }
+      if (outer < 0) break;
+      from = outer;
+      knotLen = collectBefore(outer);
     }
     let best = from;
-    for (const j of knot) if (depth[j]! < depth[best]!) best = j;
+    let bestDepth = depth[from]!;
+    for (let i = 0; i < knotLen; i++) {
+      const j = out[i]!;
+      const dj = depth[j]!;
+      if (dj < bestDepth) {
+        best = j;
+        bestDepth = dj;
+      }
+    }
     return best;
   };
 

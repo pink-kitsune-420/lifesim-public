@@ -1117,6 +1117,129 @@ function fadedWhole(ctx: CanvasRenderingContext2D, draw: (on: CanvasRenderingCon
 }
 const BIG_STONE = new Set<string>(['crag', 'cave', 'old-stone', 'rock']);
 
+const GROUND_CACHE_PAD = 192;
+const chunkGroundIds = new WeakMap<readonly PropPart[], number>();
+let nextGroundId = 1;
+function groundIdOf(ground: readonly PropPart[]): number {
+  let id = chunkGroundIds.get(ground);
+  if (!id) chunkGroundIds.set(ground, (id = nextGroundId++));
+  return id;
+}
+
+const styleIds = new WeakMap<object, number>();
+let nextStyleId = 1;
+function styleIdOf(style: WorldStyle | undefined): number {
+  if (!style) return 0;
+  let id = styleIds.get(style);
+  if (!id) styleIds.set(style, (id = nextStyleId++));
+  return id;
+}
+
+/**
+ * Oversized offscreen cache for flat, square-on 2D outdoor ground layers (roads, curbs, sidewalks,
+ * plaza geometry, and world-locked surface grain). Sky, clouds, mountains, skyline, and horizon
+ * haze remain live so parallax and time-of-day updates stay immediate.
+ */
+export class GroundLayerCache2D {
+  private canvas: HTMLCanvasElement | null = null;
+  private key = '';
+  private baseOx = 0;
+  private baseOy = 0;
+
+  draw(
+    ctx: CanvasRenderingContext2D,
+    chunks: readonly OutdoorChunk[],
+    proj: Projection2D,
+    look: PaintLook,
+    width: number,
+    height: number,
+    turn: QuarterTurn,
+    depth: number,
+    focus: { x: number; z: number },
+    under: (x: number, z: number) => { x: number; z: number; chunk?: OutdoorChunk },
+    view: ReturnType<typeof landView>,
+    hasDeckGround: boolean,
+  ): boolean {
+    if (typeof document === 'undefined' || width <= 0 || height <= 0) return false;
+    const dpr = Math.max(1, ctx.getTransform().a || 1);
+    const pad = GROUND_CACHE_PAD;
+    const cw = Math.ceil((width + pad * 2) * dpr);
+    const ch = Math.ceil((height + pad * 2) * dpr);
+    if (cw <= 0 || ch <= 0 || cw > 4096 || ch > 4096) return false;
+
+    const cKey = chunks.map((c) => `${c.cx},${c.cy}:${groundIdOf(c.ground)}`).join(';');
+    const key = `${cKey}|${turn}|${proj.s.toFixed(3)}|${proj.kz.toFixed(3)}|${styleIdOf(look.style)}|${look.surfaceQuality ?? ''}|${width}|${height}|${dpr.toFixed(2)}|${hasDeckGround ? 1 : 0}`;
+    const dx = proj.ox - this.baseOx;
+    const dy = proj.oy - this.baseOy;
+
+    if (this.canvas && this.key === key && Math.abs(dx) <= pad - 4 && Math.abs(dy) <= pad - 4) {
+      ctx.drawImage(this.canvas, dx - pad, dy - pad, width + pad * 2, height + pad * 2);
+      return true;
+    }
+
+    if (!this.canvas) this.canvas = document.createElement('canvas');
+    if (this.canvas.width !== cw || this.canvas.height !== ch) {
+      this.canvas.width = cw;
+      this.canvas.height = ch;
+    }
+    const off = this.canvas.getContext('2d');
+    if (!off) return false;
+    off.setTransform(dpr, 0, 0, dpr, 0, 0);
+    off.clearRect(0, 0, width + pad * 2, height + pad * 2);
+
+    const pOff: Projection2D = { ...proj, ox: proj.ox + pad, oy: proj.oy + pad };
+    const { x: x0, z: zTop } = unproject(pOff, 0, 0);
+    const { x: x1, z: zBottom } = unproject(pOff, width + pad * 2, height + pad * 2);
+    const whole = (v: number) => Math.round(v * dpr) / dpr;
+
+    for (const layer of [0, 1]) {
+      for (const c of chunks) {
+        c.ground.forEach((p, i) => {
+          if ((i === 0) !== (layer === 0)) return;
+          off.fillStyle = hue(look.style, p.c);
+          if (p.s === 'poly' && p.pts) {
+            off.beginPath();
+            p.pts.forEach(([a, b], k) => (k ? off.lineTo(px(pOff, a), py(pOff, 0, b)) : off.moveTo(px(pOff, a), py(pOff, 0, b))));
+            off.fill();
+            return;
+          }
+          if (p.x + p.w / 2 < x0 || p.x - p.w / 2 > x1 || p.z + p.d / 2 < zTop || p.z - p.d / 2 > zBottom) return;
+          const left = px(pOff, p.x - p.w / 2);
+          const top = py(pOff, 0, p.z - p.d / 2);
+          const wide = p.w * pOff.s;
+          const deep = p.d * pOff.s * pOff.kz;
+          if (p.w > 1.5 && p.d > 1.5) off.fillRect(whole(left), whole(top), whole(left + wide) - whole(left), whole(top + deep) - whole(top));
+          else off.fillRect(left, top, wide + 0.6, deep + 0.6);
+        });
+      }
+    }
+    if (hasDeckGround) {
+      off.save();
+      const [o, i, j] = [view.y(0, 0, 0), view.y(1, 0, 0), view.y(0, 1, 0)];
+      off.transform(view.x(1, 0) - view.x(0, 0), i - o, view.x(0, 1) - view.x(0, 0), j - o, view.x(0, 0) + pad, o + pad);
+      const all = depth + (width + pad * 2) / proj.s + 60;
+      const mid = under(focus.x, focus.z);
+      overSurface(off, look.style, 0, 0, 1, () => off.fillRect(mid.x - all, mid.z - all, all * 2, all * 2), undefined, look.surfaceQuality);
+      off.restore();
+    }
+
+    this.key = key;
+    this.baseOx = proj.ox;
+    this.baseOy = proj.oy;
+    ctx.drawImage(this.canvas, -pad, -pad, width + pad * 2, height + pad * 2);
+    return true;
+  }
+
+  dispose(): void {
+    if (this.canvas) {
+      this.canvas.width = 0;
+      this.canvas.height = 0;
+      this.canvas = null;
+    }
+    this.key = '';
+  }
+}
+
 export function paintStreetGround(
   ctx: CanvasRenderingContext2D,
   chunks: readonly OutdoorChunk[],
@@ -1140,6 +1263,8 @@ export function paintStreetGround(
   sea = false,
   /** For what moves in the sky; `aloft` when somebody is up among the clouds. */
   air: { seconds: number; aloft: boolean; falling: boolean } = { seconds: 0, aloft: false, falling: false },
+  /** Optional offscreen cache for flat, square-on outdoor ground layers. */
+  groundCache?: GroundLayerCache2D,
 ): OutdoorObject[] {
   const { x: x0, z: zTop } = unproject(proj, 0, 0);
   const { x: x1, z: zBottom } = unproject(proj, width, height);
@@ -1265,36 +1390,43 @@ export function paintStreetGround(
   for (const c of hilly) paintLand(ctx, c.land!, 0, view, proj.s, width, height, look.style);
   const dots = ctx.getTransform().a || 1;
   const whole = (v: number) => Math.round(v * dots) / dots;
-  if (spin) paintGroundSpun(ctx, flat, proj, spin, look);
-  else
-    for (const layer of [0, 1])
-      for (const c of flat)
-        c.ground.forEach((p, i) => {
-          if ((i === 0) !== (layer === 0)) return;
-          ctx.fillStyle = hue(look.style, p.c);
-          if (p.s === 'poly' && p.pts) {
-            ctx.beginPath();
-            p.pts.forEach(([a, b], k) => (k ? ctx.lineTo(px(proj, a), py(proj, 0, b)) : ctx.moveTo(px(proj, a), py(proj, 0, b))));
-            ctx.fill();
-            return;
-          }
-          if (p.x + p.w / 2 < x0 || p.x - p.w / 2 > x1 || p.z + p.d / 2 < Math.max(zTop, zFar) || p.z - p.d / 2 > zBottom) return;
-          const [left, top] = [px(proj, p.x - p.w / 2), py(proj, 0, p.z - p.d / 2)];
-          const [wide, deep] = [p.w * proj.s, p.d * proj.s * proj.kz];
-          // Whole pixels, so that one tile's pavement doesn't show as a line across the road that goes on in the next.
-          if (p.w > 1.5 && p.d > 1.5) ctx.fillRect(whole(left), whole(top), whole(left + wide) - whole(left), whole(top + deep) - whole(top));
-          else ctx.fillRect(left, top, wide + 0.6, deep + 0.6);
-        });
-  for (const layer of [1, 2] as const) for (const c of hilly) paintLand(ctx, c.land!, layer, view, proj.s, width, height, look.style);
-  // The strokes or the pigment of the ground itself, in the world's own metres so that it stays put.
-  ctx.save();
-  const [o, i, j] = [view.y(0, 0, 0), view.y(1, 0, 0), view.y(0, 1, 0)];
-  ctx.transform(view.x(1, 0) - view.x(0, 0), i - o, view.x(0, 1) - view.x(0, 0), j - o, view.x(0, 0), o);
-  const all = depth + width / proj.s + 60;
-  const mid = under(focus.x, focus.z);
-  if (here?.deck?.length !== 0)
-    overSurface(ctx, look.style, 0, 0, 1, () => ctx.fillRect(mid.x - all, mid.z - all, all * 2, all * 2), undefined, look.surfaceQuality);
-  ctx.restore();
+  const usedGroundCache =
+    !spin &&
+    !hilly.length &&
+    !adrift &&
+    !!groundCache?.draw(ctx, flat, proj, look, width, height, turn, depth, focus, under, view, here?.deck?.length !== 0);
+  if (!usedGroundCache) {
+    if (spin) paintGroundSpun(ctx, flat, proj, spin, look);
+    else
+      for (const layer of [0, 1])
+        for (const c of flat)
+          c.ground.forEach((p, i) => {
+            if ((i === 0) !== (layer === 0)) return;
+            ctx.fillStyle = hue(look.style, p.c);
+            if (p.s === 'poly' && p.pts) {
+              ctx.beginPath();
+              p.pts.forEach(([a, b], k) => (k ? ctx.lineTo(px(proj, a), py(proj, 0, b)) : ctx.moveTo(px(proj, a), py(proj, 0, b))));
+              ctx.fill();
+              return;
+            }
+            if (p.x + p.w / 2 < x0 || p.x - p.w / 2 > x1 || p.z + p.d / 2 < Math.max(zTop, zFar) || p.z - p.d / 2 > zBottom) return;
+            const [left, top] = [px(proj, p.x - p.w / 2), py(proj, 0, p.z - p.d / 2)];
+            const [wide, deep] = [p.w * proj.s, p.d * proj.s * proj.kz];
+            // Whole pixels, so that one tile's pavement doesn't show as a line across the road that goes on in the next.
+            if (p.w > 1.5 && p.d > 1.5) ctx.fillRect(whole(left), whole(top), whole(left + wide) - whole(left), whole(top + deep) - whole(top));
+            else ctx.fillRect(left, top, wide + 0.6, deep + 0.6);
+          });
+    for (const layer of [1, 2] as const) for (const c of hilly) paintLand(ctx, c.land!, layer, view, proj.s, width, height, look.style);
+    // The strokes or the pigment of the ground itself, in the world's own metres so that it stays put.
+    ctx.save();
+    const [o, i, j] = [view.y(0, 0, 0), view.y(1, 0, 0), view.y(0, 1, 0)];
+    ctx.transform(view.x(1, 0) - view.x(0, 0), i - o, view.x(0, 1) - view.x(0, 0), j - o, view.x(0, 0), o);
+    const all = depth + width / proj.s + 60;
+    const mid = under(focus.x, focus.z);
+    if (here?.deck?.length !== 0)
+      overSurface(ctx, look.style, 0, 0, 1, () => ctx.fillRect(mid.x - all, mid.z - all, all * 2, all * 2), undefined, look.surfaceQuality);
+    ctx.restore();
+  }
   if (!adrift && horizon > -height * 0.2) {
     // Distance takes the colour of the sky, so the land has no hard end.
     const [r, g, b] = sky.horizon.match(/\d+/g) ?? [190, 210, 220];
