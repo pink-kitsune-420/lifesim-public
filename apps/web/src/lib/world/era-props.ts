@@ -651,6 +651,94 @@ export function eraPropOverride(kind: PropKind, w: number, d: number, colors: Pr
       return parts;
     }
 
+    case 'bed': {
+      if (era !== 'primitive') return null;
+      const frame = '#5a3d24';
+      const reed = '#c4a878';
+      const hide = '#8b5a3c';
+      const fur = '#d9c5a0';
+      return [
+        eraBox(-w * 0.44, 0, 0, 0.1, 0.2, d * 0.94, frame),
+        eraBox(w * 0.44, 0, 0, 0.1, 0.2, d * 0.94, frame),
+        eraBox(0, 0.06, -d * 0.44, w * 0.96, 0.14, 0.1, frame),
+        eraBox(0, 0.06, d * 0.44, w * 0.96, 0.14, 0.1, frame),
+        eraBox(0, 0.08, 0, w * 0.86, 0.14, d * 0.86, reed),
+        eraBox(0, 0.22, d * 0.12, w * 0.82, 0.1, d * 0.56, hide),
+        eraBox(0, 0.22, -d * 0.3, w * 0.68, 0.13, d * 0.2, fur),
+      ];
+    }
+
+    case 'sofa': {
+      if (era !== 'primitive') return null;
+      const log = '#5a3d24';
+      const timber = '#7a5433';
+      const hide = '#9c6b43';
+      return [
+        eraCyl(-w * 0.36, 0, 0, Math.min(0.28, d * 0.45), 0.32, log),
+        eraCyl(w * 0.36, 0, 0, Math.min(0.28, d * 0.45), 0.32, log),
+        eraBox(0, 0.3, 0, w * 0.96, 0.1, d * 0.82, timber),
+        eraBox(0, 0.38, -d * 0.02, w * 0.82, 0.06, d * 0.68, hide),
+        eraCyl(-w * 0.42, 0.36, -d * 0.3, 0.1, 0.48, log),
+        eraCyl(w * 0.42, 0.36, -d * 0.3, 0.1, 0.48, log),
+        eraBox(0, 0.66, -d * 0.3, w * 0.94, 0.14, 0.1, timber),
+      ];
+    }
+
+    case 'armchair': {
+      if (era !== 'primitive') return null;
+      const stump = '#6b472a';
+      const hide = '#9c6b43';
+      const rail = '#5a3d24';
+      return [
+        eraCyl(0, 0, 0, Math.min(w, d) * 0.78, 0.38, stump, 0.92),
+        eraCyl(0, 0.38, 0, Math.min(w, d) * 0.7, 0.06, hide),
+        eraCyl(-w * 0.28, 0.36, -d * 0.24, 0.09, 0.42, rail),
+        eraCyl(w * 0.28, 0.36, -d * 0.24, 0.09, 0.42, rail),
+        eraBox(0, 0.66, -d * 0.24, w * 0.68, 0.12, 0.08, rail),
+      ];
+    }
+
+    case 'wardrobe': {
+      if (era !== 'primitive') return null;
+      const pole = '#5a3d24';
+      return [
+        eraBox(0, 0, 0, w * 0.94, 0.06, d * 0.84, '#7a5433'),
+        eraCyl(-w * 0.4, 0.06, 0, 0.1, 1.56, pole),
+        eraCyl(w * 0.4, 0.06, 0, 0.1, 1.56, pole),
+        eraBox(0, 1.54, 0, w * 0.92, 0.09, 0.09, pole),
+        eraBox(-w * 0.18, 0.62, 0, w * 0.32, 0.9, d * 0.34, '#a67c52'),
+        eraBox(w * 0.18, 0.72, 0, w * 0.3, 0.8, d * 0.32, '#8c583a'),
+        eraCyl(-w * 0.22, 0.06, 0.04, 0.28, 0.38, clay, 0.78),
+      ];
+    }
+
+    case 'bookcase': {
+      if (era !== 'primitive') return null;
+      const timber = '#6b472a';
+      return [
+        eraBox(-w * 0.44, 0, 0, 0.08, 1.38, d * 0.88, timber),
+        eraBox(w * 0.44, 0, 0, 0.08, 1.38, d * 0.88, timber),
+        eraBox(0, 0.08, 0, w * 0.94, 0.06, d * 0.86, timber),
+        eraBox(0, 0.56, 0, w * 0.94, 0.06, d * 0.86, timber),
+        eraBox(0, 1.04, 0, w * 0.94, 0.06, d * 0.86, timber),
+        eraCyl(-w * 0.22, 0.14, 0, 0.26, 0.34, clay, 0.8),
+        eraCyl(w * 0.2, 0.14, 0, 0.28, 0.28, '#c4a878', 1.08),
+        eraCyl(-w * 0.18, 0.62, 0, 0.22, 0.32, '#9c7852', 0.76),
+        eraBox(w * 0.2, 0.62, 0, 0.32, 0.14, 0.22, '#d9cdb8'),
+        eraCyl(0, 1.1, 0, 0.2, 0.26, clay, 0.82),
+      ];
+    }
+
+    case 'coffee-table': {
+      if (era !== 'primitive') return null;
+      return [
+        eraCyl(-w * 0.28, 0, 0, 0.22, 0.28, '#736d64', 0.92),
+        eraCyl(w * 0.28, 0, 0, 0.22, 0.28, '#736d64', 0.92),
+        eraBox(0, 0.28, 0, w * 0.94, 0.09, d * 0.9, '#8a8378'),
+        eraCyl(w * 0.16, 0.37, -0.02, 0.2, 0.1, clay, 1.2),
+      ];
+    }
+
     case 'door': {
       const frameC = era === 'primitive' ? '#5a3d24' : era === 'scifi' ? alloy : trim;
       return [

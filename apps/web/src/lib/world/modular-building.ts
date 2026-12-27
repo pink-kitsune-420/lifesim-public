@@ -860,15 +860,18 @@ function buildComposableNearShell(bp: BuildingBlueprint, named?: { placeId: stri
           parts.push(newel);
           for (let s = 0; s < 10; s++) {
             const ang = (s / 10) * Math.PI * 2;
-            const tread = box(
-              scx + Math.cos(ang) * 0.52,
-              y0 + (s / 10) * fH,
-              scz + Math.sin(ang) * 0.52,
-              0.62,
-              fH / 10,
-              0.32,
-              shade(bp.trimColor, s % 2 ? -0.06 : 0.06),
-            );
+            const tread: PropPart = {
+              ...box(
+                scx + Math.cos(ang) * 0.52,
+                y0 + (s / 10) * fH,
+                scz + Math.sin(ang) * 0.52,
+                0.62,
+                fH / 10,
+                0.32,
+                shade(bp.trimColor, s % 2 ? -0.06 : 0.06),
+              ),
+              yaw: -ang,
+            };
             tread.houseLayer = { level: baseSt + lv, role: 'stair', volumeId: vid };
             parts.push(tread);
           }
@@ -2764,9 +2767,53 @@ function composableWallSolids(bp: BuildingBlueprint, worldX: number, worldZ: num
       const n = Math.max(16, vol.sides ?? 16);
       const midScale = (1 + (vol.taper ?? 0.96)) / 2;
       pushBox(vol.x - rx * 0.95, vol.x + rx * 0.95, vol.z - rz * 0.95, vol.z + rz * 0.95, groundY, PLINTH_H);
+      const scx = vol.x - rx * 0.35;
+      const scz = vol.z - rz * 0.25;
+      const rHole = 0.85;
       for (let lv = 1; lv < vol.storeys; lv++) {
         if (!vol.doubleHeight) {
-          pushBox(vol.x - rx * 0.85, vol.x + rx * 0.85, vol.z - rz * 0.85, vol.z + rz * 0.85, baseY + lv * fH - 0.1, 0.1);
+          if (vol.stairKind === 'spiral') {
+            const rects = splitSlabAroundHole(vol.x - rx * 0.85, vol.x + rx * 0.85, vol.z - rz * 0.85, vol.z + rz * 0.85, {
+              minX: scx - rHole,
+              maxX: scx + rHole,
+              minZ: scz - rHole,
+              maxZ: scz + rHole,
+            });
+            for (const r of rects) pushBox(r.minX, r.maxX, r.minZ, r.maxZ, baseY + lv * fH - 0.1, 0.1);
+          } else {
+            pushBox(vol.x - rx * 0.85, vol.x + rx * 0.85, vol.z - rz * 0.85, vol.z + rz * 0.85, baseY + lv * fH - 0.1, 0.1);
+          }
+        }
+      }
+      if (vol.stairKind === 'spiral' && vol.storeys > 1) {
+        const flipDir = (dir: 'n' | 's' | 'e' | 'w'): 'n' | 's' | 'e' | 'w' => (flip ? ({ n: 's', s: 'n', e: 'w', w: 'e' } as const)[dir] : dir);
+        const pushRamp = (
+          lx0: number,
+          lx1: number,
+          lz0: number,
+          lz1: number,
+          rBaseY: number,
+          dir: 'n' | 's' | 'e' | 'w',
+          low: number,
+          high: number,
+        ) => {
+          solids.push({
+            minX: flip ? worldX - lx1 : worldX + lx0,
+            maxX: flip ? worldX - lx0 : worldX + lx1,
+            minZ: flip ? worldZ - lz1 : worldZ + lz0,
+            maxZ: flip ? worldZ - lz0 : worldZ + lz1,
+            baseM: rBaseY,
+            heightM: high,
+            ramp: { to: flipDir(dir), low, high },
+          });
+        };
+        for (let lv = 0; lv < vol.storeys - 1; lv++) {
+          const rBaseY = baseY + lv * fH;
+          // 4 connected quarter-turn ramps around the newel post climbing E -> N -> W -> S cleanly to the split slab opening.
+          pushRamp(scx + 0.14, scx + rHole, scz - 0.14, scz + rHole, rBaseY, 'n', 0, fH * 0.25);
+          pushRamp(scx - 0.14, scx + rHole, scz - rHole, scz - 0.14, rBaseY, 'w', fH * 0.25, fH * 0.5);
+          pushRamp(scx - rHole, scx - 0.14, scz - rHole, scz + 0.14, rBaseY, 's', fH * 0.5, fH * 0.75);
+          pushRamp(scx - rHole, scx + 0.14, scz + 0.14, scz + rHole, rBaseY, 'e', fH * 0.75, fH);
         }
       }
       const hasDoor = vol.role === 'main' || vol.role === 'grand-hall' || vol.role === 'tower' || bp.massing.volumes.length === 1;

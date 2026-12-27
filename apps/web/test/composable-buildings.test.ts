@@ -10,10 +10,13 @@ import {
 } from '@lifesim/bundled';
 import { Game, loadMods } from '@lifesim/engine';
 import { decomposeCutawayLayers } from '../src/components/world/cutaway-sort';
+import { eraPropOverride } from '../src/lib/world/era-props';
 import { splitHouseCut } from '../src/lib/world/house-parts';
 import { buildFarHull, buildMidFacade, buildModularInterior, buildNearModularShell, perimeterWallSolids } from '../src/lib/world/modular-building';
 import { OpenWorld } from '../src/lib/world/open-world';
+import { ringWallParts, tieredBowlWedgeParts, turnParts } from '../src/lib/world/prop-parts';
 import { createRoomOccupancy, findOverlappingPairs, overlaps2D, tryFindRadialWallSlot } from '../src/lib/world/room-slot-solver';
+import { propColorsFor } from '../src/lib/world/scene-plan';
 import type { WorldAABB } from '../src/lib/world/world-interfaces';
 
 function hitsWallAt(solids: readonly WorldAABB[], x: number, z: number, y = 0.5, r = 0.25): boolean {
@@ -271,6 +274,86 @@ describe('v0.11 M1 — Composable Modular Building Engine & Triad Archetypes', (
       }
       expect(game.world).toEqual(before);
       expect(Game.replay(content, game.log).world).toEqual(game.world);
+    }
+  });
+
+  it('emits thin tangent-rotated ring panels, circular bowl portal, primitive furniture, and spiral stair ramps', () => {
+    // 1. Thin tangent-rotated drum walls (>= 16 panels, d <= 0.26, yaw defined)
+    const ring = ringWallParts({
+      cx: 0,
+      cz: 0,
+      y0: 0,
+      h: 2.8,
+      rx: 3.75,
+      rz: 3.75,
+      sides: 12,
+      wallT: 0.22,
+      wallColor: '#c8a982',
+      trimColor: '#6b472a',
+      doorAngles: [{ angleRad: Math.PI / 2, width: 1.4, h: 2.1 }],
+    });
+    const wallPanels = ring.filter((p) => p.s === 'box' && p.h >= 2.0 && p.yaw !== undefined);
+    expect(wallPanels.length).toBeGreaterThanOrEqual(12);
+    for (const p of wallPanels) {
+      expect(p.d).toBeLessThanOrEqual(0.26);
+      expect(p.yaw).toBeDefined();
+    }
+
+    // 2. turnParts rotates yaw without swapping local w/d
+    const sample = wallPanels[0]!;
+    for (let t = 0; t < 4; t++) {
+      const turned = turnParts([sample], t)[0]!;
+      expect(turned.w).toBe(sample.w);
+      expect(turned.d).toBe(sample.d);
+      expect(turned.yaw).toBeCloseTo((sample.yaw ?? 0) + t * (Math.PI / 2), 6);
+    }
+
+    // 3. Circular tiered stadium bowl with tangent yaw wedges, open ground south gate, and overhead portal bridge
+    const bowl = tieredBowlWedgeParts({
+      cx: 0,
+      cz: 0,
+      y0: 0,
+      rx: 10,
+      rz: 8.5,
+      innerRatio: 0.52,
+      tiers: 3,
+      sides: 14,
+      tierH: 1.4,
+      wallColor: '#b8c0c8',
+      seatColor: '#4c7ea8',
+      pitchColor: '#4d8c4a',
+      accentColor: '#e5a44c',
+    });
+    const wedges = bowl.filter((p) => p.s === 'box' && p.yaw !== undefined);
+    expect(wedges.length).toBeGreaterThanOrEqual(40);
+    // South gate ground level (y0 === 0, z > 5, |x| < 1.2) must be clear
+    expect(wedges.some((p) => p.y < 0.5 && p.z > 5 && Math.abs(p.x) < 1.2)).toBe(false);
+    // Top tier portal bridge spans overhead at south gate
+    expect(wedges.some((p) => p.y >= 2.6 && p.z > 5 && Math.abs(p.x) < 1.2)).toBe(true);
+
+    // 4. Primitive interior furniture overrides return authentic shapes and null for modern
+    const primColors = propColorsFor('living', 'primitive');
+    const modColors = propColorsFor('living', undefined);
+    for (const kind of ['bed', 'sofa', 'armchair', 'wardrobe', 'bookcase', 'coffee-table'] as const) {
+      const primParts = eraPropOverride(kind, 1.4, 0.9, primColors, 'primitive');
+      expect(primParts, `primitive ${kind} should override`).not.toBeNull();
+      expect(primParts!.length).toBeGreaterThanOrEqual(4);
+      expect(eraPropOverride(kind, 1.4, 0.9, modColors, 'modern'), `modern ${kind} should stay default`).toBeNull();
+    }
+
+    // 5. Multi-storey spiral-stair drums emit 4 connected walkable ramp colliders per storey
+    for (const arch of ['windmill', 'watchtower', 'castle-keep'] as const) {
+      const bp = blueprintFor({
+        id: `spiral:${arch}`,
+        kit: 'medieval',
+        archetype: arch,
+        placeKind: arch === 'windmill' ? 'mill' : arch === 'watchtower' ? 'tower' : 'castle',
+        w: arch === 'castle-keep' ? 30 : 9,
+        d: arch === 'castle-keep' ? 24 : 9,
+        storeys: 2,
+      });
+      const ramps = perimeterWallSolids(bp, 0, 0, 0).filter((s) => !!s.ramp);
+      expect(ramps.length, `${arch} should emit spiral stair ramps`).toBeGreaterThanOrEqual(4);
     }
   });
 });
