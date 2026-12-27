@@ -3296,46 +3296,46 @@ export function buildProceduralAnimeRig(pal: RigPalette, styleRender?: ArtStyleR
     const uvulaW = _wTmpB.set(0, ev.oralLandmarks.palateApex.y - 0.01, ev.oralLandmarks.oralRearCenter.z + 0.008);
     const phxW = _wTmpC.set(0, ev.oralLandmarks.neckLumen.yTop, ev.oralLandmarks.neckLumen.zCenter);
     const ep = oral.effectiveProp;
-    let telemetry = lastTelemetry;
-    if (!worldLight || !telemetry || (physioTick++ & 3) === 0) {
-      telemetry = physioEngine.step(worldLight ? stepDt * 4 : stepDt, simTime, {
-        boneNames: asset.meta.boneNames,
-        exertionPct: stateBreathExertion,
-        stressPct: pal.stressPct ?? 15,
-        flushOverride: (animationTargets.physiology ?? modPhysiologyOverride)?.flushOverride ?? stateFlushOverride,
-        heartRateOverrideBpm: (animationTargets.physiology ?? modPhysiologyOverride)?.heartRateBpm ?? stateHeartRateOverride,
-        breathRateBpm: bodyFrame.breathRateBpm,
-        breathPhase: bodyFrame.breathPhase,
-        breathDepthScale: bodyFrame.breathDepth * ((animationTargets.physiology ?? modPhysiologyOverride)?.breathDepthScale ?? 1),
-        expression: frameExpr,
-        bodyAction: bodyFrame.bodyLoop,
-        jawOpen: oral.effectiveJawOpen,
-        lipOpen: oral.lipOpen,
-        lipPurse: oral.lipPurse,
-        cheekPuff: oral.cheekPuff,
-        tongueOut: pal.oralState?.tongueOut ?? 0,
-        throatExpansion: oral.throatExpansion,
-        swallowActive: oral.hyoidLift > 0.35,
-        blinkAmt: Math.max(bodyFrame.eyes.blinkL, bodyFrame.eyes.blinkR),
-        browsUp: bodyFrame.faceOverrides.browsUp,
-        armIkActiveR: bodyFrame.armIkActiveR,
-        armIkActiveL: bodyFrame.armIkActiveL,
-        gripLoadL: bodyFrame.gripLoadL,
-        gripLoadR: bodyFrame.gripLoadR,
-        propWidthMm: ep.kind !== 'none' ? ep.diameterMm : 0,
-        propHeightMm: ep.kind !== 'none' ? ep.diameterMm * ep.aspectRatio : 0,
-        propInsertionMm: ep.kind !== 'none' ? ep.insertionDepthMm : 0,
-        visemeId: oral.visemeId,
-        landmarks: {
-          jawTmj: [tmjW.x, tmjW.y, tmjW.z],
-          hyoid: [hyoidW.x, hyoidW.y, hyoidW.z],
-          palateSoft: [palW.x, palW.y, palW.z],
-          uvula: [uvulaW.x, uvulaW.y, uvulaW.z],
-          pharynxLumen: [phxW.x, phxW.y, phxW.z],
-        },
-      });
-      lastTelemetry = telemetry;
-    }
+    const telemetry: AnatomyTelemetry =
+      !worldLight || !lastTelemetry || (physioTick++ & 3) === 0
+        ? physioEngine.step(worldLight ? stepDt * 4 : stepDt, simTime, {
+            boneNames: asset.meta.boneNames,
+            exertionPct: stateBreathExertion,
+            stressPct: pal.stressPct ?? 15,
+            flushOverride: (animationTargets.physiology ?? modPhysiologyOverride)?.flushOverride ?? stateFlushOverride,
+            heartRateOverrideBpm: (animationTargets.physiology ?? modPhysiologyOverride)?.heartRateBpm ?? stateHeartRateOverride,
+            breathRateBpm: bodyFrame.breathRateBpm,
+            breathPhase: bodyFrame.breathPhase,
+            breathDepthScale: bodyFrame.breathDepth * ((animationTargets.physiology ?? modPhysiologyOverride)?.breathDepthScale ?? 1),
+            expression: frameExpr,
+            bodyAction: bodyFrame.bodyLoop,
+            jawOpen: oral.effectiveJawOpen,
+            lipOpen: oral.lipOpen,
+            lipPurse: oral.lipPurse,
+            cheekPuff: oral.cheekPuff,
+            tongueOut: pal.oralState?.tongueOut ?? 0,
+            throatExpansion: oral.throatExpansion,
+            swallowActive: oral.hyoidLift > 0.35,
+            blinkAmt: Math.max(bodyFrame.eyes.blinkL, bodyFrame.eyes.blinkR),
+            browsUp: bodyFrame.faceOverrides.browsUp,
+            armIkActiveR: bodyFrame.armIkActiveR,
+            armIkActiveL: bodyFrame.armIkActiveL,
+            gripLoadL: bodyFrame.gripLoadL,
+            gripLoadR: bodyFrame.gripLoadR,
+            propWidthMm: ep.kind !== 'none' ? ep.diameterMm : 0,
+            propHeightMm: ep.kind !== 'none' ? ep.diameterMm * ep.aspectRatio : 0,
+            propInsertionMm: ep.kind !== 'none' ? ep.insertionDepthMm : 0,
+            visemeId: oral.visemeId,
+            landmarks: {
+              jawTmj: [tmjW.x, tmjW.y, tmjW.z],
+              hyoid: [hyoidW.x, hyoidW.y, hyoidW.z],
+              palateSoft: [palW.x, palW.y, palW.z],
+              uvula: [uvulaW.x, uvulaW.y, uvulaW.z],
+              pharynxLumen: [phxW.x, phxW.y, phxW.z],
+            },
+          })
+        : lastTelemetry;
+    lastTelemetry = telemetry;
 
     // Live GPU blood perfusion, sweat/thermoregulation & arterial pulse shader modulation
     const flushLevel =

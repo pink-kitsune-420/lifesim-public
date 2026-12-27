@@ -56,7 +56,7 @@
   import { typingIn } from '../lib/keys';
   import { session } from '../lib/session.svelte';
   import { perfProfiler } from '../lib/perf-profiler';
-  import { perfPresets, type ShadowQuality } from '../lib/perf-presets';
+  import { perfPresets, shadowIntervalMs, type ShadowQuality } from '../lib/perf-presets';
   import { ui } from '../lib/ui.svelte';
   import type { ActivityStation } from '../lib/world/activity-stations';
   import { worldMultiplayer } from '../lib/world/multiplayer-client';
@@ -665,14 +665,19 @@
   }
 
   let activeShadowQuality: ShadowQuality = 'medium';
+  let shadowDirty = true;
+  let lastShadowSig = '';
+  let lastShadowUpdateMs = -1e9;
   function applyShadowQuality(quality: ShadowQuality) {
     activeShadowQuality = quality;
+    shadowDirty = true;
     if (!keyLight || !renderer) return;
     if (quality === 'off') {
       keyLight.shadow.autoUpdate = false;
       keyLight.shadow.intensity = 0;
       closeShade.light.shadow.autoUpdate = false;
       closeShade.light.shadow.intensity = 0;
+      renderer.shadowMap.needsUpdate = false;
       return;
     }
     keyLight.shadow.autoUpdate = true;
@@ -881,6 +886,7 @@
     playerRigKey = key;
     playerRig.setWet?.(pal.wet ?? 0, pal);
     styleDirty = true;
+    shadowDirty = true;
     scene.add(playerRig.root);
   }
 
@@ -1598,6 +1604,7 @@
       keyLight.shadow.bias = -0.0006;
       keyLight.shadow.normalBias = 0.03;
       renderer.shadowMap.enabled = true;
+      renderer.shadowMap.autoUpdate = false;
       renderer.shadowMap.type = THREE.PCFShadowMap;
       applyShadowQuality(perfPresets.profile.shadowQuality);
       scene.fog = new THREE.Fog('#151926', 399, 400);
@@ -2031,7 +2038,10 @@
       syncBuildPreview();
       if (streetScene) {
         const tSt0 = perfProfiler.begin('3d.street');
-        if (streetScene.update(worldCtrl.getOpenWorld(), hub.x, hub.z)) styleDirty = true;
+        if (streetScene.update(worldCtrl.getOpenWorld(), hub.x, hub.z)) {
+          styleDirty = true;
+          shadowDirty = true;
+        }
         perfProfiler.end('3d.street', tSt0);
         const ow = worldCtrl.getOpenWorld();
         streetScene.updateDoors([player, ...secondary], ow.getOpenDoorKeys(), ow.getClosedDoorKeys(), rawDt);
@@ -2224,6 +2234,7 @@
           })
         ) {
           styleDirty = true;
+          shadowDirty = true;
         }
         perfProfiler.end('3d.reveal', tRev0);
         const ss = streetScene.getStats();
@@ -2247,6 +2258,39 @@
       if (keyLight) closeShade.aim(keyLight, tmpVecA.set(hub.x, hub.y + 1, hub.z), useFlat2D);
       applyCharacterToneMapping(renderer, useFlat2D ? studioLights.exposure * 0.92 : studioLights.exposure, useFlat2D ? 'flat' : 'shaded');
       updateWorldAiSpriteBillboard({ useFlat2D, activeCam: camRes.activeCamera, player, elapsed: animElapsed });
+      if (activeShadowQuality === 'off') {
+        renderer.shadowMap.needsUpdate = false;
+        perfProfiler.count('shadowSkips', 1);
+      } else {
+        let moverHash = 0;
+        for (const e of actorRigs.values()) {
+          if (!e.rig.root.visible || e.rig.root.userData.npcShadow === false) continue;
+          const dx = e.x - hub.x;
+          const dz = e.z - hub.z;
+          if (dx * dx + dz * dz <= 225) {
+            moverHash = (moverHash * 31 + Math.round(e.x * 10) * 17 + Math.round(e.z * 10)) | 0;
+          }
+        }
+        for (const mv of moving) {
+          const dx = mv.x - hub.x;
+          const dz = mv.z - hub.z;
+          if (dx * dx + dz * dz <= 225) {
+            moverHash = (moverHash * 31 + Math.round(mv.x * 10) * 13 + Math.round(mv.z * 10)) | 0;
+          }
+        }
+        const shadowSig = `${zone.zoneId}|${Math.round(hub.x * 33)},${Math.round(hub.y * 33)},${Math.round(hub.z * 33)}|${Math.round(player.yawRad * 20)}|${player.locomotion}|${player.posture}|${Math.round(daylightNow * 100)}|${useFlat2D ? 1 : 0}|${act ? 1 : 0}|${moverHash}`;
+        const intervalMs = shadowIntervalMs(perfPresets.profile.shadowCadence, perfPresets.preset);
+        if (shadowDirty || (shadowSig !== lastShadowSig && nowMs - lastShadowUpdateMs >= intervalMs)) {
+          renderer.shadowMap.needsUpdate = true;
+          shadowDirty = false;
+          lastShadowSig = shadowSig;
+          lastShadowUpdateMs = nowMs;
+          perfProfiler.count('shadowUpdates', 1);
+        } else {
+          renderer.shadowMap.needsUpdate = false;
+          perfProfiler.count('shadowSkips', 1);
+        }
+      }
       const tRender0 = perfProfiler.begin('3d.render');
       if (useFlat2D && hemiLight && keyLight && rimLight && fillLight) {
         const flatProfile = resolveStyleProfile(art.render);

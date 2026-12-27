@@ -5,6 +5,7 @@
 export type PerformancePreset = 'auto' | 'high' | 'balanced' | 'low';
 export type MeshDetailLevel = 'low' | 'balanced' | 'high';
 export type ShadowQuality = 'off' | 'low' | 'medium' | 'high';
+export type ShadowCadence = 'auto' | '60' | '30' | '15' | 'idle';
 export type GroundCoverDensity = 'off' | 'reduced' | 'full';
 export type SurfaceTextureMode = 'off' | 'near' | 'full';
 export type NpcLodMode = 'off' | 'balanced' | 'aggressive';
@@ -18,6 +19,7 @@ export interface PerfProfile {
   meshDetail: MeshDetailLevel;
   shadowQuality: ShadowQuality;
   shadowSize: number;
+  shadowCadence: ShadowCadence;
   groundCover: GroundCoverDensity;
   surfaceTextures2D: SurfaceTextureMode;
   cache2DBuildings: boolean;
@@ -49,6 +51,7 @@ export const PERF_PROFILES: Record<Exclude<PerformancePreset, 'auto'>, PerfProfi
     meshDetail: 'high',
     shadowQuality: 'high',
     shadowSize: 2048,
+    shadowCadence: '60',
     groundCover: 'full',
     surfaceTextures2D: 'full',
     cache2DBuildings: true,
@@ -66,6 +69,7 @@ export const PERF_PROFILES: Record<Exclude<PerformancePreset, 'auto'>, PerfProfi
     meshDetail: 'balanced',
     shadowQuality: 'medium',
     shadowSize: 1024,
+    shadowCadence: '30',
     groundCover: 'reduced',
     surfaceTextures2D: 'near',
     cache2DBuildings: true,
@@ -83,6 +87,7 @@ export const PERF_PROFILES: Record<Exclude<PerformancePreset, 'auto'>, PerfProfi
     meshDetail: 'low',
     shadowQuality: 'off',
     shadowSize: 0,
+    shadowCadence: '15',
     groundCover: 'off',
     surfaceTextures2D: 'off',
     cache2DBuildings: true,
@@ -92,6 +97,16 @@ export const PERF_PROFILES: Record<Exclude<PerformancePreset, 'auto'>, PerfProfi
     cacheIdle2DActors: true,
   },
 };
+
+export function shadowIntervalMs(cadence: ShadowCadence, preset: PerformancePreset): number {
+  if (cadence === '60') return 0;
+  if (cadence === '30') return 33;
+  if (cadence === '15') return 66;
+  if (cadence === 'idle') return 100;
+  if (preset === 'high') return 0;
+  if (preset === 'low') return 66;
+  return 33;
+}
 
 export function resolvePerfProfile(preset: PerformancePreset, overrides?: PerfOverrides): PerfProfile {
   const base = preset === 'high' || preset === 'low' || preset === 'balanced' ? PERF_PROFILES[preset] : PERF_PROFILES.balanced;
@@ -141,6 +156,15 @@ export function loadPerfOverrides(): PerfOverrides {
     if (obj.meshDetail === 'low' || obj.meshDetail === 'balanced' || obj.meshDetail === 'high') out.meshDetail = obj.meshDetail;
     if (obj.shadowQuality === 'off' || obj.shadowQuality === 'low' || obj.shadowQuality === 'medium' || obj.shadowQuality === 'high') {
       out.shadowQuality = obj.shadowQuality;
+    }
+    if (
+      obj.shadowCadence === 'auto' ||
+      obj.shadowCadence === '60' ||
+      obj.shadowCadence === '30' ||
+      obj.shadowCadence === '15' ||
+      obj.shadowCadence === 'idle'
+    ) {
+      out.shadowCadence = obj.shadowCadence;
     }
     if (obj.groundCover === 'off' || obj.groundCover === 'reduced' || obj.groundCover === 'full') out.groundCover = obj.groundCover;
     if (obj.surfaceTextures2D === 'off' || obj.surfaceTextures2D === 'near' || obj.surfaceTextures2D === 'full') {

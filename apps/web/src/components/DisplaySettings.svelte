@@ -16,6 +16,7 @@
     type NpcLodMode,
     type PerfOverrides,
     type PerformancePreset,
+    type ShadowCadence,
     type ShadowQuality,
     type SurfaceTextureMode,
   } from '../lib/perf-presets';
@@ -244,6 +245,20 @@
         <option value="low">Low (512 px)</option>
         <option value="medium">Medium (1024 px)</option>
         <option value="high">High (2048 px + close shade)</option>
+      </select>
+    </label>
+    <label>
+      <span>Shadow refresh rate</span>
+      <select
+        value={perfOverrides.shadowCadence ?? 'preset'}
+        onchange={(e) => setPerfOverride('shadowCadence', e.currentTarget.value, (v) => v as ShadowCadence)}
+        data-testid="perf-override-shadowcadence"
+      >
+        <option value="preset">From preset</option>
+        <option value="60">60 Hz (every moving frame)</option>
+        <option value="30">30 Hz (Balanced)</option>
+        <option value="15">15 Hz (Low)</option>
+        <option value="idle">On change only</option>
       </select>
     </label>
     <label>

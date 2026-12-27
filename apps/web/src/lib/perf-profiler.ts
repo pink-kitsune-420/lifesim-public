@@ -38,6 +38,8 @@ export interface PerfCounters {
   actorCacheHits: number;
   actorCacheMisses: number;
   spatialCellsChecked: number;
+  shadowUpdates: number;
+  shadowSkips: number;
   jsHeapMB: number;
 }
 
@@ -118,6 +120,8 @@ function emptyCounters(): PerfCounters {
     actorCacheHits: 0,
     actorCacheMisses: 0,
     spatialCellsChecked: 0,
+    shadowUpdates: 0,
+    shadowSkips: 0,
     jsHeapMB: 0,
   };
 }
