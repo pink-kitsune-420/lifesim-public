@@ -161,12 +161,25 @@ function spawnWorker(game: Game, facility: FacilityState, era: IndustryEra): Id 
   const first = WORKER_FIRST[rng.int(0, WORKER_FIRST.length - 1)]!;
   const last = WORKER_LAST[rng.int(0, WORKER_LAST.length - 1)]!;
   const pronouns = rng.next() < 0.5 ? 'she' : 'he';
-  const places = Object.values(game.world.places).filter((p) => p.district === facility.district && p.public && !p.hidden);
-  const homePlace = places[0] ?? Object.values(game.world.places).find((p) => p.public && !p.hidden);
-  if (!homePlace) return wid;
+  // Keep industry workers at their own hidden facility workplace so they don't crowd public cafés or skew ambient gossip.
+  const workPlaceId = facility.id;
+  if (!game.world.places[workPlaceId]) {
+    game.emit('place.add', {
+      place: {
+        id: workPlaceId,
+        name: facility.name,
+        district: facility.district,
+        description: `The working floor of ${facility.name}.`,
+        tags: ['industry', 'workplace', facility.kind],
+        public: false,
+        hidden: true,
+        rooms: [],
+      } as never,
+    });
+  }
   const routine: RoutineBlock[] = [
-    { days: ALL_DAYS, from: hm(7, 30), to: hm(17, 0), at: homePlace.id, doing: `working at ${facility.name}` },
-    { days: ALL_DAYS, from: hm(17, 0), to: hm(21, 0), at: homePlace.id, doing: 'winding down after shift' },
+    { days: ALL_DAYS, from: hm(7, 30), to: hm(17, 0), at: workPlaceId, doing: `working at ${facility.name}` },
+    { days: ALL_DAYS, from: hm(17, 0), to: hm(21, 0), at: workPlaceId, doing: 'winding down after shift' },
   ];
   const character: Character = {
     id: wid,
@@ -175,8 +188,8 @@ function spawnWorker(game: Game, facility: FacilityState, era: IndustryEra): Id 
     pronouns,
     age: 24 + rng.int(0, 28),
     lod: 'abstract',
-    location: homePlace.id,
-    homeId: homePlace.id,
+    location: workPlaceId,
+    homeId: workPlaceId,
     stats: { [MONEY]: 380 },
     inventory: {},
     conditions: {},

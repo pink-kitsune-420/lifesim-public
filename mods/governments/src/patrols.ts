@@ -111,6 +111,7 @@ function areaPlaces(game: Game, area: AreaDef) {
 
 /** Ensure 1 persistent guard per governed area (`2` when `order === 'strict'`). NEVER uses `game.rng`. */
 export function ensurePatrolGuards(game: Game): void {
+  if (game.world.flags.worldKit === 'ruined') return;
   const orderLaw = lawsOf(game).find((l) => l.id === 'order');
   for (const area of areasOf(game)) {
     if (area.silent || !area.districts?.length) continue;

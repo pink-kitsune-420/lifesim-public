@@ -357,7 +357,7 @@ export function designateAdultHeir(game: Game, ownerId: Id, heirId: Id): Househo
   const cur = householdForHome(game.world, owner.homeId) ?? defaultHousehold(owner.homeId, dayOf(game.world.time));
   const next: HouseholdState = { ...cur, heirId };
   saveHousehold(game, next);
-  game.narrate(`Designated ${game.world.characters[heirId]!.name} as your adult household heir.`, 'good');
+  game.narrate(`Designated ${game.world.characters[heirId]!.name} as your adult household heir.`, 'info');
   return { ok: true, household: next };
 }
 
@@ -408,7 +408,7 @@ export function succeedToHeir(game: Game, ownerId: Id): HouseholdOpResult & { tr
     t: game.world.time,
   };
   game.emit('lore.add', { entry });
-  game.narrate(`Estate cleanly transferred to ${heir.name} (${bizCount} businesses, ${vehCount} vehicles, pool ${pool.toFixed(2)}).`, 'good');
+  game.narrate(`Estate cleanly transferred to ${heir.name} (${bizCount} businesses, ${vehCount} vehicles, pool ${pool.toFixed(2)}).`, 'info');
   return { ok: true, household: next, transferred: { businesses: bizCount, vehicles: vehCount, pool } };
 }
 

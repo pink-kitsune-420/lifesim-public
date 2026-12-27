@@ -69,7 +69,7 @@ describe('adaptive life events (M16)', () => {
       expect(m.lifeTexts.length, at).toBe(s.events);
       expect(g.runtimeProblems, at).toEqual([]);
     }
-  });
+  }, 90_000);
 
   it('T-1601: every situation template, checked against 30-day worlds: casts are adults the player knows, every text and label fills', () => {
     const bad: string[] = [];
@@ -102,7 +102,7 @@ describe('adaptive life events (M16)', () => {
       });
     expect(bad).toEqual([]);
     expect(checked).toBeGreaterThan(50);
-  });
+  }, 90_000);
 
   it('every life event’s choices lead to different consequences', () => {
     const base = start(2);

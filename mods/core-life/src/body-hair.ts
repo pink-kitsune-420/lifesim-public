@@ -556,19 +556,36 @@ export function registerBodyHairSystem(api: ModApi): void {
     describe: () => null,
   });
 
-  // Hourly biological regrowth + post-grooming irritation recovery across all characters
+  api.event<{ updates: Record<Id, Json> }>({
+    id: 'body.hair.batch',
+    reduce(world, d) {
+      for (const [who, profile] of Object.entries(d.updates)) {
+        const c = world.characters[who];
+        if (c) c.flags.bodyHair = structuredClone(profile);
+      }
+    },
+    describe: () => null,
+  });
+
+  // Hourly biological regrowth for the player (12-hourly for NPCs), batched into a single event per tick.
   api.system({
     id: 'core-life.body-hair-tick',
     every: 60,
     run(game) {
-      for (const who of Object.keys(game.world.characters)) {
+      const tickNpcs = game.world.time % 720 === 0;
+      const updates: Record<Id, Json> = {};
+      for (const [who, c] of Object.entries(game.world.characters)) {
+        const isPlayer = !!c.isPlayer || who === game.player.id;
+        if (!isPlayer && !tickNpcs) continue;
         const cur = bodyHairOf(game, who);
         if (!cur.enabled) continue;
         const cycleMode = vitalsOf(game, who).cycle.mode;
-        const { next, changed } = stepBodyHairMinutes(cur, 60, game.world.time, cycleMode);
-        if (changed) {
-          game.emit('body.hair.update', { who, profile: next as unknown as Json });
-        }
+        const stepMins = isPlayer ? 60 : 720;
+        const { next, changed } = stepBodyHairMinutes(cur, stepMins, game.world.time, cycleMode);
+        if (changed) updates[who] = next as unknown as Json;
+      }
+      if (Object.keys(updates).length > 0) {
+        game.emit('body.hair.batch', { updates });
       }
     },
   });

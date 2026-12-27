@@ -335,6 +335,7 @@ export const wrenfield: ModDefinition = {
     'bank',
     'transport',
     'drama',
+    'industry',
     'learning',
     'magic',
   ],

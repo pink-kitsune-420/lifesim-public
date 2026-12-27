@@ -942,7 +942,13 @@ export const social: ModDefinition = {
       category: 'Social',
       target: 'character',
       minutes: 15,
-      visible: (ctx) => !!ctx.actor.isPlayer && !!ctx.target && !ctx.target.isPlayer && ctx.target.age >= 18 && ctx.actor.age >= 18,
+      visible: (ctx) =>
+        !!ctx.actor.isPlayer &&
+        !!ctx.target &&
+        !ctx.target.isPlayer &&
+        ctx.target.age >= 18 &&
+        ctx.actor.age >= 18 &&
+        playerHouseholdOf(ctx.game)?.heirId !== ctx.target.id,
       perform(ctx) {
         const r = designateAdultHeir(ctx.game, ctx.actor.id, ctx.target!.id);
         if (!r.ok) ctx.game.narrate(r.reason ?? 'Could not designate heir.', 'warn');
@@ -953,6 +959,7 @@ export const social: ModDefinition = {
       label: 'Pass estate to adult heir',
       category: 'Social',
       minutes: 30,
+      searchOnly: true,
       visible: (ctx) => !!ctx.actor.isPlayer && !!playerHouseholdOf(ctx.game)?.heirId,
       perform(ctx) {
         const r = succeedToHeir(ctx.game, ctx.actor.id);
