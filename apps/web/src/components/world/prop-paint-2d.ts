@@ -77,7 +77,7 @@ export function tone(hex: string, amount: number): string {
  */
 export function unnested(parts: readonly PropPart[]): readonly PropPart[] {
   const E = 0.012;
-  const boxes = parts.filter((p) => p.s === 'box' && !p.glow);
+  const boxes = parts.filter((p) => p.s === 'box' && !p.glow && !p.yaw);
   const round = (a: PropPart, b: PropPart) =>
     a !== b &&
     a.h > E &&
@@ -88,7 +88,7 @@ export function unnested(parts: readonly PropPart[]): readonly PropPart[] {
     a.y < b.y + b.h - E;
   let cut = false;
   const out = parts.flatMap((p) => {
-    const bands = p.s === 'box' && !p.glow && p.h > 0.3 ? boxes.filter((a) => round(a, p)) : [];
+    const bands = p.s === 'box' && !p.glow && !p.yaw && p.h > 0.3 ? boxes.filter((a) => round(a, p)) : [];
     if (!bands.length) return p;
     cut = true;
     let left = [[p.y, p.y + p.h] as const];
@@ -163,15 +163,16 @@ function paintOrderIndices(flat: readonly PropPart[], E: number): Int32Array {
   });
   for (let k = 0; k < n; k++) {
     const p = flat[baseOrder[k]!]!;
-    const hw = p.w * 0.5;
-    const hd = p.d * 0.5;
+    const pyaw = p.yaw ?? 0;
+    const hw = pyaw ? (p.w * Math.abs(Math.cos(pyaw)) + p.d * Math.abs(Math.sin(pyaw))) * 0.5 : p.w * 0.5;
+    const hd = pyaw ? (p.d * Math.abs(Math.cos(pyaw)) + p.w * Math.abs(Math.sin(pyaw))) * 0.5 : p.d * 0.5;
     minX[k] = p.x - hw;
     maxX[k] = p.x + hw;
     minY[k] = p.y;
     maxY[k] = p.y + p.h;
     minZ[k] = p.z - hd;
     maxZ[k] = p.z + hd;
-    depths[k] = p.d;
+    depths[k] = hd * 2;
   }
   const waits = new Int32Array(n);
   const after: number[][] = Array.from({ length: n }, () => []);
@@ -372,6 +373,10 @@ export function paintPart(
       return;
     }
     if (p.s === 'box') {
+      if (p.yaw) {
+        paintPartsAt(ctx, [{ ...p, x: 0, y: 0, z: 0 }], x, base, z, 0, proj, look);
+        return;
+      }
       const face = (y: number, h: number, originY: number, basis: readonly [number, number, number, number]) => {
         const draw = () => ctx.fillRect(cx - w / 2, y, w, h + 0.3);
         draw();

@@ -85,14 +85,16 @@ class PartWriter {
     this.tri(a, c, d, inside);
   }
 
-  box(x: number, y: number, z: number, w: number, h: number, d: number, bevel: number, ink: boolean) {
+  box(x: number, y: number, z: number, w: number, h: number, d: number, bevel: number, ink: boolean, yaw = 0) {
     const mid: V3 = [x, y + h / 2, z];
     const e = Math.min(bevel, Math.min(w, h, d) * 0.3);
-    const at = (sx: number, sy: number, sz: number, ix: number, iy: number, iz: number): V3 => [
-      x + sx * (w / 2 - ix * e),
-      y + h / 2 + sy * (h / 2 - iy * e),
-      z + sz * (d / 2 - iz * e),
-    ];
+    const cy = yaw ? Math.cos(yaw) : 1;
+    const sy = yaw ? Math.sin(yaw) : 0;
+    const at = (sx: number, sySign: number, sz: number, ix: number, iy: number, iz: number): V3 => {
+      const lx = sx * (w / 2 - ix * e);
+      const lz = sz * (d / 2 - iz * e);
+      return [x + lx * cy + lz * sy, y + h / 2 + sySign * (h / 2 - iy * e), z + lz * cy - lx * sy];
+    };
     const S = [-1, 1];
     for (const s of S) {
       this.quad(at(s, -1, -1, 0, 1, 1), at(s, 1, -1, 0, 1, 1), at(s, 1, 1, 0, 1, 1), at(s, -1, 1, 0, 1, 1), mid);
@@ -377,7 +379,7 @@ export function buildPartsMesh(
       const x = item.x + p.x;
       const y = item.y + p.y;
       const z = item.z + p.z;
-      if (p.s === 'box') out.box(x, y, z, p.w, p.h, p.d, bevel, lines);
+      if (p.s === 'box') out.box(x, y, z, p.w, p.h, p.d, bevel, lines, p.yaw ?? 0);
       else if (p.s === 'cyl') out.cylinder(x, y, z, p.w, p.h, p.d, p.taper ?? 1, lines, detail);
       else if (p.s === 'ball') out.ball(x, y, z, p.w, p.h, p.d, detail);
       else if (p.s === 'limb') out.limb(x, y, z, p, detail);

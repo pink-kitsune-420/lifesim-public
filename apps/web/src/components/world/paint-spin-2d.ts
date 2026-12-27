@@ -61,7 +61,7 @@ export function onFloor(ctx: CanvasRenderingContext2D, p: Projection2D, sp: Spin
 
 import { perfProfiler } from '../../lib/perf-profiler';
 
-type Solid = Pick<PropPart, 'x' | 'y' | 'z' | 'w' | 'h' | 'd'>;
+type Solid = Pick<PropPart, 'x' | 'y' | 'z' | 'w' | 'h' | 'd' | 'yaw'>;
 
 /** Binary min-heap of item indices ordered by ascending `depth[idx]` (tie-break: lower index). */
 class ReadyHeap {
@@ -139,8 +139,9 @@ function orderIndices(items: readonly Solid[], sx: number, sz: number, gap = 0.0
   const depth = new Float64Array(n);
   for (let i = 0; i < n; i++) {
     const p = items[i]!;
-    const hw = p.w * 0.5;
-    const hd = p.d * 0.5;
+    const pyaw = p.yaw ?? 0;
+    const hw = pyaw ? (p.w * Math.abs(Math.cos(pyaw)) + p.d * Math.abs(Math.sin(pyaw))) * 0.5 : p.w * 0.5;
+    const hd = pyaw ? (p.d * Math.abs(Math.cos(pyaw)) + p.w * Math.abs(Math.sin(pyaw))) * 0.5 : p.d * 0.5;
     const cx = sx * p.x;
     const cz = sz * p.z;
     fx[i] = cx - hw;
@@ -501,12 +502,21 @@ export function paintPartsAt(
       continue;
     }
     const [hw, hd] = [p.w / 2, p.d / 2];
+    const pyaw = p.s === 'box' ? (p.yaw ?? 0) : 0;
+    const pcos = pyaw ? Math.cos(pyaw) : 1;
+    const psin = pyaw ? Math.sin(pyaw) : 0;
+    const totCos = pyaw ? Math.cos(yaw + pyaw) : cos;
+    const totSin = pyaw ? Math.sin(yaw + pyaw) : sin;
     const corner = [
-      [p.x - hw, p.z - hd],
-      [p.x + hw, p.z - hd],
-      [p.x + hw, p.z + hd],
-      [p.x - hw, p.z + hd],
-    ].map(([a, b]) => [X(a!, b!), Z(a!, b!) - up] as const);
+      [-hw, -hd],
+      [hw, -hd],
+      [hw, hd],
+      [-hw, hd],
+    ].map(([dx, dz]) => {
+      const lx = p.x + dx! * pcos + dz! * psin;
+      const lz = p.z + dz! * pcos - dx! * psin;
+      return [X(lx, lz), Z(lx, lz) - up] as const;
+    });
     const big = !p.glow && Math.max(p.w, p.d) * s > SHOWS_PAINT && Math.max(rise, Math.min(p.w, p.d) * s * kz) > SHOWS_PAINT;
     const fill = (pts: readonly (readonly [number, number])[], c: string, shaded = false, uLenM?: number, vLenM?: number) => {
       ctx.fillStyle = c;
@@ -561,10 +571,10 @@ export function paintPartsAt(
     if (rise > 0.4) {
       // Up to two sides face the viewer.
       for (const [i, j, n, uLen] of [
-        [0, 1, -cos, p.w],
-        [1, 2, -sin, p.d],
-        [2, 3, cos, p.w],
-        [3, 0, sin, p.d],
+        [0, 1, -totCos, p.w],
+        [1, 2, -totSin, p.d],
+        [2, 3, totCos, p.w],
+        [3, 0, totSin, p.d],
       ] as const)
         if (n > 0.001)
           fill(
@@ -584,7 +594,7 @@ export function paintPartsAt(
       pen(ctx, look, main, s);
       ctx.beginPath();
       // Square on, whole edges are furthest left, right, up and down, so it is simply a box.
-      const square = Math.min(Math.abs(cos), Math.abs(sin)) < 0.004;
+      const square = Math.min(Math.abs(totCos), Math.abs(totSin)) < 0.004;
       const [x0, x1, y0, y1] = [l[0], r[0], f[1] - rise, n[1]];
       const around = square
         ? ([

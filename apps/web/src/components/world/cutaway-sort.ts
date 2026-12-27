@@ -48,12 +48,15 @@ function groupBounds(
   let minZ = Infinity;
   let maxZ = -Infinity;
   for (const p of group) {
-    minX = Math.min(minX, o.x + p.x - p.w / 2);
-    maxX = Math.max(maxX, o.x + p.x + p.w / 2);
+    const pyaw = p.yaw ?? 0;
+    const hw = pyaw ? (p.w * Math.abs(Math.cos(pyaw)) + p.d * Math.abs(Math.sin(pyaw))) * 0.5 : p.w * 0.5;
+    const hd = pyaw ? (p.d * Math.abs(Math.cos(pyaw)) + p.w * Math.abs(Math.sin(pyaw))) * 0.5 : p.d * 0.5;
+    minX = Math.min(minX, o.x + p.x - hw);
+    maxX = Math.max(maxX, o.x + p.x + hw);
     minY = Math.min(minY, o.y + p.y);
     maxY = Math.max(maxY, o.y + p.y + p.h);
-    minZ = Math.min(minZ, o.z + p.z - p.d / 2);
-    maxZ = Math.max(maxZ, o.z + p.z + p.d / 2);
+    minZ = Math.min(minZ, o.z + p.z - hd);
+    maxZ = Math.max(maxZ, o.z + p.z + hd);
   }
   return {
     minX,

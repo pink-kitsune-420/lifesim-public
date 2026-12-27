@@ -67,6 +67,8 @@ export interface PropPart {
   over?: boolean;
   /** Set into or laid on a roof: how far off the ridge is, as [x, up, z]. A flat drawing puts it on last, unless the ridge hides it. */
   laid?: [number, number, number];
+  /** Optional Y-axis rotation in radians around (x, z) for box parts (tangent ring walls, stadium wedges, spiral treads). */
+  yaw?: number;
   /** Translucent window glass so players can see straight inside furnished buildings. */
   glass?: true;
   /** Modular house layer metadata so cutaway views only hide roofs, upper floors and near walls. */
@@ -1222,7 +1224,7 @@ export function ringWallParts(opts: {
   skipWindows?: boolean;
 }): PropPart[] {
   const { cx, cz, y0, h, rx, rz, wallT, wallColor, trimColor } = opts;
-  const n = Math.max(6, Math.round(opts.sides));
+  const n = Math.max(16, Math.round(opts.sides));
   const taper = opts.taper ?? 1;
   const avgR = (rx + rz) / 2;
   const baseLayer = opts.layer;
@@ -1260,39 +1262,37 @@ export function ringWallParts(opts: {
     return Math.abs(d);
   };
   const midScale = (1 + taper) / 2;
+  const withYaw = (p: PropPart, yaw: number): PropPart => ({ ...p, yaw });
   for (let i = 0; i < n; i++) {
     const a0 = (i / n) * Math.PI * 2 + Math.PI / 2 - Math.PI / n;
     const a1 = a0 + (Math.PI * 2) / n;
     const seg = chordFor(a0, a1, midScale);
-    const wAlign = Math.abs(seg.nx) < Math.abs(seg.nz);
-    const segW = wAlign ? Math.max(wallT, seg.segLen * Math.abs(seg.nz) + wallT * 0.65) : wallT + seg.segLen * Math.abs(seg.nx) * 0.3;
-    const segD = wAlign ? wallT + seg.segLen * Math.abs(seg.nz) * 0.3 : Math.max(wallT, seg.segLen * Math.abs(seg.nx) + wallT * 0.65);
-    // Keep axis-aligned segment bounds tight so polygonal drums read smoothly without boxy corners.
-    const boxW = Math.max(wallT, Math.abs(Math.cos(a1) - Math.cos(a0)) * rx * midScale + wallT * 0.28);
-    const boxD = Math.max(wallT, Math.abs(Math.sin(a1) - Math.sin(a0)) * rz * midScale + wallT * 0.28);
-    void segW;
-    void segD;
+    const yaw = Math.atan2(seg.nx, seg.nz);
+    const panelW = seg.segLen + wallT * Math.tan(Math.PI / n) * 1.15;
+    const panelD = wallT;
     const doorHit = doors.find(
       (dr) => angleDiff(seg.midA, dr.angleRad) < Math.max(0.28, dr.width / (2 * Math.max(1.5, avgR)) + (Math.PI / n) * 0.65),
     );
     if (doorHit) {
       // Wide open walk-through gap with overhead lintel beam & side jamb posts.
       const dh = Math.min(doorHit.h, h - 0.16);
-      parts.push(tagPart(box(seg.mx, y0 + dh, seg.mz, boxW, Math.max(0.14, h - dh), boxD, wallColor), seg.nx, seg.nz));
-      parts.push(tagPart(box(seg.mx, y0 + dh - 0.04, seg.mz, boxW + 0.08, 0.12, boxD + 0.08, trimColor), seg.nx, seg.nz));
+      parts.push(tagPart(withYaw(box(seg.mx, y0 + dh, seg.mz, panelW, Math.max(0.14, h - dh), panelD, wallColor), yaw), seg.nx, seg.nz));
+      parts.push(tagPart(withYaw(box(seg.mx, y0 + dh - 0.04, seg.mz, panelW + 0.08, 0.12, panelD + 0.08, trimColor), yaw), seg.nx, seg.nz));
       const jx0 = cx + Math.cos(a0) * rx * midScale;
       const jz0 = cz + Math.sin(a0) * rz * midScale;
       const jx1 = cx + Math.cos(a1) * rx * midScale;
       const jz1 = cz + Math.sin(a1) * rz * midScale;
-      parts.push(tagPart(box(jx0, y0, jz0, 0.14, dh, 0.14, trimColor), seg.nx, seg.nz));
-      parts.push(tagPart(box(jx1, y0, jz1, 0.14, dh, 0.14, trimColor), seg.nx, seg.nz));
+      parts.push(tagPart(withYaw(box(jx0, y0, jz0, 0.14, dh, 0.16, trimColor), yaw), seg.nx, seg.nz));
+      parts.push(tagPart(withYaw(box(jx1, y0, jz1, 0.14, dh, 0.16, trimColor), yaw), seg.nx, seg.nz));
       continue;
     }
     if (winStyle !== 'none' && i % 2 === 0 && h >= 1.8) {
       const sill = Math.min(0.85, h * 0.35);
       const wh = Math.min(1.1, h - sill - 0.3);
-      parts.push(tagPart(box(seg.mx, y0, seg.mz, boxW, sill, boxD, wallColor), seg.nx, seg.nz));
-      parts.push(tagPart(box(seg.mx, y0 + sill + wh, seg.mz, boxW, Math.max(0.15, h - sill - wh), boxD, wallColor), seg.nx, seg.nz));
+      parts.push(tagPart(withYaw(box(seg.mx, y0, seg.mz, panelW, sill, panelD, wallColor), yaw), seg.nx, seg.nz));
+      parts.push(
+        tagPart(withYaw(box(seg.mx, y0 + sill + wh, seg.mz, panelW, Math.max(0.15, h - sill - wh), panelD, wallColor), yaw), seg.nx, seg.nz),
+      );
       const paneC =
         winStyle === 'stained'
           ? (opts.glowColor ?? '#67e8f9')
@@ -1303,20 +1303,23 @@ export function ringWallParts(opts: {
               : winStyle === 'shutters'
                 ? '#3d2c1e'
                 : '#9bc4da';
-      const pane = box(
-        seg.mx + seg.nx * 0.02,
-        y0 + sill,
-        seg.mz + seg.nz * 0.02,
-        Math.max(0.12, boxW * 0.72),
-        wh,
-        Math.max(0.12, boxD * 0.72),
-        paneC,
-        winStyle === 'stained' || winStyle === 'ribbon',
+      const pane = withYaw(
+        box(
+          seg.mx + seg.nx * 0.02,
+          y0 + sill,
+          seg.mz + seg.nz * 0.02,
+          Math.max(0.14, panelW * 0.72),
+          wh,
+          0.055,
+          paneC,
+          winStyle === 'stained' || winStyle === 'ribbon',
+        ),
+        yaw,
       );
       if (winStyle === 'glass') pane.glass = true;
       parts.push(tagPart(pane, seg.nx, seg.nz));
     } else {
-      parts.push(tagPart(box(seg.mx, y0, seg.mz, boxW, h, boxD, wallColor), seg.nx, seg.nz));
+      parts.push(tagPart(withYaw(box(seg.mx, y0, seg.mz, panelW, h, panelD, wallColor), yaw), seg.nx, seg.nz));
     }
   }
   return parts;
@@ -1393,7 +1396,7 @@ export function tieredBowlWedgeParts(opts: {
 }): PropPart[] {
   const { cx, cz, y0, rx, rz, innerRatio, tiers, sides, tierH, wallColor, seatColor, pitchColor, accentColor } = opts;
   const gate = opts.gateAngleRad ?? Math.PI / 2;
-  const n = Math.max(8, Math.round(sides));
+  const n = Math.max(14, Math.round(sides));
   const out: PropPart[] = [];
   const baseTag = (p: PropPart, role: NonNullable<PropPart['houseLayer']>['role'], nx?: number, nz?: number): PropPart => {
     if (opts.layer) {
@@ -1422,28 +1425,41 @@ export function tieredBowlWedgeParts(opts: {
   // Flush concrete concourse apron beneath the seating bowl (leaves south entrance gate visually open!).
   out.push(baseTag(cyl(cx, y0, cz, Math.min(rx, rz) * 1.98, 0.16, shade(wallColor, -0.08), 1), 'base'));
   for (let t = 0; t < tiers; t++) {
-    const rFactor = innerRatio + (t + 0.5) * stepRatio;
+    const rIn = innerRatio + t * stepRatio;
+    const rOut = innerRatio + (t + 1) * stepRatio;
+    const rMid = (rIn + rOut) / 2;
     const h = (t + 1) * tierH;
     const treadColor = t % 2 === 0 ? seatColor : shade(seatColor, 0.08);
+    const isTop = t === tiers - 1;
     for (let i = 0; i < n; i++) {
       const a0 = (i / n) * Math.PI * 2 + Math.PI / 2 - Math.PI / n;
       const a1 = a0 + (Math.PI * 2) / n;
       const midA = (a0 + a1) / 2;
-      // Wide south entrance gate clear at ground/lower tier so players walk straight into the arena floor!
-      if (angleDiff(midA, gate) < (Math.PI / n) * 0.9 && t < Math.max(2, tiers - 1)) continue;
       const nx = Math.cos(midA);
       const nz = Math.sin(midA);
-      const segW = Math.max(1.8, ((2 * Math.PI) / n) * Math.max(rx, rz) * rFactor * 1.24);
-      const segD = Math.max(1.2, Math.min(rx, rz) * stepRatio * 1.38);
-      const sx = cx + nx * rx * rFactor;
-      const sz = cz + nz * rz * rFactor;
-      const swap = Math.abs(nx) > Math.abs(nz);
-      const bw = swap ? segD : segW;
-      const bd = swap ? segW : segD;
-      out.push(baseTag(box(sx, y0, sz, bw, h, bd, t === tiers - 1 ? wallColor : treadColor), 'wall', nx, nz));
-      // Accent seating fascia strip
-      if (t === tiers - 1) {
-        out.push(baseTag(box(sx, y0 + h, sz, bw + 0.14, 0.28, bd + 0.14, accentColor), 'roof', nx, nz));
+      const yaw = Math.atan2(nx, nz);
+      const segW = 2 * Math.max(rx, rz) * rOut * Math.sin(Math.PI / n) * 1.05;
+      const segD = Math.max(0.95, Math.min(rx, rz) * stepRatio * 1.08);
+      const sx = cx + nx * rx * rMid;
+      const sz = cz + nz * rz * rMid;
+      const atGate = angleDiff(midA, gate) < (Math.PI / n) * 0.9;
+      if (atGate) {
+        // Leave lower tiers completely open so players walk straight into the arena floor; bridge the top tier.
+        if (isTop) {
+          const bridgeY = y0 + Math.max(2.6, (tiers - 1) * tierH);
+          const bridgeH = Math.max(1.1, tierH);
+          const portal: PropPart = { ...box(sx, bridgeY, sz, segW, bridgeH, segD, wallColor), yaw };
+          out.push(baseTag(portal, 'wall', nx, nz));
+          const fascia: PropPart = { ...box(sx, bridgeY + bridgeH, sz, segW + 0.08, 0.28, segD + 0.12, accentColor), yaw };
+          out.push(baseTag(fascia, 'roof', nx, nz));
+        }
+        continue;
+      }
+      const wedge: PropPart = { ...box(sx, y0, sz, segW, h, segD, isTop ? wallColor : treadColor), yaw };
+      out.push(baseTag(wedge, 'wall', nx, nz));
+      if (isTop) {
+        const fascia: PropPart = { ...box(sx, y0 + h, sz, segW + 0.08, 0.28, segD + 0.12, accentColor), yaw };
+        out.push(baseTag(fascia, 'roof', nx, nz));
       }
     }
   }
@@ -1501,17 +1517,20 @@ export function roofCapParts(opts: {
       const mCount = 8;
       for (let i = 0; i < mCount; i++) {
         const a = (i / mCount) * Math.PI * 2;
-        out.push(
-          box(
-            cx + Math.cos(a) * (w * 0.44),
+        const nx = Math.cos(a);
+        const nz = Math.sin(a);
+        out.push({
+          ...box(
+            cx + nx * (w * 0.44),
             y + 0.26,
-            cz + Math.sin(a) * (d * 0.44),
+            cz + nz * (d * 0.44),
             Math.max(0.42, w * 0.18),
             0.62,
             Math.max(0.42, d * 0.18),
             shade(trimColor, 0.05),
           ),
-        );
+          yaw: Math.atan2(nx, nz),
+        });
       }
     } else {
       const nx = Math.max(2, Math.round(w / 1.6));
@@ -1576,8 +1595,9 @@ export function turnParts(parts: readonly PropPart[], turns: number): PropPart[]
       ...p,
       x,
       z,
-      w: swap ? p.d : p.w,
-      d: swap ? p.w : p.d,
+      w: p.yaw !== undefined ? p.w : swap ? p.d : p.w,
+      d: p.yaw !== undefined ? p.d : swap ? p.w : p.d,
+      ...(p.yaw !== undefined ? { yaw: p.yaw + t * (Math.PI / 2) } : {}),
       ...(p.pts ? { pts: p.pts.map(([a, b]) => spin(a, b)) } : {}),
       ...(swap && p.s === 'gable' ? { across: !p.across } : {}),
       ...(nextLayer ? { houseLayer: nextLayer } : {}),

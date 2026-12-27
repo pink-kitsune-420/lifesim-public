@@ -481,7 +481,12 @@ function buildComposableMidParts(bp: BuildingBlueprint, named: boolean): PropPar
   if (named) {
     const signW = Math.min(bp.footprint.w - 0.8, 5.2);
     const maxFrontZ = out.reduce(
-      (mz, p) => (p.s === 'box' && 2.78 > p.y && 2.78 < p.y + p.h && Math.abs(p.x) < signW / 2 ? Math.max(mz, p.z + p.d / 2) : mz),
+      (mz, p) => {
+        if (p.s !== 'box' || !(2.78 > p.y && 2.78 < p.y + p.h) || Math.abs(p.x) >= signW / 2) return mz;
+        const pyaw = p.yaw ?? 0;
+        const hd = pyaw ? (p.d * Math.abs(Math.cos(pyaw)) + p.w * Math.abs(Math.sin(pyaw))) * 0.5 : p.d * 0.5;
+        return Math.max(mz, p.z + hd);
+      },
       bp.footprint.d / 2 + 0.08,
     );
     out.push(box(0, 2.78, maxFrontZ + 0.08, signW, 0.56, 0.12, shade(bp.trimColor, -0.35)));
@@ -1139,10 +1144,12 @@ function buildComposableNearShell(bp: BuildingBlueprint, named?: { placeId: stri
 
   if (named) {
     const signW = Math.min(bp.footprint.w - 0.6, 5.8);
-    const maxFrontZ = parts.reduce(
-      (mz, p) => (p.s === 'box' && 2.78 > p.y && 2.78 < p.y + p.h && Math.abs(p.x) < signW / 2 ? Math.max(mz, p.z + p.d / 2) : mz),
-      bp.footprint.d / 2,
-    );
+    const maxFrontZ = parts.reduce((mz, p) => {
+      if (p.s !== 'box' || !(2.78 > p.y && 2.78 < p.y + p.h) || Math.abs(p.x) >= signW / 2) return mz;
+      const pyaw = p.yaw ?? 0;
+      const hd = pyaw ? (p.d * Math.abs(Math.cos(pyaw)) + p.w * Math.abs(Math.sin(pyaw))) * 0.5 : p.d * 0.5;
+      return Math.max(mz, p.z + hd);
+    }, bp.footprint.d / 2);
     const sign = box(0, 2.78, maxFrontZ + 0.08, signW, 0.62, 0.16, shade(bp.trimColor, -0.45));
     sign.houseLayer = { level: 0, role: 'wall', ext: true, facadeOnly: true };
     parts.push(sign);
@@ -2754,7 +2761,7 @@ function composableWallSolids(bp: BuildingBlueprint, worldX: number, worldZ: num
     if (vol.kind === 'drum') {
       const rx = vol.w / 2;
       const rz = vol.d / 2;
-      const n = Math.max(8, vol.sides ?? 10);
+      const n = Math.max(16, vol.sides ?? 16);
       const midScale = (1 + (vol.taper ?? 0.96)) / 2;
       pushBox(vol.x - rx * 0.95, vol.x + rx * 0.95, vol.z - rz * 0.95, vol.z + rz * 0.95, groundY, PLINTH_H);
       for (let lv = 1; lv < vol.storeys; lv++) {
@@ -2770,11 +2777,17 @@ function composableWallSolids(bp: BuildingBlueprint, worldX: number, worldZ: num
         const a1 = a0 + (Math.PI * 2) / n;
         const midA = (a0 + a1) / 2;
         if (hasDoor && angleDiff(midA, Math.PI / 2) < doorGapAngle) continue;
-        const mx = vol.x + ((Math.cos(a0) + Math.cos(a1)) / 2) * rx * midScale;
-        const mz = vol.z + ((Math.sin(a0) + Math.sin(a1)) / 2) * rz * midScale;
-        const bw = Math.max(WALL_T, Math.abs(Math.cos(a1) - Math.cos(a0)) * rx * midScale + WALL_T * 0.4);
-        const bd = Math.max(WALL_T, Math.abs(Math.sin(a1) - Math.sin(a0)) * rz * midScale + WALL_T * 0.4);
-        pushBox(mx - bw / 2, mx + bw / 2, mz - bd / 2, mz + bd / 2, baseY, vh);
+        const x0 = vol.x + Math.cos(a0) * rx * midScale;
+        const z0 = vol.z + Math.sin(a0) * rz * midScale;
+        const x1 = vol.x + Math.cos(a1) * rx * midScale;
+        const z1 = vol.z + Math.sin(a1) * rz * midScale;
+        const bw = Math.max(WALL_T, Math.abs(x1 - x0) * 0.5 + WALL_T * 0.35);
+        const bd = Math.max(WALL_T, Math.abs(z1 - z0) * 0.5 + WALL_T * 0.35);
+        for (const t of [0.25, 0.75]) {
+          const sx = x0 + (x1 - x0) * t;
+          const sz = z0 + (z1 - z0) * t;
+          pushBox(sx - bw / 2, sx + bw / 2, sz - bd / 2, sz + bd / 2, baseY, vh);
+        }
       }
       continue;
     }
