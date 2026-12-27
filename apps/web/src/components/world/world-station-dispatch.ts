@@ -1,4 +1,4 @@
-import { washKitchenDishes } from '@lifesim/bundled';
+import { dirtyDishesAt, washKitchenDishes } from '@lifesim/bundled';
 import { session } from '../../lib/session.svelte';
 import { ui } from '../../lib/ui.svelte';
 import { completeActivityStation, launchActivityStation, seatActorAtStation, type ActivityStation } from '../../lib/world/activity-stations';
@@ -9,6 +9,15 @@ export interface DispatchWorldStationOptions {
   onPosture?: (posture: WorldPosture) => void;
   onNotice?: (message: string) => void;
   onHairStation?: (kind: 'grooming' | 'clinic-hair') => void;
+}
+
+function tryPerformStationAction(pattern: RegExp): boolean {
+  const g = session.game;
+  if (!g) return false;
+  const match = g.options(g.player.id).find((o) => o.enabled && (pattern.test(o.actionId) || pattern.test(o.label)));
+  if (!match) return false;
+  void session.perform(match.key);
+  return true;
 }
 
 /**
@@ -27,8 +36,20 @@ export function dispatchWorldStation(worldCtrl: WorldController | null, station:
     ui.open('kitchen', null);
     return;
   }
+  if (station.kind === 'sleep') {
+    if (!tryPerformStationAction(/\b(sleep|nap|bed|rest)\b/i)) ui.open('act', null);
+    return;
+  }
+  if (station.kind === 'wash') {
+    if (!tryPerformStationAction(/\b(shower|wash|bath|hygiene|freshen)\b/i)) ui.open('act', null);
+    return;
+  }
+  if (station.kind === 'toilet') {
+    if (!tryPerformStationAction(/\b(toilet|bathroom|relief|latrine|privy)\b/i)) ui.open('act', null);
+    return;
+  }
   if (station.kind === 'course') {
-    ui.open('act', null, { path: ['Go'] });
+    if (!tryPerformStationAction(/\b(study|read|write|course|learn|research)\b/i)) ui.open('act', null);
     return;
   }
   if (station.kind === 'shop') {
@@ -36,9 +57,10 @@ export function dispatchWorldStation(worldCtrl: WorldController | null, station:
     return;
   }
   if (station.kind === 'dishwash') {
+    const dirtyCount = Math.max(0, dirtyDishesAt(g, g.player.location));
     ui.openStage({
       kind: 'dishwash',
-      dirtyCount: 4,
+      dirtyCount,
       onScrubComplete: () => {
         session.mutate((game) => {
           washKitchenDishes(game, game.player.id, game.player.location, { scrubbed: true });

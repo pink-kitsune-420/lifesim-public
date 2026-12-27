@@ -908,7 +908,18 @@ function specsForBlueprintRoom(rm: BlueprintRoom, bp: BuildingBlueprint): FurnSp
   }
   if (bp.category === 'infill' && k === 'living') {
     return [
-      ...(bp.storeys === 1 ? [{ id: 'bed', shape: 'bed' as const, w: 1.35, d: 1.75, preferWalls: ['back', 'left'] as const }] : []),
+      ...(bp.storeys === 1
+        ? [
+            {
+              id: 'bed',
+              shape: 'bed' as const,
+              w: 1.35,
+              d: 1.75,
+              preferWalls: ['back', 'left'] as const,
+              station: { label: 'Sleep / Rest', kind: 'sleep' as const, furnitureType: 'bed' as const, posture: 'lie' as const },
+            },
+          ]
+        : []),
       { id: 'sofa', shape: 'sofa', w: 1.5, d: 0.76, preferWalls: ['back', 'left'] },
       { id: 'coffee-table', shape: 'coffee-table', w: 0.85, d: 0.5, preferWalls: ['right', 'front'] },
       { id: 'bookcase', shape: 'bookcase', w: 0.95, d: 0.4, preferWalls: ['left', 'right'] },
@@ -952,7 +963,14 @@ function specsForBlueprintRoom(rm: BlueprintRoom, bp: BuildingBlueprint): FurnSp
   // Standard homes, infill, venues, civic halls (richly furnished through RoomSlotSolver; era-adapted via era-props.ts)
   if (k === 'bedroom' || k === 'suite') {
     return [
-      { id: 'bed', shape: 'bed', w: 1.5, d: 1.9, preferWalls: ['back', 'left'] },
+      {
+        id: 'bed',
+        shape: 'bed',
+        w: 1.5,
+        d: 1.9,
+        preferWalls: ['back', 'left'],
+        station: { label: 'Sleep / Rest', kind: 'sleep', furnitureType: 'bed', posture: 'lie' },
+      },
       { id: 'nightstand', shape: 'nightstand', w: 0.48, d: 0.42, preferWalls: ['back', 'left'] },
       { id: 'wardrobe', shape: 'wardrobe', w: 1.05, d: 0.52, preferWalls: ['right', 'left'] },
       {
@@ -997,7 +1015,7 @@ function specsForBlueprintRoom(rm: BlueprintRoom, bp: BuildingBlueprint): FurnSp
         w: 1.05,
         d: 0.78,
         preferWalls: ['back', 'left'],
-        station: { label: 'Wash', kind: 'grooming', furnitureType: 'sink', posture: 'stand' },
+        station: { label: 'Shower / Wash up', kind: 'wash', furnitureType: 'sink', posture: 'stand' },
       },
       {
         id: 'sink',
@@ -1005,9 +1023,16 @@ function specsForBlueprintRoom(rm: BlueprintRoom, bp: BuildingBlueprint): FurnSp
         w: 0.72,
         d: 0.52,
         preferWalls: ['right', 'left'],
-        station: { label: 'Basin', kind: 'grooming', furnitureType: 'sink', posture: 'stand' },
+        station: { label: 'Wash up', kind: 'wash', furnitureType: 'sink', posture: 'stand' },
       },
-      { id: 'toilet', shape: 'toilet', w: 0.56, d: 0.66, preferWalls: ['right', 'back'] },
+      {
+        id: 'toilet',
+        shape: 'toilet',
+        w: 0.56,
+        d: 0.66,
+        preferWalls: ['right', 'back'],
+        station: { label: 'Use Toilet', kind: 'toilet', furnitureType: 'sink', posture: 'sit' },
+      },
     ];
   }
   if (k === 'cafe' || k === 'bar' || k === 'cabaret' || k === 'lounge') {
@@ -1822,15 +1847,18 @@ export function buildModularInterior(bp: BuildingBlueprint, worldX = 0, worldZ =
     if ((rk === 'living' || rk === 'lounge') && !stations.some((st) => st.roomId === rm.id && st.kind === 'minigame')) {
       const mg = BUILTIN_MINIGAMES.find((m) => m.mechanic === 'focus') ?? BUILTIN_MINIGAMES[0];
       if (mg) {
+        const sofaBox = placedAABBs.find((a) => a.roomId === rm.id && (a.id === 'sofa' || a.id === 'couch'));
+        const anchorX = sofaBox ? worldX + (flip ? -(sofaBox.minX + sofaBox.maxX) / 2 : (sofaBox.minX + sofaBox.maxX) / 2) : wCx;
+        const anchorZ = sofaBox ? worldZ + (flip ? -(sofaBox.minZ + sofaBox.maxZ) / 2 : (sofaBox.minZ + sofaBox.maxZ) / 2) : wCz;
         stations.push({
           id: `bldg:${bp.id}:${rm.id}:lounge-game`,
           roomId: rm.id,
           label: 'Relax & Mind Game',
           kind: 'minigame',
           furnitureType: 'couch',
-          x: wCx,
+          x: anchorX,
           y: groundY + yOff,
-          z: wCz,
+          z: anchorZ,
           radiusM: 1.5,
           posture: 'sit',
           mechanic: mg.mechanic,

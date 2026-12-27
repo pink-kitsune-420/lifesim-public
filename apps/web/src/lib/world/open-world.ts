@@ -1838,7 +1838,7 @@ export function buildOutdoorChunk(
     const hd = bd / 2;
     for (let i = objects.length - 1; i >= 0; i--) {
       const o = objects[i]!;
-      if (o.kind === 'building' || o.kind === 'road' || o.kind === 'signpost') continue;
+      if (o.kind === 'building' || o.kind === 'signpost') continue;
       if (Math.abs(o.x - bx) < hw + o.w / 2 && Math.abs(o.z - bz) < hd + o.d / 2) {
         objects.splice(i, 1);
       }

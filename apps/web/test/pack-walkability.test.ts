@@ -133,7 +133,7 @@ describe('13-pack structural & doorway walkability gate', () => {
       if (home?.obj && !home.obj.solid && home.obj.blueprint) {
         checkedHomes++;
         const o = home.obj;
-        const bp = o.blueprint;
+        const bp = o.blueprint!;
         const dp = doorWorldPos({ x: o.x, z: o.z, blueprint: bp })!;
         const ground = open.groundAt(o.x, o.z);
         const y0 = ground + 0.3;

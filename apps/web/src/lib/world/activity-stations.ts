@@ -14,7 +14,21 @@ import type { Game, Place, RoomDef } from '@lifesim/engine';
 import type { InteriorZone, WorldController, WorldPosture } from './world-controller';
 
 export type ActivityStationKind =
-  'cooking' | 'dishwash' | 'workout' | 'chess' | 'checkers' | 'poker' | 'solitaire' | 'minigame' | 'grooming' | 'clinic-hair' | 'shop' | 'course';
+  | 'cooking'
+  | 'dishwash'
+  | 'workout'
+  | 'chess'
+  | 'checkers'
+  | 'poker'
+  | 'solitaire'
+  | 'minigame'
+  | 'grooming'
+  | 'clinic-hair'
+  | 'shop'
+  | 'course'
+  | 'sleep'
+  | 'wash'
+  | 'toilet';
 
 export type StationFurnitureType = 'stove' | 'sink' | 'mat' | 'game-table' | 'card-table' | 'desk' | 'couch' | 'bed' | 'counter' | 'console';
 

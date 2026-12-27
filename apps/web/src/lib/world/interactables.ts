@@ -1321,10 +1321,16 @@ function nearby(game: Game, ctrl: WorldController, everything: boolean): Interac
         station: st,
       });
   const brawl = brawlOf(game.world);
+  const myHouseRoom = ctrl.isOutside ? ctrl.getOpenWorld().houseAt(me.x, me.z, me.y) : null;
   for (const n of ctrl.getNpcsPresent()) {
     // Two people with their hands full of each other are past talking to.
     if (brawl && (n.id === brawl.a || n.id === brawl.b)) continue;
     if (far(n) > reach(REACH.person) || fallenOf(game.world.characters[n.id]) || isLost(game.world.characters[n.id])) continue;
+    // Isolate indoor/outdoor NPCs so exterior building walls never leak [E] Talk prompts.
+    if (ctrl.isOutside) {
+      const npcHouseRoom = ctrl.getOpenWorld().houseAt(n.x, n.z, n.y);
+      if ((myHouseRoom?.houseId ?? null) !== (npcHouseRoom?.houseId ?? null)) continue;
+    }
     // Someone on their way somewhere stops first.
     const passing = game.world.characters[n.id]?.location === STREET;
     const verb = passing ? 'Say hello' : 'Talk';
@@ -1783,7 +1789,7 @@ function nearby(game: Game, ctrl: WorldController, everything: boolean): Interac
     caravan: 0.04,
     rail: 0.03,
     external: 0.02,
-    'door-toggle': -20,
+    'door-toggle': 8,
     isru: 0.15,
     hydro: 0.15,
     land: 9,

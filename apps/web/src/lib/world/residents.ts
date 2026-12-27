@@ -24,7 +24,7 @@ type Point = { x: number; z: number };
 interface Resident {
   actor: WorldActorState;
   /** Where they're heading, and how to stand once there. */
-  goal: Point & { yaw: number; posture: WorldActorState['posture'] };
+  goal: Point & { y?: number; yaw: number; posture: WorldActorState['posture'] };
   goalKey: string;
   way: Point[];
   /** On their way out: gone once they reach the door. */
@@ -233,7 +233,7 @@ export class Residents {
         !hasFire &&
         !isLost(c) &&
         (staffMeta.shift === 'evening' ? tod >= 960 && tod < 1380 : tod >= 480 && tod < 1020);
-      let at: (Point & { yaw: number }) | null = null;
+      let at: (Point & { y?: number; yaw: number }) | null = null;
       let motion = 'idle';
       let doing = 'on the way somewhere';
       let posture: WorldActorState['posture'] = 'stand';
@@ -306,7 +306,7 @@ export class Residents {
             const ox = (((h >>> 3) % 5) - 2) * 0.65;
             const oz = (((h >>> 6) % 5) - 2) * 0.65;
             const pt = open.nearestFree((rm.minX + rm.maxX) / 2 + ox, (rm.minZ + rm.maxZ) / 2 + oz, 0.35);
-            at = { ...pt, yaw: ((h % 8) * Math.PI) / 4 };
+            at = { ...pt, y: rm.floorY, yaw: ((h % 8) * Math.PI) / 4 };
             posture = 'stand';
             motion = (['idle', 'talking', 'stretching'] as const)[h % 3]!;
             doing = `at ${world.places[c.location]?.name ?? 'inside'}`;
@@ -382,8 +382,8 @@ export class Residents {
       const goalKey = walking ? 'walking' : paused ? 'paused' : gatheredAtSpot ? 'gathering' : posture === 'sit' ? 'bench' : 'about';
       let r = this.people.get(c.id);
       if (!r) this.people.set(c.id, (r = { actor: this.actorFor(c, zoneId, at), goal: { ...at, posture }, goalKey, way: [], leaving: false }));
-      Object.assign(r, { goal: { x: at.x, z: at.z, yaw: at.yaw, posture }, goalKey });
-      Object.assign(r.actor, { motion, doing, name: this.nameOf(c) });
+      Object.assign(r, { goal: { x: at.x, y: at.y ?? 0, z: at.z, yaw: at.yaw, posture }, goalKey });
+      Object.assign(r.actor, { y: at.y ?? 0, motion, doing, name: this.nameOf(c) });
     }
     for (const id of this.people.keys()) if (!seen.has(id)) this.people.delete(id);
   }
@@ -391,6 +391,7 @@ export class Residents {
   private settle(r: Resident): void {
     Object.assign(r.actor, {
       x: r.goal.x,
+      y: r.goal.y ?? 0,
       z: r.goal.z,
       yawRad: r.goal.yaw,
       posture: r.goal.posture,
@@ -417,6 +418,7 @@ export class Residents {
         // Far off means the clock jumped: be there, don't race.
         const k = gap > 6 ? 1 : Math.min(1, dt * 7);
         actor.x += (goal.x - actor.x) * k;
+        actor.y = goal.y ?? 0;
         actor.z += (goal.z - actor.z) * k;
         const walked = gap > 6 ? 0 : Math.hypot(actor.x - from.x, actor.z - from.z);
         const speed = dt > 0 ? walked / dt : 0;
