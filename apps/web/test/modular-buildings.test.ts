@@ -13,6 +13,7 @@ import { Game, loadMods } from '@lifesim/engine';
 import { buildFarHull, buildMidFacade, buildModularInterior, buildNearModularShell } from '../src/lib/world/modular-building';
 import { splitHouseCut } from '../src/lib/world/house-parts';
 import { OpenWorld } from '../src/lib/world/open-world';
+import { turnParts } from '../src/lib/world/prop-parts';
 
 const ALL_CATEGORIES: BuildingCategory[] = ['home', 'infill', 'venue', 'civic', 'industry', 'workshop', 'barn', 'sanitation', 'courthouse'];
 const ALL_KITS = Object.keys(BUILDING_STYLE_PACKS) as BuildingVisualKit[];
@@ -233,5 +234,134 @@ describe('Slice A — Unified modular building blueprint model', () => {
           p.z < bp.footprint.d / 2 - 0.65,
       ).length,
     ).toBe(westCount);
+  });
+
+  it('separates plinth and level-0 floor slab vertically to prevent z-fighting', () => {
+    const bp = blueprintFor({
+      id: 'plinth-test',
+      category: 'home',
+      placeKind: 'home',
+      kit: 'modern',
+      w: 12,
+      d: 8,
+      storeys: 2,
+      front: 'south',
+    });
+    const shell = buildNearModularShell(bp);
+    const baseParts = shell.filter((p) => p.houseLayer?.level === 0 && p.houseLayer.role === 'base');
+    const plinth = baseParts.find((p) => Math.abs(p.w - (bp.footprint.w + 0.08)) < 0.01)!;
+    const slab = baseParts.find((p) => Math.abs(p.w - (bp.footprint.w - 0.08)) < 0.01)!;
+    expect(plinth).toBeDefined();
+    expect(slab).toBeDefined();
+    expect(plinth.y + plinth.h).toBeLessThan(slab.y + slab.h - 0.01);
+  });
+
+  it('leaves zero stray exterior trim/mullion/jamb parts on culled faces across all 4 QuarterTurns and diagonal angles', () => {
+    const bp = blueprintFor({
+      id: 'rot-cut-test',
+      category: 'home',
+      placeKind: 'home',
+      kit: 'modern',
+      w: 14,
+      d: 9,
+      storeys: 2,
+      front: 'south',
+    });
+    const rawParts = [...buildNearModularShell(bp), ...buildModularInterior(bp, 0, 0, 0).parts];
+    const camDirs = [
+      { x: 0, z: 1 },
+      { x: -0.7, z: 0.7 },
+      { x: 0.7, z: 0.7 },
+      { x: 0.7, z: -0.7 },
+      { x: -0.7, z: -0.7 },
+    ];
+    for (const turn of [0, 1, 2, 3] as const) {
+      const w = turn % 2 ? bp.footprint.d : bp.footprint.w;
+      const d = turn % 2 ? bp.footprint.w : bp.footprint.d;
+      const obj = { x: 0, y: 0, z: 0, w, d, h: 7, parts: turnParts(rawParts, turn), houseFall: 0, blueprint: bp };
+      for (const dir of camDirs) {
+        const cut = splitHouseCut(obj, { x: 0, y: 0.3, z: 0 }, dir)!;
+        expect(cut).not.toBeNull();
+        const len = Math.hypot(dir.x, dir.z) || 1;
+        const [nx, nz] = [dir.x / len, dir.z / len];
+        const kept = [...cut.behind, ...cut.front].filter((p) => p.houseLayer?.role === 'wall' && p.houseLayer.ext && p.houseLayer.level === 0);
+        for (const p of kept) {
+          const onSouth = p.z > d / 2 - 0.65;
+          const onNorth = p.z < -d / 2 + 0.65;
+          const onEast = p.x > w / 2 - 0.65;
+          const onWest = p.x < -w / 2 + 0.65;
+          const onCorner = (onSouth || onNorth) && (onEast || onWest);
+          if (onCorner) continue;
+          if (onSouth && nz > 0.15) expect.fail(`turn=${turn} dir=(${dir.x},${dir.z}) leaked south part ${JSON.stringify(p)}`);
+          if (onNorth && nz < -0.15) expect.fail(`turn=${turn} dir=(${dir.x},${dir.z}) leaked north part ${JSON.stringify(p)}`);
+          if (onEast && nx > 0.15) expect.fail(`turn=${turn} dir=(${dir.x},${dir.z}) leaked east part ${JSON.stringify(p)}`);
+          if (onWest && nx < -0.15) expect.fail(`turn=${turn} dir=(${dir.x},${dir.z}) leaked west part ${JSON.stringify(p)}`);
+        }
+      }
+    }
+  });
+
+  it('richly furnishes home living room and kitchen without overlaps and stays era-authentic', () => {
+    const bp = blueprintFor({
+      id: 'rich-home',
+      category: 'home',
+      placeKind: 'home',
+      kit: 'modern',
+      w: 14,
+      d: 9.8,
+      storeys: 2,
+      front: 'south',
+    });
+    const interior = buildModularInterior(bp, 0, 0, 0);
+    const byRoom = new Map<string, typeof interior.placedAABBs>();
+    for (const a of interior.placedAABBs) {
+      let list = byRoom.get(a.roomId);
+      if (!list) byRoom.set(a.roomId, (list = []));
+      list.push(a);
+    }
+    const living = bp.rooms.find((r) => r.kind === 'living' || r.storey === 0)!;
+    const livingItems = byRoom.get(living.id) ?? [];
+    expect(livingItems.length).toBeGreaterThanOrEqual(3);
+    // Check no overlap within any room.
+    for (const [, items] of byRoom) {
+      for (let i = 0; i < items.length; i++) {
+        for (let j = i + 1; j < items.length; j++) {
+          const a = items[i]!;
+          const b = items[j]!;
+          const overlap = a.minX < b.maxX - 0.01 && a.maxX > b.minX + 0.01 && a.minZ < b.maxZ - 0.01 && a.maxZ > b.minZ + 0.01;
+          expect(overlap, `${a.id} overlaps ${b.id} in room ${a.roomId}`).toBe(false);
+        }
+      }
+    }
+    // Modern living room gets cozy non-solid rug.
+    expect(interior.parts.some((p) => p.houseLayer?.role === 'base' && p.h < 0.05)).toBe(true);
+    // Level-0 cutaway emits zero parts from upper storeys (no floating level-1 bedroom rug).
+    const cutLv0 = splitHouseCut(
+      {
+        x: 0,
+        y: 0,
+        z: 0,
+        w: bp.footprint.w,
+        d: bp.footprint.d,
+        h: 7,
+        parts: [...buildNearModularShell(bp), ...interior.parts],
+        houseFall: 0,
+        blueprint: bp,
+      },
+      { x: 0, y: 0.3, z: 0 },
+      { x: 0, z: 1 },
+    )!;
+    expect(cutLv0).not.toBeNull();
+    expect([...cutLv0.behind, ...cutLv0.front].filter((p) => p.houseLayer && p.houseLayer.level > 0)).toHaveLength(0);
+
+    // Pre-modern kits emit zero modern flatscreen TV colors.
+    const forbidden = new Set(['#86c5da', '#3d5672', '#6fd3b0', '#1c222c', '#171b23']);
+    for (const kit of ['primitive', 'medieval', 'industrial', 'arcane'] as const) {
+      const kbp = blueprintFor({ id: `era:${kit}`, category: 'home', placeKind: 'home', kit, w: 12, d: 9, storeys: 2, front: 'south' });
+      const ki = buildModularInterior(kbp, 0, 0, 0);
+      for (const p of ki.parts) {
+        expect(forbidden.has(p.c.toLowerCase()), `${kit} leaked modern screen color ${p.c}`).toBe(false);
+      }
+    }
   });
 });

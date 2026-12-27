@@ -1542,8 +1542,8 @@ export function splitHouseCut(
           } else if (onSouth || onNorth || onEast || onWest) {
             // Cull whole exterior faces pointing toward the camera so far/back walls never half-strip.
             if (horizFace || vertFace) continue;
-          } else if (along > 0.2 && isWallFacingCam) {
-            // Fallback for interior-offset exterior walls on irregular player-built footprints.
+          } else if (along > 0.2 && (isWallFacingCam || Math.max(p.w, p.d) <= 0.36)) {
+            // Fallback for interior-offset exterior walls and narrow trim/jamb/mullion pieces on culled walls.
             continue;
           }
         } else if (along > 0.6 && isWallFacingCam) {

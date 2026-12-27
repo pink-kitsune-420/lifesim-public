@@ -146,6 +146,8 @@ function whatIsBelow(open: OpenWorld, at: { x: number; z: number }): string {
 
 export class StreetState {
   outside = $state(false);
+  /** True when standing inside a cohesive open-world modular building. */
+  insideBuilding = $state(false);
   /** Out in the country: what this part is called. */
   area = $state<string | null>(null);
   /** Everything in reach, most relevant first. */
@@ -244,6 +246,9 @@ export class StreetState {
     }
     if (this.caring && this.caredFor !== session.version) this.care(this.caring.id);
     if (this.outside !== ctrl.isOutside) this.outside = ctrl.isOutside;
+    const mePos = ctrl.getPlayer();
+    const inBldg = ctrl.isOutside && !!ctrl.getOpenWorld().houseAt(mePos.x, mePos.z, mePos.y);
+    if (this.insideBuilding !== inBldg) this.insideBuilding = inBldg;
     this.build.update(ctrl);
     const me = ctrl.getPlayer();
     const area = ctrl.isOutside ? (ctrl.getOpenAirHere()?.label ?? ctrl.getOpenWorld().areaAt(me.x, me.z)) : null;

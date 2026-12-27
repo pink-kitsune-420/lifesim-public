@@ -85,6 +85,9 @@
         <button type="button" onclick={() => (street.magic ? (street.magic = null) : street.openSpells())}>Spells</button>
       {/if}
       {#if !street.riding && !street.flying && !street.swimming && !street.adrift && !street.drone && street.treeM === null}
+        {#if street.insideBuilding}
+          <button type="button" onclick={() => street.goOutside()}>Go outside</button>
+        {/if}
         <button type="button" disabled={!!street.air.jump} title={street.air.jump ?? 'Jump (Space)'} onclick={() => keys.tapJump()}>Jump</button>
       {/if}
       {#if street.drone}

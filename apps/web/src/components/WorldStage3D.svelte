@@ -1967,8 +1967,11 @@
         upper.visible = lower.visible = true;
         showPeople(true, false);
       };
-      if (streetScene && !camRes.isFirstPerson && cameraMode !== 'third-person')
-        streetScene.revealPlayer(camRes.activeCamera.position, tmpVecB.set(hub.x, hub.y + (focus ? 0.2 : 1), hub.z));
+      if (streetScene)
+        streetScene.revealPlayer(camRes.activeCamera.position, tmpVecB.set(hub.x, hub.y + (focus ? 0.2 : 1), hub.z), {
+          cutaway: !camRes.isFirstPerson,
+          occlude: !camRes.isFirstPerson && cameraMode !== 'third-person',
+        });
       // Leaves open up in front of you; the world behind you stays as it is.
       worldMats?.seeThrough(
         camRes.activeCamera,

@@ -1377,7 +1377,8 @@
                 if (!np) {
                   const shell = o.lod.nearBuilder();
                   const furn = o.lod.interiorBuilder ? o.lod.interiorBuilder().parts : [];
-                  np = furn.length ? [...shell, ...furn] : shell;
+                  const raw = furn.length ? [...shell, ...furn] : shell;
+                  np = turn ? turnParts(raw, turn) : raw;
                   nearPartsCache.set(o, np);
                 }
                 cutSource = { ...o, parts: np };
@@ -1387,53 +1388,158 @@
             }
             const cut = cached.cut;
             if (cut) {
-              const paintHalf = (parts: typeof o.parts) => () => {
-                if (cutAt) {
-                  ctx.save();
-                  ctx.beginPath();
-                  ctx.rect(0, 0, cw, Math.max(0, cutAt.y));
-                  ctx.clip();
-                }
-                overRidge({ x: b.x, y: o.y, front: b.z + b.d / 2 }, o.h, () => {
-                  paintOutdoorObject(ctx, { ...o, parts: inHaze(parts, air, hazeOf(b.z + b.d / 2)) }, proj, look, 0, spin);
-                });
-                if (cutAt) ctx.restore();
-              };
+              const paintHalf =
+                (parts: typeof o.parts, withShadow = false) =>
+                () => {
+                  if (cutAt) {
+                    ctx.save();
+                    ctx.beginPath();
+                    ctx.rect(0, 0, cw, Math.max(0, cutAt.y));
+                    ctx.clip();
+                  }
+                  overRidge({ x: b.x, y: o.y, front: b.z + b.d / 2 }, o.h, () => {
+                    paintOutdoorObject(
+                      ctx,
+                      { ...o, ...(withShadow ? {} : { afloat: true }), parts: inHaze(parts, air, hazeOf(b.z + b.d / 2)) },
+                      proj,
+                      look,
+                      0,
+                      spin,
+                    );
+                  });
+                  if (cutAt) ctx.restore();
+                };
               const nearDoorParts: PropPart[] = [];
               if (o.blueprint && nearDist <= 34) {
                 const dLen = Math.hypot(camDir.x, camDir.z) || 1;
                 const cnx = camDir.x / dLen;
                 const cnz = camDir.z / dLen;
                 const culled = { s: cnz > 0.15, n: cnz < -0.15, e: cnx > 0.15, w: cnx < -0.15 };
-                for (const ds of modularDoorSpecs(o)) {
-                  if (culled[ds.side]) continue;
+                const SIDES = ['s', 'e', 'n', 'w'] as const;
+                const turnYaw = turn * (Math.PI / 2);
+                for (const ds of modularDoorSpecs({ ...o, x: 0, z: 0 })) {
+                  const side = SIDES[(SIDES.indexOf(ds.side) + turn) % 4]!;
+                  if (culled[side]) continue;
+                  const dp = turnPoint(ds.x, ds.z, turn);
+                  const hp = turnPoint(ds.hingeX, ds.hingeZ, turn);
                   const forcedOpen = open.isDoorOpen(ds.key);
                   const forcedClosed = open.isDoorClosed(ds.key);
-                  const isOpen = forcedOpen || (!forcedClosed && Math.hypot(cover.x - ds.x, cover.z - ds.z) <= 2.4);
-                  const yaw = isOpen ? ds.openYaw : ds.closedYaw;
+                  const isOpen = forcedOpen || (!forcedClosed && Math.hypot(cover.x - (o.x + dp.x), cover.z - (o.z + dp.z)) <= 2.4);
+                  const yaw = (isOpen ? ds.openYaw : ds.closedYaw) + turnYaw;
                   const c = Math.cos(yaw);
                   const sn = Math.sin(yaw);
                   for (const lp of buildDoorLeafParts(ds.w, ds.h, ds.era, ds.accent, ds.trim)) {
                     nearDoorParts.push({
                       ...lp,
-                      x: ds.hingeX - o.x + lp.x * c + lp.z * sn,
+                      x: hp.x + lp.x * c + lp.z * sn,
                       y: ds.y - o.y + lp.y,
-                      z: ds.hingeZ - o.z - lp.x * sn + lp.z * c,
+                      z: hp.z - lp.x * sn + lp.z * c,
                     });
                   }
                 }
               }
-              layers.push({
-                ...solid(o, 0, o.h),
-                z: o.z - o.d / 2 - 0.5,
-                draw: paintHalf(nearDoorParts.length ? [...cut.behind, ...nearDoorParts] : cut.behind),
-              });
-              if (cut.front.length) {
+              // Decompose cutaway into tight-AABB layers so the player and indoor NPCs ALWAYS draw on top of the floor
+              // and properly depth-sorted against walls, stairs, doors, and furniture from every rotation angle.
+              const allParts = nearDoorParts.length ? [...cut.behind, ...cut.front, ...nearDoorParts] : [...cut.behind, ...cut.front];
+              const floorParts: PropPart[] = [];
+              const wallBuckets: Record<'n' | 's' | 'w' | 'e' | 'other', PropPart[]> = { n: [], s: [], w: [], e: [], other: [] };
+              const interiorParts: PropPart[] = [];
+              const stairTreads: PropPart[] = [];
+              const feetRelY = cover.y - o.y;
+              for (const p of allParts) {
+                const hl = p.houseLayer;
+                if (hl?.role === 'base' || (hl?.role === 'floor' && p.h <= 0.35 && p.y + p.h <= feetRelY + 0.08)) {
+                  floorParts.push(p);
+                } else if (hl?.role === 'wall' && hl.ext) {
+                  if (p.z < -o.d / 2 + 0.65) wallBuckets.n.push(p);
+                  else if (p.z > o.d / 2 - 0.65) wallBuckets.s.push(p);
+                  else if (p.x < -o.w / 2 + 0.65) wallBuckets.w.push(p);
+                  else if (p.x > o.w / 2 - 0.65) wallBuckets.e.push(p);
+                  else wallBuckets.other.push(p);
+                } else if (hl?.role === 'floor' && p.h < 0.6) {
+                  stairTreads.push(p);
+                } else {
+                  interiorParts.push(p);
+                }
+              }
+              const pushPartGroup = (group: PropPart[], customZ?: number, yOverride?: number, hOverride?: number) => {
+                if (!group.length) return;
+                let minX = Infinity;
+                let maxX = -Infinity;
+                let minY = Infinity;
+                let maxY = -Infinity;
+                let minZ = Infinity;
+                let maxZ = -Infinity;
+                for (const p of group) {
+                  minX = Math.min(minX, o.x + p.x - p.w / 2);
+                  maxX = Math.max(maxX, o.x + p.x + p.w / 2);
+                  minY = Math.min(minY, p.y);
+                  maxY = Math.max(maxY, p.y + p.h);
+                  minZ = Math.min(minZ, o.z + p.z - p.d / 2);
+                  maxZ = Math.max(maxZ, o.z + p.z + p.d / 2);
+                }
                 layers.push({
-                  ...solid(o, 0, o.h),
-                  z: o.z + o.d / 2 + 0.5,
-                  draw: paintHalf(cut.front),
+                  ...solid(
+                    { x: (minX + maxX) / 2, z: (minZ + maxZ) / 2, w: Math.max(0.05, maxX - minX), d: Math.max(0.05, maxZ - minZ) },
+                    yOverride ?? minY,
+                    hOverride ?? Math.max(0.05, maxY - minY),
+                  ),
+                  z: customZ ?? maxZ,
+                  draw: paintHalf(group),
                 });
+              };
+              if (floorParts.length) {
+                layers.push({
+                  ...solid(o, -0.35, 0.2),
+                  z: o.z - o.d / 2 - 0.6,
+                  draw: paintHalf(floorParts, true),
+                });
+              }
+              for (const side of ['n', 's', 'w', 'e', 'other'] as const) {
+                pushPartGroup(wallBuckets[side]);
+              }
+              for (const t of stairTreads) {
+                pushPartGroup([t], undefined, Math.max(0, t.y - 0.3), t.h);
+              }
+              // Cluster touching interior pieces (partitions, furniture, door leaves) by 3D AABB overlap.
+              if (interiorParts.length) {
+                const n = interiorParts.length;
+                const parent = Array.from({ length: n }, (_, i) => i);
+                const find = (i: number): number => {
+                  while (parent[i] !== i) {
+                    parent[i] = parent[parent[i]!]!;
+                    i = parent[i]!;
+                  }
+                  return i;
+                };
+                const tol = 0.04;
+                const boxes = interiorParts.map((p) => ({
+                  x0: p.x - p.w / 2 - tol,
+                  x1: p.x + p.w / 2 + tol,
+                  y0: p.y - tol,
+                  y1: p.y + p.h + tol,
+                  z0: p.z - p.d / 2 - tol,
+                  z1: p.z + p.d / 2 + tol,
+                }));
+                for (let i = 0; i < n; i++) {
+                  const a = boxes[i]!;
+                  for (let j = i + 1; j < n; j++) {
+                    const bb = boxes[j]!;
+                    if (a.x0 <= bb.x1 && a.x1 >= bb.x0 && a.y0 <= bb.y1 && a.y1 >= bb.y0 && a.z0 <= bb.z1 && a.z1 >= bb.z0) {
+                      const ri = find(i);
+                      const rj = find(j);
+                      if (ri !== rj) parent[ri] = rj;
+                    }
+                  }
+                }
+                const clusters = new Map<number, PropPart[]>();
+                for (let i = 0; i < n; i++) {
+                  const r = find(i);
+                  let list = clusters.get(r);
+                  if (!list) clusters.set(r, (list = []));
+                  list.push(interiorParts[i]!);
+                }
+                for (const cl of clusters.values()) pushPartGroup(cl);
               }
               continue;
             }

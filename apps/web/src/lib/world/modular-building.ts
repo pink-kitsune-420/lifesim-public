@@ -306,19 +306,53 @@ function buildSplitWall(
   return out;
 }
 
+/** Warm, era-matched interior floor tone (never muddy concrete-grey for living spaces). */
+function floorToneForKit(kit: BuildingBlueprint['kit']): string {
+  switch (kit) {
+    case 'industrial':
+    case 'steampunk':
+      return '#826146';
+    case 'arcane':
+    case 'fey':
+    case 'otherworld':
+      return '#937d65';
+    case 'primitive':
+      return '#a78c68';
+    case 'sci-fi':
+    case 'station':
+    case 'lunar':
+    case 'martian':
+      return '#7c8691';
+    default:
+      return '#b58c62';
+  }
+}
+
+/** Cozy non-solid area rug color matched to kit/room. */
+function rugColorFor(kit: BuildingBlueprint['kit'], roomKind: string): string {
+  const k = roomKind.toLowerCase();
+  if (kit === 'sci-fi' || kit === 'station' || kit === 'lunar' || kit === 'martian') return '#4b6174';
+  if (kit === 'arcane' || kit === 'fey' || kit === 'otherworld') return '#6b4d7e';
+  if (kit === 'industrial' || kit === 'steampunk') return '#7a4b38';
+  if (kit === 'primitive') return '#8c6b48';
+  if (k === 'bedroom' || k === 'suite') return '#7c8d7a';
+  if (k === 'study' || k === 'library') return '#6d4c41';
+  return '#9c5a46';
+}
+
 /** Build the full modular shell (with `houseLayer` metadata on every slab, wall, partition, stair, and roof). */
 export function buildNearModularShell(bp: BuildingBlueprint, named?: { placeId: string; label: string }): PropPart[] {
   const { w, d } = bp.footprint;
   const fH = bp.storeyH;
   const parts: PropPart[] = [];
 
-  // Ground plinth
+  // Ground plinth (2 cm strictly below level-0 slab top so they never z-fight)
   tag(parts, { level: 0, role: 'base' });
-  const plinth = box(0, 0, 0, w + 0.08, PLINTH_H, d + 0.08, bp.stylePack.plinthColor);
+  const plinth = box(0, 0, 0, w + 0.08, PLINTH_H - 0.02, d + 0.08, bp.stylePack.plinthColor);
   plinth.houseLayer = { level: 0, role: 'base' };
   parts.push(plinth);
 
-  const floorTone = shade(bp.wallColor, -0.35);
+  const floorTone = floorToneForKit(bp.kit);
   const innerWallColor = shade(bp.wallColor, 0.12);
 
   for (let lv = 0; lv < bp.storeys; lv++) {
@@ -327,8 +361,9 @@ export function buildNearModularShell(bp: BuildingBlueprint, named?: { placeId: 
     const wallLayer: NonNullable<PropPart['houseLayer']> = { level: lv, role: 'wall', ext: true };
     const innerLayer: NonNullable<PropPart['houseLayer']> = { level: lv, role: 'wall', ext: false };
 
-    // Continuous floor slab per storey
-    const slab = box(0, y0 - 0.1, 0, w - 0.08, 0.1, d - 0.08, lv === 0 ? floorTone : shade(floorTone, 0.06));
+    // Continuous floor slab per storey (level-0 top = PLINTH_H, 2 cm cleanly above plinth top = PLINTH_H - 0.02)
+    const slabH = lv === 0 ? 0.08 : 0.1;
+    const slab = box(0, y0 - slabH, 0, w - 0.08, slabH, d - 0.08, lv === 0 ? floorTone : shade(floorTone, 0.06));
     slab.houseLayer = floorLayer;
     parts.push(slab);
 
@@ -589,11 +624,21 @@ function specsForBlueprintRoom(rm: BlueprintRoom, bp: BuildingBlueprint): FurnSp
     }
     return [{ id: 'desk', shape: 'desk', w: 1.1, d: 0.6, preferWalls: ['back', 'right'] }];
   }
-  // Standard homes, infill, venues, civic halls
+  // Standard homes, infill, venues, civic halls (richly furnished through RoomSlotSolver; era-adapted via era-props.ts)
   if (k === 'bedroom' || k === 'suite') {
     return [
       { id: 'bed', shape: 'bed', w: 1.5, d: 1.9, preferWalls: ['back', 'left'] },
+      { id: 'nightstand', shape: 'nightstand', w: 0.48, d: 0.42, preferWalls: ['back', 'left'] },
       { id: 'wardrobe', shape: 'wardrobe', w: 1.05, d: 0.52, preferWalls: ['right', 'left'] },
+      {
+        id: 'desk',
+        shape: 'desk',
+        w: 1.1,
+        d: 0.58,
+        preferWalls: ['right', 'front'],
+        station: { label: 'Desk', kind: 'course', furnitureType: 'desk', posture: 'sit' },
+      },
+      { id: 'plant', shape: 'plant', w: 0.5, d: 0.5, preferWalls: ['front', 'left'] },
     ];
   }
   if (k === 'kitchen') {
@@ -614,6 +659,9 @@ function specsForBlueprintRoom(rm: BlueprintRoom, bp: BuildingBlueprint): FurnSp
         preferWalls: ['back', 'left'],
         station: { label: 'Sink', kind: 'dishwash', furnitureType: 'sink', posture: 'stand' },
       },
+      { id: 'fridge', shape: 'fridge', w: 0.78, d: 0.68, preferWalls: ['right', 'back'] },
+      { id: 'unit', shape: 'kitchen-unit', w: 1.15, d: 0.62, preferWalls: ['left', 'right'] },
+      { id: 'dining-table', shape: 'table', w: 1.2, d: 0.78, preferWalls: ['right', 'front'] },
     ];
   }
   if (k === 'bathroom' || k === 'spa') {
@@ -634,6 +682,7 @@ function specsForBlueprintRoom(rm: BlueprintRoom, bp: BuildingBlueprint): FurnSp
         preferWalls: ['right', 'left'],
         station: { label: 'Basin', kind: 'grooming', furnitureType: 'sink', posture: 'stand' },
       },
+      { id: 'toilet', shape: 'toilet', w: 0.56, d: 0.66, preferWalls: ['right', 'back'] },
     ];
   }
   if (k === 'cafe' || k === 'bar' || k === 'cabaret' || k === 'lounge') {
@@ -646,7 +695,10 @@ function specsForBlueprintRoom(rm: BlueprintRoom, bp: BuildingBlueprint): FurnSp
         preferWalls: ['back'],
         station: { label: 'Counter', kind: 'shop', furnitureType: 'counter', posture: 'stand' },
       },
-      { id: 'table-1', shape: 'table', w: 1.05, d: 0.72, preferWalls: ['left', 'right'] },
+      { id: 'table-1', shape: 'table', w: 1.05, d: 0.72, preferWalls: ['left', 'front'] },
+      { id: 'table-2', shape: 'table', w: 1.05, d: 0.72, preferWalls: ['right', 'front'] },
+      { id: 'bookcase', shape: 'bookcase', w: 1.05, d: 0.42, preferWalls: ['left', 'back'] },
+      { id: 'plant', shape: 'plant', w: 0.5, d: 0.5, preferWalls: ['right', 'left'] },
     ];
   }
   if (k === 'clinic' || k === 'medbay') {
@@ -660,6 +712,7 @@ function specsForBlueprintRoom(rm: BlueprintRoom, bp: BuildingBlueprint): FurnSp
         station: { label: 'Desk', kind: 'course', furnitureType: 'desk', posture: 'sit' },
       },
       { id: 'shelf', shape: 'bookcase', w: 0.95, d: 0.42, preferWalls: ['right', 'left'] },
+      { id: 'plant', shape: 'plant', w: 0.5, d: 0.5, preferWalls: ['left', 'front'] },
     ];
   }
   if (k === 'library' || k === 'study') {
@@ -680,19 +733,26 @@ function specsForBlueprintRoom(rm: BlueprintRoom, bp: BuildingBlueprint): FurnSp
         preferWalls: ['right', 'back'],
         station: { label: 'Desk', kind: 'course', furnitureType: 'desk', posture: 'sit' },
       },
+      { id: 'armchair', shape: 'armchair', w: 0.85, d: 0.82, preferWalls: ['left', 'front'] },
+      { id: 'lamp', shape: 'floor-lamp', w: 0.42, d: 0.42, preferWalls: ['back', 'right'] },
     ];
   }
   if (k === 'office' || k === 'store' || k === 'hall' || k === 'sanctum') {
     return [
       {
-        id: 'desk',
-        shape: 'desk',
-        w: 1.25,
+        id: k === 'store' ? 'counter' : 'desk',
+        shape: k === 'store' ? 'shop-counter' : 'desk',
+        w: k === 'store' ? 1.6 : 1.25,
         d: 0.65,
         preferWalls: ['back', 'right'],
-        station: { label: 'Desk', kind: 'course', furnitureType: 'desk', posture: 'sit' },
+        station:
+          k === 'store'
+            ? { label: 'Counter', kind: 'shop', furnitureType: 'counter', posture: 'stand' }
+            : { label: 'Desk', kind: 'course', furnitureType: 'desk', posture: 'sit' },
       },
       { id: 'shelf', shape: 'bookcase', w: 1.05, d: 0.42, preferWalls: ['left', 'back'] },
+      { id: 'table', shape: 'table', w: 1.15, d: 0.72, preferWalls: ['right', 'front'] },
+      { id: 'plant', shape: 'plant', w: 0.5, d: 0.5, preferWalls: ['left', 'front'] },
     ];
   }
   if (k === 'workshop') {
@@ -702,8 +762,13 @@ function specsForBlueprintRoom(rm: BlueprintRoom, bp: BuildingBlueprint): FurnSp
     ];
   }
   return [
-    { id: 'sofa', shape: 'sofa', w: 1.7, d: 0.8, preferWalls: ['back', 'left'] },
-    { id: 'table', shape: 'coffee-table', w: 0.9, d: 0.54, preferWalls: ['right', 'front'] },
+    { id: 'sofa', shape: 'sofa', w: 1.75, d: 0.82, preferWalls: ['back', 'left'] },
+    { id: 'coffee-table', shape: 'coffee-table', w: 0.95, d: 0.56, preferWalls: ['front', 'right'] },
+    { id: 'tv', shape: 'tv', w: 1.15, d: 0.44, preferWalls: ['front', 'right', 'left'] },
+    { id: 'bookcase', shape: 'bookcase', w: 1.1, d: 0.42, preferWalls: ['left', 'back'] },
+    { id: 'armchair', shape: 'armchair', w: 0.85, d: 0.82, preferWalls: ['right', 'left'] },
+    { id: 'lamp', shape: 'floor-lamp', w: 0.42, d: 0.42, preferWalls: ['back', 'left'] },
+    { id: 'plant', shape: 'plant', w: 0.5, d: 0.5, preferWalls: ['right', 'front'] },
   ];
 }
 
@@ -911,6 +976,18 @@ export function buildModularInterior(bp: BuildingBlueprint, worldX = 0, worldZ =
     const specs = specsForBlueprintRoom(rm, bp);
     const layer: NonNullable<PropPart['houseLayer']> = { level: rm.storey, role: 'floor' };
 
+    // Cozy non-solid area rug for living/bedroom/study/hall/lounge rooms
+    const rk = rm.kind.toLowerCase();
+    if (
+      rw >= 3.2 &&
+      rd >= 3.0 &&
+      (rk === 'living' || rk === 'bedroom' || rk === 'suite' || rk === 'study' || rk === 'library' || rk === 'hall' || rk === 'lounge')
+    ) {
+      const rug = box(rm.rect.x, yOff + 0.006, rm.rect.z, Math.min(rw * 0.54, 3.4), 0.014, Math.min(rd * 0.5, 2.5), rugColorFor(bp.kit, rm.kind));
+      rug.houseLayer = { level: rm.storey, role: rm.storey === 0 ? 'base' : 'floor' };
+      parts.push(rug);
+    }
+
     for (const sp of specs) {
       const sw = Math.min(sp.w, Math.max(0.45, rw - 0.55));
       const sd = Math.min(sp.d, Math.max(0.45, rd - 0.55));
@@ -923,6 +1000,8 @@ export function buildModularInterior(bp: BuildingBlueprint, worldX = 0, worldZ =
       if (slot.aabb.minX < minX + 0.02 || slot.aabb.maxX > maxX - 0.02 || slot.aabb.minZ < minZ + 0.02 || slot.aabb.maxZ > maxZ - 0.02) {
         continue;
       }
+      const isWallMount = sp.shape === 'clock';
+      const mountY = isWallMount ? yOff + 1.65 : yOff;
       placedAABBs.push({ roomId: rm.id, id: sp.id, minX: slot.aabb.minX, maxX: slot.aabb.maxX, minZ: slot.aabb.minZ, maxZ: slot.aabb.maxZ });
       const turns = (((Math.round(slot.yaw / (Math.PI / 2)) % 4) + 4) % 4) as 0 | 1 | 2 | 3;
       const raw = buildCustomWorkProp(sp.shape, sw, sd, bp, rm.kind);
@@ -930,14 +1009,16 @@ export function buildModularInterior(bp: BuildingBlueprint, worldX = 0, worldZ =
       let topH = 0;
       for (const p of turned) {
         topH = Math.max(topH, p.y + p.h);
-        const placed: PropPart = { ...p, x: p.x + slot.x, y: p.y + yOff, z: p.z + slot.z, houseLayer: layer };
+        const placed: PropPart = { ...p, x: p.x + slot.x, y: p.y + mountY, z: p.z + slot.z, houseLayer: layer };
         parts.push(placed);
       }
-      const wMinX = worldX + (flip ? -slot.aabb.maxX : slot.aabb.minX);
-      const wMaxX = worldX + (flip ? -slot.aabb.minX : slot.aabb.maxX);
-      const wMinZ = worldZ + (flip ? -slot.aabb.maxZ : slot.aabb.minZ);
-      const wMaxZ = worldZ + (flip ? -slot.aabb.minZ : slot.aabb.maxZ);
-      solids.push({ minX: wMinX, maxX: wMaxX, minZ: wMinZ, maxZ: wMaxZ, baseM: groundY + yOff, heightM: Math.max(0.5, topH) });
+      if (!isWallMount) {
+        const wMinX = worldX + (flip ? -slot.aabb.maxX : slot.aabb.minX);
+        const wMaxX = worldX + (flip ? -slot.aabb.minX : slot.aabb.maxX);
+        const wMinZ = worldZ + (flip ? -slot.aabb.maxZ : slot.aabb.minZ);
+        const wMaxZ = worldZ + (flip ? -slot.aabb.minZ : slot.aabb.maxZ);
+        solids.push({ minX: wMinX, maxX: wMaxX, minZ: wMinZ, maxZ: wMaxZ, baseM: groundY + yOff, heightM: Math.max(0.5, topH) });
+      }
       if (sp.station) {
         stations.push({
           id: `bldg:${bp.id}:${rm.id}:${sp.id}`,

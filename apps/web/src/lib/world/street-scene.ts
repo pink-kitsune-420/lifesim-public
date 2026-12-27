@@ -116,7 +116,17 @@ export class StreetScene {
   private version = 0;
   private chunksVersion = 0;
   private lastSignAt: { x: number; z: number } | null = null;
-  private lastReveal: { cx: number; cy: number; cz: number; tx: number; ty: number; tz: number; v: number } | null = null;
+  private lastReveal: {
+    cx: number;
+    cy: number;
+    cz: number;
+    tx: number;
+    ty: number;
+    tz: number;
+    v: number;
+    cutaway: boolean;
+    occlude: boolean;
+  } | null = null;
   private hidden: THREE.Object3D[] = [];
   private hiddenSigns: SignEntry[] = [];
   private splitQuads: QuadBatch[] = [];
@@ -275,12 +285,16 @@ export class StreetScene {
     this.chunks.set(c.key, { of: c, group, ground, quads, modular, signs, signById, light });
   }
 
-  /** Hide buildings standing between the camera and the player. */
-  revealPlayer(cam: THREE.Vector3, target: THREE.Vector3): void {
+  /** Hide buildings standing between the camera and the player, and promote nearby modular buildings to real shells/interiors. */
+  revealPlayer(cam: THREE.Vector3, target: THREE.Vector3, opts?: { cutaway?: boolean; occlude?: boolean }): void {
+    const cutaway = opts?.cutaway ?? true;
+    const occlude = opts?.occlude ?? true;
     const lr = this.lastReveal;
     if (
       lr &&
       lr.v === this.chunksVersion &&
+      lr.cutaway === cutaway &&
+      lr.occlude === occlude &&
       Math.abs(cam.x - lr.cx) < 0.05 &&
       Math.abs(cam.y - lr.cy) < 0.05 &&
       Math.abs(cam.z - lr.cz) < 0.05 &&
@@ -289,7 +303,7 @@ export class StreetScene {
       Math.abs(target.z - lr.tz) < 0.05
     )
       return;
-    this.lastReveal = { cx: cam.x, cy: cam.y, cz: cam.z, tx: target.x, ty: target.y, tz: target.z, v: this.chunksVersion };
+    this.lastReveal = { cx: cam.x, cy: cam.y, cz: cam.z, tx: target.x, ty: target.y, tz: target.z, v: this.chunksVersion, cutaway, occlude };
 
     for (const m of this.hidden) m.visible = true;
     this.hidden = [];
@@ -338,7 +352,7 @@ export class StreetScene {
     };
     for (const { quads, modular, signById, group } of this.chunks.values()) {
       for (const { o, mesh } of modular) {
-        if (Math.abs(o.x - target.x) > 45 || Math.abs(o.z - target.z) > 45) continue;
+        if (!cutaway || Math.abs(o.x - target.x) > 45 || Math.abs(o.z - target.z) > 45) continue;
         const cut = splitHouseCut(o, feet, camDir);
         if (!cut) continue;
         activeCuts.add(o.id);
@@ -383,8 +397,8 @@ export class StreetScene {
             const dz = Math.abs(o.z - target.z);
             const dist = Math.hypot(dx, dz);
             const insideXZ = dx < o.w / 2 - 0.05 && dz < o.d / 2 - 0.05;
-            const isBlocked = dx <= 45 && dz <= 45 && blocks(o);
-            const isNear = !!o.lod?.nearBuilder && dist <= LOD_NEAR_M;
+            const isBlocked = occlude && dx <= 45 && dz <= 45 && blocks(o);
+            const isNear = !!o.lod?.nearBuilder && (dist <= LOD_NEAR_M || insideXZ);
             const keepExistingNear = !!o.lod?.nearBuilder && this.nearMeshes.has(o.id) && dist <= LOD_DISPOSE_M;
             if (isBlocked && !insideXZ && (o.solid || !!o.blueprint)) {
               // Hide non-entered exterior occluders cleanly instead of peeling open interiors from outside.
@@ -460,7 +474,8 @@ export class StreetScene {
           ind.mesh.visible = false;
           this.hidden.push(ind.mesh);
           near.visible = true;
-          const cut = splitHouseCut({ ...ind.o, parts: near.parts }, feet, camDir);
+          const insideIndXZ = Math.abs(ind.o.x - target.x) < ind.o.w / 2 - 0.05 && Math.abs(ind.o.z - target.z) < ind.o.d / 2 - 0.05;
+          const cut = cutaway && (occlude || insideIndXZ) ? splitHouseCut({ ...ind.o, parts: near.parts }, feet, camDir) : null;
           if (cut) {
             const dLen = Math.hypot(camDir.x, camDir.z) || 1;
             const cnx = camDir.x / dLen;
