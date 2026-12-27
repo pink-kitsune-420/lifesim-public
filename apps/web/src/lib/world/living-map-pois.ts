@@ -8,11 +8,54 @@ import {
   openCasesOf,
   openMotionsOf,
   paddocksOf,
+  resolveWorldProfile,
   sanitationSitesOf,
   townLifeOf,
   worldMapChunkDb,
 } from '@lifesim/bundled';
 import type { Game } from '@lifesim/engine';
+
+function titleWords(slug: string): string {
+  return slug
+    .replace(/[-_]+/g, ' ')
+    .trim()
+    .replace(/\b\w/g, (ch) => ch.toUpperCase());
+}
+
+function districtLabel(game: Game, id: string): string {
+  return game.world.districts[id]?.name ?? titleWords(id);
+}
+
+function sanitationKindLabel(kind: string, era: string): string {
+  if (kind === 'privy-cesspit') return era === 'primitive' ? 'Earth Pit' : 'Village Cesspit';
+  if (kind === 'septic-tank') return 'Septic Vault';
+  if (kind === 'treatment-works') return era === 'industrial' || era === 'steampunk' ? 'Brick Canal Outfall' : 'Treatment Works';
+  if (kind === 'rune-cistern') return 'Arcane Rune Cistern';
+  if (kind === 'bio-reclaimer') return 'Bio-Reclaimer Plant';
+  return titleWords(kind);
+}
+
+function facilityDetail(kind: string, status: string): string {
+  const kindText =
+    kind === 'extraction'
+      ? 'Extraction Yard'
+      : kind === 'processing'
+        ? 'Processing Mill'
+        : kind === 'warehouse'
+          ? 'Warehouse Depot'
+          : kind === 'manufacturing'
+            ? 'Manufacturing Works'
+            : titleWords(kind);
+  const statusText = status === 'idle' ? 'Standby' : status === 'active' ? 'Active' : titleWords(status);
+  return `${kindText} · ${statusText}`;
+}
+
+function caravanStatusLabel(status: string): string {
+  if (status === 'en-route') return 'En route';
+  if (status === 'loading') return 'Loading';
+  if (status === 'unloading') return 'Unloading';
+  return titleWords(status);
+}
 
 export type LivingPinCategory = 'all' | 'alerts' | 'gatherings' | 'businesses' | 'industry' | 'sanitation' | 'justice' | 'caravans';
 
@@ -118,7 +161,7 @@ export function collectLivingMapPins(game: Game): LivingMapPin[] {
         id: `fac:${f.id}`,
         category: 'industry',
         label: f.name,
-        detail: `${f.kind} · ${f.status}`,
+        detail: facilityDetail(f.kind, f.status),
         color: '#3b82f6',
         glyph: '⚙',
         wx: pt.x,
@@ -136,7 +179,7 @@ export function collectLivingMapPins(game: Game): LivingMapPin[] {
         id: `cv:${cv.id}`,
         category: 'caravans',
         label: cv.label,
-        detail: `${cv.status} → ${cv.toDistrict}`,
+        detail: `${caravanStatusLabel(cv.status)} → ${districtLabel(game, cv.toDistrict)}`,
         color: '#06b6d4',
         glyph: '⇄',
         wx: pt.x,
@@ -151,10 +194,11 @@ export function collectLivingMapPins(game: Game): LivingMapPin[] {
     for (const s of sanitationSitesOf(world)) {
       const pt = coordFor(undefined, s.district, 32, -26);
       if (!pt) continue;
+      const sLabel = `${sanitationKindLabel(s.kind, s.era)} (${districtLabel(game, s.district)})`;
       out.push({
         id: `san:${s.district}`,
         category: 'sanitation',
-        label: s.overflowing ? `Overflow: ${s.kind} (${s.district})` : `${s.kind} (${s.district})`,
+        label: s.overflowing ? `Overflow: ${sLabel}` : sLabel,
         detail: `${Math.round(s.fill)}% full`,
         color: s.overflowing ? '#ef4444' : '#a855f7',
         glyph: s.overflowing ? '!' : '≈',
@@ -166,23 +210,55 @@ export function collectLivingMapPins(game: Game): LivingMapPin[] {
     }
   }
 
-  // 7. Courts, open dockets & Council motions
+  // 7. Courts, open dockets & Council motions (era-localized court name)
   if (game.content.isLoaded('governments')) {
     const motions = openMotionsOf(world).length;
     const cases = openCasesOf(world).length;
     const firstDist = Object.keys(world.districts)[0];
     const pt = coordFor(undefined, firstDist, -28, 10);
     if (pt && (motions > 0 || cases > 0 || Object.keys(world.districts).length > 0)) {
+      const courtName = resolveWorldProfile(game).vocabulary.courtLabel;
       out.push({
         id: 'justice:docket',
         category: 'justice',
-        label: 'Court & Council Docket',
-        detail: `${motions} motions · ${cases} cases`,
+        label: `${courtName} Docket`,
+        detail: `${motions} motion${motions === 1 ? '' : 's'} · ${cases} case${cases === 1 ? '' : 's'}`,
         color: '#eab308',
         glyph: '§',
         wx: pt.x,
         wy: pt.y,
         district: firstDist,
+      });
+    }
+  }
+
+  // 8. Era railway depots on rail-capable worlds
+  const kit = world.flags.worldKit as string | undefined;
+  const railSupported = !kit || ['industrial', 'steampunk', 'solarpunk', 'arcane', 'sci-fi'].includes(kit);
+  if (railSupported) {
+    const railName =
+      kit === 'solarpunk'
+        ? 'Solar Rail Depot'
+        : kit === 'arcane'
+          ? 'Ley-Rail Depot'
+          : kit === 'steampunk'
+            ? 'Steam Arcade Depot'
+            : world.flags.techAge === 'electric' || world.flags.techAge === 'digital'
+              ? 'Vintage Rail Depot'
+              : 'Railway Depot';
+    for (const dId of Object.keys(world.districts).slice(0, 2)) {
+      const pt = coordFor(undefined, dId, -18, -32);
+      if (!pt) continue;
+      out.push({
+        id: `rail:${dId}`,
+        category: 'caravans',
+        label: `${railName} · ${districtLabel(game, dId)}`,
+        detail: 'Scheduled inter-district line',
+        color: '#0ea5e9',
+        glyph: '═',
+        wx: pt.x,
+        wy: pt.y,
+        district: dId,
       });
     }
   }

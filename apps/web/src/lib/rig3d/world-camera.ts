@@ -242,7 +242,7 @@ export function createWorldCameraController(initial?: Partial<WorldCameraOptions
           eyeZ - Math.cos(options.yawRad) * cosP * lookDist,
         );
         camera.near = 0.03;
-        camera.far = outdoors ? 170 : 40;
+        camera.far = outdoors ? 420 : 45;
         camera.fov = options.fovDeg;
         camera.aspect = safeAspect;
         camera.lookAt(lookAtPos);
@@ -307,9 +307,14 @@ export function createWorldCameraController(initial?: Partial<WorldCameraOptions
         smoothCamPos.lerp(bounded, alpha);
       }
 
+      if (options.mode === 'side') {
+        // Keep side view above ground so skyward drags never dive beneath the street plane.
+        desired.y = Math.max(playerPos.y + 0.45, desired.y);
+      }
       camera.position.copy(smoothCamPos);
-      camera.near = framing ? 1 : outdoors ? 0.15 : 0.05;
-      camera.far = outdoors ? 170 : 45;
+      if (options.mode === 'side') camera.position.y = Math.max(playerPos.y + 0.45, camera.position.y);
+      camera.near = framing ? 0.5 : outdoors ? 0.15 : 0.05;
+      camera.far = outdoors ? 420 : 45;
       camera.fov = framing?.fov ?? options.fovDeg;
       camera.aspect = safeAspect;
       camera.lookAt(target);
@@ -329,9 +334,10 @@ export function createWorldCameraController(initial?: Partial<WorldCameraOptions
           pitchRad: pitch,
         });
         if (outdoors) {
-          // Back the camera off so tall buildings aren't sliced by the near plane.
+          // Stay just inside the outdoor fog near-plane (45m) so streets stay crisp, with generous far plane for sky/hills.
           orthoCamera.position.lerpVectors(target, orthoCamera.position, 7);
-          orthoCamera.far = 120;
+          orthoCamera.near = 0.25;
+          orthoCamera.far = 260;
           orthoCamera.updateProjectionMatrix();
           orthoCamera.updateMatrixWorld(true);
         }

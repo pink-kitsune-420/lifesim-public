@@ -667,7 +667,8 @@ function buildOuterFrontierChunk(
   isTown: (cx: number, cy: number) => boolean,
   cities: ReadonlyMap<string, { cx: number; cy: number }>,
 ): WorldMapChunk {
-  const kit = planned(tileKitOf(world, cx));
+  const rawKit = tileKitOf(world, cx);
+  const kit = planned(rawKit);
   const seed = hash32(`${worldId}|outer|${cx}|${cy}|${townSeed(world)}`);
   const rnd = prng(seed);
   const ground = groundOfTile(world, cx);
@@ -719,10 +720,11 @@ function buildOuterFrontierChunk(
   const roads: ChunkRoadSegment[] = [];
   const landmarks: ChunkLandmark[] = [];
 
-  // Continue major NS/EW highways cleanly through bordering columns/rows
+  // Continue major NS/EW roads cleanly through bordering columns/rows using era-authentic names & surfaces.
   const onNsAxis = kit ? roadComesBy(world, kit, cities, cx, cy, 'ns') : cx === 0 || cx === 1;
   const onEwAxis = kit ? roadComesBy(world, kit, cities, cx, cy, 'ew') : cy === 0 || cy === -1;
-  const road = kit?.countryRoad ?? 'highway';
+  const road = kit?.countryRoad ?? rawKit?.countryRoad ?? 'highway';
+  const kitRoadName = kit?.roadName ?? rawKit?.roadName;
   if (onNsAxis) {
     roads.push({
       x1: 256,
@@ -730,7 +732,7 @@ function buildOuterFrontierChunk(
       x2: 256,
       y2: 512,
       road,
-      name: kit ? `${kit.roadName} · ${distKm}km` : cy < 0 ? `North Hwy · ${distKm}km` : `South Rd · ${distKm}km`,
+      name: kitRoadName ? `${kitRoadName} · ${distKm}km` : cy < 0 ? `North Hwy · ${distKm}km` : `South Rd · ${distKm}km`,
     });
   }
   if (onEwAxis) {
@@ -740,7 +742,7 @@ function buildOuterFrontierChunk(
       x2: 512,
       y2: 256,
       road,
-      name: kit ? `${kit.roadName} · ${distKm}km` : cx < 0 ? `West Rd · ${distKm}km` : `Ring Rd · ${distKm}km`,
+      name: kitRoadName ? `${kitRoadName} · ${distKm}km` : cx < 0 ? `West Rd · ${distKm}km` : `Ring Rd · ${distKm}km`,
     });
   }
 
@@ -873,7 +875,7 @@ function buildOuterFrontierChunk(
   }
 
   const labelDir = `${cy < -1 ? 'Northern' : cx < 0 ? 'Western' : cx > 1 ? 'Eastern' : 'Outer'} ${{ forest: 'Woods', lake: 'Lakes', farm: 'Fields', hills: 'Hills', mountains: 'Mountains', moor: 'Moor', marsh: 'Marsh', meadow: 'Meadows' }[wild.nature]}`;
-  const title = isHighway ? `${labelDir} · ${kit ? 'Road' : 'Hwy'} (${cx}, ${cy})` : `${labelDir} (${cx}, ${cy})`;
+  const title = isHighway ? `${labelDir} · ${rawKit ? (kitRoadName ?? 'Road') : 'Hwy'} (${cx}, ${cy})` : `${labelDir} (${cx}, ${cy})`;
   landmarks.push({ id: `sign-${cx}-${cy}`, kind: 'signpost', x: 256, y: 242, label: `${labelDir} · ${distKm} km` });
 
   return {

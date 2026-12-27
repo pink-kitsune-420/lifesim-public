@@ -142,6 +142,7 @@ export interface Interactable {
     | 'ceremony'
     | 'barn'
     | 'caravan'
+    | 'rail'
     | 'external'
     | 'isru'
     | 'hydro'
@@ -1142,6 +1143,19 @@ function nearby(game: Game, ctrl: WorldController, everything: boolean): Interac
         beside: [`caravan:${cv.caravanId}`],
       });
     }
+    for (const rc of ctrl.getOpenWorld().railDepotsNear(me.x, me.z, reach(7.5))) {
+      out.push({
+        id: `rail:${rc.ox}:${rc.z}`,
+        kind: 'rail',
+        label: rc.label,
+        detail: 'Inter-district scheduled rail service',
+        verb: 'Board train',
+        x: rc.depotX,
+        z: rc.depotZ,
+        blocked: null,
+        target: `rail:${rc.era}`,
+      });
+    }
     for (const cer of ctrl.getOpenWorld().ceremoniesNear(me.x, me.z, reach(6.5))) {
       out.push({
         id: `ceremony:${cer.id}`,
@@ -1675,6 +1689,7 @@ function nearby(game: Game, ctrl: WorldController, everything: boolean): Interac
     ceremony: 0.28,
     barn: 0.26,
     caravan: 0.24,
+    rail: 0.22,
     external: 0.2,
     isru: 0.4,
     hydro: 0.35,
@@ -1729,6 +1744,7 @@ function nearby(game: Game, ctrl: WorldController, everything: boolean): Interac
     ceremony: 0.07,
     barn: 0.05,
     caravan: 0.04,
+    rail: 0.03,
     external: 0.02,
     isru: 0.15,
     hydro: 0.15,

@@ -201,7 +201,7 @@ export interface OutdoorChunk {
   /** Part of the town, with streets and houses. */
   town: boolean;
   /** Optional east-west railway corridor & station depot for rail-era chunks. */
-  railCorridor?: { era: RailEra; ox: number; z: number; depotX: number; depotZ: number };
+  railCorridor?: { era: RailEra; ox: number; z: number; depotX: number; depotZ: number; label: string };
   /** An old town or village rather than a modern one, and whether it has walls. */
   old?: 'walls' | 'open';
   /** The time of year it is dressed for, where there are seasons. */
@@ -563,10 +563,11 @@ function streetLines(
     if (!r.kind.city || r.kind.main) continue;
     const alongX = r.axis === 'x';
     const side = roadWidth(r.kind) / 2 - 0.32;
-    const poles: { id: string; x: number; z: number; at: number }[] = [];
     for (const span of r.spans) {
       const long = span.to - span.from;
       if (long < 12) continue;
+      // Keep poles & spans scoped to one contiguous block span so wires never cut across intersections or buildings.
+      const poles: { id: string; x: number; z: number; at: number }[] = [];
       const n = Math.max(1, Math.round((long - 5) / 27));
       for (let i = 0; i <= n; i++) {
         const want = span.from + 2.5 + ((long - 5) * i) / n;
@@ -579,74 +580,89 @@ function streetLines(
           poles.push({ id: `${chunk.key}:pole:${polesOut.length + poles.length}`, ...pos, at });
         }
       }
-    }
-    poles.forEach((p, i) => {
-      const n = out.length;
-      out.push(powerObject(p.id, poleKind, p.x, 0, p.z, alongX ? 0 : 1));
-      polesOut.push({
-        id: p.id,
-        x: p.x,
-        y: 0,
-        z: p.z,
-        topY: era === 'telegraph' ? 6.65 : 7.55,
-        ...(era === 'cable' ? { commY: 5.5, powerY: 7.55 } : { commY: 6.65 }),
-        kind: era === 'telegraph' ? 'telegraph' : 'power',
-        district,
-        alongX,
-      });
-      const next = poles[i + 1];
-      // After the end some have come down for good.
-      if (!next || next.at - p.at > 46 || (ruined && (n * 7) % 5 < 2)) return;
-      const end = (q: { x: number; z: number }) => ({ x: q.x, z: q.z, y: 0, alongX, kind: strungKind });
-      out.push(strungObject(`${chunk.key}:wire:${n}`, { line, from: 0, to: 0, a: end(p), b: end(next) }));
-      const dist = Math.hypot(next.x - p.x, next.z - p.z);
-      if (era === 'telegraph') {
-        spansOut.push({
-          id: `${chunk.key}:span:tele:${n}`,
-          line,
-          kind: 'telegraph',
-          poleAId: p.id,
-          poleBId: next.id,
-          a: { x: p.x, y: 6.65, z: p.z },
-          b: { x: next.x, y: 6.65, z: next.z },
-          sag: dist * 0.03,
+      poles.forEach((p, i) => {
+        const n = out.length;
+        out.push(powerObject(p.id, poleKind, p.x, 0, p.z, alongX ? 0 : 1));
+        polesOut.push({
+          id: p.id,
+          x: p.x,
+          y: 0,
+          z: p.z,
+          topY: era === 'telegraph' ? 6.65 : 7.55,
+          ...(era === 'cable' ? { commY: 5.5, powerY: 7.55 } : { commY: 6.65 }),
+          kind: era === 'telegraph' ? 'telegraph' : 'power',
           district,
+          alongX,
         });
-      } else {
-        spansOut.push(
-          {
-            id: `${chunk.key}:span:cable:${n}`,
-            line: `cable:${district}`,
-            kind: 'cable',
-            poleAId: p.id,
-            poleBId: next.id,
-            a: { x: p.x, y: 5.5, z: p.z },
-            b: { x: next.x, y: 5.5, z: next.z },
-            sag: dist * 0.034,
-            district,
-          },
-          {
-            id: `${chunk.key}:span:power:${n}`,
+        const next = poles[i + 1];
+        // After the end some have come down for good.
+        if (!next || next.at - p.at > 46 || (ruined && (n * 7) % 5 < 2)) return;
+        const crossesBuilding = objects.some((o) => {
+          if (o.kind !== 'building') return false;
+          const minX = o.x - o.w / 2;
+          const maxX = o.x + o.w / 2;
+          const minZ = o.z - o.d / 2;
+          const maxZ = o.z + o.d / 2;
+          for (let k = 1; k <= 4; k++) {
+            const t = k / 5;
+            const sx = p.x + (next.x - p.x) * t;
+            const sz = p.z + (next.z - p.z) * t;
+            if (sx > minX && sx < maxX && sz > minZ && sz < maxZ) return true;
+          }
+          return false;
+        });
+        if (crossesBuilding) return;
+        const end = (q: { x: number; z: number }) => ({ x: q.x, z: q.z, y: 0, alongX, kind: strungKind });
+        out.push(strungObject(`${chunk.key}:wire:${n}`, { line, from: 0, to: 0, a: end(p), b: end(next) }));
+        const dist = Math.hypot(next.x - p.x, next.z - p.z);
+        if (era === 'telegraph') {
+          spansOut.push({
+            id: `${chunk.key}:span:tele:${n}`,
             line,
-            kind: 'power',
+            kind: 'telegraph',
             poleAId: p.id,
             poleBId: next.id,
-            a: { x: p.x, y: 7.55, z: p.z },
-            b: { x: next.x, y: 7.55, z: next.z },
-            sag: dist * 0.028,
+            a: { x: p.x, y: 6.65, z: p.z },
+            b: { x: next.x, y: 6.65, z: next.z },
+            sag: dist * 0.03,
             district,
-          },
-        );
+          });
+        } else {
+          spansOut.push(
+            {
+              id: `${chunk.key}:span:cable:${n}`,
+              line: `cable:${district}`,
+              kind: 'cable',
+              poleAId: p.id,
+              poleBId: next.id,
+              a: { x: p.x, y: 5.5, z: p.z },
+              b: { x: next.x, y: 5.5, z: next.z },
+              sag: dist * 0.034,
+              district,
+            },
+            {
+              id: `${chunk.key}:span:power:${n}`,
+              line,
+              kind: 'power',
+              poleAId: p.id,
+              poleBId: next.id,
+              a: { x: p.x, y: 7.55, z: p.z },
+              b: { x: next.x, y: 7.55, z: next.z },
+              sag: dist * 0.028,
+              district,
+            },
+          );
+        }
+      });
+      if (ruined) continue;
+      for (const p of poles) {
+        const house = objects
+          .filter((o) => o.kind === 'building' && o.h > 3.2 && Math.abs(o.x - p.x) < o.w / 2 + 5 && Math.abs(o.z - p.z) < o.d / 2 + 9)
+          .sort((a, b) => Math.hypot(a.x - p.x, a.z - p.z) - Math.hypot(b.x - p.x, b.z - p.z))[0];
+        if (!house) continue;
+        const parts = serviceDropParts({ x: p.x, y: 0, z: p.z }, house, era);
+        out.find((o) => o.id === p.id)?.parts.push(...parts);
       }
-    });
-    if (ruined) continue;
-    for (const p of poles) {
-      const house = objects
-        .filter((o) => o.kind === 'building' && o.h > 3.2 && Math.abs(o.x - p.x) < o.w / 2 + 5 && Math.abs(o.z - p.z) < o.d / 2 + 9)
-        .sort((a, b) => Math.hypot(a.x - p.x, a.z - p.z) - Math.hypot(b.x - p.x, b.z - p.z))[0];
-      if (!house) continue;
-      const parts = serviceDropParts({ x: p.x, y: 0, z: p.z }, house, era);
-      out.find((o) => o.id === p.id)?.parts.push(...parts);
     }
   }
   return { objects: out, poles: polesOut, wireSpans: spansOut };
@@ -1104,6 +1120,8 @@ export function buildOutdoorChunk(
   pipes: { map: WaterMap; net: WaterDef | null; height: (x: number, z: number) => number } | null = null,
   /** What stands about of piped gas, and the net under this district's streets. */
   gas: { map: GasMap; net: GasDef | null; era: GasEra; height: (x: number, z: number) => number } | null = null,
+  /** World techAge (e.g. 'electric', 'digital') used to pick matching era railways. */
+  techAge?: string,
 ): OutdoorChunk {
   const U = METRES_PER_UNIT;
   const ox = chunk.cx * CHUNK_METRES;
@@ -2199,7 +2217,7 @@ export function buildOutdoorChunk(
                 ground.push(slab(x, z, 1, 1, 0.014, solarpunk ? '#4b8d4d' : '#8a7d63'));
                 put('tree', x, z, 0.7, 0.7);
               } else if (rnd() > 0.5) put('bin', x, z, 0.5, 0.5);
-              else put('bench', x, z, 1.6, 0.5, { turns: r.axis === 'x' ? (side > 0 ? 0 : 2) : side > 0 ? 3 : 1 });
+              else put('bench', x, z, 1.6, 0.5, { turns: r.axis === 'x' ? (side > 0 ? 2 : 0) : side > 0 ? 1 : 3 });
             }
           // Skip parked modern sedans on pre-car/steampunk/solarpunk/arcane streets.
           if (industrial || steampunk || solarpunk || arcaneKit) continue;
@@ -2400,11 +2418,25 @@ export function buildOutdoorChunk(
       dips.puddles.push({ n: 5100 + dn++, x: dx, z: dz, r: 0.48, long: 1.25, dir: 0, from: 0.42 });
     }
   }
-  // East-west era railway corridor + station depot (clear of central avenue at z = oz + 96).
-  const railEra = chunk.curated && !allWater && !deck && !chunk.field ? railEraForKit(chunk.kit, chunk.works ? undefined : undefined) : null;
-  const railCorridor = railEra
-    ? { era: railEra, ox, z: oz + RAIL_CORRIDOR_Z_OFFSET, depotX: ox + CHUNK_METRES / 2, depotZ: oz + RAIL_CORRIDOR_Z_OFFSET - 2.6 }
-    : undefined;
+  // East-west era railway corridor + station depot placed strictly clear of roads/avenues and existing buildings.
+  const railEra = chunk.curated && !allWater && !deck && !chunk.field ? railEraForKit(chunk.kit, techAge) : null;
+  const depotZ = oz + RAIL_CORRIDOR_Z_OFFSET - 2.6;
+  const railRoadHit = (px: number, pz: number, hw: number, hd: number) =>
+    runs.some((r) => {
+      const [along, across] = r.axis === 'x' ? [px, pz] : [pz, px];
+      const padAlong = r.axis === 'x' ? hw : hd;
+      const padAcross = r.axis === 'x' ? hd : hw;
+      return along > r.from - padAlong && along < r.to + padAlong && Math.abs(across - r.line) < roadWidth(r.kind) / 2 + padAcross;
+    });
+  const depotCandidates = [ox + 62, ox + 130, ox + 46, ox + 146, ox + 30, ox + 162];
+  const depotX =
+    depotCandidates.find(
+      (dx) =>
+        !railRoadHit(dx, depotZ, 5.8, 2.0) &&
+        !kept.some((o) => o.solid && Math.abs(o.x - dx) < o.w / 2 + 5.8 && Math.abs(o.z - depotZ) < o.d / 2 + 2.0),
+    ) ?? ox + 62;
+  const depotLabel = `${railEra === 'solarpunk' ? 'Solar Rail' : railEra === 'arcane' ? 'Ley-Rail' : railEra === 'steampunk' ? 'Steam Arcade' : railEra === 'vintage' ? 'Vintage Rail' : 'Railway'} Depot`;
+  const railCorridor = railEra ? { era: railEra, ox, z: oz + RAIL_CORRIDOR_Z_OFFSET, depotX, depotZ, label: depotLabel } : undefined;
   if (railEra && railCorridor) {
     ground.push(...buildRailTrackSlabs(ox, oz, railEra));
     const dParts = buildRailDepotParts(railEra);
@@ -2419,7 +2451,7 @@ export function buildOutdoorChunk(
       h: dParts.reduce((m, p) => Math.max(m, p.y + p.h), 0),
       parts: dParts,
       solid: true,
-      label: `${railEra === 'solarpunk' ? 'Solar Rail' : railEra === 'arcane' ? 'Ley-Rail' : railEra === 'steampunk' ? 'Steam Arcade' : 'Railway'} Depot`,
+      label: depotLabel,
     });
   }
   if (alien || fey) for (const p of ground) p.c = otherGround(p.c, chunk.land);
@@ -2912,6 +2944,64 @@ export class OpenWorld implements ChunkStreamer {
       .filter((s) => Math.hypot(s.x - x, s.z - z) <= rangeM)
       .sort((a, b) => Math.hypot(a.x - x, a.z - z) - Math.hypot(b.x - x, b.z - z));
   }
+  railDepotsNear(x: number, z: number, rangeM: number): NonNullable<OutdoorChunk['railCorridor']>[] {
+    return this.near(x, z, rangeM)
+      .flatMap((c) => (c.railCorridor ? [c.railCorridor] : []))
+      .filter((r) => Math.hypot(r.depotX - x, r.depotZ - z) <= rangeM)
+      .sort((a, b) => Math.hypot(a.depotX - x, a.depotZ - z) - Math.hypot(b.depotX - x, b.depotZ - z));
+  }
+  private isParkPlace(placeId: string | undefined): boolean {
+    if (!placeId) return false;
+    const tags = this.world.places[placeId]?.tags ?? [];
+    return tags.some((t) => /^(park|garden|square|green|meadow|forest|glade|cemetery)$/.test(t));
+  }
+  private inOpenGreenArea(c: OutdoorChunk, x: number, z: number, pad = 2.0): boolean {
+    return c.doors.some(
+      (d) =>
+        d.openAir &&
+        this.isParkPlace(d.placeId) &&
+        d.area &&
+        x >= d.area.minX - pad &&
+        x <= d.area.maxX + pad &&
+        z >= d.area.minZ - pad &&
+        z <= d.area.maxZ + pad,
+    );
+  }
+  private isLotClear(
+    c: OutdoorChunk,
+    solids: readonly WorldAABB[],
+    objects: readonly OutdoorObject[],
+    x: number,
+    z: number,
+    hw: number,
+    hd: number,
+    allowPark = false,
+  ): boolean {
+    if (!allowPark && this.inOpenGreenArea(c, x, z, Math.max(hw, hd))) return false;
+    if (solids.some((s) => s.maxX > x - hw && s.minX < x + hw && s.maxZ > z - hd && s.minZ < z + hd)) return false;
+    if (
+      objects.some(
+        (o) =>
+          (o.solid || isTree(o) || o.kind === 'bench' || o.kind === 'street-lamp') &&
+          Math.abs(o.x - x) < o.w / 2 + hw &&
+          Math.abs(o.z - z) < o.d / 2 + hd,
+      )
+    ) {
+      return false;
+    }
+    if (
+      [
+        [0, 0],
+        [-hw * 0.8, 0],
+        [hw * 0.8, 0],
+        [0, -hd * 0.8],
+        [0, hd * 0.8],
+      ].some(([ox, oz]) => c.wayAt(x + ox, z + oz) === 'road')
+    ) {
+      return false;
+    }
+    return true;
+  }
   private withBarnsAndCaravans(c: OutdoorChunk): OutdoorChunk {
     if (!c.district || !c.doors.length) return c;
     let objects = c.objects;
@@ -2919,77 +3009,90 @@ export class OpenWorld implements ChunkStreamer {
     let barnSpots = c.barnSpots;
     let caravanSpots = c.caravanSpots;
 
+    const nonParkDoors = c.doors.filter((d) => !this.isParkPlace(d.placeId));
     const pd = paddocksOf(this.world).find((p) => p.district === c.district);
-    if (pd) {
-      const door = c.doors.find((d) => d.placeId === pd.placeId) ?? c.doors[0]!;
+    if (pd && nonParkDoors.length) {
+      const door =
+        nonParkDoors.find((d) => d.placeId === pd.placeId) ??
+        nonParkDoors.find((d) => (this.world.places[d.placeId]?.tags ?? []).some((t) => /farm|stable|pasture|market|warehouse/.test(t))) ??
+        nonParkDoors[0]!;
       const offsets: readonly [number, number][] = [
         [-11.5, 8.5],
         [11.5, 8.5],
         [-12.5, -7.5],
         [12.5, -7.5],
-        [0, -13.5],
+        [-16.5, 0],
+        [16.5, 0],
+        [0, -14.5],
+        [0, 14.5],
       ];
-      const solidFree = (x: number, z: number) => !solids.some((s) => s.maxX > x - 3.0 && s.minX < x + 3.0 && s.maxZ > z - 2.6 && s.minZ < z + 2.6);
-      const roadFree = (x: number, z: number) => c.wayAt(x, z) !== 'road';
-      const picked = offsets.find(([dx, dz]) => solidFree(door.x + dx, door.z + dz) && roadFree(door.x + dx, door.z + dz)) ?? [-11.5, 8.5];
-      const bx = door.x + picked[0];
-      const bz = door.z + picked[1];
-      const by = c.land?.patch.at(bx, bz) ?? 0;
-      const parts = barnPaddockParts(pd.era as IndustryEra, pd.pastureQuality);
-      const h = parts.reduce((m, p) => Math.max(m, p.y + p.h), 3.6);
-      const id = `${c.key}:barn:${pd.id}`;
-      objects = [...objects, { id, kind: 'site', x: bx, y: by, z: bz, w: 5.4, d: 4.2, h, parts, solid: true }];
-      solids = [...solids, { minX: bx - 2.7, maxX: bx + 2.7, minZ: bz - 2.1, maxZ: bz + 2.1, baseM: by, heightM: h }];
-      barnSpots = [
-        ...(barnSpots ?? []),
-        {
-          id,
-          paddockId: pd.id,
-          name: pd.name,
-          era: pd.era as IndustryEra,
-          district: c.district,
-          pastureQuality: pd.pastureQuality,
-          manureStored: pd.manureStored,
-          x: bx,
-          y: by,
-          z: bz,
-        },
-      ];
+      const picked = offsets.find(([dx, dz]) => this.isLotClear(c, solids, objects, door.x + dx, door.z + dz, 3.0, 2.5));
+      if (picked) {
+        const bx = door.x + picked[0];
+        const bz = door.z + picked[1];
+        const by = c.land?.patch.at(bx, bz) ?? 0;
+        const parts = barnPaddockParts(pd.era as IndustryEra, pd.pastureQuality);
+        const h = parts.reduce((m, p) => Math.max(m, p.y + p.h), 3.6);
+        const id = `${c.key}:barn:${pd.id}`;
+        objects = [...objects, { id, kind: 'site', x: bx, y: by, z: bz, w: 5.4, d: 4.2, h, parts, solid: true }];
+        solids = [...solids, { minX: bx - 2.7, maxX: bx + 2.7, minZ: bz - 2.1, maxZ: bz + 2.1, baseM: by, heightM: h }];
+        barnSpots = [
+          ...(barnSpots ?? []),
+          {
+            id,
+            paddockId: pd.id,
+            name: pd.name,
+            era: pd.era as IndustryEra,
+            district: c.district,
+            pastureQuality: pd.pastureQuality,
+            manureStored: pd.manureStored,
+            x: bx,
+            y: by,
+            z: bz,
+          },
+        ];
+      }
     }
 
     const cv = activeCaravansOf(this.world).find((v) => v.toDistrict === c.district && v.status !== 'docked');
-    if (cv) {
-      const door = c.doors.find((d) => d.placeId === cv.targetShopId) ?? c.doors[0]!;
+    if (cv && nonParkDoors.length) {
+      const door =
+        nonParkDoors.find((d) => d.placeId === cv.targetShopId) ??
+        nonParkDoors.find((d) => (this.world.places[d.placeId]?.tags ?? []).some((t) => /shop|market|warehouse|factory/.test(t))) ??
+        nonParkDoors[0]!;
       const offsets: readonly [number, number][] = [
         [6.5, 7.5],
         [-6.5, 7.5],
         [9.5, 2.5],
         [-9.5, 2.5],
+        [11.5, 8.5],
+        [-11.5, 8.5],
       ];
-      const solidFree = (x: number, z: number) => !solids.some((s) => s.maxX > x - 2.0 && s.minX < x + 2.0 && s.maxZ > z - 2.4 && s.minZ < z + 2.4);
-      const picked = offsets.find(([dx, dz]) => solidFree(door.x + dx, door.z + dz)) ?? [6.5, 7.5];
-      const cx = door.x + picked[0];
-      const cz = door.z + picked[1];
-      const cy = c.land?.patch.at(cx, cz) ?? 0;
-      const parts = caravanVehicleParts(cv.era as IndustryEra);
-      const h = parts.reduce((m, p) => Math.max(m, p.y + p.h), 2.6);
-      const id = `${c.key}:caravan:${cv.id}`;
-      objects = [...objects, { id, kind: 'site', x: cx, y: cy, z: cz, w: 2.6, d: 4.6, h, parts, solid: true }];
-      solids = [...solids, { minX: cx - 1.3, maxX: cx + 1.3, minZ: cz - 2.3, maxZ: cz + 2.3, baseM: cy, heightM: h }];
-      caravanSpots = [
-        ...(caravanSpots ?? []),
-        {
-          id,
-          caravanId: cv.id,
-          label: cv.label,
-          era: cv.era as IndustryEra,
-          toDistrict: cv.toDistrict,
-          escortReward: cv.escortReward,
-          x: cx,
-          y: cy,
-          z: cz,
-        },
-      ];
+      const picked = offsets.find(([dx, dz]) => this.isLotClear(c, solids, objects, door.x + dx, door.z + dz, 1.9, 2.6));
+      if (picked) {
+        const cx = door.x + picked[0];
+        const cz = door.z + picked[1];
+        const cy = c.land?.patch.at(cx, cz) ?? 0;
+        const parts = caravanVehicleParts(cv.era as IndustryEra);
+        const h = parts.reduce((m, p) => Math.max(m, p.y + p.h), 2.6);
+        const id = `${c.key}:caravan:${cv.id}`;
+        objects = [...objects, { id, kind: 'site', x: cx, y: cy, z: cz, w: 2.6, d: 4.6, h, parts, solid: true }];
+        solids = [...solids, { minX: cx - 1.3, maxX: cx + 1.3, minZ: cz - 2.3, maxZ: cz + 2.3, baseM: cy, heightM: h }];
+        caravanSpots = [
+          ...(caravanSpots ?? []),
+          {
+            id,
+            caravanId: cv.id,
+            label: cv.label,
+            era: cv.era as IndustryEra,
+            toDistrict: cv.toDistrict,
+            escortReward: cv.escortReward,
+            x: cx,
+            y: cy,
+            z: cz,
+          },
+        ];
+      }
     }
 
     if (objects === c.objects) return c;
@@ -3036,10 +3139,11 @@ export class OpenWorld implements ChunkStreamer {
   private withJusticeProps(c: OutdoorChunk): OutdoorChunk {
     if (!c.district || !c.doors.length) return c;
     const civic = civicStreetOf(this.world, c.district);
+    const nonParkDoors = c.doors.filter((d) => !this.isParkPlace(d.placeId));
     const door =
-      c.doors.find((d) => this.world.places[d.placeId]?.tags.some((t) => /civic|hall|government|court|square|park/.test(t))) ??
-      c.doors.find((d) => this.world.places[d.placeId]?.public) ??
-      c.doors[0];
+      nonParkDoors.find((d) => this.world.places[d.placeId]?.tags.some((t) => /civic|hall|government|court/.test(t))) ??
+      nonParkDoors.find((d) => this.world.places[d.placeId]?.public) ??
+      nonParkDoors[0];
     if (!door) return c;
     const offsets: readonly [number, number][] = [
       [-6.5, 6.5],
@@ -3051,17 +3155,8 @@ export class OpenWorld implements ChunkStreamer {
       [0, -9.5],
       [0, 10.5],
     ];
-    const solidFree = (x: number, z: number) => !c.solids.some((s) => s.maxX > x - 2.3 && s.minX < x + 2.3 && s.maxZ > z - 1.9 && s.minZ < z + 1.9);
-    const roadFree = (x: number, z: number) =>
-      ![
-        [0, 0],
-        [-2.2, 0],
-        [2.2, 0],
-        [0, -1.8],
-        [0, 1.8],
-      ].some(([ox, oz]) => c.wayAt(x + ox, z + oz) === 'road');
-    const picked = offsets.find(([dx, dz]) => solidFree(door.x + dx, door.z + dz) && roadFree(door.x + dx, door.z + dz)) ??
-      offsets.find(([dx, dz]) => solidFree(door.x + dx, door.z + dz)) ?? [-6.5, 6.5];
+    const picked = offsets.find(([dx, dz]) => this.isLotClear(c, c.solids, c.objects, door.x + dx, door.z + dz, 2.3, 1.9));
+    if (!picked) return c;
     const jx = door.x + picked[0];
     const jz = door.z + picked[1];
     const jy = c.land?.patch.at(jx, jz) ?? 0;
@@ -3178,10 +3273,13 @@ export class OpenWorld implements ChunkStreamer {
       (ws ? c.doors.find((d) => Math.hypot(d.x - ws.x, d.z - ws.z) > 16 && this.world.places[d.placeId]?.public) : undefined) ??
       c.doors.find((d) => {
         const tags = this.world.places[d.placeId]?.tags ?? [];
-        return tags.includes('sewer') || tags.includes('water') || tags.includes('farm') || tags.includes('smithy') || tags.includes('market');
+        return (
+          !this.isParkPlace(d.placeId) &&
+          (tags.includes('sewer') || tags.includes('water') || tags.includes('farm') || tags.includes('smithy') || tags.includes('market'))
+        );
       }) ??
-      c.doors.find((d) => this.world.places[d.placeId]?.public) ??
-      c.doors[0];
+      c.doors.find((d) => !this.isParkPlace(d.placeId) && this.world.places[d.placeId]?.public) ??
+      c.doors.find((d) => !this.isParkPlace(d.placeId));
     if (!door) return c;
     const candidates: readonly [number, number][] = [
       [-12, -11],
@@ -3195,17 +3293,8 @@ export class OpenWorld implements ChunkStreamer {
       [-10.5, 4.5],
       [10.5, 4.5],
     ];
-    const solidFree = (x: number, z: number) => !c.solids.some((s) => s.maxX > x - 3.1 && s.minX < x + 3.1 && s.maxZ > z - 2.6 && s.minZ < z + 2.6);
-    const roadFree = (x: number, z: number) =>
-      ![
-        [0, 0],
-        [-2.5, 0],
-        [2.5, 0],
-        [0, -2.0],
-        [0, 2.0],
-      ].some(([ox, oz]) => c.wayAt(x + ox, z + oz) === 'road');
-    const picked = candidates.find(([dx, dz]) => solidFree(door.x + dx, door.z + dz) && roadFree(door.x + dx, door.z + dz)) ??
-      candidates.find(([dx, dz]) => solidFree(door.x + dx, door.z + dz)) ?? [-12, -11];
+    const picked = candidates.find(([dx, dz]) => this.isLotClear(c, c.solids, c.objects, door.x + dx, door.z + dz, 3.1, 2.6));
+    if (!picked) return c;
     const sx = door.x + picked[0];
     const sz = door.z + picked[1];
     const sy = c.land?.patch.at(sx, sz) ?? 0;
@@ -3249,12 +3338,13 @@ export class OpenWorld implements ChunkStreamer {
   }
   private withVehicleWorkshops(c: OutdoorChunk): OutdoorChunk {
     if (!c.district || !c.doors.length) return c;
+    const nonParkDoors = c.doors.filter((d) => !this.isParkPlace(d.placeId));
     const matchDoor =
-      c.doors.find((d) => (this.world.places[d.placeId]?.tags ?? []).some((t) => t.startsWith('vehicles:'))) ??
-      c.doors.find((d) => (this.world.places[d.placeId]?.tags ?? []).some((t) => ['workshop', 'smithy', 'driving-school'].includes(t))) ??
-      c.doors.find((d) => (this.world.places[d.placeId]?.tags ?? []).includes('warehouse'));
-    const isHomeChunk = c.doors.some((d) => d.placeId === this.world.characters[this.world.playerId]?.homeId);
-    const door = matchDoor ?? (isHomeChunk ? (c.doors.find((d) => this.world.places[d.placeId]?.public) ?? c.doors[0]) : undefined);
+      nonParkDoors.find((d) => (this.world.places[d.placeId]?.tags ?? []).some((t) => t.startsWith('vehicles:'))) ??
+      nonParkDoors.find((d) => (this.world.places[d.placeId]?.tags ?? []).some((t) => ['workshop', 'smithy', 'driving-school'].includes(t))) ??
+      nonParkDoors.find((d) => (this.world.places[d.placeId]?.tags ?? []).includes('warehouse'));
+    const isHomeChunk = nonParkDoors.some((d) => d.placeId === this.world.characters[this.world.playerId]?.homeId);
+    const door = matchDoor ?? (isHomeChunk ? (nonParkDoors.find((d) => this.world.places[d.placeId]?.public) ?? nonParkDoors[0]) : undefined);
     if (!door) return c;
     const era = inferVehicleEra(this.world, c.district);
     const theme = WORKSHOP_THEME[era];
@@ -3271,17 +3361,8 @@ export class OpenWorld implements ChunkStreamer {
       [11, -13],
       [-8.8, -3.8],
     ];
-    const solidFree = (x: number, z: number) => !c.solids.some((s) => s.maxX > x - 3.1 && s.minX < x + 3.1 && s.maxZ > z - 2.6 && s.minZ < z + 2.6);
-    const roadFree = (x: number, z: number) =>
-      ![
-        [0, 0],
-        [-2.5, 0],
-        [2.5, 0],
-        [0, -2.0],
-        [0, 2.0],
-      ].some(([ox, oz]) => c.wayAt(x + ox, z + oz) === 'road');
-    const picked = candidates.find(([dx, dz]) => solidFree(door.x + dx, door.z + dz) && roadFree(door.x + dx, door.z + dz)) ??
-      candidates.find(([dx, dz]) => solidFree(door.x + dx, door.z + dz)) ?? [-8.8, -3.8];
+    const picked = candidates.find(([dx, dz]) => this.isLotClear(c, c.solids, c.objects, door.x + dx, door.z + dz, 3.1, 2.6));
+    if (!picked) return c;
     const wx = door.x + picked[0];
     const wz = door.z + picked[1];
     const wy = c.land?.patch.at(wx, wz) ?? 0;
@@ -3316,23 +3397,40 @@ export class OpenWorld implements ChunkStreamer {
     const industrySites: IndustrySite[] = [...(c.industrySites ?? [])];
     const gAt = (x: number, z: number) => c.land?.patch.at(x, z) ?? 0;
 
+    const nonParkDoors = c.doors.filter((d) => !this.isParkPlace(d.placeId));
+    if (!nonParkDoors.length) return c;
+    const allSolids = [...c.solids];
+    const allObjects = [...c.objects];
+
     here.forEach((f, idx) => {
-      // Anchor beside a public work/warehouse/shop door, offset safely onto the outer yard apron clear of roads & civic props.
+      // Anchor beside a non-park work/warehouse/shop door, strictly clear of roads, trees, parks & existing solids.
       const door =
-        c.doors.find((d) => {
+        nonParkDoors.find((d) => {
           const tags = this.world.places[d.placeId]?.tags ?? [];
           return (
             tags.includes('warehouse') || tags.includes('factory') || tags.includes('workshop') || tags.includes('mill') || tags.includes('smithy')
           );
         }) ??
-        c.doors.find((d) => this.world.places[d.placeId]?.public) ??
-        c.doors[0]!;
-      const fx = door.x + 8.5 + idx * 8.2;
-      const fz = door.z - 4.2;
+        nonParkDoors.find((d) => this.world.places[d.placeId]?.public) ??
+        nonParkDoors[0]!;
+      const candidates: readonly [number, number][] = [
+        [10.5 + idx * 7.5, -4.5],
+        [-10.5 - idx * 7.5, -4.5],
+        [10.5, 8.5 + idx * 6.5],
+        [-10.5, 8.5 + idx * 6.5],
+        [14.5, 2.5],
+        [-14.5, 2.5],
+        [0, -14.5 - idx * 5.0],
+        [0, 14.5 + idx * 5.0],
+      ];
+      const picked = candidates.find(([dx, dz]) => this.isLotClear(c, allSolids, allObjects, door.x + dx, door.z + dz, 3.2, 2.6));
+      if (!picked) return;
+      const fx = door.x + picked[0];
+      const fz = door.z + picked[1];
       const fy = gAt(fx, fz);
       const parts = industryFacilityParts(f.kind, f.era);
       const h = parts.reduce((m, p) => Math.max(m, p.y + p.h), 3);
-      added.push({
+      const obj: OutdoorObject = {
         id: `${c.key}:industry:${f.id}:${f.era}:${f.status}`,
         kind: 'site',
         x: fx,
@@ -3343,8 +3441,12 @@ export class OpenWorld implements ChunkStreamer {
         h,
         parts,
         solid: true,
-      });
-      addedSolids.push({ minX: fx - 2.9, maxX: fx + 2.9, minZ: fz - 2.3, maxZ: fz + 2.3, baseM: fy, heightM: h });
+      };
+      const solid: WorldAABB = { minX: fx - 2.9, maxX: fx + 2.9, minZ: fz - 2.3, maxZ: fz + 2.3, baseM: fy, heightM: h };
+      added.push(obj);
+      addedSolids.push(solid);
+      allObjects.push(obj);
+      allSolids.push(solid);
       industrySites.push({
         id: `${c.key}:ind:${f.id}`,
         facilityId: f.id,
@@ -3838,6 +3940,7 @@ export class OpenWorld implements ChunkStreamer {
         lampsIn(this.world, chunkData.districtId),
         this.pipesOn(chunkData, patch, map),
         this.gasOn(chunkData, patch, map),
+        typeof this.world.flags.techAge === 'string' ? this.world.flags.techAge : undefined,
       );
       if (this.look && !isOffworldChunk) {
         const { look } = this;
@@ -3891,6 +3994,8 @@ export class OpenWorld implements ChunkStreamer {
     return { map: water, net: street ? net : null, height: this.heights(chunk, patch, map) };
   }
   private linesOn(chunk: WorldMapChunk, patch: LandPatch | null, map: (x: number, y: number) => WorldMapChunk) {
+    // First Industrial Revolution (pre-electric) uses coal-gas street lamps with zero overhead electric/telegraph poles.
+    if (chunk.kit === 'industrial' && this.world.flags.techAge !== 'electric') return null;
     const grid = gridOf(this.world, chunk.districtId);
     const power = worldMapChunkDb.power(this.world);
     const era = telecomEraOf(this.world);

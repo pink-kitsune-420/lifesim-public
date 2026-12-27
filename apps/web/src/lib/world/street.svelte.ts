@@ -620,6 +620,7 @@ export class StreetState {
     else if (i.kind === 'justice') void this.useJustice(i);
     else if (i.kind === 'ceremony') void this.useCeremony(i);
     else if (i.kind === 'barn' || i.kind === 'caravan') void this.useEcologyOrCaravan(i);
+    else if (i.kind === 'rail') this.useRailDepot(i);
     else if (i.kind === 'external') void this.useExternalInteractable(i);
     else if (i.kind === 'isru' || i.kind === 'hydro') void this.useIsru(i);
     else if (i.kind === 'adrift') void this.atHull(i);
@@ -861,6 +862,12 @@ export class StreetState {
     } finally {
       this.busy = false;
     }
+  }
+
+  private useRailDepot(i: Interactable): void {
+    this.record();
+    this.notice = `${i.label}: choose a destination to travel by rail.`;
+    this.openTravel();
   }
 
   private async useEcologyOrCaravan(i: Interactable): Promise<void> {

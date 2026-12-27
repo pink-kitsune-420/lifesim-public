@@ -880,30 +880,50 @@ export function buildProp(kind: PropKind, w: number, d: number, colors: PropColo
         }));
       const [len, mid] = [(front - back) * d, ((front + back) / 2) * d];
       const roofH = 0.56 * tall;
+      const bodyW = w - 0.06;
+      const sillW = w - 0.14;
+      const cabinW = w - 0.22;
+      const upperW = w - 0.34;
       return [
-        box(0, y, 0, w - 0.1, 0.3, d - 0.12, shade(paint, -0.12)),
+        box(0, y, 0, sillW, 0.28, d - 0.14, shade(paint, -0.14)),
         ...[-1, 1].flatMap((side) => [-0.31, 0.31].flatMap((z) => wheel(side, z * d))),
-        // Bonnet, boot and doors, a little narrower than the sills.
-        box(0, y + 0.3, 0, w - 0.06, belt - y - 0.3, d - 0.04, paint),
-        box(0, y + 0.06, d / 2 - 0.05, w - 0.04, 0.2, 0.12, DARK),
-        box(0, y + 0.06, -d / 2 + 0.05, w - 0.04, 0.2, 0.12, DARK),
-        // Windows, slimmer toward the roof.
-        box(0, belt, mid, w - 0.2, roofH * 0.5, len, van ? shade(paint, -0.04) : glass),
-        box(0, belt + roofH * 0.5, mid - (van ? 0 : 0.02 * d), w - 0.3, roofH * 0.5, len * (van ? 0.98 : 0.86), van ? shade(paint, 0.04) : glass),
-        box(0, belt + roofH, mid - (van ? 0 : 0.03 * d), w - 0.34, 0.06, len * (van ? 0.96 : 0.78), shade(paint, 0.12)),
+        // Bonnet, boot and doors, cleanly stepped above the sill to eliminate 2D orthographic z-fighting.
+        box(0, y + 0.28, 0, bodyW, belt - y - 0.28, d - 0.06, paint),
+        box(0, y + 0.06, d / 2 - 0.03, bodyW + 0.04, 0.18, 0.08, DARK),
+        box(0, y + 0.06, -d / 2 + 0.03, bodyW + 0.04, 0.18, 0.08, DARK),
+        // Greenhouse / cargo box, stepped cleanly inward & upward with zero coplanar overlap.
+        box(0, belt, mid, cabinW, roofH * 0.48, len, van ? shade(paint, -0.04) : glass),
+        box(
+          0,
+          belt + roofH * 0.48,
+          mid - (van ? 0 : 0.02 * d),
+          van ? cabinW - 0.04 : upperW,
+          roofH * 0.5,
+          len * (van ? 0.98 : 0.86),
+          van ? shade(paint, 0.04) : glass,
+        ),
+        box(
+          0,
+          belt + roofH * 0.98,
+          mid - (van ? 0 : 0.03 * d),
+          van ? cabinW - 0.08 : upperW - 0.04,
+          0.07,
+          len * (van ? 0.96 : 0.78),
+          shade(paint, 0.12),
+        ),
         ...(van
           ? [
-              box(0, belt + 0.06, (front - 0.09) * d, w - 0.17, roofH * 0.62, d * 0.12, glass),
-              box(0, belt + 0.1, front * d + 0.01, w - 0.36, roofH * 0.6, 0.03, glass),
+              box(0, belt + 0.08, (front - 0.05) * d, cabinW + 0.02, roofH * 0.56, d * 0.1, glass),
+              box(0, belt + 0.1, front * d + 0.02, cabinW - 0.16, roofH * 0.54, 0.04, glass),
             ]
-          : [-0.05, 0.06].slice(0, 1).map((z) => box(0, belt, mid + z * d, w - 0.18, roofH * 0.94, 0.09, paint))),
+          : [box(0, belt + 0.02, mid - 0.02 * d, cabinW + 0.04, roofH * 0.44, 0.1, paint)]),
         ...[-1, 1].flatMap((side) => [
-          box(side * w * 0.36, 0.6, d / 2 - 0.01, 0.34, 0.15, 0.05, '#fff3cf', true),
-          box(side * w * 0.37, 0.6, -d / 2 + 0.01, 0.28, 0.13, 0.05, '#d6433c', true),
-          box(side * (w / 2 + 0.03), belt, front * d - 0.12, 0.14, 0.12, 0.1, shade(paint, -0.1)),
+          box(side * w * 0.34, 0.58, d / 2 - 0.01, 0.32, 0.14, 0.05, '#fff3cf', true),
+          box(side * w * 0.34, 0.58, -d / 2 + 0.01, 0.28, 0.13, 0.05, '#d6433c', true),
+          box(side * (bodyW / 2 + 0.06), belt - 0.02, front * d - 0.12, 0.12, 0.11, 0.09, shade(paint, -0.12)),
         ]),
-        box(0, 0.42, d / 2 + 0.01, 0.46, 0.11, 0.02, '#f4f4ee'),
-        box(0, 0.42, -d / 2 - 0.01, 0.46, 0.11, 0.02, '#f4f4ee'),
+        box(0, 0.42, d / 2 + 0.03, 0.46, 0.11, 0.03, '#f4f4ee'),
+        box(0, 0.42, -d / 2 - 0.03, 0.46, 0.11, 0.03, '#f4f4ee'),
       ];
     }
     case 'bike':

@@ -68,6 +68,9 @@ export interface WorldKit {
   traffic: boolean;
   /** Era-specific street traffic style. */
   trafficMode?: TrafficMode;
+  /** Optional countryside road surface & era-authentic name for non-modern kits. */
+  countryRoad?: RoadKindId;
+  roadName?: string;
 }
 /** One that lays its towns out by plans of its own, instead of the usual grid of a city. */
 export interface PlannedKit extends WorldKit {
@@ -406,12 +409,46 @@ const MEDIEVAL: PlannedKit = {
   plans: { 'walled-town': walledTown(), castle: castle(), village: village() },
   usual: 'village',
 };
-const INDUSTRIAL: WorldKit = { id: 'industrial', label: 'First Industrial Revolution', traffic: true, trafficMode: 'steam-carriage' };
-const STEAMPUNK: WorldKit = { id: 'steampunk', label: 'Steampunk', traffic: true, trafficMode: 'steampunk' };
-const SOLARPUNK: WorldKit = { id: 'solarpunk', label: 'Solarpunk', traffic: true, trafficMode: 'solarpunk' };
-const ARCANE: WorldKit = { id: 'arcane', label: 'Arcane-Industrial', traffic: true, trafficMode: 'arcane' };
+const INDUSTRIAL: WorldKit = {
+  id: 'industrial',
+  label: 'First Industrial Revolution',
+  traffic: true,
+  trafficMode: 'steam-carriage',
+  countryRoad: 'cobbled',
+  roadName: 'Turnpike Road',
+};
+const STEAMPUNK: WorldKit = {
+  id: 'steampunk',
+  label: 'Steampunk',
+  traffic: true,
+  trafficMode: 'steampunk',
+  countryRoad: 'cobbled',
+  roadName: 'Steam Turnpike',
+};
+const SOLARPUNK: WorldKit = {
+  id: 'solarpunk',
+  label: 'Solarpunk',
+  traffic: true,
+  trafficMode: 'solarpunk',
+  countryRoad: 'walkway',
+  roadName: 'Greenway Cycle-Path',
+};
+const ARCANE: WorldKit = {
+  id: 'arcane',
+  label: 'Arcane-Industrial',
+  traffic: true,
+  trafficMode: 'arcane',
+  countryRoad: 'high-street',
+  roadName: 'Ley-Stone Way',
+};
 /** A city as it might be later: the same grid of streets, with everything on it built differently. */
-const SCI_FI: WorldKit = { id: 'sci-fi', label: 'Science fiction', traffic: true, trafficMode: 'scifi' };
+const SCI_FI: WorldKit = {
+  id: 'sci-fi',
+  label: 'Science fiction',
+  traffic: true,
+  trafficMode: 'scifi',
+  roadName: 'Mag-Transit Ring',
+};
 export const WORLD_KITS: Record<WorldKitId, WorldKit> = {
   medieval: MEDIEVAL,
   primitive: PRIMITIVE,

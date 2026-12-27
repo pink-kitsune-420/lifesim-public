@@ -44,7 +44,7 @@ export class StreetMovers3D {
       if (!mesh) {
         let model = this.models.get(m.model);
         if (!model) {
-          model = buildPartsMesh([{ parts: m.roll?.still ?? m.parts, x: 0, y: 0, z: 0 }], mats, { bevel: 0.05 });
+          model = buildPartsMesh([{ parts: m.roll?.still ?? m.parts, x: 0, y: 0, z: 0 }], mats, { bevel: 0.05, localSpace: true });
           model.traverse((n) => (n.userData.skipFlat2D = true));
           this.models.set(m.model, model);
         }

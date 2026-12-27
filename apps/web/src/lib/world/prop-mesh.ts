@@ -226,6 +226,8 @@ class PartWriter {
 /** Materials shared by everything in the world scene. */
 export interface WorldMaterials {
   solid: THREE.Material;
+  /** Lit solid material with object-local surface noise (for moving vehicles, animals, and dynamic props). */
+  solidLocal: THREE.Material;
   glow: THREE.MeshBasicMaterial;
   /** Translucent see-through window glass. */
   glass: THREE.MeshStandardMaterial;
@@ -253,22 +255,25 @@ export function createWorldMaterials(look: WorldLook): WorldMaterials {
   let ramp: THREE.DataTexture | null = null;
   const { style } = look;
   const surface = surfaceShader(style);
+  const surfaceLocal = surfaceShader(style, { localSpace: true });
   const wind = leafUniforms();
-  const lift = <T extends THREE.Material>(material: T, painted = false, leafy = false): T => {
+  const lift = <T extends THREE.Material>(material: T, painted = false, leafy = false, localSpace = false): T => {
     // Rooms need more bounce light than the character rig's studio lighting gives them.
+    const activeSurface = localSpace ? surfaceLocal : surface;
     material.onBeforeCompile = (shader) => {
       shader.uniforms.uWorldAmbient = ambient;
       shader.fragmentShader = `uniform vec3 uWorldAmbient;\n${shader.fragmentShader}`.replace(
         '#include <opaque_fragment>',
         'outgoingLight += diffuseColor.rgb * uWorldAmbient;\n#include <opaque_fragment>',
       );
-      if (painted) surface?.apply(shader);
+      if (painted) activeSurface?.apply(shader);
       if (leafy) leafShader(shader, wind);
     };
-    material.customProgramCacheKey = () => `world-ambient${painted && surface ? `:${surface.key}` : ''}${leafy ? ':leaf' : ''}`;
+    material.customProgramCacheKey = () => `world-ambient${painted && activeSurface ? `:${activeSurface.key}` : ''}${leafy ? ':leaf' : ''}`;
     return material;
   };
   let solid: THREE.Material;
+  let solidLocal: THREE.Material;
   let leaf: THREE.Material;
   if (look.cel) {
     const steps = style?.ramp.length ? style.ramp : [118, 190, 255];
@@ -276,9 +281,11 @@ export function createWorldMaterials(look: WorldLook): WorldMaterials {
     ramp.minFilter = ramp.magFilter = THREE.NearestFilter;
     ramp.needsUpdate = true;
     solid = lift(new THREE.MeshToonMaterial({ vertexColors: true, gradientMap: ramp }), true);
+    solidLocal = lift(new THREE.MeshToonMaterial({ vertexColors: true, gradientMap: ramp }), true, false, true);
     leaf = lift(new THREE.MeshToonMaterial({ vertexColors: true, gradientMap: ramp, side: THREE.DoubleSide }), true, true);
   } else {
     solid = lift(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.82, metalness: 0 }), true);
+    solidLocal = lift(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.82, metalness: 0 }), true, false, true);
     leaf = lift(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.9, metalness: 0, side: THREE.DoubleSide }), true, true);
   }
   const glow = new THREE.MeshBasicMaterial({ vertexColors: true });
@@ -297,6 +304,7 @@ export function createWorldMaterials(look: WorldLook): WorldMaterials {
   const surfaces = new Map<string, THREE.MeshStandardMaterial>();
   return {
     solid,
+    solidLocal,
     leaf,
     glow,
     glass,
@@ -328,6 +336,7 @@ export function createWorldMaterials(look: WorldLook): WorldMaterials {
     },
     dispose() {
       solid.dispose();
+      solidLocal.dispose();
       leaf.dispose();
       glow.dispose();
       glass.dispose();
@@ -346,9 +355,9 @@ export function createWorldMaterials(look: WorldLook): WorldMaterials {
 export function buildPartsMesh(
   items: readonly PlacedParts[],
   mats: WorldMaterials,
-  opts: { bevel?: number; shadows?: boolean; ink?: boolean } = {},
+  opts: { bevel?: number; shadows?: boolean; ink?: boolean; localSpace?: boolean } = {},
 ): THREE.Group {
-  const { bevel = 0, shadows = true, ink = true } = opts;
+  const { bevel = 0, shadows = true, ink = true, localSpace = false } = opts;
   const solid = new PartWriter();
   const glow = new PartWriter();
   const glass = new PartWriter();
@@ -376,7 +385,7 @@ export function buildPartsMesh(
     }
   const group = new THREE.Group();
   if (solid.pos.length) {
-    const mesh = new THREE.Mesh(solid.geometry(), mats.solid);
+    const mesh = new THREE.Mesh(solid.geometry(), localSpace ? mats.solidLocal : mats.solid);
     mesh.castShadow = shadows;
     mesh.receiveShadow = true;
     group.add(mesh);

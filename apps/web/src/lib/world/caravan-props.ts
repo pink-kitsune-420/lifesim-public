@@ -31,6 +31,16 @@ export function barnPaddockParts(era: IndustryEra, pastureQuality = 80): PropPar
   ];
 }
 
+/** True upright vertical wheel facing along X axis (outer tyre/rim + spokes + hub). */
+function caravanWheel(x: number, z: number, diam: number, rimColor: string, spokeColor: string, hubColor: string, width = 0.16): PropPart[] {
+  const r = diam / 2;
+  return [
+    { s: 'ball', x, y: 0, z, w: width, h: diam, d: diam, c: rimColor },
+    { s: 'ball', x, y: r * 0.14, z, w: width + 0.02, h: diam * 0.72, d: diam * 0.72, c: spokeColor },
+    { s: 'ball', x, y: r * 0.36, z, w: width + 0.04, h: diam * 0.26, d: diam * 0.26, c: hubColor },
+  ];
+}
+
 export function caravanVehicleParts(era: IndustryEra): PropPart[] {
   const pal = CARAVAN_THEMES[era];
   if (era === 'arcane') {
@@ -70,25 +80,66 @@ export function caravanVehicleParts(era: IndustryEra): PropPart[] {
       { s: 'ball', x: 0.95, y: 2.52, z: -1.7, w: 0.24, h: 0.24, d: 0.24, c: '#f97316', glow: true },
     ];
   }
-  // medieval (Ox Caravan), industrial (Steam Freight Wagon), modern (Delivery Box-Truck)
-  return [
-    // Chassis deck & four wheels
-    box(0, 0.42, 0, 2.1, 0.36, 4.2, '#334155'),
-    cyl(-0.98, 0, -1.25, 0.64, 0.28, '#1f2937'),
-    cyl(0.98, 0, -1.25, 0.64, 0.28, '#1f2937'),
-    cyl(-0.98, 0, 1.25, 0.64, 0.28, '#1f2937'),
-    cyl(0.98, 0, 1.25, 0.64, 0.28, '#1f2937'),
+  const axleColor = era === 'modern' ? '#334155' : '#27272a';
+  const spokeColor = era === 'modern' ? '#94a3b8' : '#6b472d';
+  const hubColor = era === 'industrial' ? '#d97706' : era === 'modern' ? '#475569' : '#27272a';
+  const wheelDiam = era === 'industrial' ? 0.94 : era === 'medieval' ? 0.96 : 0.72;
+  const frontDiam = era === 'industrial' ? 0.76 : era === 'medieval' ? 0.78 : 0.72;
+  const out: PropPart[] = [
+    // True upright spoked wheels + horizontal steel/iron axles
+    ...[-1.02, 1.02].flatMap((wx) => caravanWheel(wx, -1.25, wheelDiam, '#1f232a', spokeColor, hubColor)),
+    ...[-1.02, 1.02].flatMap((wx) => caravanWheel(wx, 1.15, frontDiam, '#1f232a', spokeColor, hubColor)),
+    box(0, wheelDiam * 0.48, -1.25, 2.04, 0.1, 0.1, axleColor),
+    box(0, frontDiam * 0.48, 1.15, 2.04, 0.1, 0.1, axleColor),
+    // Chassis deck
+    box(0, 0.5, -0.1, 1.9, 0.28, 3.65, axleColor),
     // Main cargo box / covered wagon canvas
-    box(0, 0.78, -0.55, 2.05, 1.65, 2.7, pal.body),
-    box(0, 2.43, -0.55, 2.12, 0.16, 2.78, pal.trim),
-    // Cab / driver box / steam boiler
-    box(0, 0.78, 1.35, 1.85, era === 'medieval' ? 0.68 : 1.25, 1.15, era === 'modern' ? pal.trim : '#1f2937'),
-    box(0, era === 'medieval' ? 1.46 : 1.45, 1.92, 1.45, 0.42, 0.08, era === 'modern' ? '#bae6fd' : pal.glow, era !== 'modern'),
+    box(0, 0.78, -0.65, 1.88, 1.55, 2.5, pal.body),
+    box(0, 2.33, -0.65, 1.96, 0.16, 2.58, pal.trim),
     // Side stripe / emblem
-    box(-1.05, 1.35, -0.55, 0.06, 0.36, 2.3, pal.trim),
-    box(1.05, 1.35, -0.55, 0.06, 0.36, 2.3, pal.trim),
-    // Headlights / wagon lanterns
-    cyl(-0.68, 0.88, 1.96, 0.22, 0.12, pal.glow, 0.95, true),
-    cyl(0.68, 0.88, 1.96, 0.22, 0.12, pal.glow, 0.95, true),
+    box(-0.98, 1.35, -0.65, 0.06, 0.34, 2.15, pal.trim),
+    box(0.98, 1.35, -0.65, 0.06, 0.34, 2.15, pal.trim),
   ];
+  if (era === 'medieval') {
+    // Driver seat + twin wooden shafts + sculpted 4-legged draft ox & wooden yoke
+    out.push(
+      box(0, 0.78, 0.92, 1.55, 0.52, 0.62, '#5c4028'),
+      box(-0.36, 0.68, 1.75, 0.08, 0.08, 1.55, '#4a3220'),
+      box(0.36, 0.68, 1.75, 0.08, 0.08, 1.55, '#4a3220'),
+      // Ox legs & hooves
+      box(-0.22, 0.0, 2.0, 0.16, 0.68, 0.16, '#6b4730'),
+      box(0.22, 0.0, 2.0, 0.16, 0.68, 0.16, '#6b4730'),
+      box(-0.22, 0.0, 2.75, 0.16, 0.68, 0.16, '#6b4730'),
+      box(0.22, 0.0, 2.75, 0.16, 0.68, 0.16, '#6b4730'),
+      // Broad ox body, yoke & horned head
+      { s: 'ball', x: 0, y: 0.62, z: 2.38, w: 0.74, h: 0.66, d: 1.24, c: '#7c5336' },
+      box(0, 1.18, 2.55, 0.92, 0.12, 0.12, '#4a3220'),
+      { s: 'ball', x: 0, y: 0.92, z: 3.02, w: 0.36, h: 0.36, d: 0.44, c: '#7c5336' },
+      box(-0.26, 1.24, 3.02, 0.24, 0.07, 0.07, '#e7e5e4'),
+      box(0.26, 1.24, 3.02, 0.24, 0.07, 0.07, '#e7e5e4'),
+      // Wagon lanterns
+      cyl(-0.68, 1.18, 0.62, 0.18, 0.22, pal.glow, 0.9, true),
+      cyl(0.68, 1.18, 0.62, 0.18, 0.22, pal.glow, 0.9, true),
+    );
+  } else if (era === 'industrial') {
+    // Steam Freight Wagon riveted boiler, brass smokestack & glowing headlamp
+    out.push(
+      box(0, 0.78, 0.92, 1.65, 0.92, 0.72, '#3f3f46'),
+      cyl(0, 0.82, 1.55, 0.56, 1.05, '#18181b', 0.94),
+      cyl(0, 1.86, 1.65, 0.18, 1.08, '#d97706', 1.2),
+      cyl(-0.58, 0.95, 1.85, 0.2, 0.12, pal.glow, 0.95, true),
+      cyl(0.58, 0.95, 1.85, 0.2, 0.12, pal.glow, 0.95, true),
+    );
+  } else {
+    // Modern Delivery Box-Truck cab, windshield, mirrors & headlights
+    out.push(
+      box(0, 0.78, 1.18, 1.72, 1.28, 1.08, pal.trim),
+      box(0, 1.44, 1.73, 1.48, 0.44, 0.06, '#bae6fd'),
+      box(-0.92, 1.38, 1.48, 0.12, 0.16, 0.1, '#1e293b'),
+      box(0.92, 1.38, 1.48, 0.12, 0.16, 0.1, '#1e293b'),
+      cyl(-0.62, 0.92, 1.74, 0.22, 0.08, pal.glow, 0.95, true),
+      cyl(0.62, 0.92, 1.74, 0.22, 0.08, pal.glow, 0.95, true),
+    );
+  }
+  return out;
 }

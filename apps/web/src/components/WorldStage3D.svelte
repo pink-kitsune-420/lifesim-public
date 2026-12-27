@@ -1390,7 +1390,7 @@
       scene = new THREE.Scene();
       scene.background = new THREE.Color('#151926');
       perspCam = new THREE.PerspectiveCamera(fovDeg, 16 / 9, 0.04, 50);
-      orthoCam = new THREE.OrthographicCamera(-2, 2, 2, -2, 0.05, 30);
+      orthoCam = new THREE.OrthographicCamera(-2, 2, 2, -2, 0.25, 260);
 
       hemiLight = new THREE.HemisphereLight('#dce6ff', '#5c4938', 0.65);
       keyLight = new THREE.DirectionalLight('#fff2df', 1.2);

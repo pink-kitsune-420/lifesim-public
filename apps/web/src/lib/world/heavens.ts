@@ -355,12 +355,11 @@ export class Heavens {
   /** `from`: a camera without perspective, which would see a hand's breadth of the sky. It gets all of it, drawn small. */
   update(sky: HeavenlySky, at: { x: number; y: number; z: number }, from?: THREE.OrthographicCamera | null): void {
     if (from) {
-      const reach = (Math.hypot(from.right - from.left, from.top - from.bottom) / 2 / from.zoom) * 1.15;
+      const span = Math.hypot(from.right - from.left, from.top - from.bottom);
+      const reach = Math.max(4, Math.min(from.far * 0.42, (span / 2 / Math.max(0.1, from.zoom)) * 1.15));
       this.group.scale.setScalar(reach / this.radius);
-      from
-        .getWorldDirection(this.group.position)
-        .multiplyScalar(from.far / 2)
-        .add(from.position);
+      const depth = Math.max(from.near + 2, Math.min(from.far - 2, from.far * 0.5));
+      from.getWorldDirection(this.group.position).multiplyScalar(depth).add(from.position);
     } else {
       this.group.scale.setScalar(1);
       this.group.position.set(at.x, at.y, at.z);
