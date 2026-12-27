@@ -49,6 +49,13 @@ export interface WorldAtmosphere {
   signPrimaryHex: string;
   signTrimHex: string;
   screenGlowHex: string;
+  floorHex?: string;
+  wallHex?: string;
+  trimHex?: string;
+  ceilingHex?: string;
+  rugHex?: string;
+  wallFinish?: 'panel' | 'timber' | 'stone';
+  floorKind?: 'boards' | 'tiles' | 'mats' | 'rubber' | 'earth' | 'flags';
 }
 
 export interface WorldProfile {
@@ -112,6 +119,13 @@ export const ERA_WORLD_PROFILES: Readonly<Record<WorldEraFamily, WorldProfile>> 
       signPrimaryHex: '#6b4226',
       signTrimHex: '#fbbf24',
       screenGlowHex: '#f59e0b',
+      floorHex: '#7c5634',
+      wallHex: '#e2d2b8',
+      trimHex: '#5c3a21',
+      ceilingHex: '#6b4226',
+      rugHex: '#8b2635',
+      wallFinish: 'timber',
+      floorKind: 'boards',
     }),
   }),
   industrial: Object.freeze({
@@ -147,6 +161,13 @@ export const ERA_WORLD_PROFILES: Readonly<Record<WorldEraFamily, WorldProfile>> 
       signPrimaryHex: '#3f3f46',
       signTrimHex: '#eab308',
       screenGlowHex: '#fb923c',
+      floorHex: '#5b534c',
+      wallHex: '#a3897a',
+      trimHex: '#3f3f46',
+      ceilingHex: '#4b4440',
+      rugHex: '#7c2d12',
+      wallFinish: 'stone',
+      floorKind: 'boards',
     }),
   }),
   modern: Object.freeze({
@@ -217,6 +238,13 @@ export const ERA_WORLD_PROFILES: Readonly<Record<WorldEraFamily, WorldProfile>> 
       signPrimaryHex: '#312e81',
       signTrimHex: '#eab308',
       screenGlowHex: '#67e8f9',
+      floorHex: '#4b4e6d',
+      wallHex: '#3b3766',
+      trimHex: '#ca8a04',
+      ceilingHex: '#2e2a55',
+      rugHex: '#581c87',
+      wallFinish: 'stone',
+      floorKind: 'flags',
     }),
   }),
   scifi: Object.freeze({
@@ -252,6 +280,13 @@ export const ERA_WORLD_PROFILES: Readonly<Record<WorldEraFamily, WorldProfile>> 
       signPrimaryHex: '#0f172a',
       signTrimHex: '#38bdf8',
       screenGlowHex: '#22d3ee',
+      floorHex: '#334155',
+      wallHex: '#cbd5e1',
+      trimHex: '#0f172a',
+      ceilingHex: '#1e293b',
+      rugHex: '#0e7490',
+      wallFinish: 'panel',
+      floorKind: 'tiles',
     }),
   }),
 });
@@ -414,6 +449,41 @@ function mergeProfile(base: WorldProfile, override?: WorldProfileOverride | null
         typeof ovAtm.screenGlowHex === 'string' && /^#[0-9a-f]{6}$/i.test(ovAtm.screenGlowHex)
           ? ovAtm.screenGlowHex
           : eraBase.atmosphere.screenGlowHex,
+      ...(typeof ovAtm.floorHex === 'string' && /^#[0-9a-f]{6}$/i.test(ovAtm.floorHex)
+        ? { floorHex: ovAtm.floorHex }
+        : eraBase.atmosphere.floorHex
+          ? { floorHex: eraBase.atmosphere.floorHex }
+          : {}),
+      ...(typeof ovAtm.wallHex === 'string' && /^#[0-9a-f]{6}$/i.test(ovAtm.wallHex)
+        ? { wallHex: ovAtm.wallHex }
+        : eraBase.atmosphere.wallHex
+          ? { wallHex: eraBase.atmosphere.wallHex }
+          : {}),
+      ...(typeof ovAtm.trimHex === 'string' && /^#[0-9a-f]{6}$/i.test(ovAtm.trimHex)
+        ? { trimHex: ovAtm.trimHex }
+        : eraBase.atmosphere.trimHex
+          ? { trimHex: eraBase.atmosphere.trimHex }
+          : {}),
+      ...(typeof ovAtm.ceilingHex === 'string' && /^#[0-9a-f]{6}$/i.test(ovAtm.ceilingHex)
+        ? { ceilingHex: ovAtm.ceilingHex }
+        : eraBase.atmosphere.ceilingHex
+          ? { ceilingHex: eraBase.atmosphere.ceilingHex }
+          : {}),
+      ...(typeof ovAtm.rugHex === 'string' && /^#[0-9a-f]{6}$/i.test(ovAtm.rugHex)
+        ? { rugHex: ovAtm.rugHex }
+        : eraBase.atmosphere.rugHex
+          ? { rugHex: eraBase.atmosphere.rugHex }
+          : {}),
+      ...(ovAtm.wallFinish === 'panel' || ovAtm.wallFinish === 'timber' || ovAtm.wallFinish === 'stone'
+        ? { wallFinish: ovAtm.wallFinish }
+        : eraBase.atmosphere.wallFinish
+          ? { wallFinish: eraBase.atmosphere.wallFinish }
+          : {}),
+      ...(ovAtm.floorKind && ['boards', 'tiles', 'mats', 'rubber', 'earth', 'flags'].includes(ovAtm.floorKind)
+        ? { floorKind: ovAtm.floorKind }
+        : eraBase.atmosphere.floorKind
+          ? { floorKind: eraBase.atmosphere.floorKind }
+          : {}),
     },
   };
 }

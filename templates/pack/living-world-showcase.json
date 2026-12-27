@@ -38,7 +38,14 @@
       "accentHex": "#10b981",
       "signPrimaryHex": "#064e3b",
       "signTrimHex": "#34d399",
-      "screenGlowHex": "#34d399"
+      "screenGlowHex": "#34d399",
+      "floorHex": "#c7d9b7",
+      "wallHex": "#ecfdf5",
+      "trimHex": "#047857",
+      "ceilingHex": "#f0fdf4",
+      "rugHex": "#10b981",
+      "wallFinish": "panel",
+      "floorKind": "tiles"
     }
   },
   "districts": [

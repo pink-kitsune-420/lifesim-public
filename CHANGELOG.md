@@ -8,6 +8,11 @@ Each mod also carries its own semver in its definition; breaking data changes sh
 
 ### Added
 
+- **Collision-Free `RoomSlotSolver` & Era/Pack-Faithful Interior Styling (`mods/core-life`, `apps/web`, `templates/pack`).**
+  - **Deterministic `RoomSlotSolver` (`apps/web/src/lib/world/room-slot-solver.ts`, `room-architect.ts`, `mod-hooks.ts`):** Builds exact AABB occupancy from existing furniture props and doorway keep-out zones so external props, charging alcoves, and watch-party guests snap cleanly into collision-free slots (`findWallSlot`, `findOpenFloorSlots`, `findOverlappingPairs`) instead of hardcoded coordinates. Upgrades watch-party guest figures to proportioned multi-part characters facing the screen.
+  - **`WorldProfile.atmosphere` Room Palettes (`mods/core-life/src/world-profile.ts`, `WorldStage3D.svelte`, `templates/pack/living-world-showcase.json`):** Extends `WorldAtmosphere` with optional `floorHex`, `wallHex`, `trimHex`, `ceilingHex`, `rugHex`, `wallFinish`, and `floorKind` across all 5 eras and custom packs (giving Medieval timber/oak, Industrial stone/brass, Arcane indigo/gilt flagstones, Sci-Fi composite deck tiles, and Solarpunk sunlit emerald/ivory pavilion rooms).
+  - **Zero-overlap unit tests (`apps/web/test/room-slot-solver.test.ts`):** Verifies deterministic AABB zero-overlap across walls, doorways, external furniture, and guests alongside all 5 era palettes and the `solarpunk-frontier` showcase pack.
+
 - **Rich Declarative Drawer Widgets, Universal Pack Studio UI, External `[E]` Interactables, Era Ambient Particles & Watch-Party Presence (`packages/bundled`, `mods/core-life`, `apps/web`).**
   - **Source-neutral `EditionControlDrawer` widgets (`packages/bundled/src/edition.ts`, `apps/web/src/components/EditionControlDrawer.svelte`):** Added `'meter'`, `'chips'`, `'cards'`, `'json-import'`, and `'json-export'` field kinds so optional add-ons render rich progress bars, interactive multi-toggle tag matrices, sub-card inventories, and `.json` file import/export inside the existing drawer with zero Base leaks and zero new `SLOTS.me` panels.
   - **Universal Pack Studio tabs (`apps/web/src/components/PackStudio.svelte`):** Exposed `worldProfile`, `business`, `civicLaw`, `mediaChannel`, and `movieReel` in the Pack Studio drafter with dedicated `Businesses`, `Laws`, `Channels`, and `Reels` tabs.

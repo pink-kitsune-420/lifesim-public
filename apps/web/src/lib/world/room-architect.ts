@@ -9,6 +9,7 @@ import { hashText, seededRandom, shade, turnParts, type PropPart } from './prop-
 import { flagstones, floorKind, isPanelled, resolveRoomTemplateKind, roomTheme, wallMarks, type RoomThemePalette } from './room-themes';
 import { paintWindowSky, type HeavenlySky } from './heavens';
 import { createEraAtmosphereParticles } from './atmosphere-particles';
+import { createRoomOccupancy, findOpenFloorSlots, findWallSlot } from './room-slot-solver';
 import { WALL_HEIGHT } from './scene-plan';
 import { around, openingOf, STOREY } from './stairs';
 export { resolveRoomTemplateKind, resolveRoomThemePalette, type RoomTemplateKind, type RoomThemePalette } from './room-themes';
@@ -153,7 +154,17 @@ export function buildArchitecturalRoom(opts: {
   screenGlowHex?: string;
   ambientTintHex?: string;
   eraFamily?: 'medieval' | 'industrial' | 'modern' | 'arcane' | 'scifi';
+  watchPartyGuests?: readonly { name: string; skinHex?: string; hairHex?: string; shirtHex?: string }[];
   watchPartyGuestNames?: readonly string[];
+  roomPalette?: {
+    floorHex?: string;
+    wallHex?: string;
+    trimHex?: string;
+    ceilingHex?: string;
+    rugHex?: string;
+    wallFinish?: 'panel' | 'timber' | 'stone';
+    floorKind?: 'boards' | 'tiles' | 'mats' | 'rubber' | 'earth' | 'flags';
+  };
   /** Shared by every room and street the stage shows; the stage disposes them. */
   mats: WorldMaterials;
 }): BuiltArchitecturalRoom {
@@ -169,12 +180,33 @@ export function buildArchitecturalRoom(opts: {
     screenGlowHex = '#38bdf8',
     ambientTintHex,
     eraFamily = 'modern',
+    watchPartyGuests,
     watchPartyGuestNames = [],
+    roomPalette,
     mats,
   } = opts;
   const templateKind = zone.plan?.templateKind ?? resolveRoomTemplateKind(place, zone.room);
-  const theme = dress(zone.plan?.theme ?? roomTheme(templateKind), mats.style);
+  const rawBaseTheme = zone.plan?.theme ?? roomTheme(templateKind);
+  const styledTheme: RoomThemePalette =
+    roomPalette && !rawBaseTheme.isOutdoor && !rawBaseTheme.bare
+      ? {
+          ...rawBaseTheme,
+          ...(roomPalette.floorHex ? { floorHex: roomPalette.floorHex } : {}),
+          ...(roomPalette.wallHex ? { wallHex: roomPalette.wallHex } : {}),
+          ...(roomPalette.trimHex ? { trimHex: roomPalette.trimHex } : {}),
+          ...(roomPalette.ceilingHex ? { ceilingHex: roomPalette.ceilingHex } : {}),
+          ...(roomPalette.rugHex ? { rugHex: roomPalette.rugHex } : {}),
+          ...(roomPalette.wallFinish === 'timber' || roomPalette.wallFinish === 'stone'
+            ? { finish: roomPalette.wallFinish }
+            : roomPalette.wallFinish === 'panel'
+              ? { finish: undefined }
+              : {}),
+          ...(roomPalette.floorKind ? { floor: roomPalette.floorKind } : {}),
+        }
+      : rawBaseTheme;
+  const theme = dress(styledTheme, mats.style);
   const props = zone.plan?.props ?? [];
+  const occupancy = createRoomOccupancy(zone.bounds, props, zone.portals);
   const group = new THREE.Group();
   group.name = `world_room_${templateKind}`;
   const b = zone.bounds;
@@ -462,49 +494,73 @@ export function buildArchitecturalRoom(opts: {
   const eraParticles = !theme.isOutdoor ? createEraAtmosphereParticles(eraFamily, zone.bounds) : null;
   if (eraParticles) group.add(eraParticles.points);
 
-  // Visible in-room watch-party guest figures gathered near the sofa/screen
+  // Visible in-room watch-party guest figures placed in collision-free open-floor slots facing the screen.
   const guestGroup = new THREE.Group();
   guestGroup.name = 'world_watch_party_guests';
-  const guestColors = ['#3b82f6', '#10b981', '#ec4899', '#f59e0b', '#8b5cf6', '#06b6d4'];
-  if (!theme.isOutdoor && templateKind === 'living' && watchPartyGuestNames.length > 0) {
-    watchPartyGuestNames.slice(0, 4).forEach((name, idx) => {
-      const gx = midX + (idx - (Math.min(4, watchPartyGuestNames.length) - 1) / 2) * 0.72;
-      const gz = b.maxZ - 1.35;
+  const resolvedGuests: readonly { name: string; skinHex?: string; hairHex?: string; shirtHex?: string }[] =
+    watchPartyGuests && watchPartyGuests.length > 0 ? watchPartyGuests.slice(0, 4) : watchPartyGuestNames.slice(0, 4).map((name) => ({ name }));
+  const guestShirts = ['#3b82f6', '#10b981', '#ec4899', '#f59e0b', '#8b5cf6', '#06b6d4'];
+  const guestSkins = ['#e5b89a', '#c99674', '#8d5d42', '#f1d0b8'];
+  const guestHairs = ['#2d201a', '#5a3a28', '#1b1d24', '#9a6838'];
+  if (!theme.isOutdoor && templateKind === 'living' && resolvedGuests.length > 0) {
+    const firstTv = tvProps[0];
+    const focus = firstTv ? { x: firstTv.x, z: firstTv.z } : { x: midX, z: b.minZ + 0.5 };
+    const openSlots = findOpenFloorSlots(occupancy, resolvedGuests.length, 0.28, { focus, pad: 0.1 });
+    resolvedGuests.forEach((guest, idx) => {
+      const slot = openSlots[idx];
+      if (!slot) return;
       const fig = new THREE.Group();
-      fig.name = `watch_party_guest_${idx}_${name}`;
-      const shirtMat = new THREE.MeshStandardMaterial({ color: guestColors[idx % guestColors.length], roughness: 0.65 });
-      const skinMat = new THREE.MeshStandardMaterial({ color: idx % 2 === 0 ? '#e5b89a' : '#b88364', roughness: 0.6 });
+      fig.name = `watch_party_guest_${idx}_${guest.name}`;
+      const shirtMat = new THREE.MeshStandardMaterial({ color: guest.shirtHex ?? guestShirts[idx % guestShirts.length], roughness: 0.62 });
+      const skinMat = new THREE.MeshStandardMaterial({ color: guest.skinHex ?? guestSkins[idx % guestSkins.length], roughness: 0.58 });
+      const hairMat = new THREE.MeshStandardMaterial({ color: guest.hairHex ?? guestHairs[idx % guestHairs.length], roughness: 0.72 });
       const legMat = new THREE.MeshStandardMaterial({ color: '#1e293b', roughness: 0.8 });
-      frameMats.push(shirtMat, skinMat, legMat);
-      const legG = new THREE.CylinderGeometry(0.1, 0.08, 0.62, 8);
-      const torsoG = new THREE.CylinderGeometry(0.15, 0.12, 0.56, 10);
-      const headG = new THREE.SphereGeometry(0.135, 12, 10);
-      tvScreenGeomList.push(legG, torsoG, headG);
-      const legs = new THREE.Mesh(legG, legMat);
-      legs.position.y = 0.31;
+      frameMats.push(shirtMat, skinMat, hairMat, legMat);
+      const legG = new THREE.CylinderGeometry(0.055, 0.048, 0.64, 8);
+      const hipG = new THREE.BoxGeometry(0.24, 0.12, 0.16);
+      const torsoG = new THREE.BoxGeometry(0.28, 0.44, 0.16);
+      const armG = new THREE.CylinderGeometry(0.04, 0.035, 0.42, 8);
+      const headG = new THREE.SphereGeometry(0.115, 12, 10);
+      const hairG = new THREE.SphereGeometry(0.122, 12, 8, 0, Math.PI * 2, 0, Math.PI * 0.58);
+      tvScreenGeomList.push(legG, hipG, torsoG, armG, headG, hairG);
+      for (const sx of [-0.075, 0.075]) {
+        const leg = new THREE.Mesh(legG, legMat);
+        leg.position.set(sx, 0.32, 0);
+        fig.add(leg);
+        const arm = new THREE.Mesh(armG, shirtMat);
+        arm.position.set(sx * 2.35, 0.9, 0);
+        fig.add(arm);
+      }
+      const hips = new THREE.Mesh(hipG, legMat);
+      hips.position.y = 0.68;
       const torso = new THREE.Mesh(torsoG, shirtMat);
-      torso.position.y = 0.86;
+      torso.position.y = 0.95;
       const head = new THREE.Mesh(headG, skinMat);
-      head.position.y = 1.28;
-      fig.add(legs, torso, head);
-      fig.position.set(gx, 0, gz);
+      head.position.y = 1.3;
+      const hair = new THREE.Mesh(hairG, hairMat);
+      hair.position.set(0, 1.32, -0.01);
+      fig.add(hips, torso, head, hair);
+      fig.position.set(slot.x, 0, slot.z);
+      fig.rotation.y = slot.yaw;
       guestGroup.add(fig);
     });
     group.add(guestGroup);
   }
 
-  // Neutral mod room prop hooks (gated cleanly by adult/room rules inside hook registry)
+  // Neutral mod room prop hooks placed into verified collision-free wall slots (never hardcoded overlapping coords).
   const mountedProps: RoomPropInstance[] = [];
   if (enabledPropIds.length > 0) {
     const hooks = roomPropHooksOf({ roomKind: theme.templateKind, actorAge, includeAdult: allowAdultProps });
     for (const hook of hooks) {
       if (!enabledPropIds.includes(hook.id)) continue;
       try {
+        const slot = findWallSlot(occupancy, hook.id, 1.15, 0.95, { preferWalls: ['right', 'left', 'back', 'front'], pad: 0.1 });
         const inst = hook.build({
           THREE,
           roomId: zone.room.id,
           roomKind: theme.templateKind,
           bounds: zone.bounds,
+          slot: { x: slot.x, z: slot.z, yaw: slot.yaw, w: slot.w, d: slot.d, wall: slot.wall },
         });
         if (inst) {
           mountedProps.push(inst);

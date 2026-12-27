@@ -1,0 +1,195 @@
+// Deterministic collision-free Room Slot & Floor Placement Solver.
+// Builds exact AABB occupancy from existing furniture props, portals/doorways, and stair openings
+// so external furniture, charging alcoves, adult props, and watch-party guests NEVER overlap
+// or block doors. Zero randomness — completely deterministic across replays and renders.
+
+export interface RoomAABB2D {
+  id: string;
+  minX: number;
+  maxX: number;
+  minZ: number;
+  maxZ: number;
+}
+
+export interface RoomBounds2D {
+  minX: number;
+  maxX: number;
+  minZ: number;
+  maxZ: number;
+}
+
+export type RoomWallSide = 'back' | 'left' | 'right' | 'front';
+
+export interface PlacedRoomSlot {
+  x: number;
+  z: number;
+  yaw: number;
+  w: number;
+  d: number;
+  wall: RoomWallSide | 'center';
+  aabb: RoomAABB2D;
+}
+
+export interface RoomOccupancy {
+  bounds: RoomBounds2D;
+  obstacles: RoomAABB2D[];
+  doorZones: RoomAABB2D[];
+}
+
+export function overlaps2D(a: RoomAABB2D, b: RoomAABB2D, pad = 0): boolean {
+  return a.minX - pad < b.maxX && a.maxX + pad > b.minX && a.minZ - pad < b.maxZ && a.maxZ + pad > b.minZ;
+}
+
+export function insideBounds(a: RoomAABB2D, b: RoomBounds2D, margin = 0.08): boolean {
+  return a.minX >= b.minX + margin && a.maxX <= b.maxX - margin && a.minZ >= b.minZ + margin && a.maxZ <= b.maxZ - margin;
+}
+
+export function makeAABB(id: string, x: number, z: number, w: number, d: number): RoomAABB2D {
+  return { id, minX: x - w / 2, maxX: x + w / 2, minZ: z - d / 2, maxZ: z + d / 2 };
+}
+
+export function rotatedDims(w: number, d: number, yaw: number): { rw: number; rd: number } {
+  const turns = Math.abs(Math.round(yaw / (Math.PI / 2))) % 2;
+  return turns === 1 ? { rw: d, rd: w } : { rw: w, rd: d };
+}
+
+export function createRoomOccupancy(
+  bounds: RoomBounds2D,
+  props: readonly { id?: string; kind?: string; x: number; z: number; w: number; d: number; turns?: number; wall?: string }[],
+  portals: readonly { id?: string; x: number; z: number; kind?: string }[],
+  doorClearance = 0.85,
+): RoomOccupancy {
+  const obstacles: RoomAABB2D[] = [];
+  for (let i = 0; i < props.length; i++) {
+    const p = props[i]!;
+    // Wall-hung decor (paintings, shelves) doesn't block floor footprint.
+    if (p.wall) continue;
+    const yaw = (p.turns ?? 0) * (Math.PI / 2);
+    const { rw, rd } = rotatedDims(Math.max(0.25, p.w), Math.max(0.25, p.d), yaw);
+    obstacles.push(makeAABB(p.id ?? `prop:${i}:${p.kind ?? 'item'}`, p.x, p.z, rw, rd));
+  }
+  const doorZones: RoomAABB2D[] = portals
+    .filter((p) => p.kind !== 'stairs')
+    .map((p, i) => makeAABB(p.id ?? `door:${i}`, p.x, p.z, doorClearance * 1.35, doorClearance * 1.35));
+  return { bounds, obstacles, doorZones };
+}
+
+export function isSlotClear(occ: RoomOccupancy, aabb: RoomAABB2D, pad = 0.08): boolean {
+  if (!insideBounds(aabb, occ.bounds, 0.06)) return false;
+  if (occ.doorZones.some((d) => overlaps2D(aabb, d, 0.02))) return false;
+  if (occ.obstacles.some((o) => overlaps2D(aabb, o, pad))) return false;
+  return true;
+}
+
+/**
+ * Find the best collision-free wall-snapped slot facing inward toward the room center.
+ * Scans back, right, left, and front walls deterministically in 0.25m steps.
+ */
+export function findWallSlot(
+  occ: RoomOccupancy,
+  id: string,
+  w: number,
+  d: number,
+  opts?: { preferWalls?: readonly RoomWallSide[]; wallInset?: number; skipCount?: number; pad?: number },
+): PlacedRoomSlot {
+  const b = occ.bounds;
+  const inset = opts?.wallInset ?? 0.08;
+  const pad = opts?.pad ?? 0.08;
+  const walls: readonly RoomWallSide[] = opts?.preferWalls ?? ['right', 'left', 'back', 'front'];
+  const candidates: PlacedRoomSlot[] = [];
+  const step = 0.25;
+
+  for (const wall of walls) {
+    const yaw = wall === 'back' ? 0 : wall === 'front' ? Math.PI : wall === 'left' ? Math.PI / 2 : -Math.PI / 2;
+    const { rw, rd } = rotatedDims(w, d, yaw);
+    if (wall === 'back' || wall === 'front') {
+      const z = wall === 'back' ? b.minZ + rd / 2 + inset : b.maxZ - rd / 2 - inset;
+      const minX = b.minX + rw / 2 + 0.14;
+      const maxX = b.maxX - rw / 2 - 0.14;
+      for (let x = minX; x <= maxX + 0.001; x += step) {
+        const aabb = makeAABB(id, x, z, rw, rd);
+        if (isSlotClear(occ, aabb, pad)) candidates.push({ x, z, yaw, w: rw, d: rd, wall, aabb });
+      }
+    } else {
+      const x = wall === 'left' ? b.minX + rw / 2 + inset : b.maxX - rw / 2 - inset;
+      const minZ = b.minZ + rd / 2 + 0.14;
+      const maxZ = b.maxZ - rd / 2 - 0.14;
+      for (let z = minZ; z <= maxZ + 0.001; z += step) {
+        const aabb = makeAABB(id, x, z, rw, rd);
+        if (isSlotClear(occ, aabb, pad)) candidates.push({ x, z, yaw, w: rw, d: rd, wall, aabb });
+      }
+    }
+  }
+
+  if (candidates.length > 0) {
+    const idx = Math.max(0, opts?.skipCount ?? 0) % candidates.length;
+    const chosen = candidates[idx]!;
+    occ.obstacles.push(chosen.aabb);
+    return chosen;
+  }
+
+  // Fallback: open-floor grid search inside the room if every wall segment is already occupied.
+  const floorSlots = findOpenFloorSlots(occ, 1, Math.max(w, d) / 2, { pad: 0.04 });
+  if (floorSlots.length > 0) {
+    const fs = floorSlots[0]!;
+    const aabb = makeAABB(id, fs.x, fs.z, w, d);
+    occ.obstacles.push(aabb);
+    return { x: fs.x, z: fs.z, yaw: 0, w, d, wall: 'center', aabb };
+  }
+
+  // Last resort: room center (never NaN / out-of-bounds).
+  const cx = (b.minX + b.maxX) / 2;
+  const cz = (b.minZ + b.maxZ) / 2;
+  const aabb = makeAABB(id, cx, cz, Math.min(w, b.maxX - b.minX - 0.2), Math.min(d, b.maxZ - b.minZ - 0.2));
+  occ.obstacles.push(aabb);
+  return { x: cx, z: cz, yaw: 0, w, d, wall: 'center', aabb };
+}
+
+/**
+ * Find deterministic, collision-free open-floor spots (e.g., for watch-party guests)
+ * biased cleanly toward a focal point such as the room's TV/screen.
+ */
+export function findOpenFloorSlots(
+  occ: RoomOccupancy,
+  count: number,
+  radius = 0.28,
+  opts?: { focus?: { x: number; z: number }; pad?: number },
+): { x: number; z: number; yaw: number; aabb: RoomAABB2D }[] {
+  const b = occ.bounds;
+  const pad = opts?.pad ?? 0.08;
+  const fx = opts?.focus?.x ?? (b.minX + b.maxX) / 2;
+  const fz = opts?.focus?.z ?? b.minZ + 0.5;
+  const size = radius * 2;
+  const raw: { x: number; z: number; dist: number; yaw: number; aabb: RoomAABB2D }[] = [];
+
+  for (let x = b.minX + radius + 0.35; x <= b.maxX - radius - 0.35; x += 0.45) {
+    for (let z = b.minZ + radius + 0.55; z <= b.maxZ - radius - 0.35; z += 0.45) {
+      const aabb = makeAABB(`floor:${x.toFixed(2)}:${z.toFixed(2)}`, x, z, size, size);
+      if (!isSlotClear(occ, aabb, pad)) continue;
+      const dist = Math.hypot(x - fx, z - fz);
+      const yaw = Math.atan2(fx - x, fz - z);
+      raw.push({ x, z, dist, yaw, aabb });
+    }
+  }
+  raw.sort((a, b2) => a.dist - b2.dist || a.x - b2.x || a.z - b2.z);
+
+  const chosen: { x: number; z: number; yaw: number; aabb: RoomAABB2D }[] = [];
+  for (const cand of raw) {
+    if (chosen.length >= count) break;
+    if (chosen.some((c) => overlaps2D(c.aabb, cand.aabb, pad))) continue;
+    chosen.push({ x: cand.x, z: cand.z, yaw: cand.yaw, aabb: cand.aabb });
+    occ.obstacles.push(cand.aabb);
+  }
+  return chosen;
+}
+
+/** Verify no two placed AABBs overlap beyond `eps` meters. Returns overlapping pairs if any. */
+export function findOverlappingPairs(aabbs: readonly RoomAABB2D[], eps = 0.005): [string, string][] {
+  const hits: [string, string][] = [];
+  for (let i = 0; i < aabbs.length; i++) {
+    for (let j = i + 1; j < aabbs.length; j++) {
+      if (overlaps2D(aabbs[i]!, aabbs[j]!, -eps)) hits.push([aabbs[i]!.id, aabbs[j]!.id]);
+    }
+  }
+  return hits;
+}

@@ -635,6 +635,15 @@
       ambientTintHex: wp.atmosphere.ambientTintHex,
       eraFamily: wp.eraFamily,
       watchPartyGuestNames: guestNames,
+      roomPalette: {
+        floorHex: wp.atmosphere.floorHex,
+        wallHex: wp.atmosphere.wallHex,
+        trimHex: wp.atmosphere.trimHex,
+        ceilingHex: wp.atmosphere.ceilingHex,
+        rugHex: wp.atmosphere.rugHex,
+        wallFinish: wp.atmosphere.wallFinish,
+        floorKind: wp.atmosphere.floorKind,
+      },
       mats,
     });
     made.group.traverse((o) => {

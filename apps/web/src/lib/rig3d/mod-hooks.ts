@@ -380,6 +380,7 @@ export interface RoomPropBuildContext {
   roomKind: string;
   bounds: { minX: number; maxX: number; minZ: number; maxZ: number };
   anchorPoint?: { x: number; y: number; z: number };
+  slot?: { x: number; z: number; yaw: number; w: number; d: number; wall: string };
 }
 
 export interface RoomPropInstance {
