@@ -72,6 +72,8 @@
   import { splitHouseCut } from '../../lib/world/house-parts';
   import { modularDoorSpecs } from '../../lib/world/modular-building';
   import { buildDoorLeafParts } from '../../lib/world/prop-parts';
+  import { Illustrated2DRenderer } from '../../lib/world/illustrated-2d-renderer';
+  import type { ActorBillboardEntry } from '../../lib/world/actor-billboard-2d';
   import { decomposeCutawayLayers } from './cutaway-sort';
   import { onFloor, orderFrom, paintPartsAt, paintRoomSpun, shadowAt, spinAbout, spun, spunBox, type Spin } from './paint-spin-2d';
   import {
@@ -725,6 +727,8 @@
   /** The same for the storey the stairs lead to. */
   let shellBeyond = new RoomShellCache();
   const groundCache = new GroundLayerCache2D();
+  let usingWebGL = $state(false);
+  let glRenderer: Illustrated2DRenderer | null = null;
   let choreoActiveLabel = $state<string | null>(null);
   let unsubChoreo: (() => void) | null = null;
   let unregChoreoProbe: (() => void) | null = null;
@@ -733,6 +737,8 @@
     if (!canvasEl || !session.game) return;
     boundGame = session.game;
     worldCtrl = new WorldController(session.game, activeWear);
+    glRenderer = new Illustrated2DRenderer();
+    usingWebGL = glRenderer.available;
     choreoActiveLabel = worldChoreographySession.active ? (worldChoreographySession.graph?.label ?? 'Activity') : null;
     unsubChoreo = worldChoreographySession.subscribe(() => {
       choreoActiveLabel = worldChoreographySession.active ? (worldChoreographySession.graph?.label ?? 'Activity') : null;
@@ -987,8 +993,10 @@
       if (
         senseMoves ||
         (zone.kind === 'exterior' &&
+          !reducedMotionNow() &&
           nowMs - lastTrafficDrawMs >= 33 &&
-          trafficOf(session.game!.world).cars.some((c) => c.speed > 0 && Math.hypot(c.x - player.x, c.z - player.z) < trafficSpanM))
+          (trafficOf(session.game!.world).cars.some((c) => c.speed > 0 && Math.hypot(c.x - player.x, c.z - player.z) < trafficSpanM) ||
+            worldCtrl.getStreetMovers().some((m) => Math.hypot(m.x - player.x, m.z - player.z) < trafficSpanM)))
       ) {
         lastTrafficDrawMs = nowMs;
         dirty = true;
@@ -1339,6 +1347,347 @@
       const activeCutScreenBoxes: { x0: number; y0: number; x1: number; y1: number }[] = [];
       /** Spun world footprints of active cutaway buildings, so overhead power lines & poles don't slice across cutaways. */
       const activeCutWorldBoxes: { x: number; z: number; w: number; d: number }[] = [];
+      const activeCutBuilding = outside ? (open.buildingAt(player.x, player.z, player.y)?.obj ?? null) : null;
+
+      // Fast path: Orthographic WebGL Illustrated 2D world + native 2D drawn actor billboards (single DOM canvas blit).
+      const useOrthoWebGL = !!glRenderer?.available && !worldCtrl.diving && !beyond;
+      if (useOrthoWebGL && glRenderer) {
+        const headingRad = turn * (Math.PI / 2) + off;
+        const oxT = projX(proj, me.x);
+        const oyT = projY(proj, underfoot, me.z);
+        const worldTarget = { x: hub.x, y: underfoot, z: hub.z };
+        const labels: { text: string; x: number; y: number; accent: boolean }[] = [];
+        const nextStationHits: typeof stationHits = [];
+        const nextPortalHits: typeof portalHits = [];
+        const nextThingHits: typeof thingHits = [];
+        const nextHits: WorldActorHit2D[] = [];
+        const actorLabels: { actor: WorldStageActor; px: number; y: number; selected: boolean }[] = [];
+        const lamps: { x: number; y: number; r: number; c?: string; lies?: number }[] = [];
+        const bbEntries: ActorBillboardEntry[] = [];
+
+        if (outside) {
+          wasInCutaway = !!activeCutBuilding;
+          if (activeCutBuilding) {
+            const cb = turnBox(activeCutBuilding, turn);
+            const sb = spunBox(spin, cb);
+            const sc = propScreenBox({ ...sb, y: activeCutBuilding.y, h: activeCutBuilding.h }, proj);
+            activeCutWorldBoxes.push(sb);
+            activeCutScreenBoxes.push({ x0: sc.x, y0: sc.y, x1: sc.x + sc.w, y1: sc.y + sc.h });
+          }
+          for (const st of stations) {
+            const at = turnPoint(st.x, st.z, turn);
+            const p = spun(spin, at.x, at.z);
+            nextStationHits.push({ x: projX(proj, p.x) - s * 0.8, y: projY(proj, 0.9 + lift(at.x, at.z), p.z), w: s * 1.6, h: s * 0.9, target: st });
+          }
+        } else if (zone.plan) {
+          wasInCutaway = false;
+          for (const p of turnPlan(zone.plan, turn).props) {
+            const glow = glowOf(p, zone.plan);
+            if (glow) {
+              const at = spun(spin, p.x, p.z);
+              lamps.push({
+                x: projX(proj, at.x),
+                y: projY(proj, p.y + p.h * (glow.up ?? (p.y > 0 ? 0.2 : 0.85)), at.z),
+                r: glow.r * s,
+                c: glow.c,
+              });
+            }
+            if (p.stationId) {
+              const st = stations.find((q) => q.id === p.stationId);
+              if (st) nextStationHits.push({ ...propScreenBox(spunBox(spin, p), proj), target: st });
+            }
+          }
+        }
+        stationHits = nextStationHits;
+
+        for (const thing of worldCtrl.getLooseThings()) {
+          const t = turnBody(thing, turn);
+          const at = spun(spin, t.x, t.z);
+          const tyaw = t.yawRad + (spin?.a ?? 0);
+          const [tc, tn] = [Math.abs(Math.cos(tyaw)), Math.abs(Math.sin(tyaw))];
+          const bx = propScreenBox({ ...at, y: t.y, w: t.w * tc + t.d * tn, d: t.d * tc + t.w * tn, h: t.h }, proj);
+          if (bx.x > cw || bx.x + bx.w < 0 || bx.y > ch || bx.y + bx.h < 0) continue;
+          const st = stations.find((q) => q.id === `set:${thing.id}`);
+          if (st && thing.kind === 'item') stationHits.push({ ...bx, target: st });
+          else nextThingHits.push({ ...bx, target: thing });
+        }
+        thingHits = nextThingHits;
+
+        for (const portal of zone.portals) {
+          if (portal.kind === 'travel' && street.insidePlaceId && portal.targetPlaceId === street.insidePlaceId) continue;
+          const flat = turnPoint(portal.x, portal.z, turn);
+          const p = spun(spin, flat.x, flat.z);
+          const x = projX(proj, p.x);
+          const up = lift(flat.x, flat.z);
+          const y = projY(proj, up, p.z);
+          if (x < -80 || x > cw + 80 || y < -80 || y > ch + 80) continue;
+          const wide = (portal.kind === 'travel' ? 0.75 : 0.45) * s;
+          const deep = Math.max(7, 0.28 * s * kz);
+          const hot = hoveredPortalId === portal.id;
+          nextPortalHits.push({
+            x: x - wide,
+            y: y - deep - (portal.kind === 'exit' ? 0 : 1.6 * s * ky),
+            w: wide * 2,
+            h: deep * 2 + (portal.kind === 'exit' ? 0 : 1.6 * s * ky),
+            target: portal,
+          });
+          const named = portal.kind === 'exit' ? 'Go outside' : portal.label.replace(/^To /, '');
+          const onIt = portal.kind === 'stairs' && zone.flights.some((f) => f.portalId === portal.id && progress(f, player.x, player.z) !== null);
+          const hideGroundPortalInCut =
+            activeCutWorldBoxes.length > 0 && portal.kind === 'travel' && (me.y - underfoot > 1.2 || /sewer|manhole/i.test(named));
+          if (!onIt && !hideGroundPortalInCut && (street.door?.target !== portal.targetPlaceId || portal.kind !== 'travel'))
+            labels.push({ text: named, x, y: portal.kind === 'travel' ? y + deep + 10 : y, accent: hot });
+        }
+        portalHits = nextPortalHits;
+
+        const illustration = illustrationForFlatStyle('auto', art.render);
+        const bodyShape = chibiShape(art.render.body?.shape, chibi);
+        const body2D = body2DOf(bodyShape);
+        const cast = resolveWorldStage2DSideActors(
+          snap.actors,
+          {
+            stageWidth: cw,
+            stageHeight: ch,
+            figureH,
+            figureM: 1.72,
+            turned: (x, z) => turnPoint(x, z, turn),
+            turnRad: (turn * Math.PI) / 2,
+            toScreen: (x, y, z) => {
+              const p = spun(spin, x, z);
+              return { x: projX(proj, p.x), y: projY(proj, y, p.z) };
+            },
+          },
+          drawDt,
+          zone.room.id,
+        );
+        if (cast.some((c) => c.projected)) settling = true;
+        for (const { actor, bodyLoop: stance, projected } of cast) {
+          const on = actor.rides?.spec;
+          if (on?.seatY === null) continue;
+          const at = spun(spin, actor.x, actor.z);
+          const ax = projX(proj, at.x);
+          const feet = projY(proj, actor.y, at.z);
+          const above = Math.max(0, actor.y - actor.floorY);
+          const selected = actor.id === selectedNpcId;
+          const facesDeg = figureYawDeg(tilted, actor.yawRad + (spin?.a ?? 0), !lean);
+          const wantDeg = actor.fallen ? lyingYawDeg(facesDeg) : facesDeg;
+          const hadDeg = facings.get(actor.id);
+          let yawDeg = wantDeg;
+          if (hadDeg !== undefined && !reducedMotionNow()) {
+            const offDeg = ((((wantDeg - hadDeg) % 360) + 540) % 360) - 180;
+            if (Math.abs(offDeg) > 0.5) {
+              yawDeg = hadDeg + offDeg * (1 - Math.exp(-drawDt * 13));
+              settling = true;
+            }
+            yawDeg = (((yawDeg % 360) + 540) % 360) - 180;
+          }
+          facings.set(actor.id, yawDeg);
+          const gait = onFoot(actor, stance, above) ? walked(actor, drawDt, body2D?.leg) : null;
+          if (!gait) gaits.delete(actor.id);
+          if ((gaits.get(actor.id)?.gait.move ?? 0) > 0.01) settling = true;
+          const seated = !!on?.motion && !on.deck;
+          const bodyLoop = on?.prop === 'bike' ? ('seated' as const) : stance;
+          const shaped = (joints: JointWorldMap) => reshapeJoints(joints, body2D);
+          const posed = actor.held
+            ? shaped(actor.fight?.body.joints ?? jointsFromPose(actor.pose))
+            : actor.adrift && !actor.fight
+              ? shaped(adriftBody(actor.id, animElapsed).joints)
+              : gait
+                ? shaped(gait)
+                : actor.fallen
+                  ? shaped(fallenJoints(fallsForward(actor.id)) as unknown as JointWorldMap)
+                  : null;
+          const makeFig = (gy = feet) =>
+            evaluateRig2DFrame({
+              actorId: actor.id,
+              pose: actor.pose,
+              palette: actor.palette,
+              stageWidth: cw,
+              stageHeight: ch,
+              centerX: ax,
+              groundY: gy,
+              figureHeightPx: figureH,
+              yawDeg,
+              representationMode: chibi > 0.5 ? 'chibi' : 'anime',
+              showVitalsFx: true,
+              elapsedSeconds: animElapsed,
+              animationState: { bodyLoop },
+              body: bodyShape,
+              ...(posed ? { liveJoints3D: posed, stageMetres: true } : {}),
+            });
+          let standing = makeFig();
+          const [lThigh, rThigh] = [standing.bones.lThigh, standing.bones.rThigh];
+          if (seated && lThigh && rThigh) standing = makeFig(feet + projY(proj, actor.y + HIP_HEIGHT, at.z) - (lThigh.start.y + rThigh.start.y) / 2);
+          const frame = projected ? applyProjectedHandTargetsToRig2DFrame(standing, projected) : standing;
+          const wPos = unturnPoint(actor.x, actor.z, turn);
+          const isMoving = !!gait && (gaits.get(actor.id)?.gait.move ?? 0) > 0.01;
+          bbEntries.push({
+            actor,
+            frame,
+            ax,
+            feet,
+            x: wPos.x,
+            y: actor.y,
+            z: wPos.z,
+            floorY: actor.floorY,
+            yawDeg,
+            figureH,
+            tall,
+            chibi,
+            bodyLoop,
+            illustration,
+            style: art,
+            styleId: activeRenderStyle.id,
+            kz,
+            animElapsed,
+            projected: !!projected,
+            isMoving,
+            selected,
+          });
+          const headY = frame.joints.head?.y ?? feet - tall * 0.8;
+          actorLabels.push({ actor, px: ax, y: Math.max(46, headY - (frame.headRadiusPx || 14) - 13), selected });
+          nextHits.push({
+            id: actor.id,
+            kind: actor.kind,
+            x: ax,
+            y: feet - tall * 0.48,
+            radiusX: Math.max(20, figureH * 0.26),
+            radiusY: Math.max(30, tall * 0.54),
+          });
+        }
+        actorHits = nextHits;
+
+        const glCanvas = glRenderer.renderFrame({
+          game: session.game!,
+          worldCtrl,
+          zone,
+          cw,
+          ch,
+          dpr,
+          target: worldTarget,
+          oxT,
+          oyT,
+          s,
+          ky,
+          kz,
+          headingRad,
+          daylight01: lit,
+          sky,
+          ink: look.ink,
+          style: look.style,
+          styleKey: `${activeRenderStyle.id}|${art.id}|${perfPresets.profile.surfaceTextures2D}`,
+          actors: bbEntries,
+          tilted,
+          dt: rawDt,
+          elapsed: animElapsed,
+          windForce: outside && !reducedMotionNow() ? breezeOver(session.game!.world) : 0,
+          adultAllowed,
+          actorAge: session.game!.player.age,
+          allowAdultProps: adultAllowed && activeWear === 'uncensored',
+          meshDetail: perfPresets.profile.meshDetail,
+          groundCover: perfPresets.profile.groundCover,
+          lodNearM: perfPresets.profile.lodNearM,
+          drawRangeM: perfPresets.profile.drawRangeM,
+        });
+        if (glCanvas) {
+          ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+          ctx.clearRect(0, 0, cw, ch);
+          ctx.drawImage(glCanvas, 0, 0, cw, ch);
+          if (lastTarget && !worldCtrl.getRide()) {
+            const flat = turnPoint(lastTarget.x, lastTarget.z, turn);
+            const to = spun(spin, flat.x, flat.z);
+            ctx.save();
+            ctx.setLineDash([5, 6]);
+            ctx.strokeStyle = 'rgba(245, 158, 11, 0.85)';
+            ctx.lineWidth = 2.4;
+            ctx.beginPath();
+            const goal = projY(proj, lift(flat.x, flat.z), to.z);
+            ctx.moveTo(projX(proj, me.x), projY(proj, me.y, me.z));
+            ctx.lineTo(projX(proj, to.x), goal);
+            ctx.stroke();
+            ctx.setLineDash([]);
+            ctx.beginPath();
+            ctx.ellipse(projX(proj, to.x), goal, s * 0.16, s * 0.16 * kz, 0, 0, Math.PI * 2);
+            ctx.stroke();
+            ctx.restore();
+          }
+          if (street.build.active && street.build.cursor && outside) {
+            const cur = street.build.cursor;
+            const flat = turnPoint(cur.at.x, cur.at.z, turn);
+            const at = spun(spin, flat.x, flat.z);
+            const yaw = spin?.a ?? 0;
+            ctx.save();
+            if (cur.draftParts.length) {
+              ctx.globalAlpha = 0.45;
+              paintPartsAt(ctx, cur.draftParts, at.x, cur.at.groundY, at.z, yaw, proj, look);
+            }
+            if (cur.previewParts.length) {
+              ctx.globalAlpha = 0.72;
+              paintPartsAt(ctx, cur.previewParts, at.x, cur.at.groundY, at.z, yaw, proj, look);
+            }
+            ctx.restore();
+          }
+          const falling = !reducedMotionNow() && outside && !worldCtrl.diving ? snap.weatherId : undefined;
+          const wetAt = (p: { x: number; y: number; z: number }) => {
+            const flat = turnPoint(p.x, p.z, turn);
+            const q = spun(spin, flat.x, flat.z);
+            return { x: projX(proj, q.x), y: projY(proj, lift(flat.x, flat.z) + p.y, q.z) };
+          };
+          const [wideM, tallM] = [cw / s + 2, ch / s + 2];
+          const patch = { wide: Math.min(40, wideM), deep: Math.min(28, Math.max(9, wideM * 0.6)), high: Math.min(16, Math.max(4, tallM)) };
+          const ws = perfPresets.profile.weatherScale;
+          const skipW = (x: number, z: number) => open.underRoof(x, z);
+          if (falling === 'rain' && ws > 0) {
+            const rawRain = rainAround(player, animElapsed, patch, Math.max(12, Math.round(Math.min(320, 90 + patch.wide * 11) * ws)), skipW);
+            paintRings(ctx, rawRain.rings, wetAt, s, kz);
+            paintRain(ctx, rawRain.drops, wetAt, Math.max(0.8, s * 0.011), lit);
+            settling = true;
+          } else if (falling === 'snow' && ws > 0) {
+            paintSnow(
+              ctx,
+              snowAround(player, animElapsed, patch, Math.max(16, Math.round(Math.min(420, 120 + patch.wide * 14) * ws)), skipW),
+              wetAt,
+              s,
+              lit,
+            );
+            settling = true;
+          }
+          const dark = !!seen.plan?.theme.dark;
+          if (dark) {
+            lamps.push({ x: projX(proj, me.x), y: projY(proj, me.y + 0.9, me.z), r: 4.4 * s });
+            paintDark(ctx, cw, ch, lamps, 1);
+          } else {
+            paintNight(ctx, cw, ch, lit, outside ? 0.42 * (1 - 0.8 * gaze) : 0.14, lamps);
+          }
+          applyWorldStyleFinish2D(canvasEl, snap.renderStyle.surface.overlayPass, cw, ch, chibi > 0.5 ? 'chibi' : 'auto');
+          ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+          if (act || partner) labels.length = 0;
+          const active = !act && !partner && stationHits.find((h) => h.target.id === (hoveredStationId ?? nearestStation?.id));
+          if (active) labels.push({ text: active.target.label, x: active.x + active.w / 2, y: Math.max(56, active.y - 12), accent: true });
+          ctx.save();
+          ctx.font = '700 11px system-ui, sans-serif';
+          ctx.textAlign = 'center';
+          ctx.textBaseline = 'middle';
+          for (const l of labels) {
+            const tw = ctx.measureText(l.text).width + 14;
+            ctx.fillStyle = l.accent ? 'rgba(245, 158, 11, 0.96)' : 'rgba(20, 22, 29, 0.82)';
+            ctx.beginPath();
+            const lx = l.x < 0 || l.x > cw ? l.x : Math.max(tw / 2 + 4, Math.min(cw - tw / 2 - 4, l.x));
+            ctx.roundRect(lx - tw / 2, l.y - 9, tw, 18, 9);
+            ctx.fill();
+            ctx.fillStyle = l.accent ? '#14161d' : '#fde6b8';
+            ctx.fillText(l.text, lx, l.y + 0.5);
+          }
+          ctx.restore();
+          for (const al of actorLabels) drawActorLabel(ctx, al.actor, al.px, al.y, al.selected);
+          heads = new Map(actorLabels.map((al) => [al.actor.isPlayer ? session.game!.player.id : al.actor.id, { x: al.px, y: al.y - 12 }]));
+          bubbles?.place((who) => heads.get(who) ?? null, cw, ch);
+          lastDrawMs = nowMs;
+          lastCostMs = performance.now() - drawT0;
+          perfProfiler.endFrame(frameDtMs, lastCostMs);
+          return;
+        }
+      }
       /** Composite active cutaway buildings so indoor floors/walls/stairs/furniture/actors always sort together cleanly above outdoor buildings behind them. */
       const cutawayEntries: {
         o: OutdoorObject;
@@ -1766,10 +2115,24 @@
                     lastBldgCacheEnvKey = envKey;
                   }
                   const pad = Math.ceil(Math.max(12, s * 0.55));
-                  const bLeft = objSB.x - pad;
-                  const bTop = objSB.y - pad;
-                  const bW = Math.ceil(objSB.w + pad * 2);
-                  const bH = Math.ceil(objSB.h + pad * 2);
+                  let minSX = objSB.x;
+                  let minSY = objSB.y;
+                  let maxSX = objSB.x + objSB.w;
+                  let maxSY = objSB.y + objSB.h;
+                  for (const pt of seenAs.parts) {
+                    const pyaw = pt.yaw ?? 0;
+                    const pw = pyaw ? pt.w * Math.abs(Math.cos(pyaw)) + pt.d * Math.abs(Math.sin(pyaw)) : pt.w;
+                    const pd = pyaw ? pt.d * Math.abs(Math.cos(pyaw)) + pt.w * Math.abs(Math.sin(pyaw)) : pt.d;
+                    const psb = propScreenBox({ x: o.x + pt.x, y: o.y + pt.y, z: o.z + pt.z, w: pw, h: pt.h, d: pd }, proj);
+                    if (psb.x < minSX) minSX = psb.x;
+                    if (psb.y < minSY) minSY = psb.y;
+                    if (psb.x + psb.w > maxSX) maxSX = psb.x + psb.w;
+                    if (psb.y + psb.h > maxSY) maxSY = psb.y + psb.h;
+                  }
+                  const bLeft = minSX - pad;
+                  const bTop = minSY - pad;
+                  const bW = Math.ceil(maxSX - minSX + pad * 2);
+                  const bH = Math.ceil(maxSY - minSY + pad * 2);
                   if (bW >= 8 && bH >= 8 && bW <= 960 && bH <= 960) {
                     const hazeStep = Math.round(hazeAmt * 16);
                     const bKey = `${o.id}|${hazeStep}|${envKey}`;
@@ -2900,6 +3263,8 @@
     groundCache.dispose();
     clearNpcSprites?.();
     clearBldgSprites?.();
+    glRenderer?.dispose();
+    glRenderer = null;
     street.record();
   });
 </script>
@@ -2911,6 +3276,7 @@
   aria-label={preset.label}
   data-testid={`world-stage-${view}`}
   data-world-mode={view}
+  data-renderer={usingWebGL ? 'webgl-ortho-2d' : 'canvas-2d'}
   data-turn={turn}
   data-heading={headingDeg}
   data-rig-style={activeRenderStyle.id}
