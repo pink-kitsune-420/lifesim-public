@@ -7,7 +7,15 @@
 // Plus lazy `buildModularInterior()` running all furniture/work machines through `RoomSlotSolver`.
 // Pure TS, zero `game.rng` mutation.
 
-import { type BlueprintOpening, type BlueprintRoom, type BuildingBlueprint, type GroundLand } from '@lifesim/bundled';
+import {
+  BUILTIN_MINIGAMES,
+  type BlueprintOpening,
+  type BlueprintRoom,
+  type BuildingBlueprint,
+  type GroundLand,
+  type Surface,
+} from '@lifesim/bundled';
+import type { PlacedProp } from './scene-plan';
 import type { ActivityStation } from './activity-stations';
 import { buildArcaneBuilding, buildIndustrialBuilding, buildPrimitiveHut, buildSolarpunkBuilding } from './era-buildings';
 import { buildFutureBuilding, FUTURE_PLACES, FUTURE_SHOP } from './future-buildings';
@@ -39,6 +47,8 @@ export interface ModularInteriorResult {
   solids: WorldAABB[];
   stations: ActivityStation[];
   rooms: HouseRoomZone[];
+  surfaces: (Surface & { roomId: string })[];
+  workProps: (PlacedProp & { roomId: string })[];
   placedAABBs: { roomId: string; id: string; minX: number; maxX: number; minZ: number; maxZ: number }[];
   doorsByRoom: Map<string, { x: number; z: number }[]>;
 }
@@ -1027,6 +1037,7 @@ function specsForBlueprintRoom(rm: BlueprintRoom, bp: BuildingBlueprint): FurnSp
   }
   return [
     { id: 'sofa', shape: 'sofa', w: 1.75, d: 0.82, preferWalls: ['back', 'left'] },
+    { id: 'table', shape: 'table', w: 0.92, d: 0.88, preferWalls: ['right', 'front'] },
     { id: 'coffee-table', shape: 'coffee-table', w: 0.95, d: 0.56, preferWalls: ['front', 'right'] },
     { id: 'tv', shape: 'tv', w: 1.15, d: 0.44, preferWalls: ['front', 'right', 'left'] },
     { id: 'bookcase', shape: 'bookcase', w: 1.1, d: 0.42, preferWalls: ['left', 'back'] },
@@ -1288,11 +1299,44 @@ export function modularDoorSpecs(o: { id: string; x: number; y: number; z: numbe
  * Lazily furnish every room of a `BuildingBlueprint` using `RoomSlotSolver` (`findWallSlot` / `findOpenFloorSlots`)
  * guaranteeing zero overlap, zero wall/door clipping, and complete room-rect alignment.
  */
+const MODULAR_SURFACE_TOPS: Partial<Record<FurnSpec['shape'], [label: string, y: number, round?: boolean]>> = {
+  table: ['Table', 0.755, true],
+  'coffee-table': ['Coffee table', 0.42],
+  'folding-table': ['Folding table', 0.84],
+  desk: ['Desk', 0.75],
+  nightstand: ['Bedside table', 0.5],
+  'kitchen-unit': ['Worktop', 0.91],
+  washer: ['Washing machine', 0.92],
+  'cafe-counter': ['Counter', 1.02],
+  'shop-counter': ['Counter', 1.02],
+  'bar-counter': ['Bar', 1.02],
+};
+
+const MODULAR_WORK_KINDS = new Set<string>([
+  'stove',
+  'kitchen-unit',
+  'sink',
+  'chair',
+  'stool',
+  'sofa',
+  'armchair',
+  'bench',
+  'bed',
+  'washer',
+  'table',
+  'desk',
+  'cafe-counter',
+  'bar-counter',
+  'shop-counter',
+]);
+
 export function buildModularInterior(bp: BuildingBlueprint, worldX = 0, worldZ = 0, groundY = 0): ModularInteriorResult {
   const parts: PropPart[] = [];
   const solids: WorldAABB[] = [];
   const stations: ActivityStation[] = [];
   const rooms: HouseRoomZone[] = [];
+  const surfaces: (Surface & { roomId: string })[] = [];
+  const workProps: (PlacedProp & { roomId: string })[] = [];
   const placedAABBs: ModularInteriorResult['placedAABBs'] = [];
   const doorsByRoom = new Map<string, { x: number; z: number }[]>();
   const flip = bp.front === 'north' ? 2 : 0;
@@ -1523,6 +1567,62 @@ export function buildModularInterior(bp: BuildingBlueprint, worldX = 0, worldZ =
         const wMinZ = worldZ + (flip ? -slot.aabb.maxZ : slot.aabb.minZ);
         const wMaxZ = worldZ + (flip ? -slot.aabb.minZ : slot.aabb.maxZ);
         solids.push({ minX: wMinX, maxX: wMaxX, minZ: wMinZ, maxZ: wMaxZ, baseM: groundY + yOff, heightM: Math.max(0.5, topH) });
+        const wx = worldX + (flip ? -slot.x : slot.x);
+        const wz = worldZ + (flip ? -slot.z : slot.z);
+        const top = MODULAR_SURFACE_TOPS[sp.shape];
+        if (top) {
+          const isKitchenTable = sp.shape === 'table' && rm.kind.toLowerCase() === 'kitchen';
+          const label = isKitchenTable ? 'Kitchen table' : top[0];
+          const surfW = wMaxX - wMinX;
+          const surfD = wMaxZ - wMinZ;
+          surfaces.push({
+            id: `bldg:${bp.id}:${rm.id}:${sp.id}`,
+            roomId: rm.id,
+            label,
+            x: wx,
+            z: wz,
+            w: surfW,
+            d: surfD,
+            y: groundY + yOff + top[1],
+            fixed: [],
+            ...(top[2] && !isKitchenTable ? { round: true } : {}),
+          });
+        }
+        if (MODULAR_WORK_KINDS.has(sp.shape)) {
+          const wt = ((turns + (flip ? 2 : 0)) % 4) as 0 | 1 | 2 | 3;
+          workProps.push({
+            id: `bldg:${bp.id}:${rm.id}:${sp.id}`,
+            roomId: rm.id,
+            kind: sp.shape as PropKind,
+            x: wx,
+            y: 0,
+            z: wz,
+            w: sw,
+            d: sd,
+            h: Math.max(0.5, topH),
+            turns: wt,
+            solid: true,
+            parts: [],
+          });
+          if (sp.shape === 'table') {
+            const seatDist = (wMaxZ - wMinZ) / 2 + 0.34;
+            const seatZ = wz + seatDist <= wCz + rd / 2 - 0.2 ? wz + seatDist : wz - seatDist;
+            workProps.push({
+              id: `bldg:${bp.id}:${rm.id}:${sp.id}:chair`,
+              roomId: rm.id,
+              kind: 'chair',
+              x: wx,
+              y: 0,
+              z: seatZ,
+              w: 0.44,
+              d: 0.44,
+              h: 0.85,
+              turns: seatZ >= wz ? 2 : 0,
+              solid: false,
+              parts: [],
+            });
+          }
+        }
       }
       if (sp.station) {
         stations.push({
@@ -1542,6 +1642,27 @@ export function buildModularInterior(bp: BuildingBlueprint, worldX = 0, worldZ =
       }
     }
 
+    if ((rk === 'living' || rk === 'lounge') && !stations.some((st) => st.roomId === rm.id && st.kind === 'minigame')) {
+      const mg = BUILTIN_MINIGAMES.find((m) => m.mechanic === 'focus') ?? BUILTIN_MINIGAMES[0];
+      if (mg) {
+        stations.push({
+          id: `bldg:${bp.id}:${rm.id}:lounge-game`,
+          roomId: rm.id,
+          label: 'Relax & Mind Game',
+          kind: 'minigame',
+          furnitureType: 'couch',
+          x: wCx,
+          y: groundY + yOff,
+          z: wCz,
+          radiusM: 1.5,
+          posture: 'sit',
+          mechanic: mg.mechanic,
+          minigameSpec: mg,
+          seats: 1,
+        });
+      }
+    }
+
     // Reserve an open standing spot inside each room for quick sanity check / NPC placement
     findOpenFloorSlots(occ, 1, 0.28, { pad: 0.06 });
   }
@@ -1551,6 +1672,8 @@ export function buildModularInterior(bp: BuildingBlueprint, worldX = 0, worldZ =
     solids,
     stations,
     rooms,
+    surfaces,
+    workProps,
     placedAABBs,
     doorsByRoom,
   };

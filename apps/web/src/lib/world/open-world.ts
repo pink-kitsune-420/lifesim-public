@@ -1951,7 +1951,7 @@ export function buildOutdoorChunk(
           seed,
         });
         const built = primitive ? buildPrimitiveHut(w, d, seed, true) : buildMedievalPlace(pl.kind, w, d, seed);
-        standBuilding(`${chunk.key}:plot:${pl.placeId}`, x, z, w, d, built, pl.front, named, bp);
+        standBuilding(`${chunk.key}:plot:${pl.placeId}`, x, z, w, d, built, pl.front, named, pl.kind === 'castle' ? undefined : bp);
         if (primitive) put('wood-pile', x + w * 0.36, z + sign * (d / 2 + 0.8), 1.4, 0.6);
         else if (pl.kind === 'pub') put('barrels', x - w * 0.36, z + sign * (d / 2 + 0.9), 1.1, 0.7);
         else if (pl.kind === 'mill') put('cart', x - w * 0.5 - 1.6, z + d * 0.2, 1.6, 3);
@@ -4809,12 +4809,12 @@ export class OpenWorld implements ChunkStreamer {
     return { x, z };
   }
 
-  nearestFree(x: number, z: number, radius: number, by: GoingBy = 'foot'): { x: number; z: number } {
+  nearestFree(x: number, z: number, radius: number, by: GoingBy = 'foot', feet?: number): { x: number; z: number } {
     for (let r = 0; r < 24; r += 0.5)
       for (let i = 0; i < 16; i++) {
         const a = (i / 16) * Math.PI * 2;
         const p = { x: x + Math.sin(a) * r, z: z + Math.cos(a) * r };
-        if (!this.blocked(p.x, p.z, radius, undefined, by)) return p;
+        if (!this.blocked(p.x, p.z, radius, feet, by)) return p;
       }
     return { x, z };
   }

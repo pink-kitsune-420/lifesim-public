@@ -1368,7 +1368,8 @@ function nearby(game: Game, ctrl: WorldController, everything: boolean): Interac
   if (!boutOf(game.world)) {
     const taught = new Map<string, { who?: string; label: string; n: number }>();
     // A book has to be in reach: not from the street outside.
-    const shut = ctrl.isOutside && !game.world.places[game.player.location]?.tags.includes('outdoors');
+    const indoorsHere = ctrl.isOutside && ctrl.getOpenWorld().houseAt(me.x, me.z, me.y)?.placeId === game.player.location;
+    const shut = ctrl.isOutside && !indoorsHere && !game.world.places[game.player.location]?.tags.includes('outdoors');
     for (const { teacher, spell } of lessonsHere(game, game.player.id)) {
       if (shut && !teacher.who) continue;
       const label = teacher.label ?? (teacher.who ? game.displayName(game.player.id, teacher.who) : 'A shelf of old books');
@@ -1618,7 +1619,8 @@ function nearby(game: Game, ctrl: WorldController, everything: boolean): Interac
     });
   }
   // The nearest top to put things on, while there is something in hand to put there.
-  if (!outdoors) {
+  const inModRoom = outdoors && ctrl.getOpenWorld().houseAt(me.x, me.z, me.y)?.placeId === game.player.location;
+  if (!outdoors || inModRoom) {
     const tops = ctrl.getSurfaces().map((s) => ({ s, gap: reachTo(s, me.x, me.z) }));
     const near = tops.filter((t) => t.gap <= reach(REACH.surface)).sort((a, b) => a.gap - b.gap);
     if (near.length && thingsToPutOn(game, near[0]!.s).length)

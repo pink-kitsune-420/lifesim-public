@@ -10,7 +10,10 @@ const living = () => {
   g.emit('move', { who: g.player.id, to: g.player.homeId! } as never);
   enterRoom(g, g.player.homeId!, 'living');
   const ctrl = new WorldController(g);
-  return { g, ctrl, b: ctrl.getZone().bounds };
+  const me = ctrl.getPlayer();
+  const modRoom = ctrl.isOutside ? ctrl.getOpenWorld().houseAt(me.x, me.z, me.y) : null;
+  const b = modRoom ? { minX: modRoom.minX, maxX: modRoom.maxX, minZ: modRoom.minZ, maxZ: modRoom.maxZ, heightM: 3 } : ctrl.getZone().bounds;
+  return { g, ctrl, b };
 };
 
 describe('where blood goes', () => {

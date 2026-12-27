@@ -23,19 +23,21 @@ import {
   type Animal,
   type CargoVehicle,
   type OwnedVehicle,
+  type Surface,
   type SurfaceRover,
 } from '@lifesim/bundled';
 import type { Game } from '@lifesim/engine';
 import { aircraftDeck } from './aircraft-parts';
 import { boatDeck, buildBoat } from './boat-parts';
 import { deckParts, deckTop } from './decks';
+import type { HouseRoomZone } from './house-furnish';
 import { itemLook, stacks } from './item-parts';
 import { brokenParts } from './broken-things';
 import { cargoVehicleParts } from './machine-parts';
 import { vehicleModOverlayParts } from './garage-props';
 import type { OpenWorld } from './open-world';
 import { DEFAULT_PROP_COLORS, buildProp, hashText, turnParts, type PropKind, type PropPart } from './prop-parts';
-import { surfaceAt } from './surfaces';
+import { surfaceAt, surfaceAtList } from './surfaces';
 import { CART_RIDE, HORSE_RIDE, RIDES, type RideSpec } from './vehicles';
 import type { InteriorZone } from './world-controller';
 
@@ -375,11 +377,21 @@ export function roofHatch(at: { x: number; y: number; z: number }): LooseThing {
   };
 }
 
-export function thingsOnGround(game: Game, open: OpenWorld, zone: InteriorZone): LooseThing[] {
+export function thingsOnGround(
+  game: Game,
+  open: OpenWorld,
+  zone: InteriorZone,
+  modRoom?: HouseRoomZone | null,
+  modSurfaces?: readonly Surface[],
+): LooseThing[] {
   const place = game.player.location;
   const outdoors = zone.kind === 'exterior';
+  const modPlace = modRoom?.placeId ?? place;
   return groundPiles(game).flatMap((p) => {
-    if (outdoors ? p.room !== null : p.place !== place || p.room !== zone.room.id) return [];
+    const match = outdoors
+      ? p.room === null || (!!modRoom && p.place === modPlace && p.room === modRoom.roomId)
+      : p.place === place && p.room === zone.room.id;
+    if (!match) return [];
     const h = hashText(p.id + p.place);
     let at = { x: p.x ?? 0, z: p.z ?? 0 };
     if (p.x === undefined || p.z === undefined) {
@@ -392,7 +404,7 @@ export function thingsOnGround(game: Game, open: OpenWorld, zone: InteriorZone):
         : zone.clampPosition(zone.bounds.minX * 0.4 + spread.x, zone.bounds.maxZ * 0.3 + spread.z, 0.2);
     }
     // If the furniture it stood on has gone, it's on the floor.
-    const top = p.up && !outdoors ? surfaceAt(zone.plan, at.x, at.z) : null;
+    const top = p.up ? (outdoors ? (modSurfaces ? surfaceAtList(modSurfaces, at.x, at.z) : null) : surfaceAt(zone.plan, at.x, at.z)) : null;
     // Against a wall it ends up in front of it.
     if (!top) at = outdoors ? open.nearestFree(at.x, at.z, 0.15) : zone.clampPosition(at.x, at.z, 0.2);
     const [first] = p.items;
@@ -406,7 +418,7 @@ export function thingsOnGround(game: Game, open: OpenWorld, zone: InteriorZone):
         id: p.id,
         label: p.items.map((i) => (i.qty > 1 ? `${i.label} ×${i.qty}` : i.label)).join(', ') || 'Something',
         ...at,
-        y: top?.y ?? (outdoors ? open.groundAt(at.x, at.z) : 0),
+        y: top?.y ?? (outdoors && p.room === null ? open.groundAt(at.x, at.z) : 0),
         ...(top ? { on: { x: top.x, z: top.z, w: top.w, d: top.d } } : {}),
         yawRad: ((p.turns ?? 0) * Math.PI) / 2,
         w: look?.size ?? 0.42,

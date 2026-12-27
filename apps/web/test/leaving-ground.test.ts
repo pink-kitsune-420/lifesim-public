@@ -85,14 +85,15 @@ describe('leaving the ground', () => {
     const game = newGame();
     for (const ctrl of [new WorldController(game), outside(game)]) {
       run(ctrl, 0.2);
-      let top = 0;
+      const base = up(ctrl);
+      let top = base;
       ctrl.step(1 / 60, { jump: true });
       expect(ctrl.aloft).toBe(true);
       run(ctrl, 1.5, {}, () => (top = Math.max(top, up(ctrl))));
-      expect(top).toBeGreaterThan(jumpOf(game, game.player.id).metres * 0.75);
-      expect(top).toBeLessThan(jumpOf(game, game.player.id).metres * 1.1);
+      expect(top - base).toBeGreaterThan(jumpOf(game, game.player.id).metres * 0.75);
+      expect(top - base).toBeLessThan(jumpOf(game, game.player.id).metres * 1.1);
       expect(ctrl.aloft).toBe(false);
-      expect(up(ctrl)).toBeCloseTo(0, 3);
+      expect(up(ctrl)).toBeCloseTo(base, 3);
       expect(ctrl.getPlayer().motion).toBeUndefined();
     }
   });
@@ -119,7 +120,7 @@ describe('leaving the ground', () => {
       .flatMap((c) => c.objects)
       .filter((o) => o.kind === 'building' && o.h < 30)
       .sort((a, b) => Math.hypot(a.x - me.x, a.z - me.z) - Math.hypot(b.x - me.x, b.z - me.z))[0]!;
-    expect(open.blocked(house.x, house.z, 0.3)).toBe(true);
+    expect(open.topOver(house.x, house.z, 0.3)).toBeGreaterThan(2);
     takeOff(ctrl, 38);
     flyTo(ctrl, house.x, house.z);
     ctrl.step(1 / 30, { fly: true });

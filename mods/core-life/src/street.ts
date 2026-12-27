@@ -177,10 +177,14 @@ function footing(game: Game): Omit<GroundItem, 'id'> {
 
 export function pilesHere(game: Game): GroundPile[] {
   const at = footing(game);
+  const curRoom = currentRoomOf(game, at.place)?.id;
   return groundPiles(game).filter((p) => {
+    if (at.room === null) {
+      if (p.room === null) return at.x === undefined || p.x === undefined || Math.hypot(p.x - at.x, p.z! - at.z!) <= 3;
+      if (at.x === undefined || p.x === undefined) return false;
+      return p.place === at.place && p.room === curRoom && Math.hypot(p.x - at.x, p.z! - at.z!) <= 3;
+    }
     if (p.room !== at.room) return false;
-    // On the street the spot counts, not which venue was visited last.
-    if (at.room === null && at.x !== undefined && p.x !== undefined) return Math.hypot(p.x - at.x, p.z! - at.z!) <= 3;
     return p.place === at.place;
   });
 }

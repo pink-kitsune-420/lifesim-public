@@ -25,6 +25,7 @@ describe('stairs', () => {
           game.emit('move', { who: game.player.id, to: place.id });
           enterRoom(game, place.id, door.a);
           const c = new WorldController(game);
+          c.goInside(door.a);
           for (const [from, to] of [
             [door.a, door.b],
             [door.b, door.a],
@@ -76,7 +77,9 @@ describe('stairs', () => {
     game.emit('move', { who: game.player.id, to: 'castle.hall' });
     for (const id of ['hall', 'solar', 'tower', 'stores', 'cells', 'buttery']) {
       enterRoom(game, 'castle.hall', id);
-      const zone = new WorldController(game).getZone();
+      const c = new WorldController(game);
+      c.goInside(id);
+      const zone = c.getZone();
       const { minX, maxX, minZ, maxZ } = zone.bounds;
       for (const f of zone.flights) {
         const side = f.side === 'left' ? 1 : -1;
@@ -107,6 +110,7 @@ describe('stairs', () => {
     const { content, make } = worlds[1]!;
     const game = make();
     const c = new WorldController(game);
+    c.goInside();
     const portal = c.getZone().portals.find((p) => p.kind === 'stairs')!;
     c.takeStairs(portal);
     for (let i = 0; i < 600 && c.getPlayer().y < 0.7; i++) c.step(DT, {});
@@ -124,6 +128,7 @@ describe('stairs', () => {
     const game = worlds[1]!.make();
     game.emit('move', { who: game.player.id, to: 'market.goose' });
     const c = new WorldController(game);
+    c.goInside();
     const zone = c.getZone();
     const up = zone.portals.find((p) => p.kind === 'stairs' && p.up)!;
     expect(up.away).toBeDefined();
@@ -142,6 +147,7 @@ describe('stairs', () => {
           game.emit('move', { who: game.player.id, to: place.id });
           enterRoom(game, place.id, room.id);
           const c = new WorldController(game);
+          c.goInside(room.id);
           const ladder = c.getHatch()!;
           expect(ladder, name).toBeTruthy();
           c.goTo(ladder.x, ladder.z + 0.8);

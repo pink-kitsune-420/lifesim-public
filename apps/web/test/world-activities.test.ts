@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { BUILTIN_POSES, BUNDLED_MODS, DEFAULT_MODS, roomsOfPlace } from '@lifesim/bundled';
+import { BUILTIN_POSES, BUNDLED_MODS, currentRoomOf, DEFAULT_MODS, roomsOfPlace } from '@lifesim/bundled';
 import { Game, loadMods } from '@lifesim/engine';
 import { shortActorLabel } from '../src/components/world/world-stage-state';
 import { actProps } from '../src/lib/world/act-props';
@@ -26,7 +26,7 @@ describe('hands-on activities in the world', () => {
     ctrl.setAct(place);
     settle(ctrl);
     const perch = ctrl.getActPerch()!;
-    expect(ctrl.getZone().room.id).toBe(kitchen!.id);
+    expect(ctrl.isOutside ? currentRoomOf(game)?.id : ctrl.getZone().room.id).toBe(kitchen!.id);
     expect(perch.on).toBeDefined();
     // On the hob, not on the cooker hood above it.
     expect(perch.on!.surface).toBeLessThan(1.1);
@@ -48,8 +48,24 @@ describe('hands-on activities in the world', () => {
     ctrl.setAct(actPlaceFor('barbell'));
     settle(ctrl);
     const perch = ctrl.getActPerch()!;
-    for (const p of ctrl.getZone().plan!.props.filter((q) => !q.wall && q.h > 0.3 && q.y < 1.8))
-      expect(Math.abs(perch.x - p.x) < p.w / 2 && Math.abs(perch.z - p.z) < p.d / 2, p.kind).toBe(false);
+    const plan = ctrl.getZone().plan;
+    if (plan) {
+      for (const p of plan.props.filter((q) => !q.wall && q.h > 0.3 && q.y < 1.8))
+        expect(Math.abs(perch.x - p.x) < p.w / 2 && Math.abs(perch.z - p.z) < p.d / 2, p.kind).toBe(false);
+    } else {
+      const me = ctrl.getPlayer();
+      const bAt = ctrl.getOpenWorld().buildingAt(me.x, me.z, me.y);
+      const obj = bAt?.obj;
+      const flip = obj?.blueprint?.front === 'north';
+      const aabbs = obj?.lod?.interiorBuilder?.().placedAABBs.filter((a) => a.roomId === bAt?.room.roomId) ?? [];
+      for (const a of aabbs) {
+        const minX = (obj?.x ?? 0) + (flip ? -a.maxX : a.minX);
+        const maxX = (obj?.x ?? 0) + (flip ? -a.minX : a.maxX);
+        const minZ = (obj?.z ?? 0) + (flip ? -a.maxZ : a.minZ);
+        const maxZ = (obj?.z ?? 0) + (flip ? -a.minZ : a.maxZ);
+        expect(perch.x > minX && perch.x < maxX && perch.z > minZ && perch.z < maxZ, a.id).toBe(false);
+      }
+    }
   });
 
   it('gives every activity finite, sensibly placed things to hold', () => {

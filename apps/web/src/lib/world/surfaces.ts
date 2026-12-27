@@ -43,9 +43,12 @@ export function surfacesOf(plan: ScenePlan | null): Surface[] {
   return list;
 }
 
+/** The top under a point within an arbitrary list of surfaces. */
+export const surfaceAtList = (surfaces: readonly Surface[], x: number, z: number): Surface | null =>
+  surfaces.find((s) => Math.abs(x - s.x) <= s.w / 2 + 0.01 && Math.abs(z - s.z) <= s.d / 2 + 0.01) ?? null;
+
 /** The top under a point, if there is (still) furniture there. */
-export const surfaceAt = (plan: ScenePlan | null, x: number, z: number): Surface | null =>
-  surfacesOf(plan).find((s) => Math.abs(x - s.x) <= s.w / 2 + 0.01 && Math.abs(z - s.z) <= s.d / 2 + 0.01) ?? null;
+export const surfaceAt = (plan: ScenePlan | null, x: number, z: number): Surface | null => surfaceAtList(surfacesOf(plan), x, z);
 
 /** How far someone at (x, z) is from the edge of it. */
 export const reachTo = (s: { x: number; z: number; w: number; d: number }, x: number, z: number) =>
@@ -71,25 +74,34 @@ function placeAt(zone: InteriorZone, props: readonly PlacedProp[], s: Surface, a
 }
 
 /** A game set on a table makes that table the place to play it. */
-export function tableGames(zone: InteriorZone, piles: readonly GroundPile[]): ActivityStation[] {
+export function tableGames(
+  zone: InteriorZone,
+  piles: readonly GroundPile[],
+  overrideSurfaces?: readonly Surface[],
+  overrideProps?: readonly PlacedProp[],
+  roomIdOverride?: string,
+): ActivityStation[] {
   const seen = new Set<string>();
+  const roomId = roomIdOverride ?? zone.room.id;
+  const props = overrideProps ?? zone.plan?.props ?? [];
   return piles.flatMap((p) => {
     const item = p.items.find((i) => gameOfItem(i.id));
     const kind = item && gameOfItem(item.id);
-    const s = kind && p.up && surfaceAt(zone.plan, p.x ?? 1e9, p.z ?? 1e9);
+    const s =
+      kind && p.up && (overrideSurfaces ? surfaceAtList(overrideSurfaces, p.x ?? 1e9, p.z ?? 1e9) : surfaceAt(zone.plan, p.x ?? 1e9, p.z ?? 1e9));
     if (!item || !kind || !s) return [];
     // The first of its kind is the room's table, so friends in the same room meet at it.
-    const base = `${p.place}:${zone.room.id}:${kind === 'chess' ? 'board' : 'cards'}`;
+    const base = `${p.place}:${roomId}:${kind === 'chess' ? 'board' : 'cards'}`;
     const tableId = seen.has(base) ? `${base}:${p.id}` : base;
     seen.add(base);
     return [
       {
         id: `set:${p.id}`,
-        roomId: zone.room.id,
+        roomId,
         label: item.label,
         kind,
         furnitureType: kind === 'chess' ? ('game-table' as const) : ('card-table' as const),
-        ...placeAt(zone, zone.plan!.props, s, { x: p.x!, z: p.z! }),
+        ...placeAt(zone, props, s, { x: p.x!, z: p.z! }),
         radiusM: 1.4,
         tableId,
         seats: kind === 'chess' ? 2 : 4,

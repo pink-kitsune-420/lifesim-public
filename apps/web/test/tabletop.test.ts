@@ -113,6 +113,7 @@ describe('putting things on tables', () => {
   it('leaving a doorway is not going through it', () => {
     const g = newGame();
     const ctrl = new WorldController(g);
+    ctrl.goInside();
     const [kitchen, bedroom] = ctrl.getZone().portals;
     ctrl.goTo(kitchen!.x - 0.3, kitchen!.z);
     for (let i = 0; i < 15; i++) ctrl.step(0.1, {});

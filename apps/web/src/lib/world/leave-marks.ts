@@ -13,14 +13,35 @@ const SEEN = 45;
 /** How far a spray carries. */
 const CARRIES = 2.6;
 
-const whereOf = (ctrl: WorldController, game: Game) => ({ place: game.player.location, room: ctrl.isOutside ? null : ctrl.getPlayer().roomId });
+const modularRoomOf = (ctrl: WorldController, at?: V3) => {
+  if (!ctrl.isOutside) return null;
+  const p = at ?? ctrl.getPlayer();
+  return ctrl.getOpenWorld().houseAt(p.x, p.z, p.y);
+};
+const whereOf = (ctrl: WorldController, game: Game, at?: V3) => {
+  const modRoom = modularRoomOf(ctrl, at);
+  if (modRoom) return { place: modRoom.placeId ?? game.player.location, room: modRoom.roomId };
+  return { place: game.player.location, room: ctrl.isOutside ? null : ctrl.getPlayer().roomId };
+};
 /** Whether anything spilled here would lie where it fell. */
 const lies = (ctrl: WorldController) => !ctrl.swimming && !ctrl.diving && !ctrl.weightless && !ctrl.flying && !ctrl.getRide();
 
 /** What a spray can hit: walls and big things, not the legs of a chair. */
 function inTheWay(ctrl: WorldController, at: V3): { boxes: WorldAABB[]; room: WorldAABB | null } {
   const big = (b: WorldAABB) => (b.heightM ?? 1) > 0.8 && Math.max(b.maxX - b.minX, b.maxZ - b.minZ) > 0.9;
-  if (ctrl.isOutside) return { boxes: ctrl.getOpenWorld().near(at.x, at.z, CARRIES).flatMap((c) => c.solids.filter(big)), room: null }; // prettier-ignore
+  if (ctrl.isOutside) {
+    const modRoom = ctrl.getOpenWorld().houseAt(at.x, at.z, at.y);
+    if (modRoom) {
+      return {
+        boxes: ctrl
+          .getOpenWorld()
+          .near(at.x, at.z, CARRIES)
+          .flatMap((c) => c.solids.filter(big)),
+        room: { minX: modRoom.minX, maxX: modRoom.maxX, minZ: modRoom.minZ, maxZ: modRoom.maxZ, heightM: 3 },
+      };
+    }
+    return { boxes: ctrl.getOpenWorld().near(at.x, at.z, CARRIES).flatMap((c) => c.solids.filter(big)), room: null }; // prettier-ignore
+  }
   const zone = ctrl.getZone();
   return { boxes: (zone.plan?.colliders ?? []).filter(big), room: zone.bounds };
 }
@@ -38,7 +59,7 @@ export function bleedFrom(game: Game, ctrl: WorldController, who: string, at: V3
       side ? { ...side, r, shape: 'spray' } : { x: at.x + Math.cos(dir) * 0.4, z: at.z + Math.sin(dir) * 0.4, r: r * 1.3, dir, shape: 'spray' },
     );
   }
-  spill(game, liquid, whereOf(ctrl, game), marks);
+  spill(game, liquid, whereOf(ctrl, game, at), marks);
 }
 
 /** Somebody badly hurt has gone down at `at`. */
@@ -59,7 +80,8 @@ export class Trail {
   /** What to leave here, or null. */
   due(game: Game, ctrl: WorldController): (() => void) | null {
     const me = ctrl.getPlayer();
-    const zone = ctrl.isOutside ? '' : me.roomId;
+    const modRoom = modularRoomOf(ctrl);
+    const zone = ctrl.isOutside ? (modRoom?.roomId ?? '') : me.roomId;
     const { last } = this;
     if (!last || last.zone !== zone) {
       this.last = { x: me.x, z: me.z, zone };
@@ -84,15 +106,18 @@ export class SeenStains {
   of(game: Game, ctrl: WorldController): readonly ShownStain[] {
     const all = stainsOf(game.world);
     const me = ctrl.getPlayer();
-    const out = ctrl.isOutside;
-    const block = out ? `${Math.round(me.x / 12)},${Math.round(me.z / 12)}` : me.roomId;
+    const modRoom = modularRoomOf(ctrl);
+    const out = ctrl.isOutside && !modRoom;
+    const activePlace = modRoom?.placeId ?? game.player.location;
+    const activeRoom = modRoom?.roomId ?? me.roomId;
+    const block = out ? `${Math.round(me.x / 12)},${Math.round(me.z / 12)}` : `${activePlace}:${activeRoom}`;
     const hidden = all.length ? game.content.customRegistry('liquids')!.all().map((l) => (liquidShown(game, (l as { id: string }).id) ? 1 : 0)).join('') : ''; // prettier-ignore
-    const key = `${game.player.location}|${block}|${Math.floor(game.world.time / 15)}|${hidden}`;
+    const key = `${activePlace}|${block}|${Math.floor(game.world.time / 15)}|${hidden}`;
     if (all === this.from && key === this.key) return this.seen;
     this.key = key;
     this.from = all;
     const next = all.flatMap((s): ShownStain[] => {
-      const here = out ? s.room === null && Math.hypot(s.x - me.x, s.z - me.z) < SEEN : s.room === me.roomId && s.place === game.player.location;
+      const here = out ? s.room === null && Math.hypot(s.x - me.x, s.z - me.z) < SEEN : s.room === activeRoom && s.place === activePlace;
       const l = here && liquidShown(game, s.liquid) && liquidOf(game, s.liquid);
       if (!l) return [];
       const age = game.world.time - s.at;

@@ -58,6 +58,9 @@ describe('a save from before the town grew', () => {
   });
 });
 
+const isIndoorsAt = (ctrl: WorldController, placeId: string) =>
+  !ctrl.isOutside || ctrl.getOpenWorld().houseAt(ctrl.getPlayer().x, ctrl.getPlayer().z, ctrl.getPlayer().y)?.placeId === placeId;
+
 describe('where you are', () => {
   it('comes back on the street, in a room and on a ride', () => {
     const g = newGame();
@@ -92,7 +95,7 @@ describe('where you are', () => {
     const g = newGame();
     expect(g.world.flags.worldPosition).toBeUndefined();
     const ctrl = new WorldController(reload(g));
-    expect(ctrl.isOutside).toBe(false);
+    expect(isIndoorsAt(ctrl, g.player.location)).toBe(true);
   });
 
   it('is dropped when the game takes you somewhere else', () => {
@@ -100,13 +103,14 @@ describe('where you are', () => {
     const ctrl = new WorldController(g);
     ctrl.stepOutside();
     recordWorldPosition(g);
-    g.emit('move', { who: g.player.id, to: openVenue(g).id });
+    const dest = openVenue(g).id;
+    g.emit('move', { who: g.player.id, to: dest });
     expect(worldPositionOf(g.world)).toBeNull();
     // Nothing stale is written back before a view catches up.
     recordWorldPosition(g);
     expect(worldPositionOf(g.world)).toBeNull();
     expect(streetPosition(g)).toBeNull();
-    expect(new WorldController(g).isOutside).toBe(false);
+    expect(isIndoorsAt(new WorldController(g), dest)).toBe(true);
   });
 
   it('writes nothing when nothing moved, and stays small over a long walk', () => {
@@ -198,7 +202,7 @@ describe('getting there yourself', () => {
     expect(g.stat(g.player.id, 'need.energy')).toBeLessThan(energy);
     expect(g.world.time).toBe(time);
     ctrl.syncFromGame(false);
-    expect(ctrl.isOutside).toBe(false);
+    expect(isIndoorsAt(ctrl, venue.id)).toBe(true);
     replays(g);
   });
 
@@ -401,10 +405,10 @@ describe('the same things to do in every view', () => {
     const g = newGame();
     const ctrl = new WorldController(g);
     const all = interactablesNear(g, ctrl, true);
-    expect(all.some((i) => i.kind === 'way')).toBe(true);
+    expect(all.some((i) => i.kind === 'way' || i.kind === 'door')).toBe(true);
     // What you can choose includes everything you could walk up to.
     const zone = ctrl.getZone();
-    for (const st of zone.stations) {
+    for (const st of zone.stations.filter((s) => !s.id.startsWith('bldg:') || s.id.includes(`:${g.player.location}:`))) {
       ctrl.goTo(st.x, st.z);
       const near = interactablesNear(g, ctrl).find((i) => i.id === `station:${st.id}`);
       if (near) expect(all.find((i) => i.id === near.id)?.blocked).toBe(near.blocked);

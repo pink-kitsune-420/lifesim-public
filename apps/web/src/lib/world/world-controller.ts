@@ -93,7 +93,7 @@ import type { Game, Place, RoomDef, RoomSpotDef } from '@lifesim/engine';
 import { garmentSpace, roomDimensions, type GarmentSpace } from '../garment-space';
 import { planCarryPath, roomObstacles } from '../garment-route';
 import { buildRoomActivityStations, type ActivityStation } from './activity-stations';
-import { houseEntrySpot } from './house-furnish';
+import { houseEntrySpot, type HouseRoomZone } from './house-furnish';
 import { bookOf } from './house-scene';
 import { CHUNK_METRES, OpenWorld, type OutdoorDoor } from './open-world';
 import { actPerch, type Perch } from './perches';
@@ -352,8 +352,19 @@ function openOutside(game: Game): OutsideState {
   }
   const by = spec ? spec.by : out.open.depthAt(saved.x, saved.z) > 0 ? 'swim' : 'foot';
   const flown = spec?.air && saved.up ? saved.up : 0;
-  const at = free || flown ? { x: saved.x, z: saved.z } : out.open.nearestFree(saved.x, saved.z, spec ? spec.radius : 0.34, by);
-  Object.assign(out, { active: true, ...at, yawRad: saved.yaw, up: free ? up : 0, flying: free && !!saved.flying });
+  let keptUp = free ? up : 0;
+  let keptFly = free && !!saved.flying;
+  let at = free || flown ? { x: saved.x, z: saved.z } : out.open.nearestFree(saved.x, saved.z, spec ? spec.radius : 0.34, by);
+  if (!free && up > 0 && !spec) {
+    const baseY = out.open.groundAt(saved.x, saved.z) + up;
+    const atUp = out.open.nearestFree(saved.x, saved.z, 0.34, by, baseY);
+    if (!out.open.blocked(atUp.x, atUp.z, 0.3, baseY, by) && (saved.flying || out.open.floorAt(atUp.x, atUp.z, baseY) >= baseY - 0.5)) {
+      at = atUp;
+      keptUp = baseY - out.open.groundAt(atUp.x, atUp.z);
+      keptFly = !!saved.flying;
+    }
+  }
+  Object.assign(out, { active: true, ...at, yawRad: saved.yaw, up: keptUp, flying: keptFly });
   if (spec) {
     out.ride = { spec, state: { ...at, yawRad: saved.yaw, speed: 0 } };
     if (flown) {
@@ -832,6 +843,13 @@ export class WorldController {
       if (nth > 0) Object.assign(this.player, this.zone.clampPosition(this.player.x + (nth % 2 ? 0.9 : -0.9) * Math.ceil(nth / 2), this.player.z));
     }
     if (this.outside.active) {
+      if (!worldPositionOf(game.world) && !this.outside.ride) {
+        const curRoom = currentRoomOf(game, game.player.location)?.id;
+        const bAt = this.outside.open.buildingAt(this.player.x, this.player.z, this.player.y);
+        if (curRoom && bAt?.room.placeId === game.player.location && bAt.room.roomId !== curRoom) {
+          this.walkIntoBuildingRoom(game.player.location, curRoom);
+        }
+      }
       if (this.weightless) this.setAdrift(this.outside.up);
       else if (this.outside.deep) this.height.dive(this.groundAt(this.player.x, this.player.z) + this.outside.up);
       else if (this.outside.tree && this.climbTree(this.outside.tree, this.outside.up)) this.height.place(this.player.y);
@@ -1810,7 +1828,10 @@ export class WorldController {
       this.zone.plan,
       flags.groundItems,
       flags.containers,
+      flags.furniture,
+      flags.furnitureRooms,
       mine,
+      this.outside.active ? this.outside.open.houseAt(this.player.x, this.player.z, this.player.y)?.roomId : '',
       this.outside.open.version,
       this.game.player.location,
       flags.boats,
@@ -1833,9 +1854,18 @@ export class WorldController {
       const beds = mine ? bedsAround(this.game, open, this.player.x, this.player.z) : [];
       const cut = mine ? cutTreesAround(this.game, open, this.player.x, this.player.z, new Set(this.coming.keys())) : { things: [], solid: [] };
       const adrift = this.space ? (this.around()?.things ?? []) : this.getOutThere().map((t) => t.thing);
+      const modRoom = this.outside.active ? this.outside.open.houseAt(this.player.x, this.player.z, this.player.y) : null;
+      const modSurfaces = modRoom ? this.modularSurfacesForRoom(modRoom) : undefined;
       this.things = {
         key,
-        list: [...vehicles, ...beds, ...cut.things, ...adrift, ...thingsOnGround(this.game, open, this.zone), ...this.hatchOutside()],
+        list: [
+          ...vehicles,
+          ...beds,
+          ...cut.things,
+          ...adrift,
+          ...thingsOnGround(this.game, open, this.zone, modRoom, modSurfaces),
+          ...this.hatchOutside(),
+        ],
       };
       const boxOf = (v: LooseThing) => {
         const along = Math.abs(Math.sin(v.yawRad)) > 0.7;
@@ -2207,8 +2237,42 @@ export class WorldController {
   /** Walk over to where something hands-on is done, going to the room that has what it needs. */
   private startAct(place: ActPlace): void {
     if (this.outside.active && this.outside.ride) this.dismount();
+    const here = this.game.world.places[this.game.player.location];
+    if (this.outside.active) {
+      let bAt = this.outside.open.buildingAt(this.player.x, this.player.z, this.player.y);
+      if (bAt && here && bAt.room.placeId === here.id && bAt.obj?.lod?.interiorBuilder) {
+        let props = bAt.obj.lod.interiorBuilder().workProps.filter((p) => p.roomId === bAt!.room.roomId);
+        const has = (list: readonly { kind: string }[]) => place.kinds.some((k) => list.some((p) => p.kind === k));
+        if (!has(props)) {
+          const targetRoom = roomForAct(place, roomsOfPlace(here), bAt.room.roomId);
+          if (targetRoom && targetRoom.id !== bAt.room.roomId) {
+            this.walkIntoBuildingRoom(here.id, targetRoom.id);
+            bAt = this.outside.open.buildingAt(this.player.x, this.player.z, this.player.y);
+            if (bAt?.obj?.lod?.interiorBuilder) {
+              props = bAt.obj.lod.interiorBuilder().workProps.filter((p) => p.roomId === bAt!.room.roomId);
+            }
+          }
+        }
+        const rm = bAt?.room;
+        const clampRoom = (x: number, z: number) =>
+          rm
+            ? this.outside.open.nearestFree(
+                clamp(x, rm.minX + 0.35, rm.maxX - 0.35),
+                clamp(z, rm.minZ + 0.35, rm.maxZ - 0.35),
+                0.3,
+                'foot',
+                this.player.y,
+              )
+            : this.zone.clampPosition(x, z);
+        const others = this.residents.list().filter((o) => o.locomotion === 'idle');
+        const perch = actPerch(place, this.player, props, others, clampRoom, false);
+        this.setWalkTarget(perch.x, perch.z);
+        this.acting = { perch, motion: place.motion, wait: 2.5 };
+        this.player.motion = undefined;
+        return;
+      }
+    }
     if (!this.outside.active) {
-      const here = this.game.world.places[this.game.player.location];
       const has = (z: InteriorZone) => place.kinds.some((k) => z.plan?.props.some((p) => p.kind === k));
       const room = here && !has(this.zone) ? roomForAct(place, roomsOfPlace(here), this.zone.room.id) : null;
       if (room && room.id !== this.zone.room.id) this.enterRoomById(room.id);
@@ -2304,7 +2368,7 @@ export class WorldController {
     const hatch = this.getHatch();
     if (!hatch) return false;
     if (this.outside.active) {
-      if (!this.enterRoomById(hatch.room.id)) this.goInside(hatch.room.id);
+      this.goInside(hatch.room.id);
       const ladder = this.getHatch();
       if (ladder) Object.assign(this.player, this.zone.clampPosition(ladder.x, ladder.z + 0.8), { posture: 'stand' as const, yawRad: 0 });
       this.height.place(this.groundAt(this.player.x, this.player.z));
@@ -2413,6 +2477,7 @@ export class WorldController {
     const room = roomId ?? floorplanOfPlace(place)?.entrance.roomId;
     if (room && currentRoomOf(this.game, place.id)?.id !== room) enterRoom(this.game, place.id, room);
     this.outside.active = false;
+    this.outside.placeId = place.id;
     this.outside.ride = null;
     this.portalCooldownSec = 1;
     this.syncFromGame(true);
@@ -2423,6 +2488,8 @@ export class WorldController {
       Object.assign(this.player, this.zone.clampPosition(door.x * (1 - pull), door.z * (1 - pull)), { posture: 'stand' as const });
       this.noteInside();
     }
+    this.height.place(this.groundAt(this.player.x, this.player.z));
+    this.showHeight();
     return true;
   }
 
@@ -3124,8 +3191,45 @@ export class WorldController {
     this.zone = games.length ? { ...zone, stations: [...zone.stations, ...games] } : zone;
   }
 
+  private modularSurfacesForRoom(room: HouseRoomZone): Surface[] {
+    const bAt = this.outside.open.buildingAt((room.minX + room.maxX) / 2, (room.minZ + room.maxZ) / 2, room.floorY);
+    const built = bAt?.obj?.lod?.interiorBuilder?.().surfaces.filter((s) => s.roomId === room.roomId) ?? [];
+    const placeId = room.placeId ?? this.game.player.location;
+    const bought: Surface[] = [];
+    const boughtSpecs: Record<string, { label: string; w: number; d: number; y: number; round?: boolean }> = {
+      'side-table': { label: 'Side table', w: 0.65, d: 0.65, y: 0.56 },
+      'dining-table': { label: 'Dining table', w: 1.5, d: 0.9, y: 0.75 },
+      'kitchen-island': { label: 'Kitchen island', w: 1.4, d: 0.75, y: 0.92 },
+    };
+    const placed = roomFurniture(this.game, placeId).filter((f) => f.roomId === room.roomId);
+    for (let i = 0; i < placed.length; i++) {
+      const f = placed[i]!;
+      const spec = boughtSpecs[f.id];
+      if (!spec) continue;
+      if (built.some((s) => s.label === spec.label)) continue;
+      const fx = clamp(room.minX + 0.9 + (i % 3) * 1.1, room.minX + spec.w / 2 + 0.15, room.maxX - spec.w / 2 - 0.15);
+      const fz = clamp(room.maxZ - 0.9, room.minZ + spec.d / 2 + 0.15, room.maxZ - spec.d / 2 - 0.15);
+      bought.push({
+        id: `bought:${placeId}:${room.roomId}:${f.id}`,
+        label: spec.label,
+        x: fx,
+        z: fz,
+        w: spec.w,
+        d: spec.d,
+        y: spec.y,
+        fixed: [],
+        ...(spec.round ? { round: true } : {}),
+      });
+    }
+    return [...built, ...bought];
+  }
+
   /** The tables, counters and other tops in this room. */
   getSurfaces(): readonly Surface[] {
+    if (this.outside.active) {
+      const bAt = this.outside.open.buildingAt(this.player.x, this.player.z, this.player.y);
+      return bAt ? this.modularSurfacesForRoom(bAt.room) : [];
+    }
     return surfacesOf(this.zone.plan);
   }
 
@@ -3230,14 +3334,25 @@ export class WorldController {
       })),
       spots: [],
       stations: houseStations.length
-        ? [...(prev?.stations.filter((s) => !s.id.startsWith('house:')) ?? []), ...houseStations]
-        : (prev?.stations.filter((s) => !s.id.startsWith('house:')) ?? []),
+        ? [...(prev?.stations.filter((s) => !s.id.startsWith('house:') && !s.id.startsWith('set:')) ?? []), ...houseStations]
+        : (prev?.stations.filter((s) => !s.id.startsWith('house:') && !s.id.startsWith('set:')) ?? []),
       plan: null,
       flights: [],
       clampPosition: (px, pz, r = 0.34) => out.open.nearestFree(px, pz, r),
     };
+    const tableGameStations = roomHere
+      ? (() => {
+          const modPlace = roomHere.placeId ?? place.id;
+          const modSurfaces = this.modularSurfacesForRoom(roomHere);
+          const bAt = out.open.buildingAt(x, z, this.player.y);
+          const modProps = bAt?.obj?.lod?.interiorBuilder?.().workProps.filter((p) => p.roomId === roomHere.roomId) ?? [];
+          const piles = groundPiles(this.game).filter((p) => p.up && p.place === modPlace && p.room === roomHere.roomId);
+          return tableGames(base, piles, modSurfaces, modProps, roomHere.roomId);
+        })()
+      : [];
+    const nextBase = tableGameStations.length ? { ...base, stations: [...base.stations, ...tableGameStations] } : base;
     if (prev) {
-      this.zone = base;
+      this.zone = nextBase;
       return;
     }
     // Arriving: there may be somewhere to sit.
@@ -3256,7 +3371,7 @@ export class WorldController {
           z: bench.z + 0.75,
         }));
     }
-    this.zone = { ...base, stations: [...stations, ...houseStations] };
+    this.zone = { ...base, stations: [...stations, ...houseStations, ...tableGameStations] };
   }
 
   /** Set a click/tap-to-walk destination in room meters using visibility-graph A* when available. */
@@ -3290,6 +3405,7 @@ export class WorldController {
     if (this.outside.active && !spotId && this.walkIntoBuildingRoom(placeId, roomId)) return true;
     // Fallback for off-map / underground / space-station interiors without a street building.
     this.outside.active = false;
+    this.outside.placeId = placeId;
     this.outside.ride = null;
     const ok = spotId ? enterSpot(this.game, placeId, roomId, spotId) : enterRoom(this.game, placeId, roomId);
     if (ok) {
@@ -3382,9 +3498,10 @@ export class WorldController {
     if (up) return { ...up, portalTriggered: null };
     const street = this.outside.active;
     if (this.swimming && !this.height.diving && (input.rise ?? 0) < 0) this.goUnder();
+    const canFlyHere = street && !this.outside.open.houseAt(this.player.x, this.player.z, this.player.y);
     if (input.jump || input.fly) {
       if (this.player.posture !== 'stand') this.player.posture = 'stand';
-      else this.height.command(this.swimming ? { ...input, jump: false } : input, street);
+      else this.height.command(this.swimming ? { ...input, jump: false } : input, canFlyHere);
     }
     const { flying } = this.height;
     const before = { x: this.player.x, z: this.player.z };

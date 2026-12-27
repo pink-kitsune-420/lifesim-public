@@ -63,9 +63,10 @@ describe('scene plan', () => {
     const game = newGame();
     for (const room of roomsOfPlace(game.world.places[game.player.location])) {
       const probe = new WorldController(game);
-      probe.enterRoomById(room.id);
+      probe.goInside(room.id);
       for (const portal of probe.getZone().portals) {
         const ctrl = new WorldController(game);
+        ctrl.goInside(room.id);
         for (let i = 0; i < 15; i++) ctrl.step(0.1, {});
         if (portal.kind === 'stairs') ctrl.takeStairs(portal);
         else ctrl.setWalkTarget(portal.x, portal.z);
