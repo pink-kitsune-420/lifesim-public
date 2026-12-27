@@ -65,6 +65,18 @@ import {
   type TimedActivityState,
   type WorldClockConfig,
 } from './world/world-clock';
+import {
+  buildWorkLoopTasks,
+  checkQueueSafetyStop,
+  clearQueue,
+  createTaskQueue,
+  enqueueTask,
+  moveTask,
+  popNextTask,
+  removeTask,
+  type QueuedTask,
+  type TaskQueueState,
+} from './task-queue';
 
 /** Served to a phone by the desktop app (T-804): saves and AI go through the PC. Read once, at start. */
 const REMOTE = isRemote();
@@ -466,6 +478,8 @@ class Session extends SessionSaves {
   multiplayerMirror = $state(false);
   clockConfig = $state<WorldClockConfig>(defaultWorldClockConfig());
   timedActivity = $state<TimedActivityState | null>(null);
+  manualWarp = $state(false);
+  taskQueue = $state<TaskQueueState>(createTaskQueue());
   readyToSkip = $state(false);
   /** The world we are in when it is run on a server: our copy of it. */
   shared = $state.raw<Replica | null>(null);
@@ -643,12 +657,76 @@ class Session extends SessionSaves {
     this.readyToSkip = !this.readyToSkip;
     if (this.multiplayerMirror && worldMultiplayer.connected) {
       worldMultiplayer.sendActivityState({
-        state: this.timedActivity?.kind ?? 'idle',
+        state: this.timedActivity?.kind ?? (this.readyToSkip ? 'busy' : 'idle'),
         label: this.timedActivity?.label ?? '',
         endsAtWorldTime: this.timedActivity?.endsAtWorldTime ?? null,
         readyToSkip: this.readyToSkip,
       });
     }
+  }
+
+  /** Toggle smooth Warp (solo: 60 game-min/s; MP: consensus Ready to Warp). */
+  toggleWarp() {
+    if (this.multiplayerMirror && worldMultiplayer.connected) {
+      this.toggleReadyToSkip();
+      return;
+    }
+    this.manualWarp = !this.manualWarp;
+  }
+
+  enqueueAction(task: Omit<QueuedTask, 'id'>): boolean {
+    const next = enqueueTask(this.taskQueue, task);
+    if (next === this.taskQueue) return false;
+    this.taskQueue = next;
+    return true;
+  }
+
+  removeQueuedTask(id: string) {
+    this.taskQueue = removeTask(this.taskQueue, id);
+  }
+
+  moveQueuedTask(id: string, dir: -1 | 1) {
+    this.taskQueue = moveTask(this.taskQueue, id, dir);
+  }
+
+  clearTaskQueue() {
+    this.taskQueue = clearQueue(this.taskQueue);
+  }
+
+  toggleQueueLoop() {
+    this.taskQueue = { ...this.taskQueue, loop: !this.taskQueue.loop, pausedReason: null };
+  }
+
+  toggleQueueAutoWarp() {
+    this.taskQueue = { ...this.taskQueue, autoWarp: !this.taskQueue.autoWarp };
+  }
+
+  startWorkLoop(): boolean {
+    const g = this.game;
+    if (!g) return false;
+    const tasks = buildWorkLoopTasks(g.options(g.player.id));
+    if (!tasks.length) return false;
+    let q = createTaskQueue({ loop: true, autoWarp: true });
+    for (const t of tasks) q = enqueueTask(q, t);
+    this.taskQueue = q;
+    if (!this.timedActivity) this.advanceTaskQueue();
+    return true;
+  }
+
+  private advanceTaskQueue(): void {
+    const g = this.game;
+    if (!g || !this.taskQueue.items.length) return;
+    const stopReason = checkQueueSafetyStop(g);
+    if (stopReason) {
+      this.taskQueue = { ...this.taskQueue, pausedReason: stopReason };
+      this.manualWarp = false;
+      return;
+    }
+    const popped = popNextTask(this.taskQueue);
+    this.taskQueue = popped.state;
+    if (!popped.next) return;
+    if (this.taskQueue.autoWarp) this.manualWarp = true;
+    void this.perform(popped.next.key, undefined, popped.next.invited);
   }
 
   async enterMultiplayerMirror(serverWorldTime: number, serverWeather?: string): Promise<void> {
@@ -723,7 +801,10 @@ class Session extends SessionSaves {
     if (!this.isLiveClockActive()) return;
     if (this.clockConfig.paused || this.clockConfig.rateMultiplier <= 0) return;
 
-    const autoFastForward = this.clockConfig.autoSkipWhenSleepingOrWorking && !!this.timedActivity?.skippable;
+    const autoFastForward =
+      this.manualWarp ||
+      (this.taskQueue.autoWarp && !!this.timedActivity) ||
+      (this.clockConfig.autoSkipWhenSleepingOrWorking && !!this.timedActivity?.skippable);
     const rateMinPerSec = autoFastForward
       ? Math.max(FAST_FORWARD_RATE_MIN_PER_SEC, gameMinutesPerRealSecond(this.clockConfig.dayLengthMinutes, this.clockConfig.rateMultiplier))
       : gameMinutesPerRealSecond(this.clockConfig.dayLengthMinutes, this.clockConfig.rateMultiplier);
@@ -750,12 +831,16 @@ class Session extends SessionSaves {
         const result = handle.finish();
         this.activeTimedHandle = null;
         this.timedActivity = null;
+        this.manualWarp = false;
         this.readyToSkip = false;
         this.lastResult = result;
         if (this.multiplayerMirror && worldMultiplayer.connected) {
           worldMultiplayer.sendActivityState({ state: 'idle', readyToSkip: false });
         } else {
           void this.save();
+          if (this.taskQueue.items.length > 0) {
+            this.advanceTaskQueue();
+          }
         }
       } else if (this.timedActivity) {
         const elapsed = Math.max(0, g.world.time - handle.startTime);
@@ -782,6 +867,7 @@ class Session extends SessionSaves {
     const handle = this.activeTimedHandle;
     this.activeTimedHandle = null;
     this.timedActivity = null;
+    this.manualWarp = false;
     this.readyToSkip = false;
     if (handle) {
       this.lastResult = handle.cancel('Cancelled');

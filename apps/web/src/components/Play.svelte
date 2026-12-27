@@ -74,6 +74,7 @@
   const modalOpen = $derived(
     !!ui.pop || !!ui.pause || ui.deviceOpen || !!ui.stage || ui.multiplayerOpen || (dialogOpen && !dialogCardOnly && !talkingHere && !savingHere),
   );
+  let queueExpanded = $state(true);
   let mpTick = $state(0);
   $effect(() => worldMultiplayer.onChange(() => mpTick++));
   const mpSkip = $derived.by(() => {
@@ -163,11 +164,12 @@
 
 <div class="play">
   <div class="chrome-wrap" inert={modalOpen} aria-hidden={modalOpen ? 'true' : undefined}><TopBar {view} /></div>
-  {#if session.timedActivity || (mpSkip.connected && (mpSkip.fastForwardActive || mpSkip.skipStatus.skippableCount > 0))}
+  {#if session.timedActivity || session.taskQueue.items.length > 0 || session.taskQueue.pausedReason || (mpSkip.connected && (mpSkip.fastForwardActive || mpSkip.skipStatus.skippableCount > 0))}
     <div class="clock-banner" data-testid="world-clock-banner">
       {#if session.timedActivity}
         {@const ta = session.timedActivity}
         {@const pct = ta.totalMinutes > 0 ? Math.min(100, Math.round((ta.elapsedMinutes / ta.totalMinutes) * 100)) : 0}
+        {@const warping = mpSkip.connected ? mpSkip.fastForwardActive : session.manualWarp || session.taskQueue.autoWarp}
         <div class="ta-row">
           <span class="ta-badge">{ta.kind === 'sleeping' ? 'Sleeping' : ta.kind === 'auto-working' ? 'Working' : 'In Progress'}</span>
           <strong>{ta.label}</strong>
@@ -175,6 +177,24 @@
           <div class="ta-bar" role="progressbar" aria-valuenow={pct} aria-valuemin={0} aria-valuemax={100}>
             <div class="ta-fill" style:width="{pct}%"></div>
           </div>
+          <button
+            type="button"
+            class="ta-warp"
+            class:active={mpSkip.connected ? session.readyToSkip : warping}
+            aria-pressed={mpSkip.connected ? session.readyToSkip : warping}
+            onclick={() => session.toggleWarp()}
+            data-testid="timed-activity-warp"
+          >
+            {#if mpSkip.connected}
+              {mpSkip.fastForwardActive
+                ? 'Warping'
+                : session.readyToSkip
+                  ? `Waiting… (${mpSkip.skipStatus.skippableCount}/${mpSkip.skipStatus.required})`
+                  : 'Ready to Warp'}
+            {:else}
+              {warping ? 'Warping 60m/s' : 'Warp'}
+            {/if}
+          </button>
           <button type="button" class="ta-cancel" onclick={() => session.cancelTimedActivity()} data-testid="timed-activity-cancel"> Cancel </button>
         </div>
       {/if}
@@ -202,6 +222,64 @@
           {/each}
         </div>
       {/if}
+      <div class="queue-strip" data-testid="task-queue-strip">
+        <div class="q-head">
+          <button type="button" class="q-toggle" onclick={() => (queueExpanded = !queueExpanded)}>
+            Queue ({session.taskQueue.items.length}/{session.taskQueue.maxItems}) {queueExpanded ? '▾' : '▸'}
+          </button>
+          {#if session.taskQueue.pausedReason}
+            <span class="q-paused" data-testid="task-queue-paused">{session.taskQueue.pausedReason}</span>
+          {/if}
+          <button
+            type="button"
+            class="q-chip"
+            class:active={session.taskQueue.loop}
+            aria-pressed={session.taskQueue.loop}
+            onclick={() => session.toggleQueueLoop()}
+          >
+            Loop
+          </button>
+          <button
+            type="button"
+            class="q-chip"
+            class:active={session.taskQueue.autoWarp}
+            aria-pressed={session.taskQueue.autoWarp}
+            onclick={() => session.toggleQueueAutoWarp()}
+          >
+            Auto-warp
+          </button>
+          {#if !session.taskQueue.items.length}
+            <button type="button" class="q-chip preset" onclick={() => session.startWorkLoop()} data-testid="task-queue-work-loop">
+              Work Loop
+            </button>
+          {:else}
+            <button type="button" class="q-chip" onclick={() => session.clearTaskQueue()}>Clear</button>
+          {/if}
+        </div>
+        {#if queueExpanded && session.taskQueue.items.length > 0}
+          <div class="q-items">
+            {#each session.taskQueue.items as item, idx (item.id)}
+              <span class="q-item">
+                <span>{idx + 1}. {item.label}</span>
+                {#if item.meta}<small>{item.meta}</small>{/if}
+                <button type="button" class="q-act" aria-label={`Move ${item.label} up`} disabled={idx === 0} onclick={() => session.moveQueuedTask(item.id, -1)}>
+                  ↑
+                </button>
+                <button
+                  type="button"
+                  class="q-act"
+                  aria-label={`Move ${item.label} down`}
+                  disabled={idx === session.taskQueue.items.length - 1}
+                  onclick={() => session.moveQueuedTask(item.id, 1)}
+                >
+                  ↓
+                </button>
+                <button type="button" class="q-act" aria-label={`Remove ${item.label}`} onclick={() => session.removeQueuedTask(item.id)}>×</button>
+              </span>
+            {/each}
+          </div>
+        {/if}
+      </div>
     </div>
   {/if}
   <div class="chrome-wrap" inert={modalOpen} aria-hidden={modalOpen ? 'true' : undefined}>
@@ -348,6 +426,21 @@
     background: var(--sodium);
     transition: width 0.2s linear;
   }
+  .ta-warp {
+    border: 1px solid rgba(56, 189, 248, 0.5);
+    border-radius: 6px;
+    background: rgba(56, 189, 248, 0.16);
+    color: #e0f2fe;
+    padding: 0.15rem 0.55rem;
+    font-size: 0.72rem;
+    font-weight: 700;
+    cursor: pointer;
+  }
+  .ta-warp.active {
+    background: #fbbf24;
+    color: #0f172a;
+    border-color: #fbbf24;
+  }
   .ta-cancel {
     border: 1px solid rgba(255, 255, 255, 0.25);
     border-radius: 6px;
@@ -356,6 +449,76 @@
     padding: 0.15rem 0.5rem;
     font-size: 0.72rem;
     cursor: pointer;
+  }
+  .queue-strip {
+    width: 100%;
+    display: flex;
+    flex-direction: column;
+    gap: 0.28rem;
+    padding-top: 0.22rem;
+    border-top: 1px solid rgba(148, 163, 184, 0.2);
+  }
+  .q-head,
+  .q-items {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 0.35rem;
+  }
+  .q-toggle,
+  .q-chip {
+    border: 1px solid rgba(148, 163, 184, 0.35);
+    border-radius: 999px;
+    background: rgba(255, 255, 255, 0.08);
+    color: #e2e8f0;
+    padding: 0.1rem 0.48rem;
+    font-size: 0.7rem;
+    font-weight: 600;
+    cursor: pointer;
+  }
+  .q-chip.active {
+    background: rgba(56, 189, 248, 0.28);
+    border-color: rgba(56, 189, 248, 0.7);
+    color: #f8fafc;
+  }
+  .q-chip.preset {
+    background: rgba(34, 197, 94, 0.2);
+    border-color: rgba(34, 197, 94, 0.5);
+    color: #dcfce7;
+  }
+  .q-paused {
+    padding: 0.08rem 0.45rem;
+    border-radius: 999px;
+    background: rgba(245, 158, 11, 0.26);
+    border: 1px solid rgba(245, 158, 11, 0.55);
+    color: #fde68a;
+    font-size: 0.69rem;
+    font-weight: 700;
+  }
+  .q-item {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.24rem;
+    padding: 0.1rem 0.4rem;
+    border-radius: 6px;
+    background: rgba(255, 255, 255, 0.1);
+    font-size: 0.7rem;
+  }
+  .q-item small {
+    opacity: 0.7;
+    font-size: 0.65rem;
+  }
+  .q-act {
+    border: 0;
+    background: transparent;
+    color: #cbd5e1;
+    padding: 0 0.16rem;
+    font-size: 0.72rem;
+    cursor: pointer;
+  }
+  .q-act:disabled {
+    opacity: 0.3;
+    cursor: default;
   }
   .skip-peer {
     padding: 0.1rem 0.42rem;

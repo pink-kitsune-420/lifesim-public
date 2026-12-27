@@ -66,6 +66,18 @@
     });
   }
 
+  const queueFull = $derived(session.taskQueue.items.length >= session.taskQueue.maxItems);
+
+  async function queueAction() {
+    if (!allowed || queueFull) return;
+    session.enqueueAction({
+      key: option.key,
+      label,
+      actionId: option.actionId,
+      ...(option.minutes > 0 ? { meta: fmtDuration(option.minutes) } : {}),
+    });
+  }
+
   async function goToTarget() {
     const target = locGate.travelTarget;
     if (!target || !session.game) return;
@@ -155,6 +167,16 @@
   {/if}
   {#if allowed && !shortcut && pinning}
     <button
+      type="button"
+      class="queue-add"
+      data-testid="option-queue-add"
+      disabled={queueFull}
+      title={queueFull ? 'Task queue is full (6 max)' : `Add ${label} to queue`}
+      onclick={() => void queueAction()}
+    >
+      + Queue
+    </button>
+    <button
       class="star"
       class:on={pinned}
       aria-pressed={pinned}
@@ -206,5 +228,25 @@
   }
   .go-to:hover {
     border-color: var(--sodium);
+  }
+  .queue-add {
+    flex: none;
+    min-height: var(--btn-min-h, 2.2rem);
+    padding: 0 0.5rem;
+    font-size: var(--t-xs);
+    font-weight: 700;
+    border-radius: 9px;
+    border: 1px solid var(--line);
+    background: transparent;
+    color: var(--paper);
+    cursor: pointer;
+    white-space: nowrap;
+  }
+  .queue-add:hover:enabled {
+    border-color: var(--sodium);
+  }
+  .queue-add:disabled {
+    opacity: 0.4;
+    cursor: default;
   }
 </style>

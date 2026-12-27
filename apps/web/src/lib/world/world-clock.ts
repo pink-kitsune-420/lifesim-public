@@ -38,7 +38,7 @@ export function defaultWorldClockConfig(): WorldClockConfig {
     rateMultiplier: 1,
     paused: false,
     realTimeInText: false,
-    autoSkipWhenSleepingOrWorking: true,
+    autoSkipWhenSleepingOrWorking: false,
   };
 }
 

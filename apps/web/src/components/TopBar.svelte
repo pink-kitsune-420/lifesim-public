@@ -288,6 +288,28 @@
         </div>
       {/if}
     </div>
+    {#if session.isLiveClockActive() && (!session.multiplayerMirror || mpClock.isHost)}
+      <div class="speed-pill" role="group" aria-label="Time speed" data-testid="topbar-speed-pill">
+        {#each [0, 1, 2, 5] as rate (rate)}
+          {@const isPaused = session.multiplayerMirror ? mpClock.paused : session.clockConfig.paused || session.clockConfig.rateMultiplier === 0}
+          {@const curRate = session.multiplayerMirror ? mpClock.rateMultiplier : session.clockConfig.rateMultiplier}
+          {@const active = rate === 0 ? isPaused : !isPaused && curRate === rate}
+          <button
+            type="button"
+            class="spd-btn"
+            class:active
+            aria-pressed={active}
+            aria-label={rate === 0 ? 'Pause time' : `Set speed ${rate}x`}
+            onclick={() =>
+              session.multiplayerMirror
+                ? worldMultiplayer.sendHostClockControl(rate === 0 ? { paused: true } : { paused: false, rateMultiplier: rate })
+                : session.setClockConfig(rate === 0 ? { paused: true } : { paused: false, rateMultiplier: rate })}
+          >
+            {rate === 0 ? '⏸' : `${rate}x`}
+          </button>
+        {/each}
+      </div>
+    {/if}
     <span class="day" data-testid={clockOpen ? undefined : 'topbar-day'}>{v.day}</span>
     {#if v.weather}
       <span class="weather" title={v.weather.line}><strong>{v.season ? `${v.season} · ` : ''}{v.weather.label}</strong></span>
@@ -605,6 +627,43 @@
   .caret {
     font-size: 0.7rem;
     opacity: 0.8;
+  }
+  .speed-pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 1px;
+    padding: 2px;
+    border-radius: var(--r-pill);
+    background: rgb(255 255 255 / 0.22);
+    border: 1px solid color-mix(in srgb, var(--ink-on-accent) 20%, transparent);
+    flex: none;
+  }
+  .spd-btn {
+    min-width: 1.75rem;
+    height: 1.6rem;
+    padding: 0 0.36rem;
+    border: 0;
+    border-radius: var(--r-pill);
+    background: transparent;
+    color: inherit;
+    font-size: 0.7rem;
+    font-weight: 700;
+    line-height: 1;
+    cursor: pointer;
+  }
+  .spd-btn:hover {
+    background: rgb(255 255 255 / 0.26);
+  }
+  .spd-btn.active {
+    background: var(--sunken);
+    color: var(--paper);
+  }
+  @media (max-width: 600px) {
+    .spd-btn {
+      min-width: 1.45rem;
+      padding: 0 0.24rem;
+      font-size: 0.65rem;
+    }
   }
   .day {
     font-weight: 700;
