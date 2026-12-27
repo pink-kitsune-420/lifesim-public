@@ -1197,26 +1197,44 @@ export class GroundLayerCache2D {
     const { x: x1, z: zBottom } = unproject(pOff, width + pad * 2, height + pad * 2);
     const whole = (v: number) => Math.round(v * dpr) / dpr;
 
-    for (const layer of [0, 1]) {
-      for (const c of chunks) {
-        c.ground.forEach((p, i) => {
-          if ((i === 0) !== (layer === 0)) return;
-          off.fillStyle = hue(look.style, p.c);
-          if (p.s === 'poly' && p.pts) {
-            off.beginPath();
-            p.pts.forEach(([a, b], k) => (k ? off.lineTo(px(pOff, a), py(pOff, 0, b)) : off.moveTo(px(pOff, a), py(pOff, 0, b))));
-            off.fill();
-            return;
-          }
-          if (p.x + p.w / 2 < x0 || p.x - p.w / 2 > x1 || p.z + p.d / 2 < zTop || p.z - p.d / 2 > zBottom) return;
-          const left = px(pOff, p.x - p.w / 2);
-          const top = py(pOff, 0, p.z - p.d / 2);
-          const wide = p.w * pOff.s;
-          const deep = p.d * pOff.s * pOff.kz;
-          if (p.w > 1.5 && p.d > 1.5) off.fillRect(whole(left), whole(top), whole(left + wide) - whole(left), whole(top + deep) - whole(top));
-          else off.fillRect(left, top, wide + 0.6, deep + 0.6);
-        });
+    for (const c of chunks) {
+      const p = c.ground[0];
+      if (!p) continue;
+      off.fillStyle = hue(look.style, p.c);
+      if (p.s === 'poly' && p.pts) {
+        off.beginPath();
+        p.pts.forEach(([a, b], k) => (k ? off.lineTo(px(pOff, a), py(pOff, 0, b)) : off.moveTo(px(pOff, a), py(pOff, 0, b))));
+        off.fill();
+        continue;
       }
+      if (p.x + p.w / 2 < x0 || p.x - p.w / 2 > x1 || p.z + p.d / 2 < zTop || p.z - p.d / 2 > zBottom) continue;
+      const left = px(pOff, p.x - p.w / 2);
+      const top = py(pOff, 0, p.z - p.d / 2);
+      const wide = p.w * pOff.s;
+      const deep = p.d * pOff.s * pOff.kz;
+      if (p.w > 1.5 && p.d > 1.5) off.fillRect(whole(left), whole(top), whole(left + wide) - whole(left), whole(top + deep) - whole(top));
+      else off.fillRect(left, top, wide + 0.6, deep + 0.6);
+    }
+    const overlays: PropPart[] = [];
+    for (const c of chunks) {
+      for (let i = 1; i < c.ground.length; i++) overlays.push(c.ground[i]!);
+    }
+    overlays.sort((a, b) => a.y - b.y);
+    for (const p of overlays) {
+      off.fillStyle = hue(look.style, p.c);
+      if (p.s === 'poly' && p.pts) {
+        off.beginPath();
+        p.pts.forEach(([a, b], k) => (k ? off.lineTo(px(pOff, a), py(pOff, 0, b)) : off.moveTo(px(pOff, a), py(pOff, 0, b))));
+        off.fill();
+        continue;
+      }
+      if (p.x + p.w / 2 < x0 || p.x - p.w / 2 > x1 || p.z + p.d / 2 < zTop || p.z - p.d / 2 > zBottom) continue;
+      const left = px(pOff, p.x - p.w / 2);
+      const top = py(pOff, 0, p.z - p.d / 2);
+      const wide = p.w * pOff.s;
+      const deep = p.d * pOff.s * pOff.kz;
+      if (p.w > 1.5 && p.d > 1.5) off.fillRect(whole(left), whole(top), whole(left + wide) - whole(left), whole(top + deep) - whole(top));
+      else off.fillRect(left, top, wide + 0.6, deep + 0.6);
     }
     if (hasDeckGround) {
       off.save();
@@ -1400,27 +1418,48 @@ export function paintStreetGround(
     !hilly.length &&
     !adrift &&
     !!groundCache?.draw(ctx, flat, proj, look, width, height, turn, depth, focus, under, view, here?.deck?.length !== 0);
+  const drawOverlaySlabs = (list: readonly OutdoorChunk[]) => {
+    const slabs: PropPart[] = [];
+    for (const c of list) {
+      for (let i = 1; i < c.ground.length; i++) slabs.push(c.ground[i]!);
+    }
+    slabs.sort((a, b) => a.y - b.y);
+    for (const p of slabs) {
+      ctx.fillStyle = hue(look.style, p.c);
+      if (p.s === 'poly' && p.pts) {
+        ctx.beginPath();
+        p.pts.forEach(([a, b], k) => (k ? ctx.lineTo(px(proj, a), py(proj, 0, b)) : ctx.moveTo(px(proj, a), py(proj, 0, b))));
+        ctx.fill();
+        continue;
+      }
+      if (p.x + p.w / 2 < x0 || p.x - p.w / 2 > x1 || p.z + p.d / 2 < Math.max(zTop, zFar) || p.z - p.d / 2 > zBottom) continue;
+      const [left, top] = [px(proj, p.x - p.w / 2), py(proj, 0, p.z - p.d / 2)];
+      const [wide, deep] = [p.w * proj.s, p.d * proj.s * proj.kz];
+      if (p.w > 1.5 && p.d > 1.5) ctx.fillRect(whole(left), whole(top), whole(left + wide) - whole(left), whole(top + deep) - whole(top));
+      else ctx.fillRect(left, top, wide + 0.6, deep + 0.6);
+    }
+  };
   if (!usedGroundCache) {
-    if (spin) paintGroundSpun(ctx, flat, proj, spin, look);
-    else
-      for (const layer of [0, 1])
-        for (const c of flat)
-          c.ground.forEach((p, i) => {
-            if ((i === 0) !== (layer === 0)) return;
-            ctx.fillStyle = hue(look.style, p.c);
-            if (p.s === 'poly' && p.pts) {
-              ctx.beginPath();
-              p.pts.forEach(([a, b], k) => (k ? ctx.lineTo(px(proj, a), py(proj, 0, b)) : ctx.moveTo(px(proj, a), py(proj, 0, b))));
-              ctx.fill();
-              return;
-            }
-            if (p.x + p.w / 2 < x0 || p.x - p.w / 2 > x1 || p.z + p.d / 2 < Math.max(zTop, zFar) || p.z - p.d / 2 > zBottom) return;
-            const [left, top] = [px(proj, p.x - p.w / 2), py(proj, 0, p.z - p.d / 2)];
-            const [wide, deep] = [p.w * proj.s, p.d * proj.s * proj.kz];
-            // Whole pixels, so that one tile's pavement doesn't show as a line across the road that goes on in the next.
-            if (p.w > 1.5 && p.d > 1.5) ctx.fillRect(whole(left), whole(top), whole(left + wide) - whole(left), whole(top + deep) - whole(top));
-            else ctx.fillRect(left, top, wide + 0.6, deep + 0.6);
-          });
+    if (spin) paintGroundSpun(ctx, chunks, proj, spin, look);
+    else {
+      for (const c of flat) {
+        const p = c.ground[0];
+        if (!p) continue;
+        ctx.fillStyle = hue(look.style, p.c);
+        if (p.s === 'poly' && p.pts) {
+          ctx.beginPath();
+          p.pts.forEach(([a, b], k) => (k ? ctx.lineTo(px(proj, a), py(proj, 0, b)) : ctx.moveTo(px(proj, a), py(proj, 0, b))));
+          ctx.fill();
+          continue;
+        }
+        if (p.x + p.w / 2 < x0 || p.x - p.w / 2 > x1 || p.z + p.d / 2 < Math.max(zTop, zFar) || p.z - p.d / 2 > zBottom) continue;
+        const [left, top] = [px(proj, p.x - p.w / 2), py(proj, 0, p.z - p.d / 2)];
+        const [wide, deep] = [p.w * proj.s, p.d * proj.s * proj.kz];
+        if (p.w > 1.5 && p.d > 1.5) ctx.fillRect(whole(left), whole(top), whole(left + wide) - whole(left), whole(top + deep) - whole(top));
+        else ctx.fillRect(left, top, wide + 0.6, deep + 0.6);
+      }
+      drawOverlaySlabs(chunks);
+    }
     for (const layer of [1, 2] as const) for (const c of hilly) paintLand(ctx, c.land!, layer, view, proj.s, width, height, look.style);
     // The strokes or the pigment of the ground itself, in the world's own metres so that it stays put.
     ctx.save();

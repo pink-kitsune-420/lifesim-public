@@ -300,9 +300,21 @@ export class StreetScene {
 
   private build(c: OutdoorChunk): void {
     const group = new THREE.Group();
-    const ground = c.land
-      ? buildLandMesh(c.land, this.mats.solid, this.mats.hue)
-      : buildPartsMesh([{ parts: c.ground, x: 0, y: 0, z: 0 }], this.mats, { shadows: false, ink: false, detail: this.meshDetail });
+    let ground: THREE.Object3D;
+    if (c.land) {
+      const landMesh = buildLandMesh(c.land, this.mats.solid, this.mats.hue);
+      if (c.ground.length > 1) {
+        const overlayParts = c.ground.slice(1).map((p) => ({ ...p, y: p.y + c.land!.patch.at(p.x, p.z) }));
+        const gGroup = new THREE.Group();
+        gGroup.add(landMesh);
+        gGroup.add(buildPartsMesh([{ parts: overlayParts, x: 0, y: 0, z: 0 }], this.mats, { shadows: false, ink: false, detail: this.meshDetail }));
+        ground = gGroup;
+      } else {
+        ground = landMesh;
+      }
+    } else {
+      ground = buildPartsMesh([{ parts: c.ground, x: 0, y: 0, z: 0 }], this.mats, { shadows: false, ink: false, detail: this.meshDetail });
+    }
     group.add(ground);
     // Spatial 64m sub-bucketing for loose props so camera & shadow frustum culling drop off-screen cells.
     const looseCells = new Map<string, { shadowed: OutdoorObject[]; unshadowed: OutdoorObject[] }>();

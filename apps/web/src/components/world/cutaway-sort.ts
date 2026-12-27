@@ -1,3 +1,4 @@
+import { plinthOf } from '../../lib/world/house-parts';
 import type { PropPart } from '../../lib/world/prop-parts';
 
 export const WALL_SHELL_T = 0.22;
@@ -83,11 +84,12 @@ function groupBounds(
  * floor slabs/rugs always sit cleanly above lower walls and below upper-storey content.
  */
 export function decomposeCutawayLayers(
-  o: { x: number; y: number; z: number; w: number; d: number; blueprint?: { storeyH: number } },
+  o: { x: number; y: number; z: number; w: number; d: number; houseFall?: number; blueprint?: { storeyH: number } },
   cut: { behind: readonly PropPart[]; front: readonly PropPart[]; level: number },
   underfoot: number,
 ): DecomposedCutaway {
   const storeyH = o.blueprint?.storeyH ?? 2.8;
+  const baseH = plinthOf(o.houseFall ?? 0);
   const allParts = [...cut.behind, ...cut.front];
   const floorParts: PropPart[] = [];
   const upperFloorGroups: CutawayPartGroup[] = [];
@@ -120,7 +122,7 @@ export function decomposeCutawayLayers(
   for (const p of allParts) {
     const hl = p.houseLayer;
     const lv = hl?.level ?? 0;
-    const floorTopY = 0.3 + lv * storeyH;
+    const floorTopY = baseH + lv * storeyH;
 
     if (hl?.role === 'base') {
       floorParts.push(p);
@@ -204,15 +206,19 @@ export function decomposeCutawayLayers(
       } else if (side === 'w') {
         minX = o.x - o.w / 2;
         maxX = o.x - o.w / 2 + WALL_SHELL_T;
+        minZ = Math.min(maxZ - 0.05, minZ + 0.04);
+        maxZ = Math.max(minZ + 0.05, maxZ - 0.04);
       } else if (side === 'e') {
         minX = o.x + o.w / 2 - WALL_SHELL_T;
         maxX = o.x + o.w / 2;
+        minZ = Math.min(maxZ - 0.05, minZ + 0.04);
+        maxZ = Math.max(minZ + 0.05, maxZ - 0.04);
       }
     }
     if (o.blueprint) {
-      minY = Math.max(minY, o.y + 0.3 + lv * storeyH);
+      minY = Math.max(minY, o.y + baseH + lv * storeyH);
       if (lv < cut.level) {
-        maxY = Math.min(maxY, o.y + 0.3 + (lv + 1) * storeyH - 0.1);
+        maxY = Math.min(maxY, o.y + baseH + (lv + 1) * storeyH - 0.1);
       }
     }
     wallGroups.push({

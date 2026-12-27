@@ -7,7 +7,7 @@ import type { OpenWorld } from './open-world';
 import { TURBINE, turbineBlades } from './power-props';
 import type { PropPart } from './prop-parts';
 import { rocketFlightPlumeParts, rocketVehicleParts } from './rocket-props';
-import { buildTrainConsistParts } from './rail-props';
+import { buildTrainCarSpecs, type TrainCarSpec } from './rail-props';
 import type { StreetMover } from './street-traffic';
 
 // What moves at a power station: the blades of the turbines, and what comes out of the chimneys and the cooling towers.
@@ -24,7 +24,7 @@ const FROM: Partial<Record<string, { up: number; out: number; c: string; model: 
 };
 const puff = (r: number, c: string): PropPart => ({ s: 'ball', x: 0, y: -r / 2, z: 0, w: r, h: r, d: r, c });
 
-const TRAIN_MODEL_CACHE = new Map<string, PropPart[]>();
+const TRAIN_CAR_CACHE = new Map<string, TrainCarSpec[]>();
 const RAIL_CYCLE_S = 42;
 const RAIL_STOP_S = 5;
 
@@ -49,23 +49,27 @@ function railMovers(open: OpenWorld, x: number, z: number, seconds: number): Str
       tx = midX + (endX - midX) * (u * u);
     }
     if (Math.hypot(tx - x, rc.z - z) > SEEN) continue;
-    let parts = TRAIN_MODEL_CACHE.get(rc.era);
-    if (!parts) TRAIN_MODEL_CACHE.set(rc.era, (parts = buildTrainConsistParts(rc.era)));
-    out.push({
-      id: `train:${c.key}`,
-      model: `train:${rc.era}`,
-      x: tx,
-      y: open.groundAt(tx, rc.z),
-      z: rc.z,
-      yawRad: 0,
-      w: 26,
-      d: 2.3,
-      h: 3.4,
-      parts,
-    });
+    let cars = TRAIN_CAR_CACHE.get(rc.era);
+    if (!cars) TRAIN_CAR_CACHE.set(rc.era, (cars = buildTrainCarSpecs(rc.era)));
+    for (const car of cars) {
+      const cx = tx + car.offsetX;
+      out.push({
+        id: `train:${c.key}:${car.carId}`,
+        model: `train:${rc.era}:${car.carId}`,
+        x: cx,
+        y: open.groundAt(cx, rc.z),
+        z: rc.z,
+        yawRad: 0,
+        w: car.w,
+        d: car.d,
+        h: car.h,
+        parts: car.parts,
+      });
+    }
     // Rising white steam puffs above the locomotive chimney for industrial & steampunk trains
     if (rc.era === 'industrial' || rc.era === 'steampunk') {
       const stackX = tx + 11.35;
+      const baseY = open.groundAt(stackX, rc.z);
       for (let i = 0; i < 4; i++) {
         const k = (seconds * 0.55 + i / 4) % 1;
         const size = (0.42 + k * 1.45) * Math.min(1, k * 6 + 0.35) * Math.min(1, (1 - k) / 0.25);
@@ -73,7 +77,7 @@ function railMovers(open: OpenWorld, x: number, z: number, seconds: number): Str
           id: `train-steam:${c.key}:${i}`,
           model: 'puff:steam',
           x: stackX - k * 4.5,
-          y: 3.6 + k * 4.8,
+          y: baseY + 3.6 + k * 4.8,
           z: rc.z + Math.sin(i * 2.1 + seconds) * k * 0.45,
           yawRad: 0,
           w: size,

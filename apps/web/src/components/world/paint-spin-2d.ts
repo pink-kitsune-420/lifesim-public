@@ -659,22 +659,28 @@ export function paintObjectSpun(ctx: CanvasRenderingContext2D, o: OutdoorObject,
   ctx.restore();
 }
 
-/** The ground of the street, in floor metres. */
+/** The ground of the street, in floor metres (overlay slabs sorted by ascending elevation `y`). */
 export function paintGroundSpun(ctx: CanvasRenderingContext2D, chunks: readonly OutdoorChunk[], proj: Projection2D, sp: Spin, look: PaintLook): void {
   ctx.save();
   onFloor(ctx, proj, sp);
   const seam = 0.6 / proj.s;
-  for (const layer of [0, 1])
-    for (const c of chunks)
-      c.ground.forEach((p, i) => {
-        if ((i === 0) !== (layer === 0)) return;
-        ctx.fillStyle = hue(look.style, p.c);
-        if (p.s === 'poly' && p.pts) {
-          ctx.beginPath();
-          p.pts.forEach(([a, b], k) => (k ? ctx.lineTo(a, b) : ctx.moveTo(a, b)));
-          ctx.fill();
-        } else ctx.fillRect(p.x - p.w / 2, p.z - p.d / 2, p.w + seam, p.d + seam);
-      });
+  const paintSlab = (p: PropPart) => {
+    ctx.fillStyle = hue(look.style, p.c);
+    if (p.s === 'poly' && p.pts) {
+      ctx.beginPath();
+      p.pts.forEach(([a, b], k) => (k ? ctx.lineTo(a, b) : ctx.moveTo(a, b)));
+      ctx.fill();
+    } else ctx.fillRect(p.x - p.w / 2, p.z - p.d / 2, p.w + seam, p.d + seam);
+  };
+  for (const c of chunks) {
+    if (!c.land && c.ground[0]) paintSlab(c.ground[0]);
+  }
+  const overlays: PropPart[] = [];
+  for (const c of chunks) {
+    for (let i = 1; i < c.ground.length; i++) overlays.push(c.ground[i]!);
+  }
+  overlays.sort((a, b) => a.y - b.y);
+  for (const p of overlays) paintSlab(p);
   ctx.restore();
 }
 
