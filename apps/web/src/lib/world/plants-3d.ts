@@ -35,7 +35,7 @@ class LeafWriter {
 const grey = (v: number): V3 => [v, v, v];
 
 /** A lumpy ball with leaves standing off it, a metre across. Darker underneath, where the light does not get. */
-function clump(cut: 'broad' | 'small', seed: number): THREE.BufferGeometry {
+function clump(cut: 'broad' | 'small', seed: number, detail: MeshDetailLevel = 'balanced'): THREE.BufferGeometry {
   const out = new LeafWriter();
   const lump = (v: V3): V3 => {
     const a = Math.atan2(v[2], v[0]);
@@ -43,13 +43,13 @@ function clump(cut: 'broad' | 'small', seed: number): THREE.BufferGeometry {
     return [v[0] * k, v[1] * k * (v[1] < 0 ? 0.9 : 1.04), v[2] * k];
   };
   const shadeAt = (y: number) => 0.7 + 0.42 * Math.max(0, Math.min(1, y + 0.5));
-  const ball = new THREE.IcosahedronGeometry(1, 1).getAttribute('position');
+  const ball = new THREE.IcosahedronGeometry(1, detail === 'high' ? 1 : 0).getAttribute('position');
   for (let i = 0; i < ball.count; i++) {
     const v: V3 = [ball.getX(i), ball.getY(i), ball.getZ(i)];
     const p = lump(v);
     out.point(p, v, grey(shadeAt(p[1]) * 0.93), 0.03);
   }
-  const n = cut === 'small' ? 64 : 48;
+  const n = detail === 'high' ? (cut === 'small' ? 64 : 48) : detail === 'low' ? (cut === 'small' ? 16 : 12) : cut === 'small' ? 32 : 24;
   const [long, wide] = cut === 'small' ? [0.15, 0.042] : [0.17, 0.066];
   for (let i = 0; i < n; i++) {
     // Evenly spread over the ball.
@@ -262,11 +262,13 @@ function writeBloom(out: LeafWriter, p: PropPart, x: number, y: number, z: numbe
   }
 }
 
+import type { MeshDetailLevel } from '../perf-presets';
+
 const shapes = new Map<string, THREE.BufferGeometry>();
 /** The shape a clump is drawn from. There are few, each turned a different way every time. */
-function shapeOf(cut: LeafCut, seed: number): { key: string; make: () => THREE.BufferGeometry } {
+function shapeOf(cut: LeafCut, seed: number, detail: MeshDetailLevel): { key: string; make: () => THREE.BufferGeometry } {
   const k = cut === 'broad' ? seed % 2 : 0;
-  return { key: `${cut}${k}`, make: () => (cut === 'needle' ? skirt(3) : clump(cut, 1.7 + k * 2.3)) };
+  return { key: `${cut}${k}:${detail}`, make: () => (cut === 'needle' ? skirt(3) : clump(cut, 1.7 + k * 2.3, detail)) };
 }
 
 export interface PlacedSoft {
@@ -276,7 +278,13 @@ export interface PlacedSoft {
   z: number;
 }
 /** Everything soft among some placed parts, as few meshes. */
-export function buildSoft(list: readonly PlacedSoft[], material: THREE.Material, hue: (hex: string) => string, shadows = true): THREE.Object3D[] {
+export function buildSoft(
+  list: readonly PlacedSoft[],
+  material: THREE.Material,
+  hue: (hex: string) => string,
+  shadows = true,
+  detail: MeshDetailLevel = 'balanced',
+): THREE.Object3D[] {
   const out: THREE.Object3D[] = [];
   const known = new Map<string, THREE.Color>();
   const colour = (hex: string) => {
@@ -295,7 +303,7 @@ export function buildSoft(list: readonly PlacedSoft[], material: THREE.Material,
     if (p.s === 'blades') writeBlades(loose, p, it.x + p.x, it.y + p.y, it.z + p.z, rgb(p.c), rgb(p.cap ?? p.c));
     else if (p.s === 'bloom') writeBloom(loose, p, it.x + p.x, it.y + p.y, it.z + p.z, rgb(p.c), rgb(p.cap ?? p.c));
     else {
-      const { key, make } = shapeOf(p.cut ?? 'broad', p.seed ?? 0);
+      const { key, make } = shapeOf(p.cut ?? 'broad', p.seed ?? 0, detail);
       let group = clumps.get(key);
       if (!group) {
         let shape = shapes.get(key);

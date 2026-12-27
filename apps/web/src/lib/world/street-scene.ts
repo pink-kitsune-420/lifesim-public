@@ -13,7 +13,11 @@ import { modularDoorSpecs, type ModularDoorSpec } from './modular-building';
 import type { OpenWorld, OutdoorChunk, OutdoorObject } from './open-world';
 import { buildPartsMesh, disposeParts, type WorldMaterials } from './prop-mesh';
 import { buildDoorLeafParts, type PropPart } from './prop-parts';
+import type { GroundCoverDensity, MeshDetailLevel } from '../perf-presets';
 import { rideLook, type RideSpec, type RideState } from './vehicles';
+
+/** Small outdoor prop kinds that don't need to cast real-time directional shadows. */
+const NO_SHADOW_KINDS = new Set(['street-lamp', 'gas-meter', 'gas-valve', 'hydrant', 'bin', 'water-stopcock', 'wire', 'flowers', 'grass']);
 
 /** How far around the player the street is built. */
 const DRAW_RANGE_M = 78;
@@ -134,6 +138,8 @@ export class StreetScene {
   private readonly nearMeshes = new Map<string, NearEntry>();
   private lodNearM = 14;
   private lodDisposeM = 24;
+  private drawRangeM = 66;
+  private meshDetail: MeshDetailLevel = 'balanced';
   private readonly far = new FarMountains();
   private readonly heavens = new Heavens();
   private readonly below: UnderWater;
@@ -146,6 +152,37 @@ export class StreetScene {
     this.lodNearM = safe;
     this.lodDisposeM = safe + 10;
     this.lastReveal = null;
+  }
+
+  /** Apply configurable rendering settings. Returns true if geometry chunks were invalidated and need rebuild. */
+  setRenderProfile(opts: { lodNearM?: number; drawRangeM?: number; meshDetail?: MeshDetailLevel; groundCover?: GroundCoverDensity }): boolean {
+    if (opts.lodNearM !== undefined) this.setLodProfile(opts.lodNearM);
+    if (opts.drawRangeM !== undefined) this.drawRangeM = Math.max(36, Math.min(96, opts.drawRangeM));
+    if (opts.groundCover !== undefined) this.cover.setDensity(opts.groundCover);
+    if (opts.meshDetail !== undefined && opts.meshDetail !== this.meshDetail) {
+      this.meshDetail = opts.meshDetail;
+      for (const b of this.chunks.values()) this.drop(b);
+      this.chunks.clear();
+      this.splitQuads = [];
+      for (const entry of this.nearMeshes.values()) {
+        this.group.remove(entry.group);
+        disposeParts(entry.group);
+        for (const dl of entry.doors) {
+          this.group.remove(dl.pivot);
+          disposeParts(dl.pivot);
+        }
+      }
+      this.nearMeshes.clear();
+      for (const cut of this.cutMeshes.values()) {
+        this.group.remove(cut.group);
+        disposeParts(cut.group);
+      }
+      this.cutMeshes.clear();
+      this.chunksVersion++;
+      this.lastReveal = null;
+      return true;
+    }
+    return false;
   }
 
   getStats(): { chunks: number; nearMeshes: number; splitQuads: number } {
@@ -170,7 +207,7 @@ export class StreetScene {
       for (const b of this.chunks.values()) this.drop(b);
       this.chunks.clear();
     }
-    const near = world.near(x, z, DRAW_RANGE_M);
+    const near = world.near(x, z, this.drawRangeM);
     for (const c of near) {
       const was = this.chunks.get(c.key);
       if (was?.of === c) continue;
@@ -180,7 +217,7 @@ export class StreetScene {
       // One chunk per frame once there is something to stand on, so driving stays smooth.
       break;
     }
-    const keep = new Set(world.near(x, z, DRAW_RANGE_M + 40).map((c) => c.key));
+    const keep = new Set(world.near(x, z, this.drawRangeM + 32).map((c) => c.key));
     for (const [key, built] of this.chunks) {
       if (keep.has(key)) continue;
       this.drop(built);
@@ -230,12 +267,22 @@ export class StreetScene {
     const group = new THREE.Group();
     const ground = c.land
       ? buildLandMesh(c.land, this.mats.solid, this.mats.hue)
-      : buildPartsMesh([{ parts: c.ground, x: 0, y: 0, z: 0 }], this.mats, { shadows: false, ink: false });
-    const loose = buildPartsMesh(
-      c.objects.filter((o) => o.kind !== 'building'),
-      this.mats,
-    );
-    group.add(ground, loose);
+      : buildPartsMesh([{ parts: c.ground, x: 0, y: 0, z: 0 }], this.mats, { shadows: false, ink: false, detail: this.meshDetail });
+    group.add(ground);
+    // Spatial 64m sub-bucketing for loose props so camera & shadow frustum culling drop off-screen cells.
+    const looseCells = new Map<string, { shadowed: OutdoorObject[]; unshadowed: OutdoorObject[] }>();
+    for (const o of c.objects) {
+      if (o.kind === 'building') continue;
+      const ck = `${Math.floor(o.x / 64)}:${Math.floor(o.z / 64)}`;
+      let cell = looseCells.get(ck);
+      if (!cell) looseCells.set(ck, (cell = { shadowed: [], unshadowed: [] }));
+      if (NO_SHADOW_KINDS.has(o.kind)) cell.unshadowed.push(o);
+      else cell.shadowed.push(o);
+    }
+    for (const cell of looseCells.values()) {
+      if (cell.shadowed.length) group.add(buildPartsMesh(cell.shadowed, this.mats, { detail: this.meshDetail }));
+      if (cell.unshadowed.length) group.add(buildPartsMesh(cell.unshadowed, this.mats, { shadows: false, detail: this.meshDetail }));
+    }
     const light = this.lamps.over(c.objects.filter((o) => o.kind === 'street-lamp' && !o.unlit));
     if (light) group.add(light);
     const quads: QuadBatch[] = [];
@@ -253,7 +300,7 @@ export class StreetScene {
         group.add(sign);
       }
       if (o.houseFall !== undefined && !o.lod) {
-        const mesh = buildPartsMesh([o], this.mats);
+        const mesh = buildPartsMesh([o], this.mats, { detail: this.meshDetail });
         modular.push({ o, mesh });
         group.add(mesh);
       } else {
@@ -276,12 +323,13 @@ export class StreetScene {
         minZ = Math.min(minZ, o.z - o.d / 2);
         maxZ = Math.max(maxZ, o.z + o.d / 2);
       }
-      const batch = buildPartsMesh(items, this.mats);
+      const batch = buildPartsMesh(items, this.mats, { detail: this.meshDetail });
       const hasFar = items.some((o) => !!o.lod?.far.length);
       const farBatch = hasFar
         ? buildPartsMesh(
             items.map((o) => (o.lod?.far.length ? { ...o, parts: o.lod.far } : o)),
             this.mats,
+            { shadows: false, ink: false, detail: 'low' },
           )
         : null;
       if (farBatch) {
@@ -391,7 +439,7 @@ export class StreetScene {
         const shell = o.lod.nearBuilder();
         const interior = o.lod.interiorBuilder ? o.lod.interiorBuilder().parts : [];
         const parts = interior.length ? [...shell, ...interior] : shell;
-        const group = buildPartsMesh([{ ...o, parts }], this.mats);
+        const group = buildPartsMesh([{ ...o, parts }], this.mats, { detail: this.meshDetail });
         group.visible = false;
         this.group.add(group);
         const doors: DoorLeafEntry[] = modularDoorSpecs(o).map((spec) => {
@@ -400,7 +448,7 @@ export class StreetScene {
           pivot.position.set(spec.hingeX, spec.y, spec.hingeZ);
           pivot.rotation.y = spec.closedYaw;
           pivot.matrixAutoUpdate = true;
-          const mesh = buildPartsMesh([{ x: 0, y: 0, z: 0, parts: leafParts }], this.mats);
+          const mesh = buildPartsMesh([{ x: 0, y: 0, z: 0, parts: leafParts }], this.mats, { detail: this.meshDetail });
           pivot.add(mesh);
           pivot.visible = false;
           this.group.add(pivot);
@@ -432,7 +480,7 @@ export class StreetScene {
             this.group.remove(prev.group);
             disposeParts(prev.group);
           }
-          const cutGroup = buildPartsMesh([{ ...o, parts: [...cut.behind, ...cut.front] }], this.mats);
+          const cutGroup = buildPartsMesh([{ ...o, parts: [...cut.behind, ...cut.front] }], this.mats, { detail: this.meshDetail });
           this.group.add(cutGroup);
           this.cutMeshes.set(o.id, { key: cut.key, group: cutGroup });
         }
@@ -485,7 +533,7 @@ export class StreetScene {
           const ig = new THREE.Group();
           const inds: { o: OutdoorObject; mesh: THREE.Group }[] = [];
           for (const o of q.items) {
-            const mesh = buildPartsMesh([o], this.mats);
+            const mesh = buildPartsMesh([o], this.mats, { detail: this.meshDetail });
             inds.push({ o, mesh });
             ig.add(mesh);
           }
@@ -561,7 +609,7 @@ export class StreetScene {
                 this.group.remove(prev.group);
                 disposeParts(prev.group);
               }
-              const cutGroup = buildPartsMesh([{ ...ind.o, parts: [...cut.behind, ...cut.front] }], this.mats);
+              const cutGroup = buildPartsMesh([{ ...ind.o, parts: [...cut.behind, ...cut.front] }], this.mats, { detail: this.meshDetail });
               this.group.add(cutGroup);
               this.cutMeshes.set(ind.o.id, { key: cut.key, group: cutGroup });
             }

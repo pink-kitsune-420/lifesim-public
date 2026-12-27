@@ -56,7 +56,7 @@
   import { typingIn } from '../lib/keys';
   import { session } from '../lib/session.svelte';
   import { perfProfiler } from '../lib/perf-profiler';
-  import { perfPresets } from '../lib/perf-presets';
+  import { perfPresets, type ShadowQuality } from '../lib/perf-presets';
   import { ui } from '../lib/ui.svelte';
   import type { ActivityStation } from '../lib/world/activity-stations';
   import { worldMultiplayer } from '../lib/world/multiplayer-client';
@@ -654,16 +654,63 @@
     return made;
   }
 
+  function resizeShadow(shadow: THREE.LightShadow, size: number) {
+    if (shadow.mapSize.x === size && shadow.mapSize.y === size) return;
+    shadow.mapSize.setScalar(size);
+    shadow.map?.dispose();
+    shadow.map = null;
+  }
+
+  let activeShadowQuality: ShadowQuality = 'medium';
+  function applyShadowQuality(quality: ShadowQuality) {
+    activeShadowQuality = quality;
+    if (!keyLight || !renderer) return;
+    if (quality === 'off') {
+      keyLight.shadow.autoUpdate = false;
+      keyLight.shadow.intensity = 0;
+      closeShade.light.shadow.autoUpdate = false;
+      closeShade.light.shadow.intensity = 0;
+      return;
+    }
+    keyLight.shadow.autoUpdate = true;
+    keyLight.shadow.intensity = 1;
+    if (quality === 'low') {
+      resizeShadow(keyLight.shadow, 512);
+      closeShade.light.shadow.autoUpdate = false;
+      closeShade.light.shadow.intensity = 0;
+    } else if (quality === 'medium') {
+      resizeShadow(keyLight.shadow, 1024);
+      closeShade.light.shadow.autoUpdate = false;
+      closeShade.light.shadow.intensity = 0;
+    } else {
+      resizeShadow(keyLight.shadow, slowGpuMode ? 1024 : 2048);
+      closeShade.light.shadow.intensity = 1;
+      resizeShadow(closeShade.light.shadow, 1024);
+    }
+  }
+
   function setSlowMode(on: boolean) {
     slowGpuMode = on;
     if (!keyLight || !renderer) return;
     // Cheaper shadows, not none: turning them off changes every shader and freezes the game while they rebuild.
-    for (const { shadow } of [keyLight, closeShade.light]) {
-      shadow.mapSize.setScalar(on ? 1024 : 2048);
-      shadow.map?.dispose();
-      shadow.map = null;
-    }
+    applyShadowQuality(activeShadowQuality);
   }
+
+  const unsubPerfPresets3D = perfPresets.subscribe(() => {
+    applyShadowQuality(perfPresets.profile.shadowQuality);
+    if (streetScene) {
+      if (
+        streetScene.setRenderProfile({
+          lodNearM: perfPresets.profile.lodNearM,
+          drawRangeM: perfPresets.profile.drawRangeM,
+          meshDetail: perfPresets.profile.meshDetail,
+          groundCover: perfPresets.profile.groundCover,
+        })
+      ) {
+        styleDirty = true;
+      }
+    }
+  });
 
   const worldLook = (): WorldLook => ({
     cel: activeRenderStyle.shading.toneBands > 0,
@@ -1461,6 +1508,7 @@
       keyLight.shadow.normalBias = 0.03;
       renderer.shadowMap.enabled = true;
       renderer.shadowMap.type = THREE.PCFShadowMap;
+      applyShadowQuality(perfPresets.profile.shadowQuality);
       scene.fog = new THREE.Fog('#151926', 399, 400);
       scene.add(hemiLight, keyLight, keyLight.target, rimLight, fillLight, ceilingLamp, closeShade.light, closeShade.light.target);
 
@@ -1841,7 +1889,10 @@
       if (fightFx.group.parent !== scene) scene.add(fightFx.group);
       stains3D.update(worldCtrl.getStains(), (x, z) => worldCtrl!.groundAt(x, z));
       if (stains3D.mesh.parent !== scene) scene.add(stains3D.mesh);
-      const falling = worldCtrl.isOutside && !worldCtrl.diving && !reducedMotionNow() ? weatherOver(session.game!.world)?.id : undefined;
+      const falling =
+        worldCtrl.isOutside && !worldCtrl.diving && !reducedMotionNow() && perfPresets.profile.weatherScale > 0
+          ? weatherOver(session.game!.world)?.id
+          : undefined;
       const skipRoof = (x: number, z: number) => worldCtrl!.getOpenWorld().underRoof(x, z);
       rain.update(
         falling === 'rain' ? { x: hub.x, y: worldCtrl.groundAt(hub.x, hub.z), z: hub.z } : null,
@@ -2056,7 +2107,16 @@
         showPeople(true, false);
       };
       if (streetScene) {
-        streetScene.setLodProfile(perfPresets.profile.lodNearM);
+        if (
+          streetScene.setRenderProfile({
+            lodNearM: perfPresets.profile.lodNearM,
+            drawRangeM: perfPresets.profile.drawRangeM,
+            meshDetail: perfPresets.profile.meshDetail,
+            groundCover: perfPresets.profile.groundCover,
+          })
+        ) {
+          styleDirty = true;
+        }
         const tRev0 = perfProfiler.begin('3d.reveal');
         if (
           streetScene.revealPlayer(camRes.activeCamera.position, tmpVecB.set(hub.x, hub.y + (focus ? 0.2 : 1), hub.z), {
@@ -2209,6 +2269,7 @@
 
   onDestroy(() => {
     clearBuildPreview();
+    unsubPerfPresets3D();
     unsubChoreo?.();
     unregChoreoProbe?.();
     cancelAnimationFrame(rafId);

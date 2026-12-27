@@ -4,6 +4,8 @@ import type { OpenWorld } from './open-world';
 import type { WorldMaterials } from './prop-mesh';
 import { speck } from './plants';
 
+import type { GroundCoverDensity } from '../perf-presets';
+
 /** How far from the player there are blades to see, and how far they walk before more is laid out. */
 const REACH = 26;
 const STRIDE = 4;
@@ -65,7 +67,15 @@ const SPECKS = ['#fbf9f0', '#f3cd36', '#d9a3c4', '#fbf9f0'];
 export class GroundCover3D {
   readonly group = new THREE.Group();
   private at: { x: number; z: number; open: OpenWorld; version: number } | null = null;
+  private density: GroundCoverDensity = 'reduced';
   private meshes: Record<Tuft['kind'], THREE.InstancedMesh>;
+
+  setDensity(mode: GroundCoverDensity): void {
+    if (this.density === mode) return;
+    this.density = mode;
+    this.group.visible = mode !== 'off';
+    this.at = null;
+  }
 
   constructor(private readonly mats: WorldMaterials) {
     this.group.name = 'world_ground_cover';
@@ -85,18 +95,23 @@ export class GroundCover3D {
   }
 
   update(open: OpenWorld, x: number, z: number): void {
+    if (this.density === 'off') return;
     const was = this.at;
     if (was && was.open === open && was.version === open.version && Math.hypot(was.x - x, was.z - z) < STRIDE) return;
     this.at = { x, z, open, version: open.version };
+    const reach = this.density === 'full' ? REACH : 18;
+    const reduced = this.density === 'reduced';
+    const caps: Record<Tuft['kind'], number> = reduced ? { grass: 2400, speckle: 250, litter: 700 } : { grass: MOST, speckle: 500, litter: 1500 };
     const [m, q, p, s, up, c] = [new THREE.Matrix4(), new THREE.Quaternion(), new THREE.Vector3(), new THREE.Vector3(), new THREE.Vector3(0, 1, 0), new THREE.Color()]; // prettier-ignore
     for (const mesh of Object.values(this.meshes)) mesh.count = 0;
-    coverIn(open, x - REACH, x + REACH, z - REACH, z + REACH, (t) => {
+    coverIn(open, x - reach, x + reach, z - reach, z + reach, (t) => {
+      if (reduced && (t.seed & 1) === 1) return;
       const away = Math.hypot(t.x - x, t.z - z);
-      if (away > REACH) return;
+      if (away > reach) return;
       const mesh = this.meshes[t.kind];
-      if (mesh.count >= mesh.instanceMatrix.count) return;
+      if (mesh.count >= caps[t.kind]) return;
       // Shorter toward the edge, so that none of it pops up.
-      const k = Math.min(1, (REACH - away) / 7);
+      const k = Math.min(1, (reach - away) / 7);
       q.setFromAxisAngle(up, speck(t.seed, 8) * 6.28);
       if (t.kind === 'litter') s.set(0.9, 1, 0.9).multiplyScalar(0.3 + k * 0.7);
       else s.set(0.8, t.h * k * 1.25, 0.8);

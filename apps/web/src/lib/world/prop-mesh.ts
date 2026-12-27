@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { buildSoft, leafShader, leafUniforms, type PlacedSoft } from './plants-3d';
+import type { MeshDetailLevel } from '../perf-presets';
 import { isSoft } from './plants';
 import { rockFaces, shade, type PropPart } from './prop-parts';
 import { surfaceShader } from './surface-3d';
@@ -115,8 +116,9 @@ class PartWriter {
     }
   }
 
-  cylinder(x: number, y: number, z: number, w: number, h: number, d: number, taper: number, ink: boolean) {
-    const n = Math.max(w, d) > 0.5 ? 18 : 10;
+  cylinder(x: number, y: number, z: number, w: number, h: number, d: number, taper: number, ink: boolean, detail: MeshDetailLevel = 'balanced') {
+    const n =
+      detail === 'high' ? (Math.max(w, d) > 0.5 ? 18 : 10) : detail === 'low' ? (Math.max(w, d) > 0.5 ? 10 : 6) : Math.max(w, d) > 0.5 ? 14 : 8;
     const mid: V3 = [x, y + h / 2, z];
     const slope = ((1 - taper) * w) / 2 / Math.max(0.01, h);
     const ring = (i: number, top: boolean): V3 => {
@@ -138,10 +140,10 @@ class PartWriter {
     }
   }
 
-  ball(x: number, y: number, z: number, w: number, h: number, d: number) {
+  ball(x: number, y: number, z: number, w: number, h: number, d: number, detail: MeshDetailLevel = 'balanced') {
     const mid: V3 = [x, y + h / 2, z];
-    const rows = w > 0.8 ? 8 : 6;
-    const cols = w > 0.8 ? 12 : 9;
+    const rows = detail === 'high' ? (w > 0.8 ? 8 : 6) : detail === 'low' ? (w > 0.8 ? 5 : 3) : w > 0.8 ? 6 : 4;
+    const cols = detail === 'high' ? (w > 0.8 ? 12 : 9) : detail === 'low' ? (w > 0.8 ? 8 : 5) : w > 0.8 ? 10 : 6;
     const n = (r: number, c: number): V3 => {
       const v = (r / rows) * Math.PI;
       const u = (c / cols) * Math.PI * 2;
@@ -157,9 +159,9 @@ class PartWriter {
   }
 
   /** A tapering bough, set over toward its tip. */
-  limb(x: number, y: number, z: number, p: PropPart) {
+  limb(x: number, y: number, z: number, p: PropPart, detail: MeshDetailLevel = 'balanced') {
     const [dx, dz] = p.lean ?? [0, 0];
-    const n = p.w > 0.12 ? 7 : 4;
+    const n = detail === 'high' ? (p.w > 0.12 ? 7 : 4) : detail === 'low' ? (p.w > 0.12 ? 4 : 3) : p.w > 0.12 ? 5 : 4;
     const [r0, r1] = [p.w / 2, (p.w * (p.taper ?? 1)) / 2];
     // Rings square to the way it grows.
     const len = Math.hypot(dx, p.h, dz) || 1;
@@ -355,9 +357,9 @@ export function createWorldMaterials(look: WorldLook): WorldMaterials {
 export function buildPartsMesh(
   items: readonly PlacedParts[],
   mats: WorldMaterials,
-  opts: { bevel?: number; shadows?: boolean; ink?: boolean; localSpace?: boolean } = {},
+  opts: { bevel?: number; shadows?: boolean; ink?: boolean; localSpace?: boolean; detail?: MeshDetailLevel } = {},
 ): THREE.Group {
-  const { bevel = 0, shadows = true, ink = true, localSpace = false } = opts;
+  const { bevel = 0, shadows = true, ink = true, localSpace = false, detail = 'balanced' } = opts;
   const solid = new PartWriter();
   const glow = new PartWriter();
   const glass = new PartWriter();
@@ -376,9 +378,9 @@ export function buildPartsMesh(
       const y = item.y + p.y;
       const z = item.z + p.z;
       if (p.s === 'box') out.box(x, y, z, p.w, p.h, p.d, bevel, lines);
-      else if (p.s === 'cyl') out.cylinder(x, y, z, p.w, p.h, p.d, p.taper ?? 1, lines);
-      else if (p.s === 'ball') out.ball(x, y, z, p.w, p.h, p.d);
-      else if (p.s === 'limb') out.limb(x, y, z, p);
+      else if (p.s === 'cyl') out.cylinder(x, y, z, p.w, p.h, p.d, p.taper ?? 1, lines, detail);
+      else if (p.s === 'ball') out.ball(x, y, z, p.w, p.h, p.d, detail);
+      else if (p.s === 'limb') out.limb(x, y, z, p, detail);
       else if (p.s === 'gable') out.gable(x, y, z, p.w, p.h, p.d, lines, p.across);
       else if (p.s === 'rock') out.rock(p, x, y, z, lines, (hex) => out.color(mats.hue(hex), colors));
       else if (p.pts) out.patch(p.pts, x, y, z);
@@ -390,7 +392,7 @@ export function buildPartsMesh(
     mesh.receiveShadow = true;
     group.add(mesh);
   }
-  if (soft.length) for (const m of buildSoft(soft, mats.leaf, mats.hue, shadows)) group.add(m);
+  if (soft.length) for (const m of buildSoft(soft, mats.leaf, mats.hue, shadows, detail)) group.add(m);
   if (glow.pos.length) group.add(new THREE.Mesh(glow.geometry(), mats.glow));
   if (glass.pos.length) {
     const gm = new THREE.Mesh(glass.geometry(), mats.glass);
