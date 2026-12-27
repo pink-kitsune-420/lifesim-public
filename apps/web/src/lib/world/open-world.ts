@@ -1,4 +1,5 @@
 import { justFell } from './tipping';
+import { SpatialGrid } from './spatial-grid';
 import { buildingHazardOverlays, brigadeRigParts } from './hazard-props';
 import { gatheringParts } from './gathering-props';
 import { ceremonyPropParts } from './ceremony-props';
@@ -2924,12 +2925,25 @@ function topOf(b: WorldAABB, x: number, z: number, ground: number): number {
   return base + b.roof.from + b.roof.rise * (1 - out);
 }
 
+interface IndexedBuilding {
+  o: OutdoorObject;
+  minX: number;
+  maxX: number;
+  minZ: number;
+  maxZ: number;
+}
+interface ChunkSpatialIndex {
+  solids: SpatialGrid<WorldAABB>;
+  modularBuildings: SpatialGrid<IndexedBuilding>;
+}
+
 /** Keeps the chunks near the player built, and answers what is solid there. */
 export class OpenWorld implements ChunkStreamer {
   readonly chunkSizeM = CHUNK_METRES;
   private readonly chunks = new Map<string, OutdoorChunk>();
   /** The same, with every tree that has ever stood there. */
   private readonly whole = new Map<string, OutdoorChunk>();
+  private readonly spatial = new WeakMap<OutdoorChunk, ChunkSpatialIndex>();
   private timber: ReturnType<typeof cutTrees> | null = null;
   private gathered: ReturnType<typeof picked> | null = null;
   private broken: ReturnType<typeof brokenThings> | null = null;
@@ -3114,26 +3128,79 @@ export class OpenWorld implements ChunkStreamer {
     }
     return false;
   }
+  private spatialOf(c: OutdoorChunk): ChunkSpatialIndex {
+    let idx = this.spatial.get(c);
+    if (!idx) {
+      const modular: IndexedBuilding[] = [];
+      for (let i = 0; i < c.objects.length; i++) {
+        const o = c.objects[i]!;
+        if (o.kind !== 'building' || !o.lod?.interiorBuilder) continue;
+        modular.push({
+          o,
+          minX: o.x - o.w / 2,
+          maxX: o.x + o.w / 2,
+          minZ: o.z - o.d / 2,
+          maxZ: o.z + o.d / 2,
+        });
+      }
+      idx = {
+        solids: new SpatialGrid(c.solids, 16),
+        modularBuildings: new SpatialGrid(modular, 16),
+      };
+      this.spatial.set(c, idx);
+    }
+    return idx;
+  }
+
+  private forEachChunkNear(x: number, z: number, rangeM: number, fn: (c: OutdoorChunk) => boolean | void): boolean {
+    const cy0 = Math.floor((z - rangeM) / CHUNK_METRES);
+    const cy1 = Math.floor((z + rangeM) / CHUNK_METRES);
+    const cx0 = Math.floor((x - rangeM) / CHUNK_METRES);
+    const cx1 = Math.floor((x + rangeM) / CHUNK_METRES);
+    for (let cy = cy0; cy <= cy1; cy++) {
+      for (let cx = cx0; cx <= cx1; cx++) {
+        if (fn(this.chunk(cx, cy)) === true) return true;
+      }
+    }
+    return false;
+  }
+
+  private forEachModularInteriorSolid(c: OutdoorChunk, x: number, z: number, pad: number, visitor: (b: WorldAABB) => boolean | void): boolean {
+    return this.spatialOf(c).modularBuildings.queryAABB(x - pad, x + pad, z - pad, z + pad, ({ o }) => {
+      if (o.solid || !o.lod?.interiorBuilder) return false;
+      if (Math.abs(x - o.x) > o.w / 2 + pad || Math.abs(z - o.z) > o.d / 2 + pad) return false;
+      const solids = o.lod.interiorBuilder().solids;
+      for (let i = 0; i < solids.length; i++) {
+        if (visitor(solids[i]!) === true) return true;
+      }
+      return false;
+    });
+  }
+
   buildingAt(x: number, z: number, y: number): { obj?: OutdoorObject; room: HouseRoomZone; rooms: readonly HouseRoomZone[] } | null {
-    for (const c of this.near(x, z, 24)) {
+    let found: { obj?: OutdoorObject; room: HouseRoomZone; rooms: readonly HouseRoomZone[] } | null = null;
+    this.forEachChunkNear(x, z, 24, (c) => {
       const hRooms = c.houseRooms ?? [];
       for (const r of hRooms) {
         if (x >= r.minX && x <= r.maxX && z >= r.minZ && z <= r.maxZ && Math.abs(y - r.floorY) < 1.8) {
-          return { room: r, rooms: hRooms.filter((hr) => hr.houseId === r.houseId) };
+          found = { room: r, rooms: hRooms.filter((hr) => hr.houseId === r.houseId) };
+          return true;
         }
       }
-      for (const o of c.objects) {
-        if (o.kind !== 'building' || !o.blueprint || !o.lod?.interiorBuilder) continue;
-        if (Math.abs(x - o.x) > o.w / 2 || Math.abs(z - o.z) > o.d / 2) continue;
+      return this.spatialOf(c).modularBuildings.queryAABB(x, x, z, z, ({ o }) => {
+        if (!o.blueprint || !o.lod?.interiorBuilder) return false;
+        if (Math.abs(x - o.x) > o.w / 2 || Math.abs(z - o.z) > o.d / 2) return false;
         const rooms = o.lod.interiorBuilder().rooms;
         for (const r of rooms) {
           if (x >= r.minX && x <= r.maxX && z >= r.minZ && z <= r.maxZ && Math.abs(y - (o.y + r.floorY)) < 2.1) {
-            return { obj: o, room: r, rooms };
+            found = { obj: o, room: r, rooms };
+            return true;
           }
         }
-      }
-    }
-    return null;
+        return false;
+      });
+    });
+    return found;
   }
   houseAt(x: number, z: number, y: number): HouseRoomZone | null {
     return this.buildingAt(x, z, y)?.room ?? null;
@@ -4647,32 +4714,20 @@ export class OpenWorld implements ChunkStreamer {
     return at ? { ...at, up: y - this.groundAt(at.x, at.z) } : null;
   }
 
-  private modularInteriorSolids(c: OutdoorChunk, x: number, z: number, pad: number): WorldAABB[] {
-    const out: WorldAABB[] = [];
-    for (const o of c.objects) {
-      if (o.kind !== 'building' || o.solid || !o.lod?.interiorBuilder) continue;
-      if (Math.abs(x - o.x) > o.w / 2 + pad || Math.abs(z - o.z) > o.d / 2 + pad) continue;
-      out.push(...o.lod.interiorBuilder().solids);
-    }
-    return out;
-  }
-
   /** The highest thing under a point that feet at `feet` could stand on: the ground, a rock, a roof, the bottom of a lake. */
   floorAt(x: number, z: number, feet: number): number {
     const ground = this.groundAt(x, z);
     let best = ground - this.sinkAt(x, z);
-    for (const c of this.near(x, z, 0.3)) {
-      for (const b of c.solids) {
-        if (x < b.minX - 0.1 || x > b.maxX + 0.1 || z < b.minZ - 0.1 || z > b.maxZ + 0.1) continue;
-        const top = topOf(b, x, z, ground);
-        if (top > best && top <= feet + STEP_UP) best = top;
-      }
-      for (const b of this.modularInteriorSolids(c, x, z, 0.25)) {
-        if (x < b.minX - 0.1 || x > b.maxX + 0.1 || z < b.minZ - 0.1 || z > b.maxZ + 0.1) continue;
-        const top = topOf(b, x, z, ground);
-        if (top > best && top <= feet + STEP_UP) best = top;
-      }
-    }
+    const check = (b: WorldAABB) => {
+      if (x < b.minX - 0.1 || x > b.maxX + 0.1 || z < b.minZ - 0.1 || z > b.maxZ + 0.1) return false;
+      const top = topOf(b, x, z, ground);
+      if (top > best && top <= feet + STEP_UP) best = top;
+      return false;
+    };
+    this.forEachChunkNear(x, z, 0.3, (c) => {
+      this.spatialOf(c).solids.queryAABB(x - 0.1, x + 0.1, z - 0.1, z + 0.1, check);
+      this.forEachModularInteriorSolid(c, x, z, 0.25, check);
+    });
     return best;
   }
 
@@ -4686,15 +4741,16 @@ export class OpenWorld implements ChunkStreamer {
     const ground = this.groundAt(x, z);
     let best = ground;
     const over = (b: WorldAABB) => {
-      if (x < b.minX - radius || x > b.maxX + radius || z < b.minZ - radius || z > b.maxZ + radius) return;
+      if (x < b.minX - radius || x > b.maxX + radius || z < b.minZ - radius || z > b.maxZ + radius) return false;
       best = Math.max(best, topOf(b, Math.max(b.minX, Math.min(b.maxX, x)), Math.max(b.minZ, Math.min(b.maxZ, z)), ground));
+      return false;
     };
     this.parked.forEach(over);
     this.traffic.forEach(over);
-    for (const c of this.near(x, z, radius + 0.1)) {
-      c.solids.forEach(over);
-      this.modularInteriorSolids(c, x, z, radius + 0.1).forEach(over);
-    }
+    this.forEachChunkNear(x, z, radius + 0.1, (c) => {
+      this.spatialOf(c).solids.queryAABB(x - radius, x + radius, z - radius, z + radius, over);
+      this.forEachModularInteriorSolid(c, x, z, radius + 0.1, over);
+    });
     return best;
   }
   /** Why something `long` metres from end to end can't come down there, or null. */
@@ -4923,12 +4979,14 @@ export class OpenWorld implements ChunkStreamer {
       return top > feet + STEP_UP && bot < feet + HEADROOM;
     };
     if (this.parked.some(inside) || this.traffic.some(inside)) return true;
-    for (const c of this.near(x, z, radius + 0.1)) {
-      if (c.solids.some(inside)) return true;
-      if (this.modularInteriorSolids(c, x, z, radius + 0.1).some(inside)) return true;
+    const hit = this.forEachChunkNear(x, z, radius + 0.1, (c) => {
+      if (this.spatialOf(c).solids.queryAABB(x - radius, x + radius, z - radius, z + radius, inside)) return true;
+      if (this.forEachModularInteriorSolid(c, x, z, radius + 0.1, inside)) return true;
       // Whoever is on dry land keeps clear of the edge.
       if (by === 'foot' && inWater(c.water, x, z, radius * 0.5) && !this.bridged(c, x, z, radius * 0.5)) return true;
-    }
+      return false;
+    });
+    if (hit) return true;
     if (by === 'boat') {
       // No part of it may touch the shore, a jetty or a bridge.
       for (let i = 0; i < 8; i++) {
@@ -4969,7 +5027,10 @@ export class OpenWorld implements ChunkStreamer {
         height <= topOf(b, x, z, ground)
       );
     };
-    return chunk.solids.some(hitsSolid) || this.modularInteriorSolids(chunk, x, z, 0.25).some(hitsSolid);
+    return (
+      this.spatialOf(chunk).solids.queryAABB(x - 0.15, x + 0.15, z - 0.15, z + 0.15, hitsSolid) ||
+      this.forEachModularInteriorSolid(chunk, x, z, 0.25, hitsSolid)
+    );
   }
 
   /** Move as far as possible toward a point, sliding along whatever is in the way. */

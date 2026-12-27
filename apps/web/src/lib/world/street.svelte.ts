@@ -173,6 +173,8 @@ export class StreetState {
   insideRoomId = $state<string | null>(null);
   insideRooms = $state.raw<readonly { id: string; name: string }[]>([]);
   private insideRoomsKey = '';
+  private insideRoomsSource: unknown = null;
+  private casterVer = -1;
   /** Out in the country: what this part is called. */
   area = $state<string | null>(null);
   /** Everything in reach, most relevant first. */
@@ -282,23 +284,27 @@ export class StreetState {
       if (this.insidePlaceId !== bPlaceId) this.insidePlaceId = bPlaceId;
       if (this.insidePlaceName !== bName) this.insidePlaceName = bName;
       if (this.insideRoomId !== bAt.room.roomId) this.insideRoomId = bAt.room.roomId;
-      const seenRooms = new Set<string>();
-      const list: { id: string; name: string }[] = [];
-      for (const r of bAt.rooms) {
-        if (seenRooms.has(r.roomId)) continue;
-        seenRooms.add(r.roomId);
-        list.push({ id: r.roomId, name: r.roomName });
-      }
-      const rKey = list.map((r) => `${r.id}:${r.name}`).join('|');
-      if (rKey !== this.insideRoomsKey) {
-        this.insideRoomsKey = rKey;
-        this.insideRooms = list;
+      if (bAt.rooms !== this.insideRoomsSource || this.insideRooms.length === 0) {
+        this.insideRoomsSource = bAt.rooms;
+        const seenRooms = new Set<string>();
+        const list: { id: string; name: string }[] = [];
+        for (const r of bAt.rooms) {
+          if (seenRooms.has(r.roomId)) continue;
+          seenRooms.add(r.roomId);
+          list.push({ id: r.roomId, name: r.roomName });
+        }
+        const rKey = list.map((r) => `${r.id}:${r.name}`).join('|');
+        if (rKey !== this.insideRoomsKey) {
+          this.insideRoomsKey = rKey;
+          this.insideRooms = list;
+        }
       }
     } else if (this.insidePlaceId !== null || this.insidePlaceName !== null || this.insideRoomId !== null || this.insideRooms.length > 0) {
       this.insidePlaceId = null;
       this.insidePlaceName = null;
       this.insideRoomId = null;
       this.insideRoomsKey = '';
+      this.insideRoomsSource = null;
       this.insideRooms = [];
     }
     this.build.update(ctrl);
@@ -333,8 +339,11 @@ export class StreetState {
     this.updateAdrift(ctrl);
     if (!this.everything) this.updateAir(ctrl);
     else if (this.diving !== ctrl.diving) this.diving = ctrl.diving;
-    const caster = spellsOf(game, game.player.id).length > 0;
-    if (this.caster !== caster) this.caster = caster;
+    if (this.casterVer !== session.version) {
+      this.casterVer = session.version;
+      const caster = spellsOf(game, game.player.id).length > 0;
+      if (this.caster !== caster) this.caster = caster;
+    }
     if (this.atWork && !this.busy && !session.timedActivity) this.atWork = false;
     if (this.atWork) ctrl.keepAtIt();
     this.fight.update(ctrl);
