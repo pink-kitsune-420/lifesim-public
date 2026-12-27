@@ -4,6 +4,7 @@ import { BUNDLED_MODS, DEFAULT_MODS, currentRoomOf, enterRoom, floorplanOfPlace,
 import { interactablesNear } from '../src/lib/world/interactables';
 import { recordWorldPosition, WorldController } from '../src/lib/world/world-controller';
 import { along, floorIn, progress, STOREY } from '../src/lib/world/stairs';
+import { modularStairSpec } from '../src/lib/world/modular-building';
 
 const player = { name: 'Wren', pronouns: 'she' as const, age: 27 };
 const city = loadMods(BUNDLED_MODS, DEFAULT_MODS).content;
@@ -187,5 +188,133 @@ describe('stairs', () => {
         }
     }
     expect(roofs).toBe(3);
+  });
+
+  it('walks smoothly up and down stacked modular building stairs without snagging', () => {
+    const game = worlds[0]!.make();
+    const c = new WorldController(game);
+    const open = c.getOpenWorld();
+    const p0 = c.getPlayer();
+    const flat = open.chunkAt(p0.x, p0.z).objects.find((o) => o.kind === 'building' && o.placeId === 'riverside.flat')!;
+    expect(flat?.blueprint?.storeys).toBe(3);
+    const bp = flat.blueprint!;
+    const stair = modularStairSpec(bp)!;
+    const ground = open.groundAt(flat.x, flat.z);
+    const flip = bp.front === 'north';
+    const dirZ = flip ? 1 : -1;
+    const rx = flip ? flat.x - stair.cx : flat.x + stair.cx;
+    const footZ = flip ? flat.z - stair.startZ - 0.5 : flat.z + stair.startZ + 0.5;
+    const topZ = flip ? flat.z - stair.endZ + 0.55 : flat.z + stair.endZ - 0.55;
+
+    const placeAt = (x: number, z: number, approxY: number) => {
+      const startH = open.floorAt(x, z, approxY + 0.1);
+      const priv = c as unknown as {
+        player: { x: number; y: number; z: number; vx: number; vz: number };
+        height: { place: (y: number) => void };
+        outside: { x: number; z: number; up: number };
+        stepped: { zone: string; x: number; z: number };
+        zone: { zoneId: string };
+      };
+      priv.player.x = x;
+      priv.player.z = z;
+      priv.player.y = startH;
+      priv.player.vx = 0;
+      priv.player.vz = 0;
+      priv.outside.x = x;
+      priv.outside.z = z;
+      priv.outside.up = startH - open.groundAt(x, z);
+      priv.stepped = { zone: priv.zone.zoneId, x, z };
+      priv.height.place(startH);
+    };
+
+    for (const xOff of [-0.2, 0, 0.2]) {
+      // Walk up from floor 0 -> 1 -> 2
+      for (let lv = 0; lv < bp.storeys - 1; lv++) {
+        const startY = ground + 0.3 + lv * bp.storeyH;
+        const targetY = ground + 0.3 + (lv + 1) * bp.storeyH;
+        placeAt(rx + xOff, footZ, startY);
+        for (let i = 0; i < 120; i++) {
+          c.step(DT, { moveZ: dirZ });
+          const p = c.getPlayer();
+          expect(p.motion, `up xOff=${xOff} lv=${lv} step=${i}`).not.toBe('jumping');
+          if (Math.abs(p.z - topZ) < 0.18 && p.y >= targetY - 0.15) break;
+        }
+        const arrived = c.getPlayer();
+        expect(arrived.y, `arrived up xOff=${xOff} lv=${lv}`).toBeCloseTo(targetY, 1);
+        if (lv === 0) {
+          const room = open.houseAt(arrived.x, arrived.z, arrived.y);
+          expect(room?.roomId, `room up xOff=${xOff} lv=0`).toBe('bedroom');
+          expect(room?.level, `level up xOff=${xOff} lv=0`).toBe(1);
+        }
+      }
+      // Walk back down from floor 2 -> 1 -> 0
+      for (let lv = bp.storeys - 1; lv > 0; lv--) {
+        const startY = ground + 0.3 + lv * bp.storeyH;
+        const targetY = ground + 0.3 + (lv - 1) * bp.storeyH;
+        placeAt(rx + xOff, topZ, startY);
+        for (let i = 0; i < 120; i++) {
+          c.step(DT, { moveZ: -dirZ });
+          const p = c.getPlayer();
+          expect(p.motion, `down xOff=${xOff} lv=${lv} step=${i}`).not.toBe('jumping');
+          if (Math.abs(p.z - footZ) < 0.18 && Math.abs(p.y - targetY) < 0.15) break;
+        }
+        const arrived = c.getPlayer();
+        expect(arrived.y, `arrived down xOff=${xOff} lv=${lv}`).toBeCloseTo(targetY, 1);
+        if (lv === 1) {
+          const room = open.houseAt(arrived.x, arrived.z, arrived.y);
+          expect(room?.roomId, `room down xOff=${xOff} lv=1`).toBe('living');
+          expect(room?.level, `level down xOff=${xOff} lv=1`).toBe(0);
+        }
+      }
+    }
+
+    // Sweep nearby multi-storey modular buildings (both south- and north-facing fronts)
+    const buildings = open
+      .near(p0.x, p0.z, 180)
+      .flatMap((ch) => ch.objects)
+      .filter((o) => o.kind === 'building' && o.blueprint && o.blueprint.storeys > 1);
+    let sawSouth = false;
+    let sawNorth = false;
+    let tested = 0;
+    for (const b of buildings) {
+      const bbp = b.blueprint!;
+      const bStair = modularStairSpec(bbp);
+      if (!bStair) continue;
+      if (bbp.front === 'south') sawSouth = true;
+      if (bbp.front === 'north') sawNorth = true;
+      tested++;
+      const g = open.groundAt(b.x, b.z);
+      const bFlip = bbp.front === 'north';
+      const bDirZ = bFlip ? 1 : -1;
+      const bx = bFlip ? b.x - bStair.cx : b.x + bStair.cx;
+      const bfZ = bFlip ? b.z - bStair.startZ - 0.5 : b.z + bStair.startZ + 0.5;
+      const btZ = bFlip ? b.z - bStair.endZ + 0.55 : b.z + bStair.endZ - 0.55;
+      for (let lv = 0; lv < bbp.storeys - 1; lv++) {
+        const y0 = g + 0.3 + lv * bbp.storeyH;
+        const y1 = g + 0.3 + (lv + 1) * bbp.storeyH;
+        let z = bfZ;
+        let y = y0;
+        for (let s = 0; s < 80; s++) {
+          const nz = z + bDirZ * 0.08;
+          expect(open.blocked(bx, nz, 0.34, y, 'foot'), `${bbp.id} up lv=${lv} s=${s}`).toBe(false);
+          z = nz;
+          y = open.floorAt(bx, z, y);
+          if (Math.abs(z - btZ) < 0.12) break;
+        }
+        expect(y, `${bbp.id} top lv=${lv}`).toBeCloseTo(y1, 1);
+        for (let s = 0; s < 80; s++) {
+          const nz = z - bDirZ * 0.08;
+          expect(open.blocked(bx, nz, 0.34, y, 'foot'), `${bbp.id} down lv=${lv} s=${s}`).toBe(false);
+          z = nz;
+          y = open.floorAt(bx, z, y);
+          if (Math.abs(z - bfZ) < 0.12) break;
+        }
+        expect(y, `${bbp.id} bot lv=${lv}`).toBeCloseTo(y0, 1);
+      }
+      if (tested >= 40 && sawSouth && sawNorth) break;
+    }
+    expect(tested).toBeGreaterThanOrEqual(20);
+    expect(sawSouth).toBe(true);
+    expect(sawNorth).toBe(true);
   });
 });

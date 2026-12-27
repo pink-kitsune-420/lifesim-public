@@ -393,7 +393,7 @@ export interface ModularStairSpec {
 export function modularStairSpec(bp: BuildingBlueprint): ModularStairSpec | null {
   const { w, d } = bp.footprint;
   if (bp.storeys <= 1 || w < 4.5 || d < 5.0) return null;
-  const stairW = 0.92;
+  const stairW = 1.08;
   const minX = -w / 2 + WALL_T + 0.08;
   const maxX = minX + stairW;
   const usableD = d - WALL_T * 2;
@@ -409,7 +409,7 @@ export function modularStairSpec(bp: BuildingBlueprint): ModularStairSpec | null
     startZ,
     endZ,
     run: actualRun,
-    well: { minX: minX - 0.06, maxX: maxX + 0.06, minZ: endZ - 0.12, maxZ: startZ + 0.12 },
+    well: { minX: minX - 0.08, maxX: maxX + 0.14, minZ: endZ - 0.18, maxZ: startZ + 0.14 },
     bottomLanding: { minX: minX - 0.15, maxX: maxX + 0.35, minZ: startZ, maxZ: Math.min(d / 2 - WALL_T, startZ + 1.15) },
     topLanding: { minX: minX - 0.15, maxX: maxX + 0.35, minZ: Math.max(-d / 2 + WALL_T, endZ - 1.15), maxZ: endZ },
   };

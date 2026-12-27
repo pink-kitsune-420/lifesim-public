@@ -2881,10 +2881,14 @@ function inWater(water: OutdoorChunk['water'], x: number, z: number, radius: num
 /** What feet can step up onto without a jump, and how tall a clear standing gap must be. */
 const STEP_UP = 0.42;
 const HEADROOM = 1.72;
-const bottomOf = (b: WorldAABB, ground: number): number => b.baseM ?? ground;
+const bottomOf = (b: WorldAABB, x: number, z: number, ground: number): number => {
+  const base = b.baseM ?? ground;
+  if (!b.ramp) return base;
+  return Math.max(base, topOf(b, x, z, ground) - 0.35);
+};
 /** How high the top of something is over a point (clamped to its footprint). */
 function topOf(b: WorldAABB, x: number, z: number, ground: number): number {
-  const base = bottomOf(b, ground);
+  const base = b.baseM ?? ground;
   const cx = Math.max(b.minX, Math.min(b.maxX, x));
   const cz = Math.max(b.minZ, Math.min(b.maxZ, z));
   if (b.ramp) {
@@ -4858,7 +4862,7 @@ export class OpenWorld implements ChunkStreamer {
     const inside = (b: WorldAABB) => {
       if (x <= b.minX - radius || x >= b.maxX + radius || z <= b.minZ - radius || z >= b.maxZ + radius) return false;
       const top = topOf(b, x, z, ground);
-      const bot = bottomOf(b, ground);
+      const bot = bottomOf(b, x, z, ground);
       if (feet === undefined) return bot < ground + HEADROOM && top > ground + STEP_UP;
       return top > feet + STEP_UP && bot < feet + HEADROOM;
     };
@@ -4903,7 +4907,7 @@ export class OpenWorld implements ChunkStreamer {
         x < b.maxX + 0.15 &&
         z > b.minZ - 0.15 &&
         z < b.maxZ + 0.15 &&
-        height >= bottomOf(b, ground) &&
+        height >= bottomOf(b, x, z, ground) &&
         height <= topOf(b, x, z, ground)
       );
     });
