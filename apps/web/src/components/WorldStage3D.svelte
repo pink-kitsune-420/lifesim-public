@@ -1810,7 +1810,8 @@
       if (tackle.group.parent !== scene) scene.add(tackle.group);
       // Looking out of its nose, they don't see it.
       const moving = worldCtrl.getStreetMovers().filter((m) => !(focus && isFpv && m.id === OWN_DRONE));
-      if (worldMats && movers3D.update(moving, worldMats, rawDt)) styleDirty = true;
+      const moverEye = cameraMode !== 'first-person' ? ((cameraMode === 'isometric-25d' ? orthoCam : perspCam)?.position ?? null) : null;
+      if (worldMats && movers3D.update(moving, worldMats, rawDt, ride?.transitId ?? null, moverEye)) styleDirty = true;
       if (movers3D.group.parent !== scene) scene.add(movers3D.group);
       if (worldMats && animals3D.update([...worldCtrl.getAnimals(), ...lifted(worldCtrl)], worldMats)) styleDirty = true;
       if (animals3D.group.parent !== scene) scene.add(animals3D.group);

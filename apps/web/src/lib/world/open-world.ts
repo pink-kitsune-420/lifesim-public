@@ -117,6 +117,7 @@ import { buildScrapGate, buildScrapWall, buildWatchtower, buildWornBuilding } fr
 import { buildFutureBuilding, FUTURE_PLACES, FUTURE_SHOP } from './future-buildings';
 import { buildArcaneBuilding, buildIndustrialBuilding, buildPrimitiveHut, buildSolarpunkBuilding } from './era-buildings';
 import { buildRailTrackSlabs, RAIL_CORRIDOR_Z_OFFSET, railEraForKit, type RailEra } from './rail-props';
+import { buildTransitStopParts, buildTransitStopsForMapChunk, transitModeForKit, type TransitStop } from './transit-lines';
 import { buildBarn, buildGateArch, buildMedievalHouse, buildMedievalPlace, buildTower, buildTownWall, GATE_OPENING } from './medieval-buildings';
 import {
   buildFarHull,
@@ -223,6 +224,8 @@ export interface OutdoorChunk {
   town: boolean;
   /** Optional east-west railway corridor & station depot for rail-era chunks. */
   railCorridor?: { era: RailEra; ox: number; z: number; depotX: number; depotZ: number; label: string };
+  /** Era-matched physical roadside public transit stops. */
+  transitStops?: TransitStop[];
   /** An old town or village rather than a modern one, and whether it has walls. */
   old?: 'walls' | 'open';
   /** The time of year it is dressed for, where there are seasons. */
@@ -2632,6 +2635,29 @@ export function buildOutdoorChunk(
       },
     });
   }
+  const transitMode = transitModeForKit(chunk.kit, techAge);
+  const transitStops: TransitStop[] = chunk.curated
+    ? buildTransitStopsForMapChunk(chunk, transitMode, chunk.title).filter((st) => {
+        if (inWater(water, st.x, st.z, 2.0)) return false;
+        return !kept.some((o) => o.kind === 'building' && Math.abs(o.x - st.x) < o.w / 2 + 2.2 && Math.abs(o.z - st.z) < o.d / 2 + 1.8);
+      })
+    : [];
+  for (const st of transitStops) {
+    const parts = turnParts(buildTransitStopParts(st.mode), st.yaw);
+    kept.push({
+      id: st.id,
+      kind: 'bench',
+      x: st.x,
+      y: 0,
+      z: st.z,
+      w: 3.4,
+      d: 1.9,
+      h: 2.7,
+      parts,
+      solid: true,
+      label: `${st.label} (${st.route})`,
+    });
+  }
   if (alien || fey) for (const p of ground) p.c = otherGround(p.c, chunk.land);
 
   return {
@@ -2644,6 +2670,7 @@ export function buildOutdoorChunk(
     ...(piped ? { under: piped.under } : {}),
     town: chunk.curated,
     ...(railCorridor ? { railCorridor } : {}),
+    ...(transitStops.length ? { transitStops } : {}),
     ...(old ? { old: chunk.landmarks.some((l) => l.what === 'earth') ? ('walls' as const) : ('open' as const) } : {}),
     ground,
     objects: kept,
@@ -3215,6 +3242,12 @@ export class OpenWorld implements ChunkStreamer {
       .flatMap((c) => (c.railCorridor ? [c.railCorridor] : []))
       .filter((r) => Math.hypot(r.depotX - x, r.depotZ - z) <= rangeM)
       .sort((a, b) => Math.hypot(a.depotX - x, a.depotZ - z) - Math.hypot(b.depotX - x, b.depotZ - z));
+  }
+  transitStopsNear(x: number, z: number, rangeM: number): TransitStop[] {
+    return this.near(x, z, rangeM)
+      .flatMap((c) => c.transitStops ?? [])
+      .filter((s) => Math.hypot(s.x - x, s.z - z) <= rangeM || Math.hypot(s.roadX - x, s.roadZ - z) <= rangeM)
+      .sort((a, b) => Math.hypot(a.x - x, a.z - z) - Math.hypot(b.x - x, b.z - z));
   }
   private isParkPlace(placeId: string | undefined): boolean {
     if (!placeId) return false;

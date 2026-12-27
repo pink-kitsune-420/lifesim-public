@@ -35,6 +35,10 @@ export interface TrafficCar {
   d: number;
   /** Picks its colour and shape. */
   look: number;
+  /** Persistent non-player resident currently driving this vehicle, if assigned. */
+  driverId?: string;
+  /** Optional persistent passenger resident IDs riding along. */
+  passengerIds?: string[];
 }
 export type Light = 'green' | 'amber' | 'red';
 export interface Signal {
@@ -134,6 +138,15 @@ export class Traffic {
 
   get cars(): readonly TrafficCar[] {
     return this.list;
+  }
+  /** Set of persistent resident character IDs currently seated in active traffic cars. */
+  activeDriverIds(): Set<string> {
+    const out = new Set<string>();
+    for (const c of this.list) {
+      if (c.driverId) out.add(c.driverId);
+      if (c.passengerIds) for (const pid of c.passengerIds) out.add(pid);
+    }
+    return out;
   }
   get time(): number {
     return this.seconds;
@@ -437,6 +450,12 @@ export class Traffic {
     const far = Math.hypot(at.x - x, at.z - z);
     if (far < nearest || far > FAR || !this.scan(run.axis, run.line, lane.dir, s).leads) return;
     if (this.list.some((o) => Math.hypot(o.x - at.x, o.z - at.z) < minGap)) return;
+    const taken = this.activeDriverIds();
+    const candidates = Object.values(this.world.characters)
+      .filter((c) => !c.isPlayer && !taken.has(c.id) && (typeof c.age !== 'number' || c.age >= 18))
+      .sort((a, b) => a.id.localeCompare(b.id));
+    const driverHash = Math.imul(this.nextId ^ (this.world.seed || 1), 2654435761) >>> 0;
+    const driver = candidates.length ? candidates[driverHash % candidates.length] : undefined;
     const car: Car = {
       id: this.nextId++,
       ...at,
@@ -445,6 +464,7 @@ export class Traffic {
       w: 1.8,
       d: 4.1,
       look: Math.floor(this.roll() * 1e6),
+      ...(driver ? { driverId: driver.id } : {}),
       axis: run.axis,
       dir: lane.dir,
       line: run.line,

@@ -1548,6 +1548,21 @@ function nearby(game: Game, ctrl: WorldController, everything: boolean): Interac
       z: state.z,
     });
   }
+  for (const v of ctrl.getTransitVehicles()) {
+    const gap = besideIt({ x: v.x, z: v.z, yawRad: v.yawRad, w: v.w, d: v.d }, me);
+    if (gap > 2.6 || Math.abs(v.speed) > 0.7) continue;
+    out.push({
+      kind: 'deck',
+      id: `deck:transit:${v.id}`,
+      target: v.id,
+      label: `${v.label} (${v.route})`,
+      detail: v.fare > 0 ? `Stopped at ${v.stopLabel ?? 'curb'} · Fare $${v.fare}` : `Stopped at ${v.stopLabel ?? 'curb'} · Free`,
+      verb: `Board ${v.label}`,
+      blocked: null,
+      x: v.x,
+      z: v.z,
+    });
+  }
   for (const t of ctrl.getLooseThings()) {
     if (t.kind === 'item' && far(t) <= reach(REACH.item))
       out.push({

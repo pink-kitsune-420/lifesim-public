@@ -5,6 +5,7 @@ import { boatDeck, buildBoat, THWART } from './boat-parts';
 import { deckParts, type Deck } from './decks';
 import type { Flies } from './flying';
 import type { GoingBy } from './in-water';
+import { busDeck, camperDeck, hoverShuttleDeck, railCarDeck, stagecoachDeck } from './land-decks';
 import { cargoVehicleParts } from './machine-parts';
 import { box, buildProp, DEFAULT_PROP_COLORS, type PropKind, type PropPart } from './prop-parts';
 
@@ -50,6 +51,8 @@ export interface RideSpec {
   cargoKey?: string;
   /** Load drag ratio 0..1 reducing acceleration and top speed when heavily laden. */
   loadDrag?: number;
+  /** Public transit vehicles board at physical stops rather than spawning as personal rides. */
+  transitOnly?: true;
 }
 
 /** How high the hips are above the feet of someone standing. */
@@ -145,6 +148,91 @@ const SKIFF_RIDE: RideSpec = {
 
 export const RIDES: Readonly<Record<string, RideSpec>> = {
   car: { mode: 'car', label: 'Car', prop: 'car', w: 1.8, d: 4, topSpeed: 15, accel: 6, brake: 13, turn: 1.5, radius: 1.05, seatY: null },
+  bus: {
+    mode: 'bus',
+    label: 'City bus',
+    prop: null,
+    w: 2.55,
+    d: 9.4,
+    topSpeed: 12,
+    easy: 7,
+    accel: 3.1,
+    brake: 7.5,
+    turn: 0.9,
+    radius: 1.65,
+    seatY: 0,
+    motion: 'driving',
+    transitOnly: true,
+    deck: busDeck(),
+  },
+  stagecoach: {
+    mode: 'stagecoach',
+    label: 'Stagecoach',
+    prop: null,
+    w: 2.1,
+    d: 5.2,
+    topSpeed: 6.5,
+    easy: 3.2,
+    accel: 1.8,
+    brake: 5.2,
+    turn: 1.15,
+    radius: 1.35,
+    seatY: 0,
+    motion: 'driving',
+    transitOnly: true,
+    deck: stagecoachDeck('#5c3a21', true),
+  },
+  tram: {
+    mode: 'tram',
+    label: 'Rail carriage',
+    prop: null,
+    w: 2.4,
+    d: 10.2,
+    topSpeed: 13,
+    easy: 7.5,
+    accel: 2.8,
+    brake: 6.8,
+    turn: 0.75,
+    radius: 1.65,
+    seatY: 0,
+    motion: 'driving',
+    transitOnly: true,
+    deck: railCarDeck('modern'),
+  },
+  camper: {
+    mode: 'camper',
+    label: 'Camper van',
+    prop: null,
+    w: 2.3,
+    d: 6.6,
+    topSpeed: 13,
+    easy: 8,
+    accel: 4.1,
+    brake: 9,
+    turn: 1.2,
+    radius: 1.45,
+    seatY: 0,
+    motion: 'driving',
+    deck: camperDeck(),
+  },
+  'hover-shuttle': {
+    mode: 'hover-shuttle',
+    label: 'Hover shuttle',
+    prop: null,
+    w: 2.5,
+    d: 8.3,
+    topSpeed: 18,
+    easy: 10,
+    accel: 5.4,
+    brake: 11,
+    turn: 1.35,
+    radius: 1.6,
+    seatY: 0,
+    motion: 'driving',
+    sealed: true,
+    transitOnly: true,
+    deck: hoverShuttleDeck(),
+  },
   'surface-rover': {
     mode: 'surface-rover',
     label: 'Pressurized Surface Rover',
@@ -473,6 +561,7 @@ export function tripOptions(game: Game): TripOption[] {
 export function availableRides(trips: readonly TripOption[]): { spec: RideSpec; reason: string | null }[] {
   const out: { spec: RideSpec; reason: string | null }[] = [];
   for (const spec of Object.values(RIDES)) {
+    if (spec.transitOnly) continue;
     const mine = trips.filter((t) => t.mode === spec.mode);
     if (!mine.length) continue;
     out.push({ spec, reason: mine.some((t) => t.enabled) ? null : (mine[0]!.reason ?? 'Not available right now.') });

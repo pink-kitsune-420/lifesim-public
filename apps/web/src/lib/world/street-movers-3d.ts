@@ -14,8 +14,14 @@ export class StreetMovers3D {
     this.group.name = 'world_traffic';
   }
 
-  /** Returns whether anything moved, came or went. */
-  update(list: readonly StreetMover[], mats: WorldMaterials, dt = 0): boolean {
+  /** Returns whether anything moved, came or went. `insideId` cuts open that mover's roof and near cabin side for `eye`. */
+  update(
+    list: readonly StreetMover[],
+    mats: WorldMaterials,
+    dt = 0,
+    insideId: string | null = null,
+    eye: { x: number; z: number } | null = null,
+  ): boolean {
     if (mats !== this.mats) this.clear();
     this.mats = mats;
     let changed = false;
@@ -28,8 +34,8 @@ export class StreetMovers3D {
       changed = true;
     }
     for (const m of list) {
-      if (m.deck?.rotors) {
-        // Its blades go round, so it isn't a copy of the others.
+      if (m.deck?.cabin || m.deck?.rotors) {
+        // Cabin decks and rotorcraft use CraftMesh so roofs/sides can cut away and blades spin.
         let craft = this.shown.get(m.id)?.craft;
         if (!craft) {
           craft = new CraftMesh(m.deck, mats);
@@ -37,6 +43,7 @@ export class StreetMovers3D {
           this.shown.set(m.id, { model: m.model, mesh: craft.group, craft });
         }
         craft.place(m, 0, m.bank ?? 0, m.spin ?? 0, dt);
+        if (craft.look(insideId && m.id === insideId ? eye : null)) changed = true;
         changed = true;
         continue;
       }

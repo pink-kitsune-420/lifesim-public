@@ -1646,6 +1646,32 @@ export class StreetState {
     if (id === 'deck:space') return this.toSpace();
     if (id === 'deck:down') return this.fromSpace();
     if (id === 'deck:wait' || id.startsWith('deck:course')) return void this.onCourse(whose!);
+    if (id.startsWith('deck:transit:') && whose) {
+      const v = ctrl?.getTransitVehicles().find((q) => q.id === whose);
+      if (!v) return;
+      if (v.fare > 0 && session.game) {
+        const balance = session.game.stat(session.game.player.id, 'money');
+        if (balance < v.fare) {
+          this.notice = `Need $${v.fare} fare to board ${v.label}.`;
+          return;
+        }
+      }
+      if (ctrl?.boardTransit(whose)) {
+        if (v.fare > 0 && session.game) {
+          session.mutate((game) => {
+            game.emit('money.move', {
+              who: game.player.id,
+              deltas: { money: -v.fare },
+              with: `${v.label} (${v.route})`,
+              category: 'travel',
+            });
+            recordWorldPosition(game);
+          });
+        }
+        this.notice = `You board the ${v.label} (${v.route}).`;
+      }
+      return;
+    }
     if (whose) {
       if (ctrl?.joinRide(whose)) this.notice = 'You step aboard as a guest.';
       return;

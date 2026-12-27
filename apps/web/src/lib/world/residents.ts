@@ -203,7 +203,7 @@ export class Residents {
   }
 
   /** People on the pavements around the player, and those spending time at this open-air place. */
-  syncStreet(placeId: string, zoneId: string, me: Point, open: OpenWorld, openAir: Point | null): void {
+  syncStreet(placeId: string, zoneId: string, me: Point, open: OpenWorld, openAir: Point | null, drivingIds?: ReadonlySet<string>): void {
     this.enterZone(zoneId);
     const { world } = this.game;
     const seen = new Set<string>();
@@ -221,6 +221,7 @@ export class Residents {
       for (const o of open.near(anchor.x, anchor.z, 20).flatMap((c) => c.objects))
         if (o.kind === 'bench' && Math.hypot(o.x - anchor.x, o.z - anchor.z) < 14) benches.push({ x: o.x, z: o.z });
     for (const c of this.others()) {
+      if (drivingIds?.has(c.id)) continue;
       const paused = pausedTripOf(c, world.time)?.paused;
       const walking = c.location === STREET ? residentOnStreet(world, c.id, this.now) : null;
       const staffMeta = c.flags.businessStaff as

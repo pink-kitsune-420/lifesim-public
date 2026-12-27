@@ -588,7 +588,7 @@ export class StreetScene {
         disposeParts(this.rideMesh);
         this.rideMesh = null;
       }
-      if (ride?.spec.deck?.rotors) {
+      if (ride?.spec.deck?.cabin || ride?.spec.deck?.rotors) {
         this.craft = new CraftMesh(ride.spec.deck, this.mats);
         this.group.add(this.craft.group);
       } else if (ride) {

@@ -57,7 +57,9 @@ function caravanStatusLabel(status: string): string {
   return titleWords(status);
 }
 
-export type LivingPinCategory = 'all' | 'alerts' | 'gatherings' | 'businesses' | 'industry' | 'sanitation' | 'justice' | 'caravans';
+import { transitLabelForMode, transitModeForWorld } from './transit-lines';
+
+export type LivingPinCategory = 'all' | 'alerts' | 'gatherings' | 'businesses' | 'industry' | 'sanitation' | 'justice' | 'caravans' | 'transit';
 
 export interface LivingMapPin {
   id: string;
@@ -81,6 +83,7 @@ export const LIVING_PIN_FILTERS: readonly { id: LivingPinCategory; label: string
   { id: 'sanitation', label: 'Sanitation', color: '#a855f7' },
   { id: 'justice', label: 'Courts', color: '#eab308' },
   { id: 'caravans', label: 'Caravans & Barns', color: '#06b6d4' },
+  { id: 'transit', label: 'Transit', color: '#0ea5e9' },
 ];
 
 export function collectLivingMapPins(game: Game): LivingMapPin[] {
@@ -232,7 +235,26 @@ export function collectLivingMapPins(game: Game): LivingMapPin[] {
     }
   }
 
-  // 8. Era railway depots on rail-capable worlds
+  // 8. Era public transit stops & railway depots on transit-capable worlds
+  const transitMode = transitModeForWorld(world);
+  if (transitMode) {
+    const tLabel = transitLabelForMode(transitMode);
+    for (const dId of Object.keys(world.districts).slice(0, 3)) {
+      const pt = coordFor(undefined, dId, 16, -28);
+      if (!pt) continue;
+      out.push({
+        id: `transit:${dId}`,
+        category: 'transit',
+        label: `${tLabel} Stop · ${districtLabel(game, dId)}`,
+        detail: 'Walkable public transit line',
+        color: '#0ea5e9',
+        glyph: 'T',
+        wx: pt.x,
+        wy: pt.y,
+        district: dId,
+      });
+    }
+  }
   const kit = world.flags.worldKit as string | undefined;
   const railSupported = !kit || ['industrial', 'steampunk', 'solarpunk', 'arcane', 'sci-fi'].includes(kit);
   if (railSupported) {
@@ -251,7 +273,7 @@ export function collectLivingMapPins(game: Game): LivingMapPin[] {
       if (!pt) continue;
       out.push({
         id: `rail:${dId}`,
-        category: 'caravans',
+        category: 'transit',
         label: `${railName} · ${districtLabel(game, dId)}`,
         detail: 'Scheduled inter-district line',
         color: '#0ea5e9',

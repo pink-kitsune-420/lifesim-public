@@ -20,6 +20,7 @@ import { BOUGH_S, boughsFalling, cutTreeParts, cutTreesAround, FALL_S, justFell 
 import { bedsAround } from './growing';
 import { scuffleStance, squaredUp } from './scuffle';
 import { deckBody, deckTop, keepOnDeck, onDeckToWorld, walkDeck, worldToDeck, type Aboard, type Deck } from './decks';
+import { transitMoversFromVehicles, transitVehiclesForStops, type TransitStop, type TransitVehicle } from './transit-lines';
 import { Balance, FIRM, footingAt, SeenPuddles, underfoot, type Footing } from './grip';
 import { SeenStains } from './leave-marks';
 import type { ShownStain } from './stain-shapes';
@@ -204,6 +205,8 @@ export interface Riding {
   cruise?: number;
   /** Somebody else's, who sails it: their id among the players here. */
   guestOf?: string;
+  /** Set when riding a public transit vehicle or rail car (driver retains helm). */
+  transitId?: string;
 }
 /** What another player rides nearby. */
 export interface OthersRide {
@@ -1908,9 +1911,13 @@ export class WorldController {
   getStreetMovers(): StreetMover[] {
     if (!this.outside.active) return [];
     const riding = this.outside.ride?.guestOf;
+    const transitId = this.outside.ride?.transitId;
     const seconds = typeof document !== 'undefined' && reducedMotionNow() ? 0 : performance.now() / 1000;
+    const transitVehicles = this.getTransitVehicles(this.transitSeconds);
+    this.transitVehiclesNow = transitVehicles;
     return [
       ...streetMovers(this.game, this.outside.open, this.player.x, this.player.z),
+      ...transitMoversFromVehicles(transitVehicles.filter((v) => v.id !== transitId)),
       ...[stationMovers, chimneyMovers, launchMovers, hazardMovers, industryMovers, workshopMovers, waterMovers, sanitationMovers].flatMap((moving) =>
         moving(this.game.world, this.outside.open, this.player.x, this.player.z, seconds),
       ),
@@ -2169,7 +2176,77 @@ export class WorldController {
     }
     return this.trunks.list;
   }
+  /** Active transit vehicles operating near the player. */
+  private transitSeconds = 0;
+  private transitVehiclesNow: TransitVehicle[] = [];
+  getTransitStops(rangeM = 120): TransitStop[] {
+    return this.outside.active ? this.outside.open.transitStopsNear(this.player.x, this.player.z, rangeM) : [];
+  }
+  getTransitVehicles(seconds = this.transitSeconds): TransitVehicle[] {
+    if (!this.outside.active) return [];
+    const stops = this.outside.open.transitStopsNear(this.player.x, this.player.z, 190);
+    return transitVehiclesForStops(stops, seconds, (x, z) => this.outside.open.groundAt(x, z));
+  }
+  /** Board a stopped public transit vehicle (player walks aboard as a passenger). */
+  boardTransit(transitId: string): boolean {
+    if (!this.outside.active || this.outside.ride) return false;
+    const v = this.getTransitVehicles().find((q) => q.id === transitId);
+    if (!v) return false;
+    if (Math.abs(v.speed) > 0.7 && !v.stoppedAt) {
+      this.height.notice = 'Wait until the vehicle stops before boarding.';
+      return false;
+    }
+    const spec: RideSpec = {
+      mode:
+        v.mode === 'stagecoach'
+          ? 'stagecoach'
+          : v.mode === 'hover-shuttle'
+            ? 'hover-shuttle'
+            : v.mode === 'tram' || v.mode === 'aether-tram'
+              ? 'tram'
+              : 'bus',
+      label: v.label,
+      prop: null,
+      w: v.w,
+      d: v.d,
+      topSpeed: 12,
+      accel: 3,
+      brake: 7,
+      turn: 0.9,
+      radius: 1.5,
+      seatY: 0,
+      motion: 'driving',
+      deck: v.deck,
+    };
+    const entry = keepOnDeck(v.deck, { x: 0, z: v.deck.seats[0]?.z ?? 0 });
+    this.outside.ride = {
+      spec,
+      state: { x: v.x, z: v.z, yawRad: v.yawRad, speed: v.speed },
+      aboard: { ...entry, yaw: 0, vx: 0, vz: 0 },
+      guestOf: v.id,
+      transitId: v.id,
+    };
+    this.walkWaypoints = [];
+    this.things = null;
+    this.standAboard();
+    return true;
+  }
+  private stepTransit(dt: number): void {
+    if (!this.outside.active) return;
+    this.transitSeconds += Math.min(0.1, Math.max(0, dt));
+    this.transitVehiclesNow = this.getTransitVehicles(this.transitSeconds);
+    const ride = this.outside.ride;
+    if (!ride?.transitId) return;
+    const now = this.transitVehiclesNow.find((v) => v.id === ride.transitId);
+    if (now) {
+      ride.state = { x: now.x, z: now.z, yawRad: now.yawRad, speed: now.speed };
+      this.standAboard();
+    } else {
+      ride.state = { ...ride.state, speed: 0 };
+    }
+  }
   private stepTraffic(dt: number): void {
+    this.stepTransit(dt);
     const { active, open, ride } = this.outside;
     if (!active) return;
     const { x, z, yawRad } = this.player;
@@ -2539,6 +2616,10 @@ export class WorldController {
   /** Take the wheel. */
   takeHelm(): void {
     const ride = this.outside.ride;
+    if (ride?.transitId) {
+      this.height.notice = `The operator is driving this ${ride.spec.label}.`;
+      return;
+    }
     if (!ride?.aboard || ride.guestOf) return;
     ride.aboard = null;
     ride.cruise = 0;
@@ -2714,6 +2795,10 @@ export class WorldController {
   dismount(): boolean {
     const ride = this.outside.ride;
     if (!ride) return false;
+    if (ride.transitId && Math.abs(ride.state.speed) > 0.7) {
+      this.height.notice = 'Wait until the vehicle stops before stepping off.';
+      return false;
+    }
     if (ride.spec.by === 'boat') return this.leaveBoat(ride);
     if (ride.spec.air) return this.leaveAircraft(ride);
     this.outside.ride = null;
@@ -2806,6 +2891,116 @@ export class WorldController {
   getNpcsInRoom(): WorldActorState[] {
     let list = this.residents.list();
     if (this.outside.active || this.zone.flights.length) list = list.map((n) => ({ ...n, y: this.groundAt(n.x, n.z) }));
+    if (this.outside.active) {
+      const traffic = trafficOf(this.game.world);
+      const driverActors: WorldActorState[] = [];
+      for (const c of traffic.cars) {
+        if (!c.driverId || Math.hypot(c.x - this.player.x, c.z - this.player.z) > 75) continue;
+        const ch = this.game.world.characters[c.driverId];
+        if (!ch) continue;
+        const [sin, cos] = [Math.sin(c.yaw), Math.cos(c.yaw)];
+        // Driver seated at left-front interior offset facing forward along vehicle heading.
+        const dx = c.x - cos * 0.34 + sin * 0.25;
+        const dz = c.z + sin * 0.34 + cos * 0.25;
+        const dy = this.groundAt(dx, dz) + 0.18;
+        driverActors.push({
+          id: ch.id,
+          name: this.game.displayName(this.game.player.id, ch.id),
+          kind: 'npc',
+          roomId: 'street',
+          x: dx,
+          y: dy,
+          z: dz,
+          floorY: dy,
+          yawRad: c.yaw,
+          posture: 'sit',
+          locomotion: 'idle',
+          motion: 'driving',
+          wearMode: 'clothed',
+          pronouns: ch.pronouns,
+          doing: c.speed > 0.3 ? 'commuting by road' : 'waiting in traffic',
+        });
+      }
+      if (driverActors.length) list = [...list, ...driverActors];
+      const transitActors: WorldActorState[] = [];
+      for (const v of this.transitVehiclesNow) {
+        const deck = v.deck;
+        const baseY = this.groundAt(v.x, v.z) + deck.y - 0.12;
+        const st = { x: v.x, z: v.z, yawRad: v.yawRad };
+        // Visible driver / operator seated at the helm
+        const helmWorld = onDeckToWorld(st, deck.helm);
+        transitActors.push({
+          id: `transit-driver:${v.id}`,
+          name: `${v.label} Operator`,
+          kind: 'npc',
+          roomId: 'street',
+          x: helmWorld.x,
+          y: baseY,
+          z: helmWorld.z,
+          floorY: baseY,
+          yawRad: v.yawRad,
+          posture: 'sit',
+          locomotion: 'idle',
+          motion: 'driving',
+          wearMode: 'clothed',
+          pronouns: 'they',
+          doing: `operating ${v.route}`,
+          rides: {
+            spec: {
+              ...RIDES[
+                v.mode === 'stagecoach'
+                  ? 'stagecoach'
+                  : v.mode === 'hover-shuttle'
+                    ? 'hover-shuttle'
+                    : v.mode === 'tram' || v.mode === 'aether-tram'
+                      ? 'tram'
+                      : 'bus'
+              ]!,
+              deck: v.deck,
+            },
+            at: { ...deck.helm, yaw: 0 },
+          },
+        });
+        // Ambient seated passengers
+        for (const p of v.passengers) {
+          const seat = deck.seats[p.seatIndex];
+          if (!seat) continue;
+          const seatWorld = onDeckToWorld(st, seat);
+          transitActors.push({
+            id: p.id,
+            name: p.name,
+            kind: 'npc',
+            roomId: 'street',
+            x: seatWorld.x,
+            y: baseY,
+            z: seatWorld.z,
+            floorY: baseY,
+            yawRad: v.yawRad + seat.yaw,
+            posture: 'sit',
+            locomotion: 'idle',
+            wearMode: 'clothed',
+            pronouns: 'they',
+            doing: `riding ${v.route}`,
+            rides: {
+              spec: {
+                ...RIDES[
+                  v.mode === 'stagecoach'
+                    ? 'stagecoach'
+                    : v.mode === 'hover-shuttle'
+                      ? 'hover-shuttle'
+                      : v.mode === 'tram' || v.mode === 'aether-tram'
+                        ? 'tram'
+                        : 'bus'
+                ]!,
+                deck: v.deck,
+              },
+              at: { ...seat },
+            },
+          });
+        }
+      }
+      if (transitActors.length) list = [...list, ...transitActors];
+    }
     const { duel } = this;
     if (duel && !duel.set.straw) {
       const { foe } = duel;
@@ -3325,7 +3520,14 @@ export class WorldController {
       : openAir
         ? place.name
         : `Outside ${place.name}`;
-    this.residents.syncStreet(place.id, room.id, { x, z }, out.open, openAir ? out.open.doorOf(place.id) : null);
+    this.residents.syncStreet(
+      place.id,
+      room.id,
+      { x, z },
+      out.open,
+      openAir ? out.open.doorOf(place.id) : null,
+      trafficOf(this.game.world).activeDriverIds(),
+    );
     const base: InteriorZone = {
       kind: 'exterior',
       zoneId: room.id,
