@@ -6,7 +6,23 @@ Each mod also carries its own semver in its definition; breaking data changes sh
 
 ## [Unreleased]
 
+## [0.10.0-alpha.8] - 2026-12-27
+
 ### Added
+
+- **Cohesive Seamless Walk-In Interiors & Era Modular Buildings (`apps/web`, `packages/bundled`).**
+  - Unified 100% of town buildings (including rail depots and infill apartments) under modular `BuildingBlueprint`s with 3-tier LOD (`far`/`mid`/`near`), hinged inward-swinging doors, `RoomSlotSolver` furniture & worktop surfaces, stairwells with walkable ramps, indoor rain/snow masking, live tabletop board/card games, bought furniture (`home.furnish`/`home.unfurnish`), indoor stains/wet footprints, indoor flight blocking, and upper-storey save height restoration.
+- **Wave 2.6 — 2D 360° Rotation & Cutaway Polish (`apps/web`).**
+  - Separated plinth and floor slabs, tightened diagonal cutaway culling, fixed multi-storey `orderFrom` depth sorting (zero bleed-through across all 8 angles and Level 1 cutaways), added indoor gaze lock, cleaned up street pill hygiene, sank foreground obstructing buildings, and added the `view-2d-rotation.test.ts` regression suite.
+
+### Fixed
+
+- **Simulation, Autosave & Stability Fixes (`mods/core-life`, `mods/industry`, `mods/governments`, `mods/social`, `mods/building`, `apps/web`).**
+  - Batched hourly/12-hourly `body.hair.batch` ticks and marked 5 periodic full-state overwrite events (`body.hair.update`, `body.hair.batch`, `medical.update`, `vitals.update`, `building.incident`) as `noise: true` (cutting 60-day compacted logs roughly in half).
+  - Deferred `pinTownPlan` and made `isOnStreet()` lazy in Text mode so 60-day browser autosave drops to ~34 ms; deduplicated modular building stations (`bldg:`) and scoped `houseStationsNear` to the active building footprint; restored `Go back inside` door prompt and one-shot front-facing camera reset on building entry.
+  - Isolated ruined-world patrols and `industry` workers into hidden non-public workplaces, stopped heir/estate bot-spam, restored falling-tree damage on walkable buildings, masked turf under walkable buildings, fixed `eastfield.range` `stepOutside()`, and tightened traffic spacing.
+
+### Added (Earlier in Wave)
 
 - **Full 13-Pack Authenticity Audit & 5 Dedicated Era `WorldKit`s (`packages/bundled`, `scripts/audit-packs.mjs`, `mods/eras`, `mods/transport`, `apps/web`).**
   - **5 Dedicated `WorldKit`s & `trafficModeOf` (`packages/bundled/src/world-kits.ts`, `map-svg.ts`):** Added `primitive` (`PlannedKit`), `industrial`, `steampunk`, `solarpunk`, and `arcane` kits with `TrafficMode` resolution and distinct town-map fills.
