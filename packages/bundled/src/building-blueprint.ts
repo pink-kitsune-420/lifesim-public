@@ -19,19 +19,7 @@ export type MassingVolumeKind = 'rect' | 'drum' | 'canopy' | 'bowl' | 'courtyard
 export type MassingStairKind = 'straight' | 'spiral' | 'grand';
 
 export type MassingWallStyle =
-  | 'solid'
-  | 'timber'
-  | 'stone'
-  | 'mud'
-  | 'brick'
-  | 'curtain'
-  | 'palisade'
-  | 'open'
-  | 'arched'
-  | 'cellbars'
-  | 'hull'
-  | 'grown'
-  | 'worn';
+  'solid' | 'timber' | 'stone' | 'mud' | 'brick' | 'curtain' | 'palisade' | 'open' | 'arched' | 'cellbars' | 'hull' | 'grown' | 'worn';
 
 export type MassingRoofKind = BlueprintRoofKind | 'hip' | 'vault' | 'shed' | 'crenellated' | 'open';
 
@@ -2114,7 +2102,7 @@ function partitionRoomsForMassing(
   const rooms: BlueprintRoom[] = [
     {
       id: specs[0]?.id ?? 'hall',
-      name: archetype === 'vaulted-chapel' ? 'Nave' : archetype === 'casino-theatre' ? 'Grand Auditorium' : specs[0]?.name ?? 'Great Hall',
+      name: archetype === 'vaulted-chapel' ? 'Nave' : archetype === 'casino-theatre' ? 'Grand Auditorium' : (specs[0]?.name ?? 'Great Hall'),
       kind: specs[0]?.kind ?? 'hall',
       storey: 0,
       rect: { x: mainVol.x, z: mainVol.z, w: round2(Math.max(2.6, mainVol.w - 0.56)), d: round2(Math.max(2.6, mainVol.d - 0.56)) },
@@ -2243,8 +2231,16 @@ export function blueprintFor(input: BlueprintInput): BuildingBlueprint {
   const hasSmokestack =
     !!stylePack.hasSmokestack && (category === 'industry' || category === 'workshop' || (kit === 'industrial' && (category === 'venue' || w >= 9)));
 
-  const { archetype, massing, storeys: massedStoreys } = input.massing
-    ? { archetype: input.archetype ?? input.massing.archetype, massing: input.massing, storeys: Math.max(1, ...input.massing.volumes.map((v) => (v.baseStorey ?? 0) + v.storeys)) }
+  const {
+    archetype,
+    massing,
+    storeys: massedStoreys,
+  } = input.massing
+    ? {
+        archetype: input.archetype ?? input.massing.archetype,
+        massing: input.massing,
+        storeys: Math.max(1, ...input.massing.volumes.map((v) => (v.baseStorey ?? 0) + v.storeys)),
+      }
     : inferArchetypeAndMassing(kit, category, placeKind, w, d, storeys, roof, stylePack, input.archetype, {
         ...(input.stairKind ? { stairKind: input.stairKind } : {}),
         ...(input.doubleHeight ? { doubleHeight: true } : {}),
@@ -2271,7 +2267,8 @@ export function blueprintFor(input: BlueprintInput): BuildingBlueprint {
       : partitionRoomsForMassing(innerW, innerD, roomTemplates, massing, archetype);
 
   // Street-side primary door always centered at local (x = 0, z = +d/2), matching OutdoorDoor placement.
-  const isWideDoor = category === 'workshop' || category === 'barn' || category === 'industry' || archetype === 'castle-keep' || archetype === 'stadium-arena';
+  const isWideDoor =
+    category === 'workshop' || category === 'barn' || category === 'industry' || archetype === 'castle-keep' || archetype === 'stadium-arena';
   const primaryVol = massing.volumes[0];
   const isRoundPrimary = primaryVol?.kind === 'drum' || primaryVol?.kind === 'bowl';
   const doors: BlueprintOpening[] = [

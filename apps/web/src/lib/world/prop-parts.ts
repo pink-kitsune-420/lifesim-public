@@ -1272,7 +1272,9 @@ export function ringWallParts(opts: {
     const boxD = Math.max(wallT, Math.abs(Math.sin(a1) - Math.sin(a0)) * rz * midScale + wallT * 0.55);
     void segW;
     void segD;
-    const doorHit = doors.find((dr) => angleDiff(seg.midA, dr.angleRad) < Math.max(0.28, dr.width / (2 * Math.max(1.5, avgR)) + Math.PI / n * 0.65));
+    const doorHit = doors.find(
+      (dr) => angleDiff(seg.midA, dr.angleRad) < Math.max(0.28, dr.width / (2 * Math.max(1.5, avgR)) + (Math.PI / n) * 0.65),
+    );
     if (doorHit) {
       // Wide open walk-through gap with overhead lintel beam & side jamb posts.
       const dh = Math.min(doorHit.h, h - 0.16);
@@ -1293,7 +1295,7 @@ export function ringWallParts(opts: {
       parts.push(tagPart(box(seg.mx, y0 + sill + wh, seg.mz, boxW, Math.max(0.15, h - sill - wh), boxD, wallColor), seg.nx, seg.nz));
       const paneC =
         winStyle === 'stained'
-          ? opts.glowColor ?? '#67e8f9'
+          ? (opts.glowColor ?? '#67e8f9')
           : winStyle === 'ribbon'
             ? '#8fd0eb'
             : winStyle === 'boards'
@@ -1301,7 +1303,16 @@ export function ringWallParts(opts: {
               : winStyle === 'shutters'
                 ? '#3d2c1e'
                 : '#9bc4da';
-      const pane = box(seg.mx + seg.nx * 0.02, y0 + sill, seg.mz + seg.nz * 0.02, Math.max(0.12, boxW * 0.72), wh, Math.max(0.12, boxD * 0.72), paneC, winStyle === 'stained' || winStyle === 'ribbon');
+      const pane = box(
+        seg.mx + seg.nx * 0.02,
+        y0 + sill,
+        seg.mz + seg.nz * 0.02,
+        Math.max(0.12, boxW * 0.72),
+        wh,
+        Math.max(0.12, boxD * 0.72),
+        paneC,
+        winStyle === 'stained' || winStyle === 'ribbon',
+      );
       if (winStyle === 'glass') pane.glass = true;
       parts.push(tagPart(pane, seg.nx, seg.nz));
     } else {
@@ -1417,7 +1428,7 @@ export function tieredBowlWedgeParts(opts: {
       const a1 = a0 + (Math.PI * 2) / n;
       const midA = (a0 + a1) / 2;
       // Wide south entrance gate clear at ground/lower tier so players walk straight into the arena floor!
-      if (angleDiff(midA, gate) < Math.PI / n * 0.9 && t < Math.max(2, tiers - 1)) continue;
+      if (angleDiff(midA, gate) < (Math.PI / n) * 0.9 && t < Math.max(2, tiers - 1)) continue;
       const nx = Math.cos(midA);
       const nz = Math.sin(midA);
       const segW = Math.max(1.2, ((2 * Math.PI) / n) * rx * rFactor * 0.72);
@@ -1488,7 +1499,17 @@ export function roofCapParts(opts: {
       const mCount = 8;
       for (let i = 0; i < mCount; i++) {
         const a = (i / mCount) * Math.PI * 2;
-        out.push(box(cx + Math.cos(a) * (w * 0.44), y + 0.26, cz + Math.sin(a) * (d * 0.44), Math.max(0.42, w * 0.18), 0.62, Math.max(0.42, d * 0.18), shade(trimColor, 0.05)));
+        out.push(
+          box(
+            cx + Math.cos(a) * (w * 0.44),
+            y + 0.26,
+            cz + Math.sin(a) * (d * 0.44),
+            Math.max(0.42, w * 0.18),
+            0.62,
+            Math.max(0.42, d * 0.18),
+            shade(trimColor, 0.05),
+          ),
+        );
       }
     } else {
       const nx = Math.max(2, Math.round(w / 1.6));

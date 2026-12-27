@@ -2189,17 +2189,7 @@ export function buildOutdoorChunk(
         seed,
       });
       const midInfill = buildMidFacade(bp, { named: false, land: chunk.land });
-      standBuilding(
-        `${chunk.key}:infill:${i}`,
-        x,
-        z,
-        w,
-        d,
-        midInfill,
-        b.front,
-        undefined,
-        bp,
-      );
+      standBuilding(`${chunk.key}:infill:${i}`, x, z, w, d, midInfill, b.front, undefined, bp);
       return;
     }
     const wall = INFILL_WALLS[Math.floor(rnd() * INFILL_WALLS.length)]!;
@@ -4386,29 +4376,128 @@ export class OpenWorld implements ChunkStreamer {
   private withDistrictLandmarks(c: OutdoorChunk): OutdoorChunk {
     if (!c.district || c.deck || !c.doors.length) return c;
     const d = c.district;
-    type Spec = { suffix: string; label: string; category: BuildingCategory; placeKind: string; archetype: BuildingArchetypeId; w: number; d: number; storeys: number; anchorX?: number; anchorZ?: number };
+    type Spec = {
+      suffix: string;
+      label: string;
+      category: BuildingCategory;
+      placeKind: string;
+      archetype: BuildingArchetypeId;
+      w: number;
+      d: number;
+      storeys: number;
+      anchorX?: number;
+      anchorZ?: number;
+    };
     const ox = c.cx * CHUNK_METRES;
     const oz = c.cy * CHUNK_METRES;
     const specs: Spec[] = [];
     if (d === 'oldtown') {
-      specs.push({ suffix: 'mansion', label: 'Alder Courtyard Mansion', category: 'home', placeKind: 'mansion', archetype: 'courtyard-mansion', w: 16, d: 14, storeys: 2, anchorX: ox + 52, anchorZ: oz + 64 });
+      specs.push({
+        suffix: 'mansion',
+        label: 'Alder Courtyard Mansion',
+        category: 'home',
+        placeKind: 'mansion',
+        archetype: 'courtyard-mansion',
+        w: 16,
+        d: 14,
+        storeys: 2,
+        anchorX: ox + 52,
+        anchorZ: oz + 64,
+      });
     } else if (d === 'riverside') {
-      specs.push({ suffix: 'theatre', label: 'Linden Grand Theatre & Casino', category: 'venue', placeKind: 'casino', archetype: 'casino-theatre', w: 15, d: 12, storeys: 2, anchorX: ox + 136, anchorZ: oz + 70 });
+      specs.push({
+        suffix: 'theatre',
+        label: 'Linden Grand Theatre & Casino',
+        category: 'venue',
+        placeKind: 'casino',
+        archetype: 'casino-theatre',
+        w: 15,
+        d: 12,
+        storeys: 2,
+        anchorX: ox + 136,
+        anchorZ: oz + 70,
+      });
     } else if (d === 'northgate') {
-      specs.push({ suffix: 'stadium', label: 'Northgate Arena', category: 'civic', placeKind: 'stadium', archetype: 'stadium-arena', w: 20, d: 17, storeys: 2, anchorX: ox + 96, anchorZ: oz + 128 });
+      specs.push({
+        suffix: 'stadium',
+        label: 'Northgate Arena',
+        category: 'civic',
+        placeKind: 'stadium',
+        archetype: 'stadium-arena',
+        w: 20,
+        d: 17,
+        storeys: 2,
+        anchorX: ox + 96,
+        anchorZ: oz + 128,
+      });
     } else if (d === 'eastfield') {
       if (!c.objects.some((o) => o.blueprint?.archetype === 'clear-span-factory')) {
-        specs.push({ suffix: 'factory', label: 'Eastfield Clear-Span Works', category: 'industry', placeKind: 'factory', archetype: 'clear-span-factory', w: 15, d: 11, storeys: 2, anchorX: ox + 128, anchorZ: oz + 124 });
+        specs.push({
+          suffix: 'factory',
+          label: 'Eastfield Clear-Span Works',
+          category: 'industry',
+          placeKind: 'factory',
+          archetype: 'clear-span-factory',
+          w: 15,
+          d: 11,
+          storeys: 2,
+          anchorX: ox + 128,
+          anchorZ: oz + 124,
+        });
       }
     } else if (d === 'riverbend') {
       specs.push(
-        { suffix: 'lodge', label: 'Council Longhouse', category: 'civic', placeKind: 'council-lodge', archetype: 'council-lodge', w: 11.5, d: 11.5, storeys: 1, anchorX: ox + 64, anchorZ: oz + 64 },
-        { suffix: 'cavern', label: 'Riverbend Cavern Mouth', category: 'civic', placeKind: 'cavern-entrance', archetype: 'cavern-entrance', w: 9.5, d: 7.5, storeys: 1, anchorX: ox + 148, anchorZ: oz + 54 },
+        {
+          suffix: 'lodge',
+          label: 'Council Longhouse',
+          category: 'civic',
+          placeKind: 'council-lodge',
+          archetype: 'council-lodge',
+          w: 11.5,
+          d: 11.5,
+          storeys: 1,
+          anchorX: ox + 64,
+          anchorZ: oz + 64,
+        },
+        {
+          suffix: 'cavern',
+          label: 'Riverbend Cavern Mouth',
+          category: 'civic',
+          placeKind: 'cavern-entrance',
+          archetype: 'cavern-entrance',
+          w: 9.5,
+          d: 7.5,
+          storeys: 1,
+          anchorX: ox + 148,
+          anchorZ: oz + 54,
+        },
       );
     } else if (d === 'castle-hill') {
-      specs.push({ suffix: 'watchtower', label: 'Bailey Watchtower', category: 'civic', placeKind: 'watchtower', archetype: 'watchtower', w: 7.5, d: 7.5, storeys: 3, anchorX: ox + 136, anchorZ: oz + 70 });
+      specs.push({
+        suffix: 'watchtower',
+        label: 'Bailey Watchtower',
+        category: 'civic',
+        placeKind: 'watchtower',
+        archetype: 'watchtower',
+        w: 7.5,
+        d: 7.5,
+        storeys: 3,
+        anchorX: ox + 136,
+        anchorZ: oz + 70,
+      });
     } else if (d === 'market-ward') {
-      specs.push({ suffix: 'guildhall', label: 'Aldermere Guildhall', category: 'civic', placeKind: 'guildhall', archetype: 'guildhall', w: 13, d: 9.5, storeys: 2, anchorX: ox + 132, anchorZ: oz + 124 });
+      specs.push({
+        suffix: 'guildhall',
+        label: 'Aldermere Guildhall',
+        category: 'civic',
+        placeKind: 'guildhall',
+        archetype: 'guildhall',
+        w: 13,
+        d: 9.5,
+        storeys: 2,
+        anchorX: ox + 132,
+        anchorZ: oz + 124,
+      });
     }
     if (!specs.length) return c;
     let objects = c.objects;
@@ -4430,25 +4519,24 @@ export class OpenWorld implements ChunkStreamer {
     const { look } = this;
     const c = this.withDistrictLandmarks(
       this.withBarnsAndCaravans(
-      this.withCeremonies(
-        this.withJusticeProps(
-          this.withOwnedBusinesses(
-            this.withTownGatherings(
-              this.withSanitationSites(
-                this.withVehicleWorkshops(
-                  this.withIndustrySites(
-                    this.withBuildingHazards(
-                      this.withCivicStreets(
-                        this.withLaunchRockets(
-                          withHouses(
-                            this.world,
-                            whole,
-                            this.houseBook,
-                            (o) => (look ? seasonalParts(o.kind, o.id, o.parts, look) : o.parts),
-                                this.openedDoors,
-                                this.getInteriorMode(),
-                                this.insideHouses,
-                              ),
+        this.withCeremonies(
+          this.withJusticeProps(
+            this.withOwnedBusinesses(
+              this.withTownGatherings(
+                this.withSanitationSites(
+                  this.withVehicleWorkshops(
+                    this.withIndustrySites(
+                      this.withBuildingHazards(
+                        this.withCivicStreets(
+                          this.withLaunchRockets(
+                            withHouses(
+                              this.world,
+                              whole,
+                              this.houseBook,
+                              (o) => (look ? seasonalParts(o.kind, o.id, o.parts, look) : o.parts),
+                              this.openedDoors,
+                              this.getInteriorMode(),
+                              this.insideHouses,
                             ),
                           ),
                         ),
@@ -4460,7 +4548,8 @@ export class OpenWorld implements ChunkStreamer {
             ),
           ),
         ),
-      );
+      ),
+    );
     const cut = this.timber ?? {};
     const broken = this.broken ?? {};
     const hurt = (o: OutdoorObject) => ((o.solid || o.kind === 'building') && !isTree(o) ? broken[spotId(o.x, o.z)] : undefined);

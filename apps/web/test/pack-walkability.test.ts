@@ -227,4 +227,83 @@ describe('13-pack structural & doorway walkability gate', () => {
     expect(checkedBuildings).toBeGreaterThanOrEqual(100);
     expect(failures, failures.join('\n')).toEqual([]);
   }, 60000);
+
+  it('verifies doorway, interior, and courtyard clearance on Triad iconic landmarks', () => {
+    const landmarkChecks: { setting: string; coords: readonly [number, number][]; archetypes: readonly string[] }[] = [
+      {
+        setting: 'aldermere',
+        coords: [
+          [0, 0],
+          [1, 0],
+          [0, -1],
+        ],
+        archetypes: ['castle-keep', 'windmill', 'vaulted-chapel', 'lean-to-smithy', 'guildhall', 'watchtower'],
+      },
+      {
+        setting: 'stone-hearth',
+        coords: [[0, 0]],
+        archetypes: ['round-hut', 'council-lodge', 'drying-canopy', 'cavern-entrance'],
+      },
+      {
+        setting: 'city',
+        coords: [
+          [0, 0],
+          [1, 0],
+          [0, -1],
+          [1, -1],
+        ],
+        archetypes: ['rail-depot', 'courthouse-jail', 'courtyard-mansion', 'stadium-arena', 'clear-span-factory'],
+      },
+    ];
+    const failures: string[] = [];
+    let verified = 0;
+
+    for (const check of landmarkChecks) {
+      const mods = modsForSetting(BUNDLED_MODS, check.setting, DEFAULT_MODS, DEFAULT_MODS);
+      const content = loadMods(BUNDLED_MODS, mods).content;
+      const sc = content.scenarios.all().find((s) => content.scenarios.ownerOf(s.id) === check.setting)!;
+      const game = Game.create(content, sc.id, { seed: 3, player: PLAYER });
+      const c = new WorldController(game);
+      const open = c.getOpenWorld();
+
+      const seen = new Set<string>();
+      const allObjs = check.coords
+        .flatMap(([cx, cy]) => open.chunk(cx, cy).objects)
+        .filter((o) => {
+          if (o.kind !== 'building' || !o.blueprint || seen.has(o.id)) return false;
+          seen.add(o.id);
+          return true;
+        });
+
+      for (const arch of check.archetypes) {
+        const obj = allObjs.find((o) => o.blueprint?.archetype === arch);
+        if (!obj) {
+          failures.push(`${check.setting}: missing landmark archetype '${arch}'`);
+          continue;
+        }
+        verified++;
+        const bp = obj.blueprint!;
+        const dp = doorWorldPos({ x: obj.x, z: obj.z, blueprint: bp });
+        if (!dp) continue;
+        const y0 = open.groundAt(obj.x, obj.z) + 0.3;
+        if (open.blocked(dp.dx, dp.threshZ, RADIUS, y0, 'foot')) {
+          failures.push(`${check.setting}/${arch}: doorway threshold blocked`);
+        }
+        if (bp.massing.hasCourtyard) {
+          const court = bp.massing.volumes.find((v) => v.isVoid || v.kind === 'courtyard' || v.kind === 'bowl');
+          if (court) {
+            const flip = bp.front === 'north' ? -1 : 1;
+            const cx = obj.x + flip * court.x;
+            const cz = obj.z + flip * court.z;
+            if (open.blocked(cx, cz, RADIUS, y0, 'foot')) {
+              failures.push(`${check.setting}/${arch}: courtyard/pitch center blocked`);
+            }
+          }
+        }
+      }
+    }
+
+    expect(verified).toBeGreaterThanOrEqual(14);
+    expect(failures, failures.join('\n')).toEqual([]);
+  }, 60000);
 });

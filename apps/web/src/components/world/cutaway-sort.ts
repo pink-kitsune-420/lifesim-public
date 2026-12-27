@@ -94,7 +94,12 @@ export function decomposeCutawayLayers(
   const interiorParts: PropPart[] = [];
 
   const pushWall = (level: number, side: WallSide, p: PropPart, volumeId?: string, octant?: number) => {
-    const key = octant !== undefined ? `${level}:rad:${octant}:${volumeId ?? 'main'}` : volumeId && volumeId !== 'main' ? `${level}:${side}:${volumeId}` : `${level}:${side}`;
+    const key =
+      octant !== undefined
+        ? `${level}:rad:${octant}:${volumeId ?? 'main'}`
+        : volumeId && volumeId !== 'main'
+          ? `${level}:${side}:${volumeId}`
+          : `${level}:${side}`;
     let entry = wallBuckets.get(key);
     if (!entry) {
       entry = {

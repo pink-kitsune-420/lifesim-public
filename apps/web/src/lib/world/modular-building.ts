@@ -483,7 +483,9 @@ function buildComposableMidParts(bp: BuildingBlueprint, named: boolean): PropPar
   }
   if (bp.stylePack.hasNeon) {
     const first = bp.massing.volumes.find((v) => !v.isVoid && v.kind !== 'courtyard') ?? bp.massing.volumes[0]!;
-    out.push(box(first.x, PLINTH_H + first.storeys * fH - 0.2, first.z + first.d / 2 + 0.06, Math.max(0.8, first.w * 0.82), 0.14, 0.1, bp.accentColor, true));
+    out.push(
+      box(first.x, PLINTH_H + first.storeys * fH - 0.2, first.z + first.d / 2 + 0.06, Math.max(0.8, first.w * 0.82), 0.14, 0.1, bp.accentColor, true),
+    );
   }
   if (bp.hasSmokestack) {
     const first = bp.massing.volumes.find((v) => v.kind === 'rect') ?? bp.massing.volumes[0]!;
@@ -847,7 +849,15 @@ function buildComposableNearShell(bp: BuildingBlueprint, named?: { placeId: stri
           parts.push(newel);
           for (let s = 0; s < 10; s++) {
             const ang = (s / 10) * Math.PI * 2;
-            const tread = box(scx + Math.cos(ang) * 0.52, y0 + (s / 10) * fH, scz + Math.sin(ang) * 0.52, 0.62, fH / 10, 0.32, shade(bp.trimColor, s % 2 ? -0.06 : 0.06));
+            const tread = box(
+              scx + Math.cos(ang) * 0.52,
+              y0 + (s / 10) * fH,
+              scz + Math.sin(ang) * 0.52,
+              0.62,
+              fH / 10,
+              0.32,
+              shade(bp.trimColor, s % 2 ? -0.06 : 0.06),
+            );
             tread.houseLayer = { level: baseSt + lv, role: 'stair', volumeId: vid };
             parts.push(tread);
           }
@@ -1075,12 +1085,24 @@ function buildComposableNearShell(bp: BuildingBlueprint, named?: { placeId: stri
         }
       }
       // Grand ceremonial staircase inside primary double-height halls
-      if (lv < vol.storeys - 1 && (vol.stairKind === 'grand' || stairKind === 'grand') && (vol.role === 'grand-hall' || vol.role === 'keep' || vol.role === 'courtroom')) {
+      if (
+        lv < vol.storeys - 1 &&
+        (vol.stairKind === 'grand' || stairKind === 'grand') &&
+        (vol.role === 'grand-hall' || vol.role === 'keep' || vol.role === 'courtroom')
+      ) {
         const gw = Math.min(2.2, vol.w * 0.28);
         const run = Math.min(2.8, vol.d * 0.52);
         const sz0 = vol.z + run / 2;
         for (let i = 0; i < 10; i++) {
-          const tread = box(vol.x, y0 + (i / 10) * fH, sz0 - ((i + 0.5) / 10) * run, gw, fH / 10, run / 10 + 0.03, shade(bp.trimColor, i % 2 ? -0.05 : 0.05));
+          const tread = box(
+            vol.x,
+            y0 + (i / 10) * fH,
+            sz0 - ((i + 0.5) / 10) * run,
+            gw,
+            fH / 10,
+            run / 10 + 0.03,
+            shade(bp.trimColor, i % 2 ? -0.05 : 0.05),
+          );
           tread.houseLayer = { level: baseSt + lv, role: 'stair', volumeId: vid };
           parts.push(tread);
         }
@@ -1116,7 +1138,16 @@ function buildComposableNearShell(bp: BuildingBlueprint, named?: { placeId: stri
   }
   if (bp.stylePack.hasNeon) {
     const first = bp.massing.volumes.find((v) => !v.isVoid && v.kind !== 'courtyard') ?? bp.massing.volumes[0]!;
-    const neon = box(first.x, PLINTH_H + first.storeys * fH - 0.2, first.z + first.d / 2 + 0.06, Math.max(0.8, first.w * 0.82), 0.14, 0.1, bp.accentColor, true);
+    const neon = box(
+      first.x,
+      PLINTH_H + first.storeys * fH - 0.2,
+      first.z + first.d / 2 + 0.06,
+      Math.max(0.8, first.w * 0.82),
+      0.14,
+      0.1,
+      bp.accentColor,
+      true,
+    );
     neon.houseLayer = { level: Math.max(0, first.storeys - 1), role: 'wall', ext: true, facadeOnly: true, volumeId: first.id };
     parts.push(neon);
   }
@@ -2839,7 +2870,11 @@ function composableWallSolids(bp: BuildingBlueprint, worldX: number, worldZ: num
       }
     }
     // Walkable grand stair ramp inside double-height halls
-    if (vol.storeys > 1 && (vol.stairKind === 'grand' || bp.massing.stairKind === 'grand') && (vol.role === 'grand-hall' || vol.role === 'keep' || vol.role === 'courtroom')) {
+    if (
+      vol.storeys > 1 &&
+      (vol.stairKind === 'grand' || bp.massing.stairKind === 'grand') &&
+      (vol.role === 'grand-hall' || vol.role === 'keep' || vol.role === 'courtroom')
+    ) {
       const gw = Math.min(2.2, vol.w * 0.28);
       const run = Math.min(2.8, vol.d * 0.52);
       const sz0 = vol.z + run / 2;

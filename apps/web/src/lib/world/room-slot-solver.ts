@@ -11,9 +11,7 @@ export interface RoomAABB2D {
   maxZ: number;
 }
 
-export type RoomShape =
-  | { kind: 'circle'; cx: number; cz: number; radius: number }
-  | { kind: 'polygon'; points: readonly [number, number][] };
+export type RoomShape = { kind: 'circle'; cx: number; cz: number; radius: number } | { kind: 'polygon'; points: readonly [number, number][] };
 
 export interface RoomBounds2D {
   minX: number;

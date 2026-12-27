@@ -415,10 +415,7 @@ export function smithyForgeAccents(cx: number, cz: number, w: number, d: number)
 
 /** Shared medieval chapel belltower finial & gilded cross. */
 export function chapelBelltowerAccents(cx: number, cz: number, topY: number): PropPart[] {
-  return [
-    box(cx, topY, cz, 0.12, 1.25, 0.12, '#c9a24a'),
-    box(cx, topY + 0.68, cz, 0.62, 0.12, 0.12, '#c9a24a'),
-  ];
+  return [box(cx, topY, cz, 0.12, 1.25, 0.12, '#c9a24a'), box(cx, topY + 0.68, cz, 0.62, 0.12, 0.12, '#c9a24a')];
 }
 
 /** A named place of this kind, on a plot of w by d metres. */
