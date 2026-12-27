@@ -148,10 +148,25 @@ export function buildArchitecturalRoom(opts: {
   allowAdultProps: boolean;
   enabledPropIds?: readonly string[];
   minute?: number;
+  screenStyle?: 'stage-board' | 'magic-lantern' | 'widescreen-tv' | 'scrying-mirror' | 'holo-wall';
+  screenGlowHex?: string;
+  ambientTintHex?: string;
   /** Shared by every room and street the stage shows; the stage disposes them. */
   mats: WorldMaterials;
 }): BuiltArchitecturalRoom {
-  const { place, zone, cameraMode, actorAge, allowAdultProps, enabledPropIds = [], minute = 720, mats } = opts;
+  const {
+    place,
+    zone,
+    cameraMode,
+    actorAge,
+    allowAdultProps,
+    enabledPropIds = [],
+    minute = 720,
+    screenStyle = 'widescreen-tv',
+    screenGlowHex = '#38bdf8',
+    ambientTintHex,
+    mats,
+  } = opts;
   const templateKind = zone.plan?.templateKind ?? resolveRoomTemplateKind(place, zone.room);
   const theme = dress(zone.plan?.theme ?? roomTheme(templateKind), mats.style);
   const props = zone.plan?.props ?? [];
@@ -340,34 +355,103 @@ export function buildArchitecturalRoom(opts: {
     });
   group.add(buildPartsMesh(soft, mats, { bevel: 0.025 }));
 
-  // Mount live VideoTexture / CanvasTexture screen quads flush onto placed TV furniture.
+  // Mount era-morphing live VideoTexture / CanvasTexture screen housings flush onto TV furniture,
+  // or attach a compact era-matched wall screen in living/common rooms that lack a modern TV prop.
   const tvScreenMeshes: THREE.Mesh[] = [];
   const tvScreenMat = new THREE.MeshBasicMaterial({ color: '#1b2638', toneMapped: false });
-  const tvScreenGeomList: THREE.PlaneGeometry[] = [];
-  for (const p of props.filter((q) => q.kind === 'tv')) {
-    const sw = Math.max(0.55, Math.min(p.w * 0.86, 1.15) - 0.06);
-    const sh = 0.56;
+  const tvScreenGeomList: THREE.BufferGeometry[] = [];
+  const tvFrameGroup = new THREE.Group();
+  tvFrameGroup.name = `world_screen_housing_${screenStyle}`;
+  const frameMats: THREE.Material[] = [];
+  const addHousingPart = (geom: THREE.BufferGeometry, mat: THREE.Material, x: number, y: number, z: number, ry = 0, name?: string) => {
+    tvScreenGeomList.push(geom);
+    frameMats.push(mat);
+    const m = new THREE.Mesh(geom, mat);
+    m.position.set(x, y, z);
+    m.rotation.y = ry;
+    if (name) m.name = name;
+    m.userData.skipFlat2D = true;
+    tvFrameGroup.add(m);
+    return m;
+  };
+  const mountScreenUnit = (px: number, py: number, pz: number, yaw: number, sw: number, sh: number) => {
+    const fwdX = Math.sin(yaw);
+    const fwdZ = Math.cos(yaw);
     const geom = new THREE.PlaneGeometry(sw, sh);
     tvScreenGeomList.push(geom);
     const mesh = new THREE.Mesh(geom, tvScreenMat);
-    const yaw = (p.turns ?? 0) * (Math.PI / 2);
-    const fwdX = Math.sin(yaw);
-    const fwdZ = Math.cos(yaw);
-    mesh.position.set(p.x + fwdX * 0.042, p.y + 0.83, p.z + fwdZ * 0.042);
+    mesh.position.set(px + fwdX * 0.048, py, pz + fwdZ * 0.048);
     mesh.rotation.y = yaw;
     mesh.name = 'world_tv_screen_live';
     mesh.userData.skipFlat2D = true;
     tvScreenMeshes.push(mesh);
     group.add(mesh);
+
+    if (screenStyle === 'stage-board') {
+      const woodMat = new THREE.MeshStandardMaterial({ color: '#6b3e1f', roughness: 0.78 });
+      const lanternMat = new THREE.MeshBasicMaterial({ color: '#fde047' });
+      addHousingPart(new THREE.BoxGeometry(sw + 0.28, sh + 0.26, 0.05), woodMat, px + fwdX * 0.02, py, pz + fwdZ * 0.02, yaw, 'screen_stage_frame');
+      for (const side of [-1, 1]) {
+        const lx = px + Math.cos(yaw) * (side * (sw / 2 + 0.18)) + fwdX * 0.09;
+        const lz = pz - Math.sin(yaw) * (side * (sw / 2 + 0.18)) + fwdZ * 0.09;
+        addHousingPart(new THREE.CylinderGeometry(0.06, 0.07, 0.22, 10), lanternMat, lx, py + sh / 2 - 0.02, lz, yaw);
+      }
+    } else if (screenStyle === 'magic-lantern') {
+      const brassMat = new THREE.MeshStandardMaterial({ color: '#d97706', metalness: 0.72, roughness: 0.28 });
+      const clothMat = new THREE.MeshStandardMaterial({ color: '#27272a', roughness: 0.7 });
+      addHousingPart(new THREE.BoxGeometry(sw + 0.2, sh + 0.2, 0.05), clothMat, px + fwdX * 0.02, py, pz + fwdZ * 0.02, yaw, 'screen_lantern_frame');
+      addHousingPart(new THREE.BoxGeometry(0.28, 0.22, 0.36), brassMat, px + fwdX * 0.9, py - 0.34, pz + fwdZ * 0.9, yaw, 'screen_lantern_body');
+    } else if (screenStyle === 'scrying-mirror') {
+      const giltMat = new THREE.MeshStandardMaterial({
+        color: '#eab308',
+        metalness: 0.8,
+        roughness: 0.22,
+        emissive: '#92400e',
+        emissiveIntensity: 0.55,
+      });
+      const runeMat = new THREE.MeshBasicMaterial({ color: screenGlowHex || '#c084fc' });
+      addHousingPart(new THREE.BoxGeometry(sw + 0.24, sh + 0.26, 0.05), giltMat, px + fwdX * 0.02, py, pz + fwdZ * 0.02, yaw, 'screen_scrying_arch');
+      const halo = new THREE.TorusGeometry(Math.max(sw, sh) * 0.56, 0.042, 10, 32);
+      addHousingPart(halo, runeMat, px + fwdX * 0.068, py + 0.02, pz + fwdZ * 0.068, yaw, 'screen_scrying_halo');
+    } else if (screenStyle === 'holo-wall') {
+      const tiMat = new THREE.MeshStandardMaterial({ color: '#334155', metalness: 0.8, roughness: 0.22 });
+      const glowMat = new THREE.MeshBasicMaterial({ color: screenGlowHex || '#22d3ee' });
+      addHousingPart(
+        new THREE.BoxGeometry(sw + 0.28, 0.1, 0.12),
+        tiMat,
+        px + fwdX * 0.04,
+        py - sh / 2 - 0.07,
+        pz + fwdZ * 0.04,
+        yaw,
+        'screen_holo_emitter',
+      );
+      addHousingPart(new THREE.BoxGeometry(sw + 0.24, 0.045, 0.045), glowMat, px + fwdX * 0.065, py - sh / 2 - 0.015, pz + fwdZ * 0.065, yaw);
+      addHousingPart(new THREE.BoxGeometry(sw + 0.24, 0.045, 0.045), glowMat, px + fwdX * 0.065, py + sh / 2 + 0.035, pz + fwdZ * 0.065, yaw);
+    } else {
+      const bezelMat = new THREE.MeshStandardMaterial({ color: '#111827', roughness: 0.45, metalness: 0.2 });
+      addHousingPart(new THREE.BoxGeometry(sw + 0.06, sh + 0.06, 0.03), bezelMat, px + fwdX * 0.02, py, pz + fwdZ * 0.02, yaw, 'screen_tv_bezel');
+    }
+  };
+  const tvProps = props.filter((q) => q.kind === 'tv');
+  for (const p of tvProps) {
+    const sw = Math.max(0.55, Math.min(p.w * 0.86, 1.15) - 0.06);
+    mountScreenUnit(p.x, p.y + 0.83, p.z, (p.turns ?? 0) * (Math.PI / 2), sw, 0.56);
   }
+  if (tvProps.length === 0 && !theme.isOutdoor && ['living', 'bedroom', 'bar', 'cafe', 'hall', 'lounge'].includes(templateKind)) {
+    mountScreenUnit(midX, 1.38, b.minZ + 0.05, 0, Math.min(1.25, Math.max(0.75, w * 0.34)), 0.68);
+  }
+  if (tvFrameGroup.children.length > 0) group.add(tvFrameGroup);
   let currentScreenMap: THREE.Texture | null = null;
   const applyScreenTexture = (tex: THREE.Texture | null) => {
     if (!tvScreenMeshes.length || tex === currentScreenMap) return;
     currentScreenMap = tex;
     tvScreenMat.map = tex;
-    tvScreenMat.color.set(tex ? '#ffffff' : '#1b2638');
+    tvScreenMat.color.set(tex ? '#ffffff' : screenGlowHex || '#1b2638');
     tvScreenMat.needsUpdate = true;
   };
+  if (ambientTintHex && typeof THREE.Color === 'function') {
+    group.userData.ambientTintHex = ambientTintHex;
+  }
 
   // Neutral mod room prop hooks (gated cleanly by adult/room rules inside hook registry)
   const mountedProps: RoomPropInstance[] = [];
@@ -427,6 +511,7 @@ export function buildArchitecturalRoom(opts: {
     dispose: () => {
       for (const mp of mountedProps) mp.dispose();
       for (const g of tvScreenGeomList) g.dispose();
+      for (const fm of frameMats) fm.dispose();
       tvScreenMat.dispose();
       view?.map.dispose();
       view?.material.dispose();

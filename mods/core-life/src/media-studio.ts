@@ -3,6 +3,7 @@
 // Replay-safe, deterministic (FNV-1a — NEVER mutates `game.rng`).
 import { ADULT_AGE, dayOf, type Game, type Id, type Json, type LoreEntry } from '@lifesim/engine';
 import { adultHooksGateAllowed } from './mind-body-identity';
+import { inferWorldEraFamily, resolveWorldProfile } from './world-profile';
 
 export type MediaEra = 'medieval' | 'industrial' | 'modern' | 'arcane' | 'scifi';
 export type MediaGearTier = 'starter' | 'indie' | 'studio';
@@ -209,21 +210,7 @@ export function unregisterExternalMovieReel(id: Id): boolean {
 }
 
 export function inferMediaEra(game: Game): MediaEra {
-  const flags = game.world.flags as Record<string, unknown>;
-  const tag = `${flags.worldKit ?? ''} ${flags.techAge ?? ''} ${flags.era ?? ''} ${flags.techTimeline ?? ''}`.toLowerCase();
-  if (/\b(fey|arcane|magic|myth|fantasy|highspire|glimmer|glade)\b/.test(tag) || flags.magicLevel === 'common' || flags.magicLevel === 'abundant') {
-    return 'arcane';
-  }
-  if (/\b(station|lunar|martian|otherworld|sci-?fi|space|future|orbit|colony|cyber|starfaring|automated|sunreach)\b/.test(tag)) {
-    return 'scifi';
-  }
-  if (/\b(medieval|feudal|ancient|primitive|ruined|aldermere|shire|castle|stone-hearth)\b/.test(tag)) {
-    return 'medieval';
-  }
-  if (/\b(steam|industrial|victorian|gaslight|brass|ironbridge|new-foundry|188\d|189\d|190\d|191\d)\b/.test(tag)) {
-    return 'industrial';
-  }
-  return 'modern';
+  return inferWorldEraFamily(game.world);
 }
 
 function readLibrary(game: Game): MediaLibraryState {
@@ -311,6 +298,7 @@ export function startLivestream(
   const genre = externalMediaGenresOf(ch.age).find((g) => g.id === opts.genreId) ?? MEDIA_STREAM_GENRES[0]!;
   const profile = mediaProfileOf(game, who);
   const era = inferMediaEra(game);
+  const worldProf = resolveWorldProfile(game);
   const gear = MEDIA_GEAR_TIERS[profile.gearTier];
   const seed = fnv1a(`${game.world.seed}|${game.world.time}|${who}|${genre.id}`);
   const viewers = Math.max(8, Math.round((genre.baseViewers + profile.subscribers * 0.14 + (seed % 24)) * gear.viewerMult));
@@ -330,7 +318,11 @@ export function startLivestream(
     adultOnly,
   };
   game.setFlag(who, ACTIVE_STREAM_FLAG, stream as unknown as Json);
-  return { ok: true, stream, message: `Live on ${MEDIA_ERA_LABELS[era].streamPlatform}: "${stream.title}" (${viewers} watching).` };
+  return {
+    ok: true,
+    stream,
+    message: `Live on ${worldProf.vocabulary.streamPlatform || MEDIA_ERA_LABELS[era].streamPlatform}: "${stream.title}" (${viewers} watching).`,
+  };
 }
 
 export function runStreamSegment(

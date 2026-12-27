@@ -1,0 +1,140 @@
+{
+  "format": "lifesim-pack",
+  "id": "solarpunk-frontier",
+  "name": "Solarpunk Frontier Showcase",
+  "version": "1.0.0",
+  "description": "Reference showcase demonstrating unified WorldProfile, semantic place-tag bindings, custom businesses, civic laws, broadcast channels, and featured MovieReels.",
+  "author": "LifeSim Core",
+  "requires": { "core-life": "^0.3.0" },
+  "worldProfile": {
+    "id": "solarpunk-frontier.profile",
+    "eraFamily": "scifi",
+    "label": "Sunlit Solarpunk Haven",
+    "vocabulary": {
+      "currencySymbol": "₡",
+      "currencyName": "sols",
+      "screenLabel": "Sun-Glass Holo-Wall",
+      "streamPlatform": "SunNet Broadcast",
+      "studioLabel": "Canopy Film Guild",
+      "courtLabel": "Civic Commons Council",
+      "caravanLabel": "Solar Cargo Glider",
+      "pharmacyLabel": "Bio-Botanical Dispensary",
+      "venueLabel": "Sky-Garden Pavilion"
+    },
+    "capabilities": {
+      "screens": "holo-wall",
+      "comms": "holo-net",
+      "banking": true,
+      "gridPower": true,
+      "transit": true,
+      "sanitation": true,
+      "magic": false,
+      "spaceflight": true,
+      "law": true
+    },
+    "atmosphere": {
+      "soundscape": "orbital-hum",
+      "ambientTintHex": "#dcfce7",
+      "accentHex": "#10b981",
+      "signPrimaryHex": "#064e3b",
+      "signTrimHex": "#34d399",
+      "screenGlowHex": "#34d399"
+    }
+  },
+  "districts": [
+    { "id": "solarpunk-frontier.canopy", "name": "Canopy Quarter", "description": "Sunlit terraced walkways and community greenhouses." }
+  ],
+  "places": [
+    {
+      "id": "solarpunk-frontier.botanical-hub",
+      "name": "Verdant Dispensary",
+      "district": "solarpunk-frontier.canopy",
+      "kind": "clinic",
+      "tags": ["medbay", "apothecary", "role:pharmacy"],
+      "public": true,
+      "description": "Hydroponic herbalist and modern bio-clinic."
+    },
+    {
+      "id": "solarpunk-frontier.sky-pavilion",
+      "name": "Sky-Garden Pavilion",
+      "district": "solarpunk-frontier.canopy",
+      "kind": "lounge",
+      "tags": ["lounge", "stage", "cafe", "role:venue"],
+      "public": true,
+      "description": "Open-air canopy stage with community holo-wall."
+    }
+  ],
+  "worldBindings": {
+    "pharmacy": ["solarpunk-frontier.botanical-hub"],
+    "stage": ["solarpunk-frontier.sky-pavilion"]
+  },
+  "businesses": [
+    {
+      "id": "solarpunk-frontier.solar-roastery",
+      "kind": "shopfront",
+      "label": "Solar Greenhouse Roastery",
+      "buyPrice": 840,
+      "leaseDaily": 34,
+      "tags": ["cafe", "market"],
+      "dailyFootTraffic": 140
+    }
+  ],
+  "laws": [
+    {
+      "id": "solarpunk-frontier.green-charter",
+      "label": "Green Canopy Charter",
+      "about": "Encourages rooftop gardens and solar microgrids across every block.",
+      "usual": "incentivized",
+      "choices": [
+        { "id": "incentivized", "label": "Solar Grants", "says": "rooftop solar arrays receive civic stipends" },
+        { "id": "mandatory", "label": "Zero-Waste Mandate", "says": "every new workshop must close its water loop" }
+      ]
+    }
+  ],
+  "mediaChannels": [
+    {
+      "id": "solarpunk-frontier.ch.canopy-news",
+      "label": "Canopy Commons Live",
+      "category": "Solarpunk",
+      "accentHex": "#10b981",
+      "tagline": "Daily greenhouse yields, glider arrivals, and rooftop music.",
+      "frames": [
+        { "heading": "Morning Canopy Report", "caption": "Clear skies above the solar terraces.", "moodHex": "#064e3b" },
+        { "heading": "Wind-Turbine Forecast", "caption": "Steady breeze powering evening lights.", "moodHex": "#0f172a" }
+      ]
+    }
+  ],
+  "mediaGenres": [
+    {
+      "id": "solarpunk-frontier.genre.hydro-doc",
+      "label": "Hydroponics & Craft Live",
+      "baseViewers": 58,
+      "baseTip": 19,
+      "moodHex": "#064e3b",
+      "accentHex": "#34d399"
+    }
+  ],
+  "movieReels": [
+    {
+      "id": "solarpunk-frontier.film.green-horizon",
+      "title": "Green Horizon",
+      "genreId": "solarpunk-frontier.genre.hydro-doc",
+      "era": "scifi",
+      "tier": "studio-pro",
+      "rating": 86,
+      "beats": [
+        {
+          "id": "beat:1",
+          "heading": "Dawn Over the Terraces",
+          "caption": "Solar glass gleams above the orchard bridges.",
+          "cameraAngle": "wide",
+          "pose": "stand-idle",
+          "moodHex": "#064e3b",
+          "accentHex": "#34d399",
+          "durationSec": 4,
+          "castNames": ["Elena"]
+        }
+      ]
+    }
+  ]
+}

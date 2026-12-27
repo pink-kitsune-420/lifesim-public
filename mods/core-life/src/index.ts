@@ -86,6 +86,8 @@ export * from './wardrobe';
 import { registerNpcPhysiologySystem } from './npc-physiology';
 import { registerWorldCalendarSystem } from './world-calendar';
 export * from './world-calendar';
+export * from './world-profile';
+export * from './npc-immersion';
 import { registerStoryDirectorSystem } from './story-director';
 export * from './story-director';
 export * from './dialogue-presets';

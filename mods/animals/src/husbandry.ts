@@ -2,7 +2,7 @@
 // manure -> farm-compost conversion, and deterministic adult livestock breeding/stock acquisition.
 // Zero `game.rng` mutations; all state flows through `animals.husbandry`.
 import { dayOf, type Game, type Id, type Json, type World } from '@lifesim/engine';
-import { groundOfDistrict, MONEY, pay } from '@lifesim/mod-core-life';
+import { inferWorldEraFamily, MONEY, pay } from '@lifesim/mod-core-life';
 import { animalsOf, kindOf, saveAnimal, tend, type Animal } from './animals';
 
 export const HUSBANDRY_STATE = 'husbandry';
@@ -60,15 +60,7 @@ function stableHash(s: string): number {
 }
 
 export function inferBarnEra(world: World, district?: Id): BarnEra {
-  const kit = String(groundOfDistrict(world, district)?.kit ?? world.flags.worldKit ?? '').toLowerCase();
-  const era = String(world.flags.techAge ?? world.flags.era ?? '').toLowerCase();
-  const magic = String(world.flags.magicLevel ?? '').toLowerCase();
-  const tag = `${kit} ${era}`;
-  if (/\b(fey|arcane|magic|myth|fantasy|highspire|glimmer|glade)\b/.test(tag) || magic === 'common' || magic === 'abundant') return 'arcane';
-  if (/\b(station|lunar|martian|sci-?fi|space|future|orbit|colony|cyber)\b/.test(tag)) return 'scifi';
-  if (/\b(medieval|feudal|ancient|village|aldermere|shire|castle)\b/.test(tag)) return 'medieval';
-  if (/\b(steam|industrial|victorian|gaslight|brass|ironbridge)\b/.test(tag)) return 'industrial';
-  return 'modern';
+  return inferWorldEraFamily(world, district);
 }
 
 export function husbandryOf(world: World): HusbandryWorldState {

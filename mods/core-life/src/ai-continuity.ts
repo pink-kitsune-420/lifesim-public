@@ -11,6 +11,8 @@ import { chronicHealthReport } from './health-conditions';
 import { microNeedsEnabled, microNeedsReport } from './micro-needs';
 import { storyDirectorConfigOf, STORY_GENRE_PRESETS } from './story-director';
 import { townMoodNotes } from './town-life';
+import { resolveWorldProfile } from './world-profile';
+import { recentImmersionNotes } from './npc-immersion';
 
 export type AiContinuityPurpose = 'dialogue' | 'narration' | 'story' | 'world' | 'creation' | 'shopping' | 'web' | 'art';
 
@@ -138,6 +140,8 @@ export function buildAiContinuityContext(game: Game, opts: AiContinuityOptions):
   const factList = game.world.flags.facts as { text?: string; juicy?: number }[] | undefined;
   const topRumor = Array.isArray(factList) ? factList.filter((f) => (f?.juicy ?? 0) >= 3 && typeof f.text === 'string').at(-1) : undefined;
   if (topRumor?.text) surroundings.push(`rumor: ${topRumor.text.slice(0, 80)}`);
+  for (const note of recentImmersionNotes(game, me.id).slice(0, 3)) surroundings.push(note);
+  const wp = resolveWorldProfile(game, place?.district);
 
   const feeling: string[] = [];
   if (game.content.derived.get('mood')) {
@@ -207,7 +211,7 @@ export function buildAiContinuityContext(game: Game, opts: AiContinuityOptions):
     ...story.filter((s) => s.startsWith('keep ') || s.startsWith('avoid ')).map((s) => '- Boundary: ' + s + '.'),
     `- The player: ${player}.`,
     ...(people.length ? people.map((p) => '- Also involved: ' + p + '.') : []),
-    `- Setting: ${rules.worldName}, ${rules.era}; ${rules.tone}.`,
+    `- Setting: ${rules.worldName} (${wp.label}, ${wp.eraFamily}), ${rules.era}; ${rules.tone}.`,
     `- Surroundings: ${surroundings.join(', ')}.`,
     ...(feeling.length ? [`- The player feels: ${feeling.slice(0, 6).join(', ')}.`] : []),
     ...story.filter((s) => !s.startsWith('keep ') && !s.startsWith('avoid ')).map((s) => `- Story ${s}.`),

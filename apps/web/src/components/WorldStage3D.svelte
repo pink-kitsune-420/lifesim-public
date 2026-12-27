@@ -18,6 +18,7 @@
     hairVisualStage,
     hairZoneLabel,
     isAdultHooksAllowed,
+    resolveWorldProfile,
     roomsOfPlace,
     shaveHairZones,
     trimHairZones,
@@ -616,6 +617,7 @@
       .map((row) => externalFurnitureById(row.id, age)?.roomPropId)
       .filter((id): id is string => !!id);
     const mergedPropIds = placedPropIds.length ? [...new Set([...enabledRoomPropIds, ...placedPropIds])] : enabledRoomPropIds;
+    const wp = resolveWorldProfile(game, place.district);
     const made = buildArchitecturalRoom({
       game,
       place,
@@ -625,6 +627,9 @@
       allowAdultProps: adultAllowed && (activeWear === 'uncensored' || placedPropIds.length > 0),
       enabledPropIds: mergedPropIds,
       minute: minuteOfDay(game.world.time),
+      screenStyle: wp.capabilities.screens,
+      screenGlowHex: wp.atmosphere.screenGlowHex,
+      ambientTintHex: wp.atmosphere.ambientTintHex,
       mats,
     });
     made.group.traverse((o) => {

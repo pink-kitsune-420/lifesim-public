@@ -2,7 +2,7 @@
 // and vehicle manufacturing from @lifesim/mod-industry supply-chain parts.
 // Event-sourced via updateVehicle/setVehicles — NEVER mutates game.rng.
 import { dayOf, money, type Game, type Id, type LoreEntry, type World } from '@lifesim/engine';
-import { groundOfDistrict, MONEY, pay } from '@lifesim/mod-core-life';
+import { inferWorldEraFamily, MONEY, pay } from '@lifesim/mod-core-life';
 import { setVehicles, updateVehicle, vehicleDefs, vehiclesOf, type OwnedVehicle, type VehicleDef } from './index';
 
 export type MechanicsMode = 'off' | 'gentle' | 'realistic';
@@ -224,16 +224,7 @@ export const WORKSHOP_THEME: Readonly<Record<VehicleEra, { label: string; verb: 
 };
 
 export function inferVehicleEra(world: World, district?: Id): VehicleEra {
-  const kit = String(groundOfDistrict(world, district)?.kit ?? world.flags.worldKit ?? '').toLowerCase();
-  const age = String(world.flags.techAge ?? world.flags.era ?? '').toLowerCase();
-  const timeline = String(world.flags.techTimeline ?? '').toLowerCase();
-  const magic = String(world.flags.magicLevel ?? '').toLowerCase();
-  const tag = `${kit} ${age} ${timeline}`;
-  if (/\b(fey|arcane|magic|myth|fantasy|highspire|glimmer|glade)\b/.test(tag) || magic === 'common' || magic === 'abundant') return 'arcane';
-  if (/\b(station|lunar|martian|otherworld|sci-?fi|space|future|orbit|colony|cyber|starfaring|automated)\b/.test(tag)) return 'scifi';
-  if (/\b(medieval|feudal|ancient|primitive|ruined|aldermere|shire|castle)\b/.test(tag)) return 'medieval';
-  if (/\b(steam|industrial|victorian|gaslight|brass|ironbridge|electric|188\d|189\d|190\d|191\d)\b/.test(tag)) return 'industrial';
-  return 'modern';
+  return inferWorldEraFamily(world, district);
 }
 
 export function mechanicsModeOf(game: Game): MechanicsMode {

@@ -1,7 +1,7 @@
 // Inter-area diplomacy, trade treaties, dynamic market prices, and cached civic street snapshots
 // consumed by both simulation systems and the 2D/2.5D/3D street renderer. Setting-free.
 import { dayOf, type Game, type Id, type Json, type LoreEntry, type ModApi, type World } from '@lifesim/engine';
-import { groundOfDistrict, type PriceModifier } from '@lifesim/mod-core-life';
+import { inferWorldEraFamily, type PriceModifier } from '@lifesim/mod-core-life';
 import { standingOf } from '@lifesim/mod-factions';
 import { areaOf, areasAt, areasOf, governmentOf, headOf, lawIn, lawsOf, type AreaDef } from './areas';
 
@@ -111,14 +111,7 @@ export const marketPriceLabel = (factor: number): string | null => {
 };
 
 export function inferCivicEraStyle(world: World, district?: Id): CivicEraStyle {
-  const kit = String(groundOfDistrict(world, district)?.kit ?? world.flags.worldKit ?? '').toLowerCase();
-  const era = String(world.flags.era ?? '').toLowerCase();
-  const tag = `${kit} ${era}`;
-  if (/\b(station|lunar|martian|sci-?fi|space|future|orbit|colony|cyber|otherworld)\b/.test(tag)) return 'scifi';
-  if (/\b(fey|arcane|magic|myth|fantasy|highspire|glimmer|glade)\b/.test(tag)) return 'arcane';
-  if (/\b(medieval|feudal|ancient|village|aldermere|shire|castle)\b/.test(tag)) return 'medieval';
-  if (/\b(steam|industrial|victorian|gaslight|188\d|189\d|190\d|191\d|brass|electric)\b/.test(tag)) return 'industrial';
-  return 'modern';
+  return inferWorldEraFamily(world, district);
 }
 
 export const civicStreetsOf = (world: World): Record<Id, DistrictCivicSnapshot> =>

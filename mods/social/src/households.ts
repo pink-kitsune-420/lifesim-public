@@ -2,7 +2,7 @@
 // and Clean Estate Succession. STRICT 18+ ADULT-ONLY INVARIANT enforced on every operation.
 // 100% deterministic & replay-safe (FNV-1a — NEVER mutates `game.rng`).
 import { ADULT_AGE, dayOf, romanceAllowed, type Game, type Id, type Json, type LoreEntry, type World } from '@lifesim/engine';
-import { groundOfDistrict, MONEY, pay } from '@lifesim/mod-core-life';
+import { inferWorldEraFamily, MONEY, pay } from '@lifesim/mod-core-life';
 import { addFact } from './gossip';
 
 export const HOUSEHOLDS_STATE = 'households';
@@ -83,15 +83,7 @@ function stableHash(s: string): number {
 }
 
 export function inferCeremonyEra(world: World, district?: Id): CeremonyEra {
-  const kit = String(groundOfDistrict(world, district)?.kit ?? world.flags.worldKit ?? '').toLowerCase();
-  const era = String(world.flags.techAge ?? world.flags.era ?? '').toLowerCase();
-  const magic = String(world.flags.magicLevel ?? '').toLowerCase();
-  const tag = `${kit} ${era}`;
-  if (/\b(fey|arcane|magic|myth|fantasy|highspire|glimmer|glade)\b/.test(tag) || magic === 'common' || magic === 'abundant') return 'arcane';
-  if (/\b(station|lunar|martian|sci-?fi|space|future|orbit|colony|cyber)\b/.test(tag)) return 'scifi';
-  if (/\b(medieval|feudal|ancient|village|aldermere|shire|castle)\b/.test(tag)) return 'medieval';
-  if (/\b(steam|industrial|victorian|gaslight|brass|ironbridge)\b/.test(tag)) return 'industrial';
-  return 'modern';
+  return inferWorldEraFamily(world, district);
 }
 
 export function householdsStateOf(world: World): HouseholdsWorldState {

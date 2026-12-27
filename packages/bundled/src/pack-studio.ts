@@ -5,7 +5,21 @@ import type { Content, Game } from '@lifesim/engine';
 import { providerFor, type JsonSchema } from '@lifesim/mod-ai';
 
 export type StudioKind =
-  'garment' | 'equipment' | 'furniture' | 'vehicle' | 'attribute' | 'trait' | 'condition' | 'currency' | 'security' | 'website';
+  | 'garment'
+  | 'equipment'
+  | 'furniture'
+  | 'vehicle'
+  | 'attribute'
+  | 'trait'
+  | 'condition'
+  | 'currency'
+  | 'security'
+  | 'website'
+  | 'worldProfile'
+  | 'business'
+  | 'mediaChannel'
+  | 'movieReel'
+  | 'civicLaw';
 
 export interface StudioDraftResult {
   kind: StudioKind;
@@ -42,6 +56,10 @@ export function blankPackTemplate(id = 'my-catalog', name = 'My Custom Catalog')
     securities: [] as Record<string, unknown>[],
     websites: [] as Record<string, unknown>[],
     characterPresets: [] as Record<string, unknown>[],
+    businesses: [] as Record<string, unknown>[],
+    laws: [] as Record<string, unknown>[],
+    mediaChannels: [] as Record<string, unknown>[],
+    movieReels: [] as Record<string, unknown>[],
   };
 }
 
@@ -253,6 +271,93 @@ export function draftPackEntryOffline(prompt: string, kind: StudioKind, packId: 
         category: 'Community',
         tagline: clean,
         articles: [{ title: `Welcome to ${label}`, body: clean, tag: 'Featured' }],
+      },
+    };
+  }
+  if (kind === 'worldProfile') {
+    const eraFamily = /arcane|magic|fey/i.test(clean)
+      ? 'arcane'
+      : /space|orbit|sci-?fi|solar|cyber/i.test(clean)
+        ? 'scifi'
+        : /medieval|feudal|village/i.test(clean)
+          ? 'medieval'
+          : /steam|industrial|victorian/i.test(clean)
+            ? 'industrial'
+            : 'modern';
+    return {
+      kind,
+      source: 'offline',
+      note: 'Drafted WorldProfile override offline. Customize vocabulary, capabilities, and atmosphere.',
+      entry: { id, eraFamily, label, packId },
+    };
+  }
+  if (kind === 'business') {
+    return {
+      kind,
+      source: 'offline',
+      note: 'Drafted custom business template offline.',
+      entry: { id, kind: 'shopfront', label, buyPrice: price || 720, leaseDaily: 32, tags: ['market'], adultOnly: false },
+    };
+  }
+  if (kind === 'civicLaw') {
+    return {
+      kind,
+      source: 'offline',
+      note: 'Drafted custom civic council law offline.',
+      entry: {
+        id,
+        label,
+        about: clean,
+        usual: 'balanced',
+        adultOnly: false,
+        choices: [
+          { id: 'balanced', label: 'Balanced', says: `${label} follows standard rules` },
+          { id: 'strict', label: 'Strict', says: `${label} is strictly enforced` },
+        ],
+      },
+    };
+  }
+  if (kind === 'mediaChannel') {
+    return {
+      kind,
+      source: 'offline',
+      note: 'Drafted custom broadcast channel offline.',
+      entry: {
+        id,
+        label,
+        category: 'Community',
+        accentHex: '#38bdf8',
+        tagline: clean,
+        adultOnly: false,
+        frames: [{ heading: label, caption: clean, moodHex: '#0f172a' }],
+      },
+    };
+  }
+  if (kind === 'movieReel') {
+    return {
+      kind,
+      source: 'offline',
+      note: 'Drafted custom featured MovieReel offline.',
+      entry: {
+        id,
+        title: label,
+        genreId: 'cinema-talk',
+        tier: 'amateur-indie',
+        rating: 82,
+        adultOnly: false,
+        beats: [
+          {
+            id: 'beat:1',
+            heading: 'Opening',
+            caption: clean,
+            cameraAngle: 'wide',
+            pose: 'stand-idle',
+            moodHex: '#0f172a',
+            accentHex: '#38bdf8',
+            durationSec: 4,
+            castNames: [],
+          },
+        ],
       },
     };
   }

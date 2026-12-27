@@ -2,7 +2,7 @@
 // contracts, rolling 14-day P&L ledger, and source-neutral runtime extension registries.
 // Replay-safe, deterministic (FNV-1a / seeded — NEVER mutates `game.rng`).
 import { ADULT_AGE, dayOf, type Game, type Id, type Json, type LoreEntry, type Place, type World } from '@lifesim/engine';
-import { adultHooksGateAllowed, MONEY, pay } from '@lifesim/mod-core-life';
+import { adultHooksGateAllowed, MONEY, pay, recordBusinessRegularVisit } from '@lifesim/mod-core-life';
 import { inferIndustryEra, type IndustryEra } from './catalog';
 import { computeShopFullness, facilitiesOf, facilityOf, shopStockStateOf } from './supply';
 
@@ -712,6 +712,10 @@ export function stepOwnedBusinesses(game: Game): boolean {
         });
       }
 
+      // Record a deterministic recurring visit from a real adult town resident.
+      if (updated.open) {
+        recordBusinessRegularVisit(game, updated.id, { day: d });
+      }
       // 3. Deterministic foot-traffic revenue scaled by markup elasticity & staffing
       const pricing = basePriceForKind(updated.kind, updated.era);
       const markup = clampBusinessMarkup(updated.markup);

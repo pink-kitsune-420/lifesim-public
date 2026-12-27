@@ -1,7 +1,7 @@
 // Era-themed industrial supply-chain catalog: raw extraction, oil/fuel distillation, lumber/sawmill processing,
 // manufacturing, warehousing, and shop stockroom palettes. Pure data + setting-free helpers.
 import type { Id, ItemDef, World } from '@lifesim/engine';
-import { groundOfDistrict } from '@lifesim/mod-core-life';
+import { inferWorldEraFamily } from '@lifesim/mod-core-life';
 
 export type IndustryEra = 'medieval' | 'industrial' | 'modern' | 'arcane' | 'scifi';
 export type FacilityKind = 'mine' | 'oil-refinery' | 'sawmill' | 'factory' | 'warehouse';
@@ -30,16 +30,7 @@ export interface FacilityTheme {
 export const ALL_FACILITY_KINDS: readonly FacilityKind[] = ['mine', 'oil-refinery', 'sawmill', 'factory', 'warehouse'];
 
 export function inferIndustryEra(world: World, district?: Id): IndustryEra {
-  const kit = String(groundOfDistrict(world, district)?.kit ?? world.flags.worldKit ?? '').toLowerCase();
-  const age = String(world.flags.techAge ?? world.flags.era ?? '').toLowerCase();
-  const timeline = String(world.flags.techTimeline ?? '').toLowerCase();
-  const magic = String(world.flags.magicLevel ?? '').toLowerCase();
-  const tag = `${kit} ${age} ${timeline}`;
-  if (/\b(fey|arcane|magic|myth|fantasy|highspire|glimmer|glade)\b/.test(tag) || magic === 'common' || magic === 'abundant') return 'arcane';
-  if (/\b(station|lunar|martian|otherworld|sci-?fi|space|future|orbit|colony|cyber|starfaring|automated)\b/.test(tag)) return 'scifi';
-  if (/\b(medieval|feudal|ancient|primitive|ruined|aldermere|shire|castle)\b/.test(tag)) return 'medieval';
-  if (/\b(steam|industrial|victorian|gaslight|brass|ironbridge|electric|188\d|189\d|190\d|191\d)\b/.test(tag)) return 'industrial';
-  return 'modern';
+  return inferWorldEraFamily(world, district);
 }
 
 export const FACILITY_THEMES: Readonly<Record<IndustryEra, Readonly<Record<FacilityKind, FacilityTheme>>>> = {

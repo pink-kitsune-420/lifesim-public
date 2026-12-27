@@ -1,7 +1,7 @@
 // Cesspits, privies, septic tanks, and realistic 4-stage sewage treatment chains across all 5 eras.
 // Event-sourced via `water.sanitation` — NEVER mutates `game.rng`.
 import { dayOf, money, type Game, type Id, type ItemDef, type LoreEntry, type ModApi, type World } from '@lifesim/engine';
-import { cutIn, groundOfDistrict, keptAt, KEPT_MOST, keepWater, pay, tapsOf } from '@lifesim/mod-core-life';
+import { cutIn, inferWorldEraFamily, keptAt, KEPT_MOST, keepWater, pay, tapsOf } from '@lifesim/mod-core-life';
 import { netOf, waterOf } from './net';
 import { breakPipe, howOften } from './state';
 
@@ -105,16 +105,7 @@ export const sanitationAtDistrict = (world: World, district: Id | undefined): Sa
 export const sanitationToken = (siteId: Id): string => `sanitation:${siteId}`;
 
 export function inferSanitationEra(world: World, district?: Id): SanitationEra {
-  const kit = String(groundOfDistrict(world, district)?.kit ?? world.flags.worldKit ?? '').toLowerCase();
-  const age = String(world.flags.techAge ?? world.flags.era ?? '').toLowerCase();
-  const timeline = String(world.flags.techTimeline ?? '').toLowerCase();
-  const magic = String(world.flags.magicLevel ?? '').toLowerCase();
-  const tag = `${kit} ${age} ${timeline}`;
-  if (/\b(fey|arcane|magic|myth|fantasy|highspire|glimmer|glade)\b/.test(tag) || magic === 'common' || magic === 'abundant') return 'arcane';
-  if (/\b(station|lunar|martian|otherworld|sci-?fi|space|future|orbit|colony|cyber|starfaring|automated|sunreach)\b/.test(tag)) return 'scifi';
-  if (/\b(medieval|feudal|ancient|primitive|ruined|aldermere|shire|castle|stone-hearth)\b/.test(tag)) return 'medieval';
-  if (/\b(steam|industrial|victorian|gaslight|brass|ironbridge|new-foundry|188\d|189\d|190\d|191\d)\b/.test(tag)) return 'industrial';
-  return 'modern';
+  return inferWorldEraFamily(world, district);
 }
 
 export function sanitationKindFor(world: World, district: Id, era: SanitationEra): { kind: SanitationKind; label: string } {

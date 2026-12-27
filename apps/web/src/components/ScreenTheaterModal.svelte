@@ -8,14 +8,18 @@
     allWatchableMoviesOf,
     attachWebmToMovie,
     collectMediaRoyalties,
+    eligibleAdultTownGuests,
     endLivestream,
     externalMediaGenresOf,
     externalStreamSegmentsOf,
     filmProjectsOf,
+    hostNpcWatchParty,
     inferMediaEra,
     isAdultHooksAllowed,
     mediaProfileOf,
+    npcImmersionOf,
     releaseFilmProject,
+    resolveWorldProfile,
     runStreamSegment,
     setMediaProfile,
     shootFilmScene,
@@ -28,6 +32,7 @@
   import { session } from '../lib/session.svelte';
   import { worldMultiplayer, type ServerMediaItem } from '../lib/world/multiplayer-client';
   import { screenPlayer, type ScreenPlayerSnapshot } from '../lib/world/screen-player';
+  import { atmosphereAudio } from '../lib/world/atmosphere-audio';
 
   let { onClose }: { onClose: () => void } = $props();
 
@@ -61,7 +66,35 @@
   const age = $derived(g?.player.age ?? 18);
   const adultOn = $derived(isAdultHooksAllowed(age));
   const era = $derived(g ? inferMediaEra(g) : 'modern');
-  const eraLabels = $derived(MEDIA_ERA_LABELS[era]);
+  const worldProfile = $derived(g ? resolveWorldProfile(g) : null);
+  const eraLabels = $derived(
+    worldProfile
+      ? { streamPlatform: worldProfile.vocabulary.streamPlatform, studioLabel: worldProfile.vocabulary.studioLabel }
+      : MEDIA_ERA_LABELS[era],
+  );
+  const townGuests = $derived(g ? eligibleAdultTownGuests(g, g.player.id, 6) : []);
+  const latestParty = $derived.by(() => {
+    session.version;
+    return session.game ? (npcImmersionOf(session.game).watchParties.at(-1) ?? null) : null;
+  });
+  let selectedGuests = $state<string[]>([]);
+  let ambienceOn = $state(atmosphereAudio.isEnabled);
+  function toggleAmbience() {
+    if (worldProfile) atmosphereAudio.setSoundscape(worldProfile.atmosphere.soundscape);
+    ambienceOn = !ambienceOn;
+    atmosphereAudio.setEnabled(ambienceOn);
+    statusMsg = ambienceOn ? `Ambience ON (${worldProfile?.atmosphere.soundscape ?? 'modern-city'}).` : 'Ambience muted.';
+  }
+  function inviteWatchParty() {
+    if (!g) return;
+    const ids = selectedGuests.length ? selectedGuests : townGuests.slice(0, 2).map((t) => t.id);
+    let msg = '';
+    session.mutate((game) => {
+      const res = hostNpcWatchParty(game, game.player.id, ids, { title: snap.title, adultOnly: snap.adultOnly });
+      msg = res.message;
+    });
+    statusMsg = msg;
+  }
   const channels = $derived(screenPlayer.channels(age));
   const profile = $derived(g ? mediaProfileOf(g, g.player.id) : null);
   const activeStream = $derived(g ? activeLivestreamOf(g, g.player.id) : null);
@@ -167,12 +200,13 @@
   <div class="tv-modal" role="dialog" aria-modal="true" aria-label="TV Screen Theater and Creator Studio" data-testid="screen-theater-modal">
     <div class="tv-head">
       <div>
-        <strong>TV Theater &amp; {eraLabels.studioLabel}</strong>
+        <strong>{worldProfile?.vocabulary.screenLabel ?? 'TV Theater'} &amp; {eraLabels.studioLabel}</strong>
         <small>
           {snap.synced ? `Watch-party synced${snap.updatedBy ? ` · last control: ${snap.updatedBy}` : ''}` : 'Local screen playback'}
         </small>
       </div>
       <div class="tv-tabs">
+        <button type="button" onclick={toggleAmbience}>{ambienceOn ? 'Ambience: On' : 'Ambience: Off'}</button>
         <button type="button" class:active={tab === 'watch'} onclick={() => (tab = 'watch')}>TV &amp; Watch Party</button>
         <button type="button" class:active={tab === 'studio'} onclick={() => (tab = 'studio')}>{eraLabels.streamPlatform} &amp; Film Studio</button>
         <button type="button" class="close-btn" onclick={onClose}>Close</button>
@@ -241,6 +275,36 @@
                       {#if allowUpload}
                         <button type="button" onclick={() => void uploadMovieToServer(m)}>Upload</button>
                       {/if}
+                    </div>
+                  </div>
+                {/each}
+              </div>
+            {/if}
+
+            <h4>Invite Town Guests to Watch Party</h4>
+            <div class="row-btns" style="flex-wrap:wrap; margin-bottom:0.4rem;">
+              {#each townGuests as tg (tg.id)}
+                <button
+                  type="button"
+                  class:selected={selectedGuests.includes(tg.id)}
+                  onclick={() => {
+                    selectedGuests = selectedGuests.includes(tg.id) ? selectedGuests.filter((x) => x !== tg.id) : [...selectedGuests, tg.id];
+                  }}
+                >
+                  {selectedGuests.includes(tg.id) ? '✓ ' : '+ '}{tg.name}
+                </button>
+              {/each}
+              {#if townGuests.length > 0}
+                <button type="button" onclick={inviteWatchParty} data-testid="invite-watch-party-btn">Start Watch Party</button>
+              {/if}
+            </div>
+            {#if latestParty}
+              <div class="list" style="margin-bottom:0.65rem;" data-testid="watch-party-reactions">
+                {#each latestParty.guests as gr (gr.guestId)}
+                  <div class="movie-row">
+                    <div>
+                      <strong>{gr.guestName} ({gr.sentiment})</strong>
+                      <small>{gr.line}</small>
                     </div>
                   </div>
                 {/each}

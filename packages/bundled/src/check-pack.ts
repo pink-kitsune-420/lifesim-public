@@ -37,6 +37,39 @@ export const PLACE_TAGS = [
   'secure-parking',
   'swimming',
   'boats',
+  'apothecary',
+  'tavern',
+  'medbay',
+  'smithy',
+  'cantina',
+  'lounge',
+  'salon',
+  'stage',
+  'theater',
+  'theatre',
+  'market',
+  'spa',
+  'hotel',
+  'inn',
+  'club',
+  'court',
+  'hall',
+  'civic',
+  'conclave',
+  'tribunal',
+  'wellness',
+  'dispensary',
+  'alchemist',
+  'role:venue',
+  'role:pharmacy',
+  'role:workshop',
+  'role:court',
+  'role:stage',
+  'role:market',
+  'role:sanitation',
+  'role:lodging',
+  'role:park',
+  'role:clinic',
 ];
 export const PLACE_TAG_PREFIXES = ['shop:', 'study:', 'vehicles:'];
 /** Item tags the bundled mods read, besides `sold:<what>`. */
@@ -53,6 +86,7 @@ export function checkPack(pack: Pack, content: Content, scenarioId: string): Pac
   const world = Game.create(content, scenarioId, { seed: 1, player: { name: 'Check', pronouns: 'they', age: 30 } }).world;
 
   const places = new Map<string, Place>([...Object.entries(world.places), ...pack.places.map((p) => [p.id, p] as const)]);
+  const districtIds = new Set([...Object.keys(world.districts), ...pack.districts.map((d) => d.id)]);
   for (const [index, board] of pack.boards.entries()) {
     if (!Array.from(places.values()).some((p) => board.venues.some((tag) => p.tags.includes(tag))))
       error('boards[' + index + '].venues', 'No eligible venue in this setting.');
@@ -75,8 +109,7 @@ export function checkPack(pack: Pack, content: Content, scenarioId: string): Pac
       else if (t.startsWith('study:') && !stat(t.slice(6))) warn(`${w}.tags`, `"${t}": there is no stat "${t.slice(6)}" to study`);
       else if (!knownPlaceTag(t)) warn(`${w}.tags`, `"${t}" isn't a tag any loaded mod reads${hint(t, [...PLACE_TAGS, ...worldTags])}`);
     }
-    if (!world.districts[p.district])
-      error(`${w}.district`, `"${p.district}" isn't a district in this world (${Object.keys(world.districts).join(', ')})`);
+    if (!districtIds.has(p.district)) error(`${w}.district`, `"${p.district}" isn't a district in this world (${[...districtIds].join(', ')})`);
     if (!p.public && !p.owner && !p.hidden) warn(w, `"${p.id}" is private with no owner, so nobody can go there; make it public or hidden`);
     if (p.hours && neverOpen(p.hours)) warn(`${w}.hours`, `"${p.id}" is never open`);
   });
@@ -159,6 +192,29 @@ export function checkPack(pack: Pack, content: Content, scenarioId: string): Pac
         warn(`${w}.shifts[${k}]`, `${DAYS[closed]} ${clock(s.from)}–${clock(s.to)}: ${place!.name} is closed the whole shift`);
     });
   });
+
+  // ---- universal worldBindings & living-world / media extensions ----
+  if (pack.worldBindings) {
+    for (const [role, ids] of Object.entries(pack.worldBindings)) {
+      if (!Array.isArray(ids)) continue;
+      ids.forEach((pid, idx) => {
+        if (!places.has(pid)) warn(`worldBindings.${role}[${idx}]`, `"${pid}" isn't a place in this world or pack`);
+      });
+    }
+  }
+  const seenExt = new Set<string>();
+  const checkUniqueExt = (section: string, list: readonly { id: string }[] | undefined) => {
+    list?.forEach((entry, i) => {
+      const key = `${section}:${entry.id}`;
+      if (seenExt.has(key)) error(`${section}[${i}].id`, `duplicate id "${entry.id}"`);
+      seenExt.add(key);
+    });
+  };
+  checkUniqueExt('businesses', pack.businesses);
+  checkUniqueExt('laws', pack.laws);
+  checkUniqueExt('mediaChannels', pack.mediaChannels);
+  checkUniqueExt('mediaGenres', pack.mediaGenres);
+  checkUniqueExt('movieReels', pack.movieReels);
   return issues;
 }
 

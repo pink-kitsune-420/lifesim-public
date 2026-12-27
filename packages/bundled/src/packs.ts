@@ -26,15 +26,28 @@ import {
   GROUNDS,
   MONEY,
   pay,
+  registerCivicLawExtension,
+  registerExternalMediaGenre,
+  registerExternalMovieReel,
+  registerExternalScreenChannel,
   routineSpot,
   startingMoney,
   TECH_TRACKS,
+  WORLD_BINDINGS_FLAG,
+  WORLD_PROFILE_FLAG,
   type Budget,
+  type CivicLawExtension,
+  type ExternalScreenChannel,
   type Ground,
+  type MediaGenreSpec,
+  type MovieReel,
   type TechAge,
   type TechTimeline,
   type TechTrack,
+  type WorldPlaceBindings,
+  type WorldProfileOverride,
 } from '@lifesim/mod-core-life';
+import { registerBusinessTemplate, type BusinessTemplateExtension } from '@lifesim/mod-industry';
 import type { MagicTheme } from '@lifesim/mod-magic';
 import type { PortDef, ShipDef } from '@lifesim/mod-spacecraft';
 import { registerSharedActivity, endTalk } from '@lifesim/mod-ai-dialogue';
@@ -187,6 +200,20 @@ export interface Pack {
   factions: FactionDef[];
   /** Who runs what: the town, what it is part of, and what that is part of. */
   areas: AreaDef[];
+  /** Optional unified WorldProfile override persisted into the world flags. */
+  worldProfile?: WorldProfileOverride;
+  /** Optional explicit place-to-role semantic bindings. */
+  worldBindings?: WorldPlaceBindings;
+  /** Optional store-friendly business templates registered at load time. */
+  businesses?: BusinessTemplateExtension[];
+  /** Optional store-friendly civic law extensions registered at load time. */
+  laws?: CivicLawExtension[];
+  /** Optional broadcast channels shown on in-world screens. */
+  mediaChannels?: ExternalScreenChannel[];
+  /** Optional livestream/film genres shown in Creator Studio. */
+  mediaGenres?: MediaGenreSpec[];
+  /** Optional featured MovieReels playable on in-world screens. */
+  movieReels?: MovieReel[];
   /** Grave fever is about from the first day (see the infection mod). */
   outbreak: boolean;
 }
@@ -875,6 +902,180 @@ export function packToMod(json: unknown, settings: readonly string[] = []): Pack
     }
   }
   const catalog = readPackCatalog(json, ownId, unique, err, requires);
+  // Universal WorldProfile, place bindings, living-world businesses/laws, and media studio extensions.
+  let worldProfile: WorldProfileOverride | undefined;
+  if (json.worldProfile !== undefined) {
+    if (!json.worldProfile || typeof json.worldProfile !== 'object' || Array.isArray(json.worldProfile)) {
+      err('worldProfile', 'must be an object');
+    } else {
+      const wp = json.worldProfile as Raw;
+      worldProfile = {
+        ...(str(wp.id) ? { id: str(wp.id) } : {}),
+        ...(str(wp.eraFamily) ? { eraFamily: str(wp.eraFamily) as WorldProfileOverride['eraFamily'] } : {}),
+        ...(str(wp.label) ? { label: str(wp.label) } : {}),
+        packId: id ?? str(wp.packId),
+        ...(wp.vocabulary && typeof wp.vocabulary === 'object' ? { vocabulary: wp.vocabulary as WorldProfileOverride['vocabulary'] } : {}),
+        ...(wp.capabilities && typeof wp.capabilities === 'object' ? { capabilities: wp.capabilities as WorldProfileOverride['capabilities'] } : {}),
+        ...(wp.atmosphere && typeof wp.atmosphere === 'object' ? { atmosphere: wp.atmosphere as WorldProfileOverride['atmosphere'] } : {}),
+      };
+    }
+  }
+  let worldBindings: WorldPlaceBindings | undefined;
+  if (json.worldBindings !== undefined) {
+    if (!json.worldBindings || typeof json.worldBindings !== 'object' || Array.isArray(json.worldBindings)) {
+      err('worldBindings', 'must be an object mapping role names to place id arrays');
+    } else {
+      const wb: Record<string, string[]> = {};
+      for (const [k, v] of Object.entries(json.worldBindings as Raw)) {
+        if (!Array.isArray(v) || v.some((x) => typeof x !== 'string')) err(`worldBindings.${k}`, 'must be an array of place ids');
+        else wb[k] = [...v] as string[];
+      }
+      worldBindings = wb as WorldPlaceBindings;
+    }
+  }
+  const businesses: BusinessTemplateExtension[] = [];
+  if (Array.isArray(json.businesses)) {
+    json.businesses.forEach((rawB, i) => {
+      const w = `businesses[${i}]`;
+      if (!rawB || typeof rawB !== 'object') return err(w, 'must be an object');
+      const b = rawB as Raw;
+      if (b.adultOnly === true) return err(`${w}.adultOnly`, 'Base packs must remain store-friendly (adultOnly must not be true)');
+      const bid = str(b.id);
+      const label = str(b.label);
+      if (!bid || !label) return err(w, 'needs id and label');
+      businesses.push({
+        id: bid,
+        kind: (['shopfront', 'workshop', 'facility', 'farmstead', 'venue'].includes(String(b.kind))
+          ? String(b.kind)
+          : 'shopfront') as BusinessTemplateExtension['kind'],
+        label,
+        buyPrice: typeof b.buyPrice === 'number' && Number.isFinite(b.buyPrice) ? Math.max(50, Math.round(b.buyPrice)) : 600,
+        leaseDaily: typeof b.leaseDaily === 'number' && Number.isFinite(b.leaseDaily) ? Math.max(5, Math.round(b.leaseDaily)) : 28,
+        ...(Array.isArray(b.tags) ? { tags: b.tags.filter((t): t is string => typeof t === 'string') } : {}),
+        ...(Array.isArray(b.defaultStockItems) ? { defaultStockItems: b.defaultStockItems.filter((t): t is string => typeof t === 'string') } : {}),
+        ...(typeof b.dailyFootTraffic === 'number' ? { dailyFootTraffic: Math.max(10, Math.round(b.dailyFootTraffic)) } : {}),
+        adultOnly: false,
+      });
+    });
+  }
+  const laws: CivicLawExtension[] = [];
+  if (Array.isArray(json.laws)) {
+    json.laws.forEach((rawL, i) => {
+      const w = `laws[${i}]`;
+      if (!rawL || typeof rawL !== 'object') return err(w, 'must be an object');
+      const l = rawL as Raw;
+      if (l.adultOnly === true) return err(`${w}.adultOnly`, 'Base packs must remain store-friendly');
+      const lid = str(l.id);
+      const label = str(l.label);
+      if (!lid || !label || !Array.isArray(l.choices) || !l.choices.length) return err(w, 'needs id, label, and choices[]');
+      const choices = l.choices
+        .filter((c): c is Raw => !!c && typeof c === 'object' && !!str((c as Raw).id) && !!str((c as Raw).label))
+        .map((c) => ({ id: str(c.id)!, label: str(c.label)!, says: str(c.says) ?? str(c.label)! }));
+      laws.push({
+        id: lid,
+        label,
+        about: str(l.about) ?? label,
+        usual: str(l.usual) ?? choices[0]!.id,
+        choices,
+        adultOnly: false,
+      });
+    });
+  }
+  const mediaChannels: ExternalScreenChannel[] = [];
+  if (Array.isArray(json.mediaChannels)) {
+    json.mediaChannels.forEach((rawC, i) => {
+      const w = `mediaChannels[${i}]`;
+      if (!rawC || typeof rawC !== 'object') return err(w, 'must be an object');
+      const c = rawC as Raw;
+      if (c.adultOnly === true) return err(`${w}.adultOnly`, 'Base packs must remain store-friendly');
+      const cid = str(c.id);
+      const label = str(c.label);
+      if (!cid || !label) return err(w, 'needs id and label');
+      mediaChannels.push({
+        id: cid,
+        label,
+        category: str(c.category) ?? 'Broadcast',
+        accentHex: str(c.accentHex) ?? '#38bdf8',
+        tagline: str(c.tagline) ?? label,
+        adultOnly: false,
+        ...(Array.isArray(c.frames)
+          ? {
+              frames: c.frames
+                .filter((f): f is Raw => !!f && typeof f === 'object')
+                .map((f) => ({
+                  heading: str(f.heading) ?? label,
+                  caption: str(f.caption) ?? '',
+                  moodHex: str(f.moodHex) ?? '#0f172a',
+                })),
+            }
+          : {}),
+      });
+    });
+  }
+  const mediaGenres: MediaGenreSpec[] = [];
+  if (Array.isArray(json.mediaGenres)) {
+    json.mediaGenres.forEach((rawG, i) => {
+      const w = `mediaGenres[${i}]`;
+      if (!rawG || typeof rawG !== 'object') return err(w, 'must be an object');
+      const g = rawG as Raw;
+      if (g.adultOnly === true) return err(`${w}.adultOnly`, 'Base packs must remain store-friendly');
+      const gid = str(g.id);
+      const label = str(g.label);
+      if (!gid || !label) return err(w, 'needs id and label');
+      mediaGenres.push({
+        id: gid,
+        label,
+        baseViewers: typeof g.baseViewers === 'number' ? Math.max(10, Math.round(g.baseViewers)) : 45,
+        baseTip: typeof g.baseTip === 'number' ? Math.max(5, Math.round(g.baseTip)) : 14,
+        moodHex: str(g.moodHex) ?? '#1e1b4b',
+        accentHex: str(g.accentHex) ?? '#38bdf8',
+        adultOnly: false,
+      });
+    });
+  }
+  const movieReels: MovieReel[] = [];
+  if (Array.isArray(json.movieReels)) {
+    json.movieReels.forEach((rawM, i) => {
+      const w = `movieReels[${i}]`;
+      if (!rawM || typeof rawM !== 'object') return err(w, 'must be an object');
+      const m = rawM as Raw;
+      if (m.adultOnly === true) return err(`${w}.adultOnly`, 'Base packs must remain store-friendly');
+      const mid = str(m.id);
+      const title = str(m.title);
+      if (!mid || !title) return err(w, 'needs id and title');
+      const beats = Array.isArray(m.beats)
+        ? m.beats
+            .filter((b): b is Raw => !!b && typeof b === 'object')
+            .map((b, bi) => ({
+              id: str(b.id) ?? `beat:${bi + 1}`,
+              heading: str(b.heading) ?? title,
+              caption: str(b.caption) ?? '',
+              cameraAngle: (str(b.cameraAngle) ?? 'medium') as MovieReel['beats'][number]['cameraAngle'],
+              pose: str(b.pose) ?? 'stand-idle',
+              moodHex: str(b.moodHex) ?? '#0f172a',
+              accentHex: str(b.accentHex) ?? '#38bdf8',
+              durationSec: typeof b.durationSec === 'number' ? Math.max(2, Math.min(12, b.durationSec)) : 4,
+              castNames: Array.isArray(b.castNames) ? b.castNames.filter((x): x is string => typeof x === 'string') : [],
+            }))
+        : [];
+      movieReels.push({
+        id: mid,
+        title,
+        genreId: str(m.genreId) ?? 'cinema-talk',
+        era: (str(m.era) ?? worldProfile?.eraFamily ?? 'modern') as MovieReel['era'],
+        tier: m.tier === 'studio-pro' ? 'studio-pro' : 'amateur-indie',
+        creatorId: str(m.creatorId) ?? id ?? 'pack',
+        creatorName: str(m.creatorName) ?? name,
+        castIds: [],
+        rating: typeof m.rating === 'number' ? Math.max(10, Math.min(100, Math.round(m.rating))) : 78,
+        boxOffice: typeof m.boxOffice === 'number' ? Math.max(0, Math.round(m.boxOffice)) : 320,
+        royaltiesPerDay: typeof m.royaltiesPerDay === 'number' ? Math.max(0, Math.round(m.royaltiesPerDay)) : 12,
+        releasedDay: 0,
+        adultOnly: false,
+        beats,
+      });
+    });
+  }
   if (errors.length || !id) return { ok: false, errors };
   const pack: Pack = {
     id,
@@ -898,6 +1099,13 @@ export function packToMod(json: unknown, settings: readonly string[] = []): Pack
     ...(magicTheme ? { magicTheme } : {}),
     ...(magicLevel ? { magicLevel } : {}),
     ...(history ? { history } : {}),
+    ...(worldProfile ? { worldProfile } : {}),
+    ...(worldBindings ? { worldBindings } : {}),
+    ...(businesses.length ? { businesses } : {}),
+    ...(laws.length ? { laws } : {}),
+    ...(mediaChannels.length ? { mediaChannels } : {}),
+    ...(mediaGenres.length ? { mediaGenres } : {}),
+    ...(movieReels.length ? { movieReels } : {}),
     boards,
     scenes,
     chessSets,
@@ -1017,6 +1225,11 @@ function modOf(pack: Pack): ModDefinition {
       registerPackLooks(api, pack.looks);
       registerPackFactions(api, pack.factions);
       registerPackAreas(api, pack.areas);
+      for (const b of pack.businesses ?? []) registerBusinessTemplate(b);
+      for (const l of pack.laws ?? []) registerCivicLawExtension(l);
+      for (const ch of pack.mediaChannels ?? []) registerExternalScreenChannel(ch);
+      for (const g of pack.mediaGenres ?? []) registerExternalMediaGenre(g);
+      for (const m of pack.movieReels ?? []) registerExternalMovieReel(m);
       for (const entry of pack.lore) api.registry<LoreEntry>('lore').add(entry);
       for (const [id, lines] of Object.entries(pack.texts)) api.text(id, lines);
       if (pack.jobs.length) {
@@ -1044,6 +1257,8 @@ function modOf(pack: Pack): ModDefinition {
             if (pack.calendar) game.emit('flag.set', { key: 'worldCalendar', value: structuredClone(pack.calendar) });
             if (pack.magicTheme) game.emit('flag.set', { key: 'magicTheme', value: pack.magicTheme.id });
             if (pack.history) game.emit('flag.set', { key: 'worldHistory', value: structuredClone(pack.history) });
+            if (pack.worldProfile) game.emit('flag.set', { key: WORLD_PROFILE_FLAG, value: structuredClone(pack.worldProfile) as never });
+            if (pack.worldBindings) game.emit('flag.set', { key: WORLD_BINDINGS_FLAG, value: structuredClone(pack.worldBindings) as never });
             if (pack.grounds?.length) {
               const map = Object.fromEntries(pack.grounds.map((g) => [g.id, structuredClone(g)]));
               game.emit('flag.set', { key: GROUNDS, value: map as never });
