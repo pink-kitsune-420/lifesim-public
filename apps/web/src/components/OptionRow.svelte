@@ -12,6 +12,7 @@
   } from '@lifesim/bundled';
   import { session } from '../lib/session.svelte';
   import { ui } from '../lib/ui.svelte';
+  import { locationGateForGame } from '../lib/world/world-controller';
   import { MAX_PINS, pinIdOf } from '../lib/pins';
 
   // One thing you can do, as a row: its label, a note (where it is, or why not yet), and how long it takes.
@@ -35,7 +36,21 @@
         ? `${option.upTo ? 'up to ' : ''}${fmtDuration(option.minutes)}${option.timeNote ? ' ' + option.timeNote : ''}`
         : (option.timeNote ?? ''),
   );
-  const why = $derived(!option.enabled && option.reason ? option.reason : note || option.note || '');
+  const locGate = $derived.by(() => {
+    void ui.worldViewMode;
+    void session.version;
+    return option.enabled && session.game ? locationGateForGame(session.game, option.actionId, ui.worldViewMode) : { allowed: true };
+  });
+  const allowed = $derived(option.enabled && locGate.allowed);
+  const why = $derived(
+    !option.enabled && option.reason
+      ? option.reason
+      : !locGate.allowed && locGate.reason
+        ? locGate.targetHint
+          ? `${locGate.reason} ${locGate.targetHint}.`
+          : locGate.reason
+        : note || option.note || '',
+  );
 
   function walkIfNeeded() {
     const g = session.game;
@@ -51,7 +66,7 @@
   }
 
   async function run() {
-    if (!option.enabled) return;
+    if (!allowed) return;
     walkIfNeeded();
     if (option.actionId === 'core-life.cook') {
       ui.open('kitchen');
@@ -112,8 +127,8 @@
 </script>
 
 <div class="row">
-  <ActionButton {label} detail={timeLabel ?? time} note={why} {shortcut} disabled={!option.enabled} title={option.description} select={run} />
-  {#if option.enabled && !shortcut && pinning}
+  <ActionButton {label} detail={timeLabel ?? time} note={why} {shortcut} disabled={!allowed} title={option.description} select={run} />
+  {#if allowed && !shortcut && pinning}
     <button
       class="star"
       class:on={pinned}

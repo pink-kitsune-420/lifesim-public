@@ -1866,5 +1866,40 @@ function nearby(game: Game, ctrl: WorldController, everything: boolean): Interac
     }
   }
   const rank = (i: Interactable) => (everything ? order[i.kind] : (walking[i.kind] ?? 0)) + far(i);
-  return out.sort((a, b) => rank(a) - rank(b));
+  const inWalkableHouse = outdoors ? ctrl.getOpenWorld().houseAt(me.x, me.z, me.y) : null;
+  const outdoorOnlyKinds = new Set<Interactable['kind']>([
+    'gas-valve',
+    'manhole',
+    'pole',
+    'tree',
+    'plant',
+    'plot',
+    'water',
+    'sunken',
+    'fish',
+    'vehicle',
+    'caravan',
+    'rail',
+    'well',
+    'lamp',
+    'landmark',
+    'land',
+    'plumbing',
+    'isru',
+    'hydro',
+    'barn',
+  ]);
+  const seenIds = new Set<string>();
+  const seenPairs = new Set<string>();
+  const cleaned = out.filter((item) => {
+    if (seenIds.has(item.id)) return false;
+    seenIds.add(item.id);
+    // Strict indoor/outdoor prompt isolation: standing inside a walkable building hides street/utility prompts outside walls.
+    if (inWalkableHouse && outdoorOnlyKinds.has(item.kind)) return false;
+    const pairKey = `${item.kind}|${item.label}|${item.verb}`;
+    if (seenPairs.has(pairKey)) return false;
+    seenPairs.add(pairKey);
+    return true;
+  });
+  return cleaned.sort((a, b) => rank(a) - rank(b));
 }

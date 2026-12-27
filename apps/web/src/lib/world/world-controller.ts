@@ -20,6 +20,7 @@ import { BOUGH_S, boughsFalling, cutTreeParts, cutTreesAround, FALL_S, justFell 
 import { bedsAround } from './growing';
 import { scuffleStance, squaredUp } from './scuffle';
 import { deckBody, deckTop, keepOnDeck, onDeckToWorld, walkDeck, worldToDeck, type Aboard, type Deck } from './decks';
+import { findClimbSurface, planVault, stepVault, type VaultState } from './climb-vault';
 import { transitMoversFromVehicles, transitVehiclesForStops, type TransitStop, type TransitVehicle } from './transit-lines';
 import { Balance, FIRM, footingAt, SeenPuddles, underfoot, type Footing } from './grip';
 import { SeenStains } from './leave-marks';
@@ -261,6 +262,9 @@ export function streetPosition(game: Game): { x: number; z: number; yawRad: numb
   return o.active && o.placeId === game.player.location ? { x: o.x, z: o.z, yawRad: o.yawRad, riding: o.ride?.spec.label ?? null } : null;
 }
 
+import { evaluateActionLocationGate, type LocationGateResult } from './action-location-gate';
+import type { WorldViewMode } from './world-view-mode';
+
 /** True when the player is on the open street (not inside a walkable building on foot). */
 export function isOnStreet(game: Game): boolean {
   const o = outsideOf.get(game);
@@ -270,6 +274,34 @@ export function isOnStreet(game: Game): boolean {
   }
   if (!o.active || o.placeId !== game.player.location) return false;
   return !!o.ride || !o.open.houseAt(o.x, o.z, o.open.groundAt(o.x, o.z) + o.up);
+}
+
+/** Check physical-location gating for `actionId` against the game's live open-world position (Text/VN always allowed). */
+export function locationGateForGame(game: Game, actionId: string, worldViewMode: WorldViewMode): LocationGateResult {
+  const o = outsideOf.get(game);
+  const outdoors = isOnStreet(game);
+  const inHouse = o?.active ? o.open.houseAt(o.x, o.z, o.open.groundAt(o.x, o.z) + o.up) : null;
+  const nearWorkshop = outdoors && o?.active ? o.open.workshopsNear(o.x, o.z, 8).length > 0 : false;
+  const nearHearth =
+    outdoors && o?.active
+      ? o.open
+          .near(o.x, o.z, 5)
+          .flatMap((c) => c.objects)
+          .some((obj) => /fire|hearth|camp|stove/i.test(obj.kind) && Math.hypot(obj.x - o.x, obj.z - o.z) < 4.5)
+      : false;
+  const activePlaceId = inHouse?.placeId ?? game.player.location;
+  const curRoom = activePlaceId ? currentRoomOf(game, activePlaceId) : undefined;
+  return evaluateActionLocationGate(game, actionId, {
+    worldViewMode,
+    outdoors,
+    insideBuildingPlaceId: inHouse?.placeId ?? null,
+    insideBuildingLabel: inHouse?.placeId ? (game.world.places[inHouse.placeId]?.name ?? null) : null,
+    insideRoomKind: inHouse?.kind ?? curRoom?.kind ?? null,
+    insideRoomName: inHouse?.roomName ?? curRoom?.name ?? null,
+    onDeck: !!o?.active && !!o.ride?.aboard,
+    nearHearth,
+    nearWorkshop,
+  });
 }
 
 /** Pick up the saved spot, the first time anything asks where this life is standing. */
@@ -815,6 +847,10 @@ export class WorldController {
     interiorMode: string;
   } | null = null;
   private readonly height: Height;
+  private vault: VaultState | null = null;
+  get vaulting(): boolean {
+    return !!this.vault;
+  }
   /** Whether they can go out of their depth, looked up now and then, and what was last said about it. */
   private swim: { can: Swim; dive: Dive; age: number; hushed: number; warned: boolean; gasping: boolean } = {
     can: { speed: 1, reason: null },
@@ -1607,7 +1643,8 @@ export class WorldController {
       this.showHeight();
       return Math.abs(height.y - was) > 1e-3;
     }
-    if (height.step(dt, open, player.x, player.z, input.rise ?? 0, this.legSoFar('fly').min, open ? 0 : this.groundAt(player.x, player.z))) {
+    const indoorFloor = open ? 0 : (findClimbSurface(this.zone.colliders, player.x, player.z, height.y, 0.34) ?? this.groundAt(player.x, player.z));
+    if (height.step(dt, open, player.x, player.z, input.rise ?? 0, this.legSoFar('fly').min, indoorFloor)) {
       const { x, z } = player;
       this.fx.add('splash', { x, y: 0.05, z }, undefined, undefined, Math.min(1.6, 0.5 + open!.sinkAt(x, z)));
       if (this.byNow() === 'wade' && open!.blocked(x, z, 0.34, undefined, 'wade')) {
@@ -1628,7 +1665,7 @@ export class WorldController {
       ? outside.open.bedAt(player.x, player.z, height.y)
       : outside.active
         ? outside.open.floorAt(player.x, player.z, height.y)
-        : ground;
+        : (findClimbSurface(this.zone.colliders, player.x, player.z, height.y, 0.34) ?? ground);
     player.floorY = height.y - floor > 0.02 || floor > ground ? floor : undefined;
     const motion = height.motion();
     if (motion) player.motion = motion;
@@ -3712,9 +3749,50 @@ export class WorldController {
     if (this.outside.active && this.outside.ride) return this.stepVehicle(this.outside.ride, input, dt);
     const up = this.stepClimb(dt, input) ?? this.stepLadder(dt, input) ?? this.stepLineClimb(dt, input);
     if (up) return { ...up, portalTriggered: null };
+    if (this.vault) {
+      const next = stepVault(this.vault, dt);
+      Object.assign(this.player, {
+        x: next.x,
+        y: next.y,
+        z: next.z,
+        yawRad: this.vault.yawRad,
+        floorY: this.vault.toY,
+        motion: 'jumping',
+        locomotion: 'idle' as const,
+        vx: 0,
+        vz: 0,
+      });
+      if (this.outside.active) Object.assign(this.outside, { x: next.x, z: next.z, yawRad: this.vault.yawRad });
+      if (next.done) {
+        const landY = this.vault.toY;
+        this.vault = null;
+        this.height.place(landY);
+        this.showHeight();
+      }
+      return { moved: true, portalTriggered: null };
+    }
     const street = this.outside.active;
     if (this.swimming && !this.height.diving && (input.rise ?? 0) < 0) this.goUnder();
     const canFlyHere = street && !this.outside.open.houseAt(this.player.x, this.player.z, this.player.y);
+    if (input.jump && !input.fly && !this.height.aloft && !this.swimming) {
+      const vx = Math.hypot(input.moveX ?? 0, input.moveZ ?? 0) > 0.05 ? (input.moveX ?? 0) : Math.sin(this.player.yawRad);
+      const vz = Math.hypot(input.moveX ?? 0, input.moveZ ?? 0) > 0.05 ? (input.moveZ ?? 0) : Math.cos(this.player.yawRad);
+      const boxes = street ? this.outside.open.near(this.player.x, this.player.z, 4).flatMap((c) => c.solids) : this.zone.colliders;
+      const isBlocked = street
+        ? (x: number, z: number, r: number, fy?: number) => this.outside.open.blocked(x, z, r, fy)
+        : (x: number, z: number, r: number) => {
+            const c = this.zone.clampPosition(x, z, r);
+            return Math.hypot(c.x - x, c.z - z) > 0.08;
+          };
+      const gAt = street ? (x: number, z: number) => this.outside.open.groundAt(x, z) : (x: number, z: number) => this.groundAt(x, z);
+      const plan = planVault(boxes, this.player.x, this.player.z, vx, vz, this.height.y, 0.34, isBlocked, gAt);
+      if (plan) {
+        this.player.posture = 'stand';
+        this.walkWaypoints = [];
+        this.vault = plan;
+        return { moved: true, portalTriggered: null };
+      }
+    }
     if (input.jump || input.fly) {
       if (this.player.posture !== 'stand') this.player.posture = 'stand';
       else this.height.command(this.swimming ? { ...input, jump: false } : input, canFlyHere);
