@@ -11,9 +11,12 @@
   } from '@lifesim/bundled';
   import { session } from '../lib/session.svelte';
   import { ui } from '../lib/ui.svelte';
+  import { perfProfiler } from '../lib/perf-profiler';
 
   let customCash = $state(1000);
   let cheatNotice = $state('');
+  let perfSnap = $state(perfProfiler.snapshot());
+  $effect(() => perfProfiler.subscribe(() => (perfSnap = perfProfiler.snapshot())));
 
   // Manual Website Builder (bypasses WorldRulesDef for debugging/modding).
   let sitePrompt = $state('');
@@ -170,6 +173,40 @@
     </form>
 
     {#if cheatNotice}<p class="status" role="status">{cheatNotice}</p>{/if}
+  </section>
+
+  <section class="panel" aria-label="Performance and Cycle Profiler">
+    <div class="panel-head">
+      <h3>Performance &amp; Cycle Profiler</h3>
+      <small>Toggle the live FPS sparkline, subsystem cycle breakdown, and culling/cache stats (hotkey: F3).</small>
+    </div>
+    <div class="btn-row">
+      <button type="button" class="primary" onclick={() => perfProfiler.toggle()}>
+        {perfSnap.enabled ? 'Hide Live Profiler (F3)' : 'Show Live Profiler (F3)'}
+      </button>
+      <button type="button" onclick={() => perfProfiler.startTrace(5000)}>Record 5s Trace</button>
+      <button
+        type="button"
+        onclick={async () => {
+          try {
+            await navigator.clipboard.writeText(perfProfiler.exportReportJson());
+            cheatNotice = 'Copied profiler JSON report to clipboard.';
+          } catch {
+            cheatNotice = 'Trace available via window.lifesim.perf.exportReportJson().';
+          }
+        }}
+      >
+        Copy Trace JSON
+      </button>
+    </div>
+    {#if perfSnap.enabled}
+      <p class="status" role="status">
+        {perfSnap.mode.toUpperCase()} · {Math.round(perfSnap.fps)} FPS · avg {perfSnap.avgMs.toFixed(1)} ms · p95 {perfSnap.p95Ms.toFixed(1)} ms · peak {perfSnap.peakMs.toFixed(1)} ms
+        {#if perfSnap.phases.length}
+          · top: {perfSnap.phases.slice(0, 3).map((p) => `${p.phase} ${p.avgMs.toFixed(2)}ms`).join(', ')}
+        {/if}
+      </p>
+    {/if}
   </section>
 
   <section class="panel" aria-label="Live World Forge">

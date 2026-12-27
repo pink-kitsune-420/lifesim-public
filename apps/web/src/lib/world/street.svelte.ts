@@ -77,6 +77,7 @@ import { shortActorLabel } from '../../components/world/world-stage-state';
 import { Trail } from './leave-marks';
 import { session } from '../session.svelte';
 import { ui } from '../ui.svelte';
+import { perfProfiler } from '../perf-profiler';
 import { caveBehind, describeDoor, interactablesNear, type Interactable, ALL_BEDS } from './interactables';
 import { CARGO_PREFIX, mountSpec, PUBLIC_BOAT, rideBlocked, rideSpecOf, ROVER_PREFIX, type LooseThing } from './street-things';
 import { AirKeys } from './air-keys';
@@ -360,7 +361,9 @@ export class StreetState {
     if (at !== this.checkedFor || now - this.checkedAt > 300) {
       this.checkedFor = at;
       this.checkedAt = now;
+      const ti0 = perfProfiler.begin('sim.interactables');
       const reach = interactablesNear(game, ctrl, this.everything);
+      perfProfiler.end('sim.interactables', ti0);
       const key = reach.map((i) => `${i.id}|${i.label}|${i.detail}|${i.blocked}|${i.hold}`).join('\n');
       if (key !== this.reachKey) {
         this.reachKey = key;

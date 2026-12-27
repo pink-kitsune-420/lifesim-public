@@ -27,6 +27,7 @@
   import { CAMERA_HELP, CameraSense, CornerSense, saveCameraHelp, savedCameraHelp, type CameraHelp } from '../../lib/world/camera-sense';
   import { typingIn } from '../../lib/keys';
   import { session } from '../../lib/session.svelte';
+  import { perfProfiler } from '../../lib/perf-profiler';
   import { ui } from '../../lib/ui.svelte';
   import type { ActivityStation } from '../../lib/world/activity-stations';
   import { companyHere, shareWhereabouts } from '../../lib/world/company';
@@ -761,8 +762,10 @@
         return;
       }
       const rawDt = Math.min(0.05, Math.max(0.001, (nowMs - lastMs) / 1000));
+      const frameDtMs = nowMs - lastMs;
       lastMs = nowMs;
       elapsed += rawDt;
+      perfProfiler.beginFrame('2d');
 
       if (session.game !== boundGame) {
         boundGame = session.game;
@@ -816,6 +819,7 @@
       // Following a ride from above, up is always ahead: so the keys drive instead of pointing.
       const steers = worldCtrl.getHelm();
       const chase = !!steers && help === 'follow' && tilted >= 0.3;
+      const tStep0 = perfProfiler.begin('sim.step');
       const stepRes = worldCtrl.step(rawDt, {
         moveX: walk.moveX,
         moveZ: walk.moveZ,
@@ -829,13 +833,16 @@
             }
           : {}),
       });
+      perfProfiler.end('sim.step', tStep0);
       if (chase && !swing && !drag && nowMs - turnedAt > 1500) {
         const off = Math.PI - steers.state.yawRad - heading();
         const by = Math.atan2(Math.sin(off), Math.cos(off));
         if (Math.abs(by) > 0.004) lookFrom(heading() + by * (1 - Math.exp(-rawDt * 2.6)), false);
       }
       if (stepRes.portalTriggered) usePortal(stepRes.portalTriggered);
+      const tStreet0 = perfProfiler.begin('sim.street');
       street.update(worldCtrl);
+      perfProfiler.end('sim.street', tStreet0);
       shareWhereabouts(worldCtrl);
       const others = [...worldCtrl.getNpcsInRoom(), ...companyHere(worldCtrl)].map((o) => turnBody(o, turn));
       const player = worldCtrl.getPlayer();
@@ -1338,6 +1345,7 @@
           const p = unturnPoint(x, z, turn);
           return open.chunkAt(p.x, p.z)?.ground[0]?.c ?? '#86ae70';
         };
+        const tGnd0 = perfProfiler.begin('2d.ground');
         const objects = paintStreetGround(
           ctx,
           chunks,
@@ -1356,6 +1364,9 @@
           yonder.length > 0 && yonder.every((y) => y.water),
           { seconds: reducedMotionNow() ? 0 : animElapsed, aloft: airborne > 4, falling: gaze > 0.3 && !reducedMotionNow() },
         );
+        perfProfiler.end('2d.ground', tGnd0);
+        perfProfiler.setCounter('chunksLoaded', near.length);
+        perfProfiler.setCounter('objectsScanned', objects.length);
         const water: WaterView | null = worldCtrl.diving
           ? { open, proj, spin, turn, width: cw, height: ch, me, surface: underfoot, daylight: lit, seconds: animElapsed, style: look.style }
           : null;
@@ -2262,6 +2273,7 @@
       const body2D = body2DOf(bodyShape);
       const nextHits: WorldActorHit2D[] = [];
       const actorLabels: { actor: WorldStageActor; px: number; y: number; selected: boolean }[] = [];
+      const tAct0 = perfProfiler.begin('2d.actors');
       const cast = resolveWorldStage2DSideActors(
         snap.actors,
         {
@@ -2536,6 +2548,10 @@
         });
       }
       actorHits = nextHits;
+      perfProfiler.end('2d.actors', tAct0);
+      perfProfiler.setCounter('actorsVisible', actorLabels.length);
+      const tSort0 = perfProfiler.begin('2d.sort');
+      perfProfiler.setCounter('layersSorted', layers.length);
       if (farLayers.length)
         beyondCut(() => {
           for (const l of farLayers.sort((p, q) => p.z - q.z)) l.draw();
@@ -2544,17 +2560,21 @@
           ctx.fillStyle = '#1b1a24';
           ctx.fillRect(0, 0, cw, ch);
         });
+      let tDrawWorld0 = 0;
       if (spin) {
         // What hangs overhead comes last, base floors & lower-storey cutaway shells/slabs come first (strict z order);
         // the active storey and outdoor objects sort by what is really in front.
         const [sx, sz] = [spin.sin > 0 ? -1 : 1, spin.cos < 0 ? -1 : 1];
         const standing = layers.filter((l) => l.z > -1e3 && l.z < 1e6);
-        for (const l of layers.filter((l) => l.z <= -1e3).sort((p, q) => p.z - q.z)) l.draw();
-        for (const l of orderFrom(
+        const orderedStanding = orderFrom(
           standing.map(({ solid, draw }) => ({ ...solid, draw })),
           sx,
           sz,
-        )) {
+        );
+        perfProfiler.end('2d.sort', tSort0);
+        tDrawWorld0 = perfProfiler.begin('2d.world');
+        for (const l of layers.filter((l) => l.z <= -1e3).sort((p, q) => p.z - q.z)) l.draw();
+        for (const l of orderedStanding) {
           // Whatever is small enough to stand among the corn has the rows behind it drawn first.
           if (corn.length) {
             const b = spunBox(spin, l);
@@ -2566,8 +2586,12 @@
         for (const row of corn) row.draw();
         for (const l of layers) if (l.z >= 1e6) l.draw();
       } else {
-        for (const l of [...layers, ...corn].sort((p, q) => p.z - q.z)) l.draw();
+        const sortedAll = [...layers, ...corn].sort((p, q) => p.z - q.z);
+        perfProfiler.end('2d.sort', tSort0);
+        tDrawWorld0 = perfProfiler.begin('2d.world');
+        for (const l of sortedAll) l.draw();
       }
+      perfProfiler.end('2d.world', tDrawWorld0);
       if (cleared.size > 1500) cleared.clear();
       if (street.build.active && street.build.cursor && outside) {
         const cur = street.build.cursor;
@@ -2594,7 +2618,9 @@
       if (darkness < 1) paintNight(ctx, cw, ch, lit, (outside ? 0.55 * (1 - 0.8 * gaze) : 0.2) * (1 - darkness), lamps);
       if (darkness > 0) paintDark(ctx, cw, ch, lamps, darkness);
 
+      const tPost0 = perfProfiler.begin('2d.post');
       applyWorldStyleFinish2D(canvasEl, snap.renderStyle.surface.overlayPass, cw, ch, chibi > 0.5 ? 'chibi' : 'auto');
+      perfProfiler.end('2d.post', tPost0);
 
       // Render crisp text labels AFTER pixel/style finish so labels stay readable in pixel-art modes.
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
@@ -2622,6 +2648,7 @@
       bubbles?.place((who) => heads.get(who) ?? null, cw, ch);
       lastDrawMs = nowMs;
       lastCostMs = performance.now() - drawT0;
+      perfProfiler.endFrame(frameDtMs, lastCostMs);
     };
     rafId = requestAnimationFrame(loop);
   });

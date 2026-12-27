@@ -1,5 +1,6 @@
 import { actionView } from './shortcuts';
 import { launchAnim } from './world/launch-anim.svelte';
+import { perfProfiler } from './perf-profiler';
 import { withNewMods } from './mod-list';
 import { observer } from './observer.svelte';
 import { extensionMod, readExtension, type Extension } from '@lifesim/bundled';
@@ -1237,6 +1238,7 @@ export const session = new Session();
 Object.assign(((globalThis as { lifesim?: object }).lifesim ??= {}), {
   session,
   launchAnim,
+  perf: perfProfiler,
   Game,
   tree: () => {
     const g = session.game;

@@ -55,6 +55,7 @@
   import { cycleDialogTab } from '../lib/dialog-tab';
   import { typingIn } from '../lib/keys';
   import { session } from '../lib/session.svelte';
+  import { perfProfiler } from '../lib/perf-profiler';
   import { ui } from '../lib/ui.svelte';
   import type { ActivityStation } from '../lib/world/activity-stations';
   import { worldMultiplayer } from '../lib/world/multiplayer-client';
@@ -1440,6 +1441,7 @@
       if (!dragging && frameMs > 0 && frameMs < 250) frameCostMs += 0.18 * (frameMs - frameCostMs);
       lastMs = nowMs;
       elapsed += rawDt;
+      perfProfiler.beginFrame('3d');
 
       const cw = Math.max(240, canvasEl.clientWidth);
       const ch = Math.max(180, canvasEl.clientHeight);
@@ -1575,6 +1577,7 @@
       const camYaw = camCtrl.getOptions().yawRad;
       const walk = computeWalkMoveVector(keysHeld, joystickVec, camYaw);
       const isFpv = cameraMode === 'first-person';
+      const tStep0 = perfProfiler.begin('sim.step');
       const stepRes = worldCtrl.step(rawDt, {
         moveX: walk.moveX,
         moveZ: walk.moveZ,
@@ -1590,9 +1593,12 @@
             }
           : {}),
       });
+      perfProfiler.end('sim.step', tStep0);
       const portal = stepRes.portalTriggered;
       if (portal) street.usePortal(portal);
+      const tStreet0 = perfProfiler.begin('sim.street');
       street.update(worldCtrl);
+      perfProfiler.end('sim.street', tStreet0);
 
       const cadenceRes = motionStepper.step(rawDt, elapsed, effectiveMotionPolicy);
       const dt = cadenceRes.stepDt;
@@ -1770,7 +1776,9 @@
       const beyond = outdoors ? undefined : nearStairs(worldCtrl);
       const farther = beyond ? worldCtrl.getPeopleBeyond(beyond) : [];
       fartherIds = new Set(farther.map((a) => a.id));
+      const tRigs0 = perfProfiler.begin('3d.rigs');
       syncSecondaryActors([...secondary, ...farther], animDt, animElapsed);
+      perfProfiler.end('3d.rigs', tRigs0);
       if (playerRig && !isFpv) workWith(playerRig, player, animElapsed);
       if (worldMats) handTools.update(tooled, worldMats);
       if (handTools.group.parent !== scene) scene.add(handTools.group);
@@ -1811,14 +1819,18 @@
       // Looking out of its nose, they don't see it.
       const moving = worldCtrl.getStreetMovers().filter((m) => !(focus && isFpv && m.id === OWN_DRONE));
       const moverEye = cameraMode !== 'first-person' ? ((cameraMode === 'isometric-25d' ? orthoCam : perspCam)?.position ?? null) : null;
+      const tMovers0 = perfProfiler.begin('3d.movers');
       if (worldMats && movers3D.update(moving, worldMats, rawDt, ride?.transitId ?? null, moverEye)) styleDirty = true;
+      perfProfiler.end('3d.movers', tMovers0);
       if (movers3D.group.parent !== scene) scene.add(movers3D.group);
       if (worldMats && animals3D.update([...worldCtrl.getAnimals(), ...lifted(worldCtrl)], worldMats)) styleDirty = true;
       if (animals3D.group.parent !== scene) scene.add(animals3D.group);
       if (buildPreviewGroup.parent !== scene) scene.add(buildPreviewGroup);
       syncBuildPreview();
       if (streetScene) {
+        const tSt0 = perfProfiler.begin('3d.street');
         if (streetScene.update(worldCtrl.getOpenWorld(), hub.x, hub.z)) styleDirty = true;
+        perfProfiler.end('3d.street', tSt0);
         const ow = worldCtrl.getOpenWorld();
         streetScene.updateDoors([player, ...secondary], ow.getOpenDoorKeys(), ow.getClosedDoorKeys(), rawDt);
         // Looking in from outside, the roof and the near side come off while somebody walks about in there.
@@ -1991,11 +2003,14 @@
         upper.visible = lower.visible = true;
         showPeople(true, false);
       };
-      if (streetScene)
+      if (streetScene) {
+        const tRev0 = perfProfiler.begin('3d.reveal');
         streetScene.revealPlayer(camRes.activeCamera.position, tmpVecB.set(hub.x, hub.y + (focus ? 0.2 : 1), hub.z), {
           cutaway: !camRes.isFirstPerson,
           occlude: !camRes.isFirstPerson && cameraMode !== 'third-person',
         });
+        perfProfiler.end('3d.reveal', tRev0);
+      }
       // Leaves open up in front of you; the world behind you stays as it is.
       worldMats?.seeThrough(
         camRes.activeCamera,
@@ -2012,8 +2027,10 @@
       if (keyLight) closeShade.aim(keyLight, tmpVecA.set(hub.x, hub.y + 1, hub.z), useFlat2D);
       applyCharacterToneMapping(renderer, useFlat2D ? studioLights.exposure * 0.92 : studioLights.exposure, useFlat2D ? 'flat' : 'shaded');
       updateWorldAiSpriteBillboard({ useFlat2D, activeCam: camRes.activeCamera, player, elapsed: animElapsed });
+      const tRender0 = perfProfiler.begin('3d.render');
       if (useFlat2D && hemiLight && keyLight && rimLight && fillLight) {
         const flatProfile = resolveStyleProfile(art.render);
+        const tFlat0 = perfProfiler.begin('3d.flatPass');
         const restoreFlat = beginFlatAnimeScenePass(
           scene,
           { renderer, hemiLight, keyLight, rimLight, fillLight, floorGroup: null, shadowMesh: null },
@@ -2021,6 +2038,7 @@
           flatProfile,
           { renderStyle: 'auto', hideStageHelpers: false, keepBackdrop: true },
         );
+        perfProfiler.end('3d.flatPass', tFlat0);
         // The drawn look sets up its lights for one figure at the origin. Out in the world they follow the player and the time of day.
         keyLight.position.set(hub.x - 6.6, hub.y + 7.7, hub.z + 6.5);
         const day = Math.max(0, (daylightNow - 0.18) / 0.82);
@@ -2037,6 +2055,11 @@
       } else {
         drawScene(camRes.activeCamera);
       }
+      perfProfiler.end('3d.render', tRender0);
+      perfProfiler.setCounter('rendererCalls', renderer.info.render.calls);
+      perfProfiler.setCounter('rendererTriangles', renderer.info.render.triangles);
+      perfProfiler.setCounter('rendererGeometries', renderer.info.memory.geometries);
+      perfProfiler.setCounter('rendererTextures', renderer.info.memory.textures);
       const heads = (who: string) => {
         const rig = who === session.game?.player.id ? playerRig : actorRigs.get(who)?.rig;
         const head = rig?.root.visible ? rig.getJointWorldPositions().head : null;
@@ -2055,8 +2078,9 @@
         overlayPass: rs.surface.overlayPass,
       });
 
+      const workMs = performance.now() - drawStartMs;
+      perfProfiler.endFrame(frameMs, workMs);
       if (!dragging) {
-        const workMs = performance.now() - drawStartMs;
         if (workMs > 0 && workMs < 250) {
           steadyFrameMs = steadyDrawnSamples === 0 ? workMs : steadyFrameMs + 0.15 * (workMs - steadyFrameMs);
           steadyDrawnSamples++;

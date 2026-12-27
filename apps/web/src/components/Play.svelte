@@ -40,6 +40,8 @@
   import TrainPop from './TrainPop.svelte';
   import TopBar from './TopBar.svelte';
   import MultiplayerModal from './MultiplayerModal.svelte';
+  import PerfOverlay from './PerfOverlay.svelte';
+  import { perfProfiler } from '../lib/perf-profiler';
 
   // The play screen (M14, mockup version 2): one column at every width. A top bar, the scene, and an action bar;
   // small panels open where you click, and everything else is on the pause screen.
@@ -75,6 +77,8 @@
     !!ui.pop || !!ui.pause || ui.deviceOpen || !!ui.stage || ui.multiplayerOpen || (dialogOpen && !dialogCardOnly && !talkingHere && !savingHere),
   );
   let queueExpanded = $state(true);
+  let perfEnabled = $state(perfProfiler.enabled);
+  $effect(() => perfProfiler.subscribe(() => (perfEnabled = perfProfiler.enabled)));
   let mpTick = $state(0);
   $effect(() => worldMultiplayer.onChange(() => mpTick++));
   const mpSkip = $derived.by(() => {
@@ -118,6 +122,11 @@
 
   // Keyboard play (T-1801): the same things the buttons do, never while typing.
   function onKey(e: KeyboardEvent) {
+    if (e.key === 'F3') {
+      e.preventDefault();
+      perfProfiler.toggle();
+      return;
+    }
     // Something else already took it (Esc closing a panel or a menu).
     // Native modal dialogs own keyboard input even when a just-used
     // action button has disappeared and focus briefly lands on the body.
@@ -291,6 +300,9 @@
   <div class="chrome-wrap" inert={modalOpen} aria-hidden={modalOpen ? 'true' : undefined}>
     <PlayGuideBar />
   </div>
+  {#if perfEnabled}
+    <PerfOverlay />
+  {/if}
   <main class="stage">
     <Scene {view} activities={sceneActivities} {dockOptionKeys} {modalOpen} />
   </main>
