@@ -384,6 +384,9 @@ export function createBodyAnimationController(opts: {
   let supportSoleDelta = 0;
   let supportStanding = false;
   let reclineWeight = 0;
+  let cachedRestFootSig = '';
+  let cachedRestFootLow = Infinity;
+  let cachedRestHipY = 0;
   let kneelWeight = 0;
   let floorContacts: ReturnType<typeof opts.floorContacts> | undefined;
   let fold = 0;
@@ -1572,8 +1575,12 @@ export function createBodyAnimationController(opts: {
         }
       }
     }
+    const syncSkeletonWorld = () => {
+      ctx.root.updateWorldMatrix(false, false);
+      bones[0]!.updateMatrixWorld(true);
+    };
     // Floor grounding clamp so feet/toes stay grounded in dynamic upright/squatting loops
-    ctx.root.updateMatrixWorld(true);
+    syncSkeletonWorld();
     // Native lower-body gestures use their own posed support after the
     // body blend. A hidden toe must not bias the next filtered hip target.
     const loadedExtension = ctx.poseLower && extensionStance(lower);
@@ -1595,11 +1602,11 @@ export function createBodyAnimationController(opts: {
         const deltaY = floor - lowY;
         if (Math.abs(deltaY) > 0.0005 && Math.abs(deltaY) < 0.22) {
           bones[0]!.position.y += deltaY;
-          ctx.root.updateMatrixWorld(true);
+          syncSkeletonWorld();
         }
       } else if (!ctx.roomStride && lowY < floor - 0.008) {
         bones[0]!.position.y += floor - lowY;
-        ctx.root.updateMatrixWorld(true);
+        syncSkeletonWorld();
       }
     }
 
@@ -1866,7 +1873,7 @@ export function createBodyAnimationController(opts: {
       !supportLift &&
       (!ctx.hasStaticPose || loop !== 'pose-static')
     ) {
-      ctx.root.updateMatrixWorld(true);
+      syncSkeletonWorld();
       const checkNames = ['lFoot', 'rFoot', 'lToe', 'rToe'];
       let lowY = Infinity;
       const wp = new THREE.Vector3();
@@ -1883,7 +1890,7 @@ export function createBodyAnimationController(opts: {
         if (Math.abs(deltaY) > 0.0005 && Math.abs(deltaY) < 0.22) {
           bones[0]!.position.y += deltaY;
           smoothHipPos.y += deltaY;
-          ctx.root.updateMatrixWorld(true);
+          syncSkeletonWorld();
         }
       }
     }
@@ -1992,7 +1999,7 @@ export function createBodyAnimationController(opts: {
     const load = push ? THREE.MathUtils.smoothstep(Math.abs(smoothBoneQuats[0]!.x), 0.57, 0.65) : 0;
     pushPitch += (load * 0.12 - pushPitch) * blendAlpha;
     if (Math.abs(pushPitch) > 1e-6) bones[0]!.rotateX(pushPitch);
-    ctx.root.updateMatrixWorld(true);
+    syncSkeletonWorld();
     const standing = plant && !ctx.roomStride && (loop === 'idle' || loop === 'talking');
     if (!standing) anchor = undefined;
     if (standing) {
@@ -2051,7 +2058,7 @@ export function createBodyAnimationController(opts: {
         if (braceFit) braceFit.step = -shift;
       } else {
         bones[0]!.position.y += shift;
-        ctx.root.updateMatrixWorld(true);
+        syncSkeletonWorld();
       }
       for (const { thigh, shin, ankle, target, upper, lower, hip, foot } of targets) {
         if (!braced) hip.y += shift;
@@ -2144,7 +2151,28 @@ export function createBodyAnimationController(opts: {
       const toFloor = tmpGround.copy(ctx.root.matrixWorld).invert();
       let low = ctx.soleHeight?.(toFloor) ?? Infinity;
       // A reclining foot can rest on the heel or cuff instead of its pad.
-      if (atRest) low = ctx.restFootHeight?.(toFloor) ?? Infinity;
+      if (atRest) {
+        if (!fitRecline && !reclining && !riding && ctx.restFootHeight) {
+          const b0 = bones[0]!;
+          const q = (idx: number) => {
+            const b = bones[idx];
+            if (!b) return '0';
+            return `${Math.round(b.quaternion.x * 2000)},${Math.round(b.quaternion.y * 2000)},${Math.round(b.quaternion.z * 2000)},${Math.round(b.quaternion.w * 2000)}`;
+          };
+          const sig = `${Math.round(b0.position.x * 2000)}:${Math.round(b0.position.z * 2000)}|${q(0)}|${q(13)}|${q(14)}|${q(15)}|${q(16)}|${q(17)}|${q(18)}`;
+          if (sig === cachedRestFootSig && Number.isFinite(cachedRestFootLow)) {
+            low = cachedRestFootLow + (b0.position.y - cachedRestHipY);
+          } else {
+            low = ctx.restFootHeight(toFloor) ?? Infinity;
+            cachedRestFootSig = sig;
+            cachedRestFootLow = low;
+            cachedRestHipY = b0.position.y;
+          }
+        } else {
+          cachedRestFootSig = '';
+          low = ctx.restFootHeight?.(toFloor) ?? Infinity;
+        }
+      }
       if (riding) {
         if (!Number.isFinite(low)) low = bones[15]!.getWorldPosition(tmpLocalDir).applyMatrix4(toFloor).y - 0.08;
         low -= opts.footrestHeight ?? 0.08;
@@ -2229,7 +2257,7 @@ export function createBodyAnimationController(opts: {
     const leftLeg = resting && !authoredL && !ctx.leftHandIkTargetWorld ? forelegRest(ctx.root, 'l') : undefined;
     const rightLeg = resting && !authoredR && !rightTarget ? forelegRest(ctx.root, 'r') : undefined;
     if (resting) {
-      ctx.root.updateMatrixWorld(true);
+      syncSkeletonWorld();
       const lean = (i: number, support: typeof leftLeg) =>
         support ? restLean(bones[1]!, bones[i]!, bones[i + 1]!.position.length() + bones[i + 2]!.position.length(), support.wrist) : 0;
       const pitch = Math.max(lean(6, leftLeg), lean(10, rightLeg)) * THREE.MathUtils.smoothstep(restHands, 0.2, 0.83);
@@ -2603,7 +2631,7 @@ export function createBodyAnimationController(opts: {
     // During propulsion the free palm follows the hand rim. Use the final
     // seated hips and chest, leaving external hand targets in control.
     if (pushing && opts.rimTarget && !state.pairPalm && !ctx.propActive) {
-      ctx.root.updateMatrixWorld(true);
+      syncSkeletonWorld();
       const frame = ctx.root.getWorldQuaternion(new THREE.Quaternion());
       for (const side of ['l', 'r'] as const) {
         if (side === 'l' ? armIkActiveL || authoredL : armIkActiveR || authoredR) continue;

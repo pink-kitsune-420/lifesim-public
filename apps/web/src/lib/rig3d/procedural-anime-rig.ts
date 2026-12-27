@@ -267,6 +267,7 @@ export function buildProceduralAnimeRig(pal: RigPalette, styleRender?: ArtStyleR
     pal = { ...pal, ...pal.upperSkin, speciesPigment: pal.coatColor === 'species-markings' ? pal.speciesPigment : undefined };
   }
   const render = styleRender ?? resolveArtStyle().render;
+  const worldLight = buildOptions.worldClothed === true && pal.dressState !== 'uncensored' && pal.dressState !== 'basewear';
   // Anatomy Detail this rig starts at: the device setting, or a per-rig preset (a slider-drag draft, T-2554).
   const startDetail = buildOptions.detailPreset ?? getActiveAnatomyDetail();
   // A rig with its own preset (a slider-drag draft) ignores the setting until setDetailPreset(null).
@@ -1291,6 +1292,7 @@ export function buildProceduralAnimeRig(pal: RigPalette, styleRender?: ArtStyleR
   let lastBodyFrame: BodyFrameResult | null = null;
   let lastOralRes: OralFrameResult | null = null;
   let lastTelemetry: AnatomyTelemetry | null = null;
+  let physioTick = 0;
   let activeModAnimId: string | null = null;
   let liveMotionRhythm = 1;
   let liveMotionIntensity = 1;
@@ -1406,15 +1408,25 @@ export function buildProceduralAnimeRig(pal: RigPalette, styleRender?: ArtStyleR
     headMesh.geometry.userData.inkEarVerts = outerEarVertices(headMesh.geometry, [ev.oralLandmarks.earLobeL, ev.oralLandmarks.earLobeR]);
   const bionicController = createBionicLimbController({ pal, ev, skeleton, body: torsoMesh, hideLegs: topologyMetrics.hideBipedalLegs });
   const geneticController = createGeneticModsController({ pal, bonesByName, ev });
-  const internalOrgansController = createInternalOrgansController({
-    pal,
-    bonesByName,
-    ev,
-    pelvicDrop: hipBase.y - pelvisInfSurf.y,
-    circulatoryFluid,
-    isGelatinous: topologyMetrics.isGelatinous,
-    gelSurface,
-  });
+  const internalOrgansController =
+    worldLight && !topologyMetrics.isGelatinous
+      ? {
+          group: new THREE.Group(),
+          setVisibilityState: () => {},
+          setOrganFillState: () => {},
+          getOrganFillState: () => ({ stomachFill01: 0, bladderFill01: 0, bowelFill01: 0 }),
+          update: () => {},
+          dispose: () => {},
+        }
+      : createInternalOrgansController({
+          pal,
+          bonesByName,
+          ev,
+          pelvicDrop: hipBase.y - pelvisInfSurf.y,
+          circulatoryFluid,
+          isGelatinous: topologyMetrics.isGelatinous,
+          gelSurface,
+        });
   const layerOptions = equipmentLegs ? pal : { ...pal, leftLowerLeg: undefined, rightLowerLeg: undefined };
   const boneBody = skeletal
     ? createSkeletalBody(root, bonesByName, ev.scaleXZ, ev.scaleY, pal.spectralArm ?? 'attached', layerOptions, !topologyMetrics.hideBipedalLegs)
@@ -1476,20 +1488,22 @@ export function buildProceduralAnimeRig(pal: RigPalette, styleRender?: ArtStyleR
   let lastSweatBeadAt = -1;
   const gluteFullnessRaw = pal.customAnatomy?.gluteFullness;
   const gluteFullness01 = typeof gluteFullnessRaw === 'number' ? Math.min(1, Math.max(0, gluteFullnessRaw / 100)) : 0.5;
-  surfaceRegions = createTorsoSurfaceRegions({
-    geometry: torsoGeo,
-    resolveAnchor: (name) => surfaceAnchorFrames[name] ?? null,
-    maxSubdivision: startDetail.regionSubdivision,
-    triangleBudget: startDetail.regionTriangleBudget,
-    totalTriangleBudget: startDetail.anatomyTriangleBudget,
-    morphBudget: { maxTargets: startDetail.maxMorphCorrectives, maxBytes: startDetail.morphMemoryBytes },
-    // Every visible appendage vertex copies every torso morph target (positions only).
-    extraMorphVertices: () => skinAppendages?.cost().vertices ?? 0,
-    extraMorphBytes: (id) => bendPanelBytes(bendPanels, id),
-    channels: surfaceChannels,
-    staticDisplacement,
-    previewAttribute: CHEST_SIZE_PREVIEW_ATTR,
-  });
+  surfaceRegions = worldLight
+    ? null
+    : createTorsoSurfaceRegions({
+        geometry: torsoGeo,
+        resolveAnchor: (name) => surfaceAnchorFrames[name] ?? null,
+        maxSubdivision: startDetail.regionSubdivision,
+        triangleBudget: startDetail.regionTriangleBudget,
+        totalTriangleBudget: startDetail.anatomyTriangleBudget,
+        morphBudget: { maxTargets: startDetail.maxMorphCorrectives, maxBytes: startDetail.morphMemoryBytes },
+        // Every visible appendage vertex copies every torso morph target (positions only).
+        extraMorphVertices: () => skinAppendages?.cost().vertices ?? 0,
+        extraMorphBytes: (id) => bendPanelBytes(bendPanels, id),
+        channels: surfaceChannels,
+        staticDisplacement,
+        previewAttribute: CHEST_SIZE_PREVIEW_ATTR,
+      });
   const previewScalars = new Map<(typeof torsoAxes)[number], Float32Array>();
   const onTorsoRebuilt = () => {
     restoreElbows();
@@ -1525,6 +1539,8 @@ export function buildProceduralAnimeRig(pal: RigPalette, styleRender?: ArtStyleR
     regionHeights.clear();
     skinContacts?.rebuild();
     fluidSystem?.rebuildMeshLUT(torsoGeo, skeleton);
+    shadeProxies.invalidate();
+    inkLines.invalidate();
   };
   // Canal mucosa: the character's own skin shader (same art-style lighting), coloured by the port's per-vertex tint.
   const portCanalMat = trackMat(
@@ -1643,7 +1659,7 @@ export function buildProceduralAnimeRig(pal: RigPalette, styleRender?: ArtStyleR
     externalMucosaMat.depthWrite = false;
     externalMucosaMat.userData.isGelatinous = true;
   }
-  const offTorsoRebuilt = surfaceRegions.onRebuild(onTorsoRebuilt);
+  const offTorsoRebuilt = surfaceRegions ? surfaceRegions.onRebuild(onTorsoRebuilt) : () => {};
   // Fluid simulation (UV gravity advection, meniscus strands, droplets, and port reservoirs; anatomy-neutral).
   const initialDetail = startDetail;
   const fluidSystem: Rig3DFluidSystem = createFluidSystem({
@@ -1683,29 +1699,31 @@ export function buildProceduralAnimeRig(pal: RigPalette, styleRender?: ArtStyleR
   }
   fluidSystem.rebuildMeshLUT(torsoGeo, skeleton);
   // Body ports (T-2519): openings + canals welded into torso_skin, solved per frame.
-  portSystem = createTorsoPortSystem({
-    regions: surfaceRegions,
-    geometry: torsoGeo,
-    hipsBoneIndex: Math.max(0, bones.indexOf(bonesByName.hips!)),
-    thighs: {
-      left: bones.indexOf(bonesByName.lThigh!),
-      right: bones.indexOf(bonesByName.rThigh!),
-      springSide(index) {
-        const parent = softSlots[index - bones.length]?.parent;
-        if (!parent) return undefined;
-        return parent === bonesByName.lThigh ? 0 : parent === bonesByName.rThigh ? 1 : undefined;
-      },
-    },
-    tessellation: { rings: initialDetail.canalRings, radial: initialDetail.canalRadial },
-    allowAdult: allowAdultContent,
-    cavityUniforms: {
-      uCavityLight: perfUniforms.uCavityLight!,
-      uCavityAperture: perfUniforms.uCavityAperture!,
-    },
-    plugTarget: { parent: root, skeleton },
-  });
+  portSystem = surfaceRegions
+    ? createTorsoPortSystem({
+        regions: surfaceRegions,
+        geometry: torsoGeo,
+        hipsBoneIndex: Math.max(0, bones.indexOf(bonesByName.hips!)),
+        thighs: {
+          left: bones.indexOf(bonesByName.lThigh!),
+          right: bones.indexOf(bonesByName.rThigh!),
+          springSide(index) {
+            const parent = softSlots[index - bones.length]?.parent;
+            if (!parent) return undefined;
+            return parent === bonesByName.lThigh ? 0 : parent === bonesByName.rThigh ? 1 : undefined;
+          },
+        },
+        tessellation: { rings: initialDetail.canalRings, radial: initialDetail.canalRadial },
+        allowAdult: allowAdultContent,
+        cavityUniforms: {
+          uCavityLight: perfUniforms.uCavityLight!,
+          uCavityAperture: perfUniforms.uCavityAperture!,
+        },
+        plugTarget: { parent: root, skeleton },
+      })
+    : null;
   // Refresh outline mask AFTER portSystem writes portDepth & vertex ranges on each rebuild.
-  const offPortOutlineMask = surfaceRegions.onRebuild(updateTorsoOutlineMask);
+  const offPortOutlineMask = surfaceRegions ? surfaceRegions.onRebuild(updateTorsoOutlineMask) : () => {};
   // Ordinary body shape every character needs: the gluteal cleft opens with hip flexion and abduction.
   // Regions by id, for port tension (T-2520): which skin a stretched rim pulls taut, and its folds to flatten.
   const regionsById = new Map<string, { spec: Rig3DSurfaceRegionSpec; handle: Rig3DSurfaceRegionHandle }>();
@@ -1724,10 +1742,12 @@ export function buildProceduralAnimeRig(pal: RigPalette, styleRender?: ArtStyleR
       },
     } satisfies Rig3DSurfaceRegionHandle;
   };
-  const cleftSpec = glutealCleftRegionSpec({ gluteFullness01, scaleXZ: ev.scaleXZ ?? 1 });
-  trackRegion(cleftSpec, surfaceRegions.register(cleftSpec));
+  if (surfaceRegions) {
+    const cleftSpec = glutealCleftRegionSpec({ gluteFullness01, scaleXZ: ev.scaleXZ ?? 1 });
+    trackRegion(cleftSpec, surfaceRegions.register(cleftSpec));
+  }
   // Natural midline navel dimple when anterior abdominal skin is exposed (skipped when covered by clothing).
-  if (pal.dressState !== 'clothed') {
+  if (surfaceRegions && pal.dressState !== 'clothed') {
     const torsoPosAttr = torsoGeo.getAttribute('position') as THREE.BufferAttribute;
     const torsoNrmAttr = torsoGeo.getAttribute('normal') as THREE.BufferAttribute;
     const targetNavelY = hipBase.y + 0.068 * ev.scaleY;
@@ -1761,8 +1781,10 @@ export function buildProceduralAnimeRig(pal: RigPalette, styleRender?: ArtStyleR
       trackRegion(navelSpec, surfaceRegions.register(navelSpec));
     }
   }
-  for (const region of legBendRegions(pal, restWorldPositions, ev.scaleXZ, ev.scaleY, bpArr)) {
-    trackRegion(region, surfaceRegions.register(region));
+  if (surfaceRegions) {
+    for (const region of legBendRegions(pal, restWorldPositions, ev.scaleXZ, ev.scaleY, bpArr)) {
+      trackRegion(region, surfaceRegions.register(region));
+    }
   }
   // Planned with the attachments' regions after they mount (one re-plan per build, T-2554); anything that reads the
   // region before then plans it on demand.
@@ -1779,23 +1801,25 @@ export function buildProceduralAnimeRig(pal: RigPalette, styleRender?: ArtStyleR
 
   // Soft tissue (T-2520): spring bones painted into the torso and every garment, GPU-skinned.
   const isMinor = actorAge < 18;
-  softTissue = createSoftTissueSystem({
-    bonesByName,
-    skeleton,
-    slots: softSlots,
-    allowAdult: allowAdultContent,
-    detail: initialDetail,
-    root,
-  });
-  softTissue.addPaintTarget(torsoGeo);
-  for (const g of garmentGeometries) {
-    if (g === trunkPanel?.geometry && panelPaint) {
-      // The fitted strip follows the original hip skin samples.
-      const { ring } = trunkPanel;
-      const sample = panelPaint;
-      const point = new THREE.Vector3();
-      softTissue.addPaintTarget(g, (i, x, y, z) => (i < ring.length ? sample(ring[i]!, x, y, z) : point.set(x, y, z)));
-    } else softTissue.addPaintTarget(g, fittedPaintPoint(g, ev.bodyPos, !!path && armPanels.some((panel) => panel.geometry === g)));
+  if (!worldLight) {
+    softTissue = createSoftTissueSystem({
+      bonesByName,
+      skeleton,
+      slots: softSlots,
+      allowAdult: allowAdultContent,
+      detail: initialDetail,
+      root,
+    });
+    softTissue.addPaintTarget(torsoGeo);
+    for (const g of garmentGeometries) {
+      if (g === trunkPanel?.geometry && panelPaint) {
+        // The fitted strip follows the original hip skin samples.
+        const { ring } = trunkPanel;
+        const sample = panelPaint;
+        const point = new THREE.Vector3();
+        softTissue.addPaintTarget(g, (i, x, y, z) => (i < ring.length ? sample(ring[i]!, x, y, z) : point.set(x, y, z)));
+      } else softTissue.addPaintTarget(g, fittedPaintPoint(g, ev.bodyPos, !!path && armPanels.some((panel) => panel.geometry === g)));
+    }
   }
   // Skin-welded appendages (T-2525): share the torso's material, texture, weights and outline.
   // While attachments mount, appendage binds wait for the single torso rebuild after the last mount (T-2554): a bind
@@ -1821,8 +1845,8 @@ export function buildProceduralAnimeRig(pal: RigPalette, styleRender?: ArtStyleR
     deferBind: () => attachmentsMounting || attachmentsUpdating,
   });
   // Appendages spend from the whole-body triangle budget first, and adaptive regions stay dense at their roots.
-  surfaceRegions.addTriangleReserve(() => skinAppendages?.cost().triangles ?? 0);
-  surfaceRegions.addRefineHint(() => skinAppendages?.refineHints() ?? []);
+  surfaceRegions?.addTriangleReserve(() => skinAppendages?.cost().triangles ?? 0);
+  surfaceRegions?.addRefineHint(() => skinAppendages?.refineHints() ?? []);
   const styleInfo = rigStyleInfo(profile);
   // Rest skin sites for the core presets, sampled from the torso like the anatomical anchors.
   const skinSites = new Map<string, { point: THREE.Vector3; normal: THREE.Vector3 }>();
@@ -1890,12 +1914,14 @@ export function buildProceduralAnimeRig(pal: RigPalette, styleRender?: ArtStyleR
       scale: ev.scaleXZ ?? 1,
     });
     const st = softTissue;
-    st.batch(() => {
-      for (const spec of presets) {
-        if (isMinor && spec.region === 'glutes') spec.massKg *= 0.35;
-        st.register(spec);
-      }
-    });
+    if (st) {
+      st.batch(() => {
+        for (const spec of presets) {
+          if (isMinor && spec.region === 'glutes') spec.massKg *= 0.35;
+          st.register(spec);
+        }
+      });
+    }
   }
   const ownedSoftBodies = new Set<Rig3DSoftBodyHandle>();
   const registerSoftBody = (spec: Rig3DSoftBodySpec): Rig3DSoftBodyHandle | null => {
@@ -1978,25 +2004,27 @@ export function buildProceduralAnimeRig(pal: RigPalette, styleRender?: ArtStyleR
     }
     return out;
   };
-  skinContacts = createSkinContactSystem({
-    coveredTriangles: coveredSkinFaces(torsoGeo),
-    rigidDiscs: () => skinAppendages?.rootDiscs() ?? [],
-    geometry: torsoGeo,
-    staticPositions: () => torsoStaticPos,
-    staticNormals: () => torsoStaticNrm,
-    weldIds: () => surfaceRegions?.weldIds() ?? new Uint32Array(0),
-    skinning: { mesh: torsoMesh, bones: () => skeleton.bones, boneInverses: () => skeleton.boneInverses, searchBones: coreSearchBones },
-    ports: tensionPorts,
-    softWeightAt: (point) => {
-      let w = 0;
-      for (const b of softTissue?.list() ?? []) w = Math.max(w, softTissue?.weightAt(b.id, point) ?? 0);
-      return w;
-    },
-    pushSoftBodies: (pushes) => softTissue?.setContactPushes(pushes),
-    refuse: (_c, point) => (restrictedForMinor(point) ? 'restricted area' : null),
-    allowAdult: allowAdultContent,
-    maxContacts: initialDetail.maxSkinContacts,
-  });
+  skinContacts = worldLight
+    ? null
+    : createSkinContactSystem({
+        coveredTriangles: coveredSkinFaces(torsoGeo),
+        rigidDiscs: () => skinAppendages?.rootDiscs() ?? [],
+        geometry: torsoGeo,
+        staticPositions: () => torsoStaticPos,
+        staticNormals: () => torsoStaticNrm,
+        weldIds: () => surfaceRegions?.weldIds() ?? new Uint32Array(0),
+        skinning: { mesh: torsoMesh, bones: () => skeleton.bones, boneInverses: () => skeleton.boneInverses, searchBones: coreSearchBones },
+        ports: tensionPorts,
+        softWeightAt: (point) => {
+          let w = 0;
+          for (const b of softTissue?.list() ?? []) w = Math.max(w, softTissue?.weightAt(b.id, point) ?? 0);
+          return w;
+        },
+        pushSoftBodies: (pushes) => softTissue?.setContactPushes(pushes),
+        refuse: (_c, point) => (restrictedForMinor(point) ? 'restricted area' : null),
+        allowAdult: allowAdultContent,
+        maxContacts: initialDetail.maxSkinContacts,
+      });
   // Scene colliders (T-2548): solids the scene places in the world (props, furniture, another body's limb). They push
   // the soft-tissue springs, and where they meet the skin they shape it ('shape' skin contacts); two soft bodies that
   // press on each other flatten against the plane between them.
@@ -2408,7 +2436,7 @@ export function buildProceduralAnimeRig(pal: RigPalette, styleRender?: ArtStyleR
   );
   // Hooks can inspect skinStretch while mounting. Otherwise the initial
   // region flush will index the finished skin, so skip indexing it twice.
-  if (!skeletal) {
+  if (!skeletal && !worldLight) {
     bodyHairController = createBaseBodyHairController({ bonesByName, registerSurfaceRegion });
     bodyHairController.update({
       bodyHair: pal.bodyHair,
@@ -2422,8 +2450,8 @@ export function buildProceduralAnimeRig(pal: RigPalette, styleRender?: ArtStyleR
   const skeletalOverride = Object.entries(pal.customAnatomy ?? {}).some(
     ([k, v]) => (k === 'allowSkeletalAnatomyOverride' || k.endsWith(':allowSkeletalAnatomyOverride')) && v === true,
   );
-  const mountHooks = rig3DAttachmentHooksOf({ actorAge });
-  if (mountHooks.length) skinContacts.rebuild();
+  const mountHooks = worldLight ? [] : rig3DAttachmentHooksOf({ actorAge });
+  if (mountHooks.length) skinContacts?.rebuild();
   for (const hook of mountHooks) {
     if (skeletal && hook.adultOnly && !skeletalOverride) continue;
     const garmentMount = (id: string) => {
@@ -2435,7 +2463,7 @@ export function buildProceduralAnimeRig(pal: RigPalette, styleRender?: ArtStyleR
     try {
       // Publish the finished skin weights once per hook. Appendages bind
       // after mounting, and the next hook sees the completed paint.
-      const inst = softTissue.batch(() =>
+      const inst = (softTissue ? softTissue.batch.bind(softTissue) : <T>(fn: () => T) => fn())(() =>
         hook.mount({
           THREE,
           garmentMount,
@@ -2621,11 +2649,11 @@ export function buildProceduralAnimeRig(pal: RigPalette, styleRender?: ArtStyleR
   // Include every appendage in the final reserve and morph-memory plan, then rebuild all attachment regions and ports
   // once; that rebuild binds the pending appendages (or bind them here when nothing needed a rebuild).
   endMount();
-  const rebuildsBeforeMountFlush = surfaceRegions.stats().rebuilds;
+  const rebuildsBeforeMountFlush = surfaceRegions?.stats().rebuilds ?? 0;
   syncAppendageCosts(true);
-  surfaceRegions.flush();
-  if (surfaceRegions.stats().rebuilds === rebuildsBeforeMountFlush) skinAppendages?.rebindAll();
-  if (!torsoGeo.hasAttribute('skinStretch')) skinContacts.rebuild();
+  surfaceRegions?.flush();
+  if ((surfaceRegions?.stats().rebuilds ?? 0) === rebuildsBeforeMountFlush) skinAppendages?.rebindAll();
+  if (skinContacts && !torsoGeo.hasAttribute('skinStretch')) skinContacts.rebuild();
 
   // Hands on ports (T-2519): self hands via arm IK + finger bones, examiner hands as light meshes on the hips.
   const hipsBone = bonesByName.hips!;
@@ -2800,6 +2828,9 @@ export function buildProceduralAnimeRig(pal: RigPalette, styleRender?: ArtStyleR
       }
     }
     lastOralRes = oralRes;
+    if (worldLight && !pal.speaking && (!pal.oralState || pal.oralState.mode === 'rest') && (oralRes.effectiveJawOpen ?? 0) < 0.08) {
+      oralRig.group.visible = false;
+    }
     lastOralVisible = oralRig.group.visible;
     if (speciesController.externalJaw) {
       speciesController.externalJaw.position.copy(oralRig.lowerOralPivot.position);
@@ -3265,43 +3296,46 @@ export function buildProceduralAnimeRig(pal: RigPalette, styleRender?: ArtStyleR
     const uvulaW = _wTmpB.set(0, ev.oralLandmarks.palateApex.y - 0.01, ev.oralLandmarks.oralRearCenter.z + 0.008);
     const phxW = _wTmpC.set(0, ev.oralLandmarks.neckLumen.yTop, ev.oralLandmarks.neckLumen.zCenter);
     const ep = oral.effectiveProp;
-    const telemetry = physioEngine.step(stepDt, simTime, {
-      boneNames: asset.meta.boneNames,
-      exertionPct: stateBreathExertion,
-      stressPct: pal.stressPct ?? 15,
-      flushOverride: (animationTargets.physiology ?? modPhysiologyOverride)?.flushOverride ?? stateFlushOverride,
-      heartRateOverrideBpm: (animationTargets.physiology ?? modPhysiologyOverride)?.heartRateBpm ?? stateHeartRateOverride,
-      breathRateBpm: bodyFrame.breathRateBpm,
-      breathPhase: bodyFrame.breathPhase,
-      breathDepthScale: bodyFrame.breathDepth * ((animationTargets.physiology ?? modPhysiologyOverride)?.breathDepthScale ?? 1),
-      expression: frameExpr,
-      bodyAction: bodyFrame.bodyLoop,
-      jawOpen: oral.effectiveJawOpen,
-      lipOpen: oral.lipOpen,
-      lipPurse: oral.lipPurse,
-      cheekPuff: oral.cheekPuff,
-      tongueOut: pal.oralState?.tongueOut ?? 0,
-      throatExpansion: oral.throatExpansion,
-      swallowActive: oral.hyoidLift > 0.35,
-      blinkAmt: Math.max(bodyFrame.eyes.blinkL, bodyFrame.eyes.blinkR),
-      browsUp: bodyFrame.faceOverrides.browsUp,
-      armIkActiveR: bodyFrame.armIkActiveR,
-      armIkActiveL: bodyFrame.armIkActiveL,
-      gripLoadL: bodyFrame.gripLoadL,
-      gripLoadR: bodyFrame.gripLoadR,
-      propWidthMm: ep.kind !== 'none' ? ep.diameterMm : 0,
-      propHeightMm: ep.kind !== 'none' ? ep.diameterMm * ep.aspectRatio : 0,
-      propInsertionMm: ep.kind !== 'none' ? ep.insertionDepthMm : 0,
-      visemeId: oral.visemeId,
-      landmarks: {
-        jawTmj: [tmjW.x, tmjW.y, tmjW.z],
-        hyoid: [hyoidW.x, hyoidW.y, hyoidW.z],
-        palateSoft: [palW.x, palW.y, palW.z],
-        uvula: [uvulaW.x, uvulaW.y, uvulaW.z],
-        pharynxLumen: [phxW.x, phxW.y, phxW.z],
-      },
-    });
-    lastTelemetry = telemetry;
+    let telemetry = lastTelemetry;
+    if (!worldLight || !telemetry || (physioTick++ & 3) === 0) {
+      telemetry = physioEngine.step(worldLight ? stepDt * 4 : stepDt, simTime, {
+        boneNames: asset.meta.boneNames,
+        exertionPct: stateBreathExertion,
+        stressPct: pal.stressPct ?? 15,
+        flushOverride: (animationTargets.physiology ?? modPhysiologyOverride)?.flushOverride ?? stateFlushOverride,
+        heartRateOverrideBpm: (animationTargets.physiology ?? modPhysiologyOverride)?.heartRateBpm ?? stateHeartRateOverride,
+        breathRateBpm: bodyFrame.breathRateBpm,
+        breathPhase: bodyFrame.breathPhase,
+        breathDepthScale: bodyFrame.breathDepth * ((animationTargets.physiology ?? modPhysiologyOverride)?.breathDepthScale ?? 1),
+        expression: frameExpr,
+        bodyAction: bodyFrame.bodyLoop,
+        jawOpen: oral.effectiveJawOpen,
+        lipOpen: oral.lipOpen,
+        lipPurse: oral.lipPurse,
+        cheekPuff: oral.cheekPuff,
+        tongueOut: pal.oralState?.tongueOut ?? 0,
+        throatExpansion: oral.throatExpansion,
+        swallowActive: oral.hyoidLift > 0.35,
+        blinkAmt: Math.max(bodyFrame.eyes.blinkL, bodyFrame.eyes.blinkR),
+        browsUp: bodyFrame.faceOverrides.browsUp,
+        armIkActiveR: bodyFrame.armIkActiveR,
+        armIkActiveL: bodyFrame.armIkActiveL,
+        gripLoadL: bodyFrame.gripLoadL,
+        gripLoadR: bodyFrame.gripLoadR,
+        propWidthMm: ep.kind !== 'none' ? ep.diameterMm : 0,
+        propHeightMm: ep.kind !== 'none' ? ep.diameterMm * ep.aspectRatio : 0,
+        propInsertionMm: ep.kind !== 'none' ? ep.insertionDepthMm : 0,
+        visemeId: oral.visemeId,
+        landmarks: {
+          jawTmj: [tmjW.x, tmjW.y, tmjW.z],
+          hyoid: [hyoidW.x, hyoidW.y, hyoidW.z],
+          palateSoft: [palW.x, palW.y, palW.z],
+          uvula: [uvulaW.x, uvulaW.y, uvulaW.z],
+          pharynxLumen: [phxW.x, phxW.y, phxW.z],
+        },
+      });
+      lastTelemetry = telemetry;
+    }
 
     // Live GPU blood perfusion, sweat/thermoregulation & arterial pulse shader modulation
     const flushLevel =
@@ -3520,7 +3554,9 @@ export function buildProceduralAnimeRig(pal: RigPalette, styleRender?: ArtStyleR
           profile: SALIVA_PROFILE,
         });
       }
-      fluidSystem.step(playedDt, portTel);
+      if (!worldLight || spitMl > 0 || portTel.length > 0 || (pal.wet && pal.wet > 0)) {
+        fluidSystem.step(playedDt, portTel);
+      }
       const tEnd = nowMs();
       frameStats.portsMs = tSoft - tPorts;
       frameStats.softTissueMs = tContacts - tSoft;

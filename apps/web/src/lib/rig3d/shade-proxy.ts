@@ -660,6 +660,9 @@ export function createShadeProxyManager(root: THREE.Object3D, profile: Pick<RigS
   let volumeVersion = 0;
   const amount = designedShadingAmount(profile);
   let settleAt = 0;
+  let dirty = true;
+  let lastRootChildCount = -1;
+  let skipCount = 0;
   const usesProxy = (m: THREE.Material | THREE.Material[]) => (Array.isArray(m) ? m : [m]).some((x) => x?.userData?.shadeProxy);
 
   function refresh(): boolean {
@@ -669,7 +672,13 @@ export function createShadeProxyManager(root: THREE.Object3D, profile: Pick<RigS
       settleAt = 0;
       volumes = null;
       version++;
+      dirty = true;
     }
+    if (!dirty && !settleAt && root.children.length === lastRootChildCount && ++skipCount < 60) {
+      return false;
+    }
+    skipCount = 0;
+    lastRootChildCount = root.children.length;
     let torso: THREE.SkinnedMesh | null = null;
     let head: THREE.SkinnedMesh | null = null;
     const meshes: THREE.Mesh[] = [];
@@ -706,6 +715,7 @@ export function createShadeProxyManager(root: THREE.Object3D, profile: Pick<RigS
       seen.set(geo, { pos, count: pos.count, version, volumes: volumeVersion });
       changed = true;
     }
+    if (!changed) dirty = false;
     return changed;
   }
 
@@ -721,10 +731,12 @@ export function createShadeProxyManager(root: THREE.Object3D, profile: Pick<RigS
       settleAt = 0;
       volumes = null;
       version++;
+      dirty = true;
     },
     /** Like invalidate, once edits have paused for `ms` (live slider drags: one refit when the drag settles). */
     invalidateWhenSettled(ms = 150) {
       settleAt = performance.now() + ms;
+      dirty = true;
     },
     get volumes() {
       return volumes;
@@ -733,10 +745,12 @@ export function createShadeProxyManager(root: THREE.Object3D, profile: Pick<RigS
     registerShadowBias(id: string, painter: ShadowBiasPainter) {
       painters.set(id, painter);
       version++;
+      dirty = true;
       return () => {
         if (painters.get(id) === painter) {
           painters.delete(id);
           version++;
+          dirty = true;
         }
       };
     },

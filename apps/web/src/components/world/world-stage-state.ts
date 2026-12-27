@@ -321,6 +321,28 @@ export function resolveActorPaletteForWorld(
   return made;
 }
 
+/**
+ * Pure gate determining whether an open-world 3D actor may use the clothed rig fast path
+ * (skipping hidden internal organs, torso surface-region subdivision/morphs, soft-tissue springs,
+ * skin contacts, and idle fluid/physiology simulation).
+ * Always returns `false` for non-clothed/underwear/lingerie/swimwear/topless/bottomless/exposed/nude/skeletal/gel
+ * palettes or whenever organ inspection is requested. Look Studio never enables this flag.
+ */
+export function isWorldClothedFastPath(pal: RigPalette, _adultAllowed = false): boolean {
+  if (pal.dressState && pal.dressState !== 'clothed') return false;
+  if (pal.topStyle === 'none' || pal.bottomStyle === 'none') return false;
+  const exposedWear = /underwear|lingerie|swim|bikini|topless|bottomless|nude|naked|basewear|uncensored/i;
+  if (pal.topStyle && exposedWear.test(pal.topStyle)) return false;
+  if (pal.bottomStyle && exposedWear.test(pal.bottomStyle)) return false;
+  const raw = pal as unknown as Record<string, unknown>;
+  if (raw.naked || raw.nude || raw.inspectOrgans || raw.showInternalOrgans || raw.skeletal) return false;
+  if (typeof raw.anatomyLayer === 'string' && raw.anatomyLayer !== 'skin') return false;
+  if (pal.surfaceMedium === 'translucent-gel') return false;
+  const custom = pal.customAnatomy as Record<string, unknown> | undefined;
+  if (custom && (custom.exposed || custom.nude || custom.inspectOrgans)) return false;
+  return true;
+}
+
 /** Cache key identifying when a rendered 3D/2D actor rig must be rebuilt. */
 export function actorRigCacheKey(actor: Pick<WorldActorState, 'id' | 'name'>, pal: RigPalette, artStyleId: string): string {
   return [

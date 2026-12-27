@@ -114,6 +114,7 @@
     swimLook,
     isHandling,
     isAloft,
+    isWorldClothedFastPath,
     postureToBodyLoop,
     readSavedDressState,
     resolveActorPaletteForWorld,
@@ -728,7 +729,10 @@
   function buildFigure(pal: RigPalette): Rig3DInstance {
     if (chibiOn && worldMats)
       return buildChibiRig(asWorn(tintedBySpills({ ...pal, wet: dampness(pal) })), art.render, { ...worldLook(), lift: worldMats.lift });
-    return buildProceduralAnimeRig(pal, art.render, { detailPreset: ANATOMY_DETAIL_PRESETS.low });
+    return buildProceduralAnimeRig(pal, art.render, {
+      detailPreset: ANATOMY_DETAIL_PRESETS.low,
+      worldClothed: isWorldClothedFastPath(pal, adultAllowed),
+    });
   }
   /** Short legs: up onto the seat or the bed they're using. */
   const lifted = (ctrl: WorldController) => ctrl.getCreatures().map((c) => ({ ...c, y: ctrl.groundAt(c.x, c.z) + c.up }));
@@ -852,7 +856,7 @@
     rig.root.updateMatrixWorld(true);
   }
   const figureKey = (who: Pick<WorldActorState, 'id' | 'name'>, pal: RigPalette) =>
-    `${actorRigCacheKey(who, pal, activeRenderStyle.id)}|${figureKeyOf(art.render)}|${figure}${chibiOn ? `${dampness(pal)}/${pal.grime ?? 0}/${pal.faded ?? 0}/${(pal.stains ?? []).map((s) => s.color + s.much)}` : ''}`;
+    `${actorRigCacheKey(who, pal, activeRenderStyle.id)}|${figureKeyOf(art.render)}|${figure}|${isWorldClothedFastPath(pal, adultAllowed) ? 'wc' : 'wf'}${chibiOn ? `${dampness(pal)}/${pal.grime ?? 0}/${pal.faded ?? 0}/${(pal.stains ?? []).map((s) => s.color + s.much)}` : ''}`;
   /** Chibi figures are painted in their colours, so theirs change in three steps. */
   const dampness = (pal: RigPalette) => Math.ceil((pal.wet ?? 0) * 2) / 2;
 
@@ -1100,16 +1104,18 @@
         }
       }
       visCount++;
-      // Throttle distant on-screen NPCs (>22m) to ~20 Hz while keeping smooth root placement.
+      // Throttle calm on-screen NPCs (>10m: ~30 Hz, >22m: ~20 Hz) while keeping smooth root placement.
+      const idHash = actor.id.charCodeAt(actor.id.length - 1);
       const plain =
-        (entry.body.far || actorDist > 22) &&
+        (entry.body.far || actorDist > 10) &&
         !actor.stance &&
         !entry.fighting &&
         actor.posture === 'stand' &&
         !actor.motion &&
         !isAloft(actor) &&
         !isSwimming(actor);
-      const throttleHit = actorDist > 22 ? activeActorFrame % 3 !== actor.id.charCodeAt(actor.id.length - 1) % 3 : !entry.owed;
+      const throttleHit =
+        actorDist > 22 ? activeActorFrame % 3 !== idHash % 3 : actorDist > 10 ? (activeActorFrame + idHash) % 2 !== 0 : !entry.owed;
       if (plain && throttleHit) {
         entry.owed = [dt + (entry.owed?.[0] ?? 0), distDelta + (entry.owed?.[1] ?? 0)];
         continue;

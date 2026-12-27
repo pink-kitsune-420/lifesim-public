@@ -74,6 +74,12 @@ export interface Rig3DBuildOptions {
    * anime-body-shape.ts). Unset follows STYLED_PROPORTIONS_BY_DEFAULT.
    */
   styledProportions?: boolean;
+  /**
+   * Open-world clothed fast path: skips hidden internal organs, torso surface-region subdivision/morphs,
+   * soft-tissue springs, skin contacts, and idle fluid/physiology work when the actor is fully clothed.
+   * Never enabled in Look Studio or for non-clothed/exposed/nude/inspection states.
+   */
+  worldClothed?: boolean;
 }
 
 export type RenderPassMode = 'color' | 'depth' | 'normal' | 'openpose' | 'lineart';

@@ -540,6 +540,9 @@ export function createInkLineManager(
   const slots = new Map<string, number>();
   let nextSlot: number = INK_CLASS.firstSeparate;
   let version = 0;
+  let dirty = true;
+  let lastRootChildCount = -1;
+  let skipCount = 0;
   const slotFor = (key: string) => {
     let s = slots.get(key);
     if (s === undefined) {
@@ -552,6 +555,11 @@ export function createInkLineManager(
 
   function refresh(): boolean {
     if (amount <= 0) return false;
+    if (!dirty && root.children.length === lastRootChildCount && ++skipCount < 60) {
+      return false;
+    }
+    skipCount = 0;
+    lastRootChildCount = root.children.length;
     const meshes: Array<[THREE.Mesh, Exclude<InkClass, 'none'>]> = [];
     const hulled = new Set<THREE.Object3D>();
     root.traverse((o) => {
@@ -590,6 +598,7 @@ export function createInkLineManager(
         }
       }
     }
+    if (!changed) dirty = false;
     return changed;
   }
 
@@ -599,6 +608,7 @@ export function createInkLineManager(
     /** Recomputes every mesh on the next refresh (in-place geometry edits: garment refits, settled slider drags). */
     invalidate() {
       version++;
+      dirty = true;
     },
   };
 }
