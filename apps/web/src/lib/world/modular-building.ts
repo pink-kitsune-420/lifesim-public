@@ -598,37 +598,100 @@ function specsForBlueprintRoom(rm: BlueprintRoom, bp: BuildingBlueprint): FurnSp
   }
   if (k === 'kitchen') {
     return [
-      { id: 'stove', shape: 'stove', w: 0.84, d: 0.64, preferWalls: ['back'] },
-      { id: 'sink', shape: 'sink', w: 0.8, d: 0.6, preferWalls: ['back', 'left'] },
+      {
+        id: 'stove',
+        shape: 'stove',
+        w: 0.84,
+        d: 0.64,
+        preferWalls: ['back'],
+        station: { label: 'Stove', kind: 'cooking', furnitureType: 'stove', posture: 'stand' },
+      },
+      {
+        id: 'sink',
+        shape: 'sink',
+        w: 0.8,
+        d: 0.6,
+        preferWalls: ['back', 'left'],
+        station: { label: 'Sink', kind: 'dishwash', furnitureType: 'sink', posture: 'stand' },
+      },
     ];
   }
   if (k === 'bathroom' || k === 'spa') {
     return [
-      { id: 'bath', shape: era === 'modern' || era === 'scifi' ? 'shower' : 'bath', w: 1.05, d: 0.78, preferWalls: ['back', 'left'] },
-      { id: 'sink', shape: 'sink', w: 0.72, d: 0.52, preferWalls: ['right', 'left'] },
+      {
+        id: 'bath',
+        shape: era === 'modern' || era === 'scifi' ? 'shower' : 'bath',
+        w: 1.05,
+        d: 0.78,
+        preferWalls: ['back', 'left'],
+        station: { label: 'Wash', kind: 'grooming', furnitureType: 'sink', posture: 'stand' },
+      },
+      {
+        id: 'sink',
+        shape: 'sink',
+        w: 0.72,
+        d: 0.52,
+        preferWalls: ['right', 'left'],
+        station: { label: 'Basin', kind: 'grooming', furnitureType: 'sink', posture: 'stand' },
+      },
     ];
   }
   if (k === 'cafe' || k === 'bar' || k === 'cabaret' || k === 'lounge') {
     return [
-      { id: 'counter', shape: 'bar-counter', w: 1.9, d: 0.72, preferWalls: ['back'] },
+      {
+        id: 'counter',
+        shape: k === 'cafe' ? 'cafe-counter' : 'bar-counter',
+        w: 1.9,
+        d: 0.72,
+        preferWalls: ['back'],
+        station: { label: 'Counter', kind: 'shop', furnitureType: 'counter', posture: 'stand' },
+      },
       { id: 'table-1', shape: 'table', w: 1.05, d: 0.72, preferWalls: ['left', 'right'] },
     ];
   }
   if (k === 'clinic' || k === 'medbay') {
     return [
-      { id: 'desk', shape: 'desk', w: 1.15, d: 0.6, preferWalls: ['back'] },
+      {
+        id: 'desk',
+        shape: 'desk',
+        w: 1.15,
+        d: 0.6,
+        preferWalls: ['back'],
+        station: { label: 'Desk', kind: 'course', furnitureType: 'desk', posture: 'sit' },
+      },
       { id: 'shelf', shape: 'bookcase', w: 0.95, d: 0.42, preferWalls: ['right', 'left'] },
     ];
   }
   if (k === 'library' || k === 'study') {
     return [
-      { id: 'bookcase', shape: 'bookcase', w: 1.2, d: 0.44, preferWalls: ['back', 'left'] },
-      { id: 'desk', shape: 'desk', w: 1.15, d: 0.62, preferWalls: ['right', 'back'] },
+      {
+        id: 'bookcase',
+        shape: 'bookcase',
+        w: 1.2,
+        d: 0.44,
+        preferWalls: ['back', 'left'],
+        station: { label: 'Books', kind: 'course', furnitureType: 'desk', posture: 'stand' },
+      },
+      {
+        id: 'desk',
+        shape: 'desk',
+        w: 1.15,
+        d: 0.62,
+        preferWalls: ['right', 'back'],
+        station: { label: 'Desk', kind: 'course', furnitureType: 'desk', posture: 'sit' },
+      },
     ];
   }
   if (k === 'office' || k === 'store' || k === 'hall' || k === 'sanctum') {
     return [
-      { id: 'desk', shape: 'desk', w: 1.25, d: 0.65, preferWalls: ['back', 'right'] },
+      {
+        id: 'desk',
+        shape: 'desk',
+        w: 1.25,
+        d: 0.65,
+        preferWalls: ['back', 'right'],
+        station: { label: 'Desk', kind: 'course', furnitureType: 'desk', posture: 'sit' },
+      },
       { id: 'shelf', shape: 'bookcase', w: 1.05, d: 0.42, preferWalls: ['left', 'back'] },
     ];
   }
@@ -913,16 +976,17 @@ export function buildModularInterior(bp: BuildingBlueprint, worldX = 0, worldZ =
  */
 export function perimeterWallSolids(bp: BuildingBlueprint, worldX: number, worldZ: number, groundY = 0): WorldAABB[] {
   const { w, d } = bp.footprint;
-  const h = bp.storeys * bp.storeyH + PLINTH_H;
+  const fH = bp.storeyH;
+  const h = bp.storeys * fH + PLINTH_H;
   const flip = bp.front === 'north';
   const solids: WorldAABB[] = [];
-  const pushBox = (lx0: number, lx1: number, lz0: number, lz1: number) => {
+  const pushBox = (lx0: number, lx1: number, lz0: number, lz1: number, baseY = groundY, heightM = h) => {
     if (lx1 - lx0 < 0.08 || lz1 - lz0 < 0.08) return;
     const minX = flip ? worldX - lx1 : worldX + lx0;
     const maxX = flip ? worldX - lx0 : worldX + lx1;
     const minZ = flip ? worldZ - lz1 : worldZ + lz0;
     const maxZ = flip ? worldZ - lz0 : worldZ + lz1;
-    solids.push({ minX, maxX, minZ, maxZ, baseM: groundY, heightM: h });
+    solids.push({ minX, maxX, minZ, maxZ, baseM: baseY, heightM });
   };
   const splitEW = (side: 's' | 'n', z0: number, z1: number) => {
     const ops = bp.doors.filter((o) => o.storey === 0 && o.side === side).sort((a, b) => a.offset - b.offset);
@@ -936,9 +1000,72 @@ export function perimeterWallSolids(bp: BuildingBlueprint, worldX: number, world
     }
     pushBox(cursor, w / 2, z0, z1);
   };
+  // Ground plinth floor slab so players stand cleanly on y = groundY + PLINTH_H inside buildings
+  pushBox(-w / 2, w / 2, -d / 2, d / 2, groundY, PLINTH_H);
+  // Roof slab for `roofOf(placeId)` and roof-top walking
+  pushBox(-w / 2, w / 2, -d / 2, d / 2, groundY + PLINTH_H + bp.storeys * fH - 0.1, 0.2);
+
+  // Exterior perimeter walls (split around ground-floor doors)
   splitEW('s', d / 2 - WALL_T, d / 2);
   splitEW('n', -d / 2, -d / 2 + WALL_T);
   pushBox(-w / 2, -w / 2 + WALL_T, -d / 2, d / 2);
   pushBox(w / 2 - WALL_T, w / 2, -d / 2, d / 2);
+
+  // Interior room partitions (split leaving >= 1.15 m doorways), upper-storey slabs, and indoor stairs
+  for (let lv = 0; lv < bp.storeys; lv++) {
+    const y0 = groundY + PLINTH_H + lv * fH;
+    if (lv > 0) {
+      pushBox(-w / 2 + WALL_T, w / 2 - WALL_T, -d / 2 + WALL_T, d / 2 - WALL_T, y0 - 0.1, 0.1);
+    }
+    const storeyRooms = bp.rooms.filter((r) => r.storey === lv);
+    if (storeyRooms.length > 1) {
+      const seenEdges = new Set<string>();
+      for (const rm of storeyRooms) {
+        const xRight = rm.rect.x + rm.rect.w / 2;
+        const zBack = rm.rect.z - rm.rect.d / 2;
+        if (xRight < w / 2 - 0.55) {
+          const ek = `v:${xRight.toFixed(1)}:${rm.rect.z.toFixed(1)}`;
+          if (!seenEdges.has(ek)) {
+            seenEdges.add(ek);
+            const segLen = Math.max(0.2, (rm.rect.d - 1.15) / 2);
+            pushBox(
+              xRight - INNER_WALL_T / 2,
+              xRight + INNER_WALL_T / 2,
+              rm.rect.z - rm.rect.d / 2,
+              rm.rect.z - rm.rect.d / 2 + segLen,
+              y0,
+              fH - 0.12,
+            );
+            pushBox(
+              xRight - INNER_WALL_T / 2,
+              xRight + INNER_WALL_T / 2,
+              rm.rect.z + rm.rect.d / 2 - segLen,
+              rm.rect.z + rm.rect.d / 2,
+              y0,
+              fH - 0.12,
+            );
+          }
+        }
+        if (zBack > -d / 2 + 0.55) {
+          const ek = `h:${zBack.toFixed(1)}:${rm.rect.x.toFixed(1)}`;
+          if (!seenEdges.has(ek)) {
+            seenEdges.add(ek);
+            const segLen = Math.max(0.2, (rm.rect.w - 1.15) / 2);
+            pushBox(rm.rect.x - rm.rect.w / 2, rm.rect.x - rm.rect.w / 2 + segLen, zBack - INNER_WALL_T / 2, zBack + INNER_WALL_T / 2, y0, fH - 0.12);
+            pushBox(rm.rect.x + rm.rect.w / 2 - segLen, rm.rect.x + rm.rect.w / 2, zBack - INNER_WALL_T / 2, zBack + INNER_WALL_T / 2, y0, fH - 0.12);
+          }
+        }
+      }
+    }
+    if (lv < bp.storeys - 1) {
+      const steps = 8;
+      const sx = -w / 2 + 1.05;
+      const sz0 = d / 2 - 1.4;
+      for (let i = 0; i < steps; i++) {
+        const tz = sz0 - i * 0.3;
+        pushBox(sx - 0.45, sx + 0.45, tz - 0.16, tz + 0.16, y0, ((i + 1) * fH) / steps);
+      }
+    }
+  }
   return solids;
 }

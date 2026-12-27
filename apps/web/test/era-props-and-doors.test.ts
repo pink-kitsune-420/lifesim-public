@@ -14,6 +14,7 @@ import { furnishHouse } from '../src/lib/world/house-furnish';
 import { modularDoorSpecs } from '../src/lib/world/modular-building';
 import { OpenWorld } from '../src/lib/world/open-world';
 import { propColorsFor } from '../src/lib/world/scene-plan';
+import { WorldController } from '../src/lib/world/world-controller';
 
 const ERA_ADAPTED_PROPS: PropKind[] = [
   'desk',
@@ -179,5 +180,36 @@ describe('Era-authentic furniture, 100% modular buildings & hinged doors', () =>
     expect(tstatCount('aldermere').hasThermostat).toBe(false);
     expect(tstatCount('ironbridge').hasThermostat).toBe(false);
     expect(tstatCount('highspire').hasThermostat).toBe(false);
+  });
+
+  it('makes normal town buildings cohesive, walkable in open-world, and boots directly inside the home building', () => {
+    const { game } = makeGame('city', 11);
+    const ow = new OpenWorld(game.world);
+    ow.refresh();
+    const homeId = game.player.location;
+    const homeBldg = ow.buildingOf(homeId);
+    expect(homeBldg, 'home building must exist in OpenWorld').toBeDefined();
+    expect(homeBldg!.solid).toBe(false);
+    expect(homeBldg!.blueprint?.rooms.length).toBeGreaterThanOrEqual(2);
+    expect(ow.houseStationsNear(homeBldg!.x, homeBldg!.z, 0.3, 18).length).toBeGreaterThanOrEqual(1);
+    expect(ow.roofOf(homeId)).not.toBeNull();
+
+    // Every town building (home, venue, infill, work, rail-depot) has solid:false and walkable doorway
+    const c = ow.chunk(0, 0);
+    for (const b of c.objects.filter((o) => o.kind === 'building')) {
+      expect(b.solid, `${b.id} must be walkable (solid: false)`).toBe(false);
+    }
+
+    // Fresh WorldController boots directly inside the live open-world home building (no detached teleport box!)
+    const ctrl = new WorldController(game);
+    expect(ctrl.isOutside).toBe(true);
+    const p = ctrl.getPlayer();
+    const rm = ctrl.getOpenWorld().houseAt(p.x, p.z, p.y);
+    expect(rm?.placeId).toBe(homeId);
+
+    // Stepping outside moves seamlessly onto the sidewalk right outside the building
+    expect(ctrl.stepOutside()).toBe(true);
+    const outP = ctrl.getPlayer();
+    expect(ctrl.getOpenWorld().houseAt(outP.x, outP.z, outP.y)).toBeNull();
   });
 });

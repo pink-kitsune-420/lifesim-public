@@ -49,10 +49,18 @@ describe('Slice C — Full-sized walkable modular work buildings', () => {
         expect(o.solid, `${o.id} must use split perimeterWallSolids so the door is walkable`).toBe(false);
         expect(o.lod?.far.length).toBeGreaterThanOrEqual(3);
         expect(o.lod?.nearBuilder?.().length).toBeGreaterThan(10);
-        // Verify walking path into the center front door is clear of solid walls.
+        // Verify walking path into the center front door is clear of solid walls (ignoring ground plinth <= 0.35m and overhead roof >= 1.8m).
         const doorX = o.x;
         const doorZ = o.z + o.d / 2 - 0.1;
-        const blocked = c.solids.some((s) => s.minX < doorX + 0.1 && s.maxX > doorX - 0.1 && s.minZ < doorZ + 0.1 && s.maxZ > doorZ - 0.1);
+        const blocked = c.solids.some(
+          (s) =>
+            (s.baseM ?? 0) < 1.8 &&
+            (s.baseM ?? 0) + (s.heightM ?? 3) > 0.6 &&
+            s.minX < doorX + 0.1 &&
+            s.maxX > doorX - 0.1 &&
+            s.minZ < doorZ + 0.1 &&
+            s.maxZ > doorZ - 0.1,
+        );
         expect(blocked, `${o.id} street doorway must be walkable`).toBe(false);
         // Verify a walkable outdoor entry spot 2.2 m south of the front doorway is clear of building solids.
         const yardZ = o.z + o.d / 2 + 2.2;

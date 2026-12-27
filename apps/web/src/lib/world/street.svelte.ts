@@ -1019,7 +1019,7 @@ export class StreetState {
     if (!placeId || !ctrl || !game || this.busy || session.timedActivity) return;
     if (placeId === game.player.location) {
       session.mutate((g) => {
-        ctrl.goInside(roomId);
+        if (!ctrl.walkIntoBuildingRoom(placeId, roomId)) ctrl.goInside(roomId);
         recordWorldPosition(g);
       });
       return;
@@ -1030,10 +1030,14 @@ export class StreetState {
       const res = await session.perform(`core-life.arrive||${placeId}`);
       if (!res.ok) {
         this.notice = res.reason ?? 'That did not work.';
-      } else if (roomId) {
+      } else {
         session.mutate((g) => {
-          enterRoom(g, placeId, roomId);
-          ctrl.goInside(roomId);
+          if (roomId) enterRoom(g, placeId, roomId);
+          if (ctrl.isOutside || ctrl.getOpenWorld().buildingOf(placeId)) {
+            if (!ctrl.walkIntoBuildingRoom(placeId, roomId) && roomId) ctrl.goInside(roomId);
+          } else if (roomId) {
+            ctrl.goInside(roomId);
+          }
           recordWorldPosition(g);
         });
       }

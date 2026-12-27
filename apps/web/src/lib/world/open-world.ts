@@ -577,7 +577,7 @@ function streetLines(
   const poleKind = era === 'telegraph' ? ('telegraph-pole' as const) : ('power-pole' as const);
   const strungKind = era === 'telegraph' ? ('telegraph' as const) : ('pole' as const);
   const free = (x: number, z: number) =>
-    !objects.some((o) => o.solid && Math.abs(o.x - x) < o.w / 2 + 0.35 && Math.abs(o.z - z) < o.d / 2 + 0.35) &&
+    !objects.some((o) => (o.solid || o.kind === 'building') && Math.abs(o.x - x) < o.w / 2 + 0.35 && Math.abs(o.z - z) < o.d / 2 + 0.35) &&
     !doors.some((q) => !q.openAir && Math.abs(q.x - x) < 1.5 && Math.abs(q.z - z) < 2);
   for (const r of runs) {
     if (!r.kind.city || r.kind.main) continue;
@@ -1142,6 +1142,8 @@ export function buildOutdoorChunk(
   gas: { map: GasMap; net: GasDef | null; era: GasEra; height: (x: number, z: number) => number } | null = null,
   /** World techAge (e.g. 'electric', 'digital') used to pick matching era railways. */
   techAge?: string,
+  /** Optional lookup providing real `roomsOfPlace` definitions so modular buildings match game rooms. */
+  roomsForPlace?: (placeId: string) => { id: string; name: string; kind: string; storey?: number; purposeTags?: string[] }[] | undefined,
 ): OutdoorChunk {
   const U = METRES_PER_UNIT;
   const ox = chunk.cx * CHUNK_METRES;
@@ -1152,6 +1154,7 @@ export function buildOutdoorChunk(
   const objects: OutdoorObject[] = [];
   const doors: OutdoorDoor[] = [];
   const chimneys: { x: number; y: number; z: number; placeId?: string }[] = [];
+  const modularSolids: WorldAABB[] = [];
   /** Paving that lies over the roads running into it. */
   const setts: PropPart[] = [];
   const allWater = chunk.kind === 'water';
@@ -1781,6 +1784,8 @@ export function buildOutdoorChunk(
     named?: { placeId: string; label: string },
   ): OutdoorObject => {
     const far = buildFarHull(bp);
+    const walkable = !deck && !outpost && !offworld;
+    if (walkable) modularSolids.push(...perimeterWallSolids(bp, x, z, 0));
     return {
       id,
       kind: 'building',
@@ -1791,14 +1796,17 @@ export function buildOutdoorChunk(
       d,
       h: midParts.reduce((m, p) => Math.max(m, p.y + p.h), 0),
       parts: midParts,
-      solid: true,
+      solid: !walkable,
       houseFall: 0,
       blueprint: bp,
       lod: {
         far,
         mid: midParts,
         nearBuilder: () => buildNearModularShell(bp, named),
-        interiorBuilder: () => buildModularInterior(bp, x, z, 0),
+        interiorBuilder: (() => {
+          let cached: ModularInteriorResult | null = null;
+          return () => (cached ??= buildModularInterior(bp, x, z, 0));
+        })(),
       },
       ...(named ? { label: named.label, placeId: named.placeId } : {}),
       ...(deck && !deck.length ? { afloat: true as const } : {}),
@@ -1806,7 +1814,6 @@ export function buildOutdoorChunk(
   };
   const resolveExternalRooms = (placeId: string | undefined, placeKind: string, storeys: number) => {
     const exts = externalBuildingExtensionsOf();
-    if (!exts.length) return undefined;
     for (const ext of exts) {
       const rooms = ext.resolveRooms?.({
         ...(placeId ? { placeId } : {}),
@@ -1815,6 +1822,10 @@ export function buildOutdoorChunk(
         storeys,
       });
       if (rooms?.length) return rooms;
+    }
+    if (placeId) {
+      const realRooms = roomsForPlace?.(placeId);
+      if (realRooms?.length) return realRooms;
     }
     return undefined;
   };
@@ -2197,7 +2208,7 @@ export function buildOutdoorChunk(
   // Street furniture along the avenues, kept off the crossings and doorways
   if (chunk.curated) {
     const free = (x: number, z: number) =>
-      !objects.some((o) => o.solid && Math.abs(o.x - x) < o.w / 2 + 0.9 && Math.abs(o.z - z) < o.d / 2 + 0.9) &&
+      !objects.some((o) => (o.solid || o.kind === 'building') && Math.abs(o.x - x) < o.w / 2 + 0.9 && Math.abs(o.z - z) < o.d / 2 + 0.9) &&
       !doors.some((q) => !q.openAir && Math.abs(q.x - x) < 1.6 && Math.abs(q.z - z) < 1.8);
     if (old) dressOldStreets(chunk, runs, water, doors, at, put, free, rnd);
     else if (primitive) {
@@ -2508,7 +2519,14 @@ export function buildOutdoorChunk(
           free: (x, z, r) =>
             !inWater(water, x, z, r + 0.4) &&
             !bridges.some((b) => Math.abs(b.x - x) < b.half + r && inWater(water, x, z, 6)) &&
-            !kept.some((o) => o.solid && !isTree(o) && o.kind !== 'car' && Math.abs(o.x - x) < o.w / 2 + r && Math.abs(o.z - z) < o.d / 2 + r),
+            !kept.some(
+              (o) =>
+                (o.solid || o.kind === 'building') &&
+                !isTree(o) &&
+                o.kind !== 'car' &&
+                Math.abs(o.x - x) < o.w / 2 + r &&
+                Math.abs(o.z - z) < o.d / 2 + r,
+            ),
         });
   for (const g of dips.drains)
     ground.push(slab(g.x, g.z, g.along === 'x' ? 0.7 : 0.4, g.along === 'x' ? 0.4 : 0.7, 0.026, '#4a4d52'), ...[-0.2, 0, 0.2].map((k) => slab(g.x + (g.along === 'x' ? k : 0), g.z + (g.along === 'x' ? 0 : k), g.along === 'x' ? 0.08 : 0.3, g.along === 'x' ? 0.3 : 0.08, 0.028, '#17181b'))); // prettier-ignore
@@ -2538,7 +2556,7 @@ export function buildOutdoorChunk(
     depotCandidates.find(
       (dx) =>
         !railRoadHit(dx, depotZ, 5.8, 3.0) &&
-        !kept.some((o) => o.solid && Math.abs(o.x - dx) < o.w / 2 + 5.8 && Math.abs(o.z - depotZ) < o.d / 2 + 3.0),
+        !kept.some((o) => (o.solid || o.kind === 'building') && Math.abs(o.x - dx) < o.w / 2 + 5.8 && Math.abs(o.z - depotZ) < o.d / 2 + 3.0),
     ) ?? ox + 62;
   const depotLabel = `${railEra === 'solarpunk' ? 'Solar Rail' : railEra === 'arcane' ? 'Ley-Rail' : railEra === 'steampunk' ? 'Steam Arcade' : railEra === 'vintage' ? 'Vintage Rail' : 'Railway'} Depot`;
   const railCorridor = railEra ? { era: railEra, ox, z: oz + RAIL_CORRIDOR_Z_OFFSET, depotX, depotZ, label: depotLabel } : undefined;
@@ -2684,7 +2702,7 @@ export function buildOutdoorChunk(
           ...(gable ? { roof: { from: gable.y, rise: gable.h, across: !!gable.across } } : {}),
         };
       })
-      .concat(depotSolids),
+      .concat(modularSolids, depotSolids),
   };
 }
 
@@ -2946,9 +2964,26 @@ export class OpenWorld implements ChunkStreamer {
     return null;
   }
   houseStationsNear(x: number, z: number, y: number, rangeM = 45): ActivityStation[] {
-    return this.near(x, z, rangeM)
-      .flatMap((c) => c.houseStations ?? [])
-      .filter((s) => Math.hypot(s.x - x, s.z - z) <= rangeM && (s.y === undefined || Math.abs(y - s.y) < 3.6));
+    const out: ActivityStation[] = [];
+    for (const c of this.near(x, z, rangeM)) {
+      for (const s of c.houseStations ?? []) {
+        if (Math.hypot(s.x - x, s.z - z) <= rangeM && (s.y === undefined || Math.abs(y - s.y) < 3.6)) out.push(s);
+      }
+      for (const o of c.objects) {
+        if (o.kind !== 'building' || o.solid || !o.blueprint || !o.lod?.interiorBuilder) continue;
+        if (Math.hypot(o.x - x, o.z - z) > rangeM + Math.max(o.w, o.d)) continue;
+        for (const s of o.lod.interiorBuilder().stations) {
+          if (Math.hypot(s.x - x, s.z - z) <= rangeM && (s.y === undefined || Math.abs(y - s.y) < 3.6)) out.push(s);
+        }
+      }
+    }
+    return out;
+  }
+  /** The open-world modular building representing a place, when one stands in the street. */
+  buildingOf(placeId: string): OutdoorObject | null {
+    const pos = worldMapChunkDb.placeWorldCoords(this.world, placeId);
+    if (!pos) return null;
+    return this.chunk(pos.cx, pos.cy).objects.find((o) => o.kind === 'building' && o.placeId === placeId) ?? null;
   }
   isDoorOpen(key: string): boolean {
     return this.openedDoors.has(key);
@@ -4223,6 +4258,19 @@ export class OpenWorld implements ChunkStreamer {
         this.pipesOn(chunkData, patch, map),
         this.gasOn(chunkData, patch, map),
         typeof this.world.flags.techAge === 'string' ? this.world.flags.techAge : undefined,
+        (placeId) => {
+          const pl = this.world.places[placeId];
+          if (!pl) return undefined;
+          const rms = pl.rooms?.length ? pl.rooms : [];
+          if (!rms.length) return undefined;
+          return rms.map((r, idx) => ({
+            id: r.id,
+            name: r.name,
+            kind: r.kind,
+            storey: idx >= 2 && rms.length >= 4 ? 1 : 0,
+            purposeTags: [r.kind],
+          }));
+        },
       );
       if (this.look && !isOffworldChunk) {
         const { look } = this;
@@ -4480,7 +4528,12 @@ export class OpenWorld implements ChunkStreamer {
     const under = chunks.flatMap((c) =>
       // A pole goes over with its wires.
       c.objects.filter(
-        (o) => o.solid && !isTree(o) && o.kind !== 'power-pole' && Math.abs(o.x - x) < o.w / 2 + 0.3 && Math.abs(o.z - z) < o.d / 2 + 0.3,
+        (o) =>
+          (o.solid || o.kind === 'building') &&
+          !isTree(o) &&
+          o.kind !== 'power-pole' &&
+          Math.abs(o.x - x) < o.w / 2 + 0.3 &&
+          Math.abs(o.z - z) < o.d / 2 + 0.3,
       ),
     );
     if (under.some((o) => o.kind !== 'building' && o.kind !== 'car' && !THINGS.has(o.kind))) return 'stop';

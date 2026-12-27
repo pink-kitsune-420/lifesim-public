@@ -294,7 +294,26 @@ export class Residents {
           doing = wa.label;
           gatheredAtSpot = true;
         }
-      } else if (anchor && c.location === placeId) {
+      } else if (c.location !== STREET && !isLost(c) && !hasFire) {
+        // Place residents inside nearby walkable open-world buildings so cafés, shops, and homes feel alive from the street.
+        const bldg = open.buildingOf(c.location);
+        if (bldg && !bldg.solid && bldg.lod?.interiorBuilder && Math.hypot(bldg.x - me.x, bldg.z - me.z) < SIGHT) {
+          const rms = bldg.lod.interiorBuilder().rooms.filter((r) => r.level === 0);
+          if (rms.length) {
+            const h = hashText(c.id);
+            const rm = rms[h % rms.length]!;
+            const ox = (((h >>> 3) % 5) - 2) * 0.65;
+            const oz = (((h >>> 6) % 5) - 2) * 0.65;
+            const pt = open.nearestFree((rm.minX + rm.maxX) / 2 + ox, (rm.minZ + rm.maxZ) / 2 + oz, 0.35);
+            at = { ...pt, yaw: ((h % 8) * Math.PI) / 4 };
+            posture = 'stand';
+            motion = (['idle', 'talking', 'stretching'] as const)[h % 3]!;
+            doing = `at ${world.places[c.location]?.name ?? 'inside'}`;
+            gatheredAtSpot = true;
+          }
+        }
+      }
+      if (!at && anchor && c.location === placeId) {
         const h = hashText(c.id);
         const attendeeIndex = gatheringHere && gathering ? gathering.attendees.indexOf(c.id) : -1;
         const attending = attendeeIndex >= 0;

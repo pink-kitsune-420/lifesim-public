@@ -228,6 +228,9 @@ export function describeDoor(game: Game, door: OutdoorDoor, ctrl: WorldControlle
     const full = sewersFull(game.world, place.district);
     if (full) return { ...base, detail: full, blocked: full };
   }
+  if (ctrl.isOutside && ctrl.getOpenWorld().houseAt(ctrl.getPlayer().x, ctrl.getPlayer().z, ctrl.getPlayer().y)?.placeId === door.placeId) {
+    return null;
+  }
   if (door.placeId === game.player.location) return roomsOfPlace(place).length ? { ...base, detail: 'Go back inside', blocked: null } : null;
   if (!place.public && !owns(place, game.player.id)) return { ...base, detail: "You can't go in here.", blocked: "You can't go in here." };
   const closed = doorClosed(game, game.player.id, place);

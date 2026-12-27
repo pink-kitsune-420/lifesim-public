@@ -148,8 +148,9 @@ describe('Slice A — Unified modular building blueprint model', () => {
     const parts = [...buildNearModularShell(bp), ...buildModularInterior(bp, 50, 50, 0).parts];
     const obj = { x: 50, y: 0, z: 50, w: bp.footprint.w, d: bp.footprint.d, h: 7, parts, houseFall: 0, blueprint: bp };
 
-    // Solid building never peels open when player is outside (even along camera ray).
+    // Solid building and modular town buildings never peel open when player is outside (even along camera ray).
     expect(splitHouseCut({ ...obj, solid: true }, { x: 50, y: 0, z: 42 }, { x: 0, z: 10 })).toBeNull();
+    expect(splitHouseCut({ ...obj, solid: false }, { x: 50, y: 0, z: 42 }, { x: 0, z: 10 })).toBeNull();
 
     const northCount = parts.filter(
       (p) =>

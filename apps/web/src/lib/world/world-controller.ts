@@ -283,7 +283,29 @@ function openOutside(game: Game): OutsideState {
   };
   outsideOf.set(game, out);
   const saved = worldPositionOf(game.world);
-  if (!saved) return out;
+  if (!saved) {
+    const startBldg = out.open.buildingOf(game.player.location);
+    if (startBldg && !startBldg.solid && startBldg.lod?.interiorBuilder) {
+      const rooms = startBldg.lod.interiorBuilder().rooms;
+      const curRoomId = currentRoomOf(game, game.player.location)?.id;
+      const rm = rooms.find((r) => r.roomId === curRoomId) ?? rooms.find((r) => r.level === 0) ?? rooms[0];
+      if (rm) {
+        const rx = (rm.minX + rm.maxX) / 2;
+        const rz = (rm.minZ + rm.maxZ) / 2;
+        const spot = out.open.nearestFree(rx, rz, 0.34);
+        Object.assign(out, {
+          active: true,
+          placeId: game.player.location,
+          x: spot.x,
+          z: spot.z,
+          yawRad: 0,
+          up: rm.floorY,
+          flying: false,
+        });
+      }
+    }
+    return out;
+  }
   out.placeId = saved.place;
   if (saved.room !== null) {
     out.inside = { zoneId: `${saved.place}:${saved.room}`, x: saved.x, z: saved.z, yawRad: saved.yaw };
@@ -2332,10 +2354,53 @@ export class WorldController {
       this.setAdrift(lock.y);
       return true;
     }
-    const at = this.outside.open.nearestFree(door.x, door.z + 0.5, 0.34);
-    Object.assign(this.outside, { active: true, placeId, x: at.x, z: at.z, yawRad: 0, ride: null, up: 0, flying: false });
+    const inBldg = this.outside.active ? this.outside.open.houseAt(this.player.x, this.player.z, this.player.y) : null;
+    const bldg = inBldg ? this.outside.open.buildingOf(placeId) : null;
+    const sign = bldg?.blueprint?.front === 'north' ? -1 : 1;
+    const outZ = bldg ? bldg.z + sign * (bldg.d / 2 + 1.5) : door.z + 0.5;
+    const at = this.outside.open.nearestFree(bldg ? bldg.x : door.x, outZ, 0.34);
+    Object.assign(this.outside, { active: true, placeId, x: at.x, z: at.z, yawRad: sign > 0 ? 0 : Math.PI, ride: null, up: 0, flying: false });
     this.syncFromGame(true);
     this.height.place(this.outside.open.groundAt(at.x, at.z));
+    this.showHeight();
+    return true;
+  }
+
+  /** Place the player directly inside a walkable open-world modular building's room without teleporting out of the world. */
+  walkIntoBuildingRoom(placeId: string, roomId?: string): boolean {
+    const b = this.outside.open.buildingOf(placeId);
+    if (!b || b.solid || !b.lod?.interiorBuilder) return false;
+    const rooms = b.lod.interiorBuilder().rooms;
+    if (!rooms.length) return false;
+    const place = this.game.world.places[placeId];
+    const targetDef = roomId && place ? roomsOfPlace(place).find((r) => r.id === roomId) : undefined;
+    const rm =
+      (roomId ? rooms.find((r) => r.roomId === roomId) : undefined) ??
+      (targetDef ? rooms.find((r) => r.kind === targetDef.kind || r.roomName.toLowerCase() === targetDef.name.toLowerCase()) : undefined) ??
+      rooms.find((r) => r.level === 0) ??
+      rooms[0]!;
+    const cx = (rm.minX + rm.maxX) / 2;
+    const cz = (rm.minZ + rm.maxZ) / 2;
+    const spot = this.outside.open.nearestFree(cx, cz, 0.34);
+    if (this.game.player.location !== placeId && place) {
+      this.game.emit('move', { who: this.game.player.id, to: placeId });
+    }
+    if (roomId && place) {
+      enterRoom(this.game, placeId, roomId);
+    }
+    Object.assign(this.outside, {
+      active: true,
+      placeId,
+      x: spot.x,
+      z: spot.z,
+      yawRad: 0,
+      ride: null,
+      up: rm.floorY - this.outside.open.groundAt(spot.x, spot.z),
+      flying: false,
+    });
+    this.portalCooldownSec = 0.6;
+    this.syncFromGame(true);
+    this.height.place(this.outside.open.groundAt(spot.x, spot.z) + this.outside.up);
     this.showHeight();
     return true;
   }
@@ -3188,10 +3253,11 @@ export class WorldController {
 
   /** Switch to a connected room and sync `Game` state via `enterRoom`. */
   enterRoomById(roomId: string, spotId?: string): boolean {
-    // Picking a room from the street means going back in.
+    const placeId = this.game.player.location;
+    if (this.outside.active && !spotId && this.walkIntoBuildingRoom(placeId, roomId)) return true;
+    // Fallback for off-map / underground / space-station interiors without a street building.
     this.outside.active = false;
     this.outside.ride = null;
-    const placeId = this.game.player.location;
     const ok = spotId ? enterSpot(this.game, placeId, roomId, spotId) : enterRoom(this.game, placeId, roomId);
     if (ok) {
       this.portalCooldownSec = 1.0;
@@ -3478,6 +3544,20 @@ export class WorldController {
       }
       const inRoom = this.outside.open.houseAt(this.player.x, this.player.z, this.player.y);
       if (this.outside.open.setInsideHouse(inRoom?.houseId ?? null)) this.things = null;
+      // Seamless open-world indoor sync: walking through a named building doorway updates game location & room without teleporting.
+      if (inRoom?.placeId && this.game.world.places[inRoom.placeId]) {
+        const pDef = this.game.world.places[inRoom.placeId]!;
+        if (this.game.player.location !== inRoom.placeId) {
+          this.game.emit('move', { who: this.game.player.id, to: inRoom.placeId });
+          this.outside.placeId = inRoom.placeId;
+        }
+        const matchRoom = roomsOfPlace(pDef).find(
+          (r) => r.id === inRoom.roomId || r.kind === inRoom.kind || r.name.toLowerCase() === inRoom.roomName.toLowerCase(),
+        );
+        if (matchRoom && currentRoomOf(this.game, pDef.id)?.id !== matchRoom.id) {
+          enterRoom(this.game, pDef.id, matchRoom.id);
+        }
+      }
     }
     if (this.height.aloft || this.swimming) this.player.locomotion = 'idle';
     if (street) {

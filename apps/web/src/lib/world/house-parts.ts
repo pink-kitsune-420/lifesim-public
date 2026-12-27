@@ -1475,8 +1475,8 @@ export function splitHouseCut(
   const dx = who.x - o.x;
   const dz = who.z - o.z;
   const insideXZ = Math.abs(dx) < o.w / 2 - 0.05 && Math.abs(dz) < o.d / 2 - 0.05;
-  // Solid non-walkable exterior buildings (e.g., infill houses) never peel open into interior furniture dioramas outdoors.
-  if (o.solid && !insideXZ) return null;
+  // Solid non-walkable exterior buildings and modular town buildings only cut away when actually inside.
+  if ((o.solid || o.blueprint) && !insideXZ) return null;
   const roofParts = o.parts.filter((p) => p.houseLayer?.role === 'roof');
   if (roofParts.length > 0) {
     const maxRoofY = roofParts.reduce((m, p) => Math.max(m, o.y + p.y + p.h), o.y + base + storeyH);

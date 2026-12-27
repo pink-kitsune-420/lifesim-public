@@ -22,8 +22,8 @@ const DRAW_RANGE_M = 78;
 const SIGN_RANGE_M = 55;
 
 /** Distance LOD thresholds for modular buildings (metres). */
-export const LOD_NEAR_M = 30;
-export const LOD_DISPOSE_M = 35;
+export const LOD_NEAR_M = 36;
+export const LOD_DISPOSE_M = 42;
 export const LOD_FAR_M = 55;
 
 interface QuadBatch {
@@ -386,8 +386,8 @@ export class StreetScene {
             const isBlocked = dx <= 45 && dz <= 45 && blocks(o);
             const isNear = !!o.lod?.nearBuilder && dist <= LOD_NEAR_M;
             const keepExistingNear = !!o.lod?.nearBuilder && this.nearMeshes.has(o.id) && dist <= LOD_DISPOSE_M;
-            if (isBlocked && o.solid && !insideXZ) {
-              // Hide solid exterior occluders cleanly instead of peeling open non-walkable interiors.
+            if (isBlocked && !insideXZ && (o.solid || !!o.blueprint)) {
+              // Hide non-entered exterior occluders cleanly instead of peeling open interiors from outside.
               blockedIds.add(o.id);
               if (keepExistingNear) keepNear.add(o.id);
             } else if (isNear || keepExistingNear || (isBlocked && !!o.lod?.nearBuilder)) {
