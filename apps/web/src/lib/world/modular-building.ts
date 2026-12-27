@@ -63,110 +63,142 @@ function tag(parts: PropPart[], houseLayer: NonNullable<PropPart['houseLayer']>)
   return parts;
 }
 
-/** Ultra-low-poly distant hull (~4–7 parts per building). */
+/** Blend two `#rrggbb` colors linearly (`t = 0` keeps `a`, `t = 1` keeps `b`). */
+function blendHex(a: string, b: string, t: number): string {
+  if (!/^#[0-9a-f]{6}$/i.test(a) || !/^#[0-9a-f]{6}$/i.test(b)) return a;
+  const ch = (i: number) => {
+    const va = parseInt(a.slice(1 + i * 2, 3 + i * 2), 16);
+    const vb = parseInt(b.slice(1 + i * 2, 3 + i * 2), 16);
+    return Math.round(va + (vb - va) * t)
+      .toString(16)
+      .padStart(2, '0');
+  };
+  return `#${ch(0)}${ch(1)}${ch(2)}`;
+}
+
+/** Shared recessed-window glass tone matching what shows through `near`'s translucent panes into warm interiors. */
+function midWindowTone(bp: BuildingBlueprint): string {
+  return blendHex(interiorWallToneForKit(bp.kit), GLASS_TINT, 0.48);
+}
+
+/** Ultra-low-poly distant hull (<= 9 parts) matched 1:1 in plinth height, roofline, and window bands to `mid`/`near`. */
 export function buildFarHull(bp: BuildingBlueprint): PropPart[] {
   const { w, d } = bp.footprint;
   const totalH = bp.storeys * bp.storeyH;
-  const out: PropPart[] = [box(0, 0, 0, w + 0.1, PLINTH_H, d + 0.1, bp.stylePack.plinthColor), box(0, PLINTH_H, 0, w, totalH, d, bp.wallColor)];
+  const out: PropPart[] = [box(0, 0, 0, w + 0.08, PLINTH_H, d + 0.08, bp.stylePack.plinthColor), box(0, PLINTH_H, 0, w, totalH, d, bp.wallColor)];
   const topY = PLINTH_H + totalH;
   if (bp.roof === 'conical') {
-    out.push(cyl(0, topY, 0, Math.min(w, d) * 1.06, 2.2, bp.roofColor, 0.08));
+    out.push(cyl(0, topY, 0, Math.min(w, d) * 1.08, 2.2, bp.roofColor, 0.08));
   } else if (bp.roof === 'dome') {
-    out.push(cyl(0, topY, 0, Math.min(w, d) * 0.72, 1.8, bp.roofColor, 0.35));
+    out.push(cyl(0, topY, 0, Math.min(w, d) * 0.72, 1.9, bp.roofColor, 0.34));
   } else if (bp.roof === 'spire') {
-    out.push(box(0, topY, 0, w, 0.65, d, bp.roofColor));
-    out.push(cyl(0, topY + 0.65, 0, 0.6, 2.6, bp.accentColor, 0.18, true));
+    out.push(box(0, topY, 0, w + 0.18, 0.72, d + 0.18, bp.roofColor));
+    out.push(cyl(0, topY + 0.72, 0, 0.62, 2.8, bp.accentColor, 0.16, true));
   } else if (bp.roof === 'gable' || bp.roof === 'sawtooth') {
-    out.push({ s: 'gable', x: 0, y: topY, z: 0, w: w + 0.3, h: Math.min(2.6, d * 0.28), d: d + 0.3, c: bp.roofColor });
+    out.push({ s: 'gable', x: 0, y: topY, z: 0, w: w + 0.5, h: Math.min(2.8, d * 0.32), d: d + 0.7, c: bp.roofColor });
   } else {
-    out.push(box(0, topY, 0, w + 0.2, 0.32, d + 0.2, bp.roofColor));
+    out.push(box(0, topY, 0, w + 0.22, 0.32, d + 0.22, bp.roofColor));
   }
   if (bp.hasSmokestack) {
-    out.push(cyl(w * 0.32, topY, -d * 0.24, 0.75, 4.6, bp.trimColor, 0.72));
+    out.push(cyl(w * 0.34, topY, -d * 0.24, 0.72, 4.6, bp.trimColor, 0.72));
+  } else if (bp.hasChimney) {
+    out.push(box(w * 0.3, topY + 0.3, -d * 0.16, 0.75, 2.2, 0.75, shade(bp.wallColor, -0.3)));
   } else if (bp.stylePack.hasNeon) {
     out.push(box(0, topY - 0.18, d / 2 + 0.05, w * 0.85, 0.14, 0.1, bp.accentColor, true));
+  }
+  // Subtle recessed-window band accents so distant silhouettes match `mid`/`near` without jarring pop-in.
+  const winBandC = midWindowTone(bp);
+  const bandW = Math.max(0.8, w - 1.4);
+  if (bp.storeys >= 1) {
+    out.push(box(0, PLINTH_H + 1.05, d / 2 + 0.025, bandW, 0.9, 0.04, winBandC));
+  }
+  if (bp.storeys >= 2) {
+    out.push(box(0, PLINTH_H + (bp.storeys - 1) * bp.storeyH + 1.05, d / 2 + 0.025, bandW, 0.9, 0.04, winBandC));
   }
   return turnParts(out, bp.front === 'north' ? 2 : 0);
 }
 
-/** Era-authentic modern facade builder (moved out of open-world.ts to drive the modern style pack). */
+/** Era-authentic modern facade builder aligned 1:1 with `buildNearModularShell` plinth, roof height, and openings. */
 export function buildModernFacadeParts(bp: BuildingBlueprint, named: boolean): PropPart[] {
   const { w, d } = bp.footprint;
-  const rnd = seededRandom(bp.seed);
   const floorH = bp.storeyH;
   const h = bp.storeys * floorH;
+  const roofY = PLINTH_H + h;
   const wall = bp.wallColor;
   const trim = bp.trimColor;
-  const parts: PropPart[] = [box(0, 0, 0, w, h, d, wall)];
+  const stair = modularStairSpec(bp);
+  const paneC = midWindowTone(bp);
+  const parts: PropPart[] = [box(0, 0, 0, w + 0.08, PLINTH_H, d + 0.08, bp.stylePack.plinthColor), box(0, PLINTH_H, 0, w, h, d, wall)];
   const band = (y: number, bh: number, out: number, c: string) => {
     for (const side of [1, -1]) parts.push(box(0, y, side * (d / 2 + out / 2), w + out * 2, bh, out, c));
     for (const side of [1, -1]) parts.push(box(side * (w / 2 + out / 2), y, 0, out, bh, d, c));
   };
-  band(0, 0.45, 0.06, shade(wall, -0.28));
+  for (let f = 1; f < bp.storeys; f++) {
+    band(PLINTH_H + f * floorH - 0.07, 0.12, 0.04, shade(wall, 0.14));
+  }
+  const winBandC = paneC;
+  void winBandC;
   const face = (x: number, y: number, ww: number, hh: number, out: number, c: string, glow = false): PropPart =>
     box(x, y, d / 2 + out / 2, ww, hh, out, c, glow || undefined);
-  const glass = () => (rnd() > 0.45 ? '#ffd98f' : '#8fb6cc');
-  const bays = Math.max(2, Math.floor(w / 2.7));
-  const bay = (i: number) => -w / 2 + (i + 0.5) * (w / bays);
-  for (let f = 0; f < bp.storeys; f++) {
-    const y = f * floorH + 1;
-    for (let i = 0; i < bays; i++) {
-      const x = bay(i);
-      if (f === 0 && (bp.hasShopfront || Math.abs(x) < 1.5)) continue;
-      const lit = glass();
-      parts.push(face(x, y - 0.08, 1.34, 1.62, 0.07, trim), face(x, y, 1.14, 1.42, 0.09, lit, lit === '#ffd98f'));
-      parts.push(face(x, y, 0.05, 1.42, 0.11, trim), face(x, y - 0.16, 1.5, 0.09, 0.2, shade(trim, -0.1)));
+  const putOpening = (op: BlueprintOpening) => {
+    if (op.side === 'w' && stair && op.kind === 'window') {
+      const oa = op.offset - op.w / 2;
+      const ob = op.offset + op.w / 2;
+      if (ob >= stair.endZ - 0.25 && oa <= stair.startZ + 0.25) return;
     }
-    if (f > 0) band(f * floorH - 0.08, 0.14, 0.04, shade(wall, 0.16));
-    const sideBays = Math.max(1, Math.floor(d / 3.6));
-    for (const side of [-1, 1]) {
-      for (let i = 0; i < sideBays; i++) {
-        const lit = glass();
-        parts.push(box(side * (w / 2 + 0.02), y, -d / 2 + (i + 0.5) * (d / sideBays), 0.06, 1.4, 1.1, lit, lit === '#ffd98f' || undefined));
+    if (op.side === 'n' && op.storey === 0 && d <= 8.5 && op.kind === 'window') return;
+    const y0 = PLINTH_H + op.storey * floorH;
+    const flat = op.side === 'n' || op.side === 's';
+    const sign = op.side === 's' || op.side === 'e' ? 1 : -1;
+    const spanCoord = (flat ? d / 2 : w / 2) * sign;
+    const emit = (u: number, v: number, len: number, bh: number, out: number, c: string, glow = false) => {
+      const coord = spanCoord + sign * (out / 2);
+      parts.push(flat ? box(u, y0 + v, coord, len, bh, out, c, glow || undefined) : box(coord, y0 + v, u, out, bh, len, c, glow || undefined));
+    };
+    if (op.kind === 'door' || op.kind === 'wide-door') {
+      const dh = Math.min(op.h, floorH - 0.16);
+      emit(op.offset, 0, op.w + 0.14, dh + 0.08, 0.07, trim);
+      emit(op.offset, 0.02, op.w, dh - 0.02, 0.11, named ? '#8a4b34' : shade(wall, -0.45));
+      emit(op.offset, Math.min(1.2, dh * 0.55), Math.min(0.66, op.w * 0.6), Math.min(0.75, dh * 0.35), 0.13, paneC);
+      if (op.storey === 0 && op.side === 's') {
+        parts.push(box(op.offset, 0, d / 2 + 0.22, op.w + 0.5, PLINTH_H - 0.08, 0.44, '#b9b2a6'));
       }
+      return;
     }
-    for (let i = 0; i < bays; i += 2) {
-      const lit = glass();
-      parts.push(box(bay(i), y, -d / 2 - 0.02, 1.1, 1.4, 0.06, lit, lit === '#ffd98f' || undefined));
+    const sill = op.kind === 'shopfront' ? 0.38 : 0.9;
+    const wh = Math.min(op.h, floorH - sill - 0.18);
+    emit(op.offset, sill - 0.04, op.w + 0.12, 0.07, 0.08, trim);
+    emit(op.offset, sill + wh, op.w + 0.12, 0.06, 0.07, trim);
+    emit(op.offset, sill, op.w, wh, 0.045, paneC);
+    if (op.w > 0.7) emit(op.offset, sill, 0.05, wh, 0.065, trim);
+    if (op.kind === 'shopfront' && op.side === 's' && op.storey === 0) {
+      emit(op.offset, sill + wh + 0.08, op.w, 0.08, 0.14, bp.stylePack.glowColor, true);
     }
-  }
-  if (bp.hasShopfront) {
-    for (const side of [-1, 1]) {
-      const sw = Math.max(0.8, w / 2 - 1.2);
-      parts.push(
-        face(side * (0.85 + sw / 2), 0.5, sw, 1.95, 0.08, trim),
-        face(side * (0.85 + sw / 2), 0.62, Math.max(0.4, sw - 0.24), 1.7, 0.11, '#ffe2a6', true),
-        face(side * (0.85 + sw / 2), 0.62, 0.07, 1.7, 0.13, trim),
-      );
-    }
-  }
+  };
+  for (const op of bp.doors) putOpening(op);
+  for (const op of bp.windows) putOpening(op);
   if (bp.hasAwning) {
     const n = Math.max(4, Math.round(w / 0.9));
     for (let i = 0; i < n; i++) {
       parts.push(box(-w / 2 + (i + 0.5) * (w / n), 2.55, d / 2 + 0.55, w / n, 0.14, 1.1, i % 2 ? '#fbf3e2' : bp.accentColor));
     }
   }
-  const doorW = bp.doors[0]?.w ?? 1.08;
-  parts.push(
-    face(0, 0, doorW + 0.26, 2.36, 0.09, trim),
-    face(0, 0.05, doorW, 2.16, 0.13, named ? '#8a4b34' : shade(wall, -0.45)),
-    face(0, 1.2, Math.min(0.72, doorW * 0.65), 0.8, 0.15, '#ffe2a6', true),
-    box(0, 0, d / 2 + 0.45, doorW + 0.72, 0.08, 0.9, '#b9b2a6'),
-  );
-  if (named) parts.push(face(0, 2.78, Math.min(w - 0.6, 6), 0.62, 0.16, shade(trim, -0.62)));
+  if (named) parts.push(face(0, 2.78, Math.min(w - 0.6, 5.8), 0.62, 0.16, shade(trim, -0.45)));
   if (bp.roof === 'gable') {
-    parts.push({ s: 'gable', x: 0, y: h, z: 0, w: w + 0.7, h: Math.min(2.8, d * 0.32), d: d + 0.9, c: bp.roofColor });
-    parts.push(box(w * 0.3, h + 0.5, -d * 0.14, 0.7, 2.5, 0.7, shade(wall, -0.3)));
+    parts.push({ s: 'gable', x: 0, y: roofY, z: 0, w: w + 0.5, h: Math.min(2.8, d * 0.32), d: d + 0.7, c: bp.roofColor });
   } else if (bp.roof === 'sawtooth') {
-    parts.push(box(0, h, 0, w + 0.3, 0.32, d + 0.3, trim));
+    parts.push(box(0, roofY, 0, w + 0.24, 0.28, d + 0.24, trim));
     const baysR = Math.max(2, Math.round(w / 3.4));
     for (let i = 0; i < baysR; i++) {
       const rx = -w / 2 + ((i + 0.5) * w) / baysR;
-      parts.push({ s: 'gable', x: rx, y: h + 0.32, z: 0, w: w / baysR - 0.15, h: 1.35, d: d - 0.4, c: bp.roofColor, across: true });
+      parts.push({ s: 'gable', x: rx, y: roofY + 0.28, z: 0, w: w / baysR - 0.12, h: 1.35, d: d - 0.2, c: bp.roofColor, across: true });
     }
   } else {
-    parts.push(box(0, h, 0, w + 0.3, 0.35, d + 0.3, trim), box(0, h + 0.35, 0, w - 0.1, 0.05, d - 0.1, bp.roofColor));
-    parts.push(box(-w * 0.24, h + 0.4, -d * 0.16, 1.5, 0.9, 1.2, '#9aa5ad'));
+    parts.push(box(0, roofY, 0, w + 0.22, 0.26, d + 0.22, trim), box(0, roofY + 0.26, 0, w - 0.1, 0.06, d - 0.1, bp.roofColor));
+    parts.push(box(-w * 0.24, roofY + 0.32, -d * 0.16, 1.4, 0.85, 1.1, '#9aa5ad'));
+  }
+  if (bp.hasChimney) {
+    parts.push(box(w * 0.3, roofY + 0.3, -d * 0.16, 0.75, 2.2, 0.75, shade(wall, -0.3)));
   }
   return parts;
 }
@@ -535,13 +567,63 @@ export function buildNearModularShell(bp: BuildingBlueprint, named?: { placeId: 
       parts.push(nLiner);
     }
 
-    // Corner trim pilasters
-    for (const sx of [-1, 1]) {
-      for (const sz of [-1, 1]) {
-        const post = box(sx * (w / 2 - 0.12), y0, sz * (d / 2 - 0.12), 0.26, fH, 0.26, bp.trimColor);
-        post.houseLayer = wallLayer;
-        parts.push(post);
+    // Era-matched exterior trim (tagged facadeOnly so cutaway hides front-wall trim cleanly).
+    const extTrim = (p: PropPart) => {
+      p.houseLayer = { ...wallLayer, facadeOnly: true };
+      parts.push(p);
+    };
+    const addBand = (y: number, bh: number, out: number, c: string) => {
+      for (const side of [1, -1]) {
+        const p = box(0, y, side * (d / 2 + out / 2), w + out * 2, bh, out, c);
+        p.houseLayer = { ...wallLayer, facadeOnly: true };
+        parts.push(p);
       }
+      for (const side of [1, -1]) {
+        const p = box(side * (w / 2 + out / 2), y, 0, out, bh, d, c);
+        p.houseLayer = { ...wallLayer, facadeOnly: true };
+        parts.push(p);
+      }
+    };
+    if (bp.kit === 'modern') {
+      if (lv > 0) addBand(y0 - 0.07, 0.12, 0.04, shade(bp.wallColor, 0.14));
+      for (const sx of [-1, 1]) {
+        for (const sz of [-1, 1]) {
+          const post = box(sx * (w / 2 - 0.12), y0, sz * (d / 2 - 0.12), 0.26, fH, 0.26, bp.wallColor);
+          post.houseLayer = wallLayer;
+          parts.push(post);
+        }
+      }
+    } else if (bp.kit === 'medieval') {
+      const oak = '#5a3f2b';
+      for (const sx of [-1, 1]) {
+        for (const sz of [-1, 1]) {
+          extTrim(box(sx * (w / 2 - 0.09), y0, sz * (d / 2 - 0.09), 0.2, fH, 0.2, oak));
+        }
+      }
+      addBand(y0 + fH - 0.18, 0.18, 0.06, oak);
+      addBand(y0 + 1.0, 0.12, 0.05, oak);
+    } else if (bp.kit === 'industrial' || bp.kit === 'steampunk') {
+      const bandC = bp.kit === 'steampunk' ? '#d97706' : '#2f2926';
+      if (lv > 0) addBand(y0 - 0.06, 0.14, 0.06, bandC);
+      for (const sx of [-1, 1]) {
+        for (const sz of [-1, 1]) {
+          extTrim(box(sx * (w / 2 - 0.1), y0, sz * (d / 2 - 0.1), 0.22, fH, 0.22, bandC));
+        }
+      }
+    } else if (bp.kit === 'solarpunk') {
+      const timber = '#8c6239';
+      for (const sx of [-1, 1]) extTrim(box(sx * (w / 2 + 0.04), y0, d / 2 - 0.2, 0.1, fH, 0.22, timber));
+      if (lv > 0) addBand(y0 - 0.06, 0.1, 0.05, '#5a8f49');
+    } else if (bp.kit === 'arcane') {
+      addBand(y0 + fH - 0.14, 0.14, 0.06, bp.accentColor);
+      for (const sx of [-1, 1]) {
+        for (const sz of [-1, 1]) {
+          extTrim(box(sx * (w / 2 - 0.12), y0, sz * (d / 2 - 0.12), 0.24, fH, 0.24, bp.trimColor));
+        }
+      }
+    } else if (bp.kit === 'sci-fi' || bp.kit === 'station') {
+      if (lv > 0) addBand(y0 - 0.06, 0.1, 0.04, bp.trimColor);
+      addBand(y0 + fH - 0.12, 0.08, 0.05, bp.accentColor);
     }
 
     // Interior partition walls between rooms on this storey (leaving a 1.15 m doorway gap and staying clear of stairwell)
@@ -719,6 +801,9 @@ export function buildNearModularShell(bp: BuildingBlueprint, named?: { placeId: 
   } else {
     addRoof(box(0, roofY, 0, w + 0.22, 0.26, d + 0.22, bp.trimColor));
     addRoof(box(0, roofY + 0.26, 0, w - 0.1, 0.06, d - 0.1, bp.roofColor));
+    if (bp.kit === 'modern') {
+      addRoof(box(-w * 0.24, roofY + 0.32, -d * 0.16, 1.4, 0.85, 1.1, '#9aa5ad'));
+    }
   }
   if (bp.hasChimney) {
     addRoof(box(w * 0.3, roofY + 0.3, -d * 0.16, 0.75, 2.2, 0.75, shade(bp.wallColor, -0.3)));

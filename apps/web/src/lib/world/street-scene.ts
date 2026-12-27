@@ -329,7 +329,7 @@ export class StreetScene {
         ? buildPartsMesh(
             items.map((o) => (o.lod?.far.length ? { ...o, parts: o.lod.far } : o)),
             this.mats,
-            { shadows: false, ink: false, detail: 'low' },
+            { shadows: false, ink: true, detail: 'low' },
           )
         : null;
       if (farBatch) {
@@ -489,8 +489,10 @@ export class StreetScene {
         const qcx = (q.minX + q.maxX) / 2;
         const qcz = (q.minZ + q.maxZ) / 2;
         const qDist = Math.hypot(qcx - target.x, qcz - target.z);
-        const farNow =
-          !!q.farBatch && qDist > LOD_FAR_M && Math.max(q.minX - target.x, target.x - q.maxX, q.minZ - target.z, target.z - q.maxZ) > LOD_FAR_M * 0.6;
+        const edgeDist = Math.max(q.minX - target.x, target.x - q.maxX, q.minZ - target.z, target.z - q.maxZ);
+        const enterFar = Math.max(48, this.drawRangeM * 0.82);
+        const farThresh = q.isFar ? enterFar - 8 : enterFar;
+        const farNow = !!q.farBatch && qDist > farThresh && edgeDist > farThresh * 0.55;
         q.isFar = farNow;
         const nearIds = new Set<string>();
         const blockedIds = new Set<string>();
