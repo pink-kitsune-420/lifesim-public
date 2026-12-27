@@ -9,6 +9,7 @@ import { dress, hue } from '../../lib/world/world-style';
 import {
   paintFloor,
   crownShadow,
+  inHaze,
   paintPart,
   paintRock,
   pen,
@@ -66,7 +67,10 @@ type Solid = Pick<PropPart, 'x' | 'y' | 'z' | 'w' | 'h' | 'd'>;
 class ReadyHeap {
   private data: Int32Array;
   size = 0;
-  constructor(cap: number, private readonly depth: Float64Array) {
+  constructor(
+    cap: number,
+    private readonly depth: Float64Array,
+  ) {
     this.data = new Int32Array(cap);
   }
   push(idx: number): void {
@@ -260,29 +264,35 @@ export function orderFrom<T extends Solid>(items: readonly T[], sx: number, sz: 
   return out;
 }
 
+interface HazeOriginInfo {
+  root: object;
+  haze?: { air: readonly number[]; step: number };
+}
 const orders = new WeakMap<readonly PropPart[], Map<string, PropPart[]>>();
 const orderPerms = new WeakMap<readonly PropPart[], Map<string, Int32Array>>();
-const hazeOrigins = new WeakMap<object, object>();
+const hazeOrigins = new WeakMap<object, HazeOriginInfo>();
 const orderedQuad = new WeakMap<readonly PropPart[], string>();
 
 /** Link a haze-recoloured array back to its canonical pre-haze geometry so sorting never thrashes WeakMaps. */
-export function registerHazeClone(origin: object, clone: object): void {
-  const root = hazeOrigins.get(origin) ?? origin;
-  hazeOrigins.set(clone, root);
+export function registerHazeClone(origin: object, clone: object, haze?: { air: readonly number[]; step: number }): void {
+  const prev = hazeOrigins.get(origin);
+  const root = prev?.root ?? origin;
+  hazeOrigins.set(clone, { root, haze: haze ?? prev?.haze });
   if (Array.isArray(origin) && Array.isArray(clone)) {
     const q = orderedQuad.get(origin);
     if (q) orderedQuad.set(clone, q);
   }
 }
 
-function orderParts(parts: readonly PropPart[], cos: number, sin: number): PropPart[] {
+export function orderParts(parts: readonly PropPart[], cos: number, sin: number): PropPart[] {
   const [sx, sz] = [sin > 0 ? -1 : 1, cos < 0 ? -1 : 1];
   const key = `${sx}${sz}`;
   if (orderedQuad.get(parts) === key) {
     perfProfiler.count('orderCacheHits', 1);
     return parts as PropPart[];
   }
-  const canonical = (hazeOrigins.get(parts) as readonly PropPart[] | undefined) ?? parts;
+  const info = hazeOrigins.get(parts);
+  const canonical = (info?.root as readonly PropPart[] | undefined) ?? parts;
   if (canonical === parts) {
     let byside = orders.get(parts);
     if (!byside) orders.set(parts, (byside = new Map()));
@@ -306,10 +316,23 @@ function orderParts(parts: readonly PropPart[], cos: number, sin: number): PropP
     }
     return list;
   }
-  // Haze-tinted clone: reuse canonical permutation in O(P) instead of re-sorting O(P^2)!
+  // Haze-tinted clone: reuse canonical permutation or hazed ordered list instead of re-sorting O(P^2)!
+  const canonList = orders.get(canonical)?.get(key);
+  if (canonList && info?.haze && canonList.length !== parts.length) {
+    perfProfiler.count('orderCacheHits', 1);
+    const hazedList = inHaze(canonList, info.haze.air, info.haze.step);
+    orderedQuad.set(hazedList, key);
+    return hazedList;
+  }
   let pMap = orderPerms.get(canonical);
   let perm = pMap?.get(key);
   if (!perm) {
+    if (canonList && info?.haze) {
+      perfProfiler.count('orderCacheHits', 1);
+      const hazedList = inHaze(canonList, info.haze.air, info.haze.step);
+      orderedQuad.set(hazedList, key);
+      return hazedList;
+    }
     const small = canonical.every((p) => Math.abs(p.x) + p.w / 2 < 0.31 && Math.abs(p.z) + p.d / 2 < 0.31);
     const flat = unnested(canonical);
     perm = orderIndices(flat, sx, sz, small ? 0.0005 : 0.012);

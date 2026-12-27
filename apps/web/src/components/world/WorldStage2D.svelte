@@ -1000,7 +1000,8 @@
 
       const cw = Math.max(240, canvasEl.clientWidth);
       const ch = Math.max(220, canvasEl.clientHeight);
-      const dpr = cw < 640 ? Math.min(window.devicePixelRatio || 1, 1.25) : Math.min(window.devicePixelRatio || 1, 1.5);
+      const maxDpr = cw < 640 ? Math.min(1.25, perfPresets.profile.maxDpr) : perfPresets.profile.maxDpr;
+      const dpr = Math.min(window.devicePixelRatio || 1, maxDpr);
       const targetW = Math.round(cw * dpr);
       const targetH = Math.round(ch * dpr);
       const resized = canvasEl.width !== targetW || canvasEl.height !== targetH;
@@ -1445,10 +1446,7 @@
           const isCutCandidate = o.houseFall !== undefined;
           const marginX = o.kind === 'street-lamp' ? 5 * s : 48;
           const marginY = o.kind === 'street-lamp' ? 5 * s : 48;
-          if (
-            !isCutCandidate &&
-            (objSB.x > cw + marginX || objSB.x + objSB.w < -marginX || objSB.y > ch + marginY || objSB.y + objSB.h < -marginY)
-          ) {
+          if (!isCutCandidate && (objSB.x > cw + marginX || objSB.x + objSB.w < -marginX || objSB.y > ch + marginY || objSB.y + objSB.h < -marginY)) {
             perfProfiler.count('objectsCulled', 1);
             continue;
           }
@@ -2518,7 +2516,7 @@
                 Math.max(0.8, s * 0.007),
               );
             if (Math.cos(yawed) < -0.3) swingTool();
-            const spriteStyleKey = `${art.render.theme ?? ''}|${chibi > 0.5 ? 1 : 0}|${dpr.toFixed(1)}`;
+            const spriteStyleKey = `${activeRenderStyle.id}|${chibi > 0.5 ? 1 : 0}|${dpr.toFixed(1)}`;
             if (spriteStyleKey !== lastSpriteStyleKey) {
               npcSpriteCache.clear();
               lastSpriteStyleKey = spriteStyleKey;

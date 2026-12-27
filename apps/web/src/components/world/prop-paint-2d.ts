@@ -1332,7 +1332,7 @@ export function inHaze<T extends object>(thing: T, air: readonly number[], k: nu
   const was = kept.get(key);
   if (was) return was as T;
   const it = recolour(thing, (c) => mixIn(c, air, step)) as T;
-  registerHazeClone(thing, it);
+  registerHazeClone(thing, it, { air, step });
   if (kept.size >= HAZE_STEPS * 2) kept.clear();
   kept.set(key, it);
   return it;

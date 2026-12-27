@@ -9,6 +9,8 @@
     type EditionAddon,
   } from '@lifesim/bundled';
   import { foley } from '../lib/foley';
+  import { perfPresets, type PerformancePreset } from '../lib/perf-presets';
+  import { perfProfiler } from '../lib/perf-profiler';
   import { session } from '../lib/session.svelte';
   import { workspace } from '../lib/workspace.svelte';
   import { applyDisplay, loadDisplay, saveDisplay, type Display } from '../lib/display';
@@ -28,8 +30,14 @@
   });
   let soundMuted = $state(foley.muted);
   const offFoley = foley.subscribe(() => (soundMuted = foley.muted));
+  let perfPreset = $state<PerformancePreset>(perfPresets.preset);
+  const offPerfPreset = perfPresets.subscribe(() => (perfPreset = perfPresets.preset));
+  let perfHudOn = $state(perfProfiler.enabled);
+  const offPerfProfiler = perfProfiler.subscribe(() => (perfHudOn = perfProfiler.enabled));
   onDestroy(() => {
     offFoley();
+    offPerfPreset();
+    offPerfProfiler();
     offEdition();
   });
   const currencies = $derived.by(() => {
@@ -134,6 +142,22 @@
       <option value="high">High: see-through windows &amp; walk straight in</option>
       <option value="medium">Medium: load interior when door opens</option>
       <option value="low">Low: separate room on enter (fastest)</option>
+    </select>
+  </label>
+  <label>
+    <span>Performance preset</span>
+    <select value={perfPreset} onchange={(e) => perfPresets.setPreset(e.currentTarget.value as PerformancePreset)} data-testid="perf-preset">
+      <option value="auto">Auto (matches this device)</option>
+      <option value="high">High (22 m interiors, full DPR)</option>
+      <option value="balanced">Balanced (14 m interiors, capped DPR)</option>
+      <option value="low">Low (10 m interiors, fastest)</option>
+    </select>
+  </label>
+  <label>
+    <span>Live performance HUD (F3)</span>
+    <select value={perfHudOn ? 'on' : 'off'} onchange={(e) => perfProfiler.setEnabled(e.currentTarget.value === 'on')} data-testid="perf-hud-toggle">
+      <option value="off">Off</option>
+      <option value="on">On (cycle profiler &amp; sparkline)</option>
     </select>
   </label>
   <details class="anatomy-advanced">

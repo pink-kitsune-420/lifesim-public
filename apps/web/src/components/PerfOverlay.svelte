@@ -163,7 +163,13 @@
         <div class="sec-title">Performance Preset</div>
         <div class="preset-row" role="group" aria-label="Performance preset">
           {#each ['auto', 'high', 'balanced', 'low'] as p (p)}
-            <button type="button" class="chip" class:active={preset === p} aria-pressed={preset === p} onclick={() => perfPresets.setPreset(p as PerformancePreset)}>
+            <button
+              type="button"
+              class="chip"
+              class:active={preset === p}
+              aria-pressed={preset === p}
+              onclick={() => perfPresets.setPreset(p as PerformancePreset)}
+            >
               {p}
             </button>
           {/each}
@@ -194,7 +200,11 @@
     color: #e2e8f0;
     border: 1px solid rgba(148, 163, 184, 0.35);
     border-radius: 10px;
-    font: 600 11px/1.25 ui-monospace, SFMono-Regular, Menlo, monospace;
+    font:
+      600 11px/1.25 ui-monospace,
+      SFMono-Regular,
+      Menlo,
+      monospace;
     backdrop-filter: blur(8px);
     box-shadow: 0 10px 28px rgba(0, 0, 0, 0.4);
     max-width: min(350px, calc(100vw - 1.3rem));

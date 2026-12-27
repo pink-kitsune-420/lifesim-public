@@ -1494,7 +1494,10 @@
       const cw = Math.max(240, canvasEl.clientWidth);
       const ch = Math.max(180, canvasEl.clientHeight);
       const adaptiveMs = slowGpuMode ? steadyFrameMs : undefined;
-      const pixelRatio = effectiveStagePixelRatio(window.devicePixelRatio || 1, cw, dragging ? frameCostMs : undefined, adaptiveMs);
+      const pixelRatio = Math.min(
+        effectiveStagePixelRatio(window.devicePixelRatio || 1, cw, dragging ? frameCostMs : undefined, adaptiveMs),
+        perfPresets.profile.maxDpr,
+      );
       let resized = false;
       if (
         renderer.getPixelRatio() !== pixelRatio ||

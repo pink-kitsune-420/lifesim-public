@@ -201,9 +201,13 @@
     </div>
     {#if perfSnap.enabled}
       <p class="status" role="status">
-        {perfSnap.mode.toUpperCase()} · {Math.round(perfSnap.fps)} FPS · avg {perfSnap.avgMs.toFixed(1)} ms · p95 {perfSnap.p95Ms.toFixed(1)} ms · peak {perfSnap.peakMs.toFixed(1)} ms
+        {perfSnap.mode.toUpperCase()} · {Math.round(perfSnap.fps)} FPS · avg {perfSnap.avgMs.toFixed(1)} ms · p95 {perfSnap.p95Ms.toFixed(1)} ms · peak
+        {perfSnap.peakMs.toFixed(1)} ms
         {#if perfSnap.phases.length}
-          · top: {perfSnap.phases.slice(0, 3).map((p) => `${p.phase} ${p.avgMs.toFixed(2)}ms`).join(', ')}
+          · top: {perfSnap.phases
+            .slice(0, 3)
+            .map((p) => `${p.phase} ${p.avgMs.toFixed(2)}ms`)
+            .join(', ')}
         {/if}
       </p>
     {/if}

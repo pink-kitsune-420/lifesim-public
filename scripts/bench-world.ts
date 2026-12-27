@@ -5,7 +5,7 @@ import { Game, loadMods } from '@lifesim/engine';
 import { BUNDLED_MODS, DEFAULT_MODS, modsForSetting } from '@lifesim/bundled';
 import { WorldController } from '../apps/web/src/lib/world/world-controller';
 import { interactablesNear } from '../apps/web/src/lib/world/interactables';
-import { orderFrom } from '../apps/web/src/components/world/paint-spin-2d';
+import { orderFrom, orderParts } from '../apps/web/src/components/world/paint-spin-2d';
 import { inHaze } from '../apps/web/src/components/world/prop-paint-2d';
 
 const strict = process.argv.includes('--strict');
@@ -90,6 +90,15 @@ for (const b of bldgs) {
 }
 const order40HazeMs = performance.now() - tB1;
 
+// Warm canonical orderParts cache, then measure haze-clone fast path
+for (const b of bldgs) orderParts(b.parts, 0.7, 0.7);
+const tB2 = performance.now();
+for (const b of bldgs) {
+  const hazed = inHaze(b.parts, [180, 196, 214], 0.25);
+  orderParts(hazed, 0.7, 0.7);
+}
+const order40HazeWarmMs = performance.now() - tB2;
+
 const rows: [string, number, number][] = [
   ['world init ms (cold)', initMs, 800],
   ['fresh chunk build ms', chunkMs, 40],
@@ -102,6 +111,7 @@ const rows: [string, number, number][] = [
   ['orderFrom(250 objs) avg ms', order250Ms, 4],
   ['orderFrom(40 bldgs cold) ms', order40ColdMs, 120],
   ['orderFrom(40 bldgs + haze) ms', order40HazeMs, 120],
+  ['orderParts(40 bldgs+haze warm)', order40HazeWarmMs, 15],
 ];
 
 console.log(`World Benchmark — Linden City (objs=${nearObjs.length}, bldgs=${bldgs.length})`);
