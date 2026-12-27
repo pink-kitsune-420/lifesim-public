@@ -2089,9 +2089,9 @@ export class WorldController {
   private stepAnimals(dt: number): void {
     if (dt <= 0) return;
     const { active, open, ride } = this.outside;
-    const people: { x: number; z: number; r?: number }[] = [];
+    const people: { x: number; z: number; r: number }[] = [];
     this.residents.collectRoadUsers(people);
-    for (const p of this.peers.values()) people.push({ x: p.x, z: p.z });
+    for (const p of this.peers.values()) people.push({ x: p.x, z: p.z, r: 0.35 });
     const scene = {
       zone: this.zone,
       outside: active,
