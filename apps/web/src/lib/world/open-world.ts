@@ -1833,6 +1833,17 @@ export function buildOutdoorChunk(
     }
     return undefined;
   };
+  const clearPropsInside = (bx: number, bz: number, bw: number, bd: number) => {
+    const hw = bw / 2;
+    const hd = bd / 2;
+    for (let i = objects.length - 1; i >= 0; i--) {
+      const o = objects[i]!;
+      if (o.kind === 'building' || o.kind === 'road' || o.kind === 'signpost') continue;
+      if (Math.abs(o.x - bx) < hw + o.w / 2 && Math.abs(o.z - bz) < hd + o.d / 2) {
+        objects.splice(i, 1);
+      }
+    }
+  };
   const raise = (
     id: string,
     x: number,
@@ -1890,6 +1901,7 @@ export function buildOutdoorChunk(
       chimneys.push({ x: x - w * 0.2, y: top, z, placeId: named.placeId });
     }
     const mid = unflippedExtra.length ? [...built, ...turnParts(unflippedExtra, flip)] : built;
+    clearPropsInside(x, z, w, d);
     objects.push(makeModularObject(id, x, z, w, d, front, bp, mid, named));
   };
   const standBuilding = (
@@ -1905,6 +1917,7 @@ export function buildOutdoorChunk(
   ) => {
     const parts = turnParts(built, front === 'north' ? 2 : 0);
     if (bp) {
+      clearPropsInside(x, z, w, d);
       objects.push(makeModularObject(id, x, z, w, d, front, bp, parts, named));
       return;
     }
@@ -1941,6 +1954,8 @@ export function buildOutdoorChunk(
       const named = { placeId: pl.placeId, label: pl.name };
       if (!openAir) {
         const seed = chunk.seed + objects.length * 53;
+        const targetStoreys = pl.kind === 'pub' || pl.kind === 'library' || pl.kind === 'shop' || pl.kind === 'home' ? 2 : 1;
+        const extRooms = resolveExternalRooms(pl.placeId, pl.kind, targetStoreys);
         const bp = blueprintFor({
           id: `${chunk.key}:plot:${pl.placeId}`,
           placeId: pl.placeId,
@@ -1949,8 +1964,9 @@ export function buildOutdoorChunk(
           kit: primitive ? 'primitive' : 'medieval',
           w,
           d,
-          storeys: pl.kind === 'pub' || pl.kind === 'library' || pl.kind === 'shop' ? 2 : 1,
+          storeys: targetStoreys,
           front: pl.front,
+          ...(extRooms ? { externalRooms: extRooms } : {}),
           seed,
         });
         const built = primitive ? buildPrimitiveHut(w, d, seed, true) : buildMedievalPlace(pl.kind, w, d, seed);
@@ -3393,6 +3409,8 @@ export class OpenWorld implements ChunkStreamer {
     ) {
       return false;
     }
+    const onChunkDeck = (px: number, pz: number) =>
+      !c.deck || c.deck.some((r) => Math.abs(px - r.x) <= r.w / 2 - 0.5 && Math.abs(pz - r.z) <= r.d / 2 - 0.5);
     if (
       [
         [0, 0],
@@ -3400,7 +3418,19 @@ export class OpenWorld implements ChunkStreamer {
         [hw * 0.8, 0],
         [0, -hd * 0.8],
         [0, hd * 0.8],
-      ].some(([ox, oz]) => c.wayAt(x + ox, z + oz) === 'road')
+        [0, hd + 1.2],
+        [-hw * 0.8, -hd * 0.8],
+        [hw * 0.8, -hd * 0.8],
+        [-hw * 0.8, hd * 0.8],
+        [hw * 0.8, hd * 0.8],
+      ].some(([ox, oz]) => {
+        const px = x + ox;
+        const pz = z + oz;
+        if (c.wayAt(px, pz) === 'road') return true;
+        if (inWater(c.water, px, pz, 0.5) && !this.bridged(c, px, pz, 0.5)) return true;
+        if (!onChunkDeck(px, pz)) return true;
+        return false;
+      })
     ) {
       return false;
     }
@@ -3427,6 +3457,8 @@ export class OpenWorld implements ChunkStreamer {
     const yardHd = 1.8;
     const isYardClear = (yx: number, yz: number) =>
       !this.inOpenGreenArea(c, yx, yz, Math.max(yardHw, yardHd)) &&
+      !(inWater(c.water, yx, yz, 0.5) && !this.bridged(c, yx, yz, 0.5)) &&
+      (!c.deck || c.deck.some((r) => Math.abs(yx - r.x) <= r.w / 2 - 0.5 && Math.abs(yz - r.z) <= r.d / 2 - 0.5)) &&
       !solids.some((s) => s.maxX > yx - yardHw && s.minX < yx + yardHw && s.maxZ > yz - yardHd && s.minZ < yz + yardHd) &&
       !objects.some(
         (o) =>

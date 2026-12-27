@@ -561,30 +561,59 @@ function partitionRooms(innerW: number, innerD: number, specs: readonly RoomTemp
         doorSide: 's',
       });
     } else if (n === 2) {
-      const leftW = round2(innerW * 0.6);
-      const rightW = round2(innerW - leftW);
-      out.push(
-        {
-          id: list[0]!.id,
-          name: list[0]!.name,
-          kind: list[0]!.kind,
-          storey,
-          rect: { x: round2(-innerW / 2 + leftW / 2), z: 0, w: leftW, d: round2(innerD) },
-          purposeTags: [...list[0]!.purposeTags],
-          doorSide: 's',
-        },
-        {
-          id: list[1]!.id,
-          name: list[1]!.name,
-          kind: list[1]!.kind,
-          storey,
-          rect: { x: round2(innerW / 2 - rightW / 2), z: 0, w: rightW, d: round2(innerD) },
-          purposeTags: [...list[1]!.purposeTags],
-          doorSide: 'w',
-        },
-      );
+      if (storey === 0 && innerW < 5.6) {
+        // Tiny huts: stack front-to-back so both rooms span full width and x = 0 stays unobstructed.
+        const frontD = round2(innerD * 0.56);
+        const backD = round2(innerD - frontD);
+        out.push(
+          {
+            id: list[0]!.id,
+            name: list[0]!.name,
+            kind: list[0]!.kind,
+            storey,
+            rect: { x: 0, z: round2(innerD / 2 - frontD / 2), w: round2(innerW), d: frontD },
+            purposeTags: [...list[0]!.purposeTags],
+            doorSide: 's',
+          },
+          {
+            id: list[1]!.id,
+            name: list[1]!.name,
+            kind: list[1]!.kind,
+            storey,
+            rect: { x: 0, z: round2(-innerD / 2 + backD / 2), w: round2(innerW), d: backD },
+            purposeTags: [...list[1]!.purposeTags],
+            doorSide: 's',
+          },
+        );
+      } else {
+        const leftW =
+          storey === 0
+            ? round2(Math.min(innerW - 2.1, Math.max(innerW * 0.62, innerW / 2 + 1.25)))
+            : round2(innerW * 0.6);
+        const rightW = round2(innerW - leftW);
+        out.push(
+          {
+            id: list[0]!.id,
+            name: list[0]!.name,
+            kind: list[0]!.kind,
+            storey,
+            rect: { x: round2(-innerW / 2 + leftW / 2), z: 0, w: leftW, d: round2(innerD) },
+            purposeTags: [...list[0]!.purposeTags],
+            doorSide: 's',
+          },
+          {
+            id: list[1]!.id,
+            name: list[1]!.name,
+            kind: list[1]!.kind,
+            storey,
+            rect: { x: round2(innerW / 2 - rightW / 2), z: 0, w: rightW, d: round2(innerD) },
+            purposeTags: [...list[1]!.purposeTags],
+            doorSide: 'w',
+          },
+        );
+      }
     } else {
-      // Split front-to-back row: primary room spans south/front or split in 2x2 grid.
+      // Split front-to-back row: keep ground-floor vertical partitions clear of the centered x = 0 door.
       const frontD = round2(innerD * 0.52);
       const backD = round2(innerD - frontD);
       const topRow = Math.ceil(n / 2);
@@ -593,9 +622,15 @@ function partitionRooms(innerW: number, innerD: number, specs: readonly RoomTemp
         const isFront = i < topRow;
         const idx = isFront ? i : i - topRow;
         const count = isFront ? topRow : botRow;
-        const rw = round2(innerW / count);
+        let rw = round2(innerW / count);
+        let rx = round2(-innerW / 2 + rw * (idx + 0.5));
+        if (count === 2 && storey === 0 && innerW >= 5.6) {
+          const leftW = round2(Math.min(innerW - 2.2, Math.max(innerW * 0.62, innerW / 2 + 1.25)));
+          const rightW = round2(innerW - leftW);
+          rw = idx === 0 ? leftW : rightW;
+          rx = idx === 0 ? round2(-innerW / 2 + leftW / 2) : round2(innerW / 2 - rightW / 2);
+        }
         const rd = isFront ? frontD : backD;
-        const rx = round2(-innerW / 2 + rw * (idx + 0.5));
         const rz = round2(isFront ? innerD / 2 - frontD / 2 : -innerD / 2 + backD / 2);
         const s = list[i]!;
         out.push({

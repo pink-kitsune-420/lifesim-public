@@ -591,6 +591,19 @@ export function buildNearModularShell(bp: BuildingBlueprint, named?: { placeId: 
         lintel.houseLayer = { ...innerLayer, axis: 'x', lintel: true };
         parts.push(jambA, jambB, lintel);
       };
+      const trimForExtDoors = (xRight: number, z0: number, z1: number): [number, number] => {
+        if (lv !== 0) return [z0, z1];
+        let a = z0;
+        let b = z1;
+        for (const op of bp.doors) {
+          if (op.storey !== 0) continue;
+          const clr = Math.max(0.9, op.w / 2 + 0.36);
+          if (Math.abs(xRight - op.offset) >= clr) continue;
+          if (op.side === 's' && b > d / 2 - WALL_T - 1.15) b = Math.min(b, d / 2 - WALL_T - 1.15);
+          if (op.side === 'n' && a < -d / 2 + WALL_T + 1.15) a = Math.max(a, -d / 2 + WALL_T + 1.15);
+        }
+        return [a, b];
+      };
       for (const rm of storeyRooms) {
         const xRight = rm.rect.x + rm.rect.w / 2;
         const zBack = rm.rect.z - rm.rect.d / 2;
@@ -598,17 +611,21 @@ export function buildNearModularShell(bp: BuildingBlueprint, named?: { placeId: 
           const ek = `v:${xRight.toFixed(1)}:${rm.rect.z.toFixed(1)}`;
           if (!seenEdges.has(ek)) {
             seenEdges.add(ek);
-            const segLen = Math.max(0.2, (rm.rect.d - 1.15) / 2);
+            const segLen = Math.max(0.2, (rm.rect.d - 1.3) / 2);
             const zA0 = rm.rect.z - rm.rect.d / 2;
             const zA1 = zA0 + segLen;
             const zB1 = rm.rect.z + rm.rect.d / 2;
             const zB0 = zB1 - segLen;
             if (stairClear && xRight >= stairClear.minX && xRight <= stairClear.maxX) {
-              pushPartitionZ(xRight, zA0, Math.min(zA1, stairClear.minZ));
-              pushPartitionZ(xRight, Math.max(zB0, stairClear.maxZ), zB1);
+              const [a0, a1] = trimForExtDoors(xRight, zA0, Math.min(zA1, stairClear.minZ));
+              const [b0, b1] = trimForExtDoors(xRight, Math.max(zB0, stairClear.maxZ), zB1);
+              pushPartitionZ(xRight, a0, a1);
+              pushPartitionZ(xRight, b0, b1);
             } else {
-              pushPartitionZ(xRight, zA0, zA1);
-              pushPartitionZ(xRight, zB0, zB1);
+              const [a0, a1] = trimForExtDoors(xRight, zA0, zA1);
+              const [b0, b1] = trimForExtDoors(xRight, zB0, zB1);
+              pushPartitionZ(xRight, a0, a1);
+              pushPartitionZ(xRight, b0, b1);
               if (zB0 - zA1 >= 0.7) pushPartitionFrameZ(xRight, zA1, zB0);
             }
           }
@@ -617,7 +634,7 @@ export function buildNearModularShell(bp: BuildingBlueprint, named?: { placeId: 
           const ek = `h:${zBack.toFixed(1)}:${rm.rect.x.toFixed(1)}`;
           if (!seenEdges.has(ek)) {
             seenEdges.add(ek);
-            const segLen = Math.max(0.2, (rm.rect.w - 1.15) / 2);
+            const segLen = Math.max(0.2, (rm.rect.w - 1.3) / 2);
             const xA0 = rm.rect.x - rm.rect.w / 2;
             const xA1 = xA0 + segLen;
             const xB1 = rm.rect.x + rm.rect.w / 2;
@@ -1552,8 +1569,8 @@ export function buildModularInterior(bp: BuildingBlueprint, worldX = 0, worldZ =
     for (let i = 0; i < bp.doors.length; i++) {
       const op = bp.doors[i]!;
       if (op.storey !== rm.storey) continue;
-      const hw = op.w / 2 + 0.35;
-      const depth = 1.45;
+      const hw = Math.max(op.w / 2 + 0.45, 0.95);
+      const depth = 1.55;
       const boxZ =
         op.side === 's'
           ? clipToRoom(`extdoor:${i}`, op.offset - hw, op.offset + hw, bd / 2 - depth, bd / 2, minX, maxX, minZ, maxZ)
@@ -1578,14 +1595,14 @@ export function buildModularInterior(bp: BuildingBlueprint, worldX = 0, worldZ =
         const srMaxZ = srm.rect.z + srm.rect.d / 2;
         if (Math.abs(srMinX - maxX) < 0.25 || Math.abs(srMaxX - minX) < 0.25) {
           const edgeX = Math.abs(srMinX - maxX) < 0.25 ? maxX : minX;
-          const gz = Math.abs(srMinX - maxX) < 0.25 ? srm.rect.z : rm.rect.z;
-          const b = clipToRoom(`intdoor:${srm.id}:v`, edgeX - 0.72, edgeX + 0.72, gz - 0.72, gz + 0.72, minX, maxX, minZ, maxZ);
+          const gz = Math.abs(srMinX - maxX) < 0.25 ? rm.rect.z : srm.rect.z;
+          const b = clipToRoom(`intdoor:${srm.id}:v`, edgeX - 0.88, edgeX + 0.88, gz - 0.88, gz + 0.88, minX, maxX, minZ, maxZ);
           if (b) doorZones.push(b);
         }
         if (Math.abs(srMinZ - maxZ) < 0.25 || Math.abs(srMaxZ - minZ) < 0.25) {
           const edgeZ = Math.abs(srMinZ - maxZ) < 0.25 ? maxZ : minZ;
-          const gx = Math.abs(srMinZ - maxZ) < 0.25 ? rm.rect.x : srm.rect.x;
-          const b = clipToRoom(`intdoor:${srm.id}:h`, gx - 0.72, gx + 0.72, edgeZ - 0.72, edgeZ + 0.72, minX, maxX, minZ, maxZ);
+          const gx = Math.abs(srMaxZ - minZ) < 0.25 ? rm.rect.x : srm.rect.x;
+          const b = clipToRoom(`intdoor:${srm.id}:h`, gx - 0.88, gx + 0.88, edgeZ - 0.88, edgeZ + 0.88, minX, maxX, minZ, maxZ);
           if (b) doorZones.push(b);
         }
       }
@@ -1645,7 +1662,7 @@ export function buildModularInterior(bp: BuildingBlueprint, worldX = 0, worldZ =
 
     const occ = createRoomOccupancy({ minX, maxX, minZ, maxZ }, [], [], 0.72);
     if (doorZones.length > 0) occ.doorZones.push(...doorZones);
-    else occ.doorZones.push({ id: `${rm.id}:door`, minX: doorPt.x - 0.65, maxX: doorPt.x + 0.65, minZ: doorPt.z - 0.65, maxZ: doorPt.z + 0.65 });
+    else occ.doorZones.push({ id: `${rm.id}:door`, minX: doorPt.x - 0.9, maxX: doorPt.x + 0.9, minZ: doorPt.z - 0.9, maxZ: doorPt.z + 0.9 });
     occ.doorZones.push(...shopfrontZones);
     const specs = specsForBlueprintRoom(rm, bp);
     const layer: NonNullable<PropPart['houseLayer']> = { level: rm.storey, role: 'floor' };
@@ -1689,6 +1706,7 @@ export function buildModularInterior(bp: BuildingBlueprint, worldX = 0, worldZ =
         ...(sp.preferWalls ? { preferWalls: sp.preferWalls } : {}),
         wallInset: 0.14,
         pad: 0.22,
+        ...(rw < 4.8 || rd < 4.8 ? { noFloorFallback: true } : {}),
         ...(extraBlocked ? { extraBlocked } : {}),
       });
       if (!slot) continue;
@@ -1909,6 +1927,19 @@ export function perimeterWallSolids(bp: BuildingBlueprint, worldX: number, world
               maxZ: stair.bottomLanding.maxZ,
             }
           : null;
+      const trimForExtDoors = (xRight: number, z0: number, z1: number): [number, number] => {
+        if (lv !== 0) return [z0, z1];
+        let a = z0;
+        let b = z1;
+        for (const op of bp.doors) {
+          if (op.storey !== 0) continue;
+          const clr = Math.max(0.9, op.w / 2 + 0.36);
+          if (Math.abs(xRight - op.offset) >= clr) continue;
+          if (op.side === 's' && b > d / 2 - WALL_T - 1.15) b = Math.min(b, d / 2 - WALL_T - 1.15);
+          if (op.side === 'n' && a < -d / 2 + WALL_T + 1.15) a = Math.max(a, -d / 2 + WALL_T + 1.15);
+        }
+        return [a, b];
+      };
       for (const rm of storeyRooms) {
         const xRight = rm.rect.x + rm.rect.w / 2;
         const zBack = rm.rect.z - rm.rect.d / 2;
@@ -1916,17 +1947,21 @@ export function perimeterWallSolids(bp: BuildingBlueprint, worldX: number, world
           const ek = `v:${xRight.toFixed(1)}:${rm.rect.z.toFixed(1)}`;
           if (!seenEdges.has(ek)) {
             seenEdges.add(ek);
-            const segLen = Math.max(0.2, (rm.rect.d - 1.15) / 2);
+            const segLen = Math.max(0.2, (rm.rect.d - 1.3) / 2);
             const zA0 = rm.rect.z - rm.rect.d / 2;
             const zA1 = zA0 + segLen;
             const zB1 = rm.rect.z + rm.rect.d / 2;
             const zB0 = zB1 - segLen;
             if (stairClear && xRight >= stairClear.minX && xRight <= stairClear.maxX) {
-              pushBox(xRight - INNER_WALL_T / 2, xRight + INNER_WALL_T / 2, zA0, Math.min(zA1, stairClear.minZ), y0, fH - 0.12);
-              pushBox(xRight - INNER_WALL_T / 2, xRight + INNER_WALL_T / 2, Math.max(zB0, stairClear.maxZ), zB1, y0, fH - 0.12);
+              const [a0, a1] = trimForExtDoors(xRight, zA0, Math.min(zA1, stairClear.minZ));
+              const [b0, b1] = trimForExtDoors(xRight, Math.max(zB0, stairClear.maxZ), zB1);
+              pushBox(xRight - INNER_WALL_T / 2, xRight + INNER_WALL_T / 2, a0, a1, y0, fH - 0.12);
+              pushBox(xRight - INNER_WALL_T / 2, xRight + INNER_WALL_T / 2, b0, b1, y0, fH - 0.12);
             } else {
-              pushBox(xRight - INNER_WALL_T / 2, xRight + INNER_WALL_T / 2, zA0, zA1, y0, fH - 0.12);
-              pushBox(xRight - INNER_WALL_T / 2, xRight + INNER_WALL_T / 2, zB0, zB1, y0, fH - 0.12);
+              const [a0, a1] = trimForExtDoors(xRight, zA0, zA1);
+              const [b0, b1] = trimForExtDoors(xRight, zB0, zB1);
+              pushBox(xRight - INNER_WALL_T / 2, xRight + INNER_WALL_T / 2, a0, a1, y0, fH - 0.12);
+              pushBox(xRight - INNER_WALL_T / 2, xRight + INNER_WALL_T / 2, b0, b1, y0, fH - 0.12);
             }
           }
         }
@@ -1934,7 +1969,7 @@ export function perimeterWallSolids(bp: BuildingBlueprint, worldX: number, world
           const ek = `h:${zBack.toFixed(1)}:${rm.rect.x.toFixed(1)}`;
           if (!seenEdges.has(ek)) {
             seenEdges.add(ek);
-            const segLen = Math.max(0.2, (rm.rect.w - 1.15) / 2);
+            const segLen = Math.max(0.2, (rm.rect.w - 1.3) / 2);
             const xA0 = rm.rect.x - rm.rect.w / 2;
             const xA1 = xA0 + segLen;
             const xB1 = rm.rect.x + rm.rect.w / 2;

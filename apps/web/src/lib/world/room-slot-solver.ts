@@ -92,7 +92,14 @@ export function tryFindWallSlot(
   id: string,
   w: number,
   d: number,
-  opts?: { preferWalls?: readonly RoomWallSide[]; wallInset?: number; skipCount?: number; pad?: number; extraBlocked?: readonly RoomAABB2D[] },
+  opts?: {
+    preferWalls?: readonly RoomWallSide[];
+    wallInset?: number;
+    skipCount?: number;
+    pad?: number;
+    extraBlocked?: readonly RoomAABB2D[];
+    noFloorFallback?: boolean;
+  },
 ): PlacedRoomSlot | null {
   const b = occ.bounds;
   const inset = opts?.wallInset ?? 0.08;
@@ -130,6 +137,8 @@ export function tryFindWallSlot(
     occ.obstacles.push(chosen.aabb);
     return chosen;
   }
+
+  if (opts?.noFloorFallback) return null;
 
   // Fallback: open-floor grid search testing full rectangular `w × d` (and rotated `d × w`) footprint so large pieces never clip.
   const bW = b.maxX - b.minX;
@@ -170,7 +179,14 @@ export function findWallSlot(
   id: string,
   w: number,
   d: number,
-  opts?: { preferWalls?: readonly RoomWallSide[]; wallInset?: number; skipCount?: number; pad?: number; extraBlocked?: readonly RoomAABB2D[] },
+  opts?: {
+    preferWalls?: readonly RoomWallSide[];
+    wallInset?: number;
+    skipCount?: number;
+    pad?: number;
+    extraBlocked?: readonly RoomAABB2D[];
+    noFloorFallback?: boolean;
+  },
 ): PlacedRoomSlot {
   const found = tryFindWallSlot(occ, id, w, d, opts);
   if (found) return found;
