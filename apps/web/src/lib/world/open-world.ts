@@ -4430,13 +4430,15 @@ export class OpenWorld implements ChunkStreamer {
           const pl = this.world.places[placeId];
           if (!pl) return undefined;
           const allRooms = pl.rooms?.length ? pl.rooms : roomsOfPlace(pl);
-          const rms = allRooms.filter((r) => !r.tags?.includes('roof'));
+          const nonRoof = allRooms.filter((r) => !r.tags?.includes('roof'));
+          const hasUpperRoofRoom = allRooms.some((r) => r.tags?.includes('roof') && (r.level ?? 0) > 0);
+          const rms = hasUpperRoofRoom ? allRooms : nonRoof;
           if (!rms.length) return undefined;
           return rms.map((r, idx) => ({
             id: r.id,
             name: r.name,
             kind: r.kind,
-            storey: idx >= 2 && rms.length >= 4 ? 1 : 0,
+            storey: typeof r.level === 'number' ? r.level : idx >= 2 && rms.length >= 4 ? 1 : 0,
             purposeTags: [r.kind],
           }));
         },

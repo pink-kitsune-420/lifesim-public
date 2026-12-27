@@ -1474,9 +1474,16 @@
               const cnzP = camDir.z / dLenP;
               const meScreenX = projX(proj, spun(spin, me.x, me.z).x);
               const meScreenY = projY(proj, me.y + 0.85, spun(spin, me.x, me.z).z);
-              const partitionLayers: Layer[] = partitionParts.map((pp, idx) => {
+              const partitionLayers: Layer[] = partitionParts.flatMap((pp, idx) => {
+                const axis = pp.houseLayer?.axis;
+                const isBroadside =
+                  axis === 'x'
+                    ? Math.abs(cnzP) > Math.abs(cnxP)
+                    : axis === 'z'
+                      ? Math.abs(cnxP) > Math.abs(cnzP)
+                      : (pp.w > pp.d && Math.abs(cnzP) > Math.abs(cnxP)) || (pp.d > pp.w && Math.abs(cnxP) > Math.abs(cnzP));
+                if (isBroadside && pp.houseLayer?.lintel) return [];
                 const along = (o.x + pp.x - cover.x) * cnxP + (o.z + pp.z - cover.z) * cnzP;
-                const isBroadside = (pp.w > pp.d && Math.abs(cnzP) > Math.abs(cnxP)) || (pp.d > pp.w && Math.abs(cnxP) > Math.abs(cnzP));
                 const drawPart = isBroadside && pp.h > 0.9 ? { ...pp, h: 0.55 } : pp;
                 const sb = propScreenBox(
                   spunBox(spin, { x: o.x + drawPart.x, y: o.y + drawPart.y, z: o.z + drawPart.z, w: drawPart.w, h: drawPart.h, d: drawPart.d }),
@@ -1485,15 +1492,17 @@
                 const overlapsMe =
                   along > 0.05 && meScreenX >= sb.x - 14 && meScreenX <= sb.x + sb.w + 14 && meScreenY >= sb.y - 24 && meScreenY <= sb.y + sb.h + 24;
                 const faded = makeWay(`${o.id}:part:${idx}`, overlapsMe);
-                return {
-                  ...solid(
-                    { x: o.x + drawPart.x, z: o.z + drawPart.z, w: Math.max(0.05, drawPart.w), d: Math.max(0.05, drawPart.d) },
-                    o.y + drawPart.y - underfoot,
-                    Math.max(0.05, drawPart.h),
-                  ),
-                  z: o.z + drawPart.z + drawPart.d / 2,
-                  draw: paintHalf([drawPart], false, 1 - faded * 0.76),
-                };
+                return [
+                  {
+                    ...solid(
+                      { x: o.x + drawPart.x, z: o.z + drawPart.z, w: Math.max(0.05, drawPart.w), d: Math.max(0.05, drawPart.d) },
+                      o.y + drawPart.y - underfoot,
+                      Math.max(0.05, drawPart.h),
+                    ),
+                    z: o.z + drawPart.z + drawPart.d / 2,
+                    draw: paintHalf([drawPart], false, 1 - faded * 0.76),
+                  },
+                ];
               });
               // Hinged modular exterior & interior doors (never culled on cutaway — culled exterior & broadside interior doors draw at 0.55m height).
               const doorLayers: (Layer & { level: number })[] = [];
@@ -1505,7 +1514,7 @@
                   const dLv = ds.storey ?? 0;
                   if (dLv > cut.level) continue;
                   const side = SIDES[(SIDES.indexOf(ds.side) + turn) % 4]!;
-                  const isCulledExt = !ds.interior && culled[side];
+                  const isCulledExt = !ds.interior && dLv === cut.level && culled[side];
                   const dp = turnPoint(ds.x, ds.z, turn);
                   const hp = turnPoint(ds.hingeX, ds.hingeZ, turn);
                   const forcedOpen = open.isDoorOpen(ds.key);
@@ -1518,10 +1527,10 @@
                   const cz = o.z + hp.z - mid * Math.sin(leafYaw);
                   const rw = Math.abs(ds.w * Math.cos(leafYaw)) + 0.08;
                   const rd = Math.abs(ds.w * Math.sin(leafYaw)) + 0.08;
+                  const wallYaw = ds.closedYaw + turnYaw;
+                  const runsX = Math.abs(Math.cos(wallYaw)) > Math.abs(Math.sin(wallYaw));
                   const isBroadsideInt =
-                    !!ds.interior &&
-                    dLv === cut.level &&
-                    ((rw > rd && Math.abs(cnzP) > Math.abs(cnxP)) || (rd > rw && Math.abs(cnxP) > Math.abs(cnzP)));
+                    !!ds.interior && dLv === cut.level && (runsX ? Math.abs(cnzP) > Math.abs(cnxP) : Math.abs(cnxP) > Math.abs(cnzP));
                   const drawH = isCulledExt || isBroadsideInt ? 0.55 : ds.h;
                   const drawAlpha = isCulledExt ? 0.85 : 1;
                   const leafParts = buildDoorLeafParts(ds.w, drawH, ds.era, ds.accent, ds.trim);

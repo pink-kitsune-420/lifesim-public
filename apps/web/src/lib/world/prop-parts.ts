@@ -70,7 +70,14 @@ export interface PropPart {
   /** Translucent window glass so players can see straight inside furnished buildings. */
   glass?: true;
   /** Modular house layer metadata so cutaway views only hide roofs, upper floors and near walls. */
-  houseLayer?: { level: number; role: 'base' | 'floor' | 'stair' | 'wall' | 'roof'; ext?: boolean; facadeOnly?: true };
+  houseLayer?: {
+    level: number;
+    role: 'base' | 'floor' | 'stair' | 'wall' | 'roof';
+    ext?: boolean;
+    facadeOnly?: true;
+    axis?: 'x' | 'z';
+    lintel?: true;
+  };
 }
 
 export type PropKind =
@@ -1200,6 +1207,7 @@ export function turnParts(parts: readonly PropPart[], turns: number): PropPart[]
       d: swap ? p.w : p.d,
       ...(p.pts ? { pts: p.pts.map(([a, b]) => spin(a, b)) } : {}),
       ...(swap && p.s === 'gable' ? { across: !p.across } : {}),
+      ...(swap && p.houseLayer?.axis ? { houseLayer: { ...p.houseLayer, axis: p.houseLayer.axis === 'x' ? 'z' : 'x' } } : {}),
       ...(p.lean ? { lean: spin(...p.lean) } : {}),
     };
   });

@@ -474,7 +474,7 @@ export function buildNearModularShell(bp: BuildingBlueprint, named?: { placeId: 
         sBox.houseLayer = floorLayer;
         parts.push(sBox);
       }
-      // Clean guardrails on east & south edges of stairwell opening (north topLanding stays open).
+      // Clean guardrail on east edge of stairwell opening; south edge closed only on topmost landing (open below upper flights).
       const railH = 0.85;
       const eastRail = box(
         stair.well.maxX + 0.03,
@@ -485,18 +485,21 @@ export function buildNearModularShell(bp: BuildingBlueprint, named?: { placeId: 
         stair.well.maxZ - stair.well.minZ,
         bp.trimColor,
       );
-      const southRail = box(
-        (stair.well.minX + stair.well.maxX) / 2,
-        y0,
-        stair.well.maxZ + 0.03,
-        stair.well.maxX - stair.well.minX + 0.06,
-        railH,
-        0.06,
-        bp.trimColor,
-      );
       eastRail.houseLayer = innerLayer;
-      southRail.houseLayer = innerLayer;
-      parts.push(eastRail, southRail);
+      parts.push(eastRail);
+      if (lv === maxStairLv) {
+        const southRail = box(
+          (stair.well.minX + stair.well.maxX) / 2,
+          y0,
+          stair.well.maxZ + 0.03,
+          stair.well.maxX - stair.well.minX + 0.06,
+          railH,
+          0.06,
+          bp.trimColor,
+        );
+        southRail.houseLayer = innerLayer;
+        parts.push(southRail);
+      }
     } else {
       const slab = box(0, y0 - slabH, 0, w - 0.08, slabH, d - 0.08, slabColor);
       slab.houseLayer = floorLayer;
@@ -548,13 +551,13 @@ export function buildNearModularShell(bp: BuildingBlueprint, named?: { placeId: 
       const pushPartitionZ = (px: number, z0: number, z1: number) => {
         if (z1 - z0 < 0.22) return;
         const p = box(px, y0, (z0 + z1) / 2, INNER_WALL_T, fH - 0.12, z1 - z0, innerWallColor);
-        p.houseLayer = innerLayer;
+        p.houseLayer = { ...innerLayer, axis: 'z' };
         parts.push(p);
       };
       const pushPartitionX = (pz: number, x0: number, x1: number) => {
         if (x1 - x0 < 0.22) return;
         const p = box((x0 + x1) / 2, y0, pz, x1 - x0, fH - 0.12, INNER_WALL_T, innerWallColor);
-        p.houseLayer = innerLayer;
+        p.houseLayer = { ...innerLayer, axis: 'x' };
         parts.push(p);
       };
       const stairClear =
@@ -572,9 +575,9 @@ export function buildNearModularShell(bp: BuildingBlueprint, named?: { placeId: 
         const jambA = box(px, y0, zA1 + 0.03, INNER_WALL_T + 0.04, frameH, 0.06, frameC);
         const jambB = box(px, y0, zB0 - 0.03, INNER_WALL_T + 0.04, frameH, 0.06, frameC);
         const lintel = box(px, y0 + frameH, (zA1 + zB0) / 2, INNER_WALL_T + 0.04, 0.07, Math.max(0.2, zB0 - zA1), frameC);
-        jambA.houseLayer = innerLayer;
-        jambB.houseLayer = innerLayer;
-        lintel.houseLayer = innerLayer;
+        jambA.houseLayer = { ...innerLayer, axis: 'z' };
+        jambB.houseLayer = { ...innerLayer, axis: 'z' };
+        lintel.houseLayer = { ...innerLayer, axis: 'z', lintel: true };
         parts.push(jambA, jambB, lintel);
       };
       const pushPartitionFrameX = (pz: number, xA1: number, xB0: number) => {
@@ -583,9 +586,9 @@ export function buildNearModularShell(bp: BuildingBlueprint, named?: { placeId: 
         const jambA = box(xA1 + 0.03, y0, pz, 0.06, frameH, INNER_WALL_T + 0.04, frameC);
         const jambB = box(xB0 - 0.03, y0, pz, 0.06, frameH, INNER_WALL_T + 0.04, frameC);
         const lintel = box((xA1 + xB0) / 2, y0 + frameH, pz, Math.max(0.2, xB0 - xA1), 0.07, INNER_WALL_T + 0.04, frameC);
-        jambA.houseLayer = innerLayer;
-        jambB.houseLayer = innerLayer;
-        lintel.houseLayer = innerLayer;
+        jambA.houseLayer = { ...innerLayer, axis: 'x' };
+        jambB.houseLayer = { ...innerLayer, axis: 'x' };
+        lintel.houseLayer = { ...innerLayer, axis: 'x', lintel: true };
         parts.push(jambA, jambB, lintel);
       };
       for (const rm of storeyRooms) {
@@ -1885,9 +1888,11 @@ export function perimeterWallSolids(bp: BuildingBlueprint, worldX: number, world
       if (lv <= maxStairLv && stair) {
         const rects = splitSlabAroundHole(-w / 2 + WALL_T, w / 2 - WALL_T, -d / 2 + WALL_T, d / 2 - WALL_T, stair.well);
         for (const r of rects) pushBox(r.minX, r.maxX, r.minZ, r.maxZ, y0 - 0.1, 0.1);
-        // Solid stairwell guardrails on east & south edges (north topLanding stays open).
+        // Solid stairwell guardrail on east edge; south edge closed only on topmost landing (north topLanding stays open).
         pushBox(stair.well.maxX, stair.well.maxX + 0.08, stair.well.minZ, stair.well.maxZ + 0.08, y0, 0.95);
-        pushBox(stair.well.minX, stair.well.maxX + 0.08, stair.well.maxZ, stair.well.maxZ + 0.08, y0, 0.95);
+        if (lv === maxStairLv) {
+          pushBox(stair.well.minX, stair.well.maxX + 0.08, stair.well.maxZ, stair.well.maxZ + 0.08, y0, 0.95);
+        }
       } else {
         pushBox(-w / 2 + WALL_T, w / 2 - WALL_T, -d / 2 + WALL_T, d / 2 - WALL_T, y0 - 0.1, 0.1);
       }

@@ -1537,7 +1537,7 @@ export function splitHouseCut(
         const pz = o.z + p.z;
         const along = (px - who.x) * nx + (pz - who.z) * nz;
         const isWallFacingCam = (p.w > p.d && Math.abs(nz) > Math.abs(nx)) || (p.d > p.w && Math.abs(nx) > Math.abs(nz));
-        if (layer.ext) {
+        if (layer.ext && layer.level === level) {
           const onSouth = p.z > o.d / 2 - 0.65;
           const onNorth = p.z < -o.d / 2 + 0.65;
           const onEast = p.x > o.w / 2 - 0.65;
@@ -1554,8 +1554,6 @@ export function splitHouseCut(
             // Fallback for interior-offset exterior walls and narrow trim/jamb/mullion pieces on culled walls.
             continue;
           }
-        } else if (along > 0.35 && isWallFacingCam) {
-          continue;
         }
       }
     }

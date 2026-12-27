@@ -628,7 +628,7 @@ export function blueprintFor(input: BlueprintInput): BuildingBlueprint {
   const seed = input.seed ?? blueprintHash(`${input.id}|${input.placeId ?? ''}|${kit}|${placeKind}`);
   const w = Math.max(4.5, round2(input.w));
   const d = Math.max(4.5, round2(input.d));
-  const storeys = Math.max(1, Math.min(8, Math.round(input.storeys ?? (category === 'barn' || category === 'sanitation' ? 1 : 2))));
+  const requestedStoreys = Math.max(1, Math.min(8, Math.round(input.storeys ?? (category === 'barn' || category === 'sanitation' ? 1 : 2))));
   const storeyH = stylePack.storeyH;
   const front = input.front ?? 'south';
 
@@ -644,6 +644,48 @@ export function blueprintFor(input: BlueprintInput): BuildingBlueprint {
   else if (category === 'courthouse' && kit === 'modern') roof = 'flat';
   else if (category === 'sanitation' && kit === 'primitive') roof = 'conical';
 
+  // Room templates: prefer explicit place rooms, then external extension overrides, then category defaults.
+  // Sync exterior `storeys` with real habitable rooms so a 2-storey interior never wears a 3-storey shell.
+  let roomTemplates: RoomTemplate[];
+  let storeys: number;
+  if (input.externalRooms?.length) {
+    roomTemplates = input.externalRooms.map((r) => ({
+      id: r.id,
+      name: r.name,
+      kind: r.kind,
+      storey: Math.min(requestedStoreys - 1, Math.max(0, r.storey ?? 0)),
+      purposeTags: [...(r.purposeTags ?? [r.kind])],
+    }));
+    storeys = Math.max(1, Math.max(0, ...roomTemplates.map((r) => r.storey ?? 0)) + 1);
+  } else if (input.placeRooms?.length) {
+    roomTemplates = input.placeRooms.slice(0, 6).map((r, i) => ({
+      id: r.id,
+      name: r.name ?? r.id,
+      kind: r.kind ?? (i === 0 ? 'living' : 'bedroom'),
+      storey: Math.min(requestedStoreys - 1, Math.max(0, r.level ?? 0)),
+      purposeTags: r.tags ? [...r.tags] : [r.kind ?? 'room'],
+    }));
+    storeys = Math.max(1, Math.max(0, ...roomTemplates.map((r) => r.storey ?? 0)) + 1);
+  } else {
+    storeys = requestedStoreys;
+    roomTemplates = defaultRoomsFor(category, placeKind, requestedStoreys).map((r) => ({
+      ...r,
+      storey: Math.min(storeys - 1, Math.max(0, r.storey ?? 0)),
+    }));
+    for (let fl = 1; fl <= Math.min(storeys - 1, 3); fl++) {
+      if (!roomTemplates.some((r) => r.storey === fl)) {
+        const isWork = category === 'venue' || category === 'civic' || category === 'courthouse';
+        roomTemplates.push({
+          id: `upper-${fl}`,
+          name: fl === 2 ? 'Upper Suite' : 'Top Floor',
+          kind: isWork ? 'office' : 'bedroom',
+          storey: fl,
+          purposeTags: [isWork ? 'work' : 'sleep'],
+        });
+      }
+    }
+  }
+
   const hasShopfront = input.shopfront ?? (category === 'venue' && /cafe|takeaway|pub|shop|market|gym|store|boutique/.test(placeKind.toLowerCase()));
   const hasAwning = !!input.awning || (kit === 'modern' && hasShopfront && /cafe|takeaway|market|pub/.test(placeKind.toLowerCase()));
   const hasChimney =
@@ -655,31 +697,6 @@ export function blueprintFor(input: BlueprintInput): BuildingBlueprint {
     (category === 'home' || (category === 'infill' && storeys <= 2) || (kit === 'medieval' && category !== 'sanitation'));
   const hasSmokestack =
     !!stylePack.hasSmokestack && (category === 'industry' || category === 'workshop' || (kit === 'industrial' && (category === 'venue' || w >= 9)));
-
-  // Room templates: prefer explicit place rooms, then external extension overrides, then category defaults.
-  let roomTemplates: RoomTemplate[];
-  if (input.externalRooms?.length) {
-    roomTemplates = input.externalRooms.map((r) => ({
-      id: r.id,
-      name: r.name,
-      kind: r.kind,
-      storey: Math.min(storeys - 1, Math.max(0, r.storey ?? 0)),
-      purposeTags: [...(r.purposeTags ?? [r.kind])],
-    }));
-  } else if (input.placeRooms?.length) {
-    roomTemplates = input.placeRooms.slice(0, 6).map((r, i) => ({
-      id: r.id,
-      name: r.name ?? r.id,
-      kind: r.kind ?? (i === 0 ? 'living' : 'bedroom'),
-      storey: Math.min(storeys - 1, Math.max(0, r.level ?? 0)),
-      purposeTags: r.tags ? [...r.tags] : [r.kind ?? 'room'],
-    }));
-  } else {
-    roomTemplates = defaultRoomsFor(category, placeKind, storeys).map((r) => ({
-      ...r,
-      storey: Math.min(storeys - 1, Math.max(0, r.storey ?? 0)),
-    }));
-  }
 
   // Interior footprint insets exterior wall thickness (0.24 m per side).
   const innerW = Math.max(3.6, w - 0.56);

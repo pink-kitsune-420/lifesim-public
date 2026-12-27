@@ -196,7 +196,7 @@ describe('stairs', () => {
     const open = c.getOpenWorld();
     const p0 = c.getPlayer();
     const flat = open.chunkAt(p0.x, p0.z).objects.find((o) => o.kind === 'building' && o.placeId === 'riverside.flat')!;
-    expect(flat?.blueprint?.storeys).toBe(3);
+    expect(flat?.blueprint?.storeys).toBe(2);
     const bp = flat.blueprint!;
     // riverside.flat has rooms only on storeys 0 and 1, so stairs stop at storey 1 (no phantom climb to empty storey 2).
     expect(maxStairStoreyOf(bp)).toBe(1);

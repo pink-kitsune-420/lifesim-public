@@ -102,4 +102,58 @@ describe('interior polish — doors, furniture collision, cutaway layers & face-
       expect(m!.d).toBeLessThan(0);
     }
   });
+
+  it('keeps exterior and interior storey counts aligned and preserves active partitions & lower exterior walls across 360°', () => {
+    const game = Game.create(city, 'city.new-in-town', { seed: 3, player });
+    const c = new WorldController(game);
+    const open = c.getOpenWorld();
+    const p0 = c.getPlayer();
+    const flat = open.chunkAt(p0.x, p0.z).objects.find((o) => o.kind === 'building' && o.placeId === 'riverside.flat')!;
+    expect(flat.blueprint!.storeys).toBe(maxStairStoreyOf(flat.blueprint!) + 1);
+    expect(flat.blueprint!.storeys).toBe(2);
+
+    // Every nearby modular building with <= 4 storeys has real rooms up to its exterior top storey
+    const nearby = open
+      .near(p0.x, p0.z, 120)
+      .flatMap((ch) => ch.objects)
+      .filter((o) => o.kind === 'building' && o.blueprint && o.blueprint.storeys <= 4);
+    expect(nearby.length).toBeGreaterThan(10);
+    for (const b of nearby) {
+      expect(b.blueprint!.storeys, `${b.placeId ?? b.id} storeys mismatch`).toBe(maxStairStoreyOf(b.blueprint!) + 1);
+    }
+
+    // Active-storey interior partitions (axis: 'x' | 'z') are NEVER deleted across all 8 camera headings,
+    // and all 4 lower-storey exterior wall faces stay solid on level-1 cutaway.
+    const shell = flat.lod!.nearBuilder!();
+    const furn = flat.lod!.interiorBuilder!().parts;
+    const all = [...shell, ...furn];
+    const lv1Partitions = shell.filter((p) => p.houseLayer?.level === 1 && p.houseLayer.role === 'wall' && !p.houseLayer.ext && p.houseLayer.axis);
+    expect(lv1Partitions.length).toBeGreaterThan(0);
+    const lv0ExtCount = shell.filter(
+      (p) => p.houseLayer?.level === 0 && p.houseLayer.role === 'wall' && p.houseLayer.ext && !p.houseLayer.facadeOnly,
+    ).length;
+    expect(lv0ExtCount).toBeGreaterThan(0);
+
+    const dirs = [
+      { x: 0, z: 1 },
+      { x: 0.707, z: 0.707 },
+      { x: 1, z: 0 },
+      { x: 0.707, z: -0.707 },
+      { x: 0, z: -1 },
+      { x: -0.707, z: -0.707 },
+      { x: -1, z: 0 },
+      { x: -0.707, z: 0.707 },
+    ];
+    for (const dir of dirs) {
+      const cut = splitHouseCut({ ...flat, parts: all }, { x: flat.x - 2, y: 3.4, z: flat.z }, dir)!;
+      expect(cut.level).toBe(1);
+      const kept = [...cut.behind, ...cut.front];
+      const keptLv1Partitions = kept.filter(
+        (p) => p.houseLayer?.level === 1 && p.houseLayer.role === 'wall' && !p.houseLayer.ext && p.houseLayer.axis,
+      );
+      expect(keptLv1Partitions.length, `dir=${dir.x},${dir.z} dropped active partition`).toBe(lv1Partitions.length);
+      const keptLv0Ext = kept.filter((p) => p.houseLayer?.level === 0 && p.houseLayer.role === 'wall' && p.houseLayer.ext);
+      expect(keptLv0Ext.length, `dir=${dir.x},${dir.z} culled lower-storey exterior wall`).toBe(lv0ExtCount);
+    }
+  });
 });
