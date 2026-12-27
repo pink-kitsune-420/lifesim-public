@@ -2702,7 +2702,7 @@ export function buildOutdoorChunk(
       }
       return !kept.some(
         (o) =>
-          (o.kind === 'building' || o.kind === 'bench' || o.kind === 'well' || o.kind === 'market-cross' || isWaterProp(o.kind)) &&
+          (o.kind === 'building' || o.kind === 'bench' || o.kind === 'well' || o.kind === 'market-cross' || isWaterProp(o.kind as PropKind)) &&
           Math.abs(o.x - px) < o.w / 2 + pw / 2 + 1.0 &&
           Math.abs(o.z - pz) < o.d / 2 + pd / 2 + 1.0,
       );
