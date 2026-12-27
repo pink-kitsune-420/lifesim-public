@@ -151,6 +151,7 @@ export class StreetState {
   insideBuilding = $state(false);
   /** Display name and rooms of the modular building the player is currently standing inside. */
   insidePlaceName = $state<string | null>(null);
+  insidePlaceId = $state<string | null>(null);
   insideRoomId = $state<string | null>(null);
   insideRooms = $state.raw<readonly { id: string; name: string }[]>([]);
   private insideRoomsKey = '';
@@ -257,8 +258,10 @@ export class StreetState {
     const inBldg = !!bAt;
     if (this.insideBuilding !== inBldg) this.insideBuilding = inBldg;
     if (bAt) {
-      const bPlace = bAt.room.placeId ? game.world.places[bAt.room.placeId] : undefined;
+      const bPlaceId = bAt.room.placeId ?? null;
+      const bPlace = bPlaceId ? game.world.places[bPlaceId] : undefined;
       const bName = bPlace?.name ?? bAt.obj?.label ?? (bAt.obj?.blueprint?.category === 'infill' ? 'Apartment' : 'Building');
+      if (this.insidePlaceId !== bPlaceId) this.insidePlaceId = bPlaceId;
       if (this.insidePlaceName !== bName) this.insidePlaceName = bName;
       if (this.insideRoomId !== bAt.room.roomId) this.insideRoomId = bAt.room.roomId;
       const seenRooms = new Set<string>();
@@ -273,7 +276,8 @@ export class StreetState {
         this.insideRoomsKey = rKey;
         this.insideRooms = list;
       }
-    } else if (this.insidePlaceName !== null || this.insideRoomId !== null || this.insideRooms.length > 0) {
+    } else if (this.insidePlaceId !== null || this.insidePlaceName !== null || this.insideRoomId !== null || this.insideRooms.length > 0) {
+      this.insidePlaceId = null;
       this.insidePlaceName = null;
       this.insideRoomId = null;
       this.insideRoomsKey = '';

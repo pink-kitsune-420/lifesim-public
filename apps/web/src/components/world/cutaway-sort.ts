@@ -1,0 +1,270 @@
+import type { PropPart } from '../../lib/world/prop-parts';
+
+export const WALL_SHELL_T = 0.22;
+
+export type WallSide = 'n' | 's' | 'w' | 'e' | 'other';
+
+export interface SolidBox {
+  x: number;
+  y: number;
+  z: number;
+  w: number;
+  h: number;
+  d: number;
+}
+
+export interface CutawayPartGroup {
+  parts: PropPart[];
+  solid: SolidBox;
+  z: number;
+}
+
+export interface CutawayWallGroup extends CutawayPartGroup {
+  side: WallSide;
+  level: number;
+}
+
+export interface DecomposedCutaway {
+  floorParts: PropPart[];
+  upperFloorGroups: CutawayPartGroup[];
+  wallGroups: CutawayWallGroup[];
+  partitionParts: PropPart[];
+  stairGroups: CutawayPartGroup[];
+  interiorGroups: CutawayPartGroup[];
+}
+
+function groupBounds(
+  o: { x: number; y: number; z: number },
+  group: readonly PropPart[],
+  underfoot: number,
+): { minX: number; maxX: number; minY: number; maxY: number; minZ: number; maxZ: number; solid: SolidBox; z: number } {
+  let minX = Infinity;
+  let maxX = -Infinity;
+  let minY = Infinity;
+  let maxY = -Infinity;
+  let minZ = Infinity;
+  let maxZ = -Infinity;
+  for (const p of group) {
+    minX = Math.min(minX, o.x + p.x - p.w / 2);
+    maxX = Math.max(maxX, o.x + p.x + p.w / 2);
+    minY = Math.min(minY, o.y + p.y);
+    maxY = Math.max(maxY, o.y + p.y + p.h);
+    minZ = Math.min(minZ, o.z + p.z - p.d / 2);
+    maxZ = Math.max(maxZ, o.z + p.z + p.d / 2);
+  }
+  return {
+    minX,
+    maxX,
+    minY,
+    maxY,
+    minZ,
+    maxZ,
+    solid: {
+      x: (minX + maxX) / 2,
+      y: minY - underfoot,
+      z: (minZ + maxZ) / 2,
+      w: Math.max(0.05, maxX - minX),
+      h: Math.max(0.05, maxY - minY),
+      d: Math.max(0.05, maxZ - minZ),
+    },
+    z: maxZ,
+  };
+}
+
+/**
+ * Decompose an active cutaway building into strictly typed, tight-AABB layer groups
+ * so `orderFrom` never sorts walls over interior furniture or stairs, and upper-storey
+ * floor slabs/rugs always sit cleanly above lower walls and below upper-storey content.
+ */
+export function decomposeCutawayLayers(
+  o: { x: number; y: number; z: number; w: number; d: number; blueprint?: { storeyH: number } },
+  cut: { behind: readonly PropPart[]; front: readonly PropPart[]; level: number },
+  underfoot: number,
+): DecomposedCutaway {
+  const storeyH = o.blueprint?.storeyH ?? 2.8;
+  const allParts = [...cut.behind, ...cut.front];
+  const floorParts: PropPart[] = [];
+  const upperFloorGroups: CutawayPartGroup[] = [];
+  const wallBuckets = new Map<string, { level: number; side: WallSide; parts: PropPart[] }>();
+  const partitionParts: PropPart[] = [];
+  const stairParts: PropPart[] = [];
+  const interiorParts: PropPart[] = [];
+
+  const pushWall = (level: number, side: WallSide, p: PropPart) => {
+    const key = `${level}:${side}`;
+    let entry = wallBuckets.get(key);
+    if (!entry) {
+      entry = { level, side, parts: [] };
+      wallBuckets.set(key, entry);
+    }
+    entry.parts.push(p);
+  };
+
+  for (const p of allParts) {
+    const hl = p.houseLayer;
+    const lv = hl?.level ?? 0;
+    const floorTopY = 0.3 + lv * storeyH;
+
+    if (hl?.role === 'base') {
+      floorParts.push(p);
+    } else if (hl?.role === 'floor' && lv >= 1 && lv <= cut.level && p.h <= 0.03 && p.y <= floorTopY + 0.03) {
+      // Upper-storey flat area rug: sit strictly above upper-storey slab and below upper-storey furniture/player.
+      const cx = o.x + p.x;
+      const cz = o.z + p.z;
+      upperFloorGroups.push({
+        parts: [p],
+        solid: {
+          x: cx,
+          y: o.y + floorTopY - 0.02 - underfoot,
+          z: cz,
+          w: Math.max(0.05, p.w),
+          h: 0.02,
+          d: Math.max(0.05, p.d),
+        },
+        z: -1e4 + lv * 100 + 50,
+      });
+    } else if (hl?.role === 'floor' && lv >= 1 && lv <= cut.level && p.h <= 0.16 && Math.max(p.w, p.d) > 1.0 && p.y <= floorTopY + 0.03) {
+      // Upper-storey floor slab rectangle: sit strictly above lower-storey walls and below upper-storey rug/content.
+      const cx = o.x + p.x;
+      const cz = o.z + p.z;
+      upperFloorGroups.push({
+        parts: [p],
+        solid: {
+          x: cx,
+          y: o.y + floorTopY - 0.1 - underfoot,
+          z: cz,
+          w: Math.max(0.05, p.w),
+          h: 0.08,
+          d: Math.max(0.05, p.d),
+        },
+        z: -1e4 + lv * 100,
+      });
+    } else if (hl?.role === 'floor' && lv === 0 && p.h <= 0.03 && p.y <= floorTopY + 0.03) {
+      floorParts.push(p);
+    } else if (hl?.role === 'wall' && hl.ext) {
+      let side: WallSide = 'other';
+      if (p.z < -o.d / 2 + 0.65) side = 'n';
+      else if (p.z > o.d / 2 - 0.65) side = 's';
+      else if (p.x < -o.w / 2 + 0.65) side = 'w';
+      else if (p.x > o.w / 2 - 0.65) side = 'e';
+      pushWall(lv, side, p);
+    } else if (hl?.role === 'wall' && !hl.ext) {
+      partitionParts.push(p);
+    } else if (hl?.role === 'stair') {
+      stairParts.push(p);
+    } else {
+      // Skip downstairs furniture on upper-storey cutaways so it never bleeds through the upper floor slab.
+      if (hl && hl.role === 'floor' && hl.level < cut.level) continue;
+      interiorParts.push(p);
+    }
+  }
+
+  // Clamp each exterior wall bucket strictly to its storey band and exterior perimeter shell
+  // so window sills, pilasters, and trims never overlap interior furniture/stair AABBs or upper slabs in `orderFrom`.
+  const wallGroups: CutawayWallGroup[] = [];
+  const sides: readonly WallSide[] = ['n', 's', 'w', 'e', 'other'];
+  for (let lv = 0; lv <= cut.level; lv++) {
+    for (const side of sides) {
+      const entry = wallBuckets.get(`${lv}:${side}`);
+      if (!entry || !entry.parts.length) continue;
+      let { minX, maxX, minY, maxY, minZ, maxZ } = groupBounds(o, entry.parts, underfoot);
+      if (side === 'n') {
+        minZ = o.z - o.d / 2;
+        maxZ = o.z - o.d / 2 + WALL_SHELL_T;
+      } else if (side === 's') {
+        minZ = o.z + o.d / 2 - WALL_SHELL_T;
+        maxZ = o.z + o.d / 2;
+      } else if (side === 'w') {
+        minX = o.x - o.w / 2;
+        maxX = o.x - o.w / 2 + WALL_SHELL_T;
+      } else if (side === 'e') {
+        minX = o.x + o.w / 2 - WALL_SHELL_T;
+        maxX = o.x + o.w / 2;
+      }
+      if (o.blueprint) {
+        minY = Math.max(minY, o.y + 0.3 + lv * storeyH);
+        if (lv < cut.level) {
+          maxY = Math.min(maxY, o.y + 0.3 + (lv + 1) * storeyH - 0.1);
+        }
+      }
+      wallGroups.push({
+        side,
+        level: lv,
+        parts: entry.parts,
+        solid: {
+          x: (minX + maxX) / 2,
+          y: minY - underfoot,
+          z: (minZ + maxZ) / 2,
+          w: Math.max(0.05, maxX - minX),
+          h: Math.max(0.05, maxY - minY),
+          d: Math.max(0.05, maxZ - minZ),
+        },
+        z: lv < cut.level ? -5e4 + lv * 1000 + maxZ : maxZ,
+      });
+    }
+  }
+
+  // Group each stair tread with its matching support pillar by footprint center (without chaining adjacent steps).
+  const stairGroups: CutawayPartGroup[] = [];
+  const stairBuckets: { x: number; z: number; level: number; parts: PropPart[] }[] = [];
+  for (const p of stairParts) {
+    const lv = p.houseLayer?.level ?? 0;
+    let bucket = stairBuckets.find((b) => b.level === lv && Math.hypot(b.x - p.x, b.z - p.z) < 0.08);
+    if (!bucket) {
+      bucket = { x: p.x, z: p.z, level: lv, parts: [] };
+      stairBuckets.push(bucket);
+    }
+    bucket.parts.push(p);
+  }
+  for (const b of stairBuckets) {
+    const gb = groupBounds(o, b.parts, underfoot);
+    stairGroups.push({ parts: b.parts, solid: gb.solid, z: gb.z });
+  }
+
+  // Cluster touching furniture sub-parts by 3D AABB overlap so bookcases, sofas, TV stands, stoves stay whole.
+  const interiorGroups: CutawayPartGroup[] = [];
+  if (interiorParts.length) {
+    const n = interiorParts.length;
+    const parent = Array.from({ length: n }, (_, i) => i);
+    const find = (i: number): number => {
+      while (parent[i] !== i) {
+        parent[i] = parent[parent[i]!]!;
+        i = parent[i]!;
+      }
+      return i;
+    };
+    const tol = 0.04;
+    const boxes = interiorParts.map((p) => ({
+      x0: p.x - p.w / 2 - tol,
+      x1: p.x + p.w / 2 + tol,
+      y0: p.y - tol,
+      y1: p.y + p.h + tol,
+      z0: p.z - p.d / 2 - tol,
+      z1: p.z + p.d / 2 + tol,
+    }));
+    for (let i = 0; i < n; i++) {
+      const a = boxes[i]!;
+      for (let j = i + 1; j < n; j++) {
+        const bb = boxes[j]!;
+        if (a.x0 <= bb.x1 && a.x1 >= bb.x0 && a.y0 <= bb.y1 && a.y1 >= bb.y0 && a.z0 <= bb.z1 && a.z1 >= bb.z0) {
+          const ri = find(i);
+          const rj = find(j);
+          if (ri !== rj) parent[ri] = rj;
+        }
+      }
+    }
+    const clusters = new Map<number, PropPart[]>();
+    for (let i = 0; i < n; i++) {
+      const r = find(i);
+      let list = clusters.get(r);
+      if (!list) clusters.set(r, (list = []));
+      list.push(interiorParts[i]!);
+    }
+    for (const cl of clusters.values()) {
+      const gb = groupBounds(o, cl, underfoot);
+      interiorGroups.push({ parts: cl, solid: gb.solid, z: gb.z });
+    }
+  }
+
+  return { floorParts, upperFloorGroups, wallGroups, partitionParts, stairGroups, interiorGroups };
+}
