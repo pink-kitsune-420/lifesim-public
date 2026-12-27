@@ -3,6 +3,7 @@
   import { dirtyDishesAt, placeVenueKind, todaysScheduledRoutines, weatherOver } from '@lifesim/bundled';
   import { session } from '../lib/session.svelte';
   import { ui } from '../lib/ui.svelte';
+  import { isOnStreet } from '../lib/world/world-controller';
 
   interface Suggestion {
     id: string;
@@ -17,8 +18,9 @@
     if (!g) return null;
     const me = g.player;
     const place = g.place(me.location);
-    const atHome = owns(place, me.id) && place.tags.includes('home');
-    const venue = placeVenueKind(place, me.id);
+    const outdoors = isOnStreet(g);
+    const atHome = !outdoors && owns(place, me.id) && place.tags.includes('home');
+    const venue = !outdoors ? placeVenueKind(place, me.id) : null;
     const food = Math.round(g.stat(me.id, 'need.food'));
     const energy = Math.round(g.stat(me.id, 'need.energy'));
     const hygiene = Math.round(g.stat(me.id, 'need.hygiene'));
@@ -28,6 +30,9 @@
     const dishes = atHome && place.tags.includes('kitchen') ? dirtyDishesAt(g, place.id) : 0;
     const todayRoutines = todaysScheduledRoutines(g, me.id);
     const dayNum = dayOf(g.world.time) + 1;
+    const opts = g.options(me.id);
+    const shiftOpt = opts.find((o) => o.enabled && /^work\.(shift|clock-in|work)(\b|$)/i.test(o.actionId));
+    const hasJob = !!me.flags.job || !!shiftOpt;
 
     const suggestions: Suggestion[] = [];
 
@@ -37,6 +42,21 @@
         label: 'Cook a meal',
         hint: `Food ${food}%`,
         run: (el) => ui.open('kitchen', el),
+      });
+    }
+    if (shiftOpt && suggestions.length < 2) {
+      suggestions.push({
+        id: 'work-shift',
+        label: 'Work Shift',
+        hint: shiftOpt.label,
+        run: () => void session.perform(shiftOpt.key),
+      });
+    } else if (!hasJob && suggestions.length < 2) {
+      suggestions.push({
+        id: 'find-work',
+        label: 'Find Work',
+        hint: 'Jobs & income',
+        run: (el) => ui.openPause('jobs', el),
       });
     }
     if (raining && !hasUmbrella && suggestions.length < 2) {

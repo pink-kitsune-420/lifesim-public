@@ -12,7 +12,7 @@
   } from '@lifesim/bundled';
   import { session } from '../lib/session.svelte';
   import { ui } from '../lib/ui.svelte';
-  import { locationGateForGame } from '../lib/world/world-controller';
+  import { goToBuildingRoomForGame, locationGateForGame } from '../lib/world/world-controller';
   import { MAX_PINS, pinIdOf } from '../lib/pins';
 
   // One thing you can do, as a row: its label, a note (where it is, or why not yet), and how long it takes.
@@ -61,8 +61,22 @@
     if (!targetRoom) return;
     const targetSpot = spotIdForOption(place, targetRoom, option);
     session.mutate((game) => {
-      enterSpot(game, place.id, targetRoom, targetSpot ?? undefined);
+      goToBuildingRoomForGame(game, targetRoom);
+      if (targetSpot) enterSpot(game, place.id, targetRoom, targetSpot);
     });
+  }
+
+  async function goToTarget() {
+    const target = locGate.travelTarget;
+    if (!target || !session.game) return;
+    if (target.kind === 'room') {
+      session.mutate((g) => {
+        goToBuildingRoomForGame(g, target.roomId);
+      });
+      return;
+    }
+    const res = await session.perform(`core-life.arrive||${target.placeId}`);
+    if (!res.ok) ui.open('act', null, { path: ['Go'] });
   }
 
   async function run() {
@@ -128,6 +142,17 @@
 
 <div class="row">
   <ActionButton {label} detail={timeLabel ?? time} note={why} {shortcut} disabled={!allowed} title={option.description} select={run} />
+  {#if !allowed && option.enabled && locGate.travelTarget}
+    <button
+      type="button"
+      class="go-to"
+      data-testid="option-go-to-target"
+      onclick={() => void goToTarget()}
+      title={`Go to ${locGate.travelTarget.kind === 'room' ? locGate.travelTarget.roomName : locGate.travelTarget.placeName}`}
+    >
+      Go to {locGate.travelTarget.kind === 'room' ? locGate.travelTarget.roomName : locGate.travelTarget.placeName}
+    </button>
+  {/if}
   {#if allowed && !shortcut && pinning}
     <button
       class="star"
@@ -165,5 +190,21 @@
   }
   .star:disabled {
     opacity: 0.4;
+  }
+  .go-to {
+    flex: none;
+    min-height: var(--btn-min-h, 2.2rem);
+    padding: 0 0.65rem;
+    font-size: var(--t-xs);
+    font-weight: 700;
+    border-radius: 9px;
+    border: 1px solid color-mix(in srgb, var(--sodium) 55%, var(--line));
+    background: color-mix(in srgb, var(--sodium) 14%, var(--raised));
+    color: var(--paper);
+    cursor: pointer;
+    white-space: nowrap;
+  }
+  .go-to:hover {
+    border-color: var(--sodium);
   }
 </style>

@@ -5,6 +5,12 @@
 import type { Game } from '@lifesim/engine';
 import { isWalkableWorldMode, type WorldViewMode } from './world-view-mode';
 
+export interface LocationGateRoomInfo {
+  roomId: string;
+  roomName: string;
+  kind: string;
+}
+
 export interface LocationGateContext {
   worldViewMode: WorldViewMode;
   /** True when the player is on the open street / outdoors (not in an instanced interior room). */
@@ -14,6 +20,8 @@ export interface LocationGateContext {
   insideBuildingLabel?: string | null;
   insideRoomKind?: string | null;
   insideRoomName?: string | null;
+  /** Rooms available inside the current building (used to gate multi-room homes cleanly while keeping 1-room huts permissive). */
+  insideRooms?: readonly LocationGateRoomInfo[];
   /** True when physically standing aboard a moving vehicle / transit deck. */
   onDeck?: boolean;
   /** True when near an outdoor campfire / hearth / cooking station. */
@@ -22,11 +30,16 @@ export interface LocationGateContext {
   nearWorkshop?: boolean;
 }
 
+export type LocationGateTravelTarget =
+  | { kind: 'room'; roomId: string; roomName: string }
+  | { kind: 'place'; placeId: string; placeName: string };
+
 export interface LocationGateResult {
   allowed: boolean;
   reason?: string;
   targetHint?: string;
   requiredKind?: 'workshop' | 'kitchen' | 'bedroom' | 'bathroom' | 'workplace';
+  travelTarget?: LocationGateTravelTarget;
 }
 
 const WORKSHOP_ACTION_RE = /^transport\.(build|manufacture|service|repair|upgrade|paint)/i;
@@ -40,6 +53,10 @@ const KITCHEN_TAGS = new Set(['kitchen', 'home', 'cafe', 'bakery', 'restaurant',
 const SLEEP_TAGS = new Set(['bedroom', 'home', 'inn', 'hotel', 'suite', 'quarters', 'bunk', 'camp']);
 const BATH_TAGS = new Set(['bathroom', 'washroom', 'bath', 'spa', 'shower', 'clinic', 'home', 'locker']);
 
+const ROOM_KITCHEN_TAGS = new Set(['kitchen', 'hearth', 'galley', 'bakery', 'cafe', 'diner']);
+const ROOM_SLEEP_TAGS = new Set(['bedroom', 'suite', 'quarters', 'bunk']);
+const ROOM_BATH_TAGS = new Set(['bathroom', 'washroom', 'bath', 'spa', 'shower', 'locker']);
+
 function hasTag(tags: readonly string[], set: ReadonlySet<string>): boolean {
   return tags.some((t) => set.has(t.toLowerCase()));
 }
@@ -52,9 +69,23 @@ function roomMatches(kind: string | null | undefined, name: string | null | unde
   return false;
 }
 
-function findMatchingPlaceLabel(game: Game, tags: ReadonlySet<string>): string | undefined {
+function findMatchingPlace(game: Game, tags: ReadonlySet<string>): { id: string; name: string } | undefined {
   const match = Object.values(game.world.places).find((p) => hasTag(p.tags, tags));
-  return match?.name;
+  return match ? { id: match.id, name: match.name } : undefined;
+}
+
+function findRoomInBuilding(
+  ctx: LocationGateContext,
+  strictSet: ReadonlySet<string>,
+): { matchesCurrent: boolean; targetRoom?: LocationGateRoomInfo } | null {
+  const rooms = ctx.insideRooms;
+  if (!rooms || rooms.length <= 1) return null;
+  const target = rooms.find((r) => roomMatches(r.kind, r.roomName, strictSet));
+  if (!target) return null;
+  return {
+    matchesCurrent: roomMatches(ctx.insideRoomKind, ctx.insideRoomName, strictSet),
+    targetRoom: target,
+  };
 }
 
 function describeWhere(game: Game, ctx: LocationGateContext): string {
@@ -88,12 +119,13 @@ export function evaluateActionLocationGate(game: Game, actionId: string, ctx: Lo
       (ctx.nearWorkshop ||
         (physicallyIndoors && (roomMatches(ctx.insideRoomKind, ctx.insideRoomName, WORKSHOP_TAGS) || hasTag(activeTags, WORKSHOP_TAGS))));
     if (!ok) {
-      const hint = findMatchingPlaceLabel(game, WORKSHOP_TAGS);
+      const target = findMatchingPlace(game, WORKSHOP_TAGS);
       return {
         allowed: false,
         requiredKind: 'workshop',
         reason: `Requires a workshop or garage — you are currently ${where}.`,
-        ...(hint ? { targetHint: `Head to ${hint}` } : { targetHint: 'Walk into a workshop, garage, or smithy' }),
+        targetHint: target ? `Head to ${target.name}` : 'Walk into a workshop, garage, or smithy',
+        ...(target ? { travelTarget: { kind: 'place', placeId: target.id, placeName: target.name } } : {}),
       };
     }
     return { allowed: true };
@@ -101,52 +133,85 @@ export function evaluateActionLocationGate(game: Game, actionId: string, ctx: Lo
 
   // 2. Cooking actions
   if (COOK_ACTION_RE.test(actionId)) {
-    const ok =
-      !ctx.onDeck &&
-      (ctx.nearHearth ||
-        (physicallyIndoors && (roomMatches(ctx.insideRoomKind, ctx.insideRoomName, KITCHEN_TAGS) || hasTag(activeTags, KITCHEN_TAGS))));
-    if (!ok) {
-      const hint = findMatchingPlaceLabel(game, KITCHEN_TAGS);
-      return {
-        allowed: false,
-        requiredKind: 'kitchen',
-        reason: `Requires a kitchen or hearth — you are currently ${where}.`,
-        ...(hint ? { targetHint: `Head to ${hint}` } : { targetHint: 'Step inside a kitchen or beside a campfire' }),
-      };
+    if (!ctx.onDeck && ctx.nearHearth) return { allowed: true };
+    if (!ctx.onDeck && physicallyIndoors) {
+      const rmCheck = findRoomInBuilding(ctx, ROOM_KITCHEN_TAGS);
+      if (rmCheck) {
+        if (rmCheck.matchesCurrent) return { allowed: true };
+        const tr = rmCheck.targetRoom!;
+        return {
+          allowed: false,
+          requiredKind: 'kitchen',
+          reason: `Requires the ${tr.roomName} — you are currently ${ctx.insideRoomName ? `in ${ctx.insideRoomName}` : where}.`,
+          targetHint: `Head to ${tr.roomName}`,
+          travelTarget: { kind: 'room', roomId: tr.roomId, roomName: tr.roomName },
+        };
+      }
+      if (roomMatches(ctx.insideRoomKind, ctx.insideRoomName, KITCHEN_TAGS) || hasTag(activeTags, KITCHEN_TAGS)) return { allowed: true };
     }
-    return { allowed: true };
+    const target = findMatchingPlace(game, KITCHEN_TAGS);
+    return {
+      allowed: false,
+      requiredKind: 'kitchen',
+      reason: `Requires a kitchen or hearth — you are currently ${where}.`,
+      targetHint: target ? `Head to ${target.name}` : 'Step inside a kitchen or beside a campfire',
+      ...(target ? { travelTarget: { kind: 'place', placeId: target.id, placeName: target.name } } : {}),
+    };
   }
 
   // 3. Sleep actions
   if (SLEEP_ACTION_RE.test(actionId)) {
-    const ok =
-      !ctx.onDeck &&
-      (ctx.nearHearth || (physicallyIndoors && (roomMatches(ctx.insideRoomKind, ctx.insideRoomName, SLEEP_TAGS) || hasTag(activeTags, SLEEP_TAGS))));
-    if (!ok) {
-      const hint = findMatchingPlaceLabel(game, SLEEP_TAGS);
-      return {
-        allowed: false,
-        requiredKind: 'bedroom',
-        reason: `Requires a bed or shelter — you are currently ${where}.`,
-        ...(hint ? { targetHint: `Head to ${hint}` } : { targetHint: 'Go inside your home or an inn' }),
-      };
+    if (!ctx.onDeck && ctx.nearHearth) return { allowed: true };
+    if (!ctx.onDeck && physicallyIndoors) {
+      const rmCheck = findRoomInBuilding(ctx, ROOM_SLEEP_TAGS);
+      if (rmCheck) {
+        if (rmCheck.matchesCurrent) return { allowed: true };
+        const tr = rmCheck.targetRoom!;
+        return {
+          allowed: false,
+          requiredKind: 'bedroom',
+          reason: `Requires the ${tr.roomName} — you are currently ${ctx.insideRoomName ? `in ${ctx.insideRoomName}` : where}.`,
+          targetHint: `Head to ${tr.roomName}`,
+          travelTarget: { kind: 'room', roomId: tr.roomId, roomName: tr.roomName },
+        };
+      }
+      if (roomMatches(ctx.insideRoomKind, ctx.insideRoomName, SLEEP_TAGS) || hasTag(activeTags, SLEEP_TAGS)) return { allowed: true };
     }
-    return { allowed: true };
+    const target = findMatchingPlace(game, SLEEP_TAGS);
+    return {
+      allowed: false,
+      requiredKind: 'bedroom',
+      reason: `Requires a bed or shelter — you are currently ${where}.`,
+      targetHint: target ? `Head to ${target.name}` : 'Go inside your home or an inn',
+      ...(target ? { travelTarget: { kind: 'place', placeId: target.id, placeName: target.name } } : {}),
+    };
   }
 
   // 4. Shower / bath actions
   if (SHOWER_ACTION_RE.test(actionId)) {
-    const ok = !ctx.onDeck && physicallyIndoors && (roomMatches(ctx.insideRoomKind, ctx.insideRoomName, BATH_TAGS) || hasTag(activeTags, BATH_TAGS));
-    if (!ok) {
-      const hint = findMatchingPlaceLabel(game, BATH_TAGS);
-      return {
-        allowed: false,
-        requiredKind: 'bathroom',
-        reason: `Requires a bathroom or bathhouse — you are currently ${where}.`,
-        ...(hint ? { targetHint: `Head to ${hint}` } : { targetHint: 'Step inside a bathroom or spa' }),
-      };
+    if (!ctx.onDeck && physicallyIndoors) {
+      const rmCheck = findRoomInBuilding(ctx, ROOM_BATH_TAGS);
+      if (rmCheck) {
+        if (rmCheck.matchesCurrent) return { allowed: true };
+        const tr = rmCheck.targetRoom!;
+        return {
+          allowed: false,
+          requiredKind: 'bathroom',
+          reason: `Requires the ${tr.roomName} — you are currently ${ctx.insideRoomName ? `in ${ctx.insideRoomName}` : where}.`,
+          targetHint: `Head to ${tr.roomName}`,
+          travelTarget: { kind: 'room', roomId: tr.roomId, roomName: tr.roomName },
+        };
+      }
+      if (roomMatches(ctx.insideRoomKind, ctx.insideRoomName, BATH_TAGS) || hasTag(activeTags, BATH_TAGS)) return { allowed: true };
     }
-    return { allowed: true };
+    const target = findMatchingPlace(game, BATH_TAGS);
+    return {
+      allowed: false,
+      requiredKind: 'bathroom',
+      reason: `Requires a bathroom or bathhouse — you are currently ${where}.`,
+      targetHint: target ? `Head to ${target.name}` : 'Step inside a bathroom or spa',
+      ...(target ? { travelTarget: { kind: 'place', placeId: target.id, placeName: target.name } } : {}),
+    };
   }
 
   // 5. Work shift actions (require being inside a building when physically walking outside)

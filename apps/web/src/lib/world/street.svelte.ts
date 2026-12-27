@@ -149,6 +149,23 @@ export class StreetState {
   outside = $state(false);
   /** True when standing inside a cohesive open-world modular building. */
   insideBuilding = $state(false);
+  /** True when standing outdoors in open street outside any building's interior footprint. */
+  get inOpenStreet(): boolean {
+    return this.outside && !this.insideBuilding;
+  }
+  /** Walk/reposition smoothly into another room of the player's current building. */
+  goToBuildingRoom(roomId: string): boolean {
+    const ctrl = this.ctrl;
+    const game = session.game;
+    if (!ctrl || !game) return false;
+    const placeId = this.insidePlaceId ?? game.player.location;
+    let ok = false;
+    session.mutate((g) => {
+      ok = ctrl.walkIntoBuildingRoom(placeId, roomId);
+      if (ok) recordWorldPosition(g);
+    });
+    return ok;
+  }
   /** Display name and rooms of the modular building the player is currently standing inside. */
   insidePlaceName = $state<string | null>(null);
   insidePlaceId = $state<string | null>(null);

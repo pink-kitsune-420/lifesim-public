@@ -253,6 +253,8 @@ interface OutsideState {
   /** Movement since it was last saved. */
   legs: Record<string, StreetLeg>;
   owed: number;
+  /** Active controller bound to this game (for 1-click room navigation from menus). */
+  controller?: WorldController;
 }
 const outsideOf = new WeakMap<Game, OutsideState>();
 
@@ -290,7 +292,14 @@ export function locationGateForGame(game: Game, actionId: string, worldViewMode:
           .some((obj) => /fire|hearth|camp|stove/i.test(obj.kind) && Math.hypot(obj.x - o.x, obj.z - o.z) < 4.5)
       : false;
   const activePlaceId = inHouse?.placeId ?? game.player.location;
+  const activePlace = activePlaceId ? game.world.places[activePlaceId] : undefined;
   const curRoom = activePlaceId ? currentRoomOf(game, activePlaceId) : undefined;
+  const bAt = o?.active && inHouse ? o.open.buildingAt(o.x, o.z, o.open.groundAt(o.x, o.z) + o.up) : null;
+  const insideRooms = bAt?.rooms?.length
+    ? bAt.rooms.map((r) => ({ roomId: r.roomId, roomName: r.roomName, kind: r.kind }))
+    : activePlace
+      ? roomsOfPlace(activePlace).map((r) => ({ roomId: r.id, roomName: r.name, kind: r.kind }))
+      : undefined;
   return evaluateActionLocationGate(game, actionId, {
     worldViewMode,
     outdoors,
@@ -298,10 +307,27 @@ export function locationGateForGame(game: Game, actionId: string, worldViewMode:
     insideBuildingLabel: inHouse?.placeId ? (game.world.places[inHouse.placeId]?.name ?? null) : null,
     insideRoomKind: inHouse?.kind ?? curRoom?.kind ?? null,
     insideRoomName: inHouse?.roomName ?? curRoom?.name ?? null,
+    ...(insideRooms ? { insideRooms } : {}),
     onDeck: !!o?.active && !!o.ride?.aboard,
     nearHearth,
     nearWorkshop,
   });
+}
+
+/** Walk the player into another room of the current building (keeping open-world avatar & room state synced). */
+export function goToBuildingRoomForGame(game: Game, roomId: string): boolean {
+  const o = outsideOf.get(game);
+  const placeId = game.player.location;
+  if (o?.controller && o.active) {
+    const ok = o.controller.walkIntoBuildingRoom(placeId, roomId);
+    if (ok) {
+      recordWorldPosition(game);
+      return true;
+    }
+  }
+  const place = game.world.places[placeId];
+  if (!place) return false;
+  return enterRoom(game, placeId, roomId);
 }
 
 /** Pick up the saved spot, the first time anything asks where this life is standing. */
@@ -885,6 +911,7 @@ export class WorldController {
       pronouns: game.player.pronouns,
     };
     this.outside = openOutside(game);
+    this.outside.controller = this;
     const { inside } = this.outside;
     this.syncFromGame(true);
     if (!inside && !this.outside.active) {

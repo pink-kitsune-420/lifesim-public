@@ -135,6 +135,11 @@
   .disabled-reason {
     color: var(--muted);
     white-space: normal;
+    overflow-wrap: anywhere;
+  }
+  .opt:not(:global(.dock) .opt) .words small {
+    white-space: normal;
+    overflow-wrap: anywhere;
   }
   :global(.dock) .words small:not(:last-child):not(.disabled-reason) {
     display: none;
