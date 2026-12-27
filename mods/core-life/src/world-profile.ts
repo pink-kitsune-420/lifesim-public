@@ -40,6 +40,14 @@ export interface WorldVocabulary {
   caravanLabel: string;
   pharmacyLabel: string;
   venueLabel: string;
+  watchTabLabel: string;
+  playActionLabel: string;
+  moviesHeading: string;
+  channelsHeading: string;
+  watchPartyHeading: string;
+  startWatchPartyLabel: string;
+  localMediaHeading: string;
+  loadLocalLabel: string;
 }
 
 export interface WorldAtmosphere {
@@ -100,6 +108,14 @@ export const ERA_WORLD_PROFILES: Readonly<Record<WorldEraFamily, WorldProfile>> 
       caravanLabel: 'Ox Caravan',
       pharmacyLabel: 'Apothecary',
       venueLabel: 'Tavern & Guildhouse',
+      watchTabLabel: 'Hearth & Tales',
+      playActionLabel: 'Stage Tale',
+      moviesHeading: 'Troupe Tales & Chronicles',
+      channelsHeading: 'Storyteller Nights',
+      watchPartyHeading: 'Gather Neighbors at the Hearth',
+      startWatchPartyLabel: 'Gather Listening Circle',
+      localMediaHeading: 'Travelling Scrolls & Sketches',
+      loadLocalLabel: 'Load Local Folio',
     }),
     capabilities: Object.freeze({
       screens: 'stage-board',
@@ -142,6 +158,14 @@ export const ERA_WORLD_PROFILES: Readonly<Record<WorldEraFamily, WorldProfile>> 
       caravanLabel: 'Steam Freight Wagon',
       pharmacyLabel: 'Dispensary & Chemist',
       venueLabel: 'Parlor & Music Hall',
+      watchTabLabel: 'Lantern & Parlor',
+      playActionLabel: 'Project Reel',
+      moviesHeading: 'Produced & Touring Reels',
+      channelsHeading: 'Lantern Programme Bills',
+      watchPartyHeading: 'Invite Guests to Lantern Show',
+      startWatchPartyLabel: 'Host Lantern Evening',
+      localMediaHeading: 'Private Reel Cabinet',
+      loadLocalLabel: 'Load Local Reel',
     }),
     capabilities: Object.freeze({
       screens: 'magic-lantern',
@@ -184,6 +208,14 @@ export const ERA_WORLD_PROFILES: Readonly<Record<WorldEraFamily, WorldProfile>> 
       caravanLabel: 'Delivery Box-Truck',
       pharmacyLabel: 'Pharmacy & Clinic',
       venueLabel: 'Lounge & Club',
+      watchTabLabel: 'TV & Watch Party',
+      playActionLabel: 'Play on TV',
+      moviesHeading: 'Produced & Featured Movies',
+      channelsHeading: 'Broadcast Channels',
+      watchPartyHeading: 'Invite Town Guests to Watch Party',
+      startWatchPartyLabel: 'Start Watch Party',
+      localMediaHeading: 'Server Video Library & Local Playback',
+      loadLocalLabel: 'Load Local Video',
     }),
     capabilities: Object.freeze({
       screens: 'widescreen-tv',
@@ -219,6 +251,14 @@ export const ERA_WORLD_PROFILES: Readonly<Record<WorldEraFamily, WorldProfile>> 
       caravanLabel: 'Ley-Barge Wagon',
       pharmacyLabel: 'Alchemist & Herbalist',
       venueLabel: 'Moonveil Salon',
+      watchTabLabel: 'Mirror & Scrying',
+      playActionLabel: 'Cast Vision',
+      moviesHeading: 'Conjured & Archival Visions',
+      channelsHeading: 'Ley-Line Frequencies',
+      watchPartyHeading: 'Summon Guests to Scrying Circle',
+      startWatchPartyLabel: 'Open Scrying Gathering',
+      localMediaHeading: 'Personal Crystal Vault',
+      loadLocalLabel: 'Load Local Vision',
     }),
     capabilities: Object.freeze({
       screens: 'scrying-mirror',
@@ -261,6 +301,14 @@ export const ERA_WORLD_PROFILES: Readonly<Record<WorldEraFamily, WorldProfile>> 
       caravanLabel: 'Cargo Hover-Skiff',
       pharmacyLabel: 'MedBay & Bio-Dispensary',
       venueLabel: 'Starlight Lounge',
+      watchTabLabel: 'Holo & Sync Lounge',
+      playActionLabel: 'Project Holo',
+      moviesHeading: 'Produced & Featured Holo-Reels',
+      channelsHeading: 'Orbital Sub-Space Feeds',
+      watchPartyHeading: 'Invite Crew to Holo-Sync',
+      startWatchPartyLabel: 'Start Holo-Sync',
+      localMediaHeading: 'Deck Media Buffer & Local Feed',
+      loadLocalLabel: 'Load Local Feed',
     }),
     capabilities: Object.freeze({
       screens: 'holo-wall',
@@ -421,6 +469,38 @@ function mergeProfile(base: WorldProfile, override?: WorldProfileOverride | null
           : eraBase.vocabulary.pharmacyLabel,
       venueLabel:
         typeof ovVoc.venueLabel === 'string' && ovVoc.venueLabel.trim() ? ovVoc.venueLabel.trim().slice(0, 40) : eraBase.vocabulary.venueLabel,
+      watchTabLabel:
+        typeof ovVoc.watchTabLabel === 'string' && ovVoc.watchTabLabel.trim()
+          ? ovVoc.watchTabLabel.trim().slice(0, 40)
+          : eraBase.vocabulary.watchTabLabel,
+      playActionLabel:
+        typeof ovVoc.playActionLabel === 'string' && ovVoc.playActionLabel.trim()
+          ? ovVoc.playActionLabel.trim().slice(0, 40)
+          : eraBase.vocabulary.playActionLabel,
+      moviesHeading:
+        typeof ovVoc.moviesHeading === 'string' && ovVoc.moviesHeading.trim()
+          ? ovVoc.moviesHeading.trim().slice(0, 60)
+          : eraBase.vocabulary.moviesHeading,
+      channelsHeading:
+        typeof ovVoc.channelsHeading === 'string' && ovVoc.channelsHeading.trim()
+          ? ovVoc.channelsHeading.trim().slice(0, 60)
+          : eraBase.vocabulary.channelsHeading,
+      watchPartyHeading:
+        typeof ovVoc.watchPartyHeading === 'string' && ovVoc.watchPartyHeading.trim()
+          ? ovVoc.watchPartyHeading.trim().slice(0, 60)
+          : eraBase.vocabulary.watchPartyHeading,
+      startWatchPartyLabel:
+        typeof ovVoc.startWatchPartyLabel === 'string' && ovVoc.startWatchPartyLabel.trim()
+          ? ovVoc.startWatchPartyLabel.trim().slice(0, 40)
+          : eraBase.vocabulary.startWatchPartyLabel,
+      localMediaHeading:
+        typeof ovVoc.localMediaHeading === 'string' && ovVoc.localMediaHeading.trim()
+          ? ovVoc.localMediaHeading.trim().slice(0, 60)
+          : eraBase.vocabulary.localMediaHeading,
+      loadLocalLabel:
+        typeof ovVoc.loadLocalLabel === 'string' && ovVoc.loadLocalLabel.trim()
+          ? ovVoc.loadLocalLabel.trim().slice(0, 40)
+          : eraBase.vocabulary.loadLocalLabel,
     },
     capabilities: {
       screens: VALID_SCREENS.includes(ovCap.screens as ScreenPropStyle) ? (ovCap.screens as ScreenPropStyle) : eraBase.capabilities.screens,

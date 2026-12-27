@@ -1,16 +1,19 @@
 <script lang="ts">
   import GarmentPieces from './GarmentPieces.svelte';
   import { onDestroy, type Component } from 'svelte';
-  import { money, type EquipmentDef, type GarmentDef, type SavedOutfit, type WardrobeSlotDef } from '@lifesim/engine';
+  import { ADULT_AGE, money, type EquipmentDef, type GarmentDef, type SavedOutfit, type WardrobeSlotDef } from '@lifesim/engine';
   import {
     acquireBusiness,
     addSupplyContract,
     assetStore,
+    assignHouseholdChore,
     availableBusinessListings,
     businessLoanOffer,
     businessSupplyOptions,
     carrySummary,
     containerContents,
+    contributeHouseholdPool,
+    designateAdultHeir,
     eligibleBusinessCandidates,
     fireBusinessStaff,
     hireBusinessStaff,
@@ -30,6 +33,7 @@
     vehicleCargoSummary,
     type BusinessShift,
     type BusinessStaffRole,
+    type HouseholdChoreTask,
   } from '@lifesim/bundled';
   import { session } from '../lib/session.svelte';
   let LookStudioComp = $state<Component<{ onClose: () => void }> | null>(null);
@@ -61,13 +65,37 @@
     cargo?: { capacity: number; maxSize: 'medium' | 'large' | 'bulky' };
   }
 
+  interface BizDraft {
+    npcId: string;
+    role: BusinessStaffRole;
+    shift: BusinessShift;
+    wage: number;
+    facId: string;
+    itemId: string;
+  }
+
   let tab = $state<'wardrobe' | 'carry' | 'equipment' | 'home' | 'rides' | 'businesses'>('wardrobe');
-  let hireNpcId = $state('');
-  let hireRole = $state<BusinessStaffRole>('clerk');
-  let hireShift = $state<BusinessShift>('day');
-  let hireWage = $state(26);
-  let contractFacId = $state('');
-  let contractItemId = $state('');
+  let bizDrafts = $state<Record<string, BizDraft>>({});
+  let poolAmount = $state(25);
+  let selectedHeirId = $state('');
+
+  const DEFAULT_BIZ_DRAFT: Readonly<BizDraft> = Object.freeze({
+    npcId: '',
+    role: 'clerk',
+    shift: 'day',
+    wage: 26,
+    facId: '',
+    itemId: '',
+  });
+
+  function readDraft(bizId: string): BizDraft {
+    return bizDrafts[bizId] ?? (DEFAULT_BIZ_DRAFT as BizDraft);
+  }
+
+  function patchDraft(bizId: string, patch: Partial<BizDraft>): void {
+    const cur = bizDrafts[bizId] ?? DEFAULT_BIZ_DRAFT;
+    bizDrafts = { ...bizDrafts, [bizId]: { ...cur, ...patch } };
+  }
   let lookStudioOpen = $state(false);
   let outfitName = $state('');
   let busy = $state(false);
@@ -151,7 +179,11 @@
     const hasBank = g.content.isLoaded('bank');
     const ownedBusinesses = hasIndustry ? playerBusinessesOf(g, me.id) : [];
     const businessListings = hasIndustry ? availableBusinessListings(g) : [];
-    const hireCandidates = hasIndustry ? eligibleBusinessCandidates(g, ownedBusinesses[0]?.id) : [];
+    const hireCandidatesByBiz: Record<string, ReturnType<typeof eligibleBusinessCandidates>> = {};
+    if (hasIndustry) {
+      for (const b of ownedBusinesses) hireCandidatesByBiz[b.id] = eligibleBusinessCandidates(g, b.id);
+    }
+    const adultHeirCandidates = Object.values(g.world.characters).filter((c) => !c.isPlayer && (c.age ?? 0) >= ADULT_AGE);
     const supplyOpts = hasIndustry ? businessSupplyOptions(g) : [];
     const loanOffer = hasBank ? businessLoanOffer(g) : null;
     const household = g.content.isLoaded('social') ? playerHouseholdOf(g, me.id) : null;
@@ -188,7 +220,8 @@
       hasIndustry,
       ownedBusinesses,
       businessListings,
-      hireCandidates,
+      hireCandidatesByBiz,
+      adultHeirCandidates,
       supplyOpts,
       loanOffer,
       household,
@@ -216,22 +249,60 @@
   }
 
   function bizHire(businessId: string) {
-    const npcId = hireNpcId || data.hireCandidates[0]?.id;
+    const d = readDraft(businessId);
+    const cands = data.hireCandidatesByBiz[businessId] ?? [];
+    const npcId = d.npcId || cands[0]?.id;
     if (!npcId) return;
     session.mutate((g) => {
-      const r = hireBusinessStaff(g, businessId, npcId, hireRole, hireShift, hireWage);
+      const r = hireBusinessStaff(g, businessId, npcId, d.role, d.shift, d.wage);
       note = r.ok ? `Hired staff onto roster.` : (r.reason ?? 'Could not hire.');
-      if (r.ok) hireNpcId = '';
+      if (r.ok) patchDraft(businessId, { npcId: '' });
     });
   }
 
   function bizAddContract(businessId: string) {
-    const fac = data.supplyOpts.find((f) => f.facilityId === contractFacId) ?? data.supplyOpts[0];
-    const itemId = contractItemId || fac?.items[0]?.id;
+    const d = readDraft(businessId);
+    const fac = data.supplyOpts.find((f) => f.facilityId === d.facId) ?? data.supplyOpts[0];
+    const itemId = d.itemId || fac?.items[0]?.id;
     if (!fac || !itemId) return;
     session.mutate((g) => {
       const r = addSupplyContract(g, businessId, fac.facilityId, itemId, 3);
       note = r.ok ? `Added wholesale contract from ${fac.facilityName}.` : (r.reason ?? 'Could not add contract.');
+    });
+  }
+
+  function hhContribute() {
+    const amt = Number(poolAmount);
+    if (!Number.isFinite(amt) || amt <= 0) return;
+    session.mutate((g) => {
+      const r = contributeHouseholdPool(g, g.player.id, amt);
+      note = r.ok ? `Contributed ${money(amt)} to household pool.` : (r.reason ?? 'Could not contribute.');
+    });
+  }
+
+  function hhRotateChores() {
+    const hh = data.household;
+    if (!hh || !hh.members.length) {
+      note = 'Add an adult household member before rotating chores.';
+      return;
+    }
+    const order: readonly HouseholdChoreTask[] = ['cooking', 'cleaning', 'gardening'];
+    session.mutate((g) => {
+      for (const m of hh.members) {
+        const cur = hh.chores.find((c) => c.npcId === m.npcId)?.task ?? 'cooking';
+        const nextTask = order[(order.indexOf(cur) + 1) % order.length]!;
+        assignHouseholdChore(g, hh.homeId, m.npcId, nextTask);
+      }
+      note = 'Rotated household chores among adult members.';
+    });
+  }
+
+  function hhSetHeir() {
+    const heirId = selectedHeirId || data.adultHeirCandidates[0]?.id;
+    if (!heirId) return;
+    session.mutate((g) => {
+      const r = designateAdultHeir(g, g.player.id, heirId);
+      note = r.ok ? `Designated ${g.world.characters[heirId]?.name ?? heirId} as adult (18+) heir.` : (r.reason ?? 'Could not designate heir.');
     });
   }
 
@@ -601,6 +672,19 @@
               {/each}
             </div>
           {/if}
+          <div class="biz-form" data-testid="household-controls">
+            <input type="number" min="1" max="5000" bind:value={poolAmount} aria-label="Contribution amount" />
+            <button type="button" class="mini" onclick={hhContribute}>Contribute to Pool</button>
+            <button type="button" class="mini" onclick={hhRotateChores}>Rotate Chores</button>
+            {#if data.adultHeirCandidates.length}
+              <select bind:value={selectedHeirId} aria-label="Designate adult heir">
+                {#each data.adultHeirCandidates as cand (cand.id)}
+                  <option value={cand.id}>{cand.name} ({cand.age})</option>
+                {/each}
+              </select>
+              <button type="button" class="mini" onclick={hhSetHeir}>Designate Adult Heir</button>
+            {/if}
+          </div>
         </div>
       {/if}
       {#if data.rumorDigest.length}
@@ -771,24 +855,40 @@
                   {/each}
                 </div>
               {/if}
-              {#if data.hireCandidates.length}
-                <div class="biz-form">
-                  <select bind:value={hireNpcId} aria-label="Hire resident">
-                    {#each data.hireCandidates.slice(0, 12) as c (c.id)}
+              {#if (data.hireCandidatesByBiz[biz.id] ?? []).length}
+                {@const bDraft = readDraft(biz.id)}
+                <div class="biz-form" data-testid={`biz-hire-${biz.id}`}>
+                  <select value={bDraft.npcId} aria-label="Hire resident" onchange={(e) => patchDraft(biz.id, { npcId: e.currentTarget.value })}>
+                    {#each (data.hireCandidatesByBiz[biz.id] ?? []).slice(0, 12) as c (c.id)}
                       <option value={c.id}>{c.name} ({c.age})</option>
                     {/each}
                   </select>
-                  <select bind:value={hireRole} aria-label="Staff role">
+                  <select
+                    value={bDraft.role}
+                    aria-label="Staff role"
+                    onchange={(e) => patchDraft(biz.id, { role: e.currentTarget.value as BusinessStaffRole })}
+                  >
                     <option value="clerk">Clerk</option>
                     <option value="craftsman">Craftsman</option>
                     <option value="manager">Manager</option>
                     <option value="handler">Handler</option>
                   </select>
-                  <select bind:value={hireShift} aria-label="Shift">
+                  <select
+                    value={bDraft.shift}
+                    aria-label="Shift"
+                    onchange={(e) => patchDraft(biz.id, { shift: e.currentTarget.value as BusinessShift })}
+                  >
                     <option value="day">Day</option>
                     <option value="evening">Evening</option>
                   </select>
-                  <input type="number" min="10" max="200" bind:value={hireWage} aria-label="Daily wage" />
+                  <input
+                    type="number"
+                    min="10"
+                    max="200"
+                    value={bDraft.wage}
+                    aria-label="Daily wage"
+                    oninput={(e) => patchDraft(biz.id, { wage: Number(e.currentTarget.value) || 26 })}
+                  />
                   <button type="button" class="mini" onclick={() => bizHire(biz.id)}>Hire</button>
                 </div>
               {/if}
@@ -819,14 +919,23 @@
                 </div>
               {/if}
               {#if data.supplyOpts.length}
-                {@const activeFac = data.supplyOpts.find((f) => f.facilityId === contractFacId) ?? data.supplyOpts[0]}
-                <div class="biz-form">
-                  <select bind:value={contractFacId} aria-label="Source facility">
+                {@const bDraft = readDraft(biz.id)}
+                {@const activeFac = data.supplyOpts.find((f) => f.facilityId === bDraft.facId) ?? data.supplyOpts[0]}
+                <div class="biz-form" data-testid={`biz-contract-${biz.id}`}>
+                  <select
+                    value={bDraft.facId}
+                    aria-label="Source facility"
+                    onchange={(e) => {
+                      const facId = e.currentTarget.value;
+                      const nf = data.supplyOpts.find((f) => f.facilityId === facId);
+                      patchDraft(biz.id, { facId, itemId: nf?.items[0]?.id ?? '' });
+                    }}
+                  >
                     {#each data.supplyOpts as f (f.facilityId)}
                       <option value={f.facilityId}>{f.facilityName}</option>
                     {/each}
                   </select>
-                  <select bind:value={contractItemId} aria-label="Contract item">
+                  <select value={bDraft.itemId} aria-label="Contract item" onchange={(e) => patchDraft(biz.id, { itemId: e.currentTarget.value })}>
                     {#each activeFac?.items ?? [] as it (it.id)}
                       <option value={it.id}>{it.label}</option>
                     {/each}

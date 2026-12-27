@@ -197,18 +197,28 @@
     if (e.target === e.currentTarget) onClose();
   }}
 >
-  <div class="tv-modal" role="dialog" aria-modal="true" aria-label="TV Screen Theater and Creator Studio" data-testid="screen-theater-modal">
+  <div
+    class="tv-modal"
+    role="dialog"
+    aria-modal="true"
+    aria-label="{worldProfile?.vocabulary.screenLabel ?? 'TV Theater'} and {eraLabels.studioLabel}"
+    data-testid="screen-theater-modal"
+  >
     <div class="tv-head">
       <div>
         <strong>{worldProfile?.vocabulary.screenLabel ?? 'TV Theater'} &amp; {eraLabels.studioLabel}</strong>
         <small>
-          {snap.synced ? `Watch-party synced${snap.updatedBy ? ` · last control: ${snap.updatedBy}` : ''}` : 'Local screen playback'}
+          {snap.synced ? `Watch-party synced${snap.updatedBy ? ` · last control: ${snap.updatedBy}` : ''}` : 'Local playback'}
         </small>
       </div>
       <div class="tv-tabs">
         <button type="button" onclick={toggleAmbience}>{ambienceOn ? 'Ambience: On' : 'Ambience: Off'}</button>
-        <button type="button" class:active={tab === 'watch'} onclick={() => (tab = 'watch')}>TV &amp; Watch Party</button>
-        <button type="button" class:active={tab === 'studio'} onclick={() => (tab = 'studio')}>{eraLabels.streamPlatform} &amp; Film Studio</button>
+        <button type="button" class:active={tab === 'watch'} onclick={() => (tab = 'watch')}>
+          {worldProfile?.vocabulary.watchTabLabel ?? 'TV & Watch Party'}
+        </button>
+        <button type="button" class:active={tab === 'studio'} onclick={() => (tab = 'studio')}>
+          {eraLabels.streamPlatform} &amp; {eraLabels.studioLabel}
+        </button>
         <button type="button" class="close-btn" onclick={onClose}>Close</button>
       </div>
     </div>
@@ -242,7 +252,7 @@
 
         <div class="cols">
           <section class="panel">
-            <h4>Broadcast Channels</h4>
+            <h4>{worldProfile?.vocabulary.channelsHeading ?? 'Broadcast Channels'}</h4>
             <div class="list">
               {#each channels as ch (ch.id)}
                 <button
@@ -258,9 +268,9 @@
           </section>
 
           <section class="panel">
-            <h4>Produced &amp; Featured Movies ({movies.length})</h4>
+            <h4>{worldProfile?.vocabulary.moviesHeading ?? 'Produced & Featured Movies'} ({movies.length})</h4>
             {#if movies.length === 0}
-              <p class="muted">No movies released yet. Switch to {eraLabels.streamPlatform} &amp; Film Studio to shoot your first reel!</p>
+              <p class="muted">No works released yet. Switch to {eraLabels.streamPlatform} &amp; {eraLabels.studioLabel} to create your first!</p>
             {:else}
               <div class="list">
                 {#each movies as m (m.id)}
@@ -270,7 +280,9 @@
                       <small>{m.rating}/100 · {m.beats.length} scenes · {m.creatorName}</small>
                     </div>
                     <div class="row-btns">
-                      <button type="button" onclick={() => screenPlayer.playReel(m)}>Play on TV</button>
+                      <button type="button" onclick={() => screenPlayer.playReel(m)}>
+                        {worldProfile?.vocabulary.playActionLabel ?? 'Play on TV'}
+                      </button>
                       <button type="button" onclick={() => void exportMovieWebm(m)}>WebM</button>
                       {#if allowUpload}
                         <button type="button" onclick={() => void uploadMovieToServer(m)}>Upload</button>
@@ -281,7 +293,7 @@
               </div>
             {/if}
 
-            <h4>Invite Town Guests to Watch Party</h4>
+            <h4>{worldProfile?.vocabulary.watchPartyHeading ?? 'Invite Town Guests to Watch Party'}</h4>
             <div class="row-btns" style="flex-wrap:wrap; margin-bottom:0.4rem;">
               {#each townGuests as tg (tg.id)}
                 <button
@@ -295,7 +307,9 @@
                 </button>
               {/each}
               {#if townGuests.length > 0}
-                <button type="button" onclick={inviteWatchParty} data-testid="invite-watch-party-btn">Start Watch Party</button>
+                <button type="button" onclick={inviteWatchParty} data-testid="invite-watch-party-btn">
+                  {worldProfile?.vocabulary.startWatchPartyLabel ?? 'Start Watch Party'}
+                </button>
               {/if}
             </div>
             {#if latestParty}
@@ -311,10 +325,10 @@
               </div>
             {/if}
 
-            <h4>Server Video Library &amp; Local Playback</h4>
+            <h4>{worldProfile?.vocabulary.localMediaHeading ?? 'Server Video Library & Local Playback'}</h4>
             <div class="row-btns">
               <label class="file-btn">
-                Load Local Video
+                {worldProfile?.vocabulary.loadLocalLabel ?? 'Load Local Video'}
                 <input type="file" accept="video/*" onchange={onLocalFile} hidden />
               </label>
               {#if worldMultiplayer.connected}
@@ -467,7 +481,7 @@
           </section>
 
           <section class="panel">
-            <h4>{eraLabels.studioLabel} — Film Production</h4>
+            <h4>{eraLabels.studioLabel} — Production</h4>
             <div class="form-row">
               <input type="text" placeholder="Movie title" bind:value={filmTitle} />
               <select bind:value={filmGenre}>
@@ -540,7 +554,7 @@
                       });
                     }}
                   >
-                    Release &amp; Play on TV
+                    Release &amp; {worldProfile?.vocabulary.playActionLabel ?? 'Play on TV'}
                   </button>
                 </div>
               </div>
