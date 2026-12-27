@@ -56,6 +56,7 @@
   import { typingIn } from '../lib/keys';
   import { session } from '../lib/session.svelte';
   import { perfProfiler } from '../lib/perf-profiler';
+  import { perfPresets } from '../lib/perf-presets';
   import { ui } from '../lib/ui.svelte';
   import type { ActivityStation } from '../lib/world/activity-stations';
   import { worldMultiplayer } from '../lib/world/multiplayer-client';
@@ -846,11 +847,19 @@
     const far = Math.hypot(cam.position.x - x, cam.position.y - y - 1, cam.position.z - z);
     return ((1.75 * cam.zoom) / (2 * Math.max(0.3, far) * Math.tan((cam.fov * Math.PI) / 360))) * high;
   }
-  function syncSecondaryActors(actors: readonly WorldActorState[], dt: number, elapsed: number) {
+  const actorPaletteCache = new Map<string, { version: number; wear: string; adult: boolean; pal: ReturnType<typeof resolveActorPaletteForWorld> }>();
+  const actorFrustum = new THREE.Frustum();
+  const actorFrustumMat = new THREE.Matrix4();
+  const actorSphere = new THREE.Sphere(new THREE.Vector3(), 1.45);
+  let activeActorFrame = 0;
+
+  function syncSecondaryActors(actors: readonly WorldActorState[], dt: number, elapsed: number, cam?: THREE.Camera | null) {
     if (!scene) return;
+    activeActorFrame++;
     const me = worldCtrl?.getPlayer();
     const gap = (a: WorldActorState) => (me ? Math.hypot(a.x - me.x, a.z - me.z) : 0);
-    const drawn = [...actors].sort((a, b) => gap(a) - gap(b)).slice(0, MOST_PEOPLE);
+    const maxPeople = Math.min(MOST_PEOPLE, perfPresets.profile.maxPeople);
+    const drawn = [...actors].sort((a, b) => gap(a) - gap(b)).slice(0, maxPeople);
     const activeIds = new Set(drawn.map((a) => a.id));
     for (const [id, entry] of actorRigs.entries()) {
       if (!activeIds.has(id)) {
@@ -860,8 +869,26 @@
         figures.leave(id, entry);
       }
     }
+    if (cam) {
+      actorFrustumMat.multiplyMatrices(cam.projectionMatrix, cam.matrixWorldInverse);
+      actorFrustum.setFromProjectionMatrix(actorFrustumMat);
+    }
+    let visCount = 0;
+    let cullCount = 0;
     for (const actor of drawn) {
-      const pal = resolveActorPaletteForWorld(session.game, actor, undefined, adultAllowed);
+      const wearKey = actor.wearMode ?? '';
+      let palCached = actorPaletteCache.get(actor.id);
+      if (!palCached || palCached.version !== session.version || palCached.wear !== wearKey || palCached.adult !== adultAllowed) {
+        palCached = {
+          version: session.version,
+          wear: wearKey,
+          adult: adultAllowed,
+          pal: resolveActorPaletteForWorld(session.game, actor, undefined, adultAllowed),
+        };
+        if (actorPaletteCache.size >= 64) actorPaletteCache.clear();
+        actorPaletteCache.set(actor.id, palCached);
+      }
+      const pal = palCached.pal;
       const key = figureKey(actor, pal);
       let entry = actorRigs.get(actor.id);
       if (!entry || entry.key !== key) {
@@ -929,11 +956,30 @@
       entry.rig.root.position.set(entry.x, actor.y, entry.z);
       const sway = leanOf(entry, actor.stance || actor.posture !== 'stand' ? 0 : speedMps, angVel, dt);
       entry.rig.root.rotation.set(sway.pitch, entry.yawRad, sway.roll, 'YXZ');
-      // Someone far off, only walking or standing about, moves every other time.
+      // Frustum cull off-screen secondary NPCs (skip rig.update & matrixWorld recompute!).
+      if (cam) {
+        actorSphere.center.set(entry.x, actor.y + 0.9, entry.z);
+        const inView = actorFrustum.intersectsSphere(actorSphere);
+        entry.rig.root.visible = inView;
+        if (!inView) {
+          cullCount++;
+          continue;
+        }
+      }
+      visCount++;
+      // Throttle distant on-screen NPCs (>22m) to ~20 Hz while keeping smooth root placement.
+      const actorDist = gap(actor);
       const plain =
-        entry.body.far && !actor.stance && !entry.fighting && actor.posture === 'stand' && !actor.motion && !isAloft(actor) && !isSwimming(actor);
-      if (plain && !entry.owed) {
-        entry.owed = [dt, distDelta];
+        (entry.body.far || actorDist > 22) &&
+        !actor.stance &&
+        !entry.fighting &&
+        actor.posture === 'stand' &&
+        !actor.motion &&
+        !isAloft(actor) &&
+        !isSwimming(actor);
+      const throttleHit = actorDist > 22 ? activeActorFrame % 3 !== actor.id.charCodeAt(actor.id.length - 1) % 3 : !entry.owed;
+      if (plain && throttleHit) {
+        entry.owed = [dt + (entry.owed?.[0] ?? 0), distDelta + (entry.owed?.[1] ?? 0)];
         continue;
       }
       const [owedS, owedM] = entry.owed ?? [0, 0];
@@ -972,6 +1018,8 @@
       if (fighting) armed.push({ id: actor.id, at: actor, stance: actor.stance!, body: fighting, joints: entry.rig.getJointWorldPositions() });
       else workWith(entry.rig, { motion: actor.motion, yawRad: entry.yawRad }, elapsed);
     }
+    perfProfiler.setCounter('actorsVisible', visCount + (playerRig?.root.visible ? 1 : 0));
+    perfProfiler.setCounter('actorsCulled', cullCount);
   }
 
   /** Rest a held pose on the floor: low ones would otherwise hang in the air. */
@@ -1777,7 +1825,8 @@
       const farther = beyond ? worldCtrl.getPeopleBeyond(beyond) : [];
       fartherIds = new Set(farther.map((a) => a.id));
       const tRigs0 = perfProfiler.begin('3d.rigs');
-      syncSecondaryActors([...secondary, ...farther], animDt, animElapsed);
+      const activeCamForCull = cameraMode === 'isometric-25d' ? orthoCam : perspCam;
+      syncSecondaryActors([...secondary, ...farther], animDt, animElapsed, activeCamForCull);
       perfProfiler.end('3d.rigs', tRigs0);
       if (playerRig && !isFpv) workWith(playerRig, player, animElapsed);
       if (worldMats) handTools.update(tooled, worldMats);
@@ -2004,12 +2053,21 @@
         showPeople(true, false);
       };
       if (streetScene) {
+        streetScene.setLodProfile(perfPresets.profile.lodNearM);
         const tRev0 = perfProfiler.begin('3d.reveal');
-        streetScene.revealPlayer(camRes.activeCamera.position, tmpVecB.set(hub.x, hub.y + (focus ? 0.2 : 1), hub.z), {
-          cutaway: !camRes.isFirstPerson,
-          occlude: !camRes.isFirstPerson && cameraMode !== 'third-person',
-        });
+        if (
+          streetScene.revealPlayer(camRes.activeCamera.position, tmpVecB.set(hub.x, hub.y + (focus ? 0.2 : 1), hub.z), {
+            cutaway: !camRes.isFirstPerson,
+            occlude: !camRes.isFirstPerson && cameraMode !== 'third-person',
+          })
+        ) {
+          styleDirty = true;
+        }
         perfProfiler.end('3d.reveal', tRev0);
+        const ss = streetScene.getStats();
+        perfProfiler.setCounter('chunksLoaded', ss.chunks);
+        perfProfiler.setCounter('nearMeshes', ss.nearMeshes);
+        perfProfiler.setCounter('splitQuads', ss.splitQuads);
       }
       // Leaves open up in front of you; the world behind you stays as it is.
       worldMats?.seeThrough(
@@ -2031,12 +2089,15 @@
       if (useFlat2D && hemiLight && keyLight && rimLight && fillLight) {
         const flatProfile = resolveStyleProfile(art.render);
         const tFlat0 = perfProfiler.begin('3d.flatPass');
+        const flatRoots: THREE.Object3D[] = [];
+        if (playerRig?.root.visible) flatRoots.push(playerRig.root);
+        for (const e of actorRigs.values()) if (e.rig.root.visible) flatRoots.push(e.rig.root);
         const restoreFlat = beginFlatAnimeScenePass(
           scene,
           { renderer, hemiLight, keyLight, rimLight, fillLight, floorGroup: null, shadowMesh: null },
           art.render,
           flatProfile,
-          { renderStyle: 'auto', hideStageHelpers: false, keepBackdrop: true },
+          { renderStyle: 'auto', hideStageHelpers: false, keepBackdrop: true, traverseRoots: flatRoots },
         );
         perfProfiler.end('3d.flatPass', tFlat0);
         // The drawn look sets up its lights for one figure at the origin. Out in the world they follow the player and the time of day.

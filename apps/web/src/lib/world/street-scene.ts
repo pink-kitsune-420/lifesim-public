@@ -132,10 +132,25 @@ export class StreetScene {
   private splitQuads: QuadBatch[] = [];
   private readonly cutMeshes = new Map<string, { key: string; group: THREE.Group }>();
   private readonly nearMeshes = new Map<string, NearEntry>();
+  private lodNearM = 14;
+  private lodDisposeM = 24;
   private readonly far = new FarMountains();
   private readonly heavens = new Heavens();
   private readonly below: UnderWater;
   private readonly cover: GroundCover3D;
+
+  /** Adjust lazy interior promotion radius (Balanced: 14m, High: 22m, Low: 10m). */
+  setLodProfile(nearM: number): void {
+    const safe = Math.max(8, Math.min(40, nearM));
+    if (this.lodNearM === safe) return;
+    this.lodNearM = safe;
+    this.lodDisposeM = safe + 10;
+    this.lastReveal = null;
+  }
+
+  getStats(): { chunks: number; nearMeshes: number; splitQuads: number } {
+    return { chunks: this.chunks.size, nearMeshes: this.nearMeshes.size, splitQuads: this.splitQuads.length };
+  }
 
   /** The materials are shared with the rooms; whoever made them disposes them. */
   constructor(private readonly mats: WorldMaterials) {
@@ -285,8 +300,8 @@ export class StreetScene {
     this.chunks.set(c.key, { of: c, group, ground, quads, modular, signs, signById, light });
   }
 
-  /** Hide buildings standing between the camera and the player, and promote nearby modular buildings to real shells/interiors. */
-  revealPlayer(cam: THREE.Vector3, target: THREE.Vector3, opts?: { cutaway?: boolean; occlude?: boolean }): void {
+  /** Hide buildings standing between the camera and the player, and promote nearby modular buildings to real shells/interiors. Returns true if more near promotions remain queued. */
+  revealPlayer(cam: THREE.Vector3, target: THREE.Vector3, opts?: { cutaway?: boolean; occlude?: boolean }): boolean {
     const cutaway = opts?.cutaway ?? true;
     const occlude = opts?.occlude ?? true;
     const lr = this.lastReveal;
@@ -302,7 +317,7 @@ export class StreetScene {
       Math.abs(target.y - lr.ty) < 0.05 &&
       Math.abs(target.z - lr.tz) < 0.05
     )
-      return;
+      return false;
     this.lastReveal = { cx: cam.x, cy: cam.y, cz: cam.z, tx: target.x, ty: target.y, tz: target.z, v: this.chunksVersion, cutaway, occlude };
 
     for (const m of this.hidden) m.visible = true;
@@ -314,19 +329,65 @@ export class StreetScene {
     const keepNear = new Set<string>();
     const feet = { x: target.x, y: target.y - 1, z: target.z };
     const camDir = { x: cam.x - target.x, z: cam.z - target.z };
-    const p = new THREE.Vector3();
+    // Analytical O(1) segment-vs-AABB slab intersection (replaces 20-step lerpVectors ray-march).
+    const dxRay = cam.x - target.x;
+    const dyRay = cam.y - target.y;
+    const dzRay = cam.z - target.z;
     const blocks = (o: OutdoorObject): boolean => {
-      for (let i = 1; i <= 20; i++) {
-        p.lerpVectors(target, cam, i / 20);
-        if (p.y > o.y + o.h + 0.5 || Math.abs(p.x - o.x) > o.w / 2 + 0.6 || Math.abs(p.z - o.z) > o.d / 2 + 0.6) continue;
-        return true;
+      const minX = o.x - o.w * 0.5 - 0.6;
+      const maxX = o.x + o.w * 0.5 + 0.6;
+      const minY = -1e6;
+      const maxY = o.y + o.h + 0.5;
+      const minZ = o.z - o.d * 0.5 - 0.6;
+      const maxZ = o.z + o.d * 0.5 + 0.6;
+      let tMin = 0.02;
+      let tMax = 1.0;
+      if (Math.abs(dxRay) < 1e-6) {
+        if (target.x < minX || target.x > maxX) return false;
+      } else {
+        const inv = 1 / dxRay;
+        let t1 = (minX - target.x) * inv;
+        let t2 = (maxX - target.x) * inv;
+        if (t1 > t2) [t1, t2] = [t2, t1];
+        if (t1 > tMin) tMin = t1;
+        if (t2 < tMax) tMax = t2;
+        if (tMin > tMax) return false;
       }
-      return false;
+      if (Math.abs(dyRay) < 1e-6) {
+        if (target.y < minY || target.y > maxY) return false;
+      } else {
+        const inv = 1 / dyRay;
+        let t1 = (minY - target.y) * inv;
+        let t2 = (maxY - target.y) * inv;
+        if (t1 > t2) [t1, t2] = [t2, t1];
+        if (t1 > tMin) tMin = t1;
+        if (t2 < tMax) tMax = t2;
+        if (tMin > tMax) return false;
+      }
+      if (Math.abs(dzRay) < 1e-6) {
+        if (target.z < minZ || target.z > maxZ) return false;
+      } else {
+        const inv = 1 / dzRay;
+        let t1 = (minZ - target.z) * inv;
+        let t2 = (maxZ - target.z) * inv;
+        if (t1 > t2) [t1, t2] = [t2, t1];
+        if (t1 > tMin) tMin = t1;
+        if (t2 < tMax) tMax = t2;
+        if (tMin > tMax) return false;
+      }
+      return true;
     };
-    const ensureNearParts = (o: OutdoorObject): NearEntry | null => {
+    let nearBuildsLeft = 2;
+    let hasPendingNear = false;
+    const ensureNearParts = (o: OutdoorObject, urgent: boolean): NearEntry | null => {
       if (!o.lod?.nearBuilder) return null;
       let entry = this.nearMeshes.get(o.id);
       if (!entry) {
+        if (!urgent && nearBuildsLeft <= 0) {
+          hasPendingNear = true;
+          return null;
+        }
+        if (!urgent) nearBuildsLeft--;
         const shell = o.lod.nearBuilder();
         const interior = o.lod.interiorBuilder ? o.lod.interiorBuilder().parts : [];
         const parts = interior.length ? [...shell, ...interior] : shell;
@@ -385,7 +446,7 @@ export class StreetScene {
         q.isFar = farNow;
         const nearIds = new Set<string>();
         const blockedIds = new Set<string>();
-        const checkRange = Math.max(45, LOD_NEAR_M + 16);
+        const checkRange = Math.max(45, this.lodNearM + 16);
         if (
           q.maxX >= target.x - checkRange &&
           q.minX <= target.x + checkRange &&
@@ -398,8 +459,8 @@ export class StreetScene {
             const dist = Math.hypot(dx, dz);
             const insideXZ = dx < o.w / 2 - 0.05 && dz < o.d / 2 - 0.05;
             const isBlocked = occlude && dx <= 45 && dz <= 45 && blocks(o);
-            const isNear = !!o.lod?.nearBuilder && (dist <= LOD_NEAR_M || insideXZ);
-            const keepExistingNear = !!o.lod?.nearBuilder && this.nearMeshes.has(o.id) && dist <= LOD_DISPOSE_M;
+            const isNear = !!o.lod?.nearBuilder && (dist <= this.lodNearM || insideXZ);
+            const keepExistingNear = !!o.lod?.nearBuilder && this.nearMeshes.has(o.id) && dist <= this.lodDisposeM;
             if (isBlocked && !insideXZ && (o.solid || !!o.blueprint)) {
               // Hide non-entered exterior occluders cleanly instead of peeling open interiors from outside.
               blockedIds.add(o.id);
@@ -469,12 +530,12 @@ export class StreetScene {
             }
             continue;
           }
-          const near = ensureNearParts(ind.o);
+          const insideIndXZ = Math.abs(ind.o.x - target.x) < ind.o.w / 2 - 0.05 && Math.abs(ind.o.z - target.z) < ind.o.d / 2 - 0.05;
+          const near = ensureNearParts(ind.o, insideIndXZ);
           if (!near) continue;
           ind.mesh.visible = false;
           this.hidden.push(ind.mesh);
           near.visible = true;
-          const insideIndXZ = Math.abs(ind.o.x - target.x) < ind.o.w / 2 - 0.05 && Math.abs(ind.o.z - target.z) < ind.o.d / 2 - 0.05;
           const cut = cutaway && (occlude || insideIndXZ) ? splitHouseCut({ ...ind.o, parts: near.parts }, feet, camDir) : null;
           if (cut) {
             const dLen = Math.hypot(camDir.x, camDir.z) || 1;
@@ -546,6 +607,8 @@ export class StreetScene {
         this.cutMeshes.delete(id);
       }
     }
+    if (hasPendingNear) this.lastReveal = null;
+    return hasPendingNear;
   }
 
   private readonly lamps = new LampLight();

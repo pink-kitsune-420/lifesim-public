@@ -396,7 +396,21 @@ export interface FlatAnimePassOptions {
   hideStageHelpers?: boolean;
   keepBackdrop?: boolean;
   renderStyle?: Flat2DRenderStyle;
+  /** Optional subset of scene roots to traverse (avoids scanning static city chunks every 2.5D frame). */
+  traverseRoots?: readonly THREE.Object3D[];
 }
+
+const _flatInkCol = new THREE.Color();
+const _flatShadowTint = new THREE.Color();
+const _flatDesignShade = new THREE.Color();
+const _flatHemiSky = new THREE.Color();
+const _flatHemiGround = new THREE.Color();
+const _flatKeyCol = new THREE.Color();
+const _flatKeyPos = new THREE.Vector3();
+const _flatRimCol = new THREE.Color();
+const _flatRimPos = new THREE.Vector3();
+const _flatFillCol = new THREE.Color();
+const _flatFillPos = new THREE.Vector3();
 
 /**
  * Temporarily switch scene uniforms, flat studio lighting, and outline visibility into
@@ -415,17 +429,17 @@ export function beginFlatAnimeScenePass(
   const prevFlat = FLAT_ANIME_UNIFORMS.uFlat2D.value;
   const prevCel = FLAT_ANIME_UNIFORMS.uFlatCelMix.value;
   const prevInkGain = FLAT_ANIME_UNIFORMS.uFlatInkGain.value;
-  const prevInkCol = FLAT_ANIME_UNIFORMS.uFlatInkColor.value.clone();
+  const prevInkCol = _flatInkCol.copy(FLAT_ANIME_UNIFORMS.uFlatInkColor.value);
   const prevWarmth = FLAT_ANIME_UNIFORMS.uFlatWarmth.value;
   const prevGrazing = FLAT_ANIME_UNIFORMS.uFlatGrazingInk.value;
   const prevMode = FLAT_ANIME_UNIFORMS.uFlatMode.value;
   const prevTheme = FLAT_ANIME_UNIFORMS.uFlatTheme.value;
   const prevFlatten = FLAT_ANIME_UNIFORMS.uFlatFaceFlatten.value;
-  const prevShadowTint = FLAT_ANIME_UNIFORMS.uFlatShadowTint.value.clone();
+  const prevShadowTint = _flatShadowTint.copy(FLAT_ANIME_UNIFORMS.uFlatShadowTint.value);
   const prevDesign = FLAT_ANIME_UNIFORMS.uFlatDesign.value;
   const prevDesignCore = FLAT_ANIME_UNIFORMS.uFlatDesignCore.value;
   const prevDesignGap = FLAT_ANIME_UNIFORMS.uFlatDesignCoreGap.value;
-  const prevDesignShade = FLAT_ANIME_UNIFORMS.uFlatDesignCoreShade.value.clone();
+  const prevDesignShade = _flatDesignShade.copy(FLAT_ANIME_UNIFORMS.uFlatDesignCoreShade.value);
   const prevDesignThresh = FLAT_ANIME_UNIFORMS.uFlatDesignThresh.value;
   const prevLineArt = FLAT_ANIME_UNIFORMS.uFlatLineArt.value;
   const prevInnerPx = FLAT_ANIME_UNIFORMS.uFlatInnerPx.value;
@@ -436,34 +450,26 @@ export function beginFlatAnimeScenePass(
   const prevFloorVis = refs.floorGroup ? refs.floorGroup.visible : undefined;
   const prevShadowVis = refs.shadowMesh ? refs.shadowMesh.visible : undefined;
 
-  const prevHemi = refs.hemiLight
-    ? {
-        sky: refs.hemiLight.color.clone(),
-        ground: refs.hemiLight.groundColor.clone(),
-        intensity: refs.hemiLight.intensity,
-      }
-    : null;
-  const prevKey = refs.keyLight
-    ? {
-        color: refs.keyLight.color.clone(),
-        intensity: refs.keyLight.intensity,
-        pos: refs.keyLight.position.clone(),
-      }
-    : null;
-  const prevRim = refs.rimLight
-    ? {
-        color: refs.rimLight.color.clone(),
-        intensity: refs.rimLight.intensity,
-        pos: refs.rimLight.position.clone(),
-      }
-    : null;
-  const prevFill = refs.fillLight
-    ? {
-        color: refs.fillLight.color.clone(),
-        intensity: refs.fillLight.intensity,
-        pos: refs.fillLight.position.clone(),
-      }
-    : null;
+  const prevHemiIntensity = refs.hemiLight ? refs.hemiLight.intensity : 0;
+  if (refs.hemiLight) {
+    _flatHemiSky.copy(refs.hemiLight.color);
+    _flatHemiGround.copy(refs.hemiLight.groundColor);
+  }
+  const prevKeyIntensity = refs.keyLight ? refs.keyLight.intensity : 0;
+  if (refs.keyLight) {
+    _flatKeyCol.copy(refs.keyLight.color);
+    _flatKeyPos.copy(refs.keyLight.position);
+  }
+  const prevRimIntensity = refs.rimLight ? refs.rimLight.intensity : 0;
+  if (refs.rimLight) {
+    _flatRimCol.copy(refs.rimLight.color);
+    _flatRimPos.copy(refs.rimLight.position);
+  }
+  const prevFillIntensity = refs.fillLight ? refs.fillLight.intensity : 0;
+  if (refs.fillLight) {
+    _flatFillCol.copy(refs.fillLight.color);
+    _flatFillPos.copy(refs.fillLight.position);
+  }
 
   const savedVis: Array<{ obj: THREE.Object3D; vis: boolean }> = [];
 
@@ -519,7 +525,7 @@ export function beginFlatAnimeScenePass(
     if (refs.shadowMesh) refs.shadowMesh.visible = false;
   }
 
-  scene.traverse((obj) => {
+  const visitNode = (obj: THREE.Object3D) => {
     if (obj.userData.isOutline) {
       savedVis.push({ obj, vis: obj.visible });
       const src = obj.userData.sourceMesh as THREE.Object3D | undefined;
@@ -536,7 +542,12 @@ export function beginFlatAnimeScenePass(
         patchMaterialForFlat2D(m, proxy);
       }
     }
-  });
+  };
+  if (opts.traverseRoots) {
+    for (const root of opts.traverseRoots) root.traverse(visitNode);
+  } else {
+    scene.traverse(visitNode);
+  }
 
   return () => {
     FLAT_ANIME_UNIFORMS.uFlat2D.value = prevFlat;
@@ -563,25 +574,25 @@ export function beginFlatAnimeScenePass(
     if (refs.floorGroup && prevFloorVis !== undefined) refs.floorGroup.visible = prevFloorVis;
     if (refs.shadowMesh && prevShadowVis !== undefined) refs.shadowMesh.visible = prevShadowVis;
 
-    if (refs.hemiLight && prevHemi) {
-      refs.hemiLight.color.copy(prevHemi.sky);
-      refs.hemiLight.groundColor.copy(prevHemi.ground);
-      refs.hemiLight.intensity = prevHemi.intensity;
+    if (refs.hemiLight) {
+      refs.hemiLight.color.copy(_flatHemiSky);
+      refs.hemiLight.groundColor.copy(_flatHemiGround);
+      refs.hemiLight.intensity = prevHemiIntensity;
     }
-    if (refs.keyLight && prevKey) {
-      refs.keyLight.color.copy(prevKey.color);
-      refs.keyLight.intensity = prevKey.intensity;
-      refs.keyLight.position.copy(prevKey.pos);
+    if (refs.keyLight) {
+      refs.keyLight.color.copy(_flatKeyCol);
+      refs.keyLight.intensity = prevKeyIntensity;
+      refs.keyLight.position.copy(_flatKeyPos);
     }
-    if (refs.rimLight && prevRim) {
-      refs.rimLight.color.copy(prevRim.color);
-      refs.rimLight.intensity = prevRim.intensity;
-      refs.rimLight.position.copy(prevRim.pos);
+    if (refs.rimLight) {
+      refs.rimLight.color.copy(_flatRimCol);
+      refs.rimLight.intensity = prevRimIntensity;
+      refs.rimLight.position.copy(_flatRimPos);
     }
-    if (refs.fillLight && prevFill) {
-      refs.fillLight.color.copy(prevFill.color);
-      refs.fillLight.intensity = prevFill.intensity;
-      refs.fillLight.position.copy(prevFill.pos);
+    if (refs.fillLight) {
+      refs.fillLight.color.copy(_flatFillCol);
+      refs.fillLight.intensity = prevFillIntensity;
+      refs.fillLight.position.copy(_flatFillPos);
     }
 
     for (const s of savedVis) s.obj.visible = s.vis;
