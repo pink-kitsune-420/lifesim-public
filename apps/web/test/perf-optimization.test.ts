@@ -1,13 +1,16 @@
 import * as THREE from 'three';
 import { describe, expect, it } from 'vitest';
 import { Game, loadMods } from '@lifesim/engine';
-import { BUNDLED_MODS, DEFAULT_MODS, modsForSetting } from '@lifesim/bundled';
+import { blueprintFor, BUNDLED_MODS, DEFAULT_MODS, modsForSetting, rigPaletteFromVisualSpec } from '@lifesim/bundled';
 import { SpatialGrid } from '../src/lib/world/spatial-grid';
 import { WorldController } from '../src/lib/world/world-controller';
 import { interactablesNear } from '../src/lib/world/interactables';
 import { StreetScene } from '../src/lib/world/street-scene';
 import { createWorldMaterials } from '../src/lib/world/prop-mesh';
 import { GroundCover3D } from '../src/lib/world/ground-cover-3d';
+import { DistantFigure, FarPuppet3D } from '../src/lib/world/distant-figure';
+import { buildFarHull, buildMidFacade, buildModernFacadeParts, buildNearModularShell } from '../src/lib/world/modular-building';
+import { buildProceduralAnimeRig } from '../src/lib/rig3d';
 import { orderFrom, orderParts } from '../src/components/world/paint-spin-2d';
 import { inHaze, paintOrder } from '../src/components/world/prop-paint-2d';
 import { perfProfiler } from '../src/lib/perf-profiler';
@@ -398,5 +401,98 @@ describe('perf optimization parity & profiler', () => {
       perfProfiler.setEnabled(false);
       perfProfiler.reset();
     }
+  });
+
+  it('unifies far/mid/near building LOD heights, window tones & era exterior trim with zero pop', () => {
+    const maxTop = (parts: readonly { y: number; h: number }[]) => Math.max(...parts.map((p) => p.y + p.h));
+    for (const storeys of [1, 2, 3]) {
+      const bp = blueprintFor({
+        id: `mod-lod-${storeys}`,
+        category: 'home',
+        placeKind: 'home',
+        kit: 'modern',
+        w: 10,
+        d: 8,
+        storeys,
+        front: 'south',
+      });
+      const far = buildFarHull(bp);
+      const mid = buildModernFacadeParts(bp, true);
+      const near = buildNearModularShell(bp, { placeId: 'home', label: 'Your flat' });
+      expect(far.length).toBeLessThanOrEqual(10);
+      expect(Math.abs(maxTop(far) - maxTop(near))).toBeLessThanOrEqual(0.15);
+      expect(Math.abs(maxTop(mid) - maxTop(near))).toBeLessThanOrEqual(0.15);
+      // Zero jarring neon-yellow windows on modern mid facades
+      expect(mid.some((p) => p.c === '#ffd98f')).toBe(false);
+      // Mid facade window & door openings must match blueprint openings on south face
+      const southWins = bp.windows.filter((w) => w.side === 's');
+      for (const sw of southWins) {
+        expect(mid.some((p) => Math.abs(p.x - sw.offset) < 0.05 && p.z > bp.footprint.d / 2 && Math.abs(p.w - sw.w) < 0.05)).toBe(true);
+      }
+    }
+
+    for (const kit of ['modern', 'medieval', 'industrial', 'steampunk', 'solarpunk', 'arcane'] as const) {
+      const bp = blueprintFor({
+        id: `era-lod-${kit}`,
+        category: 'home',
+        placeKind: 'home',
+        kit,
+        w: 10,
+        d: 8,
+        storeys: 2,
+        front: 'south',
+      });
+      const mid = buildMidFacade(bp, { named: true });
+      const near = buildNearModularShell(bp, { placeId: `p-${kit}`, label: kit });
+      expect(mid.length).toBeGreaterThan(2);
+      expect(near.some((p) => p.houseLayer?.facadeOnly)).toBe(true);
+    }
+  });
+
+  it('supports 3-tier NPC LOD with outline stripping, FarPuppet3D proxies & npcLod preset overrides', () => {
+    expect(resolvePerfProfile('low').npcLod).toBe('aggressive');
+    expect(resolvePerfProfile('balanced').npcLod).toBe('balanced');
+    expect(resolvePerfProfile('balanced', { npcLod: 'off' }).npcLod).toBe('off');
+
+    const rig = buildProceduralAnimeRig(
+      rigPaletteFromVisualSpec(
+        { topStyle: 'hoodie', bottomStyle: 'jeans', shoeStyle: 'sneakers' },
+        { actorId: 'lod3', age: 28, dressState: 'clothed' },
+      ),
+    );
+    const visStats = () => {
+      let meshes = 0;
+      let tris = 0;
+      rig.root.traverseVisible((o) => {
+        if (!(o instanceof THREE.Mesh) || !o.layers.isEnabled(0)) return;
+        meshes++;
+        tris += (o.geometry.index?.count ?? o.geometry.attributes.position.count) / 3;
+      });
+      return { meshes, tris };
+    };
+    const full = visStats();
+    const df = new DistantFigure(rig.root);
+    expect(df.look(80, { stripOutlines: true })).toBe(true);
+    const stripped = visStats();
+    expect(stripped.tris).toBeLessThan(full.tris * 0.25);
+    expect(stripped.meshes).toBeLessThan(full.meshes);
+    expect(df.look(260)).toBe(true);
+    const restored = visStats();
+    expect(restored.meshes).toBe(full.meshes);
+    expect(restored.tris).toBe(full.tris);
+    rig.dispose();
+
+    const puppet = new FarPuppet3D({ skin: '#e5bfa6', hair: '#4a3326', top: '#4f6d8a', bottom: '#3b4252', shoes: '#2c2f36' }, 3);
+    let puppetTris = 0;
+    puppet.root.traverse((o) => {
+      if (!(o instanceof THREE.Mesh)) return;
+      expect(o.castShadow).toBe(false);
+      puppetTris += (o.geometry.index?.count ?? o.geometry.attributes.position.count) / 3;
+    });
+    expect(puppetTris).toBeLessThan(600);
+    puppet.update(2, 0, 4, 0.5, 1.4, 1.2, 'walk');
+    expect(puppet.root.position.x).toBeCloseTo(2, 5);
+    puppet.update(2, 0, 4, 0.5, 0, 1.2, 'sit');
+    puppet.dispose();
   });
 });

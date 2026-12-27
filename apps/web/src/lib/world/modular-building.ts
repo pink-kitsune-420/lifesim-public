@@ -157,8 +157,17 @@ export function buildModernFacadeParts(bp: BuildingBlueprint, named: boolean): P
     };
     if (op.kind === 'door' || op.kind === 'wide-door') {
       const dh = Math.min(op.h, floorH - 0.16);
-      emit(op.offset, 0.02, op.w, dh - 0.02, 0.1, named ? '#8a4b34' : shade(wall, -0.45));
-      emit(op.offset, Math.min(1.2, dh * 0.55), Math.min(0.66, op.w * 0.6), Math.min(0.75, dh * 0.35), 0.13, paneC);
+      const doorOut = 0.08;
+      const glassOut = 0.025;
+      emit(op.offset, 0.02, op.w, dh - 0.02, doorOut, named ? '#8a4b34' : shade(wall, -0.45));
+      const gw = Math.min(0.66, op.w * 0.6);
+      const gh = Math.min(0.75, dh * 0.35);
+      const glassCoord = spanCoord + sign * (doorOut + glassOut / 2);
+      parts.push(
+        flat
+          ? box(op.offset, y0 + Math.min(1.2, dh * 0.55), glassCoord, gw, gh, glassOut, paneC)
+          : box(glassCoord, y0 + Math.min(1.2, dh * 0.55), op.offset, glassOut, gh, gw, paneC),
+      );
       if (op.storey === 0 && op.side === 's') {
         parts.push(box(op.offset, 0, d / 2 + 0.22, op.w + 0.5, PLINTH_H - 0.08, 0.44, '#b9b2a6'));
       }
@@ -166,9 +175,14 @@ export function buildModernFacadeParts(bp: BuildingBlueprint, named: boolean): P
     }
     const sill = op.kind === 'shopfront' ? 0.38 : 0.9;
     const wh = Math.min(op.h, floorH - sill - 0.18);
-    // Single recessed frame slab behind pane cuts mid window part count in half while matching near's sill/lintel silhouette.
-    emit(op.offset, sill - 0.04, op.w + 0.12, wh + 0.1, 0.04, trim);
-    emit(op.offset, sill, op.w, wh, 0.075, paneC);
+    // Single recessed frame slab behind pane (pane sits slightly in front with zero overlap so painter's sort stays acyclic!).
+    const frameOut = 0.04;
+    const paneOut = 0.03;
+    emit(op.offset, sill - 0.04, op.w + 0.12, wh + 0.1, frameOut, trim);
+    const paneCoord = spanCoord + sign * (frameOut + paneOut / 2);
+    parts.push(
+      flat ? box(op.offset, y0 + sill, paneCoord, op.w, wh, paneOut, paneC) : box(paneCoord, y0 + sill, op.offset, paneOut, wh, op.w, paneC),
+    );
     if (op.kind === 'shopfront' && op.side === 's' && op.storey === 0) {
       emit(op.offset, sill + wh + 0.08, op.w, 0.08, 0.14, bp.stylePack.glowColor, true);
     }
@@ -1999,8 +2013,9 @@ export function perimeterWallSolids(bp: BuildingBlueprint, worldX: number, world
   };
   // Ground plinth floor slab so players stand cleanly on y = groundY + PLINTH_H inside buildings
   pushBox(-w / 2, w / 2, -d / 2, d / 2, groundY, PLINTH_H);
-  // Roof slab for `roofOf(placeId)` and roof-top walking
-  pushBox(-w / 2, w / 2, -d / 2, d / 2, groundY + PLINTH_H + bp.storeys * fH - 0.1, 0.2);
+  // Roof slab for `roofOf(placeId)` and roof-top walking (aligned flush with flat roof cap top at roofY + 0.32).
+  const flatCapH = bp.roof === 'flat' || bp.roof === 'green' || bp.roof === 'sawtooth' ? 0.32 : 0.1;
+  pushBox(-w / 2, w / 2, -d / 2, d / 2, groundY + PLINTH_H + bp.storeys * fH, flatCapH);
 
   // Exterior perimeter walls (split around ground-floor doors)
   splitEW('s', d / 2 - WALL_T, d / 2);
