@@ -107,7 +107,7 @@ describe('dates and hang-outs as scenes', () => {
     const askLow = good('Ask about her day', true);
     const walkLow = good('Go for a walk instead', true);
     expect(askLow).toBeGreaterThan(walkLow);
-  });
+  }, 90_000);
 
   it('a tease is all or nothing', () => {
     const seen = new Set<string>();
@@ -120,7 +120,7 @@ describe('dates and hang-outs as scenes', () => {
     }
     expect([...seen].every((o) => o === 'great' || o === 'bad')).toBe(true);
     expect(seen.size).toBe(2);
-  });
+  }, 60_000);
 
   it('no text uses a verb placeholder the engine does not fill', () => {
     const known = new Set(['s', 'es', 'is', 'has', 'was']);

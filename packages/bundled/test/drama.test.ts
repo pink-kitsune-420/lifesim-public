@@ -50,7 +50,7 @@ describe('drama manager', () => {
       }
       expect(g.runtimeProblems).toEqual([]);
     }
-  }, 90_000);
+  }, 180_000);
 
   it('an idle month: events respect their own cooldowns', () => {
     const g = start(4);

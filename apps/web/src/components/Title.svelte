@@ -251,32 +251,6 @@
     {/if}
 
     <div class="quick">
-      <h2>Choose a game pack</h2>
-      <div class="genres" role="radiogroup" aria-label="Game pack">
-        {#each genres as { genre, settings: worlds } (genre.id)}
-          <section class="genre" style:--n={worlds.length} aria-labelledby="genre-{genre.id}">
-            <h3 id="genre-{genre.id}">{genre.label} <small>{genre.about}</small></h3>
-            <div class="world-strip">
-              {#each worlds as m (m.id)}
-                {@const era = packEraOf(m)}
-                <label class="world-card" class:on={setting === m.id} title="{era.ageLabel} ({era.years}): {era.summary}">
-                  <input type="radio" name="setting" value={m.id} checked={setting === m.id} onchange={() => pickSetting(m.id)} />
-                  <div class="world-head">
-                    <strong>{m.name}</strong>
-                    <span class="era-badges">
-                      <span class="era-badge">{era.ageLabel}</span>
-                      {#if era.isAlternate && era.timelineBadge}
-                        <span class="era-badge alt">{era.timelineBadge}</span>
-                      {/if}
-                    </span>
-                  </div>
-                  <small class="era-sub">{era.summary}</small>
-                </label>
-              {/each}
-            </div>
-          </section>
-        {/each}
-      </div>
       <p class="world-desc" aria-live="polite">{settings.find((m) => m.id === setting)?.description ?? ''}</p>
       <div class="actions">
         <button
@@ -333,6 +307,34 @@
         Standalone HTML mode: use <strong>Load a save file</strong> or in-game <strong>Download save file</strong> to keep a portable JSON backup.
       </p>
     {/if}
+    <div class="pack-picker">
+      <h2>Choose a game pack</h2>
+      <div class="genres" role="radiogroup" aria-label="Game pack">
+        {#each genres as { genre, settings: worlds } (genre.id)}
+          <section class="genre" style:--n={worlds.length} aria-labelledby="genre-{genre.id}">
+            <h3 id="genre-{genre.id}">{genre.label} <small>{genre.about}</small></h3>
+            <div class="world-strip">
+              {#each worlds as m (m.id)}
+                {@const era = packEraOf(m)}
+                <label class="world-card" class:on={setting === m.id} title="{era.ageLabel} ({era.years}): {era.summary}">
+                  <input type="radio" name="setting" value={m.id} checked={setting === m.id} onchange={() => pickSetting(m.id)} />
+                  <div class="world-head">
+                    <strong>{m.name}</strong>
+                    <span class="era-badges">
+                      <span class="era-badge">{era.ageLabel}</span>
+                      {#if era.isAlternate && era.timelineBadge}
+                        <span class="era-badge alt">{era.timelineBadge}</span>
+                      {/if}
+                    </span>
+                  </div>
+                  <small class="era-sub">{era.summary}</small>
+                </label>
+              {/each}
+            </div>
+          </section>
+        {/each}
+      </div>
+    </div>
     <!-- On a phone, the same message is shown at the top under "Connect to your PC". -->
     {#if session.loadError && session.saveLocation !== 'remote'}
       <p class="problem" role="alert">{session.loadError}</p>
@@ -620,17 +622,23 @@
     gap: 0.35rem 1rem;
     padding: 0.25rem 0 0.75rem;
     border-bottom: 1px solid var(--line);
-    margin-bottom: 1.25rem;
+    margin-bottom: 0.9rem;
   }
   .utilities button {
     min-height: 2.75rem;
   }
   .quick {
-    margin-block: 1rem;
+    margin-block: 0 0.65rem;
   }
   .quick .actions {
-    margin-top: 0.75rem;
+    margin-top: 0.55rem;
     gap: 0.65rem 1rem;
+  }
+  .pack-picker {
+    margin-block: 0.9rem 1.25rem;
+  }
+  .pack-picker h2 {
+    margin-top: 0;
   }
   .quick-edit-wrap {
     margin-top: 1.4rem;
@@ -669,12 +677,9 @@
     margin: 0.6rem 0 0.75rem;
   }
   .world-desc {
-    margin: 0;
+    margin: 0 0 0.55rem;
     font-size: var(--t-sm);
     color: var(--muted);
-  }
-  .quick .actions {
-    margin-top: 1rem;
   }
   /* As wide as the worlds in it. */
   .genre {
@@ -755,6 +760,9 @@
     font-size: 0.72rem;
     line-height: 1.25;
     color: var(--muted);
+  }
+  .world-card.on .era-sub {
+    color: #d6dbe4;
   }
   .secondary {
     background: var(--raised);

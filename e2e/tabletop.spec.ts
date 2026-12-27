@@ -17,8 +17,13 @@ test('a chess set put on a table is there to play after reloading the view', asy
   // Walk to the table by the wall.
   const put = page.getByRole('button', { name: 'Put something on' });
   await page.keyboard.down('w');
-  await expect(put).toBeVisible({ timeout: 10_000 });
-  await page.keyboard.up('w');
+  await page.keyboard.down('d');
+  try {
+    await expect(put).toBeVisible({ timeout: 10_000 });
+  } finally {
+    await page.keyboard.up('w');
+    await page.keyboard.up('d');
+  }
   await put.click();
   const picker = page.getByTestId('put-picker');
   await picker.getByRole('button', { name: /Chess and checkers set/ }).click();
