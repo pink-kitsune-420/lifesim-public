@@ -969,13 +969,23 @@ export function renderWorldChunkSvg(
         ? '#3b241c'
         : chunk.kit === 'fey'
           ? '#192438'
-          : chunk.kit === 'otherworld'
-            ? '#2b2438'
-            : chunk.curated
-              ? '#161f2b'
-              : chunk.kind === 'highway'
-                ? '#151d27'
-                : '#141e22';
+          : chunk.kit === 'arcane'
+            ? '#231f3b'
+            : chunk.kit === 'primitive'
+              ? '#242b1c'
+              : chunk.kit === 'industrial'
+                ? '#221e1c'
+                : chunk.kit === 'steampunk'
+                  ? '#282019'
+                  : chunk.kit === 'solarpunk'
+                    ? '#172b24'
+                    : chunk.kit === 'otherworld'
+                      ? '#2b2438'
+                      : chunk.curated
+                        ? '#161f2b'
+                        : chunk.kind === 'highway'
+                          ? '#151d27'
+                          : '#141e22';
 
   const defs =
     `<defs>` +

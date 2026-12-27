@@ -4,6 +4,7 @@ import * as THREE from 'three';
 import { BUNDLED_MODS, DEFAULT_MODS, roomsOfPlace } from '@lifesim/bundled';
 import { Game, loadMods } from '@lifesim/engine';
 import { buildArchitecturalRoom, resolveRoomTemplateKind } from '../src/lib/world/room-architect';
+import { buildScenePlan } from '../src/lib/world/scene-plan';
 import { buildInteriorZone } from '../src/lib/world/world-controller';
 
 describe('Phase 6 Room Architect & Engine-Synced Room Templates', () => {
@@ -71,6 +72,48 @@ describe('Phase 6 Room Architect & Engine-Synced Room Templates', () => {
       // The front wall faces +z, so it is in the way whenever the camera is clearly on that side.
       if (Math.abs(toward.z) > 0.1) expect(wall.visible, `${deg} degrees`).toBe(toward.z < 0);
     }
+    built.dispose();
+  });
+
+  it('suppresses modern screens, bookcases, radiators, and thermostats in primitive huts', () => {
+    const { content } = loadMods(
+      BUNDLED_MODS,
+      BUNDLED_MODS.filter(
+        (m) =>
+          m.id === 'stone-hearth' || (!m.tags?.includes('setting') && !BUNDLED_MODS.find((s) => s.id === 'stone-hearth')?.conflicts?.includes(m.id)),
+      ).map((m) => m.id),
+    );
+    const scenario = content.scenarios.all().find((s) => content.scenarios.ownerOf(s.id) === 'stone-hearth')!;
+    const game = Game.create(content, scenario.id, { seed: 3, player: { name: 'Kora', pronouns: 'they', age: 24 } });
+    const place = game.world.places[game.player.location]!;
+    const room = { id: 'living', name: 'Hearth', kind: 'living', description: 'Mudbrick hut interior' };
+    const zone = buildInteriorZone(place, room);
+    const plan = buildScenePlan({
+      kit: 'primitive',
+      place,
+      room,
+      bounds: zone.bounds,
+      portals: zone.portals,
+      stations: [],
+      fixtures: [],
+    });
+    const kinds = new Set(plan.props.map((p) => p.kind));
+    expect(kinds.has('tv')).toBe(false);
+    expect(kinds.has('bookcase')).toBe(false);
+    expect(kinds.has('radiator')).toBe(false);
+    expect(kinds.has('thermostat')).toBe(false);
+    expect(kinds.has('brazier-lit')).toBe(true);
+
+    const built = buildArchitecturalRoom({
+      mats: createWorldMaterials({ cel: false, ink: null }),
+      game,
+      place,
+      zone: { ...zone, plan },
+      cameraMode: 'third-person',
+      actorAge: 24,
+      allowAdultProps: false,
+    });
+    expect(built.hasTvScreen).toBe(false);
     built.dispose();
   });
 });

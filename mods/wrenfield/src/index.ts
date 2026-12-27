@@ -317,7 +317,27 @@ export const wrenfield: ModDefinition = {
     scenes: '^0.1.0',
   },
   // One world at a time, and nothing that needs a network, a bank or petrol.
-  conflicts: ['city', 'town', 'aldermere', 'phone', 'internet', 'bank', 'transport', 'drama', 'learning', 'magic'],
+  conflicts: [
+    'city',
+    'town',
+    'aldermere',
+    'farlight',
+    'stone-hearth',
+    'ironbridge',
+    'new-foundry',
+    'oakridge',
+    'brassworks',
+    'sunreach',
+    'highspire',
+    'glimmerfell',
+    'phone',
+    'internet',
+    'bank',
+    'transport',
+    'drama',
+    'learning',
+    'magic',
+  ],
   tags: ['setting', 'post-apocalyptic', 'small-town', 'survival'],
   setup(api) {
     if (api.isLoaded('scenes')) api.registry<ArtBible>('art-bibles').add(ART_BIBLE);

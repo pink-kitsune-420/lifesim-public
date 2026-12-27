@@ -3,6 +3,7 @@
 // exist. Errors mean something will not load or work; warnings are probably mistakes.
 import { Game, isOpen, MINUTES_PER_DAY, type Content, type Hours, type Place } from '@lifesim/engine';
 import type { Pack } from './packs';
+import { auditJsonPackCoherence } from './pack-audit';
 
 export interface PackIssue {
   severity: 'error' | 'warning';
@@ -215,6 +216,9 @@ export function checkPack(pack: Pack, content: Content, scenarioId: string): Pac
   checkUniqueExt('mediaChannels', pack.mediaChannels);
   checkUniqueExt('mediaGenres', pack.mediaGenres);
   checkUniqueExt('movieReels', pack.movieReels);
+  for (const msg of auditJsonPackCoherence(pack)) {
+    warn('worldProfile', msg);
+  }
   return issues;
 }
 

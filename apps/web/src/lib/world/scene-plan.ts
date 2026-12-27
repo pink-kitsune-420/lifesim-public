@@ -84,7 +84,7 @@ const FIRELIGHT: typeof PROP_GLOW = {
   'bar-counter': { r: 1.5, up: 0.9 },
 };
 export const glowOf = (p: Pick<PlacedProp, 'kind'>, plan: Pick<ScenePlan, 'kit'>) =>
-  PROP_GLOW[p.kind] ?? (plan.kit === 'medieval' ? FIRELIGHT[p.kind] : undefined);
+  PROP_GLOW[p.kind] ?? (plan.kit === 'medieval' || plan.kit === 'primitive' ? FIRELIGHT[p.kind] : undefined);
 
 export interface ScenePlanInput {
   kit?: WorldKitId | null;
@@ -147,6 +147,11 @@ const SALVAGED: Partial<Record<RoomTemplateKind, Partial<PropColors>>> = {
 };
 const KIT_COLORS: Record<WorldKitId, (kind: RoomTemplateKind) => Partial<PropColors> | undefined> = {
   medieval: (kind) => EARTHY[kind],
+  primitive: () => ({ wood: '#8c6b43', woodDark: '#5a3d24', fabric: '#a47e58' }),
+  industrial: () => ({ wood: '#6b4735', woodDark: '#3f2e26', fabric: '#7c2d12' }),
+  steampunk: () => ({ wood: '#8b5e34', woodDark: '#4a3525', fabric: '#155e75' }),
+  solarpunk: () => ({ wood: '#b48352', woodDark: '#805731', fabric: '#10b981' }),
+  arcane: () => ({ wood: '#4b4e6d', woodDark: '#2e2b52', fabric: '#6d28d9' }),
   'sci-fi': () => METAL,
   ruined: (kind) => ({ wood: '#957250', woodDark: '#5d4736', ...SALVAGED[kind] }),
   station: () => METAL,
@@ -373,6 +378,10 @@ export function buildScenePlan(input: ScenePlanInput): ScenePlan {
           add(templateKind === 'sewer' ? 'sewer-ledge' : 'flat-rock', s.x, s.z - 0.1, 1.2, 0.75, { ...o, solid: false });
           break;
         }
+        if (kit === 'primitive') {
+          add('stool', s.x, s.z - 0.1, 0.42, 0.42, { ...o, solid: false });
+          break;
+        }
         if (below) for (const f of [0.32, 0.68]) add('lantern', minX + W * f, minZ, 0.24, 0.3, { y: 1.45, solid: false, wall: 'back' });
         if (templateKind === 'loft')
           for (const f of [0.12, 0.5, 0.9]) add('arrow-slit', minX + W * f, minZ, 0.5, 0.05, { y: 1.05, solid: false, wall: 'back' });
@@ -386,7 +395,7 @@ export function buildScenePlan(input: ScenePlanInput): ScenePlan {
         });
         break;
       case 'bed':
-        add('bed', s.x, minZ + 1.05, 1.5, 2, { ...o, solid: false });
+        add(kit === 'primitive' ? 'straw-bed' : 'bed', s.x, minZ + 1.05, 1.5, kit === 'primitive' ? 0.85 : 2, { ...o, solid: false });
         break;
     }
   }
@@ -479,18 +488,35 @@ export function buildScenePlan(input: ScenePlanInput): ScenePlan {
     side('cabinet', 'left', 0.7, 1.1, 0.42);
     side('locker', 'right', 0.66, 1.2, 0.45);
   } else if (templateKind === 'living') {
-    side('tv', 'left', 0.42, 1.4, 0.4);
-    back('bookcase', 0.72, 1.1, 0.32) ?? back('bookcase', 0.8, 0.8, 0.32);
-    back('floor-lamp', 0.17, 0.3, 0.3);
-    fit('coffee-table', minX + W * 0.5, minZ + D * 0.62, 1, 0.55);
-    if (homely) starterTable();
+    if (kit === 'primitive') {
+      fitNear('brazier-lit', minX + W * 0.5, minZ + D * 0.52, 0.72, 0.72) ?? add('brazier-lit', minX + W * 0.5, minZ + D * 0.52, 0.72, 0.72);
+      back('barrels', 0.2, 0.9, 0.6);
+      back('crates', 0.8, 0.9, 0.6);
+      fit('stool', minX + W * 0.34, minZ + D * 0.62, 0.4, 0.4, { solid: false });
+      fit('stool', minX + W * 0.66, minZ + D * 0.62, 0.4, 0.4, { solid: false });
+    } else {
+      side('tv', 'left', 0.42, 1.4, 0.4);
+      back('bookcase', 0.72, 1.1, 0.32) ?? back('bookcase', 0.8, 0.8, 0.32);
+      back('floor-lamp', 0.17, 0.3, 0.3);
+      fit('coffee-table', minX + W * 0.5, minZ + D * 0.62, 1, 0.55);
+      if (homely) starterTable();
+    }
   } else if (templateKind === 'bedroom') {
-    const bed = props.find((p) => p.kind === 'bed');
-    if (bed) fit('nightstand', bed.x - bed.w / 2 - 0.3, backZ(0.4), 0.44, 0.4);
-    back('wardrobe', 0.34, 1.2, 0.56) ?? side('wardrobe', 'left', 0.62, 1.2, 0.56);
-    back('bookcase', 0.5, 0.8, 0.32);
+    if (kit === 'primitive') {
+      fit('straw-bed', minX + W * 0.34, backZ(0.85), 1.6, 0.85);
+      back('barrels', 0.78, 0.9, 0.6);
+      fit('brazier-lit', minX + W * 0.65, minZ + D * 0.64, 0.6, 0.6);
+    } else {
+      const bed = props.find((p) => p.kind === 'bed');
+      if (bed) fit('nightstand', bed.x - bed.w / 2 - 0.3, backZ(0.4), 0.44, 0.4);
+      back('wardrobe', 0.34, 1.2, 0.56) ?? side('wardrobe', 'left', 0.62, 1.2, 0.56);
+      back('bookcase', 0.5, 0.8, 0.32);
+    }
   } else if (templateKind === 'bathroom') {
-    if (k === 'locker') {
+    if (kit === 'primitive') {
+      side('bath', 'left', 0.5, 1.4, 0.72);
+      back('barrels', 0.78, 0.8, 0.6);
+    } else if (k === 'locker') {
       back('locker', 0.72, 1.9, 0.45);
       side('locker', 'right', 0.6, 1.5, 0.45);
       fit('bench', minX + W * 0.5, minZ + D * 0.6, 1.5, 0.45);
@@ -624,6 +650,7 @@ export function buildScenePlan(input: ScenePlanInput): ScenePlan {
   // Connected indoor water supply headers (cold/hot copper), combi-boiler, and drain-backup marker.
   if (
     kit !== 'medieval' &&
+    kit !== 'primitive' &&
     !place.tags.includes('no-pipes') &&
     (templateKind === 'kitchen' || templateKind === 'bathroom' || room.kind === 'laundry')
   ) {
@@ -688,9 +715,11 @@ export function buildScenePlan(input: ScenePlanInput): ScenePlan {
         );
     const isSciFi = kit === 'sci-fi' || kit === 'station';
     const isMedieval = kit === 'medieval';
+    const isPrimitive = kit === 'primitive';
     const isRuined = kit === 'ruined';
     const wantHearth =
       !isSciFi &&
+      !isPrimitive &&
       ((templateKind === 'living' && (place.kind === 'home' || isMedieval || isRuined)) ||
         templateKind === 'hall' ||
         (templateKind === 'kitchen' && isMedieval) ||
@@ -733,7 +762,7 @@ export function buildScenePlan(input: ScenePlanInput): ScenePlan {
         const rx = minX + W * 0.86;
         add('env-climate', rx, minZ + 0.07, 0.46, 0.1, { y: 1.15, solid: false, wall: 'back', stationId: 'climate:thermostat' });
       }
-    } else if (!isMedieval && !isRuined && !place.tags.includes('no-pipes')) {
+    } else if (!isMedieval && !isPrimitive && !isRuined && !place.tags.includes('no-pipes')) {
       const rx = clearWallX([0.82, 0.18, 0.72, 0.28, 0.5], 0.7);
       if (rx !== undefined && templateKind !== 'bathroom') {
         add('radiator', rx, minZ + 0.1, Math.min(1.1, W * 0.24), 0.16, { y: 0.14, solid: false, wall: 'back' });

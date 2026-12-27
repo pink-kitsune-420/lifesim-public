@@ -21,10 +21,12 @@ import {
   NEEDS,
   pickTraits,
   routineSpot,
+  WORLD_PROFILE_FLAG,
   type BackgroundDef,
   type Budget,
   type Ground,
   type VoiceSheet,
+  type WorldProfileOverride,
 } from '@lifesim/mod-core-life';
 import { AXES, initialAgendas, type WantDef } from '@lifesim/mod-social';
 import type { JobDef, PayrollRule } from '@lifesim/mod-work';
@@ -78,6 +80,8 @@ export interface EraPackBootstrap {
   ports?: readonly { id: string; label: string; district: string; stop: string; arriving?: string }[];
   /** Optional spell teachers / books registered only when `api.isLoaded('magic')`. */
   spellTeachers?: readonly { id: string; who?: string; place?: string; label?: string; spells: readonly string[]; fee: number; says?: string }[];
+  /** Optional explicit WorldProfile override (palette, screen style, soundscape, vocabulary). */
+  worldProfile?: WorldProfileOverride;
   /** Gas network registered only when `api.isLoaded('power')`. */
   gasNet?: {
     id: string;
@@ -172,6 +176,7 @@ export function setupEraWorld(spec: EraPackBootstrap) {
     const t0 = hm(spec.startHour);
     game.emit('time.advance', { to: t0 });
     if (spec.worldKit) game.emit('flag.set', { key: 'worldKit', value: spec.worldKit });
+    if (spec.worldProfile) game.emit('flag.set', { key: WORLD_PROFILE_FLAG, value: structuredClone(spec.worldProfile) as never });
     game.emit('flag.set', { key: 'techAge', value: spec.techAge });
     if (spec.techTimeline) game.emit('flag.set', { key: 'techTimeline', value: spec.techTimeline });
     if (spec.techTracks) game.emit('flag.set', { key: 'techTracks', value: structuredClone(spec.techTracks) });

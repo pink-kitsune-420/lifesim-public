@@ -491,8 +491,58 @@ const FEY_LOOK: Look = {
   floorAccentHex: '#395050',
   floor: 'boards',
 };
+const PRIMITIVE_LOOK: Look = {
+  wallHex: '#bda07e',
+  trimHex: '#4f3822',
+  ceilingHex: '#634930',
+  floorHex: '#7c6244',
+  floorAccentHex: '#6a5237',
+  finish: 'stone',
+  floor: 'mats',
+};
+const INDUSTRIAL_LOOK: Look = {
+  wallHex: '#8d6452',
+  trimHex: '#2f2926',
+  ceilingHex: '#433833',
+  floorHex: '#5b4e44',
+  floorAccentHex: '#4a3f37',
+  finish: 'stone',
+  floor: 'boards',
+};
+const STEAMPUNK_LOOK: Look = {
+  wallHex: '#a38060',
+  trimHex: '#854d0e',
+  ceilingHex: '#4a3525',
+  floorHex: '#624833',
+  floorAccentHex: '#4f3a29',
+  finish: 'stone',
+  floor: 'boards',
+};
+const SOLARPUNK_LOOK: Look = {
+  wallHex: '#ecfdf5',
+  trimHex: '#047857',
+  ceilingHex: '#f0fdf4',
+  floorHex: '#c7d9b7',
+  floorAccentHex: '#a7c499',
+  floor: 'tiles',
+};
+const ARCANE_LOOK: Look = {
+  wallHex: '#3b3766',
+  trimHex: '#ca8a04',
+  ceilingHex: '#2e2b52',
+  floorHex: '#4b4e6d',
+  floorAccentHex: '#393b55',
+  finish: 'stone',
+  floor: 'flags',
+};
+
 const KIT_LOOKS: Record<WorldKitId, { rooms: Partial<Record<RoomTemplateKind, Look>>; usual: Look }> = {
   medieval: { rooms: MEDIEVAL, usual: COTTAGE },
+  primitive: { rooms: {}, usual: PRIMITIVE_LOOK },
+  industrial: { rooms: {}, usual: INDUSTRIAL_LOOK },
+  steampunk: { rooms: {}, usual: STEAMPUNK_LOOK },
+  solarpunk: { rooms: {}, usual: SOLARPUNK_LOOK },
+  arcane: { rooms: {}, usual: ARCANE_LOOK },
   'sci-fi': { rooms: SCI_FI, usual: PANELS },
   ruined: { rooms: RUINED, usual: PATCHED },
   station: { rooms: SCI_FI, usual: PANELS },

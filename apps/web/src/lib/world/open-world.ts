@@ -106,13 +106,14 @@ import {
 } from '@lifesim/bundled';
 import type { World } from '@lifesim/engine';
 import { CAR_COLORS } from './street-traffic';
-import { hashText, DEFAULT_PROP_COLORS, buildProp, seededRandom, shade, turnParts, type PropKind, type PropPart } from './prop-parts';
+import { hashText, DEFAULT_PROP_COLORS, box, buildProp, cyl, seededRandom, shade, turnParts, type PropKind, type PropPart } from './prop-parts';
 import { buildCaveMouth, buildCrag, buildRuinWall, buildStandingStone, CAVE, mountainGround, TREE_LINE, upMountain } from './wild-things';
 import { buildCraft, buildCrystalSpire, buildGrownHouse, buildOutpostDome } from './space-props';
 import { launchAnim } from './launch-anim.svelte';
 import { padRocketSpecFor, rocketPadAssemblyParts, type RocketPadSpec } from './rocket-props';
 import { buildScrapGate, buildScrapWall, buildWatchtower, buildWornBuilding } from './ruined-buildings';
 import { buildFutureBuilding, FUTURE_PLACES, FUTURE_SHOP } from './future-buildings';
+import { buildArcaneBuilding, buildIndustrialBuilding, buildPrimitiveHut, buildSolarpunkBuilding } from './era-buildings';
 import { buildBarn, buildGateArch, buildMedievalHouse, buildMedievalPlace, buildTower, buildTownWall, GATE_OPENING } from './medieval-buildings';
 import type { ChunkCoord, ChunkStreamer, WorldAABB, WorldVec3 } from './world-interfaces';
 
@@ -420,6 +421,9 @@ const GRASS_CITY = '#a9b89a';
 const DECK = '#87939b';
 /** A road of the same shape, wet and dark, with its lines lit. */
 const laterRoad = (kind: RoadKind): RoadKind => ({ ...kind, surface: '#3d4653', side: '#76828f', ...(kind.line ? { line: '#46d3ff' } : {}) });
+const industrialRoad = (kind: RoadKind): RoadKind => ({ ...kind, surface: '#524b45', side: '#7b7167', ...(kind.line ? { line: '#8e857a' } : {}) });
+const solarpunkRoad = (kind: RoadKind): RoadKind => ({ ...kind, surface: '#5a6b65', side: '#b8cbb0', ...(kind.line ? { line: '#f0fdf4' } : {}) });
+const arcaneRoad = (kind: RoadKind): RoadKind => ({ ...kind, surface: '#8f8b9c', side: '#cbc5b8', ...(kind.line ? { line: '#67e8f9' } : {}) });
 /** One nobody has mended for months: pale, cracked, its lines worn off. */
 const wornRoad = (kind: RoadKind): RoadKind => ({ ...kind, surface: '#74757a', side: '#a5a294', ...(kind.line ? { line: '#a19d8e' } : {}) });
 const ZEBRA = '#f3efe4';
@@ -1108,6 +1112,11 @@ export function buildOutdoorChunk(
   // Layers lie about a centimetre apart, or they would flicker through each other in 3D.
   const [mx, mz] = at(256, 256);
   const old = chunk.kit === 'medieval';
+  const primitive = chunk.kit === 'primitive';
+  const industrial = chunk.kit === 'industrial';
+  const steampunk = chunk.kit === 'steampunk';
+  const solarpunk = chunk.kit === 'solarpunk';
+  const arcaneKit = chunk.kit === 'arcane';
   const station = chunk.kit === 'station';
   const later = chunk.kit === 'sci-fi' || station;
   const alien = chunk.kit === 'otherworld';
@@ -1143,13 +1152,21 @@ export function buildOutdoorChunk(
               ? (chunk.land?.grass ?? '#a95b3c')
               : fey
                 ? (chunk.land?.grass ?? '#355c58')
-                : chunk.curated && !old && !chunk.field
+                : chunk.curated && !old && !primitive && !chunk.field
                   ? later
                     ? DECK
                     : ruined
                       ? '#8fa06f'
-                      : GRASS_CITY
-                  : GRASS,
+                      : industrial || steampunk
+                        ? '#736c63'
+                        : solarpunk
+                          ? '#6fa656'
+                          : arcaneKit
+                            ? '#bdb7a8'
+                            : GRASS_CITY
+                  : primitive
+                    ? '#6f8a4b'
+                    : GRASS,
       ),
     );
 
@@ -1538,8 +1555,17 @@ export function buildOutdoorChunk(
 
   // Roads: pavement or verge below, then the driven part, then paint.
   const { runs: laid, junctions } = roadsOf(chunk);
-  const runs = (later && !station) || ruined ? laid.map((r) => ({ ...r, kind: (later ? laterRoad : wornRoad)(r.kind) })) : laid;
-  const painted = later ? '#bdeeff' : ruined ? '#a9a79c' : ZEBRA;
+  const runs =
+    (later && !station) || ruined
+      ? laid.map((r) => ({ ...r, kind: (later ? laterRoad : wornRoad)(r.kind) }))
+      : industrial || steampunk
+        ? laid.map((r) => ({ ...r, kind: industrialRoad(r.kind) }))
+        : solarpunk
+          ? laid.map((r) => ({ ...r, kind: solarpunkRoad(r.kind) }))
+          : arcaneKit
+            ? laid.map((r) => ({ ...r, kind: arcaneRoad(r.kind) }))
+            : laid;
+  const painted = later ? '#bdeeff' : ruined ? '#a9a79c' : solarpunk ? '#d1fae5' : arcaneKit ? '#67e8f9' : ZEBRA;
   const strip = (r: (typeof runs)[number], from: number, to: number, off: number, width: number, y: number, c: string) => {
     const { x, z } = onRoad(r, (from + to) / 2, off);
     ground.push(r.axis === 'x' ? slab(x, z, to - from, width, y, c) : slab(x, z, width, to - from, y, c));
@@ -1592,8 +1618,9 @@ export function buildOutdoorChunk(
         poly(0.047, r.kind.side, area > 0 ? wedge : wedge.reverse());
       }
     }
-  // Zebra crossings wherever an avenue meets another road.
+  // Zebra crossings wherever an avenue meets another road (skip on industrial, steampunk, and arcane streets).
   for (const j of junctions) {
+    if (industrial || steampunk || arcaneKit) break;
     if (!(j.across.city && j.down.city && (j.across.main || j.down.main))) continue;
     for (const [on, axis, line, box, dir, kind] of [
       [j.arms.e, 'x', j.z, j.x + j.hx, 1, j.across],
@@ -1658,27 +1685,35 @@ export function buildOutdoorChunk(
         ? buildCrystalSpire(w, d, Math.min(2, style.floors), seededRandom(seed), !!named, chunk.land)
         : barren || chunk.land?.builds === 'domes'
           ? buildOutpostDome(w, d, seededRandom(seed), !!named, chunk.land)
-          : later || outpost
-            ? buildFutureBuilding(
-                w,
-                d,
-                {
-                  ...(FUTURE_PLACES[kind ?? ''] ?? (named ? FUTURE_SHOP : { floors: style.floors + 2 })),
-                  ...(style.floors === 1 || outpost ? { floors: 1 } : station ? { floors: Math.min(3, style.floors) } : {}),
-                  ...(station || outpost ? { shell: shade(STATION_SHELLS[seed % 3]!, 0) } : {}),
-                },
-                seed,
-                !!named,
-              )
-            : ruined
-              ? buildWornBuilding(w, d, style, seed, !!named, tended)
-              : alien
-                ? buildGrownHouse(w, d, Math.min(2, style.floors), seededRandom(seed), !!named, shop, chunk.land)
-                : buildFacade(w, d, style, seed, !!named);
-    if (!later && !outpost && !offworld && !old && !deck && !chunk.works) {
+          : primitive
+            ? buildPrimitiveHut(w, d, seed, !!named)
+            : industrial || steampunk
+              ? buildIndustrialBuilding(w, d, style.floors, seed, steampunk ? 'steampunk' : 'industrial', !!named)
+              : solarpunk
+                ? buildSolarpunkBuilding(w, d, style.floors, seed, !!named)
+                : arcaneKit
+                  ? buildArcaneBuilding(w, d, style.floors, seed, !!named)
+                  : later || outpost
+                    ? buildFutureBuilding(
+                        w,
+                        d,
+                        {
+                          ...(FUTURE_PLACES[kind ?? ''] ?? (named ? FUTURE_SHOP : { floors: style.floors + 2 })),
+                          ...(style.floors === 1 || outpost ? { floors: 1 } : station ? { floors: Math.min(3, style.floors) } : {}),
+                          ...(station || outpost ? { shell: shade(STATION_SHELLS[seed % 3]!, 0) } : {}),
+                        },
+                        seed,
+                        !!named,
+                      )
+                    : ruined
+                      ? buildWornBuilding(w, d, style, seed, !!named, tended)
+                      : alien
+                        ? buildGrownHouse(w, d, Math.min(2, style.floors), seededRandom(seed), !!named, shop, chunk.land)
+                        : buildFacade(w, d, style, seed, !!named);
+    if (!later && !outpost && !offworld && !old && !primitive && !solarpunk && !arcaneKit && !deck && !chunk.works) {
       built.push(...buildingDrainageParts(w, d, style.floors * 3.1, !!pipes?.net?.sewage));
       const hasChimney = named ? kind === 'home' || ruined : style.floors <= 2 || !!ruined;
-      const hasAc = !ruined && !old && !!named && kind !== 'park' && kind !== 'quay';
+      const hasAc = !ruined && !old && !industrial && !steampunk && !!named && kind !== 'park' && kind !== 'quay';
       const climate = buildingClimateParts(w, d, style.floors * 3.1, hasChimney, hasAc);
       built.push(...climate.parts);
       if (climate.chimneyTop) {
@@ -1737,12 +1772,15 @@ export function buildOutdoorChunk(
       openAir,
       ...(openAir ? { area: { minX: x - w / 2, maxX: x + w / 2, minZ: z - d / 2, maxZ: z + d / 2 } } : {}),
     });
-    if (old) {
+    if (old || primitive) {
       const named = { placeId: pl.placeId, label: pl.name };
       if (!openAir) {
-        const built = buildMedievalPlace(pl.kind, w, d, chunk.seed + objects.length * 53);
+        const built = primitive
+          ? buildPrimitiveHut(w, d, chunk.seed + objects.length * 53, true)
+          : buildMedievalPlace(pl.kind, w, d, chunk.seed + objects.length * 53);
         standBuilding(`${chunk.key}:plot:${pl.placeId}`, x, z, w, d, built, pl.front, named);
-        if (pl.kind === 'pub') put('barrels', x - w * 0.36, z + sign * (d / 2 + 0.9), 1.1, 0.7);
+        if (primitive) put('wood-pile', x + w * 0.36, z + sign * (d / 2 + 0.8), 1.4, 0.6);
+        else if (pl.kind === 'pub') put('barrels', x - w * 0.36, z + sign * (d / 2 + 0.9), 1.1, 0.7);
         else if (pl.kind === 'mill') put('cart', x - w * 0.5 - 1.6, z + d * 0.2, 1.6, 3);
         else if (pl.kind === 'stable') put('hay', x + w * 0.38, z + sign * (d / 2 + 0.9), 1.4, 0.9);
         else if (pl.kind === 'home') put('wood-pile', x + w * 0.36, z + sign * (d / 2 + 0.6), 1.8, 0.6);
@@ -1750,7 +1788,12 @@ export function buildOutdoorChunk(
         ground.push(slab(x, z, w, d, 0.004, '#8fba74'));
         put('oak', x - w * 0.2, z + d * 0.1, 0.9, 0.9);
         for (const f of [-0.42, 0.42]) put('birch', x + w * f, z + d * 0.38, 0.7, 0.7);
-        for (const f of [-0.02, 0.2]) put('bench', x + w * f, z - d * 0.14, 1.8, 0.5);
+        if (primitive) {
+          put('campfire', x, z - d * 0.14, 1.1, 1.1);
+          put('wood-pile', x + w * 0.22, z - d * 0.14, 1.4, 0.6);
+        } else {
+          for (const f of [-0.02, 0.2]) put('bench', x + w * f, z - d * 0.14, 1.8, 0.5);
+        }
         for (let i = 0; i < 16; i++) put('flowers', x + (rnd() - 0.5) * w * 0.94, z + (rnd() - 0.2) * d * 0.7, 0.8, 0.7, { solid: false });
       } else if (pl.kind === 'farm') {
         ground.push(slab(x, z, w, d, 0.004, '#b7a276'), slab(x + w * 0.2, z + d * 0.16, w * 0.52, d * 0.54, 0.012, '#94723f'));
@@ -1925,9 +1968,17 @@ export function buildOutdoorChunk(
   }
   chunk.infill.forEach((b, i) => {
     const [x, z] = at(b.x, b.y);
-    if (old) {
+    if (old || primitive) {
       const [w, d] = [b.w * U, b.h * U];
-      standBuilding(`${chunk.key}:infill:${i}`, x, z, w, d, buildMedievalHouse(w, d, b.floors, chunk.seed + i * 53), b.front);
+      standBuilding(
+        `${chunk.key}:infill:${i}`,
+        x,
+        z,
+        w,
+        d,
+        primitive ? buildPrimitiveHut(w, d, chunk.seed + i * 53, false) : buildMedievalHouse(w, d, b.floors, chunk.seed + i * 53),
+        b.front,
+      );
       return;
     }
     const wall = INFILL_WALLS[Math.floor(rnd() * INFILL_WALLS.length)]!;
@@ -1962,7 +2013,16 @@ export function buildOutdoorChunk(
       !objects.some((o) => o.solid && Math.abs(o.x - x) < o.w / 2 + 0.9 && Math.abs(o.z - z) < o.d / 2 + 0.9) &&
       !doors.some((q) => !q.openAir && Math.abs(q.x - x) < 1.6 && Math.abs(q.z - z) < 1.8);
     if (old) dressOldStreets(chunk, runs, water, doors, at, put, free, rnd);
-    else if (ruined) dressRuinedStreets(chunk, runs, doors, at, put, free, rnd, tendedAt, ground);
+    else if (primitive) {
+      // Natural Neolithic camp foliage & stacked firewood — zero modern lamps, curbs, bins, or cars.
+      for (let i = 0; i < 36; i++) {
+        const [tx, tz] = at(24 + rnd() * 464, 24 + rnd() * 464);
+        if (!free(tx, tz)) continue;
+        if (i % 4 === 0) put(i % 8 === 0 ? 'oak' : 'birch', tx, tz, 0.8, 0.8);
+        else if (i % 9 === 0) put('wood-pile', tx, tz, 1.3, 0.6);
+        else put(i % 3 === 0 ? 'flowers' : 'grass', tx, tz, 0.9, 0.5, { solid: false });
+      }
+    } else if (ruined) dressRuinedStreets(chunk, runs, doors, at, put, free, rnd, tendedAt, ground);
     else if (barren) {
       // Sparse regolith rocks & shallow craters outside the landing pad — zero modern street furniture.
       for (let i = 0; i < 14; i++) {
@@ -1985,6 +2045,11 @@ export function buildOutdoorChunk(
         for (const span of r.spans) {
           if (!r.kind.city) continue;
           const kerb = carriageWidth(r.kind) / 2 + 0.5;
+          // Solarpunk dedicated green-painted bicycle lanes along both kerbs.
+          if (solarpunk) {
+            const laneOff = carriageWidth(r.kind) / 2 - 0.85;
+            for (const side of [-1, 1]) strip(r, span.from, span.to, side * laneOff, 1.25, 0.013, '#2f9e66');
+          }
           // Lamps and trees stand opposite each other all the way down, with a bench or bin now and then.
           const n = Math.floor((span.to - span.from - 9) / 8);
           for (let i = 0; i <= n; i++)
@@ -1992,13 +2057,92 @@ export function buildOutdoorChunk(
               const { x, z } = onRoad(r, (span.from + span.to) / 2 + (i - n / 2) * 8, side * kerb);
               if (!free(x, z)) continue;
               const pick = (i + (side > 0 ? 1 : 0)) % 2;
-              if (pick === 0) put('street-lamp', x, z, 0.3, 0.3);
-              else if (rnd() < (r.kind.main ? 0.8 : 0.5)) {
-                ground.push(slab(x, z, 1, 1, 0.014, '#8a7d63'));
+              if (pick === 0) {
+                if (industrial || steampunk) {
+                  const gParts: PropPart[] = [
+                    cyl(0, 0, 0, 0.1, 3.1, steampunk ? '#854d0e' : '#27272a', 0.6),
+                    cyl(0, 3.05, 0, 0.21, 0.46, '#fde68a', 0.9, true),
+                    cyl(0, 3.48, 0, 0.25, 0.14, '#27272a', 0.3),
+                  ];
+                  objects.push({
+                    id: `${chunk.key}:gaslamp:${objects.length}`,
+                    kind: 'street-lamp',
+                    x,
+                    y: 0,
+                    z,
+                    w: 0.42,
+                    d: 0.42,
+                    h: 3.6,
+                    parts: gParts,
+                    solid: true,
+                  });
+                } else if (arcaneKit) {
+                  const aParts: PropPart[] = [
+                    cyl(0, 0, 0, 0.14, 2.9, '#d9d4c7', 0.7),
+                    cyl(0, 2.9, 0, 0.18, 0.7, '#38bdf8', 0.2, true),
+                    cyl(0, 2.82, 0, 0.22, 0.12, '#ca8a04', 1),
+                  ];
+                  objects.push({
+                    id: `${chunk.key}:crystalpylon:${objects.length}`,
+                    kind: 'street-lamp',
+                    x,
+                    y: 0,
+                    z,
+                    w: 0.44,
+                    d: 0.44,
+                    h: 3.6,
+                    parts: aParts,
+                    solid: true,
+                  });
+                } else if (solarpunk) {
+                  const sParts: PropPart[] = [
+                    box(0, 0, 0, 0.24, 2.6, 0.24, '#92623a'),
+                    box(0, 2.6, 0, 0.9, 0.08, 0.65, '#1e3a5f'),
+                    box(0, 2.48, 0, 0.32, 0.12, 0.32, '#a7f3d0', true),
+                  ];
+                  objects.push({
+                    id: `${chunk.key}:solarlamp:${objects.length}`,
+                    kind: 'street-lamp',
+                    x,
+                    y: 0,
+                    z,
+                    w: 0.9,
+                    d: 0.65,
+                    h: 2.7,
+                    parts: sParts,
+                    solid: true,
+                  });
+                } else {
+                  put('street-lamp', x, z, 0.3, 0.3);
+                }
+              } else if (solarpunk && i % 4 === 1) {
+                // Roadside photovoltaic solar shade pergola
+                const spParts: PropPart[] = [
+                  box(-0.9, 0, 0, 0.16, 2.5, 0.16, '#92623a'),
+                  box(0.9, 0, 0, 0.16, 2.5, 0.16, '#92623a'),
+                  box(0, 2.5, 0, 2.4, 0.12, 1.5, '#e2e8f0'),
+                  box(0, 2.58, 0, 2.15, 0.08, 1.3, '#1e3a5f'),
+                ];
+                objects.push({
+                  id: `${chunk.key}:solarcanopy:${objects.length}`,
+                  kind: 'bench',
+                  x,
+                  y: 0,
+                  z,
+                  w: 2.4,
+                  d: 1.5,
+                  h: 2.66,
+                  parts: spParts,
+                  solid: false,
+                });
+              } else if (rnd() < (r.kind.main || solarpunk ? 0.8 : 0.5)) {
+                ground.push(slab(x, z, 1, 1, 0.014, solarpunk ? '#4b8d4d' : '#8a7d63'));
                 put('tree', x, z, 0.7, 0.7);
               } else if (rnd() > 0.5) put('bin', x, z, 0.5, 0.5);
               else put('bench', x, z, 1.6, 0.5, { turns: r.axis === 'x' ? (side > 0 ? 0 : 2) : side > 0 ? 3 : 1 });
             }
+          // Skip parked modern sedans on pre-car/steampunk/solarpunk/arcane streets.
+          if (industrial || steampunk || solarpunk || arcaneKit) continue;
           for (const s of stripsOf(r.kind)) {
             if (s.use !== 'parking') continue;
             for (let q = span.from + 9; q < span.to - 8; q += 6) {

@@ -16,6 +16,29 @@ import {
 } from '@lifesim/mod-core-life';
 import { hm, minuteOfDay, money, SLOTS, type ActionCtx, type Game, type Id, type ModDefinition, type Panel, type Place, owns } from '@lifesim/engine';
 
+export type VehicleEraTag = 'primitive' | 'medieval' | 'industrial' | 'steampunk' | 'vintage' | 'modern' | 'solarpunk' | 'arcane' | 'scifi';
+
+/** Resolve the active vehicle-shop era tag from the world's kit & techAge. */
+export function transportEraOf(game: Game): VehicleEraTag {
+  const kit = String(game.world.flags.worldKit ?? '').toLowerCase();
+  const age = String(game.world.flags.techAge ?? '').toLowerCase();
+  if (kit === 'primitive' || age === 'primitive') return 'primitive';
+  if (kit === 'medieval') return 'medieval';
+  if (kit === 'steampunk') return 'steampunk';
+  if (kit === 'solarpunk') return 'solarpunk';
+  if (kit === 'arcane') return 'arcane';
+  if (kit === 'industrial') return age === 'electric' ? 'vintage' : 'industrial';
+  if (age === 'digital') return 'vintage';
+  if (kit === 'sci-fi' || kit === 'station' || kit === 'lunar' || kit === 'martian') return 'scifi';
+  return 'modern';
+}
+
+/** True when `def` is period-authentic for the current world's vehicle era. */
+export function vehicleAllowedInEra(game: Game, def: Pick<VehicleDef, 'eras'>): boolean {
+  if (!def.eras || !def.eras.length) return true;
+  return def.eras.includes(transportEraOf(game));
+}
+
 /** A kind of vehicle you can own. */
 export interface VehicleDef {
   id: string;
@@ -32,6 +55,8 @@ export interface VehicleDef {
   needsSkill?: { stat: string; level: number; reason: string };
   /** It floats: left at a mooring or a shore, never on a street. */
   afloat?: boolean;
+  /** Restricts shop availability to matching world eras when provided. */
+  eras?: readonly VehicleEraTag[];
   description: string;
   /** Display & mechanical metadata for universal storefronts & garage panels. */
   speedKmh?: number;
@@ -304,8 +329,9 @@ export const transport: ModDefinition = {
       parks: true,
       speedKmh: 16,
       resaleRatio: 0.6,
+      eras: ['industrial', 'steampunk', 'vintage', 'modern', 'solarpunk'],
       cargo: { capacity: 4, maxSize: 'medium' },
-      description: 'A second-hand city bike with a rear rack basket, lock, and squeaky bell.',
+      description: 'A sturdy bicycle with a rear rack basket, lock, and bell.',
     });
     vehicles.add({
       id: 'ebike',
@@ -317,8 +343,23 @@ export const transport: ModDefinition = {
       speedKmh: 25,
       impressionBonus: 0.03,
       resaleRatio: 0.65,
+      eras: ['modern', 'solarpunk', 'scifi'],
       cargo: { capacity: 4, maxSize: 'medium' },
       description: 'Pedal-assist electric bike with rear pannier rack — flattens hills and cuts commute fatigue.',
+    });
+    vehicles.add({
+      id: 'cargo-ebike',
+      label: 'Solar Cargo E-Bike',
+      mode: 'ebike',
+      price: 680,
+      soldAt: 'bikes',
+      parks: true,
+      speedKmh: 26,
+      impressionBonus: 0.04,
+      resaleRatio: 0.7,
+      eras: ['solarpunk', 'modern'],
+      cargo: { capacity: 12, maxSize: 'large' },
+      description: 'Long-tail timber-and-alloy cargo e-bike topped with a trickle-charge solar canopy.',
     });
     vehicles.add({
       id: 'skateboard',
@@ -329,6 +370,7 @@ export const transport: ModDefinition = {
       parks: false,
       speedKmh: 12,
       resaleRatio: 0.55,
+      eras: ['vintage', 'modern', 'solarpunk'],
       description: 'A cruiser board. Fits under a café table.',
     });
     vehicles.add({
@@ -342,8 +384,72 @@ export const transport: ModDefinition = {
       speedKmh: 42,
       costPerKm: 0.07,
       resaleRatio: 0.65,
+      eras: ['vintage', 'modern'],
       cargo: { capacity: 3, maxSize: 'medium' },
       description: 'Zippy 50cc scooter with under-seat storage. Cheap on fuel and easy to park anywhere.',
+    });
+    vehicles.add({
+      id: 'horse-carriage',
+      label: 'Horse-Drawn Carriage',
+      mode: 'car',
+      price: 620,
+      soldAt: 'cars',
+      parks: true,
+      speedKmh: 18,
+      rainProtected: true,
+      costPerKm: 0.02,
+      resaleRatio: 0.6,
+      eras: ['medieval', 'industrial', 'steampunk', 'arcane'],
+      cargo: { capacity: 14, maxSize: 'bulky' },
+      description: 'Enclosed timber-and-iron carriage with spoked wheels and harnessed team.',
+    });
+    vehicles.add({
+      id: 'steam-wagon',
+      label: 'Steam Traction Wagon',
+      mode: 'car',
+      price: 1150,
+      soldAt: 'cars',
+      parks: true,
+      speedKmh: 24,
+      rainProtected: true,
+      costPerKm: 0.09,
+      resaleRatio: 0.62,
+      eras: ['industrial', 'steampunk'],
+      cargo: { capacity: 20, maxSize: 'bulky' },
+      description: 'Coal-fired boiler wagon with brass pressure valves and heavy spoked iron wheels.',
+    });
+    vehicles.add({
+      id: 'vintage-sedan',
+      label: 'Period Sedan',
+      mode: 'car',
+      price: 1950,
+      soldAt: 'cars',
+      parks: true,
+      needsLicence: true,
+      speedKmh: 46,
+      rainProtected: true,
+      costPerKm: 0.16,
+      impressionBonus: 0.05,
+      resaleRatio: 0.68,
+      eras: ['vintage'],
+      cargo: { capacity: 14, maxSize: 'bulky' },
+      description: 'Steel-fendered touring sedan with chrome bumpers and bench seating.',
+    });
+    vehicles.add({
+      id: 'solar-pod',
+      label: 'Solar Micro-EV Pod',
+      mode: 'car',
+      price: 2250,
+      soldAt: 'cars',
+      parks: true,
+      speedKmh: 48,
+      rainProtected: true,
+      costPerKm: 0.01,
+      impressionBonus: 0.08,
+      resaleRatio: 0.72,
+      eras: ['solarpunk', 'scifi'],
+      cargo: { capacity: 12, maxSize: 'large' },
+      description: 'Whisper-quiet two-seat electric pod with an integrated photovoltaic glass canopy.',
     });
     vehicles.add({
       id: 'car',
@@ -357,6 +463,7 @@ export const transport: ModDefinition = {
       rainProtected: true,
       costPerKm: 0.15,
       resaleRatio: 0.65,
+      eras: ['vintage', 'modern'],
       cargo: { capacity: 14, maxSize: 'bulky' },
       description: 'A used hatchback with a roomy boot, 140,000 km, one previous owner who smoked.',
     });
@@ -373,6 +480,7 @@ export const transport: ModDefinition = {
       costPerKm: 0.14,
       impressionBonus: 0.06,
       resaleRatio: 0.7,
+      eras: ['vintage', 'modern'],
       cargo: { capacity: 18, maxSize: 'bulky' },
       description: 'Clean, well-kept hatchback with heated seats and fold-flat trunk for furniture & big hauls.',
     });
@@ -575,7 +683,7 @@ export const transport: ModDefinition = {
         const cats = ctx.place.tags.filter((t) => t.startsWith('vehicles:')).map((t) => t.slice(9));
         return vehicles
           .all()
-          .filter((v) => cats.includes(v.soldAt))
+          .filter((v) => cats.includes(v.soldAt) && vehicleAllowedInEra(ctx.game, v))
           .map((v) => ({ key: v.id, label: `Buy a ${v.label.toLowerCase()} (${money(v.price)})`, description: v.description }));
       },
       available(ctx) {

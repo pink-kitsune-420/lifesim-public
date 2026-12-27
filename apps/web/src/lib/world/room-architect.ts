@@ -318,7 +318,8 @@ export function buildArchitecturalRoom(opts: {
     zone.plan?.kit === 'otherworld' ||
     zone.plan?.kit === 'lunar' ||
     zone.plan?.kit === 'martian' ||
-    zone.plan?.kit === 'fey';
+    zone.plan?.kit === 'fey' ||
+    zone.plan?.kit === 'primitive';
   const panes = offworld ? props.filter((p) => p.kind === 'window' && p.wall === 'back') : [];
   let view: { ctx: CanvasRenderingContext2D; map: THREE.CanvasTexture; material: THREE.Material; key: string } | null = null;
   const showSky = (sky: HeavenlySky) => {
@@ -470,12 +471,15 @@ export function buildArchitecturalRoom(opts: {
     }
   };
   const tvProps = props.filter((q) => q.kind === 'tv');
-  for (const p of tvProps) {
-    const sw = Math.max(0.55, Math.min(p.w * 0.86, 1.15) - 0.06);
-    mountScreenUnit(p.x, p.y + 0.83, p.z, (p.turns ?? 0) * (Math.PI / 2), sw, 0.56);
-  }
-  if (tvProps.length === 0 && !theme.isOutdoor && ['living', 'bedroom', 'bar', 'cafe', 'hall', 'lounge'].includes(templateKind)) {
-    mountScreenUnit(midX, 1.38, b.minZ + 0.05, 0, Math.min(1.25, Math.max(0.75, w * 0.34)), 0.68);
+  const allowScreens = zone.plan?.kit !== 'primitive';
+  if (allowScreens) {
+    for (const p of tvProps) {
+      const sw = Math.max(0.55, Math.min(p.w * 0.86, 1.15) - 0.06);
+      mountScreenUnit(p.x, p.y + 0.83, p.z, (p.turns ?? 0) * (Math.PI / 2), sw, 0.56);
+    }
+    if (tvProps.length === 0 && !theme.isOutdoor && ['living', 'bedroom', 'bar', 'cafe', 'hall', 'lounge'].includes(templateKind)) {
+      mountScreenUnit(midX, 1.38, b.minZ + 0.05, 0, Math.min(1.25, Math.max(0.75, w * 0.34)), 0.68);
+    }
   }
   if (tvFrameGroup.children.length > 0) group.add(tvFrameGroup);
   let currentScreenMap: THREE.Texture | null = null;

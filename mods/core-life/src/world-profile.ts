@@ -326,11 +326,14 @@ function eraFromKitText(text: string): WorldEraFamily | null {
   const tag = text.toLowerCase();
   if (!tag.trim()) return null;
   if (/\b(fey|arcane|magic|myth|fantasy|highspire|glimmer|glade)\b/.test(tag)) return 'arcane';
-  if (/\b(station|lunar|martian|otherworld|sci-?fi|space|future|orbit|colony|cyber|starfaring|automated|sunreach|farlight)\b/.test(tag)) {
+  if (/\b(solarpunk|sunreach)\b/.test(tag)) return 'modern';
+  if (/\b(station|lunar|martian|otherworld|sci-?fi|space|future|orbit|colony|cyber|starfaring|automated|farlight)\b/.test(tag)) {
     return 'scifi';
   }
   if (/\b(medieval|feudal|ancient|primitive|ruined|aldermere|shire|castle|village|stone-hearth)\b/.test(tag)) return 'medieval';
-  if (/\b(steam|industrial|victorian|gaslight|brass|ironbridge|new-foundry|electric|188\d|189\d|190\d|191\d)\b/.test(tag)) return 'industrial';
+  if (/\b(steam|steampunk|industrial|victorian|gaslight|brass|ironbridge|new-foundry|electric|188\d|189\d|190\d|191\d)\b/.test(tag)) {
+    return 'industrial';
+  }
   return null;
 }
 

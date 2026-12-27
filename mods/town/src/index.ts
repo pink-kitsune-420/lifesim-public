@@ -252,7 +252,20 @@ export const town: ModDefinition = {
     scenes: '^0.1.0',
   },
   // Two settings define the same skills and shop items; pick one world at a time.
-  conflicts: ['city'],
+  conflicts: [
+    'city',
+    'aldermere',
+    'wrenfield',
+    'farlight',
+    'stone-hearth',
+    'ironbridge',
+    'new-foundry',
+    'oakridge',
+    'brassworks',
+    'sunreach',
+    'highspire',
+    'glimmerfell',
+  ],
   tags: ['setting', 'modern', 'small-town', 'coastal'],
   setup(api) {
     if (api.isLoaded('scenes')) api.registry<ArtBible>('art-bibles').add(ART_BIBLE);

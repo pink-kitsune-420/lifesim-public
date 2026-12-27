@@ -11,7 +11,22 @@ import { RUINED } from './ruined-kit';
 import { FEY, LUNAR, MARTIAN, OTHERWORLD, STATION } from './space-kits';
 import type { ChunkInfillBuilding, ChunkLandmark, ChunkRoadSegment } from './world-map-chunks';
 
-export type WorldKitId = 'medieval' | 'sci-fi' | 'ruined' | 'station' | 'otherworld' | 'lunar' | 'martian' | 'fey';
+export type WorldKitId =
+  | 'medieval'
+  | 'primitive'
+  | 'industrial'
+  | 'steampunk'
+  | 'solarpunk'
+  | 'arcane'
+  | 'sci-fi'
+  | 'ruined'
+  | 'station'
+  | 'otherworld'
+  | 'lunar'
+  | 'martian'
+  | 'fey';
+
+export type TrafficMode = 'none' | 'modern' | 'vintage' | 'steam-carriage' | 'steampunk' | 'solarpunk' | 'medieval-cart' | 'arcane' | 'scifi';
 
 /** A line houses stand along: their fronts are at `base`, between the `spans`. */
 export interface BuildingRow {
@@ -49,8 +64,10 @@ export interface DistrictPlan {
 export interface WorldKit {
   id: WorldKitId;
   label: string;
-  /** Cars on the roads. */
+  /** Cars or period movers on the roads. */
   traffic: boolean;
+  /** Era-specific street traffic style. */
+  trafficMode?: TrafficMode;
 }
 /** One that lays its towns out by plans of its own, instead of the usual grid of a city. */
 export interface PlannedKit extends WorldKit {
@@ -326,19 +343,82 @@ const village = (): DistrictPlan => ({
   house: { w: [25, 32], h: [18, 22], floors: [1, 1], gap: [12, 30], setback: 11 },
 });
 
+const primitiveCamp = (): DistrictPlan => ({
+  open: { n: true, e: true, s: true, w: true },
+  roads: [ew('cart-track', 256, 0, 512, 'River Trail'), ns('cart-track', 256, 0, 512)],
+  rows: [
+    {
+      base: 224,
+      front: 'south',
+      spans: [
+        [72, 224],
+        [288, 440],
+      ],
+    },
+    {
+      base: 288,
+      front: 'north',
+      spans: [
+        [72, 224],
+        [288, 440],
+      ],
+    },
+    {
+      base: 136,
+      front: 'south',
+      spans: [[110, 400]],
+      houses: true,
+    },
+    {
+      base: 382,
+      front: 'north',
+      spans: [[110, 400]],
+      houses: true,
+    },
+  ],
+  kept: {
+    park: { x: 256, y: 256, w: 68, h: 68, front: 'north' },
+    camp: { x: 356, y: 184, w: 56, h: 44, front: 'south' },
+  },
+  clear: [{ x: 256, y: 256, w: 72, h: 72 }],
+  landmarks: [prop('wood-pile', 238, 240), prop('wood-pile', 274, 272), prop('hay-rick', 176, 178), prop('hay-rick', 348, 338)],
+  venue: { w: 20, h: 18 },
+  house: { w: [14, 18], h: [14, 18], floors: [1, 1], gap: [22, 42], setback: 14 },
+});
+
+const PRIMITIVE: PlannedKit = {
+  id: 'primitive',
+  label: 'Primitive',
+  countryRoad: 'cart-track',
+  roadName: 'River Trail',
+  traffic: false,
+  trafficMode: 'none',
+  plans: { camp: primitiveCamp(), village: primitiveCamp() },
+  usual: 'camp',
+};
 const MEDIEVAL: PlannedKit = {
   id: 'medieval',
   label: 'Medieval',
   countryRoad: 'dirt-road',
   roadName: 'King’s Road',
   traffic: false,
+  trafficMode: 'none',
   plans: { 'walled-town': walledTown(), castle: castle(), village: village() },
   usual: 'village',
 };
+const INDUSTRIAL: WorldKit = { id: 'industrial', label: 'First Industrial Revolution', traffic: true, trafficMode: 'steam-carriage' };
+const STEAMPUNK: WorldKit = { id: 'steampunk', label: 'Steampunk', traffic: true, trafficMode: 'steampunk' };
+const SOLARPUNK: WorldKit = { id: 'solarpunk', label: 'Solarpunk', traffic: true, trafficMode: 'solarpunk' };
+const ARCANE: WorldKit = { id: 'arcane', label: 'Arcane-Industrial', traffic: true, trafficMode: 'arcane' };
 /** A city as it might be later: the same grid of streets, with everything on it built differently. */
-const SCI_FI: WorldKit = { id: 'sci-fi', label: 'Science fiction', traffic: true };
+const SCI_FI: WorldKit = { id: 'sci-fi', label: 'Science fiction', traffic: true, trafficMode: 'scifi' };
 export const WORLD_KITS: Record<WorldKitId, WorldKit> = {
   medieval: MEDIEVAL,
+  primitive: PRIMITIVE,
+  industrial: INDUSTRIAL,
+  steampunk: STEAMPUNK,
+  solarpunk: SOLARPUNK,
+  arcane: ARCANE,
   'sci-fi': SCI_FI,
   ruined: RUINED,
   station: STATION,
@@ -347,6 +427,16 @@ export const WORLD_KITS: Record<WorldKitId, WorldKit> = {
   martian: MARTIAN,
   fey: FEY,
 };
+
+/** Resolve the active street traffic mode for a world. */
+export function trafficModeOf(world: World): TrafficMode {
+  const kit = worldKitOf(world);
+  if (kit?.traffic === false) return 'none';
+  if (kit?.id === 'industrial' && world.flags.techAge === 'electric') return 'vintage';
+  if (kit?.trafficMode) return kit.trafficMode;
+  if (!kit && world.flags.techAge === 'digital') return 'vintage';
+  return 'modern';
+}
 
 export const isPlanned = (kit: WorldKit | null | undefined): kit is PlannedKit => !!kit && 'plans' in kit;
 

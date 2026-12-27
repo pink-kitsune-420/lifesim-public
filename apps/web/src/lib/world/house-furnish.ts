@@ -334,7 +334,12 @@ export function furnishHouse(
         d: 0.66,
         slot: 'stove',
         wall: 'n',
-        station: { label: kit === 'medieval' ? 'Cook at hearth' : 'Cook at stove', kind: 'cooking', furnitureType: 'stove', posture: 'stand' },
+        station: {
+          label: kit === 'medieval' || kit === 'primitive' ? 'Cook at hearth' : 'Cook at stove',
+          kind: 'cooking',
+          furnitureType: 'stove',
+          posture: 'stand',
+        },
       });
       defaults.push({
         id: 'sink',
@@ -346,9 +351,10 @@ export function furnishHouse(
         station: { label: 'Wash dishes', kind: 'dishwash', furnitureType: 'sink', posture: 'stand' },
       });
       defaults.push({ id: 'unit', shape: 'kitchen-unit', w: 0.95, d: 0.6, slot: 'kitchen', wall: 'w' });
-      if (wired && kit !== 'ruined') defaults.push({ id: 'fridge', shape: 'fridge', w: 0.7, d: 0.66, slot: 'fridge', wall: 'e' });
+      if (wired && kit !== 'ruined' && kit !== 'primitive')
+        defaults.push({ id: 'fridge', shape: 'fridge', w: 0.7, d: 0.66, slot: 'fridge', wall: 'e' });
     } else if (r.kind === 'bathroom') {
-      defaults.push({ id: 'bath', shape: kit === 'medieval' ? 'bath' : 'shower', w: 1.05, d: 0.76, slot: 'bath', wall: 'n' });
+      defaults.push({ id: 'bath', shape: kit === 'medieval' || kit === 'primitive' ? 'bath' : 'shower', w: 1.05, d: 0.76, slot: 'bath', wall: 'n' });
       defaults.push({
         id: 'sink',
         shape: 'sink',
@@ -358,7 +364,7 @@ export function furnishHouse(
         wall: 'w',
         station: { label: 'Sink & grooming', kind: 'grooming', furnitureType: 'sink', posture: 'stand' },
       });
-      if (kit !== 'medieval') defaults.push({ id: 'toilet', shape: 'toilet', w: 0.52, d: 0.64, slot: 'toilet', wall: 'e' });
+      if (kit !== 'medieval' && kit !== 'primitive') defaults.push({ id: 'toilet', shape: 'toilet', w: 0.52, d: 0.64, slot: 'toilet', wall: 'e' });
     } else if (r.kind === 'study') {
       if (!coveredSlots.has('desk'))
         defaults.push({

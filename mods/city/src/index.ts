@@ -311,6 +311,20 @@ export const city: ModDefinition = {
     learning: '^0.1.0',
     scenes: '^0.1.0',
   },
+  conflicts: [
+    'town',
+    'aldermere',
+    'wrenfield',
+    'farlight',
+    'stone-hearth',
+    'ironbridge',
+    'new-foundry',
+    'oakridge',
+    'brassworks',
+    'sunreach',
+    'highspire',
+    'glimmerfell',
+  ],
   tags: ['setting', 'modern', 'realistic'],
   setup(api) {
     // Each player has their own (see seats.ts).

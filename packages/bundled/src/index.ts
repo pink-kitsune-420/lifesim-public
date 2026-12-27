@@ -1057,6 +1057,7 @@ export * from './pack-studio';
 export * from './sim';
 export * from './zip';
 export * from './check-pack';
+export * from './pack-audit';
 export * from './art';
 export { indoorPainting, painting } from '@lifesim/mod-scenes';
 export { moment as sceneMoment } from '@lifesim/mod-scenes';
