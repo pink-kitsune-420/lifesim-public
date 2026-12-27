@@ -68,6 +68,8 @@
   import { clipToWater, isCutOpen, paintSeaBed, paintWaterline, seaThings, waterlineOf, type WaterView } from './paint-water-2d';
   import { oars, rowingPull } from '../../lib/world/boat-parts';
   import { splitHouseCut } from '../../lib/world/house-parts';
+  import { modularDoorSpecs } from '../../lib/world/modular-building';
+  import { buildDoorLeafParts } from '../../lib/world/prop-parts';
   import { onFloor, orderFrom, paintPartsAt, paintRoomSpun, shadowAt, spinAbout, spun, spunBox, type Spin } from './paint-spin-2d';
   import {
     splayAt,
@@ -1397,10 +1399,34 @@
                 });
                 if (cutAt) ctx.restore();
               };
+              const nearDoorParts: PropPart[] = [];
+              if (o.blueprint && nearDist <= 34) {
+                const dLen = Math.hypot(camDir.x, camDir.z) || 1;
+                const cnx = camDir.x / dLen;
+                const cnz = camDir.z / dLen;
+                const culled = { s: cnz > 0.15, n: cnz < -0.15, e: cnx > 0.15, w: cnx < -0.15 };
+                for (const ds of modularDoorSpecs(o)) {
+                  if (culled[ds.side]) continue;
+                  const forcedOpen = open.isDoorOpen(ds.key);
+                  const forcedClosed = open.isDoorClosed(ds.key);
+                  const isOpen = forcedOpen || (!forcedClosed && Math.hypot(cover.x - ds.x, cover.z - ds.z) <= 2.4);
+                  const yaw = isOpen ? ds.openYaw : ds.closedYaw;
+                  const c = Math.cos(yaw);
+                  const sn = Math.sin(yaw);
+                  for (const lp of buildDoorLeafParts(ds.w, ds.h, ds.era, ds.accent, ds.trim)) {
+                    nearDoorParts.push({
+                      ...lp,
+                      x: ds.hingeX - o.x + lp.x * c + lp.z * sn,
+                      y: ds.y - o.y + lp.y,
+                      z: ds.hingeZ - o.z - lp.x * sn + lp.z * c,
+                    });
+                  }
+                }
+              }
               layers.push({
                 ...solid(o, 0, o.h),
                 z: o.z - o.d / 2 - 0.5,
-                draw: paintHalf(cut.behind),
+                draw: paintHalf(nearDoorParts.length ? [...cut.behind, ...nearDoorParts] : cut.behind),
               });
               if (cut.front.length) {
                 layers.push({

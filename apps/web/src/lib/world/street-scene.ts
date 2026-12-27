@@ -9,9 +9,10 @@ import { splitHouseCut } from './house-parts';
 import { UnderWater } from './under-water-3d';
 import { CraftMesh } from './craft-3d';
 import { buildLandMesh } from './land-mesh';
+import { modularDoorSpecs, type ModularDoorSpec } from './modular-building';
 import type { OpenWorld, OutdoorChunk, OutdoorObject } from './open-world';
 import { buildPartsMesh, disposeParts, type WorldMaterials } from './prop-mesh';
-import type { PropPart } from './prop-parts';
+import { buildDoorLeafParts, type PropPart } from './prop-parts';
 import { rideLook, type RideSpec, type RideState } from './vehicles';
 
 /** How far around the player the street is built. */
@@ -37,6 +38,21 @@ interface QuadBatch {
   individualsGroup: THREE.Group | null;
   split: boolean;
   isFar: boolean;
+}
+
+interface DoorLeafEntry {
+  spec: ModularDoorSpec;
+  pivot: THREE.Group;
+  angle: number;
+}
+
+interface NearEntry {
+  o: OutdoorObject;
+  parts: PropPart[];
+  group: THREE.Group;
+  doors: DoorLeafEntry[];
+  visible: boolean;
+  culledSides: { n: boolean; s: boolean; e: boolean; w: boolean };
 }
 
 interface SignEntry {
@@ -105,7 +121,7 @@ export class StreetScene {
   private hiddenSigns: SignEntry[] = [];
   private splitQuads: QuadBatch[] = [];
   private readonly cutMeshes = new Map<string, { key: string; group: THREE.Group }>();
-  private readonly nearMeshes = new Map<string, { o: OutdoorObject; parts: PropPart[]; group: THREE.Group }>();
+  private readonly nearMeshes = new Map<string, NearEntry>();
   private readonly far = new FarMountains();
   private readonly heavens = new Heavens();
   private readonly below: UnderWater;
@@ -293,7 +309,7 @@ export class StreetScene {
       }
       return false;
     };
-    const ensureNearParts = (o: OutdoorObject): { o: OutdoorObject; parts: PropPart[]; group: THREE.Group } | null => {
+    const ensureNearParts = (o: OutdoorObject): NearEntry | null => {
       if (!o.lod?.nearBuilder) return null;
       let entry = this.nearMeshes.get(o.id);
       if (!entry) {
@@ -303,7 +319,19 @@ export class StreetScene {
         const group = buildPartsMesh([{ ...o, parts }], this.mats);
         group.visible = false;
         this.group.add(group);
-        entry = { o, parts, group };
+        const doors: DoorLeafEntry[] = modularDoorSpecs(o).map((spec) => {
+          const leafParts = buildDoorLeafParts(spec.w, spec.h, spec.era, spec.accent, spec.trim);
+          const pivot = new THREE.Group();
+          pivot.position.set(spec.hingeX, spec.y, spec.hingeZ);
+          pivot.rotation.y = spec.closedYaw;
+          pivot.matrixAutoUpdate = true;
+          const mesh = buildPartsMesh([{ x: 0, y: 0, z: 0, parts: leafParts }], this.mats);
+          pivot.add(mesh);
+          pivot.visible = false;
+          this.group.add(pivot);
+          return { spec, pivot, angle: spec.closedYaw };
+        });
+        entry = { o, parts, group, doors, visible: false, culledSides: { n: false, s: false, e: false, w: false } };
         this.nearMeshes.set(o.id, entry);
       }
       return entry;
@@ -405,6 +433,12 @@ export class StreetScene {
           if (blockedIds.has(ind.o.id)) {
             ind.mesh.visible = false;
             this.hidden.push(ind.mesh);
+            const nm = this.nearMeshes.get(ind.o.id);
+            if (nm) {
+              nm.group.visible = false;
+              nm.visible = false;
+              for (const dl of nm.doors) dl.pivot.visible = false;
+            }
             const s = signById.get(ind.o.id);
             if (s) {
               s.mesh.visible = false;
@@ -412,14 +446,28 @@ export class StreetScene {
             }
             continue;
           }
-          if (!nearIds.has(ind.o.id)) continue;
+          if (!nearIds.has(ind.o.id)) {
+            const nm = this.nearMeshes.get(ind.o.id);
+            if (nm) {
+              nm.group.visible = false;
+              nm.visible = false;
+              for (const dl of nm.doors) dl.pivot.visible = false;
+            }
+            continue;
+          }
           const near = ensureNearParts(ind.o);
           if (!near) continue;
           ind.mesh.visible = false;
           this.hidden.push(ind.mesh);
+          near.visible = true;
           const cut = splitHouseCut({ ...ind.o, parts: near.parts }, feet, camDir);
           if (cut) {
+            const dLen = Math.hypot(camDir.x, camDir.z) || 1;
+            const cnx = camDir.x / dLen;
+            const cnz = camDir.z / dLen;
+            near.culledSides = { s: cnz > 0.15, n: cnz < -0.15, e: cnx > 0.15, w: cnx < -0.15 };
             near.group.visible = false;
+            for (const dl of near.doors) dl.pivot.visible = !near.culledSides[dl.spec.side];
             activeCuts.add(ind.o.id);
             const s = signById.get(ind.o.id);
             if (s) {
@@ -439,7 +487,9 @@ export class StreetScene {
               this.cutMeshes.set(ind.o.id, { key: cut.key, group: cutGroup });
             }
           } else {
+            near.culledSides = { n: false, s: false, e: false, w: false };
             near.group.visible = true;
+            for (const dl of near.doors) dl.pivot.visible = true;
           }
         }
       }
@@ -466,6 +516,10 @@ export class StreetScene {
       if (keepNear.has(id)) continue;
       this.group.remove(entry.group);
       disposeParts(entry.group);
+      for (const dl of entry.doors) {
+        this.group.remove(dl.pivot);
+        disposeParts(dl.pivot);
+      }
       this.nearMeshes.delete(id);
       const cut = this.cutMeshes.get(id);
       if (cut) {
@@ -553,6 +607,35 @@ export class StreetScene {
     this.lamps.setDaylight(daylight01);
   }
 
+  /** Smoothly swing hinged modular building doors open/shut from proximity or explicit `[E]` toggle. */
+  updateDoors(
+    actors: readonly { x: number; z: number; y?: number }[],
+    openKeys: ReadonlySet<string>,
+    closedKeys: ReadonlySet<string>,
+    dt: number,
+  ): void {
+    const k = Math.min(1, Math.max(0.05, dt * 8.5));
+    for (const entry of this.nearMeshes.values()) {
+      if (!entry.visible) continue;
+      for (const dl of entry.doors) {
+        if (!dl.pivot.visible) continue;
+        const { key, x, z, closedYaw, openYaw } = dl.spec;
+        const forcedOpen = openKeys.has(key);
+        const forcedClosed = closedKeys.has(key);
+        const nearActor =
+          !forcedClosed && actors.some((a) => Math.hypot(a.x - x, a.z - z) <= 2.4 && (a.y === undefined || Math.abs(a.y - (dl.spec.y - 0.3)) < 2.2));
+        const target = forcedOpen || nearActor ? openYaw : closedYaw;
+        if (Math.abs(target - dl.angle) > 0.004) {
+          dl.angle += (target - dl.angle) * k;
+          dl.pivot.rotation.y = dl.angle;
+        } else if (dl.angle !== target) {
+          dl.angle = target;
+          dl.pivot.rotation.y = target;
+        }
+      }
+    }
+  }
+
   private drop(built: BuiltChunk): void {
     this.group.remove(built.group);
     if (built.light) {
@@ -578,6 +661,10 @@ export class StreetScene {
         if (near) {
           this.group.remove(near.group);
           disposeParts(near.group);
+          for (const dl of near.doors) {
+            this.group.remove(dl.pivot);
+            disposeParts(dl.pivot);
+          }
           this.nearMeshes.delete(o.id);
         }
         const cut = this.cutMeshes.get(o.id);
@@ -598,6 +685,10 @@ export class StreetScene {
     for (const near of this.nearMeshes.values()) {
       this.group.remove(near.group);
       disposeParts(near.group);
+      for (const dl of near.doors) {
+        this.group.remove(dl.pivot);
+        disposeParts(dl.pivot);
+      }
     }
     this.nearMeshes.clear();
     for (const cut of this.cutMeshes.values()) {

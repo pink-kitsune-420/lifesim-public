@@ -13,6 +13,9 @@ import { birchTree, bush, deadTree, fallenLog, fern, plantPatch, grassTuft, oakT
 import type { LeafCut } from './plants';
 import { barrenVersion, buildSpaceProp, feyVersion, isSpaceKind, otherworldVersion, type SpaceKind } from './space-props';
 import { buildMedieval, isMedieval, medievalVersion, type MedievalKind } from './medieval-props';
+import { buildDoorLeafParts, eraPropOverride, propEraForKit, type PropEra } from './era-props';
+
+export { buildDoorLeafParts, propEraForKit, type PropEra };
 
 /**
  * World props described once, in metres, as simple solid parts. The 3D, 2.5D, side and top-down views all draw
@@ -344,6 +347,11 @@ export function buildProp(kind: PropKind, w: number, d: number, colors: PropColo
   if (colors.kit === 'sci-fi' || colors.kit === 'station' || colors.kit === 'otherworld' || colors.kit === 'lunar' || colors.kit === 'martian') {
     const later = futureVersion(kind, w, d, colors, rnd);
     if (later) return later;
+  }
+  const era = propEraForKit(colors.kit);
+  if (era !== 'modern') {
+    const themed = eraPropOverride(kind, w, d, colors, era);
+    if (themed) return themed;
   }
   switch (kind) {
     case 'sofa':

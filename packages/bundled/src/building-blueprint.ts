@@ -469,6 +469,12 @@ function defaultRoomsFor(category: BuildingCategory, placeKind: string, storeys:
         { id: 'control', name: 'Valve & Gauge Room', kind: 'office', storey: 0, purposeTags: ['controls', 'monitor'] },
       ];
     case 'civic':
+      if (k === 'depot' || k === 'station' || k === 'rail-depot') {
+        return [
+          { id: 'waiting', name: 'Waiting Hall', kind: 'hall', storey: 0, purposeTags: ['depot', 'transit', 'waiting'] },
+          { id: 'tickets', name: 'Ticket Office', kind: 'office', storey: 0, purposeTags: ['tickets', 'desk', 'transit'] },
+        ];
+      }
       return [
         { id: 'hall', name: 'Civic Hall', kind: 'hall', storey: 0, purposeTags: ['civic', 'gathering'] },
         { id: 'office', name: 'Clerk Office', kind: 'office', storey: 0, purposeTags: ['desk', 'records'] },

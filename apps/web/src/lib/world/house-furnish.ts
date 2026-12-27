@@ -14,7 +14,7 @@ import {
 import type { World } from '@lifesim/engine';
 import type { ActivityStation } from './activity-stations';
 import { plinthOf, type HouseLook } from './house-parts';
-import { box, buildProp, hashText, turnParts, type PropKind, type PropPart } from './prop-parts';
+import { box, buildProp, hashText, propEraForKit, turnParts, type PropKind, type PropPart } from './prop-parts';
 import { createRoomOccupancy, findWallSlot, overlaps2D, type RoomAABB2D } from './room-slot-solver';
 import { roomTheme, type RoomTemplateKind } from './room-themes';
 import { propColorsFor } from './scene-plan';
@@ -448,17 +448,18 @@ export function furnishHouse(
       });
     }
     if (wired && (r.kind === 'living' || r.kind === 'bedroom' || r.kind === 'study')) {
-      if (kit === 'sci-fi' || kit === 'station') {
+      const propEra = propEraForKit(kit);
+      if (propEra === 'scifi') {
         const panel = buildProp('env-climate', 0.46, 0.1, colors, hashText(`${h.id}:${r.roomId}:env`));
         for (const p of panel) {
           parts.push({ ...p, x: p.x + r.maxX - 0.65 - hcx, y: p.y + yOff + 1.15, z: p.z + r.minZ + 0.1 - hcz, houseLayer: layer });
         }
-      } else if (kit !== 'ruined') {
+      } else if (propEra === 'industrial' || propEra === 'modern') {
         const rad = buildProp('radiator', Math.min(1.1, rw - 1.2), 0.16, colors, hashText(`${h.id}:${r.roomId}:rad`));
         for (const p of rad) {
           parts.push({ ...p, x: p.x + r.maxX - 0.9 - hcx, y: p.y + yOff + 0.14, z: p.z + r.minZ + 0.12 - hcz, houseLayer: layer });
         }
-        if (r.kind === 'living') {
+        if (propEra === 'modern' && r.kind === 'living') {
           const tstat = buildProp('thermostat', 0.18, 0.06, colors, hashText(`${h.id}:${r.roomId}:tstat`));
           for (const p of tstat) {
             parts.push({ ...p, x: p.x + r.maxX - 0.4 - hcx, y: p.y + yOff + 1.38, z: p.z + r.minZ + 0.08 - hcz, houseLayer: layer });

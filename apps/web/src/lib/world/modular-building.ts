@@ -14,9 +14,22 @@ import { buildFutureBuilding, FUTURE_PLACES, FUTURE_SHOP } from './future-buildi
 import type { HouseRoomZone } from './house-furnish';
 import { palletRackParts } from './industry-props';
 import { buildBarn, buildMedievalHouse, buildMedievalPlace } from './medieval-buildings';
-import { box, buildProp, cyl, hashText, seededRandom, shade, turnParts, type PropKind, type PropPart } from './prop-parts';
+import {
+  box,
+  buildProp,
+  cyl,
+  hashText,
+  propEraForKit,
+  seededRandom,
+  shade,
+  turnParts,
+  type PropEra,
+  type PropKind,
+  type PropPart,
+} from './prop-parts';
 import { createRoomOccupancy, findOpenFloorSlots, findWallSlot } from './room-slot-solver';
 import { buildWornBuilding } from './ruined-buildings';
+import type { RoomTemplateKind } from './room-themes';
 import { propColorsFor } from './scene-plan';
 import { buildCrystalSpire, buildGrownHouse, buildOutpostDome } from './space-props';
 import type { WorldAABB } from './world-interfaces';
@@ -454,8 +467,63 @@ interface FurnSpec {
   };
 }
 
+export interface ModularDoorSpec {
+  key: string;
+  buildingId: string;
+  x: number;
+  y: number;
+  z: number;
+  w: number;
+  h: number;
+  side: 'n' | 's' | 'e' | 'w';
+  hingeX: number;
+  hingeZ: number;
+  closedYaw: number;
+  openYaw: number;
+  era: PropEra;
+  accent: string;
+  trim: string;
+  interior?: boolean;
+}
+
+function roomTemplateFor(roomKind: string): RoomTemplateKind {
+  const k = roomKind.toLowerCase();
+  if (
+    k === 'office' ||
+    k === 'clinic' ||
+    k === 'medbay' ||
+    k === 'study' ||
+    k === 'library' ||
+    k === 'cafe' ||
+    k === 'bar' ||
+    k === 'kitchen' ||
+    k === 'bedroom' ||
+    k === 'bathroom' ||
+    k === 'store' ||
+    k === 'hall' ||
+    k === 'living'
+  ) {
+    return k as RoomTemplateKind;
+  }
+  return 'living';
+}
+
 function specsForBlueprintRoom(rm: BlueprintRoom, bp: BuildingBlueprint): FurnSpec[] {
   const k = rm.kind.toLowerCase();
+  const era = propEraForKit(bp.kit);
+  if (rm.purposeTags.includes('depot') || rm.purposeTags.includes('transit')) {
+    if (k === 'office' || rm.purposeTags.includes('tickets')) {
+      return [
+        { id: 'ticket-desk', shape: 'desk', w: 1.25, d: 0.65, preferWalls: ['back', 'right'] },
+        { id: 'records', shape: 'bookcase', w: 1.0, d: 0.42, preferWalls: ['left', 'back'] },
+      ];
+    }
+    return [
+      { id: 'bench-a', shape: 'bench', w: 1.8, d: 0.55, preferWalls: ['left', 'back'] },
+      { id: 'bench-b', shape: 'bench', w: 1.8, d: 0.55, preferWalls: ['right', 'back'] },
+      { id: 'clock', shape: 'clock', w: 0.36, d: 0.08, preferWalls: ['back'] },
+    ];
+  }
   if (bp.category === 'industry') {
     if (k === 'workshop' || rm.purposeTags.includes('industry')) {
       return [
@@ -536,7 +604,7 @@ function specsForBlueprintRoom(rm: BlueprintRoom, bp: BuildingBlueprint): FurnSp
   }
   if (k === 'bathroom' || k === 'spa') {
     return [
-      { id: 'bath', shape: bp.kit === 'medieval' || bp.kit === 'primitive' ? 'bath' : 'shower', w: 1.05, d: 0.78, preferWalls: ['back', 'left'] },
+      { id: 'bath', shape: era === 'modern' || era === 'scifi' ? 'shower' : 'bath', w: 1.05, d: 0.78, preferWalls: ['back', 'left'] },
       { id: 'sink', shape: 'sink', w: 0.72, d: 0.52, preferWalls: ['right', 'left'] },
     ];
   }
@@ -576,15 +644,44 @@ function specsForBlueprintRoom(rm: BlueprintRoom, bp: BuildingBlueprint): FurnSp
   ];
 }
 
-function buildCustomWorkProp(shape: FurnSpec['shape'], w: number, d: number, bp: BuildingBlueprint): PropPart[] {
+function buildCustomWorkProp(shape: FurnSpec['shape'], w: number, d: number, bp: BuildingBlueprint, roomKind = 'living'): PropPart[] {
   const pal = bp.stylePack;
-  if (shape === 'pallet-rack') return palletRackParts(w, d, 0.8);
+  const era = propEraForKit(bp.kit);
+  if (shape === 'pallet-rack') {
+    if (era === 'primitive' || era === 'medieval') {
+      return [
+        box(-w / 2 + 0.08, 0, 0, 0.14, 1.8, d, '#5a3d24'),
+        box(w / 2 - 0.08, 0, 0, 0.14, 1.8, d, '#5a3d24'),
+        box(0, 0.45, 0, w, 0.08, d, '#7a5433'),
+        box(0, 1.15, 0, w, 0.08, d, '#7a5433'),
+        box(-w * 0.22, 0.53, 0, w * 0.36, 0.42, d * 0.72, '#9c7852'),
+        box(w * 0.2, 1.23, 0, w * 0.34, 0.38, d * 0.7, '#b0895f'),
+      ];
+    }
+    return palletRackParts(w, d, 0.8);
+  }
   if (shape === 'machine-bench') {
+    if (era === 'primitive' || era === 'medieval') {
+      return [
+        box(0, 0, 0, w, 0.84, d, '#5a3d24'),
+        box(0, 0.84, 0, w + 0.04, 0.08, d + 0.04, '#7a5433'),
+        box(-w * 0.22, 0.92, 0, 0.56, 0.36, 0.32, '#3b3e42'),
+        cyl(w * 0.26, 0.92, 0, 0.28, 0.3, '#8c6b43', 0.85),
+      ];
+    }
+    if (era === 'industrial') {
+      return [
+        box(0, 0, 0, w, 0.86, d, '#3f3b37'),
+        box(0, 0.86, 0, w + 0.04, 0.08, d + 0.04, '#6f4b2f'),
+        box(-w * 0.26, 0.94, 0, 0.52, 0.38, 0.4, '#52525b'),
+        cyl(w * 0.26, 0.94, 0, 0.28, 0.42, '#c4943a', 0.85),
+      ];
+    }
     return [
       box(0, 0, 0, w, 0.86, d, pal.trimColor),
       box(0, 0.86, 0, w + 0.04, 0.08, d + 0.04, shade(pal.trimColor, 0.2)),
       box(-w * 0.26, 0.94, 0, 0.48, 0.36, 0.4, pal.accentColor),
-      cyl(w * 0.26, 0.94, 0, 0.28, 0.42, pal.glowColor, 0.85, bp.kit === 'arcane' || bp.kit === 'sci-fi'),
+      cyl(w * 0.26, 0.94, 0, 0.28, 0.42, pal.glowColor, 0.85, era === 'arcane' || era === 'scifi'),
     ];
   }
   if (shape === 'court-bench') {
@@ -604,14 +701,95 @@ function buildCustomWorkProp(shape: FurnSpec['shape'], w: number, d: number, bp:
     return out;
   }
   if (shape === 'pump-unit') {
+    if (era === 'primitive' || era === 'medieval') {
+      return [
+        cyl(0, 0, 0, Math.min(w, d) * 0.85, 0.72, '#8b8579'),
+        cyl(0, 0.72, 0, Math.min(w, d) * 0.65, 0.06, '#5a7f96'),
+        box(-w * 0.35, 0.72, 0, 0.1, 1.1, 0.1, '#5a3d24'),
+        box(w * 0.35, 0.72, 0, 0.1, 1.1, 0.1, '#5a3d24'),
+        box(0, 1.78, 0, w * 0.78, 0.12, 0.14, '#5a3d24'),
+      ];
+    }
     return [
       box(0, 0, 0, w, 0.2, d, '#475569'),
-      cyl(-w * 0.22, 0.2, 0, Math.min(0.68, d * 0.65), 1.35, pal.accentColor, 0.94),
+      cyl(-w * 0.22, 0.2, 0, Math.min(0.68, d * 0.65), 1.35, era === 'industrial' ? '#b86b3e' : pal.accentColor, 0.94),
       cyl(w * 0.26, 0.2, 0, Math.min(0.54, d * 0.55), 0.95, pal.trimColor, 0.92),
-      box(0, 1.05, 0, w * 0.55, 0.14, 0.14, '#94a3b8'),
+      box(0, 1.05, 0, w * 0.55, 0.14, 0.14, era === 'industrial' ? '#c4943a' : '#94a3b8'),
     ];
   }
-  return buildProp(shape, w, d, propColorsFor('living', bp.kit === 'modern' ? undefined : bp.kit), hashText(`${bp.id}:${shape}`));
+  return buildProp(shape, w, d, propColorsFor(roomTemplateFor(roomKind), bp.kit === 'modern' ? undefined : bp.kit), hashText(`${bp.id}:${shape}`));
+}
+
+/**
+ * Compute hinged world-space door specs for every ground-floor door in a modular building's `BuildingBlueprint`.
+ * Closed yaw lies flush along its wall; open yaw swings smoothly inward into the building.
+ */
+export function modularDoorSpecs(o: { id: string; x: number; y: number; z: number; blueprint?: BuildingBlueprint }): ModularDoorSpec[] {
+  const bp = o.blueprint;
+  if (!bp) return [];
+  const { w, d } = bp.footprint;
+  const flip = bp.front === 'north';
+  const era = propEraForKit(bp.kit);
+  const out: ModularDoorSpec[] = [];
+  bp.doors.forEach((op, idx) => {
+    if (op.storey !== 0) return;
+    const dw = Math.max(0.6, Math.min(1.6, op.w));
+    const dh = Math.min(op.h, bp.storeyH - 0.16);
+    let lx = 0;
+    let lz = 0;
+    let hx = 0;
+    let hz = 0;
+    let closedYaw = 0;
+    let openYaw = 0;
+    if (op.side === 's') {
+      lx = op.offset;
+      lz = d / 2 - WALL_T / 2;
+      hx = op.offset - dw / 2;
+      hz = lz;
+      closedYaw = 0;
+      openYaw = 1.42;
+    } else if (op.side === 'n') {
+      lx = op.offset;
+      lz = -d / 2 + WALL_T / 2;
+      hx = op.offset - dw / 2;
+      hz = lz;
+      closedYaw = 0;
+      openYaw = -1.42;
+    } else if (op.side === 'e') {
+      lx = w / 2 - WALL_T / 2;
+      lz = op.offset;
+      hx = lx;
+      hz = op.offset - dw / 2;
+      closedYaw = -Math.PI / 2;
+      openYaw = -Math.PI / 2 - 1.42;
+    } else {
+      lx = -w / 2 + WALL_T / 2;
+      lz = op.offset;
+      hx = lx;
+      hz = op.offset - dw / 2;
+      closedYaw = -Math.PI / 2;
+      openYaw = -Math.PI / 2 + 1.42;
+    }
+    const worldSide: 'n' | 's' | 'e' | 'w' = flip ? ({ s: 'n', n: 's', e: 'w', w: 'e' } as const)[op.side] : op.side;
+    out.push({
+      key: `${o.id}:door:${idx}`,
+      buildingId: o.id,
+      x: o.x + (flip ? -lx : lx),
+      y: o.y + PLINTH_H,
+      z: o.z + (flip ? -lz : lz),
+      w: dw,
+      h: dh,
+      side: worldSide,
+      hingeX: o.x + (flip ? -hx : hx),
+      hingeZ: o.z + (flip ? -hz : hz),
+      closedYaw: flip ? closedYaw + Math.PI : closedYaw,
+      openYaw: flip ? openYaw + Math.PI : openYaw,
+      era,
+      accent: bp.accentColor,
+      trim: bp.trimColor,
+    });
+  });
+  return out;
 }
 
 /**
@@ -684,7 +862,7 @@ export function buildModularInterior(bp: BuildingBlueprint, worldX = 0, worldZ =
       }
       placedAABBs.push({ roomId: rm.id, id: sp.id, minX: slot.aabb.minX, maxX: slot.aabb.maxX, minZ: slot.aabb.minZ, maxZ: slot.aabb.maxZ });
       const turns = (((Math.round(slot.yaw / (Math.PI / 2)) % 4) + 4) % 4) as 0 | 1 | 2 | 3;
-      const raw = buildCustomWorkProp(sp.shape, sw, sd, bp);
+      const raw = buildCustomWorkProp(sp.shape, sw, sd, bp, rm.kind);
       const turned = turnParts(raw, turns);
       let topH = 0;
       for (const p of turned) {

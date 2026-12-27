@@ -1813,6 +1813,8 @@
       syncBuildPreview();
       if (streetScene) {
         if (streetScene.update(worldCtrl.getOpenWorld(), hub.x, hub.z)) styleDirty = true;
+        const ow = worldCtrl.getOpenWorld();
+        streetScene.updateDoors([player, ...secondary], ow.getOpenDoorKeys(), ow.getClosedDoorKeys(), rawDt);
         // Looking in from outside, the roof and the near side come off while somebody walks about in there.
         const eye = ride?.aboard && cameraMode !== 'first-person' ? (cameraMode === 'isometric-25d' ? orthoCam : perspCam) : null;
         if (streetScene.setRide(ride, (x, z) => worldCtrl!.groundAt(x, z), rawDt, eye?.position ?? null)) styleDirty = true;
@@ -1835,7 +1837,7 @@
           );
       }
       if (builtRoom) {
-        builtRoom.updateProps(animDt, animElapsed);
+        builtRoom.updateProps(animDt, animElapsed, [player, ...secondary]);
         if (builtRoom.hasTvScreen) {
           screenPlayer.setRoom(activeRoomId || 'living');
           screenPlayer.tick(animDt);

@@ -144,6 +144,7 @@ export interface Interactable {
     | 'caravan'
     | 'rail'
     | 'external'
+    | 'door-toggle'
     | 'isru'
     | 'hydro'
     | 'deck'
@@ -1719,6 +1720,7 @@ function nearby(game: Game, ctrl: WorldController, everything: boolean): Interac
     fish: 2,
     vehicle: 0,
     door: 0,
+    'door-toggle': 1,
     animal: 0,
     surface: 100,
     item: 200,
@@ -1746,6 +1748,7 @@ function nearby(game: Game, ctrl: WorldController, everything: boolean): Interac
     caravan: 0.04,
     rail: 0.03,
     external: 0.02,
+    'door-toggle': 0.15,
     isru: 0.15,
     hydro: 0.15,
     land: 9,
@@ -1786,6 +1789,45 @@ function nearby(game: Game, ctrl: WorldController, everything: boolean): Interac
         blocked: null,
         target: ext.id,
       });
+    }
+  }
+  // Nearby hinged exterior doors (modular buildings & player-built houses) can be opened/closed with [E].
+  if (ctrl.isOutside && !ctrl.flying && !ctrl.swimming) {
+    const ow = ctrl.getOpenWorld();
+    const modDoors = ow.modularDoorsNear(me.x, me.z, 2.2);
+    const seen = new Set<string>();
+    for (const md of modDoors) {
+      if (seen.size >= 1) break;
+      seen.add(md.key);
+      const isOpen = ow.isDoorOpen(md.key) || !ow.isDoorClosed(md.key);
+      out.push({
+        id: `door-toggle:${md.key}`,
+        kind: 'door-toggle',
+        label: isOpen ? 'Door (open)' : 'Door (closed)',
+        detail: isOpen ? 'Swing the door shut' : 'Swing the door open',
+        verb: isOpen ? 'Close door' : 'Open door',
+        x: md.x,
+        z: md.z,
+        blocked: null,
+        target: md.key,
+      });
+    }
+    if (seen.size === 0) {
+      const hDoor = ow.houseDoorsNear(me.x, me.z, 2.2)[0];
+      if (hDoor) {
+        const isOpen = ow.isDoorOpen(hDoor.key);
+        out.push({
+          id: `door-toggle:${hDoor.key}`,
+          kind: 'door-toggle',
+          label: isOpen ? 'House door (open)' : 'House door (closed)',
+          detail: isOpen ? 'Close the front door' : 'Open the front door',
+          verb: isOpen ? 'Close door' : 'Open door',
+          x: hDoor.x,
+          z: hDoor.z,
+          blocked: null,
+          target: hDoor.key,
+        });
+      }
     }
   }
   const rank = (i: Interactable) => (everything ? order[i.kind] : (walking[i.kind] ?? 0)) + far(i);

@@ -3466,10 +3466,15 @@ export class WorldController {
         Object.assign(this.player, { posture: 'lie' as const, motion: 'fallen', locomotion: 'idle' as const });
       }
     }
-    // Auto-open exterior house doors as the player walks up to them, and load/unload interiors in `medium` mode.
+    // Auto-open exterior house doors as the player walks up, auto-close once clear, and load/unload interiors in `medium` mode.
     if (street && !this.outside.ride) {
-      for (const d of this.outside.open.houseDoorsNear(this.player.x, this.player.z, 1.6)) {
-        if (!this.outside.open.isDoorOpen(d.key)) this.outside.open.setDoorOpen(d.key, true);
+      for (const d of this.outside.open.houseDoorsNear(this.player.x, this.player.z, 5.5)) {
+        const dist = Math.hypot(d.x - this.player.x, d.z - this.player.z);
+        if (dist <= 1.6 && !this.outside.open.isDoorClosed(d.key) && !this.outside.open.isDoorOpen(d.key)) {
+          this.outside.open.setDoorOpen(d.key, true);
+        } else if (dist > 3.6 && this.outside.open.isDoorOpen(d.key)) {
+          this.outside.open.setDoorOpen(d.key, false);
+        }
       }
       const inRoom = this.outside.open.houseAt(this.player.x, this.player.z, this.player.y);
       if (this.outside.open.setInsideHouse(inRoom?.houseId ?? null)) this.things = null;

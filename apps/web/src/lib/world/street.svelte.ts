@@ -622,7 +622,10 @@ export class StreetState {
     else if (i.kind === 'ceremony') void this.useCeremony(i);
     else if (i.kind === 'barn' || i.kind === 'caravan') void this.useEcologyOrCaravan(i);
     else if (i.kind === 'rail') this.useRailDepot(i);
-    else if (i.kind === 'external') void this.useExternalInteractable(i);
+    else if (i.kind === 'door-toggle' && i.target) {
+      this.ctrl?.getOpenWorld().toggleDoor(i.target);
+      session.version++;
+    } else if (i.kind === 'external') void this.useExternalInteractable(i);
     else if (i.kind === 'isru' || i.kind === 'hydro') void this.useIsru(i);
     else if (i.kind === 'adrift') void this.atHull(i);
     else if (i.kind === 'way') this.usePortal(i.portal!, true);

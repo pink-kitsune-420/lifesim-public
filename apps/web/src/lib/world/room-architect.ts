@@ -5,13 +5,13 @@ import type { InteriorZone } from './world-controller';
 import type { WorldAABB } from './world-interfaces';
 import { roomPropHooksOf, type RoomPropInstance } from '../rig3d/mod-hooks';
 import { buildPartsMesh, disposeParts, type PlacedParts, type WorldMaterials } from './prop-mesh';
-import { hashText, seededRandom, shade, turnParts, type PropPart } from './prop-parts';
+import { buildDoorLeafParts, hashText, propEraForKit, seededRandom, shade, turnParts, type PropPart } from './prop-parts';
 import { flagstones, floorKind, isPanelled, resolveRoomTemplateKind, roomTheme, wallMarks, type RoomThemePalette } from './room-themes';
 import { paintWindowSky, type HeavenlySky } from './heavens';
 import { createEraAtmosphereParticles } from './atmosphere-particles';
 import { createRoomOccupancy, findOpenFloorSlots, findWallSlot } from './room-slot-solver';
 import { externalBuildingExtensionsOf } from '@lifesim/bundled';
-import { WALL_HEIGHT } from './scene-plan';
+import { propColorsFor, WALL_HEIGHT } from './scene-plan';
 import { around, openingOf, STOREY } from './stairs';
 export { resolveRoomTemplateKind, resolveRoomThemePalette, type RoomTemplateKind, type RoomThemePalette } from './room-themes';
 
@@ -35,7 +35,7 @@ export interface BuiltArchitecturalRoom {
   showSky: (sky: HeavenlySky) => void;
   hasTvScreen: boolean;
   applyScreenTexture: (tex: THREE.Texture | null) => void;
-  updateProps: (dt: number, elapsed: number) => void;
+  updateProps: (dt: number, elapsed: number, actors?: readonly { x: number; z: number }[]) => void;
   dispose: () => void;
 }
 
@@ -309,9 +309,82 @@ export function buildArchitecturalRoom(opts: {
         ),
       );
     }
-    const hung = props.filter((p) => p.wall === id);
-    if (id !== 'front' && hung.length) walls[id].add(buildPartsMesh(hung, mats, { shadows: false }));
+    const hungStatic = props.filter((p) => p.wall === id && p.kind !== 'door');
+    if (id !== 'front' && hungStatic.length) walls[id].add(buildPartsMesh(hungStatic, mats, { shadows: false }));
     group.add(walls[id]);
+  }
+
+  // Real hinged interior room doors: static jambs/lintel on wall + pivoting era-styled leaf that swings inward on approach.
+  interface RoomDoorLeaf {
+    x: number;
+    z: number;
+    pivot: THREE.Group;
+    closedYaw: number;
+    openYaw: number;
+    angle: number;
+  }
+  const roomDoors: RoomDoorLeaf[] = [];
+  const frontDoorGroups: THREE.Object3D[] = [];
+  const doorEra = propEraForKit(zone.plan?.kit);
+  const doorAccent = zone.plan ? propColorsFor(zone.plan.templateKind, zone.plan.kit).accent : theme.trimHex;
+  for (const p of props) {
+    if (p.kind !== 'door' || !p.wall) continue;
+    const dw = Math.max(p.w, p.d);
+    const frameC = doorEra === 'primitive' ? '#5a3d24' : doorEra === 'scifi' ? '#9aa7b4' : theme.trimHex;
+    const frameLocal: PropPart[] = [
+      { s: 'box', x: -dw / 2 - 0.05, y: 0, z: 0, w: 0.1, h: 2.12, d: 0.12, c: frameC },
+      { s: 'box', x: dw / 2 + 0.05, y: 0, z: 0, w: 0.1, h: 2.12, d: 0.12, c: frameC },
+      { s: 'box', x: 0, y: 2.06, z: 0, w: dw + 0.2, h: 0.1, d: 0.12, c: frameC },
+      // Dark doorway reveal behind the swinging leaf
+      { s: 'box', x: 0, y: 0, z: -0.02, w: dw - 0.02, h: 2.06, d: 0.02, c: '#1b1d22' },
+    ];
+    const turnedFrame = turnParts(frameLocal, p.turns ?? 0);
+    const frameMesh = buildPartsMesh([{ x: p.x, y: p.y, z: p.z, parts: turnedFrame }], mats, { shadows: false });
+
+    const pivot = new THREE.Group();
+    pivot.matrixAutoUpdate = true;
+    let hx = p.x;
+    let hz = p.z;
+    let closedYaw = 0;
+    let openYaw = 0;
+    if (p.wall === 'back') {
+      hx = p.x - dw / 2;
+      hz = p.z + 0.04;
+      closedYaw = 0;
+      openYaw = -1.35;
+    } else if (p.wall === 'front') {
+      hx = p.x - dw / 2;
+      hz = p.z - 0.04;
+      closedYaw = 0;
+      openYaw = 1.35;
+    } else if (p.wall === 'left') {
+      hx = p.x + 0.04;
+      hz = p.z - dw / 2;
+      closedYaw = -Math.PI / 2;
+      openYaw = -Math.PI / 2 + 1.35;
+    } else {
+      hx = p.x - 0.04;
+      hz = p.z - dw / 2;
+      closedYaw = -Math.PI / 2;
+      openYaw = -Math.PI / 2 - 1.35;
+    }
+    pivot.position.set(hx, p.y, hz);
+    pivot.rotation.y = closedYaw;
+    pivot.add(
+      buildPartsMesh([{ x: 0, y: 0, z: 0, parts: buildDoorLeafParts(dw, 2.06, doorEra, doorAccent, theme.trimHex) }], mats, { shadows: false }),
+    );
+    roomDoors.push({ x: p.x, z: p.z, pivot, closedYaw, openYaw, angle: closedYaw });
+
+    if (p.wall === 'front') {
+      frameMesh.visible = firstPerson;
+      pivot.visible = firstPerson;
+      group.add(frameMesh);
+      group.add(pivot);
+      frontDoorGroups.push(frameMesh, pivot);
+    } else {
+      walls[p.wall].add(frameMesh);
+      walls[p.wall].add(pivot);
+    }
   }
 
   const offworld =
@@ -350,14 +423,17 @@ export function buildArchitecturalRoom(opts: {
   };
 
   // The front wall is cut away except in first person, together with its doors.
-  const frontPortalFrames: THREE.Object3D[] = props
-    .filter((p) => p.wall === 'front')
-    .map((p) => {
-      const frame = buildPartsMesh([p], mats, { shadows: false });
-      frame.visible = firstPerson;
-      group.add(frame);
-      return frame;
-    });
+  const frontPortalFrames: THREE.Object3D[] = [
+    ...props
+      .filter((p) => p.wall === 'front' && p.kind !== 'door')
+      .map((p) => {
+        const frame = buildPartsMesh([p], mats, { shadows: false });
+        frame.visible = firstPerson;
+        group.add(frame);
+        return frame;
+      }),
+    ...frontDoorGroups,
+  ];
   walls.front.visible = firstPerson;
 
   const frontCurbMesh = new THREE.Mesh(new THREE.BoxGeometry(w + 0.24, 0.1, 0.1), plain(theme.trimHex, 0.6));
@@ -618,9 +694,23 @@ export function buildArchitecturalRoom(opts: {
     showSky,
     hasTvScreen: tvScreenMeshes.length > 0,
     applyScreenTexture,
-    updateProps: (dt, elapsed) => {
+    updateProps: (dt, elapsed, actors) => {
       for (const mp of mountedProps) mp.update?.(dt, elapsed);
       eraParticles?.update(dt, elapsed);
+      if (roomDoors.length) {
+        const k = Math.min(1, Math.max(0.05, dt * 8.5));
+        for (const d of roomDoors) {
+          const near = !!actors?.some((a) => Math.hypot(a.x - d.x, a.z - d.z) <= 1.9);
+          const target = near ? d.openYaw : d.closedYaw;
+          if (Math.abs(target - d.angle) > 0.004) {
+            d.angle += (target - d.angle) * k;
+            d.pivot.rotation.y = d.angle;
+          } else if (d.angle !== target) {
+            d.angle = target;
+            d.pivot.rotation.y = target;
+          }
+        }
+      }
     },
     dispose: () => {
       eraParticles?.dispose();

@@ -115,14 +115,16 @@ import { padRocketSpecFor, rocketPadAssemblyParts, type RocketPadSpec } from './
 import { buildScrapGate, buildScrapWall, buildWatchtower, buildWornBuilding } from './ruined-buildings';
 import { buildFutureBuilding, FUTURE_PLACES, FUTURE_SHOP } from './future-buildings';
 import { buildArcaneBuilding, buildIndustrialBuilding, buildPrimitiveHut, buildSolarpunkBuilding } from './era-buildings';
-import { buildRailDepotParts, buildRailTrackSlabs, RAIL_CORRIDOR_Z_OFFSET, railEraForKit, type RailEra } from './rail-props';
+import { buildRailTrackSlabs, RAIL_CORRIDOR_Z_OFFSET, railEraForKit, type RailEra } from './rail-props';
 import { buildBarn, buildGateArch, buildMedievalHouse, buildMedievalPlace, buildTower, buildTownWall, GATE_OPENING } from './medieval-buildings';
 import {
   buildFarHull,
   buildMidFacade,
   buildModularInterior,
   buildNearModularShell,
+  modularDoorSpecs,
   perimeterWallSolids,
+  type ModularDoorSpec,
   type ModularInteriorResult,
 } from './modular-building';
 import type { ChunkCoord, ChunkStreamer, WorldAABB, WorldVec3 } from './world-interfaces';
@@ -2521,8 +2523,9 @@ export function buildOutdoorChunk(
     }
   }
   // East-west era railway corridor + station depot placed strictly clear of roads/avenues and existing buildings.
+  let depotSolids: WorldAABB[] = [];
   const railEra = chunk.curated && !allWater && !deck && !chunk.field ? railEraForKit(chunk.kit, techAge) : null;
-  const depotZ = oz + RAIL_CORRIDOR_Z_OFFSET - 2.6;
+  const depotZ = oz + RAIL_CORRIDOR_Z_OFFSET - 3.4;
   const railRoadHit = (px: number, pz: number, hw: number, hd: number) =>
     runs.some((r) => {
       const [along, across] = r.axis === 'x' ? [px, pz] : [pz, px];
@@ -2534,26 +2537,74 @@ export function buildOutdoorChunk(
   const depotX =
     depotCandidates.find(
       (dx) =>
-        !railRoadHit(dx, depotZ, 5.8, 2.0) &&
-        !kept.some((o) => o.solid && Math.abs(o.x - dx) < o.w / 2 + 5.8 && Math.abs(o.z - depotZ) < o.d / 2 + 2.0),
+        !railRoadHit(dx, depotZ, 5.8, 3.0) &&
+        !kept.some((o) => o.solid && Math.abs(o.x - dx) < o.w / 2 + 5.8 && Math.abs(o.z - depotZ) < o.d / 2 + 3.0),
     ) ?? ox + 62;
   const depotLabel = `${railEra === 'solarpunk' ? 'Solar Rail' : railEra === 'arcane' ? 'Ley-Rail' : railEra === 'steampunk' ? 'Steam Arcade' : railEra === 'vintage' ? 'Vintage Rail' : 'Railway'} Depot`;
   const railCorridor = railEra ? { era: railEra, ox, z: oz + RAIL_CORRIDOR_Z_OFFSET, depotX, depotZ, label: depotLabel } : undefined;
   if (railEra && railCorridor) {
     ground.push(...buildRailTrackSlabs(ox, oz, railEra));
-    const dParts = buildRailDepotParts(railEra);
-    objects.push({
-      id: `${chunk.key}:rail-depot`,
+    const depotId = `${chunk.key}:rail-depot`;
+    const depotKit = chunk.kit ?? 'modern';
+    const bp = blueprintFor({
+      id: depotId,
+      category: 'civic',
+      placeKind: 'depot',
+      kit: depotKit,
+      w: 10.6,
+      d: 5.0,
+      storeys: 1,
+      front: 'south',
+    });
+    const far = buildFarHull(bp);
+    const midBase = buildMidFacade(bp, { named: true });
+    // Keep the era platform apron & glowing station lantern clear of the south doorway toward the tracks.
+    const platC =
+      railEra === 'industrial'
+        ? '#695f56'
+        : railEra === 'steampunk'
+          ? '#6b4735'
+          : railEra === 'solarpunk'
+            ? '#cbd5c0'
+            : railEra === 'arcane'
+              ? '#d9d4c7'
+              : '#94a3b8';
+    const postC = railEra === 'steampunk' ? '#b45309' : railEra === 'solarpunk' ? '#92623a' : railEra === 'arcane' ? '#ca8a04' : '#3f3f46';
+    const glowC = railEra === 'solarpunk' ? '#34d399' : railEra === 'arcane' ? '#38bdf8' : '#fde68a';
+    const apron: PropPart[] = [
+      box(0, 0, 2.95, 11.2, 0.24, 1.3, platC),
+      cyl(4.9, 0.24, 3.25, 0.14, 2.4, postC, 0.8),
+      cyl(4.9, 2.6, 3.25, 0.24, 0.34, glowC, 0.9, true),
+    ];
+    const midParts = [...midBase, ...apron];
+    const depotWalls = perimeterWallSolids(bp, railCorridor.depotX, railCorridor.depotZ, 0);
+    depotSolids = depotWalls;
+    kept.push({
+      id: depotId,
       kind: 'building',
       x: railCorridor.depotX,
       y: 0,
       z: railCorridor.depotZ,
-      w: 10.6,
-      d: 3.0,
-      h: dParts.reduce((m, p) => Math.max(m, p.y + p.h), 0),
-      parts: dParts,
-      solid: true,
+      w: bp.footprint.w,
+      d: bp.footprint.d,
+      h: Math.max(
+        midParts.reduce((m, p) => Math.max(m, p.y + p.h), 0),
+        bp.storeys * bp.storeyH + 0.5,
+      ),
+      parts: midParts,
+      solid: false,
+      houseFall: 0,
+      blueprint: bp,
       label: depotLabel,
+      lod: {
+        far: [...far, apron[0]!],
+        mid: midParts,
+        nearBuilder: () => [...buildNearModularShell(bp, { placeId: depotId, label: depotLabel }), ...apron],
+        interiorBuilder: (() => {
+          let cached: ModularInteriorResult | null = null;
+          return () => (cached ??= buildModularInterior(bp, railCorridor.depotX, railCorridor.depotZ, 0));
+        })(),
+      },
     });
   }
   if (alien || fey) for (const p of ground) p.c = otherGround(p.c, chunk.land);
@@ -2632,7 +2683,8 @@ export function buildOutdoorChunk(
           baseM: o.y,
           ...(gable ? { roof: { from: gable.y, rise: gable.h, across: !!gable.across } } : {}),
         };
-      }),
+      })
+      .concat(depotSolids),
   };
 }
 
@@ -2714,8 +2766,10 @@ export class OpenWorld implements ChunkStreamer {
   private missionRef: unknown = undefined;
   /** What the houses people build look like on each tile. */
   private readonly sites = new Map<string, string>();
-  /** Exterior house doors currently swung open (`${houseId}:${frameId}`). */
+  /** Exterior house doors currently swung open (`${houseId}:${frameId}` or `${buildingId}:door:${idx}`). */
   private readonly openedDoors = new Set<string>();
+  /** Exterior doors explicitly latched closed (overrides proximity auto-open until toggled). */
+  private readonly closedDoors = new Set<string>();
   /** Modular houses the player is currently standing inside (used by `medium` interior detail mode). */
   private readonly insideHouses = new Set<string>();
   /** Optional explicit override for graphics interior detail mode (defaults to global `display.ts` setting). */
@@ -2899,16 +2953,56 @@ export class OpenWorld implements ChunkStreamer {
   isDoorOpen(key: string): boolean {
     return this.openedDoors.has(key);
   }
+  isDoorClosed(key: string): boolean {
+    return this.closedDoors.has(key);
+  }
+  getOpenDoorKeys(): ReadonlySet<string> {
+    return this.openedDoors;
+  }
+  getClosedDoorKeys(): ReadonlySet<string> {
+    return this.closedDoors;
+  }
   setDoorOpen(key: string, open: boolean): void {
+    if (open) this.closedDoors.delete(key);
     if (this.openedDoors.has(key) === open) return;
     if (open) this.openedDoors.add(key);
     else this.openedDoors.delete(key);
+    this.recutForDoorKey(key);
+  }
+  /** Toggle a hinged door between pinned-open and latched-closed. Returns true if now open. */
+  toggleDoor(key: string): boolean {
+    if (this.openedDoors.has(key)) {
+      this.openedDoors.delete(key);
+      this.closedDoors.add(key);
+      this.recutForDoorKey(key);
+      return false;
+    }
+    this.closedDoors.delete(key);
+    this.openedDoors.add(key);
+    this.recutForDoorKey(key);
+    return true;
+  }
+  private recutForDoorKey(key: string): void {
     const houseId = key.split(':')[0];
     for (const [ck, c] of this.whole) {
       if (!this.chunks.has(ck)) continue;
       if (!c.houseDoors?.length && !this.chunks.get(ck)?.houseDoors?.some((d) => d.key.startsWith(`${houseId}:`))) continue;
       this.chunks.set(ck, this.asCut(c));
     }
+  }
+  /** Ground-floor hinged doors on nearby modular buildings (`o.blueprint`). */
+  modularDoorsNear(x: number, z: number, rangeM: number): ModularDoorSpec[] {
+    const out: ModularDoorSpec[] = [];
+    for (const c of this.near(x, z, rangeM + 14)) {
+      for (const o of c.objects) {
+        if (o.kind !== 'building' || !o.blueprint) continue;
+        if (Math.hypot(o.x - x, o.z - z) > rangeM + Math.max(o.w, o.d)) continue;
+        for (const d of modularDoorSpecs(o)) {
+          if (Math.hypot(d.x - x, d.z - z) <= rangeM) out.push(d);
+        }
+      }
+    }
+    return out.sort((a, b) => Math.hypot(a.x - x, a.z - z) - Math.hypot(b.x - x, b.z - z));
   }
   laddersNear(x: number, z: number, rangeM: number): LadderSpec[] {
     return this.near(x, z, rangeM)
