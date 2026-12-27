@@ -979,7 +979,9 @@
         rawDt,
         partner || act ? 'steady' : help,
       );
-      const trafficSpanM = Math.max(24, Math.hypot(cw / Math.max(8, lastScalePx), ch / Math.max(8, lastScalePx * 0.5)) * 0.65 + 10);
+      const viewW = Math.max(240, canvasEl.clientWidth);
+      const viewH = Math.max(220, canvasEl.clientHeight);
+      const trafficSpanM = Math.max(24, Math.hypot(viewW / Math.max(8, lastScalePx), viewH / Math.max(8, lastScalePx * 0.5)) * 0.65 + 10);
       if (
         senseMoves ||
         (zone.kind === 'exterior' &&

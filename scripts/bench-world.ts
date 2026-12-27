@@ -1,12 +1,15 @@
 // Headless world/render-math benchmark: measures Linden City chunk build, WorldController.step(),
 // OpenWorld collision/building queries, interactablesNear(), and 2D orderFrom() sorting.
 //   npm run bench:world [-- --strict]
+import * as THREE from 'three';
 import { Game, loadMods } from '@lifesim/engine';
 import { BUNDLED_MODS, DEFAULT_MODS, modsForSetting } from '@lifesim/bundled';
 import { WorldController } from '../apps/web/src/lib/world/world-controller';
 import { interactablesNear } from '../apps/web/src/lib/world/interactables';
+import { StreetScene } from '../apps/web/src/lib/world/street-scene';
+import { createWorldMaterials } from '../apps/web/src/lib/world/prop-mesh';
 import { orderFrom, orderParts } from '../apps/web/src/components/world/paint-spin-2d';
-import { inHaze } from '../apps/web/src/components/world/prop-paint-2d';
+import { inHaze, paintOrder } from '../apps/web/src/components/world/prop-paint-2d';
 
 const strict = process.argv.includes('--strict');
 const pct = (xs: readonly number[], p: number) => {
@@ -99,6 +102,39 @@ for (const b of bldgs) {
 }
 const order40HazeWarmMs = performance.now() - tB2;
 
+// Warm canonical paintOrder cache, then measure square-on haze-clone fast path
+for (const b of bldgs) paintOrder(b.parts);
+const tB3 = performance.now();
+for (const b of bldgs) {
+  const hazed = inHaze(b.parts, [180, 196, 214], 0.25);
+  paintOrder(hazed);
+}
+const paintOrder40HazeWarmMs = performance.now() - tB3;
+
+// Measure 3D StreetScene visible triangles across meshDetail tiers
+const benchMats = createWorldMaterials({ cel: false, ink: '#24242c' });
+const countStreetTris = (detail: 'low' | 'balanced' | 'high') => {
+  const st = new StreetScene(benchMats);
+  st.setRenderProfile({ meshDetail: detail, drawRangeM: 78, groundCover: 'off' });
+  st.update(open, p.x, p.z);
+  st.update(open, p.x, p.z);
+  st.update(open, p.x, p.z);
+  let tris = 0;
+  st.group.traverse((n) => {
+    if (!n.visible || !(n as THREE.Mesh).isMesh) return;
+    const m = n as THREE.Mesh;
+    if (!m.geometry) return;
+    const inst = (m as THREE.InstancedMesh).isInstancedMesh ? (m as THREE.InstancedMesh).count : 1;
+    tris += (m.geometry.index ? m.geometry.index.count / 3 : (m.geometry.attributes.position?.count ?? 0) / 3) * inst;
+  });
+  st.dispose();
+  return Math.round(tris);
+};
+const trisHigh = countStreetTris('high');
+const trisBalanced = countStreetTris('balanced');
+const trisLow = countStreetTris('low');
+benchMats.dispose();
+
 const rows: [string, number, number][] = [
   ['world init ms (cold)', initMs, 800],
   ['fresh chunk build ms', chunkMs, 40],
@@ -112,6 +148,7 @@ const rows: [string, number, number][] = [
   ['orderFrom(40 bldgs cold) ms', order40ColdMs, 120],
   ['orderFrom(40 bldgs + haze) ms', order40HazeMs, 120],
   ['orderParts(40 bldgs+haze warm)', order40HazeWarmMs, 15],
+  ['paintOrder(40 bldgs+haze warm)', paintOrder40HazeWarmMs, 15],
 ];
 
 console.log(`World Benchmark — Linden City (objs=${nearObjs.length}, bldgs=${bldgs.length})`);
@@ -121,4 +158,9 @@ for (const [name, value, budget] of rows) {
   if (!ok) failed = true;
   console.log(`${ok ? 'ok  ' : 'OVER'} ${name.padEnd(32)} ${value.toFixed(3).padStart(9)} ms  (budget ${budget})`);
 }
+const trisOk = trisBalanced <= 360_000;
+if (!trisOk) failed = true;
+console.log(
+  `${trisOk ? 'ok  ' : 'OVER'} StreetScene 3D tris (2 chunks)   high=${trisHigh.toLocaleString()}  balanced=${trisBalanced.toLocaleString()}  low=${trisLow.toLocaleString()}  (budget <= 360,000)`,
+);
 if (strict && failed) process.exit(1);

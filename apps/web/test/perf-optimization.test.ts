@@ -1,11 +1,15 @@
+import * as THREE from 'three';
 import { describe, expect, it } from 'vitest';
 import { Game, loadMods } from '@lifesim/engine';
 import { BUNDLED_MODS, DEFAULT_MODS, modsForSetting } from '@lifesim/bundled';
 import { SpatialGrid } from '../src/lib/world/spatial-grid';
 import { WorldController } from '../src/lib/world/world-controller';
 import { interactablesNear } from '../src/lib/world/interactables';
+import { StreetScene } from '../src/lib/world/street-scene';
+import { createWorldMaterials } from '../src/lib/world/prop-mesh';
+import { GroundCover3D } from '../src/lib/world/ground-cover-3d';
 import { orderFrom, orderParts } from '../src/components/world/paint-spin-2d';
-import { inHaze } from '../src/components/world/prop-paint-2d';
+import { inHaze, paintOrder } from '../src/components/world/prop-paint-2d';
 import { perfProfiler } from '../src/lib/perf-profiler';
 import { resolvePerfProfile } from '../src/lib/perf-presets';
 import type { WorldAABB } from '../src/lib/world/world-interfaces';
@@ -268,6 +272,112 @@ describe('perf optimization parity & profiler', () => {
     expect(resolvePerfProfile('balanced').lodNearM).toBe(14);
     expect(resolvePerfProfile('low').lodNearM).toBe(10);
     expect(resolvePerfProfile('auto').lodNearM).toBe(14);
+
+    // Individual overrides merge cleanly and sync shadowSize with shadowQuality
+    const custom = resolvePerfProfile('balanced', {
+      maxDpr: 1,
+      drawRangeM: 48,
+      lodNearM: 30,
+      meshDetail: 'low',
+      shadowQuality: 'off',
+      groundCover: 'off',
+      surfaceTextures2D: 'off',
+      cache2DBuildings: false,
+      weatherScale: 0,
+      maxPeople: 4,
+    });
+    expect(custom.maxDpr).toBe(1);
+    expect(custom.drawRangeM).toBe(48);
+    expect(custom.lodNearM).toBe(30);
+    expect(custom.meshDetail).toBe('low');
+    expect(custom.shadowQuality).toBe('off');
+    expect(custom.shadowSize).toBe(0);
+    expect(custom.groundCover).toBe('off');
+    expect(custom.surfaceTextures2D).toBe('off');
+    expect(custom.cache2DBuildings).toBe(false);
+    expect(custom.weatherScale).toBe(0);
+    expect(custom.maxPeople).toBe(4);
+    expect(resolvePerfProfile('low', { shadowQuality: 'high' }).shadowSize).toBe(2048);
+  });
+
+  it('square-on paintOrder preserves topological order and achieves >= 98% warm haze-cache hit rate', () => {
+    const { open, ctrl } = makeCity();
+    const p = ctrl.getPlayer();
+    const bldgs = open
+      .near(p.x, p.z, 78)
+      .flatMap((c) => c.objects)
+      .filter((o) => o.kind === 'building')
+      .slice(0, 20);
+    expect(bldgs.length).toBeGreaterThan(5);
+
+    const back = { x: 0, y: 0, z: -1, w: 1, h: 1, d: 1, c: '#888888', s: 'box' as const };
+    const front = { x: 0, y: 0, z: 1, w: 1, h: 1, d: 1, c: '#999999', s: 'box' as const };
+    const ordered = paintOrder([front, back]);
+    expect(ordered.indexOf(back)).toBeLessThan(ordered.indexOf(front));
+
+    perfProfiler.setEnabled(false);
+    perfProfiler.reset();
+    try {
+      for (const b of bldgs) paintOrder(b.parts);
+      perfProfiler.setEnabled(true);
+      perfProfiler.beginFrame('2d');
+      for (let i = 0; i < 20; i++) {
+        const hazeAmt = 0.2 + (i % 5) * 0.05;
+        for (const b of bldgs) {
+          const hazed = inHaze(b.parts, [180, 196, 214], hazeAmt);
+          paintOrder(hazed);
+        }
+      }
+      perfProfiler.endFrame(16.6, 10);
+      const snap = perfProfiler.snapshot();
+      const hits = snap.counters.orderCacheHits;
+      const misses = snap.counters.orderCacheMisses;
+      expect(hits + misses).toBe(bldgs.length * 20);
+      expect(hits / (hits + misses)).toBeGreaterThanOrEqual(0.98);
+    } finally {
+      perfProfiler.setEnabled(false);
+      perfProfiler.reset();
+    }
+  });
+
+  it('StreetScene spatial sub-bucketing & meshDetail LOD reduce 3D triangles monotonically and GroundCover3D respects off', () => {
+    const { open, ctrl } = makeCity();
+    const p = ctrl.getPlayer();
+    const mats = createWorldMaterials({ cel: false, ink: '#24242c' });
+
+    const measure = (detail: 'low' | 'balanced' | 'high') => {
+      const street = new StreetScene(mats);
+      street.setRenderProfile({ meshDetail: detail, drawRangeM: 78, groundCover: 'off' });
+      street.update(open, p.x, p.z);
+      street.update(open, p.x, p.z);
+      street.update(open, p.x, p.z);
+      let meshes = 0;
+      let tris = 0;
+      street.group.traverse((n) => {
+        if (!n.visible || !(n as THREE.Mesh).isMesh) return;
+        const m = n as THREE.Mesh;
+        if (!m.geometry) return;
+        const inst = (m as THREE.InstancedMesh).isInstancedMesh ? (m as THREE.InstancedMesh).count : 1;
+        tris += (m.geometry.index ? m.geometry.index.count / 3 : (m.geometry.attributes.position?.count ?? 0) / 3) * inst;
+        meshes++;
+      });
+      street.dispose();
+      return { meshes, tris: Math.round(tris) };
+    };
+
+    const low = measure('low');
+    const bal = measure('balanced');
+    const high = measure('high');
+    expect(bal.meshes).toBeGreaterThan(10);
+    expect(bal.tris).toBeLessThan(360_000);
+    expect(low.tris).toBeLessThan(bal.tris);
+    expect(bal.tris).toBeLessThan(high.tris);
+
+    const cover = new GroundCover3D(mats);
+    cover.setDensity('off');
+    expect(cover.group.visible).toBe(false);
+    cover.dispose();
+    mats.dispose();
   });
 
   it('preserves deterministic Game.replay parity with profiling and spatial queries active', () => {
