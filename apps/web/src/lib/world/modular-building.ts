@@ -283,7 +283,9 @@ function buildSplitWall(
       out.push(wallBox(b + 0.03, 0, 0.07, dh, WALL_T + 0.06, trimColor));
       out.push(wallBox(op.offset, dh, b - a + 0.14, 0.08, WALL_T + 0.07, trimColor));
       if (storey === 0 && side === 's') {
-        out.push(wallBox(op.offset, -PLINTH_H, b - a + 0.5, PLINTH_H, 0.55, '#b9b2a6'));
+        const step = box(op.offset, 0, fixedCoord + WALL_T / 2 + 0.22, b - a + 0.5, PLINTH_H - 0.08, 0.44, '#b9b2a6');
+        step.houseLayer = { level: 0, role: 'base' };
+        out.push(step);
       }
     } else {
       const sill = op.kind === 'shopfront' ? 0.38 : 0.9;
@@ -431,9 +433,9 @@ export function buildNearModularShell(bp: BuildingBlueprint, named?: { placeId: 
   const parts: PropPart[] = [];
   const stair = modularStairSpec(bp);
 
-  // Ground plinth (2 cm strictly below level-0 slab top so they never z-fight)
+  // Ground plinth (strictly beneath level-0 slab 0.22..0.30 so plinth and floor slab never overlap)
   tag(parts, { level: 0, role: 'base' });
-  const plinth = box(0, 0, 0, w + 0.08, PLINTH_H - 0.02, d + 0.08, bp.stylePack.plinthColor);
+  const plinth = box(0, 0, 0, w + 0.08, PLINTH_H - 0.08, d + 0.08, bp.stylePack.plinthColor);
   plinth.houseLayer = { level: 0, role: 'base' };
   parts.push(plinth);
 
@@ -598,11 +600,11 @@ export function buildNearModularShell(bp: BuildingBlueprint, named?: { placeId: 
       for (let i = 0; i < steps; i++) {
         const tz = stair.startZ - (i + 0.5) * treadD;
         const tread = box(stair.cx, y0 + i * rise, tz, stair.w, rise, treadD + 0.03, shade(bp.trimColor, i % 2 ? -0.05 : 0.05));
-        tread.houseLayer = { level: lv, role: 'floor' };
+        tread.houseLayer = { level: lv, role: 'stair' };
         parts.push(tread);
         if (i > 0 && i % 2 === 1) {
           const support = box(stair.cx, y0, tz, stair.w - 0.1, i * rise, treadD * 0.7, shade(bp.trimColor, -0.22));
-          support.houseLayer = { level: lv, role: 'floor' };
+          support.houseLayer = { level: lv, role: 'stair' };
           parts.push(support);
         }
       }
@@ -613,7 +615,7 @@ export function buildNearModularShell(bp: BuildingBlueprint, named?: { placeId: 
   // front face sits at d/2 + 0.16, strictly behind StreetScene `signSpot` text plane at d/2 + 0.19).
   if (named) {
     const sign = box(0, 2.78, d / 2 + 0.08, Math.min(w - 0.6, 5.8), 0.62, 0.16, shade(bp.trimColor, -0.45));
-    sign.houseLayer = { level: 0, role: 'wall', ext: true };
+    sign.houseLayer = { level: 0, role: 'wall', ext: true, facadeOnly: true };
     parts.push(sign);
   }
 
@@ -622,7 +624,7 @@ export function buildNearModularShell(bp: BuildingBlueprint, named?: { placeId: 
     const n = Math.max(4, Math.round(w / 0.9));
     for (let i = 0; i < n; i++) {
       const aw = box(-w / 2 + (i + 0.5) * (w / n), 2.55, d / 2 + 0.55, w / n, 0.14, 1.1, i % 2 ? '#fbf3e2' : bp.accentColor);
-      aw.houseLayer = { level: 0, role: 'wall', ext: true };
+      aw.houseLayer = { level: 0, role: 'wall', ext: true, facadeOnly: true };
       parts.push(aw);
     }
   }

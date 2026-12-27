@@ -790,10 +790,16 @@ export function frameParts(frame: Frame, draft: Frame, l: HouseLook): PropPart[]
       const cx = startX + dx * dist;
       const cz = startZ + dz * dist;
       const stepH = (i + 1) * rise;
-      out.push(box(cx, y0 + i * rise, cz, dx ? treadD : UNIT - 0.22, rise, dz ? treadD : UNIT - 0.22, i % 2 ? look.c : shade(look.c, -0.07)));
+      push(
+        { level: p.level, role: 'stair' },
+        box(cx, y0 + i * rise, cz, dx ? treadD : UNIT - 0.22, rise, dz ? treadD : UNIT - 0.22, i % 2 ? look.c : shade(look.c, -0.07)),
+      );
       // Solid riser support under every other step keeps the flight visually grounded.
       if (i > 0 && i % 2 === 1)
-        out.push(box(cx, y0, cz, dx ? treadD * 0.6 : UNIT - 0.3, stepH - rise, dz ? treadD * 0.6 : UNIT - 0.3, shade(look.c, -0.22)));
+        push(
+          { level: p.level, role: 'stair' },
+          box(cx, y0, cz, dx ? treadD * 0.6 : UNIT - 0.3, stepH - rise, dz ? treadD * 0.6 : UNIT - 0.3, shade(look.c, -0.22)),
+        );
     }
   }
 
@@ -1521,6 +1527,8 @@ export function splitHouseCut(
     const layer = p.houseLayer;
     if (layer) {
       if (layer.role === 'roof') continue;
+      if (layer.facadeOnly && insideXZ) continue;
+      if (layer.role === 'stair' && layer.level > level) continue;
       if (layer.role === 'floor' && layer.level > level) continue;
       if (layer.role === 'wall' && layer.level > level) continue;
       if (layer.role === 'wall' && layer.level <= level) {
@@ -1538,8 +1546,7 @@ export function splitHouseCut(
           const horizFace = (onSouth && nz > 0.15) || (onNorth && nz < -0.15);
           const vertFace = (onEast && nx > 0.15) || (onWest && nx < -0.15);
           if (onCorner) {
-            const straight = Math.abs(nx) < 0.25 || Math.abs(nz) < 0.25;
-            if (straight ? horizFace || vertFace : horizFace && vertFace) continue;
+            if (horizFace || vertFace) continue;
           } else if (onSouth || onNorth || onEast || onWest) {
             // Cull whole exterior faces pointing toward the camera so far/back walls never half-strip.
             if (horizFace || vertFace) continue;
@@ -1553,7 +1560,7 @@ export function splitHouseCut(
       }
     }
     const along = (o.x + p.x - who.x) * nx + (o.z + p.z - who.z) * nz;
-    if (!layer || layer.role === 'base' || layer.role === 'floor' || along <= 0.2) behind.push(p);
+    if (!layer || layer.role === 'base' || layer.role === 'floor' || layer.role === 'stair' || along <= 0.2) behind.push(p);
     else front.push(p);
   }
   const key = `${level}:${Math.round(nx * 4)}:${Math.round(nz * 4)}:${behind.length}:${front.length}`;

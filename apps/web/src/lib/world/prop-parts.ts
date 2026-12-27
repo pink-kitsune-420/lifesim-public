@@ -70,7 +70,7 @@ export interface PropPart {
   /** Translucent window glass so players can see straight inside furnished buildings. */
   glass?: true;
   /** Modular house layer metadata so cutaway views only hide roofs, upper floors and near walls. */
-  houseLayer?: { level: number; role: 'base' | 'floor' | 'wall' | 'roof'; ext?: boolean };
+  houseLayer?: { level: number; role: 'base' | 'floor' | 'stair' | 'wall' | 'roof'; ext?: boolean; facadeOnly?: true };
 }
 
 export type PropKind =
