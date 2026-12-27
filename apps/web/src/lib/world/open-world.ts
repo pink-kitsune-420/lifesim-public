@@ -4134,7 +4134,7 @@ export class OpenWorld implements ChunkStreamer {
     );
     const cut = this.timber ?? {};
     const broken = this.broken ?? {};
-    const hurt = (o: OutdoorObject) => (o.solid && !isTree(o) ? broken[spotId(o.x, o.z)] : undefined);
+    const hurt = (o: OutdoorObject) => ((o.solid || o.kind === 'building') && !isTree(o) ? broken[spotId(o.x, o.z)] : undefined);
     const gone = c.objects.filter((o) => (isTree(o) && cut[treeId(o.x, o.z)]) || (THINGS.has(o.kind) && hurt(o)));
     const from = this.gathered ?? {};
     const lost = (o: OutdoorObject) => {

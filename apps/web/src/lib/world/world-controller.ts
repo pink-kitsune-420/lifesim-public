@@ -2355,7 +2355,7 @@ export class WorldController {
       return true;
     }
     const inBldg = this.outside.active ? this.outside.open.houseAt(this.player.x, this.player.z, this.player.y) : null;
-    const bldg = inBldg ? this.outside.open.buildingOf(placeId) : null;
+    const bldg = inBldg && !door.openAir ? this.outside.open.buildingOf(placeId) : null;
     const sign = bldg?.blueprint?.front === 'north' ? -1 : 1;
     const outZ = bldg ? bldg.z + sign * (bldg.d / 2 + 1.5) : door.z + 0.5;
     const at = this.outside.open.nearestFree(bldg ? bldg.x : door.x, outZ, 0.34);

@@ -69,7 +69,8 @@ function gridOf(c: OutdoorChunk): Grid {
     for (let k = Math.max(0, Math.floor(z0 - oz)); k < Math.min(N, Math.ceil(z1 - oz)); k++)
       grid.turf.fill(0, k * N + Math.max(0, Math.min(N, Math.floor(x0 - ox))), k * N + Math.max(0, Math.min(N, Math.ceil(x1 - ox))));
   };
-  for (const o of c.objects) if (o.solid && !isTree(o) && Math.min(o.w, o.d) > 1) mark(o.x - o.w / 2, o.x + o.w / 2, o.z - o.d / 2, o.z + o.d / 2);
+  for (const o of c.objects)
+    if ((o.solid || o.kind === 'building') && !isTree(o) && Math.min(o.w, o.d) > 1) mark(o.x - o.w / 2, o.x + o.w / 2, o.z - o.d / 2, o.z + o.d / 2);
   for (const f of c.fields) mark(f.x - f.w / 2, f.x + f.w / 2, f.z - f.d / 2, f.z + f.d / 2);
   for (const o of c.objects) {
     if (!o.sheds) continue;

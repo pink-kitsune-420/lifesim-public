@@ -359,11 +359,6 @@ export class Traffic {
         // Too close to stop at amber: carry on.
         a.go = toStop > -1.5 && this.mayGo(car);
         if (car.speed < 0.5) car.waited += dt;
-        // Anti-deadlock release: if a mover waits over 9s at a blocked intersection, let it clear gently when no opposing mover sits inside the box.
-        if (!a.go && car.waited > 9 && a.exit) {
-          const boxBusy = this.list.some((o) => o !== car && o.arc && Math.hypot(o.x - a.j.x, o.z - a.j.z) < Math.max(a.j.hx, a.j.hz) + 2);
-          if (!boxBusy) a.go = true;
-        }
       }
       if (!a.go) most = Math.min(most, Math.sqrt(2 * BRAKE * Math.max(0, toStop)));
       else if (a.exit!.turn !== 'on') most = Math.min(most, Math.sqrt((a.exit!.turn === 'left' ? 30 : 17) + 2 * BRAKE * Math.max(0, toBox)));
