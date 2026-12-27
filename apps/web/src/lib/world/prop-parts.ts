@@ -77,6 +77,11 @@ export interface PropPart {
     facadeOnly?: true;
     axis?: 'x' | 'z';
     lintel?: true;
+    /** Volume id inside a composable `MassingGraph` for per-wing cutaway culling. */
+    volumeId?: string;
+    /** Outward unit normal XZ for radial/polygonal exterior wall segment culling. */
+    outNx?: number;
+    outNz?: number;
   };
 }
 
@@ -1191,6 +1196,341 @@ export function rockFaces(p: PropPart): RockFace[] {
   return list;
 }
 
+/**
+ * Segmented polygonal/circular ring wall around `(cx, cz)` with elliptical radii `(rx, rz)`.
+ * Cuts clean doorway gaps around `doorAngles` (default south `PI/2`), optional era-authentic
+ * windows/shutters/slits (no glass when `windowStyle === 'none'`), and tags every segment
+ * with `houseLayer.outNx` / `outNz` so radial cutaway hides only camera-facing arcs.
+ */
+export function ringWallParts(opts: {
+  cx: number;
+  cz: number;
+  y0: number;
+  h: number;
+  rx: number;
+  rz: number;
+  sides: number;
+  wallT: number;
+  wallColor: string;
+  trimColor: string;
+  glowColor?: string;
+  windowStyle?: 'none' | 'shutters' | 'glass' | 'ribbon' | 'stained' | 'boards';
+  doorAngles?: readonly { angleRad: number; width: number; h: number }[];
+  taper?: number;
+  layer?: NonNullable<PropPart['houseLayer']>;
+  volumeId?: string;
+  skipWindows?: boolean;
+}): PropPart[] {
+  const { cx, cz, y0, h, rx, rz, wallT, wallColor, trimColor } = opts;
+  const n = Math.max(6, Math.round(opts.sides));
+  const taper = opts.taper ?? 1;
+  const avgR = (rx + rz) / 2;
+  const baseLayer = opts.layer;
+  const tagPart = (p: PropPart, nx: number, nz: number): PropPart => {
+    if (baseLayer) {
+      p.houseLayer = {
+        ...baseLayer,
+        ...(opts.volumeId ? { volumeId: opts.volumeId } : {}),
+        outNx: Math.round(nx * 1000) / 1000,
+        outNz: Math.round(nz * 1000) / 1000,
+      };
+    }
+    return p;
+  };
+  const parts: PropPart[] = [];
+  const winStyle = opts.skipWindows ? 'none' : (opts.windowStyle ?? 'none');
+  const doors = opts.doorAngles ?? [];
+  const chordFor = (a0: number, a1: number, scale = 1) => {
+    const x0 = Math.cos(a0) * rx * scale;
+    const z0 = Math.sin(a0) * rz * scale;
+    const x1 = Math.cos(a1) * rx * scale;
+    const z1 = Math.sin(a1) * rz * scale;
+    const mx = cx + (x0 + x1) / 2;
+    const mz = cz + (z0 + z1) / 2;
+    const segLen = Math.hypot(x1 - x0, z1 - z0);
+    const midA = (a0 + a1) / 2;
+    const nx = Math.cos(midA);
+    const nz = Math.sin(midA);
+    return { mx, mz, segLen, nx, nz, midA };
+  };
+  const angleDiff = (a: number, b: number) => {
+    let d = (a - b) % (Math.PI * 2);
+    if (d > Math.PI) d -= Math.PI * 2;
+    if (d < -Math.PI) d += Math.PI * 2;
+    return Math.abs(d);
+  };
+  const midScale = (1 + taper) / 2;
+  for (let i = 0; i < n; i++) {
+    const a0 = (i / n) * Math.PI * 2 + Math.PI / 2 - Math.PI / n;
+    const a1 = a0 + (Math.PI * 2) / n;
+    const seg = chordFor(a0, a1, midScale);
+    const wAlign = Math.abs(seg.nx) < Math.abs(seg.nz);
+    const segW = wAlign ? Math.max(wallT, seg.segLen * Math.abs(seg.nz) + wallT * 0.65) : wallT + seg.segLen * Math.abs(seg.nx) * 0.3;
+    const segD = wAlign ? wallT + seg.segLen * Math.abs(seg.nz) * 0.3 : Math.max(wallT, seg.segLen * Math.abs(seg.nx) + wallT * 0.65);
+    // Keep axis-aligned bounding box compact while forming a tight continuous polygon ring.
+    const boxW = Math.max(wallT, Math.abs(Math.cos(a1) - Math.cos(a0)) * rx * midScale + wallT * 0.55);
+    const boxD = Math.max(wallT, Math.abs(Math.sin(a1) - Math.sin(a0)) * rz * midScale + wallT * 0.55);
+    void segW;
+    void segD;
+    const doorHit = doors.find((dr) => angleDiff(seg.midA, dr.angleRad) < Math.max(0.28, dr.width / (2 * Math.max(1.5, avgR)) + Math.PI / n * 0.65));
+    if (doorHit) {
+      // Wide open walk-through gap with overhead lintel beam & side jamb posts.
+      const dh = Math.min(doorHit.h, h - 0.16);
+      parts.push(tagPart(box(seg.mx, y0 + dh, seg.mz, boxW, Math.max(0.14, h - dh), boxD, wallColor), seg.nx, seg.nz));
+      parts.push(tagPart(box(seg.mx, y0 + dh - 0.04, seg.mz, boxW + 0.08, 0.12, boxD + 0.08, trimColor), seg.nx, seg.nz));
+      const jx0 = cx + Math.cos(a0) * rx * midScale;
+      const jz0 = cz + Math.sin(a0) * rz * midScale;
+      const jx1 = cx + Math.cos(a1) * rx * midScale;
+      const jz1 = cz + Math.sin(a1) * rz * midScale;
+      parts.push(tagPart(box(jx0, y0, jz0, 0.14, dh, 0.14, trimColor), seg.nx, seg.nz));
+      parts.push(tagPart(box(jx1, y0, jz1, 0.14, dh, 0.14, trimColor), seg.nx, seg.nz));
+      continue;
+    }
+    if (winStyle !== 'none' && i % 2 === 0 && h >= 1.8) {
+      const sill = Math.min(0.85, h * 0.35);
+      const wh = Math.min(1.1, h - sill - 0.3);
+      parts.push(tagPart(box(seg.mx, y0, seg.mz, boxW, sill, boxD, wallColor), seg.nx, seg.nz));
+      parts.push(tagPart(box(seg.mx, y0 + sill + wh, seg.mz, boxW, Math.max(0.15, h - sill - wh), boxD, wallColor), seg.nx, seg.nz));
+      const paneC =
+        winStyle === 'stained'
+          ? opts.glowColor ?? '#67e8f9'
+          : winStyle === 'ribbon'
+            ? '#8fd0eb'
+            : winStyle === 'boards'
+              ? '#4a3d31'
+              : winStyle === 'shutters'
+                ? '#3d2c1e'
+                : '#9bc4da';
+      const pane = box(seg.mx + seg.nx * 0.02, y0 + sill, seg.mz + seg.nz * 0.02, Math.max(0.12, boxW * 0.72), wh, Math.max(0.12, boxD * 0.72), paneC, winStyle === 'stained' || winStyle === 'ribbon');
+      if (winStyle === 'glass') pane.glass = true;
+      parts.push(tagPart(pane, seg.nx, seg.nz));
+    } else {
+      parts.push(tagPart(box(seg.mx, y0, seg.mz, boxW, h, boxD, wallColor), seg.nx, seg.nz));
+    }
+  }
+  return parts;
+}
+
+/**
+ * Open-sided structural frame (columns, eave purlins, cross trusses / knee braces)
+ * for rail depots, smithy lean-tos, drying canopies, barns, and market halls.
+ */
+export function openTrussParts(opts: {
+  cx: number;
+  cz: number;
+  y0: number;
+  h: number;
+  w: number;
+  d: number;
+  postColor: string;
+  trussColor: string;
+  openSides?: readonly ('n' | 's' | 'e' | 'w')[];
+  bays?: number;
+  layer?: NonNullable<PropPart['houseLayer']>;
+  volumeId?: string;
+}): PropPart[] {
+  const { cx, cz, y0, h, w, d, postColor, trussColor } = opts;
+  const open = new Set(opts.openSides ?? ['s', 'e', 'w']);
+  const bays = Math.max(2, opts.bays ?? Math.max(2, Math.round(w / 3.4)));
+  const tagPart = (p: PropPart): PropPart => {
+    if (opts.layer) {
+      p.houseLayer = { ...opts.layer, ...(opts.volumeId ? { volumeId: opts.volumeId } : {}) };
+    }
+    return p;
+  };
+  const out: PropPart[] = [];
+  const postS = 0.2;
+  const xHalf = w / 2 - postS / 2 - 0.06;
+  const zHalf = d / 2 - postS / 2 - 0.06;
+  for (let i = 0; i <= bays; i++) {
+    const px = cx - xHalf + (i / bays) * (xHalf * 2);
+    if (open.has('s') || i === 0 || i === bays) out.push(tagPart(box(px, y0, cz + zHalf, postS, h, postS, postColor)));
+    if (open.has('n') || i === 0 || i === bays) out.push(tagPart(box(px, y0, cz - zHalf, postS, h, postS, postColor)));
+    // Overhead transverse truss tie beam spanning north-south
+    out.push(tagPart(box(px, y0 + h - 0.18, cz, 0.14, 0.18, d - 0.12, trussColor)));
+    // Diagonal knee-brace stubs under beam ends
+    out.push(tagPart(box(px, y0 + h - 0.5, cz + zHalf - 0.34, 0.1, 0.1, 0.62, trussColor)));
+    out.push(tagPart(box(px, y0 + h - 0.5, cz - zHalf + 0.34, 0.1, 0.1, 0.62, trussColor)));
+  }
+  // Longitudinal eave purlins
+  out.push(tagPart(box(cx, y0 + h - 0.16, cz + zHalf, w, 0.16, 0.16, trussColor)));
+  out.push(tagPart(box(cx, y0 + h - 0.16, cz - zHalf, w, 0.16, 0.16, trussColor)));
+  return out;
+}
+
+/**
+ * Concentric stepped seating wedges around an open-center stadium/arena pitch,
+ * keeping a wide open entrance vomitory on `gateAngleRad` (default south `PI/2`).
+ */
+export function tieredBowlWedgeParts(opts: {
+  cx: number;
+  cz: number;
+  y0: number;
+  rx: number;
+  rz: number;
+  innerRatio: number;
+  tiers: number;
+  sides: number;
+  tierH: number;
+  wallColor: string;
+  seatColor: string;
+  pitchColor: string;
+  accentColor: string;
+  gateAngleRad?: number;
+  layer?: NonNullable<PropPart['houseLayer']>;
+  volumeId?: string;
+}): PropPart[] {
+  const { cx, cz, y0, rx, rz, innerRatio, tiers, sides, tierH, wallColor, seatColor, pitchColor, accentColor } = opts;
+  const gate = opts.gateAngleRad ?? Math.PI / 2;
+  const n = Math.max(8, Math.round(sides));
+  const out: PropPart[] = [];
+  const baseTag = (p: PropPart, role: NonNullable<PropPart['houseLayer']>['role'], nx?: number, nz?: number): PropPart => {
+    if (opts.layer) {
+      p.houseLayer = {
+        ...opts.layer,
+        role,
+        ...(opts.volumeId ? { volumeId: opts.volumeId } : {}),
+        ...(nx !== undefined ? { outNx: Math.round(nx * 1000) / 1000 } : {}),
+        ...(nz !== undefined ? { outNz: Math.round(nz * 1000) / 1000 } : {}),
+      };
+    }
+    return p;
+  };
+  // Open-center turf/arena pitch slab
+  const pitch = cyl(cx, y0, cz, Math.min(rx, rz) * innerRatio * 1.98, 0.08, pitchColor, 1);
+  out.push(baseTag(pitch, 'base'));
+  // Inner chalk/marking ring
+  out.push(baseTag(cyl(cx, y0 + 0.08, cz, Math.min(rx, rz) * innerRatio * 0.55, 0.02, '#e2e8f0', 1), 'base'));
+  const angleDiff = (a: number, b: number) => {
+    let d = (a - b) % (Math.PI * 2);
+    if (d > Math.PI) d -= Math.PI * 2;
+    if (d < -Math.PI) d += Math.PI * 2;
+    return Math.abs(d);
+  };
+  const stepRatio = (1 - innerRatio) / Math.max(1, tiers);
+  for (let t = 0; t < tiers; t++) {
+    const rFactor = innerRatio + (t + 0.5) * stepRatio;
+    const h = (t + 1) * tierH;
+    const treadColor = t % 2 === 0 ? seatColor : shade(seatColor, 0.08);
+    for (let i = 0; i < n; i++) {
+      const a0 = (i / n) * Math.PI * 2 + Math.PI / 2 - Math.PI / n;
+      const a1 = a0 + (Math.PI * 2) / n;
+      const midA = (a0 + a1) / 2;
+      // Wide south entrance gate clear at ground/lower tier so players walk straight into the arena floor!
+      if (angleDiff(midA, gate) < Math.PI / n * 0.9 && t < Math.max(2, tiers - 1)) continue;
+      const nx = Math.cos(midA);
+      const nz = Math.sin(midA);
+      const segW = Math.max(1.2, ((2 * Math.PI) / n) * rx * rFactor * 0.72);
+      const segD = Math.max(0.9, Math.min(rx, rz) * stepRatio * 1.05);
+      const sx = cx + nx * rx * rFactor;
+      const sz = cz + nz * rz * rFactor;
+      const swap = Math.abs(nx) > Math.abs(nz);
+      const bw = swap ? segD : segW;
+      const bd = swap ? segW : segD;
+      out.push(baseTag(box(sx, y0, sz, bw, h, bd, t === tiers - 1 ? wallColor : treadColor), 'wall', nx, nz));
+      // Accent seating fascia strip
+      if (t === tiers - 1) {
+        out.push(baseTag(box(sx, y0 + h, sz, bw + 0.08, 0.24, bd + 0.08, accentColor), 'roof', nx, nz));
+      }
+    }
+  }
+  return out;
+}
+
+/**
+ * Unified roof cap generator supporting every MassingRoofKind across `far`, `mid`, and `near` LODs.
+ */
+export function roofCapParts(opts: {
+  cx: number;
+  cz: number;
+  y: number;
+  w: number;
+  d: number;
+  roof: string;
+  roofColor: string;
+  trimColor: string;
+  accentColor?: string;
+  kind?: 'rect' | 'drum' | 'canopy' | 'bowl' | 'courtyard';
+  layer?: NonNullable<PropPart['houseLayer']>;
+  volumeId?: string;
+}): PropPart[] {
+  const { cx, cz, y, w, d, roof, roofColor, trimColor } = opts;
+  const accent = opts.accentColor ?? trimColor;
+  const out: PropPart[] = [];
+  if (roof === 'open' || opts.kind === 'courtyard') return out;
+  const dia = Math.min(w, d);
+  if (roof === 'conical') {
+    out.push(cyl(cx, y, cz, dia * 1.12, Math.max(1.5, Math.min(3.4, dia * 0.44)), roofColor, 0.08));
+  } else if (roof === 'dome') {
+    out.push(cyl(cx, y, cz, dia * 0.94, 0.24, trimColor, 0.98));
+    out.push(cyl(cx, y + 0.24, cz, dia * 0.88, Math.max(1.2, Math.min(2.6, dia * 0.34)), roofColor, 0.34));
+  } else if (roof === 'spire') {
+    out.push(cyl(cx, y, cz, dia * 1.02, 0.55, roofColor, 0.72));
+    out.push(cyl(cx, y + 0.55, cz, Math.max(0.5, dia * 0.42), Math.max(2.2, dia * 0.65), accent, 0.14, true));
+  } else if (roof === 'hip') {
+    out.push(box(cx, y, cz, w + 0.36, 0.22, d + 0.36, trimColor));
+    out.push(box(cx, y + 0.22, cz, w * 0.82, 0.62, d * 0.82, roofColor));
+    out.push(box(cx, y + 0.84, cz, w * 0.52, 0.48, d * 0.52, shade(roofColor, 0.06)));
+  } else if (roof === 'vault') {
+    out.push(box(cx, y, cz, w + 0.3, 0.26, d + 0.3, trimColor));
+    out.push(box(cx, y + 0.26, cz, w * 0.84, 0.68, d + 0.1, roofColor));
+    out.push(box(cx, y + 0.94, cz, w * 0.5, 0.52, d + 0.04, shade(roofColor, 0.1)));
+  } else if (roof === 'shed') {
+    const steps = 3;
+    for (let i = 0; i < steps; i++) {
+      const stripD = (d + 0.36) / steps;
+      const sz = cz - (d + 0.36) / 2 + (i + 0.5) * stripD;
+      out.push(box(cx, y + (steps - 1 - i) * 0.18, sz, w + 0.36, 0.16, stripD + 0.06, shade(roofColor, i % 2 ? 0.05 : -0.03)));
+    }
+  } else if (roof === 'crenellated') {
+    out.push(box(cx, y, cz, w + 0.28, 0.26, d + 0.28, trimColor));
+    if (opts.kind === 'drum') {
+      const mCount = 8;
+      for (let i = 0; i < mCount; i++) {
+        const a = (i / mCount) * Math.PI * 2;
+        out.push(box(cx + Math.cos(a) * (w * 0.44), y + 0.26, cz + Math.sin(a) * (d * 0.44), Math.max(0.42, w * 0.18), 0.62, Math.max(0.42, d * 0.18), shade(trimColor, 0.05)));
+      }
+    } else {
+      const nx = Math.max(2, Math.round(w / 1.6));
+      for (let i = 0; i < nx; i++) {
+        const mx = cx + ((i + 0.5) / nx - 0.5) * w;
+        out.push(box(mx, y + 0.26, cz + d / 2 - 0.1, (w / nx) * 0.56, 0.62, 0.36, shade(trimColor, 0.05)));
+        out.push(box(mx, y + 0.26, cz - d / 2 + 0.1, (w / nx) * 0.56, 0.62, 0.36, shade(trimColor, 0.05)));
+      }
+      const nz = Math.max(2, Math.round(d / 1.6));
+      for (let i = 0; i < nz; i++) {
+        const mz = cz + ((i + 0.5) / nz - 0.5) * d;
+        out.push(box(cx + w / 2 - 0.1, y + 0.26, mz, 0.36, 0.62, (d / nz) * 0.56, shade(trimColor, 0.05)));
+        out.push(box(cx - w / 2 + 0.1, y + 0.26, mz, 0.36, 0.62, (d / nz) * 0.56, shade(trimColor, 0.05)));
+      }
+    }
+  } else if (roof === 'sawtooth') {
+    out.push(box(cx, y, cz, w + 0.24, 0.24, d + 0.24, trimColor));
+    const bays = Math.max(2, Math.round(w / 3.4));
+    for (let i = 0; i < bays; i++) {
+      const rx = cx - w / 2 + ((i + 0.5) * w) / bays;
+      out.push({ s: 'gable', x: rx, y: y + 0.24, z: cz, w: w / bays - 0.12, h: 1.35, d: d - 0.2, c: roofColor, across: true });
+    }
+  } else if (roof === 'gable') {
+    out.push({ s: 'gable', x: cx, y, z: cz, w: w + 0.45, h: Math.min(2.8, d * 0.32), d: d + 0.6, c: roofColor });
+  } else if (roof === 'green') {
+    out.push(box(cx, y, cz, w + 0.2, 0.22, d + 0.2, roofColor));
+    out.push(box(cx - w * 0.2, y + 0.24, cz, Math.min(1.9, w * 0.3), 0.08, Math.min(1.2, d * 0.4), '#1e3a5f'));
+    out.push(box(cx + w * 0.2, y + 0.24, cz, Math.min(1.9, w * 0.3), 0.08, Math.min(1.2, d * 0.4), '#1e3a5f'));
+  } else if (roof === 'worn') {
+    out.push(box(cx, y, cz, w + 0.16, 0.24, d + 0.16, trimColor));
+    out.push(box(cx, y + 0.24, cz, w * 0.92, 0.06, d * 0.92, roofColor));
+  } else {
+    out.push(box(cx, y, cz, w + 0.2, 0.24, d + 0.2, trimColor));
+    out.push(box(cx, y + 0.24, cz, Math.max(0.4, w - 0.1), 0.06, Math.max(0.4, d - 0.1), roofColor));
+  }
+  if (opts.layer) {
+    const hl: NonNullable<PropPart['houseLayer']> = { ...opts.layer, ...(opts.volumeId ? { volumeId: opts.volumeId } : {}) };
+    for (const p of out) p.houseLayer = hl;
+  }
+  return out;
+}
+
 /** Rotate parts by quarter turns: 0 faces +Z, 1 faces +X, 2 faces -Z, 3 faces -X. */
 export function turnParts(parts: readonly PropPart[], turns: number): PropPart[] {
   const t = ((turns % 4) + 4) % 4;
@@ -1199,6 +1539,16 @@ export function turnParts(parts: readonly PropPart[], turns: number): PropPart[]
   return parts.map((p) => {
     const [x, z] = spin(p.x, p.z);
     const swap = t % 2 === 1;
+    let nextLayer = p.houseLayer;
+    if (nextLayer && (swap || t === 2) && (nextLayer.axis || nextLayer.outNx !== undefined || nextLayer.outNz !== undefined)) {
+      const [onx, onz] =
+        nextLayer.outNx !== undefined || nextLayer.outNz !== undefined ? spin(nextLayer.outNx ?? 0, nextLayer.outNz ?? 0) : [undefined, undefined];
+      nextLayer = {
+        ...nextLayer,
+        ...(swap && nextLayer.axis ? { axis: nextLayer.axis === 'x' ? 'z' : 'x' } : {}),
+        ...(onx !== undefined ? { outNx: onx, outNz: onz } : {}),
+      };
+    }
     return {
       ...p,
       x,
@@ -1207,7 +1557,7 @@ export function turnParts(parts: readonly PropPart[], turns: number): PropPart[]
       d: swap ? p.w : p.d,
       ...(p.pts ? { pts: p.pts.map(([a, b]) => spin(a, b)) } : {}),
       ...(swap && p.s === 'gable' ? { across: !p.across } : {}),
-      ...(swap && p.houseLayer?.axis ? { houseLayer: { ...p.houseLayer, axis: p.houseLayer.axis === 'x' ? 'z' : 'x' } } : {}),
+      ...(nextLayer ? { houseLayer: nextLayer } : {}),
       ...(p.lean ? { lean: spin(...p.lean) } : {}),
     };
   });

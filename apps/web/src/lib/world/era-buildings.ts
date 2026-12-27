@@ -12,6 +12,28 @@ function coneOrTaper(x: number, y: number, z: number, rBot: number, rTop: number
   return cyl(x, y, z, rBot, h, c, rBot > 0 ? rTop / rBot : 0);
 }
 
+/** Shared Neolithic ridge poles poking above a conical lashed-hide/thatch roof. */
+export function primitiveRidgePoles(cx: number, cz: number, y: number, rx: number, rz: number, h: number, timber = '#5a3d24'): PropPart[] {
+  const rad = Math.min(rx, rz);
+  const out: PropPart[] = [cyl(cx, y + h * 0.9, cz, 0.14, 0.55, timber, 0.5)];
+  for (let i = 0; i < 4; i++) {
+    const a = (i / 4) * Math.PI * 2 + 0.35;
+    out.push(box(cx + Math.cos(a) * rad * 0.58, y + h * 0.38, cz + Math.sin(a) * rad * 0.58, 0.1, h * 0.72, 0.1, timber));
+  }
+  return out;
+}
+
+/** Shared stone-ringed hearth firepit accents positioned clear of the south doorway. */
+export function primitiveHearthAccents(rx: number, rz: number, _seed: number): PropPart[] {
+  const fx = rx * 0.92 + 0.55;
+  const fz = rz * 0.72;
+  return [
+    cyl(fx, 0, fz, 0.48, 0.14, '#57534e', 0.92),
+    cyl(fx, 0.14, fz, 0.3, 0.1, '#ea580c', 0.8, true),
+    cyl(fx, 0.22, fz, 0.16, 0.16, '#fbbf24', 0.35, true),
+  ];
+}
+
 /** Neolithic mudbrick & lashed-hide hut with wooden ridge poles and optional stone-ringed hearth firepit. */
 export function buildPrimitiveHut(w: number, d: number, seed: number, isVenue: boolean): PropPart[] {
   const rnd = seededRandom(seed);

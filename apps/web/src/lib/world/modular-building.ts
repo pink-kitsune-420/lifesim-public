@@ -13,23 +13,44 @@ import {
   type BlueprintRoom,
   type BuildingBlueprint,
   type GroundLand,
+  type MassingVolume,
   type Surface,
 } from '@lifesim/bundled';
 import type { PlacedProp } from './scene-plan';
 import type { ActivityStation } from './activity-stations';
-import { buildArcaneBuilding, buildIndustrialBuilding, buildPrimitiveHut, buildSolarpunkBuilding } from './era-buildings';
+import {
+  buildArcaneBuilding,
+  buildIndustrialBuilding,
+  buildPrimitiveHut,
+  buildSolarpunkBuilding,
+  primitiveHearthAccents,
+  primitiveRidgePoles,
+} from './era-buildings';
 import { buildFutureBuilding, FUTURE_PLACES, FUTURE_SHOP } from './future-buildings';
 import type { HouseRoomZone } from './house-furnish';
 import { palletRackParts } from './industry-props';
-import { buildBarn, buildMedievalHouse, buildMedievalPlace } from './medieval-buildings';
 import {
+  buildBarn,
+  buildMedievalHouse,
+  buildMedievalPlace,
+  castleMerlonRing,
+  chapelBelltowerAccents,
+  smithyForgeAccents,
+  windmillSailParts,
+} from './medieval-buildings';
+import {
+  ball,
   box,
   buildProp,
   cyl,
   hashText,
+  openTrussParts,
   propEraForKit,
+  ringWallParts,
+  roofCapParts,
   seededRandom,
   shade,
+  tieredBowlWedgeParts,
   turnParts,
   type PropEra,
   type PropKind,
@@ -81,39 +102,150 @@ function midWindowTone(bp: BuildingBlueprint): string {
   return blendHex(interiorWallToneForKit(bp.kit), GLASS_TINT, 0.48);
 }
 
-/** Ultra-low-poly distant hull (<= 9 parts) matched 1:1 in plinth height, roofline, and window bands to `mid`/`near`. */
+/** True when this blueprint uses composable multi-volume or non-rectangular massing. */
+export function isComposableArchetype(bp: BuildingBlueprint): boolean {
+  return bp.archetype !== 'legacy-box' && bp.archetype !== 'worn-ruin';
+}
+
+function windowStyleForBlueprint(bp: BuildingBlueprint): 'none' | 'shutters' | 'glass' | 'ribbon' | 'stained' | 'boards' {
+  if (bp.kit === 'primitive') return 'none';
+  if (bp.stylePack.windowStyle === 'shutters') return 'shutters';
+  if (bp.stylePack.windowStyle === 'ribbon') return 'ribbon';
+  if (bp.stylePack.windowStyle === 'stained') return 'stained';
+  if (bp.stylePack.windowStyle === 'boards') return 'boards';
+  return 'glass';
+}
+
+function eraVolumeAccents(bp: BuildingBlueprint, vol: MassingVolume, topY: number, named = false): PropPart[] {
+  const out: PropPart[] = [];
+  const rx = vol.w / 2;
+  const rz = vol.d / 2;
+  if (bp.kit === 'primitive' && vol.kind === 'drum') {
+    const roofH = Math.max(1.5, Math.min(3.4, Math.min(vol.w, vol.d) * 0.44));
+    out.push(...primitiveRidgePoles(vol.x, vol.z, topY, rx, rz, roofH));
+    out.push(...primitiveHearthAccents(rx, rz, bp.seed));
+  } else if (bp.archetype === 'windmill' && vol.kind === 'drum') {
+    const hubY = topY + 0.5;
+    const hubZ = Math.min(rx, rz) * (vol.taper ?? 0.72) + 0.55;
+    out.push(...windmillSailParts(vol.x, vol.z, hubY, hubZ, Math.max(3.6, Math.min(5.2, vol.w * 0.75))));
+  } else if (bp.archetype === 'lean-to-smithy' && vol.role === 'main') {
+    out.push(...smithyForgeAccents(vol.x, vol.z, vol.w, vol.d));
+  } else if (bp.archetype === 'vaulted-chapel' && vol.role === 'belltower') {
+    const spireH = Math.max(2.2, Math.min(vol.w, vol.d) * 0.65) + 0.55;
+    out.push(...chapelBelltowerAccents(vol.x, vol.z, topY + spireH));
+  } else if (bp.archetype === 'castle-keep' && vol.role === 'keep') {
+    out.push(...castleMerlonRing(vol.x, vol.z, vol.w, vol.d, topY + 0.26, bp.wallColor));
+    if (named) out.push(box(vol.x - vol.w * 0.22, topY - 2.6, vol.z + vol.d / 2 + 0.08, 0.85, 2.2, 0.05, '#8c2f35'));
+  } else if (bp.archetype === 'outpost-dome' && vol.kind === 'drum') {
+    // Airlock vestibule band & viewport glow ring matching `buildOutpostDome`.
+    const dia = Math.min(vol.w, vol.d);
+    out.push(cyl(vol.x, PLINTH_H + 1.65, vol.z, dia * 0.96, 0.2, bp.trimColor, 1));
+    out.push(cyl(vol.x, PLINTH_H + 1.88, vol.z, dia * 0.92, 0.2, bp.accentColor, 1, true));
+  } else if (bp.archetype === 'crystal-spire' && vol.kind === 'drum') {
+    const dia = Math.min(vol.w, vol.d);
+    out.push(cyl(vol.x, PLINTH_H + vol.storeys * bp.storeyH * 0.45, vol.z, dia * 0.96, 0.16, bp.accentColor, 1, true));
+    out.push(ball(vol.x, topY + Math.max(2.2, dia * 0.65) + 0.55, vol.z, 0.62, bp.stylePack.glowColor, 1.1, true));
+  } else if (bp.archetype === 'grown-pod' && vol.kind === 'drum') {
+    const dia = Math.min(vol.w, vol.d);
+    out.push(cyl(vol.x, PLINTH_H + 1.1, vol.z, dia * 0.97, 0.16, bp.accentColor, 1, true));
+  } else if (bp.archetype === 'cavern-entrance') {
+    // Rough stone mouth framing the south cavern opening.
+    out.push(box(vol.x - vol.w * 0.36, 0, vol.z + vol.d * 0.38, vol.w * 0.28, 2.7, 0.9, '#6b656c'));
+    out.push(box(vol.x + vol.w * 0.36, 0, vol.z + vol.d * 0.38, vol.w * 0.28, 2.5, 0.9, '#6b656c'));
+    out.push(box(vol.x, 2.35, vol.z + vol.d * 0.38, vol.w * 0.96, 0.65, 1.1, '#5a555c'));
+  } else if (bp.archetype === 'rail-depot' && vol.kind === 'canopy') {
+    const postC = bp.kit === 'steampunk' ? '#b45309' : bp.kit === 'solarpunk' ? '#92623a' : bp.kit === 'arcane' ? '#ca8a04' : '#3f3f46';
+    const glowC = bp.kit === 'solarpunk' ? '#34d399' : bp.kit === 'arcane' ? '#38bdf8' : '#fde68a';
+    out.push(
+      box(vol.x - vol.w * 0.28, PLINTH_H, vol.z - 0.15, Math.min(2.0, vol.w * 0.24), 0.44, 0.52, bp.kit === 'solarpunk' ? '#b48352' : '#5c4028'),
+      box(vol.x + vol.w * 0.28, PLINTH_H, vol.z - 0.15, Math.min(2.0, vol.w * 0.24), 0.44, 0.52, bp.kit === 'solarpunk' ? '#b48352' : '#5c4028'),
+      cyl(vol.x + vol.w * 0.44, PLINTH_H, vol.z + vol.d * 0.38, 0.14, 2.3, postC, 0.8),
+      cyl(vol.x + vol.w * 0.44, PLINTH_H + 2.25, vol.z + vol.d * 0.38, 0.24, 0.34, glowC, 0.9, true),
+    );
+  }
+  return out;
+}
+
+/** Ultra-low-poly distant hull driven directly from `bp.massing.volumes` (matching silhouette 1:1 with `mid`/`near`). */
 export function buildFarHull(bp: BuildingBlueprint): PropPart[] {
-  const { w, d } = bp.footprint;
-  const totalH = bp.storeys * bp.storeyH;
-  const out: PropPart[] = [box(0, 0, 0, w + 0.08, PLINTH_H, d + 0.08, bp.stylePack.plinthColor), box(0, PLINTH_H, 0, w, totalH, d, bp.wallColor)];
-  const topY = PLINTH_H + totalH;
-  if (bp.roof === 'conical') {
-    out.push(cyl(0, topY, 0, Math.min(w, d) * 1.08, 2.2, bp.roofColor, 0.08));
-  } else if (bp.roof === 'dome') {
-    out.push(cyl(0, topY, 0, Math.min(w, d) * 0.72, 1.9, bp.roofColor, 0.34));
-  } else if (bp.roof === 'spire') {
-    out.push(box(0, topY, 0, w + 0.18, 0.72, d + 0.18, bp.roofColor));
-    out.push(cyl(0, topY + 0.72, 0, 0.62, 2.8, bp.accentColor, 0.16, true));
-  } else if (bp.roof === 'gable' || bp.roof === 'sawtooth') {
-    out.push({ s: 'gable', x: 0, y: topY, z: 0, w: w + 0.5, h: Math.min(2.8, d * 0.32), d: d + 0.7, c: bp.roofColor });
-  } else {
-    out.push(box(0, topY, 0, w + 0.22, 0.32, d + 0.22, bp.roofColor));
+  const fH = bp.storeyH;
+  const out: PropPart[] = [];
+  const vols = bp.massing.volumes;
+
+  if (!isComposableArchetype(bp) || vols.length === 0) {
+    const { w, d } = bp.footprint;
+    const totalH = bp.storeys * fH;
+    out.push(box(0, 0, 0, w + 0.08, PLINTH_H, d + 0.08, bp.stylePack.plinthColor), box(0, PLINTH_H, 0, w, totalH, d, bp.wallColor));
+    const topY = PLINTH_H + totalH;
+    if (bp.roof === 'conical') {
+      out.push(cyl(0, topY, 0, Math.min(w, d) * 1.08, 2.2, bp.roofColor, 0.08));
+    } else if (bp.roof === 'dome') {
+      out.push(cyl(0, topY, 0, Math.min(w, d) * 0.72, 1.9, bp.roofColor, 0.34));
+    } else if (bp.roof === 'spire') {
+      out.push(box(0, topY, 0, w + 0.18, 0.72, d + 0.18, bp.roofColor));
+      out.push(cyl(0, topY + 0.72, 0, 0.62, 2.8, bp.accentColor, 0.16, true));
+    } else if (bp.roof === 'gable' || bp.roof === 'sawtooth') {
+      out.push({ s: 'gable', x: 0, y: topY, z: 0, w: w + 0.5, h: Math.min(2.8, d * 0.32), d: d + 0.7, c: bp.roofColor });
+    } else {
+      out.push(box(0, topY, 0, w + 0.22, 0.32, d + 0.22, bp.roofColor));
+    }
+    if (bp.hasSmokestack) {
+      out.push(cyl(w * 0.34, topY, -d * 0.24, 0.72, 4.6, bp.trimColor, 0.72));
+    } else if (bp.hasChimney) {
+      out.push(box(w * 0.3, topY + 0.3, -d * 0.16, 0.75, 2.2, 0.75, shade(bp.wallColor, -0.3)));
+    } else if (bp.stylePack.hasNeon) {
+      out.push(box(0, topY - 0.18, d / 2 + 0.05, w * 0.85, 0.14, 0.1, bp.accentColor, true));
+    }
+    const winBandC = midWindowTone(bp);
+    const bandW = Math.max(0.8, w - 1.4);
+    if (bp.storeys >= 1) out.push(box(0, PLINTH_H + 1.05, d / 2 + 0.025, bandW, 0.9, 0.04, winBandC));
+    if (bp.storeys >= 2) out.push(box(0, PLINTH_H + (bp.storeys - 1) * fH + 1.05, d / 2 + 0.025, bandW, 0.9, 0.04, winBandC));
+    return turnParts(out, bp.front === 'north' ? 2 : 0);
   }
-  if (bp.hasSmokestack) {
-    out.push(cyl(w * 0.34, topY, -d * 0.24, 0.72, 4.6, bp.trimColor, 0.72));
-  } else if (bp.hasChimney) {
-    out.push(box(w * 0.3, topY + 0.3, -d * 0.16, 0.75, 2.2, 0.75, shade(bp.wallColor, -0.3)));
-  } else if (bp.stylePack.hasNeon) {
-    out.push(box(0, topY - 0.18, d / 2 + 0.05, w * 0.85, 0.14, 0.1, bp.accentColor, true));
-  }
-  // Subtle recessed-window band accents so distant silhouettes match `mid`/`near` without jarring pop-in.
-  const winBandC = midWindowTone(bp);
-  const bandW = Math.max(0.8, w - 1.4);
-  if (bp.storeys >= 1) {
-    out.push(box(0, PLINTH_H + 1.05, d / 2 + 0.025, bandW, 0.9, 0.04, winBandC));
-  }
-  if (bp.storeys >= 2) {
-    out.push(box(0, PLINTH_H + (bp.storeys - 1) * bp.storeyH + 1.05, d / 2 + 0.025, bandW, 0.9, 0.04, winBandC));
+
+  for (const vol of vols) {
+    const baseY = PLINTH_H + (vol.baseStorey ?? 0) * fH;
+    const vh = vol.storeys * fH;
+    const topY = baseY + vh;
+    const wc = vol.wallColor ?? bp.wallColor;
+    const rc = vol.roofColor ?? bp.roofColor;
+    if (vol.isVoid || vol.kind === 'courtyard') {
+      out.push(box(vol.x, 0, vol.z, vol.w, PLINTH_H, vol.d, bp.stylePack.plinthColor));
+      continue;
+    }
+    if (vol.kind === 'drum') {
+      const dia = Math.min(vol.w, vol.d);
+      out.push(cyl(vol.x, 0, vol.z, dia * 1.04, PLINTH_H, bp.stylePack.plinthColor, 1));
+      out.push(cyl(vol.x, baseY, vol.z, dia, vh, wc, vol.taper ?? 0.96));
+      if (vol.roof === 'conical') {
+        out.push(cyl(vol.x, topY, vol.z, dia * 1.12, Math.max(1.5, Math.min(3.2, dia * 0.42)), rc, 0.08));
+      } else if (vol.roof === 'dome') {
+        out.push(cyl(vol.x, topY, vol.z, dia * 0.9, Math.max(1.2, Math.min(2.4, dia * 0.34)), rc, 0.34));
+      } else if (vol.roof === 'spire') {
+        out.push(cyl(vol.x, topY, vol.z, Math.max(0.5, dia * 0.48), Math.max(2.2, dia * 0.65), bp.accentColor, 0.14, true));
+      } else if (vol.roof === 'crenellated') {
+        out.push(cyl(vol.x, topY, vol.z, dia * 1.08, 0.52, bp.trimColor, 1));
+      }
+    } else if (vol.kind === 'bowl') {
+      const dia = Math.min(vol.w, vol.d);
+      out.push(cyl(vol.x, 0, vol.z, dia * (vol.innerRatio ?? 0.52), PLINTH_H + 0.06, '#4d8c4a', 1));
+      out.push(cyl(vol.x, baseY, vol.z, dia, vh, wc, 1.04));
+      out.push(cyl(vol.x, topY, vol.z, dia * 1.05, 0.45, bp.accentColor, 1));
+    } else if (vol.kind === 'canopy') {
+      out.push(box(vol.x, 0, vol.z, vol.w, PLINTH_H, vol.d, bp.stylePack.plinthColor));
+      out.push(box(vol.x, topY - 0.12, vol.z, vol.w + 0.3, 0.32, vol.d + 0.3, rc));
+      out.push(box(vol.x - vol.w * 0.42, baseY, vol.z + vol.d * 0.42, 0.24, vh, 0.24, bp.trimColor));
+    } else {
+      out.push(box(vol.x, 0, vol.z, vol.w + 0.06, PLINTH_H, vol.d + 0.06, bp.stylePack.plinthColor));
+      out.push(box(vol.x, baseY, vol.z, vol.w, vh, vol.d, wc));
+      if (vol.roof === 'gable' || vol.roof === 'sawtooth') {
+        out.push({ s: 'gable', x: vol.x, y: topY, z: vol.z, w: vol.w + 0.4, h: Math.min(2.6, vol.d * 0.3), d: vol.d + 0.5, c: rc });
+      } else if (vol.roof === 'spire') {
+        out.push(cyl(vol.x, topY, vol.z, Math.max(0.5, Math.min(vol.w, vol.d) * 0.36), 2.8, bp.accentColor, 0.14, true));
+      } else if (vol.roof && vol.roof !== 'open') {
+        out.push(box(vol.x, topY, vol.z, vol.w + 0.22, 0.34, vol.d + 0.22, rc));
+      }
+    }
   }
   return turnParts(out, bp.front === 'north' ? 2 : 0);
 }
@@ -215,12 +347,158 @@ export function buildModernFacadeParts(bp: BuildingBlueprint, named: boolean): P
   return parts;
 }
 
-/** Era-authentic mid-detail facade preserving all existing style builders. */
+/** Build unified mid-detail geometry directly from `bp.massing.volumes` so silhouettes NEVER morph at `lodNearM`. */
+function buildComposableMidParts(bp: BuildingBlueprint, named: boolean): PropPart[] {
+  const fH = bp.storeyH;
+  const out: PropPart[] = [];
+  const winStyle = windowStyleForBlueprint(bp);
+  for (const vol of bp.massing.volumes) {
+    const baseY = PLINTH_H + (vol.baseStorey ?? 0) * fH;
+    const vh = vol.storeys * fH;
+    const topY = baseY + vh;
+    const wc = vol.wallColor ?? bp.wallColor;
+    const rc = vol.roofColor ?? bp.roofColor;
+    if (vol.isVoid || vol.kind === 'courtyard') {
+      out.push(box(vol.x, 0, vol.z, vol.w, PLINTH_H - 0.04, vol.d, bp.kit === 'medieval' ? '#a89f8f' : '#8fba74'));
+      continue;
+    }
+    if (vol.kind === 'drum') {
+      const rx = vol.w / 2;
+      const rz = vol.d / 2;
+      const dia = Math.min(vol.w, vol.d);
+      out.push(cyl(vol.x, 0, vol.z, dia * 1.06, PLINTH_H, bp.stylePack.plinthColor, 0.98));
+      out.push(cyl(vol.x, baseY, vol.z, dia, vh, wc, vol.taper ?? 0.96));
+      // South doorway portal matching near shell (zero glass windows on primitive!)
+      out.push(box(vol.x, baseY, vol.z + rz * 0.94, Math.min(1.4, dia * 0.3), Math.min(2.1, vh - 0.2), 0.28, '#2d1f14'));
+      out.push(box(vol.x, baseY + Math.min(2.1, vh - 0.2), vol.z + rz * 0.96, Math.min(1.7, dia * 0.36), 0.14, 0.34, bp.trimColor));
+      out.push(
+        ...roofCapParts({
+          cx: vol.x,
+          cz: vol.z,
+          y: topY,
+          w: vol.w,
+          d: vol.d,
+          roof: vol.roof ?? bp.roof,
+          roofColor: rc,
+          trimColor: bp.trimColor,
+          accentColor: bp.accentColor,
+          kind: 'drum',
+        }),
+      );
+      out.push(...eraVolumeAccents(bp, vol, topY, named));
+    } else if (vol.kind === 'canopy') {
+      out.push(box(vol.x, 0, vol.z, vol.w, PLINTH_H - 0.04, vol.d, bp.stylePack.plinthColor));
+      out.push(
+        ...openTrussParts({
+          cx: vol.x,
+          cz: vol.z,
+          y0: PLINTH_H,
+          h: vh,
+          w: vol.w,
+          d: vol.d,
+          postColor: bp.trimColor,
+          trussColor: shade(bp.trimColor, -0.14),
+          ...(vol.openSides ? { openSides: vol.openSides } : {}),
+        }),
+      );
+      out.push(
+        ...roofCapParts({
+          cx: vol.x,
+          cz: vol.z,
+          y: topY,
+          w: vol.w,
+          d: vol.d,
+          roof: vol.roof ?? 'shed',
+          roofColor: rc,
+          trimColor: bp.trimColor,
+          accentColor: bp.accentColor,
+          kind: 'canopy',
+        }),
+      );
+      out.push(...eraVolumeAccents(bp, vol, topY, named));
+    } else if (vol.kind === 'bowl') {
+      out.push(
+        ...tieredBowlWedgeParts({
+          cx: vol.x,
+          cz: vol.z,
+          y0: 0,
+          rx: vol.w / 2,
+          rz: vol.d / 2,
+          innerRatio: vol.innerRatio ?? 0.52,
+          tiers: vol.tiers ?? 3,
+          sides: vol.sides ?? 12,
+          tierH: Math.max(1.2, (vh * 0.85) / (vol.tiers ?? 3)),
+          wallColor: wc,
+          seatColor: shade(bp.accentColor, -0.25),
+          pitchColor: '#4d8c4a',
+          accentColor: bp.accentColor,
+        }),
+      );
+    } else {
+      out.push(box(vol.x, 0, vol.z, vol.w + 0.06, PLINTH_H, vol.d + 0.06, bp.stylePack.plinthColor));
+      if (vol.role === 'gatehouse') {
+        // Leave central arch open in mid LOD so it matches walkable near gatehouse.
+        const sideW = Math.max(1.2, (vol.w - 3.0) / 2);
+        out.push(box(vol.x - vol.w / 2 + sideW / 2, baseY, vol.z, sideW, vh, vol.d, wc));
+        out.push(box(vol.x + vol.w / 2 - sideW / 2, baseY, vol.z, sideW, vh, vol.d, wc));
+        out.push(box(vol.x, baseY + 2.6, vol.z, 3.2, Math.max(0.4, vh - 2.6), vol.d, wc));
+      } else {
+        out.push(box(vol.x, baseY, vol.z, vol.w, vh, vol.d, wc));
+      }
+      if (winStyle !== 'none' && vol.role !== 'curtain' && vol.role !== 'cellblock') {
+        const winC = midWindowTone(bp);
+        const bays = Math.max(1, Math.floor((vol.w - 1.2) / 2.8));
+        for (let fl = 0; fl < Math.min(vol.storeys, 3); fl++) {
+          for (let i = 0; i < bays; i++) {
+            const wx = vol.x - vol.w / 2 + ((i + 0.5) * vol.w) / bays;
+            if (fl === 0 && vol.z + vol.d / 2 > bp.footprint.d / 2 - 0.8 && Math.abs(wx) < 1.2) continue;
+            out.push(box(wx, baseY + fl * fH + 0.95, vol.z + vol.d / 2 + 0.04, 1.0, 1.25, 0.06, winC));
+          }
+        }
+      }
+      if (vol.role === 'cellblock') {
+        for (let i = 0; i < 4; i++) {
+          out.push(cyl(vol.x - vol.w * 0.3 + i * (vol.w * 0.2), baseY + 1.0, vol.z + vol.d / 2 + 0.05, 0.06, 1.2, '#334155'));
+        }
+      }
+      out.push(
+        ...roofCapParts({
+          cx: vol.x,
+          cz: vol.z,
+          y: topY,
+          w: vol.w,
+          d: vol.d,
+          roof: vol.roof ?? bp.roof,
+          roofColor: rc,
+          trimColor: bp.trimColor,
+          accentColor: bp.accentColor,
+          kind: 'rect',
+        }),
+      );
+      out.push(...eraVolumeAccents(bp, vol, topY, named));
+    }
+  }
+  if (named && bp.massing.primaryKind !== 'bowl') {
+    out.push(box(0, 2.78, bp.footprint.d / 2 + 0.16, Math.min(bp.footprint.w - 0.8, 5.2), 0.56, 0.12, shade(bp.trimColor, -0.35)));
+  }
+  if (bp.hasSmokestack) {
+    const first = bp.massing.volumes.find((v) => v.kind === 'rect') ?? bp.massing.volumes[0]!;
+    out.push(cyl(first.x + first.w * 0.34, PLINTH_H + first.storeys * fH, first.z - first.d * 0.24, 0.68, 4.4, bp.trimColor, 0.72));
+  }
+  return out;
+}
+
+/** Era-authentic mid-detail facade preserving all existing style builders AND composable volume parity. */
 export function buildMidFacade(bp: BuildingBlueprint, opts?: { named?: boolean; land?: GroundLand | null; extraShell?: PropPart[] }): PropPart[] {
   const { w, d } = bp.footprint;
   const named = !!opts?.named;
   const land = opts?.land ?? undefined;
   let built: PropPart[];
+  if (isComposableArchetype(bp)) {
+    built = buildComposableMidParts(bp, named);
+    if (opts?.extraShell?.length) built.push(...opts.extraShell);
+    return turnParts(built, bp.front === 'north' ? 2 : 0);
+  }
   switch (bp.kit) {
     case 'primitive':
       built = buildPrimitiveHut(w, d, bp.seed, named);
@@ -485,8 +763,327 @@ function splitSlabAroundHole(
   return out;
 }
 
+/** Build composable multi-volume/radial/canopy/bowl near shell from `bp.massing.volumes`. */
+function buildComposableNearShell(bp: BuildingBlueprint, named?: { placeId: string; label: string }): PropPart[] {
+  const fH = bp.storeyH;
+  const parts: PropPart[] = [];
+  const floorTone = floorToneForKit(bp.kit);
+  const winStyle = windowStyleForBlueprint(bp);
+  const stairKind = bp.massing.stairKind;
+
+  for (const vol of bp.massing.volumes) {
+    const baseSt = vol.baseStorey ?? 0;
+    const baseY = PLINTH_H + baseSt * fH;
+    const vh = vol.storeys * fH;
+    const topY = baseY + vh;
+    const wc = vol.wallColor ?? bp.wallColor;
+    const rc = vol.roofColor ?? bp.roofColor;
+    const vid = vol.id;
+
+    // 1. Open-air Courtyard void: paved/turf ground slab only, no walls or roof.
+    if (vol.isVoid || vol.kind === 'courtyard') {
+      const slab = box(vol.x, 0, vol.z, vol.w, PLINTH_H, vol.d, bp.kit === 'medieval' ? '#a89f8f' : '#8fba74');
+      slab.houseLayer = { level: 0, role: 'base', volumeId: vid };
+      parts.push(slab);
+      continue;
+    }
+
+    // 2. Round / Polygonal Drum (huts, lodges, windmills, watchtowers, domes, spires, grown pods).
+    if (vol.kind === 'drum') {
+      const rx = vol.w / 2;
+      const rz = vol.d / 2;
+      const dia = Math.min(vol.w, vol.d);
+      const sides = vol.sides ?? 10;
+      const taper = vol.taper ?? 0.96;
+      const plinth = cyl(vol.x, 0, vol.z, dia * 1.04, PLINTH_H - 0.08, bp.stylePack.plinthColor, 1);
+      plinth.houseLayer = { level: 0, role: 'base', volumeId: vid };
+      parts.push(plinth);
+      const slab0 = cyl(vol.x, PLINTH_H - 0.08, vol.z, dia * 0.98, 0.08, floorTone, 1);
+      slab0.houseLayer = { level: 0, role: 'base', volumeId: vid };
+      parts.push(slab0);
+
+      for (let lv = 0; lv < vol.storeys; lv++) {
+        const y0 = baseY + lv * fH;
+        if (lv > 0 && !vol.doubleHeight) {
+          const uSlab = cyl(vol.x, y0 - 0.1, vol.z, dia * 0.96 * taper, 0.1, shade(floorTone, 0.06), 1);
+          uSlab.houseLayer = { level: baseSt + lv, role: 'floor', volumeId: vid };
+          parts.push(uSlab);
+        }
+        const doorAngles =
+          lv === 0 && (vol.role === 'main' || vol.role === 'grand-hall' || vol.role === 'tower' || bp.massing.volumes.length === 1)
+            ? [{ angleRad: Math.PI / 2, width: Math.max(1.25, Math.min(1.65, dia * 0.28)), h: Math.min(2.2, fH - 0.25) }]
+            : [];
+        parts.push(
+          ...ringWallParts({
+            cx: vol.x,
+            cz: vol.z,
+            y0,
+            h: fH,
+            rx,
+            rz,
+            sides,
+            wallT: WALL_T,
+            wallColor: wc,
+            trimColor: bp.trimColor,
+            glowColor: bp.stylePack.glowColor,
+            windowStyle: winStyle,
+            doorAngles,
+            taper,
+            layer: { level: baseSt + lv, role: 'wall', ext: true },
+            volumeId: vid,
+            skipWindows: vol.role === 'tower' && bp.archetype === 'castle-keep',
+          }),
+        );
+        // Spiral stairs inside multi-storey drums
+        if (lv < vol.storeys - 1 && vol.stairKind === 'spiral') {
+          const scx = vol.x - rx * 0.35;
+          const scz = vol.z - rz * 0.25;
+          const newel = cyl(scx, y0, scz, 0.22, fH, bp.trimColor, 1);
+          newel.houseLayer = { level: baseSt + lv, role: 'stair', volumeId: vid };
+          parts.push(newel);
+          for (let s = 0; s < 10; s++) {
+            const ang = (s / 10) * Math.PI * 2;
+            const tread = box(scx + Math.cos(ang) * 0.52, y0 + (s / 10) * fH, scz + Math.sin(ang) * 0.52, 0.62, fH / 10, 0.32, shade(bp.trimColor, s % 2 ? -0.06 : 0.06));
+            tread.houseLayer = { level: baseSt + lv, role: 'stair', volumeId: vid };
+            parts.push(tread);
+          }
+        }
+      }
+      parts.push(
+        ...roofCapParts({
+          cx: vol.x,
+          cz: vol.z,
+          y: topY,
+          w: vol.w,
+          d: vol.d,
+          roof: vol.roof ?? bp.roof,
+          roofColor: rc,
+          trimColor: bp.trimColor,
+          accentColor: bp.accentColor,
+          kind: 'drum',
+          layer: { level: baseSt + vol.storeys, role: 'roof' },
+          volumeId: vid,
+        }),
+      );
+      const accents = eraVolumeAccents(bp, vol, topY, !!named);
+      for (const a of accents) {
+        if (a.y >= topY - 0.1) a.houseLayer = { level: baseSt + vol.storeys, role: 'roof', volumeId: vid };
+        else a.houseLayer = { level: 0, role: 'base', volumeId: vid };
+        parts.push(a);
+      }
+      continue;
+    }
+
+    // 3. Open-sided Canopy (rail depots, drying canopies, smithy lean-tos, open barns, cavern mouth, porticos).
+    if (vol.kind === 'canopy') {
+      const slab = box(vol.x, 0, vol.z, vol.w, PLINTH_H, vol.d, bp.stylePack.plinthColor);
+      slab.houseLayer = { level: 0, role: 'base', volumeId: vid };
+      parts.push(slab);
+      parts.push(
+        ...openTrussParts({
+          cx: vol.x,
+          cz: vol.z,
+          y0: PLINTH_H,
+          h: vh,
+          w: vol.w,
+          d: vol.d,
+          postColor: bp.trimColor,
+          trussColor: shade(bp.trimColor, -0.14),
+          ...(vol.openSides ? { openSides: vol.openSides } : {}),
+          layer: { level: 0, role: 'wall', ext: true },
+          volumeId: vid,
+        }),
+      );
+      // Solid enclosure ONLY on sides NOT listed in openSides
+      const open = new Set(vol.openSides ?? ['s', 'e', 'w']);
+      const sideSpecs: { s: 'n' | 's' | 'e' | 'w'; px: number; pz: number; pw: number; pd: number; nx: number; nz: number }[] = [
+        { s: 'n', px: vol.x, pz: vol.z - vol.d / 2 + WALL_T / 2, pw: vol.w, pd: WALL_T, nx: 0, nz: -1 },
+        { s: 's', px: vol.x, pz: vol.z + vol.d / 2 - WALL_T / 2, pw: vol.w, pd: WALL_T, nx: 0, nz: 1 },
+        { s: 'w', px: vol.x - vol.w / 2 + WALL_T / 2, pz: vol.z, pw: WALL_T, pd: vol.d, nx: -1, nz: 0 },
+        { s: 'e', px: vol.x + vol.w / 2 - WALL_T / 2, pz: vol.z, pw: WALL_T, pd: vol.d, nx: 1, nz: 0 },
+      ];
+      for (const sd of sideSpecs) {
+        if (open.has(sd.s)) continue;
+        const wBox = box(sd.px, PLINTH_H, sd.pz, sd.pw, vh, sd.pd, wc);
+        wBox.houseLayer = { level: 0, role: 'wall', ext: true, volumeId: vid, outNx: sd.nx, outNz: sd.nz };
+        parts.push(wBox);
+      }
+      parts.push(
+        ...roofCapParts({
+          cx: vol.x,
+          cz: vol.z,
+          y: topY,
+          w: vol.w,
+          d: vol.d,
+          roof: vol.roof ?? 'shed',
+          roofColor: rc,
+          trimColor: bp.trimColor,
+          accentColor: bp.accentColor,
+          kind: 'canopy',
+          layer: { level: 1, role: 'roof' },
+          volumeId: vid,
+        }),
+      );
+      for (const a of eraVolumeAccents(bp, vol, topY, !!named)) {
+        a.houseLayer = { level: 0, role: 'base', volumeId: vid };
+        parts.push(a);
+      }
+      continue;
+    }
+
+    // 4. Open-center Tiered Bowl (stadiums / arenas).
+    if (vol.kind === 'bowl') {
+      parts.push(
+        ...tieredBowlWedgeParts({
+          cx: vol.x,
+          cz: vol.z,
+          y0: 0,
+          rx: vol.w / 2,
+          rz: vol.d / 2,
+          innerRatio: vol.innerRatio ?? 0.52,
+          tiers: vol.tiers ?? 3,
+          sides: vol.sides ?? 12,
+          tierH: Math.max(1.2, (vh * 0.85) / (vol.tiers ?? 3)),
+          wallColor: wc,
+          seatColor: shade(bp.accentColor, -0.25),
+          pitchColor: '#4d8c4a',
+          accentColor: bp.accentColor,
+          layer: { level: 0, role: 'wall', ext: true },
+          volumeId: vid,
+        }),
+      );
+      continue;
+    }
+
+    // 5. Rectangular Wing / Keep / Gatehouse / Nave / Cellblock.
+    const plinth = box(vol.x, 0, vol.z, vol.w + 0.06, PLINTH_H - 0.08, vol.d + 0.06, bp.stylePack.plinthColor);
+    plinth.houseLayer = { level: 0, role: 'base', volumeId: vid };
+    parts.push(plinth);
+    const slab0 = box(vol.x, PLINTH_H - 0.08, vol.z, vol.w - 0.06, 0.08, vol.d - 0.06, floorTone);
+    slab0.houseLayer = { level: 0, role: 'base', volumeId: vid };
+    parts.push(slab0);
+    const openSet = new Set(vol.openSides ?? []);
+
+    for (let lv = 0; lv < vol.storeys; lv++) {
+      const y0 = baseY + lv * fH;
+      if (lv > 0) {
+        if (vol.doubleHeight && vol.mezzanine) {
+          const mw = vol.mezzanine === 'east' || vol.mezzanine === 'west' ? vol.w * 0.42 : vol.w - 0.16;
+          const md = vol.mezzanine === 'north' || vol.mezzanine === 'south' ? vol.d * 0.44 : vol.d - 0.16;
+          const mx = vol.mezzanine === 'east' ? vol.x + vol.w / 2 - mw / 2 : vol.mezzanine === 'west' ? vol.x - vol.w / 2 + mw / 2 : vol.x;
+          const mz = vol.mezzanine === 'south' ? vol.z + vol.d / 2 - md / 2 : vol.mezzanine === 'north' ? vol.z - vol.d / 2 + md / 2 : vol.z;
+          const mSlab = box(mx, y0 - 0.1, mz, mw, 0.1, md, shade(floorTone, 0.08));
+          mSlab.houseLayer = { level: baseSt + lv, role: 'floor', volumeId: vid };
+          parts.push(mSlab);
+          const railZ = vol.mezzanine === 'north' ? mz + md / 2 : vol.mezzanine === 'south' ? mz - md / 2 : mz;
+          const rail = box(mx, y0, railZ, mw, 0.85, 0.06, bp.trimColor);
+          rail.houseLayer = { level: baseSt + lv, role: 'wall', ext: false, volumeId: vid };
+          parts.push(rail);
+        } else if (!vol.doubleHeight) {
+          const uSlab = box(vol.x, y0 - 0.1, vol.z, vol.w - 0.08, 0.1, vol.d - 0.08, shade(floorTone, 0.06));
+          uSlab.houseLayer = { level: baseSt + lv, role: 'floor', volumeId: vid };
+          parts.push(uSlab);
+        }
+      }
+      const wallL: NonNullable<PropPart['houseLayer']> = { level: baseSt + lv, role: 'wall', ext: true, volumeId: vid };
+      const emitSide = (side: 'n' | 's' | 'e' | 'w', sx: number, sz: number, sw: number, sd: number, nx: number, nz: number, hasDoor: boolean) => {
+        if (lv === 0 && openSet.has(side)) {
+          // Leave central arch wide open on gatehouse/open-sided wings.
+          const gap = Math.min(sw * 0.55, 3.0);
+          if (side === 'n' || side === 's') {
+            const sideLen = Math.max(0.4, (sw - gap) / 2);
+            const l = box(sx - sw / 2 + sideLen / 2, y0, sz, sideLen, fH, sd, wc);
+            const r = box(sx + sw / 2 - sideLen / 2, y0, sz, sideLen, fH, sd, wc);
+            const top = box(sx, y0 + 2.55, sz, gap, Math.max(0.2, fH - 2.55), sd, wc);
+            for (const p of [l, r, top]) {
+              p.houseLayer = { ...wallL, outNx: nx, outNz: nz };
+              parts.push(p);
+            }
+          }
+          return;
+        }
+        if (hasDoor && lv === 0 && (side === 's' || side === 'n')) {
+          const gap = Math.min(sw * 0.45, vol.role === 'ticket-office' || vol.role === 'lobby' ? 1.4 : 1.8);
+          const sideLen = Math.max(0.3, (sw - gap) / 2);
+          const l = box(sx - sw / 2 + sideLen / 2, y0, sz, sideLen, fH, sd, wc);
+          const r = box(sx + sw / 2 - sideLen / 2, y0, sz, sideLen, fH, sd, wc);
+          const top = box(sx, y0 + 2.35, sz, gap, Math.max(0.2, fH - 2.35), sd, wc);
+          for (const p of [l, r, top]) {
+            p.houseLayer = { ...wallL, outNx: nx, outNz: nz };
+            parts.push(p);
+          }
+          return;
+        }
+        const wb = box(sx, y0, sz, sw, fH, sd, wc);
+        wb.houseLayer = { ...wallL, outNx: nx, outNz: nz };
+        parts.push(wb);
+      };
+      const isMainDoorFace = vol.z + vol.d / 2 >= bp.footprint.d / 2 - 0.6 || vol.role === 'keep' || vol.role === 'nave' || vol.role === 'ticket-office' || vol.role === 'courtroom' || vol.role === 'grand-hall';
+      emitSide('s', vol.x, vol.z + vol.d / 2 - WALL_T / 2, vol.w, WALL_T, 0, 1, isMainDoorFace);
+      emitSide('n', vol.x, vol.z - vol.d / 2 + WALL_T / 2, vol.w, WALL_T, 0, -1, vol.role === 'lobby');
+      emitSide('w', vol.x - vol.w / 2 + WALL_T / 2, vol.z, WALL_T, vol.d, -1, 0, vol.role === 'wing' || vol.role === 'cellblock');
+      emitSide('e', vol.x + vol.w / 2 - WALL_T / 2, vol.z, WALL_T, vol.d, 1, 0, vol.role === 'wing');
+
+      // Era cellbars fascia inside cellblock wing
+      if (vol.role === 'cellblock' && lv === 0) {
+        for (let i = 0; i < 5; i++) {
+          const bar = cyl(vol.x - vol.w / 2 + 0.35 + (i / 4) * (vol.w - 0.7), y0, vol.z, 0.05, Math.min(2.3, fH), '#334155');
+          bar.houseLayer = { level: 0, role: 'wall', ext: false, volumeId: vid };
+          parts.push(bar);
+        }
+      }
+      // Grand ceremonial staircase inside primary double-height halls
+      if (lv < vol.storeys - 1 && (vol.stairKind === 'grand' || stairKind === 'grand') && (vol.role === 'grand-hall' || vol.role === 'keep' || vol.role === 'courtroom')) {
+        const gw = Math.min(2.2, vol.w * 0.28);
+        const run = Math.min(2.8, vol.d * 0.52);
+        const sz0 = vol.z + run / 2;
+        for (let i = 0; i < 10; i++) {
+          const tread = box(vol.x, y0 + (i / 10) * fH, sz0 - ((i + 0.5) / 10) * run, gw, fH / 10, run / 10 + 0.03, shade(bp.trimColor, i % 2 ? -0.05 : 0.05));
+          tread.houseLayer = { level: baseSt + lv, role: 'stair', volumeId: vid };
+          parts.push(tread);
+        }
+      }
+    }
+
+    parts.push(
+      ...roofCapParts({
+        cx: vol.x,
+        cz: vol.z,
+        y: topY,
+        w: vol.w,
+        d: vol.d,
+        roof: vol.roof ?? bp.roof,
+        roofColor: rc,
+        trimColor: bp.trimColor,
+        accentColor: bp.accentColor,
+        kind: 'rect',
+        layer: { level: baseSt + vol.storeys, role: 'roof' },
+        volumeId: vid,
+      }),
+    );
+    for (const a of eraVolumeAccents(bp, vol, topY, !!named)) {
+      a.houseLayer = { level: baseSt + vol.storeys, role: a.y >= topY - 0.1 ? 'roof' : 'wall', volumeId: vid };
+      parts.push(a);
+    }
+  }
+
+  if (named && bp.massing.primaryKind !== 'bowl') {
+    const sign = box(0, 2.78, bp.footprint.d / 2 + 0.08, Math.min(bp.footprint.w - 0.6, 5.8), 0.62, 0.16, shade(bp.trimColor, -0.45));
+    sign.houseLayer = { level: 0, role: 'wall', ext: true, facadeOnly: true };
+    parts.push(sign);
+  }
+  if (bp.hasSmokestack) {
+    const first = bp.massing.volumes.find((v) => v.kind === 'rect') ?? bp.massing.volumes[0]!;
+    const stack = cyl(first.x + first.w * 0.34, PLINTH_H + first.storeys * fH, first.z - first.d * 0.24, 0.72, 4.6, bp.trimColor, 0.72);
+    stack.houseLayer = { level: first.storeys, role: 'roof', volumeId: first.id };
+    parts.push(stack);
+  }
+  return turnParts(parts, bp.front === 'north' ? 2 : 0);
+}
+
 /** Build the full modular shell (with `houseLayer` metadata on every slab, wall, partition, stair, and roof). */
 export function buildNearModularShell(bp: BuildingBlueprint, named?: { placeId: string; label: string }): PropPart[] {
+  if (isComposableArchetype(bp)) return buildComposableNearShell(bp, named);
   const { w, d } = bp.footprint;
   const fH = bp.storeyH;
   const parts: PropPart[] = [];
@@ -636,6 +1233,24 @@ export function buildNearModularShell(bp: BuildingBlueprint, named?: { placeId: 
     } else if (bp.kit === 'sci-fi' || bp.kit === 'station') {
       if (lv > 0) addBand(y0 - 0.06, 0.1, 0.04, bp.trimColor);
       addBand(y0 + fH - 0.12, 0.08, 0.05, bp.accentColor);
+    } else if (bp.kit === 'primitive') {
+      const mudDark = '#7a5837';
+      addBand(y0, 0.24, 0.05, mudDark);
+      for (const sx of [-1, 1]) for (const sz of [-1, 1]) extTrim(box(sx * (w / 2 - 0.08), y0, sz * (d / 2 - 0.08), 0.18, fH, 0.18, '#5a3d24'));
+    } else if (bp.kit === 'ruined') {
+      const grime = bp.tended ? '#6b726c' : '#57534a';
+      addBand(y0 + 0.08, 0.22, 0.05, grime);
+      if (bp.tended) {
+        extTrim(box(-w * 0.28, y0 + fH - 0.85, d / 2 + 0.07, 1.35, 0.72, 0.06, '#8f9698'));
+      } else {
+        extTrim({ s: 'leaves', cut: 'small', seed: bp.seed + lv, x: w * 0.36, y: y0 + 0.4, z: d / 2 + 0.1, w: 1.4, h: 1.6, d: 0.34, c: '#5f7f48' });
+      }
+    } else if (bp.kit === 'lunar' || bp.kit === 'martian') {
+      addBand(y0 - 0.06, 0.12, 0.06, bp.trimColor);
+      addBand(y0 + fH - 0.14, 0.1, 0.05, bp.accentColor);
+    } else if (bp.kit === 'fey' || bp.kit === 'otherworld') {
+      addBand(y0 + fH - 0.14, 0.12, 0.06, bp.accentColor);
+      for (const sx of [-1, 1]) extTrim(box(sx * (w / 2 + 0.04), y0, d / 2 - 0.2, 0.12, fH, 0.18, bp.trimColor));
     }
 
     // Interior partition walls between rooms on this storey (leaving a 1.15 m doorway gap and staying clear of stairwell)

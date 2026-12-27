@@ -378,6 +378,49 @@ function smithy(w: number, d: number): PropPart[] {
   return parts;
 }
 
+/** Shared medieval castle merlon ring around a rectangular keep or curtain parapet. */
+export function castleMerlonRing(cx: number, cz: number, w: number, d: number, topY: number, color = TOWN_STONE): PropPart[] {
+  const out: PropPart[] = [...merlons(w - 0.4, topY, cz + d / 2 - 0.16, shade(color, 0.05), 0.42).map((p) => ({ ...p, x: p.x + cx }))];
+  out.push(...merlons(w - 0.4, topY, cz - d / 2 + 0.16, shade(color, 0.05), 0.42).map((p) => ({ ...p, x: p.x + cx })));
+  return out;
+}
+
+/** Shared medieval windmill sails mounted on the front cap hub facing +Z. */
+export function windmillSailParts(cx: number, cz: number, hubY: number, hubZ: number, armLen = 4.6): PropPart[] {
+  const cloth = '#e9dfc9';
+  const z = cz + hubZ;
+  const parts: PropPart[] = [cyl(cx, hubY - 0.22, z - 0.42, 0.46, 0.46, IRON)];
+  for (const s of [-1, 1]) {
+    const mid = s * (armLen / 2 + 0.35);
+    parts.push(
+      box(cx, hubY + mid - armLen / 2 - 0.22, z, 0.18, armLen + 0.42, 0.12, OAK),
+      box(cx + mid, hubY - 0.09, z, armLen + 0.42, 0.18, 0.12, OAK),
+      box(cx + s * 0.5, hubY + mid - armLen / 2 + 0.28, z - 0.04, 0.84, armLen - 0.36, 0.05, cloth),
+      box(cx + mid, hubY + (s > 0 ? -0.92 : 0.08), z - 0.04, armLen - 0.36, 0.84, 0.05, cloth),
+    );
+  }
+  return parts;
+}
+
+/** Shared medieval smithy forge chimney & glowing hearth anvil accents. */
+export function smithyForgeAccents(cx: number, cz: number, w: number, d: number): PropPart[] {
+  return [
+    box(cx - w * 0.26, 0.25, cz - d * 0.2, 1.4, 4.6, 1.25, shade(TOWN_STONE, -0.14)),
+    box(cx - w * 0.26, 4.85, cz - d * 0.2, 1.6, 0.24, 1.45, shade(TOWN_STONE, 0.08)),
+    box(cx - w * 0.24, 0.4, cz + d * 0.26, 0.72, 0.68, 0.36, '#ff8a2f', true),
+    cyl(cx + w * 0.04, 0.3, cz + d * 0.34, 0.44, 0.46, PLANK),
+    box(cx + w * 0.04, 0.76, cz + d * 0.34, 0.62, 0.22, 0.22, '#5a6068'),
+  ];
+}
+
+/** Shared medieval chapel belltower finial & gilded cross. */
+export function chapelBelltowerAccents(cx: number, cz: number, topY: number): PropPart[] {
+  return [
+    box(cx, topY, cz, 0.12, 1.25, 0.12, '#c9a24a'),
+    box(cx, topY + 0.68, cz, 0.62, 0.12, 0.12, '#c9a24a'),
+  ];
+}
+
 /** A named place of this kind, on a plot of w by d metres. */
 export function buildMedievalPlace(kind: string, w: number, d: number, seed: number): PropPart[] {
   if (kind === 'chapel') return chapel(w, d);
