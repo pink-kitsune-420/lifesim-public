@@ -1008,6 +1008,9 @@ export function inferArchetypeAndMassing(
       const keepStoreys = Math.max(2, Math.min(3, s));
       const wallStoreys = 2;
       const towerStoreys = keepStoreys + 1;
+      const stoneWall = '#a7a196';
+      const stoneDark = '#8d877c';
+      const slateRoof = '#6d7480';
       return {
         archetype,
         storeys: keepStoreys,
@@ -1030,6 +1033,8 @@ export function inferArchetypeAndMassing(
               mezzanine: 'north',
               roof: 'crenellated',
               wallStyle: 'stone',
+              wallColor: stoneWall,
+              roofColor: slateRoof,
               stairKind: 'spiral',
               role: 'keep',
             },
@@ -1058,6 +1063,8 @@ export function inferArchetypeAndMassing(
               storeys: wallStoreys,
               roof: 'crenellated',
               wallStyle: 'stone',
+              wallColor: stoneDark,
+              roofColor: slateRoof,
               role: 'curtain',
             },
             {
@@ -1071,6 +1078,8 @@ export function inferArchetypeAndMassing(
               storeys: wallStoreys,
               roof: 'crenellated',
               wallStyle: 'stone',
+              wallColor: stoneDark,
+              roofColor: slateRoof,
               role: 'curtain',
             },
             {
@@ -1084,6 +1093,8 @@ export function inferArchetypeAndMassing(
               storeys: wallStoreys,
               roof: 'crenellated',
               wallStyle: 'stone',
+              wallColor: stoneWall,
+              roofColor: slateRoof,
               openSides: ['s', 'n'],
               role: 'gatehouse',
             },
@@ -1100,6 +1111,8 @@ export function inferArchetypeAndMassing(
               taper: 0.96,
               roof: 'conical',
               wallStyle: 'stone',
+              wallColor: stoneWall,
+              roofColor: slateRoof,
               stairKind: 'spiral',
               role: 'tower',
             },
@@ -1116,6 +1129,8 @@ export function inferArchetypeAndMassing(
               taper: 0.96,
               roof: 'conical',
               wallStyle: 'stone',
+              wallColor: stoneWall,
+              roofColor: slateRoof,
               role: 'tower',
             },
             {
@@ -1131,6 +1146,8 @@ export function inferArchetypeAndMassing(
               taper: 0.96,
               roof: 'crenellated',
               wallStyle: 'stone',
+              wallColor: stoneWall,
+              roofColor: slateRoof,
               role: 'tower',
             },
             {
@@ -1146,6 +1163,8 @@ export function inferArchetypeAndMassing(
               taper: 0.96,
               roof: 'crenellated',
               wallStyle: 'stone',
+              wallColor: stoneWall,
+              roofColor: slateRoof,
               role: 'tower',
             },
           ],
@@ -1255,6 +1274,8 @@ export function inferArchetypeAndMassing(
               taper: 0.94,
               roof: 'crenellated',
               wallStyle: 'stone',
+              wallColor: '#a7a196',
+              roofColor: '#6d7480',
               stairKind: 'spiral',
               role: 'tower',
             },

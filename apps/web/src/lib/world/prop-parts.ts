@@ -1267,9 +1267,9 @@ export function ringWallParts(opts: {
     const wAlign = Math.abs(seg.nx) < Math.abs(seg.nz);
     const segW = wAlign ? Math.max(wallT, seg.segLen * Math.abs(seg.nz) + wallT * 0.65) : wallT + seg.segLen * Math.abs(seg.nx) * 0.3;
     const segD = wAlign ? wallT + seg.segLen * Math.abs(seg.nz) * 0.3 : Math.max(wallT, seg.segLen * Math.abs(seg.nx) + wallT * 0.65);
-    // Keep axis-aligned bounding box compact while forming a tight continuous polygon ring.
-    const boxW = Math.max(wallT, Math.abs(Math.cos(a1) - Math.cos(a0)) * rx * midScale + wallT * 0.55);
-    const boxD = Math.max(wallT, Math.abs(Math.sin(a1) - Math.sin(a0)) * rz * midScale + wallT * 0.55);
+    // Keep axis-aligned segment bounds tight so polygonal drums read smoothly without boxy corners.
+    const boxW = Math.max(wallT, Math.abs(Math.cos(a1) - Math.cos(a0)) * rx * midScale + wallT * 0.28);
+    const boxD = Math.max(wallT, Math.abs(Math.sin(a1) - Math.sin(a0)) * rz * midScale + wallT * 0.28);
     void segW;
     void segD;
     const doorHit = doors.find(
@@ -1419,6 +1419,8 @@ export function tieredBowlWedgeParts(opts: {
     return Math.abs(d);
   };
   const stepRatio = (1 - innerRatio) / Math.max(1, tiers);
+  // Flush concrete concourse apron beneath the seating bowl (leaves south entrance gate visually open!).
+  out.push(baseTag(cyl(cx, y0, cz, Math.min(rx, rz) * 1.98, 0.16, shade(wallColor, -0.08), 1), 'base'));
   for (let t = 0; t < tiers; t++) {
     const rFactor = innerRatio + (t + 0.5) * stepRatio;
     const h = (t + 1) * tierH;
@@ -1431,8 +1433,8 @@ export function tieredBowlWedgeParts(opts: {
       if (angleDiff(midA, gate) < (Math.PI / n) * 0.9 && t < Math.max(2, tiers - 1)) continue;
       const nx = Math.cos(midA);
       const nz = Math.sin(midA);
-      const segW = Math.max(1.2, ((2 * Math.PI) / n) * rx * rFactor * 0.72);
-      const segD = Math.max(0.9, Math.min(rx, rz) * stepRatio * 1.05);
+      const segW = Math.max(1.8, ((2 * Math.PI) / n) * Math.max(rx, rz) * rFactor * 1.24);
+      const segD = Math.max(1.2, Math.min(rx, rz) * stepRatio * 1.38);
       const sx = cx + nx * rx * rFactor;
       const sz = cz + nz * rz * rFactor;
       const swap = Math.abs(nx) > Math.abs(nz);
@@ -1441,7 +1443,7 @@ export function tieredBowlWedgeParts(opts: {
       out.push(baseTag(box(sx, y0, sz, bw, h, bd, t === tiers - 1 ? wallColor : treadColor), 'wall', nx, nz));
       // Accent seating fascia strip
       if (t === tiers - 1) {
-        out.push(baseTag(box(sx, y0 + h, sz, bw + 0.08, 0.24, bd + 0.08, accentColor), 'roof', nx, nz));
+        out.push(baseTag(box(sx, y0 + h, sz, bw + 0.14, 0.28, bd + 0.14, accentColor), 'roof', nx, nz));
       }
     }
   }
