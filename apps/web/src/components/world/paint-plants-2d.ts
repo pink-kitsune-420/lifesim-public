@@ -154,7 +154,7 @@ export function paintSoft(ctx: CanvasRenderingContext2D, list: readonly SoftAt[]
     if (at.some((g) => g.rx * 2 > SHOWS_PAINT)) {
       const mid = at[at.length >> 1]!;
       all();
-      overSurface(ctx, look.style, mid.cx, mid.cy, s, () => ctx.fill());
+      overSurface(ctx, look.style, mid.cx, mid.cy, s, () => ctx.fill(), undefined, look.surfaceQuality);
     }
   }
   for (const it of list)

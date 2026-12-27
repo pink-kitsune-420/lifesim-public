@@ -12,20 +12,22 @@ export interface CoverView {
   height: number;
   turn?: QuarterTurn;
   spin?: Spin | null;
-  /** The far edge of the land, in the turned picture. */
+  /** How far off the land goes on, in metres. */
   from: number;
   /** How much of the air is between, by depth. */
   haze?: (z: number) => { air: readonly number[]; k: number };
+  /** Ground-cover density setting. */
+  density?: 'off' | 'reduced' | 'full';
 }
 
 const SPECKS = ['#fbf9f0', '#f3cd36', '#d9a3c4', '#fbf9f0'];
 
 /** The grass between everything, and the leaves lying in it. It is painted on the ground, before what stands there. */
 export function paintCover(ctx: CanvasRenderingContext2D, open: OpenWorld, view: CoverView, look: PaintLook): void {
-  const { proj, width, height, turn = 0, spin = null, from, haze } = view;
+  const { proj, width, height, turn = 0, spin = null, from, haze, density = 'full' } = view;
   const { s, ky, kz } = proj;
-  // Too small to be more than noise.
-  if (s < 17) return;
+  // Too small to be more than noise, or explicitly disabled.
+  if (density === 'off' || s < 17) return;
   const back = spin ? { ...spin, sin: -spin.sin } : null;
   const top = Math.max(from, unproject(proj, 0, -20).z);
   // Hills reach up into the picture from further down.
@@ -42,7 +44,7 @@ export function paintCover(ctx: CanvasRenderingContext2D, open: OpenWorld, view:
     if (!list) strokes.set(c, (list = []));
     return list;
   };
-  const every = s < 34 ? 2 : 1;
+  const every = density === 'reduced' ? (s < 42 ? 3 : 2) : s < 34 ? 2 : 1;
   const tones = new Map<string, readonly [string, string]>();
   const colours = (t: Tuft, z: number) => {
     const tint = haze?.(z);

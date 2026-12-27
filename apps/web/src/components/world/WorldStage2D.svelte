@@ -410,6 +410,8 @@
   let hoveredAny = $state(false);
   let rafId = 0;
   let clearNpcSprites: (() => void) | null = null;
+  let clearBldgSprites: (() => void) | null = null;
+  let unsubPerfPresets2D: (() => void) | null = null;
   let dirty = true;
   let lastSig = '';
 
@@ -771,6 +773,22 @@
     const npcSpriteCache = new Map<string, { canvas: HTMLCanvasElement; w: number; h: number; ox: number; oy: number }>();
     let lastSpriteStyleKey = '';
     clearNpcSprites = () => npcSpriteCache.clear();
+    const BLDG_CACHE_MAX_ENTRIES = 64;
+    const BLDG_CACHE_MAX_PIXELS = 24_000_000;
+    let bldgCachePixels = 0;
+    const bldgSpriteCache = new Map<string, { canvas: HTMLCanvasElement; dx: number; dy: number; pxCount: number }>();
+    let lastBldgCacheEnvKey = '';
+    let lastScalePx = 28;
+    clearBldgSprites = () => {
+      bldgSpriteCache.clear();
+      bldgCachePixels = 0;
+    };
+    unsubPerfPresets2D = perfPresets.subscribe(() => {
+      clearNpcSprites?.();
+      clearBldgSprites?.();
+      dirty = true;
+      lastSig = '';
+    });
     let cameraMoving = false;
     /** Something is still turning round or fading. */
     let settling = false;
@@ -961,11 +979,12 @@
         rawDt,
         partner || act ? 'steady' : help,
       );
+      const trafficSpanM = Math.max(24, Math.hypot(cw / Math.max(8, lastScalePx), ch / Math.max(8, lastScalePx * 0.5)) * 0.65 + 10);
       if (
         senseMoves ||
         (zone.kind === 'exterior' &&
           nowMs - lastTrafficDrawMs >= 33 &&
-          trafficOf(session.game!.world).cars.some((c) => c.speed > 0 && Math.hypot(c.x - player.x, c.z - player.z) < 65))
+          trafficOf(session.game!.world).cars.some((c) => c.speed > 0 && Math.hypot(c.x - player.x, c.z - player.z) < trafficSpanM))
       ) {
         lastTrafficDrawMs = nowMs;
         dirty = true;
@@ -1233,6 +1252,7 @@
         ink: activeRenderStyle.lineArt.lineArtAmount > 0.1 ? activeRenderStyle.lineArt.inkColor : null,
         daylight: lit,
         style: worldStyleOf(activeRenderStyle),
+        surfaceQuality: perfPresets.profile.surfaceTextures2D,
         ...(outside && !reducedMotionNow() ? { wind: { t: animElapsed, force: breezeOver(session.game!.world) } } : {}),
       };
       const sky = { ...snap.sky, top: hue(look.style, snap.sky.top), horizon: hue(look.style, snap.sky.horizon) };
@@ -1258,6 +1278,10 @@
       } else sky01 = skyWant;
       skySeen = true;
       let depth = horizonDepth(tilted, ch, eyeY, s, kz, sky01, heightAway);
+      if (outside && airborne <= 4 && gaze <= 0.05) {
+        depth = Math.min(depth, Math.max(42, perfPresets.profile.drawRangeM));
+      }
+      lastScalePx = s;
       const air = airOf(snap.sky);
       /** Where the land ends, and whether that is in the picture. */
       let zEnd = eye.z - depth;
@@ -1396,7 +1420,13 @@
         const water: WaterView | null = worldCtrl.diving
           ? { open, proj, spin, turn, width: cw, height: ch, me, surface: underfoot, daylight: lit, seconds: animElapsed, style: look.style }
           : null;
-        if (!water) paintCover(ctx, open, { proj, width: cw, height: ch, turn, spin, from: zEnd, haze: (z) => ({ air, k: hazeOf(z) }) }, look);
+        if (!water)
+          paintCover(
+            ctx,
+            open,
+            { proj, width: cw, height: ch, turn, spin, from: zEnd, haze: (z) => ({ air, k: hazeOf(z) }), density: perfPresets.profile.groundCover },
+            look,
+          );
         const cutAt = water && isCutOpen(proj) ? { y: waterlineOf(water), z: spun(spin, me.x, me.z).z } : null;
         if (water) {
           settling = true;
@@ -1687,7 +1717,8 @@
                   (!!facing && Math.hypot(o.x - facing.x, o.z - facing.z) > 0.3 && inTheWay(o, facing, proj, spin)))),
           );
           const front = b.z + b.d / 2;
-          const seenAs = { ...o, parts: inHaze(fromAfar(o.kind === 'building' ? withoutBack(o.parts, !spin) : o.parts, s), air, hazeOf(front)) };
+          const hazeAmt = hazeOf(front);
+          const seenAs = { ...o, parts: inHaze(fromAfar(o.kind === 'building' ? withoutBack(o.parts, !spin) : o.parts, s), air, hazeAmt) };
           // Turned, a house at the edge of the land has corners beyond it: they stand on a rise.
           const rise = spin && landEnds && o.kind === 'building' && b.z - b.d / 2 < zEnd;
           layers.push({
@@ -1711,6 +1742,79 @@
                   ctx.roundRect(o.x - o.w / 2 - 1.6, o.z - o.d / 2 - 1.6, o.w + 3.2, o.d + 3.2, 2);
                   ctx.fill();
                   ctx.restore();
+                }
+                const canCacheBldg =
+                  perfPresets.profile.cache2DBuildings &&
+                  o.kind === 'building' &&
+                  gone === 0 &&
+                  !spin &&
+                  !rise &&
+                  !cutAt &&
+                  !o.afloat &&
+                  !o.strung &&
+                  o.parts.length >= 16 &&
+                  typeof document !== 'undefined';
+                if (canCacheBldg) {
+                  const envKey = `${Math.round(lit * 10)}|${turn}|${s.toFixed(1)}|${kz.toFixed(2)}|${ky.toFixed(2)}|${dpr.toFixed(2)}|${activeRenderStyle.id}|${perfPresets.profile.surfaceTextures2D}`;
+                  if (envKey !== lastBldgCacheEnvKey) {
+                    clearBldgSprites?.();
+                    lastBldgCacheEnvKey = envKey;
+                  }
+                  const pad = Math.ceil(Math.max(12, s * 0.55));
+                  const bLeft = objSB.x - pad;
+                  const bTop = objSB.y - pad;
+                  const bW = Math.ceil(objSB.w + pad * 2);
+                  const bH = Math.ceil(objSB.h + pad * 2);
+                  if (bW >= 8 && bH >= 8 && bW <= 960 && bH <= 960) {
+                    const hazeStep = Math.round(hazeAmt * 16);
+                    const bKey = `${o.id}|${hazeStep}|${envKey}`;
+                    const anchorX = projX(proj, o.x);
+                    const anchorY = projY(proj, o.y, o.z);
+                    let cached = bldgSpriteCache.get(bKey);
+                    if (cached) {
+                      bldgSpriteCache.delete(bKey);
+                      bldgSpriteCache.set(bKey, cached);
+                      perfProfiler.count('orderCacheHits', 1);
+                    } else {
+                      const off = document.createElement('canvas');
+                      off.width = Math.max(1, Math.ceil(bW * dpr));
+                      off.height = Math.max(1, Math.ceil(bH * dpr));
+                      const offCtx = off.getContext('2d');
+                      if (offCtx) {
+                        offCtx.setTransform(dpr, 0, 0, dpr, 0, 0);
+                        const localProj: Projection2D = {
+                          ...proj,
+                          ox: proj.ox - bLeft,
+                          oy: proj.oy - bTop,
+                        };
+                        paintOutdoorObject(offCtx, seenAs, localProj, look, 0, null);
+                        const pxCount = off.width * off.height;
+                        while (
+                          (bldgSpriteCache.size >= BLDG_CACHE_MAX_ENTRIES || bldgCachePixels + pxCount > BLDG_CACHE_MAX_PIXELS) &&
+                          bldgSpriteCache.size > 0
+                        ) {
+                          const oldestKey = bldgSpriteCache.keys().next().value;
+                          if (oldestKey === undefined) break;
+                          const oldest = bldgSpriteCache.get(oldestKey)!;
+                          bldgCachePixels -= oldest.pxCount;
+                          bldgSpriteCache.delete(oldestKey);
+                        }
+                        cached = { canvas: off, dx: bLeft - anchorX, dy: bTop - anchorY, pxCount };
+                        bldgSpriteCache.set(bKey, cached);
+                        bldgCachePixels += pxCount;
+                      }
+                    }
+                    if (cached) {
+                      ctx.drawImage(
+                        cached.canvas,
+                        Math.round(anchorX + cached.dx),
+                        Math.round(anchorY + cached.dy),
+                        cached.canvas.width / dpr,
+                        cached.canvas.height / dpr,
+                      );
+                      return;
+                    }
+                  }
                 }
                 if (upIn(o)) {
                   const [leaves, wood] = [true, false].map((l) => ({ ...seenAs, parts: seenAs.parts.filter((p) => (p.s === 'leaves') === l) }));
@@ -2262,7 +2366,11 @@
       const skipWeather = (x: number, z: number) => open.underRoof(x, z);
       const [wideM, tallM] = [cw / s + 2, ch / s + 2];
       const patch = { wide: Math.min(40, wideM), deep: Math.min(28, Math.max(9, wideM * 0.6)), high: Math.min(16, Math.max(4, tallM)) };
-      const rawRain = shower ? rainAround(player, animElapsed, patch, Math.round(Math.min(320, 90 + patch.wide * 11)), skipWeather) : null;
+      const weatherScale = perfPresets.profile.weatherScale;
+      const rawRain =
+        shower && weatherScale > 0
+          ? rainAround(player, animElapsed, patch, Math.max(12, Math.round(Math.min(320, 90 + patch.wide * 11) * weatherScale)), skipWeather)
+          : null;
       const rain = rawRain
         ? {
             drops: rawRain.drops.filter(({ a, b }) => {
@@ -2277,7 +2385,9 @@
           }
         : null;
       const rawFlakes =
-        falling === 'snow' ? snowAround(player, animElapsed, patch, Math.round(Math.min(420, 120 + patch.wide * 14)), skipWeather) : null;
+        falling === 'snow' && weatherScale > 0
+          ? snowAround(player, animElapsed, patch, Math.max(16, Math.round(Math.min(420, 120 + patch.wide * 14) * weatherScale)), skipWeather)
+          : null;
       const flakes = rawFlakes
         ? rawFlakes.filter((f) => {
             const pf = wetAt(f);
@@ -2776,12 +2886,14 @@
   });
 
   onDestroy(() => {
+    unsubPerfPresets2D?.();
     unsubChoreo?.();
     unregChoreoProbe?.();
     cancelAnimationFrame(rafId);
     shell.free();
     shellBeyond.free();
     clearNpcSprites?.();
+    clearBldgSprites?.();
     street.record();
   });
 </script>

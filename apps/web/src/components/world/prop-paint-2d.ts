@@ -4,7 +4,8 @@ import { rockFaces, shade, type PropPart } from '../../lib/world/prop-parts';
 import { CHUNK_METRES, isTree, type OutdoorChunk, type OutdoorObject } from '../../lib/world/open-world';
 import { flagstones, floorKind, isPanelled, wallMarks } from '../../lib/world/room-themes';
 import { WALL_HEIGHT, type PlacedProp, type ScenePlan } from '../../lib/world/scene-plan';
-import { onFloor, paintGroundSpun, paintObjectSpun, paintPartsAt, registerHazeClone, spun, spunBox, type Spin } from './paint-spin-2d';
+import { getHazeOrigin, onFloor, paintGroundSpun, paintObjectSpun, paintPartsAt, registerHazeClone, spun, spunBox, type Spin } from './paint-spin-2d';
+import { perfProfiler } from '../../lib/perf-profiler';
 import { leafyRing, paintCrown, paintLimb, paintSoft, type SoftAt } from './paint-plants-2d';
 import { isSoft, type Wind } from '../../lib/world/plants';
 import { hazeAt, sunkAt } from './view-2d';
@@ -43,6 +44,8 @@ export interface PaintLook {
   style?: WorldStyle;
   /** What the air is doing to leaves and grass. Without it nothing stirs. */
   wind?: Wind;
+  /** Surface texture rendering quality override. */
+  surfaceQuality?: 'off' | 'near' | 'full';
 }
 
 /** Take up the style's pen for a line round something of this colour. `s` is pixels per metre. */
@@ -96,32 +99,218 @@ export function unnested(parts: readonly PropPart[]): readonly PropPart[] {
   return cut ? out : parts;
 }
 
+class MinIdxHeap {
+  private readonly data: Int32Array;
+  size = 0;
+  constructor(cap: number) {
+    this.data = new Int32Array(cap);
+  }
+  push(idx: number): void {
+    let i = this.size++;
+    while (i > 0) {
+      const p = (i - 1) >> 1;
+      const pv = this.data[p]!;
+      if (pv <= idx) break;
+      this.data[i] = pv;
+      i = p;
+    }
+    this.data[i] = idx;
+  }
+  pop(): number {
+    const top = this.data[0]!;
+    const last = this.data[--this.size]!;
+    if (this.size > 0) {
+      let i = 0;
+      const half = this.size >> 1;
+      while (i < half) {
+        let c = (i << 1) + 1;
+        let cv = this.data[c]!;
+        const r = c + 1;
+        if (r < this.size && this.data[r]! < cv) {
+          c = r;
+          cv = this.data[r]!;
+        }
+        if (last <= cv) break;
+        this.data[i] = cv;
+        i = c;
+      }
+      this.data[i] = last;
+    }
+    return top;
+  }
+}
+
+function paintOrderIndices(flat: readonly PropPart[], E: number): Int32Array {
+  const n = flat.length;
+  const result = new Int32Array(n);
+  if (n <= 1) {
+    if (n === 1) result[0] = 0;
+    return result;
+  }
+  const minX = new Float64Array(n);
+  const maxX = new Float64Array(n);
+  const minY = new Float64Array(n);
+  const maxY = new Float64Array(n);
+  const minZ = new Float64Array(n);
+  const maxZ = new Float64Array(n);
+  const depths = new Float64Array(n);
+  const baseOrder = new Int32Array(n);
+  for (let i = 0; i < n; i++) baseOrder[i] = i;
+  baseOrder.sort((ia, ib) => {
+    const a = flat[ia]!;
+    const b = flat[ib]!;
+    return a.z + a.d / 2 - (b.z + b.d / 2) || a.y - b.y || ia - ib;
+  });
+  for (let k = 0; k < n; k++) {
+    const p = flat[baseOrder[k]!]!;
+    const hw = p.w * 0.5;
+    const hd = p.d * 0.5;
+    minX[k] = p.x - hw;
+    maxX[k] = p.x + hw;
+    minY[k] = p.y;
+    maxY[k] = p.y + p.h;
+    minZ[k] = p.z - hd;
+    maxZ[k] = p.z + hd;
+    depths[k] = p.d;
+  }
+  const waits = new Int32Array(n);
+  const after: number[][] = Array.from({ length: n }, () => []);
+  for (let i = 0; i < n; i++) {
+    const mxi = minX[i]!;
+    const xxi = maxX[i]!;
+    const myi = minY[i]!;
+    const xyi = maxY[i]!;
+    const mzi = minZ[i]!;
+    const xzi = maxZ[i]!;
+    const di = depths[i]!;
+    for (let j = i + 1; j < n; j++) {
+      // Only X-overlapping pairs can constrain each other.
+      if (mxi >= maxX[j]! || minX[j]! >= xxi) continue;
+      const mxj = minY[j]!;
+      const xyj = maxY[j]!;
+      const mzj = minZ[j]!;
+      const xzj = maxZ[j]!;
+      const dj = depths[j]!;
+      const iBehind = xzi <= mzj + E;
+      const jBehind = xzj <= mzi + E;
+      const iUnder = xyi <= mxj + E;
+      const jUnder = xyj <= myi + E;
+      let iBeforeJ = false;
+      let jBeforeI = false;
+      if (iBehind || iUnder || jBehind || jUnder) {
+        iBeforeJ = (iBehind || iUnder) && !(jBehind || jUnder);
+        jBeforeI = (jBehind || jUnder) && !(iBehind || iUnder);
+      } else if (Math.abs(mzi - mzj) < E) {
+        if (di < dj - 0.001 && dj < 1) iBeforeJ = true;
+        else if (dj < di - 0.001 && di < 1) jBeforeI = true;
+      }
+      if (iBeforeJ) {
+        after[i]!.push(j);
+        waits[j]!++;
+      } else if (jBeforeI) {
+        after[j]!.push(i);
+        waits[i]!++;
+      }
+    }
+  }
+  const done = new Uint8Array(n);
+  const heap = new MinIdxHeap(n);
+  for (let i = 0; i < n; i++) if (waits[i] === 0) heap.push(i);
+  let outIdx = 0;
+  let scan = 0;
+  while (outIdx < n) {
+    let pick: number;
+    if (heap.size > 0) {
+      pick = heap.pop();
+    } else {
+      // Cycle fallback: pick earliest unemitted item in far-to-near order.
+      while (scan < n && done[scan]) scan++;
+      pick = scan;
+    }
+    if (done[pick]) continue;
+    done[pick] = 1;
+    result[outIdx++] = baseOrder[pick]!;
+    const adj = after[pick]!;
+    for (let k = 0; k < adj.length; k++) {
+      const j = adj[k]!;
+      if (--waits[j] === 0 && !done[j]) heap.push(j);
+    }
+  }
+  return result;
+}
+
 const ordered = new WeakMap<readonly PropPart[], PropPart[]>();
+const orderedPerms = new WeakMap<readonly PropPart[], Int32Array>();
+const orderedSquareDone = new WeakSet<readonly PropPart[]>();
 /** Order parts so anything behind or underneath another is painted first. */
 export function paintOrder(parts: readonly PropPart[]): PropPart[] {
-  const cached = ordered.get(parts);
-  if (cached) return cached;
-  // Furniture is built with small overlaps. Things that stand on it are small themselves, so every step counts.
-  const E = parts.every((p) => Math.abs(p.x) + p.w / 2 < 0.31 && Math.abs(p.z) + p.d / 2 < 0.31) ? 0.0005 : 0.012;
-  const left = [...unnested(parts)].sort((a, b) => a.z + a.d / 2 - (b.z + b.d / 2) || a.y - b.y);
-  const before = (a: PropPart, b: PropPart) => {
-    const behind = a.z + a.d / 2 <= b.z - b.d / 2 + E;
-    const inFront = b.z + b.d / 2 <= a.z - a.d / 2 + E;
-    const under = a.y + a.h <= b.y + E;
-    const over = b.y + b.h <= a.y + E;
-    if (behind || under || inFront || over) return (behind || under) && !(inFront || over);
-    // Layers on the same wall: a pane sits on its frame, so whichever sticks out less goes first.
-    const flush = Math.abs(a.z - a.d / 2 - (b.z - b.d / 2)) < E;
-    return flush && a.d < b.d - 0.001 && b.d < 1;
-  };
-  const out: PropPart[] = [];
-  while (left.length) {
-    // The first part with nothing still waiting underneath or behind it; ties keep far-to-near order.
-    let pick = left.findIndex((p) => !left.some((q) => q !== p && Math.abs(q.x - p.x) < (q.w + p.w) / 2 && before(q, p)));
-    if (pick < 0) pick = 0;
-    out.push(...left.splice(pick, 1));
+  if (orderedSquareDone.has(parts)) {
+    perfProfiler.count('orderCacheHits', 1);
+    return parts as PropPart[];
   }
-  ordered.set(parts, out);
+  const info = getHazeOrigin(parts);
+  const canonical = (info?.root as readonly PropPart[] | undefined) ?? parts;
+  if (canonical === parts) {
+    const cached = ordered.get(parts);
+    if (cached) {
+      perfProfiler.count('orderCacheHits', 1);
+      return cached;
+    }
+    perfProfiler.count('orderCacheMisses', 1);
+    const E = parts.every((p) => Math.abs(p.x) + p.w / 2 < 0.31 && Math.abs(p.z) + p.d / 2 < 0.31) ? 0.0005 : 0.012;
+    const flat = unnested(parts);
+    const perm = paintOrderIndices(flat, E);
+    const out = new Array<PropPart>(perm.length);
+    for (let i = 0; i < perm.length; i++) out[i] = flat[perm[i]!]!;
+    ordered.set(parts, out);
+    orderedSquareDone.add(out);
+    if (flat.length === parts.length) orderedPerms.set(parts, perm);
+    return out;
+  }
+  // Haze-tinted clone: reuse canonical ordered list / permutation instead of re-sorting!
+  const canonList = ordered.get(canonical);
+  if (canonList && info?.haze && canonList.length !== parts.length) {
+    perfProfiler.count('orderCacheHits', 1);
+    const hazedList = inHaze(canonList, info.haze.air, info.haze.step);
+    orderedSquareDone.add(hazedList);
+    return hazedList;
+  }
+  let perm = orderedPerms.get(canonical);
+  if (!perm) {
+    if (canonList && info?.haze) {
+      perfProfiler.count('orderCacheHits', 1);
+      const hazedList = inHaze(canonList, info.haze.air, info.haze.step);
+      orderedSquareDone.add(hazedList);
+      return hazedList;
+    }
+    const E = canonical.every((p) => Math.abs(p.x) + p.w / 2 < 0.31 && Math.abs(p.z) + p.d / 2 < 0.31) ? 0.0005 : 0.012;
+    const flat = unnested(canonical);
+    perm = paintOrderIndices(flat, E);
+    if (flat.length === canonical.length) orderedPerms.set(canonical, perm);
+    perfProfiler.count('orderCacheMisses', 1);
+  } else {
+    perfProfiler.count('orderCacheHits', 1);
+  }
+  if (perm.length === parts.length) {
+    let out = ordered.get(parts);
+    if (!out) {
+      out = new Array<PropPart>(perm.length);
+      for (let i = 0; i < perm.length; i++) out[i] = parts[perm[i]!]!;
+      ordered.set(parts, out);
+      orderedSquareDone.add(out);
+    }
+    return out;
+  }
+  let out = ordered.get(parts);
+  if (!out) {
+    const E = parts.every((p) => Math.abs(p.x) + p.w / 2 < 0.31 && Math.abs(p.z) + p.d / 2 < 0.31) ? 0.0005 : 0.012;
+    const flat = unnested(parts);
+    const p2 = paintOrderIndices(flat, E);
+    out = new Array<PropPart>(p2.length);
+    for (let i = 0; i < p2.length; i++) out[i] = flat[p2[i]!]!;
+    ordered.set(parts, out);
+    orderedSquareDone.add(out);
+  }
   return out;
 }
 
@@ -186,7 +375,8 @@ export function paintPart(
       const face = (y: number, h: number, originY: number, basis: readonly [number, number, number, number]) => {
         const draw = () => ctx.fillRect(cx - w / 2, y, w, h + 0.3);
         draw();
-        if (!glow && !p.glass && w > SHOWS_PAINT && h > SHOWS_PAINT) overSurface(ctx, look.style, cx - w / 2, originY, s, draw, basis);
+        if (!glow && !p.glass && w > SHOWS_PAINT && h > SHOWS_PAINT)
+          overSurface(ctx, look.style, cx - w / 2, originY, s, draw, basis, look.surfaceQuality);
       };
       if (p.glass) ctx.save();
       if (p.glass) ctx.globalAlpha *= 0.28;
@@ -210,7 +400,7 @@ export function paintPart(
         pts.forEach(([a, b], i) => (i ? ctx.lineTo(a, b) : ctx.moveTo(a, b)));
         ctx.closePath();
         ctx.fill();
-        overSurface(ctx, look.style, cx, bottom, s, () => ctx.fill());
+        overSurface(ctx, look.style, cx, bottom, s, () => ctx.fill(), undefined, look.surfaceQuality);
         if (look.ink) {
           pen(ctx, look, main, s);
           ctx.stroke();
@@ -249,7 +439,7 @@ export function paintPart(
       }
       const slope = () => ctx.fillRect(cx - w / 2, ridge, w, bottom - ridge);
       slope();
-      overSurface(ctx, look.style, cx, bottom, s, slope);
+      overSurface(ctx, look.style, cx, bottom, s, slope, undefined, look.surfaceQuality);
       ctx.strokeStyle = tone(main, -0.22);
       ctx.lineWidth = 1;
       ctx.beginPath();
@@ -302,7 +492,7 @@ export function paintPart(
       if (w > SHOWS_PAINT) {
         ctx.beginPath();
         ctx.ellipse(cx, mid, w / 2, ry, 0, 0, Math.PI * 2);
-        overSurface(ctx, look.style, cx, mid, s, () => ctx.fill());
+        overSurface(ctx, look.style, cx, mid, s, () => ctx.fill(), undefined, look.surfaceQuality);
       }
     }
   }
@@ -456,7 +646,16 @@ export function paintFloor(ctx: CanvasRenderingContext2D, plan: ScenePlan, b: Wo
       if (board > iz * 3) for (let x = from(minX, 1.6) + ((seed * 0.37) % 1.6); x < maxX + beyond; x += 1.6) ctx.fillRect(x, z, ix, board);
     }
   }
-  overSurface(ctx, look.style, 0, 0, 1, () => ctx.fillRect(minX - beyond, minZ - beyond, maxX - minX + beyond * 2, maxZ - minZ + beyond * 2));
+  overSurface(
+    ctx,
+    look.style,
+    0,
+    0,
+    1,
+    () => ctx.fillRect(minX - beyond, minZ - beyond, maxX - minX + beyond * 2, maxZ - minZ + beyond * 2),
+    undefined,
+    look.surfaceQuality,
+  );
   ctx.restore();
   if (!plan.rug) return;
   const { x, z, w, d } = plan.rug;
@@ -495,7 +694,7 @@ export function paintRoomShell(
     pts.forEach(([a, c], i) => (i ? ctx.lineTo(a, c) : ctx.moveTo(a, c)));
     ctx.closePath();
     ctx.fill();
-    if (painted) overSurface(ctx, look.style, pts[0]![0], pts[0]![1], proj.s, () => ctx.fill());
+    if (painted) overSurface(ctx, look.style, pts[0]![0], pts[0]![1], proj.s, () => ctx.fill(), undefined, look.surfaceQuality);
   };
 
   // Floor
@@ -545,7 +744,16 @@ export function paintRoomShell(
     ctx.fillStyle = m.c;
     ctx.fillRect(X(m.a0), Y(m.y1, minZ), (m.a1 - m.a0) * proj.s, (m.y1 - m.y0) * proj.s * proj.ky);
   }
-  overSurface(ctx, look.style, X(minX), Y(0, minZ), proj.s, () => ctx.fillRect(X(minX), Y(H, minZ), W * proj.s, H * proj.s * proj.ky));
+  overSurface(
+    ctx,
+    look.style,
+    X(minX),
+    Y(0, minZ),
+    proj.s,
+    () => ctx.fillRect(X(minX), Y(H, minZ), W * proj.s, H * proj.s * proj.ky),
+    undefined,
+    look.surfaceQuality,
+  );
   if (dado) {
     ctx.fillStyle = tone(theme.wallHex, k === 'bar' ? -0.22 : -0.07);
     ctx.fillRect(X(minX), Y(0.95, minZ), W * proj.s, 0.95 * proj.s * proj.ky);
@@ -1084,7 +1292,8 @@ export function paintStreetGround(
   ctx.transform(view.x(1, 0) - view.x(0, 0), i - o, view.x(0, 1) - view.x(0, 0), j - o, view.x(0, 0), o);
   const all = depth + width / proj.s + 60;
   const mid = under(focus.x, focus.z);
-  if (here?.deck?.length !== 0) overSurface(ctx, look.style, 0, 0, 1, () => ctx.fillRect(mid.x - all, mid.z - all, all * 2, all * 2));
+  if (here?.deck?.length !== 0)
+    overSurface(ctx, look.style, 0, 0, 1, () => ctx.fillRect(mid.x - all, mid.z - all, all * 2, all * 2), undefined, look.surfaceQuality);
   ctx.restore();
   if (!adrift && horizon > -height * 0.2) {
     // Distance takes the colour of the sky, so the land has no hard end.

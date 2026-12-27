@@ -284,6 +284,11 @@ export function registerHazeClone(origin: object, clone: object, haze?: { air: r
   }
 }
 
+/** Retrieve the canonical pre-haze origin and haze parameters for a cloned array. */
+export function getHazeOrigin(obj: object): HazeOriginInfo | undefined {
+  return hazeOrigins.get(obj);
+}
+
 export function orderParts(parts: readonly PropPart[], cos: number, sin: number): PropPart[] {
   const [sx, sz] = [sin > 0 ? -1 : 1, cos < 0 ? -1 : 1];
   const key = `${sx}${sz}`;
@@ -439,9 +444,9 @@ export function paintPartsAt(
         const p1 = pts[1]!;
         const p3 = pts[pts.length - 1]!;
         const basis = [(p1[0] - p0[0]) / uLenM, (p1[1] - p0[1]) / uLenM, (p3[0] - p0[0]) / vLenM, (p3[1] - p0[1]) / vLenM] as const;
-        overSurface(ctx, look.style, p0[0], p0[1], s, () => ctx.fill(), basis);
+        overSurface(ctx, look.style, p0[0], p0[1], s, () => ctx.fill(), basis, look.surfaceQuality);
       } else {
-        overSurface(ctx, look.style, pts[0]![0], pts[0]![1], s, () => ctx.fill());
+        overSurface(ctx, look.style, pts[0]![0], pts[0]![1], s, () => ctx.fill(), undefined, look.surfaceQuality);
       }
       if (shaded) overDots(ctx, look.style, () => ctx.fill(), 0.34);
     };
@@ -654,7 +659,16 @@ export function paintRoomSpun(
       const p0 = on(lo, 0);
       const pu = on(lo + 1, 0);
       const pv = on(lo, 1);
-      overSurface(ctx, look.style, p0[0], p0[1], proj.s, () => ctx.fill(), [pu[0] - p0[0], pu[1] - p0[1], pv[0] - p0[0], pv[1] - p0[1]]);
+      overSurface(
+        ctx,
+        look.style,
+        p0[0],
+        p0[1],
+        proj.s,
+        () => ctx.fill(),
+        [pu[0] - p0[0], pu[1] - p0[1], pv[0] - p0[0], pv[1] - p0[1]],
+        look.surfaceQuality,
+      );
     }
     for (const m of wallMarks(theme, lo, hi, WALL_HEIGHT)) panel(m.a0, m.a1, m.y0, m.y1, tone(m.c, dim(0, side > 0 ? -0.13 : -0.09)));
     if (dado) panel(lo, hi, 0, 0.95, tone(theme.wallHex, k === 'bar' ? dim(-0.22, -0.32) : dim(-0.07, -0.18)));

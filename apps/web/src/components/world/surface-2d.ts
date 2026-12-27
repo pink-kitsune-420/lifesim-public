@@ -188,7 +188,9 @@ export function overSurface(
   s: number,
   draw: () => void,
   basis?: readonly [number, number, number, number],
+  quality: 'off' | 'near' | 'full' = 'full',
 ): void {
+  if (quality === 'off' || (quality === 'near' && s < 18)) return;
   if (!isPainted(style)) return;
   const p = patternOf(ctx, style.finish);
   if (!p) return;
