@@ -127,3 +127,76 @@ export function externalFurnitureById(id: Id | undefined, actorAge?: number): Ex
   if (!spec || !canUse(spec, actorAge)) return null;
   return spec;
 }
+
+export interface ExternalInteractableContext {
+  game: Game;
+  placeId: Id;
+  roomId?: string | null;
+  roomKind?: string | null;
+  actorId: Id;
+  placeTags: readonly string[];
+  furnitureIds: readonly string[];
+}
+
+export interface ExternalInteractableExtension {
+  id: Id;
+  label: string;
+  say?: string;
+  verb?: string;
+  roleTags?: readonly string[];
+  roomKinds?: readonly string[];
+  furnitureId?: string;
+  adultOnly?: boolean;
+  isAvailable?: (ctx: ExternalInteractableContext) => boolean;
+  onUse: (ctx: ExternalInteractableContext) => { ok?: boolean; message?: string } | string | void;
+}
+
+const EXTERNAL_INTERACTABLES = new Map<Id, ExternalInteractableExtension>();
+
+export function registerExternalInteractable(ext: ExternalInteractableExtension): void {
+  if (!ext?.id || typeof ext.onUse !== 'function') return;
+  EXTERNAL_INTERACTABLES.set(ext.id, ext);
+}
+
+export function unregisterExternalInteractable(id: Id): boolean {
+  return EXTERNAL_INTERACTABLES.delete(id);
+}
+
+export function externalInteractablesOf(ctx?: {
+  game?: Game;
+  placeId?: Id;
+  roomId?: string | null;
+  roomKind?: string | null;
+  actorId?: Id;
+  placeTags?: readonly string[];
+  furnitureIds?: readonly string[];
+  actorAge?: number;
+}): ExternalInteractableExtension[] {
+  const age = ctx?.actorAge ?? (ctx?.game && ctx?.actorId ? ctx.game.world.characters[ctx.actorId]?.age : undefined);
+  return [...EXTERNAL_INTERACTABLES.values()].filter((e) => {
+    if (!canUse(e, age)) return false;
+    if (!ctx?.game || !ctx.placeId || !ctx.actorId) return true;
+    if (e.roleTags?.length) {
+      const tags = (ctx.placeTags ?? []).map((t) => t.toLowerCase());
+      if (!e.roleTags.some((rt) => tags.includes(rt.toLowerCase()))) return false;
+    }
+    if (e.roomKinds?.length && ctx.roomKind && !e.roomKinds.includes(ctx.roomKind)) return false;
+    if (e.furnitureId && !(ctx.furnitureIds ?? []).includes(e.furnitureId)) return false;
+    if (e.isAvailable) {
+      try {
+        return e.isAvailable({
+          game: ctx.game,
+          placeId: ctx.placeId,
+          roomId: ctx.roomId,
+          roomKind: ctx.roomKind,
+          actorId: ctx.actorId,
+          placeTags: ctx.placeTags ?? [],
+          furnitureIds: ctx.furnitureIds ?? [],
+        });
+      } catch {
+        return false;
+      }
+    }
+    return true;
+  });
+}

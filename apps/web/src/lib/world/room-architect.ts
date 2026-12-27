@@ -8,6 +8,7 @@ import { buildPartsMesh, disposeParts, type PlacedParts, type WorldMaterials } f
 import { hashText, seededRandom, shade, turnParts, type PropPart } from './prop-parts';
 import { flagstones, floorKind, isPanelled, resolveRoomTemplateKind, roomTheme, wallMarks, type RoomThemePalette } from './room-themes';
 import { paintWindowSky, type HeavenlySky } from './heavens';
+import { createEraAtmosphereParticles } from './atmosphere-particles';
 import { WALL_HEIGHT } from './scene-plan';
 import { around, openingOf, STOREY } from './stairs';
 export { resolveRoomTemplateKind, resolveRoomThemePalette, type RoomTemplateKind, type RoomThemePalette } from './room-themes';
@@ -151,6 +152,8 @@ export function buildArchitecturalRoom(opts: {
   screenStyle?: 'stage-board' | 'magic-lantern' | 'widescreen-tv' | 'scrying-mirror' | 'holo-wall';
   screenGlowHex?: string;
   ambientTintHex?: string;
+  eraFamily?: 'medieval' | 'industrial' | 'modern' | 'arcane' | 'scifi';
+  watchPartyGuestNames?: readonly string[];
   /** Shared by every room and street the stage shows; the stage disposes them. */
   mats: WorldMaterials;
 }): BuiltArchitecturalRoom {
@@ -165,6 +168,8 @@ export function buildArchitecturalRoom(opts: {
     screenStyle = 'widescreen-tv',
     screenGlowHex = '#38bdf8',
     ambientTintHex,
+    eraFamily = 'modern',
+    watchPartyGuestNames = [],
     mats,
   } = opts;
   const templateKind = zone.plan?.templateKind ?? resolveRoomTemplateKind(place, zone.room);
@@ -453,6 +458,41 @@ export function buildArchitecturalRoom(opts: {
     group.userData.ambientTintHex = ambientTintHex;
   }
 
+  // Lightweight pooled era-matched ambient particles (embers, steam, dust, ley-motes, holo-dust)
+  const eraParticles = !theme.isOutdoor ? createEraAtmosphereParticles(eraFamily, zone.bounds) : null;
+  if (eraParticles) group.add(eraParticles.points);
+
+  // Visible in-room watch-party guest figures gathered near the sofa/screen
+  const guestGroup = new THREE.Group();
+  guestGroup.name = 'world_watch_party_guests';
+  const guestColors = ['#3b82f6', '#10b981', '#ec4899', '#f59e0b', '#8b5cf6', '#06b6d4'];
+  if (!theme.isOutdoor && templateKind === 'living' && watchPartyGuestNames.length > 0) {
+    watchPartyGuestNames.slice(0, 4).forEach((name, idx) => {
+      const gx = midX + (idx - (Math.min(4, watchPartyGuestNames.length) - 1) / 2) * 0.72;
+      const gz = b.maxZ - 1.35;
+      const fig = new THREE.Group();
+      fig.name = `watch_party_guest_${idx}_${name}`;
+      const shirtMat = new THREE.MeshStandardMaterial({ color: guestColors[idx % guestColors.length], roughness: 0.65 });
+      const skinMat = new THREE.MeshStandardMaterial({ color: idx % 2 === 0 ? '#e5b89a' : '#b88364', roughness: 0.6 });
+      const legMat = new THREE.MeshStandardMaterial({ color: '#1e293b', roughness: 0.8 });
+      frameMats.push(shirtMat, skinMat, legMat);
+      const legG = new THREE.CylinderGeometry(0.1, 0.08, 0.62, 8);
+      const torsoG = new THREE.CylinderGeometry(0.15, 0.12, 0.56, 10);
+      const headG = new THREE.SphereGeometry(0.135, 12, 10);
+      tvScreenGeomList.push(legG, torsoG, headG);
+      const legs = new THREE.Mesh(legG, legMat);
+      legs.position.y = 0.31;
+      const torso = new THREE.Mesh(torsoG, shirtMat);
+      torso.position.y = 0.86;
+      const head = new THREE.Mesh(headG, skinMat);
+      head.position.y = 1.28;
+      fig.add(legs, torso, head);
+      fig.position.set(gx, 0, gz);
+      guestGroup.add(fig);
+    });
+    group.add(guestGroup);
+  }
+
   // Neutral mod room prop hooks (gated cleanly by adult/room rules inside hook registry)
   const mountedProps: RoomPropInstance[] = [];
   if (enabledPropIds.length > 0) {
@@ -507,8 +547,10 @@ export function buildArchitecturalRoom(opts: {
     applyScreenTexture,
     updateProps: (dt, elapsed) => {
       for (const mp of mountedProps) mp.update?.(dt, elapsed);
+      eraParticles?.update(dt, elapsed);
     },
     dispose: () => {
+      eraParticles?.dispose();
       for (const mp of mountedProps) mp.dispose();
       for (const g of tvScreenGeomList) g.dispose();
       for (const fm of frameMats) fm.dispose();

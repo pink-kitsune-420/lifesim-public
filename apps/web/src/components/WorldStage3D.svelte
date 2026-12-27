@@ -18,6 +18,7 @@
     hairVisualStage,
     hairZoneLabel,
     isAdultHooksAllowed,
+    npcImmersionOf,
     resolveWorldProfile,
     roomsOfPlace,
     shaveHairZones,
@@ -618,6 +619,8 @@
       .filter((id): id is string => !!id);
     const mergedPropIds = placedPropIds.length ? [...new Set([...enabledRoomPropIds, ...placedPropIds])] : enabledRoomPropIds;
     const wp = resolveWorldProfile(game, place.district);
+    const activeParty = npcImmersionOf(game).watchParties.at(-1);
+    const guestNames = place.id === game.player.homeId && activeParty ? activeParty.guests.map((gr) => gr.guestName) : [];
     const made = buildArchitecturalRoom({
       game,
       place,
@@ -630,6 +633,8 @@
       screenStyle: wp.capabilities.screens,
       screenGlowHex: wp.atmosphere.screenGlowHex,
       ambientTintHex: wp.atmosphere.ambientTintHex,
+      eraFamily: wp.eraFamily,
+      watchPartyGuestNames: guestNames,
       mats,
     });
     made.group.traverse((o) => {

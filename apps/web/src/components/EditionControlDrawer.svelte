@@ -66,6 +66,56 @@
       feedback = { ...feedback, [sectionId]: String(err instanceof Error ? err.message : err) };
     }
   }
+
+  function runCardAction(sectionId: string, fn?: (c: EditionControlContext) => string | void) {
+    if (!fn) return;
+    try {
+      const msg = fn(ctx);
+      tick++;
+      if (msg) feedback = { ...feedback, [sectionId]: msg };
+    } catch (err) {
+      feedback = { ...feedback, [sectionId]: String(err instanceof Error ? err.message : err) };
+    }
+  }
+
+  function toggleChip(sectionId: string, field: EditionControlField, chipId: string, nextActive: boolean) {
+    try {
+      const msg = field.onToggleChip?.(ctx, chipId, nextActive);
+      tick++;
+      if (msg) feedback = { ...feedback, [sectionId]: msg };
+    } catch (err) {
+      feedback = { ...feedback, [sectionId]: String(err instanceof Error ? err.message : err) };
+    }
+  }
+
+  let importDraft = $state<Record<string, string>>({});
+
+  async function onImportFile(sectionId: string, field: EditionControlField, e: Event) {
+    const file = (e.currentTarget as HTMLInputElement).files?.[0];
+    if (!file) return;
+    try {
+      const text = await file.text();
+      updateField(sectionId, field, text);
+    } catch (err) {
+      feedback = { ...feedback, [sectionId]: String(err instanceof Error ? err.message : err) };
+    }
+  }
+
+  function onExportJson(sectionId: string, field: EditionControlField) {
+    try {
+      const text = field.getExportJson?.(ctx) ?? '{}';
+      const blob = new Blob([text], { type: 'application/json' });
+      const dl = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = dl;
+      a.download = field.exportFilename ?? 'export.json';
+      a.click();
+      setTimeout(() => URL.revokeObjectURL(dl), 2000);
+      feedback = { ...feedback, [sectionId]: `Exported ${field.exportFilename ?? 'export.json'}.` };
+    } catch (err) {
+      feedback = { ...feedback, [sectionId]: String(err instanceof Error ? err.message : err) };
+    }
+  }
 </script>
 
 {#if sections.length > 0}
@@ -130,6 +180,108 @@
                       onchange={(e) => updateField(section.id, field, e.currentTarget.value)}
                     />
                   </label>
+                {:else if field.kind === 'meter'}
+                  <div class="ctrl-meter-wrap" data-ctrl-meter={field.key}>
+                    <div class="ctrl-meter-head">
+                      <strong>{field.label}</strong>
+                      <small>{field.meterText ?? `${Math.round(field.meterPct ?? 0)}%`}</small>
+                    </div>
+                    <div class="ctrl-meter-track">
+                      <div
+                        class="ctrl-meter-fill {field.meterTone ?? 'accent'}"
+                        style="width:{Math.max(0, Math.min(100, Number(field.meterPct ?? 0)))}%"
+                      ></div>
+                    </div>
+                    {#if field.hint}<small>{field.hint}</small>{/if}
+                  </div>
+                {:else if field.kind === 'chips'}
+                  <div class="ctrl-chips-wrap" data-ctrl-chips={field.key}>
+                    <strong>{field.label}</strong>
+                    {#if field.hint}<small>{field.hint}</small>{/if}
+                    <div class="ctrl-chip-row">
+                      {#each field.chips ?? [] as chip (chip.id)}
+                        <button
+                          type="button"
+                          class="ctrl-chip"
+                          class:active={chip.active}
+                          onclick={() => toggleChip(section.id, field, chip.id, !chip.active)}
+                        >
+                          {chip.active ? '✓ ' : ''}{chip.label}
+                        </button>
+                      {/each}
+                    </div>
+                  </div>
+                {:else if field.kind === 'cards'}
+                  <div class="ctrl-cards-wrap" data-ctrl-cards={field.key}>
+                    <strong>{field.label}</strong>
+                    {#if field.hint}<small>{field.hint}</small>{/if}
+                    <div class="ctrl-subcard-grid">
+                      {#each field.cards ?? [] as card (card.id)}
+                        <div class="ctrl-subcard">
+                          <div class="ctrl-subcard-head">
+                            <div>
+                              <strong>{card.title}</strong>
+                              {#if card.subtitle}<small>{card.subtitle}</small>{/if}
+                            </div>
+                            {#if card.badge}<span class="ctrl-badge">{card.badge}</span>{/if}
+                          </div>
+                          {#if card.meterPct !== undefined}
+                            <div class="ctrl-meter-track" style="margin-top:0.25rem;">
+                              <div
+                                class="ctrl-meter-fill {card.meterTone ?? 'accent'}"
+                                style="width:{Math.max(0, Math.min(100, Number(card.meterPct)))}%"
+                              ></div>
+                            </div>
+                          {/if}
+                          {#if card.onAction}
+                            <button
+                              type="button"
+                              class="ctrl-btn"
+                              style="margin-top:0.35rem;"
+                              onclick={() => runCardAction(section.id, card.onAction)}
+                            >
+                              {card.actionLabel ?? 'Run'}
+                            </button>
+                          {/if}
+                        </div>
+                      {/each}
+                    </div>
+                  </div>
+                {:else if field.kind === 'json-import'}
+                  <div class="ctrl-import-wrap" data-ctrl-import={field.key}>
+                    <strong>{field.label}</strong>
+                    {#if field.hint}<small>{field.hint}</small>{/if}
+                    <div class="ctrl-import-row">
+                      <label class="ctrl-btn file-label">
+                        Choose .json
+                        <input type="file" accept=".json,application/json" hidden onchange={(e) => void onImportFile(section.id, field, e)} />
+                      </label>
+                      <input
+                        type="text"
+                        placeholder="Or paste JSON pack here…"
+                        value={importDraft[field.key] ?? ''}
+                        oninput={(e) => (importDraft = { ...importDraft, [field.key]: e.currentTarget.value })}
+                      />
+                      <button
+                        type="button"
+                        class="ctrl-btn"
+                        onclick={() => {
+                          const raw = importDraft[field.key] ?? '';
+                          if (raw.trim()) updateField(section.id, field, raw);
+                        }}
+                      >
+                        Import
+                      </button>
+                    </div>
+                  </div>
+                {:else if field.kind === 'json-export'}
+                  <div class="ctrl-action-row">
+                    <div>
+                      <strong>{field.label}</strong>
+                      {#if field.hint}<small>{field.hint}</small>{/if}
+                    </div>
+                    <button type="button" class="ctrl-btn" onclick={() => onExportJson(section.id, field)}>Export JSON</button>
+                  </div>
                 {:else}
                   <div class="ctrl-action-row">
                     <div>
@@ -236,5 +388,83 @@
     margin: 0;
     font-size: 0.8rem;
     color: var(--accent, #7ce38b);
+  }
+  .ctrl-meter-wrap {
+    display: grid;
+    gap: 0.22rem;
+  }
+  .ctrl-meter-head {
+    display: flex;
+    justify-content: space-between;
+    align-items: baseline;
+    gap: 0.5rem;
+  }
+  .ctrl-meter-track {
+    height: 6px;
+    border-radius: 999px;
+    background: rgba(255, 255, 255, 0.12);
+    overflow: hidden;
+  }
+  .ctrl-meter-fill {
+    height: 100%;
+    border-radius: 999px;
+    background: var(--accent, #58a6ff);
+  }
+  .ctrl-meter-fill.good {
+    background: #34d399;
+  }
+  .ctrl-meter-fill.warn {
+    background: #f59e0b;
+  }
+  .ctrl-chip-row {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.35rem;
+    margin-top: 0.3rem;
+  }
+  .ctrl-chip {
+    border: 1px solid var(--line);
+    border-radius: 999px;
+    background: rgba(255, 255, 255, 0.05);
+    color: inherit;
+    padding: 0.2rem 0.55rem;
+    font-size: 0.75rem;
+    cursor: pointer;
+  }
+  .ctrl-chip.active {
+    border-color: #34d399;
+    background: rgba(52, 211, 153, 0.18);
+  }
+  .ctrl-subcard-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(12rem, 1fr));
+    gap: 0.45rem;
+    margin-top: 0.3rem;
+  }
+  .ctrl-subcard {
+    border: 1px solid var(--line);
+    border-radius: 8px;
+    padding: 0.45rem 0.55rem;
+    background: rgba(255, 255, 255, 0.03);
+  }
+  .ctrl-subcard-head {
+    display: flex;
+    justify-content: space-between;
+    align-items: flex-start;
+    gap: 0.35rem;
+  }
+  .ctrl-import-row {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.4rem;
+    margin-top: 0.3rem;
+    align-items: center;
+  }
+  .ctrl-import-row input[type='text'] {
+    flex: 1 1 12rem;
+    min-width: 0;
+  }
+  .file-label {
+    display: inline-block;
   }
 </style>

@@ -20,6 +20,7 @@ import {
   brawlOf,
   discoverPlace,
   enterRoom,
+  externalInteractablesOf,
   flightOf,
   jumpOf,
   legsLeft,
@@ -619,6 +620,7 @@ export class StreetState {
     else if (i.kind === 'justice') void this.useJustice(i);
     else if (i.kind === 'ceremony') void this.useCeremony(i);
     else if (i.kind === 'barn' || i.kind === 'caravan') void this.useEcologyOrCaravan(i);
+    else if (i.kind === 'external') void this.useExternalInteractable(i);
     else if (i.kind === 'isru' || i.kind === 'hydro') void this.useIsru(i);
     else if (i.kind === 'adrift') void this.atHull(i);
     else if (i.kind === 'way') this.usePortal(i.portal!, true);
@@ -789,6 +791,34 @@ export class StreetState {
     } finally {
       this.busy = false;
     }
+  }
+
+  private async useExternalInteractable(i: Interactable): Promise<void> {
+    const g = session.game;
+    if (!g || !i.target) return;
+    const place = g.world.places[g.player.location];
+    if (!place) return;
+    const ext = externalInteractablesOf({
+      game: g,
+      placeId: place.id,
+      actorId: g.player.id,
+      placeTags: place.tags,
+      actorAge: g.player.age,
+    }).find((e) => e.id === i.target);
+    if (!ext) return;
+    let msg = '';
+    session.mutate((game) => {
+      const res = ext.onUse({
+        game,
+        placeId: place.id,
+        actorId: game.player.id,
+        placeTags: place.tags,
+        furnitureIds: [],
+      });
+      if (typeof res === 'string') msg = res;
+      else if (res && typeof res.message === 'string') msg = res.message;
+    });
+    if (msg) this.notice = msg;
   }
 
   private async useBusiness(i: Interactable): Promise<void> {

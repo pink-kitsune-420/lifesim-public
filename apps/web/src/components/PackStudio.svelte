@@ -17,7 +17,20 @@
   let { onClose, embedded = false }: { onClose: () => void; embedded?: boolean } = $props();
 
   type PackSection =
-    'garments' | 'equipment' | 'furniture' | 'vehicles' | 'attributes' | 'traits' | 'conditions' | 'currencies' | 'securities' | 'websites';
+    | 'garments'
+    | 'equipment'
+    | 'furniture'
+    | 'vehicles'
+    | 'attributes'
+    | 'traits'
+    | 'conditions'
+    | 'currencies'
+    | 'securities'
+    | 'websites'
+    | 'businesses'
+    | 'laws'
+    | 'mediaChannels'
+    | 'movieReels';
   let tab = $state<PackSection | 'json'>('garments');
   let pack = $state(blankPackTemplate('my-catalog', 'My Custom Catalog'));
   let rawJson = $state('');
@@ -81,6 +94,14 @@
       aiKind = 'security';
     } else if (nextTab === 'websites') {
       aiKind = 'website';
+    } else if (nextTab === 'businesses') {
+      aiKind = 'business';
+    } else if (nextTab === 'laws') {
+      aiKind = 'civicLaw';
+    } else if (nextTab === 'mediaChannels') {
+      aiKind = 'mediaChannel';
+    } else if (nextTab === 'movieReels') {
+      aiKind = 'movieReel';
     } else if (nextTab === 'json' && !jsonDirty) {
       rawJson = JSON.stringify(pack, null, 2);
     }
@@ -275,6 +296,21 @@
       } else if (res.kind === 'security') {
         pack.securities = [...pack.securities, res.entry];
         tab = 'securities';
+      } else if (res.kind === 'business') {
+        pack.businesses = [...pack.businesses, res.entry];
+        tab = 'businesses';
+      } else if (res.kind === 'civicLaw') {
+        pack.laws = [...pack.laws, res.entry];
+        tab = 'laws';
+      } else if (res.kind === 'mediaChannel') {
+        pack.mediaChannels = [...pack.mediaChannels, res.entry];
+        tab = 'mediaChannels';
+      } else if (res.kind === 'movieReel') {
+        pack.movieReels = [...pack.movieReels, res.entry];
+        tab = 'movieReels';
+      } else if (res.kind === 'worldProfile') {
+        (pack as Record<string, unknown>).worldProfile = res.entry;
+        tab = 'json';
       } else {
         pack.websites = [...pack.websites, res.entry];
         tab = 'websites';
@@ -364,6 +400,11 @@
       <option value="currency">Currency</option>
       <option value="security">Stock / ETF</option>
       <option value="website">Website</option>
+      <option value="worldProfile">World Profile</option>
+      <option value="business">Business</option>
+      <option value="civicLaw">Civic Law</option>
+      <option value="mediaChannel">Broadcast Channel</option>
+      <option value="movieReel">Movie Reel</option>
     </select>
     <input
       type="text"
@@ -393,6 +434,12 @@
     </button>
     <button type="button" class:on={tab === 'securities'} onclick={() => syncSlotDefault('securities')}>Stocks ({pack.securities.length})</button>
     <button type="button" class:on={tab === 'websites'} onclick={() => syncSlotDefault('websites')}>Websites ({pack.websites.length})</button>
+    <button type="button" class:on={tab === 'businesses'} onclick={() => syncSlotDefault('businesses')}>Businesses ({pack.businesses.length})</button>
+    <button type="button" class:on={tab === 'laws'} onclick={() => syncSlotDefault('laws')}>Laws ({pack.laws.length})</button>
+    <button type="button" class:on={tab === 'mediaChannels'} onclick={() => syncSlotDefault('mediaChannels')}>
+      Channels ({pack.mediaChannels.length})
+    </button>
+    <button type="button" class:on={tab === 'movieReels'} onclick={() => syncSlotDefault('movieReels')}>Reels ({pack.movieReels.length})</button>
     <button type="button" class:on={tab === 'json'} onclick={() => syncSlotDefault('json')}>Raw JSON</button>
   </nav>
 

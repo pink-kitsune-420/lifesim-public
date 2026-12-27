@@ -150,12 +150,37 @@ export interface EditionControlContext {
   mutate: (fn: (game: unknown) => void) => void;
 }
 
+export interface EditionControlCardItem {
+  id: string;
+  title: string;
+  subtitle?: string;
+  badge?: string;
+  meterPct?: number;
+  meterTone?: 'accent' | 'good' | 'warn';
+  actionLabel?: string;
+  onAction?: (ctx: EditionControlContext) => string | void;
+}
+
+export interface EditionControlChipItem {
+  id: string;
+  label: string;
+  active: boolean;
+}
+
 export interface EditionControlField {
   key: string;
   label: string;
   hint?: string;
-  kind: 'toggle' | 'select' | 'text' | 'action';
+  kind: 'toggle' | 'select' | 'text' | 'action' | 'meter' | 'chips' | 'cards' | 'json-import' | 'json-export';
   options?: readonly { value: string; label: string }[];
+  meterPct?: number;
+  meterText?: string;
+  meterTone?: 'accent' | 'good' | 'warn';
+  chips?: readonly EditionControlChipItem[];
+  onToggleChip?: (ctx: EditionControlContext, chipId: string, nextActive: boolean) => string | void;
+  cards?: readonly EditionControlCardItem[];
+  exportFilename?: string;
+  getExportJson?: (ctx: EditionControlContext) => string;
   getValue?: (ctx: EditionControlContext) => unknown;
   setValue?: (ctx: EditionControlContext, value: unknown) => string | void;
   onAction?: (ctx: EditionControlContext) => string | void;

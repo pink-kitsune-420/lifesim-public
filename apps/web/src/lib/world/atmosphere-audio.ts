@@ -148,6 +148,29 @@ export class WorldAtmosphereAudio {
       this.masterGain = null;
     }
   }
+
+  /** Optional subtle UI/interaction chime gated strictly behind the Ambience toggle. */
+  playChime(kind: 'interact' | 'success' | 'alert' = 'interact'): void {
+    if (!this.enabled) return;
+    this.ensureContext();
+    if (!this.ctx || !this.masterGain) return;
+    try {
+      const osc = this.ctx.createOscillator();
+      const g = this.ctx.createGain();
+      const now = this.ctx.currentTime;
+      osc.type = kind === 'alert' ? 'triangle' : 'sine';
+      osc.frequency.setValueAtTime(kind === 'success' ? 523.25 : kind === 'alert' ? 293.66 : 440, now);
+      if (kind === 'success') osc.frequency.exponentialRampToValueAtTime(659.25, now + 0.14);
+      g.gain.setValueAtTime(Math.max(0.001, this.volume * 0.12), now);
+      g.gain.exponentialRampToValueAtTime(0.0001, now + 0.22);
+      osc.connect(g);
+      g.connect(this.ctx.destination);
+      osc.start(now);
+      osc.stop(now + 0.24);
+    } catch {
+      // Ignore WebAudio scheduling errors in restricted contexts.
+    }
+  }
 }
 
 export const atmosphereAudio = new WorldAtmosphereAudio();

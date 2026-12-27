@@ -79,6 +79,8 @@ import {
   picked,
   plantToken,
   recipesForFacility,
+  externalInteractablesOf,
+  furnitureInPlace,
   sanitationToken,
   TREATMENT_STAGES,
   unsureOf,
@@ -140,6 +142,7 @@ export interface Interactable {
     | 'ceremony'
     | 'barn'
     | 'caravan'
+    | 'external'
     | 'isru'
     | 'hydro'
     | 'deck'
@@ -1672,6 +1675,7 @@ function nearby(game: Game, ctrl: WorldController, everything: boolean): Interac
     ceremony: 0.28,
     barn: 0.26,
     caravan: 0.24,
+    external: 0.2,
     isru: 0.4,
     hydro: 0.35,
     adrift: 0,
@@ -1725,10 +1729,37 @@ function nearby(game: Game, ctrl: WorldController, everything: boolean): Interac
     ceremony: 0.07,
     barn: 0.05,
     caravan: 0.04,
+    external: 0.02,
     isru: 0.15,
     hydro: 0.15,
     land: 9,
   };
+  // Source-neutral external interactables registered by optional packs & add-ons.
+  const currentPlace = game.world.places[game.player.location];
+  if (currentPlace) {
+    const furnIds = furnitureInPlace(game, currentPlace.id).map((f) => f.id);
+    const extList = externalInteractablesOf({
+      game,
+      placeId: currentPlace.id,
+      actorId: game.player.id,
+      placeTags: currentPlace.tags,
+      furnitureIds: furnIds,
+      actorAge: game.player.age,
+    });
+    for (const ext of extList) {
+      out.push({
+        id: `ext:${ext.id}`,
+        kind: 'external',
+        label: ext.label,
+        ...(ext.say ? { detail: ext.say } : {}),
+        verb: ext.verb ?? 'Use',
+        x: me.x,
+        z: me.z,
+        blocked: null,
+        target: ext.id,
+      });
+    }
+  }
   const rank = (i: Interactable) => (everything ? order[i.kind] : (walking[i.kind] ?? 0)) + far(i);
   return out.sort((a, b) => rank(a) - rank(b));
 }
