@@ -128,6 +128,9 @@ export class Traffic {
   private nextId = 1;
   private rng: number;
   private seen: { x: number; z: number } | null = null;
+  private readonly roadCache = new WeakMap<object, ReturnType<typeof roadsOf>>();
+  private readonly bodiesBuf: RoadUser[] = [];
+  private readonly nearBuf: { x: number; z: number; r: number; long: number; ux: number; uz: number; speed: number }[] = [];
 
   constructor(
     private readonly world: World,
@@ -159,7 +162,13 @@ export class Traffic {
 
   private roads(x: number, z: number) {
     if (worldKitOf(this.world)?.traffic === false) return NO_ROADS;
-    return roadsOf(worldMapChunkDb.getChunk(this.world, Math.floor(x / CHUNK_METRES), Math.floor(z / CHUNK_METRES)));
+    const chunk = worldMapChunkDb.getChunk(this.world, Math.floor(x / CHUNK_METRES), Math.floor(z / CHUNK_METRES));
+    let cached = this.roadCache.get(chunk);
+    if (!cached) {
+      cached = roadsOf(chunk);
+      this.roadCache.set(chunk, cached);
+    }
+    return cached;
   }
 
   /** The stretch of a road that holds a point just ahead of `s`, if it goes on there. */
@@ -264,20 +273,50 @@ export class Traffic {
   }
 
   /** Metres of clear road, from its bumper, and how fast what ends it moves away. */
-  private clear(car: Car, others: readonly RoadUser[]): { gap: number; away: number } {
+  private clear(car: Car, carIdx: number, others: readonly RoadUser[], bodies: readonly RoadUser[]): { gap: number; away: number } {
     const reach = 7 + (car.speed * car.speed) / (2 * BRAKE);
-    const near = others.filter((o) => Math.abs(o.x - car.x) < reach + 8 && Math.abs(o.z - car.z) < reach + 8);
-    if (near.length)
-      for (let m = car.d / 2 + 0.3; m < car.d / 2 + reach; m += 0.7) {
+    const halfD = car.d * 0.5;
+    const halfW = car.w * 0.5;
+    const pad = reach + 8;
+    const straight = car.arc === null;
+    const fx = straight ? (car.axis === 'x' ? car.dir : 0) : 0;
+    const fz = straight ? (car.axis === 'z' ? car.dir : 0) : 0;
+    const rx = -fz;
+    const rz = fx;
+    const latLimit = halfW + Math.abs(car.want - car.off) + 0.65;
+    const near = this.nearBuf;
+    near.length = 0;
+    const pushIfNear = (o: RoadUser) => {
+      const dx = o.x - car.x;
+      const dz = o.z - car.z;
+      if (straight) {
+        const oRad = Math.max(o.r, (o.d ?? 0) * 0.5) + 0.35;
+        const fwd = dx * fx + dz * fz;
+        if (fwd + oRad < halfD || fwd - oRad > halfD + reach) return;
+        const lat = Math.abs(dx * rx + dz * rz);
+        if (lat - oRad > latLimit) return;
+      } else if (Math.abs(dx) >= pad || Math.abs(dz) >= pad) return;
+      const yaw = o.yaw ?? 0;
+      near.push({ x: o.x, z: o.z, r: o.r, long: Math.max(0, (o.d ?? 0) * 0.5 - o.r), ux: Math.sin(yaw), uz: Math.cos(yaw), speed: o.speed ?? 0 });
+    };
+    for (let i = 0; i < others.length; i++) pushIfNear(others[i]!);
+    for (let i = 0; i < bodies.length; i++) {
+      if (i !== carIdx) pushIfNear(bodies[i]!);
+    }
+    if (near.length) {
+      const carSin = Math.sin(car.yaw);
+      const carCos = Math.cos(car.yaw);
+      const maxM = halfD + reach;
+      for (let m = halfD + 0.3; m < maxM; m += 0.7) {
         const [px, pz] = this.along(car, m);
-        for (const o of near) {
-          const long = Math.max(0, (o.d ?? 0) / 2 - o.r);
-          const [ux, uz] = [Math.sin(o.yaw ?? 0), Math.cos(o.yaw ?? 0)];
-          const k = Math.max(-long, Math.min(long, (px - o.x) * ux + (pz - o.z) * uz));
-          if (Math.hypot(px - o.x - ux * k, pz - o.z - uz * k) > car.w / 2 + o.r + 0.15) continue;
-          return { gap: m - car.d / 2, away: Math.max(0, (o.speed ?? 0) * Math.cos((o.yaw ?? 0) - car.yaw)) };
+        for (let ni = 0; ni < near.length; ni++) {
+          const o = near[ni]!;
+          const k = Math.max(-o.long, Math.min(o.long, (px - o.x) * o.ux + (pz - o.z) * o.uz));
+          if (Math.hypot(px - o.x - o.ux * k, pz - o.z - o.uz * k) > halfW + o.r + 0.15) continue;
+          return { gap: m - halfD, away: Math.max(0, o.speed * (o.ux * carSin + o.uz * carCos)) };
         }
       }
+    }
     return { gap: Infinity, away: 0 };
   }
 
@@ -348,10 +387,10 @@ export class Traffic {
     car.ahead = null;
   }
 
-  private drive(car: Car, dt: number, others: readonly RoadUser[]): void {
+  private drive(car: Car, carIdx: number, dt: number, others: readonly RoadUser[], bodies: readonly RoadUser[]): void {
     let most = car.kind.speed * car.temper * this.pace;
     if (car.arc && car.arc.exit.turn !== 'on') most = Math.min(most, car.arc.exit.turn === 'left' ? 5.5 : 4.2);
-    const { gap, away } = this.clear(car, others);
+    const { gap, away } = this.clear(car, carIdx, others, bodies);
     if (gap < Infinity) most = Math.min(most, Math.sqrt(away * away + 2 * BRAKE * Math.max(0, gap - 1.6)));
     const a = car.ahead;
     // A narrower road takes over ahead: be in the inner lane by then.
@@ -503,10 +542,31 @@ export class Traffic {
       const i = this.list.findIndex((c) => Math.hypot(c.x - at.x, c.z - at.z) > NEAR);
       if (i >= 0) this.list.splice(i, 1);
     }
-    const body = (c: Car): RoadUser => ({ x: c.x, z: c.z, r: c.w / 2, d: c.d, yaw: c.yaw, speed: c.speed });
-    for (const car of this.list) {
-      this.drive(car, step, [...others, ...this.list.filter((o) => o !== car).map(body)]);
+    const bodies = this.bodiesBuf;
+    bodies.length = this.list.length;
+    for (let i = 0; i < this.list.length; i++) {
+      const c = this.list[i]!;
+      const b = bodies[i];
+      if (b) {
+        b.x = c.x;
+        b.z = c.z;
+        b.r = c.w * 0.5;
+        b.d = c.d;
+        b.yaw = c.yaw;
+        b.speed = c.speed;
+      } else {
+        bodies[i] = { x: c.x, z: c.z, r: c.w * 0.5, d: c.d, yaw: c.yaw, speed: c.speed };
+      }
+    }
+    for (let i = 0; i < this.list.length; i++) {
+      const car = this.list[i]!;
+      this.drive(car, i, step, others, bodies);
       this.place(car);
+      const b = bodies[i]!;
+      b.x = car.x;
+      b.z = car.z;
+      b.yaw = car.yaw;
+      b.speed = car.speed;
     }
   }
 

@@ -2082,21 +2082,41 @@ export class WorldController {
     return [...list, { id: 'caught', ...at, up: up + y - this.groundAt(at.x, at.z), yawRad: yawRad + Math.PI / 2, shape: caught.shape }];
   }
 
+  private wildAccumDt = 0;
+  private wildTick = 0;
+  private readonly trafficUsersBuf: { x: number; z: number; r: number; d?: number; yaw?: number; speed?: number }[] = [];
+
   private stepAnimals(dt: number): void {
+    if (dt <= 0) return;
     const { active, open, ride } = this.outside;
-    const people = [...this.residents.list(), ...this.peers.values()];
-    const scene = { zone: this.zone, outside: active, open, me: this.player, people, ride: active ? ride : null, now: this.residents.now };
+    const people: { x: number; z: number; r?: number }[] = [];
+    this.residents.collectRoadUsers(people);
+    for (const p of this.peers.values()) people.push({ x: p.x, z: p.z });
+    const scene = {
+      zone: this.zone,
+      outside: active,
+      open,
+      me: this.player,
+      people: [...this.residents.list(), ...this.peers.values()],
+      ride: active ? ride : null,
+      now: this.residents.now,
+    };
     this.animalsStir = this.herd.step(dt, scene);
     this.herdNow = this.herd.list((x, z) => this.groundAt(x, z), scene.ride);
     if (active) {
-      const speed = ride ? Math.abs(ride.state.speed) : (this.player.speedMps ?? 0);
-      const scary = [
-        ...people,
-        ...this.herdNow.filter((a) => a.d < 1).map((a) => ({ x: a.x, z: a.z, r: 3 })),
-        ...open.traffic.map((b) => ({ x: (b.minX + b.maxX) / 2, z: (b.minZ + b.maxZ) / 2, r: 2.2 })),
-      ];
-      this.wild.step(dt, open, { x: this.player.x, z: this.player.z, speed }, scary, (this.residents.now / 60) % 24);
-      this.fish.step(dt, open, this.height.diving ? this.player : null);
+      const indoors = !ride && !!open.houseAt(this.player.x, this.player.z, this.player.y);
+      this.wildAccumDt += dt;
+      this.wildTick++;
+      if (!indoors || (this.wildTick & 1) === 0) {
+        const wDt = this.wildAccumDt;
+        this.wildAccumDt = 0;
+        const speed = ride ? Math.abs(ride.state.speed) : (this.player.speedMps ?? 0);
+        const scary: { x: number; z: number; r?: number }[] = [...people];
+        for (const a of this.herdNow) if (a.d < 1) scary.push({ x: a.x, z: a.z, r: 3 });
+        for (const b of open.traffic) scary.push({ x: (b.minX + b.maxX) / 2, z: (b.minZ + b.maxZ) / 2, r: 2.2 });
+        this.wild.step(wDt, open, { x: this.player.x, z: this.player.z, speed }, scary, (this.residents.now / 60) % 24);
+        this.fish.step(wDt, open, this.height.diving ? this.player : null);
+      }
       if (this.wild.list().length || this.height.diving || this.angling) this.animalsStir = true;
     }
     this.stepTrees(dt);
@@ -2314,11 +2334,19 @@ export class WorldController {
     const { active, open, ride } = this.outside;
     if (!active) return;
     const { x, z, yawRad } = this.player;
-    const you = ride ? { x, z, r: ride.spec.w / 2, d: ride.spec.d, yaw: ride.state.yawRad, speed: ride.state.speed } : { x, z, r: 0.35, yaw: yawRad };
-    const under = this.airborne ? [] : [you];
-    const others = [...this.residents.list().map((n) => ({ x: n.x, z: n.z, r: 0.35 })), ...this.herdNow.map((a) => ({ x: a.x, z: a.z, r: a.w / 2 }))];
+    const users = this.trafficUsersBuf;
+    users.length = 0;
+    if (!this.airborne) {
+      users.push(
+        ride ? { x, z, r: ride.spec.w / 2, d: ride.spec.d, yaw: ride.state.yawRad, speed: ride.state.speed } : { x, z, r: 0.35, yaw: yawRad },
+      );
+    }
+    this.residents.collectRoadUsers(users);
+    for (const a of this.herdNow) users.push({ x: a.x, z: a.z, r: a.w / 2 });
+    const trunks = this.trunksAcross();
+    for (let i = 0; i < trunks.length; i++) users.push(trunks[i]!);
     const traffic = trafficOf(this.game.world);
-    traffic.step(dt, { x, z }, [...under, ...others, ...this.trunksAcross()], (this.game.world.time / 60) % 24);
+    traffic.step(dt, { x, z }, users, (this.game.world.time / 60) % 24);
     open.traffic = carBoxes(traffic, x, z);
   }
 
@@ -3757,7 +3785,7 @@ export class WorldController {
     const input = this.stepDuel(dt, given);
     if (this.portalCooldownSec > 0) this.portalCooldownSec = Math.max(0, this.portalCooldownSec - dt);
     this.residents.tick(dt, this.clock.minutesPerSecond, this.clock.running);
-    this.residents.step(dt, this.outside.active);
+    this.residents.step(dt, this.outside.active, this.player);
     this.stepAnimals(dt);
     this.stepTraffic(dt);
     this.settleHeight();

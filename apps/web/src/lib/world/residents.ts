@@ -29,6 +29,8 @@ interface Resident {
   way: Point[];
   /** On their way out: gone once they reach the door. */
   leaving: boolean;
+  /** Accumulated dt while coarse-stepping far from the player (>50 m). */
+  accumDt?: number;
 }
 
 /** Indoor walking pace, in metres a second. */
@@ -56,11 +58,19 @@ export class Residents {
   private minute = -1;
   private fraction = 0;
   private checked = '';
+  private stepTick = 0;
 
   constructor(private readonly game: Game) {}
 
   list(): WorldActorState[] {
     return [...this.people.values()].map((p) => this.seen(p.actor));
+  }
+
+  /** Push lightweight road-obstacle circles directly without cloning WorldActorState objects. */
+  collectRoadUsers(out: { x: number; z: number; r: number }[]): void {
+    for (const r of this.people.values()) {
+      out.push({ x: r.actor.x, z: r.actor.z, r: 0.35 });
+    }
   }
 
   /** Those still here to talk to. */
@@ -409,21 +419,36 @@ export class Residents {
   }
 
   /** Move everyone a little closer to where the game says they are. */
-  step(dt: number, outdoors: boolean): void {
+  step(dt: number, outdoors: boolean, focus?: { x: number; z: number }): void {
+    this.stepTick++;
     for (const [id, r] of this.people) {
       const { actor, goal } = r;
       const from = { x: actor.x, z: actor.z };
       if (outdoors) {
+        let useDt = dt;
+        if (focus) {
+          const dx = actor.x - focus.x;
+          const dz = actor.z - focus.z;
+          if (dx * dx + dz * dz > 2500) {
+            r.accumDt = (r.accumDt ?? 0) + dt;
+            if ((this.stepTick + hashText(id)) % 4 !== 0) continue;
+            useDt = r.accumDt;
+            r.accumDt = 0;
+          } else if (r.accumDt) {
+            useDt += r.accumDt;
+            r.accumDt = 0;
+          }
+        }
         const gap = Math.hypot(goal.x - actor.x, goal.z - actor.z);
         // Far off means the clock jumped: be there, don't race.
-        const k = gap > 6 ? 1 : Math.min(1, dt * 7);
+        const k = gap > 6 ? 1 : Math.min(1, useDt * 7);
         actor.x += (goal.x - actor.x) * k;
         actor.y = goal.y ?? 0;
         actor.z += (goal.z - actor.z) * k;
         const walked = gap > 6 ? 0 : Math.hypot(actor.x - from.x, actor.z - from.z);
-        const speed = dt > 0 ? walked / dt : 0;
+        const speed = useDt > 0 ? walked / useDt : 0;
         const walking = r.goalKey === 'walking' && speed > 0.12;
-        actor.yawRad = turnTo(actor.yawRad, goal.yaw, dt * 6);
+        actor.yawRad = turnTo(actor.yawRad, goal.yaw, useDt * 6);
         this.moving(actor, walking ? walked : 0, walking ? speed : 0);
         actor.posture = goal.posture;
         continue;
