@@ -41,6 +41,7 @@ describe('turning the drawn view', () => {
     const game = Game.create(content, 'city.new-in-town', { seed: 1, player: { name: 'Alex', pronouns: 'they', age: 25 } });
     game.advance(60);
     const ctrl = new WorldController(game);
+    ctrl.goInside();
     ctrl.syncFromGame(true);
     const zone = ctrl.getZone();
     for (const t of TURNS) {

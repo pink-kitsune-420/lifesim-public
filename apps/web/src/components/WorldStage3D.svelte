@@ -1782,10 +1782,15 @@
       stains3D.update(worldCtrl.getStains(), (x, z) => worldCtrl!.groundAt(x, z));
       if (stains3D.mesh.parent !== scene) scene.add(stains3D.mesh);
       const falling = worldCtrl.isOutside && !worldCtrl.diving && !reducedMotionNow() ? weatherOver(session.game!.world)?.id : undefined;
-      rain.update(falling === 'rain' ? { x: hub.x, y: worldCtrl.groundAt(hub.x, hub.z), z: hub.z } : null, animElapsed, daylightNow, (x, z) =>
-        worldCtrl!.groundAt(x, z),
+      const skipRoof = (x: number, z: number) => worldCtrl!.getOpenWorld().underRoof(x, z);
+      rain.update(
+        falling === 'rain' ? { x: hub.x, y: worldCtrl.groundAt(hub.x, hub.z), z: hub.z } : null,
+        animElapsed,
+        daylightNow,
+        (x, z) => worldCtrl!.groundAt(x, z),
+        skipRoof,
       );
-      snow.update(falling === 'snow' ? { x: hub.x, y: worldCtrl.groundAt(hub.x, hub.z), z: hub.z } : null, animElapsed, daylightNow);
+      snow.update(falling === 'snow' ? { x: hub.x, y: worldCtrl.groundAt(hub.x, hub.z), z: hub.z } : null, animElapsed, daylightNow, skipRoof);
       if (rain.lines.parent !== scene) scene.add(rain.lines, snow.points);
       if (session.game) {
         syncWorldStage3DChoreography(session.game.player.id, playerRig, actorRigs, animDt, player.roomId);
@@ -1885,7 +1890,25 @@
         outdoors,
         wide: sense.wide,
         lead: sense.lead,
-        solidAt: outdoors ? (x, y, z) => worldCtrl!.getOpenWorld().solidAt(x, y, z, worldCtrl!.diving) : undefined,
+        solidAt: outdoors
+          ? (x, y, z) => {
+              const ow = worldCtrl!.getOpenWorld();
+              const ignore = !isFpv
+                ? (ow.buildingAt(hub.x, hub.z, hub.y)?.obj ??
+                  (() => {
+                    const md = ow.modularDoorsNear(hub.x, hub.z, 2.0)[0];
+                    if (!md) return null;
+                    return (
+                      ow
+                        .near(hub.x, hub.z, 18)
+                        .flatMap((c) => c.objects)
+                        .find((o) => o.id === md.buildingId) ?? null
+                    );
+                  })())
+                : null;
+              return ow.solidAt(x, y, z, worldCtrl!.diving, ignore);
+            }
+          : undefined,
       });
       if (worldCtrl.diving && !camRes.isOrtho25D && !camRes.isFirstPerson) {
         // Down there with them, not looking in from above the surface.
@@ -2165,6 +2188,7 @@
 
   const placeName = $derived.by(() => {
     session.version;
+    if (street.insideBuilding && street.insidePlaceName) return street.insidePlaceName;
     const g = session.game;
     const place = g?.world.places[g.player.location];
     return street.area || (street.outside && place && g?.world.districts[place.district]?.name) || place?.name || 'World';
@@ -2172,6 +2196,7 @@
 
   const roomsInPlace = $derived.by(() => {
     session.version;
+    if (street.outside) return street.insideBuilding ? street.insideRooms : [];
     const g = session.game;
     const place = g ? g.world.places[g.player.location] : undefined;
     return place ? roomsOfPlace(place) : [];
@@ -2303,7 +2328,7 @@
             {#each roomsInPlace as r (r.id)}
               <button
                 type="button"
-                class:active={activeRoomId === r.id}
+                class:active={(street.insideBuilding ? street.insideRoomId : activeRoomId) === r.id}
                 onclick={() => {
                   session.mutate(() => {
                     worldCtrl?.enterRoomById(r.id);

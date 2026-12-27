@@ -77,8 +77,8 @@ interface BuiltChunk {
 /** Just clear of the board a building's name is written on, measured from the building. */
 export function signSpot(o: Pick<OutdoorObject, 'parts' | 'd'>, side: 1 | -1): { x: number; y: number; z: number } {
   const board = o.parts.find((p) => p.y === 2.78);
-  if (!board) return { x: 0, y: 3.09, z: side * (o.d / 2 + 0.18) };
-  return { x: board.x, y: board.y + board.h / 2, z: board.z + side * (board.d / 2 + 0.02) };
+  if (!board) return { x: 0, y: 3.09, z: side * (o.d / 2 + 0.19) };
+  return { x: board.x, y: board.y + board.h / 2, z: board.z + side * (board.d / 2 + 0.03) };
 }
 
 function signMesh(o: OutdoorObject, chunk: OutdoorChunk): THREE.Mesh | null {

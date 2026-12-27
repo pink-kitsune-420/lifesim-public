@@ -133,10 +133,12 @@ export function createWorldCameraController(initial?: Partial<WorldCameraOptions
 
   return {
     getMode: () => options.mode,
+    // Level eye-line when switching into 1st-person POV (never inherit 3rd-person downward/upward tilt).
     setMode(mode) {
-      const from = FRAMING[options.mode];
+      const prevMode = options.mode;
+      const from = FRAMING[prevMode];
       const to = FRAMING[mode];
-      if (mode !== options.mode && (from || to)) {
+      if (mode !== prevMode && (from || to)) {
         // These cameras have their own framing; leaving one goes back to the ordinary follow distance.
         options.pitchRad = to?.pitch ?? initial?.pitchRad ?? 0.34;
         options.distanceM = to?.distance ?? initial?.distanceM ?? 3.35;
@@ -144,11 +146,11 @@ export function createWorldCameraController(initial?: Partial<WorldCameraOptions
         hasSmooth = false;
       }
       // Isometric reads best on the diagonal, where two sides of everything show.
-      if (mode === 'isometric-25d' && options.mode !== mode)
+      if (mode === 'isometric-25d' && prevMode !== mode)
         options.yawRad = Math.round((options.yawRad - ISO_YAW) / (Math.PI / 2)) * (Math.PI / 2) + ISO_YAW;
       options.mode = mode;
       if (mode === 'first-person') {
-        options.pitchRad = clamp(options.pitchRad, -1.25, 1.25);
+        options.pitchRad = prevMode !== 'first-person' ? 0 : clamp(options.pitchRad, -1.25, 1.25);
       } else if (mode === 'isometric-25d') {
         options.pitchRad = 0.59; // ~34 deg
       }
@@ -188,7 +190,8 @@ export function createWorldCameraController(initial?: Partial<WorldCameraOptions
       const framing = FRAMING[options.mode];
       if (framing) options.yawRad = 0;
       else if (options.mode === 'isometric-25d') options.yawRad = ISO_YAW;
-      options.pitchRad = framing?.pitch ?? (options.mode === 'isometric-25d' ? 0.59 : (initial?.pitchRad ?? 0.34));
+      options.pitchRad =
+        framing?.pitch ?? (options.mode === 'first-person' ? 0 : options.mode === 'isometric-25d' ? 0.59 : (initial?.pitchRad ?? 0.34));
       options.distanceM = framing?.distance ?? initial?.distanceM ?? 3.35;
       options.panX = 0;
       options.panZ = 0;
@@ -290,11 +293,12 @@ export function createWorldCameraController(initial?: Partial<WorldCameraOptions
         if (outdoors) {
           desired.y = Math.max(0.25, desired.y);
           bounded = desired.clone();
-          // Stop just short of the first wall between the player and the camera.
-          for (let i = 1; i <= 16; i++) {
-            const p = target.clone().lerp(desired, i / 16);
+          // Stop just short of the first wall between the player and the camera, without shoving into the player's face.
+          const minT = Math.min(1, Math.max(0.42, 1.35 / Math.max(1.35, distance)));
+          for (let i = 1; i <= 24; i++) {
+            const p = target.clone().lerp(desired, i / 24);
             if (!solidAt?.(p.x, p.y, p.z)) continue;
-            bounded = target.clone().lerp(desired, Math.max(0.12, (i - 1.5) / 16));
+            bounded = target.clone().lerp(desired, Math.max(minT, (i - 1.5) / 24));
             break;
           }
         } else bounded = pullCameraInsideBounds(target, desired, effectiveBounds);

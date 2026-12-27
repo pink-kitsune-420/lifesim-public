@@ -1513,7 +1513,7 @@ export function splitHouseCut(
     })();
   if (!insideXZ && !behindWall) return null;
 
-  const level = Math.max(0, Math.floor((who.y - o.y - base + 0.4) / storeyH));
+  const level = Math.max(0, Math.floor((who.y - o.y - base + 0.55) / storeyH));
   const behind: PropPart[] = [];
   const front: PropPart[] = [];
 
@@ -1523,7 +1523,8 @@ export function splitHouseCut(
       if (layer.role === 'roof') continue;
       if (layer.role === 'floor' && layer.level > level) continue;
       if (layer.role === 'wall' && layer.level > level) continue;
-      if (layer.role === 'wall' && layer.level === level) {
+      if (layer.role === 'wall' && layer.level <= level) {
+        if (layer.level < level && !layer.ext) continue;
         const px = o.x + p.x;
         const pz = o.z + p.z;
         const along = (px - who.x) * nx + (pz - who.z) * nz;
@@ -1546,7 +1547,7 @@ export function splitHouseCut(
             // Fallback for interior-offset exterior walls and narrow trim/jamb/mullion pieces on culled walls.
             continue;
           }
-        } else if (along > 0.6 && isWallFacingCam) {
+        } else if (along > 0.35 && isWallFacingCam) {
           continue;
         }
       }

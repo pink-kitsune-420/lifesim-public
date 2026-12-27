@@ -2984,6 +2984,11 @@ export class WorldController {
     this.player.wearMode = mode;
   }
 
+  /** Record a seamless walk-in location change without resetting live open-world coordinates. */
+  noteWalkInPlace(placeId: string): void {
+    this.outside.placeId = placeId;
+  }
+
   /** Synchronize the active Place, RoomDef, Spot, and live NPC positions from `session.game`. */
   syncFromGame(snapPlayerToSpot = false, gameVersion?: number): void {
     const place = this.game.world.places[this.game.player.location];
@@ -2992,29 +2997,57 @@ export class WorldController {
     const out = this.outside;
     const modHouse = place.id.startsWith('house.') ? houseOfPlace(this.game.world, place.id) : undefined;
     const walkInHouse = !!modHouse && out.open.getInteriorMode() !== 'low';
+    const modBldg = !modHouse && out.open.getInteriorMode() !== 'low' ? out.open.buildingOf(place.id) : null;
+    const walkableModBldg = !!modBldg && !modBldg.solid && !!modBldg.lod?.interiorBuilder;
+    const walkInModular = walkableModBldg && out.active && out.open.houseAt(out.x, out.z, this.player.y)?.placeId === place.id;
     if (out.placeId !== place.id) {
-      // The game moved us: arrive inside a walk-in modular house, inside a classic room, or at an open-air entrance.
-      const door = room ? null : out.open.doorOf(place.id);
-      const lie = walkInHouse && modHouse ? lieOfHouse(this.game.world, modHouse) : null;
-      const entry = walkInHouse && modHouse && lie ? houseEntrySpot(this.game.world, modHouse, lie.low, lie.high - lie.low) : null;
-      const nearDoor = door && out.active && Math.hypot(door.x - out.x, door.z - out.z) < 20;
-      const walkedIn = (!room || walkInHouse) && worldPositionOf(this.game.world)?.room === null && out.active;
-      const at = entry
-        ? { x: entry.x, z: entry.z }
-        : door
-          ? nearDoor
-            ? { x: out.x, z: out.z }
-            : out.open.nearestFree(door.x, door.z, 0.4)
-          : { x: 0, z: 0 };
-      Object.assign(
-        out,
-        { placeId: place.id, active: !room || walkInHouse, inside: null },
-        walkedIn ? {} : { x: at.x, z: at.z, up: entry ? Math.max(0, entry.y - out.open.groundAt(entry.x, entry.z)) : 0, legs: {}, owed: 0 },
-      );
-      out.ride = null;
-      snapPlayerToSpot = true;
+      // Seamless threshold walk-in: preserve live player coordinates instead of teleporting.
+      if (walkInModular) {
+        out.placeId = place.id;
+      } else if (walkableModBldg && modBldg?.lod?.interiorBuilder) {
+        // Cohesive travel/move into a walkable modular building: keep open-world active and enter its matching room.
+        const rooms = modBldg.lod.interiorBuilder().rooms;
+        const rm = rooms.find((r) => r.roomId === room?.id) ?? rooms.find((r) => r.level === 0) ?? rooms[0];
+        const spot = rm ? out.open.nearestFree((rm.minX + rm.maxX) / 2, (rm.minZ + rm.maxZ) / 2, 0.34) : { x: modBldg.x, z: modBldg.z };
+        const up = rm ? Math.max(0, rm.floorY - out.open.groundAt(spot.x, spot.z)) : 0;
+        Object.assign(out, {
+          placeId: place.id,
+          active: true,
+          inside: null,
+          x: spot.x,
+          z: spot.z,
+          yawRad: 0,
+          up,
+          flying: false,
+          ride: null,
+          legs: {},
+          owed: 0,
+        });
+        snapPlayerToSpot = true;
+      } else {
+        // The game moved us: arrive inside a walk-in modular house, inside a classic room, or at an open-air entrance.
+        const door = room ? null : out.open.doorOf(place.id);
+        const lie = walkInHouse && modHouse ? lieOfHouse(this.game.world, modHouse) : null;
+        const entry = walkInHouse && modHouse && lie ? houseEntrySpot(this.game.world, modHouse, lie.low, lie.high - lie.low) : null;
+        const nearDoor = door && out.active && Math.hypot(door.x - out.x, door.z - out.z) < 20;
+        const walkedIn = (!room || walkInHouse) && worldPositionOf(this.game.world)?.room === null && out.active;
+        const at = entry
+          ? { x: entry.x, z: entry.z }
+          : door
+            ? nearDoor
+              ? { x: out.x, z: out.z }
+              : out.open.nearestFree(door.x, door.z, 0.4)
+            : { x: 0, z: 0 };
+        Object.assign(
+          out,
+          { placeId: place.id, active: !room || walkInHouse, inside: null },
+          walkedIn ? {} : { x: at.x, z: at.z, up: entry ? Math.max(0, entry.y - out.open.groundAt(entry.x, entry.z)) : 0, legs: {}, owed: 0 },
+        );
+        out.ride = null;
+        snapPlayerToSpot = true;
+      }
     }
-    if (!room || out.active || walkInHouse) {
+    if (!room || out.active || walkInHouse || walkInModular) {
       out.active = true;
       this.syncOutside(place, snapPlayerToSpot, gameVersion);
       return;

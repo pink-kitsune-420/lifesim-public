@@ -79,6 +79,7 @@ import {
   roadKind,
   roadsOf,
   roadWidth,
+  roomsOfPlace,
   samplePath,
   stripsOf,
   worldMapChunkDb,
@@ -2205,11 +2206,17 @@ export function buildOutdoorChunk(
       else put(i % 5 ? 'grass' : 'flowers', ...at(px, py), 0.9, 0.5, { solid: false });
     }
   }
-  // Street furniture along the avenues, kept off the crossings and doorways
+  // Street furniture along the avenues, kept off the crossings, doorways and shop awnings
   if (chunk.curated) {
     const free = (x: number, z: number) =>
       !objects.some((o) => (o.solid || o.kind === 'building') && Math.abs(o.x - x) < o.w / 2 + 0.9 && Math.abs(o.z - z) < o.d / 2 + 0.9) &&
       !doors.some((q) => !q.openAir && Math.abs(q.x - x) < 1.6 && Math.abs(q.z - z) < 1.8);
+    const freeTree = (x: number, z: number) =>
+      free(x, z) &&
+      !objects.some(
+        (o) => o.kind === 'building' && Math.abs(o.x - x) < o.w / 2 + 2.35 && Math.abs(o.z - z) < o.d / 2 + (o.blueprint?.hasAwning ? 3.4 : 2.35),
+      ) &&
+      !doors.some((q) => !q.openAir && Math.hypot(q.x - x, q.z - z) < 2.6);
     if (old) dressOldStreets(chunk, runs, water, doors, at, put, free, rnd);
     else if (primitive) {
       // Natural Neolithic camp foliage & stacked firewood — zero modern lamps, curbs, bins, or cars.
@@ -2328,7 +2335,7 @@ export function buildOutdoorChunk(
                   parts: spParts,
                   solid: false,
                 });
-              } else if (rnd() < (r.kind.main || solarpunk ? 0.8 : 0.5)) {
+              } else if (rnd() < (r.kind.main || solarpunk ? 0.8 : 0.5) && freeTree(x, z)) {
                 ground.push(slab(x, z, 1, 1, 0.014, solarpunk ? '#4b8d4d' : '#8a7d63'));
                 put('tree', x, z, 0.7, 0.7);
               } else if (rnd() > 0.5) put('bin', x, z, 0.5, 0.5);
@@ -2947,21 +2954,41 @@ export class OpenWorld implements ChunkStreamer {
     }
     return true;
   }
-  houseAt(x: number, z: number, y: number): HouseRoomZone | null {
+  underRoof(x: number, z: number): boolean {
     for (const c of this.near(x, z, 24)) {
       for (const r of c.houseRooms ?? []) {
-        if (x >= r.minX && x <= r.maxX && z >= r.minZ && z <= r.maxZ && Math.abs(y - r.floorY) < 1.8) return r;
+        if (x >= r.minX - 0.12 && x <= r.maxX + 0.12 && z >= r.minZ - 0.12 && z <= r.maxZ + 0.12) return true;
+      }
+      for (const o of c.objects) {
+        if (o.kind !== 'building') continue;
+        if (Math.abs(x - o.x) <= o.w / 2 + 0.18 && Math.abs(z - o.z) <= o.d / 2 + 0.18) return true;
+      }
+    }
+    return false;
+  }
+  buildingAt(x: number, z: number, y: number): { obj?: OutdoorObject; room: HouseRoomZone; rooms: readonly HouseRoomZone[] } | null {
+    for (const c of this.near(x, z, 24)) {
+      const hRooms = c.houseRooms ?? [];
+      for (const r of hRooms) {
+        if (x >= r.minX && x <= r.maxX && z >= r.minZ && z <= r.maxZ && Math.abs(y - r.floorY) < 1.8) {
+          return { room: r, rooms: hRooms.filter((hr) => hr.houseId === r.houseId) };
+        }
       }
       for (const o of c.objects) {
         if (o.kind !== 'building' || !o.blueprint || !o.lod?.interiorBuilder) continue;
         if (Math.abs(x - o.x) > o.w / 2 || Math.abs(z - o.z) > o.d / 2) continue;
         const rooms = o.lod.interiorBuilder().rooms;
         for (const r of rooms) {
-          if (x >= r.minX && x <= r.maxX && z >= r.minZ && z <= r.maxZ && Math.abs(y - (o.y + r.floorY)) < 2.1) return r;
+          if (x >= r.minX && x <= r.maxX && z >= r.minZ && z <= r.maxZ && Math.abs(y - (o.y + r.floorY)) < 2.1) {
+            return { obj: o, room: r, rooms };
+          }
         }
       }
     }
     return null;
+  }
+  houseAt(x: number, z: number, y: number): HouseRoomZone | null {
+    return this.buildingAt(x, z, y)?.room ?? null;
   }
   houseStationsNear(x: number, z: number, y: number, rangeM = 45): ActivityStation[] {
     const out: ActivityStation[] = [];
@@ -4261,7 +4288,8 @@ export class OpenWorld implements ChunkStreamer {
         (placeId) => {
           const pl = this.world.places[placeId];
           if (!pl) return undefined;
-          const rms = pl.rooms?.length ? pl.rooms : [];
+          const allRooms = pl.rooms?.length ? pl.rooms : roomsOfPlace(pl);
+          const rms = allRooms.filter((r) => !r.tags?.includes('roof'));
           if (!rms.length) return undefined;
           return rms.map((r, idx) => ({
             id: r.id,
@@ -4719,7 +4747,7 @@ export class OpenWorld implements ChunkStreamer {
   }
 
   /** Whether a point in the air is inside the ground, a building or another solid thing. */
-  solidAt(x: number, height: number, z: number, under = false): boolean {
+  solidAt(x: number, height: number, z: number, under = false, ignoreBuilding?: { x: number; z: number; w: number; d: number } | null): boolean {
     if (this.isVoid(x, z)) return this.blocked(x, z, 0.15, height - 0.9, 'float');
     const ground = this.groundAt(x, z);
     const y = height - ground;
@@ -4728,15 +4756,23 @@ export class OpenWorld implements ChunkStreamer {
       if (deep > 0) return y < 0.2 - deep;
     }
     if (y < 0.15) return true;
-    return this.chunkAt(x, z).solids.some(
-      (b) =>
+    return this.chunkAt(x, z).solids.some((b) => {
+      if (ignoreBuilding && (b.heightM ?? 0) > 0.4) {
+        const bx = (b.minX + b.maxX) / 2;
+        const bz = (b.minZ + b.maxZ) / 2;
+        if (Math.abs(bx - ignoreBuilding.x) <= ignoreBuilding.w / 2 + 0.15 && Math.abs(bz - ignoreBuilding.z) <= ignoreBuilding.d / 2 + 0.15) {
+          return false;
+        }
+      }
+      return (
         x > b.minX - 0.15 &&
         x < b.maxX + 0.15 &&
         z > b.minZ - 0.15 &&
         z < b.maxZ + 0.15 &&
         height >= bottomOf(b, ground) &&
-        height <= topOf(b, x, z, ground),
-    );
+        height <= topOf(b, x, z, ground)
+      );
+    });
   }
 
   /** Move as far as possible toward a point, sliding along whatever is in the way. */

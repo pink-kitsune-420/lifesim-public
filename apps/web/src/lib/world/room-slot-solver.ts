@@ -34,6 +34,7 @@ export interface RoomOccupancy {
   bounds: RoomBounds2D;
   obstacles: RoomAABB2D[];
   doorZones: RoomAABB2D[];
+  windowZones?: RoomAABB2D[];
 }
 
 export function overlaps2D(a: RoomAABB2D, b: RoomAABB2D, pad = 0): boolean {
@@ -74,27 +75,29 @@ export function createRoomOccupancy(
   return { bounds, obstacles, doorZones };
 }
 
-export function isSlotClear(occ: RoomOccupancy, aabb: RoomAABB2D, pad = 0.08): boolean {
+export function isSlotClear(occ: RoomOccupancy, aabb: RoomAABB2D, pad = 0.08, extraBlocked?: readonly RoomAABB2D[]): boolean {
   if (!insideBounds(aabb, occ.bounds, 0.06)) return false;
   if (occ.doorZones.some((d) => overlaps2D(aabb, d, 0.02))) return false;
+  if (extraBlocked && extraBlocked.some((b) => overlaps2D(aabb, b, 0.02))) return false;
   if (occ.obstacles.some((o) => overlaps2D(aabb, o, pad))) return false;
   return true;
 }
 
 /**
- * Find the best collision-free wall-snapped slot facing inward toward the room center.
- * Scans back, right, left, and front walls deterministically in 0.25m steps.
+ * Find the best collision-free wall-snapped slot facing inward toward the room center,
+ * returning `null` if no conflict-free slot exists (never falls back to blocking a door/window).
  */
-export function findWallSlot(
+export function tryFindWallSlot(
   occ: RoomOccupancy,
   id: string,
   w: number,
   d: number,
-  opts?: { preferWalls?: readonly RoomWallSide[]; wallInset?: number; skipCount?: number; pad?: number },
-): PlacedRoomSlot {
+  opts?: { preferWalls?: readonly RoomWallSide[]; wallInset?: number; skipCount?: number; pad?: number; extraBlocked?: readonly RoomAABB2D[] },
+): PlacedRoomSlot | null {
   const b = occ.bounds;
   const inset = opts?.wallInset ?? 0.08;
   const pad = opts?.pad ?? 0.08;
+  const extraBlocked = opts?.extraBlocked;
   const walls: readonly RoomWallSide[] = opts?.preferWalls ?? ['right', 'left', 'back', 'front'];
   const candidates: PlacedRoomSlot[] = [];
   const step = 0.25;
@@ -108,7 +111,7 @@ export function findWallSlot(
       const maxX = b.maxX - rw / 2 - 0.14;
       for (let x = minX; x <= maxX + 0.001; x += step) {
         const aabb = makeAABB(id, x, z, rw, rd);
-        if (isSlotClear(occ, aabb, pad)) candidates.push({ x, z, yaw, w: rw, d: rd, wall, aabb });
+        if (isSlotClear(occ, aabb, pad, extraBlocked)) candidates.push({ x, z, yaw, w: rw, d: rd, wall, aabb });
       }
     } else {
       const x = wall === 'left' ? b.minX + rw / 2 + inset : b.maxX - rw / 2 - inset;
@@ -116,7 +119,7 @@ export function findWallSlot(
       const maxZ = b.maxZ - rd / 2 - 0.14;
       for (let z = minZ; z <= maxZ + 0.001; z += step) {
         const aabb = makeAABB(id, x, z, rw, rd);
-        if (isSlotClear(occ, aabb, pad)) candidates.push({ x, z, yaw, w: rw, d: rd, wall, aabb });
+        if (isSlotClear(occ, aabb, pad, extraBlocked)) candidates.push({ x, z, yaw, w: rw, d: rd, wall, aabb });
       }
     }
   }
@@ -141,7 +144,7 @@ export function findWallSlot(
     for (let x = b.minX + rw / 2 + 0.12; x <= b.maxX - rw / 2 - 0.12; x += step) {
       for (let z = b.minZ + rd / 2 + 0.12; z <= b.maxZ - rd / 2 - 0.12; z += step) {
         const aabb = makeAABB(id, x, z, rw, rd);
-        if (!isSlotClear(occ, aabb, Math.min(pad, 0.04))) continue;
+        if (!isSlotClear(occ, aabb, Math.min(pad, 0.04), extraBlocked)) continue;
         const dist = Math.hypot(x - cx, z - cz);
         if (dist < bestDist) {
           bestDist = dist;
@@ -155,6 +158,23 @@ export function findWallSlot(
     }
   }
 
+  return null;
+}
+
+/**
+ * Find the best collision-free wall-snapped slot facing inward toward the room center.
+ * Scans back, right, left, and front walls deterministically in 0.25m steps.
+ */
+export function findWallSlot(
+  occ: RoomOccupancy,
+  id: string,
+  w: number,
+  d: number,
+  opts?: { preferWalls?: readonly RoomWallSide[]; wallInset?: number; skipCount?: number; pad?: number; extraBlocked?: readonly RoomAABB2D[] },
+): PlacedRoomSlot {
+  const found = tryFindWallSlot(occ, id, w, d, opts);
+  if (found) return found;
+  const b = occ.bounds;
   // Last resort: room center (never NaN / out-of-bounds).
   const cx = (b.minX + b.maxX) / 2;
   const cz = (b.minZ + b.maxZ) / 2;

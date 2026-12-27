@@ -1,4 +1,5 @@
 import type { Game } from '@lifesim/engine';
+import { owns } from '@lifesim/engine';
 import {
   cutTrees,
   toolFor,
@@ -148,6 +149,11 @@ export class StreetState {
   outside = $state(false);
   /** True when standing inside a cohesive open-world modular building. */
   insideBuilding = $state(false);
+  /** Display name and rooms of the modular building the player is currently standing inside. */
+  insidePlaceName = $state<string | null>(null);
+  insideRoomId = $state<string | null>(null);
+  insideRooms = $state.raw<readonly { id: string; name: string }[]>([]);
+  private insideRoomsKey = '';
   /** Out in the country: what this part is called. */
   area = $state<string | null>(null);
   /** Everything in reach, most relevant first. */
@@ -247,8 +253,32 @@ export class StreetState {
     if (this.caring && this.caredFor !== session.version) this.care(this.caring.id);
     if (this.outside !== ctrl.isOutside) this.outside = ctrl.isOutside;
     const mePos = ctrl.getPlayer();
-    const inBldg = ctrl.isOutside && !!ctrl.getOpenWorld().houseAt(mePos.x, mePos.z, mePos.y);
+    const bAt = ctrl.isOutside ? ctrl.getOpenWorld().buildingAt(mePos.x, mePos.z, mePos.y) : null;
+    const inBldg = !!bAt;
     if (this.insideBuilding !== inBldg) this.insideBuilding = inBldg;
+    if (bAt) {
+      const bPlace = bAt.room.placeId ? game.world.places[bAt.room.placeId] : undefined;
+      const bName = bPlace?.name ?? bAt.obj?.label ?? (bAt.obj?.blueprint?.category === 'infill' ? 'Apartment' : 'Building');
+      if (this.insidePlaceName !== bName) this.insidePlaceName = bName;
+      if (this.insideRoomId !== bAt.room.roomId) this.insideRoomId = bAt.room.roomId;
+      const seenRooms = new Set<string>();
+      const list: { id: string; name: string }[] = [];
+      for (const r of bAt.rooms) {
+        if (seenRooms.has(r.roomId)) continue;
+        seenRooms.add(r.roomId);
+        list.push({ id: r.roomId, name: r.roomName });
+      }
+      const rKey = list.map((r) => `${r.id}:${r.name}`).join('|');
+      if (rKey !== this.insideRoomsKey) {
+        this.insideRoomsKey = rKey;
+        this.insideRooms = list;
+      }
+    } else if (this.insidePlaceName !== null || this.insideRoomId !== null || this.insideRooms.length > 0) {
+      this.insidePlaceName = null;
+      this.insideRoomId = null;
+      this.insideRoomsKey = '';
+      this.insideRooms = [];
+    }
     this.build.update(ctrl);
     const me = ctrl.getPlayer();
     const area = ctrl.isOutside ? (ctrl.getOpenAirHere()?.label ?? ctrl.getOpenWorld().areaAt(me.x, me.z)) : null;
@@ -579,10 +609,12 @@ export class StreetState {
     const place = game.world.places[roomHere.placeId];
     if (!place) return;
     if (game.player.location !== place.id) {
-      if (place.owner === game.player.id || place.public) {
+      const allowed = place.public || owns(place, game.player.id) || place.id === game.player.homeId;
+      if (allowed) {
         session.mutate((g) => {
           g.emit('move', { who: g.player.id, to: place.id });
           enterRoom(g, place.id, roomHere.roomId);
+          ctrl.noteWalkInPlace(place.id);
           recordWorldPosition(g);
         });
       }

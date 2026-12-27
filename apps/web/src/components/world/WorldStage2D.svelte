@@ -176,6 +176,7 @@
   let activeRoomId = $state('');
   const placeName = $derived.by(() => {
     session.version;
+    if (street.insideBuilding && street.insidePlaceName) return street.insidePlaceName;
     const g = session.game;
     const place = g?.world.places[g.player.location];
     return street.area || (street.outside && place && g?.world.districts[place.district]?.name) || place?.name || 'World';
@@ -418,6 +419,7 @@
 
   const roomsInPlace = $derived.by(() => {
     session.version;
+    if (street.outside) return street.insideBuilding ? street.insideRooms : [];
     const g = session.game;
     const place = g ? g.world.places[g.player.location] : undefined;
     return place ? roomsOfPlace(place) : [];
@@ -1258,6 +1260,10 @@
       const lamps: { x: number; y: number; r: number; c?: string; lies?: number }[] = [];
       /** Everything standing on the floor, far to near, with characters in between. */
       const layers: Layer[] = [];
+      /** Screen-space boxes of active cutaway buildings, so foreground street rain doesn't streak over indoor rooms. */
+      const activeCutScreenBoxes: { x0: number; y0: number; x1: number; y1: number }[] = [];
+      /** Spun world footprints of active cutaway buildings, so overhead power lines & poles don't slice across cutaways. */
+      const activeCutWorldBoxes: { x: number; z: number; w: number; d: number }[] = [];
       /** Rows of standing corn, which lie across the picture from every side. */
       let corn: FieldRow[] = [];
       /** Draws what belongs to this storey, where it isn't cut away for the other one. */
@@ -1358,6 +1364,12 @@
         // The crown somebody is climbing about in is seen into.
         const inTree = worldCtrl.inTree;
         const upIn = (o: { kind: string; x: number; z: number }) => !!inTree && isTree(o) && treeId(o.x, o.z) === inTree.id;
+        // Pre-scan active cutaway footprints so buildings processed earlier in the loop also make way.
+        for (const pre of objects) {
+          if (pre.houseFall !== undefined && Math.abs(cover.x - pre.x) < pre.w / 2 - 0.05 && Math.abs(cover.z - pre.z) < pre.d / 2 - 0.05) {
+            activeCutWorldBoxes.push(spunBox(spin, pre));
+          }
+        }
         for (const o of objects) {
           const b = spunBox(spin, o);
           // Where the water is cut open, whatever stands nearer is not in the picture.
@@ -1388,11 +1400,21 @@
             }
             const cut = cached.cut;
             if (cut) {
+              if (!activeCutWorldBoxes.some((cb) => Math.abs(cb.x - b.x) < 0.05 && Math.abs(cb.z - b.z) < 0.05)) {
+                activeCutWorldBoxes.push(b);
+              }
+              activeCutScreenBoxes.push({
+                x0: projX(proj, b.x - b.w / 2),
+                y0: projY(proj, o.y + (cut.level + 1) * (o.blueprint?.storeyH ?? 2.8) + 0.3, b.z - b.d / 2),
+                x1: projX(proj, b.x + b.w / 2),
+                y1: projY(proj, o.y, b.z + b.d / 2),
+              });
               const paintHalf =
-                (parts: typeof o.parts, withShadow = false) =>
+                (parts: typeof o.parts, withShadow = false, alpha = 1) =>
                 () => {
+                  ctx.save();
+                  if (alpha < 0.999) ctx.globalAlpha *= alpha;
                   if (cutAt) {
-                    ctx.save();
                     ctx.beginPath();
                     ctx.rect(0, 0, cw, Math.max(0, cutAt.y));
                     ctx.clip();
@@ -1400,55 +1422,31 @@
                   overRidge({ x: b.x, y: o.y, front: b.z + b.d / 2 }, o.h, () => {
                     paintOutdoorObject(
                       ctx,
-                      { ...o, ...(withShadow ? {} : { afloat: true }), parts: inHaze(parts, air, hazeOf(b.z + b.d / 2)) },
+                      { ...o, label: undefined, ...(withShadow ? {} : { afloat: true }), parts: inHaze(parts, air, hazeOf(b.z + b.d / 2)) },
                       proj,
                       look,
                       0,
                       spin,
                     );
                   });
-                  if (cutAt) ctx.restore();
+                  ctx.restore();
                 };
-              const nearDoorParts: PropPart[] = [];
-              if (o.blueprint && nearDist <= 34) {
-                const dLen = Math.hypot(camDir.x, camDir.z) || 1;
-                const cnx = camDir.x / dLen;
-                const cnz = camDir.z / dLen;
-                const culled = { s: cnz > 0.15, n: cnz < -0.15, e: cnx > 0.15, w: cnx < -0.15 };
-                const SIDES = ['s', 'e', 'n', 'w'] as const;
-                const turnYaw = turn * (Math.PI / 2);
-                for (const ds of modularDoorSpecs({ ...o, x: 0, z: 0 })) {
-                  const side = SIDES[(SIDES.indexOf(ds.side) + turn) % 4]!;
-                  if (culled[side]) continue;
-                  const dp = turnPoint(ds.x, ds.z, turn);
-                  const hp = turnPoint(ds.hingeX, ds.hingeZ, turn);
-                  const forcedOpen = open.isDoorOpen(ds.key);
-                  const forcedClosed = open.isDoorClosed(ds.key);
-                  const isOpen = forcedOpen || (!forcedClosed && Math.hypot(cover.x - (o.x + dp.x), cover.z - (o.z + dp.z)) <= 2.4);
-                  const yaw = (isOpen ? ds.openYaw : ds.closedYaw) + turnYaw;
-                  const c = Math.cos(yaw);
-                  const sn = Math.sin(yaw);
-                  for (const lp of buildDoorLeafParts(ds.w, ds.h, ds.era, ds.accent, ds.trim)) {
-                    nearDoorParts.push({
-                      ...lp,
-                      x: hp.x + lp.x * c + lp.z * sn,
-                      y: ds.y - o.y + lp.y,
-                      z: hp.z - lp.x * sn + lp.z * c,
-                    });
-                  }
-                }
-              }
               // Decompose cutaway into tight-AABB layers so the player and indoor NPCs ALWAYS draw on top of the floor
               // and properly depth-sorted against walls, stairs, doors, and furniture from every rotation angle.
-              const allParts = nearDoorParts.length ? [...cut.behind, ...cut.front, ...nearDoorParts] : [...cut.behind, ...cut.front];
+              const allParts = [...cut.behind, ...cut.front];
               const floorParts: PropPart[] = [];
               const wallBuckets: Record<'n' | 's' | 'w' | 'e' | 'other', PropPart[]> = { n: [], s: [], w: [], e: [], other: [] };
+              const partitionParts: PropPart[] = [];
               const interiorParts: PropPart[] = [];
               const stairTreads: PropPart[] = [];
               const feetRelY = cover.y - o.y;
               for (const p of allParts) {
                 const hl = p.houseLayer;
-                if (hl?.role === 'base' || (hl?.role === 'floor' && p.h <= 0.35 && p.y + p.h <= feetRelY + 0.08)) {
+                const isFloorSlab =
+                  hl?.role === 'base' ||
+                  (hl?.role === 'floor' && p.h <= 0.16 && Math.max(p.w, p.d) > 1.0 && hl.level <= cut.level) ||
+                  (hl?.role === 'floor' && p.h <= 0.35 && p.y + p.h <= feetRelY + 0.08);
+                if (isFloorSlab) {
                   floorParts.push(p);
                 } else if (hl?.role === 'wall' && hl.ext) {
                   if (p.z < -o.d / 2 + 0.65) wallBuckets.n.push(p);
@@ -1456,13 +1454,15 @@
                   else if (p.x < -o.w / 2 + 0.65) wallBuckets.w.push(p);
                   else if (p.x > o.w / 2 - 0.65) wallBuckets.e.push(p);
                   else wallBuckets.other.push(p);
+                } else if (hl?.role === 'wall' && !hl.ext) {
+                  partitionParts.push(p);
                 } else if (hl?.role === 'floor' && p.h < 0.6) {
                   stairTreads.push(p);
                 } else {
                   interiorParts.push(p);
                 }
               }
-              const pushPartGroup = (group: PropPart[], customZ?: number, yOverride?: number, hOverride?: number) => {
+              const pushPartGroup = (group: PropPart[], customZ?: number, yOverride?: number, hOverride?: number, alpha = 1) => {
                 if (!group.length) return;
                 let minX = Infinity;
                 let maxX = -Infinity;
@@ -1473,19 +1473,20 @@
                 for (const p of group) {
                   minX = Math.min(minX, o.x + p.x - p.w / 2);
                   maxX = Math.max(maxX, o.x + p.x + p.w / 2);
-                  minY = Math.min(minY, p.y);
-                  maxY = Math.max(maxY, p.y + p.h);
+                  minY = Math.min(minY, o.y + p.y);
+                  maxY = Math.max(maxY, o.y + p.y + p.h);
                   minZ = Math.min(minZ, o.z + p.z - p.d / 2);
                   maxZ = Math.max(maxZ, o.z + p.z + p.d / 2);
                 }
+                const relY = (yOverride ?? minY) - underfoot;
                 layers.push({
                   ...solid(
                     { x: (minX + maxX) / 2, z: (minZ + maxZ) / 2, w: Math.max(0.05, maxX - minX), d: Math.max(0.05, maxZ - minZ) },
-                    yOverride ?? minY,
+                    relY,
                     hOverride ?? Math.max(0.05, maxY - minY),
                   ),
                   z: customZ ?? maxZ,
-                  draw: paintHalf(group),
+                  draw: paintHalf(group, false, alpha),
                 });
               };
               if (floorParts.length) {
@@ -1498,10 +1499,59 @@
               for (const side of ['n', 's', 'w', 'e', 'other'] as const) {
                 pushPartGroup(wallBuckets[side]);
               }
+              // Fade any interior partition segment standing between the camera and the player.
+              const dLenP = Math.hypot(camDir.x, camDir.z) || 1;
+              const cnxP = camDir.x / dLenP;
+              const cnzP = camDir.z / dLenP;
+              const meScreenX = projX(proj, spun(spin, me.x, me.z).x);
+              const meScreenY = projY(proj, me.y + 0.85, spun(spin, me.x, me.z).z);
+              partitionParts.forEach((pp, idx) => {
+                const along = (o.x + pp.x - cover.x) * cnxP + (o.z + pp.z - cover.z) * cnzP;
+                const isBroadside = (pp.w > pp.d && Math.abs(cnzP) > Math.abs(cnxP)) || (pp.d > pp.w && Math.abs(cnxP) > Math.abs(cnzP));
+                const drawPart = isBroadside && pp.h > 0.9 ? { ...pp, h: 0.55 } : pp;
+                const sb = propScreenBox(
+                  spunBox(spin, { x: o.x + drawPart.x, y: o.y + drawPart.y, z: o.z + drawPart.z, w: drawPart.w, h: drawPart.h, d: drawPart.d }),
+                  proj,
+                );
+                const overlapsMe =
+                  along > 0.05 && meScreenX >= sb.x - 14 && meScreenX <= sb.x + sb.w + 14 && meScreenY >= sb.y - 24 && meScreenY <= sb.y + sb.h + 24;
+                const faded = makeWay(`${o.id}:part:${idx}`, overlapsMe);
+                pushPartGroup([drawPart], undefined, undefined, undefined, 1 - faded * 0.76);
+              });
               for (const t of stairTreads) {
-                pushPartGroup([t], undefined, Math.max(0, t.y - 0.3), t.h);
+                pushPartGroup([t], undefined, Math.max(o.y, o.y + t.y - 0.3), t.h);
               }
-              // Cluster touching interior pieces (partitions, furniture, door leaves) by 3D AABB overlap.
+              // Hinged modular doors rendered with true rotated `paintPartsAt` transform (aligned to jamb across all 4 turns & spin).
+              if (o.blueprint && nearDist <= 34) {
+                const culled = { s: cnzP > 0.15, n: cnzP < -0.15, e: cnxP > 0.15, w: cnxP < -0.15 };
+                const SIDES = ['s', 'e', 'n', 'w'] as const;
+                const turnYaw = turn * (Math.PI / 2);
+                for (const ds of modularDoorSpecs({ ...o, x: 0, z: 0 })) {
+                  const side = SIDES[(SIDES.indexOf(ds.side) + turn) % 4]!;
+                  if (culled[side]) continue;
+                  const dp = turnPoint(ds.x, ds.z, turn);
+                  const hp = turnPoint(ds.hingeX, ds.hingeZ, turn);
+                  const forcedOpen = open.isDoorOpen(ds.key);
+                  const forcedClosed = open.isDoorClosed(ds.key);
+                  const isOpen = forcedOpen || (!forcedClosed && Math.hypot(cover.x - (o.x + dp.x), cover.z - (o.z + dp.z)) <= 2.4);
+                  const leafYaw = (isOpen ? ds.openYaw : ds.closedYaw) + turnYaw;
+                  const mid = ds.w / 2;
+                  const cx = o.x + hp.x + mid * Math.cos(leafYaw);
+                  const cz = o.z + hp.z - mid * Math.sin(leafYaw);
+                  const rw = Math.abs(ds.w * Math.cos(leafYaw)) + 0.08;
+                  const rd = Math.abs(ds.w * Math.sin(leafYaw)) + 0.08;
+                  const leafParts = buildDoorLeafParts(ds.w, ds.h, ds.era, ds.accent, ds.trim);
+                  layers.push({
+                    ...solid({ x: cx, z: cz, w: rw, d: rd }, ds.y - underfoot, ds.h),
+                    z: cz + rd / 2,
+                    draw: () => {
+                      const at = spun(spin, o.x + hp.x, o.z + hp.z);
+                      paintPartsAt(ctx, leafParts, at.x, ds.y, at.z, leafYaw + (spin?.a ?? 0), proj, look);
+                    },
+                  });
+                }
+              }
+              // Cluster touching furniture pieces by 3D AABB overlap (kept separate from partition walls).
               if (interiorParts.length) {
                 const n = interiorParts.length;
                 const parent = Array.from({ length: n }, (_, i) => i);
@@ -1545,10 +1595,27 @@
             }
           }
           // Only what hides you makes way. The rest stays as it is, wherever it stands in the picture.
+          const isCutWireOrPole = (obj: typeof o, objBox: typeof b) =>
+            activeCutWorldBoxes.some(
+              (cb) =>
+                objBox.x + objBox.w / 2 >= cb.x - cb.w / 2 - 2.5 &&
+                objBox.x - objBox.w / 2 <= cb.x + cb.w / 2 + 2.5 &&
+                objBox.z + objBox.d / 2 >= cb.z - cb.d / 2 - 1 &&
+                objBox.z - objBox.d / 2 <= cb.z + cb.d / 2 + 12 &&
+                (obj.strung || obj.kind === 'power-pole' || obj.kind === 'telegraph-pole'),
+            );
+          const blocksCutaway =
+            o.kind === 'building' &&
+            !o.strung &&
+            activeCutWorldBoxes.some(
+              (cb) => b.z + b.d / 2 > cb.z + cb.d / 2 + 0.2 && b.x + b.w / 2 > cb.x - cb.w / 2 - 1.5 && b.x - b.w / 2 < cb.x + cb.w / 2 + 1.5,
+            );
           const gone = makeWay(
             o.id,
-            !o.strung &&
-              (inTheWay(o, cover, proj, spin) || (!!facing && Math.hypot(o.x - facing.x, o.z - facing.z) > 0.3 && inTheWay(o, facing, proj, spin))),
+            blocksCutaway ||
+              (!o.strung &&
+                (inTheWay(o, cover, proj, spin) ||
+                  (!!facing && Math.hypot(o.x - facing.x, o.z - facing.z) > 0.3 && inTheWay(o, facing, proj, spin)))),
           );
           const front = b.z + b.d / 2;
           const seenAs = { ...o, parts: inHaze(fromAfar(o.kind === 'building' ? withoutBack(o.parts, !spin) : o.parts, s), air, hazeOf(front)) };
@@ -1558,6 +1625,8 @@
             ...solid(o, o.strung ? Math.min(...o.parts.map((p) => p.y)) : 0, o.h),
             z: o.z + o.d / 2,
             draw: () => {
+              // Skip overhead power/cable/telegraph lines & poles crossing active cutaway buildings.
+              if (activeCutWorldBoxes.length && isCutWireOrPole(o, b)) return;
               if (cutAt) {
                 ctx.save();
                 ctx.beginPath();
@@ -2104,10 +2173,32 @@
         const q = spun(spin, flat.x, flat.z);
         return { x: projX(proj, q.x), y: projY(proj, lift(flat.x, flat.z) + p.y, q.z) };
       };
+      const inCutScreen = (sx: number, sy: number) => activeCutScreenBoxes.some((bx) => sx >= bx.x0 && sx <= bx.x1 && sy >= bx.y0 && sy <= bx.y1);
+      const skipWeather = (x: number, z: number) => open.underRoof(x, z);
       const [wideM, tallM] = [cw / s + 2, ch / s + 2];
       const patch = { wide: Math.min(40, wideM), deep: Math.min(28, Math.max(9, wideM * 0.6)), high: Math.min(16, Math.max(4, tallM)) };
-      const rain = shower ? rainAround(me, animElapsed, patch, Math.round(Math.min(320, 90 + patch.wide * 11))) : null;
-      const flakes = falling === 'snow' ? snowAround(me, animElapsed, patch, Math.round(Math.min(420, 120 + patch.wide * 14))) : null;
+      const rawRain = shower ? rainAround(player, animElapsed, patch, Math.round(Math.min(320, 90 + patch.wide * 11)), skipWeather) : null;
+      const rain = rawRain
+        ? {
+            drops: rawRain.drops.filter(({ a, b }) => {
+              const pa = wetAt(a);
+              const pb = wetAt(b);
+              return !inCutScreen(pa.x, pa.y) && !inCutScreen(pb.x, pb.y);
+            }),
+            rings: rawRain.rings.filter((r) => {
+              const pr = wetAt({ x: r.x, y: 0.01, z: r.z });
+              return !inCutScreen(pr.x, pr.y);
+            }),
+          }
+        : null;
+      const rawFlakes =
+        falling === 'snow' ? snowAround(player, animElapsed, patch, Math.round(Math.min(420, 120 + patch.wide * 14)), skipWeather) : null;
+      const flakes = rawFlakes
+        ? rawFlakes.filter((f) => {
+            const pf = wetAt(f);
+            return !inCutScreen(pf.x, pf.y);
+          })
+        : null;
       if (flakes) settling = true;
       if (rain) {
         settling = true;
@@ -2555,7 +2646,7 @@
           {#each roomsInPlace as r (r.id)}
             <button
               type="button"
-              class:active={activeRoomId === r.id}
+              class:active={(street.insideBuilding ? street.insideRoomId : activeRoomId) === r.id}
               onclick={() => {
                 session.mutate(() => worldCtrl?.enterRoomById(r.id));
                 dirty = true;

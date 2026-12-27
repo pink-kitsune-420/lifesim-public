@@ -15,6 +15,8 @@ describe('instanced-room world controller', () => {
   it('projects active Place rooms, bounds collisions, click-to-walk, and doorway room sync', () => {
     const game = makeTestGame();
     const ctrl = new WorldController(game);
+    expect(ctrl.isOutside).toBe(true);
+    expect(ctrl.goInside()).toBe(true);
     const zone = ctrl.getZone();
     expect(zone.kind).toBe('interior');
     expect(zone.spots.length).toBeGreaterThan(0);

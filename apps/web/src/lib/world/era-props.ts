@@ -458,6 +458,31 @@ export function eraPropOverride(kind: PropKind, w: number, d: number, colors: Pr
       return [eraBox(0, 0, 0, w, 0.78, d, '#334155'), eraBox(0, 0.78, 0, w + 0.04, 0.05, d + 0.02, alloy)];
     }
 
+    case 'dryer': {
+      if (era === 'primitive' || era === 'medieval') {
+        return [
+          eraBox(0, 0, 0, w, 0.08, d * 0.85, woodDark),
+          eraBox(-w * 0.36, 0.08, 0, 0.07, 1.38, 0.07, '#6b472a'),
+          eraBox(w * 0.36, 0.08, 0, 0.07, 1.38, 0.07, '#6b472a'),
+          eraBox(0, 1.32, 0, w * 0.8, 0.06, 0.06, '#6b472a'),
+          eraBox(-w * 0.14, 0.72, 0, w * 0.24, 0.6, 0.04, '#e5dcc8'),
+          eraBox(w * 0.16, 0.66, 0, w * 0.24, 0.66, 0.04, '#b4c5d2'),
+        ];
+      }
+      if (era === 'industrial') {
+        return [
+          eraBox(0, 0, 0, w, 0.9, d, '#4a3d33'),
+          eraCyl(0, 0.44, d * 0.32, Math.min(w, d) * 0.64, 0.08, copper),
+          eraBox(0, 0.84, -d * 0.24, w * 0.78, 0.22, 0.14, brass),
+        ];
+      }
+      if (era === 'arcane') {
+        return [eraBox(0, 0, 0, w, 0.92, d, '#4b445f'), eraCyl(0, 0.46, d / 2, Math.min(w, d) * 0.56, 0.04, '#fbbf24', 1, true)];
+      }
+      // scifi thermal-air pod
+      return [eraBox(0, 0, 0, w, 0.98, d, '#334155'), eraCyl(0, 0.48, d / 2, 0.34, 0.04, '#fbbf24', 1, true)];
+    }
+
     case 'washer': {
       if (era === 'primitive' || era === 'medieval') {
         return [

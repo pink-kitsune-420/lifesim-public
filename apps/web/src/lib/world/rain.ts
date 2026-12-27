@@ -28,7 +28,13 @@ export interface Shower {
 }
 
 /** The rain over a patch of ground `wide` by `deep` metres round `at`, and `high` metres up from it. */
-export function rainAround(at: { x: number; z: number }, now: number, patch: { wide: number; deep: number; high: number }, most: number): Shower {
+export function rainAround(
+  at: { x: number; z: number },
+  now: number,
+  patch: { wide: number; deep: number; high: number },
+  most: number,
+  skip?: (x: number, z: number) => boolean,
+): Shower {
   const { wide, deep, high } = patch;
   const drops: Shower['drops'] = [];
   for (let i = 0; i < most; i++) {
@@ -38,16 +44,22 @@ export function rainAround(at: { x: number; z: number }, now: number, patch: { w
     const y = high - (down - turn * high);
     const x = wrap(noise(i, turn) * wide, at.x, wide) + y * SLANT;
     const z = wrap(noise(turn, i + 0.5) * deep, at.z, deep);
-    drops.push({ a: { x, y, z }, b: { x: x + STREAK * SLANT, y: y + STREAK, z } });
+    const ax = x;
+    const bx = x + STREAK * SLANT;
+    if (skip && (skip(ax, z) || skip(bx, z))) continue;
+    drops.push({ a: { x: ax, y, z }, b: { x: bx, y: y + STREAK, z } });
   }
   const rings: Shower['rings'] = [];
   for (let i = 0; i < most / 5; i++) {
     const go = now / RING + noise(i, 7);
     const turn = Math.floor(go);
     const t = go - turn;
+    const x = wrap(noise(i + 0.3, turn) * wide, at.x, wide);
+    const z = wrap(noise(turn, i + 0.8) * deep, at.z, deep);
+    if (skip && skip(x, z)) continue;
     rings.push({
-      x: wrap(noise(i + 0.3, turn) * wide, at.x, wide),
-      z: wrap(noise(turn, i + 0.8) * deep, at.z, deep),
+      x,
+      z,
       r: 0.02 + 0.1 * t,
       a: 1 - t,
     });
@@ -63,20 +75,26 @@ export function snowAround(
   now: number,
   patch: { wide: number; deep: number; high: number },
   most: number,
+  skip?: (x: number, z: number) => boolean,
 ): (V3 & { r: number })[] {
   const { wide, deep, high } = patch;
-  return Array.from({ length: most }, (_, i) => {
+  const flakes: (V3 & { r: number })[] = [];
+  for (let i = 0; i < most; i++) {
     const down = (now / DRIFT) * (0.75 + noise(i, 3) * 0.5) + noise(i, 1) * high;
     const turn = Math.floor(down / high);
     const y = high - (down - turn * high);
     const sway = Math.sin(now * (0.7 + noise(i, 5) * 0.8) + i) * 0.22;
-    return {
-      x: wrap(noise(i, turn) * wide + now * 0.25 + sway, at.x, wide),
+    const x = wrap(noise(i, turn) * wide + now * 0.25 + sway, at.x, wide);
+    const z = wrap(noise(turn, i + 0.5) * deep + sway * 0.6, at.z, deep);
+    if (skip && skip(x, z)) continue;
+    flakes.push({
+      x,
       y,
-      z: wrap(noise(turn, i + 0.5) * deep + sway * 0.6, at.z, deep),
+      z,
       r: 0.018 + noise(i, 9) * 0.02,
-    };
-  });
+    });
+  }
+  return flakes;
 }
 
 export function paintSnow(
@@ -159,11 +177,11 @@ export class Rain3D {
     this.lines.visible = false;
   }
 
-  /** `ground` gives the height of the ground; leave the place out where it is dry. */
-  update(at: V3 | null, now: number, daylight: number, ground: (x: number, z: number) => number): void {
+  /** `ground` gives the height of the ground; `skip` omits points under a roof. */
+  update(at: V3 | null, now: number, daylight: number, ground: (x: number, z: number) => number, skip?: (x: number, z: number) => boolean): void {
     this.lines.visible = !!at;
     if (!at) return;
-    const { drops, rings } = rainAround(at, now, { wide: 18, deep: 18, high: 9 }, MOST_3D);
+    const { drops, rings } = rainAround(at, now, { wide: 18, deep: 18, high: 9 }, MOST_3D, skip);
     let n = 0;
     const line = (ax: number, ay: number, az: number, bx: number, by: number, bz: number) => {
       this.at.set([ax, ay, az, bx, by, bz], n);
@@ -213,10 +231,12 @@ export class Snow3D {
     this.points.visible = false;
   }
 
-  update(at: V3 | null, now: number, daylight: number): void {
+  update(at: V3 | null, now: number, daylight: number, skip?: (x: number, z: number) => boolean): void {
     this.points.visible = !!at;
     if (!at) return;
-    snowAround(at, now, { wide: 18, deep: 18, high: 9 }, FLAKES_3D).forEach((f, i) => this.at.set([f.x, at.y + f.y, f.z], i * 3));
+    const flakes = snowAround(at, now, { wide: 18, deep: 18, high: 9 }, FLAKES_3D, skip);
+    flakes.forEach((f, i) => this.at.set([f.x, at.y + f.y, f.z], i * 3));
+    this.points.geometry.setDrawRange(0, flakes.length);
     this.points.geometry.getAttribute('position').needsUpdate = true;
     (this.points.material as THREE.PointsMaterial).opacity = 0.45 + 0.5 * Math.min(1, daylight);
   }

@@ -148,10 +148,26 @@ describe('open world', () => {
 
   it('builds the same street every time, at the map position of each venue', () => {
     const game = newGame();
+    const normalize = (chunk: ReturnType<typeof buildOutdoorChunk>) => ({
+      ...chunk,
+      onWay: expect.any(Function),
+      wayAt: expect.any(Function),
+      objects: chunk.objects.map((o) =>
+        o.lod
+          ? {
+              ...o,
+              lod: {
+                ...o.lod,
+                ...(o.lod.nearBuilder ? { nearBuilder: expect.any(Function) } : {}),
+                ...(o.lod.interiorBuilder ? { interiorBuilder: expect.any(Function) } : {}),
+              },
+            }
+          : o,
+      ),
+    });
     const a = buildOutdoorChunk(worldMapChunkDb.getChunk(game.world, 0, 0));
-    // Everything in it but the functions that answer questions about it.
-    const [onWay, wayAt] = [expect.any(Function), expect.any(Function)];
-    expect(buildOutdoorChunk(worldMapChunkDb.getChunk(game.world, 0, 0))).toEqual({ ...a, onWay, wayAt });
+    const b = buildOutdoorChunk(worldMapChunkDb.getChunk(game.world, 0, 0));
+    expect(b).toEqual(normalize(a));
     for (const d of a.doors) {
       const pos = worldMapChunkDb.placeWorldCoords(game.world, d.placeId)!;
       expect(Math.abs((pos.x / WORLD_CHUNK_SIZE) * CHUNK_METRES - d.x)).toBeLessThan(1);
@@ -193,7 +209,10 @@ describe('going outside', () => {
     const game = newGame();
     const before = JSON.stringify(game.world);
     const ctrl = new WorldController(game);
-    expect(streetPosition(game)).toBeNull();
+    // Cohesive open-world boot starts inside the walkable modular home.
+    const startPos = streetPosition(game);
+    expect(startPos).not.toBeNull();
+    expect(ctrl.getOpenWorld().houseAt(startPos!.x, startPos!.z, ctrl.getPlayer().y)?.placeId).toBe(game.player.location);
     expect(ctrl.stepOutside()).toBe(true);
     expect(ctrl.getDoorInReach()?.placeId).toBe(game.player.location);
     for (let i = 0; i < 60; i++) ctrl.step(0.05, { moveX: 1 });
@@ -209,9 +228,9 @@ describe('going outside', () => {
     expect(JSON.stringify(game.world)).toBe(before);
     other.stepOutside();
     const room = roomsOfPlace(game.world.places[game.player.location]).at(-1)!;
-    other.enterRoomById(room.id);
-    expect(other.isOutside).toBe(false);
-    expect(other.getZone().room.id).toBe(room.id);
+    expect(other.enterRoomById(room.id)).toBe(true);
+    expect(other.isOutside).toBe(true);
+    expect(other.getOpenWorld().houseAt(other.getPlayer().x, other.getPlayer().z, other.getPlayer().y)?.placeId).toBe(game.player.location);
   });
 
   it('walks around a tree in the way instead of stopping at it', () => {

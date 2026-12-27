@@ -121,6 +121,7 @@ export type PropKind =
   | 'exam-bed'
   | 'cabinet'
   | 'washer'
+  | 'dryer'
   | 'crates'
   | 'parcel'
   | 'floor-lamp'
@@ -702,6 +703,20 @@ export function buildProp(kind: PropKind, w: number, d: number, colors: PropColo
       }
       return parts;
     }
+    case 'dryer': {
+      const n = Math.max(1, Math.round(w / 0.66));
+      const parts: PropPart[] = [];
+      for (let i = 0; i < n; i++) {
+        const x = -w / 2 + (i + 0.5) * (w / n);
+        parts.push(
+          box(x, 0, 0, w / n - 0.03, 0.92, d, '#e5e7eb'),
+          box(x, 0.2, d / 2, 0.42, 0.42, 0.02, METAL),
+          box(x, 0.25, d / 2 + 0.02, 0.32, 0.32, 0.015, '#d97706'),
+          box(x, 0.78, d / 2, w / n - 0.1, 0.09, 0.015, '#cbd5e1'),
+        );
+      }
+      return parts;
+    }
     case 'parcel':
       return [
         box(0, 0, 0, w * 0.8, 0.3, d * 0.8, '#c8a06b'),
@@ -896,7 +911,7 @@ export function buildProp(kind: PropKind, w: number, d: number, colors: PropColo
         box(0, y, 0, sillW, 0.28, d - 0.14, shade(paint, -0.14)),
         ...[-1, 1].flatMap((side) => [-0.31, 0.31].flatMap((z) => wheel(side, z * d))),
         // Bonnet, boot and doors, cleanly stepped above the sill to eliminate 2D orthographic z-fighting.
-        box(0, y + 0.28, 0, bodyW, belt - y - 0.28, d - 0.06, paint),
+        box(0, y + 0.3, 0, bodyW, belt - y - 0.3, d - 0.06, paint),
         box(0, y + 0.06, d / 2 - 0.03, bodyW + 0.04, 0.18, 0.08, DARK),
         box(0, y + 0.06, -d / 2 + 0.03, bodyW + 0.04, 0.18, 0.08, DARK),
         // Greenhouse / cargo box, stepped cleanly inward & upward with zero coplanar overlap.

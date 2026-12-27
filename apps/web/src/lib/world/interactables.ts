@@ -812,9 +812,16 @@ function nearby(game: Game, ctrl: WorldController, everything: boolean): Interac
 
   if (outdoors) {
     const ride = ctrl.getRide();
-    for (const d of everything ? ctrl.getOpenWorld().doorsNear(me.x, me.z, 60) : [ctrl.getDoorInReach()]) {
+    const ow = ctrl.getOpenWorld();
+    for (const d of everything ? ow.doorsNear(me.x, me.z, 60) : [ctrl.getDoorInReach()]) {
       const door = d && describeDoor(game, d, ctrl);
-      if (door) out.push(door);
+      if (!door) continue;
+      // Suppress redundant [Enter] teleport prompt when standing at an open, walkable modular front door.
+      if (!everything && !d!.openAir && !ctrl.weightless && !ride && !door.blocked && ow.getInteriorMode() !== 'low') {
+        const b = ow.buildingOf(d!.placeId);
+        if (b && !b.solid && ow.modularDoorsNear(me.x, me.z, 2.6).some((md) => md.buildingId === b.id)) continue;
+      }
+      out.push(door);
     }
     // Everything else needs both hands free. A boat at rest leaves them so, and a stopped rover lets you sample landmarks & operate ISRU.
     if (ride?.spec.deck) return [...out, ...onDeck(game, ctrl)];
@@ -1751,7 +1758,7 @@ function nearby(game: Game, ctrl: WorldController, everything: boolean): Interac
     caravan: 0.04,
     rail: 0.03,
     external: 0.02,
-    'door-toggle': 0.15,
+    'door-toggle': -20,
     isru: 0.15,
     hydro: 0.15,
     land: 9,
