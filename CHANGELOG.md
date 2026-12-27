@@ -6,6 +6,34 @@ Each mod also carries its own semver in its definition; breaking data changes sh
 
 ## [Unreleased]
 
+## [0.10.0-alpha.8.1] - 2026-12-27
+
+### Added
+
+- **4-Pass Performance & Profiling Suite (`apps/web`, `packages/bundled`, `scripts/bench-world.ts`).**
+  - Added the live `F3` cycle profiler HUD (frame timing, percentiles, 1% lows, sparkline, per-phase breakdown, draw/triangle/geometry/texture/cache/heap counters, JSON trace export), debug menu integration, and strict `npm run bench:world -- --strict` budgets.
+  - Added configurable Quality/Performance presets (`Auto`, `High`, `Balanced`, `Low`) and Advanced rendering overrides (draw range, interior LOD radius, mesh detail, shadow quality, **smart dirty-gated shadow refresh cadence**, ground cover, 2D surface textures, building sprite cache, max visible NPCs, and 3-tier NPC distance LOD).
+  - Added 16 m chunk spatial hash grid and zero-alloc collision/building queries, 64 m 3D loose-prop sub-bucketing, `FarPuppet3D` distant NPC proxies with deferred compilation and outline stripping, pooled building sign textures/geometry (`StreetScene`), oversized `GroundLayerCache2D` for square-on 2D streets, and a zero-alloc typed-array cycle-breaker in `orderIndices()` (`orderFrom(40 bldgs cold)` `131 ms → 27 ms`).
+  - Added a clothed open-world 3D rig fast path (`worldClothed: true`) with dirty-gated shade-proxy/ink-line scans, idle sole caching, and zero hidden internal organs/morph buffers while clothed (preserving 100% full fidelity in Look Studio and all non-clothed/underwear/exposed/nude states). Live 2.5D Balanced SwiftShader metrics dropped `-80%` triangles (`1.26M → 255K`), `288 → 168` draw calls, `115 → 47` textures, and `307 MB → 69 MB` JS heap.
+  - Cached chunk road topology, replaced per-car traffic array allocations with corridor-culled zero-alloc `Traffic.step()`, and added coarse deterministic stepping for distant outdoor residents (`sim.step` `3.42 ms → ~0.83–1.09 ms`).
+- **Waves 3–5 Living World, Transit & Gameplay Loop Polish (`apps/web`, `packages/bundled`, `scripts/audit-packs.mjs`).**
+  - Extended walkable `Deck` vehicle interiors to larger land/rail transit (city buses, stagecoaches, trams/trains, camper vans) with era-matched routes/stops and persistent resident NPC drivers.
+  - Synchronized physical open-world room/venue locations with action availability (keeping Text/VN seamless via 1-click Go-to travel), audited contextual `[E]` prompts indoors/outdoors, and added smooth furniture stepping/climbing and jump/vault physics (`climb-vault.ts`).
+  - Added organic era civic plazas, era-authentic starter wardrobes across all 13 built-in packs, speed pill with smooth warp & task queue (plus multiplayer consensus warp), and expanded `npm run pack:audit` with doorway/partition clearance checks.
+
+### Changed
+
+- Unified `far`/`mid`/`near` modular building LOD geometry, heights, windows, and era trim to eliminate pop across zoom/distance transitions.
+- Bumped GitHub Actions workflows (`checkout`, `setup-node`) to `@v5`.
+
+### Fixed
+
+- Fixed stacked modular stair climbing, interior/exterior storey parity, cutaway partition & lower-shell solidity, door rendering/inward-swing alignment, furniture collision, and object-space face-locked 2D textures.
+- Preserved medieval village wells (`withybrook`) clear of infill rows and civic plaza flora-only cleanup (`packages/bundled/src/world-kits.ts`, `apps/web/src/lib/world/open-world.ts`).
+- Hid the inline TopBar `.speed-pill` on narrow mobile viewports (`<= 860px`) so it no longer pushes `view-mode-trigger` beneath the `Phone` button (`apps/web/src/components/TopBar.svelte`).
+- Stopped saturated fire incident events from re-emitting redundantly (`mods/building/src/incidents.ts`) and replaced `parts.flatMap` with a pre-allocated loop in `SaveStore.read()` so 60-day saves write/read/load in `< 300 ms` (`276 ms` / `288 ms`).
+- Aligned 2 stale assertions in `apps/web/test/wave25-rendering-polish.test.ts` with intentional `21be438` exterior-shell and interior-door behavior.
+
 ## [0.10.0-alpha.8] - 2026-12-27
 
 ### Added
