@@ -193,7 +193,7 @@
 <style>
   .perf-hud {
     position: fixed;
-    top: 3.15rem;
+    top: 5.95rem;
     right: 0.65rem;
     z-index: 950;
     background: rgba(11, 15, 25, 0.88);
@@ -210,7 +210,7 @@
     max-width: min(350px, calc(100vw - 1.3rem));
   }
   .perf-hud.expanded {
-    width: 344px;
+    width: 360px;
   }
   .perf-head {
     display: flex;
@@ -335,7 +335,7 @@
   }
   .phase-row {
     display: grid;
-    grid-template-columns: 98px 1fr 82px;
+    grid-template-columns: 116px 1fr 82px;
     align-items: center;
     gap: 0.35rem;
     font-size: 10px;

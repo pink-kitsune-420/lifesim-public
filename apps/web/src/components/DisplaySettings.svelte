@@ -9,7 +9,15 @@
     type EditionAddon,
   } from '@lifesim/bundled';
   import { foley } from '../lib/foley';
-  import { perfPresets, type PerformancePreset } from '../lib/perf-presets';
+  import {
+    perfPresets,
+    type GroundCoverDensity,
+    type MeshDetailLevel,
+    type PerfOverrides,
+    type PerformancePreset,
+    type ShadowQuality,
+    type SurfaceTextureMode,
+  } from '../lib/perf-presets';
   import { perfProfiler } from '../lib/perf-profiler';
   import { session } from '../lib/session.svelte';
   import { workspace } from '../lib/workspace.svelte';
@@ -31,7 +39,14 @@
   let soundMuted = $state(foley.muted);
   const offFoley = foley.subscribe(() => (soundMuted = foley.muted));
   let perfPreset = $state<PerformancePreset>(perfPresets.preset);
-  const offPerfPreset = perfPresets.subscribe(() => (perfPreset = perfPresets.preset));
+  let perfOverrides = $state<PerfOverrides>({ ...perfPresets.overrides });
+  const offPerfPreset = perfPresets.subscribe(() => {
+    perfPreset = perfPresets.preset;
+    perfOverrides = { ...perfPresets.overrides };
+  });
+  function setPerfOverride<K extends keyof PerfOverrides>(k: K, raw: string, parse: (v: string) => PerfOverrides[K]) {
+    perfPresets.setOverride(k, raw === 'preset' ? undefined : parse(raw));
+  }
   let perfHudOn = $state(perfProfiler.enabled);
   const offPerfProfiler = perfProfiler.subscribe(() => (perfHudOn = perfProfiler.enabled));
   onDestroy(() => {
@@ -160,6 +175,146 @@
       <option value="on">On (cycle profiler &amp; sparkline)</option>
     </select>
   </label>
+  <details class="anatomy-advanced" data-testid="perf-advanced">
+    <summary>Rendering &amp; performance: advanced</summary>
+    <label>
+      <span>Render scale (max DPR)</span>
+      <select
+        value={String(perfOverrides.maxDpr ?? 'preset')}
+        onchange={(e) => setPerfOverride('maxDpr', e.currentTarget.value, Number)}
+        data-testid="perf-override-dpr"
+      >
+        <option value="preset">From preset</option>
+        <option value="1">1.0× fastest</option>
+        <option value="1.25">1.25× balanced</option>
+        <option value="1.5">1.5× crisp</option>
+        <option value="2">2.0× sharpest</option>
+      </select>
+    </label>
+    <label>
+      <span>Draw distance (2D &amp; 3D)</span>
+      <select
+        value={String(perfOverrides.drawRangeM ?? 'preset')}
+        onchange={(e) => setPerfOverride('drawRangeM', e.currentTarget.value, Number)}
+        data-testid="perf-override-drawrange"
+      >
+        <option value="preset">From preset</option>
+        <option value="48">Near (48 m)</option>
+        <option value="66">Balanced (66 m)</option>
+        <option value="84">Far (84 m)</option>
+      </select>
+    </label>
+    <label>
+      <span>See-through interiors (3D)</span>
+      <select
+        value={String(perfOverrides.lodNearM ?? 'preset')}
+        onchange={(e) => setPerfOverride('lodNearM', e.currentTarget.value, Number)}
+        data-testid="perf-override-lodnear"
+      >
+        <option value="preset">From preset</option>
+        <option value="10">Close (10 m)</option>
+        <option value="14">Balanced (14 m)</option>
+        <option value="22">Wide (22 m)</option>
+        <option value="30">Max (30 m)</option>
+      </select>
+    </label>
+    <label>
+      <span>Geometry &amp; foliage (3D)</span>
+      <select
+        value={perfOverrides.meshDetail ?? 'preset'}
+        onchange={(e) => setPerfOverride('meshDetail', e.currentTarget.value, (v) => v as MeshDetailLevel)}
+        data-testid="perf-override-mesh"
+      >
+        <option value="preset">From preset</option>
+        <option value="low">Low (fewest triangles)</option>
+        <option value="balanced">Balanced</option>
+        <option value="high">High (full detail)</option>
+      </select>
+    </label>
+    <label>
+      <span>Shadows (3D)</span>
+      <select
+        value={perfOverrides.shadowQuality ?? 'preset'}
+        onchange={(e) => setPerfOverride('shadowQuality', e.currentTarget.value, (v) => v as ShadowQuality)}
+        data-testid="perf-override-shadow"
+      >
+        <option value="preset">From preset</option>
+        <option value="off">Off (fastest, 0 shadow pass)</option>
+        <option value="low">Low (512 px)</option>
+        <option value="medium">Medium (1024 px)</option>
+        <option value="high">High (2048 px + close shade)</option>
+      </select>
+    </label>
+    <label>
+      <span>Ground grass &amp; clutter</span>
+      <select
+        value={perfOverrides.groundCover ?? 'preset'}
+        onchange={(e) => setPerfOverride('groundCover', e.currentTarget.value, (v) => v as GroundCoverDensity)}
+        data-testid="perf-override-cover"
+      >
+        <option value="preset">From preset</option>
+        <option value="off">Off</option>
+        <option value="reduced">Reduced</option>
+        <option value="full">Full</option>
+      </select>
+    </label>
+    <label>
+      <span>2D surface textures</span>
+      <select
+        value={perfOverrides.surfaceTextures2D ?? 'preset'}
+        onchange={(e) => setPerfOverride('surfaceTextures2D', e.currentTarget.value, (v) => v as SurfaceTextureMode)}
+        data-testid="perf-override-surface2d"
+      >
+        <option value="preset">From preset</option>
+        <option value="off">Off (fastest 2D)</option>
+        <option value="near">Close-up only</option>
+        <option value="full">Full</option>
+      </select>
+    </label>
+    <label>
+      <span>2D building sprite cache</span>
+      <select
+        value={perfOverrides.cache2DBuildings === undefined ? 'preset' : perfOverrides.cache2DBuildings ? 'on' : 'off'}
+        onchange={(e) => setPerfOverride('cache2DBuildings', e.currentTarget.value, (v) => v === 'on')}
+        data-testid="perf-override-bldgcache"
+      >
+        <option value="preset">From preset</option>
+        <option value="on">On (recommended)</option>
+        <option value="off">Off</option>
+      </select>
+    </label>
+    <label>
+      <span>Max visible NPCs (3D)</span>
+      <select
+        value={String(perfOverrides.maxPeople ?? 'preset')}
+        onchange={(e) => setPerfOverride('maxPeople', e.currentTarget.value, Number)}
+        data-testid="perf-override-npcs"
+      >
+        <option value="preset">From preset</option>
+        <option value="4">4</option>
+        <option value="8">8</option>
+        <option value="12">12</option>
+        <option value="18">18</option>
+      </select>
+    </label>
+    <label>
+      <span>Weather particles</span>
+      <select
+        value={String(perfOverrides.weatherScale ?? 'preset')}
+        onchange={(e) => setPerfOverride('weatherScale', e.currentTarget.value, Number)}
+        data-testid="perf-override-weather"
+      >
+        <option value="preset">From preset</option>
+        <option value="0">Off</option>
+        <option value="0.35">Light</option>
+        <option value="0.7">Balanced</option>
+        <option value="1">Full</option>
+      </select>
+    </label>
+    {#if Object.keys(perfOverrides).length > 0}
+      <button type="button" class="ed-btn" onclick={() => perfPresets.resetOverrides()} data-testid="perf-override-reset"> Reset to preset </button>
+    {/if}
+  </details>
   <details class="anatomy-advanced">
     <summary>Anatomy detail: advanced</summary>
     <label>

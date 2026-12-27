@@ -1,20 +1,41 @@
-// Persisted Performance Presets controlling DPR, 3D interior promotion distance, NPC caps, shadows, and caching.
+// Persisted Performance Presets controlling DPR, draw distance, 3D interior promotion, geometry/foliage LOD,
+// shadows, ground cover, 2D surface textures, building sprite caching, NPC caps, and weather particles.
 // Pure TS, zero game.rng mutation, safe in Node/Vitest environments.
 
 export type PerformancePreset = 'auto' | 'high' | 'balanced' | 'low';
+export type MeshDetailLevel = 'low' | 'balanced' | 'high';
+export type ShadowQuality = 'off' | 'low' | 'medium' | 'high';
+export type GroundCoverDensity = 'off' | 'reduced' | 'full';
+export type SurfaceTextureMode = 'off' | 'near' | 'full';
 
 export interface PerfProfile {
   id: PerformancePreset;
   label: string;
   maxDpr: number;
   lodNearM: number;
-  maxPeople: number;
+  drawRangeM: number;
+  meshDetail: MeshDetailLevel;
+  shadowQuality: ShadowQuality;
   shadowSize: number;
+  groundCover: GroundCoverDensity;
+  surfaceTextures2D: SurfaceTextureMode;
+  cache2DBuildings: boolean;
+  maxPeople: number;
   weatherScale: number;
   cacheIdle2DActors: boolean;
 }
 
+export type PerfOverrides = Partial<Omit<PerfProfile, 'id' | 'label'>>;
+
 export const PERF_PRESET_STORAGE_KEY = 'lifesim.perfPreset.v1';
+export const PERF_OVERRIDES_STORAGE_KEY = 'lifesim.perfOverrides.v1';
+
+const SHADOW_SIZES: Record<ShadowQuality, number> = {
+  off: 0,
+  low: 512,
+  medium: 1024,
+  high: 2048,
+};
 
 export const PERF_PROFILES: Record<Exclude<PerformancePreset, 'auto'>, PerfProfile> = {
   high: {
@@ -22,8 +43,14 @@ export const PERF_PROFILES: Record<Exclude<PerformancePreset, 'auto'>, PerfProfi
     label: 'High',
     maxDpr: 2,
     lodNearM: 22,
+    drawRangeM: 84,
+    meshDetail: 'high',
+    shadowQuality: 'high',
+    shadowSize: 2048,
+    groundCover: 'full',
+    surfaceTextures2D: 'full',
+    cache2DBuildings: true,
     maxPeople: 18,
-    shadowSize: 1024,
     weatherScale: 1.0,
     cacheIdle2DActors: true,
   },
@@ -32,8 +59,14 @@ export const PERF_PROFILES: Record<Exclude<PerformancePreset, 'auto'>, PerfProfi
     label: 'Balanced',
     maxDpr: 1.5,
     lodNearM: 14,
+    drawRangeM: 66,
+    meshDetail: 'balanced',
+    shadowQuality: 'medium',
+    shadowSize: 1024,
+    groundCover: 'reduced',
+    surfaceTextures2D: 'near',
+    cache2DBuildings: true,
     maxPeople: 12,
-    shadowSize: 512,
     weatherScale: 0.7,
     cacheIdle2DActors: true,
   },
@@ -42,16 +75,30 @@ export const PERF_PROFILES: Record<Exclude<PerformancePreset, 'auto'>, PerfProfi
     label: 'Low',
     maxDpr: 1,
     lodNearM: 10,
-    maxPeople: 6,
+    drawRangeM: 48,
+    meshDetail: 'low',
+    shadowQuality: 'off',
     shadowSize: 0,
+    groundCover: 'off',
+    surfaceTextures2D: 'off',
+    cache2DBuildings: true,
+    maxPeople: 6,
     weatherScale: 0.35,
     cacheIdle2DActors: true,
   },
 };
 
-export function resolvePerfProfile(preset: PerformancePreset): PerfProfile {
-  if (preset === 'high' || preset === 'low' || preset === 'balanced') return PERF_PROFILES[preset];
-  return PERF_PROFILES.balanced;
+export function resolvePerfProfile(preset: PerformancePreset, overrides?: PerfOverrides): PerfProfile {
+  const base = preset === 'high' || preset === 'low' || preset === 'balanced' ? PERF_PROFILES[preset] : PERF_PROFILES.balanced;
+  if (!overrides) return { ...base };
+  const merged: PerfProfile = { ...base };
+  for (const [k, v] of Object.entries(overrides)) {
+    if (v !== undefined) (merged as unknown as Record<string, unknown>)[k] = v;
+  }
+  if (overrides.shadowQuality !== undefined && overrides.shadowSize === undefined) {
+    merged.shadowSize = SHADOW_SIZES[overrides.shadowQuality];
+  }
+  return merged;
 }
 
 export function loadPerfPreset(): PerformancePreset {
@@ -74,9 +121,54 @@ export function savePerfPreset(preset: PerformancePreset): void {
   }
 }
 
+export function loadPerfOverrides(): PerfOverrides {
+  if (typeof localStorage === 'undefined') return {};
+  try {
+    const raw = localStorage.getItem(PERF_OVERRIDES_STORAGE_KEY);
+    if (!raw) return {};
+    const parsed = JSON.parse(raw) as unknown;
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return {};
+    const out: PerfOverrides = {};
+    const obj = parsed as Record<string, unknown>;
+    if (typeof obj.maxDpr === 'number' && Number.isFinite(obj.maxDpr)) out.maxDpr = Math.max(1, Math.min(2, obj.maxDpr));
+    if (typeof obj.lodNearM === 'number' && Number.isFinite(obj.lodNearM)) out.lodNearM = Math.max(8, Math.min(40, obj.lodNearM));
+    if (typeof obj.drawRangeM === 'number' && Number.isFinite(obj.drawRangeM)) out.drawRangeM = Math.max(36, Math.min(96, obj.drawRangeM));
+    if (obj.meshDetail === 'low' || obj.meshDetail === 'balanced' || obj.meshDetail === 'high') out.meshDetail = obj.meshDetail;
+    if (obj.shadowQuality === 'off' || obj.shadowQuality === 'low' || obj.shadowQuality === 'medium' || obj.shadowQuality === 'high') {
+      out.shadowQuality = obj.shadowQuality;
+    }
+    if (obj.groundCover === 'off' || obj.groundCover === 'reduced' || obj.groundCover === 'full') out.groundCover = obj.groundCover;
+    if (obj.surfaceTextures2D === 'off' || obj.surfaceTextures2D === 'near' || obj.surfaceTextures2D === 'full') {
+      out.surfaceTextures2D = obj.surfaceTextures2D;
+    }
+    if (typeof obj.cache2DBuildings === 'boolean') out.cache2DBuildings = obj.cache2DBuildings;
+    if (typeof obj.maxPeople === 'number' && Number.isFinite(obj.maxPeople)) out.maxPeople = Math.max(1, Math.min(24, Math.round(obj.maxPeople)));
+    if (typeof obj.weatherScale === 'number' && Number.isFinite(obj.weatherScale)) out.weatherScale = Math.max(0, Math.min(1, obj.weatherScale));
+    if (typeof obj.cacheIdle2DActors === 'boolean') out.cacheIdle2DActors = obj.cacheIdle2DActors;
+    return out;
+  } catch {
+    return {};
+  }
+}
+
+export function savePerfOverrides(overrides: PerfOverrides): void {
+  if (typeof localStorage === 'undefined') return;
+  try {
+    const clean: Record<string, unknown> = {};
+    for (const [k, v] of Object.entries(overrides)) {
+      if (v !== undefined) clean[k] = v;
+    }
+    if (Object.keys(clean).length === 0) localStorage.removeItem(PERF_OVERRIDES_STORAGE_KEY);
+    else localStorage.setItem(PERF_OVERRIDES_STORAGE_KEY, JSON.stringify(clean));
+  } catch {
+    // Ignore storage write errors.
+  }
+}
+
 class PerfPresetStore {
   preset: PerformancePreset = loadPerfPreset();
-  profile: PerfProfile = resolvePerfProfile(this.preset);
+  overrides: PerfOverrides = loadPerfOverrides();
+  profile: PerfProfile = resolvePerfProfile(this.preset, this.overrides);
   private listeners = new Set<() => void>();
 
   subscribe(fn: () => void): () => void {
@@ -84,12 +176,38 @@ class PerfPresetStore {
     return () => this.listeners.delete(fn);
   }
 
+  private emit(): void {
+    for (const fn of this.listeners) fn();
+  }
+
   setPreset(next: PerformancePreset): void {
     if (this.preset === next) return;
     this.preset = next;
-    this.profile = resolvePerfProfile(next);
+    this.profile = resolvePerfProfile(next, this.overrides);
     savePerfPreset(next);
-    for (const fn of this.listeners) fn();
+    this.emit();
+  }
+
+  setOverride<K extends keyof PerfOverrides>(key: K, value: PerfOverrides[K] | undefined): void {
+    const next: PerfOverrides = { ...this.overrides };
+    if (value === undefined) delete next[key];
+    else next[key] = value;
+    this.overrides = next;
+    this.profile = resolvePerfProfile(this.preset, next);
+    savePerfOverrides(next);
+    this.emit();
+  }
+
+  resetOverrides(): void {
+    if (!this.hasOverrides()) return;
+    this.overrides = {};
+    this.profile = resolvePerfProfile(this.preset, this.overrides);
+    savePerfOverrides(this.overrides);
+    this.emit();
+  }
+
+  hasOverrides(): boolean {
+    return Object.keys(this.overrides).length > 0;
   }
 }
 
