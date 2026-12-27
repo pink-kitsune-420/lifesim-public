@@ -227,6 +227,15 @@ export class ActorBillboards2D {
         if (slot.canvas.width !== targetW || slot.canvas.height !== targetH) {
           slot.canvas.width = targetW;
           slot.canvas.height = targetH;
+          slot.tex.dispose();
+          const nextTex = new THREE.CanvasTexture(slot.canvas);
+          nextTex.colorSpace = THREE.SRGBColorSpace;
+          nextTex.minFilter = THREE.LinearFilter;
+          nextTex.magFilter = THREE.LinearFilter;
+          nextTex.generateMipmaps = false;
+          slot.tex = nextTex;
+          slot.card.material.map = nextTex;
+          slot.card.material.needsUpdate = true;
         }
         slot.bwPx = bwPx;
         slot.bhPx = bhPx;

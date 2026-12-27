@@ -75,6 +75,8 @@ interface BuiltChunk {
   modular: { o: OutdoorObject; mesh: THREE.Group }[];
   signs: SignEntry[];
   signById: Map<string, SignEntry>;
+  /** Exterior poles, wires, lamps, and attached gas meters hidden cleanly when overlapping an active cutaway. */
+  cutHideProps: { o: OutdoorObject; mesh: THREE.Group }[];
   /** What its lamps throw on the ground. */
   light: THREE.InstancedMesh | null;
 }
@@ -318,8 +320,15 @@ export class StreetScene {
     group.add(ground);
     // Spatial 64m sub-bucketing for loose props so camera & shadow frustum culling drop off-screen cells.
     const looseCells = new Map<string, { shadowed: OutdoorObject[]; unshadowed: OutdoorObject[] }>();
+    const cutHideProps: { o: OutdoorObject; mesh: THREE.Group }[] = [];
     for (const o of c.objects) {
       if (o.kind === 'building') continue;
+      if (o.kind === 'gas-meter' || o.kind === 'power-pole' || o.kind === 'telegraph-pole' || o.kind === 'street-lamp' || !!o.strung) {
+        const mesh = buildPartsMesh([o], this.mats, { shadows: false, detail: this.meshDetail });
+        group.add(mesh);
+        cutHideProps.push({ o, mesh });
+        continue;
+      }
       const ck = `${Math.floor(o.x / 64)}:${Math.floor(o.z / 64)}`;
       let cell = looseCells.get(ck);
       if (!cell) looseCells.set(ck, (cell = { shadowed: [], unshadowed: [] }));
@@ -391,7 +400,7 @@ export class StreetScene {
       n.updateMatrix();
     });
     this.group.add(group);
-    this.chunks.set(c.key, { of: c, group, ground, quads, modular, signs, signById, light });
+    this.chunks.set(c.key, { of: c, group, ground, quads, modular, signs, signById, cutHideProps, light });
   }
 
   /** Hide buildings standing between the camera and the player, and promote nearby modular buildings to real shells/interiors. Returns true if more near promotions remain queued. */
@@ -420,6 +429,7 @@ export class StreetScene {
     this.hiddenSigns = [];
     const activeSplit = new Set<QuadBatch>();
     const activeCuts = new Set<string>();
+    const activeCutObjs: OutdoorObject[] = [];
     const keepNear = new Set<string>();
     const feet = { x: target.x, y: target.y - 1, z: target.z };
     const camDir = { x: cam.x - target.x, z: cam.z - target.z };
@@ -511,6 +521,7 @@ export class StreetScene {
         const cut = splitHouseCut(o, feet, camDir);
         if (!cut) continue;
         activeCuts.add(o.id);
+        activeCutObjs.push(o);
         mesh.visible = false;
         this.hidden.push(mesh);
         const s = signById.get(o.id);
@@ -644,6 +655,7 @@ export class StreetScene {
               dl.pivot.visible = withinLv && (!!dl.spec.interior || !near.culledSides[dl.spec.side]);
             }
             activeCuts.add(ind.o.id);
+            activeCutObjs.push(ind.o);
             const s = signById.get(ind.o.id);
             if (s) {
               s.mesh.visible = false;
@@ -681,6 +693,20 @@ export class StreetScene {
       q.split = false;
     }
     this.splitQuads = [...activeSplit];
+    if (activeCutObjs.length > 0) {
+      for (const built of this.chunks.values()) {
+        for (const p of built.cutHideProps) {
+          const isMeter = p.o.kind === 'gas-meter';
+          const padX = isMeter ? 0.8 : 3.0;
+          const padZ = isMeter ? 0.8 : 12.0;
+          const hide = activeCutObjs.some((cb) => Math.abs(p.o.x - cb.x) < cb.w / 2 + padX && Math.abs(p.o.z - cb.z) < cb.d / 2 + padZ);
+          if (hide) {
+            p.mesh.visible = false;
+            this.hidden.push(p.mesh);
+          }
+        }
+      }
+    }
     for (const [id, entry] of this.cutMeshes) {
       if (!activeCuts.has(id)) {
         entry.group.visible = false;
