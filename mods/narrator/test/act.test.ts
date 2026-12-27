@@ -92,10 +92,10 @@ describe('say what you do: with a model', () => {
     setProvider(content, fake);
     try {
       const g = at(null, 18);
-      await g.performAsync(doKey(g), 'player', { input: 'something mindless on the screen' });
+      await g.performAsync(doKey(g), 'player', { input: 'something mindless and dull' });
       expect(freshProposal(g)).toMatchObject({ label: 'Watch TV', source: 'model' });
       // Words alone wouldn't have found it.
-      expect(matchWords(g, 'player', 'something mindless on the screen')).toBeNull();
+      expect(matchWords(g, 'player', 'something mindless and dull')).toBeNull();
       expect(lists[0]).toMatch(/^Actions:\n1\. /);
       // Out of range: the schema refuses it, so words decide.
       pick = 999;

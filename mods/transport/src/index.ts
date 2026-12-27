@@ -12,6 +12,7 @@ import {
   worldPositionOf,
   type TravelMode,
   pay,
+  registerActionCategory,
   weatherOver,
 } from '@lifesim/mod-core-life';
 import { hm, minuteOfDay, money, SLOTS, type ActionCtx, type Game, type Id, type ModDefinition, type Panel, type Place, owns } from '@lifesim/engine';
@@ -811,6 +812,12 @@ export const transport: ModDefinition = {
     const atWorkshop = (ctx: ActionCtx) =>
       ctx.place.tags.some((t) => t.startsWith('vehicles:') || ['workshop', 'smithy', 'factory', 'warehouse', 'driving-school'].includes(t)) ||
       (worldPositionOf(ctx.game.world, ctx.actor.id)?.beside ?? []).some((b) => b.startsWith('workshop:'));
+    registerActionCategory(api, {
+      id: 'Transport',
+      group: 'living',
+      order: 127,
+      description: 'Servicing, refuelling and upgrading vehicles',
+    });
     api.action({
       id: 'transport.service',
       label: 'Service & repair vehicle',

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { Game, loadMods } from '@lifesim/engine';
-import { BUNDLED_MODS, packToMod } from '../src';
+import { BUNDLED_MODS, DEFAULT_MODS, packToMod } from '../src';
 import { equipmentSkillMultiplier, equipmentWeatherProtection, hasEquipmentTag, ownedEquipment } from '@lifesim/mod-core-life';
 import { describeWorn, wardrobeWeatherProtection, wornSlots } from '@lifesim/mod-style';
 import { furnitureAt, homeMealBonus, homeSkillBonus } from '@lifesim/mod-home';
@@ -85,7 +85,7 @@ describe('Pack v2 universal catalog schemas & ownership mechanics', () => {
     if (!res.ok) return;
 
     const mods = [...BUNDLED_MODS, res.mod];
-    const { content } = loadMods(mods, [...mods.filter((m) => m.id !== 'town').map((m) => m.id)]);
+    const { content } = loadMods(mods, [...DEFAULT_MODS, res.mod.id]);
     const g = Game.create(content, 'city.new-in-town', {
       seed: 1,
       player: {

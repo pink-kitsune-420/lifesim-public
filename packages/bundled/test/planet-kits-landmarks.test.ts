@@ -43,7 +43,7 @@ describe('per-ground planet & realm visual kits', () => {
     expect(worldKitOf(oak.world)?.id).toBe('martian');
 
     const hs = makeGame('highspire', 'highspire.tower').game;
-    expect(districtKitOf(hs.world, 'spireward')?.id).toBe('medieval');
+    expect(districtKitOf(hs.world, 'spireward')?.id).toBe('arcane');
     expect(districtKitOf(hs.world, 'aurelia-sanctum')?.id).toBe('lunar');
     expect(groundsOf(hs.world).aurelia?.land?.builds).toBe('spires');
     expect(groundsOf(hs.world).aurelia?.land?.grows).toBe('crystals');

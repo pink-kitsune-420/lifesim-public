@@ -44,6 +44,7 @@ describe('bundled mods', () => {
       'governments',
       'health',
       'home',
+      'industry',
       'infection',
       'internet',
       'learning',

@@ -4,6 +4,7 @@
 import { money, type Game, type Id, type LoreEntry, type ModApi, type World } from '@lifesim/engine';
 import { groundAt, groundsOf, type Ground } from './grounds';
 import { pay } from './ledger';
+import { registerActionCategory } from './navigation';
 
 export type SurfaceLandmarkKind =
   'impact-crater' | 'ice-vent' | 'basalt-ridge' | 'crystal-monolith' | 'ley-stone' | 'derelict-probe' | 'history-ruin';
@@ -405,6 +406,12 @@ export function discoverLandmark(game: Game, actorId: Id, lm: SurfaceLandmarkSpe
 }
 
 export function registerLandmarks(api: ModApi): void {
+  registerActionCategory(api, {
+    id: 'Explore',
+    group: 'living',
+    order: 126,
+    description: 'Survey nearby landmarks, ruins, and planetary features',
+  });
   for (const item of LANDMARK_ITEMS) {
     api.item({ ...item, tags: ['sample', 'salvage', 'landmark'] });
   }
