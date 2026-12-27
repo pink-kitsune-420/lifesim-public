@@ -371,6 +371,20 @@ function settled(p: Place, s: SavedPlot, taken: readonly Slot[]): Slot {
 }
 const parkSlot = (row: number, x: number): Slot => slotAt(row, x, 'south', { w: 84, h: 72 });
 
+/** Oversized landmark plot footprints in map units (`1 u = 0.375 m`) reserved on full blocks without overlapping roads/rail/parks. */
+const LANDMARK_SIZES: Readonly<Record<string, { w: number; h: number }>> = {
+  stadium: { w: 68, h: 56 },
+  arena: { w: 68, h: 56 },
+  mansion: { w: 56, h: 48 },
+  casino: { w: 52, h: 42 },
+  theatre: { w: 52, h: 42 },
+  theater: { w: 52, h: 42 },
+  courthouse: { w: 52, h: 40 },
+  jail: { w: 50, h: 38 },
+  factory: { w: 54, h: 40 },
+  warehouse: { w: 50, h: 38 },
+};
+
 const overlaps = (a: { x: number; y: number; w: number; h: number }, b: { x: number; y: number; w: number; h: number }, gap: number) =>
   Math.abs(a.x - b.x) < (a.w + b.w) / 2 + gap && Math.abs(a.y - b.y) < (a.h + b.h) / 2 + gap;
 
@@ -401,10 +415,13 @@ function layOutDistrict(
 
   for (const p of places) {
     if (saved[p.id]?.district === districtId) continue;
+    const lmSize = LANDMARK_SIZES[p.kind.toLowerCase()];
     const options: Slot[] =
       p.kind === 'quay'
         ? [210, 300, 390, 120].map((x) => ({ x, y: 424, ...QUAY, front: 'north' as const }))
-        : [...(isOpen(p) ? SLOT_ORDER.map(([r, b]) => parkSlot(r, BLOCKS[b]!)) : []), ...SLOTS];
+        : lmSize
+          ? [...SLOT_ORDER.map(([r, b]) => slotAt(r, BLOCKS[b]!, 'south', lmSize)), ...SLOTS]
+          : [...(isOpen(p) ? SLOT_ORDER.map(([r, b]) => parkSlot(r, BLOCKS[b]!)) : []), ...SLOTS];
     const spare = SLOTS[plots.length % SLOTS.length]!;
     put(p, options.find((o) => !taken.some((t) => overlaps(o, t, 3))) ?? { ...spare, x: spare.x + 7 });
   }

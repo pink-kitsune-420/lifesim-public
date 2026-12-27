@@ -478,8 +478,12 @@ function buildComposableMidParts(bp: BuildingBlueprint, named: boolean): PropPar
       out.push(...eraVolumeAccents(bp, vol, topY, named));
     }
   }
-  if (named && bp.massing.primaryKind !== 'bowl') {
+  if (named) {
     out.push(box(0, 2.78, bp.footprint.d / 2 + 0.16, Math.min(bp.footprint.w - 0.8, 5.2), 0.56, 0.12, shade(bp.trimColor, -0.35)));
+  }
+  if (bp.stylePack.hasNeon) {
+    const first = bp.massing.volumes.find((v) => !v.isVoid && v.kind !== 'courtyard') ?? bp.massing.volumes[0]!;
+    out.push(box(first.x, PLINTH_H + first.storeys * fH - 0.2, first.z + first.d / 2 + 0.06, Math.max(0.8, first.w * 0.82), 0.14, 0.1, bp.accentColor, true));
   }
   if (bp.hasSmokestack) {
     const first = bp.massing.volumes.find((v) => v.kind === 'rect') ?? bp.massing.volumes[0]!;
@@ -1105,10 +1109,16 @@ function buildComposableNearShell(bp: BuildingBlueprint, named?: { placeId: stri
     }
   }
 
-  if (named && bp.massing.primaryKind !== 'bowl') {
+  if (named) {
     const sign = box(0, 2.78, bp.footprint.d / 2 + 0.08, Math.min(bp.footprint.w - 0.6, 5.8), 0.62, 0.16, shade(bp.trimColor, -0.45));
     sign.houseLayer = { level: 0, role: 'wall', ext: true, facadeOnly: true };
     parts.push(sign);
+  }
+  if (bp.stylePack.hasNeon) {
+    const first = bp.massing.volumes.find((v) => !v.isVoid && v.kind !== 'courtyard') ?? bp.massing.volumes[0]!;
+    const neon = box(first.x, PLINTH_H + first.storeys * fH - 0.2, first.z + first.d / 2 + 0.06, Math.max(0.8, first.w * 0.82), 0.14, 0.1, bp.accentColor, true);
+    neon.houseLayer = { level: Math.max(0, first.storeys - 1), role: 'wall', ext: true, facadeOnly: true, volumeId: first.id };
+    parts.push(neon);
   }
   if (bp.hasSmokestack) {
     const first = bp.massing.volumes.find((v) => v.kind === 'rect') ?? bp.massing.volumes[0]!;
@@ -2457,6 +2467,15 @@ export function buildModularInterior(bp: BuildingBlueprint, worldX = 0, worldZ =
     );
     if (doorZones.length > 0) occ.doorZones.push(...doorZones);
     else occ.doorZones.push({ id: `${rm.id}:door`, minX: doorPt.x - 0.9, maxX: doorPt.x + 0.9, minZ: doorPt.z - 0.9, maxZ: doorPt.z + 0.9 });
+    if (rm.shape === 'circle' && rm.radius) {
+      occ.doorZones.push({
+        id: `${rm.id}:radial-entry`,
+        minX: rm.rect.x - 1.15,
+        maxX: rm.rect.x + 1.15,
+        minZ: rm.rect.z + rm.radius - 2.2,
+        maxZ: rm.rect.z + rm.radius,
+      });
+    }
     occ.doorZones.push(...shopfrontZones);
     // Keep open-air courtyards & arena pitches unobstructed for free movement.
     if (rm.isCourtyard) continue;

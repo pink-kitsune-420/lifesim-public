@@ -58,6 +58,8 @@ export interface DistrictPlan {
   deck?: { x: number; y: number; w: number; h: number }[];
   /** Ground nobody builds on. */
   clear: { x: number; y: number; w: number; h: number }[];
+  /** Optional oversized landmark dimensions & plaza setbacks keyed by place kind. */
+  landmarkSizes?: Record<string, { w: number; h: number; setback?: number }>;
   venue: { w: number; h: number };
   house: { w: [number, number]; h: [number, number]; floors: [number, number]; gap: [number, number]; setback: number };
 }
@@ -206,7 +208,7 @@ const walledTown = (): DistrictPlan => {
     ],
     kept: {
       'market-square': { x: 256, y: 256, w: 94, h: 82, front: 'south' },
-      chapel: { x: 196, y: 150 - LANE - 25, w: 36, h: 50, front: 'south' },
+      chapel: { x: 196, y: 150 - LANE - 26, w: 42, h: 52, front: 'south' },
     },
     clear: [{ x: 256, y: 256, w: 2 * HIGH, h: 424 }],
     landmarks: [
@@ -254,14 +256,14 @@ const castle = (): DistrictPlan => ({
     ]),
   ],
   kept: {
-    castle: { x: 256, y: 104, w: 76, h: 56, front: 'south' },
+    castle: { x: 256, y: 112, w: 92, h: 68, front: 'south' },
     stable: { x: 190, y: 256 + half('dirt-road') + STEP + 15, w: 60, h: 28, front: 'north' },
     yard: { x: 342, y: 256 + half('dirt-road') + STEP + 32, w: 78, h: 62, front: 'north' },
   },
   clear: [{ x: 256, y: 384, w: 2 * half('dirt-road') + 4, h: 256 }],
   landmarks: [
-    { id: 'bailey', kind: 'paving', x: 256, y: 176, w: 40, h: 144, what: 'gravel' },
-    ...wallRound(92, 26, 420, 216, [{ x: 256, y: 216 }]),
+    { id: 'bailey', kind: 'paving', x: 256, y: 180, w: 44, h: 140, what: 'gravel' },
+    ...wallRound(82, 22, 430, 218, [{ x: 256, y: 218 }]),
     prop('well', 330, 150),
     prop('hay-rick', 150, 170),
     prop('cart', 372, 176, { turns: 1 }),
@@ -312,7 +314,7 @@ const village = (): DistrictPlan => ({
   ],
   kept: {
     park: { x: 312, y: 302, w: 84, h: 62, front: 'north' },
-    mill: { x: 430, y: 112, w: 30, h: 30, front: 'south' },
+    mill: { x: 430, y: 112, w: 32, h: 32, front: 'south' },
     farm: { x: 108, y: 436, w: 120, h: 86, front: 'north' },
     camp: { x: 470, y: 338, w: 60, h: 46, front: 'north' },
   },
@@ -385,8 +387,12 @@ const primitiveCamp = (): DistrictPlan => ({
   },
   clear: [{ x: 256, y: 256, w: 72, h: 72 }],
   landmarks: [prop('wood-pile', 238, 240), prop('wood-pile', 274, 272), prop('hay-rick', 176, 178), prop('hay-rick', 348, 338)],
-  venue: { w: 20, h: 18 },
-  house: { w: [14, 18], h: [14, 18], floors: [1, 1], gap: [22, 42], setback: 14 },
+  landmarkSizes: {
+    'council-lodge': { w: 30, h: 30, setback: 4 },
+    'drying-canopy': { w: 24, h: 18, setback: 2 },
+  },
+  venue: { w: 20, h: 20 },
+  house: { w: [16, 20], h: [16, 20], floors: [1, 1], gap: [22, 42], setback: 14 },
 });
 
 const PRIMITIVE: PlannedKit = {
@@ -530,6 +536,7 @@ export function settleDistrict<P extends { id: string; kind: string }>(
   taken.push(...kept.values());
   const free = (at: Box) => !taken.some((t) => overlaps(at, t, 1));
   const { w, h } = plan.venue;
+  const sizes = plan.landmarkSizes ?? {};
   const sites = plan.rows.flatMap((row) =>
     (row.houses ? [] : row.spans).flatMap(([a, b]) => {
       const n = Math.max(1, Math.floor((b - a) / (w + 4)));
@@ -540,7 +547,13 @@ export function settleDistrict<P extends { id: string; kind: string }>(
   const spread = [...sites].map((s, i) => [((i * 7) % sites.length) + (i % 2) * 0.5, s] as const).sort((a, b) => a[0] - b[0]);
   for (const p of places) {
     if (plots.some((q) => q.place === p)) continue;
-    put(p, spread.find(([, s]) => free(s))?.[1] ?? { ...sites[0]!, x: sites[0]!.x + plots.length });
+    const custom = sizes[p.kind];
+    const picked = spread.find(([, s]) => free(custom ? { ...s, w: custom.w, h: custom.h } : s))?.[1];
+    if (picked) {
+      put(p, custom ? { ...picked, w: custom.w, h: custom.h } : picked);
+    } else {
+      put(p, { ...sites[0]!, x: sites[0]!.x + plots.length });
+    }
   }
   const infill: ChunkInfillBuilding[] = [];
   const { house } = plan;

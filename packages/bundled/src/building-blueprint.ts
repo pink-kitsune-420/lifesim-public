@@ -1601,7 +1601,8 @@ export function inferArchetypeAndMassing(
     case 'courthouse-jail': {
       const porticoD = round2(Math.min(2.2, d * 0.22));
       const mainD = round2(Math.max(4.2, d - porticoD));
-      const courtW = round2(w * 0.6);
+      // Keep courtroom/cellblock partition well clear (>1.1 m) of the centered x=0 front door.
+      const courtW = round2(Math.min(w - 2.8, w * 0.65));
       const cellW = round2(Math.max(2.8, w - courtW));
       const cStoreys = Math.max(1, s);
       return {
@@ -2248,7 +2249,18 @@ export function blueprintFor(input: BlueprintInput): BuildingBlueprint {
         ...(input.stairKind ? { stairKind: input.stairKind } : {}),
         ...(input.doubleHeight ? { doubleHeight: true } : {}),
       });
-  storeys = input.externalRooms?.length || input.placeRooms?.length ? storeys : massedStoreys;
+  const singleStoreyPrimitive =
+    archetype === 'round-hut' ||
+    archetype === 'council-lodge' ||
+    archetype === 'drying-canopy' ||
+    archetype === 'hearth-plaza' ||
+    archetype === 'cavern-entrance';
+  if (singleStoreyPrimitive) {
+    storeys = 1;
+    roomTemplates = roomTemplates.map((r) => ({ ...r, storey: 0 }));
+  } else {
+    storeys = input.externalRooms?.length || input.placeRooms?.length ? storeys : massedStoreys;
+  }
 
   // Interior footprint insets exterior wall thickness (0.24 m per side).
   const innerW = Math.max(3.6, w - 0.56);

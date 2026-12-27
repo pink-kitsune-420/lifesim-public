@@ -59,14 +59,41 @@ export function buildRailTrackSlabs(ox: number, oz: number, era: RailEra): PropP
   return parts;
 }
 
+/** Shared era palette for rail depot canopies, aprons, and waiting benches. */
+export function railDepotPalette(era: RailEra): { platC: string; roofC: string; postC: string; glowC: string; benchC: string } {
+  return {
+    platC:
+      era === 'industrial' ? '#695f56' : era === 'steampunk' ? '#6b4735' : era === 'solarpunk' ? '#cbd5c0' : era === 'arcane' ? '#d9d4c7' : '#94a3b8',
+    roofC:
+      era === 'industrial' ? '#2f2926' : era === 'steampunk' ? '#4d8b7b' : era === 'solarpunk' ? '#1e3a5f' : era === 'arcane' ? '#312e81' : '#334155',
+    postC: era === 'steampunk' ? '#b45309' : era === 'solarpunk' ? '#92623a' : era === 'arcane' ? '#ca8a04' : '#3f3f46',
+    glowC: era === 'solarpunk' ? '#34d399' : era === 'arcane' ? '#38bdf8' : '#fde68a',
+    benchC: era === 'solarpunk' ? '#b48352' : '#5c4028',
+  };
+}
+
+/** Shared platform apron, lantern beacon, and era roof trim paired with the composable `rail-depot` canopy. */
+export function buildRailDepotCanopyAccents(era: RailEra, w = 11.2, d = 5.4): PropPart[] {
+  const { platC, postC, glowC } = railDepotPalette(era);
+  const apronZ = d / 2 + 0.6;
+  const parts: PropPart[] = [
+    box(0, 0, apronZ, w + 0.6, 0.24, 1.3, platC),
+    cyl(w * 0.44, 0.24, apronZ + 0.25, 0.14, 2.4, postC, 0.8),
+    cyl(w * 0.44, 2.6, apronZ + 0.25, 0.24, 0.34, glowC, 0.9, true),
+  ];
+  if (era === 'solarpunk') {
+    parts.push(box(0, 3.62, 0.9, w * 0.8, 0.08, 1.6, '#1e3a5f'));
+  } else if (era === 'arcane') {
+    parts.push(cyl(0, 3.65, 0.9, 0.35, 1.35, '#38bdf8', 0.2, true));
+  } else if (era === 'steampunk') {
+    parts.push(cyl(0, 3.65, 0.9, 0.88, 0.95, '#d97706', 0.35));
+  }
+  return parts;
+}
+
 /** Era-matched railway station platform & shelter canopy standing beside the north rail edge. */
 export function buildRailDepotParts(era: RailEra): PropPart[] {
-  const platC =
-    era === 'industrial' ? '#695f56' : era === 'steampunk' ? '#6b4735' : era === 'solarpunk' ? '#cbd5c0' : era === 'arcane' ? '#d9d4c7' : '#94a3b8';
-  const roofC =
-    era === 'industrial' ? '#2f2926' : era === 'steampunk' ? '#4d8b7b' : era === 'solarpunk' ? '#1e3a5f' : era === 'arcane' ? '#312e81' : '#334155';
-  const postC = era === 'steampunk' ? '#b45309' : era === 'solarpunk' ? '#92623a' : era === 'arcane' ? '#ca8a04' : '#3f3f46';
-  const glowC = era === 'solarpunk' ? '#34d399' : era === 'arcane' ? '#38bdf8' : '#fde68a';
+  const { platC, roofC, postC, glowC, benchC } = railDepotPalette(era);
   const parts: PropPart[] = [
     // Raised platform
     box(0, 0, 0, 10.6, 0.56, 3.0, platC),
@@ -76,8 +103,8 @@ export function buildRailDepotParts(era: RailEra): PropPart[] {
     box(4.2, 0.56, -0.95, 0.22, 2.55, 0.22, postC),
     box(0, 3.1, -0.25, 10.2, 0.22, 2.65, roofC),
     // Waiting bench + glowing station lantern / clock beacon
-    box(-1.6, 0.56, -0.55, 2.2, 0.45, 0.55, era === 'solarpunk' ? '#b48352' : '#5c4028'),
-    box(2.2, 0.56, -0.55, 2.2, 0.45, 0.55, era === 'solarpunk' ? '#b48352' : '#5c4028'),
+    box(-1.6, 0.56, -0.55, 2.2, 0.45, 0.55, benchC),
+    box(2.2, 0.56, -0.55, 2.2, 0.45, 0.55, benchC),
     cyl(4.6, 0.56, 0.85, 0.14, 2.5, postC, 0.8),
     cyl(4.6, 3.0, 0.85, 0.24, 0.36, glowC, 0.9),
   ];

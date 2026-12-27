@@ -54,6 +54,7 @@ import {
   blueprintFor,
   externalBuildingExtensionsOf,
   inferBuildingCategory,
+  type BuildingArchetypeId,
   type BuildingBlueprint,
   type BuildingCategory,
   patchId,
@@ -117,7 +118,7 @@ import { padRocketSpecFor, rocketPadAssemblyParts, type RocketPadSpec } from './
 import { buildScrapGate, buildScrapWall, buildWatchtower, buildWornBuilding } from './ruined-buildings';
 import { buildFutureBuilding, FUTURE_PLACES, FUTURE_SHOP } from './future-buildings';
 import { buildArcaneBuilding, buildIndustrialBuilding, buildPrimitiveHut, buildSolarpunkBuilding } from './era-buildings';
-import { buildRailTrackSlabs, RAIL_CORRIDOR_Z_OFFSET, railEraForKit, type RailEra } from './rail-props';
+import { buildRailDepotCanopyAccents, buildRailTrackSlabs, RAIL_CORRIDOR_Z_OFFSET, railEraForKit, type RailEra } from './rail-props';
 import { buildTransitStopParts, buildTransitStopsForMapChunk, transitModeForKit, type TransitStop } from './transit-lines';
 import { buildBarn, buildGateArch, buildMedievalHouse, buildMedievalPlace, buildTower, buildTownWall, GATE_OPENING } from './medieval-buildings';
 import {
@@ -1970,8 +1971,8 @@ export function buildOutdoorChunk(
           ...(extRooms ? { externalRooms: extRooms } : {}),
           seed,
         });
-        const built = primitive ? buildPrimitiveHut(w, d, seed, true) : buildMedievalPlace(pl.kind, w, d, seed);
-        standBuilding(`${chunk.key}:plot:${pl.placeId}`, x, z, w, d, built, pl.front, named, pl.kind === 'castle' ? undefined : bp);
+        const built = buildMidFacade(bp, { named: true, land: chunk.land });
+        standBuilding(`${chunk.key}:plot:${pl.placeId}`, x, z, w, d, built, pl.front, named, bp);
         if (primitive) put('wood-pile', x + w * 0.36, z + sign * (d / 2 + 0.8), 1.4, 0.6);
         else if (pl.kind === 'pub') put('barrels', x - w * 0.36, z + sign * (d / 2 + 0.9), 1.1, 0.7);
         else if (pl.kind === 'mill') put('cart', x - w * 0.5 - 1.6, z + d * 0.2, 1.6, 3);
@@ -2187,13 +2188,14 @@ export function buildOutdoorChunk(
         front: b.front,
         seed,
       });
+      const midInfill = buildMidFacade(bp, { named: false, land: chunk.land });
       standBuilding(
         `${chunk.key}:infill:${i}`,
         x,
         z,
         w,
         d,
-        primitive ? buildPrimitiveHut(w, d, seed, false) : buildMedievalHouse(w, d, b.floors, seed),
+        midInfill,
         b.front,
         undefined,
         bp,
@@ -2595,32 +2597,17 @@ export function buildOutdoorChunk(
       id: depotId,
       category: 'civic',
       placeKind: 'depot',
+      archetype: 'rail-depot',
       kit: depotKit,
-      w: 10.6,
-      d: 5.0,
+      w: 11.2,
+      d: 5.4,
       storeys: 1,
       front: 'south',
     });
     const far = buildFarHull(bp);
     const midBase = buildMidFacade(bp, { named: true });
-    // Keep the era platform apron & glowing station lantern clear of the south doorway toward the tracks.
-    const platC =
-      railEra === 'industrial'
-        ? '#695f56'
-        : railEra === 'steampunk'
-          ? '#6b4735'
-          : railEra === 'solarpunk'
-            ? '#cbd5c0'
-            : railEra === 'arcane'
-              ? '#d9d4c7'
-              : '#94a3b8';
-    const postC = railEra === 'steampunk' ? '#b45309' : railEra === 'solarpunk' ? '#92623a' : railEra === 'arcane' ? '#ca8a04' : '#3f3f46';
-    const glowC = railEra === 'solarpunk' ? '#34d399' : railEra === 'arcane' ? '#38bdf8' : '#fde68a';
-    const apron: PropPart[] = [
-      box(0, 0, 2.95, 11.2, 0.24, 1.3, platC),
-      cyl(4.9, 0.24, 3.25, 0.14, 2.4, postC, 0.8),
-      cyl(4.9, 2.6, 3.25, 0.24, 0.34, glowC, 0.9, true),
-    ];
+    // Reuse rail-props.ts era platform apron, waiting benches & station lantern/solar/arcane trim.
+    const apron = buildRailDepotCanopyAccents(railEra, bp.footprint.w, bp.footprint.d);
     const midParts = [...midBase, ...apron];
     const depotWalls = perimeterWallSolids(bp, railCorridor.depotX, railCorridor.depotZ, 0);
     depotSolids = depotWalls;
@@ -3594,6 +3581,50 @@ export class OpenWorld implements ChunkStreamer {
     }
     return null;
   }
+  private findLandmarkLot(
+    c: OutdoorChunk,
+    solids: readonly WorldAABB[],
+    objects: readonly OutdoorObject[],
+    anchorX: number,
+    anchorZ: number,
+    w: number,
+    d: number,
+    plazaSetback = 2.0,
+  ): { x: number; z: number } | null {
+    const hw = w / 2 + 0.8;
+    const hd = d / 2 + 0.8;
+    const ox = c.cx * CHUNK_METRES;
+    const oz = c.cy * CHUNK_METRES;
+    const inChunk = (cx: number, cz: number) =>
+      cx - hw >= ox + 4 && cx + hw <= ox + CHUNK_METRES - 4 && cz - hd >= oz + 4 && cz + hd <= oz + CHUNK_METRES - 4;
+    const railClear = (cz: number) => !c.railCorridor || Math.abs(cz - c.railCorridor.z) >= d / 2 + 5.5;
+    const yardHw = Math.min(hw, 3.6);
+    const yardHd = Math.max(1.8, plazaSetback);
+    const isYardClear = (yx: number, yz: number) =>
+      !this.inOpenGreenArea(c, yx, yz, Math.max(yardHw, yardHd)) &&
+      railClear(yz) &&
+      !(inWater(c.water, yx, yz, 0.5) && !this.bridged(c, yx, yz, 0.5)) &&
+      (!c.deck || c.deck.some((r) => Math.abs(yx - r.x) <= r.w / 2 - 0.5 && Math.abs(yz - r.z) <= r.d / 2 - 0.5)) &&
+      !solids.some((s) => s.maxX > yx - yardHw && s.minX < yx + yardHw && s.maxZ > yz - yardHd && s.minZ < yz + yardHd) &&
+      !objects.some(
+        (o) =>
+          (o.solid || o.kind === 'building' || isTree(o) || o.kind === 'bench' || o.kind === 'street-lamp') &&
+          Math.abs(o.x - yx) < o.w / 2 + yardHw &&
+          Math.abs(o.z - yz) < o.d / 2 + yardHd,
+      );
+    let best: { x: number; z: number; dist: number } | null = null;
+    for (let gx = ox + 14; gx <= ox + CHUNK_METRES - 14; gx += 10) {
+      for (let gz = oz + 14; gz <= oz + CHUNK_METRES - 14; gz += 10) {
+        if (!inChunk(gx, gz) || !railClear(gz)) continue;
+        const dist = Math.hypot(gx - anchorX, gz - anchorZ);
+        if (best && dist >= best.dist) continue;
+        if (this.isLotClear(c, solids, objects, gx, gz, hw, hd) && isYardClear(gx, gz + hd + yardHd * 0.6)) {
+          best = { x: gx, z: gz, dist };
+        }
+      }
+    }
+    return best ? { x: best.x, z: best.z } : null;
+  }
   private buildWorkBuilding(
     c: OutdoorChunk,
     id: string,
@@ -3607,6 +3638,7 @@ export class OpenWorld implements ChunkStreamer {
     d: number,
     storeys: number,
     extraParts: PropPart[] = [],
+    archetype?: BuildingArchetypeId,
   ): { obj: OutdoorObject; solids: WorldAABB[]; doorX: number; doorZ: number } {
     const kit = districtKitOf(this.world, c.district)?.id ?? 'modern';
     const bp = blueprintFor({
@@ -3618,6 +3650,7 @@ export class OpenWorld implements ChunkStreamer {
       d,
       storeys,
       front: 'south',
+      ...(archetype ? { archetype } : {}),
     });
     const far = buildFarHull(bp);
     const mid = [...buildMidFacade(bp, { named: true }), ...extraParts];
@@ -4345,9 +4378,58 @@ export class OpenWorld implements ChunkStreamer {
       launchPads: [...(c.launchPads ?? []), padEntry],
     };
   }
+  /**
+   * Place walkable Triad iconic landmark archetypes (`city`, `stone-hearth`, `aldermere`)
+   * using `findLandmarkLot` so roads, rail corridors, parks, and existing buildings never collide.
+   * Pure deterministic — zero `game.rng` mutation.
+   */
+  private withDistrictLandmarks(c: OutdoorChunk): OutdoorChunk {
+    if (!c.district || c.deck || !c.doors.length) return c;
+    const d = c.district;
+    type Spec = { suffix: string; label: string; category: BuildingCategory; placeKind: string; archetype: BuildingArchetypeId; w: number; d: number; storeys: number; anchorX?: number; anchorZ?: number };
+    const ox = c.cx * CHUNK_METRES;
+    const oz = c.cy * CHUNK_METRES;
+    const specs: Spec[] = [];
+    if (d === 'oldtown') {
+      specs.push({ suffix: 'mansion', label: 'Alder Courtyard Mansion', category: 'home', placeKind: 'mansion', archetype: 'courtyard-mansion', w: 16, d: 14, storeys: 2, anchorX: ox + 52, anchorZ: oz + 64 });
+    } else if (d === 'riverside') {
+      specs.push({ suffix: 'theatre', label: 'Linden Grand Theatre & Casino', category: 'venue', placeKind: 'casino', archetype: 'casino-theatre', w: 15, d: 12, storeys: 2, anchorX: ox + 136, anchorZ: oz + 70 });
+    } else if (d === 'northgate') {
+      specs.push({ suffix: 'stadium', label: 'Northgate Arena', category: 'civic', placeKind: 'stadium', archetype: 'stadium-arena', w: 20, d: 17, storeys: 2, anchorX: ox + 96, anchorZ: oz + 128 });
+    } else if (d === 'eastfield') {
+      if (!c.objects.some((o) => o.blueprint?.archetype === 'clear-span-factory')) {
+        specs.push({ suffix: 'factory', label: 'Eastfield Clear-Span Works', category: 'industry', placeKind: 'factory', archetype: 'clear-span-factory', w: 15, d: 11, storeys: 2, anchorX: ox + 128, anchorZ: oz + 124 });
+      }
+    } else if (d === 'riverbend') {
+      specs.push(
+        { suffix: 'lodge', label: 'Council Longhouse', category: 'civic', placeKind: 'council-lodge', archetype: 'council-lodge', w: 11.5, d: 11.5, storeys: 1, anchorX: ox + 64, anchorZ: oz + 64 },
+        { suffix: 'cavern', label: 'Riverbend Cavern Mouth', category: 'civic', placeKind: 'cavern-entrance', archetype: 'cavern-entrance', w: 9.5, d: 7.5, storeys: 1, anchorX: ox + 148, anchorZ: oz + 54 },
+      );
+    } else if (d === 'castle-hill') {
+      specs.push({ suffix: 'watchtower', label: 'Bailey Watchtower', category: 'civic', placeKind: 'watchtower', archetype: 'watchtower', w: 7.5, d: 7.5, storeys: 3, anchorX: ox + 136, anchorZ: oz + 70 });
+    } else if (d === 'market-ward') {
+      specs.push({ suffix: 'guildhall', label: 'Aldermere Guildhall', category: 'civic', placeKind: 'guildhall', archetype: 'guildhall', w: 13, d: 9.5, storeys: 2, anchorX: ox + 132, anchorZ: oz + 124 });
+    }
+    if (!specs.length) return c;
+    let objects = c.objects;
+    let solids = c.solids;
+    let added = false;
+    for (const sp of specs) {
+      const lot = this.findLandmarkLot(c, solids, objects, sp.anchorX ?? ox + 96, sp.anchorZ ?? oz + 96, sp.w, sp.d, 2.2);
+      if (!lot) continue;
+      const ly = c.land?.patch.at(lot.x, lot.z) ?? 0;
+      const id = `${c.key}:landmark:${sp.suffix}`;
+      const built = this.buildWorkBuilding(c, id, lot.x, lot.z, ly, sp.category, sp.placeKind, sp.label, sp.w, sp.d, sp.storeys, [], sp.archetype);
+      objects = [...objects, built.obj];
+      solids = [...solids, ...built.solids];
+      added = true;
+    }
+    return added ? { ...c, objects, solids } : c;
+  }
   private asCut(whole: OutdoorChunk): OutdoorChunk {
     const { look } = this;
-    const c = this.withBarnsAndCaravans(
+    const c = this.withDistrictLandmarks(
+      this.withBarnsAndCaravans(
       this.withCeremonies(
         this.withJusticeProps(
           this.withOwnedBusinesses(
@@ -4363,9 +4445,11 @@ export class OpenWorld implements ChunkStreamer {
                             whole,
                             this.houseBook,
                             (o) => (look ? seasonalParts(o.kind, o.id, o.parts, look) : o.parts),
-                            this.openedDoors,
-                            this.getInteriorMode(),
-                            this.insideHouses,
+                                this.openedDoors,
+                                this.getInteriorMode(),
+                                this.insideHouses,
+                              ),
+                            ),
                           ),
                         ),
                       ),
@@ -4376,8 +4460,7 @@ export class OpenWorld implements ChunkStreamer {
             ),
           ),
         ),
-      ),
-    );
+      );
     const cut = this.timber ?? {};
     const broken = this.broken ?? {};
     const hurt = (o: OutdoorObject) => ((o.solid || o.kind === 'building') && !isTree(o) ? broken[spotId(o.x, o.z)] : undefined);
