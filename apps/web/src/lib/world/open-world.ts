@@ -3534,7 +3534,10 @@ export class OpenWorld implements ChunkStreamer {
         far,
         mid,
         nearBuilder: () => buildNearModularShell(bp, { placeId: id, label }),
-        interiorBuilder: () => buildModularInterior(bp, x, z, y),
+        interiorBuilder: (() => {
+          let cached: ModularInteriorResult | null = null;
+          return () => (cached ??= buildModularInterior(bp, x, z, y));
+        })(),
       },
     };
     const solids = perimeterWallSolids(bp, x, z, y);
@@ -4610,16 +4613,32 @@ export class OpenWorld implements ChunkStreamer {
     return at ? { ...at, up: y - this.groundAt(at.x, at.z) } : null;
   }
 
+  private modularInteriorSolids(c: OutdoorChunk, x: number, z: number, pad: number): WorldAABB[] {
+    const out: WorldAABB[] = [];
+    for (const o of c.objects) {
+      if (o.kind !== 'building' || o.solid || !o.lod?.interiorBuilder) continue;
+      if (Math.abs(x - o.x) > o.w / 2 + pad || Math.abs(z - o.z) > o.d / 2 + pad) continue;
+      out.push(...o.lod.interiorBuilder().solids);
+    }
+    return out;
+  }
+
   /** The highest thing under a point that feet at `feet` could stand on: the ground, a rock, a roof, the bottom of a lake. */
   floorAt(x: number, z: number, feet: number): number {
     const ground = this.groundAt(x, z);
     let best = ground - this.sinkAt(x, z);
-    for (const c of this.near(x, z, 0.3))
+    for (const c of this.near(x, z, 0.3)) {
       for (const b of c.solids) {
         if (x < b.minX - 0.1 || x > b.maxX + 0.1 || z < b.minZ - 0.1 || z > b.maxZ + 0.1) continue;
         const top = topOf(b, x, z, ground);
         if (top > best && top <= feet + STEP_UP) best = top;
       }
+      for (const b of this.modularInteriorSolids(c, x, z, 0.25)) {
+        if (x < b.minX - 0.1 || x > b.maxX + 0.1 || z < b.minZ - 0.1 || z > b.maxZ + 0.1) continue;
+        const top = topOf(b, x, z, ground);
+        if (top > best && top <= feet + STEP_UP) best = top;
+      }
+    }
     return best;
   }
 
@@ -4638,7 +4657,10 @@ export class OpenWorld implements ChunkStreamer {
     };
     this.parked.forEach(over);
     this.traffic.forEach(over);
-    for (const c of this.near(x, z, radius + 0.1)) c.solids.forEach(over);
+    for (const c of this.near(x, z, radius + 0.1)) {
+      c.solids.forEach(over);
+      this.modularInteriorSolids(c, x, z, radius + 0.1).forEach(over);
+    }
     return best;
   }
   /** Why something `long` metres from end to end can't come down there, or null. */
@@ -4869,6 +4891,7 @@ export class OpenWorld implements ChunkStreamer {
     if (this.parked.some(inside) || this.traffic.some(inside)) return true;
     for (const c of this.near(x, z, radius + 0.1)) {
       if (c.solids.some(inside)) return true;
+      if (this.modularInteriorSolids(c, x, z, radius + 0.1).some(inside)) return true;
       // Whoever is on dry land keeps clear of the edge.
       if (by === 'foot' && inWater(c.water, x, z, radius * 0.5) && !this.bridged(c, x, z, radius * 0.5)) return true;
     }
@@ -4894,7 +4917,8 @@ export class OpenWorld implements ChunkStreamer {
       if (deep > 0) return y < 0.2 - deep;
     }
     if (y < 0.15) return true;
-    return this.chunkAt(x, z).solids.some((b) => {
+    const chunk = this.chunkAt(x, z);
+    const hitsSolid = (b: WorldAABB) => {
       if (ignoreBuilding && (b.heightM ?? 0) > 0.4) {
         const bx = (b.minX + b.maxX) / 2;
         const bz = (b.minZ + b.maxZ) / 2;
@@ -4910,7 +4934,8 @@ export class OpenWorld implements ChunkStreamer {
         height >= bottomOf(b, x, z, ground) &&
         height <= topOf(b, x, z, ground)
       );
-    });
+    };
+    return chunk.solids.some(hitsSolid) || this.modularInteriorSolids(chunk, x, z, 0.25).some(hitsSolid);
   }
 
   /** Move as far as possible toward a point, sliding along whatever is in the way. */

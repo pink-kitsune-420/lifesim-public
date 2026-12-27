@@ -183,17 +183,17 @@ export function paintPart(
       return;
     }
     if (p.s === 'box') {
-      const face = (y: number, h: number) => {
+      const face = (y: number, h: number, originY: number, basis: readonly [number, number, number, number]) => {
         const draw = () => ctx.fillRect(cx - w / 2, y, w, h + 0.3);
         draw();
-        if (!glow && !p.glass && w > SHOWS_PAINT && h > SHOWS_PAINT) overSurface(ctx, look.style, cx - w / 2, bottom, s, draw);
+        if (!glow && !p.glass && w > SHOWS_PAINT && h > SHOWS_PAINT) overSurface(ctx, look.style, cx - w / 2, originY, s, draw, basis);
       };
       if (p.glass) ctx.save();
       if (p.glass) ctx.globalAlpha *= 0.28;
-      if (rise > 0.4) face(bottom - rise, rise);
+      if (rise > 0.4) face(bottom - rise, rise, bottom, [s, 0, 0, -s * ky]);
       if (deep > 0.4) {
         ctx.fillStyle = glow ? main : p.h < 0.02 ? main : sideTone(look, main, 0.14);
-        face(bottom - rise - deep, deep);
+        face(bottom - rise - deep, deep, bottom - rise - deep, [s, 0, 0, s * kz]);
       }
       if (p.glass) ctx.restore();
       if (outline && !p.glass) {

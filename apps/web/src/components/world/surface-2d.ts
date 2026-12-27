@@ -153,14 +153,48 @@ function patternOf(ctx: CanvasRenderingContext2D, tile: Tile): CanvasPattern | n
 const isPainted = (style: WorldStyle | undefined): style is WorldStyle & { finish: 'brush' | 'wash' | 'grain' } => !!style && style.finish in METRES;
 
 /**
+ * Build the affine pattern transform locking strokes, pigment, or grain to a face in world metres.
+ * `basis` is `[ux, uy, vx, vy]` in canvas px per world metre for the face's local `(u, v)` axes.
+ * Returns `null` when the face is nearly edge-on (determinant near zero).
+ */
+export function surfaceMatrix(
+  style: WorldStyle & { finish: 'brush' | 'wash' | 'grain' },
+  x: number,
+  y: number,
+  s: number,
+  basis?: readonly [number, number, number, number],
+): DOMMatrix | null {
+  const tileUnit = METRES[style.finish]! / (style.finish === 'brush' ? SIZE * 2 : SIZE);
+  if (basis) {
+    const [ux, uy, vx, vy] = basis;
+    if (Math.abs(ux * vy - uy * vx) < 1e-2) return null;
+    if (typeof DOMMatrix === 'undefined') return null;
+    return new DOMMatrix([ux * tileUnit, uy * tileUnit, vx * tileUnit, vy * tileUnit, x, y]);
+  }
+  if (typeof DOMMatrix === 'undefined') return null;
+  return new DOMMatrix([1, 0, 0, 1, x, y]).scale(s * tileUnit);
+}
+
+/**
  * Go over the shape just filled with the style's strokes, pigment or grain. `x`, `y` is a spot that belongs to the
  * thing, so that the surface moves along with it, and `s` is how many units of the canvas make a metre.
+ * Pass `basis` (`[ux, uy, vx, vy]` in px/m) to lock the pattern rigidly onto a rotated wall, roof, or floor face.
  */
-export function overSurface(ctx: CanvasRenderingContext2D, style: WorldStyle | undefined, x: number, y: number, s: number, draw: () => void): void {
+export function overSurface(
+  ctx: CanvasRenderingContext2D,
+  style: WorldStyle | undefined,
+  x: number,
+  y: number,
+  s: number,
+  draw: () => void,
+  basis?: readonly [number, number, number, number],
+): void {
   if (!isPainted(style)) return;
   const p = patternOf(ctx, style.finish);
   if (!p) return;
-  p.setTransform(new DOMMatrix([1, 0, 0, 1, x, y]).scale((s * METRES[style.finish]!) / (style.finish === 'brush' ? SIZE * 2 : SIZE)));
+  const m = surfaceMatrix(style, x, y, s, basis);
+  if (!m) return;
+  p.setTransform(m);
   const was = ctx.globalAlpha;
   ctx.globalAlpha = was * style.strength;
   ctx.fillStyle = p;

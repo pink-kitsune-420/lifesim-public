@@ -482,7 +482,10 @@ export class StreetScene {
             const cnz = camDir.z / dLen;
             near.culledSides = { s: cnz > 0.15, n: cnz < -0.15, e: cnx > 0.15, w: cnx < -0.15 };
             near.group.visible = false;
-            for (const dl of near.doors) dl.pivot.visible = !near.culledSides[dl.spec.side];
+            for (const dl of near.doors) {
+              const withinLv = (dl.spec.storey ?? 0) <= cut.level;
+              dl.pivot.visible = withinLv && (!!dl.spec.interior || !near.culledSides[dl.spec.side]);
+            }
             activeCuts.add(ind.o.id);
             const s = signById.get(ind.o.id);
             if (s) {
@@ -638,7 +641,7 @@ export class StreetScene {
         const forcedOpen = openKeys.has(key);
         const forcedClosed = closedKeys.has(key);
         const nearActor =
-          !forcedClosed && actors.some((a) => Math.hypot(a.x - x, a.z - z) <= 2.4 && (a.y === undefined || Math.abs(a.y - (dl.spec.y - 0.3)) < 2.2));
+          !forcedClosed && actors.some((a) => Math.hypot(a.x - x, a.z - z) <= 2.4 && (a.y === undefined || Math.abs(a.y - dl.spec.y) < 1.8));
         const target = forcedOpen || nearActor ? openYaw : closedYaw;
         if (Math.abs(target - dl.angle) > 0.004) {
           dl.angle += (target - dl.angle) * k;

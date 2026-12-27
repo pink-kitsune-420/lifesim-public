@@ -219,14 +219,22 @@ export function paintPartsAt(
       [p.x - hw, p.z + hd],
     ].map(([a, b]) => [X(a!, b!), Z(a!, b!) - up] as const);
     const big = !p.glow && Math.max(p.w, p.d) * s > SHOWS_PAINT && Math.max(rise, Math.min(p.w, p.d) * s * kz) > SHOWS_PAINT;
-    const fill = (pts: readonly (readonly [number, number])[], c: string, shaded = false) => {
+    const fill = (pts: readonly (readonly [number, number])[], c: string, shaded = false, uLenM?: number, vLenM?: number) => {
       ctx.fillStyle = c;
       ctx.beginPath();
       pts.forEach(([a, b], i) => (i ? ctx.lineTo(a, b) : ctx.moveTo(a, b)));
       ctx.closePath();
       ctx.fill();
       if (!big) return;
-      overSurface(ctx, look.style, pts[0]![0], pts[0]![1], s, () => ctx.fill());
+      if (uLenM && vLenM && uLenM > 1e-3 && vLenM > 1e-3 && pts.length >= 4) {
+        const p0 = pts[0]!;
+        const p1 = pts[1]!;
+        const p3 = pts[pts.length - 1]!;
+        const basis = [(p1[0] - p0[0]) / uLenM, (p1[1] - p0[1]) / uLenM, (p3[0] - p0[0]) / vLenM, (p3[1] - p0[1]) / vLenM] as const;
+        overSurface(ctx, look.style, p0[0], p0[1], s, () => ctx.fill(), basis);
+      } else {
+        overSurface(ctx, look.style, pts[0]![0], pts[0]![1], s, () => ctx.fill());
+      }
       if (shaded) overDots(ctx, look.style, () => ctx.fill(), 0.34);
     };
     const lift = ([a, b]: readonly [number, number]) => [a, b - rise] as const;
@@ -237,21 +245,21 @@ export function paintPartsAt(
       // The ridge runs along x, or along z when `across`.
       const [r0, r1] = p.across ? [mid(c0, c1), mid(c3, c2)] : [mid(c0, c3), mid(c1, c2)];
       const slope = (nx: number, nz: number) => step(nz * nz * (0.08 - 0.08 * nz) + nx * nx * (0.04 - 0.1 * nx));
-      const faces: { n: number; pts: (readonly [number, number])[]; t: number }[] = p.across
+      const faces: { n: number; pts: (readonly [number, number])[]; t: number; u?: number; v?: number }[] = p.across
         ? [
-            { n: sin, pts: [c0, c3, r1, r0], t: slope(-cos, sin) },
-            { n: -sin, pts: [c1, c2, r1, r0], t: slope(cos, -sin) },
+            { n: sin, pts: [c0, c3, r1, r0], t: slope(-cos, sin), u: p.d, v: Math.hypot(p.w / 2, p.h) },
+            { n: -sin, pts: [c1, c2, r1, r0], t: slope(cos, -sin), u: p.d, v: Math.hypot(p.w / 2, p.h) },
             { n: -cos, pts: [c0, c1, r0], t: 0.3 },
             { n: cos, pts: [c3, c2, r1], t: 0.3 },
           ]
         : [
-            { n: -cos, pts: [c0, c1, r1, r0], t: slope(-sin, -cos) },
-            { n: cos, pts: [c3, c2, r1, r0], t: slope(sin, cos) },
+            { n: -cos, pts: [c0, c1, r1, r0], t: slope(-sin, -cos), u: p.w, v: Math.hypot(p.d / 2, p.h) },
+            { n: cos, pts: [c3, c2, r1, r0], t: slope(sin, cos), u: p.w, v: Math.hypot(p.d / 2, p.h) },
             { n: sin, pts: [c0, c3, r0], t: 0.3 },
             { n: -sin, pts: [c1, c2, r1], t: 0.3 },
           ];
       for (const f of faces.sort((a, b) => a.n - b.n)) {
-        fill(f.pts, sideTone(look, main, f.t), f.t < 0);
+        fill(f.pts, sideTone(look, main, f.t), f.t < 0, f.u, f.v);
         if (!look.ink) continue;
         pen(ctx, look, main, s);
         ctx.stroke();
@@ -263,21 +271,23 @@ export function paintPartsAt(
     if (p.glass) ctx.globalAlpha *= 0.28;
     if (rise > 0.4) {
       // Up to two sides face the viewer.
-      for (const [i, j, n] of [
-        [0, 1, -cos],
-        [1, 2, -sin],
-        [2, 3, cos],
-        [3, 0, sin],
+      for (const [i, j, n, uLen] of [
+        [0, 1, -cos, p.w],
+        [1, 2, -sin, p.d],
+        [2, 3, cos, p.w],
+        [3, 0, sin, p.d],
       ] as const)
         if (n > 0.001)
           fill(
             [corner[i]!, corner[j]!, lift(corner[j]!), lift(corner[i]!)],
             glow ? main : sideTone(look, main, step(-0.05 - 0.13 * (1 - n))),
             !p.glass && n < 0.6,
+            uLen,
+            p.h,
           );
     }
     const top = corner.map(lift);
-    if (p.d * s * kz > 0.4) fill(top, glow || p.h < 0.02 ? main : sideTone(look, main, 0.14));
+    if (p.d * s * kz > 0.4) fill(top, glow || p.h < 0.02 ? main : sideTone(look, main, 0.14), false, p.w, p.d);
     if (p.glass) ctx.restore();
     if (inked && !p.glass) {
       const by = (k: 0 | 1, sign: number) => corner.reduce((m, c) => ((c[k] - m[k]) * sign > 0 ? c : m));
@@ -432,7 +442,12 @@ export function paintRoomSpun(
     ctx.save();
     ctx.globalAlpha = Math.min(1, 1 + face * 4);
     panel(lo, hi, 0, WALL_HEIGHT, tone(theme.wallHex, dim(0, side > 0 ? -0.13 : -0.09)));
-    overSurface(ctx, look.style, ...on(lo, 0), proj.s, () => ctx.fill());
+    {
+      const p0 = on(lo, 0);
+      const pu = on(lo + 1, 0);
+      const pv = on(lo, 1);
+      overSurface(ctx, look.style, p0[0], p0[1], proj.s, () => ctx.fill(), [pu[0] - p0[0], pu[1] - p0[1], pv[0] - p0[0], pv[1] - p0[1]]);
+    }
     for (const m of wallMarks(theme, lo, hi, WALL_HEIGHT)) panel(m.a0, m.a1, m.y0, m.y1, tone(m.c, dim(0, side > 0 ? -0.13 : -0.09)));
     if (dado) panel(lo, hi, 0, 0.95, tone(theme.wallHex, k === 'bar' ? dim(-0.22, -0.32) : dim(-0.07, -0.18)));
     if (!theme.bare) panel(lo, hi, 0, 0.13, theme.trimHex);

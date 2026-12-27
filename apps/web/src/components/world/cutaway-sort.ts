@@ -17,6 +17,8 @@ export interface CutawayPartGroup {
   parts: PropPart[];
   solid: SolidBox;
   z: number;
+  level?: number;
+  isRug?: boolean;
 }
 
 export interface CutawayWallGroup extends CutawayPartGroup {
@@ -122,6 +124,8 @@ export function decomposeCutawayLayers(
           d: Math.max(0.05, p.d),
         },
         z: -1e4 + lv * 100 + 50,
+        level: lv,
+        isRug: true,
       });
     } else if (hl?.role === 'floor' && lv >= 1 && lv <= cut.level && p.h <= 0.16 && Math.max(p.w, p.d) > 1.0 && p.y <= floorTopY + 0.03) {
       // Upper-storey floor slab rectangle: sit strictly above lower-storey walls and below upper-storey rug/content.
@@ -138,6 +142,8 @@ export function decomposeCutawayLayers(
           d: Math.max(0.05, p.d),
         },
         z: -1e4 + lv * 100,
+        level: lv,
+        isRug: false,
       });
     } else if (hl?.role === 'floor' && lv === 0 && p.h <= 0.03 && p.y <= floorTopY + 0.03) {
       floorParts.push(p);
@@ -218,7 +224,7 @@ export function decomposeCutawayLayers(
   }
   for (const b of stairBuckets) {
     const gb = groupBounds(o, b.parts, underfoot);
-    stairGroups.push({ parts: b.parts, solid: gb.solid, z: gb.z });
+    stairGroups.push({ parts: b.parts, solid: gb.solid, z: gb.z, level: b.level });
   }
 
   // Cluster touching furniture sub-parts by 3D AABB overlap so bookcases, sofas, TV stands, stoves stay whole.
@@ -262,7 +268,8 @@ export function decomposeCutawayLayers(
     }
     for (const cl of clusters.values()) {
       const gb = groupBounds(o, cl, underfoot);
-      interiorGroups.push({ parts: cl, solid: gb.solid, z: gb.z });
+      const lv = cl[0]?.houseLayer?.level;
+      interiorGroups.push({ parts: cl, solid: gb.solid, z: gb.z, ...(lv !== undefined ? { level: lv } : {}) });
     }
   }
 

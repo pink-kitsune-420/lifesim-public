@@ -4,7 +4,7 @@ import { BUNDLED_MODS, DEFAULT_MODS, currentRoomOf, enterRoom, floorplanOfPlace,
 import { interactablesNear } from '../src/lib/world/interactables';
 import { recordWorldPosition, WorldController } from '../src/lib/world/world-controller';
 import { along, floorIn, progress, STOREY } from '../src/lib/world/stairs';
-import { modularStairSpec } from '../src/lib/world/modular-building';
+import { maxStairStoreyOf, modularStairSpec } from '../src/lib/world/modular-building';
 
 const player = { name: 'Wren', pronouns: 'she' as const, age: 27 };
 const city = loadMods(BUNDLED_MODS, DEFAULT_MODS).content;
@@ -198,6 +198,8 @@ describe('stairs', () => {
     const flat = open.chunkAt(p0.x, p0.z).objects.find((o) => o.kind === 'building' && o.placeId === 'riverside.flat')!;
     expect(flat?.blueprint?.storeys).toBe(3);
     const bp = flat.blueprint!;
+    // riverside.flat has rooms only on storeys 0 and 1, so stairs stop at storey 1 (no phantom climb to empty storey 2).
+    expect(maxStairStoreyOf(bp)).toBe(1);
     const stair = modularStairSpec(bp)!;
     const ground = open.groundAt(flat.x, flat.z);
     const flip = bp.front === 'north';
@@ -205,6 +207,24 @@ describe('stairs', () => {
     const rx = flip ? flat.x - stair.cx : flat.x + stair.cx;
     const footZ = flip ? flat.z - stair.startZ - 0.5 : flat.z + stair.startZ + 0.5;
     const topZ = flip ? flat.z - stair.endZ + 0.55 : flat.z + stair.endZ - 0.55;
+
+    // Verify no phantom lv=1->2 ramp collider exists inside riverside.flat.
+    const flatRamps = open
+      .chunkAt(flat.x, flat.z)
+      .solids.filter(
+        (b) =>
+          b.ramp && b.minX >= flat.x - flat.w / 2 && b.maxX <= flat.x + flat.w / 2 && b.minZ >= flat.z - flat.d / 2 && b.maxZ <= flat.z + flat.d / 2,
+      );
+    expect(flatRamps.length).toBe(1);
+    expect(flatRamps[0]!.baseM).toBeCloseTo(ground + 0.3, 1);
+
+    // Verify stairwell guardrails on lv=1 block stepping into the stairwell shaft from east and south.
+    const lv1Y = ground + 0.3 + bp.storeyH;
+    const eastRailX = flip ? flat.x - stair.well.maxX - 0.04 : flat.x + stair.well.maxX + 0.04;
+    const midWellZ = flip ? flat.z - (stair.well.minZ + stair.well.maxZ) / 2 : flat.z + (stair.well.minZ + stair.well.maxZ) / 2;
+    const southRailZ = flip ? flat.z - stair.well.maxZ - 0.04 : flat.z + stair.well.maxZ + 0.04;
+    expect(open.blocked(eastRailX, midWellZ, 0.34, lv1Y, 'foot'), 'east guardrail blocks').toBe(true);
+    expect(open.blocked(rx, southRailZ, 0.34, lv1Y, 'foot'), 'south guardrail blocks').toBe(true);
 
     const placeAt = (x: number, z: number, approxY: number) => {
       const startH = open.floorAt(x, z, approxY + 0.1);
@@ -227,9 +247,10 @@ describe('stairs', () => {
       priv.height.place(startH);
     };
 
+    const maxLv = maxStairStoreyOf(bp);
     for (const xOff of [-0.2, 0, 0.2]) {
-      // Walk up from floor 0 -> 1 -> 2
-      for (let lv = 0; lv < bp.storeys - 1; lv++) {
+      // Walk up from floor 0 -> maxLv
+      for (let lv = 0; lv < maxLv; lv++) {
         const startY = ground + 0.3 + lv * bp.storeyH;
         const targetY = ground + 0.3 + (lv + 1) * bp.storeyH;
         placeAt(rx + xOff, footZ, startY);
@@ -247,8 +268,8 @@ describe('stairs', () => {
           expect(room?.level, `level up xOff=${xOff} lv=0`).toBe(1);
         }
       }
-      // Walk back down from floor 2 -> 1 -> 0
-      for (let lv = bp.storeys - 1; lv > 0; lv--) {
+      // Walk back down from maxLv -> 0
+      for (let lv = maxLv; lv > 0; lv--) {
         const startY = ground + 0.3 + lv * bp.storeyH;
         const targetY = ground + 0.3 + (lv - 1) * bp.storeyH;
         placeAt(rx + xOff, topZ, startY);
@@ -289,7 +310,8 @@ describe('stairs', () => {
       const bx = bFlip ? b.x - bStair.cx : b.x + bStair.cx;
       const bfZ = bFlip ? b.z - bStair.startZ - 0.5 : b.z + bStair.startZ + 0.5;
       const btZ = bFlip ? b.z - bStair.endZ + 0.55 : b.z + bStair.endZ - 0.55;
-      for (let lv = 0; lv < bbp.storeys - 1; lv++) {
+      const bMaxLv = maxStairStoreyOf(bbp);
+      for (let lv = 0; lv < bMaxLv; lv++) {
         const y0 = g + 0.3 + lv * bbp.storeyH;
         const y1 = g + 0.3 + (lv + 1) * bbp.storeyH;
         let z = bfZ;

@@ -389,10 +389,15 @@ export interface ModularStairSpec {
   topLanding: { minX: number; maxX: number; minZ: number; maxZ: number };
 }
 
+/** Highest storey index that has real rooms (caps stairs, stairwell holes, and guardrails). */
+export function maxStairStoreyOf(bp: BuildingBlueprint): number {
+  return bp.rooms.length ? Math.min(bp.storeys - 1, Math.max(0, ...bp.rooms.map((r) => r.storey))) : bp.storeys - 1;
+}
+
 /** Deterministic stair flight & upper-storey stairwell opening placement for multi-storey modular buildings. */
 export function modularStairSpec(bp: BuildingBlueprint): ModularStairSpec | null {
   const { w, d } = bp.footprint;
-  if (bp.storeys <= 1 || w < 4.5 || d < 5.0) return null;
+  if (maxStairStoreyOf(bp) <= 0 || w < 4.5 || d < 5.0) return null;
   const stairW = 1.08;
   const minX = -w / 2 + WALL_T + 0.08;
   const maxX = minX + stairW;
@@ -442,6 +447,7 @@ export function buildNearModularShell(bp: BuildingBlueprint, named?: { placeId: 
   const fH = bp.storeyH;
   const parts: PropPart[] = [];
   const stair = modularStairSpec(bp);
+  const maxStairLv = maxStairStoreyOf(bp);
 
   // Ground plinth (strictly beneath level-0 slab 0.22..0.30 so plinth and floor slab never overlap)
   tag(parts, { level: 0, role: 'base' });
@@ -461,7 +467,7 @@ export function buildNearModularShell(bp: BuildingBlueprint, named?: { placeId: 
     // Continuous floor slab per storey (cut a real stairwell hole on upper storeys).
     const slabH = lv === 0 ? 0.08 : 0.1;
     const slabColor = lv === 0 ? floorTone : shade(floorTone, 0.06);
-    if (lv > 0 && stair) {
+    if (lv > 0 && lv <= maxStairLv && stair) {
       const rects = splitSlabAroundHole(-(w - 0.08) / 2, (w - 0.08) / 2, -(d - 0.08) / 2, (d - 0.08) / 2, stair.well);
       for (const r of rects) {
         const sBox = box((r.minX + r.maxX) / 2, y0 - slabH, (r.minZ + r.maxZ) / 2, r.maxX - r.minX, slabH, r.maxZ - r.minZ, slabColor);
@@ -552,7 +558,7 @@ export function buildNearModularShell(bp: BuildingBlueprint, named?: { placeId: 
         parts.push(p);
       };
       const stairClear =
-        stair && (lv < bp.storeys - 1 || lv > 0)
+        stair && (lv < maxStairLv || (lv > 0 && lv <= maxStairLv))
           ? {
               minX: stair.well.minX - 0.2,
               maxX: stair.well.maxX + 0.35,
@@ -560,6 +566,28 @@ export function buildNearModularShell(bp: BuildingBlueprint, named?: { placeId: 
               maxZ: stair.bottomLanding.maxZ,
             }
           : null;
+      const pushPartitionFrameZ = (px: number, zA1: number, zB0: number) => {
+        const frameH = Math.min(2.08, fH - 0.22);
+        const frameC = shade(bp.trimColor, -0.14);
+        const jambA = box(px, y0, zA1 + 0.03, INNER_WALL_T + 0.04, frameH, 0.06, frameC);
+        const jambB = box(px, y0, zB0 - 0.03, INNER_WALL_T + 0.04, frameH, 0.06, frameC);
+        const lintel = box(px, y0 + frameH, (zA1 + zB0) / 2, INNER_WALL_T + 0.04, 0.07, Math.max(0.2, zB0 - zA1), frameC);
+        jambA.houseLayer = innerLayer;
+        jambB.houseLayer = innerLayer;
+        lintel.houseLayer = innerLayer;
+        parts.push(jambA, jambB, lintel);
+      };
+      const pushPartitionFrameX = (pz: number, xA1: number, xB0: number) => {
+        const frameH = Math.min(2.08, fH - 0.22);
+        const frameC = shade(bp.trimColor, -0.14);
+        const jambA = box(xA1 + 0.03, y0, pz, 0.06, frameH, INNER_WALL_T + 0.04, frameC);
+        const jambB = box(xB0 - 0.03, y0, pz, 0.06, frameH, INNER_WALL_T + 0.04, frameC);
+        const lintel = box((xA1 + xB0) / 2, y0 + frameH, pz, Math.max(0.2, xB0 - xA1), 0.07, INNER_WALL_T + 0.04, frameC);
+        jambA.houseLayer = innerLayer;
+        jambB.houseLayer = innerLayer;
+        lintel.houseLayer = innerLayer;
+        parts.push(jambA, jambB, lintel);
+      };
       for (const rm of storeyRooms) {
         const xRight = rm.rect.x + rm.rect.w / 2;
         const zBack = rm.rect.z - rm.rect.d / 2;
@@ -578,6 +606,7 @@ export function buildNearModularShell(bp: BuildingBlueprint, named?: { placeId: 
             } else {
               pushPartitionZ(xRight, zA0, zA1);
               pushPartitionZ(xRight, zB0, zB1);
+              if (zB0 - zA1 >= 0.7) pushPartitionFrameZ(xRight, zA1, zB0);
             }
           }
         }
@@ -596,6 +625,7 @@ export function buildNearModularShell(bp: BuildingBlueprint, named?: { placeId: 
             } else {
               pushPartitionX(zBack, xA0, xA1);
               pushPartitionX(zBack, xB0, xB1);
+              if (xB0 - xA1 >= 0.7) pushPartitionFrameX(zBack, xA1, xB0);
             }
           }
         }
@@ -603,7 +633,7 @@ export function buildNearModularShell(bp: BuildingBlueprint, named?: { placeId: 
     }
 
     // Internal wooden stair flight connecting multi-storey buildings (10 clean treads aligned to stairwell opening)
-    if (lv < bp.storeys - 1 && stair) {
+    if (lv < maxStairLv && stair) {
       const steps = 10;
       const treadD = stair.run / steps;
       const rise = fH / steps;
@@ -721,6 +751,7 @@ export interface ModularDoorSpec {
   era: PropEra;
   accent: string;
   trim: string;
+  storey?: number;
   interior?: boolean;
 }
 
@@ -1290,8 +1321,100 @@ export function modularDoorSpecs(o: { id: string; x: number; y: number; z: numbe
       era,
       accent: bp.accentColor,
       trim: bp.trimColor,
+      storey: 0,
+      interior: false,
     });
   });
+
+  // Interior hinged partition doors on all habitable storeys (matching partition doorways in buildNearModularShell)
+  const stair = modularStairSpec(bp);
+  const maxStairLv = maxStairStoreyOf(bp);
+  let idoorIdx = 0;
+  for (let lv = 0; lv <= maxStairLv; lv++) {
+    const storeyRooms = bp.rooms.filter((r) => r.storey === lv);
+    if (storeyRooms.length <= 1) continue;
+    const seenEdges = new Set<string>();
+    const stairClear =
+      stair && (lv < maxStairLv || (lv > 0 && lv <= maxStairLv))
+        ? {
+            minX: stair.well.minX - 0.2,
+            maxX: stair.well.maxX + 0.35,
+            minZ: stair.topLanding.minZ,
+            maxZ: stair.bottomLanding.maxZ,
+          }
+        : null;
+    const dh = Math.min(2.08, bp.storeyH - 0.22);
+    const dw = 1.05;
+    const dy = o.y + PLINTH_H + lv * bp.storeyH;
+    for (const rm of storeyRooms) {
+      const xRight = rm.rect.x + rm.rect.w / 2;
+      const zBack = rm.rect.z - rm.rect.d / 2;
+      if (xRight < w / 2 - 0.55) {
+        const ek = `v:${xRight.toFixed(1)}:${rm.rect.z.toFixed(1)}`;
+        if (!seenEdges.has(ek)) {
+          seenEdges.add(ek);
+          const blockedByStair = stairClear && xRight >= stairClear.minX && xRight <= stairClear.maxX;
+          if (!blockedByStair) {
+            const lx = xRight;
+            const lz = rm.rect.z;
+            const hx = xRight;
+            const hz = rm.rect.z - dw / 2;
+            out.push({
+              key: `${o.id}:idoor:${lv}:v:${idoorIdx++}`,
+              buildingId: o.id,
+              x: o.x + (flip ? -lx : lx),
+              y: dy,
+              z: o.z + (flip ? -lz : lz),
+              w: dw,
+              h: dh,
+              side: flip ? 'w' : 'e',
+              hingeX: o.x + (flip ? -hx : hx),
+              hingeZ: o.z + (flip ? -hz : hz),
+              closedYaw: flip ? Math.PI / 2 : -Math.PI / 2,
+              openYaw: flip ? Math.PI / 2 + 1.35 : -Math.PI / 2 + 1.35,
+              era,
+              accent: shade(bp.trimColor, -0.22),
+              trim: bp.trimColor,
+              storey: lv,
+              interior: true,
+            });
+          }
+        }
+      }
+      if (zBack > -d / 2 + 0.55) {
+        const ek = `h:${zBack.toFixed(1)}:${rm.rect.x.toFixed(1)}`;
+        if (!seenEdges.has(ek)) {
+          seenEdges.add(ek);
+          const blockedByStair = stairClear && zBack >= stairClear.minZ && zBack <= stairClear.maxZ;
+          if (!blockedByStair) {
+            const lx = rm.rect.x;
+            const lz = zBack;
+            const hx = rm.rect.x - dw / 2;
+            const hz = zBack;
+            out.push({
+              key: `${o.id}:idoor:${lv}:h:${idoorIdx++}`,
+              buildingId: o.id,
+              x: o.x + (flip ? -lx : lx),
+              y: dy,
+              z: o.z + (flip ? -lz : lz),
+              w: dw,
+              h: dh,
+              side: flip ? 'n' : 's',
+              hingeX: o.x + (flip ? -hx : hx),
+              hingeZ: o.z + (flip ? -hz : hz),
+              closedYaw: flip ? Math.PI : 0,
+              openYaw: flip ? Math.PI + 1.35 : 1.35,
+              era,
+              accent: shade(bp.trimColor, -0.22),
+              trim: bp.trimColor,
+              storey: lv,
+              interior: true,
+            });
+          }
+        }
+      }
+    }
+  }
   return out;
 }
 
@@ -1466,7 +1589,8 @@ export function buildModularInterior(bp: BuildingBlueprint, worldX = 0, worldZ =
     }
     // Stairwell + landings clearance
     if (stair) {
-      if (rm.storey < bp.storeys - 1) {
+      const maxStairLv = maxStairStoreyOf(bp);
+      if (rm.storey < maxStairLv) {
         const sb = clipToRoom(
           'stair:flight',
           stair.well.minX - 0.12,
@@ -1480,7 +1604,7 @@ export function buildModularInterior(bp: BuildingBlueprint, worldX = 0, worldZ =
         );
         if (sb) doorZones.push(sb);
       }
-      if (rm.storey > 0) {
+      if (rm.storey > 0 && rm.storey <= maxStairLv) {
         const sb = clipToRoom(
           'stair:well',
           stair.well.minX - 0.2,
@@ -1535,19 +1659,51 @@ export function buildModularInterior(bp: BuildingBlueprint, worldX = 0, worldZ =
       parts.push(rug);
     }
 
+    const FRONT_ACCESS_SHAPES = new Set<string>([
+      'stove',
+      'sink',
+      'fridge',
+      'bed',
+      'desk',
+      'sofa',
+      'armchair',
+      'tv',
+      'toilet',
+      'shower',
+      'bath',
+      'washer',
+      'dryer',
+      'kitchen-unit',
+      'counter',
+      'bar-counter',
+      'cafe-counter',
+    ]);
     for (const sp of specs) {
       const sw = Math.min(sp.w, Math.max(0.45, rw - 0.55));
       const sd = Math.min(sp.d, Math.max(0.45, rd - 0.55));
       const extraBlocked = TALL_PROP_SHAPES.has(sp.shape) && windowZones.length ? windowZones : undefined;
       const slot = tryFindWallSlot(occ, `${rm.id}:${sp.id}`, sw, sd, {
         ...(sp.preferWalls ? { preferWalls: sp.preferWalls } : {}),
-        wallInset: 0.12,
-        pad: 0.08,
+        wallInset: 0.14,
+        pad: 0.22,
         ...(extraBlocked ? { extraBlocked } : {}),
       });
       if (!slot) continue;
       if (slot.aabb.minX < minX + 0.02 || slot.aabb.maxX > maxX - 0.02 || slot.aabb.minZ < minZ + 0.02 || slot.aabb.maxZ > maxZ - 0.02) {
         continue;
+      }
+      // Reserve front access clearance in front of interactive fixtures so adjacent pieces never crowd them.
+      if (FRONT_ACCESS_SHAPES.has(sp.shape)) {
+        const buf = 0.55;
+        const az =
+          slot.wall === 'back'
+            ? clipToRoom(`front:${sp.id}`, slot.aabb.minX, slot.aabb.maxX, slot.aabb.maxZ, slot.aabb.maxZ + buf, minX, maxX, minZ, maxZ)
+            : slot.wall === 'front'
+              ? clipToRoom(`front:${sp.id}`, slot.aabb.minX, slot.aabb.maxX, slot.aabb.minZ - buf, slot.aabb.minZ, minX, maxX, minZ, maxZ)
+              : slot.wall === 'left'
+                ? clipToRoom(`front:${sp.id}`, slot.aabb.maxX, slot.aabb.maxX + buf, slot.aabb.minZ, slot.aabb.maxZ, minX, maxX, minZ, maxZ)
+                : clipToRoom(`front:${sp.id}`, slot.aabb.minX - buf, slot.aabb.minX, slot.aabb.minZ, slot.aabb.maxZ, minX, maxX, minZ, maxZ);
+        if (az) occ.doorZones.push(az);
       }
       const isWallMount = sp.shape === 'clock';
       const mountY = isWallMount ? yOff + 1.65 : yOff;
@@ -1720,14 +1876,18 @@ export function perimeterWallSolids(bp: BuildingBlueprint, worldX: number, world
   pushBox(-w / 2, -w / 2 + WALL_T, -d / 2, d / 2);
   pushBox(w / 2 - WALL_T, w / 2, -d / 2, d / 2);
 
-  // Interior room partitions (split leaving >= 1.15 m doorways), upper-storey slabs with stairwell hole, and ramp stairs
+  // Interior room partitions (split leaving >= 1.15 m doorways), upper-storey slabs with stairwell hole, guardrails, and ramp stairs
   const stair = modularStairSpec(bp);
+  const maxStairLv = maxStairStoreyOf(bp);
   for (let lv = 0; lv < bp.storeys; lv++) {
     const y0 = groundY + PLINTH_H + lv * fH;
     if (lv > 0) {
-      if (stair) {
+      if (lv <= maxStairLv && stair) {
         const rects = splitSlabAroundHole(-w / 2 + WALL_T, w / 2 - WALL_T, -d / 2 + WALL_T, d / 2 - WALL_T, stair.well);
         for (const r of rects) pushBox(r.minX, r.maxX, r.minZ, r.maxZ, y0 - 0.1, 0.1);
+        // Solid stairwell guardrails on east & south edges (north topLanding stays open).
+        pushBox(stair.well.maxX, stair.well.maxX + 0.08, stair.well.minZ, stair.well.maxZ + 0.08, y0, 0.95);
+        pushBox(stair.well.minX, stair.well.maxX + 0.08, stair.well.maxZ, stair.well.maxZ + 0.08, y0, 0.95);
       } else {
         pushBox(-w / 2 + WALL_T, w / 2 - WALL_T, -d / 2 + WALL_T, d / 2 - WALL_T, y0 - 0.1, 0.1);
       }
@@ -1736,7 +1896,7 @@ export function perimeterWallSolids(bp: BuildingBlueprint, worldX: number, world
     if (storeyRooms.length > 1) {
       const seenEdges = new Set<string>();
       const stairClear =
-        stair && (lv < bp.storeys - 1 || lv > 0)
+        stair && (lv < maxStairLv || (lv > 0 && lv <= maxStairLv))
           ? {
               minX: stair.well.minX - 0.2,
               maxX: stair.well.maxX + 0.35,
@@ -1785,7 +1945,7 @@ export function perimeterWallSolids(bp: BuildingBlueprint, worldX: number, world
         }
       }
     }
-    if (lv < bp.storeys - 1 && stair) {
+    if (lv < maxStairLv && stair) {
       const minX = flip ? worldX - stair.maxX : worldX + stair.minX;
       const maxX = flip ? worldX - stair.minX : worldX + stair.maxX;
       const minZ = flip ? worldZ - stair.startZ : worldZ + stair.endZ;

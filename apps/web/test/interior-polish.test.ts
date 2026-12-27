@@ -1,0 +1,105 @@
+import { describe, expect, it } from 'vitest';
+import { Game, loadMods } from '@lifesim/engine';
+import { BUNDLED_MODS, DEFAULT_MODS } from '@lifesim/bundled';
+import { WorldController } from '../src/lib/world/world-controller';
+import { maxStairStoreyOf, modularDoorSpecs, modularStairSpec } from '../src/lib/world/modular-building';
+import { splitHouseCut } from '../src/lib/world/house-parts';
+import { decomposeCutawayLayers } from '../src/components/world/cutaway-sort';
+import { surfaceMatrix } from '../src/components/world/surface-2d';
+
+const player = { name: 'Wren', pronouns: 'she' as const, age: 27 };
+const city = loadMods(BUNDLED_MODS, DEFAULT_MODS).content;
+
+describe('interior polish — doors, furniture collision, cutaway layers & face-locked textures', () => {
+  it('blocks player movement on real furniture solids inside modular buildings', () => {
+    const game = Game.create(city, 'city.new-in-town', { seed: 3, player });
+    const c = new WorldController(game);
+    const open = c.getOpenWorld();
+    const p0 = c.getPlayer();
+    const flat = open.chunkAt(p0.x, p0.z).objects.find((o) => o.kind === 'building' && o.placeId === 'riverside.flat')!;
+    const interior = flat.lod!.interiorBuilder!();
+    expect(interior.solids.length).toBeGreaterThan(10);
+
+    // Every furniture solid on level 0 blocks foot movement at its center at floor height
+    const lv0Solids = interior.solids.filter((b) => Math.abs((b.baseM ?? 0) - 0.3) < 0.05 && (b.heightM ?? 0) > 0.45);
+    expect(lv0Solids.length).toBeGreaterThan(5);
+    for (const s of lv0Solids) {
+      const cx = (s.minX + s.maxX) / 2;
+      const cz = (s.minZ + s.maxZ) / 2;
+      expect(open.blocked(cx, cz, 0.25, 0.3, 'foot'), `furniture solid at ${cx.toFixed(2)},${cz.toFixed(2)}`).toBe(true);
+      expect(open.solidAt(cx, 0.55, cz), `solidAt furniture ${cx.toFixed(2)},${cz.toFixed(2)}`).toBe(true);
+    }
+
+    // No two placed furniture AABBs overlap in any room (zero cramped stove/counter/fridge jamming)
+    const byRoom = new Map<string, typeof interior.placedAABBs>();
+    for (const a of interior.placedAABBs) {
+      let list = byRoom.get(a.roomId);
+      if (!list) byRoom.set(a.roomId, (list = []));
+      list.push(a);
+    }
+    for (const [rid, list] of byRoom) {
+      for (let i = 0; i < list.length; i++) {
+        for (let j = i + 1; j < list.length; j++) {
+          const A = list[i]!;
+          const B = list[j]!;
+          const overlaps = A.minX < B.maxX - 0.01 && A.maxX > B.minX + 0.01 && A.minZ < B.maxZ - 0.01 && A.maxZ > B.minZ + 0.01;
+          expect(overlaps, `overlap in ${rid}: ${A.id} vs ${B.id}`).toBe(false);
+        }
+      }
+    }
+  });
+
+  it('emits both exterior and interior hinged doors aligned to habitable storeys', () => {
+    const game = Game.create(city, 'city.new-in-town', { seed: 3, player });
+    const c = new WorldController(game);
+    const open = c.getOpenWorld();
+    const p0 = c.getPlayer();
+    const flat = open.chunkAt(p0.x, p0.z).objects.find((o) => o.kind === 'building' && o.placeId === 'riverside.flat')!;
+    const doors = modularDoorSpecs(flat);
+    const extDoors = doors.filter((d) => !d.interior);
+    const intDoors = doors.filter((d) => d.interior);
+    expect(extDoors.length).toBeGreaterThanOrEqual(1);
+    expect(intDoors.length).toBeGreaterThanOrEqual(2);
+    const maxLv = maxStairStoreyOf(flat.blueprint!);
+    for (const d of doors) {
+      expect(d.storey ?? 0).toBeLessThanOrEqual(maxLv);
+      expect(Math.abs(d.openYaw - d.closedYaw)).toBeGreaterThan(1.0);
+    }
+    // Check upstairs floor has a solid slab above maxStairStorey and no phantom stair treads above maxLv
+    const shell = flat.lod!.nearBuilder!();
+    const stairPartsAboveMax = shell.filter((p) => p.houseLayer?.role === 'stair' && p.houseLayer.level >= maxLv);
+    expect(stairPartsAboveMax.length).toBe(0);
+    const stair = modularStairSpec(flat.blueprint!)!;
+    expect(stair.w).toBeGreaterThanOrEqual(1.05);
+  });
+
+  it('tags cutaway upper-floor slabs, rugs, stairs, and interiors with storey/isRug metadata', () => {
+    const game = Game.create(city, 'city.new-in-town', { seed: 3, player });
+    const c = new WorldController(game);
+    const open = c.getOpenWorld();
+    const p0 = c.getPlayer();
+    const flat = open.chunkAt(p0.x, p0.z).objects.find((o) => o.kind === 'building' && o.placeId === 'riverside.flat')!;
+    const shell = flat.lod!.nearBuilder!();
+    const furn = flat.lod!.interiorBuilder!().parts;
+    const cut = splitHouseCut({ ...flat, parts: [...shell, ...furn] }, { x: flat.x - 4, y: 3.4, z: flat.z }, { x: 0.9, z: 0.3 })!;
+    const dec = decomposeCutawayLayers(flat, cut, 3.4);
+    expect(dec.upperFloorGroups.some((g) => g.level === 1 && g.isRug === false)).toBe(true);
+    expect(dec.upperFloorGroups.some((g) => g.level === 1 && g.isRug === true)).toBe(true);
+    expect(dec.stairGroups.every((g) => (g.level ?? 0) < 1)).toBe(true);
+  });
+
+  it('computes rigid face-locked texture matrix or null for near-edge-on faces', () => {
+    const style = { id: 'woodcut', finish: 'grain' as const, strength: 0.35 } as unknown as Parameters<typeof surfaceMatrix>[0];
+    // Edge-on determinant == 0 safely returns null
+    expect(surfaceMatrix(style, 10, 20, 40, [40, 0, 20, 0])).toBeNull();
+    // Valid basis (only asserted in environments supporting DOMMatrix)
+    if (typeof DOMMatrix !== 'undefined') {
+      const m = surfaceMatrix(style, 12, 34, 40, [40, 0, 0, -32]);
+      expect(m).not.toBeNull();
+      expect(m!.e).toBeCloseTo(12, 4);
+      expect(m!.f).toBeCloseTo(34, 4);
+      expect(m!.a).toBeGreaterThan(0);
+      expect(m!.d).toBeLessThan(0);
+    }
+  });
+});
