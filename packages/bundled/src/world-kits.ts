@@ -256,7 +256,7 @@ const castle = (): DistrictPlan => ({
     ]),
   ],
   kept: {
-    castle: { x: 256, y: 112, w: 92, h: 68, front: 'south' },
+    castle: { x: 256, y: 92, w: 148, h: 104, front: 'south' },
     stable: { x: 190, y: 256 + half('dirt-road') + STEP + 15, w: 60, h: 28, front: 'north' },
     yard: { x: 342, y: 256 + half('dirt-road') + STEP + 32, w: 78, h: 62, front: 'north' },
   },
@@ -264,7 +264,7 @@ const castle = (): DistrictPlan => ({
   landmarks: [
     { id: 'bailey', kind: 'paving', x: 256, y: 180, w: 44, h: 140, what: 'gravel' },
     ...wallRound(82, 22, 430, 218, [{ x: 256, y: 218 }]),
-    prop('well', 330, 150),
+    prop('well', 352, 164),
     prop('hay-rick', 150, 170),
     prop('cart', 372, 176, { turns: 1 }),
     prop('wood-pile', 392, 96),

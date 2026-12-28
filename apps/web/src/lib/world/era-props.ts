@@ -1,5 +1,5 @@
 import type { WorldKitId } from '@lifesim/bundled';
-import type { PropColors, PropKind, PropPart } from './prop-parts';
+import { shade, type PropColors, type PropKind, type PropPart } from './prop-parts';
 
 export type PropEra = 'primitive' | 'medieval' | 'industrial' | 'arcane' | 'modern' | 'scifi';
 
@@ -131,10 +131,13 @@ export function buildDoorLeafParts(w: number, h: number, era: PropEra, accent: s
   // modern / solarpunk
   return [
     eraBox(cx, 0.02, 0, leafW, leafH, 0.055, accent),
-    eraBox(cx, 1.12, 0.03, leafW - 0.22, 0.72, 0.01, trim),
-    eraBox(cx, 0.2, 0.03, leafW - 0.22, 0.72, 0.01, trim),
-    eraBox(cx, 1.12, -0.03, leafW - 0.22, 0.72, 0.01, trim),
-    eraBox(cx, 0.2, -0.03, leafW - 0.22, 0.72, 0.01, trim),
+    // Glass in a frame above, a panel of its own wood below.
+    ...[0.03, -0.03].flatMap((z) => [
+      eraBox(cx, 1.08, z, leafW - 0.2, 0.8, 0.01, trim),
+      eraBox(cx, 1.14, z * 1.25, leafW - 0.32, 0.68, 0.01, '#8fb0bd'),
+      eraBox(cx, 0.2, z, leafW - 0.24, 0.7, 0.01, shade(accent, -0.16)),
+      eraBox(cx, 0.28, z * 1.25, leafW - 0.4, 0.54, 0.01, shade(accent, 0.08)),
+    ]),
     eraBall(leafW - 0.12, 0.96, 0.052, 0.075, '#e3bd5b'),
     eraBall(leafW - 0.12, 0.96, -0.052, 0.075, '#e3bd5b'),
   ];

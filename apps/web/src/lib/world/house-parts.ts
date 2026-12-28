@@ -1533,6 +1533,8 @@ export function splitHouseCut(
   const volumes = o.blueprint?.massing?.volumes;
   const multiVolume = !!volumes && volumes.length > 1;
   const culledRoofVols = new Set<string>();
+  /** Wings close in front of the player: their walls would hide them. */
+  const wingsInFront = new Set<string>();
   if (multiVolume && volumes) {
     const localX = who.x - o.x;
     const localZ = who.z - o.z;
@@ -1546,6 +1548,9 @@ export function splitHouseCut(
       const perpVol = Math.abs(toVolX * -nz + toVolZ * nx);
       const blocksCam = alongVol > -0.5 && alongVol < Math.max(o.w, o.d) && perpVol < Math.max(v.w, v.d) * 0.65;
       if (insideVol || blocksCam) culledRoofVols.add(v.id);
+      const reach = Math.abs(nx) * (v.w / 2) + Math.abs(nz) * (v.d / 2);
+      const across = Math.abs(nz) * (v.w / 2) + Math.abs(nx) * (v.d / 2);
+      if (!insideVol && alongVol - reach > -0.3 && alongVol - reach < 9 && perpVol < across + 2.5) wingsInFront.add(v.id);
     }
   }
 
@@ -1565,6 +1570,7 @@ export function splitHouseCut(
         const pz = o.z + p.z;
         const along = (px - who.x) * nx + (pz - who.z) * nz;
         const isWallFacingCam = (p.w > p.d && Math.abs(nz) > Math.abs(nx)) || (p.d > p.w && Math.abs(nx) > Math.abs(nz));
+        if (layer.volumeId && wingsInFront.has(layer.volumeId) && layer.level === level) continue;
         if (layer.ext && layer.level === level) {
           if (layer.outNx !== undefined && layer.outNz !== undefined) {
             // Radial / per-wing outward-normal cutaway: hides camera-facing arcs while preserving back arcs 100%.

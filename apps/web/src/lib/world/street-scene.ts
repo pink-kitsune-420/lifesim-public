@@ -30,6 +30,10 @@ const DRAW_RANGE_M = 78;
 const SIGN_RANGE_M = 55;
 
 /** Distance LOD thresholds for modular buildings (metres). */
+/** How far away a building is for how it is drawn: a large one is near as soon as its nearest corner is, not its middle. */
+export const detailDistance = (o: { w: number; d: number }, dx: number, dz: number): number =>
+  Math.max(0, Math.hypot(dx, dz) - Math.max(0, Math.max(o.w, o.d) / 2 - 8));
+
 export const LOD_NEAR_M = 36;
 export const LOD_DISPOSE_M = 42;
 export const LOD_FAR_M = 55;
@@ -75,6 +79,10 @@ interface SignEntry {
   keys: string[];
 }
 
+/** Houses, and the walls and towers round a town: what somebody can stand behind and not be seen, so that it makes way for them. */
+export const canHidePeople = (o: Pick<OutdoorObject, 'kind' | 'w' | 'd' | 'h'>): boolean =>
+  o.kind === 'building' || (o.kind === 'old-stone' && o.h > 2.2 && Math.max(o.w, o.d) > 3);
+
 /** Loose props of one 64 m cell, drawn as one mesh; its trees come apart from the rest while a house near them is cut open. */
 interface PlantCell {
   items: OutdoorObject[];
@@ -91,10 +99,34 @@ interface CutCell {
   rest: THREE.Group | null;
 }
 
+/** How high the walls of an opened room stand behind it, about. */
+const ROOM_WALL_M = 3;
+/** Whether a wire is between the camera and the inside of a house that is cut open: a high one is, from far in front of it. */
+export function wireCrossesHouse(
+  o: Pick<OutdoorObject, 'strung' | 'x' | 'y' | 'z' | 'parts'>,
+  house: Pick<OutdoorObject, 'x' | 'y' | 'z' | 'w' | 'd'>,
+  cam: { x: number; y: number; z: number },
+): boolean {
+  if (!o.strung || cam.y <= 0.01 || Math.hypot(o.x - house.x, o.z - house.z) > 140) return false;
+  return o.parts.some((p) => {
+    // Where the line of sight past it comes down on the floor, and on the way there on the wall at the back.
+    const up = o.y + p.y - house.y;
+    return [up, up - ROOM_WALL_M / 2, up - ROOM_WALL_M].some((h) => {
+      const back = Math.max(0, h) / cam.y;
+      const [x, z] = [o.x + p.x - cam.x * back, o.z + p.z - cam.z * back];
+      return Math.abs(x - house.x) < house.w / 2 + p.w / 2 && Math.abs(z - house.z) < house.d / 2 + p.d / 2 + 0.5;
+    });
+  });
+}
 /** Whether something along the street would hang over a house that is cut open. */
-export function overOpenHouse(o: Pick<OutdoorObject, 'kind' | 'x' | 'z'>, open: readonly Pick<OutdoorObject, 'x' | 'z' | 'w' | 'd'>[]): boolean {
+export function overOpenHouse(
+  o: Pick<OutdoorObject, 'kind' | 'x' | 'z' | 'strung'> & { w?: number; d?: number },
+  open: readonly Pick<OutdoorObject, 'x' | 'z' | 'w' | 'd'>[],
+): boolean {
   const [padX, padZ] = o.kind === 'gas-meter' ? [0.8, 0.8] : [3, 12];
-  return open.some((h) => Math.abs(o.x - h.x) < h.w / 2 + padX && Math.abs(o.z - h.z) < h.d / 2 + padZ);
+  // A wire counts with all of its length: its middle can be far from a house that it crosses.
+  const [halfW, halfD] = o.strung ? [(o.w ?? 0) / 2, (o.d ?? 0) / 2] : [0, 0];
+  return open.some((h) => Math.abs(o.x - h.x) < h.w / 2 + padX + halfW && Math.abs(o.z - h.z) < h.d / 2 + padZ + halfD);
 }
 
 interface BuiltChunk {
@@ -506,7 +538,7 @@ export class StreetScene {
     const loose = new Map<string, PlantCell>();
     const signs: SignEntry[] = [];
     for (const o of c.objects) {
-      if (o.kind === 'building') continue;
+      if (canHidePeople(o)) continue;
       const plates = this.acquirePlates(o);
       if (plates) signs.push(plates);
       if (o.kind === 'gas-meter' || o.kind === 'power-pole' || o.kind === 'telegraph-pole' || o.kind === 'street-lamp' || !!o.strung) {
@@ -544,8 +576,8 @@ export class StreetScene {
     const signById = new Map<string, SignEntry>();
     const quadBuckets = new Map<string, OutdoorObject[]>();
     for (const o of c.objects) {
-      if (o.kind !== 'building') continue;
-      const entry = this.acquireSign(o, c);
+      if (!canHidePeople(o)) continue;
+      const entry = o.kind === 'building' ? this.acquireSign(o, c) : null;
       if (entry) {
         signs.push(entry);
         signById.set(o.id, entry);
@@ -794,9 +826,10 @@ export class StreetScene {
           for (const o of q.items) {
             const dx = Math.abs(o.x - target.x);
             const dz = Math.abs(o.z - target.z);
-            const dist = Math.hypot(dx, dz);
+            const dist = detailDistance(o, dx, dz);
             const insideXZ = dx < o.w / 2 - 0.05 && dz < o.d / 2 - 0.05;
-            const isBlocked = occlude && dx <= 45 && dz <= 45 && blocks(o);
+            // By its near edge: a long wall hides somebody far from its middle too.
+            const isBlocked = occlude && dx - o.w / 2 <= 45 && dz - o.d / 2 <= 45 && blocks(o);
             const isNear = !!o.lod?.nearBuilder && (dist <= this.lodNearM || insideXZ);
             const keepExistingNear = !!o.lod?.nearBuilder && this.nearMeshes.has(o.id) && dist <= this.lodDisposeM;
             if (isBlocked && !insideXZ && (o.solid || !!o.blueprint)) {
@@ -926,7 +959,7 @@ export class StreetScene {
       q.split = false;
     }
     this.splitQuads = [...activeSplit];
-    this.clearProps(activeCutObjs);
+    this.clearProps(activeCutObjs, { x: dxRay, y: dyRay, z: dzRay });
     this.clearTrees(activeCutObjs, { x: dxRay, y: dyRay, z: dzRay });
     for (const [id, entry] of this.cutMeshes) {
       if (!activeCuts.has(id)) {
@@ -1075,10 +1108,10 @@ export class StreetScene {
   }
 
   /** Takes lamps, poles and wires off an opened house, and puts them back once it is closed. */
-  private clearProps(open: readonly OutdoorObject[]): void {
+  private clearProps(open: readonly OutdoorObject[], cam: { x: number; y: number; z: number }): void {
     for (const { cutCells, group } of this.chunks.values())
       for (const cell of cutCells) {
-        const out = open.length ? cell.items.filter((o) => overOpenHouse(o, open)) : [];
+        const out = open.length ? cell.items.filter((o) => overOpenHouse(o, open) || open.some((h) => wireCrossesHouse(o, h, cam))) : [];
         const without = out.map((o) => o.id).join();
         if (without === cell.without) continue;
         cell.without = without;

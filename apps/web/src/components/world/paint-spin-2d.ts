@@ -141,6 +141,57 @@ function grouped(n: number, count: number, from: Int32Array, to: Int32Array): Li
   return { start, end: start.slice(1), to: out };
 }
 
+type Bounds = readonly [x: Float64Array, y: Float64Array, z: Float64Array];
+/** Finds which part goes before which, into `pairFrom` and `pairTo`, and how many each `waits` for. Small on its own, so that it is soon compiled. */
+function pairUp(n: number, gap: number, from: Bounds, to: Bounds, waits: Int32Array): number {
+  const [fx, fy, fz] = from;
+  const [nx, ny, nz] = to;
+  let pairs = 0;
+  for (let i = 0; i < n; i++) {
+    if (pairs + n > pairFrom.length) {
+      const size = Math.max(pairFrom.length * 2, pairs + n);
+      const [a, b] = [new Int32Array(size), new Int32Array(size)];
+      a.set(pairFrom);
+      b.set(pairTo);
+      [pairFrom, pairTo] = [a, b];
+    }
+    const fxi = fx[i]!;
+    const fyi = fy[i]!;
+    const fzi = fz[i]!;
+    const nxi = nx[i]!;
+    const nyi = ny[i]!;
+    const nzi = nz[i]!;
+    for (let j = i + 1; j < n; j++) {
+      // Read no more than it takes: this runs for every two parts of a building.
+      const first = nxi <= fx[j]! + gap || nzi <= fz[j]! + gap || nyi <= fy[j]! + gap;
+      const last = nx[j]! <= fxi + gap || nz[j]! <= fzi + gap || ny[j]! <= fyi + gap;
+      let way = 0;
+      if (first !== last) way = first ? 1 : -1;
+      else if (!first) {
+        // One is set into the other, like glass in a frame: across the thin of the two together, whichever sticks out further is on top.
+        const nxj = nx[j]!;
+        const nyj = ny[j]!;
+        const nzj = nz[j]!;
+        const tx = Math.max(nxi, nxj) - Math.min(fxi, fx[j]!);
+        const ty = Math.max(nyi, nyj) - Math.min(fyi, fy[j]!);
+        const tz = Math.max(nzi, nzj) - Math.min(fzi, fz[j]!);
+        const by = tx <= ty && tx <= tz ? nxj - nxi : ty <= tz ? nyj - nyi : nzj - nzi;
+        way = by > 1e-4 ? 1 : by < -1e-4 ? -1 : 0;
+      }
+      if (way > 0) {
+        pairFrom[pairs] = i;
+        pairTo[pairs++] = j;
+        waits[j]!++;
+      } else if (way < 0) {
+        pairFrom[pairs] = j;
+        pairTo[pairs++] = i;
+        waits[i]!++;
+      }
+    }
+  }
+  return pairs;
+}
+
 /**
  * Compute topological painter's order indices for `items` from viewer side `(sx, sz)`.
  * Uses flat Float64Arrays + binary min-heap for zero tuple garbage and O(N log N) selection.
@@ -176,56 +227,7 @@ function orderIndices(items: readonly Solid[], sx: number, sz: number, gap = 0.0
   }
 
   const waits = new Int32Array(n);
-  let pairs = 0;
-  for (let i = 0; i < n; i++) {
-    if (pairs + n > pairFrom.length) {
-      const size = Math.max(pairFrom.length * 2, pairs + n);
-      const [a, b] = [new Int32Array(size), new Int32Array(size)];
-      a.set(pairFrom);
-      b.set(pairTo);
-      [pairFrom, pairTo] = [a, b];
-    }
-    const fxi = fx[i]!;
-    const fyi = fy[i]!;
-    const fzi = fz[i]!;
-    const nxi = nx[i]!;
-    const nyi = ny[i]!;
-    const nzi = nz[i]!;
-    for (let j = i + 1; j < n; j++) {
-      const fxj = fx[j]!;
-      const fyj = fy[j]!;
-      const fzj = fz[j]!;
-      const nxj = nx[j]!;
-      const nyj = ny[j]!;
-      const nzj = nz[j]!;
-      let first = 0;
-      let last = 0;
-      if (nxi <= fxj + gap) first++;
-      if (nxj <= fxi + gap) last++;
-      if (nyi <= fyj + gap) first++;
-      if (nyj <= fyi + gap) last++;
-      if (nzi <= fzj + gap) first++;
-      if (nzj <= fzi + gap) last++;
-      let way = first && !last ? 1 : last && !first ? -1 : 0;
-      if (!first && !last) {
-        // One is set into the other, like glass in a frame: across the thin of the two together, whichever sticks out further is on top.
-        const tx = (nxi > nxj ? nxi : nxj) - (fxi < fxj ? fxi : fxj);
-        const ty = (nyi > nyj ? nyi : nyj) - (fyi < fyj ? fyi : fyj);
-        const tz = (nzi > nzj ? nzi : nzj) - (fzi < fzj ? fzi : fzj);
-        const by = tx <= ty && tx <= tz ? nxj - nxi : ty <= tz ? nyj - nyi : nzj - nzi;
-        way = by > 1e-4 ? 1 : by < -1e-4 ? -1 : 0;
-      }
-      if (way > 0) {
-        pairFrom[pairs] = i;
-        pairTo[pairs++] = j;
-        waits[j]!++;
-      } else if (way < 0) {
-        pairFrom[pairs] = j;
-        pairTo[pairs++] = i;
-        waits[i]!++;
-      }
-    }
-  }
+  const pairs = pairUp(n, gap, [fx, fy, fz], [nx, ny, nz], waits);
   const after = grouped(n, pairs, pairFrom, pairTo);
 
   const done = new Uint8Array(n);
@@ -235,6 +237,9 @@ function orderIndices(items: readonly Solid[], sx: number, sz: number, gap = 0.0
   /** Three things can each be in front of the next. Such a knot is undone by itself, before anything that waits for it. */
   let ahead: Links | null = null;
   let visit: Uint32Array | null = null;
+  /** Which are in the knot last collected, by its mark. */
+  let member: Uint32Array | null = null;
+  let knotMark = 0;
   let stack: Int32Array | null = null;
   let knotBuf: Int32Array | null = null;
   let stamp = 0;
@@ -245,6 +250,7 @@ function orderIndices(items: readonly Solid[], sx: number, sz: number, gap = 0.0
       for (let a = 0; a < n; a++) first.fill(a, after.start[a]!, after.end[a]!);
       ahead = grouped(n, pairs, after.to, first);
       visit = new Uint32Array(n);
+      member = new Uint32Array(n);
       stack = new Int32Array(n);
       knotBuf = new Int32Array(n);
     }
@@ -254,6 +260,7 @@ function orderIndices(items: readonly Solid[], sx: number, sz: number, gap = 0.0
   const nextStamp = (): number => {
     if (++stamp >= 0xffffff00) {
       visit!.fill(0);
+      member!.fill(0);
       stamp = 1;
     }
     return stamp;
@@ -263,7 +270,8 @@ function orderIndices(items: readonly Solid[], sx: number, sz: number, gap = 0.0
   const collectBefore = (start: number): number => {
     const rev = ensureAhead();
     const mark = nextStamp();
-    const vis = visit!;
+    knotMark = mark;
+    const vis = member!;
     const stk = stack!;
     const out = knotBuf!;
     let sp = 0;
@@ -287,10 +295,12 @@ function orderIndices(items: readonly Solid[], sx: number, sz: number, gap = 0.0
     return len;
   };
 
-  /** Marks all that has to wait for `src`, and gives the mark. */
-  const markAfter = (src: number): number => {
+  /** Marks all that has to wait for `src`, and gives the mark, or 0 as soon as all `size` of the knot turn out to. */
+  const markAfter = (src: number, size: number): number => {
     const mark = nextStamp();
     const vis = visit!;
+    const knot = member!;
+    let left = size;
     const stk = stack!;
     let sp = 0;
     stk[sp++] = src;
@@ -303,9 +313,11 @@ function orderIndices(items: readonly Solid[], sx: number, sz: number, gap = 0.0
         after.to[keep++] = j;
         if (vis[j] === mark) continue;
         vis[j] = mark;
+        if (knot[j] === knotMark) left--;
         stk[sp++] = j;
       }
       after.end[cur] = keep;
+      if (left === 0) return 0;
     }
     return mark;
   };
@@ -315,7 +327,8 @@ function orderIndices(items: readonly Solid[], sx: number, sz: number, gap = 0.0
     const out = knotBuf!;
     for (let tries = 0; tries < 8; tries++) {
       // Snapshot current knot slice? Only if we find an outer candidate, we stop scanning immediately.
-      const mark = markAfter(from);
+      const mark = markAfter(from, knotLen);
+      if (!mark) break;
       const vis = visit!;
       let outer = -1;
       for (let i = 0; i < knotLen; i++) {

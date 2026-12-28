@@ -251,6 +251,8 @@ describe('13-pack structural & doorway walkability gate', () => {
           [1, 0],
           [0, -1],
           [1, -1],
+          // Too large for a street: the arena has ground of its own beyond the last one.
+          [0, -2],
         ],
         archetypes: ['rail-depot', 'courthouse-jail', 'courtyard-mansion', 'stadium-arena', 'clear-span-factory'],
       },

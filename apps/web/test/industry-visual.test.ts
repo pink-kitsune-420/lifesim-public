@@ -69,5 +69,14 @@ describe('Slice 1 visual — facility geometry, stockroom shelves, OpenWorld & i
     const movers = industryMovers(game.world, ow, foundSite!.x, foundSite!.z, 2.5);
     expect(movers.some((m) => m.id.startsWith('ind-pump:'))).toBe(true);
     expect(movers.some((m) => m.id.startsWith('ind-vapor:'))).toBe(true);
+    // Smoke leaves the top of the stack that stands there.
+    const works = ow.chunkAt(foundSite!.x, foundSite!.z).objects.find((o) => o.id.includes(`:industry:${refinery.id}:`))!;
+    const vapor = movers.filter((m) => m.id.startsWith('ind-vapor:'));
+    for (const m of vapor) {
+      expect(m.y).toBeGreaterThan(works.y + works.h - 0.6);
+      expect(Math.hypot(m.x - foundSite!.vent.x, m.z - foundSite!.vent.z)).toBeLessThan(7);
+    }
+    // And is not drawn over somebody inside, whose roof is off.
+    expect(industryMovers(game.world, ow, works.x, works.z, 2.5).some((m) => m.id.includes(foundSite!.id))).toBe(false);
   });
 });

@@ -25,6 +25,7 @@ import { CHUNK_METRES } from '@lifesim/bundled';
 import type { OpenWorld, OutdoorChunk, OutdoorDoor, OutdoorObject } from './open-world';
 import type { Puddle } from './puddles';
 import { turnParts, type PropPart } from './prop-parts';
+import { roofOver } from './station-movers';
 import type { StreetMover } from './street-traffic';
 import { buildWaterProp, manhole, WATER_SIZES, type WaterKind } from './water-props';
 
@@ -412,7 +413,9 @@ const sanMote = (r: number, c: string, glow = false): PropPart => ({
 /** Live aeration bubbles, biogas flare flicker, rune purification motes, and full-cesspit odor wisps. */
 export function sanitationMovers(_world: World, open: OpenWorld, x: number, z: number, seconds: number): StreetMover[] {
   const out: StreetMover[] = [];
+  const mine = roofOver(open, x, z);
   for (const s of open.sanitationNear(x, z, SANITATION_SEEN)) {
+    if (mine?.(s, 2)) continue;
     if (s.kind === 'treatment-works') {
       // Rising aqua-white aeration bubbles over dual basins
       for (let i = 0; i < 4; i++) {
@@ -421,9 +424,9 @@ export function sanitationMovers(_world: World, open: OpenWorld, x: number, z: n
         out.push({
           id: `san-bubble:${s.id}:${i}`,
           model: 'puff:san:bubble',
-          x: s.x - 1.7 + (i % 2) * 1.15 + Math.sin(seconds * 2.1 + i) * 0.18,
-          y: s.y + 1.18 + k * 0.72,
-          z: s.z - 0.95 + Math.floor(i / 2) * 1.2,
+          x: s.vent.x - 0.4 + (i % 2) * 0.8 + Math.sin(seconds * 2.1 + i) * 0.18,
+          y: s.y + 2.2 + k * 0.72,
+          z: s.vent.z - 0.4 + Math.floor(i / 2) * 0.8,
           yawRad: 0,
           w: size,
           d: size,
@@ -437,9 +440,9 @@ export function sanitationMovers(_world: World, open: OpenWorld, x: number, z: n
       out.push({
         id: `san-flare:${s.id}`,
         model: 'puff:san:flare',
-        x: s.x + 2.25,
-        y: s.y + 3.55 + Math.sin(seconds * 8) * 0.08,
-        z: s.z + 0.95,
+        x: s.vent.x,
+        y: s.vent.y + Math.sin(seconds * 8) * 0.04,
+        z: s.vent.z,
         yawRad: 0,
         w: fSize,
         d: fSize,

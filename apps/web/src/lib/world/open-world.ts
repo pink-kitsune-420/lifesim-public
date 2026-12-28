@@ -18,6 +18,7 @@ import { houseLook, usualBook, withHouses, type Book } from './house-scene';
 import type { LadderSpec } from './house-climb';
 import { asPiped, streetWater, waterLook, waterObject, waterStands, type PlumbingSpot, type StreetManhole, type UnderStreet } from './water-scene';
 import { layAirfieldPaving } from './airfield-props';
+import { trueSizes, type BigBuilding, type TrueSize } from './true-sizes';
 import { findPuddles, type Puddle } from './puddles';
 import { fruited, plantPatch, speck, type Left } from './plants';
 import { growing, hashed, shedsAt, lookKey, lookOf, seasonalGround, seasonalParts, type Look } from './seasonal';
@@ -448,6 +449,8 @@ export interface SanitationSpot {
   x: number;
   y: number;
   z: number;
+  /** The top of the pipe that its gas burns off at. */
+  vent: { x: number; y: number; z: number };
 }
 
 export interface WorkshopSite {
@@ -470,6 +473,8 @@ export interface IndustrySite {
   x: number;
   y: number;
   z: number;
+  /** Where its smoke comes out: the top of its stack, or the ridge of its roof. */
+  vent: { x: number; y: number; z: number };
 }
 
 export interface HazardSite {
@@ -1660,7 +1665,22 @@ export function buildOutdoorChunk(
       else if (lm.what === 'runway' || lm.what === 'apron' || lm.what === 'helipad')
         for (const [lx, lz] of layAirfieldPaving(ground, lm.what, x, z, w, d)) put('runway-light', lx, lz, 0.2, 0.2, { solid: false });
       else if (lm.what === 'earth') ground.push(slab(x, z, w, d, 0.0005, ruined ? '#a89f82' : '#a8a97f', 'earth'));
-      else if (lm.what === 'tarmac') ground.push(slab(x, z, w, d, 0.004, '#7f8084', 'asphalt'));
+      else if (lm.what === 'car-park') {
+        // Rows of bays with a lane between, and whoever came by car today.
+        ground.push(slab(x, z, w, d, 0.004, '#6f7175', 'asphalt'));
+        const [rows, cols] = [Math.max(1, Math.floor(d / 17)), Math.floor((w - 4) / 2.7)];
+        for (let r = 0; r < rows; r++)
+          for (const side of [-1, 1]) {
+            const bz = z - d / 2 + ((r + 0.5) * d) / rows + side * 5.6;
+            for (let i = 0; i <= cols; i++) {
+              const bx = x + (i - cols / 2) * 2.7;
+              ground.push({ ...slab(bx, bz, 0.12, 5, 0.012, '#dfe1dd') });
+              if (i < cols && rnd() < 0.2)
+                put('car', bx + 1.35, bz, 1.8, 4.1, { accent: ['#c65f5f', '#4f7ea8', '#e0c15c', '#7fa39a', '#d8dadc'][i % 5] });
+            }
+          }
+        for (const k of [-0.5, 0.5]) put('street-lamp', x + w * k * 0.96, z, 0.3, 0.3);
+      } else if (lm.what === 'tarmac') ground.push(slab(x, z, w, d, 0.004, '#7f8084', 'asphalt'));
       else if (lm.what === 'gravel') ground.push(slab(x, z, w, d, 0.004, '#bdb096', 'earth'));
       else {
         ground.push(slab(x, z, w, d, 0.0215, '#a39b8e', 'setts'));
@@ -2361,7 +2381,7 @@ export function buildOutdoorChunk(
   });
 
   if (chunk.field) {
-    const paved = chunk.landmarks.filter((l) => l.kind === 'paving');
+    const paved = [...chunk.landmarks.filter((l) => l.kind === 'paving'), ...(chunk.halls ?? [])];
     for (let i = 0; i < 210; i++) {
       const [px, py] = [rnd() * 512, rnd() * 512];
       if (paved.some((l) => Math.abs(l.x - px) < l.w! / 2 + 3 && Math.abs(l.y - py) < l.h! / 2 + 3)) continue;
@@ -3657,6 +3677,35 @@ export class OpenWorld implements ChunkStreamer {
         z <= d.area.maxZ + pad,
     );
   }
+  /** The ways from the doors of what stands to the street they open onto: people come and go there. */
+  private doorways(c: OutdoorChunk, objects: readonly OutdoorObject[]): readonly WorldAABB[] {
+    let ways = this.ways.get(objects);
+    if (!ways) {
+      const [ox, oz] = [c.cx * CHUNK_METRES, c.cy * CHUNK_METRES];
+      const map = worldMapChunkDb.getChunk(this.world, c.cx, c.cy);
+      const fronts = [
+        // As the people who live there walk, whatever the house itself is drawn from.
+        ...[...map.plots, ...map.infill].map((b) => {
+          const side = b.front === 'north' ? -1 : 1;
+          return { x: ox + b.x * METRES_PER_UNIT, z: oz + (b.y + (side * b.h) / 2) * METRES_PER_UNIT, side };
+        }),
+        ...objects.flatMap((o) => {
+          if (o.kind !== 'building' || !o.blueprint) return [];
+          const side = o.blueprint.front === 'north' ? -1 : 1;
+          return [{ x: o.x, z: o.z + (side * o.d) / 2, side }];
+        }),
+      ];
+      ways = fronts.map(({ x, z, side }) => {
+        let out = 1.5;
+        while (out < 24 && !c.wayAt(x, z + side * out)) out += 1.5;
+        const to = z + side * (out < 24 ? out : 3);
+        return { minX: x - 1.2, maxX: x + 1.2, minZ: Math.min(z, to), maxZ: Math.max(z, to), baseM: 0, heightM: 0 };
+      });
+      this.ways.set(objects, ways);
+    }
+    return ways;
+  }
+  private readonly ways = new WeakMap<readonly OutdoorObject[], WorldAABB[]>();
   private isLotClear(
     c: OutdoorChunk,
     solids: readonly WorldAABB[],
@@ -3668,6 +3717,8 @@ export class OpenWorld implements ChunkStreamer {
     allowPark = false,
   ): boolean {
     if (!allowPark && this.inOpenGreenArea(c, x, z, Math.max(hw, hd))) return false;
+    // Off the railway, with room to step out of the door.
+    if (c.railCorridor && Math.abs(z - c.railCorridor.z) < hd + 5) return false;
     if (solids.some((s) => s.maxX > x - hw && s.minX < x + hw && s.maxZ > z - hd && s.minZ < z + hd)) return false;
     if (
       objects.some(
@@ -3679,31 +3730,19 @@ export class OpenWorld implements ChunkStreamer {
     ) {
       return false;
     }
+    if (this.doorways(c, objects).some((s) => s.maxX > x - hw && s.minX < x + hw && s.maxZ > z - hd && s.minZ < z + hd)) return false;
     const onChunkDeck = (px: number, pz: number) =>
       !c.deck || c.deck.some((r) => Math.abs(px - r.x) <= r.w / 2 - 0.5 && Math.abs(pz - r.z) <= r.d / 2 - 0.5);
-    if (
-      [
-        [0, 0],
-        [-hw * 0.8, 0],
-        [hw * 0.8, 0],
-        [0, -hd * 0.8],
-        [0, hd * 0.8],
-        [0, hd + 1.2],
-        [-hw * 0.8, -hd * 0.8],
-        [hw * 0.8, -hd * 0.8],
-        [-hw * 0.8, hd * 0.8],
-        [hw * 0.8, hd * 0.8],
-      ].some(([ox, oz]) => {
-        const px = x + ox;
-        const pz = z + oz;
-        if (c.wayAt(px, pz) === 'road') return true;
-        if (inWater(c.water, px, pz, 0.5) && !this.bridged(c, px, pz, 0.5)) return true;
-        if (!onChunkDeck(px, pz)) return true;
-        return false;
-      })
-    ) {
-      return false;
-    }
+    // All of the ground it would stand on, edges and all, and the step before its door.
+    if (c.wayAt(x, z + hd + 1.2) === 'road') return false;
+    const [across, deep] = [Math.max(2, Math.ceil((hw * 2) / 3)), Math.max(2, Math.ceil((hd * 2) / 3))];
+    for (let i = 0; i <= across; i++)
+      for (let k = 0; k <= deep; k++) {
+        const px = x + ((i / across) * 2 - 1) * hw;
+        const pz = z + ((k / deep) * 2 - 1) * hd;
+        if (c.wayAt(px, pz) || !onChunkDeck(px, pz)) return false;
+        if (inWater(c.water, px, pz, 0.5) && !this.bridged(c, px, pz, 0.5)) return false;
+      }
     return true;
   }
   private findWorkLot(
@@ -3759,8 +3798,9 @@ export class OpenWorld implements ChunkStreamer {
     }
     // Second pass: deterministic coarse grid scan across the chunk for the closest lot with a clear front entry yard.
     let best: { x: number; z: number; dist: number } | null = null;
-    for (let gx = ox + 12; gx <= ox + CHUNK_METRES - 12; gx += 8) {
-      for (let gz = oz + 12; gz <= oz + CHUNK_METRES - 12; gz += 8) {
+    const step = w > 12 ? 4 : 8;
+    for (let gx = ox + 12; gx <= ox + CHUNK_METRES - 12; gx += step) {
+      for (let gz = oz + 12; gz <= oz + CHUNK_METRES - 12; gz += step) {
         if (!inChunk(gx, gz)) continue;
         const dist = Math.hypot(gx - anchorX, gz - anchorZ);
         if (best && dist >= best.dist) continue;
@@ -3788,6 +3828,21 @@ export class OpenWorld implements ChunkStreamer {
         if (!inChunk(cx, cz)) continue;
         if (this.isLotClear(c, solids, objects, cx, cz, hw, hd)) return { x: cx, z: cz };
       }
+    }
+    return null;
+  }
+  /** Ground for a large building: the largest of its real sizes that fits, with room for `yard` metres in front of it. */
+  private roomFor(
+    c: OutdoorChunk,
+    solids: readonly WorldAABB[],
+    objects: readonly OutdoorObject[],
+    door: { x: number; z: number },
+    kind: BigBuilding,
+    yard = 0,
+  ): (TrueSize & { x: number; z: number }) | null {
+    for (const size of trueSizes(kind, districtKitOf(this.world, c.district)?.id)) {
+      const lot = this.findWorkLot(c, solids, objects, door.x, door.z, size.w, size.d + yard);
+      if (lot) return { ...size, x: lot.x, z: lot.z - yard / 2 };
     }
     return null;
   }
@@ -3823,8 +3878,8 @@ export class OpenWorld implements ChunkStreamer {
           Math.abs(o.z - yz) < o.d / 2 + yardHd,
       );
     let best: { x: number; z: number; dist: number } | null = null;
-    for (let gx = ox + 14; gx <= ox + CHUNK_METRES - 14; gx += 10) {
-      for (let gz = oz + 14; gz <= oz + CHUNK_METRES - 14; gz += 10) {
+    for (let gx = ox + 14; gx <= ox + CHUNK_METRES - 14; gx += 2.5) {
+      for (let gz = oz + 14; gz <= oz + CHUNK_METRES - 14; gz += 2.5) {
         if (!inChunk(gx, gz) || !railClear(gz)) continue;
         const dist = Math.hypot(gx - anchorX, gz - anchorZ);
         if (best && dist >= best.dist) continue;
@@ -3905,27 +3960,28 @@ export class OpenWorld implements ChunkStreamer {
         nonParkDoors.find((d) => d.placeId === pd.placeId) ??
         nonParkDoors.find((d) => (this.world.places[d.placeId]?.tags ?? []).some((t) => /farm|stable|pasture|market|warehouse/.test(t))) ??
         nonParkDoors[0]!;
-      const lot = this.findWorkLot(c, solids, objects, door.x, door.z, 10.5, 11.5);
+      const lot = this.roomFor(c, solids, objects, door, 'barn', 5);
       if (lot) {
         const bx = lot.x;
-        const bz = lot.z - 2.0;
+        const bz = lot.z;
         const by = c.land?.patch.at(bx, bz) ?? 0;
         const id = `${c.key}:barn:${pd.id}`;
         const grass = pd.pastureQuality >= 70 ? '#4d7c0f' : pd.pastureQuality >= 40 ? '#84a92c' : '#a18842';
+        const [post, gate] = [lot.w / 2 - 0.15, lot.d / 2 + 3.9];
         const paddockParts: PropPart[] = [
-          box(0, 0, 5.75, 10.5, 0.08, 4.0, grass),
-          box(-5.1, 0.08, 7.65, 0.16, 1.05, 0.16, '#6b4226'),
-          box(5.1, 0.08, 7.65, 0.16, 1.05, 0.16, '#6b4226'),
-          box(-5.1, 0.72, 5.75, 0.1, 0.1, 3.8, '#6b4226'),
-          box(5.1, 0.72, 5.75, 0.1, 0.1, 3.8, '#6b4226'),
+          box(0, 0, lot.d / 2 + 2, lot.w, 0.08, 4.0, grass),
+          box(-post, 0.08, gate, 0.16, 1.05, 0.16, '#6b4226'),
+          box(post, 0.08, gate, 0.16, 1.05, 0.16, '#6b4226'),
+          box(-post, 0.72, lot.d / 2 + 2, 0.1, 0.1, 3.8, '#6b4226'),
+          box(post, 0.72, lot.d / 2 + 2, 0.1, 0.1, 3.8, '#6b4226'),
           // Open center gate so players & farmhands walk straight through the paddock into the barn door
-          box(-3.45, 0.72, 7.65, 3.3, 0.1, 0.1, '#6b4226'),
-          box(3.45, 0.72, 7.65, 3.3, 0.1, 0.1, '#6b4226'),
-          cyl(-3.1, 0.08, 5.6, 0.85, 0.65, '#eab308', 0.98),
-          box(3.0, 0.08, 5.8, 1.6, 0.48, 0.64, '#475569'),
-          box(3.0, 0.48, 5.8, 1.4, 0.1, 0.48, '#38bdf8'),
+          box(-(post + 1.8) / 2, 0.72, gate, post - 1.8, 0.1, 0.1, '#6b4226'),
+          box((post + 1.8) / 2, 0.72, gate, post - 1.8, 0.1, 0.1, '#6b4226'),
+          cyl(-post * 0.6, 0.08, lot.d / 2 + 1.85, 1.3, 1.1, '#eab308', 0.98),
+          box(post * 0.6, 0.08, lot.d / 2 + 2.05, 1.6, 0.48, 0.64, '#475569'),
+          box(post * 0.6, 0.48, lot.d / 2 + 2.05, 1.4, 0.1, 0.48, '#38bdf8'),
         ];
-        const built = this.buildWorkBuilding(c, id, bx, bz, by, 'barn', 'barn', pd.name, 10.5, 7.5, 2, paddockParts);
+        const built = this.buildWorkBuilding(c, id, bx, bz, by, 'barn', 'barn', pd.name, lot.w, lot.d, lot.storeys, paddockParts);
         objects = [...objects, built.obj];
         solids = [...solids, ...built.solids];
         barnSpots = [
@@ -4043,7 +4099,7 @@ export class OpenWorld implements ChunkStreamer {
       nonParkDoors.find((d) => this.world.places[d.placeId]?.public) ??
       nonParkDoors[0];
     if (!door) return c;
-    const lot = this.findWorkLot(c, c.solids, c.objects, door.x, door.z, 10.5, 8.5);
+    const lot = this.roomFor(c, c.solids, c.objects, door, 'court', 1);
     if (!lot) return c;
     const jx = lot.x;
     const jz = lot.z;
@@ -4052,12 +4108,12 @@ export class OpenWorld implements ChunkStreamer {
     const theme = JUSTICE_THEMES[era];
     // Era notice pillar & scales placed right beside the courthouse front steps
     const pillarParts: PropPart[] = [
-      box(-2.4, 0, 4.45, 0.56, 2.2, 0.56, theme.primary),
-      box(-2.4, 2.2, 4.45, 0.72, 0.2, 0.72, theme.trim),
-      box(-2.4, 1.3, 4.75, 0.36, 0.5, 0.04, '#fef3c7'),
+      box(-lot.w * 0.4, 0, lot.d / 2 + 0.7, 0.56, 2.2, 0.56, theme.primary),
+      box(-lot.w * 0.4, 2.2, lot.d / 2 + 0.7, 0.72, 0.2, 0.72, theme.trim),
+      box(-lot.w * 0.4, 1.3, lot.d / 2 + 1, 0.36, 0.5, 0.04, '#fef3c7'),
     ];
     const id = `${c.key}:justice:${c.district}`;
-    const built = this.buildWorkBuilding(c, id, jx, jz, jy, 'courthouse', 'courthouse', theme.courtName, 10.5, 7.5, 2, pillarParts);
+    const built = this.buildWorkBuilding(c, id, jx, jz, jy, 'courthouse', 'courthouse', theme.courtName, lot.w, lot.d, lot.storeys, pillarParts);
     const spot: JusticeSpot = { id, era, label: theme.courtName, district: c.district, placeId: door.placeId, x: built.doorX, y: jy, z: built.doorZ };
     return {
       ...c,
@@ -4177,14 +4233,27 @@ export class OpenWorld implements ChunkStreamer {
       c.doors.find((d) => !this.isParkPlace(d.placeId) && this.world.places[d.placeId]?.public) ??
       c.doors.find((d) => !this.isParkPlace(d.placeId));
     if (!door) return c;
-    const lot = this.findWorkLot(c, c.solids, c.objects, door.x, door.z, 9.0, 6.0);
+    const lot = this.roomFor(c, c.solids, c.objects, door, 'sanitation');
     if (!lot) return c;
     const sx = lot.x;
     const sz = lot.z;
     const sy = c.land?.patch.at(sx, sz) ?? 0;
     const id = `${c.key}:san:${site.id}`;
-    const tankParts: PropPart[] = [cyl(3.1, 0, -1.6, 1.35, 2.2, site.era === 'arcane' ? '#67e8f9' : '#64748b', 0.96, site.era === 'arcane')];
-    const built = this.buildWorkBuilding(c, id, sx, sz, sy, 'sanitation', site.kind, site.label, 9.0, 6.0, 1, tankParts);
+    const vent = { x: lot.w * 0.34, z: -lot.d * 0.27, h: 6.4 };
+    const tankParts: PropPart[] = [
+      ...(site.kind === 'treatment-works' ? [cyl(vent.x, 0, vent.z, 0.22, vent.h, '#64748b')] : []),
+      cyl(
+        lot.w * 0.34,
+        0,
+        -lot.d * 0.27,
+        Math.min(3.4, lot.d * 0.24),
+        2.2,
+        site.era === 'arcane' ? '#67e8f9' : '#64748b',
+        0.96,
+        site.era === 'arcane',
+      ),
+    ];
+    const built = this.buildWorkBuilding(c, id, sx, sz, sy, 'sanitation', site.kind, site.label, lot.w, lot.d, 1, tankParts);
     const spot: SanitationSpot = {
       id,
       siteId: site.id,
@@ -4199,6 +4268,7 @@ export class OpenWorld implements ChunkStreamer {
       x: built.doorX,
       y: sy,
       z: built.doorZ,
+      vent: { x: sx + vent.x, y: sy + vent.h, z: sz + vent.z },
     };
     const overflowPuddles = site.overflowing
       ? [
@@ -4226,13 +4296,13 @@ export class OpenWorld implements ChunkStreamer {
     if (!door) return c;
     const era = inferVehicleEra(this.world, c.district);
     const theme = WORKSHOP_THEME[era];
-    const lot = this.findWorkLot(c, c.solids, c.objects, door.x, door.z, 10.5, 7.5);
+    const lot = this.roomFor(c, c.solids, c.objects, door, 'garage');
     if (!lot) return c;
     const wx = lot.x;
     const wz = lot.z;
     const wy = c.land?.patch.at(wx, wz) ?? 0;
     const id = `${c.key}:workshop:${era}`;
-    const built = this.buildWorkBuilding(c, id, wx, wz, wy, 'workshop', era === 'medieval' ? 'smithy' : 'garage', theme.label, 10.5, 7.5, 1);
+    const built = this.buildWorkBuilding(c, id, wx, wz, wy, 'workshop', era === 'medieval' ? 'smithy' : 'garage', theme.label, lot.w, lot.d, 1);
     const ws: WorkshopSite = { id: `${c.key}:ws`, era, label: theme.label, district: c.district, x: built.doorX, y: wy, z: built.doorZ };
     return {
       ...c,
@@ -4252,8 +4322,8 @@ export class OpenWorld implements ChunkStreamer {
 
     const nonParkDoors = c.doors.filter((d) => !this.isParkPlace(d.placeId));
     if (!nonParkDoors.length) return c;
-    const allSolids = [...c.solids];
-    const allObjects = [...c.objects];
+    let allSolids = c.solids;
+    let allObjects = c.objects;
 
     here.forEach((f) => {
       // Anchor beside a non-park work/warehouse/shop door, strictly clear of roads, trees, parks & existing solids.
@@ -4266,26 +4336,24 @@ export class OpenWorld implements ChunkStreamer {
         }) ??
         nonParkDoors.find((d) => this.world.places[d.placeId]?.public) ??
         nonParkDoors[0]!;
-      const bw = f.kind === 'factory' || f.kind === 'warehouse' ? 12.0 : 10.5;
-      const bd = f.kind === 'factory' || f.kind === 'warehouse' ? 9.0 : 7.5;
-      const lot = this.findWorkLot(c, allSolids, allObjects, door.x, door.z, bw, bd);
+      const lot = this.roomFor(c, allSolids, allObjects, door, f.kind === 'factory' ? 'factory' : f.kind === 'warehouse' ? 'warehouse' : 'works');
       if (!lot) return;
+      const { w: bw, d: bd, storeys } = lot;
       const fx = lot.x;
       const fz = lot.z;
       const fy = gAt(fx, fz);
       const id = `${c.key}:industry:${f.id}:${f.era}:${f.status}`;
-      const storeys = f.kind === 'factory' ? 2 : 1;
-      const yardParts: PropPart[] =
-        f.kind === 'factory' || f.kind === 'oil-refinery'
-          ? [cyl(bw * 0.34, 0, -bd * 0.25, 0.85, storeys * 3.1 + 4.8, '#3f3f46', 0.72)]
-          : f.kind === 'warehouse'
-            ? [box(0, 0, bd / 2 + 0.5, bw * 0.65, 0.42, 1.0, '#94a3b8')]
-            : [];
+      const stack = f.kind === 'factory' || f.kind === 'oil-refinery' ? { x: bw * 0.34, z: -bd * 0.25, h: storeys * 3.1 + 4.8 } : null;
+      const yardParts: PropPart[] = stack
+        ? [cyl(stack.x, 0, stack.z, 0.85, stack.h, '#3f3f46', 0.72)]
+        : f.kind === 'warehouse'
+          ? [box(0, 0, bd / 2 + 0.5, bw * 0.65, 0.42, 1.0, '#94a3b8')]
+          : [];
       const built = this.buildWorkBuilding(c, id, fx, fz, fy, 'industry', f.kind, f.name, bw, bd, storeys, yardParts);
       added.push(built.obj);
       addedSolids.push(...built.solids);
-      allObjects.push(built.obj);
-      allSolids.push(...built.solids);
+      allObjects = [...allObjects, built.obj];
+      allSolids = [...allSolids, ...built.solids];
       industrySites.push({
         id: `${c.key}:ind:${f.id}`,
         facilityId: f.id,
@@ -4296,6 +4364,7 @@ export class OpenWorld implements ChunkStreamer {
         x: built.doorX,
         y: fy,
         z: built.doorZ,
+        vent: { x: fx + (stack?.x ?? bw * 0.2), y: fy + (stack?.h ?? storeys * 3.1 + 2.4), z: fz + (stack?.z ?? 0) },
       });
     });
 
@@ -4610,6 +4679,37 @@ export class OpenWorld implements ChunkStreamer {
       launchPads: [...(c.launchPads ?? []), padEntry],
     };
   }
+  /** What is too large for a street and has ground of its own. */
+  private withHalls(c: OutdoorChunk): OutdoorChunk {
+    const halls = worldMapChunkDb.getChunk(this.world, c.cx, c.cy).halls;
+    if (!halls?.length) return c;
+    const built = halls.map((h) => {
+      const [x, z] = [(c.cx * WORLD_CHUNK_SIZE + h.x) * METRES_PER_UNIT, (c.cy * WORLD_CHUNK_SIZE + h.y) * METRES_PER_UNIT];
+      const y = c.land?.patch.at(x, z) ?? 0;
+      return this.buildWorkBuilding(
+        c,
+        `${c.key}:hall:${h.id}`,
+        x,
+        z,
+        y,
+        'civic',
+        h.kind,
+        h.name,
+        h.w * METRES_PER_UNIT,
+        h.h * METRES_PER_UNIT,
+        h.storeys,
+        [],
+        h.archetype,
+      );
+    });
+    const under = (o: OutdoorObject) =>
+      built.some(({ obj: b }) => Math.abs(o.x - b.x) < (o.w + b.w) / 2 + 0.6 && Math.abs(o.z - b.z) < (o.d + b.d) / 2 + 0.6);
+    return {
+      ...c,
+      objects: [...c.objects.filter((o) => !under(o)), ...built.map((b) => b.obj)],
+      solids: [...c.solids, ...built.flatMap((b) => b.solids)],
+    };
+  }
   /**
    * Place walkable Triad iconic landmark archetypes (`city`, `stone-hearth`, `aldermere`)
    * using `findLandmarkLot` so roads, rail corridors, parks, and existing buildings never collide.
@@ -4624,9 +4724,7 @@ export class OpenWorld implements ChunkStreamer {
       category: BuildingCategory;
       placeKind: string;
       archetype: BuildingArchetypeId;
-      w: number;
-      d: number;
-      storeys: number;
+      size: BigBuilding;
       anchorX?: number;
       anchorZ?: number;
     };
@@ -4640,9 +4738,7 @@ export class OpenWorld implements ChunkStreamer {
         category: 'home',
         placeKind: 'mansion',
         archetype: 'courtyard-mansion',
-        w: 16,
-        d: 14,
-        storeys: 2,
+        size: 'mansion',
         anchorX: ox + 52,
         anchorZ: oz + 64,
       });
@@ -4653,24 +4749,9 @@ export class OpenWorld implements ChunkStreamer {
         category: 'venue',
         placeKind: 'casino',
         archetype: 'casino-theatre',
-        w: 15,
-        d: 12,
-        storeys: 2,
+        size: 'theatre',
         anchorX: ox + 136,
         anchorZ: oz + 70,
-      });
-    } else if (d === 'northgate') {
-      specs.push({
-        suffix: 'stadium',
-        label: 'Northgate Arena',
-        category: 'civic',
-        placeKind: 'stadium',
-        archetype: 'stadium-arena',
-        w: 20,
-        d: 17,
-        storeys: 2,
-        anchorX: ox + 96,
-        anchorZ: oz + 128,
       });
     } else if (d === 'eastfield') {
       if (!c.objects.some((o) => o.blueprint?.archetype === 'clear-span-factory')) {
@@ -4680,9 +4761,7 @@ export class OpenWorld implements ChunkStreamer {
           category: 'industry',
           placeKind: 'factory',
           archetype: 'clear-span-factory',
-          w: 15,
-          d: 11,
-          storeys: 2,
+          size: 'factory',
           anchorX: ox + 128,
           anchorZ: oz + 124,
         });
@@ -4695,9 +4774,7 @@ export class OpenWorld implements ChunkStreamer {
           category: 'civic',
           placeKind: 'council-lodge',
           archetype: 'council-lodge',
-          w: 11.5,
-          d: 11.5,
-          storeys: 1,
+          size: 'lodge',
           anchorX: ox + 64,
           anchorZ: oz + 64,
         },
@@ -4707,9 +4784,7 @@ export class OpenWorld implements ChunkStreamer {
           category: 'civic',
           placeKind: 'cavern-entrance',
           archetype: 'cavern-entrance',
-          w: 9.5,
-          d: 7.5,
-          storeys: 1,
+          size: 'cavern',
           anchorX: ox + 148,
           anchorZ: oz + 54,
         },
@@ -4721,9 +4796,7 @@ export class OpenWorld implements ChunkStreamer {
         category: 'civic',
         placeKind: 'watchtower',
         archetype: 'watchtower',
-        w: 7.5,
-        d: 7.5,
-        storeys: 3,
+        size: 'watchtower',
         anchorX: ox + 136,
         anchorZ: oz + 70,
       });
@@ -4734,9 +4807,7 @@ export class OpenWorld implements ChunkStreamer {
         category: 'civic',
         placeKind: 'guildhall',
         archetype: 'guildhall',
-        w: 13,
-        d: 9.5,
-        storeys: 2,
+        size: 'guildhall',
         anchorX: ox + 132,
         anchorZ: oz + 124,
       });
@@ -4746,11 +4817,17 @@ export class OpenWorld implements ChunkStreamer {
     let solids = c.solids;
     let added = false;
     for (const sp of specs) {
-      const lot = this.findLandmarkLot(c, solids, objects, sp.anchorX ?? ox + 96, sp.anchorZ ?? oz + 96, sp.w, sp.d, 2.2);
+      const [ax, az] = [sp.anchorX ?? ox + 96, sp.anchorZ ?? oz + 96];
+      const lot = trueSizes(sp.size, districtKitOf(this.world, d)?.id)
+        .map((size) => () => {
+          const at = this.findLandmarkLot(c, solids, objects, ax, az, size.w, size.d, 2.2);
+          return at && { ...size, ...at };
+        })
+        .reduce<(TrueSize & { x: number; z: number }) | null>((found, look) => found ?? look(), null);
       if (!lot) continue;
       const ly = c.land?.patch.at(lot.x, lot.z) ?? 0;
       const id = `${c.key}:landmark:${sp.suffix}`;
-      const built = this.buildWorkBuilding(c, id, lot.x, lot.z, ly, sp.category, sp.placeKind, sp.label, sp.w, sp.d, sp.storeys, [], sp.archetype);
+      const built = this.buildWorkBuilding(c, id, lot.x, lot.z, ly, sp.category, sp.placeKind, sp.label, lot.w, lot.d, lot.storeys, [], sp.archetype);
       objects = [...objects, built.obj];
       solids = [...solids, ...built.solids];
       added = true;
@@ -4760,7 +4837,17 @@ export class OpenWorld implements ChunkStreamer {
   private asCut(all: OutdoorChunk): OutdoorChunk {
     const { look } = this;
     const whole = this.away.size ? { ...all, ...this.withoutPushed(all) } : all;
-    const c = this.withDistrictLandmarks(
+    const housed = withHouses(
+      this.world,
+      whole,
+      this.houseBook,
+      (o) => (look ? seasonalParts(o.kind, o.id, o.parts, look) : o.parts),
+      this.openedDoors,
+      this.getInteriorMode(),
+      this.insideHouses,
+    );
+    // Whatever is largest chooses its ground first; the smaller buildings fit in round it.
+    const c = this.withHalls(
       this.withBarnsAndCaravans(
         this.withCeremonies(
           this.withJusticeProps(
@@ -4769,21 +4856,7 @@ export class OpenWorld implements ChunkStreamer {
                 this.withSanitationSites(
                   this.withVehicleWorkshops(
                     this.withIndustrySites(
-                      this.withBuildingHazards(
-                        this.withCivicStreets(
-                          this.withLaunchRockets(
-                            withHouses(
-                              this.world,
-                              whole,
-                              this.houseBook,
-                              (o) => (look ? seasonalParts(o.kind, o.id, o.parts, look) : o.parts),
-                              this.openedDoors,
-                              this.getInteriorMode(),
-                              this.insideHouses,
-                            ),
-                          ),
-                        ),
-                      ),
+                      this.withBuildingHazards(this.withCivicStreets(this.withDistrictLandmarks(this.withLaunchRockets(housed)))),
                     ),
                   ),
                 ),

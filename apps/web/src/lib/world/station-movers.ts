@@ -3,7 +3,7 @@ import type { World } from '@lifesim/engine';
 import { BRIGADE_SPRAY_COLOR } from './hazard-props';
 import { WORKSHOP_SPARK_COLOR } from './garage-props';
 import { launchAnim } from './launch-anim.svelte';
-import type { OpenWorld } from './open-world';
+import type { OpenWorld, OutdoorObject } from './open-world';
 import { TURBINE, turbineBlades } from './power-props';
 import type { PropPart } from './prop-parts';
 import { rocketFlightPlumeParts, rocketVehicleParts } from './rocket-props';
@@ -150,12 +150,24 @@ export function stationMovers(world: World, open: OpenWorld, x: number, z: numbe
 const CHIMNEY_SEEN = 95;
 const CHIMNEY_PUFFS = 4;
 const CHIMNEY_LASTS = 14;
+/** The building somebody is in: whether a spot belongs to it. Seen from indoors its roof is off, and what smokes up there with it. */
+export function roofOver(open: OpenWorld, x: number, z: number): ((at: { x: number; z: number }, slack: number) => boolean) | null {
+  const of = (o: OutdoorObject, at: { x: number; z: number }, slack: number) =>
+    Math.abs(at.x - o.x) < o.w / 2 + slack && Math.abs(at.z - o.z) < o.d / 2 + slack;
+  for (const c of open.near(x, z, 1)) {
+    const o = c.objects.find((b) => b.kind === 'building' && of(b, { x, z }, 0));
+    if (o) return (at, slack) => of(o, at, slack);
+  }
+  return null;
+}
 /** Gentle drifting woodsmoke rising from active residential and modular-house chimneys, bending with the wind. */
 export function chimneyMovers(world: World, open: OpenWorld, x: number, z: number, seconds: number): StreetMover[] {
   const out: StreetMover[] = [];
   const wind = Math.min(1.2, windOver(world));
+  const mine = roofOver(open, x, z);
   for (const c of open.near(x, z, CHIMNEY_SEEN)) {
     for (const ch of c.chimneys ?? []) {
+      if (mine?.(ch, 0.5)) continue;
       if (Math.hypot(ch.x - x, ch.z - z) > CHIMNEY_SEEN) continue;
       if (!chimneySmokeActive(world, ch.placeId)) continue;
       const phase = Math.abs(ch.x * 0.13 + ch.z * 0.07) % 1;
@@ -378,8 +390,9 @@ const INDUSTRY_SEEN = 120;
 export function industryMovers(world: World, open: OpenWorld, x: number, z: number, seconds: number): StreetMover[] {
   const out: StreetMover[] = [];
   const wind = Math.min(1.2, windOver(world));
+  const mine = roofOver(open, x, z);
   for (const st of open.industrySitesNear(x, z, INDUSTRY_SEEN)) {
-    if (st.status !== 'active') continue;
+    if (st.status !== 'active' || mine?.(st, 2)) continue;
     const arcane = st.era === 'arcane';
     if (st.kind === 'oil-refinery') {
       // Animated pumpjack nodding head marker + rising distillation vapor/aether mist
@@ -406,9 +419,9 @@ export function industryMovers(world: World, open: OpenWorld, x: number, z: numb
         out.push({
           id: `ind-vapor:${st.id}:${i}`,
           model: `puff:ind:${arcane ? 'aether' : 'steam'}`,
-          x: st.x + 2.05 + k ** 1.3 * (1.2 + 3.2 * wind),
-          y: st.y + 5.9 + k * 4.5,
-          z: st.z - 1.25 + Math.sin(i * 1.8) * k * 0.4,
+          x: st.vent.x + k ** 1.3 * (1.2 + 3.2 * wind),
+          y: st.vent.y + k * 4.5,
+          z: st.vent.z + Math.sin(i * 1.8) * k * 0.4,
           yawRad: 0,
           w: size,
           d: size,
@@ -426,9 +439,9 @@ export function industryMovers(world: World, open: OpenWorld, x: number, z: numb
         out.push({
           id: `ind-kiln:${st.id}:${i}`,
           model: 'puff:ind:kiln',
-          x: st.x + 2.1 + k ** 1.3 * (1.4 + 3.5 * wind),
-          y: st.y + (st.kind === 'sawmill' ? 4.0 : 5.1) + k * 4.2,
-          z: st.z - 1.15 + Math.sin(i * 1.7) * k * 0.35,
+          x: st.vent.x + k ** 1.3 * (1.4 + 3.5 * wind),
+          y: st.vent.y + k * 4.2,
+          z: st.vent.z + Math.sin(i * 1.7) * k * 0.35,
           yawRad: 0,
           w: size,
           d: size,

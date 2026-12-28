@@ -2087,6 +2087,7 @@ export * from './water-lines';
 export * from './place-names';
 export * from './world-map-chunks';
 export * from './airfields';
+export * from './arenas';
 export * from './caves';
 export * from './world-kits';
 export * from './garb';

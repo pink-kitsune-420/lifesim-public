@@ -1463,6 +1463,8 @@ export function inferArchetypeAndMassing(
       };
     }
     case 'stadium-arena': {
+      // A real one has rows upon rows of seats; a little one no more than three steps.
+      const large = Math.min(w, d) >= 40;
       return {
         archetype,
         storeys: 2,
@@ -1480,10 +1482,10 @@ export function inferArchetypeAndMassing(
               w: round2(w),
               d: round2(d),
               baseStorey: 0,
-              storeys: 2,
-              sides: 12,
-              innerRatio: 0.52,
-              tiers: 3,
+              storeys: large ? Math.max(3, s) : 2,
+              sides: large ? 28 : 12,
+              innerRatio: large ? 0.6 : 0.52,
+              tiers: large ? 9 : 3,
               roof: 'open',
               wallStyle: 'curtain',
               openSides: ['s'],
@@ -1675,7 +1677,7 @@ export function inferArchetypeAndMassing(
               kind: 'canopy',
               x: 0,
               z: round2(d / 2 - porticoD / 2),
-              w: round2(Math.min(w, courtW + 1.2)),
+              w: round2(Math.min(w, courtW + 1.2, 13)),
               d: porticoD,
               baseStorey: 0,
               storeys: 1,

@@ -1301,7 +1301,8 @@ export function openTrussParts(opts: {
 }): PropPart[] {
   const { cx, cz, y0, h, w, d, postColor, trussColor } = opts;
   const open = new Set(opts.openSides ?? ['s', 'e', 'w']);
-  const bays = Math.max(2, opts.bays ?? Math.max(2, Math.round(w / 3.4)));
+  // An odd number of bays, so that there is one in the middle to walk in by and never a post.
+  const bays = Math.floor(Math.max(2, opts.bays ?? Math.round(w / 3.4)) / 2) * 2 + 1;
   const tagPart = (p: PropPart): PropPart => {
     if (opts.layer) {
       p.houseLayer = { ...opts.layer, ...(opts.volumeId ? { volumeId: opts.volumeId } : {}) };

@@ -75,6 +75,7 @@
   import { Illustrated2DRenderer } from '../../lib/world/illustrated-2d-renderer';
   import type { ActorBillboardEntry } from '../../lib/world/actor-billboard-2d';
   import { decomposeCutawayLayers } from './cutaway-sort';
+  import { detailDistance } from '../../lib/world/street-scene';
   import { onFloor, orderFrom, paintPartsAt, paintRoomSpun, shadowAt, spinAbout, spun, spunBox, type Spin } from './paint-spin-2d';
   import {
     splayAt,
@@ -1882,7 +1883,7 @@
           // Modular player-built house: per-piece cutaway (Step 4) — keep floor, back/side walls, stairs & ladders 100% solid.
           if (o.houseFall !== undefined) {
             const camDir = spin ? { x: -spin.sin, z: spin.cos } : { x: 0, z: 1 };
-            const nearDist = Math.hypot(o.x - cover.x, o.z - cover.z);
+            const nearDist = detailDistance(o, o.x - cover.x, o.z - cover.z);
             const cutKey = `${Math.round(cover.x * 4)},${Math.round(cover.y * 4)},${Math.round(cover.z * 4)}|${Math.round(camDir.x * 20)},${Math.round(camDir.z * 20)}`;
             let cached = cutCache.get(o);
             if (!cached || cached.key !== cutKey) {

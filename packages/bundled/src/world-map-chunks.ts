@@ -7,6 +7,8 @@ import type { Game, Id, Place, World } from '@lifesim/engine';
 import { hash32 } from '@lifesim/images';
 import { mainStreetName, withNames } from './place-names';
 import { AIRFIELD_KIND, airfieldLayout, airfieldTile, type Tile } from './airfields';
+import { ARENAS, arenaLayout } from './arenas';
+import type { BuildingArchetypeId } from './building-blueprint';
 import { caveId, cavePlace, wildTileOf } from './caves';
 import { countryside, inMountains, type Countryside } from './countryside';
 import { CHUNK_METRES, METRES_PER_UNIT, WORLD_CHUNK_SIZE } from './land';
@@ -131,6 +133,19 @@ export interface ChunkInfillBuilding {
   front: 'south' | 'north';
 }
 
+/** A building too large for a street, on ground of its own. */
+export interface ChunkHall {
+  id: Id;
+  name: string;
+  kind: string;
+  archetype: BuildingArchetypeId;
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+  storeys: number;
+}
+
 export interface WorldMapChunk {
   key: string;
   worldId: string;
@@ -159,6 +174,7 @@ export interface WorldMapChunk {
   curated: boolean;
   /** Laid out for one place in the open, with no streets or blocks. */
   field?: true;
+  halls?: ChunkHall[];
   /** The power station, waterworks or sewage works that stands here. */
   works?: string;
 }
@@ -364,9 +380,12 @@ function settled(p: Place, s: SavedPlot, taken: readonly Slot[]): Slot {
   const gap = (row: number) => (FRONTAGES[row]![0] - s.y) * (s.front === 'south' ? 1 : -1);
   const row = [0, 1, 2].filter((r) => gap(r) > 0).sort((a, b) => gap(a) - gap(b))[0] ?? 0;
   if (isOpen(p)) return parkSlot(row, [...BLOCKS].sort((a, b) => Math.abs(a - s.x) - Math.abs(b - s.x))[0]!);
-  const lmSize = LANDMARK_SIZES[p.kind.toLowerCase()];
+  // As large as it was built, whatever such a place would measure today.
+  const lmSize = LANDMARK_SIZES[p.kind.toLowerCase()] && { w: s.w, h: s.h };
+  // By the line of the pavement: a deep building has its middle further back than a house on the same street.
+  const line = (o: Slot) => o.y + (o.front === 'south' ? o.h / 2 : -o.h / 2);
   function far(o: Slot) {
-    return Math.abs(o.y - slotAt(row, 0, s.front).y) * 4 + Math.abs(o.x - s.x);
+    return Math.abs(line(o) - line(slotAt(row, 0, s.front))) * 4 + Math.abs(o.x - s.x);
   }
   const pool = lmSize ? [...SLOT_ORDER.map(([r, b]) => slotAt(r, BLOCKS[b]!, s.front, lmSize)), ...SLOTS] : SLOTS;
   const near = pool.filter((o) => o.front === s.front).sort((a, b) => far(a) - far(b));
@@ -374,18 +393,18 @@ function settled(p: Place, s: SavedPlot, taken: readonly Slot[]): Slot {
 }
 const parkSlot = (row: number, x: number): Slot => slotAt(row, x, 'south', { w: 84, h: 72 });
 
-/** Oversized landmark plot footprints in map units (`1 u = 0.375 m`) reserved on full blocks without overlapping roads/rail/parks. */
+/** What takes most of a block to itself, in map units: real sizes, as far as the streets leave room for them. */
 const LANDMARK_SIZES: Readonly<Record<string, { w: number; h: number }>> = {
-  stadium: { w: 68, h: 56 },
-  arena: { w: 68, h: 56 },
-  mansion: { w: 56, h: 48 },
-  casino: { w: 52, h: 42 },
-  theatre: { w: 52, h: 42 },
-  theater: { w: 52, h: 42 },
-  courthouse: { w: 52, h: 40 },
-  jail: { w: 50, h: 38 },
-  factory: { w: 54, h: 40 },
-  warehouse: { w: 50, h: 38 },
+  stadium: { w: 88, h: 64 },
+  arena: { w: 88, h: 64 },
+  mansion: { w: 80, h: 60 },
+  casino: { w: 88, h: 64 },
+  theatre: { w: 88, h: 64 },
+  theater: { w: 88, h: 64 },
+  courthouse: { w: 74, h: 50 },
+  jail: { w: 64, h: 46 },
+  factory: { w: 88, h: 60 },
+  warehouse: { w: 84, h: 54 },
 };
 
 const overlaps = (a: { x: number; y: number; w: number; h: number }, b: { x: number; y: number; w: number; h: number }, gap: number) =>
@@ -995,6 +1014,7 @@ export class WorldMapChunkDb {
     }
     for (const p of places) if (layout.fields.has(p.id)) this.buildField(world, layout, p);
     this.buildWorks(world, layout, towns);
+    this.buildArenas(world, layout, towns);
     this.layouts.set(world, { signature: signatureOf(world, worldId, places), plan, grids, nets, layout });
     return layout;
   }
@@ -1100,6 +1120,53 @@ export class WorldMapChunkDb {
                 ? gasLayout(s, was.roads, world)
                 : [...(shore ? [shore] : []), ...worksLayout(s, was.roads, shore?.path)],
           };
+      layout.chunks.set(chunk.key, withNames(builtFrom(world, chunk)));
+    }
+  }
+
+  /** The arenas, each on the nearest free ground with one road going by. What was there before keeps its place. */
+  private buildArenas(world: World, layout: TownLayout, towns: ReadonlySet<string>): void {
+    const { worldId, biome, cities } = layout;
+    for (const site of ARENAS) {
+      const home = cities.get(site.beside);
+      if (!home) continue;
+      const taken = new Set([...layout.chunks.values()].map((c) => `${c.cx}:${c.cy}`));
+      for (const h of Object.values(housesOf(world))) {
+        const b = houseBox(h);
+        taken.add(`${Math.floor(b.cx / CHUNK_METRES)}:${Math.floor(b.cz / CHUNK_METRES)}`);
+      }
+      const wild = wilds(world, worldId, biome, (x, y) => taken.has(`${x}:${y}`));
+      const ground = groundOfTile(world, home.cx);
+      const outer = (cx: number, cy: number) =>
+        buildOuterFrontierChunk(
+          world,
+          worldId,
+          biome,
+          cx,
+          cy,
+          (x, y) => towns.has(`${x}:${y}`) || !!layout.chunks.get(chunkKey(worldId, x, y))?.works,
+          cities,
+        );
+      const at = airfieldTile(home, (cx, cy) => {
+        if (taken.has(`${cx}:${cy}`) || ground?.adrift || groundOfTile(world, cx)?.id !== ground?.id || wild.closed(cx, cy)) return null;
+        if (cy === 0 && biome !== 'generic') return null;
+        return outer(cx, cy).roads.length === 1 ? 0 : null;
+      });
+      if (!at) continue;
+      const was = outer(at.cx, at.cy);
+      const { hall, landmarks } = arenaLayout(site, was.roads[0]!);
+      const chunk: WorldMapChunk = {
+        ...was,
+        title: site.name,
+        kind: 'suburb',
+        nature: undefined,
+        field: true,
+        curated: true,
+        plots: [],
+        infill: [],
+        landmarks,
+        halls: [hall],
+      };
       layout.chunks.set(chunk.key, withNames(builtFrom(world, chunk)));
     }
   }

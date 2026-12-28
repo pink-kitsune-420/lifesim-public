@@ -14,11 +14,13 @@ import {
   type BlueprintRoom,
   type BuildingBlueprint,
   type GroundLand,
+  type BuildingVisualKit,
   type MassingVolume,
   type Surface,
 } from '@lifesim/bundled';
 import type { PlacedProp } from './scene-plan';
 import type { ActivityStation } from './activity-stations';
+import { flat, lonely, RoomSetter, wishesFor, type FurnSpec, type PlacedSet } from './room-sets';
 import { buildPrimitiveHut, primitiveHearthAccents, primitiveRidgePoles } from './era-buildings';
 import { buildFutureBuilding, FUTURE_PLACES, FUTURE_SHOP } from './future-buildings';
 import type { HouseRoomZone } from './house-furnish';
@@ -59,12 +61,12 @@ import {
   type PropKind,
   type PropPart,
 } from './prop-parts';
-import { createRoomOccupancy, findOpenFloorSlots, tryFindWallSlot, type RoomAABB2D } from './room-slot-solver';
+import { createRoomOccupancy, type RoomAABB2D } from './room-slot-solver';
 import { buildWornBuilding } from './ruined-buildings';
 import type { RoomTemplateKind } from './room-themes';
 import { propColorsFor } from './scene-plan';
 import { buildCrystalSpire, buildGrownHouse, buildOutpostDome } from './space-props';
-import { civicStone, isClassical, landmarkParts, porticoOf } from './landmark-fronts';
+import { gateWidth, landmarkParts, porticoOf } from './landmark-fronts';
 import { atWing, farRows, midWing, outward, wingOf, wingRoof } from './wing-fronts';
 import type { WorldAABB } from './world-interfaces';
 
@@ -201,8 +203,13 @@ const capColour = (bp: BuildingBlueprint, vol: MassingVolume): string =>
 function boardAt(bp: BuildingBlueprint, front: number): PropPart[] {
   const [only] = bp.massing.volumes;
   const hangs = bp.massing.volumes.length === 1 && only!.kind === 'rect';
-  // On a round tower no wider than the wall is nearly straight.
-  const w = only!.kind === 'drum' && bp.massing.volumes.length === 1 ? Math.max(3.4, only!.w * 0.4 + 1.6) : bp.footprint.w;
+  // On a round tower no wider than the wall is nearly straight, and between the pillars of an arena's gate.
+  const w =
+    bp.massing.volumes.length > 1 || (only!.kind !== 'drum' && only!.kind !== 'bowl')
+      ? bp.footprint.w
+      : only!.kind === 'drum'
+        ? Math.max(3.4, only!.w * 0.4 + 1.6)
+        : gateWidth(only!) + 1.5;
   return nameBoard({ ...bp, footprint: { ...bp.footprint, w }, category: 'venue', roof: 'flat', placeKind: hangs ? bp.placeKind : 'hall' }).map(
     (p) => ({
       ...p,
@@ -1172,21 +1179,10 @@ function buildComposableNearShell(bp: BuildingBlueprint, named?: { placeId: stri
         (vol.stairKind === 'grand' || stairKind === 'grand') &&
         (vol.role === 'grand-hall' || vol.role === 'keep' || vol.role === 'courtroom')
       ) {
-        const gw = Math.min(2.2, vol.w * 0.28);
-        const run = Math.min(2.8, vol.d * 0.52);
-        const sz0 = vol.z + run / 2;
-        for (let i = 0; i < 10; i++) {
-          const tread = box(
-            vol.x,
-            y0 + (i / 10) * fH,
-            sz0 - ((i + 0.5) / 10) * run,
-            gw,
-            fH / 10,
-            run / 10 + 0.03,
-            shade(bp.trimColor, i % 2 ? -0.05 : 0.05),
-          );
-          tread.houseLayer = { level: baseSt + lv, role: 'stair', volumeId: vid };
-          parts.push(tread);
+        const g = grandStair(vol);
+        for (const p of flightParts(g.x, y0, g.z, g.run, g.w, fH, bp.kit)) {
+          p.houseLayer = { level: baseSt + lv, role: 'stair', volumeId: vid };
+          parts.push(p);
         }
       }
     }
@@ -1258,6 +1254,35 @@ function buildComposableNearShell(bp: BuildingBlueprint, named?: { placeId: stri
     parts.push(stack);
   }
   return turnParts(parts, bp.front === 'north' ? 2 : 0);
+}
+
+/** Where the wide stairs of a hall go up: along its side, out of the way of what the hall is for. */
+function grandStair(vol: MassingVolume): { x: number; z: number; run: number; w: number } {
+  const w = Math.min(2.2, vol.w * 0.28);
+  const run = Math.min(2.8, vol.d * 0.52);
+  const side = vol.mezzanine === 'east' ? 1 : -1;
+  return { x: vol.x + side * (vol.w / 2 - WALL_T - 0.1 - w / 2), z: vol.z + run / 2, run, w };
+}
+/** Ten steps up towards the back, boarded in below, each with a nose on its tread, and a rail on the open side. */
+function flightParts(x: number, y0: number, z0: number, run: number, w: number, fH: number, kit: BuildingVisualKit): PropPart[] {
+  const steps = 10;
+  const treadD = run / steps;
+  const rise = fH / steps;
+  const [wood, dark] = WOODS[propEraForKit(kit)] ?? ['#b98a58', '#8a6238'];
+  const out: PropPart[] = [];
+  for (let i = 0; i < steps; i++) {
+    const z = z0 - (i + 0.5) * treadD;
+    out.push(box(x, y0, z, w - 0.06, (i + 1) * rise - 0.05, treadD, dark));
+    out.push(box(x, y0 + (i + 1) * rise - 0.05, z + 0.03, w, 0.05, treadD + 0.06, wood));
+  }
+  // From post to post.
+  const railX = x + w / 2 - 0.05;
+  for (let i = 0; i < steps; i += 3) {
+    const z = z0 - (i + 0.5) * treadD;
+    out.push(box(railX, y0 + (i + 1) * rise, z, 0.07, 0.92, 0.07, dark));
+    if (i + 3 < steps) out.push(box(railX, y0 + (i + 2.5) * rise + 0.78, z - 1.5 * treadD, 0.05, 0.06, 3 * treadD, wood));
+  }
+  return out;
 }
 
 /** Build the full modular shell (with `houseLayer` metadata on every slab, wall, partition, stair, and roof). */
@@ -1510,19 +1535,9 @@ function nearModularShell(bp: BuildingBlueprint, named?: { placeId: string; labe
 
     // Internal wooden stair flight connecting multi-storey buildings (10 clean treads aligned to stairwell opening)
     if (lv < maxStairLv && stair) {
-      const steps = 10;
-      const treadD = stair.run / steps;
-      const rise = fH / steps;
-      for (let i = 0; i < steps; i++) {
-        const tz = stair.startZ - (i + 0.5) * treadD;
-        const tread = box(stair.cx, y0 + i * rise, tz, stair.w, rise, treadD + 0.03, shade(bp.trimColor, i % 2 ? -0.05 : 0.05));
-        tread.houseLayer = { level: lv, role: 'stair' };
-        parts.push(tread);
-        if (i > 0 && i % 2 === 1) {
-          const support = box(stair.cx, y0, tz, stair.w - 0.1, i * rise, treadD * 0.7, shade(bp.trimColor, -0.22));
-          support.houseLayer = { level: lv, role: 'stair' };
-          parts.push(support);
-        }
+      for (const p of flightParts(stair.cx, y0, stair.startZ, stair.run, stair.w, fH, bp.kit)) {
+        p.houseLayer = { level: lv, role: 'stair' };
+        parts.push(p);
       }
     }
   }
@@ -1580,31 +1595,6 @@ function nearModularShell(bp: BuildingBlueprint, named?: { placeId: string; labe
   }
 
   return turnParts(parts, bp.front === 'north' ? 2 : 0);
-}
-
-interface FurnSpec {
-  id: string;
-  shape:
-    | PropKind
-    | 'pallet-rack'
-    | 'machine-bench'
-    | 'court-bench'
-    | 'cell-bars'
-    | 'pump-unit'
-    | 'detergent-shelf'
-    | 'folding-table'
-    | 'tool-cabinet'
-    | 'tire-rack'
-    | 'service-lift';
-  w: number;
-  d: number;
-  preferWalls?: readonly ('back' | 'left' | 'right' | 'front')[];
-  station?: {
-    label: string;
-    kind: ActivityStation['kind'];
-    furnitureType: ActivityStation['furnitureType'];
-    posture: ActivityStation['posture'];
-  };
 }
 
 export interface ModularDoorSpec {
@@ -1713,9 +1703,14 @@ function specsForBlueprintRoom(rm: BlueprintRoom, bp: BuildingBlueprint): FurnSp
       ];
     }
     return [
-      { id: 'washer-1', shape: 'washer', w: 0.78, d: 0.72, preferWalls: ['back', 'left'] },
-      { id: 'washer-2', shape: 'washer', w: 0.78, d: 0.72, preferWalls: ['back', 'left'] },
-      { id: 'washer-3', shape: 'washer', w: 0.78, d: 0.72, preferWalls: ['back', 'right'] },
+      // As many as fit side by side.
+      ...Array.from({ length: Math.max(3, Math.min(6, Math.floor(rm.rect.w / 1.1))) }, (_, i) => ({
+        id: `washer-${i + 1}`,
+        shape: 'washer' as const,
+        w: 0.78,
+        d: 0.72,
+        preferWalls: ['back', i ? 'right' : 'left'] as const,
+      })),
       { id: 'detergent-shelf', shape: 'detergent-shelf', w: 1.15, d: 0.44, preferWalls: ['right', 'left'] },
       { id: 'waiting-bench', shape: 'bench', w: 1.45, d: 0.48, preferWalls: ['front', 'left'] },
     ];
@@ -1975,6 +1970,163 @@ function specsForBlueprintRoom(rm: BlueprintRoom, bp: BuildingBlueprint): FurnSp
   ];
 }
 
+const WOODS: Partial<Record<PropEra, [string, string]>> = {
+  primitive: ['#7a5433', '#5a3d24'],
+  medieval: ['#8a6440', '#5a3d24'],
+  arcane: ['#57436b', '#3f304f'],
+  scifi: ['#9aa7b4', '#475569'],
+};
+/** Boarded in on three sides, a gate on the fourth, straw on the floor and hay in the corner. */
+function stallParts(w: number, d: number, era: PropEra): PropPart[] {
+  const [wood, dark] = WOODS[era] ?? ['#94693f', '#5f4128'];
+  const out: PropPart[] = [box(0, 0, 0, w - 0.1, 0.05, d - 0.1, '#d8b968')];
+  for (const x of [-1, 1]) {
+    for (const z of [-1, 1]) out.push(box(x * (w / 2 - 0.06), 0, z * (d / 2 - 0.06), 0.12, 1.5, 0.12, dark));
+    for (const y of [0.25, 0.62, 0.99]) out.push(box(x * (w / 2 - 0.06), y, 0, 0.05, 0.3, d - 0.24, wood));
+  }
+  for (const y of [0.35, 0.75, 1.15]) out.push(box(0, y, d / 2 - 0.06, w - 0.24, 0.12, 0.05, wood));
+  out.push(box(-w * 0.26, 0.05, -d / 2 + 0.36, w * 0.4, 0.42, 0.5, '#c9a44c'), box(w * 0.26, 0.05, -d / 2 + 0.32, 0.7, 0.4, 0.4, dark));
+  out.push(box(w * 0.26, 0.4, -d / 2 + 0.32, 0.6, 0.03, 0.3, '#6f9fb8'));
+  return out;
+}
+/** Boards at knee height, a curtain behind and at both sides. */
+function stageParts(w: number, d: number, era: PropEra): PropPart[] {
+  const [wood, dark] = WOODS[era] ?? ['#a9794a', '#4b3324'];
+  const cloth = era === 'scifi' ? '#1e4e6b' : era === 'arcane' ? '#5b2a86' : '#8e2430';
+  const out: PropPart[] = [box(0, 0, 0, w, 0.52, d, dark), box(0, 0.52, 0, w, 0.06, d, wood)];
+  const folds = Math.max(6, Math.round(w / 0.7));
+  for (let i = 0; i < folds; i++)
+    out.push(box(-w / 2 + ((i + 0.5) * w) / folds, 0.58, -d / 2 + 0.1 + (i % 2) * 0.06, w / folds, 2.7, 0.08, shade(cloth, i % 2 ? -0.12 : 0)));
+  for (const x of [-1, 1]) out.push(box(x * (w / 2 - 0.3), 0.58, d * 0.12, 0.5, 2.7, 0.12, shade(cloth, -0.05)));
+  return out;
+}
+/** A long seat with a back to it. */
+function pewParts(w: number, d: number, era: PropEra): PropPart[] {
+  const [wood, dark] = WOODS[era] ?? ['#8d6238', '#5f4128'];
+  const out: PropPart[] = [
+    box(0, 0.4, 0.04, w, 0.05, d * 0.74, shade(wood, 0.16)),
+    // Darker below and open at the seat, with a light rail on top: rows behind each other stay apart to the eye.
+    box(0, 0.52, -d / 2 + 0.05, w, 0.28, 0.04, shade(wood, -0.2)),
+    box(0, 0.8, -d / 2 + 0.05, w + 0.02, 0.09, 0.1, shade(wood, 0.24)),
+  ];
+  for (const x of [-1, 1]) out.push(box(x * (w / 2 - 0.04), 0, 0, 0.07, 0.92, d, dark));
+  if (w > 2.6) out.push(box(0, 0, 0.04, 0.07, 0.4, d * 0.7, dark));
+  return out;
+}
+
+/** A plain table to write at, closed in front, with papers, a book and something to write with. Whoever sits there has it at +z. */
+function writingTableParts(w: number, d: number, era: PropEra): PropPart[] {
+  const [wood, dark] = WOODS[era] ?? ['#8d6238', '#5f4128'];
+  const out: PropPart[] = [box(0, 0.72, 0, w, 0.05, d, wood), box(0, 0.16, -d / 2 + 0.06, w - 0.12, 0.54, 0.04, shade(wood, -0.1))];
+  for (const x of [-1, 1]) for (const z of [-1, 1]) out.push(box(x * (w / 2 - 0.06), 0, z * (d / 2 - 0.06), 0.08, 0.72, 0.08, dark));
+  out.push(box(-w * 0.2, 0.77, 0.03, 0.3, 0.012, 0.22, '#f6f1e2'), box(-w * 0.2 + 0.09, 0.782, 0.06, 0.28, 0.01, 0.2, '#fdfaf0'));
+  if (w > 1) out.push(box(w * 0.24, 0.77, -0.02, 0.24, 0.07, 0.18, '#7a2f35'), box(w * 0.24, 0.84, -0.02, 0.22, 0.05, 0.17, '#2f5568'));
+  out.push(cyl(w * 0.4, 0.77, -d * 0.24, 0.07, 0.1, dark));
+  return out;
+}
+/** Bottles, jars and mugs on shelves, behind whoever serves. */
+function bottleShelfParts(w: number, d: number, era: PropEra): PropPart[] {
+  const [wood, dark] = WOODS[era] ?? ['#8d6238', '#5f4128'];
+  const glass =
+    era === 'medieval' || era === 'primitive'
+      ? ['#b06d49', '#9c7a52', '#c9b48a', '#7d5a3c']
+      : ['#3f7d5a', '#8a4a2c', '#d9b35a', '#5b7fa8', '#e9e2d2'];
+  const out: PropPart[] = [
+    box(0, 0, 0, w, 0.86, d, wood),
+    box(0, 0.86, 0, w + 0.03, 0.05, d + 0.03, dark),
+    box(0, 0.91, -d / 2 + 0.03, w, 1.09, 0.05, shade(wood, -0.18)),
+  ];
+  for (const x of [-1, 1]) out.push(box(x * (w / 2 - 0.03), 0.91, -0.06, 0.06, 1.09, d - 0.12, dark));
+  const n = Math.max(4, Math.round(w / 0.24));
+  for (const [row, y] of [0.91, 1.42].entries()) {
+    if (row) out.push(box(0, y - 0.04, -0.06, w, 0.04, d - 0.12, dark));
+    for (let i = 0; i < n; i++) {
+      const h = 0.18 + (((i * 7 + row * 5) % 5) / 5) * 0.16;
+      out.push(cyl(-w / 2 + ((i + 0.5) * w) / n, y, -0.04, 0.09 + ((i + row) % 3) * 0.02, h, glass[(i * 3 + row) % glass.length]!, 0.7));
+    }
+  }
+  return out;
+}
+const WARES = ['#a65f43', '#c7a55a', '#5f7a6b', '#7b5a7a', '#d8cbb0', '#4f6d86'];
+/** Boxes, pots and folded cloth in a row. */
+const waresOn = (w: number, y: number, z: number, d: number, seed: number): PropPart[] => {
+  const n = Math.max(3, Math.round(w / 0.32));
+  return Array.from({ length: n }, (_, i) => {
+    const x = -w / 2 + ((i + 0.5) * w) / n;
+    const c = WARES[(i * 5 + seed) % WARES.length]!;
+    const k = (i * 3 + seed) % 3;
+    const h = 0.12 + ((i * 7 + seed) % 4) * 0.045;
+    return k === 0 ? cyl(x, y, z, 0.18, h + 0.05, c, 0.8) : box(x, y, z, (w / n) * (k === 1 ? 0.8 : 0.6), h, Math.min(d, 0.3), c);
+  });
+};
+/** Boards on uprights with a shop's wares on them. */
+function wareShelfParts(w: number, d: number, era: PropEra): PropPart[] {
+  const [wood, dark] = WOODS[era] ?? ['#7d5230', '#4f331f'];
+  const out: PropPart[] = [box(0, 0, -d / 2 + 0.03, w, 1.6, 0.05, shade(wood, -0.18))];
+  for (const x of [-1, 1]) out.push(box(x * (w / 2 - 0.03), 0, 0, 0.06, 1.66, d, dark));
+  for (const [i, y] of [0.12, 0.62, 1.12].entries())
+    out.push(box(0, y, 0, w - 0.08, 0.05, d, wood), ...waresOn(w - 0.16, y + 0.05, 0.04, d * 0.7, i));
+  return out;
+}
+/** A table with what is for sale laid out on it. */
+function displayTableParts(w: number, d: number, era: PropEra): PropPart[] {
+  const [wood, dark] = WOODS[era] ?? ['#a9794a', '#6b4730'];
+  const out: PropPart[] = [box(0, 0.74, 0, w, 0.05, d, wood), box(0, 0.2, 0, w - 0.16, 0.04, d - 0.16, wood)];
+  for (const x of [-1, 1]) for (const z of [-1, 1]) out.push(box(x * (w / 2 - 0.05), 0, z * (d / 2 - 0.05), 0.07, 0.74, 0.07, dark));
+  out.push(
+    ...waresOn(w - 0.2, 0.79, -d * 0.22, d * 0.4, 1),
+    ...waresOn(w - 0.2, 0.79, d * 0.22, d * 0.4, 4),
+    ...waresOn(w - 0.4, 0.24, 0, d * 0.5, 2),
+  );
+  return out;
+}
+/** Two stones in their tub, the hopper over them and the shaft that turns them. */
+function millstoneParts(w: number): PropPart[] {
+  return [
+    cyl(0, 0, 0, w, 0.5, '#6f4b2f'),
+    cyl(0, 0.5, 0, w * 0.86, 0.2, '#a8a294'),
+    cyl(0, 0.7, 0, w * 0.82, 0.22, '#8f897c'),
+    ...[-1, 1].map((x) => box(x * w * 0.4, 0.5, 0, 0.1, 1, 0.1, '#5a3d24')),
+    box(0, 1.42, 0, w * 0.9, 0.1, 0.12, '#5a3d24'),
+    box(0, 1.3, 0, w * 0.42, 0.34, w * 0.42, '#94693f'),
+    cyl(0, 0.92, 0, 0.12, 1.7, '#5a3d24'),
+  ];
+}
+/** What is written on in front of a class. */
+function boardParts(w: number, era: PropEra): PropPart[] {
+  const [, dark] = WOODS[era] ?? ['#8d6238', '#5f4128'];
+  const face = era === 'scifi' ? '#164e63' : era === 'primitive' ? '#8a7a66' : '#2f4a3e';
+  return [
+    ...[-1, 1].map((x) => box(x * (w / 2 - 0.1), 0, 0, 0.08, 2, 0.08, dark)),
+    box(0, 0.85, 0, w, 1.15, 0.06, dark),
+    box(0, 0.91, 0.04, w - 0.12, 1.03, 0.02, face, era === 'scifi'),
+    ...[0.32, 0.5, 0.24].map((k, i) => box(-w * 0.12 + (i - 1) * 0.08, 1.7 - i * 0.24, 0.055, w * k, 0.035, 0.01, '#e9ece4')),
+    box(0, 0.85, 0.08, w * 0.7, 0.03, 0.08, dark),
+  ];
+}
+/** A canvas floor with a post at each corner and three ropes round it, open where one steps in. */
+function ringParts(w: number, d: number, era: PropEra): PropPart[] {
+  const [, dark] = WOODS[era] ?? ['#8d6238', '#5f4128'];
+  const out: PropPart[] = [box(0, 0, 0, w, 0.05, d, '#7b2d32'), box(0, 0.05, 0, w - 0.2, 0.02, d - 0.2, '#d9d2c2')];
+  for (const x of [-1, 1]) for (const z of [-1, 1]) out.push(box(x * (w / 2 - 0.12), 0.05, z * (d / 2 - 0.12), 0.12, 1.3, 0.12, dark));
+  for (const y of [0.5, 0.85, 1.2]) {
+    out.push(box(0, y, -d / 2 + 0.12, w - 0.36, 0.035, 0.035, '#f0ead8'));
+    for (const s of [-1, 1]) out.push(box(s * (w / 2 - 0.12), y, 0, 0.035, 0.035, d - 0.36, '#f0ead8'));
+  }
+  return out;
+}
+/** A heavy bag on its stand. */
+function punchBagParts(): PropPart[] {
+  return [
+    box(0, 0, -0.1, 0.76, 0.06, 0.56, '#2c333f'),
+    box(0, 0.06, -0.34, 0.09, 2.04, 0.09, '#2c333f'),
+    box(0, 2.02, -0.14, 0.08, 0.08, 0.48, '#2c333f'),
+    cyl(0, 1.72, 0.06, 0.05, 0.3, '#a7b2bf'),
+    cyl(0, 0.62, 0.06, 0.36, 1.1, '#8c2f2b'),
+    cyl(0, 1.34, 0.06, 0.37, 0.09, '#e9e2d2'),
+  ];
+}
+
 function buildCustomWorkProp(shape: FurnSpec['shape'], w: number, d: number, bp: BuildingBlueprint, roomKind = 'living'): PropPart[] {
   const pal = bp.stylePack;
   const era = propEraForKit(bp.kit);
@@ -2079,7 +2231,7 @@ function buildCustomWorkProp(shape: FurnSpec['shape'], w: number, d: number, bp:
     ];
   }
   if (shape === 'pallet-rack') {
-    if (era === 'primitive' || era === 'medieval') {
+    if (era === 'primitive' || era === 'medieval' || era === 'industrial') {
       return [
         box(-w / 2 + 0.08, 0, 0, 0.14, 1.8, d, '#5a3d24'),
         box(w / 2 - 0.08, 0, 0, 0.14, 1.8, d, '#5a3d24'),
@@ -2109,18 +2261,24 @@ function buildCustomWorkProp(shape: FurnSpec['shape'], w: number, d: number, bp:
       ];
     }
     return [
-      box(0, 0, 0, w, 0.86, d, pal.trimColor),
-      box(0, 0.86, 0, w + 0.04, 0.08, d + 0.04, shade(pal.trimColor, 0.2)),
+      box(0, 0, 0, w, 0.86, d, era === 'modern' ? '#5d6a76' : pal.trimColor),
+      box(0, 0.86, 0, w + 0.04, 0.08, d + 0.04, era === 'modern' ? '#a9794a' : shade(pal.trimColor, 0.2)),
       box(-w * 0.26, 0.94, 0, 0.48, 0.36, 0.4, pal.accentColor),
       cyl(w * 0.26, 0.94, 0, 0.28, 0.42, pal.glowColor, 0.85, era === 'arcane' || era === 'scifi'),
     ];
   }
   if (shape === 'court-bench') {
+    const [wood, dark] = WOODS[era] ?? ['#7d5230', '#4f331f'];
+    const panels = Math.max(2, Math.round(w / 0.85));
     return [
-      box(0, 0, 0, w, 0.16, d, shade(pal.trimColor, -0.2)),
-      box(0, 0.16, 0, w - 0.1, 1.02, d - 0.08, pal.trimColor),
-      box(0, 1.18, 0, w, 0.08, d + 0.06, shade(pal.trimColor, 0.25)),
-      cyl(w * 0.32, 1.26, 0, 0.14, 0.18, pal.accentColor, 0.7),
+      box(0, 0, 0, w, 0.16, d, shade(dark, -0.15)),
+      box(0, 0.16, 0, w - 0.1, 1.02, d - 0.08, wood),
+      ...Array.from({ length: panels }, (_, i) =>
+        box(((i + 0.5) / panels - 0.5) * (w - 0.2), 0.3, d / 2 - 0.03, (w - 0.2) / panels - 0.16, 0.74, 0.03, shade(wood, -0.14)),
+      ),
+      box(0, 1.18, 0, w, 0.08, d + 0.06, dark),
+      cyl(w * 0.32, 1.26, 0, 0.14, 0.05, dark),
+      box(w * 0.32, 1.31, 0, 0.22, 0.08, 0.08, shade(wood, 0.15)),
     ];
   }
   if (shape === 'cell-bars') {
@@ -2148,6 +2306,17 @@ function buildCustomWorkProp(shape: FurnSpec['shape'], w: number, d: number, bp:
       box(0, 1.05, 0, w * 0.55, 0.14, 0.14, era === 'industrial' ? '#c4943a' : '#94a3b8'),
     ];
   }
+  if (shape === 'stall') return stallParts(w, d, era);
+  if (shape === 'stage') return stageParts(w, d, era);
+  if (shape === 'pew') return pewParts(w, d, era);
+  if (shape === 'writing-table') return writingTableParts(w, d, era);
+  if (shape === 'bottle-shelf') return bottleShelfParts(w, d, era);
+  if (shape === 'board') return boardParts(w, era);
+  if (shape === 'display-table') return displayTableParts(w, d, era);
+  if (shape === 'millstone') return millstoneParts(w);
+  if (shape === 'goods-shelf' && era !== 'modern' && era !== 'scifi') return wareShelfParts(w, d, era);
+  if (shape === 'punch-bag') return punchBagParts();
+  if (shape === 'ring') return ringParts(w, d, era);
   return buildProp(shape, w, d, propColorsFor(roomTemplateFor(roomKind), bp.kit === 'modern' ? undefined : bp.kit), hashText(`${bp.id}:${shape}`));
 }
 
@@ -2325,9 +2494,11 @@ export function modularDoorSpecs(o: { id: string; x: number; y: number; z: numbe
  */
 const MODULAR_SURFACE_TOPS: Partial<Record<FurnSpec['shape'], [label: string, y: number, round?: boolean]>> = {
   table: ['Table', 0.755, true],
+  'long-table': ['Table', 0.75],
   'coffee-table': ['Coffee table', 0.42],
   'folding-table': ['Folding table', 0.84],
   desk: ['Desk', 0.75],
+  'writing-table': ['Desk', 0.77],
   nightstand: ['Bedside table', 0.5],
   'kitchen-unit': ['Worktop', 0.91],
   washer: ['Washing machine', 0.92],
@@ -2348,11 +2519,52 @@ const MODULAR_WORK_KINDS = new Set<string>([
   'bed',
   'washer',
   'table',
+  'long-table',
   'desk',
+  'writing-table',
   'cafe-counter',
   'bar-counter',
   'shop-counter',
 ]);
+
+/** Where one can walk out of a room through its walls: the middle of each way, and the floor to keep free before it. */
+function gapsRound(
+  room: { minX: number; maxX: number; minZ: number; maxZ: number },
+  walls: readonly WorldAABB[],
+  y: number,
+): { x: number; z: number; w: number; d: number }[] {
+  const near = walls.filter((s) => !s.ramp && (s.baseM ?? 0) < y && (s.baseM ?? 0) + (s.heightM ?? 3) > y);
+  const out: { x: number; z: number; w: number; d: number }[] = [];
+  const STEP = 0.15;
+  for (const [across, edge, side] of [
+    [true, room.minZ, -1],
+    [true, room.maxZ, 1],
+    [false, room.minX, -1],
+    [false, room.maxX, 1],
+  ] as const) {
+    const [lo, hi] = across ? [room.minX, room.maxX] : [room.minZ, room.maxZ];
+    // Through the thickness of the wall, wherever exactly it stands.
+    const shut = (t: number) =>
+      [-0.1, 0.05, 0.2, 0.35, 0.5].some((k) => {
+        const [x, z] = across ? [t, edge + side * k] : [edge + side * k, t];
+        return near.some((s) => x > s.minX && x < s.maxX && z > s.minZ && z < s.maxZ);
+      });
+    let from: number | null = null;
+    for (let t = lo; t <= hi + STEP; t += STEP) {
+      const open = t <= hi && !shut(t);
+      if (open && from === null) from = t;
+      if (open || from === null) continue;
+      const wide = t - from;
+      // Narrower is a crack, wider is not a wall at all.
+      if (wide > 0.5 && wide < 4.5) {
+        const mid = (from + t) / 2;
+        out.push(across ? { x: mid, z: edge, w: wide, d: 2.4 } : { x: edge, z: mid, w: 2.4, d: wide });
+      }
+      from = null;
+    }
+  }
+  return out;
+}
 
 export function buildModularInterior(bp: BuildingBlueprint, worldX = 0, worldZ = 0, groundY = 0): ModularInteriorResult {
   const parts: PropPart[] = [];
@@ -2367,10 +2579,13 @@ export function buildModularInterior(bp: BuildingBlueprint, worldX = 0, worldZ =
 
   const stair = modularStairSpec(bp);
   const { w: bw, d: bd } = bp.footprint;
+  const walls = isComposableArchetype(bp) ? composableWallSolids({ ...bp, front: 'south' }, 0, 0, 0) : null;
   const TALL_PROP_SHAPES = new Set<string>([
     'fridge',
     'wardrobe',
     'bookcase',
+    'goods-shelf',
+    'court-bench',
     'pallet-rack',
     'shower',
     'stove',
@@ -2380,11 +2595,12 @@ export function buildModularInterior(bp: BuildingBlueprint, worldX = 0, worldZ =
     'tire-rack',
     'detergent-shelf',
     'machine-bench',
-    'kitchen-unit',
-    'sink',
     'clock',
     'cell-bars',
     'pump-unit',
+    'bottle-shelf',
+    'locker',
+    'punch-bag',
   ]);
   const clipToRoom = (
     id: string,
@@ -2445,6 +2661,7 @@ export function buildModularInterior(bp: BuildingBlueprint, worldX = 0, worldZ =
     const roomDoors: { x: number; z: number }[] = [doorPt];
     const doorZones: RoomAABB2D[] = [];
     const windowZones: RoomAABB2D[] = [];
+    const stairZones: RoomAABB2D[] = [];
     const shopfrontZones: RoomAABB2D[] = [];
 
     for (let i = 0; i < bp.doors.length; i++) {
@@ -2488,6 +2705,38 @@ export function buildModularInterior(bp: BuildingBlueprint, worldX = 0, worldZ =
         }
       }
     }
+    // The ways through the walls of a building of several wings are where its walls have gaps.
+    if (walls && rm.shape !== 'circle')
+      for (const way of gapsRound({ minX, maxX, minZ, maxZ }, walls, yOff + 0.5)) {
+        const b = clipToRoom(
+          `way:${way.x}:${way.z}`,
+          way.x - way.w / 2 - 0.1,
+          way.x + way.w / 2 + 0.1,
+          way.z - way.d / 2 - 0.1,
+          way.z + way.d / 2 + 0.1,
+          minX,
+          maxX,
+          minZ,
+          maxZ,
+        );
+        if (b) doorZones.push(b);
+      }
+    // Wide or winding stairs in a wing, with room to step on at the foot and off at the head.
+    for (const [i, s] of (walls ?? []).entries())
+      if (s.ramp && Math.abs((s.baseM ?? 0) - yOff) < 0.3) {
+        const b = clipToRoom(
+          `flight:${i}`,
+          s.minX - 0.15,
+          s.maxX + 0.15,
+          s.minZ - (s.ramp.low ? 0.15 : 0.9),
+          s.maxZ + (s.ramp.low ? 0.15 : 0.9),
+          minX,
+          maxX,
+          minZ,
+          maxZ,
+        );
+        if (b) stairZones.push(b);
+      }
     // Stairwell + landings clearance
     if (stair) {
       const maxStairLv = maxStairStoreyOf(bp);
@@ -2547,11 +2796,6 @@ export function buildModularInterior(bp: BuildingBlueprint, worldX = 0, worldZ =
         maxX,
         minZ,
         maxZ,
-        ...(rm.shape === 'circle' && rm.radius
-          ? { shape: { kind: 'circle' as const, cx: rm.rect.x, cz: rm.rect.z, radius: rm.radius } }
-          : rm.shape === 'polygon' && rm.polygon?.length
-            ? { shape: { kind: 'polygon' as const, points: rm.polygon } }
-            : {}),
       },
       [],
       [],
@@ -2564,78 +2808,36 @@ export function buildModularInterior(bp: BuildingBlueprint, worldX = 0, worldZ =
         id: `${rm.id}:radial-entry`,
         minX: rm.rect.x - 1.15,
         maxX: rm.rect.x + 1.15,
-        minZ: rm.rect.z + rm.radius - 2.2,
-        maxZ: rm.rect.z + rm.radius,
+        // As far as it lies in the square that is furnished.
+        minZ: Math.min(rm.rect.z + rm.radius - 2.2, maxZ - 0.8),
+        maxZ: Math.min(rm.rect.z + rm.radius, maxZ),
       });
     }
-    occ.doorZones.push(...shopfrontZones);
+    const ways = [...occ.doorZones];
+    occ.doorZones.push(...shopfrontZones, ...stairZones);
     // Keep open-air courtyards & arena pitches unobstructed for free movement.
     if (rm.isCourtyard) continue;
-    const specs = specsForBlueprintRoom(rm, bp);
     const layer: NonNullable<PropPart['houseLayer']> = { level: rm.storey, role: 'floor' };
 
-    // Cozy non-solid area rug for living/bedroom/study/hall/lounge rooms
     const rk = rm.kind.toLowerCase();
-    if (
-      rw >= 3.2 &&
-      rd >= 3.0 &&
-      (rk === 'living' || rk === 'bedroom' || rk === 'suite' || rk === 'study' || rk === 'library' || rk === 'hall' || rk === 'lounge')
-    ) {
-      const rug = box(rm.rect.x, yOff + 0.006, rm.rect.z, Math.min(rw * 0.54, 3.4), 0.014, Math.min(rd * 0.5, 2.5), rugColorFor(bp.kit, rm.kind));
+    const spread = (x: number, z: number, w: number, d: number) => {
+      const rug = box(x, yOff + 0.006, z, w, 0.014, d, rugColorFor(bp.kit, rm.kind));
       rug.houseLayer = { level: rm.storey, role: rm.storey === 0 ? 'base' : 'floor' };
       parts.push(rug);
-    }
-
-    const FRONT_ACCESS_SHAPES = new Set<string>([
-      'stove',
-      'sink',
-      'fridge',
-      'bed',
-      'desk',
-      'sofa',
-      'armchair',
-      'tv',
-      'toilet',
-      'shower',
-      'bath',
-      'washer',
-      'dryer',
-      'kitchen-unit',
-      'counter',
-      'bar-counter',
-      'cafe-counter',
-    ]);
-    for (const sp of specs) {
-      const sw = Math.min(sp.w, Math.max(0.45, rw - 0.55));
-      const sd = Math.min(sp.d, Math.max(0.45, rd - 0.55));
-      const extraBlocked = TALL_PROP_SHAPES.has(sp.shape) && windowZones.length ? windowZones : undefined;
-      const slot = tryFindWallSlot(occ, `${rm.id}:${sp.id}`, sw, sd, {
-        ...(sp.preferWalls ? { preferWalls: sp.preferWalls } : {}),
-        wallInset: 0.14,
-        pad: 0.22,
-        ...(rw < 4.8 || rd < 4.8 ? { noFloorFallback: true } : {}),
-        ...(extraBlocked ? { extraBlocked } : {}),
-      });
-      if (!slot) continue;
-      if (slot.aabb.minX < minX + 0.02 || slot.aabb.maxX > maxX - 0.02 || slot.aabb.minZ < minZ + 0.02 || slot.aabb.maxZ > maxZ - 0.02) {
-        continue;
-      }
-      // Reserve front access clearance in front of interactive fixtures so adjacent pieces never crowd them.
-      if (FRONT_ACCESS_SHAPES.has(sp.shape)) {
-        const buf = 0.55;
-        const az =
-          slot.wall === 'back'
-            ? clipToRoom(`front:${sp.id}`, slot.aabb.minX, slot.aabb.maxX, slot.aabb.maxZ, slot.aabb.maxZ + buf, minX, maxX, minZ, maxZ)
-            : slot.wall === 'front'
-              ? clipToRoom(`front:${sp.id}`, slot.aabb.minX, slot.aabb.maxX, slot.aabb.minZ - buf, slot.aabb.minZ, minX, maxX, minZ, maxZ)
-              : slot.wall === 'left'
-                ? clipToRoom(`front:${sp.id}`, slot.aabb.maxX, slot.aabb.maxX + buf, slot.aabb.minZ, slot.aabb.maxZ, minX, maxX, minZ, maxZ)
-                : clipToRoom(`front:${sp.id}`, slot.aabb.minX - buf, slot.aabb.minX, slot.aabb.minZ, slot.aabb.maxZ, minX, maxX, minZ, maxZ);
-        if (az) occ.doorZones.push(az);
-      }
+    };
+    /** Puts one thing down: what is drawn, what is walked into, what is put on it and what is done at it. */
+    const put = (
+      sp: FurnSpec,
+      sw: number,
+      sd: number,
+      slot: { x: number; z: number; yaw: number; aabb: RoomAABB2D },
+      /** Has chairs of its own. */
+      seated: boolean,
+    ) => {
       const isWallMount = sp.shape === 'clock';
       const mountY = isWallMount ? yOff + 1.65 : yOff;
-      placedAABBs.push({ roomId: rm.id, id: sp.id, minX: slot.aabb.minX, maxX: slot.aabb.maxX, minZ: slot.aabb.minZ, maxZ: slot.aabb.maxZ });
+      if (!flat(sp.shape))
+        placedAABBs.push({ roomId: rm.id, id: sp.id, minX: slot.aabb.minX, maxX: slot.aabb.maxX, minZ: slot.aabb.minZ, maxZ: slot.aabb.maxZ });
       const turns = (((Math.round(slot.yaw / (Math.PI / 2)) % 4) + 4) % 4) as 0 | 1 | 2 | 3;
       const raw = buildCustomWorkProp(sp.shape, sw, sd, bp, rm.kind);
       const turned = turnParts(raw, turns);
@@ -2646,16 +2848,18 @@ export function buildModularInterior(bp: BuildingBlueprint, worldX = 0, worldZ =
         parts.push(placed);
       }
       if (!isWallMount) {
+        const seat = sp.shape === 'chair' || sp.shape === 'stool' || flat(sp.shape);
         const wMinX = worldX + (flip ? -slot.aabb.maxX : slot.aabb.minX);
         const wMaxX = worldX + (flip ? -slot.aabb.minX : slot.aabb.maxX);
         const wMinZ = worldZ + (flip ? -slot.aabb.maxZ : slot.aabb.minZ);
         const wMaxZ = worldZ + (flip ? -slot.aabb.minZ : slot.aabb.maxZ);
-        solids.push({ minX: wMinX, maxX: wMaxX, minZ: wMinZ, maxZ: wMaxZ, baseM: groundY + yOff, heightM: Math.max(0.5, topH) });
+        // Chairs are pushed aside.
+        if (!seat) solids.push({ minX: wMinX, maxX: wMaxX, minZ: wMinZ, maxZ: wMaxZ, baseM: groundY + yOff, heightM: Math.max(0.5, topH) });
         const wx = worldX + (flip ? -slot.x : slot.x);
         const wz = worldZ + (flip ? -slot.z : slot.z);
         const top = MODULAR_SURFACE_TOPS[sp.shape];
         if (top) {
-          const isKitchenTable = sp.shape === 'table' && rm.kind.toLowerCase() === 'kitchen';
+          const isKitchenTable = (sp.shape === 'table' || sp.shape === 'long-table') && rk === 'kitchen';
           const label = isKitchenTable ? 'Kitchen table' : top[0];
           const surfW = wMaxX - wMinX;
           const surfD = wMaxZ - wMinZ;
@@ -2677,7 +2881,7 @@ export function buildModularInterior(bp: BuildingBlueprint, worldX = 0, worldZ =
           workProps.push({
             id: `bldg:${bp.id}:${rm.id}:${sp.id}`,
             roomId: rm.id,
-            kind: sp.shape as PropKind,
+            kind: (sp.shape === 'long-table' ? 'table' : sp.shape === 'writing-table' ? 'desk' : sp.shape) as PropKind,
             x: wx,
             y: 0,
             z: wz,
@@ -2685,10 +2889,10 @@ export function buildModularInterior(bp: BuildingBlueprint, worldX = 0, worldZ =
             d: sd,
             h: Math.max(0.5, topH),
             turns: wt,
-            solid: true,
+            solid: !seat,
             parts: [],
           });
-          if (sp.shape === 'table') {
+          if (sp.shape === 'table' && !seated) {
             const seatDist = (wMaxZ - wMinZ) / 2 + 0.34;
             const seatZ = wz + seatDist <= wCz + rd / 2 - 0.2 ? wz + seatDist : wz - seatDist;
             workProps.push({
@@ -2724,6 +2928,40 @@ export function buildModularInterior(bp: BuildingBlueprint, worldX = 0, worldZ =
           yaw: slot.yaw,
         });
       }
+    };
+
+    const wishes = wishesFor({
+      kind: rk,
+      w: rw,
+      d: rd,
+      tags: rm.purposeTags,
+      category: bp.category,
+      archetype: bp.massing.archetype,
+      placeKind: bp.placeKind.toLowerCase(),
+      storeys: bp.storeys,
+      others: bp.rooms.filter((x) => x !== rm && x.storey === rm.storey).map((x) => x.kind.toLowerCase()),
+      alone: bp.category === 'home' && bp.rooms.filter((x) => !x.isCourtyard).length === 1,
+      electric: ['modern', 'scifi'].includes(propEraForKit(bp.kit)),
+      hearth: ['primitive', 'medieval'].includes(propEraForKit(bp.kit)),
+    });
+    // Somewhere to stand in the middle of a home: it is where one comes in and where people meet.
+    if (['home', 'infill'].includes(bp.category) && ['living', 'hall', 'cottage', 'parlour', 'common'].includes(rk) && rw * rd > 24 && rd > 5)
+      occ.doorZones.push({ id: `${rm.id}:middle`, minX: rm.rect.x - 0.5, maxX: rm.rect.x + 0.5, minZ: rm.rect.z - 0.5, maxZ: rm.rect.z + 0.5 });
+    const setter = new RoomSetter(
+      occ,
+      windowZones,
+      (shape) => TALL_PROP_SHAPES.has(shape),
+      ways.map((z) => ({ x: (z.minX + z.maxX) / 2, z: (z.minZ + z.maxZ) / 2 })),
+    );
+    const laid: PlacedSet[] = [];
+    for (const wish of wishes ?? lonely(specsForBlueprintRoom(rm, bp))) laid.push(...setter.grant(wish));
+    let bare = true;
+    for (const { rug } of laid) if (rug) (spread(rug.x, rug.z, rug.w, rug.d), (bare = false));
+    if (bare && rw >= 3.2 && rd >= 3 && ['bedroom', 'suite', 'study', 'library'].includes(rk))
+      spread(rm.rect.x, rm.rect.z, Math.min(rw * 0.54, 3.4), Math.min(rd * 0.5, 2.5));
+    for (const { pieces } of laid) {
+      const seated = pieces.some((p) => p.shape === 'chair');
+      for (const p of pieces) put(p, p.w, p.d, { x: p.at.x, z: p.at.z, yaw: (p.quarter * Math.PI) / 2, aabb: p.box }, seated);
     }
 
     if ((rk === 'living' || rk === 'lounge') && !stations.some((st) => st.roomId === rm.id && st.kind === 'minigame')) {
@@ -2749,9 +2987,6 @@ export function buildModularInterior(bp: BuildingBlueprint, worldX = 0, worldZ =
         });
       }
     }
-
-    // Reserve an open standing spot inside each room for quick sanity check / NPC placement
-    findOpenFloorSlots(occ, 1, 0.28, { pad: 0.06 });
   }
 
   return {
@@ -2991,13 +3226,11 @@ function composableWallSolids(bp: BuildingBlueprint, worldX: number, worldZ: num
       (vol.stairKind === 'grand' || bp.massing.stairKind === 'grand') &&
       (vol.role === 'grand-hall' || vol.role === 'keep' || vol.role === 'courtroom')
     ) {
-      const gw = Math.min(2.2, vol.w * 0.28);
-      const run = Math.min(2.8, vol.d * 0.52);
-      const sz0 = vol.z + run / 2;
+      const { x: gx, z: sz0, run, w: gw } = grandStair(vol);
       const sz1 = sz0 - run;
       solids.push({
-        minX: flip ? worldX - (vol.x + gw / 2) : worldX + (vol.x - gw / 2),
-        maxX: flip ? worldX - (vol.x - gw / 2) : worldX + (vol.x + gw / 2),
+        minX: flip ? worldX - (gx + gw / 2) : worldX + (gx - gw / 2),
+        maxX: flip ? worldX - (gx - gw / 2) : worldX + (gx + gw / 2),
         minZ: flip ? worldZ - sz0 : worldZ + sz1,
         maxZ: flip ? worldZ - sz1 : worldZ + sz0,
         baseM: baseY,

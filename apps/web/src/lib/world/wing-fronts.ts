@@ -57,10 +57,16 @@ function behind(bp: BuildingBlueprint, vol: MassingVolume, side: BlueprintSide, 
 }
 
 function windowsOf(bp: BuildingBlueprint, vol: MassingVolume, doors: readonly BlueprintOpening[]): BlueprintOpening[] {
-  if (BLIND.has(vol.role ?? '') || isBarn(bp)) return [];
+  if (BLIND.has(vol.role ?? '') || isBarn(bp) || (bp.archetype === 'casino-theatre' && vol.role === 'grand-hall')) return [];
   // Behind the walls of a castle there are slits.
   const usual = usualWindow(bp.kit);
-  const one = bp.archetype === 'castle-keep' ? { w: 0.4, h: 1.3, sill: 1.05, apart: 3.2 } : usual;
+  const one =
+    bp.archetype === 'castle-keep'
+      ? { w: 0.4, h: 1.3, sill: 1.05, apart: 3.2 }
+      : // A works hall is lit by few and large ones.
+        vol.role === 'factory' && vol.w >= 16
+        ? { ...usual, w: 2.4, h: Math.max(usual.h, 1.6), apart: 4 }
+        : usual;
   const out: BlueprintOpening[] = [];
   for (let storey = 0; storey < vol.storeys; storey++)
     for (const side of SIDES) {

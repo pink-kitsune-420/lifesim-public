@@ -1237,6 +1237,17 @@ export function renderWorldChunkSvg(
     .join('');
 
   // Ordinary neighbours stay quiet so venues stand out
+  const hallsSvg = (chunk.halls ?? [])
+    .map((h) =>
+      [
+        [1, '#77736c'],
+        [0.8, '#8f8a80'],
+        [0.58, '#4d7a4a'],
+      ]
+        .map(([k, c]) => `<ellipse cx="${h.x}" cy="${h.y}" rx="${(h.w / 2) * (k as number)}" ry="${(h.h / 2) * (k as number)}" fill="${c}"/>`)
+        .join(''),
+    )
+    .join('');
   const infillSvg = chunk.infill
     .map(
       (b) =>
@@ -1255,5 +1266,5 @@ export function renderWorldChunkSvg(
         `<rect x="${S / 2 - 14}" y="41" width="28" height="6" rx="1" fill="#334155" stroke="${chunk.kit === 'arcane' ? '#38bdf8' : '#e2e8f0'}" stroke-width="0.8"/>`
       : '';
 
-  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${S} ${S}">${defs}${bg}${cityBlocks}${landmarksSvg}${roadsSvg}${railSvg}${infillSvg}${plotsSvg}${placeNames}${opts.power ? drawPower(chunk, opts.power) : ''}${opts.water ? drawWater(chunk, opts.water) : ''}${opts.gas ? drawGas(chunk, opts.gas) : ''}${opts.houses?.length ? drawHouses(chunk, opts.houses) : ''}</svg>`;
+  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${S} ${S}">${defs}${bg}${cityBlocks}${landmarksSvg}${roadsSvg}${railSvg}${infillSvg}${hallsSvg}${plotsSvg}${placeNames}${opts.power ? drawPower(chunk, opts.power) : ''}${opts.water ? drawWater(chunk, opts.water) : ''}${opts.gas ? drawGas(chunk, opts.gas) : ''}${opts.houses?.length ? drawHouses(chunk, opts.houses) : ''}</svg>`;
 }

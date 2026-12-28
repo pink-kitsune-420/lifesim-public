@@ -218,6 +218,9 @@ function court(bp: BuildingBlueprint, tier: Tier): PropPart[] {
 
 // --- Stadiums and arenas
 
+/** How wide the way in is between its two pillars. */
+export const gateWidth = (bowl: MassingVolume): number => Math.max(bowl.w, bowl.d) * Math.sin(Math.PI / Math.max(14, bowl.sides ?? 12)) - 0.5;
+
 function stadium(bp: BuildingBlueprint, tier: Tier): PropPart[] {
   const bowl = bp.massing.volumes.find((v) => v.kind === 'bowl');
   if (!bowl) return [];
@@ -235,6 +238,8 @@ function stadium(bp: BuildingBlueprint, tier: Tier): PropPart[] {
   const wall = bowl.wallColor ?? bp.wallColor;
   const stone = shade(wall, 0.08);
   const within = old ? DARK : '#4b6474';
+  /** Rows of arches, one to a storey. */
+  const rows = Math.max(2, Math.round(high / 3.4));
   for (let i = 0; i < n; i++) {
     const a = (i / n) * Math.PI * 2 + Math.PI / 2;
     const [nx, nz] = [Math.cos(a), Math.sin(a)];
@@ -249,20 +254,19 @@ function stadium(bp: BuildingBlueprint, tier: Tier): PropPart[] {
       // Pillars between two rows of arches, a ledge over each.
       out.push(on(-wide / 2, 0, 0.5, high + 0.28, 0.34, stone));
       if (!gate) {
-        const m = Math.max(1, Math.round(wide / 2.6));
+        const m = Math.max(1, Math.round(wide / (rows > 2 ? 4.6 : 2.6)));
         for (let j = 0; j < m; j++) {
           const u = ((j + 0.5) / m - 0.5) * (wide - 0.5);
-          const w = Math.min(1.7, (wide - 0.5) / m - 0.5);
-          for (const [y, h] of [
-            [0.12, Math.min(2.3, high * 0.45)],
-            [high * 0.56, high * 0.26],
-          ] as const) {
+          const w = Math.min(rows > 2 ? 3 : 1.7, (wide - 0.5) / m - 0.5);
+          for (let k = 0; k < rows; k++) {
+            // The ways in at the bottom, lower openings over them.
+            const [y, h] = k ? [(high * (k + 0.12)) / rows, (high * 0.52) / rows] : [0.12, Math.min(2.3, high * 0.45)];
             // prettier-ignore
             out.push(on(u, y, w, h, 0.05, within), { ...on(u, y + h, w, w * 0.22, 0.05, within), top: [w * 0.6, 0.05] });
             if (tier === 'near' && !old) out.push(on(u, y, 0.07, h + w * 0.2, 0.05, '#e8e4da', 0.03), on(u, y + h, w, 0.06, 0.05, '#e8e4da', 0.03));
           }
         }
-        out.push(on(0, high * 0.5, wide, 0.16, 0.16, stone));
+        for (let k = 1; k < rows; k++) out.push(on(0, (high * k) / rows, wide, 0.16, 0.16, stone));
       }
       out.push(on(0, high - 0.12, wide + 0.1, 0.2, 0.24, stone));
       // Cloth in the colours of the house down every other pillar, and a flag over it.
@@ -315,12 +319,23 @@ function stadium(bp: BuildingBlueprint, tier: Tier): PropPart[] {
     // The field: a line across the middle, and a goal at either end or a rail for the horses.
     const [ix, iz] = [rx * (bowl.innerRatio ?? 0.52), rz * (bowl.innerRatio ?? 0.52)];
     if (!old) {
+      // Along the longer way. A large field has real goals, and lines that fit them.
       const y = 0.21;
-      out.push(box(bowl.x, y, bowl.z, 0.08, 0.015, iz * 1.5, '#eef2ea'));
+      const [long, broad, turned] = iz > ix ? [iz, ix, true] : [ix, iz, false];
+      const [half, goal] = broad > 14 ? [3.66, 2.44] : [1.2, 1.7];
+      const post = Math.max(0.09, half * 0.033);
+      const at = (a: number, up: number, b: number, w: number, h: number, d: number, c: string): PropPart =>
+        turned ? box(bowl.x + b, up, bowl.z + a, d, h, w, c) : box(bowl.x + a, up, bowl.z + b, w, h, d, c);
+      const line = (a: number, b: number, w: number, d: number) => out.push(at(a, y, b, w, 0.015, d, '#eef2ea'));
+      const chalk = post * 0.9;
+      line(0, 0, chalk, broad * 1.5);
       for (const k of [-1, 1]) {
-        const x = bowl.x + k * ix * 0.74;
-        for (const s of [-1, 1]) out.push(box(x, y, bowl.z + s * 1.2, 0.09, 1.7, 0.09, '#f5f5f0'));
-        out.push(box(x, y + 1.7, bowl.z, 0.09, 0.09, 2.5, '#f5f5f0'), box(x - k * 0.9, y, bowl.z, 0.07, 0.015, 3.6, '#eef2ea'));
+        const a = k * long * 0.74;
+        for (const s of [-1, 1]) out.push(at(a, y, s * half, post, goal, post, '#f5f5f0'));
+        out.push(at(a, y + goal, 0, post, post, half * 2 + post, '#f5f5f0'));
+        const box16 = half * 1.5;
+        line(a - k * box16 * 0.5, 0, chalk, half * 3);
+        if (broad > 14) for (const s of [-1, 1]) line(a - k * box16 * 0.25, s * half * 1.5, box16 * 0.5, chalk);
       }
     } else {
       out.push(box(bowl.x, 0.2, bowl.z, ix * 1.1, 0.9, 0.08, OAK));
@@ -361,6 +376,12 @@ function theatre(bp: BuildingBlueprint, tier: Tier): PropPart[] {
       if (tier === 'near')
         out.push(box(x, 1.12, front + 0.06, 0.5, 0.07, 0.04, '#3a322c'), box(x + 0.08 * k, 1.5, front + 0.075, 0.2, 0.42, 0.03, shade(c, 0.35)));
     }
+  // Nobody wants daylight in a theatre: its hall has pillars of wall where a house has windows.
+  const plain = shade(hall.wallColor ?? bp.wallColor, 0.07);
+  const tall = hall.storeys * bp.storeyH;
+  const [across, deep] = [Math.max(2, Math.round(hall.w / 4.4)), Math.max(2, Math.round(hall.d / 4.4))];
+  for (let i = 0; i <= across; i++) for (const k of [-1, 1]) out.push(box((i / across - 0.5) * (hall.w - 0.7), FOOT, hall.z + k * (hall.d / 2 + 0.09), 0.7, tall, 0.18, plain)); // prettier-ignore
+  for (let i = 0; i <= deep; i++) for (const k of [-1, 1]) out.push(box(k * (hall.w / 2 + 0.09), FOOT, hall.z + (i / deep - 0.5) * (hall.d - 0.7), 0.18, tall, 0.7, plain)); // prettier-ignore
   out.push(...steps);
   const y = FOOT + hall.storeys * bp.storeyH;
   const rise = Math.min(4.2, hall.w * 0.42);

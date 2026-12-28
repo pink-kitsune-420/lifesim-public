@@ -26,6 +26,8 @@ Each mod also carries its own semver in its definition; breaking data changes sh
 - Some houses have bays over the street and a second gable.
 - Signs are painted the way each world would do it, from carved boards to enamel and gilt, with a picture of the trade, and hang out over the street where people once did that.
 - Streets have kerbs, gutters, paving of their time, and mended patches.
+- Large buildings are as large as they really are, each world in its own way: a town's court, barns, works, theatres and mansions, a village's of hand-raised timber, and an arena with a full-sized pitch, stands all round and a car park.
+- Rooms are furnished the way people use them: the sofa faces the fire or the television with a table between, nightstands stand by the bed, chairs go round tables, and there is room to walk. Every kind of room has its own things: pews in a chapel, long tables in a castle's hall, stones in a mill, desks before a board in a class, racks in a clothes shop, a ring and heavy bags for boxing.
 - Streets, rivers, lakes, seas, woods, hills, parks and bridges have names. Streets have them on posts at the corners, and the map shows them.
 
 ### Fixed
@@ -34,6 +36,12 @@ Each mod also carries its own semver in its definition; breaking data changes sh
 - In the side view a house in front makes way for the whole of what you drive, the horse and the cart too, and not only for you.
 - Doors, windows, storeys, street lamps and kerbs have the size they would have beside a grown person.
 - Houses that face north are no longer turned round twice.
+- Computers stand where people work at them. Courts, schools, libraries and the like have plain tables with paper and books.
+- Stairs indoors look like stairs, with treads and a rail, and no longer stand in the middle of a hall.
+- You no longer begin the day standing in a chair.
+- Wires, chimney smoke and the walls of another wing are no longer drawn across the room you are in, and a town wall in front of you makes way.
+- Smoke from works comes out of their chimney.
+- No barn or workshop stands on the railway.
 - On a computer with slow graphics the 3D, 2.5D and 2D worlds no longer freeze for seconds at a time while clicks and keys wait. The game notices, draws a softer picture and fewer shadows, and leaves itself time to respond. Fast computers see no change, and the High preset keeps its sharpness.
 - You walk and drive at full speed when the picture is slow, instead of in slow motion.
 - Speech bubbles stay up long enough to read on a slow computer, and are still there when you come back to the tab.

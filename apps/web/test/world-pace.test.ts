@@ -21,7 +21,8 @@ import { LooseThings3D } from '../src/lib/world/loose-things-3d';
 import { StreetMovers3D, throwsShadow, withLand } from '../src/lib/world/street-movers-3d';
 import { box, type PropPart } from '../src/lib/world/prop-parts';
 import type { StreetMover } from '../src/lib/world/street-traffic';
-import { overOpenHouse } from '../src/lib/world/street-scene';
+import { strungObject } from '../src/lib/world/power-scene';
+import { canHidePeople, overOpenHouse, wireCrossesHouse } from '../src/lib/world/street-scene';
 
 function createLindenGame(seed = 42) {
   const { content } = loadMods(BUNDLED_MODS, DEFAULT_MODS);
@@ -86,6 +87,34 @@ describe('things along the street', () => {
     expect(overOpenHouse({ kind: 'street-lamp', x: 20, z: 12 }, house)).toBe(false);
     expect(overOpenHouse({ kind: 'gas-meter', x: 2, z: 4.5 }, house)).toBe(true);
     expect(overOpenHouse({ kind: 'gas-meter', x: 2, z: 12 }, house)).toBe(false);
+    // A wire that crosses the house, hung between poles far to either side.
+    expect(overOpenHouse({ kind: 'building', strung: true, x: 24, z: 6, w: 50, d: 0.2 }, house)).toBe(true);
+    expect(overOpenHouse({ kind: 'building', strung: true, x: 44, z: 6, w: 50, d: 0.2 }, house)).toBe(false);
+  });
+});
+
+describe('what makes way for somebody behind it', () => {
+  it('is a house or a town wall, and not a milestone', () => {
+    expect(canHidePeople({ kind: 'building', w: 8, d: 6, h: 5 })).toBe(true);
+    expect(canHidePeople({ kind: 'old-stone', w: 90, d: 1.5, h: 4.4 })).toBe(true);
+    expect(canHidePeople({ kind: 'old-stone', w: 0.2, d: 0.2, h: 0.75 })).toBe(false);
+    expect(canHidePeople({ kind: 'tree', w: 3, d: 3, h: 6 })).toBe(false);
+  });
+});
+
+describe('wires in front of an opened house', () => {
+  const pole = (x: number, z: number) => ({ x, z, y: 0, alongX: true, kind: 'pole' as const });
+  const house = { x: 0, y: 0, z: 0, w: 30, d: 20 };
+  const cam = { x: 0, y: 0.4, z: 0.92 };
+  const wireAt = (z: number) => strungObject('w', { line: 'l', from: 0, to: 1, a: pole(-20, z), b: pole(20, z) });
+  it('come off it where the eye passes them on its way in, however far off they hang', () => {
+    // Seen from low down, a wire 7 m up and 20 m in front is drawn across the floor.
+    expect(wireCrossesHouse(wireAt(20), house, cam)).toBe(true);
+    expect(wireCrossesHouse(wireAt(45), house, cam)).toBe(false);
+    // From straight above it hangs beside the house.
+    expect(wireCrossesHouse(wireAt(20), house, { x: 0, y: 1, z: 0 })).toBe(false);
+    // Behind the house nothing is in the way.
+    expect(wireCrossesHouse(wireAt(-30), house, cam)).toBe(false);
   });
 });
 

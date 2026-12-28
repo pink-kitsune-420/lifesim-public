@@ -73,6 +73,33 @@ describe('interior polish — doors, furniture collision, cutaway layers & face-
     expect(stair.w).toBeGreaterThanOrEqual(1.05);
   });
 
+  it('takes the walls of a wing in front of somebody away, and no others', () => {
+    const wall = (volumeId: string, z: number) => ({
+      ...{ s: 'box' as const, x: 0, y: 0.3, z, w: 3.6, h: 2.8, d: 0.2, c: '#888888' },
+      houseLayer: { level: 0, role: 'wall' as const, ext: true, volumeId, outNx: 0, outNz: -1 },
+    });
+    const chapel = {
+      ...{ x: 0, y: 0, z: 0, w: 14, d: 20, h: 8, houseFall: 0, parts: [wall('nave', -9.4), wall('tower', 5.7), wall('annex', -9.4)] },
+      blueprint: {
+        storeyH: 2.8,
+        massing: {
+          volumes: [
+            { id: 'nave', kind: 'rect', x: 0, z: -2, w: 13, d: 15 },
+            { id: 'tower', kind: 'rect', x: 0, z: 7.5, w: 4, d: 4 },
+            { id: 'annex', kind: 'rect', x: -6, z: -9, w: 2, d: 2 },
+          ],
+        },
+      },
+    };
+    const kept = (x: number, z: number) => {
+      const cut = splitHouseCut(chapel, { x, y: 0.3, z }, { x: 0, z: 1 })!;
+      return [...cut.behind, ...cut.front].map((p) => p.houseLayer!.volumeId);
+    };
+    expect(kept(0, 3)).toEqual(['nave', 'annex']);
+    // From the tower itself its back wall is behind them, and stays.
+    expect(kept(0, 7.5)).toContain('tower');
+  });
+
   it('tags cutaway upper-floor slabs, rugs, stairs, and interiors with storey/isRug metadata', () => {
     const game = Game.create(city, 'city.new-in-town', { seed: 3, player });
     const c = new WorldController(game);

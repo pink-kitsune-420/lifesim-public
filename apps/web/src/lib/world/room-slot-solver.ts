@@ -399,6 +399,59 @@ export function findOverlappingPairs(aabbs: readonly RoomAABB2D[], eps = 0.005):
   return hits;
 }
 
+/** The floor somebody this wide can walk to from these doors, on a coarse grid: `at` a spot, or right `beside` a thing. */
+export function floodFromDoors(
+  b: RoomBounds2D,
+  obstacles: readonly RoomAABB2D[],
+  doors: readonly { x: number; z: number }[],
+  width: number,
+  step = 0.35,
+): { at: (x: number, z: number) => boolean; beside: (o: RoomAABB2D) => boolean } {
+  const nx = Math.max(1, Math.floor((b.maxX - b.minX) / step));
+  const nz = Math.max(1, Math.floor((b.maxZ - b.minZ) / step));
+  const ix = (x: number) => Math.max(0, Math.min(nx - 1, Math.floor((x - b.minX) / step)));
+  const iz = (z: number) => Math.max(0, Math.min(nz - 1, Math.floor((z - b.minZ) / step)));
+  // 1: something stands there. 2: walked to.
+  const cells = new Uint8Array(nx * nz);
+  const h = width / 2;
+  for (const o of obstacles)
+    for (let j = iz(o.minZ - h); j <= iz(o.maxZ + h); j++) {
+      const z = b.minZ + (j + 0.5) * step;
+      if (z + h <= o.minZ || z - h >= o.maxZ) continue;
+      for (let i = ix(o.minX - h); i <= ix(o.maxX + h); i++) {
+        const x = b.minX + (i + 0.5) * step;
+        if (x + h > o.minX && x - h < o.maxX) cells[j * nx + i] = 1;
+      }
+    }
+  const queue: number[] = [];
+  const go = (i: number, j: number) => {
+    if (i < 0 || i >= nx || j < 0 || j >= nz || cells[j * nx + i]) return;
+    cells[j * nx + i] = 2;
+    queue.push(j * nx + i);
+  };
+  for (const d of doors) go(ix(d.x), iz(d.z));
+  while (queue.length) {
+    const k = queue.pop()!;
+    const [i, j] = [k % nx, Math.floor(k / nx)];
+    go(i + 1, j);
+    go(i - 1, j);
+    go(i, j + 1);
+    go(i, j - 1);
+  }
+  const near = (x0: number, x1: number, z0: number, z1: number) => {
+    // Cells whose middle lies within.
+    const first = (t: number, lo: number) => Math.max(0, Math.ceil((t - lo) / step - 0.5));
+    const last = (t: number, lo: number, n: number) => Math.min(n - 1, Math.floor((t - lo) / step - 0.5));
+    for (let j = first(z0, b.minZ); j <= last(z1, b.minZ, nz); j++)
+      for (let i = first(x0, b.minX); i <= last(x1, b.minX, nx); i++) if (cells[j * nx + i] === 2) return true;
+    return false;
+  };
+  return {
+    at: (x, z) => near(x - 0.6, x + 0.6, z - 0.6, z + 0.6),
+    beside: (o) => near(o.minX - 0.65, o.maxX + 0.65, o.minZ - 0.65, o.maxZ + 0.65),
+  };
+}
+
 /**
  * Coarse grid BFS reachability check verifying that an unobstructed walking path exists
  * from at least one doorway to the floor cell adjacent to `target`.

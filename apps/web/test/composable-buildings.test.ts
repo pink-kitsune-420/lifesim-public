@@ -236,6 +236,8 @@ describe('v0.11 M1 — Composable Modular Building Engine & Triad Archetypes', (
           [1, 0],
           [0, -1],
           [1, -1],
+          // Too large for a street: the arena has ground of its own beyond the last one.
+          [0, -2],
         ],
         expectedArchetypes: ['courtyard-mansion', 'casino-theatre', 'stadium-arena', 'clear-span-factory'],
       },
