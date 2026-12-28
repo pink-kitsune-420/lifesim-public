@@ -15,7 +15,7 @@ import {
 import type { Game } from '@lifesim/engine';
 import type { OpenWorld, OutdoorObject } from './open-world';
 import { box } from './prop-parts';
-import { boxesFor, bump, drawn, farFrom, rolling, rounds, stands, touching, type Body } from './shove';
+import { boxesFor, bump, canShift, drawn, farFrom, holdsBack, holdsRound, paceOf, rolling, rounds, stands, touching, type Body } from './shove';
 import { CARGO_PREFIX, ROVER_PREFIX, type LooseThing } from './street-things';
 import type { StreetMover } from './street-traffic';
 import type { RideSpec, RideState } from './vehicles';
@@ -67,6 +67,11 @@ interface Hold {
   id: string;
   end: 1 | -1;
   speed: number;
+}
+/** What somebody can push and pull with, in newtons. */
+export interface Force {
+  push: number;
+  pull: number;
 }
 /** What is hitched up behind, by which end, and to what. */
 interface Tow {
@@ -298,7 +303,7 @@ export class Shoving {
   // By hand.
 
   /** What somebody at (x, z) could take hold of, and at which end. */
-  inReach(x: number, z: number): { id: string; label: string; end: 1 | -1; x: number; z: number; kilos: number } | null {
+  inReach(x: number, z: number): { id: string; label: string; end: 1 | -1; x: number; z: number; need: number; braked: boolean } | null {
     const all = this.near(x, z).flatMap((b) => {
       if (!b.thing) return [];
       const [s, c] = [Math.sin(b.yaw), Math.cos(b.yaw)];
@@ -306,9 +311,29 @@ export class Shoving {
       const gap = Math.abs(along) - b.d / 2;
       if (Math.abs(side) > b.w / 2 + 0.15 || gap < 0 || gap > 1) return [];
       const end: 1 | -1 = along > 0 ? 1 : -1;
-      return [{ gap, id: b.id, label: b.thing.label, end, x: b.x + (s * end * b.d) / 2, z: b.z + (c * end * b.d) / 2, kilos: b.mass }];
+      return [
+        {
+          gap,
+          id: b.id,
+          label: b.thing.label,
+          end,
+          x: b.x + (s * end * b.d) / 2,
+          z: b.z + (c * end * b.d) / 2,
+          need: this.need(b),
+          braked: b.id.startsWith(STREET_CAR),
+        },
+      ];
     });
     return all.sort((a, b) => a.gap - b.gap)[0] ?? null;
+  }
+  /** What it takes to move it: other people's cars stand with their brakes on, and nobody has the key. */
+  private need(b: Known): number {
+    return holdsBack(b.mass, b.id.startsWith(STREET_CAR) ? 'braked' : LOOSE_WHEELS.has(b.thing?.spec?.mode ?? b.id) ? 'rims' : 'tyres');
+  }
+  /** How much of their strength what they hold takes, 0 to 1 and over. */
+  strain(force: Force): number {
+    const m = this.hold && this.moving.get(this.hold.id);
+    return m ? this.need(m) / Math.max(1, force.push) : 0;
   }
   take(id: string, end: 1 | -1, at: { x: number; z: number }): boolean {
     const b = this.near(at.x, at.z).find((q) => q.id === id);
@@ -320,19 +345,32 @@ export class Shoving {
   letGo(): void {
     const m = this.hold && this.moving.get(this.hold.id);
     if (m && this.hold) Object.assign(m, { vx: Math.sin(m.yaw) * this.hold.speed * 0.6, vz: Math.cos(m.yaw) * this.hold.speed * 0.6 });
+    if (m?.id.startsWith(STREET_CAR)) Object.assign(m, { vx: 0, vz: 0 });
     this.hold = null;
   }
   /** Where the hands are, which way they face, and how fast they go: after leaning (x, z) into it for a moment. */
-  heave(dt: number, x: number, z: number): { x: number; z: number; yawRad: number; speed: number; moved: boolean } | null {
+  heave(dt: number, x: number, z: number, force: Force): { x: number; z: number; yawRad: number; speed: number; moved: boolean } | null {
     const { hold } = this;
     const m = hold && this.moving.get(hold.id);
     if (!hold || !m) return null;
     const [s, c] = [Math.sin(m.yaw), Math.cos(m.yaw)];
     const long = hold.end * (m.d / 2 + GRIP);
-    const most = Math.max(0.6, Math.min(1.35, 1100 / m.mass));
+    const loose = LOOSE_WHEELS.has(m.thing.spec?.mode ?? m.id);
+    const need = this.need(m);
     const [along, across] = [x * s + z * c, x * c - z * s];
-    hold.speed += Math.max(-2.4 * dt, Math.min(2.4 * dt, along * most - hold.speed));
-    const [go, turn] = [hold.speed * dt, ((across * most * 0.9) / long) * dt];
+    // Between the shafts they lean into it going forward; otherwise away from them is pushing and toward them is pulling.
+    const might = (loose && hold.end > 0 ? along > 0 : along * hold.end < 0) ? force.push : force.pull;
+    const most = paceOf(might, need);
+    // Something heavy takes a while to get going, and to stop.
+    const gains = Math.min(2.4, Math.max(0.12, (might - need) / m.mass));
+    const want = along * most;
+    const slows = Math.abs(want) < Math.abs(hold.speed) || want * hold.speed < 0;
+    const by = (slows ? Math.min(2.4, gains + need / m.mass + 0.4) : gains) * dt;
+    hold.speed += Math.max(-by, Math.min(by, want - hold.speed));
+    // Two wheels swing round on the spot, and so does anything for whoever is strong enough. A car has to be steered.
+    const swings = loose || m.mass < 200 || canShift(might, holdsRound(m.mass));
+    const go = hold.speed * dt;
+    const turn = swings ? ((across * most * 0.9) / long) * dt : (across * hold.speed * dt) / m.d;
     const hands = (p: Pose) => ({ x: p.x + Math.sin(p.yaw) * long, z: p.z + Math.cos(p.yaw) * long });
     const deep = (p: Pose) => this.near(m.x, m.z, m.id).reduce((n, o) => Math.max(n, touching({ ...m, ...p }, o)?.depth ?? 0), 0);
     const now = deep(m);
@@ -348,7 +386,7 @@ export class Shoving {
     if (to) Object.assign(m, to);
     else hold.speed = 0;
     // Between the shafts one walks ahead of a cart; anything else is pushed or dragged facing it.
-    const shafts = hold.end > 0 && LOOSE_WHEELS.has(m.thing.spec?.mode ?? m.id);
+    const shafts = hold.end > 0 && loose;
     const yawRad = shafts || hold.end < 0 ? m.yaw : m.yaw + Math.PI;
     return { ...hands(m), yawRad, speed: to ? Math.max(Math.abs(hold.speed), Math.abs(turn * long) / dt) : 0, moved: !!to };
   }

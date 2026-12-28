@@ -128,3 +128,15 @@ export function drawn(b: Box, x: number, z: number, off: number): { x: number; z
   const far = Math.abs(off);
   return { x: x - Math.sin(yaw) * far, z: z - Math.cos(yaw) * far, yaw: back ? yaw + Math.PI : yaw };
 }
+
+// By hand.
+
+const G = 9.81;
+/** What it takes to keep something moving, in newtons: tyres on asphalt, iron rims on cobbles, or wheels that are locked. */
+export const holdsBack = (mass: number, wheels: 'tyres' | 'rims' | 'braked'): number => mass * G * { tyres: 0.018, rims: 0.035, braked: 0.3 }[wheels];
+/** What it takes to shove it round where it stands, tyres scrubbing. */
+export const holdsRound = (mass: number): number => mass * G * 0.5;
+/** Getting it going takes a little more than keeping it going. */
+export const canShift = (force: number, need: number): boolean => force > need * 1.1;
+/** How fast somebody walks with their weight against it: the more of their strength it takes, the slower. */
+export const paceOf = (force: number, need: number): number => (canShift(force, need) ? 1.4 * (1 - (need / force) ** 1.5) : 0);

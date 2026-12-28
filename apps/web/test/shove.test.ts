@@ -17,6 +17,7 @@ import {
   spotId,
   stripsOf,
   trafficOf,
+  settleStreet,
   vehiclesOf,
   worldMapChunkDb,
   CHUNK_METRES,
@@ -307,11 +308,14 @@ describe('by hand', () => {
     };
     walk(5, 1);
     const pushed = along(ctrl.getShoving().body('v0')!);
-    expect(pushed).toBeGreaterThan(2);
+    // It weighs more than a ton: it goes, but slowly.
+    expect(pushed).toBeGreaterThan(1);
+    expect(pushed).toBeLessThan(3);
     // Still behind it, hands on the boot.
     expect(along(ctrl.getPlayer())).toBeCloseTo(pushed - car.d / 2 - 0.42, 1);
     expect(ctrl.getPlayer().locomotion).toBe('walk');
-    walk(4, -1);
+    // It has to be stopped first, and pulling is harder than pushing.
+    walk(8, -1);
     expect(along(ctrl.getShoving().body('v0')!)).toBeLessThan(pushed - 1);
     ctrl.getShoving().letGo();
     for (let i = 0; i < 180; i++) ctrl.step(1 / 60, {});
@@ -324,6 +328,76 @@ describe('by hand', () => {
     const side = on(0.4, 1.6);
     ctrl.goTo(side.x, side.z);
     expect(shoving.inReach(side.x, side.z)).toBeNull();
+  });
+
+  const parked = () => {
+    const s = street(() => []);
+    const cars = [...s.open.parkedCars(s.ctrl.getPlayer().x, s.ctrl.getPlayer().z, 60)];
+    // The end of one with room to stand behind it.
+    const spot = cars.flatMap((o) => [-1, 1].map((e) => ({ x: o.x + (Math.sin(s.yaw) * e * (Math.max(o.w, o.d) + 0.9)) / 2, z: o.z + (Math.cos(s.yaw) * e * (Math.max(o.w, o.d) + 0.9)) / 2, e }))); // prettier-ignore
+    const at = spot.find((q) => {
+      s.ctrl.goTo(q.x, q.z);
+      const p = s.ctrl.getPlayer();
+      return s.shoving.inReach(p.x, p.z)?.id.startsWith('street:');
+    })!;
+    const offer = () => interactablesNear(s.game, s.ctrl).find((i) => i.kind === 'shove');
+    const look = (visual: object) => s.game.setFlag(s.me, 'visualLook', visual as never);
+    return { ...s, at, offer, look };
+  };
+
+  it('somebody else’s parked car has its brakes on: no human moves it, but a giant drags it away', () => {
+    const { ctrl, at, offer, look, shoving, yaw } = parked();
+    expect(offer()!.blocked).toMatch(/brakes on.*times your strength/);
+    expect(ctrl.takeHold()).toBe(false);
+    look({ muscleTonePct: '100', buildPct: '132', heightPct: '118', shoulderPct: '126' });
+    expect(offer()!.blocked).toMatch(/brakes on/);
+    look({ speciesModel: 'giant', muscleTonePct: '100', buildPct: '120' });
+    expect(offer()!.blocked).toBeNull();
+    expect(ctrl.takeHold()).toBe(true);
+    const id = shoving.hold!.id;
+    const from = { ...shoving.body(id)! };
+    // Away from the row it stands in, whichever way that is.
+    for (let i = 0; i < 180; i++) ctrl.step(1 / 60, { moveX: Math.sin(yaw) * at.e, moveZ: Math.cos(yaw) * at.e });
+    const now = shoving.body(id)!;
+    expect(Math.hypot(now.x - from.x, now.z - from.z)).toBeGreaterThan(0.4);
+  });
+
+  it('a harpy can’t move a car of her own, a human can, and it is steered, not swung round', () => {
+    const { ctrl, thing, on, game, me, shoving } = street((at) => [{ spot: at(0) }]);
+    const car = thing('v0')!;
+    const behind = on(-car.d / 2 - 0.5);
+    ctrl.goTo(behind.x, behind.z);
+    const offer = () => interactablesNear(game, ctrl).find((i) => i.kind === 'shove')!;
+    game.setFlag(me, 'visualLook', { speciesModel: 'harpy-avian' });
+    expect(offer().blocked).toMatch(/Too heavy/);
+    expect(ctrl.takeHold()).toBe(false);
+    game.setFlag(me, 'visualLook', {});
+    expect(offer().blocked).toBeNull();
+    expect(ctrl.takeHold()).toBe(true);
+    const yaw = shoving.body('v0')!.yaw;
+    const [x, z] = [Math.cos(yaw), -Math.sin(yaw)];
+    // Only sideways: it stays as it is.
+    for (let i = 0; i < 120; i++) ctrl.step(1 / 60, { moveX: x, moveZ: z });
+    expect(shoving.body('v0')!.yaw).toBeCloseTo(yaw, 3);
+    for (let i = 0; i < 240; i++) ctrl.step(1 / 60, { moveX: x * 0.5 + Math.sin(yaw), moveZ: z * 0.5 + Math.cos(yaw) });
+    expect(shoving.body('v0')!.yaw).toBeGreaterThan(yaw + 0.05);
+  });
+
+  it('tires them out, and they let go when they have nothing left', () => {
+    const { ctrl, thing, on, game, me, shoving, yaw } = street((at) => [{ spot: at(-20) }]);
+    const car = thing('v0')!;
+    const behind = on(-20 - car.d / 2 - 0.5);
+    ctrl.goTo(behind.x, behind.z);
+    game.addStats(me, { 'need.energy': 32 - game.stat(me, 'need.energy') });
+    ctrl.setClock(4, true);
+    expect(ctrl.takeHold()).toBe(true);
+    let seconds = 0;
+    for (; seconds < 60 && shoving.hold; seconds += 0.1) ctrl.step(0.1, { moveX: Math.sin(yaw), moveZ: Math.cos(yaw) });
+    expect(shoving.hold).toBeNull();
+    expect(seconds).toBeGreaterThan(3);
+    recordWorldPosition(game);
+    settleStreet(game, false);
+    expect(game.stat(me, 'need.energy')).toBeLessThan(28);
   });
 });
 

@@ -1,15 +1,16 @@
-import { SKIFF, type CargoKind, type WorldKitId } from '@lifesim/bundled';
+import { SKIFF, type WorldKitId } from '@lifesim/bundled';
 import type { Game } from '@lifesim/engine';
 import { aircraftDeck } from './aircraft-parts';
 import { boatDeck, buildBoat, THWART } from './boat-parts';
 import { carDeck } from './car-parts';
+import { cartDeck } from './cart-parts';
 import { deckParts, type Deck } from './decks';
 import type { Flies } from './flying';
 import type { GoingBy } from './in-water';
 import { busDeck, camperDeck, hoverShuttleDeck, railCarDeck, stagecoachDeck } from './land-decks';
-import { cargoVehicleParts } from './machine-parts';
 import type { Team } from './teams';
-import { box, buildProp, DEFAULT_PROP_COLORS, type PropKind, type PropPart } from './prop-parts';
+import { leyDeck, roverDeck, workDeck } from './work-decks';
+import { buildProp, DEFAULT_PROP_COLORS, type PropKind, type PropPart } from './prop-parts';
 
 /** How a travel mode from the game handles on the street. */
 export interface RideSpec {
@@ -31,8 +32,6 @@ export interface RideSpec {
   seatY: number | null;
   /** The horse being ridden or driven. */
   animal?: string;
-  /** How far in front of a cart its horse walks. */
-  ahead?: number;
   /** What pulls it, where that isn't settled by its deck. */
   team?: Team;
   /** Top speed without urging it on. */
@@ -51,10 +50,6 @@ export interface RideSpec {
   wings?: { w: number; d: number; z: number };
   /** It keeps its own air in. */
   sealed?: true;
-  /** Cargo vehicle shape & live loaded bed parts. */
-  cargoKind?: CargoKind;
-  cargoParts?: PropPart[];
-  cargoKey?: string;
   /** Load drag ratio 0..1 reducing acceleration and top speed when heavily laden. */
   loadDrag?: number;
   /** Public transit vehicles board at physical stops rather than spawning as personal rides. */
@@ -256,39 +251,40 @@ export const RIDES: Readonly<Record<string, RideSpec>> = {
   'surface-rover': {
     mode: 'surface-rover',
     label: 'Pressurized Surface Rover',
-    prop: 'surface-rover',
-    w: 2.1,
-    d: 3.6,
+    prop: null,
+    deck: roverDeck(),
+    w: 2.4,
+    d: 4.8,
     topSpeed: 13.5,
     easy: 7.5,
     accel: 4.8,
     brake: 10,
     turn: 1.65,
-    radius: 1.25,
-    seatY: null,
+    radius: 1.35,
+    seatY: 0,
     sealed: true,
   },
   'ley-carriage': {
     mode: 'ley-carriage',
     label: 'Arcane Ley-Carriage',
-    prop: 'ley-carriage',
-    w: 2.0,
-    d: 3.5,
+    prop: null,
+    deck: leyDeck(),
+    w: 2.2,
+    d: 4.2,
     topSpeed: 14,
     easy: 8,
     accel: 5.2,
     brake: 10.5,
     turn: 1.8,
-    radius: 1.2,
-    seatY: 0.45,
-    motion: 'driving',
+    radius: 1.25,
+    seatY: 0,
     sealed: true,
   },
   handcart: {
     mode: 'handcart',
     label: 'Handcart',
     prop: null,
-    cargoKind: 'handcart',
+    deck: workDeck('handcart'),
     w: 1.0,
     d: 1.7,
     topSpeed: 3.1,
@@ -296,15 +292,13 @@ export const RIDES: Readonly<Record<string, RideSpec>> = {
     brake: 7,
     turn: 2.2,
     radius: 0.65,
-    seatY: 0.12,
-    motion: 'driving',
+    seatY: 0,
   },
   'ox-cart': {
     mode: 'ox-cart',
     label: 'Ox cart',
     prop: null,
-    cargoKind: 'ox-cart',
-    team: { body: 'cow', pin: { y: 0.72, z: 0.56 }, at: [{ x: 0, z: 1.3 }], by: 'shafts' },
+    deck: workDeck('ox-cart'),
     w: 1.7,
     d: 3.0,
     topSpeed: 4.2,
@@ -313,14 +307,14 @@ export const RIDES: Readonly<Record<string, RideSpec>> = {
     brake: 5,
     turn: 1.1,
     radius: 1.05,
-    seatY: 0.35,
+    seatY: 0,
     motion: 'driving',
   },
   'steam-wagon': {
     mode: 'steam-wagon',
     label: 'Steam wagon',
     prop: null,
-    cargoKind: 'steam-wagon',
+    deck: workDeck('steam-wagon'),
     w: 2.0,
     d: 4.2,
     topSpeed: 8.5,
@@ -328,14 +322,14 @@ export const RIDES: Readonly<Record<string, RideSpec>> = {
     brake: 6,
     turn: 0.95,
     radius: 1.2,
-    seatY: 0.52,
+    seatY: 0,
     motion: 'driving',
   },
   lorry: {
     mode: 'lorry',
     label: 'Flatbed lorry',
     prop: null,
-    cargoKind: 'lorry',
+    deck: workDeck('lorry'),
     w: 2.2,
     d: 5.2,
     topSpeed: 12.5,
@@ -343,13 +337,13 @@ export const RIDES: Readonly<Record<string, RideSpec>> = {
     brake: 9.5,
     turn: 1.1,
     radius: 1.35,
-    seatY: null,
+    seatY: 0,
   },
   hauler: {
     mode: 'hauler',
     label: 'Hover hauler',
     prop: null,
-    cargoKind: 'hauler',
+    deck: workDeck('hauler'),
     w: 2.3,
     d: 4.8,
     topSpeed: 16,
@@ -357,13 +351,13 @@ export const RIDES: Readonly<Record<string, RideSpec>> = {
     brake: 12,
     turn: 1.45,
     radius: 1.3,
-    seatY: null,
+    seatY: 0,
   },
   digger: {
     mode: 'digger',
     label: 'Mini digger',
     prop: null,
-    cargoKind: 'digger',
+    deck: workDeck('digger'),
     w: 1.6,
     d: 3.2,
     topSpeed: 4.8,
@@ -371,7 +365,7 @@ export const RIDES: Readonly<Record<string, RideSpec>> = {
     brake: 8,
     turn: 1.8,
     radius: 1.0,
-    seatY: 0.48,
+    seatY: 0,
     motion: 'driving',
   },
   bike: { mode: 'bike', label: 'Bike', prop: 'bike', w: 0.55, d: 1.7, topSpeed: 6, accel: 3.2, brake: 8, turn: 2.4, radius: 0.45, seatY: 0.36 },
@@ -475,7 +469,9 @@ export const HORSE_RIDE: RideSpec = {
 export const CART_RIDE: RideSpec = {
   mode: 'cart',
   label: 'Horse and cart',
-  prop: 'cart',
+  prop: null,
+  // The same cart as those that go about town, with nothing on it.
+  deck: cartDeck({ wheels: 2, team: 'horse', load: null, wood: '#8a6239' }),
   w: 1.6,
   d: 3,
   topSpeed: 6,
@@ -484,9 +480,7 @@ export const CART_RIDE: RideSpec = {
   brake: 6,
   turn: 1.4,
   radius: 0.9,
-  seatY: 1.36 - HIP_HEIGHT,
-  ahead: 2.03,
-  team: { body: 'horse', pin: { y: 0.64, z: 0.68 }, at: [{ x: 0, z: 1.35 }], by: 'shafts', hands: { x: 0, y: 1.6, z: 0.4 } },
+  seatY: 0,
   motion: 'driving',
 };
 
@@ -496,16 +490,10 @@ export const teamOf = (spec: Pick<RideSpec, 'team' | 'deck'>): Team | undefined 
 /** What a ride looks like while someone is on it. */
 export function rideLook(spec: RideSpec): PropPart[] {
   if (spec.look) return spec.look;
-  if (spec.cargoParts) return spec.cargoParts;
-  if (spec.cargoKind) return cargoVehicleParts(spec.cargoKind);
   if (spec.deck) return deckParts(spec.deck);
   if (spec.by === 'boat') return buildBoat(spec.mode === 'sail' ? 'sail' : 'rowboat', spec.w, spec.d, undefined, false);
   if (!spec.prop) return [];
-  const parts = buildProp(spec.prop, spec.w, spec.d, { ...DEFAULT_PROP_COLORS, accent: '#d9803f', ...(spec.kit ? { kit: spec.kit } : {}) }, 7);
-  if (spec.mode !== 'cart') return parts;
-  // Unloaded, with a bench to sit on. The shafts are part of the harness.
-  const wood = '#6f4b30';
-  return [...parts.filter((p) => p.h !== 0.36 && p.h !== 0.08), box(0, 0.72, -0.08, spec.w * 0.92, 0.5, 0.36, wood)];
+  return buildProp(spec.prop, spec.w, spec.d, { ...DEFAULT_PROP_COLORS, accent: '#d9803f', ...(spec.kit ? { kit: spec.kit } : {}) }, 7);
 }
 
 /** How hard tyres can pull sideways on dry ground, in metres per second per second. */

@@ -1,4 +1,5 @@
 import {
+  forceOf,
   cutIn,
   discoveredLandmarksOf,
   diveOf,
@@ -85,10 +86,11 @@ import {
   TREATMENT_STAGES,
   unsureOf,
 } from '@lifesim/bundled';
+import { canShift } from './shove';
 import { formatMoney, type Game, type Place, owns } from '@lifesim/engine';
 import { reachTo } from './surfaces';
 import { castSpot, type CastSpot } from './angling';
-import { onDeckToWorld, worldToDeck } from './decks';
+import { onDeckToWorld, takesGuests, worldToDeck } from './decks';
 import type { ActivityStation } from './activity-stations';
 import type { OutdoorDoor } from './open-world';
 import { hasTool } from './hand-tools';
@@ -590,12 +592,17 @@ function onDeck(game: Game, ctrl: WorldController): Interactable[] {
   const base = { kind: 'deck' as const, blocked: null };
   if (!on) {
     const { spec, state } = ctrl.getRide()!;
-    if (spec.deck?.low)
+    if (spec.deck?.afoot) return [{ ...base, id: 'deck:ashore', label: spec.label, verb: 'Let go', x: me.x, z: me.z }];
+    if (spec.deck?.low || spec.deck?.cab)
       return Math.abs(state.speed) > 1.2
         ? []
         : [
             { ...base, id: 'deck:ashore', label: spec.label, verb: 'Get out', x: me.x, z: me.z },
-            { ...base, id: 'deck:leave', label: 'The next seat', verb: 'Climb over', x: me.x, z: me.z },
+            ...(spec.deck.cab
+              ? [{ ...base, id: 'deck:leave', label: 'The back', verb: 'Climb onto', x: me.x, z: me.z }]
+              : spec.deck.seats.length
+                ? [{ ...base, id: 'deck:leave', label: 'The next seat', verb: 'Climb over', x: me.x, z: me.z }]
+                : []),
           ];
     const leave = {
       ...base,
@@ -627,7 +634,7 @@ function onDeck(game: Game, ctrl: WorldController): Interactable[] {
     out.push({
       kind: 'seat',
       id: 'deck:seat',
-      label: ride.spec.air ? 'A seat' : ride.spec.mode === 'cog' ? 'The hatch' : 'The bench',
+      label: ride.spec.air ? 'A seat' : ride.spec.mode === 'cog' ? 'The hatch' : deck.cab ? 'The passenger seat' : 'The bench',
       verb: 'Sit down',
       blocked: null,
       ...onDeckToWorld(ride.state, seat),
@@ -642,7 +649,11 @@ function onDeck(game: Game, ctrl: WorldController): Interactable[] {
       out.push({
         ...base,
         id: 'deck:ashore',
-        ...(ride.spec.by ? { label: 'The shore', verb: 'Step ashore' } : { label: 'The door', verb: 'Step out' }),
+        ...(ride.spec.by
+          ? { label: 'The shore', verb: 'Step ashore' }
+          : deck.cabin && !deck.cab
+            ? { label: 'The door', verb: 'Step out' }
+            : { label: 'The ground', verb: 'Step down' }),
         ...shore,
       });
     if (!aboard.sits) out.push(...fishingHere(game, ctrl, false));
@@ -657,6 +668,14 @@ const offBed = (t: { x: number; z: number; w: number; d: number }, me: { x: numb
   Math.hypot(Math.max(0, Math.abs(t.x - me.x) - t.w / 2), Math.max(0, Math.abs(t.z - me.z) - t.d / 2));
 
 const REACH = { bed: 0.75, person: 1.9, station: 1.55, item: 1.5, seat: 1.5, surface: 0.85 } as const;
+
+const TIMES = ['', '', 'twice', 'three times', 'four times', 'five times', 'six times', 'seven times', 'eight times', 'nine times', 'ten times'];
+/** Why it won't move for them, and how far off they are. */
+function tooHeavy(short: number, braked: boolean): string {
+  const by = short * 1.1;
+  const need = by < 1.5 ? 'a bit more strength than you have' : `about ${TIMES[Math.round(by)] ?? `${Math.round(by)} times`} your strength`;
+  return braked ? `Locked, with the brakes on. It would take ${need}.` : `Too heavy. It would take ${need}.`;
+}
 
 /**
  * What can be used from where the player stands, nearest first. With `everything`, the whole room counts as in
@@ -871,8 +890,8 @@ function nearby(game: Game, ctrl: WorldController, everything: boolean): Interac
     // Hands on something: that is all there is to do.
     const holding = !everything && ctrl.getShoving().hold;
     if (holding) return [{ id: 'shove:off', kind: 'shove', label: 'Hands on it', detail: 'Walk to push or pull', verb: 'Let go', x: me.x, z: me.z, blocked: null, target: 'off' }]; // prettier-ignore
-    if (ride?.spec.deck) return [...out, ...onDeck(game, ctrl), ...behindIt(ctrl)];
     const inSlowRover = !!ride && (ride.spec.mode === 'surface-rover' || ride.spec.mode === 'ley-carriage') && Math.abs(ride.state.speed) < 1.2;
+    if (ride?.spec.deck && !inSlowRover) return [...out, ...onDeck(game, ctrl), ...behindIt(ctrl)];
     if (ride && !inSlowRover) return ride.spec.by === 'boat' && Math.abs(ride.state.speed) < 0.7 ? [...out, ...fishingHere(game, ctrl, false)] : [...out, ...behindIt(ctrl)]; // prettier-ignore
     if (inSlowRover) {
       const doneLandmarks = discoveredLandmarksOf(game.world);
@@ -903,7 +922,7 @@ function nearby(game: Game, ctrl: WorldController, everything: boolean): Interac
           target: 'spacecraft.isru-harvest||',
         });
       }
-      return out;
+      return [...out, ...onDeck(game, ctrl), ...behindIt(ctrl)];
     }
     if (ctrl.weightless) return [...out, ...drifting(game, ctrl, everything)];
     // Under the water, only what is down there.
@@ -1579,7 +1598,14 @@ function nearby(game: Game, ctrl: WorldController, everything: boolean): Interac
         });
     }
   for (const { id, name, spec, state, open } of ctrl.getOthersRides()) {
-    if (!open || !spec.deck || state.y !== undefined || Math.abs(state.speed) > 1.2 || besideIt({ ...state, w: spec.w, d: spec.d }, me) > 1.9)
+    if (
+      !open ||
+      !spec.deck ||
+      !takesGuests(spec.deck) ||
+      state.y !== undefined ||
+      Math.abs(state.speed) > 1.2 ||
+      besideIt({ ...state, w: spec.w, d: spec.d }, me) > 1.9
+    )
       continue;
     out.push({
       kind: 'deck',
@@ -1653,7 +1679,7 @@ function nearby(game: Game, ctrl: WorldController, everything: boolean): Interac
         verb:
           isCargo && t.spec.mode === 'handcart'
             ? 'Pull'
-            : t.spec.deck && !t.spec.deck.low
+            : t.spec.deck && !t.spec.deck.low && !t.spec.deck.cab && t.spec.mode !== 'ox-cart'
               ? 'Go aboard'
               : t.spec.by
                 ? 'Get in'
@@ -1672,6 +1698,7 @@ function nearby(game: Game, ctrl: WorldController, everything: boolean): Interac
   const wheels = outdoors && !everything && me.posture === 'stand' && !hasTool(me.motion) ? ctrl.getShoving().inReach(me.x, me.z) : null;
   if (wheels) {
     const tired = game.stat(game.player.id, 'need.energy') < 4;
+    const force = forceOf(game, game.player.id);
     out.push({
       id: `shove:${wheels.id}`,
       kind: 'shove',
@@ -1679,7 +1706,7 @@ function nearby(game: Game, ctrl: WorldController, everything: boolean): Interac
       verb: 'Push or pull',
       x: wheels.x,
       z: wheels.z,
-      blocked: wheels.kilos > 3000 ? 'Far too heavy to move by hand.' : tired ? 'You’re too tired.' : null,
+      blocked: tired ? 'You’re too tired.' : canShift(force, wheels.need) ? null : tooHeavy(wheels.need / force, wheels.braked),
       target: 'on',
     });
   }

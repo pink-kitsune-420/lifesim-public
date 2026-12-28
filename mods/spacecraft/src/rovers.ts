@@ -47,9 +47,9 @@ export const ROVER_DEFS: Record<RoverKind, RoverDef> = {
     capacity: 24,
     speedKmh: 28,
     minutesPerKm: 2.4,
-    w: 2.1,
-    d: 3.6,
-    h: 1.8,
+    w: 2.4,
+    d: 4.8,
+    h: 3.6,
   },
   'ley-carriage': {
     id: 'ley-carriage',
@@ -61,9 +61,9 @@ export const ROVER_DEFS: Record<RoverKind, RoverDef> = {
     capacity: 20,
     speedKmh: 30,
     minutesPerKm: 2.2,
-    w: 2.0,
-    d: 3.5,
-    h: 1.9,
+    w: 2.2,
+    d: 4.2,
+    h: 2.8,
   },
 };
 

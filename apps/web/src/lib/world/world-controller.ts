@@ -1,4 +1,6 @@
 import {
+  forceOf,
+  LABOUR,
   backedAt,
   blockedLateralsIn,
   blockedSewer,
@@ -20,7 +22,19 @@ import { Angler, HAND, type CastSpot, type Tackle } from './angling';
 import { BOUGH_S, boughsFalling, cutTreeParts, cutTreesAround, FALL_S, justFell } from './cut-trees';
 import { bedsAround } from './growing';
 import { scuffleStance, squaredUp } from './scuffle';
-import { deckBody, deckTop, keepOnDeck, nearestSeat, seatToward, onDeckToWorld, walkDeck, worldToDeck, type Aboard, type Deck } from './decks';
+import {
+  deckBody,
+  deckTop,
+  keepOnDeck,
+  nearestSeat,
+  onDeckToWorld,
+  seatToward,
+  takesGuests,
+  walkDeck,
+  worldToDeck,
+  type Aboard,
+  type Deck,
+} from './decks';
 import { findClimbSurface, planVault, stepVault, type VaultState } from './climb-vault';
 import { transitMoversFromVehicles, transitVehiclesForStops, type TransitStop, type TransitVehicle } from './transit-lines';
 import { Balance, FIRM, footingAt, SeenPuddles, underfoot, type Footing } from './grip';
@@ -134,7 +148,7 @@ import { DroneFlight, droneMover, type SeenDrone } from './drones';
 import { COMES_OUT, HOOK_M, spaceAround, spaceMiddle, type SpaceAround } from './space-around';
 import { clearView, handsFrom, hullAt, lineOf, lockOf, Loose, outThere, REACH_M, SUIT_R, wayRound, type OutThere } from './open-space';
 import { aloftRide, stepDrift, stepFlight, type Sky, type Stick } from './flying';
-import { boxesFor } from './shove';
+import { boxesFor, canShift } from './shove';
 import { shovable, Shoving, shoves } from './shoving';
 import { rideLook, RIDES, stepRide, teamOf, TIPPED, tips, type RideSpec, type RideState } from './vehicles';
 import { along, approachOf, flightIn, floorIn, guardsOf, mouthOf, progress, runBetween, shiftBetween, STRIP, type Flight } from './stairs';
@@ -2079,7 +2093,7 @@ export class WorldController {
   /** Step onto somebody else's deck. */
   joinRide(id: string): boolean {
     const ride = this.getOthersRides().find((r) => r.id === id);
-    if (!ride?.spec.deck || this.outside.ride) return false;
+    if (!ride?.spec.deck || !takesGuests(ride.spec.deck) || this.outside.ride) return false;
     this.outside.ride = { spec: ride.spec, state: ride.state, guestOf: id };
     this.walkWaypoints = [];
     this.player.posture = 'stand';
@@ -2089,8 +2103,8 @@ export class WorldController {
   /** Over the side from where they stand, and about on the deck. */
   private stepOnto(ride: Riding, deck: Deck): void {
     // Too low to stand up in: straight behind the wheel of one's own, and into the nearest seat of somebody else's.
-    // And straight up on the box, where the reins are.
-    if ((deck.low || deck.team) && !ride.guestOf) ride.aboard = null;
+    // And straight up on the box, where the reins are, or into the cab.
+    if ((deck.low || deck.team || deck.cab || deck.afoot) && !ride.guestOf) ride.aboard = null;
     else {
       const step = keepOnDeck(deck, worldToDeck(ride.state, this.player));
       ride.aboard = { ...step, yaw: deck.low ? 0 : Math.atan2(-step.x, -step.z), vx: 0, vz: 0, ...(deck.low ? { sits: true } : {}) };
@@ -2808,10 +2822,16 @@ export class WorldController {
     const ride = this.outside.ride;
     if (!ride?.spec.deck || ride.aboard) return;
     const { air, deck } = ride.spec;
-    if (deck.low) {
-      const seat = nearestSeat(deck, deck.helm);
+    if (deck.low || deck.cab) {
+      const seat = deck.low && nearestSeat(deck, deck.helm);
       if (Math.abs(ride.state.speed) > 0.7) this.height.notice = 'Not while it is moving. Stop first.';
-      else if (seat) {
+      else if (deck.cab) {
+        // Out of the cab and up onto the boards behind it.
+        Object.assign(ride, { cruise: 0, aboard: { ...keepOnDeck(deck, deck.helm), yaw: Math.PI, vx: 0, vz: 0 } });
+        this.player.posture = 'stand';
+        this.player.motion = undefined;
+        this.standAboard();
+      } else if (seat) {
         Object.assign(ride, { cruise: 0, aboard: { ...seat, vx: 0, vz: 0, sits: true } });
         this.player.motion = undefined;
         this.standAboard();
@@ -3005,7 +3025,7 @@ export class WorldController {
     if (ride.spec.by === 'boat') return this.leaveBoat(ride);
     if (ride.spec.air) return this.leaveAircraft(ride);
     const low = !!ride.spec.deck?.low;
-    if (low && Math.abs(ride.state.speed) > 1.2) {
+    if ((low || (ride.spec.deck?.cab && !ride.guestOf)) && Math.abs(ride.state.speed) > 1.2) {
       this.height.notice = 'Not while it is moving. Stop first.';
       return false;
     }
@@ -3018,7 +3038,7 @@ export class WorldController {
       ? onDeckToWorld(ride.state, { x: (sat.x < 0 ? -1 : 1) * (ride.spec.w / 2 + 0.5), z: sat.z })
       : { x: this.player.x + Math.cos(ride.state.yawRad) * 1.3, z: this.player.z - Math.sin(ride.state.yawRad) * 1.3 };
     const at = this.outside.open.nearestFree(door.x, door.z, 0.34);
-    if (low) this.player.posture = 'stand';
+    if (ride.spec.deck) this.player.posture = 'stand';
     Object.assign(this.player, at, { y: this.groundAt(at.x, at.z), vx: 0, vz: 0, locomotion: 'idle' as const, motion: undefined, floorY: undefined });
     Object.assign(this.outside, at);
     return true;
@@ -4393,13 +4413,28 @@ export class WorldController {
     return open.blocked(both.x + dx, both.z + dz, NOSE) ? { x: state.x, z: state.z } : both;
   }
 
+  /** What they can push and pull with just now, and the energy they have left for it. */
+  private might = { push: 0, pull: 0, left: 0, age: 0 };
+  private gather(): void {
+    const { game } = this;
+    const who = game.player.id;
+    const spent = (this.legSoFar('heave').min * LABOUR.heave + this.legSoFar('haul').min * LABOUR.haul) / 60;
+    this.might = { push: forceOf(game, who), pull: forceOf(game, who, 'pull'), left: game.stat(who, 'need.energy') - spent, age: 0 };
+  }
   /** Hands on a cart or a car: it goes where they push or pull it, and they go along. */
   private stepHeave(input: WorldMoveInput, dt: number): { moved: boolean; portalTriggered: null } {
     const [x, z] = [input.moveX ?? 0, input.moveZ ?? 0];
     const mag = Math.max(1, Math.hypot(x, z));
-    const at = this.player.posture === 'stand' && !this.airborne ? this.outside.shoving.heave(dt, x / mag, z / mag) : null;
+    const { shoving } = this.outside;
+    // They get tired of it, so how strong they are is asked again now and then.
+    if ((this.might.age += dt) > 1) this.gather();
+    const strain = shoving.strain(this.might);
+    const spent = this.might.left < 2 || strain * 1.1 >= 1;
+    if (spent) this.height.notice = 'You haven’t the strength left. You let go.';
+    const at = this.player.posture === 'stand' && !this.airborne && !spent ? shoving.heave(dt, x / mag, z / mag, this.might) : null;
+    if (at?.moved) this.travelled(strain > 0.4 ? 'heave' : 'haul', dt, at.speed * dt);
     if (!at) {
-      this.outside.shoving.letGo();
+      shoving.letGo();
       return { moved: false, portalTriggered: null };
     }
     const far = Math.hypot(at.x - this.player.x, at.z - this.player.z);
@@ -4432,7 +4467,8 @@ export class WorldController {
   takeHold(): boolean {
     const { shoving } = this.outside;
     const it = shoving.inReach(this.player.x, this.player.z);
-    return !!it && shoving.take(it.id, it.end, this.player);
+    this.gather();
+    return !!it && canShift(this.might.push, it.need) && shoving.take(it.id, it.end, this.player);
   }
   hitchUp(): boolean {
     const { shoving, ride } = this.outside;
@@ -4514,6 +4550,16 @@ export class WorldController {
       angularVelRadPerSec: 0,
     });
     if (ride.spec.deck) this.standAboard();
+    if (ride.spec.deck?.afoot) {
+      // Between the handles, walking.
+      const walks = Math.abs(next.speed) > 0.05;
+      Object.assign(this.player, {
+        locomotion: walks ? ('walk' as const) : ('idle' as const),
+        speedMps: Math.abs(next.speed),
+        forwardSpeedMps: next.speed,
+        distanceDeltaM: dist,
+      });
+    }
     Object.assign(this.outside, { x: next.x, z: next.z, yawRad: next.yawRad });
     // Rentals charge for standing still as well.
     // On a course the fuel is what it costs.

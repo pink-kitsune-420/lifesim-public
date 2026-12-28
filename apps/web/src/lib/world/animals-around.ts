@@ -3,7 +3,7 @@ import type { Game } from '@lifesim/engine';
 import { ANIMAL_SIZE, animalShape, STILL, strideOf, tack, type AnimalBody, type AnimalPose, type AnimalShape } from './animal-body';
 import type { OpenWorld } from './open-world';
 import { hashText } from './prop-parts';
-import type { RideSpec, RideState } from './vehicles';
+import { teamOf, type RideSpec, type RideState } from './vehicles';
 import type { InteriorZone, WorldActorState } from './world-controller';
 
 type Point = { x: number; z: number };
@@ -284,7 +284,8 @@ export class AnimalsAround {
   /** Carrying a rider, or pulling the cart behind it. */
   private carry(b: Beast, ride: { spec: RideSpec; state: RideState }, dt: number): void {
     const { state, spec } = ride;
-    const ahead = spec.ahead ?? 0;
+    const team = teamOf(spec);
+    const ahead = team ? team.pin.z + team.at[0]!.z : 0;
     const was = b.yaw;
     b.yaw = ahead ? turnTo(b.yaw, state.yawRad, dt * 2.4 + Math.abs(Math.sin(state.yawRad - b.yaw)) * 0.1) : state.yawRad;
     if (Math.abs(Math.atan2(Math.sin(b.yaw - state.yawRad), Math.cos(b.yaw - state.yawRad))) > 0.6) b.yaw = state.yawRad;
@@ -426,7 +427,7 @@ export class AnimalsAround {
   list(ground: (x: number, z: number) => number, ride: { spec: RideSpec } | null): AnimalSeen[] {
     return [...this.beasts.values()].flatMap((b) => {
       // In harness: drawn with the rest of those (see teams.ts).
-      if (ride?.spec.team && ride.spec.animal === b.id) return [];
+      if (ride && teamOf(ride.spec) && ride.spec.animal === b.id) return [];
       const size = ANIMAL_SIZE[b.body];
       let shape = animalShape(b.body, b.coat, b.fetch?.stage === 'back' ? { ...b.pose, stick: true } : b.pose);
       if (b.saddled) shape = tack(shape);

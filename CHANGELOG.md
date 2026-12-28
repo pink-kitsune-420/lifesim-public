@@ -15,12 +15,15 @@ Each mod also carries its own semver in its definition; breaking data changes sh
 - Cars are built from parts, in ten body shapes, with seats inside. You see who is driving, climb from seat to seat, and get out by the nearest door once it has stopped. Paint, wear and what the workshop fits all show.
 - Vehicles give way to each other by weight: drive into a parked car and it rolls off, askew if you catch its corner, and stays where it stops. That goes for your own, for carts, for cars parked along the street, whose owners fetch them back within the day, and for traffic, which finds its way back into its lane.
 - Take hold of a cart or a car at either end to push it, pull it and turn it by hand, or hitch it up behind what you drive and tow it.
+- People and creatures have strength, worked out from their body: species, build, age, trained muscles, injuries, illness, soreness, tiredness and hunger. An ordinary human can roll their own unlocked car, slowly and at a cost, but not one parked with its brakes on. A harpy manages about half as much, a werewolf or a giant several times more. It also counts in how much you can carry and how hard you hit. The Me page shows it, with what it comes from. Mods can add to it with `strength-factors`.
 - Traffic drives round what has been left standing in its lane.
+- Lorries, steam wagons, hover haulers, diggers, ox carts, handcarts, surface rovers, ley-carriages and your own horse cart work like the other vehicles: you see the driver in the cab, can climb out onto the back and stand beside the load, and can walk about inside a rover. A handcart is pulled on foot, between its handles.
 - Carts drive about medieval towns and the roads between them: on two wheels or four, open or under canvas, behind a horse, an ox or a pair, with hay, barrels, sacks, logs, crates or churns on them and a carter on the bench.
 - Carts, coaches, omnibuses, carriages in traffic and ox wagons are pulled by real horses and oxen in harness. They walk as far as the wheels turn, lead the way round a bend, stop at walls, and keep their coats. The driver sits up on the box with the reins.
 
 ### Fixed
 
+- Logs on a cart or a lorry are drawn, instead of leaving an empty bed.
 - Notice boards, banners, curfew posts and market stalls no longer stand in the road, nor crates and barrels in the mouth of a side street.
 - Railway depots stand clear of the track, so trains no longer run through the platform, canopy and name sign.
 - Hut ridge poles cross at the peak of the roof instead of sticking out through its slope.

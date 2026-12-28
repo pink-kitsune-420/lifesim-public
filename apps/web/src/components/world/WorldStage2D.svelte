@@ -729,7 +729,7 @@
   });
   let rideBuilt: { key: string; parts: PropPart[] } | null = null;
   const rideParts = (spec: RideSpec) => {
-    const key = `${spec.mode}|${spec.cargoKey ?? ''}`;
+    const key = spec.mode;
     return rideBuilt?.key === key ? rideBuilt.parts : (rideBuilt = { key, parts: rideLook(spec) }).parts;
   };
 

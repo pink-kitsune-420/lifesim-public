@@ -216,7 +216,9 @@ class PartWriter {
     const [r0, r1] = [p.w / 2, (p.w * (p.taper ?? 1)) / 2];
     // Rings square to the way it grows.
     const len = Math.hypot(dx, p.h, dz) || 1;
-    const u: V3 = Math.abs(dx) + Math.abs(dz) < 1e-6 ? [1, 0, 0] : [p.h / Math.hypot(dx, p.h), -dx / Math.hypot(dx, p.h), 0];
+    // Across it: sideways, but where it lies flat along z.
+    const up = Math.hypot(dx, p.h);
+    const u: V3 = up < 1e-6 ? [1, 0, 0] : [p.h / up, -dx / up, 0];
     const w: V3 = [(u[1] * dz - u[2] * p.h) / len, (u[2] * dx - u[0] * dz) / len, (u[0] * p.h - u[1] * dx) / len];
     const out = (i: number): V3 => {
       const a = (i / n) * Math.PI * 2;
@@ -229,6 +231,8 @@ class PartWriter {
       this.tri(at(a, r0, 0), at(b, r0, 0), at(b, r1, 1), mid, [a, b, b]);
       this.tri(at(a, r0, 0), at(b, r1, 1), at(a, r1, 1), mid, [a, b, a]);
       if (r1 > 0.02) this.tri(at(a, r1, 1), at(b, r1, 1), [x + dx, y + p.h, z + dz], mid);
+      // What grows stands on its foot. What lies on its side shows it.
+      if (p.w > 0.12 && p.h < len * 0.3) this.tri(at(a, r0, 0), at(b, r0, 0), [x, y, z], mid);
     }
   }
 

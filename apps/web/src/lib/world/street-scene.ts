@@ -865,7 +865,7 @@ export class StreetScene {
     dt = 0,
     eye: { x: number; z: number } | null = null,
   ): boolean {
-    const nextKey = ride ? `${ride.spec.mode}|${ride.spec.cargoKey ?? ''}` : '';
+    const nextKey = ride?.spec.mode ?? '';
     if (nextKey !== this.rideMode || ride?.spec.deck !== this.rideDeck) {
       this.rideMode = nextKey;
       this.rideDeck = ride?.spec.deck;

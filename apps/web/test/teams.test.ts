@@ -7,9 +7,9 @@ import { onDeckToWorld, worldToDeck } from '../src/lib/world/decks';
 import { interactablesNear } from '../src/lib/world/interactables';
 import { stagecoachDeck } from '../src/lib/world/land-decks';
 import { teamsWithLand } from '../src/lib/world/street-movers-3d';
-import { cargoVehicleParts } from '../src/lib/world/machine-parts';
+import { cargoVehicleParts } from '../src/lib/world/work-decks';
 import { harness, teamCoat, teamReach, Teams, type Pulled, type Team } from '../src/lib/world/teams';
-import { CART_RIDE, RIDES } from '../src/lib/world/vehicles';
+import { CART_RIDE, RIDES, teamOf } from '../src/lib/world/vehicles';
 import { WorldController } from '../src/lib/world/world-controller';
 
 vi.mock('../src/lib/session.svelte', () => ({ session: { game: null } }));
@@ -29,8 +29,8 @@ const level = () => 0;
 const TEAMS: [string, Team][] = [
   ['coach', single],
   ['omnibus', pair],
-  ['cart', CART_RIDE.team!],
-  ['ox cart', RIDES['ox-cart']!.team!],
+  ['cart', teamOf(CART_RIDE)!],
+  ['ox cart', teamOf(RIDES['ox-cart']!)!],
   ['caravan', CARAVAN_TEAM],
 ];
 
@@ -95,7 +95,7 @@ describe('animals in harness', () => {
     const reach = (parts: { z: number; d: number }[]) => Math.max(...parts.map((p) => p.z + p.d / 2));
     expect(reach(stagecoachDeck().hull)).toBeLessThan(single.pin.z + 0.3);
     expect(reach(caravanVehicleParts('medieval'))).toBeLessThanOrEqual(CARAVAN_TEAM.pin.z + 0.1);
-    expect(reach(cargoVehicleParts('ox-cart'))).toBeLessThan(RIDES['ox-cart']!.team!.pin.z + 0.2);
+    expect(reach(cargoVehicleParts('ox-cart'))).toBeLessThan(teamOf(RIDES['ox-cart']!)!.pin.z + 0.2);
   });
 
   it('are left out where no ground is drawn, unlike animals of their own', () => {

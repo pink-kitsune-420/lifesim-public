@@ -43,9 +43,16 @@ export interface Deck {
   aisle?: true;
   /** Too low to stand up in: whoever is aboard sits, and climbs from seat to seat. */
   low?: true;
+  /** Whoever drives sits in front in a cab of their own, and the rest of it is boards to stand on. */
+  cab?: true;
+  /** It has nothing to get onto: whoever has the helm walks there, and it comes along. */
+  afoot?: true;
 }
-/** Whether the drawn views leave out what stands before the inside: while somebody is about in there, and always in a car, where the roof would hide its driver. */
-export const lookedInto = (ride: { spec: { deck?: Deck }; aboard?: unknown }): boolean => !!ride.aboard || !!ride.spec.deck?.low;
+/** Whether there is anywhere on it for somebody who comes along. */
+export const takesGuests = (deck: Deck): boolean => !deck.afoot && !(deck.low && !deck.seats.length);
+/** Whether the drawn views leave out what stands before the inside: while somebody is about in there, and always in a car or a cab, where the roof would hide its driver. */
+export const lookedInto = (ride: { spec: { deck?: Deck }; aboard?: unknown }): boolean =>
+  !!ride.aboard || !!ride.spec.deck?.low || !!ride.spec.deck?.cab;
 /** One side of a cabin, with openings for windows. `nx` and `nz` point outward. */
 export interface CabinSide extends Spot {
   nx: number;
@@ -128,20 +135,29 @@ export function keepOnDeck(deck: Deck, p: Spot): Spot {
   let z = Math.max(stern, Math.min(bow, p.z));
   // Where it narrows, back to where there is room to stand.
   while (z > 0 && halfAt(deck, z) < BODY) z -= 0.05;
-  let x = p.x;
-  // Round one thing can be into the next, or to where the rail is nearer.
-  for (let turn = 0; turn < 4; turn++) {
-    const half = Math.max(0, halfAt(deck, z) - BODY);
-    x = Math.max(-half, Math.min(half, x));
-    const f = deck.fixtures.find((q) => q.solid && Math.abs(x - q.x) < q.w / 2 + BODY - 1e-6 && Math.abs(z - q.z) < q.d / 2 + BODY - 1e-6);
-    if (!f) break;
-    const [ox, oz] = [f.w / 2 + BODY - Math.abs(x - f.x), f.d / 2 + BODY - Math.abs(z - f.z)];
-    // Out by the shorter way, unless that is over the side.
-    const beside = f.x + Math.sign(x - f.x || 1) * (f.w / 2 + BODY);
-    if (ox < oz && Math.abs(beside) <= half) x = beside;
-    else z = f.z + Math.sign(z - f.z || 1) * (f.d / 2 + BODY);
-  }
-  return { x, z };
+  const stands = (q: Spot) =>
+    deck.fixtures.find((f) => f.solid && Math.abs(q.x - f.x) < f.w / 2 + BODY - 1e-6 && Math.abs(q.z - f.z) < f.d / 2 + BODY - 1e-6);
+  /** Round one thing can be into the next, or to where the rail is nearer. */
+  const settle = (from: Spot): Spot => {
+    let { x, z } = from;
+    for (let turn = 0; turn < 8; turn++) {
+      const half = Math.max(0, halfAt(deck, z) - BODY);
+      x = Math.max(-half, Math.min(half, x));
+      const f = stands({ x, z });
+      if (!f) break;
+      // Out by the shortest way that has room: past its ends, or beside it, which also leads out from between two of them.
+      const [past, by] = [f.d / 2 + BODY, f.w / 2 + BODY];
+      const ends = [f.z - past, f.z + past].filter((q) => q >= stern && q <= bow).sort((a, b) => Math.abs(a - z) - Math.abs(b - z));
+      const next = [f.x - by, f.x + by].filter((q) => Math.abs(q) <= half).sort((a, b) => Math.abs(a - x) - Math.abs(b - x));
+      if (next.length && (!ends.length || turn > 2 || Math.abs(next[0]! - x) < Math.abs(ends[0]! - z))) x = next[0]!;
+      else if (ends.length) z = ends[0]!;
+      else break;
+    }
+    return { x, z };
+  };
+  const at = settle({ x: p.x, z });
+  // Hemmed in there: by way of the middle.
+  return stands(at) ? settle({ x: 0, z }) : at;
 }
 /** From one point toward another, as far as there is floor, sliding along whatever is in the way. */
 export function walkDeck(deck: Deck, from: Spot, to: Spot): Spot {

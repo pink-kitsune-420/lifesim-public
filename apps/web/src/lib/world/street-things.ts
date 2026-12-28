@@ -35,7 +35,7 @@ import type { HouseRoomZone } from './house-furnish';
 import { itemLook, stacks } from './item-parts';
 import { brokenParts } from './broken-things';
 import { stagecoachDeck } from './land-decks';
-import { cargoVehicleParts } from './machine-parts';
+import { workDeck } from './work-decks';
 import { vehicleModOverlayParts } from './garage-props';
 import type { OpenWorld } from './open-world';
 import { DEFAULT_PROP_COLORS, buildProp, hashText, turnParts, type PropKind, type PropPart } from './prop-parts';
@@ -112,15 +112,13 @@ export function cargoRideSpec(game: Game, v: CargoVehicle): RideSpec | null {
   const loadKg = cargoWeightKg(game, v.uid);
   const ratio = def.maxKg > 0 ? Math.min(1, loadKg / def.maxKg) : 0;
   const kit = worldKitOf(game.world)?.id;
-  const cargoKey = cargoContentsHash(items);
+  const deck = workDeck(v.kind, items, tags, v.kind === 'lorry' ? colours(v.uid).accent : undefined);
   return {
     ...base,
     label: def.label,
     ...(kit ? { kit } : {}),
-    ...(base.team ? { team: { ...base.team, coat: teamCoat(base.team.body, v.uid) } } : {}),
-    cargoKind: v.kind,
-    cargoKey,
-    cargoParts: cargoVehicleParts(v.kind, items, tags, v.kind === 'lorry' ? colours(v.uid).accent : undefined),
+    ...(deck.team ? { team: { ...deck.team, coat: teamCoat(deck.team.body, v.uid) } } : {}),
+    deck,
     loadDrag: Math.round(ratio * 28) / 100,
   };
 }
@@ -278,7 +276,7 @@ export function parkedVehicles(game: Game, open: OpenWorld): LooseThing[] {
         w,
         d,
         h: 1.3,
-        parts: buildProp('cart', w, d, DEFAULT_PROP_COLORS, 7),
+        parts: rideLook(CART_RIDE),
       });
   }
   const defs = game.content.customRegistry('vehicles') ? vehicleDefs(game) : null;
@@ -298,7 +296,7 @@ export function parkedVehicles(game: Game, open: OpenWorld): LooseThing[] {
         at = { ...free, yaw: Math.PI / 2 };
       }
       out.push({
-        key: `${CARGO_PREFIX}${cv.uid}:${at.x.toFixed(1)}:${at.z.toFixed(1)}:${spec.cargoKey ?? ''}`,
+        key: `${CARGO_PREFIX}${cv.uid}:${at.x.toFixed(1)}:${at.z.toFixed(1)}:${cargoContentsHash(containerContents(game, cargoContainerId(cv.uid)))}`,
         kind: 'vehicle',
         id: `${CARGO_PREFIX}${cv.uid}`,
         label: def.label,
@@ -308,8 +306,8 @@ export function parkedVehicles(game: Game, open: OpenWorld): LooseThing[] {
         yawRad: at.yaw,
         w: def.w,
         d: def.d,
-        h: def.h,
-        parts: spec.cargoParts ?? [],
+        h: spec.deck ? deckTop(spec.deck) : def.h,
+        parts: rideLook(spec),
         spec,
       });
     });
@@ -342,8 +340,8 @@ export function parkedVehicles(game: Game, open: OpenWorld): LooseThing[] {
         yawRad: at.yaw,
         w: def.w,
         d: def.d,
-        h: def.h,
-        parts: buildProp(rv.kind, def.w, def.d, { ...DEFAULT_PROP_COLORS, ...(spec.kit ? { kit: spec.kit } : {}) }, hashText(rv.uid)),
+        h: spec.deck ? deckTop(spec.deck) : def.h,
+        parts: rideLook(spec),
         spec,
       });
     });

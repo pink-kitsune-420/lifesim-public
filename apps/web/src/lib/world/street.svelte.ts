@@ -319,7 +319,7 @@ export class StreetState {
     const afloat = ride?.spec.by === 'boat';
     if (this.afloat !== afloat) this.afloat = afloat;
     if (this.aboard !== !!ride?.aboard) this.aboard = !!ride?.aboard;
-    const seated = !!ride?.spec.deck?.low;
+    const seated = !!ride?.spec.deck?.low || !!ride?.spec.deck?.cab;
     if (this.seated !== seated) this.seated = seated;
     if (this.guest !== !!ride?.guestOf) this.guest = !!ride?.guestOf;
     if (this.cruising !== ctrl.cruising) this.cruising = ctrl.cruising;
@@ -1633,7 +1633,7 @@ export class StreetState {
       recordWorldPosition(game);
       this.notice = choice.spec.air
         ? 'You climb in. Sit down at the controls to take her up.'
-        : choice.spec.deck && !choice.spec.deck.low && !choice.spec.deck.team
+        : choice.spec.deck && !choice.spec.deck.low && !choice.spec.deck.team && !choice.spec.deck.cab && !choice.spec.deck.afoot
           ? 'You step aboard. The wheel is yours to take.'
           : `${choice.spec.label}: steer with the movement keys.`;
     });
@@ -1737,6 +1737,10 @@ export class StreetState {
         this.notice = ctrl.getDeck() ? 'You climb over to the next seat.' : 'Not while it is moving. Stop first.';
         return session.mutate((game) => recordWorldPosition(game));
       }
+      if (ctrl?.getRide()?.spec.deck?.cab) {
+        this.notice = ctrl.getDeck() ? 'You climb out onto the back.' : 'Not while it is moving. Stop first.';
+        return session.mutate((game) => recordWorldPosition(game));
+      }
       this.notice = ctrl?.cruising
         ? ctrl.space
           ? 'She drifts on. Walk about as you like.'
@@ -1761,7 +1765,7 @@ export class StreetState {
     const shoving = ctrl?.getShoving();
     if (!ctrl || !shoving) return;
     if (i.target === 'on')
-      this.notice = ctrl.takeHold() ? 'You lean into it. Walk to push or pull, and turn it as you go.' : 'You can’t get a grip on it.';
+      this.notice = ctrl.takeHold() ? 'You lean into it. Walk to push or pull, and steer it as you go.' : 'It won’t budge for you.';
     else if (i.target === 'hitch')
       this.notice = ctrl.hitchUp() ? `${i.label} hitched up. It comes along behind you.` : 'There isn’t room to line it up.';
     else if (i.target === 'unhitch') {
