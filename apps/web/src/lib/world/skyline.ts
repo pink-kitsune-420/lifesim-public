@@ -68,6 +68,9 @@ export function skylineAt(world: World, x: number, z: number): (way: number) => 
 /** The snow begins this far up the tallest of them. */
 export const SNOW_FROM = 0.125;
 
+/** Past any land that is drawn, and still in sight of the camera. */
+const BEHIND_M = 400;
+
 /** The far mountains for the 3D views: a ring round the camera, further off than anything built. */
 export class FarMountains {
   readonly group = new THREE.Group();
@@ -89,8 +92,13 @@ export class FarMountains {
     this.group.userData.skipFlat2D = true;
   }
 
-  update(world: World, x: number, y: number, z: number, sky: THREE.Color): void {
+  /**
+   * `behind`: the way a view without perspective looks. Nothing gets smaller with distance there, so land goes on past where
+   * the ring stands: it moves back behind all of it, which doesn't change where it is in the picture.
+   */
+  update(world: World, x: number, y: number, z: number, sky: THREE.Color, behind?: THREE.Vector3): void {
     this.group.position.set(x, y, z);
+    if (behind) this.group.position.addScaledVector(behind, BEHIND_M);
     this.rock.color.copy(sky).lerp(new THREE.Color('#5d7488').multiplyScalar(0.35 + 0.65 * Math.max(sky.r, sky.g, sky.b)), 0.5);
     this.snow.color.copy(sky).lerp(new THREE.Color('#ffffff'), 0.45 * Math.max(sky.r, sky.g, sky.b));
     this.haze.color.copy(sky);

@@ -211,6 +211,13 @@
   }
   let actorHits: WorldActorHit2D[] = [];
   const palettes = new WorldPalettes(asWorn);
+  /** Whether trains, smoke and the like move in view. Listing them all takes a while, so not for every picture. */
+  let movesSeen = { at: -1e9, any: false };
+  function somethingMoves(nowMs: number, at: { x: number; z: number }, withinM: number): boolean {
+    if (nowMs - movesSeen.at > 250)
+      movesSeen = { at: nowMs, any: worldCtrl!.getStreetMovers().some((m) => Math.hypot(m.x - at.x, m.z - at.z) < withinM) };
+    return movesSeen.any;
+  }
   let stationHits: BoxHit<ActivityStation>[] = [];
   let portalHits: BoxHit<WorldPortal>[] = [];
   let thingHits: BoxHit<{ kind: string; id: string; x: number; z: number }>[] = [];
@@ -998,7 +1005,7 @@
           !reducedMotionNow() &&
           nowMs - lastTrafficDrawMs >= 33 &&
           (trafficOf(session.game!.world).cars.some((c) => c.speed > 0 && Math.hypot(c.x - player.x, c.z - player.z) < trafficSpanM) ||
-            worldCtrl.getStreetMovers().some((m) => Math.hypot(m.x - player.x, m.z - player.z) < trafficSpanM)))
+            somethingMoves(nowMs, player, trafficSpanM)))
       ) {
         lastTrafficDrawMs = nowMs;
         dirty = true;

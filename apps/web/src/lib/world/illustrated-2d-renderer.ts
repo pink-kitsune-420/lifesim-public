@@ -9,7 +9,8 @@ import { Fields3D } from './fields-3d';
 import { LooseThings3D } from './loose-things-3d';
 import { createWorldMaterials, type WorldMaterials } from './prop-mesh';
 import { buildArchitecturalRoom, type BuiltArchitecturalRoom } from './room-architect';
-import { StreetMovers3D } from './street-movers-3d';
+import { shadersReady } from './shaders-ready';
+import { StreetMovers3D, throwsShadow, withLand } from './street-movers-3d';
 import { StreetScene } from './street-scene';
 import { aimSun, colourSun, shadowDepth, sunlightAt, sunlightOver } from './sunlight';
 import { Tackle3D } from './tackle-3d';
@@ -165,6 +166,8 @@ export class Illustrated2DRenderer {
   private readonly fill = new THREE.DirectionalLight('#cfe2ff', 0.32);
   private readonly camTargetVec = new THREE.Vector3();
   private readonly camPosVec = new THREE.Vector3();
+  private readonly lookDir = new THREE.Vector3();
+  private readonly hasLand = (x: number, z: number): boolean => !this.streetScene?.group.visible || this.streetScene.hasLand(x, z);
   private readonly skyColor = new THREE.Color('#7ca8d4');
 
   private mats: WorldMaterials | null = null;
@@ -216,6 +219,7 @@ export class Illustrated2DRenderer {
     this.renderer = gl;
     this.available = !!gl;
     if (!gl) return;
+    this.movers.prepare = (what) => shadersReady(gl, what, this.cam, this.scene);
 
     this.key.castShadow = true;
     this.key.shadow.bias = -0.00025;
@@ -355,7 +359,7 @@ export class Illustrated2DRenderer {
     }
     aimSun(this.key, sun, middle, shadowReach(frustum, kz));
     const nowMs = performance.now();
-    const movers = outside ? worldCtrl.getStreetMovers() : [];
+    const movers = outside ? withLand(worldCtrl.getStreetMovers(), this.hasLand) : [];
     // The street is drawn a second time for its shadows, so only when something in it has moved, and seldom where that is slow.
     const wait = this.pace > 45 ? Math.max(shadowEveryMs, this.pace * 8) : shadowEveryMs;
     if (dots && nowMs - this.shadowsAt >= wait) {
@@ -363,7 +367,7 @@ export class Illustrated2DRenderer {
         sun.key,
         this.key.target.position,
         this.key.shadow.camera.right,
-        [...actors, ...movers],
+        [...actors, ...movers.filter(throwsShadow)],
         styleKey,
         this.streetScene?.group.children.length ?? 0,
       );
@@ -402,7 +406,7 @@ export class Illustrated2DRenderer {
       this.streetScene.setOars(ride, elapsed);
       this.skyColor.set(sky.horizon || sky.top || '#7ca8d4');
       this.scene.background = this.skyColor;
-      this.streetScene.setHorizon(game.world, player, this.skyColor, sky, this.cam);
+      this.streetScene.setHorizon(game.world, player, this.skyColor, sky, this.cam, this.cam.getWorldDirection(this.lookDir));
       const submerged = !!worldCtrl.under && worldCtrl.under.metres > 0.5;
       this.streetScene.setWater(open, player, worldCtrl.diving, submerged, dt, elapsed, lit);
 
@@ -454,7 +458,7 @@ export class Illustrated2DRenderer {
       mats,
       { x: player.x, z: player.z, sees: () => true },
     );
-    this.looseThings.update(worldCtrl.getLooseThings(), mats);
+    this.looseThings.update(worldCtrl.getLooseThings(), mats, this.hasLand);
     const fishing = worldCtrl.getTackle();
     this.tackle.update(fishing ? fishing.tackle : null, fishing ? fishing.ground : 0);
 

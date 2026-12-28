@@ -930,10 +930,30 @@ export interface TownLayout {
   readonly works: Map<string, Tile>;
 }
 
+/** What a town was laid out from. */
+type Signature = readonly (string | undefined)[];
+function signatureOf(world: World, worldId: string, places: readonly Place[]): Signature {
+  const out: (string | undefined)[] = [worldId, world.characters[world.playerId]?.homeId, `${places.length}`];
+  for (const p of places) out.push(p.id, p.name, p.kind, p.district);
+  for (const d of Object.values(world.districts)) out.push(d.id, d.ground);
+  return out;
+}
+/** Whether the town would still be laid out from the same. Asked for every tile looked up, so it compares and builds nothing. */
+function stillStands(was: Signature, world: World, worldId: string, places: readonly Place[]): boolean {
+  if (was[0] !== worldId || was[1] !== world.characters[world.playerId]?.homeId || was[2] !== `${places.length}`) return false;
+  let i = 3;
+  for (const p of places) if (was[i++] !== p.id || was[i++] !== p.name || was[i++] !== p.kind || was[i++] !== p.district) return false;
+  for (const id in world.districts) {
+    const d = world.districts[id]!;
+    if (was[i++] !== d.id || was[i++] !== d.ground) return false;
+  }
+  return i === was.length;
+}
+
 /** Every tile of an endless map, worked out when first asked for. */
 export class WorldMapChunkDb {
   // Kept per life, not per seed: two lives from the same seed can have different places in them.
-  private readonly layouts = new WeakMap<World, { signature: string; plan: unknown; grids: unknown; nets: unknown; layout: TownLayout }>();
+  private readonly layouts = new WeakMap<World, { signature: Signature; plan: unknown; grids: unknown; nets: unknown; layout: TownLayout }>();
 
   private worldIdOf(world: World): string {
     return `${world.scenario || 'world'}:${townSeed(world)}`;
@@ -942,14 +962,14 @@ export class WorldMapChunkDb {
   /** The town as it stands, laid out again only when its places changed. */
   layout(world: World): TownLayout {
     const places = visibleMapPlaces(world);
-    const signature = `${this.worldIdOf(world)}|${world.characters[world.playerId]?.homeId}|${Object.values(world.districts).map((d) => `${d.id}@${d.ground ?? ''}`)}|${places.map((p) => `${p.id}:${p.name}:${p.kind}:${p.district}`)}`;
     const plan = world.flags.townPlan;
     const { grids } = powerOf(world);
     const { nets } = waterOf(world);
     const known = this.layouts.get(world);
-    if (known?.signature === signature && known.plan === plan && known.grids === grids && known.nets === nets) return known.layout;
-
     const worldId = this.worldIdOf(world);
+    if (known && known.plan === plan && known.grids === grids && known.nets === nets && stillStands(known.signature, world, worldId, places))
+      return known.layout;
+
     const biome = detectWorldBiome(world);
     const layout: TownLayout = { worldId, biome, chunks: new Map(), cities: new Map(), places: new Map(), fields: new Map(), works: new Map() };
     const districts = mapDistrictChunks(world);
@@ -974,7 +994,7 @@ export class WorldMapChunkDb {
     }
     for (const p of places) if (layout.fields.has(p.id)) this.buildField(world, layout, p);
     this.buildWorks(world, layout, towns);
-    this.layouts.set(world, { signature, plan, grids, nets, layout });
+    this.layouts.set(world, { signature: signatureOf(world, worldId, places), plan, grids, nets, layout });
     return layout;
   }
 

@@ -93,7 +93,8 @@
   import { LooseThings3D } from '../lib/world/loose-things-3d';
   import { ShadowsBelow } from '../lib/world/shadows-below';
   import { OWN_DRONE } from '../lib/world/drones';
-  import { StreetMovers3D } from '../lib/world/street-movers-3d';
+  import { shadersReady } from '../lib/world/shaders-ready';
+  import { StreetMovers3D, withLand } from '../lib/world/street-movers-3d';
   import { Animals3D, type AnimalView } from '../lib/world/animals-3d';
   import { HIP_HEIGHT } from '../lib/world/vehicles';
   import type { Perch } from '../lib/world/perches';
@@ -317,6 +318,11 @@
   const fields = new Fields3D();
   const tackle = new Tackle3D();
   const movers3D = new StreetMovers3D();
+  movers3D.prepare = async (what) => {
+    const cam = cameraMode === 'isometric-25d' ? orthoCam : perspCam;
+    if (renderer && scene && cam) await shadersReady(renderer, what, cam, scene);
+  };
+  const hasLand = (x: number, z: number): boolean => !streetScene?.group.parent || streetScene.hasLand(x, z);
   const animals3D = new Animals3D();
   const actProps3D = new ActProps3D();
   let wasActing = false;
@@ -2029,7 +2035,7 @@
       );
       below.update([...flown, player, ...secondary]);
       if (below.mesh.parent !== scene) scene.add(below.mesh);
-      if (worldMats && looseThings.update(worldCtrl.getLooseThings(), worldMats)) styleDirty = true;
+      if (worldMats && looseThings.update(worldCtrl.getLooseThings(), worldMats, hasLand)) styleDirty = true;
       if (looseThings.group.parent !== scene) scene.add(looseThings.group);
       if (worldMats && fields.update(session.game!, worldCtrl.isOutside ? worldCtrl.getOpenWorld() : null, hub.x, hub.z, worldMats))
         styleDirty = true;
@@ -2038,7 +2044,7 @@
       tackle.update(fishing?.tackle ?? null, fishing?.ground ?? 0);
       if (tackle.group.parent !== scene) scene.add(tackle.group);
       // Looking out of its nose, they don't see it.
-      const moving = worldCtrl.getStreetMovers().filter((m) => !(focus && isFpv && m.id === OWN_DRONE));
+      const moving = withLand(worldCtrl.getStreetMovers(), hasLand).filter((m) => !(focus && isFpv && m.id === OWN_DRONE));
       const moverEye = cameraMode !== 'first-person' ? ((cameraMode === 'isometric-25d' ? orthoCam : perspCam)?.position ?? null) : null;
       const tMovers0 = perfProfiler.begin('3d.movers');
       if (worldMats && movers3D.update(moving, worldMats, rawDt, ride?.transitId ?? null, moverEye)) styleDirty = true;

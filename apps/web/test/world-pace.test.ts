@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { describe, expect, it, vi } from 'vitest';
 import { ADULT_AGE, Game, loadMods } from '@lifesim/engine';
-import { asWorn, BUNDLED_MODS, DEFAULT_MODS, rigPaletteFromVisualSpec, type RigPalette } from '@lifesim/bundled';
+import { asWorn, BUNDLED_MODS, DEFAULT_MODS, Traffic, worldMapChunkDb, rigPaletteFromVisualSpec, type RigPalette } from '@lifesim/bundled';
 import { resolveActorPaletteForWorld, WorldPalettes } from '../src/components/world/world-stage-state';
 import { ANATOMY_DETAIL_PRESETS } from '../src/lib/rig3d/anatomy-detail';
 import { buildProceduralAnimeRig } from '../src/lib/rig3d/procedural-anime-rig';
@@ -11,6 +11,12 @@ import type { AnimalShape } from '../src/lib/world/animal-body';
 import { AnimalMesh } from '../src/lib/world/animal-mesh';
 import { animalPace, Animals3D } from '../src/lib/world/animals-3d';
 import { createWorldMaterials } from '../src/lib/world/prop-mesh';
+import { shadowMarks } from '../src/lib/world/illustrated-2d-renderer';
+import { FarMountains } from '../src/lib/world/skyline';
+import { LooseThings3D } from '../src/lib/world/loose-things-3d';
+import { StreetMovers3D, throwsShadow, withLand } from '../src/lib/world/street-movers-3d';
+import { box, type PropPart } from '../src/lib/world/prop-parts';
+import type { StreetMover } from '../src/lib/world/street-traffic';
 import { overOpenHouse } from '../src/lib/world/street-scene';
 
 function createLindenGame(seed = 42) {
@@ -208,4 +214,180 @@ describe('drawn people', () => {
     };
     expect(new Set(['anna', 'bo', 'cleo', 'dimitri'].map(change)).size).toBeGreaterThan(2);
   });
+});
+
+describe('what moves along the street', () => {
+  const ball: PropPart = { s: 'ball', x: 0, y: -0.5, z: 0, w: 1, h: 1, d: 1, c: '#cfd4d8' };
+  const at = (id: string, x: number, extra: Partial<StreetMover>): StreetMover => ({
+    ...{ id, model: 'puff', x, y: 5, z: 2, yawRad: 0, w: 1, d: 1, h: 1, parts: [ball] },
+    ...extra,
+  });
+  const puff = (id: string, x: number, size = 1) => at(id, x, { roll: { turn: 0, up: 0, still: [ball], size } });
+  const car = (id: string, x: number) => at(id, x, { model: 'car', parts: [box(0, 0, 0, 1.8, 1.4, 4, '#c65f5f')] });
+  const swarmsIn = (m: StreetMovers3D) => {
+    const out: THREE.InstancedMesh[] = [];
+    m.group.traverseVisible((o) => o instanceof THREE.InstancedMesh && out.push(o));
+    return out;
+  };
+
+  it('draws all the smoke in one go, each puff where it was and as big as it was', () => {
+    const mats = createWorldMaterials({ cel: true, ink: '#222222' });
+    const movers = new StreetMovers3D();
+    const puffs = Array.from({ length: 40 }, (_, i) => puff(`p${i}`, i, 0.5 + i / 40));
+    expect(movers.update([car('c', 0), ...puffs], mats)).toBe(true);
+    const [smoke, ...others] = swarmsIn(movers);
+    expect(others).toHaveLength(0);
+    expect(smoke!.count).toBe(40);
+    expect(smoke!.castShadow).toBe(false);
+    const [m, p, q, size] = [new THREE.Matrix4(), new THREE.Vector3(), new THREE.Quaternion(), new THREE.Vector3()];
+    for (const i of [0, 15, 16, 39]) {
+      smoke!.getMatrixAt(i, m);
+      m.decompose(p, q, size);
+      expect(p.x).toBeCloseTo(i, 5);
+      expect(p.y).toBeCloseTo(5, 5);
+      expect(size.x).toBeCloseTo(0.5 + i / 40, 5);
+    }
+    movers.update([car('c', 0), ...puffs.slice(0, 3)], mats);
+    expect(swarmsIn(movers)[0]!.count).toBe(3);
+    // The fire goes out: gone at once, and nothing left to draw anew after that.
+    expect(movers.update([car('c', 0)], mats)).toBe(true);
+    expect(swarmsIn(movers)).toHaveLength(0);
+    expect(movers.update([car('c', 0)], mats)).toBe(false);
+    movers.clear();
+    expect(movers.group.children).toHaveLength(0);
+    mats.dispose();
+  });
+
+  it('gives a plume over a power station its shade, but not the smoke of a stove', () => {
+    const mats = createWorldMaterials({ cel: true, ink: '#222222' });
+    const movers = new StreetMovers3D();
+    movers.update([puff('a', 0, 9), puff('b', 3, 1)], mats);
+    expect(swarmsIn(movers)[0]!.castShadow).toBe(true);
+    movers.clear();
+    mats.dispose();
+    expect([puff('a', 0, 1), puff('a', 0, 9), car('c', 0)].map(throwsShadow)).toEqual([false, true, true]);
+    const marks = (x: number) => shadowMarks('noon', { x: 0, y: 0, z: 0 }, 20, [car('c', 1), puff('p', x)].filter(throwsShadow));
+    expect(marks(2)).toBe(marks(3));
+  });
+
+  it('waits with new smoke until the graphics card is ready for it, but not for good', async () => {
+    const mats = createWorldMaterials({ cel: true, ink: '#222222' });
+    for (const settle of ['resolve', 'reject'] as const) {
+      const movers = new StreetMovers3D();
+      let done = () => {};
+      movers.prepare = () => new Promise((yes, no) => (done = () => (settle === 'resolve' ? yes(null) : no(new Error('lost')))));
+      expect(movers.update([puff('a', 0)], mats)).toBe(false);
+      expect(swarmsIn(movers)).toHaveLength(0);
+      done();
+      await new Promise((go) => setTimeout(go));
+      expect(movers.update([puff('a', 0)], mats)).toBe(true);
+      expect(swarmsIn(movers)[0]!.count).toBe(1);
+      movers.clear();
+    }
+    mats.dispose();
+  });
+
+  it('leaves out what stands where no ground is drawn, but not what flies there', () => {
+    const near = (x: number) => x < 100;
+    const list = [
+      car('car:1', 5),
+      car('car:2', 150),
+      puff('chsmoke:1', 150),
+      puff('puff:1', 150, 9),
+      { ...car('ride:x', 150), spin: 1 },
+      car('drone:x', 150),
+    ];
+    expect(withLand(list, near).map((m) => m.id)).toEqual(['car:1', 'puff:1', 'ride:x', 'drone:x']);
+
+    const mats = createWorldMaterials({ cel: true, ink: '#222222' });
+    const things = new LooseThings3D();
+    const boat = (key: string, x: number) =>
+      ({
+        key,
+        kind: 'vehicle',
+        id: key,
+        label: 'Boat',
+        x,
+        y: 0,
+        z: 0,
+        yawRad: 0,
+        w: 1,
+        d: 3,
+        h: 1,
+        parts: [box(0, 0, 0, 1, 1, 3, '#6f4b30')],
+      }) as const;
+    const boats = [boat('here', 5), boat('far', 150)].map((b) => ({ ...b, parts: [...b.parts] }));
+    let land = 100;
+    const has = (x: number) => x < land;
+    expect(things.update(boats, mats, has)).toBe(true);
+    expect(things.group.children).toHaveLength(1);
+    expect(things.update(boats, mats, has)).toBe(false);
+    land = 200;
+    expect(things.update(boats, mats, has)).toBe(true);
+    expect(things.group.children).toHaveLength(2);
+    things.clear();
+    mats.dispose();
+  });
+
+  it('looks each tile up once a step, however many cars there are', () => {
+    const { game } = createLindenGame(5);
+    const traffic = new Traffic(game.world, 3);
+    const me = { x: 256, z: 60 };
+    traffic.step(0.05, me, [], 8);
+    expect(traffic.cars.length).toBeGreaterThan(10);
+    const asked = vi.spyOn(worldMapChunkDb, 'getChunk');
+    traffic.step(0.05, me, [], 8);
+    const tiles = asked.mock.calls.map(([, x, z]) => `${x}:${z}`);
+    expect(tiles.length).toBe(new Set(tiles).size);
+    asked.mockRestore();
+  });
+});
+
+describe('the town on the map', () => {
+  it('is laid out again when anything it is made from changes, and only then', () => {
+    const { world } = createLindenGame(5).game;
+    const laid = () => worldMapChunkDb.layout(world);
+    let last = laid();
+    const same = () => laid() === last;
+    const changed = (what: () => void) => {
+      what();
+      const now = laid();
+      const is = now !== last;
+      last = now;
+      return is && same();
+    };
+    expect(same()).toBe(true);
+    const shop = Object.values(world.places).find((p) => last.places.has(p.id) && p.id !== world.characters[world.playerId]!.homeId)!;
+    expect(changed(() => (shop.name = 'The Other Shop'))).toBe(true);
+    expect(changed(() => (shop.hidden = true))).toBe(true);
+    expect(last.places.has(shop.id)).toBe(false);
+    expect(changed(() => (shop.hidden = false))).toBe(true);
+    expect(changed(() => (world.characters[world.playerId]!.homeId = shop.id))).toBe(true);
+    const district = Object.values(world.districts)[0]!;
+    expect(changed(() => (district.ground = 'elsewhere'))).toBe(true);
+    expect(changed(() => (district.ground = undefined))).toBe(true);
+    world.time += 600;
+    expect(same()).toBe(true);
+  });
+});
+
+it('puts the mountains of a flat view behind all the land, in the same place in the picture', () => {
+  const { world } = createLindenGame(5).game;
+  const cam = new THREE.OrthographicCamera(-60, 60, 30, -30, 1, 900);
+  cam.position.set(0, 75, 249);
+  cam.lookAt(0, 0, 0);
+  cam.updateMatrixWorld();
+  const far = new FarMountains();
+  const sky = new THREE.Color('#7ca8d4');
+  const seen = (behind?: THREE.Vector3) => {
+    far.update(world, 0, 0, 0, sky, behind);
+    return far.group.position.clone().project(cam);
+  };
+  const [was, now] = [seen(), seen(cam.getWorldDirection(new THREE.Vector3()))];
+  expect(now.x).toBeCloseTo(was.x, 5);
+  expect(now.y).toBeCloseTo(was.y, 5);
+  // The nearest of the ring is still past the furthest land, and the furthest still in sight.
+  expect(far.group.position.distanceTo(cam.position) - 136).toBeGreaterThan(260 + 220);
+  expect(far.group.position.distanceTo(cam.position) + 136).toBeLessThan(900);
+  far.dispose();
 });

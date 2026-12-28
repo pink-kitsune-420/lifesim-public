@@ -20,6 +20,8 @@ Each mod also carries its own semver in its definition; breaking data changes sh
 - Train and road vehicle wheels have round rims.
 - Street trees standing in front of an opened house step aside, so they no longer cover its rooms (3D, 2.5D and 2D).
 - Speech bubbles stay clear of the buttons, and small talk from people out of view no longer piles up at the edge.
+- Boats, helicopters and cars no longer hang in the air where the ground under them isn't drawn, and zoomed out in 2D the far hills stay behind houses and rivers.
+- Smoke, steam and sparks are drawn in one go, and a stove's smoke no longer throws a hard shadow. Cars look up the road they are on once a step.
 - People cost less to draw: hair is a few pieces instead of one per lock, elbows and mouths too small to see are left alone, clothes are worked out only when something changes, and people in 2D take turns being redrawn.
 - Walking around in 3D draws about half as many separate things: lamps, poles, wires and meters are joined per block, glasses are two pieces, and animals out of sight are left alone.
 - Rain and snow no longer look up every roof for every drop, and the views no longer stop to check their shaders.

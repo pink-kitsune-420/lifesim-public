@@ -128,7 +128,8 @@ export class Traffic {
   private nextId = 1;
   private rng: number;
   private seen: { x: number; z: number } | null = null;
-  private readonly roadCache = new WeakMap<object, ReturnType<typeof roadsOf>>();
+  /** The roads of each tile, looked up once a step: every car asks many times. */
+  private readonly tiles = new Map<number, Map<number, ReturnType<typeof roadsOf>>>();
   private readonly bodiesBuf: RoadUser[] = [];
   private readonly nearBuf: { x: number; z: number; r: number; long: number; ux: number; uz: number; speed: number }[] = [];
 
@@ -161,14 +162,15 @@ export class Traffic {
   }
 
   private roads(x: number, z: number) {
-    if (worldKitOf(this.world)?.traffic === false) return NO_ROADS;
-    const chunk = worldMapChunkDb.getChunk(this.world, Math.floor(x / CHUNK_METRES), Math.floor(z / CHUNK_METRES));
-    let cached = this.roadCache.get(chunk);
-    if (!cached) {
-      cached = roadsOf(chunk);
-      this.roadCache.set(chunk, cached);
+    const [cx, cz] = [Math.floor(x / CHUNK_METRES), Math.floor(z / CHUNK_METRES)];
+    let row = this.tiles.get(cx);
+    if (!row) this.tiles.set(cx, (row = new Map()));
+    let here = row.get(cz);
+    if (!here) {
+      here = worldKitOf(this.world)?.traffic === false ? NO_ROADS : roadsOf(worldMapChunkDb.getChunk(this.world, cx, cz));
+      row.set(cz, here);
     }
-    return cached;
+    return here;
   }
 
   /** The stretch of a road that holds a point just ahead of `s`, if it goes on there. */
@@ -523,6 +525,7 @@ export class Traffic {
   /** Move everything on by `dt` seconds. `others` are the people and vehicles cars must mind. */
   step(dt: number, at: { x: number; z: number }, others: readonly RoadUser[], hour: number): void {
     const step = Math.min(0.1, Math.max(0, dt));
+    this.tiles.clear();
     this.seconds += step;
     this.pace = roadPace(this.world);
     for (let i = this.list.length - 1; i >= 0; i--) {

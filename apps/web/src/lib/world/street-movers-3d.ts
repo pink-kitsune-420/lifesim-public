@@ -3,12 +3,107 @@ import { CraftMesh } from './craft-3d';
 import { buildPartsMesh, disposeParts, type WorldMaterials } from './prop-mesh';
 import type { StreetMover } from './street-traffic';
 
+/** A puff of smoke this big (m) darkens the ground under it. Smaller ones don't: what little shade they make is gone at once. */
+const SHADY_M = 3;
+/** Whether something moving on the street throws a shadow worth drawing. */
+export const throwsShadow = (m: Pick<StreetMover, 'roll'>): boolean => m.roll?.size === undefined || m.roll.size > SHADY_M;
+
+/** Leaves out whatever stands or drives where no ground is drawn. What flies, and great plumes, are seen from further off. */
+export function withLand<T extends Pick<StreetMover, 'id' | 'x' | 'z' | 'roll' | 'spin'>>(
+  list: readonly T[],
+  hasLand: (x: number, z: number) => boolean,
+): T[] {
+  return list.filter((m) => m.spin !== undefined || (m.roll?.size ?? 0) > SHADY_M || /^(drone|launch)/.test(m.id) || hasLand(m.x, m.z));
+}
+
+type Prepare = (what: THREE.Object3D) => Promise<unknown>;
+
+/** Everything of one simple kind that comes in numbers (smoke, steam, sparks), drawn in one go. */
+class Swarm {
+  readonly group = new THREE.Group();
+  private meshes: THREE.InstancedMesh[] = [];
+  private room = 0;
+  private count = 0;
+  private shady = false;
+  private ready = true;
+
+  /** `prepare` gets the graphics card ready for a new kind of drawing meanwhile, so that nothing has to stop and wait for it. */
+  constructor(
+    private readonly model: THREE.Group,
+    prepare?: Prepare,
+  ) {
+    this.group.visible = false;
+    if (!prepare) return;
+    this.ready = false;
+    this.grow();
+    const done = () => void (this.ready = true);
+    prepare(this.group).then(done, done);
+  }
+
+  /** One colour or two, and no lines round them. */
+  static fits(model: THREE.Group): boolean {
+    return model.children.length > 0 && model.children.every((c) => c instanceof THREE.Mesh);
+  }
+
+  begin(): void {
+    this.count = 0;
+    this.shady = false;
+  }
+
+  add(matrix: THREE.Matrix4, shady: boolean): void {
+    if (this.count === this.room) this.grow();
+    for (const mesh of this.meshes) mesh.setMatrixAt(this.count, matrix);
+    this.count++;
+    this.shady ||= shady;
+  }
+
+  /** Returns whether there is, or just was, anything to see. */
+  end(): boolean {
+    const show = this.ready && this.count > 0;
+    const seen = this.group.visible || show;
+    this.group.visible = show;
+    for (const mesh of this.meshes) {
+      mesh.count = this.count;
+      mesh.instanceMatrix.needsUpdate = true;
+      mesh.castShadow = this.shady && !!mesh.userData.solid;
+    }
+    return seen;
+  }
+
+  private grow(): void {
+    const was = this.meshes;
+    this.room = Math.max(16, this.room * 2);
+    this.meshes = (this.model.children as THREE.Mesh[]).map((part, i) => {
+      const mesh = new THREE.InstancedMesh(part.geometry, part.material, this.room);
+      mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+      if (was[i]) mesh.instanceMatrix.array.set(was[i].instanceMatrix.array);
+      mesh.userData = { skipFlat2D: true, solid: part.castShadow };
+      mesh.receiveShadow = part.receiveShadow;
+      // They are all over the place: working out where costs more than drawing them.
+      mesh.frustumCulled = false;
+      return mesh;
+    });
+    for (const mesh of was) mesh.dispose();
+    this.group.clear();
+    this.group.add(...this.meshes);
+  }
+
+  dispose(): void {
+    for (const mesh of this.meshes) mesh.dispose();
+  }
+}
+
 /** Cars and traffic lights in 3D. Each look is built once and shared by everything that has it. */
 export class StreetMovers3D {
   readonly group = new THREE.Group();
   private mats: WorldMaterials | null = null;
   private readonly models = new Map<string, THREE.Group>();
   private readonly shown = new Map<string, { model: string; mesh: THREE.Object3D; craft?: CraftMesh }>();
+
+  private readonly swarms = new Map<string, Swarm>();
+  private readonly spot = new THREE.Object3D();
+  /** How whoever draws this gets ready for something new. */
+  prepare?: Prepare;
 
   constructor() {
     this.group.name = 'world_traffic';
@@ -25,6 +120,7 @@ export class StreetMovers3D {
     if (mats !== this.mats) this.clear();
     this.mats = mats;
     let changed = false;
+    for (const swarm of this.swarms.values()) swarm.begin();
     const keep = new Map(list.map((m) => [m.id, m.model]));
     for (const [id, was] of this.shown) {
       if (keep.get(id) === was.model) continue;
@@ -47,15 +143,19 @@ export class StreetMovers3D {
         changed = true;
         continue;
       }
+      const swarm = m.roll && this.swarmOf(m, mats);
+      if (swarm) {
+        const { spot } = this;
+        spot.position.set(m.x, m.y + m.roll!.up, m.z);
+        spot.rotation.set(0, m.yawRad, -m.roll!.turn, 'YXZ');
+        spot.scale.setScalar(m.roll!.size ?? 1);
+        spot.updateMatrix();
+        swarm.add(spot.matrix, throwsShadow(m));
+        continue;
+      }
       let mesh = this.shown.get(m.id)?.mesh;
       if (!mesh) {
-        let model = this.models.get(m.model);
-        if (!model) {
-          model = buildPartsMesh([{ parts: m.roll?.still ?? m.parts, x: 0, y: 0, z: 0 }], mats, { bevel: 0.05, localSpace: true });
-          model.traverse((n) => (n.userData.skipFlat2D = true));
-          this.models.set(m.model, model);
-        }
-        mesh = model.clone();
+        mesh = this.modelOf(m, mats).clone();
         this.group.add(mesh);
         this.shown.set(m.id, { model: m.model, mesh });
         changed = true;
@@ -67,10 +167,34 @@ export class StreetMovers3D {
       } else mesh.rotation.y = m.yawRad;
       changed = true;
     }
+    for (const swarm of this.swarms.values()) if (swarm.end()) changed = true;
     return changed;
   }
 
+  private modelOf(m: StreetMover, mats: WorldMaterials): THREE.Group {
+    let model = this.models.get(m.model);
+    if (!model) {
+      model = buildPartsMesh([{ parts: m.roll?.still ?? m.parts, x: 0, y: 0, z: 0 }], mats, { bevel: 0.05, localSpace: true });
+      model.traverse((n) => (n.userData.skipFlat2D = true));
+      this.models.set(m.model, model);
+    }
+    return model;
+  }
+
+  private swarmOf(m: StreetMover, mats: WorldMaterials): Swarm | null {
+    let swarm = this.swarms.get(m.model);
+    if (!swarm) {
+      const model = this.modelOf(m, mats);
+      if (!Swarm.fits(model)) return null;
+      this.swarms.set(m.model, (swarm = new Swarm(model, this.prepare)));
+      this.group.add(swarm.group);
+    }
+    return swarm;
+  }
+
   clear(): void {
+    for (const swarm of this.swarms.values()) swarm.dispose();
+    this.swarms.clear();
     for (const { craft } of this.shown.values()) craft?.dispose();
     this.group.clear();
     this.shown.clear();

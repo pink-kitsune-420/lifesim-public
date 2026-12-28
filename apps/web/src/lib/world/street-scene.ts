@@ -1,5 +1,6 @@
 import { oars, rowingPull } from './boat-parts';
 import type { World } from '@lifesim/engine';
+import { CHUNK_METRES } from '@lifesim/bundled';
 import * as THREE from 'three';
 import { GroundCover3D } from './ground-cover-3d';
 import type { WindowLight } from './window-light';
@@ -336,6 +337,13 @@ export class StreetScene {
     return changed;
   }
 
+  /** Whether the ground at a spot is drawn. What stands where it isn't would hang in the air. */
+  hasLand(x: number, z: number): boolean {
+    const [cx, cy] = [Math.floor(x / CHUNK_METRES), Math.floor(z / CHUNK_METRES)];
+    for (const { of } of this.chunks.values()) if (of.cx === cx && of.cy === cy) return true;
+    return false;
+  }
+
   /** The mountains on the horizon, in the colour of the sky behind them. */
   setHorizon(
     world: World,
@@ -343,8 +351,10 @@ export class StreetScene {
     colour: THREE.Color,
     sky: HeavenlySky,
     from?: THREE.OrthographicCamera | null,
+    /** Which way a flat view looks: its mountains stand behind everything. */
+    behind?: THREE.Vector3,
   ): void {
-    this.far.update(world, at.x, at.y, at.z, colour);
+    this.far.update(world, at.x, at.y, at.z, colour, behind);
     this.heavens.update(sky, at, from);
   }
 

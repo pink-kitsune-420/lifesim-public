@@ -85,7 +85,7 @@ import { pilotOf } from './company';
 import type { FxKind } from './fight-fx';
 import { FightState } from './fight.svelte';
 import { reachTo } from './surfaces';
-import { availableRides, tripOptions, type RideSpec } from './vehicles';
+import { availableRides, tripOptions, type RideSpec, type TripOption } from './vehicles';
 import { gameMinutesPerRealSecond } from './world-clock';
 import type { OpenWorld } from './open-world';
 import { recordWorldPosition, type WorldController } from './world-controller';
@@ -569,6 +569,14 @@ export class StreetState {
     });
   }
 
+  private trips: { game: Game; key: string; list: TripOption[] } | null = null;
+  /** Where the game lets you travel from here. That changes with the game, not with every step you take. */
+  private tripsFrom(game: Game): TripOption[] {
+    const key = `${session.version}|${game.player.location}`;
+    if (this.trips?.game !== game || this.trips.key !== key) this.trips = { game, key, list: tripOptions(game) };
+    return this.trips.list;
+  }
+
   private ridesFrom(ctrl: WorldController): RideChoice[] {
     const game = session.game!;
     const me = ctrl.getPlayer();
@@ -611,7 +619,7 @@ export class StreetState {
     }
     owned.add('horse').add('cart');
     // Rentals: whatever else the game offers from here.
-    for (const r of availableRides(tripOptions(game))) if (!owned.has(r.spec.mode)) out.push(r);
+    for (const r of availableRides(this.tripsFrom(game))) if (!owned.has(r.spec.mode)) out.push(r);
     return out;
   }
 
