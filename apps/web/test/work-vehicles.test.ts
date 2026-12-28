@@ -1,6 +1,8 @@
 import { describe, expect, it, vi } from 'vitest';
 import { Game, loadMods } from '@lifesim/engine';
 import {
+  animalsOf,
+  takeMount,
   BUNDLED_MODS,
   cargoOf,
   DEFAULT_MODS,
@@ -20,7 +22,7 @@ import { trafficDeckOf } from '../src/lib/world/street-traffic';
 import { CARGO_PREFIX } from '../src/lib/world/street-things';
 import { CART_RIDE, RIDES, teamOf } from '../src/lib/world/vehicles';
 import { leyDeck, roverDeck, workDeck } from '../src/lib/world/work-decks';
-import { WorldController } from '../src/lib/world/world-controller';
+import { recordWorldPosition, WorldController } from '../src/lib/world/world-controller';
 
 vi.mock('../src/lib/session.svelte', () => ({ session: { game: null } }));
 
@@ -212,6 +214,79 @@ describe('driving them', () => {
     const now = ctrl.getLooseThings().find((t) => t.id === id)!;
     expect(now.key).not.toBe(thing.key);
     expect(now.parts.length).toBeGreaterThan(thing.parts.length);
+  });
+});
+
+describe('the horse and cart', () => {
+  const { content } = loadMods(BUNDLED_MODS, modsForSetting(BUNDLED_MODS, 'aldermere', DEFAULT_MODS, DEFAULT_MODS));
+  it('wait together where they are left, the horse still in the shafts', () => {
+    const game = Game.create(content, settingScenarios(content, 'aldermere')[0]!.id, {
+      seed: 11,
+      player: { name: 'Wren', pronouns: 'she', age: 27 },
+    });
+    const me = game.player.id;
+    const at = game.player.location;
+    game.setFlag(me, 'cart', { at: null });
+    const needs = { food: 90, coat: 90, rest: 90, company: 90 };
+    const horse = {
+      id: 'mine',
+      kind: 'horse',
+      name: 'Bramble',
+      coat: 'bay',
+      owner: me,
+      home: at,
+      at,
+      cart: true,
+      needs,
+      since: game.world.time,
+      bonds: { [me]: { v: 80, day: 0, today: 0 } },
+    };
+    game.emit('animals.set', { animal: horse });
+    const ctrl = new WorldController(game);
+    ctrl.stepOutside();
+    const together = () => {
+      ctrl.step(0.05, {});
+      const cart = ctrl.getLooseThings().find((t) => t.spec?.animal === 'mine')!;
+      expect(cart, 'the cart').toBeDefined();
+      const seen = ctrl.getAnimals().filter((a) => a.id === 'mine');
+      expect(seen, 'one horse').toHaveLength(1);
+      const team = teamOf(CART_RIDE)!;
+      const local = worldToDeck(cart, seen[0]!);
+      expect(local.x).toBeCloseTo(0, 1);
+      expect(local.z).toBeCloseTo(team.pin.z + team.at[0]!.z, 1);
+      return { cart, horse: seen[0]! };
+    };
+    const first = together();
+    for (let i = 0; i < 100; i++) ctrl.step(0.1, {});
+    expect(together().horse).toMatchObject({ x: first.horse.x, z: first.horse.z });
+
+    // Up on the box, and it is one and the same cart.
+    expect(ctrl.mount(first.cart.spec!, first.cart)).toBe(true);
+    takeMount(game, me, 'mine');
+    recordWorldPosition(game);
+    ctrl.step(0.05, {});
+    expect(ctrl.getLooseThings().some((t) => t.spec?.animal === 'mine')).toBe(false);
+    expect(ctrl.getAnimals().filter((a) => a.id === 'mine')).toHaveLength(1);
+
+    // Down again: neither has gone anywhere.
+    const { x, z } = ctrl.getRide()!.state;
+    expect(ctrl.dismount()).toBe(true);
+    recordWorldPosition(game);
+    const left = together();
+    expect(Math.hypot(left.cart.x - x, left.cart.z - z)).toBeLessThan(0.1);
+    Object.assign(ctrl.getPlayer(), onDeckToWorld(left.cart, { x: 1.3, z: 0 }));
+    const near = interactablesNear(game, ctrl);
+    expect(near.find((i) => i.kind === 'vehicle' && i.spec?.animal === 'mine')).toMatchObject({ verb: 'Drive', blocked: null });
+    // Nobody pushes a cart with a horse before it.
+    expect(near.some((i) => i.kind === 'shove' && i.id === 'shove:cart')).toBe(false);
+
+    // Unhitched, the cart stays and can be pushed, and the horse goes its own way.
+    const { cart: _, ...free } = animalsOf(game.world).mine!;
+    game.setFlag(me, 'cart', { at: free.at, spot: free.spot! });
+    game.emit('animals.set', { animal: free });
+    ctrl.step(0.05, {});
+    expect(ctrl.getLooseThings().find((t) => t.id === 'cart')).toMatchObject({ x: left.cart.x, z: left.cart.z, label: 'Cart' });
+    expect(ctrl.getLooseThings().find((t) => t.id === 'cart')!.spec).toBeUndefined();
   });
 });
 

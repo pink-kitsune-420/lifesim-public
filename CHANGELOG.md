@@ -25,6 +25,8 @@ Each mod also carries its own semver in its definition; breaking data changes sh
 ### Fixed
 
 - Logs on a cart or a lorry are drawn, instead of leaving an empty bed.
+- Getting down from your horse and cart leaves both standing there, with the horse still in the shafts, instead of the cart vanishing.
+- A parked vehicle no longer hops aside when traffic goes by.
 - Stepping aboard from behind no longer leaves you standing outside at the back.
 - Nobody is seen driving past and standing on the pavement at the same time.
 - Notice boards, banners, curfew posts and market stalls no longer stand in the road, nor crates and barrels in the mouth of a side street.

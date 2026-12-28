@@ -1941,6 +1941,8 @@ export class WorldController {
       this.outside.open.version,
       this.game.player.location,
       flags.boats,
+      flags.animals,
+      this.outside.active ? this.game.player.flags.cart : null,
       flags.cargo,
       flags.beds,
       flags.weather,
@@ -1958,6 +1960,9 @@ export class WorldController {
     if (!this.things || key.some((k, i) => k !== this.things!.key[i])) {
       const { open } = this.outside;
       open.parked = [];
+      // Whatever drives past just now doesn't change where anything is parked.
+      const { traffic, rolling } = open;
+      open.traffic = open.rolling = [];
       const { shoving } = this.outside;
       shoving.clearStreet();
       const vehicles = mine
@@ -1969,6 +1974,7 @@ export class WorldController {
             // What is on the move is drawn with what else moves.
             .filter((v) => !shoving.isMoving(v.id))
         : [];
+      Object.assign(open, { traffic, rolling });
       shoving.setThings(vehicles);
       const beds = mine ? bedsAround(this.game, open, this.player.x, this.player.z) : [];
       const cut = mine ? cutTreesAround(this.game, open, this.player.x, this.player.z, new Set(this.coming.keys())) : { things: [], solid: [] };
@@ -2129,7 +2135,8 @@ export class WorldController {
     const out = pulledInTraffic(this.game, x, z);
     for (const v of this.transitVehiclesNow) if (v.deck.team) out.push({ ...v, team: v.deck.team });
     for (const t of things) {
-      const team = t.spec && teamOf(t.spec);
+      // A horse of their own stands there itself (see animals-around.ts).
+      const team = t.spec && !t.spec.animal && teamOf(t.spec);
       if (team) out.push({ id: t.id, x: t.x, z: t.z, yawRad: t.yawRad, speed: 0, team });
     }
     for (const r of this.othersRides) {
@@ -2184,6 +2191,7 @@ export class WorldController {
       me: this.player,
       people: [...this.residents.list(), ...this.peers.values()],
       ride: active ? ride : null,
+      hitched: (id: string) => (active && !ride && this.getLooseThings().find((t) => t.spec?.animal === id)) || null,
       now: this.residents.now,
     };
     this.animalsStir = this.herd.step(dt, scene);

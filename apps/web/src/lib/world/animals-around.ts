@@ -2,8 +2,10 @@ import { animalAt, animalsOf, bondOf, kindOf, METRES_PER_UNIT, worldMapChunkDb, 
 import type { Game } from '@lifesim/engine';
 import { ANIMAL_SIZE, animalShape, STILL, strideOf, tack, type AnimalBody, type AnimalPose, type AnimalShape } from './animal-body';
 import type { OpenWorld } from './open-world';
+import { onDeckToWorld } from './decks';
 import { hashText } from './prop-parts';
-import { teamOf, type RideSpec, type RideState } from './vehicles';
+import { harness, type Team } from './teams';
+import { teamOf, waitsHitched, type RideSpec, type RideState } from './vehicles';
 import type { InteriorZone, WorldActorState } from './world-controller';
 
 type Point = { x: number; z: number };
@@ -48,6 +50,8 @@ interface Beast {
   fetch: { out: Point; stage: 'out' | 'back' } | null;
   seed: number;
   saddled: boolean;
+  /** Waiting in harness. */
+  team?: Team | undefined;
   /** Given up on a goal it can't get to. */
   stuck: number;
 }
@@ -103,6 +107,8 @@ export interface HerdScene {
   me: WorldActorState;
   people: readonly WorldActorState[];
   ride: { spec: RideSpec; state: RideState } | null;
+  /** The cart one of them stands before while nobody drives. Asked only for those in harness. */
+  hitched?: (id: string) => { spec?: RideSpec; x: number; z: number; yawRad: number } | null;
   /** Game time to the fraction of a minute. */
   now: number;
 }
@@ -234,6 +240,18 @@ export class AnimalsAround {
         moving = true;
         continue;
       }
+      if (waitsHitched(a)) {
+        const cart = s.hitched?.(a.id);
+        const team = cart && cart.spec && teamOf(cart.spec);
+        if (!cart || !team) continue;
+        const at = onDeckToWorld(cart, { x: 0, z: team.pin.z + team.at[0]!.z });
+        const b = known ?? this.add(a, kind.body, seed, at, cart.yawRad);
+        Object.assign(b, { ...at, yaw: cart.yawRad, team, saddled: false, name: a.name, coat: a.coat, speed: 0, goal: at, given: at, with: false });
+        this.wait(b, s.me, dt);
+        seen.add(a.id);
+        moving = true;
+        continue;
+      }
       const queue = a.follows ?? a.at;
       const n = nth.get(queue) ?? 0;
       const goal = this.goalOf(a, seed, kind.body, s, n);
@@ -243,7 +261,7 @@ export class AnimalsAround {
       seen.add(a.id);
       let b = known;
       if (!b) b = this.add(a, kind.body, seed, goal, goal.yaw ?? (seed % 63) / 10);
-      Object.assign(b, { name: a.name, coat: a.coat, saddled: mine && !!kind.ride, with: goal.with });
+      Object.assign(b, { name: a.name, coat: a.coat, saddled: mine && !!kind.ride, team: undefined, with: goal.with });
       if (b.given.x !== goal.x || b.given.z !== goal.z) {
         b.given = goal;
         // A new patch, or whoever it is with has moved on.
@@ -281,6 +299,23 @@ export class AnimalsAround {
     return b;
   }
 
+  /** Standing in the shafts until somebody takes the reins. */
+  private wait(b: Beast, me: Point, dt: number): void {
+    const { pose } = b;
+    b.held = Math.max(0, b.held - dt);
+    b.fetch = null;
+    gaitOn(pose, b.body, 0, 0, dt);
+    const toward = Math.atan2(me.x - b.x, me.z - b.z) - b.yaw;
+    const side = Math.atan2(Math.sin(toward), Math.cos(toward));
+    const minded = b.held > 0 || Math.hypot(me.x - b.x, me.z - b.z) < 2.4;
+    const idle = Math.sin(this.t * 0.37 + b.seed) > 0.72 ? Math.sin(b.seed) * 0.5 : 0;
+    pose.look = ease(pose.look, minded && Math.abs(side) < 2.2 ? Math.max(-0.8, Math.min(0.8, side)) : idle, dt, 3);
+    pose.graze = ease(pose.graze, b.held > 0 ? 0.12 : 0, dt, 2.2);
+    pose.lie = ease(pose.lie, 0, dt, 2.2);
+    pose.tail = Math.sin(this.t * 1.3 + b.seed) ** 3;
+    pose.breath = Math.sin(this.t * 1.6 + b.seed);
+  }
+
   /** Carrying a rider, or pulling the cart behind it. */
   private carry(b: Beast, ride: { spec: RideSpec; state: RideState }, dt: number): void {
     const { state, spec } = ride;
@@ -292,6 +327,7 @@ export class AnimalsAround {
     b.x = state.x + Math.sin(state.yawRad) * ahead;
     b.z = state.z + Math.cos(state.yawRad) * ahead;
     b.saddled = !ahead;
+    b.team = undefined;
     b.speed = state.speed;
     b.held = 0;
     gaitOn(b.pose, b.body, Math.abs(state.speed), state.speed * dt, dt);
@@ -430,7 +466,8 @@ export class AnimalsAround {
       if (ride && teamOf(ride.spec) && ride.spec.animal === b.id) return [];
       const size = ANIMAL_SIZE[b.body];
       let shape = animalShape(b.body, b.coat, b.fetch?.stage === 'back' ? { ...b.pose, stick: true } : b.pose);
-      if (b.saddled) shape = tack(shape);
+      if (b.team) shape = harness(shape, { ...b.team, hands: undefined }, 0, 0);
+      else if (b.saddled) shape = tack(shape);
       const ridden = !!ride?.spec.animal && ride.spec.animal === b.id;
       return { id: b.id, name: b.name, x: b.x, y: ground(b.x, b.z), z: b.z, yawRad: b.yaw, ...size, shape, ridden };
     });

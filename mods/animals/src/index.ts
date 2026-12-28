@@ -489,6 +489,7 @@ export const animals: ModDefinition = {
       variants: (ctx) => each(ctx, (a) => (a.follows ? null : !a.owner || a.owner === ctx.actor.id ? `Call ${a.name} along` : null)),
       available(ctx) {
         const a = theirs(ctx);
+        if (a.cart) return `${a.name} is still in front of the cart. Drive it, or unhitch first.`;
         if (a.owner === ctx.actor.id) return needsOf(ctx.game, a).food < 8 ? `${a.name} is too weak to go far. Feed first.` : true;
         return bondOf(a, ctx.actor.id) >= kindOf(ctx.game, a)!.followsAt ? true : `${a.name} watches you go.`;
       },

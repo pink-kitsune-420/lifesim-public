@@ -15,7 +15,7 @@ export interface Team {
   /** Between two shafts, or on both sides of a pole. */
   by: 'shafts' | 'pole';
   /** The driver's hands, from the middle of what is pulled. */
-  hands?: { x: number; y: number; z: number };
+  hands?: { x: number; y: number; z: number } | undefined;
   coat?: string;
 }
 /** Something being pulled, where it is now. */

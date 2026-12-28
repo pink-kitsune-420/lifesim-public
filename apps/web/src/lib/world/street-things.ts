@@ -1,4 +1,5 @@
 import {
+  animalAt,
   animalsOf,
   boatsAway,
   boatTakenBy,
@@ -41,7 +42,7 @@ import type { OpenWorld } from './open-world';
 import { DEFAULT_PROP_COLORS, buildProp, hashText, turnParts, type PropKind, type PropPart } from './prop-parts';
 import { surfaceAt, surfaceAtList } from './surfaces';
 import { teamCoat } from './teams';
-import { CART_RIDE, HORSE_RIDE, rideLook, RIDES, type RideSpec } from './vehicles';
+import { CART_RIDE, HORSE_RIDE, rideLook, RIDES, waitsHitched, type RideSpec } from './vehicles';
 import type { InteriorZone } from './world-controller';
 
 /** Something the player left in the world: a parked vehicle or things on the ground. Every view draws the same list. */
@@ -258,17 +259,24 @@ export function publicBoats(game: Game, open: OpenWorld, x: number, z: number): 
 
 export function parkedVehicles(game: Game, open: OpenWorld): LooseThing[] {
   const out: LooseThing[] = [];
-  const cart = animalsOn(game) ? cartOf(game, game.player.id) : null;
-  if (cart?.at) {
-    const door = cart.spot ? null : open.doorOf(cart.at);
-    const at = cart.spot ?? (door && { ...open.nearestFree(door.x + 4, door.z + 1.8, 1), yaw: Math.PI / 2 });
+  const who = game.player.id;
+  const cart = animalsOn(game) ? cartOf(game, who) : null;
+  // Still between the shafts, wherever it was left.
+  const horse = cart && !cart.at ? Object.values(animalsOf(game.world)).find((a) => a.owner === who && waitsHitched(a)) : undefined;
+  const place = horse ? animalAt(game.world, horse) : cart?.at;
+  if (place) {
+    const spot = horse ? horse.spot : cart?.spot;
+    const door = spot ? null : open.doorOf(place);
+    const at = spot ?? (door && { ...open.nearestFree(door.x + 4, door.z + 1.8, 1), yaw: Math.PI / 2 });
+    const spec = horse && mountSpec(game, horse);
     const { w, d } = CART_RIDE;
     if (at)
       out.push({
         key: `cart:${at.x.toFixed(1)}:${at.z.toFixed(1)}`,
         kind: 'vehicle',
         id: 'cart',
-        label: 'Cart',
+        label: spec ? spec.label : 'Cart',
+        ...(spec ? { spec } : {}),
         x: at.x,
         y: open.groundAt(at.x, at.z),
         z: at.z,

@@ -617,7 +617,9 @@ export class StreetState {
       owned.add(thing.spec.mode);
     }
     for (const a of ctrl.getHerd()) {
-      const animal = Math.hypot(a.x - me.x, a.z - me.z) < FETCH_M ? animalsOf(game.world)[a.id] : undefined;
+      const cart = [...parked.values()].find((t) => t.spec?.animal === a.id);
+      const metres = Math.min(Math.hypot(a.x - me.x, a.z - me.z), cart ? Math.hypot(cart.x - me.x, cart.z - me.z) - cart.d / 2 : Infinity);
+      const animal = metres < FETCH_M ? animalsOf(game.world)[a.id] : undefined;
       const spec = animal?.owner === game.player.id ? mountSpec(game, animal) : null;
       if (spec) out.push({ spec, reason: rideBlocked(game, spec) });
     }
@@ -714,7 +716,7 @@ export class StreetState {
     else if (i.kind === 'way') this.usePortal(i.portal!, true);
     else if (i.kind === 'vehicle') {
       const thing = this.ctrl?.getLooseThings().find((t) => t.kind === 'vehicle' && t.id === i.target);
-      if (thing && i.spec) this.ride({ spec: i.spec, thing, uid: thing.id, reason: null });
+      if (thing && i.spec) this.ride({ spec: i.spec, thing, ...(i.spec.animal ? {} : { uid: thing.id }), reason: null });
     } else if (i.kind === 'item') void this.pickUp(i.target!);
     else if (i.kind === 'animal') void this.tendAnimal(`animals.pet||${i.target}`, i.target!);
     else if (i.kind === 'bed') this.atBed(i.target!);
@@ -1619,7 +1621,10 @@ export class StreetState {
       return;
     }
     const { ctrl } = this;
-    const horse = choice.spec.animal ? ctrl?.animalSpot(choice.spec.animal) : null;
+    // With a cart behind it, getting on is getting on that.
+    const horse = choice.spec.animal
+      ? (ctrl?.getLooseThings().find((t) => t.spec?.animal === choice.spec.animal) ?? ctrl?.animalSpot(choice.spec.animal))
+      : null;
     session.mutate((game) => {
       if (!ctrl?.mount(choice.spec, choice.thing ?? horse ?? undefined)) return;
       if (choice.uid?.startsWith(PUBLIC_BOAT)) {

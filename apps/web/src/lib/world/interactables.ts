@@ -1670,7 +1670,7 @@ function nearby(game: Game, ctrl: WorldController, everything: boolean): Interac
       out.push({
         id: `vehicle:${t.id}`,
         kind: 'vehicle',
-        label: open || isCargo ? t.label : `Your ${t.label.toLowerCase()}`,
+        label: open || isCargo || t.spec.animal ? t.label : `Your ${t.label.toLowerCase()}`,
         ...(isCargo && cargoDetail
           ? { detail: cargoDetail, more: 'Cargo…' }
           : t.spec.mode.startsWith('hired')
@@ -1679,11 +1679,11 @@ function nearby(game: Game, ctrl: WorldController, everything: boolean): Interac
         verb:
           isCargo && t.spec.mode === 'handcart'
             ? 'Pull'
-            : t.spec.deck && !t.spec.deck.low && !t.spec.deck.cab && t.spec.mode !== 'ox-cart'
+            : t.spec.deck && !t.spec.deck.low && !t.spec.deck.cab && !t.spec.deck.team
               ? 'Go aboard'
               : t.spec.by
                 ? 'Get in'
-                : ['car', 'lorry', 'steam-wagon', 'hauler', 'digger', 'ox-cart'].includes(t.spec.mode)
+                : ['car', 'lorry', 'steam-wagon', 'hauler', 'digger', 'ox-cart', 'cart'].includes(t.spec.mode)
                   ? 'Drive'
                   : 'Ride',
         x: t.x,

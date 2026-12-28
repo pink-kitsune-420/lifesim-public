@@ -91,8 +91,8 @@ const FOLD = 1.25;
 const round = (n: number) => Math.round(n * 100) / 100;
 const shapeKey = (t: LooseThing) => t.key.replace(/:-?\d+\.\d+:-?\d+\.\d+/, '');
 
-/** Whether something can be pushed about: on wheels, on land, and wide enough to be in the way. */
-export const shovable = (t: LooseThing): boolean => t.kind === 'vehicle' && !t.spec?.by && !t.spec?.air && t.w >= 1;
+/** Whether something can be pushed about: on wheels, on land, wide enough to be in the way, and with no horse to hold it. */
+export const shovable = (t: LooseThing): boolean => t.kind === 'vehicle' && !t.spec?.by && !t.spec?.air && !t.spec?.animal && t.w >= 1;
 /** Whether it pushes what it runs into. Animals know better. */
 export const shoves = (spec: RideSpec): boolean => !spec.by && !spec.air && !spec.animal && !spec.team && !spec.deck?.team;
 

@@ -1,4 +1,4 @@
-import { SKIFF, type WorldKitId } from '@lifesim/bundled';
+import { SKIFF, type Animal, type WorldKitId } from '@lifesim/bundled';
 import type { Game } from '@lifesim/engine';
 import { aircraftDeck } from './aircraft-parts';
 import { boatDeck, buildBoat, THWART } from './boat-parts';
@@ -466,6 +466,8 @@ export const HORSE_RIDE: RideSpec = {
   seatY: 1.64 - HIP_HEIGHT,
   motion: 'riding',
 };
+/** Whether an animal stands in harness with nobody driving. */
+export const waitsHitched = (a: Pick<Animal, 'cart' | 'ridden' | 'follows'>): boolean => !!a.cart && !a.ridden && !a.follows;
 export const CART_RIDE: RideSpec = {
   mode: 'cart',
   label: 'Horse and cart',
