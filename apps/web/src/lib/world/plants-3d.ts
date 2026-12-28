@@ -271,9 +271,6 @@ function shapeOf(cut: LeafCut, seed: number, detail: MeshDetailLevel): { key: st
   return { key: `${cut}${k}:${detail}`, make: () => (cut === 'needle' ? skirt(3) : clump(cut, 1.7 + k * 2.3, detail)) };
 }
 
-/** Clumps are drawn by the patch this wide (m), to leave out what is outside the picture. */
-const PATCH_M = 32;
-
 export interface PlacedSoft {
   p: PropPart;
   x: number;
@@ -307,12 +304,11 @@ export function buildSoft(
     else if (p.s === 'bloom') writeBloom(loose, p, it.x + p.x, it.y + p.y, it.z + p.z, rgb(p.c), rgb(p.cap ?? p.c));
     else {
       const { key, make } = shapeOf(p.cut ?? 'broad', p.seed ?? 0, detail);
-      const patch = `${key}:${Math.floor(it.x / PATCH_M)}:${Math.floor(it.z / PATCH_M)}`;
-      let group = clumps.get(patch);
+      let group = clumps.get(key);
       if (!group) {
         let shape = shapes.get(key);
         if (!shape) shapes.set(key, (shape = make()));
-        clumps.set(patch, (group = { shape, at: [] }));
+        clumps.set(key, (group = { shape, at: [] }));
       }
       group.at.push(it);
     }

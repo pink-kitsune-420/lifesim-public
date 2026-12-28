@@ -208,9 +208,22 @@ describe('moving the camera', () => {
       for (const turns of [0, 1, 2, 3] as const)
         for (const sx of [1, -1]) {
           const order = orderFrom(unnested(turnParts(buildProp('car', 1.8, 4.2, undefined, seed), turns)), sx, 1);
-          const at = (y: number, area: number) => order.findIndex((p) => Math.abs(p.y - y) < 0.01 && p.w * p.d > area);
-          expect(at(0.54, 5), `body of ${seed}`).toBeGreaterThanOrEqual(0);
-          expect(at(0.84, 1.5), `cabin of ${seed} turned ${turns}`).toBeGreaterThan(at(0.54, 5));
+          const [paint, roof] = [
+            order.filter((p) => Math.abs(p.y - 0.54) < 0.01 && p.w * p.d > 0.5),
+            order.findIndex((p) => p.y > 1.3 && p.w * p.d > 1),
+          ];
+          const glass = order.findIndex((p) => p.glass);
+          // The body is in stretches, before and behind the seats.
+          expect(paint.length, `body of ${seed}`).toBeGreaterThanOrEqual(1);
+          const near = (p: PropPart) => p.x * sx + p.z;
+          // A bonnet toward the viewer stands before the glass; whatever is further back does not.
+          for (const p of paint.filter((q) => near(q) < near(order[glass]!) - 0.1)) {
+            expect(glass, `cabin of ${seed} turned ${turns}`).toBeGreaterThan(order.indexOf(p));
+            expect(roof, `roof of ${seed} turned ${turns}`).toBeGreaterThan(order.indexOf(p));
+          }
+          // One looks through the glass at the seats, and not at the seats on the glass.
+          for (const p of order.filter((q) => q.fine && q.s === 'box' && q.h > 0.4))
+            expect(glass, `seats of ${seed} turned ${turns}`).toBeGreaterThan(order.indexOf(p));
         }
   });
 

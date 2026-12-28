@@ -130,7 +130,9 @@ function bodywork(b: CarBuild, hollow: boolean): PropPart[] {
   const [cowl, tail] = [shape.cowl * d, shape.tail * d];
   const [nose, rump] = [d / 2, -d / 2];
   const low = shade(paint, -0.12);
-  const out: PropPart[] = [bit(0, 0.18 + up, 0, w - 0.26, 0.08, d - 0.3, DARK), ...wheels(b)];
+  // Its underside. With the middle left out it lies there only, or it would seem to stand before both ends.
+  const [under, about] = hollow ? [cowl - tail, (cowl + tail) / 2] : [d - 0.3, 0];
+  const out: PropPart[] = [bit(0, 0.18 + up, about, w - 0.26, 0.08, under, DARK), ...wheels(b)];
   /** A stretch of the body from one point along it to another. */
   const stretch = (z0: number, z1: number, wide: number, y: number, h: number, c: string, more?: Partial<PropPart>) =>
     box(0, y + up, (z0 + z1) / 2, wide, h, z1 - z0, c, more);
