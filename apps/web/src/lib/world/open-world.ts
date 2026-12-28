@@ -4847,7 +4847,7 @@ export class OpenWorld implements ChunkStreamer {
       this.insideHouses,
     );
     // Whatever is largest chooses its ground first; the smaller buildings fit in round it.
-    const c = this.withHalls(
+    const built = this.withHalls(
       this.withBarnsAndCaravans(
         this.withCeremonies(
           this.withJusticeProps(
@@ -4866,6 +4866,11 @@ export class OpenWorld implements ChunkStreamer {
         ),
       ),
     );
+    // No puddle under a roof that came after the rain was laid out.
+    const had = new Set(all.objects);
+    const roofs = built.objects.filter((o) => o.kind === 'building' && !had.has(o));
+    const under = (p: Puddle) => roofs.some((o) => Math.abs(o.x - p.x) < o.w / 2 && Math.abs(o.z - p.z) < o.d / 2);
+    const c = built.puddles.some(under) ? { ...built, puddles: built.puddles.filter((p) => !under(p)) } : built;
     const cut = this.timber ?? {};
     const broken = this.broken ?? {};
     const hurt = (o: OutdoorObject) => ((o.solid || o.kind === 'building') && !isTree(o) ? broken[spotId(o.x, o.z)] : undefined);

@@ -30,13 +30,13 @@ function worldOf(setting: string) {
 describe('real sizes', () => {
   it('go from the usual one down to the smallest that is still real, and are smaller where people build by hand', () => {
     for (const kind of KINDS)
-      for (const kit of ['modern', 'medieval', 'primitive', 'arcane'] as const) {
+      for (const kit of [null, 'medieval', 'primitive', 'arcane'] as const) {
         const sizes = trueSizes(kind, kit);
         for (let i = 1; i < sizes.length; i++) expect(sizes[i]!.w * sizes[i]!.d, `${kit} ${kind}`).toBeLessThan(sizes[i - 1]!.w * sizes[i - 1]!.d);
       }
     for (const kind of ['court', 'barn', 'factory', 'warehouse'] as const)
-      expect(trueSizes(kind, 'medieval')[0]!.w).toBeLessThan(trueSizes(kind, 'modern')[0]!.w);
-    expect(trueSizes('court', 'modern').at(-1)!.w).toBeGreaterThanOrEqual(16);
+      expect(trueSizes(kind, 'medieval')[0]!.w).toBeLessThan(trueSizes(kind, null)[0]!.w);
+    expect(trueSizes('court', null).at(-1)!.w).toBeGreaterThanOrEqual(16);
   });
 
   it('give the arena a field of its own, with a car park and a way in', () => {

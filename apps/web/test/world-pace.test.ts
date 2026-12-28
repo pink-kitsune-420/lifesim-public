@@ -88,8 +88,10 @@ describe('things along the street', () => {
     expect(overOpenHouse({ kind: 'gas-meter', x: 2, z: 4.5 }, house)).toBe(true);
     expect(overOpenHouse({ kind: 'gas-meter', x: 2, z: 12 }, house)).toBe(false);
     // A wire that crosses the house, hung between poles far to either side.
-    expect(overOpenHouse({ kind: 'building', strung: true, x: 24, z: 6, w: 50, d: 0.2 }, house)).toBe(true);
-    expect(overOpenHouse({ kind: 'building', strung: true, x: 44, z: 6, w: 50, d: 0.2 }, house)).toBe(false);
+    const pole = (x: number) => ({ x, z: 6, y: 0, alongX: true, kind: 'pole' as const });
+    const wire = (from: number) => strungObject('w', { line: 'l', from: 0, to: 1, a: pole(from), b: pole(from + 50) });
+    expect(overOpenHouse(wire(-1), house)).toBe(true);
+    expect(overOpenHouse(wire(19), house)).toBe(false);
   });
 });
 
