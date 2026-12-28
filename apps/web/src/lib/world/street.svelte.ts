@@ -710,6 +710,7 @@ export class StreetState {
     } else if (i.kind === 'external') void this.useExternalInteractable(i);
     else if (i.kind === 'isru' || i.kind === 'hydro') void this.useIsru(i);
     else if (i.kind === 'adrift') void this.atHull(i);
+    else if (i.kind === 'shove') this.atWheels(i);
     else if (i.kind === 'way') this.usePortal(i.portal!, true);
     else if (i.kind === 'vehicle') {
       const thing = this.ctrl?.getLooseThings().find((t) => t.kind === 'vehicle' && t.id === i.target);
@@ -1752,6 +1753,25 @@ export class StreetState {
   }
   setCruise(on: boolean): void {
     this.ctrl?.setCruise(on);
+  }
+
+  /** Hands on a cart or a car, or something hitched up behind one's own. */
+  private atWheels(i: Interactable): void {
+    const ctrl = this.ctrl;
+    const shoving = ctrl?.getShoving();
+    if (!ctrl || !shoving) return;
+    if (i.target === 'on')
+      this.notice = ctrl.takeHold() ? 'You lean into it. Walk to push or pull, and turn it as you go.' : 'You can’t get a grip on it.';
+    else if (i.target === 'hitch')
+      this.notice = ctrl.hitchUp() ? `${i.label} hitched up. It comes along behind you.` : 'There isn’t room to line it up.';
+    else if (i.target === 'unhitch') {
+      shoving.unhitch();
+      this.notice = 'Unhitched. It stays where it is.';
+    } else {
+      shoving.letGo();
+      this.notice = null;
+    }
+    session.version++;
   }
 
   getOff(): void {

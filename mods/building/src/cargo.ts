@@ -265,6 +265,12 @@ export function takeCargoVehicle(game: Game, who: Id, uid: string): void {
   game.emit('building.cargo', { uid, patch: { rider: who, at: v.at === null ? null : game.char(who).location }, drop: ['spot'] });
 }
 
+/** It stands somewhere else now, though nobody drove it there. */
+export function moveCargoVehicle(game: Game, uid: string, spot: { x: number; z: number; yaw: number }, at?: Id): void {
+  const v = cargoOf(game.world)[uid];
+  if (v && !v.rider) game.emit('building.cargo', { uid, patch: { ...(v.at === null || !at ? {} : { at }), spot } });
+}
+
 export function parkCargoVehicle(game: Game, who: Id, spot: { x: number; z: number; yaw: number }, at: Id = game.char(who).location): void {
   const v = ridingCargo(game, who);
   if (!v) return;

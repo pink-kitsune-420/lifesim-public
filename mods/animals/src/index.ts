@@ -53,6 +53,11 @@ export interface Cart {
   spot?: { x: number; z: number; yaw: number };
 }
 export const cartOf = (game: Game, who: Id): Cart | null => (game.char(who).flags.cart as unknown as Cart | undefined) ?? null;
+/** Somebody has moved it by hand, or run into it. */
+export function moveCart(game: Game, who: Id, spot: { x: number; z: number; yaw: number }, at?: Id): void {
+  const cart = cartOf(game, who);
+  if (cart?.at) setCart(game, who, { at: at ?? cart.at, spot });
+}
 const setCart = (game: Game, who: Id, cart: Cart) => game.setFlag(who, 'cart', cart as never);
 
 const CART_PRICE = 70;

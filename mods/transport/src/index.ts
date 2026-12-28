@@ -87,6 +87,8 @@ import {
 } from './mechanics';
 
 export * from './mechanics';
+export * from './shoved';
+import { registerShoved } from './shoved';
 
 /** One vehicle someone owns, saved in their flags.vehicles. */
 export interface OwnedVehicle {
@@ -243,6 +245,7 @@ export const transport: ModDefinition = {
     },
   ],
   setup(api) {
+    registerShoved(api);
     api.worldOption({
       id: 'transport.mechanics',
       anytime: true,

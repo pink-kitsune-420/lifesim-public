@@ -13,6 +13,9 @@ Each mod also carries its own semver in its definition; breaking data changes sh
 - Windows light up at dusk and go out through the night, by candle or hearth before electric light, and stay dark in a power cut but for a candle here and there.
 - Street lamps light walls, trees and people, not just the ground, and rooms you walk into have a lamp of their own after dark.
 - Cars are built from parts, in ten body shapes, with seats inside. You see who is driving, climb from seat to seat, and get out by the nearest door once it has stopped. Paint, wear and what the workshop fits all show.
+- Vehicles give way to each other by weight: drive into a parked car and it rolls off, askew if you catch its corner, and stays where it stops. That goes for your own, for carts, for cars parked along the street, whose owners fetch them back within the day, and for traffic, which finds its way back into its lane.
+- Take hold of a cart or a car at either end to push it, pull it and turn it by hand, or hitch it up behind what you drive and tow it.
+- Traffic drives round what has been left standing in its lane.
 - Carts drive about medieval towns and the roads between them: on two wheels or four, open or under canvas, behind a horse, an ox or a pair, with hay, barrels, sacks, logs, crates or churns on them and a carter on the bench.
 - Carts, coaches, omnibuses, carriages in traffic and ox wagons are pulled by real horses and oxen in harness. They walk as far as the wheels turn, lead the way round a bend, stop at walls, and keep their coats. The driver sits up on the box with the reins.
 

@@ -102,6 +102,8 @@ interface BuiltChunk {
   signById: Map<string, SignEntry>;
   /** Exterior poles, wires, lamps, and attached gas meters hidden cleanly when overlapping an active cutaway. */
   cutCells: CutCell[];
+  /** Loose things that throw a shadow, by cell. */
+  loose: Map<string, PlantCell>;
   /** Cells with trees in them, which can stand between the camera and an opened house. */
   plantCells: PlantCell[];
   /** What its lamps throw on the ground. */
@@ -308,6 +310,11 @@ export class StreetScene {
     for (const c of near) {
       const was = this.chunks.get(c.key);
       if (was?.of === c) continue;
+      if (was?.of.still && was.of.still === c.still) {
+        this.lessCars(was, c);
+        changed = true;
+        break;
+      }
       if (was) this.drop(was);
       this.build(c);
       changed = true;
@@ -391,6 +398,7 @@ export class StreetScene {
     const looseCells = new Map<string, { shadowed: OutdoorObject[]; unshadowed: OutdoorObject[] }>();
     const cutItems = new Map<string, OutdoorObject[]>();
     const plantCells: PlantCell[] = [];
+    const loose = new Map<string, PlantCell>();
     for (const o of c.objects) {
       if (o.kind === 'building') continue;
       if (o.kind === 'gas-meter' || o.kind === 'power-pole' || o.kind === 'telegraph-pole' || o.kind === 'street-lamp' || !!o.strung) {
@@ -411,11 +419,13 @@ export class StreetScene {
       group.add(mesh);
       return { items, mesh, without: '', rest: null };
     });
-    for (const cell of looseCells.values()) {
+    for (const [at, cell] of looseCells) {
       if (cell.shadowed.length) {
         const mesh = buildPartsMesh(cell.shadowed, this.mats, { detail: this.meshDetail });
         group.add(mesh);
-        if (cell.shadowed.some(isTree)) plantCells.push({ items: cell.shadowed, mesh, apart: null });
+        const kept: PlantCell = { items: cell.shadowed, mesh, apart: null };
+        loose.set(at, kept);
+        if (cell.shadowed.some(isTree)) plantCells.push(kept);
       }
       if (cell.unshadowed.length) group.add(buildPartsMesh(cell.unshadowed, this.mats, { shadows: false, detail: this.meshDetail }));
     }
@@ -480,7 +490,28 @@ export class StreetScene {
       n.updateMatrix();
     });
     this.group.add(group);
-    this.chunks.set(c.key, { of: c, group, ground, quads, modular, signs, signById, cutCells, plantCells, light });
+    this.chunks.set(c.key, { of: c, group, ground, quads, modular, signs, signById, cutCells, loose, plantCells, light });
+  }
+  /** Some of the parked cars have been pushed away: only the cells they stood in are built again. */
+  private lessCars(built: BuiltChunk, c: OutdoorChunk): void {
+    built.of = c;
+    const left = new Set(c.objects);
+    for (const cell of built.loose.values()) {
+      if (cell.items.every((o) => left.has(o))) continue;
+      cell.items = cell.items.filter((o) => left.has(o));
+      for (const m of [cell.mesh, ...(cell.apart ? [cell.apart.rest, ...cell.apart.trees.map((t) => t.mesh)] : [])]) {
+        built.group.remove(m);
+        disposeParts(m);
+      }
+      cell.apart = null;
+      cell.mesh = buildPartsMesh(cell.items, this.mats, { detail: this.meshDetail });
+      cell.mesh.traverse((n) => {
+        n.userData.skipFlat2D = true;
+        n.matrixAutoUpdate = false;
+        n.updateMatrix();
+      });
+      built.group.add(cell.mesh);
+    }
   }
 
   /** Hide buildings standing between the camera and the player, and promote nearby modular buildings to real shells/interiors. Returns true if more near promotions remain queued. */

@@ -88,6 +88,7 @@ import {
   type StreetLeg,
   type Swim,
   type WorldKitId,
+  type RoadUser,
   type WorldPosition,
   type Slip,
   type WildPlant,
@@ -133,6 +134,8 @@ import { DroneFlight, droneMover, type SeenDrone } from './drones';
 import { COMES_OUT, HOOK_M, spaceAround, spaceMiddle, type SpaceAround } from './space-around';
 import { clearView, handsFrom, hullAt, lineOf, lockOf, Loose, outThere, REACH_M, SUIT_R, wayRound, type OutThere } from './open-space';
 import { aloftRide, stepDrift, stepFlight, type Sky, type Stick } from './flying';
+import { boxesFor } from './shove';
+import { shovable, Shoving, shoves } from './shoving';
 import { rideLook, RIDES, stepRide, teamOf, TIPPED, tips, type RideSpec, type RideState } from './vehicles';
 import { along, approachOf, flightIn, floorIn, guardsOf, mouthOf, progress, runBetween, shiftBetween, STRIP, type Flight } from './stairs';
 import type { WorldAABB, WorldPortal, ZoneProvider } from './world-interfaces';
@@ -231,6 +234,8 @@ export const rideHeight = (state: RideState, ground: (x: number, z: number) => n
 const byOf = (ride: Riding): GoingBy | undefined => (aloftRide(ride.state) ? 'craft' : ride.spec.by);
 interface OutsideState {
   open: OpenWorld;
+  /** Vehicles run into, pushed or towed. */
+  shoving: Shoving;
   active: boolean;
   /** The game location this position belongs to. */
   placeId: string;
@@ -340,8 +345,10 @@ export function goToBuildingRoomForGame(game: Game, roomId: string): boolean {
 function openOutside(game: Game): OutsideState {
   const known = outsideOf.get(game);
   if (known) return known;
+  const open = new OpenWorld(game.world, game.content.customRegistry<WildPlant>('wild-plants')?.all(), bookOf(game));
   const out: OutsideState = {
-    open: new OpenWorld(game.world, game.content.customRegistry<WildPlant>('wild-plants')?.all(), bookOf(game)),
+    open,
+    shoving: new Shoving(game, open),
     active: false,
     placeId: '',
     x: 0,
@@ -470,6 +477,7 @@ const THIN = 0.62;
 
 export function recordWorldPosition(game: Game): void {
   const kept = outsideOf.get(game);
+  kept?.shoving.record();
   const sent = droneOf(game.world);
   if (kept?.drone && sent) keepDrone(game, game.player.id, kept.drone.saved(sent, kept.open));
   // A guest on somebody else's deck is saved as being there, and not as having a boat.
@@ -1928,13 +1936,26 @@ export class WorldController {
       flags.timber,
       flags.timber ? Math.floor(this.game.world.time / 720) : 0,
       this.coming.size,
+      this.outside.shoving.version,
+      Math.floor(this.game.world.time / 30),
       this.around(),
       ...this.tileNow(),
     ];
     if (!this.things || key.some((k, i) => k !== this.things!.key[i])) {
       const { open } = this.outside;
       open.parked = [];
-      const vehicles = mine ? [...parkedVehicles(this.game, open), ...publicBoats(this.game, open, this.player.x, this.player.z)] : [];
+      const { shoving } = this.outside;
+      shoving.clearStreet();
+      const vehicles = mine
+        ? [
+            ...parkedVehicles(this.game, open),
+            ...shoving.shoved(this.player.x, this.player.z),
+            ...publicBoats(this.game, open, this.player.x, this.player.z),
+          ]
+            // What is on the move is drawn with what else moves.
+            .filter((v) => !shoving.isMoving(v.id))
+        : [];
+      shoving.setThings(vehicles);
       const beds = mine ? bedsAround(this.game, open, this.player.x, this.player.z) : [];
       const cut = mine ? cutTreesAround(this.game, open, this.player.x, this.player.z, new Set(this.coming.keys())) : { things: [], solid: [] };
       const adrift = this.space ? (this.around()?.things ?? []) : this.getOutThere().map((t) => t.thing);
@@ -1965,7 +1986,15 @@ export class WorldController {
         return [{ minX: mx - w / 2, maxX: mx + w / 2, minZ: mz - d / 2, maxZ: mz + d / 2, heightM: 0.95 }];
       };
       const solid = vehicles.filter((v) => v.w > 1 && !v.spec?.by);
-      open.parked = [...solid.map(boxOf), ...solid.flatMap(wingsOf), ...beds.map((b) => ({ ...boxOf(b), heightM: 0.45 })), ...cut.solid];
+      const standing = (v: LooseThing): WorldAABB[] => {
+        const ref = mine?.some((q) => q.uid === v.id) ? { ref: v.id } : {};
+        return boxesFor({ x: v.x, z: v.z, yaw: v.yawRad, w: v.w, d: v.d }, v.h).map((b) => ({
+          ...b,
+          ...ref,
+          ...(shovable(v) ? { wheels: true as const } : {}),
+        }));
+      };
+      open.parked = [...solid.flatMap(standing), ...solid.flatMap(wingsOf), ...beds.map((b) => ({ ...boxOf(b), heightM: 0.45 })), ...cut.solid];
       open.afloat = vehicles.filter((v) => v.spec?.by === 'boat').map(boxOf);
     }
     return this.things.list;
@@ -1987,6 +2016,7 @@ export class WorldController {
     this.transitVehiclesNow = transitVehicles;
     return [
       ...streetMovers(this.game, this.outside.open, this.player.x, this.player.z),
+      ...this.outside.shoving.movers(),
       ...transitMoversFromVehicles(transitVehicles.filter((v) => v.id !== transitId)),
       ...[stationMovers, chimneyMovers, launchMovers, hazardMovers, industryMovers, workshopMovers, waterMovers, sanitationMovers].flatMap((moving) =>
         moving(this.game.world, this.outside.open, this.player.x, this.player.z, seconds),
@@ -2125,7 +2155,7 @@ export class WorldController {
 
   private wildAccumDt = 0;
   private wildTick = 0;
-  private readonly trafficUsersBuf: { x: number; z: number; r: number; d?: number; yaw?: number; speed?: number }[] = [];
+  private readonly trafficUsersBuf: RoadUser[] = [];
 
   private stepAnimals(dt: number): void {
     if (dt <= 0) return;
@@ -2390,8 +2420,14 @@ export class WorldController {
     const trunks = this.trunksAcross();
     for (let i = 0; i < trunks.length; i++) users.push(trunks[i]!);
     const traffic = trafficOf(this.game.world);
-    traffic.step(dt, { x, z }, users, (this.game.world.time / 60) % 24);
+    const { shoving } = this.outside;
+    if (!ride && shoving.tow) shoving.leave();
+    if (shoving.hold && (ride || this.airborne)) shoving.letGo();
+    shoving.roadUsers(users);
+    traffic.step(dt, { x, z }, users, (this.game.world.time / 60) % 24, shoving.hasRoom);
     open.traffic = carBoxes(traffic, x, z);
+    shoving.step(dt, ride || this.airborne ? null : { x, z });
+    if (shoving.stale) this.lyingAbout();
   }
 
   get isOutside(): boolean {
@@ -2701,6 +2737,7 @@ export class WorldController {
     const room = roomId ?? floorplanOfPlace(place)?.entrance.roomId;
     if (room && currentRoomOf(this.game, place.id)?.id !== room) enterRoom(this.game, place.id, room);
     this.outside.active = false;
+    this.outside.shoving.settle();
     this.outside.placeId = place.id;
     this.outside.ride = null;
     this.portalCooldownSec = 1;
@@ -2721,12 +2758,16 @@ export class WorldController {
   mount(spec: RideSpec, from?: { x: number; z: number; yawRad: number }): boolean {
     if (!this.outside.active || this.height.aloft) return false;
     // It isn't in its own way.
-    if (from) this.outside.open.parked = this.outside.open.afloat = [];
+    if (from) {
+      this.outside.open.parked = this.outside.open.afloat = [];
+      this.outside.shoving.setThings([]);
+    }
     this.things = null;
     const start = from ?? this.player;
     const at = this.outside.open.nearestFree(start.x, start.z, spec.by ? spec.radius : spec.radius + 0.1, spec.by);
     const state = { x: at.x, z: at.z, yawRad: start.yawRad, speed: 0 };
     this.outside.ride = { spec, state };
+    this.outside.shoving.resume(spec, state);
     this.walkWaypoints = [];
     this.player.posture = 'stand';
     if (spec.deck) {
@@ -3795,6 +3836,7 @@ export class WorldController {
     if (this.outside.active && !spotId && this.walkIntoBuildingRoom(placeId, roomId)) return true;
     // Fallback for off-map / underground / space-station interiors without a street building.
     this.outside.active = false;
+    this.outside.shoving.settle();
     this.outside.placeId = placeId;
     this.outside.ride = null;
     const ok = spotId ? enterSpot(this.game, placeId, roomId, spotId) : enterRoom(this.game, placeId, roomId);
@@ -3884,6 +3926,7 @@ export class WorldController {
     }
     if (this.weightless) return this.stepAdrift(dt, input);
     if (this.outside.active && this.outside.ride) return this.stepVehicle(this.outside.ride, input, dt);
+    if (this.outside.active && this.outside.shoving.hold) return this.stepHeave(input, dt);
     const up = this.stepClimb(dt, input) ?? this.stepLadder(dt, input) ?? this.stepLineClimb(dt, input);
     if (up) return { ...up, portalTriggered: null };
     if (this.vault) {
@@ -4335,7 +4378,10 @@ export class WorldController {
     const { open } = this.outside;
     const { state, spec } = ride;
     const team = teamOf(spec);
-    const to = open.slide(state.x, state.z, x, z, spec.radius, undefined, spec.by);
+    const slide = () => open.slide(state.x, state.z, x, z, spec.radius, undefined, spec.by);
+    // Other vehicles don't stop it like a wall does: what it runs into, it pushes.
+    if (shoves(spec)) return open.besidesWheels(slide);
+    const to = slide();
     if (!team) return to;
     const far = teamReach(team);
     const [dx, dz] = [Math.sin(state.yawRad) * far, Math.cos(state.yawRad) * far];
@@ -4345,6 +4391,53 @@ export class WorldController {
     const both = open.slide(state.x, state.z, nose.x - dx, nose.z - dz, spec.radius, undefined, spec.by);
     // Going round something itself mustn't put the horses into something else.
     return open.blocked(both.x + dx, both.z + dz, NOSE) ? { x: state.x, z: state.z } : both;
+  }
+
+  /** Hands on a cart or a car: it goes where they push or pull it, and they go along. */
+  private stepHeave(input: WorldMoveInput, dt: number): { moved: boolean; portalTriggered: null } {
+    const [x, z] = [input.moveX ?? 0, input.moveZ ?? 0];
+    const mag = Math.max(1, Math.hypot(x, z));
+    const at = this.player.posture === 'stand' && !this.airborne ? this.outside.shoving.heave(dt, x / mag, z / mag) : null;
+    if (!at) {
+      this.outside.shoving.letGo();
+      return { moved: false, portalTriggered: null };
+    }
+    const far = Math.hypot(at.x - this.player.x, at.z - this.player.z);
+    // Stepping up to it takes a moment.
+    const near = Math.min(1, (2.2 * dt) / Math.max(far, 1e-6));
+    const [px, pz] = far > 0.12 ? [this.player.x + (at.x - this.player.x) * near, this.player.z + (at.z - this.player.z) * near] : [at.x, at.z];
+    const speed = far > 0.12 ? 1.2 : at.speed;
+    this.walkWaypoints = [];
+    Object.assign(this.player, {
+      x: px,
+      z: pz,
+      y: this.groundAt(px, pz),
+      yawRad: stepShortestAngleYaw(this.player.yawRad, at.yawRad, dt * 8).yawRad,
+      locomotion: speed > 0.05 ? ('walk' as const) : ('idle' as const),
+      vx: 0,
+      vz: 0,
+      speedMps: speed,
+      forwardSpeedMps: speed,
+      strafeSpeedMps: 0,
+      distanceDeltaM: speed * dt,
+      angularVelRadPerSec: 0,
+    });
+    Object.assign(this.outside, { x: px, z: pz, yawRad: this.player.yawRad });
+    return { moved: at.moved || far > 0.12, portalTriggered: null };
+  }
+  getShoving(): Shoving {
+    return this.outside.shoving;
+  }
+  /** Take hold of what stands in front of them. */
+  takeHold(): boolean {
+    const { shoving } = this.outside;
+    const it = shoving.inReach(this.player.x, this.player.z);
+    return !!it && shoving.take(it.id, it.end, this.player);
+  }
+  hitchUp(): boolean {
+    const { shoving, ride } = this.outside;
+    const it = ride && shoving.toHitch(ride.spec, ride.state);
+    return !!it && !!ride && shoving.hitch(ride.spec, ride.state, it.id, it.end);
   }
 
   private stepVehicle(ride: Riding, input: WorldMoveInput, dt: number): { moved: boolean; portalTriggered: null } {
@@ -4367,7 +4460,33 @@ export class WorldController {
           { throttle, steer, rise: input.rise ?? 0, hurry: !!input.sprint, manned: true, still: !!input.sprint || !!input.steady },
           dt,
         )
-      : stepRide(from, ride.spec, throttle, steer, dt, (x, z) => this.withTeam(ride, x, z), !!input.sprint, footing.grip);
+      : stepRide(
+          from,
+          this.outside.shoving.tow ? { ...ride.spec, loadDrag: this.outside.shoving.drag(ride.spec) } : ride.spec,
+          throttle,
+          steer,
+          dt,
+          (x, z) => this.withTeam(ride, x, z),
+          !!input.sprint,
+          footing.grip,
+        );
+    const { shoving } = this.outside;
+    if (shoves(ride.spec)) Object.assign(next, shoving.meet(ride.spec, from, next));
+    // With something behind it goes only where that can come along.
+    if (shoving.tow && !shoving.follow(ride.spec, next)) {
+      // Turned as far as the bar lets it, it still goes straight on.
+      const { yawRad } = from;
+      const on = {
+        ...next,
+        x: from.x + Math.sin(yawRad) * next.speed * dt,
+        z: from.z + Math.cos(yawRad) * next.speed * dt,
+        yawRad,
+        slide: undefined,
+      };
+      const { open } = this.outside;
+      const free = !open.besidesWheels(() => open.blocked(on.x, on.z, ride.spec.radius));
+      Object.assign(next, free && shoving.follow(ride.spec, on) ? on : { x: from.x, z: from.z, yawRad, speed: 0, slide: undefined });
+    }
     // Nor do they turn through a wall.
     const team = teamOf(ride.spec);
     if (team && next.yawRad !== from.yawRad) {

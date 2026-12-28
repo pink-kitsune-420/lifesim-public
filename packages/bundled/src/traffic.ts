@@ -6,7 +6,7 @@ import { roadPace } from '@lifesim/mod-core-life';
 import type { World } from '@lifesim/engine';
 import { cartLength, roadCartOf, cartPace } from './carts';
 import { CHUNK_METRES } from './land';
-import { lanesOf as stripsWith, laneYaw, onRoad, roadsOf, type Junction, type RoadKind, type RoadRun } from './roads';
+import { carriageWidth, lanesOf as stripsWith, laneYaw, onRoad, roadsOf, type Junction, type RoadKind, type RoadRun } from './roads';
 import { trafficModeOf, worldKitOf, type TrafficMode } from './world-kits';
 import { worldMapChunkDb } from './world-map-chunks';
 
@@ -25,6 +25,17 @@ export interface RoadUser {
   yaw?: number;
   /** Metres per second, along `yaw`. */
   speed?: number;
+  /** Left standing there: nothing to wait for, so whoever can goes round. */
+  left?: true;
+}
+/** How far something in the traffic has been knocked off its way, and how it is still moving. */
+export interface Knock {
+  x: number;
+  z: number;
+  yaw: number;
+  vx: number;
+  vz: number;
+  spin: number;
 }
 export interface TrafficCar {
   id: number;
@@ -88,6 +99,10 @@ interface Car extends TrafficCar {
   /** Drives a little faster or slower than others. */
   temper: number;
   waited: number;
+  /** Run into: until its driver is back on the road. */
+  knock?: Knock & { daze: number };
+  /** Going round something left in its lane: where that is, and how far out. */
+  round?: { x: number; z: number; off: number };
 }
 
 /** Seconds of green, amber and everyone waiting; then the other road. */
@@ -96,6 +111,8 @@ const HALF_CYCLE = GREEN + AMBER + CLEAR;
 /** From the junction to where cars stop: behind the crossing. */
 const STOP_BACK = 4.1;
 const BRAKE = 3.2;
+/** What locked wheels take off its speed, how long a driver sits there afterwards, and how far off the road one can be sent. */
+const [LOCKED, DAZE, ASIDE] = [4, 1.6, 5];
 const NEAR = 100;
 const FAR = 150;
 const GONE = 180;
@@ -140,7 +157,7 @@ export class Traffic {
   /** The roads of each tile, looked up once a step: every car asks many times. */
   private readonly tiles = new Map<number, Map<number, ReturnType<typeof roadsOf>>>();
   private readonly bodiesBuf: RoadUser[] = [];
-  private readonly nearBuf: { x: number; z: number; r: number; long: number; ux: number; uz: number; speed: number }[] = [];
+  private readonly nearBuf: { x: number; z: number; r: number; long: number; ux: number; uz: number; speed: number; left?: true }[] = [];
 
   constructor(
     private readonly world: World,
@@ -308,9 +325,22 @@ export class Traffic {
         if (lat - oRad > latLimit) return;
       } else if (Math.abs(dx) >= pad || Math.abs(dz) >= pad) return;
       const yaw = o.yaw ?? 0;
-      near.push({ x: o.x, z: o.z, r: o.r, long: Math.max(0, (o.d ?? 0) * 0.5 - o.r), ux: Math.sin(yaw), uz: Math.cos(yaw), speed: o.speed ?? 0 });
+      near.push({
+        x: o.x,
+        z: o.z,
+        r: o.r,
+        long: Math.max(0, (o.d ?? 0) * 0.5 - o.r),
+        ux: Math.sin(yaw),
+        uz: Math.cos(yaw),
+        speed: o.speed ?? 0,
+        left: o.left,
+      });
     };
-    for (let i = 0; i < others.length; i++) pushIfNear(others[i]!);
+    for (let i = 0; i < others.length; i++) {
+      const o = others[i]!;
+      if (car.round && o.left && Math.hypot(o.x - car.round.x, o.z - car.round.z) < 1) continue;
+      pushIfNear(o);
+    }
     for (let i = 0; i < bodies.length; i++) {
       if (i !== carIdx) pushIfNear(bodies[i]!);
     }
@@ -324,7 +354,8 @@ export class Traffic {
           const o = near[ni]!;
           const k = Math.max(-o.long, Math.min(o.long, (px - o.x) * o.ux + (pz - o.z) * o.uz));
           if (Math.hypot(px - o.x - o.ux * k, pz - o.z - o.uz * k) > halfW + o.r + 0.15) continue;
-          return { gap: m - halfD, away: Math.max(0, o.speed * (o.ux * carSin + o.uz * carCos)) };
+          // Far enough from something left there to pull out round it.
+          return { gap: m - halfD - (o.left ? 2.6 : 0), away: Math.max(0, o.speed * (o.ux * carSin + o.uz * carCos)) };
         }
       }
     }
@@ -401,6 +432,8 @@ export class Traffic {
   private drive(car: Car, carIdx: number, dt: number, others: readonly RoadUser[], bodies: readonly RoadUser[]): void {
     let most = car.kind.speed * car.temper * this.pace;
     if (car.arc && car.arc.exit.turn !== 'on') most = Math.min(most, car.arc.exit.turn === 'left' ? 5.5 : 4.2);
+    if (!car.arc) this.goRound(car, others);
+    if (car.round) most = Math.min(most, Math.abs(car.off - car.want) > 0.5 ? 1.8 : 3.5);
     const { gap, away } = this.clear(car, carIdx, others, bodies);
     if (gap < Infinity) most = Math.min(most, Math.sqrt(away * away + 2 * BRAKE * Math.max(0, gap - 1.6)));
     const a = car.ahead;
@@ -440,7 +473,11 @@ export class Traffic {
       this.planAhead(car);
       return;
     }
-    if (car.off !== car.want && Math.abs(car.want - car.off) > 0.01) {
+    // Whatever else it wants, first past this.
+    if (car.round) {
+      car.want = car.round.off;
+      car.off += Math.max(-1, Math.min(1, (car.want - car.off) * 3)) * Math.min(1, car.speed) * 1.2 * dt;
+    } else if (car.off !== car.want && Math.abs(car.want - car.off) > 0.01) {
       // Change lanes only next to a gap.
       const beside = this.list.some(
         (o) =>
@@ -536,7 +573,14 @@ export class Traffic {
   }
 
   /** Move everything on by `dt` seconds. `others` are the people and vehicles cars must mind. */
-  step(dt: number, at: { x: number; z: number }, others: readonly RoadUser[], hour: number): void {
+  step(
+    dt: number,
+    at: { x: number; z: number },
+    others: readonly RoadUser[],
+    hour: number,
+    /** Whether something knocked aside has room there. */
+    fits: (car: TrafficCar, x: number, z: number, yaw: number) => boolean = () => true,
+  ): void {
     const step = Math.min(0.1, Math.max(0, dt));
     this.tiles.clear();
     this.seconds += step;
@@ -578,13 +622,108 @@ export class Traffic {
     }
     for (let i = 0; i < this.list.length; i++) {
       const car = this.list[i]!;
-      this.drive(car, i, step, others, bodies);
+      if (!this.sliding(car, step, fits)) this.drive(car, i, step, others, bodies);
       this.place(car);
+      if (car.knock) this.backOnTheRoad(car, car.knock, step);
       const b = bodies[i]!;
       b.x = car.x;
       b.z = car.z;
       b.yaw = car.yaw;
       b.speed = car.speed;
+    }
+  }
+
+  /** How it moves right now, if it has been run into. */
+  knockOf(id: number): Readonly<Knock> | undefined {
+    return this.list.find((c) => c.id === id)?.knock;
+  }
+  /** Somebody has run into it: from now on it goes `v`, from `aside` of where it was. */
+  knock(id: number, v: { vx: number; vz: number; spin: number }, aside: { x: number; z: number } = { x: 0, z: 0 }): void {
+    const car = this.list.find((c) => c.id === id);
+    if (!car) return;
+    const was = car.knock ?? { x: 0, z: 0, yaw: 0 };
+    car.knock = { x: was.x + aside.x, z: was.z + aside.z, yaw: was.yaw, ...v, daze: DAZE };
+    car.speed = 0;
+    car.x += aside.x;
+    car.z += aside.z;
+  }
+  /** On locked wheels for as long as it slides, and a moment longer while the driver gets over it. */
+  private sliding(car: Car, dt: number, fits: (car: TrafficCar, x: number, z: number, yaw: number) => boolean): boolean {
+    const k = car.knock;
+    if (!k || k.daze <= 0) return false;
+    const speed = Math.hypot(k.vx, k.vz);
+    if (speed > 0.05 || Math.abs(k.spin) > 0.05) {
+      const next = { x: k.x + k.vx * dt, z: k.z + k.vz * dt, yaw: k.yaw + k.spin * dt };
+      if (Math.hypot(next.x, next.z) < ASIDE && fits(car, car.x + next.x - k.x, car.z + next.z - k.z, car.yaw + next.yaw - k.yaw))
+        Object.assign(k, next);
+      else k.vx = k.vz = k.spin = 0;
+      const left = Math.max(0, 1 - (LOCKED * dt) / Math.max(speed, 1e-3));
+      k.vx *= left;
+      k.vz *= left;
+      k.spin = Math.sign(k.spin) * Math.max(0, Math.abs(k.spin) - 2.5 * dt);
+    } else k.daze -= dt;
+    car.speed = 0;
+    return true;
+  }
+  /** Where it stands, and back into its lane as it drives on. */
+  private backOnTheRoad(car: Car, k: NonNullable<Car['knock']>, dt: number): void {
+    if (k.daze <= 0) {
+      const far = Math.hypot(k.x, k.z);
+      const left = far ? Math.max(0, 1 - (car.speed * 0.45 * dt) / far) : 0;
+      k.x *= left;
+      k.z *= left;
+      k.yaw = Math.sign(k.yaw) * Math.max(0, Math.abs(k.yaw) - car.speed * 0.2 * dt);
+      if (far < 0.02 && !k.yaw) {
+        delete car.knock;
+        return;
+      }
+    }
+    car.x += k.x;
+    car.z += k.z;
+    car.yaw += k.yaw;
+  }
+
+  /** Something has been left standing in the lane: out round it when nobody is coming, and back. */
+  private goRound(car: Car, others: readonly RoadUser[]): void {
+    const across = (o: { x: number; z: number }) => (car.axis === 'x' ? o.z - car.line : car.line - o.x);
+    const ahead = (o: { x: number; z: number }) => ((car.axis === 'x' ? o.x : o.z) - car.s) * car.dir;
+    /** Half of what it takes up along the road, and across it. */
+    const size = (o: RoadUser): [number, number] => {
+      const [s, c] = [Math.abs(Math.sin(o.yaw ?? 0)), Math.abs(Math.cos(o.yaw ?? 0))];
+      const [w, d] = [o.r, Math.max(o.r, (o.d ?? 0) / 2)];
+      return car.axis === 'x' ? [d * s + w * c, d * c + w * s] : [d * c + w * s, d * s + w * c];
+    };
+    if (car.round) {
+      const { x, z } = car.round;
+      const it = others.find((o) => o.left && Math.hypot(o.x - x, o.z - z) < 1);
+      if (it && ahead(it) > -(size(it)[0] + car.d / 2 + 0.6)) {
+        car.want = car.round.off;
+        return;
+      }
+      car.round = undefined;
+      car.want = laneFor(car.kind, car.dir, car.dir * 1e-3);
+    }
+    const room = carriageWidth(car.kind) / 2 - car.w / 2;
+    for (const o of others) {
+      if (!o.left) continue;
+      const [long, wide] = size(o);
+      const gap = ahead(o) - long - car.d / 2;
+      if (gap < -0.5 || gap > 13 || Math.abs(across(o) - car.off) > wide + car.w / 2 + 0.2) continue;
+      if (car.ahead && Math.abs(car.ahead.at - car.s) - car.ahead.half < gap + long * 2 + car.d) return;
+      const off = [-1, 1]
+        .map((side) => across(o) + side * (wide + car.w / 2 + 0.35))
+        .filter((q) => Math.abs(q) <= room)
+        .sort((a, b) => Math.abs(a - car.off) - Math.abs(b - car.off))[0];
+      if (off === undefined) return;
+      const coming = this.list.some((c) => {
+        if (c === car || c.axis !== car.axis || Math.abs(c.line - car.line) > 0.01 || Math.abs(c.off - off) > 1.9) return false;
+        const far = (c.s - car.s) * car.dir;
+        return far > -8 && far < (c.dir === car.dir ? 8 : 34);
+      });
+      if (coming) return;
+      car.round = { x: o.x, z: o.z, off };
+      car.want = off;
+      return;
     }
   }
 

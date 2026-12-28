@@ -244,6 +244,8 @@ export interface OutdoorChunk {
   objects: OutdoorObject[];
   doors: OutdoorDoor[];
   solids: WorldAABB[];
+  /** The same in another version of this tile: they differ in nothing but the cars parked there. */
+  still?: object;
   /** Water in chunk-independent world metres; null when dry. */
   water: { river: [number, number][] | null; sea: [number, number][] | null; lakes: [number, number][][]; all: boolean };
   /** Jetties and quays: dry footing over the water. */
@@ -2853,6 +2855,7 @@ export function buildOutdoorChunk(
           maxZ: o.z + d / 2,
           heightM: o.h,
           baseM: o.y,
+          ...(o.kind === 'car' ? { wheels: true as const } : {}),
           ...(gable ? { roof: { from: gable.y, rise: gable.h, across: !!gable.across } } : {}),
         };
       })
@@ -2977,6 +2980,63 @@ export class OpenWorld implements ChunkStreamer {
   afloat: readonly WorldAABB[] = [];
   /** Cars driving past, likewise. */
   traffic: readonly WorldAABB[] = [];
+  /** And what has been pushed and still moves. */
+  rolling: readonly WorldAABB[] = [];
+  /** While one vehicle looks where it can go, the others don't count: it finds those by their real shape. */
+  private wheelsAside = false;
+  besidesWheels<T>(look: () => T): T {
+    const was = this.wheelsAside;
+    this.wheelsAside = true;
+    try {
+      return look();
+    } finally {
+      this.wheelsAside = was;
+    }
+  }
+  /** Cars that were parked along the street until somebody pushed them, by where they stood. */
+  private away: ReadonlySet<string> = new Set();
+  setAway(ids: ReadonlySet<string>): void {
+    const other = [...new Set([...ids, ...this.away])].filter((id) => ids.has(id) !== this.away.has(id));
+    this.away = ids;
+    const tiles = new Set(
+      other.map((id) => id.split(':').map((v) => Math.floor(Number(v) / 10 / CHUNK_METRES)) as [number, number]).map(([x, z]) => this.key(x, z)),
+    );
+    for (const key of tiles) {
+      const [c, now] = [this.whole.get(key), this.chunks.get(key)];
+      if (!c || !now) continue;
+      if (other.some((id) => !ids.has(id))) this.chunks.set(key, this.asCut(c));
+      else {
+        // Nothing but a car or two gone: the rest of it stays as it was built.
+        now.still ??= {};
+        this.chunks.set(key, { ...now, ...this.withoutPushed(now) });
+      }
+    }
+  }
+  /** Things and walls of a tile, less the cars that have been pushed away from there. */
+  private withoutPushed({ objects, solids }: OutdoorChunk): Pick<OutdoorChunk, 'objects' | 'solids'> {
+    const pushed = this.away.size ? objects.filter((o) => o.kind === 'car' && this.away.has(spotId(o.x, o.z))) : [];
+    if (!pushed.length) return { objects, solids };
+    const under = (b: WorldAABB) => pushed.some((o) => Math.hypot((b.minX + b.maxX) / 2 - o.x, (b.minZ + b.maxZ) / 2 - o.z) < 0.01);
+    return { objects: objects.filter((o) => !pushed.includes(o)), solids: solids.filter((b) => !b.wheels || !under(b)) };
+  }
+  private readonly lots = new WeakMap<OutdoorChunk, readonly OutdoorObject[]>();
+  /** The cars parked along the streets near a point, by nobody in particular. */
+  parkedCars(x: number, z: number, rangeM: number): OutdoorObject[] {
+    const out: OutdoorObject[] = [];
+    this.forEachChunkNear(x, z, rangeM, (c) => {
+      let all = this.lots.get(c);
+      // A wreck stays where it is.
+      if (!all) this.lots.set(c, (all = c.objects.filter((o) => o.kind === 'car' && o.solid && !o.id.includes('!'))));
+      for (const o of all) if (Math.abs(o.x - x) < rangeM && Math.abs(o.z - z) < rangeM) out.push(o);
+    });
+    return out;
+  }
+  /** One that has been pushed away, as it was. */
+  carFrom(id: string): OutdoorObject | null {
+    const [x, z] = id.split(':').map((v) => Number(v) / 10) as [number, number];
+    const c = this.whole.get(this.key(Math.floor(x / CHUNK_METRES), Math.floor(z / CHUNK_METRES)));
+    return c?.objects.find((o) => o.kind === 'car' && spotId(o.x, o.z) === id) ?? null;
+  }
 
   constructor(
     private readonly world: World,
@@ -4563,8 +4623,9 @@ export class OpenWorld implements ChunkStreamer {
     }
     return added ? { ...c, objects, solids } : c;
   }
-  private asCut(whole: OutdoorChunk): OutdoorChunk {
+  private asCut(all: OutdoorChunk): OutdoorChunk {
     const { look } = this;
+    const whole = this.away.size ? { ...all, ...this.withoutPushed(all) } : all;
     const c = this.withDistrictLandmarks(
       this.withBarnsAndCaravans(
         this.withCeremonies(
@@ -5199,12 +5260,13 @@ export class OpenWorld implements ChunkStreamer {
     if (by !== 'craft' && this.adrift(x, z, radius)) return true;
     const inside = (b: WorldAABB) => {
       if (x <= b.minX - radius || x >= b.maxX + radius || z <= b.minZ - radius || z >= b.maxZ + radius) return false;
+      if (b.wheels && this.wheelsAside) return false;
       const top = topOf(b, x, z, ground);
       const bot = bottomOf(b, x, z, ground);
       if (feet === undefined) return bot < ground + HEADROOM && top > ground + STEP_UP;
       return top > feet + STEP_UP && bot < feet + HEADROOM;
     };
-    if (this.parked.some(inside) || this.traffic.some(inside)) return true;
+    if (this.parked.some(inside) || (!this.wheelsAside && (this.traffic.some(inside) || this.rolling.some(inside)))) return true;
     const hit = this.forEachChunkNear(x, z, radius + 0.1, (c) => {
       if (this.spatialOf(c).solids.queryAABB(x - radius, x + radius, z - radius, z + radius, inside)) return true;
       if (this.forEachModularInteriorSolid(c, x, z, radius + 0.1, inside)) return true;

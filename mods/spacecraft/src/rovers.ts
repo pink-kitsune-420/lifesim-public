@@ -160,6 +160,12 @@ export function parkRover(game: Game, who: Id, spot?: { x: number; z: number; ya
   });
 }
 
+/** It stands somewhere else now, though nobody drove it there. */
+export function moveRover(game: Game, uid: Id, spot: { x: number; z: number; yaw: number }, at?: Id): void {
+  const cur = roversOf(game.world)[uid];
+  if (cur && !cur.rider) game.emit('spacecraft.rover-set', { rover: { ...cur, ...(at ? { at } : {}), spot } });
+}
+
 export function drainRoverCharge(game: Game, uid: Id, amount: number): void {
   const cur = roversOf(game.world)[uid];
   if (!cur || amount <= 0) return;

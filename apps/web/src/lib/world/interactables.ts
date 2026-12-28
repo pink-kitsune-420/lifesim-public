@@ -161,7 +161,8 @@ export interface Interactable {
     | 'plumbing'
     | 'land'
     | 'well'
-    | 'adrift';
+    | 'adrift'
+    | 'shove';
   label: string;
   detail?: string;
   /** What the button says. */
@@ -570,6 +571,18 @@ function drifting(game: Game, ctrl: WorldController, everything: boolean): Inter
     }));
 }
 
+/** Something to hitch up behind what they drive, or let go of there. */
+function behindIt(ctrl: WorldController): Interactable[] {
+  const helm = ctrl.getHelm();
+  if (!helm || helm.guestOf || helm.transitId || helm.spec.by || helm.spec.air || helm.spec.w < 1 || Math.abs(helm.state.speed) > 0.7) return [];
+  const { x, z } = ctrl.getPlayer();
+  const shoving = ctrl.getShoving();
+  const base = { kind: 'shove' as const, blocked: null, x, z };
+  if (shoving.tow) return [{ ...base, id: 'shove:unhitch', label: 'On the towbar', verb: 'Unhitch it', target: 'unhitch' }];
+  const it = shoving.toHitch(helm.spec, helm.state);
+  return it ? [{ ...base, id: 'shove:hitch', label: it.label, detail: 'Right behind you', verb: 'Hitch it up', target: 'hitch' }] : [];
+}
+
 /** What there is to do on something with a deck: the wheel, somewhere to sit, the way off, a line over the side. */
 function onDeck(game: Game, ctrl: WorldController): Interactable[] {
   const me = ctrl.getPlayer();
@@ -855,9 +868,12 @@ function nearby(game: Game, ctrl: WorldController, everything: boolean): Interac
       out.push(door);
     }
     // Everything else needs both hands free. A boat at rest leaves them so, and a stopped rover lets you sample landmarks & operate ISRU.
-    if (ride?.spec.deck) return [...out, ...onDeck(game, ctrl)];
+    // Hands on something: that is all there is to do.
+    const holding = !everything && ctrl.getShoving().hold;
+    if (holding) return [{ id: 'shove:off', kind: 'shove', label: 'Hands on it', detail: 'Walk to push or pull', verb: 'Let go', x: me.x, z: me.z, blocked: null, target: 'off' }]; // prettier-ignore
+    if (ride?.spec.deck) return [...out, ...onDeck(game, ctrl), ...behindIt(ctrl)];
     const inSlowRover = !!ride && (ride.spec.mode === 'surface-rover' || ride.spec.mode === 'ley-carriage') && Math.abs(ride.state.speed) < 1.2;
-    if (ride && !inSlowRover) return ride.spec.by === 'boat' && Math.abs(ride.state.speed) < 0.7 ? [...out, ...fishingHere(game, ctrl, false)] : out;
+    if (ride && !inSlowRover) return ride.spec.by === 'boat' && Math.abs(ride.state.speed) < 0.7 ? [...out, ...fishingHere(game, ctrl, false)] : [...out, ...behindIt(ctrl)]; // prettier-ignore
     if (inSlowRover) {
       const doneLandmarks = discoveredLandmarksOf(game.world);
       for (const lm of ctrl.getOpenWorld().surfaceLandmarksNear(me.x, me.z, reach(7.5))) {
@@ -1652,6 +1668,21 @@ function nearby(game: Game, ctrl: WorldController, everything: boolean): Interac
       });
     }
   }
+  // At the front or the back of anything on wheels: hands on it, and it moves.
+  const wheels = outdoors && !everything && me.posture === 'stand' && !hasTool(me.motion) ? ctrl.getShoving().inReach(me.x, me.z) : null;
+  if (wheels) {
+    const tired = game.stat(game.player.id, 'need.energy') < 4;
+    out.push({
+      id: `shove:${wheels.id}`,
+      kind: 'shove',
+      label: wheels.label,
+      verb: 'Push or pull',
+      x: wheels.x,
+      z: wheels.z,
+      blocked: wheels.kilos > 3000 ? 'Far too heavy to move by hand.' : tired ? 'You’re too tired.' : null,
+      target: 'on',
+    });
+  }
   for (const a of ctrl.getHerd()) {
     // Beside it counts, all along its length.
     if (far(a) > reach(1.15 + a.d / 2)) continue;
@@ -1740,6 +1771,7 @@ function nearby(game: Game, ctrl: WorldController, everything: boolean): Interac
   // do come before things to pick up.
   const order = {
     station: 0,
+    shove: 5,
     water: 4,
     sunken: 0,
     landmark: 0.5,
@@ -1792,6 +1824,8 @@ function nearby(game: Game, ctrl: WorldController, everything: boolean): Interac
   // The water is all along the bank: anything else in reach there is what you came for.
   const walking: Partial<Record<Interactable['kind'], number>> = {
     door: -100,
+    // Getting in comes before leaning on it.
+    shove: 3,
     surface: 50,
     fish: 20,
     tree: 0.3,
