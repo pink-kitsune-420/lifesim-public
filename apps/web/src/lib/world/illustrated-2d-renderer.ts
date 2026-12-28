@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import type { Game } from '@lifesim/engine';
 import type { WorldStyle } from './world-style';
 import type { HeavenlySky } from './heavens';
-import type { MeshDetailLevel, GroundCoverDensity } from '../perf-presets';
+import type { MeshDetailLevel, GroundCoverDensity, ShadowQuality } from '../perf-presets';
 import { ActorBillboards2D, type ActorBillboardEntry } from './actor-billboard-2d';
 import { Animals3D } from './animals-3d';
 import { Fields3D } from './fields-3d';
@@ -11,7 +11,10 @@ import { createWorldMaterials, type WorldMaterials } from './prop-mesh';
 import { buildArchitecturalRoom, type BuiltArchitecturalRoom } from './room-architect';
 import { StreetMovers3D } from './street-movers-3d';
 import { StreetScene } from './street-scene';
+import { aimSun, colourSun, shadowDepth, sunlightAt, sunlightOver } from './sunlight';
 import { Tackle3D } from './tackle-3d';
+import { hangRoomLamp, noLamps } from './lamp-light';
+import { roomLampOver, windowLightOver } from './window-light';
 import type { WorldController, InteriorZone } from './world-controller';
 
 export interface OrthoFrustum {
@@ -107,6 +110,43 @@ export interface Illustrated2DFrameParams {
   groundCover: GroundCoverDensity;
   lodNearM: number;
   drawRangeM: number;
+  shadowQuality: ShadowQuality;
+  /** The shadows are drawn again no sooner than this. */
+  shadowEveryMs: number;
+  /** Time since the page last drew anything: the only place where a slow graphics card shows. */
+  frameMs: number;
+}
+
+/** Dots across the shadow map. */
+const SHADOW_DOTS: Record<ShadowQuality, number> = { off: 0, low: 512, medium: 1024, high: 2048 };
+const LAMP_TINT = new THREE.Color(1.15, 1, 0.78);
+const MOONLIGHT = new THREE.Color('#8ea2ea');
+/** What is left of a drawn figure's own colours at night. */
+const NIGHT_TINT = new THREE.Color('#8b93c4');
+
+/** Whether a picture takes so long (ms, evened out) that it is better off without shadows. */
+export const tooSlowForShadows = (pace: number, quality: ShadowQuality): boolean => quality !== 'high' && pace > 70;
+
+/** Changes when the shadows would look different: the light, the view, or somebody in it has moved. */
+export function shadowMarks(
+  sun: string,
+  middle: { x: number; y: number; z: number },
+  reach: number,
+  moving: readonly { x: number; z: number; yawDeg?: number; bodyLoop?: string }[],
+  ...rest: (string | number)[]
+): string {
+  const near = moving.filter((m) => Math.abs(m.x - middle.x) < reach * 1.5 && Math.abs(m.z - middle.z) < reach * 1.5);
+  const at = near.map(
+    (m) => `${Math.round(m.x * 12)},${Math.round(m.z * 12)},${m.yawDeg === undefined ? '' : Math.round(m.yawDeg / 10)},${m.bodyLoop ?? ''}`,
+  );
+  const centre = [middle.x, middle.y, middle.z].map((v) => Math.round(v * 4));
+  return [sun, ...centre, reach, ...rest, ...at].join('|');
+}
+
+/** How far round the middle of the picture shadows are worth drawing, in metres. */
+export function shadowReach(f: OrthoFrustum, kz: number): number {
+  const deep = (f.top - f.bottom) / 2 / Math.max(0.4, kz / f.hNorm);
+  return Math.max(8, Math.min(44, Math.ceil(Math.max((f.right - f.left) / 2, deep) + 2)));
 }
 
 /**
@@ -141,6 +181,11 @@ export class Illustrated2DRenderer {
   private builtZoneId = '';
   private builtPlanRef: unknown = null;
   private builtStyleKey = '';
+  private shadowsAt = -1e9;
+  private shadowsOf = '';
+  /** How long a picture takes lately, in ms. */
+  private pace = 16;
+  private spareShadows = false;
   private disposed = false;
 
   constructor() {
@@ -160,7 +205,11 @@ export class Illustrated2DRenderer {
       });
       gl.outputColorSpace = THREE.SRGBColorSpace;
       gl.toneMapping = THREE.NoToneMapping;
-      gl.shadowMap.enabled = false;
+      // Asking after every shader stops the page until the graphics card has answered.
+      gl.debug.checkShaderErrors = false;
+      gl.shadowMap.enabled = true;
+      gl.shadowMap.autoUpdate = false;
+      gl.shadowMap.type = THREE.PCFShadowMap;
     } catch {
       gl = null;
     }
@@ -168,11 +217,14 @@ export class Illustrated2DRenderer {
     this.available = !!gl;
     if (!gl) return;
 
-    this.key.position.set(22, 42, 28);
+    this.key.castShadow = true;
+    this.key.shadow.bias = -0.00025;
+    this.key.shadow.normalBias = 0.04;
     this.fill.position.set(-24, 18, -18);
     this.scene.add(
       this.hemi,
       this.key,
+      this.key.target,
       this.fill,
       this.movers.group,
       this.animals.group,
@@ -245,6 +297,9 @@ export class Illustrated2DRenderer {
       groundCover,
       lodNearM,
       drawRangeM,
+      shadowQuality,
+      shadowEveryMs,
+      frameMs,
     } = params;
 
     const safeDpr = Math.max(1, Math.min(2, dpr));
@@ -259,11 +314,16 @@ export class Illustrated2DRenderer {
     mats.setLight(daylight01, !outside);
     mats.setWind(elapsed, windForce);
 
-    // Flat illustrated daylight/night lighting (bright & crisp, zero muddy shadows).
+    // Bright and flat by day; the sun gives it its direction, and at night the moon its colour.
+    const sun = outside ? sunlightOver(game.world) : sunlightAt(0, 0);
+    const night = outside ? Math.max(0, 1 - (daylight01 - 0.18) / 0.5) : 0;
     const lit = Math.max(0, Math.min(1, daylight01));
-    this.hemi.intensity = outside ? 0.58 + lit * 0.42 : 0.78;
-    this.key.intensity = outside ? 0.35 + lit * 0.75 : 0.65;
-    this.fill.intensity = outside ? 0.18 + lit * 0.2 : 0.28;
+    this.hemi.intensity = outside ? 0.24 + lit * 0.68 : 0.78;
+    this.key.intensity = outside ? 0.3 + lit * 0.95 : 0.65;
+    this.fill.intensity = outside ? 0.12 + lit * 0.2 : 0.28;
+    this.hemi.color.set('#f5f7ff').lerp(MOONLIGHT, night * 0.7);
+    this.key.color.set('#fff8eb').lerp(MOONLIGHT, night * 0.7);
+    if (outside) colourSun(this.key, sun);
 
     const frustum = computeOrthoFrustum(cw, ch, oxT, oyT, s, ky, kz);
     const pose = orthoCameraPose(target, headingRad, ky, kz, 260);
@@ -275,6 +335,44 @@ export class Illustrated2DRenderer {
     this.cam.lookAt(target.x, target.y, target.z);
     this.cam.updateProjectionMatrix();
     this.cam.updateMatrixWorld();
+
+    const sideways = (frustum.left + frustum.right) / 2;
+    const middle = { x: target.x + Math.cos(headingRad) * sideways, y: target.y, z: target.z + Math.sin(headingRad) * sideways };
+    const { shadow } = this.key;
+    this.pace += (Math.min(200, frameMs) - this.pace) * 0.1;
+    // Without a real graphics card the shadows are the first to go, unless they were asked for.
+    if (tooSlowForShadows(this.pace, shadowQuality)) this.spareShadows = true;
+    else if (shadowQuality === 'high') this.spareShadows = false;
+    const dots = outside && !this.spareShadows ? SHADOW_DOTS[shadowQuality] : 0;
+    // Weaker than in 3D: a drawing keeps its colours in the shade.
+    this.key.castShadow = dots > 0;
+    shadow.intensity = dots ? 0.62 * shadowDepth(sky.clouds) : 0;
+    if (dots && shadow.mapSize.x !== dots) {
+      shadow.mapSize.setScalar(dots);
+      shadow.map?.dispose();
+      shadow.map = null;
+      this.shadowsAt = -1e9;
+    }
+    aimSun(this.key, sun, middle, shadowReach(frustum, kz));
+    const nowMs = performance.now();
+    const movers = outside ? worldCtrl.getStreetMovers() : [];
+    // The street is drawn a second time for its shadows, so only when something in it has moved, and seldom where that is slow.
+    const wait = this.pace > 45 ? Math.max(shadowEveryMs, this.pace * 8) : shadowEveryMs;
+    if (dots && nowMs - this.shadowsAt >= wait) {
+      const now = shadowMarks(
+        sun.key,
+        this.key.target.position,
+        this.key.shadow.camera.right,
+        [...actors, ...movers],
+        styleKey,
+        this.streetScene?.group.children.length ?? 0,
+      );
+      if (now !== this.shadowsOf || nowMs - this.shadowsAt > 3000) {
+        this.renderer.shadowMap.needsUpdate = true;
+        this.shadowsAt = nowMs;
+        this.shadowsOf = now;
+      }
+    }
 
     const player = worldCtrl.getPlayer();
     const open = worldCtrl.getOpenWorld();
@@ -293,7 +391,7 @@ export class Illustrated2DRenderer {
       }
       this.streetScene.group.visible = true;
       this.streetScene.setRenderProfile({ lodNearM, drawRangeM, meshDetail, groundCover });
-      this.streetScene.setDaylight(lit);
+      this.streetScene.setDaylight(lit, windowLightOver(game.world));
       this.streetScene.update(open, player.x, player.z);
       this.camPosVec.set(pose.pos.x, pose.pos.y, pose.pos.z);
       this.camTargetVec.set(player.x, player.y + 1, player.z);
@@ -309,7 +407,7 @@ export class Illustrated2DRenderer {
       this.streetScene.setWater(open, player, worldCtrl.diving, submerged, dt, elapsed, lit);
 
       this.movers.group.visible = true;
-      this.movers.update(worldCtrl.getStreetMovers(), mats, dt, ride?.spec.deck ? 'ride' : null, ride?.aboard ? { x: player.x, z: player.z } : null);
+      this.movers.update(movers, mats, dt, ride?.spec.deck ? 'ride' : null, ride?.aboard ? { x: player.x, z: player.z } : null);
       this.fields.group.visible = true;
       this.fields.update(game, open, player.x, player.z, mats);
     } else if (zone.plan) {
@@ -360,7 +458,23 @@ export class Illustrated2DRenderer {
     this.tackle.update(fishing ? fishing.tackle : null, fishing ? fishing.ground : 0);
 
     mats.seeThrough(this.cam, { x: player.x, y: player.y + 1, z: player.z }, outside ? 1.8 : 0);
-    this.billboards.sync(actors, headingRad, s, ky, safeDpr, tilted);
+    const roomHere = outside && open ? open.houseAt(player.x, player.z, player.y) : null;
+    const lamp = roomHere && roomLampOver(game.world, roomHere, daylight01);
+    const street = outside ? this.streetScene : null;
+    if (street) street.shineLamps(this.cam, middle, this.key.shadow.camera.right + 8);
+    else noLamps();
+    hangRoomLamp(
+      this.cam,
+      roomHere && lamp && { ...lamp, x: (roomHere.minX + roomHere.maxX) / 2, y: roomHere.floorY + 2.3, z: (roomHere.minZ + roomHere.maxZ) / 2 },
+    );
+    this.billboards.sync(actors, headingRad, s, ky, safeDpr, tilted, {
+      sunWay: dots ? Math.atan2(sun.x, sun.z) : null,
+      tint: (x, z, into) =>
+        into
+          .set(0xffffff)
+          .lerp(NIGHT_TINT, night)
+          .lerp(LAMP_TINT, Math.max(street?.lampAt(x, z) ?? 0, roomHere && open?.houseAt(x, z, player.y) ? (lamp?.level ?? 0) : 0) * 0.85),
+    });
 
     this.renderer.render(this.scene, this.cam);
     return this.canvas;

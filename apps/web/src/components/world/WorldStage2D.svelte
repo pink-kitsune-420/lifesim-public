@@ -28,7 +28,7 @@
   import { typingIn } from '../../lib/keys';
   import { session } from '../../lib/session.svelte';
   import { perfProfiler } from '../../lib/perf-profiler';
-  import { perfPresets } from '../../lib/perf-presets';
+  import { perfPresets, shadowIntervalMs } from '../../lib/perf-presets';
   import { ui } from '../../lib/ui.svelte';
   import type { ActivityStation } from '../../lib/world/activity-stations';
   import { companyHere, shareWhereabouts } from '../../lib/world/company';
@@ -1588,6 +1588,9 @@
           groundCover: perfPresets.profile.groundCover,
           lodNearM: perfPresets.profile.lodNearM,
           drawRangeM: perfPresets.profile.drawRangeM,
+          shadowQuality: perfPresets.profile.shadowQuality,
+          frameMs: frameDtMs,
+          shadowEveryMs: shadowIntervalMs(perfPresets.profile.shadowCadence, perfPresets.preset),
         });
         if (glCanvas) {
           ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
@@ -1657,7 +1660,8 @@
             lamps.push({ x: projX(proj, me.x), y: projY(proj, me.y + 0.9, me.z), r: 4.4 * s });
             paintDark(ctx, cw, ch, lamps, 1);
           } else {
-            paintNight(ctx, cw, ch, lit, outside ? 0.42 * (1 - 0.8 * gaze) : 0.14, lamps);
+            // Outside, the night is in the picture already.
+            paintNight(ctx, cw, ch, lit, outside ? 0.08 : 0.14, lamps);
           }
           applyWorldStyleFinish2D(canvasEl, snap.renderStyle.surface.overlayPass, cw, ch, chibi > 0.5 ? 'chibi' : 'auto');
           ctx.setTransform(dpr, 0, 0, dpr, 0, 0);

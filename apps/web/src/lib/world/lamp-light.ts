@@ -3,6 +3,82 @@ import * as THREE from 'three';
 /** How far the light of a street lamp reaches over the ground, in metres. The drawn views use the same. */
 export const LAMP_REACH = 4.2;
 const RINGS = 10;
+/** How many lamps can light walls and people at once: the nearest ones. */
+const LAMPS = 4;
+/** How far off (m) a lamp still lights a wall, and how far from the viewer it is worth working out. */
+const SHINE = 8;
+const IN_SIGHT = 48;
+/** The flame is about this high on its post. */
+const HEAD = 3.4;
+
+/**
+ * The nearest lamps as the camera sees them. One world is drawn at a time, so everything that stands in the light of a
+ * street shares these: walls, trees and people, without a real light for each lamp.
+ */
+export const lampUniforms = {
+  uLampAt: { value: Array.from({ length: LAMPS }, () => new THREE.Vector4()) },
+  uLampCount: { value: 0 },
+  uLampHue: { value: new THREE.Color(0, 0, 0) },
+  /** The lamp of the room you are in, where it isn't a light of its own; how strong it is comes last. */
+  uRoomAt: { value: new THREE.Vector4() },
+  uRoomHue: { value: new THREE.Color(0, 0, 0) },
+};
+export const LAMP_FRAGMENT = `uniform vec4 uLampAt[${LAMPS}];\nuniform int uLampCount;\nuniform vec3 uLampHue;\nuniform vec4 uRoomAt;\nuniform vec3 uRoomHue;`;
+/** Goes before `opaque_fragment`. The ground is left out: the pools below light that. */
+export const LAMP_SHINE = /* glsl */ `
+  if ( uLampCount > 0 ) {
+    float lampSum = 0.0;
+    for ( int i = 0; i < ${LAMPS}; i ++ ) {
+      if ( i >= uLampCount ) break;
+      vec3 toLamp = uLampAt[ i ].xyz + vViewPosition;
+      float lampFar = dot( toLamp, toLamp );
+      if ( lampFar > ${(SHINE * SHINE).toFixed(1)} ) continue;
+      lampFar = sqrt( lampFar );
+      float lampNear = max( 0.0, 1.0 - lampFar / ${SHINE.toFixed(1)} );
+      lampSum += uLampAt[ i ].w * lampNear * lampNear * max( 0.0, dot( normal, toLamp / lampFar ) * 0.62 + 0.38 );
+    }
+    lampSum *= 1.0 - smoothstep( 0.8, 0.97, dot( normal, viewMatrix[ 1 ].xyz ) );
+    outgoingLight += diffuseColor.rgb * uLampHue * lampSum;
+  }
+  if ( uRoomAt.w > 0.0 ) {
+    vec3 toRoom = uRoomAt.xyz + vViewPosition;
+    float roomFar = length( toRoom );
+    float roomNear = max( 0.0, 1.0 - roomFar / 9.0 );
+    outgoingLight += diffuseColor.rgb * uRoomHue * ( uRoomAt.w * roomNear * max( 0.0, dot( normal, toRoom / roomFar ) * 0.8 + 0.2 ) );
+  }`;
+
+/** Lets somebody who isn't made of the world's own materials stand in the light of the lamps. */
+export function standInLampLight(root: THREE.Object3D): void {
+  root.traverse((o) => {
+    if (!(o instanceof THREE.Mesh)) return;
+    for (const m of [o.material].flat()) {
+      if (!(m instanceof THREE.MeshStandardMaterial || m instanceof THREE.MeshToonMaterial) || m.userData.lampLit) continue;
+      m.userData.lampLit = true;
+      const { onBeforeCompile: base, customProgramCacheKey: key } = m;
+      m.onBeforeCompile = (shader: Parameters<typeof base>[0], renderer: THREE.WebGLRenderer) => {
+        base.call(m, shader, renderer);
+        Object.assign(shader.uniforms, lampUniforms);
+        shader.fragmentShader = `${LAMP_FRAGMENT}\n${shader.fragmentShader}`.replace(
+          '#include <opaque_fragment>',
+          `${LAMP_SHINE}\n#include <opaque_fragment>`,
+        );
+      };
+      m.customProgramCacheKey = () => `${key.call(m)}-lamps`;
+      m.needsUpdate = true;
+    }
+  });
+}
+/** Hangs the lamp of the room you are in, or takes it away. */
+export function hangRoomLamp(camera: THREE.Camera, lamp: { x: number; y: number; z: number; level: number; colour: string } | null): void {
+  const { uRoomAt, uRoomHue } = lampUniforms;
+  if (!lamp) return void (uRoomAt.value.w = 0);
+  uRoomAt.value.set(lamp.x, lamp.y, lamp.z, 1).applyMatrix4(camera.matrixWorldInverse).setW(lamp.level);
+  uRoomHue.value.set(lamp.colour);
+}
+export const noLamps = (): void => {
+  lampUniforms.uLampCount.value = 0;
+  lampUniforms.uRoomAt.value.w = 0;
+};
 
 /**
  * The pool of light under each street lamp after dark. Real lamps would cost every surface a light of its own, and a
@@ -19,7 +95,9 @@ export class LampLight {
     fog: false,
     toneMapped: false,
   });
-  private readonly pools = new Set<THREE.InstancedMesh>();
+  private readonly pools = new Map<THREE.InstancedMesh, readonly { x: number; y: number; z: number }[]>();
+  /** 0 by day to 1 in the dark. */
+  private on = 0;
 
   constructor() {
     this.shape = new THREE.RingGeometry(0.001, LAMP_REACH, 28, RINGS).rotateX(-Math.PI / 2);
@@ -44,14 +122,49 @@ export class LampLight {
     mesh.renderOrder = 1;
     mesh.name = 'lamp-light';
     mesh.visible = this.look.opacity > 0;
-    this.pools.add(mesh);
+    this.pools.set(
+      mesh,
+      lamps.map(({ x, y, z }) => ({ x, y, z })),
+    );
     return mesh;
   }
 
   setDaylight(daylight01: number): void {
     // They come on at dusk, and by day there is nothing to draw.
-    this.look.opacity = Math.max(0, 1 - daylight01 / 0.55) * 0.42;
-    for (const p of this.pools) p.visible = this.look.opacity > 0;
+    this.on = Math.max(0, 1 - daylight01 / 0.55);
+    this.look.opacity = this.on * 0.42;
+    for (const p of this.pools.keys()) p.visible = this.look.opacity > 0;
+  }
+
+  /** Turns the nearest lamps on what stands round `at`. Call it once the camera is in place. */
+  shine(camera: THREE.Camera, at: { x: number; z: number }, sight = IN_SIGHT): void {
+    const { uLampAt, uLampCount, uLampHue } = lampUniforms;
+    if (!this.on) return noLamps();
+    const near: { x: number; y: number; z: number; far: number }[] = [];
+    for (const list of this.pools.values())
+      for (const l of list) {
+        const far = Math.hypot(l.x - at.x, l.z - at.z);
+        if (far < sight) near.push({ ...l, far });
+      }
+    near.sort((a, b) => a.far - b.far);
+    // The first one left out is where the others have faded to nothing, so none of them blinks as you walk.
+    const edge = near[LAMPS]?.far ?? sight;
+    uLampCount.value = Math.min(LAMPS, near.length);
+    camera.updateMatrixWorld();
+    near.slice(0, LAMPS).forEach((l, i) => {
+      uLampAt.value[i]!.set(l.x, l.y + HEAD, l.z, 1)
+        .applyMatrix4(camera.matrixWorldInverse)
+        .setW(Math.min(1, (edge - l.far) / 5));
+    });
+    uLampHue.value.set('#ffc987').multiplyScalar(2.4 * this.on);
+  }
+
+  /** How brightly the lamps light somebody at a spot, 0 to 1: for a drawn figure, which has no sides. */
+  brightAt(x: number, z: number): number {
+    if (!this.on) return 0;
+    let best = 0;
+    for (const list of this.pools.values()) for (const l of list) best = Math.max(best, 1 - Math.hypot(l.x - x, l.z - z) / (LAMP_REACH + 1));
+    return best * this.on;
   }
 
   drop(mesh: THREE.InstancedMesh): void {
@@ -60,7 +173,8 @@ export class LampLight {
   }
 
   dispose(): void {
-    for (const p of this.pools) p.dispose();
+    for (const p of this.pools.keys()) p.dispose();
+    noLamps();
     this.pools.clear();
     this.shape.dispose();
     this.look.dispose();

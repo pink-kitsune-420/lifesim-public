@@ -2,6 +2,7 @@ import { oars, rowingPull } from './boat-parts';
 import type { World } from '@lifesim/engine';
 import * as THREE from 'three';
 import { GroundCover3D } from './ground-cover-3d';
+import type { WindowLight } from './window-light';
 import { LampLight } from './lamp-light';
 import { Heavens, type HeavenlySky } from './heavens';
 import { FarMountains } from './skyline';
@@ -852,9 +853,19 @@ export class StreetScene {
     return false;
   }
 
-  setDaylight(daylight01: number): void {
+  setDaylight(daylight01: number, windows?: WindowLight): void {
     this.mats.setLight(daylight01, false);
+    if (windows) this.mats.setWindows(windows);
     this.lamps.setDaylight(daylight01);
+  }
+
+  /** The street lamps on walls and people round `at`. Call it once the camera is in place. */
+  shineLamps(camera: THREE.Camera, at: { x: number; z: number }, sight?: number): void {
+    this.lamps.shine(camera, at, sight);
+  }
+
+  lampAt(x: number, z: number): number {
+    return this.lamps.brightAt(x, z);
   }
 
   /** Smoothly swing hinged modular building doors open/shut from proximity or explicit `[E]` toggle. */

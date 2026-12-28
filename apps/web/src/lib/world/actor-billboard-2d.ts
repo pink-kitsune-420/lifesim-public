@@ -87,6 +87,8 @@ export interface ActorBillboardEntry {
 interface PooledBillboard {
   group: THREE.Group;
   card: THREE.Mesh<THREE.PlaneGeometry, THREE.MeshBasicMaterial>;
+  /** The same figure turned to the sun: not seen, but it throws the shadow. */
+  caster: THREE.Mesh<THREE.PlaneGeometry, THREE.MeshBasicMaterial>;
   shadow: THREE.Mesh<THREE.CircleGeometry, THREE.MeshBasicMaterial>;
   ring: THREE.Mesh<THREE.RingGeometry, THREE.MeshBasicMaterial>;
   canvas: HTMLCanvasElement;
@@ -97,6 +99,13 @@ interface PooledBillboard {
   bhPx: number;
   oxPx: number;
   oyPx: number;
+}
+
+/** How the figures stand in the light. */
+export interface BillboardLight {
+  /** Which way the light comes from, or null without shadows. */
+  sunWay: number | null;
+  tint: (x: number, z: number, into: THREE.Color) => void;
 }
 
 function buildCacheKey(e: ActorBillboardEntry, dpr: number): string {
@@ -196,17 +205,22 @@ export class ActorBillboards2D {
     });
     const card = new THREE.Mesh(this.planeGeo, mat);
     card.renderOrder = 2;
+    const caster = new THREE.Mesh(
+      this.planeGeo,
+      new THREE.MeshBasicMaterial({ map: tex, alphaTest: 0.4, colorWrite: false, depthWrite: false, side: THREE.DoubleSide }),
+    );
+    caster.castShadow = true;
     const shadow = new THREE.Mesh(this.shadowGeo, this.shadowMat);
     const ring = new THREE.Mesh(this.ringGeo, this.playerRingMat);
     const group = new THREE.Group();
-    group.add(shadow, ring, card);
+    group.add(shadow, ring, card, caster);
     this.group.add(group);
-    slot = { group, card, shadow, ring, canvas, ctx, tex, cacheKey: '', bwPx: 64, bhPx: 96, oxPx: 32, oyPx: 84 };
+    slot = { group, card, caster, shadow, ring, canvas, ctx, tex, cacheKey: '', bwPx: 64, bhPx: 96, oxPx: 32, oyPx: 84 };
     this.entries.set(id, slot);
     return slot;
   }
 
-  sync(list: readonly ActorBillboardEntry[], headingRad: number, s: number, ky: number, dpr: number, tilted: number): void {
+  sync(list: readonly ActorBillboardEntry[], headingRad: number, s: number, ky: number, dpr: number, tilted: number, light?: BillboardLight): void {
     const active = new Set<string>();
     const safeDpr = Math.max(1, Math.min(2, dpr));
     for (const e of list) {
@@ -234,8 +248,10 @@ export class ActorBillboards2D {
           nextTex.magFilter = THREE.LinearFilter;
           nextTex.generateMipmaps = false;
           slot.tex = nextTex;
-          slot.card.material.map = nextTex;
-          slot.card.material.needsUpdate = true;
+          for (const { material } of [slot.card, slot.caster]) {
+            material.map = nextTex;
+            material.needsUpdate = true;
+          }
         }
         slot.bwPx = bwPx;
         slot.bhPx = bhPx;
@@ -314,6 +330,14 @@ export class ActorBillboards2D {
       slot.card.position.set(tf.x, tf.y, tf.z);
       slot.card.scale.set(tf.widthM, tf.heightM, 1);
       slot.card.rotation.set(0, tf.rotY, 0);
+      light?.tint(e.x, e.z, slot.card.material.color);
+      const sunWay = light?.sunWay ?? null;
+      slot.caster.visible = sunWay !== null;
+      if (sunWay !== null) {
+        slot.caster.position.set(e.x, tf.y, e.z);
+        slot.caster.scale.copy(slot.card.scale);
+        slot.caster.rotation.set(0, sunWay, 0);
+      }
 
       const above = Math.max(0, e.y - e.floorY);
       const shrink = 1 / (1 + above * 0.12);
@@ -335,6 +359,7 @@ export class ActorBillboards2D {
       this.group.remove(slot.group);
       slot.tex.dispose();
       slot.card.material.dispose();
+      slot.caster.material.dispose();
       slot.canvas.width = 0;
       slot.canvas.height = 0;
       this.entries.delete(id);
@@ -346,6 +371,7 @@ export class ActorBillboards2D {
       this.group.remove(slot.group);
       slot.tex.dispose();
       slot.card.material.dispose();
+      slot.caster.material.dispose();
       slot.canvas.width = 0;
       slot.canvas.height = 0;
     }

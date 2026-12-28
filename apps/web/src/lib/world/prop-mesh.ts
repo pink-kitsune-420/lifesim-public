@@ -1,4 +1,6 @@
 import * as THREE from 'three';
+import { LAMP_FRAGMENT, LAMP_SHINE, lampUniforms } from './lamp-light';
+import { scatter, type WindowLight } from './window-light';
 import { buildSoft, leafShader, leafUniforms, type PlacedSoft } from './plants-3d';
 import type { MeshDetailLevel } from '../perf-presets';
 import { isSoft } from './plants';
@@ -31,6 +33,9 @@ class PartWriter {
   readonly nor: number[] = [];
   readonly col: number[] = [];
   readonly lines: number[] = [];
+  /** Which window each corner belongs to; empty while there are none. */
+  readonly panes: number[] = [];
+  pane = 0;
   private r = 1;
   private g = 1;
   private b = 1;
@@ -77,6 +82,7 @@ class PartWriter {
       if (n) this.nor.push(n[0], n[1], n[2]);
       else this.nor.push(nx, ny, nz);
       this.col.push(this.r, this.g, this.b);
+      if (this.pane) this.panes[this.pos.length / 3 - 1] = this.pane;
     }
   }
 
@@ -246,6 +252,12 @@ class PartWriter {
     g.setAttribute('position', new THREE.Float32BufferAttribute(this.pos, 3));
     g.setAttribute('normal', new THREE.Float32BufferAttribute(this.nor, 3));
     g.setAttribute('color', new THREE.Float32BufferAttribute(this.col, 3));
+    // Without it the shader reads 0: no window.
+    if (this.panes.length) {
+      const panes = new Float32Array(this.pos.length / 3);
+      this.panes.forEach((v, i) => (panes[i] = v));
+      g.setAttribute('aPane', new THREE.BufferAttribute(panes, 1));
+    }
     return g;
   }
 }
@@ -270,12 +282,21 @@ export interface WorldMaterials {
   surface(key: string, make: () => THREE.MeshStandardMaterial): THREE.MeshStandardMaterial;
   /** 0 = deep night, 1 = midday. Indoors the lamps keep things readable. */
   setLight(daylight01: number, indoors: boolean): void;
+  /** Which windows have a light on. */
+  setWindows(light: WindowLight): void;
   /** What the wind is doing to leaves and grass: seconds, and 0 for still to 2 for a storm. */
   setWind(seconds: number, force: number): void;
   /** Open leaves up in front of whoever the camera follows; `radius` 0 leaves them be. Call it once the camera is in place. */
   seeThrough(camera: THREE.Camera, at: { x: number; y: number; z: number }, radius: number): void;
   dispose(): void;
 }
+
+/** A lit window: seen through, but with the room behind it glowing. */
+const PANE_SHINE = /* glsl */ `
+  float paneLit = vPane > 0.0 ? smoothstep( vPane - 0.015, vPane + 0.015, uPane.a ) : 0.0;
+  if ( vPane > 0.0 ) outgoingLight *= uUnlit;
+  outgoingLight = mix( outgoingLight, uPane.rgb * ( 0.8 + 0.2 * fract( vPane * 7.3 ) ), paneLit * 0.94 );
+  diffuseColor.a = mix( diffuseColor.a, max( diffuseColor.a, 0.7 ), paneLit );`;
 
 export function createWorldMaterials(look: WorldLook): WorldMaterials {
   const ambient = { value: new THREE.Color(0.4, 0.4, 0.4) };
@@ -284,19 +305,33 @@ export function createWorldMaterials(look: WorldLook): WorldMaterials {
   const surface = surfaceShader(style);
   const surfaceLocal = surfaceShader(style, { localSpace: true });
   const wind = leafUniforms();
-  const lift = <T extends THREE.Material>(material: T, painted = false, leafy = false, localSpace = false): T => {
+  const unlit = { value: 1 };
+  const pane = { value: new THREE.Vector4(1, 0.8, 0.5, 0) };
+  const lift = <T extends THREE.Material>(material: T, painted = false, leafy = false, localSpace = false, paned = false): T => {
     // Rooms need more bounce light than the character rig's studio lighting gives them.
     const activeSurface = localSpace ? surfaceLocal : surface;
     material.onBeforeCompile = (shader) => {
       shader.uniforms.uWorldAmbient = ambient;
-      shader.fragmentShader = `uniform vec3 uWorldAmbient;\n${shader.fragmentShader}`.replace(
+      Object.assign(shader.uniforms, lampUniforms);
+      shader.fragmentShader = `uniform vec3 uWorldAmbient;\n${LAMP_FRAGMENT}\n${shader.fragmentShader}`.replace(
         '#include <opaque_fragment>',
-        'outgoingLight += diffuseColor.rgb * uWorldAmbient;\n#include <opaque_fragment>',
+        `outgoingLight += diffuseColor.rgb * uWorldAmbient;\n${LAMP_SHINE}\n${paned ? PANE_SHINE : ''}\n#include <opaque_fragment>`,
       );
+      if (paned) {
+        shader.uniforms.uPane = pane;
+        shader.uniforms.uUnlit = unlit;
+        shader.vertexShader = `attribute float aPane;\nvarying float vPane;\n${shader.vertexShader}`.replace(
+          '#include <begin_vertex>',
+          '#include <begin_vertex>\nvPane = aPane;',
+        );
+        shader.fragmentShader = `uniform vec4 uPane;\nuniform float uUnlit;\nvarying float vPane;\n${shader.fragmentShader}`;
+      }
       if (painted) activeSurface?.apply(shader);
       if (leafy) leafShader(shader, wind);
     };
-    material.customProgramCacheKey = () => `world-ambient${painted && activeSurface ? `:${activeSurface.key}` : ''}${leafy ? ':leaf' : ''}`;
+    material.userData.lampLit = true;
+    material.customProgramCacheKey = () =>
+      `world-ambient${paned ? ':pane' : ''}${painted && activeSurface ? `:${activeSurface.key}` : ''}${leafy ? ':leaf' : ''}`;
     return material;
   };
   let solid: THREE.Material;
@@ -307,23 +342,22 @@ export function createWorldMaterials(look: WorldLook): WorldMaterials {
     ramp = new THREE.DataTexture(new Uint8Array(steps), steps.length, 1, THREE.RedFormat);
     ramp.minFilter = ramp.magFilter = THREE.NearestFilter;
     ramp.needsUpdate = true;
-    solid = lift(new THREE.MeshToonMaterial({ vertexColors: true, gradientMap: ramp }), true);
+    solid = lift(new THREE.MeshToonMaterial({ vertexColors: true, gradientMap: ramp }), true, false, false, true);
     solidLocal = lift(new THREE.MeshToonMaterial({ vertexColors: true, gradientMap: ramp }), true, false, true);
     leaf = lift(new THREE.MeshToonMaterial({ vertexColors: true, gradientMap: ramp, side: THREE.DoubleSide }), true, true);
   } else {
-    solid = lift(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.82, metalness: 0 }), true);
+    solid = lift(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.82, metalness: 0 }), true, false, false, true);
     solidLocal = lift(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.82, metalness: 0 }), true, false, true);
     leaf = lift(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.9, metalness: 0, side: THREE.DoubleSide }), true, true);
   }
   const glow = new THREE.MeshBasicMaterial({ vertexColors: true });
-  const glass = new THREE.MeshStandardMaterial({
-    vertexColors: true,
-    transparent: true,
-    opacity: 0.18,
-    roughness: 0.06,
-    metalness: 0.05,
-    depthWrite: false,
-  });
+  const glass = lift(
+    new THREE.MeshStandardMaterial({ vertexColors: true, transparent: true, opacity: 0.18, roughness: 0.06, metalness: 0.05, depthWrite: false }),
+    false,
+    false,
+    false,
+    true,
+  );
   // Lines are always one pixel wide here, so a heavy pen is a dark one.
   const press = Math.max(0.55, Math.min(1.7, style?.pen ? 0.4 + style.pen.width * 0.6 : 1));
   const ink = look.ink ? new THREE.LineBasicMaterial({ color: look.ink, transparent: true, opacity: 0.55 }) : null;
@@ -345,11 +379,16 @@ export function createWorldMaterials(look: WorldLook): WorldMaterials {
       return m;
     },
     setLight(daylight01, indoors) {
-      const k = indoors ? 0.3 + daylight01 * 0.16 : 0.2 + daylight01 * 0.4;
-      const cool = indoors ? 0.02 : (1 - daylight01) * 0.12;
+      const k = indoors ? 0.3 + daylight01 * 0.16 : 0.1 + daylight01 * 0.5;
+      const cool = indoors ? 0.02 : (1 - daylight01) * 0.2;
       ambient.value.setRGB(k * (indoors ? 1.06 : 1 - cool), k, k * (indoors ? 0.92 : 1 + cool * 2.4));
+      unlit.value = indoors ? 1 : 0.4 + 0.6 * Math.min(1, daylight01 / 0.6);
       glow.color.setScalar(0.82 + (1 - daylight01) * 0.5);
       if (ink) ink.opacity = Math.min(1, (0.34 + daylight01 * 0.24) * press);
+    },
+    setWindows({ share, colour }) {
+      const { r, g, b } = new THREE.Color(colour);
+      pane.value.set(r, g, b, share);
     },
     setWind(seconds, force) {
       wind.uWind.value.set(seconds, force);
@@ -399,6 +438,8 @@ export function buildPartsMesh(
       }
       const out = p.glass ? glass : p.glow ? glow : solid;
       out.color(mats.hue(p.c), colors);
+      // The same kind of house up the road keeps other hours.
+      out.pane = p.pane ? scatter(p.pane * 97 + Math.round(item.x) * 3 + Math.round(item.z) * 7) : 0;
       const x = item.x + p.x;
       const y = item.y + p.y;
       const z = item.z + p.z;

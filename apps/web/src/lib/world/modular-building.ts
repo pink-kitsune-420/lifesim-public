@@ -7,6 +7,7 @@
 // Plus lazy `buildModularInterior()` running all furniture/work machines through `RoomSlotSolver`.
 // Pure TS, zero `game.rng` mutation.
 
+import { paneNumber } from './window-light';
 import {
   BUILTIN_MINIGAMES,
   type BlueprintOpening,
@@ -102,6 +103,13 @@ function midWindowTone(bp: BuildingBlueprint): string {
   return blendHex(interiorWallToneForKit(bp.kit), GLASS_TINT, 0.48);
 }
 
+/** Gives every window its own number, so that its light can go on and off by the clock. */
+function withPanes(parts: PropPart[], bp: BuildingBlueprint): PropPart[] {
+  const tone = midWindowTone(bp);
+  for (const p of parts) if (p.glass || (p.c === tone && p.s === 'box')) p.pane = paneNumber(p.x, p.y, p.z, p.w, p.d);
+  return parts;
+}
+
 /** True when this blueprint uses composable multi-volume or non-rectangular massing. */
 export function isComposableArchetype(bp: BuildingBlueprint): boolean {
   return bp.archetype !== 'legacy-box' && bp.archetype !== 'worn-ruin';
@@ -167,7 +175,8 @@ function eraVolumeAccents(bp: BuildingBlueprint, vol: MassingVolume, topY: numbe
 }
 
 /** Ultra-low-poly distant hull driven directly from `bp.massing.volumes` (matching silhouette 1:1 with `mid`/`near`). */
-export function buildFarHull(bp: BuildingBlueprint): PropPart[] {
+export const buildFarHull = (bp: BuildingBlueprint): PropPart[] => withPanes(farHull(bp), bp);
+function farHull(bp: BuildingBlueprint): PropPart[] {
   const fH = bp.storeyH;
   const out: PropPart[] = [];
   const vols = bp.massing.volumes;
@@ -505,7 +514,13 @@ function buildComposableMidParts(bp: BuildingBlueprint, named: boolean): PropPar
 }
 
 /** Era-authentic mid-detail facade preserving all existing style builders AND composable volume parity. */
-export function buildMidFacade(bp: BuildingBlueprint, opts?: { named?: boolean; land?: GroundLand | null; extraShell?: PropPart[] }): PropPart[] {
+export const buildMidFacade = (bp: BuildingBlueprint, opts?: MidFacadeOptions): PropPart[] => withPanes(midFacade(bp, opts), bp);
+interface MidFacadeOptions {
+  named?: boolean;
+  land?: GroundLand | null;
+  extraShell?: PropPart[];
+}
+function midFacade(bp: BuildingBlueprint, opts?: MidFacadeOptions): PropPart[] {
   const { w, d } = bp.footprint;
   const named = !!opts?.named;
   const land = opts?.land ?? undefined;
@@ -1182,7 +1197,9 @@ function buildComposableNearShell(bp: BuildingBlueprint, named?: { placeId: stri
 }
 
 /** Build the full modular shell (with `houseLayer` metadata on every slab, wall, partition, stair, and roof). */
-export function buildNearModularShell(bp: BuildingBlueprint, named?: { placeId: string; label: string }): PropPart[] {
+export const buildNearModularShell = (bp: BuildingBlueprint, named?: { placeId: string; label: string }): PropPart[] =>
+  withPanes(nearModularShell(bp, named), bp);
+function nearModularShell(bp: BuildingBlueprint, named?: { placeId: string; label: string }): PropPart[] {
   if (isComposableArchetype(bp)) return buildComposableNearShell(bp, named);
   const { w, d } = bp.footprint;
   const fH = bp.storeyH;

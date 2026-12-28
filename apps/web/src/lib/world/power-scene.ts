@@ -186,11 +186,15 @@ export function asPowered(world: World, c: OutdoorChunk): OutdoorChunk {
     }
     if (!cut || o.kind !== 'building' || (o.placeId && lightsWork(world, o.placeId))) return o;
     // A candle here and there.
-    const parts = o.parts.map((p) => {
-      if (!p.glow) return p;
-      return seen++ % (cut.gone ? 3 : 6) ? { ...p, glow: false, c: DARK_PANE } : { ...p, c: CANDLE };
-    });
-    return { ...o, id: `${o.id}!${cut.gone ? 'dark' : 'cut'}`, parts };
+    const out = (list: PropPart[]) =>
+      list.map((p) => {
+        if (p.pane) return p.pane < (cut.gone ? 0.34 : 0.2) ? p : { ...p, pane: undefined };
+        if (!p.glow) return p;
+        return seen++ % (cut.gone ? 3 : 6) ? { ...p, glow: false, c: DARK_PANE } : { ...p, c: CANDLE };
+      });
+    const near = o.lod?.nearBuilder;
+    const lod = o.lod && { ...o.lod, far: out(o.lod.far), mid: out(o.lod.mid), ...(near ? { nearBuilder: () => out(near()) } : {}) };
+    return { ...o, id: `${o.id}!${cut.gone ? 'dark' : 'cut'}`, parts: out(o.parts), ...(lod ? { lod } : {}) };
   });
   return {
     ...c,

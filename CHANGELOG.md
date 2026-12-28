@@ -6,6 +6,13 @@ Each mod also carries its own semver in its definition; breaking data changes sh
 
 ## [Unreleased]
 
+### Added
+
+- The sun crosses the sky: shadows are long in the morning and evening, short at noon, faint under cloud, and the same in 3D, 2.5D and 2D. At night the light comes from the moon where it hangs.
+- The 2D views have real shadows, including from people.
+- Windows light up at dusk and go out through the night, by candle or hearth before electric light, and stay dark in a power cut but for a candle here and there.
+- Street lamps light walls, trees and people, not just the ground, and rooms you walk into have a lamp of their own after dark.
+
 ### Fixed
 
 - Railway depots stand clear of the track, so trains no longer run through the platform, canopy and name sign.
@@ -13,6 +20,7 @@ Each mod also carries its own semver in its definition; breaking data changes sh
 - Train and road vehicle wheels have round rims.
 - Street trees standing in front of an opened house step aside, so they no longer cover its rooms (3D, 2.5D and 2D).
 - Speech bubbles stay clear of the buttons, and small talk from people out of view no longer piles up at the edge.
+- Rain and snow no longer look up every roof for every drop, and the 2D views no longer stop to check their shaders.
 - Money no longer overlaps the Multiplayer button when two needs are low.
 
 ## [0.10.0-alpha.8.1] - 2026-12-27

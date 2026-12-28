@@ -80,6 +80,9 @@
   import type { Rod } from '../lib/world/fight-shoot';
   import { Stains3D } from '../lib/world/stain-shapes';
   import { leanOf, type Lean } from '../lib/world/gait-body';
+  import { noLamps, standInLampLight } from '../lib/world/lamp-light';
+  import { aimSun, colourSun, shadowDepth, sunlightAt, sunlightOver, type Sunlight } from '../lib/world/sunlight';
+  import { roomLampOver, windowLightOver } from '../lib/world/window-light';
   import { CloseShade, worldLights } from '../lib/world/close-shade';
   import { DistantFigure, FarPuppet3D } from '../lib/world/distant-figure';
   import { fallenJoints, fallsForward } from '../lib/world/fallen-pose';
@@ -665,6 +668,8 @@
   }
 
   let activeShadowQuality: ShadowQuality = 'medium';
+  /** How far (m) from you things throw shadows: as far as the dots of the map stay small. */
+  const SHADOW_REACH: Record<ShadowQuality, number> = { off: 13, low: 13, medium: 20, high: 28 };
   let shadowDirty = true;
   let lastShadowSig = '';
   let lastShadowUpdateMs = -1e9;
@@ -729,6 +734,7 @@
   function dressForLight(rig: Rig3DInstance) {
     closeShade.on = !chibiOn && resolveStudioLighting(art.render).selfShadows;
     closeShade.dress(rig.root);
+    standInLampLight(rig.root);
   }
   /** A figure for the world: an anime chibi, or the proportions of the art style. */
   function buildFigure(pal: RigPalette): Rig3DInstance {
@@ -1595,12 +1601,7 @@
       ceilingLamp.position.set(0, 2.45, 0);
       keyLight.castShadow = true;
       keyLight.shadow.mapSize.set(2048, 2048);
-      const sc = keyLight.shadow.camera;
-      sc.left = sc.bottom = -13;
-      sc.right = sc.top = 13;
-      sc.near = -12;
-      sc.far = 30;
-      keyLight.shadow.bias = -0.0006;
+      keyLight.shadow.bias = -0.00025;
       keyLight.shadow.normalBias = 0.03;
       renderer.shadowMap.enabled = true;
       renderer.shadowMap.autoUpdate = false;
@@ -1620,6 +1621,10 @@
     let elapsed = 0;
     let animElapsed = 0;
     let daylightNow = 1;
+    /** How much the lamp of the room you are in takes the place of the night outside, 0 to 1. */
+    let roomLit = 0;
+    /** Where the sun or the moon is. Rooms keep the light they are drawn in. */
+    let sun: Sunlight = sunlightAt(0, 0);
     /** 1 with the camera itself under the water. */
     let submerged = 0;
     const loop = (nowMs: number) => {
@@ -1674,6 +1679,8 @@
         const m = minuteOfDay(g.world.time);
         const sky = skyOver(g.world);
         const daylight = (daylightNow = daylightOver(g.world));
+        sun = worldCtrl.isOutside ? sunlightOver(g.world) : sunlightAt(0, 0);
+        if (activeShadowQuality !== 'off') keyLight.shadow.intensity = worldCtrl.isOutside ? shadowDepth(sky.clouds) : 1;
         builtRoom?.showSky(sky);
         builtBeyond?.room.showSky(sky);
         hemiLight.color.set(studioLights.hemiSky);
@@ -1689,9 +1696,10 @@
           keyLight.intensity *= 0.25 + daylight * 0.75;
           // The drawn view sees to its own nights further down.
           if (cameraMode !== 'isometric-25d') {
-            const dark = 1 - Math.max(0, (daylight - 0.18) / 0.82);
-            for (const light of [hemiLight, fillLight, rimLight]) light.intensity *= 1 - 0.5 * dark;
+            const dark = (1 - Math.max(0, (daylight - 0.18) / 0.82)) * (1 - 0.8 * roomLit);
+            for (const light of [hemiLight, fillLight, rimLight]) light.intensity *= 1 - 0.64 * dark;
             for (const light of [keyLight, hemiLight, fillLight]) light.color.lerp(MOONLIGHT, dark * 0.6);
+            colourSun(keyLight, sun);
           }
         }
         const gloom = gloomOf(worldCtrl.getZone(), nearStairs(worldCtrl));
@@ -2049,7 +2057,7 @@
         if (streetScene.setRide(ride, (x, z) => worldCtrl!.groundAt(x, z), rawDt, eye?.position ?? null)) styleDirty = true;
         // Nobody rows with a rod in their hands.
         streetScene.setOars(worldCtrl.angling ? null : ride, animElapsed);
-        streetScene.setDaylight(daylightNow);
+        streetScene.setDaylight(daylightNow, windowLightOver(session.game!.world));
         worldMats?.setWind(animElapsed, reducedMotionNow() ? 0 : breezeOver(session.game!.world));
         const eyeY = perspCam?.position.y ?? 0;
         const eyeIn = worldCtrl.diving && camCtrl.getMode() !== 'isometric-25d' && eyeY < worldCtrl.groundAt(player.x, player.z);
@@ -2192,6 +2200,15 @@
           .lerp(tmpVecA.set(player.x + Math.sin(viewYaw) * 1.7, (climbing ? o.y : player.y) + 1.7, player.z + Math.cos(viewYaw) * 1.7), gloom);
       const over = beyond?.over ?? 0;
       hangLamp(beyond ? { x: beyond.at.x * over, y: beyond.at.y * over, z: beyond.at.z * over } : { x: 0, y: 0, z: 0 });
+      const roomHere = outdoors && !worldCtrl.space ? worldCtrl.getOpenWorld().houseAt(player.x, player.z, player.y) : null;
+      if (ceilingLamp && outdoors) {
+        // A house in the street is a room as well, with a lamp of its own.
+        const lamp = roomHere && roomLampOver(session.game!.world, roomHere, daylightNow);
+        ceilingLamp.intensity = lamp ? 7 * lamp.level : 0;
+        roomLit += ((lamp ? lamp.level : 0) - roomLit) * Math.min(1, rawDt * 5);
+        ceilingLamp.color.set(lamp ? lamp.colour : '#fff4e4');
+        if (roomHere) ceilingLamp.position.set((roomHere.minX + roomHere.maxX) / 2, roomHere.floorY + 2.3, (roomHere.minZ + roomHere.maxZ) / 2);
+      } else ceilingLamp?.color.set('#fff4e4');
       /** On the stairs the picture is cut across: the upper storey above the line, the lower one below it. */
       const drawScene = (cam: THREE.Camera) => {
         if (split === null || !beyond || !builtRoom || !builtBeyond) return renderer!.render(scene!, cam);
@@ -2248,10 +2265,11 @@
         streetScene && !camRes.isFirstPerson ? 1.1 : 0,
       );
       if (keyLight) {
-        // The sun follows the player so shadows stay sharp; its direction never changes.
-        keyLight.target.position.set(hub.x, hub.y, hub.z);
-        keyLight.position.set(hub.x + 4.2, hub.y + 7, hub.z + 5.6);
+        // The sun follows the player, so that shadows stay sharp.
+        aimSun(keyLight, sun, hub, outdoors ? SHADOW_REACH[activeShadowQuality] : 13);
       }
+      if (streetScene) streetScene.shineLamps(camRes.activeCamera, hub);
+      else noLamps();
 
       const useFlat2D = mode === '2.5d' || camRes.isOrtho25D;
       if (keyLight) closeShade.aim(keyLight, tmpVecA.set(hub.x, hub.y + 1, hub.z), useFlat2D);
@@ -2277,7 +2295,7 @@
             moverHash = (moverHash * 31 + Math.round(mv.x * 10) * 13 + Math.round(mv.z * 10)) | 0;
           }
         }
-        const shadowSig = `${zone.zoneId}|${Math.round(hub.x * 33)},${Math.round(hub.y * 33)},${Math.round(hub.z * 33)}|${Math.round(player.yawRad * 20)}|${player.locomotion}|${player.posture}|${Math.round(daylightNow * 100)}|${useFlat2D ? 1 : 0}|${act ? 1 : 0}|${moverHash}`;
+        const shadowSig = `${zone.zoneId}|${Math.round(hub.x * 33)},${Math.round(hub.y * 33)},${Math.round(hub.z * 33)}|${Math.round(player.yawRad * 20)}|${player.locomotion}|${player.posture}|${sun.key}|${useFlat2D ? 1 : 0}|${act ? 1 : 0}|${moverHash}`;
         const intervalMs = shadowIntervalMs(perfPresets.profile.shadowCadence, perfPresets.preset);
         if (shadowDirty || (shadowSig !== lastShadowSig && nowMs - lastShadowUpdateMs >= intervalMs)) {
           renderer.shadowMap.needsUpdate = true;
@@ -2306,13 +2324,15 @@
         );
         perfProfiler.end('3d.flatPass', tFlat0);
         // The drawn look sets up its lights for one figure at the origin. Out in the world they follow the player and the time of day.
-        keyLight.position.set(hub.x - 6.6, hub.y + 7.7, hub.z + 6.5);
+        if (outdoors) aimSun(keyLight, sun, hub, SHADOW_REACH[activeShadowQuality]);
+        else keyLight.position.set(hub.x - 6.6, hub.y + 7.7, hub.z + 6.5);
         const day = Math.max(0, (daylightNow - 0.18) / 0.82);
         const lit = outdoors ? day : (0.65 + day * 0.35) * (1 - gloom);
         keyLight.intensity *= 0.2 + lit * 0.8;
-        hemiLight.intensity *= 0.32 + lit * 0.68;
+        hemiLight.intensity *= (outdoors ? 0.22 : 0.32) + lit * (outdoors ? 0.78 : 0.68);
         // Moonlight outdoors; rooms keep their warm lamps.
         if (outdoors) for (const light of [keyLight, hemiLight]) light.color.lerp(MOONLIGHT, (1 - day) * 0.6);
+        if (outdoors) colourSun(keyLight, sun);
         try {
           drawScene(camRes.activeCamera);
         } finally {

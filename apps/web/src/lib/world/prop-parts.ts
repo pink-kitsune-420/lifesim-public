@@ -71,6 +71,8 @@ export interface PropPart {
   yaw?: number;
   /** Translucent window glass so players can see straight inside furnished buildings. */
   glass?: true;
+  /** A window somebody may have a light on behind: its own number, see `window-light.ts`. */
+  pane?: number;
   /** Modular house layer metadata so cutaway views only hide roofs, upper floors and near walls. */
   houseLayer?: {
     level: number;

@@ -3107,17 +3107,24 @@ export class OpenWorld implements ChunkStreamer {
     return true;
   }
   underRoof(x: number, z: number): boolean {
-    for (const c of this.near(x, z, 24)) {
-      for (const r of c.houseRooms ?? []) {
-        if (x >= r.minX - 0.12 && x <= r.maxX + 0.12 && z >= r.minZ - 0.12 && z <= r.maxZ + 0.12) return true;
-      }
-      for (const o of c.objects) {
-        if (o.kind !== 'building') continue;
-        if (Math.abs(x - o.x) <= o.w / 2 + 0.18 && Math.abs(z - o.z) <= o.d / 2 + 0.18) return true;
-      }
-    }
+    for (const c of this.near(x, z, 24)) for (const r of this.roofsOf(c)) if (x >= r.x0 && x <= r.x1 && z >= r.z0 && z <= r.z1) return true;
     return false;
   }
+  /** What keeps the rain off on a piece of land, listed once: every drop asks. */
+  private roofsOf(c: OutdoorChunk): readonly { x0: number; x1: number; z0: number; z1: number }[] {
+    let roofs = this.roofs.get(c);
+    if (!roofs) {
+      const rooms = (c.houseRooms ?? []).map((r) => ({ x0: r.minX - 0.12, x1: r.maxX + 0.12, z0: r.minZ - 0.12, z1: r.maxZ + 0.12 }));
+      const houses = c.objects.filter((o) => o.kind === 'building');
+      roofs = [
+        ...houses.map((o) => ({ x0: o.x - o.w / 2 - 0.18, x1: o.x + o.w / 2 + 0.18, z0: o.z - o.d / 2 - 0.18, z1: o.z + o.d / 2 + 0.18 })),
+        ...rooms,
+      ];
+      this.roofs.set(c, roofs);
+    }
+    return roofs;
+  }
+  private readonly roofs = new WeakMap<OutdoorChunk, { x0: number; x1: number; z0: number; z1: number }[]>();
   private spatialOf(c: OutdoorChunk): ChunkSpatialIndex {
     let idx = this.spatial.get(c);
     if (!idx) {
