@@ -3,6 +3,7 @@ import { cartDeck, cartKey, cartTop } from './cart-parts';
 import { deckParts, deckTop, onDeckToWorld, type Deck } from './decks';
 import { stagecoachDeck } from './land-decks';
 import { teamReach, type Pulled } from './teams';
+import { leyDeck, workDeck } from './work-decks';
 import {
   roadCartOf,
   cutIn,
@@ -47,35 +48,38 @@ export interface StreetMover {
 
 export const CAR_COLORS = ['#c65f5f', '#4f7ea8', '#e8e2d6', '#5d8a66', '#39424f', '#8b9097', '#d9b45a', '#7d5a78', '#f2f1ec', '#2f4a63'];
 const VINTAGE_COLORS = ['#5b7065', '#8c4a3c', '#d4c5a1', '#3b4d63', '#7a6855', '#4a5568'];
+const POD_COLORS = ['#10b981', '#059669', '#0ea5e9', '#84cc16'];
 const CYCLIST_SHIRTS = ['#059669', '#0284c7', '#d97706', '#dc2626', '#7c3aed', '#0d9488'];
 /** How far cars and lights are drawn. */
 const SEEN = 135;
 
 /** How far off people are still seen behind the wheel. */
 export const DRIVERS_SEEN = 75;
+/** Of those in a solar town, the ones on a bicycle. */
+const cycles = (mode: TrafficMode, look: number) => mode === 'solarpunk' && look % 10 < 6;
 /** How a car in traffic is built; null where what goes by is something else. */
 function buildOf(game: Game, c: TrafficCar): CarBuild | null {
   const mode = trafficModeOf(game.world);
-  const kit = worldKitOf(game.world)?.id;
-  const old = mode === 'vintage';
-  if (!old && (mode !== 'modern' || kit)) return null;
-  const colours = old ? VINTAGE_COLORS : CAR_COLORS;
   const pick = Math.floor(c.look / 10) % 24;
-  const body = old ? (pick % 4 === 3 ? 'pickup' : 'sedan') : bodyFor(((pick * 7) % 24) / 24);
-  return { body, w: c.w, d: c.d, paint: colours[c.look % colours.length]! };
+  const size = { w: c.w, d: c.d };
+  if (mode === 'solarpunk') return cycles(mode, c.look) ? null : { body: 'pod', w: 1.6, d: 3.1, paint: POD_COLORS[c.look % POD_COLORS.length]! };
+  if (mode === 'scifi') return { body: 'buggy', ...size, paint: CAR_COLORS[c.look % CAR_COLORS.length]! };
+  if (mode === 'vintage') return { body: pick % 4 === 3 ? 'pickup' : 'sedan', ...size, paint: VINTAGE_COLORS[c.look % VINTAGE_COLORS.length]! };
+  if (mode !== 'modern') return null;
+  return { body: bodyFor(((pick * 7) % 24) / 24), ...size, paint: CAR_COLORS[c.look % CAR_COLORS.length]! };
 }
 const coaches = new Map<string, Deck>();
-interface Hitched {
+interface Decked {
   key: string;
   deck: Deck;
   h: number;
   at: { x: number; z: number; yawRad: number };
 }
 /** A cart or carriage in traffic. The road counts it with what pulls it, so it is itself further back. */
-function coachOf(game: Game, c: TrafficCar): Hitched | null {
+function coachOf(game: Game, c: TrafficCar): Decked | null {
   const mode = trafficModeOf(game.world);
   if (!horseDrawn(mode, c.look)) return null;
-  const hitched = (key: string, deck: Deck, h: number): Hitched => {
+  const hitched = (key: string, deck: Deck, h: number): Decked => {
     const back = (teamReach(deck.team!) + deck.sides[0]![0]) / 2;
     return { key, deck, h, at: { ...onDeckToWorld({ ...c, yawRad: c.yaw }, { x: 0, z: -back }), yawRad: c.yaw } };
   };
@@ -90,10 +94,29 @@ function coachOf(game: Game, c: TrafficCar): Hitched | null {
   if (!deck) coaches.set(key, (deck = stagecoachDeck(paint, false, brass ? '#d97706' : '#96793f')));
   return hitched(key, deck, deckTop(deck));
 }
+/** What a steam wagon may have on it. */
+const FREIGHT: readonly Record<string, number>[] = [{ goods: 8 }, { log: 8 }, {}, { bricks: 4, goods: 4 }, { hay: 8 }];
+/** Anything in traffic but cars and bicycles, open enough to see who drives it. */
+function deckedOf(game: Game, c: TrafficCar): Decked | null {
+  const mode = trafficModeOf(game.world);
+  const at = { x: c.x, z: c.z, yawRad: c.yaw };
+  if (mode === 'arcane') {
+    const deck = leyDeck();
+    return { key: 'ley', deck, h: deckTop(deck), at };
+  }
+  if ((mode === 'steam-carriage' || mode === 'steampunk') && !horseDrawn(mode, c.look)) {
+    const pick = Math.floor(c.look / 14);
+    const paint = (mode === 'steampunk' ? ['#7c3f2c', '#4d5b3a', '#6b2f3a'] : ['#3e5347', '#4a3b33', '#33475c'])[pick % 3]!;
+    const load = pick % FREIGHT.length;
+    const deck = workDeck('steam-wagon', FREIGHT[load], undefined, paint);
+    return { key: `steam:${paint}:${load}`, deck, h: deckTop(deck), at };
+  }
+  return coachOf(game, c);
+}
 /** The seats of something in traffic and where it stands, for whoever drives it. */
 export function trafficDeckOf(game: Game, c: TrafficCar): { deck: Deck; at: { x: number; z: number; yawRad: number } } | null {
   const build = buildOf(game, c);
-  return build ? { deck: carDeck(build), at: { x: c.x, z: c.z, yawRad: c.yaw } } : coachOf(game, c);
+  return build ? { deck: carDeck(build), at: { x: c.x, z: c.z, yawRad: c.yaw } } : deckedOf(game, c);
 }
 /** What in the traffic has horses before it. */
 export function pulledInTraffic(game: Game, x: number, z: number): Pulled[] {
@@ -156,25 +179,6 @@ function uprightWheel(x: number, z: number, diam: number, rimColor: string, spok
   ];
 }
 
-function steamWagonParts(steampunk: boolean): PropPart[] {
-  const brass = steampunk ? '#d97706' : '#92400e';
-  return [
-    // Upright spoked iron traction wheels
-    ...[-0.82, 0.82].flatMap((wx) => uprightWheel(wx, -1.0, 1.02, '#1f232a', '#44403c', brass, 0.2)),
-    ...[-0.78, 0.78].flatMap((wx) => uprightWheel(wx, 1.05, 0.78, '#1f232a', '#44403c', brass, 0.18)),
-    // Chassis & timber cargo bed
-    box(0, 0.48, -0.15, 1.52, 0.24, 3.1, '#27272a'),
-    box(0, 0.72, -0.82, 1.46, 0.56, 1.72, '#6b4730'),
-    // Cast-iron / brass boiler & tall smokestack funnel
-    cyl(0, 0.78, 0.68, 0.44, 0.92, steampunk ? '#b45309' : '#18181b', 0.95),
-    cyl(0, 1.7, 0.95, 0.14, 0.95, brass, 1.15),
-    box(0, 1.1, 1.18, 0.24, 0.24, 0.14, '#fde68a', true),
-    // Operator cab awning
-    box(0, 1.28, -0.12, 1.38, 0.82, 0.78, steampunk ? '#7c3f2c' : '#3f3f46'),
-    box(0, 2.08, -0.12, 1.46, 0.1, 0.92, brass),
-  ];
-}
-
 function cyclistParts(shirt: string): PropPart[] {
   return [
     // Frame & upright wheels
@@ -190,29 +194,6 @@ function cyclistParts(shirt: string): PropPart[] {
   ];
 }
 
-function solarPodParts(accent: string): PropPart[] {
-  return [
-    ...[-0.7, 0.7].flatMap((wx) => uprightWheel(wx, 0.88, 0.54, '#1e293b', '#94a3b8', accent, 0.14)),
-    ...[-0.7, 0.7].flatMap((wx) => uprightWheel(wx, -0.88, 0.54, '#1e293b', '#94a3b8', accent, 0.14)),
-    box(0, 0.28, 0, 1.48, 0.54, 2.8, '#f0fdf4'),
-    box(0, 0.3, 0, 1.52, 0.14, 2.4, accent),
-    // Glass canopy + dark-blue integrated photovoltaic roof panel
-    box(0, 0.82, -0.08, 1.24, 0.52, 1.85, '#99f6e4'),
-    box(0, 1.35, -0.08, 1.18, 0.07, 1.72, '#1e3a5f'),
-    box(0, 0.56, 1.41, 0.82, 0.12, 0.06, '#a7f3d0', true),
-  ];
-}
-
-function aetherSkiffParts(): PropPart[] {
-  return [
-    box(0, 0.48, 0, 1.55, 0.42, 3.3, '#d9d4c7'),
-    box(0, 0.44, 0, 1.62, 0.14, 3.0, '#ca8a04'),
-    box(0, 0.9, -0.2, 1.3, 0.6, 1.9, '#312e81'),
-    cyl(0, 0.35, 1.5, 0.24, 0.16, '#38bdf8', 0.9, true),
-    cyl(0, 0.35, -1.5, 0.24, 0.16, '#38bdf8', 0.9, true),
-  ];
-}
-
 /** The cars and traffic lights around a point, matched to the active world's `trafficMode`. */
 export function streetMovers(game: Game, open: OpenWorld, x: number, z: number): StreetMover[] {
   const mode = trafficModeOf(game.world);
@@ -222,55 +203,27 @@ export function streetMovers(game: Game, open: OpenWorld, x: number, z: number):
   const out: StreetMover[] = [];
   for (const c of traffic.cars) {
     if (Math.abs(c.x - x) > SEEN || Math.abs(c.z - z) > SEEN) continue;
-    let model = '';
+    let model: string;
     let parts: PropPart[];
-    let h = 1.6;
-    const build = buildOf(game, c);
+    let h = 1.7;
     let at = { x: c.x, z: c.z };
-    const coach = coachOf(game, c);
-    if (coach) {
-      ({ at } = coach);
-      model = coach.key;
-      parts = modelOf(model, () => deckParts(coach.deck));
-      h = coach.h;
-    } else if (mode === 'steam-carriage' || mode === 'steampunk') {
-      model = `steam:${mode}`;
-      parts = modelOf(model, () => steamWagonParts(mode === 'steampunk'));
-      h = 2.2;
-    } else if (mode === 'solarpunk') {
-      const isCyclist = c.look % 10 < 6;
-      if (isCyclist) {
-        const shirt = CYCLIST_SHIRTS[c.look % CYCLIST_SHIRTS.length]!;
-        model = `cyclist:${shirt}`;
-        parts = modelOf(model, () => cyclistParts(shirt));
-        h = 1.7;
-      } else {
-        const accent = ['#10b981', '#059669', '#0ea5e9', '#84cc16'][c.look % 4]!;
-        model = `solarpod:${accent}`;
-        parts = modelOf(model, () => solarPodParts(accent));
-        h = 1.45;
-      }
-    } else if (mode === 'arcane') {
-      model = 'aether-skiff';
-      parts = modelOf(model, aetherSkiffParts);
-      h = 1.65;
-    } else if (build) {
+    const build = buildOf(game, c);
+    const decked = build ? null : deckedOf(game, c);
+    if (build) {
       // With somebody at the wheel there is an inside to see; the rest are shut, and dark behind the glass.
       const seen = !!c.driverId && !!game.world.characters[c.driverId] && Math.hypot(c.x - x, c.z - z) <= DRIVERS_SEEN;
       model = `${seen ? 'driven' : 'car'}:${carKey(build)}`;
       parts = modelOf(model, () => (seen ? deckParts(carDeck(build)) : carParts(build)));
       h = deckTop(carDeck(build));
+    } else if (decked) {
+      ({ at } = decked);
+      model = decked.key;
+      parts = modelOf(model, () => deckParts(decked.deck));
+      h = decked.h;
     } else {
-      model = `car:${kit ?? ''}${c.look % CAR_COLORS.length}:${Math.floor(c.look / 10) % 9}`;
-      parts = modelOf(model, () =>
-        buildProp(
-          'car',
-          c.w,
-          c.d,
-          { ...DEFAULT_PROP_COLORS, accent: CAR_COLORS[c.look % CAR_COLORS.length]!, ...(kit ? { kit } : {}) },
-          1 + (Math.floor(c.look / 10) % 9) * 7919,
-        ),
-      );
+      const shirt = CYCLIST_SHIRTS[c.look % CYCLIST_SHIRTS.length]!;
+      model = `cyclist:${shirt}`;
+      parts = modelOf(model, () => cyclistParts(shirt));
     }
     out.push({
       id: `car:${c.id}`,
@@ -280,7 +233,7 @@ export function streetMovers(game: Game, open: OpenWorld, x: number, z: number):
       z: at.z,
       yawRad: c.yaw,
       w: c.w,
-      d: coach ? coach.deck.sides.at(-1)![0] - coach.deck.sides[0]![0] : c.d,
+      d: decked?.deck.team ? decked.deck.sides.at(-1)![0] - decked.deck.sides[0]![0] : c.d,
       h,
       parts,
     });

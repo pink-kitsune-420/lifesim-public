@@ -8,12 +8,15 @@ import {
   modsForSetting,
   ROVER_DEFS,
   settingScenarios,
+  trafficModeOf,
+  trafficOf,
   type CargoKind,
 } from '@lifesim/bundled';
 import { deckParts, keepOnDeck, lookedInto, onDeckToWorld, takesGuests, walkDeck, worldToDeck } from '../src/lib/world/decks';
 import { interactablesNear } from '../src/lib/world/interactables';
 import { buildPartsMesh, createWorldMaterials } from '../src/lib/world/prop-mesh';
 import { busDeck, camperDeck, hoverShuttleDeck, railCarDeck, stagecoachDeck } from '../src/lib/world/land-decks';
+import { trafficDeckOf } from '../src/lib/world/street-traffic';
 import { CARGO_PREFIX } from '../src/lib/world/street-things';
 import { CART_RIDE, RIDES, teamOf } from '../src/lib/world/vehicles';
 import { leyDeck, roverDeck, workDeck } from '../src/lib/world/work-decks';
@@ -210,4 +213,37 @@ describe('driving them', () => {
     expect(now.key).not.toBe(thing.key);
     expect(now.parts.length).toBeGreaterThan(thing.parts.length);
   });
+});
+
+describe('traffic in other worlds', () => {
+  it('goes by on the same decks, with somebody at the wheel of everything open', () => {
+    const modes = new Set<string>();
+    for (const m of BUNDLED_MODS.filter((q) => q.tags?.includes('setting'))) {
+      const { content } = loadMods(BUNDLED_MODS, modsForSetting(BUNDLED_MODS, m.id, DEFAULT_MODS, DEFAULT_MODS));
+      const [scenario] = settingScenarios(content, m.id);
+      if (!scenario) continue;
+      const game = Game.create(content, scenario.id, { seed: 5, player: { name: 'Wren', pronouns: 'she', age: 27 } });
+      const mode = trafficModeOf(game.world);
+      if (mode === 'none' || modes.has(mode)) continue;
+      modes.add(mode);
+      const ctrl = new WorldController(game);
+      ctrl.stepOutside();
+      for (let i = 0; i < 40; i++) ctrl.step(0.1, {});
+      const me = ctrl.getPlayer();
+      const people = ctrl.getNpcsInRoom();
+      const movers = ctrl.getStreetMovers();
+      for (const c of trafficOf(game.world).cars.filter((q) => Math.hypot(q.x - me.x, q.z - me.z) < 70)) {
+        const mover = movers.find((q) => q.id === `car:${c.id}`)!;
+        expect(mover.parts.length, mode).toBeGreaterThan(5);
+        const ride = trafficDeckOf(game, c);
+        if (!ride) expect(mover.model, mode).toMatch(/^cyclist/);
+        else if (!ride.deck.low) {
+          const driver = people.find((q) => q.id === (c.driverId ?? `carter:${c.id}`) || q.id === `carter:${c.id}`)!;
+          expect(driver, `${mode} ${mover.model}`).toBeDefined();
+          expect(worldToDeck(ride.at, driver).z, mode).toBeCloseTo(ride.deck.helm.z, 2);
+        }
+      }
+    }
+    expect([...modes]).toEqual(expect.arrayContaining(['modern', 'vintage', 'medieval-cart', 'steam-carriage', 'steampunk', 'solarpunk', 'arcane']));
+  }, 60_000);
 });

@@ -3130,15 +3130,15 @@ export class WorldController {
         const [sin, cos] = [Math.sin(c.yaw), Math.cos(c.yaw)];
         // Behind the wheel of a car; and up in front on whatever else is on the roads.
         const { deck, at } = trafficDeckOf(this.game, c) ?? { deck: null, at: c };
-        // Horses don't go about by themselves: a cart from elsewhere has its carter.
-        if (!ch && !deck?.team) continue;
+        // What is open to look into doesn't go about by itself: a cart from elsewhere has its carter.
+        if (!ch && (!deck || deck.low)) continue;
         const seat = deck?.helm ?? { x: -0.34, z: 0.25 };
         const dx = at.x + cos * seat.x + sin * seat.z;
         const dz = at.z - sin * seat.x + cos * seat.z;
         const dy = this.groundAt(at.x, at.z) + (deck ? deck.y + (deck.helmUp ?? 0) : 0.18);
         driverActors.push({
           id: ch?.id ?? `carter:${c.id}`,
-          name: ch ? this.game.displayName(this.game.player.id, ch.id) : 'Carter',
+          name: ch ? this.game.displayName(this.game.player.id, ch.id) : deck?.team ? 'Carter' : 'Driver',
           kind: 'npc',
           roomId: 'street',
           x: dx,
@@ -3146,15 +3146,19 @@ export class WorldController {
           z: dz,
           floorY: dy,
           yawRad: c.yaw,
-          posture: 'sit',
+          posture: deck && !deck.helmSits && !deck.low ? 'stand' : 'sit',
           locomotion: 'idle',
-          motion: 'driving',
+          motion: deck && !deck.helmSits && !deck.low ? 'steering' : 'driving',
           wearMode: 'clothed',
           pronouns: ch?.pronouns ?? 'they',
           doing: ch ? (c.speed > 0.3 ? 'commuting by road' : 'waiting in traffic') : 'bringing goods to town',
         });
       }
-      if (driverActors.length) list = [...list, ...driverActors];
+      if (driverActors.length) {
+        // Nobody is at the wheel and on the pavement at once.
+        const driving = new Set(driverActors.map((d) => d.id));
+        list = [...list.filter((n) => !driving.has(n.id)), ...driverActors];
+      }
       const transitActors: WorldActorState[] = [];
       for (const v of this.transitVehiclesNow) {
         const deck = v.deck;
