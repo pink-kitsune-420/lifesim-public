@@ -72,7 +72,8 @@ test('two players in one room read each other’s bubbles', async ({ page, brows
 
     for (const p of [page, other]) {
       await expect(p.getByTestId('world-chat').locator('.log li')).toContainText('Hello there');
-      const bubble = p.getByTestId('speech-bubbles').locator('.bubble');
+      // Passers-by have bubbles of their own.
+      const bubble = p.getByTestId('speech-bubbles').locator('.bubble').filter({ hasText: 'Hello there' });
       await expect(bubble.locator('em')).toHaveText('waves');
       await expect(bubble).toHaveCSS('visibility', 'visible');
     }

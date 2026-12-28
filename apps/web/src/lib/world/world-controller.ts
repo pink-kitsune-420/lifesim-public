@@ -863,6 +863,9 @@ const TALK_GAP = 1.15;
 /** What someone does with their hands while standing at an animal or a bed. */
 const TENDING = new Set(['petting', 'petting-low', 'gardening', 'watering', 'chopping', 'sawing', 'chainsawing', 'hammering']);
 
+/** The longest piece of time, in seconds, walked in one go. */
+const PIECE_S = 0.05;
+
 export class WorldController {
   readonly game: Game;
   private zone!: InteriorZone;
@@ -3901,6 +3904,37 @@ export class WorldController {
   /** What the other players have sent out, as last heard. */
   setOthersDrones(list: readonly (SeenDrone & { id: string })[]): void {
     this.othersDrones = list;
+  }
+
+  private readonly gaps: number[] = [0, 0];
+  /**
+   * `step` for all the time since the last picture, in pieces short enough not to walk through a wall. Where pictures are far
+   * apart you would go in slow motion otherwise. One long wait among short ones is let go: nobody wants to leap ahead.
+   */
+  stepSince(gapSeconds: number, given: WorldMoveInput): { moved: boolean; portalTriggered: WorldPortal | null } {
+    this.gaps.push(gapSeconds);
+    if (this.gaps.length > 5) this.gaps.shift();
+    const usual = [...this.gaps].sort((a, b) => a - b)[(this.gaps.length - 1) >> 1]!;
+    let left = clamp(gapSeconds, 0.001, Math.max(PIECE_S, Math.min(usual, 0.4)));
+    const { zoneId } = this.zone;
+    let input = given;
+    let moved = false;
+    /** How far everybody got in all of it, for their feet. */
+    const walked = new Map<string, number>();
+    for (let first = true; ; first = false) {
+      const res = this.step(Math.min(left, PIECE_S), input);
+      moved ||= res.moved;
+      left -= PIECE_S;
+      const last = left < 0.001 || !!res.portalTriggered || this.zone.zoneId !== zoneId;
+      if (first && last) return res;
+      for (const who of [this.player, ...this.residents.list()]) {
+        walked.set(who.id, (walked.get(who.id) ?? 0) + (who.distanceDeltaM ?? 0));
+        if (last) who.distanceDeltaM = walked.get(who.id)!;
+      }
+      if (last) return { moved, portalTriggered: res.portalTriggered };
+      // Pressed once is once.
+      input = { ...given, jump: false, fly: false };
+    }
   }
 
   step(dtSeconds: number, given: WorldMoveInput, onPortal?: (portal: WorldPortal) => void): { moved: boolean; portalTriggered: WorldPortal | null } {

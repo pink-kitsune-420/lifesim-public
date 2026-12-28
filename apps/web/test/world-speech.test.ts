@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { BUNDLED_MODS, DEFAULT_MODS } from '@lifesim/bundled';
 import { Game, loadMods } from '@lifesim/engine';
-import { placeBubbles, readingMs, speechParts } from '../src/lib/world/speech';
+import { placeBubbles, readFor, readingMs, speechParts } from '../src/lib/world/speech';
 import { WorldController } from '../src/lib/world/world-controller';
 
 describe('speech bubbles', () => {
@@ -26,6 +26,17 @@ describe('speech bubbles', () => {
     expect(readingMs('Hi.')).toBeGreaterThan(2000);
     expect(readingMs('x'.repeat(100))).toBeGreaterThan(readingMs('Hi.'));
     expect(readingMs('x'.repeat(400))).toBeLessThanOrEqual(14_000);
+  });
+
+  it('gives you the time to read on a slow computer, too', () => {
+    // Looked at every 300 ms as a rule: that is the clock.
+    expect(readFor(300)).toBe(300);
+    // In a tab nobody is looking at, the clock stands still.
+    expect(readFor(1000, true)).toBe(0);
+    // A picture every three seconds: a short line is still there after several of them.
+    let left = readingMs('*waves* Hello there');
+    for (let pictures = 0; pictures < 6; pictures++) left -= readFor(3000);
+    expect(left).toBeGreaterThan(0);
   });
 
   it('keeps bubbles in view, apart, and off the other face', () => {

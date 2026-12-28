@@ -93,6 +93,7 @@
   import { LooseThings3D } from '../lib/world/loose-things-3d';
   import { ShadowsBelow } from '../lib/world/shadows-below';
   import { OWN_DRONE } from '../lib/world/drones';
+  import { PicturePace, STANDSTILL_SIZE } from '../lib/world/picture-pace';
   import { Forerunners, shadersReady } from '../lib/world/shaders-ready';
   import { StreetMovers3D, teamsWithLand, withLand } from '../lib/world/street-movers-3d';
   import { Animals3D, type AnimalView } from '../lib/world/animals-3d';
@@ -159,7 +160,12 @@
   let canvasEl = $state<HTMLCanvasElement | null>(null);
   let overlayCanvasEl = $state<HTMLCanvasElement | null>(null);
   let webglFailed = $state(false);
+  /** The page's own work is slow, or the graphics card is. */
   let slowGpuMode = false;
+  let slowWork = false;
+  let pace: PicturePace | null = null;
+  /** How far the graphics card is behind, unless the best picture was asked for whatever it takes. */
+  const strain = () => (perfPresets.preset === 'high' ? 0 : (pace?.strain ?? 0));
   let steadyFrameMs = 16;
   let steadyDrawnSamples = 0;
   let frameCostMs = 16;
@@ -710,7 +716,10 @@
     }
   }
 
-  function setSlowMode(on: boolean) {
+  function setSlowMode(work: boolean) {
+    slowWork = work;
+    const on = slowWork || strain() > 0;
+    if (on === slowGpuMode) return;
     slowGpuMode = on;
     if (!keyLight || !renderer) return;
     // Cheaper shadows, not none: turning them off changes every shader and freezes the game while they rebuild.
@@ -1593,6 +1602,7 @@
 
     try {
       renderer = new THREE.WebGLRenderer({ canvas: canvasEl, antialias: false, alpha: true, preserveDrawingBuffer: true });
+      pace = new PicturePace(renderer.getContext() as WebGL2RenderingContext);
       renderer.outputColorSpace = THREE.SRGBColorSpace;
       // Asking after every shader stops the page until the graphics card has answered.
       renderer.debug.checkShaderErrors = false;
@@ -1633,6 +1643,8 @@
     let lastMs = performance.now();
     let elapsed = 0;
     let animElapsed = 0;
+    /** Movement that went by while a slow graphics card was still busy. */
+    let owedDt = 0;
     let daylightNow = 1;
     /** How much the lamp of the room you are in takes the place of the night outside, 0 to 1. */
     let roomLit = 0;
@@ -1656,10 +1668,13 @@
 
       const cw = Math.max(240, canvasEl.clientWidth);
       const ch = Math.max(180, canvasEl.clientHeight);
-      const adaptiveMs = slowGpuMode ? steadyFrameMs : undefined;
+      if (pace?.look(nowMs)) setSlowMode(slowWork);
+      const behind = strain();
+      const adaptiveMs = behind ? Math.max(60, steadyFrameMs) : slowWork ? steadyFrameMs : undefined;
       const pixelRatio = Math.min(
         effectiveStagePixelRatio(window.devicePixelRatio || 1, cw, dragging ? frameCostMs : undefined, adaptiveMs),
         perfPresets.profile.maxDpr,
+        behind > 1 ? STANDSTILL_SIZE : 2,
       );
       let resized = false;
       if (
@@ -1795,7 +1810,7 @@
       const walk = computeWalkMoveVector(keysHeld, joystickVec, camYaw);
       const isFpv = cameraMode === 'first-person';
       const tStep0 = perfProfiler.begin('sim.step');
-      const stepRes = worldCtrl.step(rawDt, {
+      const stepRes = worldCtrl.stepSince(frameMs / 1000, {
         moveX: walk.moveX,
         moveZ: walk.moveZ,
         sprint: walk.sprint,
@@ -1921,11 +1936,18 @@
 
       const shouldRender = styleDirty || resized || cadenceRes.advanced || stepRes.moved || dragging || renderSig !== lastRenderSig;
       if (!shouldRender) return;
+      // Another picture on top of the ones still waiting would hold up everything, keys and clicks too.
+      if (pace && !pace.ready(nowMs)) {
+        styleDirty = true;
+        owedDt += dt;
+        return;
+      }
 
       const drawStartMs = performance.now();
       lastRenderSig = renderSig;
       styleDirty = false;
-      const animDt = dt > 0 ? dt : rawDt;
+      const animDt = owedDt ? Math.min(0.1, owedDt + dt) : dt > 0 ? dt : rawDt;
+      owedDt = 0;
 
       syncPlayerRig();
       armed = [];
@@ -2311,7 +2333,8 @@
           }
         }
         const shadowSig = `${zone.zoneId}|${Math.round(hub.x * 33)},${Math.round(hub.y * 33)},${Math.round(hub.z * 33)}|${Math.round(player.yawRad * 20)}|${player.locomotion}|${player.posture}|${sun.key}|${useFlat2D ? 1 : 0}|${act ? 1 : 0}|${moverHash}`;
-        const intervalMs = shadowIntervalMs(perfPresets.profile.shadowCadence, perfPresets.preset);
+        const usual = shadowIntervalMs(perfPresets.profile.shadowCadence, perfPresets.preset);
+        const intervalMs = behind && pace ? Math.max(usual, pace.took * 8) : usual;
         if (shadowDirty || (shadowSig !== lastShadowSig && nowMs - lastShadowUpdateMs >= intervalMs)) {
           renderer.shadowMap.needsUpdate = true;
           shadowDirty = false;
@@ -2379,14 +2402,15 @@
         overlayPass: rs.surface.overlayPass,
       });
 
+      pace?.drawn(performance.now());
       const workMs = performance.now() - drawStartMs;
       perfProfiler.endFrame(frameMs, workMs);
       if (!dragging) {
         if (workMs > 0 && workMs < 250) {
           steadyFrameMs = steadyDrawnSamples === 0 ? workMs : steadyFrameMs + 0.15 * (workMs - steadyFrameMs);
           steadyDrawnSamples++;
-          if (!slowGpuMode && steadyDrawnSamples >= 12 && steadyFrameMs > 28) setSlowMode(true);
-          else if (slowGpuMode && steadyFrameMs < 18) setSlowMode(false);
+          if (!slowWork && steadyDrawnSamples >= 12 && steadyFrameMs > 28) setSlowMode(true);
+          else if (slowWork && steadyFrameMs < 18) setSlowMode(false);
         }
       }
     };

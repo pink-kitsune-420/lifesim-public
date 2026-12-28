@@ -9,6 +9,7 @@ import { Fields3D } from './fields-3d';
 import { LooseThings3D } from './loose-things-3d';
 import { createWorldMaterials, type WorldMaterials } from './prop-mesh';
 import { buildArchitecturalRoom, type BuiltArchitecturalRoom } from './room-architect';
+import { PicturePace, STANDSTILL_SIZE } from './picture-pace';
 import { NightWash, type NightLamp } from './night-wash';
 import { shadersReady } from './shaders-ready';
 import { StreetMovers3D, teamsWithLand, throwsShadow, withLand } from './street-movers-3d';
@@ -194,6 +195,7 @@ export class Illustrated2DRenderer {
   /** How long a picture takes lately, in ms. */
   private pace = 16;
   private spareShadows = false;
+  private pictures: PicturePace | null = null;
   private disposed = false;
 
   constructor() {
@@ -224,6 +226,7 @@ export class Illustrated2DRenderer {
     this.renderer = gl;
     this.available = !!gl;
     if (!gl) return;
+    this.pictures = new PicturePace(gl.getContext() as WebGL2RenderingContext);
     this.movers.prepare = (what) => shadersReady(gl, what, this.cam, this.scene);
 
     this.key.castShadow = true;
@@ -274,6 +277,12 @@ export class Illustrated2DRenderer {
     return next;
   }
 
+  /** Every frame, drawn or not: whether the graphics card can take another picture; one on top of those still waiting would hold up the whole page. */
+  ready(nowMs: number): boolean {
+    this.pictures?.look(nowMs);
+    return this.pictures?.ready(nowMs) ?? true;
+  }
+
   renderFrame(params: Illustrated2DFrameParams): HTMLCanvasElement | null {
     if (!this.available || !this.renderer || this.disposed) return null;
     const {
@@ -312,7 +321,9 @@ export class Illustrated2DRenderer {
     } = params;
 
     const safeDpr = Math.max(1, Math.min(2, dpr));
-    if (this.renderer.getPixelRatio() !== safeDpr) this.renderer.setPixelRatio(safeDpr);
+    const strain = shadowQuality === 'high' ? 0 : (this.pictures?.strain ?? 0);
+    const sharp = strain > 1 ? STANDSTILL_SIZE : safeDpr;
+    if (this.renderer.getPixelRatio() !== sharp) this.renderer.setPixelRatio(sharp);
     const size = this.renderer.getSize(new THREE.Vector2());
     if (Math.round(size.x) !== cw || Math.round(size.y) !== ch) {
       this.renderer.setSize(cw, ch, false);
@@ -348,7 +359,7 @@ export class Illustrated2DRenderer {
     const sideways = (frustum.left + frustum.right) / 2;
     const middle = { x: target.x + Math.cos(headingRad) * sideways, y: target.y, z: target.z + Math.sin(headingRad) * sideways };
     const { shadow } = this.key;
-    this.pace += (Math.min(200, frameMs) - this.pace) * 0.1;
+    this.pace += (Math.min(200, Math.max(frameMs, strain ? this.pictures!.took : 0)) - this.pace) * 0.1;
     // Without a real graphics card the shadows are the first to go, unless they were asked for.
     if (tooSlowForShadows(this.pace, shadowQuality)) this.spareShadows = true;
     else if (shadowQuality === 'high') this.spareShadows = false;
@@ -488,6 +499,7 @@ export class Illustrated2DRenderer {
 
     this.renderer.render(this.scene, this.cam);
     if (params.night && this.nightWash.place(cw, ch, params.night.dark, params.night.lamps)) this.nightWash.render(this.renderer);
+    this.pictures?.drawn(performance.now());
     return this.canvas;
   }
 

@@ -31,6 +31,9 @@ export function speechParts(line: string, written = false): SpeechPart[] {
 /** How long something said stays up, in milliseconds: long enough to read, not so long it hides the street. */
 export const readingMs = (text: string): number => Math.min(14_000, 2_800 + text.length * 65);
 
+/** How much of the time gone by counts as time to read. While the page stood still, or was out of sight, nobody read anything. */
+export const readFor = (gapMs: number, hidden = false): number => (hidden ? 0 : Math.max(0, Math.min(400, gapMs)));
+
 export interface BubbleBox {
   /** Where the tail points: the top of the speaker's head. */
   x: number;

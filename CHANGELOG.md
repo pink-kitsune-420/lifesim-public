@@ -24,6 +24,9 @@ Each mod also carries its own semver in its definition; breaking data changes sh
 
 ### Fixed
 
+- On a computer with slow graphics the 3D, 2.5D and 2D worlds no longer freeze for seconds at a time while clicks and keys wait. The game notices, draws a softer picture and fewer shadows, and leaves itself time to respond. Fast computers see no change, and the High preset keeps its sharpness.
+- You walk and drive at full speed when the picture is slow, instead of in slow motion.
+- Speech bubbles stay up long enough to read on a slow computer, and are still there when you come back to the tab.
 - Logs on a cart or a lorry are drawn, instead of leaving an empty bed.
 - Getting down from your horse and cart leaves both standing there, with the horse still in the shafts, instead of the cart vanishing.
 - A parked vehicle no longer hops aside when traffic goes by.

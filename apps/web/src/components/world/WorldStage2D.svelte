@@ -836,6 +836,7 @@
       lastMs = nowMs;
       elapsed += rawDt;
       perfProfiler.beginFrame('2d');
+      const cardReady = glRenderer?.ready(nowMs) ?? true;
 
       if (session.game !== boundGame) {
         boundGame = session.game;
@@ -890,7 +891,7 @@
       const steers = worldCtrl.getHelm();
       const chase = !!steers && help === 'follow' && tilted >= 0.3;
       const tStep0 = perfProfiler.begin('sim.step');
-      const stepRes = worldCtrl.step(rawDt, {
+      const stepRes = worldCtrl.stepSince(frameDtMs / 1000, {
         moveX: walk.moveX,
         moveZ: walk.moveZ,
         sprint: walk.sprint,
@@ -1093,6 +1094,10 @@
         (!cad.advanced || nowMs - lastDrawMs < Math.max(60, lastCostMs * 2.5))
       )
         return;
+      if (!cardReady) {
+        dirty = true;
+        return;
+      }
       const drawT0 = performance.now();
       dirty = false;
       lastSig = sig;

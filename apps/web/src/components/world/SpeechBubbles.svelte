@@ -4,15 +4,15 @@
   import { session } from '../../lib/session.svelte';
   import { worldMultiplayer } from '../../lib/world/multiplayer-client';
   import { talkPartnerOf } from '../../lib/world/world-talk';
-  import { placeBubbles, readingMs, speechParts, type BubbleBox, type SpeechPart } from '../../lib/world/speech';
+  import { placeBubbles, readFor, readingMs, speechParts, type BubbleBox, type SpeechPart } from '../../lib/world/speech';
 
   // What people say, over their heads: residents and other players alike. The stage calls `place` as it draws.
   interface Bubble {
     key: string;
     who: string;
     parts: SpeechPart[];
-    /** When it goes away; a line still waiting for an answer stays. */
-    until: number;
+    /** Time left to read it, in ms; a line still waiting for an answer stays. */
+    left: number;
     ambient?: boolean;
   }
 
@@ -29,7 +29,7 @@
   function show(key: string, who: string, text: string, written: boolean, stay = false) {
     // One bubble each: the newest.
     const rest = bubbles.filter((b) => b.who !== who);
-    bubbles = [...rest, { key, who, parts: speechParts(text, written), until: stay ? Infinity : performance.now() + readingMs(text) }];
+    bubbles = [...rest, { key, who, parts: speechParts(text, written), left: stay ? Infinity : readingMs(text) }];
     seen.add(key);
   }
 
@@ -49,16 +49,15 @@
         const key = `${l.by}:${l.t}:${l.text}`;
         if (!seen.has(key)) show(key, l.by, l.text, l.source === 'template' && l.by !== me, !!talk && l.by !== me);
       }
-      if (!talk) for (const b of bubbles) if (b.until === Infinity) b.until = performance.now() + 2500;
+      if (!talk) for (const b of bubbles) if (b.left === Infinity) b.left = 2500;
       const inTalk = new Set(talk ? [me, talk.with] : []);
-      const now = performance.now();
       for (const e of ambientChatterOf(g.world)) {
         if (e.who === me || inTalk.has(e.who)) continue;
         const key = `amb:${e.id}`;
         if (seen.has(key)) continue;
-        if (bubbles.some((b) => b.who === e.who && !b.ambient && b.until > now)) continue;
+        if (bubbles.some((b) => b.who === e.who && !b.ambient && b.left > 0)) continue;
         const rest = bubbles.filter((b) => b.who !== e.who);
-        bubbles = [...rest, { key, who: e.who, parts: speechParts(e.text, false), until: now + Math.max(7500, readingMs(e.text)), ambient: true }];
+        bubbles = [...rest, { key, who: e.who, parts: speechParts(e.text, false), left: Math.max(7500, readingMs(e.text)), ambient: true }];
         seen.add(key);
       }
     });
@@ -76,9 +75,13 @@
     // Only what is said from now on.
     for (const m of worldMultiplayer.chat) seen.add(`mp:${m.fromId}:${m.at}`);
     const off = worldMultiplayer.onChange(spoken);
+    let ticked = performance.now();
     const timer = setInterval(() => {
       const now = performance.now();
-      if (bubbles.some((b) => b.until <= now)) bubbles = bubbles.filter((b) => b.until > now);
+      const read = readFor(now - ticked, document.hidden);
+      ticked = now;
+      for (const b of bubbles) b.left -= read;
+      if (bubbles.some((b) => b.left <= 0)) bubbles = bubbles.filter((b) => b.left > 0);
     }, 300);
     return () => {
       off();

@@ -12,6 +12,54 @@ function makeTestGame(): Game {
 }
 
 describe('instanced-room world controller', () => {
+  it('gets as far on a slow computer as on a fast one, and never through a wall', () => {
+    const walk = (gap: number, seconds: number) => {
+      const ctrl = new WorldController(makeTestGame());
+      ctrl.goInside();
+      const { minZ, maxZ, minX, maxX } = ctrl.getZone().bounds;
+      const from = { ...ctrl.getPlayer() };
+      // Across the longer way, wherever there is more room.
+      const go = maxX - from.x > from.x - minX ? 1 : -1;
+      let feet = 0;
+      for (let t = 0; t < seconds; t += gap) {
+        ctrl.stepSince(gap, { moveX: go });
+        feet += ctrl.getPlayer().distanceDeltaM ?? 0;
+      }
+      const at = ctrl.getPlayer();
+      expect(at.x).toBeGreaterThan(minX);
+      expect(at.x).toBeLessThan(maxX);
+      expect(at.z).toBeGreaterThan(minZ);
+      expect(at.z).toBeLessThan(maxZ);
+      return { went: Math.hypot(at.x - from.x, at.z - from.z), feet };
+    };
+    const fast = walk(0.02, 1.2);
+    const slow = walk(0.3, 1.2);
+    expect(fast.went).toBeGreaterThan(0.5);
+    // The first pictures are taken for hitches.
+    expect(slow.went).toBeGreaterThan(fast.went * 0.45);
+    expect(slow.feet).toBeCloseTo(slow.went, 1);
+    // Straight at the wall for a long time.
+    walk(0.4, 12);
+  });
+
+  it('does not leap ahead after a single hitch, and jumps once for one press', () => {
+    const ctrl = new WorldController(makeTestGame());
+    for (let i = 0; i < 10; i++) ctrl.stepSince(1 / 60, {});
+    const steps: { dt: number; jump?: boolean }[] = [];
+    const step = ctrl.step.bind(ctrl);
+    ctrl.step = (dt, given) => {
+      steps.push({ dt, jump: given.jump });
+      return step(dt, given);
+    };
+    ctrl.stepSince(3, { moveX: 1 });
+    expect(steps).toEqual([{ dt: 0.05, jump: undefined }]);
+    for (let i = 0; i < 5; i++) ctrl.stepSince(0.3, {});
+    steps.length = 0;
+    ctrl.stepSince(0.3, { jump: true });
+    expect(steps.length).toBe(6);
+    expect(steps.filter((s) => s.jump).length).toBe(1);
+  });
+
   it('projects active Place rooms, bounds collisions, click-to-walk, and doorway room sync', () => {
     const game = makeTestGame();
     const ctrl = new WorldController(game);
