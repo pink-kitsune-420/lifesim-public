@@ -15,6 +15,7 @@ import {
   sewerId,
   setWorldPosition,
   waterNetsOf,
+  streetsOver,
   worldMapChunkDb,
   type House,
 } from '@lifesim/bundled';
@@ -80,20 +81,23 @@ describe('connected plumbing & street-mapped sewers in the world', () => {
     const south = c.under!.manholes.find((m) => m.roomId === 'south-street')!;
     expect(Math.hypot(north.x - south.x, north.z - south.z)).toBeGreaterThan(40);
 
-    // Standing beside the North Street manhole offers the street-specific prompt.
+    const { northName, southName } = streetsOver(worldMapChunkDb.curatedChunks(g.world).find((k) => k.districtId === d)!);
+    expect(northName).not.toBe(southName);
+
+    // Standing beside the northern street's manhole offers the street-specific prompt.
     g.emit('move', { who: g.player.id, to: 'oldtown.cafe' });
     setWorldPosition(g, { place: 'oldtown.cafe', room: null, x: north.x, z: north.z + 0.8, yaw: 0 });
     const ctrl = new WorldController(g);
     const prompt = interactablesNear(g, ctrl).find((i) => i.kind === 'manhole' && i.manhole?.roomId === 'north-street');
-    expect(prompt?.label).toBe('North Street sewer manhole');
+    expect(prompt?.label).toBe(`${northName} sewer manhole`);
 
-    // Enter sewer directly at north-street, walk/switch to south-street, climb out onto South Street!
+    // Enter sewer directly at north-street, walk/switch to south-street, climb out onto the southern street
     const sewer = discoverPlace(g, worldMapChunkDb.wildPlace(g.world, sewerId(d))!)!;
     g.emit('move', { who: g.player.id, to: sewer.id });
     enterRoom(g, sewer.id, 'south-street');
     ctrl.goInside('south-street');
     expect(ctrl.getZone().room.id).toBe('south-street');
-    expect(ctrl.getZone().portals.some((p) => p.kind === 'exit' && p.label.includes('South Street'))).toBe(true);
+    expect(ctrl.getZone().portals.some((p) => p.kind === 'exit' && p.label.includes(southName))).toBe(true);
 
     expect(ctrl.stepOutside()).toBe(true);
     expect(Math.hypot(ctrl.getPlayer().x - south.x, ctrl.getPlayer().z - south.z)).toBeLessThan(2.5);

@@ -72,6 +72,7 @@ import {
   landPatch,
   lineAt,
   METRES_PER_UNIT,
+  WORLD_CHUNK_SIZE,
   missionOf,
   RIVER_HALF_WIDTH,
   carriageWidth,
@@ -91,6 +92,7 @@ import {
   type SurfaceLandmarkKind,
   type TownLayout,
   type PowerMap,
+  streetsOver,
   type WorldMapChunk,
   caveId,
   gridOf,
@@ -110,14 +112,26 @@ import {
 } from '@lifesim/bundled';
 import type { World } from '@lifesim/engine';
 import { CAR_COLORS } from './street-traffic';
-import { hashText, DEFAULT_PROP_COLORS, box, buildProp, cyl, seededRandom, shade, turnParts, type PropKind, type PropPart } from './prop-parts';
+import {
+  asBoard,
+  hashText,
+  DEFAULT_PROP_COLORS,
+  box,
+  buildProp,
+  cyl,
+  seededRandom,
+  shade,
+  turnParts,
+  type PropKind,
+  type PropPart,
+  type WallFinish,
+} from './prop-parts';
 import { buildCaveMouth, buildCrag, buildRuinWall, buildStandingStone, CAVE, mountainGround, TREE_LINE, upMountain } from './wild-things';
 import { buildCraft, buildCrystalSpire, buildGrownHouse, buildOutpostDome } from './space-props';
 import { launchAnim } from './launch-anim.svelte';
 import { padRocketSpecFor, rocketPadAssemblyParts, type RocketPadSpec } from './rocket-props';
 import { buildScrapGate, buildScrapWall, buildWatchtower, buildWornBuilding } from './ruined-buildings';
 import { buildFutureBuilding, FUTURE_PLACES, FUTURE_SHOP } from './future-buildings';
-import { buildArcaneBuilding, buildIndustrialBuilding, buildPrimitiveHut, buildSolarpunkBuilding } from './era-buildings';
 import {
   buildRailDepotCanopyAccents,
   buildRailTrackSlabs,
@@ -127,7 +141,9 @@ import {
   type RailEra,
 } from './rail-props';
 import { buildTransitStopParts, buildTransitStopsForMapChunk, transitModeForKit, type TransitStop } from './transit-lines';
-import { buildBarn, buildGateArch, buildMedievalHouse, buildMedievalPlace, buildTower, buildTownWall, GATE_OPENING } from './medieval-buildings';
+import { chimneyTop, isDressed } from './house-fronts';
+import { hasStreetSigns, streetSignPost } from './sign-painting';
+import { buildBarn, buildGateArch, buildTower, buildTownWall, GATE_OPENING } from './medieval-buildings';
 import {
   buildFarHull,
   buildMidFacade,
@@ -150,6 +166,20 @@ export { CHUNK_METRES, METRES_PER_UNIT, RIVER_HALF_WIDTH, samplePath };
 const THINGS = new Set<string>(['street-lamp', 'signpost', 'bench', 'fence', 'hydrant']);
 const TREES = new Set<string>(['tree', 'pine', 'oak', 'birch', 'dead-tree']);
 export const isTree = (o: { kind: string }): boolean => TREES.has(o.kind);
+
+export interface SignPlate {
+  text: string;
+  /** What it is made and lettered like: see `sign-painting.ts`. */
+  kit: string;
+  x: number;
+  y: number;
+  z: number;
+  w: number;
+  h: number;
+  /** Thickness of the board, and whether it faces east and west instead of north and south. */
+  t: number;
+  across?: true;
+}
 
 export interface OutdoorObject {
   id: string;
@@ -186,6 +216,8 @@ export interface OutdoorObject {
   placeId?: string;
   /** It stands on nothing: no shadow under it, and no floor plan left of it when it makes way. */
   afloat?: true;
+  /** Boards on it with something written on, seen from both sides: where each hangs, measured from the thing itself. */
+  plates?: SignPlate[];
   /** A stretch of electric line. */
   strung?: Strung;
   /** A lamp that isn't burning tonight. */
@@ -472,9 +504,66 @@ const arcaneRoad = (kind: RoadKind): RoadKind => {
   const { line: _line, ...rest } = kind;
   return { ...rest, surface: '#9b968a', side: '#d2ccbe' };
 };
+/** Posts at the corners with the names of both streets on. */
+function streetSigns(
+  chunk: WorldMapChunk,
+  junctions: ReturnType<typeof roadsOf>['junctions'],
+  objects: readonly OutdoorObject[],
+  doors: readonly OutdoorDoor[],
+): OutdoorObject[] {
+  const kit = chunk.kit ?? 'modern';
+  if (!chunk.curated || chunk.deck || !hasStreetSigns(kit)) return [];
+  const U = METRES_PER_UNIT;
+  const nameOf = (axis: 'x' | 'y', at: number) => {
+    const local = at / U - (axis === 'x' ? chunk.cy : chunk.cx) * WORLD_CHUNK_SIZE;
+    return chunk.roads.find((r) => (axis === 'x' ? r.y1 === r.y2 && Math.abs(r.y1 - local) < 4 : r.x1 === r.x2 && Math.abs(r.x1 - local) < 4))?.name;
+  };
+  const free = (x: number, z: number) =>
+    !objects.some((o) => (o.solid || o.kind === 'building') && Math.abs(o.x - x) < o.w / 2 + 0.5 && Math.abs(o.z - z) < o.d / 2 + 0.5) &&
+    !doors.some((q) => !q.openAir && Math.abs(q.x - x) < 1.3 && Math.abs(q.z - z) < 1.6);
+  return junctions.flatMap((j, i) => {
+    const [across, down] = [nameOf('x', j.z), nameOf('y', j.x)];
+    if (!across || !down) return [];
+    // On the far pavement, where the picture from the side shows it, or on the next corner that has room.
+    const spot = (
+      [
+        [1, -1],
+        [-1, -1],
+        [1, 1],
+        [-1, 1],
+      ] as const
+    )
+      .map(([a, b]) => ({ x: j.x + a * (j.hx + 0.7), z: j.z + b * (j.hz + 0.7) }))
+      .find((s) => free(s.x, s.z));
+    if (!spot) return [];
+    const { parts, plates } = streetSignPost(kit, across, down);
+    return [{ id: `${chunk.key}:street-sign:${i}`, kind: 'signpost' as const, ...spot, y: 0, w: 0.3, d: 0.3, h: 3, parts, plates, solid: true }];
+  });
+}
+
 /** One nobody has mended for months: pale, cracked, its lines worn off. */
 const wornRoad = (kind: RoadKind): RoadKind => ({ ...kind, surface: '#74757a', side: '#a5a294', ...(kind.line ? { line: '#a19d8e' } : {}) });
 const ZEBRA = '#f3efe4';
+/** How high a kerb stands above the road (m). */
+const KERB = 0.06;
+/** What the driven part of a road and what lies beside it are laid with. */
+const ROAD_FINISH: Partial<Record<string, WallFinish>> = {
+  cobbled: 'setts',
+  'high-street': 'setts',
+  'dirt-road': 'earth',
+  'cart-track': 'earth',
+  trail: 'earth',
+  greenway: 'earth',
+  alley: 'flags',
+  promenade: 'flags',
+};
+export function roadFinish(kind: RoadKind, kit?: string): { surface?: WallFinish; side?: WallFinish } {
+  // Decks and poured streets have no joints.
+  if (kit === 'sci-fi' || kit === 'station') return {};
+  const laid = ROAD_FINISH[kind.id];
+  const surface = laid ?? (kit === 'industrial' || kit === 'steampunk' ? 'setts' : kit === 'arcane' ? 'flags' : 'asphalt');
+  return { surface, side: stripsOf(kind).some((s) => s.use === 'pavement') ? 'flags' : 'earth' };
+}
 /** Over how many metres a road draws in where it leaves town. */
 const TAPER = 24;
 const WATER = '#5fa3c4';
@@ -755,7 +844,17 @@ const STANDING: Record<string, [number, number]> = {
   rubble: [2.8, 2.2],
 };
 
-const slab = (x: number, z: number, w: number, d: number, y: number, c: string): PropPart => ({ s: 'box', x, y, z, w, h: 0.01, d, c });
+const slab = (x: number, z: number, w: number, d: number, y: number, c: string, finish?: WallFinish): PropPart => ({
+  s: 'box',
+  x,
+  y,
+  z,
+  w,
+  h: 0.01,
+  d,
+  c,
+  ...(finish ? { finish } : {}),
+});
 
 interface FacadeStyle {
   wall: string;
@@ -786,6 +885,14 @@ const FACADES: Record<string, FacadeStyle> = {
   market: { wall: '#dcc6a0', roof: '#a0563f', trim: '#fff6e4', awning: '#4f8d74', floors: 1, shopfront: true },
 };
 const SHOP: FacadeStyle = { wall: '#dccfc0', roof: '#6a5c56', trim: '#f8f2e8', awning: '#4f8d8a', floors: 2, shopfront: true };
+/** The same things as part of a house that can be opened: what is on its roof lifts off with that, the rest goes with the walls. */
+const onOutside = (fittings: readonly PropPart[], bp: BuildingBlueprint): PropPart[] => {
+  const top = bp.storeys * bp.storeyH;
+  return fittings.map((p) => ({
+    ...p,
+    houseLayer: p.y >= top ? { level: bp.storeys, role: 'roof' } : { level: 0, role: 'wall', ext: true, facadeOnly: true },
+  }));
+};
 const INFILL_WALLS = ['#d9b797', '#c9a08a', '#b9c2b0', '#d8cdb8', '#a8b4bd', '#c7927c', '#e0cba4', '#b7a6a0'];
 
 /** A building facing +Z, origin at the middle of its footprint. */
@@ -874,7 +981,7 @@ export function buildFacade(w: number, d: number, style: FacadeStyle, seed: numb
   parts.push(face(doorX, 0, 1.34, 2.36, 0.09, style.trim), face(doorX, 0.05, 1.08, 2.16, 0.13, named ? '#8a4b34' : shade(style.wall, -0.45)));
   parts.push(face(doorX, 1.2, 0.72, 0.8, 0.15, '#ffe2a6', true));
   parts.push({ s: 'box', x: doorX, y: 0, z: d / 2 + 0.45, w: 1.8, h: 0.08, d: 0.9, c: '#b9b2a6' });
-  if (named) parts.push(face(0, 2.78, Math.min(w - 0.6, 6), 0.62, 0.16, shade(style.trim, -0.62)));
+  if (named) parts.push(asBoard(face(0, 2.78, Math.min(w - 0.6, 6), 0.62, 0.16, shade(style.trim, -0.62))));
   if (style.pitched) {
     parts.push({ s: 'gable', x: 0, y: h, z: 0, w: w + 0.7, h: Math.min(2.8, d * 0.32), d: d + 0.9, c: style.roof });
     parts.push({ s: 'box', x: w * 0.3, y: h + 0.5, z: -d * 0.14, w: 0.7, h: 2.5, d: 0.7, c: shade(style.wall, -0.3) });
@@ -1183,7 +1290,6 @@ export function buildOutdoorChunk(
   const chimneys: { x: number; y: number; z: number; placeId?: string }[] = [];
   const modularSolids: WorldAABB[] = [];
   /** Paving that lies over the roads running into it. */
-  const setts: PropPart[] = [];
   const allWater = chunk.kind === 'water';
 
   // Layers lie about a centimetre apart, or they would flicker through each other in 3D.
@@ -1553,23 +1659,13 @@ export function buildOutdoorChunk(
       if (lm.what === 'pad') layPad(ground, x, z, w, d);
       else if (lm.what === 'runway' || lm.what === 'apron' || lm.what === 'helipad')
         for (const [lx, lz] of layAirfieldPaving(ground, lm.what, x, z, w, d)) put('runway-light', lx, lz, 0.2, 0.2, { solid: false });
-      else if (lm.what === 'earth') ground.push(slab(x, z, w, d, 0.0005, ruined ? '#a89f82' : '#a8a97f'));
-      else if (lm.what === 'tarmac') ground.push(slab(x, z, w, d, 0.004, '#7f8084'));
-      else if (lm.what === 'gravel') ground.push(slab(x, z, w, d, 0.004, '#bdb096'));
+      else if (lm.what === 'earth') ground.push(slab(x, z, w, d, 0.0005, ruined ? '#a89f82' : '#a8a97f', 'earth'));
+      else if (lm.what === 'tarmac') ground.push(slab(x, z, w, d, 0.004, '#7f8084', 'asphalt'));
+      else if (lm.what === 'gravel') ground.push(slab(x, z, w, d, 0.004, '#bdb096', 'earth'));
       else {
-        setts.push(slab(x, z, w, d, 0.0215, '#9f978a'));
-        // Worn setts, a few to each pace.
-        for (let i = 0; i < 150; i++)
-          setts.push(
-            slab(
-              x + (rnd() - 0.5) * (w - 1.6),
-              z + (rnd() - 0.5) * (d - 1.4),
-              0.7 + rnd() * 0.8,
-              0.5 + rnd() * 0.4,
-              0.0225 + (i % 5) * 0.0004,
-              shade('#a9a194', rnd() * 0.16 - 0.1),
-            ),
-          );
+        ground.push(slab(x, z, w, d, 0.0215, '#a39b8e', 'setts'));
+        // See the note at the roads: what comes after has to stay where it was.
+        for (let i = 0; i < 750; i++) rnd();
       }
     } else if (lm.kind === 'town-wall') {
       const [w, d] = [(lm.w ?? 4) * U, (lm.h ?? 4) * U];
@@ -1627,6 +1723,8 @@ export function buildOutdoorChunk(
       }
     } else if (lm.kind === 'signpost' && !chunk.curated) {
       put('signpost', x + 5, z - 2, 1.8, 0.3, { label: lm.label });
+      if (lm.label)
+        objects[objects.length - 1]!.plates = [{ text: lm.label, kit: chunk.kit ?? 'medieval', x: 0, y: 1.5, z: 0.06, w: 1.8, h: 0.4, t: 0.05 }];
     }
   }
 
@@ -1643,56 +1741,71 @@ export function buildOutdoorChunk(
             ? laid.map((r) => ({ ...r, kind: arcaneRoad(r.kind) }))
             : laid;
   const painted = later ? '#bdeeff' : ruined ? '#a9a79c' : solarpunk ? '#d1fae5' : arcaneKit ? '#67e8f9' : ZEBRA;
-  const strip = (r: (typeof runs)[number], from: number, to: number, off: number, width: number, y: number, c: string) => {
+  const strip = (
+    r: (typeof runs)[number],
+    from: number,
+    to: number,
+    off: number,
+    width: number,
+    y: number,
+    c: string,
+    finish?: WallFinish,
+    h = 0.01,
+  ) => {
     const { x, z } = onRoad(r, (from + to) / 2, off);
-    ground.push(r.axis === 'x' ? slab(x, z, to - from, width, y, c) : slab(x, z, width, to - from, y, c));
+    ground.push({ ...(r.axis === 'x' ? slab(x, z, to - from, width, y, c, finish) : slab(x, z, width, to - from, y, c, finish)), h });
   };
-  for (const r of runs) strip(r, r.from, r.to, 0, roadWidth(r.kind), 0.006, r.kind.side);
+  for (const r of runs) strip(r, r.from, r.to, 0, roadWidth(r.kind), 0.006, r.kind.side, roadFinish(r.kind, chunk.kit).side);
   for (const r of runs)
     if (r.kind.city)
       for (const span of r.spans)
-        for (const side of [-1, 1]) strip(r, span.from, span.to, side * (carriageWidth(r.kind) / 2 + 0.09), 0.18, 0.012, shade(r.kind.side, 0.22));
-  for (const r of runs) for (const [a, b] of drivenBands(r.kind)) strip(r, r.from, r.to, (a + b) / 2, b - a, 0.018, r.kind.surface);
-  // Era road surfacing: cobblestone setts (industrial/steampunk), ashlar flagstones (arcane), or crisp green bike lanes (solarpunk).
-  if (industrial || steampunk) {
-    const cobbles = steampunk ? ['#6e5c4a', '#594b3e', '#7c6853'] : ['#695f56', '#4f4842', '#776d63'];
-    for (const r of runs) {
-      const half = carriageWidth(r.kind) / 2 - 0.35;
-      for (const span of r.spans) {
-        const long = span.to - span.from;
-        const rows = Math.min(48, Math.max(4, Math.floor(long / 2.2)));
-        for (let i = 0; i < rows; i++) {
-          const along = span.from + ((i + 0.5) / rows) * long;
-          for (let j = -2; j <= 2; j++) {
-            const off = (j / 2.5) * half + ((i % 2) * 0.25 - 0.12);
-            const p = onRoad(r, along, off);
-            const sw = 1.45 + rnd() * 0.55;
-            const sd = 0.85 + rnd() * 0.35;
-            const c = cobbles[Math.floor(rnd() * cobbles.length)]!;
-            ground.push(r.axis === 'x' ? slab(p.x, p.z, sw, sd, 0.023, c) : slab(p.x, p.z, sd, sw, 0.023, c));
-          }
+        for (const side of [-1, 1]) {
+          const edge = carriageWidth(r.kind) / 2;
+          // The kerb stands a little proud, and rain runs off along the gutter at its foot.
+          strip(r, span.from, span.to, side * (edge + 0.08), 0.16, 0, shade(r.kind.side, 0.16), roadFinish(r.kind, chunk.kit).side, KERB);
+          strip(r, span.from, span.to, side * (edge - 0.16), 0.32, 0.02, shade(r.kind.surface, -0.2));
         }
-      }
-    }
+  for (const r of runs)
+    for (const [a, b] of drivenBands(r.kind))
+      strip(r, r.from, r.to, (a + b) / 2, b - a, 0.018, r.kind.surface, roadFinish(r.kind, chunk.kit).surface);
+  // Where somebody dug up the road and closed it again: never quite the same colour.
+  if (!station && !later)
+    for (const r of runs)
+      if (r.kind.city)
+        r.spans.forEach((span, i) => {
+          const at = (k: number) => speck(chunk.seed + Math.round(r.line) * 7 + i, k);
+          if (span.to - span.from < 18) return;
+          for (let k = 0; k < 2; k++) {
+            const mid = span.from + 7 + at(k * 4) * (span.to - span.from - 14);
+            const long = 1.4 + at(k * 4 + 1) * 3.4;
+            const off = (at(k * 4 + 2) - 0.5) * (carriageWidth(r.kind) - 3);
+            strip(
+              r,
+              mid - long / 2,
+              mid + long / 2,
+              off,
+              0.8 + at(k * 4 + 3) * 0.8,
+              0.0185,
+              shade(r.kind.surface, -0.12),
+              roadFinish(r.kind, chunk.kit).surface,
+            );
+          }
+        });
+  // What the later loops place hangs on how often `rnd` was asked before them: these streets had their stones laid one by
+  // one, and lamps and benches have to stay where they were.
+  if (industrial || steampunk) {
+    for (const r of runs)
+      for (const span of r.spans) for (let i = Math.min(48, Math.max(4, Math.floor((span.to - span.from) / 2.2))) * 15; i > 0; i--) rnd();
   } else if (arcaneKit) {
-    const flags = ['#c7c1b2', '#b3ada0', '#d4cec0'];
+    // A line of light runs down the middle of the main ways.
     for (const r of runs) {
-      const half = carriageWidth(r.kind) / 2 - 0.25;
+      if (!r.kind.main) continue;
       for (const span of r.spans) {
         const long = span.to - span.from;
         const rows = Math.min(36, Math.max(4, Math.floor(long / 3.0)));
-        for (let i = 0; i < rows; i++) {
+        for (let i = 0; i < rows; i += 2) {
           const along = span.from + ((i + 0.5) / rows) * long;
-          for (const side of [-0.55, 0, 0.55]) {
-            const p = onRoad(r, along, side * half);
-            const c = flags[(i + Math.round(side * 2 + 2)) % flags.length]!;
-            ground.push(r.axis === 'x' ? slab(p.x, p.z, 2.5, half * 0.58, 0.023, c) : slab(p.x, p.z, half * 0.58, 2.5, 0.023, c));
-          }
-          // Subtle glowing cyan ley-seam down avenue centre
-          if (r.kind.main && i % 2 === 0) {
-            const cPos = onRoad(r, along, 0);
-            ground.push(r.axis === 'x' ? slab(cPos.x, cPos.z, 1.3, 0.14, 0.027, '#67e8f9') : slab(cPos.x, cPos.z, 0.14, 1.3, 0.027, '#67e8f9'));
-          }
+          strip(r, along - 0.65, along + 0.65, 0, 0.14, 0.027, '#67e8f9');
         }
       }
     }
@@ -1731,7 +1844,6 @@ export function buildOutdoorChunk(
       });
     }
   }
-  ground.push(...setts);
   // Where the town ends, the pavement closes in on the narrower road that goes on.
   for (const r of runs)
     for (const [kind, end, inward] of [
@@ -1809,6 +1921,8 @@ export function buildOutdoorChunk(
     bp: BuildingBlueprint,
     midParts: PropPart[],
     named?: { placeId: string; label: string },
+    /** Pipes and the like that the town has hung on it: they stay when you come close. */
+    fittings: PropPart[] = [],
   ): OutdoorObject => {
     const far = buildFarHull(bp);
     const walkable = !deck && !outpost && !offworld;
@@ -1829,7 +1943,7 @@ export function buildOutdoorChunk(
       lod: {
         far,
         mid: midParts,
-        nearBuilder: () => buildNearModularShell(bp, named),
+        nearBuilder: () => [...buildNearModularShell(bp, named), ...onOutside(fittings, bp)],
         interiorBuilder: (() => {
           let cached: ModularInteriorResult | null = null;
           return () => (cached ??= buildModularInterior(bp, x, z, 0));
@@ -1904,10 +2018,12 @@ export function buildOutdoorChunk(
     const flip = front === 'north' ? 2 : 0;
     const unflippedExtra: PropPart[] = [];
     if (!later && !outpost && !offworld && !old && !primitive && !solarpunk && !arcaneKit && !deck && !chunk.works) {
-      unflippedExtra.push(...buildingDrainageParts(w, d, style.floors * 3.1, !!pipes?.net?.sewage));
+      const wallTop = 0.3 + bp.storeys * bp.storeyH;
+      const dressed = isDressed(bp);
+      unflippedExtra.push(...buildingDrainageParts(w, d, wallTop, !!pipes?.net?.sewage, !dressed || bp.roof === 'flat'));
       const hasChimney = named ? kind === 'home' || ruined : style.floors <= 2 || !!ruined;
       const hasAc = !ruined && !old && !industrial && !steampunk && !!named && kind !== 'park' && kind !== 'quay';
-      const climate = buildingClimateParts(w, d, style.floors * 3.1, hasChimney, hasAc);
+      const climate = buildingClimateParts(w, d, wallTop, hasChimney && !dressed, hasAc);
       unflippedExtra.push(...climate.parts);
       if (climate.chimneyTop) {
         const signF = front === 'north' ? -1 : 1;
@@ -1919,13 +2035,18 @@ export function buildOutdoorChunk(
         });
       }
     }
-    if (old && !deck && named && kind === 'home') {
+    const smoke = chimneyTop(bp);
+    if (smoke) {
+      const turned = front === 'north' ? -1 : 1;
+      chimneys.push({ x: x + smoke.x * turned, y: smoke.y, z: z + smoke.z * turned, ...(named ? { placeId: named.placeId } : {}) });
+    } else if (old && !deck && named && kind === 'home') {
       const top = Math.max(4.5, ...built.map((p) => p.y + p.h));
       chimneys.push({ x: x - w * 0.2, y: top, z, placeId: named.placeId });
     }
-    const mid = unflippedExtra.length ? [...built, ...turnParts(unflippedExtra, flip)] : built;
+    const fittings = turnParts(unflippedExtra, flip);
+    const mid = fittings.length ? [...built, ...fittings] : built;
     clearPropsInside(x, z, w, d);
-    objects.push(makeModularObject(id, x, z, w, d, front, bp, mid, named));
+    objects.push(makeModularObject(id, x, z, w, d, front, bp, mid, named, fittings));
   };
   const standBuilding = (
     id: string,
@@ -1938,12 +2059,13 @@ export function buildOutdoorChunk(
     named?: { placeId: string; label: string },
     bp?: BuildingBlueprint,
   ) => {
-    const parts = turnParts(built, front === 'north' ? 2 : 0);
+    // A house with a plan has been turned to the street already.
     if (bp) {
       clearPropsInside(x, z, w, d);
-      objects.push(makeModularObject(id, x, z, w, d, front, bp, parts, named));
+      objects.push(makeModularObject(id, x, z, w, d, front, bp, built, named));
       return;
     }
+    const parts = turnParts(built, front === 'north' ? 2 : 0);
     objects.push({
       id,
       kind: 'building',
@@ -2025,7 +2147,17 @@ export function buildOutdoorChunk(
           front: pl.front,
           seed: chunk.seed,
         });
-        standBuilding(`${chunk.key}:barn:${pl.placeId}`, x - w * 0.3, z + d * 0.1, 12, 9, buildBarn(12, 9, chunk.seed), pl.front, undefined, barnBp);
+        standBuilding(
+          `${chunk.key}:barn:${pl.placeId}`,
+          x - w * 0.3,
+          z + d * 0.1,
+          12,
+          9,
+          turnParts(buildBarn(12, 9, chunk.seed), pl.front === 'north' ? 2 : 0),
+          pl.front,
+          undefined,
+          barnBp,
+        );
         put('hay-rick', x - w * 0.3, z + d * 0.39, 3.2, 3.2);
         put('cart', x - w * 0.09, z - d * 0.24, 1.6, 3, { turns: 1 });
         put('scarecrow', x + w * 0.42, z + d * 0.38, 0.7, 0.4);
@@ -2514,6 +2646,7 @@ export function buildOutdoorChunk(
           cx: chunk.cx,
           cy: chunk.cy,
           ...(aveName ? { aveName } : {}),
+          ...streetsOver(chunk),
           ...(chunk.kit ? { kitId: chunk.kit } : {}),
         })
       : null;
@@ -2522,6 +2655,7 @@ export function buildOutdoorChunk(
     ground.push(...piped.ground);
     if (piped.door) doors.push(piped.door);
   }
+  kept.push(...streetSigns(chunk, junctions, kept, doors));
   const gassed =
     gas?.net && chunk.curated && chunk.districtId
       ? streetGas(chunk.key, gas.net, chunk.districtId, runs, [...kept, ...strung], doors, gas.era)

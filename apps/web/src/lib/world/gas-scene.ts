@@ -26,9 +26,9 @@ export interface GasValveSpot {
   label: string;
 }
 
-export function gasObject(id: string, kind: GasKind, x: number, y: number, z: number, turns = 0, solid = true): OutdoorObject {
+export function gasObject(id: string, kind: GasKind, x: number, y: number, z: number, turns = 0, solid = true, old = false): OutdoorObject {
   const [w, d] = GAS_SIZES[kind];
-  const parts = turnParts(buildGasProp(kind, w, d), turns);
+  const parts = turnParts(buildGasProp(kind, w, d, old), turns);
   const swap = turns % 2 !== 0;
   return {
     id,
@@ -130,7 +130,7 @@ export function streetGas(
     const best = faces.reduce((a, c) => (c.d < a.d ? c : a));
     if (door && Math.hypot(best.mx - door.x, best.mz - door.z) < 0.85) continue;
     metered.add(b.id);
-    out.push(gasObject(`${key}:gas-meter:${b.id}`, 'gas-meter', best.mx, b.y, best.mz, best.turns, false));
+    out.push(gasObject(`${key}:gas-meter:${b.id}`, 'gas-meter', best.mx, b.y, best.mz, best.turns, false, era === 'coal-gas'));
     valves.push({
       id: b.placeId ?? district,
       kind: 'building',

@@ -1,4 +1,4 @@
-import { ball, box, cyl, mix, seededRandom, shade, type PropPart } from './prop-parts';
+import { asBoard, ball, box, cyl, mix, seededRandom, shade, type PropPart } from './prop-parts';
 import { creeper } from './ruined-props';
 
 // Buildings of a town after the end: the ones nobody has been near since, and the ones people have patched up and
@@ -146,7 +146,7 @@ export function buildWornBuilding(w: number, d: number, style: WornStyle, seed: 
   if (tended) parts.push(...[0.5, 1.5].map((y) => face(0, y, 1.0, 0.12, 0.16, TIN)), cyl(0.86, 1.75, d / 2 + 0.2, 0.15, 0.22, LIT, 0.9, true));
   else if (!named) parts.push(...boards(0, 0.4, d / 2 + 0.17, 1.4, 1.5, rnd, 0.45));
   parts.push(box(0, 0, d / 2 + 0.45, 1.8, 0.08, 0.9, '#a19b8f'));
-  if (named) parts.push(face(0, 2.78, Math.min(w - 0.6, 6), 0.62, 0.16, tended ? '#3d4a4c' : '#4b4843'));
+  if (named) parts.push(asBoard(face(0, 2.78, Math.min(w - 0.6, 6), 0.62, 0.16, tended ? '#3d4a4c' : '#4b4843')));
 
   if (!fallen) {
     if (style.pitched) {

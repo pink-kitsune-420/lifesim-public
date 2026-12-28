@@ -98,8 +98,9 @@ export function buildFutureBuilding(w: number, d: number, style: FutureStyle, se
   box(0, 0.2, d / 2 + 0.08, 0.9, 1.9, 0.16, '#9fd6ea', true);
   box(0, 0, d / 2 + 0.45, 2, 0.08, 0.9, '#8c97a3');
   if (named) {
-    // The name goes on this one: every view looks for it at this height.
+    // The name goes on this one.
     box(0, 2.78, d / 2 + 0.09, Math.min(w - 0.6, 6), 0.62, 0.18, '#1b2330');
+    parts[parts.length - 1]!.board = true;
     // A sign that hangs out over the pavement, to be seen from down the street.
     const y = 3.8;
     const h = Math.min(3.2, top - y - 0.3);

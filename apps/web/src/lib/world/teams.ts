@@ -2,6 +2,7 @@ import { animalShape, ANIMAL_SIZE, STILL, type AnimalPose, type AnimalShape, typ
 import { gaitOn, outOfBody, type AnimalSeen } from './animals-around';
 import { onDeckToWorld, worldToDeck, type Spot } from './decks';
 import { hashText } from './prop-parts';
+import { teamOf, type RideSpec, type RideState } from './vehicles';
 
 // Animals in harness. Whatever is pulled says what by, and everything else follows from where it is and how it moves:
 // the team turns before the cart does, steps as far as it goes, and stands when it stands.
@@ -37,6 +38,27 @@ const COATS = { horse: ['bay', 'chestnut', 'bay', 'grey', 'black', 'dun'], cow: 
 export const teamCoat = (body: Team['body'], id: string): string => COATS[body][hashText(id) % COATS[body].length]!;
 /** From the middle of what is pulled to the front of the team. */
 export const teamReach = (team: Team): number => team.pin.z + Math.max(...team.at.map((p) => p.z)) + ANIMAL_SIZE[team.body].d * 0.4;
+
+/**
+ * Spots along the middle of a vehicle from its tail to its nose, or to the front of the team that pulls it: together the
+ * whole of what somebody drives. Of something very long only what is around the middle.
+ */
+export function alongRide(ride: {
+  spec: Pick<RideSpec, 'd' | 'team' | 'deck'>;
+  state: Pick<RideState, 'x' | 'z' | 'yawRad'>;
+}): { x: number; z: number }[] {
+  const { x, z, yawRad } = ride.state;
+  const team = teamOf(ride.spec);
+  const [back, ahead] = [-ride.spec.d / 2, Math.max(ride.spec.d / 2, team ? teamReach(team) : 0)].map((v) => Math.max(-9, Math.min(9, v))) as [
+    number,
+    number,
+  ];
+  const n = Math.max(1, Math.ceil((ahead - back) / 1.5));
+  return Array.from({ length: n + 1 }, (_, i) => {
+    const at = back + ((ahead - back) * i) / n;
+    return { x: x + Math.sin(yawRad) * at, z: z + Math.cos(yawRad) * at };
+  });
+}
 
 /** The furthest a team swings round ahead of what it pulls. */
 const SWING = 0.55;

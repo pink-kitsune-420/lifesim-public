@@ -24,6 +24,10 @@ export { buildDoorLeafParts, propEraForKit, type PropEra };
  * middle of the footprint on the floor.
  */
 
+/** What a wall, a roof or paving is made of: see `finish-3d.ts`. */
+export type WallFinish =
+  'brick' | 'ashlar' | 'rubble' | 'plaster' | 'boards' | 'tiles' | 'slate' | 'thatch' | 'setts' | 'flags' | 'asphalt' | 'seamed' | 'earth';
+
 export interface PropPart {
   /**
    * gable is a pitched roof with its ridge along x; poly is a flat patch of ground; rock is an outline drawn up into a
@@ -74,6 +78,14 @@ export interface PropPart {
   laid?: [number, number, number];
   /** Optional Y-axis rotation in radians around (x, z) for box parts (tangent ring walls, stadium wedges, spiral treads). */
   yaw?: number;
+  /** What it is made of, where that shows. */
+  finish?: WallFinish;
+  /** Lies flat on an outside wall, a few centimetres thick: only its outer face is worth drawing. For houses further off. */
+  flush?: true;
+  /** The board or plate a building's name is written on. */
+  board?: true;
+  /** A board that hangs out over the pavement, with a picture on both sides. */
+  hangs?: true;
   /** Translucent window glass so players can see straight inside furnished buildings. */
   glass?: true;
   /** A window somebody may have a light on behind: its own number, see `window-light.ts`. */
@@ -284,6 +296,10 @@ export const box = (x: number, y: number, z: number, w: number, h: number, d: nu
   c,
   ...(glow ? { glow } : {}),
 });
+/** Marks the board a building's name is written on. */
+export const asBoard = (p: PropPart): PropPart => ({ ...p, board: true });
+/** The board of a building with a name, whatever built it. */
+export const boardOf = (parts: readonly PropPart[]): PropPart | undefined => parts.find((p) => p.board);
 export const cyl = (x: number, y: number, z: number, dia: number, h: number, c: string, taper = 1, glow?: boolean): PropPart => ({
   s: 'cyl',
   x,
@@ -875,10 +891,11 @@ export function buildProp(kind: PropKind, w: number, d: number, colors: PropColo
       return bush(rnd, w);
     case 'street-lamp':
       return [
-        cyl(0, 0, 0, 0.26, 0.3, DARK),
-        cyl(0, 0.3, 0, 0.1, 3.4, DARK, 0.7),
-        box(0, 3.66, 0.3, 0.07, 0.07, 0.7, DARK),
-        box(0, 3.56, 0.58, 0.26, 0.11, 0.36, '#ffe7ae', true),
+        cyl(0, 0, 0, 0.24, 0.7, DARK, 0.8),
+        cyl(0, 0.7, 0, 0.13, 4.1, DARK, 0.6),
+        box(0, 4.74, 0.4, 0.07, 0.07, 0.92, DARK),
+        box(0, 4.7, 0.78, 0.26, 0.1, 0.5, DARK),
+        box(0, 4.64, 0.78, 0.2, 0.07, 0.4, '#ffe7ae', true),
       ];
     case 'bench':
       return [
@@ -920,7 +937,7 @@ export function buildProp(kind: PropKind, w: number, d: number, colors: PropColo
       ];
     }
     case 'signpost':
-      return [cyl(0, 0, 0, 0.12, 2.1, woodDark), box(0, 1.5, 0.06, w, 0.4, 0.05, wood), box(0, 1.66, 0.09, w * 0.7, 0.05, 0.01, trim)];
+      return [cyl(0, 0, 0, 0.12, 2.1, woodDark), { ...box(0, 1.5, 0.06, w, 0.4, 0.05, wood), finish: 'boards' as const }];
     case 'notice-board':
       return [
         cyl(-w * 0.42, 0, 0, 0.09, 2.05, woodDark),

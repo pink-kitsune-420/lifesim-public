@@ -55,7 +55,8 @@ const cyl = (x: number, y: number, z: number, w: number, h: number, c: string, t
 });
 const bar = (...a: Parameters<typeof limb>): PropPart => ({ ...limb(...a), line: true });
 
-export function buildGasProp(kind: GasKind, w: number, d: number): PropPart[] {
+/** `old`: from the days of coal gas, when a meter hung in an iron case. */
+export function buildGasProp(kind: GasKind, w: number, d: number, old = false): PropPart[] {
   switch (kind) {
     case 'gas-holder': {
       // Towering telescoping iron gasometer bell inside a multi-tier cast-iron guide frame.
@@ -137,6 +138,14 @@ export function buildGasProp(kind: GasKind, w: number, d: number): PropPart[] {
     case 'gas-valve':
       return [box(0, 0, 0, w, 0.05, d, '#5b5e63'), box(0, 0.04, 0, w * 0.72, 0.04, d * 0.72, GAS_COVER), cyl(0, 0.08, 0, 0.08, 0.03, IRON_DARK)];
     case 'gas-meter':
+      if (old)
+        return [
+          cyl(-0.14, 0, 0, 0.055, 0.6, IRON_DARK),
+          box(0, 0.55, 0, 0.38, 0.5, 0.2, IRON),
+          box(0, 1.05, 0.01, 0.44, 0.05, 0.25, IRON_DARK),
+          box(0, 0.86, 0.105, 0.2, 0.1, 0.02, '#d8cfb4'),
+          cyl(0.12, 1.08, 0, 0.055, 0.3, IRON_DARK),
+        ];
       return [
         // Vertical riser pipe from earth, brass/red quarter-turn shutoff cock, regulator dome, cast-aluminum dual-dial meter.
         cyl(-0.14, 0, 0, 0.055, 0.92, STEEL),

@@ -171,7 +171,10 @@ export function decomposeCutawayLayers(
         pushWall(lv, 'radial', p, hl.volumeId, oct);
       } else {
         let side: WallSide = 'other';
-        if (p.z < -o.d / 2 + 0.65) side = 'n';
+        // A piece at a corner belongs to the wall it runs along: otherwise that wall seems to end before the corner.
+        if (p.d > p.w && p.x < -o.w / 2 + 0.65) side = 'w';
+        else if (p.d > p.w && p.x > o.w / 2 - 0.65) side = 'e';
+        else if (p.z < -o.d / 2 + 0.65) side = 'n';
         else if (p.z > o.d / 2 - 0.65) side = 's';
         else if (p.x < -o.w / 2 + 0.65) side = 'w';
         else if (p.x > o.w / 2 - 0.65) side = 'e';

@@ -15,7 +15,7 @@ import {
 import { Game, loadMods } from '@lifesim/engine';
 import { paintOrder } from '../src/components/world/prop-paint-2d';
 import { CHUNK_METRES, OpenWorld, buildOutdoorChunk, samplePath } from '../src/lib/world/open-world';
-import { DEFAULT_PROP_COLORS, buildProp } from '../src/lib/world/prop-parts';
+import { DEFAULT_PROP_COLORS, boardOf, buildProp } from '../src/lib/world/prop-parts';
 import { RIDES, availableRides, stepRide, tripOptions, type RideState } from '../src/lib/world/vehicles';
 import { signSpot } from '../src/lib/world/street-scene';
 import { WorldController, streetPosition } from '../src/lib/world/world-controller';
@@ -68,10 +68,10 @@ describe('a world of the future', () => {
   it('has towers with their names on, and nothing with wheels', () => {
     const buildings = built.flatMap((c) => c.objects.filter((o) => o.kind === 'building'));
     expect(buildings.length).toBeGreaterThan(20);
-    // Every view writes the name on the board at this height.
+    // Every view writes the name on the one board that is marked for it.
     for (const b of buildings.filter((o) => o.label))
       expect(
-        b.parts.filter((p) => p.y === 2.78),
+        b.parts.filter((p) => p.board),
         b.label,
       ).toHaveLength(1);
     expect(buildings.every((b) => b.parts.some((p) => p.glow))).toBe(true);
@@ -85,7 +85,7 @@ describe('a world of the future', () => {
     for (const [name, g] of games)
       for (const c of worldMapChunkDb.curatedChunks(g.world))
         for (const o of new OpenWorld(g.world).chunk(c.cx, c.cy).objects.filter((q) => q.kind === 'building' && q.label)) {
-          const board = o.parts.find((p) => p.y === 2.78)!;
+          const board = boardOf(o.parts)!;
           const side = board.z < 0 ? -1 : 1;
           const at = signSpot(o, side);
           // Nothing of the building between the name and whoever reads it.

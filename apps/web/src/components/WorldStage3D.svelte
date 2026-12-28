@@ -97,6 +97,7 @@
   import { Forerunners, shadersReady } from '../lib/world/shaders-ready';
   import { StreetMovers3D, teamsWithLand, withLand } from '../lib/world/street-movers-3d';
   import { Animals3D, type AnimalView } from '../lib/world/animals-3d';
+  import { alongRide } from '../lib/world/teams';
   import { HIP_HEIGHT } from '../lib/world/vehicles';
   import type { Perch } from '../lib/world/perches';
   import { groundPose } from '../lib/world/ground-pose';
@@ -2280,10 +2281,12 @@
           styleDirty = true;
         }
         const tRev0 = perfProfiler.begin('3d.reveal');
+        const driven = worldCtrl.getRide();
         if (
           streetScene.revealPlayer(camRes.activeCamera.position, tmpVecB.set(hub.x, hub.y + (focus ? 0.2 : 1), hub.z), {
             cutaway: !camRes.isFirstPerson,
             occlude: !camRes.isFirstPerson && cameraMode !== 'third-person',
+            along: driven ? alongRide(driven) : [],
           })
         ) {
           styleDirty = true;

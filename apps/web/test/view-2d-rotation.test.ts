@@ -6,7 +6,7 @@ import { paintOrder } from '../src/components/world/prop-paint-2d';
 import { splitHeading } from '../src/components/world/view-2d';
 import { splitHouseCut } from '../src/lib/world/house-parts';
 import { buildModularInterior, buildNearModularShell } from '../src/lib/world/modular-building';
-import { turnParts } from '../src/lib/world/prop-parts';
+import { boardOf, turnParts } from '../src/lib/world/prop-parts';
 
 function makeHomeBlueprint(front: 'south' | 'north' = 'south') {
   return blueprintFor({
@@ -71,7 +71,7 @@ describe('Wave 2.6 — 2D 360-degree rotation cutaway & depth-sorting invariants
       const stairParts = rawShell.filter((p) => p.houseLayer?.role === 'stair');
       expect(stairParts.length).toBeGreaterThanOrEqual(10);
 
-      const signboard = rawShell.find((p) => Math.abs(p.y - 2.78) < 0.01 && Math.abs(p.h - 0.62) < 0.01);
+      const signboard = boardOf(rawShell);
       const awnings = rawShell.filter((p) => Math.abs(p.y - 2.55) < 0.01);
       expect(signboard, 'signboard missing').toBeDefined();
       expect(signboard?.houseLayer?.facadeOnly).toBe(true);

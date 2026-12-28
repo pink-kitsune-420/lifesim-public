@@ -19,26 +19,27 @@ import {
 } from '@lifesim/bundled';
 import type { PlacedProp } from './scene-plan';
 import type { ActivityStation } from './activity-stations';
-import {
-  buildArcaneBuilding,
-  buildIndustrialBuilding,
-  buildPrimitiveHut,
-  buildSolarpunkBuilding,
-  primitiveHearthAccents,
-  primitiveRidgePoles,
-} from './era-buildings';
+import { buildPrimitiveHut, primitiveHearthAccents, primitiveRidgePoles } from './era-buildings';
 import { buildFutureBuilding, FUTURE_PLACES, FUTURE_SHOP } from './future-buildings';
 import type { HouseRoomZone } from './house-furnish';
-import { palletRackParts } from './industry-props';
 import {
-  buildBarn,
-  buildMedievalHouse,
-  buildMedievalPlace,
-  castleMerlonRing,
-  chapelBelltowerAccents,
-  smithyForgeAccents,
-  windmillSailParts,
-} from './medieval-buildings';
+  awningParts,
+  farParts,
+  doorColour,
+  farGlass,
+  frameColour,
+  frontParts,
+  glassHeight,
+  isDressed,
+  nameBoard,
+  plinthLook,
+  roofParts,
+  sillOf,
+  wallLook,
+  type WallLook,
+} from './house-fronts';
+import { palletRackParts } from './industry-props';
+import { castleMerlonRing, chapelBelltowerAccents, smithyForgeAccents, windmillSailParts } from './medieval-buildings';
 import {
   ball,
   box,
@@ -100,7 +101,9 @@ function blendHex(a: string, b: string, t: number): string {
 
 /** Shared recessed-window glass tone matching what shows through `near`'s translucent panes into warm interiors. */
 function midWindowTone(bp: BuildingBlueprint): string {
-  return blendHex(interiorWallToneForKit(bp.kit), GLASS_TINT, 0.48);
+  return isDressed(bp)
+    ? blendHex(shade(interiorWallToneForKit(bp.kit), -0.3), GLASS_TINT, 0.3)
+    : blendHex(interiorWallToneForKit(bp.kit), GLASS_TINT, 0.48);
 }
 
 /** Gives every window its own number, so that its light can go on and off by the clock. */
@@ -181,6 +184,7 @@ function farHull(bp: BuildingBlueprint): PropPart[] {
   const out: PropPart[] = [];
   const vols = bp.massing.volumes;
 
+  if (isDressed(bp)) return turnParts(farParts(bp, midWindowTone(bp)), bp.front === 'north' ? 2 : 0);
   if (!isComposableArchetype(bp) || vols.length === 0) {
     const { w, d } = bp.footprint;
     const totalH = bp.storeys * fH;
@@ -259,100 +263,37 @@ function farHull(bp: BuildingBlueprint): PropPart[] {
   return turnParts(out, bp.front === 'north' ? 2 : 0);
 }
 
-/** Era-authentic modern facade builder aligned 1:1 with `buildNearModularShell` plinth, roof height, and openings. */
-export function buildModernFacadeParts(bp: BuildingBlueprint, named: boolean): PropPart[] {
+/** The same house as the near shell from further off: solid walls with the glass laid on them, in the same dress. */
+export function buildDressedMid(bp: BuildingBlueprint, named: boolean): PropPart[] {
   const { w, d } = bp.footprint;
-  const floorH = bp.storeyH;
-  const h = bp.storeys * floorH;
-  const roofY = PLINTH_H + h;
-  const wall = bp.wallColor;
-  const trim = bp.trimColor;
-  const stair = modularStairSpec(bp);
-  const paneC = midWindowTone(bp);
-  const parts: PropPart[] = [box(0, 0, 0, w + 0.08, PLINTH_H, d + 0.08, bp.stylePack.plinthColor), box(0, PLINTH_H, 0, w, h, d, wall)];
-  const band = (y: number, bh: number, out: number, c: string) => {
-    for (const side of [1, -1]) parts.push(box(0, y, side * (d / 2 + out / 2), w + out * 2, bh, out, c));
-    for (const side of [1, -1]) parts.push(box(side * (w / 2 + out / 2), y, 0, out, bh, d, c));
-  };
-  for (let f = 1; f < bp.storeys; f++) {
-    band(PLINTH_H + f * floorH - 0.07, 0.12, 0.04, shade(wall, 0.14));
+  const fH = bp.storeyH;
+  const foot = plinthLook(bp);
+  const walls = (y: number, h: number, look: WallLook, grow = 0): PropPart => ({
+    ...box(0, y, 0, w + grow, h, d + grow, look.colour),
+    ...(look.finish ? { finish: look.finish } : {}),
+  });
+  const parts: PropPart[] = [walls(0, PLINTH_H, foot, 0.08)];
+  // Storeys made of the same stuff are one box.
+  for (let lv = 0, from = 0; lv < bp.storeys; lv++) {
+    const [here, next] = [wallLook(bp, lv), lv + 1 < bp.storeys ? wallLook(bp, lv + 1) : null];
+    if (next && next.colour === here.colour && next.finish === here.finish) continue;
+    parts.push(walls(PLINTH_H + from * fH, (lv + 1 - from) * fH, here));
+    from = lv + 1;
   }
-  const winBandC = paneC;
-  void winBandC;
-  const face = (x: number, y: number, ww: number, hh: number, out: number, c: string, glow = false): PropPart =>
-    box(x, y, d / 2 + out / 2, ww, hh, out, c, glow || undefined);
-  const putOpening = (op: BlueprintOpening) => {
-    if (op.side === 'w' && stair && op.kind === 'window') {
-      const oa = op.offset - op.w / 2;
-      const ob = op.offset + op.w / 2;
-      if (ob >= stair.endZ - 0.25 && oa <= stair.startZ + 0.25) return;
-    }
-    if (op.side === 'n' && op.storey === 0 && d <= 8.5 && op.kind === 'window') return;
-    const y0 = PLINTH_H + op.storey * floorH;
-    const flat = op.side === 'n' || op.side === 's';
-    const sign = op.side === 's' || op.side === 'e' ? 1 : -1;
-    const spanCoord = (flat ? d / 2 : w / 2) * sign;
-    const emit = (u: number, v: number, len: number, bh: number, out: number, c: string, glow = false) => {
-      const coord = spanCoord + sign * (out / 2);
-      parts.push(flat ? box(u, y0 + v, coord, len, bh, out, c, glow || undefined) : box(coord, y0 + v, u, out, bh, len, c, glow || undefined));
-    };
-    if (op.kind === 'door' || op.kind === 'wide-door') {
-      const dh = Math.min(op.h, floorH - 0.16);
-      const doorOut = 0.08;
-      const glassOut = 0.025;
-      emit(op.offset, 0.02, op.w, dh - 0.02, doorOut, named ? '#8a4b34' : shade(wall, -0.45));
-      const gw = Math.min(0.66, op.w * 0.6);
-      const gh = Math.min(0.75, dh * 0.35);
-      const glassCoord = spanCoord + sign * (doorOut + glassOut / 2);
-      parts.push(
-        flat
-          ? box(op.offset, y0 + Math.min(1.2, dh * 0.55), glassCoord, gw, gh, glassOut, paneC)
-          : box(glassCoord, y0 + Math.min(1.2, dh * 0.55), op.offset, glassOut, gh, gw, paneC),
-      );
-      if (op.storey === 0 && op.side === 's') {
-        parts.push(box(op.offset, 0, d / 2 + 0.22, op.w + 0.5, PLINTH_H - 0.08, 0.44, '#b9b2a6'));
-      }
-      return;
-    }
-    const sill = op.kind === 'shopfront' ? 0.38 : 0.9;
-    const wh = Math.min(op.h, floorH - sill - 0.18);
-    // Single recessed frame slab behind pane (pane sits slightly in front with zero overlap so painter's sort stays acyclic!).
-    const frameOut = 0.04;
-    const paneOut = 0.03;
-    emit(op.offset, sill - 0.04, op.w + 0.12, wh + 0.1, frameOut, trim);
-    const paneCoord = spanCoord + sign * (frameOut + paneOut / 2);
-    parts.push(
-      flat ? box(op.offset, y0 + sill, paneCoord, op.w, wh, paneOut, paneC) : box(paneCoord, y0 + sill, op.offset, paneOut, wh, op.w, paneC),
-    );
-    if (op.kind === 'shopfront' && op.side === 's' && op.storey === 0) {
-      emit(op.offset, sill + wh + 0.08, op.w, 0.08, 0.14, bp.stylePack.glowColor, true);
-    }
-  };
-  for (const op of bp.doors) putOpening(op);
-  for (const op of bp.windows) putOpening(op);
-  if (bp.hasAwning) {
-    const n = Math.max(4, Math.round(w / 0.9));
-    for (let i = 0; i < n; i++) {
-      parts.push(box(-w / 2 + (i + 0.5) * (w / n), 2.55, d / 2 + 0.55, w / n, 0.14, 1.1, i % 2 ? '#fbf3e2' : bp.accentColor));
-    }
+  const tone = midWindowTone(bp);
+  const shows = opensWall(bp, modularStairSpec(bp));
+  for (const op of bp.windows) if (shows(op)) parts.push(...farGlass(bp, op, tone));
+  for (const op of bp.doors) {
+    const dh = Math.min(op.h, fH - 0.16);
+    const out = op.side === 's' ? 1 : -1;
+    parts.push(box(op.offset, PLINTH_H, out * (d / 2 + 0.03), op.w, dh, 0.06, doorColour(bp)));
+    if (op.side === 's') parts.push(box(op.offset, 0, d / 2 + 0.22, op.w + 0.5, PLINTH_H - 0.08, 0.44, '#b9b2a6'));
   }
-  if (named) parts.push(face(0, 2.78, Math.min(w - 0.6, 5.8), 0.62, 0.16, shade(trim, -0.45)));
-  if (bp.roof === 'gable') {
-    parts.push({ s: 'gable', x: 0, y: roofY, z: 0, w: w + 0.5, h: Math.min(2.8, d * 0.32), d: d + 0.7, c: bp.roofColor });
-  } else if (bp.roof === 'sawtooth') {
-    parts.push(box(0, roofY, 0, w + 0.24, 0.28, d + 0.24, trim));
-    const baysR = Math.max(2, Math.round(w / 3.4));
-    for (let i = 0; i < baysR; i++) {
-      const rx = -w / 2 + ((i + 0.5) * w) / baysR;
-      parts.push({ s: 'gable', x: rx, y: roofY + 0.28, z: 0, w: w / baysR - 0.12, h: 1.35, d: d - 0.2, c: bp.roofColor, across: true });
-    }
-  } else {
-    parts.push(box(0, roofY, 0, w + 0.22, 0.26, d + 0.22, trim), box(0, roofY + 0.26, 0, w - 0.1, 0.06, d - 0.1, bp.roofColor));
-    parts.push(box(-w * 0.24, roofY + 0.32, -d * 0.16, 1.4, 0.85, 1.1, '#9aa5ad'));
-  }
-  if (bp.hasChimney) {
-    parts.push(box(w * 0.3, roofY + 0.3, -d * 0.16, 0.75, 2.2, 0.75, shade(wall, -0.3)));
-  }
+  parts.push(...frontParts(bp, 'mid', shows));
+  if (bp.hasAwning) parts.push(...awningParts(bp));
+  if (named) parts.push(...nameBoard(bp));
+  parts.push(...roofParts(bp, 'mid', tone));
+  if (bp.hasSmokestack) parts.push(cyl(w * 0.34, PLINTH_H + bp.storeys * fH, -d * 0.24, 0.72, 4.6, bp.trimColor, 0.72));
   return parts;
 }
 
@@ -498,7 +439,7 @@ function buildComposableMidParts(bp: BuildingBlueprint, named: boolean): PropPar
       },
       bp.footprint.d / 2 + 0.08,
     );
-    out.push(box(0, 2.78, maxFrontZ + 0.08, signW, 0.56, 0.12, shade(bp.trimColor, -0.35)));
+    out.push({ ...box(0, 2.78, maxFrontZ + 0.08, signW, 0.56, 0.12, shade(bp.trimColor, -0.35)), board: true });
   }
   if (bp.stylePack.hasNeon) {
     const first = bp.massing.volumes.find((v) => !v.isVoid && v.kind !== 'courtyard') ?? bp.massing.volumes[0]!;
@@ -525,31 +466,14 @@ function midFacade(bp: BuildingBlueprint, opts?: MidFacadeOptions): PropPart[] {
   const named = !!opts?.named;
   const land = opts?.land ?? undefined;
   let built: PropPart[];
-  if (isComposableArchetype(bp)) {
-    built = buildComposableMidParts(bp, named);
+  if (isComposableArchetype(bp) || isDressed(bp)) {
+    built = isDressed(bp) ? buildDressedMid(bp, named) : buildComposableMidParts(bp, named);
     if (opts?.extraShell?.length) built.push(...opts.extraShell);
     return turnParts(built, bp.front === 'north' ? 2 : 0);
   }
   switch (bp.kit) {
     case 'primitive':
       built = buildPrimitiveHut(w, d, bp.seed, named);
-      break;
-    case 'medieval':
-      if (bp.category === 'barn') built = buildBarn(w, d, bp.seed);
-      else if (bp.category === 'infill') built = buildMedievalHouse(w, d, bp.storeys, bp.seed);
-      else built = buildMedievalPlace(bp.placeKind, w, d, bp.seed);
-      break;
-    case 'industrial':
-      built = buildIndustrialBuilding(w, d, bp.storeys, bp.seed, 'industrial', named);
-      break;
-    case 'steampunk':
-      built = buildIndustrialBuilding(w, d, bp.storeys, bp.seed, 'steampunk', named);
-      break;
-    case 'solarpunk':
-      built = buildSolarpunkBuilding(w, d, bp.storeys, bp.seed, named);
-      break;
-    case 'arcane':
-      built = buildArcaneBuilding(w, d, bp.storeys, bp.seed, named);
       break;
     case 'sci-fi':
     case 'station': {
@@ -593,18 +517,33 @@ function midFacade(bp: BuildingBlueprint, opts?: MidFacadeOptions): PropPart[] {
             : buildGrownHouse(w, d, Math.min(2, bp.storeys), seededRandom(bp.seed), named, bp.hasShopfront, land);
       break;
     default:
-      built = buildModernFacadeParts(bp, named);
+      built = buildDressedMid(bp, named);
       break;
   }
   // Ensure work buildings & named venues carry a clear era-matched roof/sign accent.
-  if (named && !built.some((p) => p.y === 2.78)) {
-    built.push(box(0, 2.78, d / 2 + 0.16, Math.min(w - 0.8, 5.2), 0.56, 0.12, shade(bp.trimColor, -0.35)));
+  if (named && !built.some((p) => p.board)) {
+    built.push({ ...box(0, 2.78, d / 2 + 0.16, Math.min(w - 0.8, 5.2), 0.56, 0.12, shade(bp.trimColor, -0.35)), board: true });
   }
   if (bp.hasSmokestack && bp.kit === 'modern' && bp.category === 'industry') {
     built.push(cyl(w * 0.34, bp.storeys * bp.storeyH, -d * 0.25, 0.65, 4.4, bp.trimColor, 0.72));
   }
   if (opts?.extraShell?.length) built.push(...opts.extraShell);
   return turnParts(built, bp.front === 'north' ? 2 : 0);
+}
+
+/** The windows a wall really has: none behind the stairs, and none at the back of a shallow house, where the street would show through. */
+function opensWall(bp: BuildingBlueprint, stair: ReturnType<typeof modularStairSpec>) {
+  return (o: BlueprintOpening): boolean => {
+    if (o.kind !== 'window') return true;
+    if (o.side === 'w' && stair && o.offset + o.w / 2 >= stair.endZ - 0.25 && o.offset - o.w / 2 <= stair.startZ + 0.25) return false;
+    return !(o.side === 'n' && o.storey === 0 && bp.footprint.d <= 8.5);
+  };
+}
+
+/** The board for a name on buildings that aren't dressed by `frontParts`. */
+function plainBoard(bp: BuildingBlueprint): PropPart[] {
+  const { w, d } = bp.footprint;
+  return [{ ...box(0, 2.78, d / 2 + 0.08, Math.min(w - 0.6, 5.8), 0.62, 0.16, shade(bp.trimColor, -0.45)), board: true }];
 }
 
 /** Build one exterior wall segment split cleanly around its real door & window openings. */
@@ -614,21 +553,25 @@ function buildSplitWall(
   fixedCoord: number,
   y0: number,
   h: number,
-  wallColor: string,
+  look: WallLook,
   trimColor: string,
   glowColor: string,
   openings: readonly BlueprintOpening[],
   storey: number,
   levelLayer: NonNullable<PropPart['houseLayer']>,
+  /** Its fronts are dressed by `frontParts`: here only what is in the wall. */
+  dressed: boolean,
 ): PropPart[] {
   const flat = side === 'n' || side === 's';
   const sign = side === 's' || side === 'e' ? 1 : -1;
   const out: PropPart[] = [];
+  const wallColor = look.colour;
   const wallBox = (u: number, v: number, len: number, bh: number, thick: number, c: string, glow?: boolean, glass?: boolean): PropPart => {
     const p: PropPart = flat
       ? box(u, y0 + v, fixedCoord, len, bh, thick, c, glow || undefined)
       : box(fixedCoord, y0 + v, u, thick, bh, len, c, glow || undefined);
     if (glass) p.glass = true;
+    if (c === wallColor && look.finish) p.finish = look.finish;
     p.houseLayer = levelLayer;
     return p;
   };
@@ -642,21 +585,30 @@ function buildSplitWall(
       const dh = Math.min(op.h, h - 0.16);
       out.push(wallBox(op.offset, dh, b - a, Math.max(0.1, h - dh), WALL_T, wallColor));
       // Door jambs & lintel (leaf omitted on primary front door so interior is visibly open/walkable on cutaway).
-      out.push(wallBox(a - 0.03, 0, 0.07, dh, WALL_T + 0.06, trimColor));
-      out.push(wallBox(b + 0.03, 0, 0.07, dh, WALL_T + 0.06, trimColor));
-      out.push(wallBox(op.offset, dh, b - a + 0.14, 0.08, WALL_T + 0.07, trimColor));
+      const proud = dressed ? 0.02 : 0.06;
+      out.push(wallBox(a - 0.03, 0, 0.07, dh, WALL_T + proud, trimColor));
+      out.push(wallBox(b + 0.03, 0, 0.07, dh, WALL_T + proud, trimColor));
+      out.push(wallBox(op.offset, dh, b - a + 0.14, 0.08, WALL_T + proud + 0.01, trimColor));
       if (storey === 0 && side === 's') {
         const step = box(op.offset, 0, fixedCoord + WALL_T / 2 + 0.22, b - a + 0.5, PLINTH_H - 0.08, 0.44, '#b9b2a6');
         step.houseLayer = { level: 0, role: 'base' };
         out.push(step);
       }
     } else {
-      const sill = op.kind === 'shopfront' ? 0.38 : 0.9;
-      const wh = Math.min(op.h, h - sill - 0.18);
+      const sill = sillOf(op);
+      const wh = glassHeight(op, h);
       out.push(wallBox(op.offset, 0, b - a, sill, WALL_T, wallColor));
       out.push(wallBox(op.offset, sill + wh, b - a, Math.max(0.1, h - sill - wh), WALL_T, wallColor));
       // Translucent clear glass pane so furnished interior shows straight through!
       out.push(wallBox(op.offset, sill, b - a, wh, 0.045, GLASS_TINT, false, true));
+      if (dressed) {
+        // The frame sits in the wall, with the wall's own thickness showing round it.
+        out.push(wallBox(op.offset, sill, b - a, 0.06, 0.1, trimColor), wallBox(op.offset, sill + wh - 0.06, b - a, 0.06, 0.1, trimColor));
+        out.push(wallBox(a + 0.03, sill, 0.06, wh, 0.1, trimColor), wallBox(b - 0.03, sill, 0.06, wh, 0.1, trimColor));
+        if (side !== 's' && b - a > 0.7) out.push(wallBox(op.offset, sill, 0.05, wh, 0.08, trimColor));
+        cursor = Math.max(cursor, b);
+        continue;
+      }
       out.push(wallBox(op.offset, sill - 0.04, b - a + 0.12, 0.07, WALL_T + 0.08, trimColor));
       out.push(wallBox(op.offset, sill + wh, b - a + 0.12, 0.06, WALL_T + 0.06, trimColor));
       // Subtle exterior mullion bar for architectural detail
@@ -1168,7 +1120,7 @@ function buildComposableNearShell(bp: BuildingBlueprint, named?: { placeId: stri
       const hd = pyaw ? (p.d * Math.abs(Math.cos(pyaw)) + p.w * Math.abs(Math.sin(pyaw))) * 0.5 : p.d * 0.5;
       return Math.max(mz, p.z + hd);
     }, bp.footprint.d / 2);
-    const sign = box(0, 2.78, maxFrontZ + 0.08, signW, 0.62, 0.16, shade(bp.trimColor, -0.45));
+    const sign: PropPart = { ...box(0, 2.78, maxFrontZ + 0.08, signW, 0.62, 0.16, shade(bp.trimColor, -0.45)), board: true };
     sign.houseLayer = { level: 0, role: 'wall', ext: true, facadeOnly: true };
     parts.push(sign);
   }
@@ -1209,12 +1161,15 @@ function nearModularShell(bp: BuildingBlueprint, named?: { placeId: string; labe
 
   // Ground plinth (strictly beneath level-0 slab 0.22..0.30 so plinth and floor slab never overlap)
   tag(parts, { level: 0, role: 'base' });
-  const plinth = box(0, 0, 0, w + 0.08, PLINTH_H - 0.08, d + 0.08, bp.stylePack.plinthColor);
+  const foot = plinthLook(bp);
+  const plinth: PropPart = { ...box(0, 0, 0, w + 0.08, PLINTH_H - 0.08, d + 0.08, foot.colour), ...(foot.finish ? { finish: foot.finish } : {}) };
   plinth.houseLayer = { level: 0, role: 'base' };
   parts.push(plinth);
 
   const floorTone = floorToneForKit(bp.kit);
   const innerWallColor = shade(bp.wallColor, 0.12);
+  const dressed = isDressed(bp);
+  const shows = opensWall(bp, stair);
 
   for (let lv = 0; lv < bp.storeys; lv++) {
     const y0 = PLINTH_H + lv * fH;
@@ -1266,25 +1221,25 @@ function nearModularShell(bp: BuildingBlueprint, named?: { placeId: string; labe
 
     // 4 exterior walls split around real openings (skip west-wall windows overlapping the stair flight,
     // and avoid opposite rear ground-floor windows on shallow buildings so street sightlines hit warm interior walls).
-    const openingsOn = (s: 'n' | 's' | 'e' | 'w') =>
-      [...bp.doors, ...bp.windows].filter((o) => {
-        if (o.storey !== lv || o.side !== s) return false;
-        if (s === 'w' && stair && o.kind === 'window') {
-          const oa = o.offset - o.w / 2;
-          const ob = o.offset + o.w / 2;
-          if (ob >= stair.endZ - 0.25 && oa <= stair.startZ + 0.25) return false;
+    const openingsOn = (s: 'n' | 's' | 'e' | 'w') => [...bp.doors, ...bp.windows].filter((o) => o.storey === lv && o.side === s && shows(o));
+    const look = wallLook(bp, lv);
+    const trim = dressed ? frameColour(bp) : bp.trimColor;
+    for (const [s, span, at] of [
+      ['s', w, d / 2 - WALL_T / 2],
+      ['n', w, -d / 2 + WALL_T / 2],
+      ['e', d, w / 2 - WALL_T / 2],
+      ['w', d, -w / 2 + WALL_T / 2],
+    ] as const)
+      parts.push(...buildSplitWall(s, span, at, y0, fH, look, trim, bp.stylePack.glowColor, openingsOn(s), lv, wallLayer, dressed));
+    if (bp.kit === 'modern')
+      // Closes the corner where two walls meet, also when the house is cut open.
+      for (const sx of [-1, 1])
+        for (const sz of [-1, 1]) {
+          const post = box(sx * (w / 2 - 0.12), y0, sz * (d / 2 - 0.12), 0.26, fH, 0.26, look.colour);
+          if (look.finish) post.finish = look.finish;
+          post.houseLayer = wallLayer;
+          parts.push(post);
         }
-        if (s === 'n' && lv === 0 && d <= 8.5 && o.kind === 'window') {
-          return false;
-        }
-        return true;
-      });
-    parts.push(
-      ...buildSplitWall('s', w, d / 2 - WALL_T / 2, y0, fH, bp.wallColor, bp.trimColor, bp.stylePack.glowColor, openingsOn('s'), lv, wallLayer),
-      ...buildSplitWall('n', w, -d / 2 + WALL_T / 2, y0, fH, bp.wallColor, bp.trimColor, bp.stylePack.glowColor, openingsOn('n'), lv, wallLayer),
-      ...buildSplitWall('e', d, w / 2 - WALL_T / 2, y0, fH, bp.wallColor, bp.trimColor, bp.stylePack.glowColor, openingsOn('e'), lv, wallLayer),
-      ...buildSplitWall('w', d, -w / 2 + WALL_T / 2, y0, fH, bp.wallColor, bp.trimColor, bp.stylePack.glowColor, openingsOn('w'), lv, wallLayer),
-    );
     // Warm interior wall lining on north/east/west solid backing so exterior windows look into bright cozy rooms.
     const linerC = interiorWallToneForKit(bp.kit);
     if (lv === 0 && d <= 8.5 && !bp.doors.some((o) => o.storey === 0 && o.side === 'n')) {
@@ -1310,44 +1265,7 @@ function nearModularShell(bp: BuildingBlueprint, named?: { placeId: string; labe
         parts.push(p);
       }
     };
-    if (bp.kit === 'modern') {
-      if (lv > 0) addBand(y0 - 0.07, 0.12, 0.04, shade(bp.wallColor, 0.14));
-      for (const sx of [-1, 1]) {
-        for (const sz of [-1, 1]) {
-          const post = box(sx * (w / 2 - 0.12), y0, sz * (d / 2 - 0.12), 0.26, fH, 0.26, bp.wallColor);
-          post.houseLayer = wallLayer;
-          parts.push(post);
-        }
-      }
-    } else if (bp.kit === 'medieval') {
-      const oak = '#5a3f2b';
-      for (const sx of [-1, 1]) {
-        for (const sz of [-1, 1]) {
-          extTrim(box(sx * (w / 2 - 0.09), y0, sz * (d / 2 - 0.09), 0.2, fH, 0.2, oak));
-        }
-      }
-      addBand(y0 + fH - 0.18, 0.18, 0.06, oak);
-      addBand(y0 + 1.0, 0.12, 0.05, oak);
-    } else if (bp.kit === 'industrial' || bp.kit === 'steampunk') {
-      const bandC = bp.kit === 'steampunk' ? '#d97706' : '#2f2926';
-      if (lv > 0) addBand(y0 - 0.06, 0.14, 0.06, bandC);
-      for (const sx of [-1, 1]) {
-        for (const sz of [-1, 1]) {
-          extTrim(box(sx * (w / 2 - 0.1), y0, sz * (d / 2 - 0.1), 0.22, fH, 0.22, bandC));
-        }
-      }
-    } else if (bp.kit === 'solarpunk') {
-      const timber = '#8c6239';
-      for (const sx of [-1, 1]) extTrim(box(sx * (w / 2 + 0.04), y0, d / 2 - 0.2, 0.1, fH, 0.22, timber));
-      if (lv > 0) addBand(y0 - 0.06, 0.1, 0.05, '#5a8f49');
-    } else if (bp.kit === 'arcane') {
-      addBand(y0 + fH - 0.14, 0.14, 0.06, bp.accentColor);
-      for (const sx of [-1, 1]) {
-        for (const sz of [-1, 1]) {
-          extTrim(box(sx * (w / 2 - 0.12), y0, sz * (d / 2 - 0.12), 0.24, fH, 0.24, bp.trimColor));
-        }
-      }
-    } else if (bp.kit === 'sci-fi' || bp.kit === 'station') {
+    if (bp.kit === 'sci-fi' || bp.kit === 'station') {
       if (lv > 0) addBand(y0 - 0.06, 0.1, 0.04, bp.trimColor);
       addBand(y0 + fH - 0.12, 0.08, 0.05, bp.accentColor);
     } else if (bp.kit === 'primitive') {
@@ -1497,23 +1415,11 @@ function nearModularShell(bp: BuildingBlueprint, named?: { placeId: string; labe
     }
   }
 
-  // Named signboard on front wall (level 0 exterior wall layer so cutaway hides it with the front wall;
-  // front face sits at d/2 + 0.16, strictly behind StreetScene `signSpot` text plane at d/2 + 0.19).
-  if (named) {
-    const sign = box(0, 2.78, d / 2 + 0.08, Math.min(w - 0.6, 5.8), 0.62, 0.16, shade(bp.trimColor, -0.45));
-    sign.houseLayer = { level: 0, role: 'wall', ext: true, facadeOnly: true };
-    parts.push(sign);
-  }
-
-  // Awning over modern/venue shopfronts
-  if (bp.hasAwning) {
-    const n = Math.max(4, Math.round(w / 0.9));
-    for (let i = 0; i < n; i++) {
-      const aw = box(-w / 2 + (i + 0.5) * (w / n), 2.55, d / 2 + 0.55, w / n, 0.14, 1.1, i % 2 ? '#fbf3e2' : bp.accentColor);
-      aw.houseLayer = { level: 0, role: 'wall', ext: true, facadeOnly: true };
-      parts.push(aw);
-    }
-  }
+  // What is on the front hides with the front wall.
+  const onFront: NonNullable<PropPart['houseLayer']> = { level: 0, role: 'wall', ext: true, facadeOnly: true };
+  if (dressed) parts.push(...frontParts(bp, 'near', shows));
+  if (named) parts.push(...tag(dressed ? nameBoard(bp) : plainBoard(bp), onFront));
+  if (bp.hasAwning) parts.push(...tag(awningParts(bp), onFront));
 
   // Roof layer (always tagged `role: 'roof'` so `splitHouseCut` lifts it cleanly when player enters/occludes)
   const roofY = PLINTH_H + bp.storeys * fH;
@@ -1521,6 +1427,11 @@ function nearModularShell(bp: BuildingBlueprint, named?: { placeId: string; labe
   const addRoof = (...ps: PropPart[]) => parts.push(...tag(ps, roofLayer));
   // Interior ceiling soffit prevents upward exterior window views from exposing empty sky.
   addRoof(box(0, roofY - 0.08, 0, w - WALL_T, 0.08, d - WALL_T, bp.kit === 'sci-fi' || bp.kit === 'station' ? '#c9d3dc' : '#f2eadc'));
+  if (dressed) {
+    addRoof(...roofParts(bp, 'near', midWindowTone(bp)));
+    if (bp.hasSmokestack) addRoof(cyl(w * 0.34, roofY, -d * 0.24, 0.72, 4.6, bp.trimColor, 0.72));
+    return turnParts(parts, bp.front === 'north' ? 2 : 0);
+  }
   if (bp.roof === 'conical') {
     addRoof(cyl(0, roofY, 0, Math.min(w, d) * 1.08, 2.2, bp.roofColor, 0.08));
   } else if (bp.roof === 'dome') {
@@ -2197,7 +2108,7 @@ export function modularDoorSpecs(o: { id: string; x: number; y: number; z: numbe
       closedYaw: flip ? closedYaw + Math.PI : closedYaw,
       openYaw: flip ? openYaw + Math.PI : openYaw,
       era,
-      accent: bp.accentColor,
+      accent: doorColour(bp),
       trim: bp.trimColor,
       storey: 0,
       interior: false,

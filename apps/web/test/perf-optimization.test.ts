@@ -9,7 +9,7 @@ import { StreetScene } from '../src/lib/world/street-scene';
 import { createWorldMaterials } from '../src/lib/world/prop-mesh';
 import { GroundCover3D } from '../src/lib/world/ground-cover-3d';
 import { DistantFigure, FarPuppet3D } from '../src/lib/world/distant-figure';
-import { buildFarHull, buildMidFacade, buildModernFacadeParts, buildNearModularShell } from '../src/lib/world/modular-building';
+import { buildFarHull, buildMidFacade, buildNearModularShell } from '../src/lib/world/modular-building';
 import { buildProceduralAnimeRig } from '../src/lib/rig3d';
 import { orderFrom, orderParts } from '../src/components/world/paint-spin-2d';
 import { inHaze, paintOrder } from '../src/components/world/prop-paint-2d';
@@ -420,7 +420,7 @@ describe('perf optimization parity & profiler', () => {
         front: 'south',
       });
       const far = buildFarHull(bp);
-      const mid = buildModernFacadeParts(bp, true);
+      const mid = buildMidFacade(bp, { named: true });
       const near = buildNearModularShell(bp, { placeId: 'home', label: 'Your flat' });
       expect(far.length).toBeLessThanOrEqual(10);
       expect(Math.abs(maxTop(far) - maxTop(near))).toBeLessThanOrEqual(0.15);

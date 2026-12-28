@@ -62,9 +62,9 @@ export interface UnderStreet {
   bay?: { x: number; z: number; turns: number };
 }
 
-export function waterObject(id: string, kind: WaterKind, x: number, y: number, z: number, turns = 0, solid = true): OutdoorObject {
+export function waterObject(id: string, kind: WaterKind, x: number, y: number, z: number, turns = 0, solid = true, kit?: string): OutdoorObject {
   const [w, d] = WATER_SIZES[kind];
-  const parts = turnParts(buildWaterProp(kind, w, d), turns);
+  const parts = turnParts(buildWaterProp(kind, w, d, kit), turns);
   const swap = turns % 2 !== 0;
   return { id, kind, x, y, z, w: swap ? d : w, d: swap ? w : d, h: parts.reduce((m, p) => Math.max(m, p.y + p.h), 0), parts, solid };
 }
@@ -105,7 +105,7 @@ export function streetWater(
   runs: readonly RoadRun[],
   objects: readonly OutdoorObject[],
   doors: readonly OutdoorDoor[],
-  meta: { cx?: number; cy?: number; aveName?: string; kitId?: string } = {},
+  meta: { cx?: number; cy?: number; aveName?: string; northName?: string; southName?: string; crossName?: string; kitId?: string } = {},
 ): { under: UnderStreet; objects: OutdoorObject[]; ground: PropPart[]; door: OutdoorDoor | null } {
   const covers: Cover[] = [];
   const manholes: StreetManhole[] = [];
@@ -122,7 +122,12 @@ export function streetWater(
   const mid = { x: (cx + 0.5) * CHUNK_METRES, z: 0 };
   const ways: { x: number; z: number; far: number; axis: 'x' | 'z' }[] = [];
   const mappedRooms = new Set<string>();
-  const roadNames = { aveName: meta.aveName ?? 'Main Avenue', northName: 'North Street', southName: 'South Street', crossName: 'Cross Avenue' };
+  const roadNames = {
+    aveName: meta.aveName ?? 'Main Avenue',
+    northName: meta.northName ?? 'North Street',
+    southName: meta.southName ?? 'South Street',
+    crossName: meta.crossName ?? 'Cross Avenue',
+  };
   for (const r of runs) {
     if (!r.kind.city) continue;
     const half = carriageWidth(r.kind) / 2;
@@ -195,7 +200,7 @@ export function streetWater(
       z: way.z,
       axis: way.axis,
       roomId: 'shaft',
-      street: 'North Street',
+      street: roadNames.northName,
       primary: true,
     });
     door = { placeId: sewerId(district), label: 'Way down to the sewers', x: way.x, z: way.z, openAir: false, wild: true };
@@ -240,7 +245,7 @@ export function streetWater(
     const best = faces.reduce((a, c) => (c.d < a.d ? c : a));
     if (bDoor && Math.hypot(best.sx - bDoor.x, best.sz - bDoor.z) < 0.9) continue;
     if (!free(best.sx, best.sz, 0.28)) continue;
-    out.push(waterObject(`${key}:stopcock:${b.placeId}`, 'water-stopcock', best.sx, 0, best.sz, 0, false));
+    out.push(waterObject(`${key}:stopcock:${b.placeId}`, 'water-stopcock', best.sx, 0, best.sz, 0, false, meta.kitId));
     plumbing.push({
       id: `${key}:stopcock:${b.placeId}`,
       x: best.sx,

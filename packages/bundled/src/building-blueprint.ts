@@ -133,6 +133,10 @@ export interface BlueprintOpening {
   offset: number;
   w: number;
   h: number;
+  /** How far up from the floor a window starts. */
+  sill?: number;
+  /** A window down to the floor, with a balcony before it. */
+  balcony?: true;
   volumeId?: string;
   /** Polar angle in radians (0 = +X, PI/2 = +Z south) for `drum` / `bowl` openings. */
   angleRad?: number;
@@ -230,6 +234,19 @@ export interface BlueprintInput {
   externalRooms?: readonly { id: string; name: string; kind: string; storey?: number; purposeTags?: readonly string[] }[];
 }
 
+/** The usual window of each kind of building, in metres, and how far apart they stand. What isn't listed has the plain one. */
+const PLAIN_WINDOW = { w: 1.12, h: 1.35, sill: 0.9, apart: 2.6 };
+const WINDOWS: Partial<Record<BuildingVisualKit, typeof PLAIN_WINDOW>> = {
+  modern: { w: 1.3, h: 1.4, sill: 0.88, apart: 2.7 },
+  medieval: { w: 0.92, h: 1, sill: 0.98, apart: 2.3 },
+  industrial: { w: 1.02, h: 1.7, sill: 0.72, apart: 2.3 },
+  steampunk: { w: 1.1, h: 1.72, sill: 0.7, apart: 2.5 },
+  arcane: { w: 0.92, h: 1.85, sill: 0.68, apart: 2.5 },
+  solarpunk: { w: 1.7, h: 1.55, sill: 0.8, apart: 3 },
+};
+/** A door a grown person walks through without ducking, and not a gateway. */
+const DOOR = { w: 1, h: 2.06 };
+
 /** Deterministic FNV-1a 32-bit hash (never touches `game.rng`). */
 export function blueprintHash(str: string): number {
   let h = 2166136261 >>> 0;
@@ -315,9 +332,9 @@ export const BUILDING_STYLE_PACKS: Readonly<Record<BuildingVisualKit, KitStylePa
     label: 'Steampunk Brass & Copper',
     wallPalette: ['#7c533c', '#6b4735', '#784e38'],
     roofColor: '#4d8b7b',
-    trimColor: '#b45309',
+    trimColor: '#8f6233',
     plinthColor: '#3f3b37',
-    accentColor: '#d97706',
+    accentColor: '#b27c35',
     glowColor: '#fde68a',
     glassColor: '#f5c26b',
     windowStyle: 'glass',
@@ -348,7 +365,7 @@ export const BUILDING_STYLE_PACKS: Readonly<Record<BuildingVisualKit, KitStylePa
     label: 'Arcane Ashlar & Crystal',
     wallPalette: ['#d9d4c7', '#cfc9ba', '#e0dcd0'],
     roofColor: '#2e2b52',
-    trimColor: '#ca8a04',
+    trimColor: '#b0914a',
     plinthColor: '#8e8a7f',
     accentColor: '#38bdf8',
     glowColor: '#67e8f9',
@@ -2197,6 +2214,9 @@ export function blueprintFor(input: BlueprintInput): BuildingBlueprint {
   else if (category === 'barn' && kit !== 'sci-fi' && kit !== 'station') roof = 'gable';
   else if (category === 'courthouse' && kit === 'modern') roof = 'flat';
   else if (category === 'sanitation' && kit === 'primitive') roof = 'conical';
+  // Saw-tooth roofs light factories and domes crown public buildings; people live under a plain pitched roof.
+  else if ((kit === 'industrial' && category !== 'workshop') || (kit === 'steampunk' && (category === 'home' || category === 'infill')))
+    roof = 'gable';
 
   // Room templates: prefer explicit place rooms, then external extension overrides, then category defaults.
   // Sync exterior `storeys` with real habitable rooms so a 2-storey interior never wears a 3-storey shell.
@@ -2298,34 +2318,46 @@ export function blueprintFor(input: BlueprintInput): BuildingBlueprint {
       storey: 0,
       side: 's',
       offset: 0,
-      w: isWideDoor ? Math.min(2.8, Math.max(1.8, w * 0.28)) : 1.08,
-      h: isWideDoor ? Math.min(2.45, storeyH - 0.35) : Math.min(2.18, storeyH - 0.35),
+      w: isWideDoor ? Math.min(2.8, Math.max(1.8, w * 0.28)) : DOOR.w,
+      h: isWideDoor ? Math.min(2.45, storeyH - 0.35) : Math.min(DOOR.h, storeyH - 0.35),
       ...(primaryVol ? { volumeId: primaryVol.id } : {}),
       ...(isRoundPrimary ? { angleRad: Math.PI / 2 } : {}),
     },
   ];
   if (category === 'industry' || category === 'workshop') {
-    doors.push({ kind: 'door', storey: 0, side: 'n', offset: 0, w: 1.08, h: Math.min(2.18, storeyH - 0.35) });
+    doors.push({ kind: 'door', storey: 0, side: 'n', offset: 0, w: DOOR.w, h: Math.min(DOOR.h, storeyH - 0.35) });
   }
 
   const windows: BlueprintOpening[] = [];
-  const bays = Math.max(2, Math.floor((w - 1.2) / 2.6));
+  const win = WINDOWS[kit] ?? PLAIN_WINDOW;
+  let bays = Math.max(2, Math.floor((w - 1.2) / win.apart));
+  // Mostly a window over the door and as many on either side of it.
+  if (WINDOWS[kit] && bays % 2 === 0 && seed % 4) bays += w / (bays + 1) > win.w + 0.75 ? 1 : bays > 2 ? -1 : 0;
   const sideBays = Math.max(1, Math.floor((d - 1.2) / 3.4));
+  const doorRoom = isWideDoor ? 1.8 : WINDOWS[kit] ? DOOR.w / 2 + win.w / 2 + 0.3 : 1.35;
+  const balconies = kit === 'modern' && storeys > 1 && (category === 'home' || category === 'infill') && (seed >>> 3) % 5 < 2;
+  const plain = (scale: number) => ({
+    w: round2(win.w * scale),
+    h: round2(win.h * (scale < 1 ? 0.96 : 1)),
+    ...(WINDOWS[kit] ? { sill: win.sill } : {}),
+  });
   for (let fl = 0; fl < Math.min(storeys, 4); fl++) {
     for (let i = 0; i < bays; i++) {
       const off = -w / 2 + ((i + 0.5) * w) / bays;
-      if (fl === 0 && Math.abs(off) < (isWideDoor ? 1.8 : 1.35)) continue;
+      if (fl === 0 && Math.abs(off) < doorRoom) continue;
       if (fl === 0 && hasShopfront) {
         windows.push({ kind: 'shopfront', storey: fl, side: 's', offset: round2(off), w: Math.min(2.1, w / bays - 0.5), h: 1.85 });
+      } else if (balconies && fl > 0 && i % 2 === (bays > 3 ? 1 : 0)) {
+        windows.push({ kind: 'window', storey: fl, side: 's', offset: round2(off), w: 1.5, h: 2.1, sill: 0.08, balcony: true });
       } else {
-        windows.push({ kind: 'window', storey: fl, side: 's', offset: round2(off), w: 1.12, h: 1.35 });
+        windows.push({ kind: 'window', storey: fl, side: 's', offset: round2(off), ...plain(1) });
       }
-      if (i % 2 === 0) windows.push({ kind: 'window', storey: fl, side: 'n', offset: round2(off), w: 1.04, h: 1.3 });
+      if (i % 2 === 0) windows.push({ kind: 'window', storey: fl, side: 'n', offset: round2(off), ...plain(0.93) });
     }
     for (let i = 0; i < sideBays; i++) {
       const off = -d / 2 + ((i + 0.5) * d) / sideBays;
-      windows.push({ kind: 'window', storey: fl, side: 'e', offset: round2(off), w: 1.04, h: 1.3 });
-      windows.push({ kind: 'window', storey: fl, side: 'w', offset: round2(off), w: 1.04, h: 1.3 });
+      windows.push({ kind: 'window', storey: fl, side: 'e', offset: round2(off), ...plain(0.93) });
+      windows.push({ kind: 'window', storey: fl, side: 'w', offset: round2(off), ...plain(0.93) });
     }
   }
 

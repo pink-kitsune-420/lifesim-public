@@ -21,9 +21,17 @@ Each mod also carries its own semver in its definition; breaking data changes sh
 - Steam wagons, solar pods, ley-carriages and hover cars in traffic are the same ones you can drive yourself, with freight on the wagons and a driver to be seen in everything open.
 - Carts drive about medieval towns and the roads between them: on two wheels or four, open or under canvas, behind a horse, an ox or a pair, with hay, barrels, sacks, logs, crates or churns on them and a carter on the bench.
 - Carts, coaches, omnibuses, carriages in traffic and ox wagons are pulled by real horses and oxen in harness. They walk as far as the wheels turn, lead the way round a bend, stop at walls, and keep their coats. The driver sits up on the box with the reins.
+- Buildings look like what they are made of: brick, stone, timber and plaster, boards, tiles, slate and thatch, with frames, sills, lintels, shutters, balconies, gutters, dormers and chimneys that fit their time. No two houses in a row have to look the same.
+- Signs are painted the way each world would do it, from carved boards to enamel and gilt, with a picture of the trade, and hang out over the street where people once did that.
+- Streets have kerbs, gutters, paving of their time, and mended patches.
+- Streets, rivers, lakes, seas, woods, hills, parks and bridges have names. Streets have them on posts at the corners, and the map shows them.
 
 ### Fixed
 
+- Names on buildings are no longer cut off or wider than the door they belong to.
+- In the side view a house in front makes way for the whole of what you drive, the horse and the cart too, and not only for you.
+- Doors, windows, storeys, street lamps and kerbs have the size they would have beside a grown person.
+- Houses that face north are no longer turned round twice.
 - On a computer with slow graphics the 3D, 2.5D and 2D worlds no longer freeze for seconds at a time while clicks and keys wait. The game notices, draws a softer picture and fewer shadows, and leaves itself time to respond. Fast computers see no change, and the High preset keeps its sharpness.
 - You walk and drive at full speed when the picture is slow, instead of in slow motion.
 - Speech bubbles stay up long enough to read on a slow computer, and are still there when you come back to the tab.

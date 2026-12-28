@@ -15,7 +15,8 @@ import { buildLandMesh } from './land-mesh';
 import { modularDoorSpecs, type ModularDoorSpec } from './modular-building';
 import { isTree, type OpenWorld, type OutdoorChunk, type OutdoorObject } from './open-world';
 import { buildPartsMesh, disposeParts, type WorldMaterials } from './prop-mesh';
-import { buildDoorLeafParts, type PropPart } from './prop-parts';
+import { boardOf, buildDoorLeafParts, hashText, type PropPart } from './prop-parts';
+import { emblemOf, paintHanging, paintName, paintPlate, signLook } from './sign-painting';
 import type { GroundCoverDensity, MeshDetailLevel } from '../perf-presets';
 import { rideLook, type RideSpec, type RideState } from './vehicles';
 
@@ -65,8 +66,13 @@ interface NearEntry {
 interface SignEntry {
   o: OutdoorObject;
   label: string;
-  mesh: THREE.Mesh;
+  mesh: THREE.Object3D;
   visibleByDist: boolean;
+  /** The parts whose board it is written on now: the house close by may hang it elsewhere than the one far off. */
+  on: readonly PropPart[];
+  side: 1 | -1;
+  /** What its pictures are kept under. */
+  keys: string[];
 }
 
 /** Loose props of one 64 m cell, drawn as one mesh; its trees come apart from the rest while a house near them is cut open. */
@@ -143,18 +149,43 @@ export function treeCoversHouse(
 }
 
 /** Just clear of the board a building's name is written on, measured from the building. */
-export function signSpot(o: Pick<OutdoorObject, 'parts' | 'd'>, side: 1 | -1): { x: number; y: number; z: number } {
-  const board = o.parts.find((p) => p.y === 2.78);
-  if (!board) return { x: 0, y: 3.09, z: side * (o.d / 2 + 0.19) };
-  return { x: board.x, y: board.y + board.h / 2, z: board.z + side * (board.d / 2 + 0.03) };
+export function signSpot(o: Pick<OutdoorObject, 'parts' | 'd'>, side: 1 | -1): { x: number; y: number; z: number; w: number; h: number } {
+  const board = boardOf(o.parts);
+  if (!board) return { x: 0, y: 3.09, z: side * (o.d / 2 + 0.19), w: 5.6, h: 0.62 };
+  return { x: board.x, y: board.y + board.h / 2, z: board.z + side * (board.d / 2 + 0.012), w: board.w, h: board.h };
 }
+
+function bothSides(): THREE.BufferGeometry {
+  const geo = new THREE.BufferGeometry();
+  const at = (x: number, y: number, side: number) => [x * side, y, side / 2];
+  const face = (side: number) => [at(-0.5, -0.5, side), at(0.5, -0.5, side), at(0.5, 0.5, side), at(-0.5, 0.5, side)].flat();
+  geo.setAttribute('position', new THREE.Float32BufferAttribute([...face(1), ...face(-1)], 3));
+  geo.setAttribute('uv', new THREE.Float32BufferAttribute([0, 0, 1, 0, 1, 1, 0, 1, 0, 0, 1, 0, 1, 1, 0, 1], 2));
+  geo.setIndex([0, 1, 2, 0, 2, 3, 4, 5, 6, 4, 6, 7]);
+  return geo;
+}
+
+/** Pixels to a metre of sign, and the most there are across. */
+const SIGN_PX = 220;
+const SIGN_MAX = 1024;
+interface SignPicture {
+  mat: THREE.MeshBasicMaterial;
+  tex: THREE.CanvasTexture;
+  lit: boolean;
+  refs: number;
+}
+const signSeed = (o: OutdoorObject): number => hashText(`sign|${o.label}`);
 
 /** The 3D street: builds chunks as the player nears them and drops the ones left behind. */
 export class StreetScene {
   readonly group = new THREE.Group();
   private readonly signsGroup = new THREE.Group();
   private readonly signGeo = new THREE.PlaneGeometry(1, 1);
-  private readonly signMatPool = new Map<string, { mat: THREE.MeshBasicMaterial; tex: THREE.CanvasTexture; refs: number }>();
+  /** Both faces of a plate one thick. */
+  private readonly plateGeo = bothSides();
+  private readonly signMatPool = new Map<string, SignPicture>();
+  /** How bright paint looks at this hour. */
+  private signLight = 1;
   private readonly chunks = new Map<string, BuiltChunk>();
   private rideMesh: THREE.Group | null = null;
   private craft: CraftMesh | null = null;
@@ -171,6 +202,7 @@ export class StreetScene {
     ty: number;
     tz: number;
     v: number;
+    whole: string;
     cutaway: boolean;
     occlude: boolean;
   } | null = null;
@@ -238,52 +270,125 @@ export class StreetScene {
     return { uniqueMaterials: this.signMatPool.size, activeSigns };
   }
 
-  private acquireSignMesh(o: OutdoorObject, chunk: OutdoorChunk): THREE.Mesh | null {
-    if (!o.label || o.kind !== 'building' || typeof document === 'undefined') return null;
-    let pooled = this.signMatPool.get(o.label);
-    if (!pooled) {
+  /** A picture for a sign, painted when the first one needs it. */
+  private signPicture(
+    key: string,
+    w: number,
+    h: number,
+    lit: boolean,
+    paint: (c: CanvasRenderingContext2D, w: number, h: number) => void,
+  ): SignPicture | null {
+    let made = this.signMatPool.get(key);
+    if (!made) {
       const canvas = document.createElement('canvas');
-      canvas.width = 256;
-      canvas.height = 32;
       const ctx = canvas.getContext('2d');
       if (!ctx) return null;
-      ctx.fillStyle = '#fff3d6';
-      ctx.font = '700 22px Georgia, serif';
-      ctx.textAlign = 'center';
-      ctx.textBaseline = 'middle';
-      ctx.fillText(o.label, 128, 17, 244);
+      const scale = Math.min(SIGN_PX, SIGN_MAX / w);
+      canvas.width = Math.round(w * scale);
+      canvas.height = Math.round(h * scale);
+      paint(ctx, canvas.width, canvas.height);
       const tex = new THREE.CanvasTexture(canvas);
       tex.colorSpace = THREE.SRGBColorSpace;
       tex.anisotropy = 4;
-      const mat = new THREE.MeshBasicMaterial({ map: tex, transparent: true });
-      pooled = { mat, tex, refs: 0 };
-      this.signMatPool.set(o.label, pooled);
+      made = { mat: new THREE.MeshBasicMaterial({ map: tex, transparent: true }), tex, lit, refs: 0 };
+      made.mat.color.setScalar(lit ? 1 : this.signLight);
+      this.signMatPool.set(key, made);
     }
-    pooled.refs++;
-    const w = Math.min(o.w - 0.8, 5.6);
-    const mesh = new THREE.Mesh(this.signGeo, pooled.mat);
-    mesh.scale.set(w, w * (32 / 256), 1);
+    made.refs++;
+    return made;
+  }
+
+  /** What is written on the plates of a signpost: each on both sides of its board. */
+  private acquirePlates(o: OutdoorObject): SignEntry | null {
+    if (!o.plates?.length || typeof document === 'undefined') return null;
+    const all = new THREE.Group();
+    all.position.set(o.x, o.y, o.z);
+    const keys: string[] = [];
+    for (const p of o.plates) {
+      const key = `plate|${p.kit}|${p.w.toFixed(2)}|${p.text}`;
+      const picture = this.signPicture(key, p.w, p.h, false, (c, w, h) => paintPlate(c, w, h, p.text, p.kit, hashText(p.text)));
+      if (!picture) continue;
+      keys.push(key);
+      const mesh = new THREE.Mesh(this.plateGeo, picture.mat);
+      mesh.userData.skipFlat2D = true;
+      mesh.position.set(p.x, p.y + p.h / 2, p.z);
+      mesh.scale.set(p.w, p.h, p.t + 0.016);
+      if (p.across) mesh.rotation.y = Math.PI / 2;
+      all.add(mesh);
+    }
+    this.signsGroup.add(all);
+    all.updateMatrixWorld(true);
+    return { o, label: o.plates[0]!.text, mesh: all, visibleByDist: true, on: [], side: 1, keys };
+  }
+
+  private acquireSign(o: OutdoorObject, chunk: OutdoorChunk): SignEntry | null {
+    if (!o.label || o.kind !== 'building' || typeof document === 'undefined') return null;
+    const kit = o.blueprint?.kit ?? '';
+    const seed = signSeed(o);
+    const look = signLook(kit, seed, o.blueprint?.category === 'home');
+    const emblem = emblemOf(o.blueprint?.placeKind, kit);
     const door = chunk.doors.find((d) => d.placeId === o.placeId);
     const side = door && door.z < o.z ? (-1 as const) : (1 as const);
     const at = signSpot(o, side);
-    mesh.position.set(o.x + at.x, o.y + at.y, o.z + at.z);
+    const keys = [`${kit}|${emblem ?? ''}|${at.w.toFixed(2)}x${at.h.toFixed(2)}|${o.label}`];
+    const name = this.signPicture(keys[0]!, at.w, at.h, look.lit, (c, w, h) => paintName(c, w, h, o.label!, look, emblem, seed));
+    if (!name) return null;
+    const mesh = new THREE.Mesh(this.signGeo, name.mat);
     if (side < 0) mesh.rotation.y = Math.PI;
     mesh.userData.skipFlat2D = true;
     mesh.matrixAutoUpdate = false;
-    mesh.updateMatrix();
     this.signsGroup.add(mesh);
-    return mesh;
+    const entry: SignEntry = { o, label: o.label, mesh, visibleByDist: true, on: [], side, keys };
+    if (emblem && o.parts.some((p) => p.hangs)) {
+      const key = `hangs|${kit}|${emblem}|${seed % 4}`;
+      const picture = this.signPicture(key, 0.66, 0.66, false, (c, w, h) => paintHanging(c, w, h, look, emblem, seed));
+      if (picture) {
+        keys.push(key);
+        for (const k of [1, -1] as const) {
+          const face = new THREE.Mesh(this.signGeo, picture.mat);
+          face.matrixAutoUpdate = false;
+          face.userData.skipFlat2D = true;
+          face.userData.face = k;
+          mesh.add(face);
+        }
+      }
+    }
+    this.seatSign(entry, o.parts);
+    return entry;
+  }
+
+  /** Puts a name on the board of the parts that are drawn now. */
+  private seatSign(entry: SignEntry | undefined, parts: readonly PropPart[]): void {
+    if (!entry || entry.on === parts) return;
+    entry.on = parts;
+    const { o, mesh, side } = entry;
+    const at = signSpot({ parts: parts as PropPart[], d: o.d }, side);
+    mesh.scale.set(at.w, at.h, 1);
+    mesh.position.set(o.x + at.x, o.y + at.y, o.z + at.z);
+    mesh.updateMatrix();
+    const hung = parts.find((p) => p.hangs);
+    const back = new THREE.Matrix4().copy(mesh.matrix).invert();
+    for (const face of mesh.children) {
+      face.visible = !!hung;
+      if (!hung) continue;
+      const k = face.userData.face as 1 | -1;
+      face.matrix
+        .makeRotationY((k * Math.PI) / 2)
+        .scale(new THREE.Vector3(hung.d, hung.h, 1))
+        .setPosition(o.x + hung.x + k * (hung.w / 2 + 0.008), o.y + hung.y + hung.h / 2, o.z + hung.z)
+        .premultiply(back);
+    }
+    mesh.updateMatrixWorld(true);
   }
 
   private releaseSignMesh(entry: SignEntry): void {
     this.signsGroup.remove(entry.mesh);
-    const pooled = this.signMatPool.get(entry.label);
-    if (!pooled) return;
-    pooled.refs--;
-    if (pooled.refs <= 0) {
+    for (const key of entry.keys) {
+      const pooled = this.signMatPool.get(key);
+      if (!pooled || --pooled.refs > 0) continue;
       pooled.tex.dispose();
       pooled.mat.dispose();
-      this.signMatPool.delete(entry.label);
+      this.signMatPool.delete(key);
     }
   }
 
@@ -399,8 +504,11 @@ export class StreetScene {
     const cutItems = new Map<string, OutdoorObject[]>();
     const plantCells: PlantCell[] = [];
     const loose = new Map<string, PlantCell>();
+    const signs: SignEntry[] = [];
     for (const o of c.objects) {
       if (o.kind === 'building') continue;
+      const plates = this.acquirePlates(o);
+      if (plates) signs.push(plates);
       if (o.kind === 'gas-meter' || o.kind === 'power-pole' || o.kind === 'telegraph-pole' || o.kind === 'street-lamp' || !!o.strung) {
         const at = `${Math.floor(o.x / 64)}:${Math.floor(o.z / 64)}`;
         const list = cutItems.get(at);
@@ -433,14 +541,12 @@ export class StreetScene {
     if (light) group.add(light);
     const quads: QuadBatch[] = [];
     const modular: BuiltChunk['modular'] = [];
-    const signs: SignEntry[] = [];
     const signById = new Map<string, SignEntry>();
     const quadBuckets = new Map<string, OutdoorObject[]>();
     for (const o of c.objects) {
       if (o.kind !== 'building') continue;
-      const sign = this.acquireSignMesh(o, c);
-      if (sign) {
-        const entry: SignEntry = { o, label: o.label!, mesh: sign, visibleByDist: true };
+      const entry = this.acquireSign(o, c);
+      if (entry) {
         signs.push(entry);
         signById.set(o.id, entry);
       }
@@ -515,13 +621,25 @@ export class StreetScene {
   }
 
   /** Hide buildings standing between the camera and the player, and promote nearby modular buildings to real shells/interiors. Returns true if more near promotions remain queued. */
-  revealPlayer(cam: THREE.Vector3, target: THREE.Vector3, opts?: { cutaway?: boolean; occlude?: boolean }): boolean {
+  revealPlayer(
+    cam: THREE.Vector3,
+    target: THREE.Vector3,
+    opts?: {
+      cutaway?: boolean;
+      occlude?: boolean;
+      /** Spots along what they drive, see `alongRide`: a house in front of any of it is in the way as well. */
+      along?: readonly { x: number; z: number }[];
+    },
+  ): boolean {
+    const along = opts?.along ?? [];
+    const whole = along.length ? `${Math.round((along[0]!.x - target.x) * 4)}:${Math.round((along[0]!.z - target.z) * 4)}:${along.length}` : '';
     const cutaway = opts?.cutaway ?? true;
     const occlude = opts?.occlude ?? true;
     const lr = this.lastReveal;
     if (
       lr &&
       lr.v === this.chunksVersion &&
+      lr.whole === whole &&
       lr.cutaway === cutaway &&
       lr.occlude === occlude &&
       Math.abs(cam.x - lr.cx) < 0.05 &&
@@ -532,7 +650,7 @@ export class StreetScene {
       Math.abs(target.z - lr.tz) < 0.05
     )
       return false;
-    this.lastReveal = { cx: cam.x, cy: cam.y, cz: cam.z, tx: target.x, ty: target.y, tz: target.z, v: this.chunksVersion, cutaway, occlude };
+    this.lastReveal = { cx: cam.x, cy: cam.y, cz: cam.z, tx: target.x, ty: target.y, tz: target.z, v: this.chunksVersion, whole, cutaway, occlude };
 
     for (const m of this.hidden) m.visible = true;
     this.hidden = [];
@@ -548,7 +666,7 @@ export class StreetScene {
     const dxRay = cam.x - target.x;
     const dyRay = cam.y - target.y;
     const dzRay = cam.z - target.z;
-    const blocks = (o: OutdoorObject): boolean => {
+    const hides = (o: OutdoorObject, target: { x: number; y: number; z: number }): boolean => {
       const minX = o.x - o.w * 0.5 - 0.6;
       const maxX = o.x + o.w * 0.5 + 0.6;
       const minY = -1e6;
@@ -592,6 +710,8 @@ export class StreetScene {
       }
       return true;
     };
+    // The camera is far off, so the way to it is the same from everywhere on the vehicle.
+    const blocks = (o: OutdoorObject): boolean => hides(o, target) || along.some(({ x, z }) => hides(o, { x, y: target.y, z }));
     let nearBuildsLeft = 2;
     let hasPendingNear = false;
     const ensureNearParts = (o: OutdoorObject, urgent: boolean): NearEntry | null => {
@@ -740,6 +860,7 @@ export class StreetScene {
             continue;
           }
           if (!nearIds.has(ind.o.id)) {
+            this.seatSign(signById.get(ind.o.id), ind.o.parts);
             const nm = this.nearMeshes.get(ind.o.id);
             if (nm) {
               nm.group.visible = false;
@@ -754,6 +875,7 @@ export class StreetScene {
           ind.mesh.visible = false;
           this.hidden.push(ind.mesh);
           near.visible = true;
+          this.seatSign(signById.get(ind.o.id), near.parts);
           const cut = cutaway && (occlude || insideIndXZ) ? splitHouseCut({ ...ind.o, parts: near.parts }, feet, camDir) : null;
           if (cut) {
             const dLen = Math.hypot(camDir.x, camDir.z) || 1;
@@ -909,6 +1031,9 @@ export class StreetScene {
     this.mats.setLight(daylight01, false);
     if (windows) this.mats.setWindows(windows);
     this.lamps.setDaylight(daylight01);
+    // Paint goes dark with the wall it is on; only a lit sign stays bright.
+    this.signLight = 0.34 + 0.66 * Math.min(1, Math.max(0, daylight01));
+    for (const p of this.signMatPool.values()) if (!p.lit) p.mat.color.setScalar(this.signLight);
   }
 
   /** The street lamps on walls and people round `at`. Call it once the camera is in place. */
@@ -1078,6 +1203,7 @@ export class StreetScene {
     }
     this.signMatPool.clear();
     this.signGeo.dispose();
+    this.plateGeo.dispose();
     if (this.rideMesh) disposeParts(this.rideMesh);
   }
 }

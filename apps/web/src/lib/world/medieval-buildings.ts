@@ -1,5 +1,5 @@
-import { barrel } from './medieval-props';
-import { ball, box, cyl, seededRandom, shade, type PropPart } from './prop-parts';
+import {} from './medieval-props';
+import { asBoard, ball, box, cyl, seededRandom, shade, type PropPart } from './prop-parts';
 
 // Houses, walls and towers of a medieval town. All face +Z with their origin in the middle of the footprint.
 
@@ -167,7 +167,7 @@ function house(w: number, d: number, style: HouseStyle, seed: number, named: boo
   );
   if (named) {
     // `y` marks it as the board its name is painted on.
-    parts.push(box(0, 2.78, d / 2 + 0.66, Math.min(w - 0.8, 4.8), 0.56, 0.1, '#3b2a1d'));
+    parts.push(asBoard(box(0, 2.78, d / 2 + 0.66, Math.min(w - 0.8, 4.8), 0.56, 0.1, '#3b2a1d')));
     for (const s of [-1, 1]) parts.push(box((s * Math.min(w - 1.2, 4.4)) / 2, 3.3, d / 2 + 0.44, 0.06, 0.06, 0.52, IRON));
     parts.push(box(door / 2 + 0.42, 1.7, d / 2 + 0.2, 0.2, 0.3, 0.2, '#ffb84d', true));
   }
@@ -241,143 +241,6 @@ export function buildGateArch(d: number): PropPart[] {
   ];
 }
 
-function chapel(w: number, d: number): PropPart[] {
-  const c = shade(TOWN_STONE, 0.12);
-  const h = 4.8;
-  const [nw, nd] = [w * 0.84, d - 4.4];
-  const nz = -2.2;
-  const parts = [box(0, 0, nz, nw, h, nd, c), box(0, 0, nz, nw + 0.3, 0.6, nd + 0.2, shade(c, -0.14))];
-  parts.push({ s: 'gable', x: 0, y: h, z: nz, w: nw + 0.8, h: Math.min(5, nw * 0.5), d: nd + 0.3, c: SLATE, across: true });
-  const n = 4;
-  for (const s of [-1, 1])
-    for (let i = 0; i < n; i++) {
-      const z = nz + ((i + 0.5) / n - 0.5) * (nd - 1);
-      parts.push(
-        box(s * (nw / 2 + 0.04), 1.5, z, 0.08, 2.4, 0.9, ['#e0a94e', '#7fa6c8'][i % 2]!, true),
-        box(s * (nw / 2 + 0.24), 0, z + (nd - 1) / n / 2, 0.5, 3.4, 0.5, shade(c, -0.08)),
-      );
-    }
-  // The tower stands over the door.
-  const tz = d / 2 - 2.4;
-  parts.push(
-    box(0, 0, tz, 4.8, 10.4, 4.8, c),
-    box(0, 0, tz, 5.1, 0.6, 5.1, shade(c, -0.14)),
-    box(0, 5.8, tz, 5, 0.24, 5, shade(c, 0.1)),
-    box(0, 10.4, tz, 5.1, 0.3, 5.1, shade(c, 0.1)),
-  );
-  const f = d / 2 + 0.02;
-  parts.push(
-    box(0, 0, f, 1.9, 2.9, 0.16, shade(c, -0.24)),
-    box(0, 0.05, f + 0.04, 1.4, 2.5, 0.18, '#6b4229'),
-    box(0, 3.7, f, 1.1, 1.7, 0.1, '#8fb0d0', true),
-    box(0, 7.2, f, 1.5, 1.9, 0.1, '#2c2a2b'),
-    box(0, 7.4, f + 0.02, 0.7, 0.7, 0.12, '#c9a24a'),
-  );
-  for (const s of [-1, 1]) parts.push(box(s * 2.44, 7.2, tz, 0.1, 1.9, 1.5, '#2c2a2b'));
-  parts.push(cyl(0, 10.7, tz, 5.6, 4.6, SLATE, 0.03), box(0, 15, tz, 0.12, 1.3, 0.12, '#c9a24a'), box(0, 15.7, tz, 0.6, 0.12, 0.12, '#c9a24a'));
-  parts.push(box(0, 2.78, f + 0.14, 3.4, 0.5, 0.1, '#3b2a1d'), box(0, 0, f + 0.6, 2.6, 0.14, 1.1, shade(c, -0.05)));
-  return parts;
-}
-
-function keep(w: number, d: number): PropPart[] {
-  const c = TOWN_STONE;
-  const h = 12.5;
-  const [bw, bd] = [w - 5, d - 5];
-  const f = bd / 2;
-  const rnd = seededRandom(41);
-  const parts = [
-    box(0, 0, 0, bw, h, bd, c),
-    box(0, 0, 0, bw + 0.6, 1.1, bd + 0.6, shade(c, -0.14)),
-    box(0, h, 0, bw + 0.5, 0.4, bd + 0.5, shade(c, 0.1)),
-  ];
-  parts.push(...stoneMarks(bw - 4, h, f + 0.01, c, rnd, 26));
-  for (const z of [1, -1]) parts.push(...merlons(bw - 3, h + 0.4, z * f, shade(c, 0.05), 0.6));
-  for (const s of [-1, 1]) {
-    const n = Math.round(bd / 2);
-    for (let i = 1; i < n - 1; i++) parts.push(box((s * bw) / 2, h + 0.4, ((i + 0.5) / n - 0.5) * bd, 0.6, 0.7, 1, shade(c, 0.05)));
-    for (const z of [-1, 1]) {
-      for (const p of buildTower(5, h + 2.8, true)) parts.push({ ...p, x: p.x + (s * bw) / 2, z: p.z + z * f });
-    }
-    // Tall windows of the hall, and long banners
-    parts.push(box(s * bw * 0.19, 4.6, f + 0.05, 1, 3, 0.1, '#ffcf7d', true), box(s * bw * 0.19, 4.6, f + 0.08, 0.07, 3, 0.1, IRON));
-    parts.push(box(s * bw * 0.32, 4.4, f + 0.12, 1.3, 4.6, 0.06, '#8c2f35'), box(s * bw * 0.32, 6.4, f + 0.16, 0.6, 0.9, 0.04, '#e0b64e'));
-    parts.push(box(s * bw * 0.1, 9.4, f + 0.05, 0.3, 1.1, 0.1, '#2c2a2b'));
-  }
-  parts.push(box(0, 0, d / 2 - 1.2, 5.4, 4.4, 2.4, shade(c, 0.04)), ...merlons(5.4, 4.4, d / 2 - 0.3, shade(c, 0.08)).map((p) => ({ ...p })));
-  const g = d / 2;
-  parts.push(
-    box(0, 0, g + 0.04, 3.1, 2.7, 0.1, shade(c, -0.26)),
-    box(0, 0, g + 0.08, 2.5, 2.5, 0.14, '#6b4229'),
-    box(0, 0.05, g + 0.12, 0.07, 2.4, 0.14, OAK),
-  );
-  for (const y of [0.6, 1.7]) parts.push(box(0, y, g + 0.13, 2.4, 0.12, 0.13, IRON));
-  for (const s of [-1, 1]) parts.push(box(s * 2.1, 1.7, g + 0.2, 0.2, 0.4, 0.3, '#ffb84d', true));
-  parts.push(box(0, 2.78, g + 0.2, 4, 0.56, 0.1, '#3b2a1d'));
-  return parts;
-}
-
-function windmill(w: number, d: number): PropPart[] {
-  const dia = Math.min(w, d) - 2.2;
-  const h = 8.6;
-  const parts = [cyl(0, 0, 0, dia * 1.06, 1, TOWN_STONE, 0.98), cyl(0, 1, 0, dia, h - 1, '#ece2cc', 0.72), cyl(0, h, 0, dia * 0.84, 2.3, OAK, 0.2)];
-  const r = dia / 2;
-  const cloth = '#e9dfc9';
-  parts.push(box(0, 4.2, r * 0.9, 0.8, 1, 0.3, LIT, true));
-  // A porch, so the door stands clear of the round wall
-  const out = r + 0.9;
-  parts.push(
-    box(0, 0, r + 0.2, 2.4, 2.5, 1.4, '#e4d8be'),
-    { s: 'gable', x: 0, y: 2.5, z: r + 0.2, w: 2.9, h: 1, d: 1.7, c: THATCH, across: true },
-    box(0, 0, out + 0.05, 1.4, 2.25, 0.1, OAK),
-    box(0, 0.04, out + 0.07, 1.1, 2.05, 0.13, '#8a4a30'),
-    box(0, 0.5, out + 0.08, 1, 0.09, 0.15, IRON),
-    box(0, 1.55, out + 0.08, 1, 0.09, 0.15, IRON),
-    box(0, 2.78, out + 0.3, 3.6, 0.5, 0.1, '#3b2a1d'),
-  );
-  // Four sails on the cap: a beam each, with cloth over laths to one side of it
-  const [hub, z] = [h + 0.7, r * 0.84 + 0.8];
-  const long = 5.4;
-  parts.push(cyl(0, hub - 0.24, z - 0.5, 0.5, 0.5, IRON));
-  for (const s of [-1, 1]) {
-    const mid = s * (long / 2 + 0.5);
-    parts.push(box(0, hub + mid - long / 2 - 0.25, z, 0.2, long + 0.5, 0.12, OAK), box(mid, hub - 0.1, z, long + 0.5, 0.2, 0.12, OAK));
-    parts.push(
-      box(s * 0.56, hub + mid - long / 2 + 0.3, z - 0.05, 0.92, long - 0.4, 0.05, cloth),
-      box(mid, hub + (s > 0 ? -1.02 : 0.1), z - 0.05, long - 0.4, 0.92, 0.05, cloth),
-    );
-    for (let k = 0; k < 6; k++) {
-      const q = 0.9 + k * 0.9;
-      parts.push(box(s * 0.56, hub + s * q - 0.03, z, 0.96, 0.06, 0.06, OAK), box(s * q, hub + (s > 0 ? -1.02 : 0.1), z, 0.06, 0.96, 0.06, OAK));
-    }
-  }
-  return parts;
-}
-
-function smithy(w: number, d: number): PropPart[] {
-  const c = shade(TOWN_STONE, -0.1);
-  const parts = [
-    box(0, 0, -d * 0.12, w, 3, d * 0.76, c),
-    // The forge shows through the open front.
-    box(-w * 0.2, 0.1, d * 0.26 + 0.05, w * 0.44, 2.3, 0.1, '#2b211c'),
-    box(-w * 0.26, 0.4, d * 0.26 + 0.1, w * 0.14, 0.7, 0.1, '#ff8a2f', true),
-    box(-w * 0.26, 0.6, d * 0.26 + 0.13, w * 0.07, 0.6, 0.1, '#ffd27a', true),
-    box(w * 0.28, 0, d * 0.26 + 0.05, 1.3, 2.3, 0.1, OAK),
-    box(w * 0.28, 0.04, d * 0.26 + 0.08, 1, 2.1, 0.13, '#8a4a30'),
-  ];
-  parts.push({ s: 'gable', x: 0, y: 3, z: -d * 0.12, w: w + 0.6, h: 2.9, d: d * 0.76 + 0.6, c: SLATE });
-  // A lean-to in front to work under
-  for (const s of [-1, 1]) parts.push(box(s * (w / 2 - 0.2), 0, d / 2 - 0.2, 0.22, 2.4, 0.22, OAK));
-  for (let i = 0; i < 4; i++) parts.push(box(0, 2.7 - i * 0.14, d * 0.29 + i * 0.7, w + 0.3, 0.1, 0.74, shade(PLANK, i % 2 ? 0.06 : -0.02)));
-  parts.push(box(-w * 0.3, 2.4, -d * 0.2, 1.7, 5.2, 1.5, shade(c, -0.12)), box(-w * 0.3, 7.6, -d * 0.2, 1.9, 0.25, 1.7, shade(c, 0.1)));
-  parts.push(
-    cyl(-w * 0.02, 0, d * 0.4, 0.5, 0.5, PLANK),
-    box(-w * 0.02, 0.5, d * 0.4, 0.7, 0.26, 0.26, '#5a6068'),
-    ...barrel(w * 0.42, d * 0.38, 0.6, 0.8),
-  );
-  parts.push(box(0, 2.78, d / 2 + 0.24, Math.min(4.4, w - 1), 0.5, 0.1, '#3b2a1d'));
-  return parts;
-}
-
 /** Shared medieval castle merlon ring around a rectangular keep or curtain parapet. */
 export function castleMerlonRing(cx: number, cz: number, w: number, d: number, topY: number, color = TOWN_STONE): PropPart[] {
   const out: PropPart[] = [...merlons(w - 0.4, topY, cz + d / 2 - 0.16, shade(color, 0.05), 0.42).map((p) => ({ ...p, x: p.x + cx }))];
@@ -418,19 +281,4 @@ export function chapelBelltowerAccents(cx: number, cz: number, topY: number): Pr
   return [box(cx, topY, cz, 0.12, 1.25, 0.12, '#c9a24a'), box(cx, topY + 0.68, cz, 0.62, 0.12, 0.12, '#c9a24a')];
 }
 
-/** A named place of this kind, on a plot of w by d metres. */
-export function buildMedievalPlace(kind: string, w: number, d: number, seed: number): PropPart[] {
-  if (kind === 'chapel') return chapel(w, d);
-  if (kind === 'castle') return keep(w, d);
-  if (kind === 'mill') return windmill(w, d);
-  if (kind === 'smithy') return smithy(w, d);
-  return house(w, d, HOUSES[kind] ?? HOUSES.shop!, seed, true);
-}
-
-/** Somebody's house. Village houses are thatched and low; in town they are tiled, taller and end-on to the street. */
-export function buildMedievalHouse(w: number, d: number, floors: number, seed: number): PropPart[] {
-  const rnd = seededRandom(seed + 11);
-  if (floors < 2) return house(w, d, { floors: 1, roof: 'thatch' }, seed, false);
-  return house(w, d, { floors, roof: rnd() < 0.72 ? 'tile' : 'slate', gabled: rnd() < 0.6, shop: rnd() < 0.24, stone: rnd() < 0.2 }, seed, false);
-}
 export const buildBarn = (w: number, d: number, seed: number): PropPart[] => house(w, d, HOUSES.barn!, seed, false);

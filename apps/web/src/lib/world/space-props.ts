@@ -1,7 +1,7 @@
 import { deckParts } from './decks';
 import type { GroundLand } from '@lifesim/bundled';
 import { blades, grassTuft, leaves as clump } from './plants';
-import { ball, box, cyl, shade, type PropColors, type PropKind, type PropPart } from './prop-parts';
+import { asBoard, ball, box, cyl, shade, type PropColors, type PropKind, type PropPart } from './prop-parts';
 import { leyDeck, roverDeck } from './work-decks';
 
 // What stands about on a space station and a landing field, and what grows on a planet where nothing is related to
@@ -568,7 +568,7 @@ export function buildCraft(
   b(0, 0, d / 2 + 0.06, 1.4, 2.25, 0.14, shade(trim, -0.35));
   b(0, 0.25, d / 2 + 0.08, 0.9, 1.7, 0.16, '#9fd6ea', true);
   b(0, 0, d / 2 + 0.5, 2.2, 0.07, 1, STEEL);
-  if (named) b(0, 2.78, d / 2 + 0.09, 3.2, 0.62, 0.18, '#1b2330');
+  if (named) parts.push(asBoard(box(0, 2.78, d / 2 + 0.09, 3.2, 0.62, 0.18, '#1b2330')));
   return parts;
 }
 
@@ -606,7 +606,7 @@ export function buildGrownHouse(w: number, d: number, floors: number, rnd: () =>
   b(0, 0, front + 0.04, 1.6, 2.35, 0.1, light, true);
   b(0, 0, front + 0.06, 1.3, 2.2, 0.14, '#6b4f66');
   b(0, 0, front + 0.45, 2, 0.08, 0.9, '#a596a8');
-  if (named) b(0, 2.78, front + 0.4, Math.min(w - 0.6, 5.4), 0.62, 0.18, '#4a3b52');
+  if (named) parts.push(asBoard(box(0, 2.78, front + 0.4, Math.min(w - 0.6, 5.4), 0.62, 0.18, '#4a3b52')));
   return parts;
 }
 

@@ -12,6 +12,7 @@ import { buildArchitecturalRoom, type BuiltArchitecturalRoom } from './room-arch
 import { PicturePace, STANDSTILL_SIZE } from './picture-pace';
 import { NightWash, type NightLamp } from './night-wash';
 import { shadersReady } from './shaders-ready';
+import { alongRide } from './teams';
 import { StreetMovers3D, teamsWithLand, throwsShadow, withLand } from './street-movers-3d';
 import { StreetScene } from './street-scene';
 import { aimSun, colourSun, shadowDepth, sunlightAt, sunlightOver } from './sunlight';
@@ -397,6 +398,9 @@ export class Illustrated2DRenderer {
     const player = worldCtrl.getPlayer();
     const open = worldCtrl.getOpenWorld();
 
+    const steered = outside ? worldCtrl.getRide() : null;
+    const driven = steered ? alongRide(steered) : [];
+
     if (outside && open) {
       if (this.builtRoom) {
         this.scene.remove(this.builtRoom.group);
@@ -415,7 +419,7 @@ export class Illustrated2DRenderer {
       this.streetScene.update(open, player.x, player.z);
       this.camPosVec.set(pose.pos.x, pose.pos.y, pose.pos.z);
       this.camTargetVec.set(player.x, player.y + 1, player.z);
-      this.streetScene.revealPlayer(this.camPosVec, this.camTargetVec, { cutaway: true, occlude: true });
+      this.streetScene.revealPlayer(this.camPosVec, this.camTargetVec, { cutaway: true, occlude: true, along: driven });
       this.streetScene.updateDoors([player, ...worldCtrl.getNpcsInRoom()], open.getOpenDoorKeys(), open.getClosedDoorKeys(), dt);
       const ride = worldCtrl.getRide();
       this.streetScene.setRide(ride, (rx, rz) => worldCtrl.groundAt(rx, rz), dt, ride && lookedInto(ride) ? { x: player.x, z: player.z } : null);
@@ -478,7 +482,13 @@ export class Illustrated2DRenderer {
     const fishing = worldCtrl.getTackle();
     this.tackle.update(fishing ? fishing.tackle : null, fishing ? fishing.ground : 0);
 
-    mats.seeThrough(this.cam, { x: player.x, y: player.y + 1, z: player.z }, outside ? 1.8 : 0);
+    // Leaves open up in front of the player, and of the whole of what they drive.
+    const [tail, nose] = [driven[0] ?? player, driven[driven.length - 1] ?? player];
+    mats.seeThrough(
+      this.cam,
+      { x: (tail.x + nose.x) / 2, y: player.y + 1, z: (tail.z + nose.z) / 2 },
+      outside ? Math.max(1.8, Math.hypot(nose.x - tail.x, nose.z - tail.z) / 2 + 0.6) : 0,
+    );
     const roomHere = outside && open ? open.houseAt(player.x, player.z, player.y) : null;
     const lamp = roomHere && roomLampOver(game.world, roomHere, daylight01);
     const street = outside ? this.streetScene : null;

@@ -184,7 +184,7 @@ describe('Wave 2.5 rendering & walk-in polish regressions', () => {
       awning: '#c96f4a',
     });
     const nearParts = buildNearModularShell(bp, { placeId: 'shop', label: 'Suds Laundrette' });
-    const board = nearParts.find((p) => p.y === 2.78)!;
+    const board = nearParts.find((p) => p.board)!;
     expect(board).toBeTruthy();
     const spot = signSpot({ parts: nearParts, d: bp.footprint.d }, 1);
     expect(spot.z).toBeGreaterThan(board.z + board.d / 2);

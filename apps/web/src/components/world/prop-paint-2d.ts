@@ -1,6 +1,6 @@
 import { paintClouds, paintHeavens, paintWindowSky, type HeavenlySky } from '../../lib/world/heavens';
 import { SNOW_FROM } from '../../lib/world/skyline';
-import { rockFaces, shade, type PropPart } from '../../lib/world/prop-parts';
+import { boardOf, rockFaces, shade, type PropPart } from '../../lib/world/prop-parts';
 import { CHUNK_METRES, isTree, type OutdoorChunk, type OutdoorObject } from '../../lib/world/open-world';
 import { flagstones, floorKind, isPanelled, wallMarks } from '../../lib/world/room-themes';
 import { WALL_HEIGHT, type PlacedProp, type ScenePlan } from '../../lib/world/scene-plan';
@@ -1757,7 +1757,7 @@ function paintSquareOn(ctx: CanvasRenderingContext2D, o: OutdoorObject, proj: Pr
   } else if (o.kind !== 'grass' && o.kind !== 'flowers') isTree(o) ? crownShadow(ctx, o, o, proj) : groundShadow(ctx, o.x, o.z, o.w, o.d, proj, look);
   paintParts(ctx, o.parts, o.x, 0, o.z, proj, look);
   if (o.label && o.kind === 'building') {
-    const sign = o.parts.find((p) => p.y === 2.78);
+    const sign = boardOf(o.parts);
     if (sign && sign.z > 0) {
       ctx.fillStyle = '#fff3d6';
       ctx.font = `700 ${Math.max(8, 0.36 * proj.s * Math.max(0.75, proj.ky)).toFixed(1)}px Georgia, serif`;

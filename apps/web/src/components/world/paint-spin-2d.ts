@@ -1,7 +1,7 @@
 import { isSoft } from '../../lib/world/plants';
 import { paintCrown, paintLimb, type SoftAt } from './paint-plants-2d';
 import { isTree, type OutdoorChunk, type OutdoorObject } from '../../lib/world/open-world';
-import type { PropPart } from '../../lib/world/prop-parts';
+import { boardOf, type PropPart } from '../../lib/world/prop-parts';
 import { isPanelled, wallMarks } from '../../lib/world/room-themes';
 import { WALL_HEIGHT, type ScenePlan } from '../../lib/world/scene-plan';
 import type { WorldAABB } from '../../lib/world/world-interfaces';
@@ -703,7 +703,7 @@ export function paintObjectSpun(ctx: CanvasRenderingContext2D, o: OutdoorObject,
   } else if (isTree(o)) crownShadow(ctx, o, at, proj);
   else if (o.kind !== 'grass' && o.kind !== 'flowers') shadowAt(ctx, o, proj, sp);
   paintPartsAt(ctx, o.parts, at.x, 0, at.z, sp.a, proj, look);
-  const sign = o.label && o.kind === 'building' ? o.parts.find((p) => p.y === 2.78) : undefined;
+  const sign = o.label && o.kind === 'building' ? boardOf(o.parts) : undefined;
   if (!sign) return;
   // The wall it hangs on, and how squarely that faces the viewer.
   const flat = Math.abs(sign.x) / o.w > Math.abs(sign.z) / o.d;

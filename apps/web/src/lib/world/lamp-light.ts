@@ -8,7 +8,7 @@ const LAMPS = 4;
 /** How far off (m) a lamp still lights a wall, and how far from the viewer it is worth working out. */
 const SHINE = 8;
 const IN_SIGHT = 48;
-/** The flame is about this high on its post. */
+/** The flame is about this high on its post, where a lamp doesn't say how tall it is. */
 const HEAD = 3.4;
 
 /**
@@ -95,7 +95,7 @@ export class LampLight {
     fog: false,
     toneMapped: false,
   });
-  private readonly pools = new Map<THREE.InstancedMesh, readonly { x: number; y: number; z: number }[]>();
+  private readonly pools = new Map<THREE.InstancedMesh, readonly { x: number; y: number; z: number; head: number }[]>();
   /** 0 by day to 1 in the dark. */
   private on = 0;
 
@@ -114,7 +114,7 @@ export class LampLight {
   }
 
   /** One mesh for all the lamps of a piece of street, or null without any. */
-  over(lamps: readonly { x: number; y: number; z: number }[]): THREE.InstancedMesh | null {
+  over(lamps: readonly { x: number; y: number; z: number; h?: number }[]): THREE.InstancedMesh | null {
     if (!lamps.length) return null;
     const mesh = new THREE.InstancedMesh(this.shape, this.look, lamps.length);
     // Just clear of the pavement, which stands a little above the ground.
@@ -124,7 +124,7 @@ export class LampLight {
     mesh.visible = this.look.opacity > 0;
     this.pools.set(
       mesh,
-      lamps.map(({ x, y, z }) => ({ x, y, z })),
+      lamps.map(({ x, y, z, h }) => ({ x, y, z, head: h ? h * 0.94 : HEAD })),
     );
     return mesh;
   }
@@ -140,7 +140,7 @@ export class LampLight {
   shine(camera: THREE.Camera, at: { x: number; z: number }, sight = IN_SIGHT): void {
     const { uLampAt, uLampCount, uLampHue } = lampUniforms;
     if (!this.on) return noLamps();
-    const near: { x: number; y: number; z: number; far: number }[] = [];
+    const near: { x: number; y: number; z: number; head: number; far: number }[] = [];
     for (const list of this.pools.values())
       for (const l of list) {
         const far = Math.hypot(l.x - at.x, l.z - at.z);
@@ -152,7 +152,7 @@ export class LampLight {
     uLampCount.value = Math.min(LAMPS, near.length);
     camera.updateMatrixWorld();
     near.slice(0, LAMPS).forEach((l, i) => {
-      uLampAt.value[i]!.set(l.x, l.y + HEAD, l.z, 1)
+      uLampAt.value[i]!.set(l.x, l.y + l.head, l.z, 1)
         .applyMatrix4(camera.matrixWorldInverse)
         .setW(Math.min(1, (edge - l.far) / 5));
     });

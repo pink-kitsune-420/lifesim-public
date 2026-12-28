@@ -153,11 +153,13 @@ describe('Slice A — Unified modular building blueprint model', () => {
     expect(splitHouseCut({ ...obj, solid: true }, { x: 50, y: 0, z: 42 }, { x: 0, z: 10 })).toBeNull();
     expect(splitHouseCut({ ...obj, solid: false }, { x: 50, y: 0, z: 42 }, { x: 0, z: 10 })).toBeNull();
 
+    // What is fixed on the outside (sills, lintels, bands) goes with the front: see `facadeOnly`.
     const northCount = parts.filter(
       (p) =>
         p.houseLayer?.role === 'wall' &&
         p.houseLayer.level === 0 &&
         p.houseLayer.ext &&
+        !p.houseLayer.facadeOnly &&
         p.z < -bp.footprint.d / 2 + 0.65 &&
         p.x > -bp.footprint.w / 2 + 0.65 &&
         p.x < bp.footprint.w / 2 - 0.65,
@@ -167,6 +169,7 @@ describe('Slice A — Unified modular building blueprint model', () => {
         p.houseLayer?.role === 'wall' &&
         p.houseLayer.level === 0 &&
         p.houseLayer.ext &&
+        !p.houseLayer.facadeOnly &&
         p.x > bp.footprint.w / 2 - 0.65 &&
         p.z > -bp.footprint.d / 2 + 0.65 &&
         p.z < bp.footprint.d / 2 - 0.65,
@@ -176,6 +179,7 @@ describe('Slice A — Unified modular building blueprint model', () => {
         p.houseLayer?.role === 'wall' &&
         p.houseLayer.level === 0 &&
         p.houseLayer.ext &&
+        !p.houseLayer.facadeOnly &&
         p.x < -bp.footprint.w / 2 + 0.65 &&
         p.z > -bp.footprint.d / 2 + 0.65 &&
         p.z < bp.footprint.d / 2 - 0.65,
@@ -191,6 +195,7 @@ describe('Slice A — Unified modular building blueprint model', () => {
           p.houseLayer?.role === 'wall' &&
           p.houseLayer.level === 0 &&
           p.houseLayer.ext &&
+          !p.houseLayer.facadeOnly &&
           p.z < -bp.footprint.d / 2 + 0.65 &&
           p.x > -bp.footprint.w / 2 + 0.65 &&
           p.x < bp.footprint.w / 2 - 0.65,
@@ -202,6 +207,7 @@ describe('Slice A — Unified modular building blueprint model', () => {
           p.houseLayer?.role === 'wall' &&
           p.houseLayer.level === 0 &&
           p.houseLayer.ext &&
+          !p.houseLayer.facadeOnly &&
           p.x > bp.footprint.w / 2 - 0.65 &&
           p.z > -bp.footprint.d / 2 + 0.65 &&
           p.z < bp.footprint.d / 2 - 0.65,
@@ -218,6 +224,7 @@ describe('Slice A — Unified modular building blueprint model', () => {
           p.houseLayer?.role === 'wall' &&
           p.houseLayer.level === 0 &&
           p.houseLayer.ext &&
+          !p.houseLayer.facadeOnly &&
           p.z < -bp.footprint.d / 2 + 0.65 &&
           p.x > -bp.footprint.w / 2 + 0.65 &&
           p.x < bp.footprint.w / 2 - 0.65,
@@ -229,6 +236,7 @@ describe('Slice A — Unified modular building blueprint model', () => {
           p.houseLayer?.role === 'wall' &&
           p.houseLayer.level === 0 &&
           p.houseLayer.ext &&
+          !p.houseLayer.facadeOnly &&
           p.x < -bp.footprint.w / 2 + 0.65 &&
           p.z > -bp.footprint.d / 2 + 0.65 &&
           p.z < bp.footprint.d / 2 - 0.65,
@@ -363,5 +371,54 @@ describe('Slice A — Unified modular building blueprint model', () => {
         expect(forbidden.has(p.c.toLowerCase()), `${kit} leaked modern screen color ${p.c}`).toBe(false);
       }
     }
+  });
+});
+
+describe('house fronts', () => {
+  const KITS = ['modern', 'medieval', 'industrial', 'steampunk', 'arcane', 'solarpunk'] as const;
+  const house = (kit: (typeof KITS)[number], front: 'south' | 'north' = 'south', category: 'home' | 'infill' = 'home') =>
+    blueprintFor({ id: `front-${kit}`, category, placeKind: category, kit, w: 12, d: 8, storeys: 2, front });
+
+  it('are sized for people, whatever the world', () => {
+    for (const kit of KITS) {
+      const bp = house(kit);
+      for (const door of bp.doors.filter((q) => q.kind === 'door')) {
+        expect(door.w, kit).toBeGreaterThanOrEqual(0.9);
+        expect(door.w, kit).toBeLessThanOrEqual(1.05);
+        expect(door.h, kit).toBeGreaterThan(1.95);
+        expect(door.h, kit).toBeLessThan(2.15);
+      }
+      for (const w of bp.windows) {
+        expect(w.w, kit).toBeLessThan(2.1);
+        expect(w.h, kit).toBeLessThan(2.2);
+      }
+    }
+  });
+
+  it('keep their name on one board over the door, on the side of the door, near and far', () => {
+    for (const kit of KITS)
+      for (const front of ['south', 'north'] as const) {
+        const bp = house(kit, front);
+        const side = front === 'north' ? -1 : 1;
+        const [near, mid] = [buildNearModularShell(bp, { placeId: 'p', label: 'Home' }), buildMidFacade(bp, { named: true })];
+        const [a, b] = [near, mid].map((parts) => parts.filter((p) => p.board));
+        expect(a, `${kit} ${front}`).toHaveLength(1);
+        expect(b, `${kit} ${front}`).toHaveLength(1);
+        expect(Math.sign(a![0]!.z)).toBe(side);
+        expect(a![0]!.z).toBeCloseTo(b![0]!.z, 5);
+        expect(a![0]!.y).toBeCloseTo(b![0]!.y, 5);
+      }
+  });
+
+  it('are the same height from every distance', () => {
+    const top = (parts: readonly { y: number; h: number }[]) => Math.max(...parts.map((p) => p.y + p.h));
+    for (const kit of KITS)
+      for (const category of ['home', 'infill'] as const) {
+        const bp = house(kit, 'south', category);
+        const near = top(buildNearModularShell(bp));
+        expect(Math.abs(top(buildMidFacade(bp)) - near), `${kit} ${category} mid`).toBeLessThan(0.16);
+        expect(Math.abs(top(buildFarHull(bp)) - near), `${kit} ${category} far`).toBeLessThan(0.5);
+        expect(buildFarHull(bp).length).toBeLessThanOrEqual(10);
+      }
   });
 });

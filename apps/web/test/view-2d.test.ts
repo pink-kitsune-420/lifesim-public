@@ -143,7 +143,7 @@ describe('painting a shopfront', () => {
     const frames = at((p) => p.c === style.trim && p.h === 1.95);
     expect(glass).toHaveLength(2);
     expect(Math.max(...frames)).toBeLessThan(Math.min(...glass));
-    const sign = at((p) => p.y === 2.78 && p.h === 0.62)[0]!;
+    const sign = at((p) => !!p.board)[0]!;
     const { x, w } = order[sign]!;
     // Anything later that overlaps the sign on screen must stand further out than it does.
     for (const p of order.slice(sign + 1))

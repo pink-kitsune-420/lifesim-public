@@ -1,6 +1,8 @@
 import * as THREE from 'three';
 import { LAMP_FRAGMENT, LAMP_SHINE, lampUniforms } from './lamp-light';
 import { scatter, type WindowLight } from './window-light';
+import { boxJoins } from './box-joins';
+import { finishNumber, finishShader } from './finish-3d';
 import { buildSoft, leafShader, leafUniforms, type PlacedSoft } from './plants-3d';
 import type { MeshDetailLevel } from '../perf-presets';
 import { isSoft } from './plants';
@@ -36,6 +38,9 @@ class PartWriter {
   /** Which window each corner belongs to; empty while there are none. */
   readonly panes: number[] = [];
   pane = 0;
+  /** What each corner's surface is made of; empty while everything is plain. */
+  readonly finishes: number[] = [];
+  finish = 0;
   private r = 1;
   private g = 1;
   private b = 1;
@@ -83,6 +88,7 @@ class PartWriter {
       else this.nor.push(nx, ny, nz);
       this.col.push(this.r, this.g, this.b);
       if (this.pane) this.panes[this.pos.length / 3 - 1] = this.pane;
+      if (this.finish) this.finishes[this.pos.length / 3 - 1] = this.finish;
     }
   }
 
@@ -102,6 +108,8 @@ class PartWriter {
     ink: boolean,
     yaw = 0,
     slant?: Pick<PropPart, 'top' | 'lean'>,
+    /** Faces to leave out, see `boxJoins`. */
+    buried = 0,
   ) {
     const e = Math.min(bevel, Math.min(w, h, d) * 0.3);
     const cy = yaw ? Math.cos(yaw) : 1;
@@ -118,9 +126,10 @@ class PartWriter {
     const mid: V3 = slant ? at(0, 0, 0, 0, 0, 0) : [x, y + h / 2, z];
     const S = [-1, 1];
     for (const s of S) {
-      this.quad(at(s, -1, -1, 0, 1, 1), at(s, 1, -1, 0, 1, 1), at(s, 1, 1, 0, 1, 1), at(s, -1, 1, 0, 1, 1), mid);
-      this.quad(at(-1, s, -1, 1, 0, 1), at(1, s, -1, 1, 0, 1), at(1, s, 1, 1, 0, 1), at(-1, s, 1, 1, 0, 1), mid);
-      this.quad(at(-1, -1, s, 1, 1, 0), at(1, -1, s, 1, 1, 0), at(1, 1, s, 1, 1, 0), at(-1, 1, s, 1, 1, 0), mid);
+      const side = s > 0 ? 3 : 0;
+      if (!(buried & (1 << side))) this.quad(at(s, -1, -1, 0, 1, 1), at(s, 1, -1, 0, 1, 1), at(s, 1, 1, 0, 1, 1), at(s, -1, 1, 0, 1, 1), mid);
+      if (!(buried & (2 << side))) this.quad(at(-1, s, -1, 1, 0, 1), at(1, s, -1, 1, 0, 1), at(1, s, 1, 1, 0, 1), at(-1, s, 1, 1, 0, 1), mid);
+      if (!(buried & (4 << side))) this.quad(at(-1, -1, s, 1, 1, 0), at(1, -1, s, 1, 1, 0), at(1, 1, s, 1, 1, 0), at(-1, 1, s, 1, 1, 0), mid);
     }
     if (e > 0.004)
       for (const a of S)
@@ -282,6 +291,11 @@ class PartWriter {
       this.panes.forEach((v, i) => (panes[i] = v));
       g.setAttribute('aPane', new THREE.BufferAttribute(panes, 1));
     }
+    if (this.finishes.length) {
+      const finishes = new Float32Array(this.pos.length / 3);
+      this.finishes.forEach((v, i) => (finishes[i] = v));
+      g.setAttribute('aFinish', new THREE.BufferAttribute(finishes, 1));
+    }
     return g;
   }
 }
@@ -350,12 +364,14 @@ export function createWorldMaterials(look: WorldLook): WorldMaterials {
         );
         shader.fragmentShader = `uniform vec4 uPane;\nuniform float uUnlit;\nvarying float vPane;\n${shader.fragmentShader}`;
       }
+      // Only what stands still: on something moving the courses would slide.
+      if (paned && painted) finishShader(shader);
       if (painted) activeSurface?.apply(shader);
       if (leafy) leafShader(shader, wind);
     };
     material.userData.lampLit = true;
     material.customProgramCacheKey = () =>
-      `world-ambient${paned ? ':pane' : ''}${painted && activeSurface ? `:${activeSurface.key}` : ''}${leafy ? ':leaf' : ''}`;
+      `world-ambient${paned ? ':pane' : ''}${paned && painted ? ':finish' : ''}${painted && activeSurface ? `:${activeSurface.key}` : ''}${leafy ? ':leaf' : ''}`;
     return material;
   };
   let solid: THREE.Material;
@@ -441,6 +457,9 @@ export function createWorldMaterials(look: WorldLook): WorldMaterials {
   };
 }
 
+/** The faces to leave out of something flat on a wall of a building that stands round its own middle. */
+const allButOuter = (p: PropPart): number => 63 & ~(p.w < p.d ? (p.x > 0 ? 8 : 1) : p.z > 0 ? 32 : 4);
+
 /** Merge placed parts into at most three meshes: lit solids, glowing surfaces and ink lines. */
 export function buildPartsMesh(
   items: readonly PlacedParts[],
@@ -454,8 +473,9 @@ export function buildPartsMesh(
   const colors = new Map<string, THREE.Color>();
   const lines = ink && !!mats.ink;
   const soft: PlacedSoft[] = [];
-  for (const item of items)
-    for (const p of item.parts) {
+  for (const item of items) {
+    const joins = localSpace || bevel || !ink ? null : boxJoins(item.parts);
+    for (const [i, p] of item.parts.entries()) {
       if (isSoft(p)) {
         soft.push({ p, x: item.x, y: item.y, z: item.z });
         continue;
@@ -464,17 +484,36 @@ export function buildPartsMesh(
       out.color(mats.hue(p.c), colors);
       // The same kind of house up the road keeps other hours.
       out.pane = p.pane ? scatter(p.pane * 97 + Math.round(item.x) * 3 + Math.round(item.z) * 7) : 0;
+      out.finish = finishNumber(p.finish);
       const x = item.x + p.x;
       const y = item.y + p.y;
       const z = item.z + p.z;
-      if (p.s === 'box') out.box(x, y, z, p.w, p.h, p.d, p.sharp ? 0 : bevel, lines, p.yaw ?? 0, p.top || p.lean ? p : undefined);
-      else if (p.s === 'cyl') out.cylinder(x, y, z, p.w, p.h, p.d, p.taper ?? 1, lines, detail);
+      if (p.s === 'box') {
+        const join = joins?.[i];
+        const outline = p.flush ? [] : join?.outline;
+        out.box(
+          x,
+          y,
+          z,
+          p.w,
+          p.h,
+          p.d,
+          p.sharp ? 0 : bevel,
+          lines && !outline,
+          p.yaw ?? 0,
+          p.top || p.lean ? p : undefined,
+          p.flush ? allButOuter(p) : join?.buried,
+        );
+        if (lines && outline && Math.max(p.w, p.h, p.d) > 0.16 && Math.min(p.w, p.h, p.d) > 0.018)
+          for (let k = 0; k < outline.length; k += 3) out.lines.push(item.x + outline[k]!, item.y + outline[k + 1]!, item.z + outline[k + 2]!);
+      } else if (p.s === 'cyl') out.cylinder(x, y, z, p.w, p.h, p.d, p.taper ?? 1, lines, detail);
       else if (p.s === 'ball') out.ball(x, y, z, p.w, p.h, p.d, detail, p.sharp ? Math.sign(p.w < p.d ? p.x : p.z) : 0);
       else if (p.s === 'limb') out.limb(x, y, z, p, detail);
       else if (p.s === 'gable') out.gable(x, y, z, p.w, p.h, p.d, lines, p.across);
       else if (p.s === 'rock') out.rock(p, x, y, z, lines, (hex) => out.color(mats.hue(hex), colors));
       else if (p.pts) out.patch(p.pts, x, y, z);
     }
+  }
   const group = new THREE.Group();
   if (solid.pos.length) {
     const mesh = new THREE.Mesh(solid.geometry(), localSpace ? mats.solidLocal : mats.solid);
