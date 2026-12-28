@@ -34,6 +34,8 @@ export interface OralUpdateContext {
   spit?: { gather: number; release: number };
   inspectingMouth?: boolean;
   skinnedLiningVisible?: boolean;
+  /** Nobody can see into it: a closed mouth on somebody in the street. The tongue stays as it was. */
+  shut?: boolean;
   baseJawOpen: number;
   expression: string;
   exertionPct: number;
@@ -1582,6 +1584,8 @@ export function createOralAnatomyRig(opts: {
       : null;
   if (drawnMouth) materials.push(...drawnMouth.materials);
 
+  /** The tongue has been given its shape once. */
+  let tongueShaped = false;
   const update = (dtSeconds: number, elapsedSeconds: number, ctx: OralUpdateContext): OralFrameResult => {
     const dt = clamp(dtSeconds, 0, 0.1);
     const speed = clamp(state.actionSpeed, 0.25, 2.5);
@@ -2338,6 +2342,12 @@ export function createOralAnatomyRig(opts: {
       updateDynamicNormals(buccalGeo);
       buccalGeo.computeBoundingBox();
     }
+
+    if (ctx.shut && tongueShaped) {
+      effHasPrev = false;
+      return frame;
+    }
+    tongueShaped = true;
 
     // 5. Spine-Curved Watertight Tongue Deformation (posterior depression, deep protrusion, lateral sweep, contact pad, curl, prop clearance)
     const tgAttr = tongueGeo.getAttribute('position') as THREE.BufferAttribute;

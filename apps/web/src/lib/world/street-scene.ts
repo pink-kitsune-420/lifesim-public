@@ -74,6 +74,21 @@ interface PlantCell {
   apart: { rest: THREE.Group; trees: { o: OutdoorObject; mesh: THREE.Group }[] } | null;
 }
 
+/** Lamps, poles, wires and meters of one 64 m cell, drawn as one mesh; without those that would hang over an opened house. */
+interface CutCell {
+  items: OutdoorObject[];
+  mesh: THREE.Group;
+  /** Which of them are left out now, and the mesh of the others. */
+  without: string;
+  rest: THREE.Group | null;
+}
+
+/** Whether something along the street would hang over a house that is cut open. */
+export function overOpenHouse(o: Pick<OutdoorObject, 'kind' | 'x' | 'z'>, open: readonly Pick<OutdoorObject, 'x' | 'z' | 'w' | 'd'>[]): boolean {
+  const [padX, padZ] = o.kind === 'gas-meter' ? [0.8, 0.8] : [3, 12];
+  return open.some((h) => Math.abs(o.x - h.x) < h.w / 2 + padX && Math.abs(o.z - h.z) < h.d / 2 + padZ);
+}
+
 interface BuiltChunk {
   /** What it was built from: another once a tree has been cut there. */
   of: OutdoorChunk;
@@ -84,7 +99,7 @@ interface BuiltChunk {
   signs: SignEntry[];
   signById: Map<string, SignEntry>;
   /** Exterior poles, wires, lamps, and attached gas meters hidden cleanly when overlapping an active cutaway. */
-  cutHideProps: { o: OutdoorObject; mesh: THREE.Group }[];
+  cutCells: CutCell[];
   /** Cells with trees in them, which can stand between the camera and an opened house. */
   plantCells: PlantCell[];
   /** What its lamps throw on the ground. */
@@ -362,14 +377,15 @@ export class StreetScene {
     group.add(ground);
     // Spatial 64m sub-bucketing for loose props so camera & shadow frustum culling drop off-screen cells.
     const looseCells = new Map<string, { shadowed: OutdoorObject[]; unshadowed: OutdoorObject[] }>();
-    const cutHideProps: { o: OutdoorObject; mesh: THREE.Group }[] = [];
+    const cutItems = new Map<string, OutdoorObject[]>();
     const plantCells: PlantCell[] = [];
     for (const o of c.objects) {
       if (o.kind === 'building') continue;
       if (o.kind === 'gas-meter' || o.kind === 'power-pole' || o.kind === 'telegraph-pole' || o.kind === 'street-lamp' || !!o.strung) {
-        const mesh = buildPartsMesh([o], this.mats, { shadows: false, detail: this.meshDetail });
-        group.add(mesh);
-        cutHideProps.push({ o, mesh });
+        const at = `${Math.floor(o.x / 64)}:${Math.floor(o.z / 64)}`;
+        const list = cutItems.get(at);
+        if (list) list.push(o);
+        else cutItems.set(at, [o]);
         continue;
       }
       const ck = `${Math.floor(o.x / 64)}:${Math.floor(o.z / 64)}`;
@@ -378,6 +394,11 @@ export class StreetScene {
       if (NO_SHADOW_KINDS.has(o.kind)) cell.unshadowed.push(o);
       else cell.shadowed.push(o);
     }
+    const cutCells = [...cutItems.values()].map((items): CutCell => {
+      const mesh = buildPartsMesh(items, this.mats, { shadows: false, detail: this.meshDetail });
+      group.add(mesh);
+      return { items, mesh, without: '', rest: null };
+    });
     for (const cell of looseCells.values()) {
       if (cell.shadowed.length) {
         const mesh = buildPartsMesh(cell.shadowed, this.mats, { detail: this.meshDetail });
@@ -447,7 +468,7 @@ export class StreetScene {
       n.updateMatrix();
     });
     this.group.add(group);
-    this.chunks.set(c.key, { of: c, group, ground, quads, modular, signs, signById, cutHideProps, plantCells, light });
+    this.chunks.set(c.key, { of: c, group, ground, quads, modular, signs, signById, cutCells, plantCells, light });
   }
 
   /** Hide buildings standing between the camera and the player, and promote nearby modular buildings to real shells/interiors. Returns true if more near promotions remain queued. */
@@ -740,20 +761,7 @@ export class StreetScene {
       q.split = false;
     }
     this.splitQuads = [...activeSplit];
-    if (activeCutObjs.length > 0) {
-      for (const built of this.chunks.values()) {
-        for (const p of built.cutHideProps) {
-          const isMeter = p.o.kind === 'gas-meter';
-          const padX = isMeter ? 0.8 : 3.0;
-          const padZ = isMeter ? 0.8 : 12.0;
-          const hide = activeCutObjs.some((cb) => Math.abs(p.o.x - cb.x) < cb.w / 2 + padX && Math.abs(p.o.z - cb.z) < cb.d / 2 + padZ);
-          if (hide) {
-            p.mesh.visible = false;
-            this.hidden.push(p.mesh);
-          }
-        }
-      }
-    }
+    this.clearProps(activeCutObjs);
     this.clearTrees(activeCutObjs, { x: dxRay, y: dyRay, z: dzRay });
     for (const [id, entry] of this.cutMeshes) {
       if (!activeCuts.has(id)) {
@@ -895,6 +903,31 @@ export class StreetScene {
         }
       }
     }
+  }
+
+  /** Takes lamps, poles and wires off an opened house, and puts them back once it is closed. */
+  private clearProps(open: readonly OutdoorObject[]): void {
+    for (const { cutCells, group } of this.chunks.values())
+      for (const cell of cutCells) {
+        const out = open.length ? cell.items.filter((o) => overOpenHouse(o, open)) : [];
+        const without = out.map((o) => o.id).join();
+        if (without === cell.without) continue;
+        cell.without = without;
+        if (cell.rest) {
+          group.remove(cell.rest);
+          disposeParts(cell.rest);
+          cell.rest = null;
+        }
+        cell.mesh.visible = !out.length;
+        if (!out.length || out.length === cell.items.length) continue;
+        cell.rest = buildPartsMesh(
+          cell.items.filter((o) => !out.includes(o)),
+          this.mats,
+          { shadows: false, detail: this.meshDetail },
+        );
+        cell.rest.traverse((n) => (n.userData.skipFlat2D = true));
+        group.add(cell.rest);
+      }
   }
 
   /** Take away the trees that stand in front of an opened house, and put cells back together once no house near them is open. */

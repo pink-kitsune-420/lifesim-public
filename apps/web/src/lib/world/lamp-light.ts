@@ -2,7 +2,7 @@ import * as THREE from 'three';
 
 /** How far the light of a street lamp reaches over the ground, in metres. The drawn views use the same. */
 export const LAMP_REACH = 4.2;
-const RINGS = 10;
+const RINGS = 6;
 /** How many lamps can light walls and people at once: the nearest ones. */
 const LAMPS = 4;
 /** How far off (m) a lamp still lights a wall, and how far from the viewer it is worth working out. */
@@ -100,7 +100,7 @@ export class LampLight {
   private on = 0;
 
   constructor() {
-    this.shape = new THREE.RingGeometry(0.001, LAMP_REACH, 28, RINGS).rotateX(-Math.PI / 2);
+    this.shape = new THREE.RingGeometry(0.001, LAMP_REACH, 20, RINGS).rotateX(-Math.PI / 2);
     const at = this.shape.getAttribute('position');
     const warm = new THREE.Color('#ffc987');
     const colours = new Float32Array(at.count * 3);

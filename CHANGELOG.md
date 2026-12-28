@@ -20,7 +20,8 @@ Each mod also carries its own semver in its definition; breaking data changes sh
 - Train and road vehicle wheels have round rims.
 - Street trees standing in front of an opened house step aside, so they no longer cover its rooms (3D, 2.5D and 2D).
 - Speech bubbles stay clear of the buttons, and small talk from people out of view no longer piles up at the edge.
-- Rain and snow no longer look up every roof for every drop, and the 2D views no longer stop to check their shaders.
+- Walking around in 3D draws about half as many separate things: lamps, poles, wires and meters are joined per block, glasses are two pieces, and animals out of sight are left alone.
+- Rain and snow no longer look up every roof for every drop, and the views no longer stop to check their shaders.
 - Money no longer overlaps the Multiplayer button when two needs are low.
 
 ## [0.10.0-alpha.8.1] - 2026-12-27

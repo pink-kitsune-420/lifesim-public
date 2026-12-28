@@ -1,7 +1,7 @@
 import { readQuadrupedLoad } from './centaur-muscles';
 import { attachDqsCpuSkinning } from './dqs-skinning';
 import { AnimationTargets, GestureTransition } from './animation-targets';
-import { buildEyewear } from './eyewear';
+import { buildEyewear, joinEyewear } from './eyewear';
 import { finishCentaurWaist, surfaceCode } from './surface-finish';
 import { createMobility, trimResidual, hasHand, hasFoot, supportsLegEquipment, residualFraction } from './mobility';
 import { auxiliaryEyes } from './auxiliary-eyes';
@@ -1090,6 +1090,8 @@ export function buildProceduralAnimeRig(pal: RigPalette, styleRender?: ArtStyleR
     trackGeo,
     trackMat,
   });
+  const eyewear = worldLight && headBone.getObjectByName('glasses_group');
+  if (eyewear) joinEyewear(eyewear, trackGeo);
   const propHandleAnchorLocal = new THREE.Vector3();
   const propHandleTargetWorld = new THREE.Vector3();
   const strawLength = 0.058;
@@ -2807,6 +2809,13 @@ export function buildProceduralAnimeRig(pal: RigPalette, styleRender?: ArtStyleR
       gum: chewTime !== undefined && headMesh.visible ? gumMotion(chewTime, pal.gumChew, pal.motionStyle, onlyChew) : undefined,
       inspectingMouth,
       skinnedLiningVisible: headMesh.visible,
+      shut:
+        worldLight &&
+        !pal.speaking &&
+        (!pal.oralState || pal.oralState.mode === 'rest') &&
+        (baseWeights.expr_mouth_open ?? 0) < 0.08 &&
+        (lastOralRes?.effectiveJawOpen ?? 0) < 0.08 &&
+        !oralPort.oralPose().engaged,
       baseJawOpen: baseWeights.expr_mouth_open ?? 0,
       expression: effectiveExpr,
       exertionPct: pal.exertionPct ?? 15,

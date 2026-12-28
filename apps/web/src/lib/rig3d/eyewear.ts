@@ -1,4 +1,5 @@
 import * as T from 'three';
+import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 
 // Fit in head-local space, independently of gaze and blink. Rims and lenses
 // share the same outline so the frame closes even on a swept outer corner.
@@ -66,4 +67,20 @@ export function buildEyewear(
   }
   if (!shield) wire('glasses_bridge', [outline(-1, 0), v(0, h * 0.2, z + 0.002), outline(1, Math.PI)], 0.0015);
   return group;
+}
+
+/** For somebody in the street: the frame as one piece and the lenses as another, instead of a piece for every wire. */
+export function joinEyewear(group: T.Object3D, trackGeo: <G extends T.BufferGeometry>(g: G) => G): void {
+  const byLook = new Map<T.Material, T.Mesh[]>();
+  for (const part of group.children)
+    if (part instanceof T.Mesh) byLook.set(part.material as T.Material, [...(byLook.get(part.material as T.Material) ?? []), part]);
+  for (const [look, parts] of byLook) {
+    if (parts.length < 2) continue;
+    const joined = mergeGeometries(parts.map((p) => p.geometry as T.BufferGeometry));
+    if (!joined) continue;
+    const mesh = new T.Mesh(trackGeo(joined), look);
+    mesh.name = parts[0]!.name.startsWith('glasses_lens') ? 'glasses_lenses' : 'glasses_frame';
+    group.remove(...parts);
+    group.add(mesh);
+  }
 }

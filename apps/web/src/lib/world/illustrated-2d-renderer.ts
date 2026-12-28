@@ -452,6 +452,7 @@ export class Illustrated2DRenderer {
         ...worldCtrl.getCreatures().map((c) => ({ ...c, y: worldCtrl.groundAt(c.x, c.z) + c.up, w: 0.2, h: 0.3, d: 0.3, ridden: false })),
       ],
       mats,
+      { x: player.x, z: player.z, sees: () => true },
     );
     this.looseThings.update(worldCtrl.getLooseThings(), mats);
     const fishing = worldCtrl.getTackle();

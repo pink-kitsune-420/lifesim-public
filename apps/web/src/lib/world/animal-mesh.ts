@@ -3,6 +3,8 @@ import type { AnimalShape } from './animal-body';
 import type { WorldMaterials } from './prop-mesh';
 
 const ROUND = 9;
+const COS = Array.from({ length: ROUND }, (_, n) => Math.cos((n / ROUND) * Math.PI * 2));
+const SIN = Array.from({ length: ROUND }, (_, n) => Math.sin((n / ROUND) * Math.PI * 2));
 /** How much brighter a light of its own is than the same colour lit by the sky, so that it still shows at night. */
 const GLOW = 2.6;
 const hues = new Map<string, THREE.Color>();
@@ -37,6 +39,11 @@ export class AnimalMesh {
     this.group.traverse((n) => (n.userData.skipFlat2D = true));
   }
 
+  /** The line round it, which is too thin to see from far off. */
+  set inked(on: boolean) {
+    if (this.hull) this.hull.visible = on;
+  }
+
   set(shape: AnimalShape): void {
     const rows = shape.tubes.map((t) => (t.pts.length - 1) * 2 + 1 + 4);
     const points = rows.reduce((n, r) => n + r * ROUND, 0) + shape.marks.length * (ROUND + 1);
@@ -53,7 +60,7 @@ export class AnimalMesh {
       nor[i + 2] = nz;
       i += 3;
     };
-    const [d, u, v, c] = [new THREE.Vector3(), new THREE.Vector3(), new THREE.Vector3(), new THREE.Vector3()];
+    const [d, u, v] = [new THREE.Vector3(), new THREE.Vector3(), new THREE.Vector3()];
     const side = new THREE.Vector3(1, 0, 0);
     for (const { pts } of shape.tubes) {
       // Half-way points along a curve, then a rounded cap at each end.
@@ -79,12 +86,11 @@ export class AnimalMesh {
         v.crossVectors(d, u);
         const [x, y, z, r] = path[k]!;
         for (let n = 0; n < ROUND; n++) {
-          const a = (n / ROUND) * Math.PI * 2;
-          c.copy(u)
-            .multiplyScalar(Math.cos(a) * wide)
-            .addScaledVector(v, Math.sin(a) * wide)
-            .addScaledVector(d, out);
-          put(x + c.x * r, y + c.y * r, z + c.z * r, c.x, c.y, c.z);
+          const [cu, cv] = [COS[n]! * wide, SIN[n]! * wide];
+          const cx = u.x * cu + v.x * cv + d.x * out;
+          const cy = u.y * cu + v.y * cv + d.y * out;
+          const cz = u.z * cu + v.z * cv + d.z * out;
+          put(x + cx * r, y + cy * r, z + cz * r, cx, cy, cz);
         }
       };
       ring(0, -1, 0.04);

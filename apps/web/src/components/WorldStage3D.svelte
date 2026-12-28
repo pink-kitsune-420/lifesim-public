@@ -94,7 +94,7 @@
   import { ShadowsBelow } from '../lib/world/shadows-below';
   import { OWN_DRONE } from '../lib/world/drones';
   import { StreetMovers3D } from '../lib/world/street-movers-3d';
-  import { Animals3D } from '../lib/world/animals-3d';
+  import { Animals3D, type AnimalView } from '../lib/world/animals-3d';
   import { HIP_HEIGHT } from '../lib/world/vehicles';
   import type { Perch } from '../lib/world/perches';
   import { groundPose } from '../lib/world/ground-pose';
@@ -915,6 +915,19 @@
   }
   const actorPaletteCache = new Map<string, { version: number; wear: string; adult: boolean; pal: ReturnType<typeof resolveActorPaletteForWorld> }>();
   const actorFrustum = new THREE.Frustum();
+  /** What animals are in the picture, from the same camera as the people. */
+  const animalView = (at: { x: number; z: number }): AnimalView => ({
+    x: at.x,
+    z: at.z,
+    sees: (x, y, z, radius) => {
+      actorSphere.center.set(x, y, z);
+      const was = actorSphere.radius;
+      actorSphere.radius = radius;
+      const seen = actorFrustum.intersectsSphere(actorSphere);
+      actorSphere.radius = was;
+      return seen;
+    },
+  });
   const actorFrustumMat = new THREE.Matrix4();
   const actorSphere = new THREE.Sphere(new THREE.Vector3(), 1.45);
   let activeActorFrame = 0;
@@ -1584,6 +1597,8 @@
     try {
       renderer = new THREE.WebGLRenderer({ canvas: canvasEl, antialias: false, alpha: true, preserveDrawingBuffer: true });
       renderer.outputColorSpace = THREE.SRGBColorSpace;
+      // Asking after every shader stops the page until the graphics card has answered.
+      renderer.debug.checkShaderErrors = false;
       renderer.setClearColor('#151926', 1);
       scene = new THREE.Scene();
       scene.background = new THREE.Color('#151926');
@@ -2039,7 +2054,7 @@
       if (worldMats && movers3D.update(moving, worldMats, rawDt, ride?.transitId ?? null, moverEye)) styleDirty = true;
       perfProfiler.end('3d.movers', tMovers0);
       if (movers3D.group.parent !== scene) scene.add(movers3D.group);
-      if (worldMats && animals3D.update([...worldCtrl.getAnimals(), ...lifted(worldCtrl)], worldMats)) styleDirty = true;
+      if (worldMats && animals3D.update([...worldCtrl.getAnimals(), ...lifted(worldCtrl)], worldMats, animalView(hub))) styleDirty = true;
       if (animals3D.group.parent !== scene) scene.add(animals3D.group);
       if (buildPreviewGroup.parent !== scene) scene.add(buildPreviewGroup);
       syncBuildPreview();
