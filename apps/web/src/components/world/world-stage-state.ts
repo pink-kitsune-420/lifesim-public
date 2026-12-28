@@ -321,6 +321,29 @@ export function resolveActorPaletteForWorld(
   return made;
 }
 
+/** What everybody wears and looks like, worked out again only once something in the game has changed. */
+export class WorldPalettes {
+  private readonly made = new Map<string, { game: unknown; version: number; key: string; pal: RigPalette }>();
+
+  constructor(private readonly finish: (pal: RigPalette) => RigPalette = (pal) => pal) {}
+
+  of(
+    game: Game | null | undefined,
+    version: number,
+    actor: Pick<WorldActorState, 'id' | 'name' | 'kind' | 'wearMode' | 'motion'>,
+    overrideWearMode: string | undefined,
+    adultAllowed: boolean,
+  ): RigPalette {
+    const key = `${actor.name}|${actor.kind}|${actor.wearMode ?? ''}|${overrideWearMode ?? ''}|${adultAllowed}|${isSwimming(actor)}`;
+    const was = this.made.get(actor.id);
+    if (was && was.game === game && was.version === version && was.key === key) return was.pal;
+    const pal = this.finish(resolveActorPaletteForWorld(game, actor, overrideWearMode, adultAllowed));
+    if (this.made.size >= 64) this.made.clear();
+    this.made.set(actor.id, { game, version, key, pal });
+    return pal;
+  }
+}
+
 /**
  * Pure gate determining whether an open-world 3D actor may use the clothed rig fast path
  * (skipping hidden internal organs, torso surface-region subdivision/morphs, soft-tissue springs,
@@ -382,6 +405,8 @@ export function projectWorldStageSnapshot(params: {
   playerPose?: SkeletonPose | null;
   /** Drives what people are doing with their hands. */
   elapsedSeconds?: number;
+  /** Looks kept from the last picture (finished with `asWorn`), good for as long as the game's version is the same. */
+  palettes?: { kept: WorldPalettes; version: number };
 }): WorldStageSnapshot {
   const {
     game,
@@ -396,6 +421,7 @@ export function projectWorldStageSnapshot(params: {
     cadenceOverride = 'auto',
     playerPose = null,
     elapsedSeconds = 0,
+    palettes,
   } = params;
 
   const place = game.world.places[game.player.location];
@@ -416,7 +442,10 @@ export function projectWorldStageSnapshot(params: {
     const isPlayer = a.kind === 'player';
     const realChar = game.world.characters[a.id];
     const known = isPlayer || a.kind === 'companion' || a.kind === 'peer' || !!game.rel(game.player.id, a.id).flags.knowsName;
-    const palette = asWorn(resolveActorPaletteForWorld(game, a, isPlayer ? wearMode : undefined, adultAllowed));
+    const wear = isPlayer ? wearMode : undefined;
+    const palette = palettes
+      ? palettes.kept.of(game, palettes.version, a, wear, adultAllowed)
+      : asWorn(resolveActorPaletteForWorld(game, a, wear, adultAllowed));
     const vit = actorVitalityFromGame(game, realChar?.id);
     const fight = a.stance && { body: fightBody(a.stance), stance: a.stance };
     const act: Acting | null = fight

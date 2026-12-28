@@ -2,6 +2,7 @@ import { readQuadrupedLoad } from './centaur-muscles';
 import { attachDqsCpuSkinning } from './dqs-skinning';
 import { AnimationTargets, GestureTransition } from './animation-targets';
 import { buildEyewear, joinEyewear } from './eyewear';
+import { joinParts } from './join-parts';
 import { finishCentaurWaist, surfaceCode } from './surface-finish';
 import { createMobility, trimResidual, hasHand, hasFoot, supportsLegEquipment, residualFraction } from './mobility';
 import { auxiliaryEyes } from './auxiliary-eyes';
@@ -1293,6 +1294,8 @@ export function buildProceduralAnimeRig(pal: RigPalette, styleRender?: ArtStyleR
   }
   let lastBodyFrame: BodyFrameResult | null = null;
   let lastOralRes: OralFrameResult | null = null;
+  /** Too small on the screen to make out the crook of an arm, or a tongue. */
+  let seenFromAfar = false;
   let lastTelemetry: AnatomyTelemetry | null = null;
   let physioTick = 0;
   let activeModAnimId: string | null = null;
@@ -2811,11 +2814,12 @@ export function buildProceduralAnimeRig(pal: RigPalette, styleRender?: ArtStyleR
       skinnedLiningVisible: headMesh.visible,
       shut:
         worldLight &&
-        !pal.speaking &&
-        (!pal.oralState || pal.oralState.mode === 'rest') &&
-        (baseWeights.expr_mouth_open ?? 0) < 0.08 &&
-        (lastOralRes?.effectiveJawOpen ?? 0) < 0.08 &&
-        !oralPort.oralPose().engaged,
+        !oralPort.oralPose().engaged &&
+        (seenFromAfar ||
+          (!pal.speaking &&
+            (!pal.oralState || pal.oralState.mode === 'rest') &&
+            (baseWeights.expr_mouth_open ?? 0) < 0.08 &&
+            (lastOralRes?.effectiveJawOpen ?? 0) < 0.08)),
       baseJawOpen: baseWeights.expr_mouth_open ?? 0,
       expression: effectiveExpr,
       exertionPct: pal.exertionPct ?? 15,
@@ -3574,7 +3578,7 @@ export function buildProceduralAnimeRig(pal: RigPalette, styleRender?: ArtStyleR
         fabric.update(dtSeconds > 0 ? stepDt : 0, garments.heldPanel, skirtPanel ? furnitureFit?.seatPlane : undefined);
 
       syncPiercings?.();
-      timeStudioStage('elbow contour', bendArms.step);
+      if (!seenFromAfar) timeStudioStage('elbow contour', bendArms.step);
       bionicController.update(simTime);
       equipment?.update(simTime, rolling, unavailable, bodyFrame.riding, bodyFrame.gaitPhase);
       if (updateBagContact) timeStudioStage('strap contact', updateBagContact);
@@ -4134,6 +4138,13 @@ export function buildProceduralAnimeRig(pal: RigPalette, styleRender?: ArtStyleR
   shadeProxies.refresh();
   inkLines.refresh();
   syncInkMarks();
+  if (worldLight) {
+    const [hair, rings] = [hairCtrl.getRoot(), headBone.getObjectByName('earrings_group')];
+    const locks = ['hair_bangs', 'hair_sides', 'hair_back'].flatMap((slot) => hair.getObjectByName(slot)?.children ?? []);
+    const meshes = (list: readonly THREE.Object3D[]) => list.filter((o): o is THREE.Mesh => o instanceof THREE.Mesh && !o.userData.isOutline);
+    joinParts(hair, meshes(locks), trackGeo);
+    if (rings) joinParts(rings, meshes(rings.children), trackGeo);
+  }
   return {
     kind: 'procedural',
     paintedFace,
@@ -4391,6 +4402,9 @@ export function buildProceduralAnimeRig(pal: RigPalette, styleRender?: ArtStyleR
       return true;
     },
     setNailFinishes: (next) => setSkinNailFinishes(skinMat, next),
+    setFar(far) {
+      seenFromAfar = far;
+    },
     setWet: (wetness, { grime = 0, faded = 0, stains = [] } = {}) => {
       const to = `${wetness}/${grime}/${faded}/${stains.map((s) => s.color + s.much)}`;
       if (disposed || to === soakedTo) return;

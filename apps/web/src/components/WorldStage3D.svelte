@@ -121,6 +121,7 @@
     postureToBodyLoop,
     readSavedDressState,
     resolveActorPaletteForWorld,
+    WorldPalettes,
     safeWorldDressState,
     setSavedDressState,
     type WorldDressState,
@@ -913,7 +914,7 @@
     const far = Math.hypot(cam.position.x - x, cam.position.y - y - 1, cam.position.z - z);
     return ((1.75 * cam.zoom) / (2 * Math.max(0.3, far) * Math.tan((cam.fov * Math.PI) / 360))) * high;
   }
-  const actorPaletteCache = new Map<string, { version: number; wear: string; adult: boolean; pal: ReturnType<typeof resolveActorPaletteForWorld> }>();
+  const palettes = new WorldPalettes();
   const actorFrustum = new THREE.Frustum();
   /** What animals are in the picture, from the same camera as the people. */
   const animalView = (at: { x: number; z: number }): AnimalView => ({
@@ -963,19 +964,7 @@
     let visCount = 0;
     let cullCount = 0;
     for (const actor of drawn) {
-      const wearKey = actor.wearMode ?? '';
-      let palCached = actorPaletteCache.get(actor.id);
-      if (!palCached || palCached.version !== session.version || palCached.wear !== wearKey || palCached.adult !== adultAllowed) {
-        palCached = {
-          version: session.version,
-          wear: wearKey,
-          adult: adultAllowed,
-          pal: resolveActorPaletteForWorld(session.game, actor, undefined, adultAllowed),
-        };
-        if (actorPaletteCache.size >= 64) actorPaletteCache.clear();
-        actorPaletteCache.set(actor.id, palCached);
-      }
-      const pal = palCached.pal;
+      const pal = palettes.of(session.game, session.version, actor, undefined, adultAllowed);
       const key = figureKey(actor, pal);
       const actorDist = gap(actor);
       const screenPx = tallOnScreen(actor.x, actor.y, actor.z);
@@ -1071,6 +1060,7 @@
         const stripOutlines = npcLod === 'aggressive' || actorDist > 12 || screenPx < 120;
         if (entry.body.look(screenPx, { stripOutlines })) styleDirty = true;
       }
+      entry.rig.setFar?.(entry.body.far);
       const allowNpcShadow = actorDist <= 14;
       if (entry.rig.root.userData.npcShadow !== allowNpcShadow) {
         entry.rig.root.userData.npcShadow = allowNpcShadow;

@@ -530,6 +530,8 @@ export interface Rig3DInstance {
   updateHairLive?: (nextPal: RigPalette) => boolean;
   /** Incremental live garment color update (top/bottom/accents) without rebuilding geometry. */
   updateGarmentColorsLive?: (nextPal: RigPalette) => boolean;
+  /** They are small on the screen: leave out the work on their elbows and inside their mouth. */
+  setFar?: (far: boolean) => void;
   /** Clothes and hair from dry (0) to dripping (1), and how dirty and faded the clothes are, without a rebuild. */
   setWet?: (wetness: number, worn?: Pick<RigPalette, 'grime' | 'faded' | 'stains'>) => void;
   getDetailState?: () => Rig3DDetailState;

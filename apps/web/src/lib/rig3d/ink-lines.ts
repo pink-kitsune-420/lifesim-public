@@ -582,6 +582,8 @@ export function createInkLineManager(
       if (!pos) continue;
       // Panels of one garment share a stable class across refits. Bone IDs still distinguish overlapping parts.
       const slot = cls === 'separate' ? slotFor(m.userData.inkGroup || m.name || `#${m.id}`) : 0;
+      // Several locks drawn as one: each keeps the line it had by itself.
+      if (geo.userData.inkFixed) continue;
       const s = seen.get(geo);
       const existing = geo.getAttribute(INK_ATTR);
       if (!(s && s.pos === pos && s.count === pos.count && s.version === version && s.slot === slot && existing?.count === pos.count)) {

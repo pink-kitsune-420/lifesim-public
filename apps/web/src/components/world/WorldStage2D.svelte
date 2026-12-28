@@ -5,7 +5,7 @@
   import { talkPartnerOf } from '../../lib/world/world-talk';
   import { onDestroy, onMount, untrack } from 'svelte';
   import { isTree, type OutdoorObject } from '../../lib/world/open-world';
-  import { figureKeyOf, isAdultHooksAllowed, roomsOfPlace, treeId } from '@lifesim/bundled';
+  import { asWorn, figureKeyOf, isAdultHooksAllowed, roomsOfPlace, treeId } from '@lifesim/bundled';
   import { ADULT_AGE } from '@lifesim/engine';
   import { currentArtStyle } from '../../lib/art-style.svelte';
   import {
@@ -131,6 +131,7 @@
   import {
     hitTestWorldActor2D,
     projectWorldStageSnapshot,
+    WorldPalettes,
     readSavedDressState,
     safeWorldDressState,
     setSavedDressState,
@@ -209,6 +210,7 @@
     target: T;
   }
   let actorHits: WorldActorHit2D[] = [];
+  const palettes = new WorldPalettes(asWorn);
   let stationHits: BoxHit<ActivityStation>[] = [];
   let portalHits: BoxHit<WorldPortal>[] = [];
   let thingHits: BoxHit<{ kind: string; id: string; x: number; z: number }>[] = [];
@@ -1096,6 +1098,7 @@
         cadenceOverride,
         playerPose: act?.pose,
         elapsedSeconds: animElapsed,
+        palettes: { kept: palettes, version: session.version },
       });
 
       const ctx = canvasEl.getContext('2d');
@@ -1485,6 +1488,8 @@
           const gait = onFoot(actor, stance, above) ? walked(actor, drawDt, body2D?.leg) : null;
           if (!gait) gaits.delete(actor.id);
           if ((gaits.get(actor.id)?.gait.move ?? 0) > 0.01) settling = true;
+          // Nobody sees them, and not their shadow either.
+          if (ax < -2 * figureH || ax > cw + 2 * figureH || feet < -figureH || feet > ch + 3 * figureH) continue;
           const seated = !!on?.motion && !on.deck;
           const bodyLoop = on?.prop === 'bike' ? ('seated' as const) : stance;
           const shaped = (joints: JointWorldMap) => reshapeJoints(joints, body2D);

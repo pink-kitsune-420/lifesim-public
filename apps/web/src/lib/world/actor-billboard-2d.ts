@@ -108,13 +108,22 @@ export interface BillboardLight {
   tint: (x: number, z: number, into: THREE.Color) => void;
 }
 
+/** Drawn this many times a second while they move. Somebody small gets by with fewer. */
+export const drawnPerSecond = (figureH: number): number => (figureH < 70 ? 12 : 24);
+/** Everybody's next drawing falls at a moment of their own, or a whole street would be drawn anew in the same frame. */
+export function drawingNow(id: string, elapsed: number, figureH: number): number {
+  let h = 0;
+  for (let i = 0; i < id.length; i++) h = (h * 31 + id.charCodeAt(i)) >>> 0;
+  return Math.floor(elapsed * drawnPerSecond(figureH) + (h % 97) / 97);
+}
+
 function buildCacheKey(e: ActorBillboardEntry, dpr: number): string {
   const pal: RigPalette = e.actor.palette;
   const pose: SkeletonPose = e.actor.pose;
   const isIdle = !e.isMoving && e.actor.locomotion === 'idle' && !e.projected && !e.actor.fight && !hasTool(e.actor.motion);
   const yawBucket = isIdle ? Math.round(e.yawDeg / 5) * 5 : Math.round(e.yawDeg);
   const hBucket = Math.round(e.figureH / 4) * 4;
-  const animKey = isIdle ? Math.floor(e.animElapsed * 0.5) : Math.floor(e.animElapsed * 24);
+  const animKey = isIdle ? Math.floor(e.animElapsed * 0.5) : drawingNow(e.actor.id, e.animElapsed, e.figureH);
   const poseKey = `${e.actor.posture}:${Math.round((pose.rWrist?.x ?? 0) * 50)},${Math.round((pose.rWrist?.y ?? 0) * 50)},${Math.round((pose.lAnkle?.x ?? 0) * 50)}`;
   return [
     e.actor.id,
