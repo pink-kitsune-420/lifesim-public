@@ -6,7 +6,7 @@ import { roadPace } from '@lifesim/mod-core-life';
 import type { World } from '@lifesim/engine';
 import { CHUNK_METRES } from './land';
 import { lanesOf, laneYaw, onRoad, roadsOf, type Junction, type RoadKind, type RoadRun } from './roads';
-import { trafficModeOf, worldKitOf } from './world-kits';
+import { trafficModeOf, worldKitOf, type TrafficMode } from './world-kits';
 import { worldMapChunkDb } from './world-map-chunks';
 
 type Axis = 'x' | 'z';
@@ -40,6 +40,11 @@ export interface TrafficCar {
   /** Optional persistent passenger resident IDs riding along. */
   passengerIds?: string[];
 }
+/** Which of what goes by has a horse before it, by its look: in the age of steam most, among brass and gears about half. */
+export const horseDrawn = (mode: TrafficMode, look: number): boolean =>
+  mode === 'steam-carriage' ? look % 7 !== 0 : mode === 'steampunk' ? look % 2 !== 0 : false;
+/** How long a carriage is with its horse, in metres. */
+const CARRIAGE = 5.9;
 export type Light = 'green' | 'amber' | 'red';
 export interface Signal {
   key: string;
@@ -497,14 +502,15 @@ export class Traffic {
       .sort((a, b) => a.id.localeCompare(b.id));
     const driverHash = Math.imul(this.nextId ^ (this.world.seed || 1), 2654435761) >>> 0;
     const driver = candidates.length ? candidates[driverHash % candidates.length] : undefined;
+    const look = Math.floor(this.roll() * 1e6);
     const car: Car = {
       id: this.nextId++,
       ...at,
       yaw: laneYaw(run.axis, lane.dir),
       speed: run.kind.speed * 0.7,
       w: 1.8,
-      d: 4.1,
-      look: Math.floor(this.roll() * 1e6),
+      d: horseDrawn(trafficModeOf(this.world), look) ? CARRIAGE : 4.1,
+      look,
       ...(driver ? { driverId: driver.id } : {}),
       axis: run.axis,
       dir: lane.dir,

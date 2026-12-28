@@ -584,7 +584,14 @@ function onDeck(game: Game, ctrl: WorldController): Interactable[] {
             { ...base, id: 'deck:ashore', label: spec.label, verb: 'Get out', x: me.x, z: me.z },
             { ...base, id: 'deck:leave', label: 'The next seat', verb: 'Climb over', x: me.x, z: me.z },
           ];
-    const leave = { ...base, id: 'deck:leave', label: spec.label, verb: spec.air ? 'Leave the controls' : 'Let go of the wheel', x: me.x, z: me.z };
+    const leave = {
+      ...base,
+      id: 'deck:leave',
+      label: spec.label,
+      verb: spec.air ? 'Leave the controls' : spec.deck?.team ? 'Put down the reins' : 'Let go of the wheel',
+      x: me.x,
+      z: me.z,
+    };
     return spec.air?.kind === 'skiff' ? [...drifting(game, ctrl, false), leave, ...bySkiff(game, ctrl)] : [leave];
   }
   const { deck, ride, aboard } = on;
@@ -594,8 +601,8 @@ function onDeck(game: Game, ctrl: WorldController): Interactable[] {
     out.push({
       ...base,
       id: 'deck:helm',
-      label: ride.spec.air ? 'The controls' : ride.spec.mode === 'cog' ? 'The tiller' : 'The wheel',
-      verb: ride.spec.air ? 'Take them' : 'Take it',
+      label: ride.spec.air ? 'The controls' : ride.spec.mode === 'cog' ? 'The tiller' : deck.team ? 'The reins' : 'The wheel',
+      verb: ride.spec.air || deck.team ? 'Take them' : 'Take it',
       ...onDeckToWorld(ride.state, deck.helm),
     });
   if (deck.low) {
@@ -1645,7 +1652,7 @@ function nearby(game: Game, ctrl: WorldController, everything: boolean): Interac
       });
     }
   }
-  for (const a of ctrl.getAnimals()) {
+  for (const a of ctrl.getHerd()) {
     // Beside it counts, all along its length.
     if (far(a) > reach(1.15 + a.d / 2)) continue;
     const animal = animalsOf(game.world)[a.id];

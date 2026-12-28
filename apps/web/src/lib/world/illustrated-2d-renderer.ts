@@ -11,7 +11,7 @@ import { createWorldMaterials, type WorldMaterials } from './prop-mesh';
 import { buildArchitecturalRoom, type BuiltArchitecturalRoom } from './room-architect';
 import { NightWash, type NightLamp } from './night-wash';
 import { shadersReady } from './shaders-ready';
-import { StreetMovers3D, throwsShadow, withLand } from './street-movers-3d';
+import { StreetMovers3D, teamsWithLand, throwsShadow, withLand } from './street-movers-3d';
 import { StreetScene } from './street-scene';
 import { aimSun, colourSun, shadowDepth, sunlightAt, sunlightOver } from './sunlight';
 import { Tackle3D } from './tackle-3d';
@@ -457,7 +457,7 @@ export class Illustrated2DRenderer {
 
     this.animals.update(
       [
-        ...worldCtrl.getAnimals(),
+        ...teamsWithLand(worldCtrl.getAnimals(), this.hasLand),
         ...worldCtrl.getCreatures().map((c) => ({ ...c, y: worldCtrl.groundAt(c.x, c.z) + c.up, w: 0.2, h: 0.3, d: 0.3, ridden: false })),
       ],
       mats,

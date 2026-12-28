@@ -1,4 +1,5 @@
 import { pottedPlant } from './plants';
+import { wagonWheel } from './wheels';
 import { ball, box, cyl, rock, shade, type PropColors, type PropKind, type PropPart } from './prop-parts';
 
 // What a medieval world puts where a modern one has a stove, a fridge or a street lamp. A room still asks for
@@ -159,17 +160,7 @@ export function buildMedieval(kind: MedievalKind, w: number, d: number, colors: 
         box(w * 0.36, 0.56, d * 0.34, 0.08, 0.08, d * 0.44, OAK_DARK),
         box(0, 0.74, -d * 0.1, w * 0.84, 0.36, d * 0.5, STRAW),
       ];
-      // Spoked wheels, near enough: a rim of flat blocks.
-      for (const side of [-1, 1])
-        for (let i = 0; i < 14; i++) {
-          const a = (i / 14) * Math.PI * 2;
-          parts.push(box(side * (w / 2 + 0.1), 0.4 + Math.sin(a) * 0.38, -d * 0.12 + Math.cos(a) * 0.38, 0.08, 0.13, 0.19, OAK_DARK));
-        }
-      for (const side of [-1, 1])
-        parts.push(
-          box(side * (w / 2 + 0.1), 0.07, -d * 0.12, 0.05, 0.84, 0.06, OAK),
-          box(side * (w / 2 + 0.1), 0.47, -d * 0.12, 0.05, 0.06, 0.8, OAK),
-        );
+      parts.push(...([-1, 1] as const).flatMap((side) => wagonWheel(side, w / 2 + 0.1, -d * 0.12, 0.92)));
       return parts;
     }
     case 'wood-pile': {

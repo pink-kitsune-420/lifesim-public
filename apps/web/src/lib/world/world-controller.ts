@@ -9,6 +9,7 @@ import {
   sewerDistrict,
   sewerStreetOf,
   shopFullnessOf,
+  animalsOf,
 } from '@lifesim/bundled';
 import { LineClimb, type PoleSpec, type WireSpanSpec } from './line-climb';
 import { chimneyMovers, hazardMovers, industryMovers, launchMovers, stationMovers, workshopMovers } from './station-movers';
@@ -118,7 +119,9 @@ import {
   type LooseThing,
 } from './street-things';
 import { Height, type AirInput } from './leaving-ground';
-import { carBoxes, streetMovers, trafficOf, type StreetMover, carDeckOf, DRIVERS_SEEN } from './street-traffic';
+import { carBoxes, streetMovers, trafficDeckOf, trafficOf, type StreetMover, DRIVERS_SEEN, pulledInTraffic } from './street-traffic';
+import { CARAVAN_TEAM } from './caravan-props';
+import { teamCoat, teamReach, Teams, type Pulled } from './teams';
 import { coatNear } from './animal-body';
 import { AnimalsAround, type AnimalSeen } from './animals-around';
 import { SeaLife } from './sea-life';
@@ -130,7 +133,7 @@ import { DroneFlight, droneMover, type SeenDrone } from './drones';
 import { COMES_OUT, HOOK_M, spaceAround, spaceMiddle, type SpaceAround } from './space-around';
 import { clearView, handsFrom, hullAt, lineOf, lockOf, Loose, outThere, REACH_M, SUIT_R, wayRound, type OutThere } from './open-space';
 import { aloftRide, stepDrift, stepFlight, type Sky, type Stick } from './flying';
-import { rideLook, RIDES, stepRide, TIPPED, tips, type RideSpec, type RideState } from './vehicles';
+import { rideLook, RIDES, stepRide, teamOf, TIPPED, tips, type RideSpec, type RideState } from './vehicles';
 import { along, approachOf, flightIn, floorIn, guardsOf, mouthOf, progress, runBetween, shiftBetween, STRIP, type Flight } from './stairs';
 import type { WorldAABB, WorldPortal, ZoneProvider } from './world-interfaces';
 
@@ -210,6 +213,8 @@ export interface Riding {
   /** Set when riding a public transit vehicle or rail car (driver retains helm). */
   transitId?: string;
 }
+/** Room for the head of a horse in harness. */
+const NOSE = 0.4;
 /** What another player rides nearby. */
 export interface OthersRide {
   id: string;
@@ -2054,7 +2059,8 @@ export class WorldController {
   /** Over the side from where they stand, and about on the deck. */
   private stepOnto(ride: Riding, deck: Deck): void {
     // Too low to stand up in: straight behind the wheel of one's own, and into the nearest seat of somebody else's.
-    if (deck.low && !ride.guestOf) ride.aboard = null;
+    // And straight up on the box, where the reins are.
+    if ((deck.low || deck.team) && !ride.guestOf) ride.aboard = null;
     else {
       const step = keepOnDeck(deck, worldToDeck(ride.state, this.player));
       ride.aboard = { ...step, yaw: deck.low ? 0 : Math.atan2(-step.x, -step.z), vx: 0, vz: 0, ...(deck.low ? { sits: true } : {}) };
@@ -2062,9 +2068,39 @@ export class WorldController {
     this.standAboard();
   }
 
+  /** Those there is something to do with: loose, and not in harness. */
+  getHerd(): readonly AnimalSeen[] {
+    return this.herdNow;
+  }
   /** The animals around the player, in this room or on this street. */
   getAnimals(): readonly AnimalSeen[] {
-    return this.herdNow;
+    if (!this.outside.active) return this.herdNow;
+    return [...this.herdNow, ...this.teams.list(this.pulledNow(this.getLooseThings()), (x, z) => this.groundAt(x, z))];
+  }
+  private readonly teams = new Teams();
+  /** Everything around here with animals before it. */
+  private pulledNow(things: readonly LooseThing[]): Pulled[] {
+    const { open, ride } = this.outside;
+    const { x, z } = this.player;
+    const out = pulledInTraffic(this.game, x, z);
+    for (const v of this.transitVehiclesNow) if (v.deck.team) out.push({ ...v, team: v.deck.team });
+    for (const t of things) {
+      const team = t.spec && teamOf(t.spec);
+      if (team) out.push({ id: t.id, x: t.x, z: t.z, yawRad: t.yawRad, speed: 0, team });
+    }
+    for (const r of this.othersRides) {
+      const team = teamOf(r.spec);
+      if (team) out.push({ ...r.state, id: `ride:${r.id}`, team });
+    }
+    for (const c of open.caravansNear(x, z, 130))
+      if (c.team) out.push({ id: c.id, x: c.x, z: c.z, yawRad: 0, speed: 0, team: { ...CARAVAN_TEAM, coat: teamCoat('cow', c.caravanId) } });
+    const mine = ride && !ride.guestOf && teamOf(ride.spec);
+    if (mine) {
+      const own = ride.spec.animal;
+      const as = own ? { as: { id: own, name: animalsOf(this.game.world)[own]?.name ?? 'Horse', coat: this.herd.coatOf(own) ?? 'bay' } } : {};
+      out.push({ ...ride.state, id: 'mine', team: mine, ...as });
+    }
+    return out;
   }
   private herdNow: AnimalSeen[] = [];
   /** The spot on an animal's coat under the player's hand. */
@@ -2108,6 +2144,8 @@ export class WorldController {
     };
     this.animalsStir = this.herd.step(dt, scene);
     this.herdNow = this.herd.list((x, z) => this.groundAt(x, z), scene.ride);
+    // Those parked as last seen: looking again is for the view, and changes what is in the way.
+    if (active && this.teams.step(dt, this.pulledNow(this.things?.list ?? []))) this.animalsStir = true;
     if (active) {
       const indoors = !ride && !!open.houseAt(this.player.x, this.player.z, this.player.y);
       this.wildAccumDt += dt;
@@ -2348,6 +2386,7 @@ export class WorldController {
     }
     this.residents.collectRoadUsers(users);
     for (const a of this.herdNow) users.push({ x: a.x, z: a.z, r: a.w / 2 });
+    for (const b of this.teams.bodies()) users.push({ x: b.x, z: b.z, r: 0.4 });
     const trunks = this.trunksAcross();
     for (let i = 0; i < trunks.length; i++) users.push(trunks[i]!);
     const traffic = trafficOf(this.game.world);
@@ -2706,7 +2745,7 @@ export class WorldController {
     if (!ride || !deck) return;
     const { state, aboard } = ride;
     const at = onDeckToWorld(state, aboard ?? deck.helm);
-    const y = rideHeight(state, (x, z) => this.groundAt(x, z)) + deck.y;
+    const y = rideHeight(state, (x, z) => this.groundAt(x, z)) + deck.y + (aboard ? 0 : (deck.helmUp ?? 0));
     Object.assign(this.player, at, { y, floorY: y, yawRad: state.yawRad + (aboard?.yaw ?? 0), water: undefined });
     if (deck.low || (!aboard && deck.helmSits)) this.player.posture = 'sit';
   }
@@ -3030,11 +3069,11 @@ export class WorldController {
         if (!ch) continue;
         const [sin, cos] = [Math.sin(c.yaw), Math.cos(c.yaw)];
         // Behind the wheel of a car; and up in front on whatever else is on the roads.
-        const deck = carDeckOf(this.game, c);
+        const { deck, at } = trafficDeckOf(this.game, c) ?? { deck: null, at: c };
         const seat = deck?.helm ?? { x: -0.34, z: 0.25 };
-        const dx = c.x + cos * seat.x + sin * seat.z;
-        const dz = c.z - sin * seat.x + cos * seat.z;
-        const dy = this.groundAt(c.x, c.z) + (deck?.y ?? 0.18);
+        const dx = at.x + cos * seat.x + sin * seat.z;
+        const dz = at.z - sin * seat.x + cos * seat.z;
+        const dy = this.groundAt(at.x, at.z) + (deck ? deck.y + (deck.helmUp ?? 0) : 0.18);
         driverActors.push({
           id: ch.id,
           name: this.game.displayName(this.game.player.id, ch.id),
@@ -3061,15 +3100,17 @@ export class WorldController {
         const st = { x: v.x, z: v.z, yawRad: v.yawRad };
         // Visible driver / operator seated at the helm
         const helmWorld = onDeckToWorld(st, deck.helm);
+        // Up on a box the feet are on its boards.
+        const helmY = deck.helmUp ? baseY + 0.12 + deck.helmUp : baseY;
         transitActors.push({
           id: `transit-driver:${v.id}`,
           name: `${v.label} Operator`,
           kind: 'npc',
           roomId: 'street',
           x: helmWorld.x,
-          y: baseY,
+          y: helmY,
           z: helmWorld.z,
-          floorY: baseY,
+          floorY: helmY,
           yawRad: v.yawRad,
           posture: 'sit',
           locomotion: 'idle',
@@ -3998,7 +4039,10 @@ export class WorldController {
     }
 
     // Round a cow, not through it.
-    const aside = this.height.aloft || this.height.diving ? null : this.herd.besides(this.player.x, this.player.z);
+    const aside =
+      this.height.aloft || this.height.diving
+        ? null
+        : (this.herd.besides(this.player.x, this.player.z) ?? (street ? this.teams.besides(this.player.x, this.player.z) : null));
     if (aside) {
       Object.assign(
         this.player,
@@ -4285,6 +4329,23 @@ export class WorldController {
     return Math.abs(turned.deltaRad) > 1e-3;
   }
 
+  /** Where a ride gets to: stopped by what is in its way, or in that of the horses before it. */
+  private withTeam(ride: Riding, x: number, z: number): { x: number; z: number } {
+    const { open } = this.outside;
+    const { state, spec } = ride;
+    const team = teamOf(spec);
+    const to = open.slide(state.x, state.z, x, z, spec.radius, undefined, spec.by);
+    if (!team) return to;
+    const far = teamReach(team);
+    const [dx, dz] = [Math.sin(state.yawRad) * far, Math.cos(state.yawRad) * far];
+    // Already in the bushes: any way out of there will do.
+    if (open.blocked(state.x + dx, state.z + dz, NOSE)) return to;
+    const nose = open.slide(state.x + dx, state.z + dz, to.x + dx, to.z + dz, NOSE);
+    const both = open.slide(state.x, state.z, nose.x - dx, nose.z - dz, spec.radius, undefined, spec.by);
+    // Going round something itself mustn't put the horses into something else.
+    return open.blocked(both.x + dx, both.z + dz, NOSE) ? { x: state.x, z: state.z } : both;
+  }
+
   private stepVehicle(ride: Riding, input: WorldMoveInput, dt: number): { moved: boolean; portalTriggered: null } {
     if (ride.aboard) return this.stepAboard(ride, ride.aboard, input, dt);
     let throttle = input.throttle ?? 0;
@@ -4305,16 +4366,14 @@ export class WorldController {
           { throttle, steer, rise: input.rise ?? 0, hurry: !!input.sprint, manned: true, still: !!input.sprint || !!input.steady },
           dt,
         )
-      : stepRide(
-          from,
-          ride.spec,
-          throttle,
-          steer,
-          dt,
-          (x, z) => this.outside.open.slide(from.x, from.z, x, z, ride.spec.radius, undefined, ride.spec.by),
-          !!input.sprint,
-          footing.grip,
-        );
+      : stepRide(from, ride.spec, throttle, steer, dt, (x, z) => this.withTeam(ride, x, z), !!input.sprint, footing.grip);
+    // Nor do they turn through a wall.
+    const team = teamOf(ride.spec);
+    if (team && next.yawRad !== from.yawRad) {
+      const nose = (s: RideState) =>
+        this.outside.open.blocked(s.x + Math.sin(s.yawRad) * teamReach(team), s.z + Math.cos(s.yawRad) * teamReach(team), NOSE);
+      if (nose(next) && !nose(from)) next.yawRad = from.yawRad;
+    }
     ride.state = next;
     const dist = Math.hypot(next.x - from.x, next.z - from.z);
     Object.assign(this.player, {

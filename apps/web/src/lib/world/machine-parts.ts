@@ -1,4 +1,5 @@
 import type { CargoKind } from '@lifesim/bundled';
+import { wagonWheel } from './wheels';
 import { limb } from './plants';
 import { ball, box, cyl, shade, type PropPart } from './prop-parts';
 
@@ -39,33 +40,8 @@ function wheel(x: number, r: number, z: number, thick = 0.22, tyre = TYRE, hub =
 }
 
 /** A spoked wooden cart wheel standing in the YZ plane. */
-function spokedWheel(x: number, r: number, z: number, rim = WOOD_DARK, spoke = WOOD): PropPart[] {
-  const parts: PropPart[] = [];
-  const segs = 12;
-  for (let i = 0; i < segs; i++) {
-    const a = (i / segs) * Math.PI * 2;
-    const dy = Math.sin(a) * (r - 0.06);
-    const dz = Math.cos(a) * (r - 0.06);
-    parts.push(box(x, r + dy - 0.055, z + dz, 0.09, 0.11, 0.16, rim));
-  }
-  for (let i = 0; i < 4; i++) {
-    const a = (i / 4) * Math.PI;
-    parts.push(
-      limb(
-        x,
-        r - Math.sin(a) * (r - 0.08),
-        z - Math.cos(a) * (r - 0.08),
-        0,
-        Math.sin(a) * (r - 0.08) * 2,
-        Math.cos(a) * (r - 0.08) * 2,
-        0.055,
-        spoke,
-        1,
-      ),
-    );
-  }
-  parts.push({ s: 'ball', x, y: r - 0.09, z, w: 0.14, h: 0.18, d: 0.18, c: IRON });
-  return parts;
+function spokedWheel(x: number, r: number, z: number, rim = '#2b2a2c', spoke = WOOD): PropPart[] {
+  return wagonWheel(x < 0 ? -1 : 1, Math.abs(x), z, r * 2, { tyre: rim, wood: spoke, metal: IRON });
 }
 
 /** A wooden/metal flatbed cargo bed with optional headboard and slatted side rails. */
@@ -155,31 +131,6 @@ export function cargoLoadParts(
   return parts;
 }
 
-/** A stylized sturdy ox hitched in front of an ox cart, facing +Z. */
-function oxFigure(z: number): PropPart[] {
-  const hide = '#7e5538';
-  const hideDark = '#5c3c26';
-  const horn = '#e8dfc9';
-  return [
-    // Four sturdy legs.
-    ...[-0.22, 0.22].flatMap((x) => [-0.36, 0.38].map((dz) => box(x, 0, z + dz, 0.15, 0.56, 0.16, hideDark))),
-    // Barrel chest & back.
-    box(0, 0.52, z, 0.64, 0.54, 1.15, hide),
-    box(0, 0.64, z + 0.35, 0.7, 0.5, 0.48, shade(hide, -0.06)),
-    // Neck & head.
-    box(0, 0.68, z + 0.66, 0.4, 0.38, 0.3, hide),
-    box(0, 0.62, z + 0.88, 0.34, 0.3, 0.36, hideDark),
-    box(0, 0.58, z + 1.07, 0.26, 0.18, 0.14, '#c7a495'),
-    // Curved horns.
-    limb(-0.14, 0.9, z + 0.8, -0.26, 0.18, 0.06, 0.065, horn, 0.5),
-    limb(0.14, 0.9, z + 0.8, 0.26, 0.18, 0.06, 0.065, horn, 0.5),
-    // Tail.
-    limb(0, 0.92, z - 0.58, 0, -0.42, -0.1, 0.055, hideDark, 0.7),
-    // Wooden yoke across shoulders.
-    box(0, 1.02, z + 0.42, 0.92, 0.1, 0.12, WOOD_DARK),
-  ];
-}
-
 /** Build a crisp cargo vehicle model with its live cargo bed load drawn on top. */
 export function cargoVehicleParts(
   kind: CargoKind,
@@ -211,10 +162,6 @@ export function cargoVehicleParts(
         box(0, 0.56, -0.45, 1.88, 0.1, 0.12, WOOD_DARK),
         ...spokedWheel(-0.92, 0.56, -0.45),
         ...spokedWheel(0.92, 0.56, -0.45),
-        // Shafts reaching forward to the ox yoke.
-        limb(-0.46, 0.68, 0.55, 0.08, 0.28, 1.12, 0.08, WOOD_DARK, 0.95),
-        limb(0.46, 0.68, 0.55, -0.08, 0.28, 1.12, 0.08, WOOD_DARK, 0.95),
-        ...oxFigure(1.18),
         ...cargoLoadParts(items, { ...bed, y: bed.y + 0.095, w: bed.w - 0.16, d: bed.d - 0.16 }, tags),
       ];
     }

@@ -94,7 +94,7 @@
   import { ShadowsBelow } from '../lib/world/shadows-below';
   import { OWN_DRONE } from '../lib/world/drones';
   import { Forerunners, shadersReady } from '../lib/world/shaders-ready';
-  import { StreetMovers3D, withLand } from '../lib/world/street-movers-3d';
+  import { StreetMovers3D, teamsWithLand, withLand } from '../lib/world/street-movers-3d';
   import { Animals3D, type AnimalView } from '../lib/world/animals-3d';
   import { HIP_HEIGHT } from '../lib/world/vehicles';
   import type { Perch } from '../lib/world/perches';
@@ -1331,7 +1331,7 @@
     }
     for (const a of worldCtrl.getAnimals()) {
       proj.set(a.x, a.y + a.h * 0.6, a.z).project(activeCam);
-      if (a.ridden || proj.z < -1 || proj.z > 1) continue;
+      if (a.ridden || a.pulls || proj.z < -1 || proj.z > 1) continue;
       const [sx, sy] = [(proj.x * 0.5 + 0.5) * rect.width, (-proj.y * 0.5 + 0.5) * rect.height];
       consider({ kind: 'thing', id: `animal:${a.id}`, label: a.name, x: a.x, z: a.z, dist: Math.hypot(px - sx, py - sy) }, 46);
     }
@@ -2053,7 +2053,8 @@
       if (worldMats && movers3D.update(moving, worldMats, rawDt, ride?.transitId ?? null, moverEye)) styleDirty = true;
       perfProfiler.end('3d.movers', tMovers0);
       if (movers3D.group.parent !== scene) scene.add(movers3D.group);
-      if (worldMats && animals3D.update([...worldCtrl.getAnimals(), ...lifted(worldCtrl)], worldMats, animalView(hub))) styleDirty = true;
+      if (worldMats && animals3D.update([...teamsWithLand(worldCtrl.getAnimals(), hasLand), ...lifted(worldCtrl)], worldMats, animalView(hub)))
+        styleDirty = true;
       if (animals3D.group.parent !== scene) scene.add(animals3D.group);
       if (buildPreviewGroup.parent !== scene) scene.add(buildPreviewGroup);
       syncBuildPreview();

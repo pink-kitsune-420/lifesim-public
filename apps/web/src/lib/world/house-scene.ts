@@ -31,6 +31,7 @@ import type { LadderSpec } from './house-climb';
 import { furnishHouse, type FurnitureDefLite, type HouseRoomZone } from './house-furnish';
 import { frameParts, heapsOf, houseGeometry, houseSeed, plinthOf, scaffold, scaffoldGeometry, trestles, type HouseLook } from './house-parts';
 import { cargoVehicleParts, siteMachineParts } from './machine-parts';
+import { limb } from './plants';
 import { isTree, type OutdoorChunk, type OutdoorObject } from './open-world';
 import { buildingHazardOverlays, brigadeRigParts } from './hazard-props';
 import { launchAnim } from './launch-anim.svelte';
@@ -311,7 +312,9 @@ export function houseObjects(
   // Briefly show the era delivery vehicle loaded with supplies right after a delivery arrives (or as it pulls up).
   if (delivering) {
     const dKind = deliveryVehicleKindForWorld(world);
-    const parts = turnParts(cargoVehicleParts(dKind, { planks: 4, bricks: 2 }, book.tags), 3);
+    // The ox is off for a drink: its shafts lie on the ground.
+    const shafts = dKind === 'ox-cart' ? [-0.46, 0.46].map((x) => limb(x, 0.68, 0.55, 0, -0.62, 1.5, 0.08, '#5a3d28', 0.95)) : [];
+    const parts = turnParts([...cargoVehicleParts(dKind, { planks: 4, bricks: 2 }, book.tags), ...shafts], 3);
     beside('delivery', b.maxX + 4.8, b.maxZ + 4.8, 4.6, 2.2, parts, true);
   }
   const launchPads: { id: string; x: number; y: number; z: number; spec: RocketPadSpec }[] = [];

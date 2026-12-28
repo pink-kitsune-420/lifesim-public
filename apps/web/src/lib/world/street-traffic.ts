@@ -1,7 +1,10 @@
 import { bodyFor, carDeck, carKey, carParts, type CarBuild } from './car-parts';
-import { deckParts, deckTop, type Deck } from './decks';
+import { deckParts, deckTop, onDeckToWorld, type Deck } from './decks';
+import { stagecoachDeck } from './land-decks';
+import { teamReach, type Pulled } from './teams';
 import {
   cutIn,
+  horseDrawn,
   signalPosts,
   trafficModeOf,
   trafficOf,
@@ -59,10 +62,33 @@ function buildOf(game: Game, c: TrafficCar): CarBuild | null {
   const body = old ? (pick % 4 === 3 ? 'pickup' : 'sedan') : bodyFor(((pick * 7) % 24) / 24);
   return { body, w: c.w, d: c.d, paint: colours[c.look % colours.length]! };
 }
-/** The seats of a car in traffic, for whoever drives it. */
-export function carDeckOf(game: Game, c: TrafficCar): Deck | null {
+const coaches = new Map<string, Deck>();
+/** A horse and carriage in traffic. The road counts it with its horse, so the coach itself is further back. */
+function coachOf(game: Game, c: TrafficCar): { key: string; deck: Deck; at: { x: number; z: number; yawRad: number } } | null {
+  const mode = trafficModeOf(game.world);
+  if (!horseDrawn(mode, c.look)) return null;
+  const brass = mode === 'steampunk';
+  const paint = (brass ? ['#7c3f2c', '#4d5b3a', '#6b2f3a', '#3a4a5c'] : ['#5c4028', '#3f3f46', '#7c2d12', '#1e3a5f'])[c.look % 4]!;
+  const key = `coach:${mode}:${paint}`;
+  let deck = coaches.get(key);
+  if (!deck) coaches.set(key, (deck = stagecoachDeck(paint, false, brass ? '#d97706' : '#96793f')));
+  const back = (teamReach(deck.team!) + deck.sides[0]![0]) / 2;
+  return { key, deck, at: { ...onDeckToWorld({ ...c, yawRad: c.yaw }, { x: 0, z: -back }), yawRad: c.yaw } };
+}
+/** The seats of something in traffic and where it stands, for whoever drives it. */
+export function trafficDeckOf(game: Game, c: TrafficCar): { deck: Deck; at: { x: number; z: number; yawRad: number } } | null {
   const build = buildOf(game, c);
-  return build && carDeck(build);
+  return build ? { deck: carDeck(build), at: { x: c.x, z: c.z, yawRad: c.yaw } } : coachOf(game, c);
+}
+/** What in the traffic has horses before it. */
+export function pulledInTraffic(game: Game, x: number, z: number): Pulled[] {
+  const mode = trafficModeOf(game.world);
+  if (mode !== 'steam-carriage' && mode !== 'steampunk') return [];
+  return trafficOf(game.world).cars.flatMap((c): Pulled[] => {
+    if (Math.abs(c.x - x) > SEEN || Math.abs(c.z - z) > SEEN) return [];
+    const coach = coachOf(game, c);
+    return coach ? [{ id: `car:${c.id}`, ...coach.at, speed: c.speed, team: coach.deck.team!, road: true }] : [];
+  });
 }
 
 const models = new Map<string, PropPart[]>();
@@ -112,56 +138,6 @@ function uprightWheel(x: number, z: number, diam: number, rimColor: string, spok
     { s: 'ball', x, y: 0, z, w: width, h: diam, d: diam, c: rimColor },
     { s: 'ball', x, y: r * 0.14, z, w: width + 0.02, h: diam * 0.72, d: diam * 0.72, c: spokeColor },
     { s: 'ball', x, y: r * 0.36, z, w: width + 0.04, h: diam * 0.28, d: diam * 0.28, c: hubColor },
-  ];
-}
-
-function horseCarriageParts(accent: string, steampunk: boolean): PropPart[] {
-  const wood = steampunk ? '#6b3e26' : '#4a3220';
-  const metal = steampunk ? '#d97706' : '#232326';
-  const horse = steampunk ? '#734a31' : '#6e4a30';
-  const horseDark = '#3a2618';
-  const bodyColor = steampunk ? '#7c3f2c' : accent;
-  return [
-    // Upright spoked carriage wheels (front smaller, rear taller)
-    ...[-0.74, 0.74].flatMap((wx) => uprightWheel(wx, -0.35, 0.78, '#1f232a', '#6b472d', metal)),
-    ...[-0.74, 0.74].flatMap((wx) => uprightWheel(wx, -1.62, 0.96, '#1f232a', '#6b472d', metal)),
-    // Undercarriage & axles
-    box(0, 0.38, -0.35, 1.46, 0.08, 0.08, metal),
-    box(0, 0.46, -1.62, 1.46, 0.08, 0.08, metal),
-    box(0, 0.46, -1.0, 1.24, 0.18, 1.72, wood),
-    // Victorian paneled coach cabin & gently crowned roof
-    box(0, 0.64, -1.25, 1.32, 0.98, 1.28, bodyColor),
-    box(0, 1.05, -1.25, 1.36, 0.42, 0.82, '#334155'), // side windows band
-    box(0, 1.62, -1.25, 1.4, 0.14, 1.4, '#1f232a'),
-    box(0, 1.76, -1.25, 1.18, 0.08, 1.18, '#2d2d30'),
-    // Twin brass carriage lanterns
-    box(-0.69, 1.32, -0.62, 0.12, 0.18, 0.12, '#fde68a', true),
-    box(0.69, 1.32, -0.62, 0.12, 0.18, 0.12, '#fde68a', true),
-    // Front coachman box + seated driver with coat & top hat
-    box(0, 0.64, -0.45, 1.24, 0.48, 0.46, wood),
-    box(0, 1.12, -0.45, 0.36, 0.44, 0.24, '#27272a'),
-    { s: 'ball', x: 0, y: 1.56, z: -0.45, w: 0.24, h: 0.24, d: 0.24, c: '#e5b89a' },
-    cyl(0, 1.76, -0.45, 0.14, 0.18, '#18181b', 0.9),
-    // Twin wooden shafts connecting coach to harness
-    box(-0.34, 0.62, 0.35, 0.07, 0.07, 1.45, wood),
-    box(0.34, 0.62, 0.35, 0.07, 0.07, 1.45, wood),
-    // Sculpted 4-legged harnessed horse (facing +Z)
-    box(-0.18, 0.0, 0.9, 0.12, 0.72, 0.12, horse),
-    box(0.18, 0.0, 0.9, 0.12, 0.72, 0.12, horse),
-    box(-0.18, 0.0, 1.62, 0.12, 0.72, 0.12, horse),
-    box(0.18, 0.0, 1.62, 0.12, 0.72, 0.12, horse),
-    box(-0.18, 0.0, 0.9, 0.13, 0.09, 0.14, horseDark),
-    box(0.18, 0.0, 0.9, 0.13, 0.09, 0.14, horseDark),
-    box(-0.18, 0.0, 1.62, 0.13, 0.09, 0.14, horseDark),
-    box(0.18, 0.0, 1.62, 0.13, 0.09, 0.14, horseDark),
-    { s: 'ball', x: 0, y: 0.66, z: 1.26, w: 0.56, h: 0.54, d: 1.18, c: horse }, // barrel torso
-    box(0, 0.72, 1.45, 0.6, 0.42, 0.14, '#27272a'), // leather collar/harness
-    box(0, 0.96, 1.72, 0.28, 0.48, 0.34, horse), // raised sloped neck
-    box(0, 1.12, 1.56, 0.09, 0.42, 0.12, horseDark), // mane
-    { s: 'ball', x: 0, y: 1.24, z: 1.98, w: 0.24, h: 0.26, d: 0.44, c: horse }, // head & muzzle
-    box(-0.08, 1.46, 1.88, 0.06, 0.13, 0.07, horseDark), // left ear
-    box(0.08, 1.46, 1.88, 0.06, 0.13, 0.07, horseDark), // right ear
-    box(0, 0.62, 0.64, 0.1, 0.46, 0.12, horseDark), // tail
   ];
 }
 
@@ -235,13 +211,16 @@ export function streetMovers(game: Game, open: OpenWorld, x: number, z: number):
     let parts: PropPart[];
     let h = 1.6;
     const build = buildOf(game, c);
-    if (mode === 'steam-carriage' || mode === 'steampunk') {
-      const steampunk = mode === 'steampunk';
-      const isSteam = steampunk ? c.look % 2 === 0 : c.look % 7 === 0;
-      model = isSteam ? `steam:${mode}` : `carriage:${mode}:${c.look % 4}`;
-      parts = modelOf(model, () =>
-        isSteam ? steamWagonParts(steampunk) : horseCarriageParts(['#5c4028', '#3f3f46', '#7c2d12', '#1e3a5f'][c.look % 4]!, steampunk),
-      );
+    let at = { x: c.x, z: c.z };
+    const coach = coachOf(game, c);
+    if (coach) {
+      ({ at } = coach);
+      model = coach.key;
+      parts = modelOf(model, () => deckParts(coach.deck));
+      h = deckTop(coach.deck);
+    } else if (mode === 'steam-carriage' || mode === 'steampunk') {
+      model = `steam:${mode}`;
+      parts = modelOf(model, () => steamWagonParts(mode === 'steampunk'));
       h = 2.2;
     } else if (mode === 'solarpunk') {
       const isCyclist = c.look % 10 < 6;
@@ -278,7 +257,7 @@ export function streetMovers(game: Game, open: OpenWorld, x: number, z: number):
         ),
       );
     }
-    out.push({ id: `car:${c.id}`, model, x: c.x, y: open.groundAt(c.x, c.z), z: c.z, yawRad: c.yaw, w: c.w, d: c.d, h, parts });
+    out.push({ id: `car:${c.id}`, model, x: at.x, y: open.groundAt(at.x, at.z), z: at.z, yawRad: c.yaw, w: c.w, d: coach ? 3.6 : c.d, h, parts });
   }
   for (const s of traffic.signals(x, z, SEEN)) {
     const unpowered = kit === 'ruined' || !!cutIn(game.world, open.chunkAt(s.x, s.z).district);

@@ -16,6 +16,12 @@ export function withLand<T extends Pick<StreetMover, 'id' | 'x' | 'z' | 'roll' |
   return list.filter((m) => m.spin !== undefined || (m.roll?.size ?? 0) > SHADY_M || /^(drone|launch)/.test(m.id) || hasLand(m.x, m.z));
 }
 
+/** The same for animals in harness; the others have ground under them wherever they are. */
+export const teamsWithLand = <T extends { x: number; z: number; pulls?: string }>(
+  list: readonly T[],
+  hasLand: (x: number, z: number) => boolean,
+): T[] => list.filter((a) => !a.pulls || hasLand(a.x, a.z));
+
 type Prepare = (what: THREE.Object3D) => Promise<unknown>;
 
 /** Everything of one simple kind that comes in numbers (smoke, steam, sparks), drawn in one go. */

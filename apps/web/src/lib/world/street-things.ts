@@ -40,6 +40,7 @@ import { vehicleModOverlayParts } from './garage-props';
 import type { OpenWorld } from './open-world';
 import { DEFAULT_PROP_COLORS, buildProp, hashText, turnParts, type PropKind, type PropPart } from './prop-parts';
 import { surfaceAt, surfaceAtList } from './surfaces';
+import { teamCoat } from './teams';
 import { CART_RIDE, HORSE_RIDE, rideLook, RIDES, type RideSpec } from './vehicles';
 import type { InteriorZone } from './world-controller';
 
@@ -116,6 +117,7 @@ export function cargoRideSpec(game: Game, v: CargoVehicle): RideSpec | null {
     ...base,
     label: def.label,
     ...(kit ? { kit } : {}),
+    ...(base.team ? { team: { ...base.team, coat: teamCoat(base.team.body, v.uid) } } : {}),
     cargoKind: v.kind,
     cargoKey,
     cargoParts: cargoVehicleParts(v.kind, items, tags, v.kind === 'lorry' ? colours(v.uid).accent : undefined),
@@ -175,6 +177,7 @@ export function rideSpecOf(game: Game, v: OwnedVehicle): RideSpec | null {
     Object.assign(spec, { w: build.w, d: build.d, deck: carDeck({ ...build, body, paint, mods: v.mods, wear: kit === 'ruined' ? 2 : wearOf(v) }) });
   } else if (other) Object.assign(spec, other);
   const deck = spec.deck && def.mode !== 'car' && { deck: deckOf(spec, paint) };
+  const pulls = spec.deck?.team;
   return {
     ...spec,
     label: v.customName ?? def.label,
@@ -183,6 +186,8 @@ export function rideSpecOf(game: Game, v: OwnedVehicle): RideSpec | null {
     brake: Math.round(spec.brake * perf.brakeMult * 100) / 100,
     ...(kit ? { kit } : {}),
     ...deck,
+    // The same horses every time.
+    ...(pulls ? { team: { ...pulls, coat: teamCoat(pulls.body, v.uid) } } : {}),
   };
 }
 

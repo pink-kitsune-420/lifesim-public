@@ -21,6 +21,8 @@ export interface AnimalSeen {
   d: number;
   shape: AnimalShape;
   ridden: boolean;
+  /** In harness, and what to. */
+  pulls?: string;
 }
 
 interface Beast {
@@ -73,6 +75,26 @@ const turnTo = (from: number, to: number, most: number) => {
   return from + Math.max(-most, Math.min(most, d));
 };
 const ease = (now: number, to: number, dt: number, rate: number) => now + (to - now) * (1 - Math.exp(-dt * rate));
+
+/** Move the legs by as far as it went. */
+export function gaitOn(pose: AnimalPose, body: AnimalBody, speed: number, metres: number, dt: number): void {
+  const [walk, run] = PACES[body];
+  const pace = speed < 0.05 ? 0 : speed <= walk ? Math.max(0.55, speed / walk) : 1 + Math.min(1, (speed - walk) / (run * 0.75 - walk));
+  pose.pace = ease(pose.pace, pace, dt, 7);
+  pose.stride = (pose.stride + metres / strideOf(body, Math.max(0.6, pose.pace)) + 1000) % 1000;
+}
+/** How far to move from (x, z) to be clear of an animal's body. */
+export function outOfBody(body: AnimalBody, bx: number, bz: number, yaw: number, x: number, z: number): Point | null {
+  const { w, d } = ANIMAL_SIZE[body];
+  const half = d * 0.3;
+  const [sin, cos] = [Math.sin(yaw), Math.cos(yaw)];
+  const along = Math.max(-half, Math.min(half, (x - bx) * sin + (z - bz) * cos));
+  const [ox, oz] = [x - (bx + sin * along), z - (bz + cos * along)];
+  const off = Math.hypot(ox, oz);
+  const need = w / 2 + 0.24;
+  if (off >= need || off < 1e-4) return null;
+  return { x: (ox / off) * (need - off), z: (oz / off) * (need - off) };
+}
 
 export interface HerdScene {
   zone: InteriorZone;
@@ -271,7 +293,7 @@ export class AnimalsAround {
     b.saddled = !ahead;
     b.speed = state.speed;
     b.held = 0;
-    this.gait(b, Math.abs(state.speed), state.speed * dt, dt);
+    gaitOn(b.pose, b.body, Math.abs(state.speed), state.speed * dt, dt);
     b.pose.graze = ease(b.pose.graze, 0, dt, 5);
     b.pose.lie = ease(b.pose.lie, 0, dt, 5);
     b.pose.look = ease(
@@ -281,13 +303,6 @@ export class AnimalsAround {
       4,
     );
     b.pose.tail = Math.sin(this.t * 2.1 + b.seed) * 0.4;
-  }
-
-  private gait(b: Beast, speed: number, metres: number, dt: number): void {
-    const [walk, run] = PACES[b.body];
-    const pace = speed < 0.05 ? 0 : speed <= walk ? Math.max(0.55, speed / walk) : 1 + Math.min(1, (speed - walk) / (run * 0.75 - walk));
-    b.pose.pace = ease(b.pose.pace, pace, dt, 7);
-    b.pose.stride = (b.pose.stride + metres / strideOf(b.body, Math.max(0.6, b.pose.pace)) + 1000) % 1000;
   }
 
   private move(b: Beast, s: HerdScene, dt: number, bond: number): boolean {
@@ -330,7 +345,7 @@ export class AnimalsAround {
       b.stuck = moved < step * 0.3 ? b.stuck + dt : 0;
       Object.assign(b, next);
     }
-    this.gait(b, dt > 0 ? moved / dt : 0, moved, dt);
+    gaitOn(b.pose, b.body, dt > 0 ? moved / dt : 0, moved, dt);
     b.still = moved > 1e-4 ? 0 : b.still + dt;
 
     const { pose } = b;
@@ -360,7 +375,7 @@ export class AnimalsAround {
     // Room for whoever comes to stand here.
     if (!dog && !b.held && !b.with)
       for (const p of s.people) {
-        const off = this.outOf(b, p.x, p.z);
+        const off = outOfBody(b.body, b.x, b.z, b.yaw, p.x, p.z);
         if (!off) continue;
         const to = { x: b.goal.x - off.x * 1.3, z: b.goal.z - off.z * 1.3 };
         if (s.outside ? !s.open.blocked(to.x, to.z, ROOM[b.body]) : true)
@@ -390,6 +405,10 @@ export class AnimalsAround {
     if (b) Object.assign(b, { fetch: { out: to, stage: 'out' }, held: 0, still: 0 });
   }
 
+  coatOf(id: string): string | undefined {
+    return this.beasts.get(id)?.coat;
+  }
+
   at(id: string): (Point & { yaw: number }) | null {
     const b = this.beasts.get(id);
     return b ? { x: b.x, z: b.z, yaw: b.yaw } : null;
@@ -398,27 +417,16 @@ export class AnimalsAround {
   /** Keep a walker from standing inside a horse. */
   besides(x: number, z: number): Point | null {
     for (const b of this.beasts.values()) {
-      const off = PETS.has(b.body) ? null : this.outOf(b, x, z);
+      const off = PETS.has(b.body) ? null : outOfBody(b.body, b.x, b.z, b.yaw, x, z);
       if (off) return { x: x + off.x, z: z + off.z };
     }
     return null;
   }
 
-  /** How far to move from (x, z) to be clear of an animal's body. */
-  private outOf(b: Beast, x: number, z: number): Point | null {
-    const { w, d } = ANIMAL_SIZE[b.body];
-    const half = d * 0.3;
-    const [sin, cos] = [Math.sin(b.yaw), Math.cos(b.yaw)];
-    const along = Math.max(-half, Math.min(half, (x - b.x) * sin + (z - b.z) * cos));
-    const [ox, oz] = [x - (b.x + sin * along), z - (b.z + cos * along)];
-    const off = Math.hypot(ox, oz);
-    const need = w / 2 + 0.24;
-    if (off >= need || off < 1e-4) return null;
-    return { x: (ox / off) * (need - off), z: (oz / off) * (need - off) };
-  }
-
   list(ground: (x: number, z: number) => number, ride: { spec: RideSpec } | null): AnimalSeen[] {
-    return [...this.beasts.values()].map((b) => {
+    return [...this.beasts.values()].flatMap((b) => {
+      // In harness: drawn with the rest of those (see teams.ts).
+      if (ride?.spec.team && ride.spec.animal === b.id) return [];
       const size = ANIMAL_SIZE[b.body];
       let shape = animalShape(b.body, b.coat, b.fetch?.stage === 'back' ? { ...b.pose, stick: true } : b.pose);
       if (b.saddled) shape = tack(shape);

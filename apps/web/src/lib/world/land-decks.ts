@@ -1,6 +1,7 @@
 import type { Cabin, CabinSide, Deck, Fixture } from './decks';
 import type { PropPart } from './prop-parts';
 import type { RailEra } from './rail-props';
+import { wagonWheel } from './wheels';
 
 // Walkable modular land and rail vehicle decks. Laid out in metres around (0, 0, 0) with the nose facing +Z.
 // Every cabin exposes real window openings and outward `(nx, nz)` normals so `sideInTheWay` cleanly cuts away the
@@ -235,78 +236,90 @@ export function busDeck(accent = '#2563eb', body = '#f1f5f9'): Deck {
   };
 }
 
-/** Walkable medieval / 1st-industrial stagecoach or horse omnibus with raised coachman box & opposing benches. */
-export function stagecoachDeck(accent = '#5c3a21', omnibus = false): Deck {
+/** A stagecoach or horse omnibus to walk about in: benches down both sides, and the driver outside, up on the box. */
+export function stagecoachDeck(accent = '#5c3a21', omnibus = false, metal = '#96793f'): Deck {
   const y = 0.72;
   const half = omnibus ? 1.06 : 0.98;
   const front = omnibus ? 2.45 : 1.75;
   const back = omnibus ? -2.45 : -1.85;
+  /** Where the coach body ends and the driver's box begins. */
+  const wall = front - 0.95;
   const ceiling = 1.88;
-  const benchLen = (front - back) * 0.62;
-  const benchZ = -0.25;
-  const wood = '#4a3220';
-  const horse = '#6e4a30';
-  const horseDark = '#3a2618';
-  const seats = [
-    { x: -half + 0.38, z: benchZ - 0.55, yaw: Math.PI / 2 },
-    { x: -half + 0.38, z: benchZ + 0.45, yaw: Math.PI / 2 },
-    { x: half - 0.38, z: benchZ - 0.55, yaw: -Math.PI / 2 },
-    { x: half - 0.38, z: benchZ + 0.45, yaw: -Math.PI / 2 },
-  ];
+  const up = 0.38;
+  const helm = { x: 0, z: front - 0.52 };
+  const benchZ = (back + wall) / 2;
+  const benchLen = (wall - back) * 0.78;
+  const [wood, dark] = ['#4a3220', '#27272a'];
+  const seats = ([-1, 1] as const).flatMap((s) => [-0.5, 0.5].map((dz) => ({ x: s * (half - 0.38), z: benchZ + dz, yaw: (-s * Math.PI) / 2 })));
+  const [fore, rear] = [front - 0.5, back + 0.8];
   return {
     y,
     sides: [
       [back + 0.05, half],
-      [front - 0.05, half],
+      [wall - 0.05, half],
     ],
-    helm: { x: 0, z: front - 0.48 },
+    helm,
     helmSits: true,
+    helmUp: up,
     aisle: true,
     seats,
+    team: {
+      body: 'horse',
+      pin: { y: 0.66, z: front + 0.02 },
+      ...(omnibus ? { by: 'pole', at: [0.47, -0.47].map((x) => ({ x, z: 1.35 })) } : { by: 'shafts', at: [{ x: 0, z: 1.3 }] }),
+      hands: { x: 0, y: y + up + 0.8, z: helm.z + 0.4 },
+    },
     hull: [
-      box(0, y - 0.22, (front + back) / 2, half * 2, 0.2, front - back, wood),
-      box(0, y - 0.01, (front + back) / 2, half * 2 - 0.06, 0.02, front - back - 0.06, '#7a5a3a'),
-      // Rear boarding step
-      box(0, 0.28, back - 0.22, 0.95, 0.1, 0.34, '#27272a'),
-      // Spoked upright carriage wheels
-      ...[-half - 0.04, half + 0.04].flatMap((wx) => [
-        ...uprightWheelZ(wx, front - 0.85, 0.82, '#1f232a', '#6b472d', '#b45309', 0.15),
-        ...uprightWheelZ(wx, back + 0.85, 1.02, '#1f232a', '#6b472d', '#b45309', 0.15),
+      box(0, y - 0.2, (wall + back) / 2, half * 2, 0.18, wall - back, wood),
+      box(0, y - 0.01, (wall + back) / 2, half * 2 - 0.06, 0.02, wall - back - 0.06, '#7a5a3a'),
+      // Axles, and a step up behind.
+      box(0, 0.36, fore, half * 2, 0.09, 0.1, dark),
+      box(0, 0.45, rear, half * 2, 0.09, 0.1, dark),
+      box(0, 0.32, back - 0.18, 0.95, 0.07, 0.3, dark),
+      box(0, 0.32, back - 0.04, 0.08, 0.3, 0.06, dark),
+      ...([-1, 1] as const).flatMap((s) => [
+        ...wagonWheel(s, half + 0.03, fore, 0.82, { metal }),
+        ...wagonWheel(s, half + 0.03, rear, 1.04, { metal }),
+        // Springs, and a lamp by the box.
+        box(s * (half - 0.16), 0.5, fore, 0.09, 0.07, 0.62, dark),
+        box(s * (half - 0.16), 0.55, rear, 0.09, 0.07, 0.72, dark),
+        box(s * (half + 0.12), y + 1.0, wall + 0.02, 0.15, 0.22, 0.15, '#fde68a', true),
+        box(s * (half + 0.12), y + 1.22, wall + 0.02, 0.19, 0.05, 0.19, metal),
       ]),
-      // Twin brass lanterns
-      box(-half - 0.04, y + 1.05, front - 0.22, 0.14, 0.2, 0.14, '#fde68a', true),
-      box(half + 0.04, y + 1.05, front - 0.22, 0.14, 0.2, 0.14, '#fde68a', true),
-      // Harness shafts & pulled horse ahead of the coach
-      box(-0.34, 0.64, front + 0.85, 0.07, 0.07, 1.65, wood),
-      box(0.34, 0.64, front + 0.85, 0.07, 0.07, 1.65, wood),
-      box(-0.18, 0, front + 1.45, 0.12, 0.72, 0.12, horse),
-      box(0.18, 0, front + 1.45, 0.12, 0.72, 0.12, horse),
-      box(-0.18, 0, front + 2.15, 0.12, 0.72, 0.12, horse),
-      box(0.18, 0, front + 2.15, 0.12, 0.72, 0.12, horse),
-      { s: 'ball', x: 0, y: 0.66, z: front + 1.8, w: 0.56, h: 0.54, d: 1.18, c: horse },
-      box(0, 0.96, front + 2.26, 0.28, 0.48, 0.34, horse),
-      { s: 'ball', x: 0, y: 1.24, z: front + 2.52, w: 0.24, h: 0.26, d: 0.44, c: horse },
-      box(0, 0.62, front + 1.18, 0.1, 0.46, 0.12, horseDark),
+      // The driver's box: a locker under the seat, boards for the feet, and a dash against the mud.
+      box(0, y - 0.2, wall + 0.3, half * 1.66, 0.2 + up, 0.6, accent),
+      box(0, y + up - 0.05, (wall + front) / 2 + 0.06, half * 1.7, 0.06, front - wall + 0.12, wood),
+      { ...box(0, y + up, front + 0.08, half * 1.6, 0.42, 0.05, dark), lean: [0, 0.12] },
+      ...[-1, 1].map((s) => box(s * half * 0.62, y + up + 0.42, helm.z - 0.06, 0.05, 0.2, 0.42, metal)),
     ],
     fixtures: [
       sideBench(y, -half + 0.26, benchZ, 0.42, benchLen, SEAT_WOOD, -1),
       sideBench(y, half - 0.26, benchZ, 0.42, benchLen, SEAT_WOOD, 1),
-      seatFix(y, 0, front - 0.5, 0.9, 0.4, '#3a2618'),
+      seatFix(y + up + 0.09, 0, helm.z - 0.04, half * 1.2, 0.42, '#5e2f28'),
     ],
     cabin: landCabin({
       y,
       half,
-      front,
+      front: wall,
       back,
       ceiling,
-      posts: [back + 0.1, (back + front) / 2 - 0.65, (back + front) / 2 + 0.65, front - 0.1],
+      posts: [back + 0.1, benchZ - 0.62, benchZ + 0.62, wall - 0.1],
       lower: accent,
       upper: '#3a2618',
-      roofColor: '#27272a',
+      roofColor: dark,
       sill: 0.78,
       head: 1.56,
-      onRoof: [box(0, y + ceiling + 0.12, -0.2, half * 1.5, 0.14, (front - back) * 0.62, '#6b4730')],
-      above: 0.28,
+      onRoof: [
+        box(0, y + ceiling + 0.11, benchZ, half * 1.6, 0.05, (wall - back) * 0.86, '#3b3230'),
+        ...[-1, 1].map((s) => box(s * half * 0.84, y + ceiling + 0.24, benchZ, 0.04, 0.04, (wall - back) * 0.8, metal)),
+        ...(omnibus
+          ? []
+          : [
+              box(0.1, y + ceiling + 0.16, benchZ - 0.35, 0.9, 0.3, 0.6, '#7d5533'),
+              box(-0.2, y + ceiling + 0.16, benchZ + 0.35, 0.6, 0.24, 0.44, '#5a4636'),
+            ]),
+      ],
+      above: omnibus ? 0.28 : 0.46,
     }),
   };
 }

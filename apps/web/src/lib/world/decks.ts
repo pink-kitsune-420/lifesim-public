@@ -1,4 +1,5 @@
 import type { PropPart } from './prop-parts';
+import type { Team } from './teams';
 
 // Something that moves and has a floor to walk on. A deck is laid out round the middle of what it belongs to, with the
 // front toward +z, and whoever stands on it has a place there that goes along wherever the thing itself goes.
@@ -34,6 +35,10 @@ export interface Deck {
   rotors?: readonly Rotor[];
   /** Whoever steers it sits. */
   helmSits?: true;
+  /** How much higher up than the floor they do. */
+  helmUp?: number;
+  /** What pulls it. */
+  team?: Team;
   /** There is a way through down the middle, between the seats. */
   aisle?: true;
   /** Too low to stand up in: whoever is aboard sits, and climbs from seat to seat. */

@@ -37,6 +37,8 @@ export interface AnimalShape {
   /** Which of them is the body. */
   barrel: number;
   marks: Mark[];
+  /** Where a bridle goes, left and right: behind the ear, at the corner of the mouth, and over the nose. */
+  bridle?: readonly Record<'ear' | 'mouth' | 'over', V3>[];
 }
 
 /** What it is doing with its body. Everything is 0 to 1 unless it says otherwise. */
@@ -568,7 +570,12 @@ export function animalShape(body: AnimalBody, coatId: string, pose: AnimalPose):
   } else
     tubes.push({ pts: [on([0, tail0[1] - 0.05, tail0[2] - 0.02], 0.05), on([wag * 0.03, tail0[1] - 0.17, tail0[2] - 0.04], 0.04)], c: coat.body });
 
-  return { tubes, marks, barrel: barrelAt };
+  const bridle = [1, -1].map((s) => ({
+    ear: at(-0.03, s * hb * 0.86, hb * 0.5),
+    mouth: at(hl * 0.8, s * hn * 1.16, -hb * 0.14),
+    over: at(hl * 0.66, 0, hb * 0.76),
+  }));
+  return { tubes, marks, barrel: barrelAt, bridle };
 }
 
 /** Saddle and reins. */

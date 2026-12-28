@@ -335,6 +335,8 @@ export interface BarnSpot {
   z: number;
 }
 
+/** How much longer a wagon train is with its oxen before it. */
+const TEAM_ROOM = 2.2;
 export interface CaravanSpot {
   id: string;
   caravanId: string;
@@ -342,6 +344,8 @@ export interface CaravanSpot {
   era: IndustryEra;
   toDistrict: string;
   escortReward: number;
+  /** Its animals stand hitched up before it. */
+  team?: true;
   x: number;
   y: number;
   z: number;
@@ -3754,7 +3758,11 @@ export class OpenWorld implements ChunkStreamer {
         [11.5, 8.5],
         [-11.5, 8.5],
       ];
-      const picked = offsets.find(([dx, dz]) => this.isLotClear(c, solids, objects, door.x + dx, door.z + dz, 1.9, 2.6));
+      const roomFor = (long: number) =>
+        offsets.find(([dx, dz]) => this.isLotClear(c, solids, objects, door.x + dx, door.z + dz + long, 1.9, 2.6 + long));
+      // Its oxen stand before it where there is room for them, and are off grazing where there isn't.
+      const withTeam = cv.era === 'medieval' ? roomFor(TEAM_ROOM / 2) : undefined;
+      const picked = withTeam ?? roomFor(0);
       if (picked) {
         const cx = door.x + picked[0];
         const cz = door.z + picked[1];
@@ -3764,6 +3772,7 @@ export class OpenWorld implements ChunkStreamer {
         const id = `${c.key}:caravan:${cv.id}`;
         objects = [...objects, { id, kind: 'site', x: cx, y: cy, z: cz, w: 2.6, d: 4.6, h, parts, solid: true }];
         solids = [...solids, { minX: cx - 1.3, maxX: cx + 1.3, minZ: cz - 2.3, maxZ: cz + 2.3, baseM: cy, heightM: h }];
+        if (withTeam) solids = [...solids, { minX: cx - 0.95, maxX: cx + 0.95, minZ: cz + 2.3, maxZ: cz + 4.2, baseM: cy, heightM: 1.5 }];
         caravanSpots = [
           ...(caravanSpots ?? []),
           {
@@ -3773,6 +3782,7 @@ export class OpenWorld implements ChunkStreamer {
             era: cv.era as IndustryEra,
             toDistrict: cv.toDistrict,
             escortReward: cv.escortReward,
+            ...(withTeam ? { team: true as const } : {}),
             x: cx,
             y: cy,
             z: cz,

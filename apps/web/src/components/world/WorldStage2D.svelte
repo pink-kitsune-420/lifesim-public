@@ -2414,11 +2414,11 @@
 
       // Animals, and the birds about their feet.
       const living = [
-        ...worldCtrl.getAnimals().map((a) => ({ ...a, tame: true })),
-        ...worldCtrl
-          .getCreatures()
-          .map((c) => ({ ...c, y: worldCtrl!.groundAt(c.x, c.z) + c.up, w: 0.2, h: 0.3, d: 0.3, ridden: false, tame: false })),
+        ...worldCtrl.getAnimals(),
+        ...worldCtrl.getCreatures().map((c) => ({ ...c, y: worldCtrl!.groundAt(c.x, c.z) + c.up, w: 0.2, h: 0.3, d: 0.3, ridden: false })),
       ];
+      // Not the birds, nor those in harness.
+      const tame = new Set(worldCtrl.getHerd().map((a) => a.id));
       if (worldCtrl.animalsStir) settling = true;
       for (const a of living) {
         const t = turnBody(a, turn);
@@ -2457,7 +2457,7 @@
           });
         if (!a.ridden) {
           layer(a.shape, t.z, true);
-          if (a.tame) thingHits.push({ ...box, target: { kind: 'animal', id: a.id, x: a.x, z: a.z } });
+          if (tame.has(a.id)) thingHits.push({ ...box, target: { kind: 'animal', id: a.id, x: a.x, z: a.z } });
           continue;
         }
         // Whoever rides sits between its neck and its back.

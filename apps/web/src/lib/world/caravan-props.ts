@@ -2,6 +2,8 @@
 // across all 5 era families (>=10 parts per era). Pure TS.
 import { BARN_THEMES, CARAVAN_THEMES, type IndustryEra } from '@lifesim/bundled';
 import { box, cyl, type PropPart } from './prop-parts';
+import type { Team } from './teams';
+import { wagonWheel } from './wheels';
 
 export function barnPaddockParts(era: IndustryEra, pastureQuality = 80): PropPart[] {
   const pal = BARN_THEMES[era];
@@ -41,6 +43,8 @@ function caravanWheel(x: number, z: number, diam: number, rimColor: string, spok
   ];
 }
 
+/** What pulls a wagon train, in the days before steam. */
+export const CARAVAN_TEAM: Team = { body: 'cow', pin: { y: 0.68, z: 1.75 }, at: [0.5, -0.5].map((x) => ({ x, z: 1.4 })), by: 'pole' };
 export function caravanVehicleParts(era: IndustryEra): PropPart[] {
   const pal = CARAVAN_THEMES[era];
   if (era === 'arcane') {
@@ -87,8 +91,14 @@ export function caravanVehicleParts(era: IndustryEra): PropPart[] {
   const frontDiam = era === 'industrial' ? 0.76 : era === 'medieval' ? 0.78 : 0.72;
   const out: PropPart[] = [
     // True upright spoked wheels + horizontal steel/iron axles
-    ...[-1.02, 1.02].flatMap((wx) => caravanWheel(wx, -1.25, wheelDiam, '#1f232a', spokeColor, hubColor)),
-    ...[-1.02, 1.02].flatMap((wx) => caravanWheel(wx, 1.15, frontDiam, '#1f232a', spokeColor, hubColor)),
+    ...([-1, 1] as const).flatMap((s) =>
+      era === 'medieval'
+        ? [...wagonWheel(s, 1.0, -1.25, wheelDiam), ...wagonWheel(s, 1.0, 1.15, frontDiam)]
+        : [
+            ...caravanWheel(s * 1.02, -1.25, wheelDiam, '#1f232a', spokeColor, hubColor),
+            ...caravanWheel(s * 1.02, 1.15, frontDiam, '#1f232a', spokeColor, hubColor),
+          ],
+    ),
     box(0, wheelDiam * 0.48, -1.25, 2.04, 0.1, 0.1, axleColor),
     box(0, frontDiam * 0.48, 1.15, 2.04, 0.1, 0.1, axleColor),
     // Chassis deck
@@ -101,22 +111,9 @@ export function caravanVehicleParts(era: IndustryEra): PropPart[] {
     box(0.98, 1.35, -0.65, 0.06, 0.34, 2.15, pal.trim),
   ];
   if (era === 'medieval') {
-    // Driver seat + twin wooden shafts + sculpted 4-legged draft ox & wooden yoke
+    // The driver's bench; the oxen are hitched to it by themselves.
     out.push(
       box(0, 0.78, 0.92, 1.55, 0.52, 0.62, '#5c4028'),
-      box(-0.36, 0.68, 1.75, 0.08, 0.08, 1.55, '#4a3220'),
-      box(0.36, 0.68, 1.75, 0.08, 0.08, 1.55, '#4a3220'),
-      // Ox legs & hooves
-      box(-0.22, 0.0, 2.0, 0.16, 0.68, 0.16, '#6b4730'),
-      box(0.22, 0.0, 2.0, 0.16, 0.68, 0.16, '#6b4730'),
-      box(-0.22, 0.0, 2.75, 0.16, 0.68, 0.16, '#6b4730'),
-      box(0.22, 0.0, 2.75, 0.16, 0.68, 0.16, '#6b4730'),
-      // Broad ox body, yoke & horned head
-      { s: 'ball', x: 0, y: 0.62, z: 2.38, w: 0.74, h: 0.66, d: 1.24, c: '#7c5336' },
-      box(0, 1.18, 2.55, 0.92, 0.12, 0.12, '#4a3220'),
-      { s: 'ball', x: 0, y: 0.92, z: 3.02, w: 0.36, h: 0.36, d: 0.44, c: '#7c5336' },
-      box(-0.26, 1.24, 3.02, 0.24, 0.07, 0.07, '#e7e5e4'),
-      box(0.26, 1.24, 3.02, 0.24, 0.07, 0.07, '#e7e5e4'),
       // Wagon lanterns
       cyl(-0.68, 1.18, 0.62, 0.18, 0.22, pal.glow, 0.9, true),
       cyl(0.68, 1.18, 0.62, 0.18, 0.22, pal.glow, 0.9, true),

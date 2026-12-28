@@ -8,6 +8,7 @@ import type { Flies } from './flying';
 import type { GoingBy } from './in-water';
 import { busDeck, camperDeck, hoverShuttleDeck, railCarDeck, stagecoachDeck } from './land-decks';
 import { cargoVehicleParts } from './machine-parts';
+import type { Team } from './teams';
 import { box, buildProp, DEFAULT_PROP_COLORS, type PropKind, type PropPart } from './prop-parts';
 
 /** How a travel mode from the game handles on the street. */
@@ -32,6 +33,8 @@ export interface RideSpec {
   animal?: string;
   /** How far in front of a cart its horse walks. */
   ahead?: number;
+  /** What pulls it, where that isn't settled by its deck. */
+  team?: Team;
   /** Top speed without urging it on. */
   easy?: number;
   /** How the rider sits. */
@@ -301,6 +304,7 @@ export const RIDES: Readonly<Record<string, RideSpec>> = {
     label: 'Ox cart',
     prop: null,
     cargoKind: 'ox-cart',
+    team: { body: 'cow', pin: { y: 0.72, z: 0.56 }, at: [{ x: 0, z: 1.3 }], by: 'shafts' },
     w: 1.7,
     d: 3.0,
     topSpeed: 4.2,
@@ -481,9 +485,13 @@ export const CART_RIDE: RideSpec = {
   turn: 1.4,
   radius: 0.9,
   seatY: 1.36 - HIP_HEIGHT,
-  ahead: 2.15,
+  ahead: 2.03,
+  team: { body: 'horse', pin: { y: 0.64, z: 0.68 }, at: [{ x: 0, z: 1.35 }], by: 'shafts', hands: { x: 0, y: 1.6, z: 0.4 } },
   motion: 'driving',
 };
+
+/** What pulls it, if anything does. */
+export const teamOf = (spec: Pick<RideSpec, 'team' | 'deck'>): Team | undefined => spec.team ?? spec.deck?.team;
 
 /** What a ride looks like while someone is on it. */
 export function rideLook(spec: RideSpec): PropPart[] {
@@ -495,13 +503,9 @@ export function rideLook(spec: RideSpec): PropPart[] {
   if (!spec.prop) return [];
   const parts = buildProp(spec.prop, spec.w, spec.d, { ...DEFAULT_PROP_COLORS, accent: '#d9803f', ...(spec.kit ? { kit: spec.kit } : {}) }, 7);
   if (spec.mode !== 'cart') return parts;
-  // Unloaded, with a bench to sit on, and shafts that reach along the horse.
+  // Unloaded, with a bench to sit on. The shafts are part of the harness.
   const wood = '#6f4b30';
-  return [
-    ...parts.filter((p) => p.h !== 0.36),
-    box(0, 0.72, -0.08, spec.w * 0.92, 0.5, 0.36, wood),
-    ...[-1, 1].map((s) => box(s * 0.42, 0.86, spec.d * 0.62, 0.07, 0.07, 1.7, wood)),
-  ];
+  return [...parts.filter((p) => p.h !== 0.36 && p.h !== 0.08), box(0, 0.72, -0.08, spec.w * 0.92, 0.5, 0.36, wood)];
 }
 
 /** How hard tyres can pull sideways on dry ground, in metres per second per second. */

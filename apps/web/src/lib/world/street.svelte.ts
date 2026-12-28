@@ -616,7 +616,7 @@ export class StreetState {
       out.push({ spec: thing.spec, thing, uid: thing.id, reason: far });
       owned.add(thing.spec.mode);
     }
-    for (const a of ctrl.getAnimals()) {
+    for (const a of ctrl.getHerd()) {
       const animal = Math.hypot(a.x - me.x, a.z - me.z) < FETCH_M ? animalsOf(game.world)[a.id] : undefined;
       const spec = animal?.owner === game.player.id ? mountSpec(game, animal) : null;
       if (spec) out.push({ spec, reason: rideBlocked(game, spec) });
@@ -1632,7 +1632,7 @@ export class StreetState {
       recordWorldPosition(game);
       this.notice = choice.spec.air
         ? 'You climb in. Sit down at the controls to take her up.'
-        : choice.spec.deck && !choice.spec.deck.low
+        : choice.spec.deck && !choice.spec.deck.low && !choice.spec.deck.team
           ? 'You step aboard. The wheel is yours to take.'
           : `${choice.spec.label}: steer with the movement keys.`;
     });
