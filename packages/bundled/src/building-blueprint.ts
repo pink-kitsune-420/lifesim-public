@@ -244,6 +244,8 @@ const WINDOWS: Partial<Record<BuildingVisualKit, typeof PLAIN_WINDOW>> = {
   arcane: { w: 0.92, h: 1.85, sill: 0.68, apart: 2.5 },
   solarpunk: { w: 1.7, h: 1.55, sill: 0.8, apart: 3 },
 };
+/** What a window measures in buildings of this kind, and how far apart they stand. */
+export const usualWindow = (kit: BuildingVisualKit): typeof PLAIN_WINDOW => WINDOWS[kit] ?? PLAIN_WINDOW;
 /** A door a grown person walks through without ducking, and not a gateway. */
 const DOOR = { w: 1, h: 2.06 };
 
@@ -1650,7 +1652,7 @@ export function inferArchetypeAndMassing(
               baseStorey: 0,
               storeys: cStoreys,
               doubleHeight: cStoreys > 1,
-              roof: roof === 'flat' ? 'flat' : 'hip',
+              roof: 'hip',
               wallStyle,
               stairKind: 'grand',
               role: 'courtroom',
@@ -2270,7 +2272,10 @@ export function blueprintFor(input: BlueprintInput): BuildingBlueprint {
     kit !== 'solarpunk' &&
     (category === 'home' || (category === 'infill' && storeys <= 2) || (kit === 'medieval' && category !== 'sanitation'));
   const hasSmokestack =
-    !!stylePack.hasSmokestack && (category === 'industry' || category === 'workshop' || (kit === 'industrial' && (category === 'venue' || w >= 9)));
+    !!stylePack.hasSmokestack &&
+    (category === 'industry' ||
+      category === 'workshop' ||
+      (kit === 'industrial' && (category === 'venue' || (w >= 9 && category !== 'home' && category !== 'infill'))));
 
   const {
     archetype,
@@ -2360,6 +2365,8 @@ export function blueprintFor(input: BlueprintInput): BuildingBlueprint {
       windows.push({ kind: 'window', storey: fl, side: 'w', offset: round2(off), ...plain(0.93) });
     }
   }
+  // A barn has hatches and doors, which are drawn on it; not windows.
+  if (category === 'barn') windows.length = 0;
 
   return {
     id: input.id,

@@ -10,6 +10,14 @@ import { ball, box, cyl, shade, type PropPart, type WallFinish } from './prop-pa
 const DRESSED = new Set<string>(['modern', 'medieval', 'industrial', 'steampunk', 'arcane', 'solarpunk']);
 export const isDressed = (bp: Pick<BuildingBlueprint, 'kit' | 'archetype'>): boolean => DRESSED.has(bp.kit) && bp.archetype === 'legacy-box';
 
+/** Whether buildings of this kind can be dressed here at all, also wing by wing (see wing-fronts.ts). */
+export const canDress = (bp: Pick<BuildingBlueprint, 'kit'>): boolean => DRESSED.has(bp.kit);
+/** A house, or a wing of something larger that may be all of stone. */
+export type Dressable = BuildingBlueprint & { stone?: boolean };
+
+/** Built for beasts, carts and hay: boards for walls, and no windows to speak of. */
+export const isBarn = (bp: Pick<BuildingBlueprint, 'category' | 'archetype'>): boolean => bp.category === 'barn' || bp.archetype === 'open-barn';
+
 /** `near` is what you can walk up to, `mid` the same house from across the square. */
 export type FrontTier = 'near' | 'mid';
 type Side = 'n' | 's' | 'e' | 'w';
@@ -18,6 +26,7 @@ const FOOT = 0.3;
 const OAK = '#5a3f2b';
 const IRON = '#33363b';
 const RUBBLE = '#a7a196';
+export const STONE = RUBBLE;
 const SILL = 0.9;
 const SHOP_SILL = 0.38;
 
@@ -41,8 +50,14 @@ function ruddy(hex: string): boolean {
 }
 
 /** What the walls of a storey are made of. */
-export function wallLook(bp: BuildingBlueprint, storey: number): WallLook {
+export function wallLook(bp: Dressable, storey: number): WallLook {
   const colour = bp.wallColor;
+  if (bp.stone) return { colour, finish: bp.kit === 'medieval' ? 'rubble' : 'ashlar' };
+  if (isBarn(bp) && bp.kit !== 'arcane') {
+    const planks =
+      bp.kit === 'medieval' ? ['#8d7050', '#7d6448', '#96795a'] : bp.kit === 'modern' ? ['#9a4338', '#8a4a3a', '#6f7a64'] : ['#7d6248', '#8a6a4c'];
+    return { colour: pick(bp, 29, planks), finish: 'boards' };
+  }
   switch (bp.kit) {
     case 'modern': {
       if (ruddy(colour) ? pick(bp, 1, [1, 1, 0]) : pick(bp, 1, [1, 0, 0, 0]))
@@ -155,8 +170,18 @@ const splay = (wide: number, out: number, flat: boolean): Partial<PropPart> => (
 /** Which windows there are: the back one behind a stair or on a shallow house is left out, as in the wall itself. */
 export type ShowsOpening = (op: BlueprintOpening) => boolean;
 
+/** Where a bay stands out from the upper storeys, as the middle of a row of windows; most houses have none. */
+export function bayAt(bp: Dressable): number | null {
+  if (bp.stone || isBarn(bp) || bp.storeys < 2 || (bp.category !== 'home' && bp.category !== 'infill') || !pick(bp, 31, [1, 0, 1, 0, 0])) return null;
+  const upper = bp.windows.filter((o) => o.side === 's' && o.storey === 1 && !o.balcony);
+  if (upper.length < 3) return null;
+  return upper[pick(bp, 32, [1, upper.length - 2])]!.offset;
+}
+const inBay = (op: BlueprintOpening, bay: number | null): boolean =>
+  bay !== null && op.side === 's' && op.storey > 0 && !op.balcony && Math.abs(op.offset - bay) < 0.05;
+
 /** Everything on the outside walls but the glass. In the near tier each part carries the storey it belongs to. */
-export function frontParts(bp: BuildingBlueprint, tier: FrontTier, shows: ShowsOpening): PropPart[] {
+export function frontParts(bp: Dressable, tier: FrontTier, shows: ShowsOpening, pane = '#9bc4da'): PropPart[] {
   const near = tier === 'near';
   const { w, d } = bp.footprint;
   const fH = bp.storeyH;
@@ -201,6 +226,38 @@ export function frontParts(bp: BuildingBlueprint, tier: FrontTier, shows: ShowsO
     c,
   });
 
+  const bay = bayAt(bp);
+  /** A room's window built out over the street on brackets, one above the other as far as the eaves. */
+  const buildBay = (op: BlueprintOpening, y0: number) => {
+    const [wide, deep] = [op.w + 0.62, 0.62];
+    const [foot, h] = [y0 + sillOf(op), glassHeight(op, fH)];
+    const look = wallLook(bp, op.storey);
+    const [u, z] = [op.offset, d / 2 + deep / 2];
+    const wood = bp.kit === 'medieval' ? OAK : frame;
+    const skin = look.finish ? { finish: look.finish } : {};
+    if (op.storey === 1)
+      for (const k of [-1, 1])
+        put(on('s', u + k * (wide / 2 - 0.16), y0 - 0.42, 0.14, 0.42, 0.1, bp.kit === 'medieval' ? OAK : stone, { top: [0.14, deep * 1.7] }));
+    put(
+      { ...box(u, y0 - 0.04, z, wide, foot - y0 + 0.04, deep, look.colour), ...skin },
+      box(u, foot - 0.06, z + 0.03, wide + 0.12, 0.08, deep + 0.06, wood),
+    );
+    const glass = (p: PropPart): PropPart => (near ? { ...p, glass: true } : p);
+    put(glass(box(u, foot, d / 2 + deep - 0.06, wide - 0.1, h, 0.04, pane)));
+    for (const k of [-1, 1]) {
+      put(glass(box(u + k * (wide / 2 - 0.06), foot, z, 0.04, h, deep - 0.1, pane)));
+      put(box(u + k * (wide / 2 - 0.05), foot, d / 2 + deep - 0.05, 0.11, h, 0.11, wood));
+    }
+    for (const [dx, dy, bw, bh] of bars(bp, { ...op, w: wide - 0.2 }, h)) put(box(u + dx, foot + dy, d / 2 + deep - 0.03, bw, bh, 0.05, wood));
+    const above = y0 + fH - (foot + h);
+    put(box(u, foot + h, z + 0.02, wide + 0.06, 0.12, deep + 0.04, wood), {
+      ...box(u, foot + h + 0.12, z, wide, above - 0.12, deep, look.colour),
+      ...skin,
+    });
+    if (op.storey === bp.storeys - 1)
+      put({ ...box(u, y0 + fH - 0.16, z + 0.05, wide + 0.24, 0.16, deep + 0.16, bp.kit === 'medieval' ? OAK : stone), top: [wide + 0.1, deep] });
+  };
+
   /** Plants in a box under a window: a few clumps side by side, with something in flower between them. */
   const windowBox = (x: number, y: number, z: number, wide: number, c: string, n: number): PropPart[] =>
     [-1, 0, 1].map((k) => leaves(x + (k * wide) / 3.1, y - (k ? 0.03 : 0), z, wide / 2.5, 0.36 + (k ? 0 : 0.06), 0.3, k ? '#5f8a4a' : c, n + k * 7));
@@ -209,7 +266,13 @@ export function frontParts(bp: BuildingBlueprint, tier: FrontTier, shows: ShowsO
     level = lv;
     const y0 = FOOT + lv * fH;
     // --- The walls of this storey.
-    if (bp.kit === 'medieval') {
+    if (isBarn(bp)) {
+      corners(y0, 0.2, fH, 0.06, bp.kit === 'medieval' ? OAK : bp.kit === 'modern' ? '#efe8da' : frame);
+      if (lv > 0) band(y0 - 0.1, 0.18, 0.06, bp.kit === 'medieval' ? OAK : bp.kit === 'modern' ? '#efe8da' : frame);
+    } else if (bp.kit === 'medieval' && bp.stone) {
+      corners(y0, 0.34, fH, 0.035, shade(RUBBLE, 0.16), 'ashlar');
+      if (lv > 0) band(y0 - 0.1, 0.16, 0.07, shade(RUBBLE, 0.1));
+    } else if (bp.kit === 'medieval') {
       const stoneHere = lv === 0 && stoneFoot(bp);
       if (!stoneHere) {
         corners(y0, 0.2, fH, 0.07, OAK);
@@ -273,6 +336,10 @@ export function frontParts(bp: BuildingBlueprint, tier: FrontTier, shows: ShowsO
       const u = op.offset;
       const n = Math.round(u * 10) + lv * 31;
       if (front && near) for (const [dx, dy, bw, bh] of bars(bp, op, h)) put(on('s', u + dx, foot + dy, bw, bh, 0.05, frame, undefined, -0.11));
+      if (inBay(op, bay)) {
+        buildBay(op, y0);
+        continue;
+      }
       if (op.balcony) {
         const [bw, deep] = [op.w + 0.7, 1];
         const rail = pick(bp, 12, ['#4a5058', '#e9e4d8', '#6d5a48']);
@@ -310,6 +377,15 @@ export function frontParts(bp: BuildingBlueprint, tier: FrontTier, shows: ShowsO
       }
       switch (bp.kit) {
         case 'medieval': {
+          if (bp.stone) {
+            const dressed = shade(RUBBLE, 0.16);
+            put(
+              on(op.side, u, foot - 0.1, op.w + 0.3, 0.1, 0.1, dressed),
+              on(op.side, u, top, op.w + 0.2, 0.24, 0.05, dressed, splay(op.w + 0.2, 0.05, flat)),
+            );
+            if (front) for (const k of [-1, 1]) put(on('s', u + k * (op.w / 2 + 0.07), foot, 0.14, h, 0.05, dressed));
+            break;
+          }
           put(on(op.side, u, foot - 0.07, op.w + 0.2, 0.09, 0.1, OAK), on(op.side, u, top - 0.01, op.w + 0.2, 0.1, 0.08, OAK));
           if (front && pick(bp, 16 + n, [1, 1, 1, 0])) {
             const c = pick(bp, 17, ['#7a5a3a', '#5e6e4c', '#7d4438', '#56687a']);
@@ -544,6 +620,19 @@ export function chimneyTop(bp: BuildingBlueprint): { x: number; y: number; z: nu
   return { x: -w * 0.28, y: wall + (bp.roof === 'gable' || bp.roof === 'spire' ? roofRise(bp) + 0.75 : 1.75) + 0.44, z: -d * 0.16 };
 }
 
+/** A second gable that faces the street, over the bay where there is one. */
+function frontGable(bp: Dressable): { x: number; wide: number; high: number; deep: number } | null {
+  const { w, d } = bp.footprint;
+  const bay = bayAt(bp);
+  if (bp.stone || isBarn(bp) || w < 9 || roofLook(bp).finish === 'thatch' || !(bay !== null || pick(bp, 33, [1, 0, 0]))) return null;
+  const wide = Math.min(4.4, w * 0.34);
+  const rise = roofRise(bp);
+  const high = Math.min(rise * 0.82, wide * 0.55);
+  const half = d / 2 + 0.4;
+  // As far back as the slope of the roof behind it is lower than its ridge.
+  return { x: bay ?? pick(bp, 34, [-1, 1]) * w * 0.27, wide, high, deep: half * (high / rise) + 0.3 };
+}
+
 /** The roof and all that stands on it. */
 export function roofParts(bp: BuildingBlueprint, tier: FrontTier, paneTone: string): PropPart[] {
   const near = tier === 'near';
@@ -576,8 +665,30 @@ export function roofParts(bp: BuildingBlueprint, tier: FrontTier, paneTone: stri
     out.push(box(0, y + rise - 0.1, 0, w + 0.34, 0.16, finish === 'thatch' ? 0.62 : 0.26, shade(colour, -0.2)));
     if (bp.kit !== 'medieval')
       for (const k of [-1, 1]) out.push(box(0, y - 0.04, k * (half + 0.03), w + 0.3, 0.12, 0.13, bp.kit === 'steampunk' ? bp.trimColor : '#4d555c'));
+    const front = frontGable(bp);
+    if (front) {
+      const { x, wide, high, deep: run } = front;
+      const z = d / 2 + 0.32 - run / 2;
+      out.push(
+        { s: 'gable', across: true, x, y: y - 0.02, z, w: wide + 0.5, h: high, d: run, c: colour, ...skin },
+        {
+          s: 'gable',
+          across: true,
+          x,
+          y: y - 0.02,
+          z: d / 2 + 0.33,
+          w: wide,
+          h: high * (wide / (wide + 0.5)),
+          d: 0.06,
+          c: upper.colour,
+          ...(upper.finish ? { finish: upper.finish } : {}),
+        },
+        box(x, y + high * 0.2, d / 2 + 0.37, 0.62, high * 0.42, 0.05, frameColour(bp)),
+        box(x, y + high * 0.2 + 0.05, d / 2 + 0.4, 0.5, high * 0.42 - 0.1, 0.03, paneTone),
+      );
+    }
     // Windows in the roof, where there is room for somebody under it.
-    if (rise > 2.6 && finish !== 'thatch' && w > 8 && pick(bp, 27, [1, 1, 0])) {
+    if (!front && rise > 2.6 && finish !== 'thatch' && w > 8 && pick(bp, 27, [1, 1, 0])) {
       const n = pick(bp, 28, w > 12 ? [2, 3] : [1, 2]);
       const [z0, z1] = [half * 0.64, half * 0.2];
       const foot = y + rise * (1 - z0 / half) - 0.06;
@@ -718,7 +829,8 @@ export function farParts(bp: BuildingBlueprint, paneTone: string): PropPart[] {
   }
   if (bp.hasSmokestack) out.push(cyl(w * 0.34, y, -d * 0.24, 0.72, 4.6, bp.trimColor, 0.72));
   for (const lv of new Set([0, bp.storeys - 1]))
-    out.push({ ...box(0, FOOT + lv * bp.storeyH + 1.05, d / 2 + 0.025, Math.max(0.8, w - 1.4), 0.9, 0.04, paneTone), flush: true });
+    if (bp.windows.some((o) => o.side === 's' && o.storey === lv))
+      out.push({ ...box(0, FOOT + lv * bp.storeyH + 1.05, d / 2 + 0.025, Math.max(0.8, w - 1.4), 0.9, 0.04, paneTone), flush: true });
   return out;
 }
 

@@ -119,6 +119,28 @@ class ReadyHeap {
   }
 }
 
+/** Which part goes before which, as pairs in the order they were found. Kept between calls: a building has thousands. */
+let pairFrom = new Int32Array(8192);
+let pairTo = new Int32Array(8192);
+
+/** Those of `i` are `to[start[i]]` up to `to[end[i]]`, still in the order they were found. */
+interface Links {
+  start: Int32Array;
+  end: Int32Array;
+  to: Int32Array;
+}
+
+/** The pairs by their first. */
+function grouped(n: number, count: number, from: Int32Array, to: Int32Array): Links {
+  const start = new Int32Array(n + 1);
+  for (let k = 0; k < count; k++) start[from[k]! + 1]!++;
+  for (let i = 0; i < n; i++) start[i + 1]! += start[i]!;
+  const at = start.slice(0, n);
+  const out = new Int32Array(count);
+  for (let k = 0; k < count; k++) out[at[from[k]!]!++] = to[k]!;
+  return { start, end: start.slice(1), to: out };
+}
+
 /**
  * Compute topological painter's order indices for `items` from viewer side `(sx, sz)`.
  * Uses flat Float64Arrays + binary min-heap for zero tuple garbage and O(N log N) selection.
@@ -154,8 +176,15 @@ function orderIndices(items: readonly Solid[], sx: number, sz: number, gap = 0.0
   }
 
   const waits = new Int32Array(n);
-  const after: number[][] = Array.from({ length: n }, () => []);
+  let pairs = 0;
   for (let i = 0; i < n; i++) {
+    if (pairs + n > pairFrom.length) {
+      const size = Math.max(pairFrom.length * 2, pairs + n);
+      const [a, b] = [new Int32Array(size), new Int32Array(size)];
+      a.set(pairFrom);
+      b.set(pairTo);
+      [pairFrom, pairTo] = [a, b];
+    }
     const fxi = fx[i]!;
     const fyi = fy[i]!;
     const fzi = fz[i]!;
@@ -187,33 +216,34 @@ function orderIndices(items: readonly Solid[], sx: number, sz: number, gap = 0.0
         way = by > 1e-4 ? 1 : by < -1e-4 ? -1 : 0;
       }
       if (way > 0) {
-        after[i]!.push(j);
+        pairFrom[pairs] = i;
+        pairTo[pairs++] = j;
         waits[j]!++;
       } else if (way < 0) {
-        after[j]!.push(i);
+        pairFrom[pairs] = j;
+        pairTo[pairs++] = i;
         waits[i]!++;
       }
     }
   }
+  const after = grouped(n, pairs, pairFrom, pairTo);
 
   const done = new Uint8Array(n);
   const heap = new ReadyHeap(n, depth);
   for (let i = 0; i < n; i++) if (waits[i] === 0) heap.push(i);
 
   /** Three things can each be in front of the next. Such a knot is undone by itself, before anything that waits for it. */
-  let ahead: number[][] | null = null;
+  let ahead: Links | null = null;
   let visit: Uint32Array | null = null;
   let stack: Int32Array | null = null;
   let knotBuf: Int32Array | null = null;
   let stamp = 0;
 
-  const ensureAhead = (): number[][] => {
+  const ensureAhead = (): Links => {
     if (!ahead) {
-      ahead = Array.from({ length: n }, () => []);
-      for (let a = 0; a < n; a++) {
-        const list = after[a]!;
-        for (let k = 0; k < list.length; k++) ahead[list[k]!]!.push(a);
-      }
+      const first = new Int32Array(pairs);
+      for (let a = 0; a < n; a++) first.fill(a, after.start[a]!, after.end[a]!);
+      ahead = grouped(n, pairs, after.to, first);
       visit = new Uint32Array(n);
       stack = new Int32Array(n);
       knotBuf = new Int32Array(n);
@@ -241,22 +271,24 @@ function orderIndices(items: readonly Solid[], sx: number, sz: number, gap = 0.0
     stk[sp++] = start;
     while (sp > 0) {
       const cur = stk[--sp]!;
-      const list = rev[cur]!;
-      for (let k = 0; k < list.length; k++) {
-        const j = list[k]!;
-        if (!done[j] && vis[j] !== mark) {
-          vis[j] = mark;
-          out[len++] = j;
-          stk[sp++] = j;
-        }
+      // What is done stays done: it is dropped from the list on the way, so that it is never looked at again.
+      let keep = rev.start[cur]!;
+      for (let k = keep, end = rev.end[cur]!; k < end; k++) {
+        const j = rev.to[k]!;
+        if (done[j]) continue;
+        rev.to[keep++] = j;
+        if (vis[j] === mark) continue;
+        vis[j] = mark;
+        out[len++] = j;
+        stk[sp++] = j;
       }
+      rev.end[cur] = keep;
     }
     return len;
   };
 
-  /** Early-exit check: is `target` reachable backwards from `src` through un-done nodes? */
-  const canReach = (src: number, target: number): boolean => {
-    const rev = ahead!;
+  /** Marks all that has to wait for `src`, and gives the mark. */
+  const markAfter = (src: number): number => {
     const mark = nextStamp();
     const vis = visit!;
     const stk = stack!;
@@ -264,16 +296,18 @@ function orderIndices(items: readonly Solid[], sx: number, sz: number, gap = 0.0
     stk[sp++] = src;
     while (sp > 0) {
       const cur = stk[--sp]!;
-      const list = rev[cur]!;
-      for (let k = 0; k < list.length; k++) {
-        const j = list[k]!;
-        if (done[j] || vis[j] === mark) continue;
-        if (j === target) return true;
+      let keep = after.start[cur]!;
+      for (let k = keep, end = after.end[cur]!; k < end; k++) {
+        const j = after.to[k]!;
+        if (done[j]) continue;
+        after.to[keep++] = j;
+        if (vis[j] === mark) continue;
         vis[j] = mark;
         stk[sp++] = j;
       }
+      after.end[cur] = keep;
     }
-    return false;
+    return mark;
   };
 
   const untie = (from: number): number => {
@@ -281,10 +315,12 @@ function orderIndices(items: readonly Solid[], sx: number, sz: number, gap = 0.0
     const out = knotBuf!;
     for (let tries = 0; tries < 8; tries++) {
       // Snapshot current knot slice? Only if we find an outer candidate, we stop scanning immediately.
+      const mark = markAfter(from);
+      const vis = visit!;
       let outer = -1;
       for (let i = 0; i < knotLen; i++) {
         const j = out[i]!;
-        if (!canReach(j, from)) {
+        if (vis[j] !== mark) {
           outer = j;
           break;
         }
@@ -321,9 +357,8 @@ function orderIndices(items: readonly Solid[], sx: number, sz: number, gap = 0.0
     if (done[pick]) continue;
     done[pick] = 1;
     result[outCount++] = pick;
-    const adj = after[pick]!;
-    for (let k = 0; k < adj.length; k++) {
-      const j = adj[k]!;
+    for (let k = after.start[pick]!, end = after.end[pick]!; k < end; k++) {
+      const j = after.to[k]!;
       if (--waits[j] === 0 && !done[j]) heap.push(j);
     }
   }

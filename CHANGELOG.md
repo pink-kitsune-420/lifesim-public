@@ -22,6 +22,8 @@ Each mod also carries its own semver in its definition; breaking data changes sh
 - Carts drive about medieval towns and the roads between them: on two wheels or four, open or under canvas, behind a horse, an ox or a pair, with hay, barrels, sacks, logs, crates or churns on them and a carter on the bench.
 - Carts, coaches, omnibuses, carriages in traffic and ox wagons are pulled by real horses and oxen in harness. They walk as far as the wheels turn, lead the way round a bend, stop at walls, and keep their coats. The driver sits up on the box with the reins.
 - Buildings look like what they are made of: brick, stone, timber and plaster, boards, tiles, slate and thatch, with frames, sills, lintels, shutters, balconies, gutters, dormers and chimneys that fit their time. No two houses in a row have to look the same.
+- Large buildings look like what they are for: courts with columns, a pediment and a dome or a bell, barns of boards with cross-braced doors, a hayloft and bales, stadiums with arches, a roof over the stands and floodlights, arenas with flags, theatres with a lit canopy and posters, stations with a clock, chapels, castles and mills of stone. Close by they have real windows now.
+- Some houses have bays over the street and a second gable.
 - Signs are painted the way each world would do it, from carved boards to enamel and gilt, with a picture of the trade, and hang out over the street where people once did that.
 - Streets have kerbs, gutters, paving of their time, and mended patches.
 - Streets, rivers, lakes, seas, woods, hills, parks and bridges have names. Streets have them on posts at the corners, and the map shows them.

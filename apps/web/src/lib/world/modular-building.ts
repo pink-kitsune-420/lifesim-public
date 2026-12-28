@@ -24,6 +24,7 @@ import { buildFutureBuilding, FUTURE_PLACES, FUTURE_SHOP } from './future-buildi
 import type { HouseRoomZone } from './house-furnish';
 import {
   awningParts,
+  canDress,
   farParts,
   doorColour,
   farGlass,
@@ -63,6 +64,8 @@ import { buildWornBuilding } from './ruined-buildings';
 import type { RoomTemplateKind } from './room-themes';
 import { propColorsFor } from './scene-plan';
 import { buildCrystalSpire, buildGrownHouse, buildOutpostDome } from './space-props';
+import { civicStone, isClassical, landmarkParts, porticoOf } from './landmark-fronts';
+import { atWing, farRows, midWing, outward, wingOf, wingRoof } from './wing-fronts';
 import type { WorldAABB } from './world-interfaces';
 
 export interface ModularInteriorResult {
@@ -177,6 +180,37 @@ function eraVolumeAccents(bp: BuildingBlueprint, vol: MassingVolume, topY: numbe
   return out;
 }
 
+/** A part made of what the wall is made of. */
+const laid = (p: PropPart, look: WallLook): PropPart => (look.finish ? { ...p, finish: look.finish } : p);
+/** Round towers of stone show it, in the kits that have the look. */
+const drumLook = (bp: BuildingBlueprint, vol: MassingVolume, colour: string): WallLook =>
+  canDress(bp) && vol.wallStyle === 'stone' ? { colour, finish: bp.kit === 'medieval' ? 'rubble' : 'ashlar' } : { colour };
+
+/** A court or a theatre has no use for a factory's chimney, whatever the town around it. */
+const worksBySteam = (bp: BuildingBlueprint): boolean =>
+  !['courthouse-jail', 'casino-theatre', 'courtyard-mansion', 'stadium-arena', 'guildhall'].includes(bp.archetype);
+
+/** How much narrower than its foot a tower is where its roof sits. */
+const capShare = (vol: MassingVolume): number => (1 + (vol.taper ?? 0.96)) / 2;
+
+/** What battlements and eaves are made of: on a tower of stone, stone. */
+const capColour = (bp: BuildingBlueprint, vol: MassingVolume): string =>
+  canDress(bp) && vol.wallStyle === 'stone' ? shade(vol.wallColor ?? bp.wallColor, vol.wallColor ? 0.08 : -0.2) : bp.trimColor;
+
+/** The painted board of a large building, hung before whatever stands furthest out over its door. */
+function boardAt(bp: BuildingBlueprint, front: number): PropPart[] {
+  const [only] = bp.massing.volumes;
+  const hangs = bp.massing.volumes.length === 1 && only!.kind === 'rect';
+  // On a round tower no wider than the wall is nearly straight.
+  const w = only!.kind === 'drum' && bp.massing.volumes.length === 1 ? Math.max(3.4, only!.w * 0.4 + 1.6) : bp.footprint.w;
+  return nameBoard({ ...bp, footprint: { ...bp.footprint, w }, category: 'venue', roof: 'flat', placeKind: hangs ? bp.placeKind : 'hall' }).map(
+    (p) => ({
+      ...p,
+      z: p.z + front - bp.footprint.d / 2,
+    }),
+  );
+}
+
 /** Ultra-low-poly distant hull driven directly from `bp.massing.volumes` (matching silhouette 1:1 with `mid`/`near`). */
 export const buildFarHull = (bp: BuildingBlueprint): PropPart[] => withPanes(farHull(bp), bp);
 function farHull(bp: BuildingBlueprint): PropPart[] {
@@ -216,6 +250,9 @@ function farHull(bp: BuildingBlueprint): PropPart[] {
     return turnParts(out, bp.front === 'north' ? 2 : 0);
   }
 
+  // A court stands on one step all round, and behind its columns nobody makes out the windows from here.
+  const court = bp.archetype === 'courthouse-jail';
+  if (court) out.push(box(0, 0, 0, bp.footprint.w, PLINTH_H, bp.footprint.d, bp.stylePack.plinthColor));
   for (const vol of vols) {
     const baseY = PLINTH_H + (vol.baseStorey ?? 0) * fH;
     const vh = vol.storeys * fH;
@@ -231,35 +268,53 @@ function farHull(bp: BuildingBlueprint): PropPart[] {
       out.push(cyl(vol.x, 0, vol.z, dia * 1.04, PLINTH_H, bp.stylePack.plinthColor, 1));
       out.push(cyl(vol.x, baseY, vol.z, dia, vh, wc, vol.taper ?? 0.96));
       if (vol.roof === 'conical') {
-        out.push(cyl(vol.x, topY, vol.z, dia * 1.12, Math.max(1.5, Math.min(3.2, dia * 0.42)), rc, 0.08));
+        out.push(cyl(vol.x, topY, vol.z, dia * capShare(vol) * 1.12, Math.max(1.5, Math.min(3.2, dia * 0.42)), rc, 0.08));
       } else if (vol.roof === 'dome') {
         out.push(cyl(vol.x, topY, vol.z, dia * 0.9, Math.max(1.2, Math.min(2.4, dia * 0.34)), rc, 0.34));
       } else if (vol.roof === 'spire') {
         out.push(cyl(vol.x, topY, vol.z, Math.max(0.5, dia * 0.48), Math.max(2.2, dia * 0.65), bp.accentColor, 0.14, true));
       } else if (vol.roof === 'crenellated') {
-        out.push(cyl(vol.x, topY, vol.z, dia * 1.08, 0.52, bp.trimColor, 1));
+        out.push(cyl(vol.x, topY, vol.z, dia * capShare(vol) * 1.08, 0.52, capColour(bp, vol), 1));
       }
+      if (bp.archetype === 'windmill') out.push(...eraVolumeAccents(bp, vol, topY));
     } else if (vol.kind === 'bowl') {
       const dia = Math.min(vol.w, vol.d);
       out.push(cyl(vol.x, 0, vol.z, dia * (vol.innerRatio ?? 0.52), PLINTH_H + 0.06, '#4d8c4a', 1));
       out.push(cyl(vol.x, baseY, vol.z, dia, vh, wc, 1.04));
       out.push(cyl(vol.x, topY, vol.z, dia * 1.05, 0.45, bp.accentColor, 1));
+      // Looked into from above: rows of seats, and the field at the bottom.
+      out.push(cyl(vol.x, topY + 0.45, vol.z, dia * 0.84, 0.03, shade(bp.accentColor, -0.25), 1));
+      out.push(cyl(vol.x, topY + 0.48, vol.z, dia * (vol.innerRatio ?? 0.52), 0.03, '#4d8c4a', 1));
     } else if (vol.kind === 'canopy') {
-      out.push(box(vol.x, 0, vol.z, vol.w, PLINTH_H, vol.d, bp.stylePack.plinthColor));
-      out.push(box(vol.x, topY - 0.12, vol.z, vol.w + 0.3, 0.32, vol.d + 0.3, rc));
-      out.push(box(vol.x - vol.w * 0.42, baseY, vol.z + vol.d * 0.42, 0.24, vh, 0.24, bp.trimColor));
+      if (!court) out.push(box(vol.x, 0, vol.z, vol.w, PLINTH_H, vol.d, bp.stylePack.plinthColor));
+      const portico = porticoOf(bp, vol, 'far');
+      if (portico) out.push(...portico);
+      else {
+        out.push(box(vol.x, topY - 0.12, vol.z, vol.w + 0.3, 0.32, vol.d + 0.3, rc));
+        for (const k of [-1, 1]) out.push(box(vol.x + k * vol.w * 0.46, baseY, vol.z + vol.d * 0.42, 0.24, vh, 0.24, bp.trimColor));
+      }
     } else {
-      out.push(box(vol.x, 0, vol.z, vol.w + 0.06, PLINTH_H, vol.d + 0.06, bp.stylePack.plinthColor));
-      out.push(box(vol.x, baseY, vol.z, vol.w, vh, vol.d, wc));
-      if (vol.roof === 'gable' || vol.roof === 'sawtooth') {
+      const wing = wingOf(bp, vol);
+      const roof = wing && !court && wingRoof(wing, bp, 'far', midWindowTone(bp));
+      const look = wing ? wallLook(wing.bp, vol.storeys - 1) : { colour: wc };
+      if (!court) out.push(box(vol.x, 0, vol.z, vol.w + 0.06, PLINTH_H, vol.d + 0.06, bp.stylePack.plinthColor));
+      out.push(laid(box(vol.x, baseY, vol.z, vol.w, vh, vol.d, look.colour), look));
+      if (wing && !court) out.push(...farRows(wing, midWindowTone(bp)));
+      if (roof) out.push(...roof);
+      else if (vol.roof === 'gable' || vol.roof === 'sawtooth') {
         out.push({ s: 'gable', x: vol.x, y: topY, z: vol.z, w: vol.w + 0.4, h: Math.min(2.6, vol.d * 0.3), d: vol.d + 0.5, c: rc });
       } else if (vol.roof === 'spire') {
         out.push(cyl(vol.x, topY, vol.z, Math.max(0.5, Math.min(vol.w, vol.d) * 0.36), 2.8, bp.accentColor, 0.14, true));
+      } else if (vol.roof === 'hip') {
+        out.push(
+          ...roofCapParts({ cx: vol.x, cz: vol.z, y: topY, w: vol.w, d: vol.d, roof: 'hip', roofColor: rc, trimColor: bp.trimColor }).slice(1),
+        );
       } else if (vol.roof && vol.roof !== 'open') {
         out.push(box(vol.x, topY, vol.z, vol.w + 0.22, 0.34, vol.d + 0.22, rc));
       }
     }
   }
+  out.push(...landmarkParts(bp, 'far'));
   return turnParts(out, bp.front === 'north' ? 2 : 0);
 }
 
@@ -289,10 +344,11 @@ export function buildDressedMid(bp: BuildingBlueprint, named: boolean): PropPart
     parts.push(box(op.offset, PLINTH_H, out * (d / 2 + 0.03), op.w, dh, 0.06, doorColour(bp)));
     if (op.side === 's') parts.push(box(op.offset, 0, d / 2 + 0.22, op.w + 0.5, PLINTH_H - 0.08, 0.44, '#b9b2a6'));
   }
-  parts.push(...frontParts(bp, 'mid', shows));
+  parts.push(...frontParts(bp, 'mid', shows, tone));
   if (bp.hasAwning) parts.push(...awningParts(bp));
   if (named) parts.push(...nameBoard(bp));
   parts.push(...roofParts(bp, 'mid', tone));
+  parts.push(...landmarkParts(bp, 'mid'));
   if (bp.hasSmokestack) parts.push(cyl(w * 0.34, PLINTH_H + bp.storeys * fH, -d * 0.24, 0.72, 4.6, bp.trimColor, 0.72));
   return parts;
 }
@@ -326,11 +382,11 @@ function buildComposableMidParts(bp: BuildingBlueprint, named: boolean): PropPar
           cx: vol.x,
           cz: vol.z,
           y: topY,
-          w: vol.w,
-          d: vol.d,
+          w: vol.w * capShare(vol),
+          d: vol.d * capShare(vol),
           roof: vol.roof ?? bp.roof,
           roofColor: rc,
-          trimColor: bp.trimColor,
+          trimColor: capColour(bp, vol),
           accentColor: bp.accentColor,
           kind: 'drum',
         }),
@@ -338,6 +394,11 @@ function buildComposableMidParts(bp: BuildingBlueprint, named: boolean): PropPar
       out.push(...eraVolumeAccents(bp, vol, topY, named));
     } else if (vol.kind === 'canopy') {
       out.push(box(vol.x, 0, vol.z, vol.w, PLINTH_H - 0.04, vol.d, bp.stylePack.plinthColor));
+      const portico = porticoOf(bp, vol, 'mid');
+      if (portico) {
+        out.push(...portico);
+        continue;
+      }
       out.push(
         ...openTrussParts({
           cx: vol.x,
@@ -385,17 +446,20 @@ function buildComposableMidParts(bp: BuildingBlueprint, named: boolean): PropPar
         }),
       );
     } else {
+      const wing = wingOf(bp, vol);
       out.push(box(vol.x, 0, vol.z, vol.w + 0.06, PLINTH_H, vol.d + 0.06, bp.stylePack.plinthColor));
-      if (vol.role === 'gatehouse') {
+      if (wing && vol.role !== 'gatehouse') out.push(...midWing(wing, midWindowTone(bp), doorColour(bp)));
+      else if (vol.role === 'gatehouse') {
         // Leave central arch open in mid LOD so it matches walkable near gatehouse.
         const sideW = Math.max(1.2, (vol.w - 3.0) / 2);
-        out.push(box(vol.x - vol.w / 2 + sideW / 2, baseY, vol.z, sideW, vh, vol.d, wc));
-        out.push(box(vol.x + vol.w / 2 - sideW / 2, baseY, vol.z, sideW, vh, vol.d, wc));
-        out.push(box(vol.x, baseY + 2.6, vol.z, 3.2, Math.max(0.4, vh - 2.6), vol.d, wc));
+        const look = wing ? wallLook(wing.bp, 0) : { colour: wc };
+        out.push(laid(box(vol.x - vol.w / 2 + sideW / 2, baseY, vol.z, sideW, vh, vol.d, look.colour), look));
+        out.push(laid(box(vol.x + vol.w / 2 - sideW / 2, baseY, vol.z, sideW, vh, vol.d, look.colour), look));
+        out.push(laid(box(vol.x, baseY + 2.6, vol.z, 3.2, Math.max(0.4, vh - 2.6), vol.d, look.colour), look));
       } else {
         out.push(box(vol.x, baseY, vol.z, vol.w, vh, vol.d, wc));
       }
-      if (winStyle !== 'none' && vol.role !== 'curtain' && vol.role !== 'cellblock') {
+      if (!wing && winStyle !== 'none' && vol.role !== 'curtain' && vol.role !== 'cellblock') {
         const winC = midWindowTone(bp);
         const bays = Math.max(1, Math.floor((vol.w - 1.2) / 2.8));
         for (let fl = 0; fl < Math.min(vol.storeys, 3); fl++) {
@@ -412,18 +476,19 @@ function buildComposableMidParts(bp: BuildingBlueprint, named: boolean): PropPar
         }
       }
       out.push(
-        ...roofCapParts({
-          cx: vol.x,
-          cz: vol.z,
-          y: topY,
-          w: vol.w,
-          d: vol.d,
-          roof: vol.roof ?? bp.roof,
-          roofColor: rc,
-          trimColor: bp.trimColor,
-          accentColor: bp.accentColor,
-          kind: 'rect',
-        }),
+        ...((wing && wingRoof(wing, bp, 'mid', midWindowTone(bp))) ??
+          roofCapParts({
+            cx: vol.x,
+            cz: vol.z,
+            y: topY,
+            w: vol.w,
+            d: vol.d,
+            roof: vol.roof ?? bp.roof,
+            roofColor: rc,
+            trimColor: capColour(bp, vol),
+            accentColor: bp.accentColor,
+            kind: 'rect',
+          })),
       );
       out.push(...eraVolumeAccents(bp, vol, topY, named));
     }
@@ -439,15 +504,17 @@ function buildComposableMidParts(bp: BuildingBlueprint, named: boolean): PropPar
       },
       bp.footprint.d / 2 + 0.08,
     );
-    out.push({ ...box(0, 2.78, maxFrontZ + 0.08, signW, 0.56, 0.12, shade(bp.trimColor, -0.35)), board: true });
+    if (canDress(bp)) out.push(...boardAt(bp, maxFrontZ));
+    else out.push({ ...box(0, 2.78, maxFrontZ + 0.08, signW, 0.56, 0.12, shade(bp.trimColor, -0.35)), board: true });
   }
+  out.push(...landmarkParts(bp, 'mid'));
   if (bp.stylePack.hasNeon) {
     const first = bp.massing.volumes.find((v) => !v.isVoid && v.kind !== 'courtyard') ?? bp.massing.volumes[0]!;
     out.push(
       box(first.x, PLINTH_H + first.storeys * fH - 0.2, first.z + first.d / 2 + 0.06, Math.max(0.8, first.w * 0.82), 0.14, 0.1, bp.accentColor, true),
     );
   }
-  if (bp.hasSmokestack) {
+  if (bp.hasSmokestack && worksBySteam(bp)) {
     const first = bp.massing.volumes.find((v) => v.kind === 'rect') ?? bp.massing.volumes[0]!;
     out.push(cyl(first.x + first.w * 0.34, PLINTH_H + first.storeys * fH, first.z - first.d * 0.24, 0.68, 4.4, bp.trimColor, 0.72));
   }
@@ -816,7 +883,8 @@ function buildComposableNearShell(bp: BuildingBlueprint, named?: { placeId: stri
             layer: { level: baseSt + lv, role: 'wall', ext: true },
             volumeId: vid,
             skipWindows: vol.role === 'tower' && bp.archetype === 'castle-keep',
-          }),
+            ...(canDress(bp) && vol.wallStyle === 'stone' ? { slits: bp.archetype === 'windmill' ? 0.62 : 0.34 } : {}),
+          }).map((p) => (p.c === wc ? laid(p, drumLook(bp, vol, wc)) : p)),
         );
         // Spiral stairs inside multi-storey drums
         if (lv < vol.storeys - 1 && vol.stairKind === 'spiral') {
@@ -849,11 +917,11 @@ function buildComposableNearShell(bp: BuildingBlueprint, named?: { placeId: stri
           cx: vol.x,
           cz: vol.z,
           y: topY,
-          w: vol.w,
-          d: vol.d,
+          w: vol.w * capShare(vol),
+          d: vol.d * capShare(vol),
           roof: vol.roof ?? bp.roof,
           roofColor: rc,
-          trimColor: bp.trimColor,
+          trimColor: capColour(bp, vol),
           accentColor: bp.accentColor,
           kind: 'drum',
           layer: { level: baseSt + vol.storeys, role: 'roof' },
@@ -874,6 +942,12 @@ function buildComposableNearShell(bp: BuildingBlueprint, named?: { placeId: stri
       const slab = box(vol.x, 0, vol.z, vol.w, PLINTH_H, vol.d, bp.stylePack.plinthColor);
       slab.houseLayer = { level: 0, role: 'base', volumeId: vid };
       parts.push(slab);
+      const portico = porticoOf(bp, vol, 'near');
+      if (portico) {
+        for (const p of portico) p.houseLayer = { level: 0, role: 'wall', ext: true, facadeOnly: true, volumeId: vid };
+        parts.push(...portico);
+        continue;
+      }
       parts.push(
         ...openTrussParts({
           cx: vol.x,
@@ -958,6 +1032,7 @@ function buildComposableNearShell(bp: BuildingBlueprint, named?: { placeId: stri
     slab0.houseLayer = { level: 0, role: 'base', volumeId: vid };
     parts.push(slab0);
     const openSet = new Set(vol.openSides ?? []);
+    const wing = wingOf(bp, vol);
 
     for (let lv = 0; lv < vol.storeys; lv++) {
       const y0 = baseY + lv * fH;
@@ -981,6 +1056,7 @@ function buildComposableNearShell(bp: BuildingBlueprint, named?: { placeId: stri
         }
       }
       const wallL: NonNullable<PropPart['houseLayer']> = { level: baseSt + lv, role: 'wall', ext: true, volumeId: vid };
+      const look = wing ? wallLook(wing.bp, lv) : { colour: wc };
       const emitSide = (
         side: 'n' | 's' | 'e' | 'w',
         sx: number,
@@ -997,13 +1073,38 @@ function buildComposableNearShell(bp: BuildingBlueprint, named?: { placeId: stri
           const gap = Math.min(sw * 0.55, 3.0);
           if (side === 'n' || side === 's') {
             const sideLen = Math.max(0.4, (sw - gap) / 2);
-            const l = box(sx - sw / 2 + sideLen / 2, y0, sz, sideLen, fH, sd, wc);
-            const r = box(sx + sw / 2 - sideLen / 2, y0, sz, sideLen, fH, sd, wc);
-            const top = box(sx, y0 + 2.55, sz, gap, Math.max(0.2, fH - 2.55), sd, wc);
+            const l = laid(box(sx - sw / 2 + sideLen / 2, y0, sz, sideLen, fH, sd, look.colour), look);
+            const r = laid(box(sx + sw / 2 - sideLen / 2, y0, sz, sideLen, fH, sd, look.colour), look);
+            const top = laid(box(sx, y0 + 2.55, sz, gap, Math.max(0.2, fH - 2.55), sd, look.colour), look);
             for (const p of [l, r, top]) {
               p.houseLayer = { ...wallL, outNx: nx, outNz: nz };
               parts.push(p);
             }
+          }
+          return;
+        }
+        if (wing) {
+          const flat = side === 'n' || side === 's';
+          const [ox, oz] = outward(side);
+          const ops = [...wing.bp.doors, ...wing.bp.windows].filter((o) => o.storey === lv && o.side === side);
+          const at = flat ? sz - vol.z : sx - vol.x;
+          const built = buildSplitWall(
+            side,
+            flat ? sw : sd,
+            at,
+            PLINTH_H + lv * fH,
+            fH,
+            look,
+            frameColour(bp),
+            bp.stylePack.glowColor,
+            ops,
+            lv,
+            { level: lv, role: 'wall', ext: true },
+            true,
+          );
+          for (const p of atWing(wing, built)) {
+            if (p.houseLayer?.role === 'wall') p.houseLayer = { ...p.houseLayer, outNx: ox, outNz: oz };
+            parts.push(p);
           }
           return;
         }
@@ -1090,21 +1191,29 @@ function buildComposableNearShell(bp: BuildingBlueprint, named?: { placeId: stri
       }
     }
 
+    if (wing)
+      parts.push(
+        ...atWing(
+          wing,
+          frontParts(wing.bp, 'near', () => true),
+        ),
+      );
     parts.push(
-      ...roofCapParts({
-        cx: vol.x,
-        cz: vol.z,
-        y: topY,
-        w: vol.w,
-        d: vol.d,
-        roof: vol.roof ?? bp.roof,
-        roofColor: rc,
-        trimColor: bp.trimColor,
-        accentColor: bp.accentColor,
-        kind: 'rect',
-        layer: { level: baseSt + vol.storeys, role: 'roof' },
-        volumeId: vid,
-      }),
+      ...((wing && wingRoof(wing, bp, 'near', midWindowTone(bp))) ??
+        roofCapParts({
+          cx: vol.x,
+          cz: vol.z,
+          y: topY,
+          w: vol.w,
+          d: vol.d,
+          roof: vol.roof ?? bp.roof,
+          roofColor: rc,
+          trimColor: capColour(bp, vol),
+          accentColor: bp.accentColor,
+          kind: 'rect',
+          layer: { level: baseSt + vol.storeys, role: 'roof' },
+          volumeId: vid,
+        })),
     );
     for (const a of eraVolumeAccents(bp, vol, topY, !!named)) {
       a.houseLayer = { level: baseSt + vol.storeys, role: a.y >= topY - 0.1 ? 'roof' : 'wall', volumeId: vid };
@@ -1120,10 +1229,13 @@ function buildComposableNearShell(bp: BuildingBlueprint, named?: { placeId: stri
       const hd = pyaw ? (p.d * Math.abs(Math.cos(pyaw)) + p.w * Math.abs(Math.sin(pyaw))) * 0.5 : p.d * 0.5;
       return Math.max(mz, p.z + hd);
     }, bp.footprint.d / 2);
-    const sign: PropPart = { ...box(0, 2.78, maxFrontZ + 0.08, signW, 0.62, 0.16, shade(bp.trimColor, -0.45)), board: true };
-    sign.houseLayer = { level: 0, role: 'wall', ext: true, facadeOnly: true };
-    parts.push(sign);
+    const signs: PropPart[] = canDress(bp)
+      ? boardAt(bp, maxFrontZ)
+      : [{ ...box(0, 2.78, maxFrontZ + 0.08, signW, 0.62, 0.16, shade(bp.trimColor, -0.45)), board: true }];
+    for (const p of signs) p.houseLayer = { level: 0, role: 'wall', ext: true, facadeOnly: true };
+    parts.push(...signs);
   }
+  parts.push(...landmarkParts(bp, 'near'));
   if (bp.stylePack.hasNeon) {
     const first = bp.massing.volumes.find((v) => !v.isVoid && v.kind !== 'courtyard') ?? bp.massing.volumes[0]!;
     const neon = box(
@@ -1139,7 +1251,7 @@ function buildComposableNearShell(bp: BuildingBlueprint, named?: { placeId: stri
     neon.houseLayer = { level: Math.max(0, first.storeys - 1), role: 'wall', ext: true, facadeOnly: true, volumeId: first.id };
     parts.push(neon);
   }
-  if (bp.hasSmokestack) {
+  if (bp.hasSmokestack && worksBySteam(bp)) {
     const first = bp.massing.volumes.find((v) => v.kind === 'rect') ?? bp.massing.volumes[0]!;
     const stack = cyl(first.x + first.w * 0.34, PLINTH_H + first.storeys * fH, first.z - first.d * 0.24, 0.72, 4.6, bp.trimColor, 0.72);
     stack.houseLayer = { level: first.storeys, role: 'roof', volumeId: first.id };
@@ -1417,7 +1529,7 @@ function nearModularShell(bp: BuildingBlueprint, named?: { placeId: string; labe
 
   // What is on the front hides with the front wall.
   const onFront: NonNullable<PropPart['houseLayer']> = { level: 0, role: 'wall', ext: true, facadeOnly: true };
-  if (dressed) parts.push(...frontParts(bp, 'near', shows));
+  if (dressed) parts.push(...frontParts(bp, 'near', shows), ...landmarkParts(bp, 'near'));
   if (named) parts.push(...tag(dressed ? nameBoard(bp) : plainBoard(bp), onFront));
   if (bp.hasAwning) parts.push(...tag(awningParts(bp), onFront));
 

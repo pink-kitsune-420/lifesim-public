@@ -2260,4 +2260,5 @@ export {
   type MassingVolumeKind,
   type MassingWallStyle,
   type WindowStyle,
+  usualWindow,
 } from './building-blueprint';

@@ -1170,6 +1170,8 @@ export function ringWallParts(opts: {
   layer?: NonNullable<PropPart['houseLayer']>;
   volumeId?: string;
   skipWindows?: boolean;
+  /** Openings in a thick wall no wider than this, instead of panes from pillar to pillar. */
+  slits?: number;
 }): PropPart[] {
   const { cx, cz, y0, h, rx, rz, wallT, wallColor, trimColor } = opts;
   const n = Math.max(16, Math.round(opts.sides));
@@ -1234,7 +1236,13 @@ export function ringWallParts(opts: {
       parts.push(tagPart(withYaw(box(jx1, y0, jz1, 0.14, dh, 0.16, trimColor), yaw), seg.nx, seg.nz));
       continue;
     }
-    if (winStyle !== 'none' && i % 2 === 0 && h >= 1.8) {
+    if (opts.slits && winStyle !== 'none' && i % 2 === 0 && h >= 1.8) {
+      parts.push(tagPart(withYaw(box(seg.mx, y0, seg.mz, panelW, h, panelD, wallColor), yaw), seg.nx, seg.nz));
+      const [ox, oz] = [seg.mx + seg.nx * (wallT / 2), seg.mz + seg.nz * (wallT / 2)];
+      parts.push(tagPart(withYaw(box(ox, y0 + 1.05, oz, opts.slits, 1.15, 0.05, '#2a211b'), yaw), seg.nx, seg.nz));
+      for (const up of [0.95, 2.2])
+        parts.push(tagPart(withYaw(box(ox, y0 + up, oz, opts.slits + 0.3, 0.12, 0.14, shade(wallColor, 0.14)), yaw), seg.nx, seg.nz));
+    } else if (winStyle !== 'none' && i % 2 === 0 && h >= 1.8) {
       const sill = Math.min(0.85, h * 0.35);
       const wh = Math.min(1.1, h - sill - 0.3);
       parts.push(tagPart(withYaw(box(seg.mx, y0, seg.mz, panelW, sill, panelD, wallColor), yaw), seg.nx, seg.nz));
@@ -1445,22 +1453,20 @@ export function roofCapParts(opts: {
     out.push(cyl(cx, y, cz, dia * 1.02, 0.55, roofColor, 0.72));
     out.push(cyl(cx, y + 0.55, cz, Math.max(0.5, dia * 0.42), Math.max(2.2, dia * 0.65), accent, 0.14, true));
   } else if (roof === 'hip') {
-    out.push(box(cx, y, cz, w + 0.36, 0.22, d + 0.36, trimColor));
-    out.push(box(cx, y + 0.22, cz, w * 0.82, 0.62, d * 0.82, roofColor));
-    out.push(box(cx, y + 0.84, cz, w * 0.52, 0.48, d * 0.52, shade(roofColor, 0.06)));
+    const rise = Math.min(2.6, Math.min(w, d) * 0.3);
+    out.push(box(cx, y, cz, w + 0.36, 0.12, d + 0.36, trimColor));
+    out.push({ ...box(cx, y + 0.12, cz, w + 0.5, rise, d + 0.5, roofColor), top: [Math.max(0.16, w - d), Math.max(0.16, d - w)], finish: 'slate' });
   } else if (roof === 'vault') {
     out.push(box(cx, y, cz, w + 0.3, 0.26, d + 0.3, trimColor));
     out.push(box(cx, y + 0.26, cz, w * 0.84, 0.68, d + 0.1, roofColor));
     out.push(box(cx, y + 0.94, cz, w * 0.5, 0.52, d + 0.04, shade(roofColor, 0.1)));
   } else if (roof === 'shed') {
-    const steps = 3;
-    for (let i = 0; i < steps; i++) {
-      const stripD = (d + 0.36) / steps;
-      const sz = cz - (d + 0.36) / 2 + (i + 0.5) * stripD;
-      out.push(box(cx, y + (steps - 1 - i) * 0.18, sz, w + 0.36, 0.16, stripD + 0.06, shade(roofColor, i % 2 ? 0.05 : -0.03)));
-    }
+    // One slab, sloping down toward the front.
+    const deep = d + 0.5;
+    const thick = Math.min(deep * 0.3, 0.8);
+    out.push({ ...box(cx, y - 0.02, cz + 0.02 + deep / 2 - thick / 2, w + 0.36, 0.56, thick, roofColor), lean: [0, thick - deep], finish: 'seamed' });
   } else if (roof === 'crenellated') {
-    out.push(box(cx, y, cz, w + 0.28, 0.26, d + 0.28, trimColor));
+    out.push(opts.kind === 'drum' ? cyl(cx, y, cz, dia + 0.5, 0.26, trimColor, 1.02) : box(cx, y, cz, w + 0.28, 0.26, d + 0.28, trimColor));
     if (opts.kind === 'drum') {
       const mCount = 8;
       for (let i = 0; i < mCount; i++) {
