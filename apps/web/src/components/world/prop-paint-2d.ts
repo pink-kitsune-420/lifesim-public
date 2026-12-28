@@ -373,7 +373,7 @@ export function paintPart(
       return;
     }
     if (p.s === 'box') {
-      if (p.yaw) {
+      if (p.yaw || p.top || p.lean) {
         paintPartsAt(ctx, [{ ...p, x: 0, y: 0, z: 0 }], x, base, z, 0, proj, look);
         return;
       }

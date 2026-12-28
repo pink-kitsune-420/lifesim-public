@@ -453,6 +453,68 @@ export function orderParts(parts: readonly PropPart[], cos: number, sin: number)
 /** Shades are kept per colour, so use few of them. */
 const step = (v: number) => Math.round(v * 50) / 50;
 
+/** Whether a part gets lines round it at this size. */
+const inked = (look: PaintLook, p: PropPart, s: number, rise: number, kz: number): boolean =>
+  !!look.ink && !p.glow && p.w * s > 5 && rise + p.d * s * kz > 5;
+
+/** A box whose top is smaller than its foot, or set over from it: a windscreen, a bonnet, a pillar. */
+function paintSlanted(
+  ctx: CanvasRenderingContext2D,
+  p: PropPart,
+  X: (x: number, z: number) => number,
+  Z: (x: number, z: number) => number,
+  up: number,
+  rise: number,
+  yaw: number,
+  look: PaintLook,
+  s: number,
+  lines: boolean,
+): void {
+  const main = hue(look.style, p.c);
+  const [c, n] = [Math.cos(p.yaw ?? 0), Math.sin(p.yaw ?? 0)];
+  const ring = (w: number, d: number, [ox, oz]: readonly [number, number], y: number) =>
+    (
+      [
+        [-w, -d],
+        [w, -d],
+        [w, d],
+        [-w, d],
+      ] as const
+    ).map(([a, b]): [number, number] => {
+      const [lx, lz] = [a / 2 + ox, b / 2 + oz];
+      const [x, z] = [p.x + lx * c + lz * n, p.z + lz * c - lx * n];
+      return [X(x, z), Z(x, z) - y];
+    });
+  const foot = ring(p.w, p.d, [0, 0], up);
+  const top = ring(...(p.top ?? ([p.w, p.d] as const)), p.lean ?? [0, 0], up + rise);
+  const [cos, sin] = [Math.cos(yaw + (p.yaw ?? 0)), Math.sin(yaw + (p.yaw ?? 0))];
+  const lit = p.glow && look.daylight < 0.5;
+  const face = (pts: [number, number][], light: number) => {
+    // What is turned away goes round the other way on the picture.
+    const area = pts.reduce((sum, [a, b], i) => sum + a * pts[(i + 1) % 4]![1] - pts[(i + 1) % 4]![0] * b, 0);
+    if (area < 0.2) return;
+    ctx.fillStyle = lit ? main : sideTone(look, main, light);
+    ctx.beginPath();
+    pts.forEach(([a, b], i) => (i ? ctx.lineTo(a, b) : ctx.moveTo(a, b)));
+    ctx.closePath();
+    ctx.fill();
+    if (!lines || p.glass) return;
+    pen(ctx, look, main, s);
+    ctx.stroke();
+  };
+  ctx.save();
+  if (p.glass) ctx.globalAlpha *= 0.28;
+  for (const [i, j, facing] of [
+    [0, 1, -cos],
+    [1, 2, -sin],
+    [2, 3, cos],
+    [3, 0, sin],
+  ] as const)
+    face([foot[i]!, foot[j]!, top[j]!, top[i]!], step(-0.05 - 0.13 * (1 - Math.max(0, facing))));
+  face(top, 0.14);
+  ctx.restore();
+}
+
 /** Parts standing at (x, z), turned by `yaw`. */
 export function paintPartsAt(
   ctx: CanvasRenderingContext2D,
@@ -537,7 +599,11 @@ export function paintPartsAt(
       if (shaded) overDots(ctx, look.style, () => ctx.fill(), 0.34);
     };
     const lift = ([a, b]: readonly [number, number]) => [a, b - rise] as const;
-    const inked = look.ink && !p.glow && p.w * s > 5 && rise + p.d * s * kz > 5;
+    if (p.s === 'box' && (p.top || p.lean)) {
+      paintSlanted(ctx, p, X, Z, up, rise, yaw, look, s, inked(look, p, s, rise, kz));
+      continue;
+    }
+    const drawn = inked(look, p, s, rise, kz);
     if (p.s === 'gable') {
       const mid = (a: readonly [number, number], b: readonly [number, number]) => lift([(a[0] + b[0]) / 2, (a[1] + b[1]) / 2]);
       const [c0, c1, c2, c3] = corner as [(typeof corner)[0], (typeof corner)[0], (typeof corner)[0], (typeof corner)[0]];
@@ -588,7 +654,7 @@ export function paintPartsAt(
     const top = corner.map(lift);
     if (p.d * s * kz > 0.4) fill(top, glow || p.h < 0.02 ? main : sideTone(look, main, 0.14), false, p.w, p.d);
     if (p.glass) ctx.restore();
-    if (inked && !p.glass) {
+    if (drawn && !p.glass) {
       const by = (k: 0 | 1, sign: number) => corner.reduce((m, c) => ((c[k] - m[k]) * sign > 0 ? c : m));
       const [l, r, f, n] = [by(0, -1), by(0, 1), by(1, -1), by(1, 1)];
       pen(ctx, look, main, s);

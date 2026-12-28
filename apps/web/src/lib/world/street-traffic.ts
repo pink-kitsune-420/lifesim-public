@@ -1,5 +1,16 @@
-import type { Deck } from './decks';
-import { cutIn, signalPosts, trafficModeOf, trafficOf, worldKitOf, type Light, type Traffic, type TrafficMode } from '@lifesim/bundled';
+import { bodyFor, carDeck, carKey, carParts, type CarBuild } from './car-parts';
+import { deckParts, deckTop, type Deck } from './decks';
+import {
+  cutIn,
+  signalPosts,
+  trafficModeOf,
+  trafficOf,
+  worldKitOf,
+  type Light,
+  type Traffic,
+  type TrafficCar,
+  type TrafficMode,
+} from '@lifesim/bundled';
 import type { Game } from '@lifesim/engine';
 import type { OpenWorld } from './open-world';
 import { DEFAULT_PROP_COLORS, box, buildProp, cyl, type PropPart } from './prop-parts';
@@ -34,6 +45,25 @@ const VINTAGE_COLORS = ['#5b7065', '#8c4a3c', '#d4c5a1', '#3b4d63', '#7a6855', '
 const CYCLIST_SHIRTS = ['#059669', '#0284c7', '#d97706', '#dc2626', '#7c3aed', '#0d9488'];
 /** How far cars and lights are drawn. */
 const SEEN = 135;
+
+/** How far off people are still seen behind the wheel. */
+export const DRIVERS_SEEN = 75;
+/** How a car in traffic is built; null where what goes by is something else. */
+function buildOf(game: Game, c: TrafficCar): CarBuild | null {
+  const mode = trafficModeOf(game.world);
+  const kit = worldKitOf(game.world)?.id;
+  const old = mode === 'vintage';
+  if (!old && (mode !== 'modern' || kit)) return null;
+  const colours = old ? VINTAGE_COLORS : CAR_COLORS;
+  const pick = Math.floor(c.look / 10) % 24;
+  const body = old ? (pick % 4 === 3 ? 'pickup' : 'sedan') : bodyFor(((pick * 7) % 24) / 24);
+  return { body, w: c.w, d: c.d, paint: colours[c.look % colours.length]! };
+}
+/** The seats of a car in traffic, for whoever drives it. */
+export function carDeckOf(game: Game, c: TrafficCar): Deck | null {
+  const build = buildOf(game, c);
+  return build && carDeck(build);
+}
 
 const models = new Map<string, PropPart[]>();
 const modelOf = (key: string, build: () => PropPart[]) => {
@@ -204,6 +234,7 @@ export function streetMovers(game: Game, open: OpenWorld, x: number, z: number):
     let model = '';
     let parts: PropPart[];
     let h = 1.6;
+    const build = buildOf(game, c);
     if (mode === 'steam-carriage' || mode === 'steampunk') {
       const steampunk = mode === 'steampunk';
       const isSteam = steampunk ? c.look % 2 === 0 : c.look % 7 === 0;
@@ -229,10 +260,12 @@ export function streetMovers(game: Game, open: OpenWorld, x: number, z: number):
       model = 'aether-skiff';
       parts = modelOf(model, aetherSkiffParts);
       h = 1.65;
-    } else if (mode === 'vintage') {
-      const accent = VINTAGE_COLORS[c.look % VINTAGE_COLORS.length]!;
-      model = `vintage:${accent}:${Math.floor(c.look / 10) % 3}`;
-      parts = modelOf(model, () => buildProp('car', c.w, c.d, { ...DEFAULT_PROP_COLORS, accent }, 1 + (Math.floor(c.look / 10) % 3) * 7919));
+    } else if (build) {
+      // With somebody at the wheel there is an inside to see; the rest are shut, and dark behind the glass.
+      const seen = !!c.driverId && !!game.world.characters[c.driverId] && Math.hypot(c.x - x, c.z - z) <= DRIVERS_SEEN;
+      model = `${seen ? 'driven' : 'car'}:${carKey(build)}`;
+      parts = modelOf(model, () => (seen ? deckParts(carDeck(build)) : carParts(build)));
+      h = deckTop(carDeck(build));
     } else {
       model = `car:${kit ?? ''}${c.look % CAR_COLORS.length}:${Math.floor(c.look / 10) % 9}`;
       parts = modelOf(model, () =>

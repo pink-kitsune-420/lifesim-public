@@ -10,6 +10,7 @@ import { FarMountains } from './skyline';
 import { splitHouseCut } from './house-parts';
 import { UnderWater } from './under-water-3d';
 import { CraftMesh } from './craft-3d';
+import type { Deck } from './decks';
 import { buildLandMesh } from './land-mesh';
 import { modularDoorSpecs, type ModularDoorSpec } from './modular-building';
 import { isTree, type OpenWorld, type OutdoorChunk, type OutdoorObject } from './open-world';
@@ -156,6 +157,7 @@ export class StreetScene {
   private rideMesh: THREE.Group | null = null;
   private craft: CraftMesh | null = null;
   private rideMode = '';
+  private rideDeck: Deck | undefined;
   private version = 0;
   private chunksVersion = 0;
   private lastSignAt: { x: number; z: number } | null = null;
@@ -833,8 +835,9 @@ export class StreetScene {
     eye: { x: number; z: number } | null = null,
   ): boolean {
     const nextKey = ride ? `${ride.spec.mode}|${ride.spec.cargoKey ?? ''}` : '';
-    if (nextKey !== this.rideMode) {
+    if (nextKey !== this.rideMode || ride?.spec.deck !== this.rideDeck) {
       this.rideMode = nextKey;
+      this.rideDeck = ride?.spec.deck;
       this.craft?.dispose();
       this.craft = null;
       if (this.rideMesh) {

@@ -47,7 +47,7 @@
   import { StreetState } from '../../lib/world/street.svelte';
   import type { LooseThing } from '../../lib/world/street-things';
   import { HIP_HEIGHT, rideLook, type RideSpec } from '../../lib/world/vehicles';
-  import { footprint, onDeckToWorld, reachOf, sideInTheWay, type Deck } from '../../lib/world/decks';
+  import { footprint, lookedInto, onDeckToWorld, reachOf, sideInTheWay, type Deck } from '../../lib/world/decks';
   import { trafficOf } from '../../lib/world/street-traffic';
   import { applyProjectedHandTargetsToRig2DFrame, worldChoreographySession } from '../../lib/rig3d/choreography';
   import { readyForWorldActivity, registerWorldChoreographyProbe, resolveWorldStage2DSideActors } from './world-choreography-bridge';
@@ -2701,7 +2701,7 @@
       const deck = ride?.spec.deck;
       if (ride && riding && deck) {
         // The hull under everyone's feet, and each thing on it in its own place among them.
-        layDeck('ride', deck, ride.spec, { ...riding, y: ride.state.y ?? underfoot }, { spin: ride.state.spin ?? 0, inside: !!ride.aboard });
+        layDeck('ride', deck, ride.spec, { ...riding, y: ride.state.y ?? underfoot }, { spin: ride.state.spin ?? 0, inside: lookedInto(ride) });
       } else if (ride && riding) {
         const parts = rideParts(ride.spec);
         layers.push({

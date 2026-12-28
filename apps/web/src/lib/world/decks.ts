@@ -36,7 +36,11 @@ export interface Deck {
   helmSits?: true;
   /** There is a way through down the middle, between the seats. */
   aisle?: true;
+  /** Too low to stand up in: whoever is aboard sits, and climbs from seat to seat. */
+  low?: true;
 }
+/** Whether the drawn views leave out what stands before the inside: while somebody is about in there, and always in a car, where the roof would hide its driver. */
+export const lookedInto = (ride: { spec: { deck?: Deck }; aboard?: unknown }): boolean => !!ride.aboard || !!ride.spec.deck?.low;
 /** One side of a cabin, with openings for windows. `nx` and `nz` point outward. */
 export interface CabinSide extends Spot {
   nx: number;
@@ -95,8 +99,26 @@ export function halfAt(deck: Deck, z: number): number {
   }
   return 0;
 }
+/** The seat nearest to a point, but for the one at the wheel. */
+export const nearestSeat = (deck: Deck, p: Spot): Deck['seats'][number] | undefined =>
+  [...deck.seats].sort((a, b) => Math.hypot(a.x - p.x, a.z - p.z) - Math.hypot(b.x - p.x, b.z - p.z))[0];
+/** The seat to climb to from here, going this way over the deck. */
+export function seatToward(deck: Deck, from: Spot, way: Spot): Deck['seats'][number] | null {
+  let best: { seat: Deck['seats'][number]; far: number } | null = null;
+  for (const seat of deck.seats) {
+    const [dx, dz] = [seat.x - from.x, seat.z - from.z];
+    const far = Math.hypot(dx, dz);
+    if (far < 0.1 || (dx * way.x + dz * way.z) / (far * (Math.hypot(way.x, way.z) || 1)) < 0.6) continue;
+    if (!best || far < best.far) best = { seat, far };
+  }
+  return best && best.seat;
+}
 /** The nearest there is to stand to a point on the deck. */
 export function keepOnDeck(deck: Deck, p: Spot): Spot {
+  if (deck.low) {
+    const { x, z } = nearestSeat(deck, p) ?? deck.helm;
+    return { x, z };
+  }
   const [stern, bow] = [deck.sides[0]![0] + BODY, deck.sides.at(-1)![0] - BODY];
   let z = Math.max(stern, Math.min(bow, p.z));
   // Where it narrows, back to where there is room to stand.

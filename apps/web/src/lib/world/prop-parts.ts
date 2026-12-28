@@ -3,6 +3,7 @@ import { buildAirfieldProp, isAirfieldProp, type AirfieldKind } from './airfield
 import { buildClimateProp, isClimateProp, type ClimateKind } from './climate-props';
 import { buildGasProp, isGasProp, type GasKind } from './gas-props';
 import { buildPowerProp, isPowerProp, type PowerKind } from './power-props';
+import { bodyFor, carParts } from './car-parts';
 import { palletRackParts } from './industry-props';
 import { buildWaterProp, isWaterProp, type WaterKind } from './water-props';
 import { buildRangeProp, isRangeProp, type RangeKind } from './range-props';
@@ -48,8 +49,12 @@ export interface PropPart {
   pts?: [number, number][];
   /** rock: colour of the top, for snow or grass. blades: the colour they end in. bloom: its middle. */
   cap?: string;
-  /** rock and limb: how far the top is set over from the foot. */
+  /** rock, limb and box: how far the top is set over from the foot. */
   lean?: [number, number];
+  /** box: how wide and how deep it is at the top, where that is not as at the foot. */
+  top?: [number, number];
+  /** box: with plain edges, for what is too small or too hidden for rounded ones to show. A wheel: only its outer face, on another. */
+  sharp?: true;
   /** What grows: settles the shape of this one. */
   seed?: number;
   /** leaves: how their edge is cut. */
@@ -887,84 +892,8 @@ export function buildProp(kind: PropKind, w: number, d: number, colors: PropColo
       ];
     case 'bin':
       return [cyl(0, 0, 0, 0.42, 0.76, '#3f5a4b', 1.12), cyl(0, 0.76, 0, 0.5, 0.07, '#2b3f35')];
-    case 'car': {
-      const paint = accent;
-      // A saloon, a hatchback or a van: how far the cabin reaches, from the back (-) to the front (+), and how high.
-      const [back, front, tall] = (
-        [
-          [-0.36, 0.2, 1],
-          [-0.47, 0.18, 1.06],
-          [-0.485, 0.3, 1.5],
-        ] as const
-      )[[0, 1, 1, 0, 0, 2, 1][Math.floor(rnd() * 7)]!]!;
-      const [y, belt] = [0.24, 0.84];
-      const van = tall > 1.2;
-      const glass = '#33475c';
-      const wheel = (side: number, z: number): PropPart[] =>
-        (
-          [
-            [1, '#1f232a', 0.24],
-            [0.6, '#aeb5bd', 0.26],
-            [0.2, '#6c747d', 0.28],
-          ] as const
-        ).map(([f, c, across]) => ({
-          s: 'ball',
-          x: side * (w / 2 - 0.14),
-          y: 0.32 * (1 - f),
-          z,
-          w: across,
-          h: 0.64 * f,
-          d: 0.64 * f,
-          c,
-        }));
-      const [len, mid] = [(front - back) * d, ((front + back) / 2) * d];
-      const roofH = 0.56 * tall;
-      const bodyW = w - 0.06;
-      const sillW = w - 0.14;
-      const cabinW = w - 0.22;
-      const upperW = w - 0.34;
-      return [
-        box(0, y, 0, sillW, 0.28, d - 0.14, shade(paint, -0.14)),
-        ...[-1, 1].flatMap((side) => [-0.31, 0.31].flatMap((z) => wheel(side, z * d))),
-        // Bonnet, boot and doors, cleanly stepped above the sill to eliminate 2D orthographic z-fighting.
-        box(0, y + 0.3, 0, bodyW, belt - y - 0.3, d - 0.06, paint),
-        box(0, y + 0.06, d / 2 - 0.03, bodyW + 0.04, 0.18, 0.08, DARK),
-        box(0, y + 0.06, -d / 2 + 0.03, bodyW + 0.04, 0.18, 0.08, DARK),
-        // Greenhouse / cargo box, stepped cleanly inward & upward with zero coplanar overlap.
-        box(0, belt, mid, cabinW, roofH * 0.48, len, van ? shade(paint, -0.04) : glass),
-        box(
-          0,
-          belt + roofH * 0.48,
-          mid - (van ? 0 : 0.02 * d),
-          van ? cabinW - 0.04 : upperW,
-          roofH * 0.5,
-          len * (van ? 0.98 : 0.86),
-          van ? shade(paint, 0.04) : glass,
-        ),
-        box(
-          0,
-          belt + roofH * 0.98,
-          mid - (van ? 0 : 0.03 * d),
-          van ? cabinW - 0.08 : upperW - 0.04,
-          0.07,
-          len * (van ? 0.96 : 0.78),
-          shade(paint, 0.12),
-        ),
-        ...(van
-          ? [
-              box(0, belt + 0.08, (front - 0.05) * d, cabinW + 0.02, roofH * 0.56, d * 0.1, glass),
-              box(0, belt + 0.1, front * d + 0.02, cabinW - 0.16, roofH * 0.54, 0.04, glass),
-            ]
-          : [box(0, belt + 0.02, mid - 0.02 * d, cabinW + 0.04, roofH * 0.44, 0.1, paint)]),
-        ...[-1, 1].flatMap((side) => [
-          box(side * w * 0.34, 0.58, d / 2 - 0.01, 0.32, 0.14, 0.05, '#fff3cf', true),
-          box(side * w * 0.34, 0.58, -d / 2 + 0.01, 0.28, 0.13, 0.05, '#d6433c', true),
-          box(side * (bodyW / 2 + 0.06), belt - 0.02, front * d - 0.12, 0.12, 0.11, 0.09, shade(paint, -0.12)),
-        ]),
-        box(0, 0.42, d / 2 + 0.03, 0.46, 0.11, 0.03, '#f4f4ee'),
-        box(0, 0.42, -d / 2 - 0.03, 0.46, 0.11, 0.03, '#f4f4ee'),
-      ];
-    }
+    case 'car':
+      return carParts({ body: bodyFor(rnd()), w, d, paint: accent });
     case 'bike':
     case 'scooter': {
       const bike = kind === 'bike';
@@ -1604,6 +1533,7 @@ export function turnParts(parts: readonly PropPart[], turns: number): PropPart[]
       ...(swap && p.s === 'gable' ? { across: !p.across } : {}),
       ...(nextLayer ? { houseLayer: nextLayer } : {}),
       ...(p.lean ? { lean: spin(...p.lean) } : {}),
+      ...(p.top && swap && p.yaw === undefined ? { top: [p.top[1], p.top[0]] } : {}),
     };
   });
 }

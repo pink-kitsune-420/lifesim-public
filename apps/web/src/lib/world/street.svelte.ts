@@ -185,6 +185,8 @@ export class StreetState {
   afloat = $state(false);
   /** Up and about on the deck of it, and whether it is sailing on by itself. */
   aboard = $state(false);
+  /** It is one to sit in, not to walk about on. */
+  seated = $state(false);
   cruising = $state(false);
   /** On the deck of somebody else's. */
   guest = $state(false);
@@ -317,6 +319,8 @@ export class StreetState {
     const afloat = ride?.spec.by === 'boat';
     if (this.afloat !== afloat) this.afloat = afloat;
     if (this.aboard !== !!ride?.aboard) this.aboard = !!ride?.aboard;
+    const seated = !!ride?.spec.deck?.low;
+    if (this.seated !== seated) this.seated = seated;
     if (this.guest !== !!ride?.guestOf) this.guest = !!ride?.guestOf;
     if (this.cruising !== ctrl.cruising) this.cruising = ctrl.cruising;
     const craft = ride?.spec.air?.kind ?? null;
@@ -1628,7 +1632,7 @@ export class StreetState {
       recordWorldPosition(game);
       this.notice = choice.spec.air
         ? 'You climb in. Sit down at the controls to take her up.'
-        : choice.spec.deck
+        : choice.spec.deck && !choice.spec.deck.low
           ? 'You step aboard. The wheel is yours to take.'
           : `${choice.spec.label}: steer with the movement keys.`;
     });
@@ -1728,6 +1732,10 @@ export class StreetState {
               : 'Hold Space to lift off, and C to come down.';
     } else {
       ctrl?.leaveHelm();
+      if (ctrl?.getRide()?.spec.deck?.low) {
+        this.notice = ctrl.getDeck() ? 'You climb over to the next seat.' : 'Not while it is moving. Stop first.';
+        return session.mutate((game) => recordWorldPosition(game));
+      }
       this.notice = ctrl?.cruising
         ? ctrl.space
           ? 'She drifts on. Walk about as you like.'

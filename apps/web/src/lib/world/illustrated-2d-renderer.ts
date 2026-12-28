@@ -17,6 +17,7 @@ import { aimSun, colourSun, shadowDepth, sunlightAt, sunlightOver } from './sunl
 import { Tackle3D } from './tackle-3d';
 import { hangRoomLamp, noLamps } from './lamp-light';
 import { roomLampOver, windowLightOver } from './window-light';
+import { lookedInto } from './decks';
 import type { WorldController, InteriorZone } from './world-controller';
 
 export interface OrthoFrustum {
@@ -406,7 +407,7 @@ export class Illustrated2DRenderer {
       this.streetScene.revealPlayer(this.camPosVec, this.camTargetVec, { cutaway: true, occlude: true });
       this.streetScene.updateDoors([player, ...worldCtrl.getNpcsInRoom()], open.getOpenDoorKeys(), open.getClosedDoorKeys(), dt);
       const ride = worldCtrl.getRide();
-      this.streetScene.setRide(ride, (rx, rz) => worldCtrl.groundAt(rx, rz), dt, ride?.aboard ? { x: player.x, z: player.z } : null);
+      this.streetScene.setRide(ride, (rx, rz) => worldCtrl.groundAt(rx, rz), dt, ride && lookedInto(ride) ? { x: player.x, z: player.z } : null);
       this.streetScene.setOars(ride, elapsed);
       this.skyColor.set(sky.horizon || sky.top || '#7ca8d4');
       this.scene.background = this.skyColor;
@@ -415,7 +416,7 @@ export class Illustrated2DRenderer {
       this.streetScene.setWater(open, player, worldCtrl.diving, submerged, dt, elapsed, lit);
 
       this.movers.group.visible = true;
-      this.movers.update(movers, mats, dt, ride?.spec.deck ? 'ride' : null, ride?.aboard ? { x: player.x, z: player.z } : null);
+      this.movers.update(movers, mats, dt, ride?.spec.deck ? 'ride' : null, ride && lookedInto(ride) ? { x: player.x, z: player.z } : null);
       this.fields.group.visible = true;
       this.fields.update(game, open, player.x, player.z, mats);
     } else if (zone.plan) {

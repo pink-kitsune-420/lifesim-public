@@ -145,7 +145,7 @@
             {#if street.space}<button type="button" title="Hold to stop where you are (Shift)" {...steady}>Hold still</button>{/if}
           </span>
         {/if}
-        {#if street.aboard && !street.guest && (!street.craft || street.altitude !== null || street.space === 'near')}
+        {#if street.aboard && !street.seated && !street.guest && (!street.craft || street.altitude !== null || street.space === 'near')}
           <button type="button" onclick={() => street.setCruise(!street.cruising)}>
             {street.space
               ? street.cruising
@@ -159,11 +159,13 @@
                   : 'Fly on'
                 : street.cruising
                   ? 'Stop her'
-                  : 'Sail on'}
+                  : street.afloat
+                    ? 'Sail on'
+                    : 'Drive on'}
           </button>
         {/if}
         {#if street.altitude === null && !street.space}
-          <button type="button" onclick={() => street.getOff()}>{street.afloat || street.craft ? 'Get out' : 'Get off'}</button>
+          <button type="button" onclick={() => street.getOff()}>{street.afloat || street.craft || street.seated ? 'Get out' : 'Get off'}</button>
         {/if}
       {:else}
         {#if street.air.fly}

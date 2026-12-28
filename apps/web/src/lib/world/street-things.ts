@@ -29,16 +29,18 @@ import {
 import type { Game } from '@lifesim/engine';
 import { aircraftDeck } from './aircraft-parts';
 import { boatDeck, buildBoat } from './boat-parts';
-import { deckParts, deckTop } from './decks';
+import { carDeck, mopedParts, type CarBuild } from './car-parts';
+import { deckParts, deckTop, type Deck } from './decks';
 import type { HouseRoomZone } from './house-furnish';
 import { itemLook, stacks } from './item-parts';
 import { brokenParts } from './broken-things';
+import { stagecoachDeck } from './land-decks';
 import { cargoVehicleParts } from './machine-parts';
 import { vehicleModOverlayParts } from './garage-props';
 import type { OpenWorld } from './open-world';
 import { DEFAULT_PROP_COLORS, buildProp, hashText, turnParts, type PropKind, type PropPart } from './prop-parts';
 import { surfaceAt, surfaceAtList } from './surfaces';
-import { CART_RIDE, HORSE_RIDE, RIDES, type RideSpec } from './vehicles';
+import { CART_RIDE, HORSE_RIDE, rideLook, RIDES, type RideSpec } from './vehicles';
 import type { InteriorZone } from './world-controller';
 
 /** Something the player left in the world: a parked vehicle or things on the ground. Every view draws the same list. */
@@ -123,11 +125,35 @@ export function cargoRideSpec(game: Game, v: CargoVehicle): RideSpec | null {
 
 const CUSTOM_LOOK: Readonly<Record<string, { prop: PropKind; w: number; d: number }>> = {
   'wooden-cart': { prop: 'cart', w: 1.45, d: 2.4 },
-  'steam-runabout': { prop: 'car', w: 1.75, d: 3.5 },
-  'custom-roadster': { prop: 'car', w: 1.85, d: 4.15 },
-  'utility-pickup': { prop: 'car', w: 2.0, d: 4.6 },
   'ley-glider': { prop: 'bike', w: 0.72, d: 2.1 },
-  'hover-buggy': { prop: 'car', w: 2.05, d: 3.8 },
+};
+/** What each kind of car is built like. Others are hatchbacks. */
+const CAR_LOOK: Readonly<Record<string, Pick<CarBuild, 'body' | 'w' | 'd'>>> = {
+  car: { body: 'hatch', w: 1.8, d: 4 },
+  hatchback: { body: 'hatch', w: 1.8, d: 4 },
+  'vintage-sedan': { body: 'sedan', w: 1.8, d: 4.5 },
+  'steam-wagon': { body: 'runabout', w: 1.9, d: 4 },
+  'steam-runabout': { body: 'runabout', w: 1.75, d: 3.5 },
+  'custom-roadster': { body: 'roadster', w: 1.85, d: 4.15 },
+  'utility-pickup': { body: 'pickup', w: 2, d: 4.7 },
+  'solar-pod': { body: 'pod', w: 1.6, d: 3 },
+  'hover-buggy': { body: 'buggy', w: 2.05, d: 3.8 },
+};
+/** Those that go by the name of a car and are something else. */
+const NO_CAR: Readonly<Record<string, (paint: string) => Partial<RideSpec>>> = {
+  moped: (paint) => ({ prop: 'bike', look: mopedParts(paint), deck: undefined, w: 0.62, d: 1.7, topSpeed: 11, turn: 2.2, radius: 0.45, seatY: -0.12 }), // prettier-ignore
+  'horse-carriage': (paint) => ({ prop: null, deck: coachOf(paint), w: 2.1, d: 3.6, topSpeed: 7, easy: 3.2, accel: 1.9, brake: 5.5, turn: 1.15, radius: 1.3 }), // prettier-ignore
+};
+const coaches = new Map<string, Deck>();
+const coachOf = (paint: string): Deck => {
+  let deck = coaches.get(paint);
+  if (!deck) coaches.set(paint, (deck = stagecoachDeck(paint)));
+  return deck;
+};
+/** How far gone a car looks, by what the workshop would say of its body. */
+const wearOf = (v: OwnedVehicle): 0 | 1 | 2 => {
+  const left = v.mechanics?.chassis ?? 100;
+  return left < 35 ? 2 : left < 65 ? 1 : 0;
 };
 
 /** How an owned vehicle handles and what it's called. */
@@ -138,10 +164,17 @@ export function rideSpecOf(game: Game, v: OwnedVehicle): RideSpec | null {
   if (!base || !def) return null;
   const look = CUSTOM_LOOK[v.kind];
   const perf = vehiclePerformanceOf(v);
-  const spec: RideSpec = look ? { ...base, ...look } : base;
+  const spec: RideSpec = { ...base, ...look };
   const kit = worldKitOf(game.world)?.id;
   const paint = v.paint ?? colours(v.uid).accent;
-  const deck = spec.deck && { deck: deckOf(spec, paint) };
+  const other = def.mode === 'car' ? NO_CAR[v.kind]?.(paint) : undefined;
+  if (def.mode === 'car' && !other) {
+    const build = CAR_LOOK[v.kind] ?? CAR_LOOK.car!;
+    const future = kit === 'sci-fi' || kit === 'station' || kit === 'otherworld';
+    const body = future && !v.mods?.includes('offroad-tires') && build.body === 'hatch' ? 'buggy' : build.body;
+    Object.assign(spec, { w: build.w, d: build.d, deck: carDeck({ ...build, body, paint, mods: v.mods, wear: kit === 'ruined' ? 2 : wearOf(v) }) });
+  } else if (other) Object.assign(spec, other);
+  const deck = spec.deck && def.mode !== 'car' && { deck: deckOf(spec, paint) };
   return {
     ...spec,
     label: v.customName ?? def.label,
@@ -172,7 +205,8 @@ const deckOf = (spec: RideSpec, paint: string) =>
       ? aircraftDeck(spec.air.kind, paint)
       : boatDeck(spec.mode === 'cog' ? 'cog' : 'cabin', spec.w, spec.d, paint);
 /** How tall it is, standing there. */
-const tallOf = (spec: RideSpec) => (spec.air ? deckTop(spec.deck!) : spec.deck ? 2.2 : spec.by ? 0.5 : spec.mode === 'car' ? 1.5 : 1.1);
+export const tallOf = (spec: RideSpec) =>
+  spec.air || spec.deck?.low ? deckTop(spec.deck!) : spec.deck ? 2.2 : spec.by ? 0.5 : spec.mode === 'car' ? 1.5 : 1.1;
 const boatLook = (spec: RideSpec, paint: string) =>
   spec.deck ? deckParts(deckOf(spec, paint)) : buildBoat(spec.mode === 'sail' ? 'sail' : 'rowboat', spec.w, spec.d, paint);
 
@@ -333,14 +367,17 @@ export function parkedVehicles(game: Game, open: OpenWorld): LooseThing[] {
     const baseParts =
       spec.by || spec.air
         ? boatLook(spec, paint)
-        : spec.prop
-          ? buildProp(spec.prop, spec.w, spec.d, { ...colours(v.uid), accent: paint, ...(spec.kit ? { kit: spec.kit } : {}) }, 7)
-          : [];
-    const whole = spec.by || spec.air ? baseParts : [...baseParts, ...vehicleModOverlayParts(v.mods, spec.w, spec.d, h)];
+        : spec.deck || spec.look
+          ? rideLook(spec)
+          : spec.prop
+            ? buildProp(spec.prop, spec.w, spec.d, { ...colours(v.uid), accent: paint, ...(spec.kit ? { kit: spec.kit } : {}) }, 7)
+            : [];
+    // What is fitted to a car is built into it.
+    const whole = spec.by || spec.air || spec.deck ? baseParts : [...baseParts, ...vehicleModOverlayParts(v.mods, spec.w, spec.d, h)];
     const wreck = v.broken && spec.prop ? { id: v.uid, what: 'car' as const, name: '', x: at.x, z: at.z, at: 0, worth: v.broken.worth } : null;
     const modKey = (v.mods ?? []).join(',');
     out.push({
-      key: `${v.uid}:${at.x.toFixed(1)}:${at.z.toFixed(1)}:${paint}:${modKey}${wreck ? ':broken' : ''}`,
+      key: `${v.uid}:${at.x.toFixed(1)}:${at.z.toFixed(1)}:${paint}:${modKey}:${wearOf(v)}${wreck ? ':broken' : ''}`,
       kind: 'vehicle',
       id: v.uid,
       label: spec.label,

@@ -81,7 +81,9 @@ describe('riding together', () => {
     expect(companyHere(ctrl)[0]!.rides?.spec.mode).toBe('bike');
     robin.ride = { mode: 'car', ...SEA, yaw: 0 };
     frames(1);
-    expect(companyHere(ctrl)).toEqual([]);
+    // Behind the wheel, where there are windows to see them through.
+    const [driver] = companyHere(ctrl);
+    expect(driver).toMatchObject({ id: 'robin', rides: { spec: { mode: 'car' } } });
     expect(ctrl.getStreetMovers().some((m) => m.model === 'ride:car')).toBe(true);
   });
 

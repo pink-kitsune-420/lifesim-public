@@ -576,14 +576,21 @@ function onDeck(game: Game, ctrl: WorldController): Interactable[] {
   const on = ctrl.getDeck();
   const base = { kind: 'deck' as const, blocked: null };
   if (!on) {
-    const { spec } = ctrl.getRide()!;
+    const { spec, state } = ctrl.getRide()!;
+    if (spec.deck?.low)
+      return Math.abs(state.speed) > 1.2
+        ? []
+        : [
+            { ...base, id: 'deck:ashore', label: spec.label, verb: 'Get out', x: me.x, z: me.z },
+            { ...base, id: 'deck:leave', label: 'The next seat', verb: 'Climb over', x: me.x, z: me.z },
+          ];
     const leave = { ...base, id: 'deck:leave', label: spec.label, verb: spec.air ? 'Leave the controls' : 'Let go of the wheel', x: me.x, z: me.z };
     return spec.air?.kind === 'skiff' ? [...drifting(game, ctrl, false), leave, ...bySkiff(game, ctrl)] : [leave];
   }
   const { deck, ride, aboard } = on;
   const out: Interactable[] = [];
   const gap = (p: { x: number; z: number }) => Math.hypot(p.x - aboard.x, p.z - aboard.z);
-  if (!ride.guestOf && gap(deck.helm) < 0.95 && !aboard.sits)
+  if (!ride.guestOf && gap(deck.helm) < 0.95 && (!aboard.sits || deck.low))
     out.push({
       ...base,
       id: 'deck:helm',
@@ -591,6 +598,10 @@ function onDeck(game: Game, ctrl: WorldController): Interactable[] {
       verb: ride.spec.air ? 'Take them' : 'Take it',
       ...onDeckToWorld(ride.state, deck.helm),
     });
+  if (deck.low) {
+    if (Math.abs(ride.state.speed) <= 1.2) out.push({ ...base, id: 'deck:ashore', label: ride.spec.label, verb: 'Get out', x: me.x, z: me.z });
+    return out;
+  }
   const [seat] = [...deck.seats].sort((a, b) => gap(a) - gap(b));
   if (seat && gap(seat) < 1.1 && !aboard.sits)
     out.push({
@@ -608,7 +619,12 @@ function onDeck(game: Game, ctrl: WorldController): Interactable[] {
   } else if (Math.abs(ride.state.speed) < 0.7) {
     const shore = ctrl.getOpenWorld().nearestFree(me.x, me.z, 0.34);
     if (Math.hypot(shore.x - me.x, shore.z - me.z) <= 2.6 && !ctrl.getOpenWorld().blocked(shore.x, shore.z, 0.3))
-      out.push({ ...base, id: 'deck:ashore', label: 'The shore', verb: 'Step ashore', ...shore });
+      out.push({
+        ...base,
+        id: 'deck:ashore',
+        ...(ride.spec.by ? { label: 'The shore', verb: 'Step ashore' } : { label: 'The door', verb: 'Step out' }),
+        ...shore,
+      });
     if (!aboard.sits) out.push(...fishingHere(game, ctrl, false));
   }
   return out;
@@ -1548,7 +1564,7 @@ function nearby(game: Game, ctrl: WorldController, everything: boolean): Interac
       target: id,
       label: spec.label,
       detail: `${name} is aboard`,
-      verb: 'Go aboard',
+      verb: spec.deck.low ? 'Get in' : 'Go aboard',
       blocked: null,
       x: state.x,
       z: state.z,
@@ -1614,7 +1630,7 @@ function nearby(game: Game, ctrl: WorldController, everything: boolean): Interac
         verb:
           isCargo && t.spec.mode === 'handcart'
             ? 'Pull'
-            : t.spec.deck
+            : t.spec.deck && !t.spec.deck.low
               ? 'Go aboard'
               : t.spec.by
                 ? 'Get in'

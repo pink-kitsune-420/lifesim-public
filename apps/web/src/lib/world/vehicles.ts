@@ -2,6 +2,7 @@ import { SKIFF, type CargoKind, type WorldKitId } from '@lifesim/bundled';
 import type { Game } from '@lifesim/engine';
 import { aircraftDeck } from './aircraft-parts';
 import { boatDeck, buildBoat, THWART } from './boat-parts';
+import { carDeck } from './car-parts';
 import { deckParts, type Deck } from './decks';
 import type { Flies } from './flying';
 import type { GoingBy } from './in-water';
@@ -35,7 +36,9 @@ export interface RideSpec {
   easy?: number;
   /** How the rider sits. */
   motion?: 'riding' | 'driving' | 'rowing' | 'sailing' | 'steering';
-  /** A floor to walk about on while it goes. */
+  /** What it looks like, where that is not what its kind of thing does. */
+  look?: PropPart[];
+  /** A floor to walk about on while it goes, or seats to climb between. */
   deck?: Deck;
   /** What it travels over; without it, dry land. */
   by?: GoingBy;
@@ -147,7 +150,21 @@ const SKIFF_RIDE: RideSpec = {
 };
 
 export const RIDES: Readonly<Record<string, RideSpec>> = {
-  car: { mode: 'car', label: 'Car', prop: 'car', w: 1.8, d: 4, topSpeed: 15, accel: 6, brake: 13, turn: 1.5, radius: 1.05, seatY: null },
+  car: {
+    mode: 'car',
+    label: 'Car',
+    prop: 'car',
+    w: 1.8,
+    d: 4,
+    topSpeed: 15,
+    accel: 6,
+    brake: 13,
+    turn: 1.5,
+    radius: 1.05,
+    seatY: 0,
+    motion: 'driving',
+    deck: carDeck({ body: 'hatch', w: 1.8, d: 4, paint: '#d9803f' }),
+  },
   bus: {
     mode: 'bus',
     label: 'City bus',
@@ -470,6 +487,7 @@ export const CART_RIDE: RideSpec = {
 
 /** What a ride looks like while someone is on it. */
 export function rideLook(spec: RideSpec): PropPart[] {
+  if (spec.look) return spec.look;
   if (spec.cargoParts) return spec.cargoParts;
   if (spec.cargoKind) return cargoVehicleParts(spec.cargoKind);
   if (spec.deck) return deckParts(spec.deck);

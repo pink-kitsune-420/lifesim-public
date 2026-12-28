@@ -1978,6 +1978,7 @@
         playerRig.root.updateMatrixWorld(true);
         if (act && act.prop !== 'pullup-bar' && perch?.posture !== 'sit') setDown(playerRig, act.pose, player);
         else if (ride && hands && !ride.spec.deck) sitAtHeight(playerRig, player.y + HIP_HEIGHT);
+        else if (hands?.pose && player.motion === 'driving' && !chibiOn) setDown(playerRig, hands.pose, player);
         else if (hands?.pose && (player.motion === 'petting-low' || player.motion === 'gardening')) setDown(playerRig, hands.pose, player);
         else if (fighting && !playerRig.applyJoints) setDown(playerRig, fighting.pose, player);
         else if (fighting || flat) handled = true;

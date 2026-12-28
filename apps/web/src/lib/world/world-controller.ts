@@ -19,7 +19,7 @@ import { Angler, HAND, type CastSpot, type Tackle } from './angling';
 import { BOUGH_S, boughsFalling, cutTreeParts, cutTreesAround, FALL_S, justFell } from './cut-trees';
 import { bedsAround } from './growing';
 import { scuffleStance, squaredUp } from './scuffle';
-import { deckBody, deckTop, keepOnDeck, onDeckToWorld, walkDeck, worldToDeck, type Aboard, type Deck } from './decks';
+import { deckBody, deckTop, keepOnDeck, nearestSeat, seatToward, onDeckToWorld, walkDeck, worldToDeck, type Aboard, type Deck } from './decks';
 import { findClimbSurface, planVault, stepVault, type VaultState } from './climb-vault';
 import { transitMoversFromVehicles, transitVehiclesForStops, type TransitStop, type TransitVehicle } from './transit-lines';
 import { Balance, FIRM, footingAt, SeenPuddles, underfoot, type Footing } from './grip';
@@ -112,12 +112,13 @@ import {
   PUBLIC_BOAT,
   publicBoats,
   rideSpecOf,
+  tallOf,
   roofHatch,
   thingsOnGround,
   type LooseThing,
 } from './street-things';
 import { Height, type AirInput } from './leaving-ground';
-import { carBoxes, streetMovers, trafficOf, type StreetMover } from './street-traffic';
+import { carBoxes, streetMovers, trafficOf, type StreetMover, carDeckOf, DRIVERS_SEEN } from './street-traffic';
 import { coatNear } from './animal-body';
 import { AnimalsAround, type AnimalSeen } from './animals-around';
 import { SeaLife } from './sea-life';
@@ -447,7 +448,7 @@ function openOutside(game: Game): OutsideState {
     }
     if (spec.deck && saved.aboard) {
       const { x, z, yaw } = saved.aboard;
-      out.ride.aboard = { ...keepOnDeck(spec.deck, { x, z }), yaw, vx: 0, vz: 0 };
+      out.ride.aboard = { ...keepOnDeck(spec.deck, { x, z }), yaw, vx: 0, vz: 0, ...(spec.deck.low ? { sits: true } : {}) };
     }
   }
   return out;
@@ -1990,7 +1991,7 @@ export class WorldController {
         .filter((r) => r.id !== riding)
         .map(({ id, spec, state }): StreetMover => {
           const { x, z, yawRad } = state;
-          const h = spec.air ? deckTop(spec.deck!) : spec.deck ? 2.2 : spec.by ? 0.5 : spec.mode === 'car' ? 1.5 : 1.1;
+          const h = tallOf(spec);
           return {
             id: `ride:${id}`,
             model: `ride:${spec.mode}`,
@@ -2038,7 +2039,7 @@ export class WorldController {
       const up = aloftRide(mine.state);
       if (this.leaveAircraft(mine, true))
         this.height.notice = up ? 'Your pilot is gone. You come down safely, somewhere below.' : 'It is no longer there.';
-    } else if (this.leaveBoat(mine, true)) this.height.notice = 'The boat is no longer there.';
+    } else if (this.leaveBoat(mine, true)) this.height.notice = `The ${mine.spec.by ? 'boat' : mine.spec.label.toLowerCase()} is no longer there.`;
   }
   /** Step onto somebody else's deck. */
   joinRide(id: string): boolean {
@@ -2052,8 +2053,12 @@ export class WorldController {
   }
   /** Over the side from where they stand, and about on the deck. */
   private stepOnto(ride: Riding, deck: Deck): void {
-    const step = keepOnDeck(deck, worldToDeck(ride.state, this.player));
-    ride.aboard = { ...step, yaw: Math.atan2(-step.x, -step.z), vx: 0, vz: 0 };
+    // Too low to stand up in: straight behind the wheel of one's own, and into the nearest seat of somebody else's.
+    if (deck.low && !ride.guestOf) ride.aboard = null;
+    else {
+      const step = keepOnDeck(deck, worldToDeck(ride.state, this.player));
+      ride.aboard = { ...step, yaw: deck.low ? 0 : Math.atan2(-step.x, -step.z), vx: 0, vz: 0, ...(deck.low ? { sits: true } : {}) };
+    }
     this.standAboard();
   }
 
@@ -2703,7 +2708,7 @@ export class WorldController {
     const at = onDeckToWorld(state, aboard ?? deck.helm);
     const y = rideHeight(state, (x, z) => this.groundAt(x, z)) + deck.y;
     Object.assign(this.player, at, { y, floorY: y, yawRad: state.yawRad + (aboard?.yaw ?? 0), water: undefined });
-    if (!aboard && deck.helmSits) this.player.posture = 'sit';
+    if (deck.low || (!aboard && deck.helmSits)) this.player.posture = 'sit';
   }
   /** Take the wheel. */
   takeHelm(): void {
@@ -2722,7 +2727,17 @@ export class WorldController {
   leaveHelm(): void {
     const ride = this.outside.ride;
     if (!ride?.spec.deck || ride.aboard) return;
-    const { air } = ride.spec;
+    const { air, deck } = ride.spec;
+    if (deck.low) {
+      const seat = nearestSeat(deck, deck.helm);
+      if (Math.abs(ride.state.speed) > 0.7) this.height.notice = 'Not while it is moving. Stop first.';
+      else if (seat) {
+        Object.assign(ride, { cruise: 0, aboard: { ...seat, vx: 0, vz: 0, sits: true } });
+        this.player.motion = undefined;
+        this.standAboard();
+      }
+      return;
+    }
     ride.cruise =
       air && !aloftRide(ride.state)
         ? 0
@@ -2832,7 +2847,20 @@ export class WorldController {
     const [s, c] = [Math.sin(next.yawRad), Math.cos(next.yawRad)];
     let want = { x: 0, z: 0 };
     let face: number | null = null;
-    if (push > 0.05) {
+    this.climbWaitSec = Math.max(0, this.climbWaitSec - dt);
+    if (deck.low) {
+      // From seat to seat, one at a time.
+      const seat = aboard.to
+        ? nearestSeat(deck, aboard.to)
+        : push > 0.3 && !this.climbWaitSec
+          ? seatToward(deck, aboard, { x: input.moveX! * c - input.moveZ! * s, z: input.moveX! * s + input.moveZ! * c })
+          : null;
+      if (seat) {
+        Object.assign(aboard, seat, { sits: true });
+        this.climbWaitSec = 0.45;
+      }
+      Object.assign(aboard, { to: null, vx: 0, vz: 0 });
+    } else if (push > 0.05) {
       aboard.to = null;
       const [mx, mz] = [input.moveX! / push, input.moveZ! / push];
       const pace = (input.sprint ? 3.2 : ROOM_WALK) * this.pace;
@@ -2883,6 +2911,9 @@ export class WorldController {
     return { moved: dist > 1e-4 || walked > 1e-4 || turned !== 0 || next.y !== from.y || next.spin !== from.spin, portalTriggered: null };
   }
 
+  /** Before they can climb on to the next seat. */
+  private climbWaitSec = 0;
+
   /** Off or out of what you ride. False when there is nowhere to step to. */
   dismount(): boolean {
     const ride = this.outside.ride;
@@ -2893,14 +2924,21 @@ export class WorldController {
     }
     if (ride.spec.by === 'boat') return this.leaveBoat(ride);
     if (ride.spec.air) return this.leaveAircraft(ride);
+    const low = !!ride.spec.deck?.low;
+    if (low && Math.abs(ride.state.speed) > 1.2) {
+      this.height.notice = 'Not while it is moving. Stop first.';
+      return false;
+    }
     this.outside.ride = null;
-    this.outside.left = { x: round(ride.state.x), z: round(ride.state.z), yaw: round(ride.state.yawRad) };
-    // Step off to the side
-    const at = this.outside.open.nearestFree(
-      this.player.x + Math.cos(ride.state.yawRad) * 1.3,
-      this.player.z - Math.sin(ride.state.yawRad) * 1.3,
-      0.34,
-    );
+    this.things = null;
+    if (!ride.guestOf) this.outside.left = { x: round(ride.state.x), z: round(ride.state.z), yaw: round(ride.state.yawRad) };
+    // Step off to the side, or out of the door next to where they sit.
+    const sat = worldToDeck(ride.state, this.player);
+    const door = low
+      ? onDeckToWorld(ride.state, { x: (sat.x < 0 ? -1 : 1) * (ride.spec.w / 2 + 0.5), z: sat.z })
+      : { x: this.player.x + Math.cos(ride.state.yawRad) * 1.3, z: this.player.z - Math.sin(ride.state.yawRad) * 1.3 };
+    const at = this.outside.open.nearestFree(door.x, door.z, 0.34);
+    if (low) this.player.posture = 'stand';
     Object.assign(this.player, at, { y: this.groundAt(at.x, at.z), vx: 0, vz: 0, locomotion: 'idle' as const, motion: undefined, floorY: undefined });
     Object.assign(this.outside, at);
     return true;
@@ -2987,14 +3025,16 @@ export class WorldController {
       const traffic = trafficOf(this.game.world);
       const driverActors: WorldActorState[] = [];
       for (const c of traffic.cars) {
-        if (!c.driverId || Math.hypot(c.x - this.player.x, c.z - this.player.z) > 75) continue;
+        if (!c.driverId || Math.hypot(c.x - this.player.x, c.z - this.player.z) > DRIVERS_SEEN) continue;
         const ch = this.game.world.characters[c.driverId];
         if (!ch) continue;
         const [sin, cos] = [Math.sin(c.yaw), Math.cos(c.yaw)];
-        // Driver seated at left-front interior offset facing forward along vehicle heading.
-        const dx = c.x - cos * 0.34 + sin * 0.25;
-        const dz = c.z + sin * 0.34 + cos * 0.25;
-        const dy = this.groundAt(dx, dz) + 0.18;
+        // Behind the wheel of a car; and up in front on whatever else is on the roads.
+        const deck = carDeckOf(this.game, c);
+        const seat = deck?.helm ?? { x: -0.34, z: 0.25 };
+        const dx = c.x + cos * seat.x + sin * seat.z;
+        const dz = c.z - sin * seat.x + cos * seat.z;
+        const dy = this.groundAt(c.x, c.z) + (deck?.y ?? 0.18);
         driverActors.push({
           id: ch.id,
           name: this.game.displayName(this.game.player.id, ch.id),

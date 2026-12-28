@@ -91,16 +91,31 @@ class PartWriter {
     this.tri(a, c, d, inside);
   }
 
-  box(x: number, y: number, z: number, w: number, h: number, d: number, bevel: number, ink: boolean, yaw = 0) {
-    const mid: V3 = [x, y + h / 2, z];
+  box(
+    x: number,
+    y: number,
+    z: number,
+    w: number,
+    h: number,
+    d: number,
+    bevel: number,
+    ink: boolean,
+    yaw = 0,
+    slant?: Pick<PropPart, 'top' | 'lean'>,
+  ) {
     const e = Math.min(bevel, Math.min(w, h, d) * 0.3);
     const cy = yaw ? Math.cos(yaw) : 1;
     const sy = yaw ? Math.sin(yaw) : 0;
+    const [tw, td] = slant?.top ?? [w, d];
+    const [ox, oz] = slant?.lean ?? [0, 0];
     const at = (sx: number, sySign: number, sz: number, ix: number, iy: number, iz: number): V3 => {
-      const lx = sx * (w / 2 - ix * e);
-      const lz = sz * (d / 2 - iz * e);
-      return [x + lx * cy + lz * sy, y + h / 2 + sySign * (h / 2 - iy * e), z + lz * cy - lx * sy];
+      const up = h / 2 + sySign * (h / 2 - iy * e);
+      const t = slant ? up / h : 0;
+      const lx = sx * ((w + (tw - w) * t) / 2 - ix * e) + ox * t;
+      const lz = sz * ((d + (td - d) * t) / 2 - iz * e) + oz * t;
+      return [x + lx * cy + lz * sy, y + up, z + lz * cy - lx * sy];
     };
+    const mid: V3 = slant ? at(0, 0, 0, 0, 0, 0) : [x, y + h / 2, z];
     const S = [-1, 1];
     for (const s of S) {
       this.quad(at(s, -1, -1, 0, 1, 1), at(s, 1, -1, 0, 1, 1), at(s, 1, 1, 0, 1, 1), at(s, -1, 1, 0, 1, 1), mid);
@@ -149,7 +164,7 @@ class PartWriter {
   }
 
   /** An upright disc, `thick` through its axle, which runs along x or z. */
-  private disc(mid: V3, r: number, thick: number, axleX: boolean, detail: MeshDetailLevel) {
+  private disc(mid: V3, r: number, thick: number, axleX: boolean, detail: MeshDetailLevel, plate = 0) {
     const n = detail === 'high' ? 20 : detail === 'low' ? 9 : 14;
     const spoke = (i: number): V3 => {
       const a = (i / n) * Math.PI * 2;
@@ -160,6 +175,10 @@ class PartWriter {
       const o = (side * thick) / 2;
       return [mid[0] + x * r + (axleX ? o : 0), mid[1] + y * r, mid[2] + z * r + (axleX ? 0 : o)];
     };
+    if (plate) {
+      for (let i = 1; i < n - 1; i++) this.tri(at(0, plate), at(i, plate), at(i + 1, plate), mid);
+      return;
+    }
     for (let i = 0; i < n; i++) {
       const [a, b] = [spoke(i), spoke(i + 1)];
       this.tri(at(i, -1), at(i + 1, -1), at(i + 1, 1), mid, [a, b, b]);
@@ -168,11 +187,12 @@ class PartWriter {
     }
   }
 
-  ball(x: number, y: number, z: number, w: number, h: number, d: number, detail: MeshDetailLevel = 'balanced') {
+  /** `plate` leaves only the face of a wheel that looks that way along its axle. */
+  ball(x: number, y: number, z: number, w: number, h: number, d: number, detail: MeshDetailLevel = 'balanced', plate = 0) {
     const mid: V3 = [x, y + h / 2, z];
     // A wheel: a ball flattened sideways. As a disc it gets a rounder rim for no more triangles.
     const across = Math.max(w, d);
-    if (h > 0.12 && Math.min(w, d) < h * 0.4 && Math.abs(across - h) < h * 0.05) return this.disc(mid, h / 2, Math.min(w, d), w < d, detail);
+    if (h > 0.12 && Math.min(w, d) < h * 0.4 && Math.abs(across - h) < h * 0.05) return this.disc(mid, h / 2, Math.min(w, d), w < d, detail, plate);
     const rows = detail === 'high' ? (w > 0.8 ? 8 : 6) : detail === 'low' ? (w > 0.8 ? 5 : 3) : w > 0.8 ? 6 : 4;
     const cols = detail === 'high' ? (w > 0.8 ? 12 : 9) : detail === 'low' ? (w > 0.8 ? 8 : 5) : w > 0.8 ? 10 : 6;
     const n = (r: number, c: number): V3 => {
@@ -443,9 +463,9 @@ export function buildPartsMesh(
       const x = item.x + p.x;
       const y = item.y + p.y;
       const z = item.z + p.z;
-      if (p.s === 'box') out.box(x, y, z, p.w, p.h, p.d, bevel, lines, p.yaw ?? 0);
+      if (p.s === 'box') out.box(x, y, z, p.w, p.h, p.d, p.sharp ? 0 : bevel, lines, p.yaw ?? 0, p.top || p.lean ? p : undefined);
       else if (p.s === 'cyl') out.cylinder(x, y, z, p.w, p.h, p.d, p.taper ?? 1, lines, detail);
-      else if (p.s === 'ball') out.ball(x, y, z, p.w, p.h, p.d, detail);
+      else if (p.s === 'ball') out.ball(x, y, z, p.w, p.h, p.d, detail, p.sharp ? Math.sign(p.w < p.d ? p.x : p.z) : 0);
       else if (p.s === 'limb') out.limb(x, y, z, p, detail);
       else if (p.s === 'gable') out.gable(x, y, z, p.w, p.h, p.d, lines, p.across);
       else if (p.s === 'rock') out.rock(p, x, y, z, lines, (hex) => out.color(mats.hue(hex), colors));
