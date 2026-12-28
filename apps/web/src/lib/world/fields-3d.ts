@@ -2,6 +2,7 @@ import type { Game } from '@lifesim/engine';
 import * as THREE from 'three';
 import { fieldLook, tuftAt, tuftFrom, TUFT, type FieldLook } from './growing';
 import type { OpenWorld, OutdoorField } from './open-world';
+import { Stretches } from './in-view';
 import { disposeParts, type WorldMaterials } from './prop-mesh';
 
 const RANGE_M = 90;
@@ -75,6 +76,18 @@ function rowsMesh(f: OutdoorField, look: FieldLook, open: OpenWorld, mats: World
   const n = Math.ceil(f.w / 2);
   const half = look.wide / 2;
   const mass = look.bare ? 1 : 0.5;
+  // Row after row, to draw only those in the picture.
+  const spans = new Stretches();
+  const rowDone = (z: number, land: readonly number[]) => {
+    const [w, d] = [f.w / 2 + look.tall, look.step + look.tall];
+    spans.add(
+      idx.length,
+      new THREE.Box3(
+        new THREE.Vector3(f.x - w, Math.min(...land) - 0.1, z - d),
+        new THREE.Vector3(f.x + w, Math.max(...land) + look.tall * 1.4 + 0.1, z + d),
+      ),
+    );
+  };
   for (let r = 0; r < rows; r++) {
     const z = f.z + (r + 0.5 - rows / 2) * look.step;
     const land = Array.from({ length: n + 1 }, (_, i) => open.groundAt(f.x + (i / n - 0.5) * f.w, z));
@@ -92,7 +105,10 @@ function rowsMesh(f: OutdoorField, look: FieldLook, open: OpenWorld, mats: World
     }
     const last = first + n * 4;
     idx.push(first, first + 2, first + 1, first, first + 3, first + 2, last, last + 1, last + 2, last, last + 2, last + 3);
-    if (look.bare) continue;
+    if (look.bare) {
+      rowDone(z, land);
+      continue;
+    }
     const blades = Math.floor(f.w / TUFT);
     for (let i = 0; i < blades; i++) {
       const k = tuftAt(r, i);
@@ -111,13 +127,16 @@ function rowsMesh(f: OutdoorField, look: FieldLook, open: OpenWorld, mats: World
       point(x + lean, y + look.tall * k, across + lean * 0.4, 0, 0.9, 0.3, c);
       idx.push(b, b + 1, b + 3, b + 1, b + 2, b + 3, b + 2, b, b + 3);
     }
+    rowDone(z, land);
   }
   const g = new THREE.BufferGeometry();
   g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
   g.setAttribute('normal', new THREE.Float32BufferAttribute(nor, 3));
   g.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
   g.setIndex(idx);
-  const mesh = new THREE.Mesh(g, mats.solid);
+  // It has no walls. It stands where it was written, so that is the world to it as well.
+  const mesh = new THREE.Mesh(g, mats.solidLocal);
+  spans.watch(mesh);
   mesh.receiveShadow = true;
   const group = new THREE.Group();
   group.add(mesh);

@@ -39,6 +39,8 @@ export function rangeInView(stretches: readonly Stretch[], sees: (box: THREE.Box
 const frustum = new THREE.Frustum();
 const eye = new THREE.Matrix4();
 const local = new THREE.Matrix4();
+/** What `frustum` was worked out from. Nothing yet. */
+const aimed = new THREE.Matrix4().set(...(Array(16).fill(NaN) as Parameters<THREE.Matrix4['set']>));
 const sees = (box: THREE.Box3) => frustum.intersectsBox(box);
 
 /** Notes where the blocks of a mesh end while it is written. */
@@ -47,15 +49,15 @@ export class Stretches {
   private block: number | null = null;
   private done = 0;
 
-  /** Everything up to `pos.length` that isn't noted yet belongs to `block`. */
-  note(block: number, pos: readonly number[]): void {
-    const end = pos.length / 3;
+  /** Everything up to `length` that isn't noted yet belongs to `block`. */
+  note(block: number, pos: ArrayLike<number>, length = pos.length): void {
+    const end = length / 3;
     if (end === this.done) return;
     let last = this.list[this.list.length - 1];
     if (!last || this.block !== block) this.list.push((last = { end, box: new THREE.Box3() }));
     this.block = block;
     const { min, max } = last.box;
-    for (let i = this.done * 3; i < pos.length; i += 3) {
+    for (let i = this.done * 3; i < length; i += 3) {
       const [x, y, z] = [pos[i]!, pos[i + 1]!, pos[i + 2]!];
       if (x < min.x) min.x = x;
       if (y < min.y) min.y = y;
@@ -67,13 +69,44 @@ export class Stretches {
     last.end = this.done = end;
   }
 
+  /** Up to `end`, in corners or, where a mesh goes by an index, in numbers of that, there is only what lies in `box`. */
+  add(end: number, box: THREE.Box3): void {
+    if (end > this.done) this.list.push({ end, box });
+    this.done = Math.max(this.done, end);
+  }
+
+  /** The same corners with the triangles of each block after each other, noted. `by` gives what goes along with them, three numbers a corner. */
+  static sorted(pos: readonly number[], ...by: (readonly number[])[]): { spans: Stretches; pos: Float32Array; by: Float32Array[] } {
+    const blocks = new Map<number, number[]>();
+    for (let t = 0; t < pos.length; t += 9) {
+      const at = blockOf((pos[t]! + pos[t + 3]! + pos[t + 6]!) / 3, (pos[t + 2]! + pos[t + 5]! + pos[t + 8]!) / 3);
+      const list = blocks.get(at);
+      if (list) list.push(t);
+      else blocks.set(at, [t]);
+    }
+    const spans = new Stretches();
+    const out = [pos, ...by].map(() => new Float32Array(pos.length));
+    let n = 0;
+    for (const [block, list] of [...blocks].sort((a, b) => a[0] - b[0])) {
+      for (const t of list) {
+        [pos, ...by].forEach((from, k) => {
+          for (let i = 0; i < 9; i++) out[k]![n + i] = from[t + i]!;
+        });
+        n += 9;
+      }
+      spans.note(block, out[0]!, n);
+    }
+    return { spans, pos: out[0]!, by: out.slice(1) };
+  }
+
   /** Has `mesh` draw only what can be seen, in the picture and from the sun for its shadows. */
   watch(mesh: THREE.Mesh | THREE.LineSegments): void {
     const { list } = this;
     if (list.length < 2) return;
     const aim = (camera: THREE.Camera) => {
       local.multiplyMatrices(eye.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse), mesh.matrixWorld);
-      frustum.setFromProjectionMatrix(local);
+      // Nearly everything stands where it was built, and is seen by the same camera as the one before.
+      if (!local.equals(aimed)) frustum.setFromProjectionMatrix(aimed.copy(local));
       const { start, count } = rangeInView(list, sees);
       mesh.geometry.setDrawRange(start, count);
     };

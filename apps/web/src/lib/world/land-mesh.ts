@@ -1,3 +1,4 @@
+import { Stretches } from './in-view';
 import * as THREE from 'three';
 import { LAND_CELLS, LAND_STEP } from '@lifesim/bundled';
 import type { OutdoorChunk } from './open-world';
@@ -102,11 +103,14 @@ export function buildLandMesh(land: NonNullable<OutdoorChunk['land']>, material:
       }
     }
   }
+  // A block of land after another, to draw only those in the picture.
+  const sorted = Stretches.sorted(pos, nor, col);
   const g = new THREE.BufferGeometry();
-  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
-  g.setAttribute('normal', new THREE.Float32BufferAttribute(nor, 3));
-  g.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
+  g.setAttribute('position', new THREE.BufferAttribute(sorted.pos, 3));
+  g.setAttribute('normal', new THREE.BufferAttribute(sorted.by[0]!, 3));
+  g.setAttribute('color', new THREE.BufferAttribute(sorted.by[1]!, 3));
   const mesh = new THREE.Mesh(g, material);
+  sorted.spans.watch(mesh);
   mesh.receiveShadow = true;
   return mesh;
 }

@@ -529,12 +529,19 @@ export class StreetScene {
     const group = new THREE.Group();
     let ground: THREE.Object3D;
     if (c.land) {
-      const landMesh = buildLandMesh(c.land, this.mats.solid, this.mats.hue);
+      const landMesh = buildLandMesh(c.land, this.mats.ground, this.mats.hue);
       if (c.ground.length > 1) {
         const overlayParts = c.ground.slice(1).map((p) => ({ ...p, y: p.y + c.land!.patch.at(p.x, p.z) }));
         const gGroup = new THREE.Group();
         gGroup.add(landMesh);
-        gGroup.add(buildPartsMesh([{ parts: overlayParts, x: 0, y: 0, z: 0 }], this.mats, { shadows: false, ink: false, detail: this.meshDetail }));
+        gGroup.add(
+          buildPartsMesh([{ parts: overlayParts, x: 0, y: 0, z: 0 }], this.mats, {
+            shadows: false,
+            ink: false,
+            detail: this.meshDetail,
+            ground: true,
+          }),
+        );
         ground = gGroup;
       } else {
         ground = landMesh;

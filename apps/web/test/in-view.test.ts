@@ -1,7 +1,11 @@
+import { BUNDLED_MODS, DEFAULT_MODS, modsForSetting } from '@lifesim/bundled';
+import { Game, loadMods } from '@lifesim/engine';
 import * as THREE from 'three';
 import { describe, expect, it } from 'vitest';
+import { Fields3D } from '../src/lib/world/fields-3d';
 import { blockOf, rangeInView, Stretches } from '../src/lib/world/in-view';
 import { LampLight } from '../src/lib/world/lamp-light';
+import { OpenWorld } from '../src/lib/world/open-world';
 import { buildPartsMesh, createWorldMaterials } from '../src/lib/world/prop-mesh';
 import { box, type PropPart } from '../src/lib/world/prop-parts';
 
@@ -86,6 +90,61 @@ describe('drawing only what is in view', () => {
     const mesh = drawnOf(buildPartsMesh([{ parts, x: 0, y: 0, z: 0 }], mats, { ink: false, ground: true }))[0]!;
     expect(mesh.material).toBe(mats.ground);
     expect(look(mesh, above(8, 8, 4)).length).toBeLessThan(mesh.geometry.getAttribute('position').count * 0.5);
+  });
+
+  it('sorts the triangles of the land into blocks, with their colours, and loses none', () => {
+    const pos: number[] = [];
+    const col: number[] = [];
+    for (let i = 0; i < 256; i++) {
+      const [x, z] = [((i * 97) % 256) % 16, Math.floor(((i * 97) % 256) / 16)].map((v) => v * 6) as [number, number];
+      pos.push(x, 0, z, x, 0, z + 2, x + 2, 0, z);
+      for (let k = 0; k < 3; k++) col.push(x, z, 0);
+    }
+    const { spans, pos: out, by } = Stretches.sorted(pos, col);
+    expect(out).toHaveLength(pos.length);
+    const corners = (p: ArrayLike<number>) => Array.from({ length: p.length / 9 }, (_, t) => `${p[t * 9]},${p[t * 9 + 2]}`).sort();
+    expect(corners(out)).toEqual(corners(pos));
+    // Its colour, here the spot itself, went along with every triangle.
+    for (let t = 0; t < out.length; t += 9) expect([by[0]![t], by[0]![t + 1]]).toEqual([out[t], out[t + 2]]);
+    const g = new THREE.BufferGeometry();
+    g.setAttribute('position', new THREE.BufferAttribute(out, 3));
+    const mesh = new THREE.Mesh(g) as Drawn;
+    spans.watch(mesh);
+    const seen = look(mesh, above(10, 10, 6));
+    expect(seen.length).toBeGreaterThan(0);
+    expect(seen.length).toBeLessThan((out.length / 3) * 0.3);
+  });
+
+  it('draws only the rows of a field that can be seen', () => {
+    const { content } = loadMods(BUNDLED_MODS, modsForSetting(BUNDLED_MODS, 'aldermere', DEFAULT_MODS, DEFAULT_MODS));
+    const sc = content.scenarios.all().find((s) => content.scenarios.ownerOf(s.id) === 'aldermere')!;
+    const game = Game.create(content, sc.id, { seed: 3, player: { name: 'Wren', pronouns: 'she', age: 27 } });
+    const open = new OpenWorld(game.world);
+    const field = open.near(0, 0, 500).flatMap((c) => c.fields)[0]!;
+    const fields = new Fields3D();
+    for (let i = 0; i < 12; i++) fields.update(game, open, field.x, field.z, mats);
+    const meshes = fields.group.children.flatMap((g) => g.children) as Drawn[];
+    const mesh = meshes.find(
+      (m) => (
+        m.geometry.computeBoundingBox(),
+        Math.abs(m.geometry.boundingBox!.getCenter(new THREE.Vector3()).z - field.z) < 1 &&
+          Math.abs(m.geometry.boundingBox!.getCenter(new THREE.Vector3()).x - field.x) < 1
+      ),
+    )!;
+    const all = mesh.geometry.index!.count;
+    look(mesh, above(field.x, field.z, field.d * 0.1));
+    const { start, count } = mesh.geometry.drawRange;
+    expect(count).toBeGreaterThan(0);
+    expect(count).toBeLessThan(all * 0.5);
+    // Nothing that stands in the picture is among what was left out.
+    const at = mesh.geometry.getAttribute('position');
+    for (let i = 0; i < all; i++) {
+      if (i >= start && i < start + count) continue;
+      expect(Math.abs(at.getZ(mesh.geometry.index!.getX(i)) - field.z)).toBeGreaterThan(field.d * 0.1);
+    }
+    look(mesh, above(field.x, field.z, 300));
+    expect(mesh.geometry.drawRange.count).toBe(all);
+    fields.clear();
   });
 
   it('leaves alone what moves, and what is too small to split', () => {

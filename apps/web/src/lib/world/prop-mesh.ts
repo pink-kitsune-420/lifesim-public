@@ -342,6 +342,21 @@ export interface WorldMaterials {
   dispose(): void;
 }
 
+/**
+ * The steps of light of a style, 0 to 255 from the shade up, written out. It gives what looking them up in a picture
+ * would, without the looking up, which costs a slow graphics card more than all the rest of the light.
+ */
+const stepsOfLight = (steps: readonly number[]) => /* glsl */ `
+vec3 getGradientIrradiance( vec3 normal, vec3 lightDirection ) {
+  float lit = ( dot( normal, lightDirection ) * 0.5 + 0.5 ) * ${steps.length.toFixed(1)};
+  float tone = ${(steps[0]! / 255).toFixed(6)};
+${steps
+  .slice(1)
+  .map((v, i) => `  tone = lit >= ${(i + 1).toFixed(1)} ? ${(v / 255).toFixed(6)} : tone;`)
+  .join('\n')}
+  return vec3( tone );
+}`;
+
 /** What a tinted window mirrors of the sky: two soft slanting stripes, that slide over it as either goes by. */
 const GLINT = /* glsl */ `
   if ( vColor.a > 0.3 ) {
@@ -364,6 +379,7 @@ export function createWorldMaterials(look: WorldLook): WorldMaterials {
   const ambient = { value: new THREE.Color(0.4, 0.4, 0.4) };
   let ramp: THREE.DataTexture | null = null;
   const { style } = look;
+  const steps = style?.ramp.length ? style.ramp : [118, 190, 255];
   const surface = surfaceShader(style);
   const surfaceLocal = surfaceShader(style, { localSpace: true });
   const wind = leafUniforms();
@@ -387,6 +403,8 @@ export function createWorldMaterials(look: WorldLook): WorldMaterials {
         '#include <opaque_fragment>',
         `outgoingLight += diffuseColor.rgb * uWorldAmbient;\n${flat ? ROOM_SHINE : LAMP_SHINE}\n${paned ? PANE_SHINE : ''}\n${tinted ? GLINT : ''}\n#include <opaque_fragment>`,
       );
+      if ((material as THREE.Material as THREE.MeshToonMaterial).isMeshToonMaterial)
+        shader.fragmentShader = shader.fragmentShader.replace('#include <gradientmap_pars_fragment>', stepsOfLight(steps));
       if (paned) {
         shader.uniforms.uPane = pane;
         shader.uniforms.uUnlit = unlit;
@@ -404,7 +422,7 @@ export function createWorldMaterials(look: WorldLook): WorldMaterials {
     };
     material.userData.lampLit = true;
     material.customProgramCacheKey = () =>
-      `world-ambient${paned ? ':pane' : ''}${tinted ? ':tint' : ''}${paned && painted ? ':finish' : ''}${flat ? ':ground' : ''}${painted && activeSurface ? `:${activeSurface.key}` : ''}${leafy ? ':leaf' : ''}`;
+      `world-ambient:${steps.join()}${paned ? ':pane' : ''}${tinted ? ':tint' : ''}${paned && painted ? ':finish' : ''}${flat ? ':ground' : ''}${painted && activeSurface ? `:${activeSurface.key}` : ''}${leafy ? ':leaf' : ''}`;
     return material;
   };
   let solid: THREE.Material;
@@ -412,7 +430,6 @@ export function createWorldMaterials(look: WorldLook): WorldMaterials {
   let ground: THREE.Material;
   let leaf: THREE.Material;
   if (look.cel) {
-    const steps = style?.ramp.length ? style.ramp : [118, 190, 255];
     ramp = new THREE.DataTexture(new Uint8Array(steps), steps.length, 1, THREE.RedFormat);
     ramp.minFilter = ramp.magFilter = THREE.NearestFilter;
     ramp.needsUpdate = true;

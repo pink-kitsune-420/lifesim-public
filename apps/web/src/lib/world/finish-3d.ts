@@ -26,8 +26,6 @@ export const finishNumber = (f: WallFinish | undefined): number => (f ? ORDER.in
 
 const HEAD = /* glsl */ `
 varying float vFinish;
-varying vec3 vFinishAt;
-varying vec3 vFinishUp;
 float fnHash(vec2 p) {
   vec3 q = fract(vec3(p.xyx) * 0.1031);
   q += dot(q, q.yzx + 33.33);
@@ -53,14 +51,20 @@ vec2 fnLaid(vec2 at, vec2 dot1, vec2 size, float joint, float shift, float uneve
 `;
 
 const COLOUR = /* glsl */ `
-  // Along the wall and up it; on a slope, down the slope; on the ground, from above.
-  float fnSteep = sqrt(max(0.0, 1.0 - vFinishUp.y * vFinishUp.y));
-  vec2 fnAt = fnSteep > 0.2
-    ? vec2((vFinishAt.x * vFinishUp.z - vFinishAt.z * vFinishUp.x) / fnSteep, vFinishAt.y / fnSteep)
-    : vFinishAt.xz;
-  vec2 fnDot = fwidth(fnAt);
+  // All of it in here: most of a picture is plain colour, and needn't wait for it. One triangle is of one finish, so its
+  // neighbouring spots, which fwidth looks at, are too.
   if (vFinish > 0.5) {
     int fn = int(vFinish + 0.5);
+    // Where this is in the world and which way it faces, from what the light needs anyway: whatever else the corners hand
+    // on, every triangle of the street pays for.
+    vec3 fnSpot = (-vViewPosition - viewMatrix[3].xyz) * mat3(viewMatrix);
+    vec3 fnFace = normalize(vNormal) * mat3(viewMatrix);
+    // Along the wall and up it; on a slope, down the slope; on the ground, from above.
+    float fnSteep = sqrt(max(0.0, 1.0 - fnFace.y * fnFace.y));
+    vec2 fnAt = fnSteep > 0.2
+      ? vec2((fnSpot.x * fnFace.z - fnSpot.z * fnFace.x) / fnSteep, fnSpot.y / fnSteep)
+      : fnSpot.xz;
+    vec2 fnDot = fwidth(fnAt);
     vec3 c = diffuseColor.rgb;
     float patchy = fnNoise(fnAt * 0.7) - 0.5;
     if (fn == 1) {
@@ -111,7 +115,7 @@ const COLOUR = /* glsl */ `
     }
     // Rain splashes the foot of a wall, and what runs down it leaves streaks.
     if (fn <= 5 && fnSteep > 0.9) {
-      float foot = 1.0 - smoothstep(0.25, 0.75 + patchy * 0.7, vFinishAt.y);
+      float foot = 1.0 - smoothstep(0.25, 0.75 + patchy * 0.7, fnSpot.y);
       float run = smoothstep(0.62, 0.9, fnNoise(vec2(fnAt.x * 2.2, fnAt.y * 0.22)));
       c *= 1.0 - foot * 0.13 - run * 0.05;
     }
@@ -121,28 +125,26 @@ const COLOUR = /* glsl */ `
 type Shader = Parameters<THREE.Material['onBeforeCompile']>[0];
 
 export function finishShader(shader: Shader): void {
-  shader.vertexShader =
-    `attribute float aFinish;\nvarying float vFinish;\nvarying vec3 vFinishAt;\nvarying vec3 vFinishUp;\n${shader.vertexShader}`.replace(
-      '#include <begin_vertex>',
-      '#include <begin_vertex>\nvFinish = aFinish;\nvFinishAt = (modelMatrix * vec4(transformed, 1.0)).xyz;\nvFinishUp = mat3(modelMatrix) * normal;',
-    );
+  shader.vertexShader = `attribute float aFinish;\nvarying float vFinish;\n${shader.vertexShader}`.replace(
+    '#include <begin_vertex>',
+    '#include <begin_vertex>\nvFinish = aFinish;',
+  );
   shader.fragmentShader = `${HEAD}\n${shader.fragmentShader}`.replace('#include <color_fragment>', `#include <color_fragment>\n${COLOUR}`);
 }
 
 // The ground fills most of the picture, and only four of them lie on it. It has a shader of its own that knows no others:
 // a slow graphics card works through everything a shader could do, for every spot.
 const GROUND = /* glsl */ `
-  {
+  if (vGround.z > 0.5) {
     vec2 at = vGround.xy;
     int fn = int(vGround.z + 0.5);
     float patchy = fnNoise(at * 0.5) - 0.5;
-    vec2 dots = fwidth(at);
     bool flags = fn == ${finishNumber('flags')};
     bool setts = fn == ${finishNumber('setts')};
     if (flags || setts) {
-      vec2 l = fnLaid(at, dots, flags ? vec2(0.9, 0.6) : vec2(0.24, 0.16), flags ? 0.016 : 0.024, 0.5, flags ? 0.0 : 0.35);
+      vec2 l = fnLaid(at, fwidth(at), flags ? vec2(0.9, 0.6) : vec2(0.24, 0.16), flags ? 0.016 : 0.024, 0.5, flags ? 0.0 : 0.35);
       diffuseColor.rgb *= (1.0 + l.y * (flags ? 0.09 : 0.24) + patchy * (flags ? 0.07 : 0.16)) * (1.0 - l.x * (flags ? 0.17 : 0.3));
-    } else if (fn > 0) {
+    } else {
       bool road = fn == ${finishNumber('asphalt')};
       float fine = fnNoise(at * (road ? 9.0 : 3.0)) - 0.5;
       diffuseColor.rgb *= 1.0 + patchy * (road ? 0.14 : 0.16) + fine * (road ? 0.05 : 0.1);

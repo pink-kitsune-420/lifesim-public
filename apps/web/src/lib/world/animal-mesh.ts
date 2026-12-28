@@ -26,7 +26,7 @@ export class AnimalMesh {
     private readonly mats: WorldMaterials,
     inkMat: THREE.Material | null,
   ) {
-    this.mesh = new THREE.Mesh(this.geo, mats.solid);
+    this.mesh = new THREE.Mesh(this.geo, mats.solidLocal);
     this.mesh.castShadow = true;
     this.mesh.receiveShadow = false;
     this.mesh.frustumCulled = false;
