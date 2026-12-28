@@ -5,6 +5,7 @@
 import { owns } from '@lifesim/engine';
 import type { Game, Id, Place, World } from '@lifesim/engine';
 import { hash32 } from '@lifesim/images';
+import { mainStreetName, withNames } from './place-names';
 import { AIRFIELD_KIND, airfieldLayout, airfieldTile, type Tile } from './airfields';
 import { caveId, cavePlace, wildTileOf } from './caves';
 import { countryside, inMountains, type Countryside } from './countryside';
@@ -491,7 +492,7 @@ function buildCityDistrictChunk(
       x2: 512,
       y2: 256,
       road: 'avenue',
-      name: dist?.name ? `${dist.name} Ave` : 'Main Avenue',
+      name: dist?.name ? mainStreetName(dist.name, districtKitOf(world, districtId)?.id) : 'Main Avenue',
     },
     {
       ...into(isTown(cx, cy - 1), isTown(cx, cy + 1) || (hasSouthWater && biome === 'harbour-town')),
@@ -982,7 +983,7 @@ export class WorldMapChunkDb {
       const chunk = kit
         ? buildKitDistrictChunk(world, worldId, kit, distId, coord.cx, coord.cy, inDistrict)
         : buildCityDistrictChunk(world, worldId, biome, distId, coord.cx, coord.cy, inDistrict, (x, y) => towns.has(`${x}:${y}`));
-      layout.chunks.set(chunk.key, addSunken(addMoorings(builtFrom(world, chunk))));
+      layout.chunks.set(chunk.key, withNames(addSunken(addMoorings(builtFrom(world, chunk)))));
       for (const plot of chunk.plots) {
         layout.places.set(plot.placeId, {
           cx: chunk.cx,
@@ -1099,7 +1100,7 @@ export class WorldMapChunkDb {
                 ? gasLayout(s, was.roads, world)
                 : [...(shore ? [shore] : []), ...worksLayout(s, was.roads, shore?.path)],
           };
-      layout.chunks.set(chunk.key, builtFrom(world, chunk));
+      layout.chunks.set(chunk.key, withNames(builtFrom(world, chunk)));
     }
   }
 
@@ -1147,7 +1148,7 @@ export class WorldMapChunkDb {
       curated: true,
       field: true,
     };
-    layout.chunks.set(key, builtFrom(world, chunk));
+    layout.chunks.set(key, withNames(builtFrom(world, chunk)));
     layout.places.set(p.id, { ...at, x: at.cx * WORLD_CHUNK_SIZE + plot.x, y: at.cy * WORLD_CHUNK_SIZE + plot.y });
   }
 
@@ -1175,11 +1176,13 @@ export class WorldMapChunkDb {
     const hit = chunks.get(key);
     if (hit) return hit;
 
-    const generated = addSunken(
-      addMoorings(
-        builtFrom(
-          world,
-          buildOuterFrontierChunk(world, worldId, biome, cx, cy, (x, y) => !!chunks.get(chunkKey(worldId, x, y))?.curated, cities),
+    const generated = withNames(
+      addSunken(
+        addMoorings(
+          builtFrom(
+            world,
+            buildOuterFrontierChunk(world, worldId, biome, cx, cy, (x, y) => !!chunks.get(chunkKey(worldId, x, y))?.curated, cities),
+          ),
         ),
       ),
     );

@@ -12,7 +12,7 @@ import type { GasMap } from './gas-lines';
 import type { PowerMap } from './power-lines';
 import type { WaterMap } from './water-lines';
 import { carriageWidth, roadKind, roadWidth } from './roads';
-import { detectWorldBiome, WORLD_CHUNK_SIZE, type TownMapBiome, type WorldMapChunk } from './world-map-chunks';
+import { detectWorldBiome, WORLD_CHUNK_SIZE, type ChunkLandmark, type TownMapBiome, type WorldMapChunk } from './world-map-chunks';
 
 export type { TownMapBiome };
 
@@ -820,6 +820,45 @@ function drawPlotFootprint(x: number, y: number, w: number, h: number, kind: str
   );
 }
 
+/** What is written on the map beside what nobody built, the most telling first, and in which ink. */
+const NAMED_ON_MAP: readonly [ChunkLandmark['kind'], string][] = [
+  ['water-body', '#b9e2f5'],
+  ['lake', '#b9e2f5'],
+  ['forest', '#b5d8b0'],
+  ['hill', '#d5d2b4'],
+  ['crag', '#d5d2b4'],
+  ['lighthouse', '#e8dcc0'],
+  ['park', '#b5d8b0'],
+  ['ruin', '#e0cfae'],
+  ['stones', '#e0cfae'],
+  ['cave', '#e0cfae'],
+  ['bridge', '#dfe6ee'],
+];
+
+/** The names of waters, woods and heights. Where two would run into each other, the lesser one is left off. */
+function drawPlaceNames(chunk: WorldMapChunk): string {
+  const S = WORLD_CHUNK_SIZE;
+  const taken: { x: number; y: number; half: number }[] = chunk.roads
+    .filter((r) => r.name)
+    .map((r) => ({ x: (r.x1 + r.x2) / 2, y: (r.y1 + r.y2) / 2 + 3, half: r.name!.length * 2.9 }));
+  const written = new Set<string>();
+  let out = '';
+  for (const [kind, ink] of NAMED_ON_MAP) {
+    const size = (lm: ChunkLandmark) => (lm.w ?? lm.r ?? 0) * (lm.h ?? lm.r ?? 0);
+    for (const lm of chunk.landmarks.filter((l) => l.kind === kind && l.label).sort((a, b) => size(b) - size(a))) {
+      if (written.has(lm.label!)) continue;
+      const half = lm.label!.length * 3.2;
+      const x = Math.min(S - half - 6, Math.max(half + 6, lm.x));
+      const y = Math.min(S - 8, Math.max(16, lm.y + (['lighthouse', 'cave', 'crag', 'bridge'].includes(kind) ? 24 : 4)));
+      if (taken.some((t) => Math.abs(t.x - x) < t.half + half + 4 && Math.abs(t.y - y) < 14)) continue;
+      taken.push({ x, y, half });
+      written.add(lm.label!);
+      out += `<text x="${x.toFixed(0)}" y="${y.toFixed(0)}" text-anchor="middle" font-size="11.5" font-style="italic" font-weight="600" fill="${ink}" fill-opacity="0.85" stroke="#10202c" stroke-opacity="0.45" stroke-width="2" paint-order="stroke" font-family="serif">${esc(lm.label!)}</text>`;
+    }
+  }
+  return out;
+}
+
 /**
  * Render one 512×512 seamless City-Atlas SVG map tile for a `(cx, cy)` chunk in the infinite world DB.
  * Pass `structureOnly: true` for clean img2img / ControlNet AI painting without street text labels.
@@ -1177,6 +1216,8 @@ export function renderWorldChunkSvg(
     })
     .join('');
 
+  const placeNames = structureOnly ? '' : drawPlaceNames(chunk);
+
   // Roads: sidewalk casing + asphalt surface + subtle center stripe
   const roadsSvg = chunk.roads
     .map((rd) => {
@@ -1214,5 +1255,5 @@ export function renderWorldChunkSvg(
         `<rect x="${S / 2 - 14}" y="41" width="28" height="6" rx="1" fill="#334155" stroke="${chunk.kit === 'arcane' ? '#38bdf8' : '#e2e8f0'}" stroke-width="0.8"/>`
       : '';
 
-  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${S} ${S}">${defs}${bg}${cityBlocks}${landmarksSvg}${roadsSvg}${railSvg}${infillSvg}${plotsSvg}${opts.power ? drawPower(chunk, opts.power) : ''}${opts.water ? drawWater(chunk, opts.water) : ''}${opts.gas ? drawGas(chunk, opts.gas) : ''}${opts.houses?.length ? drawHouses(chunk, opts.houses) : ''}</svg>`;
+  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${S} ${S}">${defs}${bg}${cityBlocks}${landmarksSvg}${roadsSvg}${railSvg}${infillSvg}${plotsSvg}${placeNames}${opts.power ? drawPower(chunk, opts.power) : ''}${opts.water ? drawWater(chunk, opts.water) : ''}${opts.gas ? drawGas(chunk, opts.gas) : ''}${opts.houses?.length ? drawHouses(chunk, opts.houses) : ''}</svg>`;
 }

@@ -2084,6 +2084,7 @@ export * from './art-style';
 export * from './gas-lines';
 export * from './power-lines';
 export * from './water-lines';
+export * from './place-names';
 export * from './world-map-chunks';
 export * from './airfields';
 export * from './caves';

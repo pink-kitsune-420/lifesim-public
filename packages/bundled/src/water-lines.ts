@@ -147,6 +147,16 @@ export function worksLayout(site: Site, roads: readonly ChunkRoadSegment[], shor
 const SKIP_LATERAL = new Set(['park', 'quay', 'yard', 'pasture', 'camp']);
 const clampAlong = (v: number) => Math.max(0.14, Math.min(0.86, Math.round(v * 100) / 100));
 
+/** What the streets are called that the sewers of a town tile run under. */
+export function streetsOver(chunk: Pick<WorldMapChunk, 'roads'>): { northName: string; southName: string; crossName: string } {
+  const along = (y: number) => chunk.roads.find((r) => r.y1 === r.y2 && Math.abs(r.y1 - y) < 40)?.name;
+  return {
+    northName: along(120) ?? 'North Street',
+    southName: along(382) ?? 'South Street',
+    crossName: chunk.roads.find((r) => r.x1 === r.x2 && Math.abs(r.x1 - 256) < 40)?.name ?? 'Cross Avenue',
+  };
+}
+
 /** Maps any straight street road run in a district tile to its corresponding walkable sewer tunnel room. */
 export function sewerRoomForRoad(
   r: Pick<RoadRun, 'axis' | 'line'>,
@@ -185,9 +195,7 @@ export function sewerMapForDistrict(world: World, chunk: WorldMapChunk, layout: 
   }
   const aveRoad = chunk.roads.find((r) => r.y1 === 256 && r.y2 === 256);
   const aveName = aveRoad?.name ?? `${chunk.title} Ave`;
-  const northName = 'North Street';
-  const southName = 'South Street';
-  const crossName = 'Cross Avenue';
+  const { northName, southName, crossName } = streetsOver(chunk);
   const laterals: SewerLateral[] = [];
   const addFor = (placeId: Id, label: string, localX: number, localY: number, front?: 'south' | 'north') => {
     const dNorth = Math.abs(localY - 120);
