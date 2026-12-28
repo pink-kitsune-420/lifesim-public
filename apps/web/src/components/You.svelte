@@ -3,6 +3,8 @@
   import {
     BODY_HAIR_PRESET_OPTIONS,
     bodyConditioningPerks,
+    forceOf,
+    strengthOf,
     bodyHairOf,
     chronicHealthReport,
     clinicalVisibility,
@@ -164,6 +166,11 @@
     if (routineState.log.length) trainChips.push(`${routineState.log.length} logged workout${routineState.log.length === 1 ? '' : 's'}`);
     const bodyPerks = bodyConditioningPerks(g, me.id);
     const bodyDescriptors = physiqueDescriptorsOf(g, me.id, 3);
+    const might = strengthOf(g, me.id);
+    const strength = {
+      line: `${might.word}, ${Math.abs(might.times - 1) < 0.05 ? 'about the same as' : `${might.times.toFixed(1)} times`} an ordinary grown human. Pushes with up to ${Math.round(forceOf(g, me.id) / 9.81)} kg.`,
+      why: might.parts.map((p) => `${p.label} ×${p.times.toFixed(2)}`).join(' · '),
+    };
     for (const h of bodyPerks.highlights.slice(0, 2)) trainChips.push(h);
     const skillTrees = skillTreeReport(g, me.id);
     const skillTreeChips = skillTrees.map((t) => `${t.tree.shortLabel} (${t.practicedNodes}/${t.totalNodes})`);
@@ -204,6 +211,7 @@
       trainChips,
       skillTreeChips,
       bodyDescriptors,
+      strength,
       attributes,
       personalityTraits,
       lifestyleHabits,
@@ -348,6 +356,10 @@
   {#if v.bodyDescriptors.length > 0}
     <p class="body-flavor">Physique: {v.bodyDescriptors.join(' · ')}</p>
   {/if}
+  <p class="body-flavor" data-testid="you-strength">
+    Strength: {v.strength.line}
+    {#if v.strength.why}<br /><small>{v.strength.why}</small>{/if}
+  </p>
   <BodyMap compact allowSchemaSwitch />
 </section>
 

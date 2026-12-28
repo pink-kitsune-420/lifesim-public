@@ -648,6 +648,9 @@ Universal cargo vehicles live in the `cargo-vehicles` registry (`handcart`, `ox-
 and `unloadCargoToSite`, plus matching `travel-modes` for Text/VN travel. Setting packs can add custom machines and cargo vehicles without requiring
 `@lifesim/mod-transport`.
 
+How strong someone is comes from `strengthOf(game, who, 'push' | 'pull' | 'lift')` (1 = an ordinary grown human) and `forceOf` (newtons). Species set
+`strength` in the species registry; anything else that makes someone stronger or weaker is a `strength-factors` entry: `{ id, label, times(game, who) }`.
+
 Finished modular houses are furnished directly in the open world by `house-furnish.ts` (`roomListOfHouse`, `furnishHouse`, `houseEntrySpot`), reading
 owned pieces from `world.flags.furniture` / `world.flags.furnitureRoom` alongside era-styled room defaults, keeping doorway/stair/ladder clearances,
 and registering `ActivityStation` entries with `y` for multi-storey support. Window panes can opt into translucent see-through rendering via

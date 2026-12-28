@@ -22,6 +22,7 @@ import { registerBreathing } from './breathing';
 import { diveMode, registerDiving } from './diving';
 import { registerFigureTypes } from './figure-types';
 import { registerTradeGoods } from './trade-goods';
+import { labourModes, registerStrength } from './strength';
 import { registerWater, swimMode } from './water';
 import { registerWet } from './wet';
 import { registerSeasons } from './seasons';
@@ -894,6 +895,7 @@ export const coreLife: ModDefinition = {
     registerBetweenPlayers(api);
     registerAir(api);
     registerWater(api);
+    registerStrength(api);
     registerWet(api);
     registerSeasons(api);
     registerWarmth(api);
@@ -1986,7 +1988,7 @@ export const coreLife: ModDefinition = {
         }),
     });
     modes.add(flyMode);
-    for (const mode of [swimMode, diveMode, ...boatModes, ...aircraftModes]) modes.add(mode);
+    for (const mode of [swimMode, diveMode, ...boatModes, ...aircraftModes, ...labourModes]) modes.add(mode);
     modes.add({
       id: 'bus',
       label: 'Bus',
@@ -2080,6 +2082,7 @@ export { needRemedies } from './advice';
 
 export { worldRulesOf } from './world-rules';
 export * from './grounds';
+export * from './strength';
 export * from './landmarks';
 export * from './town-life';
 export * from './bio-extensions';

@@ -2,7 +2,7 @@
 // blow is an event, so each view, each player and a server all see the same fight. Views that show it live say when a
 // stroke lands and how well it was guarded; this decides what comes of it.
 import type { Character, Game, Id, World } from '@lifesim/engine';
-import { bodyConditioningPerks, bodyLiquid, currentRoomOf, medicalConfigOf, nextPileId, splashOn } from '@lifesim/mod-core-life';
+import { bodyConditioningPerks, bodyLiquid, currentRoomOf, medicalConfigOf, nextPileId, splashOn, strengthOf } from '@lifesim/mod-core-life';
 import { LENT_COAT, LENT_SHIELD, STROKES, type Armour, type Harm, type Stroke, type Weapon } from './arms';
 import { covers, resolveBlow, throughArmour, woundOf, type BlowOut, type Guard } from './blows';
 import { die, isDead, knockOut } from './fallen';
@@ -294,6 +294,8 @@ const COST = 12;
 export const ARMS_LENGTH = 1.9;
 /** Breath that comes back in a second of not swinging. */
 export const BREATH_A_SECOND = 5;
+/** What their frame puts behind a blow. Much of a good stroke is speed and edge, so it counts for less than in lifting. */
+const heft = (game: Game, who: Id) => Math.max(0.6, Math.min(2, Math.sqrt(strengthOf(game, who).frame)));
 /** Under this there is no strength left for a stroke. */
 export const WINDED = 8;
 
@@ -341,7 +343,7 @@ export function strike(game: Game, by: Side, stroke: Stroke, guard: Guard, timin
   const dazed = (s: Side) => dazes[s];
   const weapon = weaponOf(game, bout[by].weapon);
   if (!weapon || breath[by] < WINDED) return null;
-  const arm = alive(by) ? armsLeft(game, id(by)) * bodyConditioningPerks(game, id(by)).upperOutputMult * mine.power : 1;
+  const arm = alive(by) ? armsLeft(game, id(by)) * bodyConditioningPerks(game, id(by)).upperOutputMult * heft(game, id(by)) * mine.power : 1;
   const out = resolveBlow({
     stroke,
     weapon,

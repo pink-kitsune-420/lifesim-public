@@ -4,6 +4,7 @@
 import { pilesHere, worldPositionOf } from './street';
 import type { Content, Character, EquipmentDef, Game, GarmentDef, Id, ItemDef, ItemSize } from '@lifesim/engine';
 import { bodyConditioningPerks } from './body-conditioning';
+import { strengthOf } from './strength';
 import { isPerishableItem } from './food-health';
 
 export const BULKY_DELIVERY_FEE = 8;
@@ -456,17 +457,20 @@ export function carrySummary(game: Game, who: Id): CarrySummary {
   let speedMultiplier = 1;
 
   const carryBonus = bodyConditioningPerks(game, who).carryBonusKg;
-  if (overflowCount > 0 || hasBulky || roundedKg > 15 + carryBonus) {
+  // What is a light load to an orc is a heavy one to a harpy.
+  const eased = roundedKg / Math.max(0.3, strengthOf(game, who, 'lift').frame);
+  const bulky = hasBulky && eased * 2 > roundedKg;
+  if (overflowCount > 0 || bulky || eased > 15 + carryBonus) {
     loadLevel = 'overloaded';
     loadLabel = 'Overloaded';
     energyMultiplier = 1.45;
     speedMultiplier = 1.12;
-  } else if (roundedKg > 8 + carryBonus || (totalCapacity > 0 && totalSlots / totalCapacity > 0.9 && roundedKg > 3.5 + carryBonus * 0.5)) {
+  } else if (eased > 8 + carryBonus || (totalCapacity > 0 && totalSlots / totalCapacity > 0.9 && eased > 3.5 + carryBonus * 0.5)) {
     loadLevel = 'heavy';
     loadLabel = 'Heavy';
     energyMultiplier = 1.22;
     speedMultiplier = 1;
-  } else if (roundedKg > 3.5 + carryBonus * 0.5 || (totalCapacity > 0 && totalSlots / totalCapacity > 0.85)) {
+  } else if (eased > 3.5 + carryBonus * 0.5 || (totalCapacity > 0 && totalSlots / totalCapacity > 0.85)) {
     loadLevel = 'moderate';
     loadLabel = 'Moderate';
     energyMultiplier = 1.08;

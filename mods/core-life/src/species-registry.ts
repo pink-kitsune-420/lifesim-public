@@ -137,6 +137,8 @@ export interface SpeciesRegistryEntry {
   recipe: SpeciesRecipe;
   bodyPlan: SpeciesBodyPlanDefaults;
   stature?: SpeciesStatureProfile;
+  /** Times as strong as a human, one of ordinary build against another. Left out, it follows from the stature. */
+  strength?: number;
   surface: SpeciesSurfaceSpec;
   headMorph: string;
   defaults: {
@@ -274,6 +276,7 @@ interface RawSpeciesInput {
   pigment: SpeciesPigmentDef;
   coatTypes?: readonly SpeciesCoatTypeDef[];
   stature?: SpeciesStatureProfile;
+  strength?: number;
   caps?: Partial<SpeciesCapabilities>;
 }
 
@@ -312,6 +315,7 @@ function makeEntry(r: RawSpeciesInput): SpeciesRegistryEntry {
       headMorph: r.head,
     },
     ...(r.stature ? { stature: r.stature } : {}),
+    strength: r.strength ?? 1,
     surface: {
       medium: r.surface,
       pigment: r.pigment,
@@ -343,6 +347,7 @@ const BUILTIN_SPECIES_LIST: readonly SpeciesRegistryEntry[] = [
   makeEntry({
     id: 'kemonomimi',
     label: 'Kemonomimi (Ears & Tail)',
+    strength: 1.05,
     recipe: { bodyPlan: 'biped', lineage: 'canine', blend: 'kemonomimi', origin: 'natural' },
     legs: 'biped',
     tail: 'canine-bushy',
@@ -354,6 +359,7 @@ const BUILTIN_SPECIES_LIST: readonly SpeciesRegistryEntry[] = [
   makeEntry({
     id: 'anthro-canine',
     label: 'Anthro Canine (Wolf / Fox)',
+    strength: 1.1,
     recipe: { bodyPlan: 'digitigrade', lineage: 'canine', blend: 'anthro', origin: 'natural' },
     legs: 'digitigrade',
     tail: 'canine-bushy',
@@ -374,6 +380,7 @@ const BUILTIN_SPECIES_LIST: readonly SpeciesRegistryEntry[] = [
   makeEntry({
     id: 'anthro-feline',
     label: 'Anthro Feline (Cat / Big Cat)',
+    strength: 1.1,
     recipe: { bodyPlan: 'digitigrade', lineage: 'feline', blend: 'anthro', origin: 'natural' },
     legs: 'digitigrade',
     tail: 'feline-slender',
@@ -395,6 +402,7 @@ const BUILTIN_SPECIES_LIST: readonly SpeciesRegistryEntry[] = [
   makeEntry({
     id: 'anthro-equine',
     label: 'Anthro Equine (Horse)',
+    strength: 1.6,
     recipe: { bodyPlan: 'digitigrade', lineage: 'equine', blend: 'anthro', origin: 'natural' },
     legs: 'digitigrade',
     tail: 'equine-flowing',
@@ -415,6 +423,7 @@ const BUILTIN_SPECIES_LIST: readonly SpeciesRegistryEntry[] = [
   makeEntry({
     id: 'anthro-lagomorph',
     label: 'Anthro Lagomorph (Rabbit)',
+    strength: 0.8,
     recipe: { bodyPlan: 'digitigrade', lineage: 'lagomorph', blend: 'anthro', origin: 'natural' },
     legs: 'digitigrade',
     tail: 'lagomorph-fluffy',
@@ -433,6 +442,7 @@ const BUILTIN_SPECIES_LIST: readonly SpeciesRegistryEntry[] = [
   makeEntry({
     id: 'anthro-avian',
     label: 'Anthro Avian (Bird)',
+    strength: 0.6,
     recipe: { bodyPlan: 'digitigrade', lineage: 'avian', blend: 'anthro', origin: 'natural' },
     legs: 'digitigrade',
     wings: 1,
@@ -453,6 +463,7 @@ const BUILTIN_SPECIES_LIST: readonly SpeciesRegistryEntry[] = [
   makeEntry({
     id: 'synthetic-android',
     label: 'Synthetic Android (Cybernetic)',
+    strength: 3,
     recipe: { bodyPlan: 'biped', lineage: 'human', blend: 'human', origin: 'synthetic' },
     legs: 'biped',
     tail: 'none',
@@ -469,6 +480,7 @@ const BUILTIN_SPECIES_LIST: readonly SpeciesRegistryEntry[] = [
   makeEntry({
     id: 'harpy-avian',
     label: 'Harpy / Avian (Wings & Talons)',
+    strength: 0.5,
     recipe: { bodyPlan: 'digitigrade', lineage: 'avian', blend: 'hybrid', origin: 'natural' },
     legs: 'digitigrade',
     wings: 1,
@@ -488,6 +500,7 @@ const BUILTIN_SPECIES_LIST: readonly SpeciesRegistryEntry[] = [
   makeEntry({
     id: 'slime-gelatinous',
     label: 'Slime / Gelatinous (Translucent)',
+    strength: 0.7,
     recipe: { bodyPlan: 'gelatinous', lineage: 'slime', blend: 'anthro', origin: 'magical' },
     legs: 'gelatinous',
     tail: 'none',
@@ -505,6 +518,7 @@ const BUILTIN_SPECIES_LIST: readonly SpeciesRegistryEntry[] = [
   makeEntry({
     id: 'centaur',
     label: 'Centaur (Quadruped Equine)',
+    strength: 2.4,
     recipe: { bodyPlan: 'quadruped', lineage: 'equine', blend: 'hybrid', origin: 'natural' },
     legs: 'quadruped',
     tail: 'equine-flowing',
@@ -516,6 +530,7 @@ const BUILTIN_SPECIES_LIST: readonly SpeciesRegistryEntry[] = [
   makeEntry({
     id: 'lamia-naga',
     label: 'Lamia / Naga (Serpentine)',
+    strength: 1.5,
     recipe: { bodyPlan: 'serpentine', lineage: 'reptile', blend: 'hybrid', origin: 'natural' },
     legs: 'serpentine',
     tail: 'serpentine-trunk',
@@ -533,6 +548,7 @@ const BUILTIN_SPECIES_LIST: readonly SpeciesRegistryEntry[] = [
   makeEntry({
     id: 'arachne-insectoid',
     label: 'Arachne / Insectoid (Multi-Limb)',
+    strength: 1.5,
     recipe: { bodyPlan: 'arachnid', lineage: 'arachnid', blend: 'hybrid', origin: 'natural' },
     legs: 'arachnid',
     arms: 2,
@@ -550,6 +566,7 @@ const BUILTIN_SPECIES_LIST: readonly SpeciesRegistryEntry[] = [
   makeEntry({
     id: 'lizardfolk-reptilian',
     label: 'Lizardfolk / Reptilian (Scaled)',
+    strength: 1.3,
     recipe: { bodyPlan: 'digitigrade', lineage: 'reptile', blend: 'anthro', origin: 'natural' },
     legs: 'digitigrade',
     tail: 'reptilian-thick',
@@ -568,6 +585,7 @@ const BUILTIN_SPECIES_LIST: readonly SpeciesRegistryEntry[] = [
   makeEntry({
     id: 'dragonkin',
     label: 'Dragonkin (Dragon: Wings, Horns & Tail)',
+    strength: 3.5,
     recipe: { bodyPlan: 'digitigrade', lineage: 'draconic', blend: 'anthro', origin: 'natural' },
     legs: 'digitigrade',
     wings: 1,
@@ -590,6 +608,7 @@ const BUILTIN_SPECIES_LIST: readonly SpeciesRegistryEntry[] = [
   makeEntry({
     id: 'merfolk',
     label: 'Merfolk (Aquatic Fin)',
+    strength: 0.9,
     recipe: { bodyPlan: 'aquatic-fin', lineage: 'aquatic', blend: 'hybrid', origin: 'natural' },
     legs: 'aquatic-fin',
     tail: 'none',
@@ -607,6 +626,7 @@ const BUILTIN_SPECIES_LIST: readonly SpeciesRegistryEntry[] = [
   makeEntry({
     id: 'cecaelia',
     label: 'Cecaelia (Aquatic Tentacles)',
+    strength: 1.4,
     recipe: { bodyPlan: 'cecaelia-tentacles', lineage: 'cephalopod', blend: 'hybrid', origin: 'natural' },
     legs: 'cecaelia-tentacles',
     tail: 'none',
@@ -620,6 +640,7 @@ const BUILTIN_SPECIES_LIST: readonly SpeciesRegistryEntry[] = [
   makeEntry({
     id: 'ghost',
     label: 'Ghost',
+    strength: 0.3,
     isFantasy: true,
     recipe: { bodyPlan: 'biped', lineage: 'human', blend: 'human', origin: 'undead' },
     legs: 'biped',
@@ -637,6 +658,7 @@ const BUILTIN_SPECIES_LIST: readonly SpeciesRegistryEntry[] = [
   makeEntry({
     id: 'angel',
     label: 'Angel',
+    strength: 2.5,
     isFantasy: true,
     recipe: { bodyPlan: 'biped', lineage: 'avian', blend: 'kemonomimi', origin: 'celestial' },
     legs: 'biped',
@@ -651,6 +673,7 @@ const BUILTIN_SPECIES_LIST: readonly SpeciesRegistryEntry[] = [
   makeEntry({
     id: 'giant',
     label: 'Giant',
+    strength: 6,
     isFantasy: true,
     recipe: { bodyPlan: 'biped', lineage: 'human', blend: 'human', origin: 'heritage' },
     legs: 'biped',
@@ -664,6 +687,7 @@ const BUILTIN_SPECIES_LIST: readonly SpeciesRegistryEntry[] = [
   makeEntry({
     id: 'dwarf',
     label: 'Dwarf',
+    strength: 1.4,
     isFantasy: true,
     recipe: { bodyPlan: 'biped', lineage: 'human', blend: 'human', origin: 'heritage' },
     legs: 'biped',
@@ -677,6 +701,7 @@ const BUILTIN_SPECIES_LIST: readonly SpeciesRegistryEntry[] = [
   makeEntry({
     id: 'gnome',
     label: 'Gnome',
+    strength: 0.6,
     isFantasy: true,
     recipe: { bodyPlan: 'biped', lineage: 'human', blend: 'human', origin: 'heritage' },
     legs: 'biped',
@@ -690,6 +715,7 @@ const BUILTIN_SPECIES_LIST: readonly SpeciesRegistryEntry[] = [
   makeEntry({
     id: 'goblin',
     label: 'Goblin',
+    strength: 0.75,
     isFantasy: true,
     recipe: { bodyPlan: 'biped', lineage: 'human', blend: 'human', origin: 'heritage' },
     legs: 'biped',
@@ -707,6 +733,7 @@ const BUILTIN_SPECIES_LIST: readonly SpeciesRegistryEntry[] = [
   makeEntry({
     id: 'orc',
     label: 'Orc',
+    strength: 1.7,
     isFantasy: true,
     recipe: { bodyPlan: 'biped', lineage: 'human', blend: 'human', origin: 'heritage' },
     legs: 'biped',
@@ -725,6 +752,7 @@ const BUILTIN_SPECIES_LIST: readonly SpeciesRegistryEntry[] = [
   makeEntry({
     id: 'elf',
     label: 'Elf',
+    strength: 0.95,
     isFantasy: true,
     recipe: { bodyPlan: 'biped', lineage: 'human', blend: 'human', origin: 'heritage' },
     legs: 'biped',
@@ -738,6 +766,7 @@ const BUILTIN_SPECIES_LIST: readonly SpeciesRegistryEntry[] = [
   makeEntry({
     id: 'pixie',
     label: 'Pixie',
+    strength: 0.35,
     isFantasy: true,
     recipe: { bodyPlan: 'biped', lineage: 'insect', blend: 'kemonomimi', origin: 'fae' },
     legs: 'biped',
@@ -752,6 +781,7 @@ const BUILTIN_SPECIES_LIST: readonly SpeciesRegistryEntry[] = [
   makeEntry({
     id: 'bubblegum',
     label: 'Bubblegum',
+    strength: 0.7,
     isFantasy: true,
     recipe: { bodyPlan: 'biped', lineage: 'slime', blend: 'human', origin: 'magical' },
     legs: 'biped',
@@ -764,6 +794,7 @@ const BUILTIN_SPECIES_LIST: readonly SpeciesRegistryEntry[] = [
   makeEntry({
     id: 'jelly',
     label: 'Jelly',
+    strength: 0.5,
     isFantasy: true,
     recipe: { bodyPlan: 'biped', lineage: 'slime', blend: 'human', origin: 'magical' },
     legs: 'biped',
@@ -776,6 +807,7 @@ const BUILTIN_SPECIES_LIST: readonly SpeciesRegistryEntry[] = [
   makeEntry({
     id: 'mushroom',
     label: 'Mushroom Folk',
+    strength: 0.75,
     isFantasy: true,
     recipe: { bodyPlan: 'biped', lineage: 'fungus', blend: 'kemonomimi', origin: 'magical' },
     legs: 'biped',
@@ -788,6 +820,7 @@ const BUILTIN_SPECIES_LIST: readonly SpeciesRegistryEntry[] = [
   makeEntry({
     id: 'plantfolk',
     label: 'Plantfolk',
+    strength: 0.95,
     isFantasy: true,
     recipe: { bodyPlan: 'biped', lineage: 'plant', blend: 'kemonomimi', origin: 'magical' },
     legs: 'biped',
@@ -812,6 +845,7 @@ const BUILTIN_SPECIES_LIST: readonly SpeciesRegistryEntry[] = [
   makeEntry({
     id: 'moth-fae',
     label: 'Moth Fae',
+    strength: 0.5,
     isFantasy: true,
     recipe: { bodyPlan: 'biped', lineage: 'insect', blend: 'kemonomimi', origin: 'fae' },
     legs: 'biped',
@@ -826,6 +860,7 @@ const BUILTIN_SPECIES_LIST: readonly SpeciesRegistryEntry[] = [
   makeEntry({
     id: 'sylph',
     label: 'Sylph',
+    strength: 0.45,
     isFantasy: true,
     recipe: { bodyPlan: 'biped', lineage: 'elemental-air', blend: 'kemonomimi', origin: 'magical' },
     legs: 'biped',
@@ -840,6 +875,7 @@ const BUILTIN_SPECIES_LIST: readonly SpeciesRegistryEntry[] = [
   makeEntry({
     id: 'satyr',
     label: 'Satyr',
+    strength: 1.2,
     isFantasy: true,
     recipe: { bodyPlan: 'digitigrade', lineage: 'caprine', blend: 'hybrid', origin: 'magical' },
     legs: 'digitigrade',
@@ -852,6 +888,7 @@ const BUILTIN_SPECIES_LIST: readonly SpeciesRegistryEntry[] = [
   makeEntry({
     id: 'deer',
     label: 'Deerkin',
+    strength: 0.95,
     isFantasy: true,
     recipe: { bodyPlan: 'digitigrade', lineage: 'cervine', blend: 'kemonomimi', origin: 'natural' },
     legs: 'digitigrade',
@@ -864,6 +901,7 @@ const BUILTIN_SPECIES_LIST: readonly SpeciesRegistryEntry[] = [
   makeEntry({
     id: 'fox',
     label: 'Foxkin',
+    strength: 0.9,
     isFantasy: true,
     recipe: { bodyPlan: 'biped', lineage: 'canine', blend: 'kemonomimi', origin: 'natural' },
     legs: 'biped',
@@ -875,6 +913,7 @@ const BUILTIN_SPECIES_LIST: readonly SpeciesRegistryEntry[] = [
   makeEntry({
     id: 'wolf',
     label: 'Wolfkin',
+    strength: 1.25,
     isFantasy: true,
     recipe: { bodyPlan: 'biped', lineage: 'canine', blend: 'kemonomimi', origin: 'natural' },
     legs: 'biped',
@@ -886,6 +925,7 @@ const BUILTIN_SPECIES_LIST: readonly SpeciesRegistryEntry[] = [
   makeEntry({
     id: 'cat',
     label: 'Catkin',
+    strength: 0.95,
     isFantasy: true,
     recipe: { bodyPlan: 'biped', lineage: 'feline', blend: 'kemonomimi', origin: 'natural' },
     legs: 'biped',
@@ -897,6 +937,7 @@ const BUILTIN_SPECIES_LIST: readonly SpeciesRegistryEntry[] = [
   makeEntry({
     id: 'dog',
     label: 'Dogkin',
+    strength: 1.05,
     isFantasy: true,
     recipe: { bodyPlan: 'biped', lineage: 'canine', blend: 'kemonomimi', origin: 'natural' },
     legs: 'biped',
@@ -908,6 +949,7 @@ const BUILTIN_SPECIES_LIST: readonly SpeciesRegistryEntry[] = [
   makeEntry({
     id: 'kraken',
     label: 'Kraken (Tentacle Monster)',
+    strength: 2.6,
     isFantasy: true,
     recipe: { bodyPlan: 'cecaelia-tentacles', lineage: 'cephalopod', blend: 'hybrid', origin: 'eldritch' },
     legs: 'cecaelia-tentacles',
@@ -920,6 +962,7 @@ const BUILTIN_SPECIES_LIST: readonly SpeciesRegistryEntry[] = [
   makeEntry({
     id: 'abyssal',
     label: 'Abyssal (Tentacle Monster)',
+    strength: 2.2,
     isFantasy: true,
     recipe: { bodyPlan: 'cecaelia-tentacles', lineage: 'cephalopod', blend: 'hybrid', origin: 'eldritch' },
     legs: 'cecaelia-tentacles',
@@ -932,6 +975,7 @@ const BUILTIN_SPECIES_LIST: readonly SpeciesRegistryEntry[] = [
   makeEntry({
     id: 'demon',
     label: 'Demon',
+    strength: 3,
     isFantasy: true,
     recipe: { bodyPlan: 'digitigrade', lineage: 'human', blend: 'hybrid', origin: 'infernal' },
     legs: 'digitigrade',
@@ -952,6 +996,7 @@ const BUILTIN_SPECIES_LIST: readonly SpeciesRegistryEntry[] = [
   makeEntry({
     id: 'succubus',
     label: 'Succubus',
+    strength: 1.4,
     isFantasy: true,
     recipe: { bodyPlan: 'biped', lineage: 'human', blend: 'hybrid', origin: 'infernal' },
     legs: 'biped',
@@ -971,6 +1016,7 @@ const BUILTIN_SPECIES_LIST: readonly SpeciesRegistryEntry[] = [
   makeEntry({
     id: 'incubus',
     label: 'Incubus',
+    strength: 1.5,
     isFantasy: true,
     recipe: { bodyPlan: 'biped', lineage: 'human', blend: 'hybrid', origin: 'infernal' },
     legs: 'biped',
@@ -990,6 +1036,7 @@ const BUILTIN_SPECIES_LIST: readonly SpeciesRegistryEntry[] = [
   makeEntry({
     id: 'kobold',
     label: 'Kobold',
+    strength: 0.6,
     isFantasy: true,
     recipe: { bodyPlan: 'digitigrade', lineage: 'reptile', blend: 'anthro', origin: 'natural' },
     legs: 'digitigrade',
@@ -1009,6 +1056,7 @@ const BUILTIN_SPECIES_LIST: readonly SpeciesRegistryEntry[] = [
   makeEntry({
     id: 'anthro-bovine',
     label: 'Cowkin (Cow / Bull)',
+    strength: 1.9,
     isFantasy: true,
     recipe: { bodyPlan: 'digitigrade', lineage: 'bovine', blend: 'kemonomimi', origin: 'natural' },
     legs: 'digitigrade',
@@ -1028,6 +1076,7 @@ const BUILTIN_SPECIES_LIST: readonly SpeciesRegistryEntry[] = [
   makeEntry({
     id: 'anthro-shark',
     label: 'Sharkkin',
+    strength: 1.6,
     isFantasy: true,
     recipe: { bodyPlan: 'biped', lineage: 'aquatic', blend: 'hybrid', origin: 'natural' },
     legs: 'biped',
@@ -1047,6 +1096,7 @@ const BUILTIN_SPECIES_LIST: readonly SpeciesRegistryEntry[] = [
   makeEntry({
     id: 'anthro-frog',
     label: 'Frogkin',
+    strength: 0.95,
     isFantasy: true,
     recipe: { bodyPlan: 'biped', lineage: 'amphibian', blend: 'hybrid', origin: 'natural' },
     legs: 'biped',
@@ -1064,6 +1114,7 @@ const BUILTIN_SPECIES_LIST: readonly SpeciesRegistryEntry[] = [
   makeEntry({
     id: 'anthro-mouse',
     label: 'Mousekin',
+    strength: 0.6,
     isFantasy: true,
     recipe: { bodyPlan: 'digitigrade', lineage: 'rodent', blend: 'kemonomimi', origin: 'natural' },
     legs: 'digitigrade',
@@ -1082,6 +1133,7 @@ const BUILTIN_SPECIES_LIST: readonly SpeciesRegistryEntry[] = [
   makeEntry({
     id: 'anthro-rat',
     label: 'Ratkin',
+    strength: 0.75,
     isFantasy: true,
     recipe: { bodyPlan: 'digitigrade', lineage: 'rodent', blend: 'kemonomimi', origin: 'natural' },
     legs: 'digitigrade',
@@ -1100,6 +1152,7 @@ const BUILTIN_SPECIES_LIST: readonly SpeciesRegistryEntry[] = [
   makeEntry({
     id: 'anthro-raccoon',
     label: 'Raccoonkin',
+    strength: 0.8,
     isFantasy: true,
     recipe: { bodyPlan: 'digitigrade', lineage: 'procyonid', blend: 'kemonomimi', origin: 'natural' },
     legs: 'digitigrade',
@@ -1114,6 +1167,7 @@ const BUILTIN_SPECIES_LIST: readonly SpeciesRegistryEntry[] = [
   makeEntry({
     id: 'anthro-bat',
     label: 'Batkin',
+    strength: 0.6,
     isFantasy: true,
     recipe: { bodyPlan: 'digitigrade', lineage: 'chiropteran', blend: 'kemonomimi', origin: 'natural' },
     legs: 'digitigrade',
@@ -1134,6 +1188,7 @@ const BUILTIN_SPECIES_LIST: readonly SpeciesRegistryEntry[] = [
   makeEntry({
     id: 'zombie',
     label: 'Zombie',
+    strength: 1.15,
     isFantasy: true,
     recipe: { bodyPlan: 'biped', lineage: 'human', blend: 'human', origin: 'undead' },
     legs: 'biped',
@@ -1146,6 +1201,7 @@ const BUILTIN_SPECIES_LIST: readonly SpeciesRegistryEntry[] = [
   makeEntry({
     id: 'ghoul',
     label: 'Ghoul',
+    strength: 1.4,
     isFantasy: true,
     recipe: { bodyPlan: 'biped', lineage: 'human', blend: 'human', origin: 'undead' },
     legs: 'biped',
@@ -1158,6 +1214,7 @@ const BUILTIN_SPECIES_LIST: readonly SpeciesRegistryEntry[] = [
   makeEntry({
     id: 'skeleton',
     label: 'Skeleton',
+    strength: 0.65,
     isFantasy: true,
     recipe: { bodyPlan: 'biped', lineage: 'human', blend: 'human', origin: 'undead' },
     legs: 'biped',
@@ -1170,6 +1227,7 @@ const BUILTIN_SPECIES_LIST: readonly SpeciesRegistryEntry[] = [
   makeEntry({
     id: 'vampire',
     label: 'Vampire',
+    strength: 3,
     isFantasy: true,
     recipe: { bodyPlan: 'biped', lineage: 'human', blend: 'human', origin: 'undead' },
     legs: 'biped',
@@ -1182,6 +1240,7 @@ const BUILTIN_SPECIES_LIST: readonly SpeciesRegistryEntry[] = [
   makeEntry({
     id: 'werewolf',
     label: 'Werewolf',
+    strength: 4,
     isFantasy: true,
     recipe: { bodyPlan: 'digitigrade', lineage: 'canine', blend: 'anthro', origin: 'cursed' },
     legs: 'digitigrade',
