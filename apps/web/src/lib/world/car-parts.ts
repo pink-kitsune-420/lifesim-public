@@ -53,7 +53,10 @@ const SHAPES: Readonly<Record<CarBody, Shape>> = {
 
 const DARK = '#262b33';
 const TYRE = '#1f232a';
-const GLASS = '#33475c';
+/** Window glass, how much of it one sees, and what window and dark inside come to from far off. */
+const GLASS = '#a9c9d8';
+const TINT = 0.36;
+const GLASS_FAR = '#5b6c79';
 const CLOTH = '#4a515c';
 const CHROME = '#c3cad2';
 const LAMP = '#fff3cf';
@@ -69,6 +72,8 @@ const box = (x: number, y: number, z: number, w: number, h: number, d: number, c
 const bit = (x: number, y: number, z: number, w: number, h: number, d: number, c: string, more?: Partial<PropPart>): PropPart =>
   box(x, y, z, w, h, d, c, { sharp: true, ...more });
 const disc = (x: number, mid: number, z: number, size: number, thick: number, c: string, sharp?: true): PropPart => ({ s: 'ball', x, y: mid - size / 2, z, w: thick, h: size, d: size, c, ...(sharp ? { sharp } : {}) }); // prettier-ignore
+
+const fine = (p: PropPart): PropPart => ({ ...p, fine: true });
 
 const has = (b: CarBuild, mod: string) => !!b.mods?.includes(mod);
 /** Bigger tyres stand it up higher. */
@@ -95,13 +100,26 @@ function wheels(b: CarBuild): PropPart[] {
   const metal = shape.spokes ? '#b08a45' : smooth ? '#e6eaee' : '#aeb5bd';
   return at.flatMap(([s, z]) => [
     // The arch it turns in shows as a dark rim round the tyre.
-    ...(shape.spokes ? [] : [disc(s * (side - 0.09), size / 2 + 0.01, z, size + 0.08, 0.17, shade(DARK, -0.1), true)]),
+    ...(shape.spokes ? [] : [fine(disc(s * (side - 0.09), size / 2 + 0.01, z, size + 0.08, 0.17, shade(DARK, -0.1), true))]),
     disc(s * x, size / 2, z, size, wide, TYRE),
-    disc(s * (x + wide / 2 - 0.02), size / 2, z, size * (smooth ? 0.78 : 0.64), 0.07, metal, true),
+    fine(disc(s * (x + wide / 2 - 0.02), size / 2, z, size * (smooth ? 0.78 : 0.64), 0.07, metal, true)),
     // Seen between the spokes, or a plain cap.
-    ...(has(b, 'heavy-brakes') ? [disc(s * (x + wide / 2 - 0.02), size / 2, z, size * 0.4, 0.085, '#d8362c', true)] : []),
-    bit(s * (x + wide / 2 - 0.02), size / 2 - 0.06, z, 0.1, 0.12, 0.12, '#6c747d'),
+    ...(has(b, 'heavy-brakes') ? [fine(disc(s * (x + wide / 2 - 0.02), size / 2, z, size * 0.4, 0.085, '#d8362c', true))] : []),
+    fine(bit(s * (x + wide / 2 - 0.02), size / 2 - 0.06, z, 0.1, 0.12, 0.12, '#6c747d')),
   ]);
+}
+
+/** The windows all round, under the roof: a shell of glass that whoever sits inside shows through. */
+function windows(b: CarBuild): PropPart {
+  const shape = SHAPES[b.body];
+  const { w, d } = b;
+  const [cowl, brow, crown, tail] = [shape.cowl * d, shape.brow * d, shape.crown * d, shape.tail * d];
+  const z = (cowl + tail) / 2;
+  return bit(0, BELT + liftOf(b), z, w - 0.18, shape.roof - 0.06 - BELT, cowl - tail - 0.06, GLASS, {
+    top: [w - (shape.blind ? 0.26 : 0.42), brow - crown],
+    lean: [0, (brow + crown) / 2 - z],
+    glass: TINT,
+  });
 }
 
 /** Everything of a car but its cabin. `hollow` leaves the middle out, for people to sit in. */
@@ -164,8 +182,8 @@ function bodywork(b: CarBuild, hollow: boolean): PropPart[] {
     box(0, 0.28 + up, nose - 0.02, w - 0.04, 0.17, 0.1, bumper),
     box(0, 0.28 + up, rump + 0.02, w - 0.04, 0.17, 0.1, bumper),
     bit(0, 0.47 + up, nose - 0.01, w * 0.42, b.body === 'sedan' ? 0.4 : 0.13, 0.03, b.body === 'sedan' ? CHROME : DARK),
-    bit(0, 0.33 + up, nose + 0.035, 0.44, 0.1, 0.02, '#f4f4ee'),
-    bit(0, 0.48 + up, rump, 0.44, 0.1, 0.03, '#f4f4ee'),
+    fine(bit(0, 0.33 + up, nose + 0.035, 0.44, 0.1, 0.02, '#f4f4ee')),
+    fine(bit(0, 0.48 + up, rump, 0.44, 0.1, 0.03, '#f4f4ee')),
     ...[-1, 1].flatMap((s) => [
       bit(s * w * 0.36, lampY, nose - 0.02, slim ? 0.44 : 0.3, slim ? 0.06 : 0.13, 0.05, LAMP, { glow: true }),
       bit(s * w * 0.38, lampY, rump + 0.02, slim ? 0.44 : 0.24, slim ? 0.06 : 0.15, 0.05, RED, { glow: true }),
@@ -304,6 +322,8 @@ function cabinOf(b: CarBuild): Cabin | null {
     roof: [
       box(0, head, mid, rail * 2 + 0.1, 0.06, long + 0.12, shape.open ? '#3a3128' : shade(paint, 0.1), { top: [rail * 2 - 0.04, long - 0.04] }),
       ...onRoof(b, head + 0.06, mid, long),
+      // The glass comes off with the roof, so that nothing is in the way when one looks in.
+      ...(shape.open ? [] : [windows(b)]),
     ],
     sides: [side(1), side(-1), across(tail + 0.04, -1, back), across(cowl - 0.04, 1, [])],
   };
@@ -374,6 +394,7 @@ export function carDeck(b: CarBuild): Deck {
         bit(s * (w / 2 - 0.16), BELT + up - 0.02, cowl - 0.04, 0.05, 0.36, 0.05, CHROME, { lean: [-s * 0.06, -0.18] }),
       ]),
       bit(0, shape.roof + up - 0.06, cowl - 0.22, w - 0.4, 0.04, 0.05, CHROME),
+      bit(0, BELT + up, cowl - 0.04, w - 0.36, shape.roof - 0.06 - BELT, 0.02, GLASS, { lean: [0, -0.18], glass: TINT }),
       box(0, 0.54 + up, tail + 0.02, w - 0.14, 0.32, 0.08, b.paint),
     );
   deck = {
@@ -395,32 +416,38 @@ export function carDeck(b: CarBuild): Deck {
   return deck;
 }
 
-/** A car shut and dark inside, to stand at the kerb or go by far off: the same one, without what nobody sees. */
-export function carParts(b: CarBuild): PropPart[] {
-  const shape = SHAPES[b.body];
-  const cabin = cabinOf(b);
-  if (!cabin || shape.open) {
-    const deck = carDeck(b);
-    return [
-      ...deck.hull,
-      ...deck.fixtures.flatMap((f) => f.parts),
-      ...(deck.cabin ? [...deck.cabin.sides.flatMap((q) => q.parts), ...deck.cabin.roof] : []),
-    ];
-  }
-  const { w, d, paint } = b;
+/** The seats and the dashboard as one sees them through the windows of a car with nobody in it. */
+function seatsIn(b: CarBuild): PropPart[] {
+  const deck = carDeck(b);
+  const cowl = SHAPES[b.body].cowl * b.d;
   const up = liftOf(b);
-  const [cowl, brow, crown, tail] = [shape.cowl * d, shape.brow * d, shape.crown * d, shape.tail * d];
-  const [z, topZ] = [(cowl + tail) / 2, (brow + crown) / 2];
-  const wide = w - (shape.blind ? 0.26 : 0.42);
   return [
-    ...bodywork(b, false),
-    box(0, 0.74 + up, z, w - 0.06, BELT - 0.74, cowl - tail, paint),
-    // One block of dark glass, with the posts standing on its corners.
-    bit(0, BELT + up, z, w - 0.18, shape.roof - 0.06 - BELT, cowl - tail - 0.06, GLASS, { top: [wide, brow - crown], lean: [0, topZ - z] }),
-    ...cabin.sides.flatMap((q) => q.parts.filter((p) => p.y >= 0.69 + up && !(p.w > 0.07 && p.d > 1 && p.y < BELT))),
+    ...deck.fixtures.flatMap((f) => f.parts.filter((p) => p.s === 'box' && !p.glow && Math.min(p.w, p.h) > 0.06)),
+    // The wheel, edge on to the seat.
+    bit(deck.helm.x, 0.68 + up, Math.min(cowl - 0.2, deck.helm.z + 0.42), 0.32, 0.26, 0.03, '#15181d'),
+    // Behind glass nobody sees whether an edge is rounded.
+  ].map((p) => ({ ...p, fine: true, sharp: true }));
+}
+
+/** A car with nobody in it, to stand at the kerb or go by: the same one, with less inside it than one can sit in. */
+export function carParts(b: CarBuild): PropPart[] {
+  const deck = carDeck(b);
+  const { cabin } = deck;
+  if (!cabin || SHAPES[b.body].open)
+    return [...deck.hull, ...deck.fixtures.flatMap((f) => f.parts), ...(cabin ? [...cabin.sides.flatMap((q) => q.parts), ...cabin.roof] : [])];
+  return [
+    ...deck.hull,
+    ...seatsIn(b),
+    ...cabin.sides.flatMap((q) => q.parts.map((p) => (Math.max(p.w, p.h, p.d) < 0.2 ? fine(p) : p))),
     ...cabin.roof,
   ];
 }
+
+/** Too thin to make out from down the street: a window post, a rail, a sill. */
+const thin = (p: PropPart) => p.s === 'box' && [p.w, p.h, p.d].sort((a, b) => b - a)[1]! < 0.1;
+/** The same from further off: no inside behind the glass, and nothing too small to make out. */
+export const fromAfar = (parts: readonly PropPart[]): PropPart[] =>
+  parts.filter((p) => !p.fine && !(thin(p) && !p.glow)).map((p) => (p.glass ? { ...p, glass: undefined, c: GLASS_FAR } : p));
 
 /** A small motorcycle with a step to put both feet on. */
 export function mopedParts(paint: string): PropPart[] {

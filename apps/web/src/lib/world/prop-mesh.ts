@@ -1,8 +1,9 @@
 import * as THREE from 'three';
-import { LAMP_FRAGMENT, LAMP_SHINE, lampUniforms } from './lamp-light';
+import { LAMP_FRAGMENT, LAMP_SHINE, lampUniforms, ROOM_SHINE } from './lamp-light';
 import { scatter, type WindowLight } from './window-light';
 import { boxJoins } from './box-joins';
-import { finishNumber, finishShader } from './finish-3d';
+import { blockOf, Stretches } from './in-view';
+import { finishNumber, finishShader, groundShader } from './finish-3d';
 import { buildSoft, leafShader, leafUniforms, type PlacedSoft } from './plants-3d';
 import type { MeshDetailLevel } from '../perf-presets';
 import { isSoft } from './plants';
@@ -34,7 +35,7 @@ class PartWriter {
   readonly pos: number[] = [];
   readonly nor: number[] = [];
   readonly col: number[] = [];
-  readonly lines: number[] = [];
+  lines: number[] = [];
   /** Which window each corner belongs to; empty while there are none. */
   readonly panes: number[] = [];
   pane = 0;
@@ -87,6 +88,7 @@ class PartWriter {
       if (n) this.nor.push(n[0], n[1], n[2]);
       else this.nor.push(nx, ny, nz);
       this.col.push(this.r, this.g, this.b);
+      if (this.tint < 1) this.tints.push(this.tint);
       if (this.pane) this.panes[this.pos.length / 3 - 1] = this.pane;
       if (this.finish) this.finishes[this.pos.length / 3 - 1] = this.finish;
     }
@@ -280,11 +282,20 @@ class PartWriter {
     }
   }
 
-  geometry(): THREE.BufferGeometry {
+  /** How much of each glass corner one sees. */
+  tint = 1;
+  private readonly tints: number[] = [];
+
+  /** `clear`: see-through, each part as much as it says. */
+  geometry(clear = false): THREE.BufferGeometry {
     const g = new THREE.BufferGeometry();
     g.setAttribute('position', new THREE.Float32BufferAttribute(this.pos, 3));
     g.setAttribute('normal', new THREE.Float32BufferAttribute(this.nor, 3));
-    g.setAttribute('color', new THREE.Float32BufferAttribute(this.col, 3));
+    if (clear) {
+      const rgba = new Float32Array((this.col.length / 3) * 4);
+      for (let i = 0; i < this.tints.length; i++) rgba.set([this.col[i * 3]!, this.col[i * 3 + 1]!, this.col[i * 3 + 2]!, this.tints[i]!], i * 4);
+      g.setAttribute('color', new THREE.BufferAttribute(rgba, 4));
+    } else g.setAttribute('color', new THREE.Float32BufferAttribute(this.col, 3));
     // Without it the shader reads 0: no window.
     if (this.panes.length) {
       const panes = new Float32Array(this.pos.length / 3);
@@ -305,6 +316,8 @@ export interface WorldMaterials {
   solid: THREE.Material;
   /** Lit solid material with object-local surface noise (for moving vehicles, animals, and dynamic props). */
   solidLocal: THREE.Material;
+  /** What lies flat underfoot. */
+  ground: THREE.Material;
   glow: THREE.MeshBasicMaterial;
   /** Translucent see-through window glass. */
   glass: THREE.MeshStandardMaterial;
@@ -329,6 +342,17 @@ export interface WorldMaterials {
   dispose(): void;
 }
 
+/** What a tinted window mirrors of the sky: two soft slanting stripes, that slide over it as either goes by. */
+const GLINT = /* glsl */ `
+  if ( vColor.a > 0.3 ) {
+    vec3 glassAt = ( -vViewPosition - viewMatrix[ 3 ].xyz ) * mat3( viewMatrix );
+    float stripe = fract( ( glassAt.x + glassAt.z * 0.8 + glassAt.y * 1.1 ) / 1.9 );
+    float glint = smoothstep( 0.2, 0.24, stripe ) * ( 1.0 - smoothstep( 0.42, 0.46, stripe ) );
+    glint = max( glint, smoothstep( 0.5, 0.53, stripe ) * ( 1.0 - smoothstep( 0.56, 0.59, stripe ) ) );
+    outgoingLight += vec3( 0.32, 0.36, 0.4 ) * glint * uUnlit;
+    diffuseColor.a += glint * 0.14;
+  }`;
+
 /** A lit window: seen through, but with the room behind it glowing. */
 const PANE_SHINE = /* glsl */ `
   float paneLit = vPane > 0.0 ? smoothstep( vPane - 0.015, vPane + 0.015, uPane.a ) : 0.0;
@@ -345,7 +369,15 @@ export function createWorldMaterials(look: WorldLook): WorldMaterials {
   const wind = leafUniforms();
   const unlit = { value: 1 };
   const pane = { value: new THREE.Vector4(1, 0.8, 0.5, 0) };
-  const lift = <T extends THREE.Material>(material: T, painted = false, leafy = false, localSpace = false, paned = false): T => {
+  const lift = <T extends THREE.Material>(
+    material: T,
+    painted = false,
+    leafy = false,
+    localSpace = false,
+    paned = false,
+    flat = false,
+    tinted = false,
+  ): T => {
     // Rooms need more bounce light than the character rig's studio lighting gives them.
     const activeSurface = localSpace ? surfaceLocal : surface;
     material.onBeforeCompile = (shader) => {
@@ -353,7 +385,7 @@ export function createWorldMaterials(look: WorldLook): WorldMaterials {
       Object.assign(shader.uniforms, lampUniforms);
       shader.fragmentShader = `uniform vec3 uWorldAmbient;\n${LAMP_FRAGMENT}\n${shader.fragmentShader}`.replace(
         '#include <opaque_fragment>',
-        `outgoingLight += diffuseColor.rgb * uWorldAmbient;\n${LAMP_SHINE}\n${paned ? PANE_SHINE : ''}\n#include <opaque_fragment>`,
+        `outgoingLight += diffuseColor.rgb * uWorldAmbient;\n${flat ? ROOM_SHINE : LAMP_SHINE}\n${paned ? PANE_SHINE : ''}\n${tinted ? GLINT : ''}\n#include <opaque_fragment>`,
       );
       if (paned) {
         shader.uniforms.uPane = pane;
@@ -366,16 +398,18 @@ export function createWorldMaterials(look: WorldLook): WorldMaterials {
       }
       // Only what stands still: on something moving the courses would slide.
       if (paned && painted) finishShader(shader);
+      if (flat) groundShader(shader);
       if (painted) activeSurface?.apply(shader);
       if (leafy) leafShader(shader, wind);
     };
     material.userData.lampLit = true;
     material.customProgramCacheKey = () =>
-      `world-ambient${paned ? ':pane' : ''}${paned && painted ? ':finish' : ''}${painted && activeSurface ? `:${activeSurface.key}` : ''}${leafy ? ':leaf' : ''}`;
+      `world-ambient${paned ? ':pane' : ''}${tinted ? ':tint' : ''}${paned && painted ? ':finish' : ''}${flat ? ':ground' : ''}${painted && activeSurface ? `:${activeSurface.key}` : ''}${leafy ? ':leaf' : ''}`;
     return material;
   };
   let solid: THREE.Material;
   let solidLocal: THREE.Material;
+  let ground: THREE.Material;
   let leaf: THREE.Material;
   if (look.cel) {
     const steps = style?.ramp.length ? style.ramp : [118, 190, 255];
@@ -384,17 +418,21 @@ export function createWorldMaterials(look: WorldLook): WorldMaterials {
     ramp.needsUpdate = true;
     solid = lift(new THREE.MeshToonMaterial({ vertexColors: true, gradientMap: ramp }), true, false, false, true);
     solidLocal = lift(new THREE.MeshToonMaterial({ vertexColors: true, gradientMap: ramp }), true, false, true);
+    ground = lift(new THREE.MeshToonMaterial({ vertexColors: true, gradientMap: ramp }), true, false, false, false, true);
     leaf = lift(new THREE.MeshToonMaterial({ vertexColors: true, gradientMap: ramp, side: THREE.DoubleSide }), true, true);
   } else {
     solid = lift(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.82, metalness: 0 }), true, false, false, true);
     solidLocal = lift(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.82, metalness: 0 }), true, false, true);
+    ground = lift(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.82, metalness: 0 }), true, false, false, false, true);
     leaf = lift(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.9, metalness: 0, side: THREE.DoubleSide }), true, true);
   }
   const glow = new THREE.MeshBasicMaterial({ vertexColors: true });
   const glass = lift(
-    new THREE.MeshStandardMaterial({ vertexColors: true, transparent: true, opacity: 0.18, roughness: 0.06, metalness: 0.05, depthWrite: false }),
+    new THREE.MeshStandardMaterial({ vertexColors: true, transparent: true, roughness: 0.06, metalness: 0.05, depthWrite: false }),
     false,
     false,
+    false,
+    true,
     false,
     true,
   );
@@ -406,6 +444,7 @@ export function createWorldMaterials(look: WorldLook): WorldMaterials {
   return {
     solid,
     solidLocal,
+    ground,
     leaf,
     glow,
     glass,
@@ -443,6 +482,7 @@ export function createWorldMaterials(look: WorldLook): WorldMaterials {
     dispose() {
       solid.dispose();
       solidLocal.dispose();
+      ground.dispose();
       leaf.dispose();
       glow.dispose();
       glass.dispose();
@@ -460,28 +500,58 @@ export function createWorldMaterials(look: WorldLook): WorldMaterials {
 /** The faces to leave out of something flat on a wall of a building that stands round its own middle. */
 const allButOuter = (p: PropPart): number => 63 & ~(p.w < p.d ? (p.x > 0 ? 8 : 1) : p.z > 0 ? 32 : 4);
 
+/** The same things with neighbours after each other. */
+function byBlock<T extends { x: number; z: number }>(list: readonly T[], x = 0, z = 0): readonly T[] {
+  if (list.length < 2) return list;
+  const at = new Map(list.map((it) => [it, blockOf(it.x + x, it.z + z)]));
+  return [...list].sort((a, b) => at.get(a)! - at.get(b)!);
+}
+/** Something of this many parts is large enough to be seen only in part: the ground, or a building one stands in. */
+const LARGE = 60;
+
+/** How much one sees of a window pane that doesn't say. */
+const CLEAR = 0.18;
+/** A shell of glass has sides only, see `boxJoins`. */
+const TOP_AND_FOOT = 18;
+
 /** Merge placed parts into at most three meshes: lit solids, glowing surfaces and ink lines. */
 export function buildPartsMesh(
   items: readonly PlacedParts[],
   mats: WorldMaterials,
-  opts: { bevel?: number; shadows?: boolean; ink?: boolean; localSpace?: boolean; detail?: MeshDetailLevel } = {},
+  opts: { bevel?: number; shadows?: boolean; ink?: boolean; localSpace?: boolean; detail?: MeshDetailLevel; ground?: boolean } = {},
 ): THREE.Group {
   const { bevel = 0, shadows = true, ink = true, localSpace = false, detail = 'balanced' } = opts;
   const solid = new PartWriter();
   const glow = new PartWriter();
   const glass = new PartWriter();
+  // One pen for all of it.
+  glow.lines = solid.lines;
   const colors = new Map<string, THREE.Color>();
   const lines = ink && !!mats.ink;
   const soft: PlacedSoft[] = [];
-  for (const item of items) {
-    const joins = localSpace || bevel || !ink ? null : boxJoins(item.parts);
-    for (const [i, p] of item.parts.entries()) {
+  // What stands still is written block by block, to draw only what is in view.
+  const still = !localSpace && !bevel;
+  const spans = still ? { solid: new Stretches(), ink: new Stretches(), glow: new Stretches(), glass: new Stretches() } : null;
+  for (const item of still ? byBlock(items) : items) {
+    const large = !!spans && items.length === 1 && item.parts.length > LARGE;
+    const parts = large ? byBlock(item.parts, item.x, item.z) : item.parts;
+    const joins = localSpace || bevel || !ink ? null : boxJoins(parts);
+    const note = (at: { x: number; z: number }) => {
+      const block = blockOf(at.x, at.z);
+      spans!.solid.note(block, solid.pos);
+      spans!.ink.note(block, solid.lines);
+      spans!.glow.note(block, glow.pos);
+      spans!.glass.note(block, glass.pos);
+    };
+    for (const [i, p] of parts.entries()) {
+      if (large && i) note({ x: item.x + parts[i - 1]!.x, z: item.z + parts[i - 1]!.z });
       if (isSoft(p)) {
         soft.push({ p, x: item.x, y: item.y, z: item.z });
         continue;
       }
       const out = p.glass ? glass : p.glow ? glow : solid;
       out.color(mats.hue(p.c), colors);
+      if (p.glass) glass.tint = p.glass === true ? CLEAR : p.glass;
       // The same kind of house up the road keeps other hours.
       out.pane = p.pane ? scatter(p.pane * 97 + Math.round(item.x) * 3 + Math.round(item.z) * 7) : 0;
       out.finish = finishNumber(p.finish);
@@ -502,7 +572,7 @@ export function buildPartsMesh(
           lines && !outline,
           p.yaw ?? 0,
           p.top || p.lean ? p : undefined,
-          p.flush ? allButOuter(p) : join?.buried,
+          p.flush ? allButOuter(p) : p.glass && p.top ? TOP_AND_FOOT : join?.buried,
         );
         if (lines && outline && Math.max(p.w, p.h, p.d) > 0.16 && Math.min(p.w, p.h, p.d) > 0.018)
           for (let k = 0; k < outline.length; k += 3) out.lines.push(item.x + outline[k]!, item.y + outline[k + 1]!, item.z + outline[k + 2]!);
@@ -513,27 +583,39 @@ export function buildPartsMesh(
       else if (p.s === 'rock') out.rock(p, x, y, z, lines, (hex) => out.color(mats.hue(hex), colors));
       else if (p.pts) out.patch(p.pts, x, y, z);
     }
+    const last = parts[parts.length - 1];
+    if (spans && last) note(large ? { x: item.x + last.x, z: item.z + last.z } : item);
   }
   const group = new THREE.Group();
   if (solid.pos.length) {
-    const mesh = new THREE.Mesh(solid.geometry(), localSpace ? mats.solidLocal : mats.solid);
+    const mesh = new THREE.Mesh(solid.geometry(), localSpace ? mats.solidLocal : opts.ground ? mats.ground : mats.solid);
     mesh.castShadow = shadows;
     mesh.receiveShadow = true;
+    spans?.solid.watch(mesh);
     group.add(mesh);
   }
   if (soft.length) for (const m of buildSoft(soft, mats.leaf, mats.hue, shadows, detail)) group.add(m);
-  if (glow.pos.length) group.add(new THREE.Mesh(glow.geometry(), mats.glow));
+  if (glow.pos.length) {
+    const lit = new THREE.Mesh(glow.geometry(), mats.glow);
+    spans?.glow.watch(lit);
+    group.add(lit);
+  }
   if (glass.pos.length) {
-    const gm = new THREE.Mesh(glass.geometry(), mats.glass);
+    const gm = new THREE.Mesh(glass.geometry(true), mats.glass);
+    // Whoever sits behind tinted glass is drawn first.
+    if (glass.tint > CLEAR) gm.renderOrder = 3;
+    spans?.glass.watch(gm);
     gm.castShadow = false;
     gm.receiveShadow = false;
     group.add(gm);
   }
-  const strokes = [...solid.lines, ...glow.lines];
+  const strokes = solid.lines;
   if (lines && strokes.length) {
     const g = new THREE.BufferGeometry();
     g.setAttribute('position', new THREE.Float32BufferAttribute(strokes, 3));
-    group.add(new THREE.LineSegments(g, mats.ink!));
+    const drawn = new THREE.LineSegments(g, mats.ink!);
+    spans?.ink.watch(drawn);
+    group.add(drawn);
   }
   return group;
 }

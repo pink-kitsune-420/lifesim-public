@@ -143,3 +143,45 @@ describe('a house in front of what you drive', () => {
     mats.dispose();
   });
 });
+
+describe('cars at the kerb', () => {
+  it('have their insides round the player and are simple further off, each drawn once', () => {
+    const { world } = start('city');
+    const open = new OpenWorld(world);
+    const c = worldMapChunkDb.curatedChunks(world)[0]!;
+    const mats = createWorldMaterials({ cel: true, ink: '#24242c' });
+    const street = new StreetScene(mats);
+    const parked = open.chunk(c.cx, c.cy).objects.filter((o) => o.kind === 'car');
+    const [a, b] = [
+      parked[0]!,
+      [...parked].sort((p, q) => Math.hypot(q.x - parked[0]!.x, q.z - parked[0]!.z) - Math.hypot(p.x - parked[0]!.x, p.z - parked[0]!.z))[0]!,
+    ];
+    expect(Math.hypot(a.x - b.x, a.z - b.z)).toBeGreaterThan(90);
+    /** Whether car windows are drawn at a spot: only cars with an inside have tinted glass. */
+    const inside = (o: { x: number; z: number }) => {
+      let n = 0;
+      street.group.traverseVisible((m) => {
+        if ((m as THREE.Mesh).material !== mats.glass || m.renderOrder !== 3) return;
+        const at = (m as THREE.Mesh).geometry.getAttribute('position');
+        for (let i = 0; i < at.count; i++) if (Math.abs(at.getX(i) - o.x) < 2.2 && Math.abs(at.getZ(i) - o.z) < 2.2) n++;
+      });
+      return n;
+    };
+    const walk = (to: { x: number; z: number }) => {
+      for (let i = 0; i < 40; i++) street.update(open, to.x, to.z);
+    };
+    walk(a);
+    expect(inside(a)).toBeGreaterThan(0);
+    expect(inside(b)).toBe(0);
+    const once = inside(a);
+    walk(b);
+    expect(inside(b)).toBeGreaterThan(0);
+    expect(inside(a)).toBe(0);
+    walk(a);
+    expect(inside(a)).toBe(once);
+    // And once there, nothing changes any more.
+    expect(street.update(open, a.x, a.z)).toBe(false);
+    street.dispose();
+    mats.dispose();
+  });
+});

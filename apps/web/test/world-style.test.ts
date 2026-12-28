@@ -85,16 +85,18 @@ describe('the world in every art style', () => {
 describe('light under the street lamps', () => {
   it('comes on after dark, one drawing for a whole piece of street, and is gone by day', () => {
     const light = new LampLight();
-    expect(light.over([])).toBeNull();
-    const pool = light.over([
+    expect(light.over([])).toEqual([]);
+    const pools = light.over([
       { x: 1, y: 0, z: 2 },
       { x: 9, y: 1, z: 2 },
-    ])!;
+    ]);
+    expect(pools).toHaveLength(1);
+    const pool = pools[0]!;
     expect(pool.count).toBe(2);
     expect(pool.visible).toBe(false);
     light.setDaylight(0.05);
     expect(pool.visible).toBe(true);
-    expect(light.over([{ x: 0, y: 0, z: 0 }])!.visible).toBe(true);
+    expect(light.over([{ x: 0, y: 0, z: 0 }])[0]!.visible).toBe(true);
     light.setDaylight(0.9);
     expect(pool.visible).toBe(false);
     // Brightest under the lamp and nothing at the edge, so that it has no rim.

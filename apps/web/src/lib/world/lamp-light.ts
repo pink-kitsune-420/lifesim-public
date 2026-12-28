@@ -2,6 +2,8 @@ import * as THREE from 'three';
 
 /** How far the light of a street lamp reaches over the ground, in metres. The drawn views use the same. */
 export const LAMP_REACH = 4.2;
+/** Pools of light are drawn by the patch this wide (m). */
+const PATCH_M = 32;
 const RINGS = 6;
 /** How many lamps can light walls and people at once: the nearest ones. */
 const LAMPS = 4;
@@ -24,6 +26,14 @@ export const lampUniforms = {
   uRoomHue: { value: new THREE.Color(0, 0, 0) },
 };
 export const LAMP_FRAGMENT = `uniform vec4 uLampAt[${LAMPS}];\nuniform int uLampCount;\nuniform vec3 uLampHue;\nuniform vec4 uRoomAt;\nuniform vec3 uRoomHue;`;
+/** The lamp of the room, for what no street lamp lights. */
+export const ROOM_SHINE = /* glsl */ `
+  if ( uRoomAt.w > 0.0 ) {
+    vec3 toRoom = uRoomAt.xyz + vViewPosition;
+    float roomFar = length( toRoom );
+    float roomNear = max( 0.0, 1.0 - roomFar / 9.0 );
+    outgoingLight += diffuseColor.rgb * uRoomHue * ( uRoomAt.w * roomNear * max( 0.0, dot( normal, toRoom / roomFar ) * 0.8 + 0.2 ) );
+  }`;
 /** Goes before `opaque_fragment`. The ground is left out: the pools below light that. */
 export const LAMP_SHINE = /* glsl */ `
   if ( uLampCount > 0 ) {
@@ -40,12 +50,7 @@ export const LAMP_SHINE = /* glsl */ `
     lampSum *= 1.0 - smoothstep( 0.8, 0.97, dot( normal, viewMatrix[ 1 ].xyz ) );
     outgoingLight += diffuseColor.rgb * uLampHue * lampSum;
   }
-  if ( uRoomAt.w > 0.0 ) {
-    vec3 toRoom = uRoomAt.xyz + vViewPosition;
-    float roomFar = length( toRoom );
-    float roomNear = max( 0.0, 1.0 - roomFar / 9.0 );
-    outgoingLight += diffuseColor.rgb * uRoomHue * ( uRoomAt.w * roomNear * max( 0.0, dot( normal, toRoom / roomFar ) * 0.8 + 0.2 ) );
-  }`;
+${ROOM_SHINE}`;
 
 /** Lets somebody who isn't made of the world's own materials stand in the light of the lamps. */
 export function standInLampLight(root: THREE.Object3D): void {
@@ -113,9 +118,19 @@ export class LampLight {
     this.setDaylight(1);
   }
 
-  /** One mesh for all the lamps of a piece of street, or null without any. */
-  over(lamps: readonly { x: number; y: number; z: number; h?: number }[]): THREE.InstancedMesh | null {
-    if (!lamps.length) return null;
+  /** The pools under all the lamps of a piece of street, a patch at a time: whatever is out of the picture isn't drawn. */
+  over(lamps: readonly { x: number; y: number; z: number; h?: number }[]): THREE.InstancedMesh[] {
+    const patches = new Map<string, (typeof lamps)[number][]>();
+    for (const l of lamps) {
+      const at = `${Math.floor(l.x / PATCH_M)}:${Math.floor(l.z / PATCH_M)}`;
+      const patch = patches.get(at);
+      if (patch) patch.push(l);
+      else patches.set(at, [l]);
+    }
+    return [...patches.values()].map((patch) => this.pool(patch));
+  }
+
+  private pool(lamps: readonly { x: number; y: number; z: number; h?: number }[]): THREE.InstancedMesh {
     const mesh = new THREE.InstancedMesh(this.shape, this.look, lamps.length);
     // Just clear of the pavement, which stands a little above the ground.
     lamps.forEach((l, i) => mesh.setMatrixAt(i, new THREE.Matrix4().setPosition(l.x, l.y + 0.05, l.z)));

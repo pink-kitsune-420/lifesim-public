@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { Game, loadMods } from '@lifesim/engine';
 import { BUNDLED_MODS, DEFAULT_MODS, modsForSetting, setVehicles, settingScenarios, trafficOf, vehicleDefs, vehiclesOf } from '@lifesim/bundled';
 import { orderFrom } from '../src/components/world/paint-spin-2d';
-import { bodyFor, carDeck, carParts, type CarBody, type CarBuild } from '../src/lib/world/car-parts';
+import { bodyFor, carDeck, carParts, fromAfar, type CarBody, type CarBuild } from '../src/lib/world/car-parts';
 import { deckParts, deckTop, keepOnDeck, onDeckToWorld, seatToward, worldToDeck } from '../src/lib/world/decks';
 import { interactablesNear } from '../src/lib/world/interactables';
 import { buildPartsMesh, createWorldMaterials } from '../src/lib/world/prop-mesh';
@@ -80,6 +80,58 @@ describe('a car in parts', () => {
     for (const body of BODIES) {
       expect(triangles(carParts(build(body))), body).toBeLessThan(1450);
       expect(triangles(deckParts(carDeck(build(body)))), `${body} with its inside`).toBeLessThan(1700);
+    }
+  });
+
+  it('has tinted glass to look through, with seats behind it, whether anybody is in it or not', () => {
+    for (const body of BODIES) {
+      if (body === 'runabout') continue;
+      const deck = carDeck(build(body));
+      for (const parts of [carParts(build(body)), deckParts(deck)]) {
+        const glass = parts.filter((p) => p.glass);
+        expect(glass, body).toHaveLength(1);
+        // Clear enough to look through, and not so clear that it seems to be missing.
+        expect(glass[0]!.glass, body).toBeGreaterThan(0.25);
+        expect(glass[0]!.glass, body).toBeLessThan(0.6);
+        // Behind it there is a back to every seat.
+        for (const q of [deck.helm, ...deck.seats])
+          expect(
+            parts.some((p) => !p.glass && Math.abs(p.x - q.x) < 0.05 && p.z < q.z && p.z > q.z - 0.5 && p.y + p.h > 0.85),
+            body,
+          ).toBe(true);
+      }
+      // It comes off with the roof, to look at whoever is in there.
+      if (deck.cabin)
+        expect(
+          deck.cabin.roof.some((p) => p.glass),
+          body,
+        ).toBe(true);
+    }
+  });
+
+  it('is far less work from afar, and as large and as red as from close by', () => {
+    const mats = createWorldMaterials({ cel: true, ink: '#222222' });
+    const corners = (parts: PropPart[], detail: 'balanced' | 'low') => {
+      let n = 0;
+      buildPartsMesh([{ parts, x: 0, y: 0, z: 0 }], mats, { ink: false, detail }).traverse((o) => {
+        n += (o as never as { geometry?: { attributes: { position: { count: number } } } }).geometry?.attributes.position.count ?? 0;
+      });
+      return n;
+    };
+    const size = (parts: PropPart[]) => [Math.max(...parts.map((p) => p.x + p.w / 2)), Math.max(...parts.map((p) => p.y + p.h)), Math.max(...parts.map((p) => p.z + p.d / 2))]; // prettier-ignore
+    for (const body of ['saloon', 'hatch', 'estate', 'van', 'pickup'] as const) {
+      const near = carParts(build(body));
+      const far = fromAfar(near);
+      expect(corners(far, 'low'), body).toBeLessThan(corners(near, 'balanced') * 0.55);
+      size(far).forEach((v, i) => expect(Math.abs(v - size(near)[i]!), body).toBeLessThan(0.15));
+      expect(
+        far.some((p) => p.glass),
+        body,
+      ).toBe(false);
+      expect(
+        far.some((p) => p.c === build(body).paint),
+        body,
+      ).toBe(true);
     }
   });
 

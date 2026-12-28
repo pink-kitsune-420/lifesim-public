@@ -32,6 +32,8 @@ Each mod also carries its own semver in its definition; breaking data changes sh
 
 ### Fixed
 
+- Car windows are glass: tinted, with the sky mirrored in them, and seats behind it in every car. Before, some had solid dark windows and others none at all.
+- The street takes about half the work to draw in the side view: what is outside the picture is left out, and parked cars are simpler from far off.
 - Names on buildings are no longer cut off or wider than the door they belong to.
 - In the side view a house in front makes way for the whole of what you drive, the horse and the cart too, and not only for you.
 - Doors, windows, storeys, street lamps and kerbs have the size they would have beside a grown person.

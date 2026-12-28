@@ -1,4 +1,4 @@
-import { bodyFor, carDeck, carKey, carParts, type CarBuild } from './car-parts';
+import { bodyFor, carDeck, carKey, carParts, fromAfar, type CarBuild } from './car-parts';
 import { cartDeck, cartKey, cartTop } from './cart-parts';
 import { deckParts, deckTop, onDeckToWorld, type Deck } from './decks';
 import { stagecoachDeck } from './land-decks';
@@ -210,10 +210,11 @@ export function streetMovers(game: Game, open: OpenWorld, x: number, z: number):
     const build = buildOf(game, c);
     const decked = build ? null : deckedOf(game, c);
     if (build) {
-      // With somebody at the wheel there is an inside to see; the rest are shut, and dark behind the glass.
-      const seen = !!c.driverId && !!game.world.characters[c.driverId] && Math.hypot(c.x - x, c.z - z) <= DRIVERS_SEEN;
-      model = `${seen ? 'driven' : 'car'}:${carKey(build)}`;
-      parts = modelOf(model, () => (seen ? deckParts(carDeck(build)) : carParts(build)));
+      // Somebody at the wheel needs an inside to sit in; without anybody there is less of it, and from far off none.
+      const close = Math.hypot(c.x - x, c.z - z) <= DRIVERS_SEEN;
+      const look = !close ? 'far' : c.driverId && game.world.characters[c.driverId] ? 'driven' : 'car';
+      model = `${look}:${carKey(build)}`;
+      parts = modelOf(model, () => (look === 'driven' ? deckParts(carDeck(build)) : look === 'car' ? carParts(build) : fromAfar(carParts(build))));
       h = deckTop(carDeck(build));
     } else if (decked) {
       ({ at } = decked);

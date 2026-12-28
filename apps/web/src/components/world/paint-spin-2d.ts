@@ -551,7 +551,7 @@ function paintSlanted(
     ctx.stroke();
   };
   ctx.save();
-  if (p.glass) ctx.globalAlpha *= 0.28;
+  if (p.glass) ctx.globalAlpha *= p.glass === true ? 0.28 : p.glass;
   for (const [i, j, facing] of [
     [0, 1, -cos],
     [1, 2, -sin],
@@ -681,7 +681,7 @@ export function paintPartsAt(
     }
     const glow = p.glow && look.daylight < 0.5;
     if (p.glass) ctx.save();
-    if (p.glass) ctx.globalAlpha *= 0.28;
+    if (p.glass) ctx.globalAlpha *= p.glass === true ? 0.28 : p.glass;
     if (rise > 0.4) {
       // Up to two sides face the viewer.
       for (const [i, j, n, uLen] of [

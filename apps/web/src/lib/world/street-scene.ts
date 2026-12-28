@@ -15,6 +15,7 @@ import { buildLandMesh } from './land-mesh';
 import { modularDoorSpecs, type ModularDoorSpec } from './modular-building';
 import { isTree, type OpenWorld, type OutdoorChunk, type OutdoorObject } from './open-world';
 import { buildPartsMesh, disposeParts, type WorldMaterials } from './prop-mesh';
+import { fromAfar } from './car-parts';
 import { boardOf, buildDoorLeafParts, hashText, type PropPart } from './prop-parts';
 import { emblemOf, paintHanging, paintName, paintPlate, signLook } from './sign-painting';
 import type { GroundCoverDensity, MeshDetailLevel } from '../perf-presets';
@@ -90,6 +91,16 @@ interface PlantCell {
   apart: { rest: THREE.Group; trees: { o: OutdoorObject; mesh: THREE.Group }[] } | null;
 }
 
+/** The cars at the kerbs of one patch, each way they are drawn as one mesh, made when it is first wanted. */
+interface CarCell {
+  items: OutdoorObject[];
+  near: THREE.Group | null;
+  far: THREE.Group | null;
+}
+/** How large a patch is, and up to how far off its cars are worth an inside, a rim to each wheel and a number plate (m). */
+const CAR_CELL_M = 32;
+const CARS_NEAR_M = 34;
+
 /** Lamps, poles, wires and meters of one 64 m cell, drawn as one mesh; without those that would hang over an opened house. */
 interface CutCell {
   items: OutdoorObject[];
@@ -142,10 +153,11 @@ interface BuiltChunk {
   cutCells: CutCell[];
   /** Loose things that throw a shadow, by cell. */
   loose: Map<string, PlantCell>;
+  cars: Map<string, CarCell>;
   /** Cells with trees in them, which can stand between the camera and an opened house. */
   plantCells: PlantCell[];
   /** What its lamps throw on the ground. */
-  light: THREE.InstancedMesh | null;
+  lights: THREE.InstancedMesh[];
 }
 
 /** How near an opened house a tree has to be before it is worth drawing on its own. */
@@ -480,7 +492,7 @@ export class StreetScene {
         }
       }
     }
-    return changed;
+    return this.carsFrom(x, z) || changed;
   }
 
   /** Whether the ground at a spot is drawn. What stands where it isn't would hang in the air. */
@@ -528,8 +540,15 @@ export class StreetScene {
         ground = landMesh;
       }
     } else {
-      ground = buildPartsMesh([{ parts: c.ground, x: 0, y: 0, z: 0 }], this.mats, { shadows: false, ink: false, detail: this.meshDetail });
+      ground = buildPartsMesh([{ parts: c.ground, x: 0, y: 0, z: 0 }], this.mats, {
+        shadows: false,
+        ink: false,
+        detail: this.meshDetail,
+        ground: true,
+      });
     }
+    // It lies under everything: drawn last, what is hidden by the rest costs nothing.
+    ground.traverse((n) => (n.renderOrder = 1));
     group.add(ground);
     // Spatial 64m sub-bucketing for loose props so camera & shadow frustum culling drop off-screen cells.
     const looseCells = new Map<string, { shadowed: OutdoorObject[]; unshadowed: OutdoorObject[] }>();
@@ -537,8 +556,16 @@ export class StreetScene {
     const plantCells: PlantCell[] = [];
     const loose = new Map<string, PlantCell>();
     const signs: SignEntry[] = [];
+    const cars = new Map<string, CarCell>();
     for (const o of c.objects) {
       if (canHidePeople(o)) continue;
+      if (o.kind === 'car') {
+        const at = `${Math.floor(o.x / CAR_CELL_M)}:${Math.floor(o.z / CAR_CELL_M)}`;
+        const cell = cars.get(at);
+        if (cell) cell.items.push(o);
+        else cars.set(at, { items: [o], near: null, far: null });
+        continue;
+      }
       const plates = this.acquirePlates(o);
       if (plates) signs.push(plates);
       if (o.kind === 'gas-meter' || o.kind === 'power-pole' || o.kind === 'telegraph-pole' || o.kind === 'street-lamp' || !!o.strung) {
@@ -569,8 +596,8 @@ export class StreetScene {
       }
       if (cell.unshadowed.length) group.add(buildPartsMesh(cell.unshadowed, this.mats, { shadows: false, detail: this.meshDetail }));
     }
-    const light = this.lamps.over(c.objects.filter((o) => o.kind === 'street-lamp' && !o.unlit));
-    if (light) group.add(light);
+    const lights = this.lamps.over(c.objects.filter((o) => o.kind === 'street-lamp' && !o.unlit));
+    if (lights.length) group.add(...lights);
     const quads: QuadBatch[] = [];
     const modular: BuiltChunk['modular'] = [];
     const signById = new Map<string, SignEntry>();
@@ -628,12 +655,55 @@ export class StreetScene {
       n.updateMatrix();
     });
     this.group.add(group);
-    this.chunks.set(c.key, { of: c, group, ground, quads, modular, signs, signById, cutCells, loose, plantCells, light });
+    this.chunks.set(c.key, { of: c, group, ground, quads, modular, signs, signById, cutCells, loose, plantCells, lights, cars });
   }
+  /** Draws the cars at the kerb round a point with their insides, and the rest as they look from afar. Returns whether any changed. */
+  private carsFrom(x: number, z: number): boolean {
+    let changed = false;
+    let made = false;
+    for (const { cars, group } of this.chunks.values())
+      for (const [at, cell] of cars) {
+        const [cx, cz] = at.split(':').map((n) => (Number(n) + 0.5) * CAR_CELL_M) as [number, number];
+        const off = Math.hypot(Math.max(0, Math.abs(cx - x) - CAR_CELL_M / 2), Math.max(0, Math.abs(cz - z) - CAR_CELL_M / 2));
+        let look: 'near' | 'far' = off < CARS_NEAR_M + (cell.near?.visible ? 6 : 0) ? 'near' : 'far';
+        // One patch at a time once there is something to see, so that driving stays smooth.
+        if (!cell[look] && made && (cell.near || cell.far)) look = look === 'near' ? 'far' : 'near';
+        if (!cell[look]) {
+          made = true;
+          const items = look === 'near' ? cell.items : cell.items.map((o) => ({ ...o, parts: fromAfar(o.parts) }));
+          const mesh = buildPartsMesh(items, this.mats, { detail: look === 'near' ? this.meshDetail : 'low' });
+          mesh.traverse((n) => {
+            n.userData.skipFlat2D = true;
+            n.matrixAutoUpdate = false;
+            n.updateMatrix();
+          });
+          mesh.visible = false;
+          group.add(mesh);
+          cell[look] = mesh;
+        }
+        if (cell[look]!.visible) continue;
+        if (cell.near) cell.near.visible = look === 'near';
+        if (cell.far) cell.far.visible = look === 'far';
+        changed = true;
+      }
+    return changed;
+  }
+
   /** Some of the parked cars have been pushed away: only the cells they stood in are built again. */
   private lessCars(built: BuiltChunk, c: OutdoorChunk): void {
     built.of = c;
     const left = new Set(c.objects);
+    for (const cell of built.cars.values()) {
+      if (cell.items.every((o) => left.has(o))) continue;
+      cell.items = cell.items.filter((o) => left.has(o));
+      for (const look of ['near', 'far'] as const) {
+        const mesh = cell[look];
+        if (!mesh) continue;
+        built.group.remove(mesh);
+        disposeParts(mesh);
+        cell[look] = null;
+      }
+    }
     for (const cell of built.loose.values()) {
       if (cell.items.every((o) => left.has(o))) continue;
       cell.items = cell.items.filter((o) => left.has(o));
@@ -1168,9 +1238,9 @@ export class StreetScene {
 
   private drop(built: BuiltChunk): void {
     this.group.remove(built.group);
-    if (built.light) {
-      built.group.remove(built.light);
-      this.lamps.drop(built.light);
+    for (const light of built.lights) {
+      built.group.remove(light);
+      this.lamps.drop(light);
     }
     for (const s of built.signs) this.releaseSignMesh(s);
     for (const b of built.modular) {

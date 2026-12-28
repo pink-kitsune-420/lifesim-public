@@ -128,3 +128,34 @@ export function finishShader(shader: Shader): void {
     );
   shader.fragmentShader = `${HEAD}\n${shader.fragmentShader}`.replace('#include <color_fragment>', `#include <color_fragment>\n${COLOUR}`);
 }
+
+// The ground fills most of the picture, and only four of them lie on it. It has a shader of its own that knows no others:
+// a slow graphics card works through everything a shader could do, for every spot.
+const GROUND = /* glsl */ `
+  {
+    vec2 at = vGround.xy;
+    int fn = int(vGround.z + 0.5);
+    float patchy = fnNoise(at * 0.5) - 0.5;
+    vec2 dots = fwidth(at);
+    bool flags = fn == ${finishNumber('flags')};
+    bool setts = fn == ${finishNumber('setts')};
+    if (flags || setts) {
+      vec2 l = fnLaid(at, dots, flags ? vec2(0.9, 0.6) : vec2(0.24, 0.16), flags ? 0.016 : 0.024, 0.5, flags ? 0.0 : 0.35);
+      diffuseColor.rgb *= (1.0 + l.y * (flags ? 0.09 : 0.24) + patchy * (flags ? 0.07 : 0.16)) * (1.0 - l.x * (flags ? 0.17 : 0.3));
+    } else if (fn > 0) {
+      bool road = fn == ${finishNumber('asphalt')};
+      float fine = fnNoise(at * (road ? 9.0 : 3.0)) - 0.5;
+      diffuseColor.rgb *= 1.0 + patchy * (road ? 0.14 : 0.16) + fine * (road ? 0.05 : 0.1);
+    }
+  }`;
+
+export function groundShader(shader: Shader): void {
+  shader.vertexShader = `attribute float aFinish;\nvarying vec3 vGround;\n${shader.vertexShader}`.replace(
+    '#include <begin_vertex>',
+    '#include <begin_vertex>\nvGround = vec3((modelMatrix * vec4(transformed, 1.0)).xz, aFinish);',
+  );
+  shader.fragmentShader = `${HEAD.replace(/^varying.*$/gm, '')}\nvarying vec3 vGround;\n${shader.fragmentShader}`.replace(
+    '#include <color_fragment>',
+    `#include <color_fragment>\n${GROUND}`,
+  );
+}
