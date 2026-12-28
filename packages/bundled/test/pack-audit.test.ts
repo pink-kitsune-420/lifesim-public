@@ -22,8 +22,8 @@ describe('Pack Authenticity Audit — all 13 built-in game packs', () => {
     expect(byId.get('sunreach')?.trafficMode).toBe('solarpunk');
     expect(byId.get('highspire')?.worldKit).toBe('arcane');
     expect(byId.get('highspire')?.trafficMode).toBe('arcane');
-    expect(byId.get('aldermere')?.trafficMode).toBe('none');
-    expect(byId.get('glimmerfell')?.trafficMode).toBe('none');
+    expect(byId.get('aldermere')?.trafficMode).toBe('medieval-cart');
+    expect(byId.get('glimmerfell')?.trafficMode).toBe('medieval-cart');
   });
 
   it('produces non-blocking advisory warnings for inconsistent community JSON packs', () => {

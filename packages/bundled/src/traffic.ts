@@ -4,8 +4,9 @@
 
 import { roadPace } from '@lifesim/mod-core-life';
 import type { World } from '@lifesim/engine';
+import { cartLength, roadCartOf, cartPace } from './carts';
 import { CHUNK_METRES } from './land';
-import { lanesOf, laneYaw, onRoad, roadsOf, type Junction, type RoadKind, type RoadRun } from './roads';
+import { lanesOf as stripsWith, laneYaw, onRoad, roadsOf, type Junction, type RoadKind, type RoadRun } from './roads';
 import { trafficModeOf, worldKitOf, type TrafficMode } from './world-kits';
 import { worldMapChunkDb } from './world-map-chunks';
 
@@ -40,9 +41,9 @@ export interface TrafficCar {
   /** Optional persistent passenger resident IDs riding along. */
   passengerIds?: string[];
 }
-/** Which of what goes by has a horse before it, by its look: in the age of steam most, among brass and gears about half. */
+/** Which of what goes by has an animal before it, by its look: every cart, in the age of steam most, among brass and gears about half. */
 export const horseDrawn = (mode: TrafficMode, look: number): boolean =>
-  mode === 'steam-carriage' ? look % 7 !== 0 : mode === 'steampunk' ? look % 2 !== 0 : false;
+  mode === 'steam-carriage' ? look % 7 !== 0 : mode === 'steampunk' ? look % 2 !== 0 : mode === 'medieval-cart';
 /** How long a carriage is with its horse, in metres. */
 const CARRIAGE = 5.9;
 export type Light = 'green' | 'amber' | 'red';
@@ -112,12 +113,15 @@ export function busyness(hour: number): number {
   return Math.min(1, day + 0.45 * peak(8.3, 1.3) + 0.45 * peak(17.5, 1.8));
 }
 
+/** The lanes there is room to drive in; the ruts of a track are not two of them. */
+const lanesOf = (kind: RoadKind) => stripsWith(kind).filter((l) => l.w > 1.5);
 const ways = (axis: Axis, dir: Way): [number, number] => (axis === 'x' ? [dir, 0] : [0, dir]);
 const laneFor = (kind: RoadKind, dir: Way, side: 'inner' | 'outer' | number): number => {
   const all = lanesOf(kind)
     .filter((l) => l.dir === dir)
     .map((l) => l.at)
     .sort((a, b) => Math.abs(a) - Math.abs(b));
+  if (!all.length) return typeof side === 'number' ? side : 0;
   if (side === 'inner') return all[0]!;
   if (side === 'outer') return all.at(-1)!;
   return all.reduce((best, a) => (Math.abs(a - side) < Math.abs(best - side) ? a : best));
@@ -483,7 +487,7 @@ export class Traffic {
     const runs: RoadRun[] = [];
     for (let cz = Math.floor((z - FAR) / span); cz <= Math.floor((z + FAR) / span); cz++)
       for (let cx = Math.floor((x - FAR) / span); cx <= Math.floor((x + FAR) / span); cx++)
-        runs.push(...this.roads((cx + 0.5) * span, (cz + 0.5) * span).runs.filter((r) => r.kind.speed > 0));
+        runs.push(...this.roads((cx + 0.5) * span, (cz + 0.5) * span).runs.filter((r) => r.kind.speed > 0 && lanesOf(r.kind).length));
     if (!runs.length) return;
     const weight = (r: RoadRun) => (r.to - r.from) * (r.kind.main ? (r.kind.city ? 3 : 0.8) : 1);
     let pick = this.roll() * runs.reduce((n, r) => n + weight(r), 0);
@@ -496,20 +500,23 @@ export class Traffic {
     const far = Math.hypot(at.x - x, at.z - z);
     if (far < nearest || far > FAR || !this.scan(run.axis, run.line, lane.dir, s).leads) return;
     if (this.list.some((o) => Math.hypot(o.x - at.x, o.z - at.z) < minGap)) return;
+    const mode = trafficModeOf(this.world);
     const taken = this.activeDriverIds();
-    const candidates = Object.values(this.world.characters)
+    // Carts come in from all round with carters of their own.
+    const candidates = (mode === 'medieval-cart' ? [] : Object.values(this.world.characters))
       .filter((c) => !c.isPlayer && !taken.has(c.id) && (typeof c.age !== 'number' || c.age >= 18))
       .sort((a, b) => a.id.localeCompare(b.id));
     const driverHash = Math.imul(this.nextId ^ (this.world.seed || 1), 2654435761) >>> 0;
     const driver = candidates.length ? candidates[driverHash % candidates.length] : undefined;
     const look = Math.floor(this.roll() * 1e6);
+    const cart = mode === 'medieval-cart' ? roadCartOf(look) : null;
     const car: Car = {
       id: this.nextId++,
       ...at,
       yaw: laneYaw(run.axis, lane.dir),
-      speed: run.kind.speed * 0.7,
+      speed: run.kind.speed * (cart ? cartPace(cart) : 0.7),
       w: 1.8,
-      d: horseDrawn(trafficModeOf(this.world), look) ? CARRIAGE : 4.1,
+      d: cart ? cartLength(cart) : horseDrawn(mode, look) ? CARRIAGE : 4.1,
       look,
       ...(driver ? { driverId: driver.id } : {}),
       axis: run.axis,
@@ -521,7 +528,7 @@ export class Traffic {
       s,
       ahead: null,
       arc: null,
-      temper: 0.85 + this.roll() * 0.25,
+      temper: (0.85 + this.roll() * 0.25) * (cart ? cartPace(cart) : 1),
       waited: 0,
     };
     this.planAhead(car);
@@ -540,8 +547,10 @@ export class Traffic {
       if (far > GONE || (far > 60 && !c.arc && !this.runAt(c.axis, c.line, c.s))) this.list.splice(i, 1);
     }
     const mode = trafficModeOf(this.world);
-    const cap = mode === 'steam-carriage' || mode === 'steampunk' || mode === 'arcane' ? 9 : mode === 'solarpunk' ? 18 : MOST;
-    const minGap = mode === 'steam-carriage' || mode === 'steampunk' || mode === 'arcane' ? 22 : mode === 'solarpunk' ? 16 : 13;
+    const slow = mode === 'steam-carriage' || mode === 'steampunk' || mode === 'arcane';
+    // Carts are slow: it takes more of them for one to come by as often.
+    const cap = mode === 'medieval-cart' ? 18 : slow ? 9 : mode === 'solarpunk' ? 18 : MOST;
+    const minGap = slow ? 22 : mode === 'solarpunk' || mode === 'medieval-cart' ? 16 : 13;
     const want = Math.round(cap * busyness(hour));
     // Arriving somewhere, the roads are already busy; after that, cars only ever drive in from out of sight.
     const arrived = !this.seen || Math.hypot(this.seen.x - at.x, this.seen.z - at.z) > 60;

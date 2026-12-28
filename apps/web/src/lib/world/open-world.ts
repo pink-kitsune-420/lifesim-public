@@ -924,6 +924,12 @@ function dressOldStreets(
       const [along, across] = r.axis === 'x' ? [x, z] : [z, x];
       return along > r.from - m && along < r.to + m && Math.abs(across - r.line) < roadWidth(r.kind) / 2 + m;
     });
+  /** Where another road is driven on. */
+  const inWay = (own: (typeof runs)[number], x: number, z: number) =>
+    runs.some((r) => {
+      const [along, across] = r.axis === 'x' ? [x, z] : [z, x];
+      return r !== own && along > r.from - 1 && along < r.to + 1 && Math.abs(across - r.line) < carriageWidth(r.kind) / 2 + 0.6;
+    });
   for (const r of runs) {
     const street = r.kind.id === 'high-street' || r.kind.id === 'cobbled';
     if (!street && r.kind.id !== 'dirt-road') continue;
@@ -937,6 +943,8 @@ function dressOldStreets(
         const q = onRoad(r, (span.from + span.to) / 2 + (i - n / 2) * 13 + 4 + rnd() * 4, (i % 2 ? -1 : 1) * (side - 0.1));
         if (!free(q.x, q.z) || kept(q.x, q.z, 0)) continue;
         const pick = rnd();
+        // Not round the corner in a side street, where the carts go.
+        if (inWay(r, q.x, q.z)) continue;
         if (pick < 0.4) put('bin', q.x, q.z, 0.6, 0.6);
         else if (pick < 0.7) put('sacks', q.x, q.z, 0.9, 0.6);
         else put('crates', q.x, q.z, 1, 0.6);
@@ -4225,9 +4233,28 @@ export class OpenWorld implements ChunkStreamer {
     const flag = snap.factionColor;
     const groundAt = (x: number, z: number) => c.land?.patch.at(x, z) ?? 0;
 
+    /** There, or as near as it can stand without being driven into. */
+    const besideRoad = (x: number, z: number, w: number, d: number): [number, number] => {
+      const clear = (px: number, pz: number) =>
+        [-1, 0, 1].every((a) => [-1, 0, 1].every((q) => c.wayAt(px + (a * w) / 2 + a * 0.4, pz + (q * d) / 2 + q * 0.4) !== 'road'));
+      for (let far = 0; far <= 8; far += 0.5)
+        for (const [ux, uz] of [
+          [-1, 0],
+          [1, 0],
+          [0, -1],
+          [0, 1],
+          [-0.7, 0.7],
+          [-0.7, -0.7],
+          [0.7, 0.7],
+          [0.7, -0.7],
+        ] as const)
+          // prettier-ignore
+          if (clear(x + ux * far, z + uz * far)) return [x + ux * far, z + uz * far];
+      return [x, z];
+    };
+
     // 1. Notice board
-    const nbx = anchor.x - 2.6;
-    const nbz = anchor.z + 1.8;
+    const [nbx, nbz] = besideRoad(anchor.x - 2.6, anchor.z + 1.8, 1.6, 0.5);
     const nby = groundAt(nbx, nbz);
     const nbParts = buildProp('notice-board', 1.6, 0.5, { ...DEFAULT_PROP_COLORS, ...(flag ? { flag } : {}) }, 1);
     added.push({
@@ -4254,8 +4281,7 @@ export class OpenWorld implements ChunkStreamer {
 
     // 2. Ruling faction banner pole
     if (flag || snap.factionName) {
-      const bpx = anchor.x + 2.6;
-      const bpz = anchor.z + 1.8;
+      const [bpx, bpz] = besideRoad(anchor.x + 2.6, anchor.z + 1.8, 0.8, 0.8);
       const bpy = groundAt(bpx, bpz);
       const bpParts = buildProp('banner-pole', 0.8, 0.8, { ...DEFAULT_PROP_COLORS, ...(flag ? { flag } : {}) }, 1);
       added.push({
@@ -4282,8 +4308,7 @@ export class OpenWorld implements ChunkStreamer {
 
     // 3. Curfew beacon post
     if (snap.curfew === 'night') {
-      const lpx = anchor.x + 3.8;
-      const lpz = anchor.z + 1.2;
+      const [lpx, lpz] = besideRoad(anchor.x + 3.8, anchor.z + 1.2, 0.5, 0.5);
       const lpy = groundAt(lpx, lpz);
       const tod = this.world.time % 1440;
       const lit = tod < 300 || tod >= 1350;
@@ -4309,8 +4334,7 @@ export class OpenWorld implements ChunkStreamer {
 
     // 4. Trade Pact market stall canopy
     if (snap.tradePacts > 0) {
-      const tsx = anchor.x - 5.2;
-      const tsz = anchor.z + 2.2;
+      const [tsx, tsz] = besideRoad(anchor.x - 5.2, anchor.z + 2.2, 2.6, 1.4);
       const tsy = groundAt(tsx, tsz);
       const tsParts = buildProp('trade-stall', 2.6, 1.4, { ...DEFAULT_PROP_COLORS, ...(flag ? { flag } : {}) }, 1);
       added.push({

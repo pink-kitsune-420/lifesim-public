@@ -410,8 +410,8 @@ const MEDIEVAL: PlannedKit = {
   label: 'Medieval',
   countryRoad: 'dirt-road',
   roadName: 'King’s Road',
-  traffic: false,
-  trafficMode: 'none',
+  traffic: true,
+  trafficMode: 'medieval-cart',
   plans: { 'walled-town': walledTown(), castle: castle(), village: village() },
   usual: 'village',
 };

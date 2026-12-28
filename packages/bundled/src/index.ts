@@ -2086,6 +2086,7 @@ export * from './garb';
 export * from './land';
 export * from './waterside';
 export * from './roads';
+export * from './carts';
 export * from './traffic';
 export * from './street-walk';
 export * from './map-svg';

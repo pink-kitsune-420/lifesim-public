@@ -3064,19 +3064,20 @@ export class WorldController {
       const traffic = trafficOf(this.game.world);
       const driverActors: WorldActorState[] = [];
       for (const c of traffic.cars) {
-        if (!c.driverId || Math.hypot(c.x - this.player.x, c.z - this.player.z) > DRIVERS_SEEN) continue;
-        const ch = this.game.world.characters[c.driverId];
-        if (!ch) continue;
+        if (Math.hypot(c.x - this.player.x, c.z - this.player.z) > DRIVERS_SEEN) continue;
+        const ch = c.driverId ? this.game.world.characters[c.driverId] : undefined;
         const [sin, cos] = [Math.sin(c.yaw), Math.cos(c.yaw)];
         // Behind the wheel of a car; and up in front on whatever else is on the roads.
         const { deck, at } = trafficDeckOf(this.game, c) ?? { deck: null, at: c };
+        // Horses don't go about by themselves: a cart from elsewhere has its carter.
+        if (!ch && !deck?.team) continue;
         const seat = deck?.helm ?? { x: -0.34, z: 0.25 };
         const dx = at.x + cos * seat.x + sin * seat.z;
         const dz = at.z - sin * seat.x + cos * seat.z;
         const dy = this.groundAt(at.x, at.z) + (deck ? deck.y + (deck.helmUp ?? 0) : 0.18);
         driverActors.push({
-          id: ch.id,
-          name: this.game.displayName(this.game.player.id, ch.id),
+          id: ch?.id ?? `carter:${c.id}`,
+          name: ch ? this.game.displayName(this.game.player.id, ch.id) : 'Carter',
           kind: 'npc',
           roomId: 'street',
           x: dx,
@@ -3088,8 +3089,8 @@ export class WorldController {
           locomotion: 'idle',
           motion: 'driving',
           wearMode: 'clothed',
-          pronouns: ch.pronouns,
-          doing: c.speed > 0.3 ? 'commuting by road' : 'waiting in traffic',
+          pronouns: ch?.pronouns ?? 'they',
+          doing: ch ? (c.speed > 0.3 ? 'commuting by road' : 'waiting in traffic') : 'bringing goods to town',
         });
       }
       if (driverActors.length) list = [...list, ...driverActors];

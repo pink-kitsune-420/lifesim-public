@@ -1,8 +1,10 @@
 import { bodyFor, carDeck, carKey, carParts, type CarBuild } from './car-parts';
+import { cartDeck, cartKey, cartTop } from './cart-parts';
 import { deckParts, deckTop, onDeckToWorld, type Deck } from './decks';
 import { stagecoachDeck } from './land-decks';
 import { teamReach, type Pulled } from './teams';
 import {
+  roadCartOf,
   cutIn,
   horseDrawn,
   signalPosts,
@@ -63,17 +65,30 @@ function buildOf(game: Game, c: TrafficCar): CarBuild | null {
   return { body, w: c.w, d: c.d, paint: colours[c.look % colours.length]! };
 }
 const coaches = new Map<string, Deck>();
-/** A horse and carriage in traffic. The road counts it with its horse, so the coach itself is further back. */
-function coachOf(game: Game, c: TrafficCar): { key: string; deck: Deck; at: { x: number; z: number; yawRad: number } } | null {
+interface Hitched {
+  key: string;
+  deck: Deck;
+  h: number;
+  at: { x: number; z: number; yawRad: number };
+}
+/** A cart or carriage in traffic. The road counts it with what pulls it, so it is itself further back. */
+function coachOf(game: Game, c: TrafficCar): Hitched | null {
   const mode = trafficModeOf(game.world);
   if (!horseDrawn(mode, c.look)) return null;
+  const hitched = (key: string, deck: Deck, h: number): Hitched => {
+    const back = (teamReach(deck.team!) + deck.sides[0]![0]) / 2;
+    return { key, deck, h, at: { ...onDeckToWorld({ ...c, yawRad: c.yaw }, { x: 0, z: -back }), yawRad: c.yaw } };
+  };
+  if (mode === 'medieval-cart') {
+    const build = roadCartOf(c.look);
+    return hitched(`cart:${cartKey(build)}`, cartDeck(build), cartTop(build));
+  }
   const brass = mode === 'steampunk';
   const paint = (brass ? ['#7c3f2c', '#4d5b3a', '#6b2f3a', '#3a4a5c'] : ['#5c4028', '#3f3f46', '#7c2d12', '#1e3a5f'])[c.look % 4]!;
   const key = `coach:${mode}:${paint}`;
   let deck = coaches.get(key);
   if (!deck) coaches.set(key, (deck = stagecoachDeck(paint, false, brass ? '#d97706' : '#96793f')));
-  const back = (teamReach(deck.team!) + deck.sides[0]![0]) / 2;
-  return { key, deck, at: { ...onDeckToWorld({ ...c, yawRad: c.yaw }, { x: 0, z: -back }), yawRad: c.yaw } };
+  return hitched(key, deck, deckTop(deck));
 }
 /** The seats of something in traffic and where it stands, for whoever drives it. */
 export function trafficDeckOf(game: Game, c: TrafficCar): { deck: Deck; at: { x: number; z: number; yawRad: number } } | null {
@@ -83,7 +98,7 @@ export function trafficDeckOf(game: Game, c: TrafficCar): { deck: Deck; at: { x:
 /** What in the traffic has horses before it. */
 export function pulledInTraffic(game: Game, x: number, z: number): Pulled[] {
   const mode = trafficModeOf(game.world);
-  if (mode !== 'steam-carriage' && mode !== 'steampunk') return [];
+  if (mode !== 'steam-carriage' && mode !== 'steampunk' && mode !== 'medieval-cart') return [];
   return trafficOf(game.world).cars.flatMap((c): Pulled[] => {
     if (Math.abs(c.x - x) > SEEN || Math.abs(c.z - z) > SEEN) return [];
     const coach = coachOf(game, c);
@@ -217,7 +232,7 @@ export function streetMovers(game: Game, open: OpenWorld, x: number, z: number):
       ({ at } = coach);
       model = coach.key;
       parts = modelOf(model, () => deckParts(coach.deck));
-      h = deckTop(coach.deck);
+      h = coach.h;
     } else if (mode === 'steam-carriage' || mode === 'steampunk') {
       model = `steam:${mode}`;
       parts = modelOf(model, () => steamWagonParts(mode === 'steampunk'));
@@ -257,7 +272,18 @@ export function streetMovers(game: Game, open: OpenWorld, x: number, z: number):
         ),
       );
     }
-    out.push({ id: `car:${c.id}`, model, x: at.x, y: open.groundAt(at.x, at.z), z: at.z, yawRad: c.yaw, w: c.w, d: coach ? 3.6 : c.d, h, parts });
+    out.push({
+      id: `car:${c.id}`,
+      model,
+      x: at.x,
+      y: open.groundAt(at.x, at.z),
+      z: at.z,
+      yawRad: c.yaw,
+      w: c.w,
+      d: coach ? coach.deck.sides.at(-1)![0] - coach.deck.sides[0]![0] : c.d,
+      h,
+      parts,
+    });
   }
   for (const s of traffic.signals(x, z, SEEN)) {
     const unpowered = kit === 'ruined' || !!cutIn(game.world, open.chunkAt(s.x, s.z).district);
