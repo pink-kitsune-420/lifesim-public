@@ -93,7 +93,7 @@
   import { LooseThings3D } from '../lib/world/loose-things-3d';
   import { ShadowsBelow } from '../lib/world/shadows-below';
   import { OWN_DRONE } from '../lib/world/drones';
-  import { shadersReady } from '../lib/world/shaders-ready';
+  import { Forerunners, shadersReady } from '../lib/world/shaders-ready';
   import { StreetMovers3D, withLand } from '../lib/world/street-movers-3d';
   import { Animals3D, type AnimalView } from '../lib/world/animals-3d';
   import { HIP_HEIGHT } from '../lib/world/vehicles';
@@ -327,6 +327,7 @@
   const actProps3D = new ActProps3D();
   let wasActing = false;
   const below = new ShadowsBelow();
+  const forerunners = new Forerunners();
   const closeShade = new CloseShade();
   /** 0 to 1: how far the view has moved in on something hands-on. */
   let closeUp = 0;
@@ -1598,6 +1599,7 @@
       renderer.setClearColor('#151926', 1);
       scene = new THREE.Scene();
       scene.background = new THREE.Color('#151926');
+      scene.add(forerunners.group);
       perspCam = new THREE.PerspectiveCamera(fovDeg, 16 / 9, 0.04, 50);
       orthoCam = new THREE.OrthographicCamera(-2, 2, 2, -2, 0.25, 260);
 
@@ -2460,6 +2462,7 @@
     rain.dispose();
     snow.dispose();
     closeShade.dispose();
+    forerunners.dispose();
     freeWorldHydratedPolish(worldHydratedPolish);
     worldHydratedPolish = [];
     clearOverlay2DSurface(overlayCanvasEl);

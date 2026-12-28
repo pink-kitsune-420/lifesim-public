@@ -11,6 +11,10 @@ import type { AnimalShape } from '../src/lib/world/animal-body';
 import { AnimalMesh } from '../src/lib/world/animal-mesh';
 import { animalPace, Animals3D } from '../src/lib/world/animals-3d';
 import { createWorldMaterials } from '../src/lib/world/prop-mesh';
+import { nightOver } from '../src/components/world/prop-paint-2d';
+import { finishNeedsPicture } from '../src/components/world/world-backdrop-2d';
+import { NightWash } from '../src/lib/world/night-wash';
+import { Forerunners } from '../src/lib/world/shaders-ready';
 import { shadowMarks } from '../src/lib/world/illustrated-2d-renderer';
 import { FarMountains } from '../src/lib/world/skyline';
 import { LooseThings3D } from '../src/lib/world/loose-things-3d';
@@ -390,4 +394,74 @@ it('puts the mountains of a flat view behind all the land, in the same place in 
   expect(far.group.position.distanceTo(cam.position) - 136).toBeGreaterThan(260 + 220);
   expect(far.group.position.distanceTo(cam.position) + 136).toBeLessThan(900);
   far.dispose();
+});
+
+describe('the picture in 2D', () => {
+  it('has its night put over it on the graphics card, where the canvas would have painted it', () => {
+    const wash = new NightWash();
+    expect(wash.place(800, 400, nightOver(1, 0.14), [])).toBe(false);
+    const dark = nightOver(0.1, 0.14);
+    expect(dark).toBeGreaterThan(0.03);
+    const lamps = [
+      { x: 200, y: 100, r: 40, lies: 0.5 },
+      { x: 600, y: 300, r: 80, c: '255, 0, 0' },
+    ];
+    expect(wash.place(800, 400, dark, lamps)).toBe(true);
+    const seen: { left: number; right: number; top: number; low: number; alpha: number; red: number }[] = [];
+    const look = {
+      autoClear: true,
+      render(scene: THREE.Scene, cam: THREE.Camera) {
+        expect(this.autoClear).toBe(false);
+        scene.updateMatrixWorld();
+        for (const m of scene.children as THREE.Mesh<THREE.PlaneGeometry, THREE.ShaderMaterial>[]) {
+          if (!m.visible) continue;
+          const at = (x: number, y: number) => new THREE.Vector3(x, y, 0).applyMatrix4(m.matrixWorld).project(cam);
+          const [a, b] = [at(-1, -1), at(1, 1)];
+          const u = m.material.uniforms;
+          const px = (v: number) => Math.round((v + 1) * 400);
+          const py = (v: number) => Math.round((1 - v) * 200);
+          seen.push({ left: px(a.x), right: px(b.x), top: py(a.y), low: py(b.y), alpha: u.uAlpha!.value, red: u.uColour!.value.x });
+        }
+      },
+    };
+    wash.render(look as unknown as THREE.WebGLRenderer);
+    expect(look.autoClear).toBe(true);
+    expect(seen).toEqual([
+      { left: 0, right: 800, top: 0, low: 400, alpha: dark, red: 22 / 255 },
+      { left: 160, right: 240, top: 80, low: 120, alpha: dark * 0.55, red: 1 },
+      { left: 520, right: 680, top: 220, low: 380, alpha: dark * 0.55, red: 1 },
+    ]);
+    // One lamp fewer: it goes out.
+    seen.length = 0;
+    wash.place(800, 400, dark, lamps.slice(0, 1));
+    wash.render(look as unknown as THREE.WebGLRenderer);
+    expect(seen).toHaveLength(2);
+    wash.dispose();
+  });
+
+  it('is only fetched back for a finish that mixes into it', () => {
+    expect((['none', 'comic-frame', 'watercolor-paper', 'pixel-retro', 'pixel-modern'] as const).map(finishNeedsPicture)).toEqual([
+      false,
+      false,
+      true,
+      true,
+      true,
+    ]);
+  });
+});
+
+it('has the shaders for later made at the start, by things nobody can see', () => {
+  const first = new Forerunners();
+  const meshes = first.group.children.filter((o): o is THREE.Mesh => o instanceof THREE.Mesh);
+  expect(meshes).toHaveLength(4);
+  expect(meshes.filter((m) => m instanceof THREE.SkinnedMesh)).toHaveLength(2);
+  for (const m of meshes) {
+    expect([m.castShadow, m.frustumCulled, (m.material as THREE.Material).shadowSide]).toEqual([true, false, THREE.DoubleSide]);
+    m.geometry.computeBoundingBox();
+    expect(m.geometry.boundingBox!.getSize(new THREE.Vector3()).length()).toBe(0);
+  }
+  const scene = new THREE.Scene();
+  scene.add(first.group);
+  first.dispose();
+  expect(scene.children).toHaveLength(0);
 });

@@ -36,7 +36,7 @@
   import { PinchTracker } from '../../lib/world/pinch';
   import { WorldController } from '../../lib/world/world-controller';
   import ModHudOverlay from '../ModHudOverlay.svelte';
-  import { applyWorldStyleFinish2D } from './world-backdrop-2d';
+  import { applyWorldStyleFinish2D, finishNeedsPicture } from './world-backdrop-2d';
   import { hue, worldStyleOf } from '../../lib/world/world-style';
   import { paintCover } from './paint-cover-2d';
   import { breezeOver } from '../../lib/world/seasonal';
@@ -80,6 +80,7 @@
     splayAt,
     inTheWay,
     paintDark,
+    nightOver,
     paintNight,
     paintOutdoorObject,
     paintParts,
@@ -738,6 +739,14 @@
   const groundCache = new GroundLayerCache2D();
   let usingWebGL = $state(false);
   let glRenderer: Illustrated2DRenderer | null = null;
+  /** Where the picture from the graphics card is shown. */
+  let picture = $state<HTMLDivElement | null>(null);
+  let pictureShown = false;
+  function showPicture(show: boolean): void {
+    if (show === pictureShown || !picture) return;
+    pictureShown = show;
+    picture.style.visibility = show ? 'visible' : 'hidden';
+  }
   let choreoActiveLabel = $state<string | null>(null);
   let unsubChoreo: (() => void) | null = null;
   let unregChoreoProbe: (() => void) | null = null;
@@ -748,6 +757,7 @@
     worldCtrl = new WorldController(session.game, activeWear);
     glRenderer = new Illustrated2DRenderer();
     usingWebGL = glRenderer.available;
+    if (usingWebGL) picture?.append(glRenderer.canvas);
     choreoActiveLabel = worldChoreographySession.active ? (worldChoreographySession.graph?.label ?? 'Activity') : null;
     unsubChoreo = worldChoreographySession.subscribe(() => {
       choreoActiveLabel = worldChoreographySession.active ? (worldChoreographySession.graph?.label ?? 'Activity') : null;
@@ -1569,6 +1579,11 @@
         }
         actorHits = nextHits;
 
+        const overlay = snap.renderStyle.surface.overlayPass;
+        const nightStrength = outside ? 0.08 : 0.14;
+        // Fetching the picture back from the graphics card to paint on it takes some browsers longer than all the rest.
+        // So it is shown as it is, under the canvas, unless something has to be mixed into it.
+        const direct = !!picture && !seen.plan?.theme.dark && !finishNeedsPicture(overlay);
         const glCanvas = glRenderer.renderFrame({
           game: session.game!,
           worldCtrl,
@@ -1601,13 +1616,15 @@
           lodNearM: perfPresets.profile.lodNearM,
           drawRangeM: perfPresets.profile.drawRangeM,
           shadowQuality: perfPresets.profile.shadowQuality,
+          ...(direct ? { night: { dark: nightOver(lit, nightStrength), lamps } } : {}),
           frameMs: frameDtMs,
           shadowEveryMs: shadowIntervalMs(perfPresets.profile.shadowCadence, perfPresets.preset),
         });
         if (glCanvas) {
           ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
           ctx.clearRect(0, 0, cw, ch);
-          ctx.drawImage(glCanvas, 0, 0, cw, ch);
+          showPicture(direct);
+          if (!direct) ctx.drawImage(glCanvas, 0, 0, cw, ch);
           if (lastTarget && !worldCtrl.getRide()) {
             const flat = turnPoint(lastTarget.x, lastTarget.z, turn);
             const to = spun(spin, flat.x, flat.z);
@@ -1671,11 +1688,11 @@
           if (dark) {
             lamps.push({ x: projX(proj, me.x), y: projY(proj, me.y + 0.9, me.z), r: 4.4 * s });
             paintDark(ctx, cw, ch, lamps, 1);
-          } else {
+          } else if (!direct) {
             // Outside, the night is in the picture already.
-            paintNight(ctx, cw, ch, lit, outside ? 0.08 : 0.14, lamps);
+            paintNight(ctx, cw, ch, lit, nightStrength, lamps);
           }
-          applyWorldStyleFinish2D(canvasEl, snap.renderStyle.surface.overlayPass, cw, ch, chibi > 0.5 ? 'chibi' : 'auto');
+          applyWorldStyleFinish2D(canvasEl, overlay, cw, ch, chibi > 0.5 ? 'chibi' : 'auto');
           ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
           if (act || partner) labels.length = 0;
           const active = !act && !partner && stationHits.find((h) => h.target.id === (hoveredStationId ?? nearestStation?.id));
@@ -1704,6 +1721,8 @@
           return;
         }
       }
+      if (pictureShown) ctx.clearRect(0, 0, cw, ch);
+      showPicture(false);
       /** Composite active cutaway buildings so indoor floors/walls/stairs/furniture/actors always sort together cleanly above outdoor buildings behind them. */
       const cutawayEntries: {
         o: OutdoorObject;
@@ -3298,6 +3317,7 @@
   data-rig-style={activeRenderStyle.id}
   data-rig-cadence={effectiveCadence}
 >
+  <div class="picture" bind:this={picture} aria-hidden="true"></div>
   <canvas
     bind:this={canvasEl}
     class="topdown-canvas"
@@ -3455,7 +3475,18 @@
     overflow: hidden;
     background: var(--asphalt);
   }
+  .picture {
+    position: absolute;
+    inset: 0;
+    visibility: hidden;
+  }
+  .picture > :global(canvas) {
+    display: block;
+    width: 100%;
+    height: 100%;
+  }
   .topdown-canvas {
+    position: relative;
     width: 100%;
     height: 100%;
     display: block;

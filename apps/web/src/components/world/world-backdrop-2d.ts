@@ -179,6 +179,9 @@ export function paintVnBackdrop(
 }
 
 /** Apply active RenderStyle post-finish (`pixel-retro`, `pixel-modern`, `watercolor-paper`, `comic-frame`) to a 2D stage canvas. */
+/** Whether a style's finish works on the picture itself, and not just on top of it. */
+export const finishNeedsPicture = (pass: RenderStyleOverlayPass): boolean => pass !== 'none' && pass !== 'comic-frame';
+
 export function applyWorldStyleFinish2D(
   srcCanvas: HTMLCanvasElement,
   overlayPass: RenderStyleOverlayPass,

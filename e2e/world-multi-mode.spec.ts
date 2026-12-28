@@ -1,7 +1,7 @@
 import { expect, openView, test, watchErrors } from './fixtures';
 
 async function isCanvasNonBlank(locator: import('@playwright/test').Locator): Promise<boolean> {
-  return locator.evaluate((el) => {
+  const drawn = await locator.evaluate((el) => {
     const c = el as HTMLCanvasElement;
     if (c.width < 16 || c.height < 16) return false;
     const ctx = c.getContext('2d');
@@ -13,8 +13,24 @@ async function isCanvasNonBlank(locator: import('@playwright/test').Locator): Pr
       }
       return nonZero > 5;
     }
-    return c.getBoundingClientRect().width > 100 && c.getBoundingClientRect().height > 100;
+    return c.getBoundingClientRect().width > 100 && c.getBoundingClientRect().height > 100 ? null : false;
   });
+  if (drawn !== null) return drawn;
+  // The graphics card's own canvas can't be read from the page, so look at what is on the screen.
+  const shot = (await locator.screenshot()).toString('base64');
+  return locator.page().evaluate(async (data) => {
+    const picture = new Image();
+    picture.src = `data:image/png;base64,${data}`;
+    await picture.decode();
+    const c = Object.assign(document.createElement('canvas'), { width: 64, height: 40 });
+    const ctx = c.getContext('2d')!;
+    // The middle of it, clear of the buttons round the edge.
+    ctx.drawImage(picture, picture.width * 0.2, picture.height * 0.25, picture.width * 0.6, picture.height * 0.45, 0, 0, 64, 40);
+    const px = ctx.getImageData(0, 0, 64, 40).data;
+    const colours = new Set<string>();
+    for (let i = 0; i < px.length; i += 4) colours.add(`${px[i]! >> 4},${px[i + 1]! >> 4},${px[i + 2]! >> 4}`);
+    return colours.size > 5;
+  }, shot);
 }
 
 async function switchWorldMode(page: import('@playwright/test').Page, label: string) {
@@ -23,10 +39,8 @@ async function switchWorldMode(page: import('@playwright/test').Page, label: str
   await switcher.getByRole('button', { name: label, exact: true }).click();
 }
 
-test('Phase 2A: live mode-native world switching across all 6 modes (zero Hybrid, MP gated, full-bleed 3D)', async ({ page }) => {
-  test.slow();
-  const errors = watchErrors(page);
-
+/** A new life, in Bean & Bloom: with people in it, and more than one room. */
+async function startInCafe(page: import('@playwright/test').Page) {
   await page.goto('/');
   await page.evaluate(async () => {
     localStorage.clear();
@@ -44,6 +58,13 @@ test('Phase 2A: live mode-native world switching across all 6 modes (zero Hybrid
   await page.getByRole('searchbox').fill('Bean & Bloom');
   await page.locator('.rows .opt:enabled').first().click();
   await expect(page.getByRole('button', { name: 'Bean & Bloom' }).first()).toBeVisible();
+}
+
+test('Phase 2A: live mode-native world switching across all 6 modes (zero Hybrid, MP gated, full-bleed 3D)', async ({ page }) => {
+  test.slow();
+  const errors = watchErrors(page);
+
+  await startInCafe(page);
 
   const walletBefore = ((await page.locator('.wallet').textContent()) ?? '').trim();
 
@@ -98,6 +119,14 @@ test('Phase 2A: live mode-native world switching across all 6 modes (zero Hybrid
     await expect(page.locator('.wallet')).toHaveText(walletBefore);
     await expect(page.getByRole('button', { name: 'Bean & Bloom' }).first()).toBeVisible();
   }
+
+  expect(errors).toEqual([]);
+});
+
+test('Phase 2A: drawers, clothes, talking and the art style carry over from mode to mode, and through a reload', async ({ page }) => {
+  test.slow();
+  const errors = watchErrors(page);
+  await startInCafe(page);
 
   // Test slide-over Log / Map drawer + Escape close, F hotkey, and dress-state persistence in 3D
   await switchWorldMode(page, '3D World');

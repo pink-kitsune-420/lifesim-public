@@ -1029,6 +1029,8 @@ export function paintDark(
 }
 
 /** 0 by day, 1 in the dead of night: lamps and windows only come into it at dusk. */
+/** How dark the night lies over a picture: below 0.03 it can't be seen. */
+export const nightOver = (daylight: number, strength: number): number => 0.74 * Math.pow(nightfall(daylight), 1.5) * strength;
 export const nightfall = (daylight: number): number => Math.max(0, Math.min(1, (0.55 - daylight) / 0.37));
 
 /** Fade the scene toward night, leaving lamplight pools. */
@@ -1041,7 +1043,7 @@ export function paintNight(
   /** `lies`: the light falls on the ground, this much flatter than it is wide. */
   lamps: readonly { x: number; y: number; r: number; c?: string; lies?: number }[],
 ): void {
-  const dark = 0.74 * Math.pow(nightfall(daylight), 1.5) * strength;
+  const dark = nightOver(daylight, strength);
   if (dark < 0.03) return;
   ctx.fillStyle = `rgba(22, 24, 58, ${dark.toFixed(3)})`;
   ctx.fillRect(0, 0, w, h);

@@ -19,7 +19,7 @@ test('the 2D camera turns, tilts and looks around without moving you', async ({ 
   await camera.getByRole('slider', { name: 'Tilt' }).fill('0.3');
 
   // Dragging looks around; you stay at the door.
-  const box = (await stage.locator('canvas').boundingBox())!;
+  const box = (await stage.locator('canvas.topdown-canvas').boundingBox())!;
   const [x, y] = [box.x + box.width / 2, box.y + box.height / 2];
   await page.mouse.move(x, y);
   await page.mouse.down();

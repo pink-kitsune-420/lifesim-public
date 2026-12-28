@@ -9,6 +9,7 @@ import { Fields3D } from './fields-3d';
 import { LooseThings3D } from './loose-things-3d';
 import { createWorldMaterials, type WorldMaterials } from './prop-mesh';
 import { buildArchitecturalRoom, type BuiltArchitecturalRoom } from './room-architect';
+import { NightWash, type NightLamp } from './night-wash';
 import { shadersReady } from './shaders-ready';
 import { StreetMovers3D, throwsShadow, withLand } from './street-movers-3d';
 import { StreetScene } from './street-scene';
@@ -116,6 +117,8 @@ export interface Illustrated2DFrameParams {
   shadowEveryMs: number;
   /** Time since the page last drew anything: the only place where a slow graphics card shows. */
   frameMs: number;
+  /** The night over the finished picture, where the canvas on top of it doesn't paint that. */
+  night?: { dark: number; lamps: readonly NightLamp[] };
 }
 
 /** Dots across the shadow map. */
@@ -178,6 +181,7 @@ export class Illustrated2DRenderer {
   private readonly looseThings = new LooseThings3D();
   private readonly fields = new Fields3D();
   private readonly tackle = new Tackle3D();
+  private readonly nightWash = new NightWash();
   private readonly billboards = new ActorBillboards2D();
 
   private builtRoom: BuiltArchitecturalRoom | null = null;
@@ -482,6 +486,7 @@ export class Illustrated2DRenderer {
     });
 
     this.renderer.render(this.scene, this.cam);
+    if (params.night && this.nightWash.place(cw, ch, params.night.dark, params.night.lamps)) this.nightWash.render(this.renderer);
     return this.canvas;
   }
 
@@ -503,6 +508,7 @@ export class Illustrated2DRenderer {
     this.looseThings.clear();
     this.fields.clear();
     this.tackle.dispose();
+    this.nightWash.dispose();
     this.billboards.dispose();
     this.mats?.dispose();
     this.mats = null;
