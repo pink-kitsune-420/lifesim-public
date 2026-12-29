@@ -2171,6 +2171,7 @@ export {
   saveCutsceneMode,
   saveVideoConfig,
   testImageBackend,
+  videoBackendsFor,
   videoSourceFromConfig,
   type BackendCheckResult,
   type CutsceneMode,

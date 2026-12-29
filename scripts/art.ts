@@ -2,7 +2,7 @@
 // one at a time, skipping what is already made, so a stopped run picks up where it left off. Pictures are kept in
 // art/<world>/ (git-ignored); `--pack file` writes an art pack the game imports (Settings › Pictures).
 //
-//   npm run art -- city --checkpoint sdxl-turbo.safetensors
+//   npm run art -- city --checkpoint flux1-schnell-fp8.safetensors
 //   npm run art -- town --hybrid --days 7          most-seen first; the rest is left to play's background queue
 //   options: --endpoint http://127.0.0.1:8188 --source comfyui|sdapi --quality turbo|standard --size fast|sharp
 //            --variety weather|time --out dir --limit n --pack file --keep-chat --chat-server url --chat-model id

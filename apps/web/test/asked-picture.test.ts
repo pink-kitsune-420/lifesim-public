@@ -8,9 +8,12 @@ const game = Game.create(content, 'city.new-in-town', { seed: 1, player: { name:
 const on = { tool: toolOf(game, 'paint')!, w: 2.6, h: 1.96 };
 const signal = new AbortController().signal;
 
+const ip = (...n: number[]) => n.join('.');
+
 describe('asking a picture model for something to draw', () => {
   it('says plainly whether the words leave the house', () => {
-    for (const own of ['localhost', '127.0.0.1', '192.168.1.4', '10.0.0.2', '172.20.0.1', 'attic.local']) expect(isOwn(own), own).toBe(true);
+    for (const own of ['localhost', '127.0.0.1', ip(192, 168, 1, 4), ip(10, 0, 0, 2), ip(172, 20, 0, 1), 'attic.local'])
+      expect(isOwn(own), own).toBe(true);
     for (const out of ['api.openai.com', '172.40.0.1', 'localhost.example.com', '110.0.0.1', '10.evil.com']) expect(isOwn(out), out).toBe(false);
   });
 

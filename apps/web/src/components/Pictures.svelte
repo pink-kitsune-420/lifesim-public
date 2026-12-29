@@ -34,6 +34,7 @@
     worldRulesOf,
     type ArtEntry,
     type CutsceneMode,
+    videoBackendsFor,
     type VideoBackendKind,
   } from '@lifesim/bundled';
   import type { CutsceneAiSourceMode } from '@lifesim/bundled';
@@ -595,16 +596,12 @@
     {#if macro === 'cutscenes' || session.detailView === 'detailed'}
       <section class="packs" aria-label="Video AI and Cutscene Settings">
         <h3>Video AI &amp; Cutscenes</h3>
-        <p class="muted">Configure optional Wan 2.1 / LTX-Video / AnimateDiff (ComfyUI) or OpenAI video endpoints for Tier 3 motion cutscenes.</p>
+        <p class="muted">Configure an optional Wan 2.1 (ComfyUI) or OpenAI-compatible video server for Tier 3 motion cutscenes.</p>
         <div class="form-grid">
           <label class="pic-field">
             <span>Video Backend</span>
             <select bind:value={vidBackend}>
-              <option value="none">Offline Tier 1/2 Only</option>
-              <option value="comfy-wan">ComfyUI · Wan 2.1</option>
-              <option value="comfy-ltx">ComfyUI · LTX-Video</option>
-              <option value="comfy-animatediff">ComfyUI · AnimateDiff</option>
-              <option value="openai-video">OpenAI Video API</option>
+              {#each videoBackendsFor(vidBackend) as b (b.id)}<option value={b.id}>{b.label}</option>{/each}
             </select>
           </label>
           <label class="pic-field">

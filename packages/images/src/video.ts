@@ -1,7 +1,22 @@
-// Optional AI video & animated motion generation (Tier 3 Cutscenes) — ComfyUI (Wan 2.1, LTX-Video, AnimateDiff) & OpenAI-compatible video endpoints.
+// Optional AI video & animated motion generation (Tier 3 Cutscenes) — ComfyUI (Wan 2.1) & OpenAI-compatible video endpoints.
 import { blobOf, toBase64 } from './source';
 
 export type VideoBackendKind = 'none' | 'comfy-wan' | 'comfy-ltx' | 'comfy-animatediff' | 'openai-video';
+/**
+ * What is offered. LTX-Video (a licence of its own) and AnimateDiff (runs on Stable Diffusion 1.5: OpenRAIL-M, with
+ * conditions) are not, but go on working for whoever had set one up.
+ */
+export const VIDEO_BACKENDS: readonly { id: VideoBackendKind; label: string; license?: 'Apache-2.0' | 'MIT' }[] = [
+  { id: 'none', label: 'None (drawn cutscenes only, no graphics card needed)' },
+  { id: 'comfy-wan', label: 'ComfyUI · Wan 2.1', license: 'Apache-2.0' },
+  { id: 'openai-video', label: 'OpenAI-compatible video server' },
+];
+const NO_LONGER: Partial<Record<VideoBackendKind, string>> = { 'comfy-ltx': 'LTX-Video', 'comfy-animatediff': 'AnimateDiff' };
+/** The offers, and whatever somebody has set up already. */
+export function videoBackendsFor(now: VideoBackendKind): { id: VideoBackendKind; label: string }[] {
+  const old = NO_LONGER[now];
+  return [...VIDEO_BACKENDS, ...(old ? [{ id: now, label: `ComfyUI · ${old} (check its licence)` }] : [])];
+}
 export type CutsceneMode = 'off' | 'milestones' | 'adaptive';
 
 export interface VideoConfig {

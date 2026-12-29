@@ -274,7 +274,7 @@
   async function generateTier3Video() {
     const vidSrc = videoSourceFromConfig();
     if (!vidSrc) {
-      statusMsg = 'Configure ComfyUI (Wan 2.1 / LTX / AnimateDiff) or Video API in Model Setup first.';
+      statusMsg = 'Configure ComfyUI (Wan 2.1) or Video API in Model Setup first.';
       return;
     }
     renderCtl?.abort();

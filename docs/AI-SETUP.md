@@ -26,7 +26,7 @@ Any OpenAI-compatible `/v1/chat/completions` endpoint works:
 | **KoboldCpp** | `http://127.0.0.1:5001/v1` | Built-in CORS enabled by default |
 
 Recommended lightweight models:
-- **7B–14B Q4/Q5** (e.g., Qwen 2.5/3, Gemma 3, Llama 3.x, Mistral) give snappy dialogue and clean JSON structured drafting for the Character Wizard and AI Place Studio.
+- **7B–14B Q4/Q5** (e.g., Qwen3 8B, Qwen2.5 7B, Gemma 4 12B, Mistral 7B or Nemo, all Apache-2.0) give snappy dialogue and clean JSON structured drafting for the Character Wizard and AI Place Studio.
 - If your endpoint does not support JSON Schema structured output cleanly, toggle **Structured JSON** off in the wizard so LifeSim falls back smoothly to text parsing + deterministic safety guards.
 
 ---
@@ -47,18 +47,26 @@ LifeSim generates place backdrops, room views, character portraits, item thumbna
 | **SD WebUI / Forge** | `http://127.0.0.1:7860` | `--api --cors-allow-origins="*"` |
 | **OpenAI-compatible `/images/generations`** | Custom URL | Works with LocalAI, LiteLLM, OpenAI, Together |
 
-In **3. Image Models**, you can filter **Recommended MIT / Apache-2.0 Safe Models** by VRAM tier (**4–6 GB**, **8 GB**, **12 GB+**) including `Sana-Sprint 1.6B`, `Z-Image Turbo`, `FLUX.1-schnell` and `AuraFlow v0.3`.
+In **3. Image Models**, you can filter **Recommended MIT / Apache-2.0 Safe Models** by VRAM tier (**6–8 GB**, **10–16 GB+**) including `FLUX.1-schnell`, `FLUX.2 [klein] 4B`, `Z-Image Turbo` and `AuraFlow v0.3`.
 
 Licences as their publishers state them (looked up on 2026-12-29; check again before you sell anything made with one):
 
-| Model | Licence | Note |
+| Model | Licence | What it loads besides |
 | :--- | :--- | :--- |
-| FLUX.1-schnell | Apache-2.0 | The card names commercial use. |
-| Z-Image-Turbo | Apache-2.0 | |
-| AuraFlow v0.3 | Apache-2.0 | Stated on the model card; there is no separate licence file. |
-| Sana-Sprint 1.6B | Apache-2.0 | Loads Gemma 2 as well, which comes under Google's Gemma terms. |
+| FLUX.1-schnell | Apache-2.0 | T5 (Apache-2.0), CLIP (MIT) |
+| FLUX.2 [klein] 4B | Apache-2.0 | Qwen3 4B (Apache-2.0). The 9B one is not for commercial use. |
+| Z-Image-Turbo | Apache-2.0 | Qwen3 4B (Apache-2.0) |
+| AuraFlow v0.3 | Apache-2.0 | Pile-T5, which comes with it |
+| Wan 2.1 (video) | Apache-2.0 | |
 
-Not on the list: SDXL-Turbo and FLUX.1-dev (non-commercial), PixArt-Σ and SDXL (OpenRAIL++, which allows commercial use but sets conditions).
+Not suggested, because they are not under an open licence without conditions:
+
+- Pictures: SDXL-Turbo and FLUX.1-dev (non-commercial), PixArt-Σ, SDXL and Stable Diffusion 1.5 (OpenRAIL), Sana (needs Google's Gemma 2, which has terms of its own).
+- Video: LTX-Video (a licence of its own) and AnimateDiff (runs on Stable Diffusion 1.5). Whoever had set one up can go on using it.
+- Chat: Llama 3 and Gemma 3 (terms of their own), and some sizes of Qwen2.5, such as 3B (research only).
+- The ControlNet 1.1 models for poses and maps are OpenRAIL. Those fields are optional and empty.
+
+OpenRouter, OpenAI, Google and DeepSeek are services with terms of their own, not open source. LifeSim never uses one unless you enter your key.
 
 ### Drawings on walls and signs
 

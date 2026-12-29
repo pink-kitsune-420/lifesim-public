@@ -16,11 +16,15 @@ LifeSim bundles or builds with:
 | cssparser, selectors, dtoa-short, option-ext (desktop app only) | MPL-2.0 | Compiled unmodified into the desktop binary; sources on crates.io. File-level copyleft, no effect on our code. |
 | webpki-roots (desktop app only) | CDLA-Permissive-2.0 ([text](https://cdla.dev/permissive-2-0/)) | Mozilla's list of trusted certificate authorities, used when phone access relays AI requests to an HTTPS endpoint. |
 | uqr | MIT | QR codes for phone pairing. |
+| `@pixiv/three-vrm` | MIT | Loads VRM characters you import. By pixiv Inc. |
+| chess.js | BSD-2-Clause | See below. |
 | lightningcss | MPL-2.0 | Build-time CSS tool used by Vite; not shipped in the game. |
 
 The web build includes the project license in `licenses/lifesim.txt`. Vite collects the bundled dependencies’ licenses, including both fonts’ original copyrights and OFL texts, in `licenses/dependencies.md` under `apps/web/dist/`. Keep this directory with the web assets when redistributing them. The two Fontsource packages retain their own licenses.
 
 The optional illustrated city pack, user-supplied reference images, and model weights are outside this source release. LifeSim comes with no picture model; the licences of those its setup suggests are listed in `docs/AI-SETUP.md`. Check the applicable permissions separately before distributing any of those materials or a native binary.
+
+The Studio's harbor backdrop (`apps/web/src/lib/scene2d/harbor.webp`) was made for LifeSim with an AI image tool; `docs/STUDIO.md` has the prompt. The other pictures in this repository are LifeSim's own icons and screenshots, and everything in the world is drawn by the game's own code.
 
 The café checkers rules implementation, board layout, checker styling and dialogue are original LifeSim contributions under the repository license (Apache-2.0). The board uses text symbols rendered by the player's installed fonts.
 

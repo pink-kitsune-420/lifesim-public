@@ -5,6 +5,7 @@
     IMAGE_BACKEND_PRESETS,
     ASKS,
     SAFE_IMAGE_MODELS,
+    videoBackendsFor,
     fetchAvailableModels,
     loadCutsceneMode,
     loadVideoConfig,
@@ -410,7 +411,7 @@
             <label>
               <span>Speed / Quality</span>
               <select bind:value={imgQuality}>
-                <option value="turbo">Fast / Turbo (4–8 steps — FLUX.1-schnell, Sana, Z-Image)</option>
+                <option value="turbo">Fast / Turbo (4–8 steps — FLUX.1-schnell, FLUX.2 klein 4B, Z-Image)</option>
                 <option value="standard">Standard (20–28 steps — AuraFlow)</option>
               </select>
             </label>
@@ -453,18 +454,13 @@
         <section class="safe-models" aria-label="Video AI and Cutscene settings" style="margin-top: 0.75rem;">
           <h3>Video AI &amp; Cutscenes (Tier 3)</h3>
           <p class="tiny">
-            Cutscenes always run instant Tier 1 (2D animated rig + Ken-Burns). Connect Wan 2.1, LTX-Video, AnimateDiff, or an OpenAI-compatible Video
-            API for motion clips.
+            Cutscenes always run instant Tier 1 (2D animated rig + Ken-Burns). Connect Wan 2.1 or an OpenAI-compatible Video API for motion clips.
           </p>
           <div class="grid-2">
             <label>
               <span>Video Backend</span>
               <select bind:value={vidBackend}>
-                <option value="none">Offline Tier 1/2 Only (No Video GPU)</option>
-                <option value="comfy-wan">ComfyUI · Wan 2.1 (I2V / T2V)</option>
-                <option value="comfy-ltx">ComfyUI · LTX-Video</option>
-                <option value="comfy-animatediff">ComfyUI · AnimateDiff</option>
-                <option value="openai-video">OpenAI-Compatible Video API</option>
+                {#each videoBackendsFor(vidBackend) as b (b.id)}<option value={b.id}>{b.label}</option>{/each}
               </select>
             </label>
             <label>
@@ -498,7 +494,7 @@
           <div class="row-between">
             <h3>Recommended MIT / Apache-2.0 Safe Models</h3>
             <div class="vram-pills" role="group" aria-label="Filter by GPU VRAM">
-              {#each [['all', 'All GPUs'], ['4-6gb', '4–6 GB'], ['6-8gb', '6–8 GB'], ['10gb+', '10–16 GB+']] as [val, lbl] (val)}
+              {#each [['all', 'All GPUs'], ['4-6gb', '4–6 GB'], ['6-8gb', '6–8 GB'], ['10gb+', '10–16 GB+']].filter(([v]) => v === 'all' || SAFE_IMAGE_MODELS.some((m) => m.vramTier === v)) as [val, lbl] (val)}
                 <button type="button" class="mini" class:on={vramFilter === val} onclick={() => (vramFilter = val as typeof vramFilter)}>
                   {lbl}
                 </button>

@@ -11,7 +11,7 @@ test('AI & Art Setup Wizard, visual websites with hero banners/thumbnails, and P
   await expect(wizard).toContainText('Recommended MIT / Apache-2.0 Safe Models');
   await expect(wizard).toContainText('FLUX.1-schnell');
   await wizard.getByRole('button', { name: '4–6 GB' }).click();
-  await expect(wizard).toContainText('Sana-Sprint 1.6B');
+  await expect(wizard).toContainText('FLUX.2 [klein] 4B');
   await wizard.getByRole('button', { name: '4. Apply' }).click();
   await wizard.getByRole('button', { name: 'Save & Apply Settings' }).click();
   await expect(wizard).toHaveCount(0);

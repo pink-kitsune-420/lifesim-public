@@ -515,7 +515,7 @@ export const scenes: ModDefinition = {
       default: '',
       placeholder: 'a file name from ComfyUI/models/checkpoints or OpenAI model id',
       description:
-        'Image checkpoint for ComfyUI (e.g. an Apache-2.0 FLUX.1-schnell or Sana checkpoint) or model id for OpenAI-compatible image servers.',
+        'Image checkpoint for ComfyUI (e.g. an Apache-2.0 FLUX.1-schnell or Z-Image checkpoint) or model id for OpenAI-compatible image servers.',
       maxLength: 200,
     },
     {

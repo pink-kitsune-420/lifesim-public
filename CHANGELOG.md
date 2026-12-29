@@ -54,7 +54,7 @@ Each mod also carries its own semver in its definition; breaking data changes sh
 ### Fixed
 
 - Sharp corners in drawings stay sharp instead of being rounded off.
-- The picture AI setup and its guide no longer recommend PixArt-Σ, whose licence sets conditions, or SDXL-Turbo, which is not for commercial use.
+- The AI setup and its guide only suggest models under open licences without conditions (Apache-2.0 or MIT), down to the helper models they load. PixArt-Σ, SDXL-Turbo, Sana, LTX-Video, AnimateDiff, Llama 3 and Gemma 3 are no longer suggested; FLUX.2 [klein] 4B is new. Whatever you had set up goes on working.
 - Houses can be built in Stone Hearth, Ironbridge, New Foundry, Brassworks and Sunreach: those worlds had no floors to build with, so starting one of the ready drawings failed without a word.
 - Choosing what to do is quicker everywhere, most of all in space, where every choice worked out all the ways to every planet again.
 - Rain and snow in the 2D views no longer fall across a room you are standing in.

@@ -1,5 +1,13 @@
 import { describe, expect, it } from 'vitest';
-import { IMAGE_BACKEND_PRESETS, OpenAIImageSource, probeLocalServices, SAFE_IMAGE_MODELS, testImageBackend } from '../src';
+import {
+  IMAGE_BACKEND_PRESETS,
+  OpenAIImageSource,
+  probeLocalServices,
+  SAFE_IMAGE_MODELS,
+  testImageBackend,
+  VIDEO_BACKENDS,
+  videoBackendsFor,
+} from '../src';
 
 describe('MIT/Apache-2.0 Image Setup & OpenAIImageSource', () => {
   it('only recommends strictly Apache-2.0 or MIT licensed image models across VRAM tiers', () => {
@@ -10,10 +18,19 @@ describe('MIT/Apache-2.0 Image Setup & OpenAIImageSource', () => {
       expect(m.name.toLowerCase()).not.toContain('flux.1-dev');
       // OpenRAIL++: commercial use, but with conditions.
       expect(m.name.toLowerCase()).not.toContain('pixart');
+      // Needs Google's Gemma 2, which has terms of its own.
+      expect(m.name.toLowerCase()).not.toContain('sana');
     }
     expect(IMAGE_BACKEND_PRESETS.some((p) => p.kind === 'comfyui')).toBe(true);
     expect(IMAGE_BACKEND_PRESETS.some((p) => p.kind === 'openai')).toBe(true);
     expect(IMAGE_BACKEND_PRESETS.some((p) => p.kind === 'none')).toBe(true);
+  });
+
+  it('offers only video models under an open licence, and keeps what somebody had set up', () => {
+    for (const b of VIDEO_BACKENDS) if (b.id.startsWith('comfy')) expect(['Apache-2.0', 'MIT'], b.label).toContain(b.license);
+    expect(VIDEO_BACKENDS.map((b) => b.id)).not.toContain('comfy-ltx');
+    expect(videoBackendsFor('comfy-wan')).toHaveLength(VIDEO_BACKENDS.length);
+    expect(videoBackendsFor('comfy-ltx').at(-1)).toEqual({ id: 'comfy-ltx', label: 'ComfyUI · LTX-Video (check its licence)' });
   });
 
   it('draws images via OpenAI-compatible /images/generations (b64_json)', async () => {

@@ -92,22 +92,9 @@ export const IMAGE_BACKEND_PRESETS: ImageBackendPreset[] = [
 /**
  * Curated local image models strictly under permissive Apache-2.0 or MIT licenses.
  * Non-commercial models (e.g. SDXL-Turbo, FLUX.1-dev) and those with conditions of use (PixArt-Σ, SDXL: OpenRAIL++)
- * are deliberately excluded. Checked against the publishers' own licence files on 2026-12-29: docs/AI-SETUP.md.
+ * are deliberately excluded, and so are those that need a helper model with terms of its own (Sana: Google's Gemma 2). Checked against the publishers' own licence files on 2026-12-29: docs/AI-SETUP.md.
  */
 export const SAFE_IMAGE_MODELS: SafeImageModel[] = [
-  {
-    id: 'sana-sprint-1.6b',
-    name: 'Sana-Sprint 1.6B',
-    license: 'Apache-2.0',
-    vramTier: '4-6gb',
-    vramLabel: '4–6 GB VRAM',
-    quality: 'turbo',
-    steps: 4,
-    cfg: 1,
-    backends: ['comfyui', 'openai'],
-    summary: 'Ultra-fast, lightweight permissive model ideal for laptops and 6 GB GPUs. It also loads Google’s Gemma 2, which has terms of its own.',
-    installHint: 'Place in ComfyUI/models/checkpoints or run via LocalAI diffusers backend.',
-  },
   {
     id: 'flux-schnell-gguf',
     name: 'FLUX.1-schnell (GGUF Q4 / NF4)',
@@ -133,6 +120,19 @@ export const SAFE_IMAGE_MODELS: SafeImageModel[] = [
     backends: ['comfyui', 'sdapi', 'openai'],
     summary: 'Full-fidelity 4-step Apache-2.0 FLUX.1-schnell checkpoint for fast studio-grade assets.',
     installHint: 'Drop flux1-schnell-fp8.safetensors into ComfyUI/models/checkpoints or Forge.',
+  },
+  {
+    id: 'flux2-klein-4b',
+    name: 'FLUX.2 [klein] 4B',
+    license: 'Apache-2.0',
+    vramTier: '10gb+',
+    vramLabel: 'about 13 GB VRAM',
+    quality: 'turbo',
+    steps: 4,
+    cfg: 1,
+    backends: ['comfyui', 'openai'],
+    summary: 'Small and quick, and it follows what you ask for closely. Only the 4B one: the 9B is not for commercial use.',
+    installHint: 'Load via ComfyUI or an OpenAI-compatible local image server.',
   },
   {
     id: 'z-image-turbo',

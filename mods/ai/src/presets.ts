@@ -95,8 +95,8 @@ export const AI_PROVIDER_PRESETS: AIProviderPreset[] = [
     size: 'large',
     structured: 'json_object',
     needsKey: true,
-    defaultModel: 'llama-3.3-70b-versatile',
-    note: 'Ultra-fast cloud inference. Requires your Groq API key.',
+    defaultModel: 'openai/gpt-oss-120b',
+    note: 'Ultra-fast cloud inference, here with an open model (gpt-oss, Apache-2.0). Requires your Groq API key.',
   },
   {
     id: 'deepseek',
