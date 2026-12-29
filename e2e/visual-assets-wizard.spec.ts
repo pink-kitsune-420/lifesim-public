@@ -10,8 +10,12 @@ test('AI & Art Setup Wizard, visual websites with hero banners/thumbnails, and P
   await wizard.getByRole('button', { name: '3. Image Models' }).click();
   await expect(wizard).toContainText('Recommended MIT / Apache-2.0 Safe Models');
   await expect(wizard).toContainText('FLUX.1-schnell');
-  await wizard.getByRole('button', { name: '4–6 GB' }).click();
+  await expect(wizard).toContainText('GGUF');
+  // No filter for a size that nothing is suggested for.
+  await expect(wizard.getByRole('button', { name: '4–6 GB' })).toHaveCount(0);
+  await wizard.getByRole('button', { name: '10–16 GB+' }).click();
   await expect(wizard).toContainText('FLUX.2 [klein] 4B');
+  await expect(wizard).not.toContainText('GGUF');
   await wizard.getByRole('button', { name: '4. Apply' }).click();
   await wizard.getByRole('button', { name: 'Save & Apply Settings' }).click();
   await expect(wizard).toHaveCount(0);
