@@ -4,7 +4,7 @@
 
 import { isStaff } from '@lifesim/mod-jail';
 import { drawingNow } from '@lifesim/mod-drawing';
-import { roadPace } from '@lifesim/mod-core-life';
+import { roadPace, stayingPut } from '@lifesim/mod-core-life';
 import type { World } from '@lifesim/engine';
 import { cartLength, roadCartOf, cartPace } from './carts';
 import { CHUNK_METRES } from './land';
@@ -521,6 +521,24 @@ export class Traffic {
     }
   }
 
+  /** Somebody of age who isn't in another car, at work on a wall, or kept somewhere. */
+  private freeDriver(): string | undefined {
+    const taken = this.activeDriverIds();
+    const candidates = Object.values(this.world.characters)
+      .filter(
+        (c) =>
+          !c.isPlayer &&
+          !isStaff(c.id) &&
+          !stayingPut(c, this.world.time) &&
+          !taken.has(c.id) &&
+          !drawingNow(this.world, c.id) &&
+          (typeof c.age !== 'number' || c.age >= 18),
+      )
+      .sort((a, b) => a.id.localeCompare(b.id));
+    const driverHash = Math.imul(this.nextId ^ (this.world.seed || 1), 2654435761) >>> 0;
+    return candidates[driverHash % Math.max(1, candidates.length)]?.id;
+  }
+
   private spawn(x: number, z: number, nearest: number, minGap = 13): void {
     const span = CHUNK_METRES;
     const runs: RoadRun[] = [];
@@ -540,13 +558,8 @@ export class Traffic {
     if (far < nearest || far > FAR || !this.scan(run.axis, run.line, lane.dir, s).leads) return;
     if (this.list.some((o) => Math.hypot(o.x - at.x, o.z - at.z) < minGap)) return;
     const mode = trafficModeOf(this.world);
-    const taken = this.activeDriverIds();
     // Carts come in from all round with carters of their own.
-    const candidates = (mode === 'medieval-cart' ? [] : Object.values(this.world.characters))
-      .filter((c) => !c.isPlayer && !isStaff(c.id) && !taken.has(c.id) && !drawingNow(this.world, c.id) && (typeof c.age !== 'number' || c.age >= 18))
-      .sort((a, b) => a.id.localeCompare(b.id));
-    const driverHash = Math.imul(this.nextId ^ (this.world.seed || 1), 2654435761) >>> 0;
-    const driver = candidates.length ? candidates[driverHash % candidates.length] : undefined;
+    const driver = mode === 'medieval-cart' ? undefined : this.freeDriver();
     const look = Math.floor(this.roll() * 1e6);
     const cart = mode === 'medieval-cart' ? roadCartOf(look) : null;
     const car: Car = {
@@ -557,7 +570,7 @@ export class Traffic {
       w: 1.8,
       d: cart ? cartLength(cart) : horseDrawn(mode, look) ? CARRIAGE : 4.1,
       look,
-      ...(driver ? { driverId: driver.id } : {}),
+      ...(driver ? { driverId: driver } : {}),
       axis: run.axis,
       dir: lane.dir,
       line: run.line,
@@ -587,6 +600,14 @@ export class Traffic {
     this.tiles.clear();
     this.seconds += step;
     this.pace = roadPace(this.world);
+    // Whoever has to be somewhere else is not at the wheel as well.
+    for (const c of this.list) {
+      const who = c.driverId ? this.world.characters[c.driverId] : undefined;
+      if (!who || !stayingPut(who, this.world.time)) continue;
+      const other = this.freeDriver();
+      if (other) c.driverId = other;
+      else delete c.driverId;
+    }
     for (let i = this.list.length - 1; i >= 0; i--) {
       const c = this.list[i]!;
       const far = Math.hypot(c.x - at.x, c.z - at.z);

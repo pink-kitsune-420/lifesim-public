@@ -19,7 +19,7 @@
         <button type="button" disabled={street.busy} onclick={() => street.decide(w.key)}>{w.label}</button>
       {/each}
       {#if ways.length}
-        <button type="button" aria-expanded={open} aria-controls="ways-out" onclick={() => (open = !open)}>Ways out</button>
+        <button type="button" aria-expanded={open} aria-controls="ways-out" onclick={() => (open = !open)}>What you can do</button>
       {/if}
     </div>
     {#if ways.length && open}

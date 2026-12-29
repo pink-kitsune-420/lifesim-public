@@ -1,7 +1,7 @@
 // Coming to blows with ordinary people. Nobody is hit out of nowhere: first someone squares up, and the other shows what
 // they think of that. Only then can it go further, or be let go. The same goes for people who come at you.
 import { fill, type Character, type Game, type Id, type World } from '@lifesim/engine';
-import { joined, livingDays, residentRoute, STREET } from '@lifesim/mod-core-life';
+import { joined, livingDays, residentRoute, stayingPut, STREET } from '@lifesim/mod-core-life';
 import { afterQuarrel, chargeOf } from './aftermath';
 import { beginBout, boutOf, foeOf, keepHere, nerveOf, onlookers, partnerOf, skillOf, weaponOf, type Bout, type Side } from './bout';
 import { BARE_HANDS } from './styles';
@@ -46,6 +46,8 @@ export function couldFace(game: Game, who: Id, other: Character): boolean {
   return (
     anyoneCanFight(game) &&
     !other.isPlayer &&
+    // Not through bars, nor in front of a judge.
+    !stayingPut(other, game.world.time) &&
     other.age >= 18 &&
     game.char(who).age >= 18 &&
     !foeOf(game, other.id) &&

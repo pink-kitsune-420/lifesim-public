@@ -348,15 +348,19 @@ When somebody has seen you do harm, you can pay the fine, or let them take you. 
 
 You walk about your cell like any other room, and what there is to do is beside you: the bunk, the basin, the wall, the bars. The strip at the bottom says how long is left and lets you skip an hour, until the next meal, until the morning or to the end. Your things wait for you at the door. Others in a shared world keep playing.
 
-**Ways out** in the same strip lists what might end it sooner:
+**What you can do** in the same strip lists the people you can talk to, the yard, and what might end it sooner:
 
+- **People.** Somebody of the town may be in the next cell; talk, or give them half of your meal. Friends come to see you in the afternoon, or when you send word. Whoever has the keys changes at seven and at nine, and the two are never alike: one may do you a favour, one may take a coin to look the other way.
+- **The yard.** An hour a day while it is light, where the building has one.
 - **A pledge.** You leave some money and go home. Turn up for your hearing the next day the court is open, between nine and four, walk up to the bench, and it comes back. Stay away and it is gone, and they look for you again.
 - **A hearing.** They bring you up to the courtroom, and you choose what to say. Being sorry always helps a little. Saying that it wasn't like that can clear you, or change nothing.
 - **Somebody who likes you.** Send word. They may put up the money, speak for you at the hearing, or not come.
 - **Work.** Every hour of it is an hour less, up to a third of your time.
 - **The door.** Work at it for several nights, more quietly than by day, and you may get out. Your things stay behind, it is added to what you have to answer for, and they come looking, at your home first. Being caught at it costs you time, and nobody takes a pledge from you after that.
 
-Under **Settings → This world** you can make sentences shorter or longer, or turn jails off, which leaves the fines. Nobody under 18 is held.
+Townspeople are held now and then too, for a day or two. Go there between nine and seven to talk to them through the bars, bring something to eat, or pay what they owe so that they can go home. They don't forget it.
+
+Under **Settings → This world** you can keep the townspeople out of it, make sentences shorter or longer, or turn jails off, which leaves the fines. Nobody under 18 is held.
 
 ### Outbreaks
 

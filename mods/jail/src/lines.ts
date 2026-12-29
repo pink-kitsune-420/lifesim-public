@@ -136,4 +136,89 @@ export const LINES: Readonly<Record<string, readonly string[]>> = {
     'That was the last of it. You put the tools away, and that is that.',
     '“That’ll do,” somebody says. “That’s it settled, then.”',
   ],
+  'jail.next': [
+    'Somebody coughs on the other side of the wall. “{name},” says the voice. “In for {what}. You?”',
+    'You are not alone in here. {name} is in the next cell, for {what}, and has already worked out who you are.',
+  ],
+  'jail.next.new': [
+    'Keys, boots, a door. They have brought in {name}, for {what}.',
+    'There is somebody in the next cell now: {name}. It was {what}, says whoever has the keys.',
+  ],
+  'jail.wall': [
+    'You talk to {name} through the wall. It is easier than talking to a face.',
+    '{name} tells you about {what}. In this version it was nearly somebody else’s fault.',
+    '“What’s the first thing you’ll do?” asks {name}. You both take a long time over the answer.',
+    '{name} knows a game that you can play by knocking on the wall. You lose twice.',
+  ],
+  'jail.wall.close': [
+    '{name} says something so quietly that you have to put your ear to the wall. You are glad you did.',
+    '“When we’re out of here,” says {name}, “I’ll buy you a proper dinner.” You think that is meant.',
+    'You and {name} say nothing for a while, one on each side of the wall. It is good company.',
+  ],
+  'jail.shared': [
+    'You push half of it through to {name}. For a moment there is no answer at all, and then: “Thank you.”',
+    '{name} takes it, and gives you back the better piece.',
+  ],
+  'jail.visit.comes': [
+    'Somebody says your name, and it is {name}, standing at the bars in a good coat.',
+    '{name} has come to see you, and looks at everything in here except you, and then at you.',
+  ],
+  'jail.visit.brings': [
+    '{name} has come, with something wrapped in a cloth. “Eat it while it’s warm.”',
+    '{name} is at the bars, and has cooked. They have looked it over for files and found only onions.',
+  ],
+  'jail.visit.talk': [
+    '{name} tells you everything that has happened out there. It is not much, and you want to hear all of it.',
+    'You talk about nothing for a while, the two of you, as if there were a table between you and not a door.',
+    '“You look all right,” says {name}. You both know what that is worth, and it still helps.',
+  ],
+  'jail.visit.over': [
+    '“Time,” somebody says. {name} puts a hand flat on the bars for a moment, and goes.',
+    '{name} has to go. You listen to the footsteps for as long as there are any.',
+  ],
+  'jail.see': [
+    '{name} gets up when it is you. “For {what},” says {name}, before you can ask. “{left} to go.”',
+    '“You came,” says {name}. You talk about small things. There are still {left} to go.',
+    '{name} makes a joke about the food, and then doesn’t. {left} more, for {what}.',
+  ],
+  'jail.fed.them': [
+    '{name} eats half of it before saying anything, and then says thank you.',
+    'You pass it through the bars. {name} holds it for a bit first, just to hold it.',
+  ],
+  'jail.bought': [
+    'You count out {sum}. A door opens somewhere, and there is {name}, blinking. “You didn’t have to do that.”',
+    '{sum}, a signature, a key. {name} walks out next to you and doesn’t let go of your sleeve until the street.',
+  ],
+  'jail.yard.out': [
+    'A door you had not noticed is opened, and there is air behind it.',
+    '“An hour,” somebody says. You stand in the light until your eyes have got used to it.',
+  ],
+  'jail.yard.in': ['“That’s your hour.” The door again, the corridor, your own four walls.', 'In you go. It is darker than it was before.'],
+  'jail.keeper.kind': [
+    '{name} asks whether you are warm enough, and waits for the answer.',
+    '{name} has been thinking about you, it turns out, and has found you a second blanket.',
+  ],
+  'jail.keeper.strict': [
+    '“Hands where I can see them,” says {name}. After a while: “Did you sleep?” It is asked like a rule.',
+    '{name} answers what you ask, and nothing else, and is never late with anything.',
+  ],
+  'jail.keeper.greedy': [
+    '{name} mentions, to nobody, that keys are heavy and wages are light.',
+    '“Everything can be had,” says {name}, looking at the ceiling. “I’m only saying.”',
+  ],
+  'jail.keeper.easy': [
+    '{name} has a chair out in the corridor, and tells you a story with no end to it.',
+    '“You’re no trouble,” says {name}, and gives you half of a newspaper. It is the half with the puzzles.',
+  ],
+  'jail.favour.no': [
+    '“No,” says {name}. It doesn’t sound unkind. It doesn’t sound like it will change, either.',
+    '{name} thinks about it for longer than you expected. “Ask me when I know you better.”',
+  ],
+  'jail.favour.greedy': [
+    'It is gone before you have quite let go of it. {name} remembers something that needs doing at the other end of the building. That may take three hours.',
+  ],
+  'jail.favour.yes': [
+    '{name} comes back with a hot drink, a heel of cake and something to read. “You didn’t get that from me.”',
+    '“Go on, then,” says {name}. You get a second helping, and somebody to eat it with.',
+  ],
 };

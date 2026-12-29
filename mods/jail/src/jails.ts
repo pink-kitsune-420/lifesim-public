@@ -46,6 +46,10 @@ export interface JailDef {
   kept: string;
   /** What there is to see out of the window. */
   view: readonly string[];
+  /** How many cells there are in its rooms, where it isn't one for small things and two for the rest. */
+  cells?: Readonly<Record<string, number>>;
+  /** What it is like in the yard, where the building has one: an hour of it a day. */
+  yard?: readonly string[];
   /** Who hears people and where, what there is to do that counts, and what gives if you work at it long enough. */
   court?: Court;
 }
@@ -62,6 +66,12 @@ export interface Court {
   judge?: { role: string; looks: string; main: string; trim: string };
 }
 const COURT: Court = { who: 'the judge', room: 'courtroom', chore: 'Scrub the corridor', weak: 'the lower hinge' };
+/** The rooms with cells in them, the one for long sentences first, and how many there are in each. */
+export function cellsHere(j: JailDef): { room: string; n: number }[] {
+  const [long, small] = [j.long, j.small].map((s) => (s?.as === 'cell' ? s.room : undefined));
+  const others = [small, ...(j.place?.rooms ?? []).filter((r) => r.kind === 'dungeon').map((r) => r.id)];
+  return [...new Set([long, ...others])].flatMap((r) => (r ? [{ room: r, n: j.cells?.[r] ?? (r === long ? 2 : 1) }] : []));
+}
 export const courtOf = (game: Game): Court => jailOf(game).court ?? COURT;
 
 export const room = (id: string, kind: string, name: string, description: string, tags: string[], level = 0): RoomDef => ({
@@ -131,6 +141,11 @@ export const JAILS: readonly JailDef[] = [
     },
     meals: ['Porridge and an apple', 'A cheese sandwich in plastic', 'Rice, beans and something orange'],
     kept: 'a grey tray with your name on a label',
+    yard: [
+      'Twenty steps, turn, eight steps, turn. The sky is a lot bigger than it looked from the bunk.',
+      'A ball comes over the fence, and everybody looks at it. Somebody throws it back.',
+      'You sit on the bench with your face to the sun. Nobody tells you not to.',
+    ],
     view: [
       'A strip of car park, and a gull that owns it.',
       'Somebody across the road is having trouble with a parking meter.',
@@ -178,6 +193,11 @@ export const JAILS: readonly JailDef[] = [
     },
     meals: ['Gruel, and a heel of bread', 'Broth with a potato in it', 'Bread, dripping and weak tea'],
     kept: 'a numbered sack on a hook',
+    yard: [
+      'Cinders under your boots, round and round. The air is mostly smoke, and it is still better out here.',
+      'A works whistle goes, a long way off. Somebody says what time that makes it.',
+      'You can hear a barrel organ two streets away, playing the same four bars.',
+    ],
     view: [
       'Chimneys, and the smoke all leaning the same way.',
       'The lamplighter goes by with a ladder on one shoulder.',
@@ -230,6 +250,11 @@ export const JAILS: readonly JailDef[] = [
     },
     meals: ['Bread and small beer', 'Pottage, mostly turnip', 'Bread, and a rind of cheese'],
     kept: 'an oak chest under the bench',
+    yard: [
+      'Mud, a wall and a hen that isn’t supposed to be here. You are glad of all three.',
+      'You walk until your legs remember what they are for.',
+      'Bells. You count them, and then you stand still for a bit.',
+    ],
     view: ['Boots going by, and once a goose.', 'A slice of sky the width of your hand.', 'Somebody is selling eggs, loudly.'],
   },
   {
@@ -278,6 +303,11 @@ export const JAILS: readonly JailDef[] = [
     },
     meals: ['Honeyed oats that stay warm', 'Bread, fruit and well water', 'Mushroom stew, and it is good'],
     kept: 'a box that only opens for you',
+    yard: [
+      'The moss on the wall leans a little towards whoever is walking past. You walk past again.',
+      'Snow falls in one corner of the yard and nowhere else. Nobody seems to think it is odd.',
+      'You walk round and round. Your shadow takes the corners a little late.',
+    ],
     view: [
       'Lights moving between the trees, taking their time.',
       'A bird of a colour you have no word for.',
@@ -330,6 +360,11 @@ export const JAILS: readonly JailDef[] = [
     },
     meals: ['A warm pouch marked “breakfast”', 'Noodles, and a square of something green', 'A tray with four compartments, three of them known'],
     kept: 'a sealed locker with your face on it',
+    yard: [
+      'A square of real sky, or a very good one. You don’t ask.',
+      'The ground gives a little under your feet, the way it was made to. Round and round.',
+      'A small machine sweeps behind you all the way round, and pretends that it isn’t.',
+    ],
     view: [
       'A maintenance light, on and off, on and off.',
       'Someone goes by with a cart of plants.',

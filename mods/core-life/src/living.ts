@@ -78,9 +78,31 @@ const appointmentAt = (c: Character, t: number) => {
   return a && t >= a.from && t < a.until ? a : null;
 };
 
+/** Somewhere they have to stay for a while, whatever else they had in mind: locked up, or sitting with somebody. */
+export interface StayPut {
+  place: Id;
+  until: number;
+  /** Which room of it, and what they are doing there: "waiting to be let out". */
+  room?: string;
+  doing?: string;
+}
+const putOf = (c: Character, t: number): StayPut | null => {
+  const s = c.flags.stayPut as unknown as StayPut | undefined;
+  return s && t < s.until ? s : null;
+};
+export const stayingPut = (c: Character, t: number): Id | null => putOf(c, t)?.place ?? null;
+/** They are there from now on, until then. */
+export function stayPut(game: Game, who: Id, place: Id, until: number, more: Pick<StayPut, 'room' | 'doing'> = {}): void {
+  game.setFlag(who, 'stayPut', { place, until, ...more } as never);
+  if (game.char(who).location !== place) game.emit('move', { who, to: place });
+}
+export function goAgain(game: Game, who: Id): void {
+  if (game.world.characters[who]?.flags.stayPut) game.setFlag(who, 'stayPut', null);
+}
+
 /** Where they mean to be at time t. */
 export function dueAt(c: Character, t: number): Id | undefined {
-  return appointmentAt(c, t)?.place ?? routineAt(c, t)?.at ?? c.homeId;
+  return stayingPut(c, t) ?? appointmentAt(c, t)?.place ?? routineAt(c, t)?.at ?? c.homeId;
 }
 
 /** Someone setting off or turning up, for whoever is watching. */
@@ -92,7 +114,7 @@ export function moveResidents(game: Game, seen: Seen): void {
   const living = livingDays(game);
   for (const c of Object.values(game.world.characters)) {
     if (c.isPlayer || c.activity || !c.routine || c.flags.fallen || c.flags.lost) continue;
-    if (pausedTripOf(c, t)) continue;
+    if (pausedTripOf(c, t) || stayingPut(c, t) === c.location) continue;
     const want = dueAt(c, t);
     const trip = tripOf(c);
     if (trip) {
@@ -206,6 +228,7 @@ const ACTS: LivingActDef[] = [
 const WORK: Omit<LivingActDef, 'weight'> = { id: 'work', label: 'working', tags: ['work'], motion: 'working' };
 const SLEEP: Omit<LivingActDef, 'weight'> = { id: 'sleep', label: 'asleep', tags: ['bed'], motion: 'sleeping' };
 /** Someone who isn't themselves uses nothing they find. */
+const KEPT: Omit<LivingActDef, 'weight'> = { id: 'kept', label: 'staying where they are', tags: [], motion: 'idle' };
 const ADRIFT: Omit<LivingActDef, 'weight'> = { id: 'adrift', label: 'swaying on their feet', tags: [], motion: 'adrift' };
 const IDLE: Omit<LivingActDef, 'weight'> = { id: 'idle', label: 'about', tags: [], motion: 'idle' };
 
@@ -267,6 +290,12 @@ function planPlace(game: Game, place: Place): Map<Id, ResidentDoing> {
       out.set(who.id, { act: act.id, label, motion: act.motion, room: seat.room, spot: seat.spot, busy: atWork });
     };
 
+    const put = putOf(who, t);
+    const kept = put?.room ? seats.filter((s) => s.room.id === put.room) : [];
+    if (kept.length) {
+      settle(KEPT, kept.find(open) ?? kept[0]!, put!.doing);
+      continue;
+    }
     if (who.flags.lost) {
       const stands = seats.filter((s) => s.spot.posture === 'stand' && open(s));
       settle(ADRIFT, stands[Math.floor(hash(`${spell}:adrift`) * stands.length)] ?? anySeat());

@@ -2,8 +2,9 @@
 import type { Game, Id, Json, World } from '@lifesim/engine';
 import { MINUTES_PER_DAY, minuteOfDay } from '@lifesim/engine';
 import { layCharge, type Charge } from '@lifesim/mod-combat';
-import { enterRoom, say } from '@lifesim/mod-core-life';
+import { enterRoom, goAgain, say } from '@lifesim/mod-core-life';
 import { jailOf, jailPlace, type JailDef, type Sentence } from './jails';
+import { makeRoom } from './others';
 
 export const JAILED = 'jail.on';
 export const LENGTH = 'jail.length';
@@ -19,6 +20,8 @@ export interface Held {
   as: 'cell' | 'stocks' | 'stay';
   place: Id;
   room?: string;
+  /** Which cell of the room, counted from 0: nobody shares one. */
+  nr?: number;
   what: string;
   since: number;
   until: number;
@@ -42,6 +45,19 @@ export interface Held {
   /** Who will say something for them, and who has been told: `at` is when they get here. */
   speaks?: Id;
   asked?: { id: Id; at?: number }[];
+  /** Who is at the bars, and until when. `visited`: the last day somebody came; `seen`: those who have been. */
+  visitor?: { id: Id; until: number };
+  visited?: number;
+  seen?: Id[];
+  /** Who sits on the benches while they are heard. */
+  benches?: Id[];
+  /** Out in the yard since then, and the last day they were. */
+  yard?: number;
+  aired?: number;
+  /** The last day they asked for a favour. */
+  asks?: number;
+  /** Until then, whoever has the keys is looking the other way. */
+  unseen?: number;
   /** How far the door has come loose, and whether that has been noticed. */
   loose?: number;
   ran?: boolean;
@@ -61,6 +77,7 @@ export interface Bailed {
   speaks?: Id;
   worked?: number;
   told?: boolean;
+  benches?: Id[];
 }
 /** Got out by themselves: what they left behind. */
 export interface Run {
@@ -92,6 +109,23 @@ export const heldAt = (world: World, place: Id): Id[] =>
   Object.values(world.characters)
     .filter((c) => heldOf(world, c.id)?.place === place)
     .map((c) => c.id);
+
+/** The first cell in there that nobody has. */
+export function freeCell(world: World, place: Id, room: string | undefined): number {
+  const taken = new Set(
+    heldAt(world, place)
+      .map((id) => heldOf(world, id)!)
+      .filter((h) => (h.cell ?? h.room) === room)
+      .map((h) => h.nr ?? 0),
+  );
+  let n = 0;
+  while (taken.has(n)) n++;
+  return n;
+}
+/** Whoever was there because of them has no reason to stay. */
+export function sendHome(game: Game, h: Pick<Held, 'visitor' | 'benches'> | null): void {
+  for (const id of [h?.visitor?.id, ...(h?.benches ?? [])]) if (id && game.world.characters[id] && !heldOf(game.world, id)) goAgain(game, id);
+}
 
 /** Clothes stay on, and nobody takes away what somebody needs to be well. */
 const LEFT = /^(clothes|garment|sold:clothes|medicine|medical|health|aid|worn|jewellery)$/;
@@ -140,10 +174,11 @@ export function take(game: Game, who: Id, c: Charge, cell = false): void {
     game.emit('move', { who, to: place });
     game.advance(15);
   }
+  if (by.as === 'cell') makeRoom(game, place, by.room);
   const held: Held = {
     as: by.as,
     place,
-    ...(by.as === 'cell' && by.room ? { room: by.room } : {}),
+    ...(by.as === 'cell' && by.room ? { room: by.room, nr: freeCell(game.world, place, by.room) } : {}),
     what: c.what,
     since: now(),
     until: now() + hours * 60,
@@ -173,6 +208,7 @@ export function release(game: Game, who: Id, how: { quietly?: boolean; over?: st
   const jail = jailOf(game);
   const room = h.cell ?? h.room;
   const by = h.as === jail.small?.as && (!room || room === jail.small.room) ? jail.small : jail.long;
+  sendHome(game, h);
   game.emit('jail.out', { who, at: game.world.time });
   if (how.quietly) return;
   game.narrate(how.over ? say(game, how.over, how.vars ?? {}, { who }) : by.over, 'good');

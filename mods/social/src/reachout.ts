@@ -17,6 +17,7 @@ import {
   type ModApi,
   type World,
 } from '@lifesim/engine';
+import { stayingPut } from '@lifesim/mod-core-life';
 import { contactOf, phoneText } from '@lifesim/mod-phone';
 import { AXES, isAsleepHours, noteTalk } from './index';
 import { allPromises, makePledge } from './promises';
@@ -111,7 +112,7 @@ export function registerReachOut(api: ModApi): void {
       }
       if (hour < 9 || hour >= 21) return;
       for (const c of Object.values(game.world.characters)) {
-        if (c.isPlayer || !c.routine || c.activity) continue;
+        if (c.isPlayer || !c.routine || c.activity || stayingPut(c, now)) continue;
         const rel = game.rel(c.id, player.id);
         const aff = game.axis(c.id, player.id, AXES.affection);
         if (!rel.flags.knowsName || game.axis(c.id, player.id, AXES.familiarity) < 25 || aff < 20) continue;

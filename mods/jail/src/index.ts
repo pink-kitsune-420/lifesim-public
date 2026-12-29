@@ -1,9 +1,9 @@
 // Jails: a real place in every world, the time you spend there, and your things given back at the end of it. It answers
 // to a charge from the combat mod, whatever that was for. Setting-free: see `jails`.
-import { minuteOfDay, type ActionCtx, type Game, type Id, type ModDefinition } from '@lifesim/engine';
+import { minuteOfDay, money, type ActionCtx, type Game, type Id, type ModDefinition } from '@lifesim/engine';
 import type { Custody } from '@lifesim/mod-combat';
 import { AXES } from '@lifesim/mod-social';
-import { diceFor, isAsleep, registerActionCategory, say, type WayOut } from '@lifesim/mod-core-life';
+import { diceFor, MONEY, pay, registerActionCategory, say, type WayOut } from '@lifesim/mod-core-life';
 import {
   forHours,
   heldOf,
@@ -25,11 +25,13 @@ import {
 } from './held';
 import { JAILS, jailOf, jailPlace, type JailDef } from './jails';
 import { LINES } from './lines';
-import { jailer, meetJudge, meetKeeper } from './people';
-import { bailOf, registerWays, stepBail, stepRun, stepWays } from './ways';
+import { findNeighbour, OTHERS, registerOthers, stepOthers, stepVisits } from './others';
+import { dozing, jailer, meetJudge, meetKeeper, temperOf, type Temper } from './people';
+import { bailOf, gather, registerWays, stepBail, stepRun, stepWays } from './ways';
 
 export * from './held';
 export * from './jails';
+export * from './others';
 export * from './people';
 export * from './ways';
 
@@ -96,6 +98,15 @@ export const jail: ModDefinition = {
         { value: 'severe', label: 'Four times as long' },
       ],
       description: 'You can always skip ahead to the end of it.',
+    });
+
+    api.worldOption({
+      id: OTHERS,
+      label: 'Townspeople are locked up too',
+      type: 'boolean',
+      default: true,
+      anytime: true,
+      description: 'Now and then somebody of the town is held for a day or two. You can visit them, and pay for them. Off: only you.',
     });
 
     api.event<{ who: Id; held: Held }>({
@@ -165,6 +176,7 @@ export const jail: ModDefinition = {
         if (!jailsOn(game, who)) return true;
         standJail(game, true);
         take(game, who, c);
+        findNeighbour(game, who);
         return true;
       },
     });
@@ -193,9 +205,19 @@ export const jail: ModDefinition = {
     api.on('move', (ev, game) => {
       const { who, to } = ev.data as { who: Id; to: Id };
       if (game.world.characters[who]?.isPlayer && to === jailPlace(game)?.id) meetKeeper(game);
-      if (game.world.characters[who]?.isPlayer && bailOf(game, who)?.place === to) meetJudge(game);
+      if (game.world.characters[who]?.isPlayer && bailOf(game, who)?.place === to) {
+        meetJudge(game);
+        gather(game, who);
+      }
     });
-    api.system({ id: 'jail.place', every: 60, run: (game) => standJail(game) });
+    api.system({
+      id: 'jail.place',
+      every: 60,
+      run(game) {
+        standJail(game);
+        stepOthers(game);
+      },
+    });
     api.system({
       id: 'jail.held',
       each: 'player',
@@ -203,6 +225,7 @@ export const jail: ModDefinition = {
       run(game) {
         stepHeld(game, game.player.id);
         stepWays(game, game.player.id);
+        stepVisits(game, game.player.id);
         stepOwed(game, game.player.id);
         stepBail(game, game.player.id);
         stepRun(game, game.player.id);
@@ -210,11 +233,13 @@ export const jail: ModDefinition = {
     });
 
     registerWays(api);
+    registerOthers(api);
 
     // ---- what there is to do in there
     const me = (ctx: ActionCtx) => ctx.actor.id;
     const held = (ctx: ActionCtx) => (ctx.actor.isPlayer ? heldOf(ctx.world, me(ctx)) : null);
-    const inside = (ctx: ActionCtx) => held(ctx)?.as === 'cell';
+    const locked = (ctx: ActionCtx) => held(ctx)?.as === 'cell';
+    const inside = (ctx: ActionCtx) => locked(ctx) && held(ctx)!.yard === undefined;
     const shut = (ctx: ActionCtx) => !!held(ctx) && held(ctx)!.as !== 'stay';
     const base = { category: 'Jail' } as const;
     const tell = (ctx: ActionCtx, key: string, vars: Record<string, string> = {}, tone: 'info' | 'good' | 'warn' = 'info') =>
@@ -309,7 +334,7 @@ export const jail: ModDefinition = {
       ...base,
       id: 'jail.train',
       label: 'Keep moving',
-      visible: inside,
+      visible: locked,
       available: (ctx) => ctx.game.stat(me(ctx), 'need.energy') >= 15 || 'You are too tired for that.',
       minutes: 20,
       perform(ctx) {
@@ -348,17 +373,62 @@ export const jail: ModDefinition = {
       ...base,
       id: 'jail.keeper',
       label: (ctx) => `Talk to ${jailer(ctx.game)?.name ?? 'whoever has the keys'}`,
-      visible: (ctx) => inside(ctx) && !!jailer(ctx.game),
-      available: (ctx) => !isAsleep(ctx.game, jailer(ctx.game)!) || 'There is snoring from the other side.',
+      visible: (ctx) => locked(ctx) && !!jailer(ctx.game),
+      available: (ctx) => !dozing(ctx.game, jailer(ctx.game)!) || 'There is snoring from the other side.',
       minutes: 15,
       perform(ctx) {
         const { game } = ctx;
         const k = jailer(game);
         if (!k) return;
         const warm = game.axis(k.id, me(ctx), AXES.affection) >= 12;
-        game.relate(k.id, me(ctx), { [AXES.familiarity]: 4, [AXES.affection]: 1.5 });
-        game.addStats(me(ctx), { 'need.social': 9 });
-        tell(ctx, warm && diceFor(game, 'jail.warm').next() < 0.5 ? 'jail.keeper.warm' : 'jail.keeper', { name: k.name.split(' ')[0]! });
+        const temper = temperOf(game, k.id);
+        game.relate(k.id, me(ctx), { [AXES.familiarity]: 4, [AXES.affection]: TAKES_TO[temper] });
+        game.addStats(me(ctx), { 'need.social': temper === 'strict' ? 6 : 9 });
+        const luck = diceFor(game, 'jail.warm').next();
+        const key = warm && luck < 0.4 ? 'jail.keeper.warm' : luck < 0.75 ? `jail.keeper.${temper}` : 'jail.keeper';
+        tell(ctx, key, { name: k.name.split(' ')[0]! });
+      },
+    });
+    /** What it takes for them to look the other way. */
+    const forThem = 20;
+    api.action({
+      ...base,
+      id: 'jail.favour',
+      label: (ctx) => {
+        const k = jailer(ctx.game)!;
+        return temperOf(ctx.game, k.id) === 'greedy' ? `Slip ${k.name.split(' ')[0]} ${money(forThem)}` : `Ask ${k.name.split(' ')[0]} for a favour`;
+      },
+      description: 'They are not all the same.',
+      visible: (ctx) => inside(ctx) && !held(ctx)!.court && !!jailer(ctx.game),
+      available(ctx) {
+        const k = jailer(ctx.game)!;
+        if (dozing(ctx.game, k)) return 'There is snoring from the other side.';
+        if (held(ctx)!.asks === Math.floor(ctx.world.time / 1440)) return 'You have asked today.';
+        return temperOf(ctx.game, k.id) !== 'greedy' || ctx.game.stat(me(ctx), MONEY) >= forThem || 'You don’t have that much.';
+      },
+      minutes: 5,
+      perform(ctx) {
+        const { game } = ctx;
+        const k = jailer(game);
+        const h = held(ctx);
+        if (!k || !h) return;
+        const temper = temperOf(game, k.id);
+        const name = k.name.split(' ')[0]!;
+        const likes = game.axis(k.id, me(ctx), AXES.affection);
+        const asks = Math.floor(ctx.world.time / 1440);
+        const no = temper === 'strict' ? likes < 25 : temper === 'easy' ? likes < 3 : false;
+        if (no) {
+          change(game, me(ctx), { asks });
+          return tell(ctx, 'jail.favour.no', { name });
+        }
+        if (temper === 'greedy') {
+          pay(game, me(ctx), -forThem, { with: k.name, category: 'other', note: 'For looking the other way' });
+          change(game, me(ctx), { asks, unseen: ctx.world.time + 180 });
+          return tell(ctx, 'jail.favour.greedy', { name });
+        }
+        change(game, me(ctx), { asks });
+        game.addStats(me(ctx), { 'need.food': 12, 'need.fun': 12, 'need.social': 5 });
+        tell(ctx, 'jail.favour.yes', { name }, 'good');
       },
     });
     api.action({
@@ -400,5 +470,7 @@ export const jail: ModDefinition = {
     });
   },
 };
+/** How quickly they take to somebody. */
+const TAKES_TO: Readonly<Record<Temper, number>> = { kind: 2.5, strict: 0.8, greedy: 1, easy: 1.8 };
 const cap = (s: string) => s[0]!.toUpperCase() + s.slice(1);
 const lower = (s: string) => s[0]!.toLowerCase() + s.slice(1);

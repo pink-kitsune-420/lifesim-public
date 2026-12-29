@@ -48,21 +48,19 @@ export function benchIn(plan: ScenePlan): Bench {
 }
 /** Everybody gets one of their own, as long as there are any. */
 function pick<T>(game: Game, h: Held, who: Id, cells: readonly T[]): T | undefined {
-  const inIt = heldAt(game.world, h.place).filter((id) => heldOf(game.world, id)?.room === h.room);
-  return cells[Math.max(0, inIt.sort().indexOf(who)) % Math.max(1, cells.length)];
+  // Those from before cells had numbers are counted.
+  const inIt = () => heldAt(game.world, h.place).filter((id) => heldOf(game.world, id)?.room === h.room);
+  return cells[(h.nr ?? Math.max(0, inIt().sort().indexOf(who))) % Math.max(1, cells.length)];
+}
+/** Which of the cells of their room is theirs. */
+export function inCellOf<T>(game: Game, who: Id, cells: readonly T[]): T | null {
+  const h = heldOf(game.world, who);
+  return (h?.as === 'cell' && !h.court && h.yard === undefined && pick(game, h, who, cells)) || null;
 }
 export function cellFor(game: Game, who: Id, open: OpenWorld, plan: ScenePlan | null, outside: boolean): (Cell & { floorY?: number }) | null {
   const h = heldOf(game.world, who);
-  if (h?.as !== 'cell' || h.court) return null;
-  return (outside ? pick(game, h, who, cellsOf(open, h.place, h.room)) : plan?.cell) ?? null;
-}
-/** Where whoever has the keys stands while there is somebody to look after. */
-export function watchOver(game: Game, open: OpenWorld, place: Id): { at: Cell & { floorY: number }; who: Id } | null {
-  for (const who of heldAt(game.world, place)) {
-    const at = cellFor(game, who, open, null, true);
-    if (at) return { at: at as Cell & { floorY: number }, who };
-  }
-  return null;
+  if (h?.as !== 'cell' || h.court || h.yard !== undefined) return null;
+  return inCellOf<Cell & { floorY?: number }>(game, who, outside ? cellsOf(open, h.place, h.room) : (plan?.cells ?? []));
 }
 /** Out of a cell somebody was put in by chance. */
 export const besideCells = (cells: readonly Cell[], p: Point): Point => cells.find((c) => within(c, p))?.before ?? p;
@@ -133,7 +131,7 @@ const grit = (n: number): PropPart[] => [
 ];
 export const heldLook = (game: Game): string => {
   const h = heldOf(game.world, game.player.id);
-  return h ? `${h.as}|${h.since}|${h.marks}|${h.plate ? 1 : 0}|${h.loose ?? 0}` : '';
+  return h ? `${h.nr ?? 0}${h.yard === undefined ? '' : 'y'}|${h.as}|${h.since}|${h.marks}|${h.plate ? 1 : 0}|${h.loose ?? 0}` : '';
 };
 /** Your scratches and your plate, and the stocks, which always stand there. */
 export function heldThings(game: Game, open: OpenWorld, plan: ScenePlan | null, outside: boolean, me: Point): LooseThing[] {
@@ -173,6 +171,7 @@ export interface HeldThing extends Point {
 export function heldReach(game: Game, cell: Cell | null, me: Point, reach: number): HeldThing[] {
   const h = heldOf(game.world, game.player.id);
   if (!h || h.as === 'stay' || h.court) return [];
+  const air = h.yard !== undefined;
   const can = game.options(game.player.id).filter((o) => o.actionId.startsWith('jail.'));
   const at = cell ?? { gate: me, bunk: me, basin: me, wall: me };
   const spots: [string, string, string, Point, string?][] =
@@ -182,21 +181,26 @@ export function heldReach(game: Game, cell: Cell | null, me: Point, reach: numbe
           ['jail.crowd', 'People going by', 'Say something', me],
           ['jail.window', 'What there is to see', 'Look about', me],
         ]
-      : [
-          ['jail.eat', h.plate ?? '', 'Eat', at.gate],
-          ['jail.sleep', cell ? 'The bunk' : 'The bed', 'Sleep', at.bunk, 'full'],
-          ['jail.mark', 'The wall', 'Scratch a line', at.wall],
-          ['jail.window', 'The window', 'Look out', at.wall],
-          ['jail.wash', 'Water', 'Wash', at.basin ?? at.wall],
-          ['jail.train', 'Three steps each way', 'Keep moving', cell?.stand ?? me],
-          ['jail.keeper', 'The bars', 'Call over', at.gate],
-          [
-            (h.loose ?? 0) >= TO_LOOSEN ? 'jail.escape' : 'jail.loosen',
-            cap(courtOf(game).weak),
-            (h.loose ?? 0) >= TO_LOOSEN ? 'Get out' : 'Work at it',
-            at.gate,
-          ],
-        ];
+      : air
+        ? [
+            ['jail.yard.walk', 'The yard', 'Walk round and round', me],
+            ['jail.window', 'What there is to see', 'Look about', me],
+          ]
+        : [
+            ['jail.eat', h.plate ?? '', 'Eat', at.gate],
+            ['jail.sleep', cell ? 'The bunk' : 'The bed', 'Sleep', at.bunk, 'full'],
+            ['jail.mark', 'The wall', 'Scratch a line', at.wall],
+            ['jail.window', 'The window', 'Look out', at.wall],
+            ['jail.wash', 'Water', 'Wash', at.basin ?? at.wall],
+            ['jail.train', 'Three steps each way', 'Keep moving', cell?.stand ?? me],
+            ['jail.keeper', 'The bars', 'Call over', at.gate],
+            [
+              (h.loose ?? 0) >= TO_LOOSEN ? 'jail.escape' : 'jail.loosen',
+              cap(courtOf(game).weak),
+              (h.loose ?? 0) >= TO_LOOSEN ? 'Get out' : 'Work at it',
+              at.gate,
+            ],
+          ];
   return spots.flatMap(([action, label, verb, p, variant], i) => {
     const o = can.find((q) => q.actionId === action && (!variant || q.key.includes(`|${variant}|`))) ?? can.find((q) => q.actionId === action);
     if (!o || Math.hypot(p.x - me.x, p.z - me.z) > reach) return [];
@@ -219,7 +223,20 @@ export interface HeldNow {
   says: { key: string; label: string }[];
 }
 const MANY = /^the (circle|conclave|tribunal|row)$/i;
-const WAYS = ['jail.bail', 'jail.hearing', 'jail.send', 'jail.chore', 'jail.loosen', 'jail.escape'];
+const WAYS = [
+  'jail.yard.in',
+  'jail.visitor',
+  'jail.neighbour',
+  'jail.yard',
+  'jail.share',
+  'jail.favour',
+  'jail.bail',
+  'jail.hearing',
+  'jail.send',
+  'jail.chore',
+  'jail.loosen',
+  'jail.escape',
+];
 const after = (label: string) => label.replace(/^[^:]*: /, '');
 /** `near`: whether you stand before whoever decides. Only matters to those who came by themselves. */
 export function heldNow(game: Game, near = true): HeldNow | null {
@@ -243,7 +260,7 @@ export function heldNow(game: Game, near = true): HeldNow | null {
       ? n(hours, 'hour')
       : n(Math.max(1, Math.round(min)), 'minute');
   const by = [jailOf(game).long, jailOf(game).small].find((s) => s?.as === h.as && (!h.room || s.room === h.room));
-  const title = h.as === 'stay' ? 'You have to stay in' : `You are in ${by?.holds ?? 'a cell'}`;
+  const title = h.as === 'stay' ? 'You have to stay in' : h.yard !== undefined ? 'You are out in the yard' : `You are in ${by?.holds ?? 'a cell'}`;
   const can = all();
   const waits = can
     .filter((o) => o.actionId === 'jail.wait' && o.enabled)

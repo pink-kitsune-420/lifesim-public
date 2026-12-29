@@ -2,11 +2,12 @@
 // counts, and a door that gives if you work at it. Setting-free: who decides and what it is called comes from `jails`.
 import { isOpen, minuteOfDay, MINUTES_PER_DAY, money, type ActionCtx, type Character, type Game, type Id, type ModApi } from '@lifesim/engine';
 import { chargeOf, isDead, layCharge, type Justice } from '@lifesim/mod-combat';
-import { diceFor, enterRoom, isAsleep, MONEY, pay, roomsOfPlace, say } from '@lifesim/mod-core-life';
+import { diceFor, enterRoom, MONEY, pay, roomsOfPlace, say } from '@lifesim/mod-core-life';
 import { AXES } from '@lifesim/mod-social';
-import { forHours, heldOf, lengthOf, release, runOf, staysOf, take, type Bailed, type Held, type Run } from './held';
+import { forHours, heldOf, lengthOf, release, runOf, sendHome, staysOf, take, type Bailed, type Held, type Run } from './held';
 import { courtOf, jailOf, jailPlace } from './jails';
-import { isStaff, jailer, meetJudge } from './people';
+import { arrive, fillBenches, findNeighbour } from './others';
+import { dozing, hears, isStaff, jailer, meetJudge } from './people';
 
 /** What is left of a sentence after somebody has been heard: nothing, or so much of it. */
 export type Ruling = 0 | 0.25 | 0.5 | 0.75 | 1;
@@ -97,16 +98,26 @@ export function bringUp(game: Game, who: Id): void {
   const { room, who: judge } = courtOf(game);
   const there = roomsOfPlace(game.world.places[h.place]).find((r) => r.id === room)?.id ?? roomsOfPlace(game.world.places[h.place])[0]?.id;
   meetJudge(game);
-  const { hearing: _, ...rest } = h;
-  game.setFlag(who, 'held', { ...rest, court: game.world.time, ...(there && h.room ? { room: there, cell: h.room } : {}) } as never);
+  const { hearing: _, yard: _yard, visitor: _visitor, ...rest } = h;
+  sendHome(game, h);
+  const benches = fillBenches(game, who, h.place, there, h.speaks);
+  game.setFlag(who, 'held', { ...rest, benches, court: game.world.time, ...(there && h.room ? { room: there, cell: h.room } : {}) } as never);
   if (there && who === game.world.playerId) enterRoom(game, h.place, there);
   game.narrate(say(game, 'jail.court.up', { judge }, { who }), 'info');
   game.interrupt('It is time for your hearing.');
 }
+/** Somebody who gave their word is there on the day: so are a few others. */
+export function gather(game: Game, who: Id): void {
+  const b = bailOf(game, who);
+  if (!b || courtNow(game, who) !== 'bailed' || b.benches?.some((id) => game.world.characters[id]?.location === b.place)) return;
+  const benches = fillBenches(game, who, b.place, courtOf(game).room, b.speaks);
+  game.setFlag(who, 'onBail', { ...b, benches } as never);
+}
 function backDown(game: Game, who: Id, more: Partial<Held>): void {
   const h = heldOf(game.world, who);
   if (!h) return;
-  const { court: _, cell, ...rest } = h;
+  const { court: _, benches: _benches, cell, ...rest } = h;
+  sendHome(game, h);
   game.setFlag(who, 'held', { ...rest, ...(cell ? { room: cell } : {}), ...more } as never);
   if (cell && who === game.world.playerId) enterRoom(game, h.place, cell);
 }
@@ -158,6 +169,7 @@ export function heard(game: Game, who: Id, how: 'sorry' | 'explain' | 'friend' |
     backDown(game, who, { until, heard: true });
     return game.narrate(`${cap(forHours(hoursLeft(game, { ...h, until })))} to go.`, 'info');
   }
+  sendHome(game, b);
   game.setFlag(who, 'onBail', null);
   const hours = Math.round(b!.hours * left);
   // Short enough to be settled with money, out of what lies there.
@@ -174,6 +186,7 @@ export function heard(game: Game, who: Id, how: 'sorry' | 'explain' | 'friend' |
   const back = payer === who ? `The ${money(b!.sum)} comes back to you` : `${first(game.char(payer))} has the ${money(b!.sum)} back`;
   game.narrate(fine ? `${back}, and ${money(fine)} of it stays here as a fine.` : `${back}.`, 'good');
   if (left && !fine) take(game, who, { what: b!.what, fine: b!.fine, hours: Math.max(1, Math.round(hours / lengthOf(game))), at: game.world.time, caught: false }, true); // prettier-ignore
+  if (left && !fine) findNeighbour(game, who);
 }
 
 // ---- people who would do something about it
@@ -203,14 +216,16 @@ function comes(game: Game, who: Id, id: Id): void {
     game.narrate(say(game, 'jail.friend.no', vars, { who: id }), 'info');
     return;
   }
-  if (c.location !== h.place) game.emit('move', { who: id, to: h.place });
   game.relate(id, who, { [AXES.familiarity]: 2, [AXES.tension]: 3 });
   game.addStats(who, { 'need.social': 14 });
   if (warm >= 50 && !whyNoBail(game, who) && game.stat(id, MONEY) >= pledgeFor(h) + 20) {
     game.narrate(say(game, 'jail.friend.pays', vars, { who: id }), 'good');
     game.remember(id, [who], `Put up ${vars.sum} so that ${game.char(who).name} could come out.`, { kind: 'life', salience: 8 });
+    if (c.location !== h.place) game.emit('move', { who: id, to: h.place });
     return letOutOnBail(game, who, id);
   }
+  // At the bars, for a good while.
+  arrive(game, who, id, 60);
   game.narrate(say(game, 'jail.friend.speaks', vars, { who: id }), 'good');
   const now = heldOf(game.world, who)!;
   const at = now.hearing ?? nextHearing(game.world.time);
@@ -258,14 +273,13 @@ export function stepBail(game: Game, who: Id): void {
 
 // ---- out by yourself
 
-/** Whether whoever has the keys would hear it. */
-const listening = (game: Game): boolean => {
+/** Whether whoever has the keys would hear it: not at night, as a rule, nor while they look the other way. */
+const listening = (game: Game, who: Id): boolean => {
   const k = jailer(game);
-  const at = minuteOfDay(game.world.time);
-  return !!k && !isAsleep(game, k) && at >= 6 * 60 && at < 22 * 60;
+  return !!k && !dozing(game, k) && !(heldOf(game.world, who)?.unseen && heldOf(game.world, who)!.unseen! > game.world.time);
 };
 export const chanceOut = (game: Game, who: Id): number =>
-  Math.min(0.85, 0.3 + game.stat(who, 'skill.fitness') * 0.004 + (listening(game) ? 0 : 0.25));
+  Math.min(0.85, 0.3 + game.stat(who, 'skill.fitness') * 0.004 + (listening(game, who) ? 0 : 0.25));
 function getOut(game: Game, who: Id): void {
   const h = heldOf(game.world, who);
   if (!h) return;
@@ -278,6 +292,7 @@ function getOut(game: Game, who: Id): void {
     return;
   }
   const left = hoursLeft(game, h);
+  sendHome(game, h);
   game.emit('jail.out', { who, at: game.world.time, ran: true });
   game.narrate(say(game, 'jail.escape.out', { kept: jail.kept }, { who }), 'warn');
   layCharge(game, who, {
@@ -315,7 +330,7 @@ export function registerWays(api: ModApi): void {
   const me = (ctx: ActionCtx) => ctx.actor.id;
   const inCell = (ctx: ActionCtx) => {
     const h = ctx.actor.isPlayer ? heldOf(ctx.world, me(ctx)) : null;
-    return h?.as === 'cell' && !h.court ? h : null;
+    return h?.as === 'cell' && !h.court && h.yard === undefined ? h : null;
   };
   const set = (ctx: ActionCtx, by: Partial<Held>) => ctx.game.setFlag(me(ctx), 'held', { ...heldOf(ctx.world, me(ctx))!, ...by } as never);
   const base = { category: 'Jail' } as const;
@@ -411,7 +426,7 @@ export function registerWays(api: ModApi): void {
       const { game } = ctx;
       const { weak } = courtOf(game);
       game.addStats(me(ctx), { 'need.energy': -6 });
-      if (diceFor(game, `jail.loosen|${me(ctx)}|${h.loose ?? 0}`).next() < (listening(game) ? 0.4 : 0.08)) {
+      if (diceFor(game, `jail.loosen|${me(ctx)}|${h.loose ?? 0}`).next() < (listening(game, me(ctx)) ? hears(game, jailer(game)!) : 0.08)) {
         set(ctx, { loose: Math.max(0, (h.loose ?? 0) - 3), ran: true, until: h.until + 12 * 60 });
         const k = jailer(game);
         if (k) game.relate(k.id, me(ctx), { [AXES.trust]: -10 });

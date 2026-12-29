@@ -18,6 +18,7 @@ import {
   flagsOf,
   playerIds,
 } from '@lifesim/engine';
+import { stayingPut } from '@lifesim/mod-core-life';
 import { batteryOf, phoneStatus, registerService, usePhone, waitingFor } from './service';
 export { barsFor, batteryOf, mastWorks, phoneStatus, type PhoneStatus } from './service';
 export { allWebsitesOf, DEFAULT_WEBSITES, internet, isInternetAvailable } from './internet';
@@ -203,6 +204,10 @@ export function inviteContactByPhone(game: Game, targetId: Id): { ok: boolean; a
   const fam = game.content.stats.has('rel.familiarity') ? game.axis(targetId, me.id, 'rel.familiarity') : 0;
   const isPrivateHome = !place.public || place.tags.includes('home');
 
+  if (stayingPut(target, game.world.time)) {
+    phoneText(game, contactOf(game, targetId), false, 'Can’t get away right now. Another time?');
+    return { ok: true, accepted: false, message: `${target.name} can’t come right now.` };
+  }
   if (aff < -5) {
     const reply = 'Not really up for hanging out right now, sorry.';
     phoneText(game, contactOf(game, targetId), false, reply);

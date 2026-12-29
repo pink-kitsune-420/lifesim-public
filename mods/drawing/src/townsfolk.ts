@@ -2,7 +2,7 @@
 // The rules say who, what, when and at which place. Where on its walls there is room for it is for the view to find.
 import { inWindow, minuteOfDay, MINUTES_PER_DAY, routineAt, type Character, type Game, type Id, type ItemDef, type Place, type Rng, type World } from '@lifesim/engine'; // prettier-ignore
 import { isDead, isLost } from '@lifesim/mod-combat';
-import { diceFor, isAsleep, isStormy, ofThisAge } from '@lifesim/mod-core-life';
+import { diceFor, isAsleep, isStormy, ofThisAge, stayingPut } from '@lifesim/mod-core-life';
 import { isPatrolGuard, lawAt } from '@lifesim/mod-governments';
 import { closedPlaces, drawingsOf, TROUBLE, WHERE, type Drawing, type TownWork, type Where } from './drawings';
 import { drawMotif, type MotifDef, type WallWords } from './motifs';
@@ -154,7 +154,7 @@ export function townDraws(game: Game): void {
   }
   const open = new Set(walls.map((p) => p.id));
   const free = Object.values(world.characters).filter((c) => {
-    if (!draws(c) || !open.has(c.location) || c.activity || isAsleep(game, c)) return false;
+    if (!draws(c) || !open.has(c.location) || c.activity || isAsleep(game, c) || stayingPut(c, world.time)) return false;
     return !routineAt(c, world.time)?.busy && routineAt(c, world.time + 45)?.at === c.location && !drawingNow(world, c.id);
   });
   const by = pickOf(free, keenness, dice);

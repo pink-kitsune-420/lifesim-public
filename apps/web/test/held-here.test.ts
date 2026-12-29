@@ -1,6 +1,13 @@
 import { describe, expect, it } from 'vitest';
 import {
+  arrive,
   bailOf,
+  cellsHere,
+  floorplanOfPlace,
+  jailOf,
+  jailPlace,
+  lockUp,
+  roomsOfPlace,
   blueprintFor,
   BUNDLED_MODS,
   courtOf,
@@ -17,10 +24,10 @@ import {
 } from '@lifesim/bundled';
 import { Game, loadMods, type Content } from '@lifesim/engine';
 import { within } from '../src/lib/world/cells';
-import { benchIn, benchOf, heldNow, heldReach } from '../src/lib/world/held-here';
+import { benchIn, benchOf, cellsOf, heldNow, heldReach } from '../src/lib/world/held-here';
 import { splitHouseCut } from '../src/lib/world/house-parts';
 import { buildNearModularShell } from '../src/lib/world/modular-building';
-import { WorldController } from '../src/lib/world/world-controller';
+import { buildInteriorZone, WorldController } from '../src/lib/world/world-controller';
 
 const SETTINGS = BUNDLED_MODS.filter((m) => m.tags?.includes('setting')).map((m) => m.id);
 const contents = new Map<string, Content>();
@@ -127,12 +134,136 @@ describe('being held, where you stand', () => {
     }
   }, 60000);
 
+  /** Everybody who is drawn at the place where people are held, apart from passers-by. */
+  const inThere = (c: WorldController, g: Game) => {
+    const place = jailPlace(g)!.id;
+    return c.getNpcsInRoom().filter((n) => g.world.characters[n.id]?.location === place);
+  };
+  const apart = (list: { id: string; x: number; z: number }[], s: string) => {
+    for (const [i, a] of list.entries()) for (const b of list.slice(i + 1)) expect(Math.hypot(a.x - b.x, a.z - b.z), `${s}: ${a.id} and ${b.id}`).toBeGreaterThan(0.45); // prettier-ignore
+  };
+
+  it('has as many cells as the rules count on, and a yard wherever one is spoken of', () => {
+    for (const s of SETTINGS) {
+      const g = start(s);
+      const j = jailOf(g);
+      const place = jailPlace(g);
+      if (!place || j.long.as !== 'cell') continue;
+      const c = new WorldController(g);
+      walk(c, 0, 0, 2);
+      const open = c.getOpenWorld();
+      for (const { room, n } of cellsHere(j)) {
+        const out = cellsOf(open, place.id, room).length;
+        if (out) expect(out, `${s} ${room}`).toBeGreaterThanOrEqual(n);
+        // Worlds that draw rooms by themselves have them there too.
+        const [def, fp] = [roomsOfPlace(place).find((r) => r.id === room)!, floorplanOfPlace(place)?.rooms.find((r) => r.room.id === room)];
+        if (def.kind === 'dungeon')
+          expect(buildInteriorZone(place, def, fp).plan!.cells?.length ?? 0, `${s} ${room} inside`).toBeGreaterThanOrEqual(out ? 1 : n);
+      }
+      if (j.yard) expect(open.buildingOf(place.id)!.lod!.interiorBuilder!().yard, s).toBeTruthy();
+    }
+  });
+
+  it('shows the neighbour behind bars, your visitor and the keeper before them, and nobody inside anybody', () => {
+    let [next, guests] = [0, 0];
+    for (const s of SETTINGS) {
+      const g = start(s);
+      const c = new WorldController(g);
+      walk(c, 0, 0, 2);
+      const spare = Object.values(g.world.characters).filter((q) => !q.isPlayer && (q.age ?? 0) >= 18 && q.routine && !q.flags.patrolGuard);
+      lockUp(g, spare[0]!.id, { what: 'a brawl', hours: 60, fine: 60 });
+      if (caught(g, 72)?.as !== 'cell') continue;
+      arrive(g, g.player.id, spare[1]!.id);
+      c.syncFromGame();
+      walk(c, 0, 0, 3);
+      const cell = c.getCell();
+      if (!cell) continue;
+      const there = inThere(c, g);
+      apart([...there, { ...c.getPlayer(), id: 'you' }], s);
+      const guest = there.find((n) => n.id === spare[1]!.id);
+      expect(guest, s).toBeDefined();
+      expect(Math.hypot(guest!.x - cell.gate.x, guest!.z - cell.gate.z), s).toBeLessThan(1.6);
+      guests++;
+      const other = there.find((n) => n.id === spare[0]!.id);
+      if (!other) continue;
+      next++;
+      expect(within(cell, other), s).toBe(false);
+      expect(other.posture, s).toBe('sit');
+    }
+    expect(guests).toBeGreaterThan(6);
+    expect(next).toBeGreaterThan(4);
+  }, 60000);
+
+  it('seats those who look on behind you at the hearing, and never in a car as well', () => {
+    for (const s of ['city', 'brassworks', 'glimmerfell', 'aldermere', 'wrenfield']) {
+      const g = start(s);
+      const c = new WorldController(g);
+      walk(c, 0, 0, 2);
+      caught(g, 72);
+      c.syncFromGame();
+      walk(c, 0, 0, 2);
+      expect(g.perform('jail.hearing||').ok).toBe(true);
+      g.perform('jail.wait||hearing');
+      c.syncFromGame();
+      walk(c, 0, 0, 3);
+      const benches = heldOf(g.world, g.player.id)!.benches!;
+      const there = inThere(c, g);
+      const seen = benches.map((id) => there.find((n) => n.id === id)).filter((n) => !!n);
+      expect(seen.length, s).toBeGreaterThan(0);
+      const [me, him] = [c.getPlayer(), there.find((n) => n.id === judge(g)!.id)!];
+      for (const n of seen) {
+        expect(n!.doing, s).toBe('here for the hearing');
+        expect(Math.hypot(n!.x - him.x, n!.z - him.z), s).toBeGreaterThan(Math.hypot(me.x - him.x, me.z - him.z));
+      }
+      apart([...there.filter((n) => benches.includes(n.id) || /^(judge|keeper)/.test(n.id)), { ...me, id: 'you' }], s);
+      if (c.isOutside) expect(seen.length, s).toBe(benches.length);
+    }
+  }, 60000);
+
+  it('lets you walk about the yard for an hour, and not over the fence', () => {
+    let yards = 0;
+    for (const s of SETTINGS) {
+      const g = start(s);
+      if (!jailOf(g).yard) continue;
+      const c = new WorldController(g);
+      walk(c, 0, 0, 2);
+      if (caught(g, 72)?.as !== 'cell') continue;
+      c.syncFromGame();
+      walk(c, 0, 0, 3);
+      while (g.world.time % 1440 < 9 * 60 || g.world.time % 1440 > 16 * 60) g.advance(30);
+      expect(g.perform('jail.yard||').ok, s).toBe(true);
+      const yard = c.getOpenWorld().buildingOf(jailPlace(g)!.id)!.lod!.interiorBuilder!().yard!;
+      c.syncFromGame();
+      walk(c, 0, 0, 3);
+      const from = { ...c.getPlayer() };
+      let far = 0;
+      for (const [x, z] of [
+        [1, 0],
+        [-1, 0],
+        [0, 1],
+        [0, -1],
+      ] as const) {
+        walk(c, x, z, 80);
+        expect(within(yard, c.getPlayer(), -0.05), `${s} ${x},${z}`).toBe(true);
+        far = Math.max(far, Math.hypot(c.getPlayer().x - from.x, c.getPlayer().z - from.z));
+      }
+      expect(far, s).toBeGreaterThan(1.5);
+      expect(heldNow(g)!.title, s).toContain('yard');
+      g.advance(75);
+      c.syncFromGame();
+      walk(c, 0, 0, 3);
+      expect(within(c.getCell()!, c.getPlayer()), s).toBe(true);
+      yards++;
+    }
+    expect(yards).toBeGreaterThan(5);
+  }, 60000);
+
   it('leaves the driving to people who are free to go about', () => {
     const g = start('city');
     meetKeeper(g);
     meetJudge(g);
     const staff = Object.keys(g.world.characters).filter((id) => /^(keeper|judge)\./.test(id));
-    expect(staff).toHaveLength(2);
+    expect(staff).toHaveLength(3);
     // Nobody else could be at the wheel.
     for (const c of Object.values(g.world.characters)) if (!c.isPlayer && !staff.includes(c.id)) c.age = 12;
     const c = new WorldController(g);

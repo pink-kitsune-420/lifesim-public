@@ -84,6 +84,16 @@ export interface ModularInteriorResult {
   cells: (Cell & { roomId: string })[];
   /** Where people are heard: the seat behind the bench, and the spot in front of it. */
   benches: (Bench & { roomId: string })[];
+  /** The long seats there are in a room, and the yard those who are locked up may walk in. */
+  pews: (Box2D & { roomId: string })[];
+  yard: (Box2D & { floorY: number }) | null;
+}
+
+interface Box2D {
+  minX: number;
+  maxX: number;
+  minZ: number;
+  maxZ: number;
 }
 
 const WALL_T = 0.22;
@@ -3122,6 +3132,15 @@ export function buildModularInterior(bp: BuildingBlueprint, worldX = 0, worldZ =
       return [{ id: b.id, minX: Math.min(x0, x1), maxX: Math.max(x0, x1), minZ: Math.min(z0, z1), maxZ: Math.max(z0, z1) }];
     });
   };
+  const yardVol = bp.massing.volumes.find((v) => v.role === 'yard');
+  const turn = flip ? -1 : 1;
+  const yard = yardVol && {
+    minX: worldX + turn * yardVol.x - yardVol.w / 2 + 0.2,
+    maxX: worldX + turn * yardVol.x + yardVol.w / 2 - 0.2,
+    minZ: worldZ + turn * yardVol.z - yardVol.d / 2 + 0.2,
+    maxZ: worldZ + turn * yardVol.z + yardVol.d / 2 - 0.2,
+    floorY: groundY + PLINTH_H,
+  };
   return {
     parts: turnParts(parts, flip),
     solids,
@@ -3131,6 +3150,8 @@ export function buildModularInterior(bp: BuildingBlueprint, worldX = 0, worldZ =
     workProps,
     placedAABBs,
     doorsByRoom,
+    pews: bp.rooms.flatMap((rm) => thingsIn(rm.id, 'pew').map(({ id: _, ...b }) => ({ ...b, roomId: rm.id }))),
+    yard: yard ?? null,
     cells: bp.rooms.flatMap((rm) => cellsAmong(thingsIn(rm.id, 'cell-')).map((c) => ({ ...c, roomId: rm.id }))),
     benches: bp.rooms.flatMap((rm) => {
       const it = benchAmong(thingsIn(rm.id, ''));

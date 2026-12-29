@@ -75,7 +75,7 @@ test('you ask to be heard, stand before the judge and say something, and it is d
   await page.evaluate(() => (globalThis as any).lifesim.session.perform('combat.cell||'));
   await expect(strip).toContainText('to go', { timeout: 30_000 });
 
-  await strip.getByRole('button', { name: 'Ways out' }).click();
+  await strip.getByRole('button', { name: 'What you can do' }).click();
   await expect(strip.getByRole('button', { name: /as a pledge/ })).toBeVisible();
   expect((await a11yProblems(page)).filter((p) => p.includes('held') || p.startsWith('name'))).toEqual([]);
   await strip.getByRole('button', { name: 'Ask the judge to hear you' }).click();

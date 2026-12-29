@@ -12,15 +12,12 @@ import {
   STREET,
   toolOf,
   townLifeOf,
-  heldAt,
-  heldOf,
-  jailer,
-  judge,
-  courtNow,
-  courtOf,
+  isKeeper,
+  jailPlace,
+  offDuty,
 } from '@lifesim/bundled';
-import { benchIn, benchOf, besideCells, cellsOf, watchOver } from './held-here';
-import { JUDGE_STEP } from './modular-building';
+import { besideCells, cellsOf } from './held-here';
+import { jailIndoors, jailOutdoors, NOWHERE, postsAt } from './jail-posts';
 import type { Character, Game } from '@lifesim/engine';
 import type { OpenWorld } from './open-world';
 import { DRAWS } from './drawn-walls';
@@ -165,34 +162,13 @@ export class Residents {
     };
     // On stairs, all the way up or down them.
     const beyond = (p: Point & Partial<Pick<WorldPortal, 'away'>>): Point => p.away ?? p;
-    // Whoever has the keys is where somebody is locked up.
-    const cell = zone.plan?.cell;
-    const minds = cell && heldAt(world, placeId).some((id) => heldOf(world, id)?.room === zone.room.id) ? jailer(this.game)?.id : undefined;
-    // And whoever decides sits where people are heard, as long as somebody is.
-    const hears =
-      zone.plan &&
-      (heldAt(world, placeId).some((id) => heldOf(world, id)?.court && heldOf(world, id)?.room === zone.room.id) ||
-        // Whoever left a pledge comes up by themselves.
-        (courtNow(this.game, this.game.player.id) === 'bailed' && zone.room.id === courtOf(this.game).room))
-        ? judge(this.game)?.id
-        : undefined;
+    // Whoever is locked up in here, minds them, decides about them or looks on.
+    const posts = zone.plan ? postsAt(this.game, placeId, jailIndoors(zone.plan, zone.room.id, zone.bounds)) : null;
     for (const c of this.others()) {
       if (c.location !== placeId) continue;
-      const post =
-        cell && c.id === minds
-          ? { at: cell.before, to: cell.stand, posture: 'stand' as const, key: 'keys', motion: 'idle', doing: 'minding the cells' }
-          : c.id === hears
-            ? {
-                at: benchIn(zone.plan!).seat,
-                to: benchIn(zone.plan!).dock,
-                posture: 'sit' as const,
-                key: 'bench',
-                motion: 'reading',
-                doing: 'hearing a case',
-              }
-            : null;
-      if (post) {
-        const goal = { ...post.at, yaw: Math.atan2(post.to.x - post.at.x, post.to.z - post.at.z), posture: post.posture };
+      const post = posts?.get(c.id);
+      if (post && post !== NOWHERE) {
+        const goal = { ...post.at, posture: post.posture };
         here.add(c.id);
         taken.push(goal);
         this.rooms.set(c.id, zone.room.id);
@@ -204,7 +180,7 @@ export class Residents {
         if (!r) this.settle(made);
         continue;
       }
-      const doing = residentDoing(this.game, c.id);
+      const doing = isKeeper(c.id) && offDuty(this.game, c.id) ? null : residentDoing(this.game, c.id);
       const was = this.rooms.get(c.id);
       if (doing) this.rooms.set(c.id, doing.room.id);
       if (doing?.room.id !== zone.room.id) continue;
@@ -282,15 +258,17 @@ export class Residents {
     const anchor = openAir ?? (hasFire ? open.doorOf(placeId) : null);
     const gSpot = gatheringHere && anchor ? open.gatheringsNear(anchor.x, anchor.z, 28)[0] : undefined;
     const cerSpot = anchor ? open.ceremoniesNear(anchor.x, anchor.z, 28)[0] : undefined;
-    const keeper = jailer(this.game)?.id;
-    const decides = judge(this.game)?.id;
+    const jail = jailPlace(this.game)?.id;
+    const space = jail && Object.values(world.characters).some((c) => c.location === jail) ? jailOutdoors(open, jail) : null;
+    const posts = jail && space ? postsAt(this.game, jail, space) : null;
     const benches: Point[] = [];
     if (anchor && !hasFire)
       for (const o of open.near(anchor.x, anchor.z, 20).flatMap((c) => c.objects))
         if (o.kind === 'bench' && Math.hypot(o.x - anchor.x, o.z - anchor.z) < 14) benches.push({ x: o.x, z: o.z });
     for (const c of this.others()) {
       const drawing = hasFire || stormy ? null : (walls?.drawer(open, c.id) ?? null);
-      if (drivingIds?.has(c.id) && !drawing) continue;
+      const post = c.location === jail ? posts?.get(c.id) : undefined;
+      if (post === NOWHERE || (drivingIds?.has(c.id) && !drawing && !post)) continue;
       const paused = pausedTripOf(c, world.time)?.paused;
       const walking = c.location === STREET ? residentOnStreet(world, c.id, this.now) : null;
       const staffMeta = c.flags.businessStaff as
@@ -302,8 +280,6 @@ export class Residents {
         !hasFire &&
         !isLost(c) &&
         (staffMeta.shift === 'evening' ? tod >= 960 && tod < 1380 : tod >= 480 && tod < 1020);
-      const keys = keeper === c.id ? watchOver(this.game, open, c.location) : null;
-      const bench = decides === c.id ? benchOf(open, c.location, courtOf(this.game).room) : null;
       let at: (Point & { y?: number; yaw: number }) | null = null;
       let motion = 'idle';
       let doing = 'on the way somewhere';
@@ -313,21 +289,8 @@ export class Residents {
         at = { x: paused.x, z: paused.z, yaw: Math.atan2(me.x - paused.x, me.z - paused.z) };
         motion = 'talking';
         doing = 'stopping for a word';
-      } else if (keys) {
-        // In front of whoever is locked up.
-        const { before, stand, floorY } = keys.at;
-        at = { ...before, y: floorY, yaw: Math.atan2(stand.x - before.x, stand.z - before.z) };
-        doing = 'minding the cells';
-        gatheredAtSpot = true;
-      } else if (bench) {
-        at = {
-          ...bench.seat,
-          y: bench.floorY + (bench.stands ? 0 : JUDGE_STEP),
-          yaw: Math.atan2(bench.dock.x - bench.seat.x, bench.dock.z - bench.seat.z),
-        };
-        posture = bench.stands ? 'stand' : 'sit';
-        motion = bench.stands ? 'idle' : 'reading';
-        doing = bench.stands ? 'listening' : 'reading through what comes next';
+      } else if (post) {
+        ({ at, posture, motion, doing } = post);
         gatheredAtSpot = true;
       } else if (drawing) {
         at = drawing;
@@ -360,7 +323,7 @@ export class Residents {
         motion = 'talking';
         doing = `celebrating ${cerSpot.label}`;
         gatheredAtSpot = true;
-      } else if (calmDaytime && !hasFire && !isLost(c) && keeper !== c.id && (typeof c.flags.job === 'string' || typeof c.flags.role === 'string')) {
+      } else if (calmDaytime && !hasFire && !isLost(c) && !isKeeper(c.id) && (typeof c.flags.job === 'string' || typeof c.flags.role === 'string')) {
         // Assign shift workers, guards/constables, and farmhands to nearby modular work buildings during daytime.
         const h = hashText(c.id);
         const roleTag = `${typeof c.flags.job === 'string' ? c.flags.job : ''} ${String(c.flags.role ?? '')}`.toLowerCase();

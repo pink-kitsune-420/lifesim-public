@@ -655,6 +655,8 @@ function spaceOf(room: RoomDef, fpRoom?: FloorplanRoom): GarmentSpace {
   const aspect = fpRoom ? clamp(fpRoom.aspect ?? fpRoom.w / Math.max(40, fpRoom.h), 0.85, 1.65) : 1.25;
   // A room somebody has built is as big as they built it.
   const dims = room.at ? { ...roomDimensions(aspect), width: room.at.w - 0.2, depth: room.at.d - 0.2 } : roomDimensions(aspect);
+  // A row of cells takes some wall, and a corridor in front of it.
+  if (room.kind === 'dungeon' && !room.at) Object.assign(dims, { width: Math.max(dims.width, 9.4), depth: Math.max(dims.depth, 6.8) });
   const bare = room.kind === 'cave' || room.kind === 'sewer';
   if (bare) Object.assign(dims, { width: dims.width * 1.3, depth: dims.depth * 1.2 });
   const made = garmentSpace(room.name, room.kind, aspect, [], undefined, { width: Math.max(4.4, dims.width), depth: Math.max(3.8, dims.depth) }) ?? {
@@ -3996,7 +3998,9 @@ export class WorldController {
       return void (this.pen = null);
     }
     const { open } = outside;
-    const key = `${h.place}|${h.room ?? ''}|${h.since}`;
+    // Out in the yard they go where they like, as far as the fence.
+    const yard = h.yard !== undefined ? (open.buildingOf(h.place)?.lod?.interiorBuilder?.().yard ?? null) : null;
+    const key = `${h.place}|${h.room ?? ''}|${h.nr ?? 0}|${h.since}|${yard ? 'yard' : ''}`;
     const fresh = this.pen?.key !== key;
     const hold = (at: { x: number; z: number }) => {
       Object.assign(player, { x: at.x, z: at.z, vx: 0, vz: 0 });
@@ -4016,6 +4020,22 @@ export class WorldController {
       this.walkWaypoints = [];
       hold({ x: at.x, z: at.z - 0.36 });
       Object.assign(player, { yawRad: 0, posture: 'sit' as const, locomotion: 'idle' as const });
+      return;
+    }
+    if (yard) {
+      if (fresh || !within(yard, player, 0.02)) {
+        const at = fresh ? { x: (yard.minX + yard.maxX) / 2, z: (yard.minZ + yard.maxZ) / 2 } : this.pen!.at;
+        if (fresh) {
+          Object.assign(outside, { active: true, placeId: h.place, x: at.x, z: at.z, ride: null, up: 0, flying: false });
+          this.syncFromGame(true);
+          this.height.place(yard.floorY);
+          this.showHeight();
+          Object.assign(player, { yawRad: 0, posture: 'stand' as const });
+        }
+        this.walkWaypoints = [];
+        hold(at);
+      }
+      this.pen = { key, at: { x: player.x, z: player.z } };
       return;
     }
     const cell = () => cellFor(game, player.id, open, this.zone.plan, outside.active);
@@ -4062,7 +4082,7 @@ export class WorldController {
     if (!this.pen && this.lookedForBars) return;
     this.lookedForBars = true;
     const place = game.player.location;
-    const cells = outside.active ? cellsOf(outside.open, place) : this.zone.plan?.cell ? [this.zone.plan.cell] : [];
+    const cells = outside.active ? cellsOf(outside.open, place) : (this.zone.plan?.cells ?? []);
     if (player.posture === 'sit' && this.pen) player.posture = 'stand';
     if (cells.some((c) => within(c, player)) && !this.stepOutside()) this.goInside();
   }

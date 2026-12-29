@@ -1632,7 +1632,7 @@ export function inferArchetypeAndMassing(
       const porticoD = round2(Math.min(2.2, d * 0.22));
       const mainD = round2(Math.max(4.2, d - porticoD));
       // Keep courtroom/cellblock partition well clear (>1.1 m) of the centered x=0 front door.
-      const courtW = round2(Math.min(w - 2.8, w * 0.65));
+      const courtW = round2(Math.min(w - 2.8, w * (w < 24 && w > 18 ? 0.6 : 0.65)));
       const cellW = round2(Math.max(2.8, w - courtW));
       const cStoreys = Math.max(1, s);
       // The cells need no more than a row of them and a corridor. What is left is a yard, on the side you look from.
@@ -2113,7 +2113,8 @@ function partitionRoomsForMassing(
     // Side by side along one corridor, the holding cell nearest to the court; one behind the other where it is narrow.
     const cellsW = round2(Math.max(1.8, cell.w - 0.56));
     const row = Math.floor(cellsW / 2.6);
-    const holdW = round2(cellsW / Math.max(1, row));
+    // Where there is just room for three, the holding cell is the smaller room.
+    const holdW = row === 2 && cellsW >= 7.8 ? 2.7 : round2(cellsW / Math.max(1, row));
     const [holding, block] =
       row >= 2
         ? [

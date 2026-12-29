@@ -36,6 +36,10 @@ Each mod also carries its own semver in its definition; breaking data changes sh
 - There are ways out before your time is up: leave a pledge and come back for your hearing, ask to be heard, send word to somebody who is fond of you, or work an hour off for every hour you do.
 - Hearings take place in the real courtroom, in front of a judge, a steward, a conclave or whoever decides in that world. You choose whether to say you are sorry, say it wasn’t like that, let a friend speak for you or say nothing.
 - You can also work the door loose over several nights and get out. Your things stay behind, it goes on your account, and they come looking for you.
+- Townspeople are locked up too, for a brawl, an unpaid bill or singing at three in the morning. There may be somebody in the next cell to talk to and share your meal with. When it is somebody you like, word reaches you: visit them, bring them something to eat, or pay so that they can go home.
+- Whoever is fond of you comes to see you, and stands at the bars while you talk. At your hearing people sit on the benches, with whoever speaks for you in front.
+- An hour in the yard every day, while it is light, together with whoever else is in there.
+- Two people share the keys, one by day and one by night, and each has a temper: kind, strict, easygoing, or open to a coin.
 - How long people are held, and whether there are jails at all, are options. Without them it is only fines. Nobody under 18 is ever held.
 - Signs are painted the way each world would do it, from carved boards to enamel and gilt, with a picture of the trade, and hang out over the street where people once did that.
 - Streets have kerbs, gutters, paving of their time, and mended patches.
