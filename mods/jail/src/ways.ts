@@ -450,7 +450,8 @@ export function registerWays(api: ModApi): void {
         { key: 'quiet', label: 'Say nothing' },
       ];
     },
-    minutes: 25,
+    // Answered there and then: nobody should wonder whether they were heard.
+    minutes: 0,
     perform: (ctx) => heard(ctx.game, me(ctx), (ctx.variant?.key ?? 'quiet') as 'sorry'),
   });
 }
