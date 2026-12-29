@@ -119,42 +119,26 @@ class ReadyHeap {
   }
 }
 
-/** Which part goes before which, as pairs in the order they were found. Kept between calls: a building has thousands. */
-let pairFrom = new Int32Array(8192);
-let pairTo = new Int32Array(8192);
-
-/** Those of `i` are `to[start[i]]` up to `to[end[i]]`, still in the order they were found. */
-interface Links {
-  start: Int32Array;
-  end: Int32Array;
-  to: Int32Array;
-}
-
-/** The pairs by their first. */
-function grouped(n: number, count: number, from: Int32Array, to: Int32Array): Links {
-  const start = new Int32Array(n + 1);
-  for (let k = 0; k < count; k++) start[from[k]! + 1]!++;
-  for (let i = 0; i < n; i++) start[i + 1]! += start[i]!;
-  const at = start.slice(0, n);
-  const out = new Int32Array(count);
-  for (let k = 0; k < count; k++) out[at[from[k]!]!++] = to[k]!;
-  return { start, end: start.slice(1), to: out };
+/** Which parts go before which, one bit for every two: row `i` of `before` has those that `i` waits for, of `after` those that wait for it. */
+interface Rows {
+  /** Words to a row. */
+  words: number;
+  before: Uint32Array;
+  after: Uint32Array;
 }
 
 type Bounds = readonly [x: Float64Array, y: Float64Array, z: Float64Array];
-/** Finds which part goes before which, into `pairFrom` and `pairTo`, and how many each `waits` for. Small on its own, so that it is soon compiled. */
-function pairUp(n: number, gap: number, from: Bounds, to: Bounds, waits: Int32Array): number {
+/** Finds which part goes before which, and how many each `waits` for. Small on its own, so that it is soon compiled. */
+function pairUp(n: number, gap: number, from: Bounds, to: Bounds, waits: Int32Array): Rows {
   const [fx, fy, fz] = from;
   const [nx, ny, nz] = to;
-  let pairs = 0;
+  const words = (n + 31) >>> 5;
+  const before = new Uint32Array(n * words);
+  const after = new Uint32Array(n * words);
   for (let i = 0; i < n; i++) {
-    if (pairs + n > pairFrom.length) {
-      const size = Math.max(pairFrom.length * 2, pairs + n);
-      const [a, b] = [new Int32Array(size), new Int32Array(size)];
-      a.set(pairFrom);
-      b.set(pairTo);
-      [pairFrom, pairTo] = [a, b];
-    }
+    const rowI = i * words;
+    const wordI = i >>> 5;
+    const bitI = 1 << (i & 31);
     const fxi = fx[i]!;
     const fyi = fy[i]!;
     const fzi = fz[i]!;
@@ -179,17 +163,17 @@ function pairUp(n: number, gap: number, from: Bounds, to: Bounds, waits: Int32Ar
         way = by > 1e-4 ? 1 : by < -1e-4 ? -1 : 0;
       }
       if (way > 0) {
-        pairFrom[pairs] = i;
-        pairTo[pairs++] = j;
+        after[rowI + (j >>> 5)]! |= 1 << (j & 31);
+        before[j * words + wordI]! |= bitI;
         waits[j]!++;
       } else if (way < 0) {
-        pairFrom[pairs] = j;
-        pairTo[pairs++] = i;
+        before[rowI + (j >>> 5)]! |= 1 << (j & 31);
+        after[j * words + wordI]! |= bitI;
         waits[i]!++;
       }
     }
   }
-  return pairs;
+  return { words, before, after };
 }
 
 /**
@@ -227,153 +211,85 @@ function orderIndices(items: readonly Solid[], sx: number, sz: number, gap = 0.0
   }
 
   const waits = new Int32Array(n);
-  const pairs = pairUp(n, gap, [fx, fy, fz], [nx, ny, nz], waits);
-  const after = grouped(n, pairs, pairFrom, pairTo);
+  const { words, before, after } = pairUp(n, gap, [fx, fy, fz], [nx, ny, nz], waits);
 
-  const done = new Uint8Array(n);
+  /** Those not drawn yet. */
+  const left = new Uint32Array(words).fill(0xffffffff);
+  if (n & 31) left[words - 1] = (1 << (n & 31)) - 1;
   const heap = new ReadyHeap(n, depth);
   for (let i = 0; i < n; i++) if (waits[i] === 0) heap.push(i);
 
   /** Three things can each be in front of the next. Such a knot is undone by itself, before anything that waits for it. */
-  let ahead: Links | null = null;
-  let visit: Uint32Array | null = null;
-  /** Which are in the knot last collected, by its mark. */
-  let member: Uint32Array | null = null;
-  let knotMark = 0;
+  let knot: Uint32Array | null = null;
+  let behind: Uint32Array | null = null;
   let stack: Int32Array | null = null;
-  let knotBuf: Int32Array | null = null;
-  let stamp = 0;
+  let farFirst: Int32Array | null = null;
+  let farAt = 0;
 
-  const ensureAhead = (): Links => {
-    if (!ahead) {
-      const first = new Int32Array(pairs);
-      for (let a = 0; a < n; a++) first.fill(a, after.start[a]!, after.end[a]!);
-      ahead = grouped(n, pairs, after.to, first);
-      visit = new Uint32Array(n);
-      member = new Uint32Array(n);
-      stack = new Int32Array(n);
-      knotBuf = new Int32Array(n);
-    }
-    return ahead;
-  };
-
-  const nextStamp = (): number => {
-    if (++stamp >= 0xffffff00) {
-      visit!.fill(0);
-      member!.fill(0);
-      stamp = 1;
-    }
-    return stamp;
-  };
-
-  /** Fill `knotBuf[0..len)` with un-done nodes reachable backwards from `start`. */
-  const collectBefore = (start: number): number => {
-    const rev = ensureAhead();
-    const mark = nextStamp();
-    knotMark = mark;
-    const vis = member!;
-    const stk = stack!;
-    const out = knotBuf!;
+  /** Everything left that can be reached from `start` by `rows`, step by step, into `seen`. */
+  const reach = (rows: Uint32Array, start: number, seen: Uint32Array): void => {
+    seen.fill(0);
     let sp = 0;
-    let len = 0;
-    stk[sp++] = start;
+    stack![sp++] = start;
     while (sp > 0) {
-      const cur = stk[--sp]!;
-      // What is done stays done: it is dropped from the list on the way, so that it is never looked at again.
-      let keep = rev.start[cur]!;
-      for (let k = keep, end = rev.end[cur]!; k < end; k++) {
-        const j = rev.to[k]!;
-        if (done[j]) continue;
-        rev.to[keep++] = j;
-        if (vis[j] === mark) continue;
-        vis[j] = mark;
-        out[len++] = j;
-        stk[sp++] = j;
+      const row = stack![--sp]! * words;
+      for (let w = 0; w < words; w++) {
+        let fresh = rows[row + w]! & left[w]! & ~seen[w]!;
+        if (!fresh) continue;
+        seen[w]! |= fresh;
+        while (fresh) {
+          stack![sp++] = (w << 5) + (31 - Math.clz32(fresh & -fresh));
+          fresh &= fresh - 1;
+        }
       }
-      rev.end[cur] = keep;
     }
-    return len;
-  };
-
-  /** Marks all that has to wait for `src`, and gives the mark, or 0 as soon as all `size` of the knot turn out to. */
-  const markAfter = (src: number, size: number): number => {
-    const mark = nextStamp();
-    const vis = visit!;
-    const knot = member!;
-    let left = size;
-    const stk = stack!;
-    let sp = 0;
-    stk[sp++] = src;
-    while (sp > 0) {
-      const cur = stk[--sp]!;
-      let keep = after.start[cur]!;
-      for (let k = keep, end = after.end[cur]!; k < end; k++) {
-        const j = after.to[k]!;
-        if (done[j]) continue;
-        after.to[keep++] = j;
-        if (vis[j] === mark) continue;
-        vis[j] = mark;
-        if (knot[j] === knotMark) left--;
-        stk[sp++] = j;
-      }
-      after.end[cur] = keep;
-      if (left === 0) return 0;
-    }
-    return mark;
   };
 
   const untie = (from: number): number => {
-    let knotLen = collectBefore(from);
-    const out = knotBuf!;
+    knot ??= new Uint32Array(words);
+    behind ??= new Uint32Array(words);
+    stack ??= new Int32Array(n);
+    reach(before, from, knot);
     for (let tries = 0; tries < 8; tries++) {
-      // Snapshot current knot slice? Only if we find an outer candidate, we stop scanning immediately.
-      const mark = markAfter(from, knotLen);
-      if (!mark) break;
-      const vis = visit!;
+      // Whatever comes before it and doesn't wait for it is in no knot with it, and goes first.
+      reach(after, from, behind);
       let outer = -1;
-      for (let i = 0; i < knotLen; i++) {
-        const j = out[i]!;
-        if (vis[j] !== mark) {
-          outer = j;
-          break;
-        }
+      for (let w = 0; w < words && outer < 0; w++) {
+        const alone = knot[w]! & ~behind[w]!;
+        if (alone) outer = (w << 5) + (31 - Math.clz32(alone & -alone));
       }
       if (outer < 0) break;
       from = outer;
-      knotLen = collectBefore(outer);
+      reach(before, from, knot);
     }
     let best = from;
-    let bestDepth = depth[from]!;
-    for (let i = 0; i < knotLen; i++) {
-      const j = out[i]!;
-      const dj = depth[j]!;
-      if (dj < bestDepth) {
-        best = j;
-        bestDepth = dj;
+    for (let w = 0; w < words; w++)
+      for (let bits = knot[w]!; bits; bits &= bits - 1) {
+        const j = (w << 5) + (31 - Math.clz32(bits & -bits));
+        if (depth[j]! < depth[best]!) best = j;
       }
-    }
     return best;
   };
 
+  const isLeft = (i: number) => (left[i >>> 5]! >>> (i & 31)) & 1;
   let outCount = 0;
   while (outCount < n) {
-    let pick = -1;
-    if (heap.size > 0) {
-      pick = heap.pop();
-    } else {
-      for (let i = 0; i < n; i++) {
-        if (done[i]) continue;
-        if (pick < 0 || depth[i]! < depth[pick]!) pick = i;
-      }
-      pick = untie(pick);
+    let pick: number;
+    if (heap.size > 0) pick = heap.pop();
+    else {
+      farFirst ??= Int32Array.from(depth.keys()).sort((a, b) => depth[a]! - depth[b]! || a - b);
+      while (!isLeft(farFirst[farAt]!)) farAt++;
+      pick = untie(farFirst[farAt]!);
     }
-    if (done[pick]) continue;
-    done[pick] = 1;
+    if (!isLeft(pick)) continue;
+    left[pick >>> 5]! &= ~(1 << (pick & 31));
     result[outCount++] = pick;
-    for (let k = after.start[pick]!, end = after.end[pick]!; k < end; k++) {
-      const j = after.to[k]!;
-      if (--waits[j] === 0 && !done[j]) heap.push(j);
-    }
+    const row = pick * words;
+    for (let w = 0; w < words; w++)
+      for (let bits = after[row + w]! & left[w]!; bits; bits &= bits - 1) {
+        const j = (w << 5) + (31 - Math.clz32(bits & -bits));
+        if (--waits[j]! === 0) heap.push(j);
+      }
   }
   return result;
 }
