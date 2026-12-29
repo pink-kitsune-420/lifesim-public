@@ -1135,6 +1135,8 @@ const QUICK_REPLIES: Record<ConcreteVoiceStyleId, Record<'ask' | 'joke' | 'comfo
       'I should run, but it was really good talking with you!',
       "Anyway, I'll let you get back to it — catch you soon!",
       'Better head out now. Take good care!',
+      'Right, off I go. Say hi to everyone for me!',
+      "I'll leave you in peace now. See you soon!",
     ],
   },
   shy: {
@@ -1168,6 +1170,8 @@ const QUICK_REPLIES: Record<ConcreteVoiceStyleId, Record<'ask' | 'joke' | 'comfo
       'I should probably head out — thanks for talking with me.',
       "Anyway, I'll stop keeping you... see you around!",
       'Take care — glad we bumped into each other.',
+      'Um, I should let you go. This was nice.',
+      "I'll be off, then. See you, I hope.",
     ],
   },
   witty: {
@@ -1205,6 +1209,8 @@ const QUICK_REPLIES: Record<ConcreteVoiceStyleId, Record<'ask' | 'joke' | 'comfo
       "I'll release you back to your day before I use up all my good material.",
       'Off I go to pretend to be productive. Catch you later!',
       "Better make my exit while I'm ahead — see you around!",
+      'My public awaits. Well, my laundry does. Bye!',
+      "I'll go before you start charging by the minute.",
     ],
   },
   outgoing: {
@@ -1242,6 +1248,8 @@ const QUICK_REPLIES: Record<ConcreteVoiceStyleId, Record<'ask' | 'joke' | 'comfo
       'Gotta dash, but seriously loved catching up — talk soon!!',
       "I'll let you get on with your day, see you soon!",
       'Catch you later! Have an awesome rest of your day!',
+      "Okay okay, I'm really going now. Bye!",
+      'Same again soon, yeah? See you!',
     ],
   },
   direct: {
@@ -1263,7 +1271,13 @@ const QUICK_REPLIES: Record<ConcreteVoiceStyleId, Record<'ask' | 'joke' | 'comfo
       'You make it very easy to stick around here.',
       'Always a good surprise running into you.',
     ],
-    leave: ['I should get moving. Good talking to you.', "Alright, I'll let you get back to it. See you.", 'Time to head out. Take care.'],
+    leave: [
+      'I should get moving. Good talking to you.',
+      "Alright, I'll let you get back to it. See you.",
+      'Time to head out. Take care.',
+      "That's me off, then. Bye.",
+      'Things to do. See you around.',
+    ],
   },
   thoughtful: {
     ask: [
@@ -1300,6 +1314,10 @@ const QUICK_REPLIES: Record<ConcreteVoiceStyleId, Record<'ask' | 'joke' | 'comfo
       'I ought to let you have your day back — thank you for the conversation.',
       "I'll head on out now. Glad we had a moment to talk.",
       'Take good care of yourself — until next time.',
+      "I'll leave it there for today. It did me good to talk.",
+      "I think I'll walk a little now. Be well.",
+      "Let's pick this up again another day.",
+      "I should go, though I'd rather not. See you soon.",
     ],
   },
 };

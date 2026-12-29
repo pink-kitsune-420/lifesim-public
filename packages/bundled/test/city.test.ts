@@ -48,6 +48,7 @@ describe('bundled mods', () => {
       'industry',
       'infection',
       'internet',
+      'jail',
       'learning',
       'magic',
       'phone',
