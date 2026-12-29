@@ -510,6 +510,8 @@ const onRow = (row: BuildingRow, x: number, w: number, h: number, back = 0): Plo
 });
 
 const COURT = { w: 56, h: 36 };
+/** With its cells away from the street, so that they are seen across the yard. */
+const PRISON = { w: 88, h: 48 };
 
 /** Find ground for each named place, then fill the rows with ordinary houses. */
 export function settleDistrict<P extends { id: string; kind: string }>(
@@ -548,17 +550,17 @@ export function settleDistrict<P extends { id: string; kind: string }>(
   // Spread over the rows rather than side by side.
   const spread = [...sites].map((s, i) => [((i * 7) % sites.length) + (i % 2) * 0.5, s] as const).sort((a, b) => a[0] - b[0]);
   /** Room for a court and its cells, with its front where everybody else's is, on a street that has that much. */
-  const roomy = (): PlotSpace | undefined =>
+  const roomy = (size: { w: number; h: number }, front?: 'south'): PlotSpace | undefined =>
     spread
-      .map(([, s]) => ({ ...s, ...COURT, y: s.y + ((s.front === 'south' ? -1 : 1) * (COURT.h - h)) / 2 }))
+      .map(([, s]) => ({ ...s, ...size, y: s.y + ((s.front === 'south' ? -1 : 1) * (size.h - h)) / 2 }))
       .find((s) => {
         const [lo, hi] = [s.x - s.w / 2, s.x + s.w / 2];
-        return free(s) && plan.rows.some((r) => r.front === s.front && r.spans.some(([a, b]) => lo >= a && hi <= b));
+        return (!front || s.front === front) && free(s) && plan.rows.some((r) => r.front === s.front && r.spans.some(([a, b]) => lo >= a && hi <= b));
       });
   for (const p of places) {
     if (plots.some((q) => q.place === p)) continue;
     const custom = sizes[p.kind];
-    const court = p.kind === 'courthouse' && !custom ? roomy() : undefined;
+    const court = custom ? undefined : p.kind === 'prison' ? roomy(PRISON, 'south') : p.kind === 'courthouse' ? roomy(COURT) : undefined;
     if (court) {
       put(p, court);
       continue;

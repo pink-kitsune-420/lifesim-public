@@ -2311,6 +2311,8 @@ export {
   jailOf,
   arrive,
   cellsHere,
+  courtPlace,
+  outOfCell,
   isKeeper,
   lockUp,
   offDuty,

@@ -4,6 +4,7 @@ import { hm, type District, type ModDefinition, type Place, type WorldRulesDef }
 import type { GridDef } from '@lifesim/mod-power';
 import type { ArtBible } from '@lifesim/mod-scenes';
 import type { WaterDef } from '@lifesim/mod-water';
+import { AIRDOCK_GAOL } from './gaols';
 import { EVERY_DAY, registerEraCore, setupEraWorld, WEEKDAYS, type EraPackBootstrap } from './helpers';
 
 const HOME = 'clockward.loft';
@@ -99,6 +100,7 @@ const ART_BIBLE: ArtBible = {
 };
 
 const SPEC: EraPackBootstrap = {
+  jail: AIRDOCK_GAOL,
   prefix: 'brassworks',
   startHour: 8,
   worldKit: 'steampunk',

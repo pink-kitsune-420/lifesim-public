@@ -13,6 +13,7 @@ import {
   toolOf,
   townLifeOf,
   isKeeper,
+  courtPlace,
   jailPlace,
   offDuty,
 } from '@lifesim/bundled';
@@ -258,16 +259,20 @@ export class Residents {
     const anchor = openAir ?? (hasFire ? open.doorOf(placeId) : null);
     const gSpot = gatheringHere && anchor ? open.gatheringsNear(anchor.x, anchor.z, 28)[0] : undefined;
     const cerSpot = anchor ? open.ceremoniesNear(anchor.x, anchor.z, 28)[0] : undefined;
-    const jail = jailPlace(this.game)?.id;
-    const space = jail && Object.values(world.characters).some((c) => c.location === jail) ? jailOutdoors(open, jail) : null;
-    const posts = jail && space ? postsAt(this.game, jail, space) : null;
+    // Where the cells are, and where people are heard, if that is another building.
+    const posts = new Map(
+      [...new Set([jailPlace(this.game)?.id, courtPlace(this.game)?.id])].flatMap((id) => {
+        const space = id && Object.values(world.characters).some((c) => c.location === id) ? jailOutdoors(open, id) : null;
+        return id && space ? [[id, postsAt(this.game, id, space)] as const] : [];
+      }),
+    );
     const benches: Point[] = [];
     if (anchor && !hasFire)
       for (const o of open.near(anchor.x, anchor.z, 20).flatMap((c) => c.objects))
         if (o.kind === 'bench' && Math.hypot(o.x - anchor.x, o.z - anchor.z) < 14) benches.push({ x: o.x, z: o.z });
     for (const c of this.others()) {
       const drawing = hasFire || stormy ? null : (walls?.drawer(open, c.id) ?? null);
-      const post = c.location === jail ? posts?.get(c.id) : undefined;
+      const post = posts.get(c.location)?.get(c.id);
       if (post === NOWHERE || (drivingIds?.has(c.id) && !drawing && !post)) continue;
       const paused = pausedTripOf(c, world.time)?.paused;
       const walking = c.location === STREET ? residentOnStreet(world, c.id, this.now) : null;

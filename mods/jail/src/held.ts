@@ -40,8 +40,11 @@ export interface Held {
   hearing?: number;
   heard?: boolean;
   court?: number;
-  /** Their cell, while they are up in court. */
+  /** Their cell, while they are up in court or have a visitor, and the place it is in if that is another. */
   cell?: string;
+  jail?: Id;
+  /** Across a table from whoever has come to see them, since then. */
+  table?: number;
   /** Who will say something for them, and who has been told: `at` is when they get here. */
   speaks?: Id;
   asked?: { id: Id; at?: number }[];
@@ -110,14 +113,20 @@ export const heldAt = (world: World, place: Id): Id[] =>
     .filter((c) => heldOf(world, c.id)?.place === place)
     .map((c) => c.id);
 
+/** Not in their cell just now: being heard, with a visitor, or out in the yard. */
+export const outOfCell = (h: Held): boolean => h.court !== undefined || h.table !== undefined || h.yard !== undefined;
+/** Everybody with a cell in that room, whether they are in it just now or not. */
+export const cellsTaken = (world: World, place: Id, room: string | undefined): Id[] =>
+  Object.values(world.characters)
+    .filter((c) => {
+      const h = heldOf(world, c.id);
+      return !!h && (h.jail ?? h.place) === place && (h.cell ?? h.room) === room;
+    })
+    .map((c) => c.id);
+
 /** The first cell in there that nobody has. */
 export function freeCell(world: World, place: Id, room: string | undefined): number {
-  const taken = new Set(
-    heldAt(world, place)
-      .map((id) => heldOf(world, id)!)
-      .filter((h) => (h.cell ?? h.room) === room)
-      .map((h) => h.nr ?? 0),
-  );
+  const taken = new Set(cellsTaken(world, place, room).map((id) => heldOf(world, id)!.nr ?? 0));
   let n = 0;
   while (taken.has(n)) n++;
   return n;

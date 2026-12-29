@@ -1,7 +1,7 @@
 import type { BuildingBlueprint, MassingVolume } from '@lifesim/bundled';
 import { doorColour, frameColour, isBarn, type FrontTier } from './house-fronts';
 import { box, cyl, shade, type PropPart } from './prop-parts';
-import { yardSide } from './wing-fronts';
+import { wingOf, yardSide } from './wing-fronts';
 
 // What makes a barn a barn and a court a court: the doors a cart goes through and the loft over them, columns and a
 // pediment, arches and floodlights, the lights over a theatre's door. Laid over the walls that wing-fronts.ts and
@@ -31,6 +31,8 @@ export function landmarkParts(bp: BuildingBlueprint, tier: Tier): PropPart[] {
   switch (bp.archetype) {
     case 'courthouse-jail':
       return court(bp, tier);
+    case 'prison':
+      return tier === 'far' ? [] : outside(prison(bp), tier);
     case 'stadium-arena':
       return stadium(bp, tier);
     case 'casino-theatre':
@@ -220,6 +222,63 @@ function court(bp: BuildingBlueprint, tier: Tier): PropPart[] {
     for (const k of [-0.32, 0.32]) bar(xe + 0.01, cells.z + k * cells.d, true);
   }
   return outside(out, tier);
+}
+
+// --- Prisons
+
+/** Small barred windows high up, a lamp over the gate, and a post to watch from on the outer corners of the yards. */
+function prison(bp: BuildingBlueprint): PropPart[] {
+  const out: PropPart[] = [];
+  const stone = shade(bp.wallColor, -0.14);
+  const old = bp.kit === 'medieval' || bp.kit === 'arcane';
+  const bars = (x: number, z: number, side: number) => {
+    const d = side ? 0.05 : 0;
+    out.push(box(x, 1.95, z, side ? 0.05 : 0.8, 0.6, side ? 0.8 : 0.05, DARK), box(x, 1.85, z, side ? 0.14 : 1, 0.1, side ? 1 : 0.14, stone));
+    for (const k of [-0.27, -0.09, 0.09, 0.27])
+      out.push(box(x + (side ? side * d : k), 1.95, z + (side ? k : 0.05), side ? 0.04 : 0.045, 0.6, side ? 0.045 : 0.04, IRON));
+  };
+  for (const v of bp.massing.volumes) {
+    const zs = v.z + v.d / 2;
+    if (v.role === 'cellblock') {
+      const n = Math.max(2, Math.floor(v.w / 2.4));
+      if (v.id !== 'wing-b')
+        for (let i = 0; i < n; i++) {
+          const x = ((i + 0.5) / n - 0.5) * v.w;
+          if (Math.abs(x) > 1.2) bars(v.x + x, zs + 0.01, 0);
+        }
+      const side = Math.sign(v.x);
+      if (side) for (const k of [-0.3, 0, 0.3]) bars(v.x + side * (v.w / 2 + 0.01), v.z + k * v.d, side);
+    }
+    if (v.role === 'guardhouse') {
+      // On the windows there are.
+      for (const o of wingOf(bp, v)?.bp.windows ?? []) {
+        if (o.side !== 's') continue;
+        const n = Math.max(3, Math.round(o.w / 0.2));
+        for (let i = 0; i < n; i++)
+          out.push(box(v.x + o.offset + ((i + 0.5) / n - 0.5) * o.w, FOOT + (o.sill ?? 1), zs + 0.09, 0.045, o.h, 0.04, IRON));
+        for (const k of [0.25, 0.75]) out.push(box(v.x + o.offset, FOOT + (o.sill ?? 1) + o.h * k, zs + 0.1, o.w + 0.1, 0.05, 0.03, IRON));
+      }
+      // Two piers at the gate, with the name of it over them.
+      for (const k of [-1, 1])
+        out.push(
+          box(v.x + k * 1.3, FOOT, zs + 0.2, 0.5, 2.25, 0.4, stone),
+          box(v.x + k * 1.3, FOOT + 2.25, zs + 0.2, 0.62, 0.14, 0.5, shade(stone, 0.06)),
+        );
+      out.push(box(v.x + 1.3, FOOT + 1.75, zs + 0.46, 0.2, 0.3, 0.16, '#f1dca4', true));
+    }
+    if (v.role === 'yard') {
+      const x = v.x + Math.sign(v.x) * (v.w / 2 - 0.95);
+      const z = zs - 0.95;
+      const top = 3.4;
+      // Four legs, a floor to stand on, a rail and a roof.
+      for (const [a, b] of [[-1, -1], [1, -1], [-1, 1], [1, 1]] as const) out.push(box(x + a * 0.72, FOOT, z + b * 0.72, 0.16, top + 2, 0.16, old ? OAK : IRON)); // prettier-ignore
+      out.push(box(x, FOOT + top - 0.12, z, 1.8, 0.12, 1.8, stone));
+      for (const [a, b] of [[0, 1], [0, -1], [1, 0], [-1, 0]] as const) out.push(box(x + a * 0.82, FOOT + top, z + b * 0.82, a ? 0.1 : 1.74, 0.85, a ? 1.74 : 0.1, bp.wallColor)); // prettier-ignore
+      out.push(cyl(x, FOOT + top + 2, z, 2.4, 0.8, bp.roofColor, 0.08));
+      out.push(cyl(x, FOOT + top + 1.55, z + 0.95, 0.3, 0.3, '#f1dca4', 0.8));
+    }
+  }
+  return out;
 }
 
 // --- Stadiums and arenas

@@ -33,6 +33,10 @@ export interface JailDef {
   /** Where it is: a place there is anyway, or one to put up. */
   at?: Id;
   place?: Omit<Place, 'district' | 'public'> & { district?: Id };
+  /** Where they are heard, if that is a building of its own: they are taken there for it, and back. */
+  courthouse?: Omit<Place, 'district' | 'public'> & { district?: Id };
+  /** The room where visitors sit across a table from them. Without one, they stand at the bars. */
+  visits?: string;
   /** For something small: up to this many hours. */
   small?: Sentence & { upTo: number };
   long: Sentence;
@@ -89,7 +93,7 @@ export const courthouseRooms = (court: string, cellA: string, cellB: string): Ro
   room('cell-a', 'dungeon', 'First cell', cellA, ['cells']),
   room('cell-b', 'dungeon', 'Second cell', cellB, ['cells']),
 ];
-const courthouse = (id: Id, name: string, description: string, rooms: RoomDef[]): JailDef['place'] => ({
+export const courthouse = (id: Id, name: string, description: string, rooms: RoomDef[]): JailDef['place'] => ({
   id,
   name,
   kind: 'courthouse',
@@ -373,6 +377,48 @@ export const JAILS: readonly JailDef[] = [
   },
 ];
 
+/** The rooms of a jail that is a building of its own: the same as those of the building that goes up for it. */
+const prisonRooms = (gate: string, a: string, b: string, c: string): RoomDef[] => [
+  room('gate', 'office', 'Gatehouse and visiting room', gate, ['guardroom', 'visiting', 'desk']),
+  room('wing-a', 'dungeon', 'Wing A', a, ['cells']),
+  room('wing-b', 'dungeon', 'Wing B', b, ['cells']),
+  room('wing-c', 'dungeon', 'Wing C', c, ['cells']),
+];
+/** Where a town is large enough for a jail apart from its courthouse. Everything else is as it is done in that age. */
+export interface OwnJail {
+  id: Id;
+  /** The id of the age it is like. */
+  like: string;
+  heard(game: Game): boolean;
+  place: { id: Id; name: string; district: Id; description: string; rooms: readonly [string, string, string, string] };
+  /** In another part of town, as a rule. */
+  courthouse: { district: Id; name?: string; description?: string };
+  /** How it is spoken of: "Eastfield Prison". */
+  offer: string;
+  small: Partial<Sentence>;
+  long: Partial<Sentence>;
+  view?: readonly string[];
+  yard?: readonly string[];
+}
+export function jailApart(o: OwnJail): JailDef {
+  const age = JAILS.find((j) => j.id === o.like)!;
+  const { rooms, ...place } = o.place;
+  return {
+    ...age,
+    id: o.id,
+    ages: [],
+    heard: o.heard,
+    place: { ...place, kind: 'prison', viewpoint: 'interior', tags: ['jail', 'civic'], rooms: prisonRooms(...rooms) },
+    courthouse: { ...age.place!, ...o.courthouse },
+    visits: 'gate',
+    small: { ...(age.small ?? { ...age.long, upTo: 12 }), as: 'cell', room: 'wing-a', offer: o.offer, ...o.small },
+    long: { ...age.long, room: 'wing-c', offer: o.offer, ...o.long },
+    cells: { 'wing-a': 4, 'wing-b': 4, 'wing-c': 4 },
+    ...(o.view ? { view: o.view } : {}),
+    ...(o.yard ? { yard: o.yard } : {}),
+  };
+}
+
 /** How it is done in this world: what the setting says, or else what suits its age. */
 export function jailOf(game: Game): JailDef {
   const all = game.content.customRegistry<JailDef>('jails')?.all() ?? JAILS;
@@ -383,3 +429,5 @@ export function jailOf(game: Game): JailDef {
 }
 /** The place itself, once it stands. */
 export const jailPlace = (game: Game, j = jailOf(game)): Place | undefined => game.world.places[j.at ?? j.place?.id ?? ''];
+/** And the one where people are heard: the same, unless there is a courthouse apart from it. */
+export const courtPlace = (game: Game, j = jailOf(game)): Place | undefined => game.world.places[j.courthouse?.id ?? ''] ?? jailPlace(game, j);

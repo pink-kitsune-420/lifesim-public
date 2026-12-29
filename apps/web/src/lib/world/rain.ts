@@ -97,6 +97,26 @@ export function snowAround(
   return flakes;
 }
 
+interface ScreenBox {
+  x0: number;
+  y0: number;
+  x1: number;
+  y1: number;
+}
+/** Without what would be drawn over a building that is open to look into: it falls out in the street, before the walls. */
+export function keepDry(shower: Shower, place: (p: V3) => { x: number; y: number }, boxes: readonly ScreenBox[]): Shower {
+  if (!boxes.length) return shower;
+  const wet = (p: V3) => !within(place(p), boxes);
+  return {
+    drops: shower.drops.filter(({ a, b }) => wet(a) && wet(b)),
+    rings: shower.rings.filter((r) => wet({ x: r.x, y: 0.01, z: r.z })),
+  };
+}
+export const keepClear = <T extends V3>(flakes: T[], place: (p: V3) => { x: number; y: number }, boxes: readonly ScreenBox[]): T[] =>
+  boxes.length ? flakes.filter((f) => !within(place(f), boxes)) : flakes;
+const within = (p: { x: number; y: number }, boxes: readonly ScreenBox[]): boolean =>
+  boxes.some((b) => p.x >= b.x0 && p.x <= b.x1 && p.y >= b.y0 && p.y <= b.y1);
+
 export function paintSnow(
   ctx: CanvasRenderingContext2D,
   flakes: (V3 & { r: number })[],

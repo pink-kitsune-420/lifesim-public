@@ -12,6 +12,18 @@ export const LINES: Readonly<Record<string, readonly string[]>> = {
     'They fetch you up. The room is higher than you remember rooms being. Everybody stands for {judge}, and then sits, except you.',
     'Keys, stairs, a door held open. {judge} already there, reading something about you.',
   ],
+  'jail.court.taken': [
+    'They walk you to a van with small windows. Streets go by in slices. Then stairs, a door, and {judge}, already reading.',
+    'Out through the gate, for the first time in a while. At {place} everybody stands for {judge}, and then sits, except you.',
+  ],
+  'jail.court.back': [
+    'The same way back, with the streets going by the other way round.',
+    'Back through the gate. Somebody ticks you off on a list.',
+  ],
+  'jail.visit.table': [
+    'They fetch you to the room by the gate. A table, two chairs, and {name} on one of them.',
+    'A door, a corridor, another door. {name} gets up from a small table when you come in.',
+  ],
   'jail.plead.sorry': [
     'You say that you are sorry. It comes out smaller than you meant it, and truer.',
     'You don’t dress it up. You did it, and you wish you hadn’t.',
@@ -171,6 +183,22 @@ export const LINES: Readonly<Record<string, readonly string[]>> = {
     '{name} tells you everything that has happened out there. It is not much, and you want to hear all of it.',
     'You talk about nothing for a while, the two of you, as if there were a table between you and not a door.',
     '“You look all right,” says {name}. You both know what that is worth, and it still helps.',
+  ],
+  'jail.visit.comes.table': [
+    '{name} looks at everything in the room except you, and then at you.',
+    'For a while neither of you knows how to start. Then {name} tells you about the weather.',
+  ],
+  'jail.visit.brings.table': [
+    '{name} pushes something wrapped in a cloth across the table. “Eat it while it’s warm.”',
+    '{name} has cooked. They looked it over for files at the gate, and found only onions.',
+  ],
+  'jail.visit.over.table': [
+    '“Time,” somebody says. {name} holds your hand across the table a moment longer, and goes.',
+    'Two chairs scrape. You go out by one door and {name} by the other.',
+  ],
+  'jail.friend.speaks.table': [
+    '{name} leans over the table. “I’ll tell them what you’re like.”',
+    '“I haven’t got that sort of money,” says {name}. “But I can stand up and say something.”',
   ],
   'jail.visit.over': [
     '“Time,” somebody says. {name} puts a hand flat on the bars for a moment, and goes.',

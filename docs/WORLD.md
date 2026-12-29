@@ -353,6 +353,7 @@ You walk about your cell like any other room, and what there is to do is beside 
 - **People.** Somebody of the town may be in the next cell; talk, or give them half of your meal. Friends come to see you in the afternoon, or when you send word. Whoever has the keys changes at seven and at nine, and the two are never alike: one may do you a favour, one may take a coin to look the other way.
 - **The yard.** An hour a day while it is light, where the building has one.
 - **A pledge.** You leave some money and go home. Turn up for your hearing the next day the court is open, between nine and four, walk up to the bench, and it comes back. Stay away and it is gone, and they look for you again.
+- **Prisons.** Linden City, Brassworks and New Foundry have one apart from the courthouse. Visitors meet you at a table by the gate, and you are driven to the courthouse to be heard. Out on a pledge, it is the courthouse where they expect you.
 - **A hearing.** They bring you up to the courtroom, and you choose what to say. Being sorry always helps a little. Saying that it wasn't like that can clear you, or change nothing.
 - **Somebody who likes you.** Send word. They may put up the money, speak for you at the hearing, or not come.
 - **Work.** Every hour of it is an hour less, up to a third of your time.

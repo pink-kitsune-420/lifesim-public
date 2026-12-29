@@ -1,7 +1,7 @@
 // Those who belong to the place where people are held: whoever has the keys, and whoever decides.
 import { minuteOfDay, type Character, type Game, type Id } from '@lifesim/engine';
 import { MONEY } from '@lifesim/mod-core-life';
-import { courtOf, jailOf, jailPlace, type JailDef } from './jails';
+import { courtOf, courtPlace, jailOf, jailPlace, type JailDef } from './jails';
 
 const FIRST = ['Ada', 'Bertram', 'Clem', 'Dorrit', 'Enid', 'Frank', 'Greta', 'Hob', 'Ines', 'Jory', 'Maud', 'Otto', 'Pearl', 'Silas'];
 const LAST = ['Ashdown', 'Birch', 'Crane', 'Dunmore', 'Fennick', 'Grubb', 'Holloway', 'Larch', 'Moss', 'Pike', 'Quill', 'Rook'];
@@ -13,9 +13,11 @@ export const judgeId = (j: JailDef): Id => `judge.${j.id}`;
 /** They are always where the cells are. */
 export const isKeeper = (id: Id): boolean => id.startsWith('keeper.');
 export const isStaff = (id: Id): boolean => isKeeper(id) || id.startsWith('judge.');
+/** Whoever decides is where people are heard, everybody else where the cells are. */
+const whereabouts = (game: Game, j: JailDef, id: Id) => (isKeeper(id) ? jailPlace(game, j) : courtPlace(game, j));
 const there = (game: Game, j: JailDef, id: Id): Character | undefined => {
   const c = game.world.characters[id];
-  return c && c.location === jailPlace(game, j)?.id ? c : undefined;
+  return c && c.location === whereabouts(game, j, id)?.id ? c : undefined;
 };
 /** From seven in the morning the one, from nine at night the other. */
 const night = (game: Game): boolean => minuteOfDay(game.world.time) < 7 * 60 || minuteOfDay(game.world.time) >= 21 * 60;
@@ -60,7 +62,7 @@ function meet(
   fact: string,
   more: Record<string, unknown> = {},
 ): void {
-  const place = jailPlace(game, j);
+  const place = whereabouts(game, j, id);
   if (!place || game.world.characters[id]) return;
   const n = numberOf(game, id);
   const pronouns = n & 1 ? 'she' : 'he';

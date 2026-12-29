@@ -26,6 +26,9 @@ export function yardSide(bp: BuildingBlueprint): 's' | 'n' | null {
   const [cells, yard] = ['cellblock', 'yard'].map((role) => bp.massing.volumes.find((v) => v.role === role));
   return cells && yard ? (yard.z > cells.z ? 's' : 'n') : null;
 }
+/** The yard a wing of cells looks on to. */
+export const yardOf = (bp: BuildingBlueprint, cells: MassingVolume): MassingVolume | undefined =>
+  bp.massing.volumes.find((v) => v.role === 'yard' && Math.abs(v.x - cells.x) < 0.6);
 /** How far along its wall the court's door to the cells is: across from theirs. */
 export const cellsBeside = (bp: BuildingBlueprint, court: MassingVolume): number =>
   (bp.massing.volumes.find((v) => v.role === 'cellblock')?.z ?? court.z) - court.z;
@@ -36,12 +39,13 @@ export function wingDoor(bp: BuildingBlueprint, vol: MassingVolume, side: Bluepr
   const front = vol.z + vol.d / 2 >= bp.footprint.d / 2 - 0.6;
   const yard = role === 'cellblock' ? yardSide(bp) : null;
   const has =
-    yard === side ||
-    (side === 's'
-      ? front || ['main', 'keep', 'nave', 'belltower', 'ticket-office', 'courtroom', 'grand-hall'].includes(role)
-      : side === 'n'
-        ? role === 'lobby' || role === 'belltower'
-        : role === 'wing' || role === (side === 'w' ? 'cellblock' : 'courtroom'));
+    vol.doorSides?.includes(side) ??
+    (yard === side ||
+      (side === 's'
+        ? front || ['main', 'keep', 'nave', 'belltower', 'ticket-office', 'courtroom', 'grand-hall'].includes(role)
+        : side === 'n'
+          ? role === 'lobby' || role === 'belltower'
+          : role === 'wing' || role === (side === 'w' ? 'cellblock' : 'courtroom')));
   if (!has) return null;
   const flat = side === 's' || side === 'n';
   const span = flat ? vol.w : vol.d;

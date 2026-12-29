@@ -136,7 +136,7 @@ describe('being held, where you stand', () => {
 
   /** Everybody who is drawn at the place where people are held, apart from passers-by. */
   const inThere = (c: WorldController, g: Game) => {
-    const place = jailPlace(g)!.id;
+    const place = heldOf(g.world, g.player.id)?.place ?? jailPlace(g)!.id;
     return c.getNpcsInRoom().filter((n) => g.world.characters[n.id]?.location === place);
   };
   const apart = (list: { id: string; x: number; z: number }[], s: string) => {
@@ -192,6 +192,64 @@ describe('being held, where you stand', () => {
     }
     expect(guests).toBeGreaterThan(6);
     expect(next).toBeGreaterThan(4);
+  }, 60000);
+
+  it('opens a wing of the prison altogether or not at all, so that no roof hangs in the air', () => {
+    const bp = blueprintFor({ id: 'p', category: 'courthouse', placeKind: 'prison', kit: 'modern', w: 33, d: 18.75, seed: 4 });
+    expect(bp.archetype).toBe('prison');
+    expect(bp.storeys).toBe(1);
+    const parts = buildNearModularShell(bp);
+    const wings = bp.massing.volumes.filter((v) => !v.isVoid);
+    const of = (list: typeof parts, id: string, role: string) =>
+      list.filter((p) => p.houseLayer?.volumeId === id && p.houseLayer.role === role).length;
+    let shut = 0;
+    for (const at of wings)
+      for (const dx of [-3, 0, 3]) {
+        const cut = splitHouseCut({ x: 0, y: 0, z: 0, w: 33, d: 18.75, h: 6, parts, blueprint: bp }, { x: at.x + dx, y: 0.3, z: at.z }, { x: 0, z: 1 })!; // prettier-ignore
+        const left = [...cut.behind, ...cut.front];
+        for (const v of wings) {
+          if (v === at) expect(of(left, v.id, 'roof')).toBe(0);
+          else if (of(left, v.id, 'roof')) {
+            shut++;
+            expect(of(left, v.id, 'wall'), `${v.id} from ${at.id}`).toBe(of(parts, v.id, 'wall'));
+          }
+        }
+      }
+    expect(shut).toBeGreaterThan(4);
+  });
+
+  it('sits you across a table from your visitor where there is a room for it, and back behind bars after', () => {
+    for (const s of ['city', 'brassworks', 'new-foundry']) {
+      const g = start(s);
+      const c = new WorldController(g);
+      walk(c, 0, 0, 2);
+      caught(g, 72);
+      c.syncFromGame();
+      walk(c, 0, 0, 3);
+      const cell = c.getCell()!;
+      const guest = Object.values(g.world.characters).find((q) => !q.isPlayer && (q.age ?? 0) >= 18 && q.routine && !q.flags.patrolGuard && !heldOf(g.world, q.id) && !/^(judge|keeper)/.test(q.id))!; // prettier-ignore
+      arrive(g, g.player.id, guest.id);
+      c.syncFromGame();
+      walk(c, 1, 0, 6);
+      const me = c.getPlayer();
+      expect(me.posture, s).toBe('sit');
+      const room = c.getOpenWorld().buildingOf(jailPlace(g)!.id)!.lod!.interiorBuilder!().rooms.find((r) => r.roomId === jailOf(g).visits)!;
+      expect(within(room, me), s).toBe(true);
+      const there = inThere(c, g);
+      const him = there.find((n) => n.id === guest.id)!;
+      expect(him.posture, s).toBe('sit');
+      expect(within(room, him), s).toBe(true);
+      expect(Math.hypot(him.x - me.x, him.z - me.z), s).toBeLessThan(1.8);
+      const keys = there.find((n) => n.id === jailer(g)!.id)!;
+      expect(Math.hypot(keys.x - me.x, keys.z - me.z), s).toBeLessThan(4);
+      expect(within(room, keys), s).toBe(true);
+      apart([...there, { ...me, id: 'you' }], s);
+      while (heldOf(g.world, g.player.id)!.visitor) g.advance(15);
+      c.syncFromGame();
+      walk(c, 0, 0, 3);
+      expect(within(cell, c.getPlayer()), s).toBe(true);
+      expect(c.getPlayer().posture, s).toBe('stand');
+    }
   }, 60000);
 
   it('seats those who look on behind you at the hearing, and never in a car as well', () => {

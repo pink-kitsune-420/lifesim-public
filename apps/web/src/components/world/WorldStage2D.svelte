@@ -128,7 +128,7 @@
   } from './view-2d';
   import { turnBody, turnBounds, turnBox, turnChunk, turnPlan, turnPoint, unturnPoint, type QuarterTurn } from '../../lib/world/view-turn';
   import { reducedMotionNow } from '../../lib/display';
-  import { paintRain, paintRings, paintSnow, rainAround, snowAround } from '../../lib/world/rain';
+  import { keepClear, keepDry, paintRain, paintRings, paintSnow, rainAround, snowAround } from '../../lib/world/rain';
   import { dispatchWorldStation } from './world-station-dispatch';
   import {
     hitTestWorldActor2D,
@@ -1680,18 +1680,14 @@
           const ws = perfPresets.profile.weatherScale;
           const skipW = (x: number, z: number) => open.underRoof(x, z);
           if (falling === 'rain' && ws > 0) {
-            const rawRain = rainAround(player, animElapsed, patch, Math.max(12, Math.round(Math.min(320, 90 + patch.wide * 11) * ws)), skipW);
-            paintRings(ctx, rawRain.rings, wetAt, s, kz);
-            paintRain(ctx, rawRain.drops, wetAt, Math.max(0.8, s * 0.011), lit);
+            const most = Math.max(12, Math.round(Math.min(320, 90 + patch.wide * 11) * ws));
+            const rain = keepDry(rainAround(player, animElapsed, patch, most, skipW), wetAt, activeCutScreenBoxes);
+            paintRings(ctx, rain.rings, wetAt, s, kz);
+            paintRain(ctx, rain.drops, wetAt, Math.max(0.8, s * 0.011), lit);
             settling = true;
           } else if (falling === 'snow' && ws > 0) {
-            paintSnow(
-              ctx,
-              snowAround(player, animElapsed, patch, Math.max(16, Math.round(Math.min(420, 120 + patch.wide * 14) * ws)), skipW),
-              wetAt,
-              s,
-              lit,
-            );
+            const most = Math.max(16, Math.round(Math.min(420, 120 + patch.wide * 14) * ws));
+            paintSnow(ctx, keepClear(snowAround(player, animElapsed, patch, most, skipW), wetAt, activeCutScreenBoxes), wetAt, s, lit);
             settling = true;
           }
           const dark = !!seen.plan?.theme.dark;
@@ -2775,7 +2771,6 @@
         const q = spun(spin, flat.x, flat.z);
         return { x: projX(proj, q.x), y: projY(proj, lift(flat.x, flat.z) + p.y, q.z) };
       };
-      const inCutScreen = (sx: number, sy: number) => activeCutScreenBoxes.some((bx) => sx >= bx.x0 && sx <= bx.x1 && sy >= bx.y0 && sy <= bx.y1);
       const skipWeather = (x: number, z: number) => open.underRoof(x, z);
       const [wideM, tallM] = [cw / s + 2, ch / s + 2];
       const patch = { wide: Math.min(40, wideM), deep: Math.min(28, Math.max(9, wideM * 0.6)), high: Math.min(16, Math.max(4, tallM)) };
@@ -2784,29 +2779,12 @@
         shower && weatherScale > 0
           ? rainAround(player, animElapsed, patch, Math.max(12, Math.round(Math.min(320, 90 + patch.wide * 11) * weatherScale)), skipWeather)
           : null;
-      const rain = rawRain
-        ? {
-            drops: rawRain.drops.filter(({ a, b }) => {
-              const pa = wetAt(a);
-              const pb = wetAt(b);
-              return !inCutScreen(pa.x, pa.y) && !inCutScreen(pb.x, pb.y);
-            }),
-            rings: rawRain.rings.filter((r) => {
-              const pr = wetAt({ x: r.x, y: 0.01, z: r.z });
-              return !inCutScreen(pr.x, pr.y);
-            }),
-          }
-        : null;
+      const rain = rawRain && keepDry(rawRain, wetAt, activeCutScreenBoxes);
       const rawFlakes =
         falling === 'snow' && weatherScale > 0
           ? snowAround(player, animElapsed, patch, Math.max(16, Math.round(Math.min(420, 120 + patch.wide * 14) * weatherScale)), skipWeather)
           : null;
-      const flakes = rawFlakes
-        ? rawFlakes.filter((f) => {
-            const pf = wetAt(f);
-            return !inCutScreen(pf.x, pf.y);
-          })
-        : null;
+      const flakes = rawFlakes && keepClear(rawFlakes, wetAt, activeCutScreenBoxes);
       if (flakes) settling = true;
       if (rain) {
         settling = true;

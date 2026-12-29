@@ -6,7 +6,7 @@ export const COLD_STORE_PLACE = {
   id: 'row.cold-store',
   name: 'The cold store',
   district: 'the-row',
-  kind: 'hall',
+  kind: 'cold-store',
   viewpoint: 'interior',
   tags: ['jail'],
   description: 'The butcher’s old cold store. The cold went with the power. The door is as thick as it ever was, and opens from one side.',

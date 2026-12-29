@@ -1,5 +1,5 @@
 // Being held, where you stand: which cell is yours, what there is within reach in it, and what shows that you are there.
-import { courtNow, courtOf, heldAt, heldOf, jailOf, jailPlace, TO_LOOSEN, type Held } from '@lifesim/bundled';
+import { courtNow, courtOf, heldAt, heldOf, jailOf, jailPlace, outOfCell, TO_LOOSEN, type Held } from '@lifesim/bundled';
 import type { Game, Id } from '@lifesim/engine';
 import { within, type Bench, type Cell } from './cells';
 import type { OpenWorld } from './open-world';
@@ -39,6 +39,25 @@ export function benchOf(open: OpenWorld, place: Id, room?: string): (Bench & { f
     }
   return best && { seat: best.seat, dock: best.dock, floorY: hall.floorY, stands: true };
 }
+export interface Table {
+  mine: Point & { y: number };
+  theirs: Point & { y: number };
+}
+/** The table where somebody sits across from whoever comes to see them: the one nearest to the cells. */
+export function tableOf(open: OpenWorld, place: Id, room?: string): Table | null {
+  const inner = open.buildingOf(place)?.lod?.interiorBuilder?.();
+  const y = inner?.rooms.find((r) => r.roomId === room)?.floorY;
+  if (!inner || y === undefined) return null;
+  const at = (id: string) => {
+    const b = inner.visiting.find((q) => q.roomId === room && q.id === id);
+    return b && { x: (b.minX + b.maxX) / 2, z: (b.minZ + b.maxZ) / 2, y };
+  };
+  const all = ['', '-2', '-3'].flatMap((n) => {
+    const [mine, theirs] = [at(`visiting-chair-w${n}`), at(`visiting-chair-e${n}`)];
+    return mine && theirs ? [{ mine, theirs }] : [];
+  });
+  return all.sort((a, b) => b.mine.z - a.mine.z)[0] ?? null;
+}
 /** The same in a room of its own: the best seat at the back of it, or the middle of the back wall. */
 export function benchIn(plan: ScenePlan): Bench {
   const seats = plan.props.filter((p) => p.kind === 'high-seat' || p.kind === 'armchair').sort((a, b) => a.z - b.z);
@@ -55,11 +74,11 @@ function pick<T>(game: Game, h: Held, who: Id, cells: readonly T[]): T | undefin
 /** Which of the cells of their room is theirs. */
 export function inCellOf<T>(game: Game, who: Id, cells: readonly T[]): T | null {
   const h = heldOf(game.world, who);
-  return (h?.as === 'cell' && !h.court && h.yard === undefined && pick(game, h, who, cells)) || null;
+  return (h?.as === 'cell' && !outOfCell(h) && pick(game, h, who, cells)) || null;
 }
 export function cellFor(game: Game, who: Id, open: OpenWorld, plan: ScenePlan | null, outside: boolean): (Cell & { floorY?: number }) | null {
   const h = heldOf(game.world, who);
-  if (h?.as !== 'cell' || h.court || h.yard !== undefined) return null;
+  if (h?.as !== 'cell' || outOfCell(h)) return null;
   return inCellOf<Cell & { floorY?: number }>(game, who, outside ? cellsOf(open, h.place, h.room) : (plan?.cells ?? []));
 }
 /** Out of a cell somebody was put in by chance. */
@@ -170,7 +189,7 @@ export interface HeldThing extends Point {
 }
 export function heldReach(game: Game, cell: Cell | null, me: Point, reach: number): HeldThing[] {
   const h = heldOf(game.world, game.player.id);
-  if (!h || h.as === 'stay' || h.court) return [];
+  if (!h || h.as === 'stay' || h.court || h.table !== undefined) return [];
   const air = h.yard !== undefined;
   const can = game.options(game.player.id).filter((o) => o.actionId.startsWith('jail.'));
   const at = cell ?? { gate: me, bunk: me, basin: me, wall: me };
@@ -260,7 +279,14 @@ export function heldNow(game: Game, near = true): HeldNow | null {
       ? n(hours, 'hour')
       : n(Math.max(1, Math.round(min)), 'minute');
   const by = [jailOf(game).long, jailOf(game).small].find((s) => s?.as === h.as && (!h.room || s.room === h.room));
-  const title = h.as === 'stay' ? 'You have to stay in' : h.yard !== undefined ? 'You are out in the yard' : `You are in ${by?.holds ?? 'a cell'}`;
+  const title =
+    h.as === 'stay'
+      ? 'You have to stay in'
+      : h.yard !== undefined
+        ? 'You are out in the yard'
+        : h.table !== undefined
+          ? 'Somebody has come to see you'
+          : `You are in ${by?.holds ?? 'a cell'}`;
   const can = all();
   const waits = can
     .filter((o) => o.actionId === 'jail.wait' && o.enabled)

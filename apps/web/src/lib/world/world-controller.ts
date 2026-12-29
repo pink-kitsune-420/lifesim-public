@@ -117,7 +117,7 @@ import { garmentSpace, roomDimensions, type GarmentSpace } from '../garment-spac
 import { planCarryPath, roomObstacles } from '../garment-route';
 import { buildRoomActivityStations, type ActivityStation } from './activity-stations';
 import { within, type Cell } from './cells';
-import { benchIn, benchOf, cellFor, cellsOf, heldLook, heldThings, stocksSpot } from './held-here';
+import { benchIn, benchOf, cellFor, cellsOf, heldLook, heldThings, stocksSpot, tableOf } from './held-here';
 import { houseEntrySpot, type HouseRoomZone } from './house-furnish';
 import { bookOf } from './house-scene';
 import { CHUNK_METRES, OpenWorld, type OutdoorDoor } from './open-world';
@@ -4000,7 +4000,7 @@ export class WorldController {
     const { open } = outside;
     // Out in the yard they go where they like, as far as the fence.
     const yard = h.yard !== undefined ? (open.buildingOf(h.place)?.lod?.interiorBuilder?.().yard ?? null) : null;
-    const key = `${h.place}|${h.room ?? ''}|${h.nr ?? 0}|${h.since}|${yard ? 'yard' : ''}`;
+    const key = `${h.place}|${h.room ?? ''}|${h.nr ?? 0}|${h.since}|${yard ? 'yard' : h.table !== undefined ? 'table' : ''}`;
     const fresh = this.pen?.key !== key;
     const hold = (at: { x: number; z: number }) => {
       Object.assign(player, { x: at.x, z: at.z, vx: 0, vz: 0 });
@@ -4036,6 +4036,22 @@ export class WorldController {
         hold(at);
       }
       this.pen = { key, at: { x: player.x, z: player.z } };
+      return;
+    }
+    const table = h.table !== undefined ? tableOf(open, h.place, h.room) : null;
+    if (table) {
+      // Across from whoever has come.
+      if (fresh) {
+        Object.assign(outside, { active: true, placeId: h.place, x: table.mine.x, z: table.mine.z, ride: null, up: 0, flying: false });
+        this.syncFromGame(true);
+        this.height.place(table.mine.y);
+        this.showHeight();
+        this.pen = { key, at: table.mine };
+      }
+      this.walkWaypoints = [];
+      hold(table.mine);
+      const yawRad = Math.atan2(table.theirs.x - table.mine.x, table.theirs.z - table.mine.z);
+      Object.assign(player, { yawRad, posture: 'sit' as const, locomotion: 'idle' as const });
       return;
     }
     const cell = () => cellFor(game, player.id, open, this.zone.plan, outside.active);

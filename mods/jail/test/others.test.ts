@@ -97,7 +97,7 @@ describe('others who are locked up', () => {
   });
 
   it('are moved over or let go early when somebody else needs the cell', () => {
-    const g = start('city');
+    const g = start('ironbridge');
     const [a, b] = townsfolk(g);
     const { room, n } = cellsHere(jailOf(g))[1]!;
     expect(n).toBe(1);

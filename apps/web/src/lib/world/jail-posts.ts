@@ -1,9 +1,9 @@
 // Who is where in a place with cells: those who are locked up, whoever comes to see them, whoever has the keys, whoever
 // decides, and those who look on. The same in a building that stands in the streets and in a room of its own.
-import { bailOf, courtNow, courtOf, heldAt, heldOf, jailer, jailPlace, judge, offDuty, stayingPut, visitorOf, isKeeper } from '@lifesim/bundled';
+import { bailOf, courtNow, courtOf, courtPlace, heldAt, heldOf, jailer, judge, offDuty, stayingPut, visitorOf, isKeeper } from '@lifesim/bundled';
 import { minuteOfDay, type Game, type Id } from '@lifesim/engine';
 import type { Bench, Cell } from './cells';
-import { benchIn, benchOf, cellsOf, inCellOf } from './held-here';
+import { benchIn, benchOf, cellsOf, inCellOf, tableOf, type Table } from './held-here';
 import { JUDGE_STEP } from './modular-building';
 import type { OpenWorld } from './open-world';
 import type { ScenePlan } from './scene-plan';
@@ -24,6 +24,8 @@ export interface JailSpace {
   /** What those who look on sit on. */
   pews(room: string): readonly (Box & { floorY?: number })[];
   yard: (Box & { floorY: number }) | null;
+  /** The table where visitors sit, and the two chairs at it. */
+  table(room: string | undefined): Table | null;
   free(x: number, z: number, floorY: number): boolean;
 }
 export interface Post {
@@ -48,6 +50,7 @@ export function jailOutdoors(open: OpenWorld, place: Id): JailSpace | null {
     bench: (room) => benchOf(open, place, room),
     pews: (room) => inner.pews.filter((p) => p.roomId === room).map((p) => ({ ...p, floorY: floorOf(room) })),
     yard: inner.yard,
+    table: (room) => tableOf(open, place, room),
     free: (x, z, floorY) => !open.blocked(x, z, 0.3, floorY),
   };
 }
@@ -62,6 +65,7 @@ export function jailIndoors(plan: ScenePlan, roomId: string, floor: Box): JailSp
             .filter((p) => p.kind === 'bench')
             .map((p) => ({ minX: p.x - p.w / 2, maxX: p.x + p.w / 2, minZ: p.z - p.d / 2, maxZ: p.z + p.d / 2 })),
     yard: null,
+    table: () => null,
     free: (x, z) =>
       x > floor.minX + 0.35 &&
       x < floor.maxX - 0.35 &&
@@ -158,20 +162,43 @@ export function postsAt(game: Game, place: Id, s: JailSpace): Map<Id, Post | typ
 
   // Whoever has come to see you, and whoever has the keys.
   const mine = here.includes(me) ? cellOf(me) : null;
-  const guest = mine ? visitorOf(game, me) : undefined;
+  const own = here.includes(me) ? heldOf(world, me)! : null;
+  const table = own?.table === undefined ? null : s.table(own.room);
+  const guest = mine || table ? visitorOf(game, me) : undefined;
   if (guest?.location === place)
     out.set(guest.id, {
-      at: { ...mine!.before, y: mine!.floorY ?? 0, yaw: facing(mine!.before, mine!.stand) },
-      posture: 'stand',
+      at: table
+        ? { ...table.theirs, yaw: facing(table.theirs, table.mine) }
+        : { ...mine!.before, y: mine!.floorY ?? 0, yaw: facing(mine!.before, mine!.stand) },
+      posture: table ? 'sit' : 'stand',
       key: 'visit',
       motion: 'talking',
       doing: 'here to see you',
     });
   const keys = jailer(game);
-  if (keys) {
+  if (keys?.location === place) {
     const air = here.some((id) => heldOf(world, id)?.yard !== undefined) ? s.yard : null;
     const cell = mine ?? here.map((id) => (heldOf(world, id)!.court ? null : cellOf(id))).find((c) => c);
-    if (air) {
+    if (table) {
+      // A few steps off, where they can see both of them.
+      const [cx, cz] = [(table.mine.x + table.theirs.x) / 2, (table.mine.z + table.theirs.z) / 2];
+      const [dx, dz] = [Math.sign(table.theirs.x - table.mine.x), Math.sign(table.theirs.z - table.mine.z)];
+      const p = [2.1, 1.7, -2.1, 2.6, -2.6]
+        .map((k) => ({ x: cx + dx * k + dz * 0.4, z: cz + dz * k - Math.abs(dx) * 0.7 }))
+        .find((q) => s.free(q.x, q.z, table.mine.y));
+      out.set(
+        keys.id,
+        p
+          ? {
+              at: { ...p, y: table.mine.y, yaw: facing(p, { x: cx, z: cz }) },
+              posture: 'stand',
+              key: 'table',
+              motion: 'idle',
+              doing: 'minding the visits',
+            }
+          : NOWHERE,
+      );
+    } else if (air) {
       const p = { x: air.maxX - 0.75, z: (air.minZ + air.maxZ) / 2 };
       out.set(keys.id, { at: { ...p, y: air.floorY, yaw: -Math.PI / 2 }, posture: 'stand', key: 'keys', motion: 'idle', doing: 'minding the yard' });
     } else if (cell) {
@@ -194,11 +221,11 @@ export function postsAt(game: Game, place: Id, s: JailSpace): Map<Id, Post | typ
   const { room } = courtOf(game);
   const up = here.map((id) => heldOf(world, id)!).find((h) => h.court);
   const came = courtNow(game, me) === 'bailed';
-  const bench = place === jailPlace(game)?.id || up ? s.bench(up?.room ?? room) : null;
+  const bench = place === courtPlace(game)?.id || up ? s.bench(up?.room ?? room) : null;
   const decides = judge(game);
   if (bench) {
     const y = bench.floorY ?? 0;
-    if (keys && up) {
+    if (keys && up && keys.location === place) {
       // Beside whoever they brought up, on the far side of the bench.
       const side = Math.sign(bench.dock.x - bench.seat.x) || -1;
       const p = { x: bench.dock.x + side * 0.95, z: bench.dock.z + 0.1 };

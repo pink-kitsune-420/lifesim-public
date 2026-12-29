@@ -68,7 +68,7 @@ import type { RoomTemplateKind } from './room-themes';
 import { propColorsFor } from './scene-plan';
 import { buildCrystalSpire, buildGrownHouse, buildOutpostDome } from './space-props';
 import { gateWidth, landmarkParts, porticoOf } from './landmark-fronts';
-import { atWing, cellsBeside, farRows, midWing, outward, wingOf, wingRoof, yardSide } from './wing-fronts';
+import { atWing, cellsBeside, farRows, midWing, outward, wingOf, wingRoof, yardOf, yardSide } from './wing-fronts';
 import type { WorldAABB } from './world-interfaces';
 
 export interface ModularInteriorResult {
@@ -86,6 +86,8 @@ export interface ModularInteriorResult {
   benches: (Bench & { roomId: string })[];
   /** The long seats there are in a room, and the yard those who are locked up may walk in. */
   pews: (Box2D & { roomId: string })[];
+  /** The chairs at the tables where visitors sit, by what they are called. */
+  visiting: (Box2D & { id: string; roomId: string })[];
   yard: (Box2D & { floorY: number }) | null;
 }
 
@@ -140,13 +142,20 @@ const yardGround = (bp: BuildingBlueprint, vol: MassingVolume): string =>
   vol.role === 'yard' ? (bp.kit === 'medieval' ? '#a3967f' : '#a7a8a4') : bp.kit === 'medieval' ? '#a89f8f' : '#8fba74';
 /** The sides of a prison yard that no wall of the building closes. */
 function yardFence(bp: BuildingBlueprint, vol: MassingVolume): { x: number; z: number; w: number; d: number }[] {
-  const court = bp.massing.volumes.find((v) => v.role === 'courtroom');
   const away = yardSide(bp) === 's' ? 1 : -1;
-  const open = !court || Math.abs(vol.z - court.z) + vol.d / 2 > court.d / 2 + 0.1;
+  /** Whether a wall of the building stands all along that side. */
+  const walled = (k: 1 | -1) =>
+    bp.massing.volumes.some(
+      (v) =>
+        !v.isVoid &&
+        v.kind === 'rect' &&
+        Math.abs(v.x - k * (v.w / 2) - vol.x - k * (vol.w / 2)) < 0.3 &&
+        Math.abs(vol.z - v.z) + vol.d / 2 <= v.d / 2 + 0.1,
+    );
   return [
     { x: vol.x, z: vol.z + away * (vol.d / 2 - 0.08), w: vol.w, d: 0.16 },
-    { x: vol.x + vol.w / 2 - 0.08, z: vol.z, w: 0.16, d: vol.d },
-    ...(open ? [{ x: vol.x - vol.w / 2 + 0.08, z: vol.z, w: 0.16, d: vol.d }] : []),
+    ...(walled(1) ? [] : [{ x: vol.x + vol.w / 2 - 0.08, z: vol.z, w: 0.16, d: vol.d }]),
+    ...(walled(-1) ? [] : [{ x: vol.x - vol.w / 2 + 0.08, z: vol.z, w: 0.16, d: vol.d }]),
   ];
 }
 /** A low wall with railings on it, and a bench: air, and nowhere to go. */
@@ -1233,7 +1242,7 @@ function buildComposableNearShell(bp: BuildingBlueprint, named?: { placeId: stri
         WALL_T,
         0,
         1,
-        isMainDoorFace || (vol.role === 'cellblock' && yardSide(bp) === 's'),
+        vol.doorSides?.includes('s') ?? (isMainDoorFace || (vol.role === 'cellblock' && yardSide(bp) === 's')),
         doorOff,
       );
       emitSide(
@@ -1244,9 +1253,18 @@ function buildComposableNearShell(bp: BuildingBlueprint, named?: { placeId: stri
         WALL_T,
         0,
         -1,
-        vol.role === 'lobby' || vol.role === 'belltower' || (vol.role === 'cellblock' && yardSide(bp) === 'n'),
+        vol.doorSides?.includes('n') ?? (vol.role === 'lobby' || vol.role === 'belltower' || (vol.role === 'cellblock' && yardSide(bp) === 'n')),
       );
-      emitSide('w', vol.x - vol.w / 2 + WALL_T / 2, vol.z, WALL_T, vol.d, -1, 0, vol.role === 'wing' || vol.role === 'cellblock');
+      emitSide(
+        'w',
+        vol.x - vol.w / 2 + WALL_T / 2,
+        vol.z,
+        WALL_T,
+        vol.d,
+        -1,
+        0,
+        vol.doorSides?.includes('w') ?? (vol.role === 'wing' || vol.role === 'cellblock'),
+      );
       emitSide(
         'e',
         vol.x + vol.w / 2 - WALL_T / 2,
@@ -1255,7 +1273,7 @@ function buildComposableNearShell(bp: BuildingBlueprint, named?: { placeId: stri
         vol.d,
         1,
         0,
-        vol.role === 'wing' || vol.role === 'courtroom',
+        vol.doorSides?.includes('e') ?? (vol.role === 'wing' || vol.role === 'courtroom'),
         vol.role === 'courtroom' ? cellsBeside(bp, vol) : 0,
       );
 
@@ -2493,7 +2511,12 @@ export function modularDoorSpecs(o: { id: string; x: number; y: number; z: numbe
   const stair = modularStairSpec(bp);
   const maxStairLv = maxStairStoreyOf(bp);
   let idoorIdx = 0;
-  const cells = yardSide(bp) ? bp.massing.volumes.find((v) => v.role === 'cellblock') : undefined;
+  const cellWings = yardSide(bp) ? bp.massing.volumes.filter((v) => v.role === 'cellblock' && yardOf(bp, v)) : [];
+  /** Some wings say where there is a way through; the rest have one wherever rooms meet. */
+  const shut = (rm: BlueprintRoom, side: 'e' | 'n') => {
+    const sides = bp.massing.volumes.find((v) => v.id === rm.volumeId)?.doorSides;
+    return !!sides && !sides.includes(side);
+  };
   /** Rooms that share a wing have no wall between them to hang a door in. */
   const openTo = (rm: BlueprintRoom, side: 'e' | 'n'): boolean =>
     isComposableArchetype(bp) &&
@@ -2523,7 +2546,7 @@ export function modularDoorSpecs(o: { id: string; x: number; y: number; z: numbe
     for (const rm of storeyRooms) {
       const xRight = rm.rect.x + rm.rect.w / 2;
       const zBack = rm.rect.z - rm.rect.d / 2;
-      if (xRight < w / 2 - 0.55) {
+      if (xRight < w / 2 - 0.55 && !shut(rm, 'e')) {
         const ek = `v:${xRight.toFixed(1)}:${rm.rect.z.toFixed(1)}`;
         if (!seenEdges.has(ek) && !openTo(rm, 'e')) {
           seenEdges.add(ek);
@@ -2557,9 +2580,9 @@ export function modularDoorSpecs(o: { id: string; x: number; y: number; z: numbe
           }
         }
       }
-      if (zBack > -d / 2 + 0.55) {
+      if (zBack > -d / 2 + 0.55 && !shut(rm, 'n')) {
         const ek = `h:${zBack.toFixed(1)}:${rm.rect.x.toFixed(1)}`;
-        if (!seenEdges.has(ek) && !openTo(rm, 'n') && !(cells && rm.volumeId === cells.id)) {
+        if (!seenEdges.has(ek) && !openTo(rm, 'n') && !cellWings.some((v) => v.id === rm.volumeId)) {
           seenEdges.add(ek);
           const blockedByStair = stairClear && zBack >= stairClear.minZ && zBack <= stairClear.maxZ;
           if (!blockedByStair) {
@@ -2591,12 +2614,12 @@ export function modularDoorSpecs(o: { id: string; x: number; y: number; z: numbe
       }
     }
   }
-  if (cells) {
+  for (const cells of cellWings) {
     // Out to the yard.
     const [dw, side] = [1.05, yardSide(bp)!];
     const lz = cells.z + (side === 's' ? 1 : -1) * (cells.d / 2 - WALL_T / 2);
     out.push({
-      key: `${o.id}:idoor:yard`,
+      key: `${o.id}:idoor:yard${cellWings.length > 1 ? `:${cells.id}` : ''}`,
       buildingId: o.id,
       x: o.x + (flip ? -cells.x : cells.x),
       y: o.y + PLINTH_H,
@@ -3132,7 +3155,8 @@ export function buildModularInterior(bp: BuildingBlueprint, worldX = 0, worldZ =
       return [{ id: b.id, minX: Math.min(x0, x1), maxX: Math.max(x0, x1), minZ: Math.min(z0, z1), maxZ: Math.max(z0, z1) }];
     });
   };
-  const yardVol = bp.massing.volumes.find((v) => v.role === 'yard');
+  // The last of them, where there are more: the one beside the long sentences.
+  const yardVol = bp.massing.volumes.filter((v) => v.role === 'yard').at(-1);
   const turn = flip ? -1 : 1;
   const yard = yardVol && {
     minX: worldX + turn * yardVol.x - yardVol.w / 2 + 0.2,
@@ -3151,6 +3175,7 @@ export function buildModularInterior(bp: BuildingBlueprint, worldX = 0, worldZ =
     placedAABBs,
     doorsByRoom,
     pews: bp.rooms.flatMap((rm) => thingsIn(rm.id, 'pew').map(({ id: _, ...b }) => ({ ...b, roomId: rm.id }))),
+    visiting: bp.rooms.flatMap((rm) => thingsIn(rm.id, 'visiting-chair').map((b) => ({ ...b, roomId: rm.id }))),
     yard: yard ?? null,
     cells: bp.rooms.flatMap((rm) => cellsAmong(thingsIn(rm.id, 'cell-')).map((c) => ({ ...c, roomId: rm.id }))),
     benches: bp.rooms.flatMap((rm) => {
@@ -3359,14 +3384,19 @@ function composableWallSolids(bp: BuildingBlueprint, worldX: number, worldZ: num
     // Center courthouse courtroom's south doorway at x=0 right behind the front portico.
     const southDoorOff = vol.role === 'courtroom' ? -vol.x : 0;
     const yard = vol.role === 'cellblock' ? yardSide(bp) : null;
-    emitEW('s', vol.z + vol.d / 2 - WALL_T, vol.z + vol.d / 2, isMainDoorFace || yard === 's', southDoorOff);
-    emitEW('n', vol.z - vol.d / 2, vol.z - vol.d / 2 + WALL_T, vol.role === 'lobby' || vol.role === 'belltower' || yard === 'n');
-    emitNS('w', vol.x - vol.w / 2, vol.x - vol.w / 2 + WALL_T, vol.role === 'wing' || vol.role === 'cellblock');
+    emitEW('s', vol.z + vol.d / 2 - WALL_T, vol.z + vol.d / 2, vol.doorSides?.includes('s') ?? (isMainDoorFace || yard === 's'), southDoorOff);
+    emitEW(
+      'n',
+      vol.z - vol.d / 2,
+      vol.z - vol.d / 2 + WALL_T,
+      vol.doorSides?.includes('n') ?? (vol.role === 'lobby' || vol.role === 'belltower' || yard === 'n'),
+    );
+    emitNS('w', vol.x - vol.w / 2, vol.x - vol.w / 2 + WALL_T, vol.doorSides?.includes('w') ?? (vol.role === 'wing' || vol.role === 'cellblock'));
     emitNS(
       'e',
       vol.x + vol.w / 2 - WALL_T,
       vol.x + vol.w / 2,
-      vol.role === 'wing' || vol.role === 'courtroom',
+      vol.doorSides?.includes('e') ?? (vol.role === 'wing' || vol.role === 'courtroom'),
       vol.role === 'courtroom' ? cellsBeside(bp, vol) : 0,
     );
 

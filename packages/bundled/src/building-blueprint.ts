@@ -41,6 +41,7 @@ export type BuildingArchetypeId =
   | 'casino-theatre'
   | 'stadium-arena'
   | 'courthouse-jail'
+  | 'prison'
   | 'rail-depot'
   | 'clear-span-factory'
   | 'outpost-dome'
@@ -86,6 +87,8 @@ export interface MassingVolume {
   stairKind?: MassingStairKind;
   /** Semantic role (e.g. 'keep', 'gatehouse', 'tower', 'bailey', 'nave', 'belltower', 'cellblock', 'ticket-office'). */
   role?: string;
+  /** The sides with a way through, in the middle of the wall, where the role doesn't say it already. */
+  doorSides?: readonly BlueprintSide[];
 }
 
 export interface MassingGraph {
@@ -501,8 +504,9 @@ export function inferBuildingCategory(placeKind?: string): BuildingCategory {
   const k = (placeKind ?? '').toLowerCase();
   if (!k || k === 'infill') return 'infill';
   if (k === 'home' || k === 'homes' || k === 'cottage' || k === 'house') return 'home';
-  if (k === 'courthouse' || k === 'court' || k === 'magistrate' || k === 'tribunal' || k === 'assize' || k === 'conclave') return 'courthouse';
-  if (k === 'civic' || k === 'town-hall' || k === 'hall' || k === 'castle' || k === 'chapel' || k === 'notice-hall' || k === 'firehouse')
+  if (k === 'courthouse' || k === 'court' || k === 'magistrate' || k === 'tribunal' || k === 'assize' || k === 'conclave' || k === 'prison')
+    return 'courthouse';
+  if (k === 'civic' || k === 'town-hall' || k === 'hall' || k === 'cold-store' || k === 'castle' || k === 'chapel' || k === 'notice-hall' || k === 'firehouse')
     return 'civic';
   if (
     k === 'industry' ||
@@ -856,7 +860,9 @@ export function inferArchetypeAndMassing(
     else if (k === 'stadium' || k === 'arena') archetype = 'stadium-arena';
     else if (k === 'mansion') archetype = 'courtyard-mansion';
     else if (k === 'casino' || k === 'theatre' || k === 'theater') archetype = 'casino-theatre';
-    else if (k === 'courthouse' || k === 'jail' || k === 'jailhouse' || category === 'courthouse') archetype = 'courthouse-jail';
+    // Where there is no room for wings, it is a lock-up like any other.
+    else if (k === 'prison' && w >= 27 && d >= 15) archetype = 'prison';
+    else if (k === 'prison' || k === 'courthouse' || k === 'jail' || k === 'jailhouse' || category === 'courthouse') archetype = 'courthouse-jail';
     else if (k === 'cavern' || k === 'cavern-entrance') archetype = 'cavern-entrance';
     else if (k === 'lodge' || k === 'council-lodge') archetype = 'council-lodge';
     else if (k === 'hearth-plaza') archetype = 'hearth-plaza';
@@ -1712,6 +1718,70 @@ export function inferArchetypeAndMassing(
         },
       };
     }
+    case 'prison': {
+      // Three wings of cells along the back, one behind the gatehouse and one behind each yard.
+      const third = round2(w / 3);
+      const back = round2(Math.min(9.6, d * 0.52));
+      const front = round2(d - back);
+      const wing = (id: string, k: number, doorSides: BlueprintSide[]): MassingVolume => ({
+        id,
+        kind: 'rect',
+        x: round2(k * third),
+        z: round2(-d / 2 + back / 2),
+        w: third,
+        d: back,
+        baseStorey: 0,
+        storeys: 1,
+        roof: 'flat',
+        wallStyle: kit === 'medieval' || kit === 'arcane' ? 'stone' : 'brick',
+        role: 'cellblock',
+        doorSides,
+      });
+      const yard = (id: string, k: number): MassingVolume => ({
+        id,
+        kind: 'courtyard',
+        x: round2(k * third),
+        z: round2(d / 2 - front / 2),
+        w: third,
+        d: front,
+        storeys: 1,
+        roof: 'open',
+        wallStyle: 'open',
+        isVoid: true,
+        role: 'yard',
+      });
+      return {
+        archetype,
+        storeys: 1,
+        massing: {
+          archetype,
+          primaryKind: 'rect',
+          hasCourtyard: false,
+          stairKind: 'straight',
+          volumes: [
+            {
+              id: 'gate',
+              kind: 'rect',
+              x: 0,
+              z: round2(d / 2 - front / 2),
+              w: third,
+              d: front,
+              baseStorey: 0,
+              storeys: 1,
+              roof: 'hip',
+              wallStyle: kit === 'medieval' || kit === 'arcane' ? 'stone' : 'brick',
+              role: 'guardhouse',
+              doorSides: ['s', 'n'],
+            },
+            wing('wing-a', -1, ['e', 's']),
+            wing('wing-b', 0, ['s', 'e', 'w']),
+            wing('wing-c', 1, ['w', 's']),
+            yard('yard-a', -1),
+            yard('yard-c', 1),
+          ],
+        },
+      };
+    }
     case 'clear-span-factory': {
       return {
         archetype,
@@ -2105,6 +2175,21 @@ function partitionRoomsForMassing(
   }
 
   // Courthouse + modular cellblock wing (zero doorway bisection on x=0).
+  if (archetype === 'prison') {
+    return massing.volumes
+      .filter((v) => !v.isVoid)
+      .map((v) => ({
+        id: v.id,
+        name: v.id === 'gate' ? 'Gatehouse' : `Wing ${v.id.at(-1)!.toUpperCase()}`,
+        kind: v.id === 'gate' ? 'office' : 'cellar',
+        storey: 0,
+        rect: { x: v.x, z: v.z, w: round2(v.w - 0.56), d: round2(v.d - 0.56) },
+        purposeTags: v.id === 'gate' ? ['desk', 'guardroom', 'visiting'] : ['cells', 'holding'],
+        doorSide: v.doorSides![0]!,
+        volumeId: v.id,
+        layoutPattern: v.id === 'gate' ? ('standard' as const) : ('cellblock' as const),
+      }));
+  }
   if (archetype === 'courthouse-jail') {
     const court = massing.volumes.find((v) => v.id === 'courtroom')!;
     const cell = massing.volumes.find((v) => v.id === 'cellblock')!;
@@ -2331,13 +2416,14 @@ export function blueprintFor(input: BlueprintInput): BuildingBlueprint {
         ...(input.doubleHeight ? { doubleHeight: true } : {}),
         ...(input.front ? { front: input.front } : {}),
       });
-  const singleStoreyPrimitive =
+  const singleStorey =
     archetype === 'round-hut' ||
     archetype === 'council-lodge' ||
     archetype === 'drying-canopy' ||
     archetype === 'hearth-plaza' ||
-    archetype === 'cavern-entrance';
-  if (singleStoreyPrimitive) {
+    archetype === 'cavern-entrance' ||
+    archetype === 'prison';
+  if (singleStorey) {
     storeys = 1;
     roomTemplates = roomTemplates.map((r) => ({ ...r, storey: 0 }));
   } else {
@@ -2405,8 +2491,8 @@ export function blueprintFor(input: BlueprintInput): BuildingBlueprint {
       windows.push({ kind: 'window', storey: fl, side: 'w', offset: round2(off), ...plain(0.93) });
     }
   }
-  // A barn has hatches and doors, which are drawn on it; not windows.
-  if (category === 'barn') windows.length = 0;
+  // A barn has hatches and doors, which are drawn on it; not windows. A cold store has neither.
+  if (category === 'barn' || placeKind === 'cold-store') windows.length = 0;
 
   return {
     id: input.id,

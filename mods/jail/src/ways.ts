@@ -4,9 +4,9 @@ import { isOpen, minuteOfDay, MINUTES_PER_DAY, money, type ActionCtx, type Chara
 import { chargeOf, isDead, layCharge, type Justice } from '@lifesim/mod-combat';
 import { diceFor, enterRoom, MONEY, pay, roomsOfPlace, say } from '@lifesim/mod-core-life';
 import { AXES } from '@lifesim/mod-social';
-import { forHours, heldOf, lengthOf, release, runOf, sendHome, staysOf, take, type Bailed, type Held, type Run } from './held';
-import { courtOf, jailOf, jailPlace } from './jails';
-import { arrive, fillBenches, findNeighbour } from './others';
+import { forHours, heldOf, lengthOf, outOfCell, release, runOf, sendHome, staysOf, take, type Bailed, type Held, type Run } from './held';
+import { courtOf, courtPlace, jailOf } from './jails';
+import { arrive, fillBenches, findNeighbour, leaveTable } from './others';
 import { dozing, hears, isStaff, jailer, meetJudge } from './people';
 
 /** What is left of a sentence after somebody has been heard: nothing, or so much of it. */
@@ -43,7 +43,7 @@ export function nextHearing(t: number): number {
 }
 /** The next day that the place is open when they are expected. */
 function comeBack(game: Game): { from: number; to: number } {
-  const hours = jailPlace(game)?.hours;
+  const hours = courtPlace(game)?.hours;
   const day = game.world.time - minuteOfDay(game.world.time);
   for (let d = 1; d <= 8; d++) {
     const [from, to] = [day + d * MINUTES_PER_DAY + COME[0], day + d * MINUTES_PER_DAY + COME[1]];
@@ -64,12 +64,12 @@ export function letOutOnBail(game: Game, who: Id, by?: Id): void {
   const sum = pledgeFor(h);
   const payer = by ?? who;
   if (game.stat(payer, MONEY) < sum) return;
-  const { court, place } = { court: courtOf(game), place: jailPlace(game) };
+  const { court, place } = { court: courtOf(game), place: courtPlace(game) };
   pay(game, payer, -sum, { with: place?.name ?? 'The court', category: 'fines', note: 'Left as a pledge' });
   const { from, to } = comeBack(game);
   const bailed: Bailed = {
     what: h.what,
-    place: h.place,
+    place: place?.id ?? h.place,
     sum,
     from,
     to,
@@ -96,14 +96,18 @@ export function bringUp(game: Game, who: Id): void {
   const h = heldOf(game.world, who);
   if (!h || h.court) return;
   const { room, who: judge } = courtOf(game);
-  const there = roomsOfPlace(game.world.places[h.place]).find((r) => r.id === room)?.id ?? roomsOfPlace(game.world.places[h.place])[0]?.id;
+  const at = courtPlace(game) ?? game.world.places[h.place];
+  if (!at) return;
+  const away = at.id !== h.place;
+  const there = roomsOfPlace(at).find((r) => r.id === room)?.id ?? roomsOfPlace(at)[0]?.id;
   meetJudge(game);
-  const { hearing: _, yard: _yard, visitor: _visitor, ...rest } = h;
+  const { hearing: _, yard: _yard, visitor: _visitor, table: _table, ...rest } = h;
   sendHome(game, h);
-  const benches = fillBenches(game, who, h.place, there, h.speaks);
-  game.setFlag(who, 'held', { ...rest, benches, court: game.world.time, ...(there && h.room ? { room: there, cell: h.room } : {}) } as never);
-  if (there && who === game.world.playerId) enterRoom(game, h.place, there);
-  game.narrate(say(game, 'jail.court.up', { judge }, { who }), 'info');
+  const benches = fillBenches(game, who, at.id, there, h.speaks);
+  game.setFlag(who, 'held', { ...rest, benches, court: game.world.time, ...(there && h.room ? { room: there, cell: h.cell ?? h.room } : {}), ...(away ? { place: at.id, jail: h.place } : {}) } as never); // prettier-ignore
+  if (away) game.emit('move', { who, to: at.id });
+  if (there && who === game.world.playerId) enterRoom(game, at.id, there);
+  game.narrate(say(game, away ? 'jail.court.taken' : 'jail.court.up', { judge, place: at.name }, { who }), 'info');
   game.interrupt('It is time for your hearing.');
 }
 /** Somebody who gave their word is there on the day: so are a few others. */
@@ -116,10 +120,13 @@ export function gather(game: Game, who: Id): void {
 function backDown(game: Game, who: Id, more: Partial<Held>): void {
   const h = heldOf(game.world, who);
   if (!h) return;
-  const { court: _, benches: _benches, cell, ...rest } = h;
+  const { court: _, benches: _benches, cell, jail, ...rest } = h;
+  const place = jail ?? h.place;
   sendHome(game, h);
-  game.setFlag(who, 'held', { ...rest, ...(cell ? { room: cell } : {}), ...more } as never);
-  if (cell && who === game.world.playerId) enterRoom(game, h.place, cell);
+  game.setFlag(who, 'held', { ...rest, place, ...(cell ? { room: cell } : {}), ...more } as never);
+  if (jail) game.emit('move', { who, to: jail });
+  if (cell && who === game.world.playerId) enterRoom(game, place, cell);
+  if (jail) game.narrate(say(game, 'jail.court.back', {}, { who }), 'info');
 }
 
 /** How it goes. Being sorry always helps a little; saying it wasn't like that is a gamble. */
@@ -222,12 +229,13 @@ function comes(game: Game, who: Id, id: Id): void {
     game.narrate(say(game, 'jail.friend.pays', vars, { who: id }), 'good');
     game.remember(id, [who], `Put up ${vars.sum} so that ${game.char(who).name} could come out.`, { kind: 'life', salience: 8 });
     if (c.location !== h.place) game.emit('move', { who: id, to: h.place });
+    leaveTable(game, who);
     return letOutOnBail(game, who, id);
   }
   // At the bars, for a good while.
   arrive(game, who, id, 60);
-  game.narrate(say(game, 'jail.friend.speaks', vars, { who: id }), 'good');
   const now = heldOf(game.world, who)!;
+  game.narrate(say(game, `jail.friend.speaks${now.table === undefined ? '' : '.table'}`, vars, { who: id }), 'good');
   const at = now.hearing ?? nextHearing(game.world.time);
   game.setFlag(who, 'held', { ...now, speaks: id, ...(!now.heard && at < now.until ? { hearing: at } : {}) } as never);
 }
@@ -330,7 +338,7 @@ export function registerWays(api: ModApi): void {
   const me = (ctx: ActionCtx) => ctx.actor.id;
   const inCell = (ctx: ActionCtx) => {
     const h = ctx.actor.isPlayer ? heldOf(ctx.world, me(ctx)) : null;
-    return h?.as === 'cell' && !h.court && h.yard === undefined ? h : null;
+    return h?.as === 'cell' && !outOfCell(h) ? h : null;
   };
   const set = (ctx: ActionCtx, by: Partial<Held>) => ctx.game.setFlag(me(ctx), 'held', { ...heldOf(ctx.world, me(ctx))!, ...by } as never);
   const base = { category: 'Jail' } as const;

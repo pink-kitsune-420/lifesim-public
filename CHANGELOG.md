@@ -36,6 +36,9 @@ Each mod also carries its own semver in its definition; breaking data changes sh
 - There are ways out before your time is up: leave a pledge and come back for your hearing, ask to be heard, send word to somebody who is fond of you, or work an hour off for every hour you do.
 - Hearings take place in the real courtroom, in front of a judge, a steward, a conclave or whoever decides in that world. You choose whether to say you are sorry, say it wasn’t like that, let a friend speak for you or say nothing.
 - You can also work the door loose over several nights and get out. Your things stay behind, it goes on your account, and they come looking for you.
+- Linden City, Brassworks and New Foundry have a real prison, away from the courthouse: three wings with twelve cells, a gatehouse, two walled yards and posts to keep watch from. You serve your time there and are driven to the courthouse for your hearing. Smaller places still have both under one roof.
+- Where there is a visiting room, whoever comes to see you sits across a table from you.
+- Waiting stops when somebody comes to see you or it is time for your hearing.
 - Townspeople are locked up too, for a brawl, an unpaid bill or singing at three in the morning. There may be somebody in the next cell to talk to and share your meal with. When it is somebody you like, word reaches you: visit them, bring them something to eat, or pay so that they can go home.
 - Whoever is fond of you comes to see you, and stands at the bars while you talk. At your hearing people sit on the benches, with whoever speaks for you in front.
 - An hour in the yard every day, while it is light, together with whoever else is in there.
@@ -49,6 +52,8 @@ Each mod also carries its own semver in its definition; breaking data changes sh
 
 ### Fixed
 
+- Rain and snow in the 2D views no longer fall across a room you are standing in.
+- When you look into a building of several wings, no roof is left hanging over walls that were taken away.
 - Smoke and steam are soft, thin out as they rise and no longer look like white balls.
 - Indoors, a house standing in front no longer covers part of the room you are in, and no smoke drifts across it.
 - Names of people behind the walls of a house no longer show from outside.

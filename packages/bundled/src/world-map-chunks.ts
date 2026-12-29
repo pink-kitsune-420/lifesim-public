@@ -403,6 +403,7 @@ const LANDMARK_SIZES: Readonly<Record<string, { w: number; h: number }>> = {
   theater: { w: 88, h: 64 },
   courthouse: { w: 74, h: 50 },
   jail: { w: 64, h: 46 },
+  prison: { w: 88, h: 50 },
   factory: { w: 88, h: 60 },
   warehouse: { w: 84, h: 54 },
 };

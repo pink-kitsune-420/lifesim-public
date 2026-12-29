@@ -44,6 +44,8 @@ import {
   playerIds,
 } from '@lifesim/engine';
 import { moveHome } from '@lifesim/mod-home';
+import type { JailDef } from '@lifesim/mod-jail';
+import { EASTFIELD_PRISON } from './jail';
 import type { BillDef, PaymentSource } from '@lifesim/mod-bank';
 import type { CourseDef, ExamDef } from '@lifesim/mod-learning';
 import {
@@ -297,6 +299,7 @@ export const city: ModDefinition = {
     'A realistic small city: four districts, twenty-three places to go, ten residents with routines, five direct-entry jobs and weekly rent.',
   requires: { 'core-life': '^0.3.0', social: '^0.2.0', work: '^0.1.0', home: '^0.1.0' },
   optional: {
+    jail: '^0.1.0',
     factions: '^0.1.0',
     governments: '^0.1.0',
     animals: '^0.1.0',
@@ -382,6 +385,7 @@ export const city: ModDefinition = {
     if (api.isLoaded('fishing')) api.registry<FishingWater>('fishing-waters').add({ id: 'riverside.park', kind: 'river', depth: 2.5 });
     // Allotments by the river, for people who live up four flights of stairs.
     if (api.isLoaded('farming')) api.registry<GrowingPlace>('growing-places').add({ id: 'riverside.park', beds: 6 });
+    if (api.isLoaded('jail')) api.registry<JailDef>('jails').add(EASTFIELD_PRISON);
     if (api.isLoaded('scenes')) api.registry<ArtBible>('art-bibles').add(ART_BIBLE);
     for (const s of SKILLS)
       api.stat({ id: s.id, label: s.label, kind: 'skill', skill: { category: 'Professional' }, min: 0, max: 100, initial: 0, format: 'level' });

@@ -3,7 +3,7 @@ import { Game, loadMods, type Content, type Id } from '@lifesim/engine';
 import { BUNDLED_MODS, DEFAULT_MODS, justiceOf, modsForSetting } from '@lifesim/bundled';
 import { chargeOf, layCharge } from '@lifesim/mod-combat';
 import { roomsOfPlace } from '@lifesim/mod-core-life';
-import { bailOf, courtOf, heldOf, jailOf, jailPlace, judge, pledgeFor, runOf, TO_LOOSEN, type Held } from '../src';
+import { bailOf, courtOf, heldOf, courtPlace, jailOf, jailPlace, judge, pledgeFor, runOf, TO_LOOSEN, type Held } from '../src';
 
 const SETTINGS = BUNDLED_MODS.filter((m) => m.tags?.includes('setting')).map((m) => m.id);
 const contents = new Map<string, Content>();
@@ -38,7 +38,7 @@ describe('a hearing', () => {
       const g = lockUp(s);
       const court = courtOf(g);
       const room = now(g)!.room;
-      expect(roomsOfPlace(jailPlace(g)).map((r) => r.id), s).toContain(court.room); // prettier-ignore
+      expect(roomsOfPlace(courtPlace(g)).map((r) => r.id), s).toContain(court.room); // prettier-ignore
       expect(act(g, 'jail.hearing').ok, s).toBe(true);
       expect(act(g, 'jail.hearing').ok, s).toBe(false);
       expect(act(g, 'jail.wait', 'hearing').ok, s).toBe(true);

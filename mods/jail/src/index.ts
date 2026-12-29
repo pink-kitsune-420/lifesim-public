@@ -13,6 +13,7 @@ import {
   LENGTH,
   nextMeal,
   nextMorning,
+  outOfCell,
   owedOf,
   release,
   runOf,
@@ -51,11 +52,11 @@ const theirOwn = (game: Game): boolean => {
 export function standJail(game: Game, needed = false): void {
   if (!Object.keys(game.world.places).length || (!needed && theirOwn(game))) return;
   const j = jailOf(game);
-  if (j.place && !game.world.places[j.place.id]) {
-    const { district, ...place } = structuredClone(j.place);
+  for (const one of [j.place, j.courthouse]) {
+    if (!one || game.world.places[one.id]) continue;
+    const { district, ...place } = structuredClone(one);
     const at = district && game.world.districts[district] ? district : middleOf(game);
-    if (!at) return;
-    game.emit('place.add', { place: { ...place, district: at, public: true } });
+    if (at) game.emit('place.add', { place: { ...place, district: at, public: true } });
   }
 }
 /** Where the town keeps such things: the district with the most in it that people go to. */
@@ -239,7 +240,7 @@ export const jail: ModDefinition = {
     const me = (ctx: ActionCtx) => ctx.actor.id;
     const held = (ctx: ActionCtx) => (ctx.actor.isPlayer ? heldOf(ctx.world, me(ctx)) : null);
     const locked = (ctx: ActionCtx) => held(ctx)?.as === 'cell';
-    const inside = (ctx: ActionCtx) => locked(ctx) && held(ctx)!.yard === undefined;
+    const inside = (ctx: ActionCtx) => locked(ctx) && !outOfCell(held(ctx)!);
     const shut = (ctx: ActionCtx) => !!held(ctx) && held(ctx)!.as !== 'stay';
     const base = { category: 'Jail' } as const;
     const tell = (ctx: ActionCtx, key: string, vars: Record<string, string> = {}, tone: 'info' | 'good' | 'warn' = 'info') =>
@@ -280,6 +281,8 @@ export const jail: ModDefinition = {
           .concat({ key: 'out', label: 'Skip to the end of it', data: Math.max(1, end - t) });
       },
       minutes: (ctx) => Number(ctx.variant?.data ?? 60),
+      // For a visitor or a hearing. Whoever skips to the end of it wants to be there, unless they asked to be heard.
+      interruptible: (ctx) => ctx.variant?.key !== 'out' || held(ctx)?.hearing !== undefined,
       tick: passing,
       perform(ctx) {
         if (held(ctx) && left(ctx) <= 0) release(ctx.game, me(ctx));
@@ -299,6 +302,7 @@ export const jail: ModDefinition = {
         ];
       },
       available: (ctx) => ctx.game.stat(me(ctx), 'need.energy') <= 88 || 'You’re not tired.',
+      interruptible: true,
       minutes: (ctx) => Math.max(1, Math.min(left(ctx), Number(ctx.variant?.data ?? 60))),
       tick: (ctx, m) => ctx.game.addStats(me(ctx), { 'need.energy': (14 * m) / 60 }),
       perform: (ctx) => tell(ctx, 'jail.slept'),
@@ -399,7 +403,7 @@ export const jail: ModDefinition = {
         return temperOf(ctx.game, k.id) === 'greedy' ? `Slip ${k.name.split(' ')[0]} ${money(forThem)}` : `Ask ${k.name.split(' ')[0]} for a favour`;
       },
       description: 'They are not all the same.',
-      visible: (ctx) => inside(ctx) && !held(ctx)!.court && !!jailer(ctx.game),
+      visible: (ctx) => inside(ctx) && !!jailer(ctx.game),
       available(ctx) {
         const k = jailer(ctx.game)!;
         if (dozing(ctx.game, k)) return 'There is snoring from the other side.';

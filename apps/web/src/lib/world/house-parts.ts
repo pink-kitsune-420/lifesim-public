@@ -1553,13 +1553,18 @@ export function splitHouseCut(
       if (insideVol || blocksCam) culledRoofVols.add(v.id);
       const reach = Math.abs(nx) * (v.w / 2) + Math.abs(nz) * (v.d / 2);
       const across = Math.abs(nz) * (v.w / 2) + Math.abs(nx) * (v.d / 2);
-      if (!insideVol && alongVol - reach > -0.3 && alongVol - reach < 9 && perpVol < across + 2.5) wingsInFront.add(v.id);
+      if (!insideVol && alongVol - reach > -0.3 && alongVol - reach < 9 && perpVol < across + 2.5) {
+        wingsInFront.add(v.id);
+        culledRoofVols.add(v.id);
+      }
     }
   }
 
   for (const p of o.parts) {
     const layer = p.houseLayer;
-    if (layer) {
+    // A wing that hides nobody stays whole: a roof without the wall under it hangs in the air.
+    const whole = multiVolume && !!layer?.volumeId && !culledRoofVols.has(layer.volumeId) && !wingsInFront.has(layer.volumeId);
+    if (layer && !whole) {
       if (layer.role === 'roof') {
         if (!multiVolume || !layer.volumeId || culledRoofVols.has(layer.volumeId)) continue;
       }

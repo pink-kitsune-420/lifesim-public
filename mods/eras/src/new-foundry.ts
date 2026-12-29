@@ -3,6 +3,7 @@ import { hm, type District, type ModDefinition, type Place, type WorldRulesDef }
 import type { GridDef } from '@lifesim/mod-power';
 import type { ArtBible } from '@lifesim/mod-scenes';
 import type { WaterDef } from '@lifesim/mod-water';
+import { STEELWORKS_GAOL } from './gaols';
 import { EVERY_DAY, registerEraCore, setupEraWorld, WEEKDAYS, type EraPackBootstrap } from './helpers';
 
 const HOME = 'exchange.flat';
@@ -98,6 +99,7 @@ const ART_BIBLE: ArtBible = {
 };
 
 const SPEC: EraPackBootstrap = {
+  jail: STEELWORKS_GAOL,
   prefix: 'new-foundry',
   startHour: 8,
   worldKit: 'industrial',

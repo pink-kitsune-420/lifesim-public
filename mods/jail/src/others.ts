@@ -2,15 +2,28 @@
 // on the benches when somebody is heard. Everybody has a cell of their own, and nobody under 18 is ever in one.
 import { minuteOfDay, MINUTES_PER_DAY, money, routineAt, type ActionCtx, type Character, type Game, type Id, type ModApi } from '@lifesim/engine';
 import { isDead } from '@lifesim/mod-combat';
-import { diceFor, goAgain, isAsleep, isResident, MONEY, pay, say, stayPut, stayingPut, tripOf } from '@lifesim/mod-core-life';
+import {
+  diceFor,
+  enterRoom,
+  goAgain,
+  isAsleep,
+  isResident,
+  MONEY,
+  pay,
+  roomsOfPlace,
+  say,
+  stayPut,
+  stayingPut,
+  tripOf,
+} from '@lifesim/mod-core-life';
 import { AXES } from '@lifesim/mod-social';
-import { forHours, freeCell, heldAt, heldOf, JAILED, keepWell, type Held } from './held';
+import { cellsTaken, forHours, freeCell, heldAt, heldOf, JAILED, keepWell, outOfCell, type Held } from './held';
 import { cellsHere, jailOf, jailPlace } from './jails';
 import { isStaff } from './people';
 
 export const OTHERS = 'jail.others';
-/** So many of the town at once, at most. */
-const MOST = 2;
+/** So many of the town at once, at most: a few more where there is a jail of its own. */
+const most = (game: Game): number => (jailOf(game).courthouse ? 3 : 2);
 /** When they are let in to see somebody, in minutes of the day. */
 const VISITS = [9 * 60, 19 * 60] as const;
 const SITS = 45;
@@ -56,22 +69,21 @@ const wild = (c: Character): number =>
     1,
   );
 
-const inRoom = (game: Game, place: Id, room: string) =>
-  heldAt(game.world, place).filter((id) => (heldOf(game.world, id)!.cell ?? heldOf(game.world, id)!.room) === room);
 /** The room for the next one, with a cell left where the long sentences are served. */
 function roomFor(game: Game, except?: string): string | null {
   const [j, place] = [jailOf(game), jailPlace(game)];
   if (!place || j.long.as !== 'cell') return null;
   // Unless whoever plays is in there already, and has theirs.
-  const settled = heldAt(game.world, place.id).some((id) => game.char(id).isPlayer);
-  const spare = (r: { room: string; n: number }) => r.n - inRoom(game, place.id, r.room).length - (r.room === j.long.room && !settled ? 1 : 0);
+  const settled = cellsHere(j).some((r) => cellsTaken(game.world, place.id, r.room).some((id) => game.char(id).isPlayer));
+  const spare = (r: { room: string; n: number }) =>
+    r.n - cellsTaken(game.world, place.id, r.room).length - (r.room === j.long.room && !settled ? 1 : 0);
   return cellsHere(j).find((r) => r.room !== except && spare(r) > 0)?.room ?? null;
 }
 /** There is always a cell for whoever is brought in: somebody of the town is moved to another, or goes home early. */
 export function makeRoom(game: Game, place: Id, room: string | undefined): void {
   const n = cellsHere(jailOf(game)).find((r) => r.room === room)?.n;
   if (!room || !n) return;
-  const inside = inRoom(game, place, room);
+  const inside = cellsTaken(game.world, place, room);
   const last = inside.filter((id) => !game.char(id).isPlayer).at(-1);
   if (inside.length < n || !last) return;
   const to = roomFor(game, room);
@@ -124,17 +136,18 @@ const on = (game: Game) => game.option<boolean>(JAILED) !== false && game.option
 export function stepOthers(game: Game): void {
   const place = jailPlace(game);
   if (!place) return;
-  const inside = inmatesAt(game, place.id);
+  // Wherever they are: before there was a jail of its own, some were held at the courthouse.
+  const inside = Object.values(game.world.characters).filter((c) => !c.isPlayer && heldOf(game.world, c.id)?.as === 'cell');
   for (const c of inside) {
     const h = heldOf(game.world, c.id)!;
     if (!on(game) || isDead(c) || game.world.time >= h.until) letGo(game, c.id);
     else {
-      if (c.location !== place.id || !stayingPut(c, game.world.time)) stayPut(game, c.id, place.id, h.until, { ...(h.room ? { room: h.room } : {}), doing: WAITS }); // prettier-ignore
+      if (c.location !== h.place || !stayingPut(c, game.world.time)) stayPut(game, c.id, h.place, h.until, { ...(h.room ? { room: h.room } : {}), doing: WAITS }); // prettier-ignore
       keepWell(game, c.id);
     }
   }
   // It happens at night, and about once in ten days.
-  if (!on(game) || inside.length >= MOST || Math.floor(game.world.time / 60) % 24 !== 23) return;
+  if (!on(game) || inside.length >= most(game) || Math.floor(game.world.time / 60) % 24 !== 23) return;
   if (diceFor(game, 'jail.trouble').next() >= 0.1) return;
   const c = somebody(game, 'jail.who');
   if (!c) return;
@@ -163,7 +176,7 @@ export function findNeighbour(game: Game, who: Id): void {
 /** Whoever is in there with them, close enough to talk to. */
 export function neighbourOf(game: Game, who: Id): Character | undefined {
   const h = heldOf(game.world, who);
-  if (!h || h.as !== 'cell' || h.court) return undefined;
+  if (!h || h.as !== 'cell' || h.court || h.table !== undefined) return undefined;
   const all = inmatesAt(game, h.place);
   return all.find((c) => heldOf(game.world, c.id)!.room === h.room) ?? all[0];
 }
@@ -176,8 +189,26 @@ export function arrive(game: Game, who: Id, id: Id, minutes = SITS): void {
   if (!h) return;
   if (h.visitor && h.visitor.id !== id) goAgain(game, h.visitor.id);
   const until = game.world.time + minutes;
-  stayPut(game, id, h.place, until, { ...(h.room ? { room: h.room } : {}), doing: 'visiting somebody' });
-  game.setFlag(who, 'held', { ...h, visitor: { id, until } } as never);
+  // Across a table, where there is a room for it.
+  const at = h.table === undefined && !outOfCell(h) && h.room ? visitingRoom(game, h) : undefined;
+  const room = at ?? h.room;
+  stayPut(game, id, h.place, until, { ...(room ? { room } : {}), doing: 'visiting somebody' });
+  game.setFlag(who, 'held', { ...h, visitor: { id, until }, ...(at ? { room: at, cell: h.room, table: game.world.time } : {}) } as never);
+  if (!at) return;
+  if (game.char(who).isPlayer) enterRoom(game, h.place, at);
+  game.narrate(say(game, 'jail.visit.table', { name: first(game.char(id)) }, { who }), 'info');
+}
+const visitingRoom = (game: Game, h: Held): string | undefined => {
+  const { visits } = jailOf(game);
+  return h.place === jailPlace(game)?.id && roomsOfPlace(game.world.places[h.place]).some((r) => r.id === visits) ? visits : undefined;
+};
+/** Back to their cell from the table. */
+export function leaveTable(game: Game, who: Id): void {
+  const h = heldOf(game.world, who);
+  if (h?.table === undefined) return;
+  const { table: _, cell, ...rest } = h;
+  game.setFlag(who, 'held', { ...rest, ...(cell ? { room: cell } : {}) } as never);
+  if (cell && game.char(who).isPlayer) enterRoom(game, h.place, cell);
 }
 export function visitorOf(game: Game, who: Id): Character | undefined {
   const v = heldOf(game.world, who)?.visitor;
@@ -195,12 +226,13 @@ export function stepVisits(game: Game, who: Id): void {
     goAgain(game, h.visitor.id);
     const { visitor: _, ...rest } = h;
     game.setFlag(who, 'held', rest as never);
-    if (c) game.narrate(say(game, 'jail.visit.over', { name: first(c) }, { who: c.id }), 'info');
+    leaveTable(game, who);
+    if (c) game.narrate(say(game, `jail.visit.over${h.table === undefined ? '' : '.table'}`, { name: first(c) }, { who: c.id }), 'info');
     return;
   }
   const day = Math.floor(t / MINUTES_PER_DAY);
   const at = minuteOfDay(t);
-  if (h.yard !== undefined || h.visitor || h.visited === day || at < 14 * 60 || at >= 14 * 60 + 15 || t - h.since < 6 * 60) return;
+  if (outOfCell(h) || h.visitor || h.visited === day || at < 14 * 60 || at >= 14 * 60 + 15 || t - h.since < 6 * 60) return;
   game.setFlag(who, 'held', { ...h, visited: day } as never);
   const seen = h.seen ?? [];
   const c = Object.values(game.world.characters)
@@ -221,7 +253,10 @@ export function stepVisits(game: Game, who: Id): void {
   game.addStats(who, { 'need.social': 14 });
   game.relate(c.id, who, { [AXES.familiarity]: 2 });
   game.remember(c.id, [who], `Went to see ${game.char(who).name} in jail.`, { kind: 'life', salience: 7 });
-  game.narrate(say(game, brings ? 'jail.visit.brings' : 'jail.visit.comes', { name: first(c) }, { who: c.id }), 'good');
+  game.narrate(
+    say(game, `${brings ? 'jail.visit.brings' : 'jail.visit.comes'}${now.table === undefined ? '' : '.table'}`, { name: first(c) }, { who: c.id }),
+    'good',
+  );
   game.interrupt(`${first(c)} has come to see you.`);
 }
 
@@ -349,7 +384,7 @@ export function registerOthers(api: ModApi): void {
     id: 'jail.yard',
     label: 'Go out into the yard',
     description: 'An hour a day, while it is light.',
-    visible: (ctx) => inCell(ctx) && held(ctx)!.yard === undefined && !!jailOf(ctx.game).yard,
+    visible: (ctx) => inCell(ctx) && !outOfCell(held(ctx)!) && !!jailOf(ctx.game).yard,
     available(ctx) {
       const at = minuteOfDay(ctx.world.time);
       if (at < LIGHT[0] || at >= LIGHT[1]) return 'The yard is shut until the morning.';

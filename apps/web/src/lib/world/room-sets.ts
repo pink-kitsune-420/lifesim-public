@@ -463,6 +463,15 @@ export function wishesFor(r: RoomNeeds): Wish[] | null {
       ],
       [single('hay', 'crates', 1.35, 0.95, ['right', 'left', 'front'], { corner: true, upTo: many(60, 3) })],
     ];
+  // Where whoever comes in signs a book, hands over their pockets, and sits across a table from somebody.
+  if (r.tags.includes('guardroom'))
+    return [
+      [writing('front-desk', ['back', 'left', 'right'], DESK, 1.8, 'writing-table'), writing('front-desk', ['back', 'left', 'right'], DESK, 1.35)],
+      [{ ...smallTable('visiting'), upTo: many(24, 3), gap: [0.9, 1.1] }],
+      [single('lockers', 'wardrobe', 1.2, 0.55, ['back', 'right', 'left'], { corner: true, front: 0.7, upTo: 2 })],
+      [single('bench', 'bench', 1.6, 0.46, SIDES, { front: 0.6 })],
+      [single('records', 'bookcase', 1.2, 0.4, SIDES, { corner: true, front: 0.5 })],
+    ];
   if (category === 'courthouse' && k === 'hall')
     return [
       [
@@ -523,7 +532,7 @@ export function wishesFor(r: RoomNeeds): Wish[] | null {
       ...(w > 4.4 && d > 6 && !makeshift
         ? [
             [writing('guard-desk', [near, 'right', 'left'], DESK, 1.5, 'writing-table')],
-            [single('kept', 'wardrobe', 1.2, 0.55, [near], { corner: true, front: 0.7 })],
+            [single('kept', 'wardrobe', 1.2, 0.55, ['right', near], { corner: true, front: 0.7 })],
           ]
         : []),
       ...(d > 6 && !makeshift ? [[single('cell-bench', 'bench', 1.5, 0.42, [near, 'left', 'right'], { front: 0.5 })]] : []),
