@@ -29,6 +29,10 @@ Each mod also carries its own semver in its definition; breaking data changes sh
 - People in town draw too. You find a cat in chalk on a wall, a name sprayed in the night, or a few words, and whoever keeps a place dresses up both ends of its sign. Now and then you meet somebody at it, and can watch it grow. Each world has its own tools, pictures and words. Owners scrub walls clean after a while. You can switch it off in the options.
 - Tell somebody you like what they drew. Scrubbing it off under their hands goes down less well.
 - Being seen drawing on somebody else's wall can cost you a fine or a night in a cell, where there is law. Both this and drawing itself can be turned off in the options.
+- Every world has a real place where people are held, or its own way of putting things right: the castle's dungeon and the stocks by the gate, a courthouse with a row of cells, a brick gaol, a space station's brig, a warded cell, a locked room with a garden, or no lock at all and work to make up for it.
+- Locked up, you are taken there and stay behind the bars until your time is up. Your things are kept for you and given back at the door. You can sleep, wash, eat what is brought, look out of the window, keep moving, talk to whoever has the keys and scratch the days into the wall, or skip ahead as far as you like.
+- Work notices when you don't turn up, those who are fond of you hear of it, and somebody takes your animals home and feeds them.
+- How long people are held, and whether there are jails at all, are options. Without them it is only fines. Nobody under 18 is ever held.
 - Signs are painted the way each world would do it, from carved boards to enamel and gilt, with a picture of the trade, and hang out over the street where people once did that.
 - Streets have kerbs, gutters, paving of their time, and mended patches.
 - Large buildings are as large as they really are, each world in its own way: a town's court, barns, works, theatres and mansions, a village's of hand-raised timber, and an arena with a full-sized pitch, stands all round and a car park.
@@ -37,6 +41,9 @@ Each mod also carries its own semver in its definition; breaking data changes sh
 
 ### Fixed
 
+- In a building of several wings that faces away from you, the roof comes off the wing you are in, not another.
+- Smoke from the house in front no longer drifts across the room you are in.
+- A wardrobe no longer stands in rooms that are only noted as heated.
 - Car windows are glass: tinted, with the sky mirrored in them, and seats behind it in every car. Before, some had solid dark windows and others none at all.
 - The street takes about half the work to draw in the side view: what is outside the picture is left out, and parked cars are simpler from far off.
 - Names on buildings are no longer cut off or wider than the door they belong to.

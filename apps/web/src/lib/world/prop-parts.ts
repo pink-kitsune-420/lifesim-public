@@ -360,7 +360,7 @@ export function buildProp(kind: PropKind, w: number, d: number, colors: PropColo
   if (isPowerProp(kind)) return buildPowerProp(kind, w, d);
   if (isGasProp(kind)) return buildGasProp(kind, w, d);
   if (isWaterProp(kind)) return buildWaterProp(kind, w, d);
-  if (isStoreyProp(kind)) return buildStoreyProp(kind, w, d);
+  if (isStoreyProp(kind)) return buildStoreyProp(kind, w, d, propEraForKit(colors.kit));
   if (isMedieval(kind)) return buildMedieval(kind, w, d, colors, rnd);
   if (isRuined(kind)) return buildRuined(kind, w, d, colors, rnd);
   if (isSpaceKind(kind)) return buildSpaceProp(kind, w, d, colors, rnd);

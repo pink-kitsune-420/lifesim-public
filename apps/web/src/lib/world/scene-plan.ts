@@ -1,6 +1,7 @@
 import { parseLateralTag, sewerFlowOf, type WorldKitId } from '@lifesim/bundled';
 import type { Place, RoomDef } from '@lifesim/engine';
 import type { ActivityStation } from './activity-stations';
+import { CELL_D, cellPieces, cellsAmong, type Cell } from './cells';
 import {
   DEFAULT_PROP_COLORS,
   buildProp,
@@ -52,10 +53,15 @@ export interface ScenePlan {
   /** Flights of stairs along the sides, and for those going down, the opening in the floor they are seen through. */
   stairs: { pieces: StairProp[]; hole: { x: number; z: number; w: number; d: number } | null }[];
   rug: { x: number; z: number; w: number; d: number; color: string } | null;
+  /** Where somebody can be locked up in here. */
+  cell?: Cell;
   colliders: WorldAABB[];
   /** Quarter turns it is seen at, when it isn't seen from the front. */
   turned?: 0 | 1 | 2 | 3;
 }
+
+/** How the room is, said the same way as what stands in it: the heating is on, the drain has backed up. */
+const STATE = /^(climate:|sewer-lateral|drain-backup|boiler-cold)/;
 
 /** Things that light up what is round them in the dark: how far, and in what colour (r, g, b). */
 const PROP_GLOW: Partial<Record<PropKind, { r: number; c?: string; up?: number }>> = {
@@ -303,11 +309,32 @@ export function buildScenePlan(input: ScenePlanInput): ScenePlan {
     return best;
   };
 
+  /** A cell at the back, as near to the middle as the doors and the stairs leave room for. */
+  let cell: Cell | undefined;
+  const lockUp = (): boolean => {
+    for (const wide of [2.7, 2.05])
+      for (let off = 0; off <= W / 2 - wide / 2 - 0.05; off += 0.2)
+        for (const x of [off, -off]) {
+          const at = { x: (minX + maxX) / 2 + x, z: minZ + CELL_D / 2 + 0.05 };
+          const made = cellPieces(wide).map((p) => ({ id: p.id, prop: make(p.shape, at.x + p.x, at.z + p.z, p.w, p.d, { turns: p.turns ?? 0 }) }));
+          if (!made.every(({ prop }) => clear(prop))) continue;
+          for (const { prop } of made) props.push({ ...prop, id: `${prop.kind}:${props.length}` });
+          cell = cellsAmong(
+            made.map(({ id, prop: q }) => ({ id, minX: q.x - q.w / 2, maxX: q.x + q.w / 2, minZ: q.z - q.d / 2, maxZ: q.z + q.d / 2 })),
+          )[0];
+          return true;
+        }
+    return false;
+  };
+
   const kitchen = templateKind === 'kitchen';
+  const court = templateKind === 'hall' && !!room.tags?.includes('court');
+  const locked = templateKind === 'dungeon';
   const seat = stations.find((s) => s.furnitureType === 'couch');
   const rest = stations.find((s) => s.furnitureType === 'bed');
   for (const f of theme.bare || special ? [] : fixtures) {
     if (kitchen && f.type === 'cabinet') continue; // part of the counter run below
+    if (locked && f.type === 'cabinet') continue;
     if (f.type === 'sofa') add('sofa', f.x, f.z, f.w, f.d, { stationId: seat?.id });
     else if (f.type === 'bed') add('bed', f.x, f.z, f.w, f.d, { stationId: rest?.id });
     else if (f.type === 'plant') {
@@ -318,6 +345,7 @@ export function buildScenePlan(input: ScenePlanInput): ScenePlan {
   if (room.tags?.includes('roof')) fitNear('ladder', minX + W * 0.62, minZ + 0.5, 0.56, 0.3);
 
   const backZ = (d: number) => minZ + d / 2 + 0.03;
+  if (locked) for (const f of [0.18, 0.82]) add('lantern', minX + W * f, minZ, 0.24, 0.3, { y: 1.45, solid: false, wall: 'back' });
 
   // Interactive furniture. The station marks where you stand or sit; the furniture goes beside that spot.
   const tablesLast = [...stations].sort((a, b) => Number(a.furnitureType.endsWith('-table')) - Number(b.furnitureType.endsWith('-table')));
@@ -583,9 +611,11 @@ export function buildScenePlan(input: ScenePlanInput): ScenePlan {
       fit(kind, minX + W * fx, minZ + D * fz, 1.5, 0.5);
   }
   if (templateKind === 'dungeon') {
-    fit('straw-bed', minX + W * 0.2, backZ(0.75), 1.7, 0.75) ?? back('straw-bed', 0.3, 1.5, 0.7);
-    for (const f of [0.2, 0.74]) fitNear('cell-bars', minX + W * f, minZ + D * 0.44, Math.min(1.8, W * 0.3), 0.1);
-    back('barrels', 0.88, 0.9, 0.6);
+    if (!lockUp()) {
+      fit('straw-bed', minX + W * 0.2, backZ(0.75), 1.7, 0.75) ?? back('straw-bed', 0.3, 1.5, 0.7);
+      for (const f of [0.2, 0.74]) fitNear('cell-bars', minX + W * f, minZ + D * 0.44, Math.min(1.8, W * 0.3), 0.1);
+    }
+    if (!['sci-fi', 'station', 'modern'].includes(kit ?? 'modern')) back('barrels', 0.88, 0.9, 0.6);
   } else if (templateKind === 'cellar' && k === 'crypt') {
     for (const [fx, fz] of [
       [0.24, 0.3],
@@ -603,7 +633,19 @@ export function buildScenePlan(input: ScenePlanInput): ScenePlan {
     back('chest', 0.24, 0.9, 0.5);
     back('barrels', 0.78, 1, 0.64);
   }
-  if (kit === 'medieval') furnishKit();
+  if (court) {
+    // Whoever decides at the back, those it is about in front of them, and benches for everybody else.
+    fit('armchair', minX + W * 0.5, backZ(0.8) + 0.1, 0.9, 0.8);
+    fit('long-table', minX + W * 0.5, minZ + 1.5, Math.min(3, W * 0.36), 0.75);
+    for (const f of [0.24, 0.76]) {
+      const t = fit('table', minX + W * f, minZ + D * 0.52, 1.3, 0.66);
+      if (t) fit('chair', t.x, t.z + 0.6, 0.44, 0.44, { turns: 2, solid: false });
+    }
+    for (const fz of [0.78, 0.92]) for (const f of [0.24, 0.76]) fit('bench', minX + W * f, minZ + D * fz, Math.min(2.2, W * 0.3), 0.36);
+    back('bookcase', 0.12, 1.2, 0.34);
+    back('bookcase', 0.88, 1.2, 0.34);
+  }
+  if (kit === 'medieval' && !court) furnishKit();
   if (place.kind === 'laundrette') for (const f of [0.2, 0.55, 0.85]) back('washer', f, 1.4, 0.6);
   if (place.kind === 'warehouse' || k === 'warehouse' || k === 'workshop') {
     back('pallet-rack', 0.2, 1.6, 0.8);
@@ -889,7 +931,7 @@ export function buildScenePlan(input: ScenePlanInput): ScenePlan {
 
   // Other things the player bought: always shown, in the first free stretch of wall.
   for (const item of owned) {
-    if ((item.def?.look && isOwnableShape(item.def.look.shape)) || item.slot === BLOCKAGE) continue;
+    if ((item.def?.look && isOwnableShape(item.def.look.shape)) || item.slot === BLOCKAGE || STATE.test(item.slot)) continue;
     const t = `${item.slot} ${item.name}`.toLowerCase();
     const kind: PropKind = /bed|mattress/.test(t)
       ? 'bed'
@@ -1010,6 +1052,7 @@ export function buildScenePlan(input: ScenePlanInput): ScenePlan {
       };
     }),
     rug,
+    ...(cell ? { cell } : {}),
     colliders: [
       ...props
         .filter((p) => p.solid)

@@ -331,6 +331,25 @@ You decide how far it goes, when you start a life or later under **Settings → 
 | Show blood | On or off | On |
 | Magic | As the world has it, none, rare, common | As the world has it |
 
+### Being locked up
+
+When somebody has seen you do harm, you can pay the fine, or let them take you. Something small means a short while, something grave means days. What that is depends on the world:
+
+| World | Something small | Something grave |
+| --- | --- | --- |
+| Aldermere | The stocks by the castle gate | A cell under the gatehouse |
+| Linden City, Oakridge, the seaside town | A cell at the courthouse | The cells behind it |
+| New Foundry and other towns of steam and iron | The constable's lock-up | A brick gaol |
+| Farlight | Kept to your cabin | The station's brig |
+| Glimmerfell and Highspire | A promise that binds you | A warded cell |
+| Sunreach | Putting right what you did | A plain locked room with a garden |
+| Wrenfield | Extra work for the Row | The locked cold store |
+| Stone & Hearth | Making it good in front of everybody | Kept away from the fire |
+
+You walk about your cell like any other room, and what there is to do is beside you: the bunk, the basin, the wall, the bars. The strip at the bottom says how long is left and lets you skip an hour, until the next meal, until the morning or to the end. Your things wait for you at the door. Others in a shared world keep playing.
+
+Under **Settings → This world** you can make sentences shorter or longer, or turn jails off, which leaves the fines. Nobody under 18 is held.
+
 ### Outbreaks
 
 Wrenfield has a disease that turns people. Any other world can have it too, under **Settings → This world**:

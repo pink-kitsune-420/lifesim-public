@@ -1,0 +1,195 @@
+// Being held, where you stand: which cell is yours, what there is within reach in it, and what shows that you are there.
+import { heldAt, heldOf, jailOf, jailPlace, type Held } from '@lifesim/bundled';
+import type { Game, Id } from '@lifesim/engine';
+import { within, type Cell } from './cells';
+import type { OpenWorld } from './open-world';
+import { box, cyl, type PropPart } from './prop-parts';
+import type { ScenePlan } from './scene-plan';
+import type { LooseThing } from './street-things';
+
+interface Point {
+  x: number;
+  z: number;
+}
+/** The cells of a room of a building that stands in the streets, those that look towards you first. */
+export function cellsOf(open: OpenWorld, place: Id, room?: string): (Cell & { floorY: number })[] {
+  const inner = open.buildingOf(place)?.lod?.interiorBuilder?.();
+  if (!inner) return [];
+  return inner.cells
+    .filter((c) => !room || c.roomId === room)
+    .map((c) => ({ ...c, floorY: inner.rooms.find((r) => r.roomId === c.roomId)?.floorY ?? 0 }))
+    .sort((a, b) => b.out.z - a.out.z || a.minX - b.minX);
+}
+/** Everybody gets one of their own, as long as there are any. */
+function pick<T>(game: Game, h: Held, who: Id, cells: readonly T[]): T | undefined {
+  const inIt = heldAt(game.world, h.place).filter((id) => heldOf(game.world, id)?.room === h.room);
+  return cells[Math.max(0, inIt.sort().indexOf(who)) % Math.max(1, cells.length)];
+}
+export function cellFor(game: Game, who: Id, open: OpenWorld, plan: ScenePlan | null, outside: boolean): (Cell & { floorY?: number }) | null {
+  const h = heldOf(game.world, who);
+  if (h?.as !== 'cell') return null;
+  return (outside ? pick(game, h, who, cellsOf(open, h.place, h.room)) : plan?.cell) ?? null;
+}
+/** Where whoever has the keys stands while there is somebody to look after. */
+export function watchOver(game: Game, open: OpenWorld, place: Id): { at: Cell & { floorY: number }; who: Id } | null {
+  for (const who of heldAt(game.world, place)) {
+    const at = cellFor(game, who, open, null, true);
+    if (at) return { at: at as Cell & { floorY: number }, who };
+  }
+  return null;
+}
+/** Out of a cell somebody was put in by chance. */
+export const besideCells = (cells: readonly Cell[], p: Point): Point => cells.find((c) => within(c, p))?.before ?? p;
+
+// ---- the stocks
+
+const WOOD = '#6e4c33';
+/** A plank bench, and a board with holes for the ankles in front of it. Whoever is in it looks towards +z. */
+function stocksParts(): PropPart[] {
+  const board = 0.52;
+  return [
+    ...[-0.75, 0.75].map((x) => box(x, 0, -0.42, 0.1, 0.44, 0.3, '#4f3625')),
+    box(0, 0.44, -0.42, 1.75, 0.07, 0.36, WOOD),
+    ...[-0.86, 0.86].map((x) => box(x, 0, board - 0.42, 0.14, 0.86, 0.16, '#4f3625')),
+    box(0, 0.1, board - 0.42, 1.6, 0.21, 0.09, WOOD),
+    box(0, 0.325, board - 0.42, 1.6, 0.23, 0.09, '#7c573b'),
+    ...[-0.52, -0.2, 0.2, 0.52].map((x): PropPart => ({ ...box(x, 0.25, board - 0.37, 0.13, 0.14, 0.012, '#2b1f17') })),
+    ...[-0.7, 0.7].map((x) => box(x, 0.28, board - 0.365, 0.1, 0.07, 0.03, '#3d4046')),
+    cyl(0.86, 0.3, board - 0.31, 0.11, 0.13, '#8a7a4d'),
+  ];
+}
+const kept = new WeakMap<OpenWorld, { key: string; at: Point | null }>();
+/** Beside the door of the place that has them, where everybody goes by. */
+export function stocksSpot(game: Game, open: OpenWorld): Point | null {
+  if (jailOf(game).small?.as !== 'stocks') return null;
+  const place = jailPlace(game)?.id;
+  const door = place ? open.doorOf(place) : null;
+  if (!door) return null;
+  const key = `${place}|${open.version}`;
+  let known = kept.get(open);
+  if (known?.key !== key) {
+    const own = open.buildingOf(place!);
+    const out = own && door.z < own.z ? -1 : 1;
+    const clear = (x: number, z: number) => [-0.8, 0, 0.8].every((o) => !open.blocked(x + o, z, 0.4)) && !open.houseAt(x, z, open.groundAt(x, z));
+    const at = [3.2, -3.2, 4.4, -4.4, 6, -6]
+      .flatMap((x) => [2.2, 3.4, 5].map((z) => ({ x: door.x + x, z: door.z + z * out })))
+      .find((p) => clear(p.x, p.z));
+    kept.set(open, (known = { key, at: at ?? null }));
+  }
+  return known.at;
+}
+
+// ---- what shows
+
+/** Scratches in fives, on the wall at the back. */
+function tally(n: number): PropPart[] {
+  return Array.from({ length: n }, (_, i): PropPart => {
+    const group = Math.floor(i / 5);
+    const [col, row] = [group % 6, Math.floor(group / 6)];
+    const [x, y] = [(col - 2.5) * 0.34, 1.5 - row * 0.28];
+    if (i % 5 < 4) return box(x + ((i % 5) - 1.5) * 0.055, y + ((i * 7) % 3) * 0.01, 0, 0.018, 0.2, 0.01, '#4a4540');
+    // The fifth goes across the other four.
+    return box(x, y + 0.09, 0.004, 0.26, 0.02, 0.01, '#4a4540');
+  });
+}
+const plate = (): PropPart[] => [
+  box(0, 0, 0, 0.4, 0.02, 0.28, '#8b98a8'),
+  cyl(-0.05, 0.02, 0, 0.22, 0.02, '#f1ede4'),
+  cyl(-0.05, 0.04, 0, 0.15, 0.03, '#c98f4e', 0.8),
+  cyl(0.13, 0.02, 0.02, 0.07, 0.09, '#dfe6ec'),
+];
+export const heldLook = (game: Game): string => {
+  const h = heldOf(game.world, game.player.id);
+  return h ? `${h.as}|${h.since}|${h.marks}|${h.plate ? 1 : 0}` : '';
+};
+/** Your scratches and your plate, and the stocks, which always stand there. */
+export function heldThings(game: Game, open: OpenWorld, plan: ScenePlan | null, outside: boolean, me: Point): LooseThing[] {
+  const out: LooseThing[] = [];
+  const put = (id: string, label: string, at: Point & { y: number }, parts: PropPart[], size: [number, number, number], yawRad = 0) =>
+    out.push({ key: `${id}:${parts.length}:${at.x.toFixed(2)}:${at.z.toFixed(2)}`, kind: 'fixture', id, label, ...at, yawRad, w: size[0], d: size[1], h: size[2], parts }); // prettier-ignore
+  const stocks = outside ? stocksSpot(game, open) : null;
+  if (stocks && Math.hypot(stocks.x - me.x, stocks.z - me.z) < 70)
+    put('stocks', 'The stocks', { ...stocks, y: open.groundAt(stocks.x, stocks.z) }, stocksParts(), [1.9, 0.9, 0.9]);
+  const h = heldOf(game.world, game.player.id);
+  const cell = h && cellFor(game, game.player.id, open, plan, outside);
+  if (!h || !cell) return out;
+  const y = cell.floorY ?? 0;
+  const way = cell.out;
+  const yaw = Math.atan2(way.x, way.z);
+  if (h.marks) {
+    const back = { x: way.x ? (way.x > 0 ? cell.minX : cell.maxX) : cell.wall.x, z: way.z ? (way.z > 0 ? cell.minZ : cell.maxZ) : cell.wall.z };
+    // Bare wall, just clear of it: its own, or that of the room.
+    const off = cell.floorY === undefined ? -0.03 : 0.08;
+    put('marks', `${h.marks} scratches`, { x: back.x + way.x * off, z: back.z + way.z * off, y }, tally(h.marks), [1.5, 0.05, 1.8], yaw);
+  }
+  if (h.plate) put('plate', h.plate, { x: cell.gate.x - way.x * 0.36, z: cell.gate.z - way.z * 0.36, y }, plate(), [0.4, 0.28, 0.12], yaw);
+  return out;
+}
+
+// ---- what is within reach
+
+export interface HeldThing extends Point {
+  id: string;
+  label: string;
+  verb: string;
+  detail?: string;
+  blocked: string | null;
+  target: string;
+}
+export function heldReach(game: Game, cell: Cell | null, me: Point, reach: number): HeldThing[] {
+  const h = heldOf(game.world, game.player.id);
+  if (!h || h.as === 'stay') return [];
+  const can = game.options(game.player.id).filter((o) => o.actionId.startsWith('jail.'));
+  const at = cell ?? { gate: me, bunk: me, basin: me, wall: me };
+  const spots: [string, string, string, Point, string?][] =
+    h.as === 'stocks'
+      ? [
+          ['jail.eat', h.plate ?? '', 'Eat', me],
+          ['jail.crowd', 'People going by', 'Say something', me],
+          ['jail.window', 'What there is to see', 'Look about', me],
+        ]
+      : [
+          ['jail.eat', h.plate ?? '', 'Eat', at.gate],
+          ['jail.sleep', cell ? 'The bunk' : 'The bed', 'Sleep', at.bunk, 'full'],
+          ['jail.mark', 'The wall', 'Scratch a line', at.wall],
+          ['jail.window', 'The window', 'Look out', at.wall],
+          ['jail.wash', 'Water', 'Wash', at.basin ?? at.wall],
+          ['jail.train', 'Three steps each way', 'Keep moving', cell?.stand ?? me],
+          ['jail.keeper', 'The bars', 'Call over', at.gate],
+        ];
+  return spots.flatMap(([action, label, verb, p, variant], i) => {
+    const o = can.find((q) => q.actionId === action && (!variant || q.key.includes(`|${variant}|`))) ?? can.find((q) => q.actionId === action);
+    if (!o || Math.hypot(p.x - me.x, p.z - me.z) > reach) return [];
+    const detail =
+      action === 'jail.mark' && h.marks ? `${h.marks} ${h.marks === 1 ? 'line' : 'lines'} so far` : action === 'jail.keeper' ? o.label : undefined;
+    return [{ id: `held:${action}`, label, verb, x: p.x + i * 0.001, z: p.z, blocked: o.enabled ? null : (o.reason ?? 'Not now.'), target: o.key, ...(detail ? { detail } : {}) }]; // prettier-ignore
+  });
+}
+
+/** What the strip along the bottom says, and the ways to let the time pass. */
+export interface HeldNow {
+  title: string;
+  left: string;
+  waits: { key: string; label: string }[];
+  /** Behind bars or in the stocks, rather than kept at home. */
+  shut: boolean;
+}
+export function heldNow(game: Game): HeldNow | null {
+  const h = heldOf(game.world, game.player.id);
+  if (!h) return null;
+  const min = Math.max(0, h.until - game.world.time);
+  const [days, hours] = [Math.floor(min / 1440), Math.floor((min % 1440) / 60)];
+  const n = (x: number, word: string) => `${x} ${word}${x === 1 ? '' : 's'}`;
+  const left = days
+    ? `${n(days, 'day')}${hours ? ` ${n(hours, 'hour')}` : ''}`
+    : hours
+      ? n(hours, 'hour')
+      : n(Math.max(1, Math.round(min)), 'minute');
+  const by = [jailOf(game).long, jailOf(game).small].find((s) => s?.as === h.as && (!h.room || s.room === h.room));
+  const title = h.as === 'stay' ? 'You have to stay in' : `You are in ${by?.holds ?? 'a cell'}`;
+  const waits = game
+    .options(game.player.id)
+    .filter((o) => o.actionId === 'jail.wait' && o.enabled)
+    .map((o) => ({ key: o.key, label: o.label.replace(/^Let the time pass:? ?/, '') || o.label }));
+  return { title, left: `${left} to go`, waits, shut: h.as !== 'stay' };
+}

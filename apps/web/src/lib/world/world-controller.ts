@@ -98,6 +98,7 @@ import {
   suitOf,
   TANK,
   TETHER_M,
+  heldOf,
   whyNoWayOut,
   wetnessOf,
   worldPositionOf,
@@ -114,6 +115,8 @@ import type { Game, Place, RoomDef, RoomSpotDef } from '@lifesim/engine';
 import { garmentSpace, roomDimensions, type GarmentSpace } from '../garment-space';
 import { planCarryPath, roomObstacles } from '../garment-route';
 import { buildRoomActivityStations, type ActivityStation } from './activity-stations';
+import { within, type Cell } from './cells';
+import { cellFor, cellsOf, heldLook, heldThings, stocksSpot } from './held-here';
 import { houseEntrySpot, type HouseRoomZone } from './house-furnish';
 import { bookOf } from './house-scene';
 import { CHUNK_METRES, OpenWorld, type OutdoorDoor } from './open-world';
@@ -1992,6 +1995,7 @@ export class WorldController {
       this.coming.size,
       this.outside.shoving.version,
       Math.floor(this.game.world.time / 30),
+      heldLook(this.game),
       this.around(),
       ...this.tileNow(),
     ];
@@ -2028,6 +2032,7 @@ export class WorldController {
           ...adrift,
           ...thingsOnGround(this.game, open, this.zone, modRoom, modSurfaces),
           ...this.hatchOutside(),
+          ...heldThings(this.game, open, this.zone.plan, this.outside.active, this.player),
         ],
       };
       const boxOf = (v: LooseThing) => {
@@ -2072,11 +2077,13 @@ export class WorldController {
     const seconds = typeof document !== 'undefined' && reducedMotionNow() ? 0 : performance.now() / 1000;
     const transitVehicles = this.getTransitVehicles(this.transitSeconds);
     this.transitVehiclesNow = transitVehicles;
+    // Under a roof you see your room: smoke from the house in front would drift across it.
+    const overhead = this.outside.open.houseAt(this.player.x, this.player.z, this.player.y) ? [] : [chimneyMovers];
     return [
       ...streetMovers(this.game, this.outside.open, this.player.x, this.player.z),
       ...this.outside.shoving.movers(),
       ...transitMoversFromVehicles(transitVehicles.filter((v) => v.id !== transitId)),
-      ...[stationMovers, chimneyMovers, launchMovers, hazardMovers, industryMovers, workshopMovers, waterMovers, sanitationMovers].flatMap((moving) =>
+      ...[stationMovers, ...overhead, launchMovers, hazardMovers, industryMovers, workshopMovers, waterMovers, sanitationMovers].flatMap((moving) =>
         moving(this.game.world, this.outside.open, this.player.x, this.player.z, seconds),
       ),
       // The one we are on ourselves is drawn with us.
@@ -3904,6 +3911,8 @@ export class WorldController {
   /** Switch to a connected room and sync `Game` state via `enterRoom`. */
   enterRoomById(roomId: string, spotId?: string): boolean {
     const placeId = this.game.player.location;
+    const h = heldOf(this.game.world, this.game.player.id);
+    if (h?.room && h.place === placeId && h.room !== roomId) return false;
     if (this.outside.active && !spotId && this.walkIntoBuildingRoom(placeId, roomId)) return true;
     // Fallback for off-map / underground / space-station interiors without a street building.
     this.outside.active = false;
@@ -3973,7 +3982,97 @@ export class WorldController {
     }
   }
 
+  /** Where they are held, as far as the walls of it go, and the last spot they stood on in there. */
+  private pen: { key: string; at: { x: number; z: number } } | null = null;
+  /** Somebody who is held is where they are held, and stays there however they walk. */
+  private keepIn(): void {
+    const { outside, player, game } = this;
+    const h = heldOf(game.world, game.player.id);
+    if (!h || h.place !== game.player.location || game.player.id !== player.id) {
+      if (!h) this.letOut();
+      return void (this.pen = null);
+    }
+    const { open } = outside;
+    const key = `${h.place}|${h.room ?? ''}|${h.since}`;
+    const fresh = this.pen?.key !== key;
+    const hold = (at: { x: number; z: number }) => {
+      Object.assign(player, { x: at.x, z: at.z, vx: 0, vz: 0 });
+      if (outside.active) Object.assign(outside, { x: at.x, z: at.z, ride: null, flying: false });
+    };
+    if (h.as === 'stocks') {
+      // Sat in them, in front of everybody.
+      const at = stocksSpot(game, open) ?? this.pen?.at ?? open.doorOf(h.place);
+      if (!at) return;
+      if (fresh || !outside.active) {
+        Object.assign(outside, { active: true, placeId: h.place, x: at.x, z: at.z - 0.36, yawRad: 0, ride: null, up: 0, flying: false });
+        this.syncFromGame(true);
+        this.height.place(open.groundAt(at.x, at.z));
+        this.showHeight();
+        this.pen = { key, at: { x: at.x, z: at.z } };
+      }
+      this.walkWaypoints = [];
+      hold({ x: at.x, z: at.z - 0.36 });
+      Object.assign(player, { yawRad: 0, posture: 'sit' as const, locomotion: 'idle' as const });
+      return;
+    }
+    const cell = () => cellFor(game, player.id, open, this.zone.plan, outside.active);
+    const inThere = () => {
+      if (!outside.active && h.room && this.zone.room.id !== h.room) return false;
+      const c = cell();
+      if (c) return within(c, player, 0.02);
+      if (!outside.active) return true;
+      const at = open.houseAt(player.x, player.z, player.y);
+      return at?.placeId === h.place && (!h.room || at.roomId === h.room);
+    };
+    if (fresh) {
+      // Taken there, or a save opened while they were.
+      if (!inThere()) {
+        const walkable = open
+          .buildingOf(h.place)
+          ?.lod?.interiorBuilder?.()
+          .rooms.some((r) => !h.room || r.roomId === h.room);
+        if (!(walkable && this.walkIntoBuildingRoom(h.place, h.room))) this.goInside(h.room);
+        const c = cell();
+        if (c) {
+          hold(c.stand);
+          Object.assign(player, { yawRad: Math.atan2(c.out.x, c.out.z), posture: 'stand' as const });
+        }
+      }
+      this.pen = { key, at: { x: player.x, z: player.z } };
+    } else if (inThere()) this.pen!.at = { x: player.x, z: player.z };
+    else if (!outside.active && h.room && this.zone.room.id !== h.room) this.pen = null;
+    else {
+      this.walkWaypoints = [];
+      hold(this.pen!.at);
+    }
+  }
+  private lookedForBars = false;
+  /** The gate is behind them: out at the door, whether they were in there a moment ago or when this was saved. */
+  private letOut(): void {
+    const { outside, player, game } = this;
+    if (!this.pen && this.lookedForBars) return;
+    this.lookedForBars = true;
+    const place = game.player.location;
+    const cells = outside.active ? cellsOf(outside.open, place) : this.zone.plan?.cell ? [this.zone.plan.cell] : [];
+    if (player.posture === 'sit' && this.pen) player.posture = 'stand';
+    if (cells.some((c) => within(c, player)) && !this.stepOutside()) this.goInside();
+  }
+  /** The cell they are locked up in, when that is what holds them. */
+  getCell(): Cell | null {
+    return cellFor(this.game, this.player.id, this.outside.open, this.zone.plan, this.outside.active);
+  }
+
   step(dtSeconds: number, given: WorldMoveInput, onPortal?: (portal: WorldPortal) => void): { moved: boolean; portalTriggered: WorldPortal | null } {
+    this.keepIn();
+    const done = this.stepOnce(dtSeconds, given, onPortal);
+    this.keepIn();
+    return done;
+  }
+  private stepOnce(
+    dtSeconds: number,
+    given: WorldMoveInput,
+    onPortal?: (portal: WorldPortal) => void,
+  ): { moved: boolean; portalTriggered: WorldPortal | null } {
     const drone = this.getDrone();
     this.droneSeconds += dtSeconds;
     if (!drone) {

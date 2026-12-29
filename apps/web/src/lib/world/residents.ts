@@ -12,7 +12,11 @@ import {
   STREET,
   toolOf,
   townLifeOf,
+  heldAt,
+  heldOf,
+  jailer,
 } from '@lifesim/bundled';
+import { besideCells, cellsOf, watchOver } from './held-here';
 import type { Character, Game } from '@lifesim/engine';
 import type { OpenWorld } from './open-world';
 import { DRAWS } from './drawn-walls';
@@ -157,8 +161,22 @@ export class Residents {
     };
     // On stairs, all the way up or down them.
     const beyond = (p: Point & Partial<Pick<WorldPortal, 'away'>>): Point => p.away ?? p;
+    // Whoever has the keys is where somebody is locked up.
+    const cell = zone.plan?.cell;
+    const minds = cell && heldAt(world, placeId).some((id) => heldOf(world, id)?.room === zone.room.id) ? jailer(this.game)?.id : undefined;
     for (const c of this.others()) {
       if (c.location !== placeId) continue;
+      if (cell && c.id === minds) {
+        const goal = { ...cell.before, yaw: Math.atan2(cell.stand.x - cell.before.x, cell.stand.z - cell.before.z), posture: 'stand' as const };
+        here.add(c.id);
+        taken.push(goal);
+        this.rooms.set(c.id, zone.room.id);
+        const r = this.people.get(c.id);
+        if (r?.goalKey === 'keys' && !r.leaving) continue;
+        const actor = { ...(r?.actor ?? this.actorFor(c, zone.room.id, goal)), motion: 'idle', doing: 'minding the cells' };
+        this.people.set(c.id, { actor, goal, goalKey: 'keys', way: r ? path(r.actor, goal) : [], leaving: false });
+        continue;
+      }
       const doing = residentDoing(this.game, c.id);
       const was = this.rooms.get(c.id);
       if (doing) this.rooms.set(c.id, doing.room.id);
@@ -237,6 +255,7 @@ export class Residents {
     const anchor = openAir ?? (hasFire ? open.doorOf(placeId) : null);
     const gSpot = gatheringHere && anchor ? open.gatheringsNear(anchor.x, anchor.z, 28)[0] : undefined;
     const cerSpot = anchor ? open.ceremoniesNear(anchor.x, anchor.z, 28)[0] : undefined;
+    const keeper = jailer(this.game)?.id;
     const benches: Point[] = [];
     if (anchor && !hasFire)
       for (const o of open.near(anchor.x, anchor.z, 20).flatMap((c) => c.objects))
@@ -255,6 +274,7 @@ export class Residents {
         !hasFire &&
         !isLost(c) &&
         (staffMeta.shift === 'evening' ? tod >= 960 && tod < 1380 : tod >= 480 && tod < 1020);
+      const keys = keeper === c.id ? watchOver(this.game, open, c.location) : null;
       let at: (Point & { y?: number; yaw: number }) | null = null;
       let motion = 'idle';
       let doing = 'on the way somewhere';
@@ -264,6 +284,12 @@ export class Residents {
         at = { x: paused.x, z: paused.z, yaw: Math.atan2(me.x - paused.x, me.z - paused.z) };
         motion = 'talking';
         doing = 'stopping for a word';
+      } else if (keys) {
+        // In front of whoever is locked up.
+        const { before, stand, floorY } = keys.at;
+        at = { ...before, y: floorY, yaw: Math.atan2(stand.x - before.x, stand.z - before.z) };
+        doing = 'minding the cells';
+        gatheredAtSpot = true;
       } else if (drawing) {
         at = drawing;
         motion = DRAWS[toolOf(this.game, drawing.d.tool)?.look ?? 'chalk'];
@@ -295,7 +321,7 @@ export class Residents {
         motion = 'talking';
         doing = `celebrating ${cerSpot.label}`;
         gatheredAtSpot = true;
-      } else if (calmDaytime && !hasFire && !isLost(c) && (typeof c.flags.job === 'string' || typeof c.flags.role === 'string')) {
+      } else if (calmDaytime && !hasFire && !isLost(c) && keeper !== c.id && (typeof c.flags.job === 'string' || typeof c.flags.role === 'string')) {
         // Assign shift workers, guards/constables, and farmhands to nearby modular work buildings during daytime.
         const h = hashText(c.id);
         const roleTag = `${typeof c.flags.job === 'string' ? c.flags.job : ''} ${String(c.flags.role ?? '')}`.toLowerCase();
@@ -332,7 +358,7 @@ export class Residents {
             const rm = rms[h % rms.length]!;
             const ox = (((h >>> 3) % 5) - 2) * 0.65;
             const oz = (((h >>> 6) % 5) - 2) * 0.65;
-            const pt = open.nearestFree((rm.minX + rm.maxX) / 2 + ox, (rm.minZ + rm.maxZ) / 2 + oz, 0.35);
+            const pt = besideCells(cellsOf(open, c.location), open.nearestFree((rm.minX + rm.maxX) / 2 + ox, (rm.minZ + rm.maxZ) / 2 + oz, 0.35));
             at = { ...pt, y: rm.floorY, yaw: ((h % 8) * Math.PI) / 4 };
             posture = 'stand';
             motion = (['idle', 'talking', 'stretching'] as const)[h % 3]!;

@@ -4099,20 +4099,35 @@ export class OpenWorld implements ChunkStreamer {
       nonParkDoors.find((d) => this.world.places[d.placeId]?.public) ??
       nonParkDoors[0];
     if (!door) return c;
+    const era = civic?.eraStyle ?? inferCivicEraStyle(this.world, c.district);
+    const theme = JUSTICE_THEMES[era];
+    const id = `${c.key}:justice:${c.district}`;
+    // One court is enough, and the one people can really be taken to is the one.
+    const real = c.doors.find((d) => this.world.places[d.placeId]?.kind === 'courthouse');
+    if (real) {
+      const spot: JusticeSpot = {
+        id,
+        era,
+        label: theme.courtName,
+        district: c.district,
+        placeId: real.placeId,
+        x: real.x,
+        y: c.land?.patch.at(real.x, real.z) ?? 0,
+        z: real.z,
+      };
+      return { ...c, justiceSpots: [...(c.justiceSpots ?? []), spot] };
+    }
     const lot = this.roomFor(c, c.solids, c.objects, door, 'court', 1);
     if (!lot) return c;
     const jx = lot.x;
     const jz = lot.z;
     const jy = c.land?.patch.at(jx, jz) ?? 0;
-    const era = civic?.eraStyle ?? inferCivicEraStyle(this.world, c.district);
-    const theme = JUSTICE_THEMES[era];
     // Era notice pillar & scales placed right beside the courthouse front steps
     const pillarParts: PropPart[] = [
       box(-lot.w * 0.4, 0, lot.d / 2 + 0.7, 0.56, 2.2, 0.56, theme.primary),
       box(-lot.w * 0.4, 2.2, lot.d / 2 + 0.7, 0.72, 0.2, 0.72, theme.trim),
       box(-lot.w * 0.4, 1.3, lot.d / 2 + 1, 0.36, 0.5, 0.04, '#fef3c7'),
     ];
-    const id = `${c.key}:justice:${c.district}`;
     const built = this.buildWorkBuilding(c, id, jx, jz, jy, 'courthouse', 'courthouse', theme.courtName, lot.w, lot.d, lot.storeys, pillarParts);
     const spot: JusticeSpot = { id, era, label: theme.courtName, district: c.district, placeId: door.placeId, x: built.doorX, y: jy, z: built.doorZ };
     return {

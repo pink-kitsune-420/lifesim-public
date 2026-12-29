@@ -70,6 +70,7 @@ import {
 } from '@lifesim/bundled';
 import { AnglingState } from './angling.svelte';
 import { WallState } from './wall-drawing.svelte';
+import { heldNow, type HeldNow } from './held-here';
 import { CLIMB, galeTrees, treeCare } from './cut-trees';
 import { BUILD_HAND, cargoCare, DRAW, houseCare, landAhead, workMotion } from './house-site';
 import { HouseBuildState } from './house-build.svelte';
@@ -233,6 +234,10 @@ export class StreetState {
 
   /** Something to decide right now: squared up to someone, a fight in front of you, the law. */
   tense = $state.raw<Tense | null>(null);
+  /** What holds you, and how long still. */
+  held = $state.raw<HeldNow | null>(null);
+  /** How tall its strip is, with what is in reach under it. */
+  heldHeight = $state(0);
   /** How tall its panel is on the screen, in pixels. */
   tenseHeight = $state(90);
   private tenseFor = -1;
@@ -716,6 +721,7 @@ export class StreetState {
     else if (i.kind === 'adrift') void this.atHull(i);
     else if (i.kind === 'shove') this.atWheels(i);
     else if (i.kind === 'way') this.usePortal(i.portal!, true);
+    else if (i.kind === 'held') void this.decide(i.target!);
     else if (i.kind === 'vehicle') {
       const thing = this.ctrl?.getLooseThings().find((t) => t.kind === 'vehicle' && t.id === i.target);
       if (thing && i.spec) this.ride({ spec: i.spec, thing, ...(i.spec.animal ? {} : { uid: thing.id }), reason: null });
@@ -1154,6 +1160,8 @@ export class StreetState {
       const was = this.tense;
       const now = tenseHere(game);
       if (JSON.stringify(was) !== JSON.stringify(now)) this.tense = now;
+      const held = heldNow(game);
+      if (JSON.stringify(this.held) !== JSON.stringify(held)) this.held = held;
       // So could being near somebody who bites. Once an hour is enough.
       if (inDanger(game, game.player.id) && !(Math.abs(game.world.time - this.keptAt) < 60)) {
         this.keptAt = game.world.time;
@@ -1182,7 +1190,7 @@ export class StreetState {
 
   /** How much of the bottom of the screen is taken up by a fight, or by the moment before one. */
   get covers(): number {
-    return this.fight.view ? this.fight.height : this.tense ? this.tenseHeight : 0;
+    return this.fight.view ? this.fight.height : this.tense ? this.tenseHeight : this.held ? this.heldHeight + 52 : 0;
   }
 
   /** Begin to square up to someone: it only counts if it is held. */

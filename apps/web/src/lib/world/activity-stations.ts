@@ -113,6 +113,8 @@ export function buildRoomActivityStations(place: Place, room: RoomDef, zone: Int
     stations.push({ ...partial, roomId: room.id, x: safe.x, z: safe.z });
   };
 
+  // Nobody sits down among the cells for the fun of it.
+  if (kind === 'dungeon') return stations;
   if (kind === 'cellar' || kind === 'crypt' || kind === 'dungeon' || kind === 'loft') {
     add({
       id: `${room.id}:rest`,

@@ -85,7 +85,9 @@ import {
   sanitationToken,
   TREATMENT_STAGES,
   unsureOf,
+  heldOf,
 } from '@lifesim/bundled';
+import { heldReach } from './held-here';
 import { canShift } from './shove';
 import { formatMoney, type Game, type Place, owns } from '@lifesim/engine';
 import { reachTo } from './surfaces';
@@ -117,6 +119,7 @@ export interface Interactable {
   kind:
     | 'door'
     | 'way'
+    | 'held'
     | 'hatch'
     | 'station'
     | 'person'
@@ -778,6 +781,12 @@ export function interactablesNear(game: Game, ctrl: WorldController, everything 
   }
   const hatch = ctrl.getHatch();
   const me = ctrl.getPlayer();
+  const held = heldOf(game.world, game.player.id);
+  if (held && held.as !== 'stay' && held.place === game.player.location) {
+    // What is in there, and whoever stands at the bars.
+    const things = heldReach(game, ctrl.getCell(), me, everything ? Infinity : 0.95).map((t) => ({ ...t, kind: 'held' as const }));
+    return [...things, ...nearby(game, ctrl, everything).filter((i) => i.kind === 'person')];
+  }
   const list = nearby(game, ctrl, everything);
   if (!hatch || ctrl.getRide() || (!everything && Math.hypot(hatch.x - me.x, hatch.z - me.z) > 1.7)) return list;
   const [label, verb] = ctrl.isOutside ? [hatch.room.name, 'Climb down'] : ['Hatch to the roof', 'Climb up'];
@@ -1798,6 +1807,7 @@ function nearby(game: Game, ctrl: WorldController, everything: boolean): Interac
   // do come before things to pick up.
   const order = {
     station: 0,
+    held: 0,
     shove: 5,
     water: 4,
     sunken: 0,

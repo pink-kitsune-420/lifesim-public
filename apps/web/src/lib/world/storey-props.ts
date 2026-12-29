@@ -1,3 +1,4 @@
+import type { PropEra } from './era-props';
 import { ball, box, cyl, shade, type PropKind, type PropPart } from './prop-parts';
 
 // What stands in cellars, crypts, cells and tower rooms.
@@ -8,14 +9,105 @@ const OAK_DARK = '#46301f';
 const STONE = '#9b958b';
 const FLAME = '#ffd27a';
 
-const KINDS = ['lantern', 'cell-bars', 'chest', 'tomb', 'bell-ropes', 'arrow-slit', 'kegs', 'straw-bed', 'ladder', 'stairs'] as const;
+const KINDS = [
+  'lantern',
+  'cell-bars',
+  'cell-gate',
+  'cell-back',
+  'bunk',
+  'cell-basin',
+  'chest',
+  'tomb',
+  'bell-ropes',
+  'arrow-slit',
+  'kegs',
+  'straw-bed',
+  'ladder',
+  'stairs',
+] as const;
 export type StoreyKind = (typeof KINDS)[number];
 const known = new Set<string>(KINDS);
 export const isStoreyProp = (kind: PropKind): kind is StoreyKind => known.has(kind);
 
-export function buildStoreyProp(kind: StoreyKind, w: number, d: number): PropPart[] {
+const BARS: Record<PropEra, { bar: string; frame: string; lock: string; glow?: true }> = {
+  primitive: { bar: '#7a5a3c', frame: '#5d4129', lock: '#46301f' },
+  medieval: { bar: '#4b4f56', frame: IRON, lock: '#8a7a4d' },
+  industrial: { bar: '#3f4650', frame: '#2b3038', lock: '#c9a227' },
+  modern: { bar: '#7d8ba0', frame: '#56657c', lock: '#cbd5e1' },
+  arcane: { bar: '#6d5f94', frame: '#3b3358', lock: '#c4b5fd', glow: true },
+  scifi: { bar: '#7fe3f5', frame: '#a9b7c6', lock: '#f59e0b', glow: true },
+};
+/** Upright bars between two rails, or rods of light where they have those. */
+function bars(w: number, era: PropEra, gate: boolean): PropPart[] {
+  const c = BARS[era];
+  const light = era === 'scifi';
+  const n = Math.max(3, Math.round(w / (light ? 0.24 : 0.155)));
+  const [low, high] = [0.05, 2.2];
+  return [
+    ...[0, 1.12, high].map((y) => box(0, y, 0, w, 0.065, 0.07, c.frame)),
+    ...(gate ? [-1, 1].map((s) => box(s * (w / 2 - 0.035), low, 0, 0.07, high - low, 0.08, shade(c.frame, 0.1))) : []),
+    ...Array.from({ length: n - 1 }, (_, i): PropPart => {
+      const rod = cyl(((i + 1) / n - 0.5) * w, low, 0, light ? 0.028 : 0.036, high - low, c.bar);
+      return light ? { ...rod, glow: true } : rod;
+    }),
+    ...(gate
+      ? [
+          box(-w / 2 + 0.13, 0.96, 0, 0.17, 0.26, 0.12, shade(c.frame, -0.12)),
+          { ...box(-w / 2 + 0.13, 1.05, 0.05, 0.07, 0.09, 0.06, c.lock), ...(c.glow ? { glow: true } : {}) },
+          // The hatch a plate goes through
+          box(w * 0.12, 0.98, 0.03, w * 0.42, 0.035, 0.16, shade(c.frame, 0.18)),
+        ]
+      : []),
+  ];
+}
+/** Against its long side: the head at the back. */
+function bunk(w: number, d: number, era: PropEra): PropPart[] {
+  const plain = era === 'primitive' || era === 'medieval';
+  const [frame, sheet, cover] = plain
+    ? [OAK, '#cdb47a', '#7b6a55']
+    : era === 'scifi'
+      ? ['#8b9aab', '#e2e8f0', '#38618c']
+      : era === 'arcane'
+        ? ['#4a4066', '#ddd6f3', '#6b5b95']
+        : era === 'industrial'
+          ? ['#2f343c', '#d9d3c3', '#6b5a4a']
+          : ['#6b7a8f', '#e5e7eb', '#475c7a'];
+  return [
+    box(0, 0.3, 0, w, 0.09, d, frame),
+    ...[-1, 1].flatMap((z) => [-1, 1].map((x) => box(x * (w / 2 - 0.05), 0, z * (d / 2 - 0.05), 0.07, 0.3, 0.07, shade(frame, -0.15)))),
+    box(0, 0.39, 0, w - 0.06, 0.12, d - 0.06, sheet),
+    box(0, 0.5, d * 0.16, w - 0.02, 0.05, d * 0.62, cover),
+    box(0, 0.54, d * 0.16 - d * 0.29, w - 0.02, 0.03, 0.16, shade(cover, 0.25)),
+    box(0, 0.5, -d / 2 + 0.24, w * 0.68, 0.1, 0.3, shade(sheet, 0.12)),
+  ];
+}
+function basin(w: number, d: number, era: PropEra): PropPart[] {
+  if (era === 'primitive' || era === 'medieval' || era === 'industrial')
+    return [
+      // A stool with a bowl of water on it
+      ...[-1, 1].map((x) => box(x * (w / 2 - 0.06), 0, 0, 0.06, 0.5, d * 0.7, OAK_DARK)),
+      box(0, 0.5, 0, w, 0.05, d, OAK),
+      cyl(0, 0.55, 0, d * 0.95, 0.12, era === 'industrial' ? '#dfe3e6' : '#8a6f55', 1.15),
+      cyl(0, 0.66, 0, d * 0.88, 0.015, '#7fa8bd'),
+    ];
+  const steel = era === 'arcane' ? '#8f86ad' : '#b4bfcc';
+  return [
+    box(0, 0.3, -d * 0.2, w * 0.42, 0.42, d * 0.5, shade(steel, -0.18)),
+    box(0, 0.72, 0, w, 0.13, d, steel),
+    box(0, 0.845, 0.02, w * 0.72, 0.012, d * 0.62, '#6f93a8'),
+    box(0, 0.85, -d * 0.36, 0.05, 0.16, 0.05, shade(steel, 0.15)),
+    box(0, 0.98, -d * 0.22, 0.04, 0.035, d * 0.3, shade(steel, 0.15)),
+  ];
+}
+
+export function buildStoreyProp(kind: StoreyKind, w: number, d: number, era: PropEra = 'medieval'): PropPart[] {
   switch (kind) {
     case 'lantern':
+      if (era === 'modern' || era === 'scifi')
+        return [
+          box(0, 0.5, 0.03, 0.62, 0.09, 0.06, '#5b6675'),
+          { ...box(0, 0.515, 0.07, 0.54, 0.055, 0.03, era === 'scifi' ? '#bdf3ff' : '#fff6da'), glow: true },
+        ];
       return [
         box(0, 0.3, 0.02, 0.09, 0.2, 0.04, IRON),
         box(0, 0.42, 0.12, 0.04, 0.04, 0.22, IRON),
@@ -23,16 +115,17 @@ export function buildStoreyProp(kind: StoreyKind, w: number, d: number): PropPar
         { ...box(0, 0.07, 0.2, 0.13, 0.22, 0.13, FLAME), glow: true },
         cyl(0, 0.29, 0.2, 0.2, 0.1, IRON, 0.3),
       ];
-    case 'cell-bars': {
-      const n = Math.max(4, Math.round(w / 0.17));
-      // The gate stands open: nobody is kept here who isn't meant to be.
-      return [
-        box(0, 0, 0, w, 0.07, 0.09, IRON),
-        box(0, 1.2, 0, w, 0.06, 0.06, IRON),
-        box(0, 2.25, 0, w, 0.08, 0.09, IRON),
-        ...Array.from({ length: n + 1 }, (_, i) => cyl((i / n - 0.5) * (w - 0.05), 0.05, 0, 0.045, 2.24, shade(IRON, 0.1))),
-      ];
+    case 'cell-bars':
+    case 'cell-gate':
+      return bars(w, era, kind === 'cell-gate');
+    case 'cell-back': {
+      const wall = { primitive: '#a08a6c', medieval: STONE, industrial: '#d8d4c8', modern: '#d5d9dc', arcane: '#8c86a3', scifi: '#c9d3dc' }[era];
+      return [box(0, 0, 0, w, 2.2, d, wall), box(0, 0, d / 2, w, 0.75, 0.012, shade(wall, -0.16))];
     }
+    case 'bunk':
+      return bunk(w, d, era);
+    case 'cell-basin':
+      return basin(w, d, era);
     case 'chest':
       return [
         box(0, 0, 0, w, 0.34, d, OAK),

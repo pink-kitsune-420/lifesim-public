@@ -61,6 +61,7 @@ import {
   type PropKind,
   type PropPart,
 } from './prop-parts';
+import { cellsAmong, type Cell } from './cells';
 import { createRoomOccupancy, type RoomAABB2D } from './room-slot-solver';
 import { buildWornBuilding } from './ruined-buildings';
 import type { RoomTemplateKind } from './room-themes';
@@ -79,6 +80,8 @@ export interface ModularInteriorResult {
   workProps: (PlacedProp & { roomId: string })[];
   placedAABBs: { roomId: string; id: string; minX: number; maxX: number; minZ: number; maxZ: number }[];
   doorsByRoom: Map<string, { x: number; z: number }[]>;
+  /** What there is to lock somebody up in, in world metres. */
+  cells: (Cell & { roomId: string })[];
 }
 
 const WALL_T = 0.22;
@@ -2281,14 +2284,6 @@ function buildCustomWorkProp(shape: FurnSpec['shape'], w: number, d: number, bp:
       box(w * 0.32, 1.31, 0, 0.22, 0.08, 0.08, shade(wood, 0.15)),
     ];
   }
-  if (shape === 'cell-bars') {
-    const out: PropPart[] = [box(0, 0, 0, w, 0.12, 0.24, '#334155'), box(0, 2.1, 0, w, 0.12, 0.24, '#334155')];
-    const bars = Math.max(4, Math.floor(w / 0.26));
-    for (let i = 0; i < bars; i++) {
-      out.push(cyl(-w / 2 + ((i + 0.5) * w) / bars, 0.12, 0, 0.055, 1.98, '#475569'));
-    }
-    return out;
-  }
   if (shape === 'pump-unit') {
     if (era === 'primitive' || era === 'medieval') {
       return [
@@ -2596,7 +2591,6 @@ export function buildModularInterior(bp: BuildingBlueprint, worldX = 0, worldZ =
     'detergent-shelf',
     'machine-bench',
     'clock',
-    'cell-bars',
     'pump-unit',
     'bottle-shelf',
     'locker',
@@ -2814,7 +2808,8 @@ export function buildModularInterior(bp: BuildingBlueprint, worldX = 0, worldZ =
       });
     }
     const ways = [...occ.doorZones];
-    occ.doorZones.push(...shopfrontZones, ...stairZones);
+    // Nobody has a shop window in the room they lock people up in: a cell can stand in front of it.
+    occ.doorZones.push(...(rm.kind.toLowerCase() === 'dungeon' ? [] : shopfrontZones), ...stairZones);
     // Keep open-air courtyards & arena pitches unobstructed for free movement.
     if (rm.isCourtyard) continue;
     const layer: NonNullable<PropPart['houseLayer']> = { level: rm.storey, role: 'floor' };
@@ -2943,6 +2938,7 @@ export function buildModularInterior(bp: BuildingBlueprint, worldX = 0, worldZ =
       alone: bp.category === 'home' && bp.rooms.filter((x) => !x.isCourtyard).length === 1,
       electric: ['modern', 'scifi'].includes(propEraForKit(bp.kit)),
       hearth: ['primitive', 'medieval'].includes(propEraForKit(bp.kit)),
+      turned: bp.front === 'north',
     });
     // Somewhere to stand in the middle of a home: it is where one comes in and where people meet.
     if (['home', 'infill'].includes(bp.category) && ['living', 'hall', 'cottage', 'parlour', 'common'].includes(rk) && rw * rd > 24 && rd > 5)
@@ -2998,6 +2994,16 @@ export function buildModularInterior(bp: BuildingBlueprint, worldX = 0, worldZ =
     workProps,
     placedAABBs,
     doorsByRoom,
+    cells: bp.rooms.flatMap((rm) => {
+      const turn = flip ? -1 : 1;
+      const [xs, zs] = [(x: number) => worldX + turn * x, (z: number) => worldZ + turn * z];
+      const there = placedAABBs.flatMap((b) => {
+        if (b.roomId !== rm.id || !b.id.startsWith('cell-')) return [];
+        const [x0, x1, z0, z1] = [xs(b.minX), xs(b.maxX), zs(b.minZ), zs(b.maxZ)];
+        return [{ id: b.id, minX: Math.min(x0, x1), maxX: Math.max(x0, x1), minZ: Math.min(z0, z1), maxZ: Math.max(z0, z1) }];
+      });
+      return cellsAmong(there).map((c) => ({ ...c, roomId: rm.id }));
+    }),
   };
 }
 

@@ -208,6 +208,23 @@ export const myMod: ModDefinition = {
 | `api.patch` | Change another mod's definition (list it in `requires` or `loadAfter`) |
 | `api.setting` | Read one of your settings |
 
+### Jails and ways out
+
+`mods/jail` has a registry, `jails`, of how a world holds people (`JailDef` in `mods/jail/src/jails.ts`): where it is (`at` a place there is, or a `place` to put up), a `small` and a `long` sentence, who has the keys, the meals and the view. A sentence is served `as` a `cell`, the `stocks`, a `stay` at home or `work` owed. A world without its own gets the one for its age.
+
+```ts
+api.registry<JailDef>('jails').add({
+  id: 'my-mod.tower', heard: (game) => !!game.world.places['my-mod.square'],
+  place: { id: 'my-mod.tower', name: 'The round tower', kind: 'courthouse', viewpoint: 'interior', tags: ['jail'], rooms: [/* … */] },
+  long: { as: 'cell', room: 'cell-b', offer: 'The tower', holds: 'the round tower', taken: 'Up they take you.', over: 'Down you go.' },
+  meals: ['Porridge', 'Soup', 'Bread'], kept: 'a sack with a knot', view: ['Rooftops.'],
+});
+```
+
+A room of kind `dungeon` gets bars, a gate, a bunk and a basin in the style of the world, if there is room for them.
+
+Anything else that keeps people where they are goes in core-life's registry `ways-out`: `shut(game, who, place)` returns the reason they can't leave, or null, and `alone` says that nobody can just walk up to them.
+
 ### How people look
 
 A look has three parts that mix freely: the **art style** (how things are drawn), a **body type** (proportions) and a

@@ -5,6 +5,7 @@
   import DrawingHud from './DrawingHud.svelte';
   import FishingHud from './FishingHud.svelte';
   import HoldButton from './HoldButton.svelte';
+  import HeldPanel from './HeldPanel.svelte';
   import TensePanel from './TensePanel.svelte';
   import PutPicker from './PutPicker.svelte';
   import SpellBook from './SpellBook.svelte';
@@ -102,7 +103,7 @@
         {/if}
       {/if}
       {#if !street.riding && !street.flying && !street.swimming && !street.adrift && !street.drone && street.treeM === null}
-        {#if street.insideBuilding}
+        {#if street.insideBuilding && !street.held}
           <button type="button" onclick={() => street.goOutside()}>Go outside</button>
         {/if}
         <button type="button" disabled={!!street.air.jump} title={street.air.jump ?? 'Jump (Space)'} onclick={() => keys.tapJump()}>Jump</button>
@@ -142,7 +143,7 @@
       {:else if street.swimming}
         <button type="button" title="Hold to dive (C)" {...held(-1)}>Dive</button>
       {:else if !street.outside}
-        <button type="button" onclick={() => street.goOutside()}>Go outside</button>
+        {#if !street.held}<button type="button" onclick={() => street.goOutside()}>Go outside</button>{/if}
       {:else if street.riding}
         <span class="speed">
           {street.riding} · {street.speedKmh} km/h{street.space
@@ -217,8 +218,10 @@
   <FishingHud angling={street.angling} />
   {#if street.fight.view}<FightHud fight={street.fight} />{:else if street.build.active}<BuildHud {street} />{:else if street.tense}<TensePanel
       {street}
-    />{:else if street.magic}<SpellBook {street} />{:else if street.putting}<PutPicker {street} />{:else if street.caring}<AnimalCare {street} />{/if}
-  <div class="prompts" data-over-stage>
+    />{:else if street.magic}<SpellBook {street} />{:else if street.putting}<PutPicker {street} />{:else if street.caring}<AnimalCare
+      {street}
+    />{:else if street.held}<HeldPanel {street} />{/if}
+  <div class="prompts" class:wide={!!street.held} data-over-stage>
     {#if notice}<div class="notice" role="status">{notice}</div>{/if}
     {#each street.build.active || street.wall.at || street.putting || street.caring || street.magic || street.fight.view || street.tense || street.angling.view ? [] : prompts as thing (thing.id)}
       <div class="prompt" data-testid={thing.kind === 'door' || thing.kind === 'station' ? `world-${thing.kind}-prompt` : 'world-prompt'}>
@@ -266,6 +269,9 @@
     align-items: center;
     gap: 0.4rem;
     max-width: min(100%, 44rem);
+  }
+  .prompts.wide {
+    max-width: min(100%, 70rem);
   }
   .prompt {
     display: flex;

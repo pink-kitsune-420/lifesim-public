@@ -3,6 +3,7 @@
 // first that fits is taken; a large room gets more of them instead of the same few in its corners.
 
 import type { ActivityStation } from './activity-stations';
+import { CELL_D, cellPieces } from './cells';
 import type { PropKind } from './prop-parts';
 import { floodFromDoors, insideBounds, makeAABB, overlaps2D, type RoomAABB2D, type RoomOccupancy, type RoomWallSide } from './room-slot-solver';
 
@@ -11,7 +12,6 @@ export type FurnShape =
   | 'pallet-rack'
   | 'machine-bench'
   | 'court-bench'
-  | 'cell-bars'
   | 'pump-unit'
   | 'detergent-shelf'
   | 'folding-table'
@@ -54,6 +54,8 @@ export interface SetPiece {
   z: number;
   turns?: 0 | 1 | 2 | 3;
   station?: FurnStation;
+  /** Locked away, where nobody has to get to it. */
+  inside?: true;
 }
 export interface FurnitureSet {
   id: string;
@@ -92,6 +94,8 @@ export interface RoomNeeds {
   electric: boolean;
   /** What is looked at is a fire with a chimney, which stands at the back. */
   hearth: boolean;
+  /** The building stands the other way round: its front is furthest from you. */
+  turned?: boolean;
 }
 
 const piece = (id: string, shape: FurnShape, w: number, d: number, x = 0, z = 0, turns: SetPiece['turns'] = 0, station?: FurnStation): SetPiece => ({
@@ -330,7 +334,7 @@ const soft = new Set<FurnShape>(['chair', 'stool', 'mat', 'ring']);
 /** Lies on the floor and is stepped on. */
 export const flat = (shape: FurnShape) => shape === 'mat' || shape === 'ring';
 /** Nobody has to get right up to these. */
-const idle = new Set<FurnShape>(['cell-bars', 'plant', 'floor-lamp', 'crates']);
+const idle = new Set<FurnShape>(['cell-bars', 'cell-gate', 'plant', 'floor-lamp', 'crates']);
 const lone = new Set<FurnShape>([
   'plant',
   'floor-lamp',
@@ -491,26 +495,22 @@ export function wishesFor(r: RoomNeeds): Wish[] | null {
       area > 200 ? rows('pew', 4.6, 14, 1.8) : area > 90 ? rows('pew', 3.2, 10) : rows('pew', 1.9, 6, 1.1),
       [single('records', 'bookcase', 1.4, 0.42, SIDES, { corner: true, front: 0.5, upTo: many(80, 3) })],
     ];
-  if (category === 'courthouse' && (k === 'cellar' || r.tags.includes('cells')))
+  if (r.kind === 'dungeon' || (category === 'courthouse' && (k === 'cellar' || r.tags.includes('cells'))))
     return [
       [
-        // Barred at the front and the sides, with the way in left open.
-        {
-          id: 'cell',
-          w: 3.3,
-          d: 2.7,
-          at: ['right', 'back', 'left'],
-          corner: true,
-          front: 0.8,
-          upTo: many(16, 3),
-          pieces: [
-            piece('cell-bed', 'bed', 0.9, 1.95, -1.02, -0.33),
-            piece('cell-toilet', 'toilet', 0.52, 0.62, 1.1, -0.97, 0, TOILET),
-            piece('cell-1', 'cell-bars', 1.75, 0.24, -0.72, 1.2),
-            piece('cell-side-w', 'cell-bars', 2.35, 0.12, -1.58, -0.15, 1),
-            piece('cell-side-e', 'cell-bars', 2.35, 0.12, 1.58, -0.15, 1),
-          ],
-        },
+        // Side by side along the wall furthest from you, so that whoever is in there is seen through the bars.
+        ...([[r.turned ? 'front' : 'back'], BACK] satisfies (readonly RoomWallSide[])[]).flatMap((at, i) =>
+          [2.7, 2.05].map((wide): FurnitureSet => ({
+            id: 'cell',
+            w: wide,
+            d: CELL_D,
+            at,
+            corner: true,
+            front: 0.8,
+            ...(i ? {} : { upTo: many(14, 4) }),
+            pieces: cellPieces(wide, true),
+          })),
+        ),
         single('cell-1', 'cell-bars', Math.min(1.7, w - 1.4), 0.3, ['back', 'right'], { corner: true }),
       ],
     ];
@@ -917,10 +917,11 @@ export class RoomSetter {
       doors.slice(0, 1),
       0.68,
     );
-    if (!doors.every((d) => wide.at(d.x, d.z)) || !heavy.every((p) => idle.has(p.shape) || wide.beside(p.box))) return false;
+    if (!doors.every((d) => wide.at(d.x, d.z)) || !heavy.every((p) => idle.has(p.shape) || p.inside || wide.beside(p.box))) return false;
     // And past the chairs as well, sideways.
     const narrow = floodFromDoors(occ.bounds, all, doors, 0.22);
-    return all.every((o) => narrow.beside(o));
+    const shut = new Set(heavy.filter((p) => p.inside).map((p) => p.box));
+    return all.every((o) => shut.has(o) || narrow.beside(o));
   }
 
   private lay(set: FurnitureSet, x: number, z: number, q: 0 | 1 | 2 | 3): PlacedPiece[] {

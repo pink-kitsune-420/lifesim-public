@@ -1,0 +1,95 @@
+// A cell: barred on three sides against a wall, its gate shut, with what is in there and where one stands. The same in a
+// walkable building and in a room of its own.
+import type { PropKind } from './prop-parts';
+
+interface Box {
+  minX: number;
+  maxX: number;
+  minZ: number;
+  maxZ: number;
+}
+interface Point {
+  x: number;
+  z: number;
+}
+export interface CellPiece extends Point {
+  id: string;
+  shape: PropKind;
+  w: number;
+  d: number;
+  turns?: 1;
+  /** Behind the gate, where nobody has to get to it. */
+  inside?: true;
+}
+/** A cell where it stands, bars and all, and the spots in it. */
+export interface Cell extends Box {
+  /** Where whoever is in there stands. */
+  stand: Point;
+  gate: Point;
+  /** Which way it looks, one metre. */
+  out: Point;
+  /** Outside, beside the gate, so that whoever stands there hides nobody. */
+  before: Point;
+  bunk: Point;
+  basin: Point | null;
+  /** The bare bit of the wall at its back. */
+  wall: Point;
+}
+
+export const CELL_D = 2.5;
+/** What a cell this wide is made of, the wall behind it at -z: with one of its own where it only backs on to the next room. */
+export function cellPieces(w: number, back = false): CellPiece[] {
+  const [half, front] = [w / 2, CELL_D / 2 - 0.05];
+  const gate = 0.95;
+  const roomy = w >= 2.4;
+  return [
+    ...(back ? [{ id: 'cell-back', shape: 'cell-back', w, d: 0.06, x: 0, z: -CELL_D / 2 - 0.03, inside: true } as const] : []),
+    { id: 'cell-side-w', shape: 'cell-bars', w: CELL_D - 0.1, d: 0.09, x: -half + 0.045, z: -0.05, turns: 1 },
+    { id: 'cell-side-e', shape: 'cell-bars', w: CELL_D - 0.1, d: 0.09, x: half - 0.045, z: -0.05, turns: 1 },
+    { id: 'cell-front', shape: 'cell-bars', w: w - gate, d: 0.09, x: -gate / 2, z: front },
+    { id: 'cell-gate', shape: 'cell-gate', w: gate, d: 0.09, x: half - gate / 2, z: front },
+    { id: 'cell-bunk', shape: 'bunk', w: 0.78, d: 1.9, x: -half + 0.52, z: -0.28, inside: true },
+    { id: 'cell-toilet', shape: 'toilet', w: 0.46, d: 0.58, x: half - 0.38, z: -CELL_D / 2 + 0.32, inside: true },
+    ...(roomy ? [{ id: 'cell-basin', shape: 'cell-basin', w: 0.42, d: 0.34, x: half - 0.98, z: -CELL_D / 2 + 0.2, inside: true } as const] : []),
+  ];
+}
+
+const mid = (b: Box): Point => ({ x: (b.minX + b.maxX) / 2, z: (b.minZ + b.maxZ) / 2 });
+/** The cells among the things in a room, by the names of their pieces. */
+export function cellsAmong(boxes: readonly (Box & { id: string })[]): Cell[] {
+  const cells = new Map<string, Map<string, Box>>();
+  for (const b of boxes) {
+    const [, what, n = ''] = /^cell-(back|side-w|side-e|front|gate|bunk|toilet|basin)(-\d+)?$/.exec(b.id) ?? [];
+    if (what) cells.set(n, (cells.get(n) ?? new Map<string, Box>()).set(what, b));
+  }
+  return [...cells.values()].flatMap((parts) => {
+    const [gate, bunk, toilet] = [parts.get('gate'), parts.get('bunk'), parts.get('toilet')];
+    if (!gate || !bunk || !toilet) return [];
+    const all = [...parts.values()];
+    const box = {
+      minX: Math.min(...all.map((b) => b.minX)),
+      maxX: Math.max(...all.map((b) => b.maxX)),
+      minZ: Math.min(...all.map((b) => b.minZ)),
+      maxZ: Math.max(...all.map((b) => b.maxZ)),
+    };
+    const [g, c, t] = [mid(gate), mid(box), mid(toilet)];
+    // Which way it looks: from the back wall to the gate.
+    const across = gate.maxX - gate.minX > gate.maxZ - gate.minZ;
+    const out = across ? { x: 0, z: Math.sign(g.z - c.z) } : { x: Math.sign(g.x - c.x), z: 0 };
+    const side = across ? { x: Math.sign(c.x - g.x) * 0.95, z: 0 } : { x: 0, z: Math.sign(c.z - g.z) * 0.95 };
+    const basin = parts.get('basin');
+    return [
+      {
+        ...box,
+        gate: g,
+        out,
+        stand: { x: g.x - out.x * 0.85, z: g.z - out.z * 0.85 },
+        before: { x: g.x + out.x * 0.8 + side.x, z: g.z + out.z * 0.8 + side.z },
+        bunk: mid(bunk),
+        basin: basin ? mid(basin) : null,
+        wall: across ? { x: c.x, z: t.z } : { x: t.x, z: c.z },
+      },
+    ];
+  });
+}
+export const within = (b: Box, p: Point, by = 0): boolean => p.x > b.minX + by && p.x < b.maxX - by && p.z > b.minZ + by && p.z < b.maxZ - by;

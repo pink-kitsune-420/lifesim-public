@@ -943,7 +943,9 @@
       const rival = act ? null : worldCtrl.getRival();
       const partner = act ? null : (worldCtrl.getTalkPartner() ?? rival);
       if (worldCtrl.duel) dirty = true;
-      const near = act || partner || street.tense ? 1 : 0;
+      // Locked up, the picture moves up from under what is along the bottom.
+      const shut = !!street.held?.shut && !act && !partner && !street.tense;
+      const near = act || partner || street.tense || shut ? 1 : 0;
       closeUp += (near - closeUp) * (1 - Math.exp(-rawDt * 5));
       if (Math.abs(closeUp - near) > 0.004) dirty = true;
       else closeUp = near;
@@ -1161,7 +1163,7 @@
       // Keep clear of the controls.
       const covered = actPanelInsets(cw, ch, ui.narrow, !!partner, street.covers);
       const vh = ch - closeUp * covered.bottom;
-      let nearer = 1.45;
+      let nearer = shut ? 1.15 : 1.45;
       // Room for both heads, and what they say above them.
       if (other)
         nearer = Math.min(
