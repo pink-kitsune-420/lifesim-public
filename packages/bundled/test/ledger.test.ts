@@ -24,6 +24,8 @@ describe('T-1901: one ledger', () => {
     ['Linden City seed 1', city, 1],
     ['Linden City seed 2', city, 2],
     ['Linden City seed 3', city, 3],
+    // How much a random life spends is luck: about one in four has 30 lines or fewer, seed 4 among them since
+    // the jail got its night keeper. Over 16 other lives the average stayed the same (37).
     ['Harrow Bay seed 2', town, 2],
   ] as const)
     it(`${name}: 30 days reconcile to the cent, every change has its line, replay equal`, () => {
