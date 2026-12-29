@@ -447,15 +447,22 @@ export class StreetScene {
 
   /** What people have drawn round here, on walls and on their own signs. Call it once houses have made way for the player. */
   setDrawings(list: readonly ShownDrawing[]): void {
+    if (this.housesFor !== this.chunksVersion) {
+      this.housesFor = this.chunksVersion;
+      this.houses.clear();
+    }
     if (list.length || this.walls.count) {
       const near = (d: ShownDrawing) => {
-        for (const c of this.chunks.values()) {
-          const o = houseOf(c.of.objects, d);
-          if (!o) continue;
-          const close = this.nearMeshes.get(o.id);
-          return { o, parts: close?.visible ? close.parts : o.parts, shown: !this.away.has(o.id) };
+        const at = `${d.x},${d.z},${d.place ?? ''}`;
+        let o = this.houses.get(at);
+        if (o === undefined) {
+          o = null;
+          for (const c of this.chunks.values()) if ((o = houseOf(c.of.objects, d))) break;
+          this.houses.set(at, o);
         }
-        return null;
+        if (!o) return null;
+        const close = this.nearMeshes.get(o.id);
+        return { o, parts: close?.visible ? close.parts : o.parts, shown: !this.away.has(o.id) };
       };
       this.walls.update(
         list.filter((d) => !d.sign),
@@ -481,6 +488,9 @@ export class StreetScene {
         if (was) this.releasePicture(was);
       }
   }
+  /** Which house each drawing is on, until the streets round here change. */
+  private readonly houses = new Map<string, OutdoorObject | null>();
+  private housesFor = -1;
   private signsFrom: { list: readonly ShownDrawing[]; v: number } = { list: [], v: -1 };
   /** The board with nothing on it but its edge, or with the old name too, and over that what they painted. */
   private ownSign({ o, label, side }: SignEntry, d: ShownDrawing, key: string): SignPicture | null {

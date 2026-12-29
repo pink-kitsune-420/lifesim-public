@@ -145,6 +145,27 @@ describe('drawings in the street', () => {
     expect(walls.count).toBe(0);
     vi.unstubAllGlobals();
   });
+  it('look for their house once, not in every picture', () => {
+    page();
+    const mats = createWorldMaterials({ cel: true, ink: '#24242c' });
+    const street = new StreetScene(mats);
+    for (let i = 0; i < 12; i++) street.update(CITY.open, HOME.x, HOME.z + 8);
+    const list = [shown(reach(HOME, 'z', 2)!)];
+    street.setDrawings(list);
+    const walls = street.group.getObjectByName('drawn_walls')!;
+    expect(walls.children).toHaveLength(1);
+    const { placeId } = HOME;
+    let asked = 0;
+    Object.defineProperty(HOME, 'placeId', { configurable: true, enumerable: true, get: () => (asked++, placeId) });
+    street.setDrawings(list);
+    Object.defineProperty(HOME, 'placeId', { configurable: true, enumerable: true, writable: true, value: placeId });
+    expect(asked).toBe(0);
+    expect(walls.children).toHaveLength(1);
+    street.dispose();
+    expect(walls.children).toHaveLength(0);
+    mats.dispose();
+    vi.unstubAllGlobals();
+  });
   it('take the place of the sign somebody painted themselves, until it is taken down', () => {
     page();
     const mats = createWorldMaterials({ cel: true, ink: '#24242c' });
