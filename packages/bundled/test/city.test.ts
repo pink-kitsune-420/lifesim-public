@@ -35,6 +35,7 @@ describe('bundled mods', () => {
       'crafting',
       'diary',
       'drama',
+      'drawing',
       'drones',
       'factions',
       'farming',
