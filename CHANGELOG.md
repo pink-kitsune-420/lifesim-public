@@ -32,6 +32,7 @@ Each mod also carries its own semver in its definition; breaking data changes sh
 - Every world has a real place where people are held, or its own way of putting things right: the castle's dungeon and the stocks by the gate, a courthouse with a row of cells, a brick gaol, a space station's brig, a warded cell, a locked room with a garden, or no lock at all and work to make up for it.
 - Locked up, you are taken there and stay behind the bars until your time is up. Your things are kept for you and given back at the door. You can sleep, wash, eat what is brought, look out of the window, keep moving, talk to whoever has the keys and scratch the days into the wall, or skip ahead as far as you like.
 - Work notices when you don't turn up, those who are fond of you hear of it, and somebody takes your animals home and feeds them.
+- Cells stand in one row along the back wall with solid walls between them, a corridor with the keeper's desk in front, and a fenced yard outside.
 - How long people are held, and whether there are jails at all, are options. Without them it is only fines. Nobody under 18 is ever held.
 - Signs are painted the way each world would do it, from carved boards to enamel and gilt, with a picture of the trade, and hang out over the street where people once did that.
 - Streets have kerbs, gutters, paving of their time, and mended patches.

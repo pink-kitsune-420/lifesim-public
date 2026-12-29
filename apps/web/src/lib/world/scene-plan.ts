@@ -1,7 +1,7 @@
 import { parseLateralTag, sewerFlowOf, type WorldKitId } from '@lifesim/bundled';
 import type { Place, RoomDef } from '@lifesim/engine';
 import type { ActivityStation } from './activity-stations';
-import { CELL_D, cellPieces, cellsAmong, type Cell } from './cells';
+import { CELL_D, cellRow, cellsAmong, cellsIn, type Cell } from './cells';
 import {
   DEFAULT_PROP_COLORS,
   buildProp,
@@ -309,21 +309,26 @@ export function buildScenePlan(input: ScenePlanInput): ScenePlan {
     return best;
   };
 
-  /** A cell at the back, as near to the middle as the doors and the stairs leave room for. */
+  /** Cells along the back wall, as many as the doors and the stairs leave room for, with one of them for you. */
   let cell: Cell | undefined;
   const lockUp = (): boolean => {
-    for (const wide of [2.7, 2.05])
-      for (let off = 0; off <= W / 2 - wide / 2 - 0.05; off += 0.2)
-        for (const x of [off, -off]) {
-          const at = { x: (minX + maxX) / 2 + x, z: minZ + CELL_D / 2 + 0.05 };
-          const made = cellPieces(wide).map((p) => ({ id: p.id, prop: make(p.shape, at.x + p.x, at.z + p.z, p.w, p.d, { turns: p.turns ?? 0 }) }));
-          if (!made.every(({ prop }) => clear(prop))) continue;
-          for (const { prop } of made) props.push({ ...prop, id: `${prop.kind}:${props.length}` });
-          cell = cellsAmong(
-            made.map(({ id, prop: q }) => ({ id, minX: q.x - q.w / 2, maxX: q.x + q.w / 2, minZ: q.z - q.d / 2, maxZ: q.z + q.d / 2 })),
-          )[0];
-          return true;
-        }
+    const rows = Array.from({ length: cellsIn(W - 0.1) }, (_, i) => cellsIn(W - 0.1) - i).flatMap((n) =>
+      [Math.min(3.1, (W - 0.1) / n), 2.7, 2.4, 2.05].filter((wide) => wide * n <= W - 0.09).map((wide) => ({ n, w: wide * n })),
+    );
+    for (const { n, w } of rows)
+      // From one side wall or the other: a row does not begin in the middle of the floor.
+      for (const x of [maxX - 0.05 - w / 2, minX + 0.05 + w / 2]) {
+        const z = minZ + CELL_D / 2 + 0.05;
+        const made = cellRow(w, n).map((p) => ({ id: p.id, prop: make(p.shape, x + p.x, z + p.z, p.w, p.d, { turns: p.turns ?? 0 }) }));
+        if (!made.every(({ prop }) => clear(prop))) continue;
+        for (const { prop } of made) props.push({ ...prop, id: `${prop.kind}:${props.length}` });
+        const mid = (minX + maxX) / 2;
+        const off = (c: Cell) => Math.abs((c.minX + c.maxX) / 2 - mid);
+        cell = cellsAmong(
+          made.map(({ id, prop: q }) => ({ id, minX: q.x - q.w / 2, maxX: q.x + q.w / 2, minZ: q.z - q.d / 2, maxZ: q.z + q.d / 2 })),
+        ).sort((a, b) => off(a) - off(b))[0];
+        return true;
+      }
     return false;
   };
 

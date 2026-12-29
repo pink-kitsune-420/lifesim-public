@@ -38,20 +38,31 @@ export interface Cell extends Box {
 
 export const CELL_D = 2.5;
 /** What a cell this wide is made of, the wall behind it at -z: with one of its own where it only backs on to the next room. */
-export function cellPieces(w: number, back = false): CellPiece[] {
+export function cellPieces(w: number, back = false, side: PropKind = 'cell-bars'): CellPiece[] {
   const [half, front] = [w / 2, CELL_D / 2 - 0.05];
   const gate = 0.95;
   const roomy = w >= 2.4;
   return [
     ...(back ? [{ id: 'cell-back', shape: 'cell-back', w, d: 0.06, x: 0, z: -CELL_D / 2 - 0.03, inside: true } as const] : []),
-    { id: 'cell-side-w', shape: 'cell-bars', w: CELL_D - 0.1, d: 0.09, x: -half + 0.045, z: -0.05, turns: 1 },
-    { id: 'cell-side-e', shape: 'cell-bars', w: CELL_D - 0.1, d: 0.09, x: half - 0.045, z: -0.05, turns: 1 },
+    { id: 'cell-side-w', shape: side, w: CELL_D - 0.1, d: 0.09, x: -half + 0.045, z: -0.05, turns: 1 },
+    { id: 'cell-side-e', shape: side, w: CELL_D - 0.1, d: 0.09, x: half - 0.045, z: -0.05, turns: 1 },
     { id: 'cell-front', shape: 'cell-bars', w: w - gate, d: 0.09, x: -gate / 2, z: front },
     { id: 'cell-gate', shape: 'cell-gate', w: gate, d: 0.09, x: half - gate / 2, z: front },
     { id: 'cell-bunk', shape: 'bunk', w: 0.78, d: 1.9, x: -half + 0.52, z: -0.28, inside: true },
     { id: 'cell-toilet', shape: 'toilet', w: 0.46, d: 0.58, x: half - 0.38, z: -CELL_D / 2 + 0.32, inside: true },
     ...(roomy ? [{ id: 'cell-basin', shape: 'cell-basin', w: 0.42, d: 0.34, x: half - 0.98, z: -CELL_D / 2 + 0.2, inside: true } as const] : []),
   ];
+}
+/** How many cells go side by side in so much wall. */
+export const cellsIn = (w: number): number => Math.max(1, Math.floor(w / 2.4));
+/** A row of them from one end to the other, with solid walls in between. */
+export function cellRow(w: number, n = cellsIn(w), back = false): CellPiece[] {
+  return Array.from({ length: n }, (_, i) =>
+    cellPieces(w / n, back, 'cell-wall')
+      // The wall to the one before is there already.
+      .filter((p) => !i || p.id !== 'cell-side-w')
+      .map((p) => ({ ...p, id: i ? `${p.id}-${i + 1}` : p.id, x: p.x + ((i + 0.5) / n - 0.5) * w })),
+  ).flat();
 }
 
 const mid = (b: Box): Point => ({ x: (b.minX + b.maxX) / 2, z: (b.minZ + b.maxZ) / 2 });

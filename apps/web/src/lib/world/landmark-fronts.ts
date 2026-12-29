@@ -1,6 +1,7 @@
 import type { BuildingBlueprint, MassingVolume } from '@lifesim/bundled';
 import { doorColour, frameColour, isBarn, type FrontTier } from './house-fronts';
 import { box, cyl, shade, type PropPart } from './prop-parts';
+import { yardSide } from './wing-fronts';
 
 // What makes a barn a barn and a court a court: the doors a cart goes through and the loft over them, columns and a
 // pediment, arches and floodlights, the lights over a theatre's door. Laid over the walls that wing-fronts.ts and
@@ -210,7 +211,12 @@ function court(bp: BuildingBlueprint, tier: Tier): PropPart[] {
       for (const k of [-0.22, 0, 0.22]) out.push(box(x + (side ? 0.05 : k), 1.75, z + (side ? k : 0.05), 0.04, 0.55, 0.04, IRON));
     };
     const m = Math.max(1, Math.floor(cells.w / 1.9));
-    for (let i = 0; i < m; i++) bar(cells.x + ((i + 0.5) / m - 0.5) * cells.w, zs + 0.01, false);
+    const yard = yardSide(bp) === 's';
+    for (let i = 0; i < m; i++) {
+      const x = ((i + 0.5) / m - 0.5) * cells.w;
+      // Not over the door to the yard.
+      if (!yard || Math.abs(x) > 1.25) bar(cells.x + x, zs + 0.01, false);
+    }
     for (const k of [-0.32, 0.32]) bar(xe + 0.01, cells.z + k * cells.d, true);
   }
   return outside(out, tier);

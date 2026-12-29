@@ -14,6 +14,7 @@ const KINDS = [
   'cell-bars',
   'cell-gate',
   'cell-back',
+  'cell-wall',
   'bunk',
   'cell-basin',
   'chest',
@@ -29,6 +30,14 @@ export type StoreyKind = (typeof KINDS)[number];
 const known = new Set<string>(KINDS);
 export const isStoreyProp = (kind: PropKind): kind is StoreyKind => known.has(kind);
 
+const CELL_WALL: Record<PropEra, string> = {
+  primitive: '#a08a6c',
+  medieval: STONE,
+  industrial: '#d8d4c8',
+  modern: '#d5d9dc',
+  arcane: '#8c86a3',
+  scifi: '#c9d3dc',
+};
 const BARS: Record<PropEra, { bar: string; frame: string; lock: string; glow?: true }> = {
   primitive: { bar: '#7a5a3c', frame: '#5d4129', lock: '#46301f' },
   medieval: { bar: '#4b4f56', frame: IRON, lock: '#8a7a4d' },
@@ -118,10 +127,11 @@ export function buildStoreyProp(kind: StoreyKind, w: number, d: number, era: Pro
     case 'cell-bars':
     case 'cell-gate':
       return bars(w, era, kind === 'cell-gate');
-    case 'cell-back': {
-      const wall = { primitive: '#a08a6c', medieval: STONE, industrial: '#d8d4c8', modern: '#d5d9dc', arcane: '#8c86a3', scifi: '#c9d3dc' }[era];
-      return [box(0, 0, 0, w, 2.2, d, wall), box(0, 0, d / 2, w, 0.75, 0.012, shade(wall, -0.16))];
-    }
+    case 'cell-back':
+      return [box(0, 0, 0, w, 2.2, d, CELL_WALL[era]), box(0, 0, d / 2, w, 0.75, 0.012, shade(CELL_WALL[era], -0.16))];
+    case 'cell-wall':
+      // As thick as two neighbours need, with a darker foot.
+      return [box(0, 0, 0, w, 2.3, d + 0.24, CELL_WALL[era]), box(0, 0, 0, w + 0.01, 0.75, d + 0.26, shade(CELL_WALL[era], -0.16))];
     case 'bunk':
       return bunk(w, d, era);
     case 'cell-basin':

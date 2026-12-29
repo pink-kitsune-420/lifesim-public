@@ -1077,7 +1077,7 @@ export class StreetScene {
             near.group.visible = false;
             for (const dl of near.doors) {
               const withinLv = (dl.spec.storey ?? 0) <= cut.level;
-              dl.pivot.visible = withinLv && (!!dl.spec.interior || !near.culledSides[dl.spec.side]);
+              dl.pivot.visible = withinLv && ((!!dl.spec.interior && !dl.spec.outer) || !near.culledSides[dl.spec.side]);
             }
             activeCuts.add(ind.o.id);
             this.away.add(ind.o.id);

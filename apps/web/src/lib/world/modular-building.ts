@@ -68,7 +68,7 @@ import type { RoomTemplateKind } from './room-themes';
 import { propColorsFor } from './scene-plan';
 import { buildCrystalSpire, buildGrownHouse, buildOutpostDome } from './space-props';
 import { gateWidth, landmarkParts, porticoOf } from './landmark-fronts';
-import { atWing, farRows, midWing, outward, wingOf, wingRoof } from './wing-fronts';
+import { atWing, cellsBeside, farRows, midWing, outward, wingOf, wingRoof, yardSide } from './wing-fronts';
 import type { WorldAABB } from './world-interfaces';
 
 export interface ModularInteriorResult {
@@ -119,6 +119,49 @@ function withPanes(parts: PropPart[], bp: BuildingBlueprint): PropPart[] {
   const tone = midWindowTone(bp);
   for (const p of parts) if (p.glass || (p.c === tone && p.s === 'box')) p.pane = paneNumber(p.x, p.y, p.z, p.w, p.d);
   return parts;
+}
+
+const YARD_H = 2.6;
+const yardGround = (bp: BuildingBlueprint, vol: MassingVolume): string =>
+  vol.role === 'yard' ? (bp.kit === 'medieval' ? '#a3967f' : '#a7a8a4') : bp.kit === 'medieval' ? '#a89f8f' : '#8fba74';
+/** The sides of a prison yard that no wall of the building closes. */
+function yardFence(bp: BuildingBlueprint, vol: MassingVolume): { x: number; z: number; w: number; d: number }[] {
+  const court = bp.massing.volumes.find((v) => v.role === 'courtroom');
+  const away = yardSide(bp) === 's' ? 1 : -1;
+  const open = !court || Math.abs(vol.z - court.z) + vol.d / 2 > court.d / 2 + 0.1;
+  return [
+    { x: vol.x, z: vol.z + away * (vol.d / 2 - 0.08), w: vol.w, d: 0.16 },
+    { x: vol.x + vol.w / 2 - 0.08, z: vol.z, w: 0.16, d: vol.d },
+    ...(open ? [{ x: vol.x - vol.w / 2 + 0.08, z: vol.z, w: 0.16, d: vol.d }] : []),
+  ];
+}
+/** A low wall with railings on it, and a bench: air, and nowhere to go. */
+function yardParts(bp: BuildingBlueprint, vol: MassingVolume): PropPart[] {
+  const [stone, iron] = [shade(bp.wallColor, -0.12), '#3b424d'];
+  const y = PLINTH_H;
+  const away = yardSide(bp) === 's' ? 1 : -1;
+  return [
+    ...yardFence(bp, vol).flatMap((f) => {
+      const along = f.w > f.d;
+      const long = along ? f.w : f.d;
+      const n = Math.max(2, Math.round(long / 0.42));
+      const post = Math.max(1, Math.round(long / 3));
+      return [
+        box(f.x, y, f.z, f.w, 0.5, f.d, stone),
+        ...[0.62, YARD_H - 0.25].map((h) => box(f.x, y + h, f.z, along ? long : 0.05, 0.05, along ? 0.05 : long, iron)),
+        ...Array.from({ length: n - 1 }, (_, i) => {
+          const at = ((i + 1) / n - 0.5) * long;
+          return box(f.x + (along ? at : 0), y + 0.5, f.z + (along ? 0 : at), 0.035, YARD_H - 0.5, 0.035, iron);
+        }),
+        ...Array.from({ length: post + 1 }, (_, i) => {
+          const at = (i / post - 0.5) * (long - 0.16);
+          return box(f.x + (along ? at : 0), y, f.z + (along ? 0 : at), 0.18, YARD_H + 0.12, 0.18, stone);
+        }),
+      ];
+    }),
+    box(vol.x + vol.w * 0.22, y + 0.4, vol.z - away * (vol.d / 2 - 0.42), 1.7, 0.07, 0.4, '#8a6a48'),
+    ...[-0.65, 0.65].map((k) => box(vol.x + vol.w * 0.22 + k, y, vol.z - away * (vol.d / 2 - 0.42), 0.1, 0.4, 0.34, stone)),
+  ];
 }
 
 /** True when this blueprint uses composable multi-volume or non-rectangular massing. */
@@ -375,7 +418,8 @@ function buildComposableMidParts(bp: BuildingBlueprint, named: boolean): PropPar
     const wc = vol.wallColor ?? bp.wallColor;
     const rc = vol.roofColor ?? bp.roofColor;
     if (vol.isVoid || vol.kind === 'courtyard') {
-      out.push(box(vol.x, 0, vol.z, vol.w, PLINTH_H - 0.04, vol.d, bp.kit === 'medieval' ? '#a89f8f' : '#8fba74'));
+      out.push(box(vol.x, 0, vol.z, vol.w, PLINTH_H - 0.04, vol.d, yardGround(bp, vol)));
+      if (vol.role === 'yard') out.push(...yardParts(bp, vol));
       continue;
     }
     if (vol.kind === 'drum') {
@@ -843,9 +887,10 @@ function buildComposableNearShell(bp: BuildingBlueprint, named?: { placeId: stri
 
     // 1. Open-air Courtyard void: paved/turf ground slab only, no walls or roof.
     if (vol.isVoid || vol.kind === 'courtyard') {
-      const slab = box(vol.x, 0, vol.z, vol.w, PLINTH_H, vol.d, bp.kit === 'medieval' ? '#a89f8f' : '#8fba74');
+      const slab = box(vol.x, 0, vol.z, vol.w, PLINTH_H, vol.d, yardGround(bp, vol));
       slab.houseLayer = { level: 0, role: 'base', volumeId: vid };
       parts.push(slab);
+      if (vol.role === 'yard') for (const p of yardParts(bp, vol)) parts.push({ ...p, houseLayer: { level: 0, role: 'base', volumeId: vid } });
       continue;
     }
 
@@ -1119,7 +1164,10 @@ function buildComposableNearShell(bp: BuildingBlueprint, named?: { placeId: stri
           return;
         }
         if (hasDoor && lv === 0) {
-          const gap = Math.min((side === 'n' || side === 's' ? sw : sd) * 0.45, vol.role === 'ticket-office' || vol.role === 'lobby' ? 1.4 : 1.8);
+          const gap = Math.min(
+            (side === 'n' || side === 's' ? sw : sd) * 0.45,
+            vol.role === 'ticket-office' || vol.role === 'lobby' || (vol.role === 'cellblock' && side !== 'w') ? 1.4 : 1.8,
+          );
           if (side === 's' || side === 'n') {
             const dc = Math.max(sx - sw / 2 + gap / 2 + 0.15, Math.min(sx + sw / 2 - gap / 2 - 0.15, sx + doorOffset));
             const leftW = dc - gap / 2 - (sx - sw / 2);
@@ -1138,10 +1186,10 @@ function buildComposableNearShell(bp: BuildingBlueprint, named?: { placeId: stri
             top.houseLayer = { ...wallL, outNx: nx, outNz: nz };
             parts.push(top);
           } else {
-            const sideLen = Math.max(0.2, (sd - gap) / 2);
-            const a = box(sx, y0, sz - sd / 2 + sideLen / 2, sw, fH, sideLen, wc);
-            const b = box(sx, y0, sz + sd / 2 - sideLen / 2, sw, fH, sideLen, wc);
-            const top = box(sx, y0 + 2.35, sz, sw, Math.max(0.2, fH - 2.35), gap, wc);
+            const [z0, z1] = [sz + doorOffset - gap / 2, sz + doorOffset + gap / 2];
+            const a = box(sx, y0, (sz - sd / 2 + z0) / 2, sw, fH, Math.max(0.2, z0 - (sz - sd / 2)), wc);
+            const b = box(sx, y0, (sz + sd / 2 + z1) / 2, sw, fH, Math.max(0.2, sz + sd / 2 - z1), wc);
+            const top = box(sx, y0 + 2.35, sz + doorOffset, sw, Math.max(0.2, fH - 2.35), gap, wc);
             for (const p of [a, b, top]) {
               p.houseLayer = { ...wallL, outNx: nx, outNz: nz };
               parts.push(p);
@@ -1163,19 +1211,40 @@ function buildComposableNearShell(bp: BuildingBlueprint, named?: { placeId: stri
         vol.role === 'courtroom' ||
         vol.role === 'grand-hall';
       const doorOff = vol.role === 'courtroom' ? -vol.x : 0;
-      emitSide('s', vol.x, vol.z + vol.d / 2 - WALL_T / 2, vol.w, WALL_T, 0, 1, isMainDoorFace, doorOff);
-      emitSide('n', vol.x, vol.z - vol.d / 2 + WALL_T / 2, vol.w, WALL_T, 0, -1, vol.role === 'lobby' || vol.role === 'belltower');
+      emitSide(
+        's',
+        vol.x,
+        vol.z + vol.d / 2 - WALL_T / 2,
+        vol.w,
+        WALL_T,
+        0,
+        1,
+        isMainDoorFace || (vol.role === 'cellblock' && yardSide(bp) === 's'),
+        doorOff,
+      );
+      emitSide(
+        'n',
+        vol.x,
+        vol.z - vol.d / 2 + WALL_T / 2,
+        vol.w,
+        WALL_T,
+        0,
+        -1,
+        vol.role === 'lobby' || vol.role === 'belltower' || (vol.role === 'cellblock' && yardSide(bp) === 'n'),
+      );
       emitSide('w', vol.x - vol.w / 2 + WALL_T / 2, vol.z, WALL_T, vol.d, -1, 0, vol.role === 'wing' || vol.role === 'cellblock');
-      emitSide('e', vol.x + vol.w / 2 - WALL_T / 2, vol.z, WALL_T, vol.d, 1, 0, vol.role === 'wing' || vol.role === 'courtroom');
+      emitSide(
+        'e',
+        vol.x + vol.w / 2 - WALL_T / 2,
+        vol.z,
+        WALL_T,
+        vol.d,
+        1,
+        0,
+        vol.role === 'wing' || vol.role === 'courtroom',
+        vol.role === 'courtroom' ? cellsBeside(bp, vol) : 0,
+      );
 
-      // Era cellbars fascia inside cellblock wing
-      if (vol.role === 'cellblock' && lv === 0) {
-        for (let i = 0; i < 5; i++) {
-          const bar = cyl(vol.x - vol.w / 2 + 0.35 + (i / 4) * (vol.w - 0.7), y0, vol.z, 0.05, Math.min(2.3, fH), '#334155');
-          bar.houseLayer = { level: 0, role: 'wall', ext: false, volumeId: vid };
-          parts.push(bar);
-        }
-      }
       // Grand ceremonial staircase inside primary double-height halls
       if (
         lv < vol.storeys - 1 &&
@@ -1618,6 +1687,8 @@ export interface ModularDoorSpec {
   trim: string;
   storey?: number;
   interior?: boolean;
+  /** From a room into a yard: it hangs in an outer wall, and goes with it when that is cut away. */
+  outer?: true;
 }
 
 function roomTemplateFor(roomKind: string): RoomTemplateKind {
@@ -2395,6 +2466,17 @@ export function modularDoorSpecs(o: { id: string; x: number; y: number; z: numbe
   const stair = modularStairSpec(bp);
   const maxStairLv = maxStairStoreyOf(bp);
   let idoorIdx = 0;
+  const cells = yardSide(bp) ? bp.massing.volumes.find((v) => v.role === 'cellblock') : undefined;
+  /** Rooms that share a wing have no wall between them to hang a door in. */
+  const openTo = (rm: BlueprintRoom, side: 'e' | 'n'): boolean =>
+    isComposableArchetype(bp) &&
+    bp.rooms.some((o) => {
+      if (o === rm || o.storey !== rm.storey || !rm.volumeId || o.volumeId !== rm.volumeId) return false;
+      const [dx, dz] = [o.rect.x - rm.rect.x, rm.rect.z - o.rect.z];
+      return side === 'e'
+        ? Math.abs(dx - (o.rect.w + rm.rect.w) / 2) < 0.4 && Math.abs(dz) < (o.rect.d + rm.rect.d) / 2
+        : Math.abs(dz - (o.rect.d + rm.rect.d) / 2) < 0.4 && Math.abs(dx) < (o.rect.w + rm.rect.w) / 2;
+    });
   for (let lv = 0; lv <= maxStairLv; lv++) {
     const storeyRooms = bp.rooms.filter((r) => r.storey === lv);
     if (storeyRooms.length <= 1) continue;
@@ -2416,14 +2498,16 @@ export function modularDoorSpecs(o: { id: string; x: number; y: number; z: numbe
       const zBack = rm.rect.z - rm.rect.d / 2;
       if (xRight < w / 2 - 0.55) {
         const ek = `v:${xRight.toFixed(1)}:${rm.rect.z.toFixed(1)}`;
-        if (!seenEdges.has(ek)) {
+        if (!seenEdges.has(ek) && !openTo(rm, 'e')) {
           seenEdges.add(ek);
           const blockedByStair = stairClear && xRight >= stairClear.minX && xRight <= stairClear.maxX;
           if (!blockedByStair) {
             const lx = xRight;
-            const lz = rm.rect.z;
+            // Where the wall has its gap.
+            const wing = bp.massing.volumes.find((v) => v.id === rm.volumeId && v.role === 'courtroom');
+            const lz = wing ? wing.z + cellsBeside(bp, wing) : rm.rect.z;
             const hx = xRight;
-            const hz = rm.rect.z - dw / 2;
+            const hz = lz - dw / 2;
             out.push({
               key: `${o.id}:idoor:${lv}:v:${idoorIdx++}`,
               buildingId: o.id,
@@ -2448,7 +2532,7 @@ export function modularDoorSpecs(o: { id: string; x: number; y: number; z: numbe
       }
       if (zBack > -d / 2 + 0.55) {
         const ek = `h:${zBack.toFixed(1)}:${rm.rect.x.toFixed(1)}`;
-        if (!seenEdges.has(ek)) {
+        if (!seenEdges.has(ek) && !openTo(rm, 'n') && !(cells && rm.volumeId === cells.id)) {
           seenEdges.add(ek);
           const blockedByStair = stairClear && zBack >= stairClear.minZ && zBack <= stairClear.maxZ;
           if (!blockedByStair) {
@@ -2479,6 +2563,31 @@ export function modularDoorSpecs(o: { id: string; x: number; y: number; z: numbe
         }
       }
     }
+  }
+  if (cells) {
+    // Out to the yard.
+    const [dw, side] = [1.05, yardSide(bp)!];
+    const lz = cells.z + (side === 's' ? 1 : -1) * (cells.d / 2 - WALL_T / 2);
+    out.push({
+      key: `${o.id}:idoor:yard`,
+      buildingId: o.id,
+      x: o.x + (flip ? -cells.x : cells.x),
+      y: o.y + PLINTH_H,
+      z: o.z + (flip ? -lz : lz),
+      w: dw,
+      h: 2.08,
+      side: 's',
+      hingeX: o.x + (flip ? -cells.x : cells.x) - dw / 2,
+      hingeZ: o.z + (flip ? -lz : lz),
+      closedYaw: 0,
+      openYaw: 1.35,
+      era,
+      accent: '#4b5563',
+      trim: bp.trimColor,
+      storey: 0,
+      interior: true,
+      outer: true,
+    });
   }
   return out;
 }
@@ -3038,6 +3147,7 @@ function composableWallSolids(bp: BuildingBlueprint, worldX: number, worldZ: num
     // 1. Courtyard void: walkable open ground slab only.
     if (vol.isVoid || vol.kind === 'courtyard') {
       pushBox(vol.x - vol.w / 2, vol.x + vol.w / 2, vol.z - vol.d / 2, vol.z + vol.d / 2, groundY, PLINTH_H);
+      if (vol.role === 'yard') for (const f of yardFence(bp, vol)) pushBox(f.x - f.w / 2, f.x + f.w / 2, f.z - f.d / 2, f.z + f.d / 2, baseY, YARD_H);
       continue;
     }
 
@@ -3184,7 +3294,7 @@ function composableWallSolids(bp: BuildingBlueprint, worldX: number, worldZ: num
         return;
       }
       if (hasDoor) {
-        const gapHalf = Math.min(vol.w * 0.22, vol.role === 'ticket-office' || vol.role === 'lobby' ? 0.75 : 0.95);
+        const gapHalf = Math.min(vol.w * 0.22, vol.role === 'ticket-office' || vol.role === 'lobby' || vol.role === 'cellblock' ? 0.75 : 0.95);
         const dc = Math.max(vol.x - vol.w / 2 + gapHalf + 0.12, Math.min(vol.x + vol.w / 2 - gapHalf - 0.12, vol.x + doorOffset));
         pushBox(vol.x - vol.w / 2, dc - gapHalf, z0, z1, baseY, vh);
         pushBox(dc + gapHalf, vol.x + vol.w / 2, z0, z1, baseY, vh);
@@ -3192,22 +3302,29 @@ function composableWallSolids(bp: BuildingBlueprint, worldX: number, worldZ: num
       }
       pushBox(vol.x - vol.w / 2, vol.x + vol.w / 2, z0, z1, baseY, vh);
     };
-    const emitNS = (side: 'w' | 'e', x0: number, x1: number, hasDoor: boolean) => {
+    const emitNS = (side: 'w' | 'e', x0: number, x1: number, hasDoor: boolean, aside = 0) => {
       if (open.has(side)) return;
       if (hasDoor) {
         const gapHalf = 0.75;
-        pushBox(x0, x1, vol.z - vol.d / 2, vol.z - gapHalf, baseY, vh);
-        pushBox(x0, x1, vol.z + gapHalf, vol.z + vol.d / 2, baseY, vh);
+        pushBox(x0, x1, vol.z - vol.d / 2, vol.z + aside - gapHalf, baseY, vh);
+        pushBox(x0, x1, vol.z + aside + gapHalf, vol.z + vol.d / 2, baseY, vh);
         return;
       }
       pushBox(x0, x1, vol.z - vol.d / 2, vol.z + vol.d / 2, baseY, vh);
     };
     // Center courthouse courtroom's south doorway at x=0 right behind the front portico.
     const southDoorOff = vol.role === 'courtroom' ? -vol.x : 0;
-    emitEW('s', vol.z + vol.d / 2 - WALL_T, vol.z + vol.d / 2, isMainDoorFace, southDoorOff);
-    emitEW('n', vol.z - vol.d / 2, vol.z - vol.d / 2 + WALL_T, vol.role === 'lobby' || vol.role === 'belltower');
+    const yard = vol.role === 'cellblock' ? yardSide(bp) : null;
+    emitEW('s', vol.z + vol.d / 2 - WALL_T, vol.z + vol.d / 2, isMainDoorFace || yard === 's', southDoorOff);
+    emitEW('n', vol.z - vol.d / 2, vol.z - vol.d / 2 + WALL_T, vol.role === 'lobby' || vol.role === 'belltower' || yard === 'n');
     emitNS('w', vol.x - vol.w / 2, vol.x - vol.w / 2 + WALL_T, vol.role === 'wing' || vol.role === 'cellblock');
-    emitNS('e', vol.x + vol.w / 2 - WALL_T, vol.x + vol.w / 2, vol.role === 'wing' || vol.role === 'courtroom');
+    emitNS(
+      'e',
+      vol.x + vol.w / 2 - WALL_T,
+      vol.x + vol.w / 2,
+      vol.role === 'wing' || vol.role === 'courtroom',
+      vol.role === 'courtroom' ? cellsBeside(bp, vol) : 0,
+    );
 
     for (let lv = 1; lv < vol.storeys; lv++) {
       const y0 = baseY + lv * fH;

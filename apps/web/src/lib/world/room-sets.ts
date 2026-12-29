@@ -3,7 +3,7 @@
 // first that fits is taken; a large room gets more of them instead of the same few in its corners.
 
 import type { ActivityStation } from './activity-stations';
-import { CELL_D, cellPieces } from './cells';
+import { CELL_D, cellRow, cellsIn } from './cells';
 import type { PropKind } from './prop-parts';
 import { floodFromDoors, insideBounds, makeAABB, overlaps2D, type RoomAABB2D, type RoomOccupancy, type RoomWallSide } from './room-slot-solver';
 
@@ -334,7 +334,7 @@ const soft = new Set<FurnShape>(['chair', 'stool', 'mat', 'ring']);
 /** Lies on the floor and is stepped on. */
 export const flat = (shape: FurnShape) => shape === 'mat' || shape === 'ring';
 /** Nobody has to get right up to these. */
-const idle = new Set<FurnShape>(['cell-bars', 'cell-gate', 'plant', 'floor-lamp', 'crates']);
+const idle = new Set<FurnShape>(['cell-bars', 'cell-gate', 'cell-wall', 'plant', 'floor-lamp', 'crates']);
 const lone = new Set<FurnShape>([
   'plant',
   'floor-lamp',
@@ -495,25 +495,39 @@ export function wishesFor(r: RoomNeeds): Wish[] | null {
       area > 200 ? rows('pew', 4.6, 14, 1.8) : area > 90 ? rows('pew', 3.2, 10) : rows('pew', 1.9, 6, 1.1),
       [single('records', 'bookcase', 1.4, 0.42, SIDES, { corner: true, front: 0.5, upTo: many(80, 3) })],
     ];
-  if (r.kind === 'dungeon' || (category === 'courthouse' && (k === 'cellar' || r.tags.includes('cells'))))
+  if (r.kind === 'dungeon' || (category === 'courthouse' && (k === 'cellar' || r.tags.includes('cells')))) {
+    // In a row along the wall furthest from you, so that whoever is in there is seen through the bars. Only a room that was
+    // not built for it has something else behind them than a bare wall.
+    const makeshift = r.kind === 'dungeon';
+    const far = r.turned ? 'front' : 'back';
+    const near = r.turned ? 'back' : 'front';
+    // As far as sets keep off the walls, and a hair.
+    const whole = w - 0.25;
+    const row = (wide: number, n: number, at: readonly RoomWallSide[]): FurnitureSet => ({
+      id: 'cell',
+      w: wide,
+      d: CELL_D,
+      at,
+      corner: true,
+      front: 0.8,
+      pieces: cellRow(wide, n, makeshift),
+    });
     return [
       [
-        // Side by side along the wall furthest from you, so that whoever is in there is seen through the bars.
-        ...([[r.turned ? 'front' : 'back'], BACK] satisfies (readonly RoomWallSide[])[]).flatMap((at, i) =>
-          [2.7, 2.05].map((wide): FurnitureSet => ({
-            id: 'cell',
-            w: wide,
-            d: CELL_D,
-            at,
-            corner: true,
-            front: 0.8,
-            ...(i ? {} : { upTo: many(14, 4) }),
-            pieces: cellPieces(wide, true),
-          })),
-        ),
+        row(whole, cellsIn(whole), [far]),
+        ...[2.7, 2.05].flatMap((wide) => [row(wide, 1, [far]), row(wide, 1, BACK)]),
         single('cell-1', 'cell-bars', Math.min(1.7, w - 1.4), 0.3, ['back', 'right'], { corner: true }),
       ],
+      // Whoever has the keys sits where they see them all, by the cupboard with everybody's things.
+      ...(w > 4.4 && d > 6 && !makeshift
+        ? [
+            [writing('guard-desk', [near, 'right', 'left'], DESK, 1.5, 'writing-table')],
+            [single('kept', 'wardrobe', 1.2, 0.55, [near], { corner: true, front: 0.7 })],
+          ]
+        : []),
+      ...(d > 6 && !makeshift ? [[single('cell-bench', 'bench', 1.5, 0.42, [near, 'left', 'right'], { front: 0.5 })]] : []),
     ];
+  }
   if (r.archetype === 'casino-theatre' && k === 'hall' && d > 9 && area > 60) {
     const wide = Math.min(w - 3, 14);
     return [[single('stage', 'stage', wide, Math.min(4.5, d * 0.26), ['back'], { front: 1.4 })], rows('row', w > 22 ? 6.4 : 4.2, 40, 1.5, 0.5)];

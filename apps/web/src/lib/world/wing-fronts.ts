@@ -21,22 +21,34 @@ const BLIND = new Set(['curtain', 'cellblock', 'gatehouse']);
 const SIDES: readonly BlueprintSide[] = ['s', 'n', 'e', 'w'];
 export const outward = (side: BlueprintSide): [number, number] => (side === 's' ? [0, 1] : side === 'n' ? [0, -1] : side === 'e' ? [1, 0] : [-1, 0]);
 
+/** Which side of the cells the yard is on, where there is one. */
+export function yardSide(bp: BuildingBlueprint): 's' | 'n' | null {
+  const [cells, yard] = ['cellblock', 'yard'].map((role) => bp.massing.volumes.find((v) => v.role === role));
+  return cells && yard ? (yard.z > cells.z ? 's' : 'n') : null;
+}
+/** How far along its wall the court's door to the cells is: across from theirs. */
+export const cellsBeside = (bp: BuildingBlueprint, court: MassingVolume): number =>
+  (bp.massing.volumes.find((v) => v.role === 'cellblock')?.z ?? court.z) - court.z;
+
 /** The way through a wing's wall at street level, where it has one. The same as where you can walk. */
 export function wingDoor(bp: BuildingBlueprint, vol: MassingVolume, side: BlueprintSide): BlueprintOpening | null {
   const role = vol.role ?? '';
   const front = vol.z + vol.d / 2 >= bp.footprint.d / 2 - 0.6;
+  const yard = role === 'cellblock' ? yardSide(bp) : null;
   const has =
-    side === 's'
+    yard === side ||
+    (side === 's'
       ? front || ['main', 'keep', 'nave', 'belltower', 'ticket-office', 'courtroom', 'grand-hall'].includes(role)
       : side === 'n'
         ? role === 'lobby' || role === 'belltower'
-        : role === 'wing' || role === (side === 'w' ? 'cellblock' : 'courtroom');
+        : role === 'wing' || role === (side === 'w' ? 'cellblock' : 'courtroom'));
   if (!has) return null;
   const flat = side === 's' || side === 'n';
   const span = flat ? vol.w : vol.d;
-  const w = Math.min(span * 0.45, role === 'ticket-office' || role === 'lobby' ? 1.4 : 1.8);
+  const w = Math.min(span * 0.45, role === 'ticket-office' || role === 'lobby' || yard === side ? 1.4 : 1.8);
   const reach = span / 2 - w / 2 - 0.15;
-  const offset = side === 's' && role === 'courtroom' ? Math.max(-reach, Math.min(reach, -vol.x)) : 0;
+  const aside = role !== 'courtroom' ? 0 : side === 's' ? -vol.x : side === 'e' ? cellsBeside(bp, vol) : 0;
+  const offset = Math.max(-reach, Math.min(reach, aside));
   const kind = side === 's' && offset === 0 && !behind(bp, vol, 's', 0, 0) ? 'door' : 'wide-door';
   return { kind, storey: 0, side, offset, w, h: 2.35 };
 }

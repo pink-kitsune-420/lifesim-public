@@ -846,7 +846,7 @@ export function inferArchetypeAndMassing(
   roof: BlueprintRoofKind,
   stylePack: KitStylePack,
   explicitArchetype?: BuildingArchetypeId,
-  opts?: { stairKind?: MassingStairKind; doubleHeight?: boolean },
+  opts?: { stairKind?: MassingStairKind; doubleHeight?: boolean; front?: 'south' | 'north' },
 ): { archetype: BuildingArchetypeId; massing: MassingGraph; storeys: number } {
   const k = placeKind.toLowerCase();
   let archetype: BuildingArchetypeId = explicitArchetype ?? 'legacy-box';
@@ -1635,6 +1635,11 @@ export function inferArchetypeAndMassing(
       const courtW = round2(Math.min(w - 2.8, w * 0.65));
       const cellW = round2(Math.max(2.8, w - courtW));
       const cStoreys = Math.max(1, s);
+      // The cells need no more than a row of them and a corridor. What is left is a yard, on the side you look from.
+      const row = round2(Math.min(mainD, Math.max(8, Math.min(9.6, mainD * 0.62))));
+      const yardD = mainD - row >= 2.6 && cellW >= 5 ? round2(mainD - row) : 0;
+      const wingD = yardD ? row : mainD;
+      const turned = opts?.front === 'north';
       return {
         archetype,
         storeys: cStoreys,
@@ -1663,15 +1668,32 @@ export function inferArchetypeAndMassing(
               id: 'cellblock',
               kind: 'rect',
               x: round2(w / 2 - cellW / 2),
-              z: round2(-d / 2 + mainD / 2),
+              z: round2(-d / 2 + (turned ? mainD - wingD / 2 : wingD / 2)),
               w: cellW,
-              d: mainD,
+              d: wingD,
               baseStorey: 0,
               storeys: 1,
               roof: 'flat',
               wallStyle: kit === 'primitive' ? 'mud' : kit === 'medieval' ? 'stone' : 'cellbars',
               role: 'cellblock',
             },
+            ...(yardD
+              ? [
+                  {
+                    id: 'yard',
+                    kind: 'courtyard' as const,
+                    x: round2(w / 2 - cellW / 2),
+                    z: round2(-d / 2 + (turned ? yardD / 2 : mainD - yardD / 2)),
+                    w: cellW,
+                    d: yardD,
+                    storeys: 1,
+                    roof: 'open' as const,
+                    wallStyle: 'open' as const,
+                    isVoid: true,
+                    role: 'yard',
+                  },
+                ]
+              : []),
             {
               id: 'portico',
               kind: 'canopy',
@@ -2088,6 +2110,20 @@ function partitionRoomsForMassing(
     const cell = massing.volumes.find((v) => v.id === 'cellblock')!;
     const cellD = round2(Math.max(1.6, cell.d - 0.56));
     const cellHalfD = round2(cellD / 2);
+    // Side by side along one corridor, the holding cell nearest to the court; one behind the other where it is narrow.
+    const cellsW = round2(Math.max(1.8, cell.w - 0.56));
+    const row = Math.floor(cellsW / 2.6);
+    const holdW = round2(cellsW / Math.max(1, row));
+    const [holding, block] =
+      row >= 2
+        ? [
+            { x: round2(cell.x - cellsW / 2 + holdW / 2), z: cell.z, w: holdW, d: cellD },
+            { x: round2(cell.x + holdW / 2), z: cell.z, w: round2(cellsW - holdW), d: cellD },
+          ]
+        : [
+            { x: cell.x, z: round2(cell.z - cellHalfD / 2), w: cellsW, d: cellHalfD },
+            { x: cell.x, z: round2(cell.z + cellHalfD / 2), w: cellsW, d: cellHalfD },
+          ];
     const out: BlueprintRoom[] = [
       {
         id: 'courtroom',
@@ -2105,7 +2141,7 @@ function partitionRoomsForMassing(
         name: 'Holding Cell A',
         kind: 'cellar',
         storey: 0,
-        rect: { x: cell.x, z: round2(cell.z - cellHalfD / 2), w: round2(Math.max(1.8, cell.w - 0.56)), d: cellHalfD },
+        rect: holding!,
         purposeTags: ['cells', 'holding'],
         doorSide: 'w',
         volumeId: cell.id,
@@ -2116,7 +2152,7 @@ function partitionRoomsForMassing(
         name: 'Holding Cell B',
         kind: 'cellar',
         storey: 0,
-        rect: { x: cell.x, z: round2(cell.z + cellHalfD / 2), w: round2(Math.max(1.8, cell.w - 0.56)), d: cellHalfD },
+        rect: block!,
         purposeTags: ['cells', 'holding'],
         doorSide: 'w',
         volumeId: cell.id,
@@ -2292,6 +2328,7 @@ export function blueprintFor(input: BlueprintInput): BuildingBlueprint {
     : inferArchetypeAndMassing(kit, category, placeKind, w, d, storeys, roof, stylePack, input.archetype, {
         ...(input.stairKind ? { stairKind: input.stairKind } : {}),
         ...(input.doubleHeight ? { doubleHeight: true } : {}),
+        ...(input.front ? { front: input.front } : {}),
       });
   const singleStoreyPrimitive =
     archetype === 'round-hut' ||
