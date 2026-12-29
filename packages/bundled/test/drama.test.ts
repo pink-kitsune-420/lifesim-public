@@ -68,7 +68,8 @@ describe('drama manager', () => {
     const share = (setup: (g: Game) => void) => {
       let good = 0;
       let all = 0;
-      for (const seed of [5, 6]) {
+      // Enough lives that one lucky or unlucky one doesn't decide it.
+      for (const seed of [5, 6, 7, 8, 9, 10]) {
         const g = start(seed);
         // Hold the state all day (needs decay, and a mood that slips below "thriving" by the afternoon is ordinary).
         for (let h = 0; h < 60 * 24; h++) {
@@ -86,7 +87,7 @@ describe('drama manager', () => {
     expect(share((g) => g.emit('stats.set', { who: 'player', values: { ...low, money: 40 } }))).toBeGreaterThanOrEqual(0.6);
     const high = { 'need.fun': 95, 'need.social': 95, 'need.food': 95, 'need.energy': 95, 'need.hygiene': 95 };
     expect(share((g) => g.emit('stats.set', { who: 'player', values: { ...high, money: 2000 } }))).toBeLessThanOrEqual(0.4);
-  });
+  }, 180_000);
 
   it('a burst pipe: no shower at home until it is fixed the next day', () => {
     const g = start();

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { Game, hm, loadMods, MINUTES_PER_DAY, routineAt, TICK, type SaveFile } from '@lifesim/engine';
-import { npcLocationOf, residentDoing, residentRoute, roomsOfPlace, stopResident, STREET, tripOf } from '@lifesim/mod-core-life';
+import { npcLocationOf, residentDoing, residentRoute, roomsOfPlace, stayingPut, stopResident, STREET, tripOf } from '@lifesim/mod-core-life';
 import { BUNDLED_MODS, DEFAULT_MODS, modsForSetting } from '../src';
 
 const { content } = loadMods(BUNDLED_MODS, DEFAULT_MODS);
@@ -25,7 +25,8 @@ describe('residents living their day', () => {
         const before = routineAt(c, t - TICK);
         // A shift just started, after free time long enough to get there from anywhere.
         const free = [1, 2, 3, 4, 5, 6, 7, 8].every((n) => !routineAt(c, t - n * TICK));
-        if (!now?.busy || before === now || !free || appointment(c)) continue;
+        // Nor is anybody at work who is locked up, or sits in court for somebody.
+        if (!now?.busy || before === now || !free || appointment(c) || stayingPut(c, t) || stayingPut(c, t - TICK)) continue;
         shifts++;
         expect(c.location, `${c.id} at ${(t % MINUTES_PER_DAY) / 60}`).toBe(now.at);
       }

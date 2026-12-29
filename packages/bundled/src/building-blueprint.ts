@@ -506,7 +506,16 @@ export function inferBuildingCategory(placeKind?: string): BuildingCategory {
   if (k === 'home' || k === 'homes' || k === 'cottage' || k === 'house') return 'home';
   if (k === 'courthouse' || k === 'court' || k === 'magistrate' || k === 'tribunal' || k === 'assize' || k === 'conclave' || k === 'prison')
     return 'courthouse';
-  if (k === 'civic' || k === 'town-hall' || k === 'hall' || k === 'cold-store' || k === 'castle' || k === 'chapel' || k === 'notice-hall' || k === 'firehouse')
+  if (
+    k === 'civic' ||
+    k === 'town-hall' ||
+    k === 'hall' ||
+    k === 'cold-store' ||
+    k === 'castle' ||
+    k === 'chapel' ||
+    k === 'notice-hall' ||
+    k === 'firehouse'
+  )
     return 'civic';
   if (
     k === 'industry' ||

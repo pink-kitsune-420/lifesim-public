@@ -147,11 +147,11 @@ describe('NPCs reach out', () => {
       }
     }
     expect(knocked).toBeGreaterThan(0);
-    expect(g.log.some((e) => e.type === 'narrate' && /knock at the door/i.test(e.data.text))).toBe(true);
+    expect(g.log.some((e) => e.type === 'narrate' && /knock at the door|^knock knock\./i.test(e.data.text))).toBe(true);
     until(g, knocked + 90);
     expect(g.char('greta').location).not.toBe('riverside.flat');
     // Not again the same evening (or the next two).
-    const knocks = () => g.log.filter((e) => e.type === 'narrate' && /knock at the door/i.test(e.data.text)).length;
+    const knocks = () => g.log.filter((e) => e.type === 'narrate' && /knock at the door|^knock knock\./i.test(e.data.text)).length;
     const n = knocks();
     for (let h = 0; h < 2 * 24; h++) {
       g.emit('move', { who: 'player', to: 'riverside.flat' });
