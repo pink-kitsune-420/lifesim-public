@@ -30,7 +30,7 @@ test('they lock you up, you stay in there through a reload, and come out at the 
   const strip = stage.getByTestId('held');
   await page.evaluate(() => (globalThis as any).lifesim.session.perform('combat.cell||'));
   await expect(strip).toContainText('to go', { timeout: 30_000 });
-  expect(await held(page)).toMatchObject({ on: true, at: 'jail.courthouse', chalk: 0 });
+  expect(await held(page)).toMatchObject({ on: true, at: 'eastfield.prison', chalk: 0 });
   await expect(stage.getByRole('button', { name: 'Go outside', exact: true })).toHaveCount(0);
   expect((await a11yProblems(page)).filter((p) => p.includes('held') || p.startsWith('name'))).toEqual([]);
 
@@ -84,8 +84,11 @@ test('you ask to be heard, stand before the judge and say something, and it is d
   await expect(strip).toContainText('The judge wants to hear it from you', { timeout: 60_000 });
   const room = () => page.evaluate(() => (globalThis as any).lifesim.session.game.player.flags.held?.room);
   expect(await room()).toBe('courtroom');
+  // Not where the cells are.
+  expect((await held(page)).at).toBe('jail.courthouse');
   await strip.getByRole('button', { name: 'Say that you are sorry' }).click();
-  await expect.poll(room, { timeout: 30_000 }).toBe('cell-b');
+  await expect.poll(room, { timeout: 30_000 }).toBe('wing-c');
+  expect((await held(page)).at).toBe('eastfield.prison');
   await expect(strip).toContainText('to go');
   expect(errors).toEqual([]);
 });
