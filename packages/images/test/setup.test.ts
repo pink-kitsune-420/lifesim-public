@@ -8,6 +8,8 @@ describe('MIT/Apache-2.0 Image Setup & OpenAIImageSource', () => {
       expect(['Apache-2.0', 'MIT']).toContain(m.license);
       expect(m.name.toLowerCase()).not.toContain('sdxl-turbo');
       expect(m.name.toLowerCase()).not.toContain('flux.1-dev');
+      // OpenRAIL++: commercial use, but with conditions.
+      expect(m.name.toLowerCase()).not.toContain('pixart');
     }
     expect(IMAGE_BACKEND_PRESETS.some((p) => p.kind === 'comfyui')).toBe(true);
     expect(IMAGE_BACKEND_PRESETS.some((p) => p.kind === 'openai')).toBe(true);

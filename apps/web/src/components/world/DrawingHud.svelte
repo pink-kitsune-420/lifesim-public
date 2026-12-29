@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { COLORS, drawingsOf, toolOf, WIDTHS } from '@lifesim/bundled';
+  import { COLORS, drawingsOf, MOST_WORDS, toolOf, WIDTHS } from '@lifesim/bundled';
   import { session } from '../../lib/session.svelte';
   import { paintDrawing, paintStrokes, paintWall } from '../../lib/world/drawn-walls';
   import { paintName, signLook } from '../../lib/world/sign-painting';
@@ -18,6 +18,7 @@
   let line: [number, number][] | null = null;
   let pen = -1;
   let due = 0;
+  let words = $state('');
 
   // The wall itself, with what others have drawn there already.
   $effect(() => {
@@ -90,8 +91,9 @@
     // Nobody walks off by typing while they are at it.
     if (e.key === 'Tab' || ((e.key === 'Enter' || e.key === ' ') && (e.target as HTMLElement | null)?.closest('.drawing'))) return;
     e.stopPropagation();
+    const typing = (e.target as HTMLElement | null)?.tagName === 'INPUT';
     if (e.key === 'Escape') wall.putAway();
-    else if (e.key.toLowerCase() === 'z' && (e.ctrlKey || e.metaKey)) wall.undo();
+    else if (!typing && e.key.toLowerCase() === 'z' && (e.ctrlKey || e.metaKey)) wall.undo();
     else return;
     e.preventDefault();
   }
@@ -123,7 +125,7 @@
       <button type="button" disabled={!wall.strokes.length} title="Undo (Ctrl+Z)" onclick={() => wall.undo()}>Undo</button>
       <button type="button" disabled={!wall.strokes.length} onclick={() => wall.clear()}>Start over</button>
     </div>
-    <div class="sheet" style:aspect-ratio="{size.w} / {size.h}" style:--ratio={size.w / size.h}>
+    <div class="sheet" style:aspect-ratio="{size.w} / {size.h}" style:--ratio={size.w / size.h} class:shorter={wall.asks}>
       <canvas bind:this={back} width={w} height={h} aria-hidden="true"></canvas>
       <canvas bind:this={done} width={w} height={h} aria-hidden="true"></canvas>
       <canvas
@@ -165,6 +167,37 @@
         Done{wall.minutes ? ` (${wall.minutes} min)` : ''}
       </button>
     </div>
+    {#if wall.asks}
+      <form
+        class="row"
+        onsubmit={(e) => {
+          e.preventDefault();
+          void wall.ask(words);
+        }}
+      >
+        <input
+          class="words"
+          type="text"
+          bind:value={words}
+          maxlength={MOST_WORDS}
+          placeholder="a fox asleep in the snow"
+          aria-label="What it should be"
+        />
+        {#if wall.asking}
+          <span role="status">Thinking it up…</span>
+          <button type="button" onclick={() => wall.stopAsking()}>Stop</button>
+        {:else}
+          <button
+            type="submit"
+            disabled={wall.begun || !words.trim()}
+            title={wall.begun ? 'You have begun something yourself. Start over first.' : null}
+          >
+            {wall.strokes.length && !wall.begun ? 'Think of another' : 'Think it up for me'}
+          </button>
+        {/if}
+        <small>{wall.asks.own ? `Asks your own picture AI (${wall.asks.host})` : `Sends these words to ${wall.asks.host}`}</small>
+      </form>
+    {/if}
     {#if wall.notice || wall.full}<p role="status">{wall.notice ?? 'There is no room for more on this one.'}</p>{/if}
   </div>
 </div>
@@ -211,6 +244,9 @@
     overflow: hidden;
     border-radius: 6px;
   }
+  .sheet.shorter {
+    width: min(calc(100vw - 3rem), 60rem, calc((100dvh - 18.5rem) * var(--ratio)));
+  }
   canvas {
     position: absolute;
     inset: 0;
@@ -220,6 +256,19 @@
   .live {
     cursor: crosshair;
     touch-action: none;
+  }
+  .words {
+    flex: 1 1 14rem;
+    min-width: 0;
+    padding: 0.4rem 0.6rem;
+    border: 1px solid var(--line);
+    border-radius: 7px;
+    background: transparent;
+    color: inherit;
+    font: inherit;
+  }
+  small {
+    opacity: 0.75;
   }
   .colors {
     max-width: 30rem;

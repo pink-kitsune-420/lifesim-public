@@ -91,7 +91,8 @@ export const IMAGE_BACKEND_PRESETS: ImageBackendPreset[] = [
 
 /**
  * Curated local image models strictly under permissive Apache-2.0 or MIT licenses.
- * Non-commercial models (e.g. SDXL-Turbo, FLUX.1-dev) are deliberately excluded.
+ * Non-commercial models (e.g. SDXL-Turbo, FLUX.1-dev) and those with conditions of use (PixArt-Σ, SDXL: OpenRAIL++)
+ * are deliberately excluded. Checked against the publishers' own licence files on 2026-12-29: docs/AI-SETUP.md.
  */
 export const SAFE_IMAGE_MODELS: SafeImageModel[] = [
   {
@@ -104,21 +105,8 @@ export const SAFE_IMAGE_MODELS: SafeImageModel[] = [
     steps: 4,
     cfg: 1,
     backends: ['comfyui', 'openai'],
-    summary: 'Ultra-fast, lightweight permissive model ideal for laptops and 6 GB GPUs.',
+    summary: 'Ultra-fast, lightweight permissive model ideal for laptops and 6 GB GPUs. It also loads Google’s Gemma 2, which has terms of its own.',
     installHint: 'Place in ComfyUI/models/checkpoints or run via LocalAI diffusers backend.',
-  },
-  {
-    id: 'pixart-sigma',
-    name: 'PixArt-Σ (Sigma 1024px)',
-    license: 'Apache-2.0',
-    vramTier: '4-6gb',
-    vramLabel: '4–6 GB VRAM',
-    quality: 'standard',
-    steps: 20,
-    cfg: 4.5,
-    backends: ['comfyui', 'sdapi'],
-    summary: 'Sharp, prompt-faithful Apache-2.0 transformer with small memory footprint.',
-    installHint: 'Use the PixArt-Sigma checkpoint in ComfyUI or Forge.',
   },
   {
     id: 'flux-schnell-gguf',

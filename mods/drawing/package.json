@@ -8,6 +8,7 @@
   },
   "dependencies": {
     "@lifesim/engine": "*",
+    "@lifesim/images": "*",
     "@lifesim/mod-combat": "*",
     "@lifesim/mod-core-life": "*",
     "@lifesim/mod-governments": "*"

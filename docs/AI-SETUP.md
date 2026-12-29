@@ -47,7 +47,22 @@ LifeSim generates place backdrops, room views, character portraits, item thumbna
 | **SD WebUI / Forge** | `http://127.0.0.1:7860` | `--api --cors-allow-origins="*"` |
 | **OpenAI-compatible `/images/generations`** | Custom URL | Works with LocalAI, LiteLLM, OpenAI, Together |
 
-In **3. Image Models**, you can filter **Recommended MIT / Apache-2.0 Safe Models** by VRAM tier (**4–6 GB**, **8 GB**, **12 GB+**) including `Sana-Sprint 1.6B`, `Z-Image Turbo`, `FLUX.1-schnell`, and `SDXL-Turbo`.
+In **3. Image Models**, you can filter **Recommended MIT / Apache-2.0 Safe Models** by VRAM tier (**4–6 GB**, **8 GB**, **12 GB+**) including `Sana-Sprint 1.6B`, `Z-Image Turbo`, `FLUX.1-schnell` and `AuraFlow v0.3`.
+
+Licences as their publishers state them (looked up on 2026-12-29; check again before you sell anything made with one):
+
+| Model | Licence | Note |
+| :--- | :--- | :--- |
+| FLUX.1-schnell | Apache-2.0 | The card names commercial use. |
+| Z-Image-Turbo | Apache-2.0 | |
+| AuraFlow v0.3 | Apache-2.0 | Stated on the model card; there is no separate licence file. |
+| Sana-Sprint 1.6B | Apache-2.0 | Loads Gemma 2 as well, which comes under Google's Gemma terms. |
+
+Not on the list: SDXL-Turbo and FLUX.1-dev (non-commercial), PixArt-Σ and SDXL (OpenRAIL++, which allows commercial use but sets conditions).
+
+### Drawings on walls and signs
+
+Off until you switch it on: tick **Think up drawings for walls and signs** in step 3 of the setup, or the setting of the Drawing mod. The drawing board then has a line where you say what it should be. Your picture server makes a picture, which is turned into strokes with the colours and brushes you have on you. You can add to it, take lines away or ask again, and then your character draws it. Only the strokes are saved; the picture itself is not kept.
 
 ---
 

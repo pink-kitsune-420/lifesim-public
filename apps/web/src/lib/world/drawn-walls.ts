@@ -186,6 +186,7 @@ export function partOf(strokes: readonly PenStroke[], share: number): PenStroke[
 
 type Pen = CanvasRenderingContext2D;
 /** A line through all of its points, without corners. */
+/** Along the points of a stroke: gentle bends run on in a curve, and a sharp corner stays a corner. */
 function trace(c: Pen, s: PenStroke, w: number, h: number): void {
   const at = (i: number) => [s.points[i]![0] * w, s.points[i]![1] * h] as const;
   const last = s.points.length - 1;
@@ -194,8 +195,12 @@ function trace(c: Pen, s: PenStroke, w: number, h: number): void {
   c.moveTo(x0, y0);
   if (!last) c.lineTo(x0 + 0.01, y0);
   for (let i = 1; i < last; i++) {
-    const [[x, y], [nx, ny]] = [at(i), at(i + 1)];
-    c.quadraticCurveTo(x, y, (x + nx) / 2, (y + ny) / 2);
+    const [[ox, oy], [x, y], [nx, ny]] = [at(i - 1), at(i), at(i + 1)];
+    const [ax, ay, bx, by] = [x - ox, y - oy, nx - x, ny - y];
+    if (ax * bx + ay * by < 0.5 * Math.hypot(ax, ay) * Math.hypot(bx, by)) {
+      c.lineTo(x, y);
+      c.lineTo((x + nx) / 2, (y + ny) / 2);
+    } else c.quadraticCurveTo(x, y, (x + nx) / 2, (y + ny) / 2);
   }
   if (last) c.lineTo(...at(last));
   c.stroke();

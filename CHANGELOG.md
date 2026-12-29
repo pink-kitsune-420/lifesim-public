@@ -28,6 +28,7 @@ Each mod also carries its own semver in its definition; breaking data changes sh
 - Rain takes chalk off a wall, and a bucket and scrubbing brush takes off the rest. You can hide a drawing from yourself, and keep people from drawing on your own walls.
 - People in town draw too. You find a cat in chalk on a wall, a name sprayed in the night, or a few words, and whoever keeps a place dresses up both ends of its sign. Now and then you meet somebody at it, and can watch it grow. Each world has its own tools, pictures and words. Owners scrub walls clean after a while. You can switch it off in the options.
 - Tell somebody you like what they drew. Scrubbing it off under their hands goes down less well.
+- Can't think of anything to draw? If you run a picture AI of your own, you can switch on a line in the drawing board where you say what it should be. The picture becomes strokes in the colours and brushes you have, for you to change and draw. It is off until you switch it on, and nothing is sent until you press the button.
 - Being seen drawing on somebody else's wall can cost you a fine or a night in a cell, where there is law. Both this and drawing itself can be turned off in the options.
 - Every world has a real place where people are held, or its own way of putting things right: the castle's dungeon and the stocks by the gate, a courthouse with a row of cells, a brick gaol, a space station's brig, a warded cell, a locked room with a garden, or no lock at all and work to make up for it.
 - Locked up, you are taken there and stay behind the bars until your time is up. Your things are kept for you and given back at the door. You can sleep, wash, eat what is brought, look out of the window, keep moving, talk to whoever has the keys and scratch the days into the wall, or skip ahead as far as you like.
@@ -52,6 +53,8 @@ Each mod also carries its own semver in its definition; breaking data changes sh
 
 ### Fixed
 
+- Sharp corners in drawings stay sharp instead of being rounded off.
+- The picture AI setup and its guide no longer recommend PixArt-Σ, whose licence sets conditions, or SDXL-Turbo, which is not for commercial use.
 - Houses can be built in Stone Hearth, Ironbridge, New Foundry, Brassworks and Sunreach: those worlds had no floors to build with, so starting one of the ready drawings failed without a word.
 - Choosing what to do is quicker everywhere, most of all in space, where every choice worked out all the ways to every planet again.
 - Rain and snow in the 2D views no longer fall across a room you are standing in.

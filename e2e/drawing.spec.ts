@@ -91,3 +91,91 @@ test('what somebody of the town drew is on a wall when you come by', async ({ pa
   await expect.poll(() => life(page).then((l) => l.town.find((d) => d.what === 'a test')?.found), { timeout: 30_000 }).toBe(true);
   expect(errors).toEqual([]);
 });
+
+test('a picture AI is only asked when you switched that on and press the button, and what it thinks up can be changed and drawn', async ({
+  page,
+}) => {
+  test.slow();
+  const errors = watchErrors(page);
+  const sent: { prompt: string }[] = [];
+  const cors = { 'access-control-allow-origin': '*', 'access-control-allow-headers': '*' };
+  await page.route('http://127.0.0.1:7860/**', async (route) => {
+    if (route.request().method() === 'OPTIONS') return route.fulfill({ status: 200, headers: cors });
+    if (!route.request().url().endsWith('/sdapi/v1/txt2img')) return route.fulfill({ status: 404, headers: cors });
+    sent.push(route.request().postDataJSON());
+    // A red ball with a dark rim on white, or on the second try nothing but white.
+    const image = await page.evaluate((empty) => {
+      const canvas = document.createElement('canvas');
+      canvas.width = canvas.height = 256;
+      const c = canvas.getContext('2d')!;
+      c.fillStyle = '#fff';
+      c.fillRect(0, 0, 256, 256);
+      if (!empty) {
+        c.fillStyle = '#d63a34';
+        c.strokeStyle = '#111';
+        c.lineWidth = 7;
+        c.arc(128, 128, 90, 0, Math.PI * 2);
+        c.fill();
+        c.stroke();
+      }
+      return canvas.toDataURL('image/png').split(',')[1]!;
+    }, sent.length === 2);
+    return route.fulfill({ json: { images: [image] }, headers: cors });
+  });
+  await page.goto('/');
+  await page.getByTestId('title-play-now').click();
+  await expect(page.getByRole('heading', { name: 'Your flat' })).toBeVisible();
+  const setUp = (on: boolean) =>
+    page.evaluate((ai) => {
+      const { session } = (globalThis as any).lifesim;
+      session.setSetting('scenes', 'source', 'sdapi');
+      session.setSetting('scenes', 'endpoint', 'http://127.0.0.1:7860');
+      session.setSetting('drawing', 'ai', ai);
+      if (!session.game.has(session.game.player.id, 'paint-box')) session.game.give(session.game.player.id, 'paint-box', 1);
+    }, on);
+  await setUp(false);
+  await page.getByTestId('view-mode-trigger').click();
+  await page.getByRole('group', { name: 'World view mode' }).getByRole('button', { name: '2D Side', exact: true }).click();
+  const stage = page.getByTestId('world-stage-side-2d');
+  await stage.getByRole('button', { name: 'Go outside', exact: true }).click();
+  const here = stage.getByRole('button', { name: 'Paint here' });
+  const hud = page.getByTestId('drawing-hud');
+  const words = hud.getByRole('textbox', { name: 'What it should be' });
+  await here.click();
+  await expect(hud).toBeVisible();
+  await expect(words).toHaveCount(0);
+  await page.keyboard.press('Escape');
+
+  await setUp(true);
+  await here.click();
+  await expect(hud).toContainText('Asks your own picture AI (127.0.0.1)');
+  await words.fill('a red ball');
+  expect(sent).toHaveLength(0);
+  await words.press('Enter');
+  const done = hud.getByRole('button', { name: /^Done/ });
+  await expect(done).toBeEnabled({ timeout: 20_000 });
+  expect(sent.map((s) => s.prompt)).toEqual([expect.stringMatching(/^a red ball, /)]);
+  // Nothing about who they are or where they live goes along.
+  expect(JSON.stringify(sent)).not.toMatch(/Alex|Linden/);
+  expect((await a11yProblems(page)).filter((p) => p.includes('drawing') || p.startsWith('dialog') || p.startsWith('name'))).toEqual([]);
+
+  // One that comes to nothing leaves what is there.
+  await hud.getByRole('button', { name: 'Think of another' }).click();
+  await expect(hud).toContainText('There was nothing on it that could be drawn');
+  await expect(done).toBeEnabled();
+  // With a line of their own on it, no idea takes its place.
+  await line(page);
+  await expect(hud.getByRole('button', { name: 'Think it up for me' })).toBeDisabled();
+  await hud.getByRole('button', { name: 'Undo' }).click();
+  await expect(hud.getByRole('button', { name: 'Think of another' })).toBeEnabled();
+  await words.fill('naked people');
+  await words.press('Enter');
+  await expect(hud).toContainText('Everybody who walks past sees it');
+  expect(sent).toHaveLength(2);
+  await line(page);
+  await done.click();
+  await expect.poll(() => life(page).then((l) => l.drawings.length), { timeout: 60_000 }).toBe(1);
+  const [drawn] = (await life(page)).drawings;
+  expect(drawn!.strokes.split('.').length).toBeGreaterThan(3);
+  expect(errors).toEqual([]);
+});

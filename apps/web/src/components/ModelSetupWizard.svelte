@@ -3,6 +3,7 @@
   import {
     AI_PROVIDER_PRESETS,
     IMAGE_BACKEND_PRESETS,
+    ASKS,
     SAFE_IMAGE_MODELS,
     fetchAvailableModels,
     loadCutsceneMode,
@@ -26,6 +27,7 @@
 
   const content = $derived(session.game?.content ?? session.preview.content);
   const initAi = () => content.settings('ai');
+  const initDrawing = () => content.settings('drawing');
   const initScenes = () => content.settings('scenes');
 
   let step = $state<1 | 2 | 3 | 4>(1);
@@ -62,6 +64,7 @@
   let loras = $state(String(initScenes().loras ?? ''));
   let imgApiKey = $state(String(initScenes().apiKey ?? ''));
   let imgQuality = $state<'turbo' | 'standard'>(String(initScenes().quality ?? 'turbo') === 'standard' ? 'standard' : 'turbo');
+  let drawIdeas = $state(!!initDrawing()[ASKS]);
   let vramFilter = $state<'all' | VramTier>('all');
   let imgModels = $state<string[]>([]);
   let imgTesting = $state(false);
@@ -185,6 +188,7 @@
   }
 
   function applyAll() {
+    session.setSetting('drawing', ASKS, mode !== 'offline' && imgKind !== 'none' && drawIdeas);
     if (mode === 'offline') {
       session.setSetting('ai', 'enabled', false);
       session.setSetting('scenes', 'source', 'painted');
@@ -407,7 +411,7 @@
               <span>Speed / Quality</span>
               <select bind:value={imgQuality}>
                 <option value="turbo">Fast / Turbo (4–8 steps — FLUX.1-schnell, Sana, Z-Image)</option>
-                <option value="standard">Standard (20–28 steps — PixArt-Σ, AuraFlow)</option>
+                <option value="standard">Standard (20–28 steps — AuraFlow)</option>
               </select>
             </label>
             {#if imgKind === 'openai'}
@@ -438,6 +442,10 @@
               </p>
             {/if}
           {/if}
+          <label class="tick">
+            <input type="checkbox" bind:checked={drawIdeas} />
+            <span>Think up drawings for walls and signs: you say what it should be, it becomes strokes, and you draw it</span>
+          </label>
         {:else}
           <p class="status ok">Built-in Procedural Vector Art active — zero GPU needed, works offline everywhere!</p>
         {/if}

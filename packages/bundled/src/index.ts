@@ -715,6 +715,13 @@ export {
   type FieldNow,
 } from '@lifesim/mod-farming';
 export {
+  ASKS,
+  MOST_WORDS,
+  pictureFor,
+  traceStrokes,
+  wontAsk,
+  type Pixels,
+  type TraceOptions,
   COLORS,
   drawingNow,
   drawingsNear,
@@ -2148,6 +2155,10 @@ export * from './shopping';
 export * from './edition';
 export * from './cutscene-director';
 export {
+  blobOf,
+  gpu,
+  hash32,
+  type ImageSource,
   ComfyVideoSource,
   DEFAULT_VIDEO_CONFIG,
   IMAGE_BACKEND_PRESETS,

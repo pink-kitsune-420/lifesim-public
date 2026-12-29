@@ -20,17 +20,20 @@ import {
   type TownWork,
   type Work,
 } from './drawings';
+import { ASKS } from './asking';
 import { metresOf } from './strokes';
 import { ITEMS, SCRUBBER, toolOf, TOOLS, toolsHeld, type DrawingTool } from './tools';
 import { MOTIFS, WORDS, type MotifDef, type WallWords } from './motifs';
 import { drawingNow, TOWN, TOWN_STEP, townDraws } from './townsfolk';
 import { answerFor, TROUBLE_LINES, WALLS_LAW } from './trouble';
 
+export * from './asking';
 export * from './drawings';
 export * from './motifs';
 export * from './strokes';
 export * from './townsfolk';
 export * from './tools';
+export * from './trace';
 export * from './trouble';
 
 /** How long somebody was at it, by how much they drew: the variants of `drawing.draw`, in minutes. */
@@ -87,6 +90,16 @@ export const drawing: ModDefinition = {
   description: 'Paint your own sign, or draw, chalk and spray on walls. It stays there, until the rain or somebody with a brush gets to it.',
   requires: { 'core-life': '^0.3.2' },
   optional: { combat: '^0.2.0', governments: '^0.1.0' },
+  settings: [
+    {
+      id: ASKS,
+      label: 'Have drawings thought up by your picture AI',
+      type: 'boolean',
+      default: false,
+      description:
+        'Adds a line to the drawing board where you say what it should be. Your own picture server (see the AI & Art setup) makes a picture, and it is turned into strokes for you to change and draw. Nothing is sent until you ask.',
+    },
+  ],
   setup(api) {
     const tools = api.defineRegistry<DrawingTool>('drawing-tools');
     for (const t of TOOLS) tools.add(t);

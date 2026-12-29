@@ -1,4 +1,5 @@
 import {
+  ASKS,
   drawingsNear,
   drawingsOf,
   drawKey,
@@ -21,6 +22,7 @@ import {
 } from '@lifesim/bundled';
 import { owns, type Game } from '@lifesim/engine';
 import { session } from '../session.svelte';
+import { drawnFor, pictureServer } from './asked-picture';
 import { DRAWS, partOf, SIDES, wallBeside, type WallSpot } from './drawn-walls';
 import { signSpot } from './street-scene';
 import { recordWorldPosition, type WorldController } from './world-controller';
@@ -49,6 +51,8 @@ export interface AtWall {
 const SHOWN_S = 6;
 /** The number of the newest drawing in the world. */
 const lastOf = (game: Game): number => drawingsOf(game.world).reduce((n, d) => Math.max(n, d.n), 0);
+const serverNow = () => (session.game ? pictureServer(session.game.content, session.modSettings.scenes) : null);
+
 /** Standing at a wall with something to draw with, from picking it up to stepping back. */
 export class WallState {
   offer = $state.raw<WallOffer | null>(null);
@@ -64,6 +68,13 @@ export class WallState {
   notice = $state<string | null>(null);
   /** The game is letting the time pass that it took. */
   busy = $state(false);
+
+  /** Where a picture model would be asked, if the player has one and wants that. */
+  asks = $state.raw<{ host: string; own: boolean } | null>(null);
+  asking = $state(false);
+  private asked: PenStroke[] | null = null;
+  private stop: AbortController | null = null;
+  private before: PenStroke[][] = [];
 
   private ctrl: WorldController | null = null;
   private lookedFor = '';
@@ -126,6 +137,10 @@ export class WallState {
     if (same) this.onSign = kept.sign;
     this.pick((same && kept.tool) || this.offer?.tool?.id || tools[0]!.id);
     this.strokes = same ? kept.strokes : [];
+    this.before = [];
+    this.asked = null;
+    const server = session.modSettings.drawing?.[ASKS] ? serverNow() : null;
+    this.asks = server && { host: server.host, own: server.own };
     const me = ctrl.getPlayer();
     const { out } = SIDES[spot.face];
     ctrl.atWall = { yaw: Math.atan2(-out[0], -out[1]), x: me.x, z: me.z, motion: DRAWS[this.tool!.look] };
@@ -180,20 +195,58 @@ export class WallState {
   add(points: readonly (readonly [number, number])[]): void {
     if (!points.length || this.full) return;
     const room = MOST_POINTS - this.points;
+    this.before.push(this.strokes);
     this.strokes = [...this.strokes, { color: this.color, width: this.width, points: thinOut(points).slice(0, room) }];
     this.showDraft();
   }
   undo(): void {
-    this.strokes = this.strokes.slice(0, -1);
+    // A picture that was thought up came all at once, and goes all at once.
+    this.strokes = this.before.pop() ?? this.strokes.slice(0, -1);
     this.showDraft();
   }
   clear(): void {
+    this.before = [];
     this.strokes = [];
     this.showDraft();
   }
   setKeepName(keep: boolean): void {
     this.keepName = keep;
     this.showDraft();
+  }
+
+  /** Something of their own is up there, which nobody else's idea may take the place of. */
+  get begun(): boolean {
+    return this.strokes.length > 0 && this.strokes !== this.asked;
+  }
+  /** Have something thought up, as strokes to go on with. */
+  async ask(words: string): Promise<void> {
+    const { at, tool } = this;
+    const server = serverNow();
+    if (!at || !tool || !server || this.asking || this.begun) return;
+    const stop = (this.stop = new AbortController());
+    this.asking = true;
+    this.notice = null;
+    const { onSign, size } = this;
+    try {
+      const strokes = await drawnFor(words, server.source, { tool, ...size }, stop.signal);
+      // Meanwhile they may have walked off, taken up something else or begun by themselves.
+      if (stop.signal.aborted || this.at !== at || this.tool !== tool || this.onSign !== onSign || this.begun) return;
+      this.before.push([]);
+      this.strokes = this.asked = strokes;
+      this.showDraft();
+    } catch (err) {
+      if (!stop.signal.aborted && this.at === at) this.notice = (err as Error).message;
+    } finally {
+      if (this.stop === stop) {
+        this.stop = null;
+        this.asking = false;
+      }
+    }
+  }
+  stopAsking(): void {
+    this.stop?.abort();
+    this.stop = null;
+    this.asking = false;
   }
 
   private work() {
@@ -229,6 +282,7 @@ export class WallState {
     if (!ctrl || !work || !game || this.busy) return;
     const no = whyNot(game.world, game.player.id, work.place, work.sign);
     if (no) return void (this.notice = no);
+    this.stopAsking();
     this.busy = true;
     const was = this.at!;
     const { strokes, minutes } = this;
@@ -278,6 +332,7 @@ export class WallState {
   }
   /** Leave it for now. */
   putAway(): void {
+    this.stopAsking();
     const { at, tool } = this;
     if (at && tool && this.strokes.length) this.kept = { x: at.spot.x, z: at.spot.z, sign: this.onSign, tool: tool.id, strokes: this.strokes };
     this.at = null;
