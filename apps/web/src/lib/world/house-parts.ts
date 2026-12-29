@@ -1472,6 +1472,7 @@ export function splitHouseCut(
     houseFall?: number;
     blueprint?: {
       storeyH: number;
+      front?: string;
       massing?: {
         hasCourtyard?: boolean;
         volumes: readonly { id: string; kind: string; x: number; z: number; w: number; d: number; isVoid?: boolean }[];
@@ -1540,10 +1541,12 @@ export function splitHouseCut(
     const localZ = who.z - o.z;
     for (const v of volumes) {
       if (v.isVoid || v.kind === 'courtyard') continue;
-      const insideVol = Math.abs(localX - v.x) <= v.w / 2 + 0.35 && Math.abs(localZ - v.z) <= v.d / 2 + 0.35;
+      // Drawn the other way round when its front is to the north.
+      const [vx, vz] = o.blueprint?.front === 'north' ? [-v.x, -v.z] : [v.x, v.z];
+      const insideVol = Math.abs(localX - vx) <= v.w / 2 + 0.35 && Math.abs(localZ - vz) <= v.d / 2 + 0.35;
       // Cull roof of the wing containing the player OR any wing lying between the player and the camera.
-      const toVolX = v.x - localX;
-      const toVolZ = v.z - localZ;
+      const toVolX = vx - localX;
+      const toVolZ = vz - localZ;
       const alongVol = toVolX * nx + toVolZ * nz;
       const perpVol = Math.abs(toVolX * -nz + toVolZ * nx);
       const blocksCam = alongVol > -0.5 && alongVol < Math.max(o.w, o.d) && perpVol < Math.max(v.w, v.d) * 0.65;
