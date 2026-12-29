@@ -25,7 +25,9 @@ const soaking = new WeakMap<THREE.Material, Soaking>();
 
 /** Says that water gets into this material. Returns what its shader reads to shine. */
 export function soaksUp(material: THREE.MeshStandardMaterial, as: Soaks): Pick<Soaking, 'sheen' | 'age' | 'stains'> {
-  const s: Soaking = { as, sheen: { value: 0 }, age: { value: new THREE.Vector2() }, stains: { value: [new THREE.Vector4(), new THREE.Vector4()] } };
+  // Clean to begin with. A Vector4 left to itself has a w of 1, which would be as much spilled on it as there can be.
+  const none = () => new THREE.Vector4(0, 0, 0, 0);
+  const s: Soaking = { as, sheen: { value: 0 }, age: { value: new THREE.Vector2() }, stains: { value: [none(), none()] } };
   soaking.set(material, s);
   return s;
 }

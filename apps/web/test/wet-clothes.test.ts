@@ -13,6 +13,7 @@ import {
   wetnessOf,
 } from '@lifesim/bundled';
 import { buildProceduralAnimeRig } from '../src/lib/rig3d';
+import { soaksUp } from '../src/lib/rig3d/wet-cloth';
 
 const light = (hex: string) => {
   const c = new THREE.Color(hex);
@@ -109,5 +110,12 @@ describe('getting wet', () => {
         rig.dispose();
       }
     }
+  });
+
+  it('starts out clean, also where nobody says how dirty it is, as in the character creator', () => {
+    const cloth = soaksUp(new THREE.MeshStandardMaterial(), 'cloth');
+    expect(cloth.sheen.value).toBe(0);
+    expect(cloth.age.value.toArray()).toEqual([0, 0]);
+    expect(cloth.stains.value.map((v) => v.w)).toEqual([0, 0]);
   });
 });
