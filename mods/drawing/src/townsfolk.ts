@@ -32,16 +32,19 @@ export function placesWithWalls(world: World): Place[] {
   const closed = closedPlaces(world);
   return Object.values(world.places).filter((p) => p.public && !p.hidden && !world.characters[p.owner ?? '']?.isPlayer && !closed.includes(p.id) && p.viewpoint !== 'exterior' && !p.tags.some((t) => t === 'park' || t === 'outdoors' || t === 'vehicle')); // prettier-ignore
 }
-/** Who spends most of their working week there. */
-export function keeperOfPlace(world: World, place: Id): Character | null {
-  let best: { c: Character; hours: number } | null = null;
+/** Who spends most of their working week at each place. */
+function keepers(world: World): Map<Id, Character> {
+  const best = new Map<Id, { c: Character; hours: number }>();
   for (const c of Object.values(world.characters)) {
-    if (c.isPlayer || isDead(c)) continue;
-    const hours = (c.routine ?? []).reduce((n, b) => n + (b.at === place && b.busy ? b.days.length * ((b.to - b.from + MINUTES_PER_DAY) % MINUTES_PER_DAY) : 0), 0);
-    if (hours > 0 && (!best || hours > best.hours)) best = { c, hours };
+    if (c.isPlayer || !c.routine || isDead(c)) continue;
+    const hours = new Map<Id, number>();
+    for (const b of c.routine)
+      if (b.busy) hours.set(b.at, (hours.get(b.at) ?? 0) + b.days.length * ((b.to - b.from + MINUTES_PER_DAY) % MINUTES_PER_DAY));
+    for (const [at, n] of hours) if (n > (best.get(at)?.hours ?? 0)) best.set(at, { c, hours: n });
   }
-  return best?.c ?? null;
-}; // prettier-ignore
+  return new Map([...best].map(([at, { c }]) => [at, c]));
+}
+export const keeperOfPlace = (world: World, place: Id): Character | null => keepers(world).get(place) ?? null;
 
 const pickOf = <T>(list: readonly T[], weight: (t: T) => number, dice: Rng): T | undefined => {
   let roll = dice.next() * list.reduce((n, t) => n + weight(t), 0);
@@ -97,8 +100,9 @@ function firstOnes(game: Game): void {
   const dice = diceFor(game, 'drawing.first');
   const back = (days: number) => world.time - Math.floor((1 + dice.next() * days) * MINUTES_PER_DAY);
   const walls = placesWithWalls(world);
+  const kept = keepers(world);
   for (const p of walls) {
-    const keeper = keeperOfPlace(world, p.id);
+    const keeper = kept.get(p.id);
     if (!keeper || dice.next() > Math.min(0.9, 0.4 * keenness(keeper))) continue;
     const it = make(game, 'sign', dice, keeper.name);
     if (it) begin(game, { by: keeper.id, place: p.id, sign: true, ...it }, back(200));
