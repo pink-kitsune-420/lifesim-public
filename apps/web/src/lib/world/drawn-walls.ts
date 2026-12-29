@@ -6,6 +6,14 @@ import { seededRandom, type PropPart } from './prop-parts';
 type Look = DrawingTool['look'];
 /** A drawing with how to lay it down. `n` is 0 for the one still being made. */
 export type ShownDrawing = Omit<Drawing, 'by' | 'at'> & { look: Look };
+/** How somebody moves who draws with it. */
+export const DRAWS: Record<Look, string> = {
+  spray: 'spraying',
+  brush: 'brushing',
+  chalk: 'chalking',
+  charcoal: 'chalking',
+  light: 'chalking',
+};
 /** A patch of wall within arm's reach. */
 export interface WallSpot extends Pick<Work, 'place' | 'x' | 'y' | 'z' | 'face' | 'w' | 'h'> {
   o: OutdoorObject;
@@ -93,12 +101,46 @@ export function wallBeside(houses: readonly OutdoorObject[], me: { x: number; y:
   return best?.spot ?? null;
 }
 
+/** Room for something of `w` by `h` metres on a side of a house: bare wall, clear of windows, doors and pipes. */
+export interface Room {
+  x: number;
+  z: number;
+  y: number;
+  face: Face;
+}
+export function roomsOnWall(o: OutdoorObject, face: Face, w: number, h: number): Room[] {
+  const side = SIDES[face];
+  const plates = platesOf(o.parts, side).filter((q) => q.y0 < 2.6 && q.y1 > 0.3);
+  const area = (q: Plate) => (q.u1 - q.u0) * (Math.min(q.y1, 2.6) - Math.max(0.3, q.y0));
+  const walls = plates.filter((q) => !isGlass(q.p) && q.y1 - q.y0 > 1.2 && q.u1 - q.u0 > 0.4);
+  const wall = [...walls].sort((a, b) => area(b) - area(a) || b.out - a.out)[0];
+  if (!wall) return [];
+  const flat = walls.filter((q) => Math.abs(q.out - wall.out) < 0.03);
+  const inWay = plates.filter((q) => q.out > wall.out + 0.006 && q.out < wall.out + 1.2);
+  const out: Room[] = [];
+  const [from, to] = [Math.min(...flat.map((q) => q.u0)) + w / 2 + 0.08, Math.max(...flat.map((q) => q.u1)) - w / 2 - 0.08];
+  for (let u = from; u <= to; u += 0.2)
+    for (const y of [0.95, 0.6, 1.25]) {
+      if (y + h > 2.4) continue;
+      const [a, b, lo, hi] = [u - w / 2, u + w / 2, y, y + h];
+      const on = (q: Plate) => over(q.u0, q.u1, a, b) * over(q.y0, q.y1, lo, hi);
+      if (flat.reduce((n, q) => n + on(q), 0) < w * h * 0.98 || inWay.some((q) => on(q) > 0.012)) continue;
+      out.push({ x: o.x + side.right[0] * u + side.out[0] * wall.out, z: o.z + side.right[1] * u + side.out[1] * wall.out, y, face });
+      break;
+    }
+  return out;
+}
+
 /** The house a drawing is on. */
 export function houseOf(houses: Iterable<OutdoorObject>, d: Pick<ShownDrawing, 'x' | 'z' | 'place'>): OutdoorObject | null {
-  for (const o of houses)
-    if (o.kind === 'building' && Math.abs(d.x - o.x) < o.w / 2 + 0.6 && Math.abs(d.z - o.z) < o.d / 2 + 0.6 && (!d.place || o.placeId === d.place))
-      return o;
-  return null;
+  let best: { o: OutdoorObject; past: number } | null = null;
+  for (const o of houses) {
+    if (o.kind !== 'building' || (d.place && o.placeId !== d.place)) continue;
+    // Houses in a row touch: the one it is on, not the one it is next to.
+    const past = Math.max(0, Math.abs(d.x - o.x) - o.w / 2) + Math.max(0, Math.abs(d.z - o.z) - o.d / 2);
+    if (Math.abs(d.x - o.x) < o.w / 2 + 0.6 && Math.abs(d.z - o.z) < o.d / 2 + 0.6 && (!best || past < best.past)) best = { o, past };
+  }
+  return best?.o ?? null;
 }
 
 /** One flat piece of what a drawing lies on: across and up the drawing from 0 to 1, and metres out from the wall. */

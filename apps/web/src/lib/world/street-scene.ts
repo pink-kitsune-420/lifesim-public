@@ -499,8 +499,19 @@ export class StreetScene {
     const look = signLook(kit, seed, o.blueprint?.category === 'home');
     const at = signSpot(o, side);
     return this.signPicture(key, at.w, at.h, look.lit || d.look === 'light', (c, w, h) => {
-      paintName(c, w, h, d.name ? label : '', look, null, seed);
-      paintDrawing(c, w, h, d);
+      if (!d.town) {
+        paintName(c, w, h, d.name ? label : '', look, null, seed);
+        return paintDrawing(c, w, h, d);
+      }
+      // Whoever works there left the name as it was, and dressed up both ends.
+      const end = (x: number, y: number, r: number) => {
+        const size = Math.min(r * 3, h * 0.86);
+        c.save();
+        c.translate(x - size / 2, y - size / 2);
+        paintDrawing(c, size, size, d);
+        c.restore();
+      };
+      paintName(c, w, h, label, look, end, seed);
     });
   }
 

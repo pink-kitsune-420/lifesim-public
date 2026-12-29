@@ -26,6 +26,8 @@ Each mod also carries its own semver in its definition; breaking data changes sh
 - Some houses have bays over the street and a second gable.
 - Draw on walls and paint your own sign, by hand, with the mouse, a finger or a pen. There is charcoal, chalk, paint, spray cans or a light pen, depending on the world. It goes up line by line while you stand there, lies over bricks, sills and timbers, is saved, and everyone in a shared world sees it.
 - Rain takes chalk off a wall, and a bucket and scrubbing brush takes off the rest. You can hide a drawing from yourself, and keep people from drawing on your own walls.
+- People in town draw too. You find a cat in chalk on a wall, a name sprayed in the night, or a few words, and whoever keeps a place dresses up both ends of its sign. Now and then you meet somebody at it, and can watch it grow. Each world has its own tools, pictures and words. Owners scrub walls clean after a while. You can switch it off in the options.
+- Tell somebody you like what they drew. Scrubbing it off under their hands goes down less well.
 - Being seen drawing on somebody else's wall can cost you a fine or a night in a cell, where there is law. Both this and drawing itself can be turned off in the options.
 - Signs are painted the way each world would do it, from carved boards to enamel and gilt, with a picture of the trade, and hang out over the street where people once did that.
 - Streets have kerbs, gutters, paving of their time, and mended patches.

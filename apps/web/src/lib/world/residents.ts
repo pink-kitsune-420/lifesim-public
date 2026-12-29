@@ -10,12 +10,15 @@ import {
   residentDoing,
   residentOnStreet,
   STREET,
+  toolOf,
   townLifeOf,
 } from '@lifesim/bundled';
 import type { Character, Game } from '@lifesim/engine';
 import type { OpenWorld } from './open-world';
+import { DRAWS } from './drawn-walls';
 import { perchFor } from './perches';
 import { hashText } from './prop-parts';
+import type { TownWalls } from './town-walls';
 import type { InteriorZone, WorldActorState } from './world-controller';
 import type { WorldPortal } from './world-interfaces';
 
@@ -213,7 +216,15 @@ export class Residents {
   }
 
   /** People on the pavements around the player, and those spending time at this open-air place. */
-  syncStreet(placeId: string, zoneId: string, me: Point, open: OpenWorld, openAir: Point | null, drivingIds?: ReadonlySet<string>): void {
+  syncStreet(
+    placeId: string,
+    zoneId: string,
+    me: Point,
+    open: OpenWorld,
+    openAir: Point | null,
+    drivingIds?: ReadonlySet<string>,
+    walls?: TownWalls,
+  ): void {
     this.enterZone(zoneId);
     const { world } = this.game;
     const seen = new Set<string>();
@@ -231,7 +242,8 @@ export class Residents {
       for (const o of open.near(anchor.x, anchor.z, 20).flatMap((c) => c.objects))
         if (o.kind === 'bench' && Math.hypot(o.x - anchor.x, o.z - anchor.z) < 14) benches.push({ x: o.x, z: o.z });
     for (const c of this.others()) {
-      if (drivingIds?.has(c.id)) continue;
+      const drawing = hasFire || stormy ? null : (walls?.drawer(open, c.id) ?? null);
+      if (drivingIds?.has(c.id) && !drawing) continue;
       const paused = pausedTripOf(c, world.time)?.paused;
       const walking = c.location === STREET ? residentOnStreet(world, c.id, this.now) : null;
       const staffMeta = c.flags.businessStaff as
@@ -252,6 +264,11 @@ export class Residents {
         at = { x: paused.x, z: paused.z, yaw: Math.atan2(me.x - paused.x, me.z - paused.z) };
         motion = 'talking';
         doing = 'stopping for a word';
+      } else if (drawing) {
+        at = drawing;
+        motion = DRAWS[toolOf(this.game, drawing.d.tool)?.look ?? 'chalk'];
+        doing = `drawing ${drawing.d.what ?? 'something'} on the wall`;
+        gatheredAtSpot = true;
       } else if (walking) {
         at = walking;
         if (stormy) doing = 'hurrying out of the storm';

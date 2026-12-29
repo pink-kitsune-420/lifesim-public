@@ -39,6 +39,7 @@ import { findClimbSurface, planVault, stepVault, type VaultState } from './climb
 import { transitMoversFromVehicles, transitVehiclesForStops, type TransitStop, type TransitVehicle } from './transit-lines';
 import { Balance, FIRM, footingAt, SeenPuddles, underfoot, type Footing } from './grip';
 import { SeenDrawings } from './seen-drawings';
+import { TownWalls } from './town-walls';
 import type { ShownDrawing } from './drawn-walls';
 import { SeenStains } from './leave-marks';
 import type { ShownStain } from './stain-shapes';
@@ -1126,10 +1127,12 @@ export class WorldController {
   atWall: { yaw: number; x: number; z: number; motion: string; left?: true } | null = null;
   /** What they have drawn so far. */
   draft: ShownDrawing | null = null;
-  private readonly seenDrawings = new SeenDrawings();
+  /** Where the town's own drawings are. */
+  readonly townWalls = new TownWalls(() => this.game.world);
+  private readonly seenDrawings = new SeenDrawings(this.townWalls);
   /** What people have drawn on the walls round here. */
   getDrawings(): readonly ShownDrawing[] {
-    return this.outside.active ? this.seenDrawings.of(this.game, this.player, this.draft) : [];
+    return this.outside.active ? this.seenDrawings.of(this.game, this.outside.open, this.player, this.draft) : [];
   }
   private stepAtWall(dt: number, moving: boolean): void {
     const at = this.atWall;
@@ -3806,6 +3809,7 @@ export class WorldController {
       out.open,
       openAir ? out.open.doorOf(place.id) : null,
       trafficOf(this.game.world).activeDriverIds(),
+      this.townWalls,
     );
     const base: InteriorZone = {
       kind: 'exterior',

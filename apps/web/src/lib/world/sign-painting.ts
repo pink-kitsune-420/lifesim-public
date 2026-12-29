@@ -354,8 +354,16 @@ function weather(c: Pen, w: number, h: number, wear: number, rnd: () => number):
   c.restore();
 }
 
-/** Paints a name to fill a board of `w` by `h` pixels. */
-export function paintName(c: Pen, w: number, h: number, name: string, look: SignLook, emblem: Emblem | null, seed: number): void {
+/** Paints a name to fill a board of `w` by `h` pixels, between two emblems or two of whatever `emblem` paints there. */
+export function paintName(
+  c: Pen,
+  w: number,
+  h: number,
+  name: string,
+  look: SignLook,
+  emblem: Emblem | ((x: number, y: number, r: number) => void) | null,
+  seed: number,
+): void {
   const rnd = seededRandom(seed);
   const text = look.caps ? name.toUpperCase() : name;
   const rim = h * 0.09;
@@ -430,7 +438,10 @@ export function paintName(c: Pen, w: number, h: number, name: string, look: Sign
   }
   if (emblem) {
     const out = Math.min(w / 2 - side - r, total / 2 + r * 1.9);
-    for (const k of [-1, 1]) emblemAt(c, emblem, w / 2 + k * out, h / 2, r, look, (rnd() - 0.5) * look.wobble * 0.1);
+    for (const k of [-1, 1]) {
+      if (typeof emblem === 'function') emblem(w / 2 + k * out, h / 2, r);
+      else emblemAt(c, emblem, w / 2 + k * out, h / 2, r, look, (rnd() - 0.5) * look.wobble * 0.1);
+    }
   }
   weather(c, w, h, look.wear, rnd);
 }

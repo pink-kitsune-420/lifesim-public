@@ -21,7 +21,7 @@ import {
 } from '@lifesim/bundled';
 import { owns, type Game } from '@lifesim/engine';
 import { session } from '../session.svelte';
-import { partOf, SIDES, wallBeside, type WallSpot } from './drawn-walls';
+import { DRAWS, partOf, SIDES, wallBeside, type WallSpot } from './drawn-walls';
 import { signSpot } from './street-scene';
 import { recordWorldPosition, type WorldController } from './world-controller';
 
@@ -47,13 +47,6 @@ export interface AtWall {
 
 /** Seconds in which it goes up on the wall: they have already taken the time to draw it. */
 const SHOWN_S = 6;
-const MOTION: Record<DrawingTool['look'], string> = {
-  spray: 'spraying',
-  brush: 'brushing',
-  chalk: 'chalking',
-  charcoal: 'chalking',
-  light: 'chalking',
-};
 /** The number of the newest drawing in the world. */
 const lastOf = (game: Game): number => drawingsOf(game.world).reduce((n, d) => Math.max(n, d.n), 0);
 /** Standing at a wall with something to draw with, from picking it up to stepping back. */
@@ -95,6 +88,8 @@ export class WallState {
     const who = game.player.id;
     const tools = free ? toolsHeld(game, who) : [];
     const any = free && drawingsOf(game.world).length > 0;
+    const found = any ? ctrl.townWalls.settled(ctrl.getOpenWorld(), me, 14) : [];
+    if (found.length) session.mutateLive((g) => found.forEach((f) => g.emit('drawing.found', f)));
     let scrub: number | null = null;
     if (any)
       for (const d of drawingsNear(game, who, 60)) {
@@ -133,7 +128,7 @@ export class WallState {
     this.strokes = same ? kept.strokes : [];
     const me = ctrl.getPlayer();
     const { out } = SIDES[spot.face];
-    ctrl.atWall = { yaw: Math.atan2(-out[0], -out[1]), x: me.x, z: me.z, motion: MOTION[this.tool!.look] };
+    ctrl.atWall = { yaw: Math.atan2(-out[0], -out[1]), x: me.x, z: me.z, motion: DRAWS[this.tool!.look] };
     this.showDraft();
   }
   private signOf(ctrl: WorldController, spot: WallSpot): SignPlace | null {
@@ -153,7 +148,7 @@ export class WallState {
     const tool = this.at?.tools.find((t) => t.id === id);
     if (!tool) return;
     this.tool = tool;
-    if (this.ctrl?.atWall) this.ctrl.atWall.motion = MOTION[tool.look];
+    if (this.ctrl?.atWall) this.ctrl.atWall.motion = DRAWS[tool.look];
     this.lastTool = id;
     if (!tool.colors.includes(this.color)) this.color = tool.colors[Math.min(4, tool.colors.length - 1)]!;
     if (!tool.widths.includes(this.width)) this.width = tool.widths[Math.min(1, tool.widths.length - 1)]!;

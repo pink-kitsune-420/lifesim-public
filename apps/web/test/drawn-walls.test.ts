@@ -5,6 +5,7 @@ import { houseOf, partOf, patchesUnder, SIDES, wallBeside, type ShownDrawing, ty
 import { DrawnWalls } from '../src/lib/world/drawn-walls-3d';
 import type { OutdoorObject } from '../src/lib/world/open-world';
 import { SeenDrawings } from '../src/lib/world/seen-drawings';
+import { TownWalls } from '../src/lib/world/town-walls';
 import * as THREE from 'three';
 import { createWorldMaterials } from '../src/lib/world/prop-mesh';
 import { StreetScene } from '../src/lib/world/street-scene';
@@ -100,10 +101,10 @@ describe('paint', () => {
 
 describe('drawings in the street', () => {
   it('are the same list until something changes', () => {
-    const { game } = make('city');
-    const seen = new SeenDrawings();
+    const { game, open } = make('city');
+    const seen = new SeenDrawings(new TownWalls(() => game.world));
     const at = { x: 0, z: 0 };
-    const look = (draft: ShownDrawing | null = null) => seen.of(game, at, draft);
+    const look = (draft: ShownDrawing | null = null) => seen.of(game, open, at, draft);
     expect(look()).toBe(look());
     const { o: _, ...spot } = reach(HOME, 'z', 2)!;
     const put = (x: number) => game.emit('drawing.made', { by: game.player.id, tool: 'spray', ...spot, x, z: 0, strokes: packStrokes([LINE]) });

@@ -139,7 +139,12 @@ test('what one draws on a wall, the other sees there', async ({ page, browser })
   const other = await context.newPage();
   await fakeModel(other);
   const drawn = (at: Page) =>
-    at.evaluate(() => ((globalThis as any).lifesim.session.game.world.flags.drawings?.list ?? []).map((d: any) => [d.by, d.tool, d.strokes]));
+    at.evaluate(() =>
+      // What the town's own people draw is there as well.
+      ((globalThis as any).lifesim.session.game.world.flags.drawings?.list ?? [])
+        .filter((d: any) => !d.town)
+        .map((d: any) => [d.by, d.tool, d.strokes]),
+    );
   try {
     await enter(page, 'Wren');
     await enter(other, 'Ada');

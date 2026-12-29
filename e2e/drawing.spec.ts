@@ -6,9 +6,11 @@ const life = (page: Page) =>
   page.evaluate(() => {
     const { session } = (globalThis as any).lifesim;
     // Still loading.
-    if (!session.game) return { drawings: [], busy: true };
+    if (!session.game) return { drawings: [], town: [], busy: true };
     const { world } = session.game;
-    return { drawings: (world.flags.drawings?.list ?? []) as { tool: string; sign?: true; strokes: string }[], busy: !!session.timedActivity };
+    const all = (world.flags.drawings?.list ?? []) as { tool: string; sign?: true; strokes: string; town?: true; found?: true; what?: string }[];
+    // What the player made, and what the town did.
+    return { drawings: all.filter((d) => !d.town), town: all.filter((d) => d.town), busy: !!session.timedActivity };
   });
 async function line(page: Page) {
   const box = (await page.getByTestId('drawing-canvas').boundingBox())!;
@@ -67,5 +69,25 @@ test('you can spray a wall and paint your sign by hand, and take both off again'
   await stage.getByRole('button', { name: 'Scrub off' }).click();
   await page.evaluate(() => ((globalThis as any).lifesim.session.manualWarp = true));
   await expect.poll(() => life(page).then((l) => l.drawings.map((d) => !!d.sign)), { timeout: 30_000 }).toEqual([true]);
+  expect(errors).toEqual([]);
+});
+
+test('what somebody of the town drew is on a wall when you come by', async ({ page }) => {
+  test.slow();
+  const errors = watchErrors(page);
+  await page.goto('/');
+  await page.getByTestId('title-play-now').click();
+  await expect(page.getByRole('heading', { name: 'Your flat' })).toBeVisible();
+  await page.evaluate(() => {
+    const { game } = (globalThis as any).lifesim.session;
+    const { time } = game.world;
+    const at = { by: 'mara', tool: 'spray', place: game.player.location, w: 1, h: 0.8, what: 'a test' };
+    // The strokes of another, whatever it was: only that it goes up counts here.
+    game.emit('drawing.town', { ...at, strokes: 'FBGgGgYgYgsgGg', at: time - 60, until: time - 20 });
+  });
+  await page.getByTestId('view-mode-trigger').click();
+  await page.getByRole('group', { name: 'World view mode' }).getByRole('button', { name: '2D Side', exact: true }).click();
+  await page.getByTestId('world-stage-side-2d').getByRole('button', { name: 'Go outside', exact: true }).click();
+  await expect.poll(() => life(page).then((l) => l.town.find((d) => d.what === 'a test')?.found), { timeout: 30_000 }).toBe(true);
   expect(errors).toEqual([]);
 });
