@@ -257,7 +257,7 @@ export class StreetScene {
   private hidden: THREE.Object3D[] = [];
   private hiddenSigns: SignEntry[] = [];
   /** Houses that have made way for the player, or are cut open. */
-  private readonly away = new Set<string>();
+  private readonly away = new Map<string, OutdoorObject>();
   private readonly walls = new DrawnWalls();
   private splitQuads: QuadBatch[] = [];
   private readonly cutMeshes = new Map<string, { key: string; group: THREE.Group }>();
@@ -808,6 +808,11 @@ export class StreetScene {
     }
   }
 
+  /** Whether the house at a spot is there to see, and not taken out of the picture or opened up. */
+  stands(x: number, z: number): boolean {
+    for (const o of this.away.values()) if (Math.abs(x - o.x) <= o.w / 2 + 0.6 && Math.abs(z - o.z) <= o.d / 2 + 0.6) return false;
+    return true;
+  }
   /** Hide buildings standing between the camera and the player, and promote nearby modular buildings to real shells/interiors. Returns true if more near promotions remain queued. */
   revealPlayer(
     cam: THREE.Vector3,
@@ -941,7 +946,7 @@ export class StreetScene {
         const cut = splitHouseCut(o, feet, camDir);
         if (!cut) continue;
         activeCuts.add(o.id);
-        this.away.add(o.id);
+        this.away.set(o.id, o);
         activeCutObjs.push(o);
         mesh.visible = false;
         this.hidden.push(mesh);
@@ -1036,7 +1041,7 @@ export class StreetScene {
         for (const ind of q.individuals) {
           if (blockedIds.has(ind.o.id)) {
             ind.mesh.visible = false;
-            this.away.add(ind.o.id);
+            this.away.set(ind.o.id, ind.o);
             this.hidden.push(ind.mesh);
             const nm = this.nearMeshes.get(ind.o.id);
             if (nm) {
@@ -1080,7 +1085,7 @@ export class StreetScene {
               dl.pivot.visible = withinLv && ((!!dl.spec.interior && !dl.spec.outer) || !near.culledSides[dl.spec.side]);
             }
             activeCuts.add(ind.o.id);
-            this.away.add(ind.o.id);
+            this.away.set(ind.o.id, ind.o);
             activeCutObjs.push(ind.o);
             const s = signById.get(ind.o.id);
             if (s) {

@@ -32,6 +32,7 @@ class Swarm {
   private count = 0;
   private shady = false;
   private ready = true;
+  private readonly left = new THREE.Color();
 
   /** `prepare` gets the graphics card ready for a new kind of drawing meanwhile, so that nothing has to stop and wait for it. */
   constructor(
@@ -56,9 +57,12 @@ class Swarm {
     this.shady = false;
   }
 
-  add(matrix: THREE.Matrix4, shady: boolean): void {
+  add(matrix: THREE.Matrix4, shady: boolean, left = 1): void {
     if (this.count === this.room) this.grow();
-    for (const mesh of this.meshes) mesh.setMatrixAt(this.count, matrix);
+    for (const mesh of this.meshes) {
+      mesh.setMatrixAt(this.count, matrix);
+      if (mesh.instanceColor) mesh.setColorAt(this.count, this.left.setScalar(left));
+    }
     this.count++;
     this.shady ||= shady;
   }
@@ -71,6 +75,7 @@ class Swarm {
     for (const mesh of this.meshes) {
       mesh.count = this.count;
       mesh.instanceMatrix.needsUpdate = true;
+      if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
       mesh.castShadow = this.shady && !!mesh.userData.solid;
     }
     return seen;
@@ -83,6 +88,13 @@ class Swarm {
       const mesh = new THREE.InstancedMesh(part.geometry, part.material, this.room);
       mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
       if (was[i]) mesh.instanceMatrix.array.set(was[i].instanceMatrix.array);
+      if (part.userData.smoke) {
+        mesh.instanceColor = new THREE.InstancedBufferAttribute(new Float32Array(this.room * 3).fill(1), 3);
+        mesh.instanceColor.setUsage(THREE.DynamicDrawUsage);
+        if (was[i]?.instanceColor) mesh.instanceColor.array.set(was[i].instanceColor.array);
+        mesh.renderOrder = part.renderOrder;
+        mesh.customDepthMaterial = part.customDepthMaterial;
+      }
       mesh.userData = { skipFlat2D: true, solid: part.castShadow };
       mesh.receiveShadow = part.receiveShadow;
       // They are all over the place: working out where costs more than drawing them.
@@ -156,7 +168,7 @@ export class StreetMovers3D {
         spot.rotation.set(0, m.yawRad, -m.roll!.turn, 'YXZ');
         spot.scale.setScalar(m.roll!.size ?? 1);
         spot.updateMatrix();
-        swarm.add(spot.matrix, throwsShadow(m));
+        swarm.add(spot.matrix, throwsShadow(m), m.roll!.fade);
         continue;
       }
       let mesh = this.shown.get(m.id)?.mesh;

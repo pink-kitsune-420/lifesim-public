@@ -323,6 +323,9 @@ export interface WorldMaterials {
   glass: THREE.MeshStandardMaterial;
   /** Leaves, blades and flowers. */
   leaf: THREE.Material;
+  /** Smoke and steam, see `PropPart.smoke`. */
+  smoke: THREE.MeshBasicMaterial;
+  smokeShade: THREE.MeshDepthMaterial;
   ink: THREE.LineBasicMaterial | null;
   /** Let any other world material (floors, walls) share the same ambient lift. */
   lift<T extends THREE.Material>(material: T, painted?: boolean): T;
@@ -367,6 +370,66 @@ const GLINT = /* glsl */ `
     outgoingLight += vec3( 0.32, 0.36, 0.4 ) * glint * uUnlit;
     diffuseColor.a += glint * 0.14;
   }`;
+
+/**
+ * Every lump of smoke is a disc that faces whoever looks: thick in the middle, gone at the edge, a little darker below.
+ * Drawn many at once, each puff says how much of it is left. As a shadow (`cast`) it faces the light instead.
+ */
+const smokeShader =
+  (cast: boolean) =>
+  (shader: { vertexShader: string; fragmentShader: string }): void => {
+    shader.vertexShader = `attribute vec3 aPuff;\nvarying vec2 vPuff;\nvarying float vLeft;\n${shader.vertexShader}`.replace(
+      '#include <project_vertex>',
+      /* glsl */ `vPuff = aPuff.xy;
+  vLeft = 1.0;
+  vec4 mvPosition = vec4( transformed, 1.0 );
+  float puffSize = aPuff.z;
+  #ifdef USE_INSTANCING
+    mvPosition = instanceMatrix * mvPosition;
+    puffSize *= length( instanceMatrix[ 0 ].xyz );
+  #endif
+  #ifdef USE_INSTANCING_COLOR
+    vColor.rgb = color.rgb;
+    vLeft = instanceColor.r;
+  #endif
+  mvPosition = modelViewMatrix * mvPosition;
+  mvPosition.xy += aPuff.xy * puffSize;
+  gl_Position = projectionMatrix * mvPosition;`,
+    );
+    shader.fragmentShader = `varying vec2 vPuff;\nvarying float vLeft;\n${shader.fragmentShader}`.replace(
+      cast ? '#include <map_fragment>' : '#include <opaque_fragment>',
+      cast
+        ? 'if ( length( vPuff ) > 0.8 ) discard;'
+        : /* glsl */ `outgoingLight *= 0.93 + 0.07 * vPuff.y;
+  diffuseColor.a = ( 1.0 - smoothstep( 0.3, 1.0, length( vPuff ) ) ) * 0.62 * vLeft;
+  #include <opaque_fragment>`,
+    );
+  };
+/** The discs of some lumps of smoke: at each corner the middle of its lump, and which corner of how large a square it is. */
+function smokeShape(lumps: readonly { x: number; y: number; z: number; r: number; c: THREE.Color }[]): THREE.BufferGeometry {
+  const [pos, puff, col]: [number[], number[], number[]] = [[], [], []];
+  for (const { x, y, z, r, c } of lumps)
+    for (const [u, v] of [
+      [-1, -1],
+      [1, -1],
+      [1, 1],
+      [-1, -1],
+      [1, 1],
+      [-1, 1],
+    ] as const) {
+      pos.push(x, y, z);
+      puff.push(u, v, r);
+      col.push(c.r, c.g, c.b);
+    }
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  g.setAttribute('aPuff', new THREE.Float32BufferAttribute(puff, 3));
+  g.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
+  // Round its lumps and not just their middles.
+  g.computeBoundingSphere();
+  g.boundingSphere!.radius += Math.max(...lumps.map((l) => l.r));
+  return g;
+}
 
 /** A lit window: seen through, but with the room behind it glowing. */
 const PANE_SHINE = /* glsl */ `
@@ -453,6 +516,12 @@ export function createWorldMaterials(look: WorldLook): WorldMaterials {
     false,
     true,
   );
+  const smoke = new THREE.MeshBasicMaterial({ vertexColors: true, transparent: true, depthWrite: false });
+  smoke.onBeforeCompile = smokeShader(false);
+  smoke.customProgramCacheKey = () => 'world-smoke';
+  const smokeShade = new THREE.MeshDepthMaterial({ depthPacking: THREE.RGBADepthPacking, side: THREE.DoubleSide });
+  smokeShade.onBeforeCompile = smokeShader(true);
+  smokeShade.customProgramCacheKey = () => 'world-smoke-shade';
   // Lines are always one pixel wide here, so a heavy pen is a dark one.
   const press = Math.max(0.55, Math.min(1.7, style?.pen ? 0.4 + style.pen.width * 0.6 : 1));
   const ink = look.ink ? new THREE.LineBasicMaterial({ color: look.ink, transparent: true, opacity: 0.55 }) : null;
@@ -465,6 +534,8 @@ export function createWorldMaterials(look: WorldLook): WorldMaterials {
     leaf,
     glow,
     glass,
+    smoke,
+    smokeShade,
     ink,
     lift,
     style,
@@ -479,6 +550,7 @@ export function createWorldMaterials(look: WorldLook): WorldMaterials {
       const cool = indoors ? 0.02 : (1 - daylight01) * 0.2;
       ambient.value.setRGB(k * (indoors ? 1.06 : 1 - cool), k, k * (indoors ? 0.92 : 1 + cool * 2.4));
       unlit.value = indoors ? 1 : 0.4 + 0.6 * Math.min(1, daylight01 / 0.6);
+      smoke.color.setScalar(0.3 + 0.7 * Math.min(1, daylight01 / 0.6));
       glow.color.setScalar(0.82 + (1 - daylight01) * 0.5);
       if (ink) ink.opacity = Math.min(1, (0.34 + daylight01 * 0.24) * press);
     },
@@ -503,6 +575,8 @@ export function createWorldMaterials(look: WorldLook): WorldMaterials {
       leaf.dispose();
       glow.dispose();
       glass.dispose();
+      smoke.dispose();
+      smokeShade.dispose();
       ink?.dispose();
       ramp?.dispose();
       for (const m of surfaces.values()) {
@@ -541,6 +615,7 @@ export function buildPartsMesh(
   const solid = new PartWriter();
   const glow = new PartWriter();
   const glass = new PartWriter();
+  const smoke: Parameters<typeof smokeShape>[0][number][] = [];
   // One pen for all of it.
   glow.lines = solid.lines;
   const colors = new Map<string, THREE.Color>();
@@ -564,6 +639,10 @@ export function buildPartsMesh(
       if (large && i) note({ x: item.x + parts[i - 1]!.x, z: item.z + parts[i - 1]!.z });
       if (isSoft(p)) {
         soft.push({ p, x: item.x, y: item.y, z: item.z });
+        continue;
+      }
+      if (p.smoke) {
+        smoke.push({ x: item.x + p.x, y: item.y + p.y + p.h / 2, z: item.z + p.z, r: p.w / 2, c: new THREE.Color(mats.hue(p.c)) });
         continue;
       }
       const out = p.glass ? glass : p.glow ? glow : solid;
@@ -625,6 +704,14 @@ export function buildPartsMesh(
     gm.castShadow = false;
     gm.receiveShadow = false;
     group.add(gm);
+  }
+  if (smoke.length) {
+    const puffs = new THREE.Mesh(smokeShape(smoke), mats.smoke);
+    puffs.renderOrder = 4;
+    puffs.userData.smoke = true;
+    puffs.castShadow = shadows;
+    puffs.customDepthMaterial = mats.smokeShade;
+    group.add(puffs);
   }
   const strokes = solid.lines;
   if (lines && strokes.length) {

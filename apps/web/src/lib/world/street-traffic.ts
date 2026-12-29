@@ -37,13 +37,15 @@ export interface StreetMover {
   d: number;
   h: number;
   parts: PropPart[];
+  /** Smoke: the chimney it comes from. Without the house there is none. */
+  from?: { x: number; z: number };
   /** With people about on it: drawn thing by thing, so that they stand among it. */
   deck?: Deck;
   /** An aircraft's: how fast its blades go, 0 to 1, and how far it leans. */
   spin?: number;
   bank?: number;
   /** Turned about a point `up` metres above its foot, or grown: the 3D views do that to one mesh made of `still`. */
-  roll?: { turn: number; up: number; still: PropPart[]; size?: number };
+  roll?: { turn: number; up: number; still: PropPart[]; size?: number; /** Smoke: how much of it is left, 1 to 0. */ fade?: number };
 }
 
 export const CAR_COLORS = ['#c65f5f', '#4f7ea8', '#e8e2d6', '#5d8a66', '#39424f', '#8b9097', '#d9b45a', '#7d5a78', '#f2f1ec', '#2f4a63'];

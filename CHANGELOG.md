@@ -45,6 +45,9 @@ Each mod also carries its own semver in its definition; breaking data changes sh
 
 ### Fixed
 
+- Smoke and steam are soft, thin out as they rise and no longer look like white balls.
+- Indoors, a house standing in front no longer covers part of the room you are in, and no smoke drifts across it.
+- Names of people behind the walls of a house no longer show from outside.
 - People inside buildings you can walk into stand on the floor and no longer a hand deep in it.
 - Castles, courts and other great halls no longer have a television on the wall.
 - In a building of several wings that faces away from you, the roof comes off the wing you are in, not another.

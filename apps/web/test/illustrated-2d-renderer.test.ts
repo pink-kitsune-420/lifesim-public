@@ -7,7 +7,7 @@ import { framingAt } from '../src/components/world/view-2d';
 import { px as projX, py as projY, type Projection2D } from '../src/components/world/prop-paint-2d';
 import { turnPoint, unturnPoint, type QuarterTurn } from '../src/lib/world/view-turn';
 import { actorBillboardTransform } from '../src/lib/world/actor-billboard-2d';
-import { computeOrthoFrustum, orthoCameraPose } from '../src/lib/world/illustrated-2d-renderer';
+import { computeOrthoFrustum, cornersOf, orthoCameraPose } from '../src/lib/world/illustrated-2d-renderer';
 import { buildRailTrackSlabs, buildTrainCarSpecs, type RailEra } from '../src/lib/world/rail-props';
 import { stationMovers } from '../src/lib/world/station-movers';
 import { OpenWorld } from '../src/lib/world/open-world';
@@ -192,5 +192,12 @@ describe('v0.11 M2 — Orthographic WebGL Illustrated 2D Renderer & Native 2D Ac
         expect(unturnPoint(turnPoint(12, -8, 1).x, turnPoint(12, -8, 1).z, 1)).toEqual({ x: 12, z: -8 });
       }
     }
+  });
+
+  it('looks at all of the room one is in, up to its corners', () => {
+    const at = cornersOf({ minX: 0, maxX: 6, minZ: 10, maxZ: 14 });
+    expect(at).toHaveLength(4);
+    expect(Math.min(...at.map((p) => p.x))).toBeCloseTo(0.3);
+    expect(Math.max(...at.map((p) => p.z))).toBeCloseTo(13.7);
   });
 });

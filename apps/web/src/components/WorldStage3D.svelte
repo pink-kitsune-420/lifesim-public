@@ -1305,6 +1305,7 @@
       const entry = actorRigs.get(npc.id);
       const nx = entry?.x ?? npc.x;
       const nz = entry?.z ?? npc.z;
+      if (worldCtrl.behindWalls(nx, nz, npc.y)) continue;
       proj.set(nx, 1.0, nz).project(activeCam);
       if (proj.z < -1 || proj.z > 1) continue;
       const sx = (proj.x * 0.5 + 0.5) * rect.width;
@@ -2070,7 +2071,9 @@
       tackle.update(fishing?.tackle ?? null, fishing?.ground ?? 0);
       if (tackle.group.parent !== scene) scene.add(tackle.group);
       // Looking out of its nose, they don't see it.
-      const moving = withLand(worldCtrl.getStreetMovers(), hasLand).filter((m) => !(focus && isFpv && m.id === OWN_DRONE));
+      const moving = withLand(worldCtrl.getStreetMovers(), hasLand).filter(
+        (m) => !(focus && isFpv && m.id === OWN_DRONE) && (!m.from || !streetScene || streetScene.stands(m.from.x, m.from.z)),
+      );
       const moverEye = cameraMode !== 'first-person' ? ((cameraMode === 'isometric-25d' ? orthoCam : perspCam)?.position ?? null) : null;
       const tMovers0 = perfProfiler.begin('3d.movers');
       if (worldMats && movers3D.update(moving, worldMats, rawDt, ride?.transitId ?? null, moverEye)) styleDirty = true;

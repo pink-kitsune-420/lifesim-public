@@ -137,8 +137,12 @@ describe('a house in front of what you drive', () => {
     };
     street.revealPlayer(cam, at, { cutaway: true, occlude: true });
     const alone = hidden();
+    expect(street.stands(house.x, house.z)).toBe(true);
     street.revealPlayer(cam, at, { cutaway: true, occlude: true, along: [me, { x: me.x + 6, z: me.z }] });
     expect(hidden()).toBeGreaterThan(alone);
+    // And with a house its smoke goes.
+    expect(street.stands(house.x, house.z)).toBe(false);
+    expect(street.stands(me.x, me.z)).toBe(true);
     street.dispose();
     mats.dispose();
   });

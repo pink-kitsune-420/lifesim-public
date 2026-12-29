@@ -2078,14 +2078,15 @@ export class WorldController {
     const seconds = typeof document !== 'undefined' && reducedMotionNow() ? 0 : performance.now() / 1000;
     const transitVehicles = this.getTransitVehicles(this.transitSeconds);
     this.transitVehiclesNow = transitVehicles;
-    // Under a roof you see your room: smoke from the house in front would drift across it.
-    const overhead = this.outside.open.houseAt(this.player.x, this.player.z, this.player.y) ? [] : [chimneyMovers];
+    // Under a roof you see your room: smoke from the house or the mill in front would drift across it.
+    const roofed = !!this.outside.open.houseAt(this.player.x, this.player.z, this.player.y);
+    const overhead = roofed ? [] : [chimneyMovers];
     return [
       ...streetMovers(this.game, this.outside.open, this.player.x, this.player.z),
       ...this.outside.shoving.movers(),
       ...transitMoversFromVehicles(transitVehicles.filter((v) => v.id !== transitId)),
       ...[stationMovers, ...overhead, launchMovers, hazardMovers, industryMovers, workshopMovers, waterMovers, sanitationMovers].flatMap((moving) =>
-        moving(this.game.world, this.outside.open, this.player.x, this.player.z, seconds),
+        moving(this.game.world, this.outside.open, this.player.x, this.player.z, seconds).filter((m) => !roofed || !m.parts.some((p) => p.smoke)),
       ),
       // The one we are on ourselves is drawn with us.
       ...this.othersRides
@@ -4064,6 +4065,14 @@ export class WorldController {
     const cells = outside.active ? cellsOf(outside.open, place) : this.zone.plan?.cell ? [this.zone.plan.cell] : [];
     if (player.posture === 'sit' && this.pen) player.posture = 'stand';
     if (cells.some((c) => within(c, player)) && !this.stepOutside()) this.goInside();
+  }
+  /** Whether a spot is inside a building the player isn't in: whoever is there has walls round them. */
+  behindWalls(x: number, z: number, y: number): boolean {
+    if (!this.outside.active) return false;
+    const { open } = this.outside;
+    const [there, here] = [open.buildingAt(x, z, y), open.buildingAt(this.player.x, this.player.z, this.player.y)];
+    const of = (b: typeof there) => b && (b.obj?.id ?? b.room.houseId ?? b.room.placeId);
+    return !!there && of(there) !== of(here);
   }
   /** Whether they stand before whoever decides, close enough to be spoken to. */
   atTheBench(): boolean {

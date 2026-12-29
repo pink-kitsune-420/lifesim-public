@@ -265,6 +265,29 @@ describe('what moves along the street', () => {
     return out;
   };
 
+  it('lets smoke thin out as it gets older, soft discs that need no shape of their own', () => {
+    const mats = createWorldMaterials({ cel: true, ink: '#222222' });
+    const movers = new StreetMovers3D();
+    const soft: PropPart = { ...ball, smoke: true };
+    movers.update(
+      Array.from({ length: 20 }, (_, i) => at(`s${i}`, i, { roll: { turn: 0, up: 0, still: [soft, soft], size: 1, fade: 1 - i / 20 } })),
+      mats,
+    );
+    const [smoke, ...others] = swarmsIn(movers);
+    expect(others).toHaveLength(0);
+    expect(smoke!.material).toBe(mats.smoke);
+    expect(mats.smoke.transparent && !mats.smoke.depthWrite).toBe(true);
+    expect(smoke!.geometry.getAttribute('position').count).toBe(12);
+    const c = new THREE.Color();
+    for (const i of [0, 9, 19]) {
+      smoke!.getColorAt(i, c);
+      expect(c.r).toBeCloseTo(1 - i / 20, 5);
+    }
+    // At night it doesn't shine.
+    mats.setLight(0, false);
+    expect(mats.smoke.color.r).toBeLessThan(0.4);
+  });
+
   it('draws all the smoke in one go, each puff where it was and as big as it was', () => {
     const mats = createWorldMaterials({ cel: true, ink: '#222222' });
     const movers = new StreetMovers3D();

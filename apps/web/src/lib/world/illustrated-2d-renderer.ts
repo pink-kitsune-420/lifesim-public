@@ -156,6 +156,10 @@ export function shadowReach(f: OrthoFrustum, kz: number): number {
   return Math.max(8, Math.min(44, Math.ceil(Math.max((f.right - f.left) / 2, deep) + 2)));
 }
 
+/** Just inside each corner of a room. */
+export const cornersOf = (r: { minX: number; maxX: number; minZ: number; maxZ: number }): { x: number; z: number }[] =>
+  [r.minX + 0.3, r.maxX - 0.3].flatMap((x) => [r.minZ + 0.3, r.maxZ - 0.3].map((z) => ({ x, z })));
+
 /**
  * Offscreen orthographic WebGL renderer for `2D Side`, `Angled 2D`, and `Top-Down` views.
  * Draws the shared 3D world geometry with flat cel/ink illustrated shading and a true GPU Z-buffer,
@@ -419,7 +423,9 @@ export class Illustrated2DRenderer {
       this.streetScene.update(open, player.x, player.z);
       this.camPosVec.set(pose.pos.x, pose.pos.y, pose.pos.z);
       this.camTargetVec.set(player.x, player.y + 1, player.z);
-      this.streetScene.revealPlayer(this.camPosVec, this.camTargetVec, { cutaway: true, occlude: true, along: driven });
+      // Indoors the whole room is what one looks at, so a house in front of any corner of it is in the way too.
+      const inside = driven.length ? null : open.houseAt(player.x, player.z, player.y);
+      this.streetScene.revealPlayer(this.camPosVec, this.camTargetVec, { cutaway: true, occlude: true, along: inside ? cornersOf(inside) : driven });
       this.streetScene.setDrawings(worldCtrl.getDrawings());
       this.streetScene.updateDoors([player, ...worldCtrl.getNpcsInRoom()], open.getOpenDoorKeys(), open.getClosedDoorKeys(), dt);
       const ride = worldCtrl.getRide();
@@ -432,7 +438,14 @@ export class Illustrated2DRenderer {
       this.streetScene.setWater(open, player, worldCtrl.diving, submerged, dt, elapsed, lit);
 
       this.movers.group.visible = true;
-      this.movers.update(movers, mats, dt, ride?.spec.deck ? 'ride' : null, ride && lookedInto(ride) ? { x: player.x, z: player.z } : null);
+      const street = this.streetScene;
+      this.movers.update(
+        movers.filter((m) => !m.from || street.stands(m.from.x, m.from.z)),
+        mats,
+        dt,
+        ride?.spec.deck ? 'ride' : null,
+        ride && lookedInto(ride) ? { x: player.x, z: player.z } : null,
+      );
       this.fields.group.visible = true;
       this.fields.update(game, open, player.x, player.z, mats);
     } else if (zone.plan) {

@@ -88,6 +88,8 @@ export interface PropPart {
   hangs?: true;
   /** Translucent window glass so players can see straight inside furnished buildings. */
   glass?: true | number;
+  /** Smoke and steam: soft towards its edge, and thinner the older it is. */
+  smoke?: true;
   /** Only worth drawing from close by. */
   fine?: true;
   /** A window somebody may have a light on behind: its own number, see `window-light.ts`. */

@@ -22,7 +22,19 @@ const FROM: Partial<Record<string, { up: number; out: number; c: string; model: 
   chimney: { up: 40, out: 2.4, c: '#a9a7a4', model: 'smoke' },
   'cooling-tower': { up: 30, out: 9, c: '#f1f4f5', model: 'steam' },
 };
-const puff = (r: number, c: string): PropPart => ({ s: 'ball', x: 0, y: -r / 2, z: 0, w: r, h: r, d: r, c });
+const puff = (r: number, c: string): PropPart => ({ s: 'ball', x: 0, y: -r / 2, z: 0, w: r, h: r, d: r, c, smoke: true });
+/** One puff as it billows: a few round lumps in one another. */
+const billow = (c: string): PropPart[] =>
+  (
+    [
+      [0, 0, 0, 1.15],
+      [-0.27, 0.12, 0.08, 0.8],
+      [0.25, -0.1, 0.14, 0.86],
+      [0.1, 0.24, -0.1, 0.74],
+    ] as const
+  ).map(([x, y, z, r]) => ({ ...puff(r, c), x, y: y - r / 2, z }));
+/** Thin at the mouth of the chimney for a moment, and thinning out all the way after that. */
+const left = (k: number): number => Math.min(1, k * 12 + 0.4) * (1 - k) ** 0.8;
 
 const TRAIN_CAR_CACHE = new Map<string, TrainCarSpec[]>();
 const RAIL_CYCLE_S = 42;
@@ -72,7 +84,8 @@ function railMovers(open: OpenWorld, x: number, z: number, seconds: number): Str
       const baseY = open.groundAt(stackX, rc.z);
       for (let i = 0; i < 4; i++) {
         const k = (seconds * 0.55 + i / 4) % 1;
-        const size = (0.42 + k * 1.45) * Math.min(1, k * 6 + 0.35) * Math.min(1, (1 - k) / 0.25);
+        const whole = 0.42 + k * 1.45;
+        const size = whole * Math.min(1, k * 6 + 0.35) * Math.min(1, (1 - k) / 0.25);
         out.push({
           id: `train-steam:${c.key}:${i}`,
           model: 'puff:steam',
@@ -84,7 +97,7 @@ function railMovers(open: OpenWorld, x: number, z: number, seconds: number): Str
           d: size,
           h: size,
           parts: [puff(size, '#f1f4f5')],
-          roll: { turn: 0, up: 0, still: [puff(1, '#f1f4f5')], size },
+          roll: { turn: 0, up: 0, still: billow('#f1f4f5'), size: whole, fade: left(k) },
         });
       }
     }
@@ -125,7 +138,8 @@ export function stationMovers(world: World, open: OpenWorld, x: number, z: numbe
       if (gives <= 0.02) continue;
       for (let i = 0; i < PUFFS; i++) {
         const k = (seconds / LASTS + i / PUFFS + (Math.abs(o.x) % 1)) % 1;
-        const size = (from.out + k * from.out * (from.out > 5 ? 1.1 : 3.2)) * Math.min(1, k * 9 + 0.35) * Math.min(1, (1 - k) / 0.28);
+        const whole = from.out + k * from.out * (from.out > 5 ? 1.1 : 3.2);
+        const size = whole * Math.min(1, k * 9 + 0.35) * Math.min(1, (1 - k) / 0.28);
         if (size < 0.2) continue;
         const drift = k ** 1.6 * (7 + 26 * wind);
         out.push({
@@ -139,7 +153,7 @@ export function stationMovers(world: World, open: OpenWorld, x: number, z: numbe
           d: size,
           h: size,
           parts: [puff(size, from.c)],
-          roll: { turn: 0, up: 0, still: [puff(1, from.c)], size },
+          roll: { turn: 0, up: 0, still: billow(from.c), size: whole, fade: left(k) },
         });
       }
     }
@@ -148,7 +162,7 @@ export function stationMovers(world: World, open: OpenWorld, x: number, z: numbe
 }
 
 const CHIMNEY_SEEN = 95;
-const CHIMNEY_PUFFS = 4;
+const CHIMNEY_PUFFS = 7;
 const CHIMNEY_LASTS = 14;
 /** The building somebody is in: whether a spot belongs to it. Seen from indoors its roof is off, and what smokes up there with it. */
 export function roofOver(open: OpenWorld, x: number, z: number): ((at: { x: number; z: number }, slack: number) => boolean) | null {
@@ -173,10 +187,12 @@ export function chimneyMovers(world: World, open: OpenWorld, x: number, z: numbe
       const phase = Math.abs(ch.x * 0.13 + ch.z * 0.07) % 1;
       for (let i = 0; i < CHIMNEY_PUFFS; i++) {
         const k = (seconds / CHIMNEY_LASTS + i / CHIMNEY_PUFFS + phase) % 1;
-        const size = (0.34 + k * 1.15) * Math.min(1, k * 6 + 0.35) * Math.min(1, (1 - k) / 0.28);
+        const whole = 0.34 + k * 1.15;
+        const size = whole * Math.min(1, k * 6 + 0.35) * Math.min(1, (1 - k) / 0.28);
         if (size < 0.12) continue;
         const drift = k ** 1.45 * (1.4 + 4.8 * wind);
         out.push({
+          from: { x: ch.x, z: ch.z },
           id: `chsmoke:${Math.round(ch.x * 10)}:${Math.round(ch.z * 10)}:${i}`,
           model: 'puff:smoke',
           x: ch.x + drift,
@@ -187,7 +203,7 @@ export function chimneyMovers(world: World, open: OpenWorld, x: number, z: numbe
           d: size,
           h: size,
           parts: [puff(size, '#cfd4d8')],
-          roll: { turn: 0, up: 0, still: [puff(1, '#cfd4d8')], size },
+          roll: { turn: 0, up: 0, still: billow('#cfd4d8'), size: whole, fade: left(k) },
         });
       }
     }
@@ -253,7 +269,7 @@ export function launchMovers(_world: World, open: OpenWorld, x: number, z: numbe
           d: size,
           h: size,
           parts: [part],
-          roll: { turn: 0, up: 0, still: [arcane ? glowMote(1, col) : puff(1, col)], size },
+          roll: { turn: 0, up: 0, still: arcane ? [glowMote(1, col)] : billow(col), size, fade: arcane ? 1 : left(k) },
         });
       }
       continue;
@@ -279,7 +295,7 @@ export function launchMovers(_world: World, open: OpenWorld, x: number, z: numbe
           d: size,
           h: size,
           parts: [part],
-          roll: { turn: 0, up: 0, still: [arcane ? glowMote(1, col) : puff(1, col)], size },
+          roll: { turn: 0, up: 0, still: arcane ? [glowMote(1, col)] : billow(col), size, fade: arcane ? 1 : left(k) },
         });
       }
     }
@@ -317,7 +333,8 @@ export function hazardMovers(world: World, open: OpenWorld, x: number, z: number
       // Rising dark charcoal smoke plumes
       for (let i = 0; i < 6; i++) {
         const k = (seconds / 7.5 + i / 6) % 1;
-        const size = (0.65 + k * 1.75) * Math.min(1, k * 6 + 0.3) * Math.min(1, (1 - k) / 0.25);
+        const whole = 0.65 + k * 1.75;
+        const size = whole * Math.min(1, k * 6 + 0.3) * Math.min(1, (1 - k) / 0.25);
         if (size < 0.18) continue;
         const col = i % 2 === 0 ? '#3f3e3b' : '#57534e';
         out.push({
@@ -331,7 +348,7 @@ export function hazardMovers(world: World, open: OpenWorld, x: number, z: number
           d: size,
           h: size,
           parts: [puff(size, col)],
-          roll: { turn: 0, up: 0, still: [puff(1, col)], size },
+          roll: { turn: 0, up: 0, still: billow(col), size: whole, fade: left(k) },
         });
       }
     }
@@ -413,10 +430,12 @@ export function industryMovers(world: World, open: OpenWorld, x: number, z: numb
       });
       for (let i = 0; i < 4; i++) {
         const k = (seconds / 6.5 + i / 4) % 1;
-        const size = (0.38 + k * 1.1) * Math.min(1, (1 - k) / 0.25);
+        const whole = 0.38 + k * 1.1;
+        const size = whole * Math.min(1, (1 - k) / 0.25);
         if (size < 0.14) continue;
         const col = arcane ? '#a5f3fc' : '#e2e8f0';
         out.push({
+          from: { x: st.x, z: st.z },
           id: `ind-vapor:${st.id}:${i}`,
           model: `puff:ind:${arcane ? 'aether' : 'steam'}`,
           x: st.vent.x + k ** 1.3 * (1.2 + 3.2 * wind),
@@ -427,16 +446,18 @@ export function industryMovers(world: World, open: OpenWorld, x: number, z: numb
           d: size,
           h: size,
           parts: [arcane ? glowMote(size, col) : puff(size, col)],
-          roll: { turn: 0, up: 0, still: [arcane ? glowMote(1, col) : puff(1, col)], size },
+          roll: { turn: 0, up: 0, still: arcane ? [glowMote(1, col)] : billow(col), size, fade: arcane ? 1 : left(k) },
         });
       }
     } else if (st.kind === 'sawmill' || st.kind === 'factory') {
       for (let i = 0; i < 4; i++) {
         const k = (seconds / 7.0 + i / 4) % 1;
-        const size = (0.36 + k * 1.05) * Math.min(1, (1 - k) / 0.25);
+        const whole = 0.36 + k * 1.05;
+        const size = whole * Math.min(1, (1 - k) / 0.25);
         if (size < 0.14) continue;
         const col = st.kind === 'sawmill' ? '#f1f5f9' : '#cbd5e1';
         out.push({
+          from: { x: st.x, z: st.z },
           id: `ind-kiln:${st.id}:${i}`,
           model: 'puff:ind:kiln',
           x: st.vent.x + k ** 1.3 * (1.4 + 3.5 * wind),
@@ -447,7 +468,7 @@ export function industryMovers(world: World, open: OpenWorld, x: number, z: numb
           d: size,
           h: size,
           parts: [puff(size, col)],
-          roll: { turn: 0, up: 0, still: [puff(1, col)], size },
+          roll: { turn: 0, up: 0, still: billow(col), size: whole, fade: left(k) },
         });
       }
     }

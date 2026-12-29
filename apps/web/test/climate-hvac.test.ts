@@ -55,6 +55,12 @@ describe('chimneys, smoke, fireplaces, woodstoves, heating & HVAC in the world',
     const puffs = chimneyMovers(g.world, open, ch.x, ch.z, 3.5);
     expect(puffs.length).toBeGreaterThan(0);
     expect(puffs[0]!.model).toBe('puff:smoke');
+    // It knows its chimney, and is thinner the higher it is.
+    const { from } = puffs[0]!;
+    expect(c.chimneys!.some((q) => q.x === from!.x && q.z === from!.z)).toBe(true);
+    const mine = puffs.filter((p) => p.from!.x === from!.x && p.from!.z === from!.z).sort((a, b) => a.y - b.y);
+    expect(mine.length).toBeGreaterThan(3);
+    expect(mine.at(-1)!.roll!.fade).toBeLessThan(mine[1]!.roll!.fade!);
     // Exterior brick chimney + side-mounted AC condenser parts exist inside raised buildings.
     const buildings = c.objects.filter((o) => o.kind === 'building');
     expect(buildings.some((b) => b.parts.some((p) => p.c === '#b8684f'))).toBe(true);

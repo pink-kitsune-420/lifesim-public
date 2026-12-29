@@ -75,7 +75,7 @@ describe('being held, where you stand', () => {
         expect(Math.hypot(at.x - cell.gate.x, at.z - cell.gate.z), s).toBeLessThan(2);
       }
       expect(
-        c.getStreetMovers().filter((m) => m.model === 'puff:smoke'),
+        c.getStreetMovers().filter((m) => m.parts.some((p) => p.smoke)),
         s,
       ).toEqual([]);
       // Seen through the bars, not from behind.
@@ -103,6 +103,8 @@ describe('being held, where you stand', () => {
       c.syncFromGame();
       c.stepOutside();
       walk(c, 0, 0, 3);
+      // Nor does one read from out there who is behind the walls.
+      if (c.isOutside) for (const n of c.getNpcsInRoom().filter((q) => q.id === judge(g)!.id)) expect(c.behindWalls(n.x, n.z, n.y), s).toBe(true);
       // At the door nobody asks anything yet, but it says where to go.
       expect(c.atTheBench(), s).toBe(false);
       expect(heldNow(g, false)!.says, s).toEqual([]);
@@ -120,6 +122,7 @@ describe('being held, where you stand', () => {
       expect(heldNow(g)!.says.length, s).toBeGreaterThan(2);
       const there = c.getNpcsInRoom().find((n) => n.id === judge(g)!.id);
       expect(there, s).toBeDefined();
+      expect(c.behindWalls(there!.x, there!.z, there!.y), s).toBe(false);
       expect(Math.hypot(there!.x - c.getPlayer().x, there!.z - c.getPlayer().z), s).toBeLessThan(5);
     }
   }, 60000);

@@ -1574,6 +1574,8 @@
             isMoving,
             selected,
           });
+          // Behind the walls of a house nobody reads who they are.
+          if (!actor.isPlayer && worldCtrl.behindWalls(wPos.x, wPos.z, actor.y)) continue;
           const headY = frame.joints.head?.y ?? feet - tall * 0.8;
           actorLabels.push({ actor, px: ax, y: Math.max(46, headY - (frame.headRadiusPx || 14) - 13), selected });
           nextHits.push({
@@ -3180,6 +3182,8 @@
         }
         const headY = frame.joints.head?.y ?? feet - tall * 0.8;
         if (away) continue;
+        const spot = unturnPoint(actor.x, actor.z, turn);
+        if (!actor.isPlayer && worldCtrl.behindWalls(spot.x, spot.z, actor.y)) continue;
         actorLabels.push({ actor, px: ax, y: Math.max(46, headY - (frame.headRadiusPx || 14) - 13), selected });
         nextHits.push({
           id: actor.id,
