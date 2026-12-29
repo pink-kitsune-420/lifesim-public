@@ -2,7 +2,7 @@
 // for with tags (`scavenge:food`, `scavenge:medicine`...), items say where they turn up with the same ones, and what
 // is found once and never again is put there by the `finds` registry. Nothing happens in a world without such places.
 import { SLOTS, type ActionCtx, type Game, type Id, type ItemDef, type ModDefinition, type Panel, type Place } from '@lifesim/engine';
-import { registerActionCategory } from '@lifesim/mod-core-life';
+import { ofThisAge, registerActionCategory } from '@lifesim/mod-core-life';
 
 export const SCAVENGING = 'skill.scavenging';
 const PREFIX = 'scavenge:';
@@ -156,7 +156,7 @@ export const scavenging: ModDefinition = {
   tags: ['items', 'exploration'],
   setup(api) {
     api.defineRegistry<FindDef>('finds');
-    api.defineRegistry<LeftBehind>('left-behind');
+    api.defineRegistry<LeftBehind>('left-behind').add({ id: 'age', allows: ofThisAge });
     for (const i of JUNK) if (!api.content.items.has(i.id)) api.item(i);
     api.stat({ id: SCAVENGING, label: 'Scavenging', kind: 'skill', skill: { category: 'Physical' }, min: 0, max: 100, initial: 0, format: 'level' });
     registerActionCategory(api, { id: 'Scavenging', group: 'living', order: 116, description: 'Going through what others left behind' });

@@ -1,7 +1,7 @@
 // World-grounded In-Game Browser helpers (online delivery orders, search, and optional AI answers).
 
 import { money, type EquipmentDef, type Game, type GarmentDef } from '@lifesim/engine';
-import { buildAiContinuityContext, MONEY, pay } from '@lifesim/mod-core-life';
+import { buildAiContinuityContext, MONEY, ofThisAge, pay } from '@lifesim/mod-core-life';
 import { providerFor } from '@lifesim/mod-ai';
 import { allWebsitesOf, phoneOf } from '@lifesim/mod-phone';
 import { portfolioSummary } from '@lifesim/mod-bank';
@@ -66,7 +66,7 @@ export function onlineCatalog(game: Game): OnlineCatalogEntry[] {
 
   for (const item of game.content.items.all()) {
     if (!item.price || item.price <= 0 || seen.has(item.id)) continue;
-    if (!item.tags.some((t) => t.startsWith('sold:'))) continue;
+    if (!item.tags.some((t) => t.startsWith('sold:')) || !ofThisAge(game, item)) continue;
     if (item.tags.includes('served') || item.tags.includes('outfit')) continue;
     seen.add(item.id);
     const qty = me.inventory[item.id] ?? 0;

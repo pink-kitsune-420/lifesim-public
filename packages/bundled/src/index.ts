@@ -60,6 +60,7 @@ import { ERA_PACKS } from '@lifesim/mod-eras';
 import { animals } from '@lifesim/mod-animals';
 import { farming } from '@lifesim/mod-farming';
 import { fishing } from '@lifesim/mod-fishing';
+import { drawing } from '@lifesim/mod-drawing';
 import { foraging } from '@lifesim/mod-foraging';
 import { power } from '@lifesim/mod-power';
 export {
@@ -503,6 +504,7 @@ export const BUNDLED_MODS: ModDefinition[] = [
   scavenging,
   factions,
   governments,
+  drawing,
   spacecraft,
   augments,
   infection,
@@ -543,6 +545,7 @@ export const DEFAULT_MODS = [
   'scavenging',
   'factions',
   'governments',
+  'drawing',
   'spacecraft',
   'augments',
   'infection',
@@ -708,6 +711,33 @@ export {
   type CropKind,
   type FieldNow,
 } from '@lifesim/mod-farming';
+export {
+  COLORS,
+  drawingsNear,
+  drawingsOf,
+  drawKey,
+  hiddenFrom,
+  metresOf,
+  MOST_POINTS,
+  MOST_STROKES,
+  packStrokes,
+  pointsIn,
+  readyWork,
+  SCRUBBER,
+  SPELLS,
+  spellOf,
+  thinOut,
+  toolOf,
+  toolsHeld,
+  unpackStrokes,
+  whyNot,
+  WIDTHS,
+  type Drawing,
+  type DrawingTool,
+  type Face,
+  type PenStroke,
+  type Work,
+} from '@lifesim/mod-drawing';
 export {
   calledBy,
   picked,

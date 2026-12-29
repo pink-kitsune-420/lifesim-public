@@ -30,7 +30,7 @@ import { registerWarmth } from './warmth';
 import { registerClimate } from './climate';
 import { registerLiquids } from './liquids';
 import { registerSlippery } from './slippery';
-import { registerAges } from './ages';
+import { ofThisAge, registerAges } from './ages';
 import { registerLandmarks } from './landmarks';
 import { registerTownLife } from './town-life';
 import { registerBroken } from './broken';
@@ -1848,7 +1848,7 @@ export const coreLife: ModDefinition = {
         const sandbox = !!ctx.actor.flags.sandbox;
         return ctx.game.content.items
           .all()
-          .filter((it) => it.price !== undefined && it.tags.some((t) => cats.includes(t)))
+          .filter((it) => it.price !== undefined && it.tags.some((t) => cats.includes(t)) && ofThisAge(ctx.game, it))
           .flatMap((it) => {
             const tenders =
               ctx.game.content.stats.has('bank.cash') && (ctx.game.stat(ctx.actor.id, 'bank.cash') > 0 || ctx.place.tags.includes('cash-only'))

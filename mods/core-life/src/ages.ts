@@ -1,7 +1,7 @@
 // What people in a world know how to make. A world's age says nothing about what it looks like (that is its kit) or whether
 // there is magic in it: a town can look medieval and have steam engines. Mods ask `ageOf`, `knows`, or `trackAgeOf`/`knowsTrack`,
 // and never name a setting.
-import type { Game, Id, ModApi, World } from '@lifesim/engine';
+import type { Game, Id, ItemDef, ModApi, World } from '@lifesim/engine';
 import { registerTimelines } from './timelines';
 
 export interface TechAge {
@@ -45,6 +45,17 @@ export const ageOrderOf = (id: Id, game?: Game): number => agesOf(game).find((a)
 export const ageOf = (game: Game): TechAge => ageNamed(game, ageIdOf(game.world)) ?? TECH_AGES.find((a) => a.id === 'connected')!;
 /** Whether people here have got as far as an age. An age nobody has heard of is never reached. */
 export const knows = (game: Game, age: Id): boolean => ageOf(game).order >= (ageNamed(game, age)?.order ?? Infinity);
+
+/** Whether a thing tagged `from:<age>` or `until:<age>` is to be had in the age a world is in. Most things say nothing. */
+export function ofThisAge(game: Game, item: Pick<ItemDef, 'tags'>): boolean {
+  const marked = item.tags.filter((t) => t.startsWith('from:') || t.startsWith('until:'));
+  if (!marked.length) return true;
+  const now = ageOf(game).order;
+  return marked.every((t) => {
+    const at = ageOrderOf(t.slice(t.indexOf(':') + 1), game);
+    return t.startsWith('from:') ? now >= at : now <= at;
+  });
+}
 
 export function registerAges(api: ModApi): void {
   const ages = api.defineRegistry<TechAge>('tech-ages');

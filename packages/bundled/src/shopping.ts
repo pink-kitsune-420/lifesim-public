@@ -25,6 +25,7 @@ import {
   shopStockBlock,
   syncEncumbrance,
   type FridgeIdea,
+  ofThisAge,
 } from '@lifesim/mod-core-life';
 
 export const DEFAULT_SHOPPING_PRESETS: ShoppingPresetDef[] = [
@@ -166,7 +167,11 @@ export function storeCatalogForPlace(game: Game, placeId: Id, who = game.player.
     .all()
     .filter(
       (it) =>
-        it.price !== undefined && !it.tags.includes('served') && !(isSupermarket && it.id === 'groceries') && it.tags.some((t) => soldTags.has(t)),
+        it.price !== undefined &&
+        ofThisAge(game, it) &&
+        !it.tags.includes('served') &&
+        !(isSupermarket && it.id === 'groceries') &&
+        it.tags.some((t) => soldTags.has(t)),
     )
     .map((it) => {
       const aisleTag = it.tags.find((t) => t.startsWith('aisle:'));
